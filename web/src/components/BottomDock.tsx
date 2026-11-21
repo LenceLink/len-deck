@@ -21,7 +21,7 @@ const LEGACY_HEIGHT_KEY = "pi-web-ui:term-drawer-h";
 const MIN_H = 180;
 const DEFAULT_H = 318;
 
-function readHeight(): number {
+function readHeight(): number | null {
 	try {
 		// 老键名继续读：升级不应该把用户拖过的高度丢掉。
 		const raw = localStorage.getItem(HEIGHT_KEY) ?? localStorage.getItem(LEGACY_HEIGHT_KEY);
@@ -30,7 +30,7 @@ function readHeight(): number {
 	} catch {
 		/* localStorage 可能被禁用，退回默认值 */
 	}
-	return DEFAULT_H;
+	return null;
 }
 
 /**
@@ -58,13 +58,13 @@ export function BottomDock({
 }) {
 	const t = useT();
 	const ref = useRef<HTMLElement | null>(null);
-	const [height, setHeight] = useState<number>(readHeight);
+	const [height, setHeight] = useState<number | null>(readHeight);
 	const [dragging, setDragging] = useState(false);
 	const multi = tabs.length > 1;
 	const active = tabs.find((tab) => tab.id === activeId) ?? tabs[0];
 
 	useEffect(() => {
-		if (dragging) return;
+		if (dragging || height === null) return;
 		try {
 			localStorage.setItem(HEIGHT_KEY, String(Math.round(height)));
 		} catch {
@@ -74,7 +74,9 @@ export function BottomDock({
 
 	const maxHeight = useCallback(() => {
 		const host = ref.current?.parentElement?.clientHeight ?? window.innerHeight;
-		return Math.max(MIN_H + 40, Math.round(host * 0.7));
+		// 手机端允许拉到接近顶栏（与 CSS max-height: calc(100% - 56px) 对齐），桌面端保留 70% 上限
+		const isNarrow = typeof window !== "undefined" && window.innerWidth <= 768;
+		return Math.max(MIN_H + 40, isNarrow ? Math.round(host - 56) : Math.round(host * 0.7));
 	}, []);
 
 	const onGripDown = useCallback(
@@ -82,7 +84,9 @@ export function BottomDock({
 			e.preventDefault();
 			const el = e.currentTarget;
 			const startY = e.clientY;
-			const startH = height;
+			// 从当前真实渲染高度起步，避免移动端初始 64dvh 拖动瞬间跳变
+			const renderedH = ref.current ? Math.round(ref.current.getBoundingClientRect().height) : 0;
+			const startH = renderedH >= MIN_H ? renderedH : (height ?? DEFAULT_H);
 			const ceil = maxHeight();
 			let last = startH;
 			el.setPointerCapture(e.pointerId);
@@ -112,7 +116,10 @@ export function BottomDock({
 	);
 
 	const onGripDoubleClick = useCallback(() => {
-		setHeight((h) => (h > DEFAULT_H + 40 ? DEFAULT_H : Math.round(maxHeight() * 0.82)));
+		setHeight((h) => {
+			const cur = h ?? (ref.current ? Math.round(ref.current.getBoundingClientRect().height) : DEFAULT_H);
+			return cur > DEFAULT_H + 40 ? DEFAULT_H : Math.round(maxHeight() * 0.82);
+		});
 	}, [maxHeight]);
 
 	if (tabs.length === 0) return null;
@@ -123,7 +130,7 @@ export function BottomDock({
 			className={`term-drawer bottom-dock${open ? "" : " closed"}${open && collapsed ? " collapsed" : ""}${
 				dragging ? " dragging" : ""
 			}`}
-			style={{ "--td-h": `${Math.round(height)}px` } as React.CSSProperties}
+			style={height !== null ? ({ "--td-h": `${Math.round(height)}px` } as React.CSSProperties) : undefined}
 			aria-label={active?.label ?? t("terminal")}
 			aria-expanded={open}
 		>

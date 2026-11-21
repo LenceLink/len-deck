@@ -1899,22 +1899,115 @@ export const LeftPanel = memo(function LeftPanel({
 		}
 	};
 
-	const projectMenuAvailable = contextMenuItems(uiContextProject ?? []).length > 0;
+	const projectLongPressTimerRef = useRef<number | null>(null);
+	const projectLongPressStartRef = useRef<{ x: number; y: number } | null>(null);
+	const projectLongPressOpenedAtRef = useRef(0);
+	const clearProjectLongPress = useCallback(() => {
+		if (projectLongPressTimerRef.current !== null) {
+			window.clearTimeout(projectLongPressTimerRef.current);
+			projectLongPressTimerRef.current = null;
+		}
+		projectLongPressStartRef.current = null;
+	}, []);
+	useEffect(() => clearProjectLongPress, [clearProjectLongPress]);
+
+	const openProjectMenuAt = useCallback(
+		(x: number, y: number, project: ProjectSummary) => {
+			const pNorm = normalizeSessionPathKey(project.path);
+			const isActive = normalizeSessionPathKey(cwd) === pNorm;
+			const isExpanded = expandedProjects.has(pNorm);
+			const sbx = project.sandbox;
+			const hostEntries: UiSlotEntry[] = [
+				createHostSlotEntry({
+					id: "host:project-new-chat",
+					slot: "contextmenu.project",
+					label: t("newChat"),
+					order: 10,
+				}),
+				...(!isActive
+					? [
+							createHostSlotEntry({
+								id: "host:project-switch",
+								slot: "contextmenu.project",
+								label: t("openProject"),
+								order: 15,
+							}),
+						]
+					: []),
+				createHostSlotEntry({
+					id: "host:project-toggle",
+					slot: "contextmenu.project",
+					label: isExpanded ? t("collapseSection") : t("expandSection"),
+					order: 20,
+				}),
+				createHostSlotEntry({
+					id: "host:project-copy-path",
+					slot: "contextmenu.project",
+					label: t("copyPath"),
+					order: 25,
+				}),
+				createHostSlotEntry({
+					id: "host:project-remove",
+					slot: "contextmenu.project",
+					label: sbx ? t("sandboxActionDestroy") : t("deleteProject"),
+					order: 30,
+				}),
+			];
+			const entries = [...hostEntries, ...(uiContextProject ?? [])];
+			if (contextMenuItems(entries).length === 0) return;
+			openContextMenu({
+				x,
+				y,
+				slot: "contextmenu.project",
+				target: { id: project.path, kind: "project", label: sbx ? sbx.name : projectName(project.path) },
+				entries,
+				onHostAction: (entry) => {
+					if (entry.id === "host:project-new-chat") {
+						panelSend({ type: "new_chat", cwd: project.path });
+						focusComposer();
+						return;
+					}
+					if (entry.id === "host:project-switch") {
+						panelSend({ type: "set_cwd", path: project.path });
+						setExpandedProjects((prev) => {
+							if (prev.has(pNorm)) return prev;
+							const next = new Set(prev);
+							next.add(pNorm);
+							return next;
+						});
+						return;
+					}
+					if (entry.id === "host:project-toggle") {
+						toggleProjectExpand(project.path);
+						return;
+					}
+					if (entry.id === "host:project-copy-path") {
+						navigator.clipboard?.writeText(project.path).catch(() => {});
+						return;
+					}
+					if (entry.id === "host:project-remove") {
+						clearLastCwdIfMatches(project.path);
+						clearCachedProject(project.path);
+						panelSend(
+							sbx ? { type: "destroy_sandbox", path: project.path } : { type: "remove_project", path: project.path },
+						);
+					}
+				},
+			});
+		},
+		[cwd, expandedProjects, panelSend, t, toggleProjectExpand, uiContextProject],
+	);
+
 	const openProjectMenu = useCallback(
 		(e: React.MouseEvent, project: ProjectSummary) => {
 			if (isEditableTarget(e.target)) return;
-			if (!projectMenuAvailable) return;
 			e.preventDefault();
 			e.stopPropagation();
-			openContextMenu({
-				x: e.clientX,
-				y: e.clientY,
-				slot: "contextmenu.project",
-				target: { id: project.path, kind: "project", label: projectName(project.path) },
-				entries: uiContextProject ?? [],
-			});
+			// 触屏长按刚刚弹出菜单时忽略随后触发的原生 contextmenu，避免闪烁重开
+			if (Date.now() - projectLongPressOpenedAtRef.current < 600) return;
+			openProjectMenuAt(e.clientX, e.clientY, project);
 		},
-		[projectMenuAvailable, uiContextProject],
+		[openProjectMenuAt],
 	);
 
 	const delButton = (
@@ -3048,7 +3141,8 @@ export const LeftPanel = memo(function LeftPanel({
 										>
 											<div
 												className={`lp-row lp-project-head-row${active ? " active" : ""}${switching ? " switching" : ""}${isCollapsed ? " is-collapsed" : " is-expanded"}${hasRunning ? " has-running" : ""}${hasUnread ? " has-unread" : ""}`}
-												draggable={!switching}
+												// 移动端触屏禁用 HTML5 draggable，避免长按被浏览器劫持为拖拽导致无法弹出操作菜单
+												draggable={!switching && !(typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches)}
 												onDragStart={(e) => {
 													e.dataTransfer.effectAllowed = "move";
 													e.dataTransfer.setData("text/plain", p.path);
@@ -3060,6 +3154,36 @@ export const LeftPanel = memo(function LeftPanel({
 												}}
 												onMouseLeave={() => setConfirmDel((k) => (k === `proj:${p.path}` ? null : k))}
 												onContextMenu={(e) => openProjectMenu(e, p)}
+												onTouchStart={(e) => {
+													if (switching || e.touches.length !== 1) return;
+													const touch = e.touches[0];
+													clearProjectLongPress();
+													projectLongPressStartRef.current = { x: touch.clientX, y: touch.clientY };
+													projectLongPressTimerRef.current = window.setTimeout(() => {
+														projectLongPressTimerRef.current = null;
+														projectLongPressStartRef.current = null;
+														projectLongPressOpenedAtRef.current = Date.now();
+														navigator.vibrate?.(12);
+														openProjectMenuAt(touch.clientX, touch.clientY, p);
+													}, 480);
+												}}
+												onTouchMove={(e) => {
+													const start = projectLongPressStartRef.current;
+													if (!start || e.touches.length !== 1) return;
+													const touch = e.touches[0];
+													if (Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 10) {
+														clearProjectLongPress();
+													}
+												}}
+												onTouchEnd={clearProjectLongPress}
+												onTouchCancel={clearProjectLongPress}
+												onClickCapture={(e) => {
+													// 长按刚弹出菜单时拦截紧随其后的松手 click，避免误切目录
+													if (Date.now() - projectLongPressOpenedAtRef.current < 600) {
+														e.preventDefault();
+														e.stopPropagation();
+													}
+												}}
 											>
 												<button
 													type="button"
