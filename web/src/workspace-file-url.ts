@@ -16,13 +16,21 @@ export function isLoopbackAccess(
 export function isExternalOrProtocolLink(target: string): boolean {
 	if (!target) return true;
 	const t = target.trim();
-	if (!t || t.startsWith("#") || t.startsWith("?") || t.startsWith("//") || t.startsWith("pi-file://")) return true;
+	if (
+		!t ||
+		t.startsWith("#") ||
+		t.startsWith("?") ||
+		t.startsWith("//") ||
+		t.startsWith("pi-file://") ||
+		t.startsWith("pi-path://")
+	)
+		return true;
 	if (/^[a-z]:[\\/]/i.test(t) || /^file:\/\//i.test(t)) return false;
 	return /^[a-z][a-z\d+.-]*:/i.test(t);
 }
 
 export function markdownFileUrlTransform(url: string, key: string): string {
-	if ((key === "href" || key === "src") && /^(?:[a-z]:[\\/]|file:\/\/|pi-file:\/\/)/i.test(url)) {
+	if ((key === "href" || key === "src") && /^(?:[a-z]:[\\/]|file:\/\/|pi-file:\/\/|pi-path:\/\/)/i.test(url)) {
 		return url;
 	}
 	return defaultUrlTransform(url);
