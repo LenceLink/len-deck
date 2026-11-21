@@ -14,6 +14,7 @@ import {
 	FiMenu,
 	FiMessageSquare,
 	FiPlus,
+	FiRefreshCw,
 	FiSearch,
 	FiSettings,
 	FiSun,
@@ -1105,6 +1106,13 @@ export function BarItem({
 			labelText = named(t("settings"));
 			extraClasses = "chip";
 			onClick = () => onOpenSettings?.();
+			break;
+		case "host:reload":
+			iconNode = <FiRefreshCw className="bar-item-icon" />;
+			labelText = named(t("reloadPage"));
+			extraClasses = "chip";
+			tipOverride = t("reloadPageTip");
+			onClick = () => window.location.reload();
 			break;
 		case "host:plugins":
 			iconNode = <FiBox className="bar-item-icon" />;

@@ -268,6 +268,8 @@
 	"zenModeTip": "Focus mode (Alt+Z)",
 	"zenModeExit": "Exit focus mode",
 	"zenModeExitTip": "Exit focus mode (Alt+Z / Esc)",
+	"reloadPage": "Reload",
+	"reloadPageTip": "Reload current page",
 	"bgTasks": "Background tasks",
 	"bgTasksTip": "Servers the AI started in the background (npm run dev & etc.) — stop them individually or all at once; they survive the conversation",
 	"bgTasksEmpty": "No background tasks",

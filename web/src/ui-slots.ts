@@ -373,6 +373,16 @@ export const BUILTIN_UI_ITEMS: BuiltinUiItem[] = [
 		align: "end",
 	},
 	{
+		id: "host:reload",
+		slot: "topbar.primary",
+		labelKey: "reloadPage",
+		icon: "refresh",
+		kind: "action",
+		order: 61,
+		group: "system",
+		align: "end",
+	},
+	{
 		id: "host:language",
 		slot: "topbar.primary",
 		labelKey: "language",

@@ -24,6 +24,7 @@ import {
 	FiSearch,
 	FiSun,
 	FiPlus,
+	FiRefreshCw,
 	FiSettings,
 	FiLayers,
 	FiTerminal,
@@ -290,6 +291,7 @@ export function TopBar({
 		"host:zen-mode",
 		"host:device-center",
 		"host:settings",
+		"host:reload",
 		"host:language",
 		"host:theme",
 		"host:update",
@@ -363,6 +365,9 @@ export function TopBar({
 				return true;
 			case "host:settings":
 				onOpenSettings();
+				return true;
+			case "host:reload":
+				window.location.reload();
 				return true;
 			case "host:plugins":
 				setPluginMenuAnchor(
@@ -1029,6 +1034,18 @@ export function TopBar({
 			>
 				<FiFeather />
 				<span className="chip-sub">{t("zenMode")}</span>
+			</button>
+		),
+		"host:reload": (
+			<button
+				type="button"
+				className="chip"
+				data-tip={t("reloadPageTip")}
+				aria-label={t("reloadPage")}
+				onClick={() => window.location.reload()}
+			>
+				<FiRefreshCw />
+				<span className="chip-sub">{t("reloadPage")}</span>
 			</button>
 		),
 		"host:device-center": (
@@ -1699,29 +1716,6 @@ export function TopBar({
 					<Fragment key={it.id}>{it.node}</Fragment>
 				))}
 			</div>
-			{/* 顶栏右侧快捷刷新页面按钮（位于下拉菜单左侧） */}
-			<button
-				type="button"
-				className="chip"
-				data-tip="刷新页面 / Reload"
-				title="刷新页面 / Reload"
-				onClick={() => window.location.reload()}
-			>
-				<svg
-					viewBox="0 0 24 24"
-					width={16}
-					height={16}
-					className="bar-item-icon"
-					fill="none"
-					stroke="currentColor"
-					strokeWidth={2}
-					strokeLinecap="round"
-					strokeLinejoin="round"
-				>
-					<path d="M21 12a9 9 0 1 1-2.64-6.36" />
-					<polyline points="21 3 21 9 15 9" />
-				</svg>
-			</button>
 			{(overflowMenuItems.length > 0 || flowItems.length > 0) && (
 				<div className="plugin-topbar-more">
 					<button
