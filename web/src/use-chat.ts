@@ -13,6 +13,7 @@ import { appUrl, appWsUrl } from "./base-url";
 import { isMobileRuntime } from "./mobile-runtime";
 import { handleNativeCliEvent, resolveNativeCliControlResult } from "./native-cli-events";
 import { notifySessionSwitch } from "./composer-bridge";
+import { openFilePreview } from "./file-preview-bridge";
 import { useT } from "./i18n";
 import type { MessageKey } from "./i18n/catalog";
 import { phoneHost } from "./phone-control";
@@ -1542,10 +1543,13 @@ export function reducer(state: ChatState, action: Action): ChatState {
 }
 
 const CLIENT_ID_KEY = "pi-web-client-id";
+const LAST_CLIENT_ID_KEY = "pi-web-last-client-id";
 const WINDOW_NAME_PREFIX = "pi-web-client-id:";
 const WINDOW_NAME_PI_CID = "__PI_CID__:";
 
 let cachedClientId: string | null = null;
+// 新标签页/新会话若 sessionStorage 与 window.name 均无 clientId，尝试携带上次的 clientId 以便服务端恢复
+let resumeClientId: string | null = null;
 
 function readStoredClientId(): string | null {
 	try {
@@ -1592,12 +1596,32 @@ function persistClientId(id: string): void {
 			sessionStorage.setItem(CLIENT_ID_KEY, id);
 		}
 	} catch {}
+
+	try {
+		if (typeof localStorage !== "undefined") {
+			localStorage.setItem(LAST_CLIENT_ID_KEY, id);
+		}
+	} catch {}
+}
+
+/** 采纳服务端 ready 返回的 clientId，写回 sessionStorage 与 localStorage 并清空一次性 resumeClientId */
+function adoptClientId(id: unknown): void {
+	if (typeof id === "string" && id) {
+		cachedClientId = id;
+		persistClientId(id);
+	}
+	resumeClientId = null;
 }
 
 export function getClientId(): string {
 	if (cachedClientId) return cachedClientId;
 	let id = readStoredClientId();
 	if (!id) {
+		try {
+			if (typeof localStorage !== "undefined") {
+				resumeClientId = localStorage.getItem(LAST_CLIENT_ID_KEY) || null;
+			}
+		} catch {}
 		id = randomUuid();
 	}
 	persistClientId(id);
@@ -1607,6 +1631,7 @@ export function getClientId(): string {
 
 export function _resetClientIdCacheForTest(): void {
 	cachedClientId = null;
+	resumeClientId = null;
 }
 
 const LAST_CWD_KEY = "pi-web-last-cwd";
@@ -2216,10 +2241,13 @@ export function useChat() {
 			dispatch({ type: "status", status: "open" });
 			lastBeatRef.current = Date.now();
 			helloSentAt = performance.now();
+			const cid = getClientId();
+			const resumeCid = resumeClientId && resumeClientId !== cid ? resumeClientId : undefined;
 			ws.send(
 				JSON.stringify({
 					type: "hello",
-					clientId: getClientId(),
+					clientId: cid,
+					...(resumeCid ? { resumeClientId: resumeCid } : {}),
 					locale: readUiLocale(),
 				} satisfies ClientMessage),
 			);
@@ -2258,6 +2286,7 @@ export function useChat() {
 			switch (msg.type) {
 				case "ready": {
 					retryRef.current = 0;
+					adoptClientId((msg as { clientId?: string }).clientId);
 					const mine = typeof __BUILD_ID__ !== "undefined" ? __BUILD_ID__ : "";
 					const autoReload = chatApi.current.chat.settings?.autoReload ?? true;
 					if (!isMobileRuntime() && autoReload && msg.buildId && mine && msg.buildId !== mine) {
@@ -2457,6 +2486,14 @@ export function useChat() {
 					break;
 				case "file_content":
 					dispatch({ type: "file_content", content: msg });
+					break;
+				case "open_path_result":
+					// 服务端解析 Markdown 链接目标后，文件打开预览，目录切到右侧文件面板对应路径
+					if (msg.kind === "file") {
+						openFilePreview({ path: msg.path, name: msg.name });
+					} else if (msg.kind === "dir") {
+						window.dispatchEvent(new CustomEvent("pi-open-dir", { detail: { path: msg.path } }));
+					}
 					break;
 				case "models":
 					dispatch({ type: "models", models: msg.models, loading: false });

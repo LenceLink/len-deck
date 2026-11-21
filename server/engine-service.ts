@@ -145,6 +145,7 @@ export interface DispatchSession {
 	copyEntry(src: string, destDir: string, move?: boolean): Promise<void>;
 	revealEntry(path: string): Promise<void>;
 	openDefaultEntry(path: string): Promise<void>;
+	openPath?(path: string): Promise<void>;
 	listModels(): Promise<void>;
 	setModel(modelId: string): Promise<void>;
 	setDefaultModel?(modelId: string): Promise<void>;

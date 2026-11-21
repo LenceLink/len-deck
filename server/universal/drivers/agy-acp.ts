@@ -1,0 +1,1338 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import {
+	copyFileSync,
+	existsSync,
+	linkSync,
+	lstatSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { resolveEngineCliLaunch } from "../../engine-cli.js";
+import type { PromptAttachment, QuickAskMessage, SlashCommandInfo } from "../../protocol.js";
+import { quickAskAttachmentText } from "../../quick-ask-context.js";
+import { BaseAgentDriver, type AgentCapabilities, type AgentEventSink, type AgentTurnMeta } from "../driver-base.js";
+import {
+	isAgyReviewAutoApproveEnabled,
+	maybeCleanupAfterAgyTurn,
+	registerBillionContextDriver,
+	resolveAgyProxyEnv,
+} from "../billion-context-proxy.js";
+import { findLatestReadFileOutput, findLatestUnclosedGenericOutput } from "../agy-session-sync.js";
+import { decodeInlineImage, describeCliAttachment } from "../universal-attachments.js";
+import {
+	AgyDriver,
+	cleanAgyToolOutput,
+	probeAgy,
+	type AgyCompactResult,
+	type AgyDriverOptions,
+	type AgySlashCommandContext,
+} from "./agy.js";
+
+// 支持传给 ACP thought_level 的推理深度集合（max 映射为 xhigh）
+const ACP_EFFORT_LEVELS = new Set(["low", "medium", "high", "xhigh", "max"]);
+const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+const RPC_TIMEOUT_MS = 30 * 1000;
+
+// pi-web-ui 自身管理状态或已有专门实现的斜杠命令，不交给 ACP 原生透传以免冲突
+const PI_OWNED_SLASH = new Set([
+	"new",
+	"name",
+	"model",
+	"compact",
+	"usage",
+	"cwd",
+	"plan",
+	"thinking",
+	"resume",
+	"reload",
+	"help",
+	"copy",
+	"subagent",
+	"pi-web-ui:quit",
+]);
+
+// 预置 agy acp 已知原生命令（在首次连接尚未收到 available_commands_update 前立即可供补全）
+const DEFAULT_ACP_SLASH_COMMANDS: ReadonlyArray<readonly [string, string, string]> = [
+	["goal", "持续执行直到目标完成", "Run until the specified goal is completely finished."],
+	["schedule", "创建定时任务或一次性定时器", "Run an instruction on a recurring schedule or as a one-time timer."],
+	["browser", "调用浏览器子智能体执行网页任务", "Invoke a browser agent for web tasks."],
+	["grill-me", "通过多轮访谈对齐方案细节", "Interview me to align on a plan."],
+	["teamwork", "派发智能体团队协作处理复杂项目", "Invoke a team of agents to autonomously tackle large projects."],
+	["learn", "复盘并沉淀可复用技能或规则", "Reflect on recent successes or corrections to capture reusable skills or rules."],
+	["boost", "调用 Boost 多智能体编排器处理复杂任务", "Invoke the Boost multi-agent orchestrator for complex tasks."],
+	["swarm", "并行启动多智能体协作群组", "Run a swarm of parallel agents collaborating on a shared board."],
+	["run-workflow", "运行 Python 多智能体编排工作流", "Run a dynamic Python workflow orchestrating many agents."],
+	["agy-customizations", "Antigravity 自定义系统（技能/规则/插件/MCP）参考", "Guide and reference for Antigravity Customizations."],
+	["antigravity-guide", "Antigravity CLI/IDE/SDK 使用指南", "Guide and sitemap for Google Antigravity."],
+	["video-transcribe", "提取在线或本地音视频逐字稿与文案", "Extract transcript/subtitles from video URLs or local media files."],
+];
+
+interface PendingRpcEntry {
+	resolve: (result: unknown) => void;
+	reject: (err: Error) => void;
+	timer: ReturnType<typeof setTimeout> | null;
+}
+
+interface AcpPermissionOption {
+	kind?: string;
+	optionId?: string;
+}
+
+interface AcpSlashCommandEntry {
+	name?: unknown;
+	description?: unknown;
+}
+
+interface AcpContentBlock {
+	type: "text" | "image";
+	text?: string;
+	data?: string;
+	mimeType?: string;
+}
+
+interface AcpToolOutputObject {
+	output?: unknown;
+	error?: unknown;
+	exit_code?: number;
+}
+
+interface AcpSessionUpdate {
+	sessionUpdate?: string;
+	availableCommands?: AcpSlashCommandEntry[];
+	content?:
+		| { text?: string }
+		| Array<{ text?: string; content?: { text?: string } }>;
+	toolCallId?: string;
+	name?: string;
+	title?: string;
+	kind?: string;
+	status?: string;
+	args?: Record<string, unknown>;
+	rawInput?: Record<string, unknown>;
+	rawOutput?: string | AcpToolOutputObject | unknown;
+	used?: number;
+	size?: number;
+}
+
+interface AcpJsonRpcMessage {
+	id?: number | string;
+	method?: string;
+	result?: unknown;
+	error?: { message?: string };
+	params?: {
+		sessionId?: string;
+		options?: AcpPermissionOption[];
+		update?: AcpSessionUpdate;
+	};
+}
+
+interface AcpPromptResponse {
+	usage?: {
+		inputTokens?: number;
+		outputTokens?: number;
+		cachedReadTokens?: number;
+		totalTokens?: number;
+	};
+}
+
+interface AcpActiveTurn {
+	seq?: number;
+	sessionId: string;
+	sink: AgentEventSink | null;
+	aborted: boolean;
+	completed: boolean;
+	hadText: boolean;
+	contextTokens?: number;
+	contextWindow?: number;
+	promptRpcId?: number;
+	seenToolStarts: Set<string>;
+	seenToolEnds: Set<string>;
+	pendingToolOutputs: Map<string, string>;
+	resolve?: () => void;
+}
+
+export interface AgyAcpEphemeralPromptParams {
+	messages: QuickAskMessage[];
+	model?: string | null;
+	thinkingLevel?: string;
+	systemPrompt?: string;
+	signal?: AbortSignal;
+	onDelta?: (delta: string) => void;
+}
+
+/**
+ * 探测 Antigravity ACP 引擎（底层共用 agy 二进制）
+ */
+export async function probeAgyAcp(
+	executablePath?: string,
+): Promise<{ installed: boolean; version?: string; error?: string }> {
+	return probeAgy(executablePath);
+}
+
+/**
+ * 从 ACP tool_call_update 事件中提取可读的工具输出文本
+ */
+function extractAcpToolOutput(update: AcpSessionUpdate | null | undefined): string {
+	if (update?.rawOutput !== undefined) {
+		if (typeof update.rawOutput === "string") return cleanAgyToolOutput(update.rawOutput);
+		if (update.rawOutput && typeof update.rawOutput === "object") {
+			const obj = update.rawOutput as AcpToolOutputObject;
+			if (typeof obj.output === "string") return cleanAgyToolOutput(obj.output);
+			if (typeof obj.error === "string") return cleanAgyToolOutput(obj.error);
+		}
+	}
+	if (Array.isArray(update?.content)) {
+		const parts: string[] = [];
+		for (const item of update.content) {
+			const text = item?.content?.text ?? item?.text;
+			if (typeof text === "string" && text.length > 0) {
+				parts.push(text);
+			}
+		}
+		if (parts.length > 0) {
+			return cleanAgyToolOutput(parts.join("\n"));
+		}
+	}
+	if (update?.rawOutput !== undefined) {
+		try {
+			return JSON.stringify(update.rawOutput);
+		} catch {}
+	}
+	return "";
+}
+
+/**
+ * Antigravity ACP 驱动（通过常驻 `agy acp --stdio` JSON-RPC 2.0 通信）
+ * 与现有 stream-json 驱动（AgyDriver）并行保留，互不干扰。
+ */
+export class AgyAcpDriver extends BaseAgentDriver {
+	readonly id = "agy-acp";
+	readonly name = "Antigravity (ACP)";
+	readonly capabilities: AgentCapabilities = {
+		supportsTreeFork: false,
+		supportsHistoryEdit: false,
+		supportsToolPromptOverride: false,
+		supportsModelSwitch: true,
+		supportsThinkingLevels: true,
+		supportsAskUser: false,
+	};
+	executablePath?: string;
+	extraArgs: string[];
+	currentModel = "default";
+	currentThinkingLevel = "off";
+	activeSessionId: string | null = null;
+
+	// 常驻 ACP 子进程与 JSON-RPC 状态
+	activeProcess: ChildProcess | null = null;
+	initPromise: Promise<unknown> | null = null;
+	nextRpcId = 1;
+	pendingRpcs = new Map<number | string, PendingRpcEntry>();
+	idleTimer: ReturnType<typeof setTimeout> | null = null;
+	compactingPromise: Promise<AgyCompactResult> | null = null;
+	activeStderr = "";
+
+	// 当前进程中已加载的 ACP 会话状态，避免重复加载与重复设置模型
+	loadedSessionId: string | null = null;
+	loadedCwd = "";
+	appliedModelId = "";
+	appliedEffort = "";
+
+	// 当前活跃回合映射表（sessionId -> turn），支持同一常驻 ACP 进程内主会话与临时会话并发隔离
+	turnSeq = 0;
+	activeTurns = new Map<string, AcpActiveTurn>();
+	mainTurnSessionId: string | null = null;
+
+	// ACP 原生斜杠命令列表（name -> { zh, en }）及变更标记
+	nativeSlashCommands = new Map<string, { zh: string; en: string }>(
+		DEFAULT_ACP_SLASH_COMMANDS.map(([name, zh, en]) => [name, { zh, en }]),
+	);
+	slashCommandsChanged = false;
+	lastContextWindow = 0;
+	activeProxyKey = "";
+	activeReviewAutoApprove = false;
+	unregisterProxyDriver: (() => void) | null = null;
+
+	constructor(cwd: string, options: AgyDriverOptions = {}) {
+		super(cwd);
+		this.executablePath = options.executablePath;
+		this.extraArgs = options.extraArgs ?? [];
+		this.unregisterProxyDriver = registerBillionContextDriver(this);
+	}
+
+	hasActiveTurn(): boolean {
+		return this.activeTurns.size > 0;
+	}
+
+	getActiveProxyKey(): string {
+		return this.activeProxyKey;
+	}
+
+	getActiveReviewAutoApprove(): boolean {
+		return this.activeReviewAutoApprove;
+	}
+
+	override setCwd(cwd: string): void {
+		if (this.cwd !== cwd) {
+			super.setCwd(cwd);
+			// 切换工作目录后下次发消息按新 cwd 新建或恢复会话
+			this.loadedSessionId = null;
+			this.appliedModelId = "";
+			this.appliedEffort = "";
+		}
+	}
+
+	async createSession(): Promise<string> {
+		this.activeSessionId = null;
+		this.loadedSessionId = null;
+		this.appliedModelId = "";
+		this.appliedEffort = "";
+		return "";
+	}
+
+	async resumeSession(sessionId: string): Promise<void> {
+		const nextId = sessionId || null;
+		if (nextId !== this.activeSessionId) {
+			this.activeSessionId = nextId;
+			if (nextId !== this.loadedSessionId) {
+				this.appliedModelId = "";
+				this.appliedEffort = "";
+			}
+		}
+	}
+
+	getActiveSessionId(): string | null {
+		return this.activeSessionId;
+	}
+
+	getSessionId(): string | null {
+		return this.activeSessionId;
+	}
+
+	restoreSession(sessionId: string): void {
+		void this.resumeSession(sessionId);
+	}
+
+	resetSession(): void {
+		this.activeSessionId = null;
+		this.loadedSessionId = null;
+		this.appliedModelId = "";
+		this.appliedEffort = "";
+	}
+
+	dispose(): void {
+		this.clearIdleTimer();
+		this.unregisterProxyDriver?.();
+		this.unregisterProxyDriver = null;
+		void this.abort();
+		this.stopPersistentProcess();
+	}
+
+	override setThinkingLevel(level: string): void {
+		this.currentThinkingLevel = level || "off";
+	}
+
+	override getSupportedThinkingLevels(_modelId?: string): string[] {
+		return ["off", "low", "medium", "high", "xhigh", "max"];
+	}
+
+	override async setModel(modelId: string): Promise<void> {
+		const next = modelId || "default";
+		if (this.currentModel !== next) {
+			this.currentModel = next;
+			this.lastContextWindow = 0;
+		}
+	}
+
+	getContextWindow(): number | undefined {
+		return this.lastContextWindow > 0 ? this.lastContextWindow : undefined;
+	}
+
+	override async listModels(): Promise<Array<{ id: string; name: string }>> {
+		return AgyDriver.prototype.listModels.call(this as unknown as AgyDriver);
+	}
+
+	/**
+	 * 返回供 Web UI `/` 自动补全展示的 ACP 原生命令与技能
+	 */
+	override async getSlashCommands(): Promise<SlashCommandInfo[]> {
+		const list: SlashCommandInfo[] = [
+			{
+				name: "usage",
+				description: "查看当前 Antigravity 模型配额与重置时间",
+				descriptionEn: "Show current Antigravity model quota & reset times",
+				source: "builtin",
+			},
+		];
+		for (const [name, desc] of this.nativeSlashCommands) {
+			if (PI_OWNED_SLASH.has(name)) continue;
+			list.push({
+				name,
+				description: desc.zh || desc.en || "Antigravity ACP 原生命令",
+				descriptionEn: desc.en || desc.zh || "Antigravity ACP command",
+				source: "extension",
+			});
+		}
+		return list;
+	}
+
+	/**
+	 * 复用 AgyDriver 处理 /usage 等本地快速查询斜杠命令
+	 */
+	override async execSlashCommand(
+		name: string,
+		args: string,
+		context?: AgySlashCommandContext,
+	): Promise<boolean> {
+		return AgyDriver.prototype.execSlashCommand.call(this as unknown as AgyDriver, name, args, context);
+	}
+
+	/**
+	 * 声明哪些斜杠命令由 agy acp 原生解析执行（跳过 pi-web-ui 本地拦截）
+	 */
+	override handlesNativeSlashCommand(name: string): boolean {
+		if (PI_OWNED_SLASH.has(name)) return false;
+		return this.nativeSlashCommands.has(name);
+	}
+
+	override consumeSlashCommandsChanged(): boolean {
+		const changed = this.slashCommandsChanged;
+		this.slashCommandsChanged = false;
+		return changed;
+	}
+
+	noteSessionId(sessionId: unknown, sink: AgentEventSink | null): void {
+		return AgyDriver.prototype.noteSessionId.call(this as unknown as AgyDriver, sessionId, sink);
+	}
+
+	buildPrompt(prompt: string, attachments?: PromptAttachment[]): string {
+		return AgyDriver.prototype.buildPrompt.call(this as unknown as AgyDriver, prompt, attachments);
+	}
+
+	/** 构造发送给 ACP session/prompt 的内容块（支持内联图片与其余附件说明） */
+	buildPromptBlocks(prompt: string, attachments?: PromptAttachment[]): AcpContentBlock[] {
+		const notes: string[] = [];
+		const imageBlocks: AcpContentBlock[] = [];
+		for (const att of attachments ?? []) {
+			const image = decodeInlineImage(att);
+			if (image) {
+				imageBlocks.push({ type: "image", data: image.data, mimeType: image.mimeType });
+				continue;
+			}
+			const note = describeCliAttachment(att);
+			if (note) {
+				notes.push(note);
+			}
+		}
+		const effectivePrompt = notes.length > 0 ? `${prompt}\n\n[Attachments]\n${notes.join("\n")}` : prompt;
+		return [{ type: "text", text: effectivePrompt }, ...imageBlocks];
+	}
+
+	clearIdleTimer(): void {
+		if (this.idleTimer) {
+			clearTimeout(this.idleTimer);
+			this.idleTimer = null;
+		}
+	}
+
+	scheduleIdleTimer(): void {
+		this.clearIdleTimer();
+		this.idleTimer = setTimeout(() => {
+			this.idleTimer = null;
+			if (this.activeTurns.size === 0) {
+				this.stopPersistentProcess();
+			}
+		}, IDLE_TIMEOUT_MS);
+		this.idleTimer.unref?.();
+	}
+
+	/**
+	 * 清理当前所有未完成的 RPC 请求与常驻 ACP 子进程
+	 */
+	stopPersistentProcess(): void {
+		this.clearIdleTimer();
+		const proc = this.activeProcess;
+		this.activeProcess = null;
+		this.initPromise = null;
+		this.activeProxyKey = "";
+		this.activeReviewAutoApprove = false;
+		this.loadedSessionId = null;
+		this.loadedCwd = "";
+		this.appliedModelId = "";
+		this.appliedEffort = "";
+		this.mainTurnSessionId = null;
+
+		for (const [, entry] of this.pendingRpcs) {
+			if (entry.timer) clearTimeout(entry.timer);
+			entry.reject(new Error("Antigravity ACP 进程已停止"));
+		}
+		this.pendingRpcs.clear();
+
+		for (const turn of this.activeTurns.values()) {
+			turn.resolve?.();
+		}
+		this.activeTurns.clear();
+
+		if (!proc) return;
+		try {
+			if (proc.stdin && !proc.stdin.destroyed) {
+				proc.stdin.end();
+			}
+		} catch {}
+
+		const killTimer = setTimeout(() => {
+			try {
+				if (proc.exitCode === null && !proc.killed) {
+					if (process.platform === "win32") {
+						if (proc.pid !== undefined) {
+							spawn("taskkill", ["/pid", String(proc.pid), "/t", "/f"], { windowsHide: true });
+						}
+					} else if (proc.pid !== undefined) {
+						try {
+							process.kill(-proc.pid, "SIGTERM");
+						} catch {
+							proc.kill("SIGTERM");
+						}
+					} else {
+						proc.kill("SIGTERM");
+					}
+				}
+			} catch {}
+		}, 1500);
+		killTimer.unref?.();
+	}
+
+	/**
+	 * 向常驻 ACP 进程发送 JSON-RPC 通知（无须等待响应）
+	 */
+	sendNotification(proc: ChildProcess | null, method: string, params?: Record<string, unknown>): void {
+		if (!proc?.stdin?.writable) return;
+		try {
+			proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n");
+		} catch {}
+	}
+
+	/**
+	 * 向常驻 ACP 进程发送 JSON-RPC 请求并等待响应
+	 */
+	sendRpc<T = unknown>(
+		proc: ChildProcess | null,
+		method: string,
+		params?: Record<string, unknown>,
+		timeoutMs: number = RPC_TIMEOUT_MS,
+	): Promise<T> {
+		if (!proc?.stdin?.writable) {
+			return Promise.reject(new Error("Antigravity ACP stdin 不可写"));
+		}
+		const stdin = proc.stdin;
+		const id = this.nextRpcId++;
+		return new Promise<T>((resolve, reject) => {
+			const timer =
+				timeoutMs > 0
+					? setTimeout(() => {
+							if (this.pendingRpcs.delete(id)) {
+								reject(new Error(`ACP 请求超时 (${method})`));
+							}
+						}, timeoutMs)
+					: null;
+			timer?.unref?.();
+			this.pendingRpcs.set(id, {
+				resolve: (val) => resolve(val as T),
+				reject,
+				timer,
+			});
+			try {
+				stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+			} catch (err) {
+				if (timer) clearTimeout(timer);
+				this.pendingRpcs.delete(id);
+				reject(err instanceof Error ? err : new Error(String(err)));
+			}
+		});
+	}
+
+	/**
+	 * 准备隔离的审核模式配置目录（保留原目录登录态与会话数据，仅覆写 settings.json 为 request-review）
+	 */
+	prepareAgyReviewConfigDir(): string {
+		const reviewAppDataDir = "antigravity-cli-review";
+		const srcDir = join(homedir(), ".gemini", "antigravity-cli");
+		const destDir = join(homedir(), ".gemini", reviewAppDataDir);
+		mkdirSync(destDir, { recursive: true });
+		const validNames = new Set(["settings.json", "cli.log"]);
+		if (existsSync(srcDir)) {
+			const entries = readdirSync(srcDir, { withFileTypes: true });
+			for (const entry of entries) {
+				if (entry.name === "settings.json" || entry.name === "cli.log") continue;
+				validNames.add(entry.name);
+				const srcPath = join(srcDir, entry.name);
+				const destPath = join(destDir, entry.name);
+				let hasDest = false;
+				try {
+					lstatSync(destPath);
+					hasDest = true;
+				} catch {
+					hasDest = false;
+				}
+				if (hasDest && !existsSync(destPath)) {
+					rmSync(destPath, { recursive: true, force: true });
+					hasDest = false;
+				}
+				if (!hasDest) {
+					if (entry.isDirectory()) {
+						symlinkSync(srcPath, destPath, process.platform === "win32" ? "junction" : "dir");
+					} else if (process.platform === "win32") {
+						try {
+							symlinkSync(srcPath, destPath, "file");
+						} catch {
+							try {
+								linkSync(srcPath, destPath);
+							} catch {
+								copyFileSync(srcPath, destPath);
+							}
+						}
+					} else {
+						symlinkSync(srcPath, destPath);
+					}
+				}
+			}
+			for (const existing of readdirSync(destDir)) {
+				if (!validNames.has(existing)) {
+					rmSync(join(destDir, existing), { recursive: true, force: true });
+				}
+			}
+		}
+		let baseSettings: Record<string, unknown> = {};
+		const srcSettingsPath = join(srcDir, "settings.json");
+		if (existsSync(srcSettingsPath)) {
+			try {
+				const parsed: unknown = JSON.parse(readFileSync(srcSettingsPath, "utf-8"));
+				if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+					baseSettings = parsed as Record<string, unknown>;
+				}
+			} catch {}
+		}
+		const nextSettingsText = JSON.stringify({ ...baseSettings, toolPermission: "request-review" }, null, 2) + "\n";
+		const destSettingsPath = join(destDir, "settings.json");
+		let prevSettingsText = "";
+		if (existsSync(destSettingsPath)) {
+			try {
+				prevSettingsText = readFileSync(destSettingsPath, "utf-8");
+			} catch {}
+		}
+		if (prevSettingsText !== nextSettingsText) {
+			writeFileSync(destSettingsPath, nextSettingsText, "utf-8");
+		}
+		return reviewAppDataDir;
+	}
+
+	/**
+	 * 确保常驻 ACP 子进程已启动并完成 initialize 握手
+	 */
+	async ensureAcpReady(): Promise<ChildProcess> {
+		const proxyCfg = await resolveAgyProxyEnv();
+		const reviewAutoApprove = isAgyReviewAutoApproveEnabled();
+		const existing = this.activeProcess;
+		if (
+			existing &&
+			existing.exitCode === null &&
+			!existing.killed &&
+			existing.stdin?.writable &&
+			this.initPromise &&
+			this.activeProxyKey === proxyCfg.proxyKey &&
+			this.activeReviewAutoApprove === reviewAutoApprove
+		) {
+			await this.initPromise;
+			if (
+				this.activeProcess === existing &&
+				existing.exitCode === null &&
+				this.activeProxyKey === proxyCfg.proxyKey &&
+				this.activeReviewAutoApprove === reviewAutoApprove
+			) {
+				return existing;
+			}
+		}
+		if (existing) {
+			this.stopPersistentProcess();
+		}
+
+		const args = reviewAutoApprove
+			? ["acp", "--stdio", "--app-data-dir", this.prepareAgyReviewConfigDir(), ...this.extraArgs]
+			: ["acp", "--stdio", "--dangerously-skip-permissions", ...this.extraArgs];
+		const launch = resolveEngineCliLaunch("agy", {
+			executablePath: this.executablePath,
+			cwd: this.cwd,
+		});
+		const proc = spawn(launch.file, [...launch.args, ...args], {
+			cwd: this.cwd,
+			env: proxyCfg.env,
+			detached: process.platform !== "win32",
+			windowsHide: true,
+			stdio: ["pipe", "pipe", "pipe"],
+		});
+
+		this.activeProcess = proc;
+		this.activeProxyKey = proxyCfg.proxyKey;
+		this.activeReviewAutoApprove = reviewAutoApprove;
+		this.activeStderr = "";
+
+		if (proc.stdin) {
+			proc.stdin.on("error", () => {});
+		}
+
+		if (proc.stdout) {
+			const rl = createInterface({ input: proc.stdout, terminal: false });
+			rl.on("line", (line) => {
+				if (this.activeProcess !== proc) return;
+				const trimmed = line.trim();
+				if (!trimmed || !trimmed.startsWith("{")) return;
+				let msg: AcpJsonRpcMessage;
+				try {
+					msg = JSON.parse(trimmed) as AcpJsonRpcMessage;
+				} catch {
+					return;
+				}
+				this.handleAcpMessage(proc, msg);
+			});
+		}
+
+		if (proc.stderr) {
+			proc.stderr.on("data", (chunk: Buffer | string) => {
+				if (this.activeProcess !== proc) return;
+				const text = typeof chunk === "string" ? chunk : chunk.toString("utf-8");
+				this.activeStderr = (this.activeStderr + text).slice(-8000);
+			});
+		}
+
+		proc.on("error", (err) => {
+			if (this.activeProcess !== proc) return;
+			for (const turn of this.activeTurns.values()) {
+				if (!turn.aborted) {
+					turn.sink?.onError(`Antigravity ACP 启动失败: ${err.message}`);
+				}
+			}
+			this.stopPersistentProcess();
+		});
+
+		proc.on("close", (code) => {
+			if (this.activeProcess !== proc) return;
+			const stderrHint = this.activeStderr.trim();
+			if (code !== 0 && code !== null) {
+				for (const turn of this.activeTurns.values()) {
+					if (!turn.aborted && !turn.completed) {
+						turn.sink?.onError(
+							`Antigravity ACP 进程退出 (code ${code}): ${stderrHint || `Exit code ${code}`}`,
+						);
+					}
+				}
+			}
+			this.stopPersistentProcess();
+		});
+
+		this.initPromise = this.sendRpc(proc, "initialize", {
+			protocolVersion: 1,
+			clientCapabilities: {
+				fs: { readTextFile: false, writeTextFile: false },
+				terminal: false,
+			},
+			clientInfo: { name: "pi-web-ui", version: "1.0.0" },
+		}).catch((err) => {
+			if (this.activeProcess === proc) {
+				this.stopPersistentProcess();
+			}
+			throw err;
+		});
+
+		await this.initPromise;
+		return proc;
+	}
+
+	/**
+	 * 处理来自 ACP Server 的 JSON-RPC 响应、流式通知和权限请求
+	 */
+	handleAcpMessage(proc: ChildProcess, msg: AcpJsonRpcMessage): void {
+		// 1. JSON-RPC 响应（匹配待处理请求）
+		if (msg.id !== undefined && msg.method === undefined) {
+			const entry = this.pendingRpcs.get(msg.id);
+			if (!entry) return;
+			this.pendingRpcs.delete(msg.id);
+			if (entry.timer) clearTimeout(entry.timer);
+			if (msg.error) {
+				const errMsg = msg.error.message || JSON.stringify(msg.error);
+				entry.reject(new Error(errMsg));
+			} else {
+				entry.resolve(msg.result);
+			}
+			return;
+		}
+
+		// 2. Agent 发起的客户端请求（如工具权限确认，兜底自动放行）
+		if (msg.method && msg.id !== undefined) {
+			if (msg.method === "session/request_permission") {
+				const options = Array.isArray(msg.params?.options) ? msg.params.options : [];
+				const isAllow = (o: AcpPermissionOption) => {
+					const key = String(o.kind || o.optionId || "");
+					return !/reject|deny/i.test(key) && /(?:^|_)allow(?:_|$)/i.test(key);
+				};
+				const allowOpt =
+					options.find((o) => /^allow_always$/i.test(String(o.kind || o.optionId || ""))) ||
+					options.find((o) => /^allow_once$/i.test(String(o.kind || o.optionId || ""))) ||
+					options.find(isAllow);
+				if (proc.stdin?.writable && allowOpt?.optionId) {
+					try {
+						proc.stdin.write(
+							JSON.stringify({
+								jsonrpc: "2.0",
+								id: msg.id,
+								result: { outcome: { outcome: "selected", optionId: allowOpt.optionId } },
+							}) + "\n",
+						);
+					} catch {}
+				} else {
+					console.warn("[agy-acp] session/request_permission missing allow option:", JSON.stringify(options));
+				}
+			}
+			return;
+		}
+
+		// 3. 流式通知 session/update
+		if (msg.method === "session/update" && msg.params?.update) {
+			const update = msg.params.update;
+			// 先处理与单个回合无关的会话级命令列表更新（常在 session/new 或 session/resume 时推送）
+			if (update.sessionUpdate === "available_commands_update" && Array.isArray(update.availableCommands)) {
+				this.updateNativeSlashCommands(update.availableCommands);
+				return;
+			}
+			const sid = msg.params.sessionId;
+			let turn = sid ? this.activeTurns.get(sid) : undefined;
+			if (!turn && !sid && this.activeTurns.size === 1) {
+				turn = this.activeTurns.values().next().value;
+			}
+			if (!turn || turn.aborted) return;
+			this.dispatchSessionUpdate(update, turn);
+		}
+	}
+
+	/**
+	 * 根据 ACP 服务端推送更新原生斜杠命令缓存，并保留预置中文说明
+	 */
+	updateNativeSlashCommands(commands: AcpSlashCommandEntry[]): void {
+		const nextMap = new Map<string, { zh: string; en: string }>();
+		const presetZh = new Map<string, string>(DEFAULT_ACP_SLASH_COMMANDS.map(([name, zh]) => [name, zh]));
+		for (const cmd of commands) {
+			const name = typeof cmd?.name === "string" ? cmd.name.trim() : "";
+			if (!name || PI_OWNED_SLASH.has(name)) continue;
+			const en = typeof cmd?.description === "string" ? cmd.description.trim() : "";
+			const zh = presetZh.get(name) || en;
+			nextMap.set(name, { zh, en });
+		}
+		// 检查可见命令集合是否发生变化
+		let changed = nextMap.size !== this.nativeSlashCommands.size;
+		if (!changed) {
+			for (const [k, v] of nextMap) {
+				const prev = this.nativeSlashCommands.get(k);
+				if (!prev || prev.en !== v.en) {
+					changed = true;
+					break;
+				}
+			}
+		}
+		if (nextMap.size > 0) {
+			this.nativeSlashCommands = nextMap;
+			if (changed) {
+				this.slashCommandsChanged = true;
+			}
+		}
+	}
+
+	/**
+	 * 将 ACP session/update 事件映射为 UniversalSession sink 回调
+	 */
+	dispatchSessionUpdate(update: AcpSessionUpdate, turn: AcpActiveTurn): void {
+		const sink = turn.sink;
+		if (!sink) return;
+		const kind = String(update.sessionUpdate ?? "");
+
+		if (kind === "agent_thought_chunk") {
+			const text = !Array.isArray(update.content) ? update.content?.text : undefined;
+			if (typeof text === "string" && text.length > 0) {
+				sink.onThinkingDelta(text);
+			}
+			return;
+		}
+
+		if (kind === "agent_message_chunk") {
+			const text = !Array.isArray(update.content) ? update.content?.text : undefined;
+			if (typeof text === "string" && text.length > 0) {
+				turn.hadText = true;
+				sink.onTextDelta(text);
+			}
+			return;
+		}
+
+		if (kind === "tool_call") {
+			const callId = String(update.toolCallId ?? `acp_call_${Date.now()}`);
+			const toolName = String(update.name ?? update.title ?? "tool");
+			const args = update.args ?? update.rawInput ?? {};
+			if (!turn.seenToolStarts.has(callId)) {
+				turn.seenToolStarts.add(callId);
+				sink.onToolStart(callId, toolName, args);
+			}
+			return;
+		}
+
+		if (kind === "tool_call_update") {
+			const callId = String(update.toolCallId ?? "");
+			if (!callId) return;
+			const status = String(update.status ?? "");
+			if (status !== "completed" && status !== "failed") {
+				// 缓存中间状态（如转后台任务时的 taskId 与头部日志），避免轮次结束时丢失输出
+				const partial = extractAcpToolOutput(update);
+				if (partial) {
+					turn.pendingToolOutputs.set(callId, partial);
+				}
+				return;
+			}
+			if (!turn.seenToolStarts.has(callId)) {
+				turn.seenToolStarts.add(callId);
+				const toolName = String(update.name ?? update.title ?? "tool");
+				const args = update.args ?? update.rawInput ?? {};
+				sink.onToolStart(callId, toolName, args);
+			}
+			if (!turn.seenToolEnds.has(callId)) {
+				turn.seenToolEnds.add(callId);
+				let content = extractAcpToolOutput(update);
+				const toolName = String(update.name ?? update.title ?? "");
+				const isReadTool = toolName === "read_file" || update.kind === "read";
+				if (!content && status === "completed" && isReadTool && turn.sessionId) {
+					const toolArgs = update.args ?? update.rawInput ?? {};
+					content = findLatestReadFileOutput(turn.sessionId, toolArgs);
+					if (!content) {
+						const scheduleBackfill = (delayMs: number, attempt: number) => {
+							const timer = setTimeout(() => {
+								if (turn.aborted) return;
+								const out = findLatestReadFileOutput(turn.sessionId, toolArgs);
+								if (out) {
+									sink.onToolEnd(callId, { output: out });
+								} else if (attempt < 3) {
+									scheduleBackfill(attempt === 1 ? 400 : 1000, attempt + 1);
+								}
+							}, delayMs);
+							timer.unref?.();
+						};
+						scheduleBackfill(150, 1);
+					}
+				}
+				const rawObj =
+					update.rawOutput && typeof update.rawOutput === "object"
+						? (update.rawOutput as AcpToolOutputObject)
+						: undefined;
+				const isError =
+					status === "failed" ||
+					(typeof rawObj?.exit_code === "number" && rawObj.exit_code !== 0 && Boolean(rawObj?.error));
+				sink.onToolEnd(callId, isError ? { error: content } : { output: content });
+			}
+			return;
+		}
+
+		if (kind === "usage_update") {
+			if (typeof update.used === "number" && update.used > 0) {
+				turn.contextTokens = update.used;
+			}
+			if (typeof update.size === "number" && update.size > 0) {
+				turn.contextWindow = update.size;
+				this.lastContextWindow = update.size;
+			}
+		}
+	}
+
+	/**
+	 * 确保当前 ACP 进程已经加载或创建好对应的 session，并应用模型与思考深度配置
+	 */
+	async prepareSession(proc: ChildProcess, sink: AgentEventSink): Promise<string> {
+		let sid = this.activeSessionId;
+
+		if (!sid || sid !== this.loadedSessionId || this.cwd !== this.loadedCwd) {
+			if (sid) {
+				try {
+					await this.sendRpc(proc, "session/resume", {
+						sessionId: sid,
+						cwd: this.cwd,
+						mcpServers: [],
+					});
+				} catch {
+					// 若旧会话无法恢复，自动新建会话以免阻塞提问
+					sid = null;
+				}
+			}
+			if (!sid) {
+				const created = await this.sendRpc<{ sessionId?: string }>(proc, "session/new", {
+					cwd: this.cwd,
+					mcpServers: [],
+				});
+				sid = created?.sessionId ?? null;
+				if (!sid) {
+					throw new Error("ACP session/new 未返回 sessionId");
+				}
+				this.noteSessionId(sid, sink);
+			}
+			this.loadedSessionId = sid;
+			this.loadedCwd = this.cwd;
+			this.appliedModelId = "";
+			this.appliedEffort = "";
+		}
+
+		// 同步模型与推理深度
+		const bareModel = this.currentModel.includes("/")
+			? this.currentModel.slice(this.currentModel.indexOf("/") + 1)
+			: this.currentModel;
+		if (bareModel && bareModel !== "default" && bareModel !== this.appliedModelId) {
+			try {
+				await this.sendRpc(proc, "session/set_model", {
+					sessionId: sid,
+					modelId: bareModel,
+				});
+				this.appliedModelId = bareModel;
+				// 切换具体后缀模型后，重设已应用思考深度缓存
+				this.appliedEffort = "";
+			} catch {}
+		}
+
+		const modelHasEffortSuffix = /-(low|medium|high|xhigh|max)$/i.test(bareModel);
+		if (!modelHasEffortSuffix && ACP_EFFORT_LEVELS.has(this.currentThinkingLevel)) {
+			const effort = this.currentThinkingLevel === "max" ? "xhigh" : this.currentThinkingLevel;
+			if (effort !== this.appliedEffort) {
+				try {
+					await this.sendRpc(proc, "session/set_config_option", {
+						sessionId: sid,
+						configId: "thought_level",
+						value: effort,
+					});
+					this.appliedEffort = effort;
+				} catch {}
+			}
+		}
+
+		return sid;
+	}
+
+	async sendPrompt(
+		prompt: string,
+		attachments: PromptAttachment[] | undefined,
+		sink: AgentEventSink,
+	): Promise<void> {
+		if (this.compactingPromise) {
+			await this.compactingPromise.catch(() => {});
+		}
+		const mySeq = ++this.turnSeq;
+		const turnModel = this.currentModel;
+		this.clearIdleTimer();
+
+		const promptBlocks = this.buildPromptBlocks(prompt, attachments);
+		let proc: ChildProcess;
+		let sid: string;
+		try {
+			proc = await this.ensureAcpReady();
+			sid = await this.prepareSession(proc, sink);
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err);
+			sink.onError(`无法启动 Antigravity ACP: ${msg}。请确保已安装 agy 并完成登录。`);
+			return;
+		}
+
+		return new Promise<void>((resolve) => {
+			const turn: AcpActiveTurn = {
+				seq: mySeq,
+				sessionId: sid,
+				sink,
+				aborted: false,
+				completed: false,
+				hadText: false,
+				contextTokens: 0,
+				contextWindow: 0,
+				seenToolStarts: new Set(),
+				seenToolEnds: new Set(),
+				pendingToolOutputs: new Map(),
+				resolve: () => {
+					if (this.activeTurns.get(sid) === turn) {
+						this.activeTurns.delete(sid);
+					}
+					if (mySeq === this.turnSeq && this.mainTurnSessionId === sid) {
+						this.mainTurnSessionId = null;
+					}
+					if (this.activeTurns.size === 0 && this.activeProcess && this.activeProcess.exitCode === null) {
+						this.scheduleIdleTimer();
+					}
+					maybeCleanupAfterAgyTurn(this);
+					resolve();
+				},
+			};
+			this.activeTurns.set(sid, turn);
+			this.mainTurnSessionId = sid;
+
+			// session/prompt 可能运行较长时间（含多步工具调用），不设短 RPC 超时（timeoutMs = 0）
+			const promptRpcId = this.nextRpcId;
+			turn.promptRpcId = promptRpcId;
+			this.sendRpc<AcpPromptResponse>(
+				proc,
+				"session/prompt",
+				{
+					sessionId: sid,
+					prompt: promptBlocks,
+				},
+				0,
+			)
+				.then((res) => {
+					if (turn.aborted || mySeq !== this.turnSeq) {
+						turn.resolve?.();
+						return;
+					}
+					turn.completed = true;
+					// 若底层 ACP 在轮次结束时仍未发出某个工具的 completed/failed 更新，补发结束事件并尽量携带中间或后台提示输出
+					for (const callId of turn.seenToolStarts) {
+						if (!turn.seenToolEnds.has(callId)) {
+							turn.seenToolEnds.add(callId);
+							let fallbackOut = turn.pendingToolOutputs.get(callId) || "";
+							if (!fallbackOut && sid) {
+								fallbackOut = findLatestUnclosedGenericOutput(sid);
+							}
+							sink.onToolEnd(callId, { output: fallbackOut });
+						}
+					}
+					const usage = res?.usage;
+					const inputTokens = usage?.inputTokens ?? 0;
+					const outputTokens = usage?.outputTokens ?? 0;
+					const cacheReadTokens = usage?.cachedReadTokens ?? 0;
+					const fallbackCtx = usage?.totalTokens ?? inputTokens + cacheReadTokens + outputTokens;
+					const contextTokens =
+						(turn.contextTokens ?? 0) > 0
+							? turn.contextTokens
+							: fallbackCtx > 0
+								? fallbackCtx
+								: undefined;
+					const turnMeta: AgentTurnMeta & { sessionId?: string } = {
+						usage: usage ? { inputTokens, outputTokens, cacheReadTokens } : undefined,
+						contextTokens,
+						contextWindow: (turn.contextWindow ?? 0) > 0 ? turn.contextWindow : undefined,
+						model: turnModel,
+						sessionId: sid,
+					};
+					sink.onTurnComplete(turnMeta);
+					turn.resolve?.();
+				})
+				.catch((err) => {
+					if (turn.aborted || mySeq !== this.turnSeq) {
+						turn.resolve?.();
+						return;
+					}
+					const msg = err instanceof Error ? err.message : String(err);
+					sink.onError(`Antigravity ACP 执行失败: ${msg}`);
+					turn.resolve?.();
+				});
+		});
+	}
+
+	async compactSession(instructions?: string): Promise<AgyCompactResult> {
+		if (this.compactingPromise) {
+			return this.compactingPromise;
+		}
+		const run = async (): Promise<AgyCompactResult> => {
+			// 压缩前释放 ACP 会话，确保 CLI transcript 写入无锁冲突，压缩后再重新 resume
+			this.loadedSessionId = null;
+			return AgyDriver.prototype.compactSession.call(this as unknown as AgyDriver, instructions);
+		};
+		this.compactingPromise = run().finally(() => {
+			this.compactingPromise = null;
+		});
+		return this.compactingPromise;
+	}
+
+	async abort(): Promise<void> {
+		this.turnSeq++;
+		this.clearIdleTimer();
+		const sid = this.mainTurnSessionId;
+		const turn = sid ? this.activeTurns.get(sid) : undefined;
+		const proc = this.activeProcess;
+		if (turn && sid) {
+			turn.aborted = true;
+			if (proc && turn.sessionId) {
+				this.sendNotification(proc, "session/cancel", { sessionId: turn.sessionId });
+			}
+			this.activeTurns.delete(sid);
+			this.mainTurnSessionId = null;
+			turn.resolve?.();
+		}
+		// 给 ACP Server 短暂优雅取消时间；仅当本次被取消的 prompt RPC 仍挂起时才重建进程
+		if (proc && turn?.promptRpcId !== undefined) {
+			const cancelledRpcId = turn.promptRpcId;
+			const killFallback = setTimeout(() => {
+				if (this.activeProcess === proc && this.pendingRpcs.has(cancelledRpcId)) {
+					this.stopPersistentProcess();
+				}
+			}, 2000);
+			killFallback.unref?.();
+		}
+	}
+
+	/**
+	 * 复用当前常驻 ACP 进程执行一次临时独立问答（用于随手问，不新拉进程、不污染主会话）
+	 */
+	async runEphemeralPrompt({
+		messages,
+		model,
+		thinkingLevel,
+		systemPrompt,
+		signal,
+		onDelta,
+	}: AgyAcpEphemeralPromptParams): Promise<{ text: string; model: string }> {
+		signal?.throwIfAborted?.();
+		this.clearIdleTimer();
+
+		const qaCwd = join(tmpdir(), "pi-quick-ask");
+		try {
+			mkdirSync(qaCwd, { recursive: true });
+		} catch {}
+
+		const proc = await this.ensureAcpReady();
+		signal?.throwIfAborted?.();
+
+		const created = await this.sendRpc<{ sessionId?: string }>(proc, "session/new", {
+			cwd: qaCwd,
+			mcpServers: [],
+		});
+		const sid = created?.sessionId;
+		if (!sid) {
+			throw new Error("ACP 随手问创建临时会话失败");
+		}
+
+		const bareModel =
+			typeof model === "string" && model.includes("/") ? model.slice(model.indexOf("/") + 1) : model || "default";
+		const resolvedModel =
+			bareModel && bareModel !== "default"
+				? bareModel
+				: this.currentModel.includes("/")
+					? this.currentModel.slice(this.currentModel.indexOf("/") + 1)
+					: this.currentModel;
+
+		if (resolvedModel && resolvedModel !== "default") {
+			await this.sendRpc(proc, "session/set_model", {
+				sessionId: sid,
+				modelId: resolvedModel,
+			}).catch(() => {});
+		}
+
+		const modelHasEffortSuffix = /-(low|medium|high|xhigh|max)$/i.test(resolvedModel || "");
+		if (!modelHasEffortSuffix && thinkingLevel && thinkingLevel !== "off") {
+			const mapped = thinkingLevel === "minimal" ? "low" : thinkingLevel === "max" ? "xhigh" : thinkingLevel;
+			if (ACP_EFFORT_LEVELS.has(mapped)) {
+				await this.sendRpc(proc, "session/set_config_option", {
+					sessionId: sid,
+					configId: "thought_level",
+					value: mapped,
+				}).catch(() => {});
+			}
+		}
+
+		// 构造单次 prompt 内容块（拼接系统提示、多轮历史和附件/图片）
+		const promptBlocks: AcpContentBlock[] = [];
+		const textParts: string[] = [];
+		if (typeof systemPrompt === "string" && systemPrompt.trim()) {
+			textParts.push(`[System Instructions]\n${systemPrompt.trim()}`);
+		}
+		if (messages.length > 1) {
+			const historyLines: string[] = [];
+			for (const m of messages.slice(0, -1)) {
+				const roleLabel = m.role === "user" ? "User" : "Assistant";
+				const attTexts = (m.attachments ?? []).map((a) => quickAskAttachmentText(a)).join("\n");
+				historyLines.push(`${roleLabel}: ${m.content}${attTexts ? `\n${attTexts}` : ""}`);
+			}
+			textParts.push(`[Previous Quick Ask Turns]\n${historyLines.join("\n\n")}`);
+		}
+		const latest = messages.at(-1);
+		const latestAttText = (latest?.attachments ?? []).map((a) => quickAskAttachmentText(a)).join("\n");
+		textParts.push(`${latest?.content ?? ""}${latestAttText ? `\n\n${latestAttText}` : ""}`);
+		promptBlocks.push({ type: "text", text: textParts.join("\n\n") });
+
+		for (const m of messages) {
+			for (const att of m.attachments ?? []) {
+				if (att?.image?.data && att?.image?.mimeType) {
+					promptBlocks.push({
+						type: "image",
+						data: att.image.data,
+						mimeType: att.image.mimeType,
+					});
+				}
+			}
+		}
+
+		let collectedText = "";
+		const errState: { error: Error | null } = { error: null };
+		const turn: AcpActiveTurn = {
+			sessionId: sid,
+			aborted: false,
+			completed: false,
+			hadText: false,
+			seenToolStarts: new Set(),
+			seenToolEnds: new Set(),
+			pendingToolOutputs: new Map(),
+			sink: {
+				onThinkingDelta: () => {},
+				onTextDelta: (delta) => {
+					collectedText += delta;
+					onDelta?.(delta);
+				},
+				onToolStart: () => {},
+				onToolEnd: () => {},
+				onTurnComplete: () => {},
+				onError: (err) => {
+					errState.error = new Error(typeof err === "string" ? err : err?.message || "ACP error");
+				},
+			},
+		};
+		this.activeTurns.set(sid, turn);
+
+		const onAbort = () => {
+			turn.aborted = true;
+			this.sendNotification(proc, "session/cancel", { sessionId: sid });
+		};
+		signal?.addEventListener?.("abort", onAbort, { once: true });
+
+		try {
+			await this.sendRpc(
+				proc,
+				"session/prompt",
+				{
+					sessionId: sid,
+					prompt: promptBlocks,
+				},
+				0,
+			);
+			signal?.throwIfAborted?.();
+			if (errState.error) {
+				throw errState.error;
+			}
+			const finalText = collectedText.trim();
+			if (!finalText) {
+				throw new Error("Model returned no answer");
+			}
+			return {
+				text: finalText,
+				model: resolvedModel && resolvedModel !== "default" ? `agy-acp/${resolvedModel}` : "agy-acp/default",
+			};
+		} finally {
+			signal?.removeEventListener?.("abort", onAbort);
+			this.activeTurns.delete(sid);
+			void this.sendRpc(proc, "session/close", { sessionId: sid }, 5000).catch(() => {});
+			if (this.activeTurns.size === 0 && this.activeProcess && this.activeProcess.exitCode === null) {
+				this.scheduleIdleTimer();
+			}
+			maybeCleanupAfterAgyTurn(this);
+		}
+	}
+}

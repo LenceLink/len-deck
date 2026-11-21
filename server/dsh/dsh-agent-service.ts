@@ -218,11 +218,16 @@ interface DshSettings {
 	parallelReminderEnabled: boolean;
 	goalModeEnabled: boolean;
 	thinkingWrap: boolean;
+	toolAutoCollapse?: boolean;
 	toolsWrap: boolean;
+	mergeWorkCluster?: boolean;
+	billionContextEnabled?: boolean;
+	agyReviewAutoApprove?: boolean;
 	toolImagesEnabled: boolean;
 	keepRecentMessages: number;
 	showForkedParentSessions: boolean;
 	retainFinishedConversations: boolean;
+	archivedSessions?: string[];
 	openRecentSessionOnProjectSwitch: boolean;
 	disabledPlugins: string[];
 	uiLayout: UiLayoutPrefs;
@@ -277,11 +282,16 @@ const DEFAULT_SETTINGS: DshSettings = {
 	goalModeEnabled: true,
 	parallelReminderEnabled: true,
 	thinkingWrap: false,
+	toolAutoCollapse: true,
 	toolsWrap: true,
+	mergeWorkCluster: true,
+	billionContextEnabled: false,
+	agyReviewAutoApprove: false,
 	toolImagesEnabled: true,
 	keepRecentMessages: DEFAULT_KEEP_RECENT_MESSAGES,
 	showForkedParentSessions: true,
 	retainFinishedConversations: false,
+	archivedSessions: [],
 	openRecentSessionOnProjectSwitch: true,
 	disabledPlugins: [],
 	uiLayout: {},
@@ -501,11 +511,18 @@ export class DshClientSession {
 				goalModeEnabled: savedSettings.goalModeEnabled ?? true,
 				parallelReminderEnabled: savedSettings.parallelReminderEnabled ?? true,
 				thinkingWrap: savedSettings.thinkingWrap,
+				toolAutoCollapse: savedSettings.toolAutoCollapse ?? true,
 				toolsWrap: savedSettings.toolsWrap,
+				mergeWorkCluster: savedSettings.mergeWorkCluster ?? true,
+				billionContextEnabled: savedSettings.billionContextEnabled ?? false,
+				agyReviewAutoApprove: savedSettings.agyReviewAutoApprove ?? false,
 				toolImagesEnabled: savedSettings.toolImagesEnabled ?? true,
 				keepRecentMessages: normalizeKeepRecentMessages(savedSettings.keepRecentMessages),
 				showForkedParentSessions: savedSettings.showForkedParentSessions ?? true,
 				retainFinishedConversations: savedSettings.retainFinishedConversations ?? false,
+				archivedSessions: Array.isArray(savedSettings.archivedSessions)
+					? [...new Set(savedSettings.archivedSessions.filter((x) => typeof x === "string" && x.trim()))]
+					: [],
 				openRecentSessionOnProjectSwitch: savedSettings.openRecentSessionOnProjectSwitch ?? true,
 				disabledPlugins: savedSettings.disabledPlugins ?? [],
 				uiLayout: normalizeUiLayout(savedSettings.uiLayout),
@@ -3778,11 +3795,16 @@ export class DshClientSession {
 			goalModeEnabled: this.settings.goalModeEnabled,
 			parallelReminderEnabled: this.settings.parallelReminderEnabled,
 			thinkingWrap: this.settings.thinkingWrap,
+			toolAutoCollapse: this.settings.toolAutoCollapse ?? true,
 			toolsWrap: this.settings.toolsWrap,
+			mergeWorkCluster: this.settings.mergeWorkCluster ?? true,
+			billionContextEnabled: Boolean(this.settings.billionContextEnabled),
+			agyReviewAutoApprove: Boolean(this.settings.agyReviewAutoApprove),
 			toolImagesEnabled: this.settings.toolImagesEnabled,
 			keepRecentMessages: normalizeKeepRecentMessages(this.settings.keepRecentMessages),
 			showForkedParentSessions: this.settings.showForkedParentSessions ?? true,
 			retainFinishedConversations: this.settings.retainFinishedConversations ?? false,
+			archivedSessions: Array.isArray(this.settings.archivedSessions) ? [...this.settings.archivedSessions] : [],
 			openRecentSessionOnProjectSwitch: this.settings.openRecentSessionOnProjectSwitch ?? true,
 			skillsFullText: [],
 			skillsCatalogMaxDesc: 250,
@@ -3871,11 +3893,16 @@ export class DshClientSession {
 		goalModeEnabled?: boolean;
 		parallelReminderEnabled?: boolean;
 		thinkingWrap?: boolean;
+		toolAutoCollapse?: boolean;
 		toolsWrap?: boolean;
+		mergeWorkCluster?: boolean;
+		billionContextEnabled?: boolean;
+		agyReviewAutoApprove?: boolean;
 		toolImagesEnabled?: boolean;
 		keepRecentMessages?: number;
 		showForkedParentSessions?: boolean;
 		retainFinishedConversations?: boolean;
+		archivedSessions?: string[];
 		openRecentSessionOnProjectSwitch?: boolean;
 		chatUploadMaxMb?: number;
 		workspaceUploadMaxMb?: number;
@@ -3916,7 +3943,13 @@ export class DshClientSession {
 		if (partial.parallelReminderEnabled !== undefined)
 			this.settings.parallelReminderEnabled = partial.parallelReminderEnabled;
 		if (partial.thinkingWrap !== undefined) this.settings.thinkingWrap = partial.thinkingWrap;
+		if (partial.toolAutoCollapse !== undefined) this.settings.toolAutoCollapse = Boolean(partial.toolAutoCollapse);
 		if (partial.toolsWrap !== undefined) this.settings.toolsWrap = partial.toolsWrap;
+		if (partial.mergeWorkCluster !== undefined) this.settings.mergeWorkCluster = Boolean(partial.mergeWorkCluster);
+		if (partial.billionContextEnabled !== undefined)
+			this.settings.billionContextEnabled = Boolean(partial.billionContextEnabled);
+		if (partial.agyReviewAutoApprove !== undefined)
+			this.settings.agyReviewAutoApprove = Boolean(partial.agyReviewAutoApprove);
 		if (partial.toolImagesEnabled !== undefined) this.settings.toolImagesEnabled = partial.toolImagesEnabled;
 		if (partial.keepRecentMessages !== undefined)
 			this.settings.keepRecentMessages = normalizeKeepRecentMessages(partial.keepRecentMessages);
@@ -3924,6 +3957,8 @@ export class DshClientSession {
 			this.settings.showForkedParentSessions = Boolean(partial.showForkedParentSessions);
 		if (partial.retainFinishedConversations !== undefined)
 			this.settings.retainFinishedConversations = Boolean(partial.retainFinishedConversations);
+		if (Array.isArray(partial.archivedSessions))
+			this.settings.archivedSessions = [...new Set(partial.archivedSessions.filter((x) => typeof x === "string" && x.trim()))];
 		if (partial.openRecentSessionOnProjectSwitch !== undefined)
 			this.settings.openRecentSessionOnProjectSwitch = Boolean(partial.openRecentSessionOnProjectSwitch);
 		if (partial.disabledPlugins !== undefined) this.settings.disabledPlugins = partial.disabledPlugins;
@@ -3966,11 +4001,16 @@ export class DshClientSession {
 			goalModeEnabled: this.settings.goalModeEnabled,
 			parallelReminderEnabled: this.settings.parallelReminderEnabled,
 			thinkingWrap: this.settings.thinkingWrap,
+			toolAutoCollapse: this.settings.toolAutoCollapse ?? true,
 			toolsWrap: this.settings.toolsWrap,
+			mergeWorkCluster: this.settings.mergeWorkCluster ?? true,
+			billionContextEnabled: Boolean(this.settings.billionContextEnabled),
+			agyReviewAutoApprove: Boolean(this.settings.agyReviewAutoApprove),
 			toolImagesEnabled: this.settings.toolImagesEnabled,
 			keepRecentMessages: normalizeKeepRecentMessages(this.settings.keepRecentMessages),
 			showForkedParentSessions: this.settings.showForkedParentSessions ?? true,
 			retainFinishedConversations: this.settings.retainFinishedConversations ?? false,
+			archivedSessions: Array.isArray(this.settings.archivedSessions) ? [...this.settings.archivedSessions] : [],
 			openRecentSessionOnProjectSwitch: this.settings.openRecentSessionOnProjectSwitch ?? true,
 			disabledPlugins: this.settings.disabledPlugins,
 			uiLayout: normalizeUiLayout(this.settings.uiLayout),

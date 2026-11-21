@@ -628,6 +628,17 @@ function shellEnv(): Record<string, string> {
 		TERM: "xterm-256color",
 	};
 	if (!env.LANG && !env.LC_ALL) env.LANG = "en_US.UTF-8";
+	// 系统级 systemd 服务启动时通常缺少用户总线环境变量，导致终端内 systemctl --user 报 DBUS/XDG 未定义
+	if (process.platform === "linux" && typeof process.getuid === "function") {
+		const uid = process.getuid();
+		const runtimeDir = env.XDG_RUNTIME_DIR || `/run/user/${uid}`;
+		if (!env.XDG_RUNTIME_DIR && existsSync(runtimeDir)) {
+			env.XDG_RUNTIME_DIR = runtimeDir;
+		}
+		if (!env.DBUS_SESSION_BUS_ADDRESS && existsSync(`${runtimeDir}/bus`)) {
+			env.DBUS_SESSION_BUS_ADDRESS = `unix:path=${runtimeDir}/bus`;
+		}
+	}
 	return env;
 }
 

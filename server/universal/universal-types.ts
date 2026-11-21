@@ -18,13 +18,27 @@ export interface UniversalConversationStats {
 	};
 }
 
+export interface UniversalTurnTiming {
+	startedAt: number;
+	finishedAt?: number;
+	firstTokenAt?: number;
+	ttftMs?: number;
+	activeGenMs?: number;
+	genDurationMs?: number;
+	outputTokens?: number;
+	tokensPerSec?: number;
+	inToolWait?: boolean;
+}
+
 export interface UniversalConversation {
 	engine?: string;
 	id: string;
 	title: string;
 	driverSessionId?: string;
+	lastModel?: string;
+	agySyncedStep?: number;
 	createdAt: number;
-	turnTiming?: { startedAt: number; finishedAt?: number } | null;
+	turnTiming?: UniversalTurnTiming | null;
 	updatedAt: number;
 	messages: UiMessage[];
 	pinned?: boolean;

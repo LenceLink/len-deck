@@ -27,6 +27,7 @@ export interface AgentTurnMeta {
 	costUSD?: number;
 	contextTokens?: number;
 	contextWindow?: number;
+	sessionId?: string;
 }
 
 export interface AgentEventSink {
@@ -134,11 +135,27 @@ export abstract class BaseAgentDriver {
 		_args: string,
 		_context?: {
 			emitNotice?: (level: "info" | "warning" | "error", text: string, textEn?: string) => void;
+			emitUsageCard?: (payload: { text: string; usageData?: unknown; fetchedAt?: number }) => void;
 			sink?: AgentEventSink;
 		},
 	): Promise<boolean> {
 		return false;
 	}
+
+	getContextWindow?(): number | undefined;
+
+	getSessionId?(): string | null | undefined;
+
+	getActiveSessionId?(): string | null | undefined;
+
+	compactSession?(_instructions?: string): Promise<{
+		ok: boolean;
+		summary?: string;
+		checkpointSummary?: string;
+		tokensBefore?: number;
+		tokensAfter?: number;
+		error?: string;
+	}>;
 
 	async getSkills?(): Promise<Array<{ name: string; description: string; filePath?: string }>> {
 		return [];

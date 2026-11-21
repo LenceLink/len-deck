@@ -6,6 +6,7 @@ import { runProcess } from "./run-process.js";
 import type { EngineStatus } from "./protocol.js";
 import { probeClaudeCode } from "./universal/drivers/claude-code.js";
 import { probeCodex } from "./universal/drivers/codex.js";
+import { probeAgy } from "./universal/drivers/agy.js";
 import {
 	compareVersions,
 	defaultFetcher,
@@ -46,8 +47,8 @@ interface EngineEntry {
 	uninstalling: boolean;
 }
 
-const engineRegistry = new Map<string, EngineEntry>(
-	Object.values(ENGINE_PACKAGES).map((engine) => [
+const engineRegistry = new Map<string, EngineEntry>([
+	...Object.values(ENGINE_PACKAGES).map((engine): [string, EngineEntry] => [
 		engine.id,
 		{
 			status: {
@@ -61,7 +62,31 @@ const engineRegistry = new Map<string, EngineEntry>(
 			uninstalling: false,
 		},
 	]),
-);
+	[
+		"agy",
+		{
+			status: {
+				id: "agy",
+				installed: false,
+			},
+			probedAt: 0,
+			updating: false,
+			uninstalling: false,
+		},
+	],
+	[
+		"agy-acp",
+		{
+			status: {
+				id: "agy-acp",
+				installed: false,
+			},
+			probedAt: 0,
+			updating: false,
+			uninstalling: false,
+		},
+	],
+]);
 
 function toPublicStatus(entry: EngineEntry): EngineStatus {
 	return {
@@ -236,6 +261,13 @@ export async function probeEngine(id: string, force = false): Promise<EngineStat
 		};
 	} else if (id === "durable") {
 		result = await probeDurable(force);
+	} else if (id === "agy" || id === "agy-acp") {
+		const probe = await probeAgy();
+		result = {
+			id,
+			installed: probe.installed,
+			version: probe.version,
+		};
 	} else {
 		result = { id: id as any, installed: false };
 	}
@@ -257,7 +289,7 @@ export async function probeAllEngines(force = false): Promise<EngineStatus[]> {
 	if (!force && allFresh && entries.length > 0) {
 		return entries.map(toPublicStatus);
 	}
-	await Promise.all(Object.keys(ENGINE_PACKAGES).map((id) => probeEngine(id, force)));
+	await Promise.all([...Object.keys(ENGINE_PACKAGES), "agy", "agy-acp"].map((id) => probeEngine(id, force)));
 	return Array.from(engineRegistry.values()).map(toPublicStatus);
 }
 

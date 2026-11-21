@@ -3,9 +3,11 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { writeJsonAtomicSync } from "../atomic-file.js";
 import { normalizePathKey } from "../client-state.js";
+import { syncAgyCliSessions } from "./agy-session-sync.js";
 import type { UniversalConversation } from "./universal-types.js";
 
 export class UniversalSessionStore {
+	private readonly storageEngine: string;
 	private readonly baseDir: string;
 
 	constructor(
@@ -13,10 +15,19 @@ export class UniversalSessionStore {
 		private readonly engine = "claude",
 	) {
 		if (!/^[a-zA-Z0-9_-]+$/.test(engine)) throw new Error("Invalid engine namespace");
-		this.baseDir = join(dataDir, "universal-sessions", engine);
+		// agy 与 agy-acp 共用同一个底层 Antigravity 会话存储目录，切换模式时历史与 uconv 会话完全互通
+		this.storageEngine = engine === "agy-acp" ? "agy" : engine;
+		this.baseDir = join(dataDir, "universal-sessions", this.storageEngine);
 		try {
 			mkdirSync(this.baseDir, { recursive: true });
 		} catch {}
+	}
+
+	private matchesEngine(storedEngine: string | undefined): boolean {
+		if (this.storageEngine === "agy") {
+			return storedEngine === "agy" || storedEngine === "agy-acp";
+		}
+		return storedEngine === this.engine;
 	}
 
 	private cwdDir(cwd: string): string {
@@ -38,16 +49,24 @@ export class UniversalSessionStore {
 		this.importLegacy(cwd);
 		const dir = this.cwdDir(cwd);
 		if (!existsSync(dir)) return [];
-		const list: UniversalConversation[] = [];
-		for (const file of readdirSync(dir)) {
-			if (!file.endsWith(".json")) continue;
-			try {
-				const full = join(dir, file);
-				const data = JSON.parse(readFileSync(full, "utf-8")) as UniversalConversation;
-				if (data && data.engine === this.engine && data.id && Array.isArray(data.messages)) {
-					list.push(data);
-				}
-			} catch {}
+		const readAll = (): UniversalConversation[] => {
+			const items: UniversalConversation[] = [];
+			for (const file of readdirSync(dir)) {
+				if (!file.endsWith(".json")) continue;
+				try {
+					const full = join(dir, file);
+					const data = JSON.parse(readFileSync(full, "utf-8")) as UniversalConversation;
+					if (data && this.matchesEngine(data.engine) && data.id && Array.isArray(data.messages)) {
+						items.push(data);
+					}
+				} catch {}
+			}
+			return items;
+		};
+		let list = readAll();
+		if (this.storageEngine === "agy") {
+			syncAgyCliSessions(cwd, this, list, this.storageEngine);
+			list = readAll();
 		}
 		return list.sort((a, b) => b.updatedAt - a.updatedAt);
 	}
@@ -58,7 +77,7 @@ export class UniversalSessionStore {
 		if (!existsSync(p)) return null;
 		try {
 			const data = JSON.parse(readFileSync(p, "utf-8")) as UniversalConversation;
-			return data.engine === this.engine && data.id === convId && Array.isArray(data.messages) ? data : null;
+			return this.matchesEngine(data.engine) && data.id === convId && Array.isArray(data.messages) ? data : null;
 		} catch {
 			return null;
 		}
@@ -66,7 +85,7 @@ export class UniversalSessionStore {
 
 	saveConversation(cwd: string, conv: UniversalConversation): void {
 		const p = this.convPath(cwd, conv.id);
-		writeJsonAtomicSync(p, { ...conv, engine: this.engine });
+		writeJsonAtomicSync(p, { ...conv, engine: this.storageEngine });
 	}
 
 	private importLegacy(cwd: string): void {
@@ -93,6 +112,28 @@ export class UniversalSessionStore {
 		}
 	}
 
+	private deletedAgyPath(cwd: string): string {
+		return join(this.cwdDir(cwd), ".agy-deleted.list");
+	}
+
+	getDeletedAgyIds(cwd: string): Set<string> {
+		const p = this.deletedAgyPath(cwd);
+		if (!existsSync(p)) return new Set();
+		try {
+			const arr = JSON.parse(readFileSync(p, "utf-8")) as unknown;
+			return Array.isArray(arr) ? new Set(arr.filter((x): x is string => typeof x === "string")) : new Set();
+		} catch {
+			return new Set();
+		}
+	}
+
+	markAgyDeleted(cwd: string, convId: string): void {
+		const ids = this.getDeletedAgyIds(cwd);
+		if (ids.has(convId)) return;
+		ids.add(convId);
+		writeJsonAtomicSync(this.deletedAgyPath(cwd), [...ids]);
+	}
+
 	deleteConversation(cwd: string, convId: string): void {
 		this.importLegacy(cwd);
 		const p = this.convPath(cwd, convId);
@@ -100,6 +141,10 @@ export class UniversalSessionStore {
 			try {
 				unlinkSync(p);
 			} catch {}
+		}
+		if (String(convId).startsWith("agy-")) {
+			// 记录已删除的 agy-* 会话，防止 syncAgyCliSessions 下次拉列表时从全局 db 重新导入
+			this.markAgyDeleted(cwd, String(convId));
 		}
 	}
 

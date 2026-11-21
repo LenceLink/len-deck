@@ -182,20 +182,39 @@ export function BarItem({
 	}, [footerPopoverContent]);
 
 	const samplesRef = useRef<RateSample[]>([]);
+	const convIdRef = useRef(state?.conversationId);
+	const [speedPopOpen, setSpeedPopOpen] = useState(false);
+	useEffect(() => {
+		if (!speedPopOpen) return;
+		const onDocClick = () => setSpeedPopOpen(false);
+		document.addEventListener("click", onDocClick);
+		return () => document.removeEventListener("click", onDocClick);
+	}, [speedPopOpen]);
 	const streamEst = state?.streamingMessage ? estimateStreamTokens(state.streamingMessage.content) : 0;
 	useEffect(() => {
+		if (convIdRef.current !== state?.conversationId) {
+			convIdRef.current = state?.conversationId;
+			samplesRef.current = [];
+		}
 		if (!isStreaming) {
 			samplesRef.current = [];
 			return;
 		}
+		// 工具等待阶段暂停纯生成速率采样，避免把工具耗时计入生成速度
+		if (timing?.inToolWait) return;
 		const now = Date.now();
 		const prev = samplesRef.current;
 		const last = prev[prev.length - 1];
 		if (last && now - last.t < 250) return;
 		samplesRef.current = trimRateSamples([...prev, { t: now, out: streamEst }], now);
-	}, [isStreaming, streamEst]);
+	}, [isStreaming, streamEst, state?.conversationId, timing?.inToolWait]);
 
-	const rate = isStreaming ? streamRate(samplesRef.current) : 0;
+	const liveActMs = typeof timing?.activeGenMs === "number" ? timing.activeGenMs : 0;
+	const estLive =
+		isStreaming && !timing?.inToolWait && liveActMs >= 300 && streamEst > 0
+			? streamEst / (liveActMs / 1000)
+			: 0;
+	const rate = isStreaming ? streamRate(samplesRef.current) || estLive : 0;
 
 	const cwdClickTimerRef = useRef<number | null>(null);
 	useEffect(() => {
@@ -599,17 +618,38 @@ export function BarItem({
 		if (!isStreaming && !timing) return null;
 		const working = isStreaming || timingRunning;
 		const label = working ? t("working") : t("done");
-		const seconds = timing ? Math.max(0, Math.floor(((timing.finishedAt ?? clockNow) - timing.startedAt) / 1000)) : 0;
+		// 完成后采用 Math.round，与 TurnWorkCluster 头部计时口径保持一致
+		const seconds = timing
+			? Math.max(
+					0,
+					timing.finishedAt !== undefined
+						? Math.round((timing.finishedAt - timing.startedAt) / 1000)
+						: Math.floor((clockNow - timing.startedAt) / 1000),
+				)
+			: 0;
 		const duration =
 			seconds < 3600
 				? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`
 				: `${Math.floor(seconds / 3600)}:${String(Math.floor(seconds / 60) % 60).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
 		const queueTotal = (state?.queue?.steering?.length ?? 0) + (state?.queue?.followUp?.length ?? 0);
+		const ttft = typeof timing?.ttftMs === "number" ? timing.ttftMs : null;
+		const genMs = typeof timing?.genDurationMs === "number" ? timing.genDurationMs : null;
+		const outTok = typeof timing?.outputTokens === "number" ? timing.outputTokens : null;
+		const tps = typeof timing?.tokensPerSec === "number" && timing.tokensPerSec > 0 ? timing.tokensPerSec : null;
+		const ft = typeof timing?.firstTokenAt === "number" ? timing.firstTokenAt : null;
+		const waitSec =
+			working && !ft && timing?.startedAt
+				? Math.max(0, (clockNow - timing.startedAt) / 1000).toFixed(1)
+				: null;
 		return (
 			<span
 				className={`bar-item status-item bar-item-working${working ? " working" : ""}`}
 				title={`${label}${timing ? ` · ${duration}` : ""}`}
 				data-tip={`${label}${timing ? ` · ${duration}` : ""}`}
+				onClick={(e) => {
+					e.stopPropagation();
+					setSpeedPopOpen((v) => !v);
+				}}
 				onContextMenu={handleContextMenu}
 				data-bar-item={id}
 			>
@@ -623,6 +663,56 @@ export function BarItem({
 					<span className="status-rate bar-item-rate" title={t("rateTip")}>
 						{`${Math.round(rate)}${t("tps")}`}
 					</span>
+				)}
+				{speedPopOpen && timing && (
+					<div className="turn-speed-pop" onClick={(e) => e.stopPropagation()}>
+						<div className="turn-speed-row">
+							<span className="turn-speed-k">状态</span>
+							<span className="turn-speed-v">
+								{working
+									? timing.inToolWait
+										? "工具执行中"
+										: ft
+											? "生成中"
+											: "等待首字"
+									: "已完成"}
+							</span>
+						</div>
+						<div className="turn-speed-row">
+							<span className="turn-speed-k">首字延迟 (TTFT)</span>
+							<span className="turn-speed-v">
+								{ttft !== null ? `${(ttft / 1000).toFixed(1)}s` : waitSec ? `等待中 ${waitSec}s…` : "--"}
+							</span>
+						</div>
+						<div className="turn-speed-row">
+							<span className="turn-speed-k">生成速度 (OTPS)</span>
+							<span className="turn-speed-v">
+								{tps !== null
+									? `${tps} tok/s`
+									: working && ft && rate > 0
+										? `~${rate.toFixed(1)} tok/s`
+										: !working && outTok !== null
+											? "-- (短包直出)"
+											: "--"}
+							</span>
+						</div>
+						{genMs !== null && (
+							<div className="turn-speed-row">
+								<span className="turn-speed-k">纯生成耗时</span>
+								<span className="turn-speed-v">{`${(genMs / 1000).toFixed(1)}s`}</span>
+							</div>
+						)}
+						{outTok !== null && (
+							<div className="turn-speed-row">
+								<span className="turn-speed-k">输出量</span>
+								<span className="turn-speed-v">{`${outTok} tokens`}</span>
+							</div>
+						)}
+						<div className="turn-speed-row">
+							<span className="turn-speed-k">总耗时</span>
+							<span className="turn-speed-v">{duration}</span>
+						</div>
+					</div>
 				)}
 			</span>
 		);

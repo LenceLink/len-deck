@@ -518,6 +518,9 @@ export interface ClientSettings {
 	scmCommitMsgPrompt: string;
 	quickAskEnabled: boolean;
 	quickAskModel: string | null;
+	thinkingTranslateModel: string | null;
+	billionContextEnabled?: boolean;
+	agyReviewAutoApprove?: boolean;
 	quickAskThinking: ThinkingLevel;
 	botDraftModel: BotDraftSettings["botDraftModel"];
 	botDraftThinking: BotDraftSettings["botDraftThinking"];
@@ -538,14 +541,17 @@ export interface ClientSettings {
 	disabledPlugins?: string[];
 	uiLayout?: UiLayoutPrefs;
 	thinkingWrap: boolean;
+	toolAutoCollapse?: boolean;
 	devNoCache?: boolean;
 	autoReload?: boolean;
 	toolsWrap: boolean;
+	mergeWorkCluster?: boolean;
 	toolImagesEnabled: boolean;
 	keepRecentMessages: number;
 	reversePagination?: boolean;
 	showForkedParentSessions?: boolean;
 	retainFinishedConversations?: boolean;
+	archivedSessions?: string[];
 	openRecentSessionOnProjectSwitch?: boolean;
 	skillsFullText: string[];
 	skillsCatalogMaxDesc: number;
@@ -755,12 +761,15 @@ export const DEFAULT_DARK_MINIMAL_SETTINGS: ClientSettings = Object.freeze({
 	goalModeEnabled: false,
 	parallelReminderEnabled: true,
 	thinkingWrap: false,
-	toolsWrap: true,
+	toolAutoCollapse: true,
+	toolsWrap: false,
+	mergeWorkCluster: true,
 	toolImagesEnabled: true,
 	keepRecentMessages: 15,
 	reversePagination: false,
 	showForkedParentSessions: true,
 	retainFinishedConversations: false,
+	archivedSessions: [],
 	openRecentSessionOnProjectSwitch: true,
 	skillsFullText: [],
 	skillsCatalogMaxDesc: 250,
@@ -779,6 +788,9 @@ export const DEFAULT_DARK_MINIMAL_SETTINGS: ClientSettings = Object.freeze({
 	scmCommitMsgPrompt: "",
 	quickAskEnabled: true,
 	quickAskModel: null,
+	thinkingTranslateModel: null,
+	billionContextEnabled: false,
+	agyReviewAutoApprove: false,
 	quickAskThinking: "off",
 	botDraftModel: null,
 	botDraftThinking: "off",
@@ -1531,14 +1543,21 @@ export class ClientStateStore {
 			goalModeEnabled: stored?.goalModeEnabled ?? true,
 			parallelReminderEnabled: stored?.parallelReminderEnabled ?? true,
 			thinkingWrap: stored?.thinkingWrap ?? false,
+			toolAutoCollapse: stored?.toolAutoCollapse ?? true,
 			devNoCache: stored?.devNoCache,
 			autoReload: stored?.autoReload,
 			toolsWrap: stored?.toolsWrap ?? (stored ? true : DEFAULT_CLIENT_SETTINGS.toolsWrap),
+			mergeWorkCluster: stored?.mergeWorkCluster ?? true,
+			billionContextEnabled: stored?.billionContextEnabled ?? false,
+			agyReviewAutoApprove: stored?.agyReviewAutoApprove ?? false,
 			toolImagesEnabled: stored?.toolImagesEnabled ?? true,
 			keepRecentMessages: normalizeKeepRecentMessages(stored?.keepRecentMessages),
 			reversePagination: stored?.reversePagination ?? false,
 			showForkedParentSessions: stored?.showForkedParentSessions ?? true,
 			retainFinishedConversations: stored?.retainFinishedConversations ?? false,
+			archivedSessions: Array.isArray(stored?.archivedSessions)
+				? [...new Set(stored.archivedSessions.filter((x) => typeof x === "string" && x.trim()))]
+				: [],
 			openRecentSessionOnProjectSwitch:
 				stored?.openRecentSessionOnProjectSwitch ?? DEFAULT_CLIENT_SETTINGS.openRecentSessionOnProjectSwitch,
 			skillsFullText: normalizeSkillList(stored?.skillsFullText),
@@ -1642,9 +1661,13 @@ export class ClientStateStore {
 			goalModeEnabled: settings.goalModeEnabled ?? cur.goalModeEnabled ?? true,
 			parallelReminderEnabled: settings.parallelReminderEnabled ?? cur.parallelReminderEnabled ?? true,
 			thinkingWrap: settings.thinkingWrap ?? cur.thinkingWrap ?? false,
+			toolAutoCollapse: settings.toolAutoCollapse ?? cur.toolAutoCollapse ?? true,
 			devNoCache: settings.devNoCache ?? cur.devNoCache,
 			autoReload: settings.autoReload ?? cur.autoReload,
 			toolsWrap: settings.toolsWrap ?? cur.toolsWrap ?? true,
+			mergeWorkCluster: settings.mergeWorkCluster ?? cur.mergeWorkCluster ?? true,
+			billionContextEnabled: settings.billionContextEnabled ?? cur.billionContextEnabled ?? false,
+			agyReviewAutoApprove: settings.agyReviewAutoApprove ?? cur.agyReviewAutoApprove ?? false,
 			toolImagesEnabled: settings.toolImagesEnabled ?? cur.toolImagesEnabled ?? true,
 			keepRecentMessages: normalizeKeepRecentMessages(
 				settings.keepRecentMessages ?? cur.keepRecentMessages ?? DEFAULT_KEEP_RECENT_MESSAGES,
@@ -1652,6 +1675,9 @@ export class ClientStateStore {
 			reversePagination: settings.reversePagination ?? cur.reversePagination ?? false,
 			showForkedParentSessions: settings.showForkedParentSessions ?? cur.showForkedParentSessions ?? true,
 			retainFinishedConversations: settings.retainFinishedConversations ?? cur.retainFinishedConversations ?? false,
+			archivedSessions: Array.isArray(settings.archivedSessions)
+				? [...new Set(settings.archivedSessions.filter((x) => typeof x === "string" && x.trim()))]
+				: (Array.isArray(cur.archivedSessions) ? [...cur.archivedSessions] : []),
 			openRecentSessionOnProjectSwitch:
 				settings.openRecentSessionOnProjectSwitch ?? cur.openRecentSessionOnProjectSwitch ?? true,
 			skillsFullText: normalizeSkillList(settings.skillsFullText ?? cur.skillsFullText),
@@ -2118,7 +2144,7 @@ export class ClientStateStore {
 
 	getClientEngine(clientId: string): EngineId | undefined {
 		const eng = this.load()[clientId]?.engine;
-		return eng === "dsh" || eng === "pi" || eng === "codex" || eng === "claude" || eng === "durable" ? eng : undefined;
+		return eng === "dsh" || eng === "pi" || eng === "codex" || eng === "claude" || eng === "agy" || eng === "agy-acp" || eng === "durable" ? eng : undefined;
 	}
 
 	saveClientEngine(clientId: string, engine: EngineId): void {
@@ -2131,7 +2157,7 @@ export class ClientStateStore {
 
 	getDefaultEngine(): EngineId | undefined {
 		const eng = this.load()[ClientStateStore.GLOBAL_SETTINGS_KEY]?.defaultEngine;
-		return eng === "dsh" || eng === "pi" || eng === "codex" || eng === "claude" || eng === "durable" ? eng : undefined;
+		return eng === "dsh" || eng === "pi" || eng === "codex" || eng === "claude" || eng === "agy" || eng === "agy-acp" || eng === "durable" ? eng : undefined;
 	}
 
 	saveDefaultEngine(engine: EngineId): void {

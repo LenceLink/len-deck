@@ -127,6 +127,7 @@ import {
 } from "../favicon-settings";
 import { sanitizeWallpaperUrl, fileToWallpaperUrl, saveWallpaperSettings, useWallpaperSettings } from "../wallpaper";
 import { isZhLocale, useT, useI18n } from "../i18n";
+import { appUrl } from "../base-url";
 import { useEscapeKey } from "../shortcut-stack";
 import {
 	buildUiSlots,
@@ -519,7 +520,12 @@ interface SettingsPatch extends QuickAskPatch, BotDraftPatch {
 	goalModeEnabled?: boolean;
 	parallelReminderEnabled?: boolean;
 	thinkingWrap?: boolean;
+	toolAutoCollapse?: boolean;
 	toolsWrap?: boolean;
+	mergeWorkCluster?: boolean;
+	thinkingTranslateModel?: string | null;
+	billionContextEnabled?: boolean;
+	agyReviewAutoApprove?: boolean;
 	toolImagesEnabled?: boolean;
 	keepRecentMessages?: number;
 	reversePagination?: boolean;
@@ -638,6 +644,39 @@ function LoadedSettingsModal({
 		bodyRef.current?.scrollTo({ top: 0 });
 	}, [tab]);
 	const railRef = useRef<HTMLElement>(null);
+	// 拉取随手问可用模型列表，供「思考过程翻译模型」下拉选择复用
+	const [qaModels, setQaModels] = useState<Array<{ provider: string; id: string; label: string }> | null>(null);
+	useEffect(() => {
+		const controller = new AbortController();
+		(async () => {
+			try {
+				const res = await fetch(appUrl("/api/quick-ask/models"), {
+					signal: controller.signal,
+					credentials: "same-origin",
+				});
+				const data = (await res.json()) as { models?: Array<{ provider: string; id: string; label: string }> };
+				if (res.ok && Array.isArray(data.models) && !controller.signal.aborted) {
+					setQaModels(data.models);
+				}
+			} catch {}
+		})();
+		return () => controller.abort();
+	}, []);
+	// 本地聊天字号与界面字号缩放状态，点击档位时即时高亮并同步到 localStorage / CSS 变量
+	const [chatFontSize, setChatFontSize] = useState<number>(() => {
+		try {
+			return Number(localStorage.getItem("pi-web-ui:chat-font-size")) || 14;
+		} catch {
+			return 14;
+		}
+	});
+	const [uiFontScalePct, setUiFontScalePct] = useState<number>(() => {
+		try {
+			return Math.round((Number(localStorage.getItem("pi-web-ui:ui-font-scale")) || 1) * 100);
+		} catch {
+			return 100;
+		}
+	});
 	useEffect(() => {
 		railRef.current?.querySelector(".settings-tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 	}, [tab]);
@@ -4249,12 +4288,157 @@ function LoadedSettingsModal({
 									enabled={settings.thinkingWrap ?? true}
 									onToggle={() => setPartial({ thinkingWrap: !(settings.thinkingWrap ?? true) })}
 								/>
+								{/* 流式折叠工具：开启时工具执行中展开、结束后自动收起，同时接管 toolsWrap */}
+								<ToggleRow
+									title={isZhLocale(locale) ? "流式折叠工具" : "Streaming Tool Collapse"}
+									tip={
+										isZhLocale(locale)
+											? "开启：执行工具时默认展开，结束后自动收起；关闭：按「完整显示工具」设置决定"
+											: "On: auto-expand running tool calls and collapse when finished; Off: follow Show full tools"
+									}
+									enabled={settings.toolAutoCollapse ?? true}
+									onToggle={() => setPartial({ toolAutoCollapse: !(settings.toolAutoCollapse ?? true) })}
+								/>
 								<ToggleRow
 									title={t("toolsWrap")}
+									subtitle={
+										(settings.toolAutoCollapse ?? true)
+											? isZhLocale(locale)
+												? "已开启流式折叠工具，此项暂被覆盖"
+												: "Overridden while Streaming Tool Collapse is enabled"
+											: undefined
+									}
 									tip={t("toolsWrapDesc")}
 									enabled={settings.toolsWrap ?? true}
+									disabled={settings.toolAutoCollapse ?? true}
 									onToggle={() => setPartial({ toolsWrap: !(settings.toolsWrap ?? true) })}
 								/>
+								{/* 合并折叠工作过程：单轮思考链与工具调用收拢为 Working / Worked 状态栏 */}
+								<ToggleRow
+									title={isZhLocale(locale) ? "合并折叠工作过程" : "Work Process Folding"}
+									tip={
+										isZhLocale(locale)
+											? "开启：将单轮思考链与工具调用收拢为 Working / Worked 状态栏（展开后限高滚动）；关闭：按传统卡片平铺展开"
+											: "On: collapse thinking & tool calls into a Working / Worked drawer with scrollable max height; Off: show expanded turn messages inline"
+									}
+									enabled={settings.mergeWorkCluster ?? true}
+									onToggle={() => setPartial({ mergeWorkCluster: !(settings.mergeWorkCluster ?? true) })}
+								/>
+								{/* 思考过程翻译模型 */}
+								{(() => {
+									const zh = isZhLocale(locale);
+									const tm = settings.thinkingTranslateModel ?? "";
+									const opts = qaModels ?? settings.subagentModels ?? [];
+									return (
+										<FieldRow
+											label={zh ? "思考过程翻译模型" : "Thinking Translation Model"}
+											tip={
+												zh
+													? "指定思考块「译」按钮使用的模型；未指定时跟随随手问模型，其次当前会话模型"
+													: "Model for translating thinking blocks; empty follows Quick Ask or active model"
+											}
+											htmlFor="thinking-translate-model"
+										>
+											<select
+												id="thinking-translate-model"
+												className="set-select"
+												value={tm}
+												onChange={(e) => setPartial({ thinkingTranslateModel: e.target.value || null })}
+											>
+												<option value="">{zh ? "跟随随手问模型" : "Follow Quick Ask Model"}</option>
+												{tm && !opts.some((m) => `${m.provider}/${m.id}` === tm) && (
+													<option value={tm}>{tm}</option>
+												)}
+												{opts.map((m) => (
+													<option key={`${m.provider}/${m.id}`} value={`${m.provider}/${m.id}`}>
+														{m.label}
+													</option>
+												))}
+											</select>
+										</FieldRow>
+									);
+								})()}
+								{/* Antigravity 上下文压缩 (billion-context) */}
+								<ToggleRow
+									title={
+										isZhLocale(locale)
+											? "Antigravity 上下文压缩 (billion-context)"
+											: "Antigravity Context Compression (billion-context)"
+									}
+									tip={
+										isZhLocale(locale)
+											? "开启：为 Antigravity CLI (agy) 启动本地 billion-context 代理并改写 CLOUD_CODE_URL 拦截 /v1internal:streamGenerateContent 进行上下文压缩；关闭：直连上游（默认关闭）"
+											: "On: run a local billion-context proxy for agy and rewrite CLOUD_CODE_URL to compress /v1internal traffic; Off: connect directly (default off)"
+									}
+									enabled={settings.billionContextEnabled ?? false}
+									onToggle={() => setPartial({ billionContextEnabled: !(settings.billionContextEnabled ?? false) })}
+								/>
+								{/* 审核模式自动通过（紧跟 billionContextEnabled 下方） */}
+								<ToggleRow
+									title={isZhLocale(locale) ? "审核模式自动通过" : "Auto-Approve in Review Mode"}
+									tip={
+										isZhLocale(locale)
+											? "用于跳过内部的安全检查，加快工具调用速度"
+											: "Skip internal safety checks to speed up tool calls"
+									}
+									enabled={settings.agyReviewAutoApprove ?? false}
+									onToggle={() => setPartial({ agyReviewAutoApprove: !(settings.agyReviewAutoApprove ?? false) })}
+								/>
+								{/* 聊天字号设置 */}
+								<div className="set-field" style={{ marginTop: 8, marginBottom: 8 }}>
+									<label className="set-field-label">聊天字号 / Font Size</label>
+									<div className="compose-toolbar" style={{ gap: 6, marginTop: 6, flexWrap: "wrap" }}>
+										{[12, 13, 14, 15, 16, 18].map((sz) => {
+											const act = chatFontSize === sz;
+											return (
+												<button
+													key={sz}
+													type="button"
+													className="token-chip"
+													style={act ? { borderColor: "var(--accent)", color: "var(--accent)", fontWeight: 600 } : undefined}
+													onClick={() => {
+														try {
+															localStorage.setItem("pi-web-ui:chat-font-size", String(sz));
+															document.documentElement.style.setProperty("--chat-font-size", `${sz}px`);
+															setChatFontSize(sz);
+															window.dispatchEvent(new Event("pi-chat-font-change"));
+														} catch {}
+													}}
+												>
+													{sz}px
+												</button>
+											);
+										})}
+									</div>
+								</div>
+								{/* 界面字号缩放设置 */}
+								<div className="set-field" style={{ marginTop: 8, marginBottom: 8 }}>
+									<label className="set-field-label">界面字号 / UI Font Size</label>
+									<div className="compose-toolbar" style={{ gap: 6, marginTop: 6, flexWrap: "wrap" }}>
+										{[85, 95, 100, 110, 120, 130].map((pct) => {
+											const act = uiFontScalePct === pct;
+											return (
+												<button
+													key={pct}
+													type="button"
+													className="token-chip"
+													style={act ? { borderColor: "var(--accent)", color: "var(--accent)", fontWeight: 600 } : undefined}
+													onClick={() => {
+														try {
+															const sc = pct / 100;
+															localStorage.setItem("pi-web-ui:ui-font-scale", String(sc));
+															document.documentElement.style.setProperty("--ui-font-scale", String(sc));
+															setUiFontScalePct(pct);
+															window.dispatchEvent(new Event("pi-chat-font-change"));
+														} catch {}
+													}}
+												>
+													{pct}%
+												</button>
+											);
+										})}
+									</div>
+								</div>
 								<ToggleRow
 									title={t("toolImages")}
 									tip={t("toolImagesDesc")}

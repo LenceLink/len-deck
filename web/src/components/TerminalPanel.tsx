@@ -146,6 +146,161 @@ export function TerminalPanel({
 	const [renameDraft, setRenameDraft] = useState("");
 	const [termMenu, setTermMenu] = useState<TerminalMenuState | null>(null);
 
+	// 移动端终端辅助键与复制/选择浮层状态（按依赖顺序声明，避免 TDZ）
+	const [keyMods, setKeyMods] = useState<{ ctrl: boolean; alt: boolean }>({ ctrl: false, alt: false });
+	const [kbPad, setKbPad] = useState(0);
+	const [copyModalText, setCopyModalText] = useState<string | null>(null);
+	const [copyDone, setCopyDone] = useState(false);
+	const copyTextRef = useRef<HTMLPreElement | null>(null);
+	const termBodyRef = useRef<HTMLDivElement | null>(null);
+	const termHandlesRef = useRef<
+		Record<string, { focus?: () => void; getSelection?: () => string; getText?: () => string }>
+	>({});
+
+	const activeTerm = chat.terminals.find((item) => tabKey(item) === activeId) ?? null;
+
+	// 移动端软键盘弹出时，根据 visualViewport 动态抬升辅助键工具栏
+	useEffect(() => {
+		const vv = window.visualViewport;
+		if (!vv) return;
+		const update = () => {
+			const pad = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+			setKbPad(pad > 50 ? pad : 0);
+		};
+		update();
+		vv.addEventListener("resize", update);
+		vv.addEventListener("scroll", update);
+		return () => {
+			vv.removeEventListener("resize", update);
+			vv.removeEventListener("scroll", update);
+		};
+	}, []);
+
+	const sendTermKey = (raw: string) => {
+		if (!activeTerm) return;
+		let data = raw;
+		if (keyMods.ctrl && data.length === 1) {
+			const code = data.toUpperCase().charCodeAt(0);
+			if (code >= 64 && code <= 95) data = String.fromCharCode(code - 64);
+		}
+		if (keyMods.alt) data = `\x1b${data}`;
+		if (keyMods.ctrl || keyMods.alt) setKeyMods({ ctrl: false, alt: false });
+		appSend({
+			type: "terminal_input",
+			terminalId: activeTerm.id,
+			conversationId: activeTerm.conversationId,
+			ownerKind: activeTerm.ownerKind ?? "client",
+			data,
+		});
+	};
+
+	const toggleTermKb = () => {
+		const ta = termBodyRef.current?.querySelector<HTMLTextAreaElement>(
+			".term-pane:not(.hidden) .xterm-helper-textarea",
+		);
+		if (!ta) return;
+		if (document.activeElement === ta) ta.blur();
+		else ta.focus();
+	};
+
+	const selectAllTermText = () => {
+		const el = copyTextRef.current;
+		if (!el) return;
+		const sel = window.getSelection?.();
+		if (sel) {
+			const range = document.createRange();
+			range.selectNodeContents(el);
+			sel.removeAllRanges();
+			sel.addRange(range);
+		}
+	};
+
+	const readVisibleTermText = (): string => {
+		const rows = termBodyRef.current?.querySelector(".term-pane:not(.hidden) .xterm-rows");
+		if (!rows) return "";
+		const lines: string[] = [];
+		for (const child of Array.from(rows.children)) {
+			lines.push((child.textContent ?? "").replace(/\u00a0/g, " ").replace(/\s+$/, ""));
+		}
+		while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
+		return lines.join("\n");
+	};
+
+	const openTermCopy = async () => {
+		if (!activeTerm) return;
+		const handle = termHandlesRef.current[tabKey(activeTerm)];
+		const selected = handle?.getSelection?.() || window.getSelection?.()?.toString() || "";
+		if (selected) {
+			try {
+				await navigator.clipboard?.writeText?.(selected);
+			} catch {}
+			setCopyDone(false);
+			setCopyModalText(selected);
+			return;
+		}
+		setCopyDone(false);
+		setCopyModalText(handle?.getText?.() || readVisibleTermText());
+	};
+
+	const copyAllTermText = async () => {
+		if (copyModalText === null) return;
+		try {
+			await navigator.clipboard?.writeText?.(copyModalText);
+			setCopyDone(true);
+			setTimeout(() => setCopyDone(false), 1500);
+			return;
+		} catch {}
+		try {
+			const ta = document.createElement("textarea");
+			ta.value = copyModalText;
+			ta.style.position = "fixed";
+			ta.style.opacity = "0";
+			document.body.appendChild(ta);
+			ta.focus();
+			ta.select();
+			document.execCommand("copy");
+			document.body.removeChild(ta);
+			setCopyDone(true);
+			setTimeout(() => setCopyDone(false), 1500);
+		} catch {}
+	};
+
+	const pasteToTerm = async () => {
+		if (!activeTerm) return;
+		try {
+			const txt = await navigator.clipboard?.readText?.();
+			if (typeof txt === "string" && txt.length > 0) {
+				sendTermKey(txt);
+				return;
+			}
+		} catch {}
+		const manual = window.prompt("粘贴文本到终端");
+		if (manual) sendTermKey(manual);
+	};
+
+	const TERM_KEYS: Array<{ label: string; data?: string; mod?: "ctrl" | "alt" }> = [
+		{ label: "ESC", data: "\x1b" },
+		{ label: "TAB", data: "\t" },
+		{ label: "CTRL", mod: "ctrl" },
+		{ label: "ALT", mod: "alt" },
+		{ label: "^C", data: "\x03" },
+		{ label: "^D", data: "\x04" },
+		{ label: "^Z", data: "\x1a" },
+		{ label: "^L", data: "\x0c" },
+		{ label: "↑", data: "\x1b[A" },
+		{ label: "↓", data: "\x1b[B" },
+		{ label: "←", data: "\x1b[D" },
+		{ label: "→", data: "\x1b[C" },
+		{ label: "HOME", data: "\x1b[H" },
+		{ label: "END", data: "\x1b[F" },
+		{ label: "PGUP", data: "\x1b[5~" },
+		{ label: "PGDN", data: "\x1b[6~" },
+		{ label: "|", data: "|" },
+		{ label: "/", data: "/" },
+		{ label: "-", data: "-" },
+		{ label: "~", data: "~" },
+	];
+
 	useEffect(() => {
 		if (chat.terminals.length === 0) setActiveId(null);
 		else if (!chat.terminals.some((t) => tabKey(t) === activeId)) {
@@ -691,7 +846,7 @@ export function TerminalPanel({
 							</button>
 						</div>
 					</div>
-					<div className="term-body">
+					<div className="term-body" ref={termBodyRef}>
 						{chat.terminals.length === 0 ? (
 							<div className="term-empty">
 								<FiTerminal className="term-empty-icon" />
@@ -699,27 +854,184 @@ export function TerminalPanel({
 								<div className="term-empty-sub">{t("termEmptySub")}</div>
 							</div>
 						) : (
-							chat.terminals.map((tab) => (
-								<TermXterm
-									key={tabKey(tab)}
-									ownerKind={tab.ownerKind ?? "client"}
-									conversationId={tab.conversationId}
-									terminalId={tab.id}
-									command={tab.command}
-									cwd={tab.cwd}
-									title={tab.title}
-									agentBash={tab.agentBash}
-									active={tabKey(tab) === activeId}
-									running={tab.running}
-									exitCode={tab.exitCode}
-									register={terminal.register}
-									onContextRequest={(request) =>
-										setTermMenu({ kind: "output", ...request, terminalId: tab.id, title: tab.title })
-									}
-								/>
-							))
+							chat.terminals.map((tab) => {
+								const key = tabKey(tab);
+								return (
+									<TermXterm
+										key={key}
+										ownerKind={tab.ownerKind ?? "client"}
+										conversationId={tab.conversationId}
+										terminalId={tab.id}
+										command={tab.command}
+										cwd={tab.cwd}
+										title={tab.title}
+										agentBash={tab.agentBash}
+										active={key === activeId}
+										running={tab.running}
+										exitCode={tab.exitCode}
+										register={terminal.register}
+										onReady={(h) => {
+											if (h) termHandlesRef.current[key] = h;
+											else delete termHandlesRef.current[key];
+										}}
+										onContextRequest={(request) =>
+											setTermMenu({ kind: "output", ...request, terminalId: tab.id, title: tab.title })
+										}
+									/>
+								);
+							})
 						)}
 					</div>
+					{/* 移动端终端复制/选择浮层 */}
+					{copyModalText !== null && (
+						<div
+							style={{
+								position: "fixed",
+								inset: 0,
+								zIndex: 9999,
+								background: "rgba(0, 0, 0, 0.55)",
+								display: "flex",
+								flexDirection: "column",
+								padding: "12px",
+							}}
+							onClick={() => setCopyModalText(null)}
+						>
+							<div
+								style={{
+									flex: 1,
+									minHeight: 0,
+									display: "flex",
+									flexDirection: "column",
+									background: "var(--bg, #ffffff)",
+									color: "var(--fg, #111827)",
+									borderRadius: "10px",
+									overflow: "hidden",
+									border: "1px solid var(--border, #d1d5db)",
+								}}
+								onClick={(e) => e.stopPropagation()}
+							>
+								<div
+									style={{
+										display: "flex",
+										alignItems: "center",
+										justifyContent: "space-between",
+										gap: "8px",
+										padding: "8px 12px",
+										borderBottom: "1px solid var(--border, #e5e7eb)",
+									}}
+								>
+									<span style={{ fontSize: "13px", fontWeight: 600 }}>长按可选中部分内容复制</span>
+									<div style={{ display: "flex", gap: "6px" }}>
+										<button
+											type="button"
+											className="btn"
+											style={{ padding: "4px 10px", fontSize: "12px" }}
+											onClick={selectAllTermText}
+										>
+											全选
+										</button>
+										<button
+											type="button"
+											className="btn primary"
+											style={{ padding: "4px 10px", fontSize: "12px" }}
+											onClick={() => void copyAllTermText()}
+										>
+											{copyDone ? "已复制" : "复制全部"}
+										</button>
+										<button
+											type="button"
+											className="btn"
+											style={{ padding: "4px 10px", fontSize: "12px" }}
+											onClick={() => setCopyModalText(null)}
+										>
+											关闭
+										</button>
+									</div>
+								</div>
+								<pre
+									ref={copyTextRef}
+									style={{
+										flex: 1,
+										minHeight: 0,
+										margin: 0,
+										width: "100%",
+										boxSizing: "border-box",
+										padding: "10px 12px",
+										overflowY: "auto",
+										whiteSpace: "pre-wrap",
+										wordBreak: "break-all",
+										background: "transparent",
+										color: "inherit",
+										fontFamily: '"SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace',
+										fontSize: "13px",
+										lineHeight: "1.45",
+										userSelect: "text",
+										WebkitUserSelect: "text",
+										WebkitTouchCallout: "default",
+										touchAction: "pan-y",
+									}}
+								>
+									{copyModalText || "(终端暂无输出)"}
+								</pre>
+							</div>
+						</div>
+					)}
+					{/* 移动端终端辅助键工具栏 */}
+					{activeTerm && (
+						<div
+							className="term-mobile-keys"
+							style={kbPad > 0 ? { marginBottom: kbPad } : undefined}
+							role="toolbar"
+							aria-label="Terminal function keys"
+						>
+							<button
+								type="button"
+								className="term-key-btn"
+								title="键盘"
+								onMouseDown={(e) => e.preventDefault()}
+								onClick={toggleTermKb}
+							>
+								⌨
+							</button>
+							<button
+								type="button"
+								className="term-key-btn"
+								title="粘贴"
+								onMouseDown={(e) => e.preventDefault()}
+								onClick={() => void pasteToTerm()}
+							>
+								粘贴
+							</button>
+							<button
+								type="button"
+								className="term-key-btn"
+								title="选择/复制终端内容"
+								onMouseDown={(e) => e.preventDefault()}
+								onClick={() => void openTermCopy()}
+							>
+								复制
+							</button>
+							{TERM_KEYS.map((k) => (
+								<button
+									key={k.label}
+									type="button"
+									className={`term-key-btn${k.mod && keyMods[k.mod] ? " is-active" : ""}`}
+									aria-pressed={k.mod ? Boolean(keyMods[k.mod]) : undefined}
+									onMouseDown={(e) => e.preventDefault()}
+									onClick={() => {
+										if (k.mod) {
+											const mod = k.mod;
+											setKeyMods((m) => ({ ...m, [mod]: !m[mod] }));
+										} else if (k.data) {
+											sendTermKey(k.data);
+										}
+									}}
+								>
+									{k.label}
+								</button>
+							))}
+						</div>
+					)}
 				</div>
 			</div>
 			{termMenu && (

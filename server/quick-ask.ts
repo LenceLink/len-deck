@@ -78,6 +78,14 @@ interface Dependencies {
 	timeoutMs?: number;
 	context?: QuickAskContextDependencies;
 	contextTimeoutMs?: number;
+	listAgyAcpModels?: (signal: AbortSignal) => Promise<Array<{ provider: string; id: string; label: string }>>;
+	completeWithAgyAcp?: (
+		request: QuickAskRequest,
+		settings: QuickAskSettings,
+		spec: string,
+		signal: AbortSignal,
+		emit?: (event: QuickAskStreamEvent) => void,
+	) => Promise<{ text: string; thinking?: string; model: string; usage?: Record<string, unknown> }>;
 }
 
 async function complete(
@@ -86,12 +94,23 @@ async function complete(
 	runtime: ModelRuntime,
 	signal: AbortSignal,
 	emit?: (event: QuickAskStreamEvent) => void,
+	deps?: Dependencies,
 ) {
 	signal.throwIfAborted();
 	const spec = settings.quickAskModel ?? request.fallbackModel;
 	const slash = spec?.indexOf("/") ?? -1;
+	const specProvider = slash > 0 ? spec!.slice(0, slash) : "";
+	const isAgySpec = specProvider === "agy-acp" || specProvider === "agy";
+	if (isAgySpec && deps?.completeWithAgyAcp) {
+		return deps.completeWithAgyAcp(request, settings, spec!, signal, emit);
+	}
 	let model = spec ? runtime.getModel(spec.slice(0, slash), spec.slice(slash + 1)) : undefined;
-	if (!model && !settings.quickAskModel) model = (await runtime.getAvailable(undefined, { signal }))[0];
+	if (!model && !settings.quickAskModel) {
+		if (deps?.completeWithAgyAcp) {
+			return deps.completeWithAgyAcp(request, settings, spec ?? "agy-acp/default", signal, emit);
+		}
+		model = (await runtime.getAvailable(undefined, { signal }))[0];
+	}
 	signal.throwIfAborted();
 	if (!model)
 		throw new QuickAskError(
@@ -272,14 +291,53 @@ export function registerQuickAskRoutes(app: Express, deps: Dependencies): void {
 	});
 	app.get("/api/quick-ask/models", async (req, res) => {
 		await respondWithCancellation(req, res, deps, async (signal) => {
+			const acpModels = deps.listAgyAcpModels ? await deps.listAgyAcpModels(signal).catch(() => []) : [];
+			signal.throwIfAborted();
 			const runtime = await deps.getRuntime(signal);
 			signal.throwIfAborted();
 			const available = await runtime.getAvailable(undefined, { signal });
 			signal.throwIfAborted();
+			const runtimeModels = available.map((model) => ({ provider: model.provider, id: model.id, label: model.name || model.id }));
 			return {
-				models: available.map((model) => ({ provider: model.provider, id: model.id, label: model.name || model.id })),
+				models: [...acpModels, ...runtimeModels],
 			};
 		});
+	});
+	app.post("/api/quick-ask/translate", async (req, res) => {
+		const body = req.body as Record<string, unknown> | undefined;
+		if (!body || typeof body !== "object" || Array.isArray(body)) {
+			res.status(400).json({ error: "Expected an object" });
+			return;
+		}
+		const text = typeof body.text === "string" ? body.text.trim() : "";
+		if (!text) {
+			res.status(400).json({ error: "text is required" });
+			return;
+		}
+		if (text.length > MAX_QUICK_ASK_TEXT_LENGTH) {
+			res.status(413).json({ error: "Text is too long" });
+			return;
+		}
+		const fallbackModel = body.fallbackModel;
+		if (fallbackModel !== undefined && !isQuickAskModel(fallbackModel)) {
+			res.status(400).json({ error: "fallbackModel must be provider/id" });
+			return;
+		}
+		await respondWithCancellation(req, res, deps, async (signal) => {
+			const settings = normalizeQuickAskSettings(deps.getSettings());
+			const effectiveSettings: QuickAskSettings = {
+				...settings,
+				quickAskModel: settings.thinkingTranslateModel ?? settings.quickAskModel,
+				quickAskThinking: "off",
+				quickAskSystemPrompt:
+					"你是准确的技术翻译器。请将用户给出的模型思考摘要翻译为自然、简洁的简体中文。保留文件路径、代码标识符、命令、URL 和报错原文不变，只输出译文，不要附加解释。",
+			};
+			const request: QuickAskRequest = {
+				messages: [{ role: "user", content: text }],
+				...(fallbackModel !== undefined ? { fallbackModel: fallbackModel as string } : {}),
+			};
+			return await complete(request, effectiveSettings, await deps.getRuntime(signal), signal, undefined, deps);
+		}, false);
 	});
 	app.post("/api/quick-ask", async (req, res) => {
 		let request: QuickAskRequest;
@@ -295,7 +353,7 @@ export function registerQuickAskRoutes(app: Express, deps: Dependencies): void {
 			deps,
 			async (signal, emit) => {
 				const settings = normalizeQuickAskSettings(deps.getSettings());
-				const result = await complete(request, settings, await deps.getRuntime(signal), signal, emit);
+				const result = await complete(request, settings, await deps.getRuntime(signal), signal, emit, deps);
 				emit?.({ type: "done", ...result });
 				return result;
 			},

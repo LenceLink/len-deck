@@ -545,12 +545,17 @@ export class SettingsService {
 				devNoCache: this.settings.devNoCache ?? this.defaultDevNoCache(),
 				autoReload: this.settings.autoReload ?? this.defaultDevNoCache(),
 				thinkingWrap: this.settings.thinkingWrap,
+				toolAutoCollapse: this.settings.toolAutoCollapse ?? true,
 				toolsWrap: this.settings.toolsWrap,
+				mergeWorkCluster: this.settings.mergeWorkCluster ?? true,
+				billionContextEnabled: Boolean(this.settings.billionContextEnabled),
+				agyReviewAutoApprove: Boolean(this.settings.agyReviewAutoApprove),
 				toolImagesEnabled: this.settings.toolImagesEnabled ?? true,
 				keepRecentMessages: normalizeKeepRecentMessages(this.settings.keepRecentMessages),
 				reversePagination: this.settings.reversePagination ?? false,
 				showForkedParentSessions: this.settings.showForkedParentSessions ?? true,
 				retainFinishedConversations: this.settings.retainFinishedConversations ?? false,
+				archivedSessions: Array.isArray(this.settings.archivedSessions) ? [...this.settings.archivedSessions] : [],
 				openRecentSessionOnProjectSwitch: this.settings.openRecentSessionOnProjectSwitch ?? true,
 				chatUploadMaxMb: this.settings.chatUploadMaxMb ?? 20,
 				workspaceUploadMaxMb: this.settings.workspaceUploadMaxMb ?? 100,
@@ -690,12 +695,17 @@ export class SettingsService {
 		parallelReminderEnabled?: boolean;
 		goalModeEnabled?: boolean;
 		thinkingWrap?: boolean;
+		toolAutoCollapse?: boolean;
 		toolsWrap?: boolean;
+		mergeWorkCluster?: boolean;
+		billionContextEnabled?: boolean;
+		agyReviewAutoApprove?: boolean;
 		toolImagesEnabled?: boolean;
 		keepRecentMessages?: number;
 		reversePagination?: boolean;
 		showForkedParentSessions?: boolean;
 		retainFinishedConversations?: boolean;
+		archivedSessions?: string[];
 		openRecentSessionOnProjectSwitch?: boolean;
 		devNoCache?: boolean;
 		autoReload?: boolean;
@@ -716,6 +726,7 @@ export class SettingsService {
 		scmCommitMsgPrompt?: string;
 		quickAskEnabled?: QuickAskSettings["quickAskEnabled"];
 		quickAskModel?: QuickAskSettings["quickAskModel"];
+		thinkingTranslateModel?: QuickAskSettings["thinkingTranslateModel"];
 		quickAskThinking?: QuickAskSettings["quickAskThinking"];
 		botDraftModel?: BotDraftSettings["botDraftModel"];
 		botDraftThinking?: BotDraftSettings["botDraftThinking"];
@@ -881,8 +892,20 @@ export class SettingsService {
 		if (partial.thinkingWrap !== undefined) {
 			next.thinkingWrap = partial.thinkingWrap;
 		}
+		if (partial.toolAutoCollapse !== undefined) {
+			next.toolAutoCollapse = Boolean(partial.toolAutoCollapse);
+		}
 		if (partial.toolsWrap !== undefined) {
 			next.toolsWrap = partial.toolsWrap;
+		}
+		if (partial.mergeWorkCluster !== undefined) {
+			next.mergeWorkCluster = Boolean(partial.mergeWorkCluster);
+		}
+		if (partial.billionContextEnabled !== undefined) {
+			next.billionContextEnabled = Boolean(partial.billionContextEnabled);
+		}
+		if (partial.agyReviewAutoApprove !== undefined) {
+			next.agyReviewAutoApprove = Boolean(partial.agyReviewAutoApprove);
 		}
 		if (partial.toolImagesEnabled !== undefined) {
 			next.toolImagesEnabled = partial.toolImagesEnabled;
@@ -895,6 +918,9 @@ export class SettingsService {
 		}
 		if (partial.retainFinishedConversations !== undefined) {
 			next.retainFinishedConversations = Boolean(partial.retainFinishedConversations);
+		}
+		if (Array.isArray(partial.archivedSessions)) {
+			next.archivedSessions = [...new Set(partial.archivedSessions.filter((x) => typeof x === "string" && x.trim()))];
 		}
 		if (partial.openRecentSessionOnProjectSwitch !== undefined) {
 			next.openRecentSessionOnProjectSwitch = Boolean(partial.openRecentSessionOnProjectSwitch);

@@ -15,7 +15,7 @@ import { flushSync } from "react-dom";
 import type { CSSProperties } from "react";
 import { FiArrowDown } from "react-icons/fi";
 import type { ClientMessage, PromptAttachment, ToolStatus, UiMessage, UiState } from "../types";
-import { Message, asText } from "./Message";
+import { Message, asText, formatTime, roleLabel } from "./Message";
 import { Markdown } from "./Markdown";
 import { appResourceUrl } from "../base-url";
 import { openImageLightbox } from "../image-lightbox-bridge";
@@ -376,6 +376,249 @@ const LazyToolCluster = memo(function LazyToolCluster({
 	);
 });
 
+/** 格式化工作耗时（秒级四舍五入，与底部状态栏口径一致） */
+function formatWorkDuration(ms: number): string {
+	const sec = Math.max(0, Math.round(ms / 1000));
+	if (sec < 60) return `${sec}s`;
+	const min = Math.floor(sec / 60);
+	const rem = sec % 60;
+	return rem ? `${min}m ${rem}s` : `${min}m`;
+}
+
+/**
+ * 将一轮的连续助手消息拆分为“中间过程 (work)”与“最终回答 (fin)”。
+ * 若末条消息的最后一个非空块是 text，则将其拆分到最终回答，前置思考/工具调用留在 work 中。
+ */
+function splitTurnWork(msgs: readonly UiMessage[]): {
+	work: UiMessage[];
+	fin: UiMessage | null;
+	steps: number;
+} {
+	if (!msgs.length) return { work: [], fin: null, steps: 0 };
+	const last = msgs[msgs.length - 1];
+	const blocks = Array.isArray(last.content) ? last.content : [];
+	let lastNonEmpty = -1;
+	for (let i = blocks.length - 1; i >= 0; i--) {
+		const b = blocks[i];
+		const txt = asText(b);
+		if (txt) {
+			if (txt.text.trim().length > 0) {
+				lastNonEmpty = i;
+				break;
+			}
+			continue;
+		}
+		lastNonEmpty = i;
+		break;
+	}
+	if (lastNonEmpty >= 0 && blocks[lastNonEmpty].type === "text") {
+		const work = msgs.slice(0, -1);
+		const preBlocks = blocks.slice(0, lastNonEmpty);
+		if (preBlocks.length > 0) {
+			work.push({ ...last, id: `${last.id}:work`, content: preBlocks });
+		}
+		const fin: UiMessage = { ...last, content: blocks.slice(lastNonEmpty) };
+		return { work, fin, steps: work.length };
+	}
+	return { work: [...msgs], fin: null, steps: msgs.length };
+}
+
+interface TurnWorkClusterProps {
+	msgs: readonly UiMessage[];
+	isWorking: boolean;
+	isLatestTurn: boolean;
+	turnTiming?: UiState["turnTiming"];
+	prevUserTs?: number;
+	forceOpen?: boolean;
+	searchActive?: boolean;
+	renderCard: (m: UiMessage, isDenseCluster?: boolean) => ReactNode;
+}
+
+/**
+ * 同一轮中间思考/工具调用的折叠聚类组件：
+ * 工作进行中展开并自动滚底，完成后自动收起为 `Worked for Xs` 头部，并在右侧展示 OTPS 与 TTFT。
+ */
+const TurnWorkCluster = memo(function TurnWorkCluster({
+	msgs,
+	isWorking,
+	isLatestTurn,
+	turnTiming,
+	prevUserTs,
+	forceOpen = false,
+	searchActive = false,
+	renderCard,
+}: TurnWorkClusterProps) {
+	const t = useT();
+	const [manualOpen, setManualOpen] = useState<boolean | null>(null);
+	const prevWorkingRef = useRef(isWorking);
+	useEffect(() => {
+		if (prevWorkingRef.current && !isWorking) setManualOpen(null);
+		prevWorkingRef.current = isWorking;
+	}, [isWorking]);
+
+	const [nowTick, setNowTick] = useState(() => Date.now());
+	useEffect(() => {
+		if (!isWorking) return;
+		setNowTick(Date.now());
+		const timer = window.setInterval(() => setNowTick(Date.now()), 1000);
+		return () => window.clearInterval(timer);
+	}, [isWorking]);
+
+	const split = useMemo(() => splitTurnWork(msgs), [msgs]);
+	const hasWork = split.work.length > 0;
+	const expanded = Boolean(manualOpen !== null ? manualOpen : isWorking || forceOpen || searchActive);
+
+	const workScrollRef = useRef<HTMLDivElement>(null);
+	const stickWorkBottomRef = useRef(true);
+	useLayoutEffect(() => {
+		if (!expanded || !isWorking || !stickWorkBottomRef.current) return;
+		const el = workScrollRef.current;
+		if (el) el.scrollTop = el.scrollHeight;
+	}, [expanded, isWorking, msgs]);
+
+	const handleWorkScroll = () => {
+		const el = workScrollRef.current;
+		if (!el) return;
+		stickWorkBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
+	};
+
+	const firstMsg = msgs[0];
+	const lastMsg = msgs[msgs.length - 1];
+	const headModel = useMemo(() => {
+		for (let i = msgs.length - 1; i >= 0; i--) {
+			if (msgs[i].model) return msgs[i].model;
+		}
+		return firstMsg?.model;
+	}, [msgs, firstMsg?.model]);
+	const headTs = firstMsg?.timestamp;
+
+	// 取本轮带有性能指标或耗时的最后一条助手消息
+	const metricMsg = useMemo(() => {
+		for (let i = msgs.length - 1; i >= 0; i--) {
+			const m = msgs[i];
+			if (
+				m.role === "assistant" &&
+				(typeof m.tokensPerSec === "number" || typeof m.ttftMs === "number" || typeof m.durationMs === "number")
+			) {
+				return m;
+			}
+		}
+		return null;
+	}, [msgs]);
+
+	// 多工具累计耗时兜底（当本轮缺少整轮 turnTiming 时使用）
+	const summedDurMs = useMemo(() => {
+		let sum = 0;
+		for (const m of msgs) {
+			if (typeof m.durationMs === "number" && m.durationMs > 0) sum += m.durationMs;
+		}
+		return sum;
+	}, [msgs]);
+
+	const durLabel = useMemo(() => {
+		if (isWorking) {
+			const startTs = turnTiming?.startedAt ?? prevUserTs ?? firstMsg?.timestamp ?? nowTick;
+			return `Working for ${formatWorkDuration(Math.max(0, nowTick - startTs))}`;
+		}
+		let ms: number | null = null;
+		if (
+			isLatestTurn &&
+			turnTiming &&
+			typeof turnTiming.startedAt === "number" &&
+			typeof turnTiming.finishedAt === "number" &&
+			turnTiming.finishedAt >= turnTiming.startedAt
+		) {
+			ms = turnTiming.finishedAt - turnTiming.startedAt;
+		} else if (typeof metricMsg?.durationMs === "number" && metricMsg.durationMs > 0) {
+			ms = Math.max(metricMsg.durationMs, summedDurMs);
+		} else if (summedDurMs > 0) {
+			ms = summedDurMs;
+		} else if (typeof lastMsg?.durationMs === "number" && lastMsg.durationMs > 0) {
+			ms = lastMsg.durationMs;
+		} else if (
+			typeof prevUserTs === "number" &&
+			typeof lastMsg?.timestamp === "number" &&
+			lastMsg.timestamp >= prevUserTs
+		) {
+			ms = lastMsg.timestamp - prevUserTs;
+		} else if (
+			typeof firstMsg?.timestamp === "number" &&
+			typeof lastMsg?.timestamp === "number" &&
+			lastMsg.timestamp >= firstMsg.timestamp
+		) {
+			ms = lastMsg.timestamp - firstMsg.timestamp;
+		}
+		if (ms !== null) return `Worked for ${formatWorkDuration(ms)}`;
+		return hasWork ? "Worked" : "";
+	}, [isWorking, isLatestTurn, turnTiming, prevUserTs, firstMsg, lastMsg, metricMsg, summedDurMs, nowTick, hasWork]);
+
+	// 头部右侧指标：OTPS (tok/s) 与首字延迟 (TTFT)
+	const speedLabel = useMemo(() => {
+		const useLiveTiming = isLatestTurn && turnTiming;
+		const tpsRaw =
+			useLiveTiming && typeof turnTiming.tokensPerSec === "number" && turnTiming.tokensPerSec > 0
+				? turnTiming.tokensPerSec
+				: typeof metricMsg?.tokensPerSec === "number" && metricMsg.tokensPerSec > 0
+					? metricMsg.tokensPerSec
+					: null;
+		const ttftRaw =
+			useLiveTiming && typeof turnTiming.ttftMs === "number"
+				? turnTiming.ttftMs
+				: typeof metricMsg?.ttftMs === "number"
+					? metricMsg.ttftMs
+					: null;
+
+		const parts: string[] = [];
+		if (tpsRaw !== null) parts.push(`${tpsRaw} tok/s`);
+		if (ttftRaw !== null) parts.push(`TTFT ${(ttftRaw / 1000).toFixed(1)}s`);
+		if (parts.length > 0) return parts.join(" · ");
+		if (isWorking && useLiveTiming && typeof turnTiming.firstTokenAt !== "number") {
+			return "等待首字…";
+		}
+		return "";
+	}, [isLatestTurn, turnTiming, metricMsg, isWorking]);
+
+	const isDenseWork = split.work.length >= 4;
+
+	return (
+		<div className={`work-cluster${expanded ? " is-open" : ""}${isWorking ? " is-working" : ""}`}>
+			<div className="msg-meta work-cluster-meta">
+				<span className="msg-role">{roleLabel(firstMsg?.role ?? "assistant", t)}</span>
+				{headModel && <span className="msg-model">{headModel}</span>}
+				{typeof headTs === "number" && <span className="msg-time">{formatTime(headTs)}</span>}
+			</div>
+			{(durLabel || speedLabel) && (
+				<div className="work-cluster-head">
+					{hasWork ? (
+						<button
+							type="button"
+							className="work-cluster-toggle"
+							aria-expanded={expanded}
+							onClick={() => setManualOpen(!expanded)}
+						>
+							<span className="work-cluster-caret" aria-hidden="true">
+								{expanded ? "▾" : "▸"}
+							</span>
+							<span className="work-cluster-label">{durLabel || "Worked"}</span>
+						</button>
+					) : (
+						<div className="work-cluster-toggle is-static">
+							<span className="work-cluster-label">{durLabel}</span>
+						</div>
+					)}
+					{speedLabel && <span className="work-cluster-speed">{speedLabel}</span>}
+				</div>
+			)}
+			{hasWork && expanded && (
+				<div className="work-cluster-scroll" ref={workScrollRef} onScroll={handleWorkScroll}>
+					{split.work.map((m) => renderCard(m, isDenseWork))}
+				</div>
+			)}
+			{split.fin && <div className="work-cluster-final">{renderCard(split.fin, false)}</div>}
+		</div>
+	);
+});
+
 interface MessageListProps {
 	messageLabels?: ReadonlyMap<string, string>;
 	readOnly?: boolean;
@@ -396,6 +639,10 @@ interface MessageListProps {
 	thinkingWrap?: boolean;
 	quickAskTranslateEnabled?: boolean;
 	toolsWrap?: boolean;
+	streamFoldTools?: boolean;
+	mergeWorkCluster?: boolean;
+	thinkingTranslateModel?: string | null;
+	fallbackModel?: string | null;
 	toolImages?: boolean;
 	reversePagination?: boolean;
 	keepRecent?: number;
@@ -420,6 +667,10 @@ export function MessageList({
 	thinkingWrap,
 	quickAskTranslateEnabled = true,
 	toolsWrap,
+	streamFoldTools = true,
+	mergeWorkCluster = true,
+	thinkingTranslateModel,
+	fallbackModel,
 	toolImages,
 	keepRecent,
 	reversePagination = false,
@@ -468,6 +719,18 @@ export function MessageList({
 		}
 		return targets;
 	}, [state.messages]);
+	/** 每条消息之前最近一条用户消息的时间戳，供 TurnWorkCluster 兜底计算整轮耗时 */
+	const prevUserTsMap = useMemo(() => {
+		const map = new Map<string, number>();
+		let lastUserTs: number | undefined;
+		for (const message of messages) {
+			if (message.role === "user" && typeof message.timestamp === "number") {
+				lastUserTs = message.timestamp;
+			}
+			if (lastUserTs !== undefined) map.set(message.id, lastUserTs);
+		}
+		return map;
+	}, [messages]);
 	const [editRequest, setEditRequest] = useState<{ id: string; session: typeof state.sessionFile } | null>(null);
 	const lastId = useMemo(() => {
 		for (let i = messages.length - 1; i >= 0; i--) {
@@ -1354,8 +1617,11 @@ export function MessageList({
 				onKillBash={readOnly ? undefined : onKillBash}
 				onRetry={!readOnly && m.id === lastId ? onRetry : undefined}
 				toolsWrap={effectiveToolsWrap}
+				streamFoldTools={streamFoldTools}
 				toolImages={toolImages}
 				thinkingWrap={thinkingWrap}
+				thinkingTranslateModel={thinkingTranslateModel}
+				fallbackModel={fallbackModel ?? state.model?.id ?? null}
 				isLast={m.id === lastId}
 				onEdit={readOnly ? undefined : onEdit}
 				readOnly={readOnly}
@@ -1471,6 +1737,11 @@ export function MessageList({
 							!virtualOn || isStreamingCluster || isClusterPinned || isClusterAlways || !isClusterHidden;
 						const isDenseCluster = item.messages.filter(isPureToolMessage).length >= 4;
 
+						const isLatestTurn = lastId !== null && item.messages.some((m) => m.id === lastId);
+						const firstMsgId = item.messages[0]?.id;
+						const prevUserTs = firstMsgId ? prevUserTsMap.get(firstMsgId) : undefined;
+						const useWorkCluster = mergeWorkCluster && !flowStream;
+
 						return (
 							<LazyToolCluster
 								key={`cluster-${stableKeyMap.get(item.messages[0].id) ?? item.messages[0].id}`}
@@ -1484,9 +1755,22 @@ export function MessageList({
 								)}
 								attachEl={attachEl}
 								onMeasured={storeHeight}
-								variant={flowStream ? "flow" : transparent ? "contents" : "trail"}
+								variant={flowStream ? "flow" : useWorkCluster || transparent ? "contents" : "trail"}
 							>
-								{item.messages.map((m) => renderMessageCard(m, isDenseCluster))}
+								{useWorkCluster ? (
+									<TurnWorkCluster
+										msgs={item.messages}
+										isWorking={isStreamingCluster}
+										isLatestTurn={isLatestTurn}
+										turnTiming={state.turnTiming}
+										prevUserTs={prevUserTs}
+										forceOpen={isClusterPinned}
+										searchActive={searchOpen}
+										renderCard={renderMessageCard}
+									/>
+								) : (
+									item.messages.map((m) => renderMessageCard(m, isDenseCluster))
+								)}
 							</LazyToolCluster>
 						);
 					}
@@ -1548,8 +1832,11 @@ export function MessageList({
 								onKillBash={readOnly ? undefined : onKillBash}
 								onRetry={!readOnly && m.id === lastId ? onRetry : undefined}
 								toolsWrap={toolsWrap}
+								streamFoldTools={streamFoldTools}
 								toolImages={toolImages}
 								thinkingWrap={thinkingWrap}
+								thinkingTranslateModel={thinkingTranslateModel}
+								fallbackModel={fallbackModel ?? state.model?.id ?? null}
 								isLast={m.id === lastId}
 								onEdit={readOnly ? undefined : onEdit}
 								readOnly={readOnly}

@@ -165,6 +165,8 @@ interface FileUploadProgress {
 
 interface RightPanelProps {
 	desktopVisible?: boolean;
+	/** 文件面板当前是否处于打开状态（移动端右侧抽屉或桌面端未折叠） */
+	panelOpen?: boolean;
 	files: FileListing | null;
 	fileChanged: { path: string } | null;
 	widgets: { key: string; lines: string[] }[];
@@ -190,6 +192,7 @@ interface RightPanelProps {
 
 export const RightPanel = memo(function RightPanel({
 	desktopVisible = true,
+	panelOpen,
 	files,
 	fileSearch,
 	fileChanged,
@@ -916,14 +919,22 @@ export const RightPanel = memo(function RightPanel({
 	}, []);
 
 	const AUTO_REFRESH_MS = 10_000;
+	// 文件列表加载超时保护（8 秒），避免网络抖动或丢包导致一直卡在 loading
+	const LIST_LOADING_TIMEOUT_MS = 8_000;
+	const isPanelOpen = panelOpen ?? desktopVisible;
 
 	const reqSeq = useRef(0);
 
 	const lastCwd = useRef<string | undefined>(undefined);
+	const loadingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
 	const request = useCallback(
 		(path: string, opts?: { silent?: boolean }) => {
 			const seq = ++reqSeq.current;
+			if (loadingTimerRef.current) {
+				clearTimeout(loadingTimerRef.current);
+				loadingTimerRef.current = null;
+			}
 			setCurrentPath(path);
 			if (!opts?.silent) setLoading(true);
 			const ok = panelSend({
@@ -932,10 +943,37 @@ export const RightPanel = memo(function RightPanel({
 			});
 			if (!ok) {
 				if (reqSeq.current === seq) setLoading(false);
+			} else if (!opts?.silent) {
+				loadingTimerRef.current = setTimeout(() => {
+					loadingTimerRef.current = null;
+					if (reqSeq.current === seq) setLoading(false);
+				}, LIST_LOADING_TIMEOUT_MS);
 			}
 		},
 		[panelSend],
 	);
+
+	// 卸载时清理超时定时器
+	useEffect(() => {
+		return () => {
+			if (loadingTimerRef.current) clearTimeout(loadingTimerRef.current);
+		};
+	}, []);
+
+	// 监听服务端 open_path_result(dir) 派发的 pi-open-dir 事件，自动切换到目标目录
+	useEffect(() => {
+		const onOpenDir = (ev: Event) => {
+			const path = (ev as CustomEvent<{ path?: string }>).detail?.path;
+			if (typeof path === "string" && path) {
+				window.dispatchEvent(
+					new CustomEvent("pi:select-slot-tab", { detail: { group: "rightpanel", id: FILES_TAB_ID } }),
+				);
+				request(path);
+			}
+		};
+		window.addEventListener("pi-open-dir", onOpenDir);
+		return () => window.removeEventListener("pi-open-dir", onOpenDir);
+	}, [request]);
 
 	const removeWorkspaceRoot = useCallback(
 		(root: string) => {
@@ -946,19 +984,45 @@ export const RightPanel = memo(function RightPanel({
 		[workspaceRoots, setRoots, currentPath, request],
 	);
 
+	const prevPanelOpenRef = useRef(isPanelOpen);
+	const mismatchKeyRef = useRef<string | null>(null);
+
 	useEffect(() => {
-		if (files && files.path === currentPath) setLoading(false);
+		if (files && files.path === currentPath) {
+			mismatchKeyRef.current = null;
+			if (loadingTimerRef.current) {
+				clearTimeout(loadingTimerRef.current);
+				loadingTimerRef.current = null;
+			}
+			setLoading(false);
+		}
 	}, [files, currentPath]);
+
+	// 面板由关变开时主动刷新当前目录，避免移动端抽屉打开后出现旧列表或空白
+	useEffect(() => {
+		const prev = prevPanelOpenRef.current;
+		prevPanelOpenRef.current = isPanelOpen;
+		if (!prev && isPanelOpen) {
+			request(currentPath, { silent: Boolean(files && files.path === currentPath) });
+		}
+	}, [isPanelOpen, currentPath, files, request]);
+
+	// 面板打开且非 loading 时，若返回目录与当前路径不匹配（或为空），自动补发一次刷新（防重复循环）
+	useEffect(() => {
+		if (!isPanelOpen || loading || (files && files.path === currentPath)) return;
+		const key = `${cwd}|${currentPath}|${files?.path ?? "null"}`;
+		if (mismatchKeyRef.current !== key) {
+			mismatchKeyRef.current = key;
+			request(currentPath, { silent: false });
+		}
+	}, [isPanelOpen, loading, files, cwd, currentPath, request]);
 
 	useEffect(() => {
 		if (cwd !== lastCwd.current) {
 			const isInitialMount = lastCwd.current === undefined;
 			lastCwd.current = cwd;
-			if (isInitialMount) {
-				request("", { silent: true });
-			} else {
-				setCurrentPath("");
-			}
+			// 切换工作目录时立即请求新目录文件列表，避免只清空 currentPath 导致空白列表
+			request("", { silent: isInitialMount });
 			return;
 		}
 		const timer = setInterval(() => {
@@ -1587,7 +1651,13 @@ export const RightPanel = memo(function RightPanel({
 															)}
 														</>
 													)}
-													{!loading && !files && <div className="panel-empty">{t("noFiles")}</div>}
+													{!loading && (!files || files.path !== currentPath) && (
+														<div className="panel-empty">
+															<button type="button" className="btn" onClick={() => request(currentPath)}>
+																{t("fileRefresh")}
+															</button>
+														</div>
+													)}
 												</div>
 											</>
 										),

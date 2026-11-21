@@ -1793,7 +1793,7 @@ export const ChatInput = memo(function ChatInput({
 								) : (
 									"📎"
 								)}
-								<span className="attach-label" title={a.name}>
+								<span className="attach-label attach-name" title={a.name}>
 									{a.name}
 								</span>
 								{a.mode === "lines" && a.lines && (

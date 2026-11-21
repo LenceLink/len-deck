@@ -3,7 +3,7 @@ import { normalizeQuickAskSettings } from "../quick-ask-settings.js";
 import { normalizeBotDraftSettings } from "../bot-draft-settings.js";
 import { captureQuickAskConversation } from "../quick-ask-context.js";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { DispatchSession, TerminalManagerLike } from "../engine-service.js";
@@ -42,6 +42,17 @@ import {
 	probeClaudeCode,
 } from "./drivers/claude-code.js";
 import { CodexDriver, probeCodex } from "./drivers/codex.js";
+import { AGY_DEFAULT_MODELS, AgyDriver, probeAgy } from "./drivers/agy.js";
+import {
+	applyAgyBackgroundTaskResults,
+	collectAgyBackgroundTaskResults,
+	collectAgyWakeupMessages,
+	findAgyTurnWatermark,
+	findAgyConversationWorkspaces,
+	getAgyTranscriptPath,
+} from "./agy-session-sync.js";
+import { computeConversationCost, subscribeModelPricingChanges } from "./model-pricing.js";
+import { syncAgyReviewAutoApproveState, syncBillionContextProxyState } from "./billion-context-proxy.js";
 import type { UniversalSessionStore } from "./session-store.js";
 import type { UniversalConversation } from "./universal-types.js";
 import {
@@ -160,7 +171,21 @@ export class UniversalSession implements DispatchSession {
 
 	public isStreaming = false;
 	private turnConvId: string | null = null;
-	private turn: { conv: UniversalConversation; cwd: string } | null = null;
+	private turn: {
+		conv: UniversalConversation;
+		cwd: string;
+		model: string;
+		driverSessionId: string | null;
+		contextWindow: number;
+		firstTokenAt: number | null;
+		segStartAt: number | null;
+		segLastAt: number | null;
+		activeGenMs: number;
+		streamChunkCount: number;
+		inToolWait: boolean;
+	} | null = null;
+	private pendingResumeConvId: string | null = null;
+	private pendingModelRestoreConvId: string | null = null;
 	private projectGeneration = 0;
 	private switchingProject = false;
 	private abortPromise: Promise<void> | null = null;
@@ -185,7 +210,32 @@ export class UniversalSession implements DispatchSession {
 	private currentModel = "default";
 	private thinkingLevel = "medium";
 	private lang = "zh";
-	private readonly modelsMap = new Map<string, { id: string; name: string; provider: string; vision: boolean }>();
+	private readonly modelsMap = new Map<
+		string,
+		{ id: string; name: string; provider: string; vision: boolean; contextWindow?: number }
+	>();
+	private unsubModelPricing?: () => void;
+	private readonly agyWatchers = new Map<
+		string,
+		{
+			logPath: string;
+			cwd: string;
+			expiresAt: number;
+			lastMtimeMs: number;
+			lastSize: number;
+			debounceTimer: NodeJS.Timeout | null;
+			pollTimer: NodeJS.Timeout | null;
+			watcher: FSWatcher | null;
+		}
+	>();
+
+	get isDisposed(): boolean {
+		return this.disposed;
+	}
+
+	get currentCwd(): string {
+		return this.cwd;
+	}
 
 	private readonly driverFactory?: DriverFactory;
 	private readonly subagentDrivers = new Map<string, BaseAgentDriver>();
@@ -347,6 +397,23 @@ export class UniversalSession implements DispatchSession {
 				this.driver.execSlashCommand
 					? await this.driver.execSlashCommand(name, args, {
 							emitNotice: (lvl, txt, txtEn) => this.emitNotice(lvl, txt, txtEn),
+							emitUsageCard: ({ text, usageData, fetchedAt }) => {
+								const conv = this.activeConv;
+								const ts = fetchedAt || Date.now();
+								conv.messages.push({
+									id: `agy-usage-${ts}`,
+									role: "custom",
+									customType: "agy-usage",
+									content: [{ type: "text", text }],
+									details: { usage: usageData, fetchedAt: ts },
+									timestamp: ts,
+								});
+								conv.updatedAt = Date.now();
+								if (!conv.isEphemeral) {
+									this.store.saveConversation(this.cwd, conv);
+								}
+								this.flushSnapshot(true);
+							},
 						})
 					: false,
 			compact: async (args) => {
@@ -410,6 +477,15 @@ export class UniversalSession implements DispatchSession {
 		} else if (opts.driver.id === "codex") {
 			this.currentModel = "default";
 			this.thinkingLevel = "medium";
+		} else if (opts.driver.id === "agy" || opts.driver.id === "agy-acp") {
+			this.currentModel = "default";
+			this.thinkingLevel = "off";
+			for (const d of AGY_DEFAULT_MODELS) {
+				const canonicalId = `${this.driver.id}/${d.id}`;
+				const entry = { id: d.id, name: d.name, provider: this.driver.id, vision: false };
+				this.modelsMap.set(canonicalId, entry);
+				this.modelsMap.set(d.id, entry);
+			}
 		} else if (opts.driver.id === "dsh") {
 			this.currentModel = "deepseek/deepseek-v4-flash";
 			this.thinkingLevel = "high";
@@ -424,6 +500,9 @@ export class UniversalSession implements DispatchSession {
 			// Retired Claude 3.x ids saved by older builds make every turn fail; fall back to the CLI default.
 			this.currentModel = opts.driver.id === "claude-code" ? normalizeClaudeModelId(savedModel) : savedModel;
 		}
+		this.unsubModelPricing = subscribeModelPricingChanges(() => {
+			if (!this.disposed) this.flushSnapshot();
+		});
 		// The driver must run the model the UI shows, not its own construction-time default.
 		void Promise.resolve(this.driver.setModel?.(this.currentModel)).catch(() => {});
 
@@ -516,6 +595,18 @@ export class UniversalSession implements DispatchSession {
 				}
 			});
 		}
+
+		if (this.driver instanceof AgyDriver) {
+			void probeAgy().then((probe) => {
+				if (!probe.installed && !this.disposed) {
+					this.emitNotice(
+						"warning",
+						"未检测到 Antigravity CLI (agy)。请先安装 agy 并完成登录。",
+						"Antigravity CLI (agy) not found; please install agy and log in.",
+					);
+				}
+			});
+		}
 	}
 
 	private seedDefaultClaudeModels(): void {
@@ -541,7 +632,13 @@ export class UniversalSession implements DispatchSession {
 		}
 	}
 
-	private resolveCurrentModelInfo(): { id: string; name: string; provider: string; vision: boolean } {
+	private resolveCurrentModelInfo(): {
+		id: string;
+		name: string;
+		provider: string;
+		vision: boolean;
+		contextWindow?: number;
+	} {
 		const found = this.modelsMap.get(this.currentModel);
 		if (found) return found;
 
@@ -581,6 +678,19 @@ export class UniversalSession implements DispatchSession {
 					}
 				}
 			}
+		}
+		const driverWin = typeof this.driver.getContextWindow === "function" ? this.driver.getContextWindow() : undefined;
+		if (typeof driverWin === "number" && driverWin > 0) {
+			return driverWin;
+		}
+		if (this.driver.id === "agy" || this.driver.id === "agy-acp") {
+			const bare = this.currentModel.includes("/")
+				? this.currentModel.slice(this.currentModel.indexOf("/") + 1)
+				: this.currentModel;
+			if (/^(?:claude-|gpt-oss-)/i.test(bare)) {
+				return 200_000;
+			}
+			return 1_048_576;
 		}
 		return 200_000;
 	}
@@ -661,8 +771,21 @@ export class UniversalSession implements DispatchSession {
 		this.version++;
 
 		const conv = this.activeConv;
-		const curModel = this.resolveCurrentModelInfo();
-		const win = this.resolveCurrentModelContextWindow();
+		const viewingOtherDuringBgTurn = Boolean(this.isStreaming && this.turnConvId && this.turnConvId !== conv.id);
+		const viewedModelId =
+			viewingOtherDuringBgTurn && typeof conv.lastModel === "string" && conv.lastModel.trim()
+				? conv.lastModel.trim()
+				: this.currentModel;
+		const curModel =
+			viewingOtherDuringBgTurn && viewedModelId !== this.currentModel
+				? (this.modelsMap.get(viewedModelId) ?? {
+						id: viewedModelId,
+						name: viewedModelId,
+						provider: this.driver.id,
+						vision: true,
+					})
+				: this.resolveCurrentModelInfo();
+		const win = curModel.contextWindow ?? this.resolveCurrentModelContextWindow();
 		const convStats = conv.stats ?? {
 			tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 			cost: 0,
@@ -724,7 +847,7 @@ export class UniversalSession implements DispatchSession {
 			stats: {
 				totalMessages: conv.messages.length,
 				tokens: convStats.tokens,
-				cost: convStats.cost,
+				cost: computeConversationCost(conv, this.currentModel, this.driver?.id),
 				contextUsage,
 			},
 		};
@@ -763,6 +886,16 @@ export class UniversalSession implements DispatchSession {
 		assertEngineWorkspaceSupported(this.sandboxes, this.cwd, this.engine);
 		if (this.switchingProject || this.disposed || this.abortPromise) return;
 		const generation = this.projectGeneration;
+		// 纯只读本地查询斜杠命令不修改对话流，流式生成期间也直接执行而不中断正在输出的回合
+		const preSlash = parseSlash(text);
+		if (
+			preSlash &&
+			new Set(["usage", "help", "?", "", "copy", "resume"]).has(preSlash.name) &&
+			!this.driver.handlesNativeSlashCommand?.(preSlash.name)
+		) {
+			const handled = await this.slash.exec(preSlash.name, preSlash.args);
+			if (handled) return;
+		}
 		if (this.isStreaming) {
 			if (_queue === true) {
 				const entry = createQueuedEntry(text, { attachments });
@@ -852,13 +985,48 @@ export class UniversalSession implements DispatchSession {
 
 		if (this.switchingProject || this.disposed || this.abortPromise || generation !== this.projectGeneration) return;
 		if (this.activeConv !== targetConv) return;
+		if (this.pendingModelRestoreConvId === targetConv.id) {
+			this.pendingModelRestoreConvId = null;
+			await this.restoreConversationModel(targetConv);
+			if (
+				this.switchingProject ||
+				this.disposed ||
+				this.abortPromise ||
+				generation !== this.projectGeneration ||
+				this.activeConv !== targetConv
+			) {
+				return;
+			}
+		}
+		if (this.pendingResumeConvId === targetConv.id) {
+			this.pendingResumeConvId = null;
+		}
+		if (
+			(this.driver.id === "agy" || this.driver.id === "agy-acp") &&
+			targetConv.driverSessionId &&
+			!targetConv.isEphemeral
+		) {
+			this.syncAgyWakeupForConv(targetConv, this.cwd);
+		}
 		// 真的发消息才算「项目最近对话」：左栏项目排序只认这个，浏览/切换不刷新
 		if (typeof this.stateStore?.remember === "function") this.stateStore.remember(this.clientId, this.cwd);
 		void this.pushProjects().catch(() => {});
 		this.isStreaming = true;
 		const conv = targetConv;
 		startTurnTiming(conv);
-		const turn = { conv, cwd: this.cwd };
+		const turn = {
+			conv,
+			cwd: this.cwd,
+			model: this.currentModel,
+			driverSessionId: conv.driverSessionId ?? null,
+			contextWindow: this.resolveCurrentModelContextWindow(),
+			firstTokenAt: null as number | null,
+			segStartAt: null as number | null,
+			segLastAt: null as number | null,
+			activeGenMs: 0,
+			streamChunkCount: 0,
+			inToolWait: false,
+		};
 		this.turn = turn;
 		const isCurrent = () => this.turn === turn && !this.disposed;
 		this.turnConvId = conv.id;
@@ -911,18 +1079,6 @@ export class UniversalSession implements DispatchSession {
 
 			this.sessionDrafts.delete(conv.id);
 
-			if (conv.driverSessionId) {
-				await this.driver.resumeSession(conv.driverSessionId);
-				if (!isCurrent()) return;
-			} else {
-				const sid = await this.driver.createSession();
-				if (!isCurrent()) return;
-				conv.driverSessionId = sid;
-				if (!conv.isEphemeral) {
-					this.store.saveConversation(turn.cwd, conv);
-				}
-			}
-
 			const assistantMsgId = `a-${now}-${randomUUID().slice(0, 6)}`;
 			this.streamingThinking = "";
 			this.streamingText = "";
@@ -931,22 +1087,44 @@ export class UniversalSession implements DispatchSession {
 				role: "assistant",
 				content: [],
 				timestamp: now,
-				model: this.currentModel,
+				model: turn.model,
 			};
-
 			this.flushSnapshot();
+
+			if (conv.driverSessionId) {
+				await this.driver.resumeSession(conv.driverSessionId);
+				if (!isCurrent()) return;
+				turn.driverSessionId = conv.driverSessionId;
+			} else {
+				const sid = await this.driver.createSession();
+				if (!isCurrent()) return;
+				turn.driverSessionId = sid || null;
+				this.setDriverSessionId(conv, sid);
+				if (!conv.isEphemeral) {
+					this.store.saveConversation(turn.cwd, conv);
+				}
+			}
 
 			const sink: AgentEventSink = {
 				onSessionStarted: (sessionId) => {
-					conv.driverSessionId = sessionId;
+					if (sessionId) turn.driverSessionId = sessionId;
+					this.setDriverSessionId(conv, sessionId);
 					if (!conv.isEphemeral) this.store.saveConversation(turn.cwd, conv);
 				},
 				onThinkingDelta: (delta: string) => {
 					this.streamingThinking += delta;
 					if (!this.streamingMessage) return;
+					this.recordStreamDeltaTiming(turn, conv, delta);
 					const lastBlock = this.streamingMessage.content.at(-1);
 					if (lastBlock?.type === "thinking") {
 						lastBlock.thinking += delta;
+					} else if ((this.driver.id === "agy" || this.driver.id === "agy-acp") && lastBlock?.type === "text") {
+						this.streamingMessage.content.splice(this.streamingMessage.content.length - 1, 0, {
+							type: "thinking",
+							thinking: delta,
+						});
+						this.flushSnapshot();
+						return;
 					} else {
 						this.streamingMessage.content.push({ type: "thinking", thinking: delta });
 					}
@@ -955,6 +1133,7 @@ export class UniversalSession implements DispatchSession {
 				onTextDelta: (delta: string) => {
 					this.streamingText += delta;
 					if (!this.streamingMessage) return;
+					this.recordStreamDeltaTiming(turn, conv, delta);
 					const lastBlock = this.streamingMessage.content[this.streamingMessage.content.length - 1];
 					if (lastBlock && lastBlock.type === "text" && !lastBlock.truncated) {
 						(lastBlock as UiTextBlock).text += delta;
@@ -965,6 +1144,7 @@ export class UniversalSession implements DispatchSession {
 				},
 				onToolStart: (callId: string, toolName: string, args: Record<string, unknown>) => {
 					if (!this.streamingMessage) return;
+					this.pauseStreamGenTiming(turn, conv);
 					const toolBlock: UiContentBlock = {
 						type: "toolCall",
 						id: callId,
@@ -975,12 +1155,35 @@ export class UniversalSession implements DispatchSession {
 					this.flushSnapshot();
 				},
 				onToolEnd: (callId: string, result: { output?: string; error?: string }) => {
+					turn.inToolWait = false;
+					if (conv.turnTiming) {
+						conv.turnTiming.inToolWait = false;
+					}
+					const text = result.output ?? result.error ?? "";
+					const isError = Boolean(result.error);
+					const existingPending = this.pendingToolResults.find((m) => m?.toolCallId === callId);
+					if (existingPending) {
+						existingPending.content = [{ type: "text", text }];
+						existingPending.isError = isError;
+						this.scheduleThrottledSnapshot();
+						return;
+					}
+					const existingSaved = conv.messages.find((m) => m?.role === "toolResult" && m?.toolCallId === callId);
+					if (existingSaved) {
+						existingSaved.content = [{ type: "text", text }];
+						existingSaved.isError = isError;
+						if (!conv.isEphemeral) {
+							this.store.saveConversation(turn.cwd, conv);
+						}
+						this.scheduleThrottledSnapshot();
+						return;
+					}
 					const toolMsg: UiMessage = {
 						id: `t-${callId}`,
 						role: "toolResult",
 						toolCallId: callId,
-						content: [{ type: "text", text: result.output ?? result.error ?? "" }],
-						isError: Boolean(result.error),
+						content: [{ type: "text", text }],
+						isError,
 						timestamp: Date.now(),
 					};
 					this.pendingToolResults.push(toolMsg);
@@ -1015,7 +1218,9 @@ export class UniversalSession implements DispatchSession {
 				// the value/promise; the original form swallowed it, so callers waited forever.
 				const guardedSink = this.guardSink(sink, isCurrent);
 				await this.driver.sendPrompt(
-					rebuiltContext ? `${rebuiltContext}\n\n${finalPrompt}` : finalPrompt,
+					rebuiltContext
+						? `${rebuiltContext}\n\n[Current User Message (edited & resent — respond directly to this message)]\n${finalPrompt}`
+						: finalPrompt,
 					effectiveAttachments,
 					guardedSink,
 				);
@@ -1061,6 +1266,60 @@ export class UniversalSession implements DispatchSession {
 		});
 	}
 
+	/**
+	 * 记录流式 delta 到达时的首字时间戳与当前纯生成段时长（扣除工具等待与中间网络排队）
+	 */
+	private recordStreamDeltaTiming(
+		turn: NonNullable<UniversalSession["turn"]>,
+		conv: UniversalConversation,
+		delta: string,
+	): void {
+		if (!turn || !delta) return;
+		const nowTs = Date.now();
+		if (!turn.firstTokenAt) {
+			turn.firstTokenAt = nowTs;
+			if (this.streamingMessage && !this.streamingMessage.firstTokenAt) {
+				this.streamingMessage.firstTokenAt = nowTs;
+			}
+			if (conv.turnTiming && !conv.turnTiming.firstTokenAt) {
+				conv.turnTiming.firstTokenAt = nowTs;
+				if (typeof conv.turnTiming.startedAt === "number") {
+					conv.turnTiming.ttftMs = Math.max(0, nowTs - conv.turnTiming.startedAt);
+				}
+			}
+		}
+		turn.streamChunkCount += 1;
+		if (turn.segStartAt == null) {
+			turn.segStartAt = nowTs;
+			turn.segLastAt = nowTs;
+			turn.inToolWait = false;
+		} else {
+			turn.segLastAt = nowTs;
+		}
+		if (conv.turnTiming) {
+			conv.turnTiming.inToolWait = false;
+			conv.turnTiming.activeGenMs = turn.activeGenMs + Math.max(0, nowTs - turn.segStartAt);
+		}
+	}
+
+	/**
+	 * 在进入工具调用等待前结算本段 LLM 活跃生成耗时，避免将工具耗时计入输出速度
+	 */
+	private pauseStreamGenTiming(turn: NonNullable<UniversalSession["turn"]>, conv: UniversalConversation): void {
+		if (!turn) return;
+		const nowTs = Date.now();
+		if (turn.segStartAt != null) {
+			turn.activeGenMs += Math.max(0, (turn.segLastAt ?? nowTs) - turn.segStartAt);
+			turn.segStartAt = null;
+			turn.segLastAt = null;
+		}
+		turn.inToolWait = true;
+		if (conv.turnTiming) {
+			conv.turnTiming.activeGenMs = turn.activeGenMs;
+			conv.turnTiming.inToolWait = true;
+		}
+	}
+
 	private finalizeTurn(meta?: AgentTurnMeta): void {
 		if (this.snapshotTimer) {
 			clearTimeout(this.snapshotTimer);
@@ -1072,8 +1331,70 @@ export class UniversalSession implements DispatchSession {
 		this.turn = null;
 		this.turnConvId = null;
 		const conv = turn.conv;
+		const turnModel = meta?.model ?? turn.model ?? this.currentModel;
+		const turnWin =
+			meta?.contextWindow ?? meta?.usage?.contextWindow ?? turn.contextWindow ?? this.resolveCurrentModelContextWindow();
 
 		if (this.streamingMessage) {
+			// 记录本轮助手回复实际总耗时（毫秒）、TTFT 与纯活跃生成速率（OTPS），供前端持久化展示
+			const nowTs = Date.now();
+			if (turn.segStartAt != null) {
+				turn.activeGenMs += Math.max(0, nowTs - turn.segStartAt);
+				turn.segStartAt = null;
+				turn.segLastAt = null;
+			}
+			const startTs = conv.turnTiming?.startedAt ?? this.streamingMessage.timestamp ?? nowTs;
+			if (typeof this.streamingMessage.durationMs !== "number") {
+				this.streamingMessage.durationMs = Math.max(0, nowTs - startTs);
+			}
+			const firstTokenAt =
+				conv.turnTiming?.firstTokenAt ?? turn.firstTokenAt ?? this.streamingMessage.firstTokenAt ?? null;
+			if (firstTokenAt) {
+				this.streamingMessage.ttftMs = Math.max(0, firstTokenAt - startTs);
+				const genDurationMs = turn.activeGenMs > 0 ? turn.activeGenMs : Math.max(0, nowTs - firstTokenAt);
+				if (genDurationMs > 0) {
+					this.streamingMessage.genDurationMs = genDurationMs;
+				}
+			}
+			if (meta?.usage) {
+				const u = meta.usage;
+				const turnCostUSD = meta.costUSD ?? u.costUSD;
+				const outTok = u.outputTokens ?? 0;
+				this.streamingMessage.usage = {
+					inputTokens: u.inputTokens ?? 0,
+					outputTokens: outTok,
+					cacheReadTokens: u.cacheReadTokens ?? 0,
+					cacheWriteTokens: u.cacheWriteTokens ?? 0,
+					...(typeof turnCostUSD === "number" ? { costUSD: turnCostUSD } : {}),
+				};
+				const genMs = this.streamingMessage.genDurationMs ?? 0;
+				// 仅当活跃流式跨度可靠（>=250ms 且有增量跨度）时计算 tok/s，避免单包短回复被伪流钳出几百 tok/s 的假值
+				if (outTok > 0 && genMs >= 250 && (turn.streamChunkCount >= 2 || genMs >= 500)) {
+					this.streamingMessage.tokensPerSec = Number((outTok / (genMs / 1000)).toFixed(1));
+				} else {
+					delete this.streamingMessage.tokensPerSec;
+				}
+				if (conv.turnTiming) {
+					conv.turnTiming.outputTokens = outTok;
+					conv.turnTiming.inToolWait = false;
+					if (typeof this.streamingMessage.ttftMs === "number") conv.turnTiming.ttftMs = this.streamingMessage.ttftMs;
+					if (genMs > 0) {
+						conv.turnTiming.genDurationMs = genMs;
+						conv.turnTiming.activeGenMs = genMs;
+					}
+					if (typeof this.streamingMessage.tokensPerSec === "number")
+						conv.turnTiming.tokensPerSec = this.streamingMessage.tokensPerSec;
+					else delete conv.turnTiming.tokensPerSec;
+				}
+				this.streamingMessage.model = this.streamingMessage.model ?? turnModel;
+			} else if (conv.turnTiming) {
+				conv.turnTiming.inToolWait = false;
+				if (typeof this.streamingMessage.ttftMs === "number") conv.turnTiming.ttftMs = this.streamingMessage.ttftMs;
+				if (typeof this.streamingMessage.genDurationMs === "number") {
+					conv.turnTiming.genDurationMs = this.streamingMessage.genDurationMs;
+					conv.turnTiming.activeGenMs = this.streamingMessage.genDurationMs;
+				}
+			}
 			conv.messages.push(this.streamingMessage);
 			this.streamingMessage = null;
 		}
@@ -1087,7 +1408,7 @@ export class UniversalSession implements DispatchSession {
 			conv.stats = {
 				tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 				cost: 0,
-				contextUsage: { tokens: null, contextWindow: this.resolveCurrentModelContextWindow(), percent: null },
+				contextUsage: { tokens: null, contextWindow: turnWin, percent: null },
 			};
 		}
 
@@ -1102,7 +1423,7 @@ export class UniversalSession implements DispatchSession {
 			const turnCost = meta.costUSD ?? u.costUSD ?? 0;
 			conv.stats.cost += turnCost;
 
-			const win = meta.contextWindow ?? u.contextWindow ?? this.resolveCurrentModelContextWindow();
+			const win = turnWin;
 			const promptTokens = (u.inputTokens ?? 0) + (u.cacheReadTokens ?? 0) + (u.cacheWriteTokens ?? 0);
 			const turnOutput = u.outputTokens ?? 0;
 			const totalCtx = meta.contextTokens ?? u.contextTokens ?? (promptTokens > 0 ? promptTokens + turnOutput : null);
@@ -1114,11 +1435,10 @@ export class UniversalSession implements DispatchSession {
 			};
 		}
 
-		if (typeof (this.driver as any).getActiveSessionId === "function") {
-			const activeSid = (this.driver as any).getActiveSessionId();
-			if (activeSid && conv.driverSessionId !== activeSid) {
-				conv.driverSessionId = activeSid;
-			}
+		// 使用本轮锁定的 driverSessionId（或回调显式返回的 sessionId），禁止读取可能已被 switchConversation 切换掉的全局 activeSessionId
+		const turnSid = meta?.sessionId || turn.driverSessionId;
+		if (turnSid && conv.driverSessionId !== turnSid) {
+			this.setDriverSessionId(conv, turnSid);
 		}
 		if (this.driver.consumeSlashCommandsChanged?.()) void this.pushSlashCommands();
 
@@ -1128,12 +1448,43 @@ export class UniversalSession implements DispatchSession {
 		const finalText = this.streamingText;
 		this.streamingText = "";
 		conv.updatedAt = Date.now();
+		conv.lastModel = turnModel;
+		const isAgyEngine = this.driver.id === "agy" || this.driver.id === "agy-acp";
+		if (isAgyEngine && conv.driverSessionId && !conv.isEphemeral) {
+			conv.agySyncedStep = findAgyTurnWatermark(conv.driverSessionId, {
+				lastAssistantText: finalText,
+				minStepIndex: typeof conv.agySyncedStep === "number" ? conv.agySyncedStep : -1,
+			});
+		}
 		if (!conv.isEphemeral) {
 			this.store.saveConversation(turn.cwd, conv);
+		}
+		if (isAgyEngine && conv.driverSessionId && !conv.isEphemeral && !this.disposed) {
+			this.watchAgyTranscript(conv, turn.cwd);
+			const postTimer = setTimeout(() => this.syncAgyWakeupForConv(conv, turn.cwd), 300);
+			postTimer.unref?.();
 		}
 		if (finalText && finalText.includes("[[")) {
 			this.markerOrigins.set(conv.id, turn);
 			void this.markerSvc.handleAssistantText(conv.id, finalText);
+		}
+		// 若流式期间用户曾切走并在浏览其他会话，后台完成后静默把底层 driver/model 同步到当前查看会话
+		if (this.activeConvId && this.activeConvId !== conv.id && !this.disposed) {
+			const viewed = this.activeConv;
+			if (this.pendingResumeConvId === viewed.id) {
+				this.pendingResumeConvId = null;
+				if (viewed.driverSessionId) {
+					void this.driver.resumeSession(viewed.driverSessionId).catch(() => {});
+					if (isAgyEngine && !viewed.isEphemeral) {
+						this.syncAgyWakeupForConv(viewed, this.cwd);
+						this.watchAgyTranscript(viewed, this.cwd);
+					}
+				}
+			}
+			if (this.pendingModelRestoreConvId === viewed.id) {
+				this.pendingModelRestoreConvId = null;
+				void this.restoreConversationModel(viewed).catch(() => {});
+			}
 		}
 		this.flushSnapshot();
 		void this.refreshSessions();
@@ -1338,6 +1689,10 @@ export class UniversalSession implements DispatchSession {
 		const newConv = this.createEmptyConversation("新对话", Boolean(ephemeral));
 		this.conversations.set(newConv.id, newConv);
 		this.activeConvId = newConv.id;
+		if (this.isStreaming && this.turnConvId && this.turnConvId !== newConv.id) {
+			this.pendingResumeConvId = newConv.id;
+			this.pendingModelRestoreConvId = null;
+		}
 		if (!newConv.isEphemeral) {
 			this.store.saveConversation(this.cwd, newConv);
 		}
@@ -1366,14 +1721,79 @@ export class UniversalSession implements DispatchSession {
 	async switchConversation(id: string): Promise<void> {
 		assertEngineWorkspaceSupported(this.sandboxes, this.cwd, this.engine);
 		let conv = this.conversations.get(id);
+		if (!(this.turnConvId === id && this.isStreaming)) {
+			if (id.startsWith("agy-")) {
+				this.store.listConversations(this.cwd);
+			}
+			const fresh = this.store.loadConversation(this.cwd, id);
+			if (fresh && (!conv || fresh.updatedAt > conv.updatedAt)) {
+				// 从磁盘重载会话时，保留内存中已有但尚未过期的 turnTiming（防止刷丢完成时间/速率）
+				if (conv?.turnTiming && !fresh.turnTiming && fresh.messages.length === conv.messages.length) {
+					fresh.turnTiming = conv.turnTiming;
+				}
+				conv = fresh;
+				this.conversations.set(conv.id, conv);
+			}
+		}
 		if (!conv) {
 			conv = this.store.loadConversation(this.cwd, id) ?? undefined;
 			if (conv) this.conversations.set(conv.id, conv);
 		}
+		if (!conv && typeof this.stateStore?.getRecentProjects === "function") {
+			const projects = await this.stateStore.getRecentProjects(this.clientId);
+			for (const proj of projects) {
+				const p = typeof proj === "string" ? proj : proj?.path;
+				if (!p || p === this.cwd) continue;
+				// 跨项目查找前先触发一次列表同步，避免目标项目尚未进入过导致 CLI 历史尚未落盘
+				this.store.listConversations(p);
+				const found = this.store.loadConversation(p, id);
+				if (found) {
+					await this.setCwd(p);
+					conv = this.conversations.get(id) ?? found;
+					this.conversations.set(conv.id, conv);
+					break;
+				}
+			}
+		}
+		if (!conv && id.startsWith("agy-")) {
+			// 若不在近期项目列表里，直接从 agy 索引反查工作区路径并同步切换
+			const workspaces = findAgyConversationWorkspaces(id.slice(4));
+			for (const ws of workspaces) {
+				if (!ws || ws === this.cwd || !existsSync(ws)) continue;
+				this.store.listConversations(ws);
+				const found = this.store.loadConversation(ws, id);
+				if (found) {
+					await this.setCwd(ws);
+					conv = this.conversations.get(id) ?? found;
+					this.conversations.set(conv.id, conv);
+					break;
+				}
+			}
+		}
 		if (conv) {
 			this.activeConvId = conv.id;
-			if (conv.driverSessionId) {
-				await this.driver.resumeSession(conv.driverSessionId).catch(() => {});
+			const isBgStreamingOther = Boolean(this.isStreaming && this.turnConvId && this.turnConvId !== conv.id);
+			const isReturningToStreamingTurn = Boolean(this.isStreaming && this.turnConvId === conv.id);
+			if (isBgStreamingOther) {
+				// 后台有其它会话正在流式输出时，仅切换查看视图，禁止改写共享 driver/model 避免串台与覆盖原会话指标
+				this.pendingResumeConvId = conv.id;
+				this.pendingModelRestoreConvId = conv.id;
+			} else if (isReturningToStreamingTurn) {
+				// 切回仍在流式生成中的本会话时，保持运行中的流状态，避免重复触发 resumeSession
+				this.pendingResumeConvId = null;
+				this.pendingModelRestoreConvId = null;
+			} else {
+				this.pendingResumeConvId = null;
+				this.pendingModelRestoreConvId = null;
+				if (conv.driverSessionId) {
+					await this.driver.resumeSession(conv.driverSessionId).catch(() => {});
+					if ((this.driver.id === "agy" || this.driver.id === "agy-acp") && !conv.isEphemeral && !this.disposed) {
+						this.syncAgyWakeupForConv(conv, this.cwd);
+						this.watchAgyTranscript(conv, this.cwd);
+					}
+				}
+				// 切回历史会话时恢复该会话上次使用的模型，避免沿用全局模型导致上游 Prompt Cache 失效
+				await this.restoreConversationModel(conv);
 			}
 		} else {
 			this.emitNotice(
@@ -1386,22 +1806,64 @@ export class UniversalSession implements DispatchSession {
 		void this.refreshSessions();
 	}
 
+	private async restoreConversationModel(conv: UniversalConversation): Promise<void> {
+		if (!conv) return;
+		let targetModel = typeof conv.lastModel === "string" && conv.lastModel.trim() ? conv.lastModel.trim() : "";
+		if (!targetModel && Array.isArray(conv.messages)) {
+			for (let i = conv.messages.length - 1; i >= 0; i--) {
+				const m = conv.messages[i];
+				if (m && m.role === "assistant" && typeof m.model === "string" && m.model.trim()) {
+					targetModel = m.model.trim();
+					break;
+				}
+			}
+		}
+		if (!targetModel) return;
+		if (this.driver.id === "claude-code") targetModel = normalizeClaudeModelId(targetModel);
+		if (this.modelsMap && this.modelsMap.size > 0 && !this.modelsMap.has(targetModel)) return;
+		if (this.currentModel === targetModel) return;
+		this.currentModel = targetModel;
+		if (this.driver.setModel) {
+			await this.driver.setModel(targetModel).catch(() => {});
+		}
+		if (typeof this.driver.getSupportedThinkingLevels === "function") {
+			const supported = this.driver.getSupportedThinkingLevels(targetModel);
+			if (supported.length > 0 && !supported.includes(this.thinkingLevel)) {
+				this.thinkingLevel = supported[0];
+			}
+		}
+	}
+
 	async switchSession(path: string, sessionId?: string): Promise<void> {
 		const targetId = sessionId || path;
-		if (targetId) {
-			await this.switchConversation(targetId);
-		} else {
-			this.flushSnapshot(true);
+		try {
+			if (targetId) {
+				await this.switchConversation(targetId);
+			} else {
+				this.flushSnapshot(true);
+			}
+			this.send({
+				type: "transition_progress",
+				kind: "session",
+				target: path,
+				phase: "done",
+				progress: 100,
+				text: "会话加载完成",
+				textEn: "Session loaded",
+			});
+		} catch (err: unknown) {
+			const errMsg = err instanceof Error ? err.message : String(err);
+			this.send({
+				type: "transition_progress",
+				kind: "session",
+				target: path,
+				phase: "error",
+				progress: 100,
+				text: `会话加载失败：${errMsg}`,
+				textEn: `Failed to load session: ${errMsg}`,
+			});
+			throw err;
 		}
-		this.send({
-			type: "transition_progress",
-			kind: "session",
-			target: path,
-			phase: "done",
-			progress: 100,
-			text: "会话加载完成",
-			textEn: "Session loaded",
-		});
 	}
 
 	async renameConversation(id: string, name: string): Promise<void> {
@@ -1433,14 +1895,37 @@ export class UniversalSession implements DispatchSession {
 			if (!conv.isEphemeral) {
 				this.store.saveConversation(this.cwd, conv);
 			}
+			if (this.stateStore) {
+				this.stateStore.saveSessionTitle(this.cwd, id, trimmed);
+			}
 			this.flushSnapshot();
 			void this.refreshSessions();
+			return;
 		}
+		// 非内存活跃会话（含磁盘历史或非当前项目会话）：同步写盘并更新 stateStore 中的 sessionTitles，防止刷新回弹
+		let targetCwd: string | null = this.store.loadConversation(this.cwd, id) ? this.cwd : null;
+		if (!targetCwd && typeof this.stateStore?.getRecentProjects === "function") {
+			const projects = await this.stateStore.getRecentProjects(this.clientId);
+			for (const p of projects) {
+				if (p?.path && this.store.loadConversation(p.path, id)) {
+					targetCwd = p.path;
+					break;
+				}
+			}
+		}
+		const saveCwd = targetCwd || this.cwd;
+		this.store.renameConversation(saveCwd, id, trimmed);
+		if (this.stateStore) {
+			this.stateStore.saveSessionTitle(saveCwd, id, trimmed);
+		}
+		this.flushSnapshot();
+		void this.refreshSessions();
 	}
 
 	async deleteSession(path: string): Promise<void> {
 		const targetId = path.trim() || this.activeConvId;
 		this.store.deleteConversation(this.cwd, targetId);
+		this.stateStore?.deleteSessionTitle(this.cwd, targetId);
 		if (this.conversations.has(targetId)) {
 			await this.dismissConversation(targetId, true, true);
 		} else {
@@ -1607,7 +2092,7 @@ export class UniversalSession implements DispatchSession {
 			try {
 				const forkedSid = await this.driver.forkSession(targetConv.driverSessionId);
 				if (forkedSid) {
-					forkedConv.driverSessionId = forkedSid;
+					this.setDriverSessionId(forkedConv, forkedSid);
 				}
 			} catch {}
 		}
@@ -1657,8 +2142,51 @@ export class UniversalSession implements DispatchSession {
 			cutIdx--;
 		}
 		conv.messages.splice(cutIdx);
-		conv.driverSessionId = undefined;
-		const context = conv.messages.map((m) => `[${m.role}] ${messageTextWithQuotes(m)}`).join("\n");
+		this.setDriverSessionId(conv, undefined);
+		// 过滤仅用于前端展示的本地状态卡片（如 /usage 配额卡片），保留文本与工具调用摘要，并截断超长工具输出以免淹没最近语境
+		const MAX_TOOL_RESULT_CHARS = 1200;
+		const MAX_REBUILT_CONTEXT_CHARS = 120_000;
+		const lines: string[] = [];
+		for (const m of conv.messages) {
+			if (m.role === "custom" && m.customType === "agy-usage") continue;
+			const roleLabel =
+				m.role === "user"
+					? "User"
+					: m.role === "assistant"
+						? "Assistant"
+						: m.role === "toolResult"
+							? "ToolResult"
+							: "Context";
+			let body = messageTextWithQuotes(m).trim();
+			if (m.role === "assistant" && Array.isArray(m.content)) {
+				const toolNames = m.content
+					.filter((b): b is { type: "toolCall"; id: string; name: string } => b.type === "toolCall" && typeof b.name === "string")
+					.map((b) => b.name);
+				if (toolNames.length > 0) {
+					const toolTag = `[Tools called: ${toolNames.join(", ")}]`;
+					body = body ? `${body}\n${toolTag}` : toolTag;
+				}
+			}
+			if (m.role === "toolResult" && body.length > MAX_TOOL_RESULT_CHARS) {
+				body = `${body.slice(0, 800)}\n...(tool output truncated, ${body.length} chars total)...\n${body.slice(-300)}`;
+			}
+			if (!body) continue;
+			lines.push(`[${roleLabel}] ${body}`);
+		}
+		// 从尾部优先保留最近对话，避免超长早期工具输出把紧邻编辑点的上下文挤掉
+		let totalChars = 0;
+		const kept: string[] = [];
+		for (let i = lines.length - 1; i >= 0; i--) {
+			const line = lines[i];
+			if (kept.length > 0 && totalChars + line.length + 1 > MAX_REBUILT_CONTEXT_CHARS) {
+				kept.push("...(earlier turns omitted due to length)...");
+				break;
+			}
+			kept.push(line);
+			totalChars += line.length + 1;
+		}
+		kept.reverse();
+		const context = kept.join("\n");
 		conv.updatedAt = Date.now();
 		this.followUpQueue.length = 0;
 		if (!conv.isEphemeral) {
@@ -1667,18 +2195,30 @@ export class UniversalSession implements DispatchSession {
 		this.flushSnapshot(true);
 		void this.refreshSessions();
 
-		await this.prompt(text, attachments, undefined, conv, context ? `Previous conversation context:\n${context}` : "");
+		const header =
+			"[Previous conversation context (background continuity only — do NOT reply acknowledging context sync; answer the Current User Message below directly)]";
+		await this.prompt(text, attachments, undefined, conv, context ? `${header}\n${context}` : "");
 	}
 
-	private sessionConversations(targetCwd: string): UniversalConversation[] {
-		const memoryConvs =
-			normalizePathKey(targetCwd) === normalizePathKey(this.cwd) ? Array.from(this.conversations.values()) : [];
+	private sessionConversations(targetCwd: string): { list: UniversalConversation[]; activeConvUpdated: boolean } {
+		const isCurrentCwd = normalizePathKey(targetCwd) === normalizePathKey(this.cwd);
+		const memoryConvs = isCurrentCwd ? Array.from(this.conversations.values()) : [];
 		const diskConvs = this.store.listConversations(targetCwd);
 		const convMap = new Map<string, UniversalConversation>();
 		for (const c of diskConvs) {
 			convMap.set(c.id, c);
 		}
+		let activeConvUpdated = false;
 		for (const c of memoryConvs) {
+			const disk = convMap.get(c.id);
+			if (!c.isEphemeral && disk && disk.updatedAt > c.updatedAt && !(c.id === this.turnConvId && this.isStreaming)) {
+				if (c.turnTiming && !disk.turnTiming && disk.messages.length === c.messages.length) {
+					disk.turnTiming = c.turnTiming;
+				}
+				this.conversations.set(c.id, disk);
+				if (c.id === this.activeConvId) activeConvUpdated = true;
+				continue;
+			}
 			convMap.set(c.id, c);
 		}
 		for (const c of convMap.values()) {
@@ -1687,11 +2227,14 @@ export class UniversalSession implements DispatchSession {
 				c.title = savedTitle;
 			}
 		}
-		return Array.from(convMap.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+		return {
+			list: Array.from(convMap.values()).sort((a, b) => b.updatedAt - a.updatedAt),
+			activeConvUpdated,
+		};
 	}
 
 	async refreshSessions(): Promise<void> {
-		const allList = this.sessionConversations(this.cwd);
+		const { list: allList, activeConvUpdated } = this.sessionConversations(this.cwd);
 		// ConversationSummary 是单源协议；会话身份（sessionId=会话 id）必须带上，
 		// 否则客户端无法把「运行中对话」和「历史会话」认成同一条，左栏会重复一遍。
 		// rowKind：universal 底座的会话全部已落盘（sessions 里都有一条），所以只有需要自占一行的
@@ -1724,6 +2267,66 @@ export class UniversalSession implements DispatchSession {
 		this.send({ type: "conversations", conversations: convs, activeId: this.activeConvId });
 
 		this.sendSessionList(this.cwd, allList);
+		if (activeConvUpdated) {
+			this.flushSnapshot(true);
+		}
+	}
+
+	/**
+	 * 接收同工作目录下其他客户端的对话落盘变更通知：
+	 * - 不抢切当前正在查看的对话；
+	 * - 若正好停留在同一对话且未在流式生成，立即重载并推送快照；
+	 * - 始终同步刷新内存副本与左侧会话列表。
+	 */
+	syncExternalConversation(cwd: string, convId: string, kind: "updated" | "deleted"): void {
+		if (this.disposed || !convId) return;
+		if (this.turnConvId === convId && this.isStreaming) {
+			// 本端正在对该对话流式输出，不覆盖本端进行中的消息
+			return;
+		}
+		if (kind === "deleted") {
+			const existed = this.conversations.has(convId);
+			if (existed) {
+				if (this.activeConvId === convId) {
+					void this.dismissConversation(convId, false, true);
+					return;
+				}
+				this.conversations.delete(convId);
+				this.sessionDrafts.delete(convId);
+			}
+			if (this.sinks.size > 0) {
+				void this.refreshSessions();
+			}
+			return;
+		}
+		const fresh = this.store.loadConversation(cwd, convId);
+		if (fresh) {
+			const existing = this.conversations.get(convId);
+			const changed =
+				!existing ||
+				fresh.updatedAt >= existing.updatedAt ||
+				fresh.messages.length !== existing.messages.length ||
+				fresh.title !== existing.title ||
+				Boolean(fresh.pinned) !== Boolean(existing.pinned);
+			if (changed) {
+				if (existing?.turnTiming && !fresh.turnTiming && fresh.messages.length === existing.messages.length) {
+					fresh.turnTiming = existing.turnTiming;
+				}
+				const prevDriverSid = existing?.driverSessionId;
+				this.conversations.set(convId, fresh);
+				if (this.activeConvId === convId) {
+					if (!this.isStreaming && fresh.driverSessionId && fresh.driverSessionId !== prevDriverSid) {
+						void this.driver.resumeSession(fresh.driverSessionId).catch(() => {});
+					}
+					if (this.sinks.size > 0) {
+						this.flushSnapshot(true);
+					}
+				}
+			}
+		}
+		if (this.sinks.size > 0) {
+			void this.refreshSessions();
+		}
 	}
 
 	private readonly sessionListLimits = new Map<string, number>();
@@ -1736,7 +2339,7 @@ export class UniversalSession implements DispatchSession {
 
 	async pushSessionsForCwd(targetCwd: string): Promise<void> {
 		try {
-			this.sendSessionList(targetCwd, this.sessionConversations(targetCwd));
+			this.sendSessionList(targetCwd, this.sessionConversations(targetCwd).list);
 		} catch {
 			this.emitNotice(
 				"error",
@@ -1799,6 +2402,22 @@ export class UniversalSession implements DispatchSession {
 	async removeProject(path: string): Promise<void> {
 		if (typeof this.stateStore?.removeProject !== "function") return;
 		this.stateStore.removeProject(this.clientId, path);
+		// 若删除的正是当前工作区，需先切换到其他剩余项目（或用户主目录），否则前端收到 projects 后会因 state.cwd 仍指向被删目录而立即回填
+		if (normalizePathKey(path) === normalizePathKey(this.cwd) && !this.switchingProject) {
+			const targetKey = normalizePathKey(path);
+			const remaining =
+				typeof this.stateStore?.getRecentProjects === "function"
+					? await this.stateStore.getRecentProjects(this.clientId)
+					: [];
+			const home = homedir();
+			const nextCwd =
+				remaining.find((p) => normalizePathKey(p.path) !== targetKey)?.path ??
+				(normalizePathKey(home) !== targetKey ? home : undefined);
+			if (nextCwd) {
+				await this.setCwd(nextCwd);
+				return;
+			}
+		}
 		await this.pushProjects();
 	}
 
@@ -1922,6 +2541,10 @@ export class UniversalSession implements DispatchSession {
 		await this.files.openDefaultEntry(path);
 	}
 
+	async openPath(path: string): Promise<void> {
+		await this.files.openPath(path);
+	}
+
 	async scmQuery(
 		kind: "status" | "history" | "filediff" | "commit",
 		reqId: number,
@@ -1980,6 +2603,7 @@ export class UniversalSession implements DispatchSession {
 
 	async listModels(): Promise<void> {
 		if (this.driver.listModels) {
+			const hadModels = this.modelsMap.size > 0;
 			const models = await this.driver.listModels();
 			const modelInfos: ModelInfo[] = models.map((m) => {
 				const hasSlash = m.id.includes("/");
@@ -2006,12 +2630,16 @@ export class UniversalSession implements DispatchSession {
 				type: "models",
 				models: modelInfos,
 			});
+			if (!hadModels && this.modelsMap.size > 0) {
+				this.pushSettings();
+			}
 			this.flushSnapshot();
 		}
 	}
 
 	async setModel(modelId: string): Promise<void> {
 		if (this.driver.id === "claude-code") modelId = normalizeClaudeModelId(modelId);
+		this.pendingModelRestoreConvId = null;
 		this.currentModel = modelId;
 		if (this.stateStore) {
 			this.stateStore.saveProjectModel(this.clientId, this.cwd, modelId, this.engine);
@@ -2077,6 +2705,8 @@ export class UniversalSession implements DispatchSession {
 		this.switchingProject = true;
 		try {
 			this.followUpQueue = [];
+			this.pendingResumeConvId = null;
+			this.pendingModelRestoreConvId = null;
 			await this.abort();
 			for (const id of this.subagentDrivers.keys()) await this.stopSubagent(id);
 			this.projectGeneration++;
@@ -2226,13 +2856,26 @@ export class UniversalSession implements DispatchSession {
 
 	getCompactedMessages(compactionMessageId: string, conversationId?: string): void {
 		const conv = conversationId ? this.conversations.get(conversationId) : this.activeConv;
-		const msg = conv?.messages.find((m) => m.id === compactionMessageId);
-		const compacted = (msg?.details as { compactedMessages?: UiMessage[] } | undefined)?.compactedMessages ?? [];
+		const msgs = conv?.messages ?? [];
+		const idx = msgs.findIndex((m) => m.id === compactionMessageId);
+		const msg = idx >= 0 ? msgs[idx] : undefined;
+		let compacted = (msg?.details as { compactedMessages?: UiMessage[] } | undefined)?.compactedMessages;
+		// agy / agy-acp 的原生压缩只落盘摘要文本；无快照时兜底截取上一处压缩点之后的原始消息段
+		if ((!Array.isArray(compacted) || compacted.length === 0) && idx > 0) {
+			let prevCmpIdx = -1;
+			for (let i = idx - 1; i >= 0; i--) {
+				if (msgs[i]?.role === "compactionSummary") {
+					prevCmpIdx = i;
+					break;
+				}
+			}
+			compacted = msgs.slice(prevCmpIdx + 1, idx).filter((m) => m && m.role !== "compactionSummary");
+		}
 		this.send({
 			type: "compacted_messages_result",
 			compactionMessageId,
 			conversationId: conv?.id ?? this.activeConvId,
-			messages: compacted,
+			messages: compacted ?? [],
 		});
 	}
 
@@ -2487,6 +3130,71 @@ export class UniversalSession implements DispatchSession {
 	}
 
 	async compactActiveConversation(instructions?: string): Promise<void> {
+		// 在异步压缩开始前锁定目标会话与工作区，避免用户中途切换会话后将摘要写入新会话
+		const targetConv = this.activeConv;
+		const targetCwd = this.cwd;
+		if (!targetConv) return;
+		if (typeof this.driver.compactSession === "function") {
+			if (
+				targetConv.driverSessionId &&
+				!this.driver.getSessionId?.() &&
+				typeof this.driver.resumeSession === "function"
+			) {
+				await this.driver.resumeSession(targetConv.driverSessionId).catch(() => {});
+			}
+			this.emitNotice("info", "正在压缩上下文，请稍候…", "Compacting conversation context...");
+			try {
+				const res = await this.driver.compactSession(instructions);
+				if (res?.ok) {
+					const summaryBody = res.checkpointSummary || res.summary || "已完成上下文压缩";
+					targetConv.messages.push({
+						id: `cmp-${Date.now()}`,
+						role: "compactionSummary",
+						content: [{ type: "text", text: summaryBody }],
+						summary: summaryBody,
+						...(typeof res.tokensBefore === "number" ? { tokensBefore: res.tokensBefore } : {}),
+						timestamp: Date.now(),
+					});
+					targetConv.updatedAt = Date.now();
+					if (typeof res.tokensAfter === "number") {
+						const win = targetConv.stats?.contextUsage?.contextWindow ?? this.resolveCurrentModelContextWindow();
+						targetConv.stats = targetConv.stats ?? {
+							tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+							cost: 0,
+							contextUsage: { tokens: null, contextWindow: win, percent: null },
+						};
+						targetConv.stats.contextUsage = {
+							tokens: res.tokensAfter,
+							contextWindow: win,
+							percent: win > 0 ? Math.min(100, Math.round((res.tokensAfter / win) * 100)) : null,
+						};
+					}
+					if (!targetConv.isEphemeral) this.store.saveConversation(targetCwd, targetConv);
+					// 仅当用户仍停留在原会话时才刷新当前视图快照
+					if (this.activeConvId === targetConv.id) this.flushSnapshot(true);
+					this.emitNotice(
+						"info",
+						`上下文压缩完成${res.summary ? `：${res.summary}` : ""}`,
+						`Context compacted${res.summary ? `: ${res.summary}` : ""}`,
+					);
+				} else {
+					console.warn(`[compactActiveConversation] failed: ${res?.error || "unknown"}`);
+					this.emitNotice(
+						"warning",
+						res?.error || "当前会话暂无法压缩",
+						res?.error || "Unable to compact current session",
+					);
+				}
+			} catch (err) {
+				console.warn(`[compactActiveConversation] error:`, err);
+				this.emitNotice(
+					"error",
+					`压缩失败：${err instanceof Error ? err.message : String(err)}`,
+					`Compaction failed: ${err instanceof Error ? err.message : String(err)}`,
+				);
+			}
+			return;
+		}
 		// Compaction must happen inside the engine's own context; trimming UI messages would only hide
 		// history while the CLI session keeps the full context.
 		if (this.driver.handlesNativeSlashCommand?.("compact")) {
@@ -2513,6 +3221,25 @@ export class UniversalSession implements DispatchSession {
 	}
 
 	async saveCommands(_commands: CommandDef[]): Promise<void> {}
+
+	/**
+	 * 从当前会话已加载的 modelsMap 提取去重后的 { provider, id, label } 列表，供随手问与思考翻译模型兜底展示
+	 */
+	private getKnownSubagentModels(): Array<{ provider: string; id: string; label: string }> {
+		const seen = new Map<string, { provider: string; id: string; label: string }>();
+		for (const entry of this.modelsMap.values()) {
+			if (!entry?.id || !entry?.provider) continue;
+			const key = `${entry.provider}/${entry.id}`;
+			if (!seen.has(key)) {
+				seen.set(key, {
+					provider: entry.provider,
+					id: entry.id,
+					label: entry.name || entry.id,
+				});
+			}
+		}
+		return [...seen.values()];
+	}
 
 	refreshSettings(): void {
 		this.pushSettings();
@@ -2554,11 +3281,16 @@ export class UniversalSession implements DispatchSession {
 			goalModeEnabled: false,
 			parallelReminderEnabled: false,
 			thinkingWrap: s?.thinkingWrap ?? false,
+			toolAutoCollapse: s?.toolAutoCollapse ?? true,
 			toolsWrap: s?.toolsWrap ?? false,
+			mergeWorkCluster: s?.mergeWorkCluster ?? true,
+			billionContextEnabled: Boolean(s?.billionContextEnabled),
+			agyReviewAutoApprove: Boolean(s?.agyReviewAutoApprove),
 			toolImagesEnabled: s?.toolImagesEnabled ?? true,
 			keepRecentMessages: s?.keepRecentMessages ?? 0,
 			showForkedParentSessions: true,
 			retainFinishedConversations: false,
+			archivedSessions: Array.isArray(s?.archivedSessions) ? [...s.archivedSessions] : [],
 			openRecentSessionOnProjectSwitch: true,
 			skillsFullText: [],
 			skillsCatalogMaxDesc: 250,
@@ -2605,7 +3337,7 @@ export class UniversalSession implements DispatchSession {
 			subagentTemplates: this.subagentTemplates.list(),
 			subagentDefaultTemplates: DEFAULT_TEMPLATES.map((t) => t.name),
 			subagentDefaultModel: null,
-			subagentModels: [],
+			subagentModels: this.getKnownSubagentModels(),
 			quickPhrases: s?.quickPhrases ?? [],
 			quickPhrasesEnabled: s?.quickPhrasesEnabled ?? true,
 			minimalNewChat: s?.minimalNewChat ?? false,
@@ -2618,6 +3350,12 @@ export class UniversalSession implements DispatchSession {
 	async setSettings(partial: Record<string, unknown>): Promise<void> {
 		if (this.stateStore) {
 			this.stateStore.saveSettings(this.clientId, partial as Partial<ClientSettings>);
+		}
+		if (partial.billionContextEnabled !== undefined) {
+			void syncBillionContextProxyState(Boolean(partial.billionContextEnabled)).catch(() => {});
+		}
+		if (partial.agyReviewAutoApprove !== undefined) {
+			syncAgyReviewAutoApproveState();
 		}
 		this.pushSettings();
 	}
@@ -3273,6 +4011,17 @@ export class UniversalSession implements DispatchSession {
 					if (typeof meta.costUSD === "number") {
 						conv.stats.cost += meta.costUSD;
 					}
+					const lastAssistant = [...conv.messages].reverse().find((m) => m?.role === "assistant");
+					if (lastAssistant && !lastAssistant.usage) {
+						lastAssistant.usage = {
+							inputTokens: meta.usage.inputTokens ?? 0,
+							outputTokens: meta.usage.outputTokens ?? 0,
+							cacheReadTokens: meta.usage.cacheReadTokens ?? 0,
+							cacheWriteTokens: meta.usage.cacheWriteTokens ?? 0,
+							...(typeof meta.costUSD === "number" ? { costUSD: meta.costUSD } : {}),
+						};
+						lastAssistant.model = lastAssistant.model ?? conv.lastModel ?? this.currentModel;
+					}
 				}
 				if (!conv.isEphemeral) {
 					this.store.saveConversation(cwd, conv);
@@ -3551,8 +4300,208 @@ export class UniversalSession implements DispatchSession {
 		this.flushSnapshot();
 	}
 
+	/**
+	 * 更新会话绑定的底层 driverSessionId，并在变更时重置 transcript 同步水位线与监听器
+	 */
+	private setDriverSessionId(conv: UniversalConversation | null | undefined, sessionId: string | undefined): void {
+		if (!conv || conv.driverSessionId === sessionId) return;
+		conv.driverSessionId = sessionId;
+		conv.agySyncedStep = -1;
+		this.stopAgyWatcher(conv.id);
+	}
+
+	private extractLastAssistantText(conv: UniversalConversation | null | undefined): string {
+		for (let i = (conv?.messages?.length ?? 0) - 1; i >= 0; i--) {
+			const m = conv!.messages[i];
+			if (m?.role === "assistant" && Array.isArray(m.content)) {
+				const txt = m.content
+					.filter((b): b is UiTextBlock => b?.type === "text" && typeof (b as UiTextBlock).text === "string")
+					.map((b) => b.text)
+					.join("\n")
+					.trim();
+				if (txt) return txt;
+			}
+		}
+		return "";
+	}
+
+	/**
+	 * 停止单个对话的 Antigravity transcript 文件监听与定时轮询
+	 */
+	private stopAgyWatcher(convId: string): void {
+		const entry = this.agyWatchers?.get(convId);
+		if (!entry) return;
+		this.agyWatchers.delete(convId);
+		if (entry.debounceTimer) clearTimeout(entry.debounceTimer);
+		if (entry.pollTimer) clearInterval(entry.pollTimer);
+		try {
+			entry.watcher?.close();
+		} catch {}
+	}
+
+	/**
+	 * 停止当前会话内全部 Antigravity transcript 监听器
+	 */
+	private stopAllAgyWatchers(): void {
+		if (!this.agyWatchers) return;
+		for (const id of [...this.agyWatchers.keys()]) {
+			this.stopAgyWatcher(id);
+		}
+	}
+
+	/**
+	 * 增量同步 Antigravity 后台唤醒写入 transcript.jsonl 的后续助手消息
+	 */
+	private syncAgyWakeupForConv(conv: UniversalConversation | null | undefined, cwd: string): boolean {
+		if (!conv?.driverSessionId || conv.isEphemeral || this.disposed) return false;
+		if (this.isStreaming && this.turnConvId === conv.id) return false;
+		const logPath = getAgyTranscriptPath(conv.driverSessionId);
+		if (!logPath || !existsSync(logPath)) return false;
+		let st: ReturnType<typeof statSync>;
+		try {
+			st = statSync(logPath);
+		} catch {
+			return false;
+		}
+		const watcherEntry = this.agyWatchers?.get(conv.id);
+		if (watcherEntry && watcherEntry.lastMtimeMs === st.mtimeMs && watcherEntry.lastSize === st.size) return false;
+		if (typeof conv.agySyncedStep !== "number" || conv.agySyncedStep < 0) {
+			conv.agySyncedStep = findAgyTurnWatermark(conv.driverSessionId, {
+				lastAssistantText: this.extractLastAssistantText(conv),
+			});
+		}
+		let {
+			maxStepIndex,
+			transcriptMaxStep,
+			messages: wakeupMsgs,
+		} = collectAgyWakeupMessages(conv.driverSessionId, conv.agySyncedStep, conv.lastModel ?? this.currentModel);
+		if (transcriptMaxStep >= 0 && conv.agySyncedStep > transcriptMaxStep) {
+			// 历史残留水位线高于当前 transcript 最大步数时自愈重校准，避免漏掉后续唤醒输出
+			conv.agySyncedStep = findAgyTurnWatermark(conv.driverSessionId, {
+				lastAssistantText: this.extractLastAssistantText(conv),
+			});
+			({ maxStepIndex, messages: wakeupMsgs } = collectAgyWakeupMessages(
+				conv.driverSessionId,
+				conv.agySyncedStep,
+				conv.lastModel ?? this.currentModel,
+			));
+		}
+		if (watcherEntry) {
+			watcherEntry.lastMtimeMs = st.mtimeMs;
+			watcherEntry.lastSize = st.size;
+		}
+		const bgResults = collectAgyBackgroundTaskResults(conv.driverSessionId);
+		const patchedBg = applyAgyBackgroundTaskResults(conv.messages, bgResults);
+		if (wakeupMsgs.length === 0) {
+			if (maxStepIndex > conv.agySyncedStep || patchedBg) {
+				if (maxStepIndex > conv.agySyncedStep) {
+					conv.agySyncedStep = maxStepIndex;
+				}
+				if (patchedBg) {
+					conv.updatedAt = Date.now();
+				}
+				this.store.saveConversation(cwd, conv);
+				if (patchedBg) {
+					this.flushSnapshot(true);
+				}
+			}
+			return patchedBg;
+		}
+		const existingIds = new Set(conv.messages.map((m) => m.id));
+		const fresh = wakeupMsgs.filter((m) => !existingIds.has(m.id));
+		conv.agySyncedStep = Math.max(conv.agySyncedStep, maxStepIndex);
+		if (fresh.length === 0 && !patchedBg) {
+			this.store.saveConversation(cwd, conv);
+			return false;
+		}
+		if (fresh.length > 0) {
+			conv.messages.push(...fresh);
+			applyAgyBackgroundTaskResults(conv.messages, bgResults);
+		}
+		conv.updatedAt = Date.now();
+		this.store.saveConversation(cwd, conv);
+		if (watcherEntry) {
+			// 收到唤醒产出后顺延监听窗口，避免多段后台接力被提前关闭
+			watcherEntry.expiresAt = Date.now() + 30 * 60 * 1000;
+		}
+		this.flushSnapshot(true);
+		void this.refreshSessions();
+		return true;
+	}
+
+	/**
+	 * 监听 Antigravity 对话对应的 transcript.jsonl，在后台唤醒产出新步骤时自动推入前端聊天区
+	 */
+	private watchAgyTranscript(conv: UniversalConversation | null | undefined, cwd: string): void {
+		if (!conv?.driverSessionId || conv.isEphemeral || this.disposed) return;
+		const logPath = getAgyTranscriptPath(conv.driverSessionId);
+		if (!logPath) return;
+		const existing = this.agyWatchers.get(conv.id);
+		const expiresAt = Date.now() + 30 * 60 * 1000;
+		if (existing && existing.logPath === logPath) {
+			existing.cwd = cwd;
+			existing.expiresAt = expiresAt;
+			return;
+		}
+		this.stopAgyWatcher(conv.id);
+		const entry: {
+			logPath: string;
+			cwd: string;
+			expiresAt: number;
+			lastMtimeMs: number;
+			lastSize: number;
+			debounceTimer: NodeJS.Timeout | null;
+			pollTimer: NodeJS.Timeout | null;
+			watcher: FSWatcher | null;
+		} = {
+			logPath,
+			cwd,
+			expiresAt,
+			lastMtimeMs: 0,
+			lastSize: 0,
+			debounceTimer: null,
+			pollTimer: null,
+			watcher: null,
+		};
+		const scheduleSync = () => {
+			if (this.disposed) {
+				this.stopAgyWatcher(conv.id);
+				return;
+			}
+			if (entry.debounceTimer) clearTimeout(entry.debounceTimer);
+			entry.debounceTimer = setTimeout(() => {
+				entry.debounceTimer = null;
+				this.syncAgyWakeupForConv(conv, entry.cwd);
+			}, 250);
+			entry.debounceTimer.unref?.();
+		};
+		if (existsSync(logPath)) {
+			try {
+				entry.watcher = watch(logPath, { persistent: false }, () => scheduleSync());
+				entry.watcher.on?.("error", () => {});
+			} catch {}
+		}
+		entry.pollTimer = setInterval(() => {
+			if (this.disposed || Date.now() > entry.expiresAt) {
+				this.stopAgyWatcher(conv.id);
+				return;
+			}
+			if (!entry.watcher && existsSync(logPath)) {
+				try {
+					entry.watcher = watch(logPath, { persistent: false }, () => scheduleSync());
+					entry.watcher.on?.("error", () => {});
+				} catch {}
+			}
+			this.syncAgyWakeupForConv(conv, entry.cwd);
+		}, 2000);
+		entry.pollTimer.unref?.();
+		this.agyWatchers.set(conv.id, entry);
+	}
+
 	dispose(): void {
 		this.disposed = true;
+		this.unsubModelPricing?.();
+		this.stopAllAgyWatchers();
 		this.finalizeTurn();
 		this.projectGeneration++;
 		if (this.snapshotTimer) {

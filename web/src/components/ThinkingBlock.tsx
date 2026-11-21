@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { FiCheck, FiCheckCircle, FiClock, FiCopy, FiCpu } from "react-icons/fi";
 import { useT } from "../i18n";
 import { useCopyFeedback } from "../use-copy-feedback";
+import { apiFetch } from "../api-client";
 import {
 	getToolInspectorState,
 	isFlowMode,
@@ -16,6 +17,61 @@ import { useSmoothStreamText } from "./StreamMarkdown";
 import { formatDuration, formatTimeFull, resolveThinkingTimeRange } from "../tool-time";
 
 const MAX_PREVIEW_LEN = 300;
+const THINKING_TRANS_CACHE_MAX = 200;
+
+/** 思考块译文内存缓存与并发去重表（按模型+原文缓存，避免重复翻译请求） */
+const thinkTransCache = new Map<string, string>();
+const thinkTransPending = new Map<string, Promise<string>>();
+
+let globalThinkTranslateModel: string | null = null;
+let globalThinkFallbackModel: string | null = null;
+
+/** 允许外部在未透传 props 时同步当前翻译模型/回落模型上下文 */
+export function setThinkingTranslateContext(
+	translateModel?: string | null,
+	fallbackModel?: string | null,
+): void {
+	if (translateModel !== undefined) globalThinkTranslateModel = translateModel;
+	if (fallbackModel !== undefined) globalThinkFallbackModel = fallbackModel;
+}
+
+/** 调用服务端 /api/quick-ask/translate 将思考内容译为中文 */
+async function translateThinkingToZh(
+	text: string,
+	translateModel?: string | null,
+	fallbackModel?: string | null,
+): Promise<string> {
+	const effModel = translateModel ?? globalThinkTranslateModel ?? "";
+	const effFallback = fallbackModel ?? globalThinkFallbackModel ?? "";
+	const key = `${effModel || effFallback}\0${text}`;
+	const cached = thinkTransCache.get(key);
+	if (cached) return cached;
+	const pending = thinkTransPending.get(key);
+	if (pending) return pending;
+
+	const req = (async () => {
+		const res = await apiFetch("/api/quick-ask/translate", {
+			body: { text, ...(effFallback ? { fallbackModel: effFallback } : {}) },
+		});
+		const data = (await res.json().catch(() => null)) as { text?: unknown; error?: unknown } | null;
+		if (!res.ok || !data || typeof data.text !== "string" || !data.text.trim()) {
+			const errMsg = typeof data?.error === "string" && data.error ? data.error : `HTTP ${res.status}`;
+			throw new Error(errMsg);
+		}
+		const translated = data.text.trim();
+		if (thinkTransCache.size >= THINKING_TRANS_CACHE_MAX) {
+			const firstKey = thinkTransCache.keys().next().value;
+			if (firstKey !== undefined) thinkTransCache.delete(firstKey);
+		}
+		thinkTransCache.set(key, translated);
+		return translated;
+	})().finally(() => {
+		thinkTransPending.delete(key);
+	});
+
+	thinkTransPending.set(key, req);
+	return req;
+}
 
 // Header words the model writes itself; matched against reply content, never rendered, so they stay
 // verbatim in every UI language (data).
@@ -91,6 +147,8 @@ interface ThinkingBlockProps {
 	endTimestamp?: number;
 	durationMs?: number;
 	thinkingId?: string;
+	thinkingTranslateModel?: string | null;
+	fallbackModel?: string | null;
 }
 
 export function ThinkingBlock({
@@ -102,11 +160,27 @@ export function ThinkingBlock({
 	endTimestamp,
 	durationMs: durationMsProp,
 	thinkingId,
+	thinkingTranslateModel,
+	fallbackModel,
 }: ThinkingBlockProps) {
 	const t = useT();
 	const [open, setOpen] = useState<boolean | null>(null);
 	const expanded = open ?? wrap;
 	const shown = expanded || forceOpen;
+
+	const [showZh, setShowZh] = useState(false);
+	const [zhText, setZhText] = useState<string | null>(null);
+	const [trBusy, setTrBusy] = useState(false);
+	const [trErr, setTrErr] = useState<string | null>(null);
+	const lastRawRef = useRef(thinking);
+	useEffect(() => {
+		if (lastRawRef.current !== thinking) {
+			lastRawRef.current = thinking;
+			setShowZh(false);
+			setZhText(null);
+			setTrErr(null);
+		}
+	}, [thinking]);
 
 	const live = !!streaming;
 	const liveRef = useRef(live);
@@ -130,12 +204,39 @@ export function ThinkingBlock({
 	}, []);
 	const activeStream = live || draining;
 
-	const displayedThinking = useSmoothStreamText(thinking, activeStream, !live && draining, handleStreamSettled);
+	const activeThinking = !activeStream && showZh && zhText ? zhText : thinking;
+	const displayedThinking = useSmoothStreamText(activeThinking, activeStream, !live && draining, handleStreamSettled);
 	const bodyText = formatThinkingBody(displayedThinking);
 	const preview = thinkingPreview(displayedThinking, activeStream);
 	const { copied, copy } = useCopyFeedback({ duration: 1200 });
 	const copyThinking = () => {
-		void copy(thinking);
+		void copy(activeThinking);
+	};
+
+	const handleTranslate = async (e: React.MouseEvent) => {
+		e.stopPropagation();
+		if (trBusy) return;
+		if (!shown) setOpen(true);
+		if (zhText) {
+			setShowZh((v) => !v);
+			setTrErr(null);
+			return;
+		}
+		setTrBusy(true);
+		setTrErr(null);
+		try {
+			const translated = await translateThinkingToZh(thinking, thinkingTranslateModel, fallbackModel);
+			if (lastRawRef.current === thinking) {
+				setZhText(translated);
+				setShowZh(true);
+			}
+		} catch (err) {
+			if (lastRawRef.current === thinking) {
+				setTrErr(err instanceof Error ? err.message : String(err));
+			}
+		} finally {
+			setTrBusy(false);
+		}
 	};
 
 	const headTitle = shown ? t("collapseMsg") : preview ? `${t("expandMsg")} · ${preview}` : t("expandMsg");
@@ -296,7 +397,7 @@ export function ThinkingBlock({
 			onClick={(e) => {
 				if (!isFlowMode(rootRef.current)) return;
 				const target = e.target as HTMLElement | null;
-				if (target?.closest(".chead-copy, .toolcall-copy, .thinking-copy, a")) {
+				if (target?.closest(".chead-copy, .toolcall-copy, .thinking-copy, .thinking-tr-btn, a")) {
 					return;
 				}
 				e.preventDefault();
@@ -322,6 +423,17 @@ export function ThinkingBlock({
 						>
 							{activeStream ? <HalfRingSpinner className="spin" /> : <FiCheck />}
 						</span>
+						{!activeStream && thinking.trim().length > 0 && (
+							<button
+								type="button"
+								disabled={trBusy}
+								className={`thinking-tr-btn${showZh && zhText ? " is-active" : ""}`}
+								title={showZh && zhText ? "切换回思考原文" : "使用指定翻译模型译为中文"}
+								onClick={handleTranslate}
+							>
+								{trBusy ? "译…" : showZh && zhText ? "原文" : "译"}
+							</button>
+						)}
 						<button
 							type="button"
 							className={`chead-copy toolcall-copy thinking-copy${copied ? " copied" : ""}`}
@@ -365,6 +477,7 @@ export function ThinkingBlock({
 			{!isFlow && shown && (
 				<>
 					<div className="thinking-body">
+						{trErr && <div className="thinking-tr-err">{trErr}</div>}
 						{bodyText}
 						{activeStream && <span className="stream-cursor" />}
 					</div>

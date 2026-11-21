@@ -1,0 +1,862 @@
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath } from "node:url";
+import { normalizePathKey } from "../client-state.js";
+import type { UiContentBlock, UiMessage } from "../protocol.js";
+import type { UniversalConversation, UniversalConversationStats } from "./universal-types.js";
+import { cleanAgyToolOutput } from "./drivers/agy.js";
+
+const SYNC_TTL_MS = 5000;
+const SYNC_SCHEMA_VERSION = 9;
+const lastSyncAt = new Map<string, number>();
+
+export interface AgyMessageUsage {
+	inputTokens?: number;
+	outputTokens?: number;
+	cacheReadTokens?: number;
+	cacheWriteTokens?: number;
+	costUSD?: number;
+}
+
+export interface AgyUiMessage extends UiMessage {
+	usage?: AgyMessageUsage;
+	summary?: string;
+	firstTokenAt?: number;
+	ttftMs?: number;
+	genDurationMs?: number;
+	tokensPerSec?: number;
+}
+
+export interface AgyConversationStats {
+	tokens: {
+		input: number;
+		output: number;
+		cacheRead: number;
+		cacheWrite: number;
+		total: number;
+	};
+	cost: number;
+	contextUsage: {
+		tokens: number | null;
+		contextWindow: number | null;
+		percent: number | null;
+	};
+}
+
+export interface AgySyncedConversation extends Omit<UniversalConversation, "messages" | "stats"> {
+	messages: AgyUiMessage[];
+	syncVersion?: number;
+	lastModel?: string;
+	stats?: UniversalConversationStats | AgyConversationStats;
+}
+
+export interface AgySessionSyncStore {
+	getDeletedAgyIds?: (cwd: string) => Set<string>;
+	loadConversation(cwd: string, convId: string): AgySyncedConversation | null;
+	saveConversation(cwd: string, conv: UniversalConversation): void;
+}
+
+interface AgyTranscriptToolCall {
+	name?: unknown;
+	args?: unknown;
+}
+
+interface AgyTranscriptStep {
+	step_index?: number;
+	type?: string;
+	content?: unknown;
+	thinking?: unknown;
+	model?: unknown;
+	created_at?: string;
+	tool_calls?: AgyTranscriptToolCall[];
+	truncated_fields?: unknown[];
+	input_tokens?: number;
+	output_tokens?: number;
+	cache_read_tokens?: number;
+	cache_write_tokens?: number;
+}
+
+interface ConversationSummaryRow {
+	conversation_id?: string;
+	title?: string;
+	preview?: string;
+	last_modified_time?: string;
+	workspace_uris?: string;
+}
+
+/**
+ * 从 agy transcript 的 PLANNER_RESPONSE step 提取 token 用量
+ */
+function extractAgyStepUsage(step: AgyTranscriptStep | null | undefined): AgyMessageUsage | null {
+	if (!step || typeof step !== "object") return null;
+	const hasAny =
+		typeof step.input_tokens === "number" ||
+		typeof step.output_tokens === "number" ||
+		typeof step.cache_read_tokens === "number" ||
+		typeof step.cache_write_tokens === "number";
+	if (!hasAny) return null;
+	return {
+		inputTokens: typeof step.input_tokens === "number" ? step.input_tokens : 0,
+		outputTokens: typeof step.output_tokens === "number" ? step.output_tokens : 0,
+		cacheReadTokens: typeof step.cache_read_tokens === "number" ? step.cache_read_tokens : 0,
+		cacheWriteTokens: typeof step.cache_write_tokens === "number" ? step.cache_write_tokens : 0,
+	};
+}
+
+/**
+ * 从解析后的消息列表汇总会话 stats（tokens / lastModel / contextUsage）
+ */
+function buildAgyStatsFromMessages(
+	messages: AgyUiMessage[],
+	existingStats?: UniversalConversationStats | AgyConversationStats,
+): { lastModel: string | undefined; stats: AgyConversationStats } {
+	const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+	let lastModel: string | undefined;
+	let lastCtxTokens: number | null = null;
+	for (const msg of messages) {
+		if (!msg || msg.role !== "assistant") continue;
+		if (typeof msg.model === "string" && msg.model.trim()) {
+			lastModel = msg.model.trim();
+		}
+		if (msg.usage) {
+			const inp = msg.usage.inputTokens ?? 0;
+			const out = msg.usage.outputTokens ?? 0;
+			const cr = msg.usage.cacheReadTokens ?? 0;
+			const cw = msg.usage.cacheWriteTokens ?? 0;
+			tokens.input += inp;
+			tokens.output += out;
+			tokens.cacheRead += cr;
+			tokens.cacheWrite += cw;
+			const turnCtx = inp + cr + cw + out;
+			if (turnCtx > 0) lastCtxTokens = turnCtx;
+		}
+	}
+	tokens.total = tokens.input + tokens.output;
+	const prevWin = existingStats?.contextUsage?.contextWindow ?? null;
+	const prevPct =
+		lastCtxTokens !== null && prevWin && prevWin > 0
+			? Math.min(100, Math.round((lastCtxTokens / prevWin) * 100))
+			: (existingStats?.contextUsage?.percent ?? null);
+	return {
+		lastModel,
+		stats: {
+			tokens,
+			cost: typeof existingStats?.cost === "number" ? existingStats.cost : 0,
+			contextUsage: {
+				tokens: lastCtxTokens ?? existingStats?.contextUsage?.tokens ?? null,
+				contextWindow: prevWin,
+				percent: prevPct,
+			},
+		},
+	};
+}
+
+function agyHomeDir(): string {
+	return join(homedir(), ".gemini", "antigravity-cli");
+}
+
+function parseWorkspacePath(workspaceUrisRaw: string | undefined): string[] {
+	try {
+		const arr: unknown = JSON.parse(workspaceUrisRaw || "[]");
+		if (!Array.isArray(arr)) return [];
+		return arr
+			.filter((u): u is string => typeof u === "string")
+			.map((u) => {
+				if (u.startsWith("file://")) {
+					try {
+						return fileURLToPath(u);
+					} catch {
+						return decodeURIComponent(u.slice("file://".length));
+					}
+				}
+				return u;
+			});
+	} catch {
+		return [];
+	}
+}
+
+function extractUserPrompt(raw: unknown): string {
+	if (typeof raw !== "string") return "";
+	const m = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/i.exec(raw);
+	return (m ? m[1] : raw).trim();
+}
+
+function normalizeToolArgs(rawArgs: unknown): Record<string, unknown> {
+	if (!rawArgs || typeof rawArgs !== "object") return {};
+	const out: Record<string, unknown> = {};
+	for (const [k, v] of Object.entries(rawArgs as Record<string, unknown>)) {
+		if (typeof v === "string") {
+			try {
+				out[k] = JSON.parse(v);
+				continue;
+			} catch {}
+		}
+		out[k] = v;
+	}
+	return out;
+}
+
+function parseTranscriptMessages(convId: string): AgyUiMessage[] {
+	const logPath = join(agyHomeDir(), "brain", convId, ".system_generated", "logs", "transcript.jsonl");
+	if (!existsSync(logPath)) return [];
+	const messages: AgyUiMessage[] = [];
+	const pendingToolCallIds: string[] = [];
+	const seenStepMap = new Map<number | string, AgyTranscriptStep>();
+	let raw = "";
+	try {
+		raw = readFileSync(logPath, "utf-8");
+	} catch {
+		return [];
+	}
+	for (const line of raw.split(/\r?\n/)) {
+		const trimmed = line.trim();
+		if (!trimmed || !trimmed.startsWith("{")) continue;
+		let step: AgyTranscriptStep;
+		try {
+			step = JSON.parse(trimmed) as AgyTranscriptStep;
+		} catch {
+			continue;
+		}
+		if (typeof step.step_index === "number") {
+			seenStepMap.set(step.step_index, step);
+		} else {
+			seenStepMap.set(`_anon_${seenStepMap.size}`, step);
+		}
+	}
+	for (const step of seenStepMap.values()) {
+		const ts = step.created_at ? Date.parse(step.created_at) || Date.now() : Date.now();
+		const stepIdx = step.step_index ?? messages.length;
+		if (step.type === "USER_INPUT") {
+			pendingToolCallIds.length = 0;
+			const text = extractUserPrompt(step.content);
+			if (!text) continue;
+			messages.push({
+				id: `agy-u-${stepIdx}`,
+				role: "user",
+				content: [{ type: "text", text }],
+				timestamp: ts,
+			});
+		} else if (step.type === "PLANNER_RESPONSE") {
+			const blocks: UiContentBlock[] = [];
+			if (typeof step.thinking === "string" && step.thinking.trim()) {
+				blocks.push({ type: "thinking", thinking: step.thinking.trim() });
+			}
+			if (typeof step.content === "string" && step.content.trim()) {
+				blocks.push({ type: "text", text: step.content });
+			}
+			if (Array.isArray(step.tool_calls)) {
+				for (let i = 0; i < step.tool_calls.length; i++) {
+					const tc = step.tool_calls[i];
+					if (tc && tc.name) {
+						const callId = `agy-tc-${stepIdx}-${i}`;
+						const normalizedArgs = normalizeToolArgs(tc.args);
+						pendingToolCallIds.push(callId);
+						blocks.push({
+							type: "toolCall",
+							id: callId,
+							name: String(tc.name),
+							arguments: normalizedArgs,
+							argumentsText: JSON.stringify(normalizedArgs, null, 2),
+						});
+					}
+				}
+			}
+			if (blocks.length > 0) {
+				const stepUsage = extractAgyStepUsage(step);
+				const stepModel = typeof step.model === "string" && step.model.trim() ? step.model.trim() : undefined;
+				messages.push({
+					id: `agy-a-${stepIdx}`,
+					role: "assistant",
+					content: blocks,
+					timestamp: ts,
+					...(stepModel ? { model: stepModel } : {}),
+					...(stepUsage ? { usage: stepUsage } : {}),
+				});
+			}
+		} else if (step.type === "GENERIC" && pendingToolCallIds.length > 0) {
+			const callId = pendingToolCallIds.shift();
+			const rawText = typeof step.content === "string" ? step.content : JSON.stringify(step.content ?? "");
+			const text = cleanAgyToolOutput(rawText);
+			messages.push({
+				id: `agy-tr-${stepIdx}`,
+				role: "toolResult",
+				toolCallId: callId,
+				content: [{ type: "text", text }],
+				isError: false,
+				timestamp: ts,
+			});
+		} else if (step.type === "CHECKPOINT" && typeof step.content === "string" && step.content.trim()) {
+			pendingToolCallIds.length = 0;
+			const text = step.content.trim();
+			messages.push({
+				id: `agy-cmp-${stepIdx}`,
+				role: "compactionSummary",
+				content: [{ type: "text", text }],
+				summary: text,
+				timestamp: ts,
+			});
+		}
+	}
+	const bgResults = collectBackgroundResultsFromSteps([...seenStepMap.values()]);
+	if (bgResults.size > 0) {
+		applyAgyBackgroundTaskResults(messages, bgResults);
+	}
+	return messages;
+}
+
+/**
+ * 返回指定 Antigravity 会话对应的 transcript.jsonl 文件路径
+ */
+export function getAgyTranscriptPath(convId: string): string {
+	if (typeof convId !== "string" || !convId) return "";
+	return join(agyHomeDir(), "brain", convId, ".system_generated", "logs", "transcript.jsonl");
+}
+
+/**
+ * 读取并按 step_index 去重排序的 transcript 步骤列表；若存在被截断字段则按需从 transcript_full.jsonl 补全
+ */
+function readAgyTranscriptSteps(convId: string): AgyTranscriptStep[] {
+	const logPath = getAgyTranscriptPath(convId);
+	if (!logPath || !existsSync(logPath)) return [];
+	let raw = "";
+	try {
+		raw = readFileSync(logPath, "utf-8");
+	} catch {
+		return [];
+	}
+	const seenStepMap = new Map<number | string, AgyTranscriptStep>();
+	let hasTruncated = false;
+	for (const line of raw.split(/\r?\n/)) {
+		const trimmed = line.trim();
+		if (!trimmed || !trimmed.startsWith("{")) continue;
+		let step: AgyTranscriptStep;
+		try {
+			step = JSON.parse(trimmed) as AgyTranscriptStep;
+		} catch {
+			continue;
+		}
+		if (Array.isArray(step.truncated_fields) && step.truncated_fields.length > 0) {
+			hasTruncated = true;
+		}
+		if (typeof step.step_index === "number") {
+			seenStepMap.set(step.step_index, step);
+		} else {
+			seenStepMap.set(`_anon_${seenStepMap.size}`, step);
+		}
+	}
+	// 仅在 compact transcript 出现 truncated_fields 时才读取完整日志按 step_index 补全
+	if (hasTruncated) {
+		const fullPath = join(agyHomeDir(), "brain", convId, ".system_generated", "logs", "transcript_full.jsonl");
+		if (existsSync(fullPath)) {
+			try {
+				const fullRaw = readFileSync(fullPath, "utf-8");
+				for (const line of fullRaw.split(/\r?\n/)) {
+					const trimmed = line.trim();
+					if (!trimmed || !trimmed.startsWith("{")) continue;
+					let fullStep: AgyTranscriptStep;
+					try {
+						fullStep = JSON.parse(trimmed) as AgyTranscriptStep;
+					} catch {
+						continue;
+					}
+					if (typeof fullStep.step_index === "number") {
+						const existing = seenStepMap.get(fullStep.step_index);
+						if (existing && Array.isArray(existing.truncated_fields) && existing.truncated_fields.length > 0) {
+							seenStepMap.set(fullStep.step_index, fullStep);
+						}
+					}
+				}
+			} catch {}
+		}
+	}
+	return [...seenStepMap.values()].sort((a, b) => (a.step_index ?? 0) - (b.step_index ?? 0));
+}
+
+export interface FindAgyTurnWatermarkOptions {
+	minStepIndex?: number;
+	lastAssistantText?: string;
+}
+
+/**
+ * 在正常对话轮次结束时，计算 transcript 中属于本轮（而非后续后台唤醒）的最大 step_index 水位线
+ */
+export function findAgyTurnWatermark(convId: string, opts: FindAgyTurnWatermarkOptions = {}): number {
+	const steps = readAgyTranscriptSteps(convId);
+	if (steps.length === 0) return opts.minStepIndex ?? -1;
+	let transcriptMaxStep = -1;
+	for (let i = 0; i < steps.length; i++) {
+		const sIdx = typeof steps[i]?.step_index === "number" ? steps[i].step_index! : i;
+		if (sIdx > transcriptMaxStep) transcriptMaxStep = sIdx;
+	}
+	const rawMinStep = typeof opts.minStepIndex === "number" ? opts.minStepIndex : -1;
+	// 若传入的水位线超出当前 transcript 最大步数，说明底层 driverSessionId 已重建或重置，忽略失效水位线
+	const minStep = rawMinStep > transcriptMaxStep ? -1 : rawMinStep;
+	const targetText = typeof opts.lastAssistantText === "string" ? opts.lastAssistantText.trim() : "";
+	// 找到最后一个用户主动输入的起点
+	let lastUserPos = -1;
+	for (let i = steps.length - 1; i >= 0; i--) {
+		if (steps[i]?.type === "USER_INPUT") {
+			lastUserPos = i;
+			break;
+		}
+	}
+	const startPos = Math.max(0, lastUserPos);
+	// 若给出了本轮最终文本，优先匹配对应那条 PLANNER_RESPONSE，避免吞掉紧随其后的 SYSTEM_MESSAGE 唤醒结果
+	if (targetText) {
+		for (let i = startPos; i < steps.length; i++) {
+			const st = steps[i];
+			if (st?.type === "PLANNER_RESPONSE" && typeof st.content === "string" && st.content.trim() === targetText) {
+				const idx = st.step_index ?? i;
+				if (idx >= minStep) return idx;
+			}
+		}
+	}
+	// 未匹配到精确文本时，截至本轮尾部第一条 SYSTEM_MESSAGE 之前
+	let watermark = minStep;
+	for (let i = startPos; i < steps.length; i++) {
+		const st = steps[i];
+		if (i > startPos && st?.type === "SYSTEM_MESSAGE") break;
+		if (typeof st?.step_index === "number" && st.step_index > watermark) {
+			watermark = st.step_index;
+		}
+	}
+	return watermark;
+}
+
+export interface CollectAgyWakeupMessagesResult {
+	maxStepIndex: number;
+	transcriptMaxStep: number;
+	messages: AgyUiMessage[];
+}
+
+/**
+ * 增量提取指定 step_index 之后的后台唤醒响应消息（跳过内部 SYSTEM_MESSAGE，遇到下一条 USER_INPUT 停止）
+ */
+export function collectAgyWakeupMessages(
+	convId: string,
+	afterStepIndex: number,
+	model?: string,
+): CollectAgyWakeupMessagesResult {
+	const steps = readAgyTranscriptSteps(convId);
+	const messages: AgyUiMessage[] = [];
+	const pendingToolCallIds: string[] = [];
+	let transcriptMaxStep = -1;
+	let maxStepIndex = typeof afterStepIndex === "number" ? afterStepIndex : -1;
+	for (let i = 0; i < steps.length; i++) {
+		const step = steps[i];
+		const stepIdx = typeof step.step_index === "number" ? step.step_index : i;
+		if (stepIdx > transcriptMaxStep) transcriptMaxStep = stepIdx;
+		if (stepIdx <= afterStepIndex) {
+			// 跨增量轮询时保留尚未收到 GENERIC 结果的 toolCallId 队列，避免后续工具输出被丢弃
+			if (step.type === "USER_INPUT" || step.type === "SYSTEM_MESSAGE" || step.type === "CHECKPOINT") {
+				pendingToolCallIds.length = 0;
+			} else if (step.type === "PLANNER_RESPONSE" && Array.isArray(step.tool_calls)) {
+				for (let j = 0; j < step.tool_calls.length; j++) {
+					const tc = step.tool_calls[j];
+					if (tc && tc.name) {
+						pendingToolCallIds.push(`agy-wakeup-tc-${stepIdx}-${j}`);
+					}
+				}
+			} else if (step.type === "GENERIC" && pendingToolCallIds.length > 0) {
+				pendingToolCallIds.shift();
+			}
+			continue;
+		}
+		if (step.type === "USER_INPUT") {
+			// 新的人工提问回合由 UniversalSession 主流程处理，增量同步至此截断
+			break;
+		}
+		if (stepIdx > maxStepIndex) maxStepIndex = stepIdx;
+		const ts = step.created_at ? Date.parse(step.created_at) || Date.now() : Date.now();
+		if (step.type === "SYSTEM_MESSAGE") {
+			pendingToolCallIds.length = 0;
+			continue;
+		}
+		if (step.type === "PLANNER_RESPONSE") {
+			const blocks: UiContentBlock[] = [];
+			if (typeof step.thinking === "string" && step.thinking.trim()) {
+				blocks.push({ type: "thinking", thinking: step.thinking.trim() });
+			}
+			if (typeof step.content === "string" && step.content.trim()) {
+				blocks.push({ type: "text", text: step.content });
+			}
+			if (Array.isArray(step.tool_calls)) {
+				for (let j = 0; j < step.tool_calls.length; j++) {
+					const tc = step.tool_calls[j];
+					if (tc && tc.name) {
+						const callId = `agy-wakeup-tc-${stepIdx}-${j}`;
+						const normalizedArgs = normalizeToolArgs(tc.args);
+						pendingToolCallIds.push(callId);
+						blocks.push({
+							type: "toolCall",
+							id: callId,
+							name: String(tc.name),
+							arguments: normalizedArgs,
+							argumentsText: JSON.stringify(normalizedArgs, null, 2),
+						});
+					}
+				}
+			}
+			if (blocks.length > 0) {
+				const stepUsage = extractAgyStepUsage(step);
+				const stepModel = typeof step.model === "string" && step.model.trim() ? step.model.trim() : model;
+				messages.push({
+					id: `agy-wakeup-a-${stepIdx}`,
+					role: "assistant",
+					content: blocks,
+					timestamp: ts,
+					...(stepModel ? { model: stepModel } : {}),
+					...(stepUsage ? { usage: stepUsage } : {}),
+				});
+			}
+		} else if (step.type === "GENERIC" && pendingToolCallIds.length > 0) {
+			const callId = pendingToolCallIds.shift();
+			const rawText = typeof step.content === "string" ? step.content : JSON.stringify(step.content ?? "");
+			const text = cleanAgyToolOutput(rawText);
+			messages.push({
+				id: `agy-wakeup-tr-${stepIdx}`,
+				role: "toolResult",
+				toolCallId: callId,
+				content: [{ type: "text", text }],
+				isError: false,
+				timestamp: ts,
+			});
+		} else if (step.type === "CHECKPOINT" && typeof step.content === "string" && step.content.trim()) {
+			pendingToolCallIds.length = 0;
+			const text = step.content.trim();
+			messages.push({
+				id: `agy-wakeup-cmp-${stepIdx}`,
+				role: "compactionSummary",
+				content: [{ type: "text", text }],
+				summary: text,
+				timestamp: ts,
+			});
+		}
+	}
+	return { maxStepIndex, transcriptMaxStep, messages };
+}
+
+/**
+ * 根据 Antigravity conversation_id 从只读 SQLite 索引反查关联的工作区目录列表
+ */
+export function findAgyConversationWorkspaces(convId: string): string[] {
+	if (typeof convId !== "string" || !convId) return [];
+	const dbPath = join(agyHomeDir(), "conversation_summaries.db");
+	if (!existsSync(dbPath)) return [];
+	let db: DatabaseSync | undefined;
+	try {
+		db = new DatabaseSync(dbPath, { readOnly: true });
+		const row = db
+			.prepare("SELECT workspace_uris FROM conversation_summaries WHERE conversation_id = ? LIMIT 1")
+			.get(convId) as { workspace_uris?: string } | undefined;
+		return row ? parseWorkspacePath(row.workspace_uris) : [];
+	} catch {
+		return [];
+	} finally {
+		try {
+			db?.close();
+		} catch {}
+	}
+}
+
+/**
+ * 提取消息的文本特征，用于在 agy-* 重建时跨 ID 匹配保留精确计时与统计指标
+ */
+function extractMsgTextSignature(msg: AgyUiMessage | null | undefined): string {
+	if (!msg || !Array.isArray(msg.content)) return "";
+	return msg.content
+		.map((b) => (b?.type === "text" && typeof b.text === "string" ? b.text : ""))
+		.join("\n")
+		.trim()
+		.slice(0, 160);
+}
+
+const METRIC_KEYS = ["durationMs", "firstTokenAt", "ttftMs", "genDurationMs", "tokensPerSec"] as const;
+
+/**
+ * 将已保存消息中的毫秒级计时、首字、速率与模型元数据合并回重新解析的 agy-* 消息列表，避免同步覆写导致丢失
+ */
+function preserveAgyMessageMetrics(messages: AgyUiMessage[], existingMessages: AgyUiMessage[]): void {
+	if (!Array.isArray(messages) || !Array.isArray(existingMessages) || existingMessages.length === 0) return;
+	const byId = new Map<string, AgyUiMessage>();
+	const existingAssistants: AgyUiMessage[] = [];
+	for (const m of existingMessages) {
+		if (!m) continue;
+		if (m.id) byId.set(m.id, m);
+		if (
+			m.role === "assistant" &&
+			(typeof m.durationMs === "number" ||
+				typeof m.ttftMs === "number" ||
+				typeof m.tokensPerSec === "number" ||
+				typeof m.firstTokenAt === "number")
+		) {
+			existingAssistants.push(m);
+		}
+	}
+	const copyMetricFields = (target: AgyUiMessage, src: AgyUiMessage) => {
+		if (!target || !src) return;
+		for (const k of METRIC_KEYS) {
+			if (typeof src[k] === "number" && typeof target[k] !== "number") {
+				target[k] = src[k];
+			}
+		}
+		if (src.model && !target.model) target.model = src.model;
+		if (src.usage && !target.usage) target.usage = src.usage;
+	};
+	const usedAssistants = new Set<AgyUiMessage>();
+	for (const msg of messages) {
+		if (!msg) continue;
+		const exact = msg.id ? byId.get(msg.id) : null;
+		if (exact) {
+			copyMetricFields(msg, exact);
+			if (exact.role === "assistant") usedAssistants.add(exact);
+			continue;
+		}
+		if (msg.role === "assistant") {
+			const sig = extractMsgTextSignature(msg);
+			const matched = existingAssistants.find((cand) => {
+				if (usedAssistants.has(cand)) return false;
+				if (sig && extractMsgTextSignature(cand) === sig) return true;
+				return (
+					typeof msg.timestamp === "number" &&
+					typeof cand.timestamp === "number" &&
+					Math.abs(msg.timestamp - cand.timestamp) <= 120_000
+				);
+			});
+			if (matched) {
+				usedAssistants.add(matched);
+				copyMetricFields(msg, matched);
+			}
+		}
+	}
+}
+
+export function syncAgyCliSessions(
+	cwd: string,
+	store: AgySessionSyncStore,
+	existingConvs: ReadonlyArray<{ id: string; driverSessionId?: string }> = [],
+	engine = "agy",
+): void {
+	const normCwd = normalizePathKey(cwd);
+	const cacheKey = `${engine}:${normCwd}`;
+	const now = Date.now();
+	const prev = lastSyncAt.get(cacheKey) ?? 0;
+	if (now - prev < SYNC_TTL_MS) return;
+	lastSyncAt.set(cacheKey, now);
+
+	const dbPath = join(agyHomeDir(), "conversation_summaries.db");
+	if (!existsSync(dbPath)) return;
+
+	const existingDriverIds = new Set(
+		existingConvs
+			.filter((c) => !String(c.id).startsWith("agy-"))
+			.map((c) => c.driverSessionId)
+			.filter((id): id is string => typeof id === "string" && id.length > 0),
+	);
+
+	let rows: ConversationSummaryRow[] = [];
+	let db: DatabaseSync | undefined;
+	try {
+		db = new DatabaseSync(dbPath, { readOnly: true });
+		rows = db
+			.prepare(
+				"SELECT conversation_id, title, preview, last_modified_time, workspace_uris FROM conversation_summaries WHERE nesting_depth = 0 ORDER BY last_modified_time DESC LIMIT 100",
+			)
+			.all() as ConversationSummaryRow[];
+	} catch {
+		return;
+	} finally {
+		try {
+			db?.close();
+		} catch {}
+	}
+
+	const deletedIds = typeof store?.getDeletedAgyIds === "function" ? store.getDeletedAgyIds(cwd) : new Set<string>();
+
+	for (const row of rows) {
+		const convId = row.conversation_id;
+		if (!convId || existingDriverIds.has(convId)) continue;
+		const targetId = `agy-${convId}`;
+		if (deletedIds.has(targetId)) continue;
+		const workspaces = parseWorkspacePath(row.workspace_uris);
+		if (workspaces.some((ws) => /(?:^|[\\/])pi-quick-ask(?:[\\/]|$)/i.test(ws))) continue;
+		if (typeof row.preview === "string" && row.preview.startsWith("[System Instructions]\n你是准确的技术翻译器")) {
+			continue;
+		}
+		const matched = workspaces.some((ws) => normalizePathKey(ws) === normCwd);
+		if (!matched) continue;
+		const logPath = join(agyHomeDir(), "brain", convId, ".system_generated", "logs", "transcript.jsonl");
+		let logMtime = 0;
+		try {
+			if (existsSync(logPath)) logMtime = Math.floor(statSync(logPath).mtimeMs);
+		} catch {}
+		const updatedAt = Math.max(row.last_modified_time ? Date.parse(row.last_modified_time) || 0 : 0, logMtime) || now;
+		const existing = store.loadConversation(cwd, targetId);
+		if (existing && existing.syncVersion === SYNC_SCHEMA_VERSION && existing.updatedAt >= updatedAt) continue;
+
+		const messages = parseTranscriptMessages(convId);
+		if (existing) {
+			preserveAgyMessageMetrics(messages, existing.messages);
+		}
+		const createdAt = messages.length > 0 ? (messages[0].timestamp ?? updatedAt) : updatedAt;
+		const { lastModel, stats } = buildAgyStatsFromMessages(messages, existing?.stats);
+		const title =
+			(typeof row.title === "string" && row.title.trim()) ||
+			(typeof row.preview === "string" && row.preview.trim()) ||
+			convId.slice(0, 8);
+
+		const syncedConv: AgySyncedConversation = {
+			id: targetId,
+			title,
+			createdAt,
+			updatedAt,
+			messages,
+			isEphemeral: false,
+			driverSessionId: convId,
+			syncVersion: SYNC_SCHEMA_VERSION,
+			engine,
+			...(lastModel ? { lastModel } : existing?.lastModel ? { lastModel: existing.lastModel } : {}),
+			...(existing?.turnTiming ? { turnTiming: existing.turnTiming } : {}),
+			stats,
+		};
+		store.saveConversation(cwd, syncedConv as unknown as UniversalConversation);
+	}
+}
+
+const MAX_BG_TOOL_OUTPUT_CHARS = 16000;
+
+/**
+ * 从工具输出文本中提取后台任务 ID（如 task-757）
+ */
+function extractBgTaskId(text: string): string {
+	if (typeof text !== "string" || !text) return "";
+	const m = text.match(/(?:task id:\s*|Task id\s+")(?:[^\s"/]+\/)?(task-[^\s"\n]+)"?/i);
+	return m ? m[1] : "";
+}
+
+/**
+ * 从已加载的 transcript 步骤中提取所有已完成的后台任务输出映射
+ */
+function collectBackgroundResultsFromSteps(steps: AgyTranscriptStep[]): Map<string, string> {
+	const map = new Map<string, string>();
+	if (!Array.isArray(steps)) return map;
+	for (const step of steps) {
+		if (step?.type !== "SYSTEM_MESSAGE" || typeof step.content !== "string") continue;
+		const re =
+			/Task id "(?:[^"/\s]+\/)?(task-[^"\s]+)" finished with result:\s*([\s\S]*?)(?:\nLog: file:\/\/\/|\n<\/SYSTEM_MESSAGE>|$)/g;
+		let m: RegExpExecArray | null;
+		while ((m = re.exec(step.content)) !== null) {
+			const taskId = m[1];
+			let body = cleanAgyToolOutput(m[2].trim());
+			if (body.length > MAX_BG_TOOL_OUTPUT_CHARS) {
+				body = `${body.slice(0, MAX_BG_TOOL_OUTPUT_CHARS)}\n...[output truncated]`;
+			}
+			if (taskId && body) {
+				map.set(taskId, body);
+			}
+		}
+	}
+	return map;
+}
+
+/**
+ * 读取指定 Antigravity 会话 transcript 中已完成的后台任务结果
+ */
+export function collectAgyBackgroundTaskResults(convId: string): Map<string, string> {
+	return collectBackgroundResultsFromSteps(readAgyTranscriptSteps(convId));
+}
+
+/**
+ * 将已完成的后台任务结果回填到对应 toolResult 消息中，返回是否有消息被更新
+ */
+export function applyAgyBackgroundTaskResults(messages: UiMessage[], taskResults: Map<string, string>): boolean {
+	if (!Array.isArray(messages) || !(taskResults instanceof Map) || taskResults.size === 0) {
+		return false;
+	}
+	let changed = false;
+	for (const msg of messages) {
+		if (msg?.role !== "toolResult" || !Array.isArray(msg.content) || msg.content.length === 0) continue;
+		const first = msg.content[0] as { text?: unknown } | undefined;
+		const curText = String(first?.text ?? "");
+		if (!curText || curText.includes("[后台任务已完成:")) continue;
+		const taskId = extractBgTaskId(curText);
+		if (!taskId || !taskResults.has(taskId)) continue;
+		const finalBody = taskResults.get(taskId);
+		msg.content = [{ type: "text", text: `[后台任务已完成: ${taskId}]\n${finalBody}` }];
+		changed = true;
+	}
+	return changed;
+}
+
+/**
+ * 从当前回合的 transcript 中查找最近一条正在后台运行的 GENERIC 工具输出
+ */
+export function findLatestUnclosedGenericOutput(convId: string): string {
+	const steps = readAgyTranscriptSteps(convId);
+	for (let i = steps.length - 1; i >= 0; i--) {
+		const st = steps[i];
+		if (st?.type === "USER_INPUT") break;
+		if (st?.type === "GENERIC" && typeof st.content === "string" && st.content.includes("Tool is running as a background task")) {
+			return cleanAgyToolOutput(st.content);
+		}
+	}
+	return "";
+}
+
+/**
+ * 从当前回合的 transcript 中查找最近一条匹配的 read_file 工具输出（用于补全 ACP 未下发内容的 read_file 结果）
+ */
+export function findLatestReadFileOutput(convId: string, args: Record<string, unknown> = {}): string {
+	const steps = readAgyTranscriptSteps(convId);
+	if (steps.length === 0) return "";
+	let turnStart = 0;
+	for (let i = steps.length - 1; i >= 0; i--) {
+		if (steps[i]?.type === "USER_INPUT") {
+			turnStart = i + 1;
+			break;
+		}
+	}
+	const normPath = (v: unknown): string =>
+		typeof v === "string" ? v.replace(/^"(.*)"$/, "$1").replace(/[\\/]+/g, "/") : "";
+	const normNum = (v: unknown): number | null => {
+		if (typeof v === "number" && Number.isFinite(v)) return v;
+		if (typeof v === "string" && /^\d+$/.test(v.trim())) return Number(v.trim());
+		return null;
+	};
+	const targetPath = normPath(args?.Path ?? args?.path);
+	const targetStart = normNum(args?.StartLine ?? args?.startLine);
+	const targetEnd = normNum(args?.EndLine ?? args?.endLine);
+	const pendingCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
+	let matchedOutput = "";
+	for (let i = turnStart; i < steps.length; i++) {
+		const st = steps[i];
+		if (st?.type === "PLANNER_RESPONSE" && Array.isArray(st.tool_calls)) {
+			for (const tc of st.tool_calls) {
+				if (tc && tc.name) {
+					const tcArgs = tc.args && typeof tc.args === "object" ? (tc.args as Record<string, unknown>) : {};
+					pendingCalls.push({ name: String(tc.name), args: tcArgs });
+				}
+			}
+		} else if (st?.type === "GENERIC" && pendingCalls.length > 0) {
+			const paired = pendingCalls.shift();
+			if (paired?.name !== "read_file" || typeof st.content !== "string") continue;
+			const tcPath = normPath(paired.args?.Path ?? paired.args?.path);
+			if (targetPath && tcPath && tcPath !== targetPath) continue;
+			const tcStart = normNum(paired.args?.StartLine ?? paired.args?.startLine);
+			const tcEnd = normNum(paired.args?.EndLine ?? paired.args?.endLine);
+			if (targetStart !== null && tcStart !== null && tcStart !== targetStart) continue;
+			if (targetEnd !== null && tcEnd !== null && tcEnd !== targetEnd) continue;
+			const cleaned = cleanAgyToolOutput(st.content);
+			if (cleaned) {
+				matchedOutput =
+					cleaned.length > MAX_BG_TOOL_OUTPUT_CHARS
+						? `${cleaned.slice(0, MAX_BG_TOOL_OUTPUT_CHARS)}\n\n[内容过长，已截断]`
+						: cleaned;
+			}
+		}
+	}
+	return matchedOutput;
+}

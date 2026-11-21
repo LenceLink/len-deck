@@ -49,6 +49,16 @@ export const ENGINE_CATALOG = {
 		cliModelArgs: "model",
 		cliRequiresArgs: false,
 	},
+	"agy-acp": {
+		id: "agy-acp",
+		name: "Antigravity (ACP)",
+		packageName: null,
+		cliPackageName: null,
+		installCommand: "https://antigravity.google/docs/getting-started?tab=cli",
+		cliCommand: "agy",
+		cliModelArgs: "model",
+		cliRequiresArgs: false,
+	},
 	durable: {
 		id: "durable",
 		name: "Pi Durable",

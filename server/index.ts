@@ -54,6 +54,12 @@ import { VERSION, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { sdkCopies, sdkOriginNote } from "./sdk-origin.js";
 import { PROTOCOL_VERSION } from "./protocol-version.js";
 import { AgentService, workspacePath, QuiesceRejectedError, ClientSession } from "./agent-service.js";
+import {
+	configureBillionContextManager,
+	stopBillionContextProxy,
+	syncAgyReviewAutoApproveState,
+	syncBillionContextProxyState,
+} from "./universal/billion-context-proxy.js";
 import { ClientStateStore } from "./client-state.js";
 import { isAbsoluteWirePath, wireToAbs } from "./files-service.js";
 import { WS_MAX_PAYLOAD_BYTES } from "./payload-limits.js";
@@ -619,13 +625,82 @@ mobilePush.registerRoutes(app);
 registerTtsRoutes(app);
 
 const sharedStateStore = new ClientStateStore(join(DATA_DIR, "client-state.json"));
+configureBillionContextManager({
+	isEnabled: () => Boolean(sharedStateStore.getSettingsSnapshot("").billionContextEnabled),
+	isReviewAutoApprove: () => Boolean(sharedStateStore.getSettingsSnapshot("").agyReviewAutoApprove),
+});
+sharedStateStore.subscribeSettings((change) => {
+	const prevEnabled = Boolean(change.before?.billionContextEnabled);
+	const nextEnabled = Boolean(change.settings?.billionContextEnabled);
+	if (prevEnabled !== nextEnabled) {
+		void syncBillionContextProxyState(nextEnabled).catch((err: unknown) => {
+			console.warn(`[billion-context] sync failed: ${(err as Error)?.message ?? err}`);
+		});
+	}
+	const prevReviewAutoApprove = Boolean(change.before?.agyReviewAutoApprove);
+	const nextReviewAutoApprove = Boolean(change.settings?.agyReviewAutoApprove);
+	if (prevReviewAutoApprove !== nextReviewAutoApprove) {
+		syncAgyReviewAutoApproveState();
+	}
+});
+if (sharedStateStore.getSettingsSnapshot("").billionContextEnabled === true) {
+	void syncBillionContextProxyState(true).catch((err: unknown) => {
+		console.warn(`[billion-context] startup warmup failed: ${(err as Error)?.message ?? err}`);
+	});
+}
 registerPromptTemplateRoutes(app, DATA_DIR);
 registerSystemScreenshotRoutes(app);
 registerEngineUpdateRoutes(app);
 const quickAskSandboxes = new SandboxManager(DATA_DIR);
+let quickAskFallbackAcpDriver: AgyAcpDriver | null = null;
+function pickReusableAgyAcpDriver(): AgyAcpDriver {
+	if (agyAcpServiceInstance?.sessions) {
+		let firstDriver: AgyAcpDriver | null = null;
+		for (const sess of agyAcpServiceInstance.sessions.values()) {
+			const drv = (sess as unknown as { driver?: AgyAcpDriver })?.driver;
+			if (drv?.id !== "agy-acp") continue;
+			if (!firstDriver) firstDriver = drv;
+			const proc = (drv as unknown as { activeProcess?: { exitCode: number | null; killed: boolean } }).activeProcess;
+			if (proc && proc.exitCode === null && !proc.killed) {
+				return drv;
+			}
+		}
+		if (firstDriver) return firstDriver;
+	}
+	if (!quickAskFallbackAcpDriver) {
+		quickAskFallbackAcpDriver = new AgyAcpDriver("/tmp/pi-quick-ask");
+	}
+	return quickAskFallbackAcpDriver;
+}
 registerQuickAskRoutes(app, {
 	getSettings: () => sharedStateStore.getSettingsSnapshot(""),
 	getRuntime: (signal) => createQuickAskRuntime(getAgentDir(), signal),
+	listAgyAcpModels: async () => {
+		const models = await pickReusableAgyAcpDriver().listModels();
+		return models.map((m) => ({ provider: "agy-acp", id: m.id, label: m.name || m.id }));
+	},
+	completeWithAgyAcp: async (request, settings, modelSpec, signal, emit) => {
+		const driver = pickReusableAgyAcpDriver();
+		const slash = typeof modelSpec === "string" ? modelSpec.indexOf("/") : -1;
+		const bare = slash >= 0 ? modelSpec.slice(slash + 1) : (modelSpec || "default");
+		const normalized =
+			bare.startsWith("agy-acp/") || bare.startsWith("agy/") ? bare.slice(bare.indexOf("/") + 1) : bare;
+		const reportedModel = normalized && normalized !== "default" ? `agy-acp/${normalized}` : "agy-acp/default";
+		emit?.({ type: "start", model: reportedModel });
+		try {
+			return await driver.runEphemeralPrompt({
+				messages: request.messages,
+				model: normalized,
+				thinkingLevel: settings.quickAskThinking,
+				systemPrompt: settings.quickAskSystemPrompt,
+				signal,
+				onDelta: (delta) => emit?.({ type: "delta", text: delta }),
+			});
+		} catch (err) {
+			if (err instanceof QuickAskError) throw err;
+			throw new QuickAskError(502, err instanceof Error ? err.message : "Antigravity ACP quick ask failed");
+		}
+	},
 	context: {
 		getWorkspace: (clientId) => {
 			const session = clientId ? service.get(clientId) : undefined;
@@ -648,15 +723,19 @@ const EXPLICIT_ENGINE_ARG = cliFlag("--engine") ?? process.env.PI_WEB_ENGINE;
 let currentDefaultEngine: EngineId =
 	EXPLICIT_ENGINE_ARG === "codex"
 		? "codex"
-		: EXPLICIT_ENGINE_ARG === "durable"
-			? "durable"
-			: EXPLICIT_ENGINE_ARG === "claude"
-				? "claude"
-				: EXPLICIT_ENGINE_ARG === "dsh"
-					? "dsh"
-					: EXPLICIT_ENGINE_ARG === "pi"
-						? "pi"
-						: (sharedStateStore.getDefaultEngine() ?? "pi");
+		: EXPLICIT_ENGINE_ARG === "agy-acp"
+			? "agy-acp"
+			: EXPLICIT_ENGINE_ARG === "agy"
+				? "agy"
+				: EXPLICIT_ENGINE_ARG === "durable"
+					? "durable"
+					: EXPLICIT_ENGINE_ARG === "claude"
+						? "claude"
+						: EXPLICIT_ENGINE_ARG === "dsh"
+							? "dsh"
+							: EXPLICIT_ENGINE_ARG === "pi"
+								? "pi"
+								: (sharedStateStore.getDefaultEngine() ?? "agy-acp");
 const clientEngines = new Map<string, EngineId>();
 
 function resolveClientEngine(clientId: string): EngineId {
@@ -1263,6 +1342,9 @@ if (existsSync(webDist)) {
 			setHeaders(res, filePath) {
 				if (filePath.includes(`${sep}assets${sep}`)) {
 					res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+				} else if (filePath.endsWith(`${sep}index.html`) || filePath.endsWith(`${sep}sw.js`)) {
+					// 确保 HTML 入口与 Service Worker 始终拉取最新版本
+					res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
 				}
 			},
 		}),
@@ -1474,7 +1556,16 @@ const heartbeatTimer = setInterval(() => {
 heartbeatTimer.unref?.();
 
 import { DshAgentService } from "./dsh/dsh-agent-service.js";
-import { UniversalAgentService, ClaudeCodeDriver, probeClaudeCode, CodexDriver } from "./universal/index.js";
+import {
+	UniversalAgentService,
+	ClaudeCodeDriver,
+	probeClaudeCode,
+	CodexDriver,
+	AgyDriver,
+	probeAgy,
+	AgyAcpDriver,
+	probeAgyAcp,
+} from "./universal/index.js";
 import { DurableAgentService } from "./durable/index.js";
 import {
 	probeAllEngines,
@@ -1494,6 +1585,8 @@ let piServiceInstance: AgentService | null = null;
 let dshServiceInstance: DshAgentService | null = null;
 let claudeServiceInstance: UniversalAgentService | null = null;
 let codexServiceInstance: UniversalAgentService | null = null;
+let agyServiceInstance: UniversalAgentService | null = null;
+let agyAcpServiceInstance: UniversalAgentService | null = null;
 let durableServiceInstance: DurableAgentService | null = null;
 let wireEngineHooks: ((svc: EngineService) => void) | null = null;
 let sharedSocketCount = 0;
@@ -1505,6 +1598,8 @@ function activeEngines(): EngineService[] {
 	if (dshServiceInstance) list.push(dshServiceInstance);
 	if (claudeServiceInstance) list.push(claudeServiceInstance);
 	if (codexServiceInstance) list.push(codexServiceInstance);
+	if (agyServiceInstance) list.push(agyServiceInstance);
+	if (agyAcpServiceInstance) list.push(agyAcpServiceInstance);
 	if (durableServiceInstance) list.push(durableServiceInstance);
 	return list;
 }
@@ -1525,6 +1620,38 @@ function ensureEngine(engine: EngineId): EngineService {
 			wireEngineHooks?.(codexServiceInstance);
 		}
 		return codexServiceInstance;
+	}
+	if (engine === "agy") {
+		if (!agyServiceInstance) {
+			agyServiceInstance = new UniversalAgentService({
+				cwd: CWD,
+				dataDir: DATA_DIR,
+				agentDir: getAgentDir(),
+				stateStore: sharedStateStore,
+				engine: "agy",
+				driverFactory: (cwd) => new AgyDriver(cwd),
+			});
+			for (let i = 0; i < sharedSocketCount; i++) agyServiceInstance.noteSocketOpen();
+			if (sharedQuiesced) agyServiceInstance.quiesce();
+			wireEngineHooks?.(agyServiceInstance);
+		}
+		return agyServiceInstance;
+	}
+	if (engine === "agy-acp") {
+		if (!agyAcpServiceInstance) {
+			agyAcpServiceInstance = new UniversalAgentService({
+				cwd: CWD,
+				dataDir: DATA_DIR,
+				agentDir: getAgentDir(),
+				stateStore: sharedStateStore,
+				engine: "agy-acp",
+				driverFactory: (cwd) => new AgyAcpDriver(cwd),
+			});
+			for (let i = 0; i < sharedSocketCount; i++) agyAcpServiceInstance.noteSocketOpen();
+			if (sharedQuiesced) agyAcpServiceInstance.quiesce();
+			wireEngineHooks?.(agyAcpServiceInstance);
+		}
+		return agyAcpServiceInstance;
 	}
 	if (engine === "durable") {
 		if (!durableServiceInstance) {
@@ -2488,21 +2615,25 @@ wss.on("connection", (ws) => {
 		const targetEngine: EngineId | null =
 			msg.engine === "codex"
 				? "codex"
-				: msg.engine === "durable"
-					? "durable"
-					: msg.engine === "claude"
-						? "claude"
-						: msg.engine === "dsh"
-							? "dsh"
-							: msg.engine === "pi"
-								? "pi"
-								: null;
+				: msg.engine === "agy-acp"
+					? "agy-acp"
+					: msg.engine === "agy"
+						? "agy"
+						: msg.engine === "durable"
+							? "durable"
+							: msg.engine === "claude"
+								? "claude"
+								: msg.engine === "dsh"
+									? "dsh"
+									: msg.engine === "pi"
+										? "pi"
+										: null;
 		if (!targetEngine) {
 			send({
 				type: "notice",
 				level: "error",
-				text: `无效的引擎类型：${String(msg.engine)}（仅支持 pi / dsh / codex / claude / durable）`,
-				textEn: `Invalid engine "${String(msg.engine)}" (supported: pi, dsh, codex, claude, durable)`,
+				text: `无效的引擎类型：${String(msg.engine)}（仅支持 pi / dsh / codex / claude / agy / agy-acp / durable）`,
+				textEn: `Invalid engine "${String(msg.engine)}" (supported: pi, dsh, codex, claude, agy, agy-acp, durable)`,
 			});
 			return;
 		}
@@ -2587,6 +2718,24 @@ wss.on("connection", (ws) => {
 						"已热切换至 DSH 引擎（其他引擎后台会话保持运行，可随时切回）",
 						"Switched to DSH engine in-place (other background conversations keep running)",
 					);
+				} else if (targetEngine === "agy" || targetEngine === "agy-acp") {
+					const probeFn = targetEngine === "agy-acp" ? probeAgyAcp : probeAgy;
+					const label = targetEngine === "agy-acp" ? "Antigravity (ACP)" : "Antigravity";
+					void probeFn().then((probe) => {
+						if (!probe.installed) {
+							newCs.emitNotice(
+								"warning",
+								`已切换至 ${label} 引擎，但未检测到 agy CLI，请先安装并登录 agy。`,
+								`Switched to ${label} engine, but agy CLI was not found.`,
+							);
+						} else {
+							newCs.emitNotice(
+								"info",
+								`已热切换至 ${label} 引擎（agy ${probe.version ?? ""}）`,
+								`Switched to ${label} engine (agy ${probe.version ?? ""})`,
+							);
+						}
+					});
 				} else {
 					newCs.emitNotice(
 						"info",
@@ -3218,7 +3367,28 @@ wss.on("connection", (ws) => {
 				if (!closed) send(readyMsg(clientId));
 				return;
 			}
-			const cid = validateClientId(msg.clientId) ?? randomUUID();
+			const requestedCid = validateClientId(msg.clientId);
+			const resumeCandidate = validateClientId((msg as { resumeClientId?: string }).resumeClientId);
+			let cid = requestedCid ?? randomUUID();
+			// 新标签页/杀浏览器重开时，若上次的 clientId 在内存中仍存活且当前无活跃连接（sinkCount === 0），自动接管以续播流式过程
+			if (
+				resumeCandidate &&
+				resumeCandidate !== requestedCid &&
+				(!requestedCid || !service.get(requestedCid))
+			) {
+				const orphanSession = service.get(resumeCandidate) as
+					| (DispatchSession & { disposed?: boolean; sinkCount?: () => number })
+					| undefined;
+				if (
+					orphanSession &&
+					!orphanSession.disposed &&
+					typeof orphanSession.sinkCount === "function" &&
+					orphanSession.sinkCount() === 0 &&
+					botExecutionMessageAllowed(resumeCandidate, msg.type, msg)
+				) {
+					cid = resumeCandidate;
+				}
+			}
 			clientId = cid;
 			if (msg.locale) {
 				const code = msg.locale.trim().slice(0, 16);
@@ -3530,6 +3700,7 @@ async function shutdown(signal: "SIGINT" | "SIGTERM" = "SIGINT"): Promise<void> 
 		await mcpProjects.dispose();
 		await globalLspPool.shutdownAll();
 		await service.disposeAll();
+		await stopBillionContextProxy();
 		await mobilePush.dispose();
 		for (const ws of wss.clients) {
 			try {

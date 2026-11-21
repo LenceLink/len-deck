@@ -1,6 +1,6 @@
 import { useState, useRef } from "react";
 import { FiAperture, FiCheck, FiDownload, FiRefreshCw, FiTrash2 } from "react-icons/fi";
-import { ENGINE_CATALOG, type BuiltinEngineId } from "../../../server/engine-catalog";
+import { ENGINE_CATALOG } from "../../../server/engine-catalog";
 import { appSend, useAppGlobals, useEngineStatuses } from "../app-globals";
 import { useI18n } from "../i18n";
 import type { EngineId } from "../types";
@@ -13,6 +13,8 @@ export interface EngineMeta {
 		| "settingsEngineDshTitle"
 		| "settingsEngineClaudeTitle"
 		| "settingsEngineCodexTitle"
+		| "settingsEngineAgyTitle"
+		| "settingsEngineAgyAcpTitle"
 		| "settingsEngineDurableTitle";
 	badge: string;
 	tagKey: "engineTagFull" | "engineTagFast" | "engineTagUniversal" | "engineTagDurable";
@@ -21,14 +23,16 @@ export interface EngineMeta {
 		| "settingsEngineDshDesc"
 		| "settingsEngineClaudeDesc"
 		| "settingsEngineCodexDesc"
+		| "settingsEngineAgyDesc"
+		| "settingsEngineAgyAcpDesc"
 		| "settingsEngineDurableDesc";
 	colorClass: string;
 	packageName?: string;
 	installCommand?: string;
 }
 
-/** Display-only metadata; install package and command come from the shared engine catalog. */
-const ENGINE_UI_META: Array<Omit<EngineMeta, "id" | "packageName" | "installCommand"> & { id: BuiltinEngineId }> = [
+/** 展示用元数据；安装包名与安装命令从共享的引擎目录读取。 */
+const ENGINE_UI_META: Array<Omit<EngineMeta, "id" | "packageName" | "installCommand"> & { id: EngineId }> = [
 	{
 		id: "pi",
 		titleKey: "settingsEnginePiTitle",
@@ -62,6 +66,22 @@ const ENGINE_UI_META: Array<Omit<EngineMeta, "id" | "packageName" | "installComm
 		colorClass: "engine-codex",
 	},
 	{
+		id: "agy",
+		titleKey: "settingsEngineAgyTitle",
+		badge: "AGY",
+		tagKey: "engineTagUniversal",
+		descKey: "settingsEngineAgyDesc",
+		colorClass: "engine-codex",
+	},
+	{
+		id: "agy-acp",
+		titleKey: "settingsEngineAgyAcpTitle",
+		badge: "AGY ACP",
+		tagKey: "engineTagUniversal",
+		descKey: "settingsEngineAgyAcpDesc",
+		colorClass: "engine-codex",
+	},
+	{
 		id: "durable",
 		titleKey: "settingsEngineDurableTitle",
 		badge: "DURABLE",
@@ -72,11 +92,13 @@ const ENGINE_UI_META: Array<Omit<EngineMeta, "id" | "packageName" | "installComm
 ];
 
 export const SUPPORTED_ENGINES: EngineMeta[] = ENGINE_UI_META.map((item) => {
-	const engine = ENGINE_CATALOG[item.id];
+	const engine = (ENGINE_CATALOG as Record<string, { packageName?: string | null; installCommand?: string | null }>)[
+		item.id
+	];
 	return {
 		...item,
-		...(engine.packageName ? { packageName: engine.packageName } : {}),
-		...(engine.installCommand ? { installCommand: engine.installCommand } : {}),
+		...(engine?.packageName ? { packageName: engine.packageName } : {}),
+		...(engine?.installCommand ? { installCommand: engine.installCommand } : {}),
 	};
 });
 

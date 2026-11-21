@@ -115,6 +115,20 @@ applyFavicon();
 setupDesktopWindowDecorations();
 installScrollbarGutterVar();
 
+// 启动时从 localStorage 恢复聊天字号与界面字号缩放，避免首屏闪回默认字号
+try {
+	const chatFontSize = Number(localStorage.getItem("pi-web-ui:chat-font-size"));
+	if (chatFontSize >= 10 && chatFontSize <= 28) {
+		document.documentElement.style.setProperty("--chat-font-size", `${chatFontSize}px`);
+	}
+} catch {}
+try {
+	const uiFontScale = Number(localStorage.getItem("pi-web-ui:ui-font-scale"));
+	if (uiFontScale >= 0.8 && uiFontScale <= 1.4) {
+		document.documentElement.style.setProperty("--ui-font-scale", String(uiFontScale));
+	}
+} catch {}
+
 if (opaquePortalEnvironment) void restorePortalTheme(window).then(renderApp);
 else renderApp();
 

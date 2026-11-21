@@ -290,7 +290,10 @@ interface MessageProps {
 	onJump?: (messageId: string) => void;
 	thinkingWrap?: boolean;
 	toolsWrap?: boolean;
+	streamFoldTools?: boolean;
 	toolImages?: boolean;
+	thinkingTranslateModel?: string | null;
+	fallbackModel?: string | null;
 	searchActive?: boolean;
 	autoExpand?: boolean;
 
@@ -324,7 +327,10 @@ export const Message = memo(function Message({
 	onJump,
 	thinkingWrap,
 	toolsWrap,
+	streamFoldTools = true,
 	toolImages,
+	thinkingTranslateModel,
+	fallbackModel,
 	searchActive,
 	autoExpand,
 	uiMessageActions,
@@ -1396,8 +1402,11 @@ export const Message = memo(function Message({
 											isTrailingBlock={i === message.content.length - 1}
 											onKillBash={onKillBash}
 											toolsWrap={toolsWrap}
+											streamFoldTools={streamFoldTools}
 											toolImages={toolImages}
 											thinkingWrap={thinkingWrap}
+											thinkingTranslateModel={thinkingTranslateModel}
+											fallbackModel={fallbackModel}
 											searchActive={searchActive}
 											forceThinking={exportForceThinking}
 											forceTools={exportForceTools}
@@ -1428,8 +1437,11 @@ export const Message = memo(function Message({
 										isTrailingBlock={i === message.content.length - 1}
 										onKillBash={onKillBash}
 										toolsWrap={toolsWrap}
+										streamFoldTools={streamFoldTools}
 										toolImages={toolImages}
 										thinkingWrap={thinkingWrap}
+										thinkingTranslateModel={thinkingTranslateModel}
+										fallbackModel={fallbackModel}
 										searchActive={searchActive}
 										forceThinking={exportForceThinking}
 										forceTools={exportForceTools}
@@ -1458,8 +1470,11 @@ export const Message = memo(function Message({
 										isTrailingBlock={i === message.content.length - 1}
 										onKillBash={onKillBash}
 										toolsWrap={toolsWrap}
+										streamFoldTools={streamFoldTools}
 										toolImages={toolImages}
 										thinkingWrap={thinkingWrap}
+										thinkingTranslateModel={thinkingTranslateModel}
+										fallbackModel={fallbackModel}
 										searchActive={searchActive}
 										forceThinking={exportForceThinking}
 										forceTools={exportForceTools}
@@ -1942,7 +1957,10 @@ function Block({
 	onKillBash,
 	thinkingWrap,
 	toolsWrap,
+	streamFoldTools = true,
 	toolImages,
+	thinkingTranslateModel,
+	fallbackModel,
 	searchActive,
 	forceThinking,
 	forceTools,
@@ -1966,7 +1984,10 @@ function Block({
 	onKillBash?: () => void;
 	thinkingWrap?: boolean;
 	toolsWrap?: boolean;
+	streamFoldTools?: boolean;
 	toolImages?: boolean;
+	thinkingTranslateModel?: string | null;
+	fallbackModel?: string | null;
 	searchActive?: boolean;
 	forceThinking?: boolean;
 	forceTools?: boolean;
@@ -2098,6 +2119,8 @@ function Block({
 				}
 				durationMs={parentDurationMs}
 				thinkingId={parentId !== undefined ? `${parentId}:thinking:${blockIndex ?? 0}` : undefined}
+				thinkingTranslateModel={thinkingTranslateModel}
+				fallbackModel={fallbackModel}
 			/>
 		);
 	}
@@ -2117,7 +2140,7 @@ function Block({
 				block={toolCall}
 				view={view}
 				onKillBash={onKillBash}
-				wrap={toolsWrap}
+				wrap={streamFoldTools && !streaming ? false : toolsWrap}
 				showImages={toolImages ?? true}
 				forceOpen={searchActive || forceTools}
 				uiContextToolCall={uiContextToolCall}
@@ -2188,7 +2211,7 @@ export function roleLabel(role: string, t: Translate): string {
 	}
 }
 
-function formatTime(ts: number): string {
+export function formatTime(ts: number): string {
 	const d = new Date(ts);
 	const hh = String(d.getHours()).padStart(2, "0");
 	const mm = String(d.getMinutes()).padStart(2, "0");

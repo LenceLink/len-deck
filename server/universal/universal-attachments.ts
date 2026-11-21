@@ -155,6 +155,10 @@ export function createAttachmentUiMessages(attachments: PromptAttachment[], time
 			const dataUrl = att.imageData.startsWith("data:")
 				? att.imageData
 				: `data:${att.mimeType || "image/png"};base64,${att.imageData}`;
+			const raw = att.imageData.replace(/^data:[^;,]+;base64,/, "");
+			const size = typeof (att as { size?: number }).size === "number"
+				? (att as { size?: number }).size
+				: Buffer.byteLength(raw, "base64");
 			out.push({
 				id: cardId,
 				role: "custom",
@@ -163,7 +167,9 @@ export function createAttachmentUiMessages(attachments: PromptAttachment[], time
 				content: [{ type: "image", dataUrl }],
 				details: {
 					name: att.name || "image.png",
-					mode: "reference",
+					// 内联图片必须标记为 image，否则前端会走「仅引用」卡片逻辑而隐藏图片且无法点击预览
+					mode: "image",
+					size,
 				},
 			});
 			continue;
@@ -201,6 +207,12 @@ export function createAttachmentUiMessages(attachments: PromptAttachment[], time
 		}
 
 		if (att.uploadPath) {
+			let size = typeof (att as { size?: number }).size === "number" ? (att as { size?: number }).size : undefined;
+			if (size === undefined) {
+				try {
+					size = statSync(att.uploadPath).size;
+				} catch {}
+			}
 			out.push({
 				id: cardId,
 				role: "custom",
@@ -212,6 +224,7 @@ export function createAttachmentUiMessages(attachments: PromptAttachment[], time
 					path: att.uploadPath,
 					mode: "reference",
 					isDir: false,
+					...(size !== undefined ? { size } : {}),
 				},
 			});
 			continue;

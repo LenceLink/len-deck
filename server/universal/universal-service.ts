@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import type { EngineService, DispatchSession } from "../engine-service.js";
 import type { ServerMessage, UiServiceInfo, AgentEngineCapabilities } from "../protocol.js";
-import type { ClientStateStore } from "../client-state.js";
+import { normalizePathKey, type ClientStateStore } from "../client-state.js";
 import type { PluginCommandDef } from "../plugins.js";
 import { UniversalSessionStore } from "./session-store.js";
 import { UniversalSession } from "./universal-session.js";
@@ -18,7 +18,7 @@ export class UniversalAgentService implements EngineService {
 	private readonly store: UniversalSessionStore;
 	private readonly stateStore?: ClientStateStore;
 	private readonly driverFactory: DriverFactory;
-	private readonly sessions = new Map<string, UniversalSession>();
+	readonly sessions = new Map<string, UniversalSession>();
 	private readonly agentDir?: string;
 	private readonly engine: string;
 
@@ -69,7 +69,7 @@ export class UniversalAgentService implements EngineService {
 				dataDir: this.dataDir,
 				agentDir: this.agentDir,
 				send,
-				store: this.store,
+				store: this.createScopedStore(clientId),
 				stateStore: this.stateStore,
 				driver,
 				driverFactory: this.driverFactory,
@@ -99,6 +99,52 @@ export class UniversalAgentService implements EngineService {
 
 	get(clientId: string): DispatchSession | undefined {
 		return this.sessions.get(clientId);
+	}
+
+	/**
+	 * 为单个 clientId 包装存储代理：写入落盘后向同目录的其他客户端广播变更，
+	 * 读操作（尤其是 listConversations 内部的 CLI 同步）直接委托原始 store，避免循环广播。
+	 */
+	private createScopedStore(clientId: string): UniversalSessionStore {
+		const baseStore = this.store;
+		const service = this;
+		const scoped = Object.create(baseStore) as UniversalSessionStore;
+		scoped.listConversations = (cwd: string) => baseStore.listConversations(cwd);
+		scoped.loadConversation = (cwd: string, convId: string) => baseStore.loadConversation(cwd, convId);
+		scoped.saveConversation = (cwd, conv) => {
+			baseStore.saveConversation(cwd, conv);
+			if (conv?.id) {
+				service.notifyConversationChange(clientId, cwd, conv.id, "updated");
+			}
+		};
+		scoped.renameConversation = (cwd: string, convId: string, title: string) => {
+			baseStore.renameConversation(cwd, convId, title);
+			if (convId) {
+				service.notifyConversationChange(clientId, cwd, convId, "updated");
+			}
+		};
+		scoped.deleteConversation = (cwd: string, convId: string) => {
+			baseStore.deleteConversation(cwd, convId);
+			if (convId) {
+				service.notifyConversationChange(clientId, cwd, convId, "deleted");
+			}
+		};
+		return scoped;
+	}
+
+	/**
+	 * 将某客户端的对话变更（新增/更新/重命名/删除）通知同工作目录下的其他客户端
+	 */
+	private notifyConversationChange(sourceClientId: string, cwd: string, convId: string, kind: "updated" | "deleted"): void {
+		if (!cwd || !convId) return;
+		const targetCwdKey = normalizePathKey(cwd);
+		for (const [otherClientId, session] of this.sessions.entries()) {
+			if (otherClientId === sourceClientId || !session || session.isDisposed) continue;
+			if (normalizePathKey(session.currentCwd) !== targetCwdKey) continue;
+			try {
+				session.syncExternalConversation(cwd, convId, kind);
+			} catch {}
+		}
 	}
 
 	async disposeAll(): Promise<void> {

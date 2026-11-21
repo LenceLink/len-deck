@@ -689,22 +689,120 @@ export class FilesService {
 		this.watchPath = null;
 	}
 
-	async readFile(relPath: string): Promise<void> {
+	/**
+	 * 解析并打开聊天中点击的文件或目录路径（支持 ~、绝对路径、工作区相对路径及软链接）
+	 */
+	async openPath(rawPathInput: string): Promise<void> {
 		const root = this.host.getCwd();
+		let raw = String(rawPathInput ?? "").trim();
+		if (!raw) return;
+		if (raw.startsWith("file://")) {
+			raw = raw.replace(/^file:\/\/(?:localhost(?=\/))?/i, "");
+			try {
+				raw = decodeURIComponent(raw);
+			} catch {}
+		}
+		// 提取可选行号后缀（#L12-L34 或 :12-34）并统一转为 #L 格式
+		let hashSuffix = "";
+		const lineMatch = /(?:#L(\d+)(?:-L?(\d+))?|:(\d+)(?:-(\d+))?)$/i.exec(raw);
+		if (lineMatch && !(IS_WIN32 && /^[A-Za-z]:/.test(raw) && lineMatch.index <= 2)) {
+			const startLine = lineMatch[1] ?? lineMatch[3];
+			const endLine = lineMatch[2] ?? lineMatch[4];
+			hashSuffix = endLine ? `#L${startLine}-L${endLine}` : `#L${startLine}`;
+			raw = raw.slice(0, lineMatch.index);
+		}
+		if (raw === "~" || raw.startsWith("~/") || raw.startsWith("~\\")) {
+			raw = (raw === "~" ? homedir() : homedir() + raw.slice(1)).split(sep).join("/");
+		}
 		if (isRemoteWorkspaceUri(root)) {
-			await this.readRemoteFile(root, relPath);
+			// 远程工作区回退：结尾带斜杠按目录列表打开，否则按文件打开
+			if (raw.endsWith("/")) {
+				this.host.emit({
+					type: "open_path_result",
+					kind: "dir",
+					path: normWirePath(raw),
+					name: raw.split("/").pop() || raw,
+				});
+				await this.listFiles(raw);
+			} else {
+				const name = raw.split(/[\\/]/).pop() ?? raw;
+				this.host.emit({ type: "open_path_result", kind: "file", path: raw + hashSuffix, name });
+			}
 			return;
 		}
 		try {
 			const fs = await import("node:fs/promises");
-			const absWire = isAbsoluteWirePath(relPath);
+			let abs: string;
+			let wire: string;
+			if (isAbsoluteWirePath(raw)) {
+				abs = wireToAbs(raw);
+				wire = normWirePath(abs.split(sep).join("/"));
+			} else {
+				const w = workspacePath(resolve(root), raw);
+				if (!w) {
+					this.host.emit({
+						type: "notice",
+						level: "warning",
+						text: `路径超出工作区：${rawPathInput}`,
+						textEn: `Path is outside the workspace: ${rawPathInput}`,
+					});
+					return;
+				}
+				abs = w.abs;
+				wire = w.rel;
+			}
+			const stat = await fs.stat(abs);
+			if (stat.isDirectory()) {
+				const dirName = wire.split("/").filter(Boolean).pop() || wire || "/";
+				this.host.emit({ type: "open_path_result", kind: "dir", path: wire, name: dirName });
+				await this.listFiles(wire);
+				return;
+			}
+			if (stat.isFile()) {
+				const fileName = raw.split(/[\\/]/).pop() ?? raw;
+				this.host.emit({ type: "open_path_result", kind: "file", path: wire + hashSuffix, name: fileName });
+				return;
+			}
+			this.host.emit({
+				type: "notice",
+				level: "warning",
+				text: `无法打开该类型路径：${rawPathInput}`,
+				textEn: `Unsupported path type: ${rawPathInput}`,
+			});
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err);
+			this.host.emit({
+				type: "notice",
+				level: "warning",
+				text: `无法打开路径（${rawPathInput}）：${msg}`,
+				textEn: `Cannot open path (${rawPathInput}): ${msg}`,
+			});
+		}
+	}
+
+	private splitLineHash(relPath: string): { rawPath: string; cleanPath: string; hashSuffix: string } {
+		const rawPath = String(relPath ?? "");
+		const cleanPath = rawPath.replace(/#L\d+(?:-L?\d+)?$/i, "");
+		return { rawPath, cleanPath, hashSuffix: rawPath.slice(cleanPath.length) };
+	}
+
+	async readFile(relPath: string): Promise<void> {
+		const { cleanPath, hashSuffix } = this.splitLineHash(relPath);
+		const root = this.host.getCwd();
+		if (isRemoteWorkspaceUri(root)) {
+			await this.readRemoteFile(root, cleanPath);
+			return;
+		}
+		try {
+			const fs = await import("node:fs/promises");
+			const absWire = isAbsoluteWirePath(cleanPath);
 			let abs: string;
 			let rel: string;
 			if (absWire) {
-				abs = wireToAbs(relPath);
-				rel = abs.split(sep).join("/");
+				abs = wireToAbs(cleanPath);
+				rel = abs.split(sep).join("/") + hashSuffix;
 			} else {
-				const w = workspacePath(resolve(root), relPath);
+				const w = workspacePath(resolve(root), cleanPath);
 				if (!w) {
 					this.host.emit({
 						type: "notice",
@@ -715,7 +813,7 @@ export class FilesService {
 					return;
 				}
 				abs = w.abs;
-				rel = w.rel;
+				rel = w.rel + hashSuffix;
 			}
 			const stat = await fs.stat(abs);
 			if (!stat.isFile()) {
@@ -727,7 +825,7 @@ export class FilesService {
 				});
 				return;
 			}
-			const name = relPath.split(/[\\/]/).pop() ?? relPath;
+			const name = cleanPath.split(/[\\/]/).pop() ?? cleanPath;
 			if (isOfficeFile(name) && stat.size <= OFFICE_MAX_FILE_BYTES) {
 				try {
 					const data = await fs.readFile(abs);
@@ -808,20 +906,21 @@ export class FilesService {
 	}
 
 	async writeFile(relPath: string, text: string): Promise<void> {
+		const { cleanPath, hashSuffix } = this.splitLineHash(relPath);
 		const root = this.host.getCwd();
 		if (isRemoteWorkspaceUri(root)) {
-			await this.writeRemoteFile(root, relPath, text);
+			await this.writeRemoteFile(root, cleanPath, text);
 			return;
 		}
 		try {
-			const absWire = isAbsoluteWirePath(relPath);
+			const absWire = isAbsoluteWirePath(cleanPath);
 			let abs: string;
 			let rel: string;
 			if (absWire) {
-				abs = wireToAbs(relPath);
+				abs = wireToAbs(cleanPath);
 				rel = abs.split(sep).join("/");
 			} else {
-				const w = workspacePath(resolve(root), relPath);
+				const w = workspacePath(resolve(root), cleanPath);
 				if (!w) {
 					this.host.emit({
 						type: "notice",
@@ -860,7 +959,7 @@ export class FilesService {
 				text: `已保存：${rel}`,
 				textEn: `Saved: ${rel}`,
 			});
-			await this.readFile(rel);
+			await this.readFile(rel + hashSuffix);
 		} catch (err) {
 			this.host.emit({
 				type: "notice",

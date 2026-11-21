@@ -524,10 +524,14 @@ export function FilePreview({
 						}
 					}}
 				>
-					<span className="fp-name" title={file.path}>
-						{file.name}
-					</span>
-					<span className="fp-path">{file.path}</span>
+					<div className="fp-title-group">
+						<span className="fp-name" title={file.path}>
+							{file.name}
+						</span>
+						<span className="fp-path" title={file.path}>
+							{file.path}
+						</span>
+					</div>
 					<span className="fp-meta">
 						{loaded && kind === "text" && !isBinary && t("fileLines", { n: lineCount })}
 						{loaded && ` · ${formatSize(loaded.size)}`}
@@ -631,7 +635,8 @@ export function FilePreview({
 								</nav>
 							)}
 							<div className="fp-markdown-zoom" ref={markdownRef}>
-								<Markdown text={loaded.text} />
+								{/* 传入当前预览文件路径，供 Markdown 相对链接与相对图片解析 */}
+								<Markdown text={loaded.text} basePath={file.path} />
 							</div>
 						</div>
 					</div>

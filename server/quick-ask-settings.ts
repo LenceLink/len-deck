@@ -25,6 +25,7 @@ const THINKING_LEVELS = new Set<ThinkingLevel>(["off", "minimal", "low", "medium
 export interface QuickAskSettings {
 	quickAskEnabled: boolean;
 	quickAskModel: string | null;
+	thinkingTranslateModel: string | null;
 	quickAskThinking: ThinkingLevel;
 	quickAskSystemPrompt: string;
 	quickAskExplainPrompt: string;
@@ -52,12 +53,14 @@ export function isQuickAskModel(value: unknown): value is string {
 
 export function normalizeQuickAskSettings(value: Partial<Record<keyof QuickAskSettings, unknown>>): QuickAskSettings {
 	const model = typeof value.quickAskModel === "string" ? value.quickAskModel.trim() : null;
+	const thinkingTranslateModel = typeof value.thinkingTranslateModel === "string" ? value.thinkingTranslateModel.trim() : null;
 	const translateModel = typeof value.quickAskTranslateModel === "string" ? value.quickAskTranslateModel.trim() : null;
 	const explainPrompt = value.quickAskExplainPrompt;
 	const translatePrompt = value.quickAskTranslatePrompt;
 	return {
 		quickAskEnabled: typeof value.quickAskEnabled === "boolean" ? value.quickAskEnabled : true,
 		quickAskModel: isQuickAskModel(model) ? model : null,
+		thinkingTranslateModel: isQuickAskModel(thinkingTranslateModel) ? thinkingTranslateModel : null,
 		quickAskThinking: THINKING_LEVELS.has(value.quickAskThinking as ThinkingLevel)
 			? (value.quickAskThinking as ThinkingLevel)
 			: "off",

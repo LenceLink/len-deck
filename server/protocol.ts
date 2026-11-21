@@ -850,6 +850,18 @@ export interface UiMessage {
 	content: UiContentBlock[];
 	timestamp?: number;
 	durationMs?: number;
+	firstTokenAt?: number;
+	ttftMs?: number;
+	genDurationMs?: number;
+	tokensPerSec?: number;
+	usage?: {
+		inputTokens?: number;
+		outputTokens?: number;
+		cacheReadTokens?: number;
+		cacheWriteTokens?: number;
+		costUSD?: number;
+	};
+	summary?: string;
 	model?: string;
 	provider?: string;
 	usageCost?: number;
@@ -931,7 +943,7 @@ export interface AgentEngineCapabilities {
 	ephemeralChat?: boolean;
 }
 
-export type EngineId = import("./engine-catalog.js").BuiltinEngineId;
+export type EngineId = import("./engine-catalog.js").BuiltinEngineId | "agy" | "agy-acp";
 
 export interface EngineStatus {
 	id: string;
@@ -967,7 +979,17 @@ export interface UiState {
 	streamingMessage: UiMessage | null;
 	isStreaming: boolean;
 	completionPending?: boolean;
-	turnTiming?: { startedAt: number; finishedAt?: number } | null;
+	turnTiming?: {
+		startedAt: number;
+		finishedAt?: number;
+		firstTokenAt?: number;
+		ttftMs?: number;
+		activeGenMs?: number;
+		genDurationMs?: number;
+		outputTokens?: number;
+		tokensPerSec?: number;
+		inToolWait?: boolean;
+	} | null;
 	model: UiModelInfo | null;
 	thinkingLevel: string;
 	agentPreset?: { id: string; name: string; locked: boolean } | null;
@@ -1511,6 +1533,7 @@ export type ClientMessage =
 	| { type: "list_projects" }
 	| { type: "list_files"; path?: string }
 	| { type: "read_file"; path: string }
+	| { type: "open_path"; path: string }
 	| { type: "write_file"; path: string; text: string }
 	| { type: "upload_file"; dirPath: string; name: string; data: string; uploadId?: string }
 	| { type: "file_create"; dir: string; name: string; kind: "file" | "dir" }
@@ -1639,12 +1662,15 @@ export type ClientMessage =
 			parallelReminderEnabled?: boolean;
 			goalModeEnabled?: boolean;
 			thinkingWrap?: boolean;
+			toolAutoCollapse?: boolean;
 			toolsWrap?: boolean;
+			mergeWorkCluster?: boolean;
 			toolImagesEnabled?: boolean;
 			keepRecentMessages?: number;
 			reversePagination?: boolean;
 			showForkedParentSessions?: boolean;
 			retainFinishedConversations?: boolean;
+			archivedSessions?: string[];
 			openRecentSessionOnProjectSwitch?: boolean;
 			skillsFullText?: string[];
 			skillsCatalogMaxDesc?: number;
@@ -1666,6 +1692,9 @@ export type ClientMessage =
 			scmCommitMsgPrompt?: string;
 			quickAskEnabled?: boolean;
 			quickAskModel?: string | null;
+			thinkingTranslateModel?: string | null;
+			billionContextEnabled?: boolean;
+			agyReviewAutoApprove?: boolean;
 			quickAskTranslateModel?: string | null;
 			quickAskThinking?: ThinkingLevel;
 			botDraftModel?: string | null;
@@ -3171,14 +3200,19 @@ export interface UiSettingsState {
 	parallelReminderEnabled: boolean;
 	goalModeEnabled: boolean;
 	thinkingWrap: boolean;
+	toolAutoCollapse?: boolean;
 	devNoCache?: boolean;
 	autoReload?: boolean;
 	toolsWrap: boolean;
+	mergeWorkCluster?: boolean;
+	billionContextEnabled?: boolean;
+	agyReviewAutoApprove?: boolean;
 	toolImagesEnabled: boolean;
 	keepRecentMessages: number;
 	reversePagination?: boolean;
 	showForkedParentSessions: boolean;
 	retainFinishedConversations: boolean;
+	archivedSessions?: string[];
 	openRecentSessionOnProjectSwitch: boolean;
 	skillsFullText: string[];
 	skillsCatalogMaxDesc: number;
@@ -3197,6 +3231,7 @@ export interface UiSettingsState {
 	scmCommitMsgPrompt: string;
 	quickAskEnabled: boolean;
 	quickAskModel: string | null;
+	thinkingTranslateModel?: string | null;
 	quickAskThinking: ThinkingLevel;
 	botDraftModel: string | null;
 	botDraftThinking: ThinkingLevel;
@@ -3515,6 +3550,7 @@ export type ServerMessage =
 			absolute?: boolean;
 	  }
 	| { type: "file_changed"; path: string }
+	| { type: "open_path_result"; kind: "file" | "dir"; path: string; name: string }
 	| { type: "file_upload_result"; uploadId: string; ok: boolean; error?: string }
 	| {
 			type: "file_content";

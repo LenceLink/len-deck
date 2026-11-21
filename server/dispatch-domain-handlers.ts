@@ -19,6 +19,9 @@ export function handleFileMessage(msg: ClientMessage, cs: DispatchSession): bool
 		case "read_file":
 			void cs.readFile(msg.path);
 			return true;
+		case "open_path":
+			void (cs as unknown as { openPath?: (p: string) => Promise<void>; files?: { openPath?: (p: string) => Promise<void> } }).openPath?.(msg.path);
+			return true;
 		case "write_file":
 			void cs.writeFile(msg.path, msg.text);
 			return true;
@@ -944,12 +947,15 @@ export function handleSettingsMessage(
 				parallelReminderEnabled: (msg as { parallelReminderEnabled?: boolean }).parallelReminderEnabled,
 				goalModeEnabled: (msg as { goalModeEnabled?: boolean }).goalModeEnabled,
 				thinkingWrap: msg.thinkingWrap,
+				toolAutoCollapse: msg.toolAutoCollapse,
 				toolsWrap: msg.toolsWrap,
+				mergeWorkCluster: msg.mergeWorkCluster,
 				toolImagesEnabled: (msg as { toolImagesEnabled?: boolean }).toolImagesEnabled,
 				keepRecentMessages: (msg as { keepRecentMessages?: number }).keepRecentMessages,
 				reversePagination: (msg as { reversePagination?: boolean }).reversePagination,
 				showForkedParentSessions: (msg as { showForkedParentSessions?: boolean }).showForkedParentSessions,
 				retainFinishedConversations: msg.retainFinishedConversations,
+				archivedSessions: msg.archivedSessions,
 				openRecentSessionOnProjectSwitch: msg.openRecentSessionOnProjectSwitch,
 				devNoCache: (msg as { devNoCache?: boolean }).devNoCache,
 				autoReload: (msg as { autoReload?: boolean }).autoReload,
@@ -967,6 +973,9 @@ export function handleSettingsMessage(
 				visionBridgePrompt: msg.visionBridgePrompt,
 				quickAskEnabled: msg.quickAskEnabled,
 				quickAskModel: msg.quickAskModel,
+				thinkingTranslateModel: msg.thinkingTranslateModel,
+				billionContextEnabled: msg.billionContextEnabled,
+				agyReviewAutoApprove: msg.agyReviewAutoApprove,
 				quickAskThinking: msg.quickAskThinking,
 				botDraftModel: msg.botDraftModel,
 				botDraftThinking: msg.botDraftThinking,

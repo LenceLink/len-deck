@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { JSX } from "react";
 import ReactMarkdown from "react-markdown";
 import type { PluggableList } from "unified";
@@ -23,13 +23,13 @@ import {
 	widgetRegistry,
 } from "../plugin-fence";
 import type { FenceRenderContext } from "../plugin-loader";
-import { useT } from "../i18n";
+import { useI18n, useT } from "../i18n";
 import { PluginFenceBlock } from "./PluginFenceBlock";
 import { openFilePreview } from "../file-preview-bridge";
 import { openImageLightbox } from "../image-lightbox-bridge";
 import { appResourceCrossOrigin, appResourceUrl } from "../base-url";
 import { isMobileRuntime } from "../mobile-runtime";
-import { useAppField } from "../app-globals";
+import { appSend, useAppField } from "../app-globals";
 import {
 	isExternalOrProtocolLink,
 	resolveWorkspaceFileUrl,
@@ -42,6 +42,76 @@ interface MarkdownProps {
 	rawHtml?: boolean;
 	hardBreaks?: boolean;
 	disableMath?: boolean;
+	/** 当前预览文件的路径或所在目录，用于解析相对链接与图片 */
+	basePath?: string;
+	baseDir?: string;
+}
+
+/** 当前 Markdown 渲染上下文的基础目录（用于 FilePreview 解析相对链接/图片） */
+const MdBaseDirContext = createContext("");
+
+/** 将相对路径基于 baseDir 拼接并规范化（处理 `.` 和 `..`） */
+function joinRelativePath(baseDir: string, rel: string): string {
+	const raw = rel.split(/[?#]/)[0];
+	if (!raw || raw.startsWith("/") || raw.startsWith("~/") || /^[A-Za-z]:[\\/]/.test(raw)) return raw;
+	const base = baseDir.replace(/\/+$/, "");
+	if (!base) return raw;
+	const parts = `${base}/${raw}`.split("/");
+	const out: string[] = [];
+	const leadingSlash = base.startsWith("/");
+	for (const seg of parts) {
+		if (!seg || seg === ".") continue;
+		if (seg === "..") {
+			if (out.length > 0 && out[out.length - 1] !== "..") out.pop();
+			else if (!leadingSlash) out.push("..");
+		} else {
+			out.push(seg);
+		}
+	}
+	return (leadingSlash ? "/" : "") + out.join("/");
+}
+
+/** 从文件路径提取父目录 */
+function dirnameOfPath(filePath?: string): string {
+	if (!filePath) return "";
+	const norm = filePath.replace(/\\/g, "/");
+	const idx = norm.lastIndexOf("/");
+	return idx > 0 ? norm.slice(0, idx) : idx === 0 ? "/" : "";
+}
+
+/**
+ * 判断行内代码文本是否为可打开的文件或目录路径。
+ * 允许路径中包含空格（如 `/Users/foo/My Docs/a.md`），排除 URL、命令片段与过长文本。
+ */
+function isOpenablePathText(raw: string): boolean {
+	if (!raw || raw.length > 260 || /[\r\n\t]/.test(raw)) return false;
+	if (/^(https?:|mailto:|tel:|data:|blob:|javascript:)/i.test(raw)) return false;
+	if (/[<>|&;`$*()[\]{}'"]/.test(raw)) return false;
+	const trimmed = raw.trim();
+	if (!trimmed || trimmed !== raw) return false;
+	// 明确前缀：~/、/、./、../、Windows 盘符
+	if (
+		trimmed.startsWith("~/") ||
+		trimmed.startsWith("./") ||
+		trimmed.startsWith("../") ||
+		/^[A-Za-z]:[\\/]/.test(trimmed)
+	) {
+		return trimmed.length >= 3;
+	}
+	if (trimmed.startsWith("/")) {
+		// 排除单个 / 或纯双斜杠注释
+		if (trimmed.length < 2 || trimmed.startsWith("//")) return false;
+		// 至少包含一个字母/数字/中文字符
+		return /[\p{L}\p{N}]/u.test(trimmed);
+	}
+	// 相对路径（必须含 `/` 且不含连续空格，像 `dir/file.ts` 或 `foo/bar/`）
+	if (trimmed.includes("/") && !trimmed.includes("//") && !/\s{2,}/.test(trimmed)) {
+		// 排除类似 `foo / bar` 运算符或选项
+		if (/\s\/\s/.test(trimmed)) return false;
+		// 要求末段像文件名（含扩展名）或目录（以 `/` 结尾）
+		return /(?:\/|\.[a-zA-Z0-9]{1,10})$/.test(trimmed);
+	}
+	return false;
 }
 
 /** Shared markdown pipeline + codeblock chrome (copy button). Exported so
@@ -55,12 +125,15 @@ const remarkPluginsHardBreaksNoMath = [remarkGfm, remarkBreaks];
 const rehypePluginsNoMath: PluggableList = [[rehypeHighlight, { detect: false, ignoreMissing: true }]];
 
 export function linkifyFileMentions(text: string): string {
-	if (!text || !text.includes("@")) return text;
+	if (!text) return text;
+	const hasAt = text.includes("@");
+	const hasSlash = text.includes("/");
+	if (!hasAt && !hasSlash) return text;
 	const segments = text.split(new RegExp("(```[\\s\\S]*?```|`[^`\\r\\n]+`)", "g"));
 	const fileRegex = /(^|[\s(（“"'[])@((?:[\w.-]+\/)*[\w.-]+\.(?:[a-zA-Z0-9]{1,10}))(?=[)\s\],.;:!?，。！？’”"']|$)/g;
 	for (let i = 0; i < segments.length; i += 2) {
-		if (segments[i]) {
-			segments[i] = segments[i].replace(fileRegex, (match, prefix, path) => {
+		if (segments[i] && hasAt) {
+			segments[i] = segments[i].replace(fileRegex, (_match, prefix, path) => {
 				return prefix + "[" + "@" + path + "](pi-file://" + encodeURIComponent(path) + ")";
 			});
 		}
@@ -73,11 +146,15 @@ export function MarkdownBody({
 	rawHtml = false,
 	hardBreaks = false,
 	disableMath = false,
+	basePath,
+	baseDir,
 }: {
 	text: string;
 	rawHtml?: boolean;
 	hardBreaks?: boolean;
 	disableMath?: boolean;
+	basePath?: string;
+	baseDir?: string;
 }) {
 	const mathRenderer = useSyncExternalStore(subscribeMathRenderer, getMathRenderer, getMathRenderer);
 	const mathCandidate = !disableMath && (rawHtml || /[$\\\\]|math/i.test(text));
@@ -97,16 +174,18 @@ export function MarkdownBody({
 		: hardBreaks
 			? remarkPluginsHardBreaks
 			: remarkPlugins;
-	return (
+	const resolvedBaseDir = baseDir ?? dirnameOfPath(basePath);
+	const body = (
 		<ReactMarkdown
 			remarkPlugins={activeRemarks}
 			rehypePlugins={rh}
 			urlTransform={markdownFileUrlTransform}
-			components={{ pre: PreWithCopy, a: MdLink, img: MdImage }}
+			components={{ pre: PreWithCopy, code: MdCode, a: MdLink, img: MdImage }}
 		>
 			{processedText}
 		</ReactMarkdown>
 	);
+	return resolvedBaseDir ? <MdBaseDirContext.Provider value={resolvedBaseDir}>{body}</MdBaseDirContext.Provider> : body;
 }
 
 export const Markdown = memo(function Markdown({
@@ -114,18 +193,86 @@ export const Markdown = memo(function Markdown({
 	rawHtml = false,
 	hardBreaks = false,
 	disableMath = false,
+	basePath,
+	baseDir,
 }: MarkdownProps) {
 	return (
 		<div className="md">
-			<MarkdownBody text={text} rawHtml={rawHtml} hardBreaks={hardBreaks} disableMath={disableMath} />
+			<MarkdownBody
+				text={text}
+				rawHtml={rawHtml}
+				hardBreaks={hardBreaks}
+				disableMath={disableMath}
+				basePath={basePath}
+				baseDir={baseDir}
+			/>
 		</div>
 	);
 });
 
+/** 行内代码识别可打开路径（支持含空格的文件/目录路径） */
+function MdCode({ node: _node, className, children, ...rest }: JSX.IntrinsicElements["code"] & { node?: unknown }) {
+	const { locale } = useI18n();
+	const isZh = locale.startsWith("zh");
+	if (!className) {
+		const raw = typeof children === "string" ? children : Array.isArray(children) && children.every((c) => typeof c === "string") ? children.join("") : "";
+		if (raw && !raw.includes("\n")) {
+			const clean = raw.replace(/:(\d+)(?::\d+)?$/, "");
+			if (isOpenablePathText(clean)) {
+				return (
+					<button
+						type="button"
+						className="path-pill-code"
+						title={(isZh ? "点击打开文件或目录: " : "Click to open file or folder: ") + clean}
+						onClick={(e) => {
+							e.preventDefault();
+							e.stopPropagation();
+							appSend({ type: "open_path", path: clean });
+						}}
+					>
+						<code {...rest}>{children}</code>
+					</button>
+				);
+			}
+		}
+	}
+	return (
+		<code className={className} {...rest}>
+			{children}
+		</code>
+	);
+}
+
 function MdLink({ node: _node, href, children, ...rest }: JSX.IntrinsicElements["a"] & { node?: unknown }) {
 	const target = String(href ?? "");
 	const t = useT();
+	const { locale } = useI18n();
+	const isZh = locale.startsWith("zh");
 	const cwd = useAppField("cwd");
+	const baseDir = useContext(MdBaseDirContext);
+	if (target.startsWith("pi-path://")) {
+		const rawPath = target.slice("pi-path://".length);
+		let path = rawPath;
+		try {
+			path = decodeURIComponent(rawPath);
+		} catch {
+			path = rawPath;
+		}
+		return (
+			<button
+				type="button"
+				className="path-pill"
+				title={(isZh ? "点击打开: " : "Click to open: ") + path}
+				onClick={(e) => {
+					e.preventDefault();
+					e.stopPropagation();
+					appSend({ type: "open_path", path });
+				}}
+			>
+				{children}
+			</button>
+		);
+	}
 	if (target.startsWith("pi-file://")) {
 		const rawPath = target.slice("pi-file://".length);
 		let filePath = rawPath;
@@ -155,18 +302,20 @@ function MdLink({ node: _node, href, children, ...rest }: JSX.IntrinsicElements[
 		);
 	}
 	if (!isExternalOrProtocolLink(target)) {
-		const cleanPath = normalizeTargetFilePath(target, cwd);
+		const effectiveTarget = baseDir ? joinRelativePath(baseDir, target) : target;
+		const cleanPath = normalizeTargetFilePath(effectiveTarget, cwd);
 		const fileName = cleanPath.split("/").pop() || cleanPath;
-		const webUrl = resolveWorkspaceFileUrl(target, cwd);
+		const webUrl = resolveWorkspaceFileUrl(effectiveTarget, cwd);
 		return (
 			<a
 				{...rest}
 				href={webUrl}
 				onClick={(e) => {
 					if (e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
-						if (openFilePreview({ path: cleanPath, name: fileName })) {
-							e.preventDefault();
-							e.stopPropagation();
+						e.preventDefault();
+						e.stopPropagation();
+						if (!appSend({ type: "open_path", path: cleanPath })) {
+							openFilePreview({ path: cleanPath, name: fileName });
 						}
 					}
 				}}
@@ -195,6 +344,7 @@ function MdLink({ node: _node, href, children, ...rest }: JSX.IntrinsicElements[
 function MdImage({ node: _node, src, alt, ...rest }: JSX.IntrinsicElements["img"] & { node?: unknown }) {
 	const rawSrc = String(src ?? "");
 	const cwd = useAppField("cwd");
+	const baseDir = useContext(MdBaseDirContext);
 	let effectiveSrc = rawSrc;
 	if (isMobileRuntime() && rawSrc.startsWith("/api/")) {
 		effectiveSrc = appResourceUrl(rawSrc);
@@ -204,7 +354,8 @@ function MdImage({ node: _node, src, alt, ...rest }: JSX.IntrinsicElements["img"
 		!rawSrc.startsWith("data:") &&
 		!rawSrc.startsWith("blob:")
 	) {
-		effectiveSrc = resolveWorkspaceFileUrl(rawSrc, cwd);
+		const resolvedTarget = baseDir ? joinRelativePath(baseDir, rawSrc) : rawSrc;
+		effectiveSrc = resolveWorkspaceFileUrl(resolvedTarget, cwd);
 	}
 	if (appResourceCrossOrigin(effectiveSrc)) effectiveSrc = appResourceUrl(effectiveSrc);
 	return (

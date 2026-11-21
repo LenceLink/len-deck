@@ -69,7 +69,7 @@ import {
 import { buildConversationRows, groupConversations, type ConvRowItem } from "../conv-groups";
 import { conversationOrder, conversationOrderScope, useConversationOrderVersion } from "../conversation-order";
 import { ProjectPicker } from "./ProjectPicker.js";
-import { type UiSlotEntry } from "../ui-slots";
+import { createHostSlotEntry, type UiSlotEntry } from "../ui-slots";
 import { contextMenuItems, openContextMenu, type ContextMenuRequest } from "../context-menu-state";
 import { HalfRingSpinner } from "./HalfRingSpinner";
 import { nativeCliRowState } from "../native-cli";
@@ -102,6 +102,7 @@ interface LeftPanelProps {
 	projectSessionsHasMore?: Record<string, boolean>;
 	engine?: string;
 	unreadConvKeys?: ReadonlySet<string>;
+	archivedSessions?: string[];
 	panelSend: (
 		msg:
 			| { type: "new_chat"; cwd?: string }
@@ -120,6 +121,7 @@ interface LeftPanelProps {
 			| { type: "persist_conversation"; id: string }
 			| { type: "pin_conversation"; id: string; pinned: boolean }
 			| { type: "pin_session"; path: string; pinned: boolean }
+			| { type: "set_settings"; archivedSessions?: string[] }
 			| { type: "take_over_conversation"; owner: string; id: string }
 			| { type: "open_shared_conversation"; owner: string; id: string; readOnly?: boolean }
 			| { type: "peek_elsewhere_question"; owner: string; id: string }
@@ -447,6 +449,7 @@ export const LeftPanel = memo(function LeftPanel({
 	projectSessionsHasMore,
 	engine,
 	unreadConvKeys,
+	archivedSessions = [],
 	panelSend,
 	active,
 	collapsible,
@@ -476,6 +479,37 @@ export const LeftPanel = memo(function LeftPanel({
 	const capabilities = useEngineCapabilities();
 	const storeUnreadKeys = useUnreadConversationKeys();
 	const effectiveUnreadKeys = unreadConvKeys ?? storeUnreadKeys;
+
+	// 归档会话状态：按规范化路径持久化到 settings.archivedSessions
+	const normArchiveKey = useCallback(
+		(p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase(),
+		[],
+	);
+	const [archOpen, setArchOpen] = useState<Record<string, boolean>>({});
+	const archSet = useMemo(
+		() => new Set((archivedSessions ?? []).map(normArchiveKey).filter(Boolean)),
+		[archivedSessions, normArchiveKey],
+	);
+	const isHistArch = useCallback(
+		(s: SessionSummary) => Boolean(s?.path && archSet.has(normArchiveKey(s.path))),
+		[archSet, normArchiveKey],
+	);
+	const isConvArch = useCallback(
+		(c: { sessionFile?: string | null }) => Boolean(c?.sessionFile && archSet.has(normArchiveKey(c.sessionFile))),
+		[archSet, normArchiveKey],
+	);
+	const toggleArch = useCallback(
+		(rawPath: string) => {
+			if (!rawPath) return;
+			const targetNorm = normArchiveKey(rawPath);
+			const exists = archSet.has(targetNorm);
+			const next = exists
+				? (archivedSessions ?? []).filter((item) => normArchiveKey(item) !== targetNorm)
+				: [...(archivedSessions ?? []), rawPath];
+			panelSend({ type: "set_settings", archivedSessions: next });
+		},
+		[archivedSessions, archSet, normArchiveKey, panelSend],
+	);
 
 	const checkUnread = useCallback(
 		(keys: { id?: string; sessionId?: string; sessionFile?: string; path?: string }) => {
@@ -1093,6 +1127,29 @@ export const LeftPanel = memo(function LeftPanel({
 						: { ...entry, hidden: true };
 				return entry;
 			});
+			// 注入归档/取消归档菜单项（仅历史会话或已落盘的非子代理对话支持归档）
+			const archTargetPath =
+				target.kind === "history"
+					? target.id
+					: scopeId
+						? (() => {
+								const c = conversations.find((item) => item.id === scopeId);
+								return c && !c.isSubagent ? c.sessionFile || undefined : undefined;
+							})()
+						: undefined;
+			const hasArchiveEntry = entries.some((entry) => entry.id === "host:conv-archive");
+			if (archTargetPath && !hasArchiveEntry) {
+				const isArch = archSet.has(normArchiveKey(archTargetPath));
+				const archiveEntry = createHostSlotEntry({
+					id: "host:conv-archive",
+					slot: "contextmenu.session",
+					label: isArch ? "取消归档" : "归档会话",
+					order: 26,
+				});
+				const pinIdx = entries.findIndex((entry) => entry.id === "host:conv-pin");
+				if (pinIdx >= 0) entries.splice(pinIdx + 1, 0, archiveEntry);
+				else entries.push(archiveEntry);
+			}
 			if (contextMenuItems(entries).length === 0) return false;
 			openContextMenu({
 				x,
@@ -1119,6 +1176,8 @@ export const LeftPanel = memo(function LeftPanel({
 			finishedSubagentCount,
 			t,
 			capabilities.conversationRef,
+			archSet,
+			normArchiveKey,
 		],
 	);
 
@@ -1169,6 +1228,17 @@ export const LeftPanel = memo(function LeftPanel({
 				if (scopeId) {
 					const cur = conversations.find((c) => c.id === scopeId);
 					panelSend({ type: "pin_conversation", id: scopeId, pinned: !cur?.pinned });
+				}
+				return;
+			}
+			if (entry.id === "host:conv-archive") {
+				if (target.kind === "history" && target.id) {
+					toggleArch(target.id);
+					return;
+				}
+				if (scopeId) {
+					const cur = conversations.find((c) => c.id === scopeId);
+					if (cur?.sessionFile) toggleArch(cur.sessionFile);
 				}
 				return;
 			}
@@ -1240,7 +1310,7 @@ export const LeftPanel = memo(function LeftPanel({
 				return;
 			}
 		},
-		[panelSend, showSessionMenu, conversations, sessions],
+		[panelSend, showSessionMenu, conversations, sessions, toggleArch],
 	);
 	hostActionRef.current = dispatchHostSessionEntry;
 
@@ -3135,12 +3205,20 @@ export const LeftPanel = memo(function LeftPanel({
 											</div>
 
 											{}
-											{shouldMountChildren && (
+											{shouldMountChildren && (() => {
+												const activeBlocks = orderedBlocks.filter((block) =>
+													block.kind === "conversation" ? !isConvArch(block.target) : !isHistArch(block.target),
+												);
+												const archivedBlocks = orderedBlocks.filter((block) =>
+													block.kind === "conversation" ? isConvArch(block.target) : isHistArch(block.target),
+												);
+												const isArchExpanded = Boolean(archOpen[pNorm]);
+												return (
 												<div
 													className={`lp-project-tree-children${isCollapsed ? " is-collapsed" : " is-expanded"}${pRunningRows.length > 0 ? " has-running-rows" : ""}`}
 												>
 													{}
-													{orderedBlocks.map((block) => {
+													{activeBlocks.map((block) => {
 														// 钉住的历史行在项目收起时仍然显示 —— 钉住就是让它常驻，
 														// 否则一收起项目它就从左栏消失了，跟没钉一样。
 														const pinnedVisible = isPinnedRowVisible(isCollapsed, block);
@@ -3224,6 +3302,32 @@ export const LeftPanel = memo(function LeftPanel({
 																	</span>
 																</button>
 															)}
+															{archivedBlocks.length > 0 && (
+																<div className="lp-archived-group">
+																	<button
+																		type="button"
+																		className="lp-archived-toggle"
+																		onClick={(e) => {
+																			e.stopPropagation();
+																			setArchOpen((prev) => ({ ...prev, [pNorm]: !prev[pNorm] }));
+																		}}
+																	>
+																		<span>{isArchExpanded ? "▾" : "▸"}</span>
+																		<span>{`已归档 (${archivedBlocks.length})`}</span>
+																	</button>
+																	{isArchExpanded && (
+																		<div className="lp-archived-list">
+																			{archivedBlocks.map((block) => (
+																				<Fragment key={block.key}>
+																					{block.kind === "conversation"
+																						? block.rows.map((row) => renderSingleConvRow(row, p.path))
+																						: renderHistorySessionRow(block.target, p.path)}
+																				</Fragment>
+																			))}
+																		</div>
+																	)}
+																</div>
+															)}
 														</div>
 													</div>
 
@@ -3244,7 +3348,8 @@ export const LeftPanel = memo(function LeftPanel({
 														</button>
 													)}
 												</div>
-											)}
+												);
+											})()}
 										</div>
 									);
 								});

@@ -1195,6 +1195,26 @@ export function App() {
 		window.addEventListener("pi:desktop-open", open);
 		return () => window.removeEventListener("pi:desktop-open", open);
 	}, [isMobile]);
+	// 监听 open_path_result(dir) 派发的 pi-open-dir 事件，打开右侧文件面板并切到文件标签
+	useEffect(() => {
+		const onOpenDir = (ev: Event) => {
+			const path = (ev as CustomEvent<{ path?: string }>).detail?.path;
+			if (typeof path !== "string" || !path) return;
+			if (isMobile) {
+				setDrawer("right");
+			} else {
+				setRightCollapsed(false);
+				try {
+					localStorage.setItem(panelCollapsedKey("right"), "0");
+				} catch {}
+			}
+			window.dispatchEvent(
+				new CustomEvent("pi:select-slot-tab", { detail: { group: "rightpanel", id: RIGHT_TAB_FILES } }),
+			);
+		};
+		window.addEventListener("pi-open-dir", onOpenDir);
+		return () => window.removeEventListener("pi-open-dir", onOpenDir);
+	}, [isMobile]);
 	useEffect(() => {
 		if (!pageDeviceId()) return;
 		const controller = new AbortController();
@@ -1914,7 +1934,20 @@ export function App() {
 
 	const panelSend = useCallback(
 		(msg: ClientMessage) => {
-			if (!msg.type.startsWith("list_") && !msg.type.startsWith("get_")) {
+			// 文件面板操作、搜索、上传、置顶/重命名/删除/归档设置等不关闭移动端抽屉
+			if (
+				!msg.type.startsWith("list_") &&
+				!msg.type.startsWith("get_") &&
+				!msg.type.startsWith("file_") &&
+				msg.type !== "search_files" &&
+				msg.type !== "upload_file" &&
+				msg.type !== "set_settings" &&
+				!msg.type.startsWith("pin_") &&
+				!msg.type.startsWith("rename_") &&
+				!msg.type.startsWith("delete_") &&
+				msg.type !== "dismiss_conversation" &&
+				msg.type !== "remove_project"
+			) {
 				setDrawer(null);
 			}
 			return send(msg);
@@ -2812,6 +2845,7 @@ export function App() {
 							}`}
 						>
 							<LeftPanel
+								archivedSessions={chat.settings?.archivedSessions ?? []}
 								quickAskReferenceMenus={chat.settings?.quickAskReferenceMenus !== false}
 								collapsible={!isMobile}
 								onToggleCollapse={toggleLeft}
@@ -3081,7 +3115,13 @@ export function App() {
 														onRemoveQueued={onRemoveQueued}
 														onRecallQueued={onRecallQueued}
 														thinkingWrap={chat.settings?.thinkingWrap ?? true}
-														toolsWrap={chat.settings?.toolsWrap ?? true}
+														toolsWrap={
+															(chat.settings?.toolAutoCollapse ?? true) ? false : (chat.settings?.toolsWrap ?? true)
+														}
+														streamFoldTools={chat.settings?.toolAutoCollapse ?? true}
+														mergeWorkCluster={chat.settings?.mergeWorkCluster ?? true}
+														thinkingTranslateModel={chat.settings?.thinkingTranslateModel ?? chat.settings?.quickAskModel ?? null}
+														fallbackModel={chat.state?.model?.id ?? null}
 														toolImages={chat.settings?.toolImagesEnabled ?? true}
 														keepRecent={chat.settings?.keepRecentMessages}
 														reversePagination={chat.settings?.reversePagination ?? false}
@@ -3383,6 +3423,7 @@ export function App() {
 						>
 							<RightPanel
 								desktopVisible={chatPaneVisible && (isMobile ? drawer === "right" : !rightCollapsed)}
+								panelOpen={isMobile ? drawer === "right" : !rightCollapsed}
 								quickAskReferenceMenus={chat.settings?.quickAskReferenceMenus !== false}
 								collapsible={!isMobile}
 								onToggleCollapse={toggleRight}
@@ -3396,7 +3437,7 @@ export function App() {
 									attach(path, name, mode, isDir);
 								}}
 								onPreview={(path, name) => {
-									setDrawer(null);
+									// 移动端预览文件时保持右侧文件抽屉打开，关闭预览后可继续浏览目录
 									openFile(path, name);
 								}}
 								onNotice={(level, text) => pushNotice(level, text)}
