@@ -129,12 +129,25 @@ export function linkifyFileMentions(text: string): string {
 	const hasAt = text.includes("@");
 	const hasSlash = text.includes("/");
 	if (!hasAt && !hasSlash) return text;
-	const segments = text.split(new RegExp("(```[\\s\\S]*?```|`[^`\\r\\n]+`)", "g"));
+	// 跳过代码块、行内代码与已有的 Markdown 链接，避免破坏已有语法
+	const segments = text.split(/(```[\s\S]*?```|`[^`\r\n]+`|\[[^\]\r\n]*\]\([^)\r\n]+\))/g);
 	const fileRegex = /(^|[\s(（“"'[])@((?:[\w.-]+\/)*[\w.-]+\.(?:[a-zA-Z0-9]{1,10}))(?=[)\s\],.;:!?，。！？’”"']|$)/g;
+	// 匹配裸文本路径：支持隐藏目录（如 .lbrain）、行号后缀，以及含空格且带扩展名的文件/目录路径
+	const pathRegex =
+		/(^|[\s(（“"'[：:])((?:~\/|\.{1,2}\/|\/)(?:[^\s`"'<>()\[\]，。！？；：、]*(?: [^\s`"'<>()\[\]，。！？；：、]+)+\.[a-zA-Z0-9]{1,10}(?::\d+(?:-\d+)?)?|[^\s`"'<>()\[\]，。！？；：、]+))/g;
 	for (let i = 0; i < segments.length; i += 2) {
-		if (segments[i] && hasAt) {
+		if (!segments[i]) continue;
+		if (hasAt) {
 			segments[i] = segments[i].replace(fileRegex, (_match, prefix, path) => {
 				return prefix + "[" + "@" + path + "](pi-file://" + encodeURIComponent(path) + ")";
+			});
+		}
+		if (hasSlash) {
+			segments[i] = segments[i].replace(pathRegex, (match, prefix, rawPath) => {
+				const clean = rawPath.replace(/[.,;:!?]+$/, "");
+				const tail = rawPath.slice(clean.length);
+				if (!isOpenablePathText(clean)) return match;
+				return prefix + "[" + clean + "](pi-path://" + encodeURIComponent(clean) + ")" + tail;
 			});
 		}
 	}
