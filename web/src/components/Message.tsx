@@ -1111,7 +1111,11 @@ export const Message = memo(function Message({
 									? t("attachment")
 									: message.customType === "background-job-done"
 										? t("bgTaskJobKind")
-										: `${t("plugin")} · ${message.customType ?? t("unknown")}`
+										: message.customType === "agy-usage"
+											? /[\u4e00-\u9fff]/.test(t("plugin"))
+												? "模型配额"
+												: "Model Quota"
+											: `${t("plugin")} · ${message.customType ?? t("unknown")}`
 						: collabMeta
 							? collabMeta.isNotice
 								? `${t("subagentBadge")} · ${t("subagentCompletionNotice")}`
@@ -1381,6 +1385,10 @@ export const Message = memo(function Message({
 							<BackgroundJobCard details={bgJobDetails} />
 						) : isFileAttachment ? (
 							<AttachmentCard message={message} forceOpen={searchActive} />
+						) : message.role === "custom" &&
+						  message.customType === "agy-usage" &&
+						  Array.isArray((message.details as { usage?: { groups?: unknown[] } } | undefined)?.usage?.groups) ? (
+							<AgyUsageCard message={message} />
 						) : skillBlock ? (
 							<>
 								<SkillCard block={skillBlock} forceOpen={searchActive} />
@@ -1730,6 +1738,166 @@ function stripFileWrapper(text: string): string {
 	if (m) return m[1].trim();
 	const vb = text.match(/^\s*<vision-bridge>\s*([\s\S]*?)\s*<\/vision-bridge>\s*$/);
 	return vb ? vb[1].trim() : text.trim();
+}
+
+/** Antigravity 模型配额卡片（渲染 /usage 返回的分组配额与重置倒计时） */
+function AgyUsageCard({ message }: { message: UiMessage }) {
+	const t = useT();
+	const { locale } = useI18n();
+	const zh = locale.toLowerCase().startsWith("zh");
+	const { copied, copy } = useCopyFeedback({ duration: 1200 });
+	const [noteOpen, setNoteOpen] = useState(false);
+	const [collapsed, setCollapsed] = useState(true);
+	const [busy, setBusy] = useState(false);
+	const busyRef = useRef<number>(0);
+
+	useEffect(
+		() => () => {
+			if (busyRef.current) window.clearTimeout(busyRef.current);
+		},
+		[],
+	);
+
+	const onRefresh = () => {
+		if (busy) return;
+		setBusy(true);
+		appSend({ type: "prompt", text: "/usage", queue: false });
+		busyRef.current = window.setTimeout(() => setBusy(false), 3000);
+	};
+
+	const data = ((message.details as {
+		usage?: {
+			description?: string;
+			groups?: Array<{
+				name?: string;
+				description?: string;
+				buckets?: Array<{
+					id?: string;
+					name?: string;
+					remaining_fraction?: number;
+					reset_time?: string;
+				}>;
+			}>;
+		};
+	} | undefined)?.usage ?? {});
+	const groups = Array.isArray(data.groups) ? data.groups : [];
+	const rawText = message.content
+		.map((b) => asText(b)?.text ?? "")
+		.filter(Boolean)
+		.join("\n");
+
+	const fmtReset = (ts: string): string => {
+		if (!ts) return "";
+		const ms = Date.parse(ts);
+		if (!Number.isFinite(ms)) return String(ts);
+		const d = new Date(ms);
+		const pad = (n: number) => String(n).padStart(2, "0");
+		const localStr = `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+		const diff = ms - Date.now();
+		if (diff <= 0) return localStr + (zh ? " (已到期)" : " (due)");
+		const mins = Math.floor(diff / 60000);
+		const days = Math.floor(mins / 1440);
+		const hrs = Math.floor((mins % 1440) / 60);
+		const rm = mins % 60;
+		const rel: string[] = [];
+		if (days > 0) rel.push(days + (zh ? "天" : "d"));
+		if (hrs > 0) rel.push(hrs + (zh ? "小时" : "h"));
+		if ((days === 0 && rm > 0) || rel.length === 0) rel.push(rm + (zh ? "分钟" : "m"));
+		return `${localStr} · ${zh ? `${rel.join("")}后重置` : `resets in ${rel.join(" ")}`}`;
+	};
+
+	return (
+		<div className={`agy-usage-card${collapsed ? " is-collapsed" : ""}`}>
+			<div className="agy-usage-head">
+				<button
+					type="button"
+					className="agy-usage-head-toggle"
+					title={collapsed ? (zh ? "展开模型配额" : "Expand quota") : zh ? "折叠模型配额" : "Collapse quota"}
+					aria-expanded={!collapsed}
+					onClick={() => setCollapsed((v) => !v)}
+				>
+					{collapsed ? <FiChevronRight /> : <FiChevronDown />}
+					<span className="agy-usage-title">{zh ? "Antigravity 模型配额" : "Antigravity Model Quota"}</span>
+				</button>
+				<div className="agy-usage-actions">
+					<button
+						type="button"
+						className="agy-usage-btn"
+						disabled={busy}
+						title={zh ? "重新查询配额" : "Refresh quota"}
+						onClick={onRefresh}
+					>
+						<FiRefreshCw />
+						<span>{busy ? (zh ? "查询中…" : "Loading…") : zh ? "刷新" : "Refresh"}</span>
+					</button>
+					{rawText && (
+						<button
+							type="button"
+							className="chead-copy"
+							title={t(copied ? "copied" : "copyMessage")}
+							aria-label={t("copyMessage")}
+							onClick={() => copy(rawText)}
+						>
+							{copied ? <FiCheckCircle /> : <FiCopy />}
+						</button>
+					)}
+				</div>
+			</div>
+			{!collapsed && (
+				<div className="agy-usage-groups">
+					{groups.map((g, gi) => {
+						const desc =
+							typeof g?.description === "string" ? g.description.replace(/^Models within this group:\s*/i, "") : "";
+						const buckets = Array.isArray(g?.buckets) ? g.buckets : [];
+						return (
+							<div className="agy-usage-group" key={g?.name || gi}>
+								<div className="agy-usage-group-head">
+									<span className="agy-usage-group-name">{g?.name || "Group"}</span>
+									{desc && <span className="agy-usage-group-models">{desc}</span>}
+								</div>
+								<div className="agy-usage-buckets">
+									{buckets.map((b, bi) => {
+										const frac =
+											typeof b?.remaining_fraction === "number"
+												? Math.max(0, Math.min(1, b.remaining_fraction))
+												: 0;
+										const pct = Math.round(frac * 100);
+										const tone = pct <= 20 ? "is-low" : pct <= 50 ? "is-mid" : "is-ok";
+										const bLabel = b?.name || b?.id || "Quota";
+										return (
+											<div className="agy-usage-bucket" key={b?.id || bi}>
+												<div className="agy-usage-bucket-top">
+													<span className="agy-usage-bucket-name">{bLabel}</span>
+													<span className={`agy-usage-bucket-pct ${tone}`}>{`${pct}%`}</span>
+												</div>
+												<div className="agy-usage-bar">
+													<div className={`agy-usage-bar-fill ${tone}`} style={{ width: `${pct}%` }} />
+												</div>
+												{b?.reset_time && <div className="agy-usage-reset">{fmtReset(b.reset_time)}</div>}
+											</div>
+										);
+									})}
+								</div>
+							</div>
+						);
+					})}
+				</div>
+			)}
+			{!collapsed && data.description && (
+				<div className="agy-usage-note-wrap">
+					<button
+						type="button"
+						className="agy-usage-note-toggle"
+						onClick={() => setNoteOpen((v) => !v)}
+					>
+						{noteOpen ? <FiChevronDown /> : <FiChevronRight />}
+						<span>{zh ? "配额说明" : "Quota details"}</span>
+					</button>
+					{noteOpen && <div className="agy-usage-note">{data.description}</div>}
+				</div>
+			)}
+		</div>
+	);
 }
 
 function CompactionCard({
