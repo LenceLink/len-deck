@@ -1150,6 +1150,26 @@ export const LeftPanel = memo(function LeftPanel({
 				if (pinIdx >= 0) entries.splice(pinIdx + 1, 0, archiveEntry);
 				else entries.push(archiveEntry);
 			}
+			// 注入删除会话菜单项（方便移动端在 … / 右键菜单中直接删除，带二次确认）
+			const targetStreaming = Boolean(
+				scopeId
+					? conversations.find((c) => c.id === scopeId)?.isStreaming
+					: target.kind === "history" && target.id
+						? conversations.some((c) => c.sessionFile === target.id && c.isStreaming)
+						: false,
+			);
+			const hasDeleteEntry = entries.some((entry) => entry.id === "host:conv-delete");
+			if (archTargetPath && !targetStreaming && !hasDeleteEntry) {
+				entries.push(
+					createHostSlotEntry({
+						id: "host:conv-delete",
+						slot: "contextmenu.session",
+						label: t("deleteSession"),
+						icon: "trash",
+						order: 95,
+					}),
+				);
+			}
 			if (contextMenuItems(entries).length === 0) return false;
 			openContextMenu({
 				x,
@@ -1306,6 +1326,19 @@ export const LeftPanel = memo(function LeftPanel({
 					const sess = sessions.find((s) => s.path === target.id);
 					setRenameDraft(sess?.name ?? target.label ?? "");
 					setRenaming(target.id);
+				}
+				return;
+			}
+			if (entry.id === "host:conv-delete") {
+				const delPath =
+					target.kind === "history"
+						? target.id
+						: scopeId
+							? conversations.find((c) => c.id === scopeId)?.sessionFile || undefined
+							: undefined;
+				if (delPath && window.confirm(t("deleteSessionConfirm"))) {
+					clearCachedSession(delPath, currentCwd);
+					panelSend({ type: "delete_session", path: delPath });
 				}
 				return;
 			}
