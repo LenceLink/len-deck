@@ -38,7 +38,7 @@ import {
 	loadQuickAskReference,
 	quickAskBudgetError,
 } from "../quick-ask-context";
-import { QuickAskAttachButton, QuickAskReferenceChips } from "./QuickAskAttachments";
+import { QuickAskAttachButton, QuickAskReferenceChips, keepQuickAskFocus } from "./QuickAskAttachments";
 import { Markdown } from "./Markdown";
 import { CopyButton } from "./copy-button";
 
@@ -56,7 +56,7 @@ export function QuickAskPopover({
 	const t = useT();
 	const { locale } = useI18n();
 	const [open, setOpen] = useState(false);
-	const drag = useDraggablePopover(open);
+	const drag = useDraggablePopover(open, { fitViewport: true });
 	const launcherDrag = useDraggablePopover<HTMLButtonElement>(!open && settings?.quickAskEnabled !== false);
 	const [messages, setMessages] = useState<QuickAskMessage[]>([]);
 	const [selection, setSelection] = useState("");
@@ -467,6 +467,7 @@ export function QuickAskPopover({
 					role="dialog"
 					aria-modal="false"
 					aria-label={t("quickAskTitle")}
+					onMouseDownCapture={keepQuickAskFocus}
 				>
 					<div
 						className="quick-ask-header"
@@ -748,6 +749,7 @@ export function QuickAskPopover({
 					style={menu.style}
 					role="dialog"
 					aria-label={t("quickAskMore")}
+					onMouseDownCapture={keepQuickAskFocus}
 				>
 					{latestAnswer && (
 						<div className="quick-ask-menu-row">

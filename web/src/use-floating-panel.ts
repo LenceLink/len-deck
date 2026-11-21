@@ -20,37 +20,46 @@ interface FloatingPositionOptions {
 	margin?: number;
 }
 
+interface FloatingViewport extends FloatingSize {
+	left?: number;
+	top?: number;
+}
+
 export function computeFloatingPosition(
 	anchor: FloatingRect,
 	panel: FloatingSize,
-	viewport: FloatingSize,
+	viewport: FloatingViewport,
 	options: FloatingPositionOptions = {},
 ): { x: number; y: number } {
 	const { align = "right", side = "bottom", gap = 6, margin = 8 } = options;
 
+	const vpLeft = viewport.left ?? 0;
+	const vpTop = viewport.top ?? 0;
 	const w = panel.width;
 	const h = panel.height;
-	const maxW = Math.max(0, viewport.width - w - margin);
-	const maxH = Math.max(0, viewport.height - h - margin);
+	const minX = vpLeft + margin;
+	const maxX = Math.max(minX, vpLeft + viewport.width - w - margin);
+	const minY = vpTop + margin;
+	const maxY = Math.max(minY, vpTop + viewport.height - h - margin);
 
 	let x = align === "left" ? anchor.left : anchor.right - w;
-	x = Math.max(margin, Math.min(x, maxW));
+	x = Math.max(minX, Math.min(x, maxX));
 
 	let y: number;
 	if (side === "top") {
 		y = anchor.top - h - gap;
-		if (y < margin && anchor.bottom + gap + h <= viewport.height - margin) {
+		if (y < minY && anchor.bottom + gap + h <= vpTop + viewport.height - margin) {
 			y = anchor.bottom + gap;
 		}
 	} else {
 		y = anchor.bottom + gap;
-		if (y + h > viewport.height - margin && anchor.top - h - gap >= margin) {
+		if (y + h > vpTop + viewport.height - margin && anchor.top - h - gap >= minY) {
 			y = anchor.top - h - gap;
 		}
 	}
 
-	if (y > maxH) y = maxH;
-	if (y < margin) y = margin;
+	if (y > maxY) y = maxY;
+	if (y < minY) y = minY;
 
 	return { x: Math.round(x), y: Math.round(y) };
 }
@@ -86,7 +95,7 @@ export function useFloatingPanel(options: UseFloatingPanelOptions): UseFloatingP
 	} = options;
 
 	const panelRef = useRef<HTMLDivElement>(null);
-	const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+	const [pos, setPos] = useState<{ x: number; y: number; mh?: number } | null>(null);
 
 	const onCloseRef = useRef(onClose);
 	useLayoutEffect(() => {
@@ -122,6 +131,21 @@ export function useFloatingPanel(options: UseFloatingPanelOptions): UseFloatingP
 		return null;
 	};
 
+	const getVpRect = () => {
+		const vv = typeof window !== "undefined" ? window.visualViewport : null;
+		const iw = typeof window !== "undefined" ? window.innerWidth : 0;
+		const ih = typeof window !== "undefined" ? window.innerHeight : 0;
+		return vv
+			? {
+					left: vv.offsetLeft,
+					top: vv.offsetTop,
+					width: vv.width,
+					height: vv.height,
+					kb: vv.height < ih - 2 || vv.offsetTop > 1,
+				}
+			: { left: 0, top: 0, width: iw, height: ih, kb: false };
+	};
+
 	const measure = () => {
 		if (!open) return;
 		const panelEl = panelRef.current;
@@ -134,14 +158,18 @@ export function useFloatingPanel(options: UseFloatingPanelOptions): UseFloatingP
 
 		if (!anchorRect) return;
 
+		const vp = getVpRect();
 		const nextPos = computeFloatingPosition(
 			anchorRect,
 			{ width: panelRect.width, height: panelRect.height },
-			{ width: window.innerWidth, height: window.innerHeight },
+			vp,
 			{ align, side, gap, margin },
 		);
+		const mh = vp.kb ? Math.max(120, Math.round(vp.height - margin * 2)) : undefined;
 
-		setPos((prev) => (prev?.x === nextPos.x && prev?.y === nextPos.y ? prev : nextPos));
+		setPos((prev) =>
+			prev?.x === nextPos.x && prev?.y === nextPos.y && prev?.mh === mh ? prev : { ...nextPos, mh },
+		);
 	};
 
 	useLayoutEffect(() => {
@@ -159,6 +187,21 @@ export function useFloatingPanel(options: UseFloatingPanelOptions): UseFloatingP
 
 	useEffect(() => {
 		if (!open) return;
+		const timers: number[] = [];
+		let rafId = 0;
+		const sched = () => {
+			measure();
+			if (!rafId) {
+				rafId = window.requestAnimationFrame(() => {
+					rafId = 0;
+					measure();
+				});
+			}
+		};
+		const onFocus = () => {
+			sched();
+			timers.push(window.setTimeout(measure, 100), window.setTimeout(measure, 300));
+		};
 
 		const checkInside = (target: EventTarget | null): boolean => {
 			if (!(target instanceof Node)) return false;
@@ -175,14 +218,38 @@ export function useFloatingPanel(options: UseFloatingPanelOptions): UseFloatingP
 			}
 		};
 
+		const vv = window.visualViewport;
+		const anc = resolveAnchorElement();
+		const pop = anc?.closest?.(".quick-ask-popover");
+		const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(sched) : null;
+		const mo = pop && typeof MutationObserver !== "undefined" ? new MutationObserver(sched) : null;
+		if (panelRef.current) ro?.observe(panelRef.current);
+		if (anc) ro?.observe(anc);
+		if (pop) {
+			ro?.observe(pop);
+			mo?.observe(pop, { attributes: true, attributeFilter: ["style", "class"] });
+		}
+
 		document.addEventListener("mousedown", onDown, true);
-		window.addEventListener("resize", measure, true);
-		window.addEventListener("scroll", measure, true);
+		window.addEventListener("resize", sched, true);
+		window.addEventListener("scroll", sched, true);
+		vv?.addEventListener("resize", sched);
+		vv?.addEventListener("scroll", sched);
+		document.addEventListener("focusin", onFocus, true);
+		document.addEventListener("focusout", onFocus, true);
 
 		return () => {
 			document.removeEventListener("mousedown", onDown, true);
-			window.removeEventListener("resize", measure, true);
-			window.removeEventListener("scroll", measure, true);
+			window.removeEventListener("resize", sched, true);
+			window.removeEventListener("scroll", sched, true);
+			vv?.removeEventListener("resize", sched);
+			vv?.removeEventListener("scroll", sched);
+			document.removeEventListener("focusin", onFocus, true);
+			document.removeEventListener("focusout", onFocus, true);
+			ro?.disconnect();
+			mo?.disconnect();
+			if (rafId) window.cancelAnimationFrame(rafId);
+			timers.forEach((id) => window.clearTimeout(id));
 		};
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [open, anchor, anchorEl]);
@@ -192,6 +259,7 @@ export function useFloatingPanel(options: UseFloatingPanelOptions): UseFloatingP
 		left: pos?.x ?? -9999,
 		top: pos?.y ?? -9999,
 		visibility: pos ? "visible" : "hidden",
+		...(pos?.mh ? { maxHeight: pos.mh } : {}),
 	};
 
 	return { panelRef, pos, style, measure };

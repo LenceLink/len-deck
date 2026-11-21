@@ -1,9 +1,19 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { FiFileText, FiFolder, FiMessageCircle, FiPaperclip, FiX } from "react-icons/fi";
 import { useT } from "../i18n";
 import type { QuickAskAttachment, QuickAskReferenceSource } from "../quick-ask";
 import { useFloatingPanel } from "../use-floating-panel";
+
+/** 随手问输入框已聚焦时，点击内部按钮不抢夺焦点，避免手机端输入法闪退收起 */
+export function keepQuickAskFocus(e: ReactMouseEvent<HTMLElement>) {
+	const el = e.target instanceof Element ? e.target : null;
+	const btn = el?.closest("button");
+	if (!btn || btn.dataset.allowBlur === "1") return;
+	if (document.activeElement?.closest?.(".quick-ask-popover textarea")) {
+		e.preventDefault();
+	}
+}
 
 export function QuickAskReferenceChips({
 	attachments,
@@ -84,7 +94,9 @@ export function QuickAskAttachButton({
 		if (!open) focused.current = false;
 		if (open && menu.pos && !focused.current) {
 			focused.current = true;
-			menu.panelRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+			if (!document.activeElement?.closest?.(".quick-ask-popover textarea")) {
+				menu.panelRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+			}
 		}
 	}, [open, menu.pos, menu.panelRef]);
 	return (
@@ -136,6 +148,7 @@ export function QuickAskAttachButton({
 						className="quick-ask-menu quick-ask-attachment-menu"
 						role="dialog"
 						aria-label={t("quickAskAttach")}
+						onMouseDownCapture={keepQuickAskFocus}
 					>
 						<button
 							type="button"

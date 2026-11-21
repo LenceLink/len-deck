@@ -10,7 +10,28 @@ import {
 
 type Position = { x: number; y: number };
 
-export function useDraggablePopover<T extends HTMLElement = HTMLDivElement>(open: boolean) {
+interface DraggablePopoverOptions {
+	/** 移动端输入法弹出时自动跟随 visualViewport 抬高并收缩最大高度，避免弹窗被键盘遮挡 */
+	fitViewport?: boolean;
+}
+
+function readViewportMetrics() {
+	const vv = typeof window !== "undefined" ? window.visualViewport : null;
+	const iw = typeof window !== "undefined" ? window.innerWidth : 0;
+	const ih = typeof window !== "undefined" ? window.innerHeight : 0;
+	const vw = vv ? vv.width : iw;
+	const vh = vv ? vv.height : ih;
+	const ox = vv ? vv.offsetLeft : 0;
+	const oy = vv ? vv.offsetTop : 0;
+	const kb = vv ? Math.max(0, ih - (oy + vh)) : 0;
+	return { iw, ih, vw, vh, ox, oy, kb };
+}
+
+export function useDraggablePopover<T extends HTMLElement = HTMLDivElement>(
+	open: boolean,
+	options?: DraggablePopoverOptions,
+) {
+	const fit = !!options?.fitViewport;
 	const panelRef = useRef<T>(null);
 	const positionRef = useRef<Position | null>(null);
 	const dragRef = useRef<{
@@ -20,19 +41,25 @@ export function useDraggablePopover<T extends HTMLElement = HTMLDivElement>(open
 		moved: boolean;
 	} | null>(null);
 	const [position, setPosition] = useState<Position | null>(null);
+	const [vp, setVp] = useState(readViewportMetrics);
 	const [dragging, setDragging] = useState(false);
 	const suppressClickRef = useRef(false);
 
-	const place = useCallback((next: Position) => {
+	const place = useCallback((next: Position, save = true) => {
 		const panel = panelRef.current;
 		if (!panel) return;
+		const v = readViewportMetrics();
 		const { width, height } = panel.getBoundingClientRect();
 		const margin = 8;
+		const minX = Math.max(margin, v.ox + margin);
+		const maxX = Math.max(minX, v.ox + v.vw - width - margin);
+		const minY = Math.max(margin, v.oy + margin);
+		const maxY = Math.max(minY, v.oy + v.vh - height - margin);
 		const bounded = {
-			x: Math.max(margin, Math.min(next.x, window.innerWidth - width - margin)),
-			y: Math.max(margin, Math.min(next.y, window.innerHeight - height - margin)),
+			x: Math.round(Math.max(minX, Math.min(next.x, maxX))),
+			y: Math.round(Math.max(minY, Math.min(next.y, maxY))),
 		};
-		positionRef.current = bounded;
+		if (save) positionRef.current = next;
 		setPosition((previous) => (previous?.x === bounded.x && previous.y === bounded.y ? previous : bounded));
 	}, []);
 
@@ -44,16 +71,44 @@ export function useDraggablePopover<T extends HTMLElement = HTMLDivElement>(open
 		}
 		const panel = panelRef.current;
 		if (!panel) return;
-		const keepVisible = () => {
-			if (positionRef.current) place(positionRef.current);
+		const timers: number[] = [];
+		const sync = () => {
+			const v = readViewportMetrics();
+			setVp((prev) =>
+				prev.vw === v.vw &&
+				prev.vh === v.vh &&
+				prev.ox === v.ox &&
+				prev.oy === v.oy &&
+				prev.kb === v.kb &&
+				prev.ih === v.ih
+					? prev
+					: v,
+			);
+			if (positionRef.current) place(positionRef.current, false);
 		};
-		keepVisible();
-		const observer = new ResizeObserver(keepVisible);
+		const onFocus = () => {
+			sync();
+			timers.push(window.setTimeout(sync, 100), window.setTimeout(sync, 300));
+		};
+		sync();
+		const observer = new ResizeObserver(() => {
+			if (positionRef.current) place(positionRef.current, false);
+		});
+		const vv = window.visualViewport;
 		observer.observe(panel);
-		window.addEventListener("resize", keepVisible);
+		window.addEventListener("resize", sync);
+		vv?.addEventListener("resize", sync);
+		vv?.addEventListener("scroll", sync);
+		panel.addEventListener("focusin", onFocus);
+		panel.addEventListener("focusout", onFocus);
 		return () => {
 			observer.disconnect();
-			window.removeEventListener("resize", keepVisible);
+			window.removeEventListener("resize", sync);
+			vv?.removeEventListener("resize", sync);
+			vv?.removeEventListener("scroll", sync);
+			panel.removeEventListener("focusin", onFocus);
+			panel.removeEventListener("focusout", onFocus);
+			timers.forEach((id) => window.clearTimeout(id));
 		};
 	}, [open, place]);
 
@@ -107,9 +162,21 @@ export function useDraggablePopover<T extends HTMLElement = HTMLDivElement>(open
 		suppressClickRef.current = false;
 	};
 
+	const kbActive = fit && (vp.kb > 1 || vp.vh < vp.ih - 2);
 	const style: CSSProperties | undefined = position
-		? { left: position.x, top: position.y, right: "auto", bottom: "auto" }
-		: undefined;
+		? {
+				left: position.x,
+				top: position.y,
+				right: "auto",
+				bottom: "auto",
+				...(kbActive ? { maxHeight: Math.max(180, Math.round(vp.vh - 20)) } : {}),
+			}
+		: kbActive
+			? {
+					bottom: Math.round(vp.kb + 10),
+					maxHeight: Math.max(180, Math.round(vp.vh - 20)),
+				}
+			: undefined;
 	return {
 		panelRef,
 		style,
