@@ -145,7 +145,7 @@ export class UniversalSession implements DispatchSession {
 	private readonly sinks = new Set<(msg: ServerMessage) => void>();
 	private readonly store: UniversalSessionStore;
 	private readonly stateStore?: ClientStateStore;
-	private readonly driver: BaseAgentDriver;
+	private driver: BaseAgentDriver;
 	private readonly sandboxes: SandboxManager;
 	private readonly markerSvc: MarkerService;
 	private worktreeInfo: WorktreeInfo | null = null;
@@ -175,6 +175,7 @@ export class UniversalSession implements DispatchSession {
 		conv: UniversalConversation;
 		cwd: string;
 		model: string;
+		driver: BaseAgentDriver;
 		driverSessionId: string | null;
 		contextWindow: number;
 		firstTokenAt: number | null;
@@ -183,7 +184,13 @@ export class UniversalSession implements DispatchSession {
 		activeGenMs: number;
 		streamChunkCount: number;
 		inToolWait: boolean;
+		streamingMessage: UiMessage | null;
+		streamingThinking: string;
+		streamingText: string;
+		pendingToolResults: UiMessage[];
 	} | null = null;
+	/** 跨项目切换时暂存的后台运行中轮次（key = normalizePathKey(cwd)），切回原项目时可无缝续上实时流 */
+	private readonly bgProjectTurns = new Map<string, NonNullable<UniversalSession["turn"]>>();
 	private pendingResumeConvId: string | null = null;
 	private pendingModelRestoreConvId: string | null = null;
 	private projectGeneration = 0;
@@ -1014,10 +1021,13 @@ export class UniversalSession implements DispatchSession {
 		this.isStreaming = true;
 		const conv = targetConv;
 		startTurnTiming(conv);
+		const turnDriver = this.driver;
+		const turnCwdKey = normalizePathKey(this.cwd);
 		const turn = {
 			conv,
 			cwd: this.cwd,
 			model: this.currentModel,
+			driver: turnDriver,
 			driverSessionId: conv.driverSessionId ?? null,
 			contextWindow: this.resolveCurrentModelContextWindow(),
 			firstTokenAt: null as number | null,
@@ -1026,9 +1036,15 @@ export class UniversalSession implements DispatchSession {
 			activeGenMs: 0,
 			streamChunkCount: 0,
 			inToolWait: false,
+			streamingMessage: null as UiMessage | null,
+			streamingThinking: "",
+			streamingText: "",
+			pendingToolResults: [] as UiMessage[],
 		};
 		this.turn = turn;
-		const isCurrent = () => this.turn === turn && !this.disposed;
+		const isForeground = () => this.turn === turn && !this.disposed;
+		const isAlive = () => !this.disposed && (this.turn === turn || this.bgProjectTurns.get(turnCwdKey) === turn);
+		const isCurrent = isAlive;
 		this.turnConvId = conv.id;
 		const now = Date.now();
 
@@ -1080,23 +1096,31 @@ export class UniversalSession implements DispatchSession {
 			this.sessionDrafts.delete(conv.id);
 
 			const assistantMsgId = `a-${now}-${randomUUID().slice(0, 6)}`;
-			this.streamingThinking = "";
-			this.streamingText = "";
-			this.streamingMessage = {
+			const initStreamMsg: UiMessage = {
 				id: assistantMsgId,
 				role: "assistant",
 				content: [],
 				timestamp: now,
 				model: turn.model,
 			};
-			this.flushSnapshot();
+			turn.streamingThinking = "";
+			turn.streamingText = "";
+			turn.streamingMessage = initStreamMsg;
+			turn.pendingToolResults = [];
+			if (isForeground()) {
+				this.streamingThinking = "";
+				this.streamingText = "";
+				this.streamingMessage = initStreamMsg;
+				this.pendingToolResults = turn.pendingToolResults;
+				this.flushSnapshot();
+			}
 
 			if (conv.driverSessionId) {
-				await this.driver.resumeSession(conv.driverSessionId);
+				await turnDriver.resumeSession(conv.driverSessionId);
 				if (!isCurrent()) return;
 				turn.driverSessionId = conv.driverSessionId;
 			} else {
-				const sid = await this.driver.createSession();
+				const sid = await turnDriver.createSession();
 				if (!isCurrent()) return;
 				turn.driverSessionId = sid || null;
 				this.setDriverSessionId(conv, sid);
@@ -1112,38 +1136,50 @@ export class UniversalSession implements DispatchSession {
 					if (!conv.isEphemeral) this.store.saveConversation(turn.cwd, conv);
 				},
 				onThinkingDelta: (delta: string) => {
-					this.streamingThinking += delta;
-					if (!this.streamingMessage) return;
+					turn.streamingThinking += delta;
+					const sm = turn.streamingMessage;
+					if (!sm) return;
 					this.recordStreamDeltaTiming(turn, conv, delta);
-					const lastBlock = this.streamingMessage.content.at(-1);
+					const lastBlock = sm.content.at(-1);
 					if (lastBlock?.type === "thinking") {
 						lastBlock.thinking += delta;
-					} else if ((this.driver.id === "agy" || this.driver.id === "agy-acp") && lastBlock?.type === "text") {
-						this.streamingMessage.content.splice(this.streamingMessage.content.length - 1, 0, {
+					} else if ((turnDriver.id === "agy" || turnDriver.id === "agy-acp") && lastBlock?.type === "text") {
+						sm.content.splice(sm.content.length - 1, 0, {
 							type: "thinking",
 							thinking: delta,
 						});
-						this.flushSnapshot();
+						if (isForeground()) {
+							this.streamingThinking = turn.streamingThinking;
+							this.flushSnapshot();
+						}
 						return;
 					} else {
-						this.streamingMessage.content.push({ type: "thinking", thinking: delta });
+						sm.content.push({ type: "thinking", thinking: delta });
 					}
-					this.emitDelta({ type: "thinking_delta", delta });
+					if (isForeground()) {
+						this.streamingThinking = turn.streamingThinking;
+						this.emitDelta({ type: "thinking_delta", delta });
+					}
 				},
 				onTextDelta: (delta: string) => {
-					this.streamingText += delta;
-					if (!this.streamingMessage) return;
+					turn.streamingText += delta;
+					const sm = turn.streamingMessage;
+					if (!sm) return;
 					this.recordStreamDeltaTiming(turn, conv, delta);
-					const lastBlock = this.streamingMessage.content[this.streamingMessage.content.length - 1];
+					const lastBlock = sm.content[sm.content.length - 1];
 					if (lastBlock && lastBlock.type === "text" && !lastBlock.truncated) {
 						(lastBlock as UiTextBlock).text += delta;
 					} else {
-						this.streamingMessage.content.push({ type: "text", text: delta });
+						sm.content.push({ type: "text", text: delta });
 					}
-					this.emitDelta({ type: "text_delta", delta });
+					if (isForeground()) {
+						this.streamingText = turn.streamingText;
+						this.emitDelta({ type: "text_delta", delta });
+					}
 				},
 				onToolStart: (callId: string, toolName: string, args: Record<string, unknown>) => {
-					if (!this.streamingMessage) return;
+					const sm = turn.streamingMessage;
+					if (!sm) return;
 					this.pauseStreamGenTiming(turn, conv);
 					const toolBlock: UiContentBlock = {
 						type: "toolCall",
@@ -1151,8 +1187,8 @@ export class UniversalSession implements DispatchSession {
 						name: toolName,
 						argumentsText: JSON.stringify(args, null, 2),
 					};
-					this.streamingMessage.content.push(toolBlock);
-					this.flushSnapshot();
+					sm.content.push(toolBlock);
+					if (isForeground()) this.flushSnapshot();
 				},
 				onToolEnd: (callId: string, result: { output?: string; error?: string }) => {
 					turn.inToolWait = false;
@@ -1161,11 +1197,11 @@ export class UniversalSession implements DispatchSession {
 					}
 					const text = result.output ?? result.error ?? "";
 					const isError = Boolean(result.error);
-					const existingPending = this.pendingToolResults.find((m) => m?.toolCallId === callId);
+					const existingPending = turn.pendingToolResults.find((m) => m?.toolCallId === callId);
 					if (existingPending) {
 						existingPending.content = [{ type: "text", text }];
 						existingPending.isError = isError;
-						this.scheduleThrottledSnapshot();
+						if (isForeground()) this.scheduleThrottledSnapshot();
 						return;
 					}
 					const existingSaved = conv.messages.find((m) => m?.role === "toolResult" && m?.toolCallId === callId);
@@ -1175,7 +1211,7 @@ export class UniversalSession implements DispatchSession {
 						if (!conv.isEphemeral) {
 							this.store.saveConversation(turn.cwd, conv);
 						}
-						this.scheduleThrottledSnapshot();
+						if (isForeground()) this.scheduleThrottledSnapshot();
 						return;
 					}
 					const toolMsg: UiMessage = {
@@ -1186,16 +1222,18 @@ export class UniversalSession implements DispatchSession {
 						isError,
 						timestamp: Date.now(),
 					};
-					this.pendingToolResults.push(toolMsg);
-					this.scheduleThrottledSnapshot();
+					turn.pendingToolResults.push(toolMsg);
+					if (isForeground()) this.scheduleThrottledSnapshot();
 				},
 				onTurnComplete: (meta) => {
-					this.finalizeTurn(meta);
+					this.finalizeTurn(meta, turn);
 				},
 				onError: (err) => {
 					const errText = typeof err === "string" ? err : err.message;
-					this.emitNotice("error", `执行出错: ${errText}`, `Execution error: ${errText}`);
-					this.finalizeTurn();
+					if (isForeground()) {
+						this.emitNotice("error", `执行出错: ${errText}`, `Execution error: ${errText}`);
+					}
+					this.finalizeTurn(undefined, turn);
 				},
 				// Engine permission request (Claude Code `can_use_tool`) -> reuse the same
 				// tool_approval_* messages the pi engine already drives the approval dialog with.
@@ -1206,7 +1244,7 @@ export class UniversalSession implements DispatchSession {
 				// one-shot: "always allow for this conversation" would be a lie (scopeless).
 				supportsApproval: true,
 				onApprovalRequest: (requestId, toolName, params, options) => {
-					this.requestApproval(requestId, toolName, params, this.driver, {
+					this.requestApproval(requestId, toolName, params, turnDriver, {
 						idPrefix: "ua-",
 						suggestions: options?.suggestions,
 					});
@@ -1217,7 +1255,7 @@ export class UniversalSession implements DispatchSession {
 				// Must return: async sink methods (onApprovalRequest wiring, future ones) rely on
 				// the value/promise; the original form swallowed it, so callers waited forever.
 				const guardedSink = this.guardSink(sink, isCurrent);
-				await this.driver.sendPrompt(
+				await turnDriver.sendPrompt(
 					rebuiltContext
 						? `${rebuiltContext}\n\n[Current User Message (edited & resent — respond directly to this message)]\n${finalPrompt}`
 						: finalPrompt,
@@ -1227,13 +1265,17 @@ export class UniversalSession implements DispatchSession {
 			} catch (err: unknown) {
 				if (!isCurrent()) return;
 				const msg = err instanceof Error ? err.message : String(err);
-				this.emitNotice("error", `驱动执行异常: ${msg}`, `Driver execution error: ${msg}`);
-				this.finalizeTurn();
+				if (isForeground()) {
+					this.emitNotice("error", `驱动执行异常: ${msg}`, `Driver execution error: ${msg}`);
+				}
+				this.finalizeTurn(undefined, turn);
 			}
 		} catch (err) {
 			if (!isCurrent()) return;
-			this.finalizeTurn();
-			this.emitNotice("error", String(err), String(err));
+			this.finalizeTurn(undefined, turn);
+			if (isForeground()) {
+				this.emitNotice("error", String(err), String(err));
+			}
 		}
 	}
 
@@ -1320,22 +1362,31 @@ export class UniversalSession implements DispatchSession {
 		}
 	}
 
-	private finalizeTurn(meta?: AgentTurnMeta): void {
-		if (this.snapshotTimer) {
-			clearTimeout(this.snapshotTimer);
-			this.snapshotTimer = null;
-		}
-
-		const turn = this.turn;
+	private finalizeTurn(meta?: AgentTurnMeta, targetTurn?: NonNullable<UniversalSession["turn"]>): void {
+		const turn = targetTurn ?? this.turn;
 		if (!turn) return;
-		this.turn = null;
-		this.turnConvId = null;
+		const isFg = this.turn === turn;
+		const turnCwdKey = normalizePathKey(turn.cwd);
+		if (isFg) {
+			if (this.snapshotTimer) {
+				clearTimeout(this.snapshotTimer);
+				this.snapshotTimer = null;
+			}
+			this.turn = null;
+			this.turnConvId = null;
+		} else {
+			if (this.bgProjectTurns.get(turnCwdKey) === turn) {
+				this.bgProjectTurns.delete(turnCwdKey);
+			}
+		}
 		const conv = turn.conv;
+		const turnDriver = turn.driver;
 		const turnModel = meta?.model ?? turn.model ?? this.currentModel;
 		const turnWin =
 			meta?.contextWindow ?? meta?.usage?.contextWindow ?? turn.contextWindow ?? this.resolveCurrentModelContextWindow();
+		const streamMsg = turn.streamingMessage;
 
-		if (this.streamingMessage) {
+		if (streamMsg) {
 			// 记录本轮助手回复实际总耗时（毫秒）、TTFT 与纯活跃生成速率（OTPS），供前端持久化展示
 			const nowTs = Date.now();
 			if (turn.segStartAt != null) {
@@ -1343,65 +1394,67 @@ export class UniversalSession implements DispatchSession {
 				turn.segStartAt = null;
 				turn.segLastAt = null;
 			}
-			const startTs = conv.turnTiming?.startedAt ?? this.streamingMessage.timestamp ?? nowTs;
-			if (typeof this.streamingMessage.durationMs !== "number") {
-				this.streamingMessage.durationMs = Math.max(0, nowTs - startTs);
+			const startTs = conv.turnTiming?.startedAt ?? streamMsg.timestamp ?? nowTs;
+			if (typeof streamMsg.durationMs !== "number") {
+				streamMsg.durationMs = Math.max(0, nowTs - startTs);
 			}
 			const firstTokenAt =
-				conv.turnTiming?.firstTokenAt ?? turn.firstTokenAt ?? this.streamingMessage.firstTokenAt ?? null;
+				conv.turnTiming?.firstTokenAt ?? turn.firstTokenAt ?? streamMsg.firstTokenAt ?? null;
 			if (firstTokenAt) {
-				this.streamingMessage.ttftMs = Math.max(0, firstTokenAt - startTs);
+				streamMsg.ttftMs = Math.max(0, firstTokenAt - startTs);
 				const genDurationMs = turn.activeGenMs > 0 ? turn.activeGenMs : Math.max(0, nowTs - firstTokenAt);
 				if (genDurationMs > 0) {
-					this.streamingMessage.genDurationMs = genDurationMs;
+					streamMsg.genDurationMs = genDurationMs;
 				}
 			}
 			if (meta?.usage) {
 				const u = meta.usage;
 				const turnCostUSD = meta.costUSD ?? u.costUSD;
 				const outTok = u.outputTokens ?? 0;
-				this.streamingMessage.usage = {
+				streamMsg.usage = {
 					inputTokens: u.inputTokens ?? 0,
 					outputTokens: outTok,
 					cacheReadTokens: u.cacheReadTokens ?? 0,
 					cacheWriteTokens: u.cacheWriteTokens ?? 0,
 					...(typeof turnCostUSD === "number" ? { costUSD: turnCostUSD } : {}),
 				};
-				const genMs = this.streamingMessage.genDurationMs ?? 0;
+				const genMs = streamMsg.genDurationMs ?? 0;
 				// 仅当活跃流式跨度可靠（>=250ms 且有增量跨度）时计算 tok/s，避免单包短回复被伪流钳出几百 tok/s 的假值
 				if (outTok > 0 && genMs >= 250 && (turn.streamChunkCount >= 2 || genMs >= 500)) {
-					this.streamingMessage.tokensPerSec = Number((outTok / (genMs / 1000)).toFixed(1));
+					streamMsg.tokensPerSec = Number((outTok / (genMs / 1000)).toFixed(1));
 				} else {
-					delete this.streamingMessage.tokensPerSec;
+					delete streamMsg.tokensPerSec;
 				}
 				if (conv.turnTiming) {
 					conv.turnTiming.outputTokens = outTok;
 					conv.turnTiming.inToolWait = false;
-					if (typeof this.streamingMessage.ttftMs === "number") conv.turnTiming.ttftMs = this.streamingMessage.ttftMs;
+					if (typeof streamMsg.ttftMs === "number") conv.turnTiming.ttftMs = streamMsg.ttftMs;
 					if (genMs > 0) {
 						conv.turnTiming.genDurationMs = genMs;
 						conv.turnTiming.activeGenMs = genMs;
 					}
-					if (typeof this.streamingMessage.tokensPerSec === "number")
-						conv.turnTiming.tokensPerSec = this.streamingMessage.tokensPerSec;
+					if (typeof streamMsg.tokensPerSec === "number")
+						conv.turnTiming.tokensPerSec = streamMsg.tokensPerSec;
 					else delete conv.turnTiming.tokensPerSec;
 				}
-				this.streamingMessage.model = this.streamingMessage.model ?? turnModel;
+				streamMsg.model = streamMsg.model ?? turnModel;
 			} else if (conv.turnTiming) {
 				conv.turnTiming.inToolWait = false;
-				if (typeof this.streamingMessage.ttftMs === "number") conv.turnTiming.ttftMs = this.streamingMessage.ttftMs;
-				if (typeof this.streamingMessage.genDurationMs === "number") {
-					conv.turnTiming.genDurationMs = this.streamingMessage.genDurationMs;
-					conv.turnTiming.activeGenMs = this.streamingMessage.genDurationMs;
+				if (typeof streamMsg.ttftMs === "number") conv.turnTiming.ttftMs = streamMsg.ttftMs;
+				if (typeof streamMsg.genDurationMs === "number") {
+					conv.turnTiming.genDurationMs = streamMsg.genDurationMs;
+					conv.turnTiming.activeGenMs = streamMsg.genDurationMs;
 				}
 			}
-			conv.messages.push(this.streamingMessage);
-			this.streamingMessage = null;
+			conv.messages.push(streamMsg);
+			turn.streamingMessage = null;
+			if (isFg) this.streamingMessage = null;
 		}
 
-		if (this.pendingToolResults.length > 0) {
-			conv.messages.push(...this.pendingToolResults);
-			this.pendingToolResults = [];
+		if (turn.pendingToolResults.length > 0) {
+			conv.messages.push(...turn.pendingToolResults);
+			turn.pendingToolResults = [];
+			if (isFg) this.pendingToolResults = [];
 		}
 
 		if (!conv.stats) {
@@ -1440,16 +1493,20 @@ export class UniversalSession implements DispatchSession {
 		if (turnSid && conv.driverSessionId !== turnSid) {
 			this.setDriverSessionId(conv, turnSid);
 		}
-		if (this.driver.consumeSlashCommandsChanged?.()) void this.pushSlashCommands();
+		if (isFg && turnDriver.consumeSlashCommandsChanged?.()) void this.pushSlashCommands();
 
 		finishTurnTiming(conv);
-		this.isStreaming = false;
-		this.streamingThinking = "";
-		const finalText = this.streamingText;
-		this.streamingText = "";
+		const finalText = turn.streamingText;
+		turn.streamingThinking = "";
+		turn.streamingText = "";
+		if (isFg) {
+			this.isStreaming = false;
+			this.streamingThinking = "";
+			this.streamingText = "";
+		}
 		conv.updatedAt = Date.now();
 		conv.lastModel = turnModel;
-		const isAgyEngine = this.driver.id === "agy" || this.driver.id === "agy-acp";
+		const isAgyEngine = turnDriver.id === "agy" || turnDriver.id === "agy-acp";
 		if (isAgyEngine && conv.driverSessionId && !conv.isEphemeral) {
 			conv.agySyncedStep = findAgyTurnWatermark(conv.driverSessionId, {
 				lastAssistantText: finalText,
@@ -1458,6 +1515,13 @@ export class UniversalSession implements DispatchSession {
 		}
 		if (!conv.isEphemeral) {
 			this.store.saveConversation(turn.cwd, conv);
+		}
+		if (!isFg) {
+			// 后台轮次已落盘完成，释放不再使用的后台 driver 进程
+			try {
+				void turnDriver.dispose();
+			} catch {}
+			return;
 		}
 		if (isAgyEngine && conv.driverSessionId && !conv.isEphemeral && !this.disposed) {
 			this.watchAgyTranscript(conv, turn.cwd);
@@ -2707,11 +2771,64 @@ export class UniversalSession implements DispatchSession {
 			this.followUpQueue = [];
 			this.pendingResumeConvId = null;
 			this.pendingModelRestoreConvId = null;
-			await this.abort();
+
+			// 若当前项目正在流式输出且具备 driverFactory，将其转入后台保活，不中断输出流
+			const prevCwdKey = normalizePathKey(this.cwd);
+			const nextCwdKey = normalizePathKey(path);
+			let detachedToBg = false;
+			if (this.isStreaming && this.turn && this.driverFactory && prevCwdKey !== nextCwdKey) {
+				if (this.snapshotTimer) {
+					clearTimeout(this.snapshotTimer);
+					this.snapshotTimer = null;
+				}
+				this.bgProjectTurns.set(prevCwdKey, this.turn);
+				this.turn = null;
+				this.turnConvId = null;
+				this.isStreaming = false;
+				this.streamingMessage = null;
+				this.streamingThinking = "";
+				this.streamingText = "";
+				this.pendingToolResults = [];
+				detachedToBg = true;
+			} else {
+				await this.abort();
+			}
+
 			for (const id of this.subagentDrivers.keys()) await this.stopSubagent(id);
 			this.projectGeneration++;
 			this.cwd = path;
-			this.driver.setCwd(path);
+
+			// 若目标项目已有后台运行中的轮次，无缝接回其 driver 与实时流状态
+			const resumedBgTurn = this.bgProjectTurns.get(nextCwdKey) ?? null;
+			if (resumedBgTurn) {
+				this.bgProjectTurns.delete(nextCwdKey);
+				if (!detachedToBg && this.driver !== resumedBgTurn.driver) {
+					try {
+						void this.driver.dispose();
+					} catch {}
+				}
+				this.driver = resumedBgTurn.driver;
+				this.turn = resumedBgTurn;
+				this.turnConvId = resumedBgTurn.conv.id;
+				this.isStreaming = true;
+				this.streamingMessage = resumedBgTurn.streamingMessage;
+				this.streamingThinking = resumedBgTurn.streamingThinking;
+				this.streamingText = resumedBgTurn.streamingText;
+				this.pendingToolResults = resumedBgTurn.pendingToolResults;
+			} else if (detachedToBg && this.driverFactory) {
+				const nextDriver = this.driverFactory(path);
+				const savedMode = this.stateStore?.getSettings?.(this.clientId)?.claudePermissionMode;
+				if (savedMode) nextDriver.setPermissionMode?.(savedMode);
+				if (this.currentModel) {
+					void Promise.resolve(nextDriver.setModel?.(this.currentModel)).catch(() => {});
+				}
+				if (typeof nextDriver.setThinkingLevel === "function") {
+					nextDriver.setThinkingLevel(this.thinkingLevel);
+				}
+				this.driver = nextDriver;
+			} else {
+				this.driver.setCwd(path);
+			}
 
 			this.conversations.clear();
 			this.sessionDrafts.clear();
@@ -2721,11 +2838,15 @@ export class UniversalSession implements DispatchSession {
 					this.conversations.set(conv.id, conv);
 				}
 				this.activeConvId = existing[0].id;
-			} else {
+			} else if (!resumedBgTurn) {
 				const initialConv = this.createEmptyConversation("新对话");
 				this.activeConvId = initialConv.id;
 				this.conversations.set(initialConv.id, initialConv);
 				this.store.saveConversation(this.cwd, initialConv);
+			}
+			if (resumedBgTurn) {
+				this.conversations.set(resumedBgTurn.conv.id, resumedBgTurn.conv);
+				this.activeConvId = resumedBgTurn.conv.id;
 			}
 
 			await this.refreshSessions();
@@ -4508,6 +4629,13 @@ export class UniversalSession implements DispatchSession {
 			clearTimeout(this.snapshotTimer);
 			this.snapshotTimer = null;
 		}
+		for (const bgTurn of this.bgProjectTurns.values()) {
+			try {
+				void bgTurn.driver.abort();
+				void bgTurn.driver.dispose();
+			} catch {}
+		}
+		this.bgProjectTurns.clear();
 		for (const driver of this.subagentDrivers.values()) {
 			try {
 				void driver.abort();
