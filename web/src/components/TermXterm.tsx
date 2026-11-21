@@ -23,6 +23,8 @@ function stripExitBanner(data: string): { clean: string; exitCode: number | null
 
 export interface TermXtermHandle {
 	focus(): void;
+	getSelection(): string;
+	getText(): string;
 }
 
 /** 右键菜单要的东西：光标位置 + 待引用正文 + 正文是选中还是整屏。 */
@@ -88,7 +90,26 @@ export function TermXterm({
 		term.loadAddon(fit);
 		term.open(container);
 		termRef.current = { term, fit };
-		onReadyRef.current?.({ focus: () => term.focus() });
+		onReadyRef.current?.({
+			focus: () => term.focus(),
+			getSelection: () => (term.hasSelection() ? term.getSelection() : ""),
+			getText: () => {
+				const buf = term.buffer.active;
+				const lines: string[] = [];
+				for (let i = 0; i < buf.length; i++) {
+					const line = buf.getLine(i);
+					if (!line) continue;
+					const text = line.translateToString(true);
+					if (line.isWrapped && lines.length > 0) {
+						lines[lines.length - 1] += text;
+					} else {
+						lines.push(text);
+					}
+				}
+				while (lines.length > 0 && lines[lines.length - 1].trim() === "") lines.pop();
+				return lines.join("\n");
+			},
+		});
 		if (active) term.focus();
 
 		const onThemeChange = () => {

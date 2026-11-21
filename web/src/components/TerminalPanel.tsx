@@ -7,6 +7,7 @@ import {
 	type PointerEvent as ReactPointerEvent,
 	type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { randomUuid } from "../uuid";
 import {
 	FiChevronDown,
@@ -934,100 +935,115 @@ export function TerminalPanel({
 							})
 						)}
 					</div>
-					{/* 移动端终端复制/选择浮层 */}
-					{copyModalText !== null && (
-						<div
-							style={{
-								position: "fixed",
-								inset: 0,
-								zIndex: 9999,
-								background: "rgba(0, 0, 0, 0.55)",
-								display: "flex",
-								flexDirection: "column",
-								padding: "12px",
-							}}
-							onClick={() => setCopyModalText(null)}
-						>
+					{/* 移动端终端复制/选择浮层（Portal 挂载到 body，避免被底部抽屉层叠上下文锁在顶栏之下） */}
+					{copyModalText !== null &&
+						createPortal(
 							<div
+								className="term-copy-modal-backdrop"
 								style={{
-									flex: 1,
-									minHeight: 0,
+									position: "fixed",
+									inset: 0,
+									zIndex: 100020,
+									background: "rgba(0, 0, 0, 0.55)",
 									display: "flex",
 									flexDirection: "column",
-									background: "var(--bg, #ffffff)",
-									color: "var(--fg, #111827)",
-									borderRadius: "10px",
-									overflow: "hidden",
-									border: "1px solid var(--border, #d1d5db)",
+									padding: "max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)) 12px",
 								}}
-								onClick={(e) => e.stopPropagation()}
+								onClick={() => setCopyModalText(null)}
 							>
 								<div
-									style={{
-										display: "flex",
-										alignItems: "center",
-										justifyContent: "space-between",
-										gap: "8px",
-										padding: "8px 12px",
-										borderBottom: "1px solid var(--border, #e5e7eb)",
-									}}
-								>
-									<span style={{ fontSize: "13px", fontWeight: 600 }}>长按可选中部分内容复制</span>
-									<div style={{ display: "flex", gap: "6px" }}>
-										<button
-											type="button"
-											className="btn"
-											style={{ padding: "4px 10px", fontSize: "12px" }}
-											onClick={selectAllTermText}
-										>
-											全选
-										</button>
-										<button
-											type="button"
-											className="btn primary"
-											style={{ padding: "4px 10px", fontSize: "12px" }}
-											onClick={() => void copyAllTermText()}
-										>
-											{copyDone ? "已复制" : "复制全部"}
-										</button>
-										<button
-											type="button"
-											className="btn"
-											style={{ padding: "4px 10px", fontSize: "12px" }}
-											onClick={() => setCopyModalText(null)}
-										>
-											关闭
-										</button>
-									</div>
-								</div>
-								<pre
-									ref={copyTextRef}
+									className="term-copy-modal"
 									style={{
 										flex: 1,
 										minHeight: 0,
-										margin: 0,
-										width: "100%",
-										boxSizing: "border-box",
-										padding: "10px 12px",
-										overflowY: "auto",
-										whiteSpace: "pre-wrap",
-										wordBreak: "break-all",
-										background: "transparent",
-										color: "inherit",
-										fontFamily: '"SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace',
-										fontSize: "13px",
-										lineHeight: "1.45",
-										userSelect: "text",
-										WebkitUserSelect: "text",
-										WebkitTouchCallout: "default",
-										touchAction: "pan-y",
+										display: "flex",
+										flexDirection: "column",
+										background: "var(--bg, #ffffff)",
+										color: "var(--fg, #111827)",
+										borderRadius: "10px",
+										overflow: "hidden",
+										border: "1px solid var(--border, #d1d5db)",
 									}}
+									onClick={(e) => e.stopPropagation()}
 								>
-									{copyModalText || "(终端暂无输出)"}
-								</pre>
-							</div>
-						</div>
-					)}
+									<div
+										style={{
+											display: "flex",
+											alignItems: "center",
+											justifyContent: "space-between",
+											gap: "8px",
+											padding: "8px 12px",
+											borderBottom: "1px solid var(--border, #e5e7eb)",
+										}}
+									>
+										<span
+											style={{
+												fontSize: "13px",
+												fontWeight: 600,
+												minWidth: 0,
+												overflow: "hidden",
+												textOverflow: "ellipsis",
+												whiteSpace: "nowrap",
+											}}
+										>
+											长按可选中部分内容复制
+										</span>
+										<div style={{ display: "flex", gap: "6px", flexShrink: 0 }}>
+											<button
+												type="button"
+												className="btn"
+												style={{ padding: "4px 10px", fontSize: "12px", whiteSpace: "nowrap" }}
+												onClick={selectAllTermText}
+											>
+												全选
+											</button>
+											<button
+												type="button"
+												className="btn primary"
+												style={{ padding: "4px 10px", fontSize: "12px", whiteSpace: "nowrap" }}
+												onClick={() => void copyAllTermText()}
+											>
+												{copyDone ? "已复制" : "复制全部"}
+											</button>
+											<button
+												type="button"
+												className="btn"
+												style={{ padding: "4px 10px", fontSize: "12px", whiteSpace: "nowrap" }}
+												onClick={() => setCopyModalText(null)}
+											>
+												关闭
+											</button>
+										</div>
+									</div>
+									<pre
+										ref={copyTextRef}
+										style={{
+											flex: 1,
+											minHeight: 0,
+											margin: 0,
+											width: "100%",
+											boxSizing: "border-box",
+											padding: "10px 12px",
+											overflowY: "auto",
+											whiteSpace: "pre-wrap",
+											wordBreak: "break-all",
+											background: "transparent",
+											color: "inherit",
+											fontFamily: '"SF Mono", "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace',
+											fontSize: "13px",
+											lineHeight: "1.45",
+											userSelect: "text",
+											WebkitUserSelect: "text",
+											WebkitTouchCallout: "default",
+											touchAction: "pan-y",
+										}}
+									>
+										{copyModalText || "(终端暂无输出)"}
+									</pre>
+								</div>
+							</div>,
+							document.body,
+						)}
 					{/* 移动端终端辅助键工具栏 */}
 					{activeTerm && (
 						<div
