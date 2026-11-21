@@ -28,6 +28,8 @@ export interface AgentTurnMeta {
 	contextTokens?: number;
 	contextWindow?: number;
 	sessionId?: string;
+	/** 底层引擎返回的轮次终止原因（如 end_turn / cancelled / refusal / error） */
+	stopReason?: string;
 }
 
 export interface AgentEventSink {

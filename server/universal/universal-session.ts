@@ -1244,7 +1244,7 @@ export class UniversalSession implements DispatchSession {
 					if (isForeground()) {
 						this.emitNotice("error", `执行出错: ${errText}`, `Execution error: ${errText}`);
 					}
-					this.finalizeTurn(undefined, turn);
+					this.finalizeTurn(undefined, turn, { errorMessage: `执行出错: ${errText}`, stopReason: "error" });
 				},
 				// Engine permission request (Claude Code `can_use_tool`) -> reuse the same
 				// tool_approval_* messages the pi engine already drives the approval dialog with.
@@ -1279,13 +1279,14 @@ export class UniversalSession implements DispatchSession {
 				if (isForeground()) {
 					this.emitNotice("error", `驱动执行异常: ${msg}`, `Driver execution error: ${msg}`);
 				}
-				this.finalizeTurn(undefined, turn);
+				this.finalizeTurn(undefined, turn, { errorMessage: `驱动执行异常: ${msg}`, stopReason: "error" });
 			}
 		} catch (err) {
 			if (!isCurrent()) return;
-			this.finalizeTurn(undefined, turn);
+			const msg = err instanceof Error ? err.message : String(err);
+			this.finalizeTurn(undefined, turn, { errorMessage: msg, stopReason: "error" });
 			if (isForeground()) {
-				this.emitNotice("error", String(err), String(err));
+				this.emitNotice("error", msg, msg);
 			}
 		}
 	}
@@ -1373,7 +1374,11 @@ export class UniversalSession implements DispatchSession {
 		}
 	}
 
-	private finalizeTurn(meta?: AgentTurnMeta, targetTurn?: NonNullable<UniversalSession["turn"]>): void {
+	private finalizeTurn(
+		meta?: AgentTurnMeta,
+		targetTurn?: NonNullable<UniversalSession["turn"]>,
+		opts?: { errorMessage?: string; stopReason?: string; aborted?: boolean },
+	): void {
 		const turn = targetTurn ?? this.turn;
 		if (!turn) return;
 		const isFg = this.turn === turn;
@@ -1455,6 +1460,37 @@ export class UniversalSession implements DispatchSession {
 				if (typeof streamMsg.genDurationMs === "number") {
 					conv.turnTiming.genDurationMs = streamMsg.genDurationMs;
 					conv.turnTiming.activeGenMs = streamMsg.genDurationMs;
+				}
+			}
+			if (opts?.aborted) {
+				streamMsg.stopReason = opts.stopReason ?? "aborted";
+			} else if (opts?.errorMessage) {
+				streamMsg.stopReason = opts.stopReason ?? "error";
+				streamMsg.errorMessage = opts.errorMessage;
+			} else {
+				// 兜底检测“0 实质内容异常结束”（例如上游首字节超时断连但底层驱动未抛错），持久化可见错误提示与重试入口
+				const hasSubstantive =
+					turn.pendingToolResults.length > 0 ||
+					streamMsg.content.some((b) => {
+						if (!b || typeof b !== "object") return false;
+						if (b.type === "text") return typeof b.text === "string" && b.text.trim().length > 0;
+						if (b.type === "thinking") return typeof b.thinking === "string" && b.thinking.trim().length > 0;
+						return true;
+					});
+				if (!hasSubstantive) {
+					const durSec = Math.max(1, Math.round((streamMsg.durationMs ?? 0) / 1000));
+					const reason = meta?.stopReason && meta.stopReason !== "end_turn" ? meta.stopReason : "";
+					const errZh = reason
+						? `本轮异常结束（${reason}，耗时 ${durSec}s），未收到模型任何输出，请点击重试或切换模型`
+						: `本轮未收到模型任何输出（可能因上游超时、连接中断或空响应，耗时 ${durSec}s），请点击重试或切换模型`;
+					const errEn = reason
+						? `Turn ended abnormally (${reason}, ${durSec}s) with no model output. Please retry or switch models.`
+						: `No model output received (upstream timeout, dropped connection, or empty response after ${durSec}s). Please retry or switch models.`;
+					streamMsg.stopReason = "error";
+					streamMsg.errorMessage = errZh;
+					if (isFg) {
+						this.emitNotice("error", errZh, errEn);
+					}
 				}
 			}
 			conv.messages.push(streamMsg);
@@ -1727,7 +1763,7 @@ export class UniversalSession implements DispatchSession {
 		if (this.abortPromise) return this.abortPromise;
 		if (!this.isStreaming) return;
 		this.abortPromise = Promise.resolve().then(async () => {
-			this.finalizeTurn();
+			this.finalizeTurn(undefined, undefined, { aborted: true, stopReason: "aborted" });
 			await this.driver.abort();
 			this.emitNotice("info", "已停止生成", "Generation stopped");
 		});
@@ -4684,7 +4720,7 @@ export class UniversalSession implements DispatchSession {
 		this.disposed = true;
 		this.unsubModelPricing?.();
 		this.stopAllAgyWatchers();
-		this.finalizeTurn();
+		this.finalizeTurn(undefined, undefined, { aborted: true, stopReason: "aborted" });
 		this.projectGeneration++;
 		if (this.snapshotTimer) {
 			clearTimeout(this.snapshotTimer);

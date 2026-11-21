@@ -134,6 +134,7 @@ interface AcpJsonRpcMessage {
 }
 
 interface AcpPromptResponse {
+	stopReason?: string;
 	usage?: {
 		inputTokens?: number;
 		outputTokens?: number;
@@ -1122,6 +1123,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 						contextWindow: (turn.contextWindow ?? 0) > 0 ? turn.contextWindow : undefined,
 						model: turnModel,
 						sessionId: sid,
+						stopReason: typeof res?.stopReason === "string" && res.stopReason ? res.stopReason : undefined,
 					};
 					sink.onTurnComplete(turnMeta);
 					turn.resolve?.();

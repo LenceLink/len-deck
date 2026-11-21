@@ -437,10 +437,20 @@ function splitTurnWork(msgs: readonly UiMessage[]): {
 		const work = msgs.slice(0, -1).filter(hasSubstantiveContent);
 		const preBlocks = blocks.slice(0, lastNonEmpty);
 		if (preBlocks.length > 0) {
-			const preMsg: UiMessage = { ...last, id: `${last.id}:work`, content: preBlocks };
+			const preMsg: UiMessage = { ...last, id: `${last.id}:work`, content: preBlocks, errorMessage: undefined, stopReason: undefined };
 			if (hasSubstantiveContent(preMsg)) work.push(preMsg);
 		}
 		const fin: UiMessage = { ...last, content: blocks.slice(lastNonEmpty) };
+		return { work, fin, steps: work.length };
+	}
+	// 若末条消息带有错误信息或中止标记但无结尾文本块，外露为最终气泡以便展示错误与重试按钮
+	if (last.errorMessage || last.stopReason === "aborted") {
+		const work = msgs.slice(0, -1).filter(hasSubstantiveContent);
+		if (lastNonEmpty >= 0) {
+			const preMsg: UiMessage = { ...last, id: `${last.id}:work`, errorMessage: undefined, stopReason: undefined };
+			if (hasSubstantiveContent(preMsg)) work.push(preMsg);
+		}
+		const fin: UiMessage = { ...last, content: [] };
 		return { work, fin, steps: work.length };
 	}
 	const work = msgs.filter(hasSubstantiveContent);
