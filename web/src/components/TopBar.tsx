@@ -1451,9 +1451,21 @@ export function TopBar({
 		);
 		setDroppedIds((prev) => (prev.size === next.size && [...next].every((id) => prev.has(id)) ? prev : next));
 	};
+	const hideTopbarText = chat.settings?.uiLayout?.topbarText === false;
+	const layoutScaleKey = `${hideTopbarText ? "nl" : "lb"}|${isMobile ? "m" : "d"}`;
+	const prevLayoutScaleKeyRef = useRef(layoutScaleKey);
+	useLayoutEffect(() => {
+		// 顶栏文字显隐、移动端断点或字号缩放变化时，旧的按钮宽度缓存已失真；
+		// 必须清空缓存并暂时恢复全部按钮参与重测，避免首屏 settings 晚到导致按钮被永久锁在下拉菜单里。
+		if (prevLayoutScaleKeyRef.current !== layoutScaleKey) {
+			prevLayoutScaleKeyRef.current = layoutScaleKey;
+			widthCacheRef.current.clear();
+			setDroppedIds((prev) => (prev.size === 0 ? prev : new Set<string>()));
+		}
+	}, [layoutScaleKey]);
 	const measureKey = `${keptItems.map((it) => `${it.id}:${it.entry?.label ?? ""}`).join("|")}|${view}|${(
 		chat.tabs ?? []
-	).join(",")}|${isMobile ? "m" : "d"}`;
+	).join(",")}|${layoutScaleKey}`;
 
 	// ---- 顶栏标签拖拽换位（Pointer 事件，桌面 + 触屏长按）：落点写回 uiLayout.order ----
 	const dragIdRef = useRef<string | null>(null);
@@ -1658,7 +1670,6 @@ export function TopBar({
 
 	const menuIcon = (it: UiSlotEntry): string | null => (it.icon && !/[a-z]/i.test(it.icon) ? it.icon : null);
 
-	const hideTopbarText = chat.settings?.uiLayout?.topbarText === false;
 	return (
 		<header className={`topbar${hideTopbarText ? " no-labels" : ""}`} data-pi-anchor="topbar">
 			<div
