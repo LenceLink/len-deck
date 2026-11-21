@@ -3126,7 +3126,13 @@ export function App() {
 														streamFoldTools={chat.settings?.toolAutoCollapse ?? true}
 														mergeWorkCluster={chat.settings?.mergeWorkCluster ?? true}
 														thinkingTranslateModel={chat.settings?.thinkingTranslateModel ?? chat.settings?.quickAskModel ?? null}
-														fallbackModel={chat.state?.model?.id ?? null}
+														fallbackModel={
+															chat.state?.model
+																? chat.state.model.provider && !chat.state.model.id.includes("/")
+																	? `${chat.state.model.provider}/${chat.state.model.id}`
+																	: chat.state.model.id
+																: null
+														}
 														toolImages={chat.settings?.toolImagesEnabled ?? true}
 														keepRecent={chat.settings?.keepRecentMessages}
 														reversePagination={chat.settings?.reversePagination ?? false}

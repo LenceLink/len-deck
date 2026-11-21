@@ -318,23 +318,24 @@ export function registerQuickAskRoutes(app: Express, deps: Dependencies): void {
 			res.status(413).json({ error: "Text is too long" });
 			return;
 		}
-		const fallbackModel = body.fallbackModel;
-		if (fallbackModel !== undefined && !isQuickAskModel(fallbackModel)) {
-			res.status(400).json({ error: "fallbackModel must be provider/id" });
-			return;
-		}
+		const rawFallback = body.fallbackModel;
+		const validFallback = rawFallback !== undefined && isQuickAskModel(rawFallback) ? (rawFallback as string) : undefined;
 		await respondWithCancellation(req, res, deps, async (signal) => {
 			const settings = normalizeQuickAskSettings(deps.getSettings());
+			const effectiveModel = settings.thinkingTranslateModel ?? settings.quickAskModel;
+			if (!effectiveModel && rawFallback !== undefined && !validFallback) {
+				throw new QuickAskError(400, "fallbackModel must be provider/id");
+			}
 			const effectiveSettings: QuickAskSettings = {
 				...settings,
-				quickAskModel: settings.thinkingTranslateModel ?? settings.quickAskModel,
+				quickAskModel: effectiveModel,
 				quickAskThinking: "off",
 				quickAskSystemPrompt:
 					"你是准确的技术翻译器。请将用户给出的模型思考摘要翻译为自然、简洁的简体中文。保留文件路径、代码标识符、命令、URL 和报错原文不变，只输出译文，不要附加解释。",
 			};
 			const request: QuickAskRequest = {
 				messages: [{ role: "user", content: text }],
-				...(fallbackModel !== undefined ? { fallbackModel: fallbackModel as string } : {}),
+				...(validFallback !== undefined ? { fallbackModel: validFallback } : {}),
 			};
 			return await complete(request, effectiveSettings, await deps.getRuntime(signal), signal, undefined, deps);
 		}, false);

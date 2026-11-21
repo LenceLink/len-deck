@@ -49,9 +49,10 @@ async function translateThinkingToZh(
 	const pending = thinkTransPending.get(key);
 	if (pending) return pending;
 
+	const validFallback = /^[^/\s]+\/.+$/.test(effFallback) ? effFallback : "";
 	const req = (async () => {
 		const res = await apiFetch("/api/quick-ask/translate", {
-			body: { text, ...(effFallback ? { fallbackModel: effFallback } : {}) },
+			body: { text, ...(validFallback ? { fallbackModel: validFallback } : {}) },
 		});
 		const data = (await res.json().catch(() => null)) as { text?: unknown; error?: unknown } | null;
 		if (!res.ok || !data || typeof data.text !== "string" || !data.text.trim()) {

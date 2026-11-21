@@ -1649,7 +1649,14 @@ export function MessageList({
 				toolImages={toolImages}
 				thinkingWrap={thinkingWrap}
 				thinkingTranslateModel={thinkingTranslateModel}
-				fallbackModel={fallbackModel ?? state.model?.id ?? null}
+				fallbackModel={
+					fallbackModel ??
+					(state.model
+						? state.model.provider && !state.model.id.includes("/")
+							? `${state.model.provider}/${state.model.id}`
+							: state.model.id
+						: null)
+				}
 				isLast={m.id === lastId}
 				onEdit={readOnly ? undefined : onEdit}
 				readOnly={readOnly}
@@ -1868,7 +1875,14 @@ export function MessageList({
 								toolImages={toolImages}
 								thinkingWrap={thinkingWrap}
 								thinkingTranslateModel={thinkingTranslateModel}
-								fallbackModel={fallbackModel ?? state.model?.id ?? null}
+								fallbackModel={
+					fallbackModel ??
+					(state.model
+						? state.model.provider && !state.model.id.includes("/")
+							? `${state.model.provider}/${state.model.id}`
+							: state.model.id
+						: null)
+				}
 								isLast={m.id === lastId}
 								onEdit={readOnly ? undefined : onEdit}
 								readOnly={readOnly}
