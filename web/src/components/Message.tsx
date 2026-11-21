@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
 	FiArchive,
 	FiBookOpen,
@@ -2195,13 +2195,25 @@ function Block({
 	const handleStreamSettled = useCallback(() => {
 		if (!liveRef.current) setDraining(false);
 	}, []);
+	// 用户长消息折叠状态：高度超过 220px 时默认折叠，搜索激活时自动展开
+	const [ucExp, setUcExp] = useState(false);
+	const ucRef = useRef<HTMLDivElement | null>(null);
+	const [ucLong, setUcLong] = useState(false);
+	useLayoutEffect(() => {
+		if (role === "user" && rawText && ucRef.current) {
+			setUcLong(ucRef.current.scrollHeight > 220);
+		} else {
+			setUcLong(false);
+		}
+	}, [role, rawText?.text]);
+	const isFolded = role === "user" && ucLong && !ucExp && !searchActive;
 	if (rawText) {
 		const cleanedText = role === "user" ? rawText.text : stripInlineMarkers(rawText.text, live);
 		if (!cleanedText.trim()) return null;
 		const text = cleanedText === rawText.text ? rawText : { ...rawText, text: cleanedText };
 		const collab = role === "user" ? parseCollabMessage(rawText.text) : null;
 		const copyable = (role === "assistant" || role === "user") && showCopy !== false;
-		const oneLiner = copyable && !text.text.includes("\n") && !text.truncated;
+		const oneLiner = copyable && !text.text.includes("\n") && !text.truncated && !ucLong;
 		const body =
 			collab && !collab.isNotice ? (
 				<div className="collab-request-box">
@@ -2253,17 +2265,36 @@ function Block({
 				{copied ? <FiCheckCircle /> : <FiCopy />}
 			</button>
 		) : null;
+		const contentBody =
+			role === "user" ? (
+				<>
+					{ucLong && !searchActive && (
+						<button
+							type="button"
+							className="user-msg-fold-btn"
+							onClick={() => setUcExp((prev) => !prev)}
+						>
+							{ucExp ? t("collapseMsg") : `${t("expandMsg")} (${text.text.length})`}
+						</button>
+					)}
+					<div ref={ucRef} className={`user-msg-fold-wrap${isFolded ? " is-folded" : ""}`}>
+						{body}
+					</div>
+				</>
+			) : (
+				body
+			);
 		return (
 			<div className={`msg-text${oneLiner ? " single" : ""}`}>
 				{oneLiner ? (
 					<>
-						<div className="msg-text-main">{body}</div>
+						<div className="msg-text-main">{contentBody}</div>
 						{copyBtn}
 					</>
 				) : (
 					<>
 						{copyBtn}
-						{body}
+						{contentBody}
 						{text.truncated && <div className="trunc-note">{t("truncated")}</div>}
 					</>
 				)}
