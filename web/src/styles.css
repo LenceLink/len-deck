@@ -7700,7 +7700,8 @@
 	.drawer-backdrop {
 		position: fixed;
 		inset: 0;
-		z-index: 110;
+		/* 高于底部状态栏 .statusbar (120)，避免抽屉打开时状态栏穿透浮在最上方 */
+		z-index: 125;
 		background: rgba(0, 0, 0, 0.5);
 		animation: drawer-fade 0.2s ease;
 	}
@@ -29577,7 +29578,8 @@
 			position: fixed;
 			top: 0;
 			bottom: 0;
-			z-index: 115;
+			/* 高于 .drawer-backdrop (125) 与 .statusbar (120)，确保左右抽屉不被底部状态栏遮挡 */
+			z-index: 130;
 			width: min(300px, 86vw);
 			background: var(--bg-elev);
 			transition: transform 0.25s ease;
