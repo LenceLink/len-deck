@@ -42,6 +42,7 @@ interface DropTarget {
 export function IconEditor({ slots, layout, exclude, onClose }: IconEditorProps) {
 	const t = useT();
 	const [dragId, setDragId] = useState<string | null>(null);
+	const [pressingId, setPressingId] = useState<string | null>(null);
 	const [drop, setDrop] = useState<DropTarget | null>(null);
 	const buckets = useMemo(() => collectIconEditItems(slots, exclude), [slots, exclude]);
 
@@ -50,6 +51,8 @@ export function IconEditor({ slots, layout, exclude, onClose }: IconEditorProps)
 	const bucketsRef = useRef(buckets);
 	const layoutRef = useRef(layout);
 	const pendingRef = useRef<UiLayoutPrefs | null>(null);
+	// 触屏长按 2 秒防误触状态
+	const touchPressCleanupRef = useRef<(() => void) | null>(null);
 	useLayoutEffect(() => {
 		bucketsRef.current = buckets;
 		layoutRef.current = layout;
@@ -57,6 +60,12 @@ export function IconEditor({ slots, layout, exclude, onClose }: IconEditorProps)
 	useEffect(() => {
 		pendingRef.current = null;
 	}, [layout]);
+	useEffect(() => {
+		return () => {
+			touchPressCleanupRef.current?.();
+			touchPressCleanupRef.current = null;
+		};
+	}, []);
 
 	const pointToTarget = (x: number, y: number): DropTarget | null => {
 		const el = document.elementFromPoint(x, y) as HTMLElement | null;
@@ -125,12 +134,18 @@ export function IconEditor({ slots, layout, exclude, onClose }: IconEditorProps)
 			dropRef.current = target;
 			setDrop(target);
 		};
+		// 拖拽已激活时拦截原生 touchmove，防止手机浏览器把拖动接管成页面滚动
+		const onTouchMove = (e: TouchEvent) => {
+			e.preventDefault();
+		};
 		const onUp = () => commitDrop();
 		window.addEventListener("pointermove", onMove, { passive: false });
+		window.addEventListener("touchmove", onTouchMove, { passive: false });
 		window.addEventListener("pointerup", onUp);
 		window.addEventListener("pointercancel", onUp);
 		return () => {
 			window.removeEventListener("pointermove", onMove);
+			window.removeEventListener("touchmove", onTouchMove);
 			window.removeEventListener("pointerup", onUp);
 			window.removeEventListener("pointercancel", onUp);
 		};
@@ -144,6 +159,57 @@ export function IconEditor({ slots, layout, exclude, onClose }: IconEditorProps)
 
 	const startDrag = (e: ReactPointerEvent<HTMLElement>, id: string) => {
 		if (e.pointerType === "mouse" && e.button !== 0) return;
+		touchPressCleanupRef.current?.();
+		touchPressCleanupRef.current = null;
+		// 触屏：必须原地长按 2 秒才激活拖拽，期间移动 >8px 视为滚动列表并取消
+		if (e.pointerType === "touch") {
+			const pointerId = e.pointerId;
+			const startX = e.clientX;
+			const startY = e.clientY;
+			const MOVE_CANCEL_PX = 8;
+			const LONG_PRESS_MS = 2000;
+			setPressingId(id);
+			let timer = 0;
+			const cleanup = () => {
+				if (timer) {
+					window.clearTimeout(timer);
+					timer = 0;
+				}
+				window.removeEventListener("pointermove", onPreMove);
+				window.removeEventListener("pointerup", onPreEnd);
+				window.removeEventListener("pointercancel", onPreEnd);
+				setPressingId((cur) => (cur === id ? null : cur));
+				if (touchPressCleanupRef.current === cleanup) touchPressCleanupRef.current = null;
+			};
+			const onPreMove = (ev: PointerEvent) => {
+				if (ev.pointerId !== pointerId) return;
+				if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > MOVE_CANCEL_PX) {
+					cleanup();
+				}
+			};
+			const onPreEnd = (ev: PointerEvent) => {
+				if (ev.pointerId !== pointerId) return;
+				cleanup();
+			};
+			timer = window.setTimeout(() => {
+				timer = 0;
+				cleanup();
+				dragRef.current = id;
+				dropRef.current = null;
+				setDragId(id);
+				setDrop(null);
+				try {
+					navigator.vibrate?.(20);
+				} catch {
+					// 忽略不支持震动 API 的浏览器
+				}
+			}, LONG_PRESS_MS);
+			touchPressCleanupRef.current = cleanup;
+			window.addEventListener("pointermove", onPreMove, { passive: true });
+			window.addEventListener("pointerup", onPreEnd);
+			window.addEventListener("pointercancel", onPreEnd);
+			return;
+		}
 		e.preventDefault();
 		dragRef.current = id;
 		dropRef.current = null;
@@ -155,13 +221,17 @@ export function IconEditor({ slots, layout, exclude, onClose }: IconEditorProps)
 		// 固定入口（设置 / 历史 / 文件）服务端强制可见，给 × 只会让人以为点了没反应。
 		const hideable = !inTray && !REQUIRED_TOPBAR_ITEM_IDS.has(entry.id);
 		return (
-			<span key={entry.id} className={`icon-editor-chip-wrap${dragId === entry.id ? " dragging" : ""}`}>
+			<span
+				key={entry.id}
+				className={`icon-editor-chip-wrap${dragId === entry.id ? " dragging" : ""}${pressingId === entry.id ? " pressing" : ""}`}
+			>
 				<button
 					type="button"
 					data-chip={entry.id}
 					className="icon-editor-chip"
 					title={entry.label}
 					onPointerDown={(e) => startDrag(e, entry.id)}
+					onContextMenu={(e) => e.preventDefault()}
 				>
 					<span className="icon-editor-chip-icon">{hostEntryIcon(entry)}</span>
 					<span className="icon-editor-chip-label">{entry.label}</span>

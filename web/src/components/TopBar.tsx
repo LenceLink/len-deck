@@ -1637,10 +1637,16 @@ export function TopBar({
 		window.addEventListener("pointerup", onUp);
 		window.addEventListener("pointercancel", onCancel);
 		if (press.touch) {
+			// 移动端长按 2 秒后才进入拖拽态，避免日常点击顶栏按钮时误触拖动
 			press.timer = window.setTimeout(() => {
 				press.timer = 0;
 				activate();
-			}, 420);
+				try {
+					navigator.vibrate?.(20);
+				} catch {
+					// 忽略不支持震动 API 的浏览器
+				}
+			}, 2000);
 		}
 	};
 	const suppressTopbarClick = (e: ReactMouseEvent<HTMLDivElement>) => {

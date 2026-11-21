@@ -31448,6 +31448,11 @@
 		opacity: 0.4;
 	}
 
+	.icon-editor-chip-wrap.pressing .icon-editor-chip {
+		border-color: var(--accent);
+		box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent);
+	}
+
 	.icon-editor-chip {
 		display: inline-flex;
 		align-items: center;
@@ -31462,9 +31467,11 @@
 		font-size: calc(12px * var(--ui-font-scale, 1));
 		cursor: grab;
 
-		touch-action: none;
+		/* 默认允许手机端在芯片上上下滚动弹窗，长按 2 秒激活拖拽后再锁死 touch-action */
+		touch-action: pan-y;
 		user-select: none;
 		-webkit-user-select: none;
+		-webkit-touch-callout: none;
 	}
 
 	.icon-editor-chip:hover {
@@ -31473,6 +31480,7 @@
 
 	.icon-editor-chip-wrap.dragging .icon-editor-chip {
 		cursor: grabbing;
+		touch-action: none;
 	}
 
 	/* 右上角一键隐藏：拖到最下面的隐藏区不再必需。 */
