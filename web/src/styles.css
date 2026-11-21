@@ -30113,7 +30113,10 @@
 
 	@media (max-width: 640px) {
 		.msg-model {
-			display: none;
+			max-width: 55vw;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
 		}
 		.attachcard-path,
 		.skillcard-path {
