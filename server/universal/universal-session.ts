@@ -193,6 +193,8 @@ export class UniversalSession implements DispatchSession {
 	private readonly bgProjectTurns = new Map<string, NonNullable<UniversalSession["turn"]>>();
 	private pendingResumeConvId: string | null = null;
 	private pendingModelRestoreConvId: string | null = null;
+	/** 最近一次已对用户确认/提示的模型 ID（用于跨项目切会话时避免漏报或误报） */
+	private lastAnnouncedModel: string | null = null;
 	private projectGeneration = 0;
 	private switchingProject = false;
 	private abortPromise: Promise<void> | null = null;
@@ -1870,7 +1872,7 @@ export class UniversalSession implements DispatchSession {
 		void this.refreshSessions();
 	}
 
-	private async restoreConversationModel(conv: UniversalConversation): Promise<void> {
+	private async restoreConversationModel(conv: UniversalConversation, opts?: { silent?: boolean }): Promise<void> {
 		if (!conv) return;
 		let targetModel = typeof conv.lastModel === "string" && conv.lastModel.trim() ? conv.lastModel.trim() : "";
 		if (!targetModel && Array.isArray(conv.messages)) {
@@ -1885,15 +1887,25 @@ export class UniversalSession implements DispatchSession {
 		if (!targetModel) return;
 		if (this.driver.id === "claude-code") targetModel = normalizeClaudeModelId(targetModel);
 		if (this.modelsMap && this.modelsMap.size > 0 && !this.modelsMap.has(targetModel)) return;
-		if (this.currentModel === targetModel) return;
-		this.currentModel = targetModel;
-		if (this.driver.setModel) {
-			await this.driver.setModel(targetModel).catch(() => {});
+		const prevModel = this.currentModel;
+		const prevAnnounced = this.lastAnnouncedModel ?? prevModel;
+		if (prevModel !== targetModel) {
+			this.currentModel = targetModel;
+			if (this.driver.setModel) {
+				await this.driver.setModel(targetModel).catch(() => {});
+			}
+			if (typeof this.driver.getSupportedThinkingLevels === "function") {
+				const supported = this.driver.getSupportedThinkingLevels(targetModel);
+				if (supported.length > 0 && !supported.includes(this.thinkingLevel)) {
+					this.thinkingLevel = supported[0];
+				}
+			}
 		}
-		if (typeof this.driver.getSupportedThinkingLevels === "function") {
-			const supported = this.driver.getSupportedThinkingLevels(targetModel);
-			if (supported.length > 0 && !supported.includes(this.thinkingLevel)) {
-				this.thinkingLevel = supported[0];
+		if (!opts?.silent) {
+			this.lastAnnouncedModel = targetModel;
+			if (prevAnnounced !== targetModel) {
+				const info = this.resolveCurrentModelInfo();
+				this.emitNotice("info", `已切换到模型：${info.name}`, `Switched to model: ${info.name}`);
 			}
 		}
 	}
@@ -2726,6 +2738,7 @@ export class UniversalSession implements DispatchSession {
 			this.driver.setThinkingLevel(this.thinkingLevel);
 		}
 		if (!opts?.silent) {
+			this.lastAnnouncedModel = modelId;
 			const info = this.resolveCurrentModelInfo();
 			this.emitNotice("info", `已切换到模型：${info.name}`, `Switched to model: ${info.name}`);
 		}
@@ -2860,13 +2873,14 @@ export class UniversalSession implements DispatchSession {
 			const savedModel =
 				this.stateStore?.getProjectModel(this.clientId, path, this.engine) ??
 				this.stateStore?.getDefaultModel(this.engine);
-			// 切项目时静默同步模型，优先还原当前会话自身的模型，避免弹出过时的项目模型提示或与随后的 switchConversation 竞态
+			// 切项目前先记录当前已确认的模型，静默同步目标项目模型，避免弹出过时提示并保留跨项目切会话的精确提示
+			if (!this.lastAnnouncedModel) this.lastAnnouncedModel = this.currentModel;
 			const activeHasModel =
 				(typeof this.activeConv?.lastModel === "string" && !!this.activeConv.lastModel.trim()) ||
 				(Array.isArray(this.activeConv?.messages) &&
 					this.activeConv.messages.some((m) => m?.role === "assistant" && typeof m.model === "string" && !!m.model.trim()));
 			if (activeHasModel) {
-				await this.restoreConversationModel(this.activeConv).catch(() => {});
+				await this.restoreConversationModel(this.activeConv, { silent: true }).catch(() => {});
 			} else if (savedModel && savedModel !== this.currentModel) {
 				await this.setModel(savedModel, { silent: true }).catch(() => {});
 			}
