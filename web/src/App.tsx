@@ -1228,7 +1228,7 @@ export function App() {
 		return () => mq.removeEventListener("change", onChange);
 	}, []);
 	useSwipeDrawer({
-		enabled: isMobile && view === "chat",
+		enabled: isMobile && chatPaneVisible,
 		open: drawer,
 		onOpenChange: setDrawer,
 		container: layoutRef,

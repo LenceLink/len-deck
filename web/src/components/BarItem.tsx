@@ -1049,14 +1049,14 @@ export function BarItem({
 			onClick = () => onOpenSandboxModal?.();
 			break;
 		case "host:history":
-			if (view && view !== "chat") return null;
+			if (view && view !== "chat" && view !== "terminal" && view !== "git") return null;
 			iconNode = <FiMenu className="bar-item-icon" />;
 			labelText = named(t("openHistory"));
 			extraClasses = "panel-toggle";
 			onClick = () => onOpenPanel?.("left");
 			break;
 		case "host:files":
-			if (view && view !== "chat") return null;
+			if (view && view !== "chat" && view !== "terminal" && view !== "git") return null;
 			iconNode = <LuFolderTree className="bar-item-icon" />;
 			labelText = named(t("openFiles"));
 			extraClasses = "panel-toggle has-label";

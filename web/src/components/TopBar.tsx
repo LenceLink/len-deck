@@ -869,7 +869,7 @@ export function TopBar({
 			</button>
 		),
 		"host:history":
-			view === "chat" && tabOn("history") ? (
+			(view === "chat" || view === "terminal" || view === "git") && tabOn("history") ? (
 				<button
 					type="button"
 					className="panel-toggle"
@@ -881,7 +881,7 @@ export function TopBar({
 				</button>
 			) : null,
 		"host:files":
-			view === "chat" && tabOn("files") ? (
+			(view === "chat" || view === "terminal" || view === "git") && tabOn("files") ? (
 				<button
 					type="button"
 					className="panel-toggle has-label"
