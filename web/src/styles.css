@@ -15793,6 +15793,7 @@
 		flex-direction: column;
 		width: 100vw;
 		height: 100vh;
+		height: 100dvh;
 		background: var(--bg);
 		color: var(--text);
 		overflow: hidden;
@@ -15990,7 +15991,9 @@
 
 	.tool-inspector-dialog.is-maximized.is-file-diff {
 		height: 100vh;
+		height: 100dvh;
 		max-height: 100vh;
+		max-height: 100dvh;
 	}
 
 	.tool-inspector-dialog.is-maximized .file-diff-inspector-body > * {
@@ -29707,7 +29710,7 @@
 			top: 50%;
 			transform: translate(-50%, -50%);
 			width: min(460px, calc(100vw - 20px));
-			height: min(420px, calc(100vh - 60px));
+			height: min(420px, calc(100dvh - 60px));
 		}
 
 		.modal-close {
@@ -32857,7 +32860,9 @@
 
 	.app.zen-mode .layout {
 		height: 100vh;
+		height: 100dvh;
 		max-height: 100vh;
+		max-height: 100dvh;
 	}
 
 	.app.zen-mode .main {

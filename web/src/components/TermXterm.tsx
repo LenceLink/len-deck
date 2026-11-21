@@ -184,7 +184,17 @@ export function TermXterm({
 		let touchStartY = 0;
 		let touchLastY = 0;
 		let touchScrolling = false;
+		let longPressTimer: number | null = null;
+		let longPressFired = false;
+		const clearLongPress = () => {
+			if (longPressTimer !== null) {
+				window.clearTimeout(longPressTimer);
+				longPressTimer = null;
+			}
+		};
 		const onTouchStart = (e: TouchEvent) => {
+			clearLongPress();
+			longPressFired = false;
 			if (e.touches.length !== 1) {
 				touchId = null;
 				touchScrolling = false;
@@ -196,11 +206,39 @@ export function TermXterm({
 			touchStartY = t.clientY;
 			touchLastY = t.clientY;
 			touchScrolling = false;
+			const cx = t.clientX;
+			const cy = t.clientY;
+			// 移动端长按 480ms 弹出终端上下文菜单（引用/复制）
+			longPressTimer = window.setTimeout(() => {
+				longPressTimer = null;
+				if (touchId === null || touchScrolling) return;
+				const send = onContextRequestRef.current;
+				if (!send) return;
+				const selection = term.getSelection();
+				const fromSelection = selection.trim().length > 0;
+				const buffer = term.buffer.active;
+				const text = terminalQuoteText(
+					fromSelection
+						? selection
+						: terminalViewportText({
+								rows: term.rows,
+								viewportY: buffer.viewportY,
+								line: (y) => buffer.getLine(y)?.translateToString(true) ?? "",
+							}),
+				);
+				if (!text) return;
+				longPressFired = true;
+				try {
+					navigator.vibrate?.(15);
+				} catch {}
+				send({ x: cx, y: cy, text, fromSelection });
+			}, 480);
 		};
 		const onTouchMove = (e: TouchEvent) => {
 			if (touchId === null || e.touches.length !== 1) return;
 			const t = e.touches[0];
 			if (t.identifier !== touchId) return;
+			if (Math.hypot(t.clientX - touchStartX, t.clientY - touchStartY) > 10) clearLongPress();
 			if (!touchScrolling) {
 				if (!shouldStartTouchScroll(t.clientX - touchStartX, t.clientY - touchStartY)) return;
 				touchScrolling = true;
@@ -223,20 +261,25 @@ export function TermXterm({
 			);
 		};
 		const onTouchEnd = (e: TouchEvent) => {
+			clearLongPress();
 			if (touchId === null) return;
 			const wasScrolling = touchScrolling;
+			const wasLongPress = longPressFired;
 			touchId = null;
 			touchScrolling = false;
+			longPressFired = false;
 			if (e.touches.length > 0) return;
-			// 移动端轻点终端区域（非滑动翻页）时，在同步用户手势内聚焦 xterm 隐藏输入框以唤起软键盘
-			if (!wasScrolling) {
+			// 移动端轻点终端区域（非滑动翻页、非长按菜单）时，在同步用户手势内聚焦 xterm 隐藏输入框以唤起软键盘
+			if (!wasScrolling && !wasLongPress) {
 				term.focus();
 				term.textarea?.focus();
 			}
 		};
 		const onTouchCancel = () => {
+			clearLongPress();
 			touchId = null;
 			touchScrolling = false;
+			longPressFired = false;
 		};
 		termEl?.addEventListener("touchstart", onTouchStart, { passive: true });
 		termEl?.addEventListener("touchmove", onTouchMove, { passive: false });

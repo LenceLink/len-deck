@@ -153,6 +153,12 @@ export function TerminalPanel({
 	const [copyDone, setCopyDone] = useState(false);
 	const copyTextRef = useRef<HTMLPreElement | null>(null);
 	const termBodyRef = useRef<HTMLDivElement | null>(null);
+	const tabLongPressRef = useRef<{ timer: number | null; x: number; y: number; fired: boolean }>({
+		timer: null,
+		x: 0,
+		y: 0,
+		fired: false,
+	});
 	const termHandlesRef = useRef<
 		Record<string, { focus?: () => void; getSelection?: () => string; getText?: () => string }>
 	>({});
@@ -513,12 +519,58 @@ export function TerminalPanel({
 				e.stopPropagation();
 				setTermMenu({ kind: "tab", x: e.clientX, y: e.clientY, tab });
 			}}
+			onTouchStart={(e) => {
+				if (e.touches.length !== 1) return;
+				if (e.target instanceof Element && e.target.closest("input, textarea")) return;
+				const lp = tabLongPressRef.current;
+				if (lp.timer !== null) window.clearTimeout(lp.timer);
+				const t = e.touches[0];
+				lp.x = t.clientX;
+				lp.y = t.clientY;
+				lp.fired = false;
+				lp.timer = window.setTimeout(() => {
+					lp.timer = null;
+					lp.fired = true;
+					try {
+						navigator.vibrate?.(15);
+					} catch {}
+					setTermMenu({ kind: "tab", x: lp.x, y: lp.y, tab });
+				}, 480);
+			}}
+			onTouchMove={(e) => {
+				const lp = tabLongPressRef.current;
+				if (lp.timer === null || e.touches.length !== 1) return;
+				const t = e.touches[0];
+				if (Math.hypot(t.clientX - lp.x, t.clientY - lp.y) > 10) {
+					window.clearTimeout(lp.timer);
+					lp.timer = null;
+				}
+			}}
+			onTouchEnd={() => {
+				const lp = tabLongPressRef.current;
+				if (lp.timer !== null) {
+					window.clearTimeout(lp.timer);
+					lp.timer = null;
+				}
+			}}
+			onTouchCancel={() => {
+				const lp = tabLongPressRef.current;
+				if (lp.timer !== null) {
+					window.clearTimeout(lp.timer);
+					lp.timer = null;
+				}
+				lp.fired = false;
+			}}
 		>
 			<button
 				type="button"
 				className="term-tab-main"
 				title={`${tab.cwd}${tab.command ? `\n> ${tab.command.command}` : ""}`}
 				onClick={() => {
+					if (tabLongPressRef.current.fired) {
+						tabLongPressRef.current.fired = false;
+						return;
+					}
 					if (renamingTab) return;
 					setActiveId(tabKey(tab));
 					dismissRailOnNarrow();
