@@ -227,6 +227,7 @@ export class UniversalSession implements DispatchSession {
 	private readonly agyWatchers = new Map<
 		string,
 		{
+			conv: UniversalConversation;
 			logPath: string;
 			cwd: string;
 			expiresAt: number;
@@ -578,6 +579,14 @@ export class UniversalSession implements DispatchSession {
 
 		if (typeof this.stateStore?.remember === "function" && this.cwd) {
 			this.stateStore.remember(this.clientId, this.cwd, { promote: false });
+		}
+		if (
+			(this.driver.id === "agy" || this.driver.id === "agy-acp") &&
+			this.activeConv?.driverSessionId &&
+			!this.activeConv.isEphemeral
+		) {
+			this.syncAgyWakeupForConv(this.activeConv, this.cwd);
+			this.watchAgyTranscript(this.activeConv, this.cwd);
 		}
 
 		if (this.driver instanceof CodexDriver) {
@@ -1519,6 +1528,12 @@ export class UniversalSession implements DispatchSession {
 			this.store.saveConversation(turn.cwd, conv);
 		}
 		if (!isFg) {
+			// 后台轮次虽已切走，仍需监听其 transcript.jsonl 以捕获后台任务完成后的自动唤醒回复
+			if (isAgyEngine && conv.driverSessionId && !conv.isEphemeral && !this.disposed) {
+				this.watchAgyTranscript(conv, turn.cwd);
+				const postTimer = setTimeout(() => this.syncAgyWakeupForConv(conv, turn.cwd), 300);
+				postTimer.unref?.();
+			}
 			// 后台轮次已落盘完成，释放不再使用的后台 driver 进程
 			try {
 				void turnDriver.dispose();
@@ -2883,6 +2898,16 @@ export class UniversalSession implements DispatchSession {
 				await this.restoreConversationModel(this.activeConv, { silent: true }).catch(() => {});
 			} else if (savedModel && savedModel !== this.currentModel) {
 				await this.setModel(savedModel, { silent: true }).catch(() => {});
+			}
+			// 切回项目时立即同步当前激活会话的 agy transcript 后台唤醒结果并挂载监听
+			if (
+				(this.driver.id === "agy" || this.driver.id === "agy-acp") &&
+				this.activeConv?.driverSessionId &&
+				!this.activeConv.isEphemeral &&
+				!this.disposed
+			) {
+				this.syncAgyWakeupForConv(this.activeConv, this.cwd);
+				this.watchAgyTranscript(this.activeConv, this.cwd);
 			}
 			this.flushSnapshot(true);
 		} finally {
@@ -4497,9 +4522,10 @@ export class UniversalSession implements DispatchSession {
 	 * 增量同步 Antigravity 后台唤醒写入 transcript.jsonl 的后续助手消息
 	 */
 	private syncAgyWakeupForConv(conv: UniversalConversation | null | undefined, cwd: string): boolean {
-		if (!conv?.driverSessionId || conv.isEphemeral || this.disposed) return false;
-		if (this.isStreaming && this.turnConvId === conv.id) return false;
-		const logPath = getAgyTranscriptPath(conv.driverSessionId);
+		const liveConv = conv ? (this.conversations.get(conv.id) ?? conv) : null;
+		if (!liveConv?.driverSessionId || liveConv.isEphemeral || this.disposed) return false;
+		if (this.isStreaming && this.turnConvId === liveConv.id) return false;
+		const logPath = getAgyTranscriptPath(liveConv.driverSessionId);
 		if (!logPath || !existsSync(logPath)) return false;
 		let st: ReturnType<typeof statSync>;
 		try {
@@ -4507,63 +4533,68 @@ export class UniversalSession implements DispatchSession {
 		} catch {
 			return false;
 		}
-		const watcherEntry = this.agyWatchers?.get(conv.id);
-		if (watcherEntry && watcherEntry.lastMtimeMs === st.mtimeMs && watcherEntry.lastSize === st.size) return false;
-		if (typeof conv.agySyncedStep !== "number" || conv.agySyncedStep < 0) {
-			conv.agySyncedStep = findAgyTurnWatermark(conv.driverSessionId, {
-				lastAssistantText: this.extractLastAssistantText(conv),
+		const watcherEntry = this.agyWatchers?.get(liveConv.id);
+		if (watcherEntry && watcherEntry.conv === liveConv && watcherEntry.lastMtimeMs === st.mtimeMs && watcherEntry.lastSize === st.size) {
+			return false;
+		}
+		if (watcherEntry) {
+			watcherEntry.conv = liveConv;
+		}
+		if (typeof liveConv.agySyncedStep !== "number" || liveConv.agySyncedStep < 0) {
+			liveConv.agySyncedStep = findAgyTurnWatermark(liveConv.driverSessionId, {
+				lastAssistantText: this.extractLastAssistantText(liveConv),
 			});
 		}
 		let {
 			maxStepIndex,
 			transcriptMaxStep,
 			messages: wakeupMsgs,
-		} = collectAgyWakeupMessages(conv.driverSessionId, conv.agySyncedStep, conv.lastModel ?? this.currentModel);
-		if (transcriptMaxStep >= 0 && conv.agySyncedStep > transcriptMaxStep) {
+		} = collectAgyWakeupMessages(liveConv.driverSessionId, liveConv.agySyncedStep, liveConv.lastModel ?? this.currentModel);
+		if (transcriptMaxStep >= 0 && liveConv.agySyncedStep > transcriptMaxStep) {
 			// 历史残留水位线高于当前 transcript 最大步数时自愈重校准，避免漏掉后续唤醒输出
-			conv.agySyncedStep = findAgyTurnWatermark(conv.driverSessionId, {
-				lastAssistantText: this.extractLastAssistantText(conv),
+			liveConv.agySyncedStep = findAgyTurnWatermark(liveConv.driverSessionId, {
+				lastAssistantText: this.extractLastAssistantText(liveConv),
 			});
 			({ maxStepIndex, messages: wakeupMsgs } = collectAgyWakeupMessages(
-				conv.driverSessionId,
-				conv.agySyncedStep,
-				conv.lastModel ?? this.currentModel,
+				liveConv.driverSessionId,
+				liveConv.agySyncedStep,
+				liveConv.lastModel ?? this.currentModel,
 			));
 		}
 		if (watcherEntry) {
 			watcherEntry.lastMtimeMs = st.mtimeMs;
 			watcherEntry.lastSize = st.size;
 		}
-		const bgResults = collectAgyBackgroundTaskResults(conv.driverSessionId);
-		const patchedBg = applyAgyBackgroundTaskResults(conv.messages, bgResults);
+		const bgResults = collectAgyBackgroundTaskResults(liveConv.driverSessionId);
+		const patchedBg = applyAgyBackgroundTaskResults(liveConv.messages, bgResults);
 		if (wakeupMsgs.length === 0) {
-			if (maxStepIndex > conv.agySyncedStep || patchedBg) {
-				if (maxStepIndex > conv.agySyncedStep) {
-					conv.agySyncedStep = maxStepIndex;
+			if (maxStepIndex > liveConv.agySyncedStep || patchedBg) {
+				if (maxStepIndex > liveConv.agySyncedStep) {
+					liveConv.agySyncedStep = maxStepIndex;
 				}
 				if (patchedBg) {
-					conv.updatedAt = Date.now();
+					liveConv.updatedAt = Date.now();
 				}
-				this.store.saveConversation(cwd, conv);
+				this.store.saveConversation(cwd, liveConv);
 				if (patchedBg) {
 					this.flushSnapshot(true);
 				}
 			}
 			return patchedBg;
 		}
-		const existingIds = new Set(conv.messages.map((m) => m.id));
+		const existingIds = new Set(liveConv.messages.map((m) => m.id));
 		const fresh = wakeupMsgs.filter((m) => !existingIds.has(m.id));
-		conv.agySyncedStep = Math.max(conv.agySyncedStep, maxStepIndex);
+		liveConv.agySyncedStep = Math.max(liveConv.agySyncedStep, maxStepIndex);
 		if (fresh.length === 0 && !patchedBg) {
-			this.store.saveConversation(cwd, conv);
+			this.store.saveConversation(cwd, liveConv);
 			return false;
 		}
 		if (fresh.length > 0) {
-			conv.messages.push(...fresh);
-			applyAgyBackgroundTaskResults(conv.messages, bgResults);
+			liveConv.messages.push(...fresh);
+			applyAgyBackgroundTaskResults(liveConv.messages, bgResults);
 		}
-		conv.updatedAt = Date.now();
-		this.store.saveConversation(cwd, conv);
+		liveConv.updatedAt = Date.now();
+		this.store.saveConversation(cwd, liveConv);
 		if (watcherEntry) {
 			// 收到唤醒产出后顺延监听窗口，避免多段后台接力被提前关闭
 			watcherEntry.expiresAt = Date.now() + 30 * 60 * 1000;
@@ -4583,12 +4614,18 @@ export class UniversalSession implements DispatchSession {
 		const existing = this.agyWatchers.get(conv.id);
 		const expiresAt = Date.now() + 30 * 60 * 1000;
 		if (existing && existing.logPath === logPath) {
+			if (existing.conv !== conv) {
+				existing.conv = conv;
+				existing.lastMtimeMs = 0;
+				existing.lastSize = 0;
+			}
 			existing.cwd = cwd;
 			existing.expiresAt = expiresAt;
 			return;
 		}
 		this.stopAgyWatcher(conv.id);
 		const entry: {
+			conv: UniversalConversation;
 			logPath: string;
 			cwd: string;
 			expiresAt: number;
@@ -4598,6 +4635,7 @@ export class UniversalSession implements DispatchSession {
 			pollTimer: NodeJS.Timeout | null;
 			watcher: FSWatcher | null;
 		} = {
+			conv,
 			logPath,
 			cwd,
 			expiresAt,
@@ -4615,7 +4653,7 @@ export class UniversalSession implements DispatchSession {
 			if (entry.debounceTimer) clearTimeout(entry.debounceTimer);
 			entry.debounceTimer = setTimeout(() => {
 				entry.debounceTimer = null;
-				this.syncAgyWakeupForConv(conv, entry.cwd);
+				this.syncAgyWakeupForConv(entry.conv, entry.cwd);
 			}, 250);
 			entry.debounceTimer.unref?.();
 		};
@@ -4636,7 +4674,7 @@ export class UniversalSession implements DispatchSession {
 					entry.watcher.on?.("error", () => {});
 				} catch {}
 			}
-			this.syncAgyWakeupForConv(conv, entry.cwd);
+			this.syncAgyWakeupForConv(entry.conv, entry.cwd);
 		}, 2000);
 		entry.pollTimer.unref?.();
 		this.agyWatchers.set(conv.id, entry);
