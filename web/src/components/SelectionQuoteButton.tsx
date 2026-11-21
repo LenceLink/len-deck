@@ -21,13 +21,15 @@ export function SelectionQuoteButton({
 	onSelect?: () => void;
 }) {
 	const t = useT();
-	const [pending, setPending] = useState<{ quote: TextQuote; left: number; top: number } | null>(null);
+	const [pending, setPending] = useState<{ quote: TextQuote; docked: boolean; left: number; top: number } | null>(null);
 	useEffect(() => {
 		setPending(null);
 		const root = rootRef.current;
 		if (!root || !enabled) return;
 		let selecting = false;
 		let frame = 0;
+		const isCoarse = () =>
+			Boolean(window.matchMedia?.("(pointer: coarse)")?.matches || window.innerWidth <= 768);
 		const clear = () => {
 			cancelAnimationFrame(frame);
 			setPending(null);
@@ -47,15 +49,31 @@ export function SelectionQuoteButton({
 					return;
 				}
 				onSelect?.();
-				setPending({
-					quote,
-					left: Math.max(
-						8,
-						Math.min(rect.right - (translateEnabled ? 240 : 176), window.innerWidth - (translateEnabled ? 248 : 184)),
-					),
-					top: Math.max(8, Math.min(rect.top >= 44 ? rect.top - 40 : rect.bottom + 8, window.innerHeight - 42)),
-				});
+				if (isCoarse()) {
+					// 移动端避开系统原生选区浮条，居中停靠在底部输入框上方
+					const box = document.querySelector('[data-pi-anchor="composer"], .inputbox')?.getBoundingClientRect();
+					setPending({
+						quote,
+						docked: true,
+						left: Math.round(window.innerWidth / 2),
+						top: Math.max(56, Math.round((box && box.height > 0 ? box.top : window.innerHeight - 130) - 46)),
+					});
+				} else {
+					setPending({
+						quote,
+						docked: false,
+						left: Math.max(
+							8,
+							Math.min(rect.right - (translateEnabled ? 240 : 176), window.innerWidth - (translateEnabled ? 248 : 184)),
+						),
+						top: Math.max(8, Math.min(rect.top >= 44 ? rect.top - 40 : rect.bottom + 8, window.innerHeight - 42)),
+					});
+				}
 			});
+		};
+		const onScrollOrResize = () => {
+			if (isCoarse()) update();
+			else clear();
 		};
 		const down = (event: MouseEvent) => {
 			if ((event.target as Element)?.closest?.(".quote-selection-toolbar, .quick-ask-popover")) return;
@@ -76,8 +94,8 @@ export function SelectionQuoteButton({
 		document.addEventListener("mouseup", up);
 		document.addEventListener("selectionchange", change);
 		document.addEventListener("keydown", key);
-		window.addEventListener("scroll", clear, true);
-		window.addEventListener("resize", clear);
+		window.addEventListener("scroll", onScrollOrResize, true);
+		window.addEventListener("resize", onScrollOrResize);
 		window.addEventListener("blur", clear);
 		return () => {
 			cancelAnimationFrame(frame);
@@ -85,8 +103,8 @@ export function SelectionQuoteButton({
 			document.removeEventListener("mouseup", up);
 			document.removeEventListener("selectionchange", change);
 			document.removeEventListener("keydown", key);
-			window.removeEventListener("scroll", clear, true);
-			window.removeEventListener("resize", clear);
+			window.removeEventListener("scroll", onScrollOrResize, true);
+			window.removeEventListener("resize", onScrollOrResize);
 			window.removeEventListener("blur", clear);
 		};
 	}, [rootRef, sessionId, enabled, translateEnabled, onSelect]);
@@ -94,9 +112,9 @@ export function SelectionQuoteButton({
 	if (!pending || pending.quote.sessionId !== sessionId) return null;
 	return createPortal(
 		<div
-			className="quote-selection-toolbar"
+			className={`quote-selection-toolbar${pending.docked ? " is-mobile-docked" : ""}`}
 			role="group"
-			style={{ left: pending.left, top: pending.top }}
+			style={pending.docked ? { left: "50%", top: pending.top, transform: "translateX(-50%)" } : { left: pending.left, top: pending.top }}
 			onMouseDown={(event) => event.preventDefault()}
 		>
 			<button
