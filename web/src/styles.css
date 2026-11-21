@@ -31448,11 +31448,6 @@
 		opacity: 0.4;
 	}
 
-	.icon-editor-chip-wrap.pressing .icon-editor-chip {
-		border-color: var(--accent);
-		box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 28%, transparent);
-	}
-
 	.icon-editor-chip {
 		display: inline-flex;
 		align-items: center;
@@ -31467,11 +31462,9 @@
 		font-size: calc(12px * var(--ui-font-scale, 1));
 		cursor: grab;
 
-		/* 使用 auto + 常驻 non-passive touchmove，避免 pan-y 导致合成器提前接管滚动使拖拽失效 */
-		touch-action: auto;
+		touch-action: none;
 		user-select: none;
 		-webkit-user-select: none;
-		-webkit-touch-callout: none;
 	}
 
 	.icon-editor-chip:hover {
@@ -31480,28 +31473,6 @@
 
 	.icon-editor-chip-wrap.dragging .icon-editor-chip {
 		cursor: grabbing;
-		touch-action: none;
-	}
-
-	.icon-editor-body.dragging-lock {
-		overflow-y: hidden;
-		touch-action: none;
-	}
-
-	.icon-editor-ghost {
-		position: fixed;
-		z-index: 2200;
-		transform: translate(-50%, calc(-100% - 22px));
-		pointer-events: none;
-		padding: 5px 10px;
-		border-radius: 8px;
-		border: 1px solid var(--accent);
-		background: var(--bg-elev2, var(--bg-elev));
-		color: var(--text);
-		font-size: calc(12px * var(--ui-font-scale, 1));
-		font-weight: 500;
-		box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28);
-		white-space: nowrap;
 	}
 
 	/* 右上角一键隐藏：拖到最下面的隐藏区不再必需。 */

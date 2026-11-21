@@ -42,27 +42,14 @@ interface DropTarget {
 export function IconEditor({ slots, layout, exclude, onClose }: IconEditorProps) {
 	const t = useT();
 	const [dragId, setDragId] = useState<string | null>(null);
-	const [pressingId, setPressingId] = useState<string | null>(null);
 	const [drop, setDrop] = useState<DropTarget | null>(null);
-	// 触屏拖拽时跟随手指移动的浮动预览卡片坐标与标签
-	const [ghost, setGhost] = useState<{ label: string; x: number; y: number } | null>(null);
 	const buckets = useMemo(() => collectIconEditItems(slots, exclude), [slots, exclude]);
 
 	const dragRef = useRef<string | null>(null);
-	const dragModeRef = useRef<"mouse" | "touch" | null>(null);
 	const dropRef = useRef<DropTarget | null>(null);
 	const bucketsRef = useRef(buckets);
 	const layoutRef = useRef(layout);
 	const pendingRef = useRef<UiLayoutPrefs | null>(null);
-	// 常驻触屏长按/拖拽会话状态（挂载时提前挂 non-passive touchmove，避免 Chromium 合成器抢先接管滚动）
-	const touchSessionRef = useRef<{
-		id: string;
-		label: string;
-		startX: number;
-		startY: number;
-		timer: number;
-		active: boolean;
-	} | null>(null);
 	useLayoutEffect(() => {
 		bucketsRef.current = buckets;
 		layoutRef.current = layout;
@@ -107,11 +94,9 @@ export function IconEditor({ slots, layout, exclude, onClose }: IconEditorProps)
 		const id = dragRef.current;
 		const target = dropRef.current;
 		dragRef.current = null;
-		dragModeRef.current = null;
 		dropRef.current = null;
 		setDragId(null);
 		setDrop(null);
-		setGhost(null);
 		if (!id || !target) return;
 		const base = pendingRef.current ?? layoutRef.current;
 		setLayout(
@@ -132,71 +117,8 @@ export function IconEditor({ slots, layout, exclude, onClose }: IconEditorProps)
 		setLayout(applyIconHide(pendingRef.current ?? layoutRef.current, id));
 	};
 
-	const clearTouchSession = () => {
-		const session = touchSessionRef.current;
-		if (!session) return;
-		if (session.timer) window.clearTimeout(session.timer);
-		touchSessionRef.current = null;
-		setPressingId(null);
-	};
-
-	// 组件挂载时即注册常驻 non-passive touchmove/touchend/touchcancel：
-	// 未满 2 秒时不 preventDefault（允许列表丝滑滚动），满 2 秒激活后第一时间 preventDefault 锁死滚动并拖动落位
 	useEffect(() => {
-		const MOVE_CANCEL_PX = 8;
-		const onTouchMove = (ev: TouchEvent) => {
-			const session = touchSessionRef.current;
-			if (!session) return;
-			const touch = ev.touches[0];
-			if (!touch) return;
-			if (!session.active) {
-				if (Math.hypot(touch.clientX - session.startX, touch.clientY - session.startY) > MOVE_CANCEL_PX) {
-					clearTouchSession();
-				}
-				return;
-			}
-			if (ev.cancelable) ev.preventDefault();
-			setGhost({ label: session.label, x: touch.clientX, y: touch.clientY });
-			const target = pointToTarget(touch.clientX, touch.clientY);
-			dropRef.current = target;
-			setDrop(target);
-		};
-		const onTouchEnd = () => {
-			const session = touchSessionRef.current;
-			if (!session) return;
-			const wasActive = session.active;
-			clearTouchSession();
-			if (wasActive) commitDrop();
-		};
-		const onTouchCancel = () => {
-			const session = touchSessionRef.current;
-			if (!session) return;
-			const wasActive = session.active;
-			clearTouchSession();
-			if (wasActive) {
-				dragRef.current = null;
-				dragModeRef.current = null;
-				dropRef.current = null;
-				setDragId(null);
-				setDrop(null);
-				setGhost(null);
-			}
-		};
-		window.addEventListener("touchmove", onTouchMove, { passive: false });
-		window.addEventListener("touchend", onTouchEnd);
-		window.addEventListener("touchcancel", onTouchCancel);
-		return () => {
-			clearTouchSession();
-			window.removeEventListener("touchmove", onTouchMove);
-			window.removeEventListener("touchend", onTouchEnd);
-			window.removeEventListener("touchcancel", onTouchCancel);
-		};
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, []);
-
-	useEffect(() => {
-		// 触屏拖拽由常驻 touchmove/touchend 闭环驱动，不受 pointercancel 打断
-		if (!dragId || dragModeRef.current === "touch") return;
+		if (!dragId) return;
 		const onMove = (e: PointerEvent) => {
 			e.preventDefault();
 			const target = pointToTarget(e.clientX, e.clientY);
@@ -220,45 +142,9 @@ export function IconEditor({ slots, layout, exclude, onClose }: IconEditorProps)
 		onClose();
 	});
 
-	const startDrag = (e: ReactPointerEvent<HTMLElement>, id: string, label: string) => {
+	const startDrag = (e: ReactPointerEvent<HTMLElement>, id: string) => {
 		if (e.pointerType === "mouse" && e.button !== 0) return;
-		clearTouchSession();
-		// 触屏：原地长按 2 秒后激活拖拽并显示跟手浮标，期间滑动 >8px 视为滚动列表并取消
-		if (e.pointerType === "touch") {
-			const startX = e.clientX;
-			const startY = e.clientY;
-			const LONG_PRESS_MS = 2000;
-			setPressingId(id);
-			const session = {
-				id,
-				label,
-				startX,
-				startY,
-				timer: 0,
-				active: false,
-			};
-			session.timer = window.setTimeout(() => {
-				session.timer = 0;
-				if (touchSessionRef.current !== session) return;
-				session.active = true;
-				setPressingId(null);
-				dragModeRef.current = "touch";
-				dragRef.current = id;
-				dropRef.current = pointToTarget(startX, startY);
-				setDragId(id);
-				setDrop(dropRef.current);
-				setGhost({ label, x: startX, y: startY });
-				try {
-					navigator.vibrate?.(20);
-				} catch {
-					// 忽略不支持震动 API 的浏览器
-				}
-			}, LONG_PRESS_MS);
-			touchSessionRef.current = session;
-			return;
-		}
 		e.preventDefault();
-		dragModeRef.current = "mouse";
 		dragRef.current = id;
 		dropRef.current = null;
 		setDragId(id);
@@ -269,17 +155,13 @@ export function IconEditor({ slots, layout, exclude, onClose }: IconEditorProps)
 		// 固定入口（设置 / 历史 / 文件）服务端强制可见，给 × 只会让人以为点了没反应。
 		const hideable = !inTray && !REQUIRED_TOPBAR_ITEM_IDS.has(entry.id);
 		return (
-			<span
-				key={entry.id}
-				className={`icon-editor-chip-wrap${dragId === entry.id ? " dragging" : ""}${pressingId === entry.id ? " pressing" : ""}`}
-			>
+			<span key={entry.id} className={`icon-editor-chip-wrap${dragId === entry.id ? " dragging" : ""}`}>
 				<button
 					type="button"
 					data-chip={entry.id}
 					className="icon-editor-chip"
 					title={entry.label}
-					onPointerDown={(e) => startDrag(e, entry.id, entry.label)}
-					onContextMenu={(e) => e.preventDefault()}
+					onPointerDown={(e) => startDrag(e, entry.id)}
 				>
 					<span className="icon-editor-chip-icon">{hostEntryIcon(entry)}</span>
 					<span className="icon-editor-chip-label">{entry.label}</span>
@@ -345,7 +227,7 @@ export function IconEditor({ slots, layout, exclude, onClose }: IconEditorProps)
 						<FiX />
 					</button>
 				</div>
-				<div className={`icon-editor-body${dragId ? " dragging-lock" : ""}`}>
+				<div className="icon-editor-body">
 					{ICON_EDIT_ZONES.map((zone) => {
 						const zoneEntries = buckets.zones[zone.slot] ?? [];
 						const visible = visibleZoneEntries(zoneEntries);
@@ -381,15 +263,6 @@ export function IconEditor({ slots, layout, exclude, onClose }: IconEditorProps)
 					{renderStrip(ICON_EDIT_TRAY, undefined, null, buckets.tray)}
 				</div>
 			</div>
-			{ghost && (
-				<div
-					className="icon-editor-ghost"
-					aria-hidden="true"
-					style={{ left: `${ghost.x}px`, top: `${ghost.y}px` }}
-				>
-					{ghost.label}
-				</div>
-			)}
 		</>
 	);
 }
