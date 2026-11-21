@@ -514,8 +514,8 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 		for (let i = msgs.length - 1; i >= 0; i--) {
 			if (msgs[i].model) return msgs[i].model;
 		}
-		return firstMsg?.model || fallbackModel || undefined;
-	}, [msgs, firstMsg?.model, fallbackModel]);
+		return firstMsg?.model || (isWorking ? fallbackModel : null) || undefined;
+	}, [msgs, firstMsg?.model, isWorking, fallbackModel]);
 	const headTs = firstMsg?.timestamp;
 
 	// 取本轮带有性能指标或耗时的最后一条助手消息

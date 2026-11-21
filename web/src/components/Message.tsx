@@ -1127,7 +1127,7 @@ export const Message = memo(function Message({
 						{messageLabel}
 					</span>
 				)}
-				{(message.model || (message.role === "assistant" ? fallbackModel : null)) && (
+				{(message.model || (streaming && message.role === "assistant" ? fallbackModel : null)) && (
 					<span className="msg-model">{message.model || fallbackModel}</span>
 				)}
 				{message.timestamp && <span className="msg-time">{formatTime(message.timestamp)}</span>}
