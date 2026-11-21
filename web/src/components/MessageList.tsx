@@ -13,7 +13,7 @@ import {
 import { flushSync } from "react-dom";
 
 import type { CSSProperties } from "react";
-import { FiArrowDown } from "react-icons/fi";
+import { FiArrowDown, FiChevronDown, FiChevronRight } from "react-icons/fi";
 import type { ClientMessage, PromptAttachment, ToolStatus, UiMessage, UiState } from "../types";
 import { Message, asText, formatTime, roleLabel } from "./Message";
 import { Markdown } from "./Markdown";
@@ -385,6 +385,28 @@ function formatWorkDuration(ms: number): string {
 	return rem ? `${min}m ${rem}s` : `${min}m`;
 }
 
+/** 判断消息是否包含实质性的思考、工具调用、图片或非空文本（排除等待首字时的空占位消息） */
+function hasSubstantiveContent(m: UiMessage): boolean {
+	if (m.role !== "assistant") return true;
+	const blocks = Array.isArray(m.content) ? m.content : [];
+	for (const b of blocks) {
+		const txt = asText(b);
+		if (txt) {
+			if (txt.text.trim().length > 0) return true;
+			continue;
+		}
+		if (b && typeof b === "object") {
+			if (b.type === "thinking") {
+				const th = (b as { thinking?: unknown }).thinking;
+				if (typeof th === "string" && th.trim().length > 0) return true;
+				continue;
+			}
+			return true;
+		}
+	}
+	return false;
+}
+
 /**
  * 将一轮的连续助手消息拆分为“中间过程 (work)”与“最终回答 (fin)”。
  * 若末条消息的最后一个非空块是 text，则将其拆分到最终回答，前置思考/工具调用留在 work 中。
@@ -412,15 +434,17 @@ function splitTurnWork(msgs: readonly UiMessage[]): {
 		break;
 	}
 	if (lastNonEmpty >= 0 && blocks[lastNonEmpty].type === "text") {
-		const work = msgs.slice(0, -1);
+		const work = msgs.slice(0, -1).filter(hasSubstantiveContent);
 		const preBlocks = blocks.slice(0, lastNonEmpty);
 		if (preBlocks.length > 0) {
-			work.push({ ...last, id: `${last.id}:work`, content: preBlocks });
+			const preMsg: UiMessage = { ...last, id: `${last.id}:work`, content: preBlocks };
+			if (hasSubstantiveContent(preMsg)) work.push(preMsg);
 		}
 		const fin: UiMessage = { ...last, content: blocks.slice(lastNonEmpty) };
 		return { work, fin, steps: work.length };
 	}
-	return { work: [...msgs], fin: null, steps: msgs.length };
+	const work = msgs.filter(hasSubstantiveContent);
+	return { work, fin: null, steps: work.length };
 }
 
 interface TurnWorkClusterProps {
@@ -429,6 +453,7 @@ interface TurnWorkClusterProps {
 	isLatestTurn: boolean;
 	turnTiming?: UiState["turnTiming"];
 	prevUserTs?: number;
+	fallbackModel?: string | null;
 	forceOpen?: boolean;
 	searchActive?: boolean;
 	renderCard: (m: UiMessage, isDenseCluster?: boolean) => ReactNode;
@@ -444,6 +469,7 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 	isLatestTurn,
 	turnTiming,
 	prevUserTs,
+	fallbackModel,
 	forceOpen = false,
 	searchActive = false,
 	renderCard,
@@ -488,8 +514,8 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 		for (let i = msgs.length - 1; i >= 0; i--) {
 			if (msgs[i].model) return msgs[i].model;
 		}
-		return firstMsg?.model;
-	}, [msgs, firstMsg?.model]);
+		return firstMsg?.model || fallbackModel || undefined;
+	}, [msgs, firstMsg?.model, fallbackModel]);
 	const headTs = firstMsg?.timestamp;
 
 	// 取本轮带有性能指标或耗时的最后一条助手消息
@@ -596,13 +622,15 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 							aria-expanded={expanded}
 							onClick={() => setManualOpen(!expanded)}
 						>
-							<span className="work-cluster-caret" aria-hidden="true">
-								{expanded ? "▾" : "▸"}
-							</span>
+							{isWorking && <span className="work-cluster-pulse" aria-hidden="true" />}
 							<span className="work-cluster-label">{durLabel || "Worked"}</span>
+							<span className="work-cluster-chevron" aria-hidden="true">
+								{expanded ? <FiChevronDown /> : <FiChevronRight />}
+							</span>
 						</button>
 					) : (
 						<div className="work-cluster-toggle is-static">
+							{isWorking && <span className="work-cluster-pulse" aria-hidden="true" />}
 							<span className="work-cluster-label">{durLabel}</span>
 						</div>
 					)}
@@ -1764,6 +1792,10 @@ export function MessageList({
 										isLatestTurn={isLatestTurn}
 										turnTiming={state.turnTiming}
 										prevUserTs={prevUserTs}
+										fallbackModel={
+											fallbackModel ??
+											(state.model ? (state.model.provider ? `${state.model.provider}/${state.model.id}` : state.model.id) : null)
+										}
 										forceOpen={isClusterPinned}
 										searchActive={searchOpen}
 										renderCard={renderMessageCard}
