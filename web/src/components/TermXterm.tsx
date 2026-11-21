@@ -224,18 +224,24 @@ export function TermXterm({
 		};
 		const onTouchEnd = (e: TouchEvent) => {
 			if (touchId === null) return;
-			if (e.touches.length > 0) {
-				touchId = null;
-				touchScrolling = false;
-				return;
+			const wasScrolling = touchScrolling;
+			touchId = null;
+			touchScrolling = false;
+			if (e.touches.length > 0) return;
+			// 移动端轻点终端区域（非滑动翻页）时，在同步用户手势内聚焦 xterm 隐藏输入框以唤起软键盘
+			if (!wasScrolling) {
+				term.focus();
+				term.textarea?.focus();
 			}
+		};
+		const onTouchCancel = () => {
 			touchId = null;
 			touchScrolling = false;
 		};
 		termEl?.addEventListener("touchstart", onTouchStart, { passive: true });
 		termEl?.addEventListener("touchmove", onTouchMove, { passive: false });
 		termEl?.addEventListener("touchend", onTouchEnd);
-		termEl?.addEventListener("touchcancel", onTouchEnd);
+		termEl?.addEventListener("touchcancel", onTouchCancel);
 
 		let ro: ResizeObserver | null = null;
 		if (typeof ResizeObserver !== "undefined") {
@@ -254,7 +260,7 @@ export function TermXterm({
 			termEl?.removeEventListener("touchstart", onTouchStart);
 			termEl?.removeEventListener("touchmove", onTouchMove);
 			termEl?.removeEventListener("touchend", onTouchEnd);
-			termEl?.removeEventListener("touchcancel", onTouchEnd);
+			termEl?.removeEventListener("touchcancel", onTouchCancel);
 			window.removeEventListener(THEME_CHANGE_EVENT, onThemeChange);
 			ro?.disconnect();
 			unregister();

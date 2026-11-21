@@ -2358,6 +2358,11 @@ export function App() {
 		setBottomTab(BOTTOM_TAB_TERMINAL);
 		setView("terminal");
 		setDrawer(null);
+		// 在用户点击打开终端的同步手势栈内直接聚焦已挂载的 xterm 隐藏输入框，以便移动端自动唤起输入法
+		const ta = document.querySelector<HTMLTextAreaElement>(
+			".term-drawer .term-pane:not(.hidden) .xterm-helper-textarea",
+		);
+		if (ta) ta.focus();
 	}, [shellTerminalCount, createShell]);
 
 	/** 源码管理是右栏的一个标签：打开（必要时展开右栏）并选中它。 */

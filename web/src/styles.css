@@ -6940,7 +6940,7 @@
 		position: absolute;
 		top: -6px;
 		left: 100%;
-		z-index: 61;
+		z-index: 100001;
 		min-width: 160px;
 		max-width: 300px;
 		padding: 6px;
