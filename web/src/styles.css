@@ -31483,6 +31483,11 @@
 		touch-action: none;
 	}
 
+	.icon-editor-body.dragging-lock {
+		overflow-y: hidden;
+		touch-action: none;
+	}
+
 	/* 右上角一键隐藏：拖到最下面的隐藏区不再必需。 */
 	.icon-editor-chip-hide {
 		position: absolute;

@@ -47,6 +47,7 @@ export function IconEditor({ slots, layout, exclude, onClose }: IconEditorProps)
 	const buckets = useMemo(() => collectIconEditItems(slots, exclude), [slots, exclude]);
 
 	const dragRef = useRef<string | null>(null);
+	const dragModeRef = useRef<"mouse" | "touch" | null>(null);
 	const dropRef = useRef<DropTarget | null>(null);
 	const bucketsRef = useRef(buckets);
 	const layoutRef = useRef(layout);
@@ -103,6 +104,7 @@ export function IconEditor({ slots, layout, exclude, onClose }: IconEditorProps)
 		const id = dragRef.current;
 		const target = dropRef.current;
 		dragRef.current = null;
+		dragModeRef.current = null;
 		dropRef.current = null;
 		setDragId(null);
 		setDrop(null);
@@ -127,25 +129,20 @@ export function IconEditor({ slots, layout, exclude, onClose }: IconEditorProps)
 	};
 
 	useEffect(() => {
-		if (!dragId) return;
+		// 触屏拖拽由 startDrag 同步挂载的 touchmove/touchend 闭环驱动，不受 touch-action 引发的 pointercancel 打断
+		if (!dragId || dragModeRef.current === "touch") return;
 		const onMove = (e: PointerEvent) => {
 			e.preventDefault();
 			const target = pointToTarget(e.clientX, e.clientY);
 			dropRef.current = target;
 			setDrop(target);
 		};
-		// 拖拽已激活时拦截原生 touchmove，防止手机浏览器把拖动接管成页面滚动
-		const onTouchMove = (e: TouchEvent) => {
-			e.preventDefault();
-		};
 		const onUp = () => commitDrop();
 		window.addEventListener("pointermove", onMove, { passive: false });
-		window.addEventListener("touchmove", onTouchMove, { passive: false });
 		window.addEventListener("pointerup", onUp);
 		window.addEventListener("pointercancel", onUp);
 		return () => {
 			window.removeEventListener("pointermove", onMove);
-			window.removeEventListener("touchmove", onTouchMove);
 			window.removeEventListener("pointerup", onUp);
 			window.removeEventListener("pointercancel", onUp);
 		};
@@ -161,43 +158,67 @@ export function IconEditor({ slots, layout, exclude, onClose }: IconEditorProps)
 		if (e.pointerType === "mouse" && e.button !== 0) return;
 		touchPressCleanupRef.current?.();
 		touchPressCleanupRef.current = null;
-		// 触屏：必须原地长按 2 秒才激活拖拽，期间移动 >8px 视为滚动列表并取消
+		// 触屏：必须原地长按 2 秒才激活拖拽，期间移动 >8px 视为滚动列表并取消；
+		// 激活后直接用 touchmove/touchend 跟踪落点并阻止默认滚动，避免 touch-action: pan-y 触发 pointercancel 中断拖拽
 		if (e.pointerType === "touch") {
-			const pointerId = e.pointerId;
 			const startX = e.clientX;
 			const startY = e.clientY;
 			const MOVE_CANCEL_PX = 8;
 			const LONG_PRESS_MS = 2000;
 			setPressingId(id);
 			let timer = 0;
+			let active = false;
 			const cleanup = () => {
 				if (timer) {
 					window.clearTimeout(timer);
 					timer = 0;
 				}
-				window.removeEventListener("pointermove", onPreMove);
-				window.removeEventListener("pointerup", onPreEnd);
-				window.removeEventListener("pointercancel", onPreEnd);
+				window.removeEventListener("touchmove", onTouchMove);
+				window.removeEventListener("touchend", onTouchEnd);
+				window.removeEventListener("touchcancel", onTouchCancel);
 				setPressingId((cur) => (cur === id ? null : cur));
 				if (touchPressCleanupRef.current === cleanup) touchPressCleanupRef.current = null;
 			};
-			const onPreMove = (ev: PointerEvent) => {
-				if (ev.pointerId !== pointerId) return;
-				if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > MOVE_CANCEL_PX) {
-					cleanup();
+			const onTouchMove = (ev: TouchEvent) => {
+				const touch = ev.touches[0];
+				if (!touch) return;
+				if (!active) {
+					if (Math.hypot(touch.clientX - startX, touch.clientY - startY) > MOVE_CANCEL_PX) {
+						cleanup();
+					}
+					return;
 				}
+				if (ev.cancelable) ev.preventDefault();
+				const target = pointToTarget(touch.clientX, touch.clientY);
+				dropRef.current = target;
+				setDrop(target);
 			};
-			const onPreEnd = (ev: PointerEvent) => {
-				if (ev.pointerId !== pointerId) return;
+			const onTouchEnd = () => {
+				const wasActive = active;
 				cleanup();
+				if (wasActive) commitDrop();
+			};
+			const onTouchCancel = () => {
+				const wasActive = active;
+				cleanup();
+				if (wasActive) {
+					// 系统中断触摸时不提交落位，直接复位状态
+					dragRef.current = null;
+					dragModeRef.current = null;
+					dropRef.current = null;
+					setDragId(null);
+					setDrop(null);
+				}
 			};
 			timer = window.setTimeout(() => {
 				timer = 0;
-				cleanup();
+				active = true;
+				setPressingId((cur) => (cur === id ? null : cur));
+				dragModeRef.current = "touch";
 				dragRef.current = id;
-				dropRef.current = null;
+				dropRef.current = pointToTarget(startX, startY);
 				setDragId(id);
-				setDrop(null);
+				setDrop(dropRef.current);
 				try {
 					navigator.vibrate?.(20);
 				} catch {
@@ -205,12 +226,13 @@ export function IconEditor({ slots, layout, exclude, onClose }: IconEditorProps)
 				}
 			}, LONG_PRESS_MS);
 			touchPressCleanupRef.current = cleanup;
-			window.addEventListener("pointermove", onPreMove, { passive: true });
-			window.addEventListener("pointerup", onPreEnd);
-			window.addEventListener("pointercancel", onPreEnd);
+			window.addEventListener("touchmove", onTouchMove, { passive: false });
+			window.addEventListener("touchend", onTouchEnd);
+			window.addEventListener("touchcancel", onTouchCancel);
 			return;
 		}
 		e.preventDefault();
+		dragModeRef.current = "mouse";
 		dragRef.current = id;
 		dropRef.current = null;
 		setDragId(id);
@@ -297,7 +319,7 @@ export function IconEditor({ slots, layout, exclude, onClose }: IconEditorProps)
 						<FiX />
 					</button>
 				</div>
-				<div className="icon-editor-body">
+				<div className={`icon-editor-body${dragId ? " dragging-lock" : ""}`}>
 					{ICON_EDIT_ZONES.map((zone) => {
 						const zoneEntries = buckets.zones[zone.slot] ?? [];
 						const visible = visibleZoneEntries(zoneEntries);
