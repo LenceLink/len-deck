@@ -2280,6 +2280,19 @@ export const LeftPanel = memo(function LeftPanel({
 						panelSend({ type: "delete_session", path: s.path });
 					})}
 				{renderInlineEntries(historyRowEntries, "lp-slot-sessions")}
+				<button
+					type="button"
+					className="lp-row-more-btn"
+					title={t("more")}
+					aria-label={t("more")}
+					onClick={(e) => {
+						e.stopPropagation();
+						const r = e.currentTarget.getBoundingClientRect();
+						showSessionMenu(r.left, r.bottom + 4, { id: s.path, kind: "history", label: rawTitle, pinned: s.pinned });
+					}}
+				>
+					…
+				</button>
 			</div>
 		);
 	};
@@ -2828,6 +2841,19 @@ export const LeftPanel = memo(function LeftPanel({
 					);
 				})()}
 				{renderInlineEntries(runningRowEntries, "lp-slot-sessions")}
+				<button
+					type="button"
+					className="lp-row-more-btn"
+					title={t("more")}
+					aria-label={t("more")}
+					onClick={(e) => {
+						e.stopPropagation();
+						const r = e.currentTarget.getBoundingClientRect();
+						showSessionMenu(r.left, r.bottom + 4, { id: c.id, kind: "running", label: c.title });
+					}}
+				>
+					…
+				</button>
 			</div>
 		);
 	};
@@ -3326,6 +3352,19 @@ export const LeftPanel = memo(function LeftPanel({
 														label: dispName,
 													})}
 												</div>
+												<button
+													type="button"
+													className="lp-row-more-btn"
+													title={t("more")}
+													aria-label={t("more")}
+													onClick={(e) => {
+														e.stopPropagation();
+														const r = e.currentTarget.getBoundingClientRect();
+														openProjectMenuAt(r.left, r.bottom + 4, p);
+													}}
+												>
+													…
+												</button>
 											</div>
 
 											{}

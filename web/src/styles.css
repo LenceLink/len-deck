@@ -40743,3 +40743,30 @@
 		opacity: 1;
 	}
 }
+
+/* 左栏项目行/会话行最右侧「…」菜单按钮（点击直接调出上下文菜单） */
+.lp-row-more-btn {
+	flex: 0 0 auto;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	margin-left: 2px;
+	padding: 0;
+	border: none;
+	border-radius: 6px;
+	background: transparent;
+	color: var(--text-muted);
+	font-size: 16px;
+	line-height: 1;
+	letter-spacing: 1px;
+	cursor: pointer;
+	opacity: 0.72;
+}
+.lp-row-more-btn:hover,
+.lp-row-more-btn:active {
+	opacity: 1;
+	color: var(--text);
+	background: var(--bg-hover, rgba(127, 127, 127, 0.14));
+}
