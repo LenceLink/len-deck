@@ -1545,12 +1545,15 @@ export function TopBar({
 		const dragged = (uiPrimary ?? []).find((x) => x.id === dragId);
 		if (!dragged || (hit.entry.align ?? "start") !== (dragged.align ?? "start")) return;
 		const rect = hit.el.getBoundingClientRect();
-		const before =
+		let before =
 			clientY < rect.top + rect.height * 0.25
 				? true
 				: clientY > rect.bottom - rect.height * 0.25
 					? false
 					: clientX < rect.left + rect.width / 2;
+		// 左侧工作树/历史按钮固定最左，右侧文件列表按钮固定最右，禁止把其他图标插到它们外侧
+		if (hit.entry.id === "host:history" && before) before = false;
+		if (hit.entry.id === "host:files" && !before) before = true;
 		const prev = dropHintRef.current;
 		if (prev?.id === hit.entry.id && prev.before === before) return;
 		dropHintRef.current = { id: hit.entry.id, before };
@@ -1564,6 +1567,8 @@ export function TopBar({
 		if ((e.target as Element).closest?.("input, select, textarea, [contenteditable='true']")) return;
 		const hit = topbarDragNode(e.target);
 		if (!hit) return;
+		// 左侧工作树/历史与右侧文件列表固定在顶栏两端，不允许拖动它们本身
+		if (hit.entry.id === "host:history" || hit.entry.id === "host:files") return;
 		const press = {
 			id: hit.entry.id,
 			el: hit.el,

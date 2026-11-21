@@ -1826,6 +1826,25 @@ function placeTopbarPluginViews(entries: WorkingEntry[], rank: RankMap): Working
 	return [...rest.slice(0, insertAt), ...unrankedViews, ...rest.slice(insertAt)];
 }
 
+/** 顶栏左右两端固定项：左侧工作树/历史按钮始终最左，右侧文件列表按钮始终最右。 */
+function pinTopbarEdges(entries: WorkingEntry[]): WorkingEntry[] {
+	const head: WorkingEntry[] = [];
+	const middle: WorkingEntry[] = [];
+	const tail: WorkingEntry[] = [];
+	for (const entry of entries) {
+		if (entry.id === "host:history") {
+			entry.align = "start";
+			head.push(entry);
+		} else if (entry.id === "host:files") {
+			entry.align = "end";
+			tail.push(entry);
+		} else {
+			middle.push(entry);
+		}
+	}
+	return [...head, ...middle, ...tail];
+}
+
 export function buildUiSlots(
 	plugins: UiPluginInfo[],
 	opts: {
@@ -2036,7 +2055,7 @@ export function buildUiSlots(
 	const out = {} as Record<UiSlotId, UiSlotEntry[]>;
 	for (const id of SLOT_IDS) {
 		const sorted = sortEntries(buckets.get(id) ?? [], rank);
-		const placed = id === "topbar.primary" ? placeTopbarPluginViews(sorted, rank) : sorted;
+		const placed = id === "topbar.primary" ? pinTopbarEdges(placeTopbarPluginViews(sorted, rank)) : sorted;
 		const resolved = applyUiSlotCardinality(placed, uiSlotCardinality(id));
 		if (resolved.winner && resolved.conflicts.length > 0) {
 			for (const conflict of resolved.conflicts) {
