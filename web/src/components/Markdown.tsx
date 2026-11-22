@@ -233,8 +233,8 @@ function MdCode({ node: _node, className, children, ...rest }: JSX.IntrinsicElem
 			const clean = raw.replace(/:(\d+)(?::\d+)?$/, "");
 			if (isOpenablePathText(clean)) {
 				return (
-					<button
-						type="button"
+					<a
+						href={`pi-path://${encodeURIComponent(clean)}`}
 						className="path-pill-code"
 						title={(isZh ? "点击打开文件或目录: " : "Click to open file or folder: ") + clean}
 						onClick={(e) => {
@@ -244,7 +244,7 @@ function MdCode({ node: _node, className, children, ...rest }: JSX.IntrinsicElem
 						}}
 					>
 						<code {...rest}>{children}</code>
-					</button>
+					</a>
 				);
 			}
 		}
@@ -272,8 +272,8 @@ function MdLink({ node: _node, href, children, ...rest }: JSX.IntrinsicElements[
 			path = rawPath;
 		}
 		return (
-			<button
-				type="button"
+			<a
+				href={`pi-path://${encodeURIComponent(path)}`}
 				className="path-pill"
 				title={(isZh ? "点击打开: " : "Click to open: ") + path}
 				onClick={(e) => {
@@ -283,7 +283,7 @@ function MdLink({ node: _node, href, children, ...rest }: JSX.IntrinsicElements[
 				}}
 			>
 				{children}
-			</button>
+			</a>
 		);
 	}
 	if (target.startsWith("pi-file://")) {
