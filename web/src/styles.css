@@ -30135,7 +30135,13 @@
 	}
 
 	@media (max-width: 640px) {
+		.msg-meta {
+			flex-wrap: wrap;
+			row-gap: 2px;
+		}
 		.msg-model {
+			order: 10;
+			flex: 0 0 100%;
 			max-width: none;
 			white-space: normal;
 			overflow-wrap: anywhere;
