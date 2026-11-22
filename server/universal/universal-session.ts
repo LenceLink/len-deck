@@ -2756,9 +2756,20 @@ export class UniversalSession implements DispatchSession {
 				this.flushSnapshot();
 				return;
 			}
+			const targetMsg = conv.messages[idx];
+			let targetMsgText = "";
+			if (Array.isArray(targetMsg?.content)) {
+				targetMsgText = targetMsg.content
+					.filter((b): b is { type: "text"; text: string } => b?.type === "text" && typeof b.text === "string")
+					.map((b) => b.text)
+					.join("\n")
+					.trim();
+			}
 			const reverted = await this.driver.revertToTurn(conv.driverSessionId, {
 				messageId,
 				userTurnIndex,
+				messageTimestamp: typeof targetMsg?.timestamp === "number" ? targetMsg.timestamp : undefined,
+				messageText: targetMsgText || undefined,
 			});
 			if (!reverted.ok) {
 				const reason = reverted.reason || "未知错误";

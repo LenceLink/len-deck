@@ -360,7 +360,10 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	/**
 	 * 从 transcript.jsonl 解析目标 USER_INPUT 的 step_index，并计算需回滚到的前一步索引
 	 */
-	private resolveRevertStepIndex(sessionId: string, options: { messageId: string; userTurnIndex: number }): number | null {
+	private resolveRevertStepIndex(
+		sessionId: string,
+		options: { messageId: string; userTurnIndex: number; messageTimestamp?: number; messageText?: string },
+	): number | null {
 		const transcriptPath = join(
 			homedir(),
 			".gemini",
@@ -378,17 +381,32 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		} catch {
 			return null;
 		}
-		const stepMap = new Map<number, { step_index: number; type?: string }>();
+		const extractUserRequestBody = (content: string): string => {
+			const m = /<USER_REQUEST>\r?\n([\s\S]*?)\r?\n<\/USER_REQUEST>/.exec(content);
+			return (m ? m[1] : content).trim();
+		};
+		const stepMap = new Map<number, { step_index: number; type?: string; createdAtMs?: number; userText?: string }>();
 		for (const line of raw.split("\n")) {
 			const trimmed = line.trim();
 			if (!trimmed) continue;
 			try {
-				const parsed = JSON.parse(trimmed) as { step_index?: unknown; type?: unknown };
+				const parsed = JSON.parse(trimmed) as {
+					step_index?: unknown;
+					type?: unknown;
+					created_at?: unknown;
+					content?: unknown;
+				};
 				if (typeof parsed.step_index === "number" && Number.isFinite(parsed.step_index)) {
 					if (!stepMap.has(parsed.step_index)) {
+						const createdAtMs =
+							typeof parsed.created_at === "string" ? Date.parse(parsed.created_at) : Number.NaN;
+						const userText =
+							typeof parsed.content === "string" ? extractUserRequestBody(parsed.content) : undefined;
 						stepMap.set(parsed.step_index, {
 							step_index: parsed.step_index,
 							type: typeof parsed.type === "string" ? parsed.type : undefined,
+							createdAtMs: Number.isFinite(createdAtMs) ? createdAtMs : undefined,
+							userText,
 						});
 					}
 				}
@@ -402,11 +420,52 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		if (userInputs.length === 0) return null;
 
 		let target: { step_index: number } | undefined;
+		// 1. 优先匹配历史同步下来的 agy-u-<step_index> ID
 		const idMatch = /^agy-u-(\d+)$/.exec(options.messageId || "");
 		if (idMatch) {
 			const targetStep = Number.parseInt(idMatch[1], 10);
 			target = userInputs.find((entry) => entry.step_index === targetStep);
 		}
+		// 2. 针对新发送消息 (u-<ts>-<rand>) 或序号错位的长会话：按文本内容与时间戳精确匹配
+		let targetTs = typeof options.messageTimestamp === "number" && Number.isFinite(options.messageTimestamp)
+			? options.messageTimestamp
+			: Number.NaN;
+		if (!Number.isFinite(targetTs)) {
+			const tsMatch = /^u-(\d{10,15})-/.exec(options.messageId || "");
+			if (tsMatch) targetTs = Number.parseInt(tsMatch[1], 10);
+		}
+		const normText = options.messageText?.trim();
+		if (!target && normText) {
+			const textMatches = userInputs.filter((entry) => entry.userText === normText);
+			if (textMatches.length === 1) {
+				target = textMatches[0];
+			} else if (textMatches.length > 1) {
+				if (Number.isFinite(targetTs)) {
+					target = textMatches.reduce((best, cur) => {
+						const bestDiff = best.createdAtMs !== undefined ? Math.abs(best.createdAtMs - targetTs) : Infinity;
+						const curDiff = cur.createdAtMs !== undefined ? Math.abs(cur.createdAtMs - targetTs) : Infinity;
+						return curDiff < bestDiff ? cur : best;
+					});
+				} else {
+					target = textMatches[textMatches.length - 1];
+				}
+			}
+		}
+		// 3. 纯附件等无文本消息：按时间戳近邻匹配（30 秒容差）
+		if (!target && Number.isFinite(targetTs)) {
+			let bestEntry: (typeof userInputs)[number] | undefined;
+			let bestDiff = 30_000;
+			for (const entry of userInputs) {
+				if (entry.createdAtMs === undefined) continue;
+				const diff = Math.abs(entry.createdAtMs - targetTs);
+				if (diff <= bestDiff) {
+					bestDiff = diff;
+					bestEntry = entry;
+				}
+			}
+			target = bestEntry;
+		}
+		// 4. 最后回退按 userTurnIndex 索引匹配
 		if (!target && options.userTurnIndex >= 0 && options.userTurnIndex < userInputs.length) {
 			target = userInputs[options.userTurnIndex];
 		}
@@ -519,7 +578,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	 */
 	override async revertToTurn(
 		sessionId: string,
-		options: { messageId: string; userTurnIndex: number },
+		options: { messageId: string; userTurnIndex: number; messageTimestamp?: number; messageText?: string },
 	): Promise<{ ok: boolean; reason?: string }> {
 		if (!sessionId) {
 			return { ok: false, reason: "缺少 sessionId" };
