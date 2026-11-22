@@ -1273,6 +1273,7 @@ export class UniversalSession implements DispatchSession {
 				onToolStart: (callId: string, toolName: string, args: Record<string, unknown>) => {
 					const sm = turn.streamingMessage;
 					if (!sm) return;
+					this.markFirstToken(turn, conv, Date.now());
 					this.pauseStreamGenTiming(turn, conv);
 					const usageUpdated = this.refreshLiveRequestUsage(turn, conv, true);
 					if (!usageUpdated && conv.engine === "agy-acp") {
@@ -1426,6 +1427,27 @@ export class UniversalSession implements DispatchSession {
 	}
 
 	/**
+	 * 锁定本轮首个模型响应到达时间（首段 thinking/text delta 或首个 tool_call 均计入 TTFT）
+	 */
+	private markFirstToken(
+		turn: NonNullable<UniversalSession["turn"]>,
+		conv: UniversalConversation,
+		nowTs: number,
+	): void {
+		if (!turn || turn.firstTokenAt) return;
+		turn.firstTokenAt = nowTs;
+		if (this.streamingMessage && !this.streamingMessage.firstTokenAt) {
+			this.streamingMessage.firstTokenAt = nowTs;
+		}
+		if (conv.turnTiming && !conv.turnTiming.firstTokenAt) {
+			conv.turnTiming.firstTokenAt = nowTs;
+			if (typeof conv.turnTiming.startedAt === "number") {
+				conv.turnTiming.ttftMs = Math.max(0, nowTs - conv.turnTiming.startedAt);
+			}
+		}
+	}
+
+	/**
 	 * 记录流式 delta 到达时的首字时间戳与当前纯生成段时长（扣除工具等待与中间网络排队）
 	 */
 	private recordStreamDeltaTiming(
@@ -1435,18 +1457,7 @@ export class UniversalSession implements DispatchSession {
 	): void {
 		if (!turn || !delta) return;
 		const nowTs = Date.now();
-		if (!turn.firstTokenAt) {
-			turn.firstTokenAt = nowTs;
-			if (this.streamingMessage && !this.streamingMessage.firstTokenAt) {
-				this.streamingMessage.firstTokenAt = nowTs;
-			}
-			if (conv.turnTiming && !conv.turnTiming.firstTokenAt) {
-				conv.turnTiming.firstTokenAt = nowTs;
-				if (typeof conv.turnTiming.startedAt === "number") {
-					conv.turnTiming.ttftMs = Math.max(0, nowTs - conv.turnTiming.startedAt);
-				}
-			}
-		}
+		this.markFirstToken(turn, conv, nowTs);
 		turn.streamChunkCount += 1;
 		if (turn.segStartAt == null) {
 			turn.segStartAt = nowTs;
