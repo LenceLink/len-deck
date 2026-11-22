@@ -1,5 +1,4 @@
 import { startTurnTiming, finishTurnTiming } from "../turn-timing.js";
-import { estimateTextTokens } from "../context-budget.js";
 import { normalizeQuickAskSettings } from "../quick-ask-settings.js";
 import { normalizeBotDraftSettings } from "../bot-draft-settings.js";
 import { captureQuickAskConversation } from "../quick-ask-context.js";
@@ -50,7 +49,7 @@ import {
 	collectAgyWakeupMessages,
 	findAgyTurnWatermark,
 	findAgyConversationWorkspaces,
-	findLatestAgyStepUsage,
+	findAgyTurnLiveUsage,
 	getAgyTranscriptPath,
 } from "./agy-session-sync.js";
 import { computeConversationCost, subscribeModelPricingChanges } from "./model-pricing.js";
@@ -201,7 +200,6 @@ export class UniversalSession implements DispatchSession {
 		pendingToolResults: UiMessage[];
 		steeringQueue: SteeringQueueItem[];
 		lastUsageCheckAt?: number;
-		lastLiveMetricsAt?: number;
 	} | null = null;
 	/** 跨项目切换时暂存的后台运行中轮次（key = normalizePathKey(cwd)），切回原项目时可无缝续上实时流 */
 	// 后台运行中的会话轮次表（按 conv.id 索引），支持同项目多会话及跨项目切换时保活不中断
@@ -1459,21 +1457,7 @@ export class UniversalSession implements DispatchSession {
 		}
 		if (conv.turnTiming) {
 			conv.turnTiming.inToolWait = false;
-			const activeGenMs = turn.activeGenMs + Math.max(0, nowTs - turn.segStartAt);
-			conv.turnTiming.activeGenMs = activeGenMs;
-			// 节流刷新流式实时输出速率与最新请求缓存率，并触发 snapshot 同步给前端工作簇
-			if (typeof turn.lastLiveMetricsAt !== "number" || nowTs - turn.lastLiveMetricsAt >= 400) {
-				turn.lastLiveMetricsAt = nowTs;
-				const estOutTok = estimateTextTokens(turn.streamingText) + estimateTextTokens(turn.streamingThinking);
-				if (activeGenMs >= 300 && estOutTok > 0) {
-					conv.turnTiming.outputTokens = estOutTok;
-					conv.turnTiming.tokensPerSec = Number(((estOutTok * 1000) / activeGenMs).toFixed(1));
-				}
-				this.refreshLiveRequestUsage(turn, conv);
-				if (this.turn === turn && this.activeConvId === conv.id) {
-					this.scheduleThrottledSnapshot();
-				}
-			}
+			conv.turnTiming.activeGenMs = turn.activeGenMs + Math.max(0, nowTs - turn.segStartAt);
 		}
 	}
 
@@ -1512,8 +1496,9 @@ export class UniversalSession implements DispatchSession {
 			return false;
 		}
 		turn.lastUsageCheckAt = now;
-		const stepUsage = findLatestAgyStepUsage(sessionId);
-		if (!stepUsage) return false;
+		const live = findAgyTurnLiveUsage(sessionId);
+		if (!live) return false;
+		const stepUsage = live.latest;
 		const nextUsage = {
 			inputTokens: stepUsage.inputTokens ?? 0,
 			outputTokens: stepUsage.outputTokens ?? 0,
@@ -1521,13 +1506,22 @@ export class UniversalSession implements DispatchSession {
 			cacheWriteTokens: stepUsage.cacheWriteTokens ?? 0,
 		};
 		const prev = conv.turnTiming.lastRequestUsage;
-		if (
-			prev &&
-			prev.inputTokens === nextUsage.inputTokens &&
-			prev.outputTokens === nextUsage.outputTokens &&
-			prev.cacheReadTokens === nextUsage.cacheReadTokens &&
-			prev.cacheWriteTokens === nextUsage.cacheWriteTokens
-		) {
+		const usageChanged =
+			!prev ||
+			prev.inputTokens !== nextUsage.inputTokens ||
+			prev.outputTokens !== nextUsage.outputTokens ||
+			prev.cacheReadTokens !== nextUsage.cacheReadTokens ||
+			prev.cacheWriteTokens !== nextUsage.cacheWriteTokens;
+		let speedChanged = false;
+		if (live.turnOutputTokens > 0 && turn.activeGenMs >= 250) {
+			const nextTps = Number(((live.turnOutputTokens * 1000) / turn.activeGenMs).toFixed(1));
+			if (conv.turnTiming.outputTokens !== live.turnOutputTokens || conv.turnTiming.tokensPerSec !== nextTps) {
+				conv.turnTiming.outputTokens = live.turnOutputTokens;
+				conv.turnTiming.tokensPerSec = nextTps;
+				speedChanged = true;
+			}
+		}
+		if (!usageChanged && !speedChanged) {
 			return false;
 		}
 		conv.turnTiming.lastRequestUsage = nextUsage;
