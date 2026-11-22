@@ -171,7 +171,8 @@ export function BarItem({
 		const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
 		return () => window.clearInterval(timer);
 	}, [entry.id, timingRunning, timing?.startedAt]);
-	const costDisplay = useFormattedCost(stats?.cost ?? 0);
+	const costDisplay = useFormattedCost(stats?.cost ?? 0, { fixedDigits: 2 });
+	const costDetailDisplay = useFormattedCost(stats?.cost ?? 0);
 	// 插件写入的底栏状态（`host:quota`）：在顶部无条件订阅，branch 里只读
 	const footerStatus = useFooterStatus();
 	// 底栏状态槽的跟随浮层：外壳、定位、关闭归宿主，内容由插件画（见 FooterSlotPopover）
@@ -548,7 +549,7 @@ export function BarItem({
 			}
 			if (quota?.action) onUiAction?.({ ...entry, action: quota.action, source: `plugin:${quota.pluginId ?? ""}` });
 		};
-		const costText = `${costDisplay.symbol ?? ""}${costDisplay.value}`;
+		const costText = `${costDetailDisplay.symbol ?? ""}${costDetailDisplay.value}`;
 		return (
 			<span
 				className={`bar-item status-item status-cost bar-item-cost${isZero ? " is-zero" : ""}${custom ? " has-name" : ""}`}
