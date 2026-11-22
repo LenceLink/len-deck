@@ -40849,3 +40849,33 @@
 	color: var(--text);
 	background: var(--bg-hover, rgba(127, 127, 127, 0.14));
 }
+
+/* 底栏金额点击触发器与 Token 明细面板配色 */
+.cost-usage-trigger {
+	appearance: none;
+	border: 0;
+	background: transparent;
+	padding: 0;
+	margin: 0;
+	font: inherit;
+	color: inherit;
+	display: inline-flex;
+	align-items: center;
+	gap: 3px;
+	cursor: pointer;
+}
+.cost-usage-panel [data-cost-row="totalInput"] {
+	--context-color: var(--blue);
+}
+.cost-usage-panel [data-cost-row="uncached"] {
+	--context-color: var(--amber);
+}
+.cost-usage-panel [data-cost-row="cacheRead"] {
+	--context-color: var(--green);
+}
+.cost-usage-panel [data-cost-row="cacheWrite"] {
+	--context-color: var(--plugin-purple);
+}
+.cost-usage-panel [data-cost-row="output"] {
+	--context-color: var(--text-dim);
+}

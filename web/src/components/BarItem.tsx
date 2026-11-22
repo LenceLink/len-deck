@@ -49,6 +49,7 @@ import { BROWSER_PAGE_TOOL_NAME } from "../../../server/tool-manager.js";
 import { EnginePicker } from "./EnginePicker";
 import { NativeCliCreateEntry } from "./NativeCliCreateModal";
 import { ContextUsage } from "./ContextUsage";
+import { CostUsage } from "./CostUsage";
 import { formatTokens } from "../format-tokens";
 
 export type ViewName =
@@ -547,6 +548,7 @@ export function BarItem({
 			}
 			if (quota?.action) onUiAction?.({ ...entry, action: quota.action, source: `plugin:${quota.pluginId ?? ""}` });
 		};
+		const costText = `${costDisplay.symbol ?? ""}${costDisplay.value}`;
 		return (
 			<span
 				className={`bar-item status-item status-cost bar-item-cost${isZero ? " is-zero" : ""}${custom ? " has-name" : ""}`}
@@ -555,9 +557,11 @@ export function BarItem({
 				onContextMenu={handleContextMenu}
 				data-bar-item={id}
 			>
-				{custom ? <span className="bar-item-text">{custom}</span> : null}
-				{costDisplay.symbol ? <span className="bar-item-char">{costDisplay.symbol}</span> : null}
-				<span className="bar-item-text">{costDisplay.value}</span>
+				<CostUsage tokens={stats?.tokens} costLabel={costText} bar={bar} title={costTip}>
+					{custom ? <span className="bar-item-text">{custom}</span> : null}
+					{costDisplay.symbol ? <span className="bar-item-char">{costDisplay.symbol}</span> : null}
+					<span className="bar-item-text">{costDisplay.value}</span>
+				</CostUsage>
 				{quota ? (
 					<span
 						ref={footerSlotRef}
