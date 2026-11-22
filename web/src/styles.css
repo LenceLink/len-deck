@@ -40616,6 +40616,7 @@
 	text-decoration: underline solid color-mix(in srgb, var(--accent) 75%, transparent);
 	text-underline-offset: 3px;
 	text-decoration-thickness: 1px;
+	text-decoration-skip-ink: none;
 	overflow-wrap: anywhere;
 	word-break: break-all;
 	transition:
@@ -40646,6 +40647,7 @@
 	text-decoration: underline solid color-mix(in srgb, var(--accent) 75%, transparent);
 	text-underline-offset: 3px;
 	text-decoration-thickness: 1px;
+	text-decoration-skip-ink: none;
 	transition:
 		background-color 0.12s,
 		text-decoration-color 0.12s;
