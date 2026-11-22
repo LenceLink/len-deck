@@ -47,7 +47,7 @@ import { SearchBar } from "./SearchBar";
 import { useChatScroll } from "./use-chat-scroll";
 import { EmptyTemplateCards } from "./PromptTemplates";
 import { renderSlotToolbar } from "../slot-toolbar";
-import { useI18n, useT } from "../i18n";
+import { useT } from "../i18n";
 import { cacheMetrics } from "../cache-stats";
 import { isExportableMessage, setExportMessageCatalog, useExportImage } from "../export-image-state";
 import { SaveImageDialog } from "./SaveImageDialog";
@@ -491,8 +491,6 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 	renderCard,
 }: TurnWorkClusterProps) {
 	const t = useT();
-	const { locale } = useI18n();
-	const isZh = locale.startsWith("zh");
 	const [manualOpen, setManualOpen] = useState<boolean | null>(null);
 	const prevWorkingRef = useRef(isWorking);
 	useEffect(() => {
@@ -637,15 +635,15 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 					: null;
 
 		const parts: string[] = [];
-		if (tpsRaw !== null) parts.push(`${tpsRaw} tok/s`);
+		if (tpsRaw !== null) parts.push(`${tpsRaw} t/s`);
 		if (ttftRaw !== null) parts.push(`TTFT ${(ttftRaw / 1000).toFixed(1)}s`);
-		if (cacheHitRate !== null) parts.push(`${isZh ? "缓存" : "Cache"} ${(cacheHitRate * 100).toFixed(1)}%`);
+		if (cacheHitRate !== null) parts.push(`c${(cacheHitRate * 100).toFixed(1)}%`);
 		if (parts.length > 0) return parts.join(" · ");
 		if (isWorking && useLiveTiming && typeof turnTiming.firstTokenAt !== "number") {
 			return "等待首字…";
 		}
 		return "";
-	}, [isLatestTurn, turnTiming, metricMsg, cacheHitRate, isZh, isWorking]);
+	}, [isLatestTurn, turnTiming, metricMsg, cacheHitRate, isWorking]);
 
 	const isDenseWork = split.work.length >= 4;
 
