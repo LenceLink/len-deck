@@ -291,6 +291,7 @@ const PRESET_FIELD_KINDS = {
 	thinkingTranslateModel: "nullableString",
 	billionContextEnabled: "bool",
 	agyReviewAutoApprove: "bool",
+	agyNativeRollback: "bool",
 	toolImagesEnabled: "bool",
 	keepRecentMessages: "number",
 	reversePagination: "bool",

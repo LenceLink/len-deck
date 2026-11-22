@@ -550,6 +550,7 @@ export class SettingsService {
 				mergeWorkCluster: this.settings.mergeWorkCluster ?? true,
 				billionContextEnabled: Boolean(this.settings.billionContextEnabled),
 				agyReviewAutoApprove: Boolean(this.settings.agyReviewAutoApprove),
+				agyNativeRollback: Boolean(this.settings.agyNativeRollback),
 				toolImagesEnabled: this.settings.toolImagesEnabled ?? true,
 				keepRecentMessages: normalizeKeepRecentMessages(this.settings.keepRecentMessages),
 				reversePagination: this.settings.reversePagination ?? false,
@@ -700,6 +701,7 @@ export class SettingsService {
 		mergeWorkCluster?: boolean;
 		billionContextEnabled?: boolean;
 		agyReviewAutoApprove?: boolean;
+		agyNativeRollback?: boolean;
 		toolImagesEnabled?: boolean;
 		keepRecentMessages?: number;
 		reversePagination?: boolean;
@@ -906,6 +908,9 @@ export class SettingsService {
 		}
 		if (partial.agyReviewAutoApprove !== undefined) {
 			next.agyReviewAutoApprove = Boolean(partial.agyReviewAutoApprove);
+		}
+		if (partial.agyNativeRollback !== undefined) {
+			next.agyNativeRollback = Boolean(partial.agyNativeRollback);
 		}
 		if (partial.toolImagesEnabled !== undefined) {
 			next.toolImagesEnabled = partial.toolImagesEnabled;

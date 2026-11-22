@@ -976,6 +976,7 @@ export function handleSettingsMessage(
 				thinkingTranslateModel: msg.thinkingTranslateModel,
 				billionContextEnabled: msg.billionContextEnabled,
 				agyReviewAutoApprove: msg.agyReviewAutoApprove,
+				agyNativeRollback: msg.agyNativeRollback,
 				quickAskThinking: msg.quickAskThinking,
 				botDraftModel: msg.botDraftModel,
 				botDraftThinking: msg.botDraftThinking,

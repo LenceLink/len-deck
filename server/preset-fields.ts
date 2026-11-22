@@ -94,6 +94,7 @@ export const PRESET_FIELD_GROUPS = {
 		"thinkingTranslateModel",
 		"billionContextEnabled",
 		"agyReviewAutoApprove",
+		"agyNativeRollback",
 		"toolImagesEnabled",
 		"keepRecentMessages",
 		"reversePagination",
@@ -570,6 +571,12 @@ export const PRESET_FIELD_META = {
 		labelEn: "Auto-Approve in Review Mode",
 		hintZh: "用于跳过内部的安全检查，加快工具调用速度",
 		hintEn: "Skip internal safety checks to speed up tool calls",
+	},
+	agyNativeRollback: {
+		labelZh: "启用 agy 原生回滚（实验性）",
+		labelEn: "Enable Native agy Rollback (Experimental)",
+		hintZh: "开启后编辑/重问消息时尝试调用 agy 原生回滚接口保留前缀缓存；关闭或失败时自动退回重建上下文模式（默认关闭）",
+		hintEn: "Try native agy rollback on message edit to preserve prefix cache; falls back to rebuilt context on failure or when off",
 	},
 	toolImagesEnabled: {
 		labelZh: "工具调用图片渲染",

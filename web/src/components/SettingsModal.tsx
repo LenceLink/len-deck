@@ -526,6 +526,7 @@ interface SettingsPatch extends QuickAskPatch, BotDraftPatch {
 	thinkingTranslateModel?: string | null;
 	billionContextEnabled?: boolean;
 	agyReviewAutoApprove?: boolean;
+	agyNativeRollback?: boolean;
 	toolImagesEnabled?: boolean;
 	keepRecentMessages?: number;
 	reversePagination?: boolean;
@@ -4383,6 +4384,17 @@ function LoadedSettingsModal({
 									}
 									enabled={settings.agyReviewAutoApprove ?? false}
 									onToggle={() => setPartial({ agyReviewAutoApprove: !(settings.agyReviewAutoApprove ?? false) })}
+								/>
+								{/* 原生无损回滚（紧跟 agyReviewAutoApprove 下方） */}
+								<ToggleRow
+									title={isZhLocale(locale) ? "启用 agy 原生回滚（实验性）" : "Enable Native agy Rollback (Experimental)"}
+									tip={
+										isZhLocale(locale)
+											? "开启后编辑/重问消息时尝试调用 agy 原生回滚接口保留前缀缓存；关闭或失败时自动退回重建上下文模式（默认关闭）"
+											: "Try native agy rollback on message edit to preserve prefix cache; falls back to rebuilt context on failure or when off"
+									}
+									enabled={settings.agyNativeRollback ?? false}
+									onToggle={() => setPartial({ agyNativeRollback: !(settings.agyNativeRollback ?? false) })}
 								/>
 								{/* 聊天字号设置 */}
 								<div className="set-field" style={{ marginTop: 8, marginBottom: 8 }}>

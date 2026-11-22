@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import {
 	copyFileSync,
 	existsSync,
@@ -7,6 +7,7 @@ import {
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	readlinkSync,
 	rmSync,
 	symlinkSync,
 	writeFileSync,
@@ -259,6 +260,11 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	activeProxyKey = "";
 	activeReviewAutoApprove = false;
 	unregisterProxyDriver: (() => void) | null = null;
+	// 缓存当前常驻 agy acp 进程的 ConnectRPC 明文 HTTP 端口，避免每次回滚重复探测
+	private connectRpcPid: number | null = null;
+	private connectRpcPort: number | null = null;
+	// 在 session/load 刷新游标期间静默抑制对应 sessionId 的历史消息重放通知
+	private suppressReplaySessionIds = new Set<string>();
 
 	constructor(cwd: string, options: AgyDriverOptions = {}) {
 		super(cwd);
@@ -348,6 +354,221 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		if (this.currentModel !== next) {
 			this.currentModel = next;
 			this.lastContextWindow = 0;
+		}
+	}
+
+	/**
+	 * 从 transcript.jsonl 解析目标 USER_INPUT 的 step_index，并计算需回滚到的前一步索引
+	 */
+	private resolveRevertStepIndex(sessionId: string, options: { messageId: string; userTurnIndex: number }): number | null {
+		const transcriptPath = join(
+			homedir(),
+			".gemini",
+			"antigravity-cli",
+			"brain",
+			sessionId,
+			".system_generated",
+			"logs",
+			"transcript.jsonl",
+		);
+		if (!existsSync(transcriptPath)) return null;
+		let raw = "";
+		try {
+			raw = readFileSync(transcriptPath, "utf8");
+		} catch {
+			return null;
+		}
+		const stepMap = new Map<number, { step_index: number; type?: string }>();
+		for (const line of raw.split("\n")) {
+			const trimmed = line.trim();
+			if (!trimmed) continue;
+			try {
+				const parsed = JSON.parse(trimmed) as { step_index?: unknown; type?: unknown };
+				if (typeof parsed.step_index === "number" && Number.isFinite(parsed.step_index)) {
+					if (!stepMap.has(parsed.step_index)) {
+						stepMap.set(parsed.step_index, {
+							step_index: parsed.step_index,
+							type: typeof parsed.type === "string" ? parsed.type : undefined,
+						});
+					}
+				}
+			} catch {
+				// 忽略单行损坏的 JSON
+			}
+		}
+		const userInputs = Array.from(stepMap.values())
+			.sort((a, b) => a.step_index - b.step_index)
+			.filter((entry) => entry.type === "USER_INPUT");
+		if (userInputs.length === 0) return null;
+
+		let target: { step_index: number } | undefined;
+		const idMatch = /^agy-u-(\d+)$/.exec(options.messageId || "");
+		if (idMatch) {
+			const targetStep = Number.parseInt(idMatch[1], 10);
+			target = userInputs.find((entry) => entry.step_index === targetStep);
+		}
+		if (!target && options.userTurnIndex >= 0 && options.userTurnIndex < userInputs.length) {
+			target = userInputs[options.userTurnIndex];
+		}
+		if (!target || target.step_index <= 0) return null;
+		return target.step_index - 1;
+	}
+
+	/**
+	 * 枚举指定进程（及可选子进程）正在监听的本地 TCP 端口
+	 */
+	private listListeningPortsForPid(pid: number): number[] {
+		const ports = new Set<number>();
+		if (process.platform === "linux") {
+			// 优先通过 ss -tlnp 精确匹配进程 PID
+			try {
+				const out = execFileSync("ss", ["-tlnp"], { encoding: "utf8", timeout: 2000 });
+				for (const line of out.split("\n")) {
+					if (!line.includes(`pid=${pid},`) && !line.includes(`pid=${pid})`)) continue;
+					const m = /(?:127\.0\.0\.1|0\.0\.0\.0|\*|\[::1?\]):(\d+)\b/.exec(line);
+					if (m) {
+						const port = Number.parseInt(m[1], 10);
+						if (port > 0 && port <= 65535) ports.add(port);
+					}
+				}
+			} catch {}
+			// 若 ss 不可用或未命中，兜底读取 /proc/<pid>/fd socket inode 并匹配 /proc/<pid>/net/tcp
+			if (ports.size === 0) {
+				try {
+					const socketInodes = new Set<string>();
+					const fdDir = `/proc/${pid}/fd`;
+					for (const name of readdirSync(fdDir)) {
+						try {
+							const target = readlinkSync(join(fdDir, name));
+							const m = /^socket:\[(\d+)\]$/.exec(target);
+							if (m) socketInodes.add(m[1]);
+						} catch {}
+					}
+					if (socketInodes.size > 0) {
+						const tcpRaw = readFileSync(`/proc/${pid}/net/tcp`, "utf8");
+						for (const line of tcpRaw.split("\n").slice(1)) {
+							const cols = line.trim().split(/\s+/);
+							if (cols.length < 10 || cols[3] !== "0A") continue;
+							if (!socketInodes.has(cols[9])) continue;
+							const [ipHex, portHex] = (cols[1] || "").split(":");
+							if (ipHex !== "0100007F" && ipHex !== "00000000") continue;
+							const port = Number.parseInt(portHex || "", 16);
+							if (port > 0 && port <= 65535) ports.add(port);
+						}
+					}
+				} catch {}
+			}
+		} else if (process.platform === "win32") {
+			try {
+				const out = execFileSync("netstat", ["-ano", "-p", "tcp"], {
+					encoding: "utf8",
+					timeout: 3000,
+					windowsHide: true,
+				});
+				for (const line of out.split(/\r?\n/)) {
+					if (!/\bLISTENING\b/i.test(line)) continue;
+					const cols = line.trim().split(/\s+/);
+					if (cols.length < 5 || Number.parseInt(cols[cols.length - 1], 10) !== pid) continue;
+					const m = /:(\d+)$/.exec(cols[1] || "");
+					if (m) {
+						const port = Number.parseInt(m[1], 10);
+						if (port > 0 && port <= 65535) ports.add(port);
+					}
+				}
+			} catch {}
+		}
+		return Array.from(ports);
+	}
+
+	/**
+	 * 探测当前常驻 agy acp 进程的明文 HTTP ConnectRPC 端口并缓存
+	 */
+	private async discoverConnectRpcPort(pid: number): Promise<number | null> {
+		if (this.connectRpcPid === pid && this.connectRpcPort !== null) {
+			return this.connectRpcPort;
+		}
+		const candidates = this.listListeningPortsForPid(pid);
+		for (const port of candidates) {
+			try {
+				const res = await fetch(
+					`http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/RevertToCascadeStep`,
+					{
+						method: "POST",
+						headers: { "Content-Type": "application/json" },
+						body: "{}",
+						signal: AbortSignal.timeout(2000),
+					},
+				);
+				if (res.status === 400) {
+					const body = await res.text().catch(() => "");
+					if (body.includes("invalid_argument")) {
+						this.connectRpcPid = pid;
+						this.connectRpcPort = port;
+						return port;
+					}
+				}
+			} catch {
+				// 忽略 TLS 端口重置连接或其他非明文 HTTP 端口错误
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * 调用 agy 本地 ConnectRPC RevertToCascadeStep 无损回滚并静默刷新 ACP 内部游标
+	 */
+	override async revertToTurn(
+		sessionId: string,
+		options: { messageId: string; userTurnIndex: number },
+	): Promise<boolean> {
+		if (!sessionId) return false;
+		try {
+			const revertStepIndex = this.resolveRevertStepIndex(sessionId, options);
+			if (revertStepIndex === null) return false;
+
+			const proc = await this.ensureAcpReady();
+			const pid = proc.pid;
+			if (!pid) return false;
+
+			const port = await this.discoverConnectRpcPort(pid);
+			if (!port) return false;
+
+			const res = await fetch(
+				`http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/RevertToCascadeStep`,
+				{
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						cascadeId: sessionId,
+						stepIndex: revertStepIndex,
+						conversationOnly: true,
+					}),
+					signal: AbortSignal.timeout(5000),
+				},
+			);
+			if (res.status !== 200) {
+				console.warn(`[agy-acp] RevertToCascadeStep returned HTTP ${res.status}`);
+				return false;
+			}
+
+			// 关键：回滚 200 后必须紧接着向当前 ACP 子进程发送 session/load 刷新游标，并静默抑制历史重放通知
+			this.suppressReplaySessionIds.add(sessionId);
+			try {
+				await this.sendRpc(proc, "session/load", {
+					sessionId,
+					cwd: this.cwd,
+					mcpServers: [],
+				});
+			} finally {
+				this.suppressReplaySessionIds.delete(sessionId);
+			}
+			this.activeSessionId = sessionId;
+			this.loadedSessionId = sessionId;
+			this.loadedCwd = this.cwd;
+			return true;
+		} catch (err) {
+			console.warn("[agy-acp] revertToTurn failed, falling back:", err instanceof Error ? err.message : String(err));
+			return false;
 		}
 	}
 
@@ -468,6 +689,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		this.appliedModelId = "";
 		this.appliedEffort = "";
 		this.mainTurnSessionId = null;
+		this.connectRpcPid = null;
+		this.connectRpcPort = null;
+		this.suppressReplaySessionIds.clear();
 
 		for (const [, entry] of this.pendingRpcs) {
 			if (entry.timer) clearTimeout(entry.timer);
@@ -811,6 +1035,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				return;
 			}
 			const sid = msg.params.sessionId;
+			if (sid && this.suppressReplaySessionIds.has(sid)) {
+				return;
+			}
 			let turn = sid ? this.activeTurns.get(sid) : undefined;
 			if (!turn && !sid && this.activeTurns.size === 1) {
 				turn = this.activeTurns.values().next().value;

@@ -223,6 +223,7 @@ interface DshSettings {
 	mergeWorkCluster?: boolean;
 	billionContextEnabled?: boolean;
 	agyReviewAutoApprove?: boolean;
+	agyNativeRollback?: boolean;
 	toolImagesEnabled: boolean;
 	keepRecentMessages: number;
 	showForkedParentSessions: boolean;
@@ -287,6 +288,7 @@ const DEFAULT_SETTINGS: DshSettings = {
 	mergeWorkCluster: true,
 	billionContextEnabled: false,
 	agyReviewAutoApprove: false,
+	agyNativeRollback: false,
 	toolImagesEnabled: true,
 	keepRecentMessages: DEFAULT_KEEP_RECENT_MESSAGES,
 	showForkedParentSessions: true,
@@ -516,6 +518,7 @@ export class DshClientSession {
 				mergeWorkCluster: savedSettings.mergeWorkCluster ?? true,
 				billionContextEnabled: savedSettings.billionContextEnabled ?? false,
 				agyReviewAutoApprove: savedSettings.agyReviewAutoApprove ?? false,
+				agyNativeRollback: savedSettings.agyNativeRollback ?? false,
 				toolImagesEnabled: savedSettings.toolImagesEnabled ?? true,
 				keepRecentMessages: normalizeKeepRecentMessages(savedSettings.keepRecentMessages),
 				showForkedParentSessions: savedSettings.showForkedParentSessions ?? true,
@@ -3800,6 +3803,7 @@ export class DshClientSession {
 			mergeWorkCluster: this.settings.mergeWorkCluster ?? true,
 			billionContextEnabled: Boolean(this.settings.billionContextEnabled),
 			agyReviewAutoApprove: Boolean(this.settings.agyReviewAutoApprove),
+			agyNativeRollback: Boolean(this.settings.agyNativeRollback),
 			toolImagesEnabled: this.settings.toolImagesEnabled,
 			keepRecentMessages: normalizeKeepRecentMessages(this.settings.keepRecentMessages),
 			showForkedParentSessions: this.settings.showForkedParentSessions ?? true,
@@ -3898,6 +3902,7 @@ export class DshClientSession {
 		mergeWorkCluster?: boolean;
 		billionContextEnabled?: boolean;
 		agyReviewAutoApprove?: boolean;
+		agyNativeRollback?: boolean;
 		toolImagesEnabled?: boolean;
 		keepRecentMessages?: number;
 		showForkedParentSessions?: boolean;
@@ -3950,6 +3955,8 @@ export class DshClientSession {
 			this.settings.billionContextEnabled = Boolean(partial.billionContextEnabled);
 		if (partial.agyReviewAutoApprove !== undefined)
 			this.settings.agyReviewAutoApprove = Boolean(partial.agyReviewAutoApprove);
+		if (partial.agyNativeRollback !== undefined)
+			this.settings.agyNativeRollback = Boolean(partial.agyNativeRollback);
 		if (partial.toolImagesEnabled !== undefined) this.settings.toolImagesEnabled = partial.toolImagesEnabled;
 		if (partial.keepRecentMessages !== undefined)
 			this.settings.keepRecentMessages = normalizeKeepRecentMessages(partial.keepRecentMessages);
@@ -4006,6 +4013,7 @@ export class DshClientSession {
 			mergeWorkCluster: this.settings.mergeWorkCluster ?? true,
 			billionContextEnabled: Boolean(this.settings.billionContextEnabled),
 			agyReviewAutoApprove: Boolean(this.settings.agyReviewAutoApprove),
+			agyNativeRollback: Boolean(this.settings.agyNativeRollback),
 			toolImagesEnabled: this.settings.toolImagesEnabled,
 			keepRecentMessages: normalizeKeepRecentMessages(this.settings.keepRecentMessages),
 			showForkedParentSessions: this.settings.showForkedParentSessions ?? true,

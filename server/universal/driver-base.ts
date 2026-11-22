@@ -104,6 +104,9 @@ export abstract class BaseAgentDriver {
 		return "";
 	}
 
+	/** 原生回滚会话到指定用户消息轮次之前（成功返回 true，不支持或失败返回 false 走重建上下文兜底） */
+	revertToTurn?(_sessionId: string, _options: { messageId: string; userTurnIndex: number }): Promise<boolean>;
+
 	async listModels?(): Promise<Array<{ id: string; name: string }>> {
 		return [];
 	}

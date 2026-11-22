@@ -1695,6 +1695,7 @@ export type ClientMessage =
 			thinkingTranslateModel?: string | null;
 			billionContextEnabled?: boolean;
 			agyReviewAutoApprove?: boolean;
+			agyNativeRollback?: boolean;
 			quickAskTranslateModel?: string | null;
 			quickAskThinking?: ThinkingLevel;
 			botDraftModel?: string | null;
@@ -3207,6 +3208,7 @@ export interface UiSettingsState {
 	mergeWorkCluster?: boolean;
 	billionContextEnabled?: boolean;
 	agyReviewAutoApprove?: boolean;
+	agyNativeRollback?: boolean;
 	toolImagesEnabled: boolean;
 	keepRecentMessages: number;
 	reversePagination?: boolean;

@@ -2362,6 +2362,42 @@ export class UniversalSession implements DispatchSession {
 		) {
 			cutIdx--;
 		}
+
+		// 计算目标消息在 conv.messages 中 role === "user" 的 0-based 序号，供原生回滚匹配
+		let userTurnIndex = 0;
+		for (let i = 0; i < idx; i++) {
+			if (conv.messages[i]?.role === "user") {
+				userTurnIndex++;
+			}
+		}
+
+		// 开启 agyNativeRollback 且驱动支持 revertToTurn 时，优先尝试原生无损回滚以保留前缀缓存
+		const nativeRollbackEnabled = Boolean(
+			this.stateStore?.getSettingsSnapshot(this.clientId)?.agyNativeRollback,
+		);
+		if (
+			nativeRollbackEnabled &&
+			conv.driverSessionId &&
+			typeof this.driver.revertToTurn === "function"
+		) {
+			const reverted = await this.driver.revertToTurn(conv.driverSessionId, {
+				messageId,
+				userTurnIndex,
+			});
+			if (reverted === true) {
+				conv.messages.splice(cutIdx);
+				conv.updatedAt = Date.now();
+				this.followUpQueue.length = 0;
+				if (!conv.isEphemeral) {
+					this.store.saveConversation(this.cwd, conv);
+				}
+				this.flushSnapshot(true);
+				void this.refreshSessions();
+				await this.prompt(text, attachments, undefined, conv, "");
+				return;
+			}
+		}
+
 		conv.messages.splice(cutIdx);
 		this.setDriverSessionId(conv, undefined);
 		// 过滤仅用于前端展示的本地状态卡片（如 /usage 配额卡片），保留文本与工具调用摘要，并截断超长工具输出以免淹没最近语境
@@ -3574,6 +3610,7 @@ export class UniversalSession implements DispatchSession {
 			mergeWorkCluster: s?.mergeWorkCluster ?? true,
 			billionContextEnabled: Boolean(s?.billionContextEnabled),
 			agyReviewAutoApprove: Boolean(s?.agyReviewAutoApprove),
+			agyNativeRollback: Boolean(s?.agyNativeRollback),
 			toolImagesEnabled: s?.toolImagesEnabled ?? true,
 			keepRecentMessages: s?.keepRecentMessages ?? 0,
 			showForkedParentSessions: true,
