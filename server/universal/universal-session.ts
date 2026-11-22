@@ -1277,14 +1277,16 @@ export class UniversalSession implements DispatchSession {
 					this.pauseStreamGenTiming(turn, conv);
 					const usageUpdated = this.refreshLiveRequestUsage(turn, conv, true);
 					if (!usageUpdated && conv.engine === "agy-acp") {
-						// agy 可能在发出 tool_call 事件后才异步落盘 PLANNER_RESPONSE，延迟补查一次以免首轮缓存率滞后
-						const timer = setTimeout(() => {
-							if (this.disposed || (this.turn !== turn && this.bgTurns.get(conv.id) !== turn)) return;
-							if (this.refreshLiveRequestUsage(turn, conv, true) && this.turn === turn && this.activeConvId === conv.id) {
-								this.scheduleThrottledSnapshot();
-							}
-						}, 150);
-						timer.unref?.();
+						// agy 可能在发出 tool_call 事件后才异步落盘 PLANNER_RESPONSE，延迟补查两次以免首轮缓存率与 t/s 滞后
+						for (const delayMs of [150, 450]) {
+							const timer = setTimeout(() => {
+								if (this.disposed || (this.turn !== turn && this.bgTurns.get(conv.id) !== turn)) return;
+								if (this.refreshLiveRequestUsage(turn, conv, true) && this.turn === turn && this.activeConvId === conv.id) {
+									this.flushSnapshot();
+								}
+							}, delayMs);
+							timer.unref?.();
+						}
 					}
 					const toolBlock: UiContentBlock = {
 						type: "toolCall",
@@ -1479,7 +1481,8 @@ export class UniversalSession implements DispatchSession {
 		if (!turn) return;
 		const nowTs = Date.now();
 		if (turn.segStartAt != null) {
-			turn.activeGenMs += Math.max(0, (turn.segLastAt ?? nowTs) - turn.segStartAt);
+			// 用 nowTs 结算到 tool_call 发出为止，避免单 chunk 合并下发时 segLastAt === segStartAt 导致 activeGenMs 为 0
+			turn.activeGenMs += Math.max(0, nowTs - turn.segStartAt);
 			turn.segStartAt = null;
 			turn.segLastAt = null;
 		}
@@ -1524,7 +1527,7 @@ export class UniversalSession implements DispatchSession {
 			prev.cacheReadTokens !== nextUsage.cacheReadTokens ||
 			prev.cacheWriteTokens !== nextUsage.cacheWriteTokens;
 		let speedChanged = false;
-		if (live.turnOutputTokens > 0 && turn.activeGenMs >= 250) {
+		if (live.turnOutputTokens > 0 && turn.activeGenMs >= 100) {
 			const nextTps = Number(((live.turnOutputTokens * 1000) / turn.activeGenMs).toFixed(1));
 			if (conv.turnTiming.outputTokens !== live.turnOutputTokens || conv.turnTiming.tokensPerSec !== nextTps) {
 				conv.turnTiming.outputTokens = live.turnOutputTokens;
