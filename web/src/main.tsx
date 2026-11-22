@@ -115,6 +115,53 @@ applyFavicon();
 setupDesktopWindowDecorations();
 installScrollbarGutterVar();
 
+// 移动端切到后台或熄屏时自动失焦文本输入框，防止切回前台时系统自动重弹输入法
+function installMobileBackgroundBlur() {
+	const isTouchDevice = window.matchMedia?.("(pointer: coarse)")?.matches || isMobileRuntime();
+	if (!isTouchDevice) return;
+	const NON_TEXT_INPUT_TYPES = new Set([
+		"checkbox",
+		"radio",
+		"file",
+		"range",
+		"button",
+		"submit",
+		"reset",
+		"color",
+		"hidden",
+		"image",
+	]);
+	const blurFocusedTextInput = () => {
+		const el = document.activeElement;
+		if (!(el instanceof HTMLElement)) return;
+		const isTextInput =
+			el.tagName === "TEXTAREA" ||
+			el.isContentEditable ||
+			(el.tagName === "INPUT" && !NON_TEXT_INPUT_TYPES.has((el as HTMLInputElement).type));
+		if (isTextInput) el.blur();
+	};
+	let wasHidden = false;
+	document.addEventListener("visibilitychange", () => {
+		if (document.visibilityState === "hidden") {
+			wasHidden = true;
+			blurFocusedTextInput();
+		} else if (document.visibilityState === "visible" && wasHidden) {
+			wasHidden = false;
+			blurFocusedTextInput();
+		}
+	});
+	window.addEventListener("pagehide", () => {
+		wasHidden = true;
+		blurFocusedTextInput();
+	});
+	window.addEventListener("pageshow", () => {
+		if (!wasHidden) return;
+		wasHidden = false;
+		blurFocusedTextInput();
+	});
+}
+installMobileBackgroundBlur();
+
 // 启动时从 localStorage 恢复聊天字号与界面字号缩放，避免首屏闪回默认字号
 try {
 	const chatFontSize = Number(localStorage.getItem("pi-web-ui:chat-font-size"));
