@@ -49,7 +49,7 @@ import {
 	collectAgyWakeupMessages,
 	findAgyTurnWatermark,
 	findAgyConversationWorkspaces,
-	findAgyTurnLiveUsage,
+	findLatestAgyStepUsage,
 	getAgyTranscriptPath,
 } from "./agy-session-sync.js";
 import { computeConversationCost, subscribeModelPricingChanges } from "./model-pricing.js";
@@ -1496,9 +1496,8 @@ export class UniversalSession implements DispatchSession {
 			return false;
 		}
 		turn.lastUsageCheckAt = now;
-		const live = findAgyTurnLiveUsage(sessionId);
-		if (!live) return false;
-		const stepUsage = live.latest;
+		const stepUsage = findLatestAgyStepUsage(sessionId);
+		if (!stepUsage) return false;
 		const nextUsage = {
 			inputTokens: stepUsage.inputTokens ?? 0,
 			outputTokens: stepUsage.outputTokens ?? 0,
@@ -1506,22 +1505,13 @@ export class UniversalSession implements DispatchSession {
 			cacheWriteTokens: stepUsage.cacheWriteTokens ?? 0,
 		};
 		const prev = conv.turnTiming.lastRequestUsage;
-		const usageChanged =
-			!prev ||
-			prev.inputTokens !== nextUsage.inputTokens ||
-			prev.outputTokens !== nextUsage.outputTokens ||
-			prev.cacheReadTokens !== nextUsage.cacheReadTokens ||
-			prev.cacheWriteTokens !== nextUsage.cacheWriteTokens;
-		let speedChanged = false;
-		if (live.turnOutputTokens > 0 && turn.activeGenMs >= 250) {
-			const nextTps = Number(((live.turnOutputTokens * 1000) / turn.activeGenMs).toFixed(1));
-			if (conv.turnTiming.outputTokens !== live.turnOutputTokens || conv.turnTiming.tokensPerSec !== nextTps) {
-				conv.turnTiming.outputTokens = live.turnOutputTokens;
-				conv.turnTiming.tokensPerSec = nextTps;
-				speedChanged = true;
-			}
-		}
-		if (!usageChanged && !speedChanged) {
+		if (
+			prev &&
+			prev.inputTokens === nextUsage.inputTokens &&
+			prev.outputTokens === nextUsage.outputTokens &&
+			prev.cacheReadTokens === nextUsage.cacheReadTokens &&
+			prev.cacheWriteTokens === nextUsage.cacheWriteTokens
+		) {
 			return false;
 		}
 		conv.turnTiming.lastRequestUsage = nextUsage;

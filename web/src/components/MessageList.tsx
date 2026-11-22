@@ -622,9 +622,9 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 	const speedLabel = useMemo(() => {
 		const useLiveTiming = isLatestTurn && turnTiming;
 		const tpsRaw =
-			useLiveTiming && typeof turnTiming.tokensPerSec === "number" && turnTiming.tokensPerSec > 0
+			!isWorking && useLiveTiming && typeof turnTiming.tokensPerSec === "number" && turnTiming.tokensPerSec > 0
 				? turnTiming.tokensPerSec
-				: typeof metricMsg?.tokensPerSec === "number" && metricMsg.tokensPerSec > 0
+				: !isWorking && typeof metricMsg?.tokensPerSec === "number" && metricMsg.tokensPerSec > 0
 					? metricMsg.tokensPerSec
 					: null;
 		const ttftRaw =
