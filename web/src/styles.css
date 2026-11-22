@@ -40581,18 +40581,22 @@
 	vertical-align: baseline;
 }
 .path-pill-code code {
-	text-decoration: underline dotted var(--accent);
-	text-underline-offset: 2px;
+	color: var(--accent);
+	text-decoration: underline solid color-mix(in srgb, var(--accent) 75%, transparent);
+	text-underline-offset: 3px;
+	text-decoration-thickness: 1px;
 	transition:
 		border-color 0.12s,
 		background-color 0.12s,
-		color 0.12s;
+		color 0.12s,
+		text-decoration-color 0.12s;
 }
 .path-pill-code:hover code,
 .path-pill-code:active code {
 	color: var(--accent);
 	background: var(--accent-soft);
 	border-color: var(--accent);
+	text-decoration-color: var(--accent);
 }
 .path-pill {
 	display: inline;
@@ -40607,7 +40611,7 @@
 	cursor: pointer;
 	text-align: inherit;
 	vertical-align: baseline;
-	text-decoration: underline dashed color-mix(in srgb, var(--accent) 70%, transparent);
+	text-decoration: underline solid color-mix(in srgb, var(--accent) 75%, transparent);
 	text-underline-offset: 3px;
 	text-decoration-thickness: 1px;
 	transition:
