@@ -40776,6 +40776,36 @@
 	opacity: 0.82;
 	transition: opacity 0.15s;
 }
+.codeblock.is-collapsed .codeblock-actions {
+	border-bottom: none;
+}
+.codeblock-fold-btn {
+	margin-right: auto;
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	height: 24px;
+	padding: 0 6px;
+	border: none;
+	border-radius: 5px;
+	background: transparent;
+	color: var(--text-muted);
+	font-family: var(--mono);
+	font-size: 11px;
+	line-height: 1;
+	cursor: pointer;
+	transition:
+		color 0.12s,
+		background-color 0.12s;
+}
+.codeblock-fold-btn:hover,
+.codeblock-fold-btn:focus-visible {
+	color: var(--text);
+	background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+.codeblock-fold-meta {
+	white-space: nowrap;
+}
 .codeblock-actions .copy-btn,
 .codeblock-actions .term-run-btn {
 	width: 24px;

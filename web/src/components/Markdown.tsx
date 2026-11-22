@@ -10,6 +10,7 @@ import rehypeHighlight from "rehype-highlight";
 import { getMathRenderer, loadMathRenderer, subscribeMathRenderer } from "../markdown-math-loader";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
+import { FiChevronDown, FiChevronRight } from "react-icons/fi";
 import { CopyButton } from "./copy-button";
 import { RunInTerminalButton } from "./terminal-run-button";
 import { splitCodeLines } from "../code-lines";
@@ -403,6 +404,9 @@ function PreWithCopy({ children, ...props }: JSX.IntrinsicElements["pre"]) {
 }
 
 function PlainCodeBlock({ children, ...props }: JSX.IntrinsicElements["pre"]) {
+	const [collapsed, setCollapsed] = useState(false);
+	const { locale } = useI18n();
+	const isZh = locale.startsWith("zh");
 	const inner =
 		children && typeof children === "object" && "props" in children
 			? (children as { props?: { children?: ReactNode } }).props?.children
@@ -411,24 +415,46 @@ function PlainCodeBlock({ children, ...props }: JSX.IntrinsicElements["pre"]) {
 	const multi = lines.length > 1;
 	const numWidth = multi ? `${String(lines.length).length + 1}ch` : undefined;
 	const rawCode = codeText(children);
+	const lang = fenceLanguage(children);
+	const lineLabel = isZh ? `${lines.length} 行` : `${lines.length} ${lines.length === 1 ? "line" : "lines"}`;
+	const metaText = lang ? `${lang} · ${lineLabel}` : lineLabel;
+	const toggleTitle = collapsed
+		? isZh
+			? "展开代码块"
+			: "Expand code block"
+		: isZh
+			? "折叠代码块"
+			: "Collapse code block";
 	return (
-		<div className="codeblock">
+		<div className={collapsed ? "codeblock is-collapsed" : "codeblock"}>
 			<div className="codeblock-actions">
+				<button
+					type="button"
+					className="codeblock-fold-btn"
+					aria-expanded={!collapsed}
+					title={toggleTitle}
+					onClick={() => setCollapsed((v) => !v)}
+				>
+					{collapsed ? <FiChevronRight size={14} aria-hidden="true" /> : <FiChevronDown size={14} aria-hidden="true" />}
+					<span className="codeblock-fold-meta">{metaText}</span>
+				</button>
 				<RunInTerminalButton code={rawCode} />
 				<CopyButton text={rawCode} />
 			</div>
-			<pre {...props}>
-				{lines.map((nodes, i) => (
-					<div className="code-line" key={i}>
-						{multi && (
-							<span className="code-num" style={numWidth ? { width: numWidth } : undefined}>
-								{i + 1}
-							</span>
-						)}
-						<code className="code-line-body">{nodes}</code>
-					</div>
-				))}
-			</pre>
+			{!collapsed && (
+				<pre {...props}>
+					{lines.map((nodes, i) => (
+						<div className="code-line" key={i}>
+							{multi && (
+								<span className="code-num" style={numWidth ? { width: numWidth } : undefined}>
+									{i + 1}
+								</span>
+							)}
+							<code className="code-line-body">{nodes}</code>
+						</div>
+					))}
+				</pre>
+			)}
 		</div>
 	);
 }
