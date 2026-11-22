@@ -807,20 +807,32 @@ export function findLatestUnclosedGenericOutput(convId: string): string {
 }
 
 /**
- * 从当前回合的 transcript 中提取最近一条带 token 用量的 PLANNER_RESPONSE（用于实时展示单次请求缓存率）
+ * 从当前回合的 transcript 中提取最近一次带 token 用量的 PLANNER_RESPONSE 与本轮已落盘累计 outputTokens
  */
-export function findLatestAgyStepUsage(convId: string): AgyMessageUsage | null {
+export function findAgyTurnLiveUsage(convId: string): { latest: AgyMessageUsage; turnOutputTokens: number } | null {
 	const steps = readAgyTranscriptSteps(convId);
+	let latest: AgyMessageUsage | null = null;
+	let turnOutputTokens = 0;
 	for (let i = steps.length - 1; i >= 0; i--) {
 		const st = steps[i];
 		if (st?.type === "USER_INPUT") break;
 		if (st?.type !== "PLANNER_RESPONSE") continue;
 		const usage = extractAgyStepUsage(st);
 		if (!usage) continue;
-		const totalIn = (usage.inputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0);
-		if (totalIn > 0) return usage;
+		turnOutputTokens += usage.outputTokens ?? 0;
+		if (!latest) {
+			const totalIn = (usage.inputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0);
+			if (totalIn > 0) latest = usage;
+		}
 	}
-	return null;
+	return latest ? { latest, turnOutputTokens } : null;
+}
+
+/**
+ * 从当前回合的 transcript 中提取最近一条带 token 用量的 PLANNER_RESPONSE（用于实时展示单次请求缓存率）
+ */
+export function findLatestAgyStepUsage(convId: string): AgyMessageUsage | null {
+	return findAgyTurnLiveUsage(convId)?.latest ?? null;
 }
 
 /**
