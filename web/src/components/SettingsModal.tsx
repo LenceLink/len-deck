@@ -4390,8 +4390,8 @@ function LoadedSettingsModal({
 									title={isZhLocale(locale) ? "启用 agy 原生回滚（实验性）" : "Enable Native agy Rollback (Experimental)"}
 									tip={
 										isZhLocale(locale)
-											? "开启后编辑/重问消息时尝试调用 agy 原生回滚接口保留前缀缓存；关闭或失败时自动退回重建上下文模式（默认关闭）"
-											: "Try native agy rollback on message edit to preserve prefix cache; falls back to rebuilt context on failure or when off"
+											? "开启后编辑/重问消息时调用 agy 原生回滚接口保留前缀缓存；不兼容或失败时将直接报错提示（默认关闭）"
+											: "Use native agy rollback on message edit to preserve prefix cache; reports an error directly if incompatible or failed (off by default)"
 									}
 									enabled={settings.agyNativeRollback ?? false}
 									onToggle={() => setPartial({ agyNativeRollback: !(settings.agyNativeRollback ?? false) })}

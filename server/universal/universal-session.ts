@@ -2371,31 +2371,53 @@ export class UniversalSession implements DispatchSession {
 			}
 		}
 
-		// 开启 agyNativeRollback 且驱动支持 revertToTurn 时，优先尝试原生无损回滚以保留前缀缓存
+		// 开启 agyNativeRollback 时严格走原生回滚（编辑第 0 条无前置上下文除外），不兼容或失败直接报错不降级
 		const nativeRollbackEnabled = Boolean(
 			this.stateStore?.getSettingsSnapshot(this.clientId)?.agyNativeRollback,
 		);
-		if (
-			nativeRollbackEnabled &&
-			conv.driverSessionId &&
-			typeof this.driver.revertToTurn === "function"
-		) {
+		if (nativeRollbackEnabled && userTurnIndex > 0) {
+			if (typeof this.driver.revertToTurn !== "function") {
+				this.emitNotice(
+					"error",
+					"原生回滚失败：当前驱动不支持原生回滚",
+					"Native rollback failed: current driver does not support native rollback",
+				);
+				this.flushSnapshot();
+				return;
+			}
+			if (!conv.driverSessionId) {
+				this.emitNotice(
+					"error",
+					"原生回滚失败：当前会话缺少底层 sessionId",
+					"Native rollback failed: missing driver sessionId",
+				);
+				this.flushSnapshot();
+				return;
+			}
 			const reverted = await this.driver.revertToTurn(conv.driverSessionId, {
 				messageId,
 				userTurnIndex,
 			});
-			if (reverted === true) {
-				conv.messages.splice(cutIdx);
-				conv.updatedAt = Date.now();
-				this.followUpQueue.length = 0;
-				if (!conv.isEphemeral) {
-					this.store.saveConversation(this.cwd, conv);
-				}
-				this.flushSnapshot(true);
-				void this.refreshSessions();
-				await this.prompt(text, attachments, undefined, conv, "");
+			if (!reverted.ok) {
+				const reason = reverted.reason || "未知错误";
+				this.emitNotice(
+					"error",
+					`原生回滚失败：${reason}`,
+					`Native rollback failed: ${reason}`,
+				);
+				this.flushSnapshot();
 				return;
 			}
+			conv.messages.splice(cutIdx);
+			conv.updatedAt = Date.now();
+			this.followUpQueue.length = 0;
+			if (!conv.isEphemeral) {
+				this.store.saveConversation(this.cwd, conv);
+			}
+			this.flushSnapshot(true);
+			void this.refreshSessions();
+			await this.prompt(text, attachments, undefined, conv, "");
+			return;
 		}
 
 		conv.messages.splice(cutIdx);

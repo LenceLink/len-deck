@@ -520,18 +520,29 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	override async revertToTurn(
 		sessionId: string,
 		options: { messageId: string; userTurnIndex: number },
-	): Promise<boolean> {
-		if (!sessionId) return false;
+	): Promise<{ ok: boolean; reason?: string }> {
+		if (!sessionId) {
+			return { ok: false, reason: "缺少 sessionId" };
+		}
 		try {
 			const revertStepIndex = this.resolveRevertStepIndex(sessionId, options);
-			if (revertStepIndex === null) return false;
+			if (revertStepIndex === null) {
+				return {
+					ok: false,
+					reason: `无法从 transcript.jsonl 解析可回滚步骤（messageId=${options.messageId}, userTurnIndex=${options.userTurnIndex}）`,
+				};
+			}
 
 			const proc = await this.ensureAcpReady();
 			const pid = proc.pid;
-			if (!pid) return false;
+			if (!pid) {
+				return { ok: false, reason: "未获取到 agy acp 进程 PID" };
+			}
 
 			const port = await this.discoverConnectRpcPort(pid);
-			if (!port) return false;
+			if (!port) {
+				return { ok: false, reason: `未探测到进程 PID=${pid} 的明文 ConnectRPC 端口` };
+			}
 
 			const res = await fetch(
 				`http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/RevertToCascadeStep`,
@@ -547,8 +558,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				},
 			);
 			if (res.status !== 200) {
-				console.warn(`[agy-acp] RevertToCascadeStep returned HTTP ${res.status}`);
-				return false;
+				const errBody = await res.text().catch(() => "");
+				console.warn(`[agy-acp] RevertToCascadeStep returned HTTP ${res.status}: ${errBody}`);
+				return { ok: false, reason: `RevertToCascadeStep 返回 HTTP ${res.status}${errBody ? `: ${errBody.slice(0, 160)}` : ""}` };
 			}
 
 			// 关键：回滚 200 后必须紧接着向当前 ACP 子进程发送 session/load 刷新游标，并静默抑制历史重放通知
@@ -565,10 +577,11 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			this.activeSessionId = sessionId;
 			this.loadedSessionId = sessionId;
 			this.loadedCwd = this.cwd;
-			return true;
+			return { ok: true };
 		} catch (err) {
-			console.warn("[agy-acp] revertToTurn failed, falling back:", err instanceof Error ? err.message : String(err));
-			return false;
+			const msg = err instanceof Error ? err.message : String(err);
+			console.warn("[agy-acp] revertToTurn failed:", msg);
+			return { ok: false, reason: msg };
 		}
 	}
 
