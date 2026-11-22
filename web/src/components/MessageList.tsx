@@ -48,7 +48,7 @@ import { useChatScroll } from "./use-chat-scroll";
 import { EmptyTemplateCards } from "./PromptTemplates";
 import { renderSlotToolbar } from "../slot-toolbar";
 import { useT } from "../i18n";
-import { cacheMetrics } from "../cache-stats";
+import { cacheMetrics, estimateStreamTokens } from "../cache-stats";
 import { isExportableMessage, setExportMessageCatalog, useExportImage } from "../export-image-state";
 import { SaveImageDialog } from "./SaveImageDialog";
 import { SelectionQuoteButton } from "./SelectionQuoteButton";
@@ -621,12 +621,25 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 	// 头部右侧指标：OTPS (tok/s)、首字延迟 (TTFT) 与本次请求缓存率
 	const speedLabel = useMemo(() => {
 		const useLiveTiming = isLatestTurn && turnTiming;
-		const tpsRaw =
+		let tpsRaw =
 			useLiveTiming && typeof turnTiming.tokensPerSec === "number" && turnTiming.tokensPerSec > 0
 				? turnTiming.tokensPerSec
 				: typeof metricMsg?.tokensPerSec === "number" && metricMsg.tokensPerSec > 0
 					? metricMsg.tokensPerSec
 					: null;
+		// 流式初始阶段若服务端尚未推送 tokensPerSec，用当前流式内容与 activeGenMs 即时估算兜底
+		if (tpsRaw === null && isWorking && useLiveTiming && typeof turnTiming.activeGenMs === "number" && turnTiming.activeGenMs >= 300) {
+			let estOut = 0;
+			for (let i = msgs.length - 1; i >= 0; i--) {
+				const m = msgs[i];
+				if (m.role === "assistant" && Array.isArray(m.content)) {
+					estOut += estimateStreamTokens(m.content);
+				}
+			}
+			if (estOut > 0) {
+				tpsRaw = Number(((estOut * 1000) / turnTiming.activeGenMs).toFixed(1));
+			}
+		}
 		const ttftRaw =
 			useLiveTiming && typeof turnTiming.ttftMs === "number"
 				? turnTiming.ttftMs

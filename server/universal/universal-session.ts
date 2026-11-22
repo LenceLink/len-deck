@@ -1,4 +1,5 @@
 import { startTurnTiming, finishTurnTiming } from "../turn-timing.js";
+import { estimateTextTokens } from "../context-budget.js";
 import { normalizeQuickAskSettings } from "../quick-ask-settings.js";
 import { normalizeBotDraftSettings } from "../bot-draft-settings.js";
 import { captureQuickAskConversation } from "../quick-ask-context.js";
@@ -200,6 +201,7 @@ export class UniversalSession implements DispatchSession {
 		pendingToolResults: UiMessage[];
 		steeringQueue: SteeringQueueItem[];
 		lastUsageCheckAt?: number;
+		lastLiveMetricsAt?: number;
 	} | null = null;
 	/** 跨项目切换时暂存的后台运行中轮次（key = normalizePathKey(cwd)），切回原项目时可无缝续上实时流 */
 	// 后台运行中的会话轮次表（按 conv.id 索引），支持同项目多会话及跨项目切换时保活不中断
@@ -1274,7 +1276,17 @@ export class UniversalSession implements DispatchSession {
 					const sm = turn.streamingMessage;
 					if (!sm) return;
 					this.pauseStreamGenTiming(turn, conv);
-					this.refreshLiveRequestUsage(turn, conv);
+					const usageUpdated = this.refreshLiveRequestUsage(turn, conv, true);
+					if (!usageUpdated && conv.engine === "agy-acp") {
+						// agy 可能在发出 tool_call 事件后才异步落盘 PLANNER_RESPONSE，延迟补查一次以免首轮缓存率滞后
+						const timer = setTimeout(() => {
+							if (this.disposed || (this.turn !== turn && this.bgTurns.get(conv.id) !== turn)) return;
+							if (this.refreshLiveRequestUsage(turn, conv, true) && this.turn === turn && this.activeConvId === conv.id) {
+								this.scheduleThrottledSnapshot();
+							}
+						}, 150);
+						timer.unref?.();
+					}
 					const toolBlock: UiContentBlock = {
 						type: "toolCall",
 						id: callId,
@@ -1289,7 +1301,7 @@ export class UniversalSession implements DispatchSession {
 					if (conv.turnTiming) {
 						conv.turnTiming.inToolWait = false;
 					}
-					this.refreshLiveRequestUsage(turn, conv);
+					this.refreshLiveRequestUsage(turn, conv, true);
 					const text = result.output ?? result.error ?? "";
 					const isError = Boolean(result.error);
 					const existingPending = turn.pendingToolResults.find((m) => m?.toolCallId === callId);
@@ -1328,7 +1340,7 @@ export class UniversalSession implements DispatchSession {
 						turn.contextWindow = usage.contextWindow;
 					}
 					this.applyContextUsageUpdate(conv, usage, turn.contextWindow);
-					this.refreshLiveRequestUsage(turn, conv);
+					this.refreshLiveRequestUsage(turn, conv, true);
 					if (isForeground()) this.scheduleThrottledSnapshot();
 				},
 				onTurnComplete: (meta) => {
@@ -1447,7 +1459,21 @@ export class UniversalSession implements DispatchSession {
 		}
 		if (conv.turnTiming) {
 			conv.turnTiming.inToolWait = false;
-			conv.turnTiming.activeGenMs = turn.activeGenMs + Math.max(0, nowTs - turn.segStartAt);
+			const activeGenMs = turn.activeGenMs + Math.max(0, nowTs - turn.segStartAt);
+			conv.turnTiming.activeGenMs = activeGenMs;
+			// 节流刷新流式实时输出速率与最新请求缓存率，并触发 snapshot 同步给前端工作簇
+			if (typeof turn.lastLiveMetricsAt !== "number" || nowTs - turn.lastLiveMetricsAt >= 400) {
+				turn.lastLiveMetricsAt = nowTs;
+				const estOutTok = estimateTextTokens(turn.streamingText) + estimateTextTokens(turn.streamingThinking);
+				if (activeGenMs >= 300 && estOutTok > 0) {
+					conv.turnTiming.outputTokens = estOutTok;
+					conv.turnTiming.tokensPerSec = Number(((estOutTok * 1000) / activeGenMs).toFixed(1));
+				}
+				this.refreshLiveRequestUsage(turn, conv);
+				if (this.turn === turn && this.activeConvId === conv.id) {
+					this.scheduleThrottledSnapshot();
+				}
+			}
 		}
 	}
 
