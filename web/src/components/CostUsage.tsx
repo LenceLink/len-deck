@@ -54,7 +54,7 @@ export function CostUsage({
 
 	const fmtCostCell = (val: number | null | undefined) => {
 		if (typeof val !== "number" || !Number.isFinite(val)) return "--";
-		const parts = formatCostDisplay(val);
+		const parts = formatCostDisplay(val, { fixedDigits: 2 });
 		return `${parts.symbol}${parts.value}`;
 	};
 	const fmtShareCell = (val: number | null | undefined) => {
