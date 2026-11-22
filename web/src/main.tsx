@@ -192,8 +192,13 @@ function installMobileBackgroundBlur() {
 		if (shouldKeepOpenOnReturn) {
 			const target = restoreTarget;
 			restoreTarget = null;
-			if (target && target.isConnected && document.activeElement !== target) {
-				target.focus({ preventScroll: true });
+			if (target && target.isConnected) {
+				if (document.activeElement !== target) {
+					target.focus({ preventScroll: true });
+				}
+				requestAnimationFrame(() => {
+					if (target.isConnected) target.scrollIntoView({ block: "nearest", behavior: "smooth" });
+				});
 			}
 		} else {
 			restoreTarget = null;
