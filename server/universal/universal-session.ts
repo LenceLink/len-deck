@@ -691,6 +691,36 @@ export class UniversalSession implements DispatchSession {
 		};
 	}
 
+	/**
+	 * 流式期间收到上下文占用更新时立即写入会话 stats
+	 */
+	private applyContextUsageUpdate(
+		conv: UniversalConversation,
+		usage: { contextTokens?: number; contextWindow?: number },
+		fallbackWin?: number,
+	): void {
+		const nextWin =
+			typeof usage.contextWindow === "number" && usage.contextWindow > 0
+				? usage.contextWindow
+				: (conv.stats?.contextUsage?.contextWindow || fallbackWin || this.resolveCurrentModelContextWindow());
+		if (!conv.stats) {
+			conv.stats = {
+				tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+				cost: 0,
+				contextUsage: { tokens: null, contextWindow: nextWin, percent: null },
+			};
+		}
+		const nextTokens =
+			typeof usage.contextTokens === "number" && usage.contextTokens > 0
+				? usage.contextTokens
+				: (conv.stats.contextUsage?.tokens ?? null);
+		conv.stats.contextUsage = {
+			tokens: nextTokens,
+			contextWindow: nextWin,
+			percent: nextTokens !== null && nextWin > 0 ? Math.min(100, Math.round((nextTokens / nextWin) * 100)) : null,
+		};
+	}
+
 	private resolveCurrentModelContextWindow(): number {
 		const { providers } = readModelsJson(this.agentDir);
 		for (const p of Object.values(providers)) {
@@ -1288,6 +1318,13 @@ export class UniversalSession implements DispatchSession {
 				},
 				onUserMessageChunk: (chunkText: string) => {
 					this.handleUserMessageChunk(turn, chunkText);
+				},
+				onContextUsageUpdate: (usage) => {
+					if (typeof usage.contextWindow === "number" && usage.contextWindow > 0) {
+						turn.contextWindow = usage.contextWindow;
+					}
+					this.applyContextUsageUpdate(conv, usage, turn.contextWindow);
+					if (isForeground()) this.scheduleThrottledSnapshot();
 				},
 				onTurnComplete: (meta) => {
 					this.finalizeTurn(meta, turn);
@@ -4598,6 +4635,12 @@ export class UniversalSession implements DispatchSession {
 					timestamp: Date.now(),
 				};
 				conv.messages.push(toolMsg);
+				if (this.activeConvId === convId) {
+					this.scheduleThrottledSnapshot();
+				}
+			},
+			onContextUsageUpdate: (usage) => {
+				this.applyContextUsageUpdate(conv, usage);
 				if (this.activeConvId === convId) {
 					this.scheduleThrottledSnapshot();
 				}

@@ -55,6 +55,9 @@ export interface AgentEventSink {
 
 	onTurnComplete(meta?: AgentTurnMeta): void;
 
+	/** 流式过程中引擎上报最新上下文占用（如 ACP usage_update）时触发 */
+	onContextUsageUpdate?(usage: { contextTokens?: number; contextWindow?: number }): void;
+
 	onError(err: Error | string): void;
 
 	/**

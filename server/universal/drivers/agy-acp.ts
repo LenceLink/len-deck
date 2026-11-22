@@ -1244,12 +1244,21 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		}
 
 		if (kind === "usage_update") {
+			let updated = false;
 			if (typeof update.used === "number" && update.used > 0) {
 				turn.contextTokens = update.used;
+				updated = true;
 			}
 			if (typeof update.size === "number" && update.size > 0) {
 				turn.contextWindow = update.size;
 				this.lastContextWindow = update.size;
+				updated = true;
+			}
+			if (updated) {
+				sink.onContextUsageUpdate?.({
+					contextTokens: (turn.contextTokens ?? 0) > 0 ? turn.contextTokens : undefined,
+					contextWindow: (turn.contextWindow ?? 0) > 0 ? turn.contextWindow : undefined,
+				});
 			}
 		}
 	}
