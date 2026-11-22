@@ -173,7 +173,8 @@ export function useDraggablePopover<T extends HTMLElement = HTMLDivElement>(
 			}
 		: kbActive
 			? {
-					bottom: Math.round(vp.kb + 10),
+					// 使用 GPU 合成层位移替代修改 bottom，配合 CSS transition 消除键盘弹出时的位置跳变
+					transform: `translate3d(0, -${Math.round(vp.kb)}px, 0)`,
 					maxHeight: Math.max(180, Math.round(vp.vh - 20)),
 				}
 			: undefined;
