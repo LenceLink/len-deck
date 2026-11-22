@@ -406,6 +406,34 @@ export function App() {
 	const { chat, send, dismissNotice, pushNotice, terminal } = useChat();
 	const sharedReadOnly = chat.state?.sharedConversation?.readOnly === true;
 	const quickSeedRef = useRef(false);
+	// 移动端软键盘弹出时浏览器可能上推 layout viewport（visualViewport.offsetTop > 0），同步写入 CSS 变量让顶部固定通知条留在可视区
+	useEffect(() => {
+		const vv = window.visualViewport;
+		if (!vv) return;
+		const rootStyle = document.documentElement.style;
+		let raf = 0;
+		const syncOffset = () => {
+			raf = 0;
+			const top = Math.max(0, Math.round(vv.offsetTop));
+			rootStyle.setProperty("--vv-offset-top", `${top}px`);
+		};
+		const schedule = () => {
+			if (!raf) raf = window.requestAnimationFrame(syncOffset);
+		};
+		syncOffset();
+		vv.addEventListener("resize", schedule);
+		vv.addEventListener("scroll", schedule);
+		window.addEventListener("focusin", schedule, true);
+		window.addEventListener("focusout", schedule, true);
+		return () => {
+			if (raf) window.cancelAnimationFrame(raf);
+			vv.removeEventListener("resize", schedule);
+			vv.removeEventListener("scroll", schedule);
+			window.removeEventListener("focusin", schedule, true);
+			window.removeEventListener("focusout", schedule, true);
+			rootStyle.removeProperty("--vv-offset-top");
+		};
+	}, []);
 	// 插件通用 toast：plugin-host 会在无 notifyAction 依赖时 dispatch "pi-web-ui:toast"，接到全局 NoticeToast
 	useEffect(() => {
 		const onPluginToast = (event: Event) => {

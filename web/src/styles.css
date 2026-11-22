@@ -12367,7 +12367,7 @@
 
 	.protocol-banner {
 		position: fixed;
-		top: calc(52px + var(--safe-top));
+		top: calc(52px + var(--safe-top) + var(--vv-offset-top, 0px));
 		left: 50%;
 		transform: translateX(-50%);
 		z-index: var(--z-notice);
@@ -12882,7 +12882,7 @@
 	.notices {
 		position: fixed;
 
-		top: calc(58px + var(--safe-top));
+		top: calc(58px + var(--safe-top) + var(--vv-offset-top, 0px));
 		left: 50%;
 		transform: translateX(-50%);
 		z-index: var(--z-notice);
@@ -29236,7 +29236,7 @@
 
 	@media (max-width: 768px) {
 		.notices {
-			top: calc(56px + var(--safe-top));
+			top: calc(56px + var(--safe-top) + var(--vv-offset-top, 0px));
 			left: 10px;
 			right: 10px;
 			transform: none;
@@ -29279,7 +29279,7 @@
 			}
 		}
 		.protocol-banner {
-			top: calc(56px + var(--safe-top));
+			top: calc(56px + var(--safe-top) + var(--vv-offset-top, 0px));
 			left: 10px;
 			right: 10px;
 			transform: none;
