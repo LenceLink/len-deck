@@ -1,4 +1,4 @@
-import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { appResourceCrossOrigin } from "../base-url";
 import { FiList, FiSquare, FiPaperclip, FiArrowUp, FiBookOpen, FiMic, FiCamera, FiTarget } from "react-icons/fi";
 import type {
@@ -1041,8 +1041,26 @@ export const ChatInput = memo(function ChatInput({
 		return () => window.removeEventListener("keydown", onKey);
 	}, [showHelp, pendingFill]);
 
+	const placeholderText = groupDevices
+		? groupPrimaryBotName
+			? t("chatInputGroupPlaceholderWithBot", { name: groupPrimaryBotName })
+			: t("chatInputGroupPlaceholder")
+		: connected
+			? streaming
+				? isDsh
+					? t("placeholderStreamingQueued")
+					: t("placeholderStreaming")
+				: goalMode
+					? t("goalBarPlaceholder")
+					: effectivePlanMode
+						? t("placeholderPlanMode")
+						: isModEnter
+							? t("placeholderIdleMod", { name: idleProjectName })
+							: t("placeholderIdle", { name: idleProjectName })
+			: t("placeholderConnecting");
+
 	const composerRef = useRef<HTMLDivElement>(null);
-	useEffect(() => {
+	const syncTextareaHeight = useCallback(() => {
 		const ta = taRef.current;
 		const box = composerRef.current;
 		if (!ta || !box) return;
@@ -1057,7 +1075,13 @@ export const ChatInput = memo(function ChatInput({
 		let h: number;
 
 		ta.style.height = "auto";
-		const naturalH = ta.scrollHeight;
+		let naturalH = ta.scrollHeight;
+		// 空输入状态下浏览器不会把折行的 placeholder 算进 scrollHeight，临时写入测算后立即还原
+		if (!isManualFixed && !text && placeholderText && ta.value === "") {
+			ta.value = placeholderText;
+			naturalH = Math.max(naturalH, ta.scrollHeight);
+			ta.value = "";
+		}
 
 		if (isManualFixed) {
 			h = Math.min(composerH, maxCap);
@@ -1072,7 +1096,25 @@ export const ChatInput = memo(function ChatInput({
 			const grew = box.getBoundingClientRect().height - hBefore;
 			list.scrollTop = stBefore + grew;
 		}
-	}, [text, composerH]);
+	}, [text, composerH, placeholderText]);
+
+	useLayoutEffect(() => {
+		syncTextareaHeight();
+	}, [syncTextareaHeight]);
+
+	useEffect(() => {
+		const ta = taRef.current;
+		if (!ta || typeof ResizeObserver === "undefined") return;
+		let lastWidth = Math.round(ta.getBoundingClientRect().width);
+		const ro = new ResizeObserver((entries) => {
+			const w = Math.round(entries[0]?.contentRect.width ?? ta.getBoundingClientRect().width);
+			if (w === lastWidth) return;
+			lastWidth = w;
+			syncTextareaHeight();
+		});
+		ro.observe(ta);
+		return () => ro.disconnect();
+	}, [syncTextareaHeight]);
 
 	const attachRowRef = useRef<HTMLDivElement>(null);
 	const quickRowRef = useRef<HTMLDivElement>(null);
@@ -2001,25 +2043,7 @@ export const ChatInput = memo(function ChatInput({
 					ref={taRef}
 					value={text}
 					rows={1}
-					placeholder={
-						groupDevices
-							? groupPrimaryBotName
-								? t("chatInputGroupPlaceholderWithBot", { name: groupPrimaryBotName })
-								: t("chatInputGroupPlaceholder")
-							: connected
-								? streaming
-									? isDsh
-										? t("placeholderStreamingQueued")
-										: t("placeholderStreaming")
-									: goalMode
-										? t("goalBarPlaceholder")
-										: effectivePlanMode
-											? t("placeholderPlanMode")
-											: isModEnter
-												? t("placeholderIdleMod", { name: idleProjectName })
-												: t("placeholderIdle", { name: idleProjectName })
-								: t("placeholderConnecting")
-					}
+					placeholder={placeholderText}
 					disabled={!connected}
 					onChange={(e) => {
 						handleTextChange(e.target.value, e.target.selectionStart ?? e.target.value.length);
