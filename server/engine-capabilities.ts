@@ -53,7 +53,7 @@ export const DEFAULT_UNIVERSAL_CAPABILITIES: Readonly<AgentEngineCapabilities> =
 	softCap: false,
 	treeFork: false,
 	messageEdit: false,
-	steer: false,
+	steer: true,
 	ephemeralChat: true,
 });
 

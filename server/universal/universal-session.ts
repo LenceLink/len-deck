@@ -139,6 +139,15 @@ function clampThinkingLevelToSupported(supported: string[], current: string): st
 	return supported[0] ?? "off";
 }
 
+interface SteeringQueueItem {
+	id: string;
+	text: string;
+	attachments?: PromptAttachment[];
+	createdAt: number;
+	committed: boolean;
+	timer: NodeJS.Timeout | null;
+}
+
 export class UniversalSession implements DispatchSession {
 	public cwd: string;
 	private readonly clientId: string;
@@ -188,6 +197,7 @@ export class UniversalSession implements DispatchSession {
 		streamingThinking: string;
 		streamingText: string;
 		pendingToolResults: UiMessage[];
+		steeringQueue: SteeringQueueItem[];
 	} | null = null;
 	/** 跨项目切换时暂存的后台运行中轮次（key = normalizePathKey(cwd)），切回原项目时可无缝续上实时流 */
 	// 后台运行中的会话轮次表（按 conv.id 索引），支持同项目多会话及跨项目切换时保活不中断
@@ -846,10 +856,16 @@ export class UniversalSession implements DispatchSession {
 					? this.driver.getSupportedThinkingLevels(this.currentModel)
 					: ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
 			queue: {
-				steering: [],
+				steering: (this.turn?.steeringQueue ?? []).map((q) => q.text),
 				followUp: this.followUpQueue.map((q) => q.text),
 				entries: {
-					steering: [],
+					steering: (this.turn?.steeringQueue ?? []).map((q) => ({
+						id: q.id,
+						text: q.text,
+						attachments: q.attachments,
+						createdAt: q.createdAt,
+						committed: q.committed,
+					})),
 					followUp: toQueuedPromptItems(this.followUpQueue),
 				},
 			},
@@ -925,17 +941,39 @@ export class UniversalSession implements DispatchSession {
 			if (this.turnConvId && this.turnConvId !== targetConv.id && this.driverFactory) {
 				// 切到同项目其他会话发送消息时，将原正在生成的会话挂入后台继续跑，不中断原会话
 				this.detachForegroundTurnToBg(this.cwd);
-			} else if (_queue === true) {
-				const entry = createQueuedEntry(text, { attachments });
-				this.followUpQueue.push(entry);
-				this.flushSnapshot();
-				this.emitNotice(
-					"info",
-					"已加入排队，将在当前回复生成完成后自动发送",
-					"Queued — will send after current response settles",
-				);
-				return;
 			} else {
+				const steerSettingOn = Boolean(this.stateStore?.getSettingsSnapshot(this.clientId)?.agySteerOnSend);
+				const forceFollowUp = _queue === true || (this.engine === "agy-acp" && !steerSettingOn);
+				if (forceFollowUp) {
+					const entry = createQueuedEntry(text, { attachments });
+					this.followUpQueue.push(entry);
+					this.flushSnapshot();
+					this.emitNotice(
+						"info",
+						"已加入排队，将在当前回复生成完成后自动发送",
+						"Queued — will send after current response settles",
+					);
+					return;
+				}
+				if (this.turn && typeof this.driver.steerTurn === "function") {
+					const activeTurn = this.turn;
+					const base = createQueuedEntry(text, { attachments });
+					const item: SteeringQueueItem = {
+						id: base.id,
+						text: base.text,
+						attachments: base.attachments,
+						createdAt: base.createdAt ?? Date.now(),
+						committed: false,
+						timer: null,
+					};
+					item.timer = setTimeout(() => {
+						void this.commitSteerItem(activeTurn, item.id);
+					}, 1500);
+					item.timer.unref?.();
+					activeTurn.steeringQueue.push(item);
+					this.flushSnapshot(true);
+					return;
+				}
 				this.emitNotice(
 					"info",
 					"正在插队，中断当前生成并提交新问题...",
@@ -1062,6 +1100,7 @@ export class UniversalSession implements DispatchSession {
 			streamingThinking: "",
 			streamingText: "",
 			pendingToolResults: [] as UiMessage[],
+			steeringQueue: [] as SteeringQueueItem[],
 		};
 		this.turn = turn;
 		const isForeground = () => this.turn === turn && !this.disposed;
@@ -1246,6 +1285,9 @@ export class UniversalSession implements DispatchSession {
 					};
 					turn.pendingToolResults.push(toolMsg);
 					if (isForeground()) this.scheduleThrottledSnapshot();
+				},
+				onUserMessageChunk: (chunkText: string) => {
+					this.handleUserMessageChunk(turn, chunkText);
 				},
 				onTurnComplete: (meta) => {
 					this.finalizeTurn(meta, turn);
@@ -1471,6 +1513,10 @@ export class UniversalSession implements DispatchSession {
 				this.bgTurns.delete(turn.conv.id);
 			}
 		}
+		const pendingUncommittedSteers =
+			!opts?.aborted && !opts?.errorMessage ? turn.steeringQueue.filter((item) => !item.committed) : [];
+		this.clearTurnSteeringTimers(turn);
+		turn.steeringQueue = [];
 		const conv = turn.conv;
 		const turnDriver = turn.driver;
 		const turnModel = meta?.model ?? turn.model ?? this.currentModel;
@@ -1687,6 +1733,12 @@ export class UniversalSession implements DispatchSession {
 				void this.restoreConversationModel(viewed).catch(() => {});
 			}
 		}
+		if (pendingUncommittedSteers.length > 0 && !this.switchingProject && !this.disposed) {
+			const converted = pendingUncommittedSteers.map((item) =>
+				createQueuedEntry(item.text, { id: item.id, attachments: item.attachments, createdAt: item.createdAt }),
+			);
+			this.followUpQueue.unshift(...converted);
+		}
 		this.flushSnapshot();
 		void this.refreshSessions();
 
@@ -1694,6 +1746,179 @@ export class UniversalSession implements DispatchSession {
 			const next = this.followUpQueue.shift()!;
 			this.flushSnapshot(true);
 			void this.prompt(next.text, next.attachments);
+		}
+	}
+
+	private clearTurnSteeringTimers(turn: NonNullable<UniversalSession["turn"]> | null | undefined): void {
+		if (!turn) return;
+		for (const item of turn.steeringQueue) {
+			if (item.timer) {
+				clearTimeout(item.timer);
+				item.timer = null;
+			}
+		}
+	}
+
+	/** 1.5s 缓冲窗到期后，正式将 steer 消息通过 SendUserCascadeMessage 注入底层引擎 */
+	private async commitSteerItem(turn: NonNullable<UniversalSession["turn"]>, itemId: string): Promise<void> {
+		if (this.disposed) return;
+		const isAlive = this.turn === turn || this.bgTurns.get(turn.conv.id) === turn;
+		if (!isAlive) return;
+		const idx = turn.steeringQueue.findIndex((q) => q.id === itemId);
+		if (idx < 0) return;
+		const item = turn.steeringQueue[idx];
+		if (!item || item.committed) return;
+		if (item.timer) {
+			clearTimeout(item.timer);
+			item.timer = null;
+		}
+		item.committed = true;
+		const isFg = this.turn === turn;
+		if (isFg) {
+			this.flushSnapshot(true);
+		}
+		const sessionId = turn.driverSessionId ?? turn.conv.driverSessionId;
+		if (!sessionId || typeof turn.driver.steerTurn !== "function") {
+			this.fallbackSteerToFollowUp(turn, item.id, "当前会话不支持中途插队，已转为排队发送");
+			return;
+		}
+		const res = await turn.driver.steerTurn(sessionId, item.text);
+		if (!res.ok) {
+			this.fallbackSteerToFollowUp(
+				turn,
+				item.id,
+				`插队发送失败（${res.reason || "未知原因"}），已自动降级为排队发送`,
+			);
+		}
+	}
+
+	private fallbackSteerToFollowUp(
+		turn: NonNullable<UniversalSession["turn"]>,
+		itemId: string,
+		noticeZh: string,
+	): void {
+		const idx = turn.steeringQueue.findIndex((q) => q.id === itemId);
+		if (idx < 0) return;
+		const [removed] = turn.steeringQueue.splice(idx, 1);
+		if (!removed) return;
+		if (removed.timer) {
+			clearTimeout(removed.timer);
+			removed.timer = null;
+		}
+		this.followUpQueue.push(
+			createQueuedEntry(removed.text, {
+				id: removed.id,
+				attachments: removed.attachments,
+				createdAt: removed.createdAt,
+			}),
+		);
+		if (this.turn === turn && !this.disposed) {
+			this.flushSnapshot(true);
+			this.emitNotice("warning", noticeZh, "Steer failed; moved to follow-up queue");
+		}
+	}
+
+	/** 收到引擎回流的 user_message_chunk 时，封口当前助手消息、插入正式 user 消息并开启下一段流式回复 */
+	private handleUserMessageChunk(turn: NonNullable<UniversalSession["turn"]>, chunkText: string): void {
+		const isFg = this.turn === turn && !this.disposed;
+		const conv = turn.conv;
+		const now = Date.now();
+
+		// 匹配并消费一条已提交（或最早）的 steer 条目
+		const trimmedChunk = chunkText.trim();
+		let steerIdx = turn.steeringQueue.findIndex(
+			(q) => q.committed && (q.text === chunkText || q.text.trim() === trimmedChunk),
+		);
+		if (steerIdx < 0) {
+			steerIdx = turn.steeringQueue.findIndex((q) => q.committed);
+		}
+		const matchedSteer = steerIdx >= 0 ? turn.steeringQueue.splice(steerIdx, 1)[0] : undefined;
+		if (matchedSteer?.timer) {
+			clearTimeout(matchedSteer.timer);
+			matchedSteer.timer = null;
+		}
+
+		// 若当前 streamingMessage 已有实质内容或待落盘工具结果，先封口落盘
+		const streamMsg = turn.streamingMessage;
+		const hasStreamContent =
+			Boolean(streamMsg) &&
+			(turn.pendingToolResults.length > 0 ||
+				streamMsg!.content.some((b) => {
+					if (!b || typeof b !== "object") return false;
+					if (b.type === "text") return typeof b.text === "string" && b.text.length > 0;
+					if (b.type === "thinking") return typeof b.thinking === "string" && b.thinking.length > 0;
+					return true;
+				}));
+
+		if (streamMsg && hasStreamContent) {
+			if (turn.segStartAt != null) {
+				turn.activeGenMs += Math.max(0, now - turn.segStartAt);
+				turn.segStartAt = null;
+				turn.segLastAt = null;
+			}
+			const startTs = streamMsg.timestamp ?? now;
+			if (typeof streamMsg.durationMs !== "number") {
+				streamMsg.durationMs = Math.max(0, now - startTs);
+			}
+			if (turn.firstTokenAt) {
+				streamMsg.ttftMs = Math.max(0, turn.firstTokenAt - startTs);
+				if (turn.activeGenMs > 0) streamMsg.genDurationMs = turn.activeGenMs;
+			}
+			conv.messages.push(streamMsg);
+			if (turn.pendingToolResults.length > 0) {
+				conv.messages.push(...turn.pendingToolResults);
+				turn.pendingToolResults = [];
+			}
+		} else if (!matchedSteer) {
+			// 若未匹配到新 steer 且上一条刚插入过 user 消息（多 chunk 拆分回流），避免重复插入空助手气泡与重复 user 消息
+			const lastMsg = conv.messages.at(-1);
+			if (lastMsg?.role === "user") {
+				const firstText = lastMsg.content.find((b) => b.type === "text");
+				if (firstText && "text" in firstText && typeof firstText.text === "string") {
+					firstText.text += chunkText;
+					conv.updatedAt = now;
+					if (!conv.isEphemeral) this.store.saveConversation(turn.cwd, conv);
+					if (isFg) this.flushSnapshot(true);
+					return;
+				}
+			}
+		}
+
+		const userText = matchedSteer ? matchedSteer.text : chunkText;
+		const userMsg: UiMessage = {
+			id: `u-${now}-${randomUUID().slice(0, 6)}`,
+			role: "user",
+			content: [{ type: "text", text: userText }],
+			timestamp: now,
+		};
+		conv.messages.push(userMsg);
+		conv.updatedAt = now;
+		if (!conv.isEphemeral) {
+			this.store.saveConversation(turn.cwd, conv);
+		}
+
+		const nextStreamMsg: UiMessage = {
+			id: `a-${now}-${randomUUID().slice(0, 6)}`,
+			role: "assistant",
+			content: [],
+			timestamp: now,
+			model: turn.model,
+		};
+		turn.streamingMessage = nextStreamMsg;
+		turn.streamingThinking = "";
+		turn.streamingText = "";
+		turn.pendingToolResults = [];
+		turn.firstTokenAt = null;
+		turn.segStartAt = null;
+		turn.segLastAt = null;
+		turn.activeGenMs = 0;
+		turn.streamChunkCount = 0;
+		if (isFg) {
+			this.streamingMessage = nextStreamMsg;
+			this.streamingThinking = "";
+			this.streamingText = "";
+			this.pendingToolResults = turn.pendingToolResults;
+			this.flushSnapshot(true);
 		}
 	}
 
@@ -1877,6 +2102,37 @@ export class UniversalSession implements DispatchSession {
 	}
 
 	removeQueued(kind: "steer" | "followUp", text: string, index?: number, id?: string): void {
+		if (kind === "steer") {
+			const turn = this.turn;
+			if (!turn || turn.steeringQueue.length === 0) return;
+			let targetIdx = -1;
+			if (id) {
+				targetIdx = turn.steeringQueue.findIndex((q) => q.id === id);
+			}
+			if (
+				targetIdx < 0 &&
+				typeof index === "number" &&
+				Number.isInteger(index) &&
+				index >= 0 &&
+				index < turn.steeringQueue.length &&
+				(!text || turn.steeringQueue[index]?.text === text)
+			) {
+				targetIdx = index;
+			}
+			if (targetIdx < 0 && text !== undefined) {
+				targetIdx = turn.steeringQueue.findIndex((q) => q.text === text);
+			}
+			if (targetIdx < 0) return;
+			const target = turn.steeringQueue[targetIdx];
+			if (!target || target.committed) return;
+			if (target.timer) {
+				clearTimeout(target.timer);
+				target.timer = null;
+			}
+			turn.steeringQueue.splice(targetIdx, 1);
+			this.flushSnapshot(true);
+			return;
+		}
 		if (kind === "followUp") {
 			const next = removeQueuedEntry(this.followUpQueue, { id, text, index });
 			if (next.length !== this.followUpQueue.length) {
@@ -3633,6 +3889,7 @@ export class UniversalSession implements DispatchSession {
 			billionContextEnabled: Boolean(s?.billionContextEnabled),
 			agyReviewAutoApprove: Boolean(s?.agyReviewAutoApprove),
 			agyNativeRollback: Boolean(s?.agyNativeRollback),
+			agySteerOnSend: Boolean(s?.agySteerOnSend),
 			toolImagesEnabled: s?.toolImagesEnabled ?? true,
 			keepRecentMessages: s?.keepRecentMessages ?? 0,
 			showForkedParentSessions: true,
@@ -4862,6 +5119,7 @@ export class UniversalSession implements DispatchSession {
 		this.disposed = true;
 		this.unsubModelPricing?.();
 		this.stopAllAgyWatchers();
+		this.clearTurnSteeringTimers(this.turn);
 		this.finalizeTurn(undefined, undefined, { aborted: true, stopReason: "aborted" });
 		this.projectGeneration++;
 		if (this.snapshotTimer) {
@@ -4869,6 +5127,7 @@ export class UniversalSession implements DispatchSession {
 			this.snapshotTimer = null;
 		}
 		for (const bgTurn of this.bgTurns.values()) {
+			this.clearTurnSteeringTimers(bgTurn);
 			try {
 				void bgTurn.driver.abort();
 				void bgTurn.driver.dispose();

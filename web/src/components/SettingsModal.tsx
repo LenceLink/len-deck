@@ -527,6 +527,7 @@ interface SettingsPatch extends QuickAskPatch, BotDraftPatch {
 	billionContextEnabled?: boolean;
 	agyReviewAutoApprove?: boolean;
 	agyNativeRollback?: boolean;
+	agySteerOnSend?: boolean;
 	toolImagesEnabled?: boolean;
 	keepRecentMessages?: number;
 	reversePagination?: boolean;
@@ -4395,6 +4396,17 @@ function LoadedSettingsModal({
 									}
 									enabled={settings.agyNativeRollback ?? false}
 									onToggle={() => setPartial({ agyNativeRollback: !(settings.agyNativeRollback ?? false) })}
+								/>
+								{/* 生成中发送自动插队（紧跟 agyNativeRollback 下方） */}
+								<ToggleRow
+									title={isZhLocale(locale) ? "生成中发送自动插队（agy Steer）" : "Steer on Send While Streaming (agy)"}
+									tip={
+										isZhLocale(locale)
+											? "开启后在 agy 生成中发送消息默认走插队注入（1.5 秒内可撤回，不中断当前生成）；关闭则走普通排队（默认关闭）"
+											: "Inject messages mid-turn via agy steer by default while streaming (1.5s undo window, no abort); queue for next turn when off (off by default)"
+									}
+									enabled={settings.agySteerOnSend ?? false}
+									onToggle={() => setPartial({ agySteerOnSend: !(settings.agySteerOnSend ?? false) })}
 								/>
 								{/* 聊天字号设置 */}
 								<div className="set-field" style={{ marginTop: 8, marginBottom: 8 }}>

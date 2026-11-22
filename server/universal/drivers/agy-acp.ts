@@ -585,6 +585,55 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		}
 	}
 
+	/**
+	 * 不中断当前生成，通过 ConnectRPC SendUserCascadeMessage 向进行中的会话注入插队消息
+	 */
+	override async steerTurn(sessionId: string, text: string): Promise<{ ok: boolean; reason?: string }> {
+		if (!sessionId) {
+			return { ok: false, reason: "缺少 sessionId" };
+		}
+		if (!text.trim()) {
+			return { ok: false, reason: "插队消息不能为空" };
+		}
+		try {
+			const proc = await this.ensureAcpReady();
+			const pid = proc.pid;
+			if (!pid) {
+				return { ok: false, reason: "未获取到 agy acp 进程 PID" };
+			}
+			const port = await this.discoverConnectRpcPort(pid);
+			if (!port) {
+				return { ok: false, reason: `未探测到进程 PID=${pid} 的明文 ConnectRPC 端口` };
+			}
+			const res = await fetch(
+				`http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage`,
+				{
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						cascadeId: sessionId,
+						items: [{ text }],
+						deliveryStrategy: "MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION",
+					}),
+					signal: AbortSignal.timeout(5000),
+				},
+			);
+			if (res.status !== 200) {
+				const errBody = await res.text().catch(() => "");
+				console.warn(`[agy-acp] SendUserCascadeMessage returned HTTP ${res.status}: ${errBody}`);
+				return {
+					ok: false,
+					reason: `SendUserCascadeMessage 返回 HTTP ${res.status}${errBody ? `: ${errBody.slice(0, 160)}` : ""}`,
+				};
+			}
+			return { ok: true };
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err);
+			console.warn("[agy-acp] steerTurn failed:", msg);
+			return { ok: false, reason: msg };
+		}
+	}
+
 	getContextWindow(): number | undefined {
 		return this.lastContextWindow > 0 ? this.lastContextWindow : undefined;
 	}
@@ -1113,6 +1162,18 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			if (typeof text === "string" && text.length > 0) {
 				turn.hadText = true;
 				sink.onTextDelta(text);
+			}
+			return;
+		}
+
+		if (kind === "user_message_chunk") {
+			const text = Array.isArray(update.content)
+				? update.content
+						.map((item) => item?.text ?? item?.content?.text ?? "")
+						.join("")
+				: update.content?.text;
+			if (typeof text === "string" && text.length > 0) {
+				sink.onUserMessageChunk?.(text);
 			}
 			return;
 		}

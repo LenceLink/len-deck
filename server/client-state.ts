@@ -522,6 +522,7 @@ export interface ClientSettings {
 	billionContextEnabled?: boolean;
 	agyReviewAutoApprove?: boolean;
 	agyNativeRollback?: boolean;
+	agySteerOnSend?: boolean;
 	quickAskThinking: ThinkingLevel;
 	botDraftModel: BotDraftSettings["botDraftModel"];
 	botDraftThinking: BotDraftSettings["botDraftThinking"];
@@ -793,6 +794,7 @@ export const DEFAULT_DARK_MINIMAL_SETTINGS: ClientSettings = Object.freeze({
 	billionContextEnabled: false,
 	agyReviewAutoApprove: false,
 	agyNativeRollback: false,
+	agySteerOnSend: false,
 	quickAskThinking: "off",
 	botDraftModel: null,
 	botDraftThinking: "off",
@@ -1553,6 +1555,7 @@ export class ClientStateStore {
 			billionContextEnabled: stored?.billionContextEnabled ?? false,
 			agyReviewAutoApprove: stored?.agyReviewAutoApprove ?? false,
 			agyNativeRollback: stored?.agyNativeRollback ?? false,
+			agySteerOnSend: stored?.agySteerOnSend ?? false,
 			toolImagesEnabled: stored?.toolImagesEnabled ?? true,
 			keepRecentMessages: normalizeKeepRecentMessages(stored?.keepRecentMessages),
 			reversePagination: stored?.reversePagination ?? false,
@@ -1672,6 +1675,7 @@ export class ClientStateStore {
 			billionContextEnabled: settings.billionContextEnabled ?? cur.billionContextEnabled ?? false,
 			agyReviewAutoApprove: settings.agyReviewAutoApprove ?? cur.agyReviewAutoApprove ?? false,
 			agyNativeRollback: settings.agyNativeRollback ?? cur.agyNativeRollback ?? false,
+			agySteerOnSend: settings.agySteerOnSend ?? cur.agySteerOnSend ?? false,
 			toolImagesEnabled: settings.toolImagesEnabled ?? cur.toolImagesEnabled ?? true,
 			keepRecentMessages: normalizeKeepRecentMessages(
 				settings.keepRecentMessages ?? cur.keepRecentMessages ?? DEFAULT_KEEP_RECENT_MESSAGES,

@@ -95,6 +95,7 @@ export const PRESET_FIELD_GROUPS = {
 		"billionContextEnabled",
 		"agyReviewAutoApprove",
 		"agyNativeRollback",
+		"agySteerOnSend",
 		"toolImagesEnabled",
 		"keepRecentMessages",
 		"reversePagination",
@@ -577,6 +578,12 @@ export const PRESET_FIELD_META = {
 		labelEn: "Enable Native agy Rollback (Experimental)",
 		hintZh: "开启后编辑/重问消息时调用 agy 原生回滚接口保留前缀缓存；不兼容或失败时将直接报错提示（默认关闭）",
 		hintEn: "Use native agy rollback on message edit to preserve prefix cache; reports an error directly if incompatible or failed (off by default)",
+	},
+	agySteerOnSend: {
+		labelZh: "生成中发送自动插队（agy Steer）",
+		labelEn: "Steer on Send While Streaming (agy)",
+		hintZh: "开启后在 agy 生成中发送消息默认走插队注入（1.5 秒内可撤回，不中断当前生成）；关闭则走普通排队（默认关闭）",
+		hintEn: "Inject messages mid-turn via agy steer by default while streaming (1.5s undo window, no abort); queue for next turn when off (off by default)",
 	},
 	toolImagesEnabled: {
 		labelZh: "工具调用图片渲染",

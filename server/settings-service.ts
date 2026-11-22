@@ -551,6 +551,7 @@ export class SettingsService {
 				billionContextEnabled: Boolean(this.settings.billionContextEnabled),
 				agyReviewAutoApprove: Boolean(this.settings.agyReviewAutoApprove),
 				agyNativeRollback: Boolean(this.settings.agyNativeRollback),
+				agySteerOnSend: Boolean(this.settings.agySteerOnSend),
 				toolImagesEnabled: this.settings.toolImagesEnabled ?? true,
 				keepRecentMessages: normalizeKeepRecentMessages(this.settings.keepRecentMessages),
 				reversePagination: this.settings.reversePagination ?? false,
@@ -702,6 +703,7 @@ export class SettingsService {
 		billionContextEnabled?: boolean;
 		agyReviewAutoApprove?: boolean;
 		agyNativeRollback?: boolean;
+		agySteerOnSend?: boolean;
 		toolImagesEnabled?: boolean;
 		keepRecentMessages?: number;
 		reversePagination?: boolean;
@@ -911,6 +913,9 @@ export class SettingsService {
 		}
 		if (partial.agyNativeRollback !== undefined) {
 			next.agyNativeRollback = Boolean(partial.agyNativeRollback);
+		}
+		if (partial.agySteerOnSend !== undefined) {
+			next.agySteerOnSend = Boolean(partial.agySteerOnSend);
 		}
 		if (partial.toolImagesEnabled !== undefined) {
 			next.toolImagesEnabled = partial.toolImagesEnabled;

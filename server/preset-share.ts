@@ -292,6 +292,7 @@ const PRESET_FIELD_KINDS = {
 	billionContextEnabled: "bool",
 	agyReviewAutoApprove: "bool",
 	agyNativeRollback: "bool",
+	agySteerOnSend: "bool",
 	toolImagesEnabled: "bool",
 	keepRecentMessages: "number",
 	reversePagination: "bool",

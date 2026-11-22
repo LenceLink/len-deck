@@ -38,6 +38,9 @@ export interface AgentEventSink {
 
 	onThinkingDelta(delta: string): void;
 
+	/** 引擎消费了中途插队（steer）的用户消息并推送回流文本时触发 */
+	onUserMessageChunk?(text: string): void;
+
 	onToolStart(callId: string, toolName: string, args: Record<string, unknown>): void;
 
 	onToolUpdate?(callId: string, outputDelta: string): void;
@@ -108,6 +111,12 @@ export abstract class BaseAgentDriver {
 	revertToTurn?(
 		_sessionId: string,
 		_options: { messageId: string; userTurnIndex: number },
+	): Promise<{ ok: boolean; reason?: string }>;
+
+	/** 不中断当前生成，向进行中的会话注入一条插队（steer）消息 */
+	steerTurn?(
+		_sessionId: string,
+		_text: string,
 	): Promise<{ ok: boolean; reason?: string }>;
 
 	async listModels?(): Promise<Array<{ id: string; name: string }>> {

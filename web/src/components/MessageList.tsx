@@ -73,6 +73,7 @@ function QueuedMessage({
 	text,
 	index,
 	id,
+	committed,
 	onRemoveQueued,
 	onRecallQueued,
 }: {
@@ -80,11 +81,13 @@ function QueuedMessage({
 	text: string;
 	index: number;
 	id?: string;
+	committed?: boolean;
 	onRemoveQueued?: (kind: "steer" | "followUp", text: string, index: number, id?: string) => void;
 	onRecallQueued?: (kind: "steer" | "followUp", text: string, index: number, id?: string) => void;
 }) {
 	const t = useT();
 	const parsed = splitQuotedPrompt(text);
+	const canEdit = !committed && (Boolean(onRecallQueued) || Boolean(onRemoveQueued));
 	return (
 		<div className="msg msg-user msg-queued" data-role="user">
 			<div className="msg-meta">
@@ -92,30 +95,32 @@ function QueuedMessage({
 				<span className={`queued-tag ${kind === "steer" ? "steer" : "follow"}`}>
 					{kind === "steer" ? t("queueSteerTag") : t("queueFollowTag")}
 				</span>
-				<div className="msg-queued-actions">
-					{onRecallQueued && (
-						<button
-							type="button"
-							className="msg-queued-recall"
-							title={t("queueRecallTip")}
-							aria-label={t("queueRecallTip")}
-							onClick={() => onRecallQueued(kind, text, index, id)}
-						>
-							↩
-						</button>
-					)}
-					{onRemoveQueued && (
-						<button
-							type="button"
-							className="msg-queued-remove"
-							title={t("queueRemoveTip")}
-							aria-label={t("queueRemoveTip")}
-							onClick={() => onRemoveQueued(kind, text, index, id)}
-						>
-							✕
-						</button>
-					)}
-				</div>
+				{canEdit && (
+					<div className="msg-queued-actions">
+						{onRecallQueued && (
+							<button
+								type="button"
+								className="msg-queued-recall"
+								title={t("queueRecallTip")}
+								aria-label={t("queueRecallTip")}
+								onClick={() => onRecallQueued(kind, text, index, id)}
+							>
+								↩
+							</button>
+						)}
+						{onRemoveQueued && (
+							<button
+								type="button"
+								className="msg-queued-remove"
+								title={t("queueRemoveTip")}
+								aria-label={t("queueRemoveTip")}
+								onClick={() => onRemoveQueued(kind, text, index, id)}
+							>
+								✕
+							</button>
+						)}
+					</div>
+				)}
 			</div>
 			<div className="msg-body">
 				<div className="msg-text">
@@ -1932,6 +1937,7 @@ export function MessageList({
 					const isObj = typeof item !== "string";
 					const text = isObj ? item.text : item;
 					const id = isObj ? item.id : undefined;
+					const committed = isObj ? item.committed : undefined;
 					return (
 						<QueuedMessage
 							key={id || `q-steer-${i}`}
@@ -1939,6 +1945,7 @@ export function MessageList({
 							text={text}
 							index={i}
 							id={id}
+							committed={committed}
 							onRemoveQueued={readOnly ? undefined : onRemoveQueued}
 							onRecallQueued={readOnly ? undefined : onRecallQueued}
 						/>

@@ -171,6 +171,7 @@ interface ChatInputProps {
 	sessionDraft?: { text: string; ts: number } | null;
 	sessionId?: string;
 	preserveDraftAcrossConversations?: boolean;
+	agySteerOnSend?: boolean;
 	goal?: GoalStatus | null;
 }
 
@@ -222,12 +223,14 @@ export const ChatInput = memo(function ChatInput({
 	sessionDraft,
 	sessionId,
 	preserveDraftAcrossConversations = false,
+	agySteerOnSend = false,
 	goal,
 }: ChatInputProps) {
 	const t = useT();
 	const localReady = useAppField("ready");
 	const ready = groupDevices ? Boolean(groupReady) : localReady;
 	const isDsh = useIsDsh();
+	const engine = useAppField("engine");
 	const capabilities = useEngineCapabilities();
 	const effectivePlanMode = Boolean(planMode && capabilities.planMode);
 	const goalCompose = useGoalCompose();
@@ -1310,7 +1313,7 @@ export const ChatInput = memo(function ChatInput({
 			appSend({
 				type: "prompt",
 				text: expandTemplateCommand(trimmed, commandTemplates),
-				queue,
+				queue: queue || (streaming && !goalMode && !canSteer),
 				attachments: buildPromptAttachments(),
 			})
 		) {
@@ -1344,7 +1347,7 @@ export const ChatInput = memo(function ChatInput({
 			appSend({
 				type: "prompt",
 				text: trimmed,
-				queue,
+				queue: queue || (streaming && !goalMode && !canSteer),
 				attachments: buildPromptAttachments(),
 			})
 		) {
@@ -1571,7 +1574,11 @@ export const ChatInput = memo(function ChatInput({
 		);
 	};
 
-	const canSteer = Boolean(capabilities.steer !== false && !isDsh);
+	const canSteer = Boolean(
+		capabilities.steer !== false &&
+			!isDsh &&
+			((engine !== "agy-acp" && engine !== "agy") || agySteerOnSend),
+	);
 	const showGoalToggle = !groupDevices && !goalActive;
 	const goalToggle = showGoalToggle ? (
 		<button

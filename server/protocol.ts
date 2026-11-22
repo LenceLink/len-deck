@@ -1149,6 +1149,8 @@ export interface QueuedPromptItem {
 	text: string;
 	attachments?: PromptAttachment[];
 	createdAt?: number;
+	/** true 表示已提交到底层引擎（如 agy SendUserCascadeMessage），前端不再允许撤回/删除 */
+	committed?: boolean;
 }
 
 export type CanvasEngineId = "pi" | "dsh" | "codex" | "claude" | "durable";
@@ -1696,6 +1698,7 @@ export type ClientMessage =
 			billionContextEnabled?: boolean;
 			agyReviewAutoApprove?: boolean;
 			agyNativeRollback?: boolean;
+			agySteerOnSend?: boolean;
 			quickAskTranslateModel?: string | null;
 			quickAskThinking?: ThinkingLevel;
 			botDraftModel?: string | null;
@@ -3209,6 +3212,7 @@ export interface UiSettingsState {
 	billionContextEnabled?: boolean;
 	agyReviewAutoApprove?: boolean;
 	agyNativeRollback?: boolean;
+	agySteerOnSend?: boolean;
 	toolImagesEnabled: boolean;
 	keepRecentMessages: number;
 	reversePagination?: boolean;
