@@ -49,6 +49,7 @@ import {
 	collectAgyWakeupMessages,
 	findAgyTurnWatermark,
 	findAgyConversationWorkspaces,
+	findLatestAgyStepUsage,
 	getAgyTranscriptPath,
 } from "./agy-session-sync.js";
 import { computeConversationCost, subscribeModelPricingChanges } from "./model-pricing.js";
@@ -198,6 +199,7 @@ export class UniversalSession implements DispatchSession {
 		streamingText: string;
 		pendingToolResults: UiMessage[];
 		steeringQueue: SteeringQueueItem[];
+		lastUsageCheckAt?: number;
 	} | null = null;
 	/** 跨项目切换时暂存的后台运行中轮次（key = normalizePathKey(cwd)），切回原项目时可无缝续上实时流 */
 	// 后台运行中的会话轮次表（按 conv.id 索引），支持同项目多会话及跨项目切换时保活不中断
@@ -1272,6 +1274,7 @@ export class UniversalSession implements DispatchSession {
 					const sm = turn.streamingMessage;
 					if (!sm) return;
 					this.pauseStreamGenTiming(turn, conv);
+					this.refreshLiveRequestUsage(turn, conv);
 					const toolBlock: UiContentBlock = {
 						type: "toolCall",
 						id: callId,
@@ -1286,6 +1289,7 @@ export class UniversalSession implements DispatchSession {
 					if (conv.turnTiming) {
 						conv.turnTiming.inToolWait = false;
 					}
+					this.refreshLiveRequestUsage(turn, conv);
 					const text = result.output ?? result.error ?? "";
 					const isError = Boolean(result.error);
 					const existingPending = turn.pendingToolResults.find((m) => m?.toolCallId === callId);
@@ -1324,6 +1328,7 @@ export class UniversalSession implements DispatchSession {
 						turn.contextWindow = usage.contextWindow;
 					}
 					this.applyContextUsageUpdate(conv, usage, turn.contextWindow);
+					this.refreshLiveRequestUsage(turn, conv);
 					if (isForeground()) this.scheduleThrottledSnapshot();
 				},
 				onTurnComplete: (meta) => {
@@ -1462,6 +1467,45 @@ export class UniversalSession implements DispatchSession {
 			conv.turnTiming.activeGenMs = turn.activeGenMs;
 			conv.turnTiming.inToolWait = true;
 		}
+	}
+
+	/**
+	 * 流式期间从 Antigravity transcript.jsonl 同步当前回合最近一次模型请求的 token 用量，
+	 * 使每次上游请求完成后立即刷新实时缓存命中率。
+	 */
+	private refreshLiveRequestUsage(
+		turn: NonNullable<UniversalSession["turn"]>,
+		conv: UniversalConversation,
+		force = false,
+	): boolean {
+		if (!conv.turnTiming || conv.engine !== "agy-acp") return false;
+		const sessionId = turn.driverSessionId ?? conv.driverSessionId;
+		if (!sessionId) return false;
+		const now = Date.now();
+		if (!force && typeof turn.lastUsageCheckAt === "number" && now - turn.lastUsageCheckAt < 200) {
+			return false;
+		}
+		turn.lastUsageCheckAt = now;
+		const stepUsage = findLatestAgyStepUsage(sessionId);
+		if (!stepUsage) return false;
+		const nextUsage = {
+			inputTokens: stepUsage.inputTokens ?? 0,
+			outputTokens: stepUsage.outputTokens ?? 0,
+			cacheReadTokens: stepUsage.cacheReadTokens ?? 0,
+			cacheWriteTokens: stepUsage.cacheWriteTokens ?? 0,
+		};
+		const prev = conv.turnTiming.lastRequestUsage;
+		if (
+			prev &&
+			prev.inputTokens === nextUsage.inputTokens &&
+			prev.outputTokens === nextUsage.outputTokens &&
+			prev.cacheReadTokens === nextUsage.cacheReadTokens &&
+			prev.cacheWriteTokens === nextUsage.cacheWriteTokens
+		) {
+			return false;
+		}
+		conv.turnTiming.lastRequestUsage = nextUsage;
+		return true;
 	}
 
 	/** 判断指定会话是否正在前台或后台流式生成 */
@@ -1619,6 +1663,21 @@ export class UniversalSession implements DispatchSession {
 				if (typeof streamMsg.genDurationMs === "number") {
 					conv.turnTiming.genDurationMs = streamMsg.genDurationMs;
 					conv.turnTiming.activeGenMs = streamMsg.genDurationMs;
+				}
+			}
+			if (conv.turnTiming) {
+				this.refreshLiveRequestUsage(turn, conv, true);
+				if (!conv.turnTiming.lastRequestUsage && meta?.usage) {
+					const u = meta.usage;
+					const totalIn = (u.inputTokens ?? 0) + (u.cacheReadTokens ?? 0) + (u.cacheWriteTokens ?? 0);
+					if (totalIn > 0) {
+						conv.turnTiming.lastRequestUsage = {
+							inputTokens: u.inputTokens ?? 0,
+							outputTokens: u.outputTokens ?? 0,
+							cacheReadTokens: u.cacheReadTokens ?? 0,
+							cacheWriteTokens: u.cacheWriteTokens ?? 0,
+						};
+					}
 				}
 			}
 			if (opts?.aborted) {

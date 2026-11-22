@@ -28,6 +28,13 @@ export interface UniversalTurnTiming {
 	outputTokens?: number;
 	tokensPerSec?: number;
 	inToolWait?: boolean;
+	/** 本轮最近一次上游请求的 token 用量（用于实时展示单次请求缓存率） */
+	lastRequestUsage?: {
+		inputTokens: number;
+		outputTokens: number;
+		cacheReadTokens: number;
+		cacheWriteTokens: number;
+	};
 }
 
 export interface UniversalConversation {

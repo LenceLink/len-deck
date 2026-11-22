@@ -807,6 +807,23 @@ export function findLatestUnclosedGenericOutput(convId: string): string {
 }
 
 /**
+ * 从当前回合的 transcript 中提取最近一条带 token 用量的 PLANNER_RESPONSE（用于实时展示单次请求缓存率）
+ */
+export function findLatestAgyStepUsage(convId: string): AgyMessageUsage | null {
+	const steps = readAgyTranscriptSteps(convId);
+	for (let i = steps.length - 1; i >= 0; i--) {
+		const st = steps[i];
+		if (st?.type === "USER_INPUT") break;
+		if (st?.type !== "PLANNER_RESPONSE") continue;
+		const usage = extractAgyStepUsage(st);
+		if (!usage) continue;
+		const totalIn = (usage.inputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0);
+		if (totalIn > 0) return usage;
+	}
+	return null;
+}
+
+/**
  * 从当前回合的 transcript 中查找最近一条匹配的 read_file 工具输出（用于补全 ACP 未下发内容的 read_file 结果）
  */
 export function findLatestReadFileOutput(convId: string, args: Record<string, unknown> = {}): string {

@@ -989,6 +989,12 @@ export interface UiState {
 		outputTokens?: number;
 		tokensPerSec?: number;
 		inToolWait?: boolean;
+		lastRequestUsage?: {
+			inputTokens: number;
+			outputTokens: number;
+			cacheReadTokens: number;
+			cacheWriteTokens: number;
+		};
 	} | null;
 	model: UiModelInfo | null;
 	thinkingLevel: string;

@@ -47,7 +47,8 @@ import { SearchBar } from "./SearchBar";
 import { useChatScroll } from "./use-chat-scroll";
 import { EmptyTemplateCards } from "./PromptTemplates";
 import { renderSlotToolbar } from "../slot-toolbar";
-import { useT } from "../i18n";
+import { useI18n, useT } from "../i18n";
+import { cacheMetrics } from "../cache-stats";
 import { isExportableMessage, setExportMessageCatalog, useExportImage } from "../export-image-state";
 import { SaveImageDialog } from "./SaveImageDialog";
 import { SelectionQuoteButton } from "./SelectionQuoteButton";
@@ -490,6 +491,8 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 	renderCard,
 }: TurnWorkClusterProps) {
 	const t = useT();
+	const { locale } = useI18n();
+	const isZh = locale.startsWith("zh");
 	const [manualOpen, setManualOpen] = useState<boolean | null>(null);
 	const prevWorkingRef = useRef(isWorking);
 	useEffect(() => {
@@ -593,7 +596,31 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 		return hasWork ? "Worked" : "";
 	}, [isWorking, isLatestTurn, turnTiming, prevUserTs, firstMsg, lastMsg, metricMsg, summedDurMs, nowTick, hasWork]);
 
-	// 头部右侧指标：OTPS (tok/s) 与首字延迟 (TTFT)
+	// 取最近一次上游请求的缓存命中率：当前最新轮优先取实时 turnTiming.lastRequestUsage，否则取最新一条带 usage 的助手消息
+	const cacheHitRate = useMemo(() => {
+		const liveUsage = isLatestTurn ? turnTiming?.lastRequestUsage : undefined;
+		if (liveUsage) {
+			const liveMetrics = cacheMetrics({
+				input: liveUsage.inputTokens ?? 0,
+				cacheRead: liveUsage.cacheReadTokens ?? 0,
+				cacheWrite: liveUsage.cacheWriteTokens ?? 0,
+			});
+			if (liveMetrics.totalInput > 0) return liveMetrics.hitRate;
+		}
+		for (let i = msgs.length - 1; i >= 0; i--) {
+			const m = msgs[i];
+			if (m.role !== "assistant" || !m.usage) continue;
+			const metrics = cacheMetrics({
+				input: m.usage.inputTokens ?? 0,
+				cacheRead: m.usage.cacheReadTokens ?? 0,
+				cacheWrite: m.usage.cacheWriteTokens ?? 0,
+			});
+			if (metrics.totalInput > 0) return metrics.hitRate;
+		}
+		return null;
+	}, [isLatestTurn, turnTiming?.lastRequestUsage, msgs]);
+
+	// 头部右侧指标：OTPS (tok/s)、首字延迟 (TTFT) 与本次请求缓存率
 	const speedLabel = useMemo(() => {
 		const useLiveTiming = isLatestTurn && turnTiming;
 		const tpsRaw =
@@ -612,12 +639,13 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 		const parts: string[] = [];
 		if (tpsRaw !== null) parts.push(`${tpsRaw} tok/s`);
 		if (ttftRaw !== null) parts.push(`TTFT ${(ttftRaw / 1000).toFixed(1)}s`);
+		if (cacheHitRate !== null) parts.push(`${isZh ? "缓存" : "Cache"} ${(cacheHitRate * 100).toFixed(1)}%`);
 		if (parts.length > 0) return parts.join(" · ");
 		if (isWorking && useLiveTiming && typeof turnTiming.firstTokenAt !== "number") {
 			return "等待首字…";
 		}
 		return "";
-	}, [isLatestTurn, turnTiming, metricMsg, isWorking]);
+	}, [isLatestTurn, turnTiming, metricMsg, cacheHitRate, isZh, isWorking]);
 
 	const isDenseWork = split.work.length >= 4;
 
