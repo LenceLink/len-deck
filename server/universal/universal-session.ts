@@ -1276,7 +1276,7 @@ export class UniversalSession implements DispatchSession {
 					this.markFirstToken(turn, conv, Date.now());
 					this.pauseStreamGenTiming(turn, conv);
 					const usageUpdated = this.refreshLiveRequestUsage(turn, conv, true);
-					if (!usageUpdated && conv.engine === "agy-acp") {
+					if (!usageUpdated && (turnDriver.id === "agy" || turnDriver.id === "agy-acp")) {
 						// agy 可能在发出 tool_call 事件后才异步落盘 PLANNER_RESPONSE，延迟补查两次以免首轮缓存率与 t/s 滞后
 						for (const delayMs of [150, 450]) {
 							const timer = setTimeout(() => {
@@ -1502,7 +1502,7 @@ export class UniversalSession implements DispatchSession {
 		conv: UniversalConversation,
 		force = false,
 	): boolean {
-		if (!conv.turnTiming || conv.engine !== "agy-acp") return false;
+		if (!conv.turnTiming || (conv.engine !== "agy" && conv.engine !== "agy-acp")) return false;
 		const sessionId = turn.driverSessionId ?? conv.driverSessionId;
 		if (!sessionId) return false;
 		const now = Date.now();
