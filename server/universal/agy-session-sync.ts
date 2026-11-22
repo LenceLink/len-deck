@@ -708,6 +708,18 @@ export function syncAgyCliSessions(
 			(typeof row.preview === "string" && row.preview.trim()) ||
 			convId.slice(0, 8);
 
+		// 若同步出了比 existing.turnTiming 更晚的用户消息，说明旧 turnTiming 属于重启前的上一轮，不再保留以免错挂
+		const latestUserMsg = [...messages].reverse().find((m) => m.role === "user");
+		const keepTurnTiming =
+			existing?.turnTiming &&
+			!(
+				typeof latestUserMsg?.timestamp === "number" &&
+				typeof existing.turnTiming.startedAt === "number" &&
+				existing.turnTiming.startedAt + 2000 < latestUserMsg.timestamp
+			)
+				? existing.turnTiming
+				: undefined;
+
 		const syncedConv: AgySyncedConversation = {
 			id: targetId,
 			title,
@@ -719,7 +731,7 @@ export function syncAgyCliSessions(
 			syncVersion: SYNC_SCHEMA_VERSION,
 			engine,
 			...(lastModel ? { lastModel } : existing?.lastModel ? { lastModel: existing.lastModel } : {}),
-			...(existing?.turnTiming ? { turnTiming: existing.turnTiming } : {}),
+			...(keepTurnTiming ? { turnTiming: keepTurnTiming } : {}),
 			stats,
 		};
 		store.saveConversation(cwd, syncedConv as unknown as UniversalConversation);

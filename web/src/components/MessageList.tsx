@@ -557,20 +557,41 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 		return sum;
 	}, [msgs]);
 
+	// 校验 turnTiming 是否确实属于本轮（避免服务重启后残留更早一轮的 turnTiming 错挂到最新一轮）
+	const validTurnTiming = useMemo(() => {
+		if (!isLatestTurn || !turnTiming) return null;
+		if (!isWorking) {
+			if (
+				typeof prevUserTs === "number" &&
+				typeof turnTiming.startedAt === "number" &&
+				turnTiming.startedAt + 2000 < prevUserTs
+			) {
+				return null;
+			}
+			if (
+				typeof firstMsg?.timestamp === "number" &&
+				typeof turnTiming.finishedAt === "number" &&
+				turnTiming.finishedAt + 2000 < firstMsg.timestamp
+			) {
+				return null;
+			}
+		}
+		return turnTiming;
+	}, [isLatestTurn, turnTiming, isWorking, prevUserTs, firstMsg?.timestamp]);
+
 	const durLabel = useMemo(() => {
 		if (isWorking) {
-			const startTs = turnTiming?.startedAt ?? prevUserTs ?? firstMsg?.timestamp ?? nowTick;
+			const startTs = validTurnTiming?.startedAt ?? prevUserTs ?? firstMsg?.timestamp ?? nowTick;
 			return `Working for ${formatWorkDuration(Math.max(0, nowTick - startTs))}`;
 		}
 		let ms: number | null = null;
 		if (
-			isLatestTurn &&
-			turnTiming &&
-			typeof turnTiming.startedAt === "number" &&
-			typeof turnTiming.finishedAt === "number" &&
-			turnTiming.finishedAt >= turnTiming.startedAt
+			validTurnTiming &&
+			typeof validTurnTiming.startedAt === "number" &&
+			typeof validTurnTiming.finishedAt === "number" &&
+			validTurnTiming.finishedAt >= validTurnTiming.startedAt
 		) {
-			ms = turnTiming.finishedAt - turnTiming.startedAt;
+			ms = validTurnTiming.finishedAt - validTurnTiming.startedAt;
 		} else if (typeof metricMsg?.durationMs === "number" && metricMsg.durationMs > 0) {
 			ms = Math.max(metricMsg.durationMs, summedDurMs);
 		} else if (summedDurMs > 0) {
@@ -592,11 +613,11 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 		}
 		if (ms !== null) return `Worked for ${formatWorkDuration(ms)}`;
 		return hasWork ? "Worked" : "";
-	}, [isWorking, isLatestTurn, turnTiming, prevUserTs, firstMsg, lastMsg, metricMsg, summedDurMs, nowTick, hasWork]);
+	}, [isWorking, validTurnTiming, prevUserTs, firstMsg, lastMsg, metricMsg, summedDurMs, nowTick, hasWork]);
 
 	// 取最近一次上游请求的缓存命中率：当前最新轮优先取实时 turnTiming.lastRequestUsage，否则取最新一条带 usage 的助手消息
 	const cacheHitRate = useMemo(() => {
-		const liveUsage = isLatestTurn ? turnTiming?.lastRequestUsage : undefined;
+		const liveUsage = validTurnTiming?.lastRequestUsage;
 		if (liveUsage) {
 			const liveMetrics = cacheMetrics({
 				input: liveUsage.inputTokens ?? 0,
@@ -616,20 +637,20 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 			if (metrics.totalInput > 0) return metrics.hitRate;
 		}
 		return null;
-	}, [isLatestTurn, turnTiming?.lastRequestUsage, msgs]);
+	}, [validTurnTiming?.lastRequestUsage, msgs]);
 
 	// 头部右侧指标：OTPS (tok/s)、首字延迟 (TTFT) 与本次请求缓存率
 	const speedLabel = useMemo(() => {
-		const useLiveTiming = isLatestTurn && turnTiming;
+		const useLiveTiming = validTurnTiming;
 		const tpsRaw =
-			useLiveTiming && typeof turnTiming.tokensPerSec === "number" && turnTiming.tokensPerSec > 0
-				? turnTiming.tokensPerSec
+			useLiveTiming && typeof validTurnTiming.tokensPerSec === "number" && validTurnTiming.tokensPerSec > 0
+				? validTurnTiming.tokensPerSec
 				: !isWorking && typeof metricMsg?.tokensPerSec === "number" && metricMsg.tokensPerSec > 0
 					? metricMsg.tokensPerSec
 					: null;
 		const ttftRaw =
-			useLiveTiming && typeof turnTiming.ttftMs === "number"
-				? turnTiming.ttftMs
+			useLiveTiming && typeof validTurnTiming.ttftMs === "number"
+				? validTurnTiming.ttftMs
 				: typeof metricMsg?.ttftMs === "number"
 					? metricMsg.ttftMs
 					: null;
@@ -639,11 +660,11 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 		if (ttftRaw !== null) parts.push(`TTFT ${(ttftRaw / 1000).toFixed(1)}s`);
 		if (cacheHitRate !== null) parts.push(`c${(cacheHitRate * 100).toFixed(1)}%`);
 		if (parts.length > 0) return parts.join(" · ");
-		if (isWorking && useLiveTiming && typeof turnTiming.firstTokenAt !== "number") {
+		if (isWorking && useLiveTiming && typeof validTurnTiming.firstTokenAt !== "number") {
 			return "等待首字…";
 		}
 		return "";
-	}, [isLatestTurn, turnTiming, metricMsg, cacheHitRate, isWorking]);
+	}, [validTurnTiming, metricMsg, cacheHitRate, isWorking]);
 
 	const isDenseWork = split.work.length >= 4;
 
