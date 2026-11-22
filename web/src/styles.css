@@ -40879,3 +40879,39 @@
 .cost-usage-panel [data-cost-row="output"] {
 	--context-color: var(--text-dim);
 }
+.cost-usage-panel {
+	width: 348px;
+}
+.cost-usage-rows {
+	list-style: none;
+	margin: 10px 0 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+}
+.cost-usage-rows > li {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto auto auto;
+	align-items: center;
+	gap: 10px;
+}
+.cost-usage-head {
+	font-size: calc(11px * var(--ui-font-scale, 1));
+	color: var(--text-dim);
+	padding-bottom: 2px;
+	border-bottom: 1px solid var(--border);
+}
+.cost-usage-head > span:not(:first-child) {
+	text-align: right;
+}
+.cost-usage-name {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	min-width: 0;
+}
+.cost-usage-share {
+	min-width: 44px;
+	color: var(--text-dim);
+}

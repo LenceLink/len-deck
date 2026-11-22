@@ -1046,6 +1046,12 @@ export interface UiState {
 			total: number;
 		};
 		cost: number;
+		costBreakdown?: {
+			input: number;
+			output: number;
+			cacheRead: number;
+			cacheWrite: number;
+		} | null;
 		contextUsage: {
 			tokens: number | null;
 			contextWindow: number;

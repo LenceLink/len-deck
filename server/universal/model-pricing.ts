@@ -292,22 +292,39 @@ export function calculateUsageCost(
 	);
 }
 
-/**
- * 实时计算会话累计费用（优先按每条 assistant 消息的 usage/model 汇总；老消息缺 usage 时按剩余 tokens 兜底）
- */
-export function computeConversationCost(
+export interface CostBreakdown {
+	total: number;
+	input: number;
+	output: number;
+	cacheRead: number;
+	cacheWrite: number;
+}
+
+function addBreakdownUsageCost(acc: CostBreakdown, usage: UsageLike, price: ModelPriceEntry): void {
+	const inputCost = (toNonNegNumber(usage.inputTokens ?? usage.input) * price.input) / TOKEN_DIVISOR;
+	const outputCost = (toNonNegNumber(usage.outputTokens ?? usage.output) * price.output) / TOKEN_DIVISOR;
+	const cacheReadCost = (toNonNegNumber(usage.cacheReadTokens ?? usage.cacheRead) * price.cacheRead) / TOKEN_DIVISOR;
+	const cacheWriteCost = (toNonNegNumber(usage.cacheWriteTokens ?? usage.cacheWrite) * price.cacheWrite) / TOKEN_DIVISOR;
+	acc.input += inputCost;
+	acc.output += outputCost;
+	acc.cacheRead += cacheReadCost;
+	acc.cacheWrite += cacheWriteCost;
+	acc.total += inputCost + outputCost + cacheReadCost + cacheWriteCost;
+}
+
+function accumulateConversationCost(
 	conv: PricingConversationLike | null | undefined,
 	fallbackModel?: string | null,
 	driverId?: string | null,
-): number {
-	if (!conv) return 0;
+): { total: number; breakdown: CostBreakdown | null } {
+	if (!conv) return { total: 0, breakdown: null };
 	const config = loadModelPricingConfig();
 	const hasCustomRules = config.rules.length > 0;
 	const rawStoredCost = toNonNegNumber(conv.stats?.cost);
 
 	// 未配置自定义计价时，沿用历史累计值
 	if (!hasCustomRules) {
-		return rawStoredCost;
+		return { total: rawStoredCost, breakdown: null };
 	}
 
 	let msgCostSum = 0;
@@ -316,6 +333,8 @@ export function computeConversationCost(
 	let coveredCacheRead = 0;
 	let coveredCacheWrite = 0;
 	let hasPerMsgUsage = false;
+	let hasBreakdown = false;
+	const breakdown: CostBreakdown = { total: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 
 	const messages = Array.isArray(conv.messages) ? conv.messages : [];
 	for (const msg of messages) {
@@ -333,6 +352,8 @@ export function computeConversationCost(
 		}
 		const price = resolveModelPrice(msg.model ?? conv.lastModel ?? fallbackModel, driverId, config);
 		if (price) {
+			hasBreakdown = true;
+			addBreakdownUsageCost(breakdown, u, price);
 			msgCostSum += calculateUsageCost(u, price);
 		} else if (typeof u.costUSD === "number" && Number.isFinite(u.costUSD)) {
 			msgCostSum += u.costUSD;
@@ -348,26 +369,48 @@ export function computeConversationCost(
 		const remCacheWrite = Math.max(0, toNonNegNumber(totalTokens.cacheWrite) - coveredCacheWrite);
 		if (remInput + remOutput + remCacheRead + remCacheWrite > 0) {
 			if (!hasPerMsgUsage && rawStoredCost > 0 && !config.overrideDriverCost) {
-				return rawStoredCost;
+				return { total: rawStoredCost, breakdown: null };
 			}
 			const fallbackPrice = resolveModelPrice(conv.lastModel ?? fallbackModel, driverId, config);
 			if (fallbackPrice) {
-				msgCostSum += calculateUsageCost(
-					{
-						input: remInput,
-						output: remOutput,
-						cacheRead: remCacheRead,
-						cacheWrite: remCacheWrite,
-					},
-					fallbackPrice,
-				);
+				const remUsage = {
+					input: remInput,
+					output: remOutput,
+					cacheRead: remCacheRead,
+					cacheWrite: remCacheWrite,
+				};
+				hasBreakdown = true;
+				addBreakdownUsageCost(breakdown, remUsage, fallbackPrice);
+				msgCostSum += calculateUsageCost(remUsage, fallbackPrice);
 			} else if (!hasPerMsgUsage && rawStoredCost > 0) {
-				return rawStoredCost;
+				return { total: rawStoredCost, breakdown: null };
 			}
 		}
 	}
 
-	return msgCostSum;
+	return { total: msgCostSum, breakdown: hasBreakdown ? breakdown : null };
+}
+
+/**
+ * 实时计算会话累计费用（优先按每条 assistant 消息的 usage/model 汇总；老消息缺 usage 时按剩余 tokens 兜底）
+ */
+export function computeConversationCost(
+	conv: PricingConversationLike | null | undefined,
+	fallbackModel?: string | null,
+	driverId?: string | null,
+): number {
+	return accumulateConversationCost(conv, fallbackModel, driverId).total;
+}
+
+/**
+ * 实时计算会话累计费用及各分项明细（输入/输出/缓存读取/缓存写入）
+ */
+export function computeConversationCostBreakdown(
+	conv: PricingConversationLike | null | undefined,
+	fallbackModel?: string | null,
+	driverId?: string | null,
+): { total: number; breakdown: CostBreakdown | null } {
+	return accumulateConversationCost(conv, fallbackModel, driverId);
 }
 
 /**

@@ -558,7 +558,14 @@ export function BarItem({
 				onContextMenu={handleContextMenu}
 				data-bar-item={id}
 			>
-				<CostUsage tokens={stats?.tokens} costLabel={costText} bar={bar} title={costTip}>
+				<CostUsage
+					tokens={stats?.tokens}
+					cost={stats?.cost}
+					costBreakdown={stats?.costBreakdown}
+					costLabel={costText}
+					bar={bar}
+					title={costTip}
+				>
 					{custom ? <span className="bar-item-text">{custom}</span> : null}
 					{costDisplay.symbol ? <span className="bar-item-char">{costDisplay.symbol}</span> : null}
 					<span className="bar-item-text">{costDisplay.value}</span>

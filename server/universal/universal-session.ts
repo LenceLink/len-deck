@@ -52,7 +52,7 @@ import {
 	findAgyTurnLiveUsage,
 	getAgyTranscriptPath,
 } from "./agy-session-sync.js";
-import { computeConversationCost, subscribeModelPricingChanges } from "./model-pricing.js";
+import { computeConversationCostBreakdown, subscribeModelPricingChanges } from "./model-pricing.js";
 import { syncAgyReviewAutoApproveState, syncBillionContextProxyState } from "./billion-context-proxy.js";
 import type { UniversalSessionStore } from "./session-store.js";
 import type { UniversalConversation } from "./universal-types.js";
@@ -911,12 +911,23 @@ export class UniversalSession implements DispatchSession {
 			subagentHandoffs: this.subagentHandoffs.length > 0 ? [...this.subagentHandoffs] : undefined,
 			piConfigured: true,
 			piAgentInstalled: true,
-			stats: {
-				totalMessages: conv.messages.length,
-				tokens: convStats.tokens,
-				cost: computeConversationCost(conv, this.currentModel, this.driver?.id),
-				contextUsage,
-			},
+			stats: (() => {
+				const costInfo = computeConversationCostBreakdown(conv, this.currentModel, this.driver?.id);
+				return {
+					totalMessages: conv.messages.length,
+					tokens: convStats.tokens,
+					cost: costInfo.total,
+					costBreakdown: costInfo.breakdown
+						? {
+								input: costInfo.breakdown.input,
+								output: costInfo.breakdown.output,
+								cacheRead: costInfo.breakdown.cacheRead,
+								cacheWrite: costInfo.breakdown.cacheWrite,
+							}
+						: null,
+					contextUsage,
+				};
+			})(),
 		};
 
 		this.send({ type: "snapshot", state });

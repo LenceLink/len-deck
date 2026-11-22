@@ -3,20 +3,25 @@ import { createPortal } from "react-dom";
 import type { UiState } from "../types";
 import { isZhLocale } from "../i18n";
 import { formatTokens } from "../format-tokens";
+import { formatCostDisplay } from "../cost-format";
 import { cacheMetrics } from "../cache-stats";
 import { useFloatingPanel } from "../use-floating-panel";
 
 /**
- * 底栏金额格悬浮明细面板：点击金额打开弹窗，展示当前会话输入总 token、未缓存输入、缓存读取与输出 token。
+ * 底栏金额格悬浮明细面板：点击金额打开弹窗，展示各分项 Token 量、本项扣费及占总价百分比。
  */
 export function CostUsage({
 	tokens,
+	cost,
+	costBreakdown,
 	costLabel,
 	bar,
 	title,
 	children,
 }: {
 	tokens?: UiState["stats"]["tokens"];
+	cost?: number;
+	costBreakdown?: UiState["stats"]["costBreakdown"];
 	costLabel: string;
 	bar: "top" | "bottom" | "left" | "right";
 	title: string;
@@ -43,15 +48,49 @@ export function CostUsage({
 	const hasAny = metrics.totalInput > 0 || outputTokens > 0;
 	const hitPct = metrics.totalInput > 0 ? `${(metrics.hitRate * 100).toFixed(1)}%` : null;
 
-	const rows: Array<{ key: string; label: string; value: number }> = [
-		{ key: "totalInput", label: zh ? "输入总 Token" : "Total Input", value: metrics.totalInput },
-		{ key: "uncached", label: zh ? "未缓存输入" : "Uncached Input", value: metrics.miss },
-		{ key: "cacheRead", label: zh ? "缓存读取" : "Cache Read", value: metrics.read },
+	const inputCost = costBreakdown ? costBreakdown.input + costBreakdown.cacheRead + costBreakdown.cacheWrite : null;
+	const breakdownTotal = costBreakdown ? inputCost! + costBreakdown.output : 0;
+	const totalCost = typeof cost === "number" && cost > 0 ? cost : breakdownTotal;
+
+	const fmtCostCell = (val: number | null | undefined) => {
+		if (typeof val !== "number" || !Number.isFinite(val)) return "--";
+		const parts = formatCostDisplay(val);
+		return `${parts.symbol}${parts.value}`;
+	};
+	const fmtShareCell = (val: number | null | undefined) => {
+		if (typeof val !== "number" || !Number.isFinite(val) || totalCost <= 0) return "--";
+		return `${((val / totalCost) * 100).toFixed(1)}%`;
+	};
+
+	const rows: Array<{ key: string; label: string; value: number; itemCost: number | null }> = [
+		{ key: "totalInput", label: zh ? "输入总 Token" : "Total Input", value: metrics.totalInput, itemCost: inputCost },
+		{
+			key: "uncached",
+			label: zh ? "未缓存输入" : "Uncached Input",
+			value: metrics.miss,
+			itemCost: costBreakdown ? costBreakdown.input : null,
+		},
+		{
+			key: "cacheRead",
+			label: zh ? "缓存读取" : "Cache Read",
+			value: metrics.read,
+			itemCost: costBreakdown ? costBreakdown.cacheRead : null,
+		},
 	];
 	if (metrics.write > 0) {
-		rows.push({ key: "cacheWrite", label: zh ? "缓存写入" : "Cache Write", value: metrics.write });
+		rows.push({
+			key: "cacheWrite",
+			label: zh ? "缓存写入" : "Cache Write",
+			value: metrics.write,
+			itemCost: costBreakdown ? costBreakdown.cacheWrite : null,
+		});
 	}
-	rows.push({ key: "output", label: zh ? "输出 Token" : "Output", value: outputTokens });
+	rows.push({
+		key: "output",
+		label: zh ? "输出 Token" : "Output",
+		value: outputTokens,
+		itemCost: costBreakdown ? costBreakdown.output : null,
+	});
 
 	return (
 		<>
@@ -88,14 +127,29 @@ export function CostUsage({
 						</header>
 						{hasAny ? (
 							<>
-								<ul className="context-usage-categories" aria-label={zh ? "Token 明细" : "Token Breakdown"}>
+								<ul className="cost-usage-rows" aria-label={zh ? "Token 明细" : "Token Breakdown"}>
+									<li className="cost-usage-head">
+										<span>{zh ? "分项" : "Item"}</span>
+										<span>{zh ? "用量" : "Tokens"}</span>
+										<span>{zh ? "扣费" : "Cost"}</span>
+										<span>{zh ? "占比" : "Share"}</span>
+									</li>
 									{rows.map((row) => (
 										<li key={row.key} data-cost-row={row.key}>
-											<span className="context-usage-dot" aria-hidden="true" />
-											<span className="context-usage-label">{row.label}</span>
+											<span className="cost-usage-name">
+												<span className="context-usage-dot" aria-hidden="true" />
+												<span className="context-usage-label">{row.label}</span>
+											</span>
 											<span className="context-usage-value" title={row.value.toLocaleString()}>
 												{formatTokens(row.value)}
 											</span>
+											<span
+												className="context-usage-value"
+												title={typeof row.itemCost === "number" ? `$${row.itemCost.toFixed(6)}` : undefined}
+											>
+												{fmtCostCell(row.itemCost)}
+											</span>
+											<span className="context-usage-value cost-usage-share">{fmtShareCell(row.itemCost)}</span>
 										</li>
 									))}
 								</ul>
