@@ -190,7 +190,8 @@ export class UniversalSession implements DispatchSession {
 		pendingToolResults: UiMessage[];
 	} | null = null;
 	/** 跨项目切换时暂存的后台运行中轮次（key = normalizePathKey(cwd)），切回原项目时可无缝续上实时流 */
-	private readonly bgProjectTurns = new Map<string, NonNullable<UniversalSession["turn"]>>();
+	// 后台运行中的会话轮次表（按 conv.id 索引），支持同项目多会话及跨项目切换时保活不中断
+	private readonly bgTurns = new Map<string, NonNullable<UniversalSession["turn"]>>();
 	private pendingResumeConvId: string | null = null;
 	private pendingModelRestoreConvId: string | null = null;
 	/** 最近一次已对用户确认/提示的模型 ID（用于跨项目切会话时避免漏报或误报） */
@@ -914,8 +915,17 @@ export class UniversalSession implements DispatchSession {
 			const handled = await this.slash.exec(preSlash.name, preSlash.args);
 			if (handled) return;
 		}
+		if (this.bgTurns.has(targetConv.id) && this.driverFactory) {
+			if (this.isStreaming && this.turn && this.turnConvId !== targetConv.id) {
+				this.detachForegroundTurnToBg(this.cwd, false);
+			}
+			this.attachBgTurnToForeground(targetConv.id);
+		}
 		if (this.isStreaming) {
-			if (_queue === true) {
+			if (this.turnConvId && this.turnConvId !== targetConv.id && this.driverFactory) {
+				// 切到同项目其他会话发送消息时，将原正在生成的会话挂入后台继续跑，不中断原会话
+				this.detachForegroundTurnToBg(this.cwd);
+			} else if (_queue === true) {
 				const entry = createQueuedEntry(text, { attachments });
 				this.followUpQueue.push(entry);
 				this.flushSnapshot();
@@ -925,13 +935,14 @@ export class UniversalSession implements DispatchSession {
 					"Queued — will send after current response settles",
 				);
 				return;
+			} else {
+				this.emitNotice(
+					"info",
+					"正在插队，中断当前生成并提交新问题...",
+					"Steering: aborting current turn and submitting prompt...",
+				);
+				await this.abort();
 			}
-			this.emitNotice(
-				"info",
-				"正在插队，中断当前生成并提交新问题...",
-				"Steering: aborting current turn and submitting prompt...",
-			);
-			await this.abort();
 		}
 
 		const slash = parseSlash(text);
@@ -1054,7 +1065,7 @@ export class UniversalSession implements DispatchSession {
 		};
 		this.turn = turn;
 		const isForeground = () => this.turn === turn && !this.disposed;
-		const isAlive = () => !this.disposed && (this.turn === turn || this.bgProjectTurns.get(turnCwdKey) === turn);
+		const isAlive = () => !this.disposed && (this.turn === turn || this.bgTurns.get(conv.id) === turn);
 		const isCurrent = isAlive;
 		this.turnConvId = conv.id;
 		const now = Date.now();
@@ -1374,6 +1385,72 @@ export class UniversalSession implements DispatchSession {
 		}
 	}
 
+	/** 判断指定会话是否正在前台或后台流式生成 */
+	private isConvStreaming(convId: string): boolean {
+		return (this.isStreaming && this.turnConvId === convId) || this.bgTurns.has(convId);
+	}
+
+	/** 创建并初始化指定工作区的新 driver 实例（继承权限模式、模型与思考等级） */
+	private createPreparedDriver(cwd: string): BaseAgentDriver {
+		if (!this.driverFactory) {
+			throw new Error("driverFactory is not configured");
+		}
+		const nextDriver = this.driverFactory(cwd);
+		const savedMode = this.stateStore?.getSettings?.(this.clientId)?.claudePermissionMode;
+		if (savedMode) nextDriver.setPermissionMode?.(savedMode);
+		if (this.currentModel) {
+			void Promise.resolve(nextDriver.setModel?.(this.currentModel)).catch(() => {});
+		}
+		if (typeof nextDriver.setThinkingLevel === "function") {
+			nextDriver.setThinkingLevel(this.thinkingLevel);
+		}
+		return nextDriver;
+	}
+
+	/** 将当前前台流式轮次挂入后台继续运行，按需为新工作区准备独立 driver */
+	private detachForegroundTurnToBg(nextCwd: string, createNextDriver = true): boolean {
+		if (!this.isStreaming || !this.turn || !this.driverFactory) return false;
+		if (this.snapshotTimer) {
+			clearTimeout(this.snapshotTimer);
+			this.snapshotTimer = null;
+		}
+		this.bgTurns.set(this.turn.conv.id, this.turn);
+		this.turn = null;
+		this.turnConvId = null;
+		this.isStreaming = false;
+		this.streamingMessage = null;
+		this.streamingThinking = "";
+		this.streamingText = "";
+		this.pendingToolResults = [];
+		if (createNextDriver) {
+			this.driver = this.createPreparedDriver(nextCwd);
+		}
+		return true;
+	}
+
+	/** 将指定会话的后台运行轮次无缝接回前台 */
+	private attachBgTurnToForeground(convId: string, disposeCurrentDriver = true): NonNullable<UniversalSession["turn"]> | null {
+		const bgTurn = this.bgTurns.get(convId) ?? null;
+		if (!bgTurn) return null;
+		this.bgTurns.delete(convId);
+		const hadNoTurnUsingDriver = !this.turn && !Array.from(this.bgTurns.values()).some((t) => t.driver === this.driver);
+		if (disposeCurrentDriver && hadNoTurnUsingDriver && this.driver !== bgTurn.driver) {
+			try {
+				void this.driver.dispose();
+			} catch {}
+		}
+		this.driver = bgTurn.driver;
+		this.turn = bgTurn;
+		this.turnConvId = bgTurn.conv.id;
+		this.isStreaming = true;
+		this.streamingMessage = bgTurn.streamingMessage;
+		this.streamingThinking = bgTurn.streamingThinking;
+		this.streamingText = bgTurn.streamingText;
+		this.pendingToolResults = bgTurn.pendingToolResults;
+		this.conversations.set(bgTurn.conv.id, bgTurn.conv);
+		return bgTurn;
+	}
+
 	private finalizeTurn(
 		meta?: AgentTurnMeta,
 		targetTurn?: NonNullable<UniversalSession["turn"]>,
@@ -1382,7 +1459,6 @@ export class UniversalSession implements DispatchSession {
 		const turn = targetTurn ?? this.turn;
 		if (!turn) return;
 		const isFg = this.turn === turn;
-		const turnCwdKey = normalizePathKey(turn.cwd);
 		if (isFg) {
 			if (this.snapshotTimer) {
 				clearTimeout(this.snapshotTimer);
@@ -1391,8 +1467,8 @@ export class UniversalSession implements DispatchSession {
 			this.turn = null;
 			this.turnConvId = null;
 		} else {
-			if (this.bgProjectTurns.get(turnCwdKey) === turn) {
-				this.bgProjectTurns.delete(turnCwdKey);
+			if (this.bgTurns.get(turn.conv.id) === turn) {
+				this.bgTurns.delete(turn.conv.id);
 			}
 		}
 		const conv = turn.conv;
@@ -1569,6 +1645,14 @@ export class UniversalSession implements DispatchSession {
 				this.watchAgyTranscript(conv, turn.cwd);
 				const postTimer = setTimeout(() => this.syncAgyWakeupForConv(conv, turn.cwd), 300);
 				postTimer.unref?.();
+			}
+			// 若后台轮次结束时用户正好停留在同工作区的该会话视图上，立即同步内存副本与前端快照
+			if (!this.disposed && normalizePathKey(turn.cwd) === normalizePathKey(this.cwd)) {
+				this.conversations.set(conv.id, conv);
+				if (this.activeConvId === conv.id) {
+					this.flushSnapshot(true);
+				}
+				void this.refreshSessions();
 			}
 			// 后台轮次已落盘完成，释放不再使用的后台 driver 进程
 			try {
@@ -1889,6 +1973,16 @@ export class UniversalSession implements DispatchSession {
 		}
 		if (conv) {
 			this.activeConvId = conv.id;
+			const bgMatch = this.bgTurns.get(conv.id);
+			if (bgMatch && normalizePathKey(bgMatch.cwd) === normalizePathKey(this.cwd)) {
+				// 目标会话正在后台运行中：若当前前台也在跑另一个会话且支持多 driver，将当前会话挂入后台后无缝接回目标会话
+				if (this.isStreaming && this.turn && this.turnConvId !== conv.id && this.driverFactory) {
+					this.detachForegroundTurnToBg(this.cwd, false);
+				}
+				if (!this.isStreaming) {
+					this.attachBgTurnToForeground(conv.id);
+				}
+			}
 			const isBgStreamingOther = Boolean(this.isStreaming && this.turnConvId && this.turnConvId !== conv.id);
 			const isReturningToStreamingTurn = Boolean(this.isStreaming && this.turnConvId === conv.id);
 			if (isBgStreamingOther) {
@@ -2338,7 +2432,7 @@ export class UniversalSession implements DispatchSession {
 		let activeConvUpdated = false;
 		for (const c of memoryConvs) {
 			const disk = convMap.get(c.id);
-			if (!c.isEphemeral && disk && disk.updatedAt > c.updatedAt && !(c.id === this.turnConvId && this.isStreaming)) {
+			if (!c.isEphemeral && disk && disk.updatedAt > c.updatedAt && !this.isConvStreaming(c.id)) {
 				if (c.turnTiming && !disk.turnTiming && disk.messages.length === c.messages.length) {
 					disk.turnTiming = c.turnTiming;
 				}
@@ -2347,6 +2441,13 @@ export class UniversalSession implements DispatchSession {
 				continue;
 			}
 			convMap.set(c.id, c);
+		}
+		if (isCurrentCwd) {
+			for (const bgTurn of this.bgTurns.values()) {
+				if (normalizePathKey(bgTurn.cwd) === normalizePathKey(targetCwd)) {
+					convMap.set(bgTurn.conv.id, bgTurn.conv);
+				}
+			}
 		}
 		for (const c of convMap.values()) {
 			const savedTitle = this.stateStore?.getSessionTitle(targetCwd, c.id);
@@ -2372,7 +2473,7 @@ export class UniversalSession implements DispatchSession {
 			title: c.title,
 			cwd: this.cwd,
 			messageCount: c.messages.length,
-			isStreaming: Boolean(c.id === this.activeConvId ? this.isStreaming : c.subagentStreaming),
+			isStreaming: Boolean(this.isConvStreaming(c.id) || c.subagentStreaming),
 			isSubagent: Boolean(c.isSubagent),
 			pinned: Boolean(c.pinned),
 			sessionId: c.id,
@@ -2407,7 +2508,7 @@ export class UniversalSession implements DispatchSession {
 	 */
 	syncExternalConversation(cwd: string, convId: string, kind: "updated" | "deleted"): void {
 		if (this.disposed || !convId) return;
-		if (this.turnConvId === convId && this.isStreaming) {
+		if (this.isConvStreaming(convId)) {
 			// 本端正在对该对话流式输出，不覆盖本端进行中的消息
 			return;
 		}
@@ -2847,7 +2948,7 @@ export class UniversalSession implements DispatchSession {
 					clearTimeout(this.snapshotTimer);
 					this.snapshotTimer = null;
 				}
-				this.bgProjectTurns.set(prevCwdKey, this.turn);
+				this.bgTurns.set(this.turn.conv.id, this.turn);
 				this.turn = null;
 				this.turnConvId = null;
 				this.isStreaming = false;
@@ -2864,35 +2965,17 @@ export class UniversalSession implements DispatchSession {
 			this.projectGeneration++;
 			this.cwd = path;
 
-			// 若目标项目已有后台运行中的轮次，无缝接回其 driver 与实时流状态
-			const resumedBgTurn = this.bgProjectTurns.get(nextCwdKey) ?? null;
-			if (resumedBgTurn) {
-				this.bgProjectTurns.delete(nextCwdKey);
-				if (!detachedToBg && this.driver !== resumedBgTurn.driver) {
-					try {
-						void this.driver.dispose();
-					} catch {}
+			// 若目标项目已有后台运行中的轮次，优先接回第一个匹配的后台会话及其独立 driver
+			let resumedBgTurn: NonNullable<UniversalSession["turn"]> | null = null;
+			for (const bgTurn of this.bgTurns.values()) {
+				if (normalizePathKey(bgTurn.cwd) === nextCwdKey) {
+					resumedBgTurn = this.attachBgTurnToForeground(bgTurn.conv.id, !detachedToBg);
+					break;
 				}
-				this.driver = resumedBgTurn.driver;
-				this.turn = resumedBgTurn;
-				this.turnConvId = resumedBgTurn.conv.id;
-				this.isStreaming = true;
-				this.streamingMessage = resumedBgTurn.streamingMessage;
-				this.streamingThinking = resumedBgTurn.streamingThinking;
-				this.streamingText = resumedBgTurn.streamingText;
-				this.pendingToolResults = resumedBgTurn.pendingToolResults;
-			} else if (detachedToBg && this.driverFactory) {
-				const nextDriver = this.driverFactory(path);
-				const savedMode = this.stateStore?.getSettings?.(this.clientId)?.claudePermissionMode;
-				if (savedMode) nextDriver.setPermissionMode?.(savedMode);
-				if (this.currentModel) {
-					void Promise.resolve(nextDriver.setModel?.(this.currentModel)).catch(() => {});
-				}
-				if (typeof nextDriver.setThinkingLevel === "function") {
-					nextDriver.setThinkingLevel(this.thinkingLevel);
-				}
-				this.driver = nextDriver;
-			} else {
+			}
+			if (!resumedBgTurn && detachedToBg && this.driverFactory) {
+				this.driver = this.createPreparedDriver(path);
+			} else if (!resumedBgTurn) {
 				this.driver.setCwd(path);
 			}
 
@@ -4560,7 +4643,7 @@ export class UniversalSession implements DispatchSession {
 	private syncAgyWakeupForConv(conv: UniversalConversation | null | undefined, cwd: string): boolean {
 		const liveConv = conv ? (this.conversations.get(conv.id) ?? conv) : null;
 		if (!liveConv?.driverSessionId || liveConv.isEphemeral || this.disposed) return false;
-		if (this.isStreaming && this.turnConvId === liveConv.id) return false;
+		if (this.isConvStreaming(liveConv.id)) return false;
 		const logPath = getAgyTranscriptPath(liveConv.driverSessionId);
 		if (!logPath || !existsSync(logPath)) return false;
 		let st: ReturnType<typeof statSync>;
@@ -4726,13 +4809,13 @@ export class UniversalSession implements DispatchSession {
 			clearTimeout(this.snapshotTimer);
 			this.snapshotTimer = null;
 		}
-		for (const bgTurn of this.bgProjectTurns.values()) {
+		for (const bgTurn of this.bgTurns.values()) {
 			try {
 				void bgTurn.driver.abort();
 				void bgTurn.driver.dispose();
 			} catch {}
 		}
-		this.bgProjectTurns.clear();
+		this.bgTurns.clear();
 		for (const driver of this.subagentDrivers.values()) {
 			try {
 				void driver.abort();
