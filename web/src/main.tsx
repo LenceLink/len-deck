@@ -115,7 +115,9 @@ applyFavicon();
 setupDesktopWindowDecorations();
 installScrollbarGutterVar();
 
-// 移动端切到后台或熄屏时自动失焦文本输入框，防止切回前台时系统自动重弹输入法
+// 移动端维持切后台前的输入法弹出/收起状态：
+// 1. 在页面内手动收起键盘时及时失焦，避免虚焦导致切回前台后重弹；
+// 2. 切后台前若为收起状态则失焦以保持收起，若为弹出状态则保留聚焦以在切回时维持弹出。
 function installMobileBackgroundBlur() {
 	const isTouchDevice = window.matchMedia?.("(pointer: coarse)")?.matches || isMobileRuntime();
 	if (!isTouchDevice) return;
@@ -131,34 +133,80 @@ function installMobileBackgroundBlur() {
 		"hidden",
 		"image",
 	]);
-	const blurFocusedTextInput = () => {
-		const el = document.activeElement;
-		if (!(el instanceof HTMLElement)) return;
-		const isTextInput =
+	const isTextInputEl = (el: Element | null): el is HTMLElement => {
+		if (!(el instanceof HTMLElement)) return false;
+		return (
 			el.tagName === "TEXTAREA" ||
 			el.isContentEditable ||
-			(el.tagName === "INPUT" && !NON_TEXT_INPUT_TYPES.has((el as HTMLInputElement).type));
-		if (isTextInput) el.blur();
+			(el.tagName === "INPUT" && !NON_TEXT_INPUT_TYPES.has((el as HTMLInputElement).type))
+		);
 	};
-	let wasHidden = false;
-	document.addEventListener("visibilitychange", () => {
-		if (document.visibilityState === "hidden") {
-			wasHidden = true;
-			blurFocusedTextInput();
-		} else if (document.visibilityState === "visible" && wasHidden) {
-			wasHidden = false;
+	const blurFocusedTextInput = () => {
+		if (isTextInputEl(document.activeElement)) document.activeElement.blur();
+	};
+
+	const vv = window.visualViewport;
+	let baselineH = vv ? vv.height : window.innerHeight;
+	let keyboardOpen = false;
+	let lastKeyboardOpenAt = 0;
+
+	const sampleViewport = () => {
+		if (document.visibilityState !== "visible") return;
+		const h = vv ? vv.height : window.innerHeight;
+		if (h > baselineH) baselineH = h;
+		const nextOpen = baselineH - h > 100;
+		if (keyboardOpen && !nextOpen) {
+			// 在页面内手动收起软键盘时同步失焦，防止后续切后台再回来时误弹出
 			blurFocusedTextInput();
 		}
+		keyboardOpen = nextOpen;
+		if (nextOpen) lastKeyboardOpenAt = Date.now();
+	};
+
+	vv?.addEventListener("resize", sampleViewport);
+	window.addEventListener("resize", sampleViewport);
+	window.addEventListener("orientationchange", () => {
+		baselineH = vv ? vv.height : window.innerHeight;
+		keyboardOpen = false;
 	});
-	window.addEventListener("pagehide", () => {
+
+	let wasHidden = false;
+	let shouldKeepOpenOnReturn = false;
+	let restoreTarget: HTMLElement | null = null;
+
+	const handleHide = () => {
 		wasHidden = true;
-		blurFocusedTextInput();
-	});
-	window.addEventListener("pageshow", () => {
+		// 系统在触发 hidden 前可能刚先一步收掉键盘，放宽 250ms 窗口以识别切走前真实状态
+		const activeIsInput = isTextInputEl(document.activeElement);
+		const recentlyOpen = keyboardOpen || Date.now() - lastKeyboardOpenAt < 250;
+		shouldKeepOpenOnReturn = activeIsInput && recentlyOpen;
+		restoreTarget = shouldKeepOpenOnReturn ? (document.activeElement as HTMLElement) : null;
+		if (!shouldKeepOpenOnReturn) {
+			blurFocusedTextInput();
+		}
+	};
+
+	const handleShow = () => {
 		if (!wasHidden) return;
 		wasHidden = false;
-		blurFocusedTextInput();
+		if (shouldKeepOpenOnReturn) {
+			const target = restoreTarget;
+			restoreTarget = null;
+			if (target && target.isConnected && document.activeElement !== target) {
+				target.focus({ preventScroll: true });
+			}
+		} else {
+			restoreTarget = null;
+			blurFocusedTextInput();
+		}
+	};
+
+	document.addEventListener("visibilitychange", () => {
+		if (document.visibilityState === "hidden") handleHide();
+		else if (document.visibilityState === "visible") handleShow();
 	});
+	window.addEventListener("pagehide", handleHide);
+	window.addEventListener("pageshow", handleShow);
 }
 installMobileBackgroundBlur();
 
