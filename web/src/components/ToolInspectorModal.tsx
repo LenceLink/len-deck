@@ -106,6 +106,7 @@ const TOOL_ICONS: Record<string, ReactNode> = {
 	browser_search: <FiSearch />,
 	browser_use: <FiGlobe />,
 	ask_user_question: <FiHelpCircle />,
+	ask_question: <FiHelpCircle />,
 	conversation_read: <FiMessageSquare />,
 };
 
@@ -1152,7 +1153,7 @@ function GenericInspectorDialog({
 	const isCodemode = name === "codemode";
 	const codemodeArgs = useMemo(() => (isCodemode && args ? parseCodemodeArgs(args) : null), [isCodemode, args]);
 
-	const isQuestionnaire = name === "ask_user_question";
+	const isQuestionnaire = name === "ask_user_question" || name === "ask_question";
 	const questionnaireArgs = useMemo(
 		() => (isQuestionnaire && args ? parseQuestionnaireArgs(args) : null),
 		[isQuestionnaire, args],

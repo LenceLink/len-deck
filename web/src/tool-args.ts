@@ -110,7 +110,8 @@ export function resolveToolHeadline(args: {
 				className: "toolcall-query",
 			};
 		}
-		case "ask_user_question": {
+		case "ask_user_question":
+		case "ask_question": {
 			if (!hints.questionTitle) return null;
 			return {
 				text: hints.questionTitle,
@@ -321,10 +322,42 @@ export function parseQuestionnaireArgs(argsText?: string): { questions: UiQuesti
 		const o = JSON.parse(argsText) as unknown;
 		if (!o || typeof o !== "object" || Array.isArray(o)) return null;
 		const qs = (o as { questions?: unknown }).questions;
-		if (Array.isArray(qs) && qs.length > 0) {
-			return { questions: qs as UiQuestion[] };
+		if (!Array.isArray(qs) || qs.length === 0) return null;
+		// 兼容 pi 原生 ask_user_question（options 为对象数组）与 agy ask_question（options 为字符串数组、is_multi_select、缺省 id）
+		const normalized: UiQuestion[] = [];
+		for (let i = 0; i < qs.length; i++) {
+			const raw = qs[i] as Record<string, unknown> | null;
+			if (!raw || typeof raw !== "object") continue;
+			const question = typeof raw.question === "string" ? raw.question : "";
+			if (!question) continue;
+			const id = typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : `q${i + 1}`;
+			const multiSelect = Boolean(raw.multiSelect ?? raw.is_multi_select);
+			const rawOpts = Array.isArray(raw.options) ? raw.options : [];
+			const options = rawOpts
+				.map((opt) => {
+					if (typeof opt === "string") {
+						const trimmed = opt.trim();
+						if (!trimmed) return null;
+						const recommended = /\(Recommended\)/i.test(trimmed);
+						const label = recommended ? trimmed.replace(/\s*\(Recommended\)\s*/gi, " ").trim() || trimmed : trimmed;
+						return { label, ...(recommended ? { recommended: true } : {}) };
+					}
+					if (opt && typeof opt === "object" && typeof (opt as { label?: unknown }).label === "string") {
+						return opt as UiQuestion["options"] extends Array<infer T> ? T : never;
+					}
+					return null;
+				})
+				.filter((x): x is NonNullable<typeof x> => x !== null);
+			normalized.push({
+				id,
+				question,
+				...(typeof raw.header === "string" ? { header: raw.header } : {}),
+				...(typeof raw.detail === "string" ? { detail: raw.detail } : {}),
+				...(options.length > 0 ? { options } : {}),
+				...(multiSelect ? { multiSelect: true } : {}),
+			});
 		}
-		return null;
+		return normalized.length > 0 ? { questions: normalized } : null;
 	} catch {
 		return null;
 	}

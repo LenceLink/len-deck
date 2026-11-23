@@ -12,7 +12,7 @@ export interface QuestionnaireCardProps {
 	waiting?: boolean;
 }
 
-function extractAnswers(details: unknown, output?: string): Map<string, QuestionAnswer> {
+function extractAnswers(details: unknown, output?: string, questions?: UiQuestion[]): Map<string, QuestionAnswer> {
 	const map = new Map<string, QuestionAnswer>();
 	const rawAnswers = (details as { answers?: unknown })?.answers;
 	if (Array.isArray(rawAnswers)) {
@@ -29,6 +29,12 @@ function extractAnswers(details: unknown, output?: string): Map<string, Question
 	}
 
 	if (output && !output.includes("User cancelled")) {
+		const optionLabelsByKey = new Map<string, Set<string>>();
+		for (const q of questions ?? []) {
+			const labels = new Set((q.options ?? []).map((o) => o.label));
+			optionLabelsByKey.set(q.id, labels);
+			if (q.header) optionLabelsByKey.set(q.header, labels);
+		}
 		const lines = output.split("\n").filter((l) => l.trim());
 		for (const line of lines) {
 			const colon = line.indexOf(":");
@@ -46,10 +52,15 @@ function extractAnswers(details: unknown, output?: string): Map<string, Question
 			}
 
 			if (selPart && selPart !== "(no selection)") {
-				selected = selPart
-					.split(",")
-					.map((s) => s.trim())
-					.filter(Boolean);
+				const known = optionLabelsByKey.get(key);
+				if (known?.has(selPart)) {
+					selected = [selPart];
+				} else {
+					selected = selPart
+						.split(",")
+						.map((s) => s.trim())
+						.filter(Boolean);
+				}
 			}
 
 			map.set(key, { id: key, selected, custom });
@@ -73,7 +84,7 @@ export const QuestionnaireCard = memo(function QuestionnaireCard({
 	waiting = false,
 }: QuestionnaireCardProps) {
 	const t = useT();
-	const answersMap = useMemo(() => extractAnswers(details, output), [details, output]);
+	const answersMap = useMemo(() => extractAnswers(details, output, questions), [details, output, questions]);
 	const rejectReason = useMemo(() => (isError ? extractRejectReason(output) : undefined), [isError, output]);
 
 	return (

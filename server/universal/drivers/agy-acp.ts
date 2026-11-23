@@ -153,6 +153,7 @@ interface AcpElicitationProperty {
 interface PendingAcpElicitation {
 	proc: ChildProcess;
 	rpcId: number | string;
+	toolCallId?: string;
 	schemaProps: Record<string, AcpElicitationProperty>;
 	/** 问题 id -> (展示文案 label -> ACP 协议 const 值) */
 	labelToConst: Map<string, Map<string, string>>;
@@ -350,6 +351,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	private suppressReplaySessionIds = new Set<string>();
 	// 待用户应答的 ACP elicitation/create 请求（requestId -> 挂起上下文）
 	private pendingElicitations = new Map<string, PendingAcpElicitation>();
+	// 用户作答后缓存的格式化结果（toolCallId -> 工具输出），用于补全 agy tool_call_update 的空 rawOutput
+	private completedElicitationOutputs = new Map<string, { output: string; isError: boolean }>();
 	private elicitSeq = 0;
 
 	constructor(cwd: string, options: AgyDriverOptions = {}) {
@@ -889,6 +892,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		this.connectRpcPort = null;
 		this.suppressReplaySessionIds.clear();
 		this.pendingElicitations.clear();
+		this.completedElicitationOutputs.clear();
 
 		for (const [, entry] of this.pendingRpcs) {
 			if (entry.timer) clearTimeout(entry.timer);
@@ -1340,6 +1344,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		this.pendingElicitations.set(requestId, {
 			proc,
 			rpcId,
+			toolCallId: params?.toolCallId,
 			schemaProps,
 			labelToConst,
 		});
@@ -1364,6 +1369,13 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		if (!entry.proc.stdin?.writable) return false;
 
 		if (cancelled) {
+			if (entry.toolCallId) {
+				const reasonLine = _cancelReason?.trim() ? `\n附言: ${_cancelReason.trim()}` : "";
+				this.completedElicitationOutputs.set(entry.toolCallId, {
+					output: `User cancelled${reasonLine}`,
+					isError: true,
+				});
+			}
 			try {
 				entry.proc.stdin.write(
 					JSON.stringify({
@@ -1380,6 +1392,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 
 		const content: Record<string, unknown> = {};
 		const answerMap = new Map(answers.map((a) => [a.id, a]));
+		const summaryLines: string[] = [];
 		for (const [key, prop] of Object.entries(entry.schemaProps)) {
 			if (key.endsWith("_other") && Object.prototype.hasOwnProperty.call(entry.schemaProps, key.slice(0, -6))) {
 				continue;
@@ -1387,9 +1400,14 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			const ans = answerMap.get(key);
 			if (!ans) continue;
 			const optMap = entry.labelToConst.get(key);
-			const mapped = (ans.selected ?? []).map((sel) => optMap?.get(sel) ?? sel);
+			const selectedLabels = (ans.selected ?? []).filter((s) => typeof s === "string" && s.trim().length > 0);
+			const mapped = selectedLabels.map((sel) => optMap?.get(sel) ?? sel);
 			const customText = typeof ans.custom === "string" ? ans.custom.trim() : "";
 			const hasOtherField = Object.prototype.hasOwnProperty.call(entry.schemaProps, `${key}_other`);
+
+			const selText = selectedLabels.length > 0 ? selectedLabels.join(", ") : "(no selection)";
+			const customSuffix = customText ? ` (wrote: ${customText})` : "";
+			summaryLines.push(`${key}: ${selText}${customSuffix}`);
 
 			if (prop.type === "array") {
 				if (mapped.length > 0) content[key] = mapped;
@@ -1404,6 +1422,12 @@ export class AgyAcpDriver extends BaseAgentDriver {
 					content[`${key}_other`] = customText;
 				}
 			}
+		}
+		if (entry.toolCallId && summaryLines.length > 0) {
+			this.completedElicitationOutputs.set(entry.toolCallId, {
+				output: summaryLines.join("\n"),
+				isError: false,
+			});
 		}
 
 		try {
@@ -1536,6 +1560,15 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			if (!turn.seenToolEnds.has(callId)) {
 				turn.seenToolEnds.add(callId);
 				let content = extractAcpToolOutput(update);
+				let elicitError = false;
+				const cachedElicit = this.completedElicitationOutputs.get(callId);
+				if (cachedElicit) {
+					this.completedElicitationOutputs.delete(callId);
+					if (!content) {
+						content = cachedElicit.output;
+						elicitError = cachedElicit.isError;
+					}
+				}
 				const toolName = String(update.name ?? update.title ?? "");
 				const isReadTool = toolName === "read_file" || update.kind === "read";
 				if (!content && status === "completed" && isReadTool && turn.sessionId) {
@@ -1562,6 +1595,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 						? (update.rawOutput as AcpToolOutputObject)
 						: undefined;
 				const isError =
+					elicitError ||
 					status === "failed" ||
 					(typeof rawObj?.exit_code === "number" && rawObj.exit_code !== 0 && Boolean(rawObj?.error));
 				sink.onToolEnd(callId, isError ? { error: content } : { output: content });

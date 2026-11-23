@@ -92,6 +92,7 @@ const TOOL_ICONS: Record<string, ReactNode> = {
 	tool_search: <FiSearch />,
 	load_tools: <FiPackage />,
 	ask_user_question: <FiHelpCircle />,
+	ask_question: <FiHelpCircle />,
 	[PRESENT_FILES_TOOL_NAME]: <FiImage />,
 	browser_page: <FiGlobe />,
 	conversation_read: <FiMessageSquare />,
@@ -136,6 +137,7 @@ const TOOL_ICON_CLASSES: Record<string, string> = {
 	plan_update: "toolcall-icon tc-tone-agent",
 	schedule: "toolcall-icon tc-tone-agent",
 	ask_user_question: "toolcall-icon tc-tone-ui",
+	ask_question: "toolcall-icon tc-tone-ui",
 	[PRESENT_FILES_TOOL_NAME]: "toolcall-icon tc-tone-ui",
 	browser_page: "toolcall-icon tc-tone-ui",
 	mail: "toolcall-icon tc-tone-ui",
@@ -559,7 +561,7 @@ const ToolCallCard = memo(function ToolCallCard({
 		[isCodemode, shown, block.argumentsText],
 	);
 
-	const isQuestionnaire = block.name === "ask_user_question";
+	const isQuestionnaire = block.name === "ask_user_question" || block.name === "ask_question";
 	const questionnaireArgs = useMemo(
 		() => (isQuestionnaire && shown ? parseQuestionnaireArgs(block.argumentsText) : null),
 		[isQuestionnaire, shown, block.argumentsText],
