@@ -1964,6 +1964,25 @@ export class UniversalSession implements DispatchSession {
 				if (Array.isArray(conv.turnTiming.stepUsages) && conv.turnTiming.stepUsages.length > 0) {
 					streamMsg.stepUsages = conv.turnTiming.stepUsages;
 				}
+				if (conv.turnTiming.turnUsage) {
+					const tu = conv.turnTiming.turnUsage;
+					const totalTuIn = (tu.inputTokens ?? 0) + (tu.cacheReadTokens ?? 0) + (tu.cacheWriteTokens ?? 0);
+					if (totalTuIn > 0) {
+						streamMsg.usage = {
+							inputTokens: tu.inputTokens ?? 0,
+							outputTokens: tu.outputTokens ?? 0,
+							cacheReadTokens: tu.cacheReadTokens ?? 0,
+							cacheWriteTokens: tu.cacheWriteTokens ?? 0,
+							...(streamMsg.usage?.costUSD !== undefined ? { costUSD: streamMsg.usage.costUSD } : {}),
+						};
+						const genMs = streamMsg.genDurationMs ?? 0;
+						const outTok = tu.outputTokens ?? 0;
+						if (outTok > 0 && genMs >= 250 && (turn.streamChunkCount >= 2 || genMs >= 500)) {
+							streamMsg.tokensPerSec = Number((outTok / (genMs / 1000)).toFixed(1));
+							conv.turnTiming.tokensPerSec = streamMsg.tokensPerSec;
+						}
+					}
+				}
 				if (!conv.turnTiming.lastRequestUsage && meta?.usage) {
 					const u = meta.usage;
 					const totalIn = (u.inputTokens ?? 0) + (u.cacheReadTokens ?? 0) + (u.cacheWriteTokens ?? 0);
@@ -2075,6 +2094,17 @@ export class UniversalSession implements DispatchSession {
 					const targetMsg = conv.messages.find((m) => m.id === finalizedMsgId);
 					if (targetMsg) {
 						targetMsg.stepUsages = live.stepUsages;
+						targetMsg.usage = {
+							inputTokens: live.turnUsage.inputTokens ?? 0,
+							outputTokens: live.turnUsage.outputTokens ?? 0,
+							cacheReadTokens: live.turnUsage.cacheReadTokens ?? 0,
+							cacheWriteTokens: live.turnUsage.cacheWriteTokens ?? 0,
+							...(targetMsg.usage?.costUSD !== undefined ? { costUSD: targetMsg.usage.costUSD } : {}),
+						};
+						const genMs = targetMsg.genDurationMs ?? 0;
+						if (live.turnOutputTokens > 0 && genMs >= 250) {
+							targetMsg.tokensPerSec = Number((live.turnOutputTokens / (genMs / 1000)).toFixed(1));
+						}
 					}
 					if (conv.turnTiming && !this.isConvStreaming(conv.id)) {
 						conv.turnTiming.stepUsages = live.stepUsages;
@@ -2320,13 +2350,39 @@ export class UniversalSession implements DispatchSession {
 				turn.segStartAt = null;
 				turn.segLastAt = null;
 			}
-			const startTs = streamMsg.timestamp ?? now;
+			const startTs = conv.turnTiming?.startedAt ?? streamMsg.timestamp ?? now;
 			if (typeof streamMsg.durationMs !== "number") {
 				streamMsg.durationMs = Math.max(0, now - startTs);
 			}
-			if (turn.firstTokenAt) {
-				streamMsg.ttftMs = Math.max(0, turn.firstTokenAt - startTs);
+			const firstTokenAt = conv.turnTiming?.firstTokenAt ?? turn.firstTokenAt ?? streamMsg.firstTokenAt ?? null;
+			if (firstTokenAt) {
+				streamMsg.ttftMs = Math.max(0, firstTokenAt - startTs);
 				if (turn.activeGenMs > 0) streamMsg.genDurationMs = turn.activeGenMs;
+			}
+			const convEngine = conv.engine || this.engine || turn.driver.id;
+			const sid = turn.driverSessionId ?? conv.driverSessionId;
+			const preSteerLive =
+				(convEngine === "agy" || convEngine === "agy-acp") && sid
+					? findAgyTurnLiveUsage(sid, { preSteer: true })
+					: null;
+			const segUsage =
+				preSteerLive?.turnUsage ?? conv.turnTiming?.turnUsage ?? conv.turnTiming?.lastRequestUsage;
+			if (segUsage) {
+				streamMsg.usage = {
+					inputTokens: segUsage.inputTokens ?? 0,
+					outputTokens: segUsage.outputTokens ?? 0,
+					cacheReadTokens: segUsage.cacheReadTokens ?? 0,
+					cacheWriteTokens: segUsage.cacheWriteTokens ?? 0,
+				};
+			}
+			const segSteps = preSteerLive?.stepUsages ?? conv.turnTiming?.stepUsages;
+			if (Array.isArray(segSteps) && segSteps.length > 0) {
+				streamMsg.stepUsages = segSteps;
+			}
+			const segOut = preSteerLive?.turnOutputTokens ?? streamMsg.usage?.outputTokens ?? 0;
+			const genMs = streamMsg.genDurationMs ?? turn.activeGenMs ?? 0;
+			if (segOut > 0 && genMs >= 100) {
+				streamMsg.tokensPerSec = Math.round((segOut / (genMs / 1000)) * 10) / 10;
 			}
 			conv.messages.push(streamMsg);
 			if (turn.pendingToolResults.length > 0) {
@@ -2377,6 +2433,10 @@ export class UniversalSession implements DispatchSession {
 		turn.segLastAt = null;
 		turn.activeGenMs = 0;
 		turn.streamChunkCount = 0;
+		conv.turnTiming = {
+			startedAt: now,
+			inToolWait: false,
+		};
 		if (isFg) {
 			this.streamingMessage = nextStreamMsg;
 			this.streamingThinking = "";

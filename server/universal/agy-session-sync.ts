@@ -359,6 +359,7 @@ function readAgyTranscriptSteps(convId: string): AgyTranscriptStep[] {
 	}
 	const seenStepMap = new Map<number | string, AgyTranscriptStep>();
 	let hasTruncated = false;
+	let lastNumericStep = -1;
 	for (const line of raw.split(/\r?\n/)) {
 		const trimmed = line.trim();
 		if (!trimmed || !trimmed.startsWith("{")) continue;
@@ -372,6 +373,15 @@ function readAgyTranscriptSteps(convId: string): AgyTranscriptStep[] {
 			hasTruncated = true;
 		}
 		if (typeof step.step_index === "number") {
+			if (step.step_index <= lastNumericStep) {
+				// 发生回滚或分支重写（step_index 回退）时，清除旧分支中 >= 当前步号的残留步骤，防止幽灵步骤混入新轮次
+				for (const k of [...seenStepMap.keys()]) {
+					if (typeof k === "number" && k >= step.step_index) {
+						seenStepMap.delete(k);
+					}
+				}
+			}
+			lastNumericStep = step.step_index;
 			seenStepMap.set(step.step_index, step);
 		} else {
 			seenStepMap.set(`_anon_${seenStepMap.size}`, step);
@@ -394,7 +404,12 @@ function readAgyTranscriptSteps(convId: string): AgyTranscriptStep[] {
 					}
 					if (typeof fullStep.step_index === "number") {
 						const existing = seenStepMap.get(fullStep.step_index);
-						if (existing && Array.isArray(existing.truncated_fields) && existing.truncated_fields.length > 0) {
+						if (
+							existing &&
+							Array.isArray(existing.truncated_fields) &&
+							existing.truncated_fields.length > 0 &&
+							(!existing.created_at || !fullStep.created_at || existing.created_at === fullStep.created_at)
+						) {
 							seenStepMap.set(fullStep.step_index, fullStep);
 						}
 					}
@@ -889,9 +904,12 @@ export interface AgyTurnStepUsage {
 
 /**
  * 从当前回合的 transcript 中提取最近一次带 token 用量的 PLANNER_RESPONSE 与本轮已落盘累计用量及逐 step 明细
+ * 当 opts.preSteer 为 true 时，若尾部最新一条 USER_INPUT 尚无任何 PLANNER_RESPONSE（刚写入插队消息），
+ * 则跳过该尾部 USER_INPUT，提取插队前那一段的完整用量与分步明细。
  */
 export function findAgyTurnLiveUsage(
 	convId: string,
+	opts?: { preSteer?: boolean },
 ): { latest: AgyMessageUsage; turnOutputTokens: number; turnUsage: AgyMessageUsage; stepUsages: AgyTurnStepUsage[] } | null {
 	const steps = readAgyTranscriptSteps(convId);
 	let latest: AgyMessageUsage | null = null;
@@ -903,9 +921,16 @@ export function findAgyTurnLiveUsage(
 		cacheWriteTokens: 0,
 	};
 	const stepUsagesRev: AgyTurnStepUsage[] = [];
+	let skippedTrailingSteerInput = false;
 	for (let i = steps.length - 1; i >= 0; i--) {
 		const st = steps[i];
-		if (st?.type === "USER_INPUT") break;
+		if (st?.type === "USER_INPUT") {
+			if (opts?.preSteer && !skippedTrailingSteerInput && stepUsagesRev.length === 0) {
+				skippedTrailingSteerInput = true;
+				continue;
+			}
+			break;
+		}
 		if (st?.type !== "PLANNER_RESPONSE") continue;
 		const usage = extractAgyStepUsage(st);
 		if (!usage) continue;
