@@ -300,6 +300,7 @@
 	"queueFollowTag": "Queued",
 	"queueRemoveTip": "Remove this queued message",
 	"queueRecallTip": "Recall into the input box for editing",
+	"queueSendNowTip": "Send immediately (skip 1.5s delay)",
 	"sendTip": "Send (Enter)",
 	"sendTipMod": "Send (Ctrl+Enter)",
 	"composerResize": "Drag to adjust height (double-click to reset auto-grow)",

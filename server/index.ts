@@ -3069,6 +3069,9 @@ wss.on("connection", (ws) => {
 				case "queue_remove":
 					void cs.removeQueued(msg.kind, msg.text, msg.index, msg.id);
 					break;
+				case "queue_send_now":
+					void cs.sendQueuedNow?.(msg.kind, msg.text, msg.index, msg.id);
+					break;
 				case "draft_update":
 					cs.saveDraft?.(msg.sessionId, msg.text, msg.ts);
 					break;

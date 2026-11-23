@@ -17318,7 +17318,8 @@
 		gap: 2px;
 	}
 
-	.msg-queued-recall {
+	.msg-queued-recall,
+	.msg-queued-send-now {
 		background: transparent;
 		border: none;
 		color: var(--text-dim);
@@ -17334,7 +17335,9 @@
 			background 0.12s ease;
 	}
 	.msg-queued-recall:hover,
-	.msg-queued-recall:focus-visible {
+	.msg-queued-recall:focus-visible,
+	.msg-queued-send-now:hover,
+	.msg-queued-send-now:focus-visible {
 		opacity: 1;
 		color: var(--accent);
 		background: var(--accent-soft);
@@ -17362,6 +17365,7 @@
 	}
 
 	@media (pointer: coarse) {
+		.msg-queued-send-now,
 		.msg-queued-recall,
 		.msg-queued-remove {
 			padding: 8px 9px;

@@ -2208,6 +2208,13 @@ export function App() {
 		[send],
 	);
 
+	const onSendQueuedNow = useCallback(
+		(kind: "steer", text: string, index: number, id?: string) => {
+			send({ type: "queue_send_now", kind, text, index, id });
+		},
+		[send],
+	);
+
 	const [recallDrafts, setRecallDrafts] = useState<{ text: string; seq: number }[]>([]);
 	const recallSeqRef = useRef(0);
 	const onRecallQueued = useCallback(
@@ -3149,6 +3156,7 @@ export function App() {
 														}}
 														onRemoveQueued={onRemoveQueued}
 														onRecallQueued={onRecallQueued}
+														onSendQueuedNow={onSendQueuedNow}
 														thinkingWrap={chat.settings?.thinkingWrap ?? true}
 														toolsWrap={
 															(chat.settings?.toolAutoCollapse ?? true) ? false : (chat.settings?.toolsWrap ?? true)

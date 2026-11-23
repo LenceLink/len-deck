@@ -2356,27 +2356,48 @@ export class UniversalSession implements DispatchSession {
 		}
 	}
 
+	/** 定位 steer 队列中的目标下标（优先按 id，其次按合法 index 与文本兜底） */
+	private resolveSteeringQueueIndex(
+		turn: NonNullable<UniversalSession["turn"]>,
+		text: string,
+		index?: number,
+		id?: string,
+	): number {
+		if (turn.steeringQueue.length === 0) return -1;
+		let targetIdx = id ? turn.steeringQueue.findIndex((q) => q.id === id) : -1;
+		if (
+			targetIdx < 0 &&
+			typeof index === "number" &&
+			Number.isInteger(index) &&
+			index >= 0 &&
+			index < turn.steeringQueue.length &&
+			(!text || turn.steeringQueue[index]?.text === text)
+		) {
+			targetIdx = index;
+		}
+		if (targetIdx < 0 && text !== undefined) {
+			targetIdx = turn.steeringQueue.findIndex((q) => q.text === text);
+		}
+		return targetIdx;
+	}
+
+	/** 跳过 1.5s 缓冲窗，立即提交并注入指定的 steer 队列消息 */
+	sendQueuedNow(kind: "steer", text: string, index?: number, id?: string): void {
+		if (kind !== "steer") return;
+		const turn = this.turn;
+		if (!turn) return;
+		const targetIdx = this.resolveSteeringQueueIndex(turn, text, index, id);
+		if (targetIdx < 0) return;
+		const target = turn.steeringQueue[targetIdx];
+		if (!target || target.committed) return;
+		void this.commitSteerItem(turn, target.id);
+	}
+
 	removeQueued(kind: "steer" | "followUp", text: string, index?: number, id?: string): void {
 		if (kind === "steer") {
 			const turn = this.turn;
-			if (!turn || turn.steeringQueue.length === 0) return;
-			let targetIdx = -1;
-			if (id) {
-				targetIdx = turn.steeringQueue.findIndex((q) => q.id === id);
-			}
-			if (
-				targetIdx < 0 &&
-				typeof index === "number" &&
-				Number.isInteger(index) &&
-				index >= 0 &&
-				index < turn.steeringQueue.length &&
-				(!text || turn.steeringQueue[index]?.text === text)
-			) {
-				targetIdx = index;
-			}
-			if (targetIdx < 0 && text !== undefined) {
-				targetIdx = turn.steeringQueue.findIndex((q) => q.text === text);
-			}
+			if (!turn) return;
+			const targetIdx = this.resolveSteeringQueueIndex(turn, text, index, id);
 			if (targetIdx < 0) return;
 			const target = turn.steeringQueue[targetIdx];
 			if (!target || target.committed) return;

@@ -1437,6 +1437,13 @@ export type ClientMessage =
 			id?: string;
 	  }
 	| {
+			type: "queue_send_now";
+			kind: "steer";
+			text: string;
+			index?: number;
+			id?: string;
+	  }
+	| {
 			type: "draft_update";
 			sessionId: string;
 			text: string;

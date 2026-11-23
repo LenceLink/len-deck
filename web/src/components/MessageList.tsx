@@ -80,6 +80,7 @@ function QueuedMessage({
 	committed,
 	onRemoveQueued,
 	onRecallQueued,
+	onSendQueuedNow,
 }: {
 	kind: "steer" | "followUp";
 	text: string;
@@ -88,10 +89,12 @@ function QueuedMessage({
 	committed?: boolean;
 	onRemoveQueued?: (kind: "steer" | "followUp", text: string, index: number, id?: string) => void;
 	onRecallQueued?: (kind: "steer" | "followUp", text: string, index: number, id?: string) => void;
+	onSendQueuedNow?: (kind: "steer", text: string, index: number, id?: string) => void;
 }) {
 	const t = useT();
 	const parsed = splitQuotedPrompt(text);
-	const canEdit = !committed && (Boolean(onRecallQueued) || Boolean(onRemoveQueued));
+	const canSendNow = kind === "steer" && !committed && Boolean(onSendQueuedNow);
+	const canEdit = !committed && (canSendNow || Boolean(onRecallQueued) || Boolean(onRemoveQueued));
 	return (
 		<div className="msg msg-user msg-queued" data-role="user">
 			<div className="msg-meta">
@@ -101,6 +104,17 @@ function QueuedMessage({
 				</span>
 				{canEdit && (
 					<div className="msg-queued-actions">
+						{canSendNow && onSendQueuedNow && (
+							<button
+								type="button"
+								className="msg-queued-send-now"
+								title={t("queueSendNowTip")}
+								aria-label={t("queueSendNowTip")}
+								onClick={() => onSendQueuedNow("steer", text, index, id)}
+							>
+								➤
+							</button>
+						)}
 						{onRecallQueued && (
 							<button
 								type="button"
@@ -997,6 +1011,7 @@ interface MessageListProps {
 	onRetry?: () => void;
 	onRemoveQueued?: (kind: "steer" | "followUp", text: string, index: number, id?: string) => void;
 	onRecallQueued?: (kind: "steer" | "followUp", text: string, index: number, id?: string) => void;
+	onSendQueuedNow?: (kind: "steer", text: string, index: number, id?: string) => void;
 	thinkingWrap?: boolean;
 	quickAskTranslateEnabled?: boolean;
 	toolsWrap?: boolean;
@@ -1025,6 +1040,7 @@ export function MessageList({
 	onRetry,
 	onRemoveQueued,
 	onRecallQueued,
+	onSendQueuedNow,
 	thinkingWrap,
 	quickAskTranslateEnabled = true,
 	toolsWrap,
@@ -2299,6 +2315,7 @@ export function MessageList({
 							committed={committed}
 							onRemoveQueued={readOnly ? undefined : onRemoveQueued}
 							onRecallQueued={readOnly ? undefined : onRecallQueued}
+							onSendQueuedNow={readOnly ? undefined : onSendQueuedNow}
 						/>
 					);
 				})}
