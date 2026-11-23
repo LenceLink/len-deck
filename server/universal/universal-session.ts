@@ -2520,18 +2520,7 @@ export class UniversalSession implements DispatchSession {
 			void this.refreshSessions();
 			return;
 		}
-		// 非内存活跃会话（含磁盘历史或非当前项目会话）：同步写盘并更新 stateStore 中的 sessionTitles，防止刷新回弹
-		let targetCwd: string | null = this.store.loadConversation(this.cwd, id) ? this.cwd : null;
-		if (!targetCwd && typeof this.stateStore?.getRecentProjects === "function") {
-			const projects = await this.stateStore.getRecentProjects(this.clientId);
-			for (const p of projects) {
-				if (p?.path && this.store.loadConversation(p.path, id)) {
-					targetCwd = p.path;
-					break;
-				}
-			}
-		}
-		const saveCwd = targetCwd || this.cwd;
+		const saveCwd = await this.resolveConversationCwd(id);
 		this.store.renameConversation(saveCwd, id, trimmed);
 		if (this.stateStore) {
 			this.stateStore.saveSessionTitle(saveCwd, id, trimmed);
@@ -2540,14 +2529,32 @@ export class UniversalSession implements DispatchSession {
 		void this.refreshSessions();
 	}
 
+	/** 查找指定会话 ID 所属的工作目录（优先当前 cwd，其次遍历最近项目） */
+	private async resolveConversationCwd(id: string): Promise<string> {
+		if (this.store.loadConversation(this.cwd, id)) return this.cwd;
+		if (typeof this.stateStore?.getRecentProjects === "function") {
+			const projects = await this.stateStore.getRecentProjects(this.clientId);
+			for (const p of projects) {
+				if (p?.path && this.store.loadConversation(p.path, id)) {
+					return p.path;
+				}
+			}
+		}
+		return this.cwd;
+	}
+
 	async deleteSession(path: string): Promise<void> {
 		const targetId = path.trim() || this.activeConvId;
-		this.store.deleteConversation(this.cwd, targetId);
-		this.stateStore?.deleteSessionTitle(this.cwd, targetId);
+		const targetCwd = await this.resolveConversationCwd(targetId);
+		this.store.deleteConversation(targetCwd, targetId);
+		this.stateStore?.deleteSessionTitle(targetCwd, targetId);
 		if (this.conversations.has(targetId)) {
 			await this.dismissConversation(targetId, true, true);
 		} else {
 			void this.refreshSessions();
+			if (targetCwd !== this.cwd) {
+				this.sendSessionList(targetCwd, this.sessionConversations(targetCwd).list);
+			}
 			this.flushSnapshot();
 		}
 	}

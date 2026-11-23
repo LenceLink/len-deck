@@ -1032,6 +1032,7 @@ export const LeftPanel = memo(function LeftPanel({
 
 	const sessionMenuRef = useRef<{ x: number; y: number; target: SessionMenuTarget } | null>(null);
 	const forceArmedRef = useRef<string | null>(null);
+	const deleteArmedRef = useRef<string | null>(null);
 	const hostActionRef = useRef<(entry: UiSlotEntry, target: ContextMenuRequest["target"]) => void | boolean>(() => {});
 
 	const sessionMenuAvailable =
@@ -1127,14 +1128,14 @@ export const LeftPanel = memo(function LeftPanel({
 						: { ...entry, hidden: true };
 				return entry;
 			});
-			// 注入归档/取消归档菜单项（仅历史会话或已落盘的非子代理对话支持归档）
+			// 注入归档/取消归档菜单项（仅历史会话或已落盘的非子代理/非临时对话支持归档与删除）
 			const archTargetPath =
 				target.kind === "history"
 					? target.id
 					: scopeId
 						? (() => {
 								const c = conversations.find((item) => item.id === scopeId);
-								return c && !c.isSubagent ? c.sessionFile || undefined : undefined;
+								return c && !c.isSubagent && !c.isEphemeral ? c.sessionFile || c.sessionId || c.id || undefined : undefined;
 							})()
 						: undefined;
 			const hasArchiveEntry = entries.some((entry) => entry.id === "host:conv-archive");
@@ -1150,25 +1151,27 @@ export const LeftPanel = memo(function LeftPanel({
 				if (pinIdx >= 0) entries.splice(pinIdx + 1, 0, archiveEntry);
 				else entries.push(archiveEntry);
 			}
-			// 注入删除会话菜单项（方便移动端在 … / 右键菜单中直接删除，带二次确认）
+			// 注入删除会话菜单项，紧跟在归档选项下方（菜单内二次点击确认，避免浏览器拦截 window.confirm）
 			const targetStreaming = Boolean(
 				scopeId
 					? conversations.find((c) => c.id === scopeId)?.isStreaming
 					: target.kind === "history" && target.id
-						? conversations.some((c) => c.sessionFile === target.id && c.isStreaming)
+						? conversations.some((c) => (c.sessionFile === target.id || c.sessionId === target.id) && c.isStreaming)
 						: false,
 			);
 			const hasDeleteEntry = entries.some((entry) => entry.id === "host:conv-delete");
 			if (archTargetPath && !targetStreaming && !hasDeleteEntry) {
-				entries.push(
-					createHostSlotEntry({
-						id: "host:conv-delete",
-						slot: "contextmenu.session",
-						label: t("deleteSession"),
-						icon: "trash",
-						order: 95,
-					}),
-				);
+				const deleteArmed = deleteArmedRef.current === archTargetPath;
+				const deleteEntry = createHostSlotEntry({
+					id: "host:conv-delete",
+					slot: "contextmenu.session",
+					label: deleteArmed ? t("deleteSessionConfirm") : t("deleteSession"),
+					icon: "trash",
+					order: 27,
+				});
+				const archIdx = entries.findIndex((entry) => entry.id === "host:conv-archive");
+				if (archIdx >= 0) entries.splice(archIdx + 1, 0, deleteEntry);
+				else entries.push(deleteEntry);
 			}
 			if (contextMenuItems(entries).length === 0) return false;
 			openContextMenu({
@@ -1226,6 +1229,7 @@ export const LeftPanel = memo(function LeftPanel({
 					return true;
 				}
 				forceArmedRef.current = null;
+			deleteArmedRef.current = null;
 				panelSend({
 					type: "dismiss_conversation",
 					id: targetId,
@@ -1330,20 +1334,29 @@ export const LeftPanel = memo(function LeftPanel({
 				return;
 			}
 			if (entry.id === "host:conv-delete") {
+				const last = sessionMenuRef.current;
 				const delPath =
 					target.kind === "history"
 						? target.id
 						: scopeId
-							? conversations.find((c) => c.id === scopeId)?.sessionFile || undefined
+							? (() => {
+									const c = conversations.find((item) => item.id === scopeId);
+									return c && !c.isSubagent && !c.isEphemeral ? c.sessionFile || c.sessionId || c.id || undefined : undefined;
+								})()
 							: undefined;
-				if (delPath && window.confirm(t("deleteSessionConfirm"))) {
-					clearCachedSession(delPath, currentCwd);
-					panelSend({ type: "delete_session", path: delPath });
+				if (!delPath || !last) return;
+				if (deleteArmedRef.current !== delPath) {
+					deleteArmedRef.current = delPath;
+					showSessionMenu(last.x, last.y, last.target);
+					return true;
 				}
+				deleteArmedRef.current = null;
+				clearCachedSession(delPath, currentCwd);
+				panelSend({ type: "delete_session", path: delPath });
 				return;
 			}
 		},
-		[panelSend, showSessionMenu, conversations, sessions, toggleArch],
+		[panelSend, showSessionMenu, conversations, sessions, toggleArch, t, currentCwd],
 	);
 	hostActionRef.current = dispatchHostSessionEntry;
 
@@ -1415,6 +1428,7 @@ export const LeftPanel = memo(function LeftPanel({
 			if (isEditableTarget(e.target)) return;
 			if (!sessionMenuAvailable) return;
 			forceArmedRef.current = null;
+			deleteArmedRef.current = null;
 			if (!showSessionMenu(e.clientX, e.clientY, target)) return;
 			e.preventDefault();
 			e.stopPropagation();
@@ -2320,6 +2334,7 @@ export const LeftPanel = memo(function LeftPanel({
 					aria-label={t("more")}
 					onClick={(e) => {
 						e.stopPropagation();
+						deleteArmedRef.current = null;
 						const r = e.currentTarget.getBoundingClientRect();
 						showSessionMenu(r.left, r.bottom + 4, { id: s.path, kind: "history", label: rawTitle, pinned: s.pinned });
 					}}
@@ -2591,6 +2606,7 @@ export const LeftPanel = memo(function LeftPanel({
 							onClick={(e) => {
 								e.stopPropagation();
 								forceArmedRef.current = null;
+			deleteArmedRef.current = null;
 								const r = e.currentTarget.getBoundingClientRect();
 								showSessionMenu(r.left, r.bottom + 4, {
 									id: elseConvId ?? c.id,
