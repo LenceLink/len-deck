@@ -263,12 +263,14 @@ export function TurnDiffSummaryCard({
 			{!collapsed && (
 				<div className="turn-diff-file-list">
 					{previewFiles.map((f) => {
-						const { base, dir } = splitDirAndBase(f.displayPath);
+						const fullPath = f.path || f.displayPath;
+						const { base, dir } = splitDirAndBase(fullPath);
 						return (
 							<button
 								key={f.path}
 								type="button"
 								className={`turn-diff-file-row ${f.reverted ? "reverted" : ""}`}
+								title={fullPath}
 								onClick={() => dispatchOpenTurnReview(diff.turnId, f.path)}
 							>
 								<span className={`turn-diff-status-dot status-${f.status}`}>
@@ -486,7 +488,8 @@ export function TurnReviewDrawer({
 							const key = `${turnId}:${file.path}`;
 							const isOpen = expandedFiles.has(key);
 							const hunks = isOpen ? parseUnifiedPatch(file.patch) : [];
-							const { base, dir } = splitDirAndBase(file.displayPath);
+							const fullPath = file.path || file.displayPath;
+							const { base, dir } = splitDirAndBase(fullPath);
 							return (
 								<div key={key} className={`turn-review-file-card ${file.reverted ? "reverted" : ""}`}>
 									<div className="turn-review-file-head" onClick={() => toggleFile(key)}>
@@ -494,7 +497,7 @@ export function TurnReviewDrawer({
 										<span className={`turn-diff-status-dot status-${file.status}`}>
 											{file.status === "added" ? "A" : file.status === "deleted" ? "D" : "M"}
 										</span>
-										<div className="turn-review-file-path-wrap">
+										<div className="turn-review-file-path-wrap" title={fullPath}>
 											<span className="turn-review-file-base">{base}</span>
 											{dir && <span className="turn-review-file-dir">{dir}</span>}
 										</div>
