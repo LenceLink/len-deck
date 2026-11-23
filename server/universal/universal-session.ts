@@ -1761,6 +1761,9 @@ export class UniversalSession implements DispatchSession {
 			}
 			if (conv.turnTiming) {
 				this.refreshLiveRequestUsage(turn, conv, true);
+				if (Array.isArray(conv.turnTiming.stepUsages) && conv.turnTiming.stepUsages.length > 0) {
+					streamMsg.stepUsages = conv.turnTiming.stepUsages;
+				}
 				if (!conv.turnTiming.lastRequestUsage && meta?.usage) {
 					const u = meta.usage;
 					const totalIn = (u.inputTokens ?? 0) + (u.cacheReadTokens ?? 0) + (u.cacheWriteTokens ?? 0);
@@ -1855,6 +1858,47 @@ export class UniversalSession implements DispatchSession {
 		if (isFg && turnDriver.consumeSlashCommandsChanged?.()) void this.pushSlashCommands();
 
 		finishTurnTiming(conv);
+		if ((conv.engine === "agy" || conv.engine === "agy-acp") && streamMsg) {
+			const sid = turnSid || conv.driverSessionId;
+			const toolCallCount = Array.isArray(streamMsg.content)
+				? streamMsg.content.filter((b) => b && typeof b === "object" && b.type === "toolCall").length
+				: 0;
+			const curSteps = streamMsg.stepUsages?.length ?? 0;
+			if (sid && curSteps <= toolCallCount) {
+				const finalizedMsgId = streamMsg.id;
+				const turnCwd = turn.cwd;
+				setTimeout(() => {
+					if (this.disposed) return;
+					const live = findAgyTurnLiveUsage(sid);
+					if (!live || live.stepUsages.length <= curSteps) return;
+					const targetMsg = conv.messages.find((m) => m.id === finalizedMsgId);
+					if (targetMsg) {
+						targetMsg.stepUsages = live.stepUsages;
+					}
+					if (conv.turnTiming && !this.isConvStreaming(conv.id)) {
+						conv.turnTiming.stepUsages = live.stepUsages;
+						conv.turnTiming.lastRequestUsage = {
+							inputTokens: live.latest.inputTokens ?? 0,
+							outputTokens: live.latest.outputTokens ?? 0,
+							cacheReadTokens: live.latest.cacheReadTokens ?? 0,
+							cacheWriteTokens: live.latest.cacheWriteTokens ?? 0,
+						};
+						conv.turnTiming.turnUsage = {
+							inputTokens: live.turnUsage.inputTokens ?? 0,
+							outputTokens: live.turnUsage.outputTokens ?? 0,
+							cacheReadTokens: live.turnUsage.cacheReadTokens ?? 0,
+							cacheWriteTokens: live.turnUsage.cacheWriteTokens ?? 0,
+						};
+					}
+					if (!conv.isEphemeral) {
+						this.store.saveConversation(turnCwd, conv);
+					}
+					if (this.activeConvId === conv.id) {
+						this.flushSnapshot();
+					}
+				}, 350);
+			}
+		}
 		if (turn.turnDiffCapture) {
 			const diffCapture = turn.turnDiffCapture;
 			const userMessageId = turn.userMessageId;

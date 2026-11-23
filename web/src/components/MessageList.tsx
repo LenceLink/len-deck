@@ -618,11 +618,19 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 		return hasWork ? "Worked" : "";
 	}, [isWorking, validTurnTiming, prevUserTs, firstMsg, lastMsg, metricMsg, summedDurMs, nowTick, hasWork]);
 
-	// 整理本轮每次上游调用（优先取实时/本轮 transcript 拆分的 stepUsages，其次回退到消息列表中的带 usage 助手消息）
+	// 整理本轮每次上游调用（优先取实时 stepUsages，其次取消息持久化 stepUsages，最后回退到带 usage 的助手消息）
 	const stepUsages = useMemo(() => {
-		const liveSteps = validTurnTiming?.stepUsages;
-		if (Array.isArray(liveSteps) && liveSteps.length > 0) {
-			const list: Array<{
+		const buildFromSteps = (
+			steps: Array<{
+				label: string;
+				inputTokens?: number;
+				outputTokens?: number;
+				cacheReadTokens?: number;
+				cacheWriteTokens?: number;
+			}>,
+			prefix: string,
+		) => {
+			const out: Array<{
 				id: string;
 				label: string;
 				hitRate: number;
@@ -632,16 +640,16 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 				totalInput: number;
 				output: number;
 			}> = [];
-			for (let idx = 0; idx < liveSteps.length; idx++) {
-				const st = liveSteps[idx];
+			for (let idx = 0; idx < steps.length; idx++) {
+				const st = steps[idx];
 				const input = st.inputTokens ?? 0;
 				const cacheRead = st.cacheReadTokens ?? 0;
 				const cacheWrite = st.cacheWriteTokens ?? 0;
 				const output = st.outputTokens ?? 0;
 				const metrics = cacheMetrics({ input, cacheRead, cacheWrite });
 				if (metrics.totalInput <= 0) continue;
-				list.push({
-					id: `live-step-${idx}`,
+				out.push({
+					id: `${prefix}-${idx}`,
 					label: st.label || "回复",
 					hitRate: metrics.hitRate,
 					input,
@@ -651,9 +659,14 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 					output,
 				});
 			}
+			return out;
+		};
+		const liveSteps = validTurnTiming?.stepUsages;
+		if (Array.isArray(liveSteps) && liveSteps.length > 0) {
+			const list = buildFromSteps(liveSteps, "live-step");
 			if (list.length > 0) return list;
 		}
-		const list: Array<{
+		const msgSteps: Array<{
 			id: string;
 			label: string;
 			hitRate: number;
@@ -664,7 +677,12 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 			output: number;
 		}> = [];
 		for (const m of msgs) {
-			if (m.role !== "assistant" || !m.usage) continue;
+			if (m.role !== "assistant") continue;
+			if (Array.isArray(m.stepUsages) && m.stepUsages.length > 0) {
+				msgSteps.push(...buildFromSteps(m.stepUsages, m.id));
+				continue;
+			}
+			if (!m.usage) continue;
 			const input = m.usage.inputTokens ?? 0;
 			const cacheRead = m.usage.cacheReadTokens ?? 0;
 			const cacheWrite = m.usage.cacheWriteTokens ?? 0;
@@ -685,7 +703,7 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 						? toolNames[0]
 						: `${toolNames[0]} +${toolNames.length - 1}`
 					: "回复";
-			list.push({
+			msgSteps.push({
 				id: m.id,
 				label,
 				hitRate: metrics.hitRate,
@@ -696,7 +714,7 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 				output,
 			});
 		}
-		return list;
+		return msgSteps;
 	}, [validTurnTiming?.stepUsages, msgs]);
 
 	const cacheBtnRef = useRef<HTMLButtonElement>(null);

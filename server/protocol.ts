@@ -862,6 +862,14 @@ export interface UiMessage {
 		cacheWriteTokens?: number;
 		costUSD?: number;
 	};
+	/** 本轮内合并到同一条助手消息的多步上游调用明细（供工作簇缓存弹窗展示） */
+	stepUsages?: Array<{
+		label: string;
+		inputTokens: number;
+		outputTokens: number;
+		cacheReadTokens: number;
+		cacheWriteTokens: number;
+	}>;
 	summary?: string;
 	model?: string;
 	provider?: string;
