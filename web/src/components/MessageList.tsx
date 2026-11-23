@@ -48,7 +48,7 @@ import { useChatScroll } from "./use-chat-scroll";
 import { EmptyTemplateCards } from "./PromptTemplates";
 import { renderSlotToolbar } from "../slot-toolbar";
 import { useT } from "../i18n";
-import { cacheMetrics, estimateStreamTokens, streamRate, trimRateSamples, type RateSample } from "../cache-stats";
+import { cacheMetrics } from "../cache-stats";
 import { isExportableMessage, setExportMessageCatalog, useExportImage } from "../export-image-state";
 import { SaveImageDialog } from "./SaveImageDialog";
 import { SelectionQuoteButton } from "./SelectionQuoteButton";
@@ -579,26 +579,6 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 		return turnTiming;
 	}, [isLatestTurn, turnTiming, isWorking, prevUserTs, firstMsg?.timestamp]);
 
-	// 流式吐字期间按当前最后一条消息估算瞬时速率（仅作 ~t/s 实时跳动，落盘及结束后切回真实值）
-	const rateSamplesRef = useRef<RateSample[]>([]);
-	const streamEst = isWorking && lastMsg?.role === "assistant" ? estimateStreamTokens(lastMsg.content) : 0;
-	useEffect(() => {
-		if (!isWorking) {
-			rateSamplesRef.current = [];
-			return;
-		}
-		if (validTurnTiming?.inToolWait) return;
-		const now = Date.now();
-		const prev = rateSamplesRef.current;
-		const last = prev[prev.length - 1];
-		if (last && streamEst < last.out) {
-			rateSamplesRef.current = [{ t: now, out: streamEst }];
-			return;
-		}
-		if (last && now - last.t < 250) return;
-		rateSamplesRef.current = trimRateSamples([...prev, { t: now, out: streamEst }], now);
-	}, [isWorking, streamEst, validTurnTiming?.inToolWait]);
-
 	const durLabel = useMemo(() => {
 		if (isWorking) {
 			const startTs = validTurnTiming?.startedAt ?? prevUserTs ?? firstMsg?.timestamp ?? nowTick;
@@ -662,20 +642,12 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 	// 头部右侧指标：OTPS (tok/s)、首字延迟 (TTFT) 与本次请求缓存率
 	const speedLabel = useMemo(() => {
 		const useLiveTiming = validTurnTiming;
-		const exactTps =
+		const tpsRaw =
 			useLiveTiming && typeof validTurnTiming.tokensPerSec === "number" && validTurnTiming.tokensPerSec > 0
 				? validTurnTiming.tokensPerSec
 				: !isWorking && typeof metricMsg?.tokensPerSec === "number" && metricMsg.tokensPerSec > 0
 					? metricMsg.tokensPerSec
 					: null;
-		const isStreamingText = isWorking && !useLiveTiming?.inToolWait;
-		const liveActMs = typeof useLiveTiming?.activeGenMs === "number" ? useLiveTiming.activeGenMs : 0;
-		const estWindowRate = isStreamingText ? streamRate(rateSamplesRef.current) : 0;
-		const estFallbackRate =
-			isStreamingText && estWindowRate <= 0 && liveActMs >= 300 && streamEst > 0 && exactTps === null
-				? streamEst / (liveActMs / 1000)
-				: 0;
-		const liveEstTps = estWindowRate > 0 ? estWindowRate : estFallbackRate;
 		const ttftRaw =
 			useLiveTiming && typeof validTurnTiming.ttftMs === "number"
 				? validTurnTiming.ttftMs
@@ -684,8 +656,7 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 					: null;
 
 		const parts: string[] = [];
-		if (isStreamingText && liveEstTps > 0) parts.push(`~${liveEstTps.toFixed(1)} t/s`);
-		else if (exactTps !== null) parts.push(`${exactTps} t/s`);
+		if (tpsRaw !== null) parts.push(`${tpsRaw} t/s`);
 		if (ttftRaw !== null) parts.push(`TTFT ${(ttftRaw / 1000).toFixed(1)}s`);
 		if (cacheHitRate !== null) parts.push(`c${(cacheHitRate * 100).toFixed(1)}%`);
 		if (parts.length > 0) return parts.join(" · ");
@@ -693,7 +664,7 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 			return "等待首字…";
 		}
 		return "";
-	}, [validTurnTiming, metricMsg, cacheHitRate, isWorking, streamEst]);
+	}, [validTurnTiming, metricMsg, cacheHitRate, isWorking]);
 
 	const isDenseWork = split.work.length >= 4;
 
