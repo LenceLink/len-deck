@@ -782,6 +782,7 @@ export class UniversalSession implements DispatchSession {
 		return {
 			id: `uconv-${now}-${randomUUID().slice(0, 8)}`,
 			title,
+			engine: this.engine,
 			createdAt: now,
 			updatedAt: now,
 			messages: [],
@@ -1550,7 +1551,8 @@ export class UniversalSession implements DispatchSession {
 		conv: UniversalConversation,
 		force = false,
 	): boolean {
-		if (!conv.turnTiming || (conv.engine !== "agy" && conv.engine !== "agy-acp")) return false;
+		const convEngine = conv.engine || this.engine || this.driver.id;
+		if (!conv.turnTiming || (convEngine !== "agy" && convEngine !== "agy-acp")) return false;
 		const sessionId = turn.driverSessionId ?? conv.driverSessionId;
 		if (!sessionId) return false;
 		const now = Date.now();
@@ -1874,7 +1876,8 @@ export class UniversalSession implements DispatchSession {
 		if (isFg && turnDriver.consumeSlashCommandsChanged?.()) void this.pushSlashCommands();
 
 		finishTurnTiming(conv);
-		if ((conv.engine === "agy" || conv.engine === "agy-acp") && streamMsg) {
+		const convEngine = conv.engine || this.engine || turnDriver.id;
+		if ((convEngine === "agy" || convEngine === "agy-acp") && streamMsg) {
 			const sid = turnSid || conv.driverSessionId;
 			const toolCallCount = Array.isArray(streamMsg.content)
 				? streamMsg.content.filter((b) => b && typeof b === "object" && b.type === "toolCall").length
