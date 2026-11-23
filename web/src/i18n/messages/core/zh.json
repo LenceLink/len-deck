@@ -367,6 +367,8 @@
 	"subagentBadge": "子代理",
 	"collapseSubagents": "折叠子代理",
 	"expandSubagents": "展开子代理",
+	"showSubagents": "显示subagent会话",
+	"hideSubagents": "隐藏subagent会话",
 	"subagentTitle": "子代理 · {title}",
 	"historySessions": "历史",
 	"openHistory": "历史",

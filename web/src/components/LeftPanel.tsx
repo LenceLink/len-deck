@@ -246,6 +246,30 @@ const LS_COLLAPSE_PROJECTS = "pi-web-ui:lp-collapse-projects";
 const LS_COLLAPSE_CONVS = "pi-web-ui:lp-collapse-convs";
 const LS_COLLAPSE_SESSIONS = "pi-web-ui:lp-collapse-sessions";
 const LS_COLLAPSE_SUBAGENTS = "pi-web-ui:lp-collapse-subagents";
+const LS_SHOW_SUBAGENTS = "pi-web-ui:lp-show-subagents";
+
+function useShowSubagentsProjects(): [Set<string>, (projectPath: string) => void] {
+	const [enabled, setEnabled] = useState<Set<string>>(() => {
+		try {
+			const raw = localStorage.getItem(LS_SHOW_SUBAGENTS);
+			if (raw) return new Set(JSON.parse(raw));
+		} catch {}
+		return new Set();
+	});
+	const toggle = useCallback((projectPath: string) => {
+		const norm = normalizePathKey(projectPath);
+		setEnabled((prev) => {
+			const next = new Set(prev);
+			if (next.has(norm)) next.delete(norm);
+			else next.add(norm);
+			try {
+				localStorage.setItem(LS_SHOW_SUBAGENTS, JSON.stringify([...next]));
+			} catch {}
+			return next;
+		});
+	}, []);
+	return [enabled, toggle];
+}
 
 function useCollapsedSubagents(): [Set<string>, (id: string) => void] {
 	const [collapsed, setCollapsed] = useState<Set<string>>(() => {
@@ -615,6 +639,7 @@ export const LeftPanel = memo(function LeftPanel({
 	const [pluginCollapsed, togglePluginCollapsed] = usePluginSectionCollapse();
 	const [collapseGroups, setCollapseGroups] = useState(false);
 	const [collapsedSubagents, toggleSubagents] = useCollapsedSubagents();
+	const [showSubagentsProjects, toggleShowSubagents] = useShowSubagentsProjects();
 	const [convTab, setConvTab] = useState<ConvTabMode>(() => loadConvTab());
 	useEffect(() => {
 		try {
@@ -1660,11 +1685,15 @@ export const LeftPanel = memo(function LeftPanel({
 				if (engineOwnsRows) return c.rowKind !== "history";
 				return legacyOwnsRow(c);
 			};
-			const openRowConvs = orderedConvs.filter(ownsRow);
+			const showSubagents = showSubagentsProjects.has(pNorm);
+			const openRowConvs = orderedConvs.filter((c) => ownsRow(c) && (showSubagents || !c.isSubagent));
 
 			const pRunningRows = buildConversationRows(openRowConvs, collapsedSubagents);
 
 			for (const c of openRowConvs) claimed.add(c, true);
+			for (const c of orderedConvs) {
+				if (c.isSubagent) claimed.add(c, true);
+			}
 
 			const idleSessions = conversationOrder.sort(
 				orderScope,
@@ -1741,6 +1770,7 @@ export const LeftPanel = memo(function LeftPanel({
 		loadingProjects,
 		activeConversationId,
 		collapsedSubagents,
+		showSubagentsProjects,
 		checkUnread,
 		projectVisibleCounts,
 		projectSessionsHasMore,
@@ -1996,6 +2026,12 @@ export const LeftPanel = memo(function LeftPanel({
 					order: 20,
 				}),
 				createHostSlotEntry({
+					id: "host:project-toggle-subagents",
+					slot: "contextmenu.project",
+					label: showSubagentsProjects.has(pNorm) ? t("hideSubagents") : t("showSubagents"),
+					order: 22,
+				}),
+				createHostSlotEntry({
 					id: "host:project-copy-path",
 					slot: "contextmenu.project",
 					label: t("copyPath"),
@@ -2034,6 +2070,10 @@ export const LeftPanel = memo(function LeftPanel({
 					}
 					if (entry.id === "host:project-toggle") {
 						toggleProjectExpand(project.path);
+						return;
+					}
+					if (entry.id === "host:project-toggle-subagents") {
+						toggleShowSubagents(project.path);
 						return;
 					}
 					if (entry.id === "host:project-copy-path") {

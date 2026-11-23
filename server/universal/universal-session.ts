@@ -3009,35 +3009,52 @@ export class UniversalSession implements DispatchSession {
 
 	async refreshSessions(): Promise<void> {
 		const { list: allList, activeConvUpdated } = this.sessionConversations(this.cwd);
+		// 动态兜底：若子代理记录的 subagentParentId 是 agy-<uuid>，而当前已有对应 driverSessionId=<uuid> 的会话（如 uconv-*），则映射至真实父会话 id
+		const driverToConvId = new Map<string, string>();
+		for (const c of allList) {
+			if (c.driverSessionId && !c.isSubagent) {
+				driverToConvId.set(c.driverSessionId, c.id);
+			}
+		}
+		const resolveParentId = (rawParentId?: string): string | undefined => {
+			if (!rawParentId) return undefined;
+			const stripped = rawParentId.startsWith("agy-") ? rawParentId.slice(4) : rawParentId;
+			return driverToConvId.get(stripped) ?? rawParentId;
+		};
 		// ConversationSummary 是单源协议；会话身份（sessionId=会话 id）必须带上，
 		// 否则客户端无法把「运行中对话」和「历史会话」认成同一条，左栏会重复一遍。
 		// rowKind：universal 底座的会话全部已落盘（sessions 里都有一条），所以只有需要自占一行的
 		// （流式 / 子代理 / 固定 / 临时 / 有子代理的父节点）标 open，其余交给历史行代表。
-		const subagentParentIds = new Set(allList.map((c) => c.subagentParentId).filter((id): id is string => Boolean(id)));
-		const convs: ConversationSummary[] = allList.map((c) => ({
-			id: c.id,
-			title: c.title,
-			cwd: this.cwd,
-			messageCount: c.messages.length,
-			isStreaming: Boolean(this.isConvStreaming(c.id) || c.subagentStreaming),
-			isSubagent: Boolean(c.isSubagent),
-			pinned: Boolean(c.pinned),
-			sessionId: c.id,
-			modified: c.updatedAt,
-			rowKind: conversationRowKind({
-				isStreaming: c.id === this.activeConvId ? this.isStreaming : c.subagentStreaming,
-				isSubagent: c.isSubagent,
-				parentId: c.subagentParentId,
-				pinned: c.pinned,
-				isEphemeral: c.isEphemeral,
-				hasHistoryRow: true,
-				forceOpen: subagentParentIds.has(c.id),
-			}),
-			...(c.isEphemeral ? { isEphemeral: true as const } : {}),
-			...(c.subagentParentId ? { parentId: c.subagentParentId } : {}),
-			...(c.subagentType ? { agentPreset: c.subagentType } : {}),
-			...(c.subagentError ? { error: c.subagentError } : {}),
-		}));
+		const subagentParentIds = new Set(
+			allList.map((c) => resolveParentId(c.subagentParentId)).filter((id): id is string => Boolean(id)),
+		);
+		const convs: ConversationSummary[] = allList.map((c) => {
+			const resolvedParentId = resolveParentId(c.subagentParentId);
+			return {
+				id: c.id,
+				title: c.title,
+				cwd: this.cwd,
+				messageCount: c.messages.length,
+				isStreaming: Boolean(this.isConvStreaming(c.id) || c.subagentStreaming),
+				isSubagent: Boolean(c.isSubagent),
+				pinned: Boolean(c.pinned),
+				sessionId: c.id,
+				modified: c.updatedAt,
+				rowKind: conversationRowKind({
+					isStreaming: c.id === this.activeConvId ? this.isStreaming : c.subagentStreaming,
+					isSubagent: c.isSubagent,
+					parentId: resolvedParentId,
+					pinned: c.pinned,
+					isEphemeral: c.isEphemeral,
+					hasHistoryRow: true,
+					forceOpen: subagentParentIds.has(c.id),
+				}),
+				...(c.isEphemeral ? { isEphemeral: true as const } : {}),
+				...(resolvedParentId ? { parentId: resolvedParentId } : {}),
+				...(c.subagentType ? { agentPreset: c.subagentType } : {}),
+				...(c.subagentError ? { error: c.subagentError } : {}),
+			};
+		});
 		this.send({ type: "conversations", conversations: convs, activeId: this.activeConvId });
 
 		this.sendSessionList(this.cwd, allList);
@@ -3125,7 +3142,7 @@ export class UniversalSession implements DispatchSession {
 
 	private sendSessionList(targetCwd: string, allList: UniversalConversation[]) {
 		const sessionSummaries: SessionSummary[] = allList
-			.filter((c) => !c.isSubagent || !c.isEphemeral)
+			.filter((c) => !c.isSubagent)
 			.map((c) => {
 				const firstUser = c.messages.find((m) => m.role === "user");
 				const firstText = firstUser?.content.find((b) => b.type === "text");

@@ -9,7 +9,7 @@ import type { UniversalConversation, UniversalConversationStats } from "./univer
 import { cleanAgyToolOutput } from "./drivers/agy.js";
 
 const SYNC_TTL_MS = 5000;
-const SYNC_SCHEMA_VERSION = 9;
+const SYNC_SCHEMA_VERSION = 10;
 const lastSyncAt = new Map<string, number>();
 
 export interface AgyMessageUsage {
@@ -84,6 +84,26 @@ interface ConversationSummaryRow {
 	preview?: string;
 	last_modified_time?: string;
 	workspace_uris?: string;
+	parent_conversation_id?: string | null;
+	nesting_depth?: number | null;
+	agent_name?: string | null;
+}
+
+/**
+ * 从子代理首条 SYSTEM_MESSAGE 中提取下发给子代理的任务提示词
+ */
+function extractSystemPrompt(raw: unknown): string {
+	if (typeof raw !== "string") return "";
+	const trimmed = raw.trim();
+	if (!trimmed) return "";
+	const contentMatch = trimmed.match(/\[Message\][^\n]*?\bcontent=([\s\S]*?)(?:\n<\/SYSTEM_MESSAGE>|$)/);
+	if (contentMatch && contentMatch[1]) {
+		return contentMatch[1].trim();
+	}
+	return trimmed
+		.replace(/^[\s\S]*?<SYSTEM_MESSAGE>\s*/i, "")
+		.replace(/\s*<\/SYSTEM_MESSAGE>\s*$/i, "")
+		.trim();
 }
 
 /**
@@ -235,6 +255,16 @@ function parseTranscriptMessages(convId: string): AgyUiMessage[] {
 			if (!text) continue;
 			messages.push({
 				id: `agy-u-${stepIdx}`,
+				role: "user",
+				content: [{ type: "text", text }],
+				timestamp: ts,
+			});
+		} else if (step.type === "SYSTEM_MESSAGE" && messages.length === 0) {
+			// 子代理会话通常以 SYSTEM_MESSAGE 接收父会话下发的任务，提取首条作为用户提示词便于只读回看
+			const text = extractSystemPrompt(step.content);
+			if (!text) continue;
+			messages.push({
+				id: `agy-sys-${stepIdx}`,
 				role: "user",
 				content: [{ type: "text", text }],
 				timestamp: ts,
@@ -650,6 +680,10 @@ export function syncAgyCliSessions(
 	const dbPath = join(agyHomeDir(), "conversation_summaries.db");
 	if (!existsSync(dbPath)) return;
 
+	const driverToConvId = new Map<string, string>();
+	for (const c of existingConvs) {
+		if (c.driverSessionId) driverToConvId.set(c.driverSessionId, c.id);
+	}
 	const existingDriverIds = new Set(
 		existingConvs
 			.filter((c) => !String(c.id).startsWith("agy-"))
@@ -661,11 +695,17 @@ export function syncAgyCliSessions(
 	let db: DatabaseSync | undefined;
 	try {
 		db = new DatabaseSync(dbPath, { readOnly: true });
-		rows = db
+		const rootRows = db
 			.prepare(
-				"SELECT conversation_id, title, preview, last_modified_time, workspace_uris FROM conversation_summaries WHERE nesting_depth = 0 ORDER BY last_modified_time DESC LIMIT 100",
+				"SELECT conversation_id, title, preview, last_modified_time, workspace_uris, parent_conversation_id, nesting_depth, agent_name FROM conversation_summaries WHERE nesting_depth = 0 ORDER BY last_modified_time DESC LIMIT 100",
 			)
 			.all() as ConversationSummaryRow[];
+		const subRows = db
+			.prepare(
+				"SELECT conversation_id, title, preview, last_modified_time, workspace_uris, parent_conversation_id, nesting_depth, agent_name FROM conversation_summaries WHERE nesting_depth > 0 ORDER BY last_modified_time DESC LIMIT 150",
+			)
+			.all() as ConversationSummaryRow[];
+		rows = [...rootRows, ...subRows];
 	} catch {
 		return;
 	} finally {
@@ -688,6 +728,12 @@ export function syncAgyCliSessions(
 		}
 		const matched = workspaces.some((ws) => normalizePathKey(ws) === normCwd);
 		if (!matched) continue;
+
+		const isSubagent = Number(row.nesting_depth ?? 0) > 0;
+		const rawParentId = typeof row.parent_conversation_id === "string" ? row.parent_conversation_id.trim() : "";
+		const mappedParentId = rawParentId ? (driverToConvId.get(rawParentId) ?? `agy-${rawParentId}`) : "";
+		const agentName = typeof row.agent_name === "string" ? row.agent_name.trim() : "";
+
 		const logPath = join(agyHomeDir(), "brain", convId, ".system_generated", "logs", "transcript.jsonl");
 		let logMtime = 0;
 		try {
@@ -703,9 +749,16 @@ export function syncAgyCliSessions(
 		}
 		const createdAt = messages.length > 0 ? (messages[0].timestamp ?? updatedAt) : updatedAt;
 		const { lastModel, stats } = buildAgyStatsFromMessages(messages, existing?.stats);
+		const firstPromptText = (() => {
+			const firstUser = messages.find((m) => m.role === "user");
+			const blk = firstUser?.content?.find((b) => b.type === "text") as { text?: string } | undefined;
+			const firstLine = (blk?.text ?? "").split(/\r?\n/).find((l) => l.trim())?.trim() ?? "";
+			return firstLine.length > 48 ? `${firstLine.slice(0, 48)}…` : firstLine;
+		})();
 		const title =
 			(typeof row.title === "string" && row.title.trim()) ||
 			(typeof row.preview === "string" && row.preview.trim()) ||
+			(isSubagent ? firstPromptText || (agentName ? `subagent (${agentName})` : "") : "") ||
 			convId.slice(0, 8);
 
 		// 若同步出了比 existing.turnTiming 更晚的用户消息，说明旧 turnTiming 属于重启前的上一轮，不再保留以免错挂
@@ -730,6 +783,13 @@ export function syncAgyCliSessions(
 			driverSessionId: convId,
 			syncVersion: SYNC_SCHEMA_VERSION,
 			engine,
+			...(isSubagent
+				? {
+						isSubagent: true,
+						...(mappedParentId ? { subagentParentId: mappedParentId } : {}),
+						...(agentName ? { subagentType: agentName } : {}),
+					}
+				: {}),
 			...(lastModel ? { lastModel } : existing?.lastModel ? { lastModel: existing.lastModel } : {}),
 			...(keepTurnTiming ? { turnTiming: keepTurnTiming } : {}),
 			...(existing?.turnDiffs?.length ? { turnDiffs: existing.turnDiffs } : {}),

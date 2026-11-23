@@ -367,6 +367,8 @@
 	"subagentBadge": "Subagent",
 	"collapseSubagents": "Collapse subagents",
 	"expandSubagents": "Expand subagents",
+	"showSubagents": "Show subagent sessions",
+	"hideSubagents": "Hide subagent sessions",
 	"subagentTitle": "Subagent · {title}",
 	"historySessions": "History",
 	"openHistory": "History",
