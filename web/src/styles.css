@@ -13278,6 +13278,10 @@
 
 		min-width: 0;
 		overflow-wrap: anywhere;
+		-webkit-user-select: text;
+		user-select: text;
+		-webkit-touch-callout: default;
+		cursor: text;
 	}
 
 	.main .msg-group .msg-meta,
