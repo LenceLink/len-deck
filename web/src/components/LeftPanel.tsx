@@ -555,6 +555,14 @@ export const LeftPanel = memo(function LeftPanel({
 		renameActiveRef.current = null;
 		setRenaming(null);
 	};
+	/** 重命名输入框聚焦时默认全选当前名称，便于直接覆盖输入 */
+	const selectRenameInput = (e: React.FocusEvent<HTMLInputElement>) => {
+		const el = e.currentTarget;
+		el.select();
+		requestAnimationFrame(() => {
+			if (document.activeElement === el) el.select();
+		});
+	};
 	const commitRename = (
 		rowKey: string,
 		msg: { type: "rename_session"; path: string } | { type: "rename_conversation"; id: string },
@@ -2241,6 +2249,7 @@ export const LeftPanel = memo(function LeftPanel({
 							className="session-rename-input"
 							value={renameDraft}
 							placeholder={t("renameSessionPlaceholder")}
+							onFocus={selectRenameInput}
 							onClick={(e) => e.stopPropagation()}
 							onChange={(e) => setRenameDraft(e.target.value)}
 							onKeyDown={(e) => {
@@ -2721,6 +2730,7 @@ export const LeftPanel = memo(function LeftPanel({
 							className="session-rename-input"
 							value={renameDraft}
 							placeholder={t("renameSessionPlaceholder")}
+							onFocus={selectRenameInput}
 							onClick={(e) => e.stopPropagation()}
 							onChange={(e) => setRenameDraft(e.target.value)}
 							onKeyDown={(e) => {
