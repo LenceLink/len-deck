@@ -188,7 +188,7 @@ export function TurnDiffSummaryCard({
 }) {
 	const { locale } = useI18n();
 	const zh = locale.startsWith("zh");
-	const [collapsed, setCollapsed] = useState(false);
+	const [collapsed, setCollapsed] = useState(true);
 
 	const totals = useMemo(() => {
 		let additions = 0;
