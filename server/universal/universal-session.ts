@@ -1329,6 +1329,22 @@ export class UniversalSession implements DispatchSession {
 					sm.content.push(toolBlock);
 					if (isForeground()) this.flushSnapshot();
 				},
+				onToolUpdate: (callId: string, outputDelta: string) => {
+					if (!outputDelta || !isForeground()) return;
+					const sm = turn.streamingMessage;
+					const matched = sm?.content.find((b) => b.type === "toolCall" && b.id === callId);
+					const toolName =
+						matched && matched.type === "toolCall" && typeof matched.name === "string" ? matched.name : "tool";
+					const safeText = outputDelta.length > 64 * 1024 ? outputDelta.slice(outputDelta.length - 64 * 1024) : outputDelta;
+					this.send({
+						type: "tool_delta",
+						conversationId: conv.id,
+						seq: ++this.deltaSeq,
+						toolCallId: callId,
+						toolName,
+						delta: safeText,
+					});
+				},
 				onToolEnd: (callId: string, result: { output?: string; error?: string }) => {
 					turn.inToolWait = false;
 					if (conv.turnTiming) {

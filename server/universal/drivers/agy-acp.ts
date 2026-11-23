@@ -1233,10 +1233,25 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			if (!callId) return;
 			const status = String(update.status ?? "");
 			if (status !== "completed" && status !== "failed") {
-				// 缓存中间状态（如转后台任务时的 taskId 与头部日志），避免轮次结束时丢失输出
+				if (!turn.seenToolStarts.has(callId)) {
+					turn.seenToolStarts.add(callId);
+					const toolName = String(update.name ?? update.title ?? "tool");
+					const args = update.args ?? update.rawInput ?? {};
+					sink.onToolStart(callId, toolName, args);
+				}
+				// 缓存并实时推送中间输出（如命令流式日志、转后台任务时的 taskId 与头部日志）
 				const partial = extractAcpToolOutput(update);
 				if (partial) {
-					turn.pendingToolOutputs.set(callId, partial);
+					const prevPartial = turn.pendingToolOutputs.get(callId) ?? "";
+					if (partial !== prevPartial) {
+						turn.pendingToolOutputs.set(callId, partial);
+						const delta = prevPartial && partial.startsWith(prevPartial)
+							? partial.slice(prevPartial.length)
+							: partial;
+						if (delta) {
+							sink.onToolUpdate?.(callId, delta);
+						}
+					}
 				}
 				return;
 			}
