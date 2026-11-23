@@ -5401,7 +5401,7 @@ export class UniversalSession implements DispatchSession {
 		this.store.queueWrite(cwd, liveConv);
 		if (watcherEntry) {
 			// 收到唤醒产出后顺延监听窗口，避免多段后台接力被提前关闭
-			watcherEntry.expiresAt = Date.now() + 30 * 60 * 1000;
+			watcherEntry.expiresAt = Date.now() + 24 * 60 * 60 * 1000;
 		}
 		this.flushSnapshot(true);
 		void this.refreshSessions();
@@ -5416,7 +5416,7 @@ export class UniversalSession implements DispatchSession {
 		const logPath = getAgyTranscriptPath(conv.driverSessionId);
 		if (!logPath) return;
 		const existing = this.agyWatchers.get(conv.id);
-		const expiresAt = Date.now() + 30 * 60 * 1000;
+		const expiresAt = Date.now() + 24 * 60 * 60 * 1000;
 		if (existing && existing.logPath === logPath) {
 			if (existing.conv !== conv) {
 				existing.conv = conv;
