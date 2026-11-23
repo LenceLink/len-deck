@@ -204,14 +204,16 @@ export function TurnDiffSummaryCard({
 
 	const handleRevertTurn = async () => {
 		if (isStreaming || totals.activeCount === 0) return;
-		const ok = await appConfirm({
-			title: zh ? "撤回本轮文件更改" : "Revert Turn Changes",
-			message: zh
+		const ok = await appConfirm(
+			zh
 				? `确定将本轮修改的 ${totals.activeCount} 个文件恢复到修改前状态吗？`
 				: `Revert ${totals.activeCount} modified file(s) from this turn?`,
-			confirmText: zh ? "确认撤回" : "Revert",
-			danger: true,
-		});
+			{
+				title: zh ? "撤回本轮文件更改" : "Revert Turn Changes",
+				confirmText: zh ? "确认撤回" : "Revert",
+				danger: true,
+			},
+		);
 		if (!ok) return;
 		appSend({ type: "revert_turn_files", turnId: diff.turnId });
 	};
@@ -399,14 +401,16 @@ export function TurnReviewDrawer({
 
 	const handleRevertSingle = async (turnId: string, file: UiTurnDiffFile) => {
 		if (isStreaming || file.reverted) return;
-		const ok = await appConfirm({
-			title: zh ? "撤回此文件改动" : "Revert File",
-			message: zh
+		const ok = await appConfirm(
+			zh
 				? `确定将 ${file.displayPath} 恢复到该轮修改前状态吗？`
 				: `Revert ${file.displayPath} to its state before this turn?`,
-			confirmText: zh ? "确认撤回" : "Revert",
-			danger: true,
-		});
+			{
+				title: zh ? "撤回此文件改动" : "Revert File",
+				confirmText: zh ? "确认撤回" : "Revert",
+				danger: true,
+			},
+		);
 		if (!ok) return;
 		appSend({ type: "revert_turn_files", turnId, paths: [file.path] });
 	};
@@ -417,12 +421,14 @@ export function TurnReviewDrawer({
 	const handleRevertSelectedTurn = async () => {
 		if (!activeTurn || isStreaming || !canRevertActiveTurn) return;
 		const count = activeTurn.files.filter((f) => !f.reverted).length;
-		const ok = await appConfirm({
-			title: zh ? "撤回整轮改动" : "Revert Turn",
-			message: zh ? `确定撤回该轮的 ${count} 个文件改动吗？` : `Revert ${count} file(s) from this turn?`,
-			confirmText: zh ? "确认撤回" : "Revert",
-			danger: true,
-		});
+		const ok = await appConfirm(
+			zh ? `确定撤回该轮的 ${count} 个文件改动吗？` : `Revert ${count} file(s) from this turn?`,
+			{
+				title: zh ? "撤回整轮改动" : "Revert Turn",
+				confirmText: zh ? "确认撤回" : "Revert",
+				danger: true,
+			},
+		);
 		if (!ok) return;
 		appSend({ type: "revert_turn_files", turnId: activeTurn.turnId });
 	};
