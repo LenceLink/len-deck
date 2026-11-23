@@ -9,6 +9,7 @@ import { useT } from "../i18n";
 import { openContextMenu } from "../context-menu-state";
 import type { UiSlotEntry } from "../ui-slots";
 import { hostEntryIcon } from "../host-icon";
+import { useCollapsed } from "../use-collapsed";
 
 export type SidebarDeviceGroup = { id: string; name: string; botIds: string[]; scope?: "local" | "shared" };
 export const DEVICE_GROUPS_CHANGED = "pi-web-ui:device-groups-changed";
@@ -155,7 +156,7 @@ export function DeviceGroupSection({
 }) {
 	const t = useT();
 	const title = entry?.labelExplicit ? entry.label : t("deviceGroups");
-	const [collapsed, setCollapsed] = useState(false);
+	const [collapsed, toggleCollapsed] = useCollapsed("pi-web-ui:lp-collapse-device-groups", false);
 	const [addingBots, setAddingBots] = useState<SidebarDeviceGroup | null>(null);
 	const [editingRoom, setEditingRoom] = useState<SidebarDeviceGroup | null>(null);
 	const [expandedRooms, setExpandedRooms] = useState<Set<string>>(() => new Set());
@@ -422,7 +423,7 @@ export function DeviceGroupSection({
 					className="lp-section-title panel-section-title"
 					aria-expanded={!collapsed}
 					title={collapsed ? t("deviceGroupSectionExpand") : t("deviceGroupSectionCollapse")}
-					onClick={() => setCollapsed(!collapsed)}
+					onClick={toggleCollapsed}
 				>
 					<span className="lp-section-title-text lp-section-title-chip">
 						{entry && hostEntryIcon(entry)}

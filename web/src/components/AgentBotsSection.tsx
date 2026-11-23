@@ -15,6 +15,7 @@ import {
 } from "../bot-create";
 import { botDraftActionErrorText, type BotDraftActionFailure } from "../bot-draft-action";
 import { copyTextToClipboard } from "../use-copy-feedback";
+import { useCollapsed } from "../use-collapsed";
 import { BotMemoryDialog } from "./BotMemoryDialog";
 import { BotChatHistoryDialog } from "./BotChatHistoryDialog";
 import { BotCreateDialog } from "./BotCreateDialog";
@@ -139,7 +140,7 @@ export function AgentBotsSection({
 	const [draftError, setDraftError] = useState<{ id: string; action: "confirm" | "discard"; text: string } | null>(
 		null,
 	);
-	const [collapsed, setCollapsed] = useState(false);
+	const [collapsed, toggleCollapsed] = useCollapsed("pi-web-ui:lp-collapse-agent-bots", false);
 	const [pending, setPending] = useState<string | null>(null);
 	const generation = useRef(0);
 
@@ -335,7 +336,7 @@ export function AgentBotsSection({
 					className="lp-bots-toggle"
 					aria-expanded={!collapsed}
 					aria-label={collapsed ? t("agentBotsExpand") : t("agentBotsCollapse")}
-					onClick={() => setCollapsed((value) => !value)}
+					onClick={toggleCollapsed}
 				>
 					<FiCpu aria-hidden="true" />
 					<span className="lp-bots-title">{t("agentBotsTitle")}</span>

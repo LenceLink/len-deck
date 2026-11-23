@@ -11,6 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useFloatingPanel } from "../use-floating-panel";
+import { useCollapsed } from "../use-collapsed";
 import { useSessionListRequests } from "../use-session-list-requests";
 import { loadProjectClickSwitch } from "../project-click-settings";
 import {
@@ -290,27 +291,6 @@ function useCollapsedSubagents(): [Set<string>, (id: string) => void] {
 			return next;
 		});
 	}, []);
-	return [collapsed, toggle];
-}
-
-function useCollapsed(key: string, defaultCollapsed = false): [boolean, () => void] {
-	const [collapsed, setCollapsed] = useState(() => {
-		try {
-			const v = localStorage.getItem(key);
-			if (v === "1") return true;
-			if (v === "0") return false;
-		} catch {}
-		return defaultCollapsed;
-	});
-	const toggle = useCallback(() => {
-		setCollapsed((prev) => {
-			const next = !prev;
-			try {
-				localStorage.setItem(key, next ? "1" : "0");
-			} catch {}
-			return next;
-		});
-	}, [key]);
 	return [collapsed, toggle];
 }
 
