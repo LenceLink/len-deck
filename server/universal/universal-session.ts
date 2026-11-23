@@ -1,4 +1,11 @@
 import { startTurnTiming, finishTurnTiming } from "../turn-timing.js";
+import {
+	startTurnDiffCapture,
+	recordToolPreEdit,
+	finalizeTurnDiff,
+	revertTurnFiles as revertTurnFilesSnapshot,
+	type TurnDiffCaptureState,
+} from "./turn-diff.js";
 import { normalizeQuickAskSettings } from "../quick-ask-settings.js";
 import { normalizeBotDraftSettings } from "../bot-draft-settings.js";
 import { captureQuickAskConversation } from "../quick-ask-context.js";
@@ -200,6 +207,9 @@ export class UniversalSession implements DispatchSession {
 		pendingToolResults: UiMessage[];
 		steeringQueue: SteeringQueueItem[];
 		lastUsageCheckAt?: number;
+		turnDiffCapture?: TurnDiffCaptureState | null;
+		userMessageId?: string;
+		userPreview?: string;
 	} | null = null;
 	/** 跨项目切换时暂存的后台运行中轮次（key = normalizePathKey(cwd)），切回原项目时可无缝续上实时流 */
 	// 后台运行中的会话轮次表（按 conv.id 索引），支持同项目多会话及跨项目切换时保活不中断
@@ -874,6 +884,7 @@ export class UniversalSession implements DispatchSession {
 			streamingMessage: !this.turnConvId || this.turnConvId === conv.id ? this.streamingMessage : null,
 			isStreaming: !this.turnConvId || this.turnConvId === conv.id ? this.isStreaming : false,
 			turnTiming: conv.turnTiming ?? null,
+			turnDiffs: conv.turnDiffs ?? [],
 			isEphemeral: Boolean(conv.isEphemeral),
 			draft: this.sessionDrafts.get(conv.id) ?? null,
 			model: {
@@ -1144,6 +1155,9 @@ export class UniversalSession implements DispatchSession {
 			streamingText: "",
 			pendingToolResults: [] as UiMessage[],
 			steeringQueue: [] as SteeringQueueItem[],
+			turnDiffCapture: null as TurnDiffCaptureState | null,
+			userMessageId: undefined as string | undefined,
+			userPreview: undefined as string | undefined,
 		};
 		this.turn = turn;
 		const isForeground = () => this.turn === turn && !this.disposed;
@@ -1184,6 +1198,11 @@ export class UniversalSession implements DispatchSession {
 				timestamp: now,
 			};
 			conv.messages.push(userMsg);
+			const turnDiffId = `td-${now}-${randomUUID().slice(0, 6)}`;
+			const turnDiffBackupRoot = join(this.dataDir || join(homedir(), ".pi-web"), "turn-backups");
+			turn.turnDiffCapture = startTurnDiffCapture(turn.cwd, conv.id, turnDiffId, turnDiffBackupRoot);
+			turn.userMessageId = userMsg.id;
+			turn.userPreview = text.trim().replace(/\s+/g, " ").slice(0, 80);
 
 			if (effectiveAttachments.length > 0) {
 				const attCards = createAttachmentUiMessages(effectiveAttachments, now);
@@ -1284,6 +1303,7 @@ export class UniversalSession implements DispatchSession {
 				onToolStart: (callId: string, toolName: string, args: Record<string, unknown>) => {
 					const sm = turn.streamingMessage;
 					if (!sm) return;
+					recordToolPreEdit(turn.turnDiffCapture, toolName, args);
 					this.markFirstToken(turn, conv, Date.now());
 					this.pauseStreamGenTiming(turn, conv);
 					const usageUpdated = this.refreshLiveRequestUsage(turn, conv, true);
@@ -1806,6 +1826,26 @@ export class UniversalSession implements DispatchSession {
 		if (isFg && turnDriver.consumeSlashCommandsChanged?.()) void this.pushSlashCommands();
 
 		finishTurnTiming(conv);
+		if (turn.turnDiffCapture) {
+			const diffCapture = turn.turnDiffCapture;
+			const userMessageId = turn.userMessageId;
+			const userPreview = turn.userPreview;
+			turn.turnDiffCapture = null;
+			void finalizeTurnDiff(diffCapture, { userMessageId, userPreview })
+				.then((finalizedDiff) => {
+					if (!finalizedDiff || this.disposed) return;
+					const list = Array.isArray(conv.turnDiffs) ? [...conv.turnDiffs, finalizedDiff] : [finalizedDiff];
+					while (list.length > 40) list.shift();
+					conv.turnDiffs = list;
+					if (!conv.isEphemeral) {
+						this.store.saveConversation(turn.cwd, conv);
+					}
+					if (this.activeConvId === conv.id) {
+						this.flushSnapshot();
+					}
+				})
+				.catch(() => {});
+		}
 		const finalText = turn.streamingText;
 		turn.streamingThinking = "";
 		turn.streamingText = "";
@@ -2730,6 +2770,39 @@ export class UniversalSession implements DispatchSession {
 		this.flushSnapshot(true);
 		void this.refreshSessions();
 		this.emitNotice("info", "已从指定消息分叉新会话", "Forked new session from message");
+	}
+
+	async revertTurnFiles(turnId: string, paths?: string[], conversationId?: string): Promise<void> {
+		if (this.isStreaming) {
+			this.emitNotice(
+				"warning",
+				"当前轮次正在生成中，请等待完成或停止后再回滚文件",
+				"Generation in progress, wait or abort before reverting files",
+			);
+			return;
+		}
+		const conv = (conversationId ? this.conversations.get(conversationId) : null) ?? this.activeConv;
+		const target = conv?.turnDiffs?.find((d) => d.turnId === turnId);
+		if (!conv || !target) {
+			this.emitNotice("warning", "找不到该轮次的改动快照", "Turn diff snapshot not found");
+			return;
+		}
+		const { revertedCount, errors } = await revertTurnFilesSnapshot(target, paths);
+		if (revertedCount > 0 && !conv.isEphemeral) {
+			this.store.saveConversation(this.cwd, conv);
+		}
+		this.flushSnapshot(true);
+		if (errors.length > 0) {
+			this.emitNotice(
+				"warning",
+				`已回滚 ${revertedCount} 个文件，部分失败：${errors[0]}`,
+				`Reverted ${revertedCount} files with errors: ${errors[0]}`,
+			);
+		} else if (revertedCount > 0) {
+			this.emitNotice("info", `已回滚 ${revertedCount} 个文件至该轮修改前状态`, `Reverted ${revertedCount} file(s)`);
+		} else {
+			this.emitNotice("info", "所选文件已处于回滚状态或无需还原", "Selected files already reverted");
+		}
 	}
 
 	async editMessage(messageId: string, text: string, attachments?: PromptAttachment[]): Promise<void> {

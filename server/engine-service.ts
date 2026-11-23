@@ -312,6 +312,7 @@ export interface DispatchSession {
 	resolvePhoneCall?(id: string, ok: boolean, result?: unknown, error?: string): void;
 	forkSession?(messageId: string, position?: "before" | "at", conversationId?: string): Promise<void>;
 	rollbackSession?(messageId: string, conversationId?: string, restoreWorkspace?: boolean): Promise<void>;
+	revertTurnFiles?(turnId: string, paths?: string[], conversationId?: string): Promise<void>;
 	resolveToolApproval?(
 		id: string,
 		decision: "approve" | "deny" | "edit",

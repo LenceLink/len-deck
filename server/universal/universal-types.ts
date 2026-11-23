@@ -2,6 +2,8 @@ import type { UiMessage } from "../protocol.js";
 import type { SubagentState } from "../subagents.js";
 import type { SubagentTemplate } from "../subagent-templates.js";
 
+import type { UiTurnDiff } from "../protocol.js";
+
 export interface UniversalConversationStats {
 	tokens: {
 		input: number;
@@ -46,6 +48,7 @@ export interface UniversalConversation {
 	agySyncedStep?: number;
 	createdAt: number;
 	turnTiming?: UniversalTurnTiming | null;
+	turnDiffs?: UiTurnDiff[];
 	updatedAt: number;
 	messages: UiMessage[];
 	pinned?: boolean;

@@ -40952,3 +40952,384 @@
 	gap: 8px;
 	margin-top: 4px;
 }
+
+/* === Turn Diff Summary & Review Drawer === */
+.turn-diff-card {
+	margin: 6px 0 10px;
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	background: var(--bg-soft, rgba(255, 255, 255, 0.025));
+	overflow: hidden;
+	font-size: calc(12.5px * var(--ui-font-scale, 1));
+}
+.turn-diff-card-head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 7px 10px;
+	background: var(--bg-elevated, rgba(255, 255, 255, 0.02));
+}
+.turn-diff-card-toggle {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	background: none;
+	border: none;
+	color: var(--text);
+	cursor: pointer;
+	padding: 0;
+	font-size: inherit;
+	font-weight: 500;
+	min-width: 0;
+}
+.turn-diff-card-caret {
+	color: var(--text-muted);
+	font-size: 11px;
+	width: 12px;
+}
+.turn-diff-card-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex-shrink: 0;
+}
+.turn-diff-stat-add {
+	color: #3fb950;
+	font-family: var(--font-mono);
+	font-size: 11.5px;
+	font-weight: 600;
+}
+.turn-diff-stat-del {
+	color: #f85149;
+	font-family: var(--font-mono);
+	font-size: 11.5px;
+	font-weight: 600;
+}
+.turn-diff-btn {
+	border: 1px solid var(--border);
+	border-radius: 5px;
+	padding: 3px 8px;
+	font-size: 11.5px;
+	cursor: pointer;
+	background: var(--bg);
+	color: var(--text);
+}
+.turn-diff-btn:hover:not(:disabled) {
+	background: var(--bg-hover, rgba(255, 255, 255, 0.06));
+}
+.turn-diff-btn:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+}
+.turn-diff-btn.primary {
+	border-color: var(--accent, #58a6ff);
+	color: var(--accent, #58a6ff);
+}
+.turn-diff-btn.mini {
+	padding: 2px 6px;
+	font-size: 11px;
+}
+.turn-diff-file-list {
+	border-top: 1px solid var(--border);
+	display: flex;
+	flex-direction: column;
+}
+.turn-diff-file-row {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	padding: 5px 10px;
+	background: transparent;
+	border: none;
+	border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.04));
+	color: var(--text);
+	cursor: pointer;
+	text-align: left;
+	font-size: 12px;
+	min-width: 0;
+}
+.turn-diff-file-row:last-child {
+	border-bottom: none;
+}
+.turn-diff-file-row:hover {
+	background: var(--bg-hover, rgba(255, 255, 255, 0.04));
+}
+.turn-diff-file-row.reverted {
+	opacity: 0.6;
+}
+.turn-diff-status-dot {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	border-radius: 4px;
+	font-size: 10px;
+	font-weight: 700;
+	font-family: var(--font-mono);
+	flex-shrink: 0;
+}
+.turn-diff-status-dot.status-modified {
+	background: rgba(210, 153, 34, 0.16);
+	color: #d29922;
+}
+.turn-diff-status-dot.status-added {
+	background: rgba(63, 185, 80, 0.16);
+	color: #3fb950;
+}
+.turn-diff-status-dot.status-deleted {
+	background: rgba(248, 81, 73, 0.16);
+	color: #f85149;
+}
+.turn-diff-file-name {
+	font-family: var(--font-mono);
+	font-weight: 500;
+	flex-shrink: 0;
+}
+.turn-diff-file-dir {
+	color: var(--text-muted);
+	font-family: var(--font-mono);
+	font-size: 11px;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	flex: 1;
+	min-width: 0;
+}
+.turn-diff-file-stats {
+	margin-left: auto;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex-shrink: 0;
+}
+.turn-diff-reverted-pill,
+.turn-diff-reverted-tag {
+	font-size: 11px;
+	color: var(--text-muted);
+	padding: 1px 6px;
+	border-radius: 4px;
+	background: rgba(255, 255, 255, 0.06);
+}
+.turn-diff-more-row {
+	border: none;
+	background: transparent;
+	color: var(--accent, #58a6ff);
+	font-size: 12px;
+	padding: 6px 10px;
+	cursor: pointer;
+	text-align: left;
+}
+.turn-review-backdrop {
+	position: fixed;
+	inset: 0;
+	z-index: 1200;
+	background: rgba(0, 0, 0, 0.45);
+	display: flex;
+	justify-content: flex-end;
+}
+.turn-review-drawer {
+	width: min(700px, 100vw);
+	height: 100%;
+	background: var(--bg);
+	border-left: 1px solid var(--border);
+	display: flex;
+	flex-direction: column;
+	box-shadow: -10px 0 32px rgba(0, 0, 0, 0.35);
+}
+.turn-review-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	padding: 12px 14px;
+	border-bottom: 1px solid var(--border);
+	gap: 10px;
+}
+.turn-review-title-wrap {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+}
+.turn-review-title {
+	font-size: 15px;
+	font-weight: 600;
+}
+.turn-review-header-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+}
+.turn-review-close {
+	border: none;
+	background: transparent;
+	color: var(--text-muted);
+	font-size: 16px;
+	cursor: pointer;
+	padding: 4px 6px;
+	border-radius: 4px;
+}
+.turn-review-close:hover {
+	color: var(--text);
+	background: var(--bg-hover, rgba(255, 255, 255, 0.06));
+}
+.turn-review-filter-bar {
+	padding: 8px 14px;
+	border-bottom: 1px solid var(--border);
+	background: var(--bg-soft, rgba(255, 255, 255, 0.02));
+}
+.turn-review-turn-select {
+	width: 100%;
+	padding: 6px 8px;
+	border-radius: 6px;
+	border: 1px solid var(--border);
+	background: var(--bg);
+	color: var(--text);
+	font-size: 12.5px;
+}
+.turn-review-body {
+	flex: 1;
+	overflow-y: auto;
+	padding: 10px 14px 24px;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+.turn-review-empty {
+	padding: 40px 0;
+	text-align: center;
+	color: var(--text-muted);
+	font-size: 13px;
+}
+.turn-review-file-card {
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	overflow: hidden;
+	background: var(--bg-soft, rgba(255, 255, 255, 0.015));
+}
+.turn-review-file-head {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	padding: 8px 10px;
+	cursor: pointer;
+	background: var(--bg-elevated, rgba(255, 255, 255, 0.03));
+	user-select: none;
+}
+.turn-review-file-head:hover {
+	background: var(--bg-hover, rgba(255, 255, 255, 0.05));
+}
+.turn-review-caret {
+	color: var(--text-muted);
+	font-size: 11px;
+	width: 12px;
+	flex-shrink: 0;
+}
+.turn-review-file-path-wrap {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	flex: 1;
+}
+.turn-review-file-base {
+	font-family: var(--font-mono);
+	font-size: 12.5px;
+	font-weight: 600;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.turn-review-file-dir {
+	font-family: var(--font-mono);
+	font-size: 11px;
+	color: var(--text-muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.turn-review-turn-badge {
+	font-size: 10.5px;
+	color: var(--text-muted);
+	border: 1px solid var(--border);
+	border-radius: 4px;
+	padding: 1px 5px;
+	flex-shrink: 0;
+}
+.turn-review-diff-box {
+	border-top: 1px solid var(--border);
+	overflow-x: auto;
+	font-family: var(--font-mono);
+	font-size: 12px;
+	line-height: 1.5;
+	background: var(--bg);
+}
+.turn-review-diff-raw {
+	padding: 10px;
+	color: var(--text-muted);
+	white-space: pre-wrap;
+}
+.turn-review-gap {
+	padding: 3px 10px;
+	font-size: 11px;
+	color: var(--text-muted);
+	background: rgba(88, 166, 255, 0.06);
+	border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.05));
+	border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.05));
+	text-align: center;
+}
+.turn-review-line {
+	display: flex;
+	align-items: stretch;
+	min-width: max-content;
+}
+.turn-review-line.line-add {
+	background: rgba(63, 185, 80, 0.12);
+}
+.turn-review-line.line-del {
+	background: rgba(248, 81, 73, 0.12);
+}
+.turn-review-ln {
+	width: 38px;
+	padding: 0 5px;
+	text-align: right;
+	color: var(--text-muted);
+	opacity: 0.65;
+	user-select: none;
+	flex-shrink: 0;
+	border-right: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.05));
+}
+.turn-review-sign {
+	width: 18px;
+	text-align: center;
+	user-select: none;
+	flex-shrink: 0;
+	font-weight: 600;
+}
+.line-add .turn-review-sign {
+	color: #3fb950;
+}
+.line-del .turn-review-sign {
+	color: #f85149;
+}
+.turn-review-code {
+	white-space: pre;
+	padding: 0 10px 0 2px;
+	font-family: inherit;
+	background: transparent;
+}
+.turn-review-word-add {
+	background: rgba(63, 185, 80, 0.36);
+	color: inherit;
+	border-radius: 2px;
+}
+.turn-review-word-del {
+	background: rgba(248, 81, 73, 0.36);
+	color: inherit;
+	border-radius: 2px;
+}
+.turn-review-truncated {
+	padding: 6px 10px;
+	color: var(--text-muted);
+	font-size: 11.5px;
+	border-top: 1px solid var(--border);
+}

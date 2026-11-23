@@ -956,6 +956,31 @@ export interface EngineStatus {
 	uninstalling?: boolean;
 }
 
+export interface UiTurnDiffFile {
+	path: string;
+	displayPath: string;
+	relPath?: string;
+	status: "modified" | "added" | "deleted";
+	additions: number;
+	deletions: number;
+	patch: string;
+	truncated?: boolean;
+	isGit?: boolean;
+	existedBefore?: boolean;
+	backupPath?: string;
+	reverted?: boolean;
+}
+
+export interface UiTurnDiff {
+	turnId: string;
+	userMessageId?: string;
+	userPreview?: string;
+	createdAt: number;
+	gitRoot?: string;
+	preTreeHash?: string;
+	files: UiTurnDiffFile[];
+}
+
 export interface UiState {
 	nativeCli?: NativeCliConversation;
 	sharedConversation?: { owner: string; conversationId: string; readOnly?: boolean } | null;
@@ -996,6 +1021,7 @@ export interface UiState {
 			cacheWriteTokens: number;
 		};
 	} | null;
+	turnDiffs?: UiTurnDiff[];
 	model: UiModelInfo | null;
 	thinkingLevel: string;
 	agentPreset?: { id: string; name: string; locked: boolean } | null;
@@ -1534,6 +1560,12 @@ export type ClientMessage =
 			messageId: string;
 			conversationId?: string;
 			restoreWorkspace?: boolean;
+	  }
+	| {
+			type: "revert_turn_files";
+			turnId: string;
+			paths?: string[];
+			conversationId?: string;
 	  }
 	| { type: "get_state" }
 	| { type: "get_tool_info"; name: string }

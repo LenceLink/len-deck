@@ -732,6 +732,7 @@ export function syncAgyCliSessions(
 			engine,
 			...(lastModel ? { lastModel } : existing?.lastModel ? { lastModel: existing.lastModel } : {}),
 			...(keepTurnTiming ? { turnTiming: keepTurnTiming } : {}),
+			...(existing?.turnDiffs?.length ? { turnDiffs: existing.turnDiffs } : {}),
 			stats,
 		};
 		store.saveConversation(cwd, syncedConv as unknown as UniversalConversation);

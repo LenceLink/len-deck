@@ -711,6 +711,9 @@ export function handleSessionLifecycleMessage(
 		case "rollback_session":
 			void runWorkspaceCommand(cs, () => cs.rollbackSession?.(msg.messageId, msg.conversationId, msg.restoreWorkspace));
 			return true;
+		case "revert_turn_files":
+			void runWorkspaceCommand(cs, () => cs.revertTurnFiles?.(msg.turnId, msg.paths, msg.conversationId));
+			return true;
 		case "list_sessions":
 			if (typeof msg.limit === "number") cs.setSessionListLimit?.(msg.path ?? cs.cwd, msg.limit);
 			if (msg.path && normalizePathKey(msg.path) !== normalizePathKey(cs.cwd)) {

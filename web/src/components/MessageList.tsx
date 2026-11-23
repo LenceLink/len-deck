@@ -56,6 +56,7 @@ import { TextQuoteCard } from "./TextQuoteCard";
 import { splitQuotedPrompt } from "../../../server/text-quote.js";
 import { appSend } from "../app-globals";
 import { resolveMessageIdForJump } from "../session-url";
+import { TurnDiffSummaryCard } from "./TurnReviewDrawer";
 
 const EMPTY_LIVE = new Map<string, { toolName: string; text: string }>();
 const EMPTY_ID_SET: ReadonlySet<string> = new Set();
@@ -1734,6 +1735,29 @@ export function MessageList({
 		);
 	};
 
+	const turnDiffAfterItemIndex = useMemo(() => {
+		const diffs = state.turnDiffs ?? [];
+		const map = new Map<number, (typeof diffs)[number]>();
+		if (diffs.length === 0 || clusteredItems.length === 0) return map;
+		const lastIdxByUserMsgId = new Map<string, number>();
+		let activeUserId: string | null = null;
+		for (let i = 0; i < clusteredItems.length; i++) {
+			const it = clusteredItems[i];
+			if (it.type === "message" && it.message.role === "user") {
+				activeUserId = it.message.id;
+				lastIdxByUserMsgId.set(activeUserId, i);
+			} else if (activeUserId) {
+				lastIdxByUserMsgId.set(activeUserId, i);
+			}
+		}
+		for (const d of diffs) {
+			if (d.userMessageId && lastIdxByUserMsgId.has(d.userMessageId)) {
+				map.set(lastIdxByUserMsgId.get(d.userMessageId)!, d);
+			}
+		}
+		return map;
+	}, [state.turnDiffs, clusteredItems]);
+
 	return (
 		<div className={`messages-wrap${exportImage.open ? " messages-exporting" : ""}`}>
 			<SelectionQuoteButton
@@ -1761,7 +1785,9 @@ export function MessageList({
 					</div>
 				)}
 
-				{clusteredItems.map((item) => {
+				{clusteredItems.map((item, itemIdx) => {
+					const afterDiff = turnDiffAfterItemIndex.get(itemIdx);
+					const renderItemNode = () => {
 					// 安静模式折叠项（issue #956）：同一份判定，两种呈现 —— fold 折叠行 / zero 零痕迹。
 					if (item.type === "quiet_fold") {
 						const open = quietExpanded.has(item.id);
@@ -1962,6 +1988,14 @@ export function MessageList({
 								autoExpand={m.id === freshCompactionId}
 							/>
 						</LazyMount>
+					);
+					};
+					if (!afterDiff) return renderItemNode();
+					return (
+						<Fragment key={`turn-wrap-${itemIdx}`}>
+							{renderItemNode()}
+							<TurnDiffSummaryCard diff={afterDiff} isStreaming={state.isStreaming} />
+						</Fragment>
 					);
 				})}
 				{state.retry && state.isStreaming && (
