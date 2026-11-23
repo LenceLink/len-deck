@@ -616,29 +616,57 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 		return hasWork ? "Worked" : "";
 	}, [isWorking, validTurnTiming, prevUserTs, firstMsg, lastMsg, metricMsg, summedDurMs, nowTick, hasWork]);
 
-	// 取最近一次上游请求的缓存命中率：当前最新轮优先取实时 turnTiming.lastRequestUsage，否则取最新一条带 usage 的助手消息
+	// 缓存命中率：进行中显示最近一次上游请求（每次调用/输出后实时刷新），结束后显示本轮全部步骤累计总缓存率
 	const cacheHitRate = useMemo(() => {
-		const liveUsage = validTurnTiming?.lastRequestUsage;
-		if (liveUsage) {
-			const liveMetrics = cacheMetrics({
-				input: liveUsage.inputTokens ?? 0,
-				cacheRead: liveUsage.cacheReadTokens ?? 0,
-				cacheWrite: liveUsage.cacheWriteTokens ?? 0,
-			});
-			if (liveMetrics.totalInput > 0) return liveMetrics.hitRate;
+		if (isWorking) {
+			const liveUsage = validTurnTiming?.lastRequestUsage;
+			if (liveUsage) {
+				const liveMetrics = cacheMetrics({
+					input: liveUsage.inputTokens ?? 0,
+					cacheRead: liveUsage.cacheReadTokens ?? 0,
+					cacheWrite: liveUsage.cacheWriteTokens ?? 0,
+				});
+				if (liveMetrics.totalInput > 0) return liveMetrics.hitRate;
+			}
+			for (let i = msgs.length - 1; i >= 0; i--) {
+				const m = msgs[i];
+				if (m.role !== "assistant" || !m.usage) continue;
+				const metrics = cacheMetrics({
+					input: m.usage.inputTokens ?? 0,
+					cacheRead: m.usage.cacheReadTokens ?? 0,
+					cacheWrite: m.usage.cacheWriteTokens ?? 0,
+				});
+				if (metrics.totalInput > 0) return metrics.hitRate;
+			}
+			return null;
 		}
-		for (let i = msgs.length - 1; i >= 0; i--) {
-			const m = msgs[i];
+
+		const turnUsage = validTurnTiming?.turnUsage;
+		if (turnUsage) {
+			const turnMetrics = cacheMetrics({
+				input: turnUsage.inputTokens ?? 0,
+				cacheRead: turnUsage.cacheReadTokens ?? 0,
+				cacheWrite: turnUsage.cacheWriteTokens ?? 0,
+			});
+			if (turnMetrics.totalInput > 0) return turnMetrics.hitRate;
+		}
+
+		let totalInput = 0;
+		let totalCacheRead = 0;
+		let totalCacheWrite = 0;
+		for (const m of msgs) {
 			if (m.role !== "assistant" || !m.usage) continue;
-			const metrics = cacheMetrics({
-				input: m.usage.inputTokens ?? 0,
-				cacheRead: m.usage.cacheReadTokens ?? 0,
-				cacheWrite: m.usage.cacheWriteTokens ?? 0,
-			});
-			if (metrics.totalInput > 0) return metrics.hitRate;
+			totalInput += m.usage.inputTokens ?? 0;
+			totalCacheRead += m.usage.cacheReadTokens ?? 0;
+			totalCacheWrite += m.usage.cacheWriteTokens ?? 0;
 		}
-		return null;
-	}, [validTurnTiming?.lastRequestUsage, msgs]);
+		const summedMetrics = cacheMetrics({
+			input: totalInput,
+			cacheRead: totalCacheRead,
+			cacheWrite: totalCacheWrite,
+		});
+		return summedMetrics.totalInput > 0 ? summedMetrics.hitRate : null;
+	}, [isWorking, validTurnTiming?.lastRequestUsage, validTurnTiming?.turnUsage, msgs]);
 
 	// 头部右侧指标：OTPS (tok/s)、首字延迟 (TTFT) 与本次请求缓存率
 	const speedLabel = useMemo(() => {

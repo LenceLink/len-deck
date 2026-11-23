@@ -1551,13 +1551,25 @@ export class UniversalSession implements DispatchSession {
 			cacheReadTokens: stepUsage.cacheReadTokens ?? 0,
 			cacheWriteTokens: stepUsage.cacheWriteTokens ?? 0,
 		};
+		const nextTurnUsage = {
+			inputTokens: live.turnUsage.inputTokens ?? 0,
+			outputTokens: live.turnUsage.outputTokens ?? 0,
+			cacheReadTokens: live.turnUsage.cacheReadTokens ?? 0,
+			cacheWriteTokens: live.turnUsage.cacheWriteTokens ?? 0,
+		};
 		const prev = conv.turnTiming.lastRequestUsage;
+		const prevTurn = conv.turnTiming.turnUsage;
 		const usageChanged =
 			!prev ||
 			prev.inputTokens !== nextUsage.inputTokens ||
 			prev.outputTokens !== nextUsage.outputTokens ||
 			prev.cacheReadTokens !== nextUsage.cacheReadTokens ||
-			prev.cacheWriteTokens !== nextUsage.cacheWriteTokens;
+			prev.cacheWriteTokens !== nextUsage.cacheWriteTokens ||
+			!prevTurn ||
+			prevTurn.inputTokens !== nextTurnUsage.inputTokens ||
+			prevTurn.outputTokens !== nextTurnUsage.outputTokens ||
+			prevTurn.cacheReadTokens !== nextTurnUsage.cacheReadTokens ||
+			prevTurn.cacheWriteTokens !== nextTurnUsage.cacheWriteTokens;
 		let speedChanged = false;
 		if (live.turnOutputTokens > 0 && turn.activeGenMs >= 100) {
 			const nextTps = Number(((live.turnOutputTokens * 1000) / turn.activeGenMs).toFixed(1));
@@ -1571,6 +1583,7 @@ export class UniversalSession implements DispatchSession {
 			return false;
 		}
 		conv.turnTiming.lastRequestUsage = nextUsage;
+		conv.turnTiming.turnUsage = nextTurnUsage;
 		return true;
 	}
 

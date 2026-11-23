@@ -37,6 +37,13 @@ export interface UniversalTurnTiming {
 		cacheReadTokens: number;
 		cacheWriteTokens: number;
 	};
+	/** 本轮全部上游请求的累计 token 用量（用于结束后展示本轮总缓存率） */
+	turnUsage?: {
+		inputTokens: number;
+		outputTokens: number;
+		cacheReadTokens: number;
+		cacheWriteTokens: number;
+	};
 }
 
 export interface UniversalConversation {

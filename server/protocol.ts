@@ -1027,6 +1027,12 @@ export interface UiState {
 			cacheReadTokens: number;
 			cacheWriteTokens: number;
 		};
+		turnUsage?: {
+			inputTokens: number;
+			outputTokens: number;
+			cacheReadTokens: number;
+			cacheWriteTokens: number;
+		};
 	} | null;
 	turnDiffs?: UiTurnDiff[];
 	model: UiModelInfo | null;

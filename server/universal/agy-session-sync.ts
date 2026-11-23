@@ -880,12 +880,20 @@ export function findLatestUnclosedGenericOutput(convId: string): string {
 }
 
 /**
- * 从当前回合的 transcript 中提取最近一次带 token 用量的 PLANNER_RESPONSE 与本轮已落盘累计 outputTokens
+ * 从当前回合的 transcript 中提取最近一次带 token 用量的 PLANNER_RESPONSE 与本轮已落盘累计用量
  */
-export function findAgyTurnLiveUsage(convId: string): { latest: AgyMessageUsage; turnOutputTokens: number } | null {
+export function findAgyTurnLiveUsage(
+	convId: string,
+): { latest: AgyMessageUsage; turnOutputTokens: number; turnUsage: AgyMessageUsage } | null {
 	const steps = readAgyTranscriptSteps(convId);
 	let latest: AgyMessageUsage | null = null;
 	let turnOutputTokens = 0;
+	const turnUsage: AgyMessageUsage = {
+		inputTokens: 0,
+		outputTokens: 0,
+		cacheReadTokens: 0,
+		cacheWriteTokens: 0,
+	};
 	for (let i = steps.length - 1; i >= 0; i--) {
 		const st = steps[i];
 		if (st?.type === "USER_INPUT") break;
@@ -893,12 +901,16 @@ export function findAgyTurnLiveUsage(convId: string): { latest: AgyMessageUsage;
 		const usage = extractAgyStepUsage(st);
 		if (!usage) continue;
 		turnOutputTokens += usage.outputTokens ?? 0;
+		turnUsage.inputTokens = (turnUsage.inputTokens ?? 0) + (usage.inputTokens ?? 0);
+		turnUsage.outputTokens = (turnUsage.outputTokens ?? 0) + (usage.outputTokens ?? 0);
+		turnUsage.cacheReadTokens = (turnUsage.cacheReadTokens ?? 0) + (usage.cacheReadTokens ?? 0);
+		turnUsage.cacheWriteTokens = (turnUsage.cacheWriteTokens ?? 0) + (usage.cacheWriteTokens ?? 0);
 		if (!latest) {
 			const totalIn = (usage.inputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0);
 			if (totalIn > 0) latest = usage;
 		}
 	}
-	return latest ? { latest, turnOutputTokens } : null;
+	return latest ? { latest, turnOutputTokens, turnUsage } : null;
 }
 
 /**
