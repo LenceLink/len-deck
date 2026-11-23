@@ -257,7 +257,7 @@ function useShowSubagentsProjects(): [Set<string>, (projectPath: string) => void
 		return new Set();
 	});
 	const toggle = useCallback((projectPath: string) => {
-		const norm = normalizePathKey(projectPath);
+		const norm = normalizeSessionPathKey(projectPath);
 		setEnabled((prev) => {
 			const next = new Set(prev);
 			if (next.has(norm)) next.delete(norm);
@@ -519,7 +519,12 @@ export const LeftPanel = memo(function LeftPanel({
 		[archSet, normArchiveKey],
 	);
 	const isConvArch = useCallback(
-		(c: { sessionFile?: string | null }) => Boolean(c?.sessionFile && archSet.has(normArchiveKey(c.sessionFile))),
+		(c: { sessionFile?: string | null; sessionId?: string | null; id?: string | null }) =>
+			Boolean(
+				(c?.sessionFile && archSet.has(normArchiveKey(c.sessionFile))) ||
+				(c?.sessionId && archSet.has(normArchiveKey(c.sessionId))) ||
+				(c?.id && archSet.has(normArchiveKey(c.id))),
+			),
 		[archSet, normArchiveKey],
 	);
 	const toggleArch = useCallback(
@@ -1295,7 +1300,8 @@ export const LeftPanel = memo(function LeftPanel({
 				}
 				if (scopeId) {
 					const cur = conversations.find((c) => c.id === scopeId);
-					if (cur?.sessionFile) toggleArch(cur.sessionFile);
+					const key = cur?.sessionFile || cur?.sessionId || cur?.id;
+					if (key) toggleArch(key);
 				}
 				return;
 			}
@@ -2090,7 +2096,7 @@ export const LeftPanel = memo(function LeftPanel({
 				},
 			});
 		},
-		[cwd, expandedProjects, panelSend, t, toggleProjectExpand, uiContextProject],
+		[cwd, expandedProjects, panelSend, showSubagentsProjects, t, toggleProjectExpand, toggleShowSubagents, uiContextProject],
 	);
 
 	const openProjectMenu = useCallback(
