@@ -879,12 +879,20 @@ export function findLatestUnclosedGenericOutput(convId: string): string {
 	return "";
 }
 
+export interface AgyTurnStepUsage {
+	label: string;
+	inputTokens: number;
+	outputTokens: number;
+	cacheReadTokens: number;
+	cacheWriteTokens: number;
+}
+
 /**
- * 从当前回合的 transcript 中提取最近一次带 token 用量的 PLANNER_RESPONSE 与本轮已落盘累计用量
+ * 从当前回合的 transcript 中提取最近一次带 token 用量的 PLANNER_RESPONSE 与本轮已落盘累计用量及逐 step 明细
  */
 export function findAgyTurnLiveUsage(
 	convId: string,
-): { latest: AgyMessageUsage; turnOutputTokens: number; turnUsage: AgyMessageUsage } | null {
+): { latest: AgyMessageUsage; turnOutputTokens: number; turnUsage: AgyMessageUsage; stepUsages: AgyTurnStepUsage[] } | null {
 	const steps = readAgyTranscriptSteps(convId);
 	let latest: AgyMessageUsage | null = null;
 	let turnOutputTokens = 0;
@@ -894,6 +902,7 @@ export function findAgyTurnLiveUsage(
 		cacheReadTokens: 0,
 		cacheWriteTokens: 0,
 	};
+	const stepUsagesRev: AgyTurnStepUsage[] = [];
 	for (let i = steps.length - 1; i >= 0; i--) {
 		const st = steps[i];
 		if (st?.type === "USER_INPUT") break;
@@ -905,12 +914,28 @@ export function findAgyTurnLiveUsage(
 		turnUsage.outputTokens = (turnUsage.outputTokens ?? 0) + (usage.outputTokens ?? 0);
 		turnUsage.cacheReadTokens = (turnUsage.cacheReadTokens ?? 0) + (usage.cacheReadTokens ?? 0);
 		turnUsage.cacheWriteTokens = (turnUsage.cacheWriteTokens ?? 0) + (usage.cacheWriteTokens ?? 0);
-		if (!latest) {
-			const totalIn = (usage.inputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0);
-			if (totalIn > 0) latest = usage;
+		const toolNames = Array.isArray(st.tool_calls)
+			? st.tool_calls.map((tc) => (tc?.name ? String(tc.name) : "")).filter(Boolean)
+			: [];
+		const label =
+			toolNames.length > 0
+				? toolNames.length === 1
+					? toolNames[0]
+					: `${toolNames[0]} +${toolNames.length - 1}`
+				: "回复";
+		const totalIn = (usage.inputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0);
+		if (totalIn > 0) {
+			stepUsagesRev.push({
+				label,
+				inputTokens: usage.inputTokens ?? 0,
+				outputTokens: usage.outputTokens ?? 0,
+				cacheReadTokens: usage.cacheReadTokens ?? 0,
+				cacheWriteTokens: usage.cacheWriteTokens ?? 0,
+			});
+			if (!latest) latest = usage;
 		}
 	}
-	return latest ? { latest, turnOutputTokens, turnUsage } : null;
+	return latest ? { latest, turnOutputTokens, turnUsage, stepUsages: stepUsagesRev.reverse() } : null;
 }
 
 /**

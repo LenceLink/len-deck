@@ -1559,6 +1559,19 @@ export class UniversalSession implements DispatchSession {
 		};
 		const prev = conv.turnTiming.lastRequestUsage;
 		const prevTurn = conv.turnTiming.turnUsage;
+		const prevSteps = conv.turnTiming.stepUsages;
+		const nextSteps = live.stepUsages;
+		const stepsChanged =
+			!prevSteps ||
+			prevSteps.length !== nextSteps.length ||
+			prevSteps.some(
+				(s, idx) =>
+					s.label !== nextSteps[idx]?.label ||
+					s.inputTokens !== nextSteps[idx]?.inputTokens ||
+					s.outputTokens !== nextSteps[idx]?.outputTokens ||
+					s.cacheReadTokens !== nextSteps[idx]?.cacheReadTokens ||
+					s.cacheWriteTokens !== nextSteps[idx]?.cacheWriteTokens,
+			);
 		const usageChanged =
 			!prev ||
 			prev.inputTokens !== nextUsage.inputTokens ||
@@ -1569,7 +1582,8 @@ export class UniversalSession implements DispatchSession {
 			prevTurn.inputTokens !== nextTurnUsage.inputTokens ||
 			prevTurn.outputTokens !== nextTurnUsage.outputTokens ||
 			prevTurn.cacheReadTokens !== nextTurnUsage.cacheReadTokens ||
-			prevTurn.cacheWriteTokens !== nextTurnUsage.cacheWriteTokens;
+			prevTurn.cacheWriteTokens !== nextTurnUsage.cacheWriteTokens ||
+			stepsChanged;
 		let speedChanged = false;
 		if (live.turnOutputTokens > 0 && turn.activeGenMs >= 100) {
 			const nextTps = Number(((live.turnOutputTokens * 1000) / turn.activeGenMs).toFixed(1));
@@ -1584,6 +1598,7 @@ export class UniversalSession implements DispatchSession {
 		}
 		conv.turnTiming.lastRequestUsage = nextUsage;
 		conv.turnTiming.turnUsage = nextTurnUsage;
+		conv.turnTiming.stepUsages = nextSteps;
 		return true;
 	}
 

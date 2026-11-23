@@ -618,8 +618,41 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 		return hasWork ? "Worked" : "";
 	}, [isWorking, validTurnTiming, prevUserTs, firstMsg, lastMsg, metricMsg, summedDurMs, nowTick, hasWork]);
 
-	// 整理本轮每次上游调用（带 usage 的助手消息）的缓存与 Token 明细
+	// 整理本轮每次上游调用（优先取实时/本轮 transcript 拆分的 stepUsages，其次回退到消息列表中的带 usage 助手消息）
 	const stepUsages = useMemo(() => {
+		const liveSteps = validTurnTiming?.stepUsages;
+		if (Array.isArray(liveSteps) && liveSteps.length > 0) {
+			const list: Array<{
+				id: string;
+				label: string;
+				hitRate: number;
+				input: number;
+				cacheRead: number;
+				cacheWrite: number;
+				totalInput: number;
+				output: number;
+			}> = [];
+			for (let idx = 0; idx < liveSteps.length; idx++) {
+				const st = liveSteps[idx];
+				const input = st.inputTokens ?? 0;
+				const cacheRead = st.cacheReadTokens ?? 0;
+				const cacheWrite = st.cacheWriteTokens ?? 0;
+				const output = st.outputTokens ?? 0;
+				const metrics = cacheMetrics({ input, cacheRead, cacheWrite });
+				if (metrics.totalInput <= 0) continue;
+				list.push({
+					id: `live-step-${idx}`,
+					label: st.label || "回复",
+					hitRate: metrics.hitRate,
+					input,
+					cacheRead,
+					cacheWrite,
+					totalInput: metrics.totalInput,
+					output,
+				});
+			}
+			if (list.length > 0) return list;
+		}
 		const list: Array<{
 			id: string;
 			label: string;
@@ -664,7 +697,7 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 			});
 		}
 		return list;
-	}, [msgs]);
+	}, [validTurnTiming?.stepUsages, msgs]);
 
 	const cacheBtnRef = useRef<HTMLButtonElement>(null);
 	const [cachePopOpen, setCachePopOpen] = useState(false);

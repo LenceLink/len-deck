@@ -1033,6 +1033,13 @@ export interface UiState {
 			cacheReadTokens: number;
 			cacheWriteTokens: number;
 		};
+		stepUsages?: Array<{
+			label: string;
+			inputTokens: number;
+			outputTokens: number;
+			cacheReadTokens: number;
+			cacheWriteTokens: number;
+		}>;
 	} | null;
 	turnDiffs?: UiTurnDiff[];
 	model: UiModelInfo | null;
