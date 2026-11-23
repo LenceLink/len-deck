@@ -177,6 +177,10 @@ function agyHomeDir(): string {
 	return join(homedir(), ".gemini", "antigravity-cli");
 }
 
+export function isQuickAskWorkspace(workspace: string): boolean {
+	return /(?:^|[\\/])pi-quick-ask(?:[\\/]|$)/i.test(workspace);
+}
+
 function parseWorkspacePath(workspaceUrisRaw: string | undefined): string[] {
 	try {
 		const arr: unknown = JSON.parse(workspaceUrisRaw || "[]");
@@ -597,7 +601,10 @@ export function findAgyConversationWorkspaces(convId: string): string[] {
 		const row = db
 			.prepare("SELECT workspace_uris FROM conversation_summaries WHERE conversation_id = ? LIMIT 1")
 			.get(convId) as { workspace_uris?: string } | undefined;
-		return row ? parseWorkspacePath(row.workspace_uris) : [];
+		const workspaces = row ? parseWorkspacePath(row.workspace_uris) : [];
+		// 仅当主工作区（首项）为 pi-quick-ask 时判定为随手问；预挂载场景下主会话的附加工作区需过滤掉
+		if (workspaces.length > 0 && isQuickAskWorkspace(workspaces[0])) return [];
+		return workspaces.filter((ws) => !isQuickAskWorkspace(ws));
 	} catch {
 		return [];
 	} finally {
@@ -737,11 +744,12 @@ export function syncAgyCliSessions(
 		const targetId = `agy-${convId}`;
 		if (deletedIds.has(targetId)) continue;
 		const workspaces = parseWorkspacePath(row.workspace_uris);
-		if (workspaces.some((ws) => /(?:^|[\\/])pi-quick-ask(?:[\\/]|$)/i.test(ws))) continue;
+		// 仅当主工作区（首项）为 pi-quick-ask 时判定为随手问并跳过；预挂载后普通会话会将其作为附加工作区
+		if (workspaces.length > 0 && isQuickAskWorkspace(workspaces[0])) continue;
 		if (typeof row.preview === "string" && row.preview.startsWith("[System Instructions]\n你是准确的技术翻译器")) {
 			continue;
 		}
-		const matched = workspaces.some((ws) => normalizePathKey(ws) === normCwd);
+		const matched = workspaces.some((ws) => !isQuickAskWorkspace(ws) && normalizePathKey(ws) === normCwd);
 		if (!matched) continue;
 
 		const isSubagent = Number(row.nesting_depth ?? 0) > 0;

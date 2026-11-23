@@ -663,7 +663,7 @@ function pickReusableAgyAcpDriver(): AgyAcpDriver {
 		if (firstDriver) return firstDriver;
 	}
 	if (!quickAskFallbackAcpDriver) {
-		quickAskFallbackAcpDriver = new AgyAcpDriver("/tmp/pi-quick-ask");
+		quickAskFallbackAcpDriver = new AgyAcpDriver(ensureAgyQuickAskDir());
 	}
 	return quickAskFallbackAcpDriver;
 }
@@ -1563,6 +1563,7 @@ import {
 	probeAgy,
 	AgyAcpDriver,
 	probeAgyAcp,
+	ensureAgyQuickAskDir,
 } from "./universal/index.js";
 import { DurableAgentService } from "./durable/index.js";
 import {

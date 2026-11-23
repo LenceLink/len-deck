@@ -13,7 +13,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { resolveEngineCliLaunch } from "../../engine-cli.js";
 import type { PromptAttachment, QuickAskMessage, SlashCommandInfo } from "../../protocol.js";
@@ -208,6 +208,48 @@ function extractAcpToolOutput(update: AcpSessionUpdate | null | undefined): stri
 		} catch {}
 	}
 	return "";
+}
+
+/**
+ * 获取并确保随手问专用空目录存在，供主 ACP 进程预挂载与随手问共用，避免首次随手问改写 Active Workspaces 导致缓存全量重建
+ */
+export function ensureAgyQuickAskDir(): string {
+	const dir = join(tmpdir(), "pi-quick-ask");
+	try {
+		mkdirSync(dir, { recursive: true });
+	} catch {}
+	return dir;
+}
+
+/**
+ * 组装常驻 `agy acp --stdio` 子进程启动参数，并在需要时预挂载随手问目录
+ */
+export function buildAgyAcpSpawnArgs(
+	cwd: string,
+	options: {
+		reviewAutoApprove: boolean;
+		reviewAppDataDir?: string;
+		extraArgs?: ReadonlyArray<string>;
+		quickAskDir?: string;
+	},
+): string[] {
+	const extraArgs = options.extraArgs ?? [];
+	const quickAskDir = options.quickAskDir ?? ensureAgyQuickAskDir();
+	const resolvedQuickAsk = resolve(quickAskDir);
+	const hasExplicitAddDir = extraArgs.some(
+		(arg, i) =>
+			(arg === "--add-dir" && extraArgs[i + 1] && resolve(extraArgs[i + 1]) === resolvedQuickAsk) ||
+			(arg.startsWith("--add-dir=") && resolve(arg.slice("--add-dir=".length)) === resolvedQuickAsk),
+	);
+	const preloadArgs =
+		resolve(cwd) !== resolvedQuickAsk && !hasExplicitAddDir ? ["--add-dir", quickAskDir] : [];
+	if (options.reviewAutoApprove) {
+		if (!options.reviewAppDataDir) {
+			throw new Error("reviewAppDataDir is required when reviewAutoApprove is enabled");
+		}
+		return ["acp", "--stdio", "--app-data-dir", options.reviewAppDataDir, ...preloadArgs, ...extraArgs];
+	}
+	return ["acp", "--stdio", "--dangerously-skip-permissions", ...preloadArgs, ...extraArgs];
 }
 
 /**
@@ -994,9 +1036,11 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			this.stopPersistentProcess();
 		}
 
-		const args = reviewAutoApprove
-			? ["acp", "--stdio", "--app-data-dir", this.prepareAgyReviewConfigDir(), ...this.extraArgs]
-			: ["acp", "--stdio", "--dangerously-skip-permissions", ...this.extraArgs];
+		const args = buildAgyAcpSpawnArgs(this.cwd, {
+			reviewAutoApprove,
+			reviewAppDataDir: reviewAutoApprove ? this.prepareAgyReviewConfigDir() : undefined,
+			extraArgs: this.extraArgs,
+		});
 		const launch = resolveEngineCliLaunch("agy", {
 			executablePath: this.executablePath,
 			cwd: this.cwd,
@@ -1570,10 +1614,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		signal?.throwIfAborted?.();
 		this.clearIdleTimer();
 
-		const qaCwd = join(tmpdir(), "pi-quick-ask");
-		try {
-			mkdirSync(qaCwd, { recursive: true });
-		} catch {}
+		const qaCwd = ensureAgyQuickAskDir();
 
 		const proc = await this.ensureAcpReady();
 		signal?.throwIfAborted?.();
