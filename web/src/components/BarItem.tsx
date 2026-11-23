@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type MouseEvent as ReactMouseEvent } from "react";
+import { createPortal } from "react-dom";
 import {
 	FiActivity,
 	FiBox,
@@ -51,6 +52,7 @@ import { NativeCliCreateEntry } from "./NativeCliCreateModal";
 import { ContextUsage } from "./ContextUsage";
 import { CostUsage } from "./CostUsage";
 import { formatTokens } from "../format-tokens";
+import { useFloatingPanel } from "../use-floating-panel";
 
 export type ViewName =
 	"chat" | "native-cli" | "terminal" | "git" | "canvas" | "devices" | "worktrees" | `plugin:${string}`;
@@ -185,13 +187,22 @@ export function BarItem({
 
 	const samplesRef = useRef<RateSample[]>([]);
 	const convIdRef = useRef(state?.conversationId);
+	const speedAnchorRef = useRef<HTMLSpanElement>(null);
 	const [speedPopOpen, setSpeedPopOpen] = useState(false);
-	useEffect(() => {
-		if (!speedPopOpen) return;
-		const onDocClick = () => setSpeedPopOpen(false);
-		document.addEventListener("click", onDocClick);
-		return () => document.removeEventListener("click", onDocClick);
-	}, [speedPopOpen]);
+	const {
+		panelRef: speedPanelRef,
+		style: speedStyle,
+		measure: speedMeasure,
+	} = useFloatingPanel({
+		open: speedPopOpen,
+		anchor: speedAnchorRef,
+		side: bar === "bottom" ? "top" : "bottom",
+		align: "left",
+		onClose: () => setSpeedPopOpen(false),
+	});
+	useLayoutEffect(() => {
+		if (speedPopOpen) speedMeasure();
+	});
 	const streamEst = state?.streamingMessage ? estimateStreamTokens(state.streamingMessage.content) : 0;
 	useEffect(() => {
 		if (convIdRef.current !== state?.conversationId) {
@@ -655,9 +666,10 @@ export function BarItem({
 				: null;
 		return (
 			<span
+				ref={speedAnchorRef}
 				className={`bar-item status-item bar-item-working${working ? " working" : ""}`}
-				title={`${label}${timing ? ` · ${duration}` : ""}`}
-				data-tip={`${label}${timing ? ` · ${duration}` : ""}`}
+				title={speedPopOpen ? undefined : `${label}${timing ? ` · ${duration}` : ""}`}
+				data-tip={speedPopOpen ? undefined : `${label}${timing ? ` · ${duration}` : ""}`}
 				onClick={(e) => {
 					e.stopPropagation();
 					setSpeedPopOpen((v) => !v);
@@ -676,56 +688,71 @@ export function BarItem({
 						{`${Math.round(rate)}${t("tps")}`}
 					</span>
 				)}
-				{speedPopOpen && timing && (
-					<div className="turn-speed-pop" onClick={(e) => e.stopPropagation()}>
-						<div className="turn-speed-row">
-							<span className="turn-speed-k">状态</span>
-							<span className="turn-speed-v">
-								{working
-									? timing.inToolWait
-										? "工具执行中"
-										: ft
-											? "生成中"
-											: "等待首字"
-									: "已完成"}
-							</span>
-						</div>
-						<div className="turn-speed-row">
-							<span className="turn-speed-k">首字延迟 (TTFT)</span>
-							<span className="turn-speed-v">
-								{ttft !== null ? `${(ttft / 1000).toFixed(1)}s` : waitSec ? `等待中 ${waitSec}s…` : "--"}
-							</span>
-						</div>
-						<div className="turn-speed-row">
-							<span className="turn-speed-k">生成速度 (OTPS)</span>
-							<span className="turn-speed-v">
-								{tps !== null
-									? `${tps} tok/s`
-									: working && ft && rate > 0
-										? `~${rate.toFixed(1)} tok/s`
-										: !working && outTok !== null
-											? "-- (短包直出)"
-											: "--"}
-							</span>
-						</div>
-						{genMs !== null && (
-							<div className="turn-speed-row">
-								<span className="turn-speed-k">纯生成耗时</span>
-								<span className="turn-speed-v">{`${(genMs / 1000).toFixed(1)}s`}</span>
-							</div>
-						)}
-						{outTok !== null && (
-							<div className="turn-speed-row">
-								<span className="turn-speed-k">输出量</span>
-								<span className="turn-speed-v">{`${outTok} tokens`}</span>
-							</div>
-						)}
-						<div className="turn-speed-row">
-							<span className="turn-speed-k">总耗时</span>
-							<span className="turn-speed-v">{duration}</span>
-						</div>
-					</div>
-				)}
+				{speedPopOpen &&
+					timing &&
+					createPortal(
+						<div
+							ref={speedPanelRef}
+							style={speedStyle}
+							className="context-usage-panel"
+							role="dialog"
+							onClick={(e) => e.stopPropagation()}
+						>
+							<header className="context-usage-header">
+								<h3>生成速率</h3>
+								<span>{duration}</span>
+							</header>
+							<ul className="context-usage-categories">
+								<li>
+									<span className="context-usage-label">状态</span>
+									<span className="context-usage-value">
+										{working
+											? timing.inToolWait
+												? "工具执行中"
+												: ft
+													? "生成中"
+													: "等待首字"
+											: "已完成"}
+									</span>
+								</li>
+								<li>
+									<span className="context-usage-label">首字延迟 (TTFT)</span>
+									<span className="context-usage-value">
+										{ttft !== null ? `${(ttft / 1000).toFixed(1)}s` : waitSec ? `等待中 ${waitSec}s…` : "--"}
+									</span>
+								</li>
+								<li>
+									<span className="context-usage-label">生成速度 (OTPS)</span>
+									<span className="context-usage-value">
+										{tps !== null
+											? `${tps} tok/s`
+											: working && ft && rate > 0
+												? `~${rate.toFixed(1)} tok/s`
+												: !working && outTok !== null
+													? "-- (短包直出)"
+													: "--"}
+									</span>
+								</li>
+								{genMs !== null && (
+									<li>
+										<span className="context-usage-label">纯生成耗时</span>
+										<span className="context-usage-value">{`${(genMs / 1000).toFixed(1)}s`}</span>
+									</li>
+								)}
+								{outTok !== null && (
+									<li>
+										<span className="context-usage-label">输出量</span>
+										<span className="context-usage-value">{`${outTok} tokens`}</span>
+									</li>
+								)}
+								<li>
+									<span className="context-usage-label">总耗时</span>
+									<span className="context-usage-value">{duration}</span>
+								</li>
+							</ul>
+						</div>,
+						document.body,
+					)}
 			</span>
 		);
 	}
