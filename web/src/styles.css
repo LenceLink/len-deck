@@ -41145,6 +41145,7 @@
 	padding: 12px 14px;
 	border-bottom: 1px solid var(--border);
 	gap: 10px;
+	flex-shrink: 0;
 }
 .turn-review-title-wrap {
 	display: inline-flex;
@@ -41177,6 +41178,7 @@
 	padding: 8px 14px;
 	border-bottom: 1px solid var(--border);
 	background: var(--bg-soft, rgba(255, 255, 255, 0.02));
+	flex-shrink: 0;
 }
 .turn-review-turn-select {
 	width: 100%;
@@ -41189,6 +41191,7 @@
 }
 .turn-review-body {
 	flex: 1;
+	min-height: 0;
 	overflow-y: auto;
 	padding: 10px 14px 24px;
 	display: flex;
@@ -41202,6 +41205,7 @@
 	font-size: 13px;
 }
 .turn-review-file-card {
+	flex-shrink: 0;
 	border: 1px solid var(--border);
 	border-radius: 8px;
 	overflow: hidden;
