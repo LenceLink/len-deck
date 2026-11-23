@@ -1,4 +1,10 @@
-import type { PromptAttachment, AgentEngineCapabilities, SlashCommandInfo } from "../protocol.js";
+import type {
+	PromptAttachment,
+	AgentEngineCapabilities,
+	SlashCommandInfo,
+	UiQuestion,
+	QuestionAnswer,
+} from "../protocol.js";
 import { DEFAULT_UNIVERSAL_CAPABILITIES } from "../engine-capabilities.js";
 
 export interface AgentCapabilities {
@@ -78,6 +84,16 @@ export interface AgentEventSink {
 		toolName: string,
 		params: Record<string, unknown>,
 		options?: { suggestions?: unknown[] },
+	): void;
+
+	/** 显式声明支持交互式提问（如 ACP elicitation/create），避免被 Proxy 误判 */
+	supportsQuestion?: boolean;
+
+	/** 引擎向用户发起交互式问卷（如 ask_question -> elicitation/create），宿主须调用 respondQuestion 应答 */
+	onQuestionRequest?(
+		requestId: string,
+		questions: UiQuestion[],
+		options?: { toolCallId?: string; message?: string },
 	): void;
 }
 
@@ -197,6 +213,16 @@ export abstract class BaseAgentDriver {
 		_decision: "approve" | "edit" | "deny",
 		_editedParams?: Record<string, unknown>,
 		_reason?: string,
+	): Promise<boolean> {
+		return false;
+	}
+
+	/** 应答引擎发起的交互式提问（如 ACP elicitation/create）；不支持的驱动返回 false */
+	async respondQuestion(
+		_requestId: string,
+		_answers: QuestionAnswer[],
+		_cancelled?: boolean,
+		_cancelReason?: string,
 	): Promise<boolean> {
 		return false;
 	}

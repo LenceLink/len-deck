@@ -20,10 +20,13 @@ import type {
 	ConversationSummary,
 	ModelInfo,
 	PromptAttachment,
+	QuestionAnswer,
 	ServerMessage,
 	SessionSummary,
 	SessionSearchResult,
 	UiMessage,
+	UiPendingQuestion,
+	UiQuestion,
 	UiState,
 	UiSettingsState,
 	UiContentBlock,
@@ -232,6 +235,11 @@ export class UniversalSession implements DispatchSession {
 	private readonly pendingApprovals = new Map<
 		string,
 		{ requestId: string; toolName: string; driver?: BaseAgentDriver }
+	>();
+	/** 引擎交互式提问挂起表（例如 ACP elicitation/create）：question id -> 请求上下文 */
+	private readonly pendingQuestions = new Map<
+		string,
+		{ requestId: string; driver?: BaseAgentDriver; pending: UiPendingQuestion }
 	>();
 	/** Auto-deny timers for approvals nobody may answer (unattended runs). */
 	private readonly approvalTimers = new Map<string, NodeJS.Timeout>();
@@ -877,6 +885,7 @@ export class UniversalSession implements DispatchSession {
 		turnTiming: UniversalConversation["turnTiming"] | null;
 		turnDiffs: UniversalConversation["turnDiffs"];
 		queue: UiState["queue"];
+		pendingQuestion: UiPendingQuestion | null;
 	} | null {
 		const activeTurn =
 			this.isStreaming && this.turn && this.turnConvId === convId
@@ -892,6 +901,7 @@ export class UniversalSession implements DispatchSession {
 			streamingMessage: activeTurn.streamingMessage,
 			turnTiming: conv.turnTiming ?? null,
 			turnDiffs: conv.turnDiffs ?? [],
+			pendingQuestion: this.getPendingQuestionForConv(convId),
 			queue: {
 				steering: activeTurn.steeringQueue.map((q) => q.text),
 				followUp: this.followUpQueue.map((q) => q.text),
@@ -993,6 +1003,7 @@ export class UniversalSession implements DispatchSession {
 			isStreaming: Boolean(peerLive) || localStreaming,
 			turnTiming: peerLive ? peerLive.turnTiming : (conv.turnTiming ?? null),
 			turnDiffs: peerLive ? (peerLive.turnDiffs ?? []) : (conv.turnDiffs ?? []),
+			pendingQuestion: peerLive ? (peerLive.pendingQuestion ?? null) : this.getPendingQuestionForConv(conv.id),
 			isEphemeral: Boolean(conv.isEphemeral),
 			draft: this.sessionDrafts.get(conv.id) ?? null,
 			model: {
@@ -1575,6 +1586,14 @@ export class UniversalSession implements DispatchSession {
 						suggestions: options?.suggestions,
 					});
 				},
+				supportsQuestion: true,
+				onQuestionRequest: (requestId, questions) => {
+					this.requestQuestion(requestId, questions, turnDriver, {
+						idPrefix: "uq-",
+						conversationId: conv.id,
+						conversationTitle: conv.title,
+					});
+				},
 			};
 
 			try {
@@ -1893,6 +1912,7 @@ export class UniversalSession implements DispatchSession {
 		this.clearTurnSteeringTimers(turn);
 		turn.steeringQueue = [];
 		const conv = turn.conv;
+		this.cancelPendingQuestions(opts?.aborted ? "aborted" : "turn_finished", conv.id);
 		const turnDriver = turn.driver;
 		const turnModel = meta?.model ?? turn.model ?? this.currentModel;
 		const turnWin =
@@ -2593,8 +2613,91 @@ export class UniversalSession implements DispatchSession {
 		this.pendingApprovals.clear();
 	}
 
+	/** 获取指定会话当前挂起的首个交互式问卷（用于快照恢复与多端同步） */
+	private getPendingQuestionForConv(convId: string): UiPendingQuestion | null {
+		for (const entry of this.pendingQuestions.values()) {
+			if (!entry.pending.conversationId || entry.pending.conversationId === convId) {
+				return entry.pending;
+			}
+		}
+		return null;
+	}
+
+	/** 接收驱动发起的交互式提问（如 ACP elicitation/create），推送原生问卷弹窗至前端与协同端 */
+	private requestQuestion(
+		requestId: string,
+		questions: UiQuestion[],
+		driver: BaseAgentDriver,
+		opts?: { idPrefix?: string; conversationId?: string; conversationTitle?: string },
+	): void {
+		const id = `${opts?.idPrefix ?? ""}${requestId}`;
+		const convId = opts?.conversationId ?? this.turnConvId ?? this.activeConvId;
+		if (this.sinks.size === 0) {
+			void driver.respondQuestion(requestId, [], true, "no attached client");
+			return;
+		}
+		const pending: UiPendingQuestion = {
+			id,
+			questions,
+			...(convId ? { conversationId: convId } : {}),
+			...(opts?.conversationTitle ? { conversationTitle: opts.conversationTitle } : {}),
+		};
+		this.pendingQuestions.set(id, { requestId, driver, pending });
+		this.send({
+			type: "question_pending",
+			id,
+			questions,
+			...(convId ? { conversationId: convId } : {}),
+			...(opts?.conversationTitle ? { conversationTitle: opts.conversationTitle } : {}),
+		});
+		if (convId) {
+			this.notifyPeerViewers?.(this.cwd, convId);
+		}
+	}
+
+	/** 处理前端提交或取消的问卷应答，并支持跨端委托给正在运行该会话的宿主端 */
+	resolveQuestion(
+		id: string,
+		answers: QuestionAnswer[],
+		cancelled?: boolean,
+		cancelReason?: string,
+	): boolean {
+		const entry = this.pendingQuestions.get(id);
+		if (!entry) {
+			const peerOwner = this.findStreamingPeer?.(this.cwd, this.activeConvId);
+			if (peerOwner && peerOwner !== this) {
+				return peerOwner.resolveQuestion(id, answers, cancelled, cancelReason);
+			}
+			return false;
+		}
+		this.pendingQuestions.delete(id);
+		void (entry.driver ?? this.driver).respondQuestion(entry.requestId, answers, cancelled, cancelReason);
+		this.send({ type: "question_retracted", id });
+		if (entry.pending.conversationId) {
+			this.notifyPeerViewers?.(this.cwd, entry.pending.conversationId);
+		}
+		return true;
+	}
+
+	/** 回合结束或中止时自动撤回未回答的问卷，避免驱动或前端弹窗悬空 */
+	private cancelPendingQuestions(reason: string, convId?: string): void {
+		if (this.pendingQuestions.size === 0) return;
+		const notifiedConvs = new Set<string>();
+		for (const [id, entry] of [...this.pendingQuestions.entries()]) {
+			if (convId && entry.pending.conversationId && entry.pending.conversationId !== convId) continue;
+			this.pendingQuestions.delete(id);
+			void (entry.driver ?? this.driver).respondQuestion(entry.requestId, [], true, reason);
+			this.send({ type: "question_retracted", id });
+			if (entry.pending.conversationId) notifiedConvs.add(entry.pending.conversationId);
+		}
+		for (const cid of notifiedConvs) {
+			this.notifyPeerViewers?.(this.cwd, cid);
+		}
+	}
+
 	async abort(): Promise<void> {
 		this.denyPendingApprovals("aborted");
+		this.cancelPendingQuestions("aborted", this.activeConvId);
 		if (this.abortPromise) return this.abortPromise;
 		if (!this.isStreaming || this.turnConvId !== this.activeConvId) {
 			const peerOwner = !this.isConvStreamingLocal(this.activeConvId)

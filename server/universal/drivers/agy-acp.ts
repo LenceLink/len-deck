@@ -16,7 +16,14 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { resolveEngineCliLaunch } from "../../engine-cli.js";
-import type { PromptAttachment, QuickAskMessage, SlashCommandInfo } from "../../protocol.js";
+import type {
+	PromptAttachment,
+	QuestionAnswer,
+	QuickAskMessage,
+	SlashCommandInfo,
+	UiQuestion,
+	UiQuestionOption,
+} from "../../protocol.js";
 import { quickAskAttachmentText } from "../../quick-ask-context.js";
 import { BaseAgentDriver, type AgentCapabilities, type AgentEventSink, type AgentTurnMeta } from "../driver-base.js";
 import {
@@ -122,6 +129,35 @@ interface AcpSessionUpdate {
 	size?: number;
 }
 
+interface AcpElicitationChoice {
+	const?: string | number;
+	title?: string;
+	description?: string;
+}
+
+interface AcpElicitationProperty {
+	type?: string;
+	title?: string;
+	description?: string;
+	oneOf?: AcpElicitationChoice[];
+	anyOf?: AcpElicitationChoice[];
+	enum?: Array<string | number>;
+	items?: {
+		type?: string;
+		oneOf?: AcpElicitationChoice[];
+		anyOf?: AcpElicitationChoice[];
+		enum?: Array<string | number>;
+	};
+}
+
+interface PendingAcpElicitation {
+	proc: ChildProcess;
+	rpcId: number | string;
+	schemaProps: Record<string, AcpElicitationProperty>;
+	/** 问题 id -> (展示文案 label -> ACP 协议 const 值) */
+	labelToConst: Map<string, Map<string, string>>;
+}
+
 interface AcpJsonRpcMessage {
 	id?: number | string;
 	method?: string;
@@ -129,6 +165,14 @@ interface AcpJsonRpcMessage {
 	error?: { message?: string };
 	params?: {
 		sessionId?: string;
+		toolCallId?: string;
+		mode?: string;
+		message?: string;
+		requestedSchema?: {
+			type?: string;
+			properties?: Record<string, AcpElicitationProperty>;
+			required?: string[];
+		};
 		options?: AcpPermissionOption[];
 		update?: AcpSessionUpdate;
 	};
@@ -265,7 +309,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		supportsToolPromptOverride: false,
 		supportsModelSwitch: true,
 		supportsThinkingLevels: true,
-		supportsAskUser: false,
+		supportsAskUser: true,
 	};
 	executablePath?: string;
 	extraArgs: string[];
@@ -304,6 +348,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	private connectRpcPort: number | null = null;
 	// 在 session/load 刷新游标期间静默抑制对应 sessionId 的历史消息重放通知
 	private suppressReplaySessionIds = new Set<string>();
+	// 待用户应答的 ACP elicitation/create 请求（requestId -> 挂起上下文）
+	private pendingElicitations = new Map<string, PendingAcpElicitation>();
+	private elicitSeq = 0;
 
 	constructor(cwd: string, options: AgyDriverOptions = {}) {
 		super(cwd);
@@ -841,6 +888,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		this.connectRpcPid = null;
 		this.connectRpcPort = null;
 		this.suppressReplaySessionIds.clear();
+		this.pendingElicitations.clear();
 
 		for (const [, entry] of this.pendingRpcs) {
 			if (entry.timer) clearTimeout(entry.timer);
@@ -1116,6 +1164,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			clientCapabilities: {
 				fs: { readTextFile: false, writeTextFile: false },
 				terminal: false,
+				elicitation: { form: {} },
 			},
 			clientInfo: { name: "pi-web-ui", version: "1.0.0" },
 		}).catch((err) => {
@@ -1173,6 +1222,11 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				} else {
 					console.warn("[agy-acp] session/request_permission missing allow option:", JSON.stringify(options));
 				}
+				return;
+			}
+			if (msg.method === "elicitation/create") {
+				this.handleElicitationCreate(proc, msg.id, msg.params);
+				return;
 			}
 			return;
 		}
@@ -1195,6 +1249,174 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			}
 			if (!turn || turn.aborted) return;
 			this.dispatchSessionUpdate(update, turn);
+		}
+	}
+
+	/**
+	 * 将 ACP elicitation/create 表单请求转换为 pi-web-ui 原生问卷弹窗请求，并在无前端支持时回退错误让 agy 降级
+	 */
+	private handleElicitationCreate(
+		proc: ChildProcess,
+		rpcId: number | string,
+		params: AcpJsonRpcMessage["params"],
+	): void {
+		const fallbackError = (message: string) => {
+			if (!proc.stdin?.writable) return;
+			try {
+				proc.stdin.write(
+					JSON.stringify({
+						jsonrpc: "2.0",
+						id: rpcId,
+						error: { code: -32601, message },
+					}) + "\n",
+				);
+			} catch {}
+		};
+
+		const sid = params?.sessionId;
+		let turn = sid ? this.activeTurns.get(sid) : undefined;
+		if (!turn && !sid && this.activeTurns.size === 1) {
+			turn = this.activeTurns.values().next().value;
+		}
+		if (!turn || turn.aborted || !turn.sink?.supportsQuestion || !turn.sink.onQuestionRequest) {
+			fallbackError("elicitation/create is not supported by the active turn sink");
+			return;
+		}
+
+		const schemaProps = params?.requestedSchema?.properties;
+		if (!schemaProps || typeof schemaProps !== "object") {
+			fallbackError("elicitation/create missing requestedSchema.properties");
+			return;
+		}
+
+		const questions: UiQuestion[] = [];
+		const labelToConst = new Map<string, Map<string, string>>();
+		for (const [key, prop] of Object.entries(schemaProps)) {
+			if (!prop || typeof prop !== "object") continue;
+			// q1_other 等自定义补充字段由 QuestionDialog 内置“其他/自定义”输入框承接，不单独拆成一道题
+			if (key.endsWith("_other") && Object.prototype.hasOwnProperty.call(schemaProps, key.slice(0, -6))) {
+				continue;
+			}
+			const isArray = prop.type === "array";
+			const rawChoices: AcpElicitationChoice[] = isArray
+				? (prop.items?.anyOf ??
+					prop.items?.oneOf ??
+					(prop.items?.enum ?? []).map((v) => ({ const: v, title: String(v) })))
+				: (prop.oneOf ??
+					prop.anyOf ??
+					(prop.enum ?? []).map((v) => ({ const: v, title: String(v) })));
+
+			const options: UiQuestionOption[] = [];
+			const optMap = new Map<string, string>();
+			for (const c of rawChoices) {
+				const constVal = c.const !== undefined ? String(c.const) : String(c.title ?? "");
+				const rawTitle = typeof c.title === "string" && c.title.trim() ? c.title.trim() : constVal;
+				if (!rawTitle) continue;
+				const recommended = /\(Recommended\)/i.test(rawTitle);
+				const label = recommended ? rawTitle.replace(/\s*\(Recommended\)\s*/gi, " ").trim() || rawTitle : rawTitle;
+				optMap.set(label, constVal);
+				options.push({
+					label,
+					...(c.description ? { description: c.description } : {}),
+					...(recommended ? { recommended: true } : {}),
+				});
+			}
+			labelToConst.set(key, optMap);
+			questions.push({
+				id: key,
+				question: (typeof prop.title === "string" && prop.title.trim()) || key,
+				...(typeof prop.description === "string" && prop.description.trim() ? { detail: prop.description.trim() } : {}),
+				...(options.length > 0 ? { options } : {}),
+				...(isArray ? { multiSelect: true } : {}),
+			});
+		}
+
+		if (questions.length === 0) {
+			fallbackError("elicitation/create produced empty questions");
+			return;
+		}
+
+		const requestId = `elicit-${++this.elicitSeq}-${String(rpcId)}`;
+		this.pendingElicitations.set(requestId, {
+			proc,
+			rpcId,
+			schemaProps,
+			labelToConst,
+		});
+		turn.sink.onQuestionRequest(requestId, questions, {
+			toolCallId: params?.toolCallId,
+			message: params?.message,
+		});
+	}
+
+	/**
+	 * 将前端问卷答案回写为 ACP elicitation/create JSON-RPC 响应，恢复模型继续执行
+	 */
+	override async respondQuestion(
+		requestId: string,
+		answers: QuestionAnswer[],
+		cancelled?: boolean,
+		_cancelReason?: string,
+	): Promise<boolean> {
+		const entry = this.pendingElicitations.get(requestId);
+		if (!entry) return false;
+		this.pendingElicitations.delete(requestId);
+		if (!entry.proc.stdin?.writable) return false;
+
+		if (cancelled) {
+			try {
+				entry.proc.stdin.write(
+					JSON.stringify({
+						jsonrpc: "2.0",
+						id: entry.rpcId,
+						result: { action: "cancel" },
+					}) + "\n",
+				);
+				return true;
+			} catch {
+				return false;
+			}
+		}
+
+		const content: Record<string, unknown> = {};
+		const answerMap = new Map(answers.map((a) => [a.id, a]));
+		for (const [key, prop] of Object.entries(entry.schemaProps)) {
+			if (key.endsWith("_other") && Object.prototype.hasOwnProperty.call(entry.schemaProps, key.slice(0, -6))) {
+				continue;
+			}
+			const ans = answerMap.get(key);
+			if (!ans) continue;
+			const optMap = entry.labelToConst.get(key);
+			const mapped = (ans.selected ?? []).map((sel) => optMap?.get(sel) ?? sel);
+			const customText = typeof ans.custom === "string" ? ans.custom.trim() : "";
+			const hasOtherField = Object.prototype.hasOwnProperty.call(entry.schemaProps, `${key}_other`);
+
+			if (prop.type === "array") {
+				if (mapped.length > 0) content[key] = mapped;
+				if (customText && hasOtherField) content[`${key}_other`] = customText;
+			} else {
+				if (mapped.length > 0) {
+					content[key] = mapped[0];
+				} else if (customText && !hasOtherField) {
+					content[key] = customText;
+				}
+				if (customText && hasOtherField) {
+					content[`${key}_other`] = customText;
+				}
+			}
+		}
+
+		try {
+			entry.proc.stdin.write(
+				JSON.stringify({
+					jsonrpc: "2.0",
+					id: entry.rpcId,
+					result: { action: "accept", content },
+				}) + "\n",
+			);
+			return true;
+		} catch {
+			return false;
 		}
 	}
 
