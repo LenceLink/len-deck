@@ -59,6 +59,7 @@ import type {
 	UiQuestion,
 	UiServiceInfo,
 	UiSettingsState,
+	UiLayoutPrefs,
 	UiState,
 	UiMessage,
 	UiToolApproval,
@@ -93,6 +94,32 @@ import {
 import { emitTuiOverlayRender, resetTuiOverlayRender } from "./tui-overlay-bridge";
 import { setAppGlobals, setAppSend, type AppSendContext } from "./app-globals";
 import { currentUiLocale, UI_LOCALE_EVENT } from "./ui-locale.js";
+
+const LOCAL_UI_LAYOUT_KEY = "pi-web-ui:ui-layout";
+
+function readLocalUiLayout(): UiLayoutPrefs | null {
+	try {
+		const raw = localStorage.getItem(LOCAL_UI_LAYOUT_KEY);
+		if (!raw) return null;
+		const parsed = JSON.parse(raw) as unknown;
+		return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+			? (parsed as UiLayoutPrefs)
+			: null;
+	} catch {
+		return null;
+	}
+}
+
+function writeLocalUiLayout(layout: UiLayoutPrefs): void {
+	try {
+		localStorage.setItem(LOCAL_UI_LAYOUT_KEY, JSON.stringify(layout));
+	} catch {}
+}
+
+function applyLocalUiLayout(settings: UiSettingsState): UiSettingsState {
+	const local = readLocalUiLayout();
+	return local ? { ...settings, uiLayout: local } : settings;
+}
 import { receiveToolInfo } from "./tool-info-state";
 import { receiveToolPrompt } from "./tool-prompt-state";
 import { receiveCompactedMessages } from "./compacted-history-state";
@@ -687,6 +714,7 @@ type Action =
 	| { type: "goal_status"; status: GoalStatus }
 	| { type: "plan_updated"; conversationId?: string; plan: PlanState | null }
 	| { type: "settings"; settings: UiSettingsState }
+	| { type: "local_ui_layout"; uiLayout: UiLayoutPrefs }
 	| {
 			type: "mcp_servers";
 			servers: UiMcpServer[];
@@ -1268,7 +1296,9 @@ export function reducer(state: ChatState, action: Action): ChatState {
 			};
 		}
 		case "settings":
-			return { ...state, settings: action.settings };
+			return { ...state, settings: applyLocalUiLayout(action.settings) };
+		case "local_ui_layout":
+			return state.settings ? { ...state, settings: { ...state.settings, uiLayout: action.uiLayout } } : state;
 		case "mcp_servers": {
 			if (!state.settings) return state;
 			return {
@@ -2041,6 +2071,17 @@ export function useChat() {
 	const pendingCwdRef = useRef<PendingCwd>(null);
 
 	const send = useCallback((msg: ClientMessage, context?: AppSendContext) => {
+		if (msg.type === "set_settings" && msg.uiLayout !== undefined) {
+			// 图标排列与显隐按浏览器客户端独立持久化，避免桌面端与手机端互相覆盖
+			writeLocalUiLayout(msg.uiLayout);
+			dispatch({ type: "local_ui_layout", uiLayout: msg.uiLayout });
+			const { uiLayout: _ignored, ...rest } = msg;
+			const hasOtherFields = Object.entries(rest).some(([k, v]) => k !== "type" && v !== undefined);
+			if (!hasOtherFields) {
+				return true;
+			}
+			msg = rest as ClientMessage;
+		}
 		const ws = wsRef.current;
 		if (!isWsOpen(ws)) {
 			return false;
