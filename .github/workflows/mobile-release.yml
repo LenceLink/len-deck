@@ -4,10 +4,14 @@ name: Mobile APK
 # 所以这里先构建运行时再打包，两者同源同版（协议版本不会错位）。
 # x86_64 flavor 只给模拟器冒烟用，不发 Release。
 
-# 只在手动触发时跑：日常发版走本地 `npm run release:local -- vX.Y.Z`（快，且用本机固定
-# keystore 签名，包能覆盖升级）。CI 每次 runner 都会新生成 debug keystore，产物装不上旧包，
-# 所以不让它跟着 tag 自动发。需要云端兜底时在 Actions 里手点。
+# 触发方式：推 tag 自动出包（v*），并保留 workflow_dispatch 作手动兑底。
+# 为何现在能自动：签名密钥已经固定入库（secrets MOBILE_KEYSTORE_BASE64 / _PASSWORD / KEY_ALIAS /
+# KEY_PASSWORD），产物每次同一个证书，能覆盖升级。之前不自动是因为 CI 每次新生成 debug
+# keystore（新包装不上旧包，还会把本地引擎数据一起清）。
 on:
+  push:
+    tags:
+      - "v*"
   workflow_dispatch:
 
 permissions:
@@ -37,17 +41,31 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - uses: android-actions/setup-android@v3
-
+      # 不要再用 android-actions/setup-android：ubuntu-latest 自带 cmdline-tools 16.0，而该 action
+      # 会把“预装版本不对”当成错误去装早已下架的 `tools` 包 → `Failed to find package 'tools'` 直接红。
+      # SDK 本来就在镜像的 /usr/local/lib/android/sdk 里，直接用现成的 sdkmanager 装所需包即可。
       - name: Install Android SDK packages
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDKM="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$SDKM"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+          {
+            echo "ANDROID_HOME=$SDK_ROOT"
+            echo "ANDROID_SDK_ROOT=$SDK_ROOT"
+          } >> "$GITHUB_ENV"
 
       - name: Resolve version
         run: |
           set -euo pipefail
           VERSION="$(node -p "require('./package.json').version")"
+          # 自动触发时必须先核对 tag 与 package.json：不一致就不许出包（APK 名/运行时版本都按它算）。
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ] && [ "v$VERSION" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME 与 package.json 的 $VERSION 不一致，拒绝出包" >&2
+            exit 1
+          fi
           IFS=. read -r MAJOR MINOR PATCH <<< "$VERSION"
           {
             echo "PI_MOBILE_VERSION=$VERSION"
@@ -72,8 +90,30 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sudo apt-get update -qq
-          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qemu-user-static
+          # noble(24.04) 源里 qemu-user-static 时有时无：先看 runner 自带，再 apt，最后从 multiarch 镜像取静态解释器。
+          if [ ! -x /usr/bin/qemu-aarch64-static ]; then
+            sudo apt-get update -qq || true
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq qemu-user-static binfmt-support >/dev/null 2>&1 || true
+          fi
+          if [ ! -x /usr/bin/qemu-aarch64-static ]; then
+            echo "apt 没装上，改用 multiarch 镜像里的静态解释器"
+            # 该镜像是 scratch（没有 CMD / 没有 cat）：给它一个存在的命令让 docker create 能建容器，再 cp 出来
+            docker create --name pwu-qemu multiarch/qemu-user-static:x86_64-aarch64 /usr/bin/qemu-aarch64-static >/dev/null
+            docker cp pwu-qemu:/usr/bin/qemu-aarch64-static /tmp/qemu-aarch64-static
+            docker rm pwu-qemu >/dev/null
+            sudo install -m 0755 /tmp/qemu-aarch64-static /usr/bin/qemu-aarch64-static
+          fi
+          test -x /usr/bin/qemu-aarch64-static
+          # 有静态解释器还不够：chroot 要能直接 exec arm64 ELF，必须有 binfmt_misc 注册。
+          # runner 里 binfmt 未必预注册，用 tonistiigi/binfmt 装（失败就手写 register）。
+          if [ ! -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]; then
+            sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc 2>/dev/null || true
+            docker run --privileged --rm tonistiigi/binfmt --install arm64 >/dev/null 2>&1 || true
+          fi
+          if [ ! -e /proc/sys/fs/binfmt_misc/qemu-aarch64 ]; then
+            printf '%b' ':qemu-aarch64:M::\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\xb7\x00:\xff\xff\xff\xff\xff\xff\xff\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:/usr/bin/qemu-aarch64-static:F\n' | sudo tee /proc/sys/fs/binfmt_misc/register >/dev/null
+          fi
+          test -e /proc/sys/fs/binfmt_misc/qemu-aarch64
           # arm64 base rootfs 用 docker export 取，不依赖镜像源上会漂移的 ubuntu-base 版本号
           docker create --platform linux/arm64 --name pwu-base ubuntu:24.04 >/dev/null
           mkdir -p mobile/local-engine/runtime/out
@@ -106,6 +146,11 @@ jobs:
             echo "PI_ANDROID_KEY_ALIAS=$KEY_ALIAS"
             echo "PI_ANDROID_KEY_PASSWORD=$KEY_PASSWORD"
           } >> "$GITHUB_ENV"
+
+      # splash / ic_launcher 的 png 是生成物（.gitignore 里 *.png 一律不入库），
+      # 干净 checkout 上必须先生成，不然 gradle 合并资源时会报 drawable/splash not found。
+      - name: Generate app icons + splash
+        run: node mobile/scripts/gen-app-icon.mjs
 
       - name: Build APK
         run: node mobile/scripts/package-all.mjs --abis arm64

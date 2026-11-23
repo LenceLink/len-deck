@@ -46,8 +46,8 @@ beforeEach(() => {
 	delete (globalThis as { __logSeen?: unknown }).__logSeen;
 });
 
-afterEach(() => {
-	mgr.dispose();
+afterEach(async () => {
+	await mgr.dispose();
 	rmSync(dir, { recursive: true, force: true });
 });
 
@@ -145,7 +145,7 @@ describe("PluginManager plugin logs", () => {
 		makePlugin("temp", `export default { activate(host) { host.log("hi"); } };`);
 		await mgr.ensureLoaded();
 		expect(mgr.getPluginLogs("temp")).toHaveLength(1);
-		mgr.dispose();
+		await mgr.dispose();
 		expect(mgr.getPluginLogs("temp")).toEqual([]);
 	});
 });

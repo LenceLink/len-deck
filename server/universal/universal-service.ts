@@ -111,20 +111,20 @@ export class UniversalAgentService implements EngineService {
 		const scoped = Object.create(baseStore) as UniversalSessionStore;
 		scoped.listConversations = (cwd: string) => baseStore.listConversations(cwd);
 		scoped.loadConversation = (cwd: string, convId: string) => baseStore.loadConversation(cwd, convId);
-		scoped.saveConversation = (cwd, conv) => {
-			baseStore.saveConversation(cwd, conv);
+		scoped.saveConversation = async (cwd, conv) => {
+			await baseStore.saveConversation(cwd, conv);
 			if (conv?.id) {
 				service.notifyConversationChange(clientId, cwd, conv.id, "updated");
 			}
 		};
-		scoped.renameConversation = (cwd: string, convId: string, title: string) => {
-			baseStore.renameConversation(cwd, convId, title);
+		scoped.renameConversation = async (cwd: string, convId: string, title: string) => {
+			await baseStore.renameConversation(cwd, convId, title);
 			if (convId) {
 				service.notifyConversationChange(clientId, cwd, convId, "updated");
 			}
 		};
-		scoped.deleteConversation = (cwd: string, convId: string) => {
-			baseStore.deleteConversation(cwd, convId);
+		scoped.deleteConversation = async (cwd: string, convId: string) => {
+			await baseStore.deleteConversation(cwd, convId);
 			if (convId) {
 				service.notifyConversationChange(clientId, cwd, convId, "deleted");
 			}

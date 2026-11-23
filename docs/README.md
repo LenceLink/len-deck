@@ -52,6 +52,7 @@
 | [`i18n.md`](i18n.md)                                                       | 模块字典、全部语言翻译源、语言包同步与 Canvas 运行消息                                                               | 动界面文案、语言包或翻译工具                     |
 | [`architecture-canvas.md`](architecture-canvas.md)                         | 画布协同：`@画布` 引用、revision 保存、定时触发、每轮执行与返工、Git 隔离产物                                        | 动画布、图形工作流、产物回写                     |
 | [`architecture-sandbox.md`](architecture-sandbox.md)                       | 沙盒工作区：身份与准入、基线写回三方比较、生命周期冻结、验证重点                                                     | 动沙盒、写回、执行边界                           |
+| [`architecture-remote-workspace.md`](architecture-remote-workspace.md)     | 远程 SSH 工作区桥接：SDK ops 契约完备性与锚点、图片 MIME 判据、流式读取、已知边界                                    | 动远程工作区、SFTP 读写、文件类工具多态          |
 | [`root-cause-boundaries.md`](root-cause-boundaries.md)                     | 根因整改边界：稳定归属、取消代次、持久提交与安全清理、工作树清理、HTTP 传输                                          | 动异步/归属/清理/网络请求                        |
 | [`goal-conversation-design.md`](goal-conversation-design.md)               | 目标模式 2.0 设计：执行对话 + 审查者主对话、服务端轮次与熔断、证据注入                                               | 动目标模式、审查循环                             |
 | [`dsh-engine.md`](dsh-engine.md)                                           | DSH 双引擎：四预设 file: 克隆隔离、问卷与技能钩子挂 agent scope、底栏统计吃直播帧                                    | 动 DSH 预设 / 问卷 / 统计                        |
@@ -70,7 +71,7 @@
 | [`env-vars.md`](env-vars.md)                                                       | 环境变量全表（端口/鉴权/数据目录/引擎/窗口/预设/SSH/远程桌面）       | 改配置、排查行为差异                 |
 | [`deployment.md`](deployment.md)                                                   | 部署：前台、自启（launchd/systemd/Run 键）、Docker、反代与子路径     | 上线、装机、守护进程                 |
 | [`device-center-deployment.md`](device-center-deployment.md)                       | 设备中心独立部署：Hub 拓扑、账号、连接器、域名与 TLS                 | 部署设备中心                         |
-| [`release.md`](release.md)                                                         | 发布：版本号、changelog:i18n、tag 与 Action、npm publish、Hub 发布包升级验收 | 发版、验证 Hub 升级                  |
+| [`release.md`](release.md)                                                         | 发布：版本号、changelog:i18n、tag 与 Action（推 tag 自动出说明/桌面/扩展/手机 APK，只有 npm 要手动 OTP）、Hub 发布包升级验收| 发版、验证 Hub 升级                  |
 | [`official-providers.md`](official-providers.md)                                   | 官方供应商快速配置；Antigravity-Manager / Magpie 反代接入与「补参数」 | 接官方 API Key、用反代               |
 | [`external-channel-capabilities.md`](external-channel-capabilities.md)             | 外部消息渠道：11 个平台命令与能力矩阵                                | 接微信/QQ/飞书/Telegram 等           |
 | [`unattended-operation.md`](unattended-operation.md)                               | 无人值守：`manifest.alwaysOn` 与后台执行者注册表、`/api/health` 探针 | 不开网页也要跑（机房/容器/开机自启） |
@@ -99,6 +100,7 @@
 | 动投递 / 子代理 / 审批       | `architecture-runtime.md` → `architecture-core.md`（异步归属）→ `agent-rules.md`（运行态铁律） |
 | 动目标模式 / 委派 / 计划模式 | `goal-conversation-design.md` → `agent-rules.md`（运行态铁律）                                |
 | 动沙盒                       | `architecture-sandbox.md` → `root-cause-boundaries.md`                                        |
+| 动远程工作区 / SFTP          | `architecture-remote-workspace.md` → `agent-rules.md`（运行态铁律）                           |
 | 不开网页也要跑 / 常驻执行者  | `unattended-operation.md` → `architecture-plugins.md`（生命周期与权限）                       |
 | 排查内存 / 上下文爆炸        | `tool-context-budget.md` → `loading-performance.md` → `streaming-stability.md`                |
 | 部署 / 排障环境变量          | `deployment.md` → `env-vars.md`（设备中心另见 `device-center-deployment.md`）                 |

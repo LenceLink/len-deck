@@ -495,7 +495,7 @@ export class UniversalSession implements DispatchSession {
 				if (!origin || this.disposed) return;
 				origin.conv.title = title;
 				origin.conv.updatedAt = Date.now();
-				if (!origin.conv.isEphemeral) this.store.saveConversation(origin.cwd, origin.conv);
+				if (!origin.conv.isEphemeral) this.store.queueWrite(origin.cwd, origin.conv);
 				if (this.cwd === origin.cwd) this.flushSnapshot();
 			},
 			refreshMarkers: () => this.flushSnapshot(),
@@ -597,7 +597,8 @@ export class UniversalSession implements DispatchSession {
 			const initialConv = this.createEmptyConversation("新对话");
 			this.activeConvId = initialConv.id;
 			this.conversations.set(initialConv.id, initialConv);
-			this.store.saveConversation(this.cwd, initialConv);
+			// 构造器不能 await：排队写入的顺序由 store 的写链保证，失败记日志。
+			this.store.queueWrite(this.cwd, initialConv);
 		}
 
 		if (typeof this.stateStore?.remember === "function" && this.cwd) {
@@ -1066,7 +1067,7 @@ export class UniversalSession implements DispatchSession {
 						});
 						dispatchConv.updatedAt = dispatchNow;
 						if (!dispatchConv.isEphemeral) {
-							this.store.saveConversation(this.cwd, dispatchConv);
+							await this.store.saveConversation(this.cwd, dispatchConv);
 						}
 						this.flushSnapshot();
 					}
@@ -1186,7 +1187,7 @@ export class UniversalSession implements DispatchSession {
 					this.stateStore.saveSessionTitle(this.cwd, conv.id, cleanTitle);
 				}
 				if (!conv.isEphemeral) {
-					this.store.saveConversation(this.cwd, conv);
+					await this.store.saveConversation(this.cwd, conv);
 				}
 				void this.refreshSessions();
 			}
@@ -1213,7 +1214,7 @@ export class UniversalSession implements DispatchSession {
 
 			conv.updatedAt = now;
 			if (!conv.isEphemeral) {
-				this.store.saveConversation(this.cwd, conv);
+				await this.store.saveConversation(this.cwd, conv);
 			}
 
 			this.sessionDrafts.delete(conv.id);
@@ -1248,7 +1249,7 @@ export class UniversalSession implements DispatchSession {
 				turn.driverSessionId = sid || null;
 				this.setDriverSessionId(conv, sid);
 				if (!conv.isEphemeral) {
-					this.store.saveConversation(turn.cwd, conv);
+					await this.store.saveConversation(turn.cwd, conv);
 				}
 			}
 
@@ -1256,7 +1257,7 @@ export class UniversalSession implements DispatchSession {
 				onSessionStarted: (sessionId) => {
 					if (sessionId) turn.driverSessionId = sessionId;
 					this.setDriverSessionId(conv, sessionId);
-					if (!conv.isEphemeral) this.store.saveConversation(turn.cwd, conv);
+					if (!conv.isEphemeral) this.store.queueWrite(turn.cwd, conv);
 				},
 				onThinkingDelta: (delta: string) => {
 					turn.streamingThinking += delta;
@@ -1864,7 +1865,8 @@ export class UniversalSession implements DispatchSession {
 			});
 		}
 		if (!conv.isEphemeral) {
-			this.store.saveConversation(turn.cwd, conv);
+			// 收尾是同步契约（sink 的 onTurnComplete 不 await）：排队落盘，顺序由 store 写链保证。
+			this.store.queueWrite(turn.cwd, conv);
 		}
 		if (!isFg) {
 			// 后台轮次虽已切走，仍需监听其 transcript.jsonl 以捕获后台任务完成后的自动唤醒回复
@@ -2332,7 +2334,7 @@ export class UniversalSession implements DispatchSession {
 			this.pendingModelRestoreConvId = null;
 		}
 		if (!newConv.isEphemeral) {
-			this.store.saveConversation(this.cwd, newConv);
+			await this.store.saveConversation(this.cwd, newConv);
 		}
 		this.flushSnapshot(true);
 		void this.refreshSessions();
@@ -2532,7 +2534,7 @@ export class UniversalSession implements DispatchSession {
 			conv.title = trimmed;
 			conv.updatedAt = Date.now();
 			if (!conv.isEphemeral) {
-				this.store.saveConversation(this.cwd, conv);
+				await this.store.saveConversation(this.cwd, conv);
 			}
 			if (this.stateStore) {
 				this.stateStore.saveSessionTitle(this.cwd, id, trimmed);
@@ -2551,7 +2553,7 @@ export class UniversalSession implements DispatchSession {
 			conv.title = trimmed;
 			conv.updatedAt = Date.now();
 			if (!conv.isEphemeral) {
-				this.store.saveConversation(this.cwd, conv);
+				await this.store.saveConversation(this.cwd, conv);
 			}
 			if (this.stateStore) {
 				this.stateStore.saveSessionTitle(this.cwd, id, trimmed);
@@ -2586,7 +2588,7 @@ export class UniversalSession implements DispatchSession {
 	async deleteSession(path: string): Promise<void> {
 		const targetId = path.trim() || this.activeConvId;
 		const targetCwd = await this.resolveConversationCwd(targetId);
-		this.store.deleteConversation(targetCwd, targetId);
+		await this.store.deleteConversation(targetCwd, targetId);
 		this.stateStore?.deleteSessionTitle(targetCwd, targetId);
 		if (this.conversations.has(targetId)) {
 			await this.dismissConversation(targetId, true, true);
@@ -2656,7 +2658,7 @@ export class UniversalSession implements DispatchSession {
 		if (conv) {
 			conv.pinned = pinned;
 			if (!conv.isEphemeral) {
-				this.store.pinConversation(this.cwd, id, pinned);
+				await this.store.pinConversation(this.cwd, id, pinned);
 			}
 			if (this.stateStore) {
 				this.stateStore.setSessionPinned(this.cwd, id, pinned);
@@ -2697,7 +2699,7 @@ export class UniversalSession implements DispatchSession {
 		targetConv.messages = targetConv.messages.slice(0, idx);
 		targetConv.updatedAt = Date.now();
 		if (!targetConv.isEphemeral) {
-			this.store.saveConversation(this.cwd, targetConv);
+			await this.store.saveConversation(this.cwd, targetConv);
 		}
 		this.flushSnapshot(true);
 		void this.refreshSessions();
@@ -2720,7 +2722,7 @@ export class UniversalSession implements DispatchSession {
 		}
 		conv.isEphemeral = false;
 		conv.updatedAt = Date.now();
-		this.store.saveConversation(this.cwd, conv);
+		await this.store.saveConversation(this.cwd, conv);
 		this.flushSnapshot(true);
 		void this.refreshSessions();
 		this.emitNotice(
@@ -2764,7 +2766,7 @@ export class UniversalSession implements DispatchSession {
 
 		this.conversations.set(forkedConv.id, forkedConv);
 		if (!forkedConv.isEphemeral) {
-			this.store.saveConversation(this.cwd, forkedConv);
+			await this.store.saveConversation(this.cwd, forkedConv);
 		}
 		this.activeConvId = forkedConv.id;
 		this.flushSnapshot(true);
@@ -2957,7 +2959,7 @@ export class UniversalSession implements DispatchSession {
 		conv.updatedAt = Date.now();
 		this.followUpQueue.length = 0;
 		if (!conv.isEphemeral) {
-			this.store.saveConversation(this.cwd, conv);
+			await this.store.saveConversation(this.cwd, conv);
 		}
 		this.flushSnapshot(true);
 		void this.refreshSessions();
@@ -3554,7 +3556,7 @@ export class UniversalSession implements DispatchSession {
 				const initialConv = this.createEmptyConversation("新对话");
 				this.activeConvId = initialConv.id;
 				this.conversations.set(initialConv.id, initialConv);
-				this.store.saveConversation(this.cwd, initialConv);
+				await this.store.saveConversation(this.cwd, initialConv);
 			}
 			if (resumedBgTurn) {
 				this.conversations.set(resumedBgTurn.conv.id, resumedBgTurn.conv);
@@ -3772,7 +3774,7 @@ export class UniversalSession implements DispatchSession {
 	async persistSandbox(path?: string): Promise<void> {
 		const target = path?.trim() || this.cwd;
 		try {
-			const sandbox = this.sandboxes.persist(target);
+			const sandbox = await this.sandboxes.persist(target);
 			this.flushSnapshot();
 			this.emitNotice(
 				"info",
@@ -4725,7 +4727,7 @@ export class UniversalSession implements DispatchSession {
 
 		this.conversations.set(convId, subConv);
 		if (persist) {
-			this.store.saveConversation(targetCwd, subConv);
+			await this.store.saveConversation(targetCwd, subConv);
 		}
 
 		this.flushSnapshot();
@@ -4800,7 +4802,7 @@ export class UniversalSession implements DispatchSession {
 			},
 			onSessionStarted: (sessionId) => {
 				conv.driverSessionId = sessionId;
-				if (!conv.isEphemeral) this.store.saveConversation(cwd, conv);
+				if (!conv.isEphemeral) this.store.queueWrite(cwd, conv);
 			},
 			onThinkingDelta: (delta: string) => {
 				const lastBlock = assistantMsg.content.at(-1);
@@ -4883,7 +4885,7 @@ export class UniversalSession implements DispatchSession {
 					}
 				}
 				if (!conv.isEphemeral) {
-					this.store.saveConversation(cwd, conv);
+					this.store.queueWrite(cwd, conv);
 				}
 				this.subagentDrivers.delete(convId);
 				try {
@@ -4900,7 +4902,7 @@ export class UniversalSession implements DispatchSession {
 				conv.subagentState = "done";
 				conv.updatedAt = Date.now();
 				if (!conv.isEphemeral) {
-					this.store.saveConversation(cwd, conv);
+					this.store.queueWrite(cwd, conv);
 				}
 				this.subagentDrivers.delete(convId);
 				try {
@@ -5265,7 +5267,7 @@ export class UniversalSession implements DispatchSession {
 				if (patchedBg) {
 					liveConv.updatedAt = Date.now();
 				}
-				this.store.saveConversation(cwd, liveConv);
+				this.store.queueWrite(cwd, liveConv);
 				if (patchedBg) {
 					this.flushSnapshot(true);
 				}
@@ -5276,7 +5278,7 @@ export class UniversalSession implements DispatchSession {
 		const fresh = wakeupMsgs.filter((m) => !existingIds.has(m.id));
 		liveConv.agySyncedStep = Math.max(liveConv.agySyncedStep, maxStepIndex);
 		if (fresh.length === 0 && !patchedBg) {
-			this.store.saveConversation(cwd, liveConv);
+			this.store.queueWrite(cwd, liveConv);
 			return false;
 		}
 		if (fresh.length > 0) {
@@ -5284,7 +5286,7 @@ export class UniversalSession implements DispatchSession {
 			applyAgyBackgroundTaskResults(liveConv.messages, bgResults);
 		}
 		liveConv.updatedAt = Date.now();
-		this.store.saveConversation(cwd, liveConv);
+		this.store.queueWrite(cwd, liveConv);
 		if (watcherEntry) {
 			// 收到唤醒产出后顺延监听窗口，避免多段后台接力被提前关闭
 			watcherEntry.expiresAt = Date.now() + 30 * 60 * 1000;
