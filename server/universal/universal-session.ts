@@ -271,6 +271,14 @@ export class UniversalSession implements DispatchSession {
 	}
 
 	private readonly driverFactory?: DriverFactory;
+	private readonly findStreamingPeer?: (cwd: string, convId: string) => UniversalSession | undefined;
+	private readonly notifyPeerViewers?: (
+		cwd: string,
+		convId: string,
+		opts?: { conv?: UniversalConversation; refreshSessions?: boolean },
+	) => void;
+	private readonly broadcastPeerDelta?: (cwd: string, convId: string, msg: ServerMessage) => void;
+	private notifyingPeers = false;
 	private readonly subagentDrivers = new Map<string, BaseAgentDriver>();
 	private subagentHandoffs: SubagentHandoffRecord[] = [];
 	private readonly subagentWaitListeners = new Set<() => void>();
@@ -291,6 +299,13 @@ export class UniversalSession implements DispatchSession {
 		engine?: string;
 		pluginCommandsProvider?: () => PluginCommandDef[];
 		onQuit?: () => boolean;
+		findStreamingPeer?: (cwd: string, convId: string) => UniversalSession | undefined;
+		notifyPeerViewers?: (
+			cwd: string,
+			convId: string,
+			opts?: { conv?: UniversalConversation; refreshSessions?: boolean },
+		) => void;
+		broadcastPeerDelta?: (cwd: string, convId: string, msg: ServerMessage) => void;
 	}) {
 		this.clientId = opts.clientId;
 		this.cwd = opts.cwd;
@@ -307,6 +322,9 @@ export class UniversalSession implements DispatchSession {
 			if (savedMode) this.driver.setPermissionMode?.(savedMode);
 		} catch {}
 		this.driverFactory = opts.driverFactory;
+		this.findStreamingPeer = opts.findStreamingPeer;
+		this.notifyPeerViewers = opts.notifyPeerViewers;
+		this.broadcastPeerDelta = opts.broadcastPeerDelta;
 		this.pluginCommandsProvider = opts.pluginCommandsProvider;
 		this.onQuit = opts.onQuit;
 		this.sandboxes = new SandboxManager(this.dataDir);
@@ -838,12 +856,95 @@ export class UniversalSession implements DispatchSession {
 		}
 	}
 
+	/** 供其他正在查看同一会话的客户端直接推送镜像流式增量（保持本端独立递增的 deltaSeq） */
+	public forwardPeerDelta(msg: ServerMessage): void {
+		if (this.disposed || this.sinks.size === 0) return;
+		if (msg.type === "message_delta") {
+			this.send({ ...msg, seq: ++this.deltaSeq });
+			return;
+		}
+		if (msg.type === "tool_delta") {
+			this.send({ ...msg, seq: ++this.deltaSeq });
+			return;
+		}
+		this.send(msg);
+	}
+
+	/** 当本端正在对 convId 进行本地流式生成时，向其他协同查看端提供实时内存视图 */
+	public getLiveTurnSnapshotForPeer(convId: string): {
+		messages: UiMessage[];
+		streamingMessage: UiMessage | null;
+		turnTiming: UniversalConversation["turnTiming"] | null;
+		turnDiffs: UniversalConversation["turnDiffs"];
+		queue: UiState["queue"];
+	} | null {
+		const activeTurn =
+			this.isStreaming && this.turn && this.turnConvId === convId
+				? this.turn
+				: (this.bgTurns.get(convId) ?? null);
+		if (!activeTurn) return null;
+		const conv = activeTurn.conv;
+		return {
+			messages:
+				activeTurn.pendingToolResults.length > 0
+					? [...conv.messages, ...activeTurn.pendingToolResults]
+					: conv.messages,
+			streamingMessage: activeTurn.streamingMessage,
+			turnTiming: conv.turnTiming ?? null,
+			turnDiffs: conv.turnDiffs ?? [],
+			queue: {
+				steering: activeTurn.steeringQueue.map((q) => q.text),
+				followUp: this.followUpQueue.map((q) => q.text),
+				entries: {
+					steering: activeTurn.steeringQueue.map((q) => ({
+						id: q.id,
+						text: q.text,
+						attachments: q.attachments,
+						createdAt: q.createdAt,
+						committed: q.committed,
+					})),
+					followUp: toQueuedPromptItems(this.followUpQueue),
+				},
+			},
+		};
+	}
+
+	/** 接收正在运行同一会话的宿主端发来的实时状态或完成态内存同步 */
+	public acceptPeerConversationUpdate(
+		cwd: string,
+		convId: string,
+		opts?: { conv?: UniversalConversation; refreshSessions?: boolean },
+	): void {
+		if (this.disposed || !convId || this.isConvStreamingLocal(convId)) return;
+		if (normalizePathKey(this.cwd) !== normalizePathKey(cwd)) return;
+		if (opts?.conv) {
+			try {
+				const cloned = structuredClone(opts.conv);
+				this.conversations.set(convId, cloned);
+				if (cloned.driverSessionId) {
+					this.driver.invalidateSession?.(cloned.driverSessionId);
+				}
+			} catch {}
+		}
+		if (this.sinks.size > 0) {
+			if (this.activeConvId === convId) {
+				this.flushSnapshot();
+			}
+			if (opts?.refreshSessions) {
+				void this.refreshSessions();
+			}
+		}
+	}
+
 	flushSnapshot(_forceFull = false): void {
 		if (this.disposed) return;
 		this.rev++;
 		this.version++;
 
 		const conv = this.activeConv;
+		const localStreaming = (!this.turnConvId || this.turnConvId === conv.id) && this.isStreaming;
+		const peerOwner = !localStreaming ? this.findStreamingPeer?.(this.cwd, conv.id) : undefined;
+		const peerLive = peerOwner?.getLiveTurnSnapshotForPeer(conv.id) ?? null;
 		const viewingOtherDuringBgTurn = Boolean(this.isStreaming && this.turnConvId && this.turnConvId !== conv.id);
 		const viewedModelId =
 			viewingOtherDuringBgTurn && typeof conv.lastModel === "string" && conv.lastModel.trim()
@@ -879,14 +980,19 @@ export class UniversalSession implements DispatchSession {
 			sessionFile: conv.id,
 			conversationId: conv.id,
 			rev: this.rev,
-			messages:
-				this.turnConvId === conv.id && this.pendingToolResults.length > 0
+			messages: peerLive
+				? peerLive.messages
+				: this.turnConvId === conv.id && this.pendingToolResults.length > 0
 					? [...conv.messages, ...this.pendingToolResults]
 					: conv.messages,
-			streamingMessage: !this.turnConvId || this.turnConvId === conv.id ? this.streamingMessage : null,
-			isStreaming: !this.turnConvId || this.turnConvId === conv.id ? this.isStreaming : false,
-			turnTiming: conv.turnTiming ?? null,
-			turnDiffs: conv.turnDiffs ?? [],
+			streamingMessage: peerLive
+				? peerLive.streamingMessage
+				: !this.turnConvId || this.turnConvId === conv.id
+					? this.streamingMessage
+					: null,
+			isStreaming: Boolean(peerLive) || localStreaming,
+			turnTiming: peerLive ? peerLive.turnTiming : (conv.turnTiming ?? null),
+			turnDiffs: peerLive ? (peerLive.turnDiffs ?? []) : (conv.turnDiffs ?? []),
 			isEphemeral: Boolean(conv.isEphemeral),
 			draft: this.sessionDrafts.get(conv.id) ?? null,
 			model: {
@@ -900,20 +1006,22 @@ export class UniversalSession implements DispatchSession {
 				typeof this.driver.getSupportedThinkingLevels === "function"
 					? this.driver.getSupportedThinkingLevels(this.currentModel)
 					: ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
-			queue: {
-				steering: (this.turn?.steeringQueue ?? []).map((q) => q.text),
-				followUp: this.followUpQueue.map((q) => q.text),
-				entries: {
-					steering: (this.turn?.steeringQueue ?? []).map((q) => ({
-						id: q.id,
-						text: q.text,
-						attachments: q.attachments,
-						createdAt: q.createdAt,
-						committed: q.committed,
-					})),
-					followUp: toQueuedPromptItems(this.followUpQueue),
-				},
-			},
+			queue: peerLive
+				? peerLive.queue
+				: {
+						steering: (this.turn?.steeringQueue ?? []).map((q) => q.text),
+						followUp: this.followUpQueue.map((q) => q.text),
+						entries: {
+							steering: (this.turn?.steeringQueue ?? []).map((q) => ({
+								id: q.id,
+								text: q.text,
+								attachments: q.attachments,
+								createdAt: q.createdAt,
+								committed: q.committed,
+							})),
+							followUp: toQueuedPromptItems(this.followUpQueue),
+						},
+					},
 			tools: [],
 			version: this.version,
 			engineCapabilities: this.driver.getEngineCapabilities?.() ?? DEFAULT_UNIVERSAL_CAPABILITIES,
@@ -944,6 +1052,14 @@ export class UniversalSession implements DispatchSession {
 		};
 
 		this.send({ type: "snapshot", state });
+		if (localStreaming && !this.notifyingPeers) {
+			this.notifyingPeers = true;
+			try {
+				this.notifyPeerViewers?.(this.cwd, conv.id);
+			} finally {
+				this.notifyingPeers = false;
+			}
+		}
 	}
 
 	getCapabilities() {
@@ -986,6 +1102,28 @@ export class UniversalSession implements DispatchSession {
 		) {
 			const handled = await this.slash.exec(preSlash.name, preSlash.args);
 			if (handled) return;
+		}
+		if (!this.isConvStreamingLocal(targetConv.id)) {
+			const peerOwner = this.findStreamingPeer?.(this.cwd, targetConv.id);
+			if (peerOwner) {
+				const steerSettingOn = Boolean(this.stateStore?.getSettingsSnapshot(this.clientId)?.agySteerOnSend);
+				const queuedKind = await peerOwner.enqueueFromPeer(
+					targetConv.id,
+					text,
+					attachments,
+					_queue,
+					steerSettingOn,
+				);
+				if (queuedKind === "followUp") {
+					this.emitNotice(
+						"info",
+						"已加入排队，将在当前回复生成完成后自动发送",
+						"Queued — will send after current response settles",
+					);
+				}
+				this.flushSnapshot(true);
+				return;
+			}
 		}
 		if (this.bgTurns.has(targetConv.id) && this.driverFactory) {
 			if (this.isStreaming && this.turn && this.turnConvId !== targetConv.id) {
@@ -1239,6 +1377,7 @@ export class UniversalSession implements DispatchSession {
 				this.pendingToolResults = turn.pendingToolResults;
 				this.flushSnapshot();
 			}
+			this.notifyPeerViewers?.(this.cwd, conv.id, { conv, refreshSessions: true });
 
 			if (conv.driverSessionId) {
 				await turnDriver.resumeSession(conv.driverSessionId);
@@ -1276,6 +1415,8 @@ export class UniversalSession implements DispatchSession {
 						if (isForeground()) {
 							this.streamingThinking = turn.streamingThinking;
 							this.flushSnapshot();
+						} else {
+							this.notifyPeerViewers?.(turn.cwd, conv.id);
 						}
 						return;
 					} else {
@@ -1284,6 +1425,8 @@ export class UniversalSession implements DispatchSession {
 					if (isForeground()) {
 						this.streamingThinking = turn.streamingThinking;
 						this.emitDelta({ type: "thinking_delta", delta });
+					} else {
+						this.emitPeerDeltaForTurn(turn, conv.id, { type: "thinking_delta", delta });
 					}
 				},
 				onTextDelta: (delta: string) => {
@@ -1300,6 +1443,8 @@ export class UniversalSession implements DispatchSession {
 					if (isForeground()) {
 						this.streamingText = turn.streamingText;
 						this.emitDelta({ type: "text_delta", delta });
+					} else {
+						this.emitPeerDeltaForTurn(turn, conv.id, { type: "text_delta", delta });
 					}
 				},
 				onToolStart: (callId: string, toolName: string, args: Record<string, unknown>) => {
@@ -1314,8 +1459,12 @@ export class UniversalSession implements DispatchSession {
 						for (const delayMs of [150, 450]) {
 							const timer = setTimeout(() => {
 								if (this.disposed || (this.turn !== turn && this.bgTurns.get(conv.id) !== turn)) return;
-								if (this.refreshLiveRequestUsage(turn, conv, true) && this.turn === turn && this.activeConvId === conv.id) {
-									this.flushSnapshot();
+								if (this.refreshLiveRequestUsage(turn, conv, true)) {
+									if (this.turn === turn && this.activeConvId === conv.id) {
+										this.flushSnapshot();
+									} else {
+										this.notifyPeerViewers?.(turn.cwd, conv.id);
+									}
 								}
 							}, delayMs);
 							timer.unref?.();
@@ -1329,22 +1478,27 @@ export class UniversalSession implements DispatchSession {
 					};
 					sm.content.push(toolBlock);
 					if (isForeground()) this.flushSnapshot();
+					else this.notifyPeerViewers?.(turn.cwd, conv.id);
 				},
 				onToolUpdate: (callId: string, outputDelta: string) => {
-					if (!outputDelta || !isForeground()) return;
+					if (!outputDelta) return;
 					const sm = turn.streamingMessage;
 					const matched = sm?.content.find((b) => b.type === "toolCall" && b.id === callId);
 					const toolName =
 						matched && matched.type === "toolCall" && typeof matched.name === "string" ? matched.name : "tool";
 					const safeText = outputDelta.length > 64 * 1024 ? outputDelta.slice(outputDelta.length - 64 * 1024) : outputDelta;
-					this.send({
+					const deltaMsg: ServerMessage = {
 						type: "tool_delta",
 						conversationId: conv.id,
 						seq: ++this.deltaSeq,
 						toolCallId: callId,
 						toolName,
 						delta: safeText,
-					});
+					};
+					if (isForeground()) {
+						this.send(deltaMsg);
+					}
+					this.broadcastPeerDelta?.(turn.cwd, conv.id, deltaMsg);
 				},
 				onToolEnd: (callId: string, result: { output?: string; error?: string }) => {
 					turn.inToolWait = false;
@@ -1359,6 +1513,7 @@ export class UniversalSession implements DispatchSession {
 						existingPending.content = [{ type: "text", text }];
 						existingPending.isError = isError;
 						if (isForeground()) this.scheduleThrottledSnapshot();
+						else this.notifyPeerViewers?.(turn.cwd, conv.id);
 						return;
 					}
 					const existingSaved = conv.messages.find((m) => m?.role === "toolResult" && m?.toolCallId === callId);
@@ -1369,6 +1524,7 @@ export class UniversalSession implements DispatchSession {
 							this.store.saveConversation(turn.cwd, conv);
 						}
 						if (isForeground()) this.scheduleThrottledSnapshot();
+						else this.notifyPeerViewers?.(turn.cwd, conv.id);
 						return;
 					}
 					const toolMsg: UiMessage = {
@@ -1381,6 +1537,7 @@ export class UniversalSession implements DispatchSession {
 					};
 					turn.pendingToolResults.push(toolMsg);
 					if (isForeground()) this.scheduleThrottledSnapshot();
+					else this.notifyPeerViewers?.(turn.cwd, conv.id);
 				},
 				onUserMessageChunk: (chunkText: string) => {
 					this.handleUserMessageChunk(turn, chunkText);
@@ -1392,6 +1549,7 @@ export class UniversalSession implements DispatchSession {
 					this.applyContextUsageUpdate(conv, usage, turn.contextWindow);
 					this.refreshLiveRequestUsage(turn, conv, true);
 					if (isForeground()) this.scheduleThrottledSnapshot();
+					else this.notifyPeerViewers?.(turn.cwd, conv.id);
 				},
 				onTurnComplete: (meta) => {
 					this.finalizeTurn(meta, turn);
@@ -1467,11 +1625,30 @@ export class UniversalSession implements DispatchSession {
 
 	private emitDelta(assistantMessageEvent: { type: string; delta?: string }): void {
 		if (!this.streamingMessage) return;
-		this.send({
+		const targetConvId = this.turnConvId ?? this.activeConvId;
+		const deltaMsg: ServerMessage = {
 			type: "message_delta",
-			conversationId: this.turnConvId ?? this.activeConvId,
+			conversationId: targetConvId,
 			seq: ++this.deltaSeq,
 			messageId: this.streamingMessage.id,
+			usage: null,
+			assistantMessageEvent,
+		};
+		this.send(deltaMsg);
+		this.broadcastPeerDelta?.(this.cwd, targetConvId, deltaMsg);
+	}
+
+	private emitPeerDeltaForTurn(
+		turn: NonNullable<UniversalSession["turn"]>,
+		convId: string,
+		assistantMessageEvent: { type: string; delta?: string },
+	): void {
+		if (!turn.streamingMessage) return;
+		this.broadcastPeerDelta?.(turn.cwd, convId, {
+			type: "message_delta",
+			conversationId: convId,
+			seq: ++this.deltaSeq,
+			messageId: turn.streamingMessage.id,
 			usage: null,
 			assistantMessageEvent,
 		});
@@ -1620,9 +1797,14 @@ export class UniversalSession implements DispatchSession {
 		return true;
 	}
 
-	/** 判断指定会话是否正在前台或后台流式生成 */
-	private isConvStreaming(convId: string): boolean {
+	/** 判断指定会话是否正在本客户端前台或后台流式生成 */
+	public isConvStreamingLocal(convId: string): boolean {
 		return (this.isStreaming && this.turnConvId === convId) || this.bgTurns.has(convId);
+	}
+
+	/** 判断指定会话是否正在本端或同工作区其他客户端流式生成 */
+	private isConvStreaming(convId: string): boolean {
+		return this.isConvStreamingLocal(convId) || Boolean(this.findStreamingPeer?.(this.cwd, convId));
 	}
 
 	/** 创建并初始化指定工作区的新 driver 实例（继承权限模式、模型与思考等级） */
@@ -1915,6 +2097,7 @@ export class UniversalSession implements DispatchSession {
 					if (this.activeConvId === conv.id) {
 						this.flushSnapshot();
 					}
+					this.notifyPeerViewers?.(turnCwd, conv.id, { conv });
 				}, 350);
 			}
 		}
@@ -1935,6 +2118,7 @@ export class UniversalSession implements DispatchSession {
 					if (this.activeConvId === conv.id) {
 						this.flushSnapshot();
 					}
+					this.notifyPeerViewers?.(turn.cwd, conv.id, { conv });
 				})
 				.catch(() => {});
 		}
@@ -1974,6 +2158,7 @@ export class UniversalSession implements DispatchSession {
 				}
 				void this.refreshSessions();
 			}
+			this.notifyPeerViewers?.(turn.cwd, conv.id, { conv, refreshSessions: true });
 			// 后台轮次已落盘完成，释放不再使用的后台 driver 进程
 			try {
 				void turnDriver.dispose();
@@ -2015,6 +2200,7 @@ export class UniversalSession implements DispatchSession {
 		}
 		this.flushSnapshot();
 		void this.refreshSessions();
+		this.notifyPeerViewers?.(turn.cwd, conv.id, { conv, refreshSessions: true });
 
 		if (!this.switchingProject && !this.disposed && this.followUpQueue.length > 0) {
 			const next = this.followUpQueue.shift()!;
@@ -2050,6 +2236,8 @@ export class UniversalSession implements DispatchSession {
 		const isFg = this.turn === turn;
 		if (isFg) {
 			this.flushSnapshot(true);
+		} else {
+			this.notifyPeerViewers?.(turn.cwd, turn.conv.id);
 		}
 		const sessionId = turn.driverSessionId ?? turn.conv.driverSessionId;
 		if (!sessionId || typeof turn.driver.steerTurn !== "function") {
@@ -2089,6 +2277,8 @@ export class UniversalSession implements DispatchSession {
 		if (this.turn === turn && !this.disposed) {
 			this.flushSnapshot(true);
 			this.emitNotice("warning", noticeZh, "Steer failed; moved to follow-up queue");
+		} else {
+			this.notifyPeerViewers?.(turn.cwd, turn.conv.id);
 		}
 	}
 
@@ -2193,6 +2383,8 @@ export class UniversalSession implements DispatchSession {
 			this.streamingText = "";
 			this.pendingToolResults = turn.pendingToolResults;
 			this.flushSnapshot(true);
+		} else {
+			this.notifyPeerViewers?.(turn.cwd, conv.id, { conv });
 		}
 	}
 
@@ -2344,7 +2536,26 @@ export class UniversalSession implements DispatchSession {
 	async abort(): Promise<void> {
 		this.denyPendingApprovals("aborted");
 		if (this.abortPromise) return this.abortPromise;
-		if (!this.isStreaming) return;
+		if (!this.isStreaming || this.turnConvId !== this.activeConvId) {
+			const peerOwner = !this.isConvStreamingLocal(this.activeConvId)
+				? this.findStreamingPeer?.(this.cwd, this.activeConvId)
+				: undefined;
+			if (peerOwner) {
+				await peerOwner.abortConversationFromPeer(this.activeConvId);
+				this.emitNotice("info", "已停止生成", "Generation stopped");
+				this.flushSnapshot(true);
+				return;
+			}
+			const localBg = this.bgTurns.get(this.activeConvId);
+			if (localBg) {
+				this.finalizeTurn(undefined, localBg, { aborted: true, stopReason: "aborted" });
+				await localBg.driver.abort();
+				this.emitNotice("info", "已停止生成", "Generation stopped");
+				this.flushSnapshot(true);
+				return;
+			}
+			if (!this.isStreaming) return;
+		}
 		this.abortPromise = Promise.resolve().then(async () => {
 			this.finalizeTurn(undefined, undefined, { aborted: true, stopReason: "aborted" });
 			await this.driver.abort();
@@ -2354,6 +2565,59 @@ export class UniversalSession implements DispatchSession {
 			await this.abortPromise;
 		} finally {
 			this.abortPromise = null;
+		}
+	}
+
+	/** 接收协同查看端对正在运行的 convId 发起的插话（steer）或排队（followUp）请求 */
+	public async enqueueFromPeer(
+		convId: string,
+		text: string,
+		attachments: PromptAttachment[] | undefined,
+		forceQueue: boolean | undefined,
+		peerSteerSettingOn: boolean,
+	): Promise<"steer" | "followUp" | null> {
+		const activeTurn =
+			this.isStreaming && this.turn && this.turnConvId === convId
+				? this.turn
+				: (this.bgTurns.get(convId) ?? null);
+		if (!activeTurn) return null;
+		const forceFollowUp = forceQueue === true || (this.engine === "agy-acp" && !peerSteerSettingOn);
+		if (forceFollowUp || typeof activeTurn.driver.steerTurn !== "function") {
+			const entry = createQueuedEntry(text, { attachments });
+			this.followUpQueue.push(entry);
+			this.flushSnapshot();
+			this.notifyPeerViewers?.(activeTurn.cwd, convId);
+			return "followUp";
+		}
+		const base = createQueuedEntry(text, { attachments });
+		const item: SteeringQueueItem = {
+			id: base.id,
+			text: base.text,
+			attachments: base.attachments,
+			createdAt: base.createdAt ?? Date.now(),
+			committed: false,
+			timer: null,
+		};
+		item.timer = setTimeout(() => {
+			void this.commitSteerItem(activeTurn, item.id);
+		}, 1500);
+		item.timer.unref?.();
+		activeTurn.steeringQueue.push(item);
+		this.flushSnapshot(true);
+		this.notifyPeerViewers?.(activeTurn.cwd, convId);
+		return "steer";
+	}
+
+	/** 接收协同查看端对正在运行的 convId 发起的停止请求，由本宿主唯一执行 finalizeTurn 与落盘 */
+	public async abortConversationFromPeer(convId: string): Promise<void> {
+		if (this.isStreaming && this.turn && this.turnConvId === convId) {
+			await this.abort();
+			return;
+		}
+		const bgTurn = this.bgTurns.get(convId);
+		if (bgTurn) {
+			this.finalizeTurn(undefined, bgTurn, { aborted: true, stopReason: "aborted" });
+			await bgTurn.driver.abort();
 		}
 	}
 
@@ -2403,7 +2667,25 @@ export class UniversalSession implements DispatchSession {
 	/** 跳过 1.5s 缓冲窗，立即提交并注入指定的 steer 队列消息 */
 	sendQueuedNow(kind: "steer", text: string, index?: number, id?: string): void {
 		if (kind !== "steer") return;
-		const turn = this.turn;
+		const turn =
+			this.turn && this.turnConvId === this.activeConvId
+				? this.turn
+				: (this.bgTurns.get(this.activeConvId) ?? null);
+		if (!turn) {
+			const peerOwner = this.findStreamingPeer?.(this.cwd, this.activeConvId);
+			if (peerOwner) {
+				peerOwner.sendQueuedNowForConv(this.activeConvId, kind, text, index, id);
+				this.flushSnapshot(true);
+			}
+			return;
+		}
+		this.sendQueuedNowForConv(turn.conv.id, kind, text, index, id);
+	}
+
+	public sendQueuedNowForConv(convId: string, kind: "steer", text: string, index?: number, id?: string): void {
+		if (kind !== "steer") return;
+		const turn =
+			this.turn && this.turnConvId === convId ? this.turn : (this.bgTurns.get(convId) ?? null);
 		if (!turn) return;
 		const targetIdx = this.resolveSteeringQueueIndex(turn, text, index, id);
 		if (targetIdx < 0) return;
@@ -2414,7 +2696,44 @@ export class UniversalSession implements DispatchSession {
 
 	removeQueued(kind: "steer" | "followUp", text: string, index?: number, id?: string): void {
 		if (kind === "steer") {
-			const turn = this.turn;
+			const turn =
+				this.turn && this.turnConvId === this.activeConvId
+					? this.turn
+					: (this.bgTurns.get(this.activeConvId) ?? null);
+			if (!turn) {
+				const peerOwner = this.findStreamingPeer?.(this.cwd, this.activeConvId);
+				if (peerOwner) {
+					peerOwner.removeQueuedForConv(this.activeConvId, kind, text, index, id);
+					this.flushSnapshot(true);
+				}
+				return;
+			}
+			this.removeQueuedForConv(turn.conv.id, kind, text, index, id);
+			return;
+		}
+		if (kind === "followUp") {
+			if (!this.isConvStreamingLocal(this.activeConvId)) {
+				const peerOwner = this.findStreamingPeer?.(this.cwd, this.activeConvId);
+				if (peerOwner) {
+					peerOwner.removeQueuedForConv(this.activeConvId, kind, text, index, id);
+					this.flushSnapshot(true);
+					return;
+				}
+			}
+			this.removeQueuedForConv(this.activeConvId, kind, text, index, id);
+		}
+	}
+
+	public removeQueuedForConv(
+		convId: string,
+		kind: "steer" | "followUp",
+		text: string,
+		index?: number,
+		id?: string,
+	): void {
+		if (kind === "steer") {
+			const turn =
+				this.turn && this.turnConvId === convId ? this.turn : (this.bgTurns.get(convId) ?? null);
 			if (!turn) return;
 			const targetIdx = this.resolveSteeringQueueIndex(turn, text, index, id);
 			if (targetIdx < 0) return;
@@ -2426,6 +2745,7 @@ export class UniversalSession implements DispatchSession {
 			}
 			turn.steeringQueue.splice(targetIdx, 1);
 			this.flushSnapshot(true);
+			this.notifyPeerViewers?.(turn.cwd, convId);
 			return;
 		}
 		if (kind === "followUp") {
@@ -2433,6 +2753,7 @@ export class UniversalSession implements DispatchSession {
 			if (next.length !== this.followUpQueue.length) {
 				this.followUpQueue = next;
 				this.flushSnapshot();
+				this.notifyPeerViewers?.(this.cwd, convId);
 			}
 		}
 	}
@@ -2536,14 +2857,18 @@ export class UniversalSession implements DispatchSession {
 			}
 			const isBgStreamingOther = Boolean(this.isStreaming && this.turnConvId && this.turnConvId !== conv.id);
 			const isReturningToStreamingTurn = Boolean(this.isStreaming && this.turnConvId === conv.id);
+			const isPeerStreamingTarget = Boolean(this.findStreamingPeer?.(this.cwd, conv.id));
 			if (isBgStreamingOther) {
 				// 后台有其它会话正在流式输出时，仅切换查看视图，禁止改写共享 driver/model 避免串台与覆盖原会话指标
 				this.pendingResumeConvId = conv.id;
 				this.pendingModelRestoreConvId = conv.id;
-			} else if (isReturningToStreamingTurn) {
-				// 切回仍在流式生成中的本会话时，保持运行中的流状态，避免重复触发 resumeSession
+			} else if (isReturningToStreamingTurn || isPeerStreamingTarget) {
+				// 切回本端或另一端仍在流式生成中的会话时，保持运行中的流状态，避免中途重复触发 resumeSession 缓存残缺状态
 				this.pendingResumeConvId = null;
 				this.pendingModelRestoreConvId = null;
+				if (isPeerStreamingTarget && conv.driverSessionId) {
+					this.driver.invalidateSession?.(conv.driverSessionId);
+				}
 			} else {
 				this.pendingResumeConvId = null;
 				this.pendingModelRestoreConvId = null;
@@ -3092,9 +3417,12 @@ export class UniversalSession implements DispatchSession {
 		let activeConvUpdated = false;
 		for (const c of memoryConvs) {
 			const disk = convMap.get(c.id);
-			if (!c.isEphemeral && disk && disk.updatedAt > c.updatedAt && !this.isConvStreaming(c.id)) {
+			if (!c.isEphemeral && disk && disk.updatedAt > c.updatedAt && !this.isConvStreamingLocal(c.id)) {
 				if (c.turnTiming && !disk.turnTiming && disk.messages.length === c.messages.length) {
 					disk.turnTiming = c.turnTiming;
+				}
+				if (disk.driverSessionId) {
+					this.driver.invalidateSession?.(disk.driverSessionId);
 				}
 				this.conversations.set(c.id, disk);
 				if (c.id === this.activeConvId) activeConvUpdated = true;
@@ -3155,7 +3483,7 @@ export class UniversalSession implements DispatchSession {
 				sessionId: c.id,
 				modified: c.updatedAt,
 				rowKind: conversationRowKind({
-					isStreaming: c.id === this.activeConvId ? this.isStreaming : c.subagentStreaming,
+					isStreaming: Boolean(this.isConvStreaming(c.id) || c.subagentStreaming),
 					isSubagent: c.isSubagent,
 					parentId: resolvedParentId,
 					pinned: c.pinned,
@@ -3185,7 +3513,7 @@ export class UniversalSession implements DispatchSession {
 	 */
 	syncExternalConversation(cwd: string, convId: string, kind: "updated" | "deleted"): void {
 		if (this.disposed || !convId) return;
-		if (this.isConvStreaming(convId)) {
+		if (this.isConvStreamingLocal(convId)) {
 			// 本端正在对该对话流式输出，不覆盖本端进行中的消息
 			return;
 		}
@@ -3206,6 +3534,10 @@ export class UniversalSession implements DispatchSession {
 		}
 		const fresh = this.store.loadConversation(cwd, convId);
 		if (fresh) {
+			if (fresh.driverSessionId) {
+				// 另一端已修改该会话并落盘，清除本端 driver 的 loadedSessions 缓存，确保下次本端发消息时重新 session/resume 加载最新历史
+				this.driver.invalidateSession?.(fresh.driverSessionId);
+			}
 			const existing = this.conversations.get(convId);
 			const changed =
 				!existing ||
@@ -3220,7 +3552,12 @@ export class UniversalSession implements DispatchSession {
 				const prevDriverSid = existing?.driverSessionId;
 				this.conversations.set(convId, fresh);
 				if (this.activeConvId === convId) {
-					if (!this.isStreaming && fresh.driverSessionId && fresh.driverSessionId !== prevDriverSid) {
+					if (
+						!this.isStreaming &&
+						!this.findStreamingPeer?.(cwd, convId) &&
+						fresh.driverSessionId &&
+						fresh.driverSessionId !== prevDriverSid
+					) {
 						void this.driver.resumeSession(fresh.driverSessionId).catch(() => {});
 					}
 					if (this.sinks.size > 0) {
@@ -5328,7 +5665,7 @@ export class UniversalSession implements DispatchSession {
 	private syncAgyWakeupForConv(conv: UniversalConversation | null | undefined, cwd: string): boolean {
 		const liveConv = conv ? (this.conversations.get(conv.id) ?? conv) : null;
 		if (!liveConv?.driverSessionId || liveConv.isEphemeral || this.disposed) return false;
-		if (this.isConvStreaming(liveConv.id)) return false;
+		if (this.isConvStreamingLocal(liveConv.id)) return false;
 		const logPath = getAgyTranscriptPath(liveConv.driverSessionId);
 		if (!logPath || !existsSync(logPath)) return false;
 		let st: ReturnType<typeof statSync>;

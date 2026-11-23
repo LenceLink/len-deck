@@ -106,6 +106,9 @@ export abstract class BaseAgentDriver {
 
 	abstract resumeSession(sessionId: string): Promise<void>;
 
+	/** 当其他客户端更新了指定会话的磁盘状态时，清除本驱动内该会话的内存缓存，以便下次调用重新 resume */
+	invalidateSession?(_sessionId: string): void;
+
 	async forkSession?(_sessionId: string, _atEntryId?: number): Promise<string> {
 		return "";
 	}

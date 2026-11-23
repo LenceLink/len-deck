@@ -6,6 +6,7 @@ import type { PluginCommandDef } from "../plugins.js";
 import { UniversalSessionStore } from "./session-store.js";
 import { UniversalSession } from "./universal-session.js";
 import type { BaseAgentDriver } from "./driver-base.js";
+import type { UniversalConversation } from "./universal-types.js";
 import { MockAgentDriver } from "./drivers/mock-driver.js";
 import { DEFAULT_UNIVERSAL_CAPABILITIES } from "../engine-capabilities.js";
 import { getAppVersion } from "../pkg-info.js";
@@ -76,6 +77,9 @@ export class UniversalAgentService implements EngineService {
 				engine: this.engine,
 				pluginCommandsProvider: () => this.pluginCommandsProvider?.() ?? [],
 				onQuit: () => this.onQuit?.() ?? false,
+				findStreamingPeer: (cwd, convId) => this.findStreamingPeer(clientId, cwd, convId),
+				notifyPeerViewers: (cwd, convId, opts) => this.notifyPeerViewers(clientId, cwd, convId, opts),
+				broadcastPeerDelta: (cwd, convId, msg) => this.broadcastPeerDelta(clientId, cwd, convId, msg),
 			});
 			this.sessions.set(clientId, session);
 			session.attachSink(send);
@@ -143,6 +147,52 @@ export class UniversalAgentService implements EngineService {
 			if (normalizePathKey(session.currentCwd) !== targetCwdKey) continue;
 			try {
 				session.syncExternalConversation(cwd, convId, kind);
+			} catch {}
+		}
+	}
+
+	/** 查找同工作目录下正在对指定 convId 进行本地流式生成的其他客户端宿主会话 */
+	private findStreamingPeer(sourceClientId: string, cwd: string, convId: string): UniversalSession | undefined {
+		if (!cwd || !convId) return undefined;
+		const targetCwdKey = normalizePathKey(cwd);
+		for (const [otherClientId, session] of this.sessions.entries()) {
+			if (otherClientId === sourceClientId || !session || session.isDisposed) continue;
+			if (normalizePathKey(session.currentCwd) !== targetCwdKey) continue;
+			if (session.isConvStreamingLocal(convId)) {
+				return session;
+			}
+		}
+		return undefined;
+	}
+
+	/** 当宿主会话产生流式状态变更或轮次结束时，同步刷新同工作目录下正在查看同一会话的其他客户端快照 */
+	private notifyPeerViewers(
+		sourceClientId: string,
+		cwd: string,
+		convId: string,
+		opts?: { conv?: UniversalConversation; refreshSessions?: boolean },
+	): void {
+		if (!cwd || !convId) return;
+		const targetCwdKey = normalizePathKey(cwd);
+		for (const [otherClientId, session] of this.sessions.entries()) {
+			if (otherClientId === sourceClientId || !session || session.isDisposed) continue;
+			if (normalizePathKey(session.currentCwd) !== targetCwdKey) continue;
+			try {
+				session.acceptPeerConversationUpdate(cwd, convId, opts);
+			} catch {}
+		}
+	}
+
+	/** 将宿主会话产生的流式增量（message_delta / tool_delta）实时镜像转发给正在查看同一会话的其他客户端 */
+	private broadcastPeerDelta(sourceClientId: string, cwd: string, convId: string, msg: ServerMessage): void {
+		if (!cwd || !convId) return;
+		const targetCwdKey = normalizePathKey(cwd);
+		for (const [otherClientId, session] of this.sessions.entries()) {
+			if (otherClientId === sourceClientId || !session || session.isDisposed) continue;
+			if (normalizePathKey(session.currentCwd) !== targetCwdKey) continue;
+			if (session.activeConversationId() !== convId) continue;
+			try {
+				session.forwardPeerDelta(msg);
 			} catch {}
 		}
 	}

@@ -317,6 +317,12 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		this.loadedSessions.clear();
 	}
 
+	override invalidateSession(sessionId: string): void {
+		if (sessionId) {
+			this.loadedSessions.delete(sessionId);
+		}
+	}
+
 	dispose(): void {
 		this.clearIdleTimer();
 		this.unregisterProxyDriver?.();
