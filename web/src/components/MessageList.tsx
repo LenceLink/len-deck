@@ -10,7 +10,7 @@ import {
 	useState,
 	type ReactNode,
 } from "react";
-import { flushSync } from "react-dom";
+import { flushSync, createPortal } from "react-dom";
 
 import type { CSSProperties } from "react";
 import { FiArrowDown, FiChevronDown, FiChevronRight } from "react-icons/fi";
@@ -49,6 +49,8 @@ import { EmptyTemplateCards } from "./PromptTemplates";
 import { renderSlotToolbar } from "../slot-toolbar";
 import { useT } from "../i18n";
 import { cacheMetrics } from "../cache-stats";
+import { formatTokens } from "../format-tokens";
+import { useFloatingPanel } from "../use-floating-panel";
 import { isExportableMessage, setExportMessageCatalog, useExportImage } from "../export-image-state";
 import { SaveImageDialog } from "./SaveImageDialog";
 import { SelectionQuoteButton } from "./SelectionQuoteButton";
@@ -616,6 +618,71 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 		return hasWork ? "Worked" : "";
 	}, [isWorking, validTurnTiming, prevUserTs, firstMsg, lastMsg, metricMsg, summedDurMs, nowTick, hasWork]);
 
+	// 整理本轮每次上游调用（带 usage 的助手消息）的缓存与 Token 明细
+	const stepUsages = useMemo(() => {
+		const list: Array<{
+			id: string;
+			label: string;
+			hitRate: number;
+			input: number;
+			cacheRead: number;
+			cacheWrite: number;
+			totalInput: number;
+			output: number;
+		}> = [];
+		for (const m of msgs) {
+			if (m.role !== "assistant" || !m.usage) continue;
+			const input = m.usage.inputTokens ?? 0;
+			const cacheRead = m.usage.cacheReadTokens ?? 0;
+			const cacheWrite = m.usage.cacheWriteTokens ?? 0;
+			const output = m.usage.outputTokens ?? 0;
+			const metrics = cacheMetrics({ input, cacheRead, cacheWrite });
+			if (metrics.totalInput <= 0) continue;
+			const toolNames: string[] = [];
+			if (Array.isArray(m.content)) {
+				for (const b of m.content) {
+					if (b && typeof b === "object" && b.type === "toolCall" && "name" in b && typeof b.name === "string") {
+						toolNames.push(b.name);
+					}
+				}
+			}
+			const label =
+				toolNames.length > 0
+					? toolNames.length === 1
+						? toolNames[0]
+						: `${toolNames[0]} +${toolNames.length - 1}`
+					: "回复";
+			list.push({
+				id: m.id,
+				label,
+				hitRate: metrics.hitRate,
+				input,
+				cacheRead,
+				cacheWrite,
+				totalInput: metrics.totalInput,
+				output,
+			});
+		}
+		return list;
+	}, [msgs]);
+
+	const cacheBtnRef = useRef<HTMLButtonElement>(null);
+	const [cachePopOpen, setCachePopOpen] = useState(false);
+	const {
+		panelRef: cachePanelRef,
+		style: cachePanelStyle,
+		measure: cachePanelMeasure,
+	} = useFloatingPanel({
+		open: cachePopOpen,
+		anchor: cacheBtnRef,
+		side: "bottom",
+		align: "right",
+		onClose: () => setCachePopOpen(false),
+	});
+	useLayoutEffect(() => {
+		if (cachePopOpen) cachePanelMeasure();
+	});
+
 	// 缓存命中率：进行中显示最近一次上游请求（每次调用/输出后实时刷新），结束后显示本轮全部步骤累计总缓存率
 	const cacheHitRate = useMemo(() => {
 		if (isWorking) {
@@ -668,8 +735,8 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 		return summedMetrics.totalInput > 0 ? summedMetrics.hitRate : null;
 	}, [isWorking, validTurnTiming?.lastRequestUsage, validTurnTiming?.turnUsage, msgs]);
 
-	// 头部右侧指标：OTPS (tok/s)、首字延迟 (TTFT) 与本次请求缓存率
-	const speedLabel = useMemo(() => {
+	// 头部右侧指标：OTPS (tok/s)、首字延迟 (TTFT) 与可点击的缓存率
+	const speedMeta = useMemo(() => {
 		const useLiveTiming = validTurnTiming;
 		const tpsRaw =
 			useLiveTiming && typeof validTurnTiming.tokensPerSec === "number" && validTurnTiming.tokensPerSec > 0
@@ -687,15 +754,56 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 		const parts: string[] = [];
 		if (tpsRaw !== null) parts.push(`${tpsRaw} t/s`);
 		if (ttftRaw !== null) parts.push(`TTFT ${(ttftRaw / 1000).toFixed(1)}s`);
-		if (cacheHitRate !== null) parts.push(`c${(cacheHitRate * 100).toFixed(1)}%`);
-		if (parts.length > 0) return parts.join(" · ");
-		if (isWorking && useLiveTiming && typeof validTurnTiming.firstTokenAt !== "number") {
-			return "等待首字…";
-		}
-		return "";
+		const cacheText = cacheHitRate !== null ? `c${(cacheHitRate * 100).toFixed(1)}%` : null;
+		const waiting = !parts.length && !cacheText && isWorking && useLiveTiming && typeof validTurnTiming.firstTokenAt !== "number";
+		return {
+			prefix: parts.join(" · "),
+			cacheText,
+			waiting,
+		};
 	}, [validTurnTiming, metricMsg, cacheHitRate, isWorking]);
 
 	const isDenseWork = split.work.length >= 4;
+	const hasSpeedBar = Boolean(speedMeta.prefix || speedMeta.cacheText || speedMeta.waiting);
+	const canShowCachePop = Boolean(
+		stepUsages.length > 0 || validTurnTiming?.lastRequestUsage || validTurnTiming?.turnUsage,
+	);
+	const liveLastMetrics = useMemo(() => {
+		const u = validTurnTiming?.lastRequestUsage;
+		if (!u) return null;
+		const m = cacheMetrics({
+			input: u.inputTokens ?? 0,
+			cacheRead: u.cacheReadTokens ?? 0,
+			cacheWrite: u.cacheWriteTokens ?? 0,
+		});
+		return m.totalInput > 0 ? { ...m, output: u.outputTokens ?? 0 } : null;
+	}, [validTurnTiming?.lastRequestUsage]);
+	const liveTurnMetrics = useMemo(() => {
+		const u = validTurnTiming?.turnUsage;
+		if (!u) return null;
+		const m = cacheMetrics({
+			input: u.inputTokens ?? 0,
+			cacheRead: u.cacheReadTokens ?? 0,
+			cacheWrite: u.cacheWriteTokens ?? 0,
+		});
+		return m.totalInput > 0 ? { ...m, output: u.outputTokens ?? 0 } : null;
+	}, [validTurnTiming?.turnUsage]);
+	const summedTurnMetrics = useMemo(() => {
+		if (liveTurnMetrics) return liveTurnMetrics;
+		if (stepUsages.length <= 1) return null;
+		let input = 0;
+		let cacheRead = 0;
+		let cacheWrite = 0;
+		let output = 0;
+		for (const st of stepUsages) {
+			input += st.input;
+			cacheRead += st.cacheRead;
+			cacheWrite += st.cacheWrite;
+			output += st.output;
+		}
+		const m = cacheMetrics({ input, cacheRead, cacheWrite });
+		return m.totalInput > 0 ? { ...m, output } : null;
+	}, [liveTurnMetrics, stepUsages]);
 
 	return (
 		<div className={`work-cluster${expanded ? " is-open" : ""}${isWorking ? " is-working" : ""}`}>
@@ -704,7 +812,7 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 				{headModel && <span className="msg-model">{headModel}</span>}
 				{typeof headTs === "number" && <span className="msg-time">{formatTime(headTs)}</span>}
 			</div>
-			{(durLabel || speedLabel) && (
+			{(durLabel || hasSpeedBar) && (
 				<div className="work-cluster-head">
 					{hasWork ? (
 						<button
@@ -725,9 +833,92 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 							<span className="work-cluster-label">{durLabel}</span>
 						</div>
 					)}
-					{speedLabel && <span className="work-cluster-speed">{speedLabel}</span>}
+					{hasSpeedBar && (
+						<span className="work-cluster-speed">
+							{speedMeta.waiting ? (
+								"等待首字…"
+							) : (
+								<>
+									{speedMeta.prefix}
+									{speedMeta.prefix && speedMeta.cacheText ? " · " : ""}
+									{speedMeta.cacheText &&
+										(canShowCachePop ? (
+											<button
+												ref={cacheBtnRef}
+												type="button"
+												className="work-cluster-cache-btn"
+												title="点击查看本轮每次调用缓存明细"
+												aria-expanded={cachePopOpen}
+												onClick={(e) => {
+													e.stopPropagation();
+													setCachePopOpen((v) => !v);
+												}}
+											>
+												{speedMeta.cacheText}
+											</button>
+										) : (
+											speedMeta.cacheText
+										))}
+								</>
+							)}
+						</span>
+					)}
 				</div>
 			)}
+			{cachePopOpen &&
+				canShowCachePop &&
+				createPortal(
+					<div
+						ref={cachePanelRef}
+						style={cachePanelStyle}
+						className="context-usage-panel work-cluster-cache-panel"
+						role="dialog"
+						onClick={(e) => e.stopPropagation()}
+					>
+						<header className="context-usage-header">
+							<h3>本轮调用缓存明细</h3>
+							<span>{cacheHitRate !== null ? `${isWorking ? "当前" : "总计"} ${(cacheHitRate * 100).toFixed(1)}%` : "--"}</span>
+						</header>
+						<ul className="context-usage-categories work-cluster-cache-list">
+							{stepUsages.map((st, idx) => (
+								<li key={st.id} className="work-cluster-cache-row">
+									<span className="context-usage-label work-cluster-cache-step" title={st.label}>
+										{`#${idx + 1} ${st.label}`}
+									</span>
+									<span className="context-usage-value work-cluster-cache-val">
+										<span className="work-cluster-cache-pct">{`${(st.hitRate * 100).toFixed(1)}%`}</span>
+										<span className="work-cluster-cache-tok">
+											{`读 ${formatTokens(st.cacheRead)} / 入 ${formatTokens(st.totalInput)} / 出 ${formatTokens(st.output)}`}
+										</span>
+									</span>
+								</li>
+							))}
+							{isWorking && liveLastMetrics && (
+								<li className="work-cluster-cache-row is-summary">
+									<span className="context-usage-label">最新一次调用</span>
+									<span className="context-usage-value work-cluster-cache-val">
+										<span className="work-cluster-cache-pct">{`${(liveLastMetrics.hitRate * 100).toFixed(1)}%`}</span>
+										<span className="work-cluster-cache-tok">
+											{`读 ${formatTokens(liveLastMetrics.read)} / 入 ${formatTokens(liveLastMetrics.totalInput)} / 出 ${formatTokens(liveLastMetrics.output)}`}
+										</span>
+									</span>
+								</li>
+							)}
+							{summedTurnMetrics && (stepUsages.length > 1 || isWorking) && (
+								<li className="work-cluster-cache-row is-summary">
+									<span className="context-usage-label">本轮累计</span>
+									<span className="context-usage-value work-cluster-cache-val">
+										<span className="work-cluster-cache-pct">{`${(summedTurnMetrics.hitRate * 100).toFixed(1)}%`}</span>
+										<span className="work-cluster-cache-tok">
+											{`读 ${formatTokens(summedTurnMetrics.read)} / 入 ${formatTokens(summedTurnMetrics.totalInput)} / 出 ${formatTokens(summedTurnMetrics.output)}`}
+										</span>
+									</span>
+								</li>
+							)}
+						</ul>
+					</div>,
+					document.body,
+				)}
 			{hasWork && expanded && (
 				<div className="work-cluster-scroll" ref={workScrollRef} onScroll={handleWorkScroll}>
 					{split.work.map((m) => renderCard(m, isDenseWork))}
