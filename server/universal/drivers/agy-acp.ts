@@ -240,11 +240,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	compactingPromise: Promise<AgyCompactResult> | null = null;
 	activeStderr = "";
 
-	// 当前进程中已加载的 ACP 会话状态，避免重复加载与重复设置模型
-	loadedSessionId: string | null = null;
-	loadedCwd = "";
-	appliedModelId = "";
-	appliedEffort = "";
+	// 当前常驻进程中已加载的 ACP 会话状态（sessionId -> 状态），支持多会话切换免重复 resume 与重设模型
+	loadedSessions = new Map<string, { cwd: string; modelId: string; effort: string }>();
 
 	// 当前活跃回合映射表（sessionId -> turn），支持同一常驻 ACP 进程内主会话与临时会话并发隔离
 	turnSeq = 0;
@@ -288,18 +285,11 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	override setCwd(cwd: string): void {
 		if (this.cwd !== cwd) {
 			super.setCwd(cwd);
-			// 切换工作目录后下次发消息按新 cwd 新建或恢复会话
-			this.loadedSessionId = null;
-			this.appliedModelId = "";
-			this.appliedEffort = "";
 		}
 	}
 
 	async createSession(): Promise<string> {
 		this.activeSessionId = null;
-		this.loadedSessionId = null;
-		this.appliedModelId = "";
-		this.appliedEffort = "";
 		return "";
 	}
 
@@ -307,10 +297,6 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		const nextId = sessionId || null;
 		if (nextId !== this.activeSessionId) {
 			this.activeSessionId = nextId;
-			if (nextId !== this.loadedSessionId) {
-				this.appliedModelId = "";
-				this.appliedEffort = "";
-			}
 		}
 	}
 
@@ -328,9 +314,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 
 	resetSession(): void {
 		this.activeSessionId = null;
-		this.loadedSessionId = null;
-		this.appliedModelId = "";
-		this.appliedEffort = "";
+		this.loadedSessions.clear();
 	}
 
 	dispose(): void {
@@ -634,8 +618,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				this.suppressReplaySessionIds.delete(sessionId);
 			}
 			this.activeSessionId = sessionId;
-			this.loadedSessionId = sessionId;
-			this.loadedCwd = this.cwd;
+			this.loadedSessions.set(sessionId, { cwd: this.cwd, modelId: "", effort: "" });
 			return { ok: true };
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);
@@ -805,10 +788,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		this.initPromise = null;
 		this.activeProxyKey = "";
 		this.activeReviewAutoApprove = false;
-		this.loadedSessionId = null;
-		this.loadedCwd = "";
-		this.appliedModelId = "";
-		this.appliedEffort = "";
+		this.loadedSessions.clear();
 		this.mainTurnSessionId = null;
 		this.connectRpcPid = null;
 		this.connectRpcPort = null;
@@ -1325,24 +1305,30 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	/**
 	 * 确保当前 ACP 进程已经加载或创建好对应的 session，并应用模型与思考深度配置
 	 */
-	async prepareSession(proc: ChildProcess, sink: AgentEventSink): Promise<string> {
+	async prepareSession(proc: ChildProcess, sink: AgentEventSink): Promise<{ sid: string; proc: ChildProcess }> {
+		let activeProc = proc;
 		let sid = this.activeSessionId;
+		let entry = sid ? this.loadedSessions.get(sid) : undefined;
 
-		if (!sid || sid !== this.loadedSessionId || this.cwd !== this.loadedCwd) {
+		if (!sid || !entry || entry.cwd !== this.cwd) {
 			if (sid) {
+				const resumePayload = { sessionId: sid, cwd: this.cwd, mcpServers: [] };
 				try {
-					await this.sendRpc(proc, "session/resume", {
-						sessionId: sid,
-						cwd: this.cwd,
-						mcpServers: [],
-					});
-				} catch {
-					// 若旧会话无法恢复，自动新建会话以免阻塞提问
-					sid = null;
+					await this.sendRpc(activeProc, "session/resume", resumePayload);
+				} catch (firstErr) {
+					// 禁止静默降级为 session/new（会覆盖原会话并彻底丢失上下文与缓存）；仅尝试重试一次
+					try {
+						const retryProc =
+							activeProc.exitCode === null && !activeProc.killed ? activeProc : await this.ensureAcpReady();
+						await this.sendRpc(retryProc, "session/resume", resumePayload);
+						activeProc = retryProc;
+					} catch (retryErr) {
+						const reason = retryErr instanceof Error ? retryErr.message : String(firstErr);
+						throw new Error(`恢复历史会话失败（${sid}）：${reason}`);
+					}
 				}
-			}
-			if (!sid) {
-				const created = await this.sendRpc<{ sessionId?: string }>(proc, "session/new", {
+			} else {
+				const created = await this.sendRpc<{ sessionId?: string }>(activeProc, "session/new", {
 					cwd: this.cwd,
 					mcpServers: [],
 				});
@@ -1352,44 +1338,42 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				}
 				this.noteSessionId(sid, sink);
 			}
-			this.loadedSessionId = sid;
-			this.loadedCwd = this.cwd;
-			this.appliedModelId = "";
-			this.appliedEffort = "";
+			entry = { cwd: this.cwd, modelId: "", effort: "" };
+			this.loadedSessions.set(sid, entry);
 		}
 
 		// 同步模型与推理深度
 		const bareModel = this.currentModel.includes("/")
 			? this.currentModel.slice(this.currentModel.indexOf("/") + 1)
 			: this.currentModel;
-		if (bareModel && bareModel !== "default" && bareModel !== this.appliedModelId) {
+		if (bareModel && bareModel !== "default" && bareModel !== entry.modelId) {
 			try {
-				await this.sendRpc(proc, "session/set_model", {
+				await this.sendRpc(activeProc, "session/set_model", {
 					sessionId: sid,
 					modelId: bareModel,
 				});
-				this.appliedModelId = bareModel;
+				entry.modelId = bareModel;
 				// 切换具体后缀模型后，重设已应用思考深度缓存
-				this.appliedEffort = "";
+				entry.effort = "";
 			} catch {}
 		}
 
 		const modelHasEffortSuffix = /-(low|medium|high|xhigh|max)$/i.test(bareModel);
 		if (!modelHasEffortSuffix && ACP_EFFORT_LEVELS.has(this.currentThinkingLevel)) {
 			const effort = this.currentThinkingLevel === "max" ? "xhigh" : this.currentThinkingLevel;
-			if (effort !== this.appliedEffort) {
+			if (effort !== entry.effort) {
 				try {
-					await this.sendRpc(proc, "session/set_config_option", {
+					await this.sendRpc(activeProc, "session/set_config_option", {
 						sessionId: sid,
 						configId: "thought_level",
 						value: effort,
 					});
-					this.appliedEffort = effort;
+					entry.effort = effort;
 				} catch {}
 			}
 		}
 
-		return sid;
+		return { sid, proc: activeProc };
 	}
 
 	async sendPrompt(
@@ -1409,7 +1393,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		let sid: string;
 		try {
 			proc = await this.ensureAcpReady();
-			sid = await this.prepareSession(proc, sink);
+			({ sid, proc } = await this.prepareSession(proc, sink));
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);
 			sink.onError(`无法启动 Antigravity ACP: ${msg}。请确保已安装 agy 并完成登录。`);
@@ -1515,7 +1499,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		}
 		const run = async (): Promise<AgyCompactResult> => {
 			// 压缩前释放 ACP 会话，确保 CLI transcript 写入无锁冲突，压缩后再重新 resume
-			this.loadedSessionId = null;
+			if (this.activeSessionId) this.loadedSessions.delete(this.activeSessionId);
 			return AgyDriver.prototype.compactSession.call(this as unknown as AgyDriver, instructions);
 		};
 		this.compactingPromise = run().finally(() => {
@@ -1546,7 +1530,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				if (this.activeProcess === proc && this.pendingRpcs.has(cancelledRpcId)) {
 					this.stopPersistentProcess();
 				}
-			}, 2000);
+			}, 5000);
 			killFallback.unref?.();
 		}
 	}
