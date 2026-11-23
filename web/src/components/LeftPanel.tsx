@@ -1749,6 +1749,7 @@ export const LeftPanel = memo(function LeftPanel({
 					key: conversationOrder.key(orderScope, block.target),
 				}));
 			const serverHasMore = Boolean(projectSessionsHasMore?.[pNorm]);
+			const activeIdleCount = idleSessions.filter((s) => !isHistArch(s)).length;
 			return {
 				serverHasMore,
 				p,
@@ -1758,9 +1759,10 @@ export const LeftPanel = memo(function LeftPanel({
 				isLoadingSessions,
 				pRunningRows,
 				idleSessions,
+				activeIdleCount,
 				orderedBlocks,
 				maxVisible,
-				hasMore: !isCollapsed && (idleSessions.length > maxVisible || serverHasMore),
+				hasMore: !isCollapsed && (activeIdleCount > maxVisible || serverHasMore),
 				actuallyRunningCount,
 				unreadCount: unreadRunningCount + unreadHistoryCount,
 			};
@@ -1781,6 +1783,7 @@ export const LeftPanel = memo(function LeftPanel({
 		projectVisibleCounts,
 		projectSessionsHasMore,
 		conversationOrderVersion,
+		isHistArch,
 		ready,
 	]);
 	const sectionPlan = withDeviceGroupSection(planLeftSections(uiSections));
@@ -3160,10 +3163,10 @@ export const LeftPanel = memo(function LeftPanel({
 									transition?.kind === "cwd" ? normalizeSessionPathKey(transition.target) : null;
 								const q = filterText.trim().toLowerCase();
 								const views = projectTreeModel.map((m) => {
-									// 钉住的行不受 maxVisible 截断：它常驻，翻页也不能把它藏起来。
+									// 钉住的行与已归档行不占用未归档的 maxVisible 展示配额，避免归档后主列表条数变少。
 									const visibleIdle = new Set([
-										...m.idleSessions.slice(0, m.maxVisible),
-										...m.idleSessions.filter((s) => s.pinned),
+										...m.idleSessions.filter((s) => !isHistArch(s)).slice(0, m.maxVisible),
+										...m.idleSessions.filter((s) => s.pinned || isHistArch(s)),
 									]);
 									const visibleModel = {
 										...m,
@@ -3212,6 +3215,7 @@ export const LeftPanel = memo(function LeftPanel({
 										isLoadingSessions,
 										pRunningRows,
 										idleSessions,
+										activeIdleCount,
 										orderedBlocks,
 										maxVisible,
 										hasMore,
@@ -3551,9 +3555,9 @@ export const LeftPanel = memo(function LeftPanel({
 																			...prev,
 																			[pNorm]: nextVisible,
 																		}));
-																		if (serverHasMore && nextVisible >= idleSessions.length) {
+																		if (serverHasMore && nextVisible >= activeIdleCount) {
 																			// 多要一页当本地余量；服务端按这个数决定解析多少个文件
-																			const limit = Math.max(SESSION_LIST_FIRST_PAGE, nextVisible + SESSION_ROWS_STEP);
+																			const limit = Math.max(SESSION_LIST_FIRST_PAGE, nextVisible + SESSION_ROWS_STEP + archivedBlocks.length);
 																			requestSessions({ type: "list_sessions", path: p.path, limit });
 																		}
 																	}}
@@ -3563,8 +3567,8 @@ export const LeftPanel = memo(function LeftPanel({
 																			? t("loadingSessions")
 																			: t("lpShowMore", {
 																					n:
-																						idleSessions.length > maxVisible
-																							? `${idleSessions.length - maxVisible}${serverHasMore ? "+" : ""}`
+																						activeIdleCount > maxVisible
+																							? `${activeIdleCount - maxVisible}${serverHasMore ? "+" : ""}`
 																							: "…",
 																				})}
 																	</span>
