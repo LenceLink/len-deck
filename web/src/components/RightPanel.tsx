@@ -16,6 +16,7 @@ import {
 	FiLink,
 	FiMaximize2,
 	FiMonitor,
+	FiRefreshCw,
 	FiSearch,
 	FiX,
 } from "react-icons/fi";
@@ -1179,6 +1180,14 @@ export const RightPanel = memo(function RightPanel({
 														<FiSearch />
 													</TipButton>
 													<HintTip text={t("filesHelp")} />
+													<TipButton
+														className="crumb"
+														tip={t("fileRefresh")}
+														aria-label={t("fileRefresh")}
+														onClick={refreshList}
+													>
+														<FiRefreshCw />
+													</TipButton>
 													{workspaceRoots.length > 0 && (
 														<div className="root-picker">
 															<button
