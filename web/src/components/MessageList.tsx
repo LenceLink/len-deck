@@ -1743,7 +1743,7 @@ export function MessageList({
 		let activeUserId: string | null = null;
 		for (let i = 0; i < clusteredItems.length; i++) {
 			const it = clusteredItems[i];
-			if (it.type === "message" && it.message.role === "user") {
+			if (it.type === "single" && it.message.role === "user") {
 				activeUserId = it.message.id;
 				lastIdxByUserMsgId.set(activeUserId, i);
 			} else if (activeUserId) {
