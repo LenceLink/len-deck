@@ -492,7 +492,13 @@ export function TurnReviewDrawer({
 							const { base, dir } = splitDirAndBase(fullPath);
 							return (
 								<div key={key} className={`turn-review-file-card ${file.reverted ? "reverted" : ""}`}>
-									<div className="turn-review-file-head" onClick={() => toggleFile(key)}>
+									<div
+										className="turn-review-file-head"
+										onClick={() => {
+											if (window.getSelection()?.toString()) return;
+											toggleFile(key);
+										}}
+									>
 										<span className="turn-review-caret">{isOpen ? "▾" : "▸"}</span>
 										<span className={`turn-diff-status-dot status-${file.status}`}>
 											{file.status === "added" ? "A" : file.status === "deleted" ? "D" : "M"}

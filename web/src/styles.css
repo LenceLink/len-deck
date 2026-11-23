@@ -41234,6 +41234,8 @@
 	flex-direction: column;
 	min-width: 0;
 	flex: 1;
+	user-select: text;
+	cursor: text;
 }
 .turn-review-file-base {
 	font-family: var(--font-mono);
