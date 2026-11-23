@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { syncModelDraft } from "../model-config-sync";
+import { appConfirm } from "./AppDialog";
 import {
 	FiActivity,
 	FiCheck,
@@ -1065,25 +1066,26 @@ export function ModelConfigModal({
 		appSend({ type: "list_provider_keys" });
 	};
 
-	const removeKey = (providerId: string, keyName: string) => {
-		if (!window.confirm(t("removeKeyConfirm"))) return;
+	const removeKey = async (providerId: string, keyName: string) => {
+		if (!(await appConfirm(t("removeKeyConfirm"), { danger: true }))) return;
 		appSend({ type: "remove_provider_key", provider: providerId, keyName });
 		appSend({ type: "list_provider_keys" });
 	};
 
-	const clearBuiltinKey = (id: string) => {
-		if (window.confirm(t("clearKeyConfirm", { id }))) {
+	const clearBuiltinKey = async (id: string) => {
+		if (await appConfirm(t("clearKeyConfirm", { id }), { danger: true })) {
 			appSend({ type: "clear_provider_api_key", provider: id });
 		}
 	};
 
-	const removeProvider = (p: UiProviderConfig) => {
+	const removeProvider = async (p: UiProviderConfig) => {
 		if (
-			window.confirm(
+			await appConfirm(
 				t("deleteProviderConfirm", {
 					id: p.providerId,
 					n: p.models.length,
 				}),
+				{ danger: true },
 			)
 		) {
 			appSend({ type: "delete_model_config", providerId: p.providerId });

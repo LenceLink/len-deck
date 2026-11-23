@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { appConfirm } from "./AppDialog";
 import {
 	FiCheck,
 	FiCopy,
@@ -418,7 +419,7 @@ export function DeviceCenter({
 		if (
 			!captured?.deviceId ||
 			action.current ||
-			!window.confirm(t("deviceHubDisconnectConfirm", { name: captured.name }))
+			!(await appConfirm(t("deviceHubDisconnectConfirm", { name: captured.name }), { danger: true }))
 		)
 			return;
 		const token = ++generation.current;
@@ -443,7 +444,7 @@ export function DeviceCenter({
 	}
 	async function handleUpgradeHub() {
 		if (hubUpgradeActive.current || busy || !bound || !status?.hubUrl) return;
-		if (!window.confirm(t("deviceHubConfirmUpgrade"))) return;
+		if (!(await appConfirm(t("deviceHubConfirmUpgrade")))) return;
 		const token = generation.current;
 		hubUpgradeActive.current = true;
 		setHubUpgrading(true);

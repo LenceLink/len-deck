@@ -5,6 +5,7 @@
  */
 import { useMemo, useState, useRef, useEffect } from "react";
 import { createPortal } from "react-dom";
+import { appConfirm } from "../AppDialog";
 import { useT } from "../../i18n";
 import { useFloatingPanel } from "../../use-floating-panel";
 import type { CanvasCustomCard, CanvasGraph, CanvasGraphSummary, CanvasNodeRole } from "../../types";
@@ -150,9 +151,11 @@ export function CanvasToolbar({
 		setCreateValue("");
 	};
 
-	const handleDeleteCurrentGraph = () => {
+	const handleDeleteCurrentGraph = async () => {
 		if (graphList.length <= 1) return; // 至少保留一个工程
-		const confirmed = window.confirm(t("canvas.toolbar.deleteProjectConfirm", { name: graph.name }));
+		const confirmed = await appConfirm(t("canvas.toolbar.deleteProjectConfirm", { name: graph.name }), {
+			danger: true,
+		});
 		if (confirmed) {
 			onDeleteGraph(graph.id);
 		}

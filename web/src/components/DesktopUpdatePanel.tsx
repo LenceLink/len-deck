@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { appConfirm } from "./AppDialog";
 import { Markdown } from "./Markdown";
 import { formatSize } from "../format-bytes";
 import { useT } from "../i18n";
@@ -193,7 +194,7 @@ function MsiQuitInstallSection({ updater }: { updater: DesktopUpdaterController 
 					type="button"
 					className="dd-refresh"
 					onClick={async () => {
-						if (!window.confirm(t("msiQuitInstallConfirm"))) return;
+						if (!(await appConfirm(t("msiQuitInstallConfirm")))) return;
 						setError(null);
 						const result = await updater.installLocalMsi();
 						if (result.cancelled) return;

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { appConfirm } from "./AppDialog";
 import {
 	FiDownload,
 	FiExternalLink,
@@ -288,7 +289,7 @@ export function PresetShareModal({
 		);
 	}, [entries, query]);
 
-	const installPlugin = (dependency: UiPresetPluginDependency) => {
+	const installPlugin = async (dependency: UiPresetPluginDependency) => {
 		if (
 			!dependency.source ||
 			plugins.some((p) => p.id === dependency.id) ||
@@ -297,7 +298,7 @@ export function PresetShareModal({
 		)
 			return;
 		if (
-			!window.confirm(t("presetPluginsConfirm", { name: dependency.name || dependency.id, source: dependency.source }))
+			!(await appConfirm(t("presetPluginsConfirm", { name: dependency.name || dependency.id, source: dependency.source })))
 		)
 			return;
 		installLocks.current.add(dependency.id);

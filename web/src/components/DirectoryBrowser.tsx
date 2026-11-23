@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { appConfirm } from "./AppDialog";
 import { createPortal } from "react-dom";
 import { useEscapeKey } from "../shortcut-stack";
 import {
@@ -822,9 +823,9 @@ export function DirectoryBrowser({
 													type="button"
 													className="cwd-ssh-profile-del"
 													title={t("delete")}
-													onClick={(e) => {
+													onClick={async (e) => {
 														e.stopPropagation();
-														if (confirm(t("sshDeleteProfileConfirm"))) {
+														if (await appConfirm(t("sshDeleteProfileConfirm"), { danger: true })) {
 															deleteRemoteProfile(p.name);
 															setProfiles((prev) => prev.filter((item) => item.name !== p.name));
 														}

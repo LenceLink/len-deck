@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { appConfirm } from "./AppDialog";
 import {
 	FiPlus,
 	FiCopy,
@@ -142,7 +143,7 @@ export function GroupWebhooks({ roomId, disabled = false }: GroupWebhooksProps) 
 	};
 
 	const handleDelete = async (id: string) => {
-		if (!window.confirm(t("groupWebhooksDeleteConfirm"))) return;
+		if (!(await appConfirm(t("groupWebhooksDeleteConfirm"), { danger: true }))) return;
 		try {
 			await requestJson(
 				`/api/device-center/rooms/${encodeURIComponent(roomId)}/webhooks/${encodeURIComponent(id)}/delete`,
@@ -158,7 +159,7 @@ export function GroupWebhooks({ roomId, disabled = false }: GroupWebhooksProps) 
 	};
 
 	const handleRegenerateToken = async (id: string) => {
-		if (!window.confirm(t("groupWebhooksRegenerateConfirm"))) {
+		if (!(await appConfirm(t("groupWebhooksRegenerateConfirm"), { danger: true }))) {
 			return;
 		}
 		try {

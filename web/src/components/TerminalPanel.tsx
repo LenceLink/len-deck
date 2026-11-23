@@ -9,6 +9,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { randomUuid } from "../uuid";
+import { appPrompt } from "./AppDialog";
 import {
 	FiChevronDown,
 	FiChevronUp,
@@ -281,7 +282,7 @@ export function TerminalPanel({
 				return;
 			}
 		} catch {}
-		const manual = window.prompt("粘贴文本到终端");
+		const manual = await appPrompt("粘贴文本到终端");
 		if (manual) sendTermKey(manual);
 	};
 

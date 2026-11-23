@@ -19,6 +19,7 @@ import { MessageList } from "./components/MessageList";
 import { ChatInput } from "./components/ChatInput";
 import { GoalBar } from "./components/GoalBar";
 import { SandboxModal } from "./components/SandboxModal";
+import { AppDialogHost, appConfirm } from "./components/AppDialog";
 import { ProjectPickerHost } from "./components/ProjectPickerHost";
 import { DesktopSplitResizer } from "./components/DesktopSplitResizer";
 import { WorktreeView, useWorktreeRefresh } from "./components/WorktreeBanner";
@@ -3062,10 +3063,10 @@ export function App() {
 																	type="button"
 																	className="sandbox-banner-btn"
 																	title={t("sandboxActionResetTip")}
-																	onClick={() => {
+																	onClick={async () => {
 																		const sbx = chat.state?.sandbox;
 																		if (!sbx) return;
-																		if (window.confirm(t("sandboxActionResetConfirm", { name: sbx.name }))) {
+																		if (await appConfirm(t("sandboxActionResetConfirm", { name: sbx.name }), { danger: true })) {
 																			send({ type: "reset_sandbox", path: sbx.path });
 																		}
 																	}}
@@ -3076,10 +3077,10 @@ export function App() {
 																	type="button"
 																	className="sandbox-banner-btn danger"
 																	title={t("sandboxActionDestroyTip")}
-																	onClick={() => {
+																	onClick={async () => {
 																		const sbx = chat.state?.sandbox;
 																		if (!sbx) return;
-																		if (window.confirm(t("sandboxActionDestroyConfirm", { name: sbx.name }))) {
+																		if (await appConfirm(t("sandboxActionDestroyConfirm", { name: sbx.name }), { danger: true })) {
 																			send({ type: "destroy_sandbox", path: sbx.path });
 																		}
 																	}}
@@ -4004,6 +4005,7 @@ export function App() {
 			/>
 			<DesktopSplitResizer />
 			<BannerContainer />
+			<AppDialogHost />
 		</div>
 	);
 }

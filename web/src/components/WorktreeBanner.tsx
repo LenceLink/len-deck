@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { appConfirm } from "./AppDialog";
 import { FiArrowLeft, FiGitBranch, FiRefreshCw, FiTrash2 } from "react-icons/fi";
 import type { WorktreeInfo } from "../types";
 import { useT } from "../i18n";
@@ -103,8 +104,9 @@ export function WorktreeView({
 									<button
 										type="button"
 										className="btn danger"
-										onClick={() => {
-											if (window.confirm(t("worktreeActionRemoveConfirm", { path: row.path }))) onRemove(row.path);
+										onClick={async () => {
+											if (await appConfirm(t("worktreeActionRemoveConfirm", { path: row.path }), { danger: true }))
+												onRemove(row.path);
 										}}
 									>
 										<FiTrash2 />

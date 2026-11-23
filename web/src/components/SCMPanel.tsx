@@ -8,6 +8,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { appAlert, appConfirm, appPrompt } from "./AppDialog";
 import {
 	FiArrowDown,
 	FiArrowUp,
@@ -698,10 +699,12 @@ export function ScmPanel({
 	}, [notRepo, runGitCommand]);
 
 	const handleDiscard = useCallback(
-		(f: ScmFile) => {
+		async (f: ScmFile) => {
 			if (notRepo) return;
 			const untracked = scmFileKind(f) === "untracked";
-			const ok = window.confirm(t(untracked ? "scmDiscardUntrackedConfirm" : "scmDiscardConfirm", { path: f.path }));
+			const ok = await appConfirm(t(untracked ? "scmDiscardUntrackedConfirm" : "scmDiscardConfirm", { path: f.path }), {
+				danger: true,
+			});
 			if (!ok) return;
 			if (untracked) {
 				runGitCommand("rm", `rm -rf -- ${quotePath(f.path)}`);
@@ -730,15 +733,19 @@ export function ScmPanel({
 	);
 
 	const deleteBranch = useCallback(
-		(name: string, force: boolean) => {
+		async (name: string, force: boolean) => {
 			if (!name || notRepo) return;
 			if (status && !status.detached && name === status.branch) {
-				window.alert(t("scmBranchDeleteCurrent"));
+				await appAlert(t("scmBranchDeleteCurrent"));
 				return;
 			}
-			if (!window.confirm(force ? t("scmBranchForceDeleteConfirm1", { name }) : t("scmBranchDeleteConfirm", { name })))
+			if (
+				!(await appConfirm(force ? t("scmBranchForceDeleteConfirm1", { name }) : t("scmBranchDeleteConfirm", { name }), {
+					danger: true,
+				}))
+			)
 				return;
-			if (force && !window.confirm(t("scmBranchForceDeleteConfirm2", { name }))) return;
+			if (force && !(await appConfirm(t("scmBranchForceDeleteConfirm2", { name }), { danger: true }))) return;
 			setBranchMenuOpen(false);
 			runGitCommand("git branch", `git branch ${force ? "-D" : "-d"} ${name}`);
 		},
@@ -859,12 +866,12 @@ export function ScmPanel({
 	}, [notRepo, runGitCapture]);
 
 	const handleStashSave = useCallback(
-		(includeUntracked = false) => {
+		async (includeUntracked = false) => {
 			if (notRepo) return;
-			const msg = window.prompt(t("scmStashMsgPrompt"), "");
+			const msg = await appPrompt(t("scmStashMsgPrompt"), "");
 			if (msg === null) return;
 			const scope = includeUntracked ? t("scmStashScopeUntracked") : "";
-			if (!window.confirm(t("scmStashSaveConfirm", { scope }))) return;
+			if (!(await appConfirm(t("scmStashSaveConfirm", { scope })))) return;
 			const trimmed = msg.trim();
 			const escaped = trimmed.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/`/g, "\\`").replace(/\$/g, "\\$");
 			const parts = ["git stash push"];
@@ -877,27 +884,27 @@ export function ScmPanel({
 	);
 
 	const handleStashPopWithRef = useCallback(
-		(ref: string) => {
+		async (ref: string) => {
 			if (notRepo) return;
-			if (!window.confirm(t("scmStashPopConfirm", { ref }))) return;
+			if (!(await appConfirm(t("scmStashPopConfirm", { ref })))) return;
 			runGitCommand("git stash", `git stash pop '${ref}'`);
 		},
 		[notRepo, runGitCommand, t],
 	);
 
 	const handleStashApplyWithRef = useCallback(
-		(ref: string) => {
+		async (ref: string) => {
 			if (notRepo) return;
-			if (!window.confirm(t("scmStashApplyConfirm", { ref }))) return;
+			if (!(await appConfirm(t("scmStashApplyConfirm", { ref })))) return;
 			runGitCommand("git stash", `git stash apply '${ref}'`);
 		},
 		[notRepo, runGitCommand, t],
 	);
 
 	const handleStashDropWithRef = useCallback(
-		(ref: string) => {
+		async (ref: string) => {
 			if (notRepo) return;
-			if (!window.confirm(t("scmStashDropConfirm", { ref }))) return;
+			if (!(await appConfirm(t("scmStashDropConfirm", { ref }), { danger: true }))) return;
 			runGitCommand("git stash", `git stash drop '${ref}'`);
 		},
 		[notRepo, runGitCommand, t],
@@ -911,66 +918,66 @@ export function ScmPanel({
 
 	const handleDiscardSelected = useCallback(() => {
 		if (!selected) return;
-		handleDiscard(selected);
+		void handleDiscard(selected);
 	}, [selected, handleDiscard]);
 
-	const handleCreateTag = useCallback(() => {
+	const handleCreateTag = useCallback(async () => {
 		if (notRepo) return;
-		const name = (window.prompt(t("scmTagCreatePrompt"), "") ?? "").trim();
+		const name = ((await appPrompt(t("scmTagCreatePrompt"), "")) ?? "").trim();
 		if (!name) return;
 		if (!isValidBranchName(name)) {
-			window.alert(t("scmTagInvalid"));
+			await appAlert(t("scmTagInvalid"));
 			return;
 		}
-		if (!window.confirm(t("scmTagCreateConfirm", { name }))) return;
+		if (!(await appConfirm(t("scmTagCreateConfirm", { name })))) return;
 		runGitCommand("git tag", `git tag ${name}`);
 	}, [notRepo, runGitCommand, t]);
 
-	const handlePushTags = useCallback(() => {
+	const handlePushTags = useCallback(async () => {
 		if (notRepo) return;
-		if (!window.confirm(t("scmTagPushConfirm"))) return;
+		if (!(await appConfirm(t("scmTagPushConfirm")))) return;
 		runGitCommand("git push", "git push --tags");
 	}, [notRepo, runGitCommand, t]);
 
-	const handleAmend = useCallback(() => {
+	const handleAmend = useCallback(async () => {
 		if (notRepo) return;
 		const msg = commitMsg.trim();
 		if (msg) {
-			if (!window.confirm(t("scmAmendConfirmWithMsg"))) return;
+			if (!(await appConfirm(t("scmAmendConfirmWithMsg")))) return;
 			const escaped = msg.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/`/g, "\\`").replace(/\$/g, "\\$");
 			runGitCommand("git commit", `git add -A && git commit --amend -m "${escaped}"`);
 			setCommitHistory(rememberCommitMessage(msg));
 			setCommitMsg("");
 			recallRef.current = COMMIT_RECALL_INITIAL;
 		} else {
-			if (!window.confirm(t("scmAmendConfirmNoMsg"))) return;
+			if (!(await appConfirm(t("scmAmendConfirmNoMsg")))) return;
 			runGitCommand("git commit", "git add -A && git commit --amend --no-edit");
 		}
 	}, [notRepo, commitMsg, runGitCommand, t]);
 
-	const handleBranchCreate = useCallback(() => {
+	const handleBranchCreate = useCallback(async () => {
 		if (notRepo) return;
-		const name = (window.prompt(t("scmBranchNewPrompt"), "") ?? "").trim();
+		const name = ((await appPrompt(t("scmBranchNewPrompt"), "")) ?? "").trim();
 		if (!name) return;
 		if (!isValidBranchName(name)) {
-			window.alert(t("scmBranchInvalid"));
+			await appAlert(t("scmBranchInvalid"));
 			return;
 		}
-		if (!window.confirm(t("scmBranchCreateConfirm", { name }))) return;
+		if (!(await appConfirm(t("scmBranchCreateConfirm", { name })))) return;
 		runGitCommand("git checkout", `git checkout -b ${name}`);
 	}, [notRepo, runGitCommand, t]);
 
-	const handleBranchRename = useCallback(() => {
+	const handleBranchRename = useCallback(async () => {
 		if (notRepo || !status || status.detached) return;
 		const cur = status.branch;
 		if (!cur) return;
-		const next = (window.prompt(t("scmBranchRenamePrompt", { name: cur }), cur) ?? "").trim();
+		const next = ((await appPrompt(t("scmBranchRenamePrompt", { name: cur }), cur)) ?? "").trim();
 		if (!next || next === cur) return;
 		if (!isValidBranchName(next)) {
-			window.alert(t("scmBranchInvalid"));
+			await appAlert(t("scmBranchInvalid"));
 			return;
 		}
-		if (!window.confirm(t("scmBranchRenameConfirm", { old: cur, new: next }))) return;
+		if (!(await appConfirm(t("scmBranchRenameConfirm", { old: cur, new: next })))) return;
 		runGitCommand("git branch", `git branch -m ${next}`);
 	}, [notRepo, status, runGitCommand, t]);
 

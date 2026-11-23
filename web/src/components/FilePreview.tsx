@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
+import { appConfirm } from "./AppDialog";
 import {
 	FiCheck,
 	FiCode,
@@ -227,9 +228,9 @@ export function FilePreview({
 		}
 	};
 
-	const toggleEditing = () => {
+	const toggleEditing = async () => {
 		if (editing) {
-			if (draft !== (loaded?.text ?? "") && !window.confirm(t("discardFileChanges"))) {
+			if (draft !== (loaded?.text ?? "") && !(await appConfirm(t("discardFileChanges"), { danger: true }))) {
 				return;
 			}
 			cancelEditing();
@@ -258,8 +259,8 @@ export function FilePreview({
 		}, 5000);
 	};
 
-	const handleClose = () => {
-		if (editing && draft !== (loaded?.text ?? "") && !window.confirm(t("discardFileChanges"))) {
+	const handleClose = async () => {
+		if (editing && draft !== (loaded?.text ?? "") && !(await appConfirm(t("discardFileChanges"), { danger: true }))) {
 			return;
 		}
 		onClose();

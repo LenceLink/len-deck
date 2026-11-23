@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { appConfirm } from "./AppDialog";
 import {
 	FiCheckCircle,
 	FiClock,
@@ -49,8 +50,8 @@ export function PlanBoard({ plan }: PlanBoardProps) {
 
 	const activeStep = steps.find((s) => s.id === plan.activeStepId) ?? steps.find((s) => s.status === "in_progress");
 
-	const handleClearPlan = () => {
-		if (window.confirm(t("planBoardClearConfirm"))) {
+	const handleClearPlan = async () => {
+		if (await appConfirm(t("planBoardClearConfirm"), { danger: true })) {
 			appSend({
 				type: "plan_update",
 				steps: [],

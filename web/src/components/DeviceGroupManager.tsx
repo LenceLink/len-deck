@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { appConfirm } from "./AppDialog";
 import { createPortal } from "react-dom";
 import { FiCheck, FiEdit2, FiMessageSquare, FiPlus, FiRefreshCw, FiTrash2, FiUsers, FiX } from "react-icons/fi";
 import { requestJson } from "../api-client";
@@ -219,7 +220,7 @@ function DeviceGroupManagerContent() {
 
 	async function handleDelete(room: Room) {
 		if (busy) return;
-		if (!window.confirm(t("deviceGroupManagerDeleteConfirm", { name: room.name }))) {
+		if (!(await appConfirm(t("deviceGroupManagerDeleteConfirm", { name: room.name }), { danger: true }))) {
 			return;
 		}
 		setBusy(true);

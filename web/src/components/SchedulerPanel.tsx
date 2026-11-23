@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { appConfirm } from "./AppDialog";
 import {
 	FiActivity,
 	FiCheck,
@@ -417,8 +418,8 @@ export function SchedulerPanel({ tasks, cwd, models }: SchedulerPanelProps) {
 									type="button"
 									className="btn"
 									title={t("schedulerDelete")}
-									onClick={() => {
-										if (window.confirm(t("schedulerConfirmDelete", { name: task.name })))
+									onClick={async () => {
+										if (await appConfirm(t("schedulerConfirmDelete", { name: task.name }), { danger: true }))
 											appSend({ type: "schedule_delete", id: task.id });
 									}}
 								>

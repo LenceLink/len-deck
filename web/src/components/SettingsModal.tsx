@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { appConfirm } from "./AppDialog";
 import { ENGINE_CATALOG } from "../../../server/engine-catalog";
 import {
 	FiAlertTriangle,
@@ -5705,8 +5706,8 @@ function LoadedSettingsModal({
 																	type="button"
 																	className="set-uninstall"
 																	title={t("dshPatchDeleteConfirm")}
-																	onClick={() => {
-																		if (window.confirm(t("dshPatchDeleteConfirm"))) {
+																	onClick={async () => {
+																		if (await appConfirm(t("dshPatchDeleteConfirm"), { danger: true })) {
 																			appSend({ type: "dsh_patch_delete", name: f.name });
 																		}
 																	}}

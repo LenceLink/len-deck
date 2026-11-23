@@ -1,4 +1,5 @@
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { appConfirm } from "./AppDialog";
 import {
 	FiCheck,
 	FiChevronDown,
@@ -594,10 +595,10 @@ export const RightPanel = memo(function RightPanel({
 		/>
 	);
 
-	const deleteTarget = useCallback(() => {
+	const deleteTarget = useCallback(async () => {
 		const tg = fileMenuRef.current?.target;
 		if (!tg || tg.kind === "list" || isProtectedRoot(tg.id)) return;
-		if (!window.confirm(t("fileDeleteConfirm", { name: tg.label }))) return;
+		if (!(await appConfirm(t("fileDeleteConfirm", { name: tg.label }), { danger: true }))) return;
 		if (clipboard?.src === tg.id) setClipboard(null);
 		if (renamingPath === tg.id) setRenamingPath(null);
 		panelSend({ type: "file_delete", path: tg.id });

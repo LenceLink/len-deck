@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { UiState } from "../types";
-import { isZhLocale } from "../i18n";
+import { isZhLocale, useI18n } from "../i18n";
 import { formatTokens } from "../format-tokens";
 import { formatCostDisplay } from "../cost-format";
 import { cacheMetrics } from "../cache-stats";
@@ -28,7 +28,8 @@ export function CostUsage({
 	children: ReactNode;
 }) {
 	const id = useId();
-	const zh = isZhLocale();
+	const { locale } = useI18n();
+	const zh = isZhLocale(locale);
 	const anchor = useRef<HTMLButtonElement>(null);
 	const [open, setOpen] = useState(false);
 	const { panelRef, style, measure } = useFloatingPanel({

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { appConfirm } from "./AppDialog";
 import { appUrl } from "../base-url";
 import { withToken } from "../auth-token";
 import { useT } from "../i18n";
@@ -620,8 +621,8 @@ export function LocalBots({
 										className="dc-button is-danger"
 										type="button"
 										disabled={busy}
-										onClick={() => {
-											if (window.confirm(t("localBotDeleteConfirm"))) void mutate(true);
+										onClick={async () => {
+											if (await appConfirm(t("localBotDeleteConfirm"), { danger: true })) void mutate(true);
 										}}
 									>
 										{t("localBotDelete")}

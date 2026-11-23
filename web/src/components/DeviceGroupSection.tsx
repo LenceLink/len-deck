@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { appConfirm } from "./AppDialog";
 import { FiChevronDown, FiChevronUp, FiPlus, FiUsers } from "react-icons/fi";
 import { requestJson } from "../api-client";
 import { DeviceGroupMembers } from "./DeviceGroupMembers";
@@ -242,8 +243,8 @@ export function DeviceGroupSection({
 
 	const mutate = async (room: SidebarDeviceGroup, action: "rename" | "clear" | "delete") => {
 		if (mutationRef.current) return;
-		if (action === "delete" && !window.confirm(t("deviceGroupSectionConfirmDelete", { name: room.name }))) return;
-		if (action === "clear" && !window.confirm(t("deviceGroupSectionConfirmClear", { name: room.name }))) return;
+		if (action === "delete" && !(await appConfirm(t("deviceGroupSectionConfirmDelete", { name: room.name }), { danger: true }))) return;
+		if (action === "clear" && !(await appConfirm(t("deviceGroupSectionConfirmClear", { name: room.name }), { danger: true }))) return;
 		const controller = new AbortController();
 		mutationRef.current = controller;
 		setBusy(true);
