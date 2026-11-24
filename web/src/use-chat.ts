@@ -13,7 +13,7 @@ import { appUrl, appWsUrl } from "./base-url";
 import { isMobileRuntime } from "./mobile-runtime";
 import { handleNativeCliEvent, resolveNativeCliControlResult } from "./native-cli-events";
 import { notifySessionSwitch } from "./composer-bridge";
-import { openFilePreview } from "./file-preview-bridge";
+import { openFilePreview, openFolderInBrowser } from "./file-preview-bridge";
 import { useT } from "./i18n";
 import type { MessageKey } from "./i18n/catalog";
 import { phoneHost } from "./phone-control";
@@ -2550,7 +2550,9 @@ export function useChat() {
 					if (msg.kind === "file") {
 						openFilePreview({ path: msg.path, name: msg.name });
 					} else if (msg.kind === "dir") {
-						window.dispatchEvent(new CustomEvent("pi-open-dir", { detail: { path: msg.path } }));
+						if (!openFolderInBrowser(msg.path)) {
+							window.dispatchEvent(new CustomEvent("pi-open-dir", { detail: { path: msg.path } }));
+						}
 					}
 					break;
 				case "models":

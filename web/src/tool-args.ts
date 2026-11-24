@@ -111,6 +111,23 @@ export function resolveToolHeadline(args: {
 				className: "toolcall-skill",
 			};
 		}
+		case "hook": {
+			let hookEvent = "";
+			if (argumentsText) {
+				try {
+					const parsed = JSON.parse(argumentsText) as { hook?: unknown };
+					if (typeof parsed?.hook === "string") hookEvent = parsed.hook.trim();
+				} catch {
+					// 忽略非 JSON 参数
+				}
+			}
+			if (!hookEvent) return null;
+			return {
+				text: hookEvent,
+				title: `Hook · ${hookEvent}`,
+				className: "toolcall-path",
+			};
+		}
 		case "delegate_task": {
 			if (!hints.agent) return null;
 			return {

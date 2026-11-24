@@ -9,7 +9,7 @@ import type { UniversalConversation, UniversalConversationStats } from "./univer
 import { cleanAgyToolOutput } from "./drivers/agy.js";
 
 const SYNC_TTL_MS = 5000;
-const SYNC_SCHEMA_VERSION = 11;
+const SYNC_SCHEMA_VERSION = 12;
 const lastSyncAt = new Map<string, number>();
 
 export interface AgyMessageUsage {
@@ -90,6 +90,58 @@ interface ConversationSummaryRow {
 }
 
 /**
+ * 提取由 Hook（如 PreInvocation / PostInvocation / PreToolUse 等）注入的 SYSTEM_MESSAGE
+ */
+export function extractHookSystemMessage(content: unknown): { hookEvent: string; message: string } | null {
+	if (typeof content !== "string" || !content.trim()) return null;
+	const match = content.match(
+		/The following system message was injected by a ([A-Za-z0-9_.-]+) hook:\s*([\s\S]*?)(?:\s*<\/SYSTEM_MESSAGE>|$)/i,
+	);
+	if (!match) return null;
+	const hookEvent = match[1].trim();
+	const message = match[2].trim();
+	if (!hookEvent || !message) return null;
+	return { hookEvent, message };
+}
+
+/**
+ * 构造 Hook 注入事件的工具调用 + 工具结果消息对，使其自然嵌入当前轮次的工作流时间线中并支持折叠查看
+ */
+function buildHookUiMessages(
+	idPrefix: string,
+	stepIdx: number,
+	hook: { hookEvent: string; message: string },
+	ts: number,
+): AgyUiMessage[] {
+	const callId = `${idPrefix}-hook-tc-${stepIdx}`;
+	const args = { hook: hook.hookEvent };
+	return [
+		{
+			id: `${idPrefix}-hook-a-${stepIdx}`,
+			role: "assistant",
+			content: [
+				{
+					type: "toolCall",
+					id: callId,
+					name: "hook",
+					arguments: args,
+					argumentsText: JSON.stringify(args, null, 2),
+				},
+			],
+			timestamp: ts,
+		},
+		{
+			id: `${idPrefix}-hook-tr-${stepIdx}`,
+			role: "toolResult",
+			toolCallId: callId,
+			content: [{ type: "text", text: hook.message }],
+			isError: false,
+			timestamp: ts,
+		},
+	];
+}
+
+/**
  * 从子代理首条 SYSTEM_MESSAGE 中提取下发给子代理的任务提示词
  */
 function extractSystemPrompt(raw: unknown): string {
@@ -140,7 +192,22 @@ function buildAgyStatsFromMessages(
 		if (typeof msg.model === "string" && msg.model.trim()) {
 			lastModel = msg.model.trim();
 		}
-		if (msg.usage) {
+		// 存在 stepUsages 时（含空响应重试步或 bili 内部子步），直接按分步明细汇总，避免重复计数或漏计前置/内部调用
+		if (Array.isArray(msg.stepUsages) && msg.stepUsages.length > 0) {
+			for (const s of msg.stepUsages) {
+				if (!s) continue;
+				const inp = s.inputTokens ?? 0;
+				const out = s.outputTokens ?? 0;
+				const cr = s.cacheReadTokens ?? 0;
+				const cw = s.cacheWriteTokens ?? 0;
+				tokens.input += inp;
+				tokens.output += out;
+				tokens.cacheRead += cr;
+				tokens.cacheWrite += cw;
+				const stepCtx = inp + cr + cw + out;
+				if (stepCtx > 0) lastCtxTokens = stepCtx;
+			}
+		} else if (msg.usage) {
 			const inp = msg.usage.inputTokens ?? 0;
 			const out = msg.usage.outputTokens ?? 0;
 			const cr = msg.usage.cacheReadTokens ?? 0;
@@ -152,18 +219,8 @@ function buildAgyStatsFromMessages(
 			const turnCtx = inp + cr + cw + out;
 			if (turnCtx > 0) lastCtxTokens = turnCtx;
 		}
-		// 外部会话融合 bili 多轮内部子请求后，将未被 agy 记入 msg.usage 的 bili 子步一并计入会累计统计
-		if (Array.isArray(msg.stepUsages) && msg.stepUsages.length > 0) {
-			for (const s of msg.stepUsages) {
-				if (s?.source !== "bili") continue;
-				tokens.input += s.inputTokens ?? 0;
-				tokens.output += s.outputTokens ?? 0;
-				tokens.cacheRead += s.cacheReadTokens ?? 0;
-				tokens.cacheWrite += s.cacheWriteTokens ?? 0;
-			}
-		}
 	}
-	tokens.total = tokens.input + tokens.output;
+	tokens.total = tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite;
 	const prevWin = existingStats?.contextUsage?.contextWindow ?? null;
 	const prevPct =
 		lastCtxTokens !== null && prevWin && prevWin > 0
@@ -238,6 +295,8 @@ function parseTranscriptWithWatermark(convId: string): { messages: AgyUiMessage[
 	if (steps.length === 0) return { messages: [], maxStepIndex: -1 };
 	const messages: AgyUiMessage[] = [];
 	const pendingToolCallIds: string[] = [];
+	// 暂存本轮内空输出报错但已产生 token 消耗的 PLANNER_RESPONSE，挂载到后续助手消息的 stepUsages 中避免用量蒸发
+	const pendingEmptyUsageSteps: AgyTurnStepUsage[] = [];
 	let maxStepIndex = -1;
 	for (const step of steps) {
 		const ts = step.created_at ? Date.parse(step.created_at) || Date.now() : Date.now();
@@ -247,6 +306,7 @@ function parseTranscriptWithWatermark(convId: string): { messages: AgyUiMessage[
 		}
 		if (step.type === "USER_INPUT") {
 			pendingToolCallIds.length = 0;
+			pendingEmptyUsageSteps.length = 0;
 			const text = extractUserPrompt(step.content);
 			if (!text) continue;
 			messages.push({
@@ -265,6 +325,11 @@ function parseTranscriptWithWatermark(convId: string): { messages: AgyUiMessage[
 				content: [{ type: "text", text }],
 				timestamp: ts,
 			});
+		} else if (step.type === "SYSTEM_MESSAGE") {
+			const hook = extractHookSystemMessage(step.content);
+			if (hook) {
+				messages.push(...buildHookUiMessages("agy", stepIdx, hook, ts));
+			}
 		} else if (step.type === "PLANNER_RESPONSE") {
 			const blocks: UiContentBlock[] = [];
 			if (typeof step.thinking === "string" && step.thinking.trim()) {
@@ -290,9 +355,27 @@ function parseTranscriptWithWatermark(convId: string): { messages: AgyUiMessage[
 					}
 				}
 			}
+			const stepUsage = extractAgyStepUsage(step);
 			if (blocks.length > 0) {
-				const stepUsage = extractAgyStepUsage(step);
 				const stepModel = typeof step.model === "string" && step.model.trim() ? step.model.trim() : undefined;
+				let stepUsages: AgyTurnStepUsage[] | undefined;
+				if (pendingEmptyUsageSteps.length > 0) {
+					const toolNames = Array.isArray(step.tool_calls)
+						? step.tool_calls.map((tc) => (tc?.name ? String(tc.name) : "")).filter(Boolean)
+						: [];
+					const currentLabel = formatStepToolLabel(toolNames, "回复");
+					const currentStep: AgyTurnStepUsage | null = stepUsage
+						? {
+								label: currentLabel,
+								inputTokens: stepUsage.inputTokens ?? 0,
+								outputTokens: stepUsage.outputTokens ?? 0,
+								cacheReadTokens: stepUsage.cacheReadTokens ?? 0,
+								cacheWriteTokens: stepUsage.cacheWriteTokens ?? 0,
+							}
+						: null;
+					stepUsages = currentStep ? [...pendingEmptyUsageSteps, currentStep] : [...pendingEmptyUsageSteps];
+					pendingEmptyUsageSteps.length = 0;
+				}
 				messages.push({
 					id: `agy-a-${stepIdx}`,
 					role: "assistant",
@@ -300,7 +383,23 @@ function parseTranscriptWithWatermark(convId: string): { messages: AgyUiMessage[
 					timestamp: ts,
 					...(stepModel ? { model: stepModel } : {}),
 					...(stepUsage ? { usage: stepUsage } : {}),
+					...(stepUsages && stepUsages.length > 0 ? { stepUsages } : {}),
 				});
+			} else if (stepUsage) {
+				const totalTok =
+					(stepUsage.inputTokens ?? 0) +
+					(stepUsage.cacheReadTokens ?? 0) +
+					(stepUsage.cacheWriteTokens ?? 0) +
+					(stepUsage.outputTokens ?? 0);
+				if (totalTok > 0) {
+					pendingEmptyUsageSteps.push({
+						label: "空响应/重试",
+						inputTokens: stepUsage.inputTokens ?? 0,
+						outputTokens: stepUsage.outputTokens ?? 0,
+						cacheReadTokens: stepUsage.cacheReadTokens ?? 0,
+						cacheWriteTokens: stepUsage.cacheWriteTokens ?? 0,
+					});
+				}
 			}
 		} else if (step.type === "GENERIC" && pendingToolCallIds.length > 0) {
 			const callId = pendingToolCallIds.shift();
@@ -633,6 +732,10 @@ export function collectAgyWakeupMessages(
 		}
 		if (step.type === "SYSTEM_MESSAGE") {
 			pendingToolCallIds.length = 0;
+			const hook = extractHookSystemMessage(step.content);
+			if (hook) {
+				messages.push(...buildHookUiMessages("agy-wakeup", stepIdx, hook, ts));
+			}
 			continue;
 		}
 		if (step.type === "PLANNER_RESPONSE") {
@@ -1309,7 +1412,10 @@ export function applyBiliSamplesToAgyMessages(messages: AgyUiMessage[], samples:
 	let changed = false;
 	for (const msg of messages) {
 		if (!msg || msg.role !== "assistant" || !msg.usage) continue;
-		if (Array.isArray(msg.stepUsages) && msg.stepUsages.length > 0) continue;
+		const existingSteps = Array.isArray(msg.stepUsages) ? msg.stepUsages : [];
+		// 已包含 bili 子步则跳过；仅包含前置空响应步时保留前置步并继续尝试匹配尾步的 bili 多轮循环
+		if (existingSteps.some((s) => s?.source === "bili")) continue;
+		const prefixSteps = existingSteps.length > 1 ? existingSteps.slice(0, -1) : [];
 		const inputTokens = msg.usage.inputTokens ?? 0;
 		const outputTokens = msg.usage.outputTokens ?? 0;
 		const cacheReadTokens = msg.usage.cacheReadTokens ?? 0;
@@ -1335,7 +1441,7 @@ export function applyBiliSamplesToAgyMessages(messages: AgyUiMessage[], samples:
 		const tsMs = typeof msg.timestamp === "number" ? msg.timestamp : null;
 		const res = mergeBiliInternalSteps([{ step: baseStep, totalInput, tsMs }], samples, null, usedGroups);
 		if (res.stepUsages.length > 1 || (res.stepUsages.length === 1 && res.stepUsages[0].label !== baseLabel)) {
-			msg.stepUsages = res.stepUsages;
+			msg.stepUsages = prefixSteps.length > 0 ? [...prefixSteps, ...res.stepUsages] : res.stepUsages;
 			changed = true;
 		}
 	}
@@ -1413,7 +1519,11 @@ export function findAgyTurnLiveUsage(
 		const toolNames = Array.isArray(st.tool_calls)
 			? st.tool_calls.map((tc) => (tc?.name ? String(tc.name) : "")).filter(Boolean)
 			: [];
-		const label = formatStepToolLabel(toolNames, "回复");
+		const hasVisibleContent =
+			toolNames.length > 0 ||
+			(typeof st.content === "string" && st.content.trim().length > 0) ||
+			(typeof st.thinking === "string" && st.thinking.trim().length > 0);
+		const label = hasVisibleContent ? formatStepToolLabel(toolNames, "回复") : "空响应/重试";
 		const totalIn = (usage.inputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0);
 		if (totalIn > 0) {
 			const parsedTs = typeof st.created_at === "string" ? Date.parse(st.created_at) : NaN;

@@ -145,7 +145,11 @@ export function scanAtMentions(
 	return { detectedAttachments, detectedSkills };
 }
 
-export function createAttachmentUiMessages(attachments: PromptAttachment[], timestamp = Date.now()): UiMessage[] {
+export function createAttachmentUiMessages(
+	attachments: PromptAttachment[],
+	timestamp = Date.now(),
+	cwd?: string,
+): UiMessage[] {
 	const out: UiMessage[] = [];
 
 	for (const att of attachments) {
@@ -244,9 +248,13 @@ export function createAttachmentUiMessages(attachments: PromptAttachment[], time
 		if (att.path) {
 			const isLines = att.mode === "lines" && att.lines;
 			let isDir = false;
+			let size: number | undefined;
 			try {
-				if (existsSync(att.path)) {
-					isDir = statSync(att.path).isDirectory();
+				const absPath = isAbsolute(att.path) ? att.path : cwd ? resolve(cwd, att.path) : att.path;
+				if (existsSync(absPath)) {
+					const st = statSync(absPath);
+					isDir = st.isDirectory();
+					if (!isDir) size = st.size;
 				}
 			} catch {}
 			const text = isLines
@@ -266,6 +274,8 @@ export function createAttachmentUiMessages(attachments: PromptAttachment[], time
 					path: att.path,
 					mode: isLines ? "lines" : "reference",
 					isDir,
+					...(isDir ? { type: "folder" as const } : {}),
+					...(size !== undefined ? { size } : {}),
 					...(isLines ? { startLine: att.lines!.start, endLine: att.lines!.end } : {}),
 				},
 			});

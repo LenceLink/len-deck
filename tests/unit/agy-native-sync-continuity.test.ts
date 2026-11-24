@@ -9,6 +9,8 @@ import {
 	rebuildAgyConversationFromTranscript,
 } from "../../server/universal/agy-session-sync.js";
 import { UniversalSession } from "../../server/universal/universal-session.js";
+import { flushPendingAgyHookEvents } from "../../server/universal/drivers/agy-acp.js";
+import { appendFileSync, statSync } from "node:fs";
 
 function writeTranscript(homeDir: string, convId: string, steps: Array<Record<string, unknown>>): void {
 	const dir = join(homeDir, ".gemini", "antigravity-cli", "brain", convId, ".system_generated", "logs");
@@ -181,5 +183,180 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 		// 3) 再次调用（已更新指纹）：立刻跳过
 		expect(syncFn.call(fakeSession, conv, "/tmp", false)).toBe(false);
 		expect(flushed).toBe(1);
+	});
+
+	it("PreInvocation 等 Hook 注入的 SYSTEM_MESSAGE 在全量重建与增量同步中均展示为 hook 折叠卡片", () => {
+		const convId = "conv-hook-display";
+		writeTranscript(tempHome, convId, [
+			{ step_index: 1, type: "USER_INPUT", content: "<USER_REQUEST>\n测试 hook\n</USER_REQUEST>", created_at: "2026-11-24T13:30:00Z" },
+			{
+				step_index: 2,
+				source: "SYSTEM_SDK",
+				type: "SYSTEM_MESSAGE",
+				content:
+					"The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\nThe following system message was injected by a PreInvocation hook:\n【进度提醒】你已连续 4 轮纯工具调用未输出可见正文。\n</SYSTEM_MESSAGE>",
+				created_at: "2026-11-24T13:30:05Z",
+			},
+			{ step_index: 3, type: "PLANNER_RESPONSE", content: "收到，补充进度。", model: "gemini-4-neon-medium", created_at: "2026-11-24T13:30:10Z" },
+		]);
+
+		const rebuilt = rebuildAgyConversationFromTranscript(convId, "gemini-4-neon-medium", []);
+		expect(rebuilt).not.toBeNull();
+		const hookCall = rebuilt!.messages.find(
+			(m) => m.role === "assistant" && m.content.some((b) => b.type === "toolCall" && b.name === "hook"),
+		);
+		const hookRes = rebuilt!.messages.find((m) => m.role === "toolResult" && m.toolCallId === "agy-hook-tc-2");
+		expect(hookCall).toBeDefined();
+		expect(hookRes).toBeDefined();
+		expect((hookRes!.content[0] as { text?: string }).text).toContain("【进度提醒】");
+
+		const inc = collectAgyWakeupMessages(convId, 1, "gemini-4-neon-medium");
+		const incHookRes = inc.messages.find((m) => m.role === "toolResult" && m.toolCallId === "agy-wakeup-hook-tc-2");
+		expect(incHookRes).toBeDefined();
+		expect((incHookRes!.content[0] as { text?: string }).text).toContain("【进度提醒】");
+	});
+
+	it("flushPendingAgyHookEvents 仅在 pendingHookCheck 为 true 时增量尾读并按顺序透传新 Hook，不重发旧 Hook", () => {
+		const convId = "conv-hook-stream";
+		writeTranscript(tempHome, convId, [
+			{
+				step_index: 1,
+				source: "SYSTEM_SDK",
+				type: "SYSTEM_MESSAGE",
+				content:
+					"<SYSTEM_MESSAGE>\nThe following system message was injected by a PreInvocation hook:\n历史旧提醒\n</SYSTEM_MESSAGE>",
+				created_at: "2026-11-24T13:00:00Z",
+			},
+		]);
+		const transcriptPath = join(
+			tempHome,
+			".gemini",
+			"antigravity-cli",
+			"brain",
+			convId,
+			".system_generated",
+			"logs",
+			"transcript.jsonl",
+		);
+		const events: Array<{ kind: string; id: string; name?: string; output?: string }> = [];
+		const turn = {
+			transcriptPath,
+			transcriptOffset: statSync(transcriptPath).size,
+			pendingHookCheck: true,
+			seenHookSteps: new Set<number>(),
+			sink: {
+				onThinkingDelta: () => {},
+				onTextDelta: () => {},
+				onToolStart: (id: string, name: string) => events.push({ kind: "start", id, name }),
+				onToolEnd: (id: string, res: { output?: string; error?: string }) =>
+					events.push({ kind: "end", id, output: res.output }),
+				onTurnComplete: () => {},
+				onError: () => {},
+			},
+		};
+
+		// 1) 回合刚启动无新增：不误发历史旧 Hook，且复位 pendingHookCheck
+		expect(flushPendingAgyHookEvents(turn)).toBe(0);
+		expect(turn.pendingHookCheck).toBe(false);
+		expect(events.length).toBe(0);
+
+		// 2) 工具结束后 transcript 新增一条 PreInvocation Hook
+		appendFileSync(
+			transcriptPath,
+			JSON.stringify({
+				step_index: 10,
+				source: "SYSTEM_SDK",
+				type: "SYSTEM_MESSAGE",
+				content:
+					"<SYSTEM_MESSAGE>\nThe following system message was injected by a PreInvocation hook:\n【进度提醒】实时流式测试\n</SYSTEM_MESSAGE>",
+				created_at: "2026-11-24T14:20:00Z",
+			}) + "\n",
+			"utf-8",
+		);
+		// pendingHookCheck 为 false 时（正常流式吐字期间）：直接跳过
+		expect(flushPendingAgyHookEvents(turn)).toBe(0);
+		expect(events.length).toBe(0);
+
+		// onToolEnd 置 true 后：精准发射 start + end
+		turn.pendingHookCheck = true;
+		expect(flushPendingAgyHookEvents(turn)).toBe(1);
+		expect(turn.pendingHookCheck).toBe(false);
+		expect(events).toEqual([
+			{ kind: "start", id: "agy-hook-tc-10", name: "hook" },
+			{ kind: "end", id: "agy-hook-tc-10", output: "【进度提醒】实时流式测试" },
+		]);
+
+		// 3) 再次触发无新字节：不重复发射
+		turn.pendingHookCheck = true;
+		expect(flushPendingAgyHookEvents(turn)).toBe(0);
+		expect(events.length).toBe(2);
+	});
+
+	it("空输出报错但已产生 token 消耗的 PLANNER_RESPONSE 不被丢弃，且 stats.tokens.total 包含 cacheRead", () => {
+		const convId = "conv-empty-planner-usage";
+		writeTranscript(tempHome, convId, [
+			{ step_index: 1, type: "USER_INPUT", content: "<USER_REQUEST>\n检查状态\n</USER_REQUEST>", created_at: "2026-11-24T16:29:08Z" },
+			{
+				step_index: 2,
+				type: "PLANNER_RESPONSE",
+				model: "gemini-4-hydrogen-medium",
+				input_tokens: 116023,
+				cache_read_tokens: 0,
+				output_tokens: 0,
+				created_at: "2026-11-24T16:29:10Z",
+			},
+			{
+				step_index: 3,
+				type: "ERROR_MESSAGE",
+				error: "model output error: empty",
+				created_at: "2026-11-24T16:29:36Z",
+			},
+			{
+				step_index: 4,
+				type: "PLANNER_RESPONSE",
+				model: "gemini-4-hydrogen-medium",
+				input_tokens: 2512,
+				cache_read_tokens: 113580,
+				output_tokens: 343,
+				tool_calls: [{ name: "run_command", args: { CommandLine: "echo ok" } }],
+				created_at: "2026-11-24T16:29:39Z",
+			},
+			{ step_index: 5, type: "GENERIC", content: "ok", created_at: "2026-11-24T16:29:55Z" },
+			{
+				step_index: 6,
+				type: "PLANNER_RESPONSE",
+				model: "gemini-4-hydrogen-medium",
+				input_tokens: 2732,
+				cache_read_tokens: 113580,
+				output_tokens: 109,
+				content: "一切正常",
+				created_at: "2026-11-24T16:30:06Z",
+			},
+		]);
+
+		const rebuilt = rebuildAgyConversationFromTranscript(convId);
+		expect(rebuilt).not.toBeNull();
+		const firstAssistant = rebuilt!.messages.find((m) => m.role === "assistant");
+		expect(firstAssistant?.stepUsages).toHaveLength(2);
+		expect(firstAssistant?.stepUsages?.[0]).toMatchObject({
+			label: "空响应/重试",
+			inputTokens: 116023,
+			cacheReadTokens: 0,
+			outputTokens: 0,
+		});
+		expect(firstAssistant?.stepUsages?.[1]).toMatchObject({
+			label: "run_command",
+			inputTokens: 2512,
+			cacheReadTokens: 113580,
+			outputTokens: 343,
+		});
+		// 统计汇总完整保留 3 笔调用，且 total = input + output + cacheRead + cacheWrite
+		expect(rebuilt!.stats.tokens).toEqual({
+			input: 116023 + 2512 + 2732,
+			output: 343 + 109,
+			cacheRead: 113580 + 113580,
+			cacheWrite: 0,
+			total: 116023 + 2512 + 2732 + 343 + 109 + 113580 + 113580,
+		});
 	});
 });

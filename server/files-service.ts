@@ -833,6 +833,16 @@ export class FilesService {
 				rel = w.rel + hashSuffix;
 			}
 			const stat = await fs.stat(abs);
+			if (stat.isDirectory()) {
+				// 历史旧消息或误按文件打开目录时，直接转由前端打开文件面板并定位到该目录，避免卡在加载中
+				this.host.emit({
+					type: "open_path_result",
+					kind: "dir",
+					path: rel,
+					name: cleanPath.split(/[\\/]/).pop() ?? cleanPath,
+				});
+				return;
+			}
 			if (!stat.isFile()) {
 				this.host.emit({
 					type: "notice",

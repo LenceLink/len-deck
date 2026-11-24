@@ -78,6 +78,7 @@ export class UniversalAgentService implements EngineService {
 				pluginCommandsProvider: () => this.pluginCommandsProvider?.() ?? [],
 				onQuit: () => this.onQuit?.() ?? false,
 				findStreamingPeer: (cwd, convId) => this.findStreamingPeer(clientId, cwd, convId),
+				listPeerStreamingTurns: () => this.listPeerStreamingTurns(clientId),
 				notifyPeerViewers: (cwd, convId, opts) => this.notifyPeerViewers(clientId, cwd, convId, opts),
 				broadcastPeerDelta: (cwd, convId, msg) => this.broadcastPeerDelta(clientId, cwd, convId, msg),
 			});
@@ -151,13 +152,11 @@ export class UniversalAgentService implements EngineService {
 		}
 	}
 
-	/** 查找同工作目录下正在对指定 convId 进行本地流式生成的其他客户端宿主会话 */
+	/** 查找正在对指定 convId 进行本地流式生成的其他客户端宿主会话（含宿主已切去其他目录但挂在 bgTurns 里的轮次） */
 	private findStreamingPeer(sourceClientId: string, cwd: string, convId: string): UniversalSession | undefined {
 		if (!cwd || !convId) return undefined;
-		const targetCwdKey = normalizePathKey(cwd);
 		for (const [otherClientId, session] of this.sessions.entries()) {
 			if (otherClientId === sourceClientId || !session || session.isDisposed) continue;
-			if (normalizePathKey(session.currentCwd) !== targetCwdKey) continue;
 			if (session.isConvStreamingLocal(convId)) {
 				return session;
 			}
@@ -165,7 +164,17 @@ export class UniversalAgentService implements EngineService {
 		return undefined;
 	}
 
-	/** 当宿主会话产生流式状态变更或轮次结束时，同步刷新同工作目录下正在查看同一会话的其他客户端快照 */
+	/** 汇总同引擎其他客户端正在运行中的会话（供左栏跨项目显示运行中状态） */
+	private listPeerStreamingTurns(sourceClientId: string): Array<{ cwd: string; conv: UniversalConversation }> {
+		const out: Array<{ cwd: string; conv: UniversalConversation }> = [];
+		for (const [otherClientId, session] of this.sessions.entries()) {
+			if (otherClientId === sourceClientId || !session || session.isDisposed) continue;
+			out.push(...session.listLocalStreamingTurns());
+		}
+		return out;
+	}
+
+	/** 当宿主会话产生流式状态变更或轮次结束时，同步刷新同目录会话快照及跨目录客户端的运行中徽章 */
 	private notifyPeerViewers(
 		sourceClientId: string,
 		cwd: string,
@@ -176,9 +185,14 @@ export class UniversalAgentService implements EngineService {
 		const targetCwdKey = normalizePathKey(cwd);
 		for (const [otherClientId, session] of this.sessions.entries()) {
 			if (otherClientId === sourceClientId || !session || session.isDisposed) continue;
-			if (normalizePathKey(session.currentCwd) !== targetCwdKey) continue;
+			const sameCwd = normalizePathKey(session.currentCwd) === targetCwdKey;
+			if (!sameCwd && !opts?.refreshSessions) continue;
 			try {
-				session.acceptPeerConversationUpdate(cwd, convId, opts);
+				session.acceptPeerConversationUpdate(
+					cwd,
+					convId,
+					sameCwd ? opts : { refreshSessions: true },
+				);
 			} catch {}
 		}
 	}

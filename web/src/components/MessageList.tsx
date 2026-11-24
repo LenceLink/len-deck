@@ -13,7 +13,7 @@ import {
 import { flushSync, createPortal } from "react-dom";
 
 import type { CSSProperties } from "react";
-import { FiArrowDown, FiChevronDown, FiChevronRight, FiX } from "react-icons/fi";
+import { FiArrowDown, FiChevronDown, FiChevronRight, FiCornerUpLeft, FiSend, FiX } from "react-icons/fi";
 import type { ClientMessage, PromptAttachment, ToolStatus, UiMessage, UiState } from "../types";
 import { Message, asText, formatTime, roleLabel } from "./Message";
 import { Markdown } from "./Markdown";
@@ -113,7 +113,7 @@ function QueuedMessage({
 								aria-label={sendNowTip}
 								onClick={() => onSendQueuedNow(kind, text, index, id)}
 							>
-								➤
+								<FiSend aria-hidden="true" />
 							</button>
 						)}
 						{onRecallQueued && (
@@ -124,7 +124,7 @@ function QueuedMessage({
 								aria-label={t("queueRecallTip")}
 								onClick={() => onRecallQueued(kind, text, index, id)}
 							>
-								↩
+								<FiCornerUpLeft aria-hidden="true" />
 							</button>
 						)}
 						{onRemoveQueued && (
@@ -135,7 +135,7 @@ function QueuedMessage({
 								aria-label={t("queueRemoveTip")}
 								onClick={() => onRemoveQueued(kind, text, index, id)}
 							>
-								✕
+								<FiX aria-hidden="true" />
 							</button>
 						)}
 					</div>
@@ -780,31 +780,8 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 		if (cachePopOpen && !isMobileCacheSheet) cachePanelMeasure();
 	});
 
-	// 缓存命中率：进行中显示最近一次上游请求（每次调用/输出后实时刷新），结束后显示本轮全部步骤累计总缓存率
+	// 缓存命中率：无论进行中还是结束后，统一按本轮全部步骤实时累计汇总（每完成一步调用即刷新总缓存率）
 	const cacheHitRate = useMemo(() => {
-		if (isWorking) {
-			const liveUsage = validTurnTiming?.lastRequestUsage;
-			if (liveUsage) {
-				const liveMetrics = cacheMetrics({
-					input: liveUsage.inputTokens ?? 0,
-					cacheRead: liveUsage.cacheReadTokens ?? 0,
-					cacheWrite: liveUsage.cacheWriteTokens ?? 0,
-				});
-				if (liveMetrics.totalInput > 0) return liveMetrics.hitRate;
-			}
-			for (let i = msgs.length - 1; i >= 0; i--) {
-				const m = msgs[i];
-				if (m.role !== "assistant" || !m.usage) continue;
-				const metrics = cacheMetrics({
-					input: m.usage.inputTokens ?? 0,
-					cacheRead: m.usage.cacheReadTokens ?? 0,
-					cacheWrite: m.usage.cacheWriteTokens ?? 0,
-				});
-				if (metrics.totalInput > 0) return metrics.hitRate;
-			}
-			return null;
-		}
-
 		const turnUsage = validTurnTiming?.turnUsage;
 		if (turnUsage) {
 			const turnMetrics = cacheMetrics({
@@ -819,7 +796,17 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 		let totalCacheRead = 0;
 		let totalCacheWrite = 0;
 		for (const m of msgs) {
-			if (m.role !== "assistant" || !m.usage) continue;
+			if (m.role !== "assistant") continue;
+			// 存在 stepUsages 时（含 bili 内部子步与空响应重试步）按分步明细累加，与弹窗「本轮累计」口径保持一致
+			if (Array.isArray(m.stepUsages) && m.stepUsages.length > 0) {
+				for (const st of m.stepUsages) {
+					totalInput += st.inputTokens ?? 0;
+					totalCacheRead += st.cacheReadTokens ?? 0;
+					totalCacheWrite += st.cacheWriteTokens ?? 0;
+				}
+				continue;
+			}
+			if (!m.usage) continue;
 			totalInput += m.usage.inputTokens ?? 0;
 			totalCacheRead += m.usage.cacheReadTokens ?? 0;
 			totalCacheWrite += m.usage.cacheWriteTokens ?? 0;
@@ -829,8 +816,20 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 			cacheRead: totalCacheRead,
 			cacheWrite: totalCacheWrite,
 		});
-		return summedMetrics.totalInput > 0 ? summedMetrics.hitRate : null;
-	}, [isWorking, validTurnTiming?.lastRequestUsage, validTurnTiming?.turnUsage, msgs]);
+		if (summedMetrics.totalInput > 0) return summedMetrics.hitRate;
+
+		// 兜底：部分引擎在流式首步尚未写入 turnUsage / 消息 usage 时回退至最近一次请求用量
+		const liveUsage = validTurnTiming?.lastRequestUsage;
+		if (liveUsage) {
+			const liveMetrics = cacheMetrics({
+				input: liveUsage.inputTokens ?? 0,
+				cacheRead: liveUsage.cacheReadTokens ?? 0,
+				cacheWrite: liveUsage.cacheWriteTokens ?? 0,
+			});
+			if (liveMetrics.totalInput > 0) return liveMetrics.hitRate;
+		}
+		return null;
+	}, [validTurnTiming?.lastRequestUsage, validTurnTiming?.turnUsage, msgs]);
 
 	// 头部右侧指标：OTPS (tok/s)、首字延迟 (TTFT) 与可点击的缓存率
 	const speedMeta = useMemo(() => {
@@ -1031,7 +1030,7 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 										<h3>本轮调用缓存明细</h3>
 										<div className="work-cluster-cache-header-right">
 											<span>
-												{cacheHitRate !== null ? `${isWorking ? "当前" : "总计"} ${(cacheHitRate * 100).toFixed(1)}%` : "--"}
+												{cacheHitRate !== null ? `总计 ${(cacheHitRate * 100).toFixed(1)}%` : "--"}
 											</span>
 											{isMobileCacheSheet && (
 												<button

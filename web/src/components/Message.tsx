@@ -12,6 +12,7 @@ import {
 	FiEdit3,
 	FiEye,
 	FiFileText,
+	FiFolder,
 	FiGitBranch,
 	FiImage,
 	FiRefreshCw,
@@ -50,7 +51,7 @@ import { parseSkillBlock, type SkillBlock } from "../skill-block";
 import { isRasterImage, fileToProcessedImage } from "../image-paste";
 import { contextMenuItems, openContextMenu } from "../context-menu-state";
 import { openImageLightbox } from "../image-lightbox-bridge";
-import { openFilePreview } from "../file-preview-bridge";
+import { openFilePreview, openFolderInBrowser } from "../file-preview-bridge";
 import { messageMarkdown, messagePlainText } from "../copy-text";
 import { formatSize } from "../format-bytes";
 import { copyTextToClipboard, useCopyFeedback } from "../use-copy-feedback";
@@ -1626,9 +1627,14 @@ function AttachmentCard({ message, forceOpen = false }: { message: UiMessage; fo
 		startLine?: number;
 		endLine?: number;
 		type?: "folder";
+		isDir?: boolean;
 	};
 	const name = details.name ?? details.path ?? t("attachment");
-	const isFolder = details.type === "folder";
+	const text = message.content
+		.filter((b): b is { type: "text"; text: string } => b.type === "text")
+		.map((b) => b.text)
+		.join("\n");
+	const isFolder = details.type === "folder" || details.isDir === true || text.trimStart().startsWith("<folder ");
 	const isCanvas = details.mode === "canvas";
 	const isTerminal = details.mode === "terminal";
 	const isReference = details.mode === "reference" || isCanvas || isTerminal;
@@ -1636,11 +1642,8 @@ function AttachmentCard({ message, forceOpen = false }: { message: UiMessage; fo
 	const isPage = details.mode === "page";
 	const isConversation = details.mode === "conversation";
 	const safePageHref = details.path && /^https?:\/\//i.test(details.path.trim()) ? details.path.trim() : null;
+	const sizeText = formatSize(details.size);
 
-	const text = message.content
-		.filter((b): b is { type: "text"; text: string } => b.type === "text")
-		.map((b) => b.text)
-		.join("\n");
 	const clean = stripFileWrapper(text);
 	const image = message.content.find((b) => b.type === "image") as { type: "image"; dataUrl?: string } | undefined;
 	const lines = clean.split("\n").length;
@@ -1670,7 +1673,18 @@ function AttachmentCard({ message, forceOpen = false }: { message: UiMessage; fo
 								<a className="attachcard-path attachcard-link" href={safePageHref} target="_blank" rel="noreferrer">
 									{details.path}
 								</a>
-							) : !isPage && !isConversation && !isFolder ? (
+							) : isFolder ? (
+								<span
+									className="attachcard-path attachcard-path-clickable"
+									title={t("folderOpenDir")}
+									onClick={(e) => {
+										e.stopPropagation();
+										openFolderInBrowser(details.path!);
+									}}
+								>
+									{details.path}
+								</span>
+							) : !isPage && !isConversation ? (
 								<span
 									className="attachcard-path attachcard-path-clickable"
 									title={t("fileOpenPreview")}
@@ -1696,7 +1710,9 @@ function AttachmentCard({ message, forceOpen = false }: { message: UiMessage; fo
 										: isReference
 											? isFolder
 												? t("folderRefShort")
-												: `${t("refOnlyShort")} · ${formatSize(details.size)}`
+												: sizeText
+													? `${t("refOnlyShort")} · ${sizeText}`
+													: t("refOnlyShort")
 											: isBridged
 												? t("bridgedVision")
 												: image
@@ -1773,7 +1789,22 @@ function AttachmentCard({ message, forceOpen = false }: { message: UiMessage; fo
 				})()}
 			{isReference && (
 				<div className="attachcard-refnote">
-					<span>{isFolder ? t("folderNotExpanded") : t("fileNotExpanded", { size: formatSize(details.size) })}</span>
+					<span>
+						{isFolder
+							? t("folderNotExpanded")
+							: sizeText
+								? t("fileNotExpanded", { size: sizeText })
+								: t("fileRefNotExpanded")}
+					</span>
+					{isFolder && details.path && (
+						<button
+							type="button"
+							className="attachcard-ref-open"
+							onClick={() => openFolderInBrowser(details.path!)}
+						>
+							<FiFolder /> {t("folderOpenDir")}
+						</button>
+					)}
 					{!isFolder && details.path && (
 						<button
 							type="button"

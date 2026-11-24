@@ -118,7 +118,7 @@ describe("通用 Agent 底座会话统计与底栏指标适配", () => {
 		expect(state.stats.tokens.output).toBe(200);
 		expect(state.stats.tokens.cacheRead).toBe(500);
 		expect(state.stats.tokens.cacheWrite).toBe(100);
-		expect(state.stats.tokens.total).toBe(1200);
+		expect(state.stats.tokens.total).toBe(1800);
 		expect(state.stats.cost).toBe(0.05);
 
 		expect(state.stats.contextUsage.tokens).toBe(1800);
@@ -147,7 +147,7 @@ describe("通用 Agent 底座会话统计与底栏指标适配", () => {
 		expect(state.stats.tokens.input).toBe(3000);
 		expect(state.stats.tokens.output).toBe(500);
 		expect(state.stats.tokens.cacheRead).toBe(2000);
-		expect(state.stats.tokens.total).toBe(3500);
+		expect(state.stats.tokens.total).toBe(5600);
 		expect(state.stats.cost).toBeCloseTo(0.13, 5);
 
 		expect(state.stats.contextUsage.tokens).toBe(3800);

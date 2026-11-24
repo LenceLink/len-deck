@@ -1,14 +1,18 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import {
+	closeSync,
 	copyFileSync,
 	existsSync,
 	linkSync,
 	lstatSync,
 	mkdirSync,
+	openSync,
 	readdirSync,
 	readFileSync,
 	readlinkSync,
+	readSync,
 	rmSync,
+	statSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -32,7 +36,12 @@ import {
 	registerBillionContextDriver,
 	resolveAgyProxyEnv,
 } from "../billion-context-proxy.js";
-import { findLatestReadFileOutput, findLatestUnclosedGenericOutput } from "../agy-session-sync.js";
+import {
+	extractHookSystemMessage,
+	findLatestReadFileOutput,
+	findLatestUnclosedGenericOutput,
+	getAgyTranscriptPath,
+} from "../agy-session-sync.js";
 import { decodeInlineImage, describeCliAttachment } from "../universal-attachments.js";
 import {
 	AgyDriver,
@@ -202,7 +211,89 @@ interface AcpActiveTurn {
 	seenToolStarts: Set<string>;
 	seenToolEnds: Set<string>;
 	pendingToolOutputs: Map<string, string>;
+	transcriptPath?: string;
+	transcriptOffset?: number;
+	pendingHookCheck?: boolean;
+	seenHookSteps?: Set<number>;
 	resolve?: () => void;
+}
+
+const MAX_HOOK_TAIL_READ_BYTES = 256 * 1024;
+
+/**
+ * 增量读取 transcript.jsonl 新增的完整行，将 agy Hook（如 PreInvocation）透传为标准工具流事件。
+ * 仅在工具结束后的步骤切换间隙触发（pendingHookCheck === true），正常流式吐字期间零磁盘开销。
+ */
+export function flushPendingAgyHookEvents(turn: {
+	transcriptPath?: string;
+	transcriptOffset?: number;
+	pendingHookCheck?: boolean;
+	seenHookSteps?: Set<number>;
+	sink: AgentEventSink | null;
+}): number {
+	if (!turn.pendingHookCheck || !turn.transcriptPath || !turn.sink) return 0;
+	turn.pendingHookCheck = false;
+	let size = 0;
+	try {
+		size = statSync(turn.transcriptPath).size;
+	} catch {
+		return 0;
+	}
+	let offset = typeof turn.transcriptOffset === "number" && turn.transcriptOffset >= 0 ? turn.transcriptOffset : 0;
+	if (size < offset) offset = 0;
+	if (size <= offset) return 0;
+
+	// 防御单步超大输出：超过上限时仅读取末尾窗口
+	const readStart = size - offset > MAX_HOOK_TAIL_READ_BYTES ? size - MAX_HOOK_TAIL_READ_BYTES : offset;
+	const readLen = size - readStart;
+	const buf = Buffer.allocUnsafe(readLen);
+	let bytesRead = 0;
+	let fd: number | null = null;
+	try {
+		fd = openSync(turn.transcriptPath, "r");
+		bytesRead = readSync(fd, buf, 0, readLen, readStart);
+	} catch {
+		return 0;
+	} finally {
+		if (fd !== null) {
+			try {
+				closeSync(fd);
+			} catch {}
+		}
+	}
+	if (bytesRead <= 0) return 0;
+	const slice = buf.subarray(0, bytesRead);
+	const lastNewline = slice.lastIndexOf(0x0a);
+	if (lastNewline < 0) return 0;
+
+	// 仅推进到最后一个换行符之后，避免吞掉尚未写完的半行 JSON
+	turn.transcriptOffset = readStart + lastNewline + 1;
+	const chunk = slice.subarray(0, lastNewline).toString("utf-8");
+	// 快速预检：不含 Hook 注入标识时跳过 JSON.parse
+	if (!chunk.includes("injected by a ")) return 0;
+
+	const seen = (turn.seenHookSteps ??= new Set<number>());
+	let emitted = 0;
+	for (const line of chunk.split("\n")) {
+		if (!line || !line.includes("injected by a ")) continue;
+		let step: { step_index?: number; type?: string; content?: unknown };
+		try {
+			step = JSON.parse(line);
+		} catch {
+			continue;
+		}
+		if (step.type !== "SYSTEM_MESSAGE") continue;
+		const hook = extractHookSystemMessage(step.content);
+		if (!hook) continue;
+		const stepIdx = typeof step.step_index === "number" ? step.step_index : -1;
+		if (stepIdx >= 0 && seen.has(stepIdx)) continue;
+		if (stepIdx >= 0) seen.add(stepIdx);
+		const callId = stepIdx >= 0 ? `agy-hook-tc-${stepIdx}` : `agy-hook-tc-${Date.now()}-${emitted}`;
+		turn.sink.onToolStart(callId, "hook", { hook: hook.hookEvent });
+		turn.sink.onToolEnd(callId, { output: hook.message });
+		emitted++;
+	}
+	return emitted;
 }
 
 export interface AgyAcpEphemeralPromptParams {
@@ -680,7 +771,21 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				return { ok: false, reason: "未获取到 agy acp 进程 PID" };
 			}
 
-			const port = await this.discoverConnectRpcPort(pid);
+			let port = await this.discoverConnectRpcPort(pid);
+			if (!port) {
+				// 服务刚重启后 agy acp 尚未加载任何会话，ConnectRPC 端口尚未监听；先 session/resume 唤醒后再探测
+				try {
+					await this.sendRpc(proc, "session/resume", {
+						sessionId,
+						cwd: this.cwd,
+						mcpServers: [],
+					});
+					this.loadedSessions.set(sessionId, { cwd: this.cwd, modelId: "", effort: "" });
+				} catch (resumeErr) {
+					console.warn("[agy-acp] revertToTurn pre-resume failed:", resumeErr);
+				}
+				port = await this.discoverConnectRpcPort(pid);
+			}
 			if (!port) {
 				return { ok: false, reason: `未探测到进程 PID=${pid} 的明文 ConnectRPC 端口` };
 			}
@@ -741,7 +846,21 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			if (!pid) {
 				return { ok: false, reason: "未获取到 agy acp 进程 PID" };
 			}
-			const port = await this.discoverConnectRpcPort(pid);
+			let port = await this.discoverConnectRpcPort(pid);
+			if (!port) {
+				// 服务刚重启后 agy acp 尚未加载任何会话，ConnectRPC 端口尚未监听；先 session/resume 唤醒后再探测
+				try {
+					await this.sendRpc(proc, "session/resume", {
+						sessionId,
+						cwd: this.cwd,
+						mcpServers: [],
+					});
+					this.loadedSessions.set(sessionId, { cwd: this.cwd, modelId: "", effort: "" });
+				} catch (resumeErr) {
+					console.warn("[agy-acp] revertToTurn pre-resume failed:", resumeErr);
+				}
+				port = await this.discoverConnectRpcPort(pid);
+			}
 			if (!port) {
 				return { ok: false, reason: `未探测到进程 PID=${pid} 的明文 ConnectRPC 端口` };
 			}
@@ -1484,6 +1603,14 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		if (!sink) return;
 		const kind = String(update.sessionUpdate ?? "");
 
+		// 在新一轮思考/正文/工具调用开始前顺手检查一次 Hook 注入，确保顺序排在下一步之前
+		if (
+			turn.pendingHookCheck &&
+			(kind === "agent_thought_chunk" || kind === "agent_message_chunk" || kind === "tool_call")
+		) {
+			flushPendingAgyHookEvents(turn);
+		}
+
 		if (kind === "agent_thought_chunk") {
 			const text = !Array.isArray(update.content) ? update.content?.text : undefined;
 			if (typeof text === "string" && text.length > 0) {
@@ -1599,6 +1726,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 					status === "failed" ||
 					(typeof rawObj?.exit_code === "number" && rawObj.exit_code !== 0 && Boolean(rawObj?.error));
 				sink.onToolEnd(callId, isError ? { error: content } : { output: content });
+				// 工具结束后标记待检 Hook（如 PreInvocation），在下一次思考/工具调用前做一次 O(新增字节) 尾部扫描
+				turn.pendingHookCheck = true;
 			}
 			return;
 		}
@@ -1722,6 +1851,15 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		}
 
 		return new Promise<void>((resolve) => {
+			const transcriptPath = sid ? getAgyTranscriptPath(sid) : undefined;
+			let initialTranscriptOffset = 0;
+			if (transcriptPath) {
+				try {
+					initialTranscriptOffset = statSync(transcriptPath).size;
+				} catch {
+					initialTranscriptOffset = 0;
+				}
+			}
 			const turn: AcpActiveTurn = {
 				seq: mySeq,
 				sessionId: sid,
@@ -1734,6 +1872,10 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				seenToolStarts: new Set(),
 				seenToolEnds: new Set(),
 				pendingToolOutputs: new Map(),
+				transcriptPath,
+				transcriptOffset: initialTranscriptOffset,
+				pendingHookCheck: Boolean(transcriptPath),
+				seenHookSteps: new Set(),
 				resolve: () => {
 					if (this.activeTurns.get(sid) === turn) {
 						this.activeTurns.delete(sid);
@@ -1779,6 +1921,11 @@ export class AgyAcpDriver extends BaseAgentDriver {
 							}
 							sink.onToolEnd(callId, { output: fallbackOut });
 						}
+					}
+					// 回合收尾前再做一次轻量尾扫，覆盖 PostInvocation / Stop 等末尾 Hook
+					if (turn.transcriptPath) {
+						turn.pendingHookCheck = true;
+						flushPendingAgyHookEvents(turn);
 					}
 					const usage = res?.usage;
 					const inputTokens = usage?.inputTokens ?? 0;

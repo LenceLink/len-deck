@@ -529,6 +529,14 @@ export function App() {
 			open: (f) => openFile(f.path, f.name, f.startLine, f.endLine),
 			openList: (files, initialIndex) => openFileList(files, initialIndex ?? 0),
 			isOpen: () => previewOpenRef.current || pluginFileOpenRef.current !== null,
+			openFolder: (path) => {
+				setPreviewFiles([]);
+				setPluginFile(null);
+				window.dispatchEvent(new CustomEvent("pi-open-dir", { detail: { path } }));
+				window.setTimeout(() => {
+					window.dispatchEvent(new CustomEvent("pi:open-folder", { detail: { path } }));
+				}, 0);
+			},
 		});
 		return () => registerFilePreviewHost(null);
 	}, [openFile]);

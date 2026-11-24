@@ -12,17 +12,20 @@ interface PreviewTarget {
 type OpenSink = (file: PreviewTarget) => void;
 type OpenListSink = (files: PreviewTarget[], initialIndex?: number) => void;
 type OpenChecker = () => boolean;
+type OpenFolderSink = (path: string) => void;
 
 let openSink: OpenSink | null = null;
 let openListSink: OpenListSink | null = null;
 let openChecker: OpenChecker | null = null;
+let openFolderSink: OpenFolderSink | null = null;
 
 export function registerFilePreviewHost(
-	host: { open: OpenSink; openList?: OpenListSink; isOpen?: OpenChecker } | null,
+	host: { open: OpenSink; openList?: OpenListSink; isOpen?: OpenChecker; openFolder?: OpenFolderSink } | null,
 ): void {
 	openSink = host?.open ?? null;
 	openListSink = host?.openList ?? null;
 	openChecker = host?.isOpen ?? null;
+	openFolderSink = host?.openFolder ?? null;
 }
 
 export function isFilePreviewReady(): boolean {
@@ -37,6 +40,14 @@ export function resetFilePreviewHost(): void {
 	openSink = null;
 	openListSink = null;
 	openChecker = null;
+	openFolderSink = null;
+}
+
+export function openFolderInBrowser(path: string): boolean {
+	if (!openFolderSink || typeof path !== "string") return false;
+	closeToolInspector();
+	openFolderSink(path);
+	return true;
 }
 
 export function openFilePreview(file: PreviewTarget): boolean {

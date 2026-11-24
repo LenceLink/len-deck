@@ -1038,6 +1038,7 @@ const ToolCallCard = memo(function ToolCallCard({
 							onOpenInspector={handleOpenInspector}
 						/>
 					) : (
+						block.name !== "hook" &&
 						block.argumentsText && (
 							<div className="toolcall-args">
 								{bashCommand ? <TerminalCommand command={bashCommand} /> : <pre>{block.argumentsText}</pre>}

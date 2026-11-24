@@ -421,6 +421,7 @@ export function ScmPanel({
 	const commitReqRef = useRef(-1);
 	const historyReqRef = useRef(-1);
 	const genReqRef = useRef(-1);
+	const genTimerRef = useRef<number | null>(null);
 	const lastCwdRef = useRef<string | undefined>(undefined);
 	const selectedFileRef = useRef<ScmFile | null>(null);
 	const prevTerminalsRef = useRef<TerminalMeta[]>([]);
@@ -556,6 +557,10 @@ export function ScmPanel({
 			setCommitDetail(data.text ?? "");
 		} else if (data.reqId === genReqRef.current) {
 			genReqRef.current = -1;
+			if (genTimerRef.current !== null) {
+				window.clearTimeout(genTimerRef.current);
+				genTimerRef.current = null;
+			}
 			setGenLoading(false);
 			if (!data.ok) {
 				setGenError(data.error ?? t("scmGenMsgFail"));
@@ -1063,12 +1068,46 @@ export function ScmPanel({
 	const handleGenCommitMsg = useCallback(() => {
 		if (genLoading || notRepo || !chat.ready || chat.status !== "open") return;
 		setGenError(null);
+		if (genTimerRef.current !== null) {
+			window.clearTimeout(genTimerRef.current);
+			genTimerRef.current = null;
+		}
 		if (!sendScm({ type: "scm_commitmsg" }, genReqRef)) {
 			setGenError(t("scmGenMsgFail"));
 		} else {
 			setGenLoading(true);
+			const reqId = genReqRef.current;
+			// 前端 70s 兜底超时（略大于服务端 60s），避免断线或异常时按钮永久卡在「生成中…」
+			genTimerRef.current = window.setTimeout(() => {
+				if (genReqRef.current !== reqId) return;
+				genReqRef.current = -1;
+				genTimerRef.current = null;
+				setGenLoading(false);
+				setGenError(t("scmGenMsgFail"));
+			}, 70_000);
 		}
 	}, [genLoading, notRepo, chat.ready, chat.status, sendScm, t]);
+
+	// WS 断开或组件卸载时复位生成中状态并清理定时器
+	useEffect(() => {
+		if (chat.status !== "open" && genLoading) {
+			genReqRef.current = -1;
+			if (genTimerRef.current !== null) {
+				window.clearTimeout(genTimerRef.current);
+				genTimerRef.current = null;
+			}
+			setGenLoading(false);
+		}
+	}, [chat.status, genLoading]);
+
+	useEffect(() => {
+		return () => {
+			if (genTimerRef.current !== null) {
+				window.clearTimeout(genTimerRef.current);
+				genTimerRef.current = null;
+			}
+		};
+	}, []);
 
 	const loadHistory = useCallback(() => {
 		if (!sendScm({ type: "scm_history" }, historyReqRef)) {

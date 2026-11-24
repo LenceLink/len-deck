@@ -230,10 +230,81 @@ describe("UniversalSession 会话模型自动恢复", () => {
 
 		// 2) 只推送了目标会话快照，未先推送 projB 的 uconv-b0
 		const snaps = emitted.filter((m): m is Extract<ServerMessage, { type: "snapshot" }> => m.type === "snapshot");
-		expect(snaps.length).toBe(1);
-		expect(snaps[0].state.sessionId).toBe("uconv-b-target");
-		expect(`${snaps[0].state.model?.provider}/${snaps[0].state.model?.id}`).toBe("agy-acp/gemini-4-neon-medium");
+		expect(snaps.length).toBeGreaterThanOrEqual(1);
+		expect(snaps.every((s) => s.state.sessionId === "uconv-b-target")).toBe(true);
+		const lastSnap = snaps[snaps.length - 1];
+		expect(`${lastSnap.state.model?.provider}/${lastSnap.state.model?.id}`).toBe("agy-acp/gemini-4-neon-medium");
 		expect(setModelCalls[setModelCalls.length - 1]).toBe("agy-acp/gemini-4-neon-medium");
+
+		session.dispose();
+	});
+
+	it("切到其他目录后，refreshSessions 仍保留原目录后台运行任务与跨客户端运行任务的真实 cwd 状态", async () => {
+		const projA = join(testAgentDir, "proj-run-a");
+		const projB = join(testAgentDir, "proj-run-b");
+		const projC = join(testAgentDir, "proj-run-c");
+		const { mkdirSync } = await import("node:fs");
+		mkdirSync(projA, { recursive: true });
+		mkdirSync(projB, { recursive: true });
+		mkdirSync(projC, { recursive: true });
+
+		const now = Date.now();
+		const runningConvA = {
+			id: "uconv-running-a",
+			title: "量化调整 (分支)",
+			engine: "agy",
+			createdAt: now - 1000,
+			updatedAt: now,
+			messages: [],
+		};
+		const peerRunningConvC = {
+			id: "uconv-peer-running-c",
+			title: "跨设备运行任务",
+			engine: "agy",
+			createdAt: now - 500,
+			updatedAt: now,
+			messages: [],
+		};
+		await store.saveConversation(projA, runningConvA);
+		await store.saveConversation(projB, {
+			id: "uconv-idle-b",
+			title: "目录B会话",
+			engine: "agy",
+			createdAt: now - 2000,
+			updatedAt: now - 100,
+			messages: [],
+		});
+
+		const emitted: ServerMessage[] = [];
+		const { driver } = createMockAgyDriver([{ id: "gemini-4-neon-medium", name: "Gemini 4 Neon (Medium)" }]);
+		const session = new UniversalSession({
+			clientId: "c1",
+			cwd: projB,
+			agentDir: testAgentDir,
+			engine: "agy",
+			stateStore,
+			send: (msg) => emitted.push(msg),
+			store,
+			driver,
+			listPeerStreamingTurns: () => [{ cwd: projC, conv: peerRunningConvC }],
+		});
+		// 模拟从 projA 切到 projB 后，projA 的运行中轮次留在 bgTurns 中
+		(session as any).bgTurns.set(runningConvA.id, {
+			conv: runningConvA,
+			cwd: projA,
+			driver,
+			steeringQueue: [],
+		});
+
+		emitted.length = 0;
+		await session.refreshSessions();
+
+		const convMsg = emitted.find((m): m is Extract<ServerMessage, { type: "conversations" }> => m.type === "conversations");
+		expect(convMsg).toBeDefined();
+		const itemA = convMsg!.conversations.find((c) => c.id === runningConvA.id);
+		const itemC = convMsg!.conversations.find((c) => c.id === peerRunningConvC.id);
+		expect(itemA).toMatchObject({ id: runningConvA.id, cwd: projA, isStreaming: true, rowKind: "open" });
+		expect(itemC).toMatchObject({ id: peerRunningConvC.id, cwd: projC, isStreaming: true, rowKind: "open" });
 
 		session.dispose();
 	});

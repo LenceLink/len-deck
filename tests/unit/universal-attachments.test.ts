@@ -93,4 +93,30 @@ describe("canvas attachments in other engines", () => {
 			expect(result.detectedAttachments).toEqual([{ path: "other.txt", name: "other.txt", mode: "reference" }]);
 		},
 	);
+
+	it("resolves relative folder and file attachments against cwd with folder type and file size", () => {
+		const cwd = fs.mkdtempSync(join(tmpdir(), "pi-att-cwd-"));
+		dirs.push(cwd);
+		fs.mkdirSync(join(cwd, "doc"));
+		fs.writeFileSync(join(cwd, "notes.md"), "hello world");
+
+		const cards = createAttachmentUiMessages(
+			[
+				{ path: "doc", name: "doc", mode: "reference" },
+				{ path: "notes.md", name: "notes.md", mode: "reference" },
+			],
+			456,
+			cwd,
+		);
+		expect(cards).toHaveLength(2);
+		expect(cards[0]).toMatchObject({
+			content: [{ type: "text", text: '<folder path="doc" />' }],
+			details: { name: "doc", path: "doc", mode: "reference", isDir: true, type: "folder" },
+		});
+		expect((cards[0].details as { size?: number }).size).toBeUndefined();
+		expect(cards[1]).toMatchObject({
+			content: [{ type: "text", text: '<file path="notes.md" />' }],
+			details: { name: "notes.md", path: "notes.md", mode: "reference", isDir: false, size: 11 },
+		});
+	});
 });

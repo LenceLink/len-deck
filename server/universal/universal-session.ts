@@ -100,7 +100,14 @@ import {
 } from "./universal-attachments.js";
 import type { PluginCommandDef } from "../plugins.js";
 import { scmCommitContext } from "../scm.js";
-import { buildCommitMsgInput, sanitizeCommitMessage } from "../scm-commitmsg.js";
+import {
+	SCM_COMMITMSG_TIMEOUT_MS,
+	buildCommitMsgInput,
+	buildCommitMsgPrompt,
+	sanitizeCommitMessage,
+} from "../scm-commitmsg.js";
+import { createQuickAskRuntime } from "../quick-ask.js";
+import { modelSessionId } from "../model-session.js";
 import { getAppVersion } from "../pkg-info.js";
 import { createQueuedEntry, removeQueuedEntry, toQueuedPromptItems, type QueuedMessageEntry } from "../queue-utils.js";
 import {
@@ -315,6 +322,7 @@ export class UniversalSession implements DispatchSession {
 
 	private readonly driverFactory?: DriverFactory;
 	private readonly findStreamingPeer?: (cwd: string, convId: string) => UniversalSession | undefined;
+	private readonly listPeerStreamingTurns?: () => Array<{ cwd: string; conv: UniversalConversation }>;
 	private readonly notifyPeerViewers?: (
 		cwd: string,
 		convId: string,
@@ -343,6 +351,7 @@ export class UniversalSession implements DispatchSession {
 		pluginCommandsProvider?: () => PluginCommandDef[];
 		onQuit?: () => boolean;
 		findStreamingPeer?: (cwd: string, convId: string) => UniversalSession | undefined;
+		listPeerStreamingTurns?: () => Array<{ cwd: string; conv: UniversalConversation }>;
 		notifyPeerViewers?: (
 			cwd: string,
 			convId: string,
@@ -366,6 +375,7 @@ export class UniversalSession implements DispatchSession {
 		} catch {}
 		this.driverFactory = opts.driverFactory;
 		this.findStreamingPeer = opts.findStreamingPeer;
+		this.listPeerStreamingTurns = opts.listPeerStreamingTurns;
 		this.notifyPeerViewers = opts.notifyPeerViewers;
 		this.broadcastPeerDelta = opts.broadcastPeerDelta;
 		this.pluginCommandsProvider = opts.pluginCommandsProvider;
@@ -963,7 +973,13 @@ export class UniversalSession implements DispatchSession {
 		opts?: { conv?: UniversalConversation; refreshSessions?: boolean },
 	): void {
 		if (this.disposed || !convId || this.isConvStreamingLocal(convId)) return;
-		if (normalizePathKey(this.cwd) !== normalizePathKey(cwd)) return;
+		if (normalizePathKey(this.cwd) !== normalizePathKey(cwd)) {
+			// 跨目录对端开始/结束流式时，仅刷新左侧运行中会话徽章，不污染当前目录会话缓存
+			if (opts?.refreshSessions && this.sinks.size > 0) {
+				void this.refreshSessions();
+			}
+			return;
+		}
 		if (opts?.conv) {
 			try {
 				const cloned = structuredClone(opts.conv);
@@ -1407,7 +1423,7 @@ export class UniversalSession implements DispatchSession {
 			turn.userPreview = text.trim().replace(/\s+/g, " ").slice(0, 80);
 
 			if (effectiveAttachments.length > 0) {
-				const attCards = createAttachmentUiMessages(effectiveAttachments, now);
+				const attCards = createAttachmentUiMessages(effectiveAttachments, now, this.cwd);
 				for (const card of attCards) {
 					conv.messages.push(card);
 				}
@@ -1873,6 +1889,22 @@ export class UniversalSession implements DispatchSession {
 		return (this.isStreaming && this.turnConvId === convId) || this.bgTurns.has(convId);
 	}
 
+	/** 返回本连接所有本地运行中轮次（含前台当前轮次与已切去后台的跨目录轮次），用于左侧栏跨项目运行态展示 */
+	public listLocalStreamingTurns(): Array<{ cwd: string; conv: UniversalConversation }> {
+		const out: Array<{ cwd: string; conv: UniversalConversation }> = [];
+		const seen = new Set<string>();
+		if (this.isStreaming && this.turn) {
+			seen.add(this.turn.conv.id);
+			out.push({ cwd: this.turn.cwd, conv: this.turn.conv });
+		}
+		for (const bgTurn of this.bgTurns.values()) {
+			if (seen.has(bgTurn.conv.id)) continue;
+			seen.add(bgTurn.conv.id);
+			out.push({ cwd: bgTurn.cwd, conv: bgTurn.conv });
+		}
+		return out;
+	}
+
 	/** 判断指定会话是否正在本端或同工作区其他客户端流式生成 */
 	private isConvStreaming(convId: string): boolean {
 		return this.isConvStreamingLocal(convId) || Boolean(this.findStreamingPeer?.(this.cwd, convId));
@@ -2124,7 +2156,11 @@ export class UniversalSession implements DispatchSession {
 			conv.stats.tokens.output += u.outputTokens ?? 0;
 			conv.stats.tokens.cacheRead += u.cacheReadTokens ?? 0;
 			conv.stats.tokens.cacheWrite += u.cacheWriteTokens ?? 0;
-			conv.stats.tokens.total = conv.stats.tokens.input + conv.stats.tokens.output;
+			conv.stats.tokens.total =
+				conv.stats.tokens.input +
+				conv.stats.tokens.output +
+				conv.stats.tokens.cacheRead +
+				conv.stats.tokens.cacheWrite;
 
 			const turnCost = meta.costUSD ?? u.costUSD ?? 0;
 			conv.stats.cost += turnCost;
@@ -2181,7 +2217,8 @@ export class UniversalSession implements DispatchSession {
 				stats.tokens.output += dOut;
 				stats.tokens.cacheRead += dCr;
 				stats.tokens.cacheWrite += dCw;
-				stats.tokens.total = stats.tokens.input + stats.tokens.output;
+				stats.tokens.total =
+					stats.tokens.input + stats.tokens.output + stats.tokens.cacheRead + stats.tokens.cacheWrite;
 				billedBili.input += dIn;
 				billedBili.output += dOut;
 				billedBili.cacheRead += dCr;
@@ -3893,6 +3930,36 @@ export class UniversalSession implements DispatchSession {
 				...(c.subagentError ? { error: c.subagentError } : {}),
 			};
 		});
+
+		// 补充其他目录正在后台运行的任务（本连接 bgTurns + 同引擎其他连接运行中任务），
+		// 切到别的目录后左栏仍能在原项目下显示运行中徽章和旋转图标。
+		const curCwdKey = normalizePathKey(this.cwd);
+		const includedIds = new Set(convs.map((c) => c.id));
+		const externalRunning = [...this.listLocalStreamingTurns(), ...(this.listPeerStreamingTurns?.() ?? [])];
+		for (const item of externalRunning) {
+			if (!item?.conv?.id || !item.cwd) continue;
+			if (normalizePathKey(item.cwd) === curCwdKey) continue;
+			if (includedIds.has(item.conv.id)) continue;
+			includedIds.add(item.conv.id);
+			const savedTitle = this.stateStore?.getSessionTitle(item.cwd, item.conv.id);
+			const title = savedTitle && !UniversalSession.isDefaultTitle(savedTitle) ? savedTitle : item.conv.title;
+			convs.push({
+				id: item.conv.id,
+				title,
+				cwd: item.cwd,
+				messageCount: item.conv.messages.length,
+				isStreaming: true,
+				isSubagent: Boolean(item.conv.isSubagent),
+				pinned: Boolean(item.conv.pinned),
+				sessionId: item.conv.id,
+				modified: item.conv.updatedAt,
+				rowKind: "open",
+				...(item.conv.isEphemeral ? { isEphemeral: true as const } : {}),
+				...(item.conv.subagentType ? { agentPreset: item.conv.subagentType } : {}),
+				...(item.conv.subagentError ? { error: item.conv.subagentError } : {}),
+			});
+		}
+
 		this.send({ type: "conversations", conversations: convs, activeId: this.activeConvId });
 
 		this.sendSessionList(this.cwd, allList);
@@ -5302,6 +5369,8 @@ export class UniversalSession implements DispatchSession {
 		const reply = (ok: boolean, extra: { text?: string; error?: string }) => {
 			this.send({ type: "scm_data", reqId, kind: "commitmsg", ok, ...extra });
 		};
+		const ac = new AbortController();
+		const timer = setTimeout(() => ac.abort(), SCM_COMMITMSG_TIMEOUT_MS);
 		try {
 			const ctx = await scmCommitContext(this.cwd, () => this.getLang() as any);
 			const input = buildCommitMsgInput(ctx, this.lang === "zh" ? "zh" : "en");
@@ -5311,24 +5380,121 @@ export class UniversalSession implements DispatchSession {
 				});
 				return;
 			}
-			let commitText = "";
-			const prompt = `Based on the following git changes, write a single-line conventional commit message (e.g. feat(...): ..., fix(...): ...):\n\n${input}`;
-			let doneResolve!: () => void;
-			const p = new Promise<void>((res) => {
-				doneResolve = res;
-			});
-			const sink: AgentEventSink = {
-				onThinkingDelta: () => {},
-				onTextDelta: (d) => {
-					commitText += d;
-				},
-				onToolStart: () => {},
-				onToolEnd: () => {},
-				onTurnComplete: () => doneResolve(),
-				onError: () => doneResolve(),
+
+			// 复用随手问配置与隔离通道，避免污染当前主会话或抢占主对话 turnSeq
+			const rawSettings = (this.stateStore?.getSettingsSnapshot?.(this.clientId) ??
+				this.stateStore?.getSettings?.(this.clientId) ??
+				{}) as Record<string, unknown>;
+			const qaSettings = normalizeQuickAskSettings(rawSettings);
+			const promptMode = rawSettings.commitMsgPromptMode === "replace" ? "replace" : "append";
+			const customPrompt = typeof rawSettings.commitMsgCustomPrompt === "string" ? rawSettings.commitMsgCustomPrompt : "";
+			const baseSystemPrompt = buildCommitMsgPrompt(promptMode, customPrompt);
+			const systemPrompt = `${baseSystemPrompt}\n\nIMPORTANT: Do NOT call any tools, read files, or run any commands. Use ONLY the diff and status provided in the user message, and output ONLY the single commit subject line immediately.`;
+
+			const currentModelSpec = this.currentModel.includes("/")
+				? this.currentModel
+				: `${this.driver.id}/${this.currentModel}`;
+			const spec = qaSettings.quickAskModel ?? currentModelSpec;
+			const slash = spec.indexOf("/");
+			const specProvider = slash > 0 ? spec.slice(0, slash) : "";
+			const specModelId = slash > 0 ? spec.slice(slash + 1) : spec;
+			const isAgySpec = specProvider === "agy-acp" || specProvider === "agy";
+
+			type EphemeralCapableDriver = {
+				runEphemeralPrompt?: (params: {
+					messages: Array<{ role: "user" | "assistant"; content: string }>;
+					model?: string;
+					thinkingLevel?: string;
+					systemPrompt?: string;
+					signal?: AbortSignal;
+				}) => Promise<{ text: string; model: string }>;
 			};
-			await this.driver.sendPrompt(prompt, undefined, sink);
-			await p;
+			const ephemeralDriver = this.driver as unknown as EphemeralCapableDriver;
+
+			let commitText = "";
+			if (!isAgySpec && slash > 0) {
+				// 随手问配置了纯 API 模型：直接走无状态 completeSimple，物理零工具
+				const runtime = await createQuickAskRuntime(this.agentDir, ac.signal);
+				const model = runtime.getModel(specProvider, specModelId);
+				if (model) {
+					const msg = await runtime.completeSimple(
+						model,
+						{
+							systemPrompt,
+							messages: [
+								{
+									role: "user",
+									timestamp: Date.now(),
+									content: [{ type: "text", text: input }],
+								},
+							],
+						},
+						{ signal: ac.signal, maxTokens: 400, sessionId: modelSessionId() },
+					);
+					if (msg.stopReason === "error" || msg.stopReason === "aborted") {
+						throw new Error(msg.errorMessage || `Model terminated abnormally (${msg.stopReason})`);
+					}
+					commitText = msg.content
+						.filter((b) => b.type === "text")
+						.map((b) => (b as { text?: string }).text ?? "")
+						.join("\n");
+				} else if (qaSettings.quickAskModel) {
+					throw new Error(`Model not found: ${qaSettings.quickAskModel}`);
+				}
+			}
+
+			if (!commitText && typeof ephemeralDriver.runEphemeralPrompt === "function") {
+				// 复用 agy-acp 随手问临时独立会话（空目录、无历史、支持 AbortSignal、用完即关）
+				const res = await ephemeralDriver.runEphemeralPrompt({
+					messages: [{ role: "user", content: input }],
+					model: isAgySpec ? specModelId : undefined,
+					thinkingLevel: qaSettings.quickAskThinking,
+					systemPrompt,
+					signal: ac.signal,
+				});
+				commitText = res.text;
+			} else if (!commitText) {
+				// 其他未实现 runEphemeralPrompt 的 Universal 引擎兜底：禁止抢占正在流式输出的主对话，并带超时保护
+				if (this.isStreaming) {
+					reply(false, {
+						error:
+							this.lang === "zh"
+								? "当前会话正在生成中，请先在设置中配置随手问 API 模型或等待回答结束后再生成提交信息"
+								: "Session is busy streaming; configure a Quick Ask API model or wait for the turn to finish",
+					});
+					return;
+				}
+				const prompt = `${systemPrompt}\n\n${input}`;
+				let doneResolve!: () => void;
+				const p = new Promise<void>((res) => {
+					doneResolve = res;
+				});
+				const onAbort = () => doneResolve();
+				ac.signal.addEventListener("abort", onAbort, { once: true });
+				const sink: AgentEventSink = {
+					onThinkingDelta: () => {},
+					onTextDelta: (d) => {
+						commitText += d;
+					},
+					onToolStart: () => {},
+					onToolEnd: () => {},
+					onTurnComplete: () => doneResolve(),
+					onError: () => doneResolve(),
+				};
+				try {
+					await Promise.race([
+						(async () => {
+							await this.driver.sendPrompt(prompt, undefined, sink);
+							await p;
+						})(),
+						new Promise<void>((res) => ac.signal.addEventListener("abort", () => res(), { once: true })),
+					]);
+				} finally {
+					ac.signal.removeEventListener("abort", onAbort);
+				}
+				ac.signal.throwIfAborted();
+			}
+
 			const clean = sanitizeCommitMessage(commitText.trim());
 			if (clean) {
 				reply(true, { text: clean });
@@ -5338,7 +5504,19 @@ export class UniversalSession implements DispatchSession {
 				});
 			}
 		} catch (err: unknown) {
+			if (ac.signal.aborted || (err instanceof Error && /abort/i.test(`${err.name} ${err.message}`))) {
+				const secs = Math.round(SCM_COMMITMSG_TIMEOUT_MS / 1000);
+				reply(false, {
+					error:
+						this.lang === "zh"
+							? `生成提交信息超时（${secs} 秒）`
+							: `Commit-message generation timed out (${secs}s)`,
+				});
+				return;
+			}
 			reply(false, { error: err instanceof Error ? err.message : String(err) });
+		} finally {
+			clearTimeout(timer);
 		}
 	}
 
@@ -5749,7 +5927,11 @@ export class UniversalSession implements DispatchSession {
 					conv.stats.tokens.output += meta.usage.outputTokens ?? 0;
 					conv.stats.tokens.cacheRead += meta.usage.cacheReadTokens ?? 0;
 					conv.stats.tokens.cacheWrite += meta.usage.cacheWriteTokens ?? 0;
-					conv.stats.tokens.total = conv.stats.tokens.input + conv.stats.tokens.output;
+					conv.stats.tokens.total =
+				conv.stats.tokens.input +
+				conv.stats.tokens.output +
+				conv.stats.tokens.cacheRead +
+				conv.stats.tokens.cacheWrite;
 					if (typeof meta.costUSD === "number") {
 						conv.stats.cost += meta.costUSD;
 					}
