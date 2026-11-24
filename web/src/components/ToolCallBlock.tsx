@@ -59,6 +59,7 @@ import {
 import { PRESENT_FILES_TOOL_NAME } from "../../../server/tool-manager.js";
 import { parsePresentArgs, presentCardItems, primaryPreviewItem } from "../present-items";
 import { openFilePreview } from "../file-preview-bridge";
+import { dispatchOpenToolDiff } from "./ToolDiffDrawer";
 import { useCopyFeedback } from "../use-copy-feedback";
 import { PresentedFiles } from "./PresentedFiles";
 import { QuestionnaireCard } from "./QuestionnaireCard";
@@ -771,6 +772,10 @@ const ToolCallCard = memo(function ToolCallCard({
 	};
 
 	const handleFlowClick = (e?: React.MouseEvent | React.KeyboardEvent) => {
+		if (isFileChange && fileChangeData && !e?.altKey) {
+			dispatchOpenToolDiff(fileChangeData);
+			return;
+		}
 		if (isPresent && !e?.altKey) {
 			if (tryOpenPresentPreview(block.argumentsText, view.result?.details)) {
 				return;
@@ -780,6 +785,10 @@ const ToolCallCard = memo(function ToolCallCard({
 	};
 
 	const handleToggle = () => {
+		if (isFileChange && fileChangeData) {
+			dispatchOpenToolDiff(fileChangeData);
+			return;
+		}
 		if (isFlowMode(rootRef.current)) {
 			handleFlowClick();
 			return;
@@ -876,6 +885,27 @@ const ToolCallCard = memo(function ToolCallCard({
 									{headline.prefix}
 									{headline.text}
 								</button>
+							) : isFileChange && fileChangeData ? (
+								<button
+									type="button"
+									className={`${headline.className} toolcall-path-link`}
+									title={headline.title ?? headline.text}
+									style={{
+										background: "none",
+										border: "none",
+										padding: 0,
+										font: "inherit",
+										cursor: "pointer",
+										textAlign: "left",
+									}}
+									onClick={(e) => {
+										e.stopPropagation();
+										dispatchOpenToolDiff(fileChangeData);
+									}}
+								>
+									{headline.prefix}
+									{headline.text}
+								</button>
 							) : (
 								<span className={headline.className} title={headline.title ?? headline.text}>
 									{headline.prefix}
@@ -885,7 +915,12 @@ const ToolCallCard = memo(function ToolCallCard({
 						{fileChangeData && (fileChangeData.stats.additions > 0 || fileChangeData.stats.deletions > 0) && (
 							<span
 								className="toolcall-diff-badge"
+								style={{ cursor: "pointer" }}
 								title={`+${fileChangeData.stats.additions} -${fileChangeData.stats.deletions}`}
+								onClick={(e) => {
+									e.stopPropagation();
+									dispatchOpenToolDiff(fileChangeData);
+								}}
 							>
 								{fileChangeData.stats.additions > 0 && <span className="add">+{fileChangeData.stats.additions}</span>}
 								{fileChangeData.stats.deletions > 0 && <span className="del">-{fileChangeData.stats.deletions}</span>}

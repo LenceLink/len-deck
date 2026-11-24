@@ -21,6 +21,7 @@ import { GoalBar } from "./components/GoalBar";
 import { SandboxModal } from "./components/SandboxModal";
 import { AppDialogHost, appConfirm } from "./components/AppDialog";
 import { TurnReviewDrawer } from "./components/TurnReviewDrawer";
+import { ToolDiffDrawer } from "./components/ToolDiffDrawer";
 import { ProjectPickerHost } from "./components/ProjectPickerHost";
 import { DesktopSplitResizer } from "./components/DesktopSplitResizer";
 import { WorktreeView, useWorktreeRefresh } from "./components/WorktreeBanner";
@@ -4016,6 +4017,7 @@ export function App() {
 			<BannerContainer />
 			<AppDialogHost />
 			<TurnReviewDrawer turnDiffs={chat.state?.turnDiffs} isStreaming={Boolean(chat.state?.isStreaming)} />
+			<ToolDiffDrawer />
 		</div>
 	);
 }
