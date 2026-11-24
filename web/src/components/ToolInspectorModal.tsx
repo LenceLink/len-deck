@@ -42,7 +42,7 @@ import {
 } from "../tool-args";
 import { parsePresentArgs } from "../present-items";
 import { openFilePreview } from "../file-preview-bridge";
-import { parseFileMutationArgs } from "../file-diff";
+import { isFileMutationTool, parseFileMutationArgs } from "../file-diff";
 import { appResourceCrossOrigin, appResourceUrl } from "../base-url";
 import { PresentedFiles } from "./PresentedFiles";
 import { QuestionnaireCard } from "./QuestionnaireCard";
@@ -190,7 +190,7 @@ function ToolInspectorRouter({ state }: { state: ToolInspectorState }) {
 
 	const name = state.name || "";
 
-	const isFileChange = name === "edit" || name === "write" || name === "patch";
+	const isFileChange = isFileMutationTool(name);
 	if (isFileChange) {
 		return <FileDiffInspectorDialog state={state} isMaximized={isMaximized} onToggleMaximize={onToggleMaximize} />;
 	}

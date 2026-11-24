@@ -5,6 +5,8 @@ import { closeToolInspector } from "./tool-inspector-state";
 interface PreviewTarget {
 	path: string;
 	name: string;
+	startLine?: number;
+	endLine?: number;
 }
 
 type OpenSink = (file: PreviewTarget) => void;

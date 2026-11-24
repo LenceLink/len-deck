@@ -64,7 +64,7 @@ import { PresentedFiles } from "./PresentedFiles";
 import { QuestionnaireCard } from "./QuestionnaireCard";
 import { renderHighlightedCommand } from "../bash-danger";
 import { FileChangeCard } from "./FileChangeCard";
-import { parseFileMutationArgs } from "../file-diff";
+import { isFileMutationTool, isFileReadTool, parseFileMutationArgs } from "../file-diff";
 
 export interface ToolView {
 	result?: UiMessage;
@@ -567,7 +567,8 @@ const ToolCallCard = memo(function ToolCallCard({
 		[isQuestionnaire, shown, block.argumentsText],
 	);
 
-	const isFileChange = block.name === "edit" || block.name === "write" || block.name === "patch";
+	const isFileChange = isFileMutationTool(block.name);
+	const isFileRead = isFileReadTool(block.name);
 
 	const fileChangeData = useMemo(() => {
 		if (!isFileChange) return null;
@@ -845,12 +846,42 @@ const ToolCallCard = memo(function ToolCallCard({
 								{duration}
 							</span>
 						)}
-						{headline && (
-							<span className={headline.className} title={headline.title ?? headline.text}>
-								{headline.prefix}
-								{headline.text}
-							</span>
-						)}
+						{headline &&
+							(isFileRead && hints.path ? (
+								<button
+									type="button"
+									className={`${headline.className} toolcall-path-link`}
+									title={headline.title ?? headline.text}
+									style={{
+										background: "none",
+										border: "none",
+										padding: 0,
+										font: "inherit",
+										cursor: "pointer",
+										textAlign: "left",
+									}}
+									onClick={(e) => {
+										e.stopPropagation();
+										const targetPath = hints.path;
+										if (!targetPath) return;
+										const base = targetPath.split(/[\\/]+/).filter(Boolean).pop() || targetPath;
+										openFilePreview({
+											path: targetPath,
+											name: base,
+											startLine: hints.startLine,
+											endLine: hints.endLine,
+										});
+									}}
+								>
+									{headline.prefix}
+									{headline.text}
+								</button>
+							) : (
+								<span className={headline.className} title={headline.title ?? headline.text}>
+									{headline.prefix}
+									{headline.text}
+								</span>
+							))}
 						{fileChangeData && (fileChangeData.stats.additions > 0 || fileChangeData.stats.deletions > 0) && (
 							<span
 								className="toolcall-diff-badge"

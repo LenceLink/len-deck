@@ -4,7 +4,11 @@ const SCAN_LIMIT = 256 * 1024;
 
 const VALUE_LIMIT = 300;
 
-const PATH_RE = /"(path|file_path|filePath|filename|file)"\s*:\s*"((?:[^"\\\n]|\\.){0,4000})"/;
+const PATH_RE =
+	/"(path|file_path|filePath|filename|file|Path|TargetFile|AbsolutePath)"\s*:\s*"((?:[^"\\\n]|\\.){0,4000})"/;
+const START_LINE_RE = /"(?:StartLine|start_line|startLine|offset)"\s*:\s*(\d+)/;
+const END_LINE_RE = /"(?:EndLine|end_line|endLine)"\s*:\s*(\d+)/;
+const LIMIT_LINE_RE = /"limit"\s*:\s*(\d+)/;
 
 const AGENT_RE = /"agent"\s*:\s*"((?:[^"\\\n]|\\.){0,200})"/;
 const SKILL_RE = /"(?:name|skill)"\s*:\s*"((?:[^"\\\n]|\\.){0,4000})"/;
@@ -16,6 +20,8 @@ const TIMEOUT_MAX = 1e9;
 
 export interface ToolArgHints {
 	path?: string;
+	startLine?: number;
+	endLine?: number;
 	timeout?: string;
 	command?: string;
 	agent?: string;
@@ -63,9 +69,32 @@ export function resolveToolHeadline(args: {
 			};
 		}
 		case "read":
+		case "read_file":
+		case "view_file": {
+			if (!hints.path) return null;
+			const base = baseFileName(hints.path);
+			const range = formatLineRange(hints.startLine, hints.endLine);
+			return {
+				text: range ? `${base} ${range}` : base,
+				title: range ? `${hints.path} ${range}` : hints.path,
+				className: "toolcall-path",
+			};
+		}
 		case "write":
+		case "write_file":
+		case "write_to_file":
 		case "edit":
+		case "edit_file":
 		case "patch":
+		case "replace_file_content":
+		case "multi_replace_file_content": {
+			if (!hints.path) return null;
+			return {
+				text: baseFileName(hints.path),
+				title: hints.path,
+				className: "toolcall-path",
+			};
+		}
 		case "ls": {
 			if (!hints.path) return null;
 			return {
@@ -142,8 +171,11 @@ export function resolveToolHeadline(args: {
 export function toolArgHints(argsText?: string): ToolArgHints {
 	if (!argsText) return {};
 	const text = argsText.length > SCAN_LIMIT ? argsText.slice(0, SCAN_LIMIT) : argsText;
+	const { startLine, endLine } = lineRangeHint(text);
 	return {
 		path: pathHint(text),
+		startLine,
+		endLine,
 		timeout: timeoutHint(text),
 		command: commandHint(argsText),
 		agent: agentHint(text),
@@ -152,6 +184,37 @@ export function toolArgHints(argsText?: string): ToolArgHints {
 		query: queryHint(text),
 		questionTitle: questionnaireHint(text),
 	};
+}
+
+function baseFileName(path: string): string {
+	const parts = path.split(/[\\/]+/).filter(Boolean);
+	return parts[parts.length - 1] ?? path;
+}
+
+function formatLineRange(startLine?: number, endLine?: number): string {
+	if (!startLine || startLine <= 0) return "";
+	if (endLine && endLine >= startLine) {
+		return endLine === startLine ? `#L${startLine}` : `#L${startLine}-${endLine}`;
+	}
+	return `#L${startLine}`;
+}
+
+function lineRangeHint(text: string): { startLine?: number; endLine?: number } {
+	const sm = START_LINE_RE.exec(text);
+	const em = END_LINE_RE.exec(text);
+	const lm = LIMIT_LINE_RE.exec(text);
+	const start = sm ? Number(sm[1]) : undefined;
+	const endRaw = em ? Number(em[1]) : undefined;
+	const limit = lm ? Number(lm[1]) : undefined;
+	const validStart = start && Number.isFinite(start) && start > 0 ? Math.floor(start) : undefined;
+	let validEnd = endRaw && Number.isFinite(endRaw) && endRaw > 0 ? Math.floor(endRaw) : undefined;
+	if (!validEnd && validStart && limit && Number.isFinite(limit) && limit > 0) {
+		validEnd = validStart + Math.floor(limit) - 1;
+	}
+	if (validStart && validEnd && validEnd < validStart) {
+		validEnd = validStart;
+	}
+	return { startLine: validStart, endLine: validEnd };
 }
 
 function agentHint(text: string): string | undefined {

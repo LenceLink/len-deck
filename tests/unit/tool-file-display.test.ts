@@ -1,0 +1,67 @@
+import { describe, it, expect } from "vitest";
+import { toolArgHints, resolveToolHeadline } from "../../web/src/tool-args";
+import { isFileMutationTool, isFileReadTool, parseFileMutationArgs } from "../../web/src/file-diff";
+
+describe("跨引擎文件读取与编辑工具卡片解析", () => {
+	it("read_file 正确提取 Path 与 StartLine/EndLine 并生成带行号范围的标题", () => {
+		const args = JSON.stringify({
+			Path: "/root/lbrain/.lbrain/AGENTS.md",
+			StartLine: 20,
+			EndLine: 32,
+		});
+		const hints = toolArgHints(args);
+		expect(hints.path).toBe("/root/lbrain/.lbrain/AGENTS.md");
+		expect(hints.startLine).toBe(20);
+		expect(hints.endLine).toBe(32);
+
+		const headline = resolveToolHeadline({ name: "read_file", argumentsText: args, hints });
+		expect(headline?.text).toBe("AGENTS.md #L20-32");
+		expect(headline?.title).toBe("/root/lbrain/.lbrain/AGENTS.md #L20-32");
+		expect(isFileReadTool("read_file")).toBe(true);
+		expect(isFileReadTool("read")).toBe(true);
+	});
+
+	it("read 工具通过 offset/limit 计算读取行号区间", () => {
+		const args = JSON.stringify({
+			path: "/projects/demo/src/app.ts",
+			offset: 10,
+			limit: 25,
+		});
+		const hints = toolArgHints(args);
+		expect(hints.startLine).toBe(10);
+		expect(hints.endLine).toBe(34);
+		const headline = resolveToolHeadline({ name: "read", argumentsText: args, hints });
+		expect(headline?.text).toBe("app.ts #L10-34");
+	});
+
+	it("edit_file 正确解析 Path/Target/Replacement 为 Git Diff hunks 与增删统计", () => {
+		const args = JSON.stringify({
+			Path: "/projects/pi-web-ui-src/server/universal/drivers/agy.ts",
+			Target: "const a = 1;\nconst b = 2;",
+			Replacement: "const a = 1;\nconst b = 3;\nconst c = 4;",
+		});
+		expect(isFileMutationTool("edit_file")).toBe(true);
+		const diff = parseFileMutationArgs("edit_file", args);
+		expect(diff).not.toBeNull();
+		expect(diff?.isWrite).toBe(false);
+		expect(diff?.filePath).toBe("/projects/pi-web-ui-src/server/universal/drivers/agy.ts");
+		expect(diff?.stats.additions).toBe(2);
+		expect(diff?.stats.deletions).toBe(1);
+		expect(diff?.hunks.length).toBeGreaterThan(0);
+	});
+
+	it("write_file 正确解析 Path/Content 为新建文件视图数据", () => {
+		const args = JSON.stringify({
+			Path: "/tmp/demo.ts",
+			Content: "line1\nline2\nline3",
+		});
+		expect(isFileMutationTool("write_file")).toBe(true);
+		const diff = parseFileMutationArgs("write_file", args);
+		expect(diff).not.toBeNull();
+		expect(diff?.isWrite).toBe(true);
+		expect(diff?.filePath).toBe("/tmp/demo.ts");
+		expect(diff?.content).toBe("line1\nline2\nline3");
+		expect(diff?.stats.additions).toBe(3);
+		expect(diff?.stats.deletions).toBe(0);
+	});
+});

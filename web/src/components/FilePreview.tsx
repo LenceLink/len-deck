@@ -39,6 +39,8 @@ const LS_PREVIEW_TOC = "pi-web-ui:preview-toc";
 export interface PreviewFile {
 	path: string;
 	name: string;
+	startLine?: number;
+	endLine?: number;
 }
 
 interface FilePreviewProps {
@@ -90,6 +92,8 @@ export function FilePreview({
 	const [zoom, setZoom] = useState(100);
 	const anchorRef = useRef(0);
 	const draggingRef = useRef(false);
+	const codeContainerRef = useRef<HTMLDivElement | null>(null);
+	const initialScrollKeyRef = useRef<string>("");
 	const addedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const [saving, setSaving] = useState(false);
 	const [saveUnknown, setSaveUnknown] = useState(false);
@@ -109,15 +113,17 @@ export function FilePreview({
 		setSel(null);
 		setEditing(false);
 		setDraft("");
-		setMarkdownPreview(true);
-		setHtmlPreview(true);
+		const hasLineJump = typeof file.startLine === "number" && file.startLine > 0;
+		setMarkdownPreview(!hasLineJump);
+		setHtmlPreview(!hasLineJump);
+		initialScrollKeyRef.current = "";
 		editViewRef.current = false;
 		savingRef.current = false;
 		setSaving(false);
 		setSaveUnknown(false);
 		if (saveTimer.current) clearTimeout(saveTimer.current);
 		appSend({ type: "read_file", path: file.path });
-	}, [file.path]);
+	}, [file.path, file.startLine, file.endLine]);
 
 	useEffect(() => {
 		if (content && content.path === file.path) {
@@ -184,6 +190,24 @@ export function FilePreview({
 
 	const lineCount = loaded?.lines ?? 0;
 	const truncatedLines = lineCount > MAX_PREVIEW_LINES;
+
+	// 当外部携带 startLine / endLine 打开预览时，自动高亮并滚动到对应读取位置
+	useEffect(() => {
+		if (!loaded || loaded.path !== file.path || lines.length === 0) return;
+		if (typeof file.startLine !== "number" || file.startLine <= 0) return;
+		const key = `${file.path}:${file.startLine}:${file.endLine ?? ""}`;
+		if (initialScrollKeyRef.current === key) return;
+		initialScrollKeyRef.current = key;
+		const start = Math.min(Math.max(1, Math.floor(file.startLine)), lines.length);
+		const rawEnd = typeof file.endLine === "number" && file.endLine >= start ? Math.floor(file.endLine) : start;
+		const end = Math.min(rawEnd, lines.length);
+		anchorRef.current = start;
+		setSel({ start, end });
+		requestAnimationFrame(() => {
+			const lineEl = codeContainerRef.current?.querySelector<HTMLElement>(`[data-line="${start}"]`);
+			lineEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+		});
+	}, [loaded, file.path, file.startLine, file.endLine, lines.length]);
 
 	const selectLine = (line: number, extend: boolean) => {
 		if (extend) {
@@ -682,6 +706,7 @@ export function FilePreview({
 
 				{!loading && !showMarkdown && !showHtml && !editing && kind === "text" && !isBinary && lines.length > 0 && (
 					<div
+						ref={codeContainerRef}
 						className={`fp-code ${dragging ? "dragging" : ""} ${wrap ? "" : "no-wrap"}`}
 						onMouseDown={(e) => {
 							if (e.button === 0) e.preventDefault();
@@ -693,6 +718,7 @@ export function FilePreview({
 							return (
 								<div
 									key={n}
+									data-line={n}
 									className={`fp-line ${active ? "sel" : ""}`}
 									onMouseDown={(e) => {
 										if (e.button !== 0) return;

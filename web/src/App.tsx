@@ -493,15 +493,15 @@ export function App() {
 		previewOpenRef.current = previewFiles !== null;
 		pluginFileOpenRef.current = pluginFile;
 	}, [previewFiles, pluginFile]);
-	const openFile = useCallback((path: string, name: string) => {
+	const openFile = useCallback((path: string, name: string, startLine?: number, endLine?: number) => {
 		const entry = findFileHandler(name);
-		if (entry) {
+		if (entry && !startLine) {
 			setPreviewFiles(null);
 			setPluginFile({ file: { path, name }, plugin: entry.plugin, declaration: entry.declaration });
 			return;
 		}
 		setPluginFile(null);
-		setPreviewFiles([{ path, name }]);
+		setPreviewFiles([{ path, name, startLine, endLine }]);
 		setPreviewIndex(0);
 	}, []);
 	const openFileList = useCallback((files: PreviewFile[], initialIndex = 0) => {
@@ -509,7 +509,7 @@ export function App() {
 		if (list.length === 0) return;
 		const clamped = Math.min(Math.max(0, initialIndex | 0), list.length - 1);
 		const first = list[clamped] ?? list[0];
-		const entry = first ? findFileHandler(first.name) : null;
+		const entry = first && !first.startLine ? findFileHandler(first.name) : null;
 		if (entry && first) {
 			setPreviewFiles(null);
 			setPluginFile({
@@ -520,12 +520,12 @@ export function App() {
 			return;
 		}
 		setPluginFile(null);
-		setPreviewFiles(list.map((f) => ({ path: f.path, name: f.name })));
+		setPreviewFiles(list.map((f) => ({ path: f.path, name: f.name, startLine: f.startLine, endLine: f.endLine })));
 		setPreviewIndex(clamped);
 	}, []);
 	useEffect(() => {
 		registerFilePreviewHost({
-			open: (f) => openFile(f.path, f.name),
+			open: (f) => openFile(f.path, f.name, f.startLine, f.endLine),
 			openList: (files, initialIndex) => openFileList(files, initialIndex ?? 0),
 			isOpen: () => previewOpenRef.current || pluginFileOpenRef.current !== null,
 		});

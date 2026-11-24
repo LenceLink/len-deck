@@ -73,6 +73,36 @@ export function detectLanguage(filePath?: string): string {
 	return (ext && EXT_LANG_MAP[ext]) || "plaintext";
 }
 
+/** 识别文件读取类工具名（兼容 pi / agy / claude-code 等多引擎命名） */
+export function isFileReadTool(toolName: string): boolean {
+	const lower = toolName.toLowerCase();
+	return lower === "read" || lower === "read_file" || lower === "view_file";
+}
+
+/** 识别文件写入类工具名 */
+export function isFileWriteTool(toolName: string): boolean {
+	const lower = toolName.toLowerCase();
+	return lower === "write" || lower === "write_file" || lower === "write_to_file" || lower === "create_file";
+}
+
+/** 识别文件编辑/补丁类工具名 */
+export function isFileEditTool(toolName: string): boolean {
+	const lower = toolName.toLowerCase();
+	return (
+		lower === "edit" ||
+		lower === "edit_file" ||
+		lower === "patch" ||
+		lower === "replace_file_content" ||
+		lower === "multi_replace_file_content" ||
+		lower === "str_replace_editor"
+	);
+}
+
+/** 识别文件变更类工具名（写入或编辑） */
+export function isFileMutationTool(toolName: string): boolean {
+	return isFileWriteTool(toolName) || isFileEditTool(toolName);
+}
+
 const TOKEN_SPLIT_REGEX = /\s+|[a-zA-Z0-9_$]+|[^\s\w]/g;
 
 export function unescapeJsonString(text: string): string {
@@ -355,6 +385,116 @@ export function parseUnifiedDiffText(diffText: string): { hunks: DiffHunk[]; sta
 	};
 }
 
+/** 对单组 oldLines/newLines 做行级 LCS diff，还原真实上下文行与增删统计 */
+function diffLinesLcs(oldLines: string[], newLines: string[]): { lines: DiffLine[]; additions: number; deletions: number } {
+	let prefix = 0;
+	while (prefix < oldLines.length && prefix < newLines.length && oldLines[prefix] === newLines[prefix]) {
+		prefix++;
+	}
+	let suffix = 0;
+	while (
+		suffix < oldLines.length - prefix &&
+		suffix < newLines.length - prefix &&
+		oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
+	) {
+		suffix++;
+	}
+
+	const midOld = oldLines.slice(prefix, oldLines.length - suffix);
+	const midNew = newLines.slice(prefix, newLines.length - suffix);
+	const lines: DiffLine[] = [];
+	let additions = 0;
+	let deletions = 0;
+
+	for (let i = 0; i < prefix; i++) {
+		lines.push({ type: "context", content: oldLines[i] });
+	}
+
+	const pendingDels: DiffLine[] = [];
+	const pendingAdds: DiffLine[] = [];
+	const flushWordDiff = () => {
+		if (pendingDels.length === 1 && pendingAdds.length === 1) {
+			const { oldTokens, newTokens } = computeWordDiff(pendingDels[0].content, pendingAdds[0].content);
+			pendingDels[0].tokens = oldTokens;
+			pendingAdds[0].tokens = newTokens;
+		}
+		pendingDels.length = 0;
+		pendingAdds.length = 0;
+	};
+
+	const n = midOld.length;
+	const m = midNew.length;
+	if (n === 0 && m === 0) {
+		// 无差异
+	} else if (n * m > 200_000) {
+		// 超大改动块保护，避免浏览器主线程卡顿
+		for (const line of midOld) {
+			deletions++;
+			lines.push({ type: "del", content: line });
+		}
+		for (const line of midNew) {
+			additions++;
+			lines.push({ type: "add", content: line });
+		}
+	} else {
+		const dp: Uint32Array[] = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
+		for (let i = 1; i <= n; i++) {
+			const row = dp[i];
+			const prevRow = dp[i - 1];
+			const oLine = midOld[i - 1];
+			for (let j = 1; j <= m; j++) {
+				if (oLine === midNew[j - 1]) {
+					row[j] = prevRow[j - 1] + 1;
+				} else {
+					row[j] = prevRow[j] >= row[j - 1] ? prevRow[j] : row[j - 1];
+				}
+			}
+		}
+
+		const midOps: Array<{ type: "context" | "del" | "add"; content: string }> = [];
+		let i = n;
+		let j = m;
+		while (i > 0 || j > 0) {
+			if (i > 0 && j > 0 && midOld[i - 1] === midNew[j - 1]) {
+				midOps.push({ type: "context", content: midOld[i - 1] });
+				i--;
+				j--;
+			} else if (j > 0 && (i === 0 || dp[i][j - 1] >= dp[i - 1][j])) {
+				midOps.push({ type: "add", content: midNew[j - 1] });
+				j--;
+			} else {
+				midOps.push({ type: "del", content: midOld[i - 1] });
+				i--;
+			}
+		}
+		midOps.reverse();
+
+		for (const op of midOps) {
+			if (op.type === "context") {
+				flushWordDiff();
+				lines.push({ type: "context", content: op.content });
+			} else if (op.type === "del") {
+				deletions++;
+				const line: DiffLine = { type: "del", content: op.content };
+				lines.push(line);
+				pendingDels.push(line);
+			} else {
+				additions++;
+				const line: DiffLine = { type: "add", content: op.content };
+				lines.push(line);
+				pendingAdds.push(line);
+			}
+		}
+		flushWordDiff();
+	}
+
+	for (let i = oldLines.length - suffix; i < oldLines.length; i++) {
+		lines.push({ type: "context", content: oldLines[i] });
+	}
+
+	return { lines, additions, deletions };
+}
+
 export function buildHunksFromEdits(edits: Array<{ oldText?: string; newText?: string }>): {
 	hunks: DiffHunk[];
 	stats: FileDiffStats;
@@ -370,35 +510,13 @@ export function buildHunksFromEdits(edits: Array<{ oldText?: string; newText?: s
 		const oldLines = oldText ? oldText.split("\n") : [];
 		const newLines = newText ? newText.split("\n") : [];
 
-		deletions += oldLines.length;
-		additions += newLines.length;
-
-		const lines: DiffLine[] = [];
-
-		if (oldLines.length === 1 && newLines.length === 1) {
-			const { oldTokens, newTokens } = computeWordDiff(oldLines[0], newLines[0]);
-			lines.push({
-				type: "del",
-				content: oldLines[0],
-				tokens: oldTokens,
-			});
-			lines.push({
-				type: "add",
-				content: newLines[0],
-				tokens: newTokens,
-			});
-		} else {
-			for (const line of oldLines) {
-				lines.push({ type: "del", content: line });
-			}
-			for (const line of newLines) {
-				lines.push({ type: "add", content: line });
-			}
-		}
+		const diff = diffLinesLcs(oldLines, newLines);
+		additions += diff.additions;
+		deletions += diff.deletions;
 
 		hunks.push({
 			header: `@@ Hunk #${idx + 1} (${oldLines.length} lines -> ${newLines.length} lines) @@`,
-			lines,
+			lines: diff.lines,
 		});
 	});
 
@@ -414,8 +532,8 @@ export function parseFileMutationArgs(
 	details?: unknown,
 	output?: string,
 ): FileDiffData | null {
-	const isWrite = toolName === "write";
-	const isEdit = toolName === "edit" || toolName === "patch";
+	const isWrite = isFileWriteTool(toolName);
+	const isEdit = isFileEditTool(toolName);
 
 	if (!isWrite && !isEdit) {
 		return null;
@@ -428,14 +546,17 @@ export function parseFileMutationArgs(
 	if (argsText) {
 		try {
 			parsedArgs = JSON.parse(argsText) as Record<string, unknown>;
-			if (typeof parsedArgs.path === "string") {
-				path = parsedArgs.path;
-			} else if (typeof parsedArgs.file_path === "string") {
-				path = parsedArgs.file_path;
+			for (const key of ["path", "file_path", "filePath", "Path", "TargetFile", "AbsolutePath"]) {
+				if (typeof parsedArgs[key] === "string" && (parsedArgs[key] as string).trim()) {
+					path = parsedArgs[key] as string;
+					break;
+				}
 			}
 		} catch {
 			isStreamingPartial = true;
-			const match = /"(?:path|file_path|filePath)"\s*:\s*"((?:[^"\\\n]|\\.){0,2000})"/.exec(argsText);
+			const match = /"(?:path|file_path|filePath|Path|TargetFile|AbsolutePath)"\s*:\s*"((?:[^"\\\n]|\\.){0,2000})"/.exec(
+				argsText,
+			);
 			if (match) {
 				try {
 					path = JSON.parse(`"${match[1]}"`) as string;
@@ -448,7 +569,9 @@ export function parseFileMutationArgs(
 
 	if (!path && output) {
 		const outMatch =
-			/(?:Successfully (?:wrote to|replaced \d+ block\(s\) in)|written to|Created)\s+([^\s\n\r"']+)/i.exec(output);
+			/(?:Successfully (?:wrote to|replaced \d+ block\(s\) in)|written to|Created|Made \d+ replacement(?:s)? in)\s+([^\s\n\r"']+)/i.exec(
+				output,
+			);
 		if (outMatch) {
 			path = outMatch[1].trim();
 		}
@@ -458,14 +581,21 @@ export function parseFileMutationArgs(
 
 	if (isWrite) {
 		let content = "";
-		if (parsedArgs && typeof parsedArgs.content === "string") {
-			content = parsedArgs.content;
+		if (parsedArgs) {
+			for (const key of ["content", "Content", "CodeContent"]) {
+				if (typeof parsedArgs[key] === "string") {
+					content = parsedArgs[key] as string;
+					break;
+				}
+			}
 		} else if (argsText) {
-			const contentMatch = /"content"\s*:\s*"/i.exec(argsText);
+			const contentMatch = /"(?:content|Content|CodeContent)"\s*:\s*"/.exec(argsText);
 			if (contentMatch) {
 				const start = contentMatch.index + contentMatch[0].length;
 				let rawSlice = argsText.slice(start);
-				const nextKeyMatch = /",\s*"(?:path|file_path|filePath)"/i.exec(rawSlice);
+				const nextKeyMatch = /",\s*"(?:path|file_path|filePath|Path|TargetFile|AbsolutePath|Overwrite|Append)"/i.exec(
+					rawSlice,
+				);
 				if (nextKeyMatch) {
 					rawSlice = rawSlice.slice(0, nextKeyMatch.index);
 				} else {
@@ -536,8 +666,47 @@ export function parseFileMutationArgs(
 	}
 
 	let edits: Array<{ oldText?: string; newText?: string }> = [];
-	if (parsedArgs && Array.isArray(parsedArgs.edits)) {
-		edits = parsedArgs.edits as Array<{ oldText?: string; newText?: string }>;
+	if (parsedArgs) {
+		if (Array.isArray(parsedArgs.edits)) {
+			edits = parsedArgs.edits as Array<{ oldText?: string; newText?: string }>;
+		} else if (Array.isArray(parsedArgs.ReplacementChunks)) {
+			// 兼容 multi_replace_file_content 参数格式
+			edits = (parsedArgs.ReplacementChunks as Array<Record<string, unknown>>).map((chunk) => ({
+				oldText: typeof chunk.TargetContent === "string" ? chunk.TargetContent : "",
+				newText: typeof chunk.ReplacementContent === "string" ? chunk.ReplacementContent : "",
+			}));
+		} else if (typeof parsedArgs.Target === "string" || typeof parsedArgs.Replacement === "string") {
+			// 兼容 agy edit_file 参数格式
+			edits = [
+				{
+					oldText: typeof parsedArgs.Target === "string" ? parsedArgs.Target : "",
+					newText: typeof parsedArgs.Replacement === "string" ? parsedArgs.Replacement : "",
+				},
+			];
+		} else if (typeof parsedArgs.old_string === "string" || typeof parsedArgs.new_string === "string") {
+			// 兼容 Claude Code Edit 参数格式
+			edits = [
+				{
+					oldText: typeof parsedArgs.old_string === "string" ? parsedArgs.old_string : "",
+					newText: typeof parsedArgs.new_string === "string" ? parsedArgs.new_string : "",
+				},
+			];
+		} else if (typeof parsedArgs.TargetContent === "string" || typeof parsedArgs.ReplacementContent === "string") {
+			// 兼容 replace_file_content 参数格式
+			edits = [
+				{
+					oldText: typeof parsedArgs.TargetContent === "string" ? parsedArgs.TargetContent : "",
+					newText: typeof parsedArgs.ReplacementContent === "string" ? parsedArgs.ReplacementContent : "",
+				},
+			];
+		} else if (typeof parsedArgs.oldText === "string" || typeof parsedArgs.newText === "string") {
+			edits = [
+				{
+					oldText: typeof parsedArgs.oldText === "string" ? parsedArgs.oldText : "",
+					newText: typeof parsedArgs.newText === "string" ? parsedArgs.newText : "",
+				},
+			];
+		}
 	}
 
 	if (edits.length > 0) {
