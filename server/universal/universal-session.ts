@@ -54,6 +54,7 @@ import {
 import { CodexDriver, probeCodex } from "./drivers/codex.js";
 import { AGY_DEFAULT_MODELS, AgyDriver, probeAgy } from "./drivers/agy.js";
 import {
+	type AgySyncedConversation,
 	applyAgyBackgroundTaskResults,
 	collectAgyBackgroundTaskResults,
 	collectAgyWakeupMessages,
@@ -62,6 +63,7 @@ import {
 	findAgyTurnLiveUsage,
 	getAgyTranscriptPath,
 	prefetchBiliCacheSamples,
+	rebuildAgyConversationFromTranscript,
 } from "./agy-session-sync.js";
 import { computeConversationCostBreakdown, subscribeModelPricingChanges } from "./model-pricing.js";
 import { syncAgyReviewAutoApproveState, syncBillionContextProxyState } from "./billion-context-proxy.js";
@@ -3207,7 +3209,7 @@ export class UniversalSession implements DispatchSession {
 				if (conv.driverSessionId) {
 					await this.driver.resumeSession(conv.driverSessionId).catch(() => {});
 					if ((this.driver.id === "agy" || this.driver.id === "agy-acp") && !conv.isEphemeral && !this.disposed) {
-						this.syncAgyWakeupForConv(conv, this.cwd);
+						this.syncAgyWakeupForConv(conv, this.cwd, true);
 						this.watchAgyTranscript(conv, this.cwd);
 					}
 				}
@@ -6000,9 +6002,10 @@ export class UniversalSession implements DispatchSession {
 	}
 
 	/**
-	 * 增量同步 Antigravity 后台唤醒写入 transcript.jsonl 的后续助手消息
+	 * 增量同步 Antigravity 后台唤醒写入 transcript.jsonl 的后续助手消息；
+	 * 对外部原生 agy-* 会话在非流式状态下直接以 transcript.jsonl 为唯一真值全量对齐，避免跨轮跳步丢消息
 	 */
-	private syncAgyWakeupForConv(conv: UniversalConversation | null | undefined, cwd: string): boolean {
+	private syncAgyWakeupForConv(conv: UniversalConversation | null | undefined, cwd: string, force = false): boolean {
 		const liveConv = conv ? (this.conversations.get(conv.id) ?? conv) : null;
 		if (!liveConv?.driverSessionId || liveConv.isEphemeral || this.disposed) return false;
 		if (this.isConvStreamingLocal(liveConv.id)) return false;
@@ -6015,15 +6018,61 @@ export class UniversalSession implements DispatchSession {
 			return false;
 		}
 		const watcherEntry = this.agyWatchers?.get(liveConv.id);
-		if (watcherEntry && watcherEntry.conv === liveConv && watcherEntry.lastMtimeMs === st.mtimeMs && watcherEntry.lastSize === st.size) {
+		if (
+			!force &&
+			watcherEntry &&
+			watcherEntry.conv === liveConv &&
+			watcherEntry.lastMtimeMs === st.mtimeMs &&
+			watcherEntry.lastSize === st.size
+		) {
 			return false;
 		}
 		if (watcherEntry) {
 			watcherEntry.conv = liveConv;
 		}
+		// 外部原生 agy-* 会话：直接全量重建并保留已有指标，杜绝水位线缺失/跨多轮导致的中间消息丢失
+		if (liveConv.id.startsWith("agy-")) {
+			const rebuilt = rebuildAgyConversationFromTranscript(
+				liveConv.driverSessionId,
+				liveConv as unknown as AgySyncedConversation,
+			);
+			if (watcherEntry) {
+				watcherEntry.lastMtimeMs = st.mtimeMs;
+				watcherEntry.lastSize = st.size;
+			}
+			if (!rebuilt) return false;
+			const prevLen = liveConv.messages.length;
+			const prevLast = prevLen > 0 ? liveConv.messages[prevLen - 1] : null;
+			const nextLast = rebuilt.messages.length > 0 ? rebuilt.messages[rebuilt.messages.length - 1] : null;
+			const stepChanged = rebuilt.maxStepIndex !== (liveConv.agySyncedStep ?? -1);
+			const contentChanged =
+				rebuilt.messages.length !== prevLen ||
+				prevLast?.id !== nextLast?.id ||
+				JSON.stringify(prevLast?.content ?? null) !== JSON.stringify(nextLast?.content ?? null);
+			if (!stepChanged && !contentChanged) {
+				return false;
+			}
+			liveConv.messages = rebuilt.messages;
+			if (rebuilt.maxStepIndex >= 0) {
+				liveConv.agySyncedStep = rebuilt.maxStepIndex;
+			}
+			if (rebuilt.lastModel) {
+				liveConv.lastModel = rebuilt.lastModel;
+			}
+			liveConv.stats = rebuilt.stats as UniversalConversation["stats"];
+			liveConv.updatedAt = Math.max(liveConv.updatedAt || 0, Math.floor(st.mtimeMs));
+			this.store.queueWrite(cwd, liveConv);
+			if (watcherEntry) {
+				watcherEntry.expiresAt = Date.now() + 24 * 60 * 60 * 1000;
+			}
+			this.flushSnapshot(true);
+			void this.refreshSessions();
+			return true;
+		}
 		if (typeof liveConv.agySyncedStep !== "number" || liveConv.agySyncedStep < 0) {
 			liveConv.agySyncedStep = findAgyTurnWatermark(liveConv.driverSessionId, {
 				lastAssistantText: this.extractLastAssistantText(liveConv),
+				existingMessageIds: liveConv.messages.map((m) => m.id),
 			});
 		}
 		let {
@@ -6035,6 +6084,7 @@ export class UniversalSession implements DispatchSession {
 			// 历史残留水位线高于当前 transcript 最大步数时自愈重校准，避免漏掉后续唤醒输出
 			liveConv.agySyncedStep = findAgyTurnWatermark(liveConv.driverSessionId, {
 				lastAssistantText: this.extractLastAssistantText(liveConv),
+				existingMessageIds: liveConv.messages.map((m) => m.id),
 			});
 			({ maxStepIndex, messages: wakeupMsgs } = collectAgyWakeupMessages(
 				liveConv.driverSessionId,

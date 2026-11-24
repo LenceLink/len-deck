@@ -9,7 +9,7 @@ import type { UniversalConversation, UniversalConversationStats } from "./univer
 import { cleanAgyToolOutput } from "./drivers/agy.js";
 
 const SYNC_TTL_MS = 5000;
-const SYNC_SCHEMA_VERSION = 10;
+const SYNC_SCHEMA_VERSION = 11;
 const lastSyncAt = new Map<string, number>();
 
 export interface AgyMessageUsage {
@@ -233,36 +233,18 @@ function normalizeToolArgs(rawArgs: unknown): Record<string, unknown> {
 	return out;
 }
 
-function parseTranscriptMessages(convId: string): AgyUiMessage[] {
-	const logPath = join(agyHomeDir(), "brain", convId, ".system_generated", "logs", "transcript.jsonl");
-	if (!existsSync(logPath)) return [];
+function parseTranscriptWithWatermark(convId: string): { messages: AgyUiMessage[]; maxStepIndex: number } {
+	const steps = readAgyTranscriptSteps(convId);
+	if (steps.length === 0) return { messages: [], maxStepIndex: -1 };
 	const messages: AgyUiMessage[] = [];
 	const pendingToolCallIds: string[] = [];
-	const seenStepMap = new Map<number | string, AgyTranscriptStep>();
-	let raw = "";
-	try {
-		raw = readFileSync(logPath, "utf-8");
-	} catch {
-		return [];
-	}
-	for (const line of raw.split(/\r?\n/)) {
-		const trimmed = line.trim();
-		if (!trimmed || !trimmed.startsWith("{")) continue;
-		let step: AgyTranscriptStep;
-		try {
-			step = JSON.parse(trimmed) as AgyTranscriptStep;
-		} catch {
-			continue;
-		}
-		if (typeof step.step_index === "number") {
-			seenStepMap.set(step.step_index, step);
-		} else {
-			seenStepMap.set(`_anon_${seenStepMap.size}`, step);
-		}
-	}
-	for (const step of seenStepMap.values()) {
+	let maxStepIndex = -1;
+	for (const step of steps) {
 		const ts = step.created_at ? Date.parse(step.created_at) || Date.now() : Date.now();
 		const stepIdx = step.step_index ?? messages.length;
+		if (typeof step.step_index === "number" && step.step_index > maxStepIndex) {
+			maxStepIndex = step.step_index;
+		}
 		if (step.type === "USER_INPUT") {
 			pendingToolCallIds.length = 0;
 			const text = extractUserPrompt(step.content);
@@ -344,11 +326,32 @@ function parseTranscriptMessages(convId: string): AgyUiMessage[] {
 			});
 		}
 	}
-	const bgResults = collectBackgroundResultsFromSteps([...seenStepMap.values()]);
+	const bgResults = collectBackgroundResultsFromSteps(steps);
 	if (bgResults.size > 0) {
 		applyAgyBackgroundTaskResults(messages, bgResults);
 	}
-	return messages;
+	return { messages, maxStepIndex };
+}
+
+/**
+ * 基于 transcript.jsonl 权威全量重建单个原生 agy 会话的消息与统计，保留已有计时指标与 bili 样本融合结果
+ */
+export function rebuildAgyConversationFromTranscript(
+	convId: string,
+	existing?: AgySyncedConversation | null,
+): { messages: AgyUiMessage[]; maxStepIndex: number; lastModel?: string; stats: AgyConversationStats } | null {
+	if (!convId) return null;
+	const { messages, maxStepIndex } = parseTranscriptWithWatermark(convId);
+	if (messages.length === 0 && maxStepIndex < 0) return null;
+	if (existing?.messages?.length) {
+		preserveAgyMessageMetrics(messages, existing.messages);
+	}
+	const cachedBiliSamples = biliSamplesCache.get(convId)?.samples;
+	if (cachedBiliSamples && cachedBiliSamples.length > 0) {
+		applyBiliSamplesToAgyMessages(messages, cachedBiliSamples);
+	}
+	const { lastModel, stats } = buildAgyStatsFromMessages(messages, existing?.stats);
+	return { messages, maxStepIndex, lastModel, stats };
 }
 
 /**
@@ -437,6 +440,7 @@ function readAgyTranscriptSteps(convId: string): AgyTranscriptStep[] {
 export interface FindAgyTurnWatermarkOptions {
 	minStepIndex?: number;
 	lastAssistantText?: string;
+	existingMessageIds?: string[];
 }
 
 /**
@@ -473,7 +477,7 @@ export function findAgyTurnWatermark(convId: string, opts: FindAgyTurnWatermarkO
 		}
 	}
 	const startPos = Math.max(0, lastUserPos);
-	// 若给出了本轮最终文本，优先匹配对应那条 PLANNER_RESPONSE，避免吞掉紧随其后的 SYSTEM_MESSAGE 唤醒结果
+	// 若给出了本轮最终文本，优先在最后一轮内匹配，未命中则向前全局倒序搜索，防止外部已追加多轮时跳过中间对话
 	if (targetText) {
 		for (let i = startPos; i < steps.length; i++) {
 			const st = steps[i];
@@ -491,6 +495,31 @@ export function findAgyTurnWatermark(convId: string, opts: FindAgyTurnWatermarkO
 				const idx = st.step_index ?? i;
 				if (idx >= minStep) return idx;
 			}
+		}
+		// 跨多轮场景：向前全局倒序匹配，确保不会跳过外部端新增的中间轮次
+		for (let i = startPos - 1; i >= 0; i--) {
+			const st = steps[i];
+			if (st?.type !== "PLANNER_RESPONSE" || typeof st.content !== "string") continue;
+			const seg = st.content.trim();
+			if (seg && (seg === targetText || (targetText.length > seg.length && targetText.endsWith(seg)))) {
+				const idx = st.step_index ?? i;
+				if (idx >= minStep) return idx;
+			}
+		}
+	}
+	// 若已有来自 agy 同步的消息 ID，直接取最大步号作为精确水位线，避免兜底落到最新一轮吞掉中间对话
+	if (Array.isArray(opts.existingMessageIds) && opts.existingMessageIds.length > 0) {
+		let maxExistingStep = -1;
+		for (const id of opts.existingMessageIds) {
+			const m = /^agy-(?:wakeup-)?(?:u|a|tr|cmp|sys)-(\d+)$/.exec(id || "");
+			if (!m) continue;
+			const num = Number(m[1]);
+			if (Number.isFinite(num) && num <= transcriptMaxStep && num > maxExistingStep) {
+				maxExistingStep = num;
+			}
+		}
+		if (maxExistingStep >= minStep && maxExistingStep >= 0) {
+			return maxExistingStep;
 		}
 	}
 	// 未匹配到文本时，截至本轮出现 PLANNER_RESPONSE 之后的第一条异步唤醒 SYSTEM_MESSAGE 之前（跳过前置重启 Notice 与效率提醒）
@@ -884,7 +913,7 @@ export function syncAgyCliSessions(
 			continue;
 		}
 
-		const messages = parseTranscriptMessages(convId);
+		const { messages, maxStepIndex } = parseTranscriptWithWatermark(convId);
 		if (existing) {
 			preserveAgyMessageMetrics(messages, existing.messages);
 		}
@@ -927,6 +956,7 @@ export function syncAgyCliSessions(
 			isEphemeral: false,
 			driverSessionId: convId,
 			syncVersion: SYNC_SCHEMA_VERSION,
+			...(maxStepIndex >= 0 ? { agySyncedStep: maxStepIndex } : {}),
 			engine,
 			...(isSubagent
 				? {
