@@ -2101,6 +2101,45 @@ export class UniversalSession implements DispatchSession {
 		finishTurnTiming(conv);
 		const convEngine = conv.engine || this.engine || turnDriver.id;
 		if ((convEngine === "agy" || convEngine === "agy-acp") && streamMsg) {
+			// 汇总步骤明细中由 bili 代理内部循环产生的额外 token（agy 的 meta.usage 不含被覆盖的中间轮次）
+			const sumBiliStepTokens = (steps?: Array<{ source?: string; inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number }>) => {
+				let input = 0;
+				let output = 0;
+				let cacheRead = 0;
+				let cacheWrite = 0;
+				if (Array.isArray(steps)) {
+					for (const s of steps) {
+						if (s.source !== "bili") continue;
+						input += s.inputTokens ?? 0;
+						output += s.outputTokens ?? 0;
+						cacheRead += s.cacheReadTokens ?? 0;
+						cacheWrite += s.cacheWriteTokens ?? 0;
+					}
+				}
+				return { input, output, cacheRead, cacheWrite };
+			};
+			const billedBili = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+			const applyBiliStatsDelta = (next: { input: number; output: number; cacheRead: number; cacheWrite: number }) => {
+				const dIn = Math.max(0, next.input - billedBili.input);
+				const dOut = Math.max(0, next.output - billedBili.output);
+				const dCr = Math.max(0, next.cacheRead - billedBili.cacheRead);
+				const dCw = Math.max(0, next.cacheWrite - billedBili.cacheWrite);
+				if (dIn === 0 && dOut === 0 && dCr === 0 && dCw === 0) return;
+				const stats = conv.stats;
+				if (!stats) return;
+				stats.tokens.input += dIn;
+				stats.tokens.output += dOut;
+				stats.tokens.cacheRead += dCr;
+				stats.tokens.cacheWrite += dCw;
+				stats.tokens.total = stats.tokens.input + stats.tokens.output;
+				billedBili.input += dIn;
+				billedBili.output += dOut;
+				billedBili.cacheRead += dCr;
+				billedBili.cacheWrite += dCw;
+			};
+			// 同步阶段若已合并进 bili 多轮子请求，先将差值计入会累计统计（后续 350ms 补刷按差值防重）
+			applyBiliStatsDelta(sumBiliStepTokens(streamMsg.stepUsages));
+
 			const sid = turnSid || conv.driverSessionId;
 			const curSteps = streamMsg.stepUsages?.length ?? 0;
 			const curLabels = (streamMsg.stepUsages ?? []).map((s) => s.label);
@@ -2140,6 +2179,7 @@ export class UniversalSession implements DispatchSession {
 								targetMsg.tokensPerSec = Number((live.turnOutputTokens / (genMs / 1000)).toFixed(1));
 							}
 						}
+						applyBiliStatsDelta(sumBiliStepTokens(live.stepUsages));
 						if (conv.turnTiming && !this.isConvStreaming(conv.id)) {
 							conv.turnTiming.stepUsages = live.stepUsages;
 							conv.turnTiming.lastRequestUsage = {
