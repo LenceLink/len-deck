@@ -9,7 +9,9 @@ import {
 	rebuildAgyConversationFromTranscript,
 } from "../../server/universal/agy-session-sync.js";
 import { UniversalSession } from "../../server/universal/universal-session.js";
-import { flushPendingAgyHookEvents } from "../../server/universal/drivers/agy-acp.js";
+import { flushPendingAgyHookEvents, AgyAcpDriver } from "../../server/universal/drivers/agy-acp.js";
+import { createServer } from "node:http";
+import { startTurnTiming } from "../../server/turn-timing.js";
 import { appendFileSync, statSync } from "node:fs";
 
 function writeTranscript(homeDir: string, convId: string, steps: Array<Record<string, unknown>>): void {
@@ -153,6 +155,7 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 			disposed: false,
 			currentModel: "gemini-4-neon-medium",
 			store: { queueWrite: () => { queued++; } },
+			isConvStreaming: () => false,
 			isConvStreamingLocal: () => false,
 			flushSnapshot: () => { flushed++; },
 			refreshSessions: async () => {},
@@ -358,5 +361,118 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 			cacheWrite: 0,
 			total: 116023 + 2512 + 2732 + 343 + 109 + 113580 + 113580,
 		});
+	});
+
+	it("跨连接流式时 syncAgyWakeupForConv 跳过抢写，且非流式尾部相同用户消息去重不重复追加", () => {
+		const convId = "conv-dedup-wakeup";
+		const userTs = Date.parse("2026-11-24T20:38:34Z");
+		writeTranscript(tempHome, convId, [
+			{ step_index: 1, type: "USER_INPUT", content: "<USER_REQUEST>\n第一轮\n</USER_REQUEST>", created_at: "2026-11-24T20:30:00Z" },
+			{ step_index: 2, type: "PLANNER_RESPONSE", content: "第一轮回复", model: "gemini-4-neon-medium", created_at: "2026-11-24T20:30:10Z" },
+			{ step_index: 3, type: "USER_INPUT", content: "<USER_REQUEST>\n改成其他数据库能更加高效吗\n</USER_REQUEST>", created_at: "2026-11-24T20:38:34Z" },
+			{ step_index: 4, type: "PLANNER_RESPONSE", content: "第二轮回复", model: "gemini-4-neon-medium", created_at: "2026-11-24T20:38:36Z" },
+		]);
+
+		const conv = {
+			id: "uconv-test-dedup",
+			driverSessionId: convId,
+			agySyncedStep: 2,
+			createdAt: 1,
+			updatedAt: 1,
+			messages: [
+				{ id: "u-1", role: "user", content: [{ type: "text", text: "第一轮" }], timestamp: Date.parse("2026-11-24T20:30:00Z") },
+				{ id: "a-2", role: "assistant", content: [{ type: "text", text: "第一轮回复" }], timestamp: Date.parse("2026-11-24T20:30:10Z") },
+				{ id: "u-1795552713858-68b80f", role: "user", content: [{ type: "text", text: "改成其他数据库能更加高效吗" }], timestamp: userTs - 142 },
+				{ id: "u-att-1795552713858-6c09", role: "custom", content: [], timestamp: userTs - 142 },
+			],
+		};
+
+		const syncFn = (UniversalSession.prototype as unknown as {
+			syncAgyWakeupForConv: (this: unknown, c: unknown, cwd: string, force?: boolean) => boolean;
+		}).syncAgyWakeupForConv;
+
+		let streaming = true;
+		const fakeSession = {
+			conversations: new Map([[conv.id, conv]]),
+			agyWatchers: new Map(),
+			disposed: false,
+			currentModel: "gemini-4-neon-medium",
+			store: { queueWrite: () => {} },
+			isConvStreaming: () => streaming,
+			isConvStreamingLocal: () => false,
+			flushSnapshot: () => {},
+			refreshSessions: async () => {},
+			extractLastAssistantText: () => "第一轮回复",
+		};
+
+		// 1) 其他标签页正在流式（isConvStreaming=true, isConvStreamingLocal=false）：必须直接跳过
+		expect(syncFn.call(fakeSession, conv, "/tmp", false)).toBe(false);
+		expect(conv.messages).toHaveLength(4);
+
+		// 2) 非流式后触发增量同步：重复的 agy-wakeup-u-3 被内容+时间窗去重，仅追加助手回复
+		streaming = false;
+		expect(syncFn.call(fakeSession, conv, "/tmp", false)).toBe(true);
+		const userTexts = conv.messages.filter((m) => m.role === "user").map((m) => (m.content[0] as { text?: string })?.text);
+		expect(userTexts).toEqual(["第一轮", "改成其他数据库能更加高效吗"]);
+		expect(conv.messages.some((m) => m.id === "agy-wakeup-u-3")).toBe(false);
+		expect(conv.messages.some((m) => m.id === "agy-wakeup-a-4")).toBe(true);
+	});
+
+	it("startTurnTiming(conv, now, true) 在上一轮未写入 finishedAt 时仍强制重置 startedAt", () => {
+		const conv: { turnTiming?: { startedAt: number; finishedAt?: number; ttftMs?: number } } = {
+			turnTiming: { startedAt: 1000, ttftMs: 500 },
+		};
+		// 默认 force=false 保持兼容
+		startTurnTiming(conv, 2000);
+		expect(conv.turnTiming?.startedAt).toBe(1000);
+		// 新回合显式 force=true 强制覆盖残留 startedAt
+		startTurnTiming(conv, 3000, true);
+		expect(conv.turnTiming).toEqual({ startedAt: 3000 });
+	});
+
+	it("steerTurn 支持附带内联图片（含纯图片无文字），通过 media 字段发送给 SendUserCascadeMessage", async () => {
+		let capturedBody: Record<string, unknown> | null = null;
+		const srv = createServer((req, res) => {
+			const chunks: Buffer[] = [];
+			req.on("data", (c) => chunks.push(Buffer.from(c)));
+			req.on("end", () => {
+				capturedBody = JSON.parse(Buffer.concat(chunks).toString("utf-8")) as Record<string, unknown>;
+				res.writeHead(200, { "Content-Type": "application/json" });
+				res.end("{}");
+			});
+		});
+		await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", () => resolve()));
+		const port = (srv.address() as { port: number }).port;
+		try {
+			const fakeDriver = {
+				cwd: "/tmp",
+				loadedSessions: new Map(),
+				ensureAcpReady: async () => ({ pid: 12345 }),
+				discoverConnectRpcPort: async () => port,
+			};
+			const res = await AgyAcpDriver.prototype.steerTurn.call(
+				fakeDriver as unknown as AgyAcpDriver,
+				"sess-img-1",
+				"",
+				[
+					{
+						path: "clipboard.png",
+						name: "clipboard.png",
+						mode: "image",
+						mimeType: "image/png",
+						imageData: "data:image/png;base64,iVBORw0KGgo=",
+					},
+				],
+			);
+			expect(res).toEqual({ ok: true });
+			expect(capturedBody).toEqual({
+				cascadeId: "sess-img-1",
+				items: [{ text: "" }],
+				deliveryStrategy: "MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION",
+				media: [{ mimeType: "image/png", inlineData: "iVBORw0KGgo=" }],
+			});
+		} finally {
+			await new Promise<void>((resolve) => srv.close(() => resolve()));
+		}
 	});
 });

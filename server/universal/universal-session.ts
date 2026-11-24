@@ -1359,7 +1359,8 @@ export class UniversalSession implements DispatchSession {
 			this.isStreaming = true;
 		}
 		const conv = targetConv;
-		startTurnTiming(conv);
+		// 启动新回合时强制重置 turnTiming，避免上一轮未正常收尾残留旧 startedAt 污染本轮耗时与 TTFT
+		startTurnTiming(conv, Date.now(), true);
 		const turnDriver = isBgStart ? this.driverFactory!(effectiveCwd) : this.driver;
 		const turnCwdKey = normalizePathKey(effectiveCwd);
 		const turn = {
@@ -2458,7 +2459,7 @@ export class UniversalSession implements DispatchSession {
 			this.fallbackSteerToFollowUp(turn, item.id, "当前会话不支持中途插队，已转为排队发送");
 			return;
 		}
-		const res = await turn.driver.steerTurn(sessionId, item.text);
+		const res = await turn.driver.steerTurn(sessionId, item.text, item.attachments);
 		if (!res.ok) {
 			this.fallbackSteerToFollowUp(
 				turn,
@@ -2597,6 +2598,12 @@ export class UniversalSession implements DispatchSession {
 			timestamp: now,
 		};
 		conv.messages.push(userMsg);
+		if (matchedSteer?.attachments && matchedSteer.attachments.length > 0) {
+			const attCards = createAttachmentUiMessages(matchedSteer.attachments, now, turn.cwd);
+			for (const card of attCards) {
+				conv.messages.push(card);
+			}
+		}
 		conv.updatedAt = now;
 		if (!conv.isEphemeral) {
 			this.store.saveConversation(turn.cwd, conv);
@@ -6328,7 +6335,8 @@ export class UniversalSession implements DispatchSession {
 	private syncAgyWakeupForConv(conv: UniversalConversation | null | undefined, cwd: string, force = false): boolean {
 		const liveConv = conv ? (this.conversations.get(conv.id) ?? conv) : null;
 		if (!liveConv?.driverSessionId || liveConv.isEphemeral || this.disposed) return false;
-		if (this.isConvStreamingLocal(liveConv.id)) return false;
+		// 任一标签页/连接正在流式执行该会话时，禁止 agy-wakeup 抢写 transcript 造成重复消息
+		if (this.isConvStreaming(liveConv.id)) return false;
 		const fp = getAgyTranscriptFingerprint(liveConv.driverSessionId);
 		if (!fp) return false;
 		const watcherEntry = this.agyWatchers?.get(liveConv.id);
@@ -6441,7 +6449,30 @@ export class UniversalSession implements DispatchSession {
 			return patchedBg;
 		}
 		const existingIds = new Set(liveConv.messages.map((m) => m.id));
-		const fresh = wakeupMsgs.filter((m) => !existingIds.has(m.id));
+		const extractUserText = (m: UiMessage): string => {
+			if (!Array.isArray(m.content)) return "";
+			return m.content
+				.filter((b): b is { type: "text"; text: string } => Boolean(b && typeof b === "object" && b.type === "text" && typeof b.text === "string"))
+				.map((b) => b.text)
+				.join("\n")
+				.trim();
+		};
+		// 正常发送的用户消息 ID 为 u-*，wakeup 同步的为 agy-wakeup-u-*；补充尾部内容+时间窗去重，防重复插两条相同用户消息
+		const recentUsers = liveConv.messages
+			.slice(-8)
+			.filter((m) => m.role === "user")
+			.map((m) => ({ text: extractUserText(m), ts: typeof m.timestamp === "number" ? m.timestamp : 0 }));
+		const fresh = wakeupMsgs.filter((m) => {
+			if (existingIds.has(m.id)) return false;
+			if (m.role === "user" && m.id.startsWith("agy-wakeup-u-")) {
+				const text = extractUserText(m);
+				const ts = typeof m.timestamp === "number" ? m.timestamp : 0;
+				if (text && recentUsers.some((u) => u.text === text && Math.abs(u.ts - ts) <= 120_000)) {
+					return false;
+				}
+			}
+			return true;
+		});
 		liveConv.agySyncedStep = Math.max(liveConv.agySyncedStep, maxStepIndex);
 		if (fresh.length === 0 && !patchedBg) {
 			this.store.queueWrite(cwd, liveConv);

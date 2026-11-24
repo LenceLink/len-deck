@@ -833,11 +833,30 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	/**
 	 * 不中断当前生成，通过 ConnectRPC SendUserCascadeMessage 向进行中的会话注入插队消息
 	 */
-	override async steerTurn(sessionId: string, text: string): Promise<{ ok: boolean; reason?: string }> {
+	override async steerTurn(
+		sessionId: string,
+		text: string,
+		attachments?: PromptAttachment[],
+	): Promise<{ ok: boolean; reason?: string }> {
 		if (!sessionId) {
 			return { ok: false, reason: "缺少 sessionId" };
 		}
-		if (!text.trim()) {
+		// 复用内联图片与附件解析，使 steer 插队消息与普通 prompt 一样支持图片和附件
+		const notes: string[] = [];
+		const media: Array<{ mimeType: string; inlineData: string }> = [];
+		for (const att of attachments ?? []) {
+			const image = decodeInlineImage(att);
+			if (image) {
+				media.push({ mimeType: image.mimeType, inlineData: image.data });
+				continue;
+			}
+			const note = describeCliAttachment(att);
+			if (note) {
+				notes.push(note);
+			}
+		}
+		const effectiveText = notes.length > 0 ? `${text}\n\n[Attachments]\n${notes.join("\n")}` : text;
+		if (!effectiveText.trim() && media.length === 0) {
 			return { ok: false, reason: "插队消息不能为空" };
 		}
 		try {
@@ -864,16 +883,20 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			if (!port) {
 				return { ok: false, reason: `未探测到进程 PID=${pid} 的明文 ConnectRPC 端口` };
 			}
+			const payload: Record<string, unknown> = {
+				cascadeId: sessionId,
+				items: [{ text: effectiveText }],
+				deliveryStrategy: "MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION",
+			};
+			if (media.length > 0) {
+				payload.media = media;
+			}
 			const res = await fetch(
 				`http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage`,
 				{
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify({
-						cascadeId: sessionId,
-						items: [{ text }],
-						deliveryStrategy: "MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION",
-					}),
+					body: JSON.stringify(payload),
 					signal: AbortSignal.timeout(5000),
 				},
 			);

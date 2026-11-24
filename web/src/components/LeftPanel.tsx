@@ -1122,7 +1122,14 @@ export const LeftPanel = memo(function LeftPanel({
 					if (!canPersist) return { ...entry, hidden: true };
 					return targetConv?.isEphemeral ? { ...entry, label: t("saveEphemeral") } : entry;
 				}
-				if (entry.id === "host:conv-copy-id") return takeId ? entry : { ...entry, hidden: true };
+				if (entry.id === "host:conv-copy-id") {
+					if (target.kind === "history") {
+						const sess = sessions.find((s) => s.path === target.id);
+						const sid = sess?.sessionId || extractSessionIdFromPath(target.id);
+						return sid ? entry : { ...entry, hidden: true };
+					}
+					return takeId ? entry : { ...entry, hidden: true };
+				}
 				if (entry.id === "host:conv-copy-path") {
 					if (target.kind === "history") return entry;
 					if (!scopeId) return { ...entry, hidden: true };
@@ -1285,8 +1292,14 @@ export const LeftPanel = memo(function LeftPanel({
 				}
 				return;
 			}
-			if (entry.id === "host:conv-copy-id" && takeId) {
-				void navigator.clipboard?.writeText(takeId).catch(() => {});
+			if (entry.id === "host:conv-copy-id") {
+				const copyId =
+					target.kind === "history"
+						? sessions.find((s) => s.path === target.id)?.sessionId || extractSessionIdFromPath(target.id)
+						: scopeId
+							? conversations.find((c) => c.id === scopeId)?.sessionId || takeId
+							: takeId;
+				if (copyId) void navigator.clipboard?.writeText(copyId).catch(() => {});
 				return;
 			}
 			if (entry.id === "host:conv-copy-path") {

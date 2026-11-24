@@ -139,6 +139,7 @@ export abstract class BaseAgentDriver {
 	steerTurn?(
 		_sessionId: string,
 		_text: string,
+		_attachments?: PromptAttachment[],
 	): Promise<{ ok: boolean; reason?: string }>;
 
 	async listModels?(): Promise<Array<{ id: string; name: string }>> {

@@ -575,17 +575,17 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 		return sum;
 	}, [msgs]);
 
-	// 校验 turnTiming 是否确实属于本轮（避免服务重启后残留更早一轮的 turnTiming 错挂到最新一轮）
+	// 校验 turnTiming 是否确实属于本轮（避免上一轮未收尾或服务重启后残留更早的 startedAt 错挂到最新一轮）
 	const validTurnTiming = useMemo(() => {
 		if (!isLatestTurn || !turnTiming) return null;
+		if (
+			typeof prevUserTs === "number" &&
+			typeof turnTiming.startedAt === "number" &&
+			turnTiming.startedAt + 2000 < prevUserTs
+		) {
+			return null;
+		}
 		if (!isWorking) {
-			if (
-				typeof prevUserTs === "number" &&
-				typeof turnTiming.startedAt === "number" &&
-				turnTiming.startedAt + 2000 < prevUserTs
-			) {
-				return null;
-			}
 			if (
 				typeof firstMsg?.timestamp === "number" &&
 				typeof turnTiming.finishedAt === "number" &&

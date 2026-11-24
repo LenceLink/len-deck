@@ -7,7 +7,8 @@ import path from "node:path";
 export const DEFAULT_CLOUD_CODE_UPSTREAM = "https://daily-cloudcode-pa.googleapis.com";
 const DEFAULT_BILI_HOST = "127.0.0.1";
 const DEFAULT_BILI_PORT = 18789;
-const DEFAULT_EXTERNAL_BILI_PORT = 18787;
+/** 外部独立 bili 代理的默认探活端口顺序（命中首个健康实例即复用，不重复拉起子进程） */
+export const DEFAULT_EXTERNAL_BILI_PORTS = [18787, 18788, 8787] as const;
 const START_TIMEOUT_MS = 10_000;
 
 export interface BillionContextManagerConfig {
@@ -262,8 +263,10 @@ async function resolveExternalBili(): Promise<BillionContextProxyEndpoint | null
 	if (Number.isInteger(envPort) && envPort > 0 && envPort <= 65535) {
 		candidates.push(envPort);
 	}
-	if (!candidates.includes(DEFAULT_EXTERNAL_BILI_PORT)) {
-		candidates.push(DEFAULT_EXTERNAL_BILI_PORT);
+	for (const port of DEFAULT_EXTERNAL_BILI_PORTS) {
+		if (!candidates.includes(port)) {
+			candidates.push(port);
+		}
 	}
 	for (const port of candidates) {
 		if (await probeBiliStats(DEFAULT_BILI_HOST, port)) {
@@ -278,7 +281,7 @@ export function buildCloudCodeUrl(port: number, upstream = DEFAULT_CLOUD_CODE_UP
 }
 
 /**
- * 确保共享本地 bili 代理进程已启动并可接收请求；若本机已有外部 bili（如 18787）则优先复用
+ * 确保共享本地 bili 代理进程已启动并可接收请求；若本机已有外部 bili（18787/18788/8787）则优先复用
  */
 export async function ensureBillionContextProxyReady(): Promise<BillionContextProxyEndpoint> {
 	if (stopPromise) {

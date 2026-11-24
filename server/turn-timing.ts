@@ -2,8 +2,8 @@ import type { UiState } from "./protocol.js";
 
 type TimedConversation = { turnTiming?: UiState["turnTiming"] };
 
-export function startTurnTiming(conv: TimedConversation, now = Date.now()): void {
-	if (!conv.turnTiming || conv.turnTiming.finishedAt !== undefined) {
+export function startTurnTiming(conv: TimedConversation, now = Date.now(), force = false): void {
+	if (force || !conv.turnTiming || conv.turnTiming.finishedAt !== undefined) {
 		conv.turnTiming = { startedAt: now };
 	}
 }

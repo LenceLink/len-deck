@@ -7,6 +7,7 @@ import { normalizePathKey } from "../client-state.js";
 import type { UiContentBlock, UiMessage } from "../protocol.js";
 import type { UniversalConversation, UniversalConversationStats } from "./universal-types.js";
 import { cleanAgyToolOutput } from "./drivers/agy.js";
+import { getBillionContextProxyState } from "./billion-context-proxy.js";
 
 const SYNC_TTL_MS = 5000;
 const SYNC_SCHEMA_VERSION = 12;
@@ -1236,10 +1237,13 @@ const biliSamplesCache = new Map<string, BiliSamplesCacheEntry>();
 const biliEnrichInFlight = new Set<string>();
 let biliUnreachableUntil = 0;
 
-/** 解析本机 bili 管理接口基址（直连 bili-remote 避免触发外层 bili-tap 抓包） */
-function getBiliAdminBaseUrl(): string {
-	const raw = (process.env.PI_BILI_URL || "http://127.0.0.1:18788").trim();
-	return raw.replace(/\/+$/, "");
+/** 解析本机 bili 管理接口基址：优先显式 PI_BILI_URL，其次复用当前活跃 bili 代理端口，最后兜底 18788 */
+export function getBiliAdminBaseUrl(): string {
+	const envUrl = process.env.PI_BILI_URL?.trim();
+	if (envUrl) return envUrl.replace(/\/+$/, "");
+	const activePort = getBillionContextProxyState().port;
+	if (activePort > 0) return `http://127.0.0.1:${activePort}`;
+	return "http://127.0.0.1:18788";
 }
 
 /**
