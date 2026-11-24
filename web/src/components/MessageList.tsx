@@ -715,12 +715,7 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 					}
 				}
 			}
-			const label =
-				toolNames.length > 0
-					? toolNames.length === 1
-						? toolNames[0]
-						: `${toolNames[0]} +${toolNames.length - 1}`
-					: "回复";
+			const label = toolNames.length > 0 ? toolNames.join(" + ") : "回复";
 			msgSteps.push({
 				id: m.id,
 				label,

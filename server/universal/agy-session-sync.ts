@@ -1010,6 +1010,12 @@ export function prefetchBiliCacheSamples(convId: string, force = false): Promise
 	return task;
 }
 
+/** 将单次模型请求并发调用的工具名完整拼接为缓存步骤标签 */
+function formatStepToolLabel(toolNames: string[], fallback = "回复"): string {
+	const names = toolNames.filter(Boolean);
+	return names.length > 0 ? names.join(" + ") : fallback;
+}
+
 /** 按时间与精确 token 签名，将 bili 代理内部多轮循环中被 agy 覆盖的子请求补回本轮 stepUsages */
 export function mergeBiliInternalSteps(
 	agySteps: Array<{ step: AgyTurnStepUsage; totalInput: number; tsMs: number | null }>,
@@ -1054,9 +1060,10 @@ export function mergeBiliInternalSteps(
 	const appendAcpToolsLabel = (step: AgyTurnStepUsage, acpTools?: string[]): AgyTurnStepUsage => {
 		const tools = Array.isArray(acpTools) ? Array.from(new Set(acpTools.filter(Boolean))) : [];
 		if (tools.length === 0) return step;
-		const extra = tools.filter((t) => !step.label.includes(t));
+		const existing = new Set(step.label.split(" + "));
+		const extra = tools.filter((t) => !existing.has(t));
 		if (extra.length === 0) return step;
-		return { ...step, label: `${step.label} + ${extra.join(", ")}` };
+		return { ...step, label: `${step.label} + ${extra.join(" + ")}` };
 	};
 
 	const usedGroups = new Set<string>();
@@ -1081,12 +1088,7 @@ export function mergeBiliInternalSteps(
 				const nonCachedIn = Math.max(0, r.input - cached);
 				const outTok = Math.max(0, r.output || 0);
 				const tools = Array.isArray(r.acpTools) ? r.acpTools.filter(Boolean) : [];
-				const label =
-					tools.length > 0
-						? tools.length === 1
-							? tools[0]
-							: `${tools[0]} +${tools.length - 1}`
-						: "内部循环";
+				const label = formatStepToolLabel(tools, "内部循环");
 				merged.push({
 					label,
 					source: "bili",
@@ -1161,12 +1163,7 @@ export function findAgyTurnLiveUsage(
 		const toolNames = Array.isArray(st.tool_calls)
 			? st.tool_calls.map((tc) => (tc?.name ? String(tc.name) : "")).filter(Boolean)
 			: [];
-		const label =
-			toolNames.length > 0
-				? toolNames.length === 1
-					? toolNames[0]
-					: `${toolNames[0]} +${toolNames.length - 1}`
-				: "回复";
+		const label = formatStepToolLabel(toolNames, "回复");
 		const totalIn = (usage.inputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0);
 		if (totalIn > 0) {
 			const parsedTs = typeof st.created_at === "string" ? Date.parse(st.created_at) : NaN;
