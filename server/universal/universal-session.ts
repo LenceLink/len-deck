@@ -2857,34 +2857,33 @@ export class UniversalSession implements DispatchSession {
 		}
 	}
 
-	/** 定位 steer 队列中的目标下标（优先按 id，其次按合法 index 与文本兜底） */
-	private resolveSteeringQueueIndex(
-		turn: NonNullable<UniversalSession["turn"]>,
+	/** 定位队列中的目标下标（优先按 id，其次按合法 index 与文本兜底） */
+	private resolveQueueIndex<T extends { id: string; text: string }>(
+		list: readonly T[],
 		text: string,
 		index?: number,
 		id?: string,
 	): number {
-		if (turn.steeringQueue.length === 0) return -1;
-		let targetIdx = id ? turn.steeringQueue.findIndex((q) => q.id === id) : -1;
+		if (list.length === 0) return -1;
+		let targetIdx = id ? list.findIndex((q) => q.id === id) : -1;
 		if (
 			targetIdx < 0 &&
 			typeof index === "number" &&
 			Number.isInteger(index) &&
 			index >= 0 &&
-			index < turn.steeringQueue.length &&
-			(!text || turn.steeringQueue[index]?.text === text)
+			index < list.length &&
+			(!text || list[index]?.text === text)
 		) {
 			targetIdx = index;
 		}
 		if (targetIdx < 0 && text !== undefined) {
-			targetIdx = turn.steeringQueue.findIndex((q) => q.text === text);
+			targetIdx = list.findIndex((q) => q.text === text);
 		}
 		return targetIdx;
 	}
 
-	/** 跳过 1.5s 缓冲窗，立即提交并注入指定的 steer 队列消息 */
-	sendQueuedNow(kind: "steer", text: string, index?: number, id?: string): void {
-		if (kind !== "steer") return;
+	/** 立即发送指定的排队或插队消息：steer 跳过 1.5s 缓冲窗；followUp 立即转为 steer 注入（空闲时直接发送） */
+	sendQueuedNow(kind: "steer" | "followUp", text: string, index?: number, id?: string): void {
 		const turn =
 			this.turn && this.turnConvId === this.activeConvId
 				? this.turn
@@ -2894,22 +2893,70 @@ export class UniversalSession implements DispatchSession {
 			if (peerOwner) {
 				peerOwner.sendQueuedNowForConv(this.activeConvId, kind, text, index, id);
 				this.flushSnapshot(true);
+				return;
+			}
+			if (kind === "followUp") {
+				this.sendQueuedNowForConv(this.activeConvId, kind, text, index, id);
 			}
 			return;
 		}
 		this.sendQueuedNowForConv(turn.conv.id, kind, text, index, id);
 	}
 
-	public sendQueuedNowForConv(convId: string, kind: "steer", text: string, index?: number, id?: string): void {
-		if (kind !== "steer") return;
+	public sendQueuedNowForConv(
+		convId: string,
+		kind: "steer" | "followUp",
+		text: string,
+		index?: number,
+		id?: string,
+	): void {
 		const turn =
 			this.turn && this.turnConvId === convId ? this.turn : (this.bgTurns.get(convId) ?? null);
-		if (!turn) return;
-		const targetIdx = this.resolveSteeringQueueIndex(turn, text, index, id);
-		if (targetIdx < 0) return;
-		const target = turn.steeringQueue[targetIdx];
-		if (!target || target.committed) return;
-		void this.commitSteerItem(turn, target.id);
+		if (kind === "steer") {
+			if (!turn) return;
+			const targetIdx = this.resolveQueueIndex(turn.steeringQueue, text, index, id);
+			if (targetIdx < 0) return;
+			const target = turn.steeringQueue[targetIdx];
+			if (!target || target.committed) return;
+			void this.commitSteerItem(turn, target.id);
+			return;
+		}
+		if (kind === "followUp") {
+			const targetIdx = this.resolveQueueIndex(this.followUpQueue, text, index, id);
+			if (targetIdx < 0) return;
+			const target = this.followUpQueue[targetIdx];
+			if (!target) return;
+			if (!turn) {
+				// 当前已不在流式输出：直接出队并作为新轮次发送
+				this.followUpQueue.splice(targetIdx, 1);
+				this.flushSnapshot(true);
+				this.notifyPeerViewers?.(this.cwd, convId);
+				void this.prompt(target.text, target.attachments);
+				return;
+			}
+			const sessionId = turn.driverSessionId ?? turn.conv.driverSessionId;
+			if (!sessionId || typeof turn.driver.steerTurn !== "function") {
+				if (this.turn === turn && !this.disposed) {
+					this.emitNotice(
+						"warning",
+						"当前会话不支持中途插队，将继续排队发送",
+						"Steering is not supported for this session; message stays queued",
+					);
+				}
+				return;
+			}
+			this.followUpQueue.splice(targetIdx, 1);
+			const steerItem: SteeringQueueItem = {
+				id: target.id,
+				text: target.text,
+				attachments: target.attachments,
+				createdAt: target.createdAt ?? Date.now(),
+				committed: false,
+				timer: null,
+			};
+			turn.steeringQueue.push(steerItem);
+			void this.commitSteerItem(turn, steerItem.id);
+		}
 	}
 
 	removeQueued(kind: "steer" | "followUp", text: string, index?: number, id?: string): void {
@@ -2953,7 +3000,7 @@ export class UniversalSession implements DispatchSession {
 			const turn =
 				this.turn && this.turnConvId === convId ? this.turn : (this.bgTurns.get(convId) ?? null);
 			if (!turn) return;
-			const targetIdx = this.resolveSteeringQueueIndex(turn, text, index, id);
+			const targetIdx = this.resolveQueueIndex(turn.steeringQueue, text, index, id);
 			if (targetIdx < 0) return;
 			const target = turn.steeringQueue[targetIdx];
 			if (!target || target.committed) return;

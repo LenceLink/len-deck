@@ -1440,7 +1440,7 @@ export type ClientMessage =
 	  }
 	| {
 			type: "queue_send_now";
-			kind: "steer";
+			kind: "steer" | "followUp";
 			text: string;
 			index?: number;
 			id?: string;

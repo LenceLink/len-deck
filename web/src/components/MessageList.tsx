@@ -89,11 +89,12 @@ function QueuedMessage({
 	committed?: boolean;
 	onRemoveQueued?: (kind: "steer" | "followUp", text: string, index: number, id?: string) => void;
 	onRecallQueued?: (kind: "steer" | "followUp", text: string, index: number, id?: string) => void;
-	onSendQueuedNow?: (kind: "steer", text: string, index: number, id?: string) => void;
+	onSendQueuedNow?: (kind: "steer" | "followUp", text: string, index: number, id?: string) => void;
 }) {
 	const t = useT();
 	const parsed = splitQuotedPrompt(text);
-	const canSendNow = kind === "steer" && !committed && Boolean(onSendQueuedNow);
+	const canSendNow = !committed && Boolean(onSendQueuedNow);
+	const sendNowTip = kind === "steer" ? t("queueSendNowTip") : t("queueFollowSendNowTip");
 	const canEdit = !committed && (canSendNow || Boolean(onRecallQueued) || Boolean(onRemoveQueued));
 	return (
 		<div className="msg msg-user msg-queued" data-role="user">
@@ -108,9 +109,9 @@ function QueuedMessage({
 							<button
 								type="button"
 								className="msg-queued-send-now"
-								title={t("queueSendNowTip")}
-								aria-label={t("queueSendNowTip")}
-								onClick={() => onSendQueuedNow("steer", text, index, id)}
+								title={sendNowTip}
+								aria-label={sendNowTip}
+								onClick={() => onSendQueuedNow(kind, text, index, id)}
 							>
 								➤
 							</button>
@@ -1018,7 +1019,7 @@ interface MessageListProps {
 	onRetry?: () => void;
 	onRemoveQueued?: (kind: "steer" | "followUp", text: string, index: number, id?: string) => void;
 	onRecallQueued?: (kind: "steer" | "followUp", text: string, index: number, id?: string) => void;
-	onSendQueuedNow?: (kind: "steer", text: string, index: number, id?: string) => void;
+	onSendQueuedNow?: (kind: "steer" | "followUp", text: string, index: number, id?: string) => void;
 	thinkingWrap?: boolean;
 	quickAskTranslateEnabled?: boolean;
 	toolsWrap?: boolean;

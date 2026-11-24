@@ -2209,7 +2209,7 @@ export function App() {
 	);
 
 	const onSendQueuedNow = useCallback(
-		(kind: "steer", text: string, index: number, id?: string) => {
+		(kind: "steer" | "followUp", text: string, index: number, id?: string) => {
 			send({ type: "queue_send_now", kind, text, index, id });
 		},
 		[send],

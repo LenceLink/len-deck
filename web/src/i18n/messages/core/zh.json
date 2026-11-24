@@ -301,6 +301,7 @@
 	"queueRemoveTip": "移除此排队消息",
 	"queueRecallTip": "撤回并放回输入框（可编辑后重发）",
 	"queueSendNowTip": "立即发送（跳过 1.5s 等待）",
+	"queueFollowSendNowTip": "立即插队发送",
 	"sendTip": "发送（Enter）",
 	"sendTipMod": "发送（Ctrl+Enter）",
 	"composerResize": "拖拽调整高度（双击复位自适应）",
