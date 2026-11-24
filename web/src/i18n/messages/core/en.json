@@ -804,7 +804,7 @@
 	"clearSelection": "Clear",
 	"addToChat": "Add to chat",
 	"addedToChat": "Added",
-	"previewTruncated": "⚠ File too large — previewing the first 512KB",
+	"previewTruncated": "⚠ File too large — previewing the first 1MB",
 	"previewLinesTruncated": "… too many lines — showing the first {n}",
 	"binaryFile": "🔣 Binary file — first 4KB shown as hex",
 	"binaryHexTruncated": " (file larger — download for the full file)",

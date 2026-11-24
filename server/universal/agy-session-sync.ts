@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { normalizePathKey } from "../client-state.js";
@@ -360,6 +360,44 @@ export function rebuildAgyConversationFromTranscript(
 export function getAgyTranscriptPath(convId: string): string {
 	if (typeof convId !== "string" || !convId) return "";
 	return join(agyHomeDir(), "brain", convId, ".system_generated", "logs", "transcript.jsonl");
+}
+
+export interface AgyTranscriptFingerprintInfo {
+	fingerprint: string;
+	logPath: string;
+	mtimeMs: number;
+	size: number;
+}
+
+/**
+ * 计算 agy 会话 transcript.jsonl 与 transcript_full.jsonl 的联合文件指纹（mtimeMs + size）。
+ * 任一文件有字节改动或增删时指纹即变化，用于切会话与轮询时快速跳过无变化的全量重解析。
+ */
+export function getAgyTranscriptFingerprint(convId: string): AgyTranscriptFingerprintInfo | null {
+	const logPath = getAgyTranscriptPath(convId);
+	if (!logPath || !existsSync(logPath)) return null;
+	let st: ReturnType<typeof statSync>;
+	try {
+		st = statSync(logPath);
+	} catch {
+		return null;
+	}
+	let fullMtimeMs = 0;
+	let fullSize = 0;
+	const fullPath = join(dirname(logPath), "transcript_full.jsonl");
+	try {
+		if (existsSync(fullPath)) {
+			const fullSt = statSync(fullPath);
+			fullMtimeMs = fullSt.mtimeMs;
+			fullSize = fullSt.size;
+		}
+	} catch {}
+	return {
+		fingerprint: `${st.mtimeMs}:${st.size}|${fullMtimeMs}:${fullSize}`,
+		logPath,
+		mtimeMs: Math.max(st.mtimeMs, fullMtimeMs),
+		size: st.size + fullSize,
+	};
 }
 
 /**
@@ -832,16 +870,16 @@ export function syncAgyCliSessions(
 	store: AgySessionSyncStore,
 	existingConvs: ReadonlyArray<{ id: string; driverSessionId?: string }> = [],
 	engine = "agy",
-): void {
+): boolean {
 	const normCwd = normalizePathKey(cwd);
 	const cacheKey = `${engine}:${normCwd}`;
 	const now = Date.now();
 	const prev = lastSyncAt.get(cacheKey) ?? 0;
-	if (now - prev < SYNC_TTL_MS) return;
+	if (now - prev < SYNC_TTL_MS) return false;
 	lastSyncAt.set(cacheKey, now);
 
 	const dbPath = join(agyHomeDir(), "conversation_summaries.db");
-	if (!existsSync(dbPath)) return;
+	if (!existsSync(dbPath)) return false;
 
 	const driverToConvId = new Map<string, string>();
 	for (const c of existingConvs) {
@@ -870,7 +908,7 @@ export function syncAgyCliSessions(
 			.all() as ConversationSummaryRow[];
 		rows = [...rootRows, ...subRows];
 	} catch {
-		return;
+		return false;
 	} finally {
 		try {
 			db?.close();
@@ -878,6 +916,7 @@ export function syncAgyCliSessions(
 	}
 
 	const deletedIds = typeof store?.getDeletedAgyIds === "function" ? store.getDeletedAgyIds(cwd) : new Set<string>();
+	let changed = false;
 
 	for (const row of rows) {
 		const convId = row.conversation_id;
@@ -947,6 +986,7 @@ export function syncAgyCliSessions(
 				? existing.turnTiming
 				: undefined;
 
+		const transcriptFp = getAgyTranscriptFingerprint(convId)?.fingerprint;
 		const syncedConv: AgySyncedConversation = {
 			id: targetId,
 			title,
@@ -957,6 +997,7 @@ export function syncAgyCliSessions(
 			driverSessionId: convId,
 			syncVersion: SYNC_SCHEMA_VERSION,
 			...(maxStepIndex >= 0 ? { agySyncedStep: maxStepIndex } : {}),
+			...(transcriptFp ? { agyTranscriptFingerprint: transcriptFp } : {}),
 			engine,
 			...(isSubagent
 				? {
@@ -971,8 +1012,10 @@ export function syncAgyCliSessions(
 			stats,
 		};
 		store.saveConversation(cwd, syncedConv as unknown as UniversalConversation);
+		changed = true;
 		scheduleAgyBiliEnrich(cwd, targetId, convId, store);
 	}
+	return changed;
 }
 
 const MAX_BG_TOOL_OUTPUT_CHARS = 16000;

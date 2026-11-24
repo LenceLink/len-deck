@@ -509,6 +509,7 @@ const ToolCallCard = memo(function ToolCallCard({
 	const expanded = open ?? (isPresent ? true : wrap);
 	const shown = expanded || forceOpen;
 	const { copied, copy } = useCopyFeedback({ duration: 1200 });
+	const { copied: outputCopied, copy: copyOutput } = useCopyFeedback({ duration: 1200 });
 
 	const running = !view.result && view.streaming && !view.status;
 	const isBash = block.name === "bash";
@@ -785,10 +786,6 @@ const ToolCallCard = memo(function ToolCallCard({
 	};
 
 	const handleToggle = () => {
-		if (isFileChange && fileChangeData) {
-			dispatchOpenToolDiff(fileChangeData);
-			return;
-		}
 		if (isFlowMode(rootRef.current)) {
 			handleFlowClick();
 			return;
@@ -1051,8 +1048,22 @@ const ToolCallCard = memo(function ToolCallCard({
 					{output.length > 0 && !(isQuestionnaire && questionnaireArgs) && (
 						<div className="toolcall-output">
 							<div className="toolcall-output-label">
-								{isError ? t("errorOutput") : t("output")}
-								{(running || waitingModel) && <span className="cursor" />}
+								<span>
+									{isError ? t("errorOutput") : t("output")}
+									{(running || waitingModel) && <span className="cursor" />}
+								</span>
+								<button
+									type="button"
+									className={`chead-copy toolcall-output-copy${outputCopied ? " copied" : ""}`}
+									title={outputCopied ? t("copied") : t("copy")}
+									aria-label={outputCopied ? t("copied") : t("copy")}
+									onClick={(e) => {
+										e.stopPropagation();
+										void copyOutput(output);
+									}}
+								>
+									{outputCopied ? <FiCheckCircle /> : <FiCopy />}
+								</button>
 							</div>
 							<pre
 								ref={outputPreRef}

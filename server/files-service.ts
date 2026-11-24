@@ -69,7 +69,7 @@ export function absoluteParent(wire: string): string | null {
 	if (i === 0) return "/";
 	return s.slice(0, i);
 }
-export const MAX_PREVIEW_BYTES = 512 * 1024;
+export const MAX_PREVIEW_BYTES = 1024 * 1024;
 
 export {
 	MAX_UPLOAD_BYTES,

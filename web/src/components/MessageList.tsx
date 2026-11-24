@@ -13,7 +13,7 @@ import {
 import { flushSync, createPortal } from "react-dom";
 
 import type { CSSProperties } from "react";
-import { FiArrowDown, FiChevronDown, FiChevronRight } from "react-icons/fi";
+import { FiArrowDown, FiChevronDown, FiChevronRight, FiX } from "react-icons/fi";
 import type { ClientMessage, PromptAttachment, ToolStatus, UiMessage, UiState } from "../types";
 import { Message, asText, formatTime, roleLabel } from "./Message";
 import { Markdown } from "./Markdown";
@@ -733,19 +733,51 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 
 	const cacheBtnRef = useRef<HTMLButtonElement>(null);
 	const [cachePopOpen, setCachePopOpen] = useState(false);
+	const [sheetDragY, setSheetDragY] = useState(0);
+	const [sheetDragging, setSheetDragging] = useState(false);
+	const sheetDragRef = useRef<{ startY: number; startAt: number; active: boolean }>({
+		startY: 0,
+		startAt: 0,
+		active: false,
+	});
+	const [isMobileCacheSheet, setIsMobileCacheSheet] = useState(() =>
+		typeof window !== "undefined" ? window.matchMedia("(max-width: 640px)").matches : false,
+	);
+	useEffect(() => {
+		if (!cachePopOpen) {
+			setSheetDragY(0);
+			setSheetDragging(false);
+			sheetDragRef.current.active = false;
+			cacheBtnRef.current?.blur();
+			return;
+		}
+		if (typeof window === "undefined") return;
+		const mq = window.matchMedia("(max-width: 640px)");
+		const sync = () => setIsMobileCacheSheet(mq.matches);
+		sync();
+		mq.addEventListener?.("change", sync);
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key === "Escape") setCachePopOpen(false);
+		};
+		window.addEventListener("keydown", onKey);
+		return () => {
+			mq.removeEventListener?.("change", sync);
+			window.removeEventListener("keydown", onKey);
+		};
+	}, [cachePopOpen]);
 	const {
 		panelRef: cachePanelRef,
 		style: cachePanelStyle,
 		measure: cachePanelMeasure,
 	} = useFloatingPanel({
-		open: cachePopOpen,
+		open: cachePopOpen && !isMobileCacheSheet,
 		anchor: cacheBtnRef,
 		side: "bottom",
 		align: "right",
 		onClose: () => setCachePopOpen(false),
 	});
 	useLayoutEffect(() => {
-		if (cachePopOpen) cachePanelMeasure();
+		if (cachePopOpen && !isMobileCacheSheet) cachePanelMeasure();
 	});
 
 	// 缓存命中率：进行中显示最近一次上游请求（每次调用/输出后实时刷新），结束后显示本轮全部步骤累计总缓存率
@@ -933,63 +965,149 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 			{cachePopOpen &&
 				canShowCachePop &&
 				createPortal(
-					<div
-						ref={cachePanelRef}
-						style={cachePanelStyle}
-						className="context-usage-panel work-cluster-cache-panel"
-						role="dialog"
-						onClick={(e) => e.stopPropagation()}
-					>
-						<header className="context-usage-header">
-							<h3>本轮调用缓存明细</h3>
-							<span>{cacheHitRate !== null ? `${isWorking ? "当前" : "总计"} ${(cacheHitRate * 100).toFixed(1)}%` : "--"}</span>
-						</header>
-						<ul className="context-usage-categories work-cluster-cache-list">
-							{stepUsages.map((st, idx) => (
-								<li
-									key={st.id}
-									className={`work-cluster-cache-row${st.source === "bili" ? " is-bili" : ""}`}
+					(() => {
+						const hasSummary =
+							Boolean(isWorking && liveLastMetrics) ||
+							Boolean(summedTurnMetrics && (stepUsages.length > 1 || isWorking));
+						const handleSheetTouchStart = (e: React.TouchEvent) => {
+							if (!isMobileCacheSheet || e.touches.length !== 1) return;
+							sheetDragRef.current = {
+								startY: e.touches[0].clientY,
+								startAt: Date.now(),
+								active: true,
+							};
+							setSheetDragging(true);
+						};
+						const handleSheetTouchMove = (e: React.TouchEvent) => {
+							if (!sheetDragRef.current.active || e.touches.length !== 1) return;
+							const dy = e.touches[0].clientY - sheetDragRef.current.startY;
+							if (dy > 0) {
+								setSheetDragY(dy);
+							} else {
+								setSheetDragY(0);
+							}
+						};
+						const handleSheetTouchEnd = (e: React.TouchEvent) => {
+							if (!sheetDragRef.current.active) return;
+							sheetDragRef.current.active = false;
+							const endY = e.changedTouches[0]?.clientY ?? sheetDragRef.current.startY;
+							const dy = Math.max(0, endY - sheetDragRef.current.startY);
+							const dt = Math.max(1, Date.now() - sheetDragRef.current.startAt);
+							const velocity = dy / dt; // px/ms
+							setSheetDragging(false);
+							if (dy >= 64 || (dy >= 24 && velocity >= 0.45)) {
+								e.preventDefault();
+								setSheetDragY(0);
+								setCachePopOpen(false);
+								cacheBtnRef.current?.blur();
+							} else {
+								setSheetDragY(0);
+							}
+						};
+						const sheetStyle: CSSProperties | undefined = isMobileCacheSheet
+							? {
+									transform: sheetDragY > 0 ? `translateY(${sheetDragY}px)` : undefined,
+									transition: sheetDragging ? "none" : "transform 180ms ease-out",
+								}
+							: cachePanelStyle;
+						const panelNode = (
+							<div
+								ref={isMobileCacheSheet ? undefined : cachePanelRef}
+								style={sheetStyle}
+								className={`context-usage-panel work-cluster-cache-panel${isMobileCacheSheet ? " is-sheet" : ""}`}
+								role="dialog"
+								aria-label="本轮调用缓存明细"
+								onClick={(e) => e.stopPropagation()}
+							>
+								<div
+									className="work-cluster-cache-drag-zone"
+									onTouchStart={handleSheetTouchStart}
+									onTouchMove={handleSheetTouchMove}
+									onTouchEnd={handleSheetTouchEnd}
+									onTouchCancel={handleSheetTouchEnd}
 								>
-									<span
-										className="context-usage-label work-cluster-cache-step"
-										title={st.source === "bili" ? `[bili] ${st.label}` : st.label}
-									>
-										<span className="work-cluster-cache-idx">{`#${idx + 1}`}</span>
-										{st.source === "bili" && <span className="work-cluster-cache-badge">bili</span>}
-										<span className="work-cluster-cache-name">{st.label}</span>
-									</span>
-									<span className="context-usage-value work-cluster-cache-val">
-										<span className="work-cluster-cache-pct">{`${(st.hitRate * 100).toFixed(1)}%`}</span>
-										<span className="work-cluster-cache-tok">
-											{`读 ${formatTokens(st.cacheRead)} / 入 ${formatTokens(st.totalInput)} / 出 ${formatTokens(st.output)}`}
-										</span>
-									</span>
-								</li>
-							))}
-							{isWorking && liveLastMetrics && (
-								<li className="work-cluster-cache-row is-summary">
-									<span className="context-usage-label">最新一次调用</span>
-									<span className="context-usage-value work-cluster-cache-val">
-										<span className="work-cluster-cache-pct">{`${(liveLastMetrics.hitRate * 100).toFixed(1)}%`}</span>
-										<span className="work-cluster-cache-tok">
-											{`读 ${formatTokens(liveLastMetrics.read)} / 入 ${formatTokens(liveLastMetrics.totalInput)} / 出 ${formatTokens(liveLastMetrics.output)}`}
-										</span>
-									</span>
-								</li>
-							)}
-							{summedTurnMetrics && (stepUsages.length > 1 || isWorking) && (
-								<li className="work-cluster-cache-row is-summary">
-									<span className="context-usage-label">本轮累计</span>
-									<span className="context-usage-value work-cluster-cache-val">
-										<span className="work-cluster-cache-pct">{`${(summedTurnMetrics.hitRate * 100).toFixed(1)}%`}</span>
-										<span className="work-cluster-cache-tok">
-											{`读 ${formatTokens(summedTurnMetrics.read)} / 入 ${formatTokens(summedTurnMetrics.totalInput)} / 出 ${formatTokens(summedTurnMetrics.output)}`}
-										</span>
-									</span>
-								</li>
-							)}
-						</ul>
-					</div>,
+									{isMobileCacheSheet && <div className="work-cluster-cache-handle" aria-hidden="true" />}
+									<header className="context-usage-header work-cluster-cache-header">
+										<h3>本轮调用缓存明细</h3>
+										<div className="work-cluster-cache-header-right">
+											<span>
+												{cacheHitRate !== null ? `${isWorking ? "当前" : "总计"} ${(cacheHitRate * 100).toFixed(1)}%` : "--"}
+											</span>
+											{isMobileCacheSheet && (
+												<button
+													type="button"
+													className="work-cluster-cache-close"
+													aria-label={t("close")}
+													onClick={() => setCachePopOpen(false)}
+												>
+													<FiX />
+												</button>
+											)}
+										</div>
+									</header>
+								</div>
+								<ul className="context-usage-categories work-cluster-cache-list">
+									{stepUsages.map((st, idx) => (
+										<li
+											key={st.id}
+											className={`work-cluster-cache-row${st.source === "bili" ? " is-bili" : ""}`}
+										>
+											<span
+												className="context-usage-label work-cluster-cache-step"
+												title={st.source === "bili" ? `[bili] ${st.label}` : st.label}
+											>
+												<span className="work-cluster-cache-idx">{`#${idx + 1}`}</span>
+												{st.source === "bili" && <span className="work-cluster-cache-badge">bili</span>}
+												<span className="work-cluster-cache-name">{st.label}</span>
+											</span>
+											<span className="context-usage-value work-cluster-cache-val">
+												<span className="work-cluster-cache-pct">{`${(st.hitRate * 100).toFixed(1)}%`}</span>
+												<span className="work-cluster-cache-tok">
+													{`读 ${formatTokens(st.cacheRead)} / 入 ${formatTokens(st.totalInput)} / 出 ${formatTokens(st.output)}`}
+												</span>
+											</span>
+										</li>
+									))}
+								</ul>
+								{hasSummary && (
+									<div className="work-cluster-cache-footer">
+										{isWorking && liveLastMetrics && (
+											<div className="work-cluster-cache-row is-summary">
+												<span className="context-usage-label work-cluster-cache-step">最新一次调用</span>
+												<span className="context-usage-value work-cluster-cache-val">
+													<span className="work-cluster-cache-pct">{`${(liveLastMetrics.hitRate * 100).toFixed(1)}%`}</span>
+													<span className="work-cluster-cache-tok">
+														{`读 ${formatTokens(liveLastMetrics.read)} / 入 ${formatTokens(liveLastMetrics.totalInput)} / 出 ${formatTokens(liveLastMetrics.output)}`}
+													</span>
+												</span>
+											</div>
+										)}
+										{summedTurnMetrics && (stepUsages.length > 1 || isWorking) && (
+											<div className="work-cluster-cache-row is-summary">
+												<span className="context-usage-label work-cluster-cache-step">本轮累计</span>
+												<span className="context-usage-value work-cluster-cache-val">
+													<span className="work-cluster-cache-pct">{`${(summedTurnMetrics.hitRate * 100).toFixed(1)}%`}</span>
+													<span className="work-cluster-cache-tok">
+														{`读 ${formatTokens(summedTurnMetrics.read)} / 入 ${formatTokens(summedTurnMetrics.totalInput)} / 出 ${formatTokens(summedTurnMetrics.output)}`}
+													</span>
+												</span>
+											</div>
+										)}
+									</div>
+								)}
+							</div>
+						);
+						return isMobileCacheSheet ? (
+							<div
+								className="work-cluster-cache-backdrop"
+								onClick={() => setCachePopOpen(false)}
+							>
+								{panelNode}
+							</div>
+						) : (
+							panelNode
+						);
+					})(),
 					document.body,
 				)}
 			{hasWork && expanded && (
@@ -1179,7 +1297,8 @@ export function MessageList({
 	const sweepIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
 	const defaultPageSize = flowStream ? Math.max(240, keepRecentCount * 2) : Math.max(60, keepRecentCount * 2);
-	const earlierPageSize = flowStream ? 120 : 30;
+	const initialPreloadSize = flowStream ? 120 : 30;
+	const earlierPageSize = 500;
 	const FIRST_PAINT_COUNT = 10;
 	const firstPaintSize = Math.min(defaultPageSize, FIRST_PAINT_COUNT);
 	const [visibleCount, setVisibleCount] = useState<number>(() => firstPaintSize);
@@ -1200,6 +1319,16 @@ export function MessageList({
 		firstId: string | undefined;
 	} | null>(null);
 	const pagePendingRef = useRef(false);
+	const pagePendingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const [loadingEarlier, setLoadingEarlier] = useState(false);
+	const setPagePending = useCallback((v: boolean) => {
+		pagePendingRef.current = v;
+		setLoadingEarlier(v);
+		if (!v && pagePendingTimerRef.current) {
+			clearTimeout(pagePendingTimerRef.current);
+			pagePendingTimerRef.current = null;
+		}
+	}, []);
 	const [anchorLock, setAnchorLock] = useState(false);
 	const anchorLockRef = useRef(false);
 	const setAnchorLockBoth = useCallback((v: boolean) => {
@@ -1342,7 +1471,7 @@ export function MessageList({
 		pendingAnchorRef.current = null;
 		cancelSettle();
 		if (anchorLockRef.current) setAnchorLockBoth(false);
-		pagePendingRef.current = false;
+		setPagePending(false);
 	}
 	useLayoutEffect(() => {
 		const delta = messages.length - prevMsgLenRef.current;
@@ -1354,7 +1483,7 @@ export function MessageList({
 		if (delta <= 0) return;
 		setVisibleCount((cur) => cur + delta);
 		if (!isPrepend) return;
-		pagePendingRef.current = false;
+		setPagePending(false);
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [messages.length]);
 	useLayoutEffect(() => {
@@ -1390,8 +1519,16 @@ export function MessageList({
 	}, [isPagingActive, visibleCount, defaultPageSize, convKey]);
 	const effectiveVisibleCount = isPagingActive ? Math.min(messages.length, visibleCount) : messages.length;
 	useEffect(() => {
-		pagePendingRef.current = false;
-	}, [state.historyStart, state.historyTotal]);
+		setPagePending(false);
+	}, [state.historyStart, state.historyTotal, setPagePending]);
+	useEffect(() => {
+		return () => {
+			if (pagePendingTimerRef.current) {
+				clearTimeout(pagePendingTimerRef.current);
+				pagePendingTimerRef.current = null;
+			}
+		};
+	}, []);
 	const historyStart = Math.max(0, state.historyStart ?? 0);
 	const historyStartRef = useRef(historyStart);
 	historyStartRef.current = historyStart;
@@ -1409,7 +1546,7 @@ export function MessageList({
 		(opts: { count?: number; all?: boolean }) => {
 			if (preview || readOnly) return;
 			if (pagePendingRef.current) return;
-			pagePendingRef.current = true;
+			setPagePending(true);
 			cancelSettle();
 			capturePrependAnchor();
 			const firstMsgId = messages[0]?.id;
@@ -1431,11 +1568,12 @@ export function MessageList({
 							before: curStart,
 						} satisfies ClientMessage),
 			);
-			setTimeout(() => {
-				pagePendingRef.current = false;
+			if (pagePendingTimerRef.current) clearTimeout(pagePendingTimerRef.current);
+			pagePendingTimerRef.current = setTimeout(() => {
+				setPagePending(false);
 			}, 3000);
 		},
-		[preview, readOnly, messages, earlierPageSize, cancelSettle, capturePrependAnchor, state.conversationId],
+		[preview, readOnly, messages, earlierPageSize, cancelSettle, capturePrependAnchor, state.conversationId, setPagePending],
 	);
 
 	const loadEarlier = useCallback(
@@ -1470,11 +1608,11 @@ export function MessageList({
 			if (initialPreloadConvRef.current === cid) return;
 			initialPreloadConvRef.current = cid;
 			if (hasEarlierRef.current) {
-				loadEarlier();
+				loadEarlier(initialPreloadSize);
 			}
 		}, 150);
 		return () => clearTimeout(timer);
-	}, [state.conversationId, hasEarlier, preview, loadEarlier]);
+	}, [state.conversationId, hasEarlier, preview, loadEarlier, initialPreloadSize]);
 
 	const needsFullHistory = !preview && (searchOpen || exportImage.open);
 	useEffect(() => {
@@ -2075,6 +2213,23 @@ export function MessageList({
 						<EmptyTemplateCards />
 						{!readOnly && uiChatEmpty && uiChatEmpty.length > 0 && (
 							<div className="chat-empty-slots">{renderSlotToolbar(uiChatEmpty, onUiAction)}</div>
+						)}
+					</div>
+				)}
+
+				{visibleMessages.length > 0 && !preview && !exportImage.open && !searchOpen && (
+					<div className={`messages-top-indicator${loadingEarlier ? " is-loading" : hasEarlier ? " is-more" : " is-top"}`} aria-live="polite">
+						{loadingEarlier ? (
+							<span className="messages-top-pill">
+								<span className="messages-top-spinner" aria-hidden="true" />
+								<span>正在加载更早消息…</span>
+							</span>
+						) : hasEarlier ? (
+							<button type="button" className="messages-top-btn" onClick={() => loadEarlier()}>
+								加载更早消息（还有 {earlierCount} 条）
+							</button>
+						) : (
+							<span className="messages-top-reached">已到顶部</span>
 						)}
 					</div>
 				)}

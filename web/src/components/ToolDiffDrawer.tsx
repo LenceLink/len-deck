@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { withToken } from "../auth-token";
 import { appUrl } from "../base-url";
 import type { DiffWordToken, FileDiffData } from "../file-diff";
-import { openFilePreview } from "../file-preview-bridge";
+import { isFilePreviewOpen, openFilePreview } from "../file-preview-bridge";
 import { useI18n } from "../i18n";
 import { getClientId } from "../use-chat";
 
@@ -144,7 +144,10 @@ export function ToolDiffDrawer() {
 	useEffect(() => {
 		if (!data) return;
 		const onKey = (e: KeyboardEvent) => {
-			if (e.key === "Escape") setData(null);
+			if (e.key === "Escape") {
+				if (e.defaultPrevented || isFilePreviewOpen()) return;
+				setData(null);
+			}
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
@@ -209,7 +212,6 @@ export function ToolDiffDrawer() {
 
 	const handleOpenFile = () => {
 		if (!filePath) return;
-		setData(null);
 		openFilePreview({
 			path: filePath,
 			name: base || filePath,
@@ -232,11 +234,6 @@ export function ToolDiffDrawer() {
 						<span className="turn-diff-stat-del">-{data.stats?.deletions ?? 0}</span>
 					</div>
 					<div className="turn-review-header-actions">
-						{filePath && (
-							<button type="button" className="turn-diff-btn subtle" onClick={handleOpenFile}>
-								{zh ? "打开文件" : "Open File"}
-							</button>
-						)}
 						<button type="button" className="turn-review-close" onClick={() => setData(null)} aria-label="Close">
 							✕
 						</button>
@@ -256,6 +253,20 @@ export function ToolDiffDrawer() {
 							</div>
 							<span className="turn-diff-stat-add">+{data.stats?.additions ?? 0}</span>
 							<span className="turn-diff-stat-del">-{data.stats?.deletions ?? 0}</span>
+							{filePath && (
+								<button
+									type="button"
+									className="turn-diff-btn mini"
+									style={{ flexShrink: 0, whiteSpace: "nowrap" }}
+									onClick={(e) => {
+										e.stopPropagation();
+										handleOpenFile();
+									}}
+									title={zh ? "打开文件并定位改动位置" : "Open file at changed lines"}
+								>
+									{zh ? "打开" : "Open"}
+								</button>
+							)}
 						</div>
 
 						<div className="turn-review-diff-box">

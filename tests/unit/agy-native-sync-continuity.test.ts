@@ -5,8 +5,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	collectAgyWakeupMessages,
 	findAgyTurnWatermark,
+	getAgyTranscriptFingerprint,
 	rebuildAgyConversationFromTranscript,
 } from "../../server/universal/agy-session-sync.js";
+import { UniversalSession } from "../../server/universal/universal-session.js";
 
 function writeTranscript(homeDir: string, convId: string, steps: Array<Record<string, unknown>>): void {
 	const dir = join(homeDir, ".gemini", "antigravity-cli", "brain", convId, ".system_generated", "logs");
@@ -92,5 +94,92 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 		const firstReply = rebuilt?.messages.find((m) => m.id === "agy-a-2");
 		expect(firstReply?.durationMs).toBe(3200);
 		expect(firstReply?.ttftMs).toBe(450);
+	});
+
+	it("getAgyTranscriptFingerprint 在 transcript.jsonl 或 transcript_full.jsonl 改动时立即变化", () => {
+		const convId = "conv-fp-1";
+		writeTranscript(tempHome, convId, [
+			{ step_index: 1, type: "USER_INPUT", content: "<USER_REQUEST>\nhello\n</USER_REQUEST>", created_at: "2026-11-24T10:00:00Z" },
+		]);
+		const fp1 = getAgyTranscriptFingerprint(convId);
+		expect(fp1).not.toBeNull();
+		const fp2 = getAgyTranscriptFingerprint(convId);
+		expect(fp2?.fingerprint).toBe(fp1?.fingerprint);
+
+		// 修改 transcript_full.jsonl 后指纹立即变化
+		const fullPath = join(
+			tempHome,
+			".gemini",
+			"antigravity-cli",
+			"brain",
+			convId,
+			".system_generated",
+			"logs",
+			"transcript_full.jsonl",
+		);
+		writeFileSync(fullPath, JSON.stringify({ step_index: 1, content: "full" }) + "\n", "utf-8");
+		const fp3 = getAgyTranscriptFingerprint(convId);
+		expect(fp3?.fingerprint).not.toBe(fp1?.fingerprint);
+	});
+
+	it("syncAgyWakeupForConv 指纹未变时跳过重建，过去中间某条消息被改写时也能准确同步", () => {
+		const convId = "conv-middle-edit-1";
+		writeTranscript(tempHome, convId, [
+			{ step_index: 1, type: "USER_INPUT", content: "<USER_REQUEST>\n第一句\n</USER_REQUEST>", created_at: "2026-11-24T10:00:00Z" },
+			{ step_index: 2, type: "PLANNER_RESPONSE", content: "旧的中间回复", model: "gemini-4-neon-medium", created_at: "2026-11-24T10:00:10Z" },
+			{ step_index: 3, type: "USER_INPUT", content: "<USER_REQUEST>\n第二句\n</USER_REQUEST>", created_at: "2026-11-24T10:01:00Z" },
+			{ step_index: 4, type: "PLANNER_RESPONSE", content: "末尾回复不变", model: "gemini-4-neon-medium", created_at: "2026-11-24T10:01:10Z" },
+		]);
+		const initialFp = getAgyTranscriptFingerprint(convId)!;
+		const rebuiltInitial = rebuildAgyConversationFromTranscript(convId)!;
+		const conv = {
+			id: `agy-${convId}`,
+			title: "middle-edit",
+			driverSessionId: convId,
+			agySyncedStep: rebuiltInitial.maxStepIndex,
+			agyTranscriptFingerprint: initialFp.fingerprint,
+			createdAt: 1,
+			updatedAt: 1,
+			messages: rebuiltInitial.messages,
+		};
+
+		let flushed = 0;
+		let queued = 0;
+		const fakeSession = {
+			conversations: new Map([[conv.id, conv]]),
+			agyWatchers: new Map(),
+			disposed: false,
+			currentModel: "gemini-4-neon-medium",
+			store: { queueWrite: () => { queued++; } },
+			isConvStreamingLocal: () => false,
+			flushSnapshot: () => { flushed++; },
+			refreshSessions: async () => {},
+			hasAgyMessagesChanged: (UniversalSession.prototype as unknown as Record<string, unknown>).hasAgyMessagesChanged,
+		};
+		const syncFn = (UniversalSession.prototype as unknown as {
+			syncAgyWakeupForConv: (this: unknown, c: unknown, cwd: string, force?: boolean) => boolean;
+		}).syncAgyWakeupForConv;
+
+		// 1) 文件未变动时：命中指纹直接跳过，不触发写盘或快照刷新
+		expect(syncFn.call(fakeSession, conv, "/tmp", false)).toBe(false);
+		expect(flushed).toBe(0);
+		expect(queued).toBe(0);
+
+		// 2) 原地改写中间第 2 条消息（消息总数、maxStepIndex、最后一条消息全都不变）
+		writeTranscript(tempHome, convId, [
+			{ step_index: 1, type: "USER_INPUT", content: "<USER_REQUEST>\n第一句\n</USER_REQUEST>", created_at: "2026-11-24T10:00:00Z" },
+			{ step_index: 2, type: "PLANNER_RESPONSE", content: "已修订的中间回复内容", model: "gemini-4-neon-medium", created_at: "2026-11-24T10:00:10Z" },
+			{ step_index: 3, type: "USER_INPUT", content: "<USER_REQUEST>\n第二句\n</USER_REQUEST>", created_at: "2026-11-24T10:01:00Z" },
+			{ step_index: 4, type: "PLANNER_RESPONSE", content: "末尾回复不变", model: "gemini-4-neon-medium", created_at: "2026-11-24T10:01:10Z" },
+		]);
+		expect(syncFn.call(fakeSession, conv, "/tmp", false)).toBe(true);
+		expect(flushed).toBe(1);
+		expect(queued).toBe(1);
+		const midText = (conv.messages[1].content[0] as { text?: string }).text;
+		expect(midText).toBe("已修订的中间回复内容");
+
+		// 3) 再次调用（已更新指纹）：立刻跳过
+		expect(syncFn.call(fakeSession, conv, "/tmp", false)).toBe(false);
+		expect(flushed).toBe(1);
 	});
 });

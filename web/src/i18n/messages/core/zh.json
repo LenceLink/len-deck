@@ -804,7 +804,7 @@
 	"clearSelection": "清除",
 	"addToChat": "添加到对话",
 	"addedToChat": "已添加",
-	"previewTruncated": "⚠ 文件过大，仅预览前 512KB",
+	"previewTruncated": "⚠ 文件过大，仅预览前 1MB",
 	"previewLinesTruncated": "… 文件行数过多，仅显示前 {n} 行",
 	"binaryFile": "🔣 二进制文件，已显示前 4KB 十六进制",
 	"binaryHexTruncated": "（文件更大，可下载完整文件）",

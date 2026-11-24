@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import type { UiTurnDiff, UiTurnDiffFile } from "../../../server/protocol";
 import { appSend } from "../app-globals";
+import { withToken } from "../auth-token";
+import { appUrl } from "../base-url";
+import { isFilePreviewOpen, openFilePreview } from "../file-preview-bridge";
 import { useI18n } from "../i18n";
+import { getClientId } from "../use-chat";
 import { appConfirm } from "./AppDialog";
 
 export const OPEN_TURN_REVIEW_EVENT = "pi:open-turn-review";
@@ -24,6 +28,8 @@ interface DiffHunk {
 	newStart: number;
 	lines: DiffLine[];
 	gapBefore?: number;
+	gapOldStart?: number;
+	gapNewStart?: number;
 }
 
 function tokenizeForWordDiff(line: string): string[] {
@@ -96,6 +102,7 @@ function parseUnifiedPatch(patch: string): DiffHunk[] {
 	let oldLine = 0;
 	let newLine = 0;
 	let prevOldEnd = 1;
+	let prevNewEnd = 1;
 
 	for (const raw of rawLines) {
 		if (
@@ -112,23 +119,27 @@ function parseUnifiedPatch(patch: string): DiffHunk[] {
 		if (hunkMatch) {
 			const oldStart = Number.parseInt(hunkMatch[1], 10) || 1;
 			const newStart = Number.parseInt(hunkMatch[2], 10) || 1;
-			const gap = cur ? Math.max(0, oldStart - prevOldEnd) : Math.max(0, oldStart - 1);
+			const gap: number = cur ? Math.max(0, oldStart - prevOldEnd) : Math.max(0, oldStart - 1);
 			cur = {
 				header: raw,
 				oldStart,
 				newStart,
 				lines: [],
 				gapBefore: gap,
+				gapOldStart: cur ? prevOldEnd : 1,
+				gapNewStart: cur ? prevNewEnd : 1,
 			};
 			hunks.push(cur);
 			oldLine = oldStart;
 			newLine = newStart;
 			prevOldEnd = oldStart;
+			prevNewEnd = newStart;
 			continue;
 		}
 		if (!cur) continue;
 		if (raw.startsWith("+")) {
 			cur.lines.push({ type: "add", newNum: newLine++, text: raw.slice(1) });
+			prevNewEnd = newLine;
 		} else if (raw.startsWith("-")) {
 			cur.lines.push({ type: "del", oldNum: oldLine++, text: raw.slice(1) });
 			prevOldEnd = oldLine;
@@ -139,6 +150,7 @@ function parseUnifiedPatch(patch: string): DiffHunk[] {
 			if (raw === "" && cur.lines.length > 0 && rawLines[rawLines.length - 1] === raw) continue;
 			cur.lines.push({ type: "ctx", oldNum: oldLine++, newNum: newLine++, text: content });
 			prevOldEnd = oldLine;
+			prevNewEnd = newLine;
 		}
 	}
 
@@ -177,6 +189,32 @@ function splitDirAndBase(displayPath: string): { base: string; dir: string } {
 	const slash = norm.lastIndexOf("/");
 	if (slash < 0) return { base: norm, dir: "" };
 	return { base: norm.slice(slash + 1), dir: norm.slice(0, slash) };
+}
+
+/**
+ * 从 unified patch 中提取首个改动行区间（1-based），用于打开文件预览时自动定位并高亮
+ */
+function extractFirstChangedLineRange(patch: string): { startLine: number; endLine: number } | null {
+	const hunks = parseUnifiedPatch(patch);
+	for (const hunk of hunks) {
+		let startLine: number | undefined;
+		let endLine: number | undefined;
+		for (const ln of hunk.lines) {
+			if (ln.type === "add" && ln.newNum != null) {
+				if (startLine === undefined) startLine = ln.newNum;
+				endLine = ln.newNum;
+			} else if (startLine !== undefined) {
+				break;
+			}
+		}
+		if (startLine !== undefined) {
+			return { startLine, endLine: endLine ?? startLine };
+		}
+		if (hunk.newStart > 0) {
+			return { startLine: hunk.newStart, endLine: hunk.newStart };
+		}
+	}
+	return null;
 }
 
 export function TurnDiffSummaryCard({
@@ -319,6 +357,40 @@ export function TurnReviewDrawer({
 	const [selectedTurnId, setSelectedTurnId] = useState<string>("all");
 	const [focusFilePath, setFocusFilePath] = useState<string | null>(null);
 	const [expandedFiles, setExpandedFiles] = useState<Set<string>>(() => new Set());
+	// 省略行展开状态与文件内容缓存（按需通过 /api/file 拉取）
+	const [expandedGaps, setExpandedGaps] = useState<Record<string, boolean>>({});
+	const [loadingGaps, setLoadingGaps] = useState<Record<string, boolean>>({});
+	const [fileLinesCache, setFileLinesCache] = useState<Record<string, string[] | null>>({});
+
+	const handleToggleGap = async (gapKey: string, filePath: string) => {
+		if (expandedGaps[gapKey]) {
+			setExpandedGaps((prev) => ({ ...prev, [gapKey]: false }));
+			return;
+		}
+		if (filePath in fileLinesCache) {
+			setExpandedGaps((prev) => ({ ...prev, [gapKey]: true }));
+			return;
+		}
+		setLoadingGaps((prev) => ({ ...prev, [gapKey]: true }));
+		try {
+			const url = withToken(
+				appUrl(`/api/file?clientId=${encodeURIComponent(getClientId())}&path=${encodeURIComponent(filePath)}`),
+			);
+			const res = await fetch(url);
+			if (!res.ok) {
+				setFileLinesCache((prev) => ({ ...prev, [filePath]: null }));
+			} else {
+				const text = await res.text();
+				setFileLinesCache((prev) => ({ ...prev, [filePath]: text.replace(/\r\n/g, "\n").split("\n") }));
+			}
+			setExpandedGaps((prev) => ({ ...prev, [gapKey]: true }));
+		} catch {
+			setFileLinesCache((prev) => ({ ...prev, [filePath]: null }));
+			setExpandedGaps((prev) => ({ ...prev, [gapKey]: true }));
+		} finally {
+			setLoadingGaps((prev) => ({ ...prev, [gapKey]: false }));
+		}
+	};
 
 	const list = turnDiffs ?? [];
 
@@ -340,7 +412,10 @@ export function TurnReviewDrawer({
 	useEffect(() => {
 		if (!open) return;
 		const onKey = (e: KeyboardEvent) => {
-			if (e.key === "Escape") setOpen(false);
+			if (e.key === "Escape") {
+				if (e.defaultPrevented || isFilePreviewOpen()) return;
+				setOpen(false);
+			}
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
@@ -516,6 +591,7 @@ export function TurnReviewDrawer({
 											<button
 												type="button"
 												className="turn-diff-btn mini"
+												style={{ flexShrink: 0, whiteSpace: "nowrap" }}
 												disabled={isStreaming}
 												onClick={(e) => {
 													e.stopPropagation();
@@ -528,6 +604,26 @@ export function TurnReviewDrawer({
 										) : (
 											<span className="turn-diff-reverted-tag">{zh ? "已撤回" : "Reverted"}</span>
 										)}
+										{file.status !== "deleted" && fullPath && (
+											<button
+												type="button"
+												className="turn-diff-btn mini"
+												style={{ flexShrink: 0, whiteSpace: "nowrap" }}
+												onClick={(e) => {
+													e.stopPropagation();
+													const range = extractFirstChangedLineRange(file.patch);
+													openFilePreview({
+														path: fullPath,
+														name: base || fullPath,
+														startLine: range?.startLine,
+														endLine: range?.endLine,
+													});
+												}}
+												title={zh ? "打开文件并定位改动位置" : "Open file at changed lines"}
+											>
+												{zh ? "打开" : "Open"}
+											</button>
+										)}
 									</div>
 
 									{isOpen && (
@@ -535,13 +631,57 @@ export function TurnReviewDrawer({
 											{hunks.length === 0 ? (
 												<div className="turn-review-diff-raw">{file.patch || (zh ? "无文本差异" : "No text diff")}</div>
 											) : (
-												hunks.map((hunk, hi) => (
-													<div key={hi} className="turn-review-hunk">
-														{typeof hunk.gapBefore === "number" && hunk.gapBefore > 0 && (
-															<div className="turn-review-gap">
-																<span>{zh ? `··· 省略 ${hunk.gapBefore} 行未改动代码 ···` : `··· ${hunk.gapBefore} unchanged lines ···`}</span>
-															</div>
-														)}
+												hunks.map((hunk, hi) => {
+													const gapKey = `${turnId}:${file.path}:${hi}`;
+													const isGapExpanded = !!expandedGaps[gapKey];
+													const isGapLoading = !!loadingGaps[gapKey];
+													const cachedLines = fileLinesCache[file.path];
+													const gapCount = typeof hunk.gapBefore === "number" ? hunk.gapBefore : 0;
+													const gapOldStart = hunk.gapOldStart ?? 1;
+													const gapNewStart = hunk.gapNewStart ?? 1;
+													const expandedSlice =
+														isGapExpanded && Array.isArray(cachedLines) && gapCount > 0
+															? cachedLines.slice(Math.max(0, gapNewStart - 1), Math.max(0, gapNewStart - 1 + gapCount))
+															: null;
+													return (
+														<div key={hi} className="turn-review-hunk">
+															{gapCount > 0 && (
+																<>
+																	<button
+																		type="button"
+																		className="turn-review-gap turn-review-gap-btn"
+																		disabled={isGapLoading}
+																		onClick={() => void handleToggleGap(gapKey, file.path)}
+																	>
+																		{isGapLoading
+																			? zh
+																				? "··· 正在加载省略代码 ···"
+																				: "··· Loading omitted lines ···"
+																			: isGapExpanded
+																				? zh
+																					? `··· 收起 ${gapCount} 行未改动代码 ···`
+																					: `··· Collapse ${gapCount} unchanged lines ···`
+																				: zh
+																					? `··· 展开省略的 ${gapCount} 行未改动代码 ···`
+																					: `··· Expand ${gapCount} unchanged lines ···`}
+																	</button>
+																	{isGapExpanded &&
+																		(expandedSlice ? (
+																			expandedSlice.map((text, idx) => (
+																				<div key={`gap-${idx}`} className="turn-review-line line-ctx turn-review-line-expanded">
+																					<span className="turn-review-ln">{gapOldStart + idx}</span>
+																					<span className="turn-review-ln">{gapNewStart + idx}</span>
+																					<span className="turn-review-sign"> </span>
+																					<code className="turn-review-code">{text}</code>
+																				</div>
+																			))
+																		) : (
+																			<div className="turn-review-gap">
+																				{zh ? "无法读取当前文件内容（文件可能已删除或移动）" : "Unable to load current file content"}
+																			</div>
+																		))}
+																</>
+															)}
 														{hunk.lines.map((ln, li) => (
 															<div key={li} className={`turn-review-line line-${ln.type}`}>
 																<span className="turn-review-ln">{ln.oldNum ?? ""}</span>
@@ -564,8 +704,9 @@ export function TurnReviewDrawer({
 																</code>
 															</div>
 														))}
-													</div>
-												))
+														</div>
+													);
+												})
 											)}
 											{file.truncated && (
 												<div className="turn-review-truncated">{zh ? "（差异内容过长，已截断展示）" : "(Diff truncated)"}</div>

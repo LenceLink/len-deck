@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { writeJsonAtomic, writeJsonAtomicSync } from "../atomic-file.js";
@@ -15,6 +15,11 @@ export class UniversalSessionStore {
 	 * 排队顺序只能由一处持有，不能交给各调用点各自 `void writeJsonAtomic()`。
 	 */
 	private readonly writeChains = new Map<string, Promise<void>>();
+	/**
+	 * 按文件路径缓存已解析的会话 JSON（校验 mtimeMs + size），避免每次列目录或切会话时
+	 * 同步反复 JSON.parse 数十 MB 的历史文件阻塞主线程；读取返回浅拷贝防止外部原地修改污染缓存。
+	 */
+	private readonly fileCache = new Map<string, { mtimeMs: number; size: number; conv: UniversalConversation }>();
 
 	constructor(
 		dataDir: string,
@@ -51,6 +56,35 @@ export class UniversalSessionStore {
 		return join(this.cwdDir(cwd), `${safeId}.json`);
 	}
 
+	/**
+	 * 带 mtimeMs + size 校验的单文件读取缓存；返回浅拷贝隔离外部对 messages 数组的原地增改。
+	 */
+	private readConversationFile(full: string): UniversalConversation | null {
+		let st: ReturnType<typeof statSync>;
+		try {
+			st = statSync(full);
+		} catch {
+			this.fileCache.delete(full);
+			return null;
+		}
+		const cached = this.fileCache.get(full);
+		if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+			return { ...cached.conv, messages: cached.conv.messages.slice() };
+		}
+		try {
+			const data = JSON.parse(readFileSync(full, "utf-8")) as UniversalConversation;
+			if (!data || !this.matchesEngine(data.engine) || !data.id || !Array.isArray(data.messages)) {
+				this.fileCache.delete(full);
+				return null;
+			}
+			this.fileCache.set(full, { mtimeMs: st.mtimeMs, size: st.size, conv: data });
+			return { ...data, messages: data.messages.slice() };
+		} catch {
+			this.fileCache.delete(full);
+			return null;
+		}
+	}
+
 	listConversations(cwd: string): UniversalConversation[] {
 		this.importLegacy(cwd);
 		const dir = this.cwdDir(cwd);
@@ -59,20 +93,15 @@ export class UniversalSessionStore {
 			const items: UniversalConversation[] = [];
 			for (const file of readdirSync(dir)) {
 				if (!file.endsWith(".json")) continue;
-				try {
-					const full = join(dir, file);
-					const data = JSON.parse(readFileSync(full, "utf-8")) as UniversalConversation;
-					if (data && this.matchesEngine(data.engine) && data.id && Array.isArray(data.messages)) {
-						items.push(data);
-					}
-				} catch {}
+				const conv = this.readConversationFile(join(dir, file));
+				if (conv) items.push(conv);
 			}
 			return items;
 		};
 		let list = readAll();
 		if (this.storageEngine === "agy") {
-			syncAgyCliSessions(cwd, this, list, this.storageEngine);
-			list = readAll();
+			const changed = syncAgyCliSessions(cwd, this, list, this.storageEngine);
+			if (changed) list = readAll();
 		}
 		return list.sort((a, b) => b.updatedAt - a.updatedAt);
 	}
@@ -80,13 +109,12 @@ export class UniversalSessionStore {
 	loadConversation(cwd: string, convId: string): UniversalConversation | null {
 		this.importLegacy(cwd);
 		const p = this.convPath(cwd, convId);
-		if (!existsSync(p)) return null;
-		try {
-			const data = JSON.parse(readFileSync(p, "utf-8")) as UniversalConversation;
-			return this.matchesEngine(data.engine) && data.id === convId && Array.isArray(data.messages) ? data : null;
-		} catch {
+		if (!existsSync(p)) {
+			this.fileCache.delete(p);
 			return null;
 		}
+		const data = this.readConversationFile(p);
+		return data && data.id === convId ? data : null;
 	}
 
 	/**
@@ -108,9 +136,15 @@ export class UniversalSessionStore {
 	}
 
 	private enqueueWrite(file: string, data: unknown): Promise<void> {
+		this.fileCache.delete(file);
 		const previous = this.writeChains.get(file) ?? Promise.resolve();
 		// 前一笔失败不阻断后一笔：一次 EPERM 不能让这份会话从此再也写不进去。
-		const next = previous.catch(() => {}).then(() => writeJsonAtomic(file, data));
+		const next = previous
+			.catch(() => {})
+			.then(() => writeJsonAtomic(file, data))
+			.finally(() => {
+				this.fileCache.delete(file);
+			});
 		const tail = next.catch(() => {});
 		this.writeChains.set(file, tail);
 		void tail.then(() => {
@@ -184,13 +218,16 @@ export class UniversalSessionStore {
 	 * 所以这里保留本文件唯一的同步原子写（一次性的老数据搬迁，不是请求热路径）。
 	 */
 	private saveConversationSync(cwd: string, conv: UniversalConversation): void {
-		writeJsonAtomicSync(this.convPath(cwd, conv.id), { ...conv, engine: this.storageEngine });
+		const p = this.convPath(cwd, conv.id);
+		this.fileCache.delete(p);
+		writeJsonAtomicSync(p, { ...conv, engine: this.storageEngine });
 	}
 
 	async deleteConversation(cwd: string, convId: string): Promise<void> {
 		this.importLegacy(cwd);
 		const p = this.convPath(cwd, convId);
 		await this.flushWrites(p);
+		this.fileCache.delete(p);
 		if (existsSync(p)) {
 			try {
 				unlinkSync(p);

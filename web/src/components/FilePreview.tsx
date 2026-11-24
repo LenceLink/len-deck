@@ -33,7 +33,7 @@ import { formatSize } from "../format-bytes";
 import { downloadFile } from "../download";
 import { ImageLightbox } from "./ImageLightbox";
 
-const MAX_PREVIEW_LINES = 5000;
+const MAX_PREVIEW_LINES = 10000;
 const LS_PREVIEW_TOC = "pi-web-ui:preview-toc";
 
 export interface PreviewFile {

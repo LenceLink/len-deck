@@ -62,6 +62,8 @@ export interface UniversalConversation {
 	driverSessionId?: string;
 	lastModel?: string;
 	agySyncedStep?: number;
+	/** 上次同步时 transcript.jsonl + transcript_full.jsonl 的联合文件指纹（mtimeMs + size） */
+	agyTranscriptFingerprint?: string;
 	createdAt: number;
 	turnTiming?: UniversalTurnTiming | null;
 	turnDiffs?: UiTurnDiff[];

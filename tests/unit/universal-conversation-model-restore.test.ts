@@ -155,4 +155,86 @@ describe("UniversalSession 会话模型自动恢复", () => {
 
 		session.dispose();
 	});
+
+	it("跨项目切换指定会话时不扫描无关项目目录，也不重复推送目标项目默认首会话快照", async () => {
+		const projA = join(testAgentDir, "proj-a");
+		const projUnused = join(testAgentDir, "proj-unused");
+		const projB = join(testAgentDir, "proj-b");
+		const { mkdirSync } = await import("node:fs");
+		mkdirSync(projA, { recursive: true });
+		mkdirSync(projUnused, { recursive: true });
+		mkdirSync(projB, { recursive: true });
+
+		const now = Date.now();
+		await store.saveConversation(projA, {
+			id: "uconv-a1",
+			title: "项目A会话",
+			engine: "agy",
+			createdAt: now - 1000,
+			updatedAt: now,
+			lastModel: "agy-acp/claude-sonnet-5-5-low",
+			messages: [],
+		});
+		await store.saveConversation(projB, {
+			id: "uconv-b0",
+			title: "项目B最新无关会话",
+			engine: "agy",
+			createdAt: now - 500,
+			updatedAt: now - 100,
+			lastModel: "agy-acp/claude-sonnet-5-5-low",
+			messages: [{ id: "m-b0", role: "user", content: [{ type: "text", text: "无关会话" }], timestamp: now - 100 }],
+		});
+		await store.saveConversation(projB, {
+			id: "uconv-b-target",
+			title: "项目B目标会话",
+			engine: "agy",
+			createdAt: now - 2000,
+			updatedAt: now - 500,
+			lastModel: "agy-acp/gemini-4-neon-medium",
+			messages: [{ id: "m-target", role: "user", content: [{ type: "text", text: "目标会话内容" }], timestamp: now - 500 }],
+		});
+		stateStore.remember("c1", projUnused);
+		stateStore.remember("c1", projB);
+		stateStore.remember("c1", projA);
+
+		const emitted: ServerMessage[] = [];
+		const { driver, setModelCalls } = createMockAgyDriver([
+			{ id: "claude-sonnet-5-5-low", name: "Claude Sonnet 5.5 (Low)" },
+			{ id: "gemini-4-neon-medium", name: "Gemini 4 Neon (Medium)" },
+		]);
+		const session = new UniversalSession({
+			clientId: "c1",
+			cwd: projA,
+			agentDir: testAgentDir,
+			engine: "agy",
+			stateStore,
+			send: (msg) => emitted.push(msg),
+			store,
+			driver,
+		});
+		await Promise.resolve();
+		emitted.length = 0;
+
+		const listedCwds: string[] = [];
+		const origList = store.listConversations.bind(store);
+		store.listConversations = (dir: string) => {
+			listedCwds.push(dir);
+			return origList(dir);
+		};
+
+		await session.switchConversation("uconv-b-target");
+
+		// 1) 不扫描排在前面的无关项目，也不在首屏推送前同步全量扫描 projB
+		expect(listedCwds).not.toContain(projUnused);
+		expect(listedCwds).not.toContain(projB);
+
+		// 2) 只推送了目标会话快照，未先推送 projB 的 uconv-b0
+		const snaps = emitted.filter((m): m is Extract<ServerMessage, { type: "snapshot" }> => m.type === "snapshot");
+		expect(snaps.length).toBe(1);
+		expect(snaps[0].state.sessionId).toBe("uconv-b-target");
+		expect(`${snaps[0].state.model?.provider}/${snaps[0].state.model?.id}`).toBe("agy-acp/gemini-4-neon-medium");
+		expect(setModelCalls[setModelCalls.length - 1]).toBe("agy-acp/gemini-4-neon-medium");
+
+		session.dispose();
+	});
 });

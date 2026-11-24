@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type { ServerMessage, UiMessage } from "./protocol.js";
 
-export const DEFAULT_HISTORY_WINDOW = 300;
-export const DEFAULT_HISTORY_CHARS = 1_500_000;
+export const DEFAULT_HISTORY_WINDOW = 120;
+export const DEFAULT_HISTORY_CHARS = 500_000;
 export const DEFAULT_HISTORY_PAGE = 30;
 const MAX_PAGE = 2000;
 const MAX_CACHED_CONVERSATIONS = 64;
@@ -50,7 +50,7 @@ export function estimateMessageChars(m: UiMessage): number {
 	const content = (m as { content?: readonly Record<string, unknown>[] }).content;
 	if (Array.isArray(content)) {
 		for (const b of content) {
-			for (const k of ["text", "thinking", "argumentsText", "output", "command", "dataUrl", "summary"]) {
+			for (const k of ["text", "thinking", "argumentsText", "output", "command", "dataUrl", "data", "summary"]) {
 				const v = b[k];
 				if (typeof v === "string") n += v.length;
 			}
