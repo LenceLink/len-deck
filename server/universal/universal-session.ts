@@ -245,7 +245,36 @@ export class UniversalSession implements DispatchSession {
 	/** Auto-deny timers for approvals nobody may answer (unattended runs). */
 	private readonly approvalTimers = new Map<string, NodeJS.Timeout>();
 	private readonly sessionDrafts = new Map<string, { text: string; ts: number }>();
-	private followUpQueue: QueuedMessageEntry[] = [];
+	private followUpQueues = new Map<string, QueuedMessageEntry[]>();
+
+	private getFollowUpQueue(convId: string): QueuedMessageEntry[] {
+		return this.followUpQueues.get(convId) ?? [];
+	}
+
+	private pushFollowUpQueue(convId: string, entry: QueuedMessageEntry): void {
+		const list = this.followUpQueues.get(convId);
+		if (list) list.push(entry);
+		else this.followUpQueues.set(convId, [entry]);
+	}
+
+	private unshiftFollowUpQueue(convId: string, entries: QueuedMessageEntry[]): void {
+		if (entries.length === 0) return;
+		const list = this.followUpQueues.get(convId);
+		if (list) list.unshift(...entries);
+		else this.followUpQueues.set(convId, [...entries]);
+	}
+
+	private shiftFollowUpQueue(convId: string): QueuedMessageEntry | undefined {
+		const list = this.followUpQueues.get(convId);
+		if (!list || list.length === 0) return undefined;
+		const next = list.shift();
+		if (list.length === 0) this.followUpQueues.delete(convId);
+		return next;
+	}
+
+	private clearFollowUpQueue(convId: string): void {
+		this.followUpQueues.delete(convId);
+	}
 
 	private readonly engine: string;
 	private currentModel = "default";
@@ -905,7 +934,7 @@ export class UniversalSession implements DispatchSession {
 			pendingQuestion: this.getPendingQuestionForConv(convId),
 			queue: {
 				steering: activeTurn.steeringQueue.map((q) => q.text),
-				followUp: this.followUpQueue.map((q) => q.text),
+				followUp: this.getFollowUpQueue(convId).map((q) => q.text),
 				entries: {
 					steering: activeTurn.steeringQueue.map((q) => ({
 						id: q.id,
@@ -914,7 +943,7 @@ export class UniversalSession implements DispatchSession {
 						createdAt: q.createdAt,
 						committed: q.committed,
 					})),
-					followUp: toQueuedPromptItems(this.followUpQueue),
+					followUp: toQueuedPromptItems(this.getFollowUpQueue(convId)),
 				},
 			},
 		};
@@ -1020,20 +1049,25 @@ export class UniversalSession implements DispatchSession {
 					: ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
 			queue: peerLive
 				? peerLive.queue
-				: {
-						steering: (this.turn?.steeringQueue ?? []).map((q) => q.text),
-						followUp: this.followUpQueue.map((q) => q.text),
-						entries: {
-							steering: (this.turn?.steeringQueue ?? []).map((q) => ({
-								id: q.id,
-								text: q.text,
-								attachments: q.attachments,
-								createdAt: q.createdAt,
-								committed: q.committed,
-							})),
-							followUp: toQueuedPromptItems(this.followUpQueue),
-						},
-					},
+				: (() => {
+						const convTurn =
+							this.turn && this.turnConvId === conv.id ? this.turn : (this.bgTurns.get(conv.id) ?? null);
+						const convFollowUp = this.getFollowUpQueue(conv.id);
+						return {
+							steering: (convTurn?.steeringQueue ?? []).map((q) => q.text),
+							followUp: convFollowUp.map((q) => q.text),
+							entries: {
+								steering: (convTurn?.steeringQueue ?? []).map((q) => ({
+									id: q.id,
+									text: q.text,
+									attachments: q.attachments,
+									createdAt: q.createdAt,
+									committed: q.committed,
+								})),
+								followUp: toQueuedPromptItems(convFollowUp),
+							},
+						};
+					})(),
 			tools: [],
 			version: this.version,
 			engineCapabilities: this.driver.getEngineCapabilities?.() ?? DEFAULT_UNIVERSAL_CAPABILITIES,
@@ -1101,9 +1135,12 @@ export class UniversalSession implements DispatchSession {
 		_queue?: boolean,
 		targetConv = this.activeConv,
 		rebuiltContext = "",
+		opts?: { background?: boolean; cwd?: string },
 	): Promise<void> {
-		assertEngineWorkspaceSupported(this.sandboxes, this.cwd, this.engine);
-		if (this.switchingProject || this.disposed || this.abortPromise) return;
+		const effectiveCwd = opts?.cwd || this.cwd;
+		const isBgStart = Boolean(opts?.background && this.driverFactory);
+		assertEngineWorkspaceSupported(this.sandboxes, effectiveCwd, this.engine);
+		if (this.disposed || (!isBgStart && (this.switchingProject || this.abortPromise))) return;
 		const generation = this.projectGeneration;
 		// 纯只读本地查询斜杠命令不修改对话流，流式生成期间也直接执行而不中断正在输出的回合
 		const preSlash = parseSlash(text);
@@ -1137,13 +1174,13 @@ export class UniversalSession implements DispatchSession {
 				return;
 			}
 		}
-		if (this.bgTurns.has(targetConv.id) && this.driverFactory) {
+		if (!isBgStart && this.bgTurns.has(targetConv.id) && this.driverFactory) {
 			if (this.isStreaming && this.turn && this.turnConvId !== targetConv.id) {
 				this.detachForegroundTurnToBg(this.cwd, false);
 			}
 			this.attachBgTurnToForeground(targetConv.id);
 		}
-		if (this.isStreaming) {
+		if (!isBgStart && this.isStreaming) {
 			if (this.turnConvId && this.turnConvId !== targetConv.id && this.driverFactory) {
 				// 切到同项目其他会话发送消息时，将原正在生成的会话挂入后台继续跑，不中断原会话
 				this.detachForegroundTurnToBg(this.cwd);
@@ -1152,7 +1189,7 @@ export class UniversalSession implements DispatchSession {
 				const forceFollowUp = _queue === true || (this.engine === "agy-acp" && !steerSettingOn);
 				if (forceFollowUp) {
 					const entry = createQueuedEntry(text, { attachments });
-					this.followUpQueue.push(entry);
+					this.pushFollowUpQueue(targetConv.id, entry);
 					this.flushSnapshot();
 					this.emitNotice(
 						"info",
@@ -1284,14 +1321,16 @@ export class UniversalSession implements DispatchSession {
 		// 真的发消息才算「项目最近对话」：左栏项目排序只认这个，浏览/切换不刷新
 		if (typeof this.stateStore?.remember === "function") this.stateStore.remember(this.clientId, this.cwd);
 		void this.pushProjects().catch(() => {});
-		this.isStreaming = true;
+		if (!isBgStart) {
+			this.isStreaming = true;
+		}
 		const conv = targetConv;
 		startTurnTiming(conv);
-		const turnDriver = this.driver;
-		const turnCwdKey = normalizePathKey(this.cwd);
+		const turnDriver = isBgStart ? this.driverFactory!(effectiveCwd) : this.driver;
+		const turnCwdKey = normalizePathKey(effectiveCwd);
 		const turn = {
 			conv,
-			cwd: this.cwd,
+			cwd: effectiveCwd,
 			model: this.currentModel,
 			driver: turnDriver,
 			driverSessionId: conv.driverSessionId ?? null,
@@ -1311,11 +1350,15 @@ export class UniversalSession implements DispatchSession {
 			userMessageId: undefined as string | undefined,
 			userPreview: undefined as string | undefined,
 		};
-		this.turn = turn;
+		if (isBgStart) {
+			this.bgTurns.set(conv.id, turn);
+		} else {
+			this.turn = turn;
+			this.turnConvId = conv.id;
+		}
 		const isForeground = () => this.turn === turn && !this.disposed;
 		const isAlive = () => !this.disposed && (this.turn === turn || this.bgTurns.get(conv.id) === turn);
 		const isCurrent = isAlive;
-		this.turnConvId = conv.id;
 		const now = Date.now();
 
 		try {
@@ -2297,20 +2340,31 @@ export class UniversalSession implements DispatchSession {
 				void this.restoreConversationModel(viewed).catch(() => {});
 			}
 		}
-		if (pendingUncommittedSteers.length > 0 && !this.switchingProject && !this.disposed) {
+		if (pendingUncommittedSteers.length > 0 && !this.disposed) {
 			const converted = pendingUncommittedSteers.map((item) =>
 				createQueuedEntry(item.text, { id: item.id, attachments: item.attachments, createdAt: item.createdAt }),
 			);
-			this.followUpQueue.unshift(...converted);
+			this.unshiftFollowUpQueue(conv.id, converted);
 		}
 		this.flushSnapshot();
 		void this.refreshSessions();
 		this.notifyPeerViewers?.(turn.cwd, conv.id, { conv, refreshSessions: true });
 
-		if (!this.switchingProject && !this.disposed && this.followUpQueue.length > 0) {
-			const next = this.followUpQueue.shift()!;
-			this.flushSnapshot(true);
-			void this.prompt(next.text, next.attachments);
+		if (!this.disposed) {
+			const next = this.shiftFollowUpQueue(conv.id);
+			if (next) {
+				const shouldRunBg =
+					this.activeConvId !== conv.id || normalizePathKey(turn.cwd) !== normalizePathKey(this.cwd);
+				if (!shouldRunBg) {
+					this.flushSnapshot(true);
+				} else {
+					this.notifyPeerViewers?.(turn.cwd, conv.id, { conv });
+				}
+				void this.prompt(next.text, next.attachments, undefined, conv, "", {
+					background: shouldRunBg,
+					cwd: turn.cwd,
+				});
+			}
 		}
 	}
 
@@ -2372,7 +2426,8 @@ export class UniversalSession implements DispatchSession {
 			clearTimeout(removed.timer);
 			removed.timer = null;
 		}
-		this.followUpQueue.push(
+		this.pushFollowUpQueue(
+			turn.conv.id,
 			createQueuedEntry(removed.text, {
 				id: removed.id,
 				attachments: removed.attachments,
@@ -2802,7 +2857,7 @@ export class UniversalSession implements DispatchSession {
 		const forceFollowUp = forceQueue === true || (this.engine === "agy-acp" && !peerSteerSettingOn);
 		if (forceFollowUp || typeof activeTurn.driver.steerTurn !== "function") {
 			const entry = createQueuedEntry(text, { attachments });
-			this.followUpQueue.push(entry);
+			this.pushFollowUpQueue(convId, entry);
 			this.flushSnapshot();
 			this.notifyPeerViewers?.(activeTurn.cwd, convId);
 			return "followUp";
@@ -2922,16 +2977,20 @@ export class UniversalSession implements DispatchSession {
 			return;
 		}
 		if (kind === "followUp") {
-			const targetIdx = this.resolveQueueIndex(this.followUpQueue, text, index, id);
+			const list = this.followUpQueues.get(convId);
+			if (!list || list.length === 0) return;
+			const targetIdx = this.resolveQueueIndex(list, text, index, id);
 			if (targetIdx < 0) return;
-			const target = this.followUpQueue[targetIdx];
+			const target = list[targetIdx];
 			if (!target) return;
 			if (!turn) {
 				// 当前已不在流式输出：直接出队并作为新轮次发送
-				this.followUpQueue.splice(targetIdx, 1);
+				list.splice(targetIdx, 1);
+				if (list.length === 0) this.followUpQueues.delete(convId);
 				this.flushSnapshot(true);
 				this.notifyPeerViewers?.(this.cwd, convId);
-				void this.prompt(target.text, target.attachments);
+				const targetConv = this.conversations.get(convId) ?? this.activeConv;
+				void this.prompt(target.text, target.attachments, undefined, targetConv);
 				return;
 			}
 			const sessionId = turn.driverSessionId ?? turn.conv.driverSessionId;
@@ -2945,7 +3004,8 @@ export class UniversalSession implements DispatchSession {
 				}
 				return;
 			}
-			this.followUpQueue.splice(targetIdx, 1);
+			list.splice(targetIdx, 1);
+			if (list.length === 0) this.followUpQueues.delete(convId);
 			const steerItem: SteeringQueueItem = {
 				id: target.id,
 				text: target.text,
@@ -3014,9 +3074,12 @@ export class UniversalSession implements DispatchSession {
 			return;
 		}
 		if (kind === "followUp") {
-			const next = removeQueuedEntry(this.followUpQueue, { id, text, index });
-			if (next.length !== this.followUpQueue.length) {
-				this.followUpQueue = next;
+			const list = this.followUpQueues.get(convId);
+			if (!list || list.length === 0) return;
+			const next = removeQueuedEntry(list, { id, text, index });
+			if (next.length !== list.length) {
+				if (next.length === 0) this.followUpQueues.delete(convId);
+				else this.followUpQueues.set(convId, next);
 				this.flushSnapshot();
 				this.notifyPeerViewers?.(this.cwd, convId);
 			}
@@ -3602,7 +3665,7 @@ export class UniversalSession implements DispatchSession {
 			}
 			conv.messages.splice(cutIdx);
 			conv.updatedAt = Date.now();
-			this.followUpQueue.length = 0;
+			this.clearFollowUpQueue(conv.id);
 			if (!conv.isEphemeral) {
 				this.store.saveConversation(this.cwd, conv);
 			}
@@ -3659,7 +3722,7 @@ export class UniversalSession implements DispatchSession {
 		kept.reverse();
 		const context = kept.join("\n");
 		conv.updatedAt = Date.now();
-		this.followUpQueue.length = 0;
+		this.clearFollowUpQueue(conv.id);
 		if (!conv.isEphemeral) {
 			await this.store.saveConversation(this.cwd, conv);
 		}
@@ -4214,7 +4277,6 @@ export class UniversalSession implements DispatchSession {
 		if (this.switchingProject) throw new Error("Workspace switch already in progress");
 		this.switchingProject = true;
 		try {
-			this.followUpQueue = [];
 			this.pendingResumeConvId = null;
 			this.pendingModelRestoreConvId = null;
 
