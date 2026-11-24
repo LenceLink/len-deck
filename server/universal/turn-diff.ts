@@ -18,26 +18,12 @@ const EDIT_TOOL_NAMES = new Set([
 	"write",
 	"edit_file",
 	"write_file",
-	"write_to_file",
 	"create_file",
 	"delete_file",
 	"replace_file_content",
 	"multi_replace_file_content",
 	"patch",
 	"apply_patch",
-	"notebook_edit",
-]);
-
-/** 可能通过脚本/命令间接修改任意文件的工具名 */
-const SHELL_TOOL_NAMES = new Set([
-	"bash",
-	"run_command",
-	"shell",
-	"exec",
-	"execute_command",
-	"terminal",
-	"run_terminal_cmd",
-	"command",
 ]);
 
 export interface ExternalFileBackup {
@@ -56,10 +42,6 @@ export interface TurnDiffCaptureState {
 	gitRoot: string | null;
 	preTreeHash: string | null;
 	externalFiles: Map<string, ExternalFileBackup>;
-	/** 本轮通过文件编辑工具明确触及的规范化绝对路径，用于同目录多会话隔离 */
-	touchedFiles: Set<string>;
-	/** 本轮是否执行过命令/无明确路径的补丁工具（无法静态限定文件范围） */
-	hasUnscopedWrite: boolean;
 	readyPromise?: Promise<void>;
 }
 
@@ -126,8 +108,6 @@ export function startTurnDiffCapture(cwd: string, convId: string, turnId: string
 		gitRoot: null,
 		preTreeHash: null,
 		externalFiles: new Map(),
-		touchedFiles: new Set(),
-		hasUnscopedWrite: false,
 	};
 	state.readyPromise = (async () => {
 		try {
@@ -169,24 +149,15 @@ export function recordToolPreEdit(
 ): void {
 	if (!state) return;
 	const normName = toolName.trim().toLowerCase();
-	if (SHELL_TOOL_NAMES.has(normName)) {
-		state.hasUnscopedWrite = true;
-		return;
-	}
 	if (!EDIT_TOOL_NAMES.has(normName)) return;
 	const rawPath = extractTargetPath(args);
-	if (!rawPath) {
-		// 如 apply_patch 等未直接提供单文件路径的编辑工具，放开本轮范围过滤
-		state.hasUnscopedWrite = true;
-		return;
-	}
+	if (!rawPath) return;
 	const absPath = isAbsolute(rawPath) ? resolve(rawPath) : resolve(state.cwd, rawPath);
-	const key = normalizeCmpPath(absPath);
-	state.touchedFiles.add(key);
 	// 若已知在当前 Git 仓库快照覆盖范围内，由 Git 幽灵快照统一处理
 	if (state.isGit && state.gitRoot && state.preTreeHash && isInsideDir(absPath, state.gitRoot)) {
 		return;
 	}
+	const key = normalizeCmpPath(absPath);
 	if (state.externalFiles.has(key)) return;
 
 	if (!existsSync(absPath)) {
@@ -378,8 +349,6 @@ export async function finalizeTurnDiff(
 	meta: { userMessageId?: string; userPreview?: string },
 ): Promise<UiTurnDiff | null> {
 	if (!state) return null;
-	// 本轮未调用任何文件编辑或命令工具时，直接跳过，避免把同目录其他会话/外部改动算入本轮
-	if (!state.hasUnscopedWrite && state.touchedFiles.size === 0) return null;
 	if (state.readyPromise) {
 		await state.readyPromise.catch(() => {});
 	}
@@ -415,7 +384,6 @@ export async function finalizeTurnDiff(
 					if (!relPath) continue;
 					const absPath = resolve(state.gitRoot, relPath);
 					const cmp = normalizeCmpPath(absPath);
-					if (!state.hasUnscopedWrite && !state.touchedFiles.has(cmp)) continue;
 					if (seen.has(cmp)) continue;
 					seen.add(cmp);
 
