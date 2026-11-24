@@ -430,6 +430,16 @@ export interface FindAgyTurnWatermarkOptions {
 }
 
 /**
+ * 判断 SYSTEM_MESSAGE 是否属于后台任务/子代理的异步唤醒通知（排除重启 Notice、效率提醒等非唤醒提示）
+ */
+function isAgyWakeupSystemMessage(step: { content?: unknown } | undefined): boolean {
+	const content = typeof step?.content === "string" ? step.content : "";
+	if (!content.includes("[Message]")) return false;
+	if (content.includes("sender=system") && content.includes("[Notice]")) return false;
+	return true;
+}
+
+/**
  * 在正常对话轮次结束时，计算 transcript 中属于本轮（而非后续后台唤醒）的最大 step_index 水位线
  */
 export function findAgyTurnWatermark(convId: string, opts: FindAgyTurnWatermarkOptions = {}): number {
@@ -462,12 +472,27 @@ export function findAgyTurnWatermark(convId: string, opts: FindAgyTurnWatermarkO
 				if (idx >= minStep) return idx;
 			}
 		}
+		// 流式单轮内若拼接了多段回复（如后台任务续跑前的进度提示 + 最终结论），按末尾段落后缀倒序匹配最终 PLANNER_RESPONSE
+		for (let i = steps.length - 1; i >= startPos; i--) {
+			const st = steps[i];
+			if (st?.type !== "PLANNER_RESPONSE" || typeof st.content !== "string") continue;
+			const seg = st.content.trim();
+			if (seg && targetText.length > seg.length && targetText.endsWith(seg)) {
+				const idx = st.step_index ?? i;
+				if (idx >= minStep) return idx;
+			}
+		}
 	}
-	// 未匹配到精确文本时，截至本轮尾部第一条 SYSTEM_MESSAGE 之前
+	// 未匹配到文本时，截至本轮出现 PLANNER_RESPONSE 之后的第一条异步唤醒 SYSTEM_MESSAGE 之前（跳过前置重启 Notice 与效率提醒）
 	let watermark = minStep;
+	let seenPlannerResponse = false;
 	for (let i = startPos; i < steps.length; i++) {
 		const st = steps[i];
-		if (i > startPos && st?.type === "SYSTEM_MESSAGE") break;
+		if (st?.type === "PLANNER_RESPONSE") {
+			seenPlannerResponse = true;
+		} else if (i > startPos && seenPlannerResponse && st?.type === "SYSTEM_MESSAGE" && isAgyWakeupSystemMessage(st)) {
+			break;
+		}
 		if (typeof st?.step_index === "number" && st.step_index > watermark) {
 			watermark = st.step_index;
 		}
