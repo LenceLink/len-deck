@@ -96,6 +96,7 @@ export const PRESET_FIELD_GROUPS = {
 		"agyReviewAutoApprove",
 		"agyNativeRollback",
 		"agySteerOnSend",
+		"agySteerDelaySec",
 		"toolImagesEnabled",
 		"keepRecentMessages",
 		"reversePagination",
@@ -582,8 +583,14 @@ export const PRESET_FIELD_META = {
 	agySteerOnSend: {
 		labelZh: "生成中发送自动插队（agy Steer）",
 		labelEn: "Steer on Send While Streaming (agy)",
-		hintZh: "开启后在 agy 生成中发送消息默认走插队注入（1.5 秒内可撤回，不中断当前生成）；关闭则走普通排队（默认关闭）",
-		hintEn: "Inject messages mid-turn via agy steer by default while streaming (1.5s undo window, no abort); queue for next turn when off (off by default)",
+		hintZh: "开启后在 agy 生成中发送消息默认走插队注入（缓冲延迟内可撤回，不中断当前生成）；关闭则走普通排队（默认关闭）",
+		hintEn: "Inject messages mid-turn via agy steer by default while streaming (undoable during buffer delay, no abort); queue for next turn when off (off by default)",
+	},
+	agySteerDelaySec: {
+		labelZh: "Steer 延迟发送时间（秒）",
+		labelEn: "Steer Send Delay (seconds)",
+		hintZh: "开启生成中自动插队后，消息进入 Steer 队列后等待多少秒再注入底层引擎（0–60 秒，默认 1.5 秒；0 为立即发送）",
+		hintEn: "Seconds to wait before injecting a queued steer message into the engine while streaming (0–60s, default 1.5s; 0 sends immediately)",
 	},
 	toolImagesEnabled: {
 		labelZh: "工具调用图片渲染",

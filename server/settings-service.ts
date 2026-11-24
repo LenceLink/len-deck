@@ -24,6 +24,7 @@ import {
 	normalizeBgCleanupMinutes,
 	normalizeDisabledPluginTools,
 	normalizeRetryMaxAttempts,
+	normalizeAgySteerDelaySec,
 	normalizeKeepRecentMessages,
 	normalizeSkillList,
 	normalizeSkillsCatalogBudget,
@@ -552,6 +553,7 @@ export class SettingsService {
 				agyReviewAutoApprove: Boolean(this.settings.agyReviewAutoApprove),
 				agyNativeRollback: Boolean(this.settings.agyNativeRollback),
 				agySteerOnSend: Boolean(this.settings.agySteerOnSend),
+				agySteerDelaySec: normalizeAgySteerDelaySec(this.settings.agySteerDelaySec),
 				toolImagesEnabled: this.settings.toolImagesEnabled ?? true,
 				keepRecentMessages: normalizeKeepRecentMessages(this.settings.keepRecentMessages),
 				reversePagination: this.settings.reversePagination ?? false,
@@ -704,6 +706,7 @@ export class SettingsService {
 		agyReviewAutoApprove?: boolean;
 		agyNativeRollback?: boolean;
 		agySteerOnSend?: boolean;
+		agySteerDelaySec?: number;
 		toolImagesEnabled?: boolean;
 		keepRecentMessages?: number;
 		reversePagination?: boolean;
@@ -916,6 +919,9 @@ export class SettingsService {
 		}
 		if (partial.agySteerOnSend !== undefined) {
 			next.agySteerOnSend = Boolean(partial.agySteerOnSend);
+		}
+		if (partial.agySteerDelaySec !== undefined) {
+			next.agySteerDelaySec = normalizeAgySteerDelaySec(partial.agySteerDelaySec);
 		}
 		if (partial.toolImagesEnabled !== undefined) {
 			next.toolImagesEnabled = partial.toolImagesEnabled;

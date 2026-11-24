@@ -983,6 +983,7 @@ export function handleSettingsMessage(
 				agyReviewAutoApprove: msg.agyReviewAutoApprove,
 				agyNativeRollback: msg.agyNativeRollback,
 				agySteerOnSend: msg.agySteerOnSend,
+				agySteerDelaySec: msg.agySteerDelaySec,
 				quickAskThinking: msg.quickAskThinking,
 				botDraftModel: msg.botDraftModel,
 				botDraftThinking: msg.botDraftThinking,

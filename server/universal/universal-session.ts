@@ -1,4 +1,5 @@
 import { startTurnTiming, finishTurnTiming } from "../turn-timing.js";
+import { normalizeAgySteerDelaySec } from "../client-state.js";
 import {
 	startTurnDiffCapture,
 	recordToolPreEdit,
@@ -1178,13 +1179,16 @@ export class UniversalSession implements DispatchSession {
 		if (!this.isConvStreamingLocal(targetConv.id)) {
 			const peerOwner = this.findStreamingPeer?.(this.cwd, targetConv.id);
 			if (peerOwner) {
-				const steerSettingOn = Boolean(this.stateStore?.getSettingsSnapshot(this.clientId)?.agySteerOnSend);
+				const settingsSnap = this.stateStore?.getSettingsSnapshot(this.clientId);
+				const steerSettingOn = Boolean(settingsSnap?.agySteerOnSend);
+				const steerDelaySec = normalizeAgySteerDelaySec(settingsSnap?.agySteerDelaySec);
 				const queuedKind = await peerOwner.enqueueFromPeer(
 					targetConv.id,
 					text,
 					attachments,
 					_queue,
 					steerSettingOn,
+					steerDelaySec,
 				);
 				if (queuedKind === "followUp") {
 					this.emitNotice(
@@ -1224,6 +1228,9 @@ export class UniversalSession implements DispatchSession {
 				if (this.turn && typeof this.driver.steerTurn === "function") {
 					const activeTurn = this.turn;
 					const base = createQueuedEntry(text, { attachments });
+					const delayMs = Math.round(
+						normalizeAgySteerDelaySec(this.stateStore?.getSettingsSnapshot(this.clientId)?.agySteerDelaySec) * 1000,
+					);
 					const item: SteeringQueueItem = {
 						id: base.id,
 						text: base.text,
@@ -1232,12 +1239,16 @@ export class UniversalSession implements DispatchSession {
 						committed: false,
 						timer: null,
 					};
-					item.timer = setTimeout(() => {
-						void this.commitSteerItem(activeTurn, item.id);
-					}, 1500);
-					item.timer.unref?.();
 					activeTurn.steeringQueue.push(item);
-					this.flushSnapshot(true);
+					if (delayMs <= 0) {
+						void this.commitSteerItem(activeTurn, item.id);
+					} else {
+						item.timer = setTimeout(() => {
+							void this.commitSteerItem(activeTurn, item.id);
+						}, delayMs);
+						item.timer.unref?.();
+						this.flushSnapshot(true);
+					}
 					return;
 				}
 				this.emitNotice(
@@ -2892,6 +2903,7 @@ export class UniversalSession implements DispatchSession {
 		attachments: PromptAttachment[] | undefined,
 		forceQueue: boolean | undefined,
 		peerSteerSettingOn: boolean,
+		peerSteerDelaySec?: number,
 	): Promise<"steer" | "followUp" | null> {
 		const activeTurn =
 			this.isStreaming && this.turn && this.turnConvId === convId
@@ -2907,6 +2919,11 @@ export class UniversalSession implements DispatchSession {
 			return "followUp";
 		}
 		const base = createQueuedEntry(text, { attachments });
+		const delayMs = Math.round(
+			normalizeAgySteerDelaySec(
+				peerSteerDelaySec ?? this.stateStore?.getSettingsSnapshot(this.clientId)?.agySteerDelaySec,
+			) * 1000,
+		);
 		const item: SteeringQueueItem = {
 			id: base.id,
 			text: base.text,
@@ -2915,12 +2932,16 @@ export class UniversalSession implements DispatchSession {
 			committed: false,
 			timer: null,
 		};
-		item.timer = setTimeout(() => {
-			void this.commitSteerItem(activeTurn, item.id);
-		}, 1500);
-		item.timer.unref?.();
 		activeTurn.steeringQueue.push(item);
-		this.flushSnapshot(true);
+		if (delayMs <= 0) {
+			await this.commitSteerItem(activeTurn, item.id);
+		} else {
+			item.timer = setTimeout(() => {
+				void this.commitSteerItem(activeTurn, item.id);
+			}, delayMs);
+			item.timer.unref?.();
+			this.flushSnapshot(true);
+		}
 		this.notifyPeerViewers?.(activeTurn.cwd, convId);
 		return "steer";
 	}
@@ -5089,6 +5110,7 @@ export class UniversalSession implements DispatchSession {
 			agyReviewAutoApprove: Boolean(s?.agyReviewAutoApprove),
 			agyNativeRollback: Boolean(s?.agyNativeRollback),
 			agySteerOnSend: Boolean(s?.agySteerOnSend),
+			agySteerDelaySec: normalizeAgySteerDelaySec(s?.agySteerDelaySec),
 			toolImagesEnabled: s?.toolImagesEnabled ?? true,
 			keepRecentMessages: s?.keepRecentMessages ?? 0,
 			showForkedParentSessions: true,

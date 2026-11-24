@@ -300,7 +300,7 @@
 	"queueFollowTag": "Queued",
 	"queueRemoveTip": "Remove this queued message",
 	"queueRecallTip": "Recall into the input box for editing",
-	"queueSendNowTip": "Send immediately (skip 1.5s delay)",
+	"queueSendNowTip": "Send immediately (skip delay)",
 	"queueFollowSendNowTip": "Send immediately (steer now)",
 	"sendTip": "Send (Enter)",
 	"sendTipMod": "Send (Ctrl+Enter)",

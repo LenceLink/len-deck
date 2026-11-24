@@ -529,6 +529,7 @@ interface SettingsPatch extends QuickAskPatch, BotDraftPatch {
 	agyReviewAutoApprove?: boolean;
 	agyNativeRollback?: boolean;
 	agySteerOnSend?: boolean;
+	agySteerDelaySec?: number;
 	toolImagesEnabled?: boolean;
 	keepRecentMessages?: number;
 	reversePagination?: boolean;
@@ -1018,6 +1019,10 @@ function LoadedSettingsModal({
 	useEffect(() => {
 		setKeepRecentDraft(String(settings?.keepRecentMessages ?? 15));
 	}, [settings?.keepRecentMessages]);
+	const [agySteerDelayDraft, setAgySteerDelayDraft] = useState<string>(String(settings?.agySteerDelaySec ?? 1.5));
+	useEffect(() => {
+		setAgySteerDelayDraft(String(settings?.agySteerDelaySec ?? 1.5));
+	}, [settings?.agySteerDelaySec]);
 	const [skillsMaxDescDraft, setSkillsMaxDescDraft] = useState<string>(String(settings?.skillsCatalogMaxDesc ?? 250));
 	useEffect(() => {
 		setSkillsMaxDescDraft(String(settings?.skillsCatalogMaxDesc ?? 250));
@@ -4403,12 +4408,57 @@ function LoadedSettingsModal({
 									title={isZhLocale(locale) ? "生成中发送自动插队（agy Steer）" : "Steer on Send While Streaming (agy)"}
 									tip={
 										isZhLocale(locale)
-											? "开启后在 agy 生成中发送消息默认走插队注入（1.5 秒内可撤回，不中断当前生成）；关闭则走普通排队（默认关闭）"
-											: "Inject messages mid-turn via agy steer by default while streaming (1.5s undo window, no abort); queue for next turn when off (off by default)"
+											? "开启后在 agy 生成中发送消息默认走插队注入（延迟期内可撤回，不中断当前生成）；关闭则走普通排队（默认关闭）"
+											: "Inject messages mid-turn via agy steer by default while streaming (undoable during delay, no abort); queue for next turn when off (off by default)"
 									}
 									enabled={settings.agySteerOnSend ?? false}
 									onToggle={() => setPartial({ agySteerOnSend: !(settings.agySteerOnSend ?? false) })}
 								/>
+								{Boolean(settings.agySteerOnSend) && (
+									<FieldRow
+										label={isZhLocale(locale) ? "Steer 延迟发送时间（秒）" : "Steer Send Delay (seconds)"}
+										tip={
+											isZhLocale(locale)
+												? "开启后，发送的 Steer 消息将在等待该秒数后再注入底层引擎（0–60 秒，默认 1.5 秒；0 为立即发送）"
+												: "Wait time in seconds before injecting a steer message into the engine (0–60s, default 1.5s; 0 sends immediately)"
+										}
+										htmlFor="agy-steer-delay-sec"
+									>
+										<input
+											id="agy-steer-delay-sec"
+											className="set-input"
+											type="number"
+											min={0}
+											max={60}
+											step={0.1}
+											value={agySteerDelayDraft}
+											onChange={(e) => {
+												const raw = e.target.value;
+												setAgySteerDelayDraft(raw);
+												if (raw.trim() === "") return;
+												const n = Number(raw);
+												if (Number.isFinite(n) && n >= 0 && n <= 60) {
+													const rounded = Math.round(n * 100) / 100;
+													setPartial({ agySteerDelaySec: rounded });
+												}
+											}}
+											onBlur={() => {
+												const raw = agySteerDelayDraft.trim();
+												const parsed = raw === "" ? 1.5 : Number(raw);
+												const clamped = Number.isFinite(parsed)
+													? Math.round(Math.min(60, Math.max(0, parsed)) * 100) / 100
+													: 1.5;
+												setAgySteerDelayDraft(String(clamped));
+												if (clamped !== (settings.agySteerDelaySec ?? 1.5)) {
+													setPartial({ agySteerDelaySec: clamped });
+												}
+											}}
+											onKeyDown={(e) => {
+												if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+											}}
+										/>
+									</FieldRow>
+								)}
 								{/* 聊天字号设置 */}
 								<div className="set-field" style={{ marginTop: 8, marginBottom: 8 }}>
 									<label className="set-field-label">聊天字号 / Font Size</label>

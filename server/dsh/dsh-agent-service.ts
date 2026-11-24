@@ -21,6 +21,8 @@ import {
 } from "../client-state.js";
 import {
 	normalizeUiLayout,
+	DEFAULT_AGY_STEER_DELAY_SEC,
+	normalizeAgySteerDelaySec,
 	normalizeKeepRecentMessages,
 	DEFAULT_KEEP_RECENT_MESSAGES,
 	RECENT_PROJECTS_MAX,
@@ -225,6 +227,7 @@ interface DshSettings {
 	agyReviewAutoApprove?: boolean;
 	agyNativeRollback?: boolean;
 	agySteerOnSend?: boolean;
+	agySteerDelaySec?: number;
 	toolImagesEnabled: boolean;
 	keepRecentMessages: number;
 	showForkedParentSessions: boolean;
@@ -291,6 +294,7 @@ const DEFAULT_SETTINGS: DshSettings = {
 	agyReviewAutoApprove: false,
 	agyNativeRollback: false,
 	agySteerOnSend: false,
+	agySteerDelaySec: DEFAULT_AGY_STEER_DELAY_SEC,
 	toolImagesEnabled: true,
 	keepRecentMessages: DEFAULT_KEEP_RECENT_MESSAGES,
 	showForkedParentSessions: true,
@@ -522,6 +526,7 @@ export class DshClientSession {
 				agyReviewAutoApprove: savedSettings.agyReviewAutoApprove ?? false,
 				agyNativeRollback: savedSettings.agyNativeRollback ?? false,
 				agySteerOnSend: savedSettings.agySteerOnSend ?? false,
+				agySteerDelaySec: normalizeAgySteerDelaySec(savedSettings.agySteerDelaySec),
 				toolImagesEnabled: savedSettings.toolImagesEnabled ?? true,
 				keepRecentMessages: normalizeKeepRecentMessages(savedSettings.keepRecentMessages),
 				showForkedParentSessions: savedSettings.showForkedParentSessions ?? true,
@@ -3808,6 +3813,7 @@ export class DshClientSession {
 			agyReviewAutoApprove: Boolean(this.settings.agyReviewAutoApprove),
 			agyNativeRollback: Boolean(this.settings.agyNativeRollback),
 			agySteerOnSend: Boolean(this.settings.agySteerOnSend),
+			agySteerDelaySec: normalizeAgySteerDelaySec(this.settings.agySteerDelaySec),
 			toolImagesEnabled: this.settings.toolImagesEnabled,
 			keepRecentMessages: normalizeKeepRecentMessages(this.settings.keepRecentMessages),
 			showForkedParentSessions: this.settings.showForkedParentSessions ?? true,
@@ -3908,6 +3914,7 @@ export class DshClientSession {
 		agyReviewAutoApprove?: boolean;
 		agyNativeRollback?: boolean;
 		agySteerOnSend?: boolean;
+		agySteerDelaySec?: number;
 		toolImagesEnabled?: boolean;
 		keepRecentMessages?: number;
 		showForkedParentSessions?: boolean;
@@ -3964,6 +3971,8 @@ export class DshClientSession {
 			this.settings.agyNativeRollback = Boolean(partial.agyNativeRollback);
 		if (partial.agySteerOnSend !== undefined)
 			this.settings.agySteerOnSend = Boolean(partial.agySteerOnSend);
+		if (partial.agySteerDelaySec !== undefined)
+			this.settings.agySteerDelaySec = normalizeAgySteerDelaySec(partial.agySteerDelaySec);
 		if (partial.toolImagesEnabled !== undefined) this.settings.toolImagesEnabled = partial.toolImagesEnabled;
 		if (partial.keepRecentMessages !== undefined)
 			this.settings.keepRecentMessages = normalizeKeepRecentMessages(partial.keepRecentMessages);
@@ -4022,6 +4031,7 @@ export class DshClientSession {
 			agyReviewAutoApprove: Boolean(this.settings.agyReviewAutoApprove),
 			agyNativeRollback: Boolean(this.settings.agyNativeRollback),
 			agySteerOnSend: Boolean(this.settings.agySteerOnSend),
+			agySteerDelaySec: normalizeAgySteerDelaySec(this.settings.agySteerDelaySec),
 			toolImagesEnabled: this.settings.toolImagesEnabled,
 			keepRecentMessages: normalizeKeepRecentMessages(this.settings.keepRecentMessages),
 			showForkedParentSessions: this.settings.showForkedParentSessions ?? true,

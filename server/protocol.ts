@@ -1802,6 +1802,7 @@ export type ClientMessage =
 			agyReviewAutoApprove?: boolean;
 			agyNativeRollback?: boolean;
 			agySteerOnSend?: boolean;
+			agySteerDelaySec?: number;
 			quickAskTranslateModel?: string | null;
 			quickAskThinking?: ThinkingLevel;
 			botDraftModel?: string | null;
@@ -3326,6 +3327,7 @@ export interface UiSettingsState {
 	agyReviewAutoApprove?: boolean;
 	agyNativeRollback?: boolean;
 	agySteerOnSend?: boolean;
+	agySteerDelaySec?: number;
 	toolImagesEnabled: boolean;
 	keepRecentMessages: number;
 	reversePagination?: boolean;

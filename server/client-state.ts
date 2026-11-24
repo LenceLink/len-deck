@@ -65,6 +65,19 @@ export const DEFAULT_KEEP_RECENT_MESSAGES = 15;
 export const KEEP_RECENT_MESSAGES_MIN = 5;
 export const KEEP_RECENT_MESSAGES_MAX = 100;
 
+export const DEFAULT_AGY_STEER_DELAY_SEC = 1.5;
+export const AGY_STEER_DELAY_MIN_SEC = 0;
+export const AGY_STEER_DELAY_MAX_SEC = 60;
+
+/** 归一化 agy 插队延迟发送秒数（允许 0–60 秒，最多保留两位小数） */
+export function normalizeAgySteerDelaySec(v: unknown): number {
+	if (v === null || v === undefined || v === "") return DEFAULT_AGY_STEER_DELAY_SEC;
+	const n = Number(v);
+	if (!Number.isFinite(n)) return DEFAULT_AGY_STEER_DELAY_SEC;
+	const clamped = Math.min(AGY_STEER_DELAY_MAX_SEC, Math.max(AGY_STEER_DELAY_MIN_SEC, n));
+	return Math.round(clamped * 100) / 100;
+}
+
 export function normalizeKeepRecentMessages(v: unknown): number {
 	if (v === null || v === undefined || v === "") return DEFAULT_KEEP_RECENT_MESSAGES;
 	const n = Math.floor(Number(v));
@@ -526,6 +539,7 @@ export interface ClientSettings {
 	agyReviewAutoApprove?: boolean;
 	agyNativeRollback?: boolean;
 	agySteerOnSend?: boolean;
+	agySteerDelaySec?: number;
 	quickAskThinking: ThinkingLevel;
 	botDraftModel: BotDraftSettings["botDraftModel"];
 	botDraftThinking: BotDraftSettings["botDraftThinking"];
@@ -798,6 +812,7 @@ export const DEFAULT_DARK_MINIMAL_SETTINGS: ClientSettings = Object.freeze({
 	agyReviewAutoApprove: false,
 	agyNativeRollback: false,
 	agySteerOnSend: false,
+	agySteerDelaySec: DEFAULT_AGY_STEER_DELAY_SEC,
 	quickAskThinking: "off",
 	botDraftModel: null,
 	botDraftThinking: "off",
@@ -1588,6 +1603,7 @@ export class ClientStateStore {
 			agyReviewAutoApprove: stored?.agyReviewAutoApprove ?? false,
 			agyNativeRollback: stored?.agyNativeRollback ?? false,
 			agySteerOnSend: stored?.agySteerOnSend ?? false,
+			agySteerDelaySec: normalizeAgySteerDelaySec(stored?.agySteerDelaySec),
 			toolImagesEnabled: stored?.toolImagesEnabled ?? true,
 			keepRecentMessages: normalizeKeepRecentMessages(stored?.keepRecentMessages),
 			reversePagination: stored?.reversePagination ?? false,
@@ -1708,6 +1724,7 @@ export class ClientStateStore {
 			agyReviewAutoApprove: settings.agyReviewAutoApprove ?? cur.agyReviewAutoApprove ?? false,
 			agyNativeRollback: settings.agyNativeRollback ?? cur.agyNativeRollback ?? false,
 			agySteerOnSend: settings.agySteerOnSend ?? cur.agySteerOnSend ?? false,
+			agySteerDelaySec: normalizeAgySteerDelaySec(settings.agySteerDelaySec ?? cur.agySteerDelaySec),
 			toolImagesEnabled: settings.toolImagesEnabled ?? cur.toolImagesEnabled ?? true,
 			keepRecentMessages: normalizeKeepRecentMessages(
 				settings.keepRecentMessages ?? cur.keepRecentMessages ?? DEFAULT_KEEP_RECENT_MESSAGES,

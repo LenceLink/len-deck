@@ -293,6 +293,7 @@ const PRESET_FIELD_KINDS = {
 	agyReviewAutoApprove: "bool",
 	agyNativeRollback: "bool",
 	agySteerOnSend: "bool",
+	agySteerDelaySec: "number",
 	toolImagesEnabled: "bool",
 	keepRecentMessages: "number",
 	reversePagination: "bool",
