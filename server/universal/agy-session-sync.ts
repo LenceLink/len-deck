@@ -507,7 +507,7 @@ export interface CollectAgyWakeupMessagesResult {
 }
 
 /**
- * 增量提取指定 step_index 之后的后台唤醒响应消息（跳过内部 SYSTEM_MESSAGE，遇到下一条 USER_INPUT 停止）
+ * 增量提取指定 step_index 之后的新增消息（含外部 agy 端新发的 USER_INPUT 及后台唤醒响应，跳过内部 SYSTEM_MESSAGE）
  */
 export function collectAgyWakeupMessages(
 	convId: string,
@@ -539,12 +539,21 @@ export function collectAgyWakeupMessages(
 			}
 			continue;
 		}
-		if (step.type === "USER_INPUT") {
-			// 新的人工提问回合由 UniversalSession 主流程处理，增量同步至此截断
-			break;
-		}
 		if (stepIdx > maxStepIndex) maxStepIndex = stepIdx;
 		const ts = step.created_at ? Date.parse(step.created_at) || Date.now() : Date.now();
+		if (step.type === "USER_INPUT") {
+			pendingToolCallIds.length = 0;
+			const text = extractUserPrompt(step.content);
+			if (text) {
+				messages.push({
+					id: `agy-wakeup-u-${stepIdx}`,
+					role: "user",
+					content: [{ type: "text", text }],
+					timestamp: ts,
+				});
+			}
+			continue;
+		}
 		if (step.type === "SYSTEM_MESSAGE") {
 			pendingToolCallIds.length = 0;
 			continue;
@@ -653,10 +662,37 @@ function extractMsgTextSignature(msg: AgyUiMessage | null | undefined): string {
 
 const METRIC_KEYS = ["durationMs", "firstTokenAt", "ttftMs", "genDurationMs", "tokensPerSec"] as const;
 
+function isUsageMatch(a: AgyMessageUsage | undefined, b: AgyMessageUsage | undefined): boolean {
+	if (!a || !b) return false;
+	return (
+		(a.inputTokens ?? 0) === (b.inputTokens ?? 0) &&
+		(a.cacheReadTokens ?? 0) === (b.cacheReadTokens ?? 0) &&
+		(a.outputTokens ?? 0) === (b.outputTokens ?? 0)
+	);
+}
+
+/**
+ * 校验待保留的 stepUsages 是否与目标单步消息的 usage 兼容（最后一步用量应与当前 PLANNER_RESPONSE 一致），
+ * 防止跨回合模糊匹配或外部客户端回滚把其他步骤的 stepUsages 错贴到当前消息上。
+ */
+function isStepUsagesCompatibleWithTarget(
+	stepUsages: AgyTurnStepUsage[],
+	targetUsage: AgyMessageUsage | undefined,
+): boolean {
+	if (!targetUsage) return true;
+	const last = stepUsages[stepUsages.length - 1];
+	if (!last) return false;
+	return (
+		(last.inputTokens ?? 0) === (targetUsage.inputTokens ?? 0) &&
+		(last.cacheReadTokens ?? 0) === (targetUsage.cacheReadTokens ?? 0) &&
+		(last.outputTokens ?? 0) === (targetUsage.outputTokens ?? 0)
+	);
+}
+
 /**
  * 将已保存消息中的毫秒级计时、首字、速率与模型元数据合并回重新解析的 agy-* 消息列表，避免同步覆写导致丢失
  */
-function preserveAgyMessageMetrics(messages: AgyUiMessage[], existingMessages: AgyUiMessage[]): void {
+export function preserveAgyMessageMetrics(messages: AgyUiMessage[], existingMessages: AgyUiMessage[]): void {
 	if (!Array.isArray(messages) || !Array.isArray(existingMessages) || existingMessages.length === 0) return;
 	const byId = new Map<string, AgyUiMessage>();
 	const existingAssistants: AgyUiMessage[] = [];
@@ -682,34 +718,72 @@ function preserveAgyMessageMetrics(messages: AgyUiMessage[], existingMessages: A
 		}
 		if (src.model && !target.model) target.model = src.model;
 		if (src.usage && !target.usage) target.usage = src.usage;
-		if (Array.isArray(src.stepUsages) && src.stepUsages.length > 0 && !target.stepUsages) {
+		if (
+			Array.isArray(src.stepUsages) &&
+			src.stepUsages.length > 0 &&
+			!target.stepUsages &&
+			isStepUsagesCompatibleWithTarget(src.stepUsages, target.usage)
+		) {
 			target.stepUsages = src.stepUsages;
 		}
 	};
 	const usedAssistants = new Set<AgyUiMessage>();
+	const exactMatched = new Set<AgyUiMessage>();
+	// 第一遍：先完成所有按 ID 精确匹配的回填，避免模糊匹配抢占后续消息的候选对象
 	for (const msg of messages) {
 		if (!msg) continue;
 		const exact = msg.id ? byId.get(msg.id) : null;
 		if (exact) {
 			copyMetricFields(msg, exact);
+			exactMatched.add(msg);
 			if (exact.role === "assistant") usedAssistants.add(exact);
-			continue;
 		}
-		if (msg.role === "assistant") {
-			const sig = extractMsgTextSignature(msg);
-			const matched = existingAssistants.find((cand) => {
-				if (usedAssistants.has(cand)) return false;
-				if (sig && extractMsgTextSignature(cand) === sig) return true;
-				return (
-					typeof msg.timestamp === "number" &&
-					typeof cand.timestamp === "number" &&
-					Math.abs(msg.timestamp - cand.timestamp) <= 120_000
-				);
-			});
-			if (matched) {
-				usedAssistants.add(matched);
-				copyMetricFields(msg, matched);
+	}
+	// 计算每条消息所属用户回合的时间边界，阻止时间窗模糊匹配跨越 user 消息边界串台
+	const turnStartByIdx: Array<number | undefined> = new Array(messages.length);
+	const nextTurnStartByIdx: Array<number | undefined> = new Array(messages.length);
+	let curTurnStart: number | undefined;
+	for (let i = 0; i < messages.length; i++) {
+		const m = messages[i];
+		if (m?.role === "user" && typeof m.timestamp === "number") curTurnStart = m.timestamp;
+		turnStartByIdx[i] = curTurnStart;
+	}
+	let nextTurnStart: number | undefined;
+	for (let i = messages.length - 1; i >= 0; i--) {
+		nextTurnStartByIdx[i] = nextTurnStart;
+		const m = messages[i];
+		if (m?.role === "user" && typeof m.timestamp === "number") nextTurnStart = m.timestamp;
+	}
+	// 第二遍：仅对未精确匹配的 assistant 消息做受约束的回退匹配
+	for (let i = 0; i < messages.length; i++) {
+		const msg = messages[i];
+		if (!msg || exactMatched.has(msg) || msg.role !== "assistant") continue;
+		const sig = extractMsgTextSignature(msg);
+		const turnStart = turnStartByIdx[i];
+		const nextTurn = nextTurnStartByIdx[i];
+		const matched = existingAssistants.find((cand) => {
+			if (usedAssistants.has(cand)) return false;
+			const candSig = extractMsgTextSignature(cand);
+			// 两侧均有非空文本时，必须文本特征一致，禁止落回纯时间窗误匹配
+			if (sig && candSig) return sig === candSig;
+			if (typeof msg.timestamp !== "number" || typeof cand.timestamp !== "number") return false;
+			if (Math.abs(msg.timestamp - cand.timestamp) > 120_000) return false;
+			if (typeof nextTurn === "number" && cand.timestamp >= nextTurn) return false;
+			if (typeof turnStart === "number" && cand.timestamp < turnStart - 2000) return false;
+			// 至少一侧无文本时（如纯工具调用步），若目标已有 usage，必须与候选的 usage 或 stepUsages 尾步一致
+			if (msg.usage) {
+				const stepOk =
+					Array.isArray(cand.stepUsages) &&
+					cand.stepUsages.length > 0 &&
+					isStepUsagesCompatibleWithTarget(cand.stepUsages, msg.usage);
+				const usageOk = isUsageMatch(msg.usage, cand.usage);
+				if (!stepOk && !usageOk) return false;
 			}
+			return true;
+		});
+		if (matched) {
+			usedAssistants.add(matched);
+			copyMetricFields(msg, matched);
 		}
 	}
 }
