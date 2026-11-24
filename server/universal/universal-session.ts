@@ -2104,51 +2104,60 @@ export class UniversalSession implements DispatchSession {
 			const sid = turnSid || conv.driverSessionId;
 			const curSteps = streamMsg.stepUsages?.length ?? 0;
 			if (sid) {
-				// 强制刷新本会话的 bili 上游缓存样本，确保 350ms 补刷时能合并被 agy 覆盖的代理内部子请求
-				void prefetchBiliCacheSamples(sid, true);
 				const finalizedMsgId = streamMsg.id;
 				const turnCwd = turn.cwd;
+				// 等待 350ms 让 transcript 落盘后，再强制 await 拉取最新 bili 样本并合并代理内部子请求，避免与主线程同步收尾竞态
 				setTimeout(() => {
-					if (this.disposed) return;
-					const live = findAgyTurnLiveUsage(sid);
-					if (!live || live.stepUsages.length <= curSteps) return;
-					const targetMsg = conv.messages.find((m) => m.id === finalizedMsgId);
-					if (targetMsg) {
-						targetMsg.stepUsages = live.stepUsages;
-						targetMsg.usage = {
-							inputTokens: live.turnUsage.inputTokens ?? 0,
-							outputTokens: live.turnUsage.outputTokens ?? 0,
-							cacheReadTokens: live.turnUsage.cacheReadTokens ?? 0,
-							cacheWriteTokens: live.turnUsage.cacheWriteTokens ?? 0,
-							...(targetMsg.usage?.costUSD !== undefined ? { costUSD: targetMsg.usage.costUSD } : {}),
-						};
-						const genMs = targetMsg.genDurationMs ?? 0;
-						if (live.turnOutputTokens > 0 && genMs >= 250) {
-							targetMsg.tokensPerSec = Number((live.turnOutputTokens / (genMs / 1000)).toFixed(1));
+					void (async () => {
+						if (this.disposed || this.isConvStreaming(conv.id)) return;
+						await prefetchBiliCacheSamples(sid, true);
+						if (this.disposed || this.isConvStreaming(conv.id)) return;
+						const targetIdx = conv.messages.findIndex((m) => m.id === finalizedMsgId);
+						if (targetIdx < 0) return;
+						// 若等待期间用户已发送新一轮消息，transcript 尾部已切到新轮次，跳过回写防止串台
+						for (let i = targetIdx + 1; i < conv.messages.length; i++) {
+							if (conv.messages[i]?.role === "user") return;
 						}
-					}
-					if (conv.turnTiming && !this.isConvStreaming(conv.id)) {
-						conv.turnTiming.stepUsages = live.stepUsages;
-						conv.turnTiming.lastRequestUsage = {
-							inputTokens: live.latest.inputTokens ?? 0,
-							outputTokens: live.latest.outputTokens ?? 0,
-							cacheReadTokens: live.latest.cacheReadTokens ?? 0,
-							cacheWriteTokens: live.latest.cacheWriteTokens ?? 0,
-						};
-						conv.turnTiming.turnUsage = {
-							inputTokens: live.turnUsage.inputTokens ?? 0,
-							outputTokens: live.turnUsage.outputTokens ?? 0,
-							cacheReadTokens: live.turnUsage.cacheReadTokens ?? 0,
-							cacheWriteTokens: live.turnUsage.cacheWriteTokens ?? 0,
-						};
-					}
-					if (!conv.isEphemeral) {
-						this.store.saveConversation(turnCwd, conv);
-					}
-					if (this.activeConvId === conv.id) {
-						this.flushSnapshot();
-					}
-					this.notifyPeerViewers?.(turnCwd, conv.id, { conv });
+						const live = findAgyTurnLiveUsage(sid);
+						if (!live || live.stepUsages.length <= curSteps) return;
+						const targetMsg = conv.messages[targetIdx];
+						if (targetMsg) {
+							targetMsg.stepUsages = live.stepUsages;
+							targetMsg.usage = {
+								inputTokens: live.turnUsage.inputTokens ?? 0,
+								outputTokens: live.turnUsage.outputTokens ?? 0,
+								cacheReadTokens: live.turnUsage.cacheReadTokens ?? 0,
+								cacheWriteTokens: live.turnUsage.cacheWriteTokens ?? 0,
+								...(targetMsg.usage?.costUSD !== undefined ? { costUSD: targetMsg.usage.costUSD } : {}),
+							};
+							const genMs = targetMsg.genDurationMs ?? 0;
+							if (live.turnOutputTokens > 0 && genMs >= 250) {
+								targetMsg.tokensPerSec = Number((live.turnOutputTokens / (genMs / 1000)).toFixed(1));
+							}
+						}
+						if (conv.turnTiming && !this.isConvStreaming(conv.id)) {
+							conv.turnTiming.stepUsages = live.stepUsages;
+							conv.turnTiming.lastRequestUsage = {
+								inputTokens: live.latest.inputTokens ?? 0,
+								outputTokens: live.latest.outputTokens ?? 0,
+								cacheReadTokens: live.latest.cacheReadTokens ?? 0,
+								cacheWriteTokens: live.latest.cacheWriteTokens ?? 0,
+							};
+							conv.turnTiming.turnUsage = {
+								inputTokens: live.turnUsage.inputTokens ?? 0,
+								outputTokens: live.turnUsage.outputTokens ?? 0,
+								cacheReadTokens: live.turnUsage.cacheReadTokens ?? 0,
+								cacheWriteTokens: live.turnUsage.cacheWriteTokens ?? 0,
+							};
+						}
+						if (!conv.isEphemeral) {
+							this.store.saveConversation(turnCwd, conv);
+						}
+						if (this.activeConvId === conv.id) {
+							this.flushSnapshot();
+						}
+						this.notifyPeerViewers?.(turnCwd, conv.id, { conv });
+					})().catch(() => {});
 				}, 350);
 			}
 		}

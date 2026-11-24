@@ -983,7 +983,8 @@ export function prefetchBiliCacheSamples(convId: string, force = false): Promise
 	if (!force && now < entry.cooldownUntil) return Promise.resolve();
 	if (!force && now - entry.fetchedAt < BILI_SAMPLES_TTL_MS) return Promise.resolve();
 	const url = `${getBiliAdminBaseUrl()}/__bili/cache-samples?session=${encodeURIComponent(convId)}`;
-	const task = fetch(url, { signal: AbortSignal.timeout(800) })
+	// 大会话收尾阶段主线程可能短暂同步阻塞，超时放宽到 3000ms 避免误杀本机回环请求
+	const task = fetch(url, { signal: AbortSignal.timeout(3000) })
 		.then(async (resp) => {
 			if (!resp.ok) {
 				entry.cooldownUntil = Date.now() + BILI_SAMPLES_ERR_COOLDOWN_MS;
