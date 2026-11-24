@@ -40438,11 +40438,33 @@
 	border-top: 1px solid var(--border);
 }
 .work-cluster-cache-step {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
 	flex: 1 1 auto;
 	min-width: 96px;
 	overflow: hidden;
+}
+.work-cluster-cache-idx {
+	flex: 0 0 auto;
+}
+.work-cluster-cache-name {
+	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+.work-cluster-cache-badge {
+	flex: 0 0 auto;
+	padding: 0 4px;
+	border-radius: 4px;
+	font-size: calc(10px * var(--ui-font-scale, 1));
+	line-height: 1.45;
+	font-weight: 500;
+	color: var(--accent, #2563eb);
+	background: color-mix(in srgb, var(--accent, #2563eb) 12%, transparent);
+}
+.work-cluster-cache-row.is-bili .work-cluster-cache-name {
+	color: var(--text-dim);
 }
 .work-cluster-cache-val {
 	display: inline-flex;

@@ -47,6 +47,7 @@ export interface UniversalTurnTiming {
 	/** 本轮每一步上游请求的拆分明细（供实时阶段与刚结束时展示逐次调用缓存率） */
 	stepUsages?: Array<{
 		label: string;
+		source?: "bili";
 		inputTokens: number;
 		outputTokens: number;
 		cacheReadTokens: number;

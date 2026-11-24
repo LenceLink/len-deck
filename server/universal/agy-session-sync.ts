@@ -657,6 +657,9 @@ function preserveAgyMessageMetrics(messages: AgyUiMessage[], existingMessages: A
 		}
 		if (src.model && !target.model) target.model = src.model;
 		if (src.usage && !target.usage) target.usage = src.usage;
+		if (Array.isArray(src.stepUsages) && src.stepUsages.length > 0 && !target.stepUsages) {
+			target.stepUsages = src.stepUsages;
+		}
 	};
 	const usedAssistants = new Set<AgyUiMessage>();
 	for (const msg of messages) {
@@ -904,10 +907,162 @@ export function findLatestUnclosedGenericOutput(convId: string): string {
 
 export interface AgyTurnStepUsage {
 	label: string;
+	source?: "bili";
 	inputTokens: number;
 	outputTokens: number;
 	cacheReadTokens: number;
 	cacheWriteTokens: number;
+}
+
+interface BiliCacheSample {
+	seq: number;
+	at: number;
+	input: number;
+	cached: number;
+	output: number;
+	unk?: boolean;
+	captureId?: string;
+	captureRound?: number;
+	acpTools?: string[];
+}
+
+interface BiliSamplesCacheEntry {
+	samples: BiliCacheSample[];
+	fetchedAt: number;
+	cooldownUntil: number;
+	inFlight?: Promise<void>;
+}
+
+const BILI_SAMPLES_TTL_MS = 800;
+const BILI_SAMPLES_ERR_COOLDOWN_MS = 5000;
+const biliSamplesCache = new Map<string, BiliSamplesCacheEntry>();
+
+/** 解析本机 bili 管理接口基址（直连 bili-remote 避免触发外层 bili-tap 抓包） */
+function getBiliAdminBaseUrl(): string {
+	const raw = (process.env.PI_BILI_URL || "http://127.0.0.1:18788").trim();
+	return raw.replace(/\/+$/, "");
+}
+
+/**
+ * 异步预取指定会话在 bili 中的全量上游缓存样本（短超时、失败静默降级，不阻塞主流程）
+ */
+export function prefetchBiliCacheSamples(convId: string, force = false): Promise<void> {
+	if (!convId) return Promise.resolve();
+	const now = Date.now();
+	let entry = biliSamplesCache.get(convId);
+	if (!entry) {
+		entry = { samples: [], fetchedAt: 0, cooldownUntil: 0 };
+		biliSamplesCache.set(convId, entry);
+	}
+	if (entry.inFlight) return entry.inFlight;
+	if (!force && now < entry.cooldownUntil) return Promise.resolve();
+	if (!force && now - entry.fetchedAt < BILI_SAMPLES_TTL_MS) return Promise.resolve();
+	const url = `${getBiliAdminBaseUrl()}/__bili/cache-samples?session=${encodeURIComponent(convId)}`;
+	const task = fetch(url, { signal: AbortSignal.timeout(800) })
+		.then(async (resp) => {
+			if (!resp.ok) {
+				entry.cooldownUntil = Date.now() + BILI_SAMPLES_ERR_COOLDOWN_MS;
+				return;
+			}
+			const data = (await resp.json()) as { samples?: unknown };
+			if (Array.isArray(data?.samples)) {
+				entry.samples = data.samples.filter(
+					(s): s is BiliCacheSample =>
+						Boolean(s && typeof s === "object" && typeof (s as BiliCacheSample).input === "number"),
+				);
+			}
+			entry.fetchedAt = Date.now();
+			entry.cooldownUntil = 0;
+		})
+		.catch(() => {
+			entry.cooldownUntil = Date.now() + BILI_SAMPLES_ERR_COOLDOWN_MS;
+		})
+		.finally(() => {
+			if (entry.inFlight === task) entry.inFlight = undefined;
+		});
+	entry.inFlight = task;
+	return task;
+}
+
+/** 按时间与精确 token 签名，将 bili 代理内部多轮循环中被 agy 覆盖的子请求补回本轮 stepUsages */
+export function mergeBiliInternalSteps(
+	agySteps: Array<{ step: AgyTurnStepUsage; totalInput: number; tsMs: number | null }>,
+	samples: BiliCacheSample[],
+	turnStartMs: number | null,
+): { stepUsages: AgyTurnStepUsage[]; extraInput: number; extraCacheRead: number; extraOutput: number } {
+	if (agySteps.length === 0 || samples.length === 0) {
+		return {
+			stepUsages: agySteps.map((x) => x.step),
+			extraInput: 0,
+			extraCacheRead: 0,
+			extraOutput: 0,
+		};
+	}
+	// 仅保留发生过代理内部循环的多轮 captureId 组（轮数 >= 2）
+	const byCapture = new Map<string, BiliCacheSample[]>();
+	for (const s of samples) {
+		if (!s.captureId) continue;
+		let list = byCapture.get(s.captureId);
+		if (!list) {
+			list = [];
+			byCapture.set(s.captureId, list);
+		}
+		list.push(s);
+	}
+	const multiGroups: Array<{ id: string; rounds: BiliCacheSample[]; tail: BiliCacheSample }> = [];
+	for (const [id, list] of byCapture) {
+		if (list.length < 2) continue;
+		list.sort((a, b) => (a.captureRound ?? 0) - (b.captureRound ?? 0) || a.seq - b.seq);
+		const tail = list[list.length - 1];
+		if (turnStartMs !== null && tail.at < turnStartMs - 15_000) continue;
+		multiGroups.push({ id, rounds: list, tail });
+	}
+	multiGroups.sort((a, b) => a.tail.at - b.tail.at);
+
+	const usedGroups = new Set<string>();
+	const merged: AgyTurnStepUsage[] = [];
+	let extraInput = 0;
+	let extraCacheRead = 0;
+	let extraOutput = 0;
+
+	for (const item of agySteps) {
+		const matched = multiGroups.find((g) => {
+			if (usedGroups.has(g.id)) return false;
+			if (g.tail.input !== item.totalInput || g.tail.cached !== item.step.cacheReadTokens) return false;
+			if (item.tsMs !== null && Math.abs(g.tail.at - item.tsMs) > 120_000) return false;
+			return true;
+		});
+		if (matched) {
+			usedGroups.add(matched.id);
+			for (let i = 0; i < matched.rounds.length - 1; i++) {
+				const r = matched.rounds[i];
+				if (r.input <= 0) continue;
+				const cached = Math.max(0, Math.min(r.cached, r.input));
+				const nonCachedIn = Math.max(0, r.input - cached);
+				const outTok = Math.max(0, r.output || 0);
+				const tools = Array.isArray(r.acpTools) ? r.acpTools.filter(Boolean) : [];
+				const label =
+					tools.length > 0
+						? tools.length === 1
+							? tools[0]
+							: `${tools[0]} +${tools.length - 1}`
+						: "内部循环";
+				merged.push({
+					label,
+					source: "bili",
+					inputTokens: nonCachedIn,
+					outputTokens: outTok,
+					cacheReadTokens: cached,
+					cacheWriteTokens: 0,
+				});
+				extraInput += nonCachedIn;
+				extraCacheRead += cached;
+				extraOutput += outTok;
+			}
+		}
+		merged.push(item.step);
+	}
+	return { stepUsages: merged, extraInput, extraCacheRead, extraOutput };
 }
 
 /**
@@ -928,15 +1083,18 @@ export function findAgyTurnLiveUsage(
 		cacheReadTokens: 0,
 		cacheWriteTokens: 0,
 	};
-	const stepUsagesRev: AgyTurnStepUsage[] = [];
+	const stepItemsRev: Array<{ step: AgyTurnStepUsage; totalInput: number; tsMs: number | null }> = [];
 	let skippedTrailingSteerInput = false;
+	let turnStartMs: number | null = null;
 	for (let i = steps.length - 1; i >= 0; i--) {
 		const st = steps[i];
 		if (st?.type === "USER_INPUT") {
-			if (opts?.preSteer && !skippedTrailingSteerInput && stepUsagesRev.length === 0) {
+			if (opts?.preSteer && !skippedTrailingSteerInput && stepItemsRev.length === 0) {
 				skippedTrailingSteerInput = true;
 				continue;
 			}
+			const parsed = typeof st.created_at === "string" ? Date.parse(st.created_at) : NaN;
+			if (Number.isFinite(parsed)) turnStartMs = parsed;
 			break;
 		}
 		if (st?.type !== "PLANNER_RESPONSE") continue;
@@ -958,17 +1116,32 @@ export function findAgyTurnLiveUsage(
 				: "回复";
 		const totalIn = (usage.inputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0);
 		if (totalIn > 0) {
-			stepUsagesRev.push({
-				label,
-				inputTokens: usage.inputTokens ?? 0,
-				outputTokens: usage.outputTokens ?? 0,
-				cacheReadTokens: usage.cacheReadTokens ?? 0,
-				cacheWriteTokens: usage.cacheWriteTokens ?? 0,
+			const parsedTs = typeof st.created_at === "string" ? Date.parse(st.created_at) : NaN;
+			stepItemsRev.push({
+				step: {
+					label,
+					inputTokens: usage.inputTokens ?? 0,
+					outputTokens: usage.outputTokens ?? 0,
+					cacheReadTokens: usage.cacheReadTokens ?? 0,
+					cacheWriteTokens: usage.cacheWriteTokens ?? 0,
+				},
+				totalInput: totalIn,
+				tsMs: Number.isFinite(parsedTs) ? parsedTs : null,
 			});
 			if (!latest) latest = usage;
 		}
 	}
-	return latest ? { latest, turnOutputTokens, turnUsage, stepUsages: stepUsagesRev.reverse() } : null;
+	if (!latest) return null;
+	// 异步触发 bili 样本缓存刷新，并用当前缓存同步融合代理内部被折叠的子请求
+	void prefetchBiliCacheSamples(convId);
+	const biliSamples = biliSamplesCache.get(convId)?.samples ?? [];
+	const merged = mergeBiliInternalSteps(stepItemsRev.reverse(), biliSamples, turnStartMs);
+	if (merged.extraInput > 0 || merged.extraCacheRead > 0 || merged.extraOutput > 0) {
+		turnUsage.inputTokens = (turnUsage.inputTokens ?? 0) + merged.extraInput;
+		turnUsage.cacheReadTokens = (turnUsage.cacheReadTokens ?? 0) + merged.extraCacheRead;
+		turnUsage.outputTokens = (turnUsage.outputTokens ?? 0) + merged.extraOutput;
+	}
+	return { latest, turnOutputTokens, turnUsage, stepUsages: merged.stepUsages };
 }
 
 /**

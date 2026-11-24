@@ -865,6 +865,7 @@ export interface UiMessage {
 	/** 本轮内合并到同一条助手消息的多步上游调用明细（供工作簇缓存弹窗展示） */
 	stepUsages?: Array<{
 		label: string;
+		source?: "bili";
 		inputTokens: number;
 		outputTokens: number;
 		cacheReadTokens: number;
@@ -1043,6 +1044,7 @@ export interface UiState {
 		};
 		stepUsages?: Array<{
 			label: string;
+			source?: "bili";
 			inputTokens: number;
 			outputTokens: number;
 			cacheReadTokens: number;

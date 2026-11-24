@@ -637,6 +637,7 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 		const buildFromSteps = (
 			steps: Array<{
 				label: string;
+				source?: "bili";
 				inputTokens?: number;
 				outputTokens?: number;
 				cacheReadTokens?: number;
@@ -647,6 +648,7 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 			const out: Array<{
 				id: string;
 				label: string;
+				source?: "bili";
 				hitRate: number;
 				input: number;
 				cacheRead: number;
@@ -665,6 +667,7 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 				out.push({
 					id: `${prefix}-${idx}`,
 					label: st.label || "回复",
+					...(st.source ? { source: st.source } : {}),
 					hitRate: metrics.hitRate,
 					input,
 					cacheRead,
@@ -683,6 +686,7 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 		const msgSteps: Array<{
 			id: string;
 			label: string;
+			source?: "bili";
 			hitRate: number;
 			input: number;
 			cacheRead: number;
@@ -946,9 +950,17 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 						</header>
 						<ul className="context-usage-categories work-cluster-cache-list">
 							{stepUsages.map((st, idx) => (
-								<li key={st.id} className="work-cluster-cache-row">
-									<span className="context-usage-label work-cluster-cache-step" title={st.label}>
-										{`#${idx + 1} ${st.label}`}
+								<li
+									key={st.id}
+									className={`work-cluster-cache-row${st.source === "bili" ? " is-bili" : ""}`}
+								>
+									<span
+										className="context-usage-label work-cluster-cache-step"
+										title={st.source === "bili" ? `[bili] ${st.label}` : st.label}
+									>
+										<span className="work-cluster-cache-idx">{`#${idx + 1}`}</span>
+										{st.source === "bili" && <span className="work-cluster-cache-badge">bili</span>}
+										<span className="work-cluster-cache-name">{st.label}</span>
 									</span>
 									<span className="context-usage-value work-cluster-cache-val">
 										<span className="work-cluster-cache-pct">{`${(st.hitRate * 100).toFixed(1)}%`}</span>

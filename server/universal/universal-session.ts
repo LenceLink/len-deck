@@ -61,6 +61,7 @@ import {
 	findAgyConversationWorkspaces,
 	findAgyTurnLiveUsage,
 	getAgyTranscriptPath,
+	prefetchBiliCacheSamples,
 } from "./agy-session-sync.js";
 import { computeConversationCostBreakdown, subscribeModelPricingChanges } from "./model-pricing.js";
 import { syncAgyReviewAutoApproveState, syncBillionContextProxyState } from "./billion-context-proxy.js";
@@ -1781,6 +1782,7 @@ export class UniversalSession implements DispatchSession {
 			prevSteps.some(
 				(s, idx) =>
 					s.label !== nextSteps[idx]?.label ||
+					s.source !== nextSteps[idx]?.source ||
 					s.inputTokens !== nextSteps[idx]?.inputTokens ||
 					s.outputTokens !== nextSteps[idx]?.outputTokens ||
 					s.cacheReadTokens !== nextSteps[idx]?.cacheReadTokens ||
@@ -2100,11 +2102,10 @@ export class UniversalSession implements DispatchSession {
 		const convEngine = conv.engine || this.engine || turnDriver.id;
 		if ((convEngine === "agy" || convEngine === "agy-acp") && streamMsg) {
 			const sid = turnSid || conv.driverSessionId;
-			const toolCallCount = Array.isArray(streamMsg.content)
-				? streamMsg.content.filter((b) => b && typeof b === "object" && b.type === "toolCall").length
-				: 0;
 			const curSteps = streamMsg.stepUsages?.length ?? 0;
-			if (sid && curSteps <= toolCallCount) {
+			if (sid) {
+				// 强制刷新本会话的 bili 上游缓存样本，确保 350ms 补刷时能合并被 agy 覆盖的代理内部子请求
+				void prefetchBiliCacheSamples(sid, true);
 				const finalizedMsgId = streamMsg.id;
 				const turnCwd = turn.cwd;
 				setTimeout(() => {
