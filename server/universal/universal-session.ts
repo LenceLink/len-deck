@@ -2103,6 +2103,7 @@ export class UniversalSession implements DispatchSession {
 		if ((convEngine === "agy" || convEngine === "agy-acp") && streamMsg) {
 			const sid = turnSid || conv.driverSessionId;
 			const curSteps = streamMsg.stepUsages?.length ?? 0;
+			const curLabels = (streamMsg.stepUsages ?? []).map((s) => s.label);
 			if (sid) {
 				const finalizedMsgId = streamMsg.id;
 				const turnCwd = turn.cwd;
@@ -2119,7 +2120,11 @@ export class UniversalSession implements DispatchSession {
 							if (conv.messages[i]?.role === "user") return;
 						}
 						const live = findAgyTurnLiveUsage(sid);
-						if (!live || live.stepUsages.length <= curSteps) return;
+						if (!live) return;
+						const labelsChanged =
+							live.stepUsages.length === curSteps &&
+							live.stepUsages.some((s, i) => s.label !== curLabels[i]);
+						if (live.stepUsages.length <= curSteps && !labelsChanged) return;
 						const targetMsg = conv.messages[targetIdx];
 						if (targetMsg) {
 							targetMsg.stepUsages = live.stepUsages;

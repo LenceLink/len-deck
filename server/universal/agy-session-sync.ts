@@ -1036,14 +1036,28 @@ export function mergeBiliInternalSteps(
 		list.push(s);
 	}
 	const multiGroups: Array<{ id: string; rounds: BiliCacheSample[]; tail: BiliCacheSample }> = [];
+	const singleAcpGroups: Array<{ id: string; tail: BiliCacheSample }> = [];
 	for (const [id, list] of byCapture) {
-		if (list.length < 2) continue;
 		list.sort((a, b) => (a.captureRound ?? 0) - (b.captureRound ?? 0) || a.seq - b.seq);
 		const tail = list[list.length - 1];
 		if (turnStartMs !== null && tail.at < turnStartMs - 15_000) continue;
-		multiGroups.push({ id, rounds: list, tail });
+		if (list.length >= 2) {
+			multiGroups.push({ id, rounds: list, tail });
+		} else if (Array.isArray(tail.acpTools) && tail.acpTools.some(Boolean)) {
+			// 单轮并发调用 bili 内部工具（如 compress + run_command）时，保留用于给对应步骤补全标签
+			singleAcpGroups.push({ id, tail });
+		}
 	}
 	multiGroups.sort((a, b) => a.tail.at - b.tail.at);
+	singleAcpGroups.sort((a, b) => a.tail.at - b.tail.at);
+
+	const appendAcpToolsLabel = (step: AgyTurnStepUsage, acpTools?: string[]): AgyTurnStepUsage => {
+		const tools = Array.isArray(acpTools) ? Array.from(new Set(acpTools.filter(Boolean))) : [];
+		if (tools.length === 0) return step;
+		const extra = tools.filter((t) => !step.label.includes(t));
+		if (extra.length === 0) return step;
+		return { ...step, label: `${step.label} + ${extra.join(", ")}` };
+	};
 
 	const usedGroups = new Set<string>();
 	const merged: AgyTurnStepUsage[] = [];
@@ -1085,8 +1099,21 @@ export function mergeBiliInternalSteps(
 				extraCacheRead += cached;
 				extraOutput += outTok;
 			}
+			merged.push(appendAcpToolsLabel(item.step, matched.tail.acpTools));
+			continue;
 		}
-		merged.push(item.step);
+		const singleMatched = singleAcpGroups.find((g) => {
+			if (usedGroups.has(g.id)) return false;
+			if (g.tail.input !== item.totalInput || g.tail.cached !== item.step.cacheReadTokens) return false;
+			if (item.tsMs !== null && Math.abs(g.tail.at - item.tsMs) > 120_000) return false;
+			return true;
+		});
+		if (singleMatched) {
+			usedGroups.add(singleMatched.id);
+			merged.push(appendAcpToolsLabel(item.step, singleMatched.tail.acpTools));
+		} else {
+			merged.push(item.step);
+		}
 	}
 	return { stepUsages: merged, extraInput, extraCacheRead, extraOutput };
 }
