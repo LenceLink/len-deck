@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { toolArgHints, resolveToolHeadline } from "../../web/src/tool-args";
 import { isFileMutationTool, isFileReadTool, parseFileMutationArgs } from "../../web/src/file-diff";
+import { buildReviewHunks, findSnippetStartLine } from "../../web/src/components/ToolDiffDrawer";
 
 describe("跨引擎文件读取与编辑工具卡片解析", () => {
 	it("read_file 正确提取 Path 与 StartLine/EndLine 并生成带行号范围的标题", () => {
@@ -63,5 +64,31 @@ describe("跨引擎文件读取与编辑工具卡片解析", () => {
 		expect(diff?.content).toBe("line1\nline2\nline3");
 		expect(diff?.stats.additions).toBe(3);
 		expect(diff?.stats.deletions).toBe(0);
+
+		const writeHunks = buildReviewHunks(diff!);
+		expect(writeHunks.length).toBe(1);
+		expect(writeHunks[0].lines.map((l) => [l.type, l.newNum, l.text])).toEqual([
+			["add", 1, "line1"],
+			["add", 2, "line2"],
+			["add", 3, "line3"],
+		]);
+	});
+
+	it("ToolDiffDrawer 正确转换 edit_file FileDiffData 为审查抽屉 hunks 并定位真实文件行号", () => {
+		const args = JSON.stringify({
+			Path: "/tmp/sample.ts",
+			Target: "const a = 1;\nconst b = 2;",
+			Replacement: "const a = 1;\nconst b = 3;\nconst c = 4;",
+		});
+		const diff = parseFileMutationArgs("edit_file", args)!;
+		const fullFile = "header1\nheader2\nconst a = 1;\nconst b = 3;\nconst c = 4;\nfooter\n";
+		const startLine = findSnippetStartLine(fullFile, diff);
+		expect(startLine).toBe(3);
+
+		const hunks = buildReviewHunks(diff, (startLine ?? 1) - 1);
+		expect(hunks.length).toBe(1);
+		expect(hunks[0].lines.some((l) => l.type === "del" && l.text === "const b = 2;" && l.oldNum === 4)).toBe(true);
+		expect(hunks[0].lines.some((l) => l.type === "add" && l.text === "const b = 3;" && l.newNum === 4)).toBe(true);
+		expect(hunks[0].lines.some((l) => l.type === "add" && l.text === "const c = 4;" && l.newNum === 5)).toBe(true);
 	});
 });
