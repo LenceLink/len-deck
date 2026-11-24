@@ -152,6 +152,16 @@ function buildAgyStatsFromMessages(
 			const turnCtx = inp + cr + cw + out;
 			if (turnCtx > 0) lastCtxTokens = turnCtx;
 		}
+		// 外部会话融合 bili 多轮内部子请求后，将未被 agy 记入 msg.usage 的 bili 子步一并计入会累计统计
+		if (Array.isArray(msg.stepUsages) && msg.stepUsages.length > 0) {
+			for (const s of msg.stepUsages) {
+				if (s?.source !== "bili") continue;
+				tokens.input += s.inputTokens ?? 0;
+				tokens.output += s.outputTokens ?? 0;
+				tokens.cacheRead += s.cacheReadTokens ?? 0;
+				tokens.cacheWrite += s.cacheWriteTokens ?? 0;
+			}
+		}
 	}
 	tokens.total = tokens.input + tokens.output;
 	const prevWin = existingStats?.contextUsage?.contextWindow ?? null;
@@ -866,11 +876,21 @@ export function syncAgyCliSessions(
 		} catch {}
 		const updatedAt = Math.max(row.last_modified_time ? Date.parse(row.last_modified_time) || 0 : 0, logMtime) || now;
 		const existing = store.loadConversation(cwd, targetId);
-		if (existing && existing.syncVersion === SYNC_SCHEMA_VERSION && existing.updatedAt >= updatedAt) continue;
+		if (existing && existing.syncVersion === SYNC_SCHEMA_VERSION && existing.updatedAt >= updatedAt) {
+			// 对近 24 小时内活跃但尚未拉过 bili 样本的外部会话，在后台补一次样本融合（不阻塞同步）
+			if (now - updatedAt < 24 * 3600_000 && !biliSamplesCache.has(convId)) {
+				scheduleAgyBiliEnrich(cwd, targetId, convId, store);
+			}
+			continue;
+		}
 
 		const messages = parseTranscriptMessages(convId);
 		if (existing) {
 			preserveAgyMessageMetrics(messages, existing.messages);
+		}
+		const cachedBiliSamples = biliSamplesCache.get(convId)?.samples;
+		if (cachedBiliSamples && cachedBiliSamples.length > 0) {
+			applyBiliSamplesToAgyMessages(messages, cachedBiliSamples);
 		}
 		const createdAt = messages.length > 0 ? (messages[0].timestamp ?? updatedAt) : updatedAt;
 		const { lastModel, stats } = buildAgyStatsFromMessages(messages, existing?.stats);
@@ -921,6 +941,7 @@ export function syncAgyCliSessions(
 			stats,
 		};
 		store.saveConversation(cwd, syncedConv as unknown as UniversalConversation);
+		scheduleAgyBiliEnrich(cwd, targetId, convId, store);
 	}
 }
 
@@ -1034,7 +1055,10 @@ interface BiliSamplesCacheEntry {
 
 const BILI_SAMPLES_TTL_MS = 800;
 const BILI_SAMPLES_ERR_COOLDOWN_MS = 5000;
+const BILI_UNREACHABLE_COOLDOWN_MS = 60_000;
 const biliSamplesCache = new Map<string, BiliSamplesCacheEntry>();
+const biliEnrichInFlight = new Set<string>();
+let biliUnreachableUntil = 0;
 
 /** 解析本机 bili 管理接口基址（直连 bili-remote 避免触发外层 bili-tap 抓包） */
 function getBiliAdminBaseUrl(): string {
@@ -1048,6 +1072,7 @@ function getBiliAdminBaseUrl(): string {
 export function prefetchBiliCacheSamples(convId: string, force = false): Promise<void> {
 	if (!convId) return Promise.resolve();
 	const now = Date.now();
+	if (!force && now < biliUnreachableUntil) return Promise.resolve();
 	let entry = biliSamplesCache.get(convId);
 	if (!entry) {
 		entry = { samples: [], fetchedAt: 0, cooldownUntil: 0 };
@@ -1060,6 +1085,7 @@ export function prefetchBiliCacheSamples(convId: string, force = false): Promise
 	// 大会话收尾阶段主线程可能短暂同步阻塞，超时放宽到 3000ms 避免误杀本机回环请求
 	const task = fetch(url, { signal: AbortSignal.timeout(3000) })
 		.then(async (resp) => {
+			biliUnreachableUntil = 0;
 			if (!resp.ok) {
 				entry.cooldownUntil = Date.now() + BILI_SAMPLES_ERR_COOLDOWN_MS;
 				return;
@@ -1075,7 +1101,9 @@ export function prefetchBiliCacheSamples(convId: string, force = false): Promise
 			entry.cooldownUntil = 0;
 		})
 		.catch(() => {
-			entry.cooldownUntil = Date.now() + BILI_SAMPLES_ERR_COOLDOWN_MS;
+			const failedAt = Date.now();
+			entry.cooldownUntil = failedAt + BILI_SAMPLES_ERR_COOLDOWN_MS;
+			biliUnreachableUntil = failedAt + BILI_UNREACHABLE_COOLDOWN_MS;
 		})
 		.finally(() => {
 			if (entry.inFlight === task) entry.inFlight = undefined;
@@ -1095,6 +1123,7 @@ export function mergeBiliInternalSteps(
 	agySteps: Array<{ step: AgyTurnStepUsage; totalInput: number; tsMs: number | null }>,
 	samples: BiliCacheSample[],
 	turnStartMs: number | null,
+	usedGroups: Set<string> = new Set<string>(),
 ): { stepUsages: AgyTurnStepUsage[]; extraInput: number; extraCacheRead: number; extraOutput: number } {
 	if (agySteps.length === 0 || samples.length === 0) {
 		return {
@@ -1140,7 +1169,6 @@ export function mergeBiliInternalSteps(
 		return { ...step, label: `${step.label} + ${extra.join(" + ")}` };
 	};
 
-	const usedGroups = new Set<string>();
 	const merged: AgyTurnStepUsage[] = [];
 	let extraInput = 0;
 	let extraCacheRead = 0;
@@ -1192,6 +1220,81 @@ export function mergeBiliInternalSteps(
 		}
 	}
 	return { stepUsages: merged, extraInput, extraCacheRead, extraOutput };
+}
+
+/**
+ * 将 bili 缓存样本按单步用量与时间窗融合到外部 agy 会话的 assistant 消息中：
+ * - 多轮代理循环：回填 bili 内部子请求（source: "bili"）及尾步标签；
+ * - 单轮并发调用 bili 工具（如 compress）：给该步补全 "+ compress" 等标签；
+ * - 普通步骤不写入 stepUsages，避免冗余膨胀。
+ */
+export function applyBiliSamplesToAgyMessages(messages: AgyUiMessage[], samples: BiliCacheSample[]): boolean {
+	if (!Array.isArray(messages) || messages.length === 0 || !Array.isArray(samples) || samples.length === 0) {
+		return false;
+	}
+	const usedGroups = new Set<string>();
+	let changed = false;
+	for (const msg of messages) {
+		if (!msg || msg.role !== "assistant" || !msg.usage) continue;
+		if (Array.isArray(msg.stepUsages) && msg.stepUsages.length > 0) continue;
+		const inputTokens = msg.usage.inputTokens ?? 0;
+		const outputTokens = msg.usage.outputTokens ?? 0;
+		const cacheReadTokens = msg.usage.cacheReadTokens ?? 0;
+		const cacheWriteTokens = msg.usage.cacheWriteTokens ?? 0;
+		const totalInput = inputTokens + cacheReadTokens + cacheWriteTokens;
+		if (totalInput <= 0) continue;
+		const toolNames: string[] = [];
+		if (Array.isArray(msg.content)) {
+			for (const b of msg.content) {
+				if (b && typeof b === "object" && b.type === "toolCall" && typeof b.name === "string") {
+					toolNames.push(b.name);
+				}
+			}
+		}
+		const baseLabel = formatStepToolLabel(toolNames, "回复");
+		const baseStep: AgyTurnStepUsage = {
+			label: baseLabel,
+			inputTokens,
+			outputTokens,
+			cacheReadTokens,
+			cacheWriteTokens,
+		};
+		const tsMs = typeof msg.timestamp === "number" ? msg.timestamp : null;
+		const res = mergeBiliInternalSteps([{ step: baseStep, totalInput, tsMs }], samples, null, usedGroups);
+		if (res.stepUsages.length > 1 || (res.stepUsages.length === 1 && res.stepUsages[0].label !== baseLabel)) {
+			msg.stepUsages = res.stepUsages;
+			changed = true;
+		}
+	}
+	return changed;
+}
+
+/**
+ * 后台异步拉取外部 agy 会话的 bili 缓存样本并在有新增融合结果时回写会话与累计统计（失败静默降级）
+ */
+function scheduleAgyBiliEnrich(cwd: string, targetId: string, convId: string, store: AgySessionSyncStore): void {
+	const key = `${cwd}:${targetId}`;
+	if (biliEnrichInFlight.has(key)) return;
+	biliEnrichInFlight.add(key);
+	void prefetchBiliCacheSamples(convId)
+		.then(() => {
+			const samples = biliSamplesCache.get(convId)?.samples;
+			if (!samples || samples.length === 0) return;
+			const current = store.loadConversation(cwd, targetId);
+			if (!current || !Array.isArray(current.messages) || current.messages.length === 0) return;
+			const changed = applyBiliSamplesToAgyMessages(current.messages, samples);
+			if (!changed) return;
+			const { lastModel, stats } = buildAgyStatsFromMessages(current.messages, current.stats);
+			store.saveConversation(cwd, {
+				...current,
+				...(lastModel ? { lastModel } : {}),
+				stats,
+			} as unknown as UniversalConversation);
+		})
+		.catch(() => {})
+		.finally(() => {
+			biliEnrichInFlight.delete(key);
+		});
 }
 
 /**
