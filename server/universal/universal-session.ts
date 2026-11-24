@@ -284,6 +284,8 @@ export class UniversalSession implements DispatchSession {
 		string,
 		{ id: string; name: string; provider: string; vision: boolean; contextWindow?: number }
 	>();
+	/** 标记是否已通过 driver.listModels() 拉取过真实模型列表（区分静态种子列表与完整列表） */
+	private dynamicModelsLoaded = false;
 	private unsubModelPricing?: () => void;
 	private readonly agyWatchers = new Map<
 		string,
@@ -649,6 +651,8 @@ export class UniversalSession implements DispatchSession {
 				this.conversations.set(conv.id, conv);
 			}
 			this.activeConvId = existing[0].id;
+			// 服务重启或新连接加载已有会话时，优先恢复该会话上次使用的模型，避免沿用其他会话写入的项目级记忆模型
+			void this.restoreConversationModel(existing[0], { silent: true }).catch(() => {});
 		} else {
 			const initialConv = this.createEmptyConversation("新对话");
 			this.activeConvId = initialConv.id;
@@ -3235,7 +3239,10 @@ export class UniversalSession implements DispatchSession {
 		}
 		if (!targetModel) return;
 		if (this.driver.id === "claude-code") targetModel = normalizeClaudeModelId(targetModel);
-		if (this.modelsMap && this.modelsMap.size > 0 && !this.modelsMap.has(targetModel)) return;
+		// 仅当已拉取过完整动态模型列表时才按 modelsMap 过滤；静态种子列表可能缺少新模型，禁止在 listModels 完成前静默丢弃
+		if (this.dynamicModelsLoaded && this.modelsMap && this.modelsMap.size > 0 && !this.modelsMap.has(targetModel)) {
+			return;
+		}
 		const prevModel = this.currentModel;
 		const prevAnnounced = this.lastAnnouncedModel ?? prevModel;
 		if (prevModel !== targetModel) {
@@ -3247,6 +3254,9 @@ export class UniversalSession implements DispatchSession {
 				const supported = this.driver.getSupportedThinkingLevels(targetModel);
 				if (supported.length > 0 && !supported.includes(this.thinkingLevel)) {
 					this.thinkingLevel = supported[0];
+					if (typeof this.driver.setThinkingLevel === "function") {
+						this.driver.setThinkingLevel(this.thinkingLevel);
+					}
 				}
 			}
 		}
@@ -4196,6 +4206,9 @@ export class UniversalSession implements DispatchSession {
 					vision: true,
 				};
 			});
+			if (models.length > 0) {
+				this.dynamicModelsLoaded = true;
+			}
 			this.send({
 				type: "models",
 				models: modelInfos,

@@ -23,6 +23,9 @@ export interface AgyModelOption {
 
 export const AGY_DEFAULT_MODELS: AgyModelOption[] = [
 	{ id: "default", name: "Default (Antigravity CLI config)" },
+	{ id: "gemini-4-neon-low", name: "Gemini 4 Neon (Low)" },
+	{ id: "gemini-4-neon-medium", name: "Gemini 4 Neon (Medium)" },
+	{ id: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" },
 	{ id: "gemini-4-hydrogen-low", name: "Gemini 4 Hydrogen (Low)" },
 	{ id: "gemini-4-hydrogen-medium", name: "Gemini 4 Hydrogen (Medium)" },
 	{ id: "gemini-4-hydrogen-high", name: "Gemini 4 Hydrogen (High)" },
