@@ -20,11 +20,12 @@ export const MAX_QUICK_ASK_TEXT_LENGTH = 65_536;
 export const MAX_QUICK_ASK_MESSAGES = 100;
 export const QUICK_ASK_TIMEOUT_MS = 120_000;
 
-type QuickAskRequest = { messages: QuickAskMessage[]; fallbackModel?: string };
+type QuickAskAction = "ask" | "explain" | "translate";
+type QuickAskRequest = { messages: QuickAskMessage[]; fallbackModel?: string; action?: QuickAskAction };
 export function parseQuickAskRequest(body: unknown): QuickAskRequest {
 	if (!body || typeof body !== "object" || Array.isArray(body)) throw new QuickAskError(400, "Expected an object");
 	const value = body as Record<string, unknown>;
-	if (Object.keys(value).some((key) => key !== "messages" && key !== "fallbackModel"))
+	if (Object.keys(value).some((key) => key !== "messages" && key !== "fallbackModel" && key !== "action"))
 		throw new QuickAskError(400, "Unexpected request field");
 	if (!Array.isArray(value.messages) || !value.messages.length) throw new QuickAskError(400, "messages is required");
 	if (value.messages.length > MAX_QUICK_ASK_MESSAGES) throw new QuickAskError(413, "Too many messages");
@@ -69,7 +70,13 @@ export function parseQuickAskRequest(body: unknown): QuickAskRequest {
 		throw new QuickAskError(400, "Messages must alternate user/assistant and end with a user question");
 	if (value.fallbackModel !== undefined && !isQuickAskModel(value.fallbackModel))
 		throw new QuickAskError(400, "fallbackModel must be provider/id");
-	return { messages, ...(value.fallbackModel !== undefined ? { fallbackModel: value.fallbackModel as string } : {}) };
+	if (value.action !== undefined && value.action !== "ask" && value.action !== "explain" && value.action !== "translate")
+		throw new QuickAskError(400, "Invalid action");
+	return {
+		messages,
+		...(value.fallbackModel !== undefined ? { fallbackModel: value.fallbackModel as string } : {}),
+		...(value.action !== undefined ? { action: value.action as QuickAskAction } : {}),
+	};
 }
 
 interface Dependencies {
@@ -322,7 +329,7 @@ export function registerQuickAskRoutes(app: Express, deps: Dependencies): void {
 		const validFallback = rawFallback !== undefined && isQuickAskModel(rawFallback) ? (rawFallback as string) : undefined;
 		await respondWithCancellation(req, res, deps, async (signal) => {
 			const settings = normalizeQuickAskSettings(deps.getSettings());
-			const effectiveModel = settings.thinkingTranslateModel ?? settings.quickAskModel;
+			const effectiveModel = settings.thinkingTranslateModel ?? settings.quickAskTranslateModel ?? settings.quickAskModel;
 			if (!effectiveModel && rawFallback !== undefined && !validFallback) {
 				throw new QuickAskError(400, "fallbackModel must be provider/id");
 			}
@@ -354,7 +361,15 @@ export function registerQuickAskRoutes(app: Express, deps: Dependencies): void {
 			deps,
 			async (signal, emit) => {
 				const settings = normalizeQuickAskSettings(deps.getSettings());
-				const result = await complete(request, settings, await deps.getRuntime(signal), signal, emit, deps);
+				const effectiveSettings: QuickAskSettings =
+					request.action === "translate"
+						? {
+								...settings,
+								quickAskModel:
+									settings.thinkingTranslateModel ?? settings.quickAskTranslateModel ?? settings.quickAskModel,
+							}
+						: settings;
+				const result = await complete(request, effectiveSettings, await deps.getRuntime(signal), signal, emit, deps);
 				emit?.({ type: "done", ...result });
 				return result;
 			},

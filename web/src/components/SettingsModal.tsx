@@ -4332,18 +4332,18 @@ function LoadedSettingsModal({
 									enabled={settings.mergeWorkCluster ?? true}
 									onToggle={() => setPartial({ mergeWorkCluster: !(settings.mergeWorkCluster ?? true) })}
 								/>
-								{/* 思考过程翻译模型 */}
+								{/* 翻译模型（思考过程翻译 + 划词翻译共用） */}
 								{(() => {
 									const zh = isZhLocale(locale);
 									const tm = settings.thinkingTranslateModel ?? "";
 									const opts = qaModels ?? settings.subagentModels ?? [];
 									return (
 										<FieldRow
-											label={zh ? "思考过程翻译模型" : "Thinking Translation Model"}
+											label={zh ? "翻译模型" : "Translation Model"}
 											tip={
 												zh
-													? "指定思考块「译」按钮使用的模型；未指定时跟随随手问模型，其次当前会话模型"
-													: "Model for translating thinking blocks; empty follows Quick Ask or active model"
+													? "指定思考过程翻译与划词翻译使用的模型；未指定时跟随随手问模型，其次当前会话模型"
+													: "Model for thinking and selection translation; empty follows Quick Ask or active model"
 											}
 											htmlFor="thinking-translate-model"
 										>

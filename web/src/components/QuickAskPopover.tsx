@@ -79,6 +79,7 @@ export function QuickAskPopover({
 	const [referenceError, setReferenceError] = useState<string | null>(null);
 	const controllerRef = useRef<AbortController | null>(null);
 	const retryRef = useRef<QuickAskMessage[] | null>(null);
+	const retryActionRef = useRef<"explain" | "translate" | undefined>(undefined);
 	const flushRef = useRef<(() => void) | null>(null);
 	const frameRef = useRef<number | null>(null);
 	const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -215,6 +216,7 @@ export function QuickAskPopover({
 		topicRef.current++;
 		setMode("ask");
 		retryRef.current = null;
+		retryActionRef.current = undefined;
 		setMessages([]);
 		setSelection("");
 		setInputExpanded(true);
@@ -229,11 +231,12 @@ export function QuickAskPopover({
 		inputRef.current?.focus({ preventScroll: true });
 		if (contextOnRef.current) void refreshLiveContext();
 	};
-	const run = async (next: QuickAskMessage[]) => {
+	const run = async (next: QuickAskMessage[], action?: "explain" | "translate") => {
 		cancel();
 		const controller = new AbortController();
 		controllerRef.current = controller;
 		retryRef.current = next;
+		retryActionRef.current = action;
 		setMessages(next);
 		setLoading(true);
 		setError(null);
@@ -252,7 +255,7 @@ export function QuickAskPopover({
 			const response = await fetch(appUrl("/api/quick-ask"), {
 				method: "POST",
 				headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
-				body: JSON.stringify({ messages: next, fallbackModel }),
+				body: JSON.stringify({ messages: next, fallbackModel, ...(action ? { action } : {}) }),
 				signal: controller.signal,
 			});
 			await readQuickAskResponse(response, (event) => {
@@ -348,15 +351,18 @@ export function QuickAskPopover({
 		setInput("");
 		setModel("");
 		scrollTopRef.current = 0;
-		void run([
-			{
-				role: "user",
-				content:
-					action === "translate"
-						? translateSelectionPrompt(settings, text, locale, language)
-						: explainSelectionPrompt(settings?.quickAskExplainPrompt, text),
-			},
-		]);
+		void run(
+			[
+				{
+					role: "user",
+					content:
+						action === "translate"
+							? translateSelectionPrompt(settings, text, locale, language)
+							: explainSelectionPrompt(settings?.quickAskExplainPrompt, text),
+				},
+			],
+			action,
+		);
 	};
 
 	const activeConversationId =
@@ -625,7 +631,11 @@ export function QuickAskPopover({
 							</p>
 						)}
 						{(error || stopped) && retryRef.current && (
-							<button type="button" className="quick-ask-chip" onClick={() => void run(retryRef.current!)}>
+							<button
+								type="button"
+								className="quick-ask-chip"
+								onClick={() => void run(retryRef.current!, retryActionRef.current)}
+							>
 								{t("quickAskRetry")}
 							</button>
 						)}
