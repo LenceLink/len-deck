@@ -2763,6 +2763,7 @@
 	"copyConversationLink": "Copy link to session",
 	"copyMessageLink": "Copy link to message",
 	"copyMessageId": "Copy message ID",
+	"refreshSessions": "Refresh sessions",
 	"quoteConversation": "Quote into composer (readable by the AI)",
 	"quoteConversationShort": "Quote",
 	"attachConversation": "Conversation reference: {name} (the AI reads it via conversation_read on demand)",
