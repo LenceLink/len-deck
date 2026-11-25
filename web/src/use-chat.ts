@@ -2548,7 +2548,11 @@ export function useChat() {
 				case "open_path_result":
 					// 服务端解析 Markdown 链接目标后，文件打开预览，目录切到右侧文件面板对应路径
 					if (msg.kind === "file") {
-						openFilePreview({ path: msg.path, name: msg.name });
+						const lineMatch = /#L(\d+)(?:-L?(\d+))?$/i.exec(msg.path);
+						const cleanPath = lineMatch ? msg.path.slice(0, lineMatch.index) : msg.path;
+						const startLine = lineMatch ? Number(lineMatch[1]) : undefined;
+						const endLine = lineMatch?.[2] ? Number(lineMatch[2]) : undefined;
+						openFilePreview({ path: cleanPath, name: msg.name, startLine, endLine });
 					} else if (msg.kind === "dir") {
 						if (!openFolderInBrowser(msg.path)) {
 							window.dispatchEvent(new CustomEvent("pi-open-dir", { detail: { path: msg.path } }));

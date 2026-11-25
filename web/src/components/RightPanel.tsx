@@ -1188,6 +1188,14 @@ export const RightPanel = memo(function RightPanel({
 													>
 														<FiRefreshCw />
 													</TipButton>
+													<TipButton
+														className={`crumb ${currentPath === "" ? "active" : ""}`}
+														tip={t("jumpToProjectDir")}
+														aria-label={t("jumpToProjectDir")}
+														onClick={() => request("")}
+													>
+														<FiFolder />
+													</TipButton>
 													{workspaceRoots.length > 0 && (
 														<div className="root-picker">
 															<button

@@ -2765,6 +2765,7 @@
 	"copyMessageLink": "Copy link to message",
 	"copyMessageId": "Copy message ID",
 	"refreshSessions": "Refresh sessions",
+	"jumpToProjectDir": "Jump to project directory",
 	"quoteConversation": "Quote into composer (readable by the AI)",
 	"quoteConversationShort": "Quote",
 	"attachConversation": "Conversation reference: {name} (the AI reads it via conversation_read on demand)",

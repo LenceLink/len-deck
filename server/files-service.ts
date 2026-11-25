@@ -719,9 +719,9 @@ export class FilesService {
 				raw = decodeURIComponent(raw);
 			} catch {}
 		}
-		// 提取可选行号后缀（#L12-L34 或 :12-34）并统一转为 #L 格式
+		// 提取可选行号后缀（#L12-L34、:12-34 或多段 :7-8,14）并统一转为 #L 格式
 		let hashSuffix = "";
-		const lineMatch = /(?:#L(\d+)(?:-L?(\d+))?|:(\d+)(?:-(\d+))?)$/i.exec(raw);
+		const lineMatch = /(?:#L(\d+)(?:-L?(\d+))?(?:,\s*L?\d+(?:-L?\d+)?)*|:(\d+)(?:-(\d+))?(?:,\s*\d+(?:-\d+)?)*)$/i.exec(raw);
 		if (lineMatch && !(IS_WIN32 && /^[A-Za-z]:/.test(raw) && lineMatch.index <= 2)) {
 			const startLine = lineMatch[1] ?? lineMatch[3];
 			const endLine = lineMatch[2] ?? lineMatch[4];
