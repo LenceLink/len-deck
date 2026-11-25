@@ -346,13 +346,33 @@ function extractAcpToolOutput(update: AcpSessionUpdate | null | undefined): stri
 	return "";
 }
 
+const AGY_QUICK_ASK_AGENT_NAME = "quick-ask";
+const AGY_QUICK_ASK_AGENT_MD = [
+	"---",
+	`name: ${AGY_QUICK_ASK_AGENT_NAME}`,
+	"description: 随手问极简 Agent（不含默认编码提示词与工具）",
+	"mainAgent: true",
+	"subagent: false",
+	"tools: []",
+	"inheritMcp: false",
+	"inheritCustomizations: false",
+	"excludeDefaultComponents: true",
+	"---",
+	"",
+].join("\n");
+
 /**
- * 获取并确保随手问专用空目录存在，供主 ACP 进程预挂载与随手问共用，避免首次随手问改写 Active Workspaces 导致缓存全量重建
+ * 获取并确保随手问专用目录及极简 Agent 配置存在，避免带入默认编码提示词与工具
  */
 export function ensureAgyQuickAskDir(): string {
 	const dir = join(tmpdir(), "pi-quick-ask");
+	const agentDir = join(dir, ".agents", "agents", AGY_QUICK_ASK_AGENT_NAME);
+	const agentFile = join(agentDir, "agent.md");
 	try {
-		mkdirSync(dir, { recursive: true });
+		mkdirSync(agentDir, { recursive: true });
+		if (!existsSync(agentFile) || readFileSync(agentFile, "utf8") !== AGY_QUICK_ASK_AGENT_MD) {
+			writeFileSync(agentFile, AGY_QUICK_ASK_AGENT_MD, "utf8");
+		}
 	} catch {}
 	return dir;
 }

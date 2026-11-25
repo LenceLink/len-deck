@@ -648,6 +648,17 @@ registerSystemScreenshotRoutes(app);
 registerEngineUpdateRoutes(app);
 const quickAskSandboxes = new SandboxManager(DATA_DIR);
 let quickAskFallbackAcpDriver: AgyAcpDriver | null = null;
+/**
+ * 获取随手问专用的极简 AgyAcpDriver（独立进程 + `--agent quick-ask`），不与主会话混用
+ */
+function getQuickAskAcpDriver(): AgyAcpDriver {
+	if (!quickAskFallbackAcpDriver) {
+		quickAskFallbackAcpDriver = new AgyAcpDriver(ensureAgyQuickAskDir(), {
+			extraArgs: ["--agent", "quick-ask"],
+		});
+	}
+	return quickAskFallbackAcpDriver;
+}
 function pickReusableAgyAcpDriver(): AgyAcpDriver {
 	if (agyAcpServiceInstance?.sessions) {
 		let firstDriver: AgyAcpDriver | null = null;
@@ -662,10 +673,7 @@ function pickReusableAgyAcpDriver(): AgyAcpDriver {
 		}
 		if (firstDriver) return firstDriver;
 	}
-	if (!quickAskFallbackAcpDriver) {
-		quickAskFallbackAcpDriver = new AgyAcpDriver(ensureAgyQuickAskDir());
-	}
-	return quickAskFallbackAcpDriver;
+	return getQuickAskAcpDriver();
 }
 registerQuickAskRoutes(app, {
 	getSettings: () => sharedStateStore.getSettingsSnapshot(""),
@@ -675,7 +683,7 @@ registerQuickAskRoutes(app, {
 		return models.map((m) => ({ provider: "agy-acp", id: m.id, label: m.name || m.id }));
 	},
 	completeWithAgyAcp: async (request, settings, modelSpec, signal, emit) => {
-		const driver = pickReusableAgyAcpDriver();
+		const driver = getQuickAskAcpDriver();
 		const slash = typeof modelSpec === "string" ? modelSpec.indexOf("/") : -1;
 		const bare = slash >= 0 ? modelSpec.slice(slash + 1) : (modelSpec || "default");
 		const normalized =
