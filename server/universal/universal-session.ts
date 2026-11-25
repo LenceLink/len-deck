@@ -1,4 +1,5 @@
 import { startTurnTiming, finishTurnTiming } from "../turn-timing.js";
+import { getQuickAskAcpDriver } from "./drivers/agy-acp.js";
 import { normalizeAgySteerDelaySec } from "../client-state.js";
 import {
 	startTurnDiffCapture,
@@ -5472,9 +5473,11 @@ export class UniversalSession implements DispatchSession {
 				}
 			}
 
-			if (!commitText && typeof ephemeralDriver.runEphemeralPrompt === "function") {
-				// 复用 agy-acp 随手问临时独立会话（空目录、无历史、支持 AbortSignal、用完即关）
-				const res = await ephemeralDriver.runEphemeralPrompt({
+			const targetDriver =
+				isAgySpec || this.driver.id === "agy-acp" ? getQuickAskAcpDriver() : ephemeralDriver;
+			if (!commitText && typeof targetDriver.runEphemeralPrompt === "function") {
+				// 复用全服务端共享的 agy-acp 随手问极简实例（--agent quick-ask、空目录、无历史）
+				const res = await targetDriver.runEphemeralPrompt({
 					messages: [{ role: "user", content: input }],
 					model: isAgySpec ? specModelId : undefined,
 					thinkingLevel: qaSettings.quickAskThinking,

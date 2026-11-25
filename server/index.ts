@@ -647,18 +647,6 @@ registerPromptTemplateRoutes(app, DATA_DIR);
 registerSystemScreenshotRoutes(app);
 registerEngineUpdateRoutes(app);
 const quickAskSandboxes = new SandboxManager(DATA_DIR);
-let quickAskFallbackAcpDriver: AgyAcpDriver | null = null;
-/**
- * 获取随手问专用的极简 AgyAcpDriver（独立进程 + `--agent quick-ask`），不与主会话混用
- */
-function getQuickAskAcpDriver(): AgyAcpDriver {
-	if (!quickAskFallbackAcpDriver) {
-		quickAskFallbackAcpDriver = new AgyAcpDriver(ensureAgyQuickAskDir(), {
-			extraArgs: ["--agent", "quick-ask"],
-		});
-	}
-	return quickAskFallbackAcpDriver;
-}
 function pickReusableAgyAcpDriver(): AgyAcpDriver {
 	if (agyAcpServiceInstance?.sessions) {
 		let firstDriver: AgyAcpDriver | null = null;
@@ -1571,7 +1559,7 @@ import {
 	probeAgy,
 	AgyAcpDriver,
 	probeAgyAcp,
-	ensureAgyQuickAskDir,
+	getQuickAskAcpDriver,
 } from "./universal/index.js";
 import { DurableAgentService } from "./durable/index.js";
 import {

@@ -377,6 +377,20 @@ export function ensureAgyQuickAskDir(): string {
 	return dir;
 }
 
+let sharedQuickAskAcpDriver: AgyAcpDriver | null = null;
+
+/**
+ * 获取全服务端共享的随手问极简 AgyAcpDriver 单例（独立进程 + `--agent quick-ask`）
+ */
+export function getQuickAskAcpDriver(): AgyAcpDriver {
+	if (!sharedQuickAskAcpDriver) {
+		sharedQuickAskAcpDriver = new AgyAcpDriver(ensureAgyQuickAskDir(), {
+			extraArgs: ["--agent", AGY_QUICK_ASK_AGENT_NAME],
+		});
+	}
+	return sharedQuickAskAcpDriver;
+}
+
 /**
  * 组装常驻 `agy acp --stdio` 子进程启动参数，并在需要时预挂载随手问目录
  */
