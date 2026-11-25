@@ -18475,6 +18475,8 @@
 		font-size: calc(12px * var(--ui-font-scale, 1));
 		cursor: pointer;
 		box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+		-webkit-user-select: none;
+		user-select: none;
 	}
 
 	.main:has(.goalbar-collapsed):not(:has(.plan-board)):not(:has(.dialog-inline)) .scroll-bottom {
@@ -19840,6 +19842,8 @@
 	}
 	.inputbox textarea::placeholder {
 		color: var(--text-faint);
+		-webkit-user-select: none;
+		user-select: none;
 	}
 	.inputbox textarea:disabled {
 		opacity: 0.6;
@@ -29619,7 +29623,8 @@
 			flex: 1 1 auto;
 
 			flex-wrap: nowrap;
-			overflow: hidden;
+			/* 用 clip 替代 hidden，避免按钮 [data-tip]::after 撑高 scrollHeight 后触发静默纵向滚动导致顶栏按钮全部滚出视口 */
+			overflow: clip;
 		}
 
 		.dropdown .dd-menu {
@@ -41747,4 +41752,125 @@
 	color: var(--text-muted);
 	font-size: 11.5px;
 	border-top: 1px solid var(--border);
+}
+
+/* 全屏「自由选择文本」浮层：无底部输入框遮挡，移动端原生拖选与边缘滚动畅通 */
+.msg-select-overlay {
+	position: fixed;
+	inset: 0;
+	z-index: 10000;
+	display: flex;
+	flex-direction: column;
+	background: var(--bg);
+	color: var(--text);
+	overscroll-behavior: contain;
+}
+.msg-select-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: max(10px, env(safe-area-inset-top, 0px)) 14px 10px;
+	border-bottom: 1px solid var(--border);
+	background: var(--bg-elev2);
+	flex-shrink: 0;
+	-webkit-user-select: none;
+	user-select: none;
+}
+.msg-select-tabs {
+	display: inline-flex;
+	align-items: center;
+	gap: 4px;
+	padding: 2px;
+	border-radius: 8px;
+	background: var(--bg);
+	border: 1px solid var(--border);
+}
+.msg-select-tab {
+	border: none;
+	background: transparent;
+	color: var(--text-muted);
+	font-size: 13px;
+	padding: 5px 10px;
+	border-radius: 6px;
+	cursor: pointer;
+}
+.msg-select-tab.active {
+	background: var(--bg-elev2);
+	color: var(--text);
+	font-weight: 500;
+	box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+.msg-select-actions {
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+}
+.msg-select-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	border: 1px solid var(--border);
+	background: var(--bg);
+	color: var(--text);
+	font-size: 13px;
+	padding: 5px 10px;
+	border-radius: 8px;
+	cursor: pointer;
+}
+.msg-select-close {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 32px;
+	height: 32px;
+	border: 1px solid var(--border);
+	background: var(--bg);
+	color: var(--text);
+	border-radius: 8px;
+	font-size: 18px;
+	cursor: pointer;
+}
+.msg-select-body {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	-webkit-overflow-scrolling: touch;
+	display: flex;
+	flex-direction: column;
+}
+.msg-select-content {
+	width: 100%;
+	max-width: 780px;
+	margin: 0 auto;
+	padding: 18px 18px calc(64px + env(safe-area-inset-bottom, 0px));
+	white-space: pre-wrap;
+	word-break: break-word;
+	font-size: calc(15px * var(--ui-font-scale, 1));
+	line-height: 1.75;
+	color: var(--text);
+	-webkit-user-select: text;
+	user-select: text;
+}
+.msg-select-content-md {
+	white-space: normal;
+}
+.msg-select-textarea {
+	flex: 1;
+	width: 100%;
+	max-width: 780px;
+	margin: 0 auto;
+	padding: 18px 18px calc(64px + env(safe-area-inset-bottom, 0px));
+	border: none;
+	outline: none;
+	resize: none;
+	background: transparent;
+	color: var(--text);
+	font-family: var(--sans);
+	font-size: calc(15px * var(--ui-font-scale, 1));
+	line-height: 1.75;
+	overflow-y: auto;
+	-webkit-overflow-scrolling: touch;
+	-webkit-user-select: text;
+	user-select: text;
 }

@@ -25,7 +25,7 @@ import { ToolDiffDrawer } from "./components/ToolDiffDrawer";
 import { ProjectPickerHost } from "./components/ProjectPickerHost";
 import { DesktopSplitResizer } from "./components/DesktopSplitResizer";
 import { WorktreeView, useWorktreeRefresh } from "./components/WorktreeBanner";
-import { FiRefreshCw, FiFeather } from "react-icons/fi";
+import { FiRefreshCw, FiFeather, FiChevronDown, FiChevronUp } from "react-icons/fi";
 import { useEscapeKey } from "./shortcut-stack";
 import { useOverlayZIndex } from "./overlay-stack";
 
@@ -1348,6 +1348,7 @@ export function App() {
 		(chat.state?.messages?.length ?? 0) === 0 &&
 		!chat.state?.streamingMessage;
 	const [bgTasksOpen, setBgTasksOpen] = useState(false);
+	const [bgJobsExpanded, setBgJobsExpanded] = useState(false);
 	// Global search panel (sessions / projects / workspace files).
 	const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
 	const [iconEditOpen, setIconEditOpen] = useState(false);
@@ -3402,7 +3403,114 @@ export function App() {
 														? null
 														: chat.state?.plan
 												}
+												hidePlanModeActions={!chat.state?.planMode}
 											/>
+											{(() => {
+												const runningJobs = (chat.bgServers ?? []).filter((s) => s.kind === "job");
+												if (runningJobs.length === 0) return null;
+												const first = runningJobs[0];
+												return (
+													<div className={`plan-board ${bgJobsExpanded ? "" : "plan-board-collapsed"}`.trim()}>
+														<div
+															className="plan-board-head"
+															onClick={() => setBgJobsExpanded((v) => !v)}
+															title={first.command || first.name || undefined}
+														>
+															<div className="plan-board-head-main">
+																<span className="bg-task-dot" aria-hidden />
+																<span className="plan-board-title">{t("bgTasks")}</span>
+																<span className="plan-board-count">{runningJobs.length}</span>
+																{!bgJobsExpanded && first.name && (
+																	<span className="plan-board-active" title={first.name}>
+																		{first.name}
+																	</span>
+																)}
+															</div>
+															<div className="plan-board-actions">
+																<button
+																	type="button"
+																	className="plan-board-iconbtn"
+																	title={bgJobsExpanded ? t("collapseSection") : t("expandSection")}
+																	onClick={(e) => {
+																		e.stopPropagation();
+																		setBgJobsExpanded((v) => !v);
+																	}}
+																>
+																	{bgJobsExpanded ? <FiChevronUp /> : <FiChevronDown />}
+																</button>
+															</div>
+														</div>
+														{bgJobsExpanded && (
+															<>
+																<div style={{ height: 2, background: "var(--border-subtle, rgba(148,163,184,0.2))" }}>
+																	<div style={{ width: "100%", height: "100%", background: "var(--accent, #38bdf8)" }} />
+																</div>
+																<div style={{ display: "flex", flexDirection: "column", gap: 6, padding: "8px 10px" }}>
+																	{runningJobs.map((job, idx) => (
+																		<div
+																			key={job.taskId || idx}
+																			style={{
+																				display: "flex",
+																				alignItems: "flex-start",
+																				justifyContent: "space-between",
+																				flexWrap: "wrap",
+																				rowGap: 4,
+																				minWidth: 0,
+																				padding: "6px 10px",
+																				borderRadius: 6,
+																				backgroundColor: "rgba(56, 189, 248, 0.08)",
+																				border: "1px solid rgba(56, 189, 248, 0.25)",
+																			}}
+																			title={job.command || job.name || undefined}
+																		>
+																			<div style={{ flex: "1 1 180px", minWidth: 0, paddingRight: 10 }}>
+																				<div style={{ display: "flex", alignItems: "flex-start", gap: 6, minWidth: 0 }}>
+																					<span
+																						style={{
+																							fontSize: 11,
+																							fontWeight: 700,
+																							color: "var(--accent, #38bdf8)",
+																							minWidth: 16,
+																						}}
+																					>
+																						{idx + 1}.
+																					</span>
+																					<span
+																						style={{
+																							fontWeight: 600,
+																							color: "var(--text, #f1f5f9)",
+																							minWidth: 0,
+																							overflowWrap: "anywhere",
+																							wordBreak: "break-word",
+																						}}
+																					>
+																						{job.name || job.command || job.taskId}
+																					</span>
+																				</div>
+																			</div>
+																			<span
+																				style={{
+																					display: "inline-flex",
+																					alignItems: "center",
+																					gap: 4,
+																					color: "var(--accent, #38bdf8)",
+																					fontSize: 12,
+																					fontWeight: 600,
+																					flexShrink: 0,
+																					marginTop: 2,
+																				}}
+																			>
+																				<span className="bg-task-dot" aria-hidden />
+																				{t("planBoardInProgress")}
+																			</span>
+																		</div>
+																	))}
+																</div>
+															</>
+														)}
+													</div>
+												);
+											})()}
 											{Object.entries(attachmentProgress).map(([id, item]) => (
 												<div key={id} role="status">
 													{item.percent === undefined

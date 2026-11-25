@@ -12,15 +12,19 @@ import { normalizeQuickAskSettings } from "../quick-ask-settings.js";
 import { normalizeBotDraftSettings } from "../bot-draft-settings.js";
 import { captureQuickAskConversation } from "../quick-ask-context.js";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { DispatchSession, TerminalManagerLike } from "../engine-service.js";
 import type {
+	BgServer,
 	ClientMessage,
 	CommandDef,
 	ConversationSummary,
 	ModelInfo,
+	PlanState,
+	PlanStep,
+	PlanStepStatus,
 	PromptAttachment,
 	QuestionAnswer,
 	ServerMessage,
@@ -230,6 +234,8 @@ export class UniversalSession implements DispatchSession {
 	/** 跨项目切换时暂存的后台运行中轮次（key = normalizePathKey(cwd)），切回原项目时可无缝续上实时流 */
 	// 后台运行中的会话轮次表（按 conv.id 索引），支持同项目多会话及跨项目切换时保活不中断
 	private readonly bgTurns = new Map<string, NonNullable<UniversalSession["turn"]>>();
+	/** 尚未开始对话（未落盘且无消息）的空白新建草稿会话 ID，首次发言后再正式落盘并加入会话目录 */
+	private readonly unpersistedConvIds = new Set<string>();
 	private pendingResumeConvId: string | null = null;
 	private pendingModelRestoreConvId: string | null = null;
 	/** 最近一次已对用户确认/提示的模型 ID（用于跨项目切会话时避免漏报或误报） */
@@ -334,6 +340,12 @@ export class UniversalSession implements DispatchSession {
 	private notifyingPeers = false;
 	private readonly subagentDrivers = new Map<string, BaseAgentDriver>();
 	private subagentHandoffs: SubagentHandoffRecord[] = [];
+	/** 按会话隔离保存 update_steps 同步过来的 PlanState，供现有 PlanBoard 展示 */
+	private convPlans = new Map<string, PlanState>();
+	/** 追踪 agy 运行中的后台任务，通过 BgServerTracker 暴露给现有 BgTasksModal */
+	private agyBgTasks = new Map<string, BgServer>();
+	/** 临时记录进行中 toolCall 的元数据，供 onToolEnd 识别 agy 后台任务 */
+	private toolCallMeta = new Map<string, { name: string; summary?: string; command?: string; action?: string; taskId?: string }>();
 	private readonly subagentWaitListeners = new Set<() => void>();
 	public readonly subagentHost: SubagentToolHost;
 	public readonly webUi: WebUIContext;
@@ -655,7 +667,7 @@ export class UniversalSession implements DispatchSession {
 			emit: (msg) => this.send(msg),
 			flushSnapshot: () => this.flushSnapshot(),
 			isDisposed: () => this.disposed,
-			pluginTasks: () => [],
+			pluginTasks: () => this.collectAgyBgTasks(),
 			cleanupMinutes: () => 0,
 			workspaceCwd: () => this.cwd,
 		});
@@ -672,8 +684,8 @@ export class UniversalSession implements DispatchSession {
 			const initialConv = this.createEmptyConversation("新对话");
 			this.activeConvId = initialConv.id;
 			this.conversations.set(initialConv.id, initialConv);
-			// 构造器不能 await：排队写入的顺序由 store 的写链保证，失败记日志。
-			this.store.queueWrite(this.cwd, initialConv);
+			// 空白初始对话延迟到首次发言再落盘，避免未对话就在会话目录中留下空条目
+			this.unpersistedConvIds.add(initialConv.id);
 		}
 
 		if (typeof this.stateStore?.remember === "function" && this.cwd) {
@@ -848,8 +860,21 @@ export class UniversalSession implements DispatchSession {
 			conv = this.createEmptyConversation("新对话");
 			this.activeConvId = conv.id;
 			this.conversations.set(conv.id, conv);
+			this.unpersistedConvIds.add(conv.id);
 		}
 		return conv;
+	}
+
+	/** 清理非当前激活且尚未发送过消息的空白草稿会话，避免在内存中残留 */
+	private pruneUnstartedDrafts(keepConvId?: string): void {
+		for (const id of [...this.unpersistedConvIds]) {
+			if (id === keepConvId) continue;
+			const c = this.conversations.get(id);
+			if (!c || (c.messages.length === 0 && !this.isConvStreaming(id))) {
+				this.conversations.delete(id);
+				this.unpersistedConvIds.delete(id);
+			}
+		}
 	}
 
 	private createEmptyConversation(title: string, ephemeral = false): UniversalConversation {
@@ -1100,6 +1125,7 @@ export class UniversalSession implements DispatchSession {
 			worktree: this.worktreeInfo,
 			workspaceRoots: this.stateStore?.getWorkspaceRoots(this.clientId, this.cwd) ?? [],
 			actionSuggestions: this.markerSvc.getActionSuggestions(conv.id) ?? null,
+			plan: this.convPlans.get(conv.id) ?? null,
 			subagentHandoffs: this.subagentHandoffs.length > 0 ? [...this.subagentHandoffs] : undefined,
 			piConfigured: true,
 			piAgentInstalled: true,
@@ -1289,8 +1315,12 @@ export class UniversalSession implements DispatchSession {
 							timestamp: dispatchNow,
 						});
 						dispatchConv.updatedAt = dispatchNow;
+						const wasUnpersisted = this.unpersistedConvIds.delete(dispatchConv.id);
 						if (!dispatchConv.isEphemeral) {
 							await this.store.saveConversation(this.cwd, dispatchConv);
+						}
+						if (wasUnpersisted) {
+							void this.refreshSessions();
 						}
 						this.flushSnapshot();
 					}
@@ -1409,12 +1439,16 @@ export class UniversalSession implements DispatchSession {
 			const finalPrompt = formatPromptWithSkills(text, scanResult.detectedSkills);
 
 			const hasNoUserMessages = !conv.messages.some((m) => m.role === "user");
+			let becamePersisted = false;
 			if (UniversalSession.isDefaultTitle(conv.title) && hasNoUserMessages && text.trim()) {
 				const trimmed = text.trim().replace(/\s+/g, " ");
 				const cleanTitle = trimmed.length > 30 ? `${trimmed.slice(0, 30)}…` : trimmed;
 				conv.title = cleanTitle;
 				if (this.stateStore) {
 					this.stateStore.saveSessionTitle(this.cwd, conv.id, cleanTitle);
+				}
+				if (this.unpersistedConvIds.delete(conv.id)) {
+					becamePersisted = true;
 				}
 				if (!conv.isEphemeral) {
 					await this.store.saveConversation(this.cwd, conv);
@@ -1443,8 +1477,12 @@ export class UniversalSession implements DispatchSession {
 			}
 
 			conv.updatedAt = now;
+			const newlyStarted = this.unpersistedConvIds.delete(conv.id) || becamePersisted;
 			if (!conv.isEphemeral) {
 				await this.store.saveConversation(this.cwd, conv);
+			}
+			if (newlyStarted) {
+				void this.refreshSessions();
 			}
 
 			this.sessionDrafts.delete(conv.id);
@@ -1542,6 +1580,82 @@ export class UniversalSession implements DispatchSession {
 					const sm = turn.streamingMessage;
 					if (!sm) return;
 					recordToolPreEdit(turn.turnDiffCapture, toolName, args);
+					// 记录工具调用元数据，供 onToolEnd 识别 agy 后台任务标题与命令
+					this.toolCallMeta.set(callId, {
+						name: toolName,
+						summary: typeof args.toolSummary === "string" ? args.toolSummary : undefined,
+						command: typeof args.CommandLine === "string" ? args.CommandLine : undefined,
+						action: typeof args.Action === "string" ? args.Action : undefined,
+						taskId: typeof args.TaskId === "string" ? args.TaskId : undefined,
+					});
+					// agy 的 run_command 超时转后台后 ACP 可能不推文本，启动轻量轮询同步 transcript.jsonl 的后台任务状态（启动与结束均及时推送）
+					if (toolName === "run_command" && (turnDriver.id === "agy" || turnDriver.id === "agy-acp" || turnDriver.id === "agy-quick")) {
+						let lastCount = this.collectAgyBgTasks().length;
+						let seenActive = lastCount > 0;
+						let ticks = 0;
+						const poll = setInterval(() => {
+							ticks++;
+							if (this.disposed || ticks > 120) {
+								clearInterval(poll);
+								return;
+							}
+							const curCount = this.collectAgyBgTasks().length;
+							if (curCount > 0) seenActive = true;
+							if (curCount !== lastCount) {
+								lastCount = curCount;
+								this.bg.push();
+							}
+							// 任务曾经出现且现已全部结束，或启动 15s 后仍无后台任务（说明是同步命令），停止轮询
+							if ((seenActive && curCount === 0) || (!seenActive && ticks >= 6)) {
+								clearInterval(poll);
+							}
+						}, 2500);
+						poll.unref?.();
+					}
+					// 将 agy 的 update_steps 工具同步到现有 PlanBoard（保留原工具调用行）
+					if (toolName === "update_steps" && Array.isArray(args.steps)) {
+						const steps: PlanStep[] = args.steps
+							.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+							.map((item, idx) => {
+								const rawStatus = String(item.status ?? "pending");
+								const status: PlanStepStatus =
+									rawStatus === "in_progress" || rawStatus === "done" || rawStatus === "failed"
+										? rawStatus
+										: rawStatus === "skipped"
+											? "done"
+											: "pending";
+								return {
+									id: `step-${idx + 1}`,
+									title: String(item.title ?? ""),
+									status,
+								};
+							});
+						const active = steps.find((s) => s.status === "in_progress");
+						const plan: PlanState = {
+							steps,
+							activeStepId: active?.id ?? null,
+							updatedAt: Date.now(),
+						};
+						this.convPlans.set(conv.id, plan);
+						if (isForeground()) {
+							this.send({ type: "plan_updated", conversationId: conv.id, plan });
+						}
+						// 全部步骤已完成时，延迟 1.5s 自动收起清空，避免后续还有后台任务时一直挂在输入框上方
+						if (steps.length > 0 && steps.every((s) => s.status === "done")) {
+							const clearConvId = conv.id;
+							const clearTimer = setTimeout(() => {
+								if (this.disposed) return;
+								const cur = this.convPlans.get(clearConvId);
+								if (cur && cur.steps.length > 0 && cur.steps.every((s) => s.status === "done")) {
+									this.convPlans.delete(clearConvId);
+									if (this.activeConvId === clearConvId) {
+										this.send({ type: "plan_updated", conversationId: clearConvId, plan: null });
+									}
+								}
+							}, 1500);
+							clearTimer.unref?.();
+						}
+					}
 					this.markFirstToken(turn, conv, Date.now());
 					this.pauseStreamGenTiming(turn, conv);
 					const usageUpdated = this.refreshLiveRequestUsage(turn, conv, true);
@@ -1578,6 +1692,26 @@ export class UniversalSession implements DispatchSession {
 					const toolName =
 						matched && matched.type === "toolCall" && typeof matched.name === "string" ? matched.name : "tool";
 					const safeText = outputDelta.length > 64 * 1024 ? outputDelta.slice(outputDelta.length - 64 * 1024) : outputDelta;
+					// agy-acp 转后台任务时会在 in_progress 阶段通过 onToolUpdate 推送 task id 与日志路径
+					const bgUpdateMatch = /Tool is running as a background task with task id:\s*([^\s\r\n]+)/i.exec(safeText);
+					if (bgUpdateMatch?.[1]) {
+						const taskId = bgUpdateMatch[1].replace(/[.,;]+$/, "");
+						if (!this.agyBgTasks.has(taskId)) {
+							const meta = this.toolCallMeta.get(callId);
+							const logMatch = /Task logs are available at:\s*(?:file:\/\/)?([^\s\r\n]+)/i.exec(safeText);
+							this.agyBgTasks.set(taskId, {
+								taskId,
+								kind: "job",
+								name: meta?.summary || meta?.name || toolName,
+								command: meta?.command,
+								since: Date.now(),
+								status: "agy-readonly",
+								origin: conv.id,
+								logPath: logMatch?.[1],
+							});
+							this.bg.push();
+						}
+					}
 					const deltaMsg: ServerMessage = {
 						type: "tool_delta",
 						conversationId: conv.id,
@@ -1599,6 +1733,31 @@ export class UniversalSession implements DispatchSession {
 					this.refreshLiveRequestUsage(turn, conv, true);
 					const text = result.output ?? result.error ?? "";
 					const isError = Boolean(result.error);
+					// 识别 agy 转后台任务与 manage_task kill，同步到现有 BgTasksModal
+					const meta = this.toolCallMeta.get(callId);
+					if (meta) {
+						this.toolCallMeta.delete(callId);
+						const bgMatch = /Tool is running as a background task with task id:\s*([^\s\r\n]+)/i.exec(text);
+						if (bgMatch?.[1]) {
+							const taskId = bgMatch[1].replace(/[.,;]+$/, "");
+							const logMatch = /Task logs are available at:\s*(?:file:\/\/)?([^\s\r\n]+)/i.exec(text);
+							this.agyBgTasks.set(taskId, {
+								taskId,
+								kind: "job",
+								name: meta.summary || meta.name,
+								command: meta.command,
+								since: Date.now(),
+								status: "agy-readonly",
+								origin: conv.id,
+								logPath: logMatch?.[1],
+							});
+							this.bg.push();
+						} else if (meta.name === "manage_task" && meta.action === "kill" && meta.taskId) {
+							if (this.agyBgTasks.delete(meta.taskId)) {
+								this.bg.push();
+							}
+						}
+					}
 					const existingPending = turn.pendingToolResults.find((m) => m?.toolCallId === callId);
 					if (existingPending) {
 						existingPending.content = [{ type: "text", text }];
@@ -1631,6 +1790,16 @@ export class UniversalSession implements DispatchSession {
 					else this.notifyPeerViewers?.(turn.cwd, conv.id);
 				},
 				onUserMessageChunk: (chunkText: string) => {
+					// 识别 agy 后台任务完成通知，及时从 BgTasksModal 移除
+					const doneRe = /Task id "([^"]+)" finished with result:/g;
+					let doneMatch: RegExpExecArray | null;
+					let bgChanged = false;
+					while ((doneMatch = doneRe.exec(chunkText)) !== null) {
+						if (this.agyBgTasks.delete(doneMatch[1])) {
+							bgChanged = true;
+						}
+					}
+					if (bgChanged) this.bg.push();
 					this.handleUserMessageChunk(turn, chunkText);
 				},
 				onContextUsageUpdate: (usage) => {
@@ -2198,6 +2367,16 @@ export class UniversalSession implements DispatchSession {
 		if (isFg && turnDriver.consumeSlashCommandsChanged?.()) void this.pushSlashCommands();
 
 		finishTurnTiming(conv);
+		// 本轮结束时同步刷新一次后台任务列表，确保已完成的 agy 后台任务自动从输入框上方状态条消失
+		this.bg.push();
+		// 本轮结束时，若进度看板已全部完成（全部为 done），自动关闭看板
+		const currentPlan = this.convPlans.get(conv.id);
+		if (currentPlan && currentPlan.steps.length > 0 && currentPlan.steps.every((s) => s.status === "done")) {
+			this.convPlans.delete(conv.id);
+			if (conv.id === this.activeConvId) {
+				this.send({ type: "plan_updated", conversationId: conv.id, plan: null });
+			}
+		}
 		const convEngine = conv.engine || this.engine || turnDriver.id;
 		if ((convEngine === "agy" || convEngine === "agy-acp" || convEngine === "agy-quick") && streamMsg) {
 			// 汇总步骤明细中由 bili 代理内部循环产生的额外 token（agy 的 meta.usage 不含被覆盖的中间轮次）
@@ -3160,16 +3339,30 @@ export class UniversalSession implements DispatchSession {
 	}
 
 	async newChat(_preset?: string, ephemeral = false, onReady?: (id: string) => void): Promise<boolean | void> {
-		const newConv = this.createEmptyConversation("新对话", Boolean(ephemeral));
+		const isEphemeral = Boolean(ephemeral);
+		const current = this.conversations.get(this.activeConvId);
+		// 当前已是未发言的同类空白草稿时直接复用，避免连续点击新建产生冗余草稿
+		if (
+			current &&
+			this.unpersistedConvIds.has(current.id) &&
+			current.messages.length === 0 &&
+			!this.isConvStreaming(current.id) &&
+			Boolean(current.isEphemeral) === isEphemeral
+		) {
+			this.flushSnapshot(true);
+			onReady?.(current.id);
+			return true;
+		}
+		const newConv = this.createEmptyConversation("新对话", isEphemeral);
 		this.conversations.set(newConv.id, newConv);
+		this.unpersistedConvIds.add(newConv.id);
 		this.activeConvId = newConv.id;
+		this.pruneUnstartedDrafts(newConv.id);
 		if (this.isStreaming && this.turnConvId && this.turnConvId !== newConv.id) {
 			this.pendingResumeConvId = newConv.id;
 			this.pendingModelRestoreConvId = null;
 		}
-		if (!newConv.isEphemeral) {
-			await this.store.saveConversation(this.cwd, newConv);
-		}
+		// 延迟到首次发送消息再落盘并写入会话目录，避免仅点「新建会话」就在左侧留下空「新对话」
 		this.flushSnapshot(true);
 		void this.refreshSessions();
 		onReady?.(newConv.id);
@@ -3280,6 +3473,7 @@ export class UniversalSession implements DispatchSession {
 		}
 		if (conv) {
 			this.activeConvId = conv.id;
+			this.pruneUnstartedDrafts(conv.id);
 			const bgMatch = this.bgTurns.get(conv.id);
 			if (bgMatch && normalizePathKey(bgMatch.cwd) === normalizePathKey(this.cwd)) {
 				// 目标会话正在后台运行中：若当前前台也在跑另一个会话且支持多 driver，将当前会话挂入后台后无缝接回目标会话
@@ -3941,6 +4135,10 @@ export class UniversalSession implements DispatchSession {
 		}
 		let activeConvUpdated = false;
 		for (const c of memoryConvs) {
+			// 尚未开始对话的空白新建草稿不列入会话目录，首次发送消息后再正式落盘展示
+			if (this.unpersistedConvIds.has(c.id) && c.messages.length === 0 && !this.isConvStreaming(c.id)) {
+				continue;
+			}
 			const disk = convMap.get(c.id);
 			if (!c.isEphemeral && disk && disk.updatedAt > c.updatedAt && !this.isConvStreamingLocal(c.id)) {
 				if (c.turnTiming && !disk.turnTiming && disk.messages.length === c.messages.length) {
@@ -4388,6 +4586,96 @@ export class UniversalSession implements DispatchSession {
 		this.bg.push();
 	}
 
+	/**
+	 * 合并内存追踪与磁盘 transcript.jsonl 中正在运行的 agy 后台任务
+	 * （防止 agy-acp 的 tool_call_update 裁剪 rawOutput 导致漏检）
+	 */
+	private collectAgyBgTasks(): BgServer[] {
+		const merged = new Map<string, BgServer>(this.agyBgTasks);
+		const conv = this.activeConvId ? this.conversations.get(this.activeConvId) : undefined;
+		const sid = conv?.driverSessionId || this.turn?.driverSessionId;
+		if (sid) {
+			const transcriptPath = join(homedir(), ".gemini", "antigravity-cli", "brain", sid, ".system_generated", "logs", "transcript.jsonl");
+			if (existsSync(transcriptPath)) {
+				try {
+					const raw = readFileSync(transcriptPath, "utf8");
+					const tail = raw.length > 256 * 1024 ? raw.slice(raw.length - 256 * 1024) : raw;
+					const started = new Map<string, BgServer>();
+					const finished = new Set<string>();
+					for (const line of tail.split("\n")) {
+						if (!line) continue;
+						// 跳过模型回复和用户输入，避免把对话中提到的日志片段/示例文案误识别为后台任务
+						if (line.includes('"type":"PLANNER_RESPONSE"') || line.includes('"type":"USER_INPUT"')) continue;
+						if (line.includes("finished with result:")) {
+							const fm = /Task id \\"([^"\\]+)\\" finished with result:|Task id "([^"]+)" finished with result:/i.exec(line);
+							const fid = fm?.[1] || fm?.[2];
+							if (fid && fid.startsWith(`${sid}/task-`)) finished.add(fid);
+						}
+						if (line.includes("Tool is running as a background task with task id:")) {
+							const sm = /Tool is running as a background task with task id:\s*([^\s\\r\\n"]+)/i.exec(line);
+							const tid = sm?.[1]?.replace(/[.,;\\]+$/, "");
+							if (tid && tid.startsWith(`${sid}/task-`)) {
+								const descM = /Task Description:\s*([^\\r\\n"]+)/i.exec(line);
+								const logM = /Task logs are available at:\s*(?:file:\/\/)?([^\s\\r\\n"]+)/i.exec(line);
+								const createdM = /"created_at"\s*:\s*"([^"]+)"/.exec(line);
+								const since = createdM?.[1] ? Date.parse(createdM[1]) || Date.now() : Date.now();
+								started.set(tid, {
+									taskId: tid,
+									kind: "job",
+									name: descM?.[1]?.trim() || tid.split("/").pop() || tid,
+									since,
+									status: "agy-readonly",
+									origin: conv?.id,
+									logPath: logM?.[1]?.replace(/[\\]+$/, ""),
+								});
+							}
+						}
+					}
+					for (const fid of finished) {
+						started.delete(fid);
+						merged.delete(fid);
+					}
+					for (const [tid, item] of started) {
+						if (!merged.has(tid)) merged.set(tid, item);
+					}
+				} catch {
+					// 读取失败时忽略，回退内存态
+				}
+			}
+		}
+		return [...merged.values()];
+	}
+
+	updatePlan(steps: PlanStep[], activeStepId?: string | null, conversationId?: string): void {
+		const targetConvId = conversationId || this.activeConvId;
+		if (!targetConvId) return;
+		if (!Array.isArray(steps) || steps.length === 0) {
+			this.convPlans.delete(targetConvId);
+			if (targetConvId === this.activeConvId) {
+				this.send({ type: "plan_updated", conversationId: targetConvId, plan: null });
+			}
+			return;
+		}
+		const plan: PlanState = {
+			steps,
+			activeStepId: activeStepId ?? steps.find((s) => s.status === "in_progress")?.id ?? null,
+			updatedAt: Date.now(),
+		};
+		this.convPlans.set(targetConvId, plan);
+		if (targetConvId === this.activeConvId) {
+			this.send({ type: "plan_updated", conversationId: targetConvId, plan });
+		}
+	}
+
+	updatePlanStep(stepId: string, patch: Partial<PlanStep>, conversationId?: string): void {
+		const targetConvId = conversationId || this.activeConvId;
+		if (!targetConvId) return;
+		const existing = this.convPlans.get(targetConvId);
+		if (!existing) return;
+		const nextSteps = existing.steps.map((s) => (s.id === stepId ? { ...s, ...patch } : s));
+		this.updatePlan(nextSteps, existing.activeStepId, targetConvId);
+	}
+
 	setBackgroundKeep(port: number, keep: boolean): boolean {
 		return this.bg.setKeep(port, keep);
 	}
@@ -4557,6 +4845,7 @@ export class UniversalSession implements DispatchSession {
 			}
 
 			this.conversations.clear();
+			this.unpersistedConvIds.clear();
 			this.sessionDrafts.clear();
 			if (opts?.targetConv) {
 				// 跨项目直达指定会话：先直接装入目标会话，不阻塞等待全目录 listConversations
@@ -4573,7 +4862,7 @@ export class UniversalSession implements DispatchSession {
 					const initialConv = this.createEmptyConversation("新对话");
 					this.activeConvId = initialConv.id;
 					this.conversations.set(initialConv.id, initialConv);
-					await this.store.saveConversation(this.cwd, initialConv);
+					this.unpersistedConvIds.add(initialConv.id);
 				}
 			}
 			if (resumedBgTurn) {

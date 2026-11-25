@@ -2433,7 +2433,7 @@ export function MessageList({
 								questionAttachments={questionAttachments.get(m.id)}
 								onCollapse={fold ? collapse : undefined}
 								searchActive={searchOpen}
-								autoExpand={m.id === freshCompactionId}
+								autoExpand={false}
 							/>
 						</LazyMount>
 					);

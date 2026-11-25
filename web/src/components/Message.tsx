@@ -1,5 +1,6 @@
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
+	FiAlignLeft,
 	FiArchive,
 	FiBookOpen,
 	FiCheckCircle,
@@ -602,6 +603,11 @@ export const Message = memo(function Message({
 	const wholeMarkdown = messageMarkdown(message.content);
 	const canCopyWhole = (message.role === "assistant" || message.role === "user") && wholeMarkdown.length > 0;
 	const doWholeCopy = async (id: string) => {
+		if (id === "host:msg-select-text") {
+			setSelectTextMode("plain");
+			setSelectTextOpen(true);
+			return;
+		}
 		try {
 			let ok = false;
 			if (id === "host:msg-copy-text") ok = await copyTextToClipboard(messagePlainText(message.content));
@@ -642,7 +648,19 @@ export const Message = memo(function Message({
 		);
 	};
 	const [copyDropdownOpen, setCopyDropdownOpen] = useState(false);
+	const [selectTextOpen, setSelectTextOpen] = useState(false);
+	const [selectTextMode, setSelectTextMode] = useState<"plain" | "markdown">("plain");
+	const [selectTextCopied, setSelectTextCopied] = useState(false);
 	const copyGroupRef = useRef<HTMLDivElement>(null);
+
+	useEffect(() => {
+		if (!selectTextOpen) return;
+		const onKeyDown = (e: KeyboardEvent) => {
+			if (e.key === "Escape") setSelectTextOpen(false);
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [selectTextOpen]);
 
 	const copyPanel = useFloatingPanel({
 		open: copyDropdownOpen,
@@ -790,6 +808,7 @@ export const Message = memo(function Message({
 			{ id: "host:msg-copy-markdown", label: t("copyMarkdown"), icon: <FiCode /> },
 			{ id: "host:msg-copy-text", label: t("copyText"), icon: <FiFileText /> },
 			{ id: "host:msg-copy-image", label: t("copyImage"), icon: <FiImage /> },
+			{ id: "host:msg-select-text", label: t("selectText"), icon: <FiAlignLeft /> },
 		] as const;
 		const activeItems = defs.filter((d) => {
 			if (!availableEntries) return true;
@@ -846,6 +865,75 @@ export const Message = memo(function Message({
 									<span>{item.label}</span>
 								</MessageActionButton>
 							))}
+						</div>,
+						document.body,
+					)}
+				{selectTextOpen &&
+					createPortal(
+						<div className="msg-select-overlay" role="dialog" aria-modal="true" aria-label={t("selectText")}>
+							<div className="msg-select-header">
+								<div className="msg-select-tabs" role="tablist">
+									<button
+										type="button"
+										role="tab"
+										aria-selected={selectTextMode === "plain"}
+										className={`msg-select-tab${selectTextMode === "plain" ? " active" : ""}`}
+										onClick={() => setSelectTextMode("plain")}
+									>
+										{t("selectTextPlain")}
+									</button>
+									<button
+										type="button"
+										role="tab"
+										aria-selected={selectTextMode === "markdown"}
+										className={`msg-select-tab${selectTextMode === "markdown" ? " active" : ""}`}
+										onClick={() => setSelectTextMode("markdown")}
+									>
+										{t("selectTextMarkdown")}
+									</button>
+								</div>
+								<div className="msg-select-actions">
+									<button
+										type="button"
+										className="msg-select-btn"
+										onClick={() => {
+											const content =
+												selectTextMode === "plain" ? messagePlainText(message.content).trim() : wholeMarkdown.trim();
+											void copyTextToClipboard(content).then((copied) => {
+												if (!copied) return;
+												setSelectTextCopied(true);
+												window.setTimeout(() => setSelectTextCopied(false), 1500);
+											});
+										}}
+									>
+										{selectTextCopied ? <FiCheckCircle /> : <FiCopy />}
+										<span>{selectTextCopied ? t("copied") : t("selectTextCopyAll")}</span>
+									</button>
+									<button
+										type="button"
+										className="msg-select-close"
+										aria-label={t("close")}
+										title={t("close")}
+										onClick={() => setSelectTextOpen(false)}
+									>
+										<FiX />
+									</button>
+								</div>
+							</div>
+							<div className="msg-select-body">
+								{selectTextMode === "markdown" ? (
+									<div className="msg-select-content msg-select-content-md">
+										<Markdown text={wholeMarkdown.trim()} />
+									</div>
+								) : (
+									<textarea
+										className="msg-select-textarea"
+										readOnly
+										inputMode="none"
+										value={messagePlainText(message.content).trim()}
+									/>
+								)}
+							</div>
 						</div>,
 						document.body,
 					)}

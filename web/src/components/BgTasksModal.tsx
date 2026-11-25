@@ -158,7 +158,7 @@ export function BgTasksModal({
 												📌
 											</button>
 										)}
-										{isJob && (
+										{isJob && s.status !== "agy-readonly" && (
 											<button
 												type="button"
 												className="bg-task-icon-btn"
@@ -168,14 +168,16 @@ export function BgTasksModal({
 												<FiRefreshCw />
 											</button>
 										)}
-										<button
-											type="button"
-											className="btn bg-task-btn danger sm"
-											disabled={stopping.has(s.taskId ?? String(s.port))}
-											onClick={() => stopServer(s)}
-										>
-											{stopping.has(s.taskId ?? String(s.port)) ? t("bgTaskStopping") : t("bgTaskStop")}
-										</button>
+										{s.status !== "agy-readonly" && (
+											<button
+												type="button"
+												className="btn bg-task-btn danger sm"
+												disabled={stopping.has(s.taskId ?? String(s.port))}
+												onClick={() => stopServer(s)}
+											>
+												{stopping.has(s.taskId ?? String(s.port)) ? t("bgTaskStopping") : t("bgTaskStop")}
+											</button>
+										)}
 									</div>
 								</div>
 							);

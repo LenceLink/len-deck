@@ -22,6 +22,8 @@ import { useCopyFeedback } from "../use-copy-feedback";
 
 interface PlanBoardProps {
 	plan: PlanState | null | undefined;
+	/** 非计划模式（如 agy update_steps 实时进度看板）时隐藏「实施」「净室」按钮 */
+	hidePlanModeActions?: boolean;
 }
 
 const NEXT_STATUS: Record<PlanStepStatus, PlanStepStatus> = {
@@ -31,7 +33,7 @@ const NEXT_STATUS: Record<PlanStepStatus, PlanStepStatus> = {
 	failed: "pending",
 };
 
-export function PlanBoard({ plan }: PlanBoardProps) {
+export function PlanBoard({ plan, hidePlanModeActions = false }: PlanBoardProps) {
 	const t = useT();
 	const [expanded, setExpanded] = useState(false);
 	const { copied, copy } = useCopyFeedback({ duration: 2000 });
@@ -225,19 +227,21 @@ export function PlanBoard({ plan }: PlanBoardProps) {
 				</div>
 
 				<div className="plan-board-actions">
-					<button
-						type="button"
-						className="plan-board-implement"
-						title={t("planImplementTip")}
-						onClick={(e) => {
-							e.stopPropagation();
-							handleImplement();
-						}}
-					>
-						{t("planImplementBtn")}
-					</button>
+					{!hidePlanModeActions && (
+						<button
+							type="button"
+							className="plan-board-implement"
+							title={t("planImplementTip")}
+							onClick={(e) => {
+								e.stopPropagation();
+								handleImplement();
+							}}
+						>
+							{t("planImplementBtn")}
+						</button>
+					)}
 
-					{expanded && (
+					{!hidePlanModeActions && expanded && (
 						<button
 							type="button"
 							className="plan-board-clean-handoff"
@@ -252,31 +256,31 @@ export function PlanBoard({ plan }: PlanBoardProps) {
 					)}
 
 					{expanded && (
-						<>
-							<button
-								type="button"
-								className="plan-board-iconbtn"
-								title={copied ? t("planBoardExportSuccess") : t("planBoardExportMarkdown")}
-								onClick={(e) => {
-									e.stopPropagation();
-									void handleExportMarkdown();
-								}}
-							>
-								{copied ? <FiCheck style={{ color: "var(--green, #22c55e)" }} /> : <FiCopy />}
-							</button>
+						<button
+							type="button"
+							className="plan-board-iconbtn"
+							title={copied ? t("planBoardExportSuccess") : t("planBoardExportMarkdown")}
+							onClick={(e) => {
+								e.stopPropagation();
+								void handleExportMarkdown();
+							}}
+						>
+							{copied ? <FiCheck style={{ color: "var(--green, #22c55e)" }} /> : <FiCopy />}
+						</button>
+					)}
 
-							<button
-								type="button"
-								className="plan-board-iconbtn"
-								title={t("clear")}
-								onClick={(e) => {
-									e.stopPropagation();
-									handleClearPlan();
-								}}
-							>
-								<FiTrash2 />
-							</button>
-						</>
+					{!hidePlanModeActions && expanded && (
+						<button
+							type="button"
+							className="plan-board-iconbtn"
+							title={t("clear")}
+							onClick={(e) => {
+								e.stopPropagation();
+								void handleClearPlan();
+							}}
+						>
+							<FiTrash2 />
+						</button>
 					)}
 
 					<button
@@ -465,30 +469,36 @@ export function PlanBoard({ plan }: PlanBoardProps) {
 
 								<div style={{ display: "flex", alignItems: "center", gap: 4, flexShrink: 0, marginTop: 2 }}>
 									{getStatusBadge(step.status, step.id)}
-									<button
-										type="button"
-										className="plan-board-iconbtn"
-										title={t("planBoardEditStep")}
-										onClick={() => startEdit(step)}
-									>
-										<FiEdit2 size={12} />
-									</button>
-									<button
-										type="button"
-										className="plan-board-iconbtn"
-										title={t("planBoardDeleteStep")}
-										onClick={() => handleDeleteStep(step.id)}
-									>
-										<FiTrash2 size={12} />
-									</button>
+									{!hidePlanModeActions && (
+										<>
+											<button
+												type="button"
+												className="plan-board-iconbtn"
+												title={t("planBoardEditStep")}
+												onClick={() => startEdit(step)}
+											>
+												<FiEdit2 size={12} />
+											</button>
+											<button
+												type="button"
+												className="plan-board-iconbtn"
+												title={t("planBoardDeleteStep")}
+												onClick={() => handleDeleteStep(step.id)}
+											>
+												<FiTrash2 size={12} />
+											</button>
+										</>
+									)}
 								</div>
 							</div>
 						);
 					})}
 
-					<button type="button" className="plan-board-add-btn" onClick={handleAddStep}>
-						<FiPlus /> {t("planBoardAddStep")}
-					</button>
+					{!hidePlanModeActions && (
+						<button type="button" className="plan-board-add-btn" onClick={handleAddStep}>
+							<FiPlus /> {t("planBoardAddStep")}
+						</button>
+					)}
 				</div>
 			)}
 		</div>
