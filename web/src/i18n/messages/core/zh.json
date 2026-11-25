@@ -1590,6 +1590,7 @@
 	"loadingSessions": "正在读取会话…",
 	"noSessionsYet": "暂无历史会话",
 	"lpShowMore": "显示更多 · {n}",
+	"lpShowLess": "收起",
 	"lpCollapsedHistory": "+ 已收起 {n} 条历史",
 	"lpBadgeFork": "🌿分支",
 	"lpBadgeScheduler": "调度",

@@ -3608,6 +3608,23 @@ export const LeftPanel = memo(function LeftPanel({
 																	</span>
 																</button>
 															)}
+															{maxVisible > SESSION_ROWS_DEFAULT && (
+																<button
+																	type="button"
+																	className="lp-show-more-row"
+																	data-lp-nav=""
+																	onClick={(e) => {
+																		e.stopPropagation();
+																		setProjectVisibleCounts((prev) => {
+																			const next = { ...prev };
+																			delete next[pNorm];
+																			return next;
+																		});
+																	}}
+																>
+																	<span>{t("lpShowLess")}</span>
+																</button>
+															)}
 															{archivedBlocks.length > 0 && (
 																<div className="lp-archived-group">
 																	<button

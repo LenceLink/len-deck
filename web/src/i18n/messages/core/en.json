@@ -1590,6 +1590,7 @@
 	"loadingSessions": "Loading sessions…",
 	"noSessionsYet": "No history sessions yet",
 	"lpShowMore": "Show more · {n}",
+	"lpShowLess": "Show less",
 	"lpCollapsedHistory": "+ {n} history items hidden",
 	"lpBadgeFork": "🌿Fork",
 	"lpBadgeScheduler": "Scheduled",
