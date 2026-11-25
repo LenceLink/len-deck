@@ -1612,7 +1612,7 @@ export const ChatInput = memo(function ChatInput({
 	const canSteer = Boolean(
 		capabilities.steer !== false &&
 			!isDsh &&
-			((engine !== "agy-acp" && engine !== "agy") || agySteerOnSend),
+			((engine !== "agy-acp" && engine !== "agy-quick" && engine !== "agy") || agySteerOnSend),
 	);
 	const showGoalToggle = !groupDevices && !goalActive;
 	const goalToggle = showGoalToggle ? (

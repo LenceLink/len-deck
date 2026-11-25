@@ -959,7 +959,7 @@ export interface AgentEngineCapabilities {
 	ephemeralChat?: boolean;
 }
 
-export type EngineId = import("./engine-catalog.js").BuiltinEngineId | "agy" | "agy-acp";
+export type EngineId = import("./engine-catalog.js").BuiltinEngineId | "agy" | "agy-acp" | "agy-quick";
 
 export interface EngineStatus {
 	id: string;

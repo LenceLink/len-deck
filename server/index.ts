@@ -714,8 +714,10 @@ const EXPLICIT_ENGINE_ARG = cliFlag("--engine") ?? process.env.PI_WEB_ENGINE;
 let currentDefaultEngine: EngineId =
 	EXPLICIT_ENGINE_ARG === "codex"
 		? "codex"
-		: EXPLICIT_ENGINE_ARG === "agy-acp"
-			? "agy-acp"
+		: EXPLICIT_ENGINE_ARG === "agy-quick"
+			? "agy-quick"
+			: EXPLICIT_ENGINE_ARG === "agy-acp"
+				? "agy-acp"
 			: EXPLICIT_ENGINE_ARG === "agy"
 				? "agy"
 				: EXPLICIT_ENGINE_ARG === "durable"
@@ -1582,6 +1584,7 @@ let claudeServiceInstance: UniversalAgentService | null = null;
 let codexServiceInstance: UniversalAgentService | null = null;
 let agyServiceInstance: UniversalAgentService | null = null;
 let agyAcpServiceInstance: UniversalAgentService | null = null;
+let agyQuickServiceInstance: UniversalAgentService | null = null;
 let durableServiceInstance: DurableAgentService | null = null;
 let wireEngineHooks: ((svc: EngineService) => void) | null = null;
 let sharedSocketCount = 0;
@@ -1595,6 +1598,7 @@ function activeEngines(): EngineService[] {
 	if (codexServiceInstance) list.push(codexServiceInstance);
 	if (agyServiceInstance) list.push(agyServiceInstance);
 	if (agyAcpServiceInstance) list.push(agyAcpServiceInstance);
+	if (agyQuickServiceInstance) list.push(agyQuickServiceInstance);
 	if (durableServiceInstance) list.push(durableServiceInstance);
 	return list;
 }
@@ -1647,6 +1651,23 @@ function ensureEngine(engine: EngineId): EngineService {
 			wireEngineHooks?.(agyAcpServiceInstance);
 		}
 		return agyAcpServiceInstance;
+	}
+	if (engine === "agy-quick") {
+		if (!agyQuickServiceInstance) {
+			// agy-quick 以 --agent quick-ask 极简模式启动：若当前目录含 .agents/agents/quick-ask/agent.md 则优先加载，否则回退至兜底零工具配置
+			agyQuickServiceInstance = new UniversalAgentService({
+				cwd: CWD,
+				dataDir: DATA_DIR,
+				agentDir: getAgentDir(),
+				stateStore: sharedStateStore,
+				engine: "agy-quick",
+				driverFactory: (cwd) => new AgyAcpDriver(cwd, { extraArgs: ["--agent", "quick-ask"] }),
+			});
+			for (let i = 0; i < sharedSocketCount; i++) agyQuickServiceInstance.noteSocketOpen();
+			if (sharedQuiesced) agyQuickServiceInstance.quiesce();
+			wireEngineHooks?.(agyQuickServiceInstance);
+		}
+		return agyQuickServiceInstance;
 	}
 	if (engine === "durable") {
 		if (!durableServiceInstance) {
@@ -2538,8 +2559,10 @@ wss.on("connection", (ws) => {
 		const targetEngine: EngineId | null =
 			msg.engine === "codex"
 				? "codex"
-				: msg.engine === "agy-acp"
-					? "agy-acp"
+				: msg.engine === "agy-quick"
+					? "agy-quick"
+					: msg.engine === "agy-acp"
+						? "agy-acp"
 					: msg.engine === "agy"
 						? "agy"
 						: msg.engine === "durable"
@@ -2641,9 +2664,9 @@ wss.on("connection", (ws) => {
 						"已热切换至 DSH 引擎（其他引擎后台会话保持运行，可随时切回）",
 						"Switched to DSH engine in-place (other background conversations keep running)",
 					);
-				} else if (targetEngine === "agy" || targetEngine === "agy-acp") {
-					const probeFn = targetEngine === "agy-acp" ? probeAgyAcp : probeAgy;
-					const label = targetEngine === "agy-acp" ? "Antigravity (ACP)" : "Antigravity";
+				} else if (targetEngine === "agy" || targetEngine === "agy-acp" || targetEngine === "agy-quick") {
+					const probeFn = targetEngine === "agy" ? probeAgy : probeAgyAcp;
+					const label = targetEngine === "agy-quick" ? "Antigravity (极简模式)" : targetEngine === "agy-acp" ? "Antigravity (ACP)" : "Antigravity";
 					void probeFn().then((probe) => {
 						if (!probe.installed) {
 							newCs.emitNotice(

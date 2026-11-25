@@ -86,6 +86,18 @@ const engineRegistry = new Map<string, EngineEntry>([
 			uninstalling: false,
 		},
 	],
+	[
+		"agy-quick",
+		{
+			status: {
+				id: "agy-quick",
+				installed: false,
+			},
+			probedAt: 0,
+			updating: false,
+			uninstalling: false,
+		},
+	],
 ]);
 
 function toPublicStatus(entry: EngineEntry): EngineStatus {
@@ -261,7 +273,7 @@ export async function probeEngine(id: string, force = false): Promise<EngineStat
 		};
 	} else if (id === "durable") {
 		result = await probeDurable(force);
-	} else if (id === "agy" || id === "agy-acp") {
+	} else if (id === "agy" || id === "agy-acp" || id === "agy-quick") {
 		const probe = await probeAgy();
 		result = {
 			id,
@@ -289,7 +301,7 @@ export async function probeAllEngines(force = false): Promise<EngineStatus[]> {
 	if (!force && allFresh && entries.length > 0) {
 		return entries.map(toPublicStatus);
 	}
-	await Promise.all([...Object.keys(ENGINE_PACKAGES), "agy", "agy-acp"].map((id) => probeEngine(id, force)));
+	await Promise.all([...Object.keys(ENGINE_PACKAGES), "agy", "agy-acp", "agy-quick"].map((id) => probeEngine(id, force)));
 	return Array.from(engineRegistry.values()).map(toPublicStatus);
 }
 

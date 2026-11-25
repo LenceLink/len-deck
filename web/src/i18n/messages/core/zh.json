@@ -169,6 +169,8 @@
 	"settingsEngineAgyDesc": "Google Antigravity 编码智能体，使用本机 agy CLI 登录与配置",
 	"settingsEngineAgyAcpTitle": "ANTIGRAVITY (ACP)",
 	"settingsEngineAgyAcpDesc": "基于标准 ACP 协议的 Google Antigravity 引擎，常驻进程复用且支持多会话切换",
+	"settingsEngineAgyQuickTitle": "ANTIGRAVITY (极简)",
+	"settingsEngineAgyQuickDesc": "以极简模式（--agent quick-ask）启动，大幅精简系统提示词；支持在各目录下自定义 .agents/agents/quick-ask/agent.md 按目录切换工具",
 	"settingsEngineDurableTitle": "DURABLE",
 	"settingsEngineDurableDesc": "基于事件溯源与事务化持久化（SQLite/WAL）的长任务自愈执行引擎，支持原生任务图与插话纠错",
 	"engineTagUniversal": "通用驱动 · Claude",

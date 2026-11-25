@@ -26,8 +26,8 @@ export class UniversalSessionStore {
 		private readonly engine = "claude",
 	) {
 		if (!/^[a-zA-Z0-9_-]+$/.test(engine)) throw new Error("Invalid engine namespace");
-		// agy 与 agy-acp 共用同一个底层 Antigravity 会话存储目录，切换模式时历史与 uconv 会话完全互通
-		this.storageEngine = engine === "agy-acp" ? "agy" : engine;
+		// agy / agy-acp / agy-quick 共用同一个底层 Antigravity 会话存储目录，切换模式时历史与 uconv 会话完全互通
+		this.storageEngine = engine === "agy-acp" || engine === "agy-quick" ? "agy" : engine;
 		this.baseDir = join(dataDir, "universal-sessions", this.storageEngine);
 		try {
 			mkdirSync(this.baseDir, { recursive: true });
@@ -36,7 +36,7 @@ export class UniversalSessionStore {
 
 	private matchesEngine(storedEngine: string | undefined): boolean {
 		if (this.storageEngine === "agy") {
-			return storedEngine === "agy" || storedEngine === "agy-acp";
+			return storedEngine === "agy" || storedEngine === "agy-acp" || storedEngine === "agy-quick";
 		}
 		return storedEngine === this.engine;
 	}
