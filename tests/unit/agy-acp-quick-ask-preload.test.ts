@@ -138,4 +138,44 @@ describe("agy-session-sync 预挂载随手问工作区过滤", () => {
 		syncAgyCliSessions("/tmp/pi-quick-ask", qaStore, [], "agy-acp");
 		expect(savedInQaDir).toEqual([]);
 	});
+
+	it("多工作区会话仅在主工作区同步且受全局 uconv- driverSessionId 去重", () => {
+		const agyDir = join(fakeHome, ".gemini", "antigravity-cli");
+		const db = new DatabaseSync(join(agyDir, "conversation_summaries.db"));
+		db.prepare(
+			"INSERT INTO conversation_summaries (conversation_id, title, preview, last_modified_time, workspace_uris, parent_conversation_id, nesting_depth, agent_name) VALUES (?, ?, ?, ?, ?, NULL, 0, NULL)",
+		).run(
+			"multi-ws-conv",
+			"多工作区会话",
+			"hello",
+			"2026-11-23 22:02:00+00:00",
+			JSON.stringify(["file:///root/lbrain/mode/quick", "file:///root/lbrain"]),
+		);
+		db.close();
+
+		// 附加工作区 /root/lbrain 不应同步出 agy-multi-ws-conv
+		const savedInSecondary: string[] = [];
+		const secStore: AgySessionSyncStore = {
+			loadConversation: () => null,
+			saveConversation: (_cwd, conv) => {
+				savedInSecondary.push(conv.id);
+			},
+			getDeletedAgyIds: () => new Set(),
+		};
+		syncAgyCliSessions("/root/lbrain", secStore, [], "agy-acp");
+		expect(savedInSecondary).not.toContain("agy-multi-ws-conv");
+
+		// 主工作区 /root/lbrain/mode/quick 若全局已有 uconv- 绑定该 driverSessionId，也不应重复同步
+		const savedWithGlobal: string[] = [];
+		const primaryStore: AgySessionSyncStore = {
+			loadConversation: () => null,
+			saveConversation: (_cwd, conv) => {
+				savedWithGlobal.push(conv.id);
+			},
+			getDeletedAgyIds: () => new Set(),
+			getGlobalDriverSessionIds: () => new Set(["multi-ws-conv"]),
+		};
+		syncAgyCliSessions("/root/lbrain/mode/quick", primaryStore, [], "agy-acp");
+		expect(savedWithGlobal).toEqual([]);
+	});
 });

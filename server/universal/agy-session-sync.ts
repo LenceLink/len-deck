@@ -55,6 +55,8 @@ export interface AgySyncedConversation extends Omit<UniversalConversation, "mess
 
 export interface AgySessionSyncStore {
 	getDeletedAgyIds?: (cwd: string) => Set<string>;
+	/** 返回全局所有工作区下非 agy-*（如 uconv-*）会话已绑定的 driverSessionId，防止跨工作区重复生成 agy-* 镜像 */
+	getGlobalDriverSessionIds?: () => Set<string>;
 	loadConversation(cwd: string, convId: string): AgySyncedConversation | null;
 	saveConversation(cwd: string, conv: UniversalConversation): void;
 }
@@ -995,6 +997,11 @@ export function syncAgyCliSessions(
 			.map((c) => c.driverSessionId)
 			.filter((id): id is string => typeof id === "string" && id.length > 0),
 	);
+	if (typeof store?.getGlobalDriverSessionIds === "function") {
+		for (const id of store.getGlobalDriverSessionIds()) {
+			if (id) existingDriverIds.add(id);
+		}
+	}
 
 	let rows: ConversationSummaryRow[] = [];
 	let db: DatabaseSync | undefined;
@@ -1033,7 +1040,9 @@ export function syncAgyCliSessions(
 		if (typeof row.preview === "string" && row.preview.startsWith("[System Instructions]\n你是准确的技术翻译器")) {
 			continue;
 		}
-		const matched = workspaces.some((ws) => !isQuickAskWorkspace(ws) && normalizePathKey(ws) === normCwd);
+		// 仅匹配过滤 pi-quick-ask 后的主工作区（首项），避免附加工作区或父目录在另一目录重复同步出 agy-* 镜像
+		const primaryWs = workspaces.find((ws) => !isQuickAskWorkspace(ws));
+		const matched = !!primaryWs && normalizePathKey(primaryWs) === normCwd;
 		if (!matched) continue;
 
 		const isSubagent = Number(row.nesting_depth ?? 0) > 0;

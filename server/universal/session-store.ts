@@ -106,6 +106,26 @@ export class UniversalSessionStore {
 		return list.sort((a, b) => b.updatedAt - a.updatedAt);
 	}
 
+	/**
+	 * 收集全局所有工作区下非 agy-*（如 uconv-*）会话已绑定的 driverSessionId，供 agy 同步跨目录去重
+	 */
+	getGlobalDriverSessionIds(): Set<string> {
+		const ids = new Set<string>();
+		if (!existsSync(this.baseDir)) return ids;
+		try {
+			for (const entry of readdirSync(this.baseDir, { withFileTypes: true })) {
+				if (!entry.isDirectory()) continue;
+				const subDir = join(this.baseDir, entry.name);
+				for (const file of readdirSync(subDir)) {
+					if (!file.endsWith(".json") || file.startsWith("agy-")) continue;
+					const conv = this.readConversationFile(join(subDir, file));
+					if (conv?.driverSessionId) ids.add(conv.driverSessionId);
+				}
+			}
+		} catch {}
+		return ids;
+	}
+
 	loadConversation(cwd: string, convId: string): UniversalConversation | null {
 		this.importLegacy(cwd);
 		const p = this.convPath(cwd, convId);
