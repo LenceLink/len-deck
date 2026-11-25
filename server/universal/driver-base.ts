@@ -129,10 +129,16 @@ export abstract class BaseAgentDriver {
 		return "";
 	}
 
-	/** 原生回滚会话到指定用户消息轮次之前（返回 ok: true 表示成功，否则附带失败原因 reason） */
+	/** 原生回滚会话到指定用户消息轮次（默认回滚到该轮之前；inclusive=true 时保留该用户轮次并删掉其后续回复） */
 	revertToTurn?(
 		_sessionId: string,
-		_options: { messageId: string; userTurnIndex: number; messageTimestamp?: number; messageText?: string },
+		_options: {
+			messageId: string;
+			userTurnIndex: number;
+			messageTimestamp?: number;
+			messageText?: string;
+			inclusive?: boolean;
+		},
 	): Promise<{ ok: boolean; reason?: string }>;
 
 	/** 不中断当前生成，向进行中的会话注入一条插队（steer）消息 */

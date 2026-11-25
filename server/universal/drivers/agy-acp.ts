@@ -411,8 +411,12 @@ export function buildAgyAcpSpawnArgs(
 			(arg === "--add-dir" && extraArgs[i + 1] && resolve(extraArgs[i + 1]) === resolvedQuickAsk) ||
 			(arg.startsWith("--add-dir=") && resolve(arg.slice("--add-dir=".length)) === resolvedQuickAsk),
 	);
+	// 若当前工作目录已自定义 .agents/agents/quick-ask/agent.md，则不额外挂载兜底目录，优先使用目录自身配置
+	const hasLocalQuickAskAgent = existsSync(join(cwd, ".agents", "agents", AGY_QUICK_ASK_AGENT_NAME, "agent.md"));
 	const preloadArgs =
-		resolve(cwd) !== resolvedQuickAsk && !hasExplicitAddDir ? ["--add-dir", quickAskDir] : [];
+		resolve(cwd) !== resolvedQuickAsk && !hasExplicitAddDir && !hasLocalQuickAskAgent
+			? ["--add-dir", quickAskDir]
+			: [];
 	if (options.reviewAutoApprove) {
 		if (!options.reviewAppDataDir) {
 			throw new Error("reviewAppDataDir is required when reviewAutoApprove is enabled");
@@ -565,11 +569,17 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	}
 
 	/**
-	 * 从 transcript.jsonl 解析目标 USER_INPUT 的 step_index，并计算需回滚到的前一步索引
+	 * 从 transcript.jsonl 解析目标 USER_INPUT 的 step_index，并计算需回滚到的目标步骤索引
 	 */
 	private resolveRevertStepIndex(
 		sessionId: string,
-		options: { messageId: string; userTurnIndex: number; messageTimestamp?: number; messageText?: string },
+		options: {
+			messageId: string;
+			userTurnIndex: number;
+			messageTimestamp?: number;
+			messageText?: string;
+			inclusive?: boolean;
+		},
 	): number | null {
 		const transcriptPath = join(
 			homedir(),
@@ -604,18 +614,22 @@ export class AgyAcpDriver extends BaseAgentDriver {
 					content?: unknown;
 				};
 				if (typeof parsed.step_index === "number" && Number.isFinite(parsed.step_index)) {
-					if (!stepMap.has(parsed.step_index)) {
-						const createdAtMs =
-							typeof parsed.created_at === "string" ? Date.parse(parsed.created_at) : Number.NaN;
-						const userText =
-							typeof parsed.content === "string" ? extractUserRequestBody(parsed.content) : undefined;
-						stepMap.set(parsed.step_index, {
-							step_index: parsed.step_index,
-							type: typeof parsed.type === "string" ? parsed.type : undefined,
-							createdAtMs: Number.isFinite(createdAtMs) ? createdAtMs : undefined,
-							userText,
-						});
+					// 同一 step_index 再次出现说明之前发生过回滚并重跑，覆盖为最新分支并清理更大序号的旧分叉残留
+					for (const k of stepMap.keys()) {
+						if (k > parsed.step_index) {
+							stepMap.delete(k);
+						}
 					}
+					const createdAtMs =
+						typeof parsed.created_at === "string" ? Date.parse(parsed.created_at) : Number.NaN;
+					const userText =
+						typeof parsed.content === "string" ? extractUserRequestBody(parsed.content) : undefined;
+					stepMap.set(parsed.step_index, {
+						step_index: parsed.step_index,
+						type: typeof parsed.type === "string" ? parsed.type : undefined,
+						createdAtMs: Number.isFinite(createdAtMs) ? createdAtMs : undefined,
+						userText,
+					});
 				}
 			} catch {
 				// 忽略单行损坏的 JSON
@@ -676,7 +690,11 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		if (!target && options.userTurnIndex >= 0 && options.userTurnIndex < userInputs.length) {
 			target = userInputs[options.userTurnIndex];
 		}
-		if (!target || target.step_index <= 0) return null;
+		if (!target) return null;
+		if (options.inclusive) {
+			return target.step_index;
+		}
+		if (target.step_index <= 0) return null;
 		return target.step_index - 1;
 	}
 
@@ -785,7 +803,13 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	 */
 	override async revertToTurn(
 		sessionId: string,
-		options: { messageId: string; userTurnIndex: number; messageTimestamp?: number; messageText?: string },
+		options: {
+			messageId: string;
+			userTurnIndex: number;
+			messageTimestamp?: number;
+			messageText?: string;
+			inclusive?: boolean;
+		},
 	): Promise<{ ok: boolean; reason?: string }> {
 		if (!sessionId) {
 			return { ok: false, reason: "缺少 sessionId" };

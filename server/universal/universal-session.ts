@@ -1214,7 +1214,7 @@ export class UniversalSession implements DispatchSession {
 				this.detachForegroundTurnToBg(this.cwd);
 			} else {
 				const steerSettingOn = Boolean(this.stateStore?.getSettingsSnapshot(this.clientId)?.agySteerOnSend);
-				const forceFollowUp = _queue === true || (this.engine === "agy-acp" && !steerSettingOn);
+				const forceFollowUp = _queue === true || ((this.engine === "agy-acp" || this.engine === "agy-quick") && !steerSettingOn);
 				if (forceFollowUp) {
 					const entry = createQueuedEntry(text, { attachments });
 					this.pushFollowUpQueue(targetConv.id, entry);
@@ -1828,7 +1828,7 @@ export class UniversalSession implements DispatchSession {
 		force = false,
 	): boolean {
 		const convEngine = conv.engine || this.engine || this.driver.id;
-		if (!conv.turnTiming || (convEngine !== "agy" && convEngine !== "agy-acp")) return false;
+		if (!conv.turnTiming || (convEngine !== "agy" && convEngine !== "agy-acp" && convEngine !== "agy-quick")) return false;
 		const sessionId = turn.driverSessionId ?? conv.driverSessionId;
 		if (!sessionId) return false;
 		const now = Date.now();
@@ -2199,7 +2199,7 @@ export class UniversalSession implements DispatchSession {
 
 		finishTurnTiming(conv);
 		const convEngine = conv.engine || this.engine || turnDriver.id;
-		if ((convEngine === "agy" || convEngine === "agy-acp") && streamMsg) {
+		if ((convEngine === "agy" || convEngine === "agy-acp" || convEngine === "agy-quick") && streamMsg) {
 			// 汇总步骤明细中由 bili 代理内部循环产生的额外 token（agy 的 meta.usage 不含被覆盖的中间轮次）
 			const sumBiliStepTokens = (steps?: Array<{ source?: string; inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number }>) => {
 				let input = 0;
@@ -2549,7 +2549,7 @@ export class UniversalSession implements DispatchSession {
 			const convEngine = conv.engine || this.engine || turn.driver.id;
 			const sid = turn.driverSessionId ?? conv.driverSessionId;
 			const preSteerLive =
-				(convEngine === "agy" || convEngine === "agy-acp") && sid
+				(convEngine === "agy" || convEngine === "agy-acp" || convEngine === "agy-quick") && sid
 					? findAgyTurnLiveUsage(sid, { preSteer: true })
 					: null;
 			const segUsage =
@@ -2918,7 +2918,7 @@ export class UniversalSession implements DispatchSession {
 				? this.turn
 				: (this.bgTurns.get(convId) ?? null);
 		if (!activeTurn) return null;
-		const forceFollowUp = forceQueue === true || (this.engine === "agy-acp" && !peerSteerSettingOn);
+		const forceFollowUp = forceQueue === true || ((this.engine === "agy-acp" || this.engine === "agy-quick") && !peerSteerSettingOn);
 		if (forceFollowUp || typeof activeTurn.driver.steerTurn !== "function") {
 			const entry = createQueuedEntry(text, { attachments });
 			this.pushFollowUpQueue(convId, entry);
@@ -3575,6 +3575,106 @@ export class UniversalSession implements DispatchSession {
 		}
 	}
 
+	/**
+	 * 计算回退/编辑消息时应一并截断紧邻前置 file 自定义消息卡片的起始索引
+	 */
+	private computeCutIndexForMessage(conv: UniversalConversation, idx: number): number {
+		let cutIdx = idx;
+		while (
+			cutIdx > 0 &&
+			conv.messages[cutIdx - 1]?.role === "custom" &&
+			(conv.messages[cutIdx - 1] as { customType?: string })?.customType === "file"
+		) {
+			cutIdx--;
+		}
+		return cutIdx;
+	}
+
+	/**
+	 * 在本地截断消息前，按需同步执行底层驱动的原生回滚（若回滚到无任何前置 user 消息，则清空 driverSessionId）
+	 */
+	private async applyNativeRollbackBeforeCut(
+		conv: UniversalConversation,
+		idx: number,
+		cutIdx: number,
+	): Promise<boolean> {
+		const targetMsg = conv.messages[idx];
+		let revertIdx = idx;
+		let inclusive = false;
+		if (targetMsg?.role !== "user") {
+			// 点击非 user 消息（如 assistant 回复）回退时，定位其之前最近一条 user 消息并保留该轮用户输入
+			revertIdx = -1;
+			for (let i = cutIdx - 1; i >= 0; i--) {
+				if (conv.messages[i]?.role === "user") {
+					revertIdx = i;
+					inclusive = true;
+					break;
+				}
+			}
+		}
+
+		// 若回滚到第 0 条 user 消息或保留区间已无 user 消息，则直接重置底层会话绑定
+		if (revertIdx < 0) {
+			this.setDriverSessionId(conv, undefined);
+			return true;
+		}
+		let userTurnIndex = 0;
+		for (let i = 0; i < revertIdx; i++) {
+			if (conv.messages[i]?.role === "user") {
+				userTurnIndex++;
+			}
+		}
+		if (!inclusive && userTurnIndex === 0) {
+			this.setDriverSessionId(conv, undefined);
+			return true;
+		}
+
+		if (typeof this.driver.revertToTurn !== "function") {
+			this.emitNotice(
+				"error",
+				"原生回滚失败：当前驱动不支持原生回滚",
+				"Native rollback failed: current driver does not support native rollback",
+			);
+			this.flushSnapshot();
+			return false;
+		}
+		if (!conv.driverSessionId) {
+			this.emitNotice(
+				"error",
+				"原生回滚失败：当前会话缺少底层 sessionId",
+				"Native rollback failed: missing driver sessionId",
+			);
+			this.flushSnapshot();
+			return false;
+		}
+
+		const revertTarget = conv.messages[revertIdx];
+		let targetMsgText = "";
+		if (Array.isArray(revertTarget?.content)) {
+			targetMsgText = revertTarget.content
+				.filter((b): b is { type: "text"; text: string } => b?.type === "text" && typeof b.text === "string")
+				.map((b) => b.text)
+				.join("\n")
+				.trim();
+		}
+		const reverted = await this.driver.revertToTurn(conv.driverSessionId, {
+			messageId: revertTarget?.id || "",
+			userTurnIndex,
+			messageTimestamp: typeof revertTarget?.timestamp === "number" ? revertTarget.timestamp : undefined,
+			messageText: targetMsgText || undefined,
+			inclusive,
+		});
+		if (!reverted.ok) {
+			const reason = reverted.reason || "未知错误";
+			this.emitNotice("error", `原生回滚失败：${reason}`, `Native rollback failed: ${reason}`);
+			this.flushSnapshot();
+			return false;
+		}
+		// 回滚成功后重置 transcript 水位，避免后续同步被旧的高水位遮蔽
+		conv.agySyncedStep = -1;
+		return true;
+	}
+
 	async rollbackSession(messageId: string, conversationId?: string, _restoreWorkspace?: boolean): Promise<void> {
 		let targetConv = conversationId
 			? (this.conversations.get(conversationId) ?? this.store.loadConversation(this.cwd, conversationId) ?? undefined)
@@ -3595,8 +3695,21 @@ export class UniversalSession implements DispatchSession {
 			return;
 		}
 
-		targetConv.messages = targetConv.messages.slice(0, idx);
+		const cutIdx = this.computeCutIndexForMessage(targetConv, idx);
+		const nativeRollbackEnabled = Boolean(
+			this.stateStore?.getSettingsSnapshot(this.clientId)?.agyNativeRollback,
+		);
+		if (nativeRollbackEnabled && targetConv.driverSessionId) {
+			const ok = await this.applyNativeRollbackBeforeCut(targetConv, idx, cutIdx);
+			if (!ok) return;
+		} else if (targetConv.driverSessionId) {
+			// 未开启原生回滚时解绑旧底层会话，防止已回退的上下文继续残留给下一轮
+			this.setDriverSessionId(targetConv, undefined);
+		}
+
+		targetConv.messages = targetConv.messages.slice(0, cutIdx);
 		targetConv.updatedAt = Date.now();
+		this.clearFollowUpQueue(targetConv.id);
 		if (!targetConv.isEphemeral) {
 			await this.store.saveConversation(this.cwd, targetConv);
 		}
@@ -3732,71 +3845,21 @@ export class UniversalSession implements DispatchSession {
 			return;
 		}
 
-		let cutIdx = idx;
-		while (
-			cutIdx > 0 &&
-			conv.messages[cutIdx - 1]?.role === "custom" &&
-			(conv.messages[cutIdx - 1] as { customType?: string })?.customType === "file"
-		) {
-			cutIdx--;
-		}
+		const cutIdx = this.computeCutIndexForMessage(conv, idx);
 
-		// 计算目标消息在 conv.messages 中 role === "user" 的 0-based 序号，供原生回滚匹配
+		// 开启 agyNativeRollback 时严格走原生回滚（编辑第 0 条无前置上下文除外），不兼容或失败直接报错不降级
+		const nativeRollbackEnabled = Boolean(
+			this.stateStore?.getSettingsSnapshot(this.clientId)?.agyNativeRollback,
+		);
 		let userTurnIndex = 0;
 		for (let i = 0; i < idx; i++) {
 			if (conv.messages[i]?.role === "user") {
 				userTurnIndex++;
 			}
 		}
-
-		// 开启 agyNativeRollback 时严格走原生回滚（编辑第 0 条无前置上下文除外），不兼容或失败直接报错不降级
-		const nativeRollbackEnabled = Boolean(
-			this.stateStore?.getSettingsSnapshot(this.clientId)?.agyNativeRollback,
-		);
 		if (nativeRollbackEnabled && userTurnIndex > 0) {
-			if (typeof this.driver.revertToTurn !== "function") {
-				this.emitNotice(
-					"error",
-					"原生回滚失败：当前驱动不支持原生回滚",
-					"Native rollback failed: current driver does not support native rollback",
-				);
-				this.flushSnapshot();
-				return;
-			}
-			if (!conv.driverSessionId) {
-				this.emitNotice(
-					"error",
-					"原生回滚失败：当前会话缺少底层 sessionId",
-					"Native rollback failed: missing driver sessionId",
-				);
-				this.flushSnapshot();
-				return;
-			}
-			const targetMsg = conv.messages[idx];
-			let targetMsgText = "";
-			if (Array.isArray(targetMsg?.content)) {
-				targetMsgText = targetMsg.content
-					.filter((b): b is { type: "text"; text: string } => b?.type === "text" && typeof b.text === "string")
-					.map((b) => b.text)
-					.join("\n")
-					.trim();
-			}
-			const reverted = await this.driver.revertToTurn(conv.driverSessionId, {
-				messageId,
-				userTurnIndex,
-				messageTimestamp: typeof targetMsg?.timestamp === "number" ? targetMsg.timestamp : undefined,
-				messageText: targetMsgText || undefined,
-			});
-			if (!reverted.ok) {
-				const reason = reverted.reason || "未知错误";
-				this.emitNotice(
-					"error",
-					`原生回滚失败：${reason}`,
-					`Native rollback failed: ${reason}`,
-				);
-				this.flushSnapshot();
-				return;
-			}
+			const ok = await this.applyNativeRollbackBeforeCut(conv, idx, cutIdx);
+			if (!ok) return;
 			conv.messages.splice(cutIdx);
 			conv.updatedAt = Date.now();
 			this.clearFollowUpQueue(conv.id);
