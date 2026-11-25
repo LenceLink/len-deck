@@ -703,6 +703,8 @@ export const Message = memo(function Message({
 					const sid = parseSessionHash(window.location.hash)?.sessionId;
 					return !readOnly && !streaming && Boolean(sid && message.id) ? entry : { ...entry, hidden: true };
 				}
+				case "host:msg-ctx-copy-id":
+					return Boolean(message.id) ? entry : { ...entry, hidden: true };
 				case "host:msg-ctx-reask":
 				case "host:msg-ctx-edit-reask":
 					return canEdit ? entry : { ...entry, hidden: true };
@@ -751,6 +753,11 @@ export const Message = memo(function Message({
 						}
 						return undefined;
 					}
+					case "host:msg-ctx-copy-id":
+						if (message.id) {
+							void copyTextToClipboard(message.id);
+						}
+						return undefined;
 					case "host:msg-ctx-reask":
 						directReask();
 						return undefined;

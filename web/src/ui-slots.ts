@@ -1379,6 +1379,16 @@ export const BUILTIN_UI_ITEMS: BuiltinUiItem[] = [
 		group: "copy",
 	},
 	{
+		id: "host:msg-ctx-copy-id",
+		slot: "contextmenu.message",
+		labelKey: "copyMessageId",
+		icon: "copy",
+		kind: "action",
+		context: "message",
+		order: 14,
+		group: "copy",
+	},
+	{
 		id: "host:msg-ctx-reask",
 		slot: "contextmenu.message",
 		labelKey: "reaskDirectly",

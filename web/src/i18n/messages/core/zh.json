@@ -2762,6 +2762,7 @@
 	"copyConversationPath": "复制会话文件路径",
 	"copyConversationLink": "复制会话链接",
 	"copyMessageLink": "复制消息链接",
+	"copyMessageId": "复制消息 ID",
 	"quoteConversation": "引用到输入框（AI 可读）",
 	"quoteConversationShort": "引用",
 	"attachConversation": "对话引用：{name}（AI 经 conversation_read 按需读取）",
