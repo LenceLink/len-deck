@@ -52,7 +52,8 @@ export class UniversalAgentService implements EngineService {
 		if (!session) {
 			let effectiveCwd = this.cwd;
 			const saved = this.stateStore?.get(clientId);
-			if (saved?.lastCwd && saved.lastCwd !== this.cwd) {
+			// agy-quick 固定以自身默认工作目录（如 ~/lbrain/mode/quick）作为初始目录，不被其他引擎留下的全局 lastCwd 覆盖
+			if (this.engine !== "agy-quick" && saved?.lastCwd && saved.lastCwd !== this.cwd) {
 				try {
 					if (existsSync(saved.lastCwd)) {
 						effectiveCwd = saved.lastCwd;

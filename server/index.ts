@@ -35,13 +35,13 @@ import { QuickAskError, readQuickAskHistoryConversation } from "./quick-ask-cont
 import { SandboxManager } from "./sandbox-service.js";
 import { registerSystemScreenshotRoutes } from "./system-screenshot.js";
 import { registerEngineUpdateRoutes } from "./engine-update.js";
-import { readFile, stat } from "node:fs/promises";
+import { open as fsOpen, readFile, realpath, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage } from "node:http";
 import { proxyHttp, type ProxyHit } from "./http-proxy.js";
 import { saveSetupConfig } from "./setup-config.js";
 import { createConnection } from "node:net";
 import { basename, delimiter, join, resolve, sep } from "node:path";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { registerTtsRoutes } from "./tts-routes.js";
 import express from "express";
@@ -710,31 +710,31 @@ registerQuickAskRoutes(app, {
 	},
 });
 
-const EXPLICIT_ENGINE_ARG = cliFlag("--engine") ?? process.env.PI_WEB_ENGINE;
+const CLI_ENGINE_ARG = cliFlag("--engine");
+function parseEngineId(raw: string | undefined): EngineId | undefined {
+	return raw === "codex" ||
+		raw === "agy-quick" ||
+		raw === "agy-acp" ||
+		raw === "agy" ||
+		raw === "durable" ||
+		raw === "claude" ||
+		raw === "dsh" ||
+		raw === "pi"
+		? raw
+		: undefined;
+}
+// 仅命令行 --engine 显式覆盖持久化偏好；服务环境变量 PI_WEB_ENGINE 仅作无历史记录时的初始默认
 let currentDefaultEngine: EngineId =
-	EXPLICIT_ENGINE_ARG === "codex"
-		? "codex"
-		: EXPLICIT_ENGINE_ARG === "agy-quick"
-			? "agy-quick"
-			: EXPLICIT_ENGINE_ARG === "agy-acp"
-				? "agy-acp"
-			: EXPLICIT_ENGINE_ARG === "agy"
-				? "agy"
-				: EXPLICIT_ENGINE_ARG === "durable"
-					? "durable"
-					: EXPLICIT_ENGINE_ARG === "claude"
-						? "claude"
-						: EXPLICIT_ENGINE_ARG === "dsh"
-							? "dsh"
-							: EXPLICIT_ENGINE_ARG === "pi"
-								? "pi"
-								: (sharedStateStore.getDefaultEngine() ?? "agy-acp");
+	parseEngineId(CLI_ENGINE_ARG) ??
+	sharedStateStore.getDefaultEngine() ??
+	parseEngineId(process.env.PI_WEB_ENGINE) ??
+	"agy-acp";
 const clientEngines = new Map<string, EngineId>();
 
 function resolveClientEngine(clientId: string): EngineId {
 	const mem = clientEngines.get(clientId);
 	if (mem) return mem;
-	if (!EXPLICIT_ENGINE_ARG) {
+	if (!CLI_ENGINE_ARG) {
 		const saved = sharedStateStore.getClientEngine(clientId);
 		if (saved) {
 			clientEngines.set(clientId, saved);
@@ -915,6 +915,77 @@ app.get("/api/file", async (req, res) => {
 		}
 	} catch {
 		res.status(404).end("not found");
+	}
+});
+
+// 只读读取后台任务日志尾部（严格限制在 agy tasks 目录或临时目录的 task/pi-bg 日志文件内）
+app.get("/api/bg-task-log", async (req, res) => {
+	try {
+		const rawPath = typeof req.query.path === "string" ? req.query.path.trim() : "";
+		const rawTaskId = typeof req.query.taskId === "string" ? req.query.taskId.trim() : "";
+		const maxLines = Math.min(200, Math.max(10, Number(req.query.lines) || 60));
+
+		const brainRoot = resolve(homedir(), ".gemini", "antigravity-cli", "brain");
+		const altBrainRoot = resolve(homedir(), ".gemini", "antigravity", "brain");
+		let targetPath = "";
+		if (rawPath && /\.log$/i.test(rawPath)) {
+			targetPath = resolve(rawPath);
+		} else if (/^[a-zA-Z0-9_-]+\/task-[a-zA-Z0-9_-]+$/.test(rawTaskId)) {
+			const [sid, tid] = rawTaskId.split("/");
+			targetPath = resolve(brainRoot, sid, ".system_generated", "tasks", `${tid}.log`);
+		} else if (rawPath) {
+			targetPath = resolve(rawPath);
+		} else {
+			res.status(400).json({ error: "missing path or valid taskId" });
+			return;
+		}
+
+		const realTarget = await realpath(targetPath).catch(() => "");
+		if (!realTarget) {
+			res.json({ exists: false, lines: [], totalBytes: 0, updatedAt: 0 });
+			return;
+		}
+		const realBrain = await realpath(brainRoot).catch(() => brainRoot);
+		const realAltBrain = await realpath(altBrainRoot).catch(() => altBrainRoot);
+		const realTmp = await realpath(tmpdir()).catch(() => tmpdir());
+		const fileName = basename(realTarget);
+		const inBrain =
+			(realTarget.startsWith(realBrain + sep) || realTarget.startsWith(realAltBrain + sep)) &&
+			/^task-[a-zA-Z0-9._-]+\.log$/i.test(fileName);
+		const inSafeExecJobs = realTarget.includes(`${sep}.safe-exec${sep}jobs${sep}`) && /\.log$/i.test(fileName);
+		const inTmp = realTarget.startsWith(realTmp + sep) && /\.log$/i.test(fileName);
+		if (!inBrain && !inSafeExecJobs && !inTmp) {
+			console.warn(`[bg-task-log] blocked path: ${realTarget}`);
+			res.status(403).json({ error: `path not allowed (${fileName})` });
+			return;
+		}
+
+		const st = await stat(realTarget);
+		if (!st.isFile()) {
+			res.status(400).json({ error: "not a file" });
+			return;
+		}
+		const maxBytes = 32 * 1024;
+		const readBytes = Math.min(st.size, maxBytes);
+		const offset = Math.max(0, st.size - readBytes);
+		let text = "";
+		if (readBytes > 0) {
+			const fh = await fsOpen(realTarget, "r");
+			try {
+				const buf = Buffer.allocUnsafe(readBytes);
+				await fh.read(buf, 0, readBytes, offset);
+				text = buf.toString("utf8");
+			} finally {
+				await fh.close();
+			}
+		}
+		const rawLines = text.replace(/\r\n/g, "\n").split("\n");
+		if (offset > 0 && rawLines.length > 1) rawLines.shift();
+		while (rawLines.length > 0 && rawLines[rawLines.length - 1] === "") rawLines.pop();
+		const lines = rawLines.slice(-maxLines);
+		res.json({ exists: true, lines, totalBytes: st.size, updatedAt: st.mtimeMs });
+	} catch (err) {
+		res.status(500).json({ error: (err as Error).message });
 	}
 });
 
@@ -1654,9 +1725,18 @@ function ensureEngine(engine: EngineId): EngineService {
 	}
 	if (engine === "agy-quick") {
 		if (!agyQuickServiceInstance) {
+			// agy-quick 优先默认加载至 ~/lbrain/mode/quick（兼容 Linux /root/lbrain/mode/quick 与 Windows C:\Users\<user>\lbrain\mode\quick），不存在时回退至 CWD
+			const envQuickDir = process.env.PI_WEB_AGY_QUICK_CWD?.trim();
+			const defaultQuickDir = join(homedir(), "lbrain", "mode", "quick");
+			const agyQuickCwd =
+				envQuickDir && existsSync(envQuickDir)
+					? resolve(envQuickDir)
+					: existsSync(defaultQuickDir)
+						? defaultQuickDir
+						: CWD;
 			// agy-quick 以 --agent quick-ask 极简模式启动：若当前目录含 .agents/agents/quick-ask/agent.md 则优先加载，否则回退至兜底零工具配置
 			agyQuickServiceInstance = new UniversalAgentService({
-				cwd: CWD,
+				cwd: agyQuickCwd,
 				dataDir: DATA_DIR,
 				agentDir: getAgentDir(),
 				stateStore: sharedStateStore,
@@ -2578,8 +2658,8 @@ wss.on("connection", (ws) => {
 			send({
 				type: "notice",
 				level: "error",
-				text: `无效的引擎类型：${String(msg.engine)}（仅支持 pi / dsh / codex / claude / agy / agy-acp / durable）`,
-				textEn: `Invalid engine "${String(msg.engine)}" (supported: pi, dsh, codex, claude, agy, agy-acp, durable)`,
+				text: `无效的引擎类型：${String(msg.engine)}（仅支持 pi / dsh / codex / claude / agy / agy-acp / agy-quick / durable）`,
+				textEn: `Invalid engine "${String(msg.engine)}" (supported: pi, dsh, codex, claude, agy, agy-acp, agy-quick, durable)`,
 			});
 			return;
 		}
@@ -2604,6 +2684,22 @@ wss.on("connection", (ws) => {
 			return;
 		}
 
+		// agy 与 agy-acp 同属编码模式且共用底层会话目录，互切时采集当前工作区与激活会话以便无缝带入；agy-quick 保持独立工作目录，不继承编码工作区
+		const isAgyCodingSibling = (e: EngineId): boolean => e === "agy" || e === "agy-acp";
+		let siblingContext: { cwd: string; convId?: string; isEmptyDraft: boolean } | null = null;
+		if (isAgyCodingSibling(prevEngine) && isAgyCodingSibling(targetEngine)) {
+			const prevCs = ensureEngine(prevEngine).get(clientId);
+			if (prevCs?.cwd) {
+				const prevConvId = prevCs.activeConversationId?.();
+				const prevMsgs = prevConvId ? prevCs.getMessagesOfConversation?.(prevConvId) : undefined;
+				siblingContext = {
+					cwd: prevCs.cwd,
+					convId: prevConvId,
+					isEmptyDraft: Boolean(prevConvId && Array.isArray(prevMsgs) && prevMsgs.length === 0),
+				};
+			}
+		}
+
 		try {
 			ensureEngine(prevEngine).detach(clientId, send);
 		} catch {}
@@ -2617,7 +2713,7 @@ wss.on("connection", (ws) => {
 		const switchGen = ++attachGen;
 		nextSvc
 			.attach(cid, send, sendShared)
-			.then((newCs) => {
+			.then(async (newCs) => {
 				if (closed) {
 					nextSvc.detach(cid, send);
 					return;
@@ -2625,6 +2721,18 @@ wss.on("connection", (ws) => {
 				if (switchGen !== attachGen) {
 					nextSvc.detach(cid, send);
 					return;
+				}
+				// 在首屏快照发出前先同步同族引擎的目录与激活会话，避免先闪出旧实例缓存的无关目录或旧会话
+				if (siblingContext && typeof newCs.adoptSiblingEngineContext === "function") {
+					await newCs
+						.adoptSiblingEngineContext(siblingContext.cwd, siblingContext.convId, {
+							isEmptyDraft: siblingContext.isEmptyDraft,
+						})
+						.catch(() => {});
+					if (closed || switchGen !== attachGen) {
+						nextSvc.detach(cid, send);
+						return;
+					}
 				}
 				nextSvc.applyPluginCommandCatalog();
 				newCs.flushSnapshot(true);
