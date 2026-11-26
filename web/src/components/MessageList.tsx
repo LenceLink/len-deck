@@ -510,9 +510,17 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 }: TurnWorkClusterProps) {
 	const t = useT();
 	const [manualOpen, setManualOpen] = useState<boolean | null>(null);
+	// 记录用户是否在工作区内部主动展开/翻看过条目，用于保留展开状态与滚动位置
+	const userInspectedRef = useRef(false);
 	const prevWorkingRef = useRef(isWorking);
 	useEffect(() => {
-		if (prevWorkingRef.current && !isWorking) setManualOpen(null);
+		if (prevWorkingRef.current && !isWorking) {
+			if (userInspectedRef.current) {
+				setManualOpen((prev) => (prev === null ? true : prev));
+			} else {
+				setManualOpen(null);
+			}
+		}
 		prevWorkingRef.current = isWorking;
 	}, [isWorking]);
 
@@ -539,7 +547,22 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 	const handleWorkScroll = () => {
 		const el = workScrollRef.current;
 		if (!el) return;
-		stickWorkBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
+		const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
+		stickWorkBottomRef.current = nearBottom;
+		if (!nearBottom) userInspectedRef.current = true;
+	};
+
+	const handleWorkClickCapture = (e: React.MouseEvent<HTMLDivElement>) => {
+		const target = e.target as HTMLElement | null;
+		if (!target) return;
+		const disclosure = target.closest("[aria-expanded]");
+		const isExpanding =
+			disclosure?.getAttribute("aria-expanded") === "false" || Boolean(target.closest(".thinking-tr-btn"));
+		if (isExpanding) {
+			// 用户主动展开内部思考/工具条目时，暂停自动吸底并保留工作区展开状态
+			userInspectedRef.current = true;
+			stickWorkBottomRef.current = false;
+		}
 	};
 
 	const firstMsg = msgs[0];
@@ -1110,7 +1133,12 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 					document.body,
 				)}
 			{hasWork && expanded && (
-				<div className="work-cluster-scroll" ref={workScrollRef} onScroll={handleWorkScroll}>
+				<div
+					className="work-cluster-scroll"
+					ref={workScrollRef}
+					onScroll={handleWorkScroll}
+					onClickCapture={handleWorkClickCapture}
+				>
 					{split.work.map((m) => renderCard(m, isDenseWork))}
 				</div>
 			)}
@@ -2121,7 +2149,9 @@ export function MessageList({
 		const isStreamingThis =
 			(state.streamingMessage ? m.id === state.streamingMessage.id : state.isStreaming && m.id === lastId) &&
 			(m.role === "assistant" || !m.role);
-		const renderKey = stableKeyMap.get(m.id) ?? m.id;
+		// 剥离 splitTurnWork 追加的 :work 后缀，避免末尾出现正文时工作区卡片换 key 重挂导致内部展开状态丢失
+		const baseId = m.id.endsWith(":work") ? m.id.slice(0, -5) : m.id;
+		const renderKey = stableKeyMap.get(baseId) ?? baseId;
 		const effectiveToolsWrap = isDenseCluster ? (isStreamingThis ? toolsWrap : false) : toolsWrap;
 		return (
 			<Message
@@ -2373,7 +2403,9 @@ export function MessageList({
 					const isStreamingThis =
 						(state.streamingMessage ? m.id === state.streamingMessage.id : state.isStreaming && m.id === lastId) &&
 						(m.role === "assistant" || !m.role);
-					const renderKey = stableKeyMap.get(m.id) ?? m.id;
+					// 剥离 splitTurnWork 追加的 :work 后缀，避免末尾出现正文时工作区卡片换 key 重挂导致内部展开状态丢失
+		const baseId = m.id.endsWith(":work") ? m.id.slice(0, -5) : m.id;
+		const renderKey = stableKeyMap.get(baseId) ?? baseId;
 					return (
 						<LazyMount
 							key={renderKey}
