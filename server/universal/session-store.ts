@@ -229,7 +229,10 @@ export class UniversalSessionStore {
 		const ids = this.getDeletedAgyIds(cwd);
 		if (ids.has(convId)) return;
 		ids.add(convId);
-		void this.enqueueWrite(this.deletedAgyPath(cwd), [...ids]).catch(() => {});
+		// 同步原子落盘，避免紧随其后的 refreshSessions/syncAgyCliSessions 同步读盘时未见新记录而重新导入，也避免连续删除互相覆盖
+		try {
+			writeJsonAtomicSync(this.deletedAgyPath(cwd), [...ids]);
+		} catch {}
 	}
 
 	/**
