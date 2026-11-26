@@ -1,15 +1,11 @@
-import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import http from "node:http";
-import net from "node:net";
 import path from "node:path";
 
 export const DEFAULT_CLOUD_CODE_UPSTREAM = "https://daily-cloudcode-pa.googleapis.com";
 const DEFAULT_BILI_HOST = "127.0.0.1";
-const DEFAULT_BILI_PORT = 18789;
-/** 外部独立 bili 代理的默认探活端口顺序（命中首个健康实例即复用，不重复拉起子进程） */
+/** 外部独立 bili 代理的默认探活端口顺序（命中首个健康实例即复用；探测不到则直接报错，不再兜底自启子进程） */
 export const DEFAULT_EXTERNAL_BILI_PORTS = [18787, 18788, 8787] as const;
-const START_TIMEOUT_MS = 10_000;
 
 export interface BillionContextManagerConfig {
 	isEnabled?: () => boolean;
@@ -45,12 +41,7 @@ export interface BillionContextProxyState {
 let isEnabledFn: () => boolean = () => false;
 const trackedDrivers = new Set<BillionContextDriverHandle>();
 
-let proxyProcess: ChildProcess | null = null;
-let proxyPort = 0;
 let externalPort = 0;
-let proxyLogsTail = "";
-let startPromise: Promise<BillionContextProxyEndpoint> | null = null;
-let stopPromise: Promise<void> | null = null;
 let isReviewAutoApproveFn: () => boolean = () => false;
 
 /**
@@ -148,73 +139,6 @@ export function resolveBiliBinary(): string {
 	return "bili";
 }
 
-function resolveBiliLaunch(): { command: string; prefixArgs: string[]; shell: boolean } {
-	const bin = resolveBiliBinary();
-	// Windows 下直接通过 node 执行 JS 入口，避免 spawn .cmd 触发 ENOENT 或退出时残留孤儿进程
-	if (/\.(mjs|cjs|js)$/i.test(bin)) {
-		return { command: process.execPath, prefixArgs: [bin], shell: false };
-	}
-	return {
-		command: bin,
-		prefixArgs: [],
-		shell: process.platform === "win32" && (/\.(cmd|bat)$/i.test(bin) || bin === "bili"),
-	};
-}
-
-function tryBindPort(host: string, port: number): Promise<number> {
-	return new Promise((resolve, reject) => {
-		const srv = net.createServer();
-		srv.unref();
-		srv.once("error", reject);
-		srv.listen(port, host, () => {
-			const addr = srv.address();
-			const chosen = typeof addr === "object" && addr ? addr.port : port;
-			srv.close(() => resolve(chosen));
-		});
-	});
-}
-
-async function allocateBiliPort(): Promise<number> {
-	const envPort = Number(process.env.PI_WEB_BILI_PORT);
-	const preferred = Number.isInteger(envPort) && envPort > 0 && envPort <= 65535 ? envPort : DEFAULT_BILI_PORT;
-	try {
-		return await tryBindPort(DEFAULT_BILI_HOST, preferred);
-	} catch {
-		// 首选端口被占用时自动分配空闲回环端口，避免多实例冲突
-		return await tryBindPort(DEFAULT_BILI_HOST, 0);
-	}
-}
-
-function probeHttpReady(host: string, port: number): Promise<boolean> {
-	return new Promise((resolve) => {
-		const req = http.get({ host, port, path: "/", timeout: 800 }, (res) => {
-			res.resume();
-			resolve(true);
-		});
-		req.on("timeout", () => {
-			req.destroy();
-			resolve(false);
-		});
-		req.on("error", () => resolve(false));
-	});
-}
-
-async function waitProxyHttpReady(proc: ChildProcess, host: string, port: number): Promise<void> {
-	const deadline = Date.now() + START_TIMEOUT_MS;
-	while (Date.now() < deadline) {
-		if (proxyProcess !== proc || proc.exitCode !== null || proc.killed) {
-			throw new Error(
-				`bili 代理提前退出 (code ${proc.exitCode ?? "?"})${proxyLogsTail ? `: ${proxyLogsTail.trim()}` : ""}`,
-			);
-		}
-		if (await probeHttpReady(host, port)) {
-			return;
-		}
-		await new Promise((r) => setTimeout(r, 150));
-	}
-	throw new Error(`等待 bili 代理在 ${host}:${port} 就绪超时${proxyLogsTail ? `: ${proxyLogsTail.trim()}` : ""}`);
-}
-
 function probeBiliStats(host: string, port: number): Promise<boolean> {
 	return new Promise((resolve) => {
 		const req = http.get({ host, port, path: "/__bili/stats", timeout: 500 }, (res) => {
@@ -246,7 +170,12 @@ function probeBiliStats(host: string, port: number): Promise<boolean> {
 	});
 }
 
-async function resolveExternalBili(): Promise<BillionContextProxyEndpoint | null> {
+interface ExternalBiliResolution {
+	endpoint: BillionContextProxyEndpoint | null;
+	checkedTargets: string[];
+}
+
+async function resolveExternalBili(probePorts?: readonly number[]): Promise<ExternalBiliResolution> {
 	const rawUrl = process.env.PI_WEB_BILI_URL?.trim();
 	if (rawUrl) {
 		try {
@@ -255,25 +184,38 @@ async function resolveExternalBili(): Promise<BillionContextProxyEndpoint | null
 			const cloudCodeUrl = u.pathname.includes("/bili/")
 				? rawUrl.replace(/\/+$/, "")
 				: `${u.origin}/bili/${DEFAULT_CLOUD_CODE_UPSTREAM}`;
-			return { port, cloudCodeUrl };
-		} catch {}
+			// 显式指定 http 外部地址时同样探活 /__bili/stats，避免指向已停止实例时静默失败
+			if (u.protocol === "http:") {
+				const ok = await probeBiliStats(u.hostname, port);
+				if (!ok) {
+					return { endpoint: null, checkedTargets: [`${u.hostname}:${port}`] };
+				}
+			}
+			return { endpoint: { port, cloudCodeUrl }, checkedTargets: [`${u.hostname}:${port}`] };
+		} catch {
+			return { endpoint: null, checkedTargets: [rawUrl] };
+		}
 	}
 	const candidates: number[] = [];
 	const envPort = Number(process.env.PI_WEB_BILI_PORT);
 	if (Number.isInteger(envPort) && envPort > 0 && envPort <= 65535) {
 		candidates.push(envPort);
 	}
-	for (const port of DEFAULT_EXTERNAL_BILI_PORTS) {
+	const ports = probePorts ?? DEFAULT_EXTERNAL_BILI_PORTS;
+	for (const port of ports) {
 		if (!candidates.includes(port)) {
 			candidates.push(port);
 		}
 	}
 	for (const port of candidates) {
 		if (await probeBiliStats(DEFAULT_BILI_HOST, port)) {
-			return { port, cloudCodeUrl: buildCloudCodeUrl(port) };
+			return {
+				endpoint: { port, cloudCodeUrl: buildCloudCodeUrl(port) },
+				checkedTargets: candidates.map((p) => `${DEFAULT_BILI_HOST}:${p}`),
+			};
 		}
 	}
-	return null;
+	return { endpoint: null, checkedTargets: candidates.map((p) => `${DEFAULT_BILI_HOST}:${p}`) };
 }
 
 export function buildCloudCodeUrl(port: number, upstream = DEFAULT_CLOUD_CODE_UPSTREAM): string {
@@ -281,117 +223,29 @@ export function buildCloudCodeUrl(port: number, upstream = DEFAULT_CLOUD_CODE_UP
 }
 
 /**
- * 确保共享本地 bili 代理进程已启动并可接收请求；若本机已有外部 bili（18787/18788/8787）则优先复用
+ * 探测并复用运行中的外部 bili 代理（默认依次检查 18787/18788/8787）；
+ * 探测不到时直接报错，不再兜底自启新的本地 bili 子进程，避免多实例冲突
  */
-export async function ensureBillionContextProxyReady(): Promise<BillionContextProxyEndpoint> {
-	if (stopPromise) {
-		await stopPromise.catch(() => {});
-	}
-	const ext = await resolveExternalBili();
-	if (ext) {
-		externalPort = ext.port;
-		return ext;
+export async function ensureBillionContextProxyReady(options?: {
+	probePorts?: readonly number[];
+}): Promise<BillionContextProxyEndpoint> {
+	const { endpoint, checkedTargets } = await resolveExternalBili(options?.probePorts);
+	if (endpoint) {
+		externalPort = endpoint.port;
+		return endpoint;
 	}
 	externalPort = 0;
-	if (proxyProcess && proxyProcess.exitCode === null && !proxyProcess.killed && proxyPort > 0) {
-		if (await probeHttpReady(DEFAULT_BILI_HOST, proxyPort)) {
-			return { port: proxyPort, cloudCodeUrl: buildCloudCodeUrl(proxyPort) };
-		}
-	}
-	if (startPromise) {
-		return startPromise;
-	}
-	startPromise = (async (): Promise<BillionContextProxyEndpoint> => {
-		if (proxyProcess && proxyProcess.exitCode === null && !proxyProcess.killed) {
-			await stopBillionContextProxy();
-		}
-		const port = await allocateBiliPort();
-		const launch = resolveBiliLaunch();
-		proxyLogsTail = "";
-		const proc = spawn(
-			launch.command,
-			[...launch.prefixArgs, "start", "--host", DEFAULT_BILI_HOST, "--port", String(port), "--no-auto-update"],
-			{
-				env: { ...process.env, NO_COLOR: "1" },
-				detached: false,
-				shell: launch.shell,
-				windowsHide: true,
-				stdio: ["ignore", "pipe", "pipe"],
-			},
-		);
-		proxyProcess = proc;
-		proxyPort = port;
-		const appendLog = (chunk: Buffer | string) => {
-			const text = typeof chunk === "string" ? chunk : chunk.toString("utf-8");
-			proxyLogsTail = (proxyLogsTail + text).slice(-2000);
-		};
-		proc.stdout?.on("data", appendLog);
-		proc.stderr?.on("data", appendLog);
-		const spawnErr = new Promise<never>((_, reject) => {
-			proc.once("error", (err) => {
-				if (proxyProcess === proc) {
-					proxyProcess = null;
-					proxyPort = 0;
-				}
-				reject(new Error(`启动 bili 失败 (${err.message})，请确认已安装 billion-context`));
-			});
-		});
-		proc.once("close", () => {
-			if (proxyProcess === proc) {
-				proxyProcess = null;
-				proxyPort = 0;
-			}
-		});
-		try {
-			await Promise.race([waitProxyHttpReady(proc, DEFAULT_BILI_HOST, port), spawnErr]);
-			return { port, cloudCodeUrl: buildCloudCodeUrl(port) };
-		} catch (err) {
-			if (proxyProcess === proc) {
-				await stopBillionContextProxy().catch(() => {});
-			}
-			throw err;
-		}
-	})().finally(() => {
-		startPromise = null;
-	});
-	return startPromise;
+	const targetList = checkedTargets.length > 0 ? checkedTargets.join(", ") : "无";
+	throw new Error(
+		`未探测到运行中的外部 bili 代理（已探测: ${targetList}）。请先启动外部 bili 服务，或在 pi-web-ui 设置中关闭 billion-context 开关。`,
+	);
 }
 
 /**
- * 停止共享本地 bili 代理进程
+ * 清理外部代理状态记录（不再管理自启子进程，保留导出以兼容服务退出清理路径）
  */
 export async function stopBillionContextProxy(): Promise<void> {
-	if (stopPromise) return stopPromise;
-	const proc = proxyProcess;
-	proxyProcess = null;
-	proxyPort = 0;
 	externalPort = 0;
-	if (!proc || proc.exitCode !== null || proc.killed) return;
-	stopPromise = new Promise<void>((resolve) => {
-		let settled = false;
-		const done = () => {
-			if (settled) return;
-			settled = true;
-			clearTimeout(forceTimer);
-			resolve();
-		};
-		const forceTimer = setTimeout(() => {
-			try {
-				if (proc.exitCode === null) proc.kill("SIGKILL");
-			} catch {}
-			done();
-		}, 2000);
-		forceTimer.unref?.();
-		proc.once("close", done);
-		try {
-			proc.kill("SIGTERM");
-		} catch {
-			done();
-		}
-	}).finally(() => {
-		stopPromise = null;
-	});
-	return stopPromise;
 }
 
 export function hasAnyActiveTrackedAgyTurn(): boolean {
@@ -426,7 +280,7 @@ export async function resolveAgyProxyEnv(): Promise<AgyProxyEnvResult> {
  * 运行期切换开关后同步代理与空闲驱动进程状态；正在流式生成的会话不强杀，待回合结束后自动收尾
  */
 export async function syncBillionContextProxyState(enabled: boolean = isBillionContextEnabled()): Promise<void> {
-	const activePort = externalPort || proxyPort;
+	const activePort = externalPort;
 	const targetProxyKey = enabled ? (activePort > 0 ? buildCloudCodeUrl(activePort) : "pending") : "";
 	for (const driver of trackedDrivers) {
 		if (!driver) continue;
@@ -456,7 +310,7 @@ export function syncAgyReviewAutoApproveState(): void {
 }
 
 /**
- * 当某路 agy 回合结束且用户此前已关闭开关时，顺便清理不再需要的代理与旧环境变量进程
+ * 当某路 agy 回合结束且用户此前已关闭开关时，顺便清理不再需要的旧代理环境变量进程
  */
 export function maybeCleanupAfterAgyTurn(driver: BillionContextDriverHandle | null | undefined): void {
 	if (
@@ -471,18 +325,17 @@ export function maybeCleanupAfterAgyTurn(driver: BillionContextDriverHandle | nu
 	if (driver && !driver.hasActiveTurn?.() && driver.getActiveProxyKey?.()) {
 		driver.stopPersistentProcess?.();
 	}
-	if (!hasAnyActiveTrackedAgyTurn() && proxyProcess) {
+	if (!hasAnyActiveTrackedAgyTurn() && externalPort > 0) {
 		void stopBillionContextProxy();
 	}
 }
 
 export function getBillionContextProxyState(): BillionContextProxyState {
-	const selfRunning = Boolean(proxyProcess && proxyProcess.exitCode === null && !proxyProcess.killed);
 	return {
 		enabled: isBillionContextEnabled(),
-		running: selfRunning || externalPort > 0,
+		running: externalPort > 0,
 		reused: externalPort > 0,
-		port: externalPort || proxyPort,
-		pid: proxyProcess?.pid ?? null,
+		port: externalPort,
+		pid: null,
 	};
 }

@@ -2409,6 +2409,8 @@ export interface BgServer {
 	kind?: "port" | "plugin" | "job";
 	/** job 行：发起归属（对话 id），多对话并行时用来区分是谁起的 */
 	origin?: string;
+	/** job 行：发起归属对话标题，便于面板展示 */
+	originTitle?: string;
 	/** job 行：日志文件路径（面板上可直接复制去 read） */
 	logPath?: string;
 }
@@ -3812,6 +3814,7 @@ export type ServerMessage =
 			ok: boolean;
 			error?: string;
 			notRepo?: boolean;
+			repoRoot?: string;
 			branch?: string;
 			detached?: boolean;
 			upstream?: string | null;

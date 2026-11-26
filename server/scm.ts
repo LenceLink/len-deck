@@ -27,6 +27,7 @@ export interface ScmCommitEntry {
 
 export interface ScmStatusData {
 	notRepo: boolean;
+	repoRoot?: string;
 	branch: string;
 	detached: boolean;
 	upstream: string | null;
@@ -268,11 +269,12 @@ export async function scmHistory(cwd: string, lang?: () => ServerLang): Promise<
 }
 
 export async function scmStatus(cwd: string, lang?: () => ServerLang): Promise<Omit<ScmStatusData, "history">> {
-	const [statusText, branchText, statText, cachedStatText] = await Promise.all([
+	const [statusText, branchText, statText, cachedStatText, topLevelText] = await Promise.all([
 		git(cwd, ["status", "--porcelain=v1", "-b", "--find-renames"], lang),
 		git(cwd, ["for-each-ref", "refs/heads", "refs/remotes", "--format=%(refname)%09%(HEAD)"], lang),
 		git(cwd, ["diff", "--numstat"], lang),
 		git(cwd, ["diff", "--cached", "--numstat"], lang),
+		git(cwd, ["rev-parse", "--show-toplevel"], lang).catch(() => ""),
 	]);
 	const header = parseStatusHeader(
 		statusText
@@ -288,8 +290,10 @@ export async function scmStatus(cwd: string, lang?: () => ServerLang): Promise<O
 		const prev = merged[path];
 		merged[path] = [(prev?.[0] ?? 0) + pair[0], (prev?.[1] ?? 0) + pair[1]];
 	}
+	const repoRoot = topLevelText.trim() || undefined;
 	return {
 		notRepo: false,
+		...(repoRoot ? { repoRoot } : {}),
 		branch: header.branch,
 		detached: header.detached,
 		upstream: header.upstream,

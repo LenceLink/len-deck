@@ -129,6 +129,12 @@ export interface DispatchSession {
 	planCleanHandoff?(steps: import("./protocol.js").PlanStep[], promptText: string): Promise<void>;
 	switchSession(path: string, sessionId?: string, independent?: boolean): Promise<void>;
 	switchConversation(id: string): Promise<void>;
+	/** 同族引擎热切换时，从上一个引擎继承当前工作目录与激活会话（未落盘空白草稿则保持空白） */
+	adoptSiblingEngineContext?(
+		targetCwd: string,
+		targetConvId?: string,
+		opts?: { isEmptyDraft?: boolean },
+	): Promise<void>;
 	listFiles(path?: string): Promise<void>;
 	searchFiles(query: string, reqId: number, scope?: string): Promise<void>;
 	searchSessions(query: string, reqId: number): Promise<void>;

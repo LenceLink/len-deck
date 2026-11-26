@@ -449,6 +449,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 
 	// 常驻 ACP 子进程与 JSON-RPC 状态
 	activeProcess: ChildProcess | null = null;
+	activeSpawnCwd: string | null = null;
 	initPromise: Promise<unknown> | null = null;
 	nextRpcId = 1;
 	pendingRpcs = new Map<number | string, PendingRpcEntry>();
@@ -506,6 +507,10 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	override setCwd(cwd: string): void {
 		if (this.cwd !== cwd) {
 			super.setCwd(cwd);
+			// 同客户端切换项目目录后立即关闭旧常驻子进程，确保下次按新 cwd 启动（不污染 Active Workspaces/前缀，也不影响其他客户端）
+			if (this.activeTurns.size === 0) {
+				this.stopPersistentProcess();
+			}
 		}
 	}
 
@@ -1093,6 +1098,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		this.clearIdleTimer();
 		const proc = this.activeProcess;
 		this.activeProcess = null;
+		this.activeSpawnCwd = null;
 		this.initPromise = null;
 		this.activeProxyKey = "";
 		this.activeReviewAutoApprove = false;
@@ -1281,6 +1287,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			!existing.killed &&
 			existing.stdin?.writable &&
 			this.initPromise &&
+			this.activeSpawnCwd === this.cwd &&
 			this.activeProxyKey === proxyCfg.proxyKey &&
 			this.activeReviewAutoApprove === reviewAutoApprove
 		) {
@@ -1288,6 +1295,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			if (
 				this.activeProcess === existing &&
 				existing.exitCode === null &&
+				this.activeSpawnCwd === this.cwd &&
 				this.activeProxyKey === proxyCfg.proxyKey &&
 				this.activeReviewAutoApprove === reviewAutoApprove
 			) {
@@ -1316,6 +1324,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		});
 
 		this.activeProcess = proc;
+		this.activeSpawnCwd = this.cwd;
 		this.activeProxyKey = proxyCfg.proxyKey;
 		this.activeReviewAutoApprove = reviewAutoApprove;
 		this.activeStderr = "";
