@@ -2531,65 +2531,74 @@ export class UniversalSession implements DispatchSession {
 			if (sid) {
 				const finalizedMsgId = streamMsg.id;
 				const turnCwd = turn.cwd;
-				// 等待 350ms 让 transcript 落盘后，再强制 await 拉取最新 bili 样本并合并代理内部子请求，避免与主线程同步收尾竞态
-				setTimeout(() => {
-					void (async () => {
-						if (this.disposed || this.isConvStreaming(conv.id)) return;
-						await prefetchBiliCacheSamples(sid, true);
-						if (this.disposed || this.isConvStreaming(conv.id)) return;
-						const targetIdx = conv.messages.findIndex((m) => m.id === finalizedMsgId);
-						if (targetIdx < 0) return;
-						// 若等待期间用户已发送新一轮消息，transcript 尾部已切到新轮次，跳过回写防止串台
-						for (let i = targetIdx + 1; i < conv.messages.length; i++) {
-							if (conv.messages[i]?.role === "user") return;
-						}
-						const live = findAgyTurnLiveUsage(sid);
-						if (!live) return;
-						const labelsChanged =
-							live.stepUsages.length === curSteps &&
-							live.stepUsages.some((s, i) => s.label !== curLabels[i]);
-						if (live.stepUsages.length <= curSteps && !labelsChanged) return;
-						const targetMsg = conv.messages[targetIdx];
-						if (targetMsg) {
-							targetMsg.stepUsages = live.stepUsages;
-							targetMsg.usage = {
-								inputTokens: live.turnUsage.inputTokens ?? 0,
-								outputTokens: live.turnUsage.outputTokens ?? 0,
-								cacheReadTokens: live.turnUsage.cacheReadTokens ?? 0,
-								cacheWriteTokens: live.turnUsage.cacheWriteTokens ?? 0,
-								...(targetMsg.usage?.costUSD !== undefined ? { costUSD: targetMsg.usage.costUSD } : {}),
-							};
-							const genMs = targetMsg.genDurationMs ?? 0;
-							if (live.turnOutputTokens > 0 && genMs >= 250) {
-								targetMsg.tokensPerSec = Number((live.turnOutputTokens / (genMs / 1000)).toFixed(1));
+				// 短退避补读（350ms / 1000ms / 2500ms）：等待 transcript 落盘与 bili 样本刷新，避免单步回复收尾竞态导致当轮缓存率缺失
+				const retryDelays = [350, 1000, 2500];
+				const scheduleRefresh = (attempt: number) => {
+					setTimeout(() => {
+						void (async () => {
+							if (this.disposed || this.isConvStreaming(conv.id)) return;
+							await prefetchBiliCacheSamples(sid, true);
+							if (this.disposed || this.isConvStreaming(conv.id)) return;
+							const targetIdx = conv.messages.findIndex((m) => m.id === finalizedMsgId);
+							if (targetIdx < 0) return;
+							// 若等待期间用户已发送新一轮消息，transcript 尾部已切到新轮次，跳过回写防止串台
+							for (let i = targetIdx + 1; i < conv.messages.length; i++) {
+								if (conv.messages[i]?.role === "user") return;
 							}
-						}
-						applyBiliStatsDelta(sumBiliStepTokens(live.stepUsages));
-						this.reconcileAgyStatsFromMessages(conv);
-						if (conv.turnTiming && !this.isConvStreaming(conv.id)) {
-							conv.turnTiming.stepUsages = live.stepUsages;
-							conv.turnTiming.lastRequestUsage = {
-								inputTokens: live.latest.inputTokens ?? 0,
-								outputTokens: live.latest.outputTokens ?? 0,
-								cacheReadTokens: live.latest.cacheReadTokens ?? 0,
-								cacheWriteTokens: live.latest.cacheWriteTokens ?? 0,
-							};
-							conv.turnTiming.turnUsage = {
-								inputTokens: live.turnUsage.inputTokens ?? 0,
-								outputTokens: live.turnUsage.outputTokens ?? 0,
-								cacheReadTokens: live.turnUsage.cacheReadTokens ?? 0,
-								cacheWriteTokens: live.turnUsage.cacheWriteTokens ?? 0,
-							};
-						}
-						if (!conv.isEphemeral) {
-							this.store.saveConversation(turnCwd, conv);
-						}
-						if (this.activeConvId === conv.id) {
-							this.flushSnapshot();
-						}
-						this.notifyPeerViewers?.(turnCwd, conv.id, { conv });
-					})().catch(() => {});
-				}, 350);
+							const live = findAgyTurnLiveUsage(sid);
+							const labelsChanged =
+								Boolean(live) &&
+								live!.stepUsages.length === curSteps &&
+								live!.stepUsages.some((s, i) => s.label !== curLabels[i]);
+							if (!live || (live.stepUsages.length <= curSteps && !labelsChanged)) {
+								if (attempt + 1 < retryDelays.length) {
+									scheduleRefresh(attempt + 1);
+								}
+								return;
+							}
+							const targetMsg = conv.messages[targetIdx];
+							if (targetMsg) {
+								targetMsg.stepUsages = live.stepUsages;
+								targetMsg.usage = {
+									inputTokens: live.turnUsage.inputTokens ?? 0,
+									outputTokens: live.turnUsage.outputTokens ?? 0,
+									cacheReadTokens: live.turnUsage.cacheReadTokens ?? 0,
+									cacheWriteTokens: live.turnUsage.cacheWriteTokens ?? 0,
+									...(targetMsg.usage?.costUSD !== undefined ? { costUSD: targetMsg.usage.costUSD } : {}),
+								};
+								const genMs = targetMsg.genDurationMs ?? 0;
+								if (live.turnOutputTokens > 0 && genMs >= 250) {
+									targetMsg.tokensPerSec = Number((live.turnOutputTokens / (genMs / 1000)).toFixed(1));
+								}
+							}
+							applyBiliStatsDelta(sumBiliStepTokens(live.stepUsages));
+							this.reconcileAgyStatsFromMessages(conv);
+							if (conv.turnTiming && !this.isConvStreaming(conv.id)) {
+								conv.turnTiming.stepUsages = live.stepUsages;
+								conv.turnTiming.lastRequestUsage = {
+									inputTokens: live.latest.inputTokens ?? 0,
+									outputTokens: live.latest.outputTokens ?? 0,
+									cacheReadTokens: live.latest.cacheReadTokens ?? 0,
+									cacheWriteTokens: live.latest.cacheWriteTokens ?? 0,
+								};
+								conv.turnTiming.turnUsage = {
+									inputTokens: live.turnUsage.inputTokens ?? 0,
+									outputTokens: live.turnUsage.outputTokens ?? 0,
+									cacheReadTokens: live.turnUsage.cacheReadTokens ?? 0,
+									cacheWriteTokens: live.turnUsage.cacheWriteTokens ?? 0,
+								};
+							}
+							if (!conv.isEphemeral) {
+								this.store.saveConversation(turnCwd, conv);
+							}
+							if (this.activeConvId === conv.id) {
+								this.flushSnapshot();
+							}
+							this.notifyPeerViewers?.(turnCwd, conv.id, { conv });
+						})().catch(() => {});
+					}, retryDelays[attempt]);
+				};
+				scheduleRefresh(0);
 			}
 		}
 		if (turn.turnDiffCapture) {
