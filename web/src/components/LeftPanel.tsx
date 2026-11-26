@@ -2032,6 +2032,9 @@ export const LeftPanel = memo(function LeftPanel({
 			const isActive = normalizeSessionPathKey(cwd) === pNorm;
 			const isExpanded = expandedProjects.has(pNorm);
 			const sbx = project.sandbox;
+			const projIdx = stableProjects.findIndex((item) => normalizeSessionPathKey(item.path) === pNorm);
+			const canMoveUp = projIdx > 0;
+			const canMoveDown = projIdx >= 0 && projIdx < stableProjects.length - 1;
 			const hostEntries: UiSlotEntry[] = [
 				createHostSlotEntry({
 					id: "host:project-new-chat",
@@ -2061,6 +2064,26 @@ export const LeftPanel = memo(function LeftPanel({
 					label: showSubagentsProjects.has(pNorm) ? t("hideSubagents") : t("showSubagents"),
 					order: 22,
 				}),
+				...(canMoveUp
+					? [
+							createHostSlotEntry({
+								id: "host:project-move-up",
+								slot: "contextmenu.project",
+								label: t("promptMoveUp"),
+								order: 23,
+							}),
+						]
+					: []),
+				...(canMoveDown
+					? [
+							createHostSlotEntry({
+								id: "host:project-move-down",
+								slot: "contextmenu.project",
+								label: t("promptMoveDown"),
+								order: 24,
+							}),
+						]
+					: []),
 				createHostSlotEntry({
 					id: "host:project-copy-path",
 					slot: "contextmenu.project",
@@ -2106,6 +2129,14 @@ export const LeftPanel = memo(function LeftPanel({
 						toggleShowSubagents(project.path);
 						return;
 					}
+					if (entry.id === "host:project-move-up" && projIdx > 0) {
+						moveProject(project.path, stableProjects[projIdx - 1].path, false);
+						return;
+					}
+					if (entry.id === "host:project-move-down" && projIdx >= 0 && projIdx < stableProjects.length - 1) {
+						moveProject(project.path, stableProjects[projIdx + 1].path, true);
+						return;
+					}
 					if (entry.id === "host:project-copy-path") {
 						navigator.clipboard?.writeText(project.path).catch(() => {});
 						return;
@@ -2120,7 +2151,7 @@ export const LeftPanel = memo(function LeftPanel({
 				},
 			});
 		},
-		[cwd, expandedProjects, panelSend, showSubagentsProjects, t, toggleProjectExpand, toggleShowSubagents, uiContextProject],
+		[cwd, expandedProjects, moveProject, panelSend, showSubagentsProjects, stableProjects, t, toggleProjectExpand, toggleShowSubagents, uiContextProject],
 	);
 
 	const openProjectMenu = useCallback(
