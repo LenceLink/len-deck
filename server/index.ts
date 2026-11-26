@@ -1734,14 +1734,22 @@ function ensureEngine(engine: EngineId): EngineService {
 					: existsSync(defaultQuickDir)
 						? defaultQuickDir
 						: CWD;
-			// agy-quick 以 --agent quick-ask 极简模式启动：若当前目录含 .agents/agents/quick-ask/agent.md 则优先加载，否则回退至兜底零工具配置
+			// agy-quick 以 --agent quick-ask 极简模式启动：若当前目录含 .agents/agents/quick-ask/agent.md 则优先加载，否则优先挂载 agyQuickCwd（若含自定义配置），最后回退至兜底零工具配置
 			agyQuickServiceInstance = new UniversalAgentService({
 				cwd: agyQuickCwd,
 				dataDir: DATA_DIR,
 				agentDir: getAgentDir(),
 				stateStore: sharedStateStore,
 				engine: "agy-quick",
-				driverFactory: (cwd) => new AgyAcpDriver(cwd, { extraArgs: ["--agent", "quick-ask"] }),
+				driverFactory: (cwd) => {
+					const fallbackQuickDir = existsSync(join(agyQuickCwd, ".agents", "agents", "quick-ask", "agent.md"))
+						? agyQuickCwd
+						: undefined;
+					return new AgyAcpDriver(cwd, {
+						extraArgs: ["--agent", "quick-ask"],
+						quickAskDir: fallbackQuickDir,
+					});
+				},
 			});
 			for (let i = 0; i < sharedSocketCount; i++) agyQuickServiceInstance.noteSocketOpen();
 			if (sharedQuiesced) agyQuickServiceInstance.quiesce();

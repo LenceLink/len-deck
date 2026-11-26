@@ -443,6 +443,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	};
 	executablePath?: string;
 	extraArgs: string[];
+	quickAskDir?: string;
 	currentModel = "default";
 	currentThinkingLevel = "off";
 	activeSessionId: string | null = null;
@@ -489,6 +490,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		super(cwd);
 		this.executablePath = options.executablePath;
 		this.extraArgs = options.extraArgs ?? [];
+		this.quickAskDir = options.quickAskDir;
 		this.unregisterProxyDriver = registerBillionContextDriver(this);
 	}
 
@@ -1310,6 +1312,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			reviewAutoApprove,
 			reviewAppDataDir: reviewAutoApprove ? this.prepareAgyReviewConfigDir() : undefined,
 			extraArgs: this.extraArgs,
+			quickAskDir: this.quickAskDir,
 		});
 		const launch = resolveEngineCliLaunch("agy", {
 			executablePath: this.executablePath,

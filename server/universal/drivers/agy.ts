@@ -87,6 +87,8 @@ export interface AgyCompactResult {
 export interface AgyDriverOptions {
 	executablePath?: string;
 	extraArgs?: string[];
+	/** 自定义 quick-ask 兜底配置目录（仅在当前工作目录不含 `.agents/agents/quick-ask/agent.md` 时通过 `--add-dir` 挂载） */
+	quickAskDir?: string;
 }
 
 export interface AgySlashCommandContext {
