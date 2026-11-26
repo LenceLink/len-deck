@@ -183,7 +183,7 @@ function extractAgyStepUsage(step: AgyTranscriptStep | null | undefined): AgyMes
 /**
  * 从解析后的消息列表汇总会话 stats（tokens / lastModel / contextUsage）
  */
-function buildAgyStatsFromMessages(
+export function buildAgyStatsFromMessages(
 	messages: AgyUiMessage[],
 	existingStats?: UniversalConversationStats | AgyConversationStats,
 ): { lastModel: string | undefined; stats: AgyConversationStats } {

@@ -110,7 +110,7 @@ export function TermXterm({
 				return lines.join("\n");
 			},
 		});
-		if (active) term.focus();
+		if (active && !window.matchMedia?.("(pointer: coarse)").matches) term.focus();
 
 		const onThemeChange = () => {
 			term.options.theme = buildTermTheme();
@@ -353,7 +353,9 @@ export function TermXterm({
 					});
 				} catch {}
 			}
-			inst.term.focus();
+			if (!window.matchMedia?.("(pointer: coarse)").matches) {
+				inst.term.focus();
+			}
 		});
 		return () => cancelAnimationFrame(raf);
 		// eslint-disable-next-line react-hooks/exhaustive-deps

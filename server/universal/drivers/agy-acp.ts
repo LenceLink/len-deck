@@ -580,7 +580,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			messageText?: string;
 			inclusive?: boolean;
 		},
-	): number | null {
+	): number | "noop" | null {
 		const transcriptPath = join(
 			homedir(),
 			".gemini",
@@ -686,7 +686,14 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			}
 			target = bestEntry;
 		}
-		// 4. 最后回退按 userTurnIndex 索引匹配
+		// 4. 若目标消息（及之后）均尚未写入 transcript.jsonl（例如刚发送即遇停服中断），无需底层回滚，仅裁剪前端会话即可
+		if (!target && !options.inclusive && options.userTurnIndex >= userInputs.length) {
+			const lastEntry = userInputs[userInputs.length - 1];
+			if (!Number.isFinite(targetTs) || lastEntry.createdAtMs === undefined || lastEntry.createdAtMs <= targetTs + 1000) {
+				return "noop";
+			}
+		}
+		// 5. 最后回退按 userTurnIndex 索引匹配
 		if (!target && options.userTurnIndex >= 0 && options.userTurnIndex < userInputs.length) {
 			target = userInputs[options.userTurnIndex];
 		}
@@ -816,6 +823,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		}
 		try {
 			const revertStepIndex = this.resolveRevertStepIndex(sessionId, options);
+			if (revertStepIndex === "noop") {
+				return { ok: true };
+			}
 			if (revertStepIndex === null) {
 				return {
 					ok: false,

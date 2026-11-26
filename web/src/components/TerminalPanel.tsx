@@ -151,6 +151,7 @@ export function TerminalPanel({
 	// 移动端终端辅助键与复制/选择浮层状态（按依赖顺序声明，避免 TDZ）
 	const [keyMods, setKeyMods] = useState<{ ctrl: boolean; alt: boolean }>({ ctrl: false, alt: false });
 	const [kbPad, setKbPad] = useState(0);
+	const kbOpenRef = useRef(false);
 	const [copyModalText, setCopyModalText] = useState<string | null>(null);
 	const [copyDone, setCopyDone] = useState(false);
 	const copyTextRef = useRef<HTMLPreElement | null>(null);
@@ -167,20 +168,53 @@ export function TerminalPanel({
 
 	const activeTerm = chat.terminals.find((item) => tabKey(item) === activeId) ?? null;
 
-	// 移动端软键盘弹出时，根据 visualViewport 动态抬升辅助键工具栏
+	// 移动端软键盘弹出时，仅当系统键盘真实遮挡终端底部时才抬升辅助键工具栏；
+	// 并在用户手动收起系统键盘后失焦隐藏 textarea，防止后续点击小键盘再次拉起大键盘
 	useEffect(() => {
 		const vv = window.visualViewport;
 		if (!vv) return;
+		let raf = 0;
+		let maxVvHeight = vv.height;
+		let kbWasOpen = false;
 		const update = () => {
-			const pad = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
-			setKbPad(pad > 50 ? pad : 0);
+			raf = 0;
+			if (vv.height > maxVvHeight) maxVvHeight = vv.height;
+			const kbOpenNow = maxVvHeight - vv.height > 100;
+			kbOpenRef.current = kbOpenNow;
+			if (kbOpenNow) {
+				kbWasOpen = true;
+			} else if (kbWasOpen && maxVvHeight - vv.height < 40) {
+				kbWasOpen = false;
+				const ta = termBodyRef.current?.querySelector<HTMLTextAreaElement>(
+					".term-xterm:not(.hidden) .xterm-helper-textarea",
+				);
+				if (ta && document.activeElement === ta) {
+					ta.blur();
+				}
+			}
+			const drawer = termBodyRef.current?.closest(".term-drawer") ?? termBodyRef.current?.parentElement;
+			const vvBottom = vv.offsetTop + vv.height;
+			const drawerBottom = drawer ? drawer.getBoundingClientRect().bottom : window.innerHeight;
+			const overlap = Math.round(drawerBottom - vvBottom);
+			setKbPad(overlap > 4 ? overlap : 0);
+		};
+		const schedule = () => {
+			if (!raf) raf = window.requestAnimationFrame(update);
+		};
+		const onOrientation = () => {
+			maxVvHeight = vv.height;
+			kbWasOpen = false;
+			schedule();
 		};
 		update();
-		vv.addEventListener("resize", update);
-		vv.addEventListener("scroll", update);
+		vv.addEventListener("resize", schedule);
+		vv.addEventListener("scroll", schedule);
+		window.addEventListener("orientationchange", onOrientation);
 		return () => {
-			vv.removeEventListener("resize", update);
-			vv.removeEventListener("scroll", update);
+			if (raf) window.cancelAnimationFrame(raf);
+			vv.removeEventListener("resize", schedule);
+			vv.removeEventListener("scroll", schedule);
+			window.removeEventListener("orientationchange", onOrientation);
 		};
 	}, []);
 
@@ -204,11 +238,24 @@ export function TerminalPanel({
 
 	const toggleTermKb = () => {
 		const ta = termBodyRef.current?.querySelector<HTMLTextAreaElement>(
-			".term-pane:not(.hidden) .xterm-helper-textarea",
+			".term-xterm:not(.hidden) .xterm-helper-textarea",
 		);
 		if (!ta) return;
 		if (document.activeElement === ta) ta.blur();
 		else ta.focus();
+	};
+
+	// 仅当系统软键盘确实处于弹起态时才阻止焦点离开 xterm textarea；
+	// 键盘已收起时主动清除残留焦点，避免点击小键盘按钮再次拉起系统大键盘
+	const handleAuxKeyPointerDown = (e: { preventDefault: () => void }) => {
+		if (kbOpenRef.current) {
+			e.preventDefault();
+			return;
+		}
+		const ta = termBodyRef.current?.querySelector<HTMLTextAreaElement>(
+			".term-xterm:not(.hidden) .xterm-helper-textarea",
+		);
+		if (ta && document.activeElement === ta) ta.blur();
 	};
 
 	const selectAllTermText = () => {
@@ -224,7 +271,7 @@ export function TerminalPanel({
 	};
 
 	const readVisibleTermText = (): string => {
-		const rows = termBodyRef.current?.querySelector(".term-pane:not(.hidden) .xterm-rows");
+		const rows = termBodyRef.current?.querySelector(".term-xterm:not(.hidden) .xterm-rows");
 		if (!rows) return "";
 		const lines: string[] = [];
 		for (const child of Array.from(rows.children)) {
@@ -1066,7 +1113,7 @@ export function TerminalPanel({
 								type="button"
 								className="term-key-btn"
 								title="粘贴"
-								onMouseDown={(e) => e.preventDefault()}
+								onMouseDown={handleAuxKeyPointerDown}
 								onClick={() => void pasteToTerm()}
 							>
 								粘贴
@@ -1075,7 +1122,7 @@ export function TerminalPanel({
 								type="button"
 								className="term-key-btn"
 								title="选择/复制终端内容"
-								onMouseDown={(e) => e.preventDefault()}
+								onMouseDown={handleAuxKeyPointerDown}
 								onClick={() => void openTermCopy()}
 							>
 								复制
@@ -1086,7 +1133,7 @@ export function TerminalPanel({
 									type="button"
 									className={`term-key-btn${k.mod && keyMods[k.mod] ? " is-active" : ""}`}
 									aria-pressed={k.mod ? Boolean(keyMods[k.mod]) : undefined}
-									onMouseDown={(e) => e.preventDefault()}
+									onMouseDown={handleAuxKeyPointerDown}
 									onClick={() => {
 										if (k.mod) {
 											const mod = k.mod;
