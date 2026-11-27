@@ -614,6 +614,7 @@ export class UniversalSession implements DispatchSession {
 			this.currentModel = (opts.driver as any).currentModel ?? "default";
 		}
 		const savedModel =
+			opts.stateStore?.getNewChatModel(this.engine) ??
 			opts.stateStore?.getProjectModel(opts.clientId, opts.cwd, this.engine) ??
 			opts.stateStore?.getDefaultModel(this.engine);
 		if (savedModel) {
@@ -820,6 +821,15 @@ export class UniversalSession implements DispatchSession {
 		}
 		if (this.driver.id === "dsh") return "deepseek/deepseek-v4-flash";
 		return "default";
+	}
+
+	/** 获取全局按引擎记忆的「上次新建会话模型」，未记录时回退到项目/全局默认模型 */
+	private resolveNewChatModel(): string {
+		const saved = this.stateStore?.getNewChatModel(this.engine);
+		if (saved && saved.trim()) {
+			return this.normalizeModelForCurrentDriver(saved);
+		}
+		return this.resolveProjectDefaultModel();
 	}
 
 	private resolveModelInfoById(modelId: string): {
@@ -1115,7 +1125,7 @@ export class UniversalSession implements DispatchSession {
 		const viewedModelId = peerLive?.model
 			? peerLive.model
 			: viewingOtherDuringBgTurn
-				? convModelId || this.resolveProjectDefaultModel()
+				? convModelId || (conv.messages.length === 0 ? this.resolveNewChatModel() : this.resolveProjectDefaultModel())
 				: this.currentModel;
 		const curModel =
 			viewedModelId && viewedModelId !== this.currentModel
@@ -3480,7 +3490,7 @@ export class UniversalSession implements DispatchSession {
 			this.pendingModelRestoreConvId = newConv.id;
 		} else {
 			this.pendingModelRestoreConvId = null;
-			const defaultModel = this.resolveProjectDefaultModel();
+			const defaultModel = this.resolveNewChatModel();
 			if (defaultModel && defaultModel !== this.currentModel) {
 				this.currentModel = defaultModel;
 				void Promise.resolve(this.driver.setModel?.(defaultModel)).catch(() => {});
@@ -3706,7 +3716,7 @@ export class UniversalSession implements DispatchSession {
 			if (!this.isStreaming) {
 				this.pendingResumeConvId = null;
 				this.pendingModelRestoreConvId = null;
-				const defaultModel = this.resolveProjectDefaultModel();
+				const defaultModel = this.resolveNewChatModel();
 				if (defaultModel && defaultModel !== this.currentModel) {
 					this.currentModel = defaultModel;
 					if (this.driver.setModel) {
@@ -3756,7 +3766,8 @@ export class UniversalSession implements DispatchSession {
 	): Promise<void> {
 		if (!conv) return;
 		const rawConvModel = this.resolveConversationModelId(conv);
-		const rawTarget = rawConvModel || this.resolveProjectDefaultModel();
+		const rawTarget =
+			rawConvModel || (conv.messages.length === 0 ? this.resolveNewChatModel() : this.resolveProjectDefaultModel());
 		if (!rawTarget) return;
 		const targetModel = this.normalizeModelForCurrentDriver(rawTarget);
 		if (!targetModel) return;
@@ -5050,6 +5061,13 @@ export class UniversalSession implements DispatchSession {
 		this.currentModel = modelId;
 		if (this.stateStore) {
 			this.stateStore.saveProjectModel(this.clientId, this.cwd, modelId, this.engine);
+			// 仅在用户主动操作且当前处于尚未发消息的新建空白会话时，才更新「上次新建会话模型」
+			if (
+				!opts?.silent &&
+				(!this.activeConv || (this.activeConv.messages.length === 0 && !this.isConvStreaming(this.activeConv.id)))
+			) {
+				this.stateStore.saveNewChatModel(modelId, this.engine);
+			}
 		}
 		if (this.driver.setModel) {
 			await this.driver.setModel(modelId);
@@ -5203,6 +5221,7 @@ export class UniversalSession implements DispatchSession {
 			}
 
 			const savedModel =
+				this.stateStore?.getNewChatModel(this.engine) ??
 				this.stateStore?.getProjectModel(this.clientId, path, this.engine) ??
 				this.stateStore?.getDefaultModel(this.engine);
 			// 切项目前先记录当前已确认的模型，静默同步目标项目模型，避免弹出过时提示并保留跨项目切会话的精确提示

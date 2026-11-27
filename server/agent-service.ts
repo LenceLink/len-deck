@@ -13384,6 +13384,19 @@ export class ClientSession {
 		const displaced = this.displaceActive();
 		const prevModel = this.conv.session.agent.state.model ?? null;
 		const prevThinking = this.conv.session.thinkingLevel ?? null;
+		const rememberedNewChatId = !botChat ? this.stateStore?.getNewChatModel("pi") : undefined;
+		let preferredNewChatModel: typeof prevModel | undefined;
+		if (rememberedNewChatId) {
+			const slash = rememberedNewChatId.indexOf("/");
+			if (slash > 0 && slash < rememberedNewChatId.length - 1) {
+				preferredNewChatModel =
+					this.runtime.services.modelRuntime.getModel(
+						rememberedNewChatId.slice(0, slash),
+						rememberedNewChatId.slice(slash + 1),
+					) ?? undefined;
+			}
+		}
+		const baseModel = preferredNewChatModel ?? prevModel;
 		let ready = false;
 		try {
 			const conversationId = this.nextConversationId();
@@ -13419,7 +13432,7 @@ export class ClientSession {
 					terminals,
 					undefined,
 					conversationId,
-					prevModel ?? undefined,
+					baseModel ?? undefined,
 					botChat ? undefined : _preset,
 				),
 				{
@@ -13455,12 +13468,12 @@ export class ClientSession {
 			await this.bindSession();
 			this.invalidateSessionInfos();
 			let modelRestored = !!this.session.model;
-			if (!modelRestored && prevModel && this.sharedModelRuntime) {
+			if (!modelRestored && baseModel && this.sharedModelRuntime) {
 				try {
-					const p = (prevModel as unknown as { provider: string }).provider;
-					const mid = `${p}/${(prevModel as unknown as { id: string }).id}`;
+					const p = (baseModel as unknown as { provider: string }).provider;
+					const mid = `${p}/${(baseModel as unknown as { id: string }).id}`;
 					await this.restoreKeyForModel(mid, this.cwd);
-					await this.applySessionModel(this.session, prevModel);
+					await this.applySessionModel(this.session, baseModel);
 					modelRestored = true;
 				} catch {}
 			}
@@ -17510,7 +17523,14 @@ export class ClientSession {
 			await this.restoreKeyForModel(modelId, conv.cwd);
 			if (this.convs.get(conv.id) !== conv) return;
 			await this.applySessionModel(conv.session, model);
-			if (conv === this.conv) this.rememberProjectModel(modelId);
+			if (conv === this.conv) {
+				this.rememberProjectModel(modelId);
+				try {
+					if (!this.botExecution && !conv.botId && conv.session.getSessionStats().totalMessages === 0) {
+						this.stateStore.saveNewChatModel(modelId, "pi");
+					}
+				} catch {}
+			}
 			if (conv === this.conv) this.notifyPluginModelChange();
 		} catch (err) {
 			this.emit({

@@ -1819,10 +1819,17 @@ export class DshClientSession {
 			return false;
 		}
 		const prevModel = this.model;
+		const rememberedNewChatId = this.stateStore?.getNewChatModel("dsh");
 		active.listed = this.shouldRetainDshConversation(active);
 		const conv = this.addConversation(`chat-${randomUUID().slice(0, 12)}`, this.cwd, false, preset);
 		this.activeId = conv.id;
 		this.model = prevModel;
+		if (rememberedNewChatId) {
+			const meta = this.resolveModelMeta(rememberedNewChatId);
+			if (meta.known && (meta.bareModelId !== this.model || meta.targetProvider !== this.modelProvider)) {
+				await this.setModel(rememberedNewChatId);
+			}
+		}
 		this.emitConversations();
 		this.emitGoalStatus();
 		this.pushTerminals();
@@ -3643,6 +3650,9 @@ export class DshClientSession {
 		this.modelDisplayName = meta?.name ?? bareModelId;
 		this.modelVision = meta?.vision ?? false;
 		this.stateStore?.saveProjectModel(this.clientId, this.cwd, modelId, "dsh");
+		if (this.conv.messages.length === 0) {
+			this.stateStore?.saveNewChatModel(modelId, "dsh");
+		}
 
 		try {
 			await this.runtime.restart(bareModelId, targetProvider);

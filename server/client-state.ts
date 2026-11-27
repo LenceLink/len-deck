@@ -1000,6 +1000,7 @@ export interface ClientState {
 	engineProjectModels?: Record<string, Record<string, string>>;
 	defaultModel?: string;
 	defaultModels?: Record<string, string>;
+	newChatModels?: Record<string, string>;
 	defaultProviderKeys?: Record<string, string>;
 	markers?: MarkerSettings;
 	pinnedSessions?: Record<string, string[]>;
@@ -2066,6 +2067,24 @@ export class ClientStateStore {
 		if (!state) return;
 		delete state.defaultModel;
 		delete state.defaultProviderKeys;
+		this.save();
+	}
+
+	/** 读取全局按引擎记忆的「上次新建会话模型」（与历史会话/项目模型隔离） */
+	getNewChatModel(engine?: string): string | undefined {
+		const eng = engine?.trim() || "pi";
+		const globalSettings = this.load()[ClientStateStore.GLOBAL_SETTINGS_KEY];
+		return globalSettings?.newChatModels?.[eng];
+	}
+
+	/** 保存全局按引擎记忆的「上次新建会话模型」 */
+	saveNewChatModel(modelId: string, engine?: string): void {
+		const eng = engine?.trim() || "pi";
+		const trimmed = modelId.trim();
+		if (!trimmed) return;
+		const all = this.load();
+		const state = (all[ClientStateStore.GLOBAL_SETTINGS_KEY] ??= { projects: [] });
+		(state.newChatModels ??= {})[eng] = trimmed;
 		this.save();
 	}
 
