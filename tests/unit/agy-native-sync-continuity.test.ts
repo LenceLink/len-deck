@@ -475,4 +475,112 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 			await new Promise<void>((resolve) => srv.close(() => resolve()));
 		}
 	});
+
+	it("dispatchSessionUpdate 在工具转后台中间输出后、首片正文前捕获 PreInvocation，且不在正文流式输出中途插队劈裂文本", () => {
+		const convId = "conv-hook-streaming-order";
+		writeTranscript(tempHome, convId, []);
+		const transcriptPath = join(
+			tempHome,
+			".gemini",
+			"antigravity-cli",
+			"brain",
+			convId,
+			".system_generated",
+			"logs",
+			"transcript.jsonl",
+		);
+		const trace: string[] = [];
+		const driver = new AgyAcpDriver({ cwd: tempHome });
+		const turn: any = {
+			sessionId: convId,
+			aborted: false,
+			completed: false,
+			hadText: false,
+			inTextBlock: false,
+			seenToolStarts: new Set<string>(),
+			seenToolEnds: new Set<string>(),
+			pendingToolOutputs: new Map<string, string>(),
+			transcriptPath,
+			transcriptOffset: 0,
+			pendingHookCheck: false,
+			seenHookSteps: new Set<number>(),
+			sink: {
+				onThinkingDelta: (t: string) => trace.push(`think:${t}`),
+				onTextDelta: (t: string) => trace.push(`text:${t}`),
+				onToolStart: (id: string, name: string) => trace.push(`toolStart:${name}:${id}`),
+				onToolUpdate: (id: string, delta: string) => trace.push(`toolUpdate:${id}:${delta}`),
+				onToolEnd: (id: string) => trace.push(`toolEnd:${id}`),
+				onTurnComplete: () => {},
+				onError: () => {},
+			},
+		};
+
+		// 1) 发起工具调用并转入后台（非终态 tool_call_update）
+		driver.dispatchSessionUpdate({ sessionUpdate: "tool_call", toolCallId: "cmd-1", name: "run_command" } as any, turn);
+		driver.dispatchSessionUpdate(
+			{
+				sessionUpdate: "tool_call_update",
+				toolCallId: "cmd-1",
+				status: "in_progress",
+				rawOutput: { output: "Tool is running as a background task" },
+			} as any,
+			turn,
+		);
+		// 转后台后写入 PreInvocation Hook
+		appendFileSync(
+			transcriptPath,
+			JSON.stringify({
+				step_index: 213,
+				source: "SYSTEM_SDK",
+				type: "SYSTEM_MESSAGE",
+				content:
+					"<SYSTEM_MESSAGE>\nThe following system message was injected by a PreInvocation hook:\n【进度提醒】测试\n</SYSTEM_MESSAGE>",
+				created_at: "2026-11-28T05:38:15Z",
+			}) + "\n",
+			"utf-8",
+		);
+		// 2) 进入正文输出：应先发出 agy-hook-tc-213，再输出两段正文
+		driver.dispatchSessionUpdate(
+			{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "前半句 " } } as any,
+			turn,
+		);
+
+		// 3) 模拟前序工具在正文吐字中途才异步 completed，且 transcript 新增另一条 Hook
+		driver.dispatchSessionUpdate(
+			{ sessionUpdate: "tool_call_update", toolCallId: "cmd-1", status: "completed", rawOutput: { output: "done" } } as any,
+			turn,
+		);
+		appendFileSync(
+			transcriptPath,
+			JSON.stringify({
+				step_index: 215,
+				source: "SYSTEM_SDK",
+				type: "SYSTEM_MESSAGE",
+				content:
+					"<SYSTEM_MESSAGE>\nThe following system message was injected by a PreInvocation hook:\n【进度提醒】第二条\n</SYSTEM_MESSAGE>",
+				created_at: "2026-11-28T05:38:17Z",
+			}) + "\n",
+			"utf-8",
+		);
+		// 继续吐第二片正文：绝不能把 agy-hook-tc-215 插在“前半句 ”和“后半句”之间
+		driver.dispatchSessionUpdate(
+			{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "后半句" } } as any,
+			turn,
+		);
+		// 4) 下一步工具开始前才释放 agy-hook-tc-215
+		driver.dispatchSessionUpdate({ sessionUpdate: "tool_call", toolCallId: "cmd-2", name: "run_command" } as any, turn);
+
+		expect(trace).toEqual([
+			"toolStart:run_command:cmd-1",
+			"toolUpdate:cmd-1:Tool is running as a background task",
+			"toolStart:hook:agy-hook-tc-213",
+			"toolEnd:agy-hook-tc-213",
+			"text:前半句 ",
+			"toolEnd:cmd-1",
+			"text:后半句",
+			"toolStart:hook:agy-hook-tc-215",
+			"toolEnd:agy-hook-tc-215",
+			"toolStart:run_command:cmd-2",
+		]);
+	});
 });

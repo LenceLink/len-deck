@@ -205,6 +205,7 @@ interface AcpActiveTurn {
 	aborted: boolean;
 	completed: boolean;
 	hadText: boolean;
+	inTextBlock?: boolean;
 	contextTokens?: number;
 	contextWindow?: number;
 	promptRpcId?: number;
@@ -1706,15 +1707,27 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		if (!sink) return;
 		const kind = String(update.sessionUpdate ?? "");
 
-		// 在新一轮思考/正文/工具调用开始前顺手检查一次 Hook 注入，确保顺序排在下一步之前
+		// 在新一轮思考/正文首片/工具调用开始前检查 Hook 注入，避免在流式正文块中途插队割裂文本
 		if (
 			turn.pendingHookCheck &&
-			(kind === "agent_thought_chunk" || kind === "agent_message_chunk" || kind === "tool_call")
+			(kind === "agent_thought_chunk" ||
+				kind === "tool_call" ||
+				(kind === "agent_message_chunk" && !turn.inTextBlock))
 		) {
-			flushPendingAgyHookEvents(turn);
+			const emitted = flushPendingAgyHookEvents(turn);
+			// 思考阶段若尚未检测到新落盘内容，保留待检标记以便后续首片正文/工具前再补扫一次
+			if (emitted === 0 && kind === "agent_thought_chunk" && turn.transcriptPath) {
+				try {
+					const size = statSync(turn.transcriptPath).size;
+					if (size <= (turn.transcriptOffset ?? 0)) {
+						turn.pendingHookCheck = true;
+					}
+				} catch {}
+			}
 		}
 
 		if (kind === "agent_thought_chunk") {
+			turn.inTextBlock = false;
 			const text = !Array.isArray(update.content) ? update.content?.text : undefined;
 			if (typeof text === "string" && text.length > 0) {
 				sink.onThinkingDelta(text);
@@ -1726,6 +1739,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			const text = !Array.isArray(update.content) ? update.content?.text : undefined;
 			if (typeof text === "string" && text.length > 0) {
 				turn.hadText = true;
+				turn.inTextBlock = true;
 				sink.onTextDelta(text);
 			}
 			return;
@@ -1744,6 +1758,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		}
 
 		if (kind === "tool_call") {
+			turn.inTextBlock = false;
 			const callId = String(update.toolCallId ?? `acp_call_${Date.now()}`);
 			const toolName = String(update.name ?? update.title ?? "tool");
 			const args = update.args ?? update.rawInput ?? {};
@@ -1776,6 +1791,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 							: partial;
 						if (delta) {
 							sink.onToolUpdate?.(callId, delta);
+							// 工具转后台或产生中间输出后可能紧跟 PreInvocation，标记待检 Hook
+							turn.pendingHookCheck = true;
 						}
 					}
 				}
@@ -1970,6 +1987,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				aborted: false,
 				completed: false,
 				hadText: false,
+				inTextBlock: false,
 				contextTokens: 0,
 				contextWindow: 0,
 				seenToolStarts: new Set(),
