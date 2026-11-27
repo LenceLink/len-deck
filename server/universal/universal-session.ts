@@ -3494,6 +3494,11 @@ export class UniversalSession implements DispatchSession {
 			if (defaultModel && defaultModel !== this.currentModel) {
 				this.currentModel = defaultModel;
 				void Promise.resolve(this.driver.setModel?.(defaultModel)).catch(() => {});
+				this.lastAnnouncedModel = defaultModel;
+				const info = this.resolveCurrentModelInfo();
+				this.emitNotice("info", `已切换到模型：${info.name}`, `Switched to model: ${info.name}`);
+			} else {
+				this.lastAnnouncedModel = this.currentModel;
 			}
 		}
 		// 延迟到首次发送消息再落盘并写入会话目录，避免仅点「新建会话」就在左侧留下空「新对话」
@@ -3722,8 +3727,12 @@ export class UniversalSession implements DispatchSession {
 					if (this.driver.setModel) {
 						await this.driver.setModel(defaultModel).catch(() => {});
 					}
+					this.lastAnnouncedModel = defaultModel;
+					const info = this.resolveCurrentModelInfo();
+					this.emitNotice("info", `已切换到模型：${info.name}`, `Switched to model: ${info.name}`);
+				} else {
+					this.lastAnnouncedModel = this.currentModel;
 				}
-				this.lastAnnouncedModel = this.currentModel;
 			}
 			return;
 		}
