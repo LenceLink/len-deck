@@ -61,6 +61,14 @@ export function PlanBoard({ plan, hidePlanModeActions = false }: PlanBoardProps)
 		}
 	};
 
+	/** 非计划模式（如 agy update_steps 临时进度看板）直接关闭，无需确认弹窗 */
+	const handleDismissPlan = () => {
+		appSend({
+			type: "plan_update",
+			steps: [],
+		});
+	};
+
 	const handleImplement = () => {
 		appSend({ type: "set_plan_mode", enabled: false });
 		appSend({ type: "prompt", text: t("planImplementRequest") });
@@ -280,6 +288,21 @@ export function PlanBoard({ plan, hidePlanModeActions = false }: PlanBoardProps)
 							}}
 						>
 							<FiTrash2 />
+						</button>
+					)}
+
+					{hidePlanModeActions && (
+						<button
+							type="button"
+							className="plan-board-iconbtn"
+							title={t("close")}
+							aria-label={t("close")}
+							onClick={(e) => {
+								e.stopPropagation();
+								handleDismissPlan();
+							}}
+						>
+							<FiX />
 						</button>
 					)}
 

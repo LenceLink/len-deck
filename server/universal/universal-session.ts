@@ -232,6 +232,8 @@ export class UniversalSession implements DispatchSession {
 		turnDiffCapture?: TurnDiffCaptureState | null;
 		userMessageId?: string;
 		userPreview?: string;
+		/** 本轮是否调用过 update_steps（用于回合结束时清理跨轮僵尸任务看板） */
+		planTouched?: boolean;
 	} | null = null;
 	/** 跨项目切换时暂存的后台运行中轮次（key = normalizePathKey(cwd)），切回原项目时可无缝续上实时流 */
 	// 后台运行中的会话轮次表（按 conv.id 索引），支持同项目多会话及跨项目切换时保活不中断
@@ -344,6 +346,8 @@ export class UniversalSession implements DispatchSession {
 	private subagentHandoffs: SubagentHandoffRecord[] = [];
 	/** 按会话隔离保存 update_steps 同步过来的 PlanState，供现有 PlanBoard 展示 */
 	private convPlans = new Map<string, PlanState>();
+	/** 按会话隔离管理“全部 done 后延迟清空看板”的定时器，防止旧定时器误删新计划 */
+	private convPlanClearTimers = new Map<string, NodeJS.Timeout>();
 	/** 追踪 agy 运行中的后台任务，通过 BgServerTracker 暴露给现有 BgTasksModal */
 	private agyBgTasks = new Map<string, BgServer>();
 	/** 临时记录进行中 toolCall 的元数据，供 onToolEnd 识别 agy 后台任务 */
@@ -1497,6 +1501,7 @@ export class UniversalSession implements DispatchSession {
 			turnDiffCapture: null as TurnDiffCaptureState | null,
 			userMessageId: undefined as string | undefined,
 			userPreview: undefined as string | undefined,
+			planTouched: false,
 		};
 		if (isBgStart) {
 			this.bgTurns.set(conv.id, turn);
@@ -1718,24 +1723,13 @@ export class UniversalSession implements DispatchSession {
 							activeStepId: active?.id ?? null,
 							updatedAt: Date.now(),
 						};
+						turn.planTouched = true;
+						this.clearPlanClearTimer(conv.id);
 						this.convPlans.set(conv.id, plan);
-						if (isForeground()) {
-							this.send({ type: "plan_updated", conversationId: conv.id, plan });
-						}
+						this.emitPlanUpdated(conv.id, plan, turn.cwd);
 						// 全部步骤已完成时，延迟 1.5s 自动收起清空，避免后续还有后台任务时一直挂在输入框上方
 						if (steps.length > 0 && steps.every((s) => s.status === "done")) {
-							const clearConvId = conv.id;
-							const clearTimer = setTimeout(() => {
-								if (this.disposed) return;
-								const cur = this.convPlans.get(clearConvId);
-								if (cur && cur.steps.length > 0 && cur.steps.every((s) => s.status === "done")) {
-									this.convPlans.delete(clearConvId);
-									if (this.activeConvId === clearConvId) {
-										this.send({ type: "plan_updated", conversationId: clearConvId, plan: null });
-									}
-								}
-							}, 1500);
-							clearTimer.unref?.();
+							this.scheduleAutoClearPlan(conv.id, turn.cwd);
 						}
 					}
 					this.markFirstToken(turn, conv, Date.now());
@@ -2484,12 +2478,15 @@ export class UniversalSession implements DispatchSession {
 		finishTurnTiming(conv);
 		// 本轮结束时同步刷新一次后台任务列表，确保已完成的 agy 后台任务自动从输入框上方状态条消失
 		this.bg.push();
-		// 本轮结束时，若进度看板已全部完成（全部为 done），自动关闭看板
+		// 本轮结束时，若进度看板已全部完成，或跨轮未被更新且无运行中后台任务，自动关闭看板
 		const currentPlan = this.convPlans.get(conv.id);
-		if (currentPlan && currentPlan.steps.length > 0 && currentPlan.steps.every((s) => s.status === "done")) {
-			this.convPlans.delete(conv.id);
-			if (conv.id === this.activeConvId) {
-				this.send({ type: "plan_updated", conversationId: conv.id, plan: null });
+		if (currentPlan) {
+			const allDone = currentPlan.steps.length > 0 && currentPlan.steps.every((s) => s.status === "done");
+			const staleAcrossTurn = !turn.planTouched && !this.hasRunningBgTaskForConv(conv);
+			if (allDone || staleAcrossTurn) {
+				this.clearPlanClearTimer(conv.id);
+				this.convPlans.delete(conv.id);
+				this.emitPlanUpdated(conv.id, null, turn.cwd);
 			}
 		}
 		const convEngine = conv.engine || this.engine || turnDriver.id;
@@ -4985,24 +4982,68 @@ export class UniversalSession implements DispatchSession {
 		return [...merged.values()];
 	}
 
+	private clearPlanClearTimer(convId: string): void {
+		const timer = this.convPlanClearTimers.get(convId);
+		if (timer) {
+			clearTimeout(timer);
+			this.convPlanClearTimers.delete(convId);
+		}
+	}
+
+	private emitPlanUpdated(convId: string, plan: PlanState | null, cwd?: string): void {
+		const msg: ServerMessage = { type: "plan_updated", conversationId: convId, plan };
+		if (convId === this.activeConvId) {
+			this.send(msg);
+		}
+		this.broadcastPeerDelta?.(cwd || this.cwd, convId, msg);
+	}
+
+	private scheduleAutoClearPlan(convId: string, cwd?: string): void {
+		this.clearPlanClearTimer(convId);
+		const timer = setTimeout(() => {
+			this.convPlanClearTimers.delete(convId);
+			if (this.disposed) return;
+			const cur = this.convPlans.get(convId);
+			if (cur && cur.steps.length > 0 && cur.steps.every((s) => s.status === "done")) {
+				this.convPlans.delete(convId);
+				this.emitPlanUpdated(convId, null, cwd);
+			}
+		}, 1500);
+		timer.unref?.();
+		this.convPlanClearTimers.set(convId, timer);
+	}
+
+	private hasRunningBgTaskForConv(conv: UniversalConversation): boolean {
+		for (const [taskId, item] of this.agyBgTasks.entries()) {
+			if (item.origin === conv.id) return true;
+			if (conv.driverSessionId && taskId.startsWith(`${conv.driverSessionId}/task-`)) return true;
+		}
+		return false;
+	}
+
 	updatePlan(steps: PlanStep[], activeStepId?: string | null, conversationId?: string): void {
 		const targetConvId = conversationId || this.activeConvId;
 		if (!targetConvId) return;
+		this.clearPlanClearTimer(targetConvId);
 		if (!Array.isArray(steps) || steps.length === 0) {
 			this.convPlans.delete(targetConvId);
-			if (targetConvId === this.activeConvId) {
-				this.send({ type: "plan_updated", conversationId: targetConvId, plan: null });
-			}
+			this.emitPlanUpdated(targetConvId, null);
 			return;
 		}
+		// 仅保留仍处于 in_progress 的 activeStepId，避免步骤已完成后仍高亮边框
+		const validActiveId =
+			activeStepId && steps.some((s) => s.id === activeStepId && s.status === "in_progress")
+				? activeStepId
+				: (steps.find((s) => s.status === "in_progress")?.id ?? null);
 		const plan: PlanState = {
 			steps,
-			activeStepId: activeStepId ?? steps.find((s) => s.status === "in_progress")?.id ?? null,
+			activeStepId: validActiveId,
 			updatedAt: Date.now(),
 		};
 		this.convPlans.set(targetConvId, plan);
-		if (targetConvId === this.activeConvId) {
-			this.send({ type: "plan_updated", conversationId: targetConvId, plan });
+		this.emitPlanUpdated(targetConvId, plan);
+		if (steps.every((s) => s.status === "done")) {
+			this.scheduleAutoClearPlan(targetConvId);
 		}
 	}
 
@@ -5012,7 +5053,13 @@ export class UniversalSession implements DispatchSession {
 		const existing = this.convPlans.get(targetConvId);
 		if (!existing) return;
 		const nextSteps = existing.steps.map((s) => (s.id === stepId ? { ...s, ...patch } : s));
-		this.updatePlan(nextSteps, existing.activeStepId, targetConvId);
+		const nextActiveId =
+			patch.status === "in_progress"
+				? stepId
+				: existing.activeStepId === stepId && patch.status
+					? null
+					: existing.activeStepId;
+		this.updatePlan(nextSteps, nextActiveId, targetConvId);
 	}
 
 	setBackgroundKeep(port: number, keep: boolean): boolean {
@@ -7343,6 +7390,10 @@ export class UniversalSession implements DispatchSession {
 			clearTimeout(this.snapshotTimer);
 			this.snapshotTimer = null;
 		}
+		for (const timer of this.convPlanClearTimers.values()) {
+			clearTimeout(timer);
+		}
+		this.convPlanClearTimers.clear();
 		for (const bgTurn of this.bgTurns.values()) {
 			this.clearTurnSteeringTimers(bgTurn);
 			try {
