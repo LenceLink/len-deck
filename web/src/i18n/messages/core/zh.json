@@ -804,6 +804,7 @@
 	"fileLines": "{n} 行",
 	"selectAll": "全选",
 	"clearSelection": "清除",
+	"copySelected": "复制选中",
 	"addToChat": "添加到对话",
 	"addedToChat": "已添加",
 	"previewTruncated": "⚠ 文件过大，仅预览前 1MB",

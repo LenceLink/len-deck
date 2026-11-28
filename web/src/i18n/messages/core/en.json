@@ -804,6 +804,7 @@
 	"fileLines": "{n} lines",
 	"selectAll": "Select all",
 	"clearSelection": "Clear",
+	"copySelected": "Copy selected",
 	"addToChat": "Add to chat",
 	"addedToChat": "Added",
 	"previewTruncated": "⚠ File too large — previewing the first 1MB",

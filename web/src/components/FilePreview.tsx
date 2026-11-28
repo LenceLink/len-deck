@@ -82,6 +82,7 @@ export function FilePreview({
 	const [sel, setSel] = useState<Range | null>(null);
 	const [dragging, setDragging] = useState(false);
 	const [added, setAdded] = useState(false);
+	const [copied, setCopied] = useState(false);
 	const [editing, setEditing] = useState(false);
 	const [draft, setDraft] = useState("");
 	const [markdownPreview, setMarkdownPreview] = useState(true);
@@ -95,6 +96,7 @@ export function FilePreview({
 	const codeContainerRef = useRef<HTMLDivElement | null>(null);
 	const initialScrollKeyRef = useRef<string>("");
 	const addedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const [saving, setSaving] = useState(false);
 	const [saveUnknown, setSaveUnknown] = useState(false);
 	const savingRef = useRef(false);
@@ -102,6 +104,7 @@ export function FilePreview({
 	useEffect(
 		() => () => {
 			if (addedTimer.current) clearTimeout(addedTimer.current);
+			if (copiedTimer.current) clearTimeout(copiedTimer.current);
 			if (saveTimer.current) clearTimeout(saveTimer.current);
 		},
 		[],
@@ -165,6 +168,13 @@ export function FilePreview({
 			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a" && !typing) {
 				e.preventDefault();
 				selectAll();
+			}
+			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "c" && !typing) {
+				const hasNativeSelection = Boolean(window.getSelection()?.toString());
+				if (!hasNativeSelection && sel && lines.length > 0 && !loaded?.binary) {
+					e.preventDefault();
+					void copySelectedLinesRef.current();
+				}
 			}
 		};
 		document.addEventListener("keydown", onKey);
@@ -235,6 +245,24 @@ export function FilePreview({
 		if (addedTimer.current) clearTimeout(addedTimer.current);
 		addedTimer.current = setTimeout(() => setAdded(false), 1400);
 	};
+
+	const copySelectedLines = async () => {
+		if (!sel || lines.length === 0 || loaded?.binary) return;
+		const startIdx = Math.max(0, sel.start - 1);
+		const endIdx = Math.min(lines.length, sel.end);
+		if (startIdx >= endIdx) return;
+		const text = lines.slice(startIdx, endIdx).join("\n");
+		try {
+			await navigator.clipboard.writeText(text);
+			setCopied(true);
+			if (copiedTimer.current) clearTimeout(copiedTimer.current);
+			copiedTimer.current = setTimeout(() => setCopied(false), 1400);
+		} catch (err) {
+			console.error("Failed to copy selected lines", err);
+		}
+	};
+	const copySelectedLinesRef = useRef(copySelectedLines);
+	copySelectedLinesRef.current = copySelectedLines;
 
 	const canEdit =
 		loaded !== null && loaded.kind === "text" && !loaded.binary && !loaded.truncated && !isOfficeFile(file.name);
@@ -777,6 +805,16 @@ export function FilePreview({
 									</button>
 									<button type="button" className="btn" disabled={!sel} onClick={() => setSel(null)}>
 										{t("clearSelection")}
+									</button>
+									<button
+										type="button"
+										className={`btn ${copied ? "copied" : ""}`}
+										disabled={!sel || isBinary}
+										onClick={copySelectedLines}
+										title="Ctrl+C / ⌘C"
+									>
+										{copied ? <FiCheck /> : null}
+										{copied ? t("copied") : t("copySelected")}
 									</button>
 									<button type="button" className="btn primary" disabled={!sel || isBinary} onClick={addToChat}>
 										{added ? <FiCheck /> : null}

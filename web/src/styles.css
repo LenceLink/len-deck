@@ -10477,16 +10477,20 @@
 		flex-direction: column;
 		gap: 8px;
 	}
-	.bg-task-run-card {
-		display: flex;
-		align-items: center;
-		gap: 12px;
-		padding: 11px 12px;
+	.bg-task-run-card-wrap {
 		border-radius: 12px;
 		background: var(--bgt-soft);
 		border: 1px solid var(--bgt-line);
+		overflow: hidden;
+	}
+	.bg-task-run-card {
+		display: flex;
+		align-items: flex-start;
+		gap: 10px;
+		padding: 11px 12px;
 	}
 	.bg-task-dot {
+		margin-top: 6px;
 		width: 8px;
 		height: 8px;
 		border-radius: 50%;
@@ -10507,12 +10511,111 @@
 		text-overflow: ellipsis;
 	}
 	.bg-task-run-sub {
-		margin-top: 1px;
+		margin-top: 2px;
 		font-size: calc(12px * var(--ui-font-scale, 1));
 		color: var(--text-dim);
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+	.bg-task-run-cmd-row {
+		display: flex;
+		align-items: flex-start;
+		gap: 6px;
+		margin-top: 6px;
+	}
+	.bg-task-run-cmd {
+		flex: 1;
+		min-width: 0;
+		font-family: var(--font-mono, ui-monospace, monospace);
+		font-size: calc(11.5px * var(--ui-font-scale, 1));
+		line-height: 1.45;
+		color: var(--text-muted, var(--text-dim));
+		background: color-mix(in srgb, var(--bg, #000) 28%, transparent);
+		border: 1px solid var(--bgt-line);
+		border-radius: 6px;
+		padding: 4px 7px;
+		cursor: pointer;
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+		word-break: break-all;
+	}
+	.bg-task-run-cmd.expanded {
+		display: block;
+		white-space: pre-wrap;
+		max-height: 180px;
+		overflow-y: auto;
+	}
+	.bg-task-mini-btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 24px;
+		height: 24px;
+		border-radius: 6px;
+		border: 1px solid var(--bgt-line);
+		background: transparent;
+		color: var(--text-dim);
+		cursor: pointer;
+		flex: 0 0 auto;
+	}
+	.bg-task-mini-btn:hover {
+		color: var(--text);
+		background: color-mix(in srgb, var(--text) 8%, transparent);
+	}
+	.bg-task-chip-btn {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		height: 28px;
+		padding: 0 9px;
+		border-radius: 8px;
+		border: 1px solid var(--bgt-line);
+		background: transparent;
+		color: var(--text-dim);
+		font-size: calc(12px * var(--ui-font-scale, 1));
+		cursor: pointer;
+	}
+	.bg-task-chip-btn:hover,
+	.bg-task-chip-btn.active {
+		color: var(--text);
+		border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+		background: color-mix(in srgb, var(--accent) 12%, transparent);
+	}
+	.bg-task-log-panel {
+		border-top: 1px solid var(--bgt-line);
+		padding: 8px 12px 10px;
+		background: color-mix(in srgb, var(--bg, #000) 22%, transparent);
+	}
+	.bg-task-log-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		font-size: calc(11.5px * var(--ui-font-scale, 1));
+		color: var(--text-dim);
+		margin-bottom: 6px;
+	}
+	.bg-task-log-pre {
+		margin: 0;
+		font-family: var(--font-mono, ui-monospace, monospace);
+		font-size: calc(11px * var(--ui-font-scale, 1));
+		line-height: 1.45;
+		color: var(--text);
+		white-space: pre-wrap;
+		word-break: break-all;
+		max-height: 220px;
+		overflow-y: auto;
+		background: color-mix(in srgb, var(--bg, #000) 40%, transparent);
+		border: 1px solid var(--bgt-line);
+		border-radius: 8px;
+		padding: 8px;
+	}
+	.bg-task-log-empty {
+		font-size: calc(12px * var(--ui-font-scale, 1));
+		color: var(--text-dim);
+		padding: 6px 0;
 	}
 	.bg-task-run-actions {
 		display: flex;
@@ -29320,6 +29423,11 @@
 		display: inline-flex;
 		align-items: center;
 		gap: 5px;
+	}
+
+	.fp-actions .btn.copied {
+		color: var(--green);
+		border-color: var(--green);
 	}
 
 	@media (max-width: 768px) {
