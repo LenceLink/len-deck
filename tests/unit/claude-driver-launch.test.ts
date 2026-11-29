@@ -18,7 +18,12 @@ vi.mock("../../server/engine-cli.js", () => ({
 	resolveEngineCliLaunch: launchMock,
 	probeEngineCliVersion: probeMock,
 }));
-import { ClaudeCodeDriver, probeClaudeCode } from "../../server/universal/drivers/claude-code.js";
+import {
+	ClaudeCodeDriver,
+	currentClaudePermissionMode,
+	probeClaudeCode,
+	setClaudePermissionMode,
+} from "../../server/universal/drivers/claude-code.js";
 
 let workspace = "";
 let agentDir = "";
@@ -494,5 +499,45 @@ describe("Claude Code session fork", () => {
 	it("returns empty string when there is no session id", async () => {
 		const { driver } = setup();
 		await expect(driver.forkSession("")).resolves.toBe("");
+	});
+});
+
+describe("setClaudePermissionMode 跨引擎非法值校验", () => {
+	afterEach(() => {
+		setClaudePermissionMode(null);
+		delete process.env.PI_WEB_CLAUDE_PERMISSION_MODE;
+	});
+
+	it("启动恢复跨引擎非法值时被忽略，回落默认值（修复 UI 显示与生效值不一致）", () => {
+		setClaudePermissionMode(null);
+		expect(currentClaudePermissionMode()).toBe("bypassPermissions");
+
+		// autoPick / fullAccess 来自 codebuddy-acp，claude-code 不认识；恢复时必须忽略，回落默认
+		setClaudePermissionMode("autoPick");
+		expect(currentClaudePermissionMode()).toBe("bypassPermissions");
+		setClaudePermissionMode(null);
+		setClaudePermissionMode("fullAccess");
+		expect(currentClaudePermissionMode()).toBe("bypassPermissions");
+	});
+
+	it("合法值正常设置，非法值不污染已选的合法值", () => {
+		setClaudePermissionMode("manual");
+		expect(currentClaudePermissionMode()).toBe("manual");
+
+		setClaudePermissionMode("autoPick");
+		expect(currentClaudePermissionMode()).toBe("manual");
+	});
+
+	it("null 重置后回落到 env / 默认值", () => {
+		setClaudePermissionMode("plan");
+		expect(currentClaudePermissionMode()).toBe("plan");
+		setClaudePermissionMode(null);
+		expect(currentClaudePermissionMode()).toBe("bypassPermissions");
+
+		process.env.PI_WEB_CLAUDE_PERMISSION_MODE = "dontAsk";
+		expect(currentClaudePermissionMode()).toBe("dontAsk");
+		// 非法值忽略后应回落 env，而不是默认值
+		setClaudePermissionMode("autoPick");
+		expect(currentClaudePermissionMode()).toBe("dontAsk");
 	});
 });

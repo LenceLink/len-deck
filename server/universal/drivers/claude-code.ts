@@ -56,6 +56,10 @@ let permissionModeOverride: string | null = null;
 
 /** Set by the UI setting (process-wide, which matches the single global setting). */
 export function setClaudePermissionMode(mode: string | null): void {
+	// 权限模式是跨引擎共享的全局设置，可能带来自其它引擎的非法值（如 codebuddy 的 autoPick/fullAccess）。
+	// 非法值直接忽略，让 currentClaudePermissionMode() 回落到 env/默认值，避免 UI 显示与生效值不一致。
+	// null 用于重置为回落值，不做校验。
+	if (mode !== null && !(CLAUDE_PERMISSION_MODES as readonly string[]).includes(mode)) return;
 	permissionModeOverride = mode;
 }
 
