@@ -575,4 +575,42 @@ describe("CodeBuddy ACP 基于 bili samples 的逐步用量重建", () => {
 			globalThis.fetch = realFetch;
 		}
 	});
+
+	it("bili samples 带 acpTools 时显示真实工具名，缺失时保留序号标签", async () => {
+		const convId = `cb-label-test-${Date.now()}`;
+		const realFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url.includes("/__bili/cache-samples")) {
+				return new Response(
+					JSON.stringify({
+						samples: [
+							// 单轮组 tail，无工具名 → 保留「请求 #N」
+							{ seq: 1, at: 5000, input: 1200, cached: 1000, output: 100, captureId: "cap-x", captureRound: 1 },
+							// 中间轮带工具名 → 显示工具名
+							{ seq: 2, at: 6000, input: 1300, cached: 1100, output: 200, captureId: "cap-y", captureRound: 1, acpTools: ["compress"] },
+							// tail 带两个工具名 → 拼接显示
+							{ seq: 3, at: 6500, input: 1400, cached: 1200, output: 300, captureId: "cap-y", captureRound: 2, acpTools: ["acp_status", "compress"] },
+						],
+					}),
+					{ status: 200 },
+				);
+			}
+			return realFetch(input);
+		}) as typeof fetch;
+		try {
+			await prefetchBiliCacheSamples(convId, true);
+			const live = findCodebuddyTurnUsage(convId, 4000);
+			expect(live).not.toBeNull();
+			// 3 条：cap-x 单轮 tail、cap-y round1 中间轮、cap-y round2 tail
+			expect(live!.stepUsages).toHaveLength(3);
+			expect(live!.stepUsages[0]!.label).toBe("请求 #1");
+			expect(live!.stepUsages[1]!.label).toBe("compress");
+			expect(live!.stepUsages[1]!.source).toBe("bili");
+			expect(live!.stepUsages[2]!.label).toBe("acp_status + compress");
+			expect(live!.stepUsages[2]!.source).toBeUndefined();
+		} finally {
+			globalThis.fetch = realFetch;
+		}
+	});
 });
