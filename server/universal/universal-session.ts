@@ -32,6 +32,7 @@ import type {
 	SessionSearchResult,
 	UiMessage,
 	UiPendingQuestion,
+	UiToolApproval,
 	UiQuestion,
 	UiState,
 	UiSettingsState,
@@ -259,7 +260,7 @@ export class UniversalSession implements DispatchSession {
 	/** Engine permission requests awaiting a human answer: approval id -> request info. */
 	private readonly pendingApprovals = new Map<
 		string,
-		{ requestId: string; toolName: string; driver?: BaseAgentDriver }
+		{ requestId: string; toolName: string; driver?: BaseAgentDriver; approval: UiToolApproval }
 	>();
 	/** 引擎交互式提问挂起表（例如 ACP elicitation/create）：question id -> 请求上下文 */
 	private readonly pendingQuestions = new Map<
@@ -1179,6 +1180,9 @@ export class UniversalSession implements DispatchSession {
 			turnTiming: peerLive ? peerLive.turnTiming : (conv.turnTiming ?? null),
 			turnDiffs: peerLive ? (peerLive.turnDiffs ?? []) : (conv.turnDiffs ?? []),
 			pendingQuestion: peerLive ? (peerLive.pendingQuestion ?? null) : this.getPendingQuestionForConv(conv.id),
+			// 与原生 pi 引擎一致：把挂起审批写进快照，前端 snapshot 分支才能在其后重新收到弹窗
+			pendingApproval: this.getPendingApprovalForConv(conv.id),
+			pendingApprovals: this.getPendingApprovalsForConv(conv.id),
 			isEphemeral: Boolean(conv.isEphemeral),
 			draft: this.sessionDrafts.get(conv.id) ?? null,
 			model: {
@@ -1960,9 +1964,8 @@ export class UniversalSession implements DispatchSession {
 				},
 				// Engine permission request (Claude Code `can_use_tool`) -> reuse the same
 				// tool_approval_* messages the pi engine already drives the approval dialog with.
-				// NOTE: do NOT flushSnapshot() here — the frontend merges `approval` from
-				// `snapshot.pendingApproval`, which this session never sets, so a snapshot right
-				// after this message wipes the dialog before it can be shown.
+				// NOTE: 挂起的审批现在会写进 snapshot.pendingApproval/pendingApprovals，
+				// 所以随后任何一次 snapshot 都不会再把弹窗抹掉（旧实现不写快照，才会被抹）。
 				// An engine prompt has no durable rule store behind it, so the answer is always
 				// one-shot: "always allow for this conversation" would be a lie (scopeless).
 				supportsApproval: true,
@@ -3183,7 +3186,20 @@ export class UniversalSession implements DispatchSession {
 			);
 			return;
 		}
-		this.pendingApprovals.set(id, { requestId, toolName, driver });
+		const convId = opts?.conversationId ?? this.turnConvId ?? this.activeConvId;
+		const approval: UiToolApproval = {
+			id,
+			toolCallId: `tc-${requestId}`,
+			toolName,
+			params,
+			reason: opts?.reason ?? "",
+			reasonEn: opts?.reasonEn ?? "",
+			scopeless: true,
+			...(convId ? { conversationId: convId } : {}),
+			...(opts?.conversationTitle ? { conversationTitle: opts.conversationTitle } : {}),
+			...(opts?.suggestions ? { suggestions: opts.suggestions } : {}),
+		} as UiToolApproval;
+		this.pendingApprovals.set(id, { requestId, toolName, driver, approval });
 		const timeoutMs = unattendedApprovalTimeoutMs(this.clientId);
 		if (timeoutMs !== null) {
 			const timer = setTimeout(() => {
@@ -3193,6 +3209,7 @@ export class UniversalSession implements DispatchSession {
 				this.pendingApprovals.delete(id);
 				void (entry.driver ?? driver).respondApproval(entry.requestId, "deny", undefined, "unattended timeout");
 				this.send({ type: "tool_approval_resolved", id });
+				this.flushSnapshot();
 				this.emitNotice(
 					"warning",
 					`无人值守审批超时（${Math.round(timeoutMs / 1000)}s）：已拒绝工具 ${toolName}。`,
@@ -3202,20 +3219,7 @@ export class UniversalSession implements DispatchSession {
 			timer.unref?.();
 			this.approvalTimers.set(id, timer);
 		}
-		const convId = opts?.conversationId ?? this.turnConvId ?? undefined;
-		this.send({
-			type: "tool_approval_pending",
-			id,
-			toolCallId: `tc-${requestId}`,
-			toolName,
-			params,
-			reason: opts?.reason ?? "",
-			reasonEn: opts?.reasonEn ?? "",
-			scopeless: true,
-			...(opts?.conversationTitle ? { conversationTitle: opts.conversationTitle } : {}),
-			...(convId ? { conversationId: convId } : {}),
-			...(opts?.suggestions ? { suggestions: opts.suggestions } : {}),
-		});
+		this.send({ type: "tool_approval_pending", ...approval });
 	}
 
 	resolveToolApproval(
@@ -3232,6 +3236,7 @@ export class UniversalSession implements DispatchSession {
 		// A subagent prompt must be answered on the subagent own driver (its own CLI process).
 		void (entry.driver ?? this.driver).respondApproval(entry.requestId, decision, editedParams, reason);
 		this.send({ type: "tool_approval_resolved", id });
+		this.flushSnapshot();
 		return true;
 	}
 
@@ -3251,6 +3256,24 @@ export class UniversalSession implements DispatchSession {
 			this.send({ type: "tool_approval_resolved", id });
 		}
 		this.pendingApprovals.clear();
+		this.flushSnapshot();
+	}
+
+	/** 当前会话挂起的首个审批（快照恢复用：前端 approvals 会在每次 snapshot 时被覆盖） */
+	private getPendingApprovalForConv(convId: string): UiToolApproval | null {
+		for (const entry of this.pendingApprovals.values()) {
+			if (!entry.approval.conversationId || entry.approval.conversationId === convId) return entry.approval;
+		}
+		return null;
+	}
+
+	/** 当前会话所有挂起审批（多端同步与断线重连恢复） */
+	private getPendingApprovalsForConv(convId: string): UiToolApproval[] {
+		const list: UiToolApproval[] = [];
+		for (const entry of this.pendingApprovals.values()) {
+			if (!entry.approval.conversationId || entry.approval.conversationId === convId) list.push(entry.approval);
+		}
+		return list;
 	}
 
 	/** 获取指定会话当前挂起的首个交互式问卷（用于快照恢复与多端同步） */
