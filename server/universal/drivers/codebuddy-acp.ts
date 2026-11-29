@@ -771,13 +771,18 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 				if (sink?.supportsApproval === true && typeof sink.onApprovalRequest === "function") {
 					const requestId = `cbperm:${++this.permissionSeq}`;
 					this.pendingPermissions.set(requestId, { rpcId: msg.id, proc, options, toolName: toolName || "tool" });
-					const input = toolCall?._meta?.["codebuddy.ai/input"];
-					sink.onApprovalRequest(
-						requestId,
-						toolName || "tool",
-						input && typeof input === "object" ? (input as Record<string, unknown>) : {},
-						{ suggestions: options },
-					);
+					// CodeBuddy request_permission 实测把工具入参放在 toolCall.rawInput（而非 _meta["codebuddy.ai/input"]），
+					// 依次兼容 rawInput / input / args / _meta / 流式缓存，避免审批弹窗参数为空对象 {}
+					const callId = toolCall?.toolCallId || msg.params?.toolCallId || "";
+					const cachedArgs = callId ? turn?.pendingToolArgs?.get(callId) : undefined;
+					const raw =
+						toolCall?.rawInput ??
+						toolCall?.input ??
+						toolCall?.args ??
+						toolCall?._meta?.["codebuddy.ai/input"] ??
+						cachedArgs;
+					const paramsObj = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+					sink.onApprovalRequest(requestId, toolName || "tool", paramsObj, { suggestions: options });
 					return;
 				}
 				if (proc.stdin?.writable && allowOpt?.optionId) {
@@ -1582,7 +1587,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		} catch {
 			return null;
 		}
-		const userEntries: Array<{ id: string; text: string }> = [];
+		const userEntries: Array<{ id: string; text: string; cleanText: string }> = [];
 		for (const line of raw.split(/\r?\n/)) {
 			if (!line.trim()) continue;
 			try {
@@ -1603,7 +1608,9 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 				} else if (typeof obj.content === "string") {
 					text = obj.content.trim();
 				}
-				userEntries.push({ id: obj.id, text });
+				// CodeBuddy 会在带图片的用户消息中附加 <image_local_path>...</image_local_path>，比对前剥离以便匹配纯文本
+				const cleanText = text.replace(/<image_local_path>[\s\S]*?<\/image_local_path>/g, "").trim();
+				userEntries.push({ id: obj.id, text, cleanText });
 			} catch {
 				continue;
 			}
@@ -1611,12 +1618,35 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		if (userEntries.length === 0) return null;
 		const targetText = typeof options.messageText === "string" ? options.messageText.trim() : "";
 		if (targetText) {
+			const isExact = (u: { text: string; cleanText: string }) => u.cleanText === targetText || u.text === targetText;
+			const isFuzzy = (u: { text: string; cleanText: string }) =>
+				u.cleanText.length > 0 && (u.cleanText.includes(targetText) || targetText.includes(u.cleanText));
+
 			const idxMatch = userEntries[options.userTurnIndex];
-			if (idxMatch && (idxMatch.text === targetText || idxMatch.text.includes(targetText) || targetText.includes(idxMatch.text))) {
+			if (idxMatch && (isExact(idxMatch) || isFuzzy(idxMatch))) {
 				return idxMatch.id;
 			}
-			const exact = userEntries.find((u) => u.text === targetText);
-			if (exact) return exact.id;
+
+			// 索引错位或越界时，按与 userTurnIndex 距离最近的原则选取匹配项（优先精确匹配，其次包含匹配）
+			const pickNearest = (predicate: (u: { text: string; cleanText: string }) => boolean): string | null => {
+				let bestId: string | null = null;
+				let bestDist = Infinity;
+				for (let i = 0; i < userEntries.length; i++) {
+					const u = userEntries[i]!;
+					if (!predicate(u)) continue;
+					const dist = Math.abs(i - options.userTurnIndex);
+					if (dist <= bestDist) {
+						bestDist = dist;
+						bestId = u.id;
+					}
+				}
+				return bestId;
+			};
+
+			const exactId = pickNearest(isExact);
+			if (exactId) return exactId;
+			const fuzzyId = pickNearest(isFuzzy);
+			if (fuzzyId) return fuzzyId;
 		}
 		return userEntries[options.userTurnIndex]?.id ?? null;
 	}

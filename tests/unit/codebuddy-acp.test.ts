@@ -517,6 +517,132 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 			rmSync(tmpProjDir, { recursive: true, force: true });
 		}
 	});
+
+	it("userTurnIndex 越界且消息带 image_local_path 时仍可按剥离后的最近文本匹配回滚", async () => {
+		const { mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+		const { homedir } = await import("node:os");
+		const { join } = await import("node:path");
+		const sid = `cb-rollback-img-${Date.now()}`;
+		const tmpProjDir = join(homedir(), ".codebuddy", "projects", `test-tmp-${Date.now()}`);
+		mkdirSync(tmpProjDir, { recursive: true });
+		const jsonlFile = join(tmpProjDir, `${sid}.jsonl`);
+		writeFileSync(
+			jsonlFile,
+			[
+				JSON.stringify({ id: "cb-u0", type: "message", role: "user", content: [{ type: "input_text", text: "重复问题" }] }),
+				JSON.stringify({
+					id: "cb-u1",
+					type: "message",
+					role: "user",
+					content: [
+						{ type: "input_text", text: "没有参数是为啥" },
+						{ type: "image_blob_ref", blob_id: "b1" },
+						{ type: "input_text", text: "<image_local_path>/tmp/clipboard.jpg</image_local_path>" },
+					],
+				}),
+			].join("\n"),
+		);
+
+		try {
+			const driver = new CodebuddyAcpDriver("/tmp");
+			const writes: string[] = [];
+			const fakeProc = {
+				exitCode: null,
+				stdin: { writable: true, write: (s: string) => writes.push(s) },
+			};
+			(driver as unknown as { activeProcess: unknown; activeSpawnCwd: string; initPromise: Promise<unknown> }).activeProcess = fakeProc;
+			(driver as unknown as { activeSpawnCwd: string }).activeSpawnCwd = "/tmp";
+			(driver as unknown as { initPromise: Promise<unknown> }).initPromise = Promise.resolve({});
+			(driver as unknown as { loadedSessions: Map<string, unknown> }).loadedSessions.set(sid, { cwd: "/tmp", modelId: "", effort: "" });
+
+			const internals = driver as unknown as {
+				handleAcpMessage: (proc: unknown, msg: unknown) => void;
+			};
+
+			const revPromise = driver.revertToTurn(sid, {
+				messageId: "ui-msg-img",
+				userTurnIndex: 5,
+				messageText: "没有参数是为啥",
+				inclusive: true,
+			});
+			await new Promise((r) => setTimeout(r, 10));
+			const req = JSON.parse(writes[0]!.trim());
+			expect(req.method).toBe("_codebuddy.ai/session/rollback");
+			expect(req.params).toEqual({
+				sessionId: sid,
+				files: false,
+				targetMessageId: "cb-u1",
+				reason: "resend_edit",
+			});
+			internals.handleAcpMessage(fakeProc, { jsonrpc: "2.0", id: req.id, result: { applied: true } });
+			expect(await revPromise).toEqual({ ok: true });
+
+			(driver as unknown as { activeProcess: unknown }).activeProcess = null;
+			driver.dispose();
+		} finally {
+			rmSync(tmpProjDir, { recursive: true, force: true });
+		}
+	});
+
+	it("session/request_permission 从 toolCall.rawInput 提取审批弹窗请求参数并回写选择", async () => {
+		const driver = new CodebuddyAcpDriver("/tmp");
+		const prevMode = driver.currentPermissionMode();
+		driver.setPermissionMode("default");
+		const approvals: Array<{ requestId: string; toolName: string; params: Record<string, unknown> }> = [];
+		const writes: string[] = [];
+		const fakeProc = {
+			exitCode: null,
+			stdin: { writable: true, write: (s: string) => writes.push(s) },
+		};
+
+		const internals = driver as unknown as {
+			activeTurns: Map<string, { sessionId: string; aborted: boolean; sink: AgentEventSink }>;
+			handleAcpMessage: (proc: unknown, msg: unknown) => void;
+		};
+		const sink: AgentEventSink = {
+			...makeSink().sink,
+			supportsApproval: true,
+			onApprovalRequest: (requestId, toolName, params) => {
+				approvals.push({ requestId, toolName, params });
+			},
+		};
+		internals.activeTurns.set("sid-perm", { sessionId: "sid-perm", aborted: false, sink });
+
+		try {
+			internals.handleAcpMessage(fakeProc, {
+				jsonrpc: "2.0",
+				id: 99,
+				method: "session/request_permission",
+				params: {
+					sessionId: "sid-perm",
+					options: [
+						{ kind: "allow_once", optionId: "allow" },
+						{ kind: "reject_once", optionId: "reject" },
+					],
+					toolCall: {
+						toolCallId: "call-perm-1",
+						rawInput: { command: "echo acp_test", description: "输出 acp_test" },
+						_meta: { "codebuddy.ai/toolName": "Bash" },
+					},
+				},
+			});
+
+			expect(approvals).toHaveLength(1);
+			expect(approvals[0]!.toolName).toBe("Bash");
+			expect(approvals[0]!.params).toEqual({ command: "echo acp_test", description: "输出 acp_test" });
+
+			const ok = await driver.respondApproval(approvals[0]!.requestId, "approve");
+			expect(ok).toBe(true);
+			expect(JSON.parse(writes[0]!.trim())).toEqual({
+				jsonrpc: "2.0",
+				id: 99,
+				result: { outcome: { outcome: "selected", optionId: "allow" } },
+			});
+		} finally {
+			driver.setPermissionMode(prevMode);
+			driver.dispose();
+		}
+	});
 });
 
 describe("CodeBuddy ACP 引擎探测", () => {
