@@ -1765,10 +1765,15 @@ export function readCachedSessions(cwd?: string | null, engine?: string): Sessio
 		const raw = localStorage.getItem(primaryKey);
 		if (raw) {
 			const parsed = JSON.parse(raw);
-			if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+			if (Array.isArray(parsed)) {
+				// 明确指定引擎时，空数组也代表该引擎当前目录无历史会话，禁止跨引擎兜底导致切换闪现
+				if (engine && engine !== "default") return parsed;
+				if (parsed.length > 0) return parsed;
+			}
 		}
 
-		if (targetCwd) {
+		// 仅在未指定引擎或使用默认占位引擎时，才兼容历史缓存键回退；明确引擎严禁借用其他引擎会话
+		if (targetCwd && (!engine || engine === "default")) {
 			for (const fallbackEng of ["pi", "default"]) {
 				if (fallbackEng === (engine ?? "pi")) continue;
 				const fbKey = sessionsStorageKey(targetCwd, fallbackEng);

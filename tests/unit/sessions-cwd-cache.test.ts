@@ -43,12 +43,25 @@ describe("sessionsStorageKey and readCachedSessions (#439)", () => {
 		expect(updated[0].path).toBe("/proj/a/s2.jsonl");
 	});
 
-	it("readCachedSessions 在未指定 engine 或跨 engine 时支持智能降级命中", () => {
+	it("readCachedSessions 在未指定 engine 或使用 default 时支持降级命中", () => {
 		const keyPi = sessionsStorageKey("/proj/c", "pi");
 		const sessC = [{ path: "/proj/c/s1.jsonl", name: "sc", firstMessage: "hello", messageCount: 1, modified: 1 }];
 		localStorage.setItem(keyPi, JSON.stringify(sessC));
 
 		expect(readCachedSessions("/proj/c")).toEqual(sessC);
 		expect(readCachedSessions("/proj/c", "default")).toEqual(sessC);
+	});
+
+	it("readCachedSessions 在明确指定 engine 时严禁跨引擎串台兜底", () => {
+		const keyAgy = sessionsStorageKey("/proj/d", "agy-acp");
+		const keyCb = sessionsStorageKey("/proj/d", "codebuddy-acp");
+		const sessAgy = [{ path: "/proj/d/s1.jsonl", name: "agy", firstMessage: "hello", messageCount: 1, modified: 1 }];
+		localStorage.setItem(keyAgy, JSON.stringify(sessAgy));
+
+		// 缓存不存在时不借用 agy-acp 的会话
+		expect(readCachedSessions("/proj/d", "codebuddy-acp")).toEqual([]);
+		// 缓存为空数组时同样返回空数组
+		localStorage.setItem(keyCb, JSON.stringify([]));
+		expect(readCachedSessions("/proj/d", "codebuddy-acp")).toEqual([]);
 	});
 });
