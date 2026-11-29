@@ -2498,7 +2498,7 @@
 	"dshPermDefault": "新会话默认权限",
 	"dshPermDefaultDesc": "新对话的初始权限；当前对话可随时热切换，无需重启",
 	"claudePermDefault": "引擎权限模式",
-	"claudePermDefaultDesc": "autoPick 自动勾选允许、不发弹窗；auto 由引擎内置 AI 审查器逐动作放行/拒绝；default 弹审批卡问你；acceptEdits 自动接受文件编辑；bypassPermissions 全部跳过",
+	"claudePermDefaultDesc": "autoPick 自动允许（不弹窗）；default 每次弹审批卡问你；acceptEdits 自动接受文件编辑；plan 只读分析不执行；auto 由引擎内置 AI 审查器逐动作放行/拒绝；dontAsk 从不弹窗、需审批的一律拒绝；bypassPermissions 跳过全部权限提示；fullAccess 跳过所有权限检查（含危险命令）",
 	"claudePermBypassTag": "全部跳过",
 	"uiPluginNoSource": "手工安装，无来源信息，无法在线更新",
 	"pluginLogTitle": "运行日志",

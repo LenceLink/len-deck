@@ -18,6 +18,13 @@ const DANGEROUS = new Set(["bypassPermissions"]);
 /** 驱动虚拟模式的中文/英文修饰名；未列出的原样显示。 */
 const MODE_LABELS: Record<string, { zh: string; en: string }> = {
 	autoPick: { zh: "自动允许（不弹窗）", en: "Auto-allow (no prompt)" },
+	default: { zh: "逐次询问 (Ask)", en: "Ask" },
+	acceptEdits: { zh: "自动接受编辑", en: "Accept edits" },
+	plan: { zh: "只读规划", en: "Plan" },
+	auto: { zh: "AI 审查 (Auto)", en: "Auto (AI reviewer)" },
+	dontAsk: { zh: "不询问（拒绝需审批项）", en: "Don't ask (deny when approval needed)" },
+	bypassPermissions: { zh: "跳过全部权限", en: "Bypass permissions" },
+	fullAccess: { zh: "完全访问（含危险命令）", en: "Full access" },
 };
 
 /**

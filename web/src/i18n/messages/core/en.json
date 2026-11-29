@@ -2498,7 +2498,7 @@
 	"dshPermDefault": "Default permission for new chats",
 	"dshPermDefaultDesc": "Initial permission for new chats; the current chat can switch live anytime, no restart",
 	"claudePermDefault": "Engine permission mode",
-	"claudePermDefaultDesc": "autoPick approves silently with no prompt; auto uses the engine's built-in AI reviewer; default shows an approval card; acceptEdits accepts file edits; bypassPermissions skips all checks",
+	"claudePermDefaultDesc": "autoPick silently auto-allows; default asks per tool; acceptEdits auto-accepts edits; plan is read-only; auto uses the built-in AI reviewer; dontAsk never prompts (denies when approval would be needed); bypassPermissions skips all prompts; fullAccess skips all checks incl. dangerous commands",
 	"claudePermBypassTag": "all checks skipped",
 	"uiPluginNoSource": "Installed manually — no recorded source, online update unavailable",
 	"pluginLogTitle": "Runtime logs",
