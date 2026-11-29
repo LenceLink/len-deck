@@ -1205,9 +1205,14 @@ export const ChatInput = memo(function ChatInput({
 			draftTimerRef.current = null;
 		}
 		touchedRef.current = false;
-		appliedDraftTsRef.current = Date.now();
+		const now = Date.now();
+		appliedDraftTsRef.current = now;
 		textMirrorRef.current = "";
 		lastEditTsRef.current = 0;
+		// 同步清空服务端草稿，避免 steer/排队未走常规开轮路径时切换会话又恢复已发送内容
+		if (!groupDevices && draftSessionKey && sessionId && connected) {
+			appSend({ type: "draft_update", sessionId, text: "", ts: now });
+		}
 	};
 
 	const groupSending = useRef(false);

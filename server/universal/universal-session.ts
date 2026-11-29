@@ -1311,6 +1311,7 @@ export class UniversalSession implements DispatchSession {
 					steerSettingOn,
 					steerDelaySec,
 				);
+				this.sessionDrafts.delete(targetConv.id);
 				if (queuedKind === "followUp") {
 					this.emitNotice(
 						"info",
@@ -1341,6 +1342,7 @@ export class UniversalSession implements DispatchSession {
 					((this.engine === "agy-acp" || this.engine === "agy-quick") && !steerSettingOn) ||
 					steerAsQueueByCapability;
 				if (forceFollowUp) {
+					this.sessionDrafts.delete(targetConv.id);
 					const entry = createQueuedEntry(text, { attachments });
 					this.pushFollowUpQueue(targetConv.id, entry);
 					this.flushSnapshot();
@@ -1352,6 +1354,7 @@ export class UniversalSession implements DispatchSession {
 					return;
 				}
 				if (this.turn && typeof this.driver.steerTurn === "function") {
+					this.sessionDrafts.delete(targetConv.id);
 					const activeTurn = this.turn;
 					const base = createQueuedEntry(text, { attachments });
 					const delayMs = Math.round(
