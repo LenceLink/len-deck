@@ -50,8 +50,19 @@ const CODEBUDDY_PERMISSION_MODES = [
 	"fullAccess",
 ] as const;
 
+/**
+ * 仅驱动层认识的虚拟模式：不下发给引擎（引擎侧仍用 default），
+ * 由驱动在收到 request_permission 时直接自动勾选「允许」，恢复原先免打扰的行为。
+ */
+const AUTOPICK_MODE = "autoPick";
+
 /** 进程级记住 UI 选择的模式（与 claude-code 驱动一致：单全局设置）。 */
-let codebuddyPermissionMode: string = "auto";
+let codebuddyPermissionMode: string = "autoPick";
+
+/** 把 UI 模式翻译成引擎真实模式：autoPick 走 default 以触发权限请求，再由驱动自动勾选。 */
+function engineModeFor(uiMode: string): string {
+	return uiMode === AUTOPICK_MODE ? "default" : uiMode;
+}
 
 interface PendingRpcEntry {
 	resolve: (result: unknown) => void;
@@ -418,7 +429,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 
 	/** UI 权限模式选择器（复用 Claude Permission Bar 的同一套接口与前端组件）。 */
 	permissionModeOptions(): string[] {
-		return [...CODEBUDDY_PERMISSION_MODES];
+		return [AUTOPICK_MODE, ...CODEBUDDY_PERMISSION_MODES];
 	}
 
 	/**
@@ -461,7 +472,8 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 	}
 
 	setPermissionMode(mode: string): void {
-		if ((CODEBUDDY_PERMISSION_MODES as readonly string[]).includes(mode)) codebuddyPermissionMode = mode;
+		if (mode === AUTOPICK_MODE || (CODEBUDDY_PERMISSION_MODES as readonly string[]).includes(mode))
+			codebuddyPermissionMode = mode;
 	}
 
 	getContextWindow(): number | undefined {
@@ -736,6 +748,19 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 						: undefined) ?? toolCall?.title;
 				if (toolName === "AskUserQuestion") {
 					this.handleAskUserPermission(proc, msg.id, msg.params, allowOpt?.optionId);
+					return;
+				}
+				// autoPick：驱动直接替用户勾选「允许」（旧的免打扰行为），不发前端。
+				if (codebuddyPermissionMode === AUTOPICK_MODE && proc.stdin?.writable && allowOpt?.optionId) {
+					try {
+						proc.stdin.write(
+							JSON.stringify({
+								jsonrpc: "2.0",
+								id: msg.id,
+								result: { outcome: { outcome: "selected", optionId: allowOpt.optionId } },
+							}) + "\n",
+						);
+					} catch {}
 					return;
 				}
 				// 能连到 UI 且当前轮有 sink 时，复用 pi 现有的审批卡（tool_approval_*）让用户勾选；
@@ -1346,14 +1371,15 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		}
 
 		// 应用 UI 选择的权限模式：新会话或模式变化时下发 session/set_mode。
-		// 注意 cb 的 default 下每个工具都会被 request_permission 自动放行，只有 auto 才走内置审查。
-		if (codebuddyPermissionMode && codebuddyPermissionMode !== entry.mode) {
+		// autoPick 是驱动虚拟模式，引擎侧用 default（会发权限请求）再由驱动自动勾选允许。
+		const engineMode = engineModeFor(codebuddyPermissionMode);
+		if (engineMode && engineMode !== entry.mode) {
 			try {
 				await this.sendRpc(activeProc, "session/set_mode", {
 					sessionId: sid,
-					modeId: codebuddyPermissionMode,
+					modeId: engineMode,
 				});
-				entry.mode = codebuddyPermissionMode;
+				entry.mode = engineMode;
 			} catch {}
 		}
 
