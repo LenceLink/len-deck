@@ -7441,8 +7441,9 @@ export class UniversalSession implements DispatchSession {
 			clearTimeout(timer);
 		}
 		this.convPlanClearTimers.clear();
-		for (const bgTurn of this.bgTurns.values()) {
+		for (const bgTurn of [...this.bgTurns.values()]) {
 			this.clearTurnSteeringTimers(bgTurn);
+			this.finalizeTurn(undefined, bgTurn, { aborted: true, stopReason: "aborted" });
 			try {
 				void bgTurn.driver.abort();
 				void bgTurn.driver.dispose();
