@@ -107,6 +107,7 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 			contextWindow: 0,
 			seenToolStarts: new Set<string>(),
 			seenToolEnds: new Set<string>(),
+			pendingToolArgs: new Map<string, Record<string, unknown>>(),
 			pendingToolOutputs: new Map<string, string>(),
 		};
 		return { driver, turn: turn as never, dispatch: (update: unknown, t: never) => (driver as never as {
@@ -152,6 +153,58 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 		);
 		expect(calls[0]).toEqual({ name: "onToolStart", args: ["call-1", "Bash", { command: "ls" }] });
 		expect(calls.at(-1)).toEqual({ name: "onToolEnd", args: ["call-1", { output: "file1\nfile2" }] });
+	});
+
+	it("延迟到参数就绪再开卡，并解包 rawOutput.text", () => {
+		const { turn, dispatch } = makeDriver();
+		const { calls, sink } = makeSink();
+		(turn as { sink: AgentEventSink }).sink = sink;
+		dispatch(
+			{
+				sessionUpdate: "tool_call",
+				toolCallId: "call-2",
+				title: "Bash",
+				status: "in_progress",
+				input: {},
+				rawInput: {},
+				_meta: { "codebuddy.ai/toolName": "Bash" },
+			},
+			turn,
+		);
+		dispatch(
+			{
+				sessionUpdate: "tool_call_update",
+				toolCallId: "call-2",
+				rawInput: { command: "echo hi" },
+				content: [{ type: "content", content: { type: "text", text: "{\"command\": \"echo hi\"}" } }],
+				_meta: { "codebuddy.ai/toolName": "Bash" },
+			},
+			turn,
+		);
+		dispatch(
+			{
+				sessionUpdate: "tool_call",
+				toolCallId: "call-2",
+				status: "pending",
+				rawInput: { command: "echo hi", description: "test" },
+				_meta: { "codebuddy.ai/toolName": "Bash", "codebuddy.ai/toolArgumentsComplete": true },
+			},
+			turn,
+		);
+		dispatch(
+			{
+				sessionUpdate: "tool_call_update",
+				toolCallId: "call-2",
+				status: "completed",
+				rawOutput: { type: "text", text: "Stdout: hi\nExit Code: 0" },
+				_meta: { "codebuddy.ai/toolName": "Bash" },
+			},
+			turn,
+		);
+		expect(calls).toEqual([
+			{ name: "onToolStart", args: ["call-2", "Bash", { command: "echo hi", description: "test" }] },
+			{ name: "onToolEnd", args: ["call-2", { output: "Stdout: hi\nExit Code: 0" }] },
+		]);
 	});
 
 	it("usage_update 上报上下文占用并单独提取缓存读取", () => {

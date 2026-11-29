@@ -141,6 +141,7 @@ interface AcpActiveTurn {
 	promptRpcId?: number;
 	seenToolStarts: Set<string>;
 	seenToolEnds: Set<string>;
+	pendingToolArgs?: Map<string, Record<string, unknown>>;
 	pendingToolOutputs: Map<string, string>;
 	resolve?: () => void;
 }
@@ -167,13 +168,30 @@ export function extractCodebuddyCachedReadTokens(update: AcpSessionUpdate | unde
 	return undefined;
 }
 
-/** 从 CodeBuddy ACP tool_call_update 的 content 数组中提取可读的工具输出文本。 */
+/** 从 CodeBuddy ACP tool_call_update 的 rawOutput / content 中提取可读的工具输出文本。 */
 function extractCodebuddyToolOutput(update: AcpSessionUpdate | undefined): string {
-	if (typeof update?.rawOutput === "string") return update.rawOutput;
-	if (update?.rawOutput && typeof update.rawOutput === "object") {
-		const obj = update.rawOutput as { output?: unknown; error?: unknown };
-		if (typeof obj.output === "string") return obj.output;
-		if (typeof obj.error === "string") return obj.error;
+	const extractFromRaw = (raw: unknown): string | undefined => {
+		if (typeof raw === "string") return raw;
+		if (Array.isArray(raw)) {
+			const parts = raw.map((item) => extractFromRaw(item)).filter((v): v is string => Boolean(v && v.length > 0));
+			return parts.length > 0 ? parts.join("\n") : undefined;
+		}
+		if (raw && typeof raw === "object") {
+			const obj = raw as { output?: unknown; error?: unknown; text?: unknown; content?: unknown };
+			if (typeof obj.output === "string") return obj.output;
+			if (typeof obj.error === "string") return obj.error;
+			if (typeof obj.text === "string") return obj.text;
+			if (obj.content !== undefined) {
+				const nested = extractFromRaw(obj.content);
+				if (nested) return nested;
+			}
+		}
+		return undefined;
+	};
+
+	if (update?.rawOutput !== undefined) {
+		const extracted = extractFromRaw(update.rawOutput);
+		if (extracted !== undefined) return extracted;
 	}
 	if (Array.isArray(update?.content)) {
 		const parts: string[] = [];
@@ -816,14 +834,32 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 					? (update._meta["codebuddy.ai/toolName"] as string)
 					: undefined;
 			const toolName = String(metaToolName ?? update.name ?? update.title ?? "tool");
-			const args = update.input ?? update.rawInput ?? update.args ?? {};
-			if (!turn.seenToolStarts.has(callId)) {
+			const args = (update.input ?? update.rawInput ?? update.args ?? {}) as Record<string, unknown>;
+			const status = String(update.status ?? "");
+			const argsComplete =
+				update._meta?.["codebuddy.ai/toolArgumentsComplete"] === true ||
+				status === "pending" ||
+				status === "completed" ||
+				status === "failed";
+			const hasNonEmptyArgs = Boolean(args && typeof args === "object" && Object.keys(args).length > 0);
+			if (hasNonEmptyArgs) {
+				turn.pendingToolArgs ??= new Map();
+				turn.pendingToolArgs.set(callId, args);
+			}
+			// CodeBuddy 首个 tool_call(in_progress) 入参常为空对象 {}，随后流式补全 rawInput，
+			// 在 pending / toolArgumentsComplete 时才给出完整入参；延迟到参数就绪再开卡，避免卡片停在 {}。
+			if (!turn.seenToolStarts.has(callId) && (argsComplete || update.rawOutput !== undefined || (kind === "tool_call" && status !== "in_progress" && hasNonEmptyArgs))) {
 				turn.seenToolStarts.add(callId);
-				sink.onToolStart(callId, toolName, args);
+				const resolvedArgs = hasNonEmptyArgs ? args : (turn.pendingToolArgs?.get(callId) ?? {});
+				sink.onToolStart(callId, toolName, resolvedArgs);
 			}
 			if (kind === "tool_call") return;
 
-			const status = String(update.status ?? "");
+			// 参数尚未完成且无 rawOutput 时，content 里是流式拼装入参的 JSON 片段，不当作工具输出推送
+			if (!argsComplete && update.rawOutput === undefined) {
+				return;
+			}
+
 			const partial = extractCodebuddyToolOutput(update);
 			if (status !== "completed" && status !== "failed") {
 				if (partial) {
@@ -969,6 +1005,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 				contextWindow: 0,
 				seenToolStarts: new Set(),
 				seenToolEnds: new Set(),
+				pendingToolArgs: new Map(),
 				pendingToolOutputs: new Map(),
 				resolve: () => {
 					if (this.activeTurns.get(sid) === turn) this.activeTurns.delete(sid);
