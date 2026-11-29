@@ -34,6 +34,7 @@ import { openContextMenu } from "../context-menu-state";
 import { openToolInfo } from "../tool-info-state";
 import { createHostSlotEntry, type UiSlotEntry } from "../ui-slots";
 import {
+	isQuestionnaireToolName,
 	parseCodemodeArgs,
 	parseDelegateArgs,
 	parseQuestionnaireArgs,
@@ -1153,7 +1154,7 @@ function GenericInspectorDialog({
 	const isCodemode = name === "codemode";
 	const codemodeArgs = useMemo(() => (isCodemode && args ? parseCodemodeArgs(args) : null), [isCodemode, args]);
 
-	const isQuestionnaire = name === "ask_user_question" || name === "ask_question";
+	const isQuestionnaire = isQuestionnaireToolName(name);
 	const questionnaireArgs = useMemo(
 		() => (isQuestionnaire && args ? parseQuestionnaireArgs(args) : null),
 		[isQuestionnaire, args],

@@ -12,7 +12,7 @@ export interface QuestionnaireCardProps {
 	waiting?: boolean;
 }
 
-function extractAnswers(details: unknown, output?: string, questions?: UiQuestion[]): Map<string, QuestionAnswer> {
+export function extractAnswers(details: unknown, output?: string, questions?: UiQuestion[]): Map<string, QuestionAnswer> {
 	const map = new Map<string, QuestionAnswer>();
 	const rawAnswers = (details as { answers?: unknown })?.answers;
 	if (Array.isArray(rawAnswers)) {
@@ -34,13 +34,25 @@ function extractAnswers(details: unknown, output?: string, questions?: UiQuestio
 			const labels = new Set((q.options ?? []).map((o) => o.label));
 			optionLabelsByKey.set(q.id, labels);
 			if (q.header) optionLabelsByKey.set(q.header, labels);
+			// codebuddy-acp AskUserQuestion 输出以完整问题文本为键，同步建立选项索引
+			if (q.question) optionLabelsByKey.set(q.question, labels);
 		}
 		const lines = output.split("\n").filter((l) => l.trim());
 		for (const line of lines) {
-			const colon = line.indexOf(":");
-			if (colon === -1) continue;
-			const key = line.slice(0, colon).trim();
-			const val = line.slice(colon + 1).trim();
+			let key: string;
+			let val: string;
+			// 兼容 codebuddy-acp AskUserQuestion 的 " · <question> → <answer>" 文本格式
+			const arrow = line.indexOf(" → ");
+			if (arrow !== -1) {
+				key = line.slice(0, arrow).replace(/^\s*·\s*/, "").trim();
+				val = line.slice(arrow + 3).trim();
+			} else {
+				const colon = line.indexOf(":");
+				if (colon === -1) continue;
+				key = line.slice(0, colon).trim();
+				val = line.slice(colon + 1).trim();
+			}
+			if (!key) continue;
 			let selected: string[] = [];
 			let custom: string | undefined;
 
@@ -60,6 +72,11 @@ function extractAnswers(details: unknown, output?: string, questions?: UiQuestio
 						.split(",")
 						.map((s) => s.trim())
 						.filter(Boolean);
+					// 若该题存在预设选项但文本未命中任何选项，则作为自定义回答展示，避免所有选项仅变灰
+					if (arrow !== -1 && known && known.size > 0 && !custom && !selected.some((s) => known.has(s))) {
+						custom = selPart;
+						selected = [];
+					}
 				}
 			}
 
@@ -115,7 +132,10 @@ export const QuestionnaireCard = memo(function QuestionnaireCard({
 
 			<div className="qcard-items">
 				{questions.map((q, idx) => {
-					const ans = answersMap.get(q.id) ?? answersMap.get(q.header ?? "");
+					const ans =
+						answersMap.get(q.id) ??
+						(q.header ? answersMap.get(q.header) : undefined) ??
+						answersMap.get(q.question);
 					const selectedSet = new Set(ans?.selected ?? []);
 					const hasAnswer = ans !== undefined;
 					const options: UiQuestionOption[] = q.options ?? [];
