@@ -336,6 +336,12 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 	private askUserSeq = 0;
 	/** 从 session/new 结果缓存的模型列表，避免 listModels 额外创建会话 */
 	private cachedModels: Array<{ id: string; name: string; credits?: string }> = [];
+	/** 挂起的 ACP 权限请求：转发到前端审批卡，答复后按 rpcId 回写引擎 */
+	private pendingPermissions = new Map<
+		string,
+		{ rpcId: number | string; proc: ChildProcess; options: AcpPermissionOption[]; toolName: string }
+	>();
+	private permissionSeq = 0;
 
 	constructor(cwd: string, options: CodebuddyAcpDriverOptions = {}) {
 		super(cwd);
@@ -413,6 +419,41 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 	/** UI 权限模式选择器（复用 Claude Permission Bar 的同一套接口与前端组件）。 */
 	permissionModeOptions(): string[] {
 		return [...CODEBUDDY_PERMISSION_MODES];
+	}
+
+	/**
+	 * 回写前端审批卡的答复（复用 pi 的 tool_approval_* 通道）。
+	 * requestId 形如 `cbperm:<n>`，按选项 kind 匹配 allow_once/allow_always 或 reject/deny。
+	 */
+	async respondApproval(
+		requestId: string,
+		decision: "approve" | "edit" | "deny",
+		_editedParams?: Record<string, unknown>,
+		_reason?: string,
+	): Promise<boolean> {
+		const entry = this.pendingPermissions.get(requestId);
+		if (!entry) return false;
+		this.pendingPermissions.delete(requestId);
+		if (!entry.proc.stdin?.writable) return false;
+		const kindOf = (o: AcpPermissionOption) => String(o.kind || o.optionId || "");
+		let picked: AcpPermissionOption | undefined;
+		if (decision === "deny") {
+			picked = entry.options.find((o) => /reject|deny/i.test(kindOf(o)));
+		} else {
+			picked =
+				entry.options.find((o) => /allow_once/i.test(kindOf(o))) ??
+				entry.options.find((o) => /^allow/i.test(kindOf(o)));
+		}
+		// 引擎没给拒绝项时用 cancelled 语义终止，同样不会让引擎挂住。
+		const result = picked?.optionId
+			? { outcome: { outcome: "selected", optionId: picked.optionId } }
+			: { outcome: { outcome: decision === "deny" ? "cancelled" : "selected" } };
+		try {
+			entry.proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: entry.rpcId, result }) + "\n");
+			return true;
+		} catch {
+			return false;
+		}
 	}
 
 	currentPermissionMode(): string {
@@ -695,6 +736,23 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 						: undefined) ?? toolCall?.title;
 				if (toolName === "AskUserQuestion") {
 					this.handleAskUserPermission(proc, msg.id, msg.params, allowOpt?.optionId);
+					return;
+				}
+				// 能连到 UI 且当前轮有 sink 时，复用 pi 现有的审批卡（tool_approval_*）让用户勾选；
+				// 否则退回旧的自动放行，避免后台/子代理轮次卡死。
+				const sid = msg.params?.sessionId || this.activeSessionId || "";
+				const turn = (sid ? this.activeTurns.get(sid) : undefined) ?? this.activeTurns.values().next().value;
+				const sink = turn && !turn.aborted ? turn.sink : undefined;
+				if (sink?.supportsApproval === true && typeof sink.onApprovalRequest === "function") {
+					const requestId = `cbperm:${++this.permissionSeq}`;
+					this.pendingPermissions.set(requestId, { rpcId: msg.id, proc, options, toolName: toolName || "tool" });
+					const input = toolCall?._meta?.["codebuddy.ai/input"];
+					sink.onApprovalRequest(
+						requestId,
+						toolName || "tool",
+						input && typeof input === "object" ? (input as Record<string, unknown>) : {},
+						{ suggestions: options },
+					);
 					return;
 				}
 				if (proc.stdin?.writable && allowOpt?.optionId) {
@@ -1633,6 +1691,21 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 	async abort(): Promise<void> {
 		this.turnSeq++;
 		this.clearIdleTimer();
+		// 中断时把未答复的权限请求显式取消，避免引擎一直等待答复。
+		for (const [requestId, entry] of this.pendingPermissions) {
+			if (entry.proc.stdin?.writable) {
+				try {
+					entry.proc.stdin.write(
+						JSON.stringify({
+							jsonrpc: "2.0",
+							id: entry.rpcId,
+							result: { outcome: { outcome: "cancelled" } },
+						}) + "\n",
+					);
+				} catch {}
+			}
+			this.pendingPermissions.delete(requestId);
+		}
 		const sid = this.mainTurnSessionId;
 		const turn = sid ? this.activeTurns.get(sid) : undefined;
 		const proc = this.activeProcess;
