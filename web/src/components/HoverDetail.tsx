@@ -32,6 +32,12 @@ export function HoverDetail({
 	}, [cancelClose]);
 
 	useEffect(() => {
+		// 禁用态（如无悬停能力的触屏设备）不绑定任何鼠标/焦点事件，避免点击派发的兼容 mouseenter 误弹窗
+		if (!enabled) {
+			cancelClose();
+			setOpen(false);
+			return;
+		}
 		const a = anchorRef.current;
 		if (!a) return;
 		const enter = () => {
@@ -45,10 +51,8 @@ export function HoverDetail({
 			scheduleClose();
 		};
 		a.addEventListener("mouseleave", leave);
-		if (enabled) {
-			a.addEventListener("focus", enter);
-			a.addEventListener("blur", scheduleClose);
-		}
+		a.addEventListener("focus", enter);
+		a.addEventListener("blur", scheduleClose);
 		return () => {
 			cancelClose();
 			a.removeEventListener("mouseenter", enter);
@@ -89,7 +93,7 @@ export function HoverDetail({
 		};
 	}, [open]);
 
-	if (!open) return null;
+	if (!enabled || !open) return null;
 	return createPortal(
 		<div
 			ref={bubbleRef}

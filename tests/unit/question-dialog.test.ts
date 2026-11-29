@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { act } from "react-dom/test-utils";
@@ -328,6 +328,24 @@ describe("QuestionDialog wizard", () => {
 
 describe("QuestionDialog 选项详情浮层", () => {
 	const tip = () => document.body.querySelector(".question-desc-tip");
+
+	beforeEach(() => {
+		// 模拟桌面端精确指针（hoverCapable() === true）
+		vi.stubGlobal("matchMedia", (query: string) => ({
+			matches: query === "(hover: hover) and (pointer: fine)",
+			media: query,
+			onchange: null,
+			addListener: () => {},
+			removeListener: () => {},
+			addEventListener: () => {},
+			removeEventListener: () => {},
+			dispatchEvent: () => false,
+		}));
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
 
 	it("hover 选项时以顶层浮层渲染：内容富文本，且不在对话框子树里", () => {
 		const c = mount();
