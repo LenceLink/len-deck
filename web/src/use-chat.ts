@@ -1022,6 +1022,7 @@ export function reducer(state: ChatState, action: Action): ChatState {
 				attachments: action.attachments,
 				queue: action.queue,
 				engine: state.engine,
+				agySteerOnSend: state.settings?.agySteerOnSend,
 				goalReviewing,
 			});
 			if (res.tracker === state.optimisticQueue && res.state === state.state) return state;

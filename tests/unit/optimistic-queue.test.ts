@@ -434,4 +434,41 @@ describe("前端排队与插队消息乐观更新与快照对账 (optimistic-que
 		expect(after.state.messages.map((m) => m.id)).toEqual(["u-1"]);
 		expect(after.tracker.echoes).toHaveLength(0);
 	});
+
+	it("entries 存在时增删乐观队列同步更新 entries，且 agy-acp 关闭 agySteerOnSend 时归入 followUp", () => {
+		const tracker0 = createOptimisticQueueTracker();
+		const base = makeBaseState({
+			isStreaming: true,
+			queue: {
+				steering: ["已存在"],
+				followUp: [],
+				entries: { steering: [{ id: "q-1", text: "已存在" }], followUp: [] },
+			},
+		});
+		const added = recordOptimisticQueueAdd(tracker0, base, {
+			text: "新消息",
+			engine: "agy-acp",
+			agySteerOnSend: true,
+			now: 1000,
+		});
+		expect(added.state!.queue.entries?.steering.map((e) => e.text)).toEqual(["已存在", "新消息"]);
+
+		const removed = recordOptimisticQueueRemove(added.tracker, added.state, {
+			kind: "steer",
+			text: "新消息",
+			index: 1,
+			now: 1100,
+		});
+		expect(removed.state!.queue.entries?.steering.map((e) => e.text)).toEqual(["已存在"]);
+
+		const followAdded = recordOptimisticQueueAdd(tracker0, base, {
+			text: "关闭插队开关时发的消息",
+			engine: "agy-acp",
+			agySteerOnSend: false,
+			now: 1200,
+		});
+		expect(followAdded.state!.queue.steering).toEqual(["已存在"]);
+		expect(followAdded.state!.queue.followUp).toEqual(["关闭插队开关时发的消息"]);
+		expect(followAdded.state!.queue.entries?.followUp.map((e) => e.text)).toEqual(["关闭插队开关时发的消息"]);
+	});
 });

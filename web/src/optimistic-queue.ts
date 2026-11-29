@@ -138,7 +138,7 @@ export function countMatchingUserMessages(messages: readonly UiMessage[], rawTex
 		if (isEchoMessageId(msg.id)) continue;
 		const textBlock = msg.content.find((b) => b.type === "text") as { type: "text"; text: string } | undefined;
 		const msgText = (textBlock?.text ?? "").trim();
-		if (msgText === norm) count += 1;
+		if (msgText === norm || splitQuotedPrompt(msgText).text.trim() === norm) count += 1;
 	}
 	return count;
 }
@@ -269,6 +269,7 @@ export function recordOptimisticQueueAdd(
 		attachments?: readonly PromptAttachment[];
 		queue?: boolean;
 		engine?: string;
+		agySteerOnSend?: boolean;
 		goalReviewing?: boolean;
 		now?: number;
 	},
@@ -287,7 +288,9 @@ export function recordOptimisticQueueAdd(
 		return { tracker, state };
 	}
 
-	const steerSupported = state?.engineCapabilities?.steer !== false && opts.engine !== "dsh";
+	const agyEngine = opts.engine === "agy-acp" || opts.engine === "agy-quick" || opts.engine === "agy";
+	const steerSupported =
+		state?.engineCapabilities?.steer !== false && opts.engine !== "dsh" && (!agyEngine || Boolean(opts.agySteerOnSend));
 	const kind: "steer" | "followUp" = opts.queue || !steerSupported ? "followUp" : "steer";
 	const formattedText = formatOptimisticQueuedPrompt(opts.text, opts.attachments);
 	const rawText = splitQuotedPrompt(formattedText).text.trim();
@@ -313,10 +316,26 @@ export function recordOptimisticQueueAdd(
 		createdAt: now,
 	};
 
+	const prevEntries = state.queue.entries;
+	const optEntry = { id: `opt-${now}-${unconfirmedSameCount}`, text: formattedText };
+	const nextEntries = prevEntries
+		? {
+				steering: kind === "steer" ? [...prevEntries.steering, optEntry] : prevEntries.steering,
+				followUp: kind === "followUp" ? [...prevEntries.followUp, optEntry] : prevEntries.followUp,
+			}
+		: undefined;
 	const nextQueue =
 		kind === "steer"
-			? { ...state.queue, steering: [...state.queue.steering, formattedText] }
-			: { ...state.queue, followUp: [...state.queue.followUp, formattedText] };
+			? {
+					...state.queue,
+					steering: [...state.queue.steering, formattedText],
+					...(nextEntries ? { entries: nextEntries } : {}),
+				}
+			: {
+					...state.queue,
+					followUp: [...state.queue.followUp, formattedText],
+					...(nextEntries ? { entries: nextEntries } : {}),
+				};
 
 	return {
 		tracker: {
@@ -365,7 +384,25 @@ export function recordOptimisticQueueRemove(
 		createdAt: now,
 	};
 
-	const nextQueue = kind === "steer" ? { ...state.queue, steering: nextList } : { ...state.queue, followUp: nextList };
+	const prevEntries = state.queue.entries;
+	const removeFromEntries = <T extends { text: string }>(entries: readonly T[]): T[] => {
+		if (typeof index === "number" && index >= 0 && index < entries.length) {
+			return [...entries.slice(0, index), ...entries.slice(index + 1)];
+		}
+		const matchIdx = entries.findIndex((item) => isSameQueuedPrompt(item.text, text));
+		if (matchIdx < 0) return [...entries];
+		return [...entries.slice(0, matchIdx), ...entries.slice(matchIdx + 1)];
+	};
+	const nextEntries = prevEntries
+		? {
+				steering: kind === "steer" ? removeFromEntries(prevEntries.steering) : prevEntries.steering,
+				followUp: kind === "followUp" ? removeFromEntries(prevEntries.followUp) : prevEntries.followUp,
+			}
+		: undefined;
+	const nextQueue =
+		kind === "steer"
+			? { ...state.queue, steering: nextList, ...(nextEntries ? { entries: nextEntries } : {}) }
+			: { ...state.queue, followUp: nextList, ...(nextEntries ? { entries: nextEntries } : {}) };
 
 	return {
 		tracker: {

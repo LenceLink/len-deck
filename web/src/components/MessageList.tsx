@@ -2526,6 +2526,7 @@ export function MessageList({
 							id={id}
 							onRemoveQueued={readOnly ? undefined : onRemoveQueued}
 							onRecallQueued={readOnly ? undefined : onRecallQueued}
+							onSendQueuedNow={readOnly ? undefined : onSendQueuedNow}
 						/>
 					);
 				})}
