@@ -43,6 +43,31 @@ export interface AgentTurnMeta {
 	stopReason?: string;
 }
 
+export interface DriverContextUsageUpdate {
+	contextTokens?: number;
+	contextWindow?: number;
+	lastRequestUsage?: {
+		inputTokens: number;
+		outputTokens: number;
+		cacheReadTokens: number;
+		cacheWriteTokens: number;
+	};
+	turnUsage?: {
+		inputTokens: number;
+		outputTokens: number;
+		cacheReadTokens: number;
+		cacheWriteTokens: number;
+	};
+	stepUsages?: Array<{
+		label: string;
+		source?: "bili";
+		inputTokens: number;
+		outputTokens: number;
+		cacheReadTokens: number;
+		cacheWriteTokens: number;
+	}>;
+}
+
 export interface AgentEventSink {
 	onSessionStarted?(sessionId: string): void;
 	onTextDelta(delta: string): void;
@@ -67,7 +92,7 @@ export interface AgentEventSink {
 	onTurnComplete(meta?: AgentTurnMeta): void;
 
 	/** 流式过程中引擎上报最新上下文占用（如 ACP usage_update）时触发 */
-	onContextUsageUpdate?(usage: { contextTokens?: number; contextWindow?: number }): void;
+	onContextUsageUpdate?(usage: DriverContextUsageUpdate): void;
 
 	onError(err: Error | string): void;
 
@@ -153,7 +178,7 @@ export abstract class BaseAgentDriver {
 		_attachments?: PromptAttachment[],
 	): Promise<{ ok: boolean; reason?: string }>;
 
-	async listModels?(): Promise<Array<{ id: string; name: string }>> {
+	async listModels?(): Promise<Array<{ id: string; name: string; credits?: string }>> {
 		return [];
 	}
 

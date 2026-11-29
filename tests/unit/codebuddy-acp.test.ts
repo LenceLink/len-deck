@@ -243,7 +243,20 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 			turn,
 		);
 		expect(calls).toEqual([
-			{ name: "onContextUsageUpdate", args: [{ contextTokens: 38098, contextWindow: 960000 }] },
+			{
+				name: "onContextUsageUpdate",
+				args: [
+					{
+						contextTokens: 38098,
+						contextWindow: 960000,
+						lastRequestUsage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 1024, cacheWriteTokens: 0 },
+						turnUsage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 1024, cacheWriteTokens: 0 },
+						stepUsages: [
+							{ label: "Step 1", inputTokens: 0, outputTokens: 0, cacheReadTokens: 1024, cacheWriteTokens: 0 },
+						],
+					},
+				],
+			},
 		]);
 		expect((turn as { cachedReadTokens?: number }).cachedReadTokens).toBe(1024);
 	});
@@ -288,6 +301,66 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 		const steps = (turn as { stepUsages?: Map<string, { inputTokens: number; outputTokens: number; cacheReadTokens: number }> }).stepUsages;
 		expect(steps?.get("req-1")).toEqual({ inputTokens: 22455, outputTokens: 21, cacheReadTokens: 10000 });
 		expect(steps?.get("req-2")).toEqual({ inputTokens: 3000, outputTokens: 40, cacheReadTokens: 30000 });
+	});
+
+	it("AskUserQuestion 权限请求转发到 onAskUser 并回传 resolveInterruption 与放行响应", async () => {
+		const { driver, turn } = makeDriver();
+		const { sink } = makeSink();
+		const asked: Array<{ qid: string; question: string; opts?: unknown }> = [];
+		sink.onAskUser = async (qid, question, opts) => {
+			asked.push({ qid, question, opts });
+			return { selected: ["方案 B"] };
+		};
+		(turn as { sink: AgentEventSink }).sink = sink;
+		(driver as never as { activeTurns: Map<string, unknown> }).activeTurns.set("sid-1", turn);
+
+		const writes: string[] = [];
+		const fakeProc = {
+			stdin: {
+				writable: true,
+				write: (chunk: string) => {
+					writes.push(chunk);
+					const parsed = JSON.parse(chunk.trim()) as { id?: number; method?: string };
+					if (parsed.method === "_codebuddy.ai/resolveInterruption" && parsed.id !== undefined) {
+						(driver as never as { handleAcpMessage: (p: unknown, m: unknown) => void }).handleAcpMessage(fakeProc, {
+							id: parsed.id,
+							result: { resolved: true },
+						});
+					}
+					return true;
+				},
+			},
+		};
+
+		(driver as never as { handleAcpMessage: (p: unknown, m: unknown) => void }).handleAcpMessage(fakeProc, {
+			id: 77,
+			method: "session/request_permission",
+			params: {
+				sessionId: "sid-1",
+				options: [{ kind: "allow_once", optionId: "allow" }],
+				toolCall: {
+					toolCallId: "tc-ask-1",
+					title: "AskUserQuestion",
+					_meta: { "codebuddy.ai/toolName": "AskUserQuestion" },
+					rawInput: {
+						questions: [
+							{
+								question: "选哪个方案？",
+								options: [{ label: "方案 A" }, { label: "方案 B", description: "推荐" }],
+							},
+						],
+					},
+				},
+			},
+		});
+
+		await new Promise((r) => setTimeout(r, 20));
+		expect(asked).toHaveLength(1);
+		expect(asked[0]?.question).toBe("选哪个方案？");
+		const parsedWrites = writes.map((w) => JSON.parse(w.trim()));
+		expect(parsedWrites.some((w) => w.method === "_codebuddy.ai/resolveInterruption" && w.params?.answers?.q_0 === "方案 B")).toBe(true);
+		expect(parsedWrites.some((w) => w.id === 77 && w.result?.outcome?.optionId === "allow")).toBe(true);
+		driver.dispose();
 	});
 });
 

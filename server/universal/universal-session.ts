@@ -304,7 +304,14 @@ export class UniversalSession implements DispatchSession {
 	private lang = "zh";
 	private readonly modelsMap = new Map<
 		string,
-		{ id: string; name: string; provider: string; vision: boolean; contextWindow?: number }
+		{
+			id: string;
+			name: string;
+			provider: string;
+			vision: boolean;
+			contextWindow?: number;
+			credits?: string;
+		}
 	>();
 	/** 标记是否已通过 driver.listModels() 拉取过真实模型列表（区分静态种子列表与完整列表） */
 	private dynamicModelsLoaded = false;
@@ -1914,7 +1921,21 @@ export class UniversalSession implements DispatchSession {
 						turn.contextWindow = usage.contextWindow;
 					}
 					this.applyContextUsageUpdate(conv, usage, turn.contextWindow);
-					this.refreshLiveRequestUsage(turn, conv, true);
+					if (conv.turnTiming && (usage.lastRequestUsage || usage.turnUsage || usage.stepUsages)) {
+						if (usage.lastRequestUsage) conv.turnTiming.lastRequestUsage = usage.lastRequestUsage;
+						if (usage.turnUsage) {
+							conv.turnTiming.turnUsage = usage.turnUsage;
+							if (usage.turnUsage.outputTokens > 0 && turn.activeGenMs >= 100) {
+								conv.turnTiming.outputTokens = usage.turnUsage.outputTokens;
+								conv.turnTiming.tokensPerSec = Number(
+									((usage.turnUsage.outputTokens * 1000) / turn.activeGenMs).toFixed(1),
+								);
+							}
+						}
+						if (usage.stepUsages) conv.turnTiming.stepUsages = usage.stepUsages;
+					} else {
+						this.refreshLiveRequestUsage(turn, conv, true);
+					}
 					if (isForeground()) this.scheduleThrottledSnapshot();
 					else this.notifyPeerViewers?.(turn.cwd, conv.id);
 				},
@@ -5091,6 +5112,7 @@ export class UniversalSession implements DispatchSession {
 					name: m.name,
 					provider,
 					vision: true,
+					credits: m.credits,
 				};
 				this.modelsMap.set(canonicalId, entry);
 				this.modelsMap.set(bareId, entry);
@@ -5100,6 +5122,7 @@ export class UniversalSession implements DispatchSession {
 					provider,
 					reasoning: true,
 					vision: true,
+					credits: m.credits,
 				};
 			});
 			if (models.length > 0) {

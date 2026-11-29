@@ -90,6 +90,7 @@ interface AcpJsonRpcMessage {
 			required?: string[];
 		};
 		options?: AcpPermissionOption[];
+		toolCall?: AcpSessionUpdate & { toolCallId?: string };
 		update?: AcpSessionUpdate;
 	};
 }
@@ -598,6 +599,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 				fs: { readTextFile: false, writeTextFile: false },
 				terminal: false,
 				elicitation: { form: {} },
+				_meta: { "codebuddy.ai": { question: true } },
 			},
 			clientInfo: { name: "pi-web-ui", version: "1.0.0" },
 		}).catch((err) => {
@@ -634,6 +636,15 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 					options.find((o) => /^allow_always$/i.test(String(o.kind || o.optionId || ""))) ||
 					options.find((o) => /^allow_once$/i.test(String(o.kind || o.optionId || ""))) ||
 					options.find(isAllow);
+				const toolCall = msg.params?.toolCall;
+				const toolName =
+					(typeof toolCall?._meta?.["codebuddy.ai/toolName"] === "string"
+						? (toolCall._meta["codebuddy.ai/toolName"] as string)
+						: undefined) ?? toolCall?.title;
+				if (toolName === "AskUserQuestion") {
+					this.handleAskUserPermission(proc, msg.id, msg.params, allowOpt?.optionId);
+					return;
+				}
 				if (proc.stdin?.writable && allowOpt?.optionId) {
 					try {
 						proc.stdin.write(
@@ -676,6 +687,75 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 			if (!turn || turn.aborted) return;
 			this.dispatchSessionUpdate(update, turn);
 		}
+	}
+
+	/** 把 AskUserQuestion 的 session/request_permission 转发为原生问答，并通过 _codebuddy.ai/resolveInterruption 回传答案。 */
+	private handleAskUserPermission(
+		proc: ChildProcess,
+		rpcId: number | string,
+		params: AcpJsonRpcMessage["params"],
+		allowOptionId: string | undefined,
+	): void {
+		const sid = params?.sessionId || this.activeSessionId || "";
+		const toolCall = params?.toolCall;
+		const toolCallId = toolCall?.toolCallId || params?.toolCallId || "";
+		const turn = (sid ? this.activeTurns.get(sid) : undefined) ?? this.activeTurns.values().next().value;
+		const rawQuestions = (toolCall?.rawInput as { questions?: unknown } | undefined)?.questions;
+		const questions = Array.isArray(rawQuestions) ? rawQuestions : [];
+		const replyPermission = (result: unknown) => {
+			if (!proc.stdin?.writable) return;
+			try {
+				proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: rpcId, result }) + "\n");
+			} catch {}
+		};
+
+		if (!turn?.sink?.onAskUser || questions.length === 0 || !toolCallId) {
+			replyPermission({ outcome: { outcome: "cancelled" } });
+			return;
+		}
+
+		void (async () => {
+			const answers: Record<string, string> = {};
+			for (let idx = 0; idx < questions.length; idx++) {
+				const q = questions[idx] as {
+					question?: unknown;
+					options?: Array<{ label?: unknown; description?: unknown }>;
+				};
+				const prompt = typeof q?.question === "string" && q.question.trim() ? q.question : `问题 ${idx + 1}`;
+				const opts = Array.isArray(q?.options)
+					? q.options
+							.filter((o) => typeof o?.label === "string" && o.label.trim().length > 0)
+							.map((o) => ({
+								id: String(o.label),
+								label: String(o.label),
+								description: typeof o.description === "string" ? o.description : undefined,
+							}))
+					: undefined;
+				const qid = `${toolCallId}:q_${idx}`;
+				const ans = await turn.sink!.onAskUser!(qid, prompt, opts && opts.length > 0 ? opts : undefined);
+				const value = ans.custom?.trim() || ans.selected.join(", ");
+				if (!value) {
+					replyPermission({ outcome: { outcome: "cancelled" } });
+					return;
+				}
+				answers[`q_${idx}`] = value;
+			}
+			try {
+				await this.sendRpc(proc, "_codebuddy.ai/resolveInterruption", {
+					sessionId: sid,
+					toolCallId,
+					decision: "allow",
+					answers,
+				});
+			} catch {}
+			if (allowOptionId) {
+				replyPermission({ outcome: { outcome: "selected", optionId: allowOptionId } });
+			} else {
+				replyPermission({ outcome: { outcome: "cancelled" } });
+			}
+		})().catch(() => {
+			replyPermission({ outcome: { outcome: "cancelled" } });
+		});
 	}
 
 	/** 把 ACP elicitation/create 映射为 pi-web-ui 原生问卷，并挂载等待应答。 */
@@ -949,13 +1029,60 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 						? (update._meta["codebuddy.ai/requestId"] as string)
 						: `step_${turn.stepUsages.size + 1}`;
 				turn.stepUsages.set(reqKey, stepUsage);
+				updated = true;
 			}
 			const cached = extractCodebuddyCachedReadTokens(update);
 			if (cached !== undefined) turn.cachedReadTokens = cached;
 			if (updated) {
+				let turnInput = 0;
+				let turnOutput = 0;
+				let turnCacheRead = 0;
+				const stepList: Array<{
+					label: string;
+					inputTokens: number;
+					outputTokens: number;
+					cacheReadTokens: number;
+					cacheWriteTokens: number;
+				}> = [];
+				if (turn.stepUsages && turn.stepUsages.size > 0) {
+					let idx = 1;
+					for (const s of turn.stepUsages.values()) {
+						turnInput += s.inputTokens;
+						turnOutput += s.outputTokens;
+						turnCacheRead += s.cacheReadTokens;
+						stepList.push({
+							label: `Step ${idx++}`,
+							inputTokens: s.inputTokens,
+							outputTokens: s.outputTokens,
+							cacheReadTokens: s.cacheReadTokens,
+							cacheWriteTokens: 0,
+						});
+					}
+				}
 				sink.onContextUsageUpdate?.({
 					contextTokens: turn.contextTokens > 0 ? turn.contextTokens : undefined,
 					contextWindow: turn.contextWindow > 0 ? turn.contextWindow : undefined,
+					...(stepUsage
+						? {
+								lastRequestUsage: {
+									inputTokens: stepUsage.inputTokens,
+									outputTokens: stepUsage.outputTokens,
+									cacheReadTokens: stepUsage.cacheReadTokens,
+									cacheWriteTokens: 0,
+								},
+							}
+						: {}),
+					...(stepList.length > 0
+						? {
+								turnUsage: {
+									inputTokens: turnInput,
+									outputTokens: turnOutput,
+									cacheReadTokens: turnCacheRead,
+									cacheWriteTokens: 0,
+								},
+								stepUsages: stepList,
+							}
+						: {}),
 				});
 			}
 		}
