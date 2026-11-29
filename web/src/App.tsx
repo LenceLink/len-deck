@@ -3430,6 +3430,18 @@ export function App() {
 																<button
 																	type="button"
 																	className="plan-board-iconbtn"
+																	title="打开后台任务详情与实时日志"
+																	onClick={(e) => {
+																		e.stopPropagation();
+																		setBgTasksOpen(true);
+																	}}
+																	style={{ width: "auto", padding: "0 7px", fontSize: 11, fontWeight: 600 }}
+																>
+																	详情
+																</button>
+																<button
+																	type="button"
+																	className="plan-board-iconbtn"
 																	title={bgJobsExpanded ? t("collapseSection") : t("expandSection")}
 																	onClick={(e) => {
 																		e.stopPropagation();
@@ -3449,6 +3461,7 @@ export function App() {
 																	{runningJobs.map((job, idx) => (
 																		<div
 																			key={job.taskId || idx}
+																			onClick={() => setBgTasksOpen(true)}
 																			style={{
 																				display: "flex",
 																				alignItems: "flex-start",
@@ -3460,8 +3473,9 @@ export function App() {
 																				borderRadius: 6,
 																				backgroundColor: "rgba(56, 189, 248, 0.08)",
 																				border: "1px solid rgba(56, 189, 248, 0.25)",
+																				cursor: "pointer",
 																			}}
-																			title={job.command || job.name || undefined}
+																			title="点击查看完整命令与实时日志"
 																		>
 																			<div style={{ flex: "1 1 180px", minWidth: 0, paddingRight: 10 }}>
 																				<div style={{ display: "flex", alignItems: "flex-start", gap: 6, minWidth: 0 }}>
@@ -3487,6 +3501,23 @@ export function App() {
 																						{job.name || job.command || job.taskId}
 																					</span>
 																				</div>
+																				{(job.command || job.taskId) && (
+																					<div
+																						style={{
+																							marginTop: 4,
+																							marginLeft: 22,
+																							fontSize: 11,
+																							fontFamily: "var(--font-mono, ui-monospace, monospace)",
+																							color: "var(--text-dim, #94a3b8)",
+																							whiteSpace: "nowrap",
+																							overflow: "hidden",
+																							textOverflow: "ellipsis",
+																						}}
+																					>
+																						{job.taskId ? `[${job.taskId.split("/").pop()}] ` : ""}
+																						{job.command || ""}
+																					</div>
+																				)}
 																			</div>
 																			<span
 																				style={{

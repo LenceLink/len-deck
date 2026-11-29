@@ -1326,7 +1326,12 @@ export class UniversalSession implements DispatchSession {
 				this.detachForegroundTurnToBg(this.cwd);
 			} else {
 				const steerSettingOn = Boolean(this.stateStore?.getSettingsSnapshot(this.clientId)?.agySteerOnSend);
-				const forceFollowUp = _queue === true || ((this.engine === "agy-acp" || this.engine === "agy-quick") && !steerSettingOn);
+				// 保守引擎（如 codebuddy-acp）通过驱动能力声明"默认排队"，不依赖 agy 专属设置项名，也不硬编码引擎名
+				const steerAsQueueByCapability = this.driver?.capabilities?.steerAsQueue === true;
+				const forceFollowUp =
+					_queue === true ||
+					((this.engine === "agy-acp" || this.engine === "agy-quick") && !steerSettingOn) ||
+					steerAsQueueByCapability;
 				if (forceFollowUp) {
 					const entry = createQueuedEntry(text, { attachments });
 					this.pushFollowUpQueue(targetConv.id, entry);

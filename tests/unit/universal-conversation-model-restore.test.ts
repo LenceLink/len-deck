@@ -12,8 +12,12 @@ import type { ServerMessage, UiState } from "../../server/protocol.js";
 function createMockAgyDriver(dynamicModels: { id: string; name: string }[]): {
 	driver: BaseAgentDriver;
 	setModelCalls: string[];
+	invalidatedSessionIds: string[];
+	resumedSessionIds: string[];
 } {
 	const setModelCalls: string[] = [];
+	const invalidatedSessionIds: string[] = [];
+	const resumedSessionIds: string[] = [];
 	const driver = {
 		id: "agy-acp",
 		name: "Antigravity ACP",
@@ -22,14 +26,19 @@ function createMockAgyDriver(dynamicModels: { id: string; name: string }[]): {
 			setModelCalls.push(modelId);
 		},
 		listModels: async () => dynamicModels,
-		resumeSession: async () => {},
+		resumeSession: async (sessionId: string) => {
+			resumedSessionIds.push(sessionId);
+		},
+		invalidateSession: (sessionId: string) => {
+			invalidatedSessionIds.push(sessionId);
+		},
 		getSupportedThinkingLevels: () => ["off", "low", "medium", "high"],
 		setThinkingLevel: () => {},
 		runTurn: async () => ({ aborted: false }),
 		abort: async () => {},
 		dispose: () => {},
 	} as unknown as BaseAgentDriver;
-	return { driver, setModelCalls };
+	return { driver, setModelCalls, invalidatedSessionIds, resumedSessionIds };
 }
 
 describe("UniversalSession 会话模型自动恢复", () => {
@@ -305,6 +314,187 @@ describe("UniversalSession 会话模型自动恢复", () => {
 		const itemC = convMsg!.conversations.find((c) => c.id === peerRunningConvC.id);
 		expect(itemA).toMatchObject({ id: runningConvA.id, cwd: projA, isStreaming: true, rowKind: "open" });
 		expect(itemC).toMatchObject({ id: peerRunningConvC.id, cwd: projC, isStreaming: true, rowKind: "open" });
+
+		session.dispose();
+	});
+
+	it("同族引擎切换（agy-acp -> agy-quick）应无缝带入原工作目录、激活会话并失效旧游标与恢复该会话模型", async () => {
+		const { mkdirSync } = await import("node:fs");
+		const dirQuick = join(testAgentDir, "dir-quick");
+		const dirMain = join(testAgentDir, "dir-main");
+		mkdirSync(dirQuick, { recursive: true });
+		mkdirSync(dirMain, { recursive: true });
+
+		const sharedAgyStore = new UniversalSessionStore(testDataDir, "agy-quick");
+		const now = Date.now();
+		await sharedAgyStore.saveConversation(dirQuick, {
+			id: "uconv-quick-old",
+			title: "极简旧会话",
+			engine: "agy",
+			createdAt: now - 5000,
+			updatedAt: now - 4000,
+			lastModel: "agy-acp/gemini-4-hydrogen-low",
+			messages: [],
+		});
+		await sharedAgyStore.saveConversation(dirMain, {
+			id: "uconv-main-latest",
+			title: "主目录最新会话",
+			engine: "agy",
+			createdAt: now - 2000,
+			updatedAt: now,
+			lastModel: "agy-acp/claude-sonnet-5-5-low",
+			messages: [],
+		});
+		await sharedAgyStore.saveConversation(dirMain, {
+			id: "uconv-main-active",
+			title: "主目录正在聊的会话",
+			engine: "agy",
+			driverSessionId: "agy-driver-sess-1",
+			createdAt: now - 3000,
+			updatedAt: now - 1000,
+			lastModel: "agy/gemini-4-neon-medium",
+			messages: [{ id: "m1", role: "user", content: [{ type: "text", text: "hi" }], timestamp: now - 1000 }],
+		});
+
+		const emitted: ServerMessage[] = [];
+		const { driver, setModelCalls, invalidatedSessionIds, resumedSessionIds } = createMockAgyDriver([
+			{ id: "gemini-4-neon-medium", name: "Gemini 4 Neon (Medium)" },
+			{ id: "claude-sonnet-5-5-low", name: "Claude Sonnet 5.5 (Low)" },
+			{ id: "gemini-4-hydrogen-low", name: "Gemini 4 Hydrogen (Low)" },
+		]);
+		const quickSession = new UniversalSession({
+			clientId: "c1",
+			cwd: dirQuick,
+			agentDir: testAgentDir,
+			engine: "agy-quick",
+			stateStore,
+			send: (msg) => emitted.push(msg),
+			store: sharedAgyStore,
+			driver,
+		});
+		await quickSession.listModels();
+		emitted.length = 0;
+
+		// 模拟从 agy-acp（停在 dirMain / uconv-main-active）切换到已缓存旧目录 dirQuick 的 agy-quick
+		await quickSession.adoptSiblingEngineContext(dirMain, "uconv-main-active", { isEmptyDraft: false });
+		quickSession.flushSnapshot(true);
+
+		expect(quickSession.cwd).toBe(dirMain);
+		expect(quickSession.activeConversationId()).toBe("uconv-main-active");
+		expect(invalidatedSessionIds).toContain("agy-driver-sess-1");
+		expect(resumedSessionIds).toContain("agy-driver-sess-1");
+		// 即使历史会话保存的是 agy/ 前缀，切到 agy-quick（driver=agy-acp）也能归一化匹配到 agy-acp/gemini-4-neon-medium
+		const snaps = emitted.filter((m): m is Extract<ServerMessage, { type: "snapshot" }> => m.type === "snapshot");
+		const lastSnap = snaps[snaps.length - 1];
+		expect(lastSnap.state.cwd).toBe(dirMain);
+		expect(lastSnap.state.sessionId).toBe("uconv-main-active");
+		expect(`${lastSnap.state.model?.provider}/${lastSnap.state.model?.id}`).toBe("agy-acp/gemini-4-neon-medium");
+		expect(setModelCalls[setModelCalls.length - 1]).toBe("agy-acp/gemini-4-neon-medium");
+
+		// 若上一个引擎处于空白新建草稿，切过来应同样停在空白草稿且不弹 warning
+		emitted.length = 0;
+		await quickSession.adoptSiblingEngineContext(dirMain, "uconv-unpersisted-draft", { isEmptyDraft: true });
+		quickSession.flushSnapshot(true);
+		const warnings = emitted.filter((m) => m.type === "notice" && m.level === "warning");
+		expect(warnings).toHaveLength(0);
+		const draftSnap = emitted.filter((m): m is Extract<ServerMessage, { type: "snapshot" }> => m.type === "snapshot").pop()!;
+		expect(draftSnap.state.messages).toHaveLength(0);
+
+		quickSession.dispose();
+	});
+
+	it("流式期间浏览无 lastModel 旧会话、新建空白对话、以及切回后台运行中会话时均不会串用其他会话的模型", async () => {
+		const cwd = process.cwd();
+		const now = Date.now();
+		stateStore.saveProjectModel("c1", cwd, "agy-acp/gemini-4-hydrogen-low", "agy-acp");
+
+		await store.saveConversation(cwd, {
+			id: "uconv-streaming-a",
+			title: "正在运行的会话 A",
+			engine: "agy",
+			createdAt: now - 3000,
+			updatedAt: now,
+			lastModel: "agy-acp/claude-sonnet-5-5-low",
+			messages: [],
+		});
+		await store.saveConversation(cwd, {
+			id: "uconv-legacy-b",
+			title: "无 lastModel 的历史会话 B",
+			engine: "agy",
+			createdAt: now - 4000,
+			updatedAt: now - 1000,
+			messages: [
+				{
+					id: "m-asst",
+					role: "assistant",
+					model: "agy-acp/gemini-4-neon-medium",
+					content: [{ type: "text", text: "ok" }],
+					timestamp: now - 1000,
+				},
+			],
+		});
+
+		const emitted: ServerMessage[] = [];
+		const { driver } = createMockAgyDriver([
+			{ id: "claude-sonnet-5-5-low", name: "Claude Sonnet 5.5 (Low)" },
+			{ id: "gemini-4-neon-medium", name: "Gemini 4 Neon (Medium)" },
+			{ id: "gemini-4-hydrogen-low", name: "Gemini 4 Hydrogen (Low)" },
+		]);
+		const session = new UniversalSession({
+			clientId: "c1",
+			cwd,
+			agentDir: testAgentDir,
+			engine: "agy-acp",
+			stateStore,
+			send: (msg) => emitted.push(msg),
+			store,
+			driver,
+		});
+		await session.listModels();
+
+		// 1) 模拟会话 A 正在前台流式运行（模型为 claude-sonnet-5-5-low）时，切换查看无 lastModel 但有历史消息模型的会话 B
+		(session as any).isStreaming = true;
+		(session as any).turnConvId = "uconv-streaming-a";
+		(session as any).currentModel = "agy-acp/claude-sonnet-5-5-low";
+		emitted.length = 0;
+		await session.switchConversation("uconv-legacy-b");
+		const snapB = emitted.filter((m): m is Extract<ServerMessage, { type: "snapshot" }> => m.type === "snapshot").pop()!;
+		expect(`${snapB.state.model?.provider}/${snapB.state.model?.id}`).toBe("agy-acp/gemini-4-neon-medium");
+
+		// 2) 非流式下点击新建空白对话，应恢复到项目记忆默认模型（gemini-4-hydrogen-low），而非残留刚才旧会话的模型
+		(session as any).isStreaming = false;
+		(session as any).turnConvId = null;
+		await session.switchConversation("uconv-legacy-b");
+		emitted.length = 0;
+		await session.newChat();
+		const snapNew = emitted.filter((m): m is Extract<ServerMessage, { type: "snapshot" }> => m.type === "snapshot").pop()!;
+		expect(`${snapNew.state.model?.provider}/${snapNew.state.model?.id}`).toBe("agy-acp/gemini-4-hydrogen-low");
+
+		// 3) 切回挂在 bgTurns 中的后台运行会话 A 时，当前模型应同步恢复为 bgTurn.model，不残留空白对话的默认模型
+		const convA = (session as any).conversations.get("uconv-streaming-a");
+		(session as any).bgTurns.set("uconv-streaming-a", {
+			conv: convA,
+			cwd,
+			model: "agy-acp/claude-sonnet-5-5-low",
+			driver,
+			driverSessionId: null,
+			contextWindow: 200_000,
+			firstTokenAt: null,
+			segStartAt: null,
+			segLastAt: null,
+			activeGenMs: 0,
+			streamChunkCount: 0,
+			inToolWait: false,
+			streamingMessage: null,
+			streamingThinking: "",
+			streamingText: "",
+			pendingToolResults: [],
+			steeringQueue: [],
+		});
+		emitted.length = 0;
+		await session.switchConversation("uconv-streaming-a");
+		const snapBackA = emitted.filter((m): m is Extract<ServerMessage, { type: "snapshot" }> => m.type === "snapshot").pop()!;
+		expect(`${snapBackA.state.model?.provider}/${snapBackA.state.model?.id}`).toBe("agy-acp/claude-sonnet-5-5-low");
 
 		session.dispose();
 	});

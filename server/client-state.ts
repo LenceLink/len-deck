@@ -2220,7 +2220,7 @@ export class ClientStateStore {
 
 	getClientEngine(clientId: string): EngineId | undefined {
 		const eng = this.load()[clientId]?.engine;
-		return eng === "dsh" || eng === "pi" || eng === "codex" || eng === "claude" || eng === "agy" || eng === "agy-acp" || eng === "agy-quick" || eng === "durable" ? eng : undefined;
+		return eng === "dsh" || eng === "pi" || eng === "codex" || eng === "claude" || eng === "agy" || eng === "agy-acp" || eng === "agy-quick" || eng === "durable" || eng === "codebuddy-acp" ? eng : undefined;
 	}
 
 	saveClientEngine(clientId: string, engine: EngineId): void {
@@ -2233,7 +2233,7 @@ export class ClientStateStore {
 
 	getDefaultEngine(): EngineId | undefined {
 		const eng = this.load()[ClientStateStore.GLOBAL_SETTINGS_KEY]?.defaultEngine;
-		return eng === "dsh" || eng === "pi" || eng === "codex" || eng === "claude" || eng === "agy" || eng === "agy-acp" || eng === "agy-quick" || eng === "durable" ? eng : undefined;
+		return eng === "dsh" || eng === "pi" || eng === "codex" || eng === "claude" || eng === "agy" || eng === "agy-acp" || eng === "agy-quick" || eng === "durable" || eng === "codebuddy-acp" ? eng : undefined;
 	}
 
 	saveDefaultEngine(engine: EngineId): void {

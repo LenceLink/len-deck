@@ -124,7 +124,7 @@ async function main() {
 	send({ type: "list_commands" });
 	await sleep(400);
 	check("list_commands returns empty list", commandsReply?.commands?.length === 0);
-	check("commands path is <cwd>/.pi/commands.json", commandsReply?.path === join(workdir, ".pi", "commands.json"));
+	check("commands path is global <dataDir>/commands.json", commandsReply?.path === join(dataDir, "commands.json"));
 
 	send({
 		type: "save_commands",
@@ -136,10 +136,10 @@ async function main() {
 	await sleep(400);
 	check("save_commands persisted", commandsReply?.commands?.length === 2);
 	const { readFileSync, existsSync } = await import("node:fs");
-	check("commands.json written on disk", existsSync(join(workdir, ".pi", "commands.json")));
+	check("commands.json written on disk (global)", existsSync(join(dataDir, "commands.json")));
 	let onDisk = null;
 	try {
-		onDisk = JSON.parse(readFileSync(join(workdir, ".pi", "commands.json"), "utf8"));
+		onDisk = JSON.parse(readFileSync(join(dataDir, "commands.json"), "utf8"));
 	} catch {
 		onDisk = null;
 	}

@@ -1,4 +1,4 @@
-export const TOUCH_SCROLL_THRESHOLD_PX = 10;
+export const TOUCH_SCROLL_THRESHOLD_PX = 6;
 
 export const TOUCH_SCROLL_AXIS_RATIO = 1.2;
 

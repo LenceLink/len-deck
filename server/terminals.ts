@@ -1,7 +1,8 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { writeJsonAtomic } from "./atomic-file.js";
 import { sleep } from "./async-utils.js";
 import { chmodSync, existsSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
@@ -40,12 +41,30 @@ export interface CommandsFile {
 	commands: CommandDef[];
 }
 
-export function commandsFilePath(workspaceRoot: string): string {
+/**
+ * 全局命令文件路径：所有工作区、引擎、客户端（手机/电脑）共用同一份快捷命令列表。
+ * 数据目录与服务端其它持久化数据一致（PI_WEB_DATA_DIR，缺省 ~/.pi-web）。
+ */
+export function globalCommandsFilePath(): string {
+	const dataDir = process.env.PI_WEB_DATA_DIR || join(homedir(), ".pi-web");
+	return join(dataDir, "commands.json");
+}
+
+/**
+ * 旧版按工作区存放的命令文件路径（含远程工作区 URI），仅在全局文件尚不存在时用于首次迁移回退读取。
+ * 一旦发生保存，数据即落到全局文件，之后不再读取旧路径。
+ */
+function legacyCommandsFilePath(workspaceRoot: string): string {
 	if (isRemoteWorkspaceUri(workspaceRoot)) {
 		const dataDir = process.env.PI_WEB_DATA_DIR || join(homedir(), ".pi-web");
 		return join(resolveWorkspaceSessionDir(dataDir, workspaceRoot), ".pi", "commands.json");
 	}
 	return join(workspaceRoot, ".pi", "commands.json");
+}
+
+/** 兼容旧调用方：导出签名保持不变，返回当前实际使用的命令文件路径（全局文件）。 */
+export function commandsFilePath(_workspaceRoot: string): string {
+	return globalCommandsFilePath();
 }
 
 export function expandPwd(input: string, pwd: string): string {
@@ -65,9 +84,18 @@ export function resolveCommandCwd(cwd: string | undefined, pwd: string): string 
 export async function loadCommands(
 	workspaceRoot: string,
 ): Promise<{ commands: CommandDef[]; path: string; warning?: string; warningEn?: string }> {
-	const path = commandsFilePath(workspaceRoot);
-	const { commands, warning, warningEn } = await readCommandsFile(path);
-	return { commands, path, warning, warningEn };
+	const path = globalCommandsFilePath();
+	if (existsSync(path)) {
+		const { commands, warning, warningEn } = await readCommandsFile(path);
+		return { commands, path, warning, warningEn };
+	}
+	// 全局文件尚不存在：回退读取旧工作区文件（含远程工作区路径）作为初始数据，实现平滑迁移
+	const legacyPath = legacyCommandsFilePath(workspaceRoot);
+	if (existsSync(legacyPath)) {
+		const { commands, warning, warningEn } = await readCommandsFile(legacyPath);
+		return { commands, path: legacyPath, warning, warningEn };
+	}
+	return { commands: [], path };
 }
 
 async function readCommandsFile(
@@ -125,14 +153,14 @@ async function readCommandsFile(
 }
 
 export async function saveCommandsFile(
-	workspaceRoot: string,
+	_workspaceRoot: string,
 	commands: CommandDef[],
 ): Promise<{ path: string; error?: string; errorEn?: string }> {
-	const path = commandsFilePath(workspaceRoot);
+	const path = globalCommandsFilePath();
 	try {
-		await mkdir(join(workspaceRoot, ".pi"), { recursive: true });
 		const payload: CommandsFile = { commands };
-		await writeFile(path, JSON.stringify(payload, null, 2) + "\n", "utf8");
+		// 原子写：自动安全 mkdir 数据目录，避免多客户端同时保存时写到半截文件
+		await writeJsonAtomic(path, payload);
 		return { path };
 	} catch (err) {
 		return {

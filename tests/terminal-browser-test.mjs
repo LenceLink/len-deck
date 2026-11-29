@@ -110,10 +110,10 @@ async function main() {
 	check("command saved into the list", (await page.textContent(".term-commands"))?.includes("hello-test"));
 
 	const { existsSync, readFileSync } = await import("node:fs");
-	check("commands.json on disk", existsSync(join(workdir, ".pi", "commands.json")));
+	check("commands.json on disk (global)", existsSync(join(dataDir, "commands.json")));
 	let onDisk = null;
 	try {
-		onDisk = JSON.parse(readFileSync(join(workdir, ".pi", "commands.json"), "utf8"));
+		onDisk = JSON.parse(readFileSync(join(dataDir, "commands.json"), "utf8"));
 	} catch {
 		onDisk = null;
 	}

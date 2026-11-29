@@ -204,9 +204,19 @@ export function TermXterm({
 		let touchStartX = 0;
 		let touchStartY = 0;
 		let touchLastY = 0;
+		let touchLastTime = 0;
+		let touchVelocity = 0;
+		let momentumRaf: number | null = null;
 		let touchScrolling = false;
 		let longPressTimer: number | null = null;
 		let longPressFired = false;
+		const stopMomentum = () => {
+			if (momentumRaf !== null) {
+				cancelAnimationFrame(momentumRaf);
+				momentumRaf = null;
+			}
+			touchVelocity = 0;
+		};
 		const clearLongPress = () => {
 			if (longPressTimer !== null) {
 				window.clearTimeout(longPressTimer);
@@ -214,6 +224,7 @@ export function TermXterm({
 			}
 		};
 		const onTouchStart = (e: TouchEvent) => {
+			stopMomentum();
 			clearLongPress();
 			longPressFired = false;
 			if (e.touches.length !== 1) {
@@ -226,6 +237,8 @@ export function TermXterm({
 			touchStartX = t.clientX;
 			touchStartY = t.clientY;
 			touchLastY = t.clientY;
+			touchLastTime = performance.now();
+			touchVelocity = 0;
 			touchScrolling = false;
 			const cx = t.clientX;
 			const cy = t.clientY;
@@ -265,11 +278,22 @@ export function TermXterm({
 				touchScrolling = true;
 			}
 			e.preventDefault();
+			const now = performance.now();
+			const dt = Math.max(1, now - touchLastTime);
 			const deltaY = touchWheelDeltaY(touchLastY, t.clientY);
 			touchLastY = t.clientY;
+			touchLastTime = now;
 			if (deltaY === 0) return;
+			// 低通平滑瞬时速度（px/ms），供松手后惯性滑行使用
+			const instVel = deltaY / dt;
+			touchVelocity = touchVelocity * 0.4 + instVel * 0.6;
+			const viewport = container.querySelector<HTMLElement>(".xterm-viewport");
+			if (viewport && viewport.scrollHeight > viewport.clientHeight) {
+				viewport.scrollTop += deltaY;
+				return;
+			}
 			if (typeof WheelEvent === "undefined") return;
-			const wheelTarget = container.querySelector(".xterm-viewport") ?? termEl;
+			const wheelTarget = viewport ?? termEl;
 			wheelTarget?.dispatchEvent(
 				new WheelEvent("wheel", {
 					bubbles: true,
@@ -290,6 +314,25 @@ export function TermXterm({
 			touchScrolling = false;
 			longPressFired = false;
 			if (e.touches.length > 0) return;
+			// 滑动松手后，若有明显初速度则在 .xterm-viewport 上执行惯性衰减滚动
+			if (wasScrolling && Math.abs(touchVelocity) > 0.15) {
+				const viewport = container.querySelector<HTMLElement>(".xterm-viewport");
+				if (viewport && viewport.scrollHeight > viewport.clientHeight) {
+					let vel = Math.max(-4, Math.min(4, touchVelocity)) * 16;
+					const step = () => {
+						const prevTop = viewport.scrollTop;
+						viewport.scrollTop += vel;
+						vel *= 0.93;
+						if (Math.abs(vel) < 0.4 || viewport.scrollTop === prevTop) {
+							momentumRaf = null;
+							return;
+						}
+						momentumRaf = requestAnimationFrame(step);
+					};
+					momentumRaf = requestAnimationFrame(step);
+				}
+			}
+			touchVelocity = 0;
 			// 移动端轻点终端区域（非滑动翻页、非长按菜单）时，在同步用户手势内聚焦 xterm 隐藏输入框以唤起软键盘
 			if (!wasScrolling && !wasLongPress) {
 				term.focus();
@@ -297,6 +340,7 @@ export function TermXterm({
 			}
 		};
 		const onTouchCancel = () => {
+			stopMomentum();
 			clearLongPress();
 			touchId = null;
 			touchScrolling = false;
@@ -319,6 +363,7 @@ export function TermXterm({
 
 		return () => {
 			onReadyRef.current?.(null);
+			stopMomentum();
 			cancelAnimationFrame(raf);
 			onData.dispose();
 			termEl?.removeEventListener("touchstart", onTouchStart);

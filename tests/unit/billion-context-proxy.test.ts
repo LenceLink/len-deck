@@ -1,12 +1,22 @@
 import http from "node:http";
-import type { AddressInfo } from "node:net";
+import net, { type AddressInfo } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+	configureBillionContextManager,
 	DEFAULT_EXTERNAL_BILI_PORTS,
 	ensureBillionContextProxyReady,
 	getBillionContextProxyState,
+	resolveAgyProxyEnv,
 } from "../../server/universal/billion-context-proxy.js";
 import { getBiliAdminBaseUrl } from "../../server/universal/agy-session-sync.js";
+
+async function allocateUnusedPort(): Promise<number> {
+	const srv = net.createServer();
+	await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", () => resolve()));
+	const port = (srv.address() as AddressInfo).port;
+	await new Promise<void>((resolve) => srv.close(() => resolve()));
+	return port;
+}
 
 describe("billion-context-proxy external reuse and admin URL sync", () => {
 	const origEnv = {
@@ -16,6 +26,7 @@ describe("billion-context-proxy external reuse and admin URL sync", () => {
 	};
 
 	afterEach(() => {
+		configureBillionContextManager({ isEnabled: () => false });
 		for (const [k, v] of Object.entries(origEnv)) {
 			if (v === undefined) delete process.env[k];
 			else process.env[k] = v;
@@ -56,5 +67,32 @@ describe("billion-context-proxy external reuse and admin URL sync", () => {
 		} finally {
 			await new Promise<void>((resolve) => server.close(() => resolve()));
 		}
+	});
+
+	it("throws instead of spawning a local bili process when external bili is unreachable", async () => {
+		delete process.env.PI_WEB_BILI_URL;
+		delete process.env.PI_WEB_BILI_PORT;
+		const deadPort = await allocateUnusedPort();
+
+		await expect(ensureBillionContextProxyReady({ probePorts: [deadPort] })).rejects.toThrow(
+			/未探测到运行中的外部 bili 代理/,
+		);
+		const state = getBillionContextProxyState();
+		expect(state.running).toBe(false);
+		expect(state.pid).toBeNull();
+		expect(state.port).toBe(0);
+	});
+
+	it("skips probing and returns direct env when billion-context switch is disabled", async () => {
+		const deadPort = await allocateUnusedPort();
+		process.env.PI_WEB_BILI_URL = `http://127.0.0.1:${deadPort}`;
+		configureBillionContextManager({ isEnabled: () => false });
+
+		const res = await resolveAgyProxyEnv();
+		expect(res.enabled).toBe(false);
+		expect(res.proxyKey).toBe("");
+
+		configureBillionContextManager({ isEnabled: () => true });
+		await expect(resolveAgyProxyEnv()).rejects.toThrow(/未探测到运行中的外部 bili 代理/);
 	});
 });

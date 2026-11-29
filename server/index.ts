@@ -673,7 +673,7 @@ registerQuickAskRoutes(app, {
 	completeWithAgyAcp: async (request, settings, modelSpec, signal, emit) => {
 		const driver = getQuickAskAcpDriver();
 		const slash = typeof modelSpec === "string" ? modelSpec.indexOf("/") : -1;
-		const bare = slash >= 0 ? modelSpec.slice(slash + 1) : (modelSpec || "default");
+		const bare = slash >= 0 ? modelSpec.slice(slash + 1) : modelSpec || "default";
 		const normalized =
 			bare.startsWith("agy-acp/") || bare.startsWith("agy/") ? bare.slice(bare.indexOf("/") + 1) : bare;
 		const reportedModel = normalized && normalized !== "default" ? `agy-acp/${normalized}` : "agy-acp/default";
@@ -716,6 +716,7 @@ function parseEngineId(raw: string | undefined): EngineId | undefined {
 		raw === "agy-quick" ||
 		raw === "agy-acp" ||
 		raw === "agy" ||
+		raw === "codebuddy-acp" ||
 		raw === "durable" ||
 		raw === "claude" ||
 		raw === "dsh" ||
@@ -1633,6 +1634,8 @@ import {
 	AgyAcpDriver,
 	probeAgyAcp,
 	getQuickAskAcpDriver,
+	CodebuddyAcpDriver,
+	probeCodebuddyAcp,
 } from "./universal/index.js";
 import { DurableAgentService } from "./durable/index.js";
 import {
@@ -1656,6 +1659,7 @@ let codexServiceInstance: UniversalAgentService | null = null;
 let agyServiceInstance: UniversalAgentService | null = null;
 let agyAcpServiceInstance: UniversalAgentService | null = null;
 let agyQuickServiceInstance: UniversalAgentService | null = null;
+let codebuddyAcpServiceInstance: UniversalAgentService | null = null;
 let durableServiceInstance: DurableAgentService | null = null;
 let wireEngineHooks: ((svc: EngineService) => void) | null = null;
 let sharedSocketCount = 0;
@@ -1670,6 +1674,7 @@ function activeEngines(): EngineService[] {
 	if (agyServiceInstance) list.push(agyServiceInstance);
 	if (agyAcpServiceInstance) list.push(agyAcpServiceInstance);
 	if (agyQuickServiceInstance) list.push(agyQuickServiceInstance);
+	if (codebuddyAcpServiceInstance) list.push(codebuddyAcpServiceInstance);
 	if (durableServiceInstance) list.push(durableServiceInstance);
 	return list;
 }
@@ -1722,6 +1727,22 @@ function ensureEngine(engine: EngineId): EngineService {
 			wireEngineHooks?.(agyAcpServiceInstance);
 		}
 		return agyAcpServiceInstance;
+	}
+	if (engine === "codebuddy-acp") {
+		if (!codebuddyAcpServiceInstance) {
+			codebuddyAcpServiceInstance = new UniversalAgentService({
+				cwd: CWD,
+				dataDir: DATA_DIR,
+				agentDir: getAgentDir(),
+				stateStore: sharedStateStore,
+				engine: "codebuddy-acp",
+				driverFactory: (cwd) => new CodebuddyAcpDriver(cwd),
+			});
+			for (let i = 0; i < sharedSocketCount; i++) codebuddyAcpServiceInstance.noteSocketOpen();
+			if (sharedQuiesced) codebuddyAcpServiceInstance.quiesce();
+			wireEngineHooks?.(codebuddyAcpServiceInstance);
+		}
+		return codebuddyAcpServiceInstance;
 	}
 	if (engine === "agy-quick") {
 		if (!agyQuickServiceInstance) {
@@ -2651,23 +2672,25 @@ wss.on("connection", (ws) => {
 					? "agy-quick"
 					: msg.engine === "agy-acp"
 						? "agy-acp"
-					: msg.engine === "agy"
-						? "agy"
-						: msg.engine === "durable"
-							? "durable"
-							: msg.engine === "claude"
-								? "claude"
-								: msg.engine === "dsh"
-									? "dsh"
-									: msg.engine === "pi"
-										? "pi"
-										: null;
+						: msg.engine === "agy"
+							? "agy"
+							: msg.engine === "codebuddy-acp"
+								? "codebuddy-acp"
+								: msg.engine === "durable"
+									? "durable"
+									: msg.engine === "claude"
+										? "claude"
+										: msg.engine === "dsh"
+											? "dsh"
+											: msg.engine === "pi"
+												? "pi"
+												: null;
 		if (!targetEngine) {
 			send({
 				type: "notice",
 				level: "error",
-				text: `无效的引擎类型：${String(msg.engine)}（仅支持 pi / dsh / codex / claude / agy / agy-acp / agy-quick / durable）`,
-				textEn: `Invalid engine "${String(msg.engine)}" (supported: pi, dsh, codex, claude, agy, agy-acp, agy-quick, durable)`,
+				text: `无效的引擎类型：${String(msg.engine)}（仅支持 pi / dsh / codex / claude / agy / agy-acp / agy-quick / durable / codebuddy-acp）`,
+				textEn: `Invalid engine "${String(msg.engine)}" (supported: pi, dsh, codex, claude, agy, agy-acp, agy-quick, durable, codebuddy-acp)`,
 			});
 			return;
 		}
@@ -2748,6 +2771,8 @@ wss.on("connection", (ws) => {
 				void newCs.refreshSessions();
 				void newCs.pushProjects();
 				void newCs.listModels();
+				// 切换引擎后立即推送全局快捷命令列表（命令已改为全局持久化，不再依赖当前引擎/工作区）
+				void newCs.listCommands();
 				pluginMgr
 					.ensureLoaded(() => newCs.getLang())
 					.then((plugins) => {
@@ -2782,7 +2807,12 @@ wss.on("connection", (ws) => {
 					);
 				} else if (targetEngine === "agy" || targetEngine === "agy-acp" || targetEngine === "agy-quick") {
 					const probeFn = targetEngine === "agy" ? probeAgy : probeAgyAcp;
-					const label = targetEngine === "agy-quick" ? "Antigravity (极简模式)" : targetEngine === "agy-acp" ? "Antigravity (ACP)" : "Antigravity";
+					const label =
+						targetEngine === "agy-quick"
+							? "Antigravity (极简模式)"
+							: targetEngine === "agy-acp"
+								? "Antigravity (ACP)"
+								: "Antigravity";
 					void probeFn().then((probe) => {
 						if (!probe.installed) {
 							newCs.emitNotice(
@@ -2795,6 +2825,22 @@ wss.on("connection", (ws) => {
 								"info",
 								`已热切换至 ${label} 引擎（agy ${probe.version ?? ""}）`,
 								`Switched to ${label} engine (agy ${probe.version ?? ""})`,
+							);
+						}
+					});
+				} else if (targetEngine === "codebuddy-acp") {
+					void probeCodebuddyAcp().then((probe) => {
+						if (!probe.available) {
+							newCs.emitNotice(
+								"warning",
+								"已切换至 CodeBuddy (ACP) 引擎，但未检测到 codebuddy CLI，请先安装并完成登录。",
+								"Switched to CodeBuddy (ACP), but codebuddy CLI was not found. Please install and log in.",
+							);
+						} else {
+							newCs.emitNotice(
+								"info",
+								`已热切换至 CodeBuddy (ACP) 引擎（codebuddy ${probe.version ?? ""}）`,
+								`Switched to CodeBuddy (ACP) engine (codebuddy ${probe.version ?? ""})`,
 							);
 						}
 					});
@@ -3435,14 +3481,9 @@ wss.on("connection", (ws) => {
 			const resumeCandidate = validateClientId((msg as { resumeClientId?: string }).resumeClientId);
 			let cid = requestedCid ?? randomUUID();
 			// 新标签页/杀浏览器重开时，若上次的 clientId 在内存中仍存活且当前无活跃连接（sinkCount === 0），自动接管以续播流式过程
-			if (
-				resumeCandidate &&
-				resumeCandidate !== requestedCid &&
-				(!requestedCid || !service.get(requestedCid))
-			) {
+			if (resumeCandidate && resumeCandidate !== requestedCid && (!requestedCid || !service.get(requestedCid))) {
 				const orphanSession = service.get(resumeCandidate) as
-					| (DispatchSession & { disposed?: boolean; sinkCount?: () => number })
-					| undefined;
+					(DispatchSession & { disposed?: boolean; sinkCount?: () => number }) | undefined;
 				if (
 					orphanSession &&
 					!orphanSession.disposed &&

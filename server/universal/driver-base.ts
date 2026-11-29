@@ -15,6 +15,11 @@ export interface AgentCapabilities {
 	supportsThinkingLevels?: boolean;
 	supportsAskUser?: boolean;
 	supportsSubagents?: boolean;
+	/**
+	 * 流式中发送新消息时默认排队、不中途打断当前生成。
+	 * 用于驱动不支持真正 steer（无 steerTurn）且希望保守处理的引擎，避免硬编码引擎名。
+	 */
+	steerAsQueue?: boolean;
 }
 
 export interface AgentTurnUsage {

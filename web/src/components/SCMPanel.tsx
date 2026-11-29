@@ -375,6 +375,7 @@ export function ScmPanel({
 		? "查询超时：服务端没有回应"
 		: "Query timed out — the server did not reply";
 	const [status, setStatus] = useState<ScmStatus | null>(null);
+	const [repoRoot, setRepoRoot] = useState<string | null>(null);
 	const [branches, setBranches] = useState<ScmBranch[]>([]);
 	const [branchMenuOpen, setBranchMenuOpen] = useState(false);
 	const [statMap, setStatMap] = useState<Map<string, StatInfo>>(new Map());
@@ -496,6 +497,7 @@ export function ScmPanel({
 			}
 			if (data.notRepo) {
 				setNotRepo(true);
+				setRepoRoot(null);
 				setStatus(null);
 				setBranches([]);
 				setStatMap(new Map());
@@ -506,6 +508,7 @@ export function ScmPanel({
 				return;
 			}
 			setNotRepo(false);
+			setRepoRoot(data.repoRoot?.trim() || null);
 			const st: ScmStatus = {
 				branch: data.branch ?? "",
 				detached: !!data.detached,
@@ -672,7 +675,12 @@ export function ScmPanel({
 	const runGitCommand = useCallback(
 		(title: string, command: string) => {
 			if (!chat.ready) return;
-			const def: CommandDef = { name: title, command, cwd: "${pwd}" };
+			// 终端 cwd 必须位于当前工作区内；当会话位于 git 子目录时，通过 git -C <repoRoot> 让所有 git 子命令在仓库根目录执行
+			const finalCommand =
+				repoRoot && title !== "rm"
+					? command.replace(/(^|\s&&\s|\s\|\|\s)git(?=\s)/g, `$1git -C ${quotePath(repoRoot)}`)
+					: command;
+			const def: CommandDef = { name: title, command: finalCommand, cwd: "${pwd}" };
 			let targetId: string;
 			const existing = chat.terminals.find((tm) => tm.title === title);
 			if (existing) {
@@ -703,7 +711,7 @@ export function ScmPanel({
 			terminal.select(targetId);
 			onSwitchToTerminal();
 		},
-		[chat.ready, chat.state?.cwd, chat.terminals, onSwitchToTerminal, terminal],
+		[chat.ready, chat.state?.cwd, chat.terminals, onSwitchToTerminal, repoRoot, terminal],
 	);
 
 	const handleCommit = useCallback(() => {
@@ -761,12 +769,13 @@ export function ScmPanel({
 			});
 			if (!ok) return;
 			if (untracked) {
-				runGitCommand("rm", `rm -rf -- ${quotePath(f.path)}`);
+				const targetPath = repoRoot ? `${repoRoot.replace(/[\\/]+$/, "")}/${f.path}` : f.path;
+				runGitCommand("rm", `rm -rf -- ${quotePath(targetPath)}`);
 			} else {
 				runGitCommand("git restore", `git restore --source=HEAD -- ${quotePath(f.path)}`);
 			}
 		},
-		[notRepo, runGitCommand, t],
+		[notRepo, repoRoot, runGitCommand, t],
 	);
 
 	// 选分支就是切分支：菜单里点一下直接 checkout，不再有“先选中、再点切换”的两步。

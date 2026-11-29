@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
-import { FiLayers, FiPlay, FiRefreshCw, FiSquare, FiX } from "react-icons/fi";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { FiCheck, FiChevronDown, FiChevronUp, FiCopy, FiLayers, FiPlay, FiRefreshCw, FiSquare, FiTerminal, FiX } from "react-icons/fi";
 import type { BgServer, UiPluginInfo } from "../types";
 import { useI18n, useT } from "../i18n";
+import { requestJson } from "../api-client";
 import { appSend } from "../app-globals";
 import { buildUiSlots, withPluginViewItems, type UiSlotEntry } from "../ui-slots";
 import { Modal } from "./Modal";
@@ -18,14 +19,30 @@ interface BgTasksModalProps {
 	autoCleanupMin?: number;
 }
 
-function formatSince(since: number, t: ReturnType<typeof useT>): string {
-	const ms = Math.max(0, Date.now() - since);
-	const min = Math.floor(ms / 60_000);
-	if (min < 1) return t("bgTaskJustNow");
-	if (min < 60) return t("bgTaskMinutes", { n: min });
+interface BgTaskLogState {
+	loading: boolean;
+	error?: string;
+	lines: string[];
+	totalBytes: number;
+	updatedAt: number;
+}
+
+function formatSince(since: number, now: number): string {
+	const sec = Math.max(0, Math.floor((now - since) / 1000));
+	if (sec < 60) return `${sec}s`;
+	const min = Math.floor(sec / 60);
+	const remSec = sec % 60;
+	if (min < 60) return `${String(min).padStart(2, "0")}:${String(remSec).padStart(2, "0")}`;
 	const hr = Math.floor(min / 60);
-	if (hr < 24) return t("bgTaskHours", { n: hr });
-	return t("bgTaskDays", { n: Math.floor(hr / 24) });
+	const remMin = min % 60;
+	if (hr < 24) return `${hr}h ${String(remMin).padStart(2, "0")}m`;
+	return `${Math.floor(hr / 24)}d ${hr % 24}h`;
+}
+
+function shortTaskId(taskId?: string): string {
+	if (!taskId) return "";
+	const idx = taskId.lastIndexOf("/");
+	return idx >= 0 ? taskId.slice(idx + 1) : taskId;
 }
 
 export function BgTasksModal({
@@ -40,12 +57,71 @@ export function BgTasksModal({
 }: BgTasksModalProps) {
 	const t = useT();
 	const { locale } = useI18n();
+	const [nowTick, setNowTick] = useState(() => Date.now());
+	const [expandedCmds, setExpandedCmds] = useState<Set<string>>(() => new Set());
+	const [copiedKey, setCopiedKey] = useState<string | null>(null);
+	const [openLogs, setOpenLogs] = useState<Set<string>>(() => new Set());
+	const [logData, setLogData] = useState<Record<string, BgTaskLogState>>({});
 
 	useEffect(() => {
 		appSend({ type: "list_bg_servers" });
 		appSend({ type: "project_scripts" });
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
+
+	// 有运行中任务时每秒更新精确耗时
+	useEffect(() => {
+		if (servers.length === 0) return;
+		const timer = setInterval(() => setNowTick(Date.now()), 1000);
+		return () => clearInterval(timer);
+	}, [servers.length]);
+
+	const fetchTaskLog = useCallback(async (key: string, s: BgServer, silent = false) => {
+		const params = new URLSearchParams({ lines: "60" });
+		if (s.logPath && /\.log$/i.test(s.logPath)) params.set("path", s.logPath);
+		if (s.taskId) params.set("taskId", s.taskId);
+		if (!params.has("path") && !params.has("taskId")) return;
+		if (!silent) {
+			setLogData((prev) => ({
+				...prev,
+				[key]: { loading: true, lines: prev[key]?.lines ?? [], totalBytes: prev[key]?.totalBytes ?? 0, updatedAt: prev[key]?.updatedAt ?? 0 },
+			}));
+		}
+		try {
+			const res = await requestJson<{ exists: boolean; lines: string[]; totalBytes: number; updatedAt: number }>(
+				`/api/bg-task-log?${params.toString()}`,
+			);
+			setLogData((prev) => ({
+				...prev,
+				[key]: { loading: false, lines: res.lines ?? [], totalBytes: res.totalBytes ?? 0, updatedAt: res.updatedAt ?? 0 },
+			}));
+		} catch (err) {
+			setLogData((prev) => ({
+				...prev,
+				[key]: {
+					loading: false,
+					error: err instanceof Error ? err.message : String(err),
+					lines: prev[key]?.lines ?? [],
+					totalBytes: prev[key]?.totalBytes ?? 0,
+					updatedAt: prev[key]?.updatedAt ?? 0,
+				},
+			}));
+		}
+	}, []);
+
+	// 对已展开的日志面板每 3 秒自动刷新一次尾部输出
+	useEffect(() => {
+		if (openLogs.size === 0) return;
+		const timer = setInterval(() => {
+			for (const s of servers) {
+				const key = s.taskId ?? String(s.port);
+				if (openLogs.has(key) && (s.logPath || s.taskId)) {
+					void fetchTaskLog(key, s, true);
+				}
+			}
+		}, 3000);
+		return () => clearInterval(timer);
+	}, [fetchTaskLog, openLogs, servers]);
 
 	const jobs = useMemo(() => servers.filter((s) => (s.kind ?? (s.taskId ? "plugin" : "port")) === "job"), [servers]);
 	const runningScripts = useMemo(() => {
@@ -131,54 +207,141 @@ export function BgTasksModal({
 							const isJob = kind === "job";
 							const key = s.taskId ?? String(s.port);
 							const label = isPlugin ? s.plugin : isJob ? s.name || t("bgTaskJobKind") : `:${s.port}`;
+							const tidShort = shortTaskId(s.taskId);
 							const meta = [
+								tidShort || null,
+								s.originTitle ? `会话: ${s.originTitle}` : null,
 								s.name && !isJob ? s.name : null,
 								isPlugin && s.status ? s.status : null,
-								t("bgTaskSince") + " " + formatSince(s.since, t),
+								`已运行 ${formatSince(s.since, nowTick)}`,
 								!isPlugin && s.pid ? `${t("bgTaskPid")} ${s.pid}` : null,
 							]
 								.filter(Boolean)
 								.join(" · ");
+							const cmdExpanded = expandedCmds.has(key);
+							const logExpanded = openLogs.has(key);
+							const canReadLog = Boolean(s.logPath || (s.taskId && /^[a-zA-Z0-9_-]+\/task-[a-zA-Z0-9_-]+$/.test(s.taskId)));
+							const curLog = logData[key];
 							return (
-								<div key={key} className="bg-task-run-card" title={s.command || undefined}>
-									<span className="bg-task-dot" aria-hidden />
-									<div className="bg-task-run-main">
-										<div className="bg-task-run-name">{label}</div>
-										<div className="bg-task-run-sub">{meta}</div>
+								<div key={key} className="bg-task-run-card-wrap">
+									<div className="bg-task-run-card">
+										<span className="bg-task-dot" aria-hidden />
+										<div className="bg-task-run-main">
+											<div className="bg-task-run-name">{label}</div>
+											<div className="bg-task-run-sub">{meta}</div>
+											{s.command && (
+												<div className="bg-task-run-cmd-row">
+													<code
+														className={`bg-task-run-cmd ${cmdExpanded ? "expanded" : ""}`}
+														onClick={() =>
+															setExpandedCmds((prev) => {
+																const next = new Set(prev);
+																if (next.has(key)) next.delete(key);
+																else next.add(key);
+																return next;
+															})
+														}
+														title="点击展开/收起完整命令"
+													>
+														{s.command}
+													</code>
+													<button
+														type="button"
+														className="bg-task-mini-btn"
+														title="复制命令"
+														onClick={() => {
+															navigator.clipboard?.writeText(s.command || "").then(() => {
+																setCopiedKey(key);
+																setTimeout(() => setCopiedKey((c) => (c === key ? null : c)), 1500);
+															}).catch(() => {});
+														}}
+													>
+														{copiedKey === key ? <FiCheck /> : <FiCopy />}
+													</button>
+												</div>
+											)}
+										</div>
+										<div className="bg-task-run-actions">
+											{canReadLog && (
+												<button
+													type="button"
+													className={`bg-task-chip-btn ${logExpanded ? "active" : ""}`}
+													title={logExpanded ? "收起日志" : "查看实时日志"}
+													onClick={() => {
+														setOpenLogs((prev) => {
+															const next = new Set(prev);
+															if (next.has(key)) {
+																next.delete(key);
+															} else {
+																next.add(key);
+																void fetchTaskLog(key, s);
+															}
+															return next;
+														});
+													}}
+												>
+													<FiTerminal />
+													<span>日志</span>
+													{logExpanded ? <FiChevronUp /> : <FiChevronDown />}
+												</button>
+											)}
+											{kind === "port" && (
+												<button
+													type="button"
+													className={`bg-task-icon-btn ${s.keep ? "active" : ""}`}
+													title={s.keep ? t("bgTaskKeepOn") : t("bgTaskKeep")}
+													aria-pressed={!!s.keep}
+													onClick={() => appSend({ type: "set_bg_keep", port: s.port ?? 0, keep: !s.keep })}
+												>
+													📌
+												</button>
+											)}
+											{isJob && s.status !== "agy-readonly" && (
+												<button
+													type="button"
+													className="bg-task-icon-btn"
+													title={t("bgTaskRestart")}
+													onClick={() => appSend({ type: "restart_bg_job", taskId: s.taskId ?? "" })}
+												>
+													<FiRefreshCw />
+												</button>
+											)}
+											{s.status !== "agy-readonly" && (
+												<button
+													type="button"
+													className="btn bg-task-btn danger sm"
+													disabled={stopping.has(s.taskId ?? String(s.port))}
+													onClick={() => stopServer(s)}
+												>
+													{stopping.has(s.taskId ?? String(s.port)) ? t("bgTaskStopping") : t("bgTaskStop")}
+												</button>
+											)}
+										</div>
 									</div>
-									<div className="bg-task-run-actions">
-										{kind === "port" && (
-											<button
-												type="button"
-												className={`bg-task-icon-btn ${s.keep ? "active" : ""}`}
-												title={s.keep ? t("bgTaskKeepOn") : t("bgTaskKeep")}
-												aria-pressed={!!s.keep}
-												onClick={() => appSend({ type: "set_bg_keep", port: s.port ?? 0, keep: !s.keep })}
-											>
-												📌
-											</button>
-										)}
-										{isJob && s.status !== "agy-readonly" && (
-											<button
-												type="button"
-												className="bg-task-icon-btn"
-												title={t("bgTaskRestart")}
-												onClick={() => appSend({ type: "restart_bg_job", taskId: s.taskId ?? "" })}
-											>
-												<FiRefreshCw />
-											</button>
-										)}
-										{s.status !== "agy-readonly" && (
-											<button
-												type="button"
-												className="btn bg-task-btn danger sm"
-												disabled={stopping.has(s.taskId ?? String(s.port))}
-												onClick={() => stopServer(s)}
-											>
-												{stopping.has(s.taskId ?? String(s.port)) ? t("bgTaskStopping") : t("bgTaskStop")}
-											</button>
-										)}
-									</div>
+									{logExpanded && (
+										<div className="bg-task-log-panel">
+											<div className="bg-task-log-head">
+												<span>
+													实时日志（最后 60 行{curLog?.totalBytes ? ` · ${(curLog.totalBytes / 1024).toFixed(1)} KB` : ""}）
+												</span>
+												<button
+													type="button"
+													className="bg-task-mini-btn"
+													title="立即刷新日志"
+													onClick={() => void fetchTaskLog(key, s)}
+												>
+													<FiRefreshCw className={curLog?.loading ? "spin" : ""} />
+												</button>
+											</div>
+											{curLog?.error ? (
+												<div className="bg-task-log-empty">读取失败: {curLog.error}</div>
+											) : curLog && curLog.lines.length > 0 ? (
+												<pre className="bg-task-log-pre">{curLog.lines.join("\n")}</pre>
+											) : (
+												<div className="bg-task-log-empty">{curLog?.loading ? "加载中..." : "暂无日志输出"}</div>
+											)}
+										</div>
+									)}
 								</div>
 							);
 						})}

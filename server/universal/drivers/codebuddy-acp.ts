@@ -1,0 +1,1066 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { createInterface } from "node:readline";
+import { resolveEngineCliLaunch } from "../../engine-cli.js";
+import type { PromptAttachment, QuestionAnswer, UiQuestion, UiQuestionOption } from "../../protocol.js";
+import { BaseAgentDriver, type AgentCapabilities, type AgentEventSink, type AgentTurnMeta } from "../driver-base.js";
+import { decodeInlineImage, describeCliAttachment } from "../universal-attachments.js";
+import { probeEngineCliVersion } from "../../engine-cli.js";
+import { DEFAULT_UNIVERSAL_CAPABILITIES } from "../../engine-capabilities.js";
+import type { AgentEngineCapabilities } from "../../protocol.js";
+
+/**
+ * CodeBuddy Code ACP 驱动（通过常驻 `codebuddy --acp` stdio JSON-RPC 2.0 通信）。
+ *
+ * 本驱动与 agy-acp 相互独立：仅复用 ACP 标准协议骨架（initialize / session/new / session/prompt /
+ * session/update / session/cancel / session/request_permission / elicitation/create），
+ * 不引入任何 agy 专有逻辑（Hook/transcript 扫描、billion-context-proxy、quick-ask 目录、专属命令映射）。
+ *
+ * 协议字段以本机 codebuddy --acp 实测为准：
+ * - initialize 结果含 protocolVersion / agentCapabilities / authMethods，无 agentInfo（不伪造）。
+ * - session/new 结果含 models.availableModels / modes.availableModes / configOptions / multitaskOn。
+ * - 流式事件：agent_message_chunk / agent_thought_chunk（content.text）。
+ * - 工具卡片：tool_call / tool_call_update，工具名在 _meta["codebuddy.ai/toolName"] 或 title，
+ *   工具参数在 input / rawInput，工具输出在 content[].content.text（非 rawOutput）。
+ * - 上下文占用：usage_update 的 used / size；缓存读取在
+ *   _meta["codebuddy.ai/usage"].prompt_tokens_details.cached_tokens，缺失时留空不伪造。
+ * - session/prompt 结果无 usage 字段，因此 token 统计仅来自 usage_update。
+ */
+
+const IDLE_TIMEOUT_MS = 24 * 60 * 60 * 1000;
+const RPC_TIMEOUT_MS = 30 * 1000;
+
+// 支持传给 ACP thought_level 的推理深度集合（max 映射为 xhigh，off 不下发）
+const ACP_EFFORT_LEVELS = new Set(["low", "medium", "high", "xhigh", "max"]);
+
+interface PendingRpcEntry {
+	resolve: (result: unknown) => void;
+	reject: (err: Error) => void;
+	timer: ReturnType<typeof setTimeout> | null;
+}
+
+interface AcpPermissionOption {
+	kind?: string;
+	optionId?: string;
+}
+
+interface AcpContentBlock {
+	type: "text" | "image";
+	text?: string;
+	data?: string;
+	mimeType?: string;
+}
+
+interface AcpToolContentItem {
+	type?: string;
+	content?: { type?: string; text?: string };
+	text?: string;
+}
+
+interface AcpSessionUpdate {
+	sessionUpdate?: string;
+	content?: { text?: string } | AcpToolContentItem[];
+	toolCallId?: string;
+	name?: string;
+	title?: string;
+	kind?: string;
+	status?: string;
+	/** CodeBuddy 在 tool_call 的 input 中给出工具入参 */
+	input?: Record<string, unknown>;
+	rawInput?: Record<string, unknown>;
+	args?: Record<string, unknown>;
+	rawOutput?: unknown;
+	used?: number;
+	size?: number;
+	_meta?: Record<string, unknown>;
+}
+
+interface AcpJsonRpcMessage {
+	id?: number | string;
+	method?: string;
+	result?: unknown;
+	error?: { message?: string };
+	params?: {
+		sessionId?: string;
+		toolCallId?: string;
+		mode?: string;
+		message?: string;
+		requestedSchema?: {
+			type?: string;
+			properties?: Record<string, AcpElicitationProperty>;
+			required?: string[];
+		};
+		options?: AcpPermissionOption[];
+		update?: AcpSessionUpdate;
+	};
+}
+
+interface AcpElicitationChoice {
+	const?: string | number;
+	title?: string;
+	description?: string;
+}
+
+interface AcpElicitationProperty {
+	type?: string;
+	title?: string;
+	description?: string;
+	oneOf?: AcpElicitationChoice[];
+	anyOf?: AcpElicitationChoice[];
+	enum?: Array<string | number>;
+	items?: {
+		type?: string;
+		oneOf?: AcpElicitationChoice[];
+		anyOf?: AcpElicitationChoice[];
+		enum?: Array<string | number>;
+	};
+}
+
+interface PendingElicitation {
+	proc: ChildProcess;
+	rpcId: number | string;
+	toolCallId?: string;
+	schemaProps: Record<string, AcpElicitationProperty>;
+	labelToConst: Map<string, Map<string, string>>;
+}
+
+interface AcpPromptResponse {
+	stopReason?: string;
+	userMessageId?: string;
+}
+
+interface AcpActiveTurn {
+	seq: number;
+	sessionId: string;
+	sink: AgentEventSink | null;
+	aborted: boolean;
+	completed: boolean;
+	inTextBlock: boolean;
+	contextTokens: number;
+	contextWindow: number;
+	cachedReadTokens?: number;
+	promptRpcId?: number;
+	seenToolStarts: Set<string>;
+	seenToolEnds: Set<string>;
+	pendingToolOutputs: Map<string, string>;
+	resolve?: () => void;
+}
+
+interface CodebuddyAcpDriverOptions {
+	executablePath?: string;
+	extraArgs?: ReadonlyArray<string>;
+}
+
+/** 从 usage_update 的 _meta 中提取缓存读取 token（官方 usage 字段优先，兼容 prompt_cache_hit_tokens）。 */
+export function extractCodebuddyCachedReadTokens(update: AcpSessionUpdate | undefined): number | undefined {
+	const meta = update?._meta?.["codebuddy.ai/usage"] as Record<string, unknown> | undefined;
+	if (!meta || typeof meta !== "object") return undefined;
+	const details = meta.prompt_tokens_details as Record<string, unknown> | undefined;
+	const candidates = [
+		details?.cached_tokens,
+		meta.prompt_cache_hit_tokens,
+		meta.cached_tokens,
+		meta.cache_read_input_tokens,
+	];
+	for (const value of candidates) {
+		if (typeof value === "number" && Number.isFinite(value) && value > 0) return value;
+	}
+	return undefined;
+}
+
+/** 从 CodeBuddy ACP tool_call_update 的 content 数组中提取可读的工具输出文本。 */
+function extractCodebuddyToolOutput(update: AcpSessionUpdate | undefined): string {
+	if (typeof update?.rawOutput === "string") return update.rawOutput;
+	if (update?.rawOutput && typeof update.rawOutput === "object") {
+		const obj = update.rawOutput as { output?: unknown; error?: unknown };
+		if (typeof obj.output === "string") return obj.output;
+		if (typeof obj.error === "string") return obj.error;
+	}
+	if (Array.isArray(update?.content)) {
+		const parts: string[] = [];
+		for (const item of update.content) {
+			const text = item?.content?.text ?? item?.text;
+			if (typeof text === "string" && text.length > 0) parts.push(text);
+		}
+		if (parts.length > 0) return parts.join("\n");
+	}
+	if (update?.rawOutput !== undefined) {
+		try {
+			return JSON.stringify(update.rawOutput);
+		} catch {}
+	}
+	return "";
+}
+
+/** 探测 CodeBuddy CLI 是否安装（复用统一的 CLI 版本探测）。 */
+export async function probeCodebuddyAcp(
+	executablePath?: string,
+): Promise<{ available: boolean; version?: string; error?: string }> {
+	return probeEngineCliVersion("codebuddy-acp", executablePath);
+}
+
+export class CodebuddyAcpDriver extends BaseAgentDriver {
+	readonly id = "codebuddy-acp";
+	readonly name = "CodeBuddy (ACP)";
+	readonly capabilities: AgentCapabilities = {
+		supportsTreeFork: false,
+		supportsHistoryEdit: false,
+		supportsToolPromptOverride: false,
+		supportsModelSwitch: true,
+		supportsThinkingLevels: true,
+		supportsAskUser: true,
+		supportsSubagents: false,
+		// 保守策略：流式中发送新消息默认排队，不实现 steerTurn，避免中途打断当前生成
+		steerAsQueue: true,
+	};
+
+	private executablePath?: string;
+	private extraArgs: ReadonlyArray<string>;
+	private currentModel = "default";
+	private currentThinkingLevel = "off";
+	private activeSessionId: string | null = null;
+
+	private activeProcess: ChildProcess | null = null;
+	private activeSpawnCwd: string | null = null;
+	private initPromise: Promise<unknown> | null = null;
+	private nextRpcId = 1;
+	private pendingRpcs = new Map<number | string, PendingRpcEntry>();
+	private idleTimer: ReturnType<typeof setTimeout> | null = null;
+	private activeStderr = "";
+	private loadedSessions = new Map<string, { cwd: string; modelId: string; effort: string }>();
+
+	private turnSeq = 0;
+	private activeTurns = new Map<string, AcpActiveTurn>();
+	private mainTurnSessionId: string | null = null;
+	private lastContextWindow = 0;
+	private pendingElicitations = new Map<string, PendingElicitation>();
+	private elicitSeq = 0;
+	/** 从 session/new 结果缓存的模型列表，避免 listModels 额外创建会话 */
+	private cachedModels: Array<{ id: string; name: string }> = [];
+
+	constructor(cwd: string, options: CodebuddyAcpDriverOptions = {}) {
+		super(cwd);
+		this.executablePath = options.executablePath;
+		this.extraArgs = options.extraArgs ?? [];
+	}
+
+	override setCwd(cwd: string): void {
+		if (this.cwd !== cwd) {
+			super.setCwd(cwd);
+			if (this.activeTurns.size === 0) this.stopPersistentProcess();
+		}
+	}
+
+	async createSession(): Promise<string> {
+		this.activeSessionId = null;
+		return "";
+	}
+
+	async resumeSession(sessionId: string): Promise<void> {
+		const nextId = sessionId || null;
+		if (nextId !== this.activeSessionId) this.activeSessionId = nextId;
+	}
+
+	getActiveSessionId(): string | null {
+		return this.activeSessionId;
+	}
+
+	getSessionId(): string | null {
+		return this.activeSessionId;
+	}
+
+	restoreSession(sessionId: string): void {
+		void this.resumeSession(sessionId);
+	}
+
+	resetSession(): void {
+		this.activeSessionId = null;
+		this.loadedSessions.clear();
+	}
+
+	override invalidateSession(sessionId: string): void {
+		if (sessionId) this.loadedSessions.delete(sessionId);
+	}
+
+	dispose(): void {
+		this.clearIdleTimer();
+		void this.abort();
+		this.stopPersistentProcess();
+	}
+
+	/**
+	 * 声明引擎能力：关闭 steer（前端不展示中途插队控件），与保守排队策略一致。
+	 */
+	override getEngineCapabilities(): AgentEngineCapabilities {
+		return { ...DEFAULT_UNIVERSAL_CAPABILITIES, steer: false };
+	}
+
+	override setThinkingLevel(level: string): void {
+		this.currentThinkingLevel = level || "off";
+	}
+
+	override getSupportedThinkingLevels(_modelId?: string): string[] {
+		return ["off", "low", "medium", "high", "xhigh", "max"];
+	}
+
+	override async setModel(modelId: string): Promise<void> {
+		const next = modelId || "default";
+		if (this.currentModel !== next) {
+			this.currentModel = next;
+			this.lastContextWindow = 0;
+		}
+	}
+
+	getContextWindow(): number | undefined {
+		return this.lastContextWindow > 0 ? this.lastContextWindow : undefined;
+	}
+
+	override async listModels(): Promise<Array<{ id: string; name: string }>> {
+		// 优先返回会话创建时缓存的模型列表，避免额外 session/new 产生副作用会话
+		if (this.cachedModels.length > 0) return [...this.cachedModels];
+		try {
+			const proc = await this.ensureAcpReady();
+			const created = await this.sendRpc<{
+				sessionId?: string;
+				models?: { availableModels?: Array<{ modelId?: string; name?: string }> };
+			}>(proc, "session/new", { cwd: this.cwd, mcpServers: [] });
+			const models = (created?.models?.availableModels ?? [])
+				.filter((m) => typeof m.modelId === "string" && m.modelId.length > 0)
+				.map((m) => ({ id: m.modelId as string, name: m.name || (m.modelId as string) }));
+			if (models.length > 0) this.cachedModels = models;
+			return [...models];
+		} catch {
+			return [];
+		}
+	}
+
+	private clearIdleTimer(): void {
+		if (this.idleTimer) {
+			clearTimeout(this.idleTimer);
+			this.idleTimer = null;
+		}
+	}
+
+	private scheduleIdleTimer(): void {
+		this.clearIdleTimer();
+		this.idleTimer = setTimeout(() => {
+			this.idleTimer = null;
+			if (this.activeTurns.size === 0) this.stopPersistentProcess();
+		}, IDLE_TIMEOUT_MS);
+		this.idleTimer.unref?.();
+	}
+
+	/** 清理当前所有未完成的 RPC 请求与常驻 ACP 子进程。 */
+	stopPersistentProcess(): void {
+		this.clearIdleTimer();
+		const proc = this.activeProcess;
+		this.activeProcess = null;
+		this.activeSpawnCwd = null;
+		this.initPromise = null;
+		this.loadedSessions.clear();
+		this.mainTurnSessionId = null;
+		this.pendingElicitations.clear();
+
+		for (const [, entry] of this.pendingRpcs) {
+			if (entry.timer) clearTimeout(entry.timer);
+			entry.reject(new Error("CodeBuddy ACP 进程已停止"));
+		}
+		this.pendingRpcs.clear();
+
+		for (const turn of this.activeTurns.values()) turn.resolve?.();
+		this.activeTurns.clear();
+
+		if (!proc) return;
+		try {
+			if (proc.stdin && !proc.stdin.destroyed) proc.stdin.end();
+		} catch {}
+
+		const killTimer = setTimeout(() => {
+			try {
+				if (proc.exitCode === null && !proc.killed) {
+					if (process.platform === "win32") {
+						if (proc.pid !== undefined) spawn("taskkill", ["/pid", String(proc.pid), "/t", "/f"], { windowsHide: true });
+					} else if (proc.pid !== undefined) {
+						try {
+							process.kill(-proc.pid, "SIGTERM");
+						} catch {
+							proc.kill("SIGTERM");
+						}
+					} else {
+						proc.kill("SIGTERM");
+					}
+				}
+			} catch {}
+		}, 1500);
+		killTimer.unref?.();
+	}
+
+	/** 发送 JSON-RPC 通知（无须等待响应）。 */
+	private sendNotification(proc: ChildProcess | null, method: string, params?: Record<string, unknown>): void {
+		if (!proc?.stdin?.writable) return;
+		try {
+			proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n");
+		} catch {}
+	}
+
+	/** 发送 JSON-RPC 请求并等待响应。 */
+	private sendRpc<T = unknown>(
+		proc: ChildProcess | null,
+		method: string,
+		params?: Record<string, unknown>,
+		timeoutMs: number = RPC_TIMEOUT_MS,
+	): Promise<T> {
+		if (!proc?.stdin?.writable) {
+			return Promise.reject(new Error("CodeBuddy ACP stdin 不可写"));
+		}
+		const stdin = proc.stdin;
+		const id = this.nextRpcId++;
+		return new Promise<T>((resolve, reject) => {
+			const timer =
+				timeoutMs > 0
+					? setTimeout(() => {
+							if (this.pendingRpcs.delete(id)) {
+								reject(new Error(`ACP 请求超时 (${method})`));
+							}
+						}, timeoutMs)
+					: null;
+			timer?.unref?.();
+			this.pendingRpcs.set(id, {
+				resolve: (val) => resolve(val as T),
+				reject,
+				timer,
+			});
+			try {
+				stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+			} catch (err) {
+				if (timer) clearTimeout(timer);
+				this.pendingRpcs.delete(id);
+				reject(err instanceof Error ? err : new Error(String(err)));
+			}
+		});
+	}
+
+	/** 确保常驻 ACP 子进程已启动并完成 initialize 握手。 */
+	private async ensureAcpReady(): Promise<ChildProcess> {
+		const existing = this.activeProcess;
+		if (
+			existing &&
+			existing.exitCode === null &&
+			!existing.killed &&
+			existing.stdin?.writable &&
+			this.initPromise &&
+			this.activeSpawnCwd === this.cwd
+		) {
+			await this.initPromise;
+			if (
+				this.activeProcess === existing &&
+				existing.exitCode === null &&
+				this.activeSpawnCwd === this.cwd
+			) {
+				return existing;
+			}
+		}
+		if (existing) this.stopPersistentProcess();
+
+		const launch = resolveEngineCliLaunch("codebuddy-acp", {
+			executablePath: this.executablePath,
+			cwd: this.cwd,
+		});
+		const proc = spawn(launch.file, [...launch.args, "--acp", ...this.extraArgs], {
+			cwd: this.cwd,
+			detached: process.platform !== "win32",
+			windowsHide: true,
+			stdio: ["pipe", "pipe", "pipe"],
+		});
+
+		this.activeProcess = proc;
+		this.activeSpawnCwd = this.cwd;
+		this.activeStderr = "";
+
+		if (proc.stdin) proc.stdin.on("error", () => {});
+
+		if (proc.stdout) {
+			const rl = createInterface({ input: proc.stdout, terminal: false });
+			rl.on("line", (line) => {
+				if (this.activeProcess !== proc) return;
+				const trimmed = line.trim();
+				if (!trimmed || !trimmed.startsWith("{")) return;
+				let msg: AcpJsonRpcMessage;
+				try {
+					msg = JSON.parse(trimmed) as AcpJsonRpcMessage;
+				} catch {
+					return;
+				}
+				this.handleAcpMessage(proc, msg);
+			});
+		}
+
+		if (proc.stderr) {
+			proc.stderr.on("data", (chunk: Buffer | string) => {
+				if (this.activeProcess !== proc) return;
+				const text = typeof chunk === "string" ? chunk : chunk.toString("utf-8");
+				this.activeStderr = (this.activeStderr + text).slice(-8000);
+			});
+		}
+
+		proc.on("error", (err) => {
+			if (this.activeProcess !== proc) return;
+			for (const turn of this.activeTurns.values()) {
+				if (!turn.aborted) turn.sink?.onError(`CodeBuddy ACP 启动失败: ${err.message}`);
+			}
+			this.stopPersistentProcess();
+		});
+
+		proc.on("close", (code) => {
+			if (this.activeProcess !== proc) return;
+			const stderrHint = this.activeStderr.trim();
+			if (code !== 0 && code !== null) {
+				for (const turn of this.activeTurns.values()) {
+					if (!turn.aborted && !turn.completed) {
+						turn.sink?.onError(
+							`CodeBuddy ACP 进程退出 (code ${code}): ${stderrHint || `Exit code ${code}`}`,
+						);
+					}
+				}
+			}
+			this.stopPersistentProcess();
+		});
+
+		this.initPromise = this.sendRpc(proc, "initialize", {
+			protocolVersion: 1,
+			clientCapabilities: {
+				fs: { readTextFile: false, writeTextFile: false },
+				terminal: false,
+				elicitation: { form: {} },
+			},
+			clientInfo: { name: "pi-web-ui", version: "1.0.0" },
+		}).catch((err) => {
+			if (this.activeProcess === proc) this.stopPersistentProcess();
+			throw err;
+		});
+
+		await this.initPromise;
+		return proc;
+	}
+
+	/** 处理 ACP 响应、流式通知与引擎发起的请求。 */
+	private handleAcpMessage(proc: ChildProcess, msg: AcpJsonRpcMessage): void {
+		// 1. JSON-RPC 响应
+		if (msg.id !== undefined && msg.method === undefined) {
+			const entry = this.pendingRpcs.get(msg.id);
+			if (!entry) return;
+			this.pendingRpcs.delete(msg.id);
+			if (entry.timer) clearTimeout(entry.timer);
+			if (msg.error) entry.reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+			else entry.resolve(msg.result);
+			return;
+		}
+
+		// 2. 引擎发起的客户端请求
+		if (msg.method && msg.id !== undefined) {
+			if (msg.method === "session/request_permission") {
+				const options = Array.isArray(msg.params?.options) ? msg.params.options : [];
+				const isAllow = (o: AcpPermissionOption) => {
+					const key = String(o.kind || o.optionId || "");
+					return !/reject|deny/i.test(key) && /(?:^|_)allow(?:_|$)/i.test(key);
+				};
+				const allowOpt =
+					options.find((o) => /^allow_always$/i.test(String(o.kind || o.optionId || ""))) ||
+					options.find((o) => /^allow_once$/i.test(String(o.kind || o.optionId || ""))) ||
+					options.find(isAllow);
+				if (proc.stdin?.writable && allowOpt?.optionId) {
+					try {
+						proc.stdin.write(
+							JSON.stringify({
+								jsonrpc: "2.0",
+								id: msg.id,
+								result: { outcome: { outcome: "selected", optionId: allowOpt.optionId } },
+							}) + "\n",
+						);
+					} catch {}
+				} else if (proc.stdin?.writable) {
+					// 无可用放行项时显式拒绝，避免引擎无限等待
+					try {
+						proc.stdin.write(
+							JSON.stringify({
+								jsonrpc: "2.0",
+								id: msg.id,
+								result: { outcome: { outcome: "cancelled" } },
+							}) + "\n",
+						);
+					} catch {}
+				}
+				return;
+			}
+			if (msg.method === "elicitation/create") {
+				this.handleElicitationCreate(proc, msg.id, msg.params);
+				return;
+			}
+			return;
+		}
+
+		// 3. 流式通知（忽略 CodeBuddy 专属通知：_codebuddy.ai/command、_codebuddy.ai/modResidentInvalidate）
+		if (msg.method === "session/update" && msg.params?.update) {
+			const update = msg.params.update;
+			const sid = msg.params.sessionId;
+			let turn = sid ? this.activeTurns.get(sid) : undefined;
+			if (!turn && !sid && this.activeTurns.size === 1) {
+				turn = this.activeTurns.values().next().value;
+			}
+			if (!turn || turn.aborted) return;
+			this.dispatchSessionUpdate(update, turn);
+		}
+	}
+
+	/** 把 ACP elicitation/create 映射为 pi-web-ui 原生问卷，并挂载等待应答。 */
+	private handleElicitationCreate(
+		proc: ChildProcess,
+		rpcId: number | string,
+		params: AcpJsonRpcMessage["params"],
+	): void {
+		const fallbackError = (message: string) => {
+			if (!proc.stdin?.writable) return;
+			try {
+				proc.stdin.write(
+					JSON.stringify({ jsonrpc: "2.0", id: rpcId, error: { code: -32601, message } }) + "\n",
+				);
+			} catch {}
+		};
+
+		const sid = params?.sessionId;
+		let turn = sid ? this.activeTurns.get(sid) : undefined;
+		if (!turn && !sid && this.activeTurns.size === 1) {
+			turn = this.activeTurns.values().next().value;
+		}
+		if (!turn || turn.aborted || !turn.sink?.supportsQuestion || !turn.sink.onQuestionRequest) {
+			fallbackError("elicitation/create is not supported by the active turn sink");
+			return;
+		}
+
+		const schemaProps = params?.requestedSchema?.properties;
+		if (!schemaProps || typeof schemaProps !== "object") {
+			fallbackError("elicitation/create missing requestedSchema.properties");
+			return;
+		}
+
+		const questions: UiQuestion[] = [];
+		const labelToConst = new Map<string, Map<string, string>>();
+		for (const [key, prop] of Object.entries(schemaProps)) {
+			if (!prop || typeof prop !== "object") continue;
+			if (key.endsWith("_other") && Object.prototype.hasOwnProperty.call(schemaProps, key.slice(0, -6))) {
+				continue;
+			}
+			const isArray = prop.type === "array";
+			const rawChoices: AcpElicitationChoice[] = isArray
+				? prop.items?.anyOf ??
+					prop.items?.oneOf ??
+					(prop.items?.enum ?? []).map((v) => ({ const: v, title: String(v) }))
+				: prop.oneOf ??
+					prop.anyOf ??
+					(prop.enum ?? []).map((v) => ({ const: v, title: String(v) }));
+
+			const options: UiQuestionOption[] = [];
+			const optMap = new Map<string, string>();
+			for (const c of rawChoices) {
+				const constVal = c.const !== undefined ? String(c.const) : String(c.title ?? "");
+				const rawTitle = typeof c.title === "string" && c.title.trim() ? c.title.trim() : constVal;
+				if (!rawTitle) continue;
+				const recommended = /\(Recommended\)/i.test(rawTitle);
+				const label = recommended ? rawTitle.replace(/\s*\(Recommended\)\s*/gi, " ").trim() || rawTitle : rawTitle;
+				optMap.set(label, constVal);
+				options.push({
+					label,
+					...(c.description ? { description: c.description } : {}),
+					...(recommended ? { recommended: true } : {}),
+				});
+			}
+			labelToConst.set(key, optMap);
+			questions.push({
+				id: key,
+				question: (typeof prop.title === "string" && prop.title.trim()) || key,
+				...(typeof prop.description === "string" && prop.description.trim() ? { detail: prop.description.trim() } : {}),
+				...(options.length > 0 ? { options } : {}),
+				...(isArray ? { multiSelect: true } : {}),
+			});
+		}
+
+		if (questions.length === 0) {
+			fallbackError("elicitation/create produced empty questions");
+			return;
+		}
+
+		const requestId = `cb-elicit-${++this.elicitSeq}-${String(rpcId)}`;
+		this.pendingElicitations.set(requestId, {
+			proc,
+			rpcId,
+			toolCallId: params?.toolCallId,
+			schemaProps,
+			labelToConst,
+		});
+		turn.sink.onQuestionRequest(requestId, questions, {
+			toolCallId: params?.toolCallId,
+			message: params?.message,
+		});
+	}
+
+	/** 将前端问卷答案回写为 ACP elicitation/create 响应。 */
+	override async respondQuestion(
+		requestId: string,
+		answers: QuestionAnswer[],
+		cancelled?: boolean,
+		_cancelReason?: string,
+	): Promise<boolean> {
+		const entry = this.pendingElicitations.get(requestId);
+		if (!entry) return false;
+		this.pendingElicitations.delete(requestId);
+		if (!entry.proc.stdin?.writable) return false;
+
+		if (cancelled) {
+			try {
+				entry.proc.stdin.write(
+					JSON.stringify({ jsonrpc: "2.0", id: entry.rpcId, result: { action: "cancel" } }) + "\n",
+				);
+				return true;
+			} catch {
+				return false;
+			}
+		}
+
+		const content: Record<string, unknown> = {};
+		const answerMap = new Map(answers.map((a) => [a.id, a]));
+		for (const [key, prop] of Object.entries(entry.schemaProps)) {
+			if (key.endsWith("_other") && Object.prototype.hasOwnProperty.call(entry.schemaProps, key.slice(0, -6))) {
+				continue;
+			}
+			const ans = answerMap.get(key);
+			if (!ans) continue;
+			const optMap = entry.labelToConst.get(key);
+			const selected = (ans.selected ?? []).filter((s) => typeof s === "string" && s.trim().length > 0);
+			const mapped = selected.map((sel) => optMap?.get(sel) ?? sel);
+			const customText = typeof ans.custom === "string" ? ans.custom.trim() : "";
+			const hasOtherField = Object.prototype.hasOwnProperty.call(entry.schemaProps, `${key}_other`);
+
+			if (prop.type === "array") {
+				if (mapped.length > 0) content[key] = mapped;
+				if (customText && hasOtherField) content[`${key}_other`] = customText;
+			} else {
+				if (mapped.length > 0) content[key] = mapped[0];
+				else if (customText && !hasOtherField) content[key] = customText;
+				if (customText && hasOtherField) content[`${key}_other`] = customText;
+			}
+		}
+
+		try {
+			entry.proc.stdin.write(
+				JSON.stringify({ jsonrpc: "2.0", id: entry.rpcId, result: { action: "accept", content } }) + "\n",
+			);
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
+	/** 构建发送给 session/prompt 的内容块（内联图片 + 其余附件说明）。 */
+	private buildPromptBlocks(prompt: string, attachments?: PromptAttachment[]): AcpContentBlock[] {
+		const notes: string[] = [];
+		const imageBlocks: AcpContentBlock[] = [];
+		for (const att of attachments ?? []) {
+			const image = decodeInlineImage(att);
+			if (image) {
+				imageBlocks.push({ type: "image", data: image.data, mimeType: image.mimeType });
+				continue;
+			}
+			const note = describeCliAttachment(att);
+			if (note) notes.push(note);
+		}
+		const effectivePrompt = notes.length > 0 ? `${prompt}\n\n[Attachments]\n${notes.join("\n")}` : prompt;
+		return [{ type: "text", text: effectivePrompt }, ...imageBlocks];
+	}
+
+	/** 将一条 ACP session/update 转换为宿主事件。 */
+	private dispatchSessionUpdate(update: AcpSessionUpdate, turn: AcpActiveTurn): void {
+		const sink = turn.sink;
+		if (!sink) return;
+		const kind = String(update.sessionUpdate ?? "");
+
+		if (kind === "agent_thought_chunk") {
+			turn.inTextBlock = false;
+			const text = !Array.isArray(update.content) ? update.content?.text : undefined;
+			if (typeof text === "string" && text.length > 0) sink.onThinkingDelta(text);
+			return;
+		}
+
+		if (kind === "agent_message_chunk") {
+			const text = !Array.isArray(update.content) ? update.content?.text : undefined;
+			if (typeof text === "string" && text.length > 0) {
+				turn.inTextBlock = true;
+				sink.onTextDelta(text);
+			}
+			return;
+		}
+
+		if (kind === "user_message_chunk") {
+			const text = Array.isArray(update.content)
+				? update.content.map((item) => item?.text ?? item?.content?.text ?? "").join("")
+				: update.content?.text;
+			if (typeof text === "string" && text.length > 0) sink.onUserMessageChunk?.(text);
+			return;
+		}
+
+		if (kind === "tool_call" || kind === "tool_call_update") {
+			turn.inTextBlock = false;
+			const callId = String(update.toolCallId ?? (kind === "tool_call" ? `cb_call_${Date.now()}` : ""));
+			if (!callId) return;
+			// CodeBuddy 工具名在 _meta["codebuddy.ai/toolName"]，退回 title/name
+			const metaToolName =
+				typeof update._meta?.["codebuddy.ai/toolName"] === "string"
+					? (update._meta["codebuddy.ai/toolName"] as string)
+					: undefined;
+			const toolName = String(metaToolName ?? update.name ?? update.title ?? "tool");
+			const args = update.input ?? update.rawInput ?? update.args ?? {};
+			if (!turn.seenToolStarts.has(callId)) {
+				turn.seenToolStarts.add(callId);
+				sink.onToolStart(callId, toolName, args);
+			}
+			if (kind === "tool_call") return;
+
+			const status = String(update.status ?? "");
+			const partial = extractCodebuddyToolOutput(update);
+			if (status !== "completed" && status !== "failed") {
+				if (partial) {
+					const prevPartial = turn.pendingToolOutputs.get(callId) ?? "";
+					if (partial !== prevPartial) {
+						turn.pendingToolOutputs.set(callId, partial);
+						const delta = prevPartial && partial.startsWith(prevPartial) ? partial.slice(prevPartial.length) : partial;
+						if (delta) sink.onToolUpdate?.(callId, delta);
+					}
+				}
+				return;
+			}
+			if (!turn.seenToolEnds.has(callId)) {
+				turn.seenToolEnds.add(callId);
+				const content = partial || turn.pendingToolOutputs.get(callId) || "";
+				const isError = status === "failed";
+				sink.onToolEnd(callId, isError ? { error: content } : { output: content });
+			}
+			return;
+		}
+
+		if (kind === "usage_update") {
+			let updated = false;
+			if (typeof update.used === "number" && update.used > 0) {
+				turn.contextTokens = update.used;
+				updated = true;
+			}
+			if (typeof update.size === "number" && update.size > 0) {
+				turn.contextWindow = update.size;
+				this.lastContextWindow = update.size;
+				updated = true;
+			}
+			const cached = extractCodebuddyCachedReadTokens(update);
+			if (cached !== undefined) turn.cachedReadTokens = cached;
+			if (updated) {
+				sink.onContextUsageUpdate?.({
+					contextTokens: turn.contextTokens > 0 ? turn.contextTokens : undefined,
+					contextWindow: turn.contextWindow > 0 ? turn.contextWindow : undefined,
+				});
+			}
+		}
+	}
+
+	/** 确保当前 ACP 进程已加载或创建对应 session，并应用模型与思考深度配置。 */
+	private async prepareSession(proc: ChildProcess, sink: AgentEventSink): Promise<{ sid: string; proc: ChildProcess }> {
+		let activeProc = proc;
+		let sid = this.activeSessionId;
+		let entry = sid ? this.loadedSessions.get(sid) : undefined;
+
+		if (!sid || !entry || entry.cwd !== this.cwd) {
+			if (sid) {
+				const resumePayload = { sessionId: sid, cwd: this.cwd, mcpServers: [] };
+				try {
+					await this.sendRpc(activeProc, "session/resume", resumePayload);
+				} catch (firstErr) {
+					try {
+						const retryProc =
+							activeProc.exitCode === null && !activeProc.killed ? activeProc : await this.ensureAcpReady();
+						await this.sendRpc(retryProc, "session/resume", resumePayload);
+						activeProc = retryProc;
+					} catch (retryErr) {
+						const reason = retryErr instanceof Error ? retryErr.message : String(firstErr);
+						throw new Error(`恢复历史会话失败（${sid}）：${reason}`);
+					}
+				}
+			} else {
+				const created = await this.sendRpc<{
+					sessionId?: string;
+					models?: { availableModels?: Array<{ modelId?: string; name?: string }> };
+				}>(activeProc, "session/new", { cwd: this.cwd, mcpServers: [] });
+				sid = created?.sessionId ?? null;
+				if (!sid) throw new Error("ACP session/new 未返回 sessionId");
+				// 顺带缓存模型目录，listModels 无需再创建会话
+				const models = (created?.models?.availableModels ?? [])
+					.filter((m) => typeof m.modelId === "string" && m.modelId.length > 0)
+					.map((m) => ({ id: m.modelId as string, name: m.name || (m.modelId as string) }));
+				if (models.length > 0) this.cachedModels = models;
+				sink.onSessionStarted?.(sid);
+			}
+			entry = { cwd: this.cwd, modelId: "", effort: "" };
+			this.loadedSessions.set(sid, entry);
+		}
+
+		const bareModel = this.currentModel.includes("/")
+			? this.currentModel.slice(this.currentModel.indexOf("/") + 1)
+			: this.currentModel;
+		if (bareModel && bareModel !== "default" && bareModel !== entry.modelId) {
+			try {
+				await this.sendRpc(activeProc, "session/set_model", { sessionId: sid, modelId: bareModel });
+				entry.modelId = bareModel;
+				entry.effort = "";
+			} catch {}
+		}
+
+		const modelHasEffortSuffix = /-(low|medium|high|xhigh|max)$/i.test(bareModel);
+		if (!modelHasEffortSuffix && ACP_EFFORT_LEVELS.has(this.currentThinkingLevel)) {
+			const effort = this.currentThinkingLevel === "max" ? "xhigh" : this.currentThinkingLevel;
+			if (effort !== entry.effort) {
+				try {
+					await this.sendRpc(activeProc, "session/set_config_option", {
+						sessionId: sid,
+						configId: "thought_level",
+						value: effort,
+					});
+					entry.effort = effort;
+				} catch {}
+			}
+		}
+
+		return { sid, proc: activeProc };
+	}
+
+	async sendPrompt(
+		prompt: string,
+		attachments: PromptAttachment[] | undefined,
+		sink: AgentEventSink,
+	): Promise<void> {
+		const mySeq = ++this.turnSeq;
+		const turnModel = this.currentModel;
+		this.clearIdleTimer();
+
+		const promptBlocks = this.buildPromptBlocks(prompt, attachments);
+		let proc: ChildProcess;
+		let sid: string;
+		try {
+			proc = await this.ensureAcpReady();
+			({ sid, proc } = await this.prepareSession(proc, sink));
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err);
+			sink.onError(`无法启动 CodeBuddy ACP: ${msg}。请确保已安装 codebuddy 并完成登录。`);
+			return;
+		}
+
+		return new Promise<void>((resolve) => {
+			const turn: AcpActiveTurn = {
+				seq: mySeq,
+				sessionId: sid,
+				sink,
+				aborted: false,
+				completed: false,
+				inTextBlock: false,
+				contextTokens: 0,
+				contextWindow: 0,
+				seenToolStarts: new Set(),
+				seenToolEnds: new Set(),
+				pendingToolOutputs: new Map(),
+				resolve: () => {
+					if (this.activeTurns.get(sid) === turn) this.activeTurns.delete(sid);
+					if (mySeq === this.turnSeq && this.mainTurnSessionId === sid) this.mainTurnSessionId = null;
+					if (this.activeTurns.size === 0 && this.activeProcess && this.activeProcess.exitCode === null) {
+						this.scheduleIdleTimer();
+					}
+					resolve();
+				},
+			};
+			this.activeTurns.set(sid, turn);
+			this.mainTurnSessionId = sid;
+			this.activeSessionId = sid;
+
+			// session/prompt 可能运行较长时间（含多步工具调用），不设短 RPC 超时
+			const promptRpcId = this.nextRpcId;
+			turn.promptRpcId = promptRpcId;
+			this.sendRpc<AcpPromptResponse>(
+				proc,
+				"session/prompt",
+				{ sessionId: sid, prompt: promptBlocks },
+				0,
+			)
+				.then((res) => {
+					if (turn.aborted || mySeq !== this.turnSeq) {
+						turn.resolve?.();
+						return;
+					}
+					turn.completed = true;
+					// 若底层未发出某工具的 completed/failed，补发结束事件
+					for (const callId of turn.seenToolStarts) {
+						if (!turn.seenToolEnds.has(callId)) {
+							turn.seenToolEnds.add(callId);
+							sink.onToolEnd(callId, { output: turn.pendingToolOutputs.get(callId) || "" });
+						}
+					}
+					const contextTokens =
+						turn.contextTokens > 0
+							? turn.contextTokens
+							: turn.cachedReadTokens !== undefined
+								? turn.cachedReadTokens
+								: undefined;
+					const turnMeta: AgentTurnMeta & { sessionId?: string } = {
+						// CodeBuddy ACP 的 session/prompt 结果无 usage；缓存读取仅来自 usage_update，缺失时留空不伪造
+						usage:
+							turn.cachedReadTokens !== undefined
+								? { cacheReadTokens: turn.cachedReadTokens }
+								: undefined,
+						contextTokens,
+						contextWindow: turn.contextWindow > 0 ? turn.contextWindow : undefined,
+						model: turnModel,
+						sessionId: sid,
+						stopReason: typeof res?.stopReason === "string" && res.stopReason ? res.stopReason : undefined,
+					};
+					sink.onTurnComplete(turnMeta);
+					turn.resolve?.();
+				})
+				.catch((err) => {
+					if (turn.aborted || mySeq !== this.turnSeq) {
+						turn.resolve?.();
+						return;
+					}
+					const msg = err instanceof Error ? err.message : String(err);
+					sink.onError(`CodeBuddy ACP 执行失败: ${msg}`);
+					turn.resolve?.();
+				});
+		});
+	}
+
+	async abort(): Promise<void> {
+		this.turnSeq++;
+		this.clearIdleTimer();
+		const sid = this.mainTurnSessionId;
+		const turn = sid ? this.activeTurns.get(sid) : undefined;
+		const proc = this.activeProcess;
+		if (turn && sid) {
+			turn.aborted = true;
+			if (proc && turn.sessionId) {
+				this.sendNotification(proc, "session/cancel", { sessionId: turn.sessionId });
+			}
+			this.activeTurns.delete(sid);
+			this.mainTurnSessionId = null;
+			turn.resolve?.();
+		}
+		if (proc && turn?.promptRpcId !== undefined) {
+			const cancelledRpcId = turn.promptRpcId;
+			const killFallback = setTimeout(() => {
+				if (this.activeProcess === proc && this.pendingRpcs.has(cancelledRpcId)) {
+					this.stopPersistentProcess();
+				}
+			}, 5000);
+			killFallback.unref?.();
+		}
+	}
+}

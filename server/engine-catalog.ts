@@ -79,6 +79,16 @@ export const ENGINE_CATALOG = {
 		cliModelArgs: null,
 		cliRequiresArgs: false,
 	},
+	"codebuddy-acp": {
+		id: "codebuddy-acp",
+		name: "CodeBuddy (ACP)",
+		packageName: null,
+		cliPackageName: null,
+		installCommand: "npm i -g @tencent-ai/codebuddy-code",
+		cliCommand: "codebuddy",
+		cliModelArgs: "model",
+		cliRequiresArgs: false,
+	},
 } as const;
 
 export type NativeCliEngineId = keyof typeof ENGINE_CATALOG;

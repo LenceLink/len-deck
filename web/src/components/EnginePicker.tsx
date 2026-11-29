@@ -16,6 +16,7 @@ export interface EngineMeta {
 		| "settingsEngineAgyTitle"
 		| "settingsEngineAgyAcpTitle"
 		| "settingsEngineAgyQuickTitle"
+		| "settingsEngineCodebuddyAcpTitle"
 		| "settingsEngineDurableTitle";
 	badge: string;
 	tagKey: "engineTagFull" | "engineTagFast" | "engineTagUniversal" | "engineTagDurable";
@@ -27,6 +28,7 @@ export interface EngineMeta {
 		| "settingsEngineAgyDesc"
 		| "settingsEngineAgyAcpDesc"
 		| "settingsEngineAgyQuickDesc"
+		| "settingsEngineCodebuddyAcpDesc"
 		| "settingsEngineDurableDesc";
 	colorClass: string;
 	packageName?: string;
@@ -89,6 +91,14 @@ const ENGINE_UI_META: Array<Omit<EngineMeta, "id" | "packageName" | "installComm
 		badge: "AGY QUICK",
 		tagKey: "engineTagUniversal",
 		descKey: "settingsEngineAgyQuickDesc",
+		colorClass: "engine-codex",
+	},
+	{
+		id: "codebuddy-acp",
+		titleKey: "settingsEngineCodebuddyAcpTitle",
+		badge: "CB ACP",
+		tagKey: "engineTagUniversal",
+		descKey: "settingsEngineCodebuddyAcpDesc",
 		colorClass: "engine-codex",
 	},
 	{

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildAgyAcpSpawnArgs } from "../../server/universal/drivers/agy-acp.js";
+import { AgyAcpDriver, buildAgyAcpSpawnArgs } from "../../server/universal/drivers/agy-acp.js";
 import {
 	findAgyConversationWorkspaces,
 	isQuickAskWorkspace,
@@ -177,5 +177,38 @@ describe("agy-session-sync 预挂载随手问工作区过滤", () => {
 		};
 		syncAgyCliSessions("/root/lbrain/mode/quick", primaryStore, [], "agy-acp");
 		expect(savedWithGlobal).toEqual([]);
+	});
+
+	it("agy-quick 与普通 agy-acp 切换 cwd 时均仅关闭当前客户端常驻子进程，不影响其他客户端", () => {
+		const quickA = new AgyAcpDriver("/tmp/dir-a", { extraArgs: ["--agent", "quick-ask"] });
+		const quickB = new AgyAcpDriver("/tmp/dir-b", { extraArgs: ["--agent", "quick-ask"] });
+		const normalAcp = new AgyAcpDriver("/tmp/dir-a");
+		const endQuickA = vi.fn();
+		const endQuickB = vi.fn();
+		const endNormal = vi.fn();
+		quickA.activeProcess = { exitCode: null, killed: false, stdin: { destroyed: false, end: endQuickA } } as any;
+		quickA.activeSpawnCwd = "/tmp/dir-a";
+		quickB.activeProcess = { exitCode: null, killed: false, stdin: { destroyed: false, end: endQuickB } } as any;
+		quickB.activeSpawnCwd = "/tmp/dir-b";
+		normalAcp.activeProcess = { exitCode: null, killed: false, stdin: { destroyed: false, end: endNormal } } as any;
+		normalAcp.activeSpawnCwd = "/tmp/dir-a";
+
+		// 相同 cwd 不应关闭
+		quickA.setCwd("/tmp/dir-a");
+		expect(quickA.activeProcess).not.toBeNull();
+		expect(endQuickA).not.toHaveBeenCalled();
+
+		// 切换 quickA 与 normalAcp 的 cwd 时均关闭各自旧进程，quickB 保持不变
+		quickA.setCwd("/tmp/dir-c");
+		normalAcp.setCwd("/tmp/dir-c");
+		expect(quickA.activeProcess).toBeNull();
+		expect(quickA.activeSpawnCwd).toBeNull();
+		expect(endQuickA).toHaveBeenCalledTimes(1);
+		expect(normalAcp.activeProcess).toBeNull();
+		expect(normalAcp.activeSpawnCwd).toBeNull();
+		expect(endNormal).toHaveBeenCalledTimes(1);
+		expect(quickB.activeProcess).not.toBeNull();
+		expect(quickB.activeSpawnCwd).toBe("/tmp/dir-b");
+		expect(endQuickB).not.toHaveBeenCalled();
 	});
 });

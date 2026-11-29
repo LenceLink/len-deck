@@ -7,6 +7,7 @@ import type { EngineStatus } from "./protocol.js";
 import { probeClaudeCode } from "./universal/drivers/claude-code.js";
 import { probeCodex } from "./universal/drivers/codex.js";
 import { probeAgy } from "./universal/drivers/agy.js";
+import { probeCodebuddyAcp } from "./universal/drivers/codebuddy-acp.js";
 import {
 	compareVersions,
 	defaultFetcher,
@@ -91,6 +92,18 @@ const engineRegistry = new Map<string, EngineEntry>([
 		{
 			status: {
 				id: "agy-quick",
+				installed: false,
+			},
+			probedAt: 0,
+			updating: false,
+			uninstalling: false,
+		},
+	],
+	[
+		"codebuddy-acp",
+		{
+			status: {
+				id: "codebuddy-acp",
 				installed: false,
 			},
 			probedAt: 0,
@@ -280,6 +293,13 @@ export async function probeEngine(id: string, force = false): Promise<EngineStat
 			installed: probe.installed,
 			version: probe.version,
 		};
+	} else if (id === "codebuddy-acp") {
+		const probe = await probeCodebuddyAcp();
+		result = {
+			id,
+			installed: probe.available,
+			version: probe.version,
+		};
 	} else {
 		result = { id: id as any, installed: false };
 	}
@@ -301,7 +321,11 @@ export async function probeAllEngines(force = false): Promise<EngineStatus[]> {
 	if (!force && allFresh && entries.length > 0) {
 		return entries.map(toPublicStatus);
 	}
-	await Promise.all([...Object.keys(ENGINE_PACKAGES), "agy", "agy-acp", "agy-quick"].map((id) => probeEngine(id, force)));
+	await Promise.all(
+		[...Object.keys(ENGINE_PACKAGES), "agy", "agy-acp", "agy-quick", "codebuddy-acp"].map((id) =>
+			probeEngine(id, force),
+		),
+	);
 	return Array.from(engineRegistry.values()).map(toPublicStatus);
 }
 
