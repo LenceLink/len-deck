@@ -1,5 +1,6 @@
 import { bashCommandIsReadOnly, readOnlyToolCallAllowed, SESSION_DISPATCH_TOOLS } from "./plan-mode.js";
 import { isReadOnlyConversationAction, isConversationTool } from "./conversation-tool-names.js";
+import { isQuestionnaireToolName } from "./tool-manager.js";
 
 const WRITE_TOOLS = new Set([
 	"write",
@@ -152,7 +153,7 @@ export interface GoalReviewDenial {
 export function goalReviewDenial(toolName: string, params: unknown): GoalReviewDenial | undefined {
 	const name = (toolName ?? "").trim();
 	if (!name) return undefined;
-	if (name === "ask_user_question") {
+	if (isQuestionnaireToolName(name)) {
 		return {
 			kind: "ask-user",
 			reason:

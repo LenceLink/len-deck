@@ -9,6 +9,7 @@ import {
 	toolCallRefsOfContent,
 } from "./conversation-touches.js";
 import type { ClaimView } from "./claim-store.js";
+import { isQuestionnaireToolName } from "./tool-manager.js";
 
 export interface ConversationListEntry {
 	id: string;
@@ -278,13 +279,13 @@ export function summarizeConversation(messages: TranscriptInputMessage[]): Conve
 				for (const c of m.toolCalls) {
 					if (c && typeof c.name === "string") {
 						lastTool = { name: c.name, hint: toolHint(c.args) };
-						if (c.name === "ask_user_question") lastAskIdx = i;
+						if (isQuestionnaireToolName(c.name)) lastAskIdx = i;
 					}
 				}
 			} else {
 				for (const c of calls) {
 					lastTool = { name: c.name, hint: toolHint(c.args) };
-					if (c.name === "ask_user_question") lastAskIdx = i;
+					if (isQuestionnaireToolName(c.name)) lastAskIdx = i;
 				}
 			}
 			if (Array.isArray(m.content)) {
@@ -299,7 +300,7 @@ export function summarizeConversation(messages: TranscriptInputMessage[]): Conve
 			if (joined) lastAssistant = joined;
 		} else if (m.role === "bashExecution" && typeof m.command === "string") {
 			lastTool = { name: "bash", hint: toolHint({ command: m.command }) };
-		} else if (m.role === "toolResult" && m.toolName === "ask_user_question") {
+		} else if (m.role === "toolResult" && typeof m.toolName === "string" && isQuestionnaireToolName(m.toolName)) {
 			lastAskResultIdx = i;
 		}
 	}

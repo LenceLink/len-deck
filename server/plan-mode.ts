@@ -44,6 +44,7 @@ import {
 	CONVERSATION_TOOL_NAMES,
 	isConversationTool,
 } from "./conversation-tool-names.js";
+import { isQuestionnaireToolName } from "./tool-manager.js";
 
 export const SESSION_DISPATCH_TOOLS = new Set<string>(["delegate_task", "schedule", "communicate"]);
 
@@ -395,7 +396,7 @@ export function readOnlyToolCallAllowed(name: string, params: unknown): boolean 
 			"tool_search",
 			"compact_context",
 			"ask_user_question",
-		].includes(name)
+		].includes(name) || isQuestionnaireToolName(name)
 	)
 		return true;
 	// 搜索已并入 browser_use(action="search")；只读搜索在计划模式下仍然放行

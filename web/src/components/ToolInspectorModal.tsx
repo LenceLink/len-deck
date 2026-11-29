@@ -1184,7 +1184,9 @@ function GenericInspectorDialog({
 			>
 				<div className="file-diff-inspector-header" onDoubleClick={onToggleMaximize}>
 					<div className="file-diff-inspector-title-group">
-						<span className="file-diff-file-icon">{TOOL_ICONS[name] ?? <FiPackage />}</span>
+						<span className="file-diff-file-icon">
+							{TOOL_ICONS[name] ?? (isQuestionnaireToolName(name) ? <FiHelpCircle /> : <FiPackage />)}
+						</span>
 						<span className="file-diff-path" title={displayTitle}>
 							{displayTitle}
 						</span>

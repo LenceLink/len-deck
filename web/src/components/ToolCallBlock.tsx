@@ -150,11 +150,12 @@ const TOOL_ICON_CLASSES: Record<string, string> = {
 const DEFAULT_TOOL_ICON_CLASS = "toolcall-icon tc-tone-default";
 
 function toolIcon(name: string): ReactNode {
-	return TOOL_ICONS[name] ?? DEFAULT_TOOL_ICON;
+	return TOOL_ICONS[name] ?? (isQuestionnaireToolName(name) ? <FiHelpCircle /> : DEFAULT_TOOL_ICON);
 }
 
 function toolIconClass(name: string): string {
-	return TOOL_ICON_CLASSES[name] ?? DEFAULT_TOOL_ICON_CLASS;
+	return TOOL_ICON_CLASSES[name] ??
+		(isQuestionnaireToolName(name) ? "toolcall-icon tc-tone-ui" : DEFAULT_TOOL_ICON_CLASS);
 }
 
 export interface ToolCallBlockProps {
