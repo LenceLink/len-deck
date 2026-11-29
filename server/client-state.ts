@@ -1664,6 +1664,10 @@ export class ClientStateStore {
 					: stored
 						? "workspace-write-never"
 						: (DEFAULT_CLIENT_SETTINGS.defaultPermissionPreset ?? "workspace-write-never"),
+			claudePermissionMode:
+				typeof stored?.claudePermissionMode === "string" && stored.claudePermissionMode
+					? stored.claudePermissionMode
+					: undefined,
 		};
 	}
 
@@ -1799,6 +1803,7 @@ export class ClientStateStore {
 			defaultAgentPreset: settings.defaultAgentPreset ?? cur.defaultAgentPreset ?? "standard",
 			defaultPermissionPreset:
 				settings.defaultPermissionPreset ?? cur.defaultPermissionPreset ?? "workspace-write-never",
+			claudePermissionMode: settings.claudePermissionMode ?? cur.claudePermissionMode,
 		};
 		state.settings = structuredClone(state.settings);
 		this.save();

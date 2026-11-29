@@ -62,6 +62,26 @@ describe("ClientStateStore.saveSettings null 清除语义", () => {
 		expect(reopened.getSettings("c1").botDraftModel).toBeNull();
 	});
 
+	it("claudePermissionMode 落盘并在新实例（模拟重启）后读回，partial 合并不丢失", () => {
+		// 未设置时为 undefined，交由 driver 回落默认值
+		expect(store.getSettings("c_perm").claudePermissionMode).toBeUndefined();
+
+		store.saveSettings("c_perm", { claudePermissionMode: "bypassPermissions" });
+		expect(store.getSettings("c_perm").claudePermissionMode).toBe("bypassPermissions");
+
+		// 改选其它模式
+		store.saveSettings("c_perm", { claudePermissionMode: "plan" });
+		expect(store.getSettings("c_perm").claudePermissionMode).toBe("plan");
+
+		// 另一条 partial 更新不应冲掉已保存的模式
+		store.saveSettings("c_perm", { promptMode: "replace" });
+		expect(store.getSettings("c_perm").claudePermissionMode).toBe("plan");
+
+		// 模拟重启：新实例仍读到最后一次选择
+		const reopened = new ClientStateStore(file);
+		expect(reopened.getSettings("c_perm").claudePermissionMode).toBe("plan");
+	});
+
 	it("promptDisabled 默认包含 plugin_dev，存量老存档升级默认不开启，显式开启后落盘持久化", () => {
 		expect(store.getSettings("c_new").promptDisabled).toContain("plugin_dev");
 
