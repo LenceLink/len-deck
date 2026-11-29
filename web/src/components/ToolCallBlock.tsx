@@ -49,6 +49,7 @@ import { HalfRingSpinner } from "./HalfRingSpinner";
 import { slotIcon } from "./Message";
 import { createHostSlotEntry, type UiSlotEntry } from "../ui-slots";
 import {
+	isBashToolName,
 	isQuestionnaireToolName,
 	parseCodemodeArgs,
 	parseDelegateArgs,
@@ -282,7 +283,7 @@ const ToolCallCapsule = memo(function ToolCallCapsule({
 }) {
 	const t = useT();
 	const isPresent = block.name === PRESENT_FILES_TOOL_NAME;
-	const isBash = block.name === "bash";
+	const isBash = isBashToolName(block.name);
 
 	const running = !view.result && view.streaming && !view.status;
 	const isBashRunning = isBash && (running || !view.result);
@@ -514,7 +515,7 @@ const ToolCallCard = memo(function ToolCallCard({
 	const { copied: outputCopied, copy: copyOutput } = useCopyFeedback({ duration: 1200 });
 
 	const running = !view.result && view.streaming && !view.status;
-	const isBash = block.name === "bash";
+	const isBash = isBashToolName(block.name);
 	const isBashRunning = isBash && (running || !view.result);
 	const done = view.result !== undefined;
 	const waitingModel = !view.result && !!view.status;
@@ -643,7 +644,7 @@ const ToolCallCard = memo(function ToolCallCard({
 	const exitHint = waitingModel && view.status?.exitCode !== undefined ? `exit ${view.status.exitCode}` : "";
 
 	const hints = toolArgHints(block.argumentsText);
-	const bashCommand = block.name === "bash" ? hints.command : undefined;
+	const bashCommand = isBashToolName(block.name) ? hints.command : undefined;
 	const headline = resolveToolHeadline({
 		name: block.name,
 		argumentsText: block.argumentsText,

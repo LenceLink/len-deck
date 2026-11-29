@@ -409,6 +409,11 @@ export function isQuestionnaireToolName(name: string): boolean {
 	return normalized === "askuserquestion" || normalized === "askquestion";
 }
 
+/** bash 工具名大小写归一化：codebuddy-acp 上报 Bash，pi 上报 bash，视为同一工具以正确显示命令预览与停止按钮。 */
+export function isBashToolName(name: string): boolean {
+	return name.toLowerCase() === "bash";
+}
+
 export function parseQuestionnaireArgs(argsText?: string): { questions: UiQuestion[] } | null {
 	if (!argsText || argsText.length > SCAN_LIMIT) return null;
 	try {
