@@ -17,7 +17,7 @@ const DANGEROUS = new Set(["bypassPermissions"]);
 
 /** 驱动虚拟模式的中文/英文修饰名；未列出的原样显示。 */
 const MODE_LABELS: Record<string, { zh: string; en: string }> = {
-	autoPick: { zh: "自动勾选", en: "Auto-pick" },
+	autoPick: { zh: "自动允许（不弹窗）", en: "Auto-allow (no prompt)" },
 };
 
 /**
