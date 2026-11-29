@@ -21052,7 +21052,8 @@
 		opacity: 0.45;
 		cursor: default;
 	}
-	.question-option {
+	/* 提高权重以覆盖后方 .set-row 的 align-items: center / gap / padding / flex-shrink */
+	.set-row.question-option {
 		cursor: pointer;
 		text-align: left;
 
