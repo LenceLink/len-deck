@@ -274,8 +274,8 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		supportsThinkingLevels: true,
 		supportsAskUser: true,
 		supportsSubagents: false,
-		// 保守策略：流式中发送新消息默认排队，不实现 steerTurn，避免中途打断当前生成
-		steerAsQueue: true,
+		// 原生支持 ACP session/steer（HandleSteer -> SteerInputBuffer），流式中可直接插队
+		steerAsQueue: false,
 	};
 
 	private executablePath?: string;
@@ -353,10 +353,10 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 	}
 
 	/**
-	 * 声明引擎能力：关闭 steer（前端不展示中途插队控件），与保守排队策略一致。
+	 * 声明引擎能力：开启 steer，通过 CodeBuddy ACP 原生 session/steer 支持流式中途插队。
 	 */
 	override getEngineCapabilities(): AgentEngineCapabilities {
-		return { ...DEFAULT_UNIVERSAL_CAPABILITIES, steer: false };
+		return { ...DEFAULT_UNIVERSAL_CAPABILITIES, steer: true };
 	}
 
 	override setThinkingLevel(level: string): void {
@@ -1294,6 +1294,47 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 					turn.resolve?.();
 				});
 		});
+	}
+
+	/**
+	 * 通过 CodeBuddy ACP 原生 session/steer 向运行中的会话注入插队消息，失败时由上层降级为排队发送。
+	 */
+	override async steerTurn(
+		sessionId: string,
+		text: string,
+		attachments?: PromptAttachment[],
+	): Promise<{ ok: boolean; reason?: string }> {
+		if (!sessionId) {
+			return { ok: false, reason: "缺少 sessionId" };
+		}
+		const proc = this.activeProcess;
+		if (!proc || proc.exitCode !== null) {
+			return { ok: false, reason: "CodeBuddy ACP 进程未运行" };
+		}
+		const contentBlocks = this.buildPromptBlocks(text, attachments);
+		try {
+			const res = await this.sendRpc<{ steered?: boolean; reason?: string }>(
+				proc,
+				"session/steer",
+				{ sessionId, contentBlocks },
+				5000,
+			);
+			if (res?.steered === true) {
+				return { ok: true };
+			}
+			const reason =
+				res?.reason === "idle"
+					? "当前会话已空闲"
+					: res?.reason === "stale"
+						? "当前请求已结束"
+						: typeof res?.reason === "string" && res.reason
+							? res.reason
+							: "session/steer 未接受插队";
+			return { ok: false, reason };
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err);
+			return { ok: false, reason: msg };
+		}
 	}
 
 	async abort(): Promise<void> {

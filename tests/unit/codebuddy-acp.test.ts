@@ -95,12 +95,11 @@ describe("CodeBuddy ACP 驱动能力", () => {
 		driver.dispose();
 	});
 
-	it("关闭 steer 能力并声明保守排队（不中途打断）", () => {
+	it("开启 steer 能力并实现 steerTurn（支持流式中途插队）", () => {
 		const driver = new CodebuddyAcpDriver("/tmp");
-		expect(driver.capabilities.steerAsQueue).toBe(true);
-		expect(driver.getEngineCapabilities().steer).toBe(false);
-		// 不实现 steerTurn：走 followUp 排队路径
-		expect((driver as unknown as { steerTurn?: unknown }).steerTurn).toBeUndefined();
+		expect(driver.capabilities.steerAsQueue).toBe(false);
+		expect(driver.getEngineCapabilities().steer).toBe(true);
+		expect(typeof driver.steerTurn).toBe("function");
 		driver.dispose();
 	});
 
@@ -373,6 +372,36 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 		const parsedWrites = writes.map((w) => JSON.parse(w.trim()));
 		expect(parsedWrites.some((w) => w.method === "_codebuddy.ai/resolveInterruption" && w.params?.answers?.q_0 === "方案 B")).toBe(true);
 		expect(parsedWrites.some((w) => w.id === 77 && w.result?.outcome?.optionId === "allow")).toBe(true);
+		driver.dispose();
+	});
+
+	it("steerTurn 发送 session/steer 并处理成功与空闲降级", async () => {
+		const driver = new CodebuddyAcpDriver("/tmp");
+		const writes: string[] = [];
+		const fakeProc = {
+			exitCode: null,
+			stdin: { writable: true, write: (s: string) => writes.push(s) },
+		};
+		(driver as unknown as { activeProcess: unknown }).activeProcess = fakeProc;
+
+		const internals = driver as unknown as {
+			handleAcpMessage: (proc: unknown, msg: unknown) => void;
+		};
+
+		const okPromise = driver.steerTurn("sid-1", "中途插话");
+		const req1 = JSON.parse(writes[0]!.trim());
+		expect(req1.method).toBe("session/steer");
+		expect(req1.params.sessionId).toBe("sid-1");
+		expect(req1.params.contentBlocks).toEqual([{ type: "text", text: "中途插话" }]);
+		internals.handleAcpMessage(fakeProc, { jsonrpc: "2.0", id: req1.id, result: { steered: true, ownerRequestId: "req-1" } });
+		expect(await okPromise).toEqual({ ok: true });
+
+		const idlePromise = driver.steerTurn("sid-1", "再插一句");
+		const req2 = JSON.parse(writes[1]!.trim());
+		internals.handleAcpMessage(fakeProc, { jsonrpc: "2.0", id: req2.id, result: { steered: false, reason: "idle" } });
+		expect(await idlePromise).toEqual({ ok: false, reason: "当前会话已空闲" });
+
+		(driver as unknown as { activeProcess: unknown }).activeProcess = null;
 		driver.dispose();
 	});
 });
