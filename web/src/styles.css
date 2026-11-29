@@ -30206,7 +30206,7 @@
 
 		@media (max-width: 420px) {
 			.statusbar {
-				--statusbar-gap: 5px;
+				--statusbar-gap: 3px;
 				gap: var(--statusbar-gap);
 				padding: 2px 5px;
 			}
@@ -30215,10 +30215,13 @@
 			.statusbar-right {
 				gap: var(--statusbar-gap);
 			}
-			.statusbar .bar-item,
-			.statusbar .bar-item.chip,
-			.statusbar .chip {
-				padding: 0;
+			.statusbar .statusbar-left .bar-item,
+			.statusbar .statusbar-center .bar-item,
+			.statusbar .statusbar-right .bar-item,
+			.statusbar .statusbar-left .chip,
+			.statusbar .statusbar-center .chip,
+			.statusbar .statusbar-right .chip {
+				padding: 0 1px;
 				gap: 2px;
 			}
 			.statusbar .status-cwd,
