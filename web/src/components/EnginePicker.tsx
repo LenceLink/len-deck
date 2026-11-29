@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { FiAperture, FiCheck, FiChevronDown, FiDownload, FiRefreshCw, FiTrash2 } from "react-icons/fi";
+import { FiAperture, FiCheck, FiChevronDown, FiDownload } from "react-icons/fi";
 import { ENGINE_CATALOG } from "../../../server/engine-catalog";
 import { appSend, useAppGlobals, useEngineStatuses } from "../app-globals";
 import { useI18n } from "../i18n";
@@ -139,7 +139,6 @@ export function EnginePicker({ direction, align, className, label, caret = false
 	const { t } = useI18n();
 	const panelId = useId();
 	const [open, setOpen] = useState(false);
-	const [confirmUninstallId, setConfirmUninstallId] = useState<string | null>(null);
 	const wrapRef = useRef<HTMLDivElement>(null);
 	const anchorRef = useRef<HTMLButtonElement>(null);
 
@@ -147,7 +146,6 @@ export function EnginePicker({ direction, align, className, label, caret = false
 	const effectiveAlign: "left" | "right" = align ?? (bar === "right" ? "right" : "left");
 
 	const handleClose = () => {
-		setConfirmUninstallId(null);
 		setOpen(false);
 	};
 
@@ -239,8 +237,6 @@ export function EnginePicker({ direction, align, className, label, caret = false
 						const isUpdating = Boolean(status?.updating);
 						const isUninstalling = Boolean(status?.uninstalling);
 						const hasUpdate = Boolean(isInstalled && status?.hasUpdate && status?.latestVersion);
-						const showUpdate = hasUpdate || isUpdating;
-						const canUninstall = item.id !== "pi" && isInstalled;
 
 						const handleInstall = (e: React.MouseEvent) => {
 							e.stopPropagation();
@@ -254,25 +250,6 @@ export function EnginePicker({ direction, align, className, label, caret = false
 										},
 									}),
 								);
-							}
-						};
-
-						const handleUpdate = (e: React.MouseEvent) => {
-							e.stopPropagation();
-							if (isUpdating || isUninstalling) return;
-							setOpen(false);
-							appSend({ type: "update_engine", engineId: item.id });
-						};
-
-						const handleUninstall = (e: React.MouseEvent) => {
-							e.stopPropagation();
-							if (isUninstalling || isUpdating) return;
-							if (isSelected) return;
-							if (confirmUninstallId === item.id) {
-								setConfirmUninstallId(null);
-								appSend({ type: "uninstall_engine", engineId: item.id });
-							} else {
-								setConfirmUninstallId(item.id);
 							}
 						};
 
@@ -302,7 +279,7 @@ export function EnginePicker({ direction, align, className, label, caret = false
 								key={item.id}
 								role="menuitem"
 								tabIndex={0}
-								title={!isInstalled ? t("engineInstallTip") : undefined}
+								title={!isInstalled ? t("engineInstallTip") : t(item.descKey)}
 								className={`engine-picker-item ${item.colorClass}${isSelected ? " active" : ""}${!isInstalled ? " uninstalled" : ""}`}
 								onKeyDown={(e) => {
 									if (e.key === "Enter" || e.key === " ") {
@@ -318,95 +295,38 @@ export function EnginePicker({ direction, align, className, label, caret = false
 									{t(item.titleKey) !== item.badge && (
 										<span className="engine-picker-item-name">{t(item.titleKey)}</span>
 									)}
-									<span
-										className={`engine-picker-item-tag${
-											!isInstalled
-												? " uninstalled"
-												: isUninstalling
-													? " uninstalling"
-													: isUpdating || hasUpdate
-														? " update-available"
-														: ""
-										}`}
-										title={
-											hasUpdate
-												? t("engineUpdateTip", {
-														current: status?.version ?? "",
-														latest: status?.latestVersion ?? "",
-													})
-												: undefined
-										}
-									>
-										{!isInstalled
-											? t("engineNotInstalled")
-											: isUninstalling
-												? t("engineUninstalling")
-												: isUpdating
-													? t("engineUpdating")
-													: hasUpdate
-														? t("engineUpdateAvailable")
-														: t(item.tagKey)}
-									</span>
-									{!isInstalled && item.installCommand && (
-										<button
-											type="button"
-											className="engine-picker-install-btn"
-											title={t("engineInstallTip")}
-											onClick={handleInstall}
-										>
-											<FiDownload className="engine-install-icon" />
-											<span>{t("engineInstall")}</span>
-										</button>
-									)}
-									{showUpdate && (
-										<button
-											type="button"
-											className="engine-picker-update-btn"
-											disabled={isUpdating || isUninstalling}
-											title={
-												isUpdating
-													? t("engineUpdating")
-													: t("engineUpdateTip", {
-															current: status?.version ?? "",
-															latest: status?.latestVersion ?? "",
-														})
-											}
-											onClick={handleUpdate}
-										>
-											<FiRefreshCw className={`engine-update-icon${isUpdating ? " spinning" : ""}`} />
-											<span>{isUpdating ? t("engineUpdating") : t("engineUpdate")}</span>
-										</button>
-									)}
-									{canUninstall && (
-										<button
-											type="button"
-											data-testid={`engine-uninstall-${item.id}`}
-											className={`engine-picker-uninstall-btn${confirmUninstallId === item.id ? " confirm" : ""}`}
-											disabled={isUninstalling || isUpdating || isSelected}
-											title={
-												isSelected
-													? t("engineActiveNoUninstall")
-													: isUninstalling
-														? t("engineUninstalling")
-														: confirmUninstallId === item.id
-															? t("engineUninstallConfirm")
-															: t("engineUninstallTip")
-											}
-											onClick={handleUninstall}
-										>
-											<FiTrash2 className="engine-uninstall-icon" />
-											<span>
+									{!isInstalled ? (
+										<>
+											<span className="engine-picker-item-tag uninstalled">{t("engineNotInstalled")}</span>
+											{item.installCommand && (
+												<button
+													type="button"
+													className="engine-picker-install-btn"
+													title={t("engineInstallTip")}
+													onClick={handleInstall}
+												>
+													<FiDownload className="engine-install-icon" />
+													<span>{t("engineInstall")}</span>
+												</button>
+											)}
+										</>
+									) : (
+										(isUninstalling || isUpdating || hasUpdate) && (
+											<span
+												className={`engine-picker-item-tag${
+													isUninstalling ? " uninstalling" : " update-available"
+												}`}
+											>
 												{isUninstalling
 													? t("engineUninstalling")
-													: confirmUninstallId === item.id
-														? t("engineUninstallConfirm")
-														: t("engineUninstall")}
+													: isUpdating
+														? t("engineUpdating")
+														: t("engineUpdateAvailable")}
 											</span>
-										</button>
+										)
 									)}
 									{isSelected && <FiCheck className="engine-picker-check" />}
 								</div>
-								<div className="engine-picker-item-desc">{t(item.descKey)}</div>
 							</div>
 						);
 					})}
