@@ -9131,8 +9131,11 @@
 		color: #10b981;
 	}
 	.engine-picker-panel {
-		width: 320px;
+		width: min(360px, calc(100vw - 16px));
 		padding: 12px 14px;
+	}
+	.engine-picker-panel .engine-picker-item-head {
+		flex-wrap: wrap;
 	}
 	.engine-picker-panel-header {
 		margin-bottom: 4px;
