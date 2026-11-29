@@ -1580,6 +1580,7 @@ export function findCodebuddyTurnUsage(
 	endMs?: number,
 ): {
 	latest: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
+	turnOutputTokens: number;
 	turnUsage: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
 	stepUsages: AgyTurnStepUsage[];
 } | null {
@@ -1645,8 +1646,10 @@ export function findCodebuddyTurnUsage(
 			}
 		}
 	}
+	if (stepUsages.length === 0) return null;
 	return {
 		latest,
+		turnOutputTokens: outputTokens,
 		turnUsage: { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens: 0 },
 		stepUsages,
 	};

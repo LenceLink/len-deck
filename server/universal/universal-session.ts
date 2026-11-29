@@ -1938,6 +1938,10 @@ export class UniversalSession implements DispatchSession {
 							}
 						}
 						if (usage.stepUsages) conv.turnTiming.stepUsages = usage.stepUsages;
+						// codebuddy-acp 的 usage_update 会用同 requestId 覆盖前步，优先用 bili 样本保持实时分步与真实速度
+						if ((conv.engine || this.engine || this.driver.id) === "codebuddy-acp") {
+							this.refreshLiveRequestUsage(turn, conv, true);
+						}
 					} else {
 						this.refreshLiveRequestUsage(turn, conv, true);
 					}
@@ -2124,13 +2128,17 @@ export class UniversalSession implements DispatchSession {
 	 * 流式期间从 Antigravity transcript.jsonl 同步当前回合最近一次模型请求的 token 用量，
 	 * 使每次上游请求完成后立即刷新实时缓存命中率。
 	 */
+	private cbLastBiliPrefetchAt = new WeakMap<object, number>();
+
 	private refreshLiveRequestUsage(
 		turn: NonNullable<UniversalSession["turn"]>,
 		conv: UniversalConversation,
 		force = false,
 	): boolean {
 		const convEngine = conv.engine || this.engine || this.driver.id;
-		if (!conv.turnTiming || (convEngine !== "agy" && convEngine !== "agy-acp" && convEngine !== "agy-quick")) return false;
+		const isAgy = convEngine === "agy" || convEngine === "agy-acp" || convEngine === "agy-quick";
+		const isCb = convEngine === "codebuddy-acp";
+		if (!conv.turnTiming || (!isAgy && !isCb)) return false;
 		const sessionId = turn.driverSessionId ?? conv.driverSessionId;
 		if (!sessionId) return false;
 		const now = Date.now();
@@ -2138,7 +2146,43 @@ export class UniversalSession implements DispatchSession {
 			return false;
 		}
 		turn.lastUsageCheckAt = now;
-		const live = findAgyTurnLiveUsage(sessionId);
+		let live:
+			| {
+					latest: { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number };
+					turnOutputTokens: number;
+					turnUsage: { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number };
+					stepUsages: Array<{
+						label: string;
+						source?: "bili";
+						inputTokens: number;
+						outputTokens: number;
+						cacheReadTokens: number;
+						cacheWriteTokens: number;
+					}>;
+			  }
+			| null = null;
+		if (isCb) {
+			const userMsg = turn.userMessageId ? conv.messages.find((m) => m.id === turn.userMessageId) : null;
+			const turnStartMs = typeof userMsg?.timestamp === "number" ? userMsg.timestamp : null;
+			if (turnStartMs === null) return false;
+			// 流式期间节流预取 bili 样本，拉取完成后立即刷新实时分步与 tokensPerSec
+			const lastPrefetch = this.cbLastBiliPrefetchAt.get(turn) ?? 0;
+			if (now - lastPrefetch >= 800) {
+				this.cbLastBiliPrefetchAt.set(turn, now);
+				void prefetchBiliCacheSamples(sessionId, true)
+					.then(() => {
+						if (this.disposed || !this.isConvStreamingLocal(conv.id)) return;
+						if (this.refreshLiveRequestUsage(turn, conv, true)) {
+							if (this.activeConvId === conv.id) this.scheduleThrottledSnapshot();
+							else this.notifyPeerViewers?.(turn.cwd, conv.id);
+						}
+					})
+					.catch(() => {});
+			}
+			live = findCodebuddyTurnUsage(sessionId, turnStartMs);
+		} else {
+			live = findAgyTurnLiveUsage(sessionId);
+		}
 		if (!live) return false;
 		const stepUsage = live.latest;
 		const nextUsage = {
@@ -2521,6 +2565,28 @@ export class UniversalSession implements DispatchSession {
 			}
 		}
 		const convEngine = conv.engine || this.engine || turnDriver.id;
+		const applyStatsTokenDelta = (
+			billed: { input: number; output: number; cacheRead: number; cacheWrite: number },
+			next: { input: number; output: number; cacheRead: number; cacheWrite: number },
+		) => {
+			const dIn = Math.max(0, next.input - billed.input);
+			const dOut = Math.max(0, next.output - billed.output);
+			const dCr = Math.max(0, next.cacheRead - billed.cacheRead);
+			const dCw = Math.max(0, next.cacheWrite - billed.cacheWrite);
+			if (dIn === 0 && dOut === 0 && dCr === 0 && dCw === 0) return;
+			const stats = conv.stats;
+			if (!stats) return;
+			stats.tokens.input += dIn;
+			stats.tokens.output += dOut;
+			stats.tokens.cacheRead += dCr;
+			stats.tokens.cacheWrite += dCw;
+			stats.tokens.total =
+				stats.tokens.input + stats.tokens.output + stats.tokens.cacheRead + stats.tokens.cacheWrite;
+			billed.input += dIn;
+			billed.output += dOut;
+			billed.cacheRead += dCr;
+			billed.cacheWrite += dCw;
+		};
 		if ((convEngine === "agy" || convEngine === "agy-acp" || convEngine === "agy-quick") && streamMsg) {
 			// 汇总步骤明细中由 bili 代理内部循环产生的额外 token（agy 的 meta.usage 不含被覆盖的中间轮次）
 			const sumBiliStepTokens = (steps?: Array<{ source?: string; inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number }>) => {
@@ -2541,23 +2607,7 @@ export class UniversalSession implements DispatchSession {
 			};
 			const billedBili = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 			const applyBiliStatsDelta = (next: { input: number; output: number; cacheRead: number; cacheWrite: number }) => {
-				const dIn = Math.max(0, next.input - billedBili.input);
-				const dOut = Math.max(0, next.output - billedBili.output);
-				const dCr = Math.max(0, next.cacheRead - billedBili.cacheRead);
-				const dCw = Math.max(0, next.cacheWrite - billedBili.cacheWrite);
-				if (dIn === 0 && dOut === 0 && dCr === 0 && dCw === 0) return;
-				const stats = conv.stats;
-				if (!stats) return;
-				stats.tokens.input += dIn;
-				stats.tokens.output += dOut;
-				stats.tokens.cacheRead += dCr;
-				stats.tokens.cacheWrite += dCw;
-				stats.tokens.total =
-					stats.tokens.input + stats.tokens.output + stats.tokens.cacheRead + stats.tokens.cacheWrite;
-				billedBili.input += dIn;
-				billedBili.output += dOut;
-				billedBili.cacheRead += dCr;
-				billedBili.cacheWrite += dCw;
+				applyStatsTokenDelta(billedBili, next);
 			};
 			// 同步阶段若已合并进 bili 多轮子请求，先将差值计入会累计统计（后续 350ms 补刷按差值防重）
 			applyBiliStatsDelta(sumBiliStepTokens(streamMsg.stepUsages));
@@ -2647,6 +2697,13 @@ export class UniversalSession implements DispatchSession {
 			if (sid && turnStartMs !== null) {
 				const finalizedMsgId = streamMsg.id;
 				const cbCurSteps = streamMsg.stepUsages?.length ?? 0;
+				const cbCurOut = streamMsg.usage?.outputTokens ?? 0;
+				const billedCb = {
+					input: streamMsg.usage?.inputTokens ?? 0,
+					output: cbCurOut,
+					cacheRead: streamMsg.usage?.cacheReadTokens ?? 0,
+					cacheWrite: streamMsg.usage?.cacheWriteTokens ?? 0,
+				};
 				const retryDelays = [350, 1000, 2500];
 				const scheduleCbRefresh = (attempt: number) => {
 					setTimeout(() => {
@@ -2667,7 +2724,11 @@ export class UniversalSession implements DispatchSession {
 								}
 							}
 							const live = findCodebuddyTurnUsage(sid, turnStartMs, endMs);
-							if (!live || live.stepUsages.length <= cbCurSteps) {
+							if (
+								!live ||
+								live.stepUsages.length < cbCurSteps ||
+								(live.stepUsages.length === cbCurSteps && live.turnOutputTokens <= cbCurOut)
+							) {
 								if (attempt + 1 < retryDelays.length) scheduleCbRefresh(attempt + 1);
 								return;
 							}
@@ -2678,12 +2739,26 @@ export class UniversalSession implements DispatchSession {
 									...live.turnUsage,
 									...(targetMsg.usage?.costUSD !== undefined ? { costUSD: targetMsg.usage.costUSD } : {}),
 								};
+								const genMs = targetMsg.genDurationMs ?? 0;
+								if (live.turnOutputTokens > 0 && genMs >= 250) {
+									targetMsg.tokensPerSec = Number((live.turnOutputTokens / (genMs / 1000)).toFixed(1));
+								}
 							}
+							applyStatsTokenDelta(billedCb, {
+								input: live.turnUsage.inputTokens ?? 0,
+								output: live.turnUsage.outputTokens ?? 0,
+								cacheRead: live.turnUsage.cacheReadTokens ?? 0,
+								cacheWrite: live.turnUsage.cacheWriteTokens ?? 0,
+							});
 							// 仅当本轮仍是最新轮时更新 turnTiming，避免污染新一轮的实时指标
 							if (endMs === undefined && conv.turnTiming && !this.isConvStreaming(conv.id)) {
 								conv.turnTiming.stepUsages = live.stepUsages;
 								conv.turnTiming.lastRequestUsage = live.latest;
 								conv.turnTiming.turnUsage = live.turnUsage;
+								if (live.turnOutputTokens > 0) conv.turnTiming.outputTokens = live.turnOutputTokens;
+								if (typeof targetMsg?.tokensPerSec === "number") {
+									conv.turnTiming.tokensPerSec = targetMsg.tokensPerSec;
+								}
 							}
 							if (!conv.isEphemeral) {
 								this.store.saveConversation(turn.cwd, conv);

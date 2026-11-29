@@ -568,6 +568,9 @@ describe("CodeBuddy ACP 基于 bili samples 的逐步用量重建", () => {
 			expect(live!.latest.outputTokens).toBe(400);
 			// turnUsage 汇总本轮所有样本（不含本轮外 seq=1）
 			expect(live!.turnUsage.outputTokens).toBe(100 + 200 + 300 + 400);
+			expect(live!.turnOutputTokens).toBe(100 + 200 + 300 + 400);
+			// 无匹配样本时返回 null
+			expect(findCodebuddyTurnUsage(convId, 999_999)).toBeNull();
 		} finally {
 			globalThis.fetch = realFetch;
 		}
