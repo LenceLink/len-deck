@@ -146,6 +146,9 @@ interface AcpActiveTurn {
 	contextWindow: number;
 	cachedReadTokens?: number;
 	stepUsages?: Map<string, CodebuddyStepUsage>;
+	stepLabels?: Map<string, string>;
+	pendingStepTools?: string[];
+	labeledToolCallIds?: Set<string>;
 	promptRpcId?: number;
 	seenToolStarts: Set<string>;
 	seenToolEnds: Set<string>;
@@ -963,6 +966,12 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 					? (update._meta["codebuddy.ai/toolName"] as string)
 					: undefined;
 			const toolName = String(metaToolName ?? update.name ?? update.title ?? "tool");
+			turn.labeledToolCallIds ??= new Set();
+			if (!turn.labeledToolCallIds.has(callId) && toolName) {
+				turn.labeledToolCallIds.add(callId);
+				turn.pendingStepTools ??= [];
+				turn.pendingStepTools.push(toolName);
+			}
 			const args = (update.input ?? update.rawInput ?? update.args ?? {}) as Record<string, unknown>;
 			const status = String(update.status ?? "");
 			const argsComplete =
@@ -1024,11 +1033,20 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 			const stepUsage = extractCodebuddyStepUsage(update);
 			if (stepUsage) {
 				turn.stepUsages ??= new Map();
+				turn.stepLabels ??= new Map();
 				const reqKey =
 					typeof update._meta?.["codebuddy.ai/requestId"] === "string"
 						? (update._meta["codebuddy.ai/requestId"] as string)
 						: `step_${turn.stepUsages.size + 1}`;
 				turn.stepUsages.set(reqKey, stepUsage);
+				const tools = turn.pendingStepTools?.splice(0) ?? [];
+				const prevLabel = turn.stepLabels.get(reqKey);
+				if (tools.length > 0) {
+					const joined = tools.join(" + ");
+					turn.stepLabels.set(reqKey, prevLabel && prevLabel !== "回复" ? `${prevLabel} + ${joined}` : joined);
+				} else if (!prevLabel) {
+					turn.stepLabels.set(reqKey, "回复");
+				}
 				updated = true;
 			}
 			const cached = extractCodebuddyCachedReadTokens(update);
@@ -1046,17 +1064,18 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 				}> = [];
 				if (turn.stepUsages && turn.stepUsages.size > 0) {
 					let idx = 1;
-					for (const s of turn.stepUsages.values()) {
+					for (const [reqKey, s] of turn.stepUsages.entries()) {
 						turnInput += s.inputTokens;
 						turnOutput += s.outputTokens;
 						turnCacheRead += s.cacheReadTokens;
 						stepList.push({
-							label: `Step ${idx++}`,
+							label: turn.stepLabels?.get(reqKey) ?? `Step ${idx}`,
 							inputTokens: s.inputTokens,
 							outputTokens: s.outputTokens,
 							cacheReadTokens: s.cacheReadTokens,
 							cacheWriteTokens: 0,
 						});
+						idx++;
 					}
 				}
 				sink.onContextUsageUpdate?.({

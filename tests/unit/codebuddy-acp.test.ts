@@ -252,7 +252,7 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 						lastRequestUsage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 1024, cacheWriteTokens: 0 },
 						turnUsage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 1024, cacheWriteTokens: 0 },
 						stepUsages: [
-							{ label: "Step 1", inputTokens: 0, outputTokens: 0, cacheReadTokens: 1024, cacheWriteTokens: 0 },
+							{ label: "回复", inputTokens: 0, outputTokens: 0, cacheReadTokens: 1024, cacheWriteTokens: 0 },
 						],
 					},
 				],
@@ -264,7 +264,19 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 	it("从 _meta.usage 提取 inputTokens/outputTokens/cacheReadTokens 并按 requestId 累加", () => {
 		const { turn, dispatch } = makeDriver();
 		const { sink } = makeSink();
+		const ctxUpdates: Array<{ stepUsages?: Array<{ label: string }> }> = [];
+		sink.onContextUsageUpdate = (u) => ctxUpdates.push(u as { stepUsages?: Array<{ label: string }> });
 		(turn as { sink: AgentEventSink }).sink = sink;
+		dispatch(
+			{
+				sessionUpdate: "tool_call",
+				toolCallId: "tc-step-1",
+				status: "pending",
+				_meta: { "codebuddy.ai/toolName": "Bash" },
+				rawInput: { command: "date" },
+			},
+			turn,
+		);
 		dispatch(
 			{
 				sessionUpdate: "usage_update",
@@ -301,6 +313,7 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 		const steps = (turn as { stepUsages?: Map<string, { inputTokens: number; outputTokens: number; cacheReadTokens: number }> }).stepUsages;
 		expect(steps?.get("req-1")).toEqual({ inputTokens: 22455, outputTokens: 21, cacheReadTokens: 10000 });
 		expect(steps?.get("req-2")).toEqual({ inputTokens: 3000, outputTokens: 40, cacheReadTokens: 30000 });
+		expect(ctxUpdates.at(-1)?.stepUsages?.map((s) => s.label)).toEqual(["Bash", "回复"]);
 	});
 
 	it("AskUserQuestion 权限请求转发到 onAskUser 并回传 resolveInterruption 与放行响应", async () => {
