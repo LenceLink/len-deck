@@ -15,16 +15,16 @@ interface Props {
 /** Modes that drop the guard rails; show a warning marker like the DSH danger preset. */
 const DANGEROUS = new Set(["bypassPermissions"]);
 
-/** 驱动虚拟模式的中文/英文修饰名；未列出的原样显示。 */
-const MODE_LABELS: Record<string, { zh: string; en: string }> = {
-	autoPick: { zh: "自动允许（不弹窗）", en: "Auto-allow (no prompt)" },
-	default: { zh: "逐次询问 (Ask)", en: "Ask" },
-	acceptEdits: { zh: "自动接受编辑", en: "Accept edits" },
-	plan: { zh: "只读规划", en: "Plan" },
-	auto: { zh: "AI 审查 (Auto)", en: "Auto (AI reviewer)" },
-	dontAsk: { zh: "不询问（拒绝需审批项）", en: "Don't ask (deny when approval needed)" },
-	bypassPermissions: { zh: "跳过全部权限", en: "Bypass permissions" },
-	fullAccess: { zh: "完全访问（含危险命令）", en: "Full access" },
+/** 模式显示名：中文说明 + 引擎英文原名（orig 取自 cb session/new 的 availableModes.name）。 */
+const MODE_LABELS: Record<string, { zh: string; en: string; orig: string }> = {
+	autoPick: { zh: "自动允许（不弹窗）", en: "Auto-allow (no prompt)", orig: "driver autoPick" },
+	default: { zh: "逐次询问", en: "Ask", orig: "Always Ask" },
+	acceptEdits: { zh: "自动接受编辑", en: "Accept edits", orig: "Accept Edits" },
+	plan: { zh: "只读规划", en: "Plan", orig: "Plan" },
+	auto: { zh: "AI 审查", en: "Auto (AI reviewer)", orig: "Auto" },
+	dontAsk: { zh: "不询问（拒绝需审批项）", en: "Don't ask (deny if approval needed)", orig: "Don't Ask" },
+	bypassPermissions: { zh: "跳过全部权限", en: "Bypass permissions", orig: "Bypass Permissions" },
+	fullAccess: { zh: "完全访问（含危险命令）", en: "Full access", orig: "Full Access" },
 };
 
 /**
@@ -43,9 +43,12 @@ export const ClaudePermissionBar = memo(function ClaudePermissionBar({ current, 
 		if (mode !== current) appSend({ type: "claude_permission_mode", mode });
 	};
 
+	// 中文/英文说明后统一追加引擎英文原名，便于和 cb 文档、上游界面对照。
 	const modeName = (mode: string) => {
 		const entry = MODE_LABELS[mode];
-		return entry ? entry[isZhLocale(locale) ? "zh" : "en"] : mode;
+		if (!entry) return mode;
+		const label = entry[isZhLocale(locale) ? "zh" : "en"];
+		return entry.orig && entry.orig !== label ? `${label} · ${entry.orig}` : label;
 	};
 
 	const label = (
