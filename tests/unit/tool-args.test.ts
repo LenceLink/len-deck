@@ -270,12 +270,13 @@ describe("resolveToolHeadline — 元数据驱动关键信息统一提取", () =
 		expect(hlExpanded).toBeNull();
 	});
 
-	it("read / write / edit: 提取并缩写路径", () => {
+	it("read / write / edit: 仅显示文件名，完整路径放 title", () => {
 		const hl = resolveToolHeadline({
 			name: "read",
 			argumentsText: '{"path":"src/components/ToolCallBlock.tsx"}',
 		});
-		expect(hl?.text).toBe("src/components/ToolCallBlock.tsx");
+		expect(hl?.text).toBe("ToolCallBlock.tsx");
+		expect(hl?.title).toBe("src/components/ToolCallBlock.tsx");
 		expect(hl?.className).toBe("toolcall-path");
 	});
 

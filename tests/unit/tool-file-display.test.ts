@@ -92,3 +92,14 @@ describe("跨引擎文件读取与编辑工具卡片解析", () => {
 		expect(hunks[0].lines.some((l) => l.type === "add" && l.text === "const c = 4;" && l.newNum === 5)).toBe(true);
 	});
 });
+
+describe("工具名大小写不敏感", () => {
+	it("Read/Write 首字母大写时也只显示文件名", () => {
+		const args = '{"file_path":"/root/lbrain/sub/test.txt"}';
+		for (const name of ["Read", "Write", "Edit"]) {
+			const h = resolveToolHeadline({ name, argumentsText: args });
+			expect(h?.text).toBe("test.txt");
+			expect(h?.title).toBe("/root/lbrain/sub/test.txt");
+		}
+	});
+});

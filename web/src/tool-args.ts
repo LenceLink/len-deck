@@ -56,7 +56,8 @@ export function resolveToolHeadline(args: {
 	const { name, argumentsText, isCollapsed = false } = args;
 	const hints = args.hints ?? toolArgHints(argumentsText);
 
-	switch (name) {
+	// 工具名大小写不敏感：codebuddy-acp 等引擎上报 "Read"/"Write"，需与小写名走同一分支（仅显示文件名）
+	switch (name.toLowerCase()) {
 		case "bash": {
 			if (!isCollapsed || !hints.command) return null;
 			const preview = formatCollapsedBashCommand(hints.command);
