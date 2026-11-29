@@ -2831,10 +2831,12 @@ wss.on("connection", (ws) => {
 				} else if (targetEngine === "codebuddy-acp") {
 					void probeCodebuddyAcp().then((probe) => {
 						if (!probe.available) {
+							const reason = probe.error ? `（${probe.error}）` : "";
+							const reasonEn = probe.error ? ` (${probe.error})` : "";
 							newCs.emitNotice(
 								"warning",
-								"已切换至 CodeBuddy (ACP) 引擎，但未检测到 codebuddy CLI，请先安装并完成登录。",
-								"Switched to CodeBuddy (ACP), but codebuddy CLI was not found. Please install and log in.",
+								`已切换至 CodeBuddy (ACP) 引擎，但 codebuddy CLI 探测失败${reason}，请确认已安装并完成登录。`,
+								`Switched to CodeBuddy (ACP), but codebuddy CLI probe failed${reasonEn}. Please verify installation and login.`,
 							);
 						} else {
 							newCs.emitNotice(

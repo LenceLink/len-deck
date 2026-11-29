@@ -118,7 +118,7 @@ export async function probeEngineCliVersion(
 ): Promise<{ available: boolean; version?: string; error?: string }> {
 	try {
 		const launch = resolveEngineCliLaunch(id, { executablePath, args: ["--version"] });
-		const result = await runProcess({ cmd: launch.file, args: launch.args, timeoutMs: 4000, maxBytes: 8192 });
+		const result = await runProcess({ cmd: launch.file, args: launch.args, timeoutMs: 10000, maxBytes: 8192 });
 		if (result.spawnError) return { available: false, error: result.spawnError };
 		if (result.timedOut) return { available: false, error: "engine CLI --version timed out" };
 		if (result.code !== 0) return { available: false, error: firstLine(result.stderr) || `exit ${result.code}` };
