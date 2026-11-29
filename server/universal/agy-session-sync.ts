@@ -1230,6 +1230,7 @@ interface BiliCacheSample {
 	captureId?: string;
 	captureRound?: number;
 	acpTools?: string[];
+	realTools?: string[];
 }
 
 interface BiliSamplesCacheEntry {
@@ -1629,10 +1630,12 @@ export function findCodebuddyTurnUsage(
 			const isTail = i === group.length - 1;
 			// prompt_tokens 已含 cached_tokens，扣减后为未缓存输入（与 cb 驱动口径一致）
 			const input = Math.max(0, s.input - s.cached);
-			// bili samples 的 acpTools 记录该请求关联的 bili 内部工具名（如 compress/acp_status）；
-			// 有则显示真实工具名，否则退回序号标签，与 agy 侧 formatStepToolLabel 口径一致。
+			// bili samples 的 acpTools 记录内部拦截工具，realTools 记录透传给宿主的工具；
+			// 有则合并显示真实工具名，否则退回序号标签，与 agy 侧 formatStepToolLabel 口径一致。
 			const fallbackLabel = isTail ? `请求 #${mainIdx}` : `bili 内部 #${s.captureRound ?? i + 1}`;
-			const tools = Array.isArray(s.acpTools) ? s.acpTools.filter(Boolean) : [];
+			const acpTools = Array.isArray(s.acpTools) ? s.acpTools.filter(Boolean) : [];
+			const realTools = Array.isArray(s.realTools) ? s.realTools.filter(Boolean) : [];
+			const tools = [...acpTools, ...realTools];
 			stepUsages.push({
 				label: formatStepToolLabel(tools, fallbackLabel),
 				...(isTail ? {} : { source: "bili" as const }),
