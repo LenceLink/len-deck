@@ -744,4 +744,42 @@ describe("CodeBuddy ACP 基于 bili samples 的逐步用量重建", () => {
 			globalThis.fetch = realFetch;
 		}
 	});
+
+	it("setPermissionMode 在活跃会话就绪时立即下发 session/set_mode 并更新缓存", async () => {
+		const driver = new CodebuddyAcpDriver("/tmp");
+		const sentRpcs: Array<{ method: string; params: Record<string, unknown> }> = [];
+		const fakeProc = { exitCode: null, killed: false };
+		const loadedSessions = (driver as unknown as {
+			loadedSessions: Map<string, { cwd: string; modelId: string; effort: string; mode: string }>;
+		}).loadedSessions;
+		loadedSessions.set("sid-perm-1", { cwd: "/tmp", modelId: "", effort: "", mode: "default" });
+		(driver as unknown as { activeProcess: unknown }).activeProcess = fakeProc;
+		(driver as unknown as { activeSessionId: string | null }).activeSessionId = "sid-perm-1";
+		(driver as unknown as {
+			sendRpc: (proc: unknown, method: string, params: Record<string, unknown>) => Promise<unknown>;
+		}).sendRpc = async (_proc, method, params) => {
+			sentRpcs.push({ method, params });
+			return {};
+		};
+
+		try {
+			driver.setPermissionMode("auto");
+			await Promise.resolve();
+			expect(sentRpcs).toEqual([
+				{ method: "session/set_mode", params: { sessionId: "sid-perm-1", modeId: "auto" } },
+			]);
+			expect(loadedSessions.get("sid-perm-1")?.mode).toBe("auto");
+
+			// 切回 autoPick 应映射为引擎侧 default 并立即下发
+			driver.setPermissionMode("autoPick");
+			await Promise.resolve();
+			expect(sentRpcs).toEqual([
+				{ method: "session/set_mode", params: { sessionId: "sid-perm-1", modeId: "auto" } },
+				{ method: "session/set_mode", params: { sessionId: "sid-perm-1", modeId: "default" } },
+			]);
+			expect(loadedSessions.get("sid-perm-1")?.mode).toBe("default");
+		} finally {
+			driver.setPermissionMode("autoPick");
+		}
+	});
 });

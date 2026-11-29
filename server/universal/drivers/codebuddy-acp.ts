@@ -472,8 +472,31 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 	}
 
 	setPermissionMode(mode: string): void {
-		if (mode === AUTOPICK_MODE || (CODEBUDDY_PERMISSION_MODES as readonly string[]).includes(mode))
-			codebuddyPermissionMode = mode;
+		if (mode !== AUTOPICK_MODE && !(CODEBUDDY_PERMISSION_MODES as readonly string[]).includes(mode)) return;
+		codebuddyPermissionMode = mode;
+		const proc = this.activeProcess;
+		const sid = this.activeSessionId;
+		if (proc && proc.exitCode === null && !proc.killed && sid) {
+			void this.applyEnginePermissionMode(proc, sid);
+		}
+	}
+
+	/** 若目标引擎模式与会话缓存不一致，下发 session/set_mode 并同步缓存。 */
+	private async applyEnginePermissionMode(proc: ChildProcess, sid: string): Promise<void> {
+		const engineMode = engineModeFor(codebuddyPermissionMode);
+		if (!engineMode) return;
+		const entry = this.loadedSessions.get(sid);
+		if (entry && entry.mode === engineMode) return;
+		try {
+			await this.sendRpc(proc, "session/set_mode", {
+				sessionId: sid,
+				modeId: engineMode,
+			});
+			// 仅当权限模式在 RPC 期间未再次变更时更新缓存，防止乱序覆盖最新选择
+			if (engineModeFor(codebuddyPermissionMode) === engineMode && entry) {
+				entry.mode = engineMode;
+			}
+		} catch {}
 	}
 
 	getContextWindow(): number | undefined {
@@ -1380,16 +1403,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 
 		// 应用 UI 选择的权限模式：新会话或模式变化时下发 session/set_mode。
 		// autoPick 是驱动虚拟模式，引擎侧用 default（会发权限请求）再由驱动自动勾选允许。
-		const engineMode = engineModeFor(codebuddyPermissionMode);
-		if (engineMode && engineMode !== entry.mode) {
-			try {
-				await this.sendRpc(activeProc, "session/set_mode", {
-					sessionId: sid,
-					modeId: engineMode,
-				});
-				entry.mode = engineMode;
-			} catch {}
-		}
+		await this.applyEnginePermissionMode(activeProc, sid);
 
 		return { sid, proc: activeProc };
 	}
