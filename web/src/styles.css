@@ -16417,9 +16417,9 @@
 		font-size: calc(11px * var(--ui-font-scale, 1));
 		color: var(--text-dim);
 	}
-	/* 读取/编辑类工具卡头的可点击文件名：蓝色（与 .toolcall-path 同特异性，靠后声明覆盖颜色） */
+	/* 读取/编辑类工具卡头的可点击文件名：淡蓝色（与 .toolcall-path 同特异性，靠后声明覆盖颜色） */
 	.toolcall-path.toolcall-path-link {
-		color: var(--info-blue);
+		color: #93c5fd;
 	}
 	.toolcall-timeout {
 		flex: 0 1 auto;
