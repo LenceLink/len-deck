@@ -103,13 +103,16 @@ describe("CodeBuddy ACP 驱动能力", () => {
 		driver.dispose();
 	});
 
-	it("支持模型切换与交互问答，关闭树分叉/历史编辑/子代理", () => {
+	it("支持模型切换、交互问答、树分叉与历史编辑回滚，关闭子代理", () => {
 		const driver = new CodebuddyAcpDriver("/tmp");
 		expect(driver.capabilities.supportsModelSwitch).toBe(true);
 		expect(driver.capabilities.supportsAskUser).toBe(true);
-		expect(driver.capabilities.supportsTreeFork).toBe(false);
-		expect(driver.capabilities.supportsHistoryEdit).toBe(false);
+		expect(driver.capabilities.supportsTreeFork).toBe(true);
+		expect(driver.capabilities.supportsHistoryEdit).toBe(true);
 		expect(driver.capabilities.supportsSubagents).toBe(false);
+		const caps = driver.getEngineCapabilities();
+		expect(caps.treeFork).toBe(true);
+		expect(caps.messageEdit).toBe(true);
 		driver.dispose();
 	});
 });
@@ -403,6 +406,92 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 
 		(driver as unknown as { activeProcess: unknown }).activeProcess = null;
 		driver.dispose();
+	});
+
+	it("forkSession 调用 session/fork 并返回新 sessionId", async () => {
+		const driver = new CodebuddyAcpDriver("/tmp");
+		const writes: string[] = [];
+		const fakeProc = {
+			exitCode: null,
+			stdin: { writable: true, write: (s: string) => writes.push(s) },
+		};
+		(driver as unknown as { activeProcess: unknown; activeSpawnCwd: string; initPromise: Promise<unknown> }).activeProcess = fakeProc;
+		(driver as unknown as { activeSpawnCwd: string }).activeSpawnCwd = "/tmp";
+		(driver as unknown as { initPromise: Promise<unknown> }).initPromise = Promise.resolve({});
+		(driver as unknown as { loadedSessions: Map<string, unknown> }).loadedSessions.set("sid-1", { cwd: "/tmp", modelId: "", effort: "" });
+
+		const internals = driver as unknown as {
+			handleAcpMessage: (proc: unknown, msg: unknown) => void;
+		};
+
+		const forkPromise = driver.forkSession("sid-1");
+		await new Promise((r) => setTimeout(r, 10));
+		const req = JSON.parse(writes[0]!.trim());
+		expect(req.method).toBe("session/fork");
+		expect(req.params).toEqual({ sessionId: "sid-1", cwd: "/tmp" });
+		internals.handleAcpMessage(fakeProc, { jsonrpc: "2.0", id: req.id, result: { sessionId: "sid-fork-2" } });
+		expect(await forkPromise).toBe("sid-fork-2");
+
+		(driver as unknown as { activeProcess: unknown }).activeProcess = null;
+		driver.dispose();
+	});
+
+	it("revertToTurn 从本地 jsonl 解析消息 id 并调用 _codebuddy.ai/session/rollback", async () => {
+		const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import("node:fs");
+		const { homedir } = await import("node:os");
+		const { join } = await import("node:path");
+		const tmpProjDir = join(homedir(), ".codebuddy", "projects", "tmp-ut-revert-test");
+		mkdirSync(tmpProjDir, { recursive: true });
+		const sid = `ut-sid-${Date.now()}`;
+		const jsonlFile = join(tmpProjDir, `${sid}.jsonl`);
+		writeFileSync(
+			jsonlFile,
+			[
+				JSON.stringify({ id: "m-0", type: "session-meta" }),
+				JSON.stringify({ id: "cb-user-1", type: "message", role: "user", content: [{ type: "input_text", text: "第一句" }] }),
+				JSON.stringify({ id: "cb-user-2", type: "message", role: "user", content: [{ type: "input_text", text: "第二句" }] }),
+			].join("\n"),
+		);
+
+		try {
+			const driver = new CodebuddyAcpDriver("/tmp");
+			const writes: string[] = [];
+			const fakeProc = {
+				exitCode: null,
+				stdin: { writable: true, write: (s: string) => writes.push(s) },
+			};
+			(driver as unknown as { activeProcess: unknown; activeSpawnCwd: string; initPromise: Promise<unknown> }).activeProcess = fakeProc;
+			(driver as unknown as { activeSpawnCwd: string }).activeSpawnCwd = "/tmp";
+			(driver as unknown as { initPromise: Promise<unknown> }).initPromise = Promise.resolve({});
+			(driver as unknown as { loadedSessions: Map<string, unknown> }).loadedSessions.set(sid, { cwd: "/tmp", modelId: "", effort: "" });
+
+			const internals = driver as unknown as {
+				handleAcpMessage: (proc: unknown, msg: unknown) => void;
+			};
+
+			const revPromise = driver.revertToTurn(sid, {
+				messageId: "ui-msg-2",
+				userTurnIndex: 1,
+				messageText: "第二句",
+				inclusive: true,
+			});
+			await new Promise((r) => setTimeout(r, 10));
+			const req = JSON.parse(writes[0]!.trim());
+			expect(req.method).toBe("_codebuddy.ai/session/rollback");
+			expect(req.params).toEqual({
+				sessionId: sid,
+				files: false,
+				targetMessageId: "cb-user-2",
+				reason: "resend_edit",
+			});
+			internals.handleAcpMessage(fakeProc, { jsonrpc: "2.0", id: req.id, result: { applied: true } });
+			expect(await revPromise).toEqual({ ok: true });
+
+			(driver as unknown as { activeProcess: unknown }).activeProcess = null;
+			driver.dispose();
+		} finally {
+			rmSync(tmpProjDir, { recursive: true, force: true });
+		}
 	});
 });
 

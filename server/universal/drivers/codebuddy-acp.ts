@@ -1,4 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { resolveEngineCliLaunch } from "../../engine-cli.js";
 import type { PromptAttachment, QuestionAnswer, UiQuestion, UiQuestionOption } from "../../protocol.js";
@@ -267,8 +270,8 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 	readonly id = "codebuddy-acp";
 	readonly name = "CodeBuddy (ACP)";
 	readonly capabilities: AgentCapabilities = {
-		supportsTreeFork: false,
-		supportsHistoryEdit: false,
+		supportsTreeFork: true,
+		supportsHistoryEdit: true,
 		supportsToolPromptOverride: false,
 		supportsModelSwitch: true,
 		supportsThinkingLevels: true,
@@ -353,10 +356,10 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 	}
 
 	/**
-	 * 声明引擎能力：开启 steer，通过 CodeBuddy ACP 原生 session/steer 支持流式中途插队。
+	 * 声明引擎能力：开启 steer、会话分叉与历史编辑回滚。
 	 */
 	override getEngineCapabilities(): AgentEngineCapabilities {
-		return { ...DEFAULT_UNIVERSAL_CAPABILITIES, steer: true };
+		return { ...DEFAULT_UNIVERSAL_CAPABILITIES, steer: true, treeFork: true, messageEdit: true };
 	}
 
 	override setThinkingLevel(level: string): void {
@@ -1331,6 +1334,172 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 							? res.reason
 							: "session/steer 未接受插队";
 			return { ok: false, reason };
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err);
+			return { ok: false, reason: msg };
+		}
+	}
+
+	/** 从本机 ~/.codebuddy/projects 定位指定 sessionId 的持久化历史 jsonl 文件。 */
+	private findSessionJsonlPath(sessionId: string): string | null {
+		const baseDir = join(homedir(), ".codebuddy", "projects");
+		if (!existsSync(baseDir)) return null;
+		const slug = this.cwd.replace(/^\/+/, "").replace(/[^a-zA-Z0-9._-]+/g, "-");
+		if (slug) {
+			const direct = join(baseDir, slug, `${sessionId}.jsonl`);
+			if (existsSync(direct)) return direct;
+		}
+		try {
+			for (const entry of readdirSync(baseDir, { withFileTypes: true })) {
+				if (!entry.isDirectory()) continue;
+				const candidate = join(baseDir, entry.name, `${sessionId}.jsonl`);
+				if (existsSync(candidate)) return candidate;
+			}
+		} catch {
+			return null;
+		}
+		return null;
+	}
+
+	/** 从 CodeBuddy jsonl 历史中按 userTurnIndex / messageText 解析用户消息 id。 */
+	private resolveUserMessageId(
+		sessionId: string,
+		options: { messageId: string; userTurnIndex: number; messageText?: string },
+	): string | null {
+		const jsonlPath = this.findSessionJsonlPath(sessionId);
+		if (!jsonlPath) return null;
+		let raw = "";
+		try {
+			raw = readFileSync(jsonlPath, "utf8");
+		} catch {
+			return null;
+		}
+		const userEntries: Array<{ id: string; text: string }> = [];
+		for (const line of raw.split(/\r?\n/)) {
+			if (!line.trim()) continue;
+			try {
+				const obj = JSON.parse(line) as {
+					id?: unknown;
+					type?: unknown;
+					role?: unknown;
+					content?: unknown;
+				};
+				if (obj.type !== "message" || obj.role !== "user" || typeof obj.id !== "string" || !obj.id) continue;
+				let text = "";
+				if (Array.isArray(obj.content)) {
+					text = obj.content
+						.filter((b): b is { text?: string } => Boolean(b && typeof b === "object"))
+						.map((b) => (typeof b.text === "string" ? b.text : ""))
+						.join("\n")
+						.trim();
+				} else if (typeof obj.content === "string") {
+					text = obj.content.trim();
+				}
+				userEntries.push({ id: obj.id, text });
+			} catch {
+				continue;
+			}
+		}
+		if (userEntries.length === 0) return null;
+		const targetText = typeof options.messageText === "string" ? options.messageText.trim() : "";
+		if (targetText) {
+			const idxMatch = userEntries[options.userTurnIndex];
+			if (idxMatch && (idxMatch.text === targetText || idxMatch.text.includes(targetText) || targetText.includes(idxMatch.text))) {
+				return idxMatch.id;
+			}
+			const exact = userEntries.find((u) => u.text === targetText);
+			if (exact) return exact.id;
+		}
+		return userEntries[options.userTurnIndex]?.id ?? null;
+	}
+
+	/** 通过 CodeBuddy ACP session/fork 从现有会话分叉出新会话并返回新 sessionId。 */
+	override async forkSession(sessionId: string, _atEntryId?: number): Promise<string> {
+		if (!sessionId) return "";
+		try {
+			const proc = await this.ensureAcpReady();
+			if (!this.loadedSessions.has(sessionId)) {
+				try {
+					await this.sendRpc(proc, "session/resume", {
+						sessionId,
+						cwd: this.cwd,
+						mcpServers: [],
+					});
+					this.loadedSessions.set(sessionId, { cwd: this.cwd, modelId: "", effort: "" });
+				} catch {
+					// 若会话已在运行时内存中则直接尝试 fork
+				}
+			}
+			const res = await this.sendRpc<{ sessionId?: string }>(proc, "session/fork", {
+				sessionId,
+				cwd: this.cwd,
+			});
+			const newSid = typeof res?.sessionId === "string" ? res.sessionId.trim() : "";
+			if (newSid) {
+				this.loadedSessions.set(newSid, { cwd: this.cwd, modelId: "", effort: "" });
+			}
+			return newSid;
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err);
+			console.warn("[codebuddy-acp] forkSession failed:", msg);
+			return "";
+		}
+	}
+
+	/** 通过 _codebuddy.ai/session/rollback 回滚会话历史（inclusive=true 时走 resend_edit 用于编辑重发）。 */
+	override async revertToTurn(
+		sessionId: string,
+		options: {
+			messageId: string;
+			userTurnIndex: number;
+			messageTimestamp?: number;
+			messageText?: string;
+			inclusive?: boolean;
+		},
+	): Promise<{ ok: boolean; reason?: string }> {
+		if (!sessionId) {
+			return { ok: false, reason: "缺少 sessionId" };
+		}
+		const targetMessageId = this.resolveUserMessageId(sessionId, options);
+		if (!targetMessageId && !(options.inclusive && options.userTurnIndex === 0)) {
+			return {
+				ok: false,
+				reason: `无法从 CodeBuddy 历史解析目标消息（userTurnIndex=${options.userTurnIndex}）`,
+			};
+		}
+		try {
+			const proc = await this.ensureAcpReady();
+			if (!this.loadedSessions.has(sessionId)) {
+				try {
+					await this.sendRpc(proc, "session/resume", {
+						sessionId,
+						cwd: this.cwd,
+						mcpServers: [],
+					});
+					this.loadedSessions.set(sessionId, { cwd: this.cwd, modelId: "", effort: "" });
+				} catch {
+					// 忽略预加载失败，继续尝试 rollback
+				}
+			}
+			const params: Record<string, unknown> = {
+				sessionId,
+				files: false,
+				...(targetMessageId ? { targetMessageId } : { forkPointId: null }),
+				...(options.inclusive ? { reason: "resend_edit" } : {}),
+			};
+			const res = await this.sendRpc<{ applied?: boolean; error?: string }>(
+				proc,
+				"_codebuddy.ai/session/rollback",
+				params,
+			);
+			if (res?.applied === true) {
+				this.activeSessionId = sessionId;
+				return { ok: true };
+			}
+			return {
+				ok: false,
+				reason: typeof res?.error === "string" && res.error ? res.error : "CodeBuddy 回滚未生效",
+			};
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);
 			return { ok: false, reason: msg };

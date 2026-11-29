@@ -118,6 +118,7 @@ import { createQuickAskRuntime } from "../quick-ask.js";
 import { modelSessionId } from "../model-session.js";
 import { getAppVersion } from "../pkg-info.js";
 import { createQueuedEntry, removeQueuedEntry, toQueuedPromptItems, type QueuedMessageEntry } from "../queue-utils.js";
+import { splitQuotedPrompt } from "../text-quote.js";
 import {
 	SubagentTemplatesStore,
 	DEFAULT_TEMPLATES,
@@ -3313,7 +3314,7 @@ export class UniversalSession implements DispatchSession {
 		}
 	}
 
-	/** 定位队列中的目标下标（优先按 id，其次按合法 index 与文本兜底） */
+	/** 定位队列中的目标下标（优先按 id，其次按合法 index 与文本兜底，兼容带引用/附件的格式化文本） */
 	private resolveQueueIndex<T extends { id: string; text: string }>(
 		list: readonly T[],
 		text: string,
@@ -3321,6 +3322,8 @@ export class UniversalSession implements DispatchSession {
 		id?: string,
 	): number {
 		if (list.length === 0) return -1;
+		const isSameText = (a: string, b: string): boolean =>
+			a === b || splitQuotedPrompt(a).text.trim() === splitQuotedPrompt(b).text.trim();
 		let targetIdx = id ? list.findIndex((q) => q.id === id) : -1;
 		if (
 			targetIdx < 0 &&
@@ -3328,12 +3331,12 @@ export class UniversalSession implements DispatchSession {
 			Number.isInteger(index) &&
 			index >= 0 &&
 			index < list.length &&
-			(!text || list[index]?.text === text)
+			(!text || isSameText(list[index]!.text, text))
 		) {
 			targetIdx = index;
 		}
 		if (targetIdx < 0 && text !== undefined) {
-			targetIdx = list.findIndex((q) => q.text === text);
+			targetIdx = list.findIndex((q) => isSameText(q.text, text));
 		}
 		return targetIdx;
 	}
@@ -3462,9 +3465,25 @@ export class UniversalSession implements DispatchSession {
 				this.turn && this.turnConvId === convId ? this.turn : (this.bgTurns.get(convId) ?? null);
 			if (!turn) return;
 			const targetIdx = this.resolveQueueIndex(turn.steeringQueue, text, index, id);
-			if (targetIdx < 0) return;
+			if (targetIdx < 0) {
+				this.flushSnapshot(true);
+				return;
+			}
 			const target = turn.steeringQueue[targetIdx];
-			if (!target || target.committed) return;
+			if (!target) {
+				this.flushSnapshot(true);
+				return;
+			}
+			if (target.committed) {
+				this.emitNotice(
+					"warning",
+					"插队消息已提交给引擎，无法撤销",
+					"Steer message already committed to engine; cannot cancel",
+				);
+				this.flushSnapshot(true);
+				this.notifyPeerViewers?.(turn.cwd, convId);
+				return;
+			}
 			if (target.timer) {
 				clearTimeout(target.timer);
 				target.timer = null;
