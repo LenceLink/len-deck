@@ -2378,6 +2378,8 @@ export interface UiToolApproval {
 	 *  the dialog must not offer "always allow for this conversation", because answering it
 	 *  once cannot persist anything. */
 	scopeless?: boolean;
+	/** 底层引擎不支持在审批时修改工具参数（如 CodeBuddy ACP）：弹窗隐藏「修改并放行」并将参数框设为只读 */
+	disableEdit?: boolean;
 }
 
 export type PlanStepStatus = "pending" | "in_progress" | "done" | "failed";
@@ -2539,6 +2541,8 @@ export interface ModelInfo {
 	reasoning: boolean;
 	vision: boolean;
 	enabled?: boolean;
+	/** 模型 credits 倍率（如 "0.29x"），无数据时省略 */
+	credits?: string;
 }
 
 export interface GoalRoleRef {

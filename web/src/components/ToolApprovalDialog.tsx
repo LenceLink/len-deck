@@ -254,7 +254,7 @@ function ApprovalDialog({ approval, onDefer }: ToolApprovalDialogProps & { onDef
 						</div>
 					)}
 
-					{approval.toolName === "bash" && typeof (approval.params as any)?.command === "string" && (
+					{approval.toolName.toLowerCase() === "bash" && typeof (approval.params as any)?.command === "string" && (
 						<div className="approval-cmd-preview">
 							<div className="approval-cmd-preview-label">{t("approvalCommandPreview")}:</div>
 							<div className="approval-cmd-preview-box">
@@ -276,14 +276,18 @@ function ApprovalDialog({ approval, onDefer }: ToolApprovalDialogProps & { onDef
 							<span style={{ fontSize: 13, fontWeight: 600, color: "var(--text, #e2e8f0)" }}>
 								{t("toolApprovalParams")}
 							</span>
-							<span style={{ fontSize: 11, color: "var(--text-dim, #9aa1b4)" }}>
-								{t("toolApprovalEditPlaceholder")}
-							</span>
+							{!approval.disableEdit && (
+								<span style={{ fontSize: 11, color: "var(--text-dim, #9aa1b4)" }}>
+									{t("toolApprovalEditPlaceholder")}
+								</span>
+							)}
 						</div>
 						<textarea
 							rows={8}
+							readOnly={!!approval.disableEdit}
 							value={paramsText}
 							onChange={(e) => {
+								if (approval.disableEdit) return;
 								setParamsText(e.target.value);
 								if (parseError) setParseError(null);
 							}}
@@ -337,23 +341,25 @@ function ApprovalDialog({ approval, onDefer }: ToolApprovalDialogProps & { onDef
 							<FiCheck />
 							{t("toolApprovalApprove")}
 						</button>
-						<button
-							type="button"
-							className="btn btn-primary"
-							style={{
-								display: "inline-flex",
-								alignItems: "center",
-								gap: 6,
-								backgroundColor: "var(--amber, #f59e0b)",
-								borderColor: "var(--amber, #f59e0b)",
-								color: "#000",
-								fontWeight: 600,
-							}}
-							onClick={handleEditAndRun}
-						>
-							<FiEdit3 />
-							{t("toolApprovalEditAndRun")}
-						</button>
+						{!approval.disableEdit && (
+							<button
+								type="button"
+								className="btn btn-primary"
+								style={{
+									display: "inline-flex",
+									alignItems: "center",
+									gap: 6,
+									backgroundColor: "var(--amber, #f59e0b)",
+									borderColor: "var(--amber, #f59e0b)",
+									color: "#000",
+									fontWeight: 600,
+								}}
+								onClick={handleEditAndRun}
+							>
+								<FiEdit3 />
+								{t("toolApprovalEditAndRun")}
+							</button>
+						)}
 					</div>
 				</div>
 			</div>

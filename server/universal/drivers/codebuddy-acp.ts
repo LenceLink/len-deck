@@ -782,7 +782,10 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 						toolCall?._meta?.["codebuddy.ai/input"] ??
 						cachedArgs;
 					const paramsObj = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
-					sink.onApprovalRequest(requestId, toolName || "tool", paramsObj, { suggestions: options });
+					sink.onApprovalRequest(requestId, toolName || "tool", paramsObj, {
+						suggestions: options,
+						disableEdit: true,
+					});
 					return;
 				}
 				if (proc.stdin?.writable && allowOpt?.optionId) {

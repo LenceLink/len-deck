@@ -1973,6 +1973,7 @@ export class UniversalSession implements DispatchSession {
 					this.requestApproval(requestId, toolName, params, turnDriver, {
 						idPrefix: "ua-",
 						suggestions: options?.suggestions,
+						disableEdit: options?.disableEdit,
 					});
 				},
 				supportsQuestion: true,
@@ -3174,6 +3175,7 @@ export class UniversalSession implements DispatchSession {
 			conversationTitle?: string;
 			suggestions?: unknown[];
 			conversationId?: string;
+			disableEdit?: boolean;
 		},
 	): void {
 		const id = `${opts?.idPrefix ?? ""}${requestId}`;
@@ -3195,6 +3197,7 @@ export class UniversalSession implements DispatchSession {
 			reason: opts?.reason ?? "",
 			reasonEn: opts?.reasonEn ?? "",
 			scopeless: true,
+			...(opts?.disableEdit ? { disableEdit: true } : {}),
 			...(convId ? { conversationId: convId } : {}),
 			...(opts?.conversationTitle ? { conversationTitle: opts.conversationTitle } : {}),
 			...(opts?.suggestions ? { suggestions: opts.suggestions } : {}),
@@ -6844,7 +6847,7 @@ export class UniversalSession implements DispatchSession {
 			// cannot tell it has a channel (see AgentEventSink.supportsApproval) and the CLI
 			// would wait forever on a prompt nobody answers.
 			supportsApproval: true,
-			onApprovalRequest: (requestId, toolName, params) => {
+			onApprovalRequest: (requestId, toolName, params, options) => {
 				const title = conv.title || "子代理";
 				// Same rails as the parent: deny when nobody is attached, watchdog for
 				// unattended clients, and answer on the subagent's own driver.
@@ -6853,6 +6856,7 @@ export class UniversalSession implements DispatchSession {
 					reason: `子代理请求执行（${title}）`,
 					reasonEn: `Subagent request (${title})`,
 					conversationTitle: title,
+					disableEdit: options?.disableEdit,
 					// The prompt is answered while the user sits in the parent conversation; `activeConvId`
 					// would send the dialog's "jump to conversation" to whatever tab happens to be open.
 					conversationId: conv.subagentParentId ?? this.activeConvId ?? undefined,

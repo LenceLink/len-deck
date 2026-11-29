@@ -113,7 +113,7 @@ export interface AgentEventSink {
 		requestId: string,
 		toolName: string,
 		params: Record<string, unknown>,
-		options?: { suggestions?: unknown[] },
+		options?: { suggestions?: unknown[]; disableEdit?: boolean },
 	): void;
 
 	/** 显式声明支持交互式提问（如 ACP elicitation/create），避免被 Proxy 误判 */

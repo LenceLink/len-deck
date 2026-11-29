@@ -588,7 +588,7 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 		const driver = new CodebuddyAcpDriver("/tmp");
 		const prevMode = driver.currentPermissionMode();
 		driver.setPermissionMode("default");
-		const approvals: Array<{ requestId: string; toolName: string; params: Record<string, unknown> }> = [];
+		const approvals: Array<{ requestId: string; toolName: string; params: Record<string, unknown>; disableEdit?: boolean }> = [];
 		const writes: string[] = [];
 		const fakeProc = {
 			exitCode: null,
@@ -602,8 +602,8 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 		const sink: AgentEventSink = {
 			...makeSink().sink,
 			supportsApproval: true,
-			onApprovalRequest: (requestId, toolName, params) => {
-				approvals.push({ requestId, toolName, params });
+			onApprovalRequest: (requestId, toolName, params, options) => {
+				approvals.push({ requestId, toolName, params, disableEdit: options?.disableEdit });
 			},
 		};
 		internals.activeTurns.set("sid-perm", { sessionId: "sid-perm", aborted: false, sink });
@@ -630,6 +630,7 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 			expect(approvals).toHaveLength(1);
 			expect(approvals[0]!.toolName).toBe("Bash");
 			expect(approvals[0]!.params).toEqual({ command: "echo acp_test", description: "输出 acp_test" });
+			expect(approvals[0]!.disableEdit).toBe(true);
 
 			const ok = await driver.respondApproval(approvals[0]!.requestId, "approve");
 			expect(ok).toBe(true);
