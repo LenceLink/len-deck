@@ -1,10 +1,11 @@
-import { useState, useRef } from "react";
-import { FiAperture, FiCheck, FiDownload, FiRefreshCw, FiTrash2 } from "react-icons/fi";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { FiAperture, FiCheck, FiChevronDown, FiDownload, FiRefreshCw, FiTrash2 } from "react-icons/fi";
 import { ENGINE_CATALOG } from "../../../server/engine-catalog";
 import { appSend, useAppGlobals, useEngineStatuses } from "../app-globals";
 import { useI18n } from "../i18n";
 import type { EngineId } from "../types";
-import { Dropdown } from "./Dropdown";
+import { useFloatingPanel } from "../use-floating-panel";
 
 export interface EngineMeta {
 	id: string;
@@ -132,25 +133,43 @@ interface EnginePickerProps {
 	portal?: boolean;
 }
 
-export function EnginePicker({ direction, align, className, label, caret = false, bar, portal }: EnginePickerProps) {
+export function EnginePicker({ direction, align, className, label, caret = false, bar }: EnginePickerProps) {
 	const { engine } = useAppGlobals();
 	const engines = useEngineStatuses();
 	const { t } = useI18n();
+	const panelId = useId();
 	const [open, setOpen] = useState(false);
 	const [confirmUninstallId, setConfirmUninstallId] = useState<string | null>(null);
 	const wrapRef = useRef<HTMLDivElement>(null);
+	const anchorRef = useRef<HTMLButtonElement>(null);
 
-	const effectiveDirection: "down" | "up" | "left" | "right" =
-		direction ?? (bar === "left" ? "right" : bar === "right" ? "left" : bar === "bottom" ? "up" : "down");
-	const effectivePortal = portal ?? (bar === "left" || bar === "right" || bar === "bottom");
+	const effectiveSide: "top" | "bottom" = direction === "up" || bar === "bottom" ? "top" : "bottom";
+	const effectiveAlign: "left" | "right" = align ?? (bar === "right" ? "right" : "left");
 
-	const handleOpenChange = (nextOpen: boolean) => {
-		if (nextOpen) {
+	const handleClose = () => {
+		setConfirmUninstallId(null);
+		setOpen(false);
+	};
+
+	const { panelRef, style, measure } = useFloatingPanel({
+		open,
+		anchor: anchorRef,
+		side: effectiveSide,
+		align: effectiveAlign,
+		onClose: handleClose,
+	});
+
+	useLayoutEffect(() => {
+		if (open) measure();
+	});
+
+	const handleToggle = () => {
+		if (!open) {
 			appSend({ type: "check_engines" });
+			setOpen(true);
 		} else {
-			setConfirmUninstallId(null);
+			handleClose();
 		}
-		setOpen(nextOpen);
 	};
 
 	const activeEngine = SUPPORTED_ENGINES.find((e) => e.id === engine) ?? {
@@ -162,20 +181,7 @@ export function EnginePicker({ direction, align, className, label, caret = false
 		colorClass: `engine-${engine}`,
 	};
 	const activeName = t(activeEngine.titleKey);
-
-	const trigger = (
-		<>
-			<FiAperture className="bar-item-icon engine-picker-icon" />
-			{label ? (
-				<>
-					<span className="chip-sub bar-item-text engine-picker-name">{label}</span>
-					<span className={`engine-badge bar-item-text ${activeEngine.colorClass}`}>{activeEngine.badge}</span>
-				</>
-			) : (
-				<span className={`engine-badge bar-item-text ${activeEngine.colorClass}`}>{activeEngine.badge}</span>
-			)}
-		</>
-	);
+	const tipText = `${t("engineBadge")}: ${label ?? activeName} — ${t("engineSwitchTip")}`;
 
 	return (
 		<div
@@ -183,28 +189,49 @@ export function EnginePicker({ direction, align, className, label, caret = false
 			className={`engine-picker-wrap ${activeEngine.colorClass} ${className ?? ""}`}
 			data-bar-item="host:engine"
 		>
-			<Dropdown
-				trigger={trigger}
-				open={open}
-				onOpenChange={handleOpenChange}
-				direction={effectiveDirection}
-				align={align ?? (bar === "right" ? "right" : "left")}
-				fit
-				caret={caret}
-				portal={effectivePortal}
-				triggerClassName={`bar-item chip engine-picker-btn ${activeEngine.colorClass}`}
-				menuClassName="engine-picker-menu"
-				tip={`${t("engineBadge")}: ${label ?? activeName} — ${t("engineSwitchTip")}`}
+			<button
+				ref={anchorRef}
+				type="button"
+				className={`bar-item chip engine-picker-btn ${activeEngine.colorClass}`}
+				title={open ? undefined : tipText}
+				data-tip={open ? undefined : tipText}
+				aria-label={tipText}
+				aria-haspopup="dialog"
+				aria-expanded={open}
+				aria-controls={open ? panelId : undefined}
+				onClick={handleToggle}
 			>
-				<div className="engine-picker-header">
-					<div className="engine-picker-title">
-						<FiAperture />
-						<span>{t("settingsEngineSection")}</span>
-					</div>
-					<div className="engine-picker-subtitle">{t("enginePickerDesc")}</div>
-				</div>
+				<FiAperture className="bar-item-icon engine-picker-icon" />
+				{label ? (
+					<>
+						<span className="chip-sub bar-item-text engine-picker-name">{label}</span>
+						<span className={`engine-badge bar-item-text ${activeEngine.colorClass}`}>{activeEngine.badge}</span>
+					</>
+				) : (
+					<span className={`engine-badge bar-item-text ${activeEngine.colorClass}`}>{activeEngine.badge}</span>
+				)}
+				{caret && <FiChevronDown className="dd-caret" />}
+			</button>
+			{open &&
+				createPortal(
+					<div
+						ref={panelRef}
+						id={panelId}
+						style={style}
+						className="context-usage-panel engine-picker-panel"
+						role="dialog"
+						aria-labelledby={`${panelId}-title`}
+					>
+						<header className="context-usage-header engine-picker-panel-header">
+							<h3 id={`${panelId}-title`}>
+								<FiAperture />
+								<span>{t("settingsEngineSection")}</span>
+							</h3>
+							<span className={`engine-badge ${activeEngine.colorClass}`}>{activeEngine.badge}</span>
+						</header>
+						<div className="engine-picker-subtitle">{t("enginePickerDesc")}</div>
 
-				<div className="engine-picker-list" role="menu">
+						<div className="engine-picker-list" role="menu">
 					{SUPPORTED_ENGINES.map((item) => {
 						const isSelected = item.id === engine;
 						const status = engines.find((e) => e.id === item.id);
@@ -383,8 +410,10 @@ export function EnginePicker({ direction, align, className, label, caret = false
 							</div>
 						);
 					})}
-				</div>
-			</Dropdown>
+						</div>
+					</div>,
+					document.body,
+				)}
 		</div>
 	);
 }

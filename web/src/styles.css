@@ -9130,6 +9130,24 @@
 	.footer .engine-picker-btn.engine-durable .engine-picker-icon {
 		color: #10b981;
 	}
+	.engine-picker-panel {
+		width: 320px;
+		padding: 12px 14px;
+	}
+	.engine-picker-panel-header {
+		margin-bottom: 4px;
+	}
+	.engine-picker-panel-header h3 {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+	}
+	.engine-picker-panel .engine-picker-subtitle {
+		margin-top: 0;
+		margin-bottom: 8px;
+		padding-bottom: 8px;
+		border-bottom: 1px solid var(--border);
+	}
 	.engine-picker-menu {
 		min-width: 290px;
 		max-width: 340px;
