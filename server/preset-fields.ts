@@ -680,10 +680,10 @@ export const PRESET_FIELD_META = {
 		hintEn: "Default permission preset applied to new sessions",
 	},
 	claudePermissionMode: {
-		labelZh: "Claude Code 权限模式",
-		labelEn: "Claude Code Permission Mode",
-		hintZh: "bypassPermissions 跳过全部检查；acceptEdits / manual 等模式会给需要授权的工具弹审批",
-		hintEn: "bypassPermissions skips every check; acceptEdits / manual and friends prompt for tools that need approval",
+		labelZh: "引擎权限模式",
+		labelEn: "Engine Permission Mode",
+		hintZh: "Claude 与 CodeBuddy 共用此项；各引擎只采用自己支持的值：auto 走内置 AI 审查器，bypassPermissions 跳过全部检查，default 每次询问",
+		hintEn: "Shared by Claude and CodeBuddy; each engine keeps only the values it supports: auto = built-in AI reviewer, bypassPermissions skips every check, default asks every time",
 	},
 } as const satisfies Record<PresetFieldName, PresetFieldInfo>;
 

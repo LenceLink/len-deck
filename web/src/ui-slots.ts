@@ -1506,19 +1506,35 @@ export function setPluginViewOrder(layout: UiLayoutPrefs | undefined, pluginIds:
 const SCREENSHOT_ITEM_ID = "host:composer-screenshot";
 
 /**
+ * 权限模式选择器改为占用截图槽位（用户要求「把剪刀按钮换成模式选择」）：
+ * - 截图按钮默认永不再显示（旧布局里排过序的也强制隐藏）；
+ * - 权限模式条目排到截图原来锚定的位置（模板/附件之后）。
+ * 注意必须每轮都执行，不能像下面那样遇到 `order.includes(...)` 就提前返回，否则已排过序的用户不会迁移。
+ */
+const SCREENSHOT_SLOT_REPLACEMENT_ID = "host:composer-claude-perm";
+
+/**
  * 早期布局快照里没有截图按钮，未登记进 `order` 的条目会排在所有已排序条目之后。
  * 把截图按钮锚定在模板（无模板时锚定附件）之后，老用户也能直接拿到左侧第三个位。
+ *
+ * 现在截图槽位被权限模式选择器占用：强制隐藏截图、把模式条目补到同一位置。
  */
 function migrateScreenshotOrder<T extends UiLayoutPrefs>(src: T): T {
-	const order = src.order ?? [];
-	if (order.length === 0 || order.includes(SCREENSHOT_ITEM_ID)) return src;
-	const anchor = ["host:composer-templates", "host:composer-upload"]
+	const order = [...(src.order ?? [])];
+	const shown = src.shown ?? [];
+	// 用户手动在布局设置里重新勾选过截图时尊重其选择，否则默认隐藏（位置让给权限模式）。
+	const hidden =
+		shown.includes(SCREENSHOT_ITEM_ID) ? (src.hidden ?? []) : [...(src.hidden ?? []).filter((id) => id !== SCREENSHOT_ITEM_ID), SCREENSHOT_ITEM_ID];
+	if (order.includes(SCREENSHOT_SLOT_REPLACEMENT_ID)) {
+		return { ...src, order, hidden };
+	}
+	const anchor = ["host:composer-templates", "host:composer-upload", SCREENSHOT_ITEM_ID]
 		.map((id) => order.indexOf(id))
 		.find((index) => index >= 0);
-	if (anchor === undefined) return src;
 	const next = [...order];
-	next.splice(anchor + 1, 0, SCREENSHOT_ITEM_ID);
-	return { ...src, order: next };
+	if (anchor === undefined) next.push(SCREENSHOT_SLOT_REPLACEMENT_ID);
+	else next.splice(anchor + 1, 0, SCREENSHOT_SLOT_REPLACEMENT_ID);
+	return { ...src, order: next, hidden };
 }
 
 const BRAND_ITEM_ID = "host:brand";

@@ -35,6 +35,24 @@ const RPC_TIMEOUT_MS = 30 * 1000;
 // 支持传给 ACP thought_level 的推理深度集合（max 映射为 xhigh，off 不下发）
 const ACP_EFFORT_LEVELS = new Set(["low", "medium", "high", "xhigh", "max"]);
 
+/**
+ * CodeBuddy ACP `session/new` 实测返回的 modes.availableModes（7 个，顺序固定）。
+ * 通过 ACP 标准方法 `session/set_mode` 切换（实测返回 {} 成功），无需重启子进程。
+ * 注意：默认 default 下每个工具仍会被 driver 自动放行，选 auto 才能让 cb 内置 AI 审查器介入。
+ */
+const CODEBUDDY_PERMISSION_MODES = [
+	"default",
+	"acceptEdits",
+	"plan",
+	"auto",
+	"dontAsk",
+	"bypassPermissions",
+	"fullAccess",
+] as const;
+
+/** 进程级记住 UI 选择的模式（与 claude-code 驱动一致：单全局设置）。 */
+let codebuddyPermissionMode: string = "auto";
+
 interface PendingRpcEntry {
 	resolve: (result: unknown) => void;
 	reject: (err: Error) => void;
@@ -305,7 +323,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 	private pendingRpcs = new Map<number | string, PendingRpcEntry>();
 	private idleTimer: ReturnType<typeof setTimeout> | null = null;
 	private activeStderr = "";
-	private loadedSessions = new Map<string, { cwd: string; modelId: string; effort: string }>();
+	private loadedSessions = new Map<string, { cwd: string; modelId: string; effort: string; mode: string }>();
 
 	private turnSeq = 0;
 	private activeTurns = new Map<string, AcpActiveTurn>();
@@ -390,6 +408,19 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 			this.currentModel = next;
 			this.lastContextWindow = 0;
 		}
+	}
+
+	/** UI 权限模式选择器（复用 Claude Permission Bar 的同一套接口与前端组件）。 */
+	permissionModeOptions(): string[] {
+		return [...CODEBUDDY_PERMISSION_MODES];
+	}
+
+	currentPermissionMode(): string {
+		return codebuddyPermissionMode;
+	}
+
+	setPermissionMode(mode: string): void {
+		if ((CODEBUDDY_PERMISSION_MODES as readonly string[]).includes(mode)) codebuddyPermissionMode = mode;
 	}
 
 	getContextWindow(): number | undefined {
@@ -1226,7 +1257,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 				if (models.length > 0) this.cachedModels = models;
 				sink.onSessionStarted?.(sid);
 			}
-			entry = { cwd: this.cwd, modelId: "", effort: "" };
+			entry = { cwd: this.cwd, modelId: "", effort: "", mode: "" };
 			this.loadedSessions.set(sid, entry);
 		}
 
@@ -1254,6 +1285,18 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 					entry.effort = effort;
 				} catch {}
 			}
+		}
+
+		// 应用 UI 选择的权限模式：新会话或模式变化时下发 session/set_mode。
+		// 注意 cb 的 default 下每个工具都会被 request_permission 自动放行，只有 auto 才走内置审查。
+		if (codebuddyPermissionMode && codebuddyPermissionMode !== entry.mode) {
+			try {
+				await this.sendRpc(activeProc, "session/set_mode", {
+					sessionId: sid,
+					modeId: codebuddyPermissionMode,
+				});
+				entry.mode = codebuddyPermissionMode;
+			} catch {}
 		}
 
 		return { sid, proc: activeProc };
@@ -1506,7 +1549,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 						cwd: this.cwd,
 						mcpServers: [],
 					});
-					this.loadedSessions.set(sessionId, { cwd: this.cwd, modelId: "", effort: "" });
+					this.loadedSessions.set(sessionId, { cwd: this.cwd, modelId: "", effort: "", mode: "" });
 				} catch {
 					// 若会话已在运行时内存中则直接尝试 fork
 				}
@@ -1517,7 +1560,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 			});
 			const newSid = typeof res?.sessionId === "string" ? res.sessionId.trim() : "";
 			if (newSid) {
-				this.loadedSessions.set(newSid, { cwd: this.cwd, modelId: "", effort: "" });
+				this.loadedSessions.set(newSid, { cwd: this.cwd, modelId: "", effort: "", mode: "" });
 			}
 			return newSid;
 		} catch (err) {
@@ -1557,7 +1600,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 						cwd: this.cwd,
 						mcpServers: [],
 					});
-					this.loadedSessions.set(sessionId, { cwd: this.cwd, modelId: "", effort: "" });
+					this.loadedSessions.set(sessionId, { cwd: this.cwd, modelId: "", effort: "", mode: "" });
 				} catch {
 					// 忽略预加载失败，继续尝试 rollback
 				}
