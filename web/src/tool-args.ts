@@ -58,7 +58,9 @@ export function resolveToolHeadline(args: {
 
 	// 工具名大小写不敏感：codebuddy-acp 等引擎上报 "Read"/"Write"，需与小写名走同一分支（仅显示文件名）
 	switch (name.toLowerCase()) {
-		case "bash": {
+		// agy 的命令工具名为 run_command（参数 CommandLine），与 bash 同样展示命令预览
+		case "bash":
+		case "run_command": {
 			if (!isCollapsed || !hints.command) return null;
 			const preview = formatCollapsedBashCommand(hints.command);
 			if (!preview) return null;
@@ -327,9 +329,11 @@ function queryHint(text: string): string | undefined {
 function commandHint(argsText: string): string | undefined {
 	if (argsText.length > SCAN_LIMIT) return undefined;
 	try {
-		const parsed = JSON.parse(argsText) as { command?: unknown } | null;
+		const parsed = JSON.parse(argsText) as { command?: unknown; CommandLine?: unknown } | null;
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return undefined;
-		return typeof parsed.command === "string" && parsed.command.trim() ? parsed.command : undefined;
+		// agy run_command 使用 CommandLine 字段，其余引擎用 command
+		const cmd = parsed.command ?? parsed.CommandLine;
+		return typeof cmd === "string" && cmd.trim() ? cmd : undefined;
 	} catch {
 		return undefined;
 	}

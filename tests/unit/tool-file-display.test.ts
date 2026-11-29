@@ -103,3 +103,15 @@ describe("工具名大小写不敏感", () => {
 		}
 	});
 });
+
+describe("agy run_command 命令预览", () => {
+	it("折叠时展示 CommandLine 首行", () => {
+		const h = resolveToolHeadline({
+			name: "run_command",
+			argumentsText: JSON.stringify({ CommandLine: "sed -n 1,40p /a/b\nls", WaitMsBeforeAsync: 3000 }),
+			isCollapsed: true,
+		});
+		expect(h?.text).toBe("sed -n 1,40p /a/b +1");
+		expect(h?.prefix).toBe("$ ");
+	});
+});
