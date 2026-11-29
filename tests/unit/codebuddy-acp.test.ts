@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
 	CodebuddyAcpDriver,
 	extractCodebuddyCachedReadTokens,
+	parseCredits,
 	probeCodebuddyAcp,
 } from "../../server/universal/drivers/codebuddy-acp.js";
 import type { AgentEventSink } from "../../server/universal/driver-base.js";
@@ -30,6 +31,27 @@ function makeSink() {
 		} as unknown as AgentEventSink,
 	};
 }
+
+describe("CodeBuddy ACP credits 倍率解析", () => {
+	it("把 'x0.29 credits' 解析为 '0.29x'", () => {
+		expect(parseCredits("x0.29 credits")).toBe("0.29x");
+	});
+
+	it("保留 0.00 倍率（免费模型）", () => {
+		expect(parseCredits("x0.00 credits")).toBe("0.00x");
+	});
+
+	it("兼容无空格写法与其它大小写", () => {
+		expect(parseCredits("X1.62")).toBe("1.62x");
+	});
+
+	it("空值或非法输入留空，不伪造倍率", () => {
+		expect(parseCredits(undefined)).toBeUndefined();
+		expect(parseCredits("")).toBeUndefined();
+		expect(parseCredits("credits")).toBeUndefined();
+		expect(parseCredits(123)).toBeUndefined();
+	});
+});
 
 describe("CodeBuddy ACP 缓存读取提取", () => {
 	it("从 codebuddy.ai/usage.prompt_tokens_details.cached_tokens 提取", () => {
@@ -224,6 +246,48 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 			{ name: "onContextUsageUpdate", args: [{ contextTokens: 38098, contextWindow: 960000 }] },
 		]);
 		expect((turn as { cachedReadTokens?: number }).cachedReadTokens).toBe(1024);
+	});
+
+	it("从 _meta.usage 提取 inputTokens/outputTokens/cacheReadTokens 并按 requestId 累加", () => {
+		const { turn, dispatch } = makeDriver();
+		const { sink } = makeSink();
+		(turn as { sink: AgentEventSink }).sink = sink;
+		dispatch(
+			{
+				sessionUpdate: "usage_update",
+				used: 32455,
+				size: 960000,
+				_meta: {
+					"codebuddy.ai/requestId": "req-1",
+					usage: {
+						prompt_tokens: 32455,
+						completion_tokens: 21,
+						prompt_tokens_details: { cached_tokens: 10000 },
+						prompt_cache_miss_tokens: 22455,
+					},
+				},
+			},
+			turn,
+		);
+		dispatch(
+			{
+				sessionUpdate: "usage_update",
+				used: 33000,
+				size: 960000,
+				_meta: {
+					"codebuddy.ai/requestId": "req-2",
+					usage: {
+						prompt_tokens: 33000,
+						completion_tokens: 40,
+						prompt_tokens_details: { cached_tokens: 30000 },
+					},
+				},
+			},
+			turn,
+		);
+		const steps = (turn as { stepUsages?: Map<string, { inputTokens: number; outputTokens: number; cacheReadTokens: number }> }).stepUsages;
+		expect(steps?.get("req-1")).toEqual({ inputTokens: 22455, outputTokens: 21, cacheReadTokens: 10000 });
+		expect(steps?.get("req-2")).toEqual({ inputTokens: 3000, outputTokens: 40, cacheReadTokens: 30000 });
 	});
 });
 

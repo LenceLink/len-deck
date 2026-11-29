@@ -128,6 +128,12 @@ interface AcpPromptResponse {
 	userMessageId?: string;
 }
 
+interface CodebuddyStepUsage {
+	inputTokens: number;
+	outputTokens: number;
+	cacheReadTokens: number;
+}
+
 interface AcpActiveTurn {
 	seq: number;
 	sessionId: string;
@@ -138,6 +144,7 @@ interface AcpActiveTurn {
 	contextTokens: number;
 	contextWindow: number;
 	cachedReadTokens?: number;
+	stepUsages?: Map<string, CodebuddyStepUsage>;
 	promptRpcId?: number;
 	seenToolStarts: Set<string>;
 	seenToolEnds: Set<string>;
@@ -151,10 +158,25 @@ interface CodebuddyAcpDriverOptions {
 	extraArgs?: ReadonlyArray<string>;
 }
 
-/** 从 usage_update 的 _meta 中提取缓存读取 token（官方 usage 字段优先，兼容 prompt_cache_hit_tokens）。 */
+/**
+ * 解析 ACP 返回的模型 credits 倍率（如 "x0.29 credits" -> "0.29x"）。
+ * 无匹配或空值返回 undefined（字段省略，UI 不渲染，不伪造 0.00x）。
+ */
+export function parseCredits(raw: unknown): string | undefined {
+	if (typeof raw !== "string") return undefined;
+	const match = raw.match(/x\s*(\d+(?:\.\d+)?)/i);
+	return match ? `${match[1]}x` : undefined;
+}
+
+function resolveUsageMetaObject(update: AcpSessionUpdate | undefined): Record<string, unknown> | undefined {
+	const raw = update?._meta?.usage ?? update?._meta?.["codebuddy.ai/usage"];
+	return raw && typeof raw === "object" ? (raw as Record<string, unknown>) : undefined;
+}
+
+/** 从 usage_update 的 _meta 中提取单步缓存读取 token（实测位于 _meta.usage，兼容 _meta["codebuddy.ai/usage"]）。 */
 export function extractCodebuddyCachedReadTokens(update: AcpSessionUpdate | undefined): number | undefined {
-	const meta = update?._meta?.["codebuddy.ai/usage"] as Record<string, unknown> | undefined;
-	if (!meta || typeof meta !== "object") return undefined;
+	const meta = resolveUsageMetaObject(update);
+	if (!meta) return undefined;
 	const details = meta.prompt_tokens_details as Record<string, unknown> | undefined;
 	const candidates = [
 		details?.cached_tokens,
@@ -166,6 +188,27 @@ export function extractCodebuddyCachedReadTokens(update: AcpSessionUpdate | unde
 		if (typeof value === "number" && Number.isFinite(value) && value > 0) return value;
 	}
 	return undefined;
+}
+
+/** 从 usage_update 的 _meta.usage 提取单步完整 token 用量（prompt_tokens 已含 cached_tokens，需扣减为未缓存输入）。 */
+export function extractCodebuddyStepUsage(update: AcpSessionUpdate | undefined): CodebuddyStepUsage | undefined {
+	const meta = resolveUsageMetaObject(update);
+	if (!meta) return undefined;
+	const promptTokens = typeof meta.prompt_tokens === "number" && Number.isFinite(meta.prompt_tokens) ? meta.prompt_tokens : undefined;
+	const outputTokens = typeof meta.completion_tokens === "number" && Number.isFinite(meta.completion_tokens) ? meta.completion_tokens : undefined;
+	const cacheReadTokens = extractCodebuddyCachedReadTokens(update) ?? 0;
+	if (promptTokens === undefined && outputTokens === undefined && cacheReadTokens === 0) return undefined;
+	const missTokens =
+		typeof meta.prompt_cache_miss_tokens === "number" && Number.isFinite(meta.prompt_cache_miss_tokens)
+			? Math.max(0, meta.prompt_cache_miss_tokens)
+			: promptTokens !== undefined
+				? Math.max(0, promptTokens - cacheReadTokens)
+				: 0;
+	return {
+		inputTokens: missTokens,
+		outputTokens: Math.max(0, outputTokens ?? 0),
+		cacheReadTokens,
+	};
 }
 
 /** 从 CodeBuddy ACP tool_call_update 的 rawOutput / content 中提取可读的工具输出文本。 */
@@ -253,7 +296,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 	private pendingElicitations = new Map<string, PendingElicitation>();
 	private elicitSeq = 0;
 	/** 从 session/new 结果缓存的模型列表，避免 listModels 额外创建会话 */
-	private cachedModels: Array<{ id: string; name: string }> = [];
+	private cachedModels: Array<{ id: string; name: string; credits?: string }> = [];
 
 	constructor(cwd: string, options: CodebuddyAcpDriverOptions = {}) {
 		super(cwd);
@@ -339,11 +382,17 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 			const proc = await this.ensureAcpReady();
 			const created = await this.sendRpc<{
 				sessionId?: string;
-				models?: { availableModels?: Array<{ modelId?: string; name?: string }> };
+				models?: {
+					availableModels?: Array<{ modelId?: string; name?: string; _meta?: { credits?: string } }>;
+				};
 			}>(proc, "session/new", { cwd: this.cwd, mcpServers: [] });
 			const models = (created?.models?.availableModels ?? [])
 				.filter((m) => typeof m.modelId === "string" && m.modelId.length > 0)
-				.map((m) => ({ id: m.modelId as string, name: m.name || (m.modelId as string) }));
+				.map((m) => ({
+					id: m.modelId as string,
+					name: m.name || (m.modelId as string),
+					credits: parseCredits(m._meta?.credits),
+				}));
 			if (models.length > 0) this.cachedModels = models;
 			return [...models];
 		} catch {
@@ -892,6 +941,15 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 				this.lastContextWindow = update.size;
 				updated = true;
 			}
+			const stepUsage = extractCodebuddyStepUsage(update);
+			if (stepUsage) {
+				turn.stepUsages ??= new Map();
+				const reqKey =
+					typeof update._meta?.["codebuddy.ai/requestId"] === "string"
+						? (update._meta["codebuddy.ai/requestId"] as string)
+						: `step_${turn.stepUsages.size + 1}`;
+				turn.stepUsages.set(reqKey, stepUsage);
+			}
 			const cached = extractCodebuddyCachedReadTokens(update);
 			if (cached !== undefined) turn.cachedReadTokens = cached;
 			if (updated) {
@@ -928,14 +986,20 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 			} else {
 				const created = await this.sendRpc<{
 					sessionId?: string;
-					models?: { availableModels?: Array<{ modelId?: string; name?: string }> };
+					models?: {
+						availableModels?: Array<{ modelId?: string; name?: string; _meta?: { credits?: string } }>;
+					};
 				}>(activeProc, "session/new", { cwd: this.cwd, mcpServers: [] });
 				sid = created?.sessionId ?? null;
 				if (!sid) throw new Error("ACP session/new 未返回 sessionId");
 				// 顺带缓存模型目录，listModels 无需再创建会话
 				const models = (created?.models?.availableModels ?? [])
 					.filter((m) => typeof m.modelId === "string" && m.modelId.length > 0)
-					.map((m) => ({ id: m.modelId as string, name: m.name || (m.modelId as string) }));
+					.map((m) => ({
+						id: m.modelId as string,
+						name: m.name || (m.modelId as string),
+						credits: parseCredits(m._meta?.credits),
+					}));
 				if (models.length > 0) this.cachedModels = models;
 				sink.onSessionStarted?.(sid);
 			}
@@ -1042,6 +1106,20 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 							sink.onToolEnd(callId, { output: turn.pendingToolOutputs.get(callId) || "" });
 						}
 					}
+					const aggregatedUsage = (() => {
+						if (turn.stepUsages && turn.stepUsages.size > 0) {
+							let inputTokens = 0;
+							let outputTokens = 0;
+							let cacheReadTokens = 0;
+							for (const s of turn.stepUsages.values()) {
+								inputTokens += s.inputTokens;
+								outputTokens += s.outputTokens;
+								cacheReadTokens += s.cacheReadTokens;
+							}
+							return { inputTokens, outputTokens, cacheReadTokens };
+						}
+						return turn.cachedReadTokens !== undefined ? { cacheReadTokens: turn.cachedReadTokens } : undefined;
+					})();
 					const contextTokens =
 						turn.contextTokens > 0
 							? turn.contextTokens
@@ -1049,11 +1127,8 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 								? turn.cachedReadTokens
 								: undefined;
 					const turnMeta: AgentTurnMeta & { sessionId?: string } = {
-						// CodeBuddy ACP 的 session/prompt 结果无 usage；缓存读取仅来自 usage_update，缺失时留空不伪造
-						usage:
-							turn.cachedReadTokens !== undefined
-								? { cacheReadTokens: turn.cachedReadTokens }
-								: undefined,
+						// CodeBuddy ACP 的 session/prompt 结果无 usage 字段；用量统计来自 usage_update._meta.usage，缺失时留空不伪造
+						usage: aggregatedUsage,
 						contextTokens,
 						contextWindow: turn.contextWindow > 0 ? turn.contextWindow : undefined,
 						model: turnModel,
