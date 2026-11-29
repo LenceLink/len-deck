@@ -395,7 +395,15 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 
 		const internals = driver as unknown as {
 			handleAcpMessage: (proc: unknown, msg: unknown) => void;
+			activeTurns: Map<string, { sink: { onUserMessageChunk?: (text: string) => void } | null; seenToolStarts: Set<string>; seenToolEnds: Set<string>; pendingToolOutputs: Map<string, string> }>;
 		};
+		const userChunks: string[] = [];
+		internals.activeTurns.set("sid-1", {
+			sink: { onUserMessageChunk: (t) => userChunks.push(t) },
+			seenToolStarts: new Set(),
+			seenToolEnds: new Set(),
+			pendingToolOutputs: new Map(),
+		});
 
 		const okPromise = driver.steerTurn("sid-1", "中途插话");
 		const req1 = JSON.parse(writes[0]!.trim());
@@ -404,6 +412,15 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 		expect(req1.params.contentBlocks).toEqual([{ type: "text", text: "中途插话" }]);
 		internals.handleAcpMessage(fakeProc, { jsonrpc: "2.0", id: req1.id, result: { steered: true, ownerRequestId: "req-1" } });
 		expect(await okPromise).toEqual({ ok: true });
+		expect(userChunks).toEqual(["中途插话"]);
+
+		// 若后续引擎又补发同文本 user_message_chunk，应去重不重复触发
+		internals.handleAcpMessage(fakeProc, {
+			jsonrpc: "2.0",
+			method: "session/update",
+			params: { sessionId: "sid-1", update: { sessionUpdate: "user_message_chunk", content: { text: "中途插话" } } },
+		});
+		expect(userChunks).toEqual(["中途插话"]);
 
 		const idlePromise = driver.steerTurn("sid-1", "再插一句");
 		const req2 = JSON.parse(writes[1]!.trim());

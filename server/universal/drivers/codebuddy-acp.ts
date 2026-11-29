@@ -167,6 +167,7 @@ interface AcpActiveTurn {
 	seenToolEnds: Set<string>;
 	pendingToolArgs?: Map<string, Record<string, unknown>>;
 	pendingToolOutputs: Map<string, string>;
+	pendingSynthesizedSteers?: string[];
 	resolve?: () => void;
 }
 
@@ -1017,7 +1018,18 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 			const text = Array.isArray(update.content)
 				? update.content.map((item) => item?.text ?? item?.content?.text ?? "").join("")
 				: update.content?.text;
-			if (typeof text === "string" && text.length > 0) sink.onUserMessageChunk?.(text);
+			if (typeof text === "string" && text.length > 0) {
+				const trimmed = text.trim();
+				const pending = turn.pendingSynthesizedSteers;
+				if (pending && pending.length > 0) {
+					const dupIdx = pending.indexOf(trimmed);
+					if (dupIdx >= 0) {
+						pending.splice(dupIdx, 1);
+						return;
+					}
+				}
+				sink.onUserMessageChunk?.(text);
+			}
 			return;
 		}
 
@@ -1385,6 +1397,13 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 				5000,
 			);
 			if (res?.steered === true) {
+				// CodeBuddy 消费 session/steer 后不会下发 user_message_chunk，主动回流以消掉前端插队气泡并转成正式 user 消息
+				const activeTurn = this.activeTurns.get(sessionId);
+				if (activeTurn?.sink?.onUserMessageChunk) {
+					activeTurn.pendingSynthesizedSteers ??= [];
+					activeTurn.pendingSynthesizedSteers.push(text.trim());
+					activeTurn.sink.onUserMessageChunk(text);
+				}
 				return { ok: true };
 			}
 			const reason =
