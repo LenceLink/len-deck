@@ -1243,7 +1243,14 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 
 		if (kind === "usage_update") {
 			let updated = false;
-			if (typeof update.used === "number" && update.used > 0) {
+			const metaObj =
+				update._meta && typeof update._meta === "object" ? (update._meta as Record<string, unknown>) : undefined;
+			// codebuddy --acp 在首字返回前会发仅含 usageByCategory 的本地预估 used（tools 估算偏高约 20K），非真实模型用量，予以跳过
+			const isCategoryEstimateOnly =
+				Boolean(metaObj?.["codebuddy.ai/usageByCategory"]) &&
+				!metaObj?.usage &&
+				!metaObj?.["codebuddy.ai/usage"];
+			if (!isCategoryEstimateOnly && typeof update.used === "number" && update.used > 0) {
 				turn.contextTokens = update.used;
 				updated = true;
 			}

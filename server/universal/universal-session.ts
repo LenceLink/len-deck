@@ -2283,6 +2283,13 @@ export class UniversalSession implements DispatchSession {
 			prevTurn.cacheReadTokens !== nextTurnUsage.cacheReadTokens ||
 			prevTurn.cacheWriteTokens !== nextTurnUsage.cacheWriteTokens ||
 			stepsChanged;
+		if (isCb) {
+			const nextCtx =
+				nextUsage.inputTokens + nextUsage.cacheReadTokens + nextUsage.cacheWriteTokens + nextUsage.outputTokens;
+			if (nextCtx > 0 && conv.stats?.contextUsage?.tokens !== nextCtx) {
+				this.applyContextUsageUpdate(conv, { contextTokens: nextCtx });
+			}
+		}
 		let speedChanged = false;
 		if (live.turnOutputTokens > 0 && turn.activeGenMs >= 100) {
 			const nextTps = Number(((live.turnOutputTokens * 1000) / turn.activeGenMs).toFixed(1));

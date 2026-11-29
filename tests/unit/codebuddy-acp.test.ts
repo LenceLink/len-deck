@@ -264,6 +264,30 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 		expect((turn as { cachedReadTokens?: number }).cachedReadTokens).toBe(1024);
 	});
 
+	it("忽略仅含 usageByCategory 预估值的 usage_update.used，避免首轮虚高展示", () => {
+		const { turn, dispatch } = makeDriver();
+		const { calls, sink } = makeSink();
+		(turn as { sink: AgentEventSink }).sink = sink;
+		dispatch(
+			{
+				sessionUpdate: "usage_update",
+				used: 57177,
+				size: 960000,
+				_meta: {
+					"codebuddy.ai/requestId": "req-est",
+					"codebuddy.ai/usageByCategory": { systemPrompt: 3390, conversation: 2, tools: 53372, skills: 413 },
+				},
+			},
+			turn,
+		);
+		expect(calls).toEqual([
+			{
+				name: "onContextUsageUpdate",
+				args: [{ contextTokens: undefined, contextWindow: 960000 }],
+			},
+		]);
+	});
+
 	it("从 _meta.usage 提取 inputTokens/outputTokens/cacheReadTokens 并按 requestId 累加", () => {
 		const { turn, dispatch } = makeDriver();
 		const { sink } = makeSink();
