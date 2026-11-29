@@ -176,6 +176,143 @@ describe("UniversalSession.rollbackSession 原生回滚同步", () => {
 		expect(conv.driverSessionId).toBeUndefined();
 		expect(conv.messages).toHaveLength(2);
 	});
+
+	it("rollbackSession 截断后按剩余消息重算 stats，回滚到第 0 条时清零", async () => {
+		const { session, testAgentDir, testDataDir } = createTestSession({ agyNativeRollback: false });
+		cleanups.push({ session, dirs: [testAgentDir, testDataDir] });
+
+		const conv = (session as unknown as {
+			activeConv: {
+				messages: Array<Record<string, unknown>>;
+				stats?: {
+					tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
+					cost: number;
+					contextUsage: { tokens: number | null; contextWindow: number; percent: number | null };
+				};
+				turnTiming?: unknown;
+			};
+		}).activeConv;
+
+		conv.messages = [
+			{ id: "u-1", role: "user", content: [{ type: "text", text: "第一句" }], timestamp: 1000 },
+			{
+				id: "a-1",
+				role: "assistant",
+				content: [{ type: "text", text: "答1" }],
+				timestamp: 1001,
+				usage: { inputTokens: 1000, outputTokens: 20, cacheReadTokens: 2000, cacheWriteTokens: 0 },
+				stepUsages: [{ label: "回复", inputTokens: 1000, outputTokens: 20, cacheReadTokens: 2000, cacheWriteTokens: 0 }],
+			},
+			{ id: "u-2", role: "user", content: [{ type: "text", text: "第二句" }], timestamp: 2000 },
+			{
+				id: "a-2",
+				role: "assistant",
+				content: [{ type: "text", text: "答2" }],
+				timestamp: 2001,
+				usage: { inputTokens: 500, outputTokens: 50, cacheReadTokens: 5000, cacheWriteTokens: 0 },
+				stepUsages: [
+					{ label: "Bash", inputTokens: 300, outputTokens: 30, cacheReadTokens: 2000, cacheWriteTokens: 0 },
+					{ label: "回复", inputTokens: 200, outputTokens: 20, cacheReadTokens: 3000, cacheWriteTokens: 0 },
+				],
+			},
+		];
+		conv.stats = {
+			tokens: { input: 1500, output: 70, cacheRead: 7000, cacheWrite: 0, total: 8570 },
+			cost: 0,
+			contextUsage: { tokens: 3220, contextWindow: 1000000, percent: 0 },
+		};
+		conv.turnTiming = { startedAt: 2000 };
+
+		await session.rollbackSession("u-2");
+		expect(conv.stats?.tokens).toEqual({ input: 1000, output: 20, cacheRead: 2000, cacheWrite: 0, total: 3020 });
+		expect(conv.stats?.contextUsage.tokens).toBe(3020);
+		expect(conv.turnTiming).toBeUndefined();
+
+		await session.rollbackSession("u-1");
+		expect(conv.stats?.tokens).toEqual({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 });
+		expect(conv.stats?.contextUsage.tokens).toBeNull();
+	});
+
+	it("editMessage 回滚到第 0 条时清零旧 stats，避免新首轮残留回滚前累计缓存与上下文", async () => {
+		const { session, testAgentDir, testDataDir } = createTestSession({ agyNativeRollback: false });
+		cleanups.push({ session, dirs: [testAgentDir, testDataDir] });
+
+		const conv = (session as unknown as {
+			activeConv: {
+				messages: Array<Record<string, unknown>>;
+				stats?: {
+					tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
+					cost: number;
+					contextUsage: { tokens: number | null; contextWindow: number; percent: number | null };
+				};
+			};
+		}).activeConv;
+
+		conv.messages = [
+			{ id: "u-1", role: "user", content: [{ type: "text", text: "旧第一句" }], timestamp: 1000 },
+			{
+				id: "a-1",
+				role: "assistant",
+				content: [{ type: "text", text: "旧回答" }],
+				timestamp: 1001,
+				usage: { inputTokens: 16844, outputTokens: 1866, cacheReadTokens: 1153280, cacheWriteTokens: 0 },
+			},
+		];
+		conv.stats = {
+			tokens: { input: 16844, output: 1866, cacheRead: 1153280, cacheWrite: 0, total: 1171990 },
+			cost: 0,
+			contextUsage: { tokens: 57187, contextWindow: 1000000, percent: 6 },
+		};
+
+		const promptSpy = vi.spyOn(session as unknown as { prompt: () => Promise<void> }, "prompt").mockResolvedValue();
+		await session.editMessage("u-1", "新第一句");
+
+		expect(promptSpy).toHaveBeenCalledTimes(1);
+		expect(conv.stats?.tokens).toEqual({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 });
+		expect(conv.stats?.contextUsage.tokens).toBeNull();
+	});
+
+	it("forkSession 分叉消息时按保留消息重算新会话 stats", async () => {
+		const { session, testAgentDir, testDataDir } = createTestSession({ agyNativeRollback: false });
+		cleanups.push({ session, dirs: [testAgentDir, testDataDir] });
+
+		const internal = session as unknown as {
+			activeConv: {
+				id: string;
+				messages: Array<Record<string, unknown>>;
+				stats?: {
+					tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
+					cost: number;
+					contextUsage: { tokens: number | null; contextWindow: number; percent: number | null };
+				};
+			};
+		};
+
+		internal.activeConv.messages = [
+			{ id: "u-1", role: "user", content: [{ type: "text", text: "Q1" }], timestamp: 1000 },
+			{
+				id: "a-1",
+				role: "assistant",
+				content: [{ type: "text", text: "A1" }],
+				timestamp: 1001,
+				usage: { inputTokens: 400, outputTokens: 10, cacheReadTokens: 1000, cacheWriteTokens: 0 },
+			},
+			{ id: "u-2", role: "user", content: [{ type: "text", text: "Q2" }], timestamp: 2000 },
+			{
+				id: "a-2",
+				role: "assistant",
+				content: [{ type: "text", text: "A2" }],
+				timestamp: 2001,
+				usage: { inputTokens: 600, outputTokens: 20, cacheReadTokens: 3000, cacheWriteTokens: 0 },
+			},
+		];
+
+		await session.forkSession("u-2", "before");
+
+		expect(internal.activeConv.messages).toHaveLength(2);
+		expect(internal.activeConv.stats?.tokens).toEqual({ input: 400, output: 10, cacheRead: 1000, cacheWrite: 0, total: 1410 });
+		expect(internal.activeConv.stats?.contextUsage.tokens).toBe(1410);
+	});
 });
 
 describe("AgyAcpDriver.resolveRevertStepIndex 多次回滚重复 step_index 覆盖", () => {

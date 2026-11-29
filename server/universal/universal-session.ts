@@ -917,6 +917,60 @@ export class UniversalSession implements DispatchSession {
 		};
 	}
 
+	/**
+	 * 截断、回滚或分叉消息列表后，按剩余消息重算会话累计 token、费用与上下文占用，防止残留已回退轮次的旧统计
+	 */
+	private recalculateStatsFromMessages(conv: UniversalConversation): void {
+		const win = conv.stats?.contextUsage?.contextWindow || this.resolveCurrentModelContextWindow();
+		let input = 0;
+		let output = 0;
+		let cacheRead = 0;
+		let cacheWrite = 0;
+		let cost = 0;
+		let lastCtxTokens: number | null = null;
+
+		for (const m of conv.messages) {
+			if (m.role !== "assistant") continue;
+			const u = m.usage;
+			if (u) {
+				input += u.inputTokens ?? 0;
+				output += u.outputTokens ?? 0;
+				cacheRead += u.cacheReadTokens ?? 0;
+				cacheWrite += u.cacheWriteTokens ?? 0;
+				cost += u.costUSD ?? 0;
+			}
+			// 多步工具调用以最后一步的请求上下文为准，避免把同轮多步输入重复叠加为上下文窗口大小
+			const lastStep = Array.isArray(m.stepUsages) && m.stepUsages.length > 0 ? m.stepUsages[m.stepUsages.length - 1] : undefined;
+			const ctxSource = lastStep ?? u;
+			if (ctxSource) {
+				const stepTotal =
+					(ctxSource.inputTokens ?? 0) +
+					(ctxSource.cacheReadTokens ?? 0) +
+					(ctxSource.cacheWriteTokens ?? 0) +
+					(ctxSource.outputTokens ?? 0);
+				if (stepTotal > 0) {
+					lastCtxTokens = stepTotal;
+				}
+			}
+		}
+
+		conv.stats = {
+			tokens: {
+				input,
+				output,
+				cacheRead,
+				cacheWrite,
+				total: input + output + cacheRead + cacheWrite,
+			},
+			cost,
+			contextUsage: {
+				tokens: lastCtxTokens,
+				contextWindow: win,
+				percent: lastCtxTokens !== null && win > 0 ? Math.min(100, Math.round((lastCtxTokens / win) * 100)) : null,
+			},
+		};
+	}
+
 	private resolveCurrentModelContextWindow(): number {
 		const { providers } = readModelsJson(this.agentDir);
 		for (const p of Object.values(providers)) {
@@ -2754,6 +2808,18 @@ export class UniversalSession implements DispatchSession {
 								cacheRead: live.turnUsage.cacheReadTokens ?? 0,
 								cacheWrite: live.turnUsage.cacheWriteTokens ?? 0,
 							});
+							// 若本轮仍是最新轮，同步用最后一次真实请求的上下文占用刷新 contextUsage，避免首轮展示旧值或估算偏差
+							if (endMs === undefined) {
+								const latestPrompt =
+									(live.latest.inputTokens ?? 0) +
+									(live.latest.cacheReadTokens ?? 0) +
+									(live.latest.cacheWriteTokens ?? 0);
+								if (latestPrompt > 0) {
+									this.applyContextUsageUpdate(conv, {
+										contextTokens: latestPrompt + (live.latest.outputTokens ?? 0),
+									});
+								}
+							}
 							// 仅当本轮仍是最新轮时更新 turnTiming，避免污染新一轮的实时指标
 							if (endMs === undefined && conv.turnTiming && !this.isConvStreaming(conv.id)) {
 								conv.turnTiming.stepUsages = live.stepUsages;
@@ -4341,6 +4407,8 @@ export class UniversalSession implements DispatchSession {
 		}
 
 		targetConv.messages = targetConv.messages.slice(0, cutIdx);
+		this.recalculateStatsFromMessages(targetConv);
+		delete targetConv.turnTiming;
 		targetConv.updatedAt = Date.now();
 		this.clearFollowUpQueue(targetConv.id);
 		if (!targetConv.isEphemeral) {
@@ -4396,6 +4464,7 @@ export class UniversalSession implements DispatchSession {
 		const forkedMessages = structuredClone(targetConv.messages.slice(0, count));
 		const forkedConv = this.createEmptyConversation(`${targetConv.title} (分支)`, Boolean(targetConv.isEphemeral));
 		forkedConv.messages = forkedMessages;
+		this.recalculateStatsFromMessages(forkedConv);
 		if (forkedMessages.length > 0) {
 			forkedConv.updatedAt = Date.now();
 		}
@@ -4494,6 +4563,8 @@ export class UniversalSession implements DispatchSession {
 			const ok = await this.applyNativeRollbackBeforeCut(conv, idx, cutIdx);
 			if (!ok) return;
 			conv.messages.splice(cutIdx);
+			this.recalculateStatsFromMessages(conv);
+			delete conv.turnTiming;
 			conv.updatedAt = Date.now();
 			this.clearFollowUpQueue(conv.id);
 			if (!conv.isEphemeral) {
@@ -4506,6 +4577,8 @@ export class UniversalSession implements DispatchSession {
 		}
 
 		conv.messages.splice(cutIdx);
+		this.recalculateStatsFromMessages(conv);
+		delete conv.turnTiming;
 		this.setDriverSessionId(conv, undefined);
 		// 过滤仅用于前端展示的本地状态卡片（如 /usage 配额卡片），保留文本与工具调用摘要，并截断超长工具输出以免淹没最近语境
 		const MAX_TOOL_RESULT_CHARS = 1200;
