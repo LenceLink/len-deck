@@ -69,6 +69,7 @@ import {
 	findAgyTurnWatermark,
 	findAgyConversationWorkspaces,
 	findAgyTurnLiveUsage,
+	findCodebuddyTurnUsage,
 	getAgyTranscriptFingerprint,
 	getAgyTranscriptPath,
 	prefetchBiliCacheSamples,
@@ -2636,6 +2637,65 @@ export class UniversalSession implements DispatchSession {
 					}, retryDelays[attempt]);
 				};
 				scheduleRefresh(0);
+			}
+		}
+		if (convEngine === "codebuddy-acp" && streamMsg) {
+			// cb 的 ACP 只上报一条聚合 usage，改用 bili samples 重建逐次调用与代理内部重发
+			const sid = turnSid || conv.driverSessionId;
+			const userMsg = turn.userMessageId ? conv.messages.find((m) => m.id === turn.userMessageId) : null;
+			const turnStartMs = typeof userMsg?.timestamp === "number" ? userMsg.timestamp : null;
+			if (sid && turnStartMs !== null) {
+				const finalizedMsgId = streamMsg.id;
+				const cbCurSteps = streamMsg.stepUsages?.length ?? 0;
+				const retryDelays = [350, 1000, 2500];
+				const scheduleCbRefresh = (attempt: number) => {
+					setTimeout(() => {
+						void (async () => {
+							if (this.disposed || this.isConvStreaming(conv.id)) return;
+							await prefetchBiliCacheSamples(sid, true);
+							if (this.disposed || this.isConvStreaming(conv.id)) return;
+							const targetIdx = conv.messages.findIndex((m) => m.id === finalizedMsgId);
+							if (targetIdx < 0) return;
+							// 用下一条 user 消息时间戳作为本轮样本上界，防止把后续轮次并入本轮；
+							// 不能因用户已发新消息就跳过回写——历史轮同样需要在点开时展示逐步缓存明细。
+							let endMs: number | undefined;
+							for (let i = targetIdx + 1; i < conv.messages.length; i++) {
+								const ts = conv.messages[i]?.timestamp;
+								if (conv.messages[i]?.role === "user" && typeof ts === "number") {
+									endMs = ts;
+									break;
+								}
+							}
+							const live = findCodebuddyTurnUsage(sid, turnStartMs, endMs);
+							if (!live || live.stepUsages.length <= cbCurSteps) {
+								if (attempt + 1 < retryDelays.length) scheduleCbRefresh(attempt + 1);
+								return;
+							}
+							const targetMsg = conv.messages[targetIdx];
+							if (targetMsg) {
+								targetMsg.stepUsages = live.stepUsages;
+								targetMsg.usage = {
+									...live.turnUsage,
+									...(targetMsg.usage?.costUSD !== undefined ? { costUSD: targetMsg.usage.costUSD } : {}),
+								};
+							}
+							// 仅当本轮仍是最新轮时更新 turnTiming，避免污染新一轮的实时指标
+							if (endMs === undefined && conv.turnTiming && !this.isConvStreaming(conv.id)) {
+								conv.turnTiming.stepUsages = live.stepUsages;
+								conv.turnTiming.lastRequestUsage = live.latest;
+								conv.turnTiming.turnUsage = live.turnUsage;
+							}
+							if (!conv.isEphemeral) {
+								this.store.saveConversation(turn.cwd, conv);
+							}
+							if (this.activeConvId === conv.id) {
+								this.flushSnapshot();
+							}
+							this.notifyPeerViewers?.(turn.cwd, conv.id, { conv });
+						})().catch(() => {});
+					}, retryDelays[attempt]);
+				};
+				scheduleCbRefresh(0);
 			}
 		}
 		if (turn.turnDiffCapture) {

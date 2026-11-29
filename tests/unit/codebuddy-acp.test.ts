@@ -6,6 +6,7 @@ import {
 	probeCodebuddyAcp,
 } from "../../server/universal/drivers/codebuddy-acp.js";
 import type { AgentEventSink } from "../../server/universal/driver-base.js";
+import { findCodebuddyTurnUsage, prefetchBiliCacheSamples } from "../../server/universal/agy-session-sync.js";
 
 /** 构造一个最小 sink，记录宿主收到的事件。 */
 function makeSink() {
@@ -523,5 +524,52 @@ describe("CodeBuddy ACP 引擎探测", () => {
 		expect(typeof probeCodebuddyAcp).toBe("function");
 		const res = await probeCodebuddyAcp();
 		expect(typeof res.available).toBe("boolean");
+	});
+});
+
+describe("CodeBuddy ACP 基于 bili samples 的逐步用量重建", () => {
+	it("每次调用一条，同一 captureId 的中间轮标 source=bili，并过滤本轮外样本", async () => {
+		const convId = `cb-step-test-${Date.now()}`;
+		const realFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url.includes("/__bili/cache-samples")) {
+				return new Response(
+					JSON.stringify({
+						samples: [
+							// 本轮之前的样本，应被时间窗过滤
+							{ seq: 1, at: 1000, input: 100, cached: 50, output: 10, captureId: "old", captureRound: 1 },
+							// 本轮：单轮调用
+							{ seq: 2, at: 5000, input: 1200, cached: 1000, output: 100, captureId: "cap-a", captureRound: 1 },
+							// 本轮：bili 内部重发（round 2/3），tail 为 round 3
+							{ seq: 3, at: 6000, input: 1300, cached: 1100, output: 200, captureId: "cap-b", captureRound: 1 },
+							{ seq: 4, at: 6500, input: 1400, cached: 1200, output: 300, captureId: "cap-b", captureRound: 2 },
+							{ seq: 5, at: 7000, input: 1500, cached: 1300, output: 400, captureId: "cap-b", captureRound: 3 },
+						],
+					}),
+					{ status: 200 },
+				);
+			}
+			return realFetch(input);
+		}) as typeof fetch;
+		try {
+			await prefetchBiliCacheSamples(convId, true);
+			const live = findCodebuddyTurnUsage(convId, 4000);
+			expect(live).not.toBeNull();
+			// 2 个 captureId 组，cap-b 有 3 轮 → 共 4 条 stepUsages
+			expect(live!.stepUsages).toHaveLength(4);
+			// 中间轮标 source=bili，tail 不标
+			expect(live!.stepUsages.map((s) => s.source)).toEqual([undefined, "bili", "bili", undefined]);
+			// 未缓存输入 = input - cached
+			expect(live!.stepUsages[0]!.inputTokens).toBe(200);
+			expect(live!.stepUsages[0]!.cacheReadTokens).toBe(1000);
+			// tail 为 cap-b 的 round 3
+			expect(live!.latest.inputTokens).toBe(200);
+			expect(live!.latest.outputTokens).toBe(400);
+			// turnUsage 汇总本轮所有样本（不含本轮外 seq=1）
+			expect(live!.turnUsage.outputTokens).toBe(100 + 200 + 300 + 400);
+		} finally {
+			globalThis.fetch = realFetch;
+		}
 	});
 });

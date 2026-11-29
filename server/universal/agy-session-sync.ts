@@ -1568,6 +1568,91 @@ export function findAgyTurnLiveUsage(
 }
 
 /**
+ * 从 bili cache-samples 重建 codebuddy-acp 本轮的逐步用量。
+ *
+ * cb 的 ACP 只在回合结束发一条聚合 usage_update，无法区分每次调用；
+ * bili samples 每条请求一条（含 captureId/captureRound），可还原逐次调用与被折叠的内部重发。
+ * 同一 captureId 的最后一个 round 为最终返回（tail），其余 round 是被覆盖的中间轮次，标记 source="bili"。
+ */
+export function findCodebuddyTurnUsage(
+	convId: string,
+	turnStartMs: number,
+	endMs?: number,
+): {
+	latest: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
+	turnUsage: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
+	stepUsages: AgyTurnStepUsage[];
+} | null {
+	const samples = biliSamplesCache.get(convId)?.samples ?? [];
+	// 按 captureId 分组，组内按 round 排序；每组最后一个 round 是最终返回（tail）。
+	// 以 tail.at 判断本轮归属：请求样本必然晚于 user 消息，仅放宽 2s 容错时钟偏差；
+	// 不能按单条样本过滤——上一轮中间轮次也早于本轮 user 消息，但整组 tail 属于上一轮。
+	const TURN_START_TOLERANCE_MS = 2_000;
+	const byCapture = new Map<string, BiliCacheSample[]>();
+	const rawGroups: BiliCacheSample[][] = [];
+	for (const s of samples) {
+		if (!s.captureId) {
+			rawGroups.push([s]);
+			continue;
+		}
+		let list = byCapture.get(s.captureId);
+		if (!list) {
+			list = [];
+			byCapture.set(s.captureId, list);
+		}
+		list.push(s);
+	}
+	for (const list of byCapture.values()) {
+		list.sort((a, b) => (a.captureRound ?? 0) - (b.captureRound ?? 0) || a.seq - b.seq);
+		rawGroups.push(list);
+	}
+	// 只保留 tail 落在本轮的组；endMs 存在时用于裁剪后续轮次（历史轮回写场景）
+	const groups = rawGroups.filter(
+		(g) =>
+			g[g.length - 1].at >= turnStartMs - TURN_START_TOLERANCE_MS &&
+			(endMs === undefined || g[g.length - 1].at < endMs),
+	);
+	// 按各组 tail 时间排序，保持调用时间顺序
+	groups.sort((a, b) => a[a.length - 1].at - b[b.length - 1].at);
+
+	const stepUsages: AgyTurnStepUsage[] = [];
+	let inputTokens = 0;
+	let outputTokens = 0;
+	let cacheReadTokens = 0;
+	let latest = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+	let mainIdx = 0;
+	for (const group of groups) {
+		mainIdx += 1;
+		for (let i = 0; i < group.length; i++) {
+			const s = group[i];
+			const isTail = i === group.length - 1;
+			// prompt_tokens 已含 cached_tokens，扣减后为未缓存输入（与 cb 驱动口径一致）
+			const input = Math.max(0, s.input - s.cached);
+			stepUsages.push({
+				label: isTail ? `请求 #${mainIdx}` : `bili 内部 #${s.captureRound ?? i + 1}`,
+				...(isTail ? {} : { source: "bili" as const }),
+				inputTokens: input,
+				outputTokens: s.output,
+				cacheReadTokens: s.cached,
+				cacheWriteTokens: 0,
+			});
+			inputTokens += input;
+			outputTokens += s.output;
+			cacheReadTokens += s.cached;
+			// latest 取最后一个 tail（最近一次最终返回），用于实时展示单次调用缓存率
+			if (isTail) {
+				latest = { inputTokens: input, outputTokens: s.output, cacheReadTokens: s.cached, cacheWriteTokens: 0 };
+			}
+		}
+	}
+	return {
+		latest,
+		turnUsage: { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens: 0 },
+		stepUsages,
+	};
+}
+
+/**
  * 从当前回合的 transcript 中提取最近一条带 token 用量的 PLANNER_RESPONSE（用于实时展示单次请求缓存率）
  */
 export function findLatestAgyStepUsage(convId: string): AgyMessageUsage | null {
