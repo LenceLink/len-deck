@@ -30116,15 +30116,15 @@
 		.statusbar
 			.bar-item:not(.status-conn):not(.status-ctx):not(.status-cost):not(.status-cache):not(.status-rate):not(
 				.status-host-metrics
-			):not(.status-cwd):not(.working):not(.bar-item-working),
+			):not(.status-cwd):not(.working):not(.bar-item-working):not(.engine-picker-btn),
 		.statusbar
 			.status-item:not(.status-conn):not(.status-ctx):not(.status-cost):not(.status-cache):not(.status-rate):not(
 				.status-host-metrics
-			):not(.status-cwd):not(.working):not(.bar-item-working),
+			):not(.status-cwd):not(.working):not(.bar-item-working):not(.engine-picker-btn),
 		.statusbar
 			.bar-item-wrap:not(:has(.status-conn)):not(:has(.status-ctx)):not(:has(.status-cost)):not(
 				:has(.status-cache)
-			):not(:has(.status-cwd)):not(:has(.working)):not(:has(.bar-item-working)) {
+			):not(:has(.status-cwd)):not(:has(.working)):not(:has(.bar-item-working)):not(:has(.engine-picker-btn)) {
 			display: none;
 		}
 
