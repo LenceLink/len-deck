@@ -6738,7 +6738,10 @@ export class ClientSession {
 				if (event.toolName === "update_plan") {
 					conv.toolPendingArgs.set(event.toolCallId, event.args);
 				}
-				if (event.toolName !== ASK_USER_QUESTION_TOOL_NAME) {
+				// codebuddy-acp 等引擎上报驼峰 AskUserQuestion，与 ask_user_question 同为等待用户回答的工具，
+				// 归一化后一并豁免 watchdog，避免用户在选项弹出前思考时被超时中断
+				const normalizedEventTool = (event.toolName ?? "").toLowerCase().replace(/[_-]/g, "");
+				if (normalizedEventTool !== "askuserquestion" && normalizedEventTool !== "askquestion") {
 					this.armToolWatchdog(conv, event.toolCallId, event.toolName, event.args);
 				}
 				this.onToolEvent?.({

@@ -160,7 +160,9 @@ export function resolveToolHeadline(args: {
 			};
 		}
 		case "ask_user_question":
-		case "ask_question": {
+		case "askuserquestion":
+		case "ask_question":
+		case "askquestion": {
 			if (!hints.questionTitle) return null;
 			return {
 				text: hints.questionTitle,
@@ -399,6 +401,12 @@ function questionnaireHint(text: string): string | undefined {
 		.trim();
 	if (!cleaned) return undefined;
 	return cleaned.length > 40 ? `${cleaned.slice(0, 38)}…` : cleaned;
+}
+
+/** 工具名归一化：codebuddy-acp 等引擎上报驼峰 AskUserQuestion，与 snake_case 视为同一问卷工具。 */
+export function isQuestionnaireToolName(name: string): boolean {
+	const normalized = name.toLowerCase().replace(/[_-]/g, "");
+	return normalized === "askuserquestion" || normalized === "askquestion";
 }
 
 export function parseQuestionnaireArgs(argsText?: string): { questions: UiQuestion[] } | null {

@@ -49,6 +49,7 @@ import { HalfRingSpinner } from "./HalfRingSpinner";
 import { slotIcon } from "./Message";
 import { createHostSlotEntry, type UiSlotEntry } from "../ui-slots";
 import {
+	isQuestionnaireToolName,
 	parseCodemodeArgs,
 	parseDelegateArgs,
 	parseQuestionnaireArgs,
@@ -563,7 +564,8 @@ const ToolCallCard = memo(function ToolCallCard({
 		[isCodemode, shown, block.argumentsText],
 	);
 
-	const isQuestionnaire = block.name === "ask_user_question" || block.name === "ask_question";
+	// codebuddy-acp 等引擎上报驼峰 AskUserQuestion，需归一化后命中问卷卡片分支
+	const isQuestionnaire = isQuestionnaireToolName(block.name);
 	const questionnaireArgs = useMemo(
 		() => (isQuestionnaire && shown ? parseQuestionnaireArgs(block.argumentsText) : null),
 		[isQuestionnaire, shown, block.argumentsText],

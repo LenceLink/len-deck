@@ -127,6 +127,16 @@ interface PendingElicitation {
 	labelToConst: Map<string, Map<string, string>>;
 }
 
+/** AskUserQuestion 的 permission 请求：前端问卷答案回来后需回写 resolveInterruption 与放行响应。 */
+interface PendingAskUserPermission {
+	proc: ChildProcess;
+	rpcId: number | string;
+	sid: string;
+	toolCallId: string;
+	allowOptionId?: string;
+	questions: UiQuestion[];
+}
+
 interface AcpPromptResponse {
 	stopReason?: string;
 	userMessageId?: string;
@@ -302,6 +312,9 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 	private lastContextWindow = 0;
 	private pendingElicitations = new Map<string, PendingElicitation>();
 	private elicitSeq = 0;
+	/** AskUserQuestion 的 permission 请求，等待前端问卷答案后回写 resolveInterruption */
+	private pendingAskUserPermissions = new Map<string, PendingAskUserPermission>();
+	private askUserSeq = 0;
 	/** 从 session/new 结果缓存的模型列表，避免 listModels 额外创建会话 */
 	private cachedModels: Array<{ id: string; name: string; credits?: string }> = [];
 
@@ -433,6 +446,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		this.loadedSessions.clear();
 		this.mainTurnSessionId = null;
 		this.pendingElicitations.clear();
+		this.pendingAskUserPermissions.clear();
 
 		for (const [, entry] of this.pendingRpcs) {
 			if (entry.timer) clearTimeout(entry.timer);
@@ -695,7 +709,13 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		}
 	}
 
-	/** 把 AskUserQuestion 的 session/request_permission 转发为原生问答，并通过 _codebuddy.ai/resolveInterruption 回传答案。 */
+	/**
+	 * 把 AskUserQuestion 的 session/request_permission 转发为原生问卷。
+	 *
+	 * 不能依赖 sink.onAskUser：生产 universal-session 的 sink 只接线了 onQuestionRequest，
+	 * onAskUser 从未被赋值，旧实现因此直接把提问判为 cancelled（选项 UI 不会出现）。
+	 * 这里改用已工作的 onQuestionRequest + respondQuestion 链路，答案由 respondQuestion 回写。
+	 */
 	private handleAskUserPermission(
 		proc: ChildProcess,
 		rpcId: number | string,
@@ -707,7 +727,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		const toolCallId = toolCall?.toolCallId || params?.toolCallId || "";
 		const turn = (sid ? this.activeTurns.get(sid) : undefined) ?? this.activeTurns.values().next().value;
 		const rawQuestions = (toolCall?.rawInput as { questions?: unknown } | undefined)?.questions;
-		const questions = Array.isArray(rawQuestions) ? rawQuestions : [];
+		const rawList = Array.isArray(rawQuestions) ? rawQuestions : [];
 		const replyPermission = (result: unknown) => {
 			if (!proc.stdin?.writable) return;
 			try {
@@ -715,53 +735,48 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 			} catch {}
 		};
 
-		if (!turn?.sink?.onAskUser || questions.length === 0 || !toolCallId) {
+		if (
+			!turn ||
+			turn.aborted ||
+			!turn.sink?.supportsQuestion ||
+			!turn.sink.onQuestionRequest ||
+			rawList.length === 0 ||
+			!toolCallId
+		) {
 			replyPermission({ outcome: { outcome: "cancelled" } });
 			return;
 		}
 
-		void (async () => {
-			const answers: Record<string, string> = {};
-			for (let idx = 0; idx < questions.length; idx++) {
-				const q = questions[idx] as {
-					question?: unknown;
-					options?: Array<{ label?: unknown; description?: unknown }>;
-				};
-				const prompt = typeof q?.question === "string" && q.question.trim() ? q.question : `问题 ${idx + 1}`;
-				const opts = Array.isArray(q?.options)
-					? q.options
-							.filter((o) => typeof o?.label === "string" && o.label.trim().length > 0)
-							.map((o) => ({
-								id: String(o.label),
-								label: String(o.label),
-								description: typeof o.description === "string" ? o.description : undefined,
-							}))
-					: undefined;
-				const qid = `${toolCallId}:q_${idx}`;
-				const ans = await turn.sink!.onAskUser!(qid, prompt, opts && opts.length > 0 ? opts : undefined);
-				const value = ans.custom?.trim() || ans.selected.join(", ");
-				if (!value) {
-					replyPermission({ outcome: { outcome: "cancelled" } });
-					return;
-				}
-				answers[`q_${idx}`] = value;
-			}
-			try {
-				await this.sendRpc(proc, "_codebuddy.ai/resolveInterruption", {
-					sessionId: sid,
-					toolCallId,
-					decision: "allow",
-					answers,
-				});
-			} catch {}
-			if (allowOptionId) {
-				replyPermission({ outcome: { outcome: "selected", optionId: allowOptionId } });
-			} else {
-				replyPermission({ outcome: { outcome: "cancelled" } });
-			}
-		})().catch(() => {
-			replyPermission({ outcome: { outcome: "cancelled" } });
-		});
+		// 直接构造 UiQuestion：id 用 q_<idx>，与 resolveInterruption 的 answers key 对齐
+		const questions: UiQuestion[] = [];
+		for (let idx = 0; idx < rawList.length; idx++) {
+			const q = rawList[idx] as {
+				question?: unknown;
+				header?: unknown;
+				options?: Array<{ label?: unknown; description?: unknown }>;
+			};
+			const prompt = typeof q?.question === "string" && q.question.trim() ? q.question : `问题 ${idx + 1}`;
+			const options: UiQuestionOption[] = Array.isArray(q?.options)
+				? q.options
+						.filter((o) => typeof o?.label === "string" && o.label.trim().length > 0)
+						.map((o) => ({
+							label: String(o.label),
+							...(typeof o.description === "string" && o.description.trim()
+								? { description: o.description.trim() }
+								: {}),
+						}))
+				: [];
+			questions.push({
+				id: `q_${idx}`,
+				question: prompt,
+				...(typeof q?.header === "string" && q.header.trim() ? { header: q.header.trim() } : {}),
+				...(options.length > 0 ? { options } : {}),
+			});
+		}
+
+		const requestId = `cb-askuser-${++this.askUserSeq}-${String(rpcId)}`;
+		this.pendingAskUserPermissions.set(requestId, { proc, rpcId, sid, toolCallId, allowOptionId, questions });
+		turn.sink.onQuestionRequest(requestId, questions, { toolCallId });
 	}
 
 	/** 把 ACP elicitation/create 映射为 pi-web-ui 原生问卷，并挂载等待应答。 */
@@ -855,13 +870,60 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		});
 	}
 
-	/** 将前端问卷答案回写为 ACP elicitation/create 响应。 */
+	/**
+	 * 将前端问卷答案回写为 ACP 响应。
+	 * AskUserQuestion 的 permission 请求与 elicitation/create 共用本入口，按 requestId 分流。
+	 */
 	override async respondQuestion(
 		requestId: string,
 		answers: QuestionAnswer[],
 		cancelled?: boolean,
 		_cancelReason?: string,
 	): Promise<boolean> {
+		// AskUserQuestion：先把答案回写 resolveInterruption，再放行原 permission 请求
+		const permEntry = this.pendingAskUserPermissions.get(requestId);
+		if (permEntry) {
+			this.pendingAskUserPermissions.delete(requestId);
+			const writePermission = (result: unknown): boolean => {
+				if (!permEntry.proc.stdin?.writable) return false;
+				try {
+					permEntry.proc.stdin.write(
+						JSON.stringify({ jsonrpc: "2.0", id: permEntry.rpcId, result }) + "\n",
+					);
+					return true;
+				} catch {
+					return false;
+				}
+			};
+			if (cancelled) {
+				return writePermission({ outcome: { outcome: "cancelled" } });
+			}
+			// answers 与 UiQuestion.id（q_<idx>）一一对应，保持原协议的 key 格式
+			const answerMap = new Map(answers.map((a) => [a.id, a]));
+			const collected: Record<string, string> = {};
+			for (const q of permEntry.questions) {
+				const ans = answerMap.get(q.id);
+				if (!ans) continue;
+				const value = ans.custom?.trim() || (ans.selected ?? []).join(", ");
+				if (value) collected[q.id] = value;
+			}
+			// 任一问题未作答即取消，保持与原 onAskUser 实现一致的语义
+			if (Object.keys(collected).length !== permEntry.questions.length) {
+				return writePermission({ outcome: { outcome: "cancelled" } });
+			}
+			try {
+				await this.sendRpc(permEntry.proc, "_codebuddy.ai/resolveInterruption", {
+					sessionId: permEntry.sid,
+					toolCallId: permEntry.toolCallId,
+					decision: "allow",
+					answers: collected,
+				});
+			} catch {}
+			return permEntry.allowOptionId
+				? writePermission({ outcome: { outcome: "selected", optionId: permEntry.allowOptionId } })
+				: writePermission({ outcome: { outcome: "cancelled" } });
+		}
+
 		const entry = this.pendingElicitations.get(requestId);
 		if (!entry) return false;
 		this.pendingElicitations.delete(requestId);

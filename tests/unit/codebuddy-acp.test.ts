@@ -318,13 +318,14 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 		expect(ctxUpdates.at(-1)?.stepUsages?.map((s) => s.label)).toEqual(["Bash", "回复"]);
 	});
 
-	it("AskUserQuestion 权限请求转发到 onAskUser 并回传 resolveInterruption 与放行响应", async () => {
+	it("AskUserQuestion 权限请求转发到 onQuestionRequest 并回传 resolveInterruption 与放行响应", async () => {
 		const { driver, turn } = makeDriver();
 		const { sink } = makeSink();
-		const asked: Array<{ qid: string; question: string; opts?: unknown }> = [];
-		sink.onAskUser = async (qid, question, opts) => {
-			asked.push({ qid, question, opts });
-			return { selected: ["方案 B"] };
+		const asked: Array<{ requestId: string; questions: unknown; opts?: unknown }> = [];
+		// 生产 sink 只提供 onQuestionRequest，未提供 onAskUser
+		sink.supportsQuestion = true;
+		sink.onQuestionRequest = (requestId, questions, opts) => {
+			asked.push({ requestId, questions, opts });
 		};
 		(turn as { sink: AgentEventSink }).sink = sink;
 		(driver as never as { activeTurns: Map<string, unknown> }).activeTurns.set("sid-1", turn);
@@ -369,9 +370,14 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 			},
 		});
 
-		await new Promise((r) => setTimeout(r, 20));
 		expect(asked).toHaveLength(1);
-		expect(asked[0]?.question).toBe("选哪个方案？");
+		const first = asked[0]!;
+		expect((first.questions as Array<{ question: string }>)[0]?.question).toBe("选哪个方案？");
+		expect((first.opts as { toolCallId?: string } | undefined)?.toolCallId).toBe("tc-ask-1");
+
+		// 模拟前端提交问卷答案，驱动应回写 resolveInterruption 并放行原 permission
+		await driver.respondQuestion(first.requestId, [{ id: "q_0", selected: ["方案 B"] }]);
+
 		const parsedWrites = writes.map((w) => JSON.parse(w.trim()));
 		expect(parsedWrites.some((w) => w.method === "_codebuddy.ai/resolveInterruption" && w.params?.answers?.q_0 === "方案 B")).toBe(true);
 		expect(parsedWrites.some((w) => w.id === 77 && w.result?.outcome?.optionId === "allow")).toBe(true);
