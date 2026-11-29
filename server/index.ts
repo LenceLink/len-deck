@@ -1627,21 +1627,18 @@ import { DshAgentService } from "./dsh/dsh-agent-service.js";
 import {
 	UniversalAgentService,
 	ClaudeCodeDriver,
-	probeClaudeCode,
 	CodexDriver,
 	AgyDriver,
-	probeAgy,
 	AgyAcpDriver,
-	probeAgyAcp,
 	getQuickAskAcpDriver,
 	CodebuddyAcpDriver,
-	probeCodebuddyAcp,
 } from "./universal/index.js";
 import { DurableAgentService } from "./durable/index.js";
 import {
 	probeAllEngines,
 	probeEngine,
 	getCachedEngineStatuses,
+	isEngineCachedInstalled,
 	updateEngineBackground,
 	isEngineUpdating,
 	uninstallEngineBackground,
@@ -2696,16 +2693,24 @@ wss.on("connection", (ws) => {
 		}
 		if (!clientId) return;
 
+		let preProbedVersion: string | undefined;
+		let didPreProbe = false;
 		if (targetEngine !== "pi") {
-			const probe = await probeEngine(targetEngine);
-			if (!probe.installed) {
-				send({
-					type: "notice",
-					level: "warning",
-					text: `引擎 ${targetEngine.toUpperCase()} 尚未安装全局包（${probe.packageName ?? targetEngine}），请先安装后再切换`,
-					textEn: `Engine ${targetEngine.toUpperCase()} global package (${probe.packageName ?? targetEngine}) is not installed; please install it before switching`,
-				});
-				return;
+			// 若缓存已确认安装或目标引擎已有活跃会话，直接放行热切换，切屏后再异步校验，避免阻塞在 CLI --version
+			const skipPreProbe = isEngineCachedInstalled(targetEngine) || Boolean(ensureEngine(targetEngine).get(clientId));
+			if (!skipPreProbe) {
+				const probe = await probeEngine(targetEngine);
+				didPreProbe = true;
+				preProbedVersion = probe.version;
+				if (!probe.installed) {
+					send({
+						type: "notice",
+						level: "warning",
+						text: `引擎 ${targetEngine.toUpperCase()} 尚未安装全局包（${probe.packageName ?? targetEngine}），请先安装后再切换`,
+						textEn: `Engine ${targetEngine.toUpperCase()} global package (${probe.packageName ?? targetEngine}) is not installed; please install it before switching`,
+					});
+					return;
+				}
 			}
 		}
 
@@ -2783,8 +2788,11 @@ wss.on("connection", (ws) => {
 					.catch(() => {});
 				attachDone = true;
 				for (const m of pending.drain()) dispatch(m);
+				const resolveSwitchProbe = () =>
+					didPreProbe ? Promise.resolve({ installed: true, version: preProbedVersion }) : probeEngine(targetEngine, true);
+
 				if (targetEngine === "claude") {
-					void probeClaudeCode().then((probe) => {
+					void resolveSwitchProbe().then((probe) => {
 						if (!probe.installed) {
 							newCs.emitNotice(
 								"warning",
@@ -2806,14 +2814,13 @@ wss.on("connection", (ws) => {
 						"Switched to DSH engine in-place (other background conversations keep running)",
 					);
 				} else if (targetEngine === "agy" || targetEngine === "agy-acp" || targetEngine === "agy-quick") {
-					const probeFn = targetEngine === "agy" ? probeAgy : probeAgyAcp;
 					const label =
 						targetEngine === "agy-quick"
 							? "Antigravity (极简模式)"
 							: targetEngine === "agy-acp"
 								? "Antigravity (ACP)"
 								: "Antigravity";
-					void probeFn().then((probe) => {
+					void resolveSwitchProbe().then((probe) => {
 						if (!probe.installed) {
 							newCs.emitNotice(
 								"warning",
@@ -2829,14 +2836,12 @@ wss.on("connection", (ws) => {
 						}
 					});
 				} else if (targetEngine === "codebuddy-acp") {
-					void probeCodebuddyAcp().then((probe) => {
-						if (!probe.available) {
-							const reason = probe.error ? `（${probe.error}）` : "";
-							const reasonEn = probe.error ? ` (${probe.error})` : "";
+					void resolveSwitchProbe().then((probe) => {
+						if (!probe.installed) {
 							newCs.emitNotice(
 								"warning",
-								`已切换至 CodeBuddy (ACP) 引擎，但 codebuddy CLI 探测失败${reason}，请确认已安装并完成登录。`,
-								`Switched to CodeBuddy (ACP), but codebuddy CLI probe failed${reasonEn}. Please verify installation and login.`,
+								"已切换至 CodeBuddy (ACP) 引擎，但 codebuddy CLI 探测失败，请确认已安装并完成登录。",
+								"Switched to CodeBuddy (ACP), but codebuddy CLI probe failed. Please verify installation and login.",
 							);
 						} else {
 							newCs.emitNotice(

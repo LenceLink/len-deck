@@ -32,7 +32,7 @@ export const ENGINE_PACKAGES: Record<string, EnginePackageMeta> = Object.fromEnt
 		.map((engine) => [engine.id, engine]),
 );
 
-const CACHE_TTL_MS = 5000;
+const CACHE_TTL_MS = 5 * 60 * 1000;
 const REGISTRY_CACHE_TTL_MS = 5 * 60 * 1000;
 
 interface RegistryCacheEntry {
@@ -331,6 +331,12 @@ export async function probeAllEngines(force = false): Promise<EngineStatus[]> {
 
 export function getCachedEngineStatuses(): EngineStatus[] {
 	return Array.from(engineRegistry.values()).map(toPublicStatus);
+}
+
+/** 判断引擎在缓存中是否已探测且处于可用状态（排除初始未探测占位项）。 */
+export function isEngineCachedInstalled(id: string): boolean {
+	const entry = engineRegistry.get(id);
+	return Boolean(entry && entry.probedAt > 0 && entry.status.installed);
 }
 
 export function isEngineUpdating(engineId: string): boolean {
