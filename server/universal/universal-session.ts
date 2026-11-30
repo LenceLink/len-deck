@@ -1690,6 +1690,9 @@ export class UniversalSession implements DispatchSession {
 					this.setDriverSessionId(conv, sessionId);
 					if (!conv.isEphemeral) this.store.queueWrite(turn.cwd, conv);
 				},
+				onTurnStatus: (level, text) => {
+					this.emitNotice(level, text, text);
+				},
 				onThinkingDelta: (delta: string) => {
 					turn.streamingThinking += delta;
 					const sm = turn.streamingMessage;

@@ -1,5 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -31,6 +31,9 @@ import type { AgentEngineCapabilities } from "../../protocol.js";
 
 const IDLE_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 const RPC_TIMEOUT_MS = 30 * 1000;
+const PROMPT_STARTUP_CHECK_MS = 20 * 1000;
+const PROMPT_ACTIVITY_CHECK_MS = 1000;
+const PROMPT_ACTIVITY_TIMEOUT_MS = 90 * 1000;
 
 // 支持传给 ACP thought_level 的推理深度集合（max 映射为 xhigh，off 不下发）
 const ACP_EFFORT_LEVELS = new Set(["low", "medium", "high", "xhigh", "max"]);
@@ -197,6 +200,13 @@ interface AcpActiveTurn {
 	pendingToolArgs?: Map<string, Record<string, unknown>>;
 	pendingToolOutputs: Map<string, string>;
 	pendingSynthesizedSteers?: string[];
+	promptText: string;
+	streamedText: string;
+	startedAt: number;
+	lastActivityAt: number;
+	startupNotified: boolean;
+	recoveryInFlight: boolean;
+	activityTimer?: ReturnType<typeof setInterval>;
 	resolve?: () => void;
 }
 
@@ -241,8 +251,12 @@ export function extractCodebuddyCachedReadTokens(update: AcpSessionUpdate | unde
 export function extractCodebuddyStepUsage(update: AcpSessionUpdate | undefined): CodebuddyStepUsage | undefined {
 	const meta = resolveUsageMetaObject(update);
 	if (!meta) return undefined;
-	const promptTokens = typeof meta.prompt_tokens === "number" && Number.isFinite(meta.prompt_tokens) ? meta.prompt_tokens : undefined;
-	const outputTokens = typeof meta.completion_tokens === "number" && Number.isFinite(meta.completion_tokens) ? meta.completion_tokens : undefined;
+	const promptTokens =
+		typeof meta.prompt_tokens === "number" && Number.isFinite(meta.prompt_tokens) ? meta.prompt_tokens : undefined;
+	const outputTokens =
+		typeof meta.completion_tokens === "number" && Number.isFinite(meta.completion_tokens)
+			? meta.completion_tokens
+			: undefined;
 	const cacheReadTokens = extractCodebuddyCachedReadTokens(update) ?? 0;
 	if (promptTokens === undefined && outputTokens === undefined && cacheReadTokens === 0) return undefined;
 	const missTokens =
@@ -323,6 +337,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 
 	private executablePath?: string;
 	private extraArgs: ReadonlyArray<string>;
+	private historyBaseDir = join(homedir(), ".codebuddy", "projects");
 	private currentModel = "default";
 	private currentThinkingLevel = "off";
 	private activeSessionId: string | null = null;
@@ -562,7 +577,10 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		}
 		this.pendingRpcs.clear();
 
-		for (const turn of this.activeTurns.values()) turn.resolve?.();
+		for (const turn of this.activeTurns.values()) {
+			if (turn.activityTimer) clearInterval(turn.activityTimer);
+			turn.resolve?.();
+		}
 		this.activeTurns.clear();
 
 		if (!proc) return;
@@ -574,7 +592,8 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 			try {
 				if (proc.exitCode === null && !proc.killed) {
 					if (process.platform === "win32") {
-						if (proc.pid !== undefined) spawn("taskkill", ["/pid", String(proc.pid), "/t", "/f"], { windowsHide: true });
+						if (proc.pid !== undefined)
+							spawn("taskkill", ["/pid", String(proc.pid), "/t", "/f"], { windowsHide: true });
 					} else if (proc.pid !== undefined) {
 						try {
 							process.kill(-proc.pid, "SIGTERM");
@@ -647,11 +666,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 			this.activeSpawnCwd === this.cwd
 		) {
 			await this.initPromise;
-			if (
-				this.activeProcess === existing &&
-				existing.exitCode === null &&
-				this.activeSpawnCwd === this.cwd
-			) {
+			if (this.activeProcess === existing && existing.exitCode === null && this.activeSpawnCwd === this.cwd) {
 				return existing;
 			}
 		}
@@ -709,13 +724,13 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		proc.on("close", (code) => {
 			if (this.activeProcess !== proc) return;
 			const stderrHint = this.activeStderr.trim();
-			if (code !== 0 && code !== null) {
-				for (const turn of this.activeTurns.values()) {
-					if (!turn.aborted && !turn.completed) {
-						turn.sink?.onError(
-							`CodeBuddy ACP 进程退出 (code ${code}): ${stderrHint || `Exit code ${code}`}`,
-						);
-					}
+			for (const turn of this.activeTurns.values()) {
+				if (!turn.aborted && !turn.completed) {
+					const reason =
+						code !== 0 && code !== null
+							? ` (code ${code}): ${stderrHint || `Exit code ${code}`}`
+							: "，连接在完成回包前关闭";
+					turn.sink?.onError(`CodeBuddy ACP 进程退出${reason}`);
 				}
 			}
 			this.stopPersistentProcess();
@@ -754,6 +769,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 
 		// 2. 引擎发起的客户端请求
 		if (msg.method && msg.id !== undefined) {
+			this.markTurnActivity(msg.params?.sessionId);
 			if (msg.method === "session/request_permission") {
 				const options = Array.isArray(msg.params?.options) ? msg.params.options : [];
 				const isAllow = (o: AcpPermissionOption) => {
@@ -804,7 +820,8 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 						toolCall?.args ??
 						toolCall?._meta?.["codebuddy.ai/input"] ??
 						cachedArgs;
-					const paramsObj = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+					const paramsObj =
+						raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
 					sink.onApprovalRequest(requestId, toolName || "tool", paramsObj, {
 						suggestions: options,
 						disableEdit: true,
@@ -850,7 +867,8 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 			if (!turn && !sid && this.activeTurns.size === 1) {
 				turn = this.activeTurns.values().next().value;
 			}
-			if (!turn || turn.aborted) return;
+			if (!turn || turn.aborted || turn.completed) return;
+			this.markTurnActivity(sid, turn);
 			this.dispatchSessionUpdate(update, turn);
 		}
 	}
@@ -934,9 +952,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		const fallbackError = (message: string) => {
 			if (!proc.stdin?.writable) return;
 			try {
-				proc.stdin.write(
-					JSON.stringify({ jsonrpc: "2.0", id: rpcId, error: { code: -32601, message } }) + "\n",
-				);
+				proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: rpcId, error: { code: -32601, message } }) + "\n");
 			} catch {}
 		};
 
@@ -965,12 +981,10 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 			}
 			const isArray = prop.type === "array";
 			const rawChoices: AcpElicitationChoice[] = isArray
-				? prop.items?.anyOf ??
+				? (prop.items?.anyOf ??
 					prop.items?.oneOf ??
-					(prop.items?.enum ?? []).map((v) => ({ const: v, title: String(v) }))
-				: prop.oneOf ??
-					prop.anyOf ??
-					(prop.enum ?? []).map((v) => ({ const: v, title: String(v) }));
+					(prop.items?.enum ?? []).map((v) => ({ const: v, title: String(v) })))
+				: (prop.oneOf ?? prop.anyOf ?? (prop.enum ?? []).map((v) => ({ const: v, title: String(v) })));
 
 			const options: UiQuestionOption[] = [];
 			const optMap = new Map<string, string>();
@@ -1033,9 +1047,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 			const writePermission = (result: unknown): boolean => {
 				if (!permEntry.proc.stdin?.writable) return false;
 				try {
-					permEntry.proc.stdin.write(
-						JSON.stringify({ jsonrpc: "2.0", id: permEntry.rpcId, result }) + "\n",
-					);
+					permEntry.proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: permEntry.rpcId, result }) + "\n");
 					return true;
 				} catch {
 					return false;
@@ -1154,6 +1166,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 			const text = !Array.isArray(update.content) ? update.content?.text : undefined;
 			if (typeof text === "string" && text.length > 0) {
 				turn.inTextBlock = true;
+				turn.streamedText += text;
 				sink.onTextDelta(text);
 			}
 			return;
@@ -1208,7 +1221,12 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 			}
 			// CodeBuddy 首个 tool_call(in_progress) 入参常为空对象 {}，随后流式补全 rawInput，
 			// 在 pending / toolArgumentsComplete 时才给出完整入参；延迟到参数就绪再开卡，避免卡片停在 {}。
-			if (!turn.seenToolStarts.has(callId) && (argsComplete || update.rawOutput !== undefined || (kind === "tool_call" && status !== "in_progress" && hasNonEmptyArgs))) {
+			if (
+				!turn.seenToolStarts.has(callId) &&
+				(argsComplete ||
+					update.rawOutput !== undefined ||
+					(kind === "tool_call" && status !== "in_progress" && hasNonEmptyArgs))
+			) {
 				turn.seenToolStarts.add(callId);
 				const resolvedArgs = hasNonEmptyArgs ? args : (turn.pendingToolArgs?.get(callId) ?? {});
 				sink.onToolStart(callId, toolName, resolvedArgs);
@@ -1247,9 +1265,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 				update._meta && typeof update._meta === "object" ? (update._meta as Record<string, unknown>) : undefined;
 			// codebuddy --acp 在首字返回前会发仅含 usageByCategory 的本地预估 used（tools 估算偏高约 20K），非真实模型用量，予以跳过
 			const isCategoryEstimateOnly =
-				Boolean(metaObj?.["codebuddy.ai/usageByCategory"]) &&
-				!metaObj?.usage &&
-				!metaObj?.["codebuddy.ai/usage"];
+				Boolean(metaObj?.["codebuddy.ai/usageByCategory"]) && !metaObj?.usage && !metaObj?.["codebuddy.ai/usage"];
 			if (!isCategoryEstimateOnly && typeof update.used === "number" && update.used > 0) {
 				turn.contextTokens = update.used;
 				updated = true;
@@ -1415,11 +1431,226 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		return { sid, proc: activeProc };
 	}
 
-	async sendPrompt(
-		prompt: string,
-		attachments: PromptAttachment[] | undefined,
-		sink: AgentEventSink,
-	): Promise<void> {
+	private completeTurn(turn: AcpActiveTurn, turnModel: string, res: AcpPromptResponse): void {
+		if (turn.completed || turn.aborted || this.activeTurns.get(turn.sessionId) !== turn) return;
+		turn.completed = true;
+		const sink = turn.sink;
+		if (!sink) {
+			turn.resolve?.();
+			return;
+		}
+		// 若底层未发出某工具的 completed/failed，补发结束事件
+		for (const callId of turn.seenToolStarts) {
+			if (!turn.seenToolEnds.has(callId)) {
+				turn.seenToolEnds.add(callId);
+				sink.onToolEnd(callId, { output: turn.pendingToolOutputs.get(callId) || "" });
+			}
+		}
+		const aggregatedUsage = (() => {
+			if (turn.stepUsages && turn.stepUsages.size > 0) {
+				let inputTokens = 0;
+				let outputTokens = 0;
+				let cacheReadTokens = 0;
+				for (const s of turn.stepUsages.values()) {
+					inputTokens += s.inputTokens;
+					outputTokens += s.outputTokens;
+					cacheReadTokens += s.cacheReadTokens;
+				}
+				return { inputTokens, outputTokens, cacheReadTokens };
+			}
+			return turn.cachedReadTokens !== undefined ? { cacheReadTokens: turn.cachedReadTokens } : undefined;
+		})();
+		const contextTokens =
+			turn.contextTokens > 0
+				? turn.contextTokens
+				: turn.cachedReadTokens !== undefined
+					? turn.cachedReadTokens
+					: undefined;
+		sink.onTurnComplete({
+			// CodeBuddy ACP 的 session/prompt 结果无 usage 字段；用量统计来自 usage_update._meta.usage，缺失时留空不伪造
+			usage: aggregatedUsage,
+			contextTokens,
+			contextWindow: turn.contextWindow > 0 ? turn.contextWindow : undefined,
+			model: turnModel,
+			sessionId: turn.sessionId,
+			stopReason: typeof res.stopReason === "string" && res.stopReason ? res.stopReason : undefined,
+		});
+		turn.resolve?.();
+	}
+
+	/** 更新真实 ACP 活动时间；权限请求、工具进度与模型输出均算活动。 */
+	private markTurnActivity(sessionId?: string, knownTurn?: AcpActiveTurn): void {
+		const turn = knownTurn ?? (sessionId ? this.activeTurns.get(sessionId) : undefined);
+		if (!turn || turn.completed || turn.aborted) return;
+		turn.lastActivityAt = Date.now();
+		turn.startupNotified = true;
+	}
+
+	/** 每秒对账本地完成记录，启动卡顿只提示，绝不自动重发。 */
+	private startTurnWatchdog(turn: AcpActiveTurn, turnModel: string): void {
+		turn.activityTimer = setInterval(() => {
+			if (turn.completed || turn.aborted || this.activeTurns.get(turn.sessionId) !== turn) return;
+			const idleMs = Date.now() - turn.lastActivityAt;
+			if (!turn.startupNotified && Date.now() - turn.startedAt >= PROMPT_STARTUP_CHECK_MS) {
+				turn.startupNotified = true;
+				turn.sink?.onTurnStatus?.("warning", "CodeBuddy 尚未返回事件，正在核对执行状态；不会自动重发，以免重复执行。");
+			}
+			void this.reconcileCompletedTurn(turn, turnModel).then(() => {
+				if (turn.completed || turn.aborted) return;
+				const waitingForTool = turn.seenToolStarts.size !== turn.seenToolEnds.size;
+				const waitingForUser =
+					this.pendingPermissions.size > 0 ||
+					this.pendingElicitations.size > 0 ||
+					this.pendingAskUserPermissions.size > 0;
+				if (!waitingForTool && !waitingForUser && idleMs >= PROMPT_ACTIVITY_TIMEOUT_MS) {
+					this.sendNotification(this.activeProcess, "session/cancel", { sessionId: turn.sessionId });
+					turn.sink?.onError("CodeBuddy ACP 连续 90 秒无活动且未找到完成记录，已取消本轮；请手动重试。");
+					turn.aborted = true;
+					turn.resolve?.();
+				}
+			});
+		}, PROMPT_ACTIVITY_CHECK_MS);
+		turn.activityTimer.unref?.();
+	}
+
+	/**
+	 * 从本地落盘的 CLI 历史中找回本轮已完成的最终回复。
+	 * 实测：真实答案可能写在另一个会话文件（进程重启换了 sessionId），且 rawUsage 嵌在 providerData 内。
+	 * 策略：先在本会话按「本轮原文 + 同一 requestId」匹配；本会话无最终答案时，
+	 * 再按「本轮原文 + 时间窗口」跨会话查找；有多个候选时不猜测，继续等待真实回包或超时兜底。
+	 * @returns 需补发的文本增量；null 表示未找到明确完成记录，"" 表示已完成但文本已全部流式送出。
+	 */
+	private readCompletedRecovery(turn: AcpActiveTurn): string | null {
+		type Msg = Record<string, unknown>;
+		const readMessages = (path: string): Msg[] => {
+			try {
+				return readFileSync(path, "utf8")
+					.split(/\r?\n/)
+					.filter((line) => line.trim())
+					.flatMap((line) => {
+						try {
+							return [JSON.parse(line) as Msg];
+						} catch {
+							return [];
+						}
+					});
+			} catch {
+				return [];
+			}
+		};
+		const userTextOf = (msg: Msg): string =>
+			Array.isArray(msg.content)
+				? (msg.content as Array<unknown>)
+						.filter((b): b is { text?: unknown } => Boolean(b && typeof b === "object"))
+						.map((b) => (typeof b.text === "string" ? b.text : ""))
+						.filter((text) => !text.startsWith("<image_local_path>"))
+						.join("\n")
+						.trim()
+				: "";
+		/** 从同一历史文件中，按该用户消息找到最终完成回复，返回其相对已流式文本的增量。 */
+		const finalDelta = (messages: Msg[], userMsg: Msg): string | null => {
+			const requestId = (userMsg.providerData as { conversationRequestId?: unknown } | undefined)
+				?.conversationRequestId;
+			const answers = messages.filter((msg) => {
+				if (msg.type !== "message" || msg.role !== "assistant" || msg.status !== "completed") return false;
+				const data = (msg.providerData as { conversationRequestId?: unknown } | undefined)?.conversationRequestId;
+				return requestId ? data === requestId : true;
+			});
+			const last = answers.at(-1);
+			if (!last) return null;
+			const lastStep = (last.providerData as { stepSeq?: unknown } | undefined)?.stepSeq;
+			const hasLaterToolCall = messages.some(
+				(msg) =>
+					msg.type === "function_call" &&
+					(msg.providerData as { conversationRequestId?: unknown; stepSeq?: unknown } | undefined)
+						?.conversationRequestId === requestId &&
+					typeof lastStep === "number" &&
+					typeof (msg.providerData as { stepSeq?: unknown } | undefined)?.stepSeq === "number" &&
+					(msg.providerData as { stepSeq: number }).stepSeq > lastStep,
+			);
+			if (hasLaterToolCall) return null;
+			const rawUsage = (
+				last.providerData as { rawUsage?: { model_calls?: Array<{ finish_reason?: unknown }> } } | undefined
+			)?.rawUsage;
+			if (rawUsage?.model_calls?.at(-1)?.finish_reason !== "stop") return null;
+			const text = Array.isArray(last.content)
+				? (last.content as Array<unknown>)
+						.filter((b): b is { text?: unknown } => Boolean(b && typeof b === "object"))
+						.map((b) => (typeof b.text === "string" ? b.text : ""))
+						.join("")
+				: "";
+			if (!text || text === turn.streamedText) return "";
+			return text.startsWith(turn.streamedText) ? text.slice(turn.streamedText.length) : text;
+		};
+
+		// 1. 本会话文件：最近一条用户消息必须是本轮原文，再按同一 requestId 找回最终回复。
+		const ownPath = this.findSessionJsonlPath(turn.sessionId);
+		if (ownPath) {
+			const messages = readMessages(ownPath);
+			for (let i = messages.length - 1; i >= 0; i--) {
+				const msg = messages[i]!;
+				if (msg.type !== "message" || msg.role !== "user") continue;
+				// 最近一条用户消息不是本轮，禁止捞取旧答案。
+				if (userTextOf(msg) !== turn.promptText.trim()) break;
+				const delta = finalDelta(messages, msg);
+				if (delta !== null) return delta;
+				break;
+			}
+		}
+
+		// 2. 跨会话兜底：进程重启换 sessionId 时答案落在别的文件。仅接受原文一致、
+		//    提交时间落在本轮窗口内、且有明确最终回复的候选；多个候选则以最近本轮启动时间者为准。
+		const windowStart = turn.startedAt - 60_000;
+		const windowEnd = turn.startedAt + PROMPT_ACTIVITY_TIMEOUT_MS;
+		const candidates: Array<{ delta: string; ts: number }> = [];
+		try {
+			for (const entry of readdirSync(this.historyBaseDir, { withFileTypes: true })) {
+				if (!entry.isDirectory()) continue;
+				const dir = join(this.historyBaseDir, entry.name);
+				for (const file of readdirSync(dir)) {
+					if (!file.endsWith(".jsonl")) continue;
+					const path = join(dir, file);
+					if (path === ownPath) continue;
+					try {
+						if (statSync(path).mtimeMs < windowStart) continue;
+					} catch {
+						continue;
+					}
+					const messages = readMessages(path);
+					for (const msg of messages) {
+						if (msg.type !== "message" || msg.role !== "user") continue;
+						if (userTextOf(msg) !== turn.promptText.trim()) continue;
+						const ts = typeof msg.timestamp === "number" ? msg.timestamp : 0;
+						if (ts < windowStart || ts > windowEnd) continue;
+						const delta = finalDelta(messages, msg);
+						if (delta !== null) candidates.push({ delta, ts });
+					}
+				}
+			}
+		} catch {
+			return null;
+		}
+		if (candidates.length === 0) return null;
+		candidates.sort((a, b) => Math.abs(a.ts - turn.startedAt) - Math.abs(b.ts - turn.startedAt));
+		return candidates[0]!.delta;
+	}
+
+	private async reconcileCompletedTurn(turn: AcpActiveTurn, turnModel: string): Promise<void> {
+		if (turn.recoveryInFlight || turn.completed || turn.aborted) return;
+		turn.recoveryInFlight = true;
+		try {
+			const text = this.readCompletedRecovery(turn);
+			if (text === null || this.activeTurns.get(turn.sessionId) !== turn || turn.completed || turn.aborted) return;
+			if (text) turn.sink?.onTextDelta(text);
+			this.completeTurn(turn, turnModel, { stopReason: "end_turn" });
+		} catch {
+			// 本地对账失败不影响正常 ACP 回包，保留后续重试与最终超时保护。
+		} finally {
+			turn.recoveryInFlight = false;
+		}
+	}
+
+	async sendPrompt(prompt: string, attachments: PromptAttachment[] | undefined, sink: AgentEventSink): Promise<void> {
 		const mySeq = ++this.turnSeq;
 		const turnModel = this.currentModel;
 		this.clearIdleTimer();
@@ -1450,7 +1681,15 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 				seenToolEnds: new Set(),
 				pendingToolArgs: new Map(),
 				pendingToolOutputs: new Map(),
+				promptText: prompt,
+				streamedText: "",
+				startedAt: Date.now(),
+				lastActivityAt: Date.now(),
+				startupNotified: false,
+				recoveryInFlight: false,
 				resolve: () => {
+					if (turn.activityTimer) clearInterval(turn.activityTimer);
+					turn.activityTimer = undefined;
 					if (this.activeTurns.get(sid) === turn) this.activeTurns.delete(sid);
 					if (mySeq === this.turnSeq && this.mainTurnSessionId === sid) this.mainTurnSessionId = null;
 					if (this.activeTurns.size === 0 && this.activeProcess && this.activeProcess.exitCode === null) {
@@ -1462,69 +1701,31 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 			this.activeTurns.set(sid, turn);
 			this.mainTurnSessionId = sid;
 			this.activeSessionId = sid;
+			this.startTurnWatchdog(turn, turnModel);
 
-			// session/prompt 可能运行较长时间（含多步工具调用），不设短 RPC 超时
+			// session/prompt 不设整轮固定超时；以流式活动、本地完成记录与进程退出为准。
 			const promptRpcId = this.nextRpcId;
 			turn.promptRpcId = promptRpcId;
-			this.sendRpc<AcpPromptResponse>(
-				proc,
-				"session/prompt",
-				{ sessionId: sid, prompt: promptBlocks },
-				0,
-			)
+			this.sendRpc<AcpPromptResponse>(proc, "session/prompt", { sessionId: sid, prompt: promptBlocks }, 0)
 				.then((res) => {
 					if (turn.aborted || mySeq !== this.turnSeq) {
 						turn.resolve?.();
 						return;
 					}
-					turn.completed = true;
-					// 若底层未发出某工具的 completed/failed，补发结束事件
-					for (const callId of turn.seenToolStarts) {
-						if (!turn.seenToolEnds.has(callId)) {
-							turn.seenToolEnds.add(callId);
-							sink.onToolEnd(callId, { output: turn.pendingToolOutputs.get(callId) || "" });
-						}
-					}
-					const aggregatedUsage = (() => {
-						if (turn.stepUsages && turn.stepUsages.size > 0) {
-							let inputTokens = 0;
-							let outputTokens = 0;
-							let cacheReadTokens = 0;
-							for (const s of turn.stepUsages.values()) {
-								inputTokens += s.inputTokens;
-								outputTokens += s.outputTokens;
-								cacheReadTokens += s.cacheReadTokens;
-							}
-							return { inputTokens, outputTokens, cacheReadTokens };
-						}
-						return turn.cachedReadTokens !== undefined ? { cacheReadTokens: turn.cachedReadTokens } : undefined;
-					})();
-					const contextTokens =
-						turn.contextTokens > 0
-							? turn.contextTokens
-							: turn.cachedReadTokens !== undefined
-								? turn.cachedReadTokens
-								: undefined;
-					const turnMeta: AgentTurnMeta & { sessionId?: string } = {
-						// CodeBuddy ACP 的 session/prompt 结果无 usage 字段；用量统计来自 usage_update._meta.usage，缺失时留空不伪造
-						usage: aggregatedUsage,
-						contextTokens,
-						contextWindow: turn.contextWindow > 0 ? turn.contextWindow : undefined,
-						model: turnModel,
-						sessionId: sid,
-						stopReason: typeof res?.stopReason === "string" && res.stopReason ? res.stopReason : undefined,
-					};
-					sink.onTurnComplete(turnMeta);
-					turn.resolve?.();
+					this.completeTurn(turn, turnModel, res ?? {});
 				})
 				.catch((err) => {
-					if (turn.aborted || mySeq !== this.turnSeq) {
+					if (turn.aborted || mySeq !== this.turnSeq || turn.completed) {
 						turn.resolve?.();
 						return;
 					}
 					const msg = err instanceof Error ? err.message : String(err);
-					sink.onError(`CodeBuddy ACP 执行失败: ${msg}`);
-					turn.resolve?.();
+					void this.reconcileCompletedTurn(turn, turnModel).then(() => {
+						if (!turn.completed && !turn.aborted && this.activeTurns.get(sid) === turn) {
+							sink.onError(`CodeBuddy ACP 执行失败: ${msg}`);
+							turn.resolve?.();
+						}
+					});
 				});
 		});
 	}
@@ -1579,7 +1780,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 
 	/** 从本机 ~/.codebuddy/projects 定位指定 sessionId 的持久化历史 jsonl 文件。 */
 	private findSessionJsonlPath(sessionId: string): string | null {
-		const baseDir = join(homedir(), ".codebuddy", "projects");
+		const baseDir = this.historyBaseDir;
 		if (!existsSync(baseDir)) return null;
 		const slug = this.cwd.replace(/^\/+/, "").replace(/[^a-zA-Z0-9._-]+/g, "-");
 		if (slug) {

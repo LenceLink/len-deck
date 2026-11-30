@@ -1,3 +1,5 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
 	CodebuddyAcpDriver,
@@ -135,9 +137,16 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 			pendingToolArgs: new Map<string, Record<string, unknown>>(),
 			pendingToolOutputs: new Map<string, string>(),
 		};
-		return { driver, turn: turn as never, dispatch: (update: unknown, t: never) => (driver as never as {
-			dispatchSessionUpdate: (u: unknown, t: never) => void;
-		}).dispatchSessionUpdate(update, t) };
+		return {
+			driver,
+			turn: turn as never,
+			dispatch: (update: unknown, t: never) =>
+				(
+					driver as never as {
+						dispatchSessionUpdate: (u: unknown, t: never) => void;
+					}
+				).dispatchSessionUpdate(update, t),
+		};
 	}
 
 	it("文本与思考块按 content.text 分发", () => {
@@ -201,7 +210,7 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 				sessionUpdate: "tool_call_update",
 				toolCallId: "call-2",
 				rawInput: { command: "echo hi" },
-				content: [{ type: "content", content: { type: "text", text: "{\"command\": \"echo hi\"}" } }],
+				content: [{ type: "content", content: { type: "text", text: '{"command": "echo hi"}' } }],
 				_meta: { "codebuddy.ai/toolName": "Bash" },
 			},
 			turn,
@@ -337,7 +346,9 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 			},
 			turn,
 		);
-		const steps = (turn as { stepUsages?: Map<string, { inputTokens: number; outputTokens: number; cacheReadTokens: number }> }).stepUsages;
+		const steps = (
+			turn as { stepUsages?: Map<string, { inputTokens: number; outputTokens: number; cacheReadTokens: number }> }
+		).stepUsages;
 		expect(steps?.get("req-1")).toEqual({ inputTokens: 22455, outputTokens: 21, cacheReadTokens: 10000 });
 		expect(steps?.get("req-2")).toEqual({ inputTokens: 3000, outputTokens: 40, cacheReadTokens: 30000 });
 		expect(ctxUpdates.at(-1)?.stepUsages?.map((s) => s.label)).toEqual(["Bash", "回复"]);
@@ -404,7 +415,9 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 		await driver.respondQuestion(first.requestId, [{ id: "q_0", selected: ["方案 B"] }]);
 
 		const parsedWrites = writes.map((w) => JSON.parse(w.trim()));
-		expect(parsedWrites.some((w) => w.method === "_codebuddy.ai/resolveInterruption" && w.params?.answers?.q_0 === "方案 B")).toBe(true);
+		expect(
+			parsedWrites.some((w) => w.method === "_codebuddy.ai/resolveInterruption" && w.params?.answers?.q_0 === "方案 B"),
+		).toBe(true);
 		expect(parsedWrites.some((w) => w.id === 77 && w.result?.outcome?.optionId === "allow")).toBe(true);
 		driver.dispose();
 	});
@@ -420,7 +433,15 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 
 		const internals = driver as unknown as {
 			handleAcpMessage: (proc: unknown, msg: unknown) => void;
-			activeTurns: Map<string, { sink: { onUserMessageChunk?: (text: string) => void } | null; seenToolStarts: Set<string>; seenToolEnds: Set<string>; pendingToolOutputs: Map<string, string> }>;
+			activeTurns: Map<
+				string,
+				{
+					sink: { onUserMessageChunk?: (text: string) => void } | null;
+					seenToolStarts: Set<string>;
+					seenToolEnds: Set<string>;
+					pendingToolOutputs: Map<string, string>;
+				}
+			>;
 		};
 		const userChunks: string[] = [];
 		internals.activeTurns.set("sid-1", {
@@ -435,7 +456,11 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 		expect(req1.method).toBe("session/steer");
 		expect(req1.params.sessionId).toBe("sid-1");
 		expect(req1.params.contentBlocks).toEqual([{ type: "text", text: "中途插话" }]);
-		internals.handleAcpMessage(fakeProc, { jsonrpc: "2.0", id: req1.id, result: { steered: true, ownerRequestId: "req-1" } });
+		internals.handleAcpMessage(fakeProc, {
+			jsonrpc: "2.0",
+			id: req1.id,
+			result: { steered: true, ownerRequestId: "req-1" },
+		});
 		expect(await okPromise).toEqual({ ok: true });
 		expect(userChunks).toEqual(["中途插话"]);
 
@@ -463,10 +488,16 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 			exitCode: null,
 			stdin: { writable: true, write: (s: string) => writes.push(s) },
 		};
-		(driver as unknown as { activeProcess: unknown; activeSpawnCwd: string; initPromise: Promise<unknown> }).activeProcess = fakeProc;
+		(
+			driver as unknown as { activeProcess: unknown; activeSpawnCwd: string; initPromise: Promise<unknown> }
+		).activeProcess = fakeProc;
 		(driver as unknown as { activeSpawnCwd: string }).activeSpawnCwd = "/tmp";
 		(driver as unknown as { initPromise: Promise<unknown> }).initPromise = Promise.resolve({});
-		(driver as unknown as { loadedSessions: Map<string, unknown> }).loadedSessions.set("sid-1", { cwd: "/tmp", modelId: "", effort: "" });
+		(driver as unknown as { loadedSessions: Map<string, unknown> }).loadedSessions.set("sid-1", {
+			cwd: "/tmp",
+			modelId: "",
+			effort: "",
+		});
 
 		const internals = driver as unknown as {
 			handleAcpMessage: (proc: unknown, msg: unknown) => void;
@@ -496,8 +527,18 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 			jsonlFile,
 			[
 				JSON.stringify({ id: "m-0", type: "session-meta" }),
-				JSON.stringify({ id: "cb-user-1", type: "message", role: "user", content: [{ type: "input_text", text: "第一句" }] }),
-				JSON.stringify({ id: "cb-user-2", type: "message", role: "user", content: [{ type: "input_text", text: "第二句" }] }),
+				JSON.stringify({
+					id: "cb-user-1",
+					type: "message",
+					role: "user",
+					content: [{ type: "input_text", text: "第一句" }],
+				}),
+				JSON.stringify({
+					id: "cb-user-2",
+					type: "message",
+					role: "user",
+					content: [{ type: "input_text", text: "第二句" }],
+				}),
 			].join("\n"),
 		);
 
@@ -508,10 +549,16 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 				exitCode: null,
 				stdin: { writable: true, write: (s: string) => writes.push(s) },
 			};
-			(driver as unknown as { activeProcess: unknown; activeSpawnCwd: string; initPromise: Promise<unknown> }).activeProcess = fakeProc;
+			(
+				driver as unknown as { activeProcess: unknown; activeSpawnCwd: string; initPromise: Promise<unknown> }
+			).activeProcess = fakeProc;
 			(driver as unknown as { activeSpawnCwd: string }).activeSpawnCwd = "/tmp";
 			(driver as unknown as { initPromise: Promise<unknown> }).initPromise = Promise.resolve({});
-			(driver as unknown as { loadedSessions: Map<string, unknown> }).loadedSessions.set(sid, { cwd: "/tmp", modelId: "", effort: "" });
+			(driver as unknown as { loadedSessions: Map<string, unknown> }).loadedSessions.set(sid, {
+				cwd: "/tmp",
+				modelId: "",
+				effort: "",
+			});
 
 			const internals = driver as unknown as {
 				handleAcpMessage: (proc: unknown, msg: unknown) => void;
@@ -553,7 +600,12 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 		writeFileSync(
 			jsonlFile,
 			[
-				JSON.stringify({ id: "cb-u0", type: "message", role: "user", content: [{ type: "input_text", text: "重复问题" }] }),
+				JSON.stringify({
+					id: "cb-u0",
+					type: "message",
+					role: "user",
+					content: [{ type: "input_text", text: "重复问题" }],
+				}),
 				JSON.stringify({
 					id: "cb-u1",
 					type: "message",
@@ -574,10 +626,16 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 				exitCode: null,
 				stdin: { writable: true, write: (s: string) => writes.push(s) },
 			};
-			(driver as unknown as { activeProcess: unknown; activeSpawnCwd: string; initPromise: Promise<unknown> }).activeProcess = fakeProc;
+			(
+				driver as unknown as { activeProcess: unknown; activeSpawnCwd: string; initPromise: Promise<unknown> }
+			).activeProcess = fakeProc;
 			(driver as unknown as { activeSpawnCwd: string }).activeSpawnCwd = "/tmp";
 			(driver as unknown as { initPromise: Promise<unknown> }).initPromise = Promise.resolve({});
-			(driver as unknown as { loadedSessions: Map<string, unknown> }).loadedSessions.set(sid, { cwd: "/tmp", modelId: "", effort: "" });
+			(driver as unknown as { loadedSessions: Map<string, unknown> }).loadedSessions.set(sid, {
+				cwd: "/tmp",
+				modelId: "",
+				effort: "",
+			});
 
 			const internals = driver as unknown as {
 				handleAcpMessage: (proc: unknown, msg: unknown) => void;
@@ -612,7 +670,12 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 		const driver = new CodebuddyAcpDriver("/tmp");
 		const prevMode = driver.currentPermissionMode();
 		driver.setPermissionMode("default");
-		const approvals: Array<{ requestId: string; toolName: string; params: Record<string, unknown>; disableEdit?: boolean }> = [];
+		const approvals: Array<{
+			requestId: string;
+			toolName: string;
+			params: Record<string, unknown>;
+			disableEdit?: boolean;
+		}> = [];
 		const writes: string[] = [];
 		const fakeProc = {
 			exitCode: null,
@@ -666,6 +729,181 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 		} finally {
 			driver.setPermissionMode(prevMode);
 			driver.dispose();
+		}
+	});
+});
+
+describe("CodeBuddy ACP 卡死保护与完成对账", () => {
+	function makeRecoveryTurn(prompt: string) {
+		const driver = new CodebuddyAcpDriver("/tmp");
+		const sid = `recovery-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+		const { calls, sink } = makeSink();
+		sink.onTurnStatus = (...args: unknown[]) => calls.push({ name: "onTurnStatus", args });
+		const turn = {
+			seq: 1,
+			sessionId: sid,
+			sink: sink as AgentEventSink,
+			aborted: false,
+			completed: false,
+			inTextBlock: false,
+			contextTokens: 0,
+			contextWindow: 0,
+			seenToolStarts: new Set<string>(),
+			seenToolEnds: new Set<string>(),
+			pendingToolArgs: new Map(),
+			pendingToolOutputs: new Map(),
+			promptText: prompt,
+			streamedText: "",
+			startedAt: Date.now(),
+			lastActivityAt: Date.now(),
+			startupNotified: false,
+			recoveryInFlight: false,
+			resolve: () => {},
+		};
+		(driver as unknown as { activeTurns: Map<string, unknown> }).activeTurns.set(sid, turn);
+		return { driver, turn: turn as never, calls, sid };
+	}
+
+	function writeHistory(
+		baseDir: string,
+		sid: string,
+		prompt: string,
+		assistantText: string,
+		final: boolean,
+		options: { requestId?: string; timestamp?: number; fileId?: string } = {},
+	) {
+		const dir = join(baseDir, "tmp");
+		mkdirSync(dir, { recursive: true });
+		const requestId = options.requestId ?? "req-recovery";
+		const ts = options.timestamp ?? Date.now();
+		// 实测结构：rawUsage 嵌在 providerData 内，finish_reason 取 model_calls 末条。
+		const lines = [
+			{
+				id: options.fileId ? `${options.fileId}-user` : "user-recovery",
+				timestamp: ts,
+				type: "message",
+				role: "user",
+				content: [{ type: "input_text", text: prompt }],
+				providerData: { conversationRequestId: requestId },
+			},
+			{
+				id: options.fileId ? `${options.fileId}-answer` : "answer-recovery",
+				timestamp: ts + 1000,
+				type: "message",
+				role: "assistant",
+				status: "completed",
+				content: [{ type: "output_text", text: assistantText }],
+				providerData: {
+					conversationRequestId: requestId,
+					stepSeq: 1,
+					rawUsage: { model_calls: [{ finish_reason: final ? "stop" : "tool_calls" }] },
+				},
+			},
+		];
+		writeFileSync(join(dir, `${sid}.jsonl`), lines.map((l) => JSON.stringify(l)).join("\n"));
+	}
+
+	it("回包丢失时从本地完成记录补齐最终回复并结束回合", async () => {
+		const { mkdtempSync, rmSync } = await import("node:fs");
+		const { tmpdir } = await import("node:os");
+		const { join } = await import("node:path");
+		const base = mkdtempSync(join(tmpdir(), "cb-recovery-"));
+		const prompt = "看下 amd2 机器的 xray 设置对吗";
+		const { driver, turn, calls, sid } = makeRecoveryTurn(prompt);
+		(driver as unknown as { historyBaseDir: string }).historyBaseDir = base;
+		writeHistory(base, sid, prompt, "核对完成，设置是对的", true);
+		try {
+			await (
+				driver as unknown as {
+					reconcileCompletedTurn: (t: never, model: string) => Promise<void>;
+				}
+			).reconcileCompletedTurn(turn, "test-model");
+			expect(calls).toContainEqual({ name: "onTextDelta", args: ["核对完成，设置是对的"] });
+			expect((turn as unknown as { completed: boolean }).completed).toBe(true);
+			expect(calls.at(-1)).toMatchObject({ name: "onTurnComplete" });
+		} finally {
+			driver.dispose();
+			rmSync(base, { recursive: true, force: true });
+		}
+	});
+
+	it("答案写在另一个会话文件且 requestId 不同时，按原文跨会话补齐", async () => {
+		const { mkdtempSync, rmSync } = await import("node:fs");
+		const { tmpdir } = await import("node:os");
+		const prompt = "看下amd2机器的xray设置对吗";
+		const base = mkdtempSync(join(tmpdir(), "cb-recovery-cross-"));
+		const { driver, turn, calls } = makeRecoveryTurn(prompt);
+		(driver as unknown as { historyBaseDir: string }).historyBaseDir = base;
+		// 本会话文件只有用户消息、无答案；答案落在另一个会话文件，requestId 也不同。
+		writeHistory(base, "ui-session", prompt, "不应使用", false, { timestamp: Date.now() - 1000 });
+		writeHistory(base, "cli-session", prompt, "核对完成，设置是对的", true, {
+			requestId: "另一会话的-requestId",
+			timestamp: Date.now(),
+		});
+		// 删掉本会话文件中被 writeHistory 写入的假答案行，只保留用户消息。
+		const ownPath = join(base, "tmp", "ui-session.jsonl");
+		const ownLines = JSON.parse(readFileSync(ownPath, "utf8").trim().split("\n")[0]!);
+		writeFileSync(ownPath, JSON.stringify(ownLines));
+		try {
+			await (
+				driver as unknown as {
+					reconcileCompletedTurn: (t: never, model: string) => Promise<void>;
+				}
+			).reconcileCompletedTurn(turn, "test-model");
+			expect(calls).toContainEqual({ name: "onTextDelta", args: ["核对完成，设置是对的"] });
+			expect((turn as unknown as { completed: boolean }).completed).toBe(true);
+		} finally {
+			driver.dispose();
+			rmSync(base, { recursive: true, force: true });
+		}
+	});
+
+	it("本地记录不是最终回复时不误判完成，等待真实回包", async () => {
+		const { mkdtempSync, rmSync } = await import("node:fs");
+		const { tmpdir } = await import("node:os");
+		const { join } = await import("node:path");
+		const base = mkdtempSync(join(tmpdir(), "cb-recovery-"));
+		const prompt = "稍等片刻";
+		const { driver, turn, calls, sid } = makeRecoveryTurn(prompt);
+		(driver as unknown as { historyBaseDir: string }).historyBaseDir = base;
+		writeHistory(base, sid, prompt, "中间进展", false);
+		try {
+			await (
+				driver as unknown as {
+					reconcileCompletedTurn: (t: never, model: string) => Promise<void>;
+				}
+			).reconcileCompletedTurn(turn, "test-model");
+			expect((turn as unknown as { completed: boolean }).completed).toBe(false);
+			expect(calls.some((c) => c.name === "onTurnComplete")).toBe(false);
+		} finally {
+			driver.dispose();
+			rmSync(base, { recursive: true, force: true });
+		}
+	});
+
+	it("20 秒无首事件只提示不自动重发，90 秒无活动才取消", async () => {
+		vi.useFakeTimers();
+		try {
+			const now = Date.now();
+			vi.setSystemTime(now);
+			const { driver, turn, calls } = makeRecoveryTurn("很长的任务");
+			(driver as unknown as { readCompletedRecovery: () => string | null }).readCompletedRecovery = () => null;
+			(turn as unknown as { startedAt: number }).startedAt = now - 20_000;
+			(turn as unknown as { lastActivityAt: number }).lastActivityAt = now - 20_000;
+			(
+				driver as unknown as {
+					startTurnWatchdog: (t: never, model: string) => void;
+				}
+			).startTurnWatchdog(turn, "test-model");
+			await vi.advanceTimersByTimeAsync(1_000);
+			expect(calls.some((c) => c.name === "onTurnStatus")).toBe(true);
+			expect((turn as unknown as { aborted: boolean }).aborted).toBe(false);
+			await vi.advanceTimersByTimeAsync(71_000);
+			expect(calls.some((c) => c.name === "onError")).toBe(true);
+			expect((turn as unknown as { aborted: boolean }).aborted).toBe(true);
+			driver.dispose();
+		} finally {
+			vi.useRealTimers();
 		}
 	});
 });
@@ -739,11 +977,39 @@ describe("CodeBuddy ACP 基于 bili samples 的逐步用量重建", () => {
 							// 单轮组 tail，无工具名 → 保留「请求 #N」
 							{ seq: 1, at: 5000, input: 1200, cached: 1000, output: 100, captureId: "cap-x", captureRound: 1 },
 							// 中间轮带工具名 → 显示工具名并标记 source="bili"
-							{ seq: 2, at: 6000, input: 1300, cached: 1100, output: 200, captureId: "cap-y", captureRound: 1, acpTools: ["compress"] },
+							{
+								seq: 2,
+								at: 6000,
+								input: 1300,
+								cached: 1100,
+								output: 200,
+								captureId: "cap-y",
+								captureRound: 1,
+								acpTools: ["compress"],
+							},
 							// tail 带 acpTools + realTools → 合并拼接显示
-							{ seq: 3, at: 6500, input: 1400, cached: 1200, output: 300, captureId: "cap-y", captureRound: 2, acpTools: ["acp_status", "compress"], realTools: ["Read", "Bash"] },
+							{
+								seq: 3,
+								at: 6500,
+								input: 1400,
+								cached: 1200,
+								output: 300,
+								captureId: "cap-y",
+								captureRound: 2,
+								acpTools: ["acp_status", "compress"],
+								realTools: ["Read", "Bash"],
+							},
 							// 单轮组 tail 仅带 realTools（宿主侧工具） → 显示真实工具名且不标 source="bili"
-							{ seq: 4, at: 7000, input: 1500, cached: 1300, output: 250, captureId: "cap-z", captureRound: 1, realTools: ["Skill", "Bash"] },
+							{
+								seq: 4,
+								at: 7000,
+								input: 1500,
+								cached: 1300,
+								output: 250,
+								captureId: "cap-z",
+								captureRound: 1,
+								realTools: ["Skill", "Bash"],
+							},
 						],
 					}),
 					{ status: 200 },
@@ -773,15 +1039,19 @@ describe("CodeBuddy ACP 基于 bili samples 的逐步用量重建", () => {
 		const driver = new CodebuddyAcpDriver("/tmp");
 		const sentRpcs: Array<{ method: string; params: Record<string, unknown> }> = [];
 		const fakeProc = { exitCode: null, killed: false };
-		const loadedSessions = (driver as unknown as {
-			loadedSessions: Map<string, { cwd: string; modelId: string; effort: string; mode: string }>;
-		}).loadedSessions;
+		const loadedSessions = (
+			driver as unknown as {
+				loadedSessions: Map<string, { cwd: string; modelId: string; effort: string; mode: string }>;
+			}
+		).loadedSessions;
 		loadedSessions.set("sid-perm-1", { cwd: "/tmp", modelId: "", effort: "", mode: "default" });
 		(driver as unknown as { activeProcess: unknown }).activeProcess = fakeProc;
 		(driver as unknown as { activeSessionId: string | null }).activeSessionId = "sid-perm-1";
-		(driver as unknown as {
-			sendRpc: (proc: unknown, method: string, params: Record<string, unknown>) => Promise<unknown>;
-		}).sendRpc = async (_proc, method, params) => {
+		(
+			driver as unknown as {
+				sendRpc: (proc: unknown, method: string, params: Record<string, unknown>) => Promise<unknown>;
+			}
+		).sendRpc = async (_proc, method, params) => {
 			sentRpcs.push({ method, params });
 			return {};
 		};
@@ -789,9 +1059,7 @@ describe("CodeBuddy ACP 基于 bili samples 的逐步用量重建", () => {
 		try {
 			driver.setPermissionMode("auto");
 			await Promise.resolve();
-			expect(sentRpcs).toEqual([
-				{ method: "session/set_mode", params: { sessionId: "sid-perm-1", modeId: "auto" } },
-			]);
+			expect(sentRpcs).toEqual([{ method: "session/set_mode", params: { sessionId: "sid-perm-1", modeId: "auto" } }]);
 			expect(loadedSessions.get("sid-perm-1")?.mode).toBe("auto");
 
 			// 切回 autoPick 应映射为引擎侧 default 并立即下发
