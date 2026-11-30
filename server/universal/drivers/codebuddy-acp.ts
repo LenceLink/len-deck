@@ -350,6 +350,8 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 	private idleTimer: ReturnType<typeof setTimeout> | null = null;
 	private activeStderr = "";
 	private loadedSessions = new Map<string, { cwd: string; modelId: string; effort: string; mode: string }>();
+	/** 标记当前常驻子进程是否已经绑定/创建过 ACP 会话（含 listModels 触发的临时 session/new） */
+	private processHasSession = false;
 
 	private turnSeq = 0;
 	private activeTurns = new Map<string, AcpActiveTurn>();
@@ -537,6 +539,11 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 					credits: parseCredits(m._meta?.credits),
 				}));
 			if (models.length > 0) this.cachedModels = models;
+			if (created?.sessionId) this.processHasSession = true;
+			// 仅用于探测模型目录的临时进程若尚未承载正式会话，立即清理，避免后续 resumeSession 串用其 AcpView
+			if (this.activeTurns.size === 0 && this.loadedSessions.size === 0) {
+				this.stopPersistentProcess();
+			}
 			return [...models];
 		} catch {
 			return [];
@@ -567,6 +574,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		this.activeSpawnCwd = null;
 		this.initPromise = null;
 		this.loadedSessions.clear();
+		this.processHasSession = false;
 		this.mainTurnSessionId = null;
 		this.pendingElicitations.clear();
 		this.pendingAskUserPermissions.clear();
@@ -652,6 +660,20 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 				reject(err instanceof Error ? err : new Error(String(err)));
 			}
 		});
+	}
+
+	/**
+	 * 规避 CodeBuddy ACP 单进程 AcpView 跨会话复用卡死 Bug：
+	 * 当常驻进程空闲、但已绑定过其他会话或存在未收尾的被取消 RPC 时，先重启干净进程再继续。
+	 */
+	private ensureCleanProcessForSession(targetSessionId: string | null): void {
+		if (!this.activeProcess || this.activeTurns.size > 0) return;
+		const hasUnfinishedRpc = this.pendingRpcs.size > 0;
+		const switchingSession =
+			this.processHasSession && (!targetSessionId || !this.loadedSessions.has(targetSessionId));
+		if (hasUnfinishedRpc || switchingSession) {
+			this.stopPersistentProcess();
+		}
 	}
 
 	/** 确保常驻 ACP 子进程已启动并完成 initialize 握手。 */
@@ -1396,6 +1418,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 			}
 			entry = { cwd: this.cwd, modelId: "", effort: "", mode: "" };
 			this.loadedSessions.set(sid, entry);
+			this.processHasSession = true;
 		}
 
 		const bareModel = this.currentModel.includes("/")
@@ -1659,6 +1682,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		let proc: ChildProcess;
 		let sid: string;
 		try {
+			this.ensureCleanProcessForSession(this.activeSessionId);
 			proc = await this.ensureAcpReady();
 			({ sid, proc } = await this.prepareSession(proc, sink));
 		} catch (err) {
@@ -1880,6 +1904,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 	override async forkSession(sessionId: string, _atEntryId?: number): Promise<string> {
 		if (!sessionId) return "";
 		try {
+			this.ensureCleanProcessForSession(sessionId);
 			const proc = await this.ensureAcpReady();
 			if (!this.loadedSessions.has(sessionId)) {
 				try {
@@ -1889,6 +1914,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 						mcpServers: [],
 					});
 					this.loadedSessions.set(sessionId, { cwd: this.cwd, modelId: "", effort: "", mode: "" });
+					this.processHasSession = true;
 				} catch {
 					// 若会话已在运行时内存中则直接尝试 fork
 				}
@@ -1900,6 +1926,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 			const newSid = typeof res?.sessionId === "string" ? res.sessionId.trim() : "";
 			if (newSid) {
 				this.loadedSessions.set(newSid, { cwd: this.cwd, modelId: "", effort: "", mode: "" });
+				this.processHasSession = true;
 			}
 			return newSid;
 		} catch (err) {
@@ -1931,6 +1958,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 			};
 		}
 		try {
+			this.ensureCleanProcessForSession(sessionId);
 			const proc = await this.ensureAcpReady();
 			if (!this.loadedSessions.has(sessionId)) {
 				try {
@@ -1940,6 +1968,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 						mcpServers: [],
 					});
 					this.loadedSessions.set(sessionId, { cwd: this.cwd, modelId: "", effort: "", mode: "" });
+					this.processHasSession = true;
 				} catch {
 					// 忽略预加载失败，继续尝试 rollback
 				}
@@ -1972,7 +2001,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 	async abort(): Promise<void> {
 		this.turnSeq++;
 		this.clearIdleTimer();
-		// 中断时把未答复的权限请求显式取消，避免引擎一直等待答复。
+		// 中断时把未答复的权限请求与交互问卷显式取消，避免引擎一直等待答复。
 		for (const [requestId, entry] of this.pendingPermissions) {
 			if (entry.proc.stdin?.writable) {
 				try {
@@ -1986,6 +2015,34 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 				} catch {}
 			}
 			this.pendingPermissions.delete(requestId);
+		}
+		for (const [requestId, entry] of this.pendingAskUserPermissions) {
+			if (entry.proc.stdin?.writable) {
+				try {
+					entry.proc.stdin.write(
+						JSON.stringify({
+							jsonrpc: "2.0",
+							id: entry.rpcId,
+							result: { outcome: { outcome: "cancelled" } },
+						}) + "\n",
+					);
+				} catch {}
+			}
+			this.pendingAskUserPermissions.delete(requestId);
+		}
+		for (const [requestId, entry] of this.pendingElicitations) {
+			if (entry.proc.stdin?.writable) {
+				try {
+					entry.proc.stdin.write(
+						JSON.stringify({
+							jsonrpc: "2.0",
+							id: entry.rpcId,
+							result: { action: "cancel" },
+						}) + "\n",
+					);
+				} catch {}
+			}
+			this.pendingElicitations.delete(requestId);
 		}
 		const sid = this.mainTurnSessionId;
 		const turn = sid ? this.activeTurns.get(sid) : undefined;
@@ -2002,7 +2059,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		if (proc && turn?.promptRpcId !== undefined) {
 			const cancelledRpcId = turn.promptRpcId;
 			const killFallback = setTimeout(() => {
-				if (this.activeProcess === proc && this.pendingRpcs.has(cancelledRpcId)) {
+				if (this.activeProcess === proc && this.pendingRpcs.has(cancelledRpcId) && this.activeTurns.size === 0) {
 					this.stopPersistentProcess();
 				}
 			}, 5000);

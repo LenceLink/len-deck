@@ -1075,3 +1075,122 @@ describe("CodeBuddy ACP 基于 bili samples 的逐步用量重建", () => {
 		}
 	});
 });
+
+describe("CodeBuddy ACP 进程防串会话与防卡死保护", () => {
+	it("跨会话切换且进程空闲时主动重启常驻进程，避免 AcpView 绑定旧会话", () => {
+		const driver = new CodebuddyAcpDriver("/tmp");
+		let stopCount = 0;
+		(driver as unknown as { activeProcess: unknown }).activeProcess = { exitCode: null, killed: false };
+		(driver as unknown as { processHasSession: boolean }).processHasSession = true;
+		(
+			driver as unknown as {
+				loadedSessions: Map<string, { cwd: string; modelId: string; effort: string; mode: string }>;
+			}
+		).loadedSessions.set("sid-old", { cwd: "/tmp", modelId: "", effort: "", mode: "" });
+		(driver as unknown as { stopPersistentProcess: () => void }).stopPersistentProcess = () => {
+			stopCount++;
+		};
+
+		// 仍在同一会话时，不重启
+		(driver as unknown as { ensureCleanProcessForSession: (sid: string | null) => void }).ensureCleanProcessForSession(
+			"sid-old",
+		);
+		expect(stopCount).toBe(0);
+
+		// 切换到另一个会话（或新建会话 null）时，触发重启
+		(driver as unknown as { ensureCleanProcessForSession: (sid: string | null) => void }).ensureCleanProcessForSession(
+			"sid-new",
+		);
+		expect(stopCount).toBe(1);
+		(driver as unknown as { ensureCleanProcessForSession: (sid: string | null) => void }).ensureCleanProcessForSession(
+			null,
+		);
+		expect(stopCount).toBe(2);
+	});
+
+	it("存在进行中的 turn 时绝不打断或重启常驻进程", () => {
+		const driver = new CodebuddyAcpDriver("/tmp");
+		let stopCount = 0;
+		(driver as unknown as { activeProcess: unknown }).activeProcess = { exitCode: null, killed: false };
+		(driver as unknown as { processHasSession: boolean }).processHasSession = true;
+		(driver as unknown as { activeTurns: Map<string, unknown> }).activeTurns.set("sid-running", {});
+		(driver as unknown as { stopPersistentProcess: () => void }).stopPersistentProcess = () => {
+			stopCount++;
+		};
+
+		(driver as unknown as { ensureCleanProcessForSession: (sid: string | null) => void }).ensureCleanProcessForSession(
+			"sid-other",
+		);
+		expect(stopCount).toBe(0);
+	});
+
+	it("存在未收尾的 pendingRpcs（如取消中的旧请求）且空闲时主动重启干净进程", () => {
+		const driver = new CodebuddyAcpDriver("/tmp");
+		let stopCount = 0;
+		(driver as unknown as { activeProcess: unknown }).activeProcess = { exitCode: null, killed: false };
+		(driver as unknown as { pendingRpcs: Map<number, unknown> }).pendingRpcs.set(99, {});
+		(driver as unknown as { stopPersistentProcess: () => void }).stopPersistentProcess = () => {
+			stopCount++;
+		};
+
+		(driver as unknown as { ensureCleanProcessForSession: (sid: string | null) => void }).ensureCleanProcessForSession(
+			"sid-same",
+		);
+		expect(stopCount).toBe(1);
+	});
+
+	it("abort 时同步取消并清理挂起的 AskUserQuestion 与 elicitation 问卷，且 5 秒兜底不误杀新对话", async () => {
+		vi.useFakeTimers();
+		try {
+			const driver = new CodebuddyAcpDriver("/tmp");
+			const written: string[] = [];
+			const fakeProc = {
+				exitCode: null,
+				killed: false,
+				stdin: {
+					writable: true,
+					write: (chunk: string) => {
+						written.push(chunk);
+						return true;
+					},
+				},
+			};
+			let stopCount = 0;
+			(driver as unknown as { activeProcess: unknown }).activeProcess = fakeProc;
+			(driver as unknown as { mainTurnSessionId: string | null }).mainTurnSessionId = "sid-abort";
+			(driver as unknown as { activeTurns: Map<string, unknown> }).activeTurns.set("sid-abort", {
+				sessionId: "sid-abort",
+				aborted: false,
+				promptRpcId: 77,
+				resolve: () => {},
+			});
+			(driver as unknown as { pendingRpcs: Map<number, unknown> }).pendingRpcs.set(77, {});
+			(driver as unknown as { pendingAskUserPermissions: Map<string, unknown> }).pendingAskUserPermissions.set(
+				"ask-1",
+				{ proc: fakeProc, rpcId: 11 },
+			);
+			(driver as unknown as { pendingElicitations: Map<string, unknown> }).pendingElicitations.set("elicit-1", {
+				proc: fakeProc,
+				rpcId: 12,
+			});
+			(driver as unknown as { stopPersistentProcess: () => void }).stopPersistentProcess = () => {
+				stopCount++;
+			};
+
+			await driver.abort();
+
+			expect((driver as unknown as { pendingAskUserPermissions: Map<string, unknown> }).pendingAskUserPermissions.size).toBe(0);
+			expect((driver as unknown as { pendingElicitations: Map<string, unknown> }).pendingElicitations.size).toBe(0);
+			const parsed = written.map((s) => JSON.parse(s));
+			expect(parsed).toContainEqual({ jsonrpc: "2.0", id: 11, result: { outcome: { outcome: "cancelled" } } });
+			expect(parsed).toContainEqual({ jsonrpc: "2.0", id: 12, result: { action: "cancel" } });
+
+			// 模拟用户在 5 秒内发起了新对话（activeTurns 非空），killFallback 不得误杀新进程
+			(driver as unknown as { activeTurns: Map<string, unknown> }).activeTurns.set("sid-new-turn", {});
+			await vi.advanceTimersByTimeAsync(5_100);
+			expect(stopCount).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});
