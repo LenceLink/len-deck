@@ -139,35 +139,80 @@ export function resolveBiliBinary(): string {
 	return "bili";
 }
 
-function probeBiliStats(host: string, port: number): Promise<boolean> {
+const BILI_PROBE_TIMEOUT_MS = 1500;
+const BILI_HEALTH_MAX_BYTES = 64 * 1024;
+const BILI_STATS_MAX_BYTES = 4 * 1024 * 1024;
+
+function probeBiliJson(
+	host: string,
+	port: number,
+	endpointPath: string,
+	validate: (parsed: Record<string, unknown>) => boolean,
+	maxBytes: number,
+): Promise<boolean> {
 	return new Promise((resolve) => {
-		const req = http.get({ host, port, path: "/__bili/stats", timeout: 500 }, (res) => {
+		let settled = false;
+		const finish = (ok: boolean) => {
+			if (settled) return;
+			settled = true;
+			resolve(ok);
+		};
+		const req = http.get({ host, port, path: endpointPath, timeout: BILI_PROBE_TIMEOUT_MS }, (res) => {
 			if (res.statusCode !== 200) {
 				res.resume();
-				resolve(false);
+				finish(false);
 				return;
 			}
-			let body = "";
+			const chunks: Buffer[] = [];
+			let totalBytes = 0;
 			res.on("data", (chunk: Buffer | string) => {
-				if (body.length < 65536) {
-					body += typeof chunk === "string" ? chunk : chunk.toString("utf-8");
+				const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf-8") : chunk;
+				totalBytes += buf.byteLength;
+				// 超出上限直接中止，避免截断后 JSON.parse 误判或无限缓冲
+				if (totalBytes > maxBytes) {
+					res.destroy();
+					finish(false);
+					return;
 				}
+				chunks.push(buf);
 			});
 			res.on("end", () => {
+				if (settled) return;
 				try {
-					const parsed = JSON.parse(body) as { sessions?: unknown };
-					resolve(Boolean(parsed && Array.isArray(parsed.sessions)));
+					const parsed = JSON.parse(Buffer.concat(chunks).toString("utf-8")) as Record<string, unknown>;
+					finish(Boolean(parsed && typeof parsed === "object" && validate(parsed)));
 				} catch {
-					resolve(false);
+					finish(false);
 				}
 			});
+			res.on("error", () => finish(false));
 		});
 		req.on("timeout", () => {
 			req.destroy();
-			resolve(false);
+			finish(false);
 		});
-		req.on("error", () => resolve(false));
+		req.on("error", () => finish(false));
 	});
+}
+
+async function probeBiliInstance(host: string, port: number): Promise<boolean> {
+	// 优先请求轻量的 /__bili/health（固定体积，不随历史会话增长）
+	const healthy = await probeBiliJson(
+		host,
+		port,
+		"/__bili/health",
+		(parsed) => parsed.ok === true && (typeof parsed.version === "string" || typeof parsed.pid === "number"),
+		BILI_HEALTH_MAX_BYTES,
+	);
+	if (healthy) return true;
+	// 兼容旧版或仅实现 /__bili/stats 的场景，放宽至 4MB 上限
+	return probeBiliJson(
+		host,
+		port,
+		"/__bili/stats",
+		(parsed) => Array.isArray(parsed.sessions),
+		BILI_STATS_MAX_BYTES,
+	);
 }
 
 interface ExternalBiliResolution {
@@ -184,9 +229,9 @@ async function resolveExternalBili(probePorts?: readonly number[]): Promise<Exte
 			const cloudCodeUrl = u.pathname.includes("/bili/")
 				? rawUrl.replace(/\/+$/, "")
 				: `${u.origin}/bili/${DEFAULT_CLOUD_CODE_UPSTREAM}`;
-			// 显式指定 http 外部地址时同样探活 /__bili/stats，避免指向已停止实例时静默失败
+			// 显式指定 http 外部地址时同样探活 bili 实例，避免指向已停止实例时静默失败
 			if (u.protocol === "http:") {
-				const ok = await probeBiliStats(u.hostname, port);
+				const ok = await probeBiliInstance(u.hostname, port);
 				if (!ok) {
 					return { endpoint: null, checkedTargets: [`${u.hostname}:${port}`] };
 				}
@@ -208,7 +253,7 @@ async function resolveExternalBili(probePorts?: readonly number[]): Promise<Exte
 		}
 	}
 	for (const port of candidates) {
-		if (await probeBiliStats(DEFAULT_BILI_HOST, port)) {
+		if (await probeBiliInstance(DEFAULT_BILI_HOST, port)) {
 			return {
 				endpoint: { port, cloudCodeUrl: buildCloudCodeUrl(port) },
 				checkedTargets: candidates.map((p) => `${DEFAULT_BILI_HOST}:${p}`),

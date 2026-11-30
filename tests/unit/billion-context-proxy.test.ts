@@ -95,4 +95,54 @@ describe("billion-context-proxy external reuse and admin URL sync", () => {
 		configureBillionContextManager({ isEnabled: () => true });
 		await expect(resolveAgyProxyEnv()).rejects.toThrow(/未探测到运行中的外部 bili 代理/);
 	});
+
+	it("prefers /__bili/health and handles /__bili/stats payloads larger than 64KB", async () => {
+		delete process.env.PI_WEB_BILI_URL;
+		delete process.env.PI_WEB_BILI_PORT;
+
+		const healthServer = http.createServer((req, res) => {
+			if (req.url === "/__bili/health") {
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(JSON.stringify({ ok: true, version: "0.1.216", pid: 12345 }));
+				return;
+			}
+			res.writeHead(404);
+			res.end();
+		});
+		await new Promise<void>((resolve) => healthServer.listen(0, "127.0.0.1", () => resolve()));
+		const healthPort = (healthServer.address() as AddressInfo).port;
+		try {
+			const endpoint = await ensureBillionContextProxyReady({ probePorts: [healthPort] });
+			expect(endpoint.port).toBe(healthPort);
+		} finally {
+			await new Promise<void>((resolve) => healthServer.close(() => resolve()));
+		}
+
+		// 验证回退到 /__bili/stats 时，超过 64KB（~110KB）的合法 JSON 不会被截断误判
+		const largePayload = JSON.stringify({
+			sessions: Array.from({ length: 1200 }, (_, i) => ({
+				id: `sess-${i}`,
+				note: "x".repeat(64),
+			})),
+		});
+		expect(Buffer.byteLength(largePayload, "utf-8")).toBeGreaterThan(65536);
+
+		const statsServer = http.createServer((req, res) => {
+			if (req.url === "/__bili/stats") {
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(largePayload);
+				return;
+			}
+			res.writeHead(404);
+			res.end();
+		});
+		await new Promise<void>((resolve) => statsServer.listen(0, "127.0.0.1", () => resolve()));
+		const statsPort = (statsServer.address() as AddressInfo).port;
+		try {
+			const endpoint = await ensureBillionContextProxyReady({ probePorts: [statsPort] });
+			expect(endpoint.port).toBe(statsPort);
+		} finally {
+			await new Promise<void>((resolve) => statsServer.close(() => resolve()));
+		}
+	});
 });
