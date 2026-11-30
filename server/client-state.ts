@@ -981,6 +981,15 @@ export interface MarkerSettings {
 /** 出厂默认关闭的内联标记（单源：客户端状态默认值、MarkerService 均取此处）。 */
 export const DEFAULT_DISABLED_MARKERS: readonly string[] = ["notify", "action", "suggest"];
 
+export interface EngineSessionBookmark {
+	/** 该引擎上次使用的工作目录 */
+	cwd?: string;
+	/** 该引擎上次停留的会话标识（UniversalSession 为 convId，pi 引擎为 sessionFile 路径） */
+	sessionRef?: string;
+	/** 最近更新时间 */
+	updatedAt?: number;
+}
+
 export interface ClientState {
 	lastCwd?: string;
 	projects: { path: string; lastUsed: number }[];
@@ -1008,6 +1017,8 @@ export interface ClientState {
 	locale?: string;
 	engine?: EngineId;
 	defaultEngine?: EngineId;
+	/** 按引擎隔离的上一次会话书签（键为 EngineId），切换引擎或重启后优先恢复对应引擎自己的目录与会话 */
+	engineSessions?: Record<string, EngineSessionBookmark>;
 	lastActive?: number;
 }
 
@@ -2281,5 +2292,52 @@ export class ClientStateStore {
 			if (Object.keys(map).length === 0) delete all[ClientStateStore.GLOBAL_SETTINGS_KEY]!.sessionTitles;
 			this.save();
 		}
+	}
+
+	/**
+	 * 获取指定客户端在指定引擎下上次停留的工作目录与会话标识
+	 */
+	getEngineSession(clientId: string, engine: string): EngineSessionBookmark | undefined {
+		const eng = engine?.trim();
+		if (!clientId || !eng) return undefined;
+		const entry = this.load()[clientId]?.engineSessions?.[eng];
+		if (!entry) return undefined;
+		return {
+			...(entry.cwd ? { cwd: entry.cwd } : {}),
+			...(entry.sessionRef ? { sessionRef: entry.sessionRef } : {}),
+			...(typeof entry.updatedAt === "number" ? { updatedAt: entry.updatedAt } : {}),
+		};
+	}
+
+	/**
+	 * 保存指定客户端在指定引擎下当前的工作目录与会话标识（按引擎隔离，互不覆盖）。
+	 * - 仅传 `cwd` 时只更新目录，保留已有 `sessionRef`；
+	 * - 传 `sessionRef: null` 时显式清空该引擎的会话标识。
+	 */
+	saveEngineSession(
+		clientId: string,
+		engine: string,
+		bookmark: { cwd?: string; sessionRef?: string | null },
+	): void {
+		const eng = engine?.trim();
+		if (!clientId || !eng) return;
+		const all = this.load();
+		const state = (all[clientId] ??= { projects: [] });
+		const map = (state.engineSessions ??= {});
+		const prev = map[eng] ?? {};
+		const next: EngineSessionBookmark = { ...prev, updatedAt: Date.now() };
+		if (bookmark.cwd !== undefined) {
+			const trimmedCwd = bookmark.cwd.trim();
+			if (trimmedCwd) next.cwd = trimmedCwd;
+		}
+		if (bookmark.sessionRef === null) {
+			delete next.sessionRef;
+		} else if (bookmark.sessionRef !== undefined) {
+			const trimmedRef = bookmark.sessionRef.trim();
+			if (trimmedRef) next.sessionRef = trimmedRef;
+		}
+		map[eng] = next;
+		this.touchClient(all, clientId);
+		this.save();
 	}
 }

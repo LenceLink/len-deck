@@ -4745,6 +4745,7 @@ export class ClientSession {
 			blank?: boolean;
 			blankTitle?: string;
 			idleHeld?: boolean;
+			preferredSessionFile?: string;
 			onNotificationEvent?: MobileNotificationCallback;
 		},
 	): Promise<ClientSession> {
@@ -4767,20 +4768,35 @@ export class ClientSession {
 		const sessionBaseDir = resolveWorkspaceSessionDir(stateStore.dataDir, cwd);
 		const conversationId = cs.nextConversationId();
 		const terminals = cs.makeTerminalManager(conversationId, cwd);
+		const preferredFile =
+			!botExecution && !opts?.blank && opts?.preferredSessionFile?.trim()
+				? resolve(opts.preferredSessionFile.trim())
+				: undefined;
+		const hasPreferredFile = Boolean(preferredFile && existsSync(preferredFile));
 		const opened = await cs.openManagerAndRuntime(
-			() =>
-				botExecution
-					? SessionManager.create(sessionBaseDir, join(agentDir, "bot-sessions", clientId))
-					: opts?.blank
-						? SessionManager.create(sessionBaseDir)
-						: SessionManager.continueRecent(sessionBaseDir),
+			() => {
+				if (botExecution) {
+					return SessionManager.create(sessionBaseDir, join(agentDir, "bot-sessions", clientId));
+				}
+				if (opts?.blank) {
+					return SessionManager.create(sessionBaseDir);
+				}
+				if (hasPreferredFile && preferredFile) {
+					try {
+						return SessionManager.open(preferredFile);
+					} catch {
+						// 上次记住的会话文件损坏或不可读时，回退至最近会话
+					}
+				}
+				return SessionManager.continueRecent(sessionBaseDir);
+			},
 			(m) =>
 				createAgentSessionRuntime(cs.makeRuntimeFactory(terminals, undefined, conversationId), {
 					cwd: sessionBaseDir,
 					agentDir,
 					sessionManager: m,
 				}),
-			() => findMostRecentSessionFileFast(sessionBaseDir, cwd),
+			() => (hasPreferredFile && preferredFile ? Promise.resolve(preferredFile) : findMostRecentSessionFileFast(sessionBaseDir, cwd)),
 		);
 		const runtime = opened.runtime;
 		if (opened.repair) {
@@ -4889,6 +4905,7 @@ export class ClientSession {
 		}
 
 		cs.settingsSvc.subscribeSharedSettings();
+		cs.rememberEngineSession();
 		void cs.refreshWorktreeInfo();
 		return cs;
 	}
@@ -6117,10 +6134,28 @@ export class ClientSession {
 	}
 
 	detachSink(send: (msg: ServerMessage) => void): void {
+		this.rememberEngineSession();
 		this.sinks.delete(send);
 		if (this.sinks.size === 0) {
 			this.files.unwatchDir();
 		}
+	}
+
+	/** 持久化当前 pi 引擎所在目录与激活会话文件，确保跨引擎切换或重启后可恢复 */
+	private rememberEngineSession(): void {
+		if (this.disposed || this.botExecution || !this.clientId || typeof this.stateStore?.saveEngineSession !== "function") {
+			return;
+		}
+		const activeConv = this.convs.get(this.activeId);
+		let sessionFile: string | undefined;
+		try {
+			const f = activeConv?.session?.sessionFile;
+			if (f && existsSync(f)) sessionFile = f;
+		} catch {}
+		this.stateStore.saveEngineSession(this.clientId, "pi", {
+			cwd: this.cwd,
+			...(sessionFile ? { sessionRef: sessionFile } : {}),
+		});
 	}
 
 	private notifyMobile(
@@ -6460,6 +6495,7 @@ export class ClientSession {
 	}
 
 	private notifyConversationChanged(): void {
+		this.rememberEngineSession();
 		if (!this.onConversationChanged) return;
 		try {
 			this.onConversationChanged();

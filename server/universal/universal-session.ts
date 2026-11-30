@@ -378,6 +378,7 @@ export class UniversalSession implements DispatchSession {
 		driverFactory?: DriverFactory;
 		lang?: string;
 		engine?: string;
+		initialConvId?: string;
 		pluginCommandsProvider?: () => PluginCommandDef[];
 		onQuit?: () => boolean;
 		findStreamingPeer?: (cwd: string, convId: string) => UniversalSession | undefined;
@@ -694,9 +695,18 @@ export class UniversalSession implements DispatchSession {
 			for (const conv of existing) {
 				this.conversations.set(conv.id, conv);
 			}
-			this.activeConvId = existing[0].id;
+			let targetConv = opts.initialConvId ? existing.find((c) => c.id === opts.initialConvId) : undefined;
+			if (!targetConv && opts.initialConvId) {
+				const loaded = this.store.loadConversation(this.cwd, opts.initialConvId);
+				if (loaded) {
+					this.conversations.set(loaded.id, loaded);
+					targetConv = loaded;
+				}
+			}
+			targetConv ??= existing[0];
+			this.activeConvId = targetConv.id;
 			// 服务重启或新连接加载已有会话时，优先恢复该会话上次使用的模型（currentModel 在首个 await 前同步赋值，无需额外异步补发快照）
-			void this.restoreConversationModel(existing[0], { silent: true }).catch(() => {});
+			void this.restoreConversationModel(targetConv, { silent: true }).catch(() => {});
 		} else {
 			const initialConv = this.createEmptyConversation("新对话");
 			this.activeConvId = initialConv.id;
@@ -704,6 +714,7 @@ export class UniversalSession implements DispatchSession {
 			// 空白初始对话延迟到首次发言再落盘，避免未对话就在会话目录中留下空条目
 			this.unpersistedConvIds.add(initialConv.id);
 		}
+		this.rememberEngineSession();
 
 		if (typeof this.stateStore?.remember === "function" && this.cwd) {
 			this.stateStore.remember(this.clientId, this.cwd, { promote: false });
@@ -1074,7 +1085,24 @@ export class UniversalSession implements DispatchSession {
 	}
 
 	detachSink(send: (msg: ServerMessage) => void): void {
+		this.rememberEngineSession();
 		this.sinks.delete(send);
+	}
+
+	private rememberEngineSession(convOverride?: UniversalConversation): void {
+		if (this.disposed || typeof this.stateStore?.saveEngineSession !== "function") return;
+		if (!this.clientId || !this.engine) return;
+		const conv = convOverride ?? this.conversations.get(this.activeConvId);
+		const canPersistConv = Boolean(
+			conv &&
+				!conv.isEphemeral &&
+				!conv.isSubagent &&
+				(!this.unpersistedConvIds.has(conv.id) || conv.messages.length > 0),
+		);
+		this.stateStore.saveEngineSession(this.clientId, this.engine, {
+			cwd: this.cwd,
+			...(canPersistConv && conv ? { sessionRef: conv.id } : {}),
+		});
 	}
 
 	sinkCount(): number {
@@ -1644,6 +1672,7 @@ export class UniversalSession implements DispatchSession {
 				await this.store.saveConversation(this.cwd, conv);
 			}
 			if (newlyStarted) {
+				this.rememberEngineSession(conv);
 				void this.refreshSessions();
 			}
 
@@ -3931,6 +3960,7 @@ export class UniversalSession implements DispatchSession {
 				// 切回历史会话时恢复该会话上次使用的模型，避免沿用全局模型导致上游 Prompt Cache 失效
 				await this.restoreConversationModel(conv);
 			}
+			this.rememberEngineSession(conv);
 		} else {
 			this.emitNotice(
 				"warning",
@@ -4045,6 +4075,7 @@ export class UniversalSession implements DispatchSession {
 				await this.restoreConversationModel(fresh, { silent: true }).catch(() => {});
 				this.lastAnnouncedModel = this.currentModel;
 			}
+			this.rememberEngineSession(fresh);
 		} else if (!this.isStreaming) {
 			await this.restoreConversationModel(this.activeConv, { silent: true }).catch(() => {});
 			this.lastAnnouncedModel = this.currentModel;
@@ -5560,6 +5591,7 @@ export class UniversalSession implements DispatchSession {
 			if (typeof this.stateStore?.remember === "function") {
 				this.stateStore.remember(this.clientId, path, { promote: false });
 			}
+			this.rememberEngineSession();
 			void this.pushProjects();
 			void this.listCommands();
 			// git worktree 探测异步执行，不阻塞首屏聊天画面上屏

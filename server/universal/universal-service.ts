@@ -52,11 +52,13 @@ export class UniversalAgentService implements EngineService {
 		if (!session) {
 			let effectiveCwd = this.cwd;
 			const saved = this.stateStore?.get(clientId);
+			const engineSaved = this.stateStore?.getEngineSession?.(clientId, this.engine);
+			const candidateCwd = engineSaved?.cwd || (this.engine !== "agy-quick" ? saved?.lastCwd : undefined);
 			// agy-quick 固定以自身默认工作目录（如 ~/lbrain/mode/quick）作为初始目录，不被其他引擎留下的全局 lastCwd 覆盖
-			if (this.engine !== "agy-quick" && saved?.lastCwd && saved.lastCwd !== this.cwd) {
+			if (candidateCwd && candidateCwd !== this.cwd) {
 				try {
-					if (existsSync(saved.lastCwd)) {
-						effectiveCwd = saved.lastCwd;
+					if (existsSync(candidateCwd)) {
+						effectiveCwd = candidateCwd;
 					}
 				} catch {}
 			}
@@ -76,6 +78,7 @@ export class UniversalAgentService implements EngineService {
 				driver,
 				driverFactory: this.driverFactory,
 				engine: this.engine,
+				initialConvId: engineSaved?.sessionRef,
 				pluginCommandsProvider: () => this.pluginCommandsProvider?.() ?? [],
 				onQuit: () => this.onQuit?.() ?? false,
 				findStreamingPeer: (cwd, convId) => this.findStreamingPeer(clientId, cwd, convId),

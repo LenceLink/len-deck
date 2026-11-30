@@ -1,6 +1,6 @@
 import { join, resolve } from "node:path";
 import { sleep } from "./async-utils.js";
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import type { MobileNotificationCallback } from "./mobile-notification-events.js";
 import type { EngineService } from "./engine-service.js";
@@ -1895,30 +1895,50 @@ export class AgentService implements EngineService {
 					}
 					let cwd = this.cwd;
 					const saved = this.stateStore.get(clientId);
-					if (saved.lastCwd && saved.lastCwd !== this.cwd) {
-						if (isRemoteWorkspaceUri(saved.lastCwd)) {
-							cwd = saved.lastCwd;
+					const engineSaved = this.stateStore.getEngineSession?.(clientId, "pi");
+					const candidateCwd = engineSaved?.cwd || saved.lastCwd;
+					if (candidateCwd && candidateCwd !== this.cwd) {
+						if (isRemoteWorkspaceUri(candidateCwd)) {
+							cwd = candidateCwd;
 						} else {
 							try {
 								const { stat } = await import("node:fs/promises");
-								if ((await stat(saved.lastCwd)).isDirectory()) cwd = saved.lastCwd;
+								if ((await stat(candidateCwd)).isDirectory()) cwd = candidateCwd;
 							} catch {}
 						}
 					}
-					let createOpts: { blank?: boolean; blankTitle?: string; idleHeld?: boolean } | undefined;
+					const preferredSessionFile = engineSaved?.sessionRef;
+					let createOpts: {
+						blank?: boolean;
+						blankTitle?: string;
+						idleHeld?: boolean;
+						preferredSessionFile?: string;
+					} | undefined;
 					const requiresBlankSession = isOrphanAdoptionExcludedClientId(clientId);
 					if (requiresBlankSession) {
 						createOpts = { blank: true };
-					} else if (this.clients.size > 0) {
-						try {
-							const sessionBaseDir = resolveWorkspaceSessionDir(this.stateStore.dataDir, cwd);
-							const recentPath = await findMostRecentSessionFileFast(sessionBaseDir, cwd);
-							const recent = recentPath ? resolve(recentPath) : undefined;
-							const owner = recent ? this.findSessionOwner(recent, clientId) : null;
-							if (owner && (owner.connected || owner.isStreaming)) {
-								createOpts = { blank: true, blankTitle: owner.title, ...(owner.isStreaming ? {} : { idleHeld: true }) };
-							}
-						} catch {}
+					} else {
+						if (preferredSessionFile) {
+							createOpts = { preferredSessionFile };
+						}
+						if (this.clients.size > 0) {
+							try {
+								const sessionBaseDir = resolveWorkspaceSessionDir(this.stateStore.dataDir, cwd);
+								const recentPath =
+									preferredSessionFile && existsSync(preferredSessionFile)
+										? preferredSessionFile
+										: await findMostRecentSessionFileFast(sessionBaseDir, cwd);
+								const recent = recentPath ? resolve(recentPath) : undefined;
+								const owner = recent ? this.findSessionOwner(recent, clientId) : null;
+								if (owner && (owner.connected || owner.isStreaming)) {
+									createOpts = {
+										blank: true,
+										blankTitle: owner.title,
+										...(owner.isStreaming ? {} : { idleHeld: true }),
+									};
+								}
+							} catch {}
+						}
 					}
 					const creating = ClientSession.create(clientId, cwd, this.stateStore, {
 						...createOpts,
