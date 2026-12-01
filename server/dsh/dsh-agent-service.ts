@@ -2,7 +2,7 @@ import { startTurnTiming, finishTurnTiming } from "../turn-timing.js";
 import { sleep } from "../async-utils.js";
 import { DEFAULT_DSH_CAPABILITIES } from "../engine-capabilities.js";
 import { conversationRowKind } from "../conversation-rows.js";
-import type { AgentEngineCapabilities } from "../protocol.js";
+import type { AgentEngineCapabilities, EngineId } from "../protocol.js";
 import { mergeQuickAskSettings, normalizeQuickAskSettings, type QuickAskSettings } from "../quick-ask-settings.js";
 import { normalizeBotDraftSettings } from "../bot-draft-settings.js";
 import { captureQuickAskConversation } from "../quick-ask-context.js";
@@ -24,6 +24,7 @@ import {
 	DEFAULT_AGY_STEER_DELAY_SEC,
 	normalizeAgySteerDelaySec,
 	normalizeKeepRecentMessages,
+	normalizeStoredEngineId,
 	DEFAULT_KEEP_RECENT_MESSAGES,
 	RECENT_PROJECTS_MAX,
 } from "../client-state.js";
@@ -252,6 +253,7 @@ interface DshSettings {
 	retainFinishedConversations: boolean;
 	archivedSessions?: string[];
 	hiddenEngines?: string[];
+	defaultEngine?: EngineId;
 	openRecentSessionOnProjectSwitch: boolean;
 	disabledPlugins: string[];
 	uiLayout: UiLayoutPrefs;
@@ -557,6 +559,7 @@ export class DshClientSession {
 				hiddenEngines: Array.isArray(savedSettings.hiddenEngines)
 					? [...new Set(savedSettings.hiddenEngines.filter((x) => typeof x === "string" && x.trim()))]
 					: [],
+				defaultEngine: normalizeStoredEngineId(savedSettings.defaultEngine),
 				openRecentSessionOnProjectSwitch: savedSettings.openRecentSessionOnProjectSwitch ?? true,
 				disabledPlugins: savedSettings.disabledPlugins ?? [],
 				uiLayout: normalizeUiLayout(savedSettings.uiLayout),
@@ -3853,6 +3856,7 @@ export class DshClientSession {
 			retainFinishedConversations: this.settings.retainFinishedConversations ?? false,
 			archivedSessions: Array.isArray(this.settings.archivedSessions) ? [...this.settings.archivedSessions] : [],
 			hiddenEngines: Array.isArray(this.settings.hiddenEngines) ? [...this.settings.hiddenEngines] : [],
+			defaultEngine: this.settings.defaultEngine,
 			openRecentSessionOnProjectSwitch: this.settings.openRecentSessionOnProjectSwitch ?? true,
 			skillsFullText: [],
 			skillsCatalogMaxDesc: 250,
@@ -3955,6 +3959,7 @@ export class DshClientSession {
 		retainFinishedConversations?: boolean;
 		archivedSessions?: string[];
 	hiddenEngines?: string[];
+	defaultEngine?: EngineId | "" | null;
 		openRecentSessionOnProjectSwitch?: boolean;
 		chatUploadMaxMb?: number;
 		workspaceUploadMaxMb?: number;
@@ -4019,6 +4024,14 @@ export class DshClientSession {
 			this.settings.archivedSessions = [...new Set(partial.archivedSessions.filter((x) => typeof x === "string" && x.trim()))];
 		if (Array.isArray(partial.hiddenEngines))
 			this.settings.hiddenEngines = [...new Set(partial.hiddenEngines.filter((x) => typeof x === "string" && x.trim()))];
+		if ("defaultEngine" in partial) {
+			if (partial.defaultEngine === null || partial.defaultEngine === "") {
+				this.settings.defaultEngine = undefined;
+			} else {
+				const parsed = normalizeStoredEngineId(partial.defaultEngine);
+				if (parsed) this.settings.defaultEngine = parsed;
+			}
+		}
 		if (partial.openRecentSessionOnProjectSwitch !== undefined)
 			this.settings.openRecentSessionOnProjectSwitch = Boolean(partial.openRecentSessionOnProjectSwitch);
 		if (partial.disabledPlugins !== undefined) this.settings.disabledPlugins = partial.disabledPlugins;
@@ -4075,6 +4088,7 @@ export class DshClientSession {
 			retainFinishedConversations: this.settings.retainFinishedConversations ?? false,
 			archivedSessions: Array.isArray(this.settings.archivedSessions) ? [...this.settings.archivedSessions] : [],
 			hiddenEngines: Array.isArray(this.settings.hiddenEngines) ? [...this.settings.hiddenEngines] : [],
+			defaultEngine: this.settings.defaultEngine,
 			openRecentSessionOnProjectSwitch: this.settings.openRecentSessionOnProjectSwitch ?? true,
 			disabledPlugins: this.settings.disabledPlugins,
 			uiLayout: normalizeUiLayout(this.settings.uiLayout),

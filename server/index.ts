@@ -740,12 +740,15 @@ function parseEngineId(raw: string | undefined): EngineId | undefined {
 		? raw
 		: undefined;
 }
-// 仅命令行 --engine 显式覆盖持久化偏好；服务环境变量 PI_WEB_ENGINE 仅作无历史记录时的初始默认
-let currentDefaultEngine: EngineId =
-	parseEngineId(CLI_ENGINE_ARG) ??
-	sharedStateStore.getDefaultEngine() ??
-	parseEngineId(process.env.PI_WEB_ENGINE) ??
-	"agy-acp";
+// 仅命令行 --engine 显式覆盖持久化偏好；设置中的默认引擎优先于环境变量 PI_WEB_ENGINE
+function getEffectiveDefaultEngine(): EngineId {
+	return (
+		parseEngineId(CLI_ENGINE_ARG) ??
+		sharedStateStore.getDefaultEngine() ??
+		parseEngineId(process.env.PI_WEB_ENGINE) ??
+		"agy-acp"
+	);
+}
 const clientEngines = new Map<string, EngineId>();
 
 function resolveClientEngine(clientId: string): EngineId {
@@ -758,15 +761,14 @@ function resolveClientEngine(clientId: string): EngineId {
 			return saved;
 		}
 	}
-	clientEngines.set(clientId, currentDefaultEngine);
-	return currentDefaultEngine;
+	const fallback = getEffectiveDefaultEngine();
+	clientEngines.set(clientId, fallback);
+	return fallback;
 }
 
 function setClientEngine(clientId: string, engine: EngineId): void {
 	clientEngines.set(clientId, engine);
-	currentDefaultEngine = engine;
 	sharedStateStore.saveClientEngine(clientId, engine);
-	sharedStateStore.saveDefaultEngine(engine);
 }
 
 const MANAGED = isManaged();
@@ -849,7 +851,7 @@ app.get("/api/health", (_req, res) => {
 		ok: true,
 		piVersion: VERSION,
 		piSdkCopies: sdkCopies(),
-		engine: currentDefaultEngine,
+		engine: getEffectiveDefaultEngine(),
 		instanceName: process.env.PI_WEB_INSTANCE_NAME?.trim() || undefined,
 		faviconColor: process.env.PI_WEB_FAVICON_COLOR?.trim() || undefined,
 		// 内核身份（客户端据此判断"关掉桌面壳后这个内核还在不在、归谁托管"）。
@@ -1838,7 +1840,7 @@ function ensureEngine(engine: EngineId): EngineService {
 	return piServiceInstance;
 }
 
-ensureEngine(currentDefaultEngine);
+ensureEngine(getEffectiveDefaultEngine());
 
 const service: EngineService = {
 	attach(clientId, send, sendShared) {
@@ -1895,7 +1897,7 @@ const service: EngineService = {
 		return { quiesced: false };
 	},
 	serviceStatus() {
-		const primary = ensureEngine(currentDefaultEngine);
+		const primary = ensureEngine(getEffectiveDefaultEngine());
 		const base = primary.serviceStatus();
 		let active = 0;
 		let pending = 0;

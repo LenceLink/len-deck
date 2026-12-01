@@ -573,6 +573,7 @@ export interface ClientSettings {
 	retainFinishedConversations?: boolean;
 	archivedSessions?: string[];
 	hiddenEngines?: string[];
+	defaultEngine?: EngineId;
 	openRecentSessionOnProjectSwitch?: boolean;
 	skillsFullText: string[];
 	skillsCatalogMaxDesc: number;
@@ -1024,6 +1025,20 @@ export interface ClientState {
 	/** 按引擎隔离的上一次会话书签（键为 EngineId），切换引擎或重启后优先恢复对应引擎自己的目录与会话 */
 	engineSessions?: Record<string, EngineSessionBookmark>;
 	lastActive?: number;
+}
+
+export function normalizeStoredEngineId(raw: unknown): EngineId | undefined {
+	return raw === "dsh" ||
+		raw === "pi" ||
+		raw === "codex" ||
+		raw === "claude" ||
+		raw === "agy" ||
+		raw === "agy-acp" ||
+		raw === "agy-quick" ||
+		raw === "durable" ||
+		raw === "codebuddy-acp"
+		? raw
+		: undefined;
 }
 
 export function normalizePathKey(p: string): string {
@@ -1632,6 +1647,7 @@ export class ClientStateStore {
 			hiddenEngines: Array.isArray(stored?.hiddenEngines)
 				? [...new Set(stored.hiddenEngines.filter((x) => typeof x === "string" && x.trim()))]
 				: [],
+			defaultEngine: normalizeStoredEngineId(stored?.defaultEngine ?? this.getDefaultEngine()),
 			openRecentSessionOnProjectSwitch:
 				stored?.openRecentSessionOnProjectSwitch ?? DEFAULT_CLIENT_SETTINGS.openRecentSessionOnProjectSwitch,
 			skillsFullText: normalizeSkillList(stored?.skillsFullText),
@@ -1763,6 +1779,21 @@ export class ClientStateStore {
 			hiddenEngines: Array.isArray(settings.hiddenEngines)
 				? [...new Set(settings.hiddenEngines.filter((x) => typeof x === "string" && x.trim()))]
 				: (Array.isArray(cur.hiddenEngines) ? [...cur.hiddenEngines] : []),
+			defaultEngine: (() => {
+				if ("defaultEngine" in settings) {
+					const raw = settings.defaultEngine as unknown;
+					if (raw === null || raw === "") {
+						delete state.defaultEngine;
+						return undefined;
+					}
+					const parsed = normalizeStoredEngineId(raw);
+					if (parsed) {
+						state.defaultEngine = parsed;
+						return parsed;
+					}
+				}
+				return normalizeStoredEngineId(cur.defaultEngine ?? state.defaultEngine);
+			})(),
 			openRecentSessionOnProjectSwitch:
 				settings.openRecentSessionOnProjectSwitch ?? cur.openRecentSessionOnProjectSwitch ?? true,
 			skillsFullText: normalizeSkillList(settings.skillsFullText ?? cur.skillsFullText),

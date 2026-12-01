@@ -962,6 +962,7 @@ export function handleSettingsMessage(
 				retainFinishedConversations: msg.retainFinishedConversations,
 				archivedSessions: msg.archivedSessions,
 				hiddenEngines: msg.hiddenEngines,
+				defaultEngine: msg.defaultEngine,
 				openRecentSessionOnProjectSwitch: msg.openRecentSessionOnProjectSwitch,
 				devNoCache: (msg as { devNoCache?: boolean }).devNoCache,
 				autoReload: (msg as { autoReload?: boolean }).autoReload,

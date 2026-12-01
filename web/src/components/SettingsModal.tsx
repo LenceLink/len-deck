@@ -504,6 +504,7 @@ interface SettingsPatch extends QuickAskPatch, BotDraftPatch {
 	disabledExtensions?: string[];
 	disabledPlugins?: string[];
 	hiddenEngines?: string[];
+	defaultEngine?: string | null;
 	uiLayout?: UiLayoutPrefs;
 	disabledAgentTools?: string[];
 	toolOnDemandTools?: string[];
@@ -2393,10 +2394,44 @@ function LoadedSettingsModal({
 										: SUPPORTED_ENGINES.filter((item) => !hiddenEngineSet.has(item.id));
 									return (
 										<>
-								<div className="set-section-title">
+								<div className="set-section-title" style={{ flexWrap: "wrap", gap: 8 }}>
 									<FiAperture className="set-section-icon" />
 									{t("settingsEngineSection")}
 									<HintTip text={t("settingsEngineHint")} />
+									<label
+										style={{
+											marginLeft: "auto",
+											display: "inline-flex",
+											alignItems: "center",
+											gap: 6,
+											fontSize: 12,
+											fontWeight: 500,
+											color: "var(--muted)",
+										}}
+										title={t("settingsDefaultEngineHint")}
+									>
+										<span>{t("settingsDefaultEngineLabel")}</span>
+										<select
+											data-testid="settings-default-engine-select"
+											className="set-select"
+											style={{ width: "auto", minWidth: 130, height: 26, fontSize: 12, padding: "0 8px" }}
+											value={settings.defaultEngine ?? ""}
+											onChange={(e) => {
+												const nextVal = e.target.value;
+												setPartial({ defaultEngine: nextVal ? nextVal : null });
+											}}
+										>
+											<option value="">{t("settingsDefaultEngineSystem")}</option>
+											{SUPPORTED_ENGINES.map((item) => {
+												const label = t(item.titleKey) !== item.badge ? `${t(item.titleKey)} (${item.badge})` : item.badge;
+												return (
+													<option key={item.id} value={item.id}>
+														{label}
+													</option>
+												);
+											})}
+										</select>
+									</label>
 									{hiddenCount > 0 && (
 										<button
 											type="button"

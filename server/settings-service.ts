@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { normalizeNativeCliInheritModel, type NativeCliInheritModel } from "./engine-catalog.js";
+import { normalizeStoredEngineId } from "./client-state.js";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
@@ -561,6 +562,7 @@ export class SettingsService {
 				retainFinishedConversations: this.settings.retainFinishedConversations ?? false,
 				archivedSessions: Array.isArray(this.settings.archivedSessions) ? [...this.settings.archivedSessions] : [],
 				hiddenEngines: Array.isArray(this.settings.hiddenEngines) ? [...this.settings.hiddenEngines] : [],
+				defaultEngine: this.settings.defaultEngine,
 				openRecentSessionOnProjectSwitch: this.settings.openRecentSessionOnProjectSwitch ?? true,
 				chatUploadMaxMb: this.settings.chatUploadMaxMb ?? 20,
 				workspaceUploadMaxMb: this.settings.workspaceUploadMaxMb ?? 100,
@@ -715,6 +717,7 @@ export class SettingsService {
 		retainFinishedConversations?: boolean;
 		archivedSessions?: string[];
 		hiddenEngines?: string[];
+		defaultEngine?: UiSettingsState["defaultEngine"] | "" | null;
 		openRecentSessionOnProjectSwitch?: boolean;
 		devNoCache?: boolean;
 		autoReload?: boolean;
@@ -942,6 +945,14 @@ export class SettingsService {
 		}
 		if (Array.isArray(partial.hiddenEngines)) {
 			next.hiddenEngines = [...new Set(partial.hiddenEngines.filter((x) => typeof x === "string" && x.trim()))];
+		}
+		if ("defaultEngine" in partial) {
+			if (partial.defaultEngine === null || partial.defaultEngine === "") {
+				next.defaultEngine = undefined;
+			} else {
+				const parsed = normalizeStoredEngineId(partial.defaultEngine);
+				if (parsed) next.defaultEngine = parsed;
+			}
 		}
 		if (partial.openRecentSessionOnProjectSwitch !== undefined) {
 			next.openRecentSessionOnProjectSwitch = Boolean(partial.openRecentSessionOnProjectSwitch);

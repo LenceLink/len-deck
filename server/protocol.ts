@@ -1784,6 +1784,7 @@ export type ClientMessage =
 			retainFinishedConversations?: boolean;
 			archivedSessions?: string[];
 			hiddenEngines?: string[];
+			defaultEngine?: EngineId | "" | null;
 			openRecentSessionOnProjectSwitch?: boolean;
 			skillsFullText?: string[];
 			skillsCatalogMaxDesc?: number;
@@ -3355,6 +3356,7 @@ export interface UiSettingsState {
 	retainFinishedConversations: boolean;
 	archivedSessions?: string[];
 	hiddenEngines?: string[];
+	defaultEngine?: EngineId;
 	openRecentSessionOnProjectSwitch: boolean;
 	skillsFullText: string[];
 	skillsCatalogMaxDesc: number;
