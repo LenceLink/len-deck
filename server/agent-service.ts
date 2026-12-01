@@ -7370,8 +7370,12 @@ export class ClientSession {
 			event.type === "auto_retry_start" ||
 			event.type === "auto_retry_end" ||
 			event.type === "queue_update" ||
-			eventMsgRole === "user"
+			eventMsgRole === "user" ||
+			(event.type === "message_end" && eventMsgRole === "assistant")
 		) {
+			if (event.type === "message_end" && eventMsgRole === "assistant") {
+				this.sessionStatsCache = null;
+			}
 			this.flushSnapshot();
 		} else {
 			this.scheduleSnapshot();

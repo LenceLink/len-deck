@@ -1359,10 +1359,52 @@ export class UniversalSession implements DispatchSession {
 			piConfigured: true,
 			piAgentInstalled: true,
 			stats: (() => {
-				const costInfo = computeConversationCostBreakdown(conv, this.currentModel, this.driver?.id);
+				// 流式进行中（当前轮尚未 finishTurnTiming）时，将已采集的实时 turnUsage 临时叠加到快照统计，
+				// 使底栏 Token 用量与预估扣费在每步模型调用后即可更新，而不必等到整轮彻底结束。
+				const liveTurnTiming = peerLive ? peerLive.turnTiming : (conv.turnTiming ?? null);
+				const activeLiveUsage =
+					(localStreaming || Boolean(peerLive)) &&
+					liveTurnTiming &&
+					liveTurnTiming.finishedAt === undefined
+						? liveTurnTiming.turnUsage
+						: undefined;
+				const liveIn = activeLiveUsage?.inputTokens ?? 0;
+				const liveOut = activeLiveUsage?.outputTokens ?? 0;
+				const liveCr = activeLiveUsage?.cacheReadTokens ?? 0;
+				const liveCw = activeLiveUsage?.cacheWriteTokens ?? 0;
+				const hasLiveUsage = liveIn > 0 || liveOut > 0 || liveCr > 0 || liveCw > 0;
+				const effectiveTokens = hasLiveUsage
+					? {
+							input: convStats.tokens.input + liveIn,
+							output: convStats.tokens.output + liveOut,
+							cacheRead: convStats.tokens.cacheRead + liveCr,
+							cacheWrite: convStats.tokens.cacheWrite + liveCw,
+							total: convStats.tokens.total + liveIn + liveOut + liveCr + liveCw,
+						}
+					: convStats.tokens;
+				const pricingConv = hasLiveUsage
+					? {
+							...conv,
+							messages: [
+								...conv.messages,
+								{
+									role: "assistant" as const,
+									model: viewedModelId ?? conv.lastModel ?? this.currentModel,
+									usage: {
+										inputTokens: liveIn,
+										outputTokens: liveOut,
+										cacheReadTokens: liveCr,
+										cacheWriteTokens: liveCw,
+									},
+								},
+							],
+							stats: { ...convStats, tokens: effectiveTokens },
+						}
+					: conv;
+				const costInfo = computeConversationCostBreakdown(pricingConv, this.currentModel, this.driver?.id);
 				return {
 					totalMessages: conv.messages.length,
-					tokens: convStats.tokens,
+					tokens: effectiveTokens,
 					cost: costInfo.total,
 					costBreakdown: costInfo.breakdown
 						? {
