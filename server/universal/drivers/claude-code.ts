@@ -19,6 +19,8 @@ import { discoverDiskSkills } from "../../skill-discovery.js";
 import { decodeInlineImage, describeCliAttachment } from "../universal-attachments.js";
 import { collectEnabledMcpServers, toClaudeMcpConfig } from "../engine-mcp.js";
 import { spawnChildPiped, type SpawnedChild } from "../../spawn-child.js";
+import { buildClaudeBillionContextEnv } from "../billion-context-proxy.js";
+import { revertClaudeSessionJsonl } from "./claude-session-jsonl.js";
 
 /** Legal values of Claude Code's `--permission-mode` (there is no "default"). */
 const CLAUDE_PERMISSION_MODES = ["acceptEdits", "auto", "manual", "dontAsk", "plan", "bypassPermissions"] as const;
@@ -258,11 +260,12 @@ export class ClaudeCodeDriver extends BaseAgentDriver {
 			}
 		}
 		const launch = resolveEngineCliLaunch("claude", { executablePath: this.executablePath, cwd: this.cwd });
+		const bili = await buildClaudeBillionContextEnv(this.buildSpawnEnv(isOfficial, targetProvider));
 		const proc = spawnChildPiped({
 			cmd: launch.file,
 			args: [...launch.args, ...args],
 			cwd: this.cwd,
-			env: this.buildSpawnEnv(isOfficial, targetProvider),
+			env: bili.env,
 		}).child;
 
 		return new Promise<string>((resolve) => {
@@ -327,6 +330,28 @@ export class ClaudeCodeDriver extends BaseAgentDriver {
 				proc.stdin?.end();
 			}, FORK_PROBE_GRACE_MS);
 		});
+	}
+
+	override async revertToTurn(
+		sessionId: string,
+		options: {
+			messageId: string;
+			userTurnIndex: number;
+			messageTimestamp?: number;
+			messageText?: string;
+			inclusive?: boolean;
+		},
+	): Promise<{ ok: boolean; reason?: string }> {
+		const res = revertClaudeSessionJsonl(sessionId, this.cwd, {
+			userTurnIndex: options.userTurnIndex,
+			messageText: options.messageText,
+			inclusive: options.inclusive,
+		});
+		if (!res.ok) {
+			return { ok: false, reason: res.reason };
+		}
+		this.activeSessionId = sessionId;
+		return { ok: true };
 	}
 
 	getActiveSessionId(): string | null {
@@ -421,11 +446,12 @@ export class ClaudeCodeDriver extends BaseAgentDriver {
 			}
 			const userMessage = this.buildUserMessage(prompt, attachments);
 			const launch = resolveEngineCliLaunch("claude", { executablePath: this.executablePath, cwd: this.cwd });
+			const bili = await buildClaudeBillionContextEnv(this.buildSpawnEnv(isOfficial, targetProvider));
 			const spawned = spawnChildPiped({
 				cmd: launch.file,
 				args: [...launch.args, ...args],
 				cwd: this.cwd,
-				env: this.buildSpawnEnv(isOfficial, targetProvider),
+				env: bili.env,
 			});
 			proc = spawned.child;
 			this.activeStop = spawned.stop;
@@ -763,7 +789,7 @@ export class ClaudeCodeDriver extends BaseAgentDriver {
 		}
 	}
 
-	async listModels(): Promise<Array<{ id: string; name: string }>> {
+	async listModels(): Promise<Array<{ id: string; name: string; credits?: string }>> {
 		const official = [...CLAUDE_CODE_MODELS];
 		if (!this.agentDir) return official;
 
@@ -776,6 +802,7 @@ export class ClaudeCodeDriver extends BaseAgentDriver {
 		const customRows = custom.map((c) => ({
 			id: `${c.providerId}/${c.modelId}`,
 			name: c.name,
+			...(c.credits ? { credits: c.credits } : {}),
 		}));
 
 		return [...official, ...customRows];

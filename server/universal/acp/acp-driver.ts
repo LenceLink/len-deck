@@ -792,6 +792,11 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		await this.stopRun(this.active);
 	}
 
+	/** 供子类在修改底层磁盘会话状态后重置常驻子进程，确保下次请求重新 load 会话。 */
+	protected async resetPersistent(): Promise<void> {
+		await this.stopPersistent();
+	}
+
 	async dispose(): Promise<void> {
 		this.disposed = true;
 		await this.abort();

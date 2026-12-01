@@ -12,6 +12,7 @@ import {
 } from "../acp/index.js";
 import { ClaudeCodeDriver, normalizeClaudeModelId, type ClaudeCodeDriverOptions } from "./claude-code.js";
 import { buildClaudeBillionContextEnv, resolveBiliMcpScript } from "../billion-context-proxy.js";
+import { revertClaudeSessionJsonl } from "./claude-session-jsonl.js";
 
 const CLAUDE_ACP_CANDIDATES = ["claude-agent-acp", "claude-code-acp"] as const;
 const CLAUDE_ACP_INSTALL_PACKAGE = "@agentclientprotocol/claude-agent-acp";
@@ -364,6 +365,29 @@ export class ClaudeAcpDriver extends AcpAgentDriver {
 			...(tokensBefore !== undefined ? { tokensBefore } : {}),
 			...(tokensAfter !== undefined ? { tokensAfter } : {}),
 		};
+	}
+
+	override async revertToTurn(
+		sessionId: string,
+		options: {
+			messageId: string;
+			userTurnIndex: number;
+			messageTimestamp?: number;
+			messageText?: string;
+			inclusive?: boolean;
+		},
+	): Promise<{ ok: boolean; reason?: string }> {
+		const res = revertClaudeSessionJsonl(sessionId, this.cwd, {
+			userTurnIndex: options.userTurnIndex,
+			messageText: options.messageText,
+			inclusive: options.inclusive,
+		});
+		if (!res.ok) {
+			return { ok: false, reason: res.reason };
+		}
+		// 磁盘 .jsonl 已裁剪，重置常驻 ACP 子进程，避免内存中保留旧上下文
+		await this.resetPersistent();
+		return { ok: true };
 	}
 
 	override async dispose(): Promise<void> {

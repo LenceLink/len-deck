@@ -1,0 +1,99 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+	encodeClaudeProjectDir,
+	findClaudeSessionJsonlPath,
+	revertClaudeSessionJsonl,
+} from "../../server/universal/drivers/claude-session-jsonl.js";
+
+describe("claude-session-jsonl", () => {
+	let tempRoot: string;
+	let projectsDir: string;
+	const cwd = "/root/lbrain/.mode-quick";
+	const sessionId = "11111111-2222-3333-4444-555555555555";
+
+	beforeEach(() => {
+		tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), "claude-jsonl-test-"));
+		projectsDir = path.join(tempRoot, "projects");
+		fs.mkdirSync(projectsDir, { recursive: true });
+	});
+
+	afterEach(() => {
+		fs.rmSync(tempRoot, { recursive: true, force: true });
+	});
+
+	function writeSampleSession(dirName = encodeClaudeProjectDir(cwd)): string {
+		const dir = path.join(projectsDir, dirName);
+		fs.mkdirSync(dir, { recursive: true });
+		const filePath = path.join(dir, `${sessionId}.jsonl`);
+		const records = [
+			{ type: "queue-operation", operation: "enqueue" },
+			{ type: "user", isMeta: true, message: { role: "user", content: "meta init" } },
+			{ type: "user", uuid: "u0", message: { role: "user", content: [{ type: "text", text: "第一轮问题" }] } },
+			{ type: "assistant", uuid: "a0", message: { role: "assistant", content: [{ type: "tool_use", id: "t1" }] } },
+			{ type: "user", uuid: "tr0", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] } },
+			{ type: "assistant", uuid: "a0-end", message: { role: "assistant", content: [{ type: "text", text: "第一轮回答" }] } },
+			{ type: "user", uuid: "u1", message: { role: "user", content: [{ type: "text", text: "第二轮问题" }] } },
+			{ type: "assistant", uuid: "a1", message: { role: "assistant", content: [{ type: "text", text: "第二轮回答" }] } },
+			{ type: "last-prompt", lastPrompt: "第二轮问题" },
+		];
+		fs.writeFileSync(filePath, records.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+		return filePath;
+	}
+
+	it("encodes cwd and finds session jsonl with fallback scan", () => {
+		expect(encodeClaudeProjectDir("/root/lbrain/.mode-quick")).toBe("-root-lbrain--mode-quick");
+		const fallbackPath = writeSampleSession("-custom-other-dir");
+		expect(findClaudeSessionJsonlPath(sessionId, cwd, projectsDir)).toBe(fallbackPath);
+	});
+
+	it("truncates before target user turn when inclusive is false (ignoring meta and tool_result)", () => {
+		const filePath = writeSampleSession();
+		const res = revertClaudeSessionJsonl(sessionId, cwd, {
+			userTurnIndex: 1,
+			messageText: "第二轮问题",
+			inclusive: false,
+			projectsDir,
+		});
+		expect(res.ok).toBe(true);
+		expect(res.keptLines).toBe(6);
+		expect(res.removedLines).toBe(3);
+
+		const lines = fs.readFileSync(filePath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+		expect(lines.map((l) => l.uuid)).toEqual([undefined, undefined, "u0", "a0", "tr0", "a0-end"]);
+	});
+
+	it("keeps target user turn and drops subsequent assistant turns when inclusive is true", () => {
+		const filePath = writeSampleSession();
+		const res = revertClaudeSessionJsonl(sessionId, cwd, {
+			userTurnIndex: 1,
+			messageText: "第二轮问题",
+			inclusive: true,
+			projectsDir,
+		});
+		expect(res.ok).toBe(true);
+		expect(res.keptLines).toBe(7);
+
+		const lines = fs.readFileSync(filePath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+		expect(lines[lines.length - 1]?.uuid).toBe("u1");
+	});
+
+	it("fails gracefully on out-of-range turn or missing session file", () => {
+		const filePath = writeSampleSession();
+		const before = fs.readFileSync(filePath, "utf8");
+		const badTurn = revertClaudeSessionJsonl(sessionId, cwd, {
+			userTurnIndex: 5,
+			projectsDir,
+		});
+		expect(badTurn.ok).toBe(false);
+		expect(fs.readFileSync(filePath, "utf8")).toBe(before);
+
+		const missing = revertClaudeSessionJsonl("non-existent-sid", cwd, {
+			userTurnIndex: 0,
+			projectsDir,
+		});
+		expect(missing.ok).toBe(false);
+	});
+});
