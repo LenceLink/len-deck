@@ -1,6 +1,8 @@
+import type { PromptAttachment } from "../../protocol.js";
 import type { AgentCapabilities, DriverModelInfo } from "../driver-base.js";
 import {
 	AcpAgentDriver,
+	buildAcpPromptContent,
 	ensureAcpAdapterLaunch,
 	hasAcpAdapterAvailable,
 	resolveAcpAdapterLaunch,
@@ -223,6 +225,52 @@ export class ClaudeAcpDriver extends AcpAgentDriver {
 
 	override async getSkills(): Promise<Array<{ name: string; description: string; filePath?: string }>> {
 		return this.catalog.getSkills();
+	}
+
+	/**
+	 * 通过 Claude ACP 原生 `_session/steering` 向运行中的会话注入插队消息，失败时由上层降级为排队发送。
+	 */
+	override async steerTurn(
+		sessionId: string,
+		text: string,
+		attachments?: PromptAttachment[],
+	): Promise<{ ok: boolean; reason?: string }> {
+		if (!sessionId) {
+			return { ok: false, reason: "缺少 sessionId" };
+		}
+		const run = this.getActiveAcpRun();
+		if (!run || !run.connection || run.connection.isClosed || run.cancelled) {
+			return { ok: false, reason: "Claude ACP 当前没有运行中的轮次" };
+		}
+		const initMeta = (run.connection.initializeResult as Record<string, any> | undefined)?._meta;
+		if (initMeta?.steering?.supported !== true) {
+			return { ok: false, reason: "Claude ACP 适配器未声明支持 _session/steering" };
+		}
+		try {
+			const prompt = buildAcpPromptContent(text, attachments, { driverLabel: this.name });
+			const res = await run.connection.request<{ outcome?: string; reason?: string }>(
+				"_session/steering",
+				{
+					sessionId,
+					prompt,
+					// 显式指定空闲时返回 promptRequired，由上层决定是否走正常排队/发送，避免适配器隐式开新 turn
+					_meta: { steering: { idleBehavior: "promptRequired" } },
+				},
+				5_000,
+			);
+			if (res?.outcome === "injected" || res?.outcome === "startedNewTurn") {
+				// claude-agent-acp 注入 steer 后不会向客户端下发 user_message_chunk，主动回流以消掉插队气泡并插入正式 user 消息
+				run.sink.onUserMessageChunk?.(text);
+				return { ok: true };
+			}
+			if (res?.outcome === "promptRequired") {
+				return { ok: false, reason: res.reason || "当前会话已空闲" };
+			}
+			return { ok: false, reason: res?.reason || "_session/steering 未接受插队" };
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err);
+			return { ok: false, reason: msg };
+		}
 	}
 
 	override async dispose(): Promise<void> {

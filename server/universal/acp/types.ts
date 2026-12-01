@@ -77,6 +77,7 @@ export interface AcpInitializeResult {
 	agentCapabilities?: AcpAgentCapabilities;
 	agentInfo?: { name?: string; title?: string; version?: string } | null;
 	authMethods?: unknown[];
+	_meta?: Record<string, any>;
 }
 
 export interface AcpKeyValue {

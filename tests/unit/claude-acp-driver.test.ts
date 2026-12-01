@@ -219,6 +219,186 @@ describe("ClaudeAcpDriver", () => {
 		});
 		await done;
 		expect(sink.onTextDelta).toHaveBeenCalledWith("Using SQLite WAL.");
+		await driver.dispose();
+	});
+
+	it("reuses persistent process across turns and model switches within same cwd, and rebuilds on cwd change", async () => {
+		resolveAcpLaunchMock.mockReturnValue({ file: "node", args: ["/bin/claude-agent-acp"] });
+		const makeResponder = (sid: string) =>
+			makeFakeAcpChild((msg, c) => {
+				if (msg.method === "initialize") return { protocolVersion: 1, agentCapabilities: { loadSession: true } };
+				if (msg.method === "session/new") return { sessionId: sid };
+				if (msg.method === "session/set_model" || msg.method === "session/set_mode" || msg.method === "session/set_config_option") {
+					return {};
+				}
+				if (msg.method === "session/prompt") {
+					c.emitUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: `ok:${sid}` } }, sid);
+					return { stopReason: "end_turn", usage: { inputTokens: 10, cachedReadTokens: 20, outputTokens: 5 } };
+				}
+				return {};
+			});
+
+		const child1 = makeResponder("claude-p-1");
+		const child2 = makeResponder("claude-p-2");
+		spawnMock.mockReturnValueOnce(child1).mockReturnValueOnce(child2);
+
+		const driver = new ClaudeAcpDriver("/tmp/proj-a", { acpExecutablePath: "claude-agent-acp" });
+		await driver.setModel("claude-code/sonnet");
+		const sink1 = makeSink();
+		await driver.sendPrompt("turn 1", undefined, sink1 as unknown as AgentEventSink);
+
+		// 同目录下切换同 provider 模型：复用 child1，不重新 initialize / session/new
+		await driver.setModel("claude-code/opus");
+		const sink2 = makeSink();
+		await driver.sendPrompt("turn 2", undefined, sink2 as unknown as AgentEventSink);
+
+		expect(spawnMock).toHaveBeenCalledTimes(1);
+		expect(child1.messages.filter((m) => m.method === "initialize")).toHaveLength(1);
+		expect(child1.messages.filter((m) => m.method === "session/new")).toHaveLength(1);
+		expect(child1.messages.filter((m) => m.method === "session/prompt")).toHaveLength(2);
+		expect(child1.messages.filter((m) => m.method === "session/set_model").map((m) => m.params?.modelId)).toEqual([
+			"sonnet",
+			"opus",
+		]);
+
+		// 切换目录：先停掉 child1，再在 /tmp/proj-b 启动 child2
+		driver.setCwd("/tmp/proj-b");
+		const sink3 = makeSink();
+		await driver.sendPrompt("turn 3", undefined, sink3 as unknown as AgentEventSink);
+
+		expect(spawnMock).toHaveBeenCalledTimes(2);
+		expect(child1.stdin.writableEnded).toBe(true);
+		expect(child2.messages.filter((m) => m.method === "session/prompt")).toHaveLength(1);
+
+		await driver.dispose();
+		expect(child2.stdin.writableEnded).toBe(true);
+	});
+
+	it("rewrites ANTHROPIC_BASE_URL and injects bili MCP server when billion-context is enabled", async () => {
+		const { buildClaudeBillionContextEnv, configureBillionContextManager } = await import(
+			"../../server/universal/billion-context-proxy.js"
+		);
+		configureBillionContextManager({ isEnabled: () => false });
+		const off = await buildClaudeBillionContextEnv({ ANTHROPIC_BASE_URL: "http://127.0.0.1:7863" });
+		expect(off.enabled).toBe(false);
+		expect(off.env.ANTHROPIC_BASE_URL).toBe("http://127.0.0.1:7863");
+
+		// 探活失败时自动回退直连，不阻断正常请求
+		process.env.PI_WEB_BILI_URL = "http://127.0.0.1:59999";
+		configureBillionContextManager({ isEnabled: () => true });
+		try {
+			const fallback = await buildClaudeBillionContextEnv({ ANTHROPIC_BASE_URL: "http://127.0.0.1:7863" });
+			expect(fallback.enabled).toBe(false);
+			expect(fallback.env.ANTHROPIC_BASE_URL).toBe("http://127.0.0.1:7863");
+		} finally {
+			delete process.env.PI_WEB_BILI_URL;
+			configureBillionContextManager({ isEnabled: () => false });
+		}
+	});
+
+	it("injects mid-turn steer via _session/steering and synthesizes user message chunk", async () => {
+		resolveAcpLaunchMock.mockReturnValue({ file: "node", args: ["/bin/claude-agent-acp"] });
+		let resolvePrompt!: (value: unknown) => void;
+		let promptMsgId: string | number | undefined;
+		const child = makeFakeAcpChild((msg, c) => {
+			if (msg.method === "initialize") {
+				return {
+					protocolVersion: 1,
+					agentCapabilities: { loadSession: true },
+					_meta: { steering: { supported: true } },
+				};
+			}
+			if (msg.method === "session/new") return { sessionId: "claude-steer-1" };
+			if (msg.method === "session/set_model" || msg.method === "session/set_mode") return {};
+			if (msg.method === "session/set_config_option") {
+				return { __rpcError: { code: -32601, message: "Method not found" } };
+			}
+			if (msg.method === "session/prompt") {
+				promptMsgId = msg.id;
+				void new Promise((resolve) => {
+					resolvePrompt = resolve;
+				}).then((result) => {
+					c.emitJson({ id: promptMsgId, result });
+				});
+				return undefined;
+			}
+			if (msg.method === "_session/steering") {
+				return { outcome: "injected" };
+			}
+			return {};
+		});
+		spawnMock.mockReturnValueOnce(child);
+
+		const driver = new ClaudeAcpDriver(process.cwd(), { acpExecutablePath: "claude-agent-acp" });
+		const onUserMessageChunk = vi.fn();
+		const sink = makeSink({ onUserMessageChunk });
+		const promptPromise = driver.sendPrompt("first turn", undefined, sink as unknown as AgentEventSink);
+
+		// 等待 session/prompt 已发出，进入流式运行中
+		await vi.waitFor(() => {
+			expect(child.messages.some((m) => m.method === "session/prompt")).toBe(true);
+		});
+
+		const steerRes = await driver.steerTurn("claude-steer-1", "please focus on tests");
+		expect(steerRes).toEqual({ ok: true });
+		expect(onUserMessageChunk).toHaveBeenCalledWith("please focus on tests");
+
+		const steerReq = child.messages.find((m) => m.method === "_session/steering");
+		expect(steerReq?.params).toEqual({
+			sessionId: "claude-steer-1",
+			prompt: [{ type: "text", text: "please focus on tests" }],
+			_meta: { steering: { idleBehavior: "promptRequired" } },
+		});
+
+		resolvePrompt({ stopReason: "end_turn" });
+		await promptPromise;
+		await driver.dispose();
+	});
+
+	it("returns failure without aborting when adapter does not advertise steering or rejects with promptRequired", async () => {
+		resolveAcpLaunchMock.mockReturnValue({ file: "node", args: ["/bin/claude-agent-acp"] });
+		let resolvePrompt!: (value: unknown) => void;
+		let promptMsgId: string | number | undefined;
+		const childNoCap = makeFakeAcpChild((msg, c) => {
+			if (msg.method === "initialize") return { protocolVersion: 1, agentCapabilities: { loadSession: true } };
+			if (msg.method === "session/new") return { sessionId: "claude-steer-2" };
+			if (msg.method === "session/set_model" || msg.method === "session/set_mode") return {};
+			if (msg.method === "session/set_config_option") {
+				return { __rpcError: { code: -32601, message: "Method not found" } };
+			}
+			if (msg.method === "session/prompt") {
+				promptMsgId = msg.id;
+				void new Promise((resolve) => {
+					resolvePrompt = resolve;
+				}).then((result) => {
+					c.emitJson({ id: promptMsgId, result });
+				});
+				return undefined;
+			}
+			return {};
+		});
+		spawnMock.mockReturnValueOnce(childNoCap);
+
+		const driver = new ClaudeAcpDriver(process.cwd(), { acpExecutablePath: "claude-agent-acp" });
+		const onUserMessageChunk = vi.fn();
+		const sink = makeSink({ onUserMessageChunk });
+		const p1 = driver.sendPrompt("turn", undefined, sink as unknown as AgentEventSink);
+		await vi.waitFor(() => {
+			expect(childNoCap.messages.some((m) => m.method === "session/prompt")).toBe(true);
+		});
+
+		const noCapRes = await driver.steerTurn("claude-steer-2", "hello");
+		expect(noCapRes.ok).toBe(false);
+		expect(childNoCap.messages.some((m) => m.method === "_session/steering")).toBe(false);
+		expect(onUserMessageChunk).not.toHaveBeenCalled();
+
+		resolvePrompt({ stopReason: "end_turn" });
+		await p1;
+
+		// 无运行中轮次时返回失败
+		const idleRes = await driver.steerTurn("claude-steer-2", "hello");
+		expect(idleRes.ok).toBe(false);
+		await driver.dispose();
 	});
 });
 

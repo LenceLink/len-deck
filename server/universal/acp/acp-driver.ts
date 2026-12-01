@@ -55,6 +55,7 @@ interface PendingApprovalEntry {
 interface ActiveAcpRun {
 	connection: AcpConnection;
 	sessionId: string;
+	sink: AgentEventSink;
 	done: Promise<void>;
 	cancelled: boolean;
 	stopped?: Promise<void>;
@@ -320,6 +321,11 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		return this.sessionId;
 	}
 
+	/** 返回当前正在运行的 ACP 连接与事件回调（供子类实现原生中途插队等扩展能力）。 */
+	protected getActiveAcpRun(): { connection: AcpConnection; sessionId: string; sink: AgentEventSink; cancelled: boolean } | undefined {
+		return this.active;
+	}
+
 	override setSystemPromptAppendix(appendix: string): void {
 		this.systemPromptAppendix = appendix.trim();
 	}
@@ -394,6 +400,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		const run: ActiveAcpRun = {
 			connection: undefined as unknown as AcpConnection,
 			sessionId: this.sessionId,
+			sink,
 			cancelled: false,
 			pendingApprovals: new Map(),
 			done: new Promise<void>((resolve) => {
