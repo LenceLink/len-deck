@@ -20,6 +20,8 @@ export class UniversalSessionStore {
 	 * 同步反复 JSON.parse 数十 MB 的历史文件阻塞主线程；读取返回浅拷贝防止外部原地修改污染缓存。
 	 */
 	private readonly fileCache = new Map<string, { mtimeMs: number; size: number; conv: UniversalConversation }>();
+	/** 已检查过遗留目录的工作区 hash，避免每次 loadConversation / listConversations 重复扫盘 */
+	private readonly legacyCheckedHashes = new Set<string>();
 
 	constructor(
 		dataDir: string,
@@ -159,15 +161,26 @@ export class UniversalSessionStore {
 		});
 	}
 
-	private enqueueWrite(file: string, data: unknown): Promise<void> {
+	private enqueueWrite(file: string, data: UniversalConversation): Promise<void> {
+		// 入队瞬间冻结 messages 浅拷贝，避免异步落盘期间外部原地 push 污染写后缓存
+		const snapshot: UniversalConversation = { ...data, messages: data.messages.slice() };
 		this.fileCache.delete(file);
 		const previous = this.writeChains.get(file) ?? Promise.resolve();
 		// 前一笔失败不阻断后一笔：一次 EPERM 不能让这份会话从此再也写不进去。
 		const next = previous
 			.catch(() => {})
-			.then(() => writeJsonAtomic(file, data))
-			.finally(() => {
+			.then(async () => {
+				await writeJsonAtomic(file, snapshot);
+				try {
+					const st = statSync(file);
+					this.fileCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, conv: snapshot });
+				} catch {
+					this.fileCache.delete(file);
+				}
+			})
+			.catch((err) => {
 				this.fileCache.delete(file);
+				throw err;
 			});
 		const tail = next.catch(() => {});
 		this.writeChains.set(file, tail);
@@ -190,6 +203,8 @@ export class UniversalSessionStore {
 
 	private importLegacy(cwd: string): void {
 		const hash = createHash("sha256").update(normalizePathKey(cwd)).digest("hex").slice(0, 16);
+		if (this.legacyCheckedHashes.has(hash)) return;
+		this.legacyCheckedHashes.add(hash);
 		const legacyDir = join(this.baseDir, "..", hash);
 		if (!existsSync(legacyDir)) return;
 		for (const file of readdirSync(legacyDir)) {
