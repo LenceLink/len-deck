@@ -115,6 +115,7 @@ import {
 } from "../chat-width-settings";
 import { usePresentAutoOpen, savePresentAutoOpen } from "../present-settings";
 import { useSingleTildeStrikethrough, saveSingleTildeStrikethrough } from "../markdown-settings";
+import { findMatchingSettingItem, getTabSearchItems } from "../settings-search-index";
 import { useQuietMode, saveQuietModeSettings } from "../quiet-mode";
 import { useProjectClickSwitch, saveProjectClickSwitch } from "../project-click-settings";
 import { useProjectOrderManual, saveProjectOrderManual } from "../project-order-settings";
@@ -645,8 +646,28 @@ function LoadedSettingsModal({
 	// 派生给已有市场段复用：子页 installed 时沿用 "installed"，市场子页才是官方/社区分区。
 	const pluginSub: "official" | "community" | "installed" = pluginTab === "installed" ? "installed" : marketOrigin;
 	const bodyRef = useRef<HTMLDivElement>(null);
+	const pendingScrollTitleRef = useRef<string | null>(null);
 	useEffect(() => {
-		bodyRef.current?.scrollTo({ top: 0 });
+		const targetTitle = pendingScrollTitleRef.current;
+		if (!targetTitle) {
+			bodyRef.current?.scrollTo({ top: 0 });
+			return;
+		}
+		pendingScrollTitleRef.current = null;
+		const raf = requestAnimationFrame(() => {
+			const container = bodyRef.current;
+			if (!container) return;
+			const needle = targetTitle.toLowerCase();
+			const candidates = container.querySelectorAll<HTMLElement>(".set-row, .set-field, .set-section-title, .set-field-label");
+			for (const el of candidates) {
+				if ((el.textContent ?? "").toLowerCase().includes(needle)) {
+					el.scrollIntoView({ behavior: "smooth", block: "center" });
+					return;
+				}
+			}
+			container.scrollTo({ top: 0 });
+		});
+		return () => cancelAnimationFrame(raf);
 	}, [tab]);
 	const railRef = useRef<HTMLElement>(null);
 	// 拉取随手问可用模型列表，供「思考过程翻译模型」下拉选择复用
@@ -1351,16 +1372,22 @@ function LoadedSettingsModal({
 
 	const GROUP_KEYS: Array<"core" | "tools" | "ui" | "advanced"> = ["core", "tools", "ui", "advanced"];
 
-	const filteredTabs = useMemo(() => {
+	const tabSearchItems = useMemo(() => getTabSearchItems(t, isZhLocale(locale)), [t, locale]);
+
+	const { filteredTabs, matchedItemByTab } = useMemo(() => {
 		const q = tabSearchQuery.trim().toLowerCase();
-		if (!q) return tabs;
-		return tabs.filter((t) => {
-			if (t.label.toLowerCase().includes(q) || t.id.toLowerCase().includes(q)) return true;
-			const kw = tabKeywords[t.id];
+		if (!q) return { filteredTabs: tabs, matchedItemByTab: {} as Record<string, string> };
+		const matchedMap: Record<string, string> = {};
+		const list = tabs.filter((tb) => {
+			const itemHit = findMatchingSettingItem(tabSearchItems[tb.id] ?? [], q);
+			if (itemHit) matchedMap[tb.id] = itemHit;
+			if (tb.label.toLowerCase().includes(q) || tb.id.toLowerCase().includes(q)) return true;
+			const kw = tabKeywords[tb.id];
 			if (kw && kw.some((k) => k.toLowerCase().includes(q) || q.includes(k.toLowerCase()))) return true;
-			return false;
+			return Boolean(itemHit);
 		});
-	}, [tabs, tabKeywords, tabSearchQuery]);
+		return { filteredTabs: list, matchedItemByTab: matchedMap };
+	}, [tabs, tabKeywords, tabSearchItems, tabSearchQuery]);
 
 	useEffect(() => {
 		if (!tabSearchQuery.trim()) return;
@@ -1386,10 +1413,14 @@ function LoadedSettingsModal({
 			tabs: group.tabs.map(mobileTabOf),
 		}),
 	);
-	const mobileResults = filteredTabs.map((tb) => ({
-		...mobileTabOf(tb),
-		group: GROUP_LABELS[(TAB_GROUPS[tb.id] ?? "ui") as keyof typeof GROUP_LABELS] ?? "",
-	}));
+	const mobileResults = filteredTabs.map((tb) => {
+		const groupLabel = GROUP_LABELS[(TAB_GROUPS[tb.id] ?? "ui") as keyof typeof GROUP_LABELS] ?? "";
+		const hitItem = matchedItemByTab[tb.id];
+		return {
+			...mobileTabOf(tb),
+			group: hitItem ? (groupLabel ? `${groupLabel} · ${hitItem}` : hitItem) : groupLabel,
+		};
+	});
 	const showMobileHome = narrow && mobileHome;
 
 	const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -2178,6 +2209,8 @@ function LoadedSettingsModal({
 
 	const handleTabChange = (nextTab: SettingsTab) => {
 		flushAllDrafts();
+		const hitItem = tabSearchQuery.trim() ? matchedItemByTab[nextTab] : undefined;
+		pendingScrollTitleRef.current = hitItem ?? null;
 		setTab(nextTab);
 		if (narrow) setMobileHome(false);
 	};
@@ -2292,7 +2325,7 @@ function LoadedSettingsModal({
 										data-tab={tb.id}
 										className={`settings-tab${tab === tb.id ? " active" : ""}`}
 										aria-current={tab === tb.id ? "true" : undefined}
-										title={tb.hint ?? tb.label}
+										title={matchedItemByTab[tb.id] ? `${tb.label} · ${matchedItemByTab[tb.id]}` : (tb.hint ?? tb.label)}
 										onClick={() => handleTabChange(tb.id)}
 									>
 										<span className="settings-tab-icon">{tb.icon}</span>
@@ -2318,7 +2351,7 @@ function LoadedSettingsModal({
 												data-tab={tb.id}
 												className={`settings-tab${tab === tb.id ? " active" : ""}`}
 												aria-current={tab === tb.id ? "true" : undefined}
-												title={tb.hint ?? tb.label}
+												title={matchedItemByTab[tb.id] ? `${tb.label} · ${matchedItemByTab[tb.id]}` : (tb.hint ?? tb.label)}
 												onClick={() => handleTabChange(tb.id)}
 											>
 												<span className="settings-tab-icon">{tb.icon}</span>
