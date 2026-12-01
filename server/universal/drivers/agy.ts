@@ -47,7 +47,7 @@ export const AGY_DEFAULT_MODELS: AgyModelOption[] = [
 ];
 
 const AGY_EFFORT_LEVELS = new Set(["low", "medium", "high", "xhigh", "max"]);
-const IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+const IDLE_TIMEOUT_MS = 60 * 60 * 1000;
 
 export interface AgyUsageBucket {
 	id?: string;

@@ -29,7 +29,7 @@ import type { AgentEngineCapabilities } from "../../protocol.js";
  * - session/prompt 结果无 usage 字段，因此 token 统计仅来自 usage_update。
  */
 
-const IDLE_TIMEOUT_MS = 24 * 60 * 60 * 1000;
+const IDLE_TIMEOUT_MS = 60 * 60 * 1000;
 const RPC_TIMEOUT_MS = 30 * 1000;
 const PROMPT_STARTUP_CHECK_MS = 20 * 1000;
 const PROMPT_ACTIVITY_CHECK_MS = 1000;
