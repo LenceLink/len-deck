@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { FiCheck, FiChevronDown, FiDownload } from "react-icons/fi";
+import { FiCheck, FiChevronDown, FiDownload, FiEyeOff } from "react-icons/fi";
 import { ENGINE_CATALOG } from "../../../server/engine-catalog";
 import { appSend, useAppGlobals, useEngineStatuses } from "../app-globals";
 import { useI18n } from "../i18n";
@@ -135,8 +135,9 @@ interface EnginePickerProps {
 }
 
 export function EnginePicker({ direction, align, className, label, caret = false, bar }: EnginePickerProps) {
-	const { engine } = useAppGlobals();
+	const { engine, hiddenEngines = [] } = useAppGlobals();
 	const engines = useEngineStatuses();
+	const hiddenSet = new Set(hiddenEngines);
 	const { t } = useI18n();
 	const panelId = useId();
 	const [open, setOpen] = useState(false);
@@ -231,7 +232,7 @@ export function EnginePicker({ direction, align, className, label, caret = false
 						<div className="engine-picker-subtitle">{t("enginePickerDesc")}</div>
 
 						<div className="engine-picker-list" role="menu">
-					{SUPPORTED_ENGINES.map((item) => {
+					{SUPPORTED_ENGINES.filter((item) => !hiddenSet.has(item.id)).map((item) => {
 						const isSelected = item.id === engine;
 						const status = engines.find((e) => e.id === item.id);
 						const isInstalled = item.id === "pi" || (status ? status.installed : false);
@@ -327,6 +328,22 @@ export function EnginePicker({ direction, align, className, label, caret = false
 										)
 									)}
 									{isSelected && <FiCheck className="engine-picker-check" />}
+									{!isSelected && (
+										<button
+											type="button"
+											className="engine-picker-hide-btn"
+											data-testid={`engine-picker-hide-${item.id}`}
+											title={t("engineHideTip")}
+											aria-label={t("engineHideTip")}
+											onClick={(e) => {
+												e.stopPropagation();
+												const next = [...hiddenSet, item.id];
+												appSend({ type: "set_settings", hiddenEngines: next });
+											}}
+										>
+											<FiEyeOff />
+										</button>
+									)}
 								</div>
 							</div>
 						);

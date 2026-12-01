@@ -19,8 +19,9 @@ export const PRESET_EXCLUDED_KEYS = [
 	// 「让 AI 起草」的一次性调用参数：跟随手问同类，是视图级偏好，不进预设分享。
 	"botDraftModel",
 	"botDraftThinking",
-	// 归档会话 id 列表属于本地数据状态，不随预设分享
+	// 归档会话与隐藏引擎列表属于本地界面状态，不随预设分享
 	"archivedSessions",
+	"hiddenEngines",
 ] as const;
 export type PresetExcludedKey = (typeof PRESET_EXCLUDED_KEYS)[number];
 

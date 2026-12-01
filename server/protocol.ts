@@ -1783,6 +1783,7 @@ export type ClientMessage =
 			showForkedParentSessions?: boolean;
 			retainFinishedConversations?: boolean;
 			archivedSessions?: string[];
+			hiddenEngines?: string[];
 			openRecentSessionOnProjectSwitch?: boolean;
 			skillsFullText?: string[];
 			skillsCatalogMaxDesc?: number;
@@ -3353,6 +3354,7 @@ export interface UiSettingsState {
 	showForkedParentSessions: boolean;
 	retainFinishedConversations: boolean;
 	archivedSessions?: string[];
+	hiddenEngines?: string[];
 	openRecentSessionOnProjectSwitch: boolean;
 	skillsFullText: string[];
 	skillsCatalogMaxDesc: number;

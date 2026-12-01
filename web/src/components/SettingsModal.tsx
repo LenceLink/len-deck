@@ -17,6 +17,7 @@ import {
 	FiEdit3,
 	FiExternalLink,
 	FiEye,
+	FiEyeOff,
 	FiFileText,
 	FiFolder,
 	FiGitBranch,
@@ -502,6 +503,7 @@ interface SettingsPatch extends QuickAskPatch, BotDraftPatch {
 	disabledSkills?: string[];
 	disabledExtensions?: string[];
 	disabledPlugins?: string[];
+	hiddenEngines?: string[];
 	uiLayout?: UiLayoutPrefs;
 	disabledAgentTools?: string[];
 	toolOnDemandTools?: string[];
@@ -643,6 +645,7 @@ function LoadedSettingsModal({
 		wasNarrow.current = narrow;
 	}, [narrow]);
 	const [pluginTab, setPluginTab] = useState<"installed" | "market">("installed");
+	const [showHiddenEngines, setShowHiddenEngines] = useState(false);
 	const [marketOrigin, setMarketOrigin] = useState<"official" | "community">("official");
 	// 派生给已有市场段复用：子页 installed 时沿用 "installed"，市场子页才是官方/社区分区。
 	const pluginSub: "official" | "community" | "installed" = pluginTab === "installed" ? "installed" : marketOrigin;
@@ -2381,14 +2384,35 @@ function LoadedSettingsModal({
 					<div className="modal-body" ref={bodyRef}>
 						{tab === "models" && (
 							<div className="set-section">
+								{(() => {
+									const hiddenEngineList = settings.hiddenEngines ?? [];
+									const hiddenEngineSet = new Set(hiddenEngineList);
+									const hiddenCount = SUPPORTED_ENGINES.filter((item) => hiddenEngineSet.has(item.id)).length;
+									const visibleEngines = showHiddenEngines
+										? SUPPORTED_ENGINES
+										: SUPPORTED_ENGINES.filter((item) => !hiddenEngineSet.has(item.id));
+									return (
+										<>
 								<div className="set-section-title">
 									<FiAperture className="set-section-icon" />
 									{t("settingsEngineSection")}
 									<HintTip text={t("settingsEngineHint")} />
+									{hiddenCount > 0 && (
+										<button
+											type="button"
+											data-testid="settings-toggle-hidden-engines"
+											className={`set-engine-hidden-toggle${showHiddenEngines ? " active" : ""}`}
+											onClick={() => setShowHiddenEngines((v) => !v)}
+										>
+											{showHiddenEngines ? <FiEyeOff /> : <FiEye />}
+											<span>{t("engineShowHidden", { count: hiddenCount })}</span>
+										</button>
+									)}
 								</div>
 								<div className="set-mode-row" role="radiogroup" aria-label={t("settingsEngineSection")}>
-									{SUPPORTED_ENGINES.map((item) => {
+									{visibleEngines.map((item) => {
 										const isSelected = item.id === engine;
+										const isHidden = hiddenEngineSet.has(item.id);
 										const status = engines.find((e) => e.id === item.id);
 										const isInstalled = item.id === "pi" || (status ? status.installed : false);
 										const isUpdating = Boolean(status?.updating);
@@ -2396,6 +2420,17 @@ function LoadedSettingsModal({
 										const hasUpdate = Boolean(isInstalled && status?.hasUpdate && status?.latestVersion);
 										const showUpdate = hasUpdate || isUpdating;
 										const canUninstall = item.id !== "pi" && isInstalled;
+
+										const handleToggleHide = (e: React.MouseEvent) => {
+											e.stopPropagation();
+											if (isHidden) {
+												const next = hiddenEngineList.filter((id) => id !== item.id);
+												setPartial({ hiddenEngines: next });
+											} else if (!isSelected) {
+												const next = [...new Set([...hiddenEngineList, item.id])];
+												setPartial({ hiddenEngines: next });
+											}
+										};
 
 										const handleInstall = (e: React.MouseEvent) => {
 											e.stopPropagation();
@@ -2430,7 +2465,7 @@ function LoadedSettingsModal({
 												aria-checked={isSelected}
 												data-testid={`engine-switch-${item.id}`}
 												title={!isInstalled ? t("engineInstallTip") : undefined}
-												className={`set-mode-btn${isSelected ? " active" : ""}${!isInstalled ? " uninstalled" : ""}`}
+												className={`set-mode-btn${isSelected ? " active" : ""}${!isInstalled ? " uninstalled" : ""}${isHidden ? " hidden-engine" : ""}`}
 												onClick={() => {
 													if (!isInstalled) {
 														if (item.installCommand) {
@@ -2443,9 +2478,9 @@ function LoadedSettingsModal({
 											>
 												<div
 													className="set-mode-title"
-													style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 6 }}
+													style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}
 												>
-													<div style={{ display: "inline-flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+													<div style={{ display: "inline-flex", alignItems: "center", flexWrap: "wrap", gap: 6, minWidth: 0 }}>
 														{t(item.titleKey) !== item.badge ? (
 															<>
 																<span>{t(item.titleKey)}</span>
@@ -2467,8 +2502,13 @@ function LoadedSettingsModal({
 																{t("engineUpdating")}
 															</span>
 														) : null}
+														{isHidden && (
+															<span className="engine-picker-item-tag uninstalled" style={{ marginLeft: 4 }}>
+																{t("engineHiddenTag")}
+															</span>
+														)}
 													</div>
-													<div style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0 }}>
+													<div style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0, marginLeft: "auto" }}>
 														{!isInstalled && item.installCommand && (
 															<button
 																type="button"
@@ -2526,6 +2566,19 @@ function LoadedSettingsModal({
 																</span>
 															</button>
 														)}
+														{(isHidden || !isSelected) && (
+															<button
+																type="button"
+																data-testid={`settings-engine-hide-${item.id}`}
+																className="engine-picker-hide-btn"
+																title={isHidden ? t("engineShowTip") : t("engineHideTip")}
+																aria-label={isHidden ? t("engineShowTip") : t("engineHideTip")}
+																onClick={handleToggleHide}
+															>
+																{isHidden ? <FiEye /> : <FiEyeOff />}
+																<span>{isHidden ? t("engineShow") : t("engineHide")}</span>
+															</button>
+														)}
 													</div>
 												</div>
 												<div className="set-mode-desc">{t(item.descKey)}</div>
@@ -2533,6 +2586,9 @@ function LoadedSettingsModal({
 										);
 									})}
 								</div>
+										</>
+									);
+								})()}
 
 								<div className="set-section-title" style={{ marginTop: 20 }}>
 									<FiCpu className="set-section-icon" />

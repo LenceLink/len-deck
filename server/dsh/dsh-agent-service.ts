@@ -251,6 +251,7 @@ interface DshSettings {
 	showForkedParentSessions: boolean;
 	retainFinishedConversations: boolean;
 	archivedSessions?: string[];
+	hiddenEngines?: string[];
 	openRecentSessionOnProjectSwitch: boolean;
 	disabledPlugins: string[];
 	uiLayout: UiLayoutPrefs;
@@ -318,6 +319,7 @@ const DEFAULT_SETTINGS: DshSettings = {
 	showForkedParentSessions: true,
 	retainFinishedConversations: false,
 	archivedSessions: [],
+	hiddenEngines: [],
 	openRecentSessionOnProjectSwitch: true,
 	disabledPlugins: [],
 	uiLayout: {},
@@ -551,6 +553,9 @@ export class DshClientSession {
 				retainFinishedConversations: savedSettings.retainFinishedConversations ?? false,
 				archivedSessions: Array.isArray(savedSettings.archivedSessions)
 					? [...new Set(savedSettings.archivedSessions.filter((x) => typeof x === "string" && x.trim()))]
+					: [],
+				hiddenEngines: Array.isArray(savedSettings.hiddenEngines)
+					? [...new Set(savedSettings.hiddenEngines.filter((x) => typeof x === "string" && x.trim()))]
 					: [],
 				openRecentSessionOnProjectSwitch: savedSettings.openRecentSessionOnProjectSwitch ?? true,
 				disabledPlugins: savedSettings.disabledPlugins ?? [],
@@ -3847,6 +3852,7 @@ export class DshClientSession {
 			showForkedParentSessions: this.settings.showForkedParentSessions ?? true,
 			retainFinishedConversations: this.settings.retainFinishedConversations ?? false,
 			archivedSessions: Array.isArray(this.settings.archivedSessions) ? [...this.settings.archivedSessions] : [],
+			hiddenEngines: Array.isArray(this.settings.hiddenEngines) ? [...this.settings.hiddenEngines] : [],
 			openRecentSessionOnProjectSwitch: this.settings.openRecentSessionOnProjectSwitch ?? true,
 			skillsFullText: [],
 			skillsCatalogMaxDesc: 250,
@@ -3948,6 +3954,7 @@ export class DshClientSession {
 		showForkedParentSessions?: boolean;
 		retainFinishedConversations?: boolean;
 		archivedSessions?: string[];
+	hiddenEngines?: string[];
 		openRecentSessionOnProjectSwitch?: boolean;
 		chatUploadMaxMb?: number;
 		workspaceUploadMaxMb?: number;
@@ -4010,6 +4017,8 @@ export class DshClientSession {
 			this.settings.retainFinishedConversations = Boolean(partial.retainFinishedConversations);
 		if (Array.isArray(partial.archivedSessions))
 			this.settings.archivedSessions = [...new Set(partial.archivedSessions.filter((x) => typeof x === "string" && x.trim()))];
+		if (Array.isArray(partial.hiddenEngines))
+			this.settings.hiddenEngines = [...new Set(partial.hiddenEngines.filter((x) => typeof x === "string" && x.trim()))];
 		if (partial.openRecentSessionOnProjectSwitch !== undefined)
 			this.settings.openRecentSessionOnProjectSwitch = Boolean(partial.openRecentSessionOnProjectSwitch);
 		if (partial.disabledPlugins !== undefined) this.settings.disabledPlugins = partial.disabledPlugins;
@@ -4065,6 +4074,7 @@ export class DshClientSession {
 			showForkedParentSessions: this.settings.showForkedParentSessions ?? true,
 			retainFinishedConversations: this.settings.retainFinishedConversations ?? false,
 			archivedSessions: Array.isArray(this.settings.archivedSessions) ? [...this.settings.archivedSessions] : [],
+			hiddenEngines: Array.isArray(this.settings.hiddenEngines) ? [...this.settings.hiddenEngines] : [],
 			openRecentSessionOnProjectSwitch: this.settings.openRecentSessionOnProjectSwitch ?? true,
 			disabledPlugins: this.settings.disabledPlugins,
 			uiLayout: normalizeUiLayout(this.settings.uiLayout),

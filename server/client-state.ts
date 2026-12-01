@@ -572,6 +572,7 @@ export interface ClientSettings {
 	showForkedParentSessions?: boolean;
 	retainFinishedConversations?: boolean;
 	archivedSessions?: string[];
+	hiddenEngines?: string[];
 	openRecentSessionOnProjectSwitch?: boolean;
 	skillsFullText: string[];
 	skillsCatalogMaxDesc: number;
@@ -790,6 +791,7 @@ export const DEFAULT_DARK_MINIMAL_SETTINGS: ClientSettings = Object.freeze({
 	showForkedParentSessions: true,
 	retainFinishedConversations: false,
 	archivedSessions: [],
+	hiddenEngines: [],
 	openRecentSessionOnProjectSwitch: true,
 	skillsFullText: [],
 	skillsCatalogMaxDesc: 250,
@@ -1627,6 +1629,9 @@ export class ClientStateStore {
 			archivedSessions: Array.isArray(stored?.archivedSessions)
 				? [...new Set(stored.archivedSessions.filter((x) => typeof x === "string" && x.trim()))]
 				: [],
+			hiddenEngines: Array.isArray(stored?.hiddenEngines)
+				? [...new Set(stored.hiddenEngines.filter((x) => typeof x === "string" && x.trim()))]
+				: [],
 			openRecentSessionOnProjectSwitch:
 				stored?.openRecentSessionOnProjectSwitch ?? DEFAULT_CLIENT_SETTINGS.openRecentSessionOnProjectSwitch,
 			skillsFullText: normalizeSkillList(stored?.skillsFullText),
@@ -1755,6 +1760,9 @@ export class ClientStateStore {
 			archivedSessions: Array.isArray(settings.archivedSessions)
 				? [...new Set(settings.archivedSessions.filter((x) => typeof x === "string" && x.trim()))]
 				: (Array.isArray(cur.archivedSessions) ? [...cur.archivedSessions] : []),
+			hiddenEngines: Array.isArray(settings.hiddenEngines)
+				? [...new Set(settings.hiddenEngines.filter((x) => typeof x === "string" && x.trim()))]
+				: (Array.isArray(cur.hiddenEngines) ? [...cur.hiddenEngines] : []),
 			openRecentSessionOnProjectSwitch:
 				settings.openRecentSessionOnProjectSwitch ?? cur.openRecentSessionOnProjectSwitch ?? true,
 			skillsFullText: normalizeSkillList(settings.skillsFullText ?? cur.skillsFullText),

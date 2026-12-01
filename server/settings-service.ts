@@ -560,6 +560,7 @@ export class SettingsService {
 				showForkedParentSessions: this.settings.showForkedParentSessions ?? true,
 				retainFinishedConversations: this.settings.retainFinishedConversations ?? false,
 				archivedSessions: Array.isArray(this.settings.archivedSessions) ? [...this.settings.archivedSessions] : [],
+				hiddenEngines: Array.isArray(this.settings.hiddenEngines) ? [...this.settings.hiddenEngines] : [],
 				openRecentSessionOnProjectSwitch: this.settings.openRecentSessionOnProjectSwitch ?? true,
 				chatUploadMaxMb: this.settings.chatUploadMaxMb ?? 20,
 				workspaceUploadMaxMb: this.settings.workspaceUploadMaxMb ?? 100,
@@ -713,6 +714,7 @@ export class SettingsService {
 		showForkedParentSessions?: boolean;
 		retainFinishedConversations?: boolean;
 		archivedSessions?: string[];
+		hiddenEngines?: string[];
 		openRecentSessionOnProjectSwitch?: boolean;
 		devNoCache?: boolean;
 		autoReload?: boolean;
@@ -937,6 +939,9 @@ export class SettingsService {
 		}
 		if (Array.isArray(partial.archivedSessions)) {
 			next.archivedSessions = [...new Set(partial.archivedSessions.filter((x) => typeof x === "string" && x.trim()))];
+		}
+		if (Array.isArray(partial.hiddenEngines)) {
+			next.hiddenEngines = [...new Set(partial.hiddenEngines.filter((x) => typeof x === "string" && x.trim()))];
 		}
 		if (partial.openRecentSessionOnProjectSwitch !== undefined) {
 			next.openRecentSessionOnProjectSwitch = Boolean(partial.openRecentSessionOnProjectSwitch);

@@ -40,6 +40,7 @@ export interface AppGlobals {
 	folderUploadMaxMb: number;
 	engineCapabilities: AgentEngineCapabilities;
 	engines?: EngineStatus[];
+	hiddenEngines?: string[];
 }
 
 export const DEFAULT_APP_GLOBALS: AppGlobals = {
@@ -55,6 +56,7 @@ export const DEFAULT_APP_GLOBALS: AppGlobals = {
 	workspaceUploadMaxMb: 100,
 	folderUploadMaxMb: 32,
 	engineCapabilities: DEFAULT_ENGINE_CAPABILITIES,
+	hiddenEngines: [],
 };
 
 let cached: AppGlobals = DEFAULT_APP_GLOBALS;
@@ -100,6 +102,7 @@ function same(a: AppGlobals, b: AppGlobals): boolean {
 		sameArray(a.tabs, b.tabs) &&
 		sameShallow(a.engineCapabilities, b.engineCapabilities) &&
 		sameEngines(a.engines, b.engines) &&
+		sameArray(a.hiddenEngines, b.hiddenEngines) &&
 		sameShallow(a.service, b.service)
 	);
 }

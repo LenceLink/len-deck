@@ -961,6 +961,7 @@ export function handleSettingsMessage(
 				showForkedParentSessions: (msg as { showForkedParentSessions?: boolean }).showForkedParentSessions,
 				retainFinishedConversations: msg.retainFinishedConversations,
 				archivedSessions: msg.archivedSessions,
+				hiddenEngines: msg.hiddenEngines,
 				openRecentSessionOnProjectSwitch: msg.openRecentSessionOnProjectSwitch,
 				devNoCache: (msg as { devNoCache?: boolean }).devNoCache,
 				autoReload: (msg as { autoReload?: boolean }).autoReload,
