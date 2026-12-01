@@ -102,6 +102,8 @@ export interface AgentEventSink {
 
 	onToolStart(callId: string, toolName: string, args: Record<string, unknown>): void;
 
+	onToolArgsUpdate?(callId: string, args: Record<string, unknown>, toolName?: string): void;
+
 	onToolUpdate?(callId: string, outputDelta: string): void;
 
 	onToolEnd(callId: string, result: { output?: string; error?: string }): void;

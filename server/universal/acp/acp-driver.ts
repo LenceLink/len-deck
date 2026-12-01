@@ -100,6 +100,17 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	protected disposed = false;
 
 	private active?: ActiveAcpRun;
+	private persistent?: {
+		connection: AcpConnection;
+		initResult: AcpInitializeResult;
+		cwd: string;
+		launchKey: string;
+		mcpKey: string;
+		loadedSessionId: string;
+		idleTimer: ReturnType<typeof setTimeout> | null;
+		onUpdate: (notification: { method: string; params: Record<string, any> }) => void;
+		onRequest: (request: AcpServerRequest) => Promise<unknown>;
+	};
 	private nativeSlashCommands: AcpAvailableCommand[] = [];
 	private slashCommandsChanged = false;
 	private approvalSeq = 0;
@@ -130,6 +141,16 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	/** 适配器上报的 `usage.inputTokens` 是否已排除 `cachedReadTokens`（如 Anthropic / claude-agent-acp）。 */
 	protected get inputTokensExcludeCached(): boolean {
 		return false;
+	}
+
+	/** 空闲保活毫秒数（>0 时启用常驻子进程复用，超时自动关闭；0 表示每轮结束即销毁）。 */
+	protected get keepAliveIdleMs(): number {
+		return 0;
+	}
+
+	/** 生成用于判断常驻子进程能否复用的启动签名（cwd/env/args 变更时需重建进程）。 */
+	protected getLaunchReuseKey(launch: AcpLaunchSpec): string {
+		return JSON.stringify({ file: launch.file, args: launch.args, env: launch.env ?? null });
 	}
 
 	/** Override to customize ACP `initialize` capabilities or client info. */
@@ -334,6 +355,8 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		if (this.disposed) throw new Error(`${this.name} driver disposed`);
 		if (this.active) throw new Error(`${this.name} is already running`);
 
+		this.clearPersistentIdleTimer();
+		const idleMs = this.keepAliveIdleMs;
 		const cwd = this.cwd;
 		const content = buildAcpPromptContent(prompt, attachments, {
 			systemPromptAppendix: this.systemPromptAppendix,
@@ -342,12 +365,23 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		});
 
 		const launch = this.resolveLaunchAsync ? await this.resolveLaunchAsync(cwd) : this.resolveLaunch(cwd);
-		const spawned = spawnChildPiped({
-			cmd: launch.file,
-			args: launch.args,
-			cwd,
-			...(launch.env ? { env: launch.env } : {}),
-		});
+		const mcpServers = this.getMcpServers(cwd);
+		const launchKey = this.getLaunchReuseKey(launch);
+		const mcpKey = JSON.stringify(mcpServers);
+
+		let reusingConnection = false;
+		if (
+			idleMs > 0 &&
+			this.persistent &&
+			this.persistent.connection.isAlive() &&
+			this.persistent.cwd === cwd &&
+			this.persistent.launchKey === launchKey &&
+			this.persistent.mcpKey === mcpKey
+		) {
+			reusingConnection = true;
+		} else if (this.persistent) {
+			await this.stopPersistent();
+		}
 
 		let finish!: () => void;
 		const run: ActiveAcpRun = {
@@ -362,6 +396,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		this.active = run;
 
 		let settled = false;
+		let turnErrored = false;
 		let replaying = false;
 		let promptInFlight = false;
 		let usage: AgentTurnUsage | undefined;
@@ -380,6 +415,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		const finishTurn = (error?: Error) => {
 			if (settled) return;
 			settled = true;
+			if (error) turnErrored = true;
 			if (this.active === run) this.active = undefined;
 			const model = this.getCurrentModel();
 			if (run.cancelled) finish();
@@ -467,84 +503,144 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 			throw new AcpRpcError(`Unsupported ${this.acpLabel} request: ${request.method}`, -32601);
 		};
 
-		const connection = new AcpConnection(
-			spawned.child,
-			spawned,
-			this.acpLabel,
-			({ method, params }) => {
-				if (run.cancelled || settled || method !== "session/update") return;
-				const update = params.update ?? {};
-				const kind = update.sessionUpdate;
-				if (replaying && kind !== "available_commands_update") {
-					this.onCustomUpdate(update, { sessionId: run.sessionId, replaying, sink });
-					return;
+		const onUpdate = ({ method, params }: { method: string; params: Record<string, any> }) => {
+			if (run.cancelled || settled || method !== "session/update") return;
+			const update = params.update ?? {};
+			const kind = update.sessionUpdate;
+			if (replaying && kind !== "available_commands_update") {
+				this.onCustomUpdate(update, { sessionId: run.sessionId, replaying, sink });
+				return;
+			}
+			if (kind === "agent_message_chunk" && typeof update.content?.text === "string") {
+				sink.onTextDelta(update.content.text);
+			} else if (kind === "agent_thought_chunk" && typeof update.content?.text === "string") {
+				sink.onThinkingDelta(update.content.text);
+			} else if (kind === "tool_call") {
+				const id = String(update.toolCallId ?? "");
+				if (id && !startedTools.has(id)) {
+					startedTools.add(id);
+					sink.onToolStart(id, extractAcpToolName(update), extractAcpToolArgs(update));
 				}
-				if (kind === "agent_message_chunk" && typeof update.content?.text === "string") {
-					sink.onTextDelta(update.content.text);
-				} else if (kind === "agent_thought_chunk" && typeof update.content?.text === "string") {
-					sink.onThinkingDelta(update.content.text);
-				} else if (kind === "tool_call") {
-					const id = String(update.toolCallId ?? "");
-					if (id && !startedTools.has(id)) {
-						startedTools.add(id);
-						sink.onToolStart(id, extractAcpToolName(update), extractAcpToolArgs(update));
-					}
-				} else if (kind === "tool_call_update") {
-					const id = String(update.toolCallId ?? "");
-					if (id && !startedTools.has(id)) {
-						startedTools.add(id);
-						sink.onToolStart(id, extractAcpToolName(update), extractAcpToolArgs(update));
-					}
-					if (id && (update.status === "completed" || update.status === "failed") && !endedTools.has(id)) {
-						endedTools.add(id);
-						sink.onToolEnd(id, extractAcpToolOutput(update, this.name));
-					} else if (id && !endedTools.has(id) && typeof sink.onToolUpdate === "function") {
-						const partial = extractAcpToolOutput(update, this.name);
-						if (partial.output) sink.onToolUpdate(id, partial.output);
-					}
-				} else if (kind === "usage_update" && typeof update.size === "number") {
-					contextWindow = update.size;
-				} else if (kind === "available_commands_update" && Array.isArray(update.availableCommands)) {
-					this.nativeSlashCommands = update.availableCommands
-						.filter((command: any) => typeof command?.name === "string" && command.name.trim())
-						.map((command: any) => ({
-							name: String(command.name),
-							...(typeof command.description === "string" ? { description: command.description } : {}),
-							...(command.input && typeof command.input === "object" ? { input: command.input } : {}),
-						}));
-					this.slashCommandsChanged = true;
-				} else {
-					this.onCustomUpdate(update, { sessionId: run.sessionId, replaying, sink });
+			} else if (kind === "tool_call_update") {
+				const id = String(update.toolCallId ?? "");
+				const nextArgs = extractAcpToolArgs(update);
+				const nextName = extractAcpToolName(update);
+				if (id && !startedTools.has(id)) {
+					startedTools.add(id);
+					sink.onToolStart(id, nextName, nextArgs);
+				} else if (id && Object.keys(nextArgs).length > 0 && typeof sink.onToolArgsUpdate === "function") {
+					sink.onToolArgsUpdate(id, nextArgs, nextName);
 				}
-			},
-			handleRequest,
-		);
+				if (id && (update.status === "completed" || update.status === "failed") && !endedTools.has(id)) {
+					endedTools.add(id);
+					sink.onToolEnd(id, extractAcpToolOutput(update, this.name));
+				} else if (id && !endedTools.has(id) && typeof sink.onToolUpdate === "function") {
+					const partial = extractAcpToolOutput(update, this.name);
+					if (partial.output) sink.onToolUpdate(id, partial.output);
+				}
+			} else if (kind === "usage_update" && typeof update.size === "number") {
+				contextWindow = update.size;
+			} else if (kind === "available_commands_update" && Array.isArray(update.availableCommands)) {
+				this.nativeSlashCommands = update.availableCommands
+					.filter((command: any) => typeof command?.name === "string" && command.name.trim())
+					.map((command: any) => ({
+						name: String(command.name),
+						...(typeof command.description === "string" ? { description: command.description } : {}),
+						...(command.input && typeof command.input === "object" ? { input: command.input } : {}),
+					}));
+				this.slashCommandsChanged = true;
+			} else {
+				this.onCustomUpdate(update, { sessionId: run.sessionId, replaying, sink });
+			}
+		};
+
+		let persistentState = reusingConnection ? this.persistent : undefined;
+		let connection: AcpConnection;
+		if (persistentState) {
+			persistentState.onUpdate = onUpdate;
+			persistentState.onRequest = handleRequest;
+			connection = persistentState.connection;
+		} else if (idleMs > 0) {
+			const spawned = spawnChildPiped({
+				cmd: launch.file,
+				args: launch.args,
+				cwd,
+				...(launch.env ? { env: launch.env } : {}),
+			});
+			const state = {
+				connection: undefined as unknown as AcpConnection,
+				initResult: undefined as unknown as AcpInitializeResult,
+				cwd,
+				launchKey,
+				mcpKey,
+				loadedSessionId: "",
+				idleTimer: null as ReturnType<typeof setTimeout> | null,
+				onUpdate,
+				onRequest: handleRequest,
+			};
+			connection = new AcpConnection(
+				spawned.child,
+				spawned,
+				this.acpLabel,
+				(msg) => state.onUpdate(msg),
+				(req) => state.onRequest(req),
+			);
+			state.connection = connection;
+			persistentState = state;
+			this.persistent = state;
+		} else {
+			const spawned = spawnChildPiped({
+				cmd: launch.file,
+				args: launch.args,
+				cwd,
+				...(launch.env ? { env: launch.env } : {}),
+			});
+			connection = new AcpConnection(
+				spawned.child,
+				spawned,
+				this.acpLabel,
+				onUpdate,
+				handleRequest,
+			);
+		}
 		run.connection = connection;
 
 		try {
-			const initResult = await connection.initialize(this.getInitializeOptions());
-			await this.beforeSessionOpen(connection, initResult);
-			const mcpServers = this.getMcpServers(cwd);
-			const sessionParams = this.getSessionParams(cwd, mcpServers);
-			const canLoadSession = initResult.agentCapabilities?.loadSession !== false;
-			let sessionResult: Record<string, any>;
-			if (this.sessionId && canLoadSession) {
-				replaying = true;
-				try {
-					sessionResult = (await connection.request("session/load", {
-						...sessionParams,
-						sessionId: this.sessionId,
-					})) ?? { sessionId: this.sessionId };
-				} finally {
-					replaying = false;
-				}
+			let initResult: AcpInitializeResult;
+			if (reusingConnection && persistentState) {
+				initResult = persistentState.initResult;
 			} else {
-				sessionResult = (await connection.request("session/new", sessionParams)) ?? {};
+				initResult = await connection.initialize(this.getInitializeOptions());
+				await this.beforeSessionOpen(connection, initResult);
+				if (persistentState) persistentState.initResult = initResult;
 			}
-			run.sessionId = String(sessionResult.sessionId ?? run.sessionId);
-			noteSession(run.sessionId);
-			this.onSessionInitialized(initResult, sessionResult);
-			await this.configureSession(connection, run.sessionId, initResult, sessionResult);
+
+			const canLoadSession = initResult.agentCapabilities?.loadSession !== false;
+			if (reusingConnection && persistentState && this.sessionId && persistentState.loadedSessionId === this.sessionId) {
+				run.sessionId = this.sessionId;
+				await this.configureSession(connection, run.sessionId, initResult, {});
+			} else {
+				const sessionParams = this.getSessionParams(cwd, mcpServers);
+				let sessionResult: Record<string, any>;
+				if (this.sessionId && canLoadSession) {
+					replaying = true;
+					try {
+						sessionResult = (await connection.request("session/load", {
+							...sessionParams,
+							sessionId: this.sessionId,
+						})) ?? { sessionId: this.sessionId };
+					} finally {
+						replaying = false;
+					}
+				} else {
+					sessionResult = (await connection.request("session/new", sessionParams)) ?? {};
+				}
+				run.sessionId = String(sessionResult.sessionId ?? run.sessionId);
+				noteSession(run.sessionId);
+				if (persistentState) persistentState.loadedSessionId = run.sessionId;
+				this.onSessionInitialized(initResult, sessionResult);
+				await this.configureSession(connection, run.sessionId, initResult, sessionResult);
+			}
 
 			let nextPromptContent: AcpContentBlock[] | null = content;
 			let lastStopReason: string | undefined;
@@ -586,9 +682,56 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		} catch (error) {
 			finishTurn(error instanceof Error ? error : new Error(String(error)));
 		} finally {
-			await this.stopRun(run);
+			const canKeepAlive =
+				idleMs > 0 &&
+				persistentState &&
+				this.persistent === persistentState &&
+				!run.cancelled &&
+				!turnErrored &&
+				!this.disposed &&
+				connection.isAlive();
+			if (canKeepAlive && persistentState) {
+				persistentState.onUpdate = () => {};
+				persistentState.onRequest = async (req) => {
+					throw new AcpRpcError(`Unsupported ${this.acpLabel} idle request: ${req.method}`, -32601);
+				};
+				this.schedulePersistentIdleTimer(idleMs);
+			} else {
+				if (this.persistent?.connection === connection) {
+					this.persistent = undefined;
+				}
+				await this.stopRun(run);
+			}
 			await this.afterRunCleanup().catch(() => undefined);
 		}
+	}
+
+	private clearPersistentIdleTimer(): void {
+		if (this.persistent?.idleTimer) {
+			clearTimeout(this.persistent.idleTimer);
+			this.persistent.idleTimer = null;
+		}
+	}
+
+	private schedulePersistentIdleTimer(idleMs: number): void {
+		if (!this.persistent || idleMs <= 0) return;
+		this.clearPersistentIdleTimer();
+		const target = this.persistent;
+		target.idleTimer = setTimeout(() => {
+			target.idleTimer = null;
+			if (!this.active && this.persistent === target) {
+				void this.stopPersistent();
+			}
+		}, idleMs);
+		target.idleTimer.unref?.();
+	}
+
+	private async stopPersistent(): Promise<void> {
+		const state = this.persistent;
+		if (!state) return;
+		this.clearPersistentIdleTimer();
+		this.persistent = undefined;
+		await state.connection.stop().catch(() => undefined);
 	}
 
 	/** Optional cleanup hook invoked after each `sendPrompt` run settles. */
@@ -610,13 +753,18 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	}
 
 	async abort(): Promise<void> {
+		this.clearPersistentIdleTimer();
 		if (!this.active) return;
 		this.active.cancelled = true;
+		if (this.persistent?.connection === this.active.connection) {
+			this.persistent = undefined;
+		}
 		await this.stopRun(this.active);
 	}
 
 	async dispose(): Promise<void> {
 		this.disposed = true;
 		await this.abort();
+		await this.stopPersistent();
 	}
 }

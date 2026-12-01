@@ -88,6 +88,7 @@ export function resolveToolHeadline(args: {
 		case "write_to_file":
 		case "edit":
 		case "edit_file":
+		case "multiedit":
 		case "patch":
 		case "replace_file_content":
 		case "multi_replace_file_content": {
@@ -151,6 +152,8 @@ export function resolveToolHeadline(args: {
 			};
 		}
 		case "tool_search":
+		case "toolsearch":
+		case "glob":
 		case "grep": {
 			if (!hints.query) return null;
 			return {

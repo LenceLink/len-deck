@@ -77,7 +77,7 @@ import {
 	rebuildAgyConversationFromTranscript,
 } from "./agy-session-sync.js";
 import { computeConversationCostBreakdown, subscribeModelPricingChanges } from "./model-pricing.js";
-import { syncAgyReviewAutoApproveState, syncBillionContextProxyState } from "./billion-context-proxy.js";
+import { isBillionContextEnabled, syncAgyReviewAutoApproveState, syncBillionContextProxyState } from "./billion-context-proxy.js";
 import type { UniversalSessionStore } from "./session-store.js";
 import type { UniversalConversation } from "./universal-types.js";
 import {
@@ -1966,6 +1966,19 @@ export class UniversalSession implements DispatchSession {
 					if (isForeground()) this.flushSnapshot();
 					else this.notifyPeerViewers?.(turn.cwd, conv.id);
 				},
+				onToolArgsUpdate: (callId: string, args: Record<string, unknown>, toolName?: string) => {
+					const sm = turn.streamingMessage;
+					const matched = sm?.content.find((b) => b.type === "toolCall" && b.id === callId);
+					if (!matched || matched.type !== "toolCall") return;
+					if (Object.keys(args).length > 0) {
+						matched.argumentsText = JSON.stringify(args, null, 2);
+					}
+					if (toolName && toolName !== "tool" && (!matched.name || matched.name === "tool")) {
+						matched.name = toolName;
+					}
+					if (isForeground()) this.flushSnapshot();
+					else this.notifyPeerViewers?.(turn.cwd, conv.id);
+				},
 				onToolUpdate: (callId: string, outputDelta: string) => {
 					if (!outputDelta) return;
 					const sm = turn.streamingMessage;
@@ -2925,8 +2938,12 @@ export class UniversalSession implements DispatchSession {
 				scheduleRefresh(0);
 			}
 		}
-		if (convEngine === "codebuddy-acp" && streamMsg) {
-			// cb 的 ACP 只上报一条聚合 usage，改用 bili samples 重建逐次调用与代理内部重发
+		if (
+			(convEngine === "codebuddy-acp" ||
+				((convEngine === "claude-code" || convEngine === "claude") && isBillionContextEnabled())) &&
+			streamMsg
+		) {
+			// cb 与启用 bili 的 claude/claude-code 的 ACP 只上报回合聚合 usage，改用 bili samples 重建逐次调用与代理内部重发
 			const sid = turnSid || conv.driverSessionId;
 			const userMsg = turn.userMessageId ? conv.messages.find((m) => m.id === turn.userMessageId) : null;
 			const turnStartMs = typeof userMsg?.timestamp === "number" ? userMsg.timestamp : null;
