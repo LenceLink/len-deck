@@ -19267,6 +19267,14 @@
 	.dsh-preset-hint.warn {
 		color: var(--warning, var(--text-dim));
 	}
+	.dropdown > .chip:disabled {
+		opacity: 0.45;
+		cursor: not-allowed;
+	}
+	.dropdown > .chip:disabled:hover {
+		background: inherit;
+		border-color: inherit;
+	}
 	.dd-preset-name {
 		display: flex;
 		align-items: center;

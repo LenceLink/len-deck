@@ -119,6 +119,8 @@ export const DshPresetBar = memo(function DshPresetBar({
 				}
 				open={open && !locked}
 				onOpenChange={setOpen}
+				disabled={locked}
+				tip={locked ? `${title}（${t("dshPresetLocked")}）` : undefined}
 				direction="up"
 				align="left"
 			>
@@ -165,6 +167,7 @@ export const DshPresetBar = memo(function DshPresetBar({
 				}
 				open={open && !locked}
 				onOpenChange={setOpen}
+				disabled={locked}
 			>
 				{ordered.map((p) => {
 					const text = textOf(p);

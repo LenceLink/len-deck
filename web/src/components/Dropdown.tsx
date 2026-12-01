@@ -30,6 +30,7 @@ interface DropdownProps {
 	onContextMenu?: (e: ReactMouseEvent<HTMLElement>) => void;
 	dataBarItem?: string;
 	caret?: boolean;
+	disabled?: boolean;
 	menuStyle?: CSSProperties;
 }
 
@@ -178,6 +179,7 @@ export function Dropdown({
 	portal = false,
 	tip,
 	caret = true,
+	disabled = false,
 	menuClassName,
 	triggerClassName,
 	onContextMenu,
@@ -308,7 +310,10 @@ export function Dropdown({
 			<button
 				type="button"
 				className={triggerClassName ?? "chip"}
-				onClick={() => onOpenChange(!open)}
+				disabled={disabled}
+				onClick={() => {
+					if (!disabled) onOpenChange(!open);
+				}}
 				onContextMenu={onContextMenu}
 				aria-expanded={open}
 				data-tip={tip}
