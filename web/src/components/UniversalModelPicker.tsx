@@ -377,6 +377,7 @@ export function UniversalModelPicker({
 												{row.key.active ? "●" : "○"} {row.key.name}
 											</span>
 										)}
+										{m.credits && <span className="dd-model-badge">{m.credits}</span>}
 										{(usage[m.id] ?? 0) > 0 && (
 											<span className="dd-model-usage">{t("modelUsedCount", { n: usage[m.id] })}</span>
 										)}

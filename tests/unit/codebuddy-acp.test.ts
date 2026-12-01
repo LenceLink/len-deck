@@ -297,6 +297,40 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 		]);
 	});
 
+	it("带真实 usage 的 usage_update 用 prompt+completion 覆盖本地预估 used，避免首轮上下文虚高", () => {
+		const { turn, dispatch } = makeDriver();
+		const { calls, sink } = makeSink();
+		(turn as { sink: AgentEventSink }).sink = sink;
+		dispatch(
+			{
+				sessionUpdate: "usage_update",
+				used: 58376,
+				size: 1000000,
+				_meta: {
+					"codebuddy.ai/requestId": "req-real",
+					"codebuddy.ai/usageByCategory": { systemPrompt: 3390, conversation: 2, tools: 53372, skills: 413 },
+					"codebuddy.ai/usage": { prompt_tokens: 3342, completion_tokens: 18, prompt_tokens_details: { cached_tokens: 0 } },
+				},
+			},
+			turn,
+		);
+		expect(calls).toEqual([
+			{
+				name: "onContextUsageUpdate",
+				args: [
+					{
+						contextTokens: 3360,
+						contextWindow: 1000000,
+						lastRequestUsage: { inputTokens: 3342, outputTokens: 18, cacheReadTokens: 0, cacheWriteTokens: 0 },
+						turnUsage: { inputTokens: 3342, outputTokens: 18, cacheReadTokens: 0, cacheWriteTokens: 0 },
+						stepUsages: [{ label: "回复", inputTokens: 3342, outputTokens: 18, cacheReadTokens: 0, cacheWriteTokens: 0 }],
+					},
+				],
+			},
+		]);
+		expect((turn as { contextTokens?: number }).contextTokens).toBe(3360);
+	});
+
 	it("从 _meta.usage 提取 inputTokens/outputTokens/cacheReadTokens 并按 requestId 累加", () => {
 		const { turn, dispatch } = makeDriver();
 		const { sink } = makeSink();

@@ -286,3 +286,18 @@ describe("UniversalModelPicker 通用模型菜单", () => {
 		expect(sidebar.map((n) => n.textContent)).toEqual(["anthropic", "openai"]);
 	});
 });
+
+describe("credits 倍率徽标", () => {
+	it("有 credits 的模型在元信息行渲染 0.29x 徽标，无 credits 的不渲染", () => {
+		renderPicker({
+			models: [
+				{ id: "x/with", name: "With", provider: "x", reasoning: false, vision: false, credits: "0.29x" },
+				{ id: "x/without", name: "Without", provider: "x", reasoning: false, vision: false },
+			],
+			currentModelId: null,
+			providerKeys: {},
+		});
+		const badges = Array.from(document.body.querySelectorAll(".dd-model-scroll .dd-item .dd-model-badge"));
+		expect(badges.map((b) => b.textContent)).toEqual(["0.29x"]);
+	});
+});

@@ -1292,6 +1292,15 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 				turn.contextTokens = update.used;
 				updated = true;
 			}
+			// 宿主带 usage 的 usage_update 里 used 仍是本地预估（实测偏高约 17 倍），
+			// 以真实请求量 prompt_tokens(含缓存) + completion_tokens 覆盖，避免首轮上下文虚高
+			const realUsage = resolveUsageMetaObject(update);
+			const realPrompt = realUsage?.prompt_tokens;
+			const realCompletion = realUsage?.completion_tokens;
+			if (typeof realPrompt === "number" && Number.isFinite(realPrompt) && realPrompt > 0) {
+				turn.contextTokens = realPrompt + (typeof realCompletion === "number" && Number.isFinite(realCompletion) ? realCompletion : 0);
+				updated = true;
+			}
 			if (typeof update.size === "number" && update.size > 0) {
 				turn.contextWindow = update.size;
 				this.lastContextWindow = update.size;
