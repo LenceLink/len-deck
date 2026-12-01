@@ -408,8 +408,20 @@ export class UniversalSession implements DispatchSession {
 	private convPlanClearTimers = new Map<string, NodeJS.Timeout>();
 	/** 追踪 agy 运行中的后台任务，通过 BgServerTracker 暴露给现有 BgTasksModal */
 	private agyBgTasks = new Map<string, BgServer>();
-	/** 临时记录进行中 toolCall 的元数据，供 onToolEnd 识别 agy 后台任务 */
-	private toolCallMeta = new Map<string, { name: string; summary?: string; command?: string; action?: string; taskId?: string }>();
+	/** 临时记录进行中 toolCall 的元数据，供 onToolEnd 识别 agy / Claude 后台任务 */
+	private toolCallMeta = new Map<
+		string,
+		{
+			name: string;
+			summary?: string;
+			command?: string;
+			action?: string;
+			taskId?: string;
+			runInBackground?: boolean;
+			description?: string;
+			taskStopId?: string;
+		}
+	>();
 	private readonly subagentWaitListeners = new Set<() => void>();
 	public readonly subagentHost: SubagentToolHost;
 	public readonly webUi: WebUIContext;
@@ -1872,13 +1884,21 @@ export class UniversalSession implements DispatchSession {
 					const sm = turn.streamingMessage;
 					if (!sm) return;
 					recordToolPreEdit(turn.turnDiffCapture, toolName, args);
-					// 记录工具调用元数据，供 onToolEnd 识别 agy 后台任务标题与命令
+					// 记录工具调用元数据，供 onToolEnd 识别 agy / Claude 后台任务标题与命令
 					this.toolCallMeta.set(callId, {
 						name: toolName,
 						summary: typeof args.toolSummary === "string" ? args.toolSummary : undefined,
-						command: typeof args.CommandLine === "string" ? args.CommandLine : undefined,
+						command:
+							typeof args.CommandLine === "string"
+								? args.CommandLine
+								: typeof args.command === "string"
+									? args.command
+									: undefined,
 						action: typeof args.Action === "string" ? args.Action : undefined,
 						taskId: typeof args.TaskId === "string" ? args.TaskId : undefined,
+						runInBackground: args.run_in_background === true,
+						description: typeof args.description === "string" ? args.description : undefined,
+						taskStopId: typeof args.task_id === "string" ? args.task_id : undefined,
 					});
 					// agy 的 run_command 超时转后台后 ACP 可能不推文本，启动轻量轮询同步 transcript.jsonl 的后台任务状态（启动与结束均及时推送）
 					if (toolName === "run_command" && (turnDriver.id === "agy" || turnDriver.id === "agy-acp" || turnDriver.id === "agy-quick")) {
@@ -1904,7 +1924,7 @@ export class UniversalSession implements DispatchSession {
 						}, 2500);
 						poll.unref?.();
 					}
-					// 将 agy 的 update_steps 工具同步到现有 PlanBoard（保留原工具调用行）
+					// 将 agy 的 update_steps 或 Claude 的 TodoWrite 同步到现有 PlanBoard（保留原工具调用行）
 					if (toolName === "update_steps" && Array.isArray(args.steps)) {
 						const steps: PlanStep[] = args.steps
 							.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
@@ -1913,7 +1933,7 @@ export class UniversalSession implements DispatchSession {
 								const status: PlanStepStatus =
 									rawStatus === "in_progress" || rawStatus === "done" || rawStatus === "failed"
 										? rawStatus
-										: rawStatus === "skipped"
+										: rawStatus === "skipped" || rawStatus === "completed"
 											? "done"
 											: "pending";
 								return {
@@ -1922,20 +1942,26 @@ export class UniversalSession implements DispatchSession {
 									status,
 								};
 							});
-						const active = steps.find((s) => s.status === "in_progress");
-						const plan: PlanState = {
-							steps,
-							activeStepId: active?.id ?? null,
-							updatedAt: Date.now(),
-						};
-						turn.planTouched = true;
-						this.clearPlanClearTimer(conv.id);
-						this.convPlans.set(conv.id, plan);
-						this.emitPlanUpdated(conv.id, plan, turn.cwd);
-						// 全部步骤已完成时，延迟 1.5s 自动收起清空，避免后续还有后台任务时一直挂在输入框上方
-						if (steps.length > 0 && steps.every((s) => s.status === "done")) {
-							this.scheduleAutoClearPlan(conv.id, turn.cwd);
-						}
+						this.applyPlanStepsToBoard(conv.id, turn, steps);
+					} else if (toolName === "TodoWrite" && Array.isArray(args.todos)) {
+						const steps: PlanStep[] = args.todos
+							.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+							.map((item, idx) => {
+								const rawStatus = String(item.status ?? "pending");
+								const status: PlanStepStatus =
+									rawStatus === "in_progress" || rawStatus === "done" || rawStatus === "failed"
+										? rawStatus
+										: rawStatus === "completed" || rawStatus === "skipped"
+											? "done"
+											: "pending";
+								const title =
+									status === "in_progress" && typeof item.activeForm === "string" && item.activeForm.trim()
+										? item.activeForm.trim()
+										: String(item.content ?? item.title ?? "");
+								return { id: `step-${idx + 1}`, title, status };
+							})
+							.filter((s) => s.title.length > 0);
+						this.applyPlanStepsToBoard(conv.id, turn, steps);
 					}
 					this.markFirstToken(turn, conv, Date.now());
 					this.pauseStreamGenTiming(turn, conv);
@@ -2066,6 +2092,37 @@ export class UniversalSession implements DispatchSession {
 							if (this.agyBgTasks.delete(meta.taskId)) {
 								this.bg.push();
 							}
+						} else if (meta.name === "Bash" || meta.name === "bash") {
+							const claudeBgMatch =
+								/Command running in background with ID:\s*([^\s.,;]+)|"backgroundTaskId"\s*:\s*"([^"]+)"/i.exec(text);
+							const bgTaskId = claudeBgMatch?.[1] || claudeBgMatch?.[2];
+							if (bgTaskId) {
+								const outFileMatch =
+									/Output file:\s*([^\s\r\n]+)|"outputFilePath"\s*:\s*"([^"]+)"/i.exec(text);
+								const logPath = outFileMatch?.[1] || outFileMatch?.[2];
+								this.agyBgTasks.set(bgTaskId, {
+									taskId: bgTaskId,
+									kind: "job",
+									name: meta.description || meta.command || meta.name,
+									command: meta.command,
+									since: Date.now(),
+									status: "agy-readonly",
+									origin: conv.id,
+									originTitle: conv.title || undefined,
+									...(logPath ? { logPath } : {}),
+								});
+								this.bg.push();
+							}
+						} else if ((meta.name === "TaskStop" || meta.name === "StopShell") && meta.taskStopId) {
+							if (this.agyBgTasks.delete(meta.taskStopId)) {
+								this.bg.push();
+							}
+						} else if (meta.name === "TaskOutput" && meta.taskStopId) {
+							if (!/"status"\s*:\s*"running"/i.test(text) && !/Status:\s*running/i.test(text)) {
+								if (this.agyBgTasks.delete(meta.taskStopId)) {
+									this.bg.push();
+								}
+							}
 						}
 					}
 					const existingPending = turn.pendingToolResults.find((m) => m?.toolCallId === callId);
@@ -2148,6 +2205,25 @@ export class UniversalSession implements DispatchSession {
 					}
 					if (isForeground()) this.scheduleThrottledSnapshot();
 					else this.notifyPeerViewers?.(turn.cwd, conv.id);
+				},
+				onPlanUpdate: (entries) => {
+					const steps: PlanStep[] = entries
+						.filter((item) => item && typeof item.content === "string" && item.content.trim().length > 0)
+						.map((item, idx) => {
+							const rawStatus = String(item.status ?? "pending");
+							const status: PlanStepStatus =
+								rawStatus === "in_progress" || rawStatus === "done" || rawStatus === "failed"
+									? rawStatus
+									: rawStatus === "completed" || rawStatus === "skipped"
+										? "done"
+										: "pending";
+							return {
+								id: `step-${idx + 1}`,
+								title: item.content.trim(),
+								status,
+							};
+						});
+					this.applyPlanStepsToBoard(conv.id, turn, steps);
 				},
 				onTurnComplete: (meta) => {
 					this.finalizeTurn(meta, turn);
@@ -5445,6 +5521,24 @@ export class UniversalSession implements DispatchSession {
 			this.send(msg);
 		}
 		this.broadcastPeerDelta?.(cwd || this.cwd, convId, msg);
+	}
+
+	private applyPlanStepsToBoard(convId: string, turn: { planTouched?: boolean; cwd: string }, steps: PlanStep[]): void {
+		if (steps.length === 0) return;
+		const active = steps.find((s) => s.status === "in_progress");
+		const plan: PlanState = {
+			steps,
+			activeStepId: active?.id ?? null,
+			updatedAt: Date.now(),
+		};
+		turn.planTouched = true;
+		this.clearPlanClearTimer(convId);
+		this.convPlans.set(convId, plan);
+		this.emitPlanUpdated(convId, plan, turn.cwd);
+		// 全部步骤已完成时，延迟 1.5s 自动收起清空，避免后续还有后台任务时一直挂在输入框上方
+		if (steps.every((s) => s.status === "done")) {
+			this.scheduleAutoClearPlan(convId, turn.cwd);
+		}
 	}
 
 	private scheduleAutoClearPlan(convId: string, cwd?: string): void {

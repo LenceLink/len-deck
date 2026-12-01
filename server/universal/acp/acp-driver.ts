@@ -563,6 +563,16 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 						...(command.input && typeof command.input === "object" ? { input: command.input } : {}),
 					}));
 				this.slashCommandsChanged = true;
+			} else if (kind === "plan" && Array.isArray(update.entries)) {
+				sink.onPlanUpdate?.(
+					update.entries
+						.filter((item: any) => item && typeof item === "object" && typeof item.content === "string")
+						.map((item: any) => ({
+							content: String(item.content),
+							status: String(item.status ?? "pending"),
+							...(typeof item.priority === "string" ? { priority: item.priority } : {}),
+						})),
+				);
 			} else {
 				this.onCustomUpdate(update, { sessionId: run.sessionId, replaying, sink });
 			}

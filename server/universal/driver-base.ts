@@ -124,6 +124,9 @@ export interface AgentEventSink {
 	/** 流式过程中引擎上报最新上下文占用（如 ACP usage_update）时触发 */
 	onContextUsageUpdate?(usage: DriverContextUsageUpdate): void;
 
+	/** 标准 ACP `plan` 更新或任务列表变更时触发 */
+	onPlanUpdate?(entries: Array<{ content: string; status: string; priority?: string }>): void;
+
 	/** 引擎回执延迟或卡顿时提示状态；只提示、不自动重发，避免重复执行。 */
 	onTurnStatus?(level: "info" | "warning", text: string): void;
 

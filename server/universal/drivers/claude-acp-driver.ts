@@ -1,5 +1,5 @@
 import type { PromptAttachment } from "../../protocol.js";
-import type { AgentCapabilities, DriverModelInfo } from "../driver-base.js";
+import type { AgentCapabilities, AgentEventSink, DriverModelInfo } from "../driver-base.js";
 import {
 	AcpAgentDriver,
 	buildAcpPromptContent,
@@ -271,6 +271,99 @@ export class ClaudeAcpDriver extends AcpAgentDriver {
 			const msg = err instanceof Error ? err.message : String(err);
 			return { ok: false, reason: msg };
 		}
+	}
+
+	/**
+	 * 通过 Claude ACP 原生 `/compact` 命令压缩当前会话上下文，并提取 token 变化与摘要返回给通用层。
+	 */
+	override async compactSession(instructions?: string): Promise<{
+		ok: boolean;
+		summary?: string;
+		checkpointSummary?: string;
+		tokensBefore?: number;
+		tokensAfter?: number;
+		error?: string;
+	}> {
+		if (!this.sessionId) {
+			return { ok: false, error: "当前会话尚未初始化，无法压缩上下文" };
+		}
+		const trimmed = instructions?.trim();
+		const command = trimmed ? `/compact ${trimmed}` : "/compact";
+
+		const compactCallIds = new Set<string>();
+		let textBuffer = "";
+		let compactSummary: string | undefined;
+		let tokensBefore: number | undefined;
+		let tokensAfter: number | undefined;
+		let compactError: string | undefined;
+
+		const compactSink: AgentEventSink = {
+			onTextDelta: (delta) => {
+				textBuffer += delta;
+			},
+			onThinkingDelta: () => {},
+			onToolStart: (callId, toolName) => {
+				const lower = toolName.toLowerCase();
+				if (lower === "compact" || lower === "compact conversation") {
+					compactCallIds.add(callId);
+				}
+			},
+			onToolEnd: (callId, result) => {
+				const isCompactTool = compactCallIds.has(callId);
+				if (!isCompactTool && !result.output) return;
+				if (result.error) {
+					if (isCompactTool) compactError = result.error;
+					return;
+				}
+				if (!result.output) return;
+				try {
+					const parsed = JSON.parse(result.output) as Record<string, unknown>;
+					const hasCompactionFacts =
+						typeof parsed.preTokens === "number" ||
+						typeof parsed.postTokens === "number" ||
+						typeof parsed.summary === "string";
+					if (!isCompactTool && !hasCompactionFacts) return;
+					if (typeof parsed.preTokens === "number") tokensBefore = parsed.preTokens;
+					if (typeof parsed.postTokens === "number") tokensAfter = parsed.postTokens;
+					if (typeof parsed.summary === "string" && parsed.summary.trim()) {
+						compactSummary = parsed.summary.trim();
+					}
+					if (typeof parsed.error === "string" && parsed.error.trim()) {
+						compactError = parsed.error.trim();
+					}
+				} catch {
+					if (isCompactTool) {
+						const plain = result.output.trim();
+						if (plain) compactSummary = plain;
+					}
+				}
+			},
+			onTurnComplete: (meta) => {
+				if (tokensAfter === undefined && typeof meta?.usage?.inputTokens === "number") {
+					tokensAfter = meta.usage.inputTokens;
+				}
+			},
+			onError: (err) => {
+				compactError = err instanceof Error ? err.message : String(err);
+			},
+		};
+
+		try {
+			await this.sendPrompt(command, undefined, compactSink);
+		} catch (err) {
+			return { ok: false, error: err instanceof Error ? err.message : String(err) };
+		}
+
+		if (compactError) {
+			return { ok: false, error: compactError };
+		}
+		const finalSummary = compactSummary || textBuffer.trim() || undefined;
+		return {
+			ok: true,
+			...(finalSummary ? { summary: finalSummary, checkpointSummary: finalSummary } : {}),
+			...(tokensBefore !== undefined ? { tokensBefore } : {}),
+			...(tokensAfter !== undefined ? { tokensAfter } : {}),
+		};
 	}
 
 	override async dispose(): Promise<void> {

@@ -400,5 +400,115 @@ describe("ClaudeAcpDriver", () => {
 		expect(idleRes.ok).toBe(false);
 		await driver.dispose();
 	});
+
+	it("forwards ACP plan sessionUpdate to sink.onPlanUpdate", async () => {
+		resolveAcpLaunchMock.mockReturnValue({ file: "node", args: ["/bin/claude-agent-acp"] });
+		const child = makeFakeAcpChild((msg, c) => {
+			if (msg.method === "initialize") return { protocolVersion: 1, agentCapabilities: { loadSession: true } };
+			if (msg.method === "session/new") return { sessionId: "claude-plan-1" };
+			if (msg.method === "session/set_model" || msg.method === "session/set_mode") return {};
+			if (msg.method === "session/set_config_option") {
+				return { __rpcError: { code: -32601, message: "Method not found" } };
+			}
+			if (msg.method === "session/prompt") {
+				c.emitJson({
+					method: "session/update",
+					params: {
+						sessionId: "claude-plan-1",
+						update: {
+							sessionUpdate: "plan",
+							entries: [
+								{ content: "设计接口", status: "completed", priority: "high" },
+								{ content: "编写单测", status: "in_progress", priority: "medium" },
+							],
+						},
+					},
+				});
+				return { stopReason: "end_turn" };
+			}
+			return {};
+		});
+		spawnMock.mockReturnValueOnce(child);
+
+		const driver = new ClaudeAcpDriver(process.cwd(), { acpExecutablePath: "claude-agent-acp" });
+		const onPlanUpdate = vi.fn();
+		const sink = makeSink({ onPlanUpdate });
+		await driver.sendPrompt("plan it", undefined, sink as unknown as AgentEventSink);
+
+		expect(onPlanUpdate).toHaveBeenCalledWith([
+			{ content: "设计接口", status: "completed", priority: "high" },
+			{ content: "编写单测", status: "in_progress", priority: "medium" },
+		]);
+		await driver.dispose();
+	});
+
+	it("runs compactSession via native /compact command and extracts compaction facts", async () => {
+		resolveAcpLaunchMock.mockReturnValue({ file: "node", args: ["/bin/claude-agent-acp"] });
+		const child = makeFakeAcpChild((msg, c) => {
+			if (msg.method === "initialize") return { protocolVersion: 1, agentCapabilities: { loadSession: true } };
+			if (msg.method === "session/new") return { sessionId: "claude-compact-1" };
+			if (msg.method === "session/set_model" || msg.method === "session/set_mode") return {};
+			if (msg.method === "session/set_config_option") {
+				return { __rpcError: { code: -32601, message: "Method not found" } };
+			}
+			if (msg.method === "session/prompt") {
+				const text = msg.params?.prompt?.[0]?.text;
+				if (text?.startsWith("/compact")) {
+					c.emitJson({
+						method: "session/update",
+						params: {
+							sessionId: "claude-compact-1",
+							update: {
+								sessionUpdate: "tool_call",
+								toolCallId: "cmp-call-1",
+								title: "Compact conversation",
+								kind: "think",
+								status: "in_progress",
+								_meta: { claudeCode: { toolName: "compact" } },
+							},
+						},
+					});
+					c.emitJson({
+						method: "session/update",
+						params: {
+							sessionId: "claude-compact-1",
+							update: {
+								sessionUpdate: "tool_call_update",
+								toolCallId: "cmp-call-1",
+								status: "completed",
+								rawOutput: {
+									preTokens: 45000,
+									postTokens: 8200,
+									summary: "已保留核心接口变更与测试状态",
+								},
+								_meta: { claudeCode: { toolName: "compact" } },
+							},
+						},
+					});
+				}
+				return { stopReason: "end_turn" };
+			}
+			return {};
+		});
+		spawnMock.mockReturnValueOnce(child);
+
+		const driver = new ClaudeAcpDriver(process.cwd(), { acpExecutablePath: "claude-agent-acp" });
+		const sink = makeSink();
+		await driver.sendPrompt("init turn", undefined, sink as unknown as AgentEventSink);
+
+		const res = await driver.compactSession("focus on api");
+		expect(res).toEqual({
+			ok: true,
+			summary: "已保留核心接口变更与测试状态",
+			checkpointSummary: "已保留核心接口变更与测试状态",
+			tokensBefore: 45000,
+			tokensAfter: 8200,
+		});
+		const promptTexts = child.messages
+			.filter((m) => m.method === "session/prompt")
+			.map((m) => m.params?.prompt?.[0]?.text);
+		expect(promptTexts).toContain("/compact focus on api");
+		await driver.dispose();
+	});
 });
 
