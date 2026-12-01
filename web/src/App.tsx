@@ -3606,6 +3606,7 @@ export function App() {
 													preserveDraftAcrossConversations={chat.settings?.preserveDraftAcrossConversations ?? false}
 													agySteerOnSend={chat.settings?.agySteerOnSend ?? false}
 													goal={chat.goal}
+													goalModeEnabled={chat.settings?.goalModeEnabled !== false}
 												/>
 											)}
 										</>

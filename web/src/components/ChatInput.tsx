@@ -174,6 +174,7 @@ interface ChatInputProps {
 	preserveDraftAcrossConversations?: boolean;
 	agySteerOnSend?: boolean;
 	goal?: GoalStatus | null;
+	goalModeEnabled?: boolean;
 }
 
 export const ChatInput = memo(function ChatInput({
@@ -226,6 +227,7 @@ export const ChatInput = memo(function ChatInput({
 	preserveDraftAcrossConversations = false,
 	agySteerOnSend = false,
 	goal,
+	goalModeEnabled = true,
 }: ChatInputProps) {
 	const t = useT();
 	const localReady = useAppField("ready");
@@ -238,11 +240,11 @@ export const ChatInput = memo(function ChatInput({
 	const goalRefine = useGoalRefine();
 	const goalPlan = useGoalPlan();
 	const goalActive = Boolean(goal?.goal) || Boolean(goal?.wizard?.active);
-	const goalMode = !groupDevices && goalCompose && !goalActive;
-	// 目标已在跑 / 换对话时退出撰写态，否则占位符会一直挂着「输入要达成的目标…」
+	const goalMode = !groupDevices && goalModeEnabled && goalCompose && !goalActive;
+	// 目标已在跑 / 目标模式不可用 / 换对话时退出撰写态，否则占位符会一直挂着「输入要达成的目标…」
 	useEffect(() => {
-		if (goalActive) setGoalCompose(false);
-	}, [goalActive]);
+		if (goalActive || !goalModeEnabled) setGoalCompose(false);
+	}, [goalActive, goalModeEnabled]);
 	useEffect(() => {
 		setGoalCompose(false);
 	}, [conversationId]);
@@ -1619,7 +1621,7 @@ export const ChatInput = memo(function ChatInput({
 			!isDsh &&
 			((engine !== "agy-acp" && engine !== "agy-quick" && engine !== "agy") || agySteerOnSend),
 	);
-	const showGoalToggle = !groupDevices && !goalActive;
+	const showGoalToggle = !groupDevices && goalModeEnabled && !goalActive;
 	const goalToggle = showGoalToggle ? (
 		<button
 			type="button"
