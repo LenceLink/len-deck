@@ -19,7 +19,7 @@ function Harness({ enabled }: { enabled: boolean }) {
 		"div",
 		null,
 		createElement("button", { type: "button", ref }, "选项"),
-		createElement(HoverDetail, { anchorRef: ref, enabled }, "详情描述"),
+		createElement(HoverDetail, { anchorRef: ref, enabled, children: "详情描述" }),
 	);
 }
 

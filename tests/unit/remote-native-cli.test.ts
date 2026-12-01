@@ -85,10 +85,21 @@ function mockService(files: string[], remotePath = "/remote/node/bin:/usr/bin") 
 
 describe("remote CLI resolution", () => {
 	it("returns only standalone presets, availability and remote executable paths", async () => {
-		const service = mockService(["/remote/bin/pi", "", "/remote/bin/claude", "/remote/bin/codex", "/remote/bin/agy"]);
+		const service = mockService([
+			"/remote/bin/pi",
+			"",
+			"/remote/bin/claude",
+			"/remote/bin/codex",
+			"/remote/bin/agy",
+			"/remote/bin/agy",
+			"/remote/bin/agy",
+			"/remote/bin/codebuddy",
+		]);
 		const controller = new AbortController();
 		const result = await discoverRemoteNativeClis(service, uri, controller.signal);
-		expect(result.map((item) => item.preset)).toEqual(["pi", "dsh", "claude", "codex", "agy"]);
+		expect(result.map((item) => item.preset)).toEqual([
+			"pi", "dsh", "claude", "codex", "agy", "agy-acp", "agy-quick", "codebuddy-acp",
+		]);
 		expect(result[0]).toEqual({ preset: "pi", available: true, executable: "/remote/bin/pi" });
 		expect(result[1].available).toBe(false);
 		expect(result[1].error).toContain("remote PATH");
@@ -173,16 +184,18 @@ describe("remote CLI resolution", () => {
 });
 
 describe("remote discovery scripts in a local POSIX shell", () => {
-	it("finds local-bin, npm, nvm and agy installations without local server paths", async () => {
+	it("finds local-bin, npm, nvm, agy and codebuddy installations without local server paths", async () => {
 		await executable("bin/uname", "#!/bin/sh\nprintf '%s\\n' Linux\n");
 		const pi = await executable(".local/bin/pi");
 		const dsh = await executable(".local/bin/dsh-tui");
 		const claude = await executable(".npm-global/bin/claude");
 		const codex = await executable(".nvm/versions/node/v24/bin/codex");
 		const agy = await executable(".agy/bin/agy");
+		// agy-acp / agy-quick 与 agy 共用 cliCommand；codebuddy-acp 单独探测
+		const codebuddy = await executable(".local/bin/codebuddy");
 		const service = { execInWorkspace: vi.fn((_uri: string, command: string) => run(command)) };
 		const result = await discoverRemoteNativeClis(service, uri);
-		expect(result.map((item) => item.executable)).toEqual([pi, dsh, claude, codex, agy]);
+		expect(result.map((item) => item.executable)).toEqual([pi, dsh, claude, codex, agy, agy, agy, codebuddy]);
 		expect(result.every((item) => item.available)).toBe(true);
 	});
 	it("uses explicitly configured remote tool-manager directories", async () => {

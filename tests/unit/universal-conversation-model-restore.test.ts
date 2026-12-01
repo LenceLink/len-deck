@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { UniversalSession } from "../../server/universal/universal-session.js";
 import { UniversalSessionStore } from "../../server/universal/session-store.js";
 import { ClientStateStore } from "../../server/client-state.js";
-import type { BaseAgentDriver } from "../../server/universal/agent-driver.js";
+import type { BaseAgentDriver } from "../../server/universal/driver-base.js";
 import type { ServerMessage, UiState } from "../../server/protocol.js";
 
 /** 构造最小可控的 agy-acp 模拟 driver，用于验证模型恢复边界 */

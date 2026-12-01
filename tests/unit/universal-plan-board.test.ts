@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { UniversalSession } from "../../server/universal/universal-session.js";
 import { UniversalSessionStore } from "../../server/universal/session-store.js";
 import { ClientStateStore } from "../../server/client-state.js";
-import type { AgentEventSink, BaseAgentDriver } from "../../server/universal/agent-driver.js";
+import type { AgentEventSink, BaseAgentDriver } from "../../server/universal/driver-base.js";
 import type { ServerMessage } from "../../server/protocol.js";
 
 function createScriptedDriver(

@@ -203,7 +203,7 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 			{ step_index: 3, type: "PLANNER_RESPONSE", content: "收到，补充进度。", model: "gemini-4-neon-medium", created_at: "2026-11-24T13:30:10Z" },
 		]);
 
-		const rebuilt = rebuildAgyConversationFromTranscript(convId, "gemini-4-neon-medium", []);
+		const rebuilt = rebuildAgyConversationFromTranscript(convId);
 		expect(rebuilt).not.toBeNull();
 		const hookCall = rebuilt!.messages.find(
 			(m) => m.role === "assistant" && m.content.some((b) => b.type === "toolCall" && b.name === "hook"),
@@ -458,7 +458,6 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 					{
 						path: "clipboard.png",
 						name: "clipboard.png",
-						mode: "image",
 						mimeType: "image/png",
 						imageData: "data:image/png;base64,iVBORw0KGgo=",
 					},
@@ -490,7 +489,7 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 			"transcript.jsonl",
 		);
 		const trace: string[] = [];
-		const driver = new AgyAcpDriver({ cwd: tempHome });
+		const driver = new AgyAcpDriver(tempHome);
 		const turn: any = {
 			sessionId: convId,
 			aborted: false,

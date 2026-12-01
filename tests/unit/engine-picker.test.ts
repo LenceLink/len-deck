@@ -62,8 +62,9 @@ describe("引擎列表元数据与安装检测 (SUPPORTED_ENGINES & EnginePicker
 	it("包名与安装命令单一来源于引擎目录，界面不再手抄一份", () => {
 		for (const item of SUPPORTED_ENGINES) {
 			const engine = ENGINE_CATALOG[item.id as keyof typeof ENGINE_CATALOG];
-			expect(item.packageName).toBe(engine.packageName);
-			expect(item.installCommand).toBe(engine.installCommand);
+			// 界面元数据省略空值（undefined），语义上等价于引擎目录里的 null
+			expect(item.packageName ?? null).toBe(engine.packageName);
+			expect(item.installCommand ?? null).toBe(engine.installCommand);
 		}
 	});
 
@@ -82,7 +83,7 @@ describe("引擎列表元数据与安装检测 (SUPPORTED_ENGINES & EnginePicker
 			root.render(createElement(LanguageProvider, null, createElement(EnginePicker, null)));
 		});
 
-		const triggerBtn = container.querySelector(".engine-picker-btn") as HTMLElement;
+		const triggerBtn = document.body.querySelector(".engine-picker-btn") as HTMLElement;
 		expect(triggerBtn).toBeTruthy();
 		act(() => {
 			triggerBtn.click();
@@ -90,7 +91,7 @@ describe("引擎列表元数据与安装检测 (SUPPORTED_ENGINES & EnginePicker
 
 		expect(sentMessages).toContainEqual({ type: "check_engines" });
 
-		const items = container.querySelectorAll(".engine-picker-item");
+		const items = document.body.querySelectorAll(".engine-picker-item");
 		expect(items.length).toBe(SUPPORTED_ENGINES.length);
 
 		const dshItem = Array.from(items).find((el) => el.classList.contains("engine-dsh")) as HTMLElement;
@@ -117,7 +118,7 @@ describe("引擎列表元数据与安装检测 (SUPPORTED_ENGINES & EnginePicker
 		act(() => {
 			triggerBtn.click();
 		});
-		const newDshItem = container.querySelector(".engine-picker-item.engine-dsh") as HTMLElement;
+		const newDshItem = document.body.querySelector(".engine-picker-item.engine-dsh") as HTMLElement;
 		expect(newDshItem).toBeTruthy();
 		act(() => {
 			newDshItem.click();
@@ -140,12 +141,12 @@ describe("引擎列表元数据与安装检测 (SUPPORTED_ENGINES & EnginePicker
 			root.render(createElement(LanguageProvider, null, createElement(EnginePicker, null)));
 		});
 
-		const triggerBtn = container.querySelector(".engine-picker-btn") as HTMLElement;
+		const triggerBtn = document.body.querySelector(".engine-picker-btn") as HTMLElement;
 		act(() => {
 			triggerBtn.click();
 		});
 
-		const dshItem = container.querySelector(".engine-picker-item.engine-dsh") as HTMLElement;
+		const dshItem = document.body.querySelector(".engine-picker-item.engine-dsh") as HTMLElement;
 		expect(dshItem).toBeTruthy();
 		expect(dshItem.classList.contains("uninstalled")).toBe(false);
 
@@ -167,9 +168,9 @@ describe("引擎列表元数据与安装检测 (SUPPORTED_ENGINES & EnginePicker
 			root.render(createElement(LanguageProvider, null, createElement(EnginePicker, null)));
 		});
 		act(() => {
-			(container.querySelector(".engine-picker-btn") as HTMLElement).click();
+			(document.body.querySelector(".engine-picker-btn") as HTMLElement).click();
 		});
-		const item = container.querySelector(".engine-picker-item.engine-codex") as HTMLElement;
+		const item = document.body.querySelector(".engine-picker-item.engine-codex") as HTMLElement;
 		expect(item.textContent).toContain("CODEX");
 		expect(item.querySelector(".engine-picker-install-btn")).toBeNull();
 		act(() => {
@@ -179,7 +180,7 @@ describe("引擎列表元数据与安装检测 (SUPPORTED_ENGINES & EnginePicker
 		act(() => root.unmount());
 	});
 
-	it("已安装但存在新版本的引擎显示「可更新」标签与「更新」按钮，点击更新按钮触发全局包更新", () => {
+	it("已安装但存在新版本的引擎显示「可更新」标签，紧凑面板不再渲染更新按钮", () => {
 		setAppGlobals({
 			engine: "pi",
 			engines: [
@@ -200,41 +201,25 @@ describe("引擎列表元数据与安装检测 (SUPPORTED_ENGINES & EnginePicker
 			root.render(createElement(LanguageProvider, null, createElement(EnginePicker, null)));
 		});
 
-		const triggerBtn = container.querySelector(".engine-picker-btn") as HTMLElement;
-		act(() => {
-			triggerBtn.click();
-		});
+		const triggerBtn = document.body.querySelector(".engine-picker-btn") as HTMLElement;
+		act(() => { triggerBtn.click(); });
 
-		const dshItem = container.querySelector(".engine-picker-item.engine-dsh") as HTMLElement;
+		const dshItem = document.body.querySelector(".engine-picker-item.engine-dsh") as HTMLElement;
 		expect(dshItem).toBeTruthy();
-
 		const updateTag = dshItem.querySelector(".engine-picker-item-tag.update-available");
 		expect(updateTag).toBeTruthy();
 		expect(updateTag?.textContent).toBe("可更新");
-
-		const updateBtn = dshItem.querySelector(".engine-picker-update-btn") as HTMLButtonElement;
-		expect(updateBtn).toBeTruthy();
-		expect(updateBtn.textContent).toContain("更新");
+		// 紧凑面板（a20f21b7）只保留状态标签，去掉更新/卸载按钮
+		expect(dshItem.querySelector(".engine-picker-update-btn")).toBeNull();
+		expect(dshItem.querySelector(".engine-picker-uninstall-btn")).toBeNull();
 
 		sentMessages = [];
-		act(() => {
-			updateBtn.click();
-		});
-		expect(sentMessages.filter((m) => m.type === "switch_engine")).toHaveLength(0);
-		expect(runCommandEvents).toHaveLength(0);
-		expect(sentMessages).toContainEqual({ type: "update_engine", engineId: "dsh" });
-
-		act(() => {
-			triggerBtn.click();
-		});
-		const newDshItem = container.querySelector(".engine-picker-item.engine-dsh") as HTMLElement;
-		act(() => {
-			newDshItem.click();
-		});
+		act(() => { dshItem.click(); });
 		expect(sentMessages).toContainEqual({ type: "switch_engine", engine: "dsh" });
+		expect(runCommandEvents).toHaveLength(0);
 	});
 
-	it("正在执行后台更新的引擎显示「更新中…」标签与禁用旋转按钮，点击不重复触发更新", () => {
+	it("正在执行后台更新的引擎显示「更新中…」标签，紧凑面板无更新按钮", () => {
 		setAppGlobals({
 			engine: "pi",
 			engines: [
@@ -256,32 +241,18 @@ describe("引擎列表元数据与安装检测 (SUPPORTED_ENGINES & EnginePicker
 			root.render(createElement(LanguageProvider, null, createElement(EnginePicker, null)));
 		});
 
-		const triggerBtn = container.querySelector(".engine-picker-btn") as HTMLElement;
-		act(() => {
-			triggerBtn.click();
-		});
+		const triggerBtn = document.body.querySelector(".engine-picker-btn") as HTMLElement;
+		act(() => { triggerBtn.click(); });
 
-		const dshItem = container.querySelector(".engine-picker-item.engine-dsh") as HTMLElement;
+		const dshItem = document.body.querySelector(".engine-picker-item.engine-dsh") as HTMLElement;
 		expect(dshItem).toBeTruthy();
-
 		const updateTag = dshItem.querySelector(".engine-picker-item-tag.update-available");
 		expect(updateTag).toBeTruthy();
 		expect(updateTag?.textContent).toBe("更新中…");
-
-		const updateBtn = dshItem.querySelector(".engine-picker-update-btn") as HTMLButtonElement;
-		expect(updateBtn).toBeTruthy();
-		expect(updateBtn.disabled).toBe(true);
-		expect(updateBtn.textContent).toContain("更新中…");
-		expect(updateBtn.querySelector(".engine-update-icon.spinning")).toBeTruthy();
-
-		sentMessages = [];
-		act(() => {
-			updateBtn.click();
-		});
-		expect(sentMessages.filter((m) => m.type === "update_engine")).toHaveLength(0);
+		expect(dshItem.querySelector(".engine-picker-update-btn")).toBeNull();
 	});
 
-	it("底栏模式 (bar='bottom') 自动向上弹出 (direction='up') 且默认启用 Portal 挂载到 document.body", () => {
+	it("面板默认通过 Portal 挂载到 document.body，不留在触发容器内", () => {
 		setAppGlobals({
 			engine: "pi",
 			engines: [
@@ -295,22 +266,16 @@ describe("引擎列表元数据与安装检测 (SUPPORTED_ENGINES & EnginePicker
 			root.render(createElement(LanguageProvider, null, createElement(EnginePicker, { bar: "bottom" })));
 		});
 
-		const triggerBtn = container.querySelector(".engine-picker-btn") as HTMLElement;
+		const triggerBtn = document.body.querySelector(".engine-picker-btn") as HTMLElement;
 		expect(triggerBtn).toBeTruthy();
+		act(() => { triggerBtn.click(); });
 
-		act(() => {
-			triggerBtn.click();
-		});
-
-		const portalWrapper = document.body.querySelector(".dd-portal-wrapper.dd-up") as HTMLElement;
-		expect(portalWrapper).toBeTruthy();
-
-		const menuInBody = document.body.querySelector(".engine-picker-menu") as HTMLElement;
-		expect(menuInBody).toBeTruthy();
-		expect(container.querySelector(".engine-picker-menu")).toBeNull();
+		const panelInBody = document.body.querySelector(".engine-picker-panel") as HTMLElement;
+		expect(panelInBody).toBeTruthy();
+		expect(container.contains(panelInBody)).toBe(false);
 	});
 
-	it("已安装的第三方引擎显示「卸载」按钮，首次点击提示二次确认「确认卸载？」，再次点击发送 uninstall_engine 消息", () => {
+	it("紧凑面板不再渲染卸载按钮，第三方引擎点击条目正常切换", () => {
 		setAppGlobals({
 			engine: "pi",
 			engines: [
@@ -324,31 +289,16 @@ describe("引擎列表元数据与安装检测 (SUPPORTED_ENGINES & EnginePicker
 			root.render(createElement(LanguageProvider, null, createElement(EnginePicker, null)));
 		});
 
-		const triggerBtn = container.querySelector(".engine-picker-btn") as HTMLElement;
-		act(() => {
-			triggerBtn.click();
-		});
+		const triggerBtn = document.body.querySelector(".engine-picker-btn") as HTMLElement;
+		act(() => { triggerBtn.click(); });
 
-		const dshItem = container.querySelector(".engine-picker-item.engine-dsh") as HTMLElement;
+		const dshItem = document.body.querySelector(".engine-picker-item.engine-dsh") as HTMLElement;
 		expect(dshItem).toBeTruthy();
-
-		const uninstallBtn = dshItem.querySelector(".engine-picker-uninstall-btn") as HTMLButtonElement;
-		expect(uninstallBtn).toBeTruthy();
-		expect(uninstallBtn.textContent).toContain("卸载");
-		expect(uninstallBtn.disabled).toBe(false);
+		expect(dshItem.querySelector(".engine-picker-uninstall-btn")).toBeNull();
 
 		sentMessages = [];
-		act(() => {
-			uninstallBtn.click();
-		});
-		expect(sentMessages).toHaveLength(0);
-		expect(uninstallBtn.classList.contains("confirm")).toBe(true);
-		expect(uninstallBtn.textContent).toContain("确认卸载？");
-
-		act(() => {
-			uninstallBtn.click();
-		});
-		expect(sentMessages).toContainEqual({ type: "uninstall_engine", engineId: "dsh" });
+		act(() => { dshItem.click(); });
+		expect(sentMessages).toContainEqual({ type: "switch_engine", engine: "dsh" });
 	});
 
 	it("内置核心引擎 pi 不显示卸载按钮", () => {
@@ -365,17 +315,17 @@ describe("引擎列表元数据与安装检测 (SUPPORTED_ENGINES & EnginePicker
 			root.render(createElement(LanguageProvider, null, createElement(EnginePicker, null)));
 		});
 
-		const triggerBtn = container.querySelector(".engine-picker-btn") as HTMLElement;
+		const triggerBtn = document.body.querySelector(".engine-picker-btn") as HTMLElement;
 		act(() => {
 			triggerBtn.click();
 		});
 
-		const piItem = container.querySelector(".engine-picker-item.engine-pi") as HTMLElement;
+		const piItem = document.body.querySelector(".engine-picker-item.engine-pi") as HTMLElement;
 		expect(piItem).toBeTruthy();
 		expect(piItem.querySelector(".engine-picker-uninstall-btn")).toBeNull();
 	});
 
-	it("当前激活选中的第三方引擎卸载按钮处于禁用态，不可触发卸载", () => {
+	it("当前激活选中的引擎显示 active 状态，紧凑面板无卸载按钮", () => {
 		setAppGlobals({
 			engine: "dsh",
 			engines: [
@@ -389,26 +339,16 @@ describe("引擎列表元数据与安装检测 (SUPPORTED_ENGINES & EnginePicker
 			root.render(createElement(LanguageProvider, null, createElement(EnginePicker, null)));
 		});
 
-		const triggerBtn = container.querySelector(".engine-picker-btn") as HTMLElement;
-		act(() => {
-			triggerBtn.click();
-		});
+		const triggerBtn = document.body.querySelector(".engine-picker-btn") as HTMLElement;
+		act(() => { triggerBtn.click(); });
 
-		const dshItem = container.querySelector(".engine-picker-item.engine-dsh") as HTMLElement;
+		const dshItem = document.body.querySelector(".engine-picker-item.engine-dsh") as HTMLElement;
 		expect(dshItem).toBeTruthy();
-
-		const uninstallBtn = dshItem.querySelector(".engine-picker-uninstall-btn") as HTMLButtonElement;
-		expect(uninstallBtn).toBeTruthy();
-		expect(uninstallBtn.disabled).toBe(true);
-
-		sentMessages = [];
-		act(() => {
-			uninstallBtn.click();
-		});
-		expect(sentMessages).toHaveLength(0);
+		expect(dshItem.classList.contains("active")).toBe(true);
+		expect(dshItem.querySelector(".engine-picker-uninstall-btn")).toBeNull();
 	});
 
-	it("正在执行后台卸载的引擎显示「卸载中…」标签与禁用按钮，不重复发送卸载消息", () => {
+	it("正在执行后台卸载的引擎显示「卸载中…」标签，紧凑面板无卸载按钮", () => {
 		setAppGlobals({
 			engine: "pi",
 			engines: [
@@ -428,27 +368,15 @@ describe("引擎列表元数据与安装检测 (SUPPORTED_ENGINES & EnginePicker
 			root.render(createElement(LanguageProvider, null, createElement(EnginePicker, null)));
 		});
 
-		const triggerBtn = container.querySelector(".engine-picker-btn") as HTMLElement;
-		act(() => {
-			triggerBtn.click();
-		});
+		const triggerBtn = document.body.querySelector(".engine-picker-btn") as HTMLElement;
+		act(() => { triggerBtn.click(); });
 
-		const dshItem = container.querySelector(".engine-picker-item.engine-dsh") as HTMLElement;
+		const dshItem = document.body.querySelector(".engine-picker-item.engine-dsh") as HTMLElement;
 		expect(dshItem).toBeTruthy();
 
 		const uninstallTag = dshItem.querySelector(".engine-picker-item-tag.uninstalling");
 		expect(uninstallTag).toBeTruthy();
 		expect(uninstallTag?.textContent).toBe("卸载中…");
-
-		const uninstallBtn = dshItem.querySelector(".engine-picker-uninstall-btn") as HTMLButtonElement;
-		expect(uninstallBtn).toBeTruthy();
-		expect(uninstallBtn.disabled).toBe(true);
-		expect(uninstallBtn.textContent).toContain("卸载中…");
-
-		sentMessages = [];
-		act(() => {
-			uninstallBtn.click();
-		});
-		expect(sentMessages.filter((m) => m.type === "uninstall_engine")).toHaveLength(0);
+		expect(dshItem.querySelector(".engine-picker-uninstall-btn")).toBeNull();
 	});
 });

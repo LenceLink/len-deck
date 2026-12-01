@@ -82,7 +82,7 @@ describe("按引擎持久化并恢复上次会话", () => {
 		const csAgy1 = await svcAgy1.attach("client-1", () => {});
 		// 切换到较旧的 conv-old，然后切走引擎（触发 detachSink）
 		await csAgy1.switchConversation("conv-old");
-		expect(csAgy1.activeConversationId()).toBe("conv-old");
+		expect(csAgy1.activeConversationId?.()).toBe("conv-old");
 		svcAgy1.detach("client-1", () => {});
 
 		// 在另一个引擎 codex 中切到 dirB（修改全局 lastCwd）
@@ -107,6 +107,6 @@ describe("按引擎持久化并恢复上次会话", () => {
 		});
 		const csAgy2 = await svcAgy2.attach("client-1", () => {});
 		expect(csAgy2.cwd).toBe(dirA);
-		expect(csAgy2.activeConversationId()).toBe("conv-old");
+		expect(csAgy2.activeConversationId?.()).toBe("conv-old");
 	});
 });

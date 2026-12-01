@@ -6,12 +6,12 @@ import { UniversalSession } from "../../server/universal/universal-session.js";
 import { UniversalSessionStore } from "../../server/universal/session-store.js";
 import { ClientStateStore } from "../../server/client-state.js";
 import { AgyAcpDriver } from "../../server/universal/drivers/agy-acp.js";
-import type { AgentDriver } from "../../server/universal/driver-base.js";
+import type { BaseAgentDriver } from "../../server/universal/driver-base.js";
 import type { ServerMessage } from "../../server/protocol.js";
 
 function createTestSession(opts: {
 	agyNativeRollback: boolean;
-	revertToTurn?: AgentDriver["revertToTurn"];
+	revertToTurn?: BaseAgentDriver["revertToTurn"];
 }) {
 	const testAgentDir = mkdtempSync(join(tmpdir(), "pi-rb-agent-"));
 	const testDataDir = mkdtempSync(join(tmpdir(), "pi-rb-data-"));
@@ -30,7 +30,7 @@ function createTestSession(opts: {
 		dispose: vi.fn(),
 		setModel: vi.fn(),
 		listModels: vi.fn().mockResolvedValue([]),
-	} as unknown as AgentDriver;
+	} as unknown as BaseAgentDriver;
 
 	const session = new UniversalSession({
 		clientId: "test-client",
@@ -46,7 +46,7 @@ function createTestSession(opts: {
 	const notices = () =>
 		emitted
 			.filter((m): m is Extract<ServerMessage, { type: "notice" }> => m.type === "notice")
-			.map((m) => ({ level: m.level, message: (m as { text?: string; message?: string }).text ?? m.message ?? "" }));
+			.map((m) => ({ level: m.level, message: m.text }));
 
 	return { session, testAgentDir, testDataDir, notices };
 }
@@ -337,18 +337,18 @@ describe("AgyAcpDriver.resolveRevertStepIndex 多次回滚重复 step_index 覆�
 		];
 		writeFileSync(join(logsDir, "transcript.jsonl"), rows.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
 
-		const driver = new AgyAcpDriver({ cwd: "/tmp", model: "default" });
+		const driver = new AgyAcpDriver("/tmp");
 		const resolver = (driver as unknown as {
 			resolveRevertStepIndex: (
 				sid: string,
 				opts: { messageId: string; userTurnIndex: number; messageTimestamp?: number; messageText?: string; inclusive?: boolean },
-			) => number | null;
+			) => number | "noop" | null;
 		}).resolveRevertStepIndex.bind(driver);
 
 		// 新消息A 位于 step_index 2 -> inclusive=false 应返回 1，inclusive=true 应返回 2
 		expect(resolver(testSid, { messageId: "u-new", userTurnIndex: 1, messageText: "新消息A" })).toBe(1);
 		expect(resolver(testSid, { messageId: "u-new", userTurnIndex: 1, messageText: "新消息A", inclusive: true })).toBe(2);
-		// 旧消息B 已被新分支覆盖清理，不应再被索引 2 误命中
-		expect(resolver(testSid, { messageId: "u-old", userTurnIndex: 2, messageText: "旧消息B" })).toBeNull();
+		// 旧消息B 已被新分支覆盖清理；目标尚未写入 transcript 时返回 "noop"（仅裁剪前端，无需底层回滚）
+		expect(resolver(testSid, { messageId: "u-old", userTurnIndex: 2, messageText: "旧消息B" })).toBe("noop");
 	});
 });
