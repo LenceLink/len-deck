@@ -119,7 +119,8 @@ export class UniversalAgentService implements EngineService {
 		const service = this;
 		const scoped = Object.create(baseStore) as UniversalSessionStore;
 		scoped.listConversations = (cwd: string) => baseStore.listConversations(cwd);
-		scoped.loadConversation = (cwd: string, convId: string) => baseStore.loadConversation(cwd, convId);
+		scoped.loadConversation = (cwd: string, convId: string, opts?: { allowSiblingEngines?: boolean }) =>
+			baseStore.loadConversation(cwd, convId, opts);
 		scoped.saveConversation = async (cwd, conv) => {
 			await baseStore.saveConversation(cwd, conv);
 			if (conv?.id) {

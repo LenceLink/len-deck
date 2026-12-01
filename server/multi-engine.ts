@@ -322,9 +322,11 @@ export class MultiEngineBroker {
 
 	private emitMergedConversations(): void {
 		const merged: ConversationSummary[] = [];
-		const seenIds = new Set<string>();
+		const seenIndexById = new Map<string, number>();
+		const isLiveConv = (c: ConversationSummary): boolean =>
+			Boolean(c.isStreaming || c.completionPending || c.hasQuestion);
 		const elsewhere: ElsewhereRunning[] = [];
-		// 优先收录当前活动引擎的会话条目（避免共享目录的 agy/agy-acp 重复显示）
+		// 优先收录当前活动引擎的会话条目（避免共享目录的 agy/agy-acp 重复显示）；但若后台引擎同 ID 会话正在运行，必须保留运行态
 		const orderedEngines: EngineId[] = [
 			this.activeEngine,
 			...this.options.allEngines.filter((e) => e !== this.activeEngine),
@@ -333,8 +335,14 @@ export class MultiEngineBroker {
 			const stored = this.conversationsByEngine.get(engine);
 			if (!stored) continue;
 			for (const c of stored.conversations) {
-				if (c.id && seenIds.has(c.id)) continue;
-				if (c.id) seenIds.add(c.id);
+				if (c.id && seenIndexById.has(c.id)) {
+					const prevIdx = seenIndexById.get(c.id)!;
+					if (isLiveConv(c) && !isLiveConv(merged[prevIdx])) {
+						merged[prevIdx] = c;
+					}
+					continue;
+				}
+				if (c.id) seenIndexById.set(c.id, merged.length);
 				merged.push(c);
 			}
 			if (stored.elsewhere) {

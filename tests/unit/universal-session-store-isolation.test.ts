@@ -1,0 +1,114 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { afterEach, describe, expect, it } from "vitest";
+import { normalizePathKey } from "../../server/client-state.js";
+import { UnifiedSessionIndex } from "../../server/unified-sessions.js";
+import { bootstrapUnifiedSessionIndex } from "../../server/unified-sessions-bootstrap.js";
+import { UniversalSessionStore } from "../../server/universal/session-store.js";
+
+const tempDirs: string[] = [];
+
+function createTempDir(): string {
+	const dir = mkdtempSync(join(tmpdir(), "pi-session-isolation-"));
+	tempDirs.push(dir);
+	return dir;
+}
+
+afterEach(() => {
+	while (tempDirs.length > 0) {
+		const dir = tempDirs.pop();
+		if (dir) rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+describe("UniversalSessionStore agy 族引擎会话隔离", () => {
+	it("agy / agy-acp / agy-quick 共用目录但按会话 JSON 内的 engine 严格隔离", async () => {
+		const dataDir = createTempDir();
+		const cwd = "/tmp/test-workspace";
+		const storeQuick = new UniversalSessionStore(dataDir, "agy-quick");
+		const storeAcp = new UniversalSessionStore(dataDir, "agy-acp");
+		const storeAgy = new UniversalSessionStore(dataDir, "agy");
+
+		const now = Date.now();
+		await storeQuick.saveConversation(cwd, {
+			id: "uconv-quick-1",
+			title: "Quick 会话",
+			engine: "agy-quick",
+			driverSessionId: "drv-quick-1",
+			createdAt: now,
+			updatedAt: now,
+			messages: [{ id: "m1", role: "user", content: [{ type: "text", text: "hi" }], timestamp: now }],
+		});
+		await storeAcp.saveConversation(cwd, {
+			id: "uconv-acp-1",
+			title: "ACP 会话",
+			engine: "agy-acp",
+			driverSessionId: "drv-acp-1",
+			createdAt: now + 1,
+			updatedAt: now + 1,
+			messages: [{ id: "m2", role: "user", content: [{ type: "text", text: "hello" }], timestamp: now + 1 }],
+		});
+
+		// 未写 engine 字段的旧数据默认归属 agy
+		const cwdHash = createHash("sha256").update(normalizePathKey(cwd)).digest("hex").slice(0, 16);
+		writeFileSync(
+			join(dataDir, "universal-sessions", "agy", cwdHash, "uconv-legacy-1.json"),
+			JSON.stringify({
+				id: "uconv-legacy-1",
+				title: "旧版会话",
+				createdAt: now + 2,
+				updatedAt: now + 2,
+				messages: [{ id: "m3", role: "user", content: [{ type: "text", text: "old" }], timestamp: now + 2 }],
+			}),
+		);
+
+		expect(storeQuick.listConversations(cwd).map((c) => c.id)).toEqual(["uconv-quick-1"]);
+		expect(storeAcp.listConversations(cwd).map((c) => c.id)).toEqual(["uconv-acp-1"]);
+		expect(storeAgy.listConversations(cwd).map((c) => c.id)).toEqual(["uconv-legacy-1"]);
+
+		// 正常 loadConversation 也严格隔离；显式 allowSiblingEngines 才允许同族切换接管
+		expect(storeAcp.loadConversation(cwd, "uconv-quick-1")).toBeNull();
+		expect(storeAcp.loadConversation(cwd, "uconv-quick-1", { allowSiblingEngines: true })?.engine).toBe("agy-quick");
+
+		// getGlobalDriverSessionIds 必须跨引擎收集去重，防止 agy 将 agy-quick / agy-acp 会话重复导入为 agy-*
+		const globalIds = storeAgy.getGlobalDriverSessionIds();
+		expect(globalIds.has("drv-quick-1")).toBe(true);
+		expect(globalIds.has("drv-acp-1")).toBe(true);
+	});
+
+	it("bootstrapUnifiedSessionIndex 启动时清理 agy 族历史跨引擎重复索引", async () => {
+		const dataDir = createTempDir();
+		const cwd = "/tmp/test-workspace-boot";
+		const storeQuick = new UniversalSessionStore(dataDir, "agy-quick");
+		const now = Date.now();
+		await storeQuick.saveConversation(cwd, {
+			id: "uconv-quick-only",
+			title: "仅 Quick",
+			engine: "agy-quick",
+			createdAt: now,
+			updatedAt: now,
+			messages: [{ id: "m1", role: "user", content: [{ type: "text", text: "hi" }], timestamp: now }],
+		});
+
+		const index = new UnifiedSessionIndex(dataDir);
+		// 模拟历史错误写入：同一会话同时出现在 agy、agy-acp、agy-quick
+		const summary = {
+			path: "uconv-quick-only",
+			sessionId: "uconv-quick-only",
+			cwd,
+			name: "仅 Quick",
+			modified: now,
+			messageCount: 1,
+		};
+		index.syncEngineSessions("agy", cwd, [summary]);
+		index.syncEngineSessions("agy-acp", cwd, [summary]);
+		index.syncEngineSessions("agy-quick", cwd, [summary]);
+
+		await bootstrapUnifiedSessionIndex(index, { dataDir });
+
+		const listed = index.listSessions(cwd).sessions.filter((s) => s.path === "uconv-quick-only");
+		expect(listed.map((s) => s.engine)).toEqual(["agy-quick"]);
+	});
+});

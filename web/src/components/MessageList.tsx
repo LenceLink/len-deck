@@ -78,6 +78,7 @@ function QueuedMessage({
 	index,
 	id,
 	committed,
+	attachments,
 	onRemoveQueued,
 	onRecallQueued,
 	onSendQueuedNow,
@@ -87,15 +88,46 @@ function QueuedMessage({
 	index: number;
 	id?: string;
 	committed?: boolean;
+	attachments?: PromptAttachment[];
 	onRemoveQueued?: (kind: "steer" | "followUp", text: string, index: number, id?: string) => void;
 	onRecallQueued?: (kind: "steer" | "followUp", text: string, index: number, id?: string) => void;
 	onSendQueuedNow?: (kind: "steer" | "followUp", text: string, index: number, id?: string) => void;
 }) {
 	const t = useT();
 	const parsed = splitQuotedPrompt(text);
+	const structuredAtts = Array.isArray(attachments) ? attachments : [];
 	const canSendNow = !committed && Boolean(onSendQueuedNow);
 	const sendNowTip = kind === "steer" ? t("queueSendNowTip") : t("queueFollowSendNowTip");
 	const canEdit = !committed && (canSendNow || Boolean(onRecallQueued) || Boolean(onRemoveQueued));
+	const imageThumbs = structuredAtts
+		.map((att, i) => {
+			const name = att.name || att.path?.split(/[\\/]/).pop() || `image-${i + 1}`;
+			const isImg = Boolean(
+				att.imageData ||
+					att.mimeType?.startsWith("image/") ||
+					/\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(name || att.path || ""),
+			);
+			if (!isImg) return null;
+			const src = att.uploadPath
+				? appResourceUrl(att.uploadPath)
+				: att.imageData
+					? att.imageData.startsWith("data:")
+						? att.imageData
+						: `data:${att.mimeType || "image/png"};base64,${att.imageData}`
+					: att.path?.startsWith("/")
+						? appResourceUrl(att.path)
+						: undefined;
+			return src ? { key: `qimg-${i}`, src, name } : null;
+		})
+		.filter((item): item is { key: string; src: string; name: string } => item !== null);
+	const nonImageAtts = structuredAtts.filter((att) => {
+		const name = att.name || att.path?.split(/[\\/]/).pop() || "";
+		return !(
+			att.imageData ||
+			att.mimeType?.startsWith("image/") ||
+			/\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(name || att.path || "")
+		);
+	});
 	return (
 		<div className="msg msg-user msg-queued" data-role="user">
 			<div className="msg-meta">
@@ -146,9 +178,9 @@ function QueuedMessage({
 					{parsed.quotes.map((quote, i) => (
 						<TextQuoteCard key={`quote-${i}`} quote={quote} />
 					))}
-					{parsed.attachments && parsed.attachments.length > 0 && (
+					{((parsed.attachments && parsed.attachments.length > 0) || nonImageAtts.length > 0) && (
 						<div className="queued-attachments">
-							{parsed.attachments.map((att, i) => {
+							{parsed.attachments?.map((att, i) => {
 								const hasPath = Boolean(
 									att.path && att.type !== "page" && att.type !== "conversation" && att.type !== "canvas",
 								);
@@ -199,6 +231,65 @@ function QueuedMessage({
 									</span>
 								);
 							})}
+							{nonImageAtts.map((att, i) => {
+								const name = att.name || att.path?.split(/[\\/]/).pop() || `attachment-${i + 1}`;
+								const hasPath = Boolean(
+									att.path &&
+										att.mode !== "page" &&
+										att.mode !== "conversation" &&
+										att.mode !== "canvas" &&
+										att.mode !== "terminal",
+								);
+								const handleClick = () => {
+									if (hasPath && att.path) openFilePreview({ path: att.path, name });
+								};
+								return (
+									<span
+										key={`satt-${i}`}
+										className={`queued-att-chip${hasPath ? " previewable" : ""}`}
+										title={hasPath ? `${name} (${t("fileOpenPreview")})` : name}
+										onClick={hasPath ? handleClick : undefined}
+										role={hasPath ? "button" : undefined}
+										tabIndex={hasPath ? 0 : undefined}
+										onKeyDown={
+											hasPath
+												? (e) => {
+														if (e.key === "Enter" || e.key === " ") {
+															e.preventDefault();
+															handleClick();
+														}
+													}
+												: undefined
+										}
+									>
+										<span className="queued-att-icon">
+											{att.mode === "page"
+												? "🌐"
+												: att.mode === "conversation"
+													? "💬"
+													: att.mode === "terminal"
+														? "💻"
+														: "📎"}
+										</span>
+										<span className="queued-att-name">{name}</span>
+									</span>
+								);
+							})}
+						</div>
+					)}
+					{imageThumbs.length > 0 && (
+						<div className="msg-images" style={{ marginTop: 6, marginBottom: parsed.text ? 6 : 0 }}>
+							{imageThumbs.map((img) => (
+								<img
+									key={img.key}
+									src={img.src}
+									alt={img.name}
+									title={`${img.name} (${t("toolImageZoom")})`}
+									className="msg-image-thumb"
+									style={{ maxHeight: 120, maxWidth: 180, borderRadius: 8, cursor: "zoom-in", objectFit: "cover" }}
+									onClick={() => openImageLightbox({ src: img.src, alt: img.name })}
+								/>
+							))}
 						</div>
 					)}
 					{parsed.text ? <Markdown text={parsed.text} hardBreaks /> : null}
@@ -2502,6 +2593,7 @@ export function MessageList({
 					const text = isObj ? item.text : item;
 					const id = isObj ? item.id : undefined;
 					const committed = isObj ? item.committed : undefined;
+					const attachments = isObj ? item.attachments : undefined;
 					return (
 						<QueuedMessage
 							key={id || `q-steer-${i}`}
@@ -2510,6 +2602,7 @@ export function MessageList({
 							index={i}
 							id={id}
 							committed={committed}
+							attachments={attachments}
 							onRemoveQueued={readOnly ? undefined : onRemoveQueued}
 							onRecallQueued={readOnly ? undefined : onRecallQueued}
 							onSendQueuedNow={readOnly ? undefined : onSendQueuedNow}
@@ -2520,6 +2613,8 @@ export function MessageList({
 					const isObj = typeof item !== "string";
 					const text = isObj ? item.text : item;
 					const id = isObj ? item.id : undefined;
+					const committed = isObj ? item.committed : undefined;
+					const attachments = isObj ? item.attachments : undefined;
 					return (
 						<QueuedMessage
 							key={id || `q-fu-${i}`}
@@ -2527,6 +2622,8 @@ export function MessageList({
 							text={text}
 							index={i}
 							id={id}
+							committed={committed}
+							attachments={attachments}
 							onRemoveQueued={readOnly ? undefined : onRemoveQueued}
 							onRecallQueued={readOnly ? undefined : onRecallQueued}
 							onSendQueuedNow={readOnly ? undefined : onSendQueuedNow}

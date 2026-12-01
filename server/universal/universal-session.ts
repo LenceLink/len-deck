@@ -1721,6 +1721,7 @@ export class UniversalSession implements DispatchSession {
 				}
 			}
 
+			conv.engine = this.engine;
 			conv.updatedAt = now;
 			const newlyStarted = this.unpersistedConvIds.delete(conv.id) || becamePersisted;
 			if (!conv.isEphemeral) {
@@ -3255,7 +3256,8 @@ export class UniversalSession implements DispatchSession {
 				const firstText = lastMsg.content.find((b) => b.type === "text");
 				if (firstText && "text" in firstText && typeof firstText.text === "string") {
 					firstText.text += chunkText;
-					conv.updatedAt = now;
+					conv.engine = this.engine;
+			conv.updatedAt = now;
 					if (!conv.isEphemeral) this.store.saveConversation(turn.cwd, conv);
 					if (isFg) this.flushSnapshot(true);
 					return;
@@ -4145,7 +4147,13 @@ export class UniversalSession implements DispatchSession {
 			return;
 		}
 
-		const fresh = targetConvId ? this.store.loadConversation(resolvedCwd, targetConvId) : null;
+		const fresh = targetConvId
+			? this.store.loadConversation(resolvedCwd, targetConvId, { allowSiblingEngines: true })
+			: null;
+		if (fresh && fresh.engine !== this.engine && !fresh.isEphemeral) {
+			fresh.engine = this.engine;
+			await this.store.saveConversation(resolvedCwd, fresh).catch(() => {});
+		}
 		if (needSwitchCwd) {
 			await this.setCwd(resolvedCwd, { targetConv: fresh ?? undefined, deferSnapshot: true });
 		}

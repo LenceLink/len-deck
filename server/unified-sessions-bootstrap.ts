@@ -92,9 +92,16 @@ async function scanUniversalDir(
 			arr.push(item);
 			byRealEngine.set(eng, arr);
 		}
-		for (const [eng, items] of byRealEngine) {
-			const existing = index.listSessions(cwd).sessions.some((s) => s.engine === eng);
-			if (!existing) index.syncEngineSessions(eng, cwd, items);
+		if (engine === "agy") {
+			// agy / agy-acp / agy-quick 共用目录，启动时强制以 JSON 内记录的真实 engine 同步，清理历史跨引擎重复索引
+			for (const eng of ["agy", "agy-acp", "agy-quick"] as const) {
+				index.syncEngineSessions(eng, cwd, byRealEngine.get(eng) ?? []);
+			}
+		} else {
+			for (const [eng, items] of byRealEngine) {
+				const existing = index.listSessions(cwd).sessions.some((s) => s.engine === eng);
+				if (!existing) index.syncEngineSessions(eng, cwd, items);
+			}
 		}
 	}
 }

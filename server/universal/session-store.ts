@@ -37,10 +37,10 @@ export class UniversalSessionStore {
 	}
 
 	private matchesEngine(storedEngine: string | undefined): boolean {
-		if (this.storageEngine === "agy") {
-			return storedEngine === "agy" || storedEngine === "agy-acp" || storedEngine === "agy-quick";
-		}
-		return storedEngine === this.engine;
+		if (storedEngine === this.engine) return true;
+		// 兼容早期未写入 engine 字段的旧会话文件，默认归属基础存储引擎（如 agy）
+		if (!storedEngine && this.engine === this.storageEngine) return true;
+		return false;
 	}
 
 	private cwdDir(cwd: string): string {
@@ -61,7 +61,7 @@ export class UniversalSessionStore {
 	/**
 	 * 带 mtimeMs + size 校验的单文件读取缓存；返回浅拷贝隔离外部对 messages 数组的原地增改。
 	 */
-	private readConversationFile(full: string): UniversalConversation | null {
+	private readConversationFile(full: string, opts?: { ignoreEngineFilter?: boolean }): UniversalConversation | null {
 		let st: ReturnType<typeof statSync>;
 		try {
 			st = statSync(full);
@@ -71,15 +71,21 @@ export class UniversalSessionStore {
 		}
 		const cached = this.fileCache.get(full);
 		if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+			if (!opts?.ignoreEngineFilter && !this.matchesEngine(cached.conv.engine)) {
+				return null;
+			}
 			return { ...cached.conv, messages: cached.conv.messages.slice() };
 		}
 		try {
 			const data = JSON.parse(readFileSync(full, "utf-8")) as UniversalConversation;
-			if (!data || !this.matchesEngine(data.engine) || !data.id || !Array.isArray(data.messages)) {
+			if (!data || !data.id || !Array.isArray(data.messages)) {
 				this.fileCache.delete(full);
 				return null;
 			}
 			this.fileCache.set(full, { mtimeMs: st.mtimeMs, size: st.size, conv: data });
+			if (!opts?.ignoreEngineFilter && !this.matchesEngine(data.engine)) {
+				return null;
+			}
 			return { ...data, messages: data.messages.slice() };
 		} catch {
 			this.fileCache.delete(full);
@@ -101,7 +107,8 @@ export class UniversalSessionStore {
 			return items;
 		};
 		let list = readAll();
-		if (this.storageEngine === "agy") {
+		// 仅由基础 agy 引擎负责同步原生 Antigravity CLI 历史（agy-*），避免 agy-acp / agy-quick 重复扫盘或跨引擎混入
+		if (this.engine === "agy") {
 			const changed = syncAgyCliSessions(cwd, this, list, this.storageEngine);
 			if (changed) list = readAll();
 		}
@@ -120,7 +127,8 @@ export class UniversalSessionStore {
 				const subDir = join(this.baseDir, entry.name);
 				for (const file of readdirSync(subDir)) {
 					if (!file.endsWith(".json") || file.startsWith("agy-")) continue;
-					const conv = this.readConversationFile(join(subDir, file));
+					// 跨引擎收集（忽略 engine 过滤），防止 agy 将 agy-acp / agy-quick 的 uconv-* 会话重复同步为 agy-*
+					const conv = this.readConversationFile(join(subDir, file), { ignoreEngineFilter: true });
 					if (conv?.driverSessionId) ids.add(conv.driverSessionId);
 				}
 			}
@@ -128,14 +136,14 @@ export class UniversalSessionStore {
 		return ids;
 	}
 
-	loadConversation(cwd: string, convId: string): UniversalConversation | null {
+	loadConversation(cwd: string, convId: string, opts?: { allowSiblingEngines?: boolean }): UniversalConversation | null {
 		this.importLegacy(cwd);
 		const p = this.convPath(cwd, convId);
 		if (!existsSync(p)) {
 			this.fileCache.delete(p);
 			return null;
 		}
-		const data = this.readConversationFile(p);
+		const data = this.readConversationFile(p, { ignoreEngineFilter: opts?.allowSiblingEngines });
 		return data && data.id === convId ? data : null;
 	}
 
@@ -147,7 +155,7 @@ export class UniversalSessionStore {
 		return this.enqueueWrite(this.convPath(cwd, conv.id), {
 			...conv,
 			cwd: conv.cwd || cwd,
-			engine: conv.engine || this.storageEngine,
+			engine: conv.engine || this.engine,
 		});
 	}
 
@@ -262,7 +270,7 @@ export class UniversalSessionStore {
 	private saveConversationSync(cwd: string, conv: UniversalConversation): void {
 		const p = this.convPath(cwd, conv.id);
 		this.fileCache.delete(p);
-		writeJsonAtomicSync(p, { ...conv, engine: this.storageEngine });
+		writeJsonAtomicSync(p, { ...conv, engine: conv.engine || this.engine });
 	}
 
 	async deleteConversation(cwd: string, convId: string): Promise<void> {
