@@ -444,15 +444,15 @@ function ConversationRowIndicator({ children, time }: { children: ReactNode; tim
 
 export const LeftPanel = memo(function LeftPanel({
 	sessionFile,
-	conversations,
+	conversations: rawConversations,
 	elsewhere,
-	sessions,
+	sessions: rawSessions,
 	projects,
 	activeConversationId,
 	sharedConversationOwner,
 	activeGroupId,
 	activeBotId,
-	projectSessions,
+	projectSessions: rawProjectSessions,
 	projectSessionsHasMore,
 	engine,
 	unreadConvKeys,
@@ -486,6 +486,42 @@ export const LeftPanel = memo(function LeftPanel({
 	const capabilities = useEngineCapabilities();
 	const storeUnreadKeys = useUnreadConversationKeys();
 	const effectiveUnreadKeys = unreadConvKeys ?? storeUnreadKeys;
+	const hiddenEngines = useAppField("hiddenEngines");
+	const hiddenEngineSet = useMemo(() => new Set(hiddenEngines ?? []), [hiddenEngines]);
+	const normSessionFileKey = useMemo(() => (sessionFile ? normalizeSessionPathKey(sessionFile) : ""), [sessionFile]);
+
+	const conversations = useMemo(() => {
+		if (hiddenEngineSet.size === 0) return rawConversations;
+		return rawConversations.filter(
+			(c) => !c.engine || !hiddenEngineSet.has(c.engine) || c.isStreaming || c.id === activeConversationId,
+		);
+	}, [rawConversations, hiddenEngineSet, activeConversationId]);
+
+	const isSessionVisible = useCallback(
+		(s: SessionSummary) => {
+			if (hiddenEngineSet.size === 0 || !s.engine || !hiddenEngineSet.has(s.engine)) return true;
+			return Boolean(
+				normSessionFileKey &&
+					normalizeSessionPathKey(s.path) === normSessionFileKey &&
+					(!engine || s.engine === engine),
+			);
+		},
+		[hiddenEngineSet, normSessionFileKey, engine],
+	);
+
+	const sessions = useMemo(() => {
+		if (hiddenEngineSet.size === 0) return rawSessions;
+		return rawSessions.filter(isSessionVisible);
+	}, [rawSessions, hiddenEngineSet, isSessionVisible]);
+
+	const projectSessions = useMemo(() => {
+		if (hiddenEngineSet.size === 0 || !rawProjectSessions) return rawProjectSessions;
+		const next: Record<string, SessionSummary[]> = {};
+		for (const [k, list] of Object.entries(rawProjectSessions)) {
+			next[k] = list.filter(isSessionVisible);
+		}
+		return next;
+	}, [rawProjectSessions, hiddenEngineSet, isSessionVisible]);
 
 	// 归档会话状态：按规范化路径持久化到 settings.archivedSessions
 	const normArchiveKey = useCallback(
