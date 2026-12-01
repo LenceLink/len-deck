@@ -11,6 +11,11 @@
     provider: !!js process.env.DSH_DEFAULT_PROVIDER ?? 'deepseek-official'
     model: !!js process.env.DSH_DEFAULT_MODEL ?? 'deepseek-v4-flash'
 
+- id: llm-deepseek
+  name: "@deepseek-ai/dsh-llm-deepseek-api-key"
+  config:
+    models: !!js process.env.PI_WEB_DSH_MODELS_JSON ? JSON.parse(process.env.PI_WEB_DSH_MODELS_JSON) : [{ id: 'deepseek-flash', name: 'DeepSeek-V4.1-Flash', contextWindow: 1000000, inputModalities: ['text', 'image'], systemPromptUpdate: 'in-history', toolUpdate: 'addition-only' }, { id: 'deepseek-v4-pro', name: 'DeepSeek-V4-Pro', contextWindow: 1000000 }]
+
 - id: system-prompt
   name: "@deepseek-ai/dsh-system-prompt"
   config:

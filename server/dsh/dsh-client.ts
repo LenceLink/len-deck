@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bilingual } from "../i18n.js";
-import { resolveProviderCredential } from "../model-resolver.js";
+import { resolveProviderCredential, listCustomModelsFromConfig, isModelProtocolSupportedByEngine } from "../model-resolver.js";
 import { sleep } from "../async-utils.js";
 import { spawnChildPiped, type SpawnedChild } from "../spawn-child.js";
 
@@ -40,6 +40,65 @@ export function loadDeepSeekKey(agentDir?: string): string | undefined {
 	} catch {
 		return undefined;
 	}
+}
+
+/**
+ * 读取 models.json 中 DSH 支持的自定义模型，生成带 inputModalities 的 DSH catalog JSON，
+ * 避免自定义网关/中转模型因未命中内置 deepseek-flash 而被 dsh-llm 默认降级为纯文本。
+ */
+export function buildDshCatalogModelsEnv(agentDir?: string): string | undefined {
+	let custom: ReturnType<typeof listCustomModelsFromConfig> = [];
+	try {
+		custom = listCustomModelsFromConfig(agentDir, (entry) => isModelProtocolSupportedByEngine("dsh", entry));
+	} catch {
+		return undefined;
+	}
+	if (custom.length === 0) return undefined;
+
+	// 保留 DSH 内置默认模型条目，避免覆盖后丢失官方默认能力定义
+	const catalogMap = new Map<string, Record<string, unknown>>([
+		[
+			"deepseek-flash",
+			{
+				id: "deepseek-flash",
+				name: "DeepSeek-V4.1-Flash",
+				contextWindow: 1_000_000,
+				inputModalities: ["text", "image"],
+				systemPromptUpdate: "in-history",
+				toolUpdate: "addition-only",
+			},
+		],
+		[
+			"deepseek-v4-pro",
+			{
+				id: "deepseek-v4-pro",
+				name: "DeepSeek-V4-Pro",
+				contextWindow: 1_000_000,
+			},
+		],
+	]);
+
+	for (const c of custom) {
+		const id = c.modelId.trim();
+		if (!id) continue;
+		const existing = catalogMap.get(id);
+		const modalities = c.vision ? ["text", "image"] : ["text"];
+		if (existing) {
+			catalogMap.set(id, {
+				...existing,
+				...(c.name ? { name: c.name } : {}),
+				inputModalities: modalities,
+			});
+		} else {
+			catalogMap.set(id, {
+				id,
+				...(c.name ? { name: c.name } : {}),
+				inputModalities: modalities,
+			});
+		}
+	}
+
+	return JSON.stringify([...catalogMap.values()]);
 }
 
 export interface DshRuntimeOptions {
@@ -185,6 +244,10 @@ export class DshRuntime {
 		}
 		if (resolvedBaseUrl && !this.env.DEEPSEEK_BASE_URL && !env.DEEPSEEK_BASE_URL) {
 			env.DEEPSEEK_BASE_URL = resolvedBaseUrl;
+		}
+		if (!this.env.PI_WEB_DSH_MODELS_JSON && !env.PI_WEB_DSH_MODELS_JSON) {
+			const modelsJson = buildDshCatalogModelsEnv(this.agentDir);
+			if (modelsJson) env.PI_WEB_DSH_MODELS_JSON = modelsJson;
 		}
 		env.PI_WEB_DSH_JSONRPC_ENTRY = this.jsonrpcEntry;
 
