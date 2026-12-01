@@ -57,6 +57,10 @@ export class ClaudeAcpDriver extends AcpAgentDriver {
 	private model: string;
 	private thinkingLevel = "medium";
 
+	protected override get inputTokensExcludeCached(): boolean {
+		return true;
+	}
+
 	constructor(
 		cwd: string,
 		private readonly options: ClaudeAcpDriverOptions = {},

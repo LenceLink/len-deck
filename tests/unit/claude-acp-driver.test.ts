@@ -102,7 +102,7 @@ describe("ClaudeAcpDriver", () => {
 				c.emitUpdate({ sessionUpdate: "usage_update", size: 200_000 }, "claude-acp-1");
 				return {
 					stopReason: "end_turn",
-					usage: { inputTokens: 80, cachedReadTokens: 20, outputTokens: 15, totalTokens: 95 },
+					usage: { inputTokens: 84, cachedReadTokens: 14976, outputTokens: 15, totalTokens: 15075 },
 				};
 			}
 			return {};
@@ -132,10 +132,10 @@ describe("ClaudeAcpDriver", () => {
 		expect(sink.onTurnComplete).toHaveBeenCalledWith({
 			model: "sonnet",
 			usage: {
-				inputTokens: 60,
-				cacheReadTokens: 20,
+				inputTokens: 84,
+				cacheReadTokens: 14976,
 				outputTokens: 15,
-				contextTokens: 95,
+				contextTokens: 15075,
 				contextWindow: 200_000,
 			},
 		});

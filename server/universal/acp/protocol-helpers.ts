@@ -360,13 +360,15 @@ export function extractAcpToolOutput(
 export function parseAcpUsage(
 	resultUsage: AcpUsagePayload | undefined,
 	contextWindow?: number,
+	options?: { inputExcludesCached?: boolean },
 ): AgentTurnUsage | undefined {
 	if (!resultUsage && !contextWindow) return undefined;
 	const u = resultUsage ?? {};
 	const cached = Number(u.cachedReadTokens ?? 0);
 	const rawInput = Number(u.inputTokens ?? 0);
+	const inputTokens = options?.inputExcludesCached ? Math.max(0, rawInput) : Math.max(0, rawInput - cached);
 	const usage: AgentTurnUsage = {
-		inputTokens: Math.max(0, rawInput - cached),
+		inputTokens,
 		cacheReadTokens: cached,
 		...(u.cachedWriteTokens ? { cacheWriteTokens: Number(u.cachedWriteTokens) } : {}),
 		outputTokens: Number(u.outputTokens ?? 0),

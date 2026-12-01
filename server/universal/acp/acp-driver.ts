@@ -127,6 +127,11 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		return "request";
 	}
 
+	/** 适配器上报的 `usage.inputTokens` 是否已排除 `cachedReadTokens`（如 Anthropic / claude-agent-acp）。 */
+	protected get inputTokensExcludeCached(): boolean {
+		return false;
+	}
+
 	/** Override to customize ACP `initialize` capabilities or client info. */
 	protected getInitializeOptions(): AcpInitializeOptions {
 		return {};
@@ -557,7 +562,12 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 					promptInFlight = false;
 				}
 				lastStopReason = promptResult.stopReason;
-				usage = mergeAcpUsage(usage, parseAcpUsage(promptResult.usage, contextWindow));
+				usage = mergeAcpUsage(
+					usage,
+					parseAcpUsage(promptResult.usage, contextWindow, {
+						inputExcludesCached: this.inputTokensExcludeCached,
+					}),
+				);
 				nextPromptContent = null;
 				if (run.cancelled || promptResult.stopReason === "cancelled") break;
 				if (pendingAsyncElicitations.size > 0) {
