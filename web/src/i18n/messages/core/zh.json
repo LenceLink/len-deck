@@ -4017,5 +4017,7 @@
 	"kernelUptimeMinutes": "{minutes} 分钟",
 	"kernelUptimeHours": "{hours} 小时 {minutes} 分钟",
 	"kernelUptimeDays": "{days} 天 {hours} 小时",
-	"browserRefTruncated": "…（已截断）"
+	"browserRefTruncated": "…（已截断）",
+	"singleTildeStrikethrough": "单波浪号删除线",
+	"singleTildeStrikethroughDesc": "开启后会将成对的单波浪号（如 ~文本~）渲染为删除线；关闭时仅识别双波浪号（~~文本~~），避免 ~130ms、1~10s 等数值范围被误删。"
 }

@@ -6,6 +6,7 @@ import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
 import remarkMath from "remark-math";
 import remarkBackslashMath from "../remark-backslash-math";
+import { useSingleTildeStrikethrough } from "../markdown-settings";
 import rehypeHighlight from "rehype-highlight";
 import { getMathRenderer, loadMathRenderer, subscribeMathRenderer } from "../markdown-math-loader";
 import rehypeRaw from "rehype-raw";
@@ -119,10 +120,15 @@ function isOpenablePathText(raw: string): boolean {
  *  StreamMarkdown's per-segment renderers reuse the exact same configuration
  *  as this full-document renderer — streaming preview and final render must
  *  be visually identical. */
-const remarkPlugins = [remarkGfm, remarkMath, remarkBackslashMath];
-const remarkPluginsNoMath = [remarkGfm];
-const remarkPluginsHardBreaks = [remarkGfm, remarkBreaks, remarkMath, remarkBackslashMath];
-const remarkPluginsHardBreaksNoMath = [remarkGfm, remarkBreaks];
+const remarkGfmNoSingleTilde: PluggableList[number] = [remarkGfm, { singleTilde: false }];
+const remarkPlugins: PluggableList = [remarkGfm, remarkMath, remarkBackslashMath];
+const remarkPluginsNoMath: PluggableList = [remarkGfm];
+const remarkPluginsHardBreaks: PluggableList = [remarkGfm, remarkBreaks, remarkMath, remarkBackslashMath];
+const remarkPluginsHardBreaksNoMath: PluggableList = [remarkGfm, remarkBreaks];
+const remarkPluginsNoSingleTilde: PluggableList = [remarkGfmNoSingleTilde, remarkMath, remarkBackslashMath];
+const remarkPluginsNoMathNoSingleTilde: PluggableList = [remarkGfmNoSingleTilde];
+const remarkPluginsHardBreaksNoSingleTilde: PluggableList = [remarkGfmNoSingleTilde, remarkBreaks, remarkMath, remarkBackslashMath];
+const remarkPluginsHardBreaksNoMathNoSingleTilde: PluggableList = [remarkGfmNoSingleTilde, remarkBreaks];
 const rehypePluginsNoMath: PluggableList = [[rehypeHighlight, { detect: false, ignoreMissing: true }]];
 
 export function linkifyFileMentions(text: string): string {
@@ -181,13 +187,22 @@ export function MarkdownBody({
 			: rehypePluginsNoMath;
 	const rh: PluggableList = rawHtml ? [rehypeRaw, rehypeSanitize, ...baseRehype] : baseRehype;
 	const processedText = useMemo(() => linkifyFileMentions(text), [text]);
-	const activeRemarks = disableMath
-		? hardBreaks
-			? remarkPluginsHardBreaksNoMath
-			: remarkPluginsNoMath
-		: hardBreaks
-			? remarkPluginsHardBreaks
-			: remarkPlugins;
+	const singleTilde = useSingleTildeStrikethrough();
+	const activeRemarks = singleTilde
+		? disableMath
+			? hardBreaks
+				? remarkPluginsHardBreaksNoMath
+				: remarkPluginsNoMath
+			: hardBreaks
+				? remarkPluginsHardBreaks
+				: remarkPlugins
+		: disableMath
+			? hardBreaks
+				? remarkPluginsHardBreaksNoMathNoSingleTilde
+				: remarkPluginsNoMathNoSingleTilde
+			: hardBreaks
+				? remarkPluginsHardBreaksNoSingleTilde
+				: remarkPluginsNoSingleTilde;
 	const resolvedBaseDir = baseDir ?? dirnameOfPath(basePath);
 	const body = (
 		<ReactMarkdown

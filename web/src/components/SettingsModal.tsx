@@ -114,6 +114,7 @@ import {
 	saveHideQuestionNavSettings,
 } from "../chat-width-settings";
 import { usePresentAutoOpen, savePresentAutoOpen } from "../present-settings";
+import { useSingleTildeStrikethrough, saveSingleTildeStrikethrough } from "../markdown-settings";
 import { useQuietMode, saveQuietModeSettings } from "../quiet-mode";
 import { useProjectClickSwitch, saveProjectClickSwitch } from "../project-click-settings";
 import { useProjectOrderManual, saveProjectOrderManual } from "../project-order-settings";
@@ -848,6 +849,7 @@ function LoadedSettingsModal({
 	const hideQuestionNav = useHideQuestionNav();
 	const effectiveSendKey = useEffectiveSendKey();
 	const presentAutoOpen = usePresentAutoOpen();
+	const singleTildeStrikethrough = useSingleTildeStrikethrough();
 	const projectClickSwitch = useProjectClickSwitch();
 	const projectOrderManual = useProjectOrderManual();
 	const projectTitle = useProjectTitle();
@@ -4295,6 +4297,12 @@ function LoadedSettingsModal({
 									tip={t("thinkingWrapDesc")}
 									enabled={settings.thinkingWrap ?? true}
 									onToggle={() => setPartial({ thinkingWrap: !(settings.thinkingWrap ?? true) })}
+								/>
+								<ToggleRow
+									title={t("singleTildeStrikethrough")}
+									tip={t("singleTildeStrikethroughDesc")}
+									enabled={singleTildeStrikethrough}
+									onToggle={() => saveSingleTildeStrikethrough(!singleTildeStrikethrough)}
 								/>
 								{/* 流式折叠工具：开启时工具执行中展开、结束后自动收起，同时接管 toolsWrap */}
 								<ToggleRow

@@ -4017,5 +4017,7 @@
 	"kernelUptimeMinutes": "{minutes} min",
 	"kernelUptimeHours": "{hours} h {minutes} min",
 	"kernelUptimeDays": "{days} d {hours} h",
-	"browserRefTruncated": "… (truncated)"
+	"browserRefTruncated": "… (truncated)",
+	"singleTildeStrikethrough": "Single-tilde strikethrough",
+	"singleTildeStrikethroughDesc": "When enabled, paired single tildes (~text~) render as strikethrough. Keep off to only parse double tildes (~~text~~) and avoid accidental strikethrough on ranges like ~130ms or 1~10s."
 }
