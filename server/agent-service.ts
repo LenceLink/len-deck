@@ -7239,7 +7239,6 @@ export class ClientSession {
 								...(conv.turnTiming.stepUsages ?? []),
 								{
 									label: stepLabel,
-									...(isBillionContextEnabled() ? { source: "bili" as const } : {}),
 									inputTokens: inTok,
 									outputTokens: outTok,
 									cacheReadTokens: cacheReadTok,
