@@ -286,7 +286,7 @@ const ToolCallCapsule = memo(function ToolCallCapsule({
 	const isBash = isBashToolName(block.name);
 
 	const running = !view.result && view.streaming && !view.status;
-	const isBashRunning = isBash && (running || !view.result);
+	const isBashRunning = isBash && running;
 	const done = view.result !== undefined;
 	const waitingModel = !view.result && !!view.status;
 	const isError = view.result?.isError ?? view.status?.isError ?? false;
@@ -516,7 +516,7 @@ const ToolCallCard = memo(function ToolCallCard({
 
 	const running = !view.result && view.streaming && !view.status;
 	const isBash = isBashToolName(block.name);
-	const isBashRunning = isBash && (running || !view.result);
+	const isBashRunning = isBash && running;
 	const done = view.result !== undefined;
 	const waitingModel = !view.result && !!view.status;
 	const isError = view.result?.isError ?? view.status?.isError ?? false;
