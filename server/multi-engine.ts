@@ -337,7 +337,13 @@ export class MultiEngineBroker {
 				if (c.id) seenIds.add(c.id);
 				merged.push(c);
 			}
-			if (stored.elsewhere) elsewhere.push(...stored.elsewhere);
+			if (stored.elsewhere) {
+				for (const item of stored.elsewhere) {
+					const itemEngine = item.engine ?? engine;
+					if (item.convId) this.convEngineMap.set(item.convId, itemEngine);
+					elsewhere.push({ ...item, engine: itemEngine });
+				}
+			}
 		}
 		const activeId = this.cliOverlayActive
 			? (this.conversationsByEngine.get("pi")?.activeId ?? "")
@@ -659,7 +665,8 @@ export class MultiEngineBroker {
 			return withService(this.activeEngine, cs);
 		}
 		if (msg.type === "dismiss_conversation" || msg.type === "rename_conversation" || msg.type === "pin_conversation") {
-			const owner = this.convEngineMap.get(msg.id);
+			const explicit = msg.type === "dismiss_conversation" ? msg.engine : undefined;
+			const owner = (explicit && isNativeCliEngineId(explicit) ? explicit : undefined) ?? this.convEngineMap.get(msg.id);
 			if (owner && owner !== this.activeEngine) {
 				const cs = await this.ensureAttached(owner);
 				return withService(owner, cs);

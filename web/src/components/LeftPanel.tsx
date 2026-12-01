@@ -120,7 +120,7 @@ interface LeftPanelProps {
 			| { type: "delete_session"; path: string; engine?: EngineId }
 			| { type: "rename_session"; path: string; name: string }
 			| { type: "rename_conversation"; id: string; name: string }
-			| { type: "dismiss_conversation"; id: string; withFinishedSubagents?: boolean; force?: boolean; owner?: string }
+			| { type: "dismiss_conversation"; id: string; withFinishedSubagents?: boolean; force?: boolean; owner?: string; engine?: EngineId }
 			| { type: "dismiss_finished_subagents"; parentId?: string }
 			| { type: "persist_conversation"; id: string }
 			| { type: "pin_conversation"; id: string; pinned: boolean }
@@ -1531,6 +1531,7 @@ export const LeftPanel = memo(function LeftPanel({
 				isSubagent: Boolean(w.isSubagent),
 				...(parentRowId ? { parentId: parentRowId } : {}),
 				elsewhere: true as const,
+				...(w.engine ? { engine: w.engine } : {}),
 				pseudo: Boolean(w.pseudo),
 				independent: w.independent,
 				...(w.forked ? { forked: true as const } : {}),
@@ -1675,7 +1676,7 @@ export const LeftPanel = memo(function LeftPanel({
 				return false;
 			};
 
-			const orderScope = conversationOrderScope(engine, p.path);
+			const orderScope = conversationOrderScope("all", p.path);
 			conversationOrder.observe(
 				orderScope,
 				[...pConvsAll, ...pRawSessions],
@@ -2642,6 +2643,7 @@ export const LeftPanel = memo(function LeftPanel({
 						}
 					>
 						{active && <span className="conv-current-badge">{t("current")}</span>}
+						<EngineGlyph engine={c.engine ?? engine} />
 						<span className="conv-title-text" title={c.title}>
 							{confirming ? t("takeoverConfirm") : cleanTitle}
 						</span>
@@ -2756,6 +2758,7 @@ export const LeftPanel = memo(function LeftPanel({
 								id: (elseConvId ?? c.id) as string,
 								force: true,
 								...(elseOwner ? { owner: elseOwner } : {}),
+								...(c.engine ? { engine: c.engine } : {}),
 							}),
 						<FiX />,
 					)}
@@ -3061,7 +3064,7 @@ export const LeftPanel = memo(function LeftPanel({
 						</div>
 					)}
 					{buildConversationRows(
-						conversationOrder.sort(conversationOrderScope(engine, g.cwd), g.convs, (c) => c, false),
+						conversationOrder.sort(conversationOrderScope("all", g.cwd), g.convs, (c) => c, false),
 						collapsedSubagents,
 					).map((row) => renderSingleConvRow(row, g.cwd))}
 				</div>

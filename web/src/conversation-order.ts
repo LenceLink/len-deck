@@ -161,7 +161,7 @@ export function recordUserPrompt(
 		ancestry.push(parent);
 		root = parent;
 	}
-	const scope = conversationOrderScope(state.engine, root?.cwd ?? state.cwd);
+	const scope = conversationOrderScope("all", root?.cwd ?? state.cwd);
 	conversationOrder.observe(scope, ancestry, false);
 	conversationOrder.promote(scope, target, eventId);
 }

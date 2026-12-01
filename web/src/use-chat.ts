@@ -904,13 +904,7 @@ export function reducer(state: ChatState, action: Action): ChatState {
 				...(action.engines ? { engines: action.engines } : {}),
 				...(engineChanged
 					? ({
-							state: null,
 							models: [],
-							sessions: readCachedSessions(state.state?.cwd, action.engine),
-							projectSessions: {},
-							projectSessionsHasMore: {},
-							conversations: [],
-							terminals: [],
 							dsh: null,
 							dshPatches: null,
 							dshMarket: null,
@@ -1753,8 +1747,8 @@ export const normalizeSessionPathKey = (p?: string | null): string => {
 
 const RECENT_SESSIONS_PREFIX = "pi-web-recent-sessions:";
 
-export function sessionsStorageKey(cwd?: string | null, engine?: string): string {
-	const eng = engine ?? "pi";
+export function sessionsStorageKey(cwd?: string | null, _engine?: string): string {
+	const eng = "all";
 	if (!cwd) return `pi-web-recent-sessions:${eng}:default`;
 	return `${RECENT_SESSIONS_PREFIX}${eng}:${normalizeSessionPathKey(cwd)}`;
 }

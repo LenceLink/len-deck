@@ -2058,7 +2058,7 @@ export type ClientMessage =
 	| { type: "delete_session"; path: string; engine?: EngineId; force?: boolean }
 	| { type: "rename_session"; path: string; name: string }
 	| { type: "rename_conversation"; id: string; name: string }
-	| { type: "dismiss_conversation"; id: string; withFinishedSubagents?: boolean; force?: boolean; owner?: string }
+	| { type: "dismiss_conversation"; id: string; withFinishedSubagents?: boolean; force?: boolean; owner?: string; engine?: EngineId }
 	| { type: "persist_conversation"; id: string }
 	| { type: "pin_conversation"; id: string; pinned: boolean }
 	| { type: "pin_session"; path: string; pinned: boolean }
@@ -3016,6 +3016,7 @@ export interface ConversationSummary {
 }
 
 export interface ElsewhereRunning {
+	engine?: EngineId;
 	independent?: boolean;
 	forked?: boolean;
 	title: string;
