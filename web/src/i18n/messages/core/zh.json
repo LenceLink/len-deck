@@ -1057,6 +1057,8 @@
 	"providerIdPlaceholder": "例如 deepseek",
 	"modelMatrixCount": "模型矩阵 ({n})",
 	"autoFetchAndAdopt": "自动获取并采纳模型",
+	"clearAllModels": "一键清除",
+	"clearAllModelsHint": "清空当前模型矩阵中的所有模型（保存后生效）",
 	"modelIdPlaceholder": "例如 deepseek-chat",
 	"modelAliasPrefix": "别名",
 	"modelAliasPlaceholder": "显示名称 (选填)",

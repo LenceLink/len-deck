@@ -380,6 +380,42 @@ const emptyModel = (): DraftModel => ({
 	maxTokens: "",
 });
 
+/** 将新采纳的模型列表合并到现有模型草稿中：已有模型仅补全缺失的参数，新模型追加到末尾 */
+export function mergeAdoptedModels(existing: DraftModel[], selected: UiModelConfigEntry[]): DraftModel[] {
+	const selectedById = new Map<string, UiModelConfigEntry>();
+	for (const s of selected) {
+		const id = s.id.trim();
+		if (id) selectedById.set(id, s);
+	}
+	const mergedExisting = existing.map((m) => {
+		const s = selectedById.get(m.id.trim());
+		if (!s) return m;
+		const hasThinkingMap = Boolean(m.thinkingLevelMap && Object.keys(m.thinkingLevelMap).length > 0);
+		return {
+			...m,
+			name: m.name.trim() ? m.name : (s.name ?? ""),
+			reasoning: m.reasoning || Boolean(s.reasoning),
+			input: m.input === "text-image" || s.input?.includes("image") ? ("text-image" as const) : ("text" as const),
+			contextWindow: m.contextWindow.trim() ? m.contextWindow : s.contextWindow ? String(s.contextWindow) : "",
+			maxTokens: m.maxTokens.trim() ? m.maxTokens : s.maxTokens ? String(s.maxTokens) : "",
+			...(!hasThinkingMap && s.thinkingLevelMap ? { thinkingLevelMap: s.thinkingLevelMap } : {}),
+		};
+	});
+	const have = new Set(existing.map((m) => m.id.trim()));
+	const adopted: DraftModel[] = selected
+		.filter((s) => !have.has(s.id.trim()))
+		.map((s) => ({
+			id: s.id,
+			name: s.name ?? "",
+			reasoning: s.reasoning ?? false,
+			input: s.input?.includes("image") ? "text-image" : "text",
+			contextWindow: s.contextWindow ? String(s.contextWindow) : "",
+			maxTokens: s.maxTokens ? String(s.maxTokens) : "",
+			...(s.thinkingLevelMap ? { thinkingLevelMap: s.thinkingLevelMap } : {}),
+		}));
+	return mergedExisting.length === 0 ? adopted : [...mergedExisting, ...adopted];
+}
+
 const emptyDraft = (): Draft => ({
 	providerId: "",
 	name: "",
@@ -931,21 +967,9 @@ export function ModelConfigModal({
 		setEditing((prev) => {
 			if (!prev) return prev;
 			const existing = prev.models.filter((m) => m.id.trim());
-			const have = new Set(existing.map((m) => m.id.trim()));
-			const adopted: DraftModel[] = selected
-				.filter((s) => !have.has(s.id))
-				.map((s) => ({
-					id: s.id,
-					name: s.name ?? "",
-					reasoning: s.reasoning ?? false,
-					input: s.input?.includes("image") ? "text-image" : "text",
-					contextWindow: s.contextWindow ? String(s.contextWindow) : "",
-					maxTokens: s.maxTokens ? String(s.maxTokens) : "",
-					...(s.thinkingLevelMap ? { thinkingLevelMap: s.thinkingLevelMap } : {}),
-				}));
 			return {
 				...prev,
-				models: existing.length === 0 ? adopted : [...existing, ...adopted],
+				models: mergeAdoptedModels(existing, selected),
 			};
 		});
 		setCandidateList(null);
@@ -1043,6 +1067,16 @@ export function ModelConfigModal({
 			...editing,
 			models: editing.models.filter((_, j) => j !== i),
 		});
+	};
+
+	const clearAllModels = () => {
+		if (!editing) return;
+		setEditing({
+			...editing,
+			models: [],
+		});
+		setFetchMsg(null);
+		setEnrichMsg(null);
 	};
 
 	const addKey = (p: ProviderStatus) => {
@@ -1511,6 +1545,16 @@ export function ModelConfigModal({
 													<FiX /> {enrichCancelling ? t("enrichCancelling") : t("enrichModelsCancel")}
 												</button>
 											)}
+											<button
+												type="button"
+												className="btn sm"
+												disabled={!editing.models.some((m) => m.id.trim() || m.name.trim() || m.contextWindow.trim() || m.maxTokens.trim())}
+												title={t("clearAllModelsHint")}
+												onClick={clearAllModels}
+												style={{ color: "var(--red)" }}
+											>
+												<FiTrash2 /> {t("clearAllModels")}
+											</button>
 										</div>
 									</div>
 

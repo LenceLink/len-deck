@@ -1057,6 +1057,8 @@
 	"providerIdPlaceholder": "e.g. deepseek",
 	"modelMatrixCount": "Model Matrix ({n})",
 	"autoFetchAndAdopt": "Auto-fetch & Adopt Models",
+	"clearAllModels": "Clear All",
+	"clearAllModelsHint": "Clear all models in the matrix (takes effect after saving)",
 	"modelIdPlaceholder": "e.g. deepseek-chat",
 	"modelAliasPrefix": "Alias",
 	"modelAliasPlaceholder": "Display name (optional)",
