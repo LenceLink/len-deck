@@ -19,6 +19,7 @@
 // 必须排在所有 import 之前：先装上「Windows 不弹控制台」进程级开关，后面求值的模块
 // （含 module 作用域里的 `promisify(execFile)` 捕获、插件里的 spawn）才都吃到它。
 import "../shared/hide-console-windows.js";
+import "./raw-fetch.js";
 import { sleep } from "./async-utils.js";
 import { botExecutionMessageAllowed } from "./device-center/bot-execution.js";
 import { createBotDraftStore, normalizeBotDraft } from "./device-center/bot-drafts.js";

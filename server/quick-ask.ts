@@ -1,6 +1,7 @@
 import type { Express, Request, Response } from "express";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { join } from "node:path";
+import { runWithRawFetch } from "./raw-fetch.js";
 import type { QuickAskMessage, QuickAskStreamEvent } from "./protocol.js";
 import { isQuickAskModel, normalizeQuickAskSettings, type QuickAskSettings } from "./quick-ask-settings.js";
 import { modelSessionId } from "./model-session.js";
@@ -183,21 +184,23 @@ async function complete(
 	if (emit) {
 		emit({ type: "start", model: `${model.provider}/${model.id}` });
 		let lastTextIndex: number | undefined;
-		for await (const event of runtime.streamSimple(model, context, options)) {
-			signal.throwIfAborted();
-			if (event.type === "text_delta") {
-				if (lastTextIndex !== undefined && lastTextIndex !== event.contentIndex) emit({ type: "delta", text: "\n" });
-				lastTextIndex = event.contentIndex;
-				emit({ type: "delta", text: event.delta });
-			} else if (event.type === "done") {
-				result = event.message;
-			} else if (event.type === "error") {
-				throw new QuickAskError(502, event.error.errorMessage || "Model completion failed");
+		await runWithRawFetch(async () => {
+			for await (const event of runtime.streamSimple(model, context, options)) {
+				signal.throwIfAborted();
+				if (event.type === "text_delta") {
+					if (lastTextIndex !== undefined && lastTextIndex !== event.contentIndex) emit({ type: "delta", text: "\n" });
+					lastTextIndex = event.contentIndex;
+					emit({ type: "delta", text: event.delta });
+				} else if (event.type === "done") {
+					result = event.message;
+				} else if (event.type === "error") {
+					throw new QuickAskError(502, event.error.errorMessage || "Model completion failed");
+				}
 			}
-		}
+		});
 		if (!result) throw new QuickAskError(502, "Model stream ended before completion");
 	} else {
-		result = await runtime.completeSimple(model, context, options);
+		result = await runWithRawFetch(() => runtime.completeSimple(model, context, options));
 	}
 	signal.throwIfAborted();
 	if (result.stopReason === "error" || result.stopReason === "aborted")
