@@ -147,7 +147,7 @@ describe("MessageWindowTap", () => {
 	});
 
 	it("短对话不做裁剪", () => {
-		const { tap, out, full } = makeTap(100);
+		const { tap, out, full } = makeTap(50);
 		tap.accept(snapshot("c1", full));
 		const s = out[0] as Extract<ServerMessage, { type: "snapshot" }>;
 		expect(s.state.messages).toBe(full);
