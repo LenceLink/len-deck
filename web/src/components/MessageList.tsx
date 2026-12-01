@@ -1263,8 +1263,11 @@ export function MessageList({
 	}, [messages]);
 	const [editRequest, setEditRequest] = useState<{ id: string; session: typeof state.sessionFile } | null>(null);
 	const lastId = useMemo(() => {
+		// clusterMessages 会跳过 system 与 toolResult；若工具执行完刚写入 toolResult 且下一轮尚未开始流式输出，
+		// lastId 仍须指向最后一条可渲染消息，否则正在工作中的 TurnWorkCluster 会因匹配不到而提前收起。
 		for (let i = messages.length - 1; i >= 0; i--) {
-			if (messages[i].role !== "system") return messages[i].id;
+			const role = messages[i].role;
+			if (role !== "system" && role !== "toolResult") return messages[i].id;
 		}
 		return null;
 	}, [messages]);
