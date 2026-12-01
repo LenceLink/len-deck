@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { linkifyFileMentions } from "../../web/src/components/Markdown";
+import { isOpenablePathText, linkifyFileMentions } from "../../web/src/components/Markdown";
 
 describe("linkifyFileMentions", () => {
 	it("converts simple file mentions to pi-file links", () => {
@@ -52,5 +52,23 @@ describe("linkifyFileMentions", () => {
 		expect(linkifyFileMentions(input)).toBe(
 			"参考 ([@config.json](pi-file://config.json))，或者 ([@data.csv](pi-file://data.csv))。",
 		);
+	});
+});
+
+describe("isOpenablePathText", () => {
+	it("accepts explicit and compact relative file/dir paths", () => {
+		expect(isOpenablePathText("/root/lbrain/doc/pi-vs-claude-hy4flash/sandboxes/pi-t1-bugfix/")).toBe(true);
+		expect(isOpenablePathText("/Users/foo/My Docs/a.md")).toBe(true);
+		expect(isOpenablePathText("./My Docs/a.md")).toBe(true);
+		expect(isOpenablePathText("web/src/components/Markdown.tsx")).toBe(true);
+		expect(isOpenablePathText("foo/bar/")).toBe(true);
+	});
+
+	it("rejects shell commands containing path arguments", () => {
+		expect(isOpenablePathText("ls -l /root/lbrain/doc/pi-vs-claude-hy4flash/sandboxes/pi-t1-bugfix/")).toBe(false);
+		expect(isOpenablePathText("cat /etc/hosts")).toBe(false);
+		expect(isOpenablePathText("tail -f /var/log/syslog")).toBe(false);
+		expect(isOpenablePathText("node scripts/build.mjs")).toBe(false);
+		expect(isOpenablePathText("/bin/sh -c echo")).toBe(false);
 	});
 });

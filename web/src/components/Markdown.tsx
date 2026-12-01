@@ -83,14 +83,16 @@ function dirnameOfPath(filePath?: string): string {
 
 /**
  * 判断行内代码文本是否为可打开的文件或目录路径。
- * 允许路径中包含空格（如 `/Users/foo/My Docs/a.md`），排除 URL、命令片段与过长文本。
+ * 显式前缀路径允许包含空格（如 `/Users/foo/My Docs/a.md`），排除 URL、命令片段与过长文本。
  */
-function isOpenablePathText(raw: string): boolean {
+export function isOpenablePathText(raw: string): boolean {
 	if (!raw || raw.length > 260 || /[\r\n\t]/.test(raw)) return false;
 	if (/^(https?:|mailto:|tel:|data:|blob:|javascript:)/i.test(raw)) return false;
 	if (/[<>|&;`$*()[\]{}'"]/.test(raw)) return false;
 	const trimmed = raw.trim();
 	if (!trimmed || trimmed !== raw) return false;
+	// 排除包含命令行参数标志的片段（如 `ls -l /root/...` 或 `/bin/sh -c`）
+	if (/\s-[A-Za-z-]/.test(trimmed)) return false;
 	// 明确前缀：~/、/、./、../、Windows 盘符
 	if (
 		trimmed.startsWith("~/") ||
@@ -106,10 +108,8 @@ function isOpenablePathText(raw: string): boolean {
 		// 至少包含一个字母/数字/中文字符
 		return /[\p{L}\p{N}]/u.test(trimmed);
 	}
-	// 相对路径（必须含 `/` 且不含连续空格，像 `dir/file.ts` 或 `foo/bar/`）
-	if (trimmed.includes("/") && !trimmed.includes("//") && !/\s{2,}/.test(trimmed)) {
-		// 排除类似 `foo / bar` 运算符或选项
-		if (/\s\/\s/.test(trimmed)) return false;
+	// 无显式前缀的相对路径（必须含 `/` 且不含空白字符，像 `dir/file.ts` 或 `foo/bar/`）
+	if (trimmed.includes("/") && !trimmed.includes("//") && !/\s/.test(trimmed)) {
 		// 要求末段像文件名（含扩展名）或目录（以 `/` 结尾）
 		return /(?:\/|\.[a-zA-Z0-9]{1,10})$/.test(trimmed);
 	}
