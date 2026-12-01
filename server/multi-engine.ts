@@ -531,6 +531,7 @@ export class MultiEngineBroker {
 			this.options.onAfterActiveAttach?.(targetEngine, cs);
 		} else {
 			cs.pushSettings?.();
+			cs.pushClaudePermission?.();
 			void cs.listModels?.();
 		}
 		this.emitMergedConversations();

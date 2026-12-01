@@ -3330,7 +3330,7 @@ export class UniversalSession implements DispatchSession {
 		this.pushClaudePermission();
 	}
 
-	private pushClaudePermission(): void {
+	pushClaudePermission(): void {
 		const options = this.driver.permissionModeOptions?.();
 		if (!options || options.length === 0) return;
 		this.send({ type: "claude_permission", modes: options, current: this.driver.currentPermissionMode?.() ?? "" });

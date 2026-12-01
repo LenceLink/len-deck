@@ -312,6 +312,7 @@ export interface DispatchSession {
 	refreshAgentPresets?(): Promise<void>;
 	refreshPermission?(): Promise<void>;
 	refreshPermissionOptions?(): Promise<void>;
+	pushClaudePermission?(): void;
 	selectAgentPreset?(preset: string): Promise<void>;
 	setDefaultAgentPreset?(preset: string): Promise<void>;
 	setPermissionPreset?(preset: string): Promise<void>;

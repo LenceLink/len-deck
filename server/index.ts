@@ -3685,6 +3685,7 @@ wss.on("connection", (ws) => {
 						void nextCs.refreshAgentPresets?.();
 						void nextCs.refreshPermission?.();
 						void nextCs.refreshPermissionOptions?.();
+						nextCs.pushClaudePermission?.();
 					},
 				});
 			}
