@@ -9443,6 +9443,61 @@
 	.engine-picker-uninstall-btn ~ .engine-picker-check {
 		margin-left: 8px;
 	}
+	.engine-picker-hide-btn {
+		margin-left: auto;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 4px;
+		padding: 3px 6px;
+		font-size: calc(11px * var(--ui-font-scale, 1));
+		border-radius: 4px;
+		border: 1px solid transparent;
+		background: transparent;
+		color: var(--text-dim);
+		cursor: pointer;
+		flex-shrink: 0;
+		opacity: 0.72;
+		transition: all 0.15s ease;
+	}
+	.engine-picker-hide-btn:hover {
+		opacity: 1;
+		color: var(--text);
+		background: var(--bg-hover, rgba(255, 255, 255, 0.08));
+		border-color: var(--border);
+	}
+	.engine-picker-install-btn ~ .engine-picker-hide-btn,
+	.engine-picker-item-tag ~ .engine-picker-hide-btn {
+		margin-left: 6px;
+	}
+	.set-engine-hidden-toggle {
+		margin-left: auto;
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		padding: 2px 8px;
+		font-size: calc(11px * var(--ui-font-scale, 1));
+		font-weight: 500;
+		border-radius: 999px;
+		border: 1px solid var(--border);
+		background: transparent;
+		color: var(--text-dim);
+		cursor: pointer;
+		transition: all 0.15s ease;
+	}
+	.set-engine-hidden-toggle:hover,
+	.set-engine-hidden-toggle.active {
+		color: var(--text);
+		border-color: var(--accent);
+		background: color-mix(in srgb, var(--accent) 10%, transparent);
+	}
+	.set-mode-btn.hidden-engine {
+		opacity: 0.72;
+		border-style: dashed;
+	}
+	.set-mode-btn.hidden-engine:hover {
+		opacity: 0.95;
+	}
 	.engine-picker-item-desc {
 		font-size: calc(11px * var(--ui-font-scale, 1));
 		color: var(--text-dim);
@@ -29682,7 +29737,7 @@
 		.chip
 			> span:not(.update-dot):not(.bg-task-badge):not(.update-badge):not(.plugin-icon-svg):not(.plugin-icon-glyph):not(
 				.chip-emoji
-			):not(.goalbar-opt) {
+			):not(.goalbar-opt):not(.bar-item-icon):not(.lp-engine-glyph) {
 			display: none;
 		}
 
