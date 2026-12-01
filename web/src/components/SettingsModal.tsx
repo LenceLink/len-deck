@@ -2640,8 +2640,8 @@ function LoadedSettingsModal({
 								})()}
 
 								<div className="set-block" style={{ marginTop: 12 }}>
-									<SettingInputRow
-										title={t("engineIdleTimeoutLabel")}
+									<FieldRow
+										label={t("engineIdleTimeoutLabel")}
 										tip={t("engineIdleTimeoutDesc")}
 										htmlFor="engine-idle-timeout-min"
 									>
@@ -2672,9 +2672,9 @@ function LoadedSettingsModal({
 												if (e.key === "Enter") (e.target as HTMLInputElement).blur();
 											}}
 										/>
-									</SettingInputRow>
-									<SettingInputRow
-										title={t("engineKeepCountLabel")}
+									</FieldRow>
+									<FieldRow
+										label={t("engineKeepCountLabel")}
 										tip={t("engineKeepCountDesc")}
 										htmlFor="engine-keep-count"
 									>
@@ -2705,7 +2705,7 @@ function LoadedSettingsModal({
 												if (e.key === "Enter") (e.target as HTMLInputElement).blur();
 											}}
 										/>
-									</SettingInputRow>
+									</FieldRow>
 								</div>
 
 								<div className="set-section-title" style={{ marginTop: 20 }}>
