@@ -1,0 +1,51 @@
+export { AcpConnection, AcpRpcError } from "./connection.js";
+export {
+	ensureAcpAdapterLaunch,
+	hasAcpAdapterAvailable,
+	resolveAcpAdapterLaunch,
+	type AcpAdapterResolveOptions,
+} from "./launch.js";
+export {
+	AcpAgentDriver,
+	type AcpDriverBaseOptions,
+	type AcpLaunchSpec,
+	type AcpRequestContext,
+	type AcpUpdateContext,
+} from "./acp-driver.js";
+export {
+	acpElicitationContent,
+	buildAcpPromptContent,
+	extractAcpToolArgs,
+	extractAcpToolName,
+	extractAcpToolOutput,
+	formatAcpPermissionResponse,
+	handleAcpElicitationRequest,
+	parseAcpUsage,
+	pickAcpPermissionOption,
+	questionsFromAcpElicitation,
+	toAcpMcpServers,
+	type BuildAcpPromptOptions,
+} from "./protocol-helpers.js";
+export type {
+	AcpAgentCapabilities,
+	AcpAvailableCommand,
+	AcpCancelMode,
+	AcpClientCapabilities,
+	AcpClientInfo,
+	AcpContentBlock,
+	AcpElicitationCreateParams,
+	AcpElicitationResult,
+	AcpInitializeOptions,
+	AcpInitializeResult,
+	AcpJsonRpcError,
+	AcpMcpServer,
+	AcpNotification,
+	AcpPermissionOption,
+	AcpPermissionOutcome,
+	AcpPermissionRequestParams,
+	AcpPromptResult,
+	AcpRequestId,
+	AcpServerRequest,
+	AcpSessionCapabilities,
+	AcpUsagePayload,
+} from "./types.js";

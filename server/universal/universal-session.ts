@@ -88,6 +88,7 @@ import {
 	settingsPresetToUi,
 } from "../client-state.js";
 import { messageTextWithQuotes } from "../text-quote.js";
+import type { QuestionResult } from "../pending-question.js";
 import {
 	readModelsJson,
 	getModelThinkingLevelFromSettings,
@@ -157,6 +158,53 @@ import {
 } from "../preset-share.js";
 
 const SNAPSHOT_INTERVAL_MS = 60;
+
+/** 将本地历史消息压缩格式化为有界的上下文前缀，供回滚或部分分叉后新建引擎会话时重建语境。 */
+function buildRebuiltContext(messages: readonly UiMessage[]): string {
+	const MAX_TOOL_RESULT_CHARS = 1200;
+	const MAX_REBUILT_CONTEXT_CHARS = 120_000;
+	const lines: string[] = [];
+	for (const m of messages) {
+		if (m.role === "custom" && m.customType === "agy-usage") continue;
+		const roleLabel =
+			m.role === "user"
+				? "User"
+				: m.role === "assistant"
+					? "Assistant"
+					: m.role === "toolResult"
+						? "ToolResult"
+						: "Context";
+		let body = messageTextWithQuotes(m).trim();
+		if (m.role === "assistant" && Array.isArray(m.content)) {
+			const toolNames = m.content
+				.filter((b): b is { type: "toolCall"; id: string; name: string } => b.type === "toolCall" && typeof b.name === "string")
+				.map((b) => b.name);
+			if (toolNames.length > 0) {
+				const toolTag = `[Tools called: ${toolNames.join(", ")}]`;
+				body = body ? `${body}\n${toolTag}` : toolTag;
+			}
+		}
+		if (m.role === "toolResult" && body.length > MAX_TOOL_RESULT_CHARS) {
+			body = `${body.slice(0, 800)}\n...(tool output truncated, ${body.length} chars total)...\n${body.slice(-300)}`;
+		}
+		if (!body) continue;
+		lines.push(`[${roleLabel}] ${body}`);
+	}
+	if (lines.length === 0) return "";
+	let totalChars = 0;
+	const kept: string[] = [];
+	for (let i = lines.length - 1; i >= 0; i--) {
+		const line = lines[i];
+		if (kept.length > 0 && totalChars + line.length + 1 > MAX_REBUILT_CONTEXT_CHARS) {
+			kept.push("...(earlier turns omitted due to length)...");
+			break;
+		}
+		kept.push(line);
+		totalChars += line.length + 1;
+	}
+	kept.reverse();
+	return kept.join("\n");
+}
 
 function clampThinkingLevelToSupported(supported: string[], current: string): string {
 	if (supported.includes(current)) return current;
@@ -1646,6 +1694,13 @@ export class UniversalSession implements DispatchSession {
 				void this.refreshSessions();
 			}
 
+			const effectiveRebuiltContext =
+				rebuiltContext ||
+				(!conv.driverSessionId && conv.pendingContextRebuild && conv.messages.length > 0
+					? buildRebuiltContext(conv.messages)
+					: "");
+			if (conv.pendingContextRebuild) conv.pendingContextRebuild = false;
+
 			const userMsg: UiMessage = {
 				id: `u-${now}-${randomUUID().slice(0, 6)}`,
 				role: "user",
@@ -2070,6 +2125,47 @@ export class UniversalSession implements DispatchSession {
 						conversationTitle: conv.title,
 					});
 				},
+				onAskUserQuestions: (questions, signal) => {
+					return new Promise((resolve) => {
+						const reqId = `aq-${Date.now()}-${randomUUID().slice(0, 6)}`;
+						let settled = false;
+						const finish = (value: QuestionResult) => {
+							if (settled) return;
+							settled = true;
+							signal.removeEventListener("abort", onAbort);
+							resolve(value);
+						};
+						const onAbort = () => {
+							const id = `uq-${reqId}`;
+							if (this.pendingQuestions.delete(id)) {
+								this.send({ type: "question_retracted", id });
+								this.notifyPeerViewers?.(this.cwd, conv.id);
+							}
+							finish(null);
+						};
+						if (signal.aborted) {
+							finish(null);
+							return;
+						}
+						signal.addEventListener("abort", onAbort, { once: true });
+						// 复用通用 pendingQuestions / question_pending / resolveQuestion 链路
+						const bridgeDriver = {
+							respondQuestion: async (
+								_requestId: string,
+								answers: QuestionAnswer[],
+								cancelled?: boolean,
+							) => {
+								finish(cancelled ? null : answers);
+								return true;
+							},
+						} as unknown as BaseAgentDriver;
+						this.requestQuestion(reqId, questions, bridgeDriver, {
+							idPrefix: "uq-",
+							conversationId: conv.id,
+							conversationTitle: conv.title,
+						});
+					});
+				},
 			};
 
 			try {
@@ -2077,8 +2173,8 @@ export class UniversalSession implements DispatchSession {
 				// the value/promise; the original form swallowed it, so callers waited forever.
 				const guardedSink = this.guardSink(sink, isCurrent);
 				await turnDriver.sendPrompt(
-					rebuiltContext
-						? `${rebuiltContext}\n\n[Current User Message (edited & resent — respond directly to this message)]\n${finalPrompt}`
+					effectiveRebuiltContext
+						? `${effectiveRebuiltContext}\n\n[Current User Message (edited & resent — respond directly to this message)]\n${finalPrompt}`
 						: finalPrompt,
 					effectiveAttachments,
 					guardedSink,
@@ -4510,13 +4606,17 @@ export class UniversalSession implements DispatchSession {
 			forkedConv.updatedAt = Date.now();
 		}
 
-		if (targetConv.driverSessionId && typeof this.driver.forkSession === "function") {
+		const isTailFork = count === targetConv.messages.length;
+		if (isTailFork && targetConv.driverSessionId && typeof this.driver.forkSession === "function") {
 			try {
 				const forkedSid = await this.driver.forkSession(targetConv.driverSessionId);
 				if (forkedSid) {
 					this.setDriverSessionId(forkedConv, forkedSid);
 				}
 			} catch {}
+		}
+		if (!forkedConv.driverSessionId && forkedMessages.length > 0) {
+			forkedConv.pendingContextRebuild = true;
 		}
 
 		this.conversations.set(forkedConv.id, forkedConv);
@@ -4621,50 +4721,8 @@ export class UniversalSession implements DispatchSession {
 		this.recalculateStatsFromMessages(conv);
 		delete conv.turnTiming;
 		this.setDriverSessionId(conv, undefined);
-		// 过滤仅用于前端展示的本地状态卡片（如 /usage 配额卡片），保留文本与工具调用摘要，并截断超长工具输出以免淹没最近语境
-		const MAX_TOOL_RESULT_CHARS = 1200;
-		const MAX_REBUILT_CONTEXT_CHARS = 120_000;
-		const lines: string[] = [];
-		for (const m of conv.messages) {
-			if (m.role === "custom" && m.customType === "agy-usage") continue;
-			const roleLabel =
-				m.role === "user"
-					? "User"
-					: m.role === "assistant"
-						? "Assistant"
-						: m.role === "toolResult"
-							? "ToolResult"
-							: "Context";
-			let body = messageTextWithQuotes(m).trim();
-			if (m.role === "assistant" && Array.isArray(m.content)) {
-				const toolNames = m.content
-					.filter((b): b is { type: "toolCall"; id: string; name: string } => b.type === "toolCall" && typeof b.name === "string")
-					.map((b) => b.name);
-				if (toolNames.length > 0) {
-					const toolTag = `[Tools called: ${toolNames.join(", ")}]`;
-					body = body ? `${body}\n${toolTag}` : toolTag;
-				}
-			}
-			if (m.role === "toolResult" && body.length > MAX_TOOL_RESULT_CHARS) {
-				body = `${body.slice(0, 800)}\n...(tool output truncated, ${body.length} chars total)...\n${body.slice(-300)}`;
-			}
-			if (!body) continue;
-			lines.push(`[${roleLabel}] ${body}`);
-		}
-		// 从尾部优先保留最近对话，避免超长早期工具输出把紧邻编辑点的上下文挤掉
-		let totalChars = 0;
-		const kept: string[] = [];
-		for (let i = lines.length - 1; i >= 0; i--) {
-			const line = lines[i];
-			if (kept.length > 0 && totalChars + line.length + 1 > MAX_REBUILT_CONTEXT_CHARS) {
-				kept.push("...(earlier turns omitted due to length)...");
-				break;
-			}
-			kept.push(line);
-			totalChars += line.length + 1;
-		}
-		kept.reverse();
-		const context = kept.join("\n");
+		conv.pendingContextRebuild = false;
+		const context = buildRebuiltContext(conv.messages);
 		conv.updatedAt = Date.now();
 		this.clearFollowUpQueue(conv.id);
 		if (!conv.isEphemeral) {

@@ -1642,7 +1642,7 @@ heartbeatTimer.unref?.();
 import { DshAgentService } from "./dsh/dsh-agent-service.js";
 import {
 	UniversalAgentService,
-	ClaudeCodeDriver,
+	ClaudeAcpDriver,
 	CodexDriver,
 	AgyDriver,
 	AgyAcpDriver,
@@ -1812,7 +1812,7 @@ function ensureEngine(engine: EngineId): EngineService {
 				dataDir: DATA_DIR,
 				agentDir: getAgentDir(),
 				stateStore: sharedStateStore,
-				driverFactory: (cwd) => new ClaudeCodeDriver(cwd, { agentDir: getAgentDir(), dataDir: DATA_DIR }),
+				driverFactory: (cwd) => new ClaudeAcpDriver(cwd, { agentDir: getAgentDir(), dataDir: DATA_DIR }),
 			});
 			for (let i = 0; i < sharedSocketCount; i++) claudeServiceInstance.noteSocketOpen();
 			if (sharedQuiesced) claudeServiceInstance.quiesce();

@@ -14,12 +14,35 @@ export interface AgentCapabilities {
 	supportsModelSwitch?: boolean;
 	supportsThinkingLevels?: boolean;
 	supportsAskUser?: boolean;
+	nativeAskUser?: boolean;
 	supportsSubagents?: boolean;
+	mcpTransport?: "http" | "stdio" | "none";
+	systemPromptChannel?: "append-flag" | "turn-prefix" | "none";
 	/**
 	 * 流式中发送新消息时默认排队、不中途打断当前生成。
 	 * 用于驱动不支持真正 steer（无 steerTurn）且希望保守处理的引擎，避免硬编码引擎名。
 	 */
 	steerAsQueue?: boolean;
+}
+
+export interface InternalMcpEndpoint {
+	url: string;
+	token: string;
+}
+
+export interface DriverModelInfo {
+	id: string;
+	name: string;
+	credits?: string;
+	provider?: string;
+	reasoning?: boolean;
+	vision?: boolean;
+	input?: readonly string[];
+	supportedThinkingLevels?: readonly string[];
+	defaultThinkingLevel?: string;
+	contextWindow?: number;
+	contextWindowSource?: "discovered" | "override" | "unknown";
+	discoverySource?: "discovered" | "override" | "cache" | "builtin";
 }
 
 export interface AgentTurnUsage {
@@ -88,6 +111,11 @@ export interface AgentEventSink {
 		question: string,
 		options?: Array<{ id: string; label: string; description?: string }>,
 	): Promise<{ selected: string[]; custom?: string }>;
+
+	onAskUserQuestions?(
+		questions: UiQuestion[],
+		signal: AbortSignal,
+	): Promise<import("../pending-question.js").QuestionResult>;
 
 	onTurnComplete(meta?: AgentTurnMeta): void;
 
@@ -181,13 +209,17 @@ export abstract class BaseAgentDriver {
 		_attachments?: PromptAttachment[],
 	): Promise<{ ok: boolean; reason?: string }>;
 
-	async listModels?(): Promise<Array<{ id: string; name: string; credits?: string }>> {
+	async listModels?(_forceRefresh?: boolean): Promise<DriverModelInfo[]> {
 		return [];
 	}
 
 	async setModel?(_modelId: string): Promise<void> {}
 
 	setThinkingLevel?(_level: string): void {}
+
+	setSystemPromptAppendix?(_appendix: string): void {}
+
+	setInternalMcp?(_endpoint: InternalMcpEndpoint | null): void {}
 
 	getSupportedThinkingLevels?(_modelId?: string): string[] {
 		return ["off", "minimal", "low", "medium", "high", "xhigh", "max"];

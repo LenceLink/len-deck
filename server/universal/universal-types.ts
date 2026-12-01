@@ -61,6 +61,8 @@ export interface UniversalConversation {
 	id: string;
 	title: string;
 	driverSessionId?: string;
+	/** 回滚或降级分叉后标记：下一轮将从本地历史消息重建上下文并开启新的引擎会话 */
+	pendingContextRebuild?: boolean;
 	lastModel?: string;
 	agySyncedStep?: number;
 	/** 上次同步时 transcript.jsonl + transcript_full.jsonl 的联合文件指纹（mtimeMs + size） */

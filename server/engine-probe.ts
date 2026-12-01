@@ -23,6 +23,7 @@ export interface EnginePackageMeta {
 	id: string;
 	packageName: string;
 	cliPackageName?: string | null;
+	acpPackageName?: string | null;
 	installCommand: string;
 }
 
@@ -386,7 +387,7 @@ export async function uninstallEngineBackground(
 	}
 
 	if (currentEntry) currentEntry.uninstalling = true;
-	const packages = [meta.packageName, meta.cliPackageName].filter((p): p is string => Boolean(p));
+	const packages = [meta.packageName, meta.cliPackageName, meta.acpPackageName].filter((p): p is string => Boolean(p));
 	const timeoutMs = Math.max(10_000, Number(options?.timeoutMs ?? 180_000));
 	try {
 		const res = await runNpmGlobal(["uninstall", "-g", ...packages], timeoutMs, "卸载");
@@ -424,7 +425,7 @@ export async function updateEngineBackground(
 	}
 
 	if (currentEntry) currentEntry.updating = true;
-	const packages = [meta.packageName, meta.cliPackageName].filter((p): p is string => Boolean(p));
+	const packages = [meta.packageName, meta.cliPackageName, meta.acpPackageName].filter((p): p is string => Boolean(p));
 	const timeoutMs = Math.max(10_000, Number(options?.timeoutMs ?? 300_000));
 	const updatePkgs = packages.map((p) => `${p}@latest`);
 
