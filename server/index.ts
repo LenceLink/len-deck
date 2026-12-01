@@ -648,6 +648,11 @@ sharedStateStore.subscribeSettings((change) => {
 	if (prevReviewAutoApprove !== nextReviewAutoApprove) {
 		syncAgyReviewAutoApproveState();
 	}
+	const prevPiElsewhere = Boolean(change.before?.piElsewhereEnabled);
+	const nextPiElsewhere = Boolean(change.settings?.piElsewhereEnabled);
+	if (prevPiElsewhere !== nextPiElsewhere) {
+		piServiceInstance?.refreshAllConversationLists?.();
+	}
 });
 if (sharedStateStore.getSettingsSnapshot("").billionContextEnabled === true) {
 	void syncBillionContextProxyState(true).catch((err: unknown) => {

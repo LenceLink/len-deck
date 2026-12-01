@@ -536,6 +536,7 @@ export interface ClientSettings {
 	quickAskModel: string | null;
 	thinkingTranslateModel: string | null;
 	billionContextEnabled?: boolean;
+	piElsewhereEnabled?: boolean;
 	agyReviewAutoApprove?: boolean;
 	agyNativeRollback?: boolean;
 	agySteerOnSend?: boolean;
@@ -809,6 +810,7 @@ export const DEFAULT_DARK_MINIMAL_SETTINGS: ClientSettings = Object.freeze({
 	quickAskModel: null,
 	thinkingTranslateModel: null,
 	billionContextEnabled: false,
+	piElsewhereEnabled: false,
 	agyReviewAutoApprove: false,
 	agyNativeRollback: false,
 	agySteerOnSend: false,
@@ -1612,6 +1614,7 @@ export class ClientStateStore {
 			toolsWrap: stored?.toolsWrap ?? (stored ? true : DEFAULT_CLIENT_SETTINGS.toolsWrap),
 			mergeWorkCluster: stored?.mergeWorkCluster ?? true,
 			billionContextEnabled: stored?.billionContextEnabled ?? false,
+			piElsewhereEnabled: stored?.piElsewhereEnabled ?? false,
 			agyReviewAutoApprove: stored?.agyReviewAutoApprove ?? false,
 			agyNativeRollback: stored?.agyNativeRollback ?? false,
 			agySteerOnSend: stored?.agySteerOnSend ?? false,
@@ -1737,6 +1740,7 @@ export class ClientStateStore {
 			toolsWrap: settings.toolsWrap ?? cur.toolsWrap ?? true,
 			mergeWorkCluster: settings.mergeWorkCluster ?? cur.mergeWorkCluster ?? true,
 			billionContextEnabled: settings.billionContextEnabled ?? cur.billionContextEnabled ?? false,
+			piElsewhereEnabled: settings.piElsewhereEnabled ?? cur.piElsewhereEnabled ?? false,
 			agyReviewAutoApprove: settings.agyReviewAutoApprove ?? cur.agyReviewAutoApprove ?? false,
 			agyNativeRollback: settings.agyNativeRollback ?? cur.agyNativeRollback ?? false,
 			agySteerOnSend: settings.agySteerOnSend ?? cur.agySteerOnSend ?? false,

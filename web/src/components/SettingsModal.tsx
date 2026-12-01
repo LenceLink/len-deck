@@ -528,6 +528,7 @@ interface SettingsPatch extends QuickAskPatch, BotDraftPatch {
 	mergeWorkCluster?: boolean;
 	thinkingTranslateModel?: string | null;
 	billionContextEnabled?: boolean;
+	piElsewhereEnabled?: boolean;
 	agyReviewAutoApprove?: boolean;
 	agyNativeRollback?: boolean;
 	agySteerOnSend?: boolean;
@@ -4448,6 +4449,17 @@ function LoadedSettingsModal({
 									}
 									enabled={settings.agySteerOnSend ?? false}
 									onToggle={() => setPartial({ agySteerOnSend: !(settings.agySteerOnSend ?? false) })}
+								/>
+								{/* Pi 多端「另一处」独占与同步（默认关闭） */}
+								<ToggleRow
+									title={isZhLocale(locale) ? "启用 Pi 多端「另一处」同步" : "Enable Pi Multi-Window 'Elsewhere' Sync"}
+									tip={
+										isZhLocale(locale)
+											? "开启后在不同窗口/设备间显示「另一处/离线」状态并独占会话文件；关闭后可像 agy 一样在多端同时显示并直接打开（默认关闭）"
+											: "When on, show 'Elsewhere/Offline' status across windows/devices and lock session files; when off, show and open Pi sessions simultaneously like agy (off by default)"
+									}
+									enabled={settings.piElsewhereEnabled ?? false}
+									onToggle={() => setPartial({ piElsewhereEnabled: !(settings.piElsewhereEnabled ?? false) })}
 								/>
 								{Boolean(settings.agySteerOnSend) && (
 									<FieldRow

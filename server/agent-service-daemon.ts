@@ -755,9 +755,16 @@ export class AgentService implements EngineService {
 		}
 	}
 
+	private isPiElsewhereEnabled(): boolean {
+		return Boolean(this.stateStore?.getSettingsSnapshot("").piElsewhereEnabled);
+	}
+
 	findSessionOwner(targetPath: string, excludeClientId: string): SessionOwnerInfo | null {
+		const elsewhereEnabled = this.isPiElsewhereEnabled();
 		for (const [clientId, cs] of this.clients) {
 			if (clientId === excludeClientId) continue;
+			// 默认关闭 Pi 「另一处」独占：仅保留 scheduler 后台任务互斥，允许普通多端同时打开与显示
+			if (excludeClientId && !elsewhereEnabled && !clientId.startsWith("scheduler:")) continue;
 			const conv = cs.findConversationBySessionFile(targetPath);
 			if (conv) {
 				return {
@@ -1042,7 +1049,12 @@ export class AgentService implements EngineService {
 		return matches.length === 1 ? matches[0] : undefined;
 	}
 
+	refreshAllConversationLists(): void {
+		this.notifyExternalRunning("");
+	}
+
 	listExternalRunning(excludeClientId: string): ElsewhereRunning[] {
+		if (!this.isPiElsewhereEnabled()) return [];
 		const currentCs = this.clients.get(excludeClientId);
 		const localFiles = new Set<string>();
 		const localCwdTitles = new Set<string>();

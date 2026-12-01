@@ -1806,6 +1806,7 @@ export type ClientMessage =
 			quickAskModel?: string | null;
 			thinkingTranslateModel?: string | null;
 			billionContextEnabled?: boolean;
+			piElsewhereEnabled?: boolean;
 			agyReviewAutoApprove?: boolean;
 			agyNativeRollback?: boolean;
 			agySteerOnSend?: boolean;
@@ -3341,6 +3342,7 @@ export interface UiSettingsState {
 	toolsWrap: boolean;
 	mergeWorkCluster?: boolean;
 	billionContextEnabled?: boolean;
+	piElsewhereEnabled?: boolean;
 	agyReviewAutoApprove?: boolean;
 	agyNativeRollback?: boolean;
 	agySteerOnSend?: boolean;
