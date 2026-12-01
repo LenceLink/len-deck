@@ -8372,9 +8372,12 @@ export class ClientSession {
 				resolve({ decision: "deny", reason: "目标对话不存在" });
 				return;
 			}
+			const perm =
+				conv?.permissionPreset ?? this.settingsSvc.current.defaultPermissionPreset ?? "workspace-write-never";
+			const approvalEnabled = perm !== "danger-full-access" && this.settingsSvc.current.toolApprovalEnabled !== false;
 			const suppression = approvalSuppressionReason(
 				conv?.approvalPolicy,
-				this.settingsSvc.current.toolApprovalEnabled !== false,
+				approvalEnabled,
 				category?.id,
 				toolName,
 				params,

@@ -10152,7 +10152,7 @@
 		.chip
 		> span:not(.bg-task-badge):not(.update-badge):not(.update-dot):not(.plugin-icon-svg):not(.plugin-icon-glyph):not(
 			.chip-emoji
-		):not(.goalbar-opt),
+		):not(.goalbar-opt):not(.bar-item-icon):not(.lp-engine-glyph),
 	.topbar.no-labels .tb-tab > span:not(.plugin-icon-svg):not(.plugin-icon-glyph):not(.chip-emoji),
 	.topbar.no-labels .plugin-topbar-item > span:not(.plugin-icon-svg):not(.plugin-icon-glyph):not(.chip-emoji),
 	.topbar.no-labels .panel-toggle > span:not(.plugin-icon-svg):not(.plugin-icon-glyph):not(.chip-emoji),

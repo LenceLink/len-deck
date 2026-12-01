@@ -310,6 +310,8 @@ export interface DispatchSession {
 	deleteDshPatch?(name: string): Promise<void>;
 	fetchDshMarket?(force?: boolean): Promise<void>;
 	refreshAgentPresets?(): Promise<void>;
+	refreshPermission?(): Promise<void>;
+	refreshPermissionOptions?(): Promise<void>;
 	selectAgentPreset?(preset: string): Promise<void>;
 	setDefaultAgentPreset?(preset: string): Promise<void>;
 	setPermissionPreset?(preset: string): Promise<void>;

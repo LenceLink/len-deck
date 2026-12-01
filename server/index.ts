@@ -3682,6 +3682,9 @@ wss.on("connection", (ws) => {
 						void nextCs.listModels();
 						void nextCs.pushProjects();
 						void nextCs.listCommands?.();
+						void nextCs.refreshAgentPresets?.();
+						void nextCs.refreshPermission?.();
+						void nextCs.refreshPermissionOptions?.();
 					},
 				});
 			}
