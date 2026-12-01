@@ -1643,7 +1643,7 @@ import { DshAgentService } from "./dsh/dsh-agent-service.js";
 import {
 	UniversalAgentService,
 	ClaudeAcpDriver,
-	CodexDriver,
+	CodexAcpDriver,
 	AgyDriver,
 	AgyAcpDriver,
 	getQuickAskAcpDriver,
@@ -1701,7 +1701,7 @@ function ensureEngine(engine: EngineId): EngineService {
 				agentDir: getAgentDir(),
 				stateStore: sharedStateStore,
 				engine: "codex",
-				driverFactory: (cwd) => new CodexDriver(cwd, { agentDir: getAgentDir(), dataDir: DATA_DIR }),
+				driverFactory: (cwd) => new CodexAcpDriver(cwd, { agentDir: getAgentDir(), dataDir: DATA_DIR }),
 			});
 			for (let i = 0; i < sharedSocketCount; i++) codexServiceInstance.noteSocketOpen();
 			if (sharedQuiesced) codexServiceInstance.quiesce();

@@ -37,7 +37,7 @@ export const ENGINE_CATALOG = {
 		name: "Codex",
 		packageName: "@openai/codex",
 		cliPackageName: null,
-		acpPackageName: null,
+		acpPackageName: "@agentclientprotocol/codex-acp",
 		installCommand: "npm i -g @openai/codex",
 		cliCommand: "codex",
 		cliModelArgs: "model",
