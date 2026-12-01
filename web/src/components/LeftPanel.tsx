@@ -2267,9 +2267,13 @@ export const LeftPanel = memo(function LeftPanel({
 		const normCur = normalizeSessionPathKey(currentFile);
 		const normPath = normalizeSessionPathKey(s.path);
 		const runInfo = getHistoryRunningInfo(s);
+		const sameEngine = !s.engine || !engine || s.engine === engine;
 		const active = Boolean(
-			(normCur && normCur === normPath) ||
-			(!sharedConversationOwner && activeConversationId && runInfo?.conv?.id === activeConversationId),
+			sameEngine &&
+				((!sharedConversationOwner && activeConversationId && runInfo?.conv?.id === activeConversationId) ||
+					(normCur &&
+						normCur === normPath &&
+						(!runInfo?.conv?.id || !activeConversationId || runInfo.conv.id === activeConversationId))),
 		);
 		const switching = transition?.kind === "session" && normalizeSessionPathKey(transition.target) === normPath;
 		const isStreaming = Boolean(runInfo?.isStreaming);
@@ -2765,7 +2769,7 @@ export const LeftPanel = memo(function LeftPanel({
 				</div>
 			);
 		}
-		const active = !sharedConversationOwner && activeConversationId === c.id;
+		const active = !sharedConversationOwner && activeConversationId === c.id && (!c.engine || !engine || c.engine === engine);
 		const isCli = Boolean(c.nativeCli);
 		const cliPhase = c.nativeCli?.status?.phase;
 		const cliState = isCli ? nativeCliRowState(c.nativeCli, c.error) : undefined;

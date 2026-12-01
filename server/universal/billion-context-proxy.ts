@@ -268,6 +268,28 @@ export function buildCloudCodeUrl(port: number, upstream = DEFAULT_CLOUD_CODE_UP
 }
 
 /**
+ * 为 pi 引擎的模型构造 bili 代理 baseUrl（/bili/<protocol>/<upstream>）；
+ * 已带 /bili/ 或非 http(s) 地址时原样返回。
+ */
+export function buildBiliModelProxyUrl(port: number, api: string | undefined, baseUrl: string): string {
+	const raw = String(baseUrl || "").trim();
+	if (!raw || raw.includes("/bili/") || (!raw.startsWith("http://") && !raw.startsWith("https://"))) {
+		return raw;
+	}
+	const proto =
+		api === "anthropic-messages"
+			? "anthropic"
+			: api === "openai-responses" || api === "openai-codex-responses"
+				? "responses"
+				: api === "openai-completions"
+					? "openai"
+					: api === "google-generative-ai" || api === "google-gemini-cli" || api === "google-vertex"
+						? "google"
+						: "";
+	return `http://${DEFAULT_BILI_HOST}:${port}/bili/${proto ? `${proto}/` : ""}${raw}`;
+}
+
+/**
  * 探测并复用运行中的外部 bili 代理（默认依次检查 18787/18788/8787）；
  * 探测不到时直接报错，不再兜底自启新的本地 bili 子进程，避免多实例冲突
  */

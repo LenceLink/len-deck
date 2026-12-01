@@ -13,6 +13,47 @@ import {
 } from "./mobile-notification-events.js";
 import * as fsPromises from "node:fs/promises";
 import { DEFAULT_PI_CAPABILITIES } from "./engine-capabilities.js";
+import {
+	buildBiliModelProxyUrl,
+	ensureBillionContextProxyReady,
+	isBillionContextEnabled,
+} from "./universal/billion-context-proxy.js";
+
+const biliWrappedRuntimes = new WeakSet<object>();
+const piTurnGenState = new WeakMap<object, { stepGenStartAt?: number; turnGenAccumMs: number }>();
+
+/**
+ * 包装 Pi 引擎的 modelRuntime.streamSimple：
+ * 当开启 billion-context 时，将带 http(s) baseUrl 的模型请求经本地 bili 代理转发（/bili/<protocol>/<baseUrl>）。
+ */
+function wrapPiModelRuntimeWithBili(modelRuntime: unknown): void {
+	if (!modelRuntime || typeof modelRuntime !== "object") return;
+	if (biliWrappedRuntimes.has(modelRuntime)) return;
+	const rt = modelRuntime as {
+		streamSimple?: (model: unknown, context: unknown, options: unknown) => Promise<unknown> | unknown;
+	};
+	if (typeof rt.streamSimple !== "function") return;
+	biliWrappedRuntimes.add(modelRuntime);
+	const origStreamSimple = rt.streamSimple.bind(rt);
+	rt.streamSimple = async (model: unknown, context: unknown, options: unknown) => {
+		if (isBillionContextEnabled() && model && typeof model === "object") {
+			const m = model as { api?: string; baseUrl?: string };
+			const baseUrl = typeof m.baseUrl === "string" ? m.baseUrl.trim() : "";
+			if (baseUrl && !baseUrl.includes("/bili/") && (baseUrl.startsWith("http://") || baseUrl.startsWith("https://"))) {
+				try {
+					const endpoint = await ensureBillionContextProxyReady();
+					const proxiedUrl = buildBiliModelProxyUrl(endpoint.port, m.api, baseUrl);
+					if (proxiedUrl && proxiedUrl !== baseUrl) {
+						return await origStreamSimple({ ...m, baseUrl: proxiedUrl }, context, options);
+					}
+				} catch (err) {
+					console.warn(`[pi-bili] 探测 bili 代理失败，已回退直连：${err instanceof Error ? err.message : String(err)}`);
+				}
+			}
+		}
+		return await origStreamSimple(model, context, options);
+	};
+}
 import { existsSync, readFileSync, readdirSync, rmSync, mkdirSync, statSync, watch, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
@@ -5342,6 +5383,7 @@ export class ClientSession {
 				}
 
 				await botExecution?.assertWorkspace(effectiveCwd);
+				wrapPiModelRuntimeWithBili(services.modelRuntime);
 				const created = await createAgentSessionFromServices({
 					services,
 					sessionManager,
@@ -7131,10 +7173,23 @@ export class ClientSession {
 					const ui = serializeMessage(event.message as AgentMessage, 0);
 					if (ui) this.emitRun(conv, { type: "message", message: ui });
 				} catch {}
-				const mm = event.message as { role?: string; stopReason?: unknown; content?: unknown };
+				const mm = event.message as {
+					role?: string;
+					stopReason?: unknown;
+					content?: unknown;
+					usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
+				};
 				if (!conv.turnFirstTokenSeen && mm?.role === "assistant") {
 					conv.turnFirstTokenSeen = true;
-					const durationMs = conv.turnStartAt ? Math.max(1, Date.now() - conv.turnStartAt) : undefined;
+					const now = Date.now();
+					const durationMs = conv.turnStartAt ? Math.max(1, now - conv.turnStartAt) : undefined;
+					if (conv.turnTiming && conv.turnTiming.firstTokenAt === undefined) {
+						conv.turnTiming = {
+							...conv.turnTiming,
+							firstTokenAt: now,
+							ttftMs: Math.max(1, now - conv.turnTiming.startedAt),
+						};
+					}
 					this.emitRun(conv, {
 						type: "turn_first_token",
 						...(durationMs !== undefined ? { durationMs } : {}),
@@ -7146,13 +7201,86 @@ export class ClientSession {
 				}
 				if (mm?.role !== "assistant") break;
 				if (mm.stopReason !== "error") conv.retryState = null;
+				if (conv.turnTiming) {
+					const now = Date.now();
+					const genState = piTurnGenState.get(conv) ?? { turnGenAccumMs: 0 };
+					const stepStart = genState.stepGenStartAt ?? conv.turnStartAt ?? conv.turnTiming.startedAt;
+					const stepGenMs = Math.max(1, now - stepStart);
+					genState.stepGenStartAt = undefined;
+					genState.turnGenAccumMs += stepGenMs;
+					piTurnGenState.set(conv, genState);
+
+					const inTok = Number(mm.usage?.input ?? 0);
+					const outTok = Number(mm.usage?.output ?? 0);
+					const cacheReadTok = Number(mm.usage?.cacheRead ?? 0);
+					const cacheWriteTok = Number(mm.usage?.cacheWrite ?? 0);
+					const prevTurn = conv.turnTiming.turnUsage;
+					const nextOutputTokens = (conv.turnTiming.outputTokens ?? 0) + outTok;
+					const activeGenMs = genState.turnGenAccumMs;
+					const tokensPerSec =
+						activeGenMs > 0 && nextOutputTokens > 0
+							? Math.round((nextOutputTokens / (activeGenMs / 1000)) * 10) / 10
+							: conv.turnTiming.tokensPerSec;
+					const toolNames: string[] = [];
+					let hasToolCall = false;
+					if (Array.isArray(mm.content)) {
+						for (const b of mm.content) {
+							if (b && typeof b === "object" && (b as { type?: string }).type === "toolCall") {
+								hasToolCall = true;
+								const name = (b as { name?: unknown }).name;
+								if (typeof name === "string" && name) toolNames.push(name);
+							}
+						}
+					}
+					const stepLabel = toolNames.length > 0 ? toolNames.join(" + ") : "回复";
+					const hasAnyToken = inTok + outTok + cacheReadTok + cacheWriteTok > 0;
+					const nextSteps = hasAnyToken
+						? [
+								...(conv.turnTiming.stepUsages ?? []),
+								{
+									label: stepLabel,
+									...(isBillionContextEnabled() ? { source: "bili" as const } : {}),
+									inputTokens: inTok,
+									outputTokens: outTok,
+									cacheReadTokens: cacheReadTok,
+									cacheWriteTokens: cacheWriteTok,
+								},
+							]
+						: conv.turnTiming.stepUsages;
+					conv.turnTiming = {
+						...conv.turnTiming,
+						activeGenMs,
+						genDurationMs: activeGenMs,
+						outputTokens: nextOutputTokens,
+						...(tokensPerSec !== undefined ? { tokensPerSec } : {}),
+						inToolWait: hasToolCall,
+						...(hasAnyToken
+							? {
+									lastRequestUsage: {
+										inputTokens: inTok,
+										outputTokens: outTok,
+										cacheReadTokens: cacheReadTok,
+										cacheWriteTokens: cacheWriteTok,
+									},
+									turnUsage: {
+										inputTokens: (prevTurn?.inputTokens ?? 0) + inTok,
+										outputTokens: (prevTurn?.outputTokens ?? 0) + outTok,
+										cacheReadTokens: (prevTurn?.cacheReadTokens ?? 0) + cacheReadTok,
+										cacheWriteTokens: (prevTurn?.cacheWriteTokens ?? 0) + cacheWriteTok,
+									},
+									...(nextSteps ? { stepUsages: nextSteps } : {}),
+								}
+							: {}),
+					};
+				}
 				const text = extractAssistantTextFromContent(mm.content);
 				if (text && text.includes("[[")) void this.markerSvc.handleAssistantText(conv.id, text);
 				break;
 			}
 			case "agent_start": {
 				Object.assign(this.notificationTurn(conv), { settled: false, error: false, aborted: false });
-				startTurnTiming(conv);
+				piTurnGenState.set(conv, { turnGenAccumMs: 0 });
+				startTurnTiming(conv, Date.now(), true);
 				conv.promptInFlight = false;
 				if (conv.pendingPluginRunId) {
 					conv.pluginRunId = conv.pendingPluginRunId;
@@ -7167,6 +7295,9 @@ export class ClientSession {
 			case "turn_start": {
 				conv.turnFirstTokenSeen = false;
 				conv.turnStartAt = Date.now();
+				if (conv.turnTiming) {
+					conv.turnTiming = { ...conv.turnTiming, inToolWait: false };
+				}
 				this.emitRun(conv, { type: "turn_start" });
 				break;
 			}
@@ -7177,9 +7308,23 @@ export class ClientSession {
 				break;
 			}
 			case "message_update": {
+				const now = Date.now();
+				const genState = piTurnGenState.get(conv) ?? { turnGenAccumMs: 0 };
+				if (genState.stepGenStartAt === undefined) {
+					genState.stepGenStartAt = now;
+					piTurnGenState.set(conv, genState);
+				}
 				if (!conv.turnFirstTokenSeen) {
 					conv.turnFirstTokenSeen = true;
-					const durationMs = conv.turnStartAt ? Math.max(1, Date.now() - conv.turnStartAt) : undefined;
+					const durationMs = conv.turnStartAt ? Math.max(1, now - conv.turnStartAt) : undefined;
+					if (conv.turnTiming && conv.turnTiming.firstTokenAt === undefined) {
+						conv.turnTiming = {
+							...conv.turnTiming,
+							firstTokenAt: now,
+							ttftMs: Math.max(1, now - conv.turnTiming.startedAt),
+							inToolWait: false,
+						};
+					}
 					this.emitRun(conv, {
 						type: "turn_first_token",
 						...(durationMs !== undefined ? { durationMs } : {}),

@@ -4406,13 +4406,13 @@ function LoadedSettingsModal({
 								<ToggleRow
 									title={
 										isZhLocale(locale)
-											? "Antigravity 上下文压缩 (billion-context)"
-											: "Antigravity Context Compression (billion-context)"
+											? "上下文压缩代理 (billion-context)"
+											: "Context Compression Proxy (billion-context)"
 									}
 									tip={
 										isZhLocale(locale)
-											? "开启：为 Antigravity CLI (agy) 启动本地 billion-context 代理并改写 CLOUD_CODE_URL 拦截 /v1internal:streamGenerateContent 进行上下文压缩；关闭：直连上游（默认关闭）"
-											: "On: run a local billion-context proxy for agy and rewrite CLOUD_CODE_URL to compress /v1internal traffic; Off: connect directly (default off)"
+											? "开启：将 agy 与 pi 引擎的模型请求转发至本地 billion-context 代理进行上下文压缩与缓存优化；关闭：直连上游（默认关闭）"
+											: "On: route agy and pi model requests through local billion-context proxy for context compression and cache optimization; Off: connect directly (default off)"
 									}
 									enabled={settings.billionContextEnabled ?? false}
 									onToggle={() => setPartial({ billionContextEnabled: !(settings.billionContextEnabled ?? false) })}

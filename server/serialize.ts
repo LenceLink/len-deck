@@ -282,6 +282,16 @@ function serializeAssistantMessage(
 			: {}),
 		model: m.model,
 		provider: m.provider,
+		...(m.usage
+			? {
+					usage: {
+						inputTokens: Number((m.usage as { input?: number }).input ?? 0),
+						outputTokens: Number((m.usage as { output?: number }).output ?? 0),
+						cacheReadTokens: Number((m.usage as { cacheRead?: number }).cacheRead ?? 0),
+						cacheWriteTokens: Number((m.usage as { cacheWrite?: number }).cacheWrite ?? 0),
+					},
+				}
+			: {}),
 		usageCost: typeof m.usage?.cost?.total === "number" ? m.usage.cost.total : undefined,
 		stopReason: m.stopReason,
 		errorMessage,
