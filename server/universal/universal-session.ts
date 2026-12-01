@@ -2380,7 +2380,8 @@ export class UniversalSession implements DispatchSession {
 		const convEngine = conv.engine || this.engine || this.driver.id;
 		const isAgy = convEngine === "agy" || convEngine === "agy-acp" || convEngine === "agy-quick";
 		const isCb = convEngine === "codebuddy-acp";
-		if (!conv.turnTiming || (!isAgy && !isCb)) return false;
+		const isClaudeBili = (convEngine === "claude-code" || convEngine === "claude") && isBillionContextEnabled();
+		if (!conv.turnTiming || (!isAgy && !isCb && !isClaudeBili)) return false;
 		const sessionId = turn.driverSessionId ?? conv.driverSessionId;
 		if (!sessionId) return false;
 		const now = Date.now();
@@ -2403,7 +2404,7 @@ export class UniversalSession implements DispatchSession {
 					}>;
 			  }
 			| null = null;
-		if (isCb) {
+		if (isCb || isClaudeBili) {
 			const userMsg = turn.userMessageId ? conv.messages.find((m) => m.id === turn.userMessageId) : null;
 			const turnStartMs = typeof userMsg?.timestamp === "number" ? userMsg.timestamp : null;
 			if (turnStartMs === null) return false;
@@ -2467,7 +2468,7 @@ export class UniversalSession implements DispatchSession {
 			prevTurn.cacheReadTokens !== nextTurnUsage.cacheReadTokens ||
 			prevTurn.cacheWriteTokens !== nextTurnUsage.cacheWriteTokens ||
 			stepsChanged;
-		if (isCb) {
+		if (isCb || isClaudeBili) {
 			const nextCtx =
 				nextUsage.inputTokens + nextUsage.cacheReadTokens + nextUsage.cacheWriteTokens + nextUsage.outputTokens;
 			if (nextCtx > 0 && conv.stats?.contextUsage?.tokens !== nextCtx) {
