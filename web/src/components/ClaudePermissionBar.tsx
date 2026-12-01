@@ -1,6 +1,6 @@
 import { memo, useState } from "react";
 import { FiAlertTriangle, FiShield } from "react-icons/fi";
-import { isZhLocale, useI18n, useT } from "../i18n";
+import { useT } from "../i18n";
 import { appSend } from "../app-globals";
 import { Dropdown, DropdownItem } from "./Dropdown";
 
@@ -15,7 +15,7 @@ interface Props {
 /** Modes that drop the guard rails; show a warning marker like the DSH danger preset. */
 const DANGEROUS = new Set(["bypassPermissions"]);
 
-/** 模式显示名：中文说明 + 引擎英文原名（orig 取自 cb session/new 的 availableModes.name）。 */
+/** 模式显示名：仅保留引擎英文原名（orig 取自 cb session/new 的 availableModes.name）。 */
 const MODE_LABELS: Record<string, { zh: string; en: string; orig: string }> = {
 	autoPick: { zh: "自动允许（不弹窗）", en: "Auto-allow (no prompt)", orig: "driver autoPick" },
 	default: { zh: "逐次询问", en: "Ask", orig: "Always Ask" },
@@ -34,7 +34,6 @@ const MODE_LABELS: Record<string, { zh: string; en: string; orig: string }> = {
  */
 export const ClaudePermissionBar = memo(function ClaudePermissionBar({ current, modes, compact = false }: Props) {
 	const t = useT();
-	const { locale } = useI18n();
 	const [open, setOpen] = useState(false);
 	if (!current || modes.length === 0) return null;
 
@@ -43,12 +42,11 @@ export const ClaudePermissionBar = memo(function ClaudePermissionBar({ current, 
 		if (mode !== current) appSend({ type: "claude_permission_mode", mode });
 	};
 
-	// 中文/英文说明后统一追加引擎英文原名，便于和 cb 文档、上游界面对照。
+	// 仅显示引擎英文原名，未收录的模式原样返回。
 	const modeName = (mode: string) => {
 		const entry = MODE_LABELS[mode];
 		if (!entry) return mode;
-		const label = entry[isZhLocale(locale) ? "zh" : "en"];
-		return entry.orig && entry.orig !== label ? `${label} · ${entry.orig}` : label;
+		return entry.orig || entry.en || mode;
 	};
 
 	const label = (
