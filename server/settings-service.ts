@@ -1,4 +1,10 @@
 import { existsSync, readFileSync } from "node:fs";
+import {
+	normalizeEngineIdleTimeoutMin,
+	normalizeEngineKeepCount,
+	setEngineIdleTimeoutMin,
+	setEngineKeepCount,
+} from "./universal/engine-idle-timeout.js";
 import { normalizeNativeCliInheritModel, type NativeCliInheritModel } from "./engine-catalog.js";
 import { normalizeStoredEngineId } from "./client-state.js";
 import { basename, dirname, join } from "node:path";
@@ -535,6 +541,8 @@ export class SettingsService {
 				toolWatchdogTimeoutMs: this.settings.toolWatchdogTimeoutMs,
 				readDirEnabled: this.settings.readDirEnabled !== false,
 				bgAutoCleanupMin: normalizeBgCleanupMinutes(this.settings.bgAutoCleanupMin),
+				engineIdleTimeoutMin: normalizeEngineIdleTimeoutMin(this.settings.engineIdleTimeoutMin),
+				engineKeepCount: normalizeEngineKeepCount(this.settings.engineKeepCount),
 				toolLazyLoading: this.settings.toolLazyLoading === true,
 				codemodeMode: this.settings.codemodeMode ?? "on",
 				codemodeInlineBudget: this.settings.codemodeInlineBudget ?? 3000,
@@ -691,6 +699,8 @@ export class SettingsService {
 		toolWatchdogTimeoutMs?: number;
 		readDirEnabled?: boolean;
 		bgAutoCleanupMin?: number;
+		engineIdleTimeoutMin?: number;
+		engineKeepCount?: number;
 		toolLazyLoading?: boolean;
 		codemodeMode?: "on" | "only";
 		codemodeInlineBudget?: number;
@@ -873,6 +883,12 @@ export class SettingsService {
 		}
 		if (partial.bgAutoCleanupMin !== undefined) {
 			next.bgAutoCleanupMin = normalizeBgCleanupMinutes(partial.bgAutoCleanupMin);
+		}
+		if (partial.engineIdleTimeoutMin !== undefined) {
+			next.engineIdleTimeoutMin = setEngineIdleTimeoutMin(partial.engineIdleTimeoutMin);
+		}
+		if (partial.engineKeepCount !== undefined) {
+			next.engineKeepCount = setEngineKeepCount(partial.engineKeepCount);
 		}
 		if (partial.toolLazyLoading !== undefined) {
 			next.toolLazyLoading = partial.toolLazyLoading === true;

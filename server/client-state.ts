@@ -1,4 +1,12 @@
 import { renameSync } from "node:fs";
+import {
+	DEFAULT_ENGINE_IDLE_TIMEOUT_MIN,
+	DEFAULT_ENGINE_KEEP_COUNT,
+	normalizeEngineIdleTimeoutMin,
+	normalizeEngineKeepCount,
+	setEngineIdleTimeoutMin,
+	setEngineKeepCount,
+} from "./universal/engine-idle-timeout.js";
 import { normalizeNativeCliInheritModel, type NativeCliInheritModel } from "./engine-catalog.js";
 import { normalizeUploadMaxMb } from "./payload-limits.js";
 import * as fsPromises from "node:fs/promises";
@@ -509,6 +517,8 @@ export interface ClientSettings {
 	toolWatchdogTimeoutMs: number;
 	readDirEnabled: boolean;
 	bgAutoCleanupMin: number;
+	engineIdleTimeoutMin: number;
+	engineKeepCount: number;
 	toolLazyLoading: boolean;
 	codemodeMode: "on" | "only";
 	codemodeInlineBudget: number;
@@ -772,6 +782,8 @@ export const DEFAULT_DARK_MINIMAL_SETTINGS: ClientSettings = Object.freeze({
 	toolWatchdogTimeoutMs: DEFAULT_TOOL_WATCHDOG_TIMEOUT_MS,
 	readDirEnabled: true,
 	bgAutoCleanupMin: 0,
+	engineIdleTimeoutMin: DEFAULT_ENGINE_IDLE_TIMEOUT_MIN,
+	engineKeepCount: DEFAULT_ENGINE_KEEP_COUNT,
 	toolLazyLoading: DEFAULT_TOOL_LAZY_LOADING,
 	codemodeMode: "on",
 	codemodeInlineBudget: 3000,
@@ -1602,6 +1614,12 @@ export class ClientStateStore {
 			bgAutoCleanupMin: normalizeBgCleanupMinutes(
 				stored?.bgAutoCleanupMin ?? (stored ? 0 : DEFAULT_CLIENT_SETTINGS.bgAutoCleanupMin),
 			),
+			engineIdleTimeoutMin: setEngineIdleTimeoutMin(
+				stored?.engineIdleTimeoutMin ?? DEFAULT_ENGINE_IDLE_TIMEOUT_MIN,
+			),
+			engineKeepCount: setEngineKeepCount(
+				stored?.engineKeepCount ?? DEFAULT_ENGINE_KEEP_COUNT,
+			),
 			toolLazyLoading: stored?.toolLazyLoading ?? DEFAULT_TOOL_LAZY_LOADING,
 			codemodeMode: normalizeCodemodeMode(stored?.codemodeMode),
 			codemodeInlineBudget: normalizeCodemodeInlineBudget(stored?.codemodeInlineBudget),
@@ -1742,6 +1760,8 @@ export class ClientStateStore {
 			),
 			readDirEnabled: settings.readDirEnabled ?? cur.readDirEnabled ?? true,
 			bgAutoCleanupMin: normalizeBgCleanupMinutes(settings.bgAutoCleanupMin ?? cur.bgAutoCleanupMin),
+			engineIdleTimeoutMin: setEngineIdleTimeoutMin(settings.engineIdleTimeoutMin ?? cur.engineIdleTimeoutMin),
+			engineKeepCount: setEngineKeepCount(settings.engineKeepCount ?? cur.engineKeepCount),
 			toolLazyLoading: settings.toolLazyLoading ?? cur.toolLazyLoading ?? DEFAULT_TOOL_LAZY_LOADING,
 			codemodeMode: normalizeCodemodeMode(settings.codemodeMode ?? cur.codemodeMode ?? DEFAULT_CODEMODE_MODE),
 			codemodeInlineBudget: normalizeCodemodeInlineBudget(

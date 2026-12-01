@@ -9,6 +9,7 @@ import {
 	type AcpLaunchSpec,
 } from "../acp/index.js";
 import { ClaudeCodeDriver, normalizeClaudeModelId, type ClaudeCodeDriverOptions } from "./claude-code.js";
+import { buildClaudeBillionContextEnv, resolveBiliMcpScript } from "../billion-context-proxy.js";
 
 const CLAUDE_ACP_CANDIDATES = ["claude-agent-acp", "claude-code-acp"] as const;
 const CLAUDE_ACP_INSTALL_PACKAGE = "@agentclientprotocol/claude-agent-acp";
@@ -37,6 +38,8 @@ export function hasClaudeAcpAdapter(options: { executablePath?: string; cwd?: st
 	});
 }
 
+import { getEngineIdleTimeoutMs } from "../engine-idle-timeout.js";
+
 export class ClaudeAcpDriver extends AcpAgentDriver {
 	readonly id = "claude-code";
 	readonly name = "Claude Code";
@@ -56,9 +59,25 @@ export class ClaudeAcpDriver extends AcpAgentDriver {
 	private readonly catalog: ClaudeCodeDriver;
 	private model: string;
 	private thinkingLevel = "medium";
+	private activeBiliPort = 0;
 
 	protected override get inputTokensExcludeCached(): boolean {
 		return true;
+	}
+
+	protected override get keepAlivePersistent(): boolean {
+		return true;
+	}
+
+	protected override get keepAliveIdleMs(): number {
+		return getEngineIdleTimeoutMs();
+	}
+
+	/** 同服务商下切换模型通过 session/set_model 热更新，不因 ANTHROPIC_MODEL 变化重启常驻进程。 */
+	protected override getLaunchReuseKey(launch: AcpLaunchSpec): string {
+		const env = launch.env ? { ...launch.env } : null;
+		if (env) delete env.ANTHROPIC_MODEL;
+		return JSON.stringify({ file: launch.file, args: launch.args, env });
 	}
 
 	constructor(
@@ -124,8 +143,30 @@ export class ClaudeAcpDriver extends AcpAgentDriver {
 
 	protected override async resolveLaunchAsync(cwd: string): Promise<AcpLaunchSpec> {
 		const launch = await ensureAcpAdapterLaunch(this.adapterOptions(cwd));
-		const env = this.buildEnv();
-		return { file: launch.file, args: launch.args, ...(env ? { env } : {}) };
+		const baseEnv = this.buildEnv() ?? {};
+		const bili = await buildClaudeBillionContextEnv(baseEnv);
+		this.activeBiliPort = bili.port;
+		return {
+			file: launch.file,
+			args: launch.args,
+			...(Object.keys(bili.env).length > 0 ? { env: bili.env } : {}),
+		};
+	}
+
+	protected override getMcpServers(cwd: string) {
+		const servers = super.getMcpServers(cwd);
+		if (this.activeBiliPort > 0 && !servers.some((s) => s.name === "bili")) {
+			const mcpScript = resolveBiliMcpScript();
+			if (mcpScript) {
+				servers.push({
+					name: "bili",
+					command: process.execPath,
+					args: [mcpScript],
+					env: [{ name: "BILI_MCP_PROXY", value: `http://127.0.0.1:${this.activeBiliPort}` }],
+				});
+			}
+		}
+		return servers;
 	}
 
 	protected override async configureSession(

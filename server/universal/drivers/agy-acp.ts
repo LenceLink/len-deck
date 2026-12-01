@@ -52,9 +52,14 @@ import {
 	type AgySlashCommandContext,
 } from "./agy.js";
 
+import {
+	getEngineIdleTimeoutMs,
+	touchPersistentEngine,
+	unregisterPersistentEngine,
+} from "../engine-idle-timeout.js";
+
 // 支持传给 ACP thought_level 的推理深度集合（max 映射为 xhigh）
 const ACP_EFFORT_LEVELS = new Set(["low", "medium", "high", "xhigh", "max"]);
-const IDLE_TIMEOUT_MS = 60 * 60 * 1000;
 const RPC_TIMEOUT_MS = 30 * 1000;
 
 // pi-web-ui 自身管理状态或已有专门实现的斜杠命令，不交给 ACP 原生透传以免冲突
@@ -1085,12 +1090,18 @@ export class AgyAcpDriver extends BaseAgentDriver {
 
 	scheduleIdleTimer(): void {
 		this.clearIdleTimer();
+		touchPersistentEngine(this, {
+			isBusy: () => this.activeTurns.size > 0,
+			stop: () => this.stopPersistentProcess(),
+		});
+		const timeoutMs = getEngineIdleTimeoutMs();
+		if (timeoutMs <= 0) return;
 		this.idleTimer = setTimeout(() => {
 			this.idleTimer = null;
 			if (this.activeTurns.size === 0) {
 				this.stopPersistentProcess();
 			}
-		}, IDLE_TIMEOUT_MS);
+		}, timeoutMs);
 		this.idleTimer.unref?.();
 	}
 
@@ -1099,6 +1110,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	 */
 	stopPersistentProcess(): void {
 		this.clearIdleTimer();
+		unregisterPersistentEngine(this);
 		const proc = this.activeProcess;
 		this.activeProcess = null;
 		this.activeSpawnCwd = null;

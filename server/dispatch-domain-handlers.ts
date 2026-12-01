@@ -943,6 +943,8 @@ export function handleSettingsMessage(
 				toolWatchdogTimeoutMs: (msg as { toolWatchdogTimeoutMs?: number }).toolWatchdogTimeoutMs,
 				readDirEnabled: (msg as { readDirEnabled?: boolean }).readDirEnabled,
 				bgAutoCleanupMin: (msg as { bgAutoCleanupMin?: number }).bgAutoCleanupMin,
+				engineIdleTimeoutMin: (msg as { engineIdleTimeoutMin?: number }).engineIdleTimeoutMin,
+				engineKeepCount: (msg as { engineKeepCount?: number }).engineKeepCount,
 				toolLazyLoading: (msg as { toolLazyLoading?: boolean }).toolLazyLoading,
 				toolApprovalEnabled: (msg as { toolApprovalEnabled?: boolean }).toolApprovalEnabled,
 				questionnaireEnabled: (msg as { questionnaireEnabled?: boolean }).questionnaireEnabled,

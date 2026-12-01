@@ -234,6 +234,8 @@ interface DshSettings {
 	terminalBashMaxForegroundMs: number;
 	toolWatchdogTimeoutMs: number;
 	bgAutoCleanupMin: number;
+	engineIdleTimeoutMin?: number;
+	engineKeepCount?: number;
 	questionnaireEnabled: boolean;
 	toolApprovalEnabled: boolean;
 	parallelReminderEnabled: boolean;
@@ -3552,6 +3554,7 @@ export class DshClientSession {
 					provider: c.providerId,
 					reasoning: c.reasoning ?? true,
 					vision: c.vision ?? false,
+					...(c.credits ? { credits: c.credits } : {}),
 				});
 			}
 		} catch {}
@@ -3828,6 +3831,8 @@ export class DshClientSession {
 			toolWatchdogTimeoutMs: this.settings.toolWatchdogTimeoutMs,
 			readDirEnabled: true,
 			bgAutoCleanupMin: Number(this.settings.bgAutoCleanupMin ?? 0),
+			engineIdleTimeoutMin: Number(this.settings.engineIdleTimeoutMin ?? 120),
+			engineKeepCount: Number(this.settings.engineKeepCount ?? 0),
 			toolLazyLoading: false,
 			codemodeMode: "on",
 			codemodeInlineBudget: 3000,
@@ -3940,6 +3945,8 @@ export class DshClientSession {
 		terminalBashMaxForegroundMs?: number;
 		toolWatchdogTimeoutMs?: number;
 		bgAutoCleanupMin?: number;
+		engineIdleTimeoutMin?: number;
+		engineKeepCount?: number;
 		questionnaireEnabled?: boolean;
 		toolApprovalEnabled?: boolean;
 		goalModeEnabled?: boolean;
@@ -3994,6 +4001,10 @@ export class DshClientSession {
 			this.settings.toolWatchdogTimeoutMs = normalizeToolWatchdogTimeoutMs(partial.toolWatchdogTimeoutMs);
 		if (partial.bgAutoCleanupMin !== undefined)
 			this.settings.bgAutoCleanupMin = normalizeBgCleanupMinutes(partial.bgAutoCleanupMin);
+		if (partial.engineIdleTimeoutMin !== undefined)
+			this.settings.engineIdleTimeoutMin = Number(partial.engineIdleTimeoutMin);
+		if (partial.engineKeepCount !== undefined)
+			this.settings.engineKeepCount = Number(partial.engineKeepCount);
 		if (partial.questionnaireEnabled !== undefined) this.settings.questionnaireEnabled = partial.questionnaireEnabled;
 		if (partial.toolApprovalEnabled !== undefined) this.settings.toolApprovalEnabled = partial.toolApprovalEnabled;
 		if (partial.goalModeEnabled !== undefined) this.settings.goalModeEnabled = partial.goalModeEnabled;

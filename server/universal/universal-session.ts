@@ -6307,6 +6307,8 @@ export class UniversalSession implements DispatchSession {
 			toolWatchdogTimeoutMs: s?.toolWatchdogTimeoutMs ?? 1200000,
 			readDirEnabled: true,
 			bgAutoCleanupMin: s?.bgAutoCleanupMin ?? 0,
+			engineIdleTimeoutMin: s?.engineIdleTimeoutMin ?? 120,
+			engineKeepCount: s?.engineKeepCount ?? 0,
 			toolLazyLoading: false,
 			codemodeMode: "on",
 			codemodeInlineBudget: 3000,

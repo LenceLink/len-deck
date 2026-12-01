@@ -537,6 +537,8 @@ interface SettingsPatch extends QuickAskPatch, BotDraftPatch {
 	agySteerOnSend?: boolean;
 	agySteerDelaySec?: number;
 	toolImagesEnabled?: boolean;
+	engineIdleTimeoutMin?: number;
+	engineKeepCount?: number;
 	keepRecentMessages?: number;
 	reversePagination?: boolean;
 	showForkedParentSessions?: boolean;
@@ -1039,6 +1041,18 @@ function LoadedSettingsModal({
 	useEffect(() => {
 		setWatchdogMinDraft(String(Math.round((settings?.toolWatchdogTimeoutMs ?? 1200000) / 60_000)));
 	}, [settings?.toolWatchdogTimeoutMs]);
+	const [engineIdleTimeoutDraft, setEngineIdleTimeoutDraft] = useState<string>(
+		String(settings?.engineIdleTimeoutMin ?? 120),
+	);
+	useEffect(() => {
+		setEngineIdleTimeoutDraft(String(settings?.engineIdleTimeoutMin ?? 120));
+	}, [settings?.engineIdleTimeoutMin]);
+	const [engineKeepCountDraft, setEngineKeepCountDraft] = useState<string>(
+		String(settings?.engineKeepCount ?? 0),
+	);
+	useEffect(() => {
+		setEngineKeepCountDraft(String(settings?.engineKeepCount ?? 0));
+	}, [settings?.engineKeepCount]);
 	const [retryDraft, setRetryDraft] = useState<string>(String(settings?.retryMaxAttempts ?? 6));
 	useEffect(() => {
 		setRetryDraft(String(settings?.retryMaxAttempts ?? 6));
@@ -2624,6 +2638,75 @@ function LoadedSettingsModal({
 										</>
 									);
 								})()}
+
+								<div className="set-block" style={{ marginTop: 12 }}>
+									<SettingInputRow
+										title={t("engineIdleTimeoutLabel")}
+										tip={t("engineIdleTimeoutDesc")}
+										htmlFor="engine-idle-timeout-min"
+									>
+										<input
+											id="engine-idle-timeout-min"
+											data-testid="settings-engine-idle-timeout"
+											className="set-input"
+											type="number"
+											min={0}
+											max={10080}
+											step={10}
+											value={engineIdleTimeoutDraft}
+											onChange={(e) => setEngineIdleTimeoutDraft(e.target.value)}
+											onBlur={() => {
+												const raw = engineIdleTimeoutDraft.trim();
+												const n = raw === "" ? 120 : Number(raw);
+												const min = Number.isFinite(n)
+													? n <= 0
+														? 0
+														: Math.max(1, Math.min(10080, Math.round(n)))
+													: 120;
+												setEngineIdleTimeoutDraft(String(min));
+												if (min !== (settings.engineIdleTimeoutMin ?? 120)) {
+													setPartial({ engineIdleTimeoutMin: min });
+												}
+											}}
+											onKeyDown={(e) => {
+												if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+											}}
+										/>
+									</SettingInputRow>
+									<SettingInputRow
+										title={t("engineKeepCountLabel")}
+										tip={t("engineKeepCountDesc")}
+										htmlFor="engine-keep-count"
+									>
+										<input
+											id="engine-keep-count"
+											data-testid="settings-engine-keep-count"
+											className="set-input"
+											type="number"
+											min={0}
+											max={64}
+											step={1}
+											value={engineKeepCountDraft}
+											onChange={(e) => setEngineKeepCountDraft(e.target.value)}
+											onBlur={() => {
+												const raw = engineKeepCountDraft.trim();
+												const n = raw === "" ? 0 : Number(raw);
+												const count = Number.isFinite(n)
+													? n <= 0
+														? 0
+														: Math.max(1, Math.min(64, Math.round(n)))
+													: 0;
+												setEngineKeepCountDraft(String(count));
+												if (count !== (settings.engineKeepCount ?? 0)) {
+													setPartial({ engineKeepCount: count });
+												}
+											}}
+											onKeyDown={(e) => {
+												if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+											}}
+										/>
+									</SettingInputRow>
+								</div>
 
 								<div className="set-section-title" style={{ marginTop: 20 }}>
 									<FiCpu className="set-section-icon" />

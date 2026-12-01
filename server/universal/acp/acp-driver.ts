@@ -1,5 +1,6 @@
 import type { PromptAttachment, SlashCommandInfo } from "../../protocol.js";
 import { BaseAgentDriver, type AgentEventSink, type AgentTurnUsage, type InternalMcpEndpoint } from "../driver-base.js";
+import { touchPersistentEngine, unregisterPersistentEngine } from "../engine-idle-timeout.js";
 import { spawnChildPiped } from "../../spawn-child.js";
 import { collectEnabledMcpServers, withInternalMcpServer } from "../engine-mcp.js";
 import { AcpConnection, AcpRpcError } from "./connection.js";
@@ -143,9 +144,14 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		return false;
 	}
 
-	/** 空闲保活毫秒数（>0 时启用常驻子进程复用，超时自动关闭；0 表示每轮结束即销毁）。 */
+	/** 空闲保活毫秒数（>0 时启用超时自动关闭，0 表示不按超时自动关闭）。 */
 	protected get keepAliveIdleMs(): number {
 		return 0;
+	}
+
+	/** 是否启用常驻子进程复用；默认仅在 keepAliveIdleMs > 0 时开启，子类可显式覆写为 true。 */
+	protected get keepAlivePersistent(): boolean {
+		return this.keepAliveIdleMs > 0;
 	}
 
 	/** 生成用于判断常驻子进程能否复用的启动签名（cwd/env/args 变更时需重建进程）。 */
@@ -357,6 +363,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 
 		this.clearPersistentIdleTimer();
 		const idleMs = this.keepAliveIdleMs;
+		const keepAlive = this.keepAlivePersistent;
 		const cwd = this.cwd;
 		const content = buildAcpPromptContent(prompt, attachments, {
 			systemPromptAppendix: this.systemPromptAppendix,
@@ -371,7 +378,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 
 		let reusingConnection = false;
 		if (
-			idleMs > 0 &&
+			keepAlive &&
 			this.persistent &&
 			this.persistent.connection.isAlive() &&
 			this.persistent.cwd === cwd &&
@@ -560,7 +567,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 			persistentState.onUpdate = onUpdate;
 			persistentState.onRequest = handleRequest;
 			connection = persistentState.connection;
-		} else if (idleMs > 0) {
+		} else if (keepAlive) {
 			const spawned = spawnChildPiped({
 				cmd: launch.file,
 				args: launch.args,
@@ -714,8 +721,13 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	}
 
 	private schedulePersistentIdleTimer(idleMs: number): void {
-		if (!this.persistent || idleMs <= 0) return;
+		if (!this.persistent) return;
 		this.clearPersistentIdleTimer();
+		touchPersistentEngine(this, {
+			isBusy: () => Boolean(this.active),
+			stop: () => this.stopPersistent(),
+		});
+		if (idleMs <= 0) return;
 		const target = this.persistent;
 		target.idleTimer = setTimeout(() => {
 			target.idleTimer = null;
@@ -728,6 +740,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 
 	private async stopPersistent(): Promise<void> {
 		const state = this.persistent;
+		unregisterPersistentEngine(this);
 		if (!state) return;
 		this.clearPersistentIdleTimer();
 		this.persistent = undefined;

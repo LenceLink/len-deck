@@ -1763,6 +1763,8 @@ export type ClientMessage =
 			toolWatchdogTimeoutMs?: number;
 			readDirEnabled?: boolean;
 			bgAutoCleanupMin?: number;
+			engineIdleTimeoutMin?: number;
+			engineKeepCount?: number;
 			toolLazyLoading?: boolean;
 			codemodeMode?: "on" | "only";
 			codemodeInlineBudget?: number;
@@ -3328,6 +3330,8 @@ export interface UiSettingsState {
 	toolWatchdogTimeoutMs: number;
 	readDirEnabled: boolean;
 	bgAutoCleanupMin: number;
+	engineIdleTimeoutMin?: number;
+	engineKeepCount?: number;
 	toolLazyLoading: boolean;
 	codemodeMode: "on" | "only";
 	codemodeInlineBudget: number;

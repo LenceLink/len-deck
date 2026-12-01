@@ -18,6 +18,11 @@ import {
 	ensureBillionContextProxyReady,
 	isBillionContextEnabled,
 } from "./universal/billion-context-proxy.js";
+import {
+	getCachedBiliSamples,
+	mergeBiliInternalSteps,
+	prefetchBiliCacheSamples,
+} from "./universal/agy-session-sync.js";
 
 const biliWrappedRuntimes = new WeakSet<object>();
 const piTurnGenState = new WeakMap<object, { stepGenStartAt?: number; turnGenAccumMs: number }>();
@@ -7142,6 +7147,9 @@ export class ClientSession {
 						}
 					}
 					this.emitConversations();
+					if (!aborted && isBillionContextEnabled()) {
+						this.schedulePiBiliCacheRefresh(conv);
+					}
 				}
 				break;
 			}
@@ -7380,6 +7388,73 @@ export class ClientSession {
 		} else {
 			this.scheduleSnapshot();
 		}
+	}
+
+	/**
+	 * 回合结束后异步拉取 bili 缓存样本，将代理内部触发的折叠子步（source="bili"）补回 pi 的 turnTiming.stepUsages
+	 */
+	private schedulePiBiliCacheRefresh(conv: Conversation): void {
+		const sessionId = conv.session?.sessionId?.trim();
+		const turnTiming = conv.turnTiming;
+		const baseSteps = turnTiming?.stepUsages;
+		if (!sessionId || !turnTiming || !Array.isArray(baseSteps) || baseSteps.length === 0) return;
+
+		const turnStartedAt = turnTiming.startedAt;
+		const snapshotSteps = baseSteps.map((s) => ({ ...s }));
+		const baseTurnUsage = turnTiming.turnUsage ? { ...turnTiming.turnUsage } : undefined;
+		const retryDelays = [350, 1000, 2500];
+
+		const runAttempt = (attempt: number) => {
+			setTimeout(() => {
+				void (async () => {
+					if (this.disposed || conv.session?.isStreaming || conv.turnTiming?.startedAt !== turnStartedAt) return;
+					await prefetchBiliCacheSamples(sessionId, true);
+					if (this.disposed || conv.session?.isStreaming || conv.turnTiming?.startedAt !== turnStartedAt) return;
+					const samples = getCachedBiliSamples(sessionId);
+					if (samples.length === 0) {
+						if (attempt + 1 < retryDelays.length) runAttempt(attempt + 1);
+						return;
+					}
+					const stepItems = snapshotSteps.map((s) => ({
+						step: {
+							label: s.label,
+							inputTokens: s.inputTokens,
+							outputTokens: s.outputTokens,
+							cacheReadTokens: s.cacheReadTokens ?? 0,
+							cacheWriteTokens: s.cacheWriteTokens ?? 0,
+						},
+						totalInput: s.inputTokens + (s.cacheReadTokens ?? 0) + (s.cacheWriteTokens ?? 0),
+						tsMs: null,
+					}));
+					const merged = mergeBiliInternalSteps(stepItems, samples, turnStartedAt);
+					const changed =
+						merged.stepUsages.length > snapshotSteps.length ||
+						merged.stepUsages.some((s, i) => s.label !== snapshotSteps[i]?.label);
+					if (!changed) {
+						if (attempt + 1 < retryDelays.length) runAttempt(attempt + 1);
+						return;
+					}
+					if (conv.turnTiming && conv.turnTiming.startedAt === turnStartedAt) {
+						conv.turnTiming = {
+							...conv.turnTiming,
+							stepUsages: merged.stepUsages,
+							...(baseTurnUsage && (merged.extraInput > 0 || merged.extraCacheRead > 0 || merged.extraOutput > 0)
+								? {
+										turnUsage: {
+											inputTokens: baseTurnUsage.inputTokens + merged.extraInput,
+											outputTokens: baseTurnUsage.outputTokens + merged.extraOutput,
+											cacheReadTokens: (baseTurnUsage.cacheReadTokens ?? 0) + merged.extraCacheRead,
+											cacheWriteTokens: baseTurnUsage.cacheWriteTokens ?? 0,
+										},
+									}
+								: {}),
+						};
+						this.emitConversations();
+					}
+				})().catch(() => {});
+			}, retryDelays[attempt]);
+		};
+		runAttempt(0);
 	}
 
 	private scheduleSessionsRefresh(): void {
@@ -9898,6 +9973,8 @@ export class ClientSession {
 		toolWatchdogTimeoutMs?: number;
 		readDirEnabled?: boolean;
 		bgAutoCleanupMin?: number;
+		engineIdleTimeoutMin?: number;
+		engineKeepCount?: number;
 		questionnaireEnabled?: boolean;
 		questionPresentation?: "queue" | "all" | "manual";
 		toolApprovalPresentation?: "queue" | "all" | "manual";

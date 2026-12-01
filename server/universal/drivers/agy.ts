@@ -46,8 +46,13 @@ export const AGY_DEFAULT_MODELS: AgyModelOption[] = [
 	{ id: "gpt-oss-120b-medium", name: "GPT-OSS 120B (Medium)" },
 ];
 
+import {
+	getEngineIdleTimeoutMs,
+	touchPersistentEngine,
+	unregisterPersistentEngine,
+} from "../engine-idle-timeout.js";
+
 const AGY_EFFORT_LEVELS = new Set(["low", "medium", "high", "xhigh", "max"]);
-const IDLE_TIMEOUT_MS = 60 * 60 * 1000;
 
 export interface AgyUsageBucket {
 	id?: string;
@@ -438,17 +443,24 @@ export class AgyDriver extends BaseAgentDriver {
 
 	scheduleIdleTimer(): void {
 		this.clearIdleTimer();
+		touchPersistentEngine(this, {
+			isBusy: () => Boolean(this.activeTurnResolve),
+			stop: () => this.stopPersistentProcess(),
+		});
+		const timeoutMs = getEngineIdleTimeoutMs();
+		if (timeoutMs <= 0) return;
 		this.idleTimer = setTimeout(() => {
 			this.idleTimer = null;
 			if (!this.activeTurnResolve) {
 				this.stopPersistentProcess();
 			}
-		}, IDLE_TIMEOUT_MS);
+		}, timeoutMs);
 		this.idleTimer.unref?.();
 	}
 
 	stopPersistentProcess(): void {
 		this.clearIdleTimer();
+		unregisterPersistentEngine(this);
 		const proc = this.activeProcess;
 		this.activeProcess = null;
 		this.activeProcKey = "";

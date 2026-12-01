@@ -10,6 +10,8 @@ export function getTabSearchItems(t: TFunction, isZh: boolean): Record<string, s
 	return {
 		models: [
 			t("settingsEngineSection"),
+			t("engineIdleTimeoutLabel"),
+			t("engineKeepCountLabel"),
 			t("settingsModelsAndProviders"),
 			t("nativeCliModelSettings"),
 		],

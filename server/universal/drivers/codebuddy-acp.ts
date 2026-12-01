@@ -29,7 +29,12 @@ import type { AgentEngineCapabilities } from "../../protocol.js";
  * - session/prompt 结果无 usage 字段，因此 token 统计仅来自 usage_update。
  */
 
-const IDLE_TIMEOUT_MS = 60 * 60 * 1000;
+import {
+	getEngineIdleTimeoutMs,
+	touchPersistentEngine,
+	unregisterPersistentEngine,
+} from "../engine-idle-timeout.js";
+
 const RPC_TIMEOUT_MS = 30 * 1000;
 const PROMPT_STARTUP_CHECK_MS = 20 * 1000;
 const PROMPT_ACTIVITY_CHECK_MS = 1000;
@@ -559,16 +564,23 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 
 	private scheduleIdleTimer(): void {
 		this.clearIdleTimer();
+		touchPersistentEngine(this, {
+			isBusy: () => this.activeTurns.size > 0,
+			stop: () => this.stopPersistentProcess(),
+		});
+		const timeoutMs = getEngineIdleTimeoutMs();
+		if (timeoutMs <= 0) return;
 		this.idleTimer = setTimeout(() => {
 			this.idleTimer = null;
 			if (this.activeTurns.size === 0) this.stopPersistentProcess();
-		}, IDLE_TIMEOUT_MS);
+		}, timeoutMs);
 		this.idleTimer.unref?.();
 	}
 
 	/** 清理当前所有未完成的 RPC 请求与常驻 ACP 子进程。 */
 	stopPersistentProcess(): void {
 		this.clearIdleTimer();
+		unregisterPersistentEngine(this);
 		const proc = this.activeProcess;
 		this.activeProcess = null;
 		this.activeSpawnCwd = null;
