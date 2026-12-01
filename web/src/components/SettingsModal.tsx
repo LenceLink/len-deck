@@ -4298,12 +4298,6 @@ function LoadedSettingsModal({
 									enabled={settings.thinkingWrap ?? true}
 									onToggle={() => setPartial({ thinkingWrap: !(settings.thinkingWrap ?? true) })}
 								/>
-								<ToggleRow
-									title={t("singleTildeStrikethrough")}
-									tip={t("singleTildeStrikethroughDesc")}
-									enabled={singleTildeStrikethrough}
-									onToggle={() => saveSingleTildeStrikethrough(!singleTildeStrikethrough)}
-								/>
 								{/* 流式折叠工具：开启时工具执行中展开、结束后自动收起，同时接管 toolsWrap */}
 								<ToggleRow
 									title={isZhLocale(locale) ? "流式折叠工具" : "Streaming Tool Collapse"}
@@ -4467,6 +4461,12 @@ function LoadedSettingsModal({
 										/>
 									</FieldRow>
 								)}
+								<ToggleRow
+									title={t("singleTildeStrikethrough")}
+									tip={t("singleTildeStrikethroughDesc")}
+									enabled={singleTildeStrikethrough}
+									onToggle={() => saveSingleTildeStrikethrough(!singleTildeStrikethrough)}
+								/>
 								{/* 聊天字号设置 */}
 								<div className="set-field" style={{ marginTop: 8, marginBottom: 8 }}>
 									<label className="set-field-label">聊天字号 / Font Size</label>
