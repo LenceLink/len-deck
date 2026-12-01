@@ -1616,22 +1616,28 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		};
 
 		// 1. 本会话文件：最近一条用户消息必须是本轮原文，再按同一 requestId 找回最终回复。
+		//    同时记录本轮 user 消息的 conversationRequestId，作为跨会话兜底的归属标识。
 		const ownPath = this.findSessionJsonlPath(turn.sessionId);
-		if (ownPath) {
-			const messages = readMessages(ownPath);
-			for (let i = messages.length - 1; i >= 0; i--) {
-				const msg = messages[i]!;
-				if (msg.type !== "message" || msg.role !== "user") continue;
-				// 最近一条用户消息不是本轮，禁止捞取旧答案。
-				if (userTextOf(msg) !== turn.promptText.trim()) break;
-				const delta = finalDelta(messages, msg);
-				if (delta !== null) return delta;
-				break;
-			}
+		const ownMessages = ownPath ? readMessages(ownPath) : [];
+		let ownTurnUser: Msg | null = null;
+		for (let i = ownMessages.length - 1; i >= 0; i--) {
+			const msg = ownMessages[i]!;
+			if (msg.type !== "message" || msg.role !== "user") continue;
+			// 最近一条用户消息不是本轮，禁止捞取旧答案。
+			if (userTextOf(msg) !== turn.promptText.trim()) break;
+			ownTurnUser = msg;
+			const delta = finalDelta(ownMessages, msg);
+			if (delta !== null) return delta;
+			break;
 		}
 
-		// 2. 跨会话兜底：进程重启换 sessionId 时答案落在别的文件。仅接受原文一致、
-		//    提交时间落在本轮窗口内、且有明确最终回复的候选；多个候选则以最近本轮启动时间者为准。
+		// 2. 跨会话兜底：进程重启换 sessionId 时答案可能落在别的文件。
+		//    仅凭「原文一致 + 时间窗口」会把并行会话里相同的短 prompt（如「继续」）误捞成自己的答案，
+		//    因此本会话能确定 conversationRequestId 时，候选必须属于同一请求；
+		//    本会话文件都找不到（真·孤儿答案）时退回原文 + 时间窗口，保留原有兜底能力。
+		const rawOwnRequestId = (ownTurnUser?.providerData as { conversationRequestId?: unknown } | undefined)
+			?.conversationRequestId;
+		const ownRequestId = typeof rawOwnRequestId === "string" && rawOwnRequestId ? rawOwnRequestId : null;
 		const windowStart = turn.startedAt - 60_000;
 		const windowEnd = turn.startedAt + PROMPT_ACTIVITY_TIMEOUT_MS;
 		const candidates: Array<{ delta: string; ts: number }> = [];
@@ -1652,6 +1658,13 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 					for (const msg of messages) {
 						if (msg.type !== "message" || msg.role !== "user") continue;
 						if (userTextOf(msg) !== turn.promptText.trim()) continue;
+						// 本会话归属明确时，候选 user 消息必须属于同一请求，排除并行会话里相同的 prompt。
+						if (ownRequestId) {
+							const candidateRequestId = (
+								msg.providerData as { conversationRequestId?: unknown } | undefined
+							)?.conversationRequestId;
+							if (candidateRequestId !== ownRequestId) continue;
+						}
 						const ts = typeof msg.timestamp === "number" ? msg.timestamp : 0;
 						if (ts < windowStart || ts > windowEnd) continue;
 						const delta = finalDelta(messages, msg);

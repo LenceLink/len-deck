@@ -892,6 +892,61 @@ describe("CodeBuddy ACP 卡死保护与完成对账", () => {
 		}
 	});
 
+	it("本会话被中断时，不把并行会话里相同短 prompt 的答案误补为本轮回复", async () => {
+		const { mkdtempSync, rmSync } = await import("node:fs");
+		const { tmpdir } = await import("node:os");
+		const { join } = await import("node:path");
+		const prompt = "继续";
+		const base = mkdtempSync(join(tmpdir(), "cb-recovery-cross-mismatch-"));
+		const { driver, turn, calls, sid } = makeRecoveryTurn(prompt);
+		(driver as unknown as { historyBaseDir: string }).historyBaseDir = base;
+		// 本会话：user「继续」+ 被中断的 assistant（无 status=completed / finish_reason=stop），归属 req-S1。
+		const ownPath = join(base, "tmp", `${sid}.jsonl`);
+		mkdirSync(join(base, "tmp"), { recursive: true });
+		writeFileSync(
+			ownPath,
+			[
+				{
+					id: "own-user",
+					timestamp: Date.now(),
+					type: "message",
+					role: "user",
+					content: [{ type: "input_text", text: prompt }],
+					providerData: { conversationRequestId: "req-S1" },
+				},
+				{
+					id: "own-interrupted",
+					timestamp: Date.now() + 1,
+					type: "message",
+					role: "assistant",
+					status: "incomplete",
+					content: [{ type: "output_text", text: "Interrupted by user" }],
+					providerData: { conversationRequestId: "req-S1" },
+				},
+			]
+				.map((l) => JSON.stringify(l))
+				.join("\n"),
+		);
+		// 并行会话：同样 user「继续」（时间窗口内）+ 完整 stop 答案，但归属 req-S2。
+		writeHistory(base, "other-session", prompt, "另一会话的评审结论", true, {
+			requestId: "req-S2",
+			timestamp: Date.now(),
+		});
+		try {
+			await (
+				driver as unknown as {
+					reconcileCompletedTurn: (t: never, model: string) => Promise<void>;
+				}
+			).reconcileCompletedTurn(turn, "test-model");
+			expect(calls.some((c) => c.name === "onTextDelta")).toBe(false);
+			expect((turn as unknown as { completed: boolean }).completed).toBe(false);
+			expect(calls.some((c) => c.name === "onTurnComplete")).toBe(false);
+		} finally {
+			driver.dispose();
+			rmSync(base, { recursive: true, force: true });
+		}
+	});
+
 	it("本地记录不是最终回复时不误判完成，等待真实回包", async () => {
 		const { mkdtempSync, rmSync } = await import("node:fs");
 		const { tmpdir } = await import("node:os");
