@@ -911,8 +911,13 @@ export function reducer(state: ChatState, action: Action): ChatState {
 							dshPresets: null,
 							dshPermission: null,
 							claudePermission: null,
+							questionQueue: null,
+							question: null,
+							remoteQuestion: null,
 						} satisfies Partial<ChatState>)
-					: {}),
+					: action.engine && action.engine !== "pi" && state.questionQueue !== null
+						? ({ questionQueue: null } satisfies Partial<ChatState>)
+						: {}),
 				...(typeof action.latencyMs === "number" && state.latencyMs == null ? { latencyMs: action.latencyMs } : {}),
 				protocolMismatch: action.protocolVersion !== undefined && action.protocolVersion !== PROTOCOL_VERSION,
 			};
