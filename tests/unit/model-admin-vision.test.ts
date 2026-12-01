@@ -14,6 +14,8 @@ describe("视觉模型能力推断 (detectVisionCapability)", () => {
 		expect(detectVisionCapability("custom-5", { input: ["text", "image"] })).toBe(true);
 		expect(detectVisionCapability("custom-6", { supports_vision: true })).toBe(true);
 		expect(detectVisionCapability("custom-7", { supportsVision: true })).toBe(true);
+		expect(detectVisionCapability("custom-7b", { supports_images: true })).toBe(true);
+		expect(detectVisionCapability("custom-7c", { supportsImages: true })).toBe(true);
 		expect(detectVisionCapability("custom-8", { vision: true })).toBe(true);
 		expect(detectVisionCapability("custom-9", { multimodal: true })).toBe(true);
 		expect(detectVisionCapability("openrouter-style", { architecture: { input_modalities: ["text", "image"] } })).toBe(
@@ -27,6 +29,7 @@ describe("视觉模型能力推断 (detectVisionCapability)", () => {
 	it("显式否定或纯文本模态声明优先于名称兜底", () => {
 		expect(detectVisionCapability("gpt-4o", { vision: false })).toBe(false);
 		expect(detectVisionCapability("claude-3-7-sonnet", { supports_vision: false })).toBe(false);
+		expect(detectVisionCapability("cn:deepseek-v4-flash", { supports_images: false })).toBe(false);
 		expect(detectVisionCapability("gemini-2.5-pro", { capabilities: { vision: false } })).toBe(false);
 		expect(detectVisionCapability("gpt-4o", { input: ["text"] })).toBe(false);
 		expect(detectVisionCapability("deepseek-v4-flash", { architecture: { input_modalities: ["text"] } })).toBe(false);

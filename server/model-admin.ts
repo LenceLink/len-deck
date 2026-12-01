@@ -200,6 +200,10 @@ export function detectVisionCapability(id: string, rawMeta?: Record<string, unkn
 		boolMeta(r.vision) === false ||
 		boolMeta(r.supports_vision) === false ||
 		boolMeta(r.supportsVision) === false ||
+		boolMeta(r.supports_image) === false ||
+		boolMeta(r.supportsImage) === false ||
+		boolMeta(r.supports_images) === false ||
+		boolMeta(r.supportsImages) === false ||
 		boolMeta(caps?.vision) === false
 	) {
 		return false;
@@ -230,6 +234,9 @@ export function detectVisionCapability(id: string, rawMeta?: Record<string, unkn
 		boolMeta(r.supports_vision) === true ||
 		boolMeta(r.supportsVision) === true ||
 		boolMeta(r.supports_image) === true ||
+		boolMeta(r.supportsImage) === true ||
+		boolMeta(r.supports_images) === true ||
+		boolMeta(r.supportsImages) === true ||
 		boolMeta(r.vision) === true ||
 		boolMeta(r.multimodal) === true ||
 		boolMeta(caps?.vision) === true ||
