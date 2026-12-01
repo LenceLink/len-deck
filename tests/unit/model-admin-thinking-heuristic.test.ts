@@ -29,11 +29,14 @@ describe("thinking 名字兜底（OpenAI 形状）", () => {
 		expect(byId.get("plain-model")?.reasoning).toBe(true);
 		const flash = byId.get("gemini-3-flash");
 		expect(flash?.reasoning).toBeUndefined();
-		expect(flash?.input).toBeUndefined();
+		expect(flash?.input).toEqual(["text", "image"]);
 		expect(flash?.contextWindow).toBeUndefined();
 		const thinking = byId.get("claude-sonnet-4-5-thinking");
-		expect(thinking?.input).toBeUndefined();
+		expect(thinking?.input).toEqual(["text", "image"]);
 		expect(thinking?.contextWindow).toBeUndefined();
+		const qwenThinking = byId.get("Qwen-Thinking-Large");
+		expect(qwenThinking?.input).toBeUndefined();
+		expect(qwenThinking?.contextWindow).toBeUndefined();
 	});
 });
 

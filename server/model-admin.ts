@@ -180,6 +180,107 @@ function strArrMeta(v: unknown): string[] | undefined {
 	return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : undefined;
 }
 
+export function detectVisionCapability(id: string, rawMeta?: Record<string, unknown>, name?: string): boolean {
+	const r = rawMeta ?? {};
+	const arch = r.architecture && typeof r.architecture === "object" && !Array.isArray(r.architecture)
+		? (r.architecture as Record<string, unknown>)
+		: undefined;
+	const caps = r.capabilities && typeof r.capabilities === "object" && !Array.isArray(r.capabilities)
+		? (r.capabilities as Record<string, unknown>)
+		: undefined;
+	const features = r.features && typeof r.features === "object" && !Array.isArray(r.features)
+		? (r.features as Record<string, unknown>)
+		: undefined;
+	const modalitiesObj = r.modalities && typeof r.modalities === "object" && !Array.isArray(r.modalities)
+		? (r.modalities as Record<string, unknown>)
+		: undefined;
+
+	// 1. 显式否定优先：上游明确声明不支持视觉或明确给出纯文本输入模态时，不做名称兜底
+	if (
+		boolMeta(r.vision) === false ||
+		boolMeta(r.supports_vision) === false ||
+		boolMeta(r.supportsVision) === false ||
+		boolMeta(caps?.vision) === false
+	) {
+		return false;
+	}
+
+	const inputArrays = [
+		strArrMeta(r.modalities),
+		strArrMeta(modalitiesObj?.input),
+		strArrMeta(r.input_modalities),
+		strArrMeta(r.inputModalities),
+		strArrMeta(r.supported_input_modalities),
+		strArrMeta(r.input),
+		strArrMeta(arch?.input_modalities),
+		strArrMeta(caps?.input_modalities),
+	].filter((arr): arr is string[] => arr !== undefined && arr.length > 0);
+
+	const hasImageToken = (arr: string[]): boolean =>
+		arr.some((item) => {
+			const v = item.trim().toLowerCase();
+			return v === "image" || v === "vision" || v === "image_url";
+		});
+
+	if (inputArrays.some(hasImageToken)) {
+		return true;
+	}
+
+	if (
+		boolMeta(r.supports_vision) === true ||
+		boolMeta(r.supportsVision) === true ||
+		boolMeta(r.supports_image) === true ||
+		boolMeta(r.vision) === true ||
+		boolMeta(r.multimodal) === true ||
+		boolMeta(caps?.vision) === true ||
+		boolMeta(caps?.image) === true ||
+		boolMeta(caps?.multimodal) === true ||
+		boolMeta(features?.vision) === true
+	) {
+		return true;
+	}
+
+	// 上游已明确提供了非空的输入模态列表（如 ["text"]）且不含 image，尊重上游声明
+	if (inputArrays.length > 0) {
+		return false;
+	}
+
+	// 2. 元数据未声明时，结合模型 ID 与显示名称做启发式兜底
+	const candidates = [id, name].filter((s): s is string => typeof s === "string" && s.trim().length > 0);
+	if (candidates.length === 0) return false;
+
+	// 排除明确非视觉/纯嵌入/纯音频/纯生图模型
+	const NON_VISION_PATTERNS = [
+		/(?:^|[-_/:])(?:embedding|embed|rerank|tts|whisper|asr|audio|realtime|moderation)(?:[-_/:]|$)/i,
+		/(?:^|[-_/:])(?:o1-mini|o1-preview|o3-mini)(?:[-_/:]|$)/i,
+	];
+
+	const VISION_PATTERNS = [
+		// 通用视觉/多模态命名
+		/(?:^|[-_/:])(?:vision|multimodal|vl|omni|pixtral|internvl)(?:[-_/:]|$)/i,
+		/(?:^|[-_/:])(?:qwen[\d.]*-vl|minicpm-v|glm-[\d.]+v|glm-4v)(?:[-_/:]|$)/i,
+		// OpenAI 视觉系列
+		/(?:^|[-_/:])gpt-4o(?:[-_/:]|$)/i,
+		/(?:^|[-_/:])gpt-4(?:\.[15]|-turbo)(?:[-_/:]|$)/i,
+		/(?:^|[-_/:])gpt-5(?:\.\d+)?(?:[-_/:]|$)/i,
+		/(?:^|[-_/:])(?:o1|o3|o4-mini)(?:[-_/:]|$)/i,
+		// Anthropic Claude 3 / 3.5 / 3.7 / 4.x
+		/claude-(?:3(?:[.-][57])?|4(?:[.-]\d+)?|sonnet-4|opus-4|haiku-4)/i,
+		// Google Gemini 1.5 / 2.x / 3.x
+		/gemini-(?:1\.5|2(?:\.\d+)?|3(?:\.\d+)?|pro-vision)/i,
+		// DeepSeek V4 / VL 系列
+		/deepseek-(?:v4(?:\.\d+)?|vl)/i,
+		// Kimi / Grok / Gemma 4
+		/(?:^|[-_/:])(?:kimi-k2\.5|kimi-vl|grok-4|gemma-4)(?:[-_/:]|$)/i,
+	];
+
+	return candidates.some((raw) => {
+		const lower = raw.trim().toLowerCase();
+		if (NON_VISION_PATTERNS.some((p) => p.test(lower))) return false;
+		return VISION_PATTERNS.some((p) => p.test(lower));
+	});
+}
+
 export function detectReasoningCapability(id: string, rawMeta?: Record<string, unknown>): boolean {
 	if (!id) return false;
 	const r = rawMeta ?? {};
@@ -344,12 +445,7 @@ function parseOpenAiModel(m: unknown): UiModelConfigEntry {
 	const name =
 		(typeof r.name === "string" && r.name.trim() ? r.name : undefined) ??
 		(typeof r.display_name === "string" && r.display_name.trim() ? r.display_name : undefined);
-	const modalities = strArrMeta(r.modalities) ?? strArrMeta(r.input_modalities);
-	const vision =
-		modalities?.includes("image") === true ||
-		boolMeta(r.supports_vision) === true ||
-		boolMeta(r.vision) === true ||
-		strArrMeta(r.input)?.includes("image") === true;
+	const vision = detectVisionCapability(id, r, name);
 	const knownSpec = resolveModelReasoningSpec(id, r);
 	const thinkingLevelMap = buildThinkingLevelMapFromMeta(r) ?? knownSpec?.thinkingLevelMap;
 	const reasoning = detectReasoningCapability(id, r) || thinkingLevelMap !== undefined || Boolean(knownSpec);
@@ -372,6 +468,7 @@ function parseGoogleModel(m: unknown): UiModelConfigEntry {
 	const rawName = typeof r.name === "string" ? r.name : "";
 	const id = rawName.replace(/^models\//, "");
 	const displayName = typeof r.displayName === "string" ? r.displayName : undefined;
+	const vision = detectVisionCapability(id, r, displayName);
 	const knownGoogleSpec = resolveModelReasoningSpec(id, r);
 	const thinkingLevelMap = buildThinkingLevelMapFromMeta(r) ?? knownGoogleSpec?.thinkingLevelMap;
 	const reasoning = detectReasoningCapability(id, r) || thinkingLevelMap !== undefined || Boolean(knownGoogleSpec);
@@ -380,6 +477,7 @@ function parseGoogleModel(m: unknown): UiModelConfigEntry {
 		...(displayName && displayName !== id ? { name: displayName } : {}),
 		...(reasoning ? { reasoning: true } : {}),
 		...(thinkingLevelMap ? { thinkingLevelMap } : {}),
+		...(vision ? { input: ["text", "image"] } : {}),
 		...(numMeta(r.inputTokenLimit) ? { contextWindow: numMeta(r.inputTokenLimit) } : {}),
 		...(numMeta(r.outputTokenLimit) ? { maxTokens: numMeta(r.outputTokenLimit) } : {}),
 	};
