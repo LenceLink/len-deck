@@ -3581,19 +3581,66 @@ export const LeftPanel = memo(function LeftPanel({
 													block.kind === "conversation" ? isConvArch(block.target) : isHistArch(block.target),
 												);
 												const isArchExpanded = Boolean(archOpen[pNorm]);
+												const isConvRowVisibleWhenCollapsed = (row: ConvRowItem): boolean => {
+													const c = row.c as RowConv;
+													if (c.pinned) return true;
+													if (c.elsewhere) {
+														const elseOwner = c.owner;
+														const elseConvId = c.convId;
+														if (sharedConversationOwner === elseOwner && activeConversationId === elseConvId) return true;
+													} else if (
+														!sharedConversationOwner &&
+														activeConversationId === c.id &&
+														(!c.engine || !engine || c.engine === engine)
+													) {
+														return true;
+													}
+													const cliState = c.nativeCli ? nativeCliRowState(c.nativeCli, c.error) : undefined;
+													return Boolean(
+														c.isStreaming ||
+															row.hasStreaming ||
+															c.completionPending ||
+															c.hasQuestion ||
+															row.hasQuestion ||
+															cliState === "busy" ||
+															cliState === "waiting",
+													);
+												};
+												const isConvBlockVisibleWhenCollapsed = (
+													block: Extract<(typeof activeBlocks)[number], { kind: "conversation" }>,
+												): boolean => block.rows.some(isConvRowVisibleWhenCollapsed);
+												const visibleCollapsedConvCount = activeBlocks.filter(
+													(block) => block.kind === "conversation" && isConvBlockVisibleWhenCollapsed(block),
+												).length;
+												const hiddenCollapsedConvCount = activeBlocks.filter(
+													(block) => block.kind === "conversation" && !isConvBlockVisibleWhenCollapsed(block),
+												).length;
+												const collapsedHistoryCount = idleSessions.length + hiddenCollapsedConvCount;
 												return (
 												<div
-													className={`lp-project-tree-children${isCollapsed ? " is-collapsed" : " is-expanded"}${pRunningRows.length > 0 ? " has-running-rows" : ""}`}
+													className={`lp-project-tree-children${isCollapsed ? " is-collapsed" : " is-expanded"}${visibleCollapsedConvCount > 0 ? " has-running-rows" : ""}`}
 												>
 													{}
 													{activeBlocks.map((block) => {
 														// 钉住的历史行在项目收起时仍然显示 —— 钉住就是让它常驻，
 														// 否则一收起项目它就从左栏消失了，跟没钉一样。
 														const pinnedVisible = isPinnedRowVisible(isCollapsed, block);
+														const convVisible =
+															block.kind === "conversation" && isConvBlockVisibleWhenCollapsed(block);
 														return (
 															<Fragment key={block.key}>
 																{block.kind === "conversation" ? (
-																	block.rows.map((row) => renderSingleConvRow(row, p.path))
+																	convVisible ? (
+																		block.rows.map((row) => renderSingleConvRow(row, p.path))
+																	) : (
+																		<div
+																			className={`lp-history-collapsible${isCollapsed ? " collapsed" : " expanded"}`}
+																		>
+																			<div className="lp-history-collapsible-inner">
+																				{block.rows.map((row) => renderSingleConvRow(row, p.path))}
+																			</div>
+																		</div>
+																	)
 																) : (
 																	<div
 																		className={`lp-history-collapsible${isCollapsed && !pinnedVisible ? " collapsed" : " expanded"}${pinnedVisible ? " is-pinned-visible" : ""}`}
@@ -3717,7 +3764,7 @@ export const LeftPanel = memo(function LeftPanel({
 													</div>
 
 													{}
-													{isCollapsed && hasHistory && (pRunningRows.length > 0 || hasUnread) && (
+													{isCollapsed && collapsedHistoryCount > 0 && (visibleCollapsedConvCount > 0 || hasUnread) && (
 														<button
 															type="button"
 															className="lp-collapsed-history-tip"
@@ -3728,7 +3775,7 @@ export const LeftPanel = memo(function LeftPanel({
 															}}
 															title={t("expandSection")}
 														>
-															<span>{t("lpCollapsedHistory", { n: idleSessions.length })}</span>
+															<span>{t("lpCollapsedHistory", { n: collapsedHistoryCount })}</span>
 															<span aria-hidden="true">›</span>
 														</button>
 													)}
