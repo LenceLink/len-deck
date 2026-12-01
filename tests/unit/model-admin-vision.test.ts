@@ -109,4 +109,48 @@ describe("视觉模型能力推断 (detectVisionCapability)", () => {
 		expect(gById.get("gemini-2.5-pro")?.input).toEqual(["text", "image"]);
 		expect(gById.get("embedding-001")?.input).toBeUndefined();
 	});
+
+	it("probeModelsEndpoint 在 anthropic-messages 遇到 401 时自动回退为 Authorization: Bearer 重试", async () => {
+		const calls: Array<{ url: string; headers: Record<string, string> }> = [];
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+				const url = String(input);
+				const headers = (init?.headers ?? {}) as Record<string, string>;
+				calls.push({ url, headers: { ...headers } });
+				if (url.endsWith("/models") && !url.endsWith("/v1/models")) {
+					return new Response("404 page not found", { status: 404 });
+				}
+				if (headers["x-api-key"]) {
+					return new Response(
+						JSON.stringify({ error: { code: "invalid_api_key", message: "missing or invalid API key" } }),
+						{ status: 401, headers: { "content-type": "application/json" } },
+					);
+				}
+				if (headers.Authorization === "Bearer sk-ant-proxy") {
+					return new Response(JSON.stringify({ data: [{ id: "cn:hy4flash", name: "Hy4 flash" }] }), {
+						status: 200,
+						headers: { "content-type": "application/json" },
+					});
+				}
+				return new Response("unexpected", { status: 500 });
+			}),
+		);
+
+		const models = await ModelAdminService.probeModelsEndpoint(
+			"https://proxy.example.com",
+			"sk-ant-proxy",
+			true,
+			"anthropic-messages",
+		);
+		expect(models.map((m) => m.id)).toEqual(["cn:hy4flash"]);
+		expect(calls).toHaveLength(3);
+		expect(calls[0]?.url).toBe("https://proxy.example.com/models");
+		expect(calls[0]?.headers["x-api-key"]).toBe("sk-ant-proxy");
+		expect(calls[1]?.url).toBe("https://proxy.example.com/v1/models");
+		expect(calls[1]?.headers["x-api-key"]).toBe("sk-ant-proxy");
+		expect(calls[2]?.url).toBe("https://proxy.example.com/v1/models");
+		expect(calls[2]?.headers["x-api-key"]).toBeUndefined();
+		expect(calls[2]?.headers.Authorization).toBe("Bearer sk-ant-proxy");
+	});
 });

@@ -1524,8 +1524,8 @@ export class ModelAdminService {
 		const headers: Record<string, string> = {
 			...extraHeaders,
 		};
-		if (apiKey?.trim() && authHeader !== false) {
-			const key = apiKey.trim();
+		const key = apiKey?.trim() ?? "";
+		if (key && authHeader !== false) {
 			if (api === "anthropic-messages") {
 				headers["x-api-key"] = key;
 				headers["anthropic-version"] = "2023-06-01";
@@ -1536,11 +1536,19 @@ export class ModelAdminService {
 			}
 		}
 
-		const tryFetch = async (u: string): Promise<Response | null> => {
+		// 部分 Anthropic 中转站的 /models 端点仅支持 Authorization: Bearer，收到 401/403 时自动回退重试
+		const canFallbackToBearer =
+			Boolean(key) &&
+			authHeader !== false &&
+			api === "anthropic-messages" &&
+			!Object.keys(headers).some((k) => k.toLowerCase() === "authorization");
+		let activeHeaders = headers;
+
+		const tryFetch = async (u: string, reqHeaders: Record<string, string>): Promise<Response | null> => {
 			const ac = new AbortController();
 			const timer = setTimeout(() => ac.abort(), 15000);
 			try {
-				return await fetch(u, { headers, signal: ac.signal });
+				return await fetch(u, { headers: reqHeaders, signal: ac.signal });
 			} catch (err) {
 				if ((err as Error).name === "AbortError") {
 					throw new Error(pick(l, "请求超时（15 秒）", "Request timed out (15s)", "models.fetch.timeout"));
@@ -1556,9 +1564,21 @@ export class ModelAdminService {
 			}
 		};
 
-		let res = await tryFetch(`${base}/models`);
+		const fetchModelsUrl = async (u: string): Promise<Response | null> => {
+			const res = await tryFetch(u, activeHeaders);
+			if (res && (res.status === 401 || res.status === 403) && canFallbackToBearer && activeHeaders === headers) {
+				const bearerHeaders: Record<string, string> = { ...headers };
+				delete bearerHeaders["x-api-key"];
+				bearerHeaders["Authorization"] = `Bearer ${key}`;
+				activeHeaders = bearerHeaders;
+				return await tryFetch(u, activeHeaders);
+			}
+			return res;
+		};
+
+		let res = await fetchModelsUrl(`${base}/models`);
 		if (res && res.status === 404 && !/\/v\d+[a-z-]*$/.test(base)) {
-			res = await tryFetch(`${base}/v1/models`);
+			res = await fetchModelsUrl(`${base}/v1/models`);
 		}
 		if (!res) throw new Error(pick(l, "请求失败", "Request failed", "models.fetch.request.failed"));
 		if (!res.ok) {
