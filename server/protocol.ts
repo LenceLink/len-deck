@@ -2065,6 +2065,7 @@ export type ClientMessage =
 	| { type: "persist_conversation"; id: string }
 	| { type: "pin_conversation"; id: string; pinned: boolean }
 	| { type: "pin_session"; path: string; pinned: boolean }
+	| { type: "mark_session_read"; keys: string[] }
 	| { type: "dismiss_finished_subagents"; parentId?: string }
 	| { type: "schedule_list" }
 	| { type: "schedule_save"; task: SchedulerTaskInput }
@@ -3685,6 +3686,7 @@ export type ServerMessage =
 			results: SessionSearchResult[];
 	  }
 	| { type: "projects"; projects: ProjectSummary[] }
+	| { type: "unread_state"; unreadKeys: string[] }
 	| {
 			type: "files";
 			path: string;

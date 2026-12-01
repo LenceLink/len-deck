@@ -18,6 +18,7 @@ import { useT } from "./i18n";
 import type { MessageKey } from "./i18n/catalog";
 import { phoneHost } from "./phone-control";
 import { syncKnownInlineMarkers } from "./components/Message";
+import { syncUnreadFromServer } from "./unread-conversations";
 import type {
 	ClientMessage,
 	BgServer,
@@ -2500,6 +2501,9 @@ export function useChat() {
 					break;
 				case "sessions":
 					dispatch({ type: "sessions", sessions: msg.sessions, cwd: msg.cwd, hasMore: msg.hasMore });
+					break;
+				case "unread_state":
+					syncUnreadFromServer(msg.unreadKeys);
 					break;
 				case "native_cli_prompt_submitted": {
 					const current = chatApi.current.chat;

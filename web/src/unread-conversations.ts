@@ -175,6 +175,31 @@ class UnreadStore {
 		this.notify();
 	}
 
+	public syncFromServer(unreadKeys: string[]): void {
+		const validKeys = (Array.isArray(unreadKeys) ? unreadKeys : [])
+			.filter((k): k is string => typeof k === "string" && k.trim().length > 0);
+		const prevEntries = Array.from(this.entries.keys());
+		if (
+			prevEntries.length === validKeys.length &&
+			validKeys.every((k) => this.entries.has(k))
+		) {
+			return;
+		}
+		this.entries.clear();
+		this.keyToPrimaryId.clear();
+		const now = Date.now();
+		for (const k of validKeys) {
+			this.addEntryInternal({
+				id: k,
+				sessionId: k,
+				sessionFile: k,
+				path: k,
+				finishedAt: now,
+			});
+		}
+		this.notify();
+	}
+
 	public isUnread(keys: { id?: string; sessionId?: string; sessionFile?: string; path?: string }): boolean {
 		if (keys.id && (this.cachedKeySet.has(keys.id) || this.cachedKeySet.has(keys.id.trim().toLowerCase()))) {
 			return true;
@@ -221,6 +246,10 @@ export function clearConversationUnread(idOrKey?: string | null): void {
 
 export function clearAllUnread(): void {
 	unreadStore.clearAll();
+}
+
+export function syncUnreadFromServer(unreadKeys: string[]): void {
+	unreadStore.syncFromServer(unreadKeys);
 }
 
 export function isConversationUnread(keys: {

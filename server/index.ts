@@ -624,6 +624,16 @@ registerTtsRoutes(app);
 
 const sharedStateStore = new ClientStateStore(join(DATA_DIR, "client-state.json"));
 const unifiedSessionIndex = new UnifiedSessionIndex(DATA_DIR);
+unifiedSessionIndex.setUnreadBroadcaster((unreadKeys) => {
+	const payload = JSON.stringify({ type: "unread_state", unreadKeys });
+	for (const client of wss.clients) {
+		if (client.readyState !== WebSocket.OPEN) continue;
+		if (client.bufferedAmount > BROADCAST_BACKPRESSURE_MAX_BYTES) continue;
+		try {
+			client.send(payload);
+		} catch {}
+	}
+});
 void Promise.resolve(sharedStateStore.getRecentProjects("")).then((projs) =>
 	bootstrapUnifiedSessionIndex(unifiedSessionIndex, {
 		dataDir: DATA_DIR,
@@ -3710,6 +3720,7 @@ wss.on("connection", (ws) => {
 						.ensureLoaded(() => service.get(cid)?.getLang() ?? "en")
 						.then((plugins) => {
 							if (closed) return;
+							send({ type: "unread_state", unreadKeys: unifiedSessionIndex.listUnreadKeys() });
 							send({ type: "plugins", plugins, epoch: pluginMgr.epoch });
 							send({
 								type: "plugin_catalog",

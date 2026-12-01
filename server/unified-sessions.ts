@@ -30,6 +30,9 @@ export class UnifiedSessionIndex {
 	private readonly pathToEngine = new Map<string, EngineId>();
 	private readonly sessionIdToEngine = new Map<string, EngineId>();
 	private readonly runningByEngine = new Map<EngineId, Map<string, ConversationSummary>>();
+	/** 各在线客户端当前正在查看的会话 key，防止 A 端正在看某会话时 B 端后台误标为未读 */
+	private readonly activeKeysByClient = new Map<string, Set<string>>();
+	private unreadBroadcaster: ((unreadKeys: string[]) => void) | null = null;
 	private writeChain: Promise<void> = Promise.resolve();
 	private dirty = false;
 	private flushScheduled = false;
@@ -136,6 +139,7 @@ export class UnifiedSessionIndex {
 			const prev = this.entries.get(k);
 			const next: UnifiedSessionEntry = {
 				...s,
+				...(prev?.unread ? { unread: true } : {}),
 				engine,
 				cwd: s.cwd ?? cwd,
 				cwdKey,
@@ -295,21 +299,70 @@ export class UnifiedSessionIndex {
 		return matches.slice(0, limit);
 	}
 
+	setUnreadBroadcaster(cb: ((unreadKeys: string[]) => void) | null): void {
+		this.unreadBroadcaster = cb;
+	}
+
+	listUnreadKeys(): string[] {
+		const keys = new Set<string>();
+		for (const entry of this.entries.values()) {
+			if (!entry.unread) continue;
+			if (entry.path) keys.add(entry.path);
+			if (entry.sessionId) keys.add(entry.sessionId);
+		}
+		return Array.from(keys);
+	}
+
+	clearClientActiveKeys(clientId: string): void {
+		if (!clientId) return;
+		this.activeKeysByClient.delete(clientId);
+	}
+
+	private isViewedByAnyClient(keys: string[]): boolean {
+		if (keys.length === 0) return false;
+		const normKeys = keys.map((k) => normalizePathKey(k) || k).filter(Boolean);
+		for (const set of this.activeKeysByClient.values()) {
+			for (const k of normKeys) {
+				if (set.has(k)) return true;
+			}
+		}
+		return false;
+	}
+
+	private emitUnreadIfChanged(changed: boolean): void {
+		if (!changed) return;
+		this.schedulePersist();
+		this.unreadBroadcaster?.(this.listUnreadKeys());
+	}
+
 	/**
 	 * 同步各引擎运行中对话状态：
 	 * - 维护全引擎统一运行态视图（供跨引擎停止/删除判定）；
-	 * - 当非活动对话从流式运行结束（`isStreaming: true -> false`）时自动写入持久化 `unread`，
-	 *   当对话被激活（`id === activeId`）时自动清除 `unread`，不再依赖常驻内存对象维持未读状态。
+	 * - 当非活动对话从流式运行结束（`isStreaming: true -> false`）且无其他端正在查看时写入持久化 `unread`，
+	 *   当对话被激活（`id === activeId`）时自动清除 `unread`，并广播最新未读状态。
 	 */
 	syncEngineConversations(
 		engine: EngineId,
 		conversations: ConversationSummary[],
 		activeId?: string,
 		isForegroundEngine = true,
+		clientId?: string,
 	): void {
 		const prevMap = this.runningByEngine.get(engine) ?? new Map<string, ConversationSummary>();
 		const nextMap = new Map<string, ConversationSummary>();
 		let changed = false;
+
+		if (clientId && isForegroundEngine) {
+			const activeConv = activeId ? conversations.find((c) => c.id === activeId) : undefined;
+			const activeKeys = new Set<string>();
+			if (activeConv) {
+				for (const raw of [activeConv.sessionFile, activeConv.sessionId, activeConv.id]) {
+					if (!raw) continue;
+					activeKeys.add(normalizePathKey(raw) || raw);
+				}
+			}
+			this.activeKeysByClient.set(clientId, activeKeys);
+		}
 
 		for (const c of conversations) {
 			nextMap.set(c.id, c);
@@ -319,13 +372,13 @@ export class UnifiedSessionIndex {
 
 			if (isActive) {
 				if (this.setUnreadForKeys(engine, keyHints, false)) changed = true;
-			} else if (prev?.isStreaming && !c.isStreaming) {
+			} else if (prev?.isStreaming && !c.isStreaming && !this.isViewedByAnyClient(keyHints)) {
 				if (this.setUnreadForKeys(engine, keyHints, true)) changed = true;
 			}
 		}
 
 		this.runningByEngine.set(engine, nextMap);
-		if (changed) this.schedulePersist();
+		this.emitUnreadIfChanged(changed);
 	}
 
 	private setUnreadForKeys(engine: EngineId, keys: string[], unread: boolean): boolean {
@@ -347,12 +400,16 @@ export class UnifiedSessionIndex {
 		return changed;
 	}
 
-	markUnread(pathOrId: string, unread: boolean, engine?: EngineId): boolean {
-		const norm = normalizePathKey(pathOrId);
+	markUnreadKeys(keys: string[], unread: boolean, engine?: EngineId): boolean {
+		if (!Array.isArray(keys) || keys.length === 0) return false;
+		const normSet = new Set(keys.map((k) => normalizePathKey(k) || k).filter(Boolean));
+		if (normSet.size === 0) return false;
 		let changed = false;
 		for (const entry of this.entries.values()) {
 			if (engine && entry.engine !== engine) continue;
-			if (normalizePathKey(entry.path) === norm || entry.sessionId === pathOrId) {
+			const pathKey = normalizePathKey(entry.path);
+			const sidNorm = entry.sessionId ? (normalizePathKey(entry.sessionId) || entry.sessionId) : "";
+			if (normSet.has(pathKey) || (entry.sessionId && (normSet.has(entry.sessionId) || normSet.has(sidNorm)))) {
 				if (Boolean(entry.unread) !== unread) {
 					if (unread) entry.unread = true;
 					else delete entry.unread;
@@ -360,8 +417,12 @@ export class UnifiedSessionIndex {
 				}
 			}
 		}
-		if (changed) this.schedulePersist();
+		this.emitUnreadIfChanged(changed);
 		return changed;
+	}
+
+	markUnread(pathOrId: string, unread: boolean, engine?: EngineId): boolean {
+		return this.markUnreadKeys([pathOrId], unread, engine);
 	}
 
 	findRunningConversation(

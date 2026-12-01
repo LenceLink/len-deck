@@ -125,6 +125,7 @@ interface LeftPanelProps {
 			| { type: "persist_conversation"; id: string }
 			| { type: "pin_conversation"; id: string; pinned: boolean }
 			| { type: "pin_session"; path: string; pinned: boolean }
+			| { type: "mark_session_read"; keys: string[] }
 			| { type: "set_settings"; archivedSessions?: string[] }
 			| { type: "take_over_conversation"; owner: string; id: string }
 			| { type: "open_shared_conversation"; owner: string; id: string; readOnly?: boolean }
@@ -2367,6 +2368,10 @@ export const LeftPanel = memo(function LeftPanel({
 						clearConversationUnread(s.path);
 						if (s.sessionId) clearConversationUnread(s.sessionId);
 						if (runInfo?.conv?.id) clearConversationUnread(runInfo.conv.id);
+						panelSend({
+							type: "mark_session_read",
+							keys: [s.path, ...(s.sessionId ? [s.sessionId] : []), ...(runInfo?.conv?.id ? [runInfo.conv.id] : [])],
+						});
 						if (runInfo?.conv?.id && !runInfo.conv.elsewhere) {
 							if (!active) {
 								panelSend({
@@ -2867,6 +2872,10 @@ export const LeftPanel = memo(function LeftPanel({
 						clearConversationUnread(c.id);
 						if (c.sessionId) clearConversationUnread(c.sessionId);
 						if (c.sessionFile) clearConversationUnread(c.sessionFile);
+						panelSend({
+							type: "mark_session_read",
+							keys: [c.id, ...(c.sessionId ? [c.sessionId] : []), ...(c.sessionFile ? [c.sessionFile] : [])],
+						});
 						if (!active) {
 							panelSend({
 								type: "switch_conversation",

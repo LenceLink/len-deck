@@ -224,7 +224,7 @@ export class MultiEngineBroker {
 				...(msg.elsewhere ? { elsewhere: msg.elsewhere } : {}),
 			});
 			const isForeground = (this.cliOverlayActive ? "pi" : this.activeEngine) === engine;
-			this.options.sessionIndex?.syncEngineConversations(engine, tagged, msg.activeId, isForeground);
+			this.options.sessionIndex?.syncEngineConversations(engine, tagged, msg.activeId, isForeground, this.options.clientId);
 			for (const [id, owner] of this.convEngineMap.entries()) {
 				if (owner === engine) this.convEngineMap.delete(id);
 			}
@@ -626,6 +626,16 @@ export class MultiEngineBroker {
 			return withService("pi", cs);
 		}
 		if (msg.type === "switch_conversation") {
+			const keys: string[] = [msg.id];
+			for (const entry of this.conversationsByEngine.values()) {
+				const conv = entry.conversations.find((c) => c.id === msg.id);
+				if (conv) {
+					if (conv.sessionFile) keys.push(conv.sessionFile);
+					if (conv.sessionId) keys.push(conv.sessionId);
+					break;
+				}
+			}
+			this.options.sessionIndex?.markUnreadKeys(keys, false);
 			if (this.nativeCliConvIds.has(msg.id)) {
 				this.cliOverlayActive = true;
 				const cs = await this.ensureAttached("pi");
@@ -644,6 +654,10 @@ export class MultiEngineBroker {
 			return withService(this.activeEngine, cs);
 		}
 		if (msg.type === "switch_session") {
+			this.options.sessionIndex?.markUnreadKeys(
+				[msg.path, ...(msg.sessionId ? [msg.sessionId] : [])],
+				false,
+			);
 			const pathKey = normalizePathKey(msg.path);
 			const isCliSession =
 				(pathKey && this.nativeCliSessionKeys.has(pathKey)) ||
@@ -672,6 +686,10 @@ export class MultiEngineBroker {
 				const cs = await this.ensureAttached(owner);
 				return withService(owner, cs);
 			}
+		}
+		if (msg.type === "mark_session_read") {
+			this.options.sessionIndex?.markUnreadKeys(msg.keys, false);
+			return { handled: true };
 		}
 		if (msg.type === "delete_session" || msg.type === "rename_session" || msg.type === "pin_session") {
 			const explicitEngine = msg.type === "delete_session" ? msg.engine : undefined;
@@ -823,6 +841,7 @@ export class MultiEngineBroker {
 
 	dispose(): void {
 		this.disposed = true;
+		this.options.sessionIndex?.clearClientActiveKeys(this.options.clientId);
 		for (const entry of this.attached.values()) {
 			try {
 				entry.service.detach(this.options.clientId, entry.sink);
