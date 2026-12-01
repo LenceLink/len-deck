@@ -446,6 +446,17 @@ export function sanitizeThinkingLevelMap(value: unknown): UiThinkingLevelMap | u
 	return Object.keys(out).length > 0 ? out : undefined;
 }
 
+/** 解析上游 /v1/models 返回的倍率字段（如 "x0.29" / "x0.29 credits" / "0.29x" -> "0.29x"）。 */
+export function parseModelCredits(raw: unknown): string | undefined {
+	if (typeof raw !== "string") return undefined;
+	const s = raw.trim();
+	if (!s) return undefined;
+	const prefix = s.match(/x\s*(\d+(?:\.\d+)?)/i);
+	if (prefix) return `${prefix[1]}x`;
+	const suffix = s.match(/^(\d+(?:\.\d+)?)\s*x$/i);
+	return suffix ? `${suffix[1]}x` : undefined;
+}
+
 function parseOpenAiModel(m: unknown): UiModelConfigEntry {
 	const r = (m ?? {}) as Record<string, unknown>;
 	const id = typeof r.id === "string" ? r.id : "";
@@ -459,6 +470,8 @@ function parseOpenAiModel(m: unknown): UiModelConfigEntry {
 	const contextWindow =
 		numMeta(r.context_window) ?? numMeta(r.context_length) ?? numMeta(r.max_model_len) ?? numMeta(r.max_context_length);
 	const maxTokens = numMeta(r.max_tokens) ?? numMeta(r.max_output_tokens) ?? numMeta(r.max_completion_tokens);
+	const meta = r._meta && typeof r._meta === "object" ? (r._meta as Record<string, unknown>) : undefined;
+	const credits = parseModelCredits(r.credits ?? meta?.credits);
 	return {
 		id,
 		...(name ? { name } : {}),
@@ -467,6 +480,7 @@ function parseOpenAiModel(m: unknown): UiModelConfigEntry {
 		...(vision ? { input: ["text", "image"] } : {}),
 		...(contextWindow ? { contextWindow } : {}),
 		...(maxTokens ? { maxTokens } : {}),
+		...(credits ? { credits } : {}),
 	};
 }
 
@@ -1407,6 +1421,7 @@ export class ModelAdminService {
 						contextWindow: m.contextWindow as number | undefined,
 						maxTokens: m.maxTokens as number | undefined,
 						thinkingLevelMap: sanitizeThinkingLevelMap(m.thinkingLevelMap),
+						...(typeof m.credits === "string" && m.credits.trim() ? { credits: m.credits.trim() } : {}),
 					}))
 				: [];
 			return {
@@ -1672,6 +1687,7 @@ export class ModelAdminService {
 				prev.set(f.id, {
 					...f,
 					...cur,
+					...(f.credits ? { credits: f.credits } : {}),
 				});
 			}
 			const merged = [...prev.values()].sort((a, b) => a.id.localeCompare(b.id));
@@ -1825,7 +1841,25 @@ export class ModelAdminService {
 			...(m.maxTokens ? { maxTokens: Number(m.maxTokens) } : {}),
 			...(m.api?.trim() ? { api: m.api.trim() } : {}),
 			...(m.baseUrl?.trim() ? { baseUrl: m.baseUrl.trim() } : {}),
+			...(m.credits?.trim() ? { credits: m.credits.trim() } : {}),
 		};
+	}
+
+	/** 从本地 models.json 汇总各 provider/model 的 credits 倍率映射（供模型列表展示）。 */
+	getModelCreditsMap(): Map<string, string> {
+		const map = new Map<string, string>();
+		const { providers } = this.readModelsConfig();
+		for (const [providerId, p] of Object.entries(providers)) {
+			const models = Array.isArray(p.models) ? (p.models as Array<{ id?: unknown; credits?: unknown }>) : [];
+			for (const m of models) {
+				if (typeof m?.id !== "string" || !m.id.trim()) continue;
+				const raw = typeof m.credits === "string" ? m.credits.trim() : "";
+				if (!raw) continue;
+				const normalized = parseModelCredits(raw) ?? raw;
+				map.set(`${providerId}/${m.id.trim()}`, normalized);
+			}
+		}
+		return map;
 	}
 
 	private static readonly MODEL_APIS = new Set([

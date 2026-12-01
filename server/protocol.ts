@@ -2630,6 +2630,8 @@ export interface UiModelConfigEntry {
 	customExtraBody?: string;
 	api?: string;
 	baseUrl?: string;
+	/** 模型 credits 倍率（如 "0.29x"），无数据时省略 */
+	credits?: string;
 }
 
 export interface UiProviderConfig {

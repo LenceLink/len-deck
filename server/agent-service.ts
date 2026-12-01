@@ -17618,8 +17618,10 @@ export class ClientSession {
 				}
 			} catch {}
 
+			const creditsMap = this.modelAdmin.getModelCreditsMap();
 			const models = available.map((m) => {
 				const fullId = `${m.provider}/${m.id}`;
+				const credits = creditsMap.get(fullId);
 				return {
 					id: fullId,
 					name: this.cleanModelDisplayName(m.name),
@@ -17627,6 +17629,7 @@ export class ClientSession {
 					reasoning: m.reasoning,
 					vision: m.input?.includes("image") ?? false,
 					...(enabledSet ? { enabled: enabledSet.has(fullId) } : {}),
+					...(credits ? { credits } : {}),
 				};
 			});
 			this.emit({ type: "models", models });
