@@ -149,6 +149,24 @@ function dshSessionRoot(dataDir: string): string {
 	return join(dataDir, "dsh-sessions");
 }
 
+/**
+ * 恢复尚未在当前 DSH SDK runtime 中打开的持久化会话。
+ * 若 SDK 返回「already open or opening」，说明该 sessionId 已在当前 runtime 内就绪或正在打开，
+ * 后续 session/prompt 内部会自动复用或等待同一创建任务，因此可安全幂等放行。
+ */
+export async function resumeDshSdkSession(
+	runtime: { _request(method: string, params: unknown): Promise<unknown> },
+	sessionId: string,
+): Promise<void> {
+	try {
+		await runtime._request("session/resume", { sessionId });
+	} catch (err) {
+		const msg = err instanceof Error ? err.message : String(err);
+		if (/SDK session is already open or opening/i.test(msg)) return;
+		throw err;
+	}
+}
+
 function estimateCost(t: { input: number; output: number; cacheRead: number; cacheWrite: number }): number {
 	if (t.input + t.output === 0) return 0;
 	return (
@@ -1954,9 +1972,9 @@ export class DshClientSession {
 				this.runtime !== runtime
 			)
 				return;
-			await (runtime as unknown as { _request(method: string, params: unknown): Promise<unknown> })._request(
-				"session/resume",
-				{ sessionId },
+			await resumeDshSdkSession(
+				runtime as unknown as { _request(method: string, params: unknown): Promise<unknown> },
+				sessionId,
 			);
 			if (
 				conv.sessionId !== sessionId ||
@@ -5353,9 +5371,9 @@ export class DshClientSession {
 			this.flushSnapshot(true);
 			await runtime.start();
 			if (!current()) return;
-			await (runtime as unknown as { _request(method: string, params: unknown): Promise<unknown> })._request(
-				"session/resume",
-				{ sessionId },
+			await resumeDshSdkSession(
+				runtime as unknown as { _request(method: string, params: unknown): Promise<unknown> },
+				sessionId,
 			);
 			if (!current()) return;
 			conv.fromDisk = false;
