@@ -1,11 +1,12 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { FiAperture, FiCheck, FiChevronDown, FiDownload } from "react-icons/fi";
+import { FiCheck, FiChevronDown, FiDownload } from "react-icons/fi";
 import { ENGINE_CATALOG } from "../../../server/engine-catalog";
 import { appSend, useAppGlobals, useEngineStatuses } from "../app-globals";
 import { useI18n } from "../i18n";
 import type { EngineId } from "../types";
 import { useFloatingPanel } from "../use-floating-panel";
+import { EngineGlyph } from "./EngineGlyph";
 
 export interface EngineMeta {
 	id: string;
@@ -76,7 +77,7 @@ const ENGINE_UI_META: Array<Omit<EngineMeta, "id" | "packageName" | "installComm
 		badge: "AGY",
 		tagKey: "engineTagUniversal",
 		descKey: "settingsEngineAgyDesc",
-		colorClass: "engine-codex",
+		colorClass: "engine-agy",
 	},
 	{
 		id: "agy-acp",
@@ -84,7 +85,7 @@ const ENGINE_UI_META: Array<Omit<EngineMeta, "id" | "packageName" | "installComm
 		badge: "AGY ACP",
 		tagKey: "engineTagUniversal",
 		descKey: "settingsEngineAgyAcpDesc",
-		colorClass: "engine-codex",
+		colorClass: "engine-agy",
 	},
 	{
 		id: "agy-quick",
@@ -92,7 +93,7 @@ const ENGINE_UI_META: Array<Omit<EngineMeta, "id" | "packageName" | "installComm
 		badge: "AGY QUICK",
 		tagKey: "engineTagUniversal",
 		descKey: "settingsEngineAgyQuickDesc",
-		colorClass: "engine-codex",
+		colorClass: "engine-agy",
 	},
 	{
 		id: "codebuddy-acp",
@@ -100,7 +101,7 @@ const ENGINE_UI_META: Array<Omit<EngineMeta, "id" | "packageName" | "installComm
 		badge: "CB ACP",
 		tagKey: "engineTagUniversal",
 		descKey: "settingsEngineCodebuddyAcpDesc",
-		colorClass: "engine-codex",
+		colorClass: "engine-codebuddy",
 	},
 	{
 		id: "durable",
@@ -199,7 +200,7 @@ export function EnginePicker({ direction, align, className, label, caret = false
 				aria-controls={open ? panelId : undefined}
 				onClick={handleToggle}
 			>
-				<FiAperture className="bar-item-icon engine-picker-icon" />
+				<EngineGlyph engine={engine} className="bar-item-icon engine-picker-icon" />
 				{label ? (
 					<>
 						<span className="chip-sub bar-item-text engine-picker-name">{label}</span>
@@ -222,7 +223,7 @@ export function EnginePicker({ direction, align, className, label, caret = false
 					>
 						<header className="context-usage-header engine-picker-panel-header">
 							<h3 id={`${panelId}-title`}>
-								<FiAperture />
+								<EngineGlyph engine={engine} className="engine-picker-icon" />
 								<span>{t("settingsEngineSection")}</span>
 							</h3>
 							<span className={`engine-badge ${activeEngine.colorClass}`}>{activeEngine.badge}</span>
@@ -290,7 +291,7 @@ export function EnginePicker({ direction, align, className, label, caret = false
 								onClick={handleSelect}
 							>
 								<div className="engine-picker-item-head">
-									<FiAperture className="engine-picker-item-icon" />
+									<EngineGlyph engine={item.id} className="engine-picker-item-icon" />
 									<span className={`engine-badge ${item.colorClass}`}>{item.badge}</span>
 									{t(item.titleKey) !== item.badge && (
 										<span className="engine-picker-item-name">{t(item.titleKey)}</span>

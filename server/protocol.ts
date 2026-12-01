@@ -1562,6 +1562,8 @@ export type ClientMessage =
 			ephemeral?: boolean;
 			requestId?: string;
 			independent?: boolean;
+			/** 指定新建对话使用的引擎；缺省沿用当前活动引擎。 */
+			engine?: EngineId;
 			/** 目标工作目录：服务端先切到该目录并核验，再建会话；切不过去就不建（`ok:false`）。 */
 			cwd?: string;
 			/** 私聊：把会话绑定到本机这个 Bot（普通对话 + Bot 身份；群聊仍走房间与 @ 路由）。 */
@@ -1623,8 +1625,8 @@ export type ClientMessage =
 	| { type: "get_tool_info"; name: string }
 	| { type: "get_tool_prompt"; name: string }
 	| { type: "list_sessions"; path?: string; limit?: number }
-	| { type: "switch_session"; path: string; sessionId?: string; independent?: boolean }
-	| { type: "switch_conversation"; id: string }
+	| { type: "switch_session"; path: string; sessionId?: string; independent?: boolean; engine?: EngineId }
+	| { type: "switch_conversation"; id: string; engine?: EngineId }
 	| { type: "take_over_conversation"; owner: string; id: string }
 	| { type: "peek_elsewhere_question"; owner: string; id: string }
 	| { type: "navigate_question"; id: string }
@@ -1656,7 +1658,7 @@ export type ClientMessage =
 	| { type: "check_updates_all"; force?: true }
 	| { type: "check_plugin_updates" }
 	| { type: "restart_service" }
-	| { type: "switch_engine"; engine: EngineId }
+	| { type: "switch_engine"; engine: EngineId; handoff?: boolean }
 	| { type: "check_engines"; force?: boolean }
 	| { type: "update_engine"; engineId: string }
 	| { type: "uninstall_engine"; engineId: string }
@@ -2053,7 +2055,7 @@ export type ClientMessage =
 	| { type: "refresh_worktrees" }
 	| { type: "switch_worktree"; path: string }
 	| { type: "remove_worktree"; path: string; force?: boolean }
-	| { type: "delete_session"; path: string }
+	| { type: "delete_session"; path: string; engine?: EngineId; force?: boolean }
 	| { type: "rename_session"; path: string; name: string }
 	| { type: "rename_conversation"; id: string; name: string }
 	| { type: "dismiss_conversation"; id: string; withFinishedSubagents?: boolean; force?: boolean; owner?: string }
@@ -2172,6 +2174,7 @@ export interface RemoteSshProfileSummary {
 }
 
 export interface SessionSummary {
+	engine?: EngineId;
 	nativeCli?: NativeCliConfig;
 	path: string;
 	sessionId?: string;
@@ -2183,6 +2186,7 @@ export interface SessionSummary {
 	modified: number;
 	source?: "web" | "tui";
 	pinned?: boolean;
+	unread?: boolean;
 	parentSessionPath?: string;
 }
 
@@ -2955,6 +2959,7 @@ export interface ProviderKeyInfo {
  *  (issue #140: the chat you are looking at must not be missing from the list;
  *  a blank new chat stays out). cwd lets the client group by project. */
 export interface ConversationSummary {
+	engine?: EngineId;
 	nativeCli?: NativeCliConversation;
 	independent?: boolean;
 	id: string;

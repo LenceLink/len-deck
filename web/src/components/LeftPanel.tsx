@@ -24,6 +24,7 @@ import {
 } from "../project-order-settings";
 import { DeviceGroupSection } from "./DeviceGroupSection";
 import { AgentBotsSection } from "./AgentBotsSection";
+import { EngineGlyph } from "./EngineGlyph";
 import { NativeCliCreateEntry } from "./NativeCliCreateModal";
 import {
 	FiAlertCircle,
@@ -51,6 +52,7 @@ import { LuFlaskConical } from "react-icons/lu";
 import type {
 	ConversationSummary,
 	ElsewhereRunning,
+	EngineId,
 	PluginPanelGroup,
 	PluginPanelItem,
 	ProjectSummary,
@@ -110,12 +112,12 @@ interface LeftPanelProps {
 			| { type: "new_chat"; cwd?: string }
 			| { type: "list_sessions"; path?: string; limit?: number }
 			| { type: "list_projects" }
-			| { type: "switch_session"; path: string }
-			| { type: "switch_conversation"; id: string }
+			| { type: "switch_session"; path: string; engine?: EngineId }
+			| { type: "switch_conversation"; id: string; engine?: EngineId }
 			| { type: "set_cwd"; path: string }
 			| { type: "remove_project"; path: string }
 			| { type: "destroy_sandbox"; path: string }
-			| { type: "delete_session"; path: string }
+			| { type: "delete_session"; path: string; engine?: EngineId }
 			| { type: "rename_session"; path: string; name: string }
 			| { type: "rename_conversation"; id: string; name: string }
 			| { type: "dismiss_conversation"; id: string; withFinishedSubagents?: boolean; force?: boolean; owner?: string }
@@ -2307,7 +2309,7 @@ export const LeftPanel = memo(function LeftPanel({
 		return (
 			<div
 				className="lp-row"
-				key={s.path}
+				key={`${s.engine ?? engine ?? "pi"}:${s.path}`}
 				data-session-key={sessionKey}
 				onMouseLeave={() => setConfirmDel((k) => (k === `sess:${s.path}` ? null : k))}
 				onContextMenu={(e) => openSessionMenu(e, { id: s.path, kind: "history", label: rawTitle, pinned: s.pinned })}
@@ -2325,14 +2327,26 @@ export const LeftPanel = memo(function LeftPanel({
 						if (s.sessionId) clearConversationUnread(s.sessionId);
 						if (runInfo?.conv?.id) clearConversationUnread(runInfo.conv.id);
 						if (runInfo?.conv?.id && !runInfo.conv.elsewhere) {
-							if (!active) panelSend({ type: "switch_conversation", id: runInfo.conv.id });
+							if (!active) {
+								panelSend({
+									type: "switch_conversation",
+									id: runInfo.conv.id,
+									...(runInfo.conv.engine ? { engine: runInfo.conv.engine } : s.engine ? { engine: s.engine } : {}),
+								});
+							}
 							return;
 						}
-						if (!active) panelSend({ type: "switch_session", path: s.path });
+						if (!active) {
+							panelSend({
+								type: "switch_session",
+								path: s.path,
+								...(s.engine ? { engine: s.engine } : {}),
+							});
+						}
 					}}
 				>
 					{active && <span className="conv-current-badge">{t("current")}</span>}
-					{isCli && (
+					{isCli ? (
 						<FiTerminal
 							size={13}
 							className={`native-cli-conversation-icon${isCliRunning ? " is-running" : isCliWaiting ? " is-waiting" : isCliExited ? " is-exited" : ""}`}
@@ -2343,6 +2357,8 @@ export const LeftPanel = memo(function LeftPanel({
 							}
 							aria-label={t("nativeCli")}
 						/>
+					) : (
+						<EngineGlyph engine={s.engine ?? engine} />
 					)}
 					{renaming === s.path ? (
 						<input
@@ -2434,7 +2450,7 @@ export const LeftPanel = memo(function LeftPanel({
 				{!isStreaming &&
 					delButton(`sess:${s.path}`, t("deleteSession"), t("deleteSessionConfirm"), () => {
 						clearCachedSession(s.path, currentCwd);
-						panelSend({ type: "delete_session", path: s.path });
+						panelSend({ type: "delete_session", path: s.path, ...(s.engine ? { engine: s.engine } : {}) });
 					})}
 				{renderInlineEntries(historyRowEntries, "lp-slot-sessions")}
 				<button
@@ -2808,11 +2824,17 @@ export const LeftPanel = memo(function LeftPanel({
 						clearConversationUnread(c.id);
 						if (c.sessionId) clearConversationUnread(c.sessionId);
 						if (c.sessionFile) clearConversationUnread(c.sessionFile);
-						if (!active) panelSend({ type: "switch_conversation", id: c.id });
+						if (!active) {
+							panelSend({
+								type: "switch_conversation",
+								id: c.id,
+								...(c.engine ? { engine: c.engine } : {}),
+							});
+						}
 					}}
 				>
 					{}
-					{c.nativeCli && (
+					{c.nativeCli ? (
 						<FiTerminal
 							size={13}
 							className={`native-cli-conversation-icon${isCliRunning ? " is-running" : isCliWaiting ? " is-waiting" : isCliExited ? " is-exited" : ""}`}
@@ -2823,6 +2845,8 @@ export const LeftPanel = memo(function LeftPanel({
 							}
 							aria-label={t("nativeCli")}
 						/>
+					) : (
+						<EngineGlyph engine={c.engine ?? engine} />
 					)}
 					{active && <span className="conv-current-badge">{t("current")}</span>}
 					{renaming === `conv:${c.id}` ? (

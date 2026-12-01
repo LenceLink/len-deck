@@ -142,7 +142,11 @@ export class UniversalSessionStore {
 	 * 调用方必须 `await`，或在无法 await 的同步回调里用 `queueWrite`。
 	 */
 	saveConversation(cwd: string, conv: UniversalConversation): Promise<void> {
-		return this.enqueueWrite(this.convPath(cwd, conv.id), { ...conv, engine: this.storageEngine });
+		return this.enqueueWrite(this.convPath(cwd, conv.id), {
+			...conv,
+			cwd: conv.cwd || cwd,
+			engine: conv.engine || this.storageEngine,
+		});
 	}
 
 	/**

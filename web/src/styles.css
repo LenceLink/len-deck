@@ -8989,9 +8989,25 @@
 		background: var(--bg-elev2);
 		border: 1px solid var(--border);
 	}
+	.engine-badge.engine-agy {
+		color: #fff;
+		background: linear-gradient(135deg, #7c3aed, #8b5cf6);
+	}
+	.engine-badge.engine-codebuddy {
+		color: #fff;
+		background: linear-gradient(135deg, #0891b2, #06b6d4);
+	}
 	.engine-picker-wrap.engine-codex .engine-picker-icon,
 	.engine-picker-item.engine-codex .engine-picker-item-icon {
 		color: var(--text);
+	}
+	.engine-picker-wrap.engine-agy .engine-picker-icon,
+	.engine-picker-item.engine-agy .engine-picker-item-icon {
+		color: #a78bfa;
+	}
+	.engine-picker-wrap.engine-codebuddy .engine-picker-icon,
+	.engine-picker-item.engine-codebuddy .engine-picker-item-icon {
+		color: #06b6d4;
 	}
 	.engine-badge.engine-durable {
 		color: #fff;
@@ -9240,6 +9256,46 @@
 	}
 	.engine-picker-item.engine-durable .engine-picker-item-icon {
 		color: #10b981;
+	}
+	.lp-engine-glyph {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 14px;
+		height: 14px;
+		flex-shrink: 0;
+		color: color-mix(in srgb, var(--text-dim) 82%, transparent);
+		transition: color 0.12s ease;
+	}
+	.lp-engine-glyph[data-engine="dsh"] {
+		color: color-mix(in srgb, #38bdf8 82%, var(--text-dim));
+	}
+	.lp-engine-glyph[data-engine="claude"] {
+		color: color-mix(in srgb, #e07a5f 86%, var(--text-dim));
+	}
+	.lp-engine-glyph[data-engine="codex"] {
+		color: color-mix(in srgb, #60a5fa 82%, var(--text-dim));
+	}
+	.lp-engine-glyph[data-engine="agy"],
+	.lp-engine-glyph[data-engine="agy-acp"],
+	.lp-engine-glyph[data-engine="agy-quick"] {
+		color: color-mix(in srgb, #a78bfa 86%, var(--text-dim));
+	}
+	.lp-engine-glyph[data-engine="codebuddy-acp"] {
+		color: color-mix(in srgb, #06b6d4 82%, var(--text-dim));
+	}
+	.lp-engine-glyph[data-engine="durable"] {
+		color: color-mix(in srgb, #14b8a6 82%, var(--text-dim));
+	}
+	.lp-engine-glyph[data-engine="pi"] {
+		color: color-mix(in srgb, #22c55e 76%, var(--text-dim));
+	}
+	.lp-panel .lp-row:hover .lp-engine-glyph {
+		color: var(--text);
+	}
+	.lp-panel .lp-tree-session-item.active .lp-engine-glyph,
+	.lp-panel .lp-project-tree-children .session-item.active .lp-engine-glyph {
+		color: var(--accent);
 	}
 	.engine-picker-item-tag {
 		font-size: calc(10px * var(--ui-font-scale, 1));

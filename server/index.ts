@@ -61,6 +61,9 @@ import {
 	syncBillionContextProxyState,
 } from "./universal/billion-context-proxy.js";
 import { ClientStateStore } from "./client-state.js";
+import { UnifiedSessionIndex } from "./unified-sessions.js";
+import { bootstrapUnifiedSessionIndex } from "./unified-sessions-bootstrap.js";
+import { MultiEngineBroker } from "./multi-engine.js";
 import { isAbsoluteWirePath, wireToAbs } from "./files-service.js";
 import { WS_MAX_PAYLOAD_BYTES } from "./payload-limits.js";
 import { httpHostAllowed, isLoopbackHost, hostWithoutPort } from "./host-guard.js";
@@ -620,6 +623,14 @@ mobilePush.registerRoutes(app);
 registerTtsRoutes(app);
 
 const sharedStateStore = new ClientStateStore(join(DATA_DIR, "client-state.json"));
+const unifiedSessionIndex = new UnifiedSessionIndex(DATA_DIR);
+void Promise.resolve(sharedStateStore.getRecentProjects("")).then((projs) =>
+	bootstrapUnifiedSessionIndex(unifiedSessionIndex, {
+		dataDir: DATA_DIR,
+		agentDir: getAgentDir(),
+		projectPaths: projs.map((p) => p.path),
+	}),
+);
 configureBillionContextManager({
 	isEnabled: () => Boolean(sharedStateStore.getSettingsSnapshot("").billionContextEnabled),
 	isReviewAutoApprove: () => Boolean(sharedStateStore.getSettingsSnapshot("").agyReviewAutoApprove),
@@ -2577,6 +2588,7 @@ wss.on("connection", (ws) => {
 	const pending = new PendingCommandQueue();
 	let attachDone = false;
 	let attachGen = 0;
+	let broker: MultiEngineBroker | null = null;
 	let snapshotRetryTimer: ReturnType<typeof setTimeout> | null = null;
 
 	ws.on("error", (err) => {
@@ -2598,7 +2610,7 @@ wss.on("connection", (ws) => {
 				snapshotRetryTimer = setTimeout(() => {
 					snapshotRetryTimer = null;
 					if (!service.dispatchSharedConversationMessage?.(clientId ?? "", { type: "get_state" })) {
-						service.get(clientId ?? "")?.flushSnapshot(wasFull);
+						(broker?.getActiveSession() ?? service.get(clientId ?? ""))?.flushSnapshot(wasFull);
 					}
 				}, SNAPSHOT_RETRY_MS);
 			}
@@ -2692,6 +2704,66 @@ wss.on("connection", (ws) => {
 			return;
 		}
 		if (!clientId) return;
+
+		if (broker) {
+			const prevEngine = broker.getActiveEngine();
+			if (prevEngine === targetEngine) {
+				setClientEngine(clientId, targetEngine);
+				return;
+			}
+			const isAgyCodingSibling = (e: EngineId): boolean => e === "agy" || e === "agy-acp";
+			let siblingContext: { cwd: string; convId?: string; isEmptyDraft: boolean } | null = null;
+			if (isAgyCodingSibling(prevEngine) && isAgyCodingSibling(targetEngine)) {
+				const prevCs = ensureEngine(prevEngine).get(clientId);
+				if (prevCs?.cwd) {
+					const prevConvId = prevCs.activeConversationId?.();
+					const prevMsgs = prevConvId ? prevCs.getMessagesOfConversation?.(prevConvId) : undefined;
+					siblingContext = {
+						cwd: prevCs.cwd,
+						convId: prevConvId,
+						isEmptyDraft: Boolean(prevConvId && Array.isArray(prevMsgs) && prevMsgs.length === 0),
+					};
+				}
+			}
+			const nextCs = await broker.switchActiveEngine(targetEngine, { handoff: msg.handoff });
+			if (!nextCs || closed) return;
+			if (siblingContext && typeof nextCs.adoptSiblingEngineContext === "function") {
+				await nextCs
+					.adoptSiblingEngineContext(siblingContext.cwd, siblingContext.convId, {
+						isEmptyDraft: siblingContext.isEmptyDraft,
+					})
+					.catch(() => {});
+			}
+			const resolveBrokerProbe = () => probeEngine(targetEngine, true);
+			if (targetEngine === "claude") {
+				void resolveBrokerProbe().then((probe) => {
+					if (!probe.installed) {
+						nextCs.emitNotice(
+							"warning",
+							"已热切换至 Claude Code 引擎。检测到未安装 Claude Code CLI，请在终端执行 npm i -g @anthropic-ai/claude-code 安装并运行 claude 完成登录。",
+							"Switched to Claude Code engine. Claude Code CLI not found; run: npm i -g @anthropic-ai/claude-code and log in with claude.",
+						);
+					}
+				});
+			} else if (targetEngine === "agy" || targetEngine === "agy-acp" || targetEngine === "agy-quick") {
+				const label =
+					targetEngine === "agy-quick"
+						? "Antigravity (极简模式)"
+						: targetEngine === "agy-acp"
+							? "Antigravity (ACP)"
+							: "Antigravity";
+				void resolveBrokerProbe().then((probe) => {
+					if (!probe.installed) {
+						nextCs.emitNotice(
+							"warning",
+							`已切换至 ${label} 引擎，但未检测到 agy CLI，请先安装并登录 agy。`,
+							`Switched to ${label} engine, but agy CLI was not found.`,
+						);
+					}
+				});
+			}
+			return;
+		}
 
 		let preProbedVersion: string | undefined;
 		let didPreProbe = false;
@@ -3101,7 +3173,7 @@ wss.on("connection", (ws) => {
 			return;
 		}
 
-		const cs = service.get(clientId);
+		const cs = broker?.getActiveSession() ?? service.get(clientId);
 		if (!cs || !attachDone) {
 			if (!pending.push(msg, wireBytes)) ws.close(1009, "Pending command budget exceeded");
 			return;
@@ -3154,9 +3226,55 @@ wss.on("connection", (ws) => {
 			refuse(msg, { text: refusal, textEn: refusal, error: refusal }, send);
 			return;
 		}
+		const cidForRoute = clientId;
+		if (
+			broker &&
+			(msg.type === "prompt" ||
+				msg.type === "new_chat" ||
+				msg.type === "new_cli_chat" ||
+				msg.type === "switch_conversation" ||
+				msg.type === "switch_session" ||
+				msg.type === "dismiss_conversation" ||
+				msg.type === "rename_conversation" ||
+				msg.type === "pin_conversation" ||
+				msg.type === "delete_session" ||
+				msg.type === "rename_session" ||
+				msg.type === "pin_session" ||
+				msg.type === "list_sessions" ||
+				msg.type === "search_sessions" ||
+				msg.type === "set_cwd" ||
+				msg.type === "remove_project")
+		) {
+			void broker
+				.routeMessage(msg)
+				.then(({ handled, targetCs, targetService, rewrittenMsg }) => {
+					if (!handled && targetCs && !closed)
+						dispatchToSession(rewrittenMsg ?? msg, targetCs, targetService ?? service, cidForRoute);
+				})
+				.catch((err) => {
+					if (closed) return;
+					const message = err instanceof Error ? err.message : String(err);
+					send({
+						type: "notice",
+						level: "error",
+						text: `操作失败：${message}`,
+						textEn: `Operation failed: ${message}`,
+					});
+				});
+			return;
+		}
+		dispatchToSession(msg, cs, service, cidForRoute);
+	};
+
+	const dispatchToSession = (
+		msg: ClientMessage,
+		cs: DispatchSession,
+		targetSvc: EngineService,
+		clientId: string,
+	): void => {
 		try {
-			if (service.dispatchSharedConversationMessage?.(clientId, msg)) return;
-			if (handleInteractiveResponseMessage(msg, cs, service, clientId, send)) return;
+			if (targetSvc.dispatchSharedConversationMessage?.(clientId, msg)) return;
+			if (handleInteractiveResponseMessage(msg, cs, targetSvc, clientId, send)) return;
 			if (handleFileMessage(msg, cs)) return;
 			if (handleScmMessage(msg, cs, send)) return;
 			if (handleBgServerMessage(msg, cs)) return;
@@ -3188,7 +3306,7 @@ wss.on("connection", (ws) => {
 				})
 			)
 				return;
-			if (handleSessionLifecycleMessage(msg, cs, send, service, clientId)) return;
+			if (handleSessionLifecycleMessage(msg, cs, send, targetSvc, clientId)) return;
 			if (handlePlanAndGoalMessage(msg, cs)) return;
 			if (handleScheduleMessage(msg, scheduler, send)) return;
 			if (handleRemoteSshMessage(msg, remoteSshService, send)) return;
@@ -3536,18 +3654,45 @@ wss.on("connection", (ws) => {
 					textEn: "Session init is taking a while (possibly scanning the workspace) — hang on…",
 				});
 			}, ATTACH_SLOW_NOTICE_MS);
+			if (!cid.startsWith("device-task-")) {
+				broker = new MultiEngineBroker({
+					clientId: cid,
+					initialEngine: resolveClientEngine(cid),
+					allEngines: ["pi", "dsh", "claude", "codex", "agy", "agy-acp", "agy-quick", "durable", "codebuddy-acp"],
+					ensureEngine,
+					probeEngine: (engine, force) => probeEngine(engine, force),
+					send,
+					sendShared,
+					sessionIndex: unifiedSessionIndex,
+					buildReady: (engine) => {
+						setClientEngine(cid, engine);
+						return readyMsg(cid);
+					},
+					onEngineChanged: (engine) => {
+						setClientEngine(cid, engine);
+					},
+					onAfterActiveAttach: (_engine, nextCs) => {
+						nextCs.flushSnapshot(true);
+						nextCs.pushSettings();
+						void nextCs.listModels();
+						void nextCs.pushProjects();
+						void nextCs.listCommands?.();
+					},
+				});
+			}
 			const helloSvc = ensureEngine(resolveClientEngine(cid));
 			const helloGen = ++attachGen;
-			helloSvc
-				.attach(cid, send, sendShared)
+			(broker ? broker.attachInitial() : helloSvc.attach(cid, send, sendShared))
 				.then((cs) => {
 					clearTimeout(slowTimer);
 					if (closed) {
-						helloSvc.detach(cid, send);
+						if (broker) broker.dispose();
+						else helloSvc.detach(cid, send);
 						return;
 					}
 					if (helloGen !== attachGen) {
-						helloSvc.detach(cid, send);
+						if (broker) broker.dispose();
+						else helloSvc.detach(cid, send);
 						return;
 					}
 					pluginMgr
@@ -3634,7 +3779,12 @@ wss.on("connection", (ws) => {
 			clearTimeout(snapshotRetryTimer);
 			snapshotRetryTimer = null;
 		}
-		if (clientId) service.detach(clientId, send);
+		if (broker) {
+			broker.dispose();
+			broker = null;
+		} else if (clientId) {
+			service.detach(clientId, send);
+		}
 	});
 });
 

@@ -57,6 +57,7 @@ export interface UniversalTurnTiming {
 
 export interface UniversalConversation {
 	engine?: string;
+	cwd?: string;
 	id: string;
 	title: string;
 	driverSessionId?: string;
