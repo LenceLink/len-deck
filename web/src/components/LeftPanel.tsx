@@ -48,7 +48,7 @@ import {
 	FiTerminal,
 	FiX,
 } from "react-icons/fi";
-import { LuFlaskConical } from "react-icons/lu";
+import { LuFlaskConical } from "./extra-icons";
 import type {
 	ConversationSummary,
 	ElsewhereRunning,

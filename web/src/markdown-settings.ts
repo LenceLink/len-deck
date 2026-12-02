@@ -59,5 +59,5 @@ function getSnapshot(): boolean {
 }
 
 export function useSingleTildeStrikethrough(): boolean {
-	return useSyncExternalStore(subscribe, getSnapshot);
+	return useSyncExternalStore(subscribe, getSnapshot, () => DEFAULT_MARKDOWN_SETTINGS.singleTildeStrikethrough);
 }

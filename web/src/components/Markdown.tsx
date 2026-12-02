@@ -7,7 +7,7 @@ import remarkBreaks from "remark-breaks";
 import remarkMath from "remark-math";
 import remarkBackslashMath from "../remark-backslash-math";
 import { useSingleTildeStrikethrough } from "../markdown-settings";
-import rehypeHighlight from "rehype-highlight";
+import { getHighlightPlugin, loadHighlightPlugin, subscribeHighlightPlugin } from "../markdown-highlight-loader";
 import { getMathRenderer, loadMathRenderer, subscribeMathRenderer } from "../markdown-math-loader";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
@@ -129,7 +129,6 @@ const remarkPluginsNoSingleTilde: PluggableList = [remarkGfmNoSingleTilde, remar
 const remarkPluginsNoMathNoSingleTilde: PluggableList = [remarkGfmNoSingleTilde];
 const remarkPluginsHardBreaksNoSingleTilde: PluggableList = [remarkGfmNoSingleTilde, remarkBreaks, remarkMath, remarkBackslashMath];
 const remarkPluginsHardBreaksNoMathNoSingleTilde: PluggableList = [remarkGfmNoSingleTilde, remarkBreaks];
-const rehypePluginsNoMath: PluggableList = [[rehypeHighlight, { detect: false, ignoreMissing: true }]];
 
 export function linkifyFileMentions(text: string): string {
 	if (!text) return text;
@@ -176,15 +175,22 @@ export function MarkdownBody({
 	basePath?: string;
 	baseDir?: string;
 }) {
+	const highlight = useSyncExternalStore(subscribeHighlightPlugin, getHighlightPlugin, getHighlightPlugin);
 	const mathRenderer = useSyncExternalStore(subscribeMathRenderer, getMathRenderer, getMathRenderer);
+	// 仅当文本包含代码块时才异步加载 rehype-highlight，加载完成前正常渲染不高亮
+	const codeCandidate = text.includes("```") || text.includes("~~~");
+	useEffect(() => {
+		if (codeCandidate && !highlight) void loadHighlightPlugin();
+	}, [codeCandidate, highlight]);
 	const mathCandidate = !disableMath && (rawHtml || /[$\\\\]|math/i.test(text));
 	useEffect(() => {
 		if (mathCandidate && !mathRenderer) void loadMathRenderer();
 	}, [mathCandidate, mathRenderer]);
+	const highlightPlugins: PluggableList = highlight ? [[highlight, { detect: false, ignoreMissing: true }]] : [];
 	const baseRehype: PluggableList =
 		!disableMath && mathRenderer
-			? [[mathRenderer, { strict: false, throwOnError: false }], ...rehypePluginsNoMath]
-			: rehypePluginsNoMath;
+			? [[mathRenderer, { strict: false, throwOnError: false }], ...highlightPlugins]
+			: highlightPlugins;
 	const rh: PluggableList = rawHtml ? [rehypeRaw, rehypeSanitize, ...baseRehype] : baseRehype;
 	const processedText = useMemo(() => linkifyFileMentions(text), [text]);
 	const singleTilde = useSingleTildeStrikethrough();

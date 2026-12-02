@@ -2296,7 +2296,27 @@ export function useChat() {
 	const connect = useCallback(() => {
 		if (!aliveRef.current) return;
 		dispatch({ type: "status", status: "connecting" });
-		const ws = new WebSocket(wsUrl());
+		const targetUrl = wsUrl();
+		const preWin = window as unknown as {
+			__piPreWs?: { url: string; ws: WebSocket; open: boolean; closed: boolean; msgs: MessageEvent[] };
+		};
+		const pre = preWin.__piPreWs;
+		if (pre) delete preWin.__piPreWs;
+		let ws: WebSocket;
+		let preOpened = false;
+		let preMsgs: MessageEvent[] = [];
+		if (pre && !pre.closed && pre.url === targetUrl && pre.ws.readyState <= WebSocket.OPEN) {
+			ws = pre.ws;
+			preOpened = pre.open || pre.ws.readyState === WebSocket.OPEN;
+			preMsgs = pre.msgs;
+		} else {
+			if (pre && pre.ws.readyState <= WebSocket.OPEN) {
+				try {
+					pre.ws.close();
+				} catch {}
+			}
+			ws = new WebSocket(targetUrl);
+		}
 		wsRef.current = ws;
 		let helloSentAt = 0;
 
@@ -3241,6 +3261,13 @@ export function useChat() {
 		};
 
 		ws.onerror = () => {};
+
+		if (preOpened && ws.readyState === WebSocket.OPEN) {
+			ws.onopen?.(new Event("open"));
+			for (const ev of preMsgs) {
+				ws.onmessage?.(ev);
+			}
+		}
 	}, []);
 
 	useEffect(() => {

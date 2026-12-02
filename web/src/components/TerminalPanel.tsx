@@ -1,3 +1,4 @@
+import "../styles/terminal.css";
 import {
 	useEffect,
 	useMemo,

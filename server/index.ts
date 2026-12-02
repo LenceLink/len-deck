@@ -1433,6 +1433,22 @@ function webDistPath(): string {
 	return webDist;
 }
 if (existsSync(webDist)) {
+	// 优先返回构建期预生成的 Brotli (.br) 静态资源，降低外网/弱网传输体积
+	app.use("/assets", (req, res, next) => {
+		if (req.method !== "GET" && req.method !== "HEAD") return next();
+		const ae = req.headers["accept-encoding"];
+		const acceptBr = typeof ae === "string" ? /\bbr\b/i.test(ae) : Array.isArray(ae) && (ae as string[]).some((v) => /\bbr\b/i.test(v));
+		if (!acceptBr) return next();
+		const rel = req.path.replace(/^\/+/, "");
+		if (!rel || rel.includes("..") || (!rel.endsWith(".js") && !rel.endsWith(".css"))) return next();
+		const brPath = join(webDist, "assets", `${rel}.br`);
+		if (!existsSync(brPath)) return next();
+		res.setHeader("Content-Encoding", "br");
+		res.setHeader("Vary", "Accept-Encoding");
+		res.setHeader("Content-Type", rel.endsWith(".js") ? "application/javascript; charset=utf-8" : "text/css; charset=utf-8");
+		res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+		return res.sendFile(brPath);
+	});
 	app.use(compression());
 	app.use(
 		express.static(webDist, {

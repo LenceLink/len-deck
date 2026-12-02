@@ -1,6 +1,6 @@
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { FiMaximize2, FiPlus, FiSidebar, FiUser } from "react-icons/fi";
-import { LuCompass } from "react-icons/lu";
+import { LuCompass } from "./extra-icons";
 import { useT } from "../i18n";
 import {
 	PAGE_PICKER_ZIP_URL,

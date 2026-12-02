@@ -1,3 +1,4 @@
+import "../../styles/canvas.css";
 import { useT } from "../../i18n";
 import { formatCanvasMessage } from "./canvas-i18n";
 /**

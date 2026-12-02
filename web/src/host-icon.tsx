@@ -55,7 +55,7 @@ import {
 	FiZap,
 	FiZoomIn,
 } from "react-icons/fi";
-import { LuFlaskConical, LuFolders, LuWorkflow } from "react-icons/lu";
+import { LuFlaskConical, LuFolders, LuWorkflow } from "./components/extra-icons";
 import { PluginIcon } from "./plugin-icon";
 
 const HOST_ICON_NODES: Record<string, ReactNode> = {

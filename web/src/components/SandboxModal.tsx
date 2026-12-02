@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { FiBookmark, FiCheck, FiClock, FiFilePlus, FiFolder, FiPackage, FiUpload, FiX } from "react-icons/fi";
-import { LuFlaskConical } from "react-icons/lu";
+import { LuFlaskConical } from "./extra-icons";
 import { useT } from "../i18n";
 import { randomUuid } from "../uuid";
 import type { ClientMessage, ProjectSummary, SandboxDiffView, SandboxInfo } from "../types";

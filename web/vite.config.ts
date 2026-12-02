@@ -43,7 +43,11 @@ export default defineConfig({
 						{ name: "react", test: /node_modules[\\/](react|react-dom)[\\/]/ },
 						{
 							name: "markdown",
-							test: /node_modules[\\/](react-markdown|remark-gfm|remark-math|remark-breaks|rehype-highlight|rehype-raw|highlight\.js)[\\/]/,
+							test: /node_modules[\\/](react-markdown|remark-gfm|remark-math|remark-breaks|rehype-raw)[\\/]/,
+						},
+						{
+							name: "highlight",
+							test: /node_modules[\\/](rehype-highlight|highlight\.js|lowlight)[\\/]/,
 						},
 						{
 							name: "math",

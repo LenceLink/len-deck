@@ -21,16 +21,7 @@ import {
 	FiSun,
 	FiTerminal,
 } from "react-icons/fi";
-import {
-	LuFlaskConical,
-	LuFolderTree,
-	LuFolders,
-	LuLanguages,
-	LuMessageSquareDashed,
-	LuMessagesSquare,
-	LuMonitorSmartphone,
-	LuWorkflow,
-} from "react-icons/lu";
+import { LuFlaskConical, LuFolderTree, LuFolders, LuLanguages, LuMessageSquareDashed, LuMessagesSquare, LuMonitorSmartphone, LuWorkflow } from "./extra-icons";
 import { REQUIRED_TOPBAR_ITEM_IDS, restoreUiItem, type UiSlotEntry, type UiSlotId } from "../ui-slots";
 import type { ChatState } from "../use-chat";
 import { useFormattedCost } from "../cost-format";

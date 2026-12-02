@@ -20,6 +20,36 @@
 				}
 			}
 		</script>
+		<!-- 首屏并行 WS 预连接：消除 JS 下载解析后再建连的串行瀑布 -->
+		<script>
+			(() => {
+				try {
+					if (location.protocol !== "http:" && location.protocol !== "https:") return;
+					if (window.__MOBILE_SHELL__ || window.__PI_WEB_MOBILE__) return;
+					const sp = new URLSearchParams(location.search);
+					const tok = (sp.get("token") || localStorage.getItem("pi-web-ui:token") || "").trim();
+					const u = new URL("./ws", location.href);
+					u.protocol = u.protocol === "https:" ? "wss:" : "ws:";
+					if (tok) u.searchParams.set("token", tok);
+					const wsUrl = u.href;
+					const ws = new WebSocket(wsUrl);
+					const entry = { url: wsUrl, ws, open: false, closed: false, msgs: [] };
+					ws.onopen = () => {
+						entry.open = true;
+					};
+					ws.onmessage = (ev) => {
+						if (entry.msgs.length < 64) entry.msgs.push(ev);
+					};
+					ws.onerror = () => {
+						entry.closed = true;
+					};
+					ws.onclose = () => {
+						entry.closed = true;
+					};
+					window.__piPreWs = entry;
+				} catch {}
+			})();
+		</script>
 	</head>
 	<body>
 		<div id="root"></div>

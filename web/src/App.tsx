@@ -18,10 +18,7 @@ import { RightPanel } from "./components/RightPanel";
 import { MessageList } from "./components/MessageList";
 import { ChatInput } from "./components/ChatInput";
 import { GoalBar } from "./components/GoalBar";
-import { SandboxModal } from "./components/SandboxModal";
 import { AppDialogHost, appConfirm } from "./components/AppDialog";
-import { TurnReviewDrawer } from "./components/TurnReviewDrawer";
-import { ToolDiffDrawer } from "./components/ToolDiffDrawer";
 import { ProjectPickerHost } from "./components/ProjectPickerHost";
 import { DesktopSplitResizer } from "./components/DesktopSplitResizer";
 import { WorktreeView, useWorktreeRefresh } from "./components/WorktreeBanner";
@@ -43,7 +40,6 @@ const ScmPanel = lazy(() => import("./components/SCMPanel").then((m) => ({ defau
 import type { BottomDockTab } from "./components/BottomDock";
 const NativeCliPanel = lazy(() => import("./components/NativeCliPanel").then((m) => ({ default: m.NativeCliPanel })));
 import "./native-cli.css";
-import { NativeCliCreateModal } from "./components/NativeCliCreateModal";
 import { requestNativeCliChat } from "./new-chat-request";
 const DeviceCenter = lazy(() => import("./components/DeviceCenter").then((m) => ({ default: m.DeviceCenter })));
 const DeviceGroupCreateDialog = lazy(() =>
@@ -111,24 +107,30 @@ const ModelConfigModal = lazy(() =>
 	import("./components/ModelConfigModal").then((m) => ({ default: m.ModelConfigModal })),
 );
 import { DirectoryBrowser } from "./components/DirectoryBrowser";
-import { ModelPickerModal } from "./components/ModelPickerModal";
 
 const SettingsModal = lazy(() => import("./components/SettingsModal").then((m) => ({ default: m.SettingsModal })));
 const BgTasksModal = lazy(() => import("./components/BgTasksModal").then((m) => ({ default: m.BgTasksModal })));
 import { PluginPage } from "./components/PluginPage";
-import { RollbackDialog } from "./components/RollbackDialog";
 import { openRollbackDialog } from "./rollback-state";
-import { ToolApprovalDialog } from "./components/ToolApprovalDialog";
+
+// 非首屏弹窗统一懒加载（React.lazy），减小首屏 bundle
+const SandboxModal = lazy(() => import("./components/SandboxModal").then((m) => ({ default: m.SandboxModal })));
+import { TurnReviewDrawer } from "./components/TurnReviewDrawer";
+import { ToolDiffDrawer } from "./components/ToolDiffDrawer";
+import { NativeCliCreateModal } from "./components/NativeCliCreateModal";
+const ModelPickerModal = lazy(() => import("./components/ModelPickerModal").then((m) => ({ default: m.ModelPickerModal })));
+const RollbackDialog = lazy(() => import("./components/RollbackDialog").then((m) => ({ default: m.RollbackDialog })));
+const ToolApprovalDialog = lazy(() => import("./components/ToolApprovalDialog").then((m) => ({ default: m.ToolApprovalDialog })));
+const ToolInfoDialog = lazy(() => import("./components/ToolInfoDialog").then((m) => ({ default: m.ToolInfoDialog })));
+const ToolInspectorModal = lazy(() => import("./components/ToolInspectorModal").then((m) => ({ default: m.ToolInspectorModal })));
+const PluginModal = lazy(() => import("./components/PluginModal").then((m) => ({ default: m.PluginModal })));
 const TuiOverlayModal = lazy(() =>
 	import("./components/TuiOverlayModal").then((m) => ({ default: m.TuiOverlayModal })),
 );
 import { PlanBoard } from "./components/PlanBoard";
-import { ToolInfoDialog } from "./components/ToolInfoDialog";
-import { ToolInspectorModal } from "./components/ToolInspectorModal";
 const GlobalSearchModal = lazy(() =>
 	import("./components/GlobalSearchModal").then((m) => ({ default: m.GlobalSearchModal })),
 );
-import { PluginModal } from "./components/PluginModal";
 import { TemplateProvider } from "./components/PromptTemplates";
 import type { PreviewFile } from "./components/FilePreview";
 const FilePreview = lazy(() => import("./components/FilePreview").then((m) => ({ default: m.FilePreview })));
@@ -168,7 +170,7 @@ import {
 	FiUpload,
 	FiX,
 } from "react-icons/fi";
-import { LuFlaskConical } from "react-icons/lu";
+import { LuFlaskConical } from "./components/extra-icons";
 import type { Notice } from "./use-chat";
 import { fileToProcessedImage, isRasterImage, type ProcessedImage } from "./image-paste";
 import { randomUuid } from "./uuid";
@@ -3525,7 +3527,7 @@ export function App() {
 												currentCwd={chat.state?.cwd}
 												mode={chat.settings?.questionPresentation ?? "queue"}
 											/>
-											<ToolApprovalDialog
+											<Suspense fallback={null}><ToolApprovalDialog
 												approvals={mergeOwnedPending(
 													chat.approvals,
 													chat.globalApprovals,
@@ -3533,7 +3535,7 @@ export function App() {
 												)}
 												activeConversationId={activeConvId}
 												mode={chat.settings?.toolApprovalPresentation ?? "all"}
-											/>
+											/></Suspense>
 											<PlanBoard
 												plan={
 													chat.activeConversationId && chat.state?.conversationId !== chat.activeConversationId
@@ -3995,16 +3997,16 @@ export function App() {
 					/>
 				</Suspense>
 			)}
-			<ToolInfoDialog />
-			<ToolInspectorModal />
-			<RollbackDialog />
+			<Suspense fallback={null}><ToolInfoDialog /></Suspense>
+			<Suspense fallback={null}><ToolInspectorModal /></Suspense>
+			<Suspense fallback={null}><RollbackDialog /></Suspense>
 			{chat.tuiOverlay && (
 				<Suspense fallback={null}>
 					<TuiOverlayModal overlay={chat.tuiOverlay} />
 				</Suspense>
 			)}
 			{openModalEntry && (
-				<PluginModal
+				<Suspense fallback={null}><PluginModal
 					entry={openModalEntry}
 					pluginView={openModalPluginId ? pluginViews.find((v) => v.info.id === openModalPluginId) : undefined}
 					onUiAction={(item, value) => {
@@ -4012,7 +4014,7 @@ export function App() {
 						setOpenModalId(null);
 					}}
 					onClose={() => setOpenModalId(null)}
-				/>
+				/></Suspense>
 			)}
 			<DeferredMount active={globalSearchOpen}>
 				<GlobalSearchModal
@@ -4077,7 +4079,7 @@ export function App() {
 				/>
 			)}
 			{pluginModelPicker && (
-				<ModelPickerModal
+				<Suspense fallback={null}><ModelPickerModal
 					currentModelId={pluginModelPicker.currentModelId}
 					models={chat.models}
 					modelsLoading={chat.modelsLoading}
@@ -4098,7 +4100,7 @@ export function App() {
 						});
 						setPluginModelPicker(null);
 					}}
-				/>
+				/></Suspense>
 			)}
 			{deviceGroupCreateOpen && (
 				<Suspense fallback={null}>
@@ -4275,7 +4277,7 @@ export function App() {
 				</div>
 			)}
 			{sandboxModalMode && (
-				<SandboxModal
+				<Suspense fallback={null}><SandboxModal
 					mode={sandboxModalMode}
 					currentCwd={chat.state?.cwd}
 					currentSandbox={chat.state?.sandbox}
@@ -4283,7 +4285,7 @@ export function App() {
 					projects={chat.projects}
 					send={send}
 					onClose={() => setSandboxModalMode(null)}
-				/>
+				/></Suspense>
 			)}
 			<QuickAskPopover
 				settings={chat.settings}

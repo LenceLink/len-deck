@@ -1,3 +1,4 @@
+import "../styles/settings.css";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { appConfirm } from "./AppDialog";
 import { ENGINE_CATALOG } from "../../../server/engine-catalog";

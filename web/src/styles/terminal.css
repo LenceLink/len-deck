@@ -1,0 +1,361 @@
+/* Auto-split from styles.css (terminal) */
+
+@layer base {
+.terminal-view {
+		flex: 1;
+		display: flex;
+		min-height: 0;
+		min-width: 0;
+	}
+
+.term-main {
+		flex: 1;
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		min-height: 0;
+		background: var(--term-bg);
+
+		padding: 10px 8px 8px;
+	}
+
+.term-xterm {
+		flex: 1;
+		min-height: 0;
+	}
+
+.term-xterm.hidden {
+		display: none;
+	}
+
+.term-xterm .xterm {
+		height: 100%;
+
+		touch-action: none;
+	}
+
+.term-empty {
+		flex: 1;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 8px;
+		color: var(--text-faint);
+	}
+
+.term-empty-icon {
+		font-size: calc(34px * var(--ui-font-scale, 1));
+		opacity: 0.5;
+	}
+
+.term-empty-title {
+		font-size: calc(15px * var(--ui-font-scale, 1));
+		color: var(--text-dim);
+	}
+
+.term-empty-sub {
+		font-size: calc(12px * var(--ui-font-scale, 1));
+	}
+
+.term-tab {
+		display: flex;
+		align-items: center;
+		gap: 2px;
+		padding: 4px 6px;
+		border-radius: 8px;
+		margin-bottom: 2px;
+	}
+
+.term-tab:hover {
+		background: var(--bg-elev2);
+	}
+
+.term-tab.active {
+		background: var(--accent-soft);
+		border: 1px solid rgba(139, 92, 246, 0.3);
+		padding: 3px 5px;
+	}
+
+.term-tab-main {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		background: transparent;
+		border: none;
+		color: var(--text-dim);
+		cursor: pointer;
+		text-align: left;
+		padding: 2px 2px;
+	}
+
+.term-tab-main:hover {
+		color: var(--text);
+	}
+
+.term-tab.active .term-tab-main {
+		color: var(--text);
+	}
+
+.term-tab-dot {
+		flex-shrink: 0;
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+	}
+
+.term-tab-dot.run {
+		background: var(--green);
+		box-shadow: 0 0 5px var(--green);
+	}
+
+.term-tab-dot.exit {
+		background: var(--text-faint);
+	}
+
+.term-tab-title {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: calc(12.5px * var(--ui-font-scale, 1));
+	}
+
+.term-tab-exit {
+		color: var(--text-faint);
+		font-size: calc(11px * var(--ui-font-scale, 1));
+	}
+
+.term-tab-close {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		flex-shrink: 0;
+		width: 20px;
+		height: 20px;
+		border: none;
+		border-radius: 5px;
+		background: transparent;
+		color: var(--text-faint);
+		cursor: pointer;
+		opacity: 0;
+		transition: opacity 0.1s;
+	}
+
+.term-tab:hover .term-tab-close,
+	.term-tab.active .term-tab-close {
+		opacity: 1;
+	}
+
+.term-tab-close:hover {
+		color: var(--red);
+		background: var(--red-soft);
+	}
+
+.term-tab-rename:hover {
+		color: var(--amber);
+		background: color-mix(in srgb, var(--amber) 12%, transparent);
+	}
+
+.term-tab-rename-input {
+		flex: 1;
+		min-width: 0;
+		background: var(--bg-input, transparent);
+		border: 1px solid var(--accent);
+		border-radius: 4px;
+		color: inherit;
+		font: inherit;
+		font-size: calc(12.5px * var(--ui-font-scale, 1));
+		padding: 0 4px;
+	}
+
+.term-folder {
+		margin-top: 6px;
+		border-top: 1px dashed var(--border, rgba(255, 255, 255, 0.08));
+		padding-top: 4px;
+	}
+
+.term-folder-header {
+		width: 100%;
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		padding: 4px 6px;
+		border: none;
+		border-radius: 8px;
+		background: transparent;
+		color: var(--text-dim);
+		cursor: pointer;
+		text-align: left;
+		font-size: calc(12px * var(--ui-font-scale, 1));
+		font-weight: 600;
+	}
+
+.term-folder-header:hover {
+		background: var(--bg-elev2);
+		color: var(--text);
+	}
+
+.term-folder-caret {
+		flex-shrink: 0;
+		width: 12px;
+		color: var(--text-faint);
+	}
+
+.term-folder-title {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+.term-folder-count {
+		flex-shrink: 0;
+		font-size: calc(11px * var(--ui-font-scale, 1));
+		color: var(--text-faint);
+	}
+
+.term-folder-body {
+		margin-left: 8px;
+		padding-left: 4px;
+		border-left: 1px solid var(--border, rgba(255, 255, 255, 0.08));
+	}
+
+.codeblock-actions .copy-btn,
+	.codeblock-actions .term-run-btn {
+		position: static;
+		top: auto;
+		right: auto;
+		border-radius: 6px;
+		opacity: 0.7;
+	}
+
+.codeblock-actions .copy-btn:hover,
+	.codeblock-actions .copy-btn:focus-visible,
+	.codeblock-actions .term-run-btn:hover,
+	.codeblock-actions .term-run-btn:focus-visible {
+		opacity: 1;
+		color: var(--text);
+		background: var(--bg-elev3);
+	}
+
+.copy-btn,
+	.term-run-btn {
+		position: absolute;
+		top: 8px;
+		right: 8px;
+		z-index: 2;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		flex: none;
+		width: 28px;
+		height: 28px;
+		padding: 0;
+		margin: 0;
+		border: 0;
+		border-radius: 50%;
+		background: transparent;
+		color: var(--text-faint);
+		font-size: calc(14px * var(--ui-font-scale, 1));
+		line-height: 1;
+		cursor: pointer;
+		opacity: 0;
+		transition:
+			opacity 0.15s ease,
+			color 0.15s ease;
+	}
+
+.codeblock:hover .copy-btn,
+	.codeblock:hover .term-run-btn {
+		opacity: 0.55;
+	}
+
+.copy-btn:hover,
+	.copy-btn:focus-visible,
+	.term-run-btn:hover,
+	.term-run-btn:focus-visible {
+		opacity: 1;
+		color: var(--text);
+		background: transparent;
+	}
+}
+
+/* ---- 无层覆盖区：xterm.css（三方、未分层）的 #000 视口底色 ----
+ * xterm.css 的 `.xterm .xterm-viewport { background-color: #000 }` 是未分层普通声明——
+ * 未分层永远胜过任何层内声明，所以写在 base / drawer 层里的同属性是空转（旧规则就这样白写了）。
+ * 代价是视口里 scrollable 元素没盖到的那几像素漏成纯黑，看上去就是终端底下一条黑条。
+ * 这里用更高权重（三连类）压掉它，不需要叹号 important。 */
+.term-xterm .xterm .xterm-viewport,
+.tui-overlay-xterm .xterm .xterm-viewport {
+	background-color: var(--term-bg, #0b0d12);
+}
+
+/* 移动端终端快捷按键栏 */
+.term-mobile-keys {
+	display: none;
+	flex: none;
+	align-items: center;
+	gap: 6px;
+	padding: 4px 6px;
+	margin-top: 0;
+	border-top: 1px solid var(--border-soft);
+	overflow-x: auto;
+	overflow-y: hidden;
+	-webkit-overflow-scrolling: touch;
+	scrollbar-width: none;
+}
+
+.term-mobile-keys::-webkit-scrollbar {
+	display: none;
+}
+
+.term-key-btn {
+	flex: none;
+	height: 32px;
+	min-width: 38px;
+	padding: 0 10px;
+	border: 1px solid var(--border);
+	border-radius: 7px;
+	background: var(--bg-elev2);
+	color: var(--text);
+	font-family: var(--mono);
+	font-size: calc(12px * var(--ui-font-scale, 1));
+	font-weight: 500;
+	cursor: pointer;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	user-select: none;
+	-webkit-user-select: none;
+	touch-action: manipulation;
+}
+
+.term-key-btn:active,
+.term-key-btn.is-active {
+	background: var(--accent-soft);
+	border-color: var(--accent);
+	color: var(--accent);
+	font-weight: 600;
+}
+
+@media (pointer: coarse), (max-width: 768px) {
+	.term-mobile-keys {
+		display: flex;
+	}
+}
+
+.term-xterm .xterm .xterm-viewport,
+.term-main .xterm .xterm-viewport {
+	background-color: var(--term-bg) !important;
+}
+
+.codeblock-actions .copy-btn,
+.codeblock-actions .term-run-btn {
+	width: 24px;
+	height: 24px;
+}

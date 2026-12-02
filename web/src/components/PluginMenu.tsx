@@ -8,7 +8,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { FiBox, FiMenu, FiPackage } from "react-icons/fi";
-import { PiPushPinFill, PiPushPinSlash } from "react-icons/pi";
+import { PiPushPinFill, PiPushPinSlash } from "./extra-icons";
 import { PluginIcon } from "../plugin-icon";
 import { useI18n } from "../i18n";
 import { useFloatingPanel } from "../use-floating-panel";

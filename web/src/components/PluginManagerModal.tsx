@@ -1,3 +1,4 @@
+import "../styles/plugins.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
 	FiBox,

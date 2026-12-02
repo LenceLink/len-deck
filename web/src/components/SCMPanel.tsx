@@ -1,3 +1,4 @@
+import "../styles/scm.css";
 import {
 	type CSSProperties,
 	type PointerEvent as ReactPointerEvent,

@@ -29,16 +29,7 @@ import {
 	FiLayers,
 	FiTerminal,
 } from "react-icons/fi";
-import { GoTriangleDown } from "react-icons/go";
-import {
-	LuFlaskConical,
-	LuFolderTree,
-	LuFolders,
-	LuLanguages,
-	LuMessageSquareDashed,
-	LuMonitorSmartphone,
-	LuWorkflow,
-} from "react-icons/lu";
+import { GoTriangleDown, LuFlaskConical, LuFolderTree, LuFolders, LuLanguages, LuMessageSquareDashed, LuMonitorSmartphone, LuWorkflow } from "./extra-icons";
 import type { ChatState, UpdateAllItem } from "../use-chat";
 import type { CommandDef } from "../types";
 import { buildUpdateCommand } from "../update-command";
