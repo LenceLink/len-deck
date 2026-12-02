@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { FiCheck, FiChevronDown, FiChevronUp, FiCopy, FiLayers, FiPlay, FiRefreshCw, FiSquare, FiTerminal, FiX } from "react-icons/fi";
+import { FiArrowUpRight, FiCheck, FiChevronDown, FiChevronUp, FiCopy, FiLayers, FiPlay, FiRefreshCw, FiSquare, FiTerminal, FiX } from "react-icons/fi";
 import type { BgServer, UiPluginInfo } from "../types";
 import { useI18n, useT } from "../i18n";
 import { requestJson } from "../api-client";
@@ -17,6 +17,7 @@ interface BgTasksModalProps {
 	send?: (msg: { type: "plugin_message"; pluginId: string; payload: unknown }) => void;
 	onUiAction?: (item: UiSlotEntry) => void;
 	autoCleanupMin?: number;
+	onSwitchConversation?: (convId: string, cwd?: string) => void;
 }
 
 interface BgTaskLogState {
@@ -54,6 +55,7 @@ export function BgTasksModal({
 	send,
 	onUiAction,
 	autoCleanupMin = 0,
+	onSwitchConversation,
 }: BgTasksModalProps) {
 	const t = useT();
 	const { locale } = useI18n();
@@ -208,9 +210,11 @@ export function BgTasksModal({
 							const key = s.taskId ?? String(s.port);
 							const label = isPlugin ? s.plugin : isJob ? s.name || t("bgTaskJobKind") : `:${s.port}`;
 							const tidShort = shortTaskId(s.taskId);
+							const originLabel = s.originTitle || (s.origin ? s.origin.slice(-8) : null);
 							const meta = [
 								tidShort || null,
-								s.originTitle ? `会话: ${s.originTitle}` : null,
+								originLabel ? `会话: ${originLabel}` : null,
+								s.originCwd ? `目录: ${s.originCwd.split(/[\\/]/).filter(Boolean).pop() || s.originCwd}` : null,
 								s.name && !isJob ? s.name : null,
 								isPlugin && s.status ? s.status : null,
 								`已运行 ${formatSince(s.since, nowTick)}`,
@@ -262,6 +266,20 @@ export function BgTasksModal({
 											)}
 										</div>
 										<div className="bg-task-run-actions">
+											{s.origin && onSwitchConversation && (
+												<button
+													type="button"
+													className="bg-task-chip-btn"
+													title={`切换到所属会话${s.originTitle ? `：${s.originTitle}` : ""}${s.originCwd ? `（${s.originCwd}）` : ""}`}
+													onClick={() => {
+														onSwitchConversation(s.origin!, s.originCwd);
+														onClose();
+													}}
+												>
+													<FiArrowUpRight />
+													<span>会话</span>
+												</button>
+											)}
 											{canReadLog && (
 												<button
 													type="button"

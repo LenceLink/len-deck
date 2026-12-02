@@ -2428,6 +2428,8 @@ export interface BgServer {
 	origin?: string;
 	/** job 行：发起归属对话标题，便于面板展示 */
 	originTitle?: string;
+	/** job 行：发起归属工作目录，便于跨目录一键跳转 */
+	originCwd?: string;
 	/** job 行：日志文件路径（面板上可直接复制去 read） */
 	logPath?: string;
 }

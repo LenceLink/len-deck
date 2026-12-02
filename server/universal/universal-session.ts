@@ -403,6 +403,7 @@ export class UniversalSession implements DispatchSession {
 		opts?: { conv?: UniversalConversation; refreshSessions?: boolean },
 	) => void;
 	private readonly broadcastPeerDelta?: (cwd: string, convId: string, msg: ServerMessage) => void;
+	private readonly listPeerBgTasks?: () => BgServer[];
 	private notifyingPeers = false;
 	private readonly subagentDrivers = new Map<string, BaseAgentDriver>();
 	private subagentHandoffs: SubagentHandoffRecord[] = [];
@@ -453,6 +454,7 @@ export class UniversalSession implements DispatchSession {
 			opts?: { conv?: UniversalConversation; refreshSessions?: boolean },
 		) => void;
 		broadcastPeerDelta?: (cwd: string, convId: string, msg: ServerMessage) => void;
+		listPeerBgTasks?: () => BgServer[];
 	}) {
 		this.clientId = opts.clientId;
 		this.cwd = opts.cwd;
@@ -473,6 +475,7 @@ export class UniversalSession implements DispatchSession {
 		this.listPeerStreamingTurns = opts.listPeerStreamingTurns;
 		this.notifyPeerViewers = opts.notifyPeerViewers;
 		this.broadcastPeerDelta = opts.broadcastPeerDelta;
+		this.listPeerBgTasks = opts.listPeerBgTasks;
 		this.pluginCommandsProvider = opts.pluginCommandsProvider;
 		this.onQuit = opts.onQuit;
 		this.sandboxes = new SandboxManager(this.dataDir);
@@ -2034,6 +2037,7 @@ export class UniversalSession implements DispatchSession {
 									status: "agy-readonly",
 									origin: conv.id,
 									originTitle: conv.title || undefined,
+									originCwd: this.cwd,
 									logPath: logMatch?.[1],
 								});
 								this.bg.push();
@@ -2087,6 +2091,7 @@ export class UniversalSession implements DispatchSession {
 									status: "agy-readonly",
 									origin: conv.id,
 									originTitle: conv.title || undefined,
+									originCwd: this.cwd,
 									logPath: logMatch?.[1],
 								});
 								this.bg.push();
@@ -2112,6 +2117,7 @@ export class UniversalSession implements DispatchSession {
 									status: "agy-readonly",
 									origin: conv.id,
 									originTitle: conv.title || undefined,
+									originCwd: this.cwd,
 									...(logPath ? { logPath } : {}),
 								});
 								this.bg.push();
@@ -5360,10 +5366,9 @@ export class UniversalSession implements DispatchSession {
 	}
 
 	/**
-	 * 合并内存追踪与磁盘 transcript.jsonl 中正在运行的 agy 后台任务
-	 * （防止 agy-acp 的 tool_call_update 裁剪 rawOutput 导致漏检）
+	 * 汇总本 UniversalSession 内的 agy 后台任务（内存实时态 + 活跃/当前会话 transcript 兜底）
 	 */
-	private collectAgyBgTasks(): BgServer[] {
+	public collectLocalAgyBgTasks(): BgServer[] {
 		const merged = new Map<string, BgServer>(this.agyBgTasks);
 		const conv = this.activeConvId ? this.conversations.get(this.activeConvId) : undefined;
 		const sid = conv?.driverSessionId || this.turn?.driverSessionId;
@@ -5437,101 +5442,133 @@ export class UniversalSession implements DispatchSession {
 			}
 		}
 
-		const isActiveConvStreaming = Boolean(
-			conv && (this.isConvStreamingLocal(conv.id) || Boolean(this.findStreamingPeer?.(this.cwd, conv.id))),
-		);
-		if (sid) {
-			const transcriptPath = join(transcriptBase, sid, ".system_generated", "logs", "transcript.jsonl");
-			if (existsSync(transcriptPath)) {
-				try {
-					const raw = readFileSync(transcriptPath, "utf8");
-					const tail = raw.length > 256 * 1024 ? raw.slice(raw.length - 256 * 1024) : raw;
-					const started = new Map<string, BgServer>();
-					const finished = new Set<string>();
-					let lastRunCmd: { command?: string; summary?: string } | null = null;
-					for (const line of tail.split("\n")) {
-						if (!line) continue;
-						// 从模型工具调用行提取最近一次 run_command 参数，供后续转后台任务行回填 command
-						if (line.includes('"CommandLine"') && line.includes('"run_command"')) {
-							const cmdM = /"CommandLine"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(line);
-							const sumM = /"toolSummary"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(line);
-							try {
-								lastRunCmd = {
-									command: cmdM?.[1] ? JSON.parse(`"${cmdM[1]}"`) : undefined,
-									summary: sumM?.[1] ? JSON.parse(`"${sumM[1]}"`) : undefined,
-								};
-							} catch {
-								lastRunCmd = null;
-							}
-						}
-						// 跳过模型回复，避免把对话中提到的日志片段/示例文案误识别为后台任务
-						if (line.includes('"type":"PLANNER_RESPONSE"')) continue;
-						// 服务重启时所有后台任务都会被统一终止（系统通知以 USER_INPUT 写入 transcript），需在跳过 USER_INPUT 前清理历史任务
-						if (line.includes("All your subagents and background tasks have been stopped due to server restart")) {
-							for (const tid of started.keys()) finished.add(tid);
-							started.clear();
-							continue;
-						}
-						if (line.includes('"type":"USER_INPUT"')) continue;
-						// 匹配所有终态：finished / was canceled / cancelled / failed / killed / terminated 等
-						doneRe.lastIndex = 0;
-						let fm: RegExpExecArray | null;
-						while ((fm = doneRe.exec(line)) !== null) {
-							const fid = fm[1] || fm[2];
-							if (fid && fid.startsWith(`${sid}/task-`)) finished.add(fid);
-						}
-						if (line.includes("Tool is running as a background task with task id:")) {
-							const sm = /Tool is running as a background task with task id:\s*([^\s\\r\\n"]+)/i.exec(line);
-							const tid = sm?.[1]?.replace(/[.,;\\]+$/, "");
-							if (tid && tid.startsWith(`${sid}/task-`)) {
-								const descM = /Task Description:\s*([^\\r\\n"]+)/i.exec(line);
-								const logM = /Task logs are available at:\s*(?:file:\/\/)?([^\s\\r\\n"]+)/i.exec(line);
-								const createdM = /"created_at"\s*:\s*"([^"]+)"/.exec(line);
-								const since = createdM?.[1] ? Date.parse(createdM[1]) || Date.now() : Date.now();
-								started.set(tid, {
-									taskId: tid,
-									kind: "job",
-									name: descM?.[1]?.trim() || lastRunCmd?.summary || tid.split("/").pop() || tid,
-									command: lastRunCmd?.command,
-									since,
-									status: "agy-readonly",
-									origin: conv?.id,
-									originTitle: conv?.title || undefined,
-									logPath: logM?.[1]?.replace(/[\\]+$/, ""),
-								});
-							}
+		// 扫描当前会话及本客户端内仍在流式运行的所有会话 transcript，防止切走后漏报
+		const targetConvs = new Map<string, UniversalConversation>();
+		if (conv && sid) targetConvs.set(sid, conv);
+		for (const c of this.conversations.values()) {
+			if (!c.driverSessionId) continue;
+			if (c.id === this.activeConvId || this.isConvStreamingLocal(c.id)) {
+				targetConvs.set(c.driverSessionId, c);
+			}
+		}
+
+		for (const [targetSid, targetConv] of targetConvs.entries()) {
+			const isConvStreaming = Boolean(
+				this.isConvStreamingLocal(targetConv.id) || Boolean(this.findStreamingPeer?.(this.cwd, targetConv.id)),
+			);
+			const transcriptPath = join(transcriptBase, targetSid, ".system_generated", "logs", "transcript.jsonl");
+			if (!existsSync(transcriptPath)) continue;
+			try {
+				const raw = readFileSync(transcriptPath, "utf8");
+				const tail = raw.length > 256 * 1024 ? raw.slice(raw.length - 256 * 1024) : raw;
+				const started = new Map<string, BgServer>();
+				const finished = new Set<string>();
+				let lastRunCmd: { command?: string; summary?: string } | null = null;
+				for (const line of tail.split("\n")) {
+					if (!line) continue;
+					// 从模型工具调用行提取最近一次 run_command 参数，供后续转后台任务行回填 command
+					if (line.includes('"CommandLine"') && line.includes('"run_command"')) {
+						const cmdM = /"CommandLine"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(line);
+						const sumM = /"toolSummary"\s*:\s*"((?:[^"\\]|\\.)*)"/.exec(line);
+						try {
+							lastRunCmd = {
+								command: cmdM?.[1] ? JSON.parse(`"${cmdM[1]}"`) : undefined,
+								summary: sumM?.[1] ? JSON.parse(`"${sumM[1]}"`) : undefined,
+							};
+						} catch {
+							lastRunCmd = null;
 						}
 					}
-					for (const fid of finished) {
-						started.delete(fid);
-						merged.delete(fid);
-						this.agyBgTasks.delete(fid);
+					// 跳过模型回复，避免把对话中提到的日志片段/示例文案误识别为后台任务
+					if (line.includes('"type":"PLANNER_RESPONSE"')) continue;
+					// 服务重启时所有后台任务都会被统一终止（系统通知以 USER_INPUT 写入 transcript），需在跳过 USER_INPUT 前清理历史任务
+					if (line.includes("All your subagents and background tasks have been stopped due to server restart")) {
+						for (const tid of started.keys()) finished.add(tid);
+						started.clear();
+						continue;
 					}
-					for (const [tid, item] of started) {
-						// 非流式运行中的历史会话：若任务日志不存在或超过 10 分钟无更新，视为已结束，同步清理内存态与返回列表
-						if (!isActiveConvStreaming) {
-							const probePath = item.logPath && existsSync(item.logPath) ? item.logPath : transcriptPath;
-							try {
-								const mtime = statSync(probePath).mtimeMs;
-								if (now - mtime > AGY_BG_STALE_MS) {
-									merged.delete(tid);
-									this.agyBgTasks.delete(tid);
-									continue;
-								}
-							} catch {
+					if (line.includes('"type":"USER_INPUT"')) continue;
+					// 匹配所有终态：finished / was canceled / cancelled / failed / killed / terminated 等
+					doneRe.lastIndex = 0;
+					let fm: RegExpExecArray | null;
+					while ((fm = doneRe.exec(line)) !== null) {
+						const fid = fm[1] || fm[2];
+						if (fid && fid.startsWith(`${targetSid}/task-`)) finished.add(fid);
+					}
+					if (line.includes("Tool is running as a background task with task id:")) {
+						const sm = /Tool is running as a background task with task id:\s*([^\s\\r\\n"]+)/i.exec(line);
+						const tid = sm?.[1]?.replace(/[.,;\\]+$/, "");
+						if (tid && tid.startsWith(`${targetSid}/task-`)) {
+							const descM = /Task Description:\s*([^\\r\\n"]+)/i.exec(line);
+							const logM = /Task logs are available at:\s*(?:file:\/\/)?([^\s\\r\\n"]+)/i.exec(line);
+							const createdM = /"created_at"\s*:\s*"([^"]+)"/.exec(line);
+							const since = createdM?.[1] ? Date.parse(createdM[1]) || Date.now() : Date.now();
+							started.set(tid, {
+								taskId: tid,
+								kind: "job",
+								name: descM?.[1]?.trim() || lastRunCmd?.summary || tid.split("/").pop() || tid,
+								command: lastRunCmd?.command,
+								since,
+								status: "agy-readonly",
+								origin: targetConv.id,
+								originTitle: targetConv.title || undefined,
+								originCwd: this.cwd,
+								logPath: logM?.[1]?.replace(/[\\]+$/, ""),
+							});
+						}
+					}
+				}
+				for (const fid of finished) {
+					started.delete(fid);
+					merged.delete(fid);
+					this.agyBgTasks.delete(fid);
+				}
+				for (const [tid, item] of started) {
+					// 非流式运行中的历史会话：若任务日志不存在或超过 10 分钟无更新，视为已结束，同步清理内存态与返回列表
+					if (!isConvStreaming) {
+						const probePath = item.logPath && existsSync(item.logPath) ? item.logPath : transcriptPath;
+						try {
+							const mtime = statSync(probePath).mtimeMs;
+							if (now - mtime > AGY_BG_STALE_MS) {
 								merged.delete(tid);
 								this.agyBgTasks.delete(tid);
 								continue;
 							}
+						} catch {
+							merged.delete(tid);
+							this.agyBgTasks.delete(tid);
+							continue;
 						}
-						if (!merged.has(tid)) merged.set(tid, item);
 					}
-				} catch {
-					// 读取失败时忽略，回退内存态
+					if (!merged.has(tid)) merged.set(tid, item);
 				}
+			} catch {
+				// 读取失败时忽略，回退内存态
 			}
 		}
+		for (const [tid, item] of merged.entries()) {
+			const originConv = item.origin ? this.conversations.get(item.origin) : undefined;
+			merged.set(tid, {
+				...item,
+				originTitle: item.originTitle || originConv?.title || undefined,
+				originCwd: item.originCwd || this.cwd,
+			});
+		}
 		return [...merged.values()];
+	}
+
+	/** 聚合本会话与同引擎其他客户端/Tab 的 agy 后台任务 */
+	private collectAgyBgTasks(): BgServer[] {
+		const combined = new Map<string, BgServer>();
+		for (const item of this.collectLocalAgyBgTasks()) {
+			const key = item.taskId || `${item.origin ?? ""}:${item.name ?? ""}:${item.since}`;
+			combined.set(key, item);
+		}
+		for (const item of this.listPeerBgTasks?.() ?? []) {
+			const key = item.taskId || `${item.origin ?? ""}:${item.name ?? ""}:${item.since}`;
+			if (!combined.has(key)) combined.set(key, item);
+		}
+		return [...combined.values()];
 	}
 
 	private clearPlanClearTimer(convId: string): void {

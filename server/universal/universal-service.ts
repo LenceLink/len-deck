@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import type { EngineService, DispatchSession } from "../engine-service.js";
-import type { ServerMessage, UiServiceInfo, AgentEngineCapabilities } from "../protocol.js";
+import type { ServerMessage, UiServiceInfo, AgentEngineCapabilities, BgServer } from "../protocol.js";
 import { normalizePathKey, type ClientStateStore } from "../client-state.js";
 import type { PluginCommandDef } from "../plugins.js";
 import { UniversalSessionStore } from "./session-store.js";
@@ -85,6 +85,7 @@ export class UniversalAgentService implements EngineService {
 				listPeerStreamingTurns: () => this.listPeerStreamingTurns(clientId),
 				notifyPeerViewers: (cwd, convId, opts) => this.notifyPeerViewers(clientId, cwd, convId, opts),
 				broadcastPeerDelta: (cwd, convId, msg) => this.broadcastPeerDelta(clientId, cwd, convId, msg),
+				listPeerBgTasks: () => this.listPeerBgTasks(clientId),
 			});
 			this.sessions.set(clientId, session);
 			session.attachSink(send);
@@ -309,5 +310,17 @@ export class UniversalAgentService implements EngineService {
 	getCapabilities(): AgentEngineCapabilities {
 		const first = this.sessions.values().next().value;
 		return first ? first.getCapabilities() : DEFAULT_UNIVERSAL_CAPABILITIES;
+	}
+
+	/** 聚合其他客户端/Tab 的活跃 agy 后台任务，支持跨会话统一展示与跳转 */
+	private listPeerBgTasks(excludeClientId: string): BgServer[] {
+		const out: BgServer[] = [];
+		for (const [cid, session] of this.sessions.entries()) {
+			if (cid === excludeClientId || session.isDisposed) continue;
+			for (const item of session.collectLocalAgyBgTasks()) {
+				out.push(item);
+			}
+		}
+		return out;
 	}
 }

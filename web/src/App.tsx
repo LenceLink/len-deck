@@ -3657,7 +3657,7 @@ export function App() {
 																						{job.name || job.command || job.taskId}
 																					</span>
 																				</div>
-																				{(job.command || job.taskId) && (
+																				{(job.command || job.taskId || job.originTitle || job.origin) && (
 																					<div
 																						style={{
 																							marginTop: 4,
@@ -3670,26 +3670,44 @@ export function App() {
 																							textOverflow: "ellipsis",
 																						}}
 																					>
+																						{(job.originTitle || job.origin) ? `[会话: ${job.originTitle || job.origin?.slice(-8)}] ` : ""}
 																						{job.taskId ? `[${job.taskId.split("/").pop()}] ` : ""}
 																						{job.command || ""}
 																					</div>
 																				)}
 																			</div>
-																			<span
-																				style={{
-																					display: "inline-flex",
-																					alignItems: "center",
-																					gap: 4,
-																					color: "var(--accent, #38bdf8)",
-																					fontSize: 12,
-																					fontWeight: 600,
-																					flexShrink: 0,
-																					marginTop: 2,
-																				}}
-																			>
-																				<span className="bg-task-dot" aria-hidden />
-																				{t("planBoardInProgress")}
-																			</span>
+																			<div style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0, marginTop: 2 }}>
+																				{job.origin && job.origin !== chat.state?.conversationId && (
+																					<button
+																						type="button"
+																						className="plan-board-iconbtn"
+																						style={{ width: "auto", padding: "0 6px", fontSize: 11, fontWeight: 600 }}
+																						title={`切换到所属会话${job.originTitle ? `：${job.originTitle}` : ""}`}
+																						onClick={(e) => {
+																							e.stopPropagation();
+																							if (job.originCwd && job.originCwd !== chat.state?.cwd) {
+																								void send({ type: "set_cwd", path: job.originCwd });
+																							}
+																							void send({ type: "switch_conversation", id: job.origin! });
+																						}}
+																					>
+																						前往
+																					</button>
+																				)}
+																				<span
+																					style={{
+																						display: "inline-flex",
+																						alignItems: "center",
+																						gap: 4,
+																						color: "var(--accent, #38bdf8)",
+																						fontSize: 12,
+																						fontWeight: 600,
+																					}}
+																				>
+																					<span className="bg-task-dot" aria-hidden />
+																					{t("planBoardInProgress")}
+																				</span>
+																			</div>
 																		</div>
 																	))}
 																</div>
@@ -4012,6 +4030,12 @@ export function App() {
 						send={send}
 						onUiAction={onUiAction}
 						autoCleanupMin={chat.settings?.bgAutoCleanupMin ?? 0}
+						onSwitchConversation={(convId, cwd) => {
+							if (cwd && cwd !== chat.state?.cwd) {
+								void send({ type: "set_cwd", path: cwd });
+							}
+							void send({ type: "switch_conversation", id: convId });
+						}}
 						onClose={() => setBgTasksOpen(false)}
 					/>
 				</Suspense>
