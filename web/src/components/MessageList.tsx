@@ -1485,7 +1485,6 @@ export function MessageList({
 	const sweepIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
 	const defaultPageSize = flowStream ? Math.max(240, keepRecentCount * 2) : Math.max(60, keepRecentCount * 2);
-	const initialPreloadSize = flowStream ? 120 : 30;
 	const earlierPageSize = 500;
 	const FIRST_PAINT_COUNT = 10;
 	const firstPaintSize = Math.min(defaultPageSize, FIRST_PAINT_COUNT);
@@ -1497,7 +1496,6 @@ export function MessageList({
 	const prevPagingConvKeyRef = useRef(convKey);
 	const prevMsgLenRef = useRef(messages.length);
 	const prevFirstMsgIdRef = useRef(messages[0]?.id);
-	const initialPreloadConvRef = useRef<string | null>(null);
 	const pendingAnchorRef = useRef<{
 		sh: number;
 		st: number;
@@ -1650,7 +1648,6 @@ export function MessageList({
 	}, [cancelSettle, findTopAnchor, restorePrependAnchor, setAnchorLockBoth]);
 	if (prevPagingConvKeyRef.current !== convKey || previewHandoff) {
 		prevPagingConvKeyRef.current = convKey;
-		initialPreloadConvRef.current = null;
 		setVisibleCount(
 			previewHandoff ? Math.max(firstPaintSize, Math.min(visibleCount, prevMsgLenRef.current)) : firstPaintSize,
 		);
@@ -1782,25 +1779,6 @@ export function MessageList({
 		},
 		[isPagingActive, messages, visibleCount, requestServerPage, earlierPageSize, cancelSettle, capturePrependAnchor],
 	);
-
-	const hasEarlierRef = useRef(hasEarlier);
-	hasEarlierRef.current = hasEarlier;
-	const loadEarlierRef = useRef(loadEarlier);
-	loadEarlierRef.current = loadEarlier;
-
-	useEffect(() => {
-		const cid = state.conversationId;
-		if (!cid || initialPreloadConvRef.current === cid) return;
-		if (!hasEarlier || preview) return;
-		const timer = setTimeout(() => {
-			if (initialPreloadConvRef.current === cid) return;
-			initialPreloadConvRef.current = cid;
-			if (hasEarlierRef.current) {
-				loadEarlier(initialPreloadSize);
-			}
-		}, 150);
-		return () => clearTimeout(timer);
-	}, [state.conversationId, hasEarlier, preview, loadEarlier, initialPreloadSize]);
 
 	const needsFullHistory = !preview && (searchOpen || exportImage.open);
 	useEffect(() => {

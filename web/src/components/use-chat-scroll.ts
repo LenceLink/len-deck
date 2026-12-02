@@ -391,6 +391,11 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		prevConvKeyRef.current = convKey;
 		prevLastQuestionIdRef.current = lastQuestionId;
 		if (convChanged) {
+			if (!jumpTarget && !urlJumpMessageId) {
+				escapedRef.current = false;
+				stickRef.current = true;
+				setStickBottom(true);
+			}
 			pendingConvBottomRef.current = !jumpTarget && !urlJumpMessageId && messages.length === 0;
 		}
 		if (shouldScroll || isOptimisticEcho) {
