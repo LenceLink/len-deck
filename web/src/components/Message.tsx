@@ -926,12 +926,7 @@ export const Message = memo(function Message({
 										<Markdown text={wholeMarkdown.trim()} />
 									</div>
 								) : (
-									<textarea
-										className="msg-select-textarea"
-										readOnly
-										inputMode="none"
-										value={messagePlainText(message.content).trim()}
-									/>
+									<div className="msg-select-content">{messagePlainText(message.content).trim()}</div>
 								)}
 							</div>
 						</div>,

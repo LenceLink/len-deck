@@ -10611,6 +10611,8 @@
 		scrollbar-gutter: stable both-edges;
 
 		overflow-anchor: none;
+		-webkit-user-select: none;
+		user-select: none;
 	}
 
 	.messages.anchor-live {
@@ -28780,6 +28782,9 @@
 /* 聊天正文与代码块字号，受 --chat-font-size 控制 */
 .msg-body {
 	font-size: var(--chat-font-size, 14px);
+	-webkit-user-select: text;
+	user-select: text;
+	-webkit-touch-callout: default;
 }
 .msg-body pre,
 .msg-body code {
@@ -30007,6 +30012,7 @@
 	color: var(--text);
 	-webkit-user-select: text;
 	user-select: text;
+	-webkit-touch-callout: default;
 }
 .msg-select-content-md {
 	white-space: normal;
@@ -30029,6 +30035,7 @@
 	-webkit-overflow-scrolling: touch;
 	-webkit-user-select: text;
 	user-select: text;
+	-webkit-touch-callout: default;
 }
 
 @layer base {
