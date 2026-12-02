@@ -142,7 +142,7 @@ describe("ChatInput 回车语义与文案联动（issue #664）", () => {
 						children: createElement(ChatInput, {
 							sessionId: "sess-test",
 							streaming: false,
-							messages: [],
+							hasMessages: false,
 							slashCommands: [],
 							modelState: null,
 							models: [],

@@ -923,7 +923,7 @@ function GroupRoom({
 				onGroupSend={send}
 				streaming={runningTasks.length > 0}
 				onAbort={runningTasks.length > 0 ? () => handleStopTask(runningTasks[0]) : undefined}
-				messages={state.messages}
+				hasMessages={state.messages.length > 0}
 				slashCommands={[]}
 				modelState={null}
 				models={[]}

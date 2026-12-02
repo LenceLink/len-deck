@@ -52,7 +52,7 @@ function mount(opts: {
 					children: createElement(ChatInput, {
 						sessionId: "sess-1",
 						streaming: false,
-						messages: [],
+						hasMessages: false,
 						slashCommands: [],
 						modelState: null,
 						models: [],

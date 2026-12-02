@@ -2,6 +2,7 @@ import { setAppGlobals } from "../app-globals";
 import { recordUserPrompt } from "../conversation-order";
 import { earlierPageNeedsResync } from "../history-window";
 import { pruneLiveTools, pushToolDelta, pushToolStatus } from "../live-tool-store";
+import { pushMessageDelta } from "../messages-store";
 import { resolveNewChatResult } from "../new-chat-request";
 import { settleIntent } from "../pending-workspace";
 import { resendUnconfirmedAnswers, resetUnconfirmedAnswers } from "../question-answer-relay";
@@ -146,7 +147,7 @@ export const sessionWsHandlers: Record<string, WsMessageHandler> = {
 	message_delta: (raw, ctx) => {
 		const msg = raw as MsgOf<"message_delta">;
 		ctx.noteDeltaSeq(msg.conversationId, msg.seq);
-		ctx.dispatch({ type: "message_delta", msg });
+		pushMessageDelta(msg);
 	},
 
 	subagent_handoff: () => {},

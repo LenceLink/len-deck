@@ -1,0 +1,140 @@
+import { useSyncExternalStore } from "react";
+import { applyMessageDelta, type MessageDeltaMsg } from "./message-delta";
+import type { UiMessage, UiState } from "./types";
+
+export interface LiveMessagesSnapshot {
+	conversationId: string;
+	messages: UiMessage[];
+	streamingMessage: UiMessage | null;
+	tokens: UiState["stats"]["tokens"] | null;
+}
+
+const EMPTY_MESSAGES: UiMessage[] = [];
+
+const EMPTY_SNAPSHOT: LiveMessagesSnapshot = {
+	conversationId: "",
+	messages: EMPTY_MESSAGES,
+	streamingMessage: null,
+	tokens: null,
+};
+
+let snapshot: LiveMessagesSnapshot = EMPTY_SNAPSHOT;
+const listeners = new Set<() => void>();
+
+function emit(): void {
+	for (const listener of listeners) {
+		listener();
+	}
+}
+
+export function subscribeLiveMessages(listener: () => void): () => void {
+	listeners.add(listener);
+	return () => {
+		listeners.delete(listener);
+	};
+}
+
+export function getLiveMessagesSnapshot(): LiveMessagesSnapshot {
+	return snapshot;
+}
+
+/**
+ * 从主状态树同步当前会话的 messages / streamingMessage / tokens 到局部订阅存储。
+ * 在 snapshot、snapshot_delta、earlier_messages、optimistic_prompt_echo 等结构性更新后调用。
+ */
+export function syncMessagesFromState(state: UiState | null): void {
+	if (!state) {
+		if (snapshot === EMPTY_SNAPSHOT) return;
+		snapshot = EMPTY_SNAPSHOT;
+		emit();
+		return;
+	}
+	const nextStreaming = state.streamingMessage ?? null;
+	const nextTokens = state.stats.tokens;
+	if (
+		snapshot.conversationId === state.conversationId &&
+		snapshot.messages === state.messages &&
+		snapshot.streamingMessage === nextStreaming &&
+		snapshot.tokens === nextTokens
+	) {
+		return;
+	}
+	snapshot = {
+		conversationId: state.conversationId,
+		messages: state.messages,
+		streamingMessage: nextStreaming,
+		tokens: nextTokens,
+	};
+	emit();
+}
+
+/**
+ * 接收流式 message_delta 并仅更新局部订阅存储中的 streamingMessage / tokens，
+ * 避免流式输出期间触发 App 顶层状态树重渲染。
+ */
+export function pushMessageDelta(msg: MessageDeltaMsg): void {
+	if (!snapshot.conversationId || msg.conversationId !== snapshot.conversationId) {
+		return;
+	}
+	const prevStreaming = snapshot.streamingMessage;
+	const prevTokens = snapshot.tokens ?? {};
+	const next = applyMessageDelta(
+		{
+			streamingMessage: prevStreaming as Parameters<typeof applyMessageDelta>[0]["streamingMessage"],
+			stats: { tokens: prevTokens },
+		},
+		msg,
+	);
+	const nextStreaming = (next.streamingMessage as UiMessage | null | undefined) ?? null;
+	const nextTokens = next.stats.tokens as UiState["stats"]["tokens"];
+	if (nextStreaming === prevStreaming && nextTokens === prevTokens) {
+		return;
+	}
+	snapshot = {
+		...snapshot,
+		streamingMessage: nextStreaming,
+		tokens: nextTokens,
+	};
+	emit();
+}
+
+export function useLiveMessages(conversationId: string, fallback: UiMessage[], enabled = true): UiMessage[] {
+	return useSyncExternalStore(
+		subscribeLiveMessages,
+		() => {
+			if (!enabled) return fallback;
+			if (snapshot.conversationId === conversationId) return snapshot.messages;
+			return fallback;
+		},
+		() => fallback,
+	);
+}
+
+export function useLiveStreamingMessage(
+	conversationId: string,
+	fallback: UiMessage | null,
+	enabled = true,
+): UiMessage | null {
+	return useSyncExternalStore(
+		subscribeLiveMessages,
+		() => {
+			if (!enabled) return fallback;
+			if (snapshot.conversationId === conversationId) return snapshot.streamingMessage;
+			return fallback;
+		},
+		() => fallback,
+	);
+}
+
+export function useHasMessages(conversationId: string, fallbackHasMessages: boolean): boolean {
+	return useSyncExternalStore(
+		subscribeLiveMessages,
+		() => {
+			if (snapshot.conversationId === conversationId) {
+				return snapshot.messages.length > 0 || Boolean(snapshot.streamingMessage);
+			}
+			return fallbackHasMessages;
+		},
+		() => fallbackHasMessages,
+	);
+}

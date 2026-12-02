@@ -1,6 +1,7 @@
-import { type MutableRefObject, useEffect, useRef } from "react";
+import { useEffect, useRef } from "react";
 import { appUrl } from "../base-url";
 import { useT } from "../i18n";
+import { getLiveMessagesSnapshot, subscribeLiveMessages } from "../messages-store";
 import { currentPresence, notify, shouldSuppressNotify } from "../notify";
 import { playSound, type SoundSettings } from "../sounds";
 import {
@@ -10,12 +11,10 @@ import {
 	type StreamSpeechQueue,
 	type TtsSettings,
 } from "../tts";
-import type { UiMessage, UiTextBlock } from "../types";
+import type { UiTextBlock } from "../types";
 import type { ChatState, Notice } from "../use-chat";
 
 export interface UseChatSideEffectsOptions {
-	messages: UiMessage[] | undefined;
-	latestMessagesRef: MutableRefObject<UiMessage[] | undefined>;
 	isStreaming: boolean | undefined;
 	conversationId: string | undefined;
 	activeSessionId: string | undefined;
@@ -35,8 +34,6 @@ export interface UseChatSideEffectsOptions {
  * 避免这些副作用监听逻辑堆积在 App 顶层组件中。
  */
 export function useChatSideEffects({
-	messages,
-	latestMessagesRef,
 	isStreaming,
 	conversationId,
 	activeSessionId,
@@ -63,49 +60,59 @@ export function useChatSideEffects({
 	useEffect(() => {
 		const canStreamTts = tts.enabled && tts.readReplies && tts.streamReplies;
 
-		if (!canStreamTts || !isStreaming) {
-			if (streamSpeechQueueRef.current) {
-				const msgs = latestMessagesRef.current;
-				const lastMsg = Array.isArray(msgs) && msgs.length > 0 ? msgs[msgs.length - 1] : null;
-				if (lastMsg && lastMsg.role === "assistant" && streamExtractorRef.current) {
-					const text = (lastMsg.content ?? [])
-						.filter((b): b is UiTextBlock => b.type === "text")
-						.map((b) => b.text ?? "")
-						.join("\n");
-					streamExtractorRef.current.flush(text);
-				}
-				streamSpeechQueueRef.current.finish();
-				streamSpeechQueueRef.current = null;
-				streamExtractorRef.current = null;
-				streamLastScanTimeRef.current = 0;
+		const flushAndClose = () => {
+			if (!streamSpeechQueueRef.current) return;
+			const snap = getLiveMessagesSnapshot();
+			const msgs = snap.messages;
+			const lastMsg = snap.streamingMessage ?? (msgs.length > 0 ? msgs[msgs.length - 1] : null);
+			if (lastMsg && lastMsg.role === "assistant" && streamExtractorRef.current) {
+				const text = (lastMsg.content ?? [])
+					.filter((b): b is UiTextBlock => b.type === "text")
+					.map((b) => b.text ?? "")
+					.join("\n");
+				streamExtractorRef.current.flush(text);
 			}
+			streamSpeechQueueRef.current.finish();
+			streamSpeechQueueRef.current = null;
+			streamExtractorRef.current = null;
+			streamLastScanTimeRef.current = 0;
+		};
+
+		if (!canStreamTts || !isStreaming) {
+			flushAndClose();
 			return;
 		}
 
-		const lastMsg = Array.isArray(messages) && messages.length > 0 ? messages[messages.length - 1] : null;
-		if (!lastMsg || lastMsg.role !== "assistant") return;
+		const processStreamTts = () => {
+			const snap = getLiveMessagesSnapshot();
+			const lastMsg = snap.streamingMessage ?? (snap.messages.length > 0 ? snap.messages[snap.messages.length - 1] : null);
+			if (!lastMsg || lastMsg.role !== "assistant") return;
 
-		const now = Date.now();
-		if (now - streamLastScanTimeRef.current < 150) {
-			return;
-		}
-		streamLastScanTimeRef.current = now;
+			const now = Date.now();
+			if (now - streamLastScanTimeRef.current < 150) {
+				return;
+			}
+			streamLastScanTimeRef.current = now;
 
-		if (!streamSpeechQueueRef.current) {
-			const queue = startStreamSpeech(tts, conversationId);
-			streamSpeechQueueRef.current = queue;
-			streamExtractorRef.current = new StreamSentenceExtractor((cleanSentence) => {
-				queue.push(cleanSentence);
-			});
-		}
+			if (!streamSpeechQueueRef.current) {
+				const queue = startStreamSpeech(tts, conversationId);
+				streamSpeechQueueRef.current = queue;
+				streamExtractorRef.current = new StreamSentenceExtractor((cleanSentence) => {
+					queue.push(cleanSentence);
+				});
+			}
 
-		const rawText = (lastMsg.content ?? [])
-			.filter((b): b is UiTextBlock => b.type === "text")
-			.map((b) => b.text ?? "")
-			.join("\n");
+			const rawText = (lastMsg.content ?? [])
+				.filter((b): b is UiTextBlock => b.type === "text")
+				.map((b) => b.text ?? "")
+				.join("\n");
 
-		streamExtractorRef.current?.feed(rawText);
-	}, [messages, isStreaming, conversationId, tts, latestMessagesRef]);
+			streamExtractorRef.current?.feed(rawText);
+		};
+
+		processStreamTts();
+		return subscribeLiveMessages(processStreamTts);
+	}, [isStreaming, conversationId, tts]);
 
 	useEffect(() => {
 		if (dialogId !== null && !notifiedDialogIds.current.has(dialogId)) {
@@ -189,30 +196,34 @@ export function useChatSideEffects({
 	}, [notices, sound, tts, t]);
 
 	useEffect(() => {
-		const msgs = messages ?? [];
-		for (const m of msgs) {
-			if (m.toolName !== "live_preview" || openedPreviewIds.current.has(m.id)) continue;
-			openedPreviewIds.current.add(m.id);
-			let url = "";
-			for (const b of m.content ?? []) {
-				if ((b as { type?: string }).type !== "text") continue;
-				const hit = /🔗 已自动在浏览器打开\]\((\/(?!\/)[^)\s]+)\)/.exec((b as { text?: string }).text ?? "");
-				if (hit?.[1]) {
-					url = hit[1];
-					break;
+		const scanPreviews = () => {
+			const msgs = getLiveMessagesSnapshot().messages;
+			for (const m of msgs) {
+				if (m.toolName !== "live_preview" || openedPreviewIds.current.has(m.id)) continue;
+				openedPreviewIds.current.add(m.id);
+				let url = "";
+				for (const b of m.content ?? []) {
+					if ((b as { type?: string }).type !== "text") continue;
+					const hit = /🔗 已自动在浏览器打开\]\((\/(?!\/)[^)\s]+)\)/.exec((b as { text?: string }).text ?? "");
+					if (hit?.[1]) {
+						url = hit[1];
+						break;
+					}
 				}
-			}
-			if (!url) continue;
-			let opened: Window | null = null;
-			try {
-				const finalUrl = new URL(appUrl(url), window.location.href);
-				if (finalUrl.origin === window.location.origin && document.hasFocus()) {
-					opened = window.open(finalUrl.href, "_blank", "noopener");
+				if (!url) continue;
+				let opened: Window | null = null;
+				try {
+					const finalUrl = new URL(appUrl(url), window.location.href);
+					if (finalUrl.origin === window.location.origin && document.hasFocus()) {
+						opened = window.open(finalUrl.href, "_blank", "noopener");
+					}
+				} catch {
+					opened = null;
 				}
-			} catch {
-				opened = null;
+				if (!opened) pushNotice("info", url);
 			}
-			if (!opened) pushNotice("info", url);
-		}
-	}, [messages, pushNotice]);
+		};
+		scanPreviews();
+		return subscribeLiveMessages(scanPreviews);
+	}, [conversationId, pushNotice]);
 }

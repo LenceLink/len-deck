@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useReducer, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef } from "react";
 import { randomUuid } from "./uuid";
 import { updateApprovalQueue } from "./pending-queue";
 import { CANVAS_LIST_EVENT } from "./canvas-mentions";
@@ -20,6 +20,7 @@ import { phoneHost } from "./phone-control";
 import { syncKnownInlineMarkers } from "./components/Message";
 import { syncUnreadFromServer } from "./unread-conversations";
 import { pruneLiveTools, pushToolDelta, pushToolStatus } from "./live-tool-store";
+import { syncMessagesFromState } from "./messages-store";
 import type {
 	ClientMessage,
 	BgServer,
@@ -899,6 +900,10 @@ export function useChat() {
 			bridgeRef.current.register(conversationId, id, writer, ownerKind),
 		[],
 	);
+
+	useLayoutEffect(() => {
+		syncMessagesFromState(chat.state);
+	}, [chat.state]);
 
 	const chatApi = useRef({
 		chat,

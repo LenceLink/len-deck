@@ -8,9 +8,9 @@ import type {
 	ProviderKeyInfo,
 	ProviderStatus,
 	SlashCommandInfo,
-	UiMessage,
 	UiState,
 } from "../types";
+import { getLiveMessagesSnapshot } from "../messages-store";
 import { isZhLocale, useT, useI18n } from "../i18n";
 import { appSend, useAppField, useIsDsh, useEngineCapabilities } from "../app-globals";
 import { mapCanvasHits, searchCanvasMentions } from "../canvas-mentions";
@@ -110,7 +110,7 @@ interface ChatInputProps {
 	composerActions?: import("../ui-slots").UiSlotEntry[];
 	onUiAction?: (item: import("../ui-slots").UiSlotEntry, value?: string) => void;
 	streaming: boolean;
-	messages: UiMessage[];
+	hasMessages: boolean;
 	slashCommands: SlashCommandInfo[];
 	modelState: {
 		model: UiState["model"];
@@ -187,7 +187,7 @@ export const ChatInput = memo(function ChatInput({
 	onAbort,
 	streaming,
 	planMode,
-	messages,
+	hasMessages,
 	slashCommands,
 	modelState,
 	models,
@@ -613,7 +613,7 @@ export const ChatInput = memo(function ChatInput({
 		const shouldPreserve = shouldPreserveDraftOnSwitch(
 			carryText,
 			userEditedAfterSwitch,
-			messages.length,
+			hasMessages ? 1 : 0,
 			hasExistingDraft,
 			preserveAcrossRef.current,
 		);
@@ -640,7 +640,7 @@ export const ChatInput = memo(function ChatInput({
 
 	const prevSessionKeyRef = useRef<string | null>(null);
 	useEffect(() => {
-		const isNewChat = messages.length === 0;
+		const isNewChat = !hasMessages;
 		const sessionChanged = prevSessionKeyRef.current !== null && prevSessionKeyRef.current !== draftSessionKey;
 		const isInitialNewChat = prevSessionKeyRef.current === null && isNewChat;
 		prevSessionKeyRef.current = draftSessionKey;
@@ -649,7 +649,7 @@ export const ChatInput = memo(function ChatInput({
 				taRef.current?.focus();
 			});
 		}
-	}, [draftSessionKey, messages.length, ready]);
+	}, [draftSessionKey, hasMessages, ready]);
 
 	useEffect(() => {
 		if (!draftSessionKey || !draftLocalKey) return;
@@ -942,7 +942,7 @@ export const ChatInput = memo(function ChatInput({
 	};
 
 	const copyLastAssistant = async () => {
-		const msgs = messages;
+		const msgs = getLiveMessagesSnapshot().messages;
 		const last = [...msgs]
 			.reverse()
 			.find((m) => m.role === "assistant" && m.content.some((b) => b.type === "text" && (b as { text?: string }).text));

@@ -21,7 +21,7 @@ function renderChatInput(goalModeEnabled: boolean) {
 					null,
 					createElement(ChatInput, {
 						streaming: false,
-						messages: [],
+						hasMessages: false,
 						slashCommands: [],
 						modelState: null,
 						models: [],

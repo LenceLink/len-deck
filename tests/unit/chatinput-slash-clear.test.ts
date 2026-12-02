@@ -29,7 +29,7 @@ function mount() {
 					currentModelId: null,
 					children: createElement(ChatInput, {
 						streaming: false,
-						messages: [],
+						hasMessages: false,
 						slashCommands: [],
 						modelState: null,
 						models: [],

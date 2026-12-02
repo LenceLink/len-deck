@@ -32,7 +32,7 @@ function mount(props: Record<string, unknown> = {}) {
 					currentModelId: null,
 					children: createElement(ChatInput, {
 						streaming: false,
-						messages: [],
+						hasMessages: false,
 						slashCommands: [],
 						modelState: null,
 						models: [],

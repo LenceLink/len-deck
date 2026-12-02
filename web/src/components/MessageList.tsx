@@ -24,6 +24,7 @@ import { openFilePreview } from "../file-preview-bridge";
 import { collectQuestionAttachments } from "../question-attachments";
 import { questionNavLayout } from "../question-nav";
 import { useHideQuestionNav } from "../chat-width-settings";
+import { useLiveMessages, useLiveStreamingMessage } from "../messages-store";
 
 import { parseSkillBlock } from "../skill-block";
 import { computeEarlierCount } from "../history-window";
@@ -1369,6 +1370,8 @@ export function MessageList({
 	const storeToolStatuses = useToolStatuses(toolStatusesProp === undefined);
 	const liveOutputs = liveOutputsProp ?? storeLiveOutputs;
 	const toolStatuses = toolStatusesProp ?? storeToolStatuses;
+	const liveMessages = useLiveMessages(state.conversationId, state.messages, !preview);
+	const liveStreamingMessage = useLiveStreamingMessage(state.conversationId, state.streamingMessage ?? null, !preview);
 	const t = useT();
 	const exportImage = useExportImage();
 	const scrollRef = useRef<HTMLDivElement>(null);
@@ -1380,33 +1383,33 @@ export function MessageList({
 	// 首包未到达前，部分引擎（如 universal-session）会提前下发 content 为空的 assistant 占位消息；
 	// 统一将其视为尚未开始输出内容，交由 StreamingWaitLine 渲染 `Working Xs`，保证全引擎等待体验一致。
 	const visibleStreamingMessage =
-		state.streamingMessage &&
-		(state.streamingMessage.role !== "assistant" ||
-			state.streamingMessage.content.length > 0 ||
-			!!state.streamingMessage.errorMessage)
-			? state.streamingMessage
+		liveStreamingMessage &&
+		(liveStreamingMessage.role !== "assistant" ||
+			liveStreamingMessage.content.length > 0 ||
+			!!liveStreamingMessage.errorMessage)
+			? liveStreamingMessage
 			: null;
 	const messages = useMemo(
-		() => (visibleStreamingMessage ? [...state.messages, visibleStreamingMessage] : state.messages),
-		[state.messages, visibleStreamingMessage],
+		() => (visibleStreamingMessage ? [...liveMessages, visibleStreamingMessage] : liveMessages),
+		[liveMessages, visibleStreamingMessage],
 	);
 	const toolResults = useMemo(() => {
 		const m = new Map<string, UiMessage>();
-		for (const msg of state.messages) {
+		for (const msg of liveMessages) {
 			if (msg.role === "toolResult" && msg.toolCallId) m.set(msg.toolCallId, msg);
 		}
 		return m;
-	}, [state.messages]);
-	const questionAttachments = useMemo(() => collectQuestionAttachments(state.messages), [state.messages]);
+	}, [liveMessages]);
+	const questionAttachments = useMemo(() => collectQuestionAttachments(liveMessages), [liveMessages]);
 	const precedingQuestions = useMemo(() => {
 		const targets = new Map<string, string>();
 		let questionId: string | undefined;
-		for (const message of state.messages) {
+		for (const message of liveMessages) {
 			if (message.role === "user") questionId = message.id;
 			if (questionId) targets.set(message.id, questionId);
 		}
 		return targets;
-	}, [state.messages]);
+	}, [liveMessages]);
 	/** 每条消息之前最近一条用户消息的时间戳，供 TurnWorkCluster 兜底计算整轮耗时 */
 	const prevUserTsMap = useMemo(() => {
 		const map = new Map<string, number>();
@@ -1436,7 +1439,7 @@ export function MessageList({
 
 	const collapsedIds = useMemo(() => {
 		const s = new Set<string>();
-		for (const m of state.messages) {
+		for (const m of liveMessages) {
 			if (m.role === "toolResult") continue;
 			const fold = reviewFoldKind(m);
 			if (fold && !expanded.has(m.id)) {
@@ -1444,7 +1447,7 @@ export function MessageList({
 			}
 		}
 		return s;
-	}, [state.messages, expanded]);
+	}, [liveMessages, expanded]);
 
 	const flowStream = useFlowStreamMode();
 	const quietMode = useQuietMode();
@@ -1462,13 +1465,13 @@ export function MessageList({
 	}, []);
 	const clusterOptions = useMemo<ClusterOptions>(() => ({ mergeTurns: true }), []);
 	const [hidden, setHidden] = useState<Set<string>>(() => {
-		if (reversePagination || state.messages.length <= VIRTUAL_MIN) return new Set();
-		const always = pickAlways(state.messages, new Map(), Math.max(ALWAYS_BUDGET, keepRecentCount * 120));
+		if (reversePagination || liveMessages.length <= VIRTUAL_MIN) return new Set();
+		const always = pickAlways(liveMessages, new Map(), Math.max(ALWAYS_BUDGET, keepRecentCount * 120));
 		const init = new Set<string>();
-		for (const m of state.messages) {
+		for (const m of liveMessages) {
 			if (!always.has(m.id)) init.add(m.id);
 		}
-		for (const it of clusterMessages(state.messages, clusterOptions)) {
+		for (const it of clusterMessages(liveMessages, clusterOptions)) {
 			if (it.type === "tool_cluster" && it.messages.every((m) => !always.has(m.id))) {
 				init.add(it.id);
 			}
@@ -1790,7 +1793,7 @@ export function MessageList({
 		if (historyStartRef.current > 0) requestServerPage({ all: true });
 	}, [needsFullHistory, requestServerPage]);
 
-	const quietStreamingId = state.streamingMessage?.id ?? null;
+	const quietStreamingId = liveStreamingMessage?.id ?? null;
 	const quietStreaming = state.isStreaming;
 	const clusteredItems = useMemo(() => {
 		const items = clusterMessages(visibleMessages, clusterOptions);
@@ -1804,7 +1807,7 @@ export function MessageList({
 
 	// 安静视图本身极小（用户消息 + 每轮一条最终回复 + 几条折叠行），关掉窗口化：
 	// 让 hidden / pinned / 测量 / 锚定那一整套机制整体绕过，而不是去和它协调。
-	const virtualOn = !reversePagination && state.messages.length > VIRTUAL_MIN && !searchOpen && !quietActive;
+	const virtualOn = !reversePagination && liveMessages.length > VIRTUAL_MIN && !searchOpen && !quietActive;
 	const virtualOnRef = useRef(virtualOn);
 	virtualOnRef.current = virtualOn;
 
@@ -1830,7 +1833,7 @@ export function MessageList({
 	const fingerprints = useMemo(() => {
 		if (!virtualOn) return EMPTY_FP;
 		const m = new Map<string, number>();
-		for (const msg of state.messages) m.set(msg.id, contentFingerprint(msg));
+		for (const msg of liveMessages) m.set(msg.id, contentFingerprint(msg));
 		for (const it of clusteredItems) {
 			if (it.type === "tool_cluster") {
 				let sum = 0;
@@ -1839,27 +1842,27 @@ export function MessageList({
 			}
 		}
 		return m;
-	}, [virtualOn, state.messages, clusteredItems]);
+	}, [virtualOn, liveMessages, clusteredItems]);
 	const hiddenRef = useRef(hidden);
 	let effectiveHidden = hidden;
 	const prevLazyConvKeyRef = useRef(convKey);
 	if (prevLazyConvKeyRef.current !== convKey || previewHandoff) {
 		prevLazyConvKeyRef.current = convKey;
 		{
-			const keep = new Set(state.messages.map((m) => m.id));
-			for (const it of clusterMessages(state.messages, clusterOptions)) {
+			const keep = new Set(liveMessages.map((m) => m.id));
+			for (const it of clusterMessages(liveMessages, clusterOptions)) {
 				if (it.type === "tool_cluster") keep.add(it.id);
 			}
 			for (const id of elsRef.current.keys()) if (!keep.has(id)) elsRef.current.delete(id);
 		}
-		if (!reversePagination && state.messages.length > VIRTUAL_MIN) {
-			const newAlways = pickAlways(state.messages, heightsRef.current, Math.max(ALWAYS_BUDGET, keepRecentCount * 120));
+		if (!reversePagination && liveMessages.length > VIRTUAL_MIN) {
+			const newAlways = pickAlways(liveMessages, heightsRef.current, Math.max(ALWAYS_BUDGET, keepRecentCount * 120));
 			const mountedNow = previewHandoff ? new Set(elsRef.current.keys()) : null;
 			const nextHidden = new Set<string>();
-			for (const m of state.messages) {
+			for (const m of liveMessages) {
 				if (!newAlways.has(m.id) && !mountedNow?.has(m.id)) nextHidden.add(m.id);
 			}
-			for (const it of clusterMessages(state.messages, clusterOptions)) {
+			for (const it of clusterMessages(liveMessages, clusterOptions)) {
 				if (
 					it.type === "tool_cluster" &&
 					!mountedNow?.has(it.id) &&
@@ -1891,8 +1894,8 @@ export function MessageList({
 	const stableKeyMap = syncStreamRenderKeys(
 		streamKeyTrackerRef.current,
 		convKey,
-		state.messages,
-		state.streamingMessage,
+		liveMessages,
+		liveStreamingMessage,
 		(fromStreamKey, toMessageId) => {
 			const h = heightsRef.current.get(fromStreamKey);
 			if (h !== undefined && !heightsRef.current.has(toMessageId)) {
@@ -1925,12 +1928,12 @@ export function MessageList({
 
 			if (!force) {
 				const dSt = Math.abs(root.scrollTop - lastSweepStRef.current);
-				if (dSt < 200 && state.messages.length === lastSweepCountRef.current) {
+				if (dSt < 200 && liveMessages.length === lastSweepCountRef.current) {
 					return;
 				}
 			}
 			lastSweepStRef.current = root.scrollTop;
-			lastSweepCountRef.current = state.messages.length;
+			lastSweepCountRef.current = liveMessages.length;
 
 			const rootRect = root.getBoundingClientRect();
 			const mountViewport = {
@@ -1954,7 +1957,7 @@ export function MessageList({
 			}
 			setHidden((prev) => applyPlan(prev, plan));
 		},
-		[recordMeasured, state.messages.length],
+		[recordMeasured, liveMessages.length],
 	);
 
 	const scheduleSweep = useCallback(() => {
@@ -1975,7 +1978,7 @@ export function MessageList({
 
 	useEffect(() => {
 		scheduleSweep();
-	}, [scheduleSweep, state.conversationId, state.sessionFile, state.messages.length]);
+	}, [scheduleSweep, state.conversationId, state.sessionFile, liveMessages.length]);
 
 	const prevSearchRef = useRef(searchOpen);
 	useLayoutEffect(() => {
@@ -1988,7 +1991,7 @@ export function MessageList({
 	}, []);
 
 	useEffect(() => {
-		const ids = new Set(state.messages.map((m) => m.id));
+		const ids = new Set(liveMessages.map((m) => m.id));
 		for (const it of clusteredItems) {
 			if (it.type === "tool_cluster") ids.add(it.id);
 		}
@@ -2006,7 +2009,7 @@ export function MessageList({
 				else changed = true;
 			return changed ? next : prev;
 		});
-	}, [state.messages, clusteredItems, expanded]);
+	}, [liveMessages, clusteredItems, expanded]);
 
 	useEffect(
 		() => () => {
@@ -2020,7 +2023,7 @@ export function MessageList({
 
 	const questions = useMemo(() => {
 		const qs: { id: string; text: string }[] = [];
-		for (const m of state.messages) {
+		for (const m of liveMessages) {
 			if (m.role !== "user") continue;
 			const joined = m.content
 				.map((b) => asText(b)?.text ?? "")
@@ -2032,7 +2035,7 @@ export function MessageList({
 			qs.push({ id: m.id, text });
 		}
 		return qs;
-	}, [state.messages]);
+	}, [liveMessages]);
 
 	const qnIndex = useMemo(() => {
 		const m = new Map<string, number>();
@@ -2095,9 +2098,9 @@ export function MessageList({
 
 	useLayoutEffect(() => {
 		setExportMessageCatalog(
-			state.messages.filter(isExportableMessage).map((m) => ({ id: m.id, role: m.role, content: m.content })),
+			liveMessages.filter(isExportableMessage).map((m) => ({ id: m.id, role: m.role, content: m.content })),
 		);
-	}, [state.messages]);
+	}, [liveMessages]);
 
 	useEffect(() => {
 		if (!exportImage.open) return;
@@ -2185,20 +2188,20 @@ export function MessageList({
 		if (!cur || cur.convId !== state.conversationId) {
 			compactionSeenRef.current = {
 				convId: state.conversationId,
-				ids: new Set(state.messages.filter((m) => m.role === "compactionSummary").map((m) => m.id)),
+				ids: new Set(liveMessages.filter((m) => m.role === "compactionSummary").map((m) => m.id)),
 			};
 			jumpedCompactionRef.current = null;
 			setFreshCompactionId(null);
 			return;
 		}
-		for (const m of state.messages) {
+		for (const m of liveMessages) {
 			if (m.role === "compactionSummary" && !cur.ids.has(m.id)) {
 				cur.ids.add(m.id);
 				setFreshCompactionId(m.id);
 				break;
 			}
 		}
-	}, [state.messages, state.conversationId]);
+	}, [liveMessages, state.conversationId]);
 	useEffect(() => {
 		if (!freshCompactionId || jumpedCompactionRef.current === freshCompactionId) return;
 		jumpedCompactionRef.current = freshCompactionId;
@@ -2207,8 +2210,8 @@ export function MessageList({
 
 	const jumpMsgId = useMemo(() => {
 		if (!jumpTarget) return null;
-		return state.messages.find((m) => m.role === jumpTarget.role && m.timestamp === jumpTarget.timestamp)?.id ?? null;
-	}, [state.messages, jumpTarget]);
+		return liveMessages.find((m) => m.role === jumpTarget.role && m.timestamp === jumpTarget.timestamp)?.id ?? null;
+	}, [liveMessages, jumpTarget]);
 
 	useEffect(() => {
 		if (!jumpTarget) return;
@@ -2217,23 +2220,23 @@ export function MessageList({
 			onJumpDone?.();
 			return;
 		}
-		if (state.sessionFile === jumpTarget.path && state.messages.length > 0) {
+		if (state.sessionFile === jumpTarget.path && liveMessages.length > 0) {
 			onJumpDone?.();
 		}
-	}, [jumpMsgId, jumpTo, onJumpDone, jumpTarget, state.sessionFile, state.messages.length]);
+	}, [jumpMsgId, jumpTo, onJumpDone, jumpTarget, state.sessionFile, liveMessages.length]);
 
 	useEffect(() => {
 		if (!urlJumpMessageId) return;
-		const resolved = resolveMessageIdForJump(state.messages, urlJumpMessageId);
+		const resolved = resolveMessageIdForJump(liveMessages, urlJumpMessageId);
 		if (resolved) {
 			jumpTo(resolved);
 			onUrlJumpDone?.();
 			return;
 		}
-		if (state.messages.length > 0) {
+		if (liveMessages.length > 0) {
 			onUrlJumpDone?.();
 		}
-	}, [urlJumpMessageId, state.messages, jumpTo, onUrlJumpDone]);
+	}, [urlJumpMessageId, liveMessages, jumpTo, onUrlJumpDone]);
 
 	const {
 		railRef,
@@ -2290,7 +2293,7 @@ export function MessageList({
 
 	const renderMessageCard = (m: UiMessage, isDenseCluster = false) => {
 		const isStreamingThis =
-			(state.streamingMessage ? m.id === state.streamingMessage.id : state.isStreaming && m.id === lastId) &&
+			(liveStreamingMessage ? m.id === liveStreamingMessage.id : state.isStreaming && m.id === lastId) &&
 			(m.role === "assistant" || !m.role);
 		// 剥离 splitTurnWork 追加的 :work 后缀，避免末尾出现正文时工作区卡片换 key 重挂导致内部展开状态丢失
 		const baseId = m.id.endsWith(":work") ? m.id.slice(0, -5) : m.id;
@@ -2380,7 +2383,7 @@ export function MessageList({
 				onTouchMove={handleTouchMove}
 				onPointerDown={handlePointerDown}
 			>
-				{state.messages.length === 0 && !state.streamingMessage && !minimalNewChat && (
+				{liveMessages.length === 0 && !liveStreamingMessage && !minimalNewChat && (
 					<div className="empty-state">
 						<EmptyTemplateCards />
 						{!readOnly && uiChatEmpty && uiChatEmpty.length > 0 && (
@@ -2469,7 +2472,7 @@ export function MessageList({
 						);
 					}
 					if (item.type === "tool_cluster") {
-						const streamingId = state.streamingMessage?.id;
+						const streamingId = liveStreamingMessage?.id;
 						const isStreamingCluster =
 							(streamingId ? item.messages.some((m) => m.id === streamingId) : false) ||
 							(state.isStreaming && item.messages.some((m) => m.id === lastId));
@@ -2544,7 +2547,7 @@ export function MessageList({
 					const qIdx = m.role === "user" ? qnIndex.get(m.id) : undefined;
 					const show = !virtualOn || alwaysSet.has(m.id) || pinned.has(m.id) || !effectiveHidden.has(m.id);
 					const isStreamingThis =
-						(state.streamingMessage ? m.id === state.streamingMessage.id : state.isStreaming && m.id === lastId) &&
+						(liveStreamingMessage ? m.id === liveStreamingMessage.id : state.isStreaming && m.id === lastId) &&
 						(m.role === "assistant" || !m.role);
 					// 剥离 splitTurnWork 追加的 :work 后缀，避免末尾出现正文时工作区卡片换 key 重挂导致内部展开状态丢失
 		const baseId = m.id.endsWith(":work") ? m.id.slice(0, -5) : m.id;

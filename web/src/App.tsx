@@ -31,6 +31,7 @@ const EMPTY_ARCHIVED_SESSIONS: string[] = [];
 import { WorktreeView, useWorktreeRefresh } from "./components/WorktreeBanner";
 import { FiRefreshCw, FiFeather, FiChevronDown, FiChevronUp } from "react-icons/fi";
 import { useOverlayZIndex } from "./overlay-stack";
+import { getLiveMessagesSnapshot, useHasMessages } from "./messages-store";
 
 import { FooterBar } from "./components/FooterBar";
 import { formatSessionHash, parseSessionHash } from "./session-url";
@@ -263,7 +264,6 @@ function NoticeToast({ notice, onDismiss }: { notice: Notice; onDismiss: (id: nu
 		</div>
 	);
 }
-const EMPTY_MESSAGES: UiMessage[] = [];
 
 const PANEL_MIN = 180;
 const PANEL_MAX = 520;
@@ -944,7 +944,10 @@ export function App() {
 				getConversationId: () => chatRefForPlugins.current.state?.conversationId ?? null,
 				getLocale: () => localeRefForPlugins.current,
 				getConversationOwner: () => chatRefForPlugins.current.state?.sharedConversation?.owner ?? null,
-				isConversationBlank: () => (chatRefForPlugins.current.state?.messages.length ?? 0) === 0,
+				isConversationBlank: () => {
+					const snap = getLiveMessagesSnapshot();
+					return snap.messages.length === 0 && !snap.streamingMessage;
+				},
 				listModels: () =>
 					chatRefForPlugins.current.models.map((m) => ({
 						id: m.id,
@@ -1310,11 +1313,11 @@ export function App() {
 	const permOverlayZIndex = useOverlayZIndex(!!(pendingPermRequest || pendingPathRequest || pluginPathConfirm));
 	const wide = useWideChat();
 	const hideModelRow = useHideModelRow();
-	const isMinimalEmpty =
-		!isNativeCliConversation &&
-		!!chat.settings?.minimalNewChat &&
-		(chat.state?.messages?.length ?? 0) === 0 &&
-		!chat.state?.streamingMessage;
+	const hasMessages = useHasMessages(
+		chat.state?.conversationId ?? "",
+		(chat.state?.messages?.length ?? 0) > 0 || Boolean(chat.state?.streamingMessage),
+	);
+	const isMinimalEmpty = !isNativeCliConversation && !!chat.settings?.minimalNewChat && !hasMessages;
 	const [bgJobsExpanded, setBgJobsExpanded] = useState(false);
 	const [searchJump, setSearchJump] = useState<{
 		path: string;
@@ -1582,8 +1585,6 @@ export function App() {
 	const prevActiveIdRef = useRef<string | null>(null);
 	const prevEngineRef = useRef<string | undefined>(chat.engine);
 	const awaitingEngineSnapshotRef = useRef<typeof chat.state | undefined>(undefined);
-	const latestMessagesRef = useRef(chat.state?.messages);
-	latestMessagesRef.current = chat.state?.messages;
 	const terminalOpenRequested = useRef(false);
 	const prevTerminalsRef = useRef(chat.terminals);
 
@@ -1691,7 +1692,7 @@ export function App() {
 				if (tts.enabled) {
 					if (tts.readReplies) {
 						if (!tts.streamReplies) {
-							const body = assistantPlainText(latestMessagesRef.current);
+							const body = assistantPlainText(getLiveMessagesSnapshot().messages);
 							if (body) speak(body, tts);
 							else if (tts.announce && !shouldSuppressNotify(currentPresence())) speak(t("ttsAnnounceDone"), tts);
 						}
@@ -1745,8 +1746,6 @@ export function App() {
 	}, [chat.state?.conversationId, chat.state?.sessionId, chat.state?.sessionFile]);
 
 	useChatSideEffects({
-		messages: chat.state?.messages,
-		latestMessagesRef,
 		isStreaming: chat.state?.isStreaming,
 		conversationId: chat.state?.conversationId,
 		activeSessionId,
@@ -3450,7 +3449,7 @@ export function App() {
 													streaming={chat.state?.isStreaming ?? false}
 													onAbort={handleAbort}
 													planMode={chat.state?.planMode ?? false}
-													messages={chat.state?.messages ?? EMPTY_MESSAGES}
+													hasMessages={hasMessages}
 													slashCommands={chat.slashCommands}
 													modelState={modelState}
 													models={chat.models}
@@ -3474,9 +3473,7 @@ export function App() {
 														zenMode
 															? false
 															: (chat.settings?.quickPhrasesEnabled ?? true) &&
-																(!chat.settings?.minimalNewChat ||
-																	(chat.state?.messages?.length ?? 0) > 0 ||
-																	!!chat.state?.streamingMessage)
+																(!chat.settings?.minimalNewChat || hasMessages)
 													}
 													recallDrafts={recallDrafts}
 													dshPermCurrent={chat.state?.permission ?? null}
@@ -3487,7 +3484,7 @@ export function App() {
 													dshPreset={chat.state?.agentPreset ?? null}
 													dshPresets={chat.dshPresets?.presets ?? undefined}
 													dshPresetDefault={chat.dshPresets?.defaultPreset}
-													dshBlank={(chat.state?.messages?.length ?? 0) === 0}
+													dshBlank={!hasMessages}
 													conversationId={chat.activeConversationId || chat.state?.conversationId || ""}
 													sessionDraft={chat.state?.draft ?? null}
 													sessionId={chat.state?.sessionId ?? ""}
