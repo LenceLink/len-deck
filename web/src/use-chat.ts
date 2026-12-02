@@ -19,6 +19,7 @@ import type { MessageKey } from "./i18n/catalog";
 import { phoneHost } from "./phone-control";
 import { syncKnownInlineMarkers } from "./components/Message";
 import { syncUnreadFromServer } from "./unread-conversations";
+import { pruneLiveTools, pushToolDelta, pushToolStatus } from "./live-tool-store";
 import type {
 	ClientMessage,
 	BgServer,
@@ -2440,6 +2441,7 @@ export function useChat() {
 						cwd: msg.state.cwd,
 					});
 					dispatch({ type: "snapshot", state: msg.state });
+					pruneLiveTools(msg.state);
 					syncPendingQuestion(msg.state.pendingQuestion, msg.state.conversationId);
 					break;
 				case "snapshot_delta": {
@@ -2472,16 +2474,10 @@ export function useChat() {
 				}
 				case "tool_delta":
 					noteDeltaSeq(msg.conversationId, msg.seq);
-					dispatch({
-						type: "tool_delta",
-						toolCallId: msg.toolCallId,
-						toolName: msg.toolName,
-						delta: msg.delta,
-						...(msg.mode ? { mode: msg.mode } : {}),
-					});
+					pushToolDelta(msg.toolCallId, msg.toolName, msg.delta, msg.mode);
 					break;
 				case "tool_status":
-					dispatch({ type: "tool_status", status: msg });
+					pushToolStatus(msg);
 					break;
 				case "message_delta": {
 					noteDeltaSeq(msg.conversationId, msg.seq);

@@ -33,6 +33,7 @@ import { useFlowStreamMode } from "../flow-mode";
 import { foldQuietItems, summarizeQuietFold } from "../quiet-fold";
 import { useQuietMode } from "../quiet-mode";
 import { LazyMount } from "./LazyMount";
+import { useLiveOutputs, useToolStatuses } from "../live-tool-store";
 import {
 	applyPlan,
 	contentFingerprint,
@@ -1295,8 +1296,8 @@ interface MessageListProps {
 	uiChatEmpty?: import("../ui-slots").UiSlotEntry[];
 	onUiAction?: (item: import("../ui-slots").UiSlotEntry) => void;
 	state: UiState;
-	liveOutputs: ReadonlyMap<string, { toolName: string; text: string }>;
-	toolStatuses: ReadonlyMap<string, ToolStatus>;
+	liveOutputs?: ReadonlyMap<string, { toolName: string; text: string }>;
+	toolStatuses?: ReadonlyMap<string, ToolStatus>;
 	onEdit?: (messageId: string, text: string, attachments?: PromptAttachment[]) => void;
 	onKillBash?: () => void;
 	onRetry?: () => void;
@@ -1330,8 +1331,8 @@ interface MessageListProps {
 
 export function MessageList({
 	state,
-	liveOutputs,
-	toolStatuses,
+	liveOutputs: liveOutputsProp,
+	toolStatuses: toolStatusesProp,
 	onEdit,
 	onKillBash,
 	onRetry,
@@ -1364,6 +1365,10 @@ export function MessageList({
 	uiChatEmpty,
 	onUiAction,
 }: MessageListProps) {
+	const storeLiveOutputs = useLiveOutputs(liveOutputsProp === undefined);
+	const storeToolStatuses = useToolStatuses(toolStatusesProp === undefined);
+	const liveOutputs = liveOutputsProp ?? storeLiveOutputs;
+	const toolStatuses = toolStatusesProp ?? storeToolStatuses;
 	const t = useT();
 	const exportImage = useExportImage();
 	const scrollRef = useRef<HTMLDivElement>(null);

@@ -12,14 +12,19 @@ import {
 	type ReactNode,
 } from "react";
 import { TopBar } from "./components/TopBar";
-import { RemoteDesktopWindow } from "./components/RemoteDesktopWindow";
+const RemoteDesktopWindow = lazy(() =>
+	import("./components/RemoteDesktopWindow").then((m) => ({ default: m.RemoteDesktopWindow })),
+);
 import { LeftPanel } from "./components/LeftPanel";
 import { RightPanel } from "./components/RightPanel";
 import { MessageList } from "./components/MessageList";
 import { ChatInput } from "./components/ChatInput";
 import { GoalBar } from "./components/GoalBar";
 import { AppDialogHost, appConfirm } from "./components/AppDialog";
-import { ProjectPickerHost } from "./components/ProjectPickerHost";
+const ProjectPickerHost = lazy(() =>
+	import("./components/ProjectPickerHost").then((m) => ({ default: m.ProjectPickerHost })),
+);
+const EMPTY_ARCHIVED_SESSIONS: string[] = [];
 import { DesktopSplitResizer } from "./components/DesktopSplitResizer";
 import { WorktreeView, useWorktreeRefresh } from "./components/WorktreeBanner";
 import { FiRefreshCw, FiFeather, FiChevronDown, FiChevronUp } from "react-icons/fi";
@@ -69,9 +74,11 @@ import { ContextMenu } from "./components/ContextMenu";
 import { contextMenuItems, openContextMenu } from "./context-menu-state";
 import { isExtractableArchive } from "./file-transfer";
 import { BannerContainer } from "./components/BannerContainer";
-import { QuickAskPopover } from "./components/QuickAskPopover";
+const QuickAskPopover = lazy(() =>
+	import("./components/QuickAskPopover").then((m) => ({ default: m.QuickAskPopover })),
+);
 import { openQuickAsk, type QuickAskReferenceSource } from "./quick-ask";
-import { IconEditor } from "./components/IconEditor";
+const IconEditor = lazy(() => import("./components/IconEditor").then((m) => ({ default: m.IconEditor })));
 import { showBanner, dismissBanner, dismissBannersWhere } from "./banner-notice";
 import { setFooterStatus as setFooterStatusStore } from "./footer-status";
 import { ensurePluginViewLoaded } from "./plugin-loader";
@@ -106,18 +113,26 @@ import { browserReferenceAttachments } from "./browser-tab-reference";
 const ModelConfigModal = lazy(() =>
 	import("./components/ModelConfigModal").then((m) => ({ default: m.ModelConfigModal })),
 );
-import { DirectoryBrowser } from "./components/DirectoryBrowser";
+const DirectoryBrowser = lazy(() =>
+	import("./components/DirectoryBrowser").then((m) => ({ default: m.DirectoryBrowser })),
+);
 
 const SettingsModal = lazy(() => import("./components/SettingsModal").then((m) => ({ default: m.SettingsModal })));
 const BgTasksModal = lazy(() => import("./components/BgTasksModal").then((m) => ({ default: m.BgTasksModal })));
-import { PluginPage } from "./components/PluginPage";
+const PluginPage = lazy(() => import("./components/PluginPage").then((m) => ({ default: m.PluginPage })));
 import { openRollbackDialog } from "./rollback-state";
 
 // 非首屏弹窗统一懒加载（React.lazy），减小首屏 bundle
 const SandboxModal = lazy(() => import("./components/SandboxModal").then((m) => ({ default: m.SandboxModal })));
-import { TurnReviewDrawer } from "./components/TurnReviewDrawer";
-import { ToolDiffDrawer } from "./components/ToolDiffDrawer";
-import { NativeCliCreateModal } from "./components/NativeCliCreateModal";
+const TurnReviewDrawer = lazy(() =>
+	import("./components/TurnReviewDrawer").then((m) => ({ default: m.TurnReviewDrawer })),
+);
+const ToolDiffDrawer = lazy(() =>
+	import("./components/ToolDiffDrawer").then((m) => ({ default: m.ToolDiffDrawer })),
+);
+const NativeCliCreateModal = lazy(() =>
+	import("./components/NativeCliCreateModal").then((m) => ({ default: m.NativeCliCreateModal })),
+);
 const ModelPickerModal = lazy(() => import("./components/ModelPickerModal").then((m) => ({ default: m.ModelPickerModal })));
 const RollbackDialog = lazy(() => import("./components/RollbackDialog").then((m) => ({ default: m.RollbackDialog })));
 const ToolApprovalDialog = lazy(() => import("./components/ToolApprovalDialog").then((m) => ({ default: m.ToolApprovalDialog })));
@@ -127,7 +142,7 @@ const PluginModal = lazy(() => import("./components/PluginModal").then((m) => ({
 const TuiOverlayModal = lazy(() =>
 	import("./components/TuiOverlayModal").then((m) => ({ default: m.TuiOverlayModal })),
 );
-import { PlanBoard } from "./components/PlanBoard";
+const PlanBoard = lazy(() => import("./components/PlanBoard").then((m) => ({ default: m.PlanBoard })));
 const GlobalSearchModal = lazy(() =>
 	import("./components/GlobalSearchModal").then((m) => ({ default: m.GlobalSearchModal })),
 );
@@ -135,7 +150,9 @@ import { TemplateProvider } from "./components/PromptTemplates";
 import type { PreviewFile } from "./components/FilePreview";
 const FilePreview = lazy(() => import("./components/FilePreview").then((m) => ({ default: m.FilePreview })));
 import { DeferredMount } from "./components/DeferredMount";
-import { PluginFilePreview } from "./components/PluginFilePreview";
+const PluginFilePreview = lazy(() =>
+	import("./components/PluginFilePreview").then((m) => ({ default: m.PluginFilePreview })),
+);
 import { getClientId, useChat } from "./use-chat";
 import { useAppField } from "./app-globals";
 import { useSwipeDrawer } from "./use-swipe-drawer";
@@ -190,7 +207,7 @@ import { shouldSuppressNotify, currentPresence } from "./notify";
 import { useWideChat, useHideModelRow } from "./chat-width-settings";
 import { registerFilePreviewHost } from "./file-preview-bridge";
 import { registerImageLightboxHost, type ImageLightboxTarget } from "./image-lightbox-bridge";
-import { ImageLightbox } from "./components/ImageLightbox";
+const ImageLightbox = lazy(() => import("./components/ImageLightbox").then((m) => ({ default: m.ImageLightbox })));
 import { registerImageOcrInstaller, setImageOcrInstallState } from "./image-ocr-install";
 import { listImageOcrProviders, subscribeImageOcrProviders } from "./image-ocr-providers";
 import { projectNameFromCwd, useProjectTitle } from "./title-settings";
@@ -800,7 +817,7 @@ export function App() {
 		(entry: UiSlotEntry) => {
 			const plugin = chat.plugins.find((p) => p.id === entry.source.slice("plugin:".length));
 			if (!plugin) return null;
-			return <PluginPage plugin={plugin} epoch={chat.pluginsEpoch} send={send} className="lp-plugin-page" />;
+			return <Suspense fallback={null}><PluginPage plugin={plugin} epoch={chat.pluginsEpoch} send={send} className="lp-plugin-page" /></Suspense>;
 		},
 		[chat.plugins, chat.pluginsEpoch, send],
 	);
@@ -2774,7 +2791,7 @@ export function App() {
 			id: entry.id,
 			label: entry.label || plugin.name,
 			hint: entry.hint || entry.label || plugin.name,
-			element: <PluginPage plugin={plugin} epoch={chat.pluginsEpoch} send={send} />,
+			element: <Suspense fallback={null}><PluginPage plugin={plugin} epoch={chat.pluginsEpoch} send={send} /></Suspense>,
 		});
 	}
 
@@ -2859,7 +2876,7 @@ export function App() {
 				if (others.length > 0) void addLocalFiles(others);
 			}}
 		>
-			<RemoteDesktopWindow />
+			<Suspense fallback={null}><RemoteDesktopWindow /></Suspense>
 			{zenMode && (
 				<button
 					type="button"
@@ -2912,29 +2929,31 @@ export function App() {
 				onThemeChange={switchTheme}
 				reloadThemes={reloadThemes}
 			/>
-			{nativeCliCreateCwd !== null && (
-				<NativeCliCreateModal
-					cwd={nativeCliCreateCwd}
-					disabled={nativeCliCreating}
-					onClose={() => {
-						if (!nativeCliCreating) setNativeCliCreateCwd(null);
-					}}
-					onCreate={createNativeCliConversation}
+			<Suspense fallback={null}>
+				{nativeCliCreateCwd !== null && (
+					<NativeCliCreateModal
+						cwd={nativeCliCreateCwd}
+						disabled={nativeCliCreating}
+						onClose={() => {
+							if (!nativeCliCreating) setNativeCliCreateCwd(null);
+						}}
+						onCreate={createNativeCliConversation}
+					/>
+				)}
+				<ProjectPickerHost
+					open={projectPickerOpen}
+					pathCompletions={chat.pathCompletions ?? []}
+					onClose={() => setProjectPickerOpen(false)}
 				/>
-			)}
-			<ProjectPickerHost
-				open={projectPickerOpen}
-				pathCompletions={chat.pathCompletions ?? []}
-				onClose={() => setProjectPickerOpen(false)}
-			/>
-			{iconEditOpen && (
-				<IconEditor
-					slots={uiSlots}
-					layout={chat.settings?.uiLayout}
-					exclude={HIDDEN_FROM_LAYOUT_ITEM_IDS}
-					onClose={() => setIconEditOpen(false)}
-				/>
-			)}
+				{iconEditOpen && (
+					<IconEditor
+						slots={uiSlots}
+						layout={chat.settings?.uiLayout}
+						exclude={HIDDEN_FROM_LAYOUT_ITEM_IDS}
+						onClose={() => setIconEditOpen(false)}
+					/>
+				)}
+			</Suspense>
 			{chat.protocolMismatch && <div className="protocol-banner">⚠ {t("protocolMismatch")}</div>}
 			<div className="notices">
 				{chat.notices.map((n) => (
@@ -3036,7 +3055,7 @@ export function App() {
 							}`}
 						>
 							<LeftPanel
-								archivedSessions={chat.settings?.archivedSessions ?? []}
+								archivedSessions={chat.settings?.archivedSessions ?? EMPTY_ARCHIVED_SESSIONS}
 								quickAskReferenceMenus={chat.settings?.quickAskReferenceMenus !== false}
 								collapsible={!isMobile}
 								onToggleCollapse={toggleLeft}
@@ -3290,8 +3309,6 @@ export function App() {
 																	}
 																: chat.state
 														}
-														liveOutputs={chat.liveOutputs}
-														toolStatuses={chat.toolStatuses}
 														onEdit={onEditMessage}
 														onKillBash={() => {
 															const conversationId = chat.state?.conversationId;
@@ -3536,14 +3553,14 @@ export function App() {
 												activeConversationId={activeConvId}
 												mode={chat.settings?.toolApprovalPresentation ?? "all"}
 											/></Suspense>
-											<PlanBoard
+											<Suspense fallback={null}><PlanBoard
 												plan={
 													chat.activeConversationId && chat.state?.conversationId !== chat.activeConversationId
 														? null
 														: chat.state?.plan
 												}
 												hidePlanModeActions={!chat.state?.planMode}
-											/>
+											/></Suspense>
 											{(() => {
 												const runningJobs = (chat.bgServers ?? []).filter((s) => s.kind === "job");
 												if (runningJobs.length === 0) return null;
@@ -3898,28 +3915,30 @@ export function App() {
 					/>
 				</Suspense>
 			)}
-			{pluginFile && (
-				<PluginFilePreview
-					file={pluginFile.file}
-					plugin={pluginFile.plugin}
-					declaration={pluginFile.declaration}
-					epoch={chat.pluginsEpoch}
-					send={send}
-					onClose={() => setPluginFile(null)}
-					onFallback={() => {
-						setPluginFile(null);
-						setPreviewFiles([pluginFile.file]);
-						setPreviewIndex(0);
-					}}
-				/>
-			)}
-			{lightboxImage && (
-				<ImageLightbox
-					{...lightboxImage}
-					composerSessionId={chat.state?.sessionId}
-					onClose={() => setLightboxImage(null)}
-				/>
-			)}
+			<Suspense fallback={null}>
+				{pluginFile && (
+					<PluginFilePreview
+						file={pluginFile.file}
+						plugin={pluginFile.plugin}
+						declaration={pluginFile.declaration}
+						epoch={chat.pluginsEpoch}
+						send={send}
+						onClose={() => setPluginFile(null)}
+						onFallback={() => {
+							setPluginFile(null);
+							setPreviewFiles([pluginFile.file]);
+							setPreviewIndex(0);
+						}}
+					/>
+				)}
+				{lightboxImage && (
+					<ImageLightbox
+						{...lightboxImage}
+						composerSessionId={chat.state?.sessionId}
+						onClose={() => setLightboxImage(null)}
+					/>
+				)}
+			</Suspense>
 			{chat.ready &&
 				chat.state &&
 				chat.state.piConfigured === false &&
@@ -4054,7 +4073,7 @@ export function App() {
 				/>
 			</DeferredMount>
 			{pluginDirPicker && (
-				<DirectoryBrowser
+				<Suspense fallback={null}><DirectoryBrowser
 					currentCwd={pluginDirPicker.initialPath || chat.state?.cwd || ""}
 					pathCompletions={chat.pathCompletions}
 					workspaceRoots={chat.state?.workspaceRoots ?? []}
@@ -4076,7 +4095,7 @@ export function App() {
 					backdropClassName="project-picker-backdrop"
 					role="dialog"
 					ariaLabel={t("projectPickerTitle")}
-				/>
+				/></Suspense>
 			)}
 			{pluginModelPicker && (
 				<Suspense fallback={null}><ModelPickerModal
@@ -4287,7 +4306,7 @@ export function App() {
 					onClose={() => setSandboxModalMode(null)}
 				/></Suspense>
 			)}
-			<QuickAskPopover
+			<Suspense fallback={null}><QuickAskPopover
 				settings={chat.settings}
 				clientId={getClientId()}
 				currentConversation={
@@ -4299,12 +4318,14 @@ export function App() {
 						: undefined
 				}
 				fallbackModel={chat.state?.model ? `${chat.state.model.provider}/${chat.state.model.id}` : undefined}
-			/>
+			/></Suspense>
 			<DesktopSplitResizer />
 			<BannerContainer />
 			<AppDialogHost />
-			<TurnReviewDrawer turnDiffs={chat.state?.turnDiffs} isStreaming={Boolean(chat.state?.isStreaming)} />
-			<ToolDiffDrawer />
+			<Suspense fallback={null}>
+				<TurnReviewDrawer turnDiffs={chat.state?.turnDiffs} isStreaming={Boolean(chat.state?.isStreaming)} />
+				<ToolDiffDrawer />
+			</Suspense>
 		</div>
 	);
 }
