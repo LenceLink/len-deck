@@ -1,3 +1,4 @@
+import "../styles/device-center.css";
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
 	FiRefreshCw,

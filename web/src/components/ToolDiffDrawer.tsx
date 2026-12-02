@@ -1,3 +1,4 @@
+import "../styles/turn-review.css";
 import { useEffect, useMemo, useState } from "react";
 import { withToken } from "../auth-token";
 import { appUrl } from "../base-url";

@@ -1,3 +1,4 @@
+import "../styles/turn-review.css";
 import { useEffect, useMemo, useState } from "react";
 import type { UiTurnDiff, UiTurnDiffFile } from "../../../server/protocol";
 import { appSend } from "../app-globals";

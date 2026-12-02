@@ -1,3 +1,4 @@
+import "../styles/device-center.css";
 import { useState, useEffect, useRef } from "react";
 import { requestJson } from "../api-client";
 import { useT } from "../i18n";

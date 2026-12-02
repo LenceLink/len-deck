@@ -1,3 +1,4 @@
+import "../styles/group.css";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MessageList } from "./MessageList";
 import { ChatInput } from "./ChatInput";
