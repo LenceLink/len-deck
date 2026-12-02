@@ -105,4 +105,13 @@ describe("appendModeEntry：写结果三态（issues #968）", () => {
 			expect(body.indexOf("appendModeEntry(")).toBeLessThan(body.indexOf(memoryWrite));
 		}
 	});
+
+	it("setPermissionPreset 切换时同步保存 defaultPermissionPreset 供新建会话沿用", () => {
+		const source = readFileSync(join(process.cwd(), "server", "agent-service.ts"), "utf8");
+		const start = source.indexOf("async setPermissionPreset(");
+		expect(start).toBeGreaterThan(-1);
+		const body = source.slice(start, source.indexOf("\n\t}", start));
+		expect(body).toContain("this.stateStore.saveSettings(this.clientId, { defaultPermissionPreset: hit.value })");
+		expect(body).toContain("this.refreshPermission()");
+	});
 });

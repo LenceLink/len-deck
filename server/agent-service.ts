@@ -11120,11 +11120,18 @@ export class ClientSession {
 			return;
 		}
 		if (unchanged) {
+			if (this.settingsSvc.current.defaultPermissionPreset !== hit.value) {
+				this.stateStore.saveSettings(this.clientId, { defaultPermissionPreset: hit.value });
+				this.refreshPermission();
+			}
 			if (persisted === "transient") this.notifyModeTransient("permission");
 			this.flushSnapshot();
 			return;
 		}
 		this.conv.permissionPreset = hit.value;
+		// 同步持久化为默认权限预设，确保新建会话自动沿用上一次选择
+		this.stateStore.saveSettings(this.clientId, { defaultPermissionPreset: hit.value });
+		this.refreshPermission();
 		this.emit({
 			type: "notice",
 			level: "info",
