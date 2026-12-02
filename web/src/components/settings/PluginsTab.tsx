@@ -22,7 +22,7 @@ import type {
 	UiSettingsState,
 } from "../../types";
 import type { UiSlotEntry } from "../../ui-slots";
-import type { CatalogSyncState, PluginInstallInspectState, PluginJobState } from "../../use-chat";
+import type { CatalogSyncState, PluginInstallInspectState, PluginJobState } from "../../chat/chat-types";
 import { randomUuid } from "../../uuid";
 import { InstalledPluginsPanel } from "../InstalledPluginsPanel";
 import { PluginsMarketSection } from "./PluginsMarketSection";

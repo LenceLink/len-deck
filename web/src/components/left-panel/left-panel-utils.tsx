@@ -2,7 +2,7 @@ import { useCallback, useState, type ReactNode } from "react";
 import type { Translate } from "../../i18n";
 import { parseLpWeights } from "../../left-sections";
 import type { ConversationSummary, SessionSummary } from "../../types";
-import { normalizeSessionPathKey } from "../../use-chat";
+import { normalizeSessionPathKey } from "../../chat/chat-storage";
 
 export function RowMain({
 	editing,

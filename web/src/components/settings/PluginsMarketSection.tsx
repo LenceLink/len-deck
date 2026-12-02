@@ -14,7 +14,7 @@ import {
 import { isZhLocale, useI18n, useT } from "../../i18n";
 import { PluginIcon } from "../../plugin-icon";
 import type { UiPluginCatalogEntry, UiPluginUpdateInfo } from "../../types";
-import type { CatalogSyncState, PluginInstallInspectState, PluginJobState } from "../../use-chat";
+import type { CatalogSyncState, PluginInstallInspectState, PluginJobState } from "../../chat/chat-types";
 import { randomUuid } from "../../uuid";
 import {
 	loadCatalogSyncRecent,

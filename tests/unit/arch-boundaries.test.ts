@@ -9,7 +9,65 @@ const serverDir = join(root, "server");
 const contractsDir = join(serverDir, "contracts");
 const domainsDir = join(serverDir, "domains");
 
+const webSrcDir = join(root, "web", "src");
+
 const MAX_NEW_MODULE_LINES = 600;
+
+/** 禁止被前端子模块反向引用的顶层入口/巨型组件 */
+const FORBIDDEN_FRONTEND_GOD_TARGETS = new Set([
+	"web/src/App.tsx",
+	"web/src/use-chat.ts",
+	"web/src/components/SettingsModal.tsx",
+	"web/src/components/LeftPanel.tsx",
+]);
+
+/** 尚未拆完的存量超标前端文件行数基线（只降不升） */
+const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
+	"web/src/App.tsx": 3705,
+	"web/src/components/AgentBotsSection.tsx": 625,
+	"web/src/components/BarItem.tsx": 1268,
+	"web/src/components/ChatInput.tsx": 2273,
+	"web/src/components/DeviceCenter.tsx": 836,
+	"web/src/components/DeviceExecutionSettings.tsx": 922,
+	"web/src/components/DeviceGroupManager.tsx": 778,
+	"web/src/components/DirectoryBrowser.tsx": 1231,
+	"web/src/components/FileChangeCard.tsx": 608,
+	"web/src/components/FilePreview.tsx": 855,
+	"web/src/components/GlobalSearchModal.tsx": 831,
+	"web/src/components/GroupConversation.tsx": 948,
+	"web/src/components/GroupDeliveries.tsx": 612,
+	"web/src/components/GroupIntegration.tsx": 853,
+	"web/src/components/GroupWebhooks.tsx": 870,
+	"web/src/components/InstalledPluginsPanel.tsx": 653,
+	"web/src/components/LeftPanel.tsx": 3649,
+	"web/src/components/LocalBots.tsx": 697,
+	"web/src/components/McpServersPanel.tsx": 1170,
+	"web/src/components/Message.tsx": 2594,
+	"web/src/components/MessageList.tsx": 2803,
+	"web/src/components/ModelConfigModal.tsx": 2209,
+	"web/src/components/PresetShareModal.tsx": 876,
+	"web/src/components/PromptTemplates.tsx": 898,
+	"web/src/components/QuickAskPopover.tsx": 784,
+	"web/src/components/RightPanel.tsx": 1738,
+	"web/src/components/SCMPanel.tsx": 2158,
+	"web/src/components/SchedulerPanel.tsx": 801,
+	"web/src/components/SettingsModal.tsx": 2754,
+	"web/src/components/SubagentInspectorView.tsx": 721,
+	"web/src/components/TerminalPanel.tsx": 1166,
+	"web/src/components/ToolCallBlock.tsx": 1356,
+	"web/src/components/ToolInspectorModal.tsx": 1393,
+	"web/src/components/TopBar.tsx": 1860,
+	"web/src/components/TurnReviewDrawer.tsx": 726,
+	"web/src/components/canvas/CanvasNodeCard.tsx": 802,
+	"web/src/components/canvas/CanvasNodeDrawer.tsx": 1082,
+	"web/src/components/canvas/CanvasStudio.tsx": 1479,
+	"web/src/components/canvas/CanvasTypes.ts": 1067,
+	"web/src/file-diff.ts": 735,
+	"web/src/optimistic-queue.ts": 632,
+	"web/src/plugin-host.ts": 1166,
+	"web/src/ui-slots.ts": 2223,
+	"web/src/use-chat.ts": 938,
+};
 
 /** 禁止被契约层及已解耦外围模块反向引用的巨型/入口模块 */
 const FORBIDDEN_GOD_TARGETS = new Set([
@@ -31,17 +89,21 @@ const DECOUPLED_PERIPHERAL_FILES = [
 	"server/engine-service.ts",
 ];
 
-function walkTsFiles(dir: string, out: string[] = []): string[] {
+function walkSourceFiles(dir: string, exts = [".ts"], out: string[] = []): string[] {
 	if (!existsSync(dir)) return out;
 	for (const entry of readdirSync(dir, { withFileTypes: true })) {
 		const full = join(dir, entry.name);
 		if (entry.isDirectory()) {
-			walkTsFiles(full, out);
-		} else if (entry.isFile() && entry.name.endsWith(".ts") && !entry.name.endsWith(".d.ts")) {
+			walkSourceFiles(full, exts, out);
+		} else if (entry.isFile() && exts.some((ext) => entry.name.endsWith(ext)) && !entry.name.endsWith(".d.ts")) {
 			out.push(full);
 		}
 	}
 	return out;
+}
+
+function walkTsFiles(dir: string, out: string[] = []): string[] {
+	return walkSourceFiles(dir, [".ts"], out);
 }
 
 interface ParsedImport {
@@ -49,27 +111,41 @@ interface ParsedImport {
 	typeOnly: boolean;
 }
 
-/** 剥离注释后提取静态 import / export ... from 语句 */
+/** 剥离注释后提取静态 import / export ... from、动态 import("...") 与内联类型 import("...").Type */
 function extractImports(src: string): ParsedImport[] {
 	const cleaned = src
 		.replace(/\/\*[\s\S]*?\*\//g, "")
 		.replace(/\/\/[^\n]*/g, "");
 	const results: ParsedImport[] = [];
-	const re = /(?:^|\n)\s*(import|export)\s+(type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']/g;
-	for (const match of cleaned.matchAll(re)) {
+	const staticRe = /(?:^|\n)\s*(import|export)\s+(type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']/g;
+	for (const match of cleaned.matchAll(staticRe)) {
 		const typeOnly = Boolean(match[2]);
 		const specifier = match[3];
+		results.push({ specifier, typeOnly });
+	}
+	// 补齐动态 import("...") 与内联类型 import("./...").Type 解析盲区
+	const callRe = /\bimport\s*\(\s*["']([^"']+)["']\s*\)(\s*\.)?/g;
+	for (const match of cleaned.matchAll(callRe)) {
+		const specifier = match[1];
+		const typeOnly = Boolean(match[2]);
 		results.push({ specifier, typeOnly });
 	}
 	return results;
 }
 
-/** 将相对路径导入解析为仓库根相对路径（统一 .js -> .ts） */
+/** 将相对路径导入解析为仓库根相对路径（统一 .js -> .ts，支持无后缀 .ts/.tsx 自动匹配） */
 function resolveRepoImport(fromFileAbs: string, specifier: string): string | null {
 	if (!specifier.startsWith(".")) return null;
 	const raw = resolve(dirname(fromFileAbs), specifier);
-	const tsPath = raw.replace(/\.js$/, ".ts");
-	return relative(root, tsPath).replace(/\\/g, "/");
+	if (raw.endsWith(".js")) {
+		return relative(root, raw.replace(/\.js$/, ".ts")).replace(/\\/g, "/");
+	}
+	for (const candidate of [raw, `${raw}.ts`, `${raw}.tsx`, join(raw, "index.ts"), join(raw, "index.tsx")]) {
+		if (existsSync(candidate)) {
+			return relative(root, candidate).replace(/\\/g, "/");
+		}
+	}
+	return relative(root, raw).replace(/\\/g, "/");
 }
 
 describe("architecture boundaries", () => {
@@ -166,6 +242,76 @@ describe("architecture boundaries", () => {
 				) {
 					violations.push(`${rel} -> ${target} (禁止反向依赖 universal/)`);
 				}
+			}
+		}
+
+		expect(violations).toEqual([]);
+	});
+
+	it("extractImports 覆盖静态 import/export、动态 import() 与内联类型 import().Type", () => {
+		const sample = [
+			'import { a } from "./a";',
+			'import type { B } from "./b";',
+			'export { c } from "./c";',
+			'const d = await import("./d");',
+			'type E = import("./e").Foo;',
+		].join("\n");
+		expect(extractImports(sample)).toEqual([
+			{ specifier: "./a", typeOnly: false },
+			{ specifier: "./b", typeOnly: true },
+			{ specifier: "./c", typeOnly: false },
+			{ specifier: "./d", typeOnly: false },
+			{ specifier: "./e", typeOnly: true },
+		]);
+	});
+
+	it("前端子目录（chat / hooks / settings / left-panel）禁止反向引用顶层入口且行数 <= 600", () => {
+		const guardedDirs = [
+			join(webSrcDir, "chat"),
+			join(webSrcDir, "hooks"),
+			join(webSrcDir, "components", "settings"),
+			join(webSrcDir, "components", "left-panel"),
+		];
+		const files = guardedDirs.flatMap((d) => walkSourceFiles(d, [".ts", ".tsx"]));
+		expect(files.length).toBeGreaterThan(0);
+
+		const lineViolations: string[] = [];
+		const importViolations: string[] = [];
+
+		for (const fileAbs of files) {
+			const rel = relative(root, fileAbs).replace(/\\/g, "/");
+			const src = readFileSync(fileAbs, "utf8");
+			const lineCount = src.split("\n").length;
+			if (lineCount > MAX_NEW_MODULE_LINES) {
+				lineViolations.push(`${rel}: ${lineCount} 行 (上限 ${MAX_NEW_MODULE_LINES})`);
+			}
+			for (const imp of extractImports(src)) {
+				const target = resolveRepoImport(fileAbs, imp.specifier);
+				if (target && FORBIDDEN_FRONTEND_GOD_TARGETS.has(target)) {
+					importViolations.push(`${rel} 禁止反向引用 ${target}`);
+				}
+			}
+		}
+
+		expect(lineViolations).toEqual([]);
+		expect(importViolations).toEqual([]);
+	});
+
+	it("web/src 新增文件不超过 600 行，存量超标文件遵循只降不升基线白名单", () => {
+		const allWebFiles = walkSourceFiles(webSrcDir, [".ts", ".tsx"]);
+		expect(allWebFiles.length).toBeGreaterThan(0);
+
+		const violations: string[] = [];
+		for (const fileAbs of allWebFiles) {
+			const rel = relative(root, fileAbs).replace(/\\/g, "/");
+			const lineCount = readFileSync(fileAbs, "utf8").split("\n").length;
+			const baseline = LEGACY_FRONTEND_LINE_BASELINE[rel];
+			if (baseline !== undefined) {
+				if (lineCount > baseline) {
+					violations.push(`${rel}: ${lineCount} 行超过存量基线 ${baseline} 行`);
+				}
+			} else if (lineCount > MAX_NEW_MODULE_LINES) {
+				violations.push(`${rel}: ${lineCount} 行超过新文件上限 ${MAX_NEW_MODULE_LINES} 行`);
 			}
 		}
 

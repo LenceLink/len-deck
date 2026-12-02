@@ -12,7 +12,7 @@ import {
 	type TtsSettings,
 } from "../tts";
 import type { UiTextBlock } from "../types";
-import type { ChatState, Notice } from "../use-chat";
+import type { ChatState, Notice } from "../chat/chat-types";
 
 export interface UseChatSideEffectsOptions {
 	isStreaming: boolean | undefined;
