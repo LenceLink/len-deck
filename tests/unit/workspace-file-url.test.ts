@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
 	isLoopbackAccess,
 	isExternalOrProtocolLink,
+	markdownFileUrlTransform,
 	normalizeTargetFilePath,
 	isHtmlDocumentPath,
 	resolveWorkspaceFileUrl,
@@ -41,6 +42,17 @@ describe("workspace-file-url", () => {
 			expect(isExternalOrProtocolLink("/var/log/app.log")).toBe(false);
 			expect(isExternalOrProtocolLink("C:\\Users\\admin\\file.txt")).toBe(false);
 			expect(isExternalOrProtocolLink("file:///C:/test.png")).toBe(false);
+			expect(isExternalOrProtocolLink("sandbox:/tmp/verification_qr.png")).toBe(false);
+			expect(isExternalOrProtocolLink("sandbox:///tmp/verification_qr.png")).toBe(false);
+		});
+	});
+
+	describe("markdownFileUrlTransform", () => {
+		it("preserves local and sandbox file URLs while delegating other protocols", () => {
+			expect(markdownFileUrlTransform("sandbox:/tmp/verification_qr.png", "href")).toBe("sandbox:/tmp/verification_qr.png");
+			expect(markdownFileUrlTransform("sandbox:///tmp/qr.png", "src")).toBe("sandbox:///tmp/qr.png");
+			expect(markdownFileUrlTransform("https://example.com/a.png", "href")).toBe("https://example.com/a.png");
+			expect(markdownFileUrlTransform("javascript:alert(1)", "href")).toBe("");
 		});
 	});
 
@@ -49,6 +61,11 @@ describe("workspace-file-url", () => {
 			expect(normalizeTargetFilePath("file:///C:/path/to/file.txt")).toBe("C:/path/to/file.txt");
 			expect(normalizeTargetFilePath("file:///D:\\data\\report.pdf")).toBe("D:/data/report.pdf");
 			expect(normalizeTargetFilePath("sub\\dir\\image.png")).toBe("sub/dir/image.png");
+			expect(normalizeTargetFilePath("sandbox:/tmp/verification_qr.png")).toBe("/tmp/verification_qr.png");
+			expect(normalizeTargetFilePath("sandbox:///tmp/verification_qr.png")).toBe("/tmp/verification_qr.png");
+			expect(normalizeTargetFilePath("sandbox://localhost/tmp/verification_qr.png")).toBe("/tmp/verification_qr.png");
+			expect(normalizeTargetFilePath("sandbox:///C:/path/to/file.txt")).toBe("C:/path/to/file.txt");
+			expect(normalizeTargetFilePath("sandbox:sub/dir/file.txt")).toBe("sub/dir/file.txt");
 		});
 
 		it("strips workspace root if absolute path is inside current cwd", () => {

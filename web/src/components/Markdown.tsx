@@ -55,7 +55,7 @@ const MdBaseDirContext = createContext("");
 /** 将相对路径基于 baseDir 拼接并规范化（处理 `.` 和 `..`） */
 function joinRelativePath(baseDir: string, rel: string): string {
 	const raw = rel.split(/[?#]/)[0];
-	if (!raw || raw.startsWith("/") || raw.startsWith("~/") || /^[A-Za-z]:[\\/]/.test(raw)) return raw;
+	if (!raw || raw.startsWith("/") || raw.startsWith("~/") || /^[A-Za-z]:[\\/]/.test(raw) || /^(?:file:\/\/|sandbox:)/i.test(raw)) return raw;
 	const base = baseDir.replace(/\/+$/, "");
 	if (!base) return raw;
 	const parts = `${base}/${raw}`.split("/");

@@ -25,12 +25,12 @@ export function isExternalOrProtocolLink(target: string): boolean {
 		t.startsWith("pi-path://")
 	)
 		return true;
-	if (/^[a-z]:[\\/]/i.test(t) || /^file:\/\//i.test(t)) return false;
+	if (/^[a-z]:[\\/]/i.test(t) || /^file:\/\//i.test(t) || /^sandbox:/i.test(t)) return false;
 	return /^[a-z][a-z\d+.-]*:/i.test(t);
 }
 
 export function markdownFileUrlTransform(url: string, key: string): string {
-	if ((key === "href" || key === "src") && /^(?:[a-z]:[\\/]|file:\/\/|pi-file:\/\/|pi-path:\/\/)/i.test(url)) {
+	if ((key === "href" || key === "src") && /^(?:[a-z]:[\\/]|file:\/\/|pi-file:\/\/|pi-path:\/\/|sandbox:)/i.test(url)) {
 		return url;
 	}
 	return defaultUrlTransform(url);
@@ -38,7 +38,7 @@ export function markdownFileUrlTransform(url: string, key: string): string {
 
 export function normalizeTargetFilePath(raw: string, currentCwd?: string): string {
 	let p = raw.trim();
-	p = p.replace(/^file:\/\/(?:localhost(?=\/))?/i, "");
+	p = p.replace(/^(?:file:\/\/(?:localhost(?=\/))?|sandbox:(?:\/\/(?:localhost(?=\/))?)?)/i, "");
 	try {
 		p = decodeURIComponent(p);
 	} catch {}
