@@ -29,27 +29,22 @@ import { setBotChatHost } from "./device-center/bot-chat.js";
 import { startBotMemoryMaintenance } from "./device-center/bot-memory-scheduler.js";
 import { ALL_AGENT_TOOL_ENTRIES, effectiveDisabledAgentTools, isToolSupportedOnPlatform } from "./tool-manager.js";
 import "./patch-remote-catalog.js";
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { registerPromptTemplateRoutes } from "./prompt-templates.js";
 import { createQuickAskRuntime, registerQuickAskRoutes } from "./quick-ask.js";
 import { QuickAskError, readQuickAskHistoryConversation } from "./quick-ask-context.js";
 import { SandboxManager } from "./sandbox-service.js";
 import { registerSystemScreenshotRoutes } from "./system-screenshot.js";
 import { registerEngineUpdateRoutes } from "./engine-update.js";
-import { open as fsOpen, readFile, realpath, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage } from "node:http";
-import { proxyHttp, type ProxyHit } from "./http-proxy.js";
-import { saveSetupConfig } from "./setup-config.js";
 import { createConnection } from "node:net";
-import { basename, delimiter, join, resolve, sep } from "node:path";
-import { homedir, tmpdir } from "node:os";
-import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { delimiter, join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { randomBytes, randomUUID } from "node:crypto";
 import { registerTtsRoutes } from "./tts-routes.js";
 import express from "express";
 import { mobileCors, mobileOriginAuthorized } from "./mobile-origin.js";
 import { createMobilePushService } from "./mobile-push.js";
-import type { MobileNotificationEvent } from "./mobile-notification-events.js";
-import compression from "compression";
 import { WebSocket, WebSocketServer } from "ws";
 import { VERSION, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { sdkCopies, sdkOriginNote } from "./sdk-origin.js";
@@ -66,11 +61,10 @@ import { ClientStateStore } from "./client-state.js";
 import { UnifiedSessionIndex } from "./unified-sessions.js";
 import { bootstrapUnifiedSessionIndex } from "./unified-sessions-bootstrap.js";
 import { MultiEngineBroker } from "./multi-engine.js";
-import { isAbsoluteWirePath, wireToAbs } from "./files-service.js";
 import { WS_MAX_PAYLOAD_BYTES } from "./payload-limits.js";
-import { httpHostAllowed, isLoopbackHost, hostWithoutPort } from "./host-guard.js";
+import { httpHostAllowed, isLoopbackHost } from "./host-guard.js";
 import { registerFileTransferRoutes } from "./file-transfer-routes.js";
-import { initAttachmentStore, findAttachment } from "./attachment-store.js";
+import { initAttachmentStore } from "./attachment-store.js";
 import { registerSetupAndAuthRoutes } from "./routes/setup-auth-routes.js";
 import { registerFilePreviewRoutes } from "./routes/file-preview-routes.js";
 import { registerAssetsAndPluginsRoutes, registerWebDistRoutes } from "./routes/assets-plugins-routes.js";
@@ -78,7 +72,6 @@ import { startControlServer } from "./control-socket.js";
 import { scheduleUploadCleanup } from "./uploads.js";
 import { ensureWindowsBash, windowsBashDir } from "./ensure-bash.js";
 import { augmentNodePath, augmentNodePathFromShell } from "./node-path.js";
-import { listThemes, readThemeCss, resolveThemeFile } from "./themes.js";
 import { isManaged, managedRefusal } from "./managed.js";
 import { launchOrigin, toServiceInfo } from "./launch-origin.js";
 import { acquireKernelLock, formatLockDenied, releaseKernelLock } from "../shared/instance-lock.js";
@@ -99,26 +92,8 @@ import {
 	isClientMessageEnvelope,
 	isClientMessageWithinByteLimit,
 } from "./ws-pending-queue.js";
-import {
-	installPack,
-	isKnownPack,
-	listPacks,
-	loadServerStrings,
-	readPackFile,
-	removePack,
-	resolveSystemDefaultLocale,
-	unloadServerStrings,
-} from "./locales.js";
-import {
-	PluginManager,
-	resolvePluginClientFile,
-	resolvePluginSharedFile,
-	type PluginChatRequest,
-	type PluginConversationQuery,
-	type PluginConversationSnapshot,
-	type PluginRunEvent,
-} from "./plugins.js";
-import type { ToolPostRequest, ToolPreRequest } from "./plugin-tool-guard.js";
+import { loadServerStrings } from "./locales.js";
+import { PluginManager } from "./plugins.js";
 import { confirmPluginInstall, PluginInstaller } from "./plugin-installer.js";
 import { syncPluginCatalog } from "./plugin-catalog-sync.js";
 import type { ServerLang } from "./i18n.js";
@@ -140,20 +115,14 @@ import { deliverScheduledRun, type SchedulerWakeReceipt } from "./scheduler-deli
 import { BackgroundExecutorRegistry } from "./background-executors.js";
 import { initHttpProxy } from "./http-proxy.js";
 import { globalLspPool } from "./lsp-tool.js";
-import { buildPiWebTokenCookie, decodeCookieToken, isTlsRequest } from "./auth-cookie.js";
-import { authBlocked, noteAuthFailure, resetAuth } from "./auth-throttle.js";
-import { AUTH_ERROR_PARAM, AUTH_LOGIN_PATH, loginFailureLocation, sanitizeNextPath } from "./auth-login.js";
+import { isTlsRequest } from "./auth-cookie.js";
 import {
 	configFilePath,
-	isLoopbackAddress,
 	loadServerFileConfig,
 	saveServerFileConfig,
-	tokenWarning,
 } from "./server-config.js";
-import { renderSetupHtml } from "./setup-page.js";
 import { setupGate } from "./setup-gate.js";
 import { storageIntegritySnapshot } from "./versioned-doc.js";
-import { buildLangCookie, readLangCookie, renderUnauthorizedHtml, resolvePageLang } from "./unauthorized-page.js";
 import { formatStartupBannerLines } from "./startup-banner.js";
 import { getAppVersion, getPkgRoot } from "./pkg-info.js";
 import {
@@ -170,12 +139,7 @@ import {
 	handleInteractiveResponseMessage,
 	handleRemoteSshMessage,
 } from "./dispatch-domain-handlers.js";
-import {
-	RemoteSshService,
-	isRemoteWorkspaceUri,
-	serveRemoteWorkspaceFile,
-	setGlobalRemoteSshService,
-} from "./remote-ssh-service.js";
+import { RemoteSshService, setGlobalRemoteSshService } from "./remote-ssh-service.js";
 import { handlePluginMessage } from "./dispatch-plugin-handlers.js";
 import { materializeNativeCliReferences } from "./native-cli-references.js";
 import { CanvasOrchestrator } from "./canvas/canvas-orchestrator.js";
@@ -183,7 +147,6 @@ import { executeScheduledCanvas, validateScheduledCanvas } from "./canvas/canvas
 import { setCanvasBroadcaster, setCanvasRuntime } from "./canvas/canvas-agent-tool.js";
 import { handleCanvasMessage } from "./canvas/canvas-dispatch.js";
 import type {
-	BgServer,
 	ThinkingLevel,
 	ClientMessage,
 	UiApprovalRule,

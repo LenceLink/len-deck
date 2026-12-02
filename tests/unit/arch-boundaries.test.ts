@@ -8,6 +8,7 @@ const root = resolve(here, "..", "..");
 const serverDir = join(root, "server");
 const contractsDir = join(serverDir, "contracts");
 const domainsDir = join(serverDir, "domains");
+const routesDir = join(serverDir, "routes");
 
 const webSrcDir = join(root, "web", "src");
 
@@ -264,6 +265,40 @@ describe("architecture boundaries", () => {
 		expect(violations).toEqual([]);
 	});
 
+	it("server/routes/* 文件行数不超过 600 行且禁止反向引用入口或引擎内部实现", () => {
+		const routeFiles = walkTsFiles(routesDir);
+		expect(routeFiles.length).toBeGreaterThan(0);
+
+		const lineViolations: string[] = [];
+		const importViolations: string[] = [];
+
+		for (const fileAbs of routeFiles) {
+			const rel = relative(root, fileAbs).replace(/\\/g, "/");
+			const src = readFileSync(fileAbs, "utf8");
+			const lineCount = src.split("\n").length;
+			if (lineCount > MAX_NEW_MODULE_LINES) {
+				lineViolations.push(`${rel}: ${lineCount} 行 (上限 ${MAX_NEW_MODULE_LINES})`);
+			}
+			for (const imp of extractImports(src)) {
+				const target = resolveRepoImport(fileAbs, imp.specifier);
+				if (!target) continue;
+				if (FORBIDDEN_GOD_TARGETS.has(target)) {
+					importViolations.push(`${rel} 禁止反向引用 ${target}`);
+				}
+				if (
+					target.startsWith("server/universal/") ||
+					target.startsWith("server/durable/") ||
+					target.startsWith("server/dsh/")
+				) {
+					importViolations.push(`${rel} 禁止直连跨引擎目录 ${target}`);
+				}
+			}
+		}
+
+		expect(lineViolations).toEqual([]);
+		expect(importViolations).toEqual([]);
+	});
+
 	it("共享模块与 Pi 核心禁止直连跨引擎目录（universal / durable / dsh）", () => {
 		const violations: string[] = [];
 		for (const rel of CROSS_ENGINE_ISOLATED_FILES) {
@@ -352,27 +387,6 @@ describe("architecture boundaries", () => {
 			}
 		}
 
-		expect(violations).toEqual([]);
-	});
-
-	it("共享模块与 Pi 核心禁止直连跨引擎目录（universal / durable / dsh）", () => {
-		const violations: string[] = [];
-		for (const rel of CROSS_ENGINE_ISOLATED_FILES) {
-			const fileAbs = join(root, rel);
-			if (!existsSync(fileAbs)) continue;
-			const src = readFileSync(fileAbs, "utf8");
-			for (const imp of extractImports(src)) {
-				const target = resolveRepoImport(fileAbs, imp.specifier);
-				if (!target) continue;
-				if (
-					target.startsWith("server/universal/") ||
-					target.startsWith("server/durable/") ||
-					target.startsWith("server/dsh/")
-				) {
-					violations.push(`${rel} -> ${target}`);
-				}
-			}
-		}
 		expect(violations).toEqual([]);
 	});
 });
