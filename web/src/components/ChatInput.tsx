@@ -378,8 +378,13 @@ export const ChatInput = memo(function ChatInput({
 			const next = current.slice(0, start) + insert + current.slice(end);
 			commitInsertion(next);
 			const newCursor = start + insert.length;
+			const isTouchCoarse = typeof window !== "undefined" && Boolean(window.matchMedia?.("(pointer: coarse)")?.matches);
+			const hasPreviewOverlay = typeof document !== "undefined" && Boolean(document.querySelector(".fp-overlay"));
 			requestAnimationFrame(() => {
-				ta.focus();
+				// 移动端触屏或文件预览浮层仍打开时不主动 focus，避免误唤醒系统输入法或抢走弹层焦点
+				if (!isTouchCoarse && !hasPreviewOverlay) {
+					ta.focus();
+				}
 				ta.selectionStart = ta.selectionEnd = newCursor;
 			});
 		});
