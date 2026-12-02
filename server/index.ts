@@ -71,7 +71,9 @@ import { WS_MAX_PAYLOAD_BYTES } from "./payload-limits.js";
 import { httpHostAllowed, isLoopbackHost, hostWithoutPort } from "./host-guard.js";
 import { registerFileTransferRoutes } from "./file-transfer-routes.js";
 import { initAttachmentStore, findAttachment } from "./attachment-store.js";
-import { isOfficeFile, OFFICE_MAX_FILE_BYTES, unzipFiles } from "./office-parse.js";
+import { registerSetupAndAuthRoutes } from "./routes/setup-auth-routes.js";
+import { registerFilePreviewRoutes } from "./routes/file-preview-routes.js";
+import { registerAssetsAndPluginsRoutes, registerWebDistRoutes } from "./routes/assets-plugins-routes.js";
 import { startControlServer } from "./control-socket.js";
 import { scheduleUploadCleanup } from "./uploads.js";
 import { ensureWindowsBash, windowsBashDir } from "./ensure-bash.js";
@@ -367,7 +369,9 @@ if (process.platform === "win32") {
 const app = express();
 const deviceLanAccess = createDeviceLanAccess();
 const mobilePush = createMobilePushService({ dataDir: DATA_DIR });
-const mobileOriginOptions = { tokenConfigured: () => Boolean(AUTH_TOKEN), authorize: tokenOk };
+let tokenOk: (req: { headers: IncomingMessage["headers"]; url?: string; socket?: { remoteAddress?: string } }) => boolean =
+	() => false;
+const mobileOriginOptions = { tokenConfigured: () => Boolean(AUTH_TOKEN), authorize: (req: Parameters<typeof tokenOk>[0]) => tokenOk(req) };
 app.use((req, res, next) => {
 	const hostHeader = req.headers.host;
 	if (
@@ -398,232 +402,23 @@ app.use((req, res, next) => (isSuperagentWebhook(req) ? webhookJson : defaultJso
 
 export { setupGate };
 
-app.get("/setup", setupGate, (_req, res) => {
-	res.setHeader("Content-Type", "text/html; charset=utf-8");
-	res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
-	res.end(renderSetupHtml());
-});
-
-app.get("/api/setup/status", setupGate, (_req, res) => {
-	res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
-	res.json({
-		ok: true,
-		token: AUTH_TOKEN,
-		tokenSet: AUTH_TOKEN.length > 0,
-		tokenWarning: AUTH_TOKEN ? tokenWarning(AUTH_TOKEN) : "",
-		host: HOST,
-		port: PORT,
-		allowHosts: ALLOW_HOSTS.join(","),
-		allowOrigins: ALLOW_ORIGINS.join(","),
-		configFile: `${DATA_DIR}/server-config.json`,
-	});
-});
-
-app.post("/api/setup/save", setupGate, async (req, res) => {
-	const result = await saveSetupConfig(
-		req.body,
-		loadServerFileConfig(DATA_DIR),
-		{ token: AUTH_TOKEN, host: HOST, port: PORT, allowHosts: ALLOW_HOSTS, allowOrigins: ALLOW_ORIGINS },
-		(next) => saveServerFileConfig(DATA_DIR, next),
-	);
-	if (!result.ok) {
-		res.status(result.status).json({ ok: false, error: result.error });
-		return;
-	}
-	AUTH_TOKEN = result.nextToken;
-	if (AUTH_TOKEN) {
-		res.setHeader("Set-Cookie", buildPiWebTokenCookie(encodeURIComponent(AUTH_TOKEN), 31536000, isTlsRequest(req)));
-	} else if (result.tokenApplied) {
-		res.setHeader("Set-Cookie", [buildPiWebTokenCookie("", 0, false), buildPiWebTokenCookie("", 0, true)]);
-	}
-	res.json({
-		ok: true,
-		tokenApplied: result.tokenApplied,
-		restartRequired: result.restartRequired,
-		saved: result.saved,
-	});
-});
-
-function requestTokens(req: { headers: IncomingMessage["headers"]; url?: string }): string[] {
-	const out: string[] = [];
-	const auth = req.headers.authorization;
-	if (typeof auth === "string" && auth.startsWith("Bearer ")) out.push(auth.slice(7).trim());
-	const header = req.headers["x-pi-token"];
-	if (typeof header === "string") out.push(header.trim());
-	try {
-		const q = new URL(req.url ?? "/", "http://localhost").searchParams.get("token");
-		if (q) out.push(q.trim());
-	} catch {}
-	const cookie = req.headers.cookie;
-	if (typeof cookie === "string") {
-		for (const part of cookie.split(";")) {
-			const [k, ...rest] = part.trim().split("=");
-			if (k !== "pi_web_token") continue;
-			const raw = rest.join("=").trim();
-			if (!raw) continue;
-			out.push(raw);
-			const decoded = decodeCookieToken(raw);
-			if (decoded !== raw) out.push(decoded);
-		}
-	}
-	return out.filter(Boolean);
-}
-
-function sameSecret(candidate: string): boolean {
-	const a = createHash("sha256").update(candidate).digest();
-	const b = createHash("sha256").update(AUTH_TOKEN).digest();
-	return timingSafeEqual(a, b);
-}
-
-function tokenOk(req: Parameters<typeof requestTokens>[0] & { socket?: { remoteAddress?: string } }): boolean {
-	// 口令失败计数的唯一接入点（issue #969）：cookie / `?token=` / header / Bearer / WS 升级
-	// 全部经过这里，所以限速必须在“比对口令”这个动作上，而不是挂在某条路由上。
-	const address = req.socket?.remoteAddress;
-	if (authBlocked(address)) return false;
-	if (requestTokens(req).some(sameSecret)) {
-		resetAuth(address);
-		return true;
-	}
-	noteAuthFailure(address);
-	return false;
-}
-
-function cookieToken(req: { headers: IncomingMessage["headers"] }): string {
-	const cookie = req.headers.cookie;
-	if (typeof cookie !== "string") return "";
-	for (const part of cookie.split(";")) {
-		const [k, ...rest] = part.trim().split("=");
-		if (k === "pi_web_token") return decodeCookieToken(rest.join("=").trim());
-	}
-	return "";
-}
-
-function splatParam(req: { params: unknown }): string {
-	const v = (req.params as unknown as Record<string, string | string[] | undefined>).splat;
-	if (Array.isArray(v)) return v.join("/");
-	return String(v ?? "");
-}
-
-function livePreviewCapability(req: { method: string; path: string }): ProxyHit | undefined {
-	if (req.method !== "GET" && req.method !== "HEAD") return undefined;
-	const candidate = /^\/__live-preview\/[a-f0-9]{64}(?=\/|$)/.exec(req.path)?.[0];
-	if (!candidate) return undefined;
-	const hit = pluginMgr.findProxy(req.path);
-	if (!hit || hit.pluginId !== "live-preview" || !/^\/__live-preview\/[a-f0-9]{64}$/.test(hit.prefix)) return undefined;
-	if (
-		!timingSafeEqual(createHash("sha256").update(candidate).digest(), createHash("sha256").update(hit.prefix).digest())
-	)
-		return undefined;
-	return hit;
-}
-
-app.use((req, res, next) => {
-	if (!isSuperagentWebhook(req)) return next();
-	const provider = req.path.slice(req.path.lastIndexOf("/") + 1);
-	pluginMgr.handleHttp("superagent", "POST", `/webhooks/${provider}`, req, res);
-});
-
-// 口令登录表单：原生 POST → 303 → GET，浏览器密码管理器才愿意询问「是否保存密码」
-// （JS preventDefault + `?token=` 跳转不满足条件）。安全约束见 server/auth-login.ts。
-// 必须注册在下面的鉴权中间件之前。
-app.post(AUTH_LOGIN_PATH, express.urlencoded({ extended: false, limit: "8kb" }), (req, res) => {
-	const body = (req.body ?? {}) as Record<string, unknown>;
-	const submitted = typeof body.token === "string" ? body.token.trim() : "";
-	const next = sanitizeNextPath(body.next);
-	const address = req.socket?.remoteAddress;
-	// 登录表单不走 `tokenOk()`（它只比 header/cookie/query），所以这里单独问一次同一个判据：
-	// 否则“表单登录”就是绕过限速的旁路。
-	if (authBlocked(address)) {
-		res.redirect(303, loginFailureLocation(next));
-		return;
-	}
-	if (AUTH_TOKEN && submitted && sameSecret(submitted)) {
-		resetAuth(address);
-		res.setHeader("Set-Cookie", buildPiWebTokenCookie(encodeURIComponent(AUTH_TOKEN), 31536000, isTlsRequest(req)));
-		res.redirect(303, next);
-		return;
-	}
-	if (AUTH_TOKEN && submitted) noteAuthFailure(address);
-	res.redirect(303, loginFailureLocation(next));
-});
-
-app.use((req, res, next) => {
-	const preview = livePreviewCapability(req);
-	if (preview) {
-		proxyHttp(preview, req, res);
-		return;
-	}
-	if (!AUTH_TOKEN) {
-		next();
-		return;
-	}
-	const ok = tokenOk(req);
-	const cookie = cookieToken(req);
-	const secure = isTlsRequest(req);
-	if (ok) {
-		if (!sameSecret(cookie)) {
-			res.setHeader("Set-Cookie", buildPiWebTokenCookie(encodeURIComponent(AUTH_TOKEN), 31536000, secure));
-		}
-	} else if (cookie) {
-		res.setHeader("Set-Cookie", [buildPiWebTokenCookie("", 0, false), buildPiWebTokenCookie("", 0, true)]);
-	}
-	// 入站 webhook 自带 token（Hub 侧严格比对，见 hub-webhooks 的 incomingWebhookToken）：
-	// 外部平台不可能持有本机口令，只能靠 webhook token 证明身份。只放行这一条精确路径，
-	// 不放宽到整个 /api/rooms —— 否则修"公网回调恒 401"会以相反方向变成越权。
-	if (req.path === "/api/health" || ok || isSelfAuthenticatedWebhook(req)) {
-		next();
-		return;
-	}
-	const isHtml = Boolean(req.headers.accept?.includes("text/html"));
-	if (isHtml) {
-		const isLoopback = isLoopbackAddress(req.socket?.remoteAddress);
-		res.status(401);
-		res.setHeader("Content-Type", "text/html; charset=utf-8");
-		res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
-		// 登录页的语言：?lang= > cookie > Accept-Language > zh（cookie 是登录前唯一能读到的偏好，见 issue #955）
-		const installedLangs = listPacks(DATA_DIR)
-			.filter((pack) => pack.installed)
-			.map((pack) => ({ code: pack.code, nativeName: pack.nativeName }));
-		const availableLangs = [
-			{ code: "zh", nativeName: "简体中文" },
-			{ code: "en", nativeName: "English" },
-			...installedLangs,
-		];
-		const resolvedLang = resolvePageLang({
-			query: req.query?.lang,
-			cookie: readLangCookie(req.headers.cookie),
-			acceptLanguage: req.headers["accept-language"],
-			available: availableLangs.map((l) => l.code),
-		});
-		if (resolvedLang.explicit) {
-			const prior = res.getHeader("Set-Cookie");
-			const cookies = Array.isArray(prior) ? [...prior] : prior ? [String(prior)] : [];
-			cookies.push(buildLangCookie(resolvedLang.lang));
-			res.setHeader("Set-Cookie", cookies);
-		}
-		const nextTarget = new URL(req.originalUrl ?? "/", "http://localhost");
-		nextTarget.searchParams.delete("lang");
-		res.send(
-			renderUnauthorizedHtml({
-				isLoopback,
-				isStaleCookie: Boolean(cookie),
-				port: PORT,
-				authFailed: req.query?.[AUTH_ERROR_PARAM] !== undefined,
-				nextPath: sanitizeNextPath(nextTarget.pathname + nextTarget.search),
-				lang: resolvedLang.lang,
-				langs: availableLangs,
-			}),
-		);
-		return;
-	}
-	res
-		.status(401)
-		.send(
-			cookie
-				? "unauthorized: PI_WEB_TOKEN required — 服务端口令已变更？已清除旧 token cookie，请用当前 ?token= 重新进入"
-				: "unauthorized: PI_WEB_TOKEN required (?token=…)",
-		);
-});
+({ tokenOk } = registerSetupAndAuthRoutes(app, {
+	dataDir: DATA_DIR,
+	host: HOST,
+	port: PORT,
+	allowHosts: ALLOW_HOSTS,
+	allowOrigins: ALLOW_ORIGINS,
+	setupGate,
+	getAuthToken: () => AUTH_TOKEN,
+	setAuthToken: (next) => {
+		AUTH_TOKEN = next;
+	},
+	isTlsRequest,
+	isSuperagentWebhook,
+	isSelfAuthenticatedWebhook,
+	findProxyHit: (path) => pluginMgr.findProxy(path),
+	handleSuperagentWebhook: (provider, req, res) => pluginMgr.handleHttp("superagent", "POST", `/webhooks/${provider}`, req, res),
+}));
 
 mobilePush.registerRoutes(app);
 registerTtsRoutes(app);
@@ -881,418 +676,28 @@ app.get("/api/health", (_req, res) => {
 	});
 });
 
-app.use(["/api/file", "/api/attachment/:hash", "/api/preview"], (req, res, next) => {
-	res.setHeader("Content-Security-Policy", req.query.allowJs === "1" ? "sandbox allow-scripts" : "sandbox");
-	res.setHeader("X-Content-Type-Options", "nosniff");
-	next();
-});
-
-app.get("/api/attachment/:hash", async (req, res) => {
-	try {
-		const hash = String(req.params.hash ?? "").trim();
-		const hit = await findAttachment(hash);
-		if (!hit) {
-			res.status(404).end("attachment not found");
-			return;
-		}
-		res.setHeader("Content-Type", hit.mimeType);
-		res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-		res.sendFile(hit.filePath, { dotfiles: "allow" }, (err) => {
-			if (!err) return;
-			if (!res.headersSent) res.status((err as { statusCode?: number }).statusCode ?? 500).end();
-			else res.destroy(err);
-		});
-	} catch (err) {
-		res.status(500).end((err as Error).message);
-	}
-});
-
-app.get("/api/file", async (req, res) => {
-	try {
-		const raw = typeof req.query.path === "string" ? req.query.path : "";
-		const cid = typeof req.query.clientId === "string" ? req.query.clientId : "";
-		const cs = cid ? service.get(cid) : undefined;
-		const root = cs?.cwd ?? CWD;
-		if (isRemoteWorkspaceUri(root)) {
-			await serveRemoteWorkspaceFile(
-				req,
-				res,
-				root,
-				raw,
-				{ isDownload: req.query.download === "1", allowAllTypes: true },
-				remoteSshService,
-			);
-			return;
-		}
-		const absWire = isAbsoluteWirePath(raw);
-		let abs: string;
-		if (absWire) {
-			abs = wireToAbs(raw);
-		} else {
-			const wp = workspacePath(root, raw);
-			if (!wp) {
-				res.status(400).end("path outside workspace");
-				return;
-			}
-			abs = wp.abs;
-		}
-		const name = basename(abs);
-		const isDownload = req.query.download === "1";
-		const st = await stat(abs);
-		if (!st.isFile()) {
-			res.status(400).end("not a file");
-			return;
-		}
-		if (isDownload) {
-			res.download(abs, name, { dotfiles: "allow" });
-		} else {
-			res.sendFile(abs, { dotfiles: "allow" });
-		}
-	} catch {
-		res.status(404).end("not found");
-	}
-});
-
-// 只读读取后台任务日志尾部（严格限制在 agy tasks 目录或临时目录的 task/pi-bg 日志文件内）
-app.get("/api/bg-task-log", async (req, res) => {
-	try {
-		const rawPath = typeof req.query.path === "string" ? req.query.path.trim() : "";
-		const rawTaskId = typeof req.query.taskId === "string" ? req.query.taskId.trim() : "";
-		const maxLines = Math.min(200, Math.max(10, Number(req.query.lines) || 60));
-
-		const brainRoot = resolve(homedir(), ".gemini", "antigravity-cli", "brain");
-		const altBrainRoot = resolve(homedir(), ".gemini", "antigravity", "brain");
-		let targetPath = "";
-		if (rawPath && /\.log$/i.test(rawPath)) {
-			targetPath = resolve(rawPath);
-		} else if (/^[a-zA-Z0-9_-]+\/task-[a-zA-Z0-9_-]+$/.test(rawTaskId)) {
-			const [sid, tid] = rawTaskId.split("/");
-			targetPath = resolve(brainRoot, sid, ".system_generated", "tasks", `${tid}.log`);
-		} else if (rawPath) {
-			targetPath = resolve(rawPath);
-		} else {
-			res.status(400).json({ error: "missing path or valid taskId" });
-			return;
-		}
-
-		const realTarget = await realpath(targetPath).catch(() => "");
-		if (!realTarget) {
-			res.json({ exists: false, lines: [], totalBytes: 0, updatedAt: 0 });
-			return;
-		}
-		const realBrain = await realpath(brainRoot).catch(() => brainRoot);
-		const realAltBrain = await realpath(altBrainRoot).catch(() => altBrainRoot);
-		const realTmp = await realpath(tmpdir()).catch(() => tmpdir());
-		const fileName = basename(realTarget);
-		const inBrain =
-			(realTarget.startsWith(realBrain + sep) || realTarget.startsWith(realAltBrain + sep)) &&
-			/^task-[a-zA-Z0-9._-]+\.log$/i.test(fileName);
-		const inSafeExecJobs = realTarget.includes(`${sep}.safe-exec${sep}jobs${sep}`) && /\.log$/i.test(fileName);
-		const inTmp = realTarget.startsWith(realTmp + sep) && /\.log$/i.test(fileName);
-		if (!inBrain && !inSafeExecJobs && !inTmp) {
-			console.warn(`[bg-task-log] blocked path: ${realTarget}`);
-			res.status(403).json({ error: `path not allowed (${fileName})` });
-			return;
-		}
-
-		const st = await stat(realTarget);
-		if (!st.isFile()) {
-			res.status(400).json({ error: "not a file" });
-			return;
-		}
-		const maxBytes = 32 * 1024;
-		const readBytes = Math.min(st.size, maxBytes);
-		const offset = Math.max(0, st.size - readBytes);
-		let text = "";
-		if (readBytes > 0) {
-			const fh = await fsOpen(realTarget, "r");
-			try {
-				const buf = Buffer.allocUnsafe(readBytes);
-				await fh.read(buf, 0, readBytes, offset);
-				text = buf.toString("utf8");
-			} finally {
-				await fh.close();
-			}
-		}
-		const rawLines = text.replace(/\r\n/g, "\n").split("\n");
-		if (offset > 0 && rawLines.length > 1) rawLines.shift();
-		while (rawLines.length > 0 && rawLines[rawLines.length - 1] === "") rawLines.pop();
-		const lines = rawLines.slice(-maxLines);
-		res.json({ exists: true, lines, totalBytes: st.size, updatedAt: st.mtimeMs });
-	} catch (err) {
-		res.status(500).json({ error: (err as Error).message });
-	}
-});
-
-app.get("/api/office-media", async (req, res) => {
-	try {
-		const rawPath = typeof req.query.path === "string" ? req.query.path : "";
-		const media = typeof req.query.media === "string" ? req.query.media : "";
-		if (!rawPath || !media) {
-			res.status(400).end("missing path or media");
-			return;
-		}
-		if (!/^image\d+\.(png|jpe?g|webp|gif|svg|bmp)$/i.test(media)) {
-			res.status(400).end("invalid media name");
-			return;
-		}
-		const cid = typeof req.query.clientId === "string" ? req.query.clientId : "";
-		const cs = cid ? service.get(cid) : undefined;
-		const root = cs?.cwd ?? CWD;
-		const absWire = isAbsoluteWirePath(rawPath);
-		let abs: string;
-		if (absWire) {
-			abs = wireToAbs(rawPath);
-		} else {
-			const wp = workspacePath(root, rawPath);
-			if (!wp) {
-				res.status(400).end("path outside workspace");
-				return;
-			}
-			abs = wp.abs;
-		}
-		if (!isOfficeFile(abs)) {
-			res.status(400).end("not an office file");
-			return;
-		}
-		const st = await stat(abs);
-		if (!st.isFile() || st.size > OFFICE_MAX_FILE_BYTES) {
-			res.status(400).end("file not found or too large");
-			return;
-		}
-		const data = await readFile(abs);
-		const zipFiles = unzipFiles(data, [`ppt/media/${media}`]);
-		const imgBuf = zipFiles.get(`ppt/media/${media}`);
-		if (!imgBuf) {
-			res.status(404).end("media not found");
-			return;
-		}
-		const ext = media.split(".").pop()?.toLowerCase() ?? "";
-		const mimeMap: Record<string, string> = {
-			png: "image/png",
-			jpg: "image/jpeg",
-			jpeg: "image/jpeg",
-			webp: "image/webp",
-			gif: "image/gif",
-			svg: "image/svg+xml",
-			bmp: "image/bmp",
-		};
-		res.setHeader("Content-Type", mimeMap[ext] || "application/octet-stream");
-		res.setHeader("Cache-Control", "public, max-age=86400, immutable");
-		if (ext === "svg") {
-			res.setHeader("Content-Security-Policy", "sandbox");
-			res.setHeader("X-Content-Type-Options", "nosniff");
-		}
-		res.send(imgBuf);
-	} catch {
-		res.status(404).end("not found");
-	}
-});
-
-app.get("/api/preview/*splat", async (req, res) => {
-	try {
-		const captured = splatParam(req);
-		const ABS_MARKER = "__abs__/";
-		const cid = typeof req.query.clientId === "string" ? req.query.clientId : "";
-		const cs = cid ? service.get(cid) : undefined;
-		const root = cs?.cwd ?? CWD;
-		if (isRemoteWorkspaceUri(root)) {
-			if (captured === "__abs__") {
-				res.status(400).end("bad absolute preview path");
-				return;
-			}
-			const remoteTarget = captured.startsWith(ABS_MARKER) ? captured.slice(ABS_MARKER.length) : captured;
-			if (captured.startsWith(ABS_MARKER) && !remoteTarget.startsWith("/")) {
-				res.status(400).end("bad absolute preview path");
-				return;
-			}
-			await serveRemoteWorkspaceFile(
-				req,
-				res,
-				root,
-				remoteTarget,
-				{ isDownload: false, allowAllTypes: true },
-				remoteSshService,
-			);
-			return;
-		}
-		let abs: string;
-		if (captured === "__abs__" || captured.startsWith(ABS_MARKER)) {
-			const wire = captured.slice(ABS_MARKER.length);
-			if (!isAbsoluteWirePath(wire)) {
-				res.status(400).end("bad absolute preview path");
-				return;
-			}
-			abs = wireToAbs(wire);
-		} else {
-			const wp = workspacePath(root, captured);
-			if (!wp) {
-				res.status(400).end("path outside workspace");
-				return;
-			}
-			abs = wp.abs;
-		}
-		const st = await stat(abs);
-		if (!st.isFile()) {
-			res.status(400).end("not a file");
-			return;
-		}
-		res.sendFile(abs, { dotfiles: "allow" });
-	} catch {
-		res.status(404).end("not found");
-	}
+registerFilePreviewRoutes(app, {
+	defaultCwd: CWD,
+	getClientRoot: (clientId) => service.get(clientId)?.cwd,
+	getRemoteSshService: () => remoteSshService,
+	resolveWorkspacePath: workspacePath,
 });
 
 function resolvePkgRoot(): string {
 	return getPkgRoot();
 }
 const pkgRoot = resolvePkgRoot();
-const BUILTIN_THEMES_DIR = join(pkgRoot, "themes");
-const USER_THEMES_DIR = join(DATA_DIR, "themes");
 
-app.get("/api/themes", (_req, res) => {
-	res.json({ themes: listThemes(BUILTIN_THEMES_DIR, USER_THEMES_DIR) });
-});
-const DEFAULT_LOCALE = resolveSystemDefaultLocale();
-
-app.get("/api/locales", (_req, res) => {
-	res.json({ packs: listPacks(DATA_DIR), defaultLocale: DEFAULT_LOCALE });
-});
-app.get("/api/locales/:code", (req, res) => {
-	const code = String(req.params.code ?? "");
-	if (!isKnownPack(code)) {
-		res.status(404).end("unknown locale");
-		return;
-	}
-	const pack = readPackFile(DATA_DIR, code);
-	if (!pack) {
-		res.status(404).end("locale not installed");
-		return;
-	}
-	res.setHeader("Cache-Control", "no-cache");
-	res.json(pack);
-});
-app.post("/api/locales/:code/install", async (req, res) => {
-	const code = String(req.params.code ?? "");
-	if (!isKnownPack(code)) {
-		res.status(400).json({ error: `unknown locale: ${code}` });
-		return;
-	}
-	try {
-		const meta = await installPack(DATA_DIR, code, { baseUrl: LOCALE_BASE_URL, version: appVersion() });
-		loadServerStrings(DATA_DIR);
-		res.json({ ok: true, ...meta });
-	} catch (e) {
-		res.status(502).json({ error: e instanceof Error ? e.message : String(e) });
-	}
-});
-app.delete("/api/locales/:code", (req, res) => {
-	const code = String(req.params.code ?? "");
-	if (!isKnownPack(code)) {
-		res.status(404).end("unknown locale");
-		return;
-	}
-	if (!removePack(DATA_DIR, code)) {
-		res.status(404).end("locale not installed");
-		return;
-	}
-	unloadServerStrings(code);
-	res.json({ ok: true });
-});
-app.get("/themes/bases/:name.css", (req, res) => {
-	if (!/^[A-Za-z0-9_-]+$/.test(req.params.name)) {
-		res.status(404).end("base not found");
-		return;
-	}
-	const baseFile = join(BUILTIN_THEMES_DIR, "bases", `${req.params.name}.css`);
-	if (!existsSync(baseFile) || !statSync(baseFile).isFile()) {
-		res.status(404).end("base not found");
-		return;
-	}
-	res.setHeader("Content-Type", "text/css; charset=utf-8");
-	res.setHeader("Cache-Control", "no-cache");
-	res.sendFile(baseFile);
-});
-
-app.get("/themes/:id.css", (req, res) => {
-	const file = resolveThemeFile(BUILTIN_THEMES_DIR, USER_THEMES_DIR, req.params.id);
-	if (!file) {
-		res.status(404).end("theme not found");
-		return;
-	}
-	res.setHeader("Content-Type", "text/css; charset=utf-8");
-	res.setHeader("Cache-Control", "no-cache");
-	const css = readThemeCss(file);
-	res.send(css);
-});
-
-const PLUGINS_DIR = join(DATA_DIR, "plugins");
-app.all(["/plugins-api/:id/*splat", "/plugins-api/:id"], (req, res) => {
-	const rest = splatParam(req);
-	const cid = typeof req.query.clientId === "string" ? req.query.clientId : "";
-	const cs = cid ? service.get(cid) : undefined;
-	if (cid && !cs) {
-		res.status(400).json({ error: "Unknown client workspace" });
-		return;
-	}
-	pluginMgr.handleHttp(
-		String(req.params.id ?? ""),
-		req.method,
-		rest,
-		req,
-		res,
-		cs ? { cwd: cs.cwd, roots: cs.workspaceRoots } : undefined,
-	);
-});
-
-app.use((req, res, next) => {
-	const hit = pluginMgr.findProxy(req.path);
-	if (!hit) {
-		next();
-		return;
-	}
-	proxyHttp(hit, req, res);
-});
-app.get("/plugins/:id/client/*splat", (req, res) => {
-	const rest = splatParam(req);
-	if (pluginMgr.isDomBundleBlocked(String(req.params.id ?? ""))) {
-		res.status(403).end("dom access not granted (settings > plugins > grant)");
-		return;
-	}
-	const abs = resolvePluginClientFile(PLUGINS_DIR, req.params.id, rest);
-	if (!abs) {
-		res.status(404).end("plugin not found");
-		return;
-	}
-	if (/\.(mjs|js)$/.test(abs)) {
-		res.setHeader("Content-Type", "text/javascript; charset=utf-8");
-	}
-	res.setHeader("Cache-Control", "no-cache");
-	res.sendFile(abs, { dotfiles: "allow" }, (err) => {
-		if (err && !res.headersSent)
-			res
-				.status((err as NodeJS.ErrnoException & { statusCode?: number }).statusCode === 404 ? 404 : 500)
-				.end("not found");
-	});
-});
-const PLUGIN_SHARED_DIR = join(pkgRoot, "plugin-sdk");
-app.get("/plugins-shared/*splat", (req, res) => {
-	const rest = splatParam(req);
-	const abs = resolvePluginSharedFile(PLUGIN_SHARED_DIR, rest);
-	if (!abs || !existsSync(abs)) {
-		res.status(404).end("shared module not found");
-		return;
-	}
-	if (/\.(mjs|js)$/.test(abs)) {
-		res.setHeader("Content-Type", "text/javascript; charset=utf-8");
-	}
-	res.setHeader("Cache-Control", "no-cache");
-	res.sendFile(abs, { dotfiles: "allow" }, (err) => {
-		if (err && !res.headersSent)
-			res
-				.status((err as NodeJS.ErrnoException & { statusCode?: number }).statusCode === 404 ? 404 : 500)
-				.end("not found");
-	});
+registerAssetsAndPluginsRoutes(app, {
+	pkgRoot,
+	dataDir: DATA_DIR,
+	localeBaseUrl: LOCALE_BASE_URL,
+	appVersion,
+	getClientWorkspace: (clientId) => {
+		const cs = service.get(clientId);
+		return cs ? { cwd: cs.cwd, roots: cs.workspaceRoots } : undefined;
+	},
+	getPluginMgr: () => pluginMgr,
 });
 const deviceDesktop = createDeviceDesktop({ app, dataDir: DATA_DIR, authorize: (req) => !AUTH_TOKEN || tokenOk(req) });
 const deviceBots = await createLocalBotRegistry(DATA_DIR);
@@ -1437,70 +842,12 @@ const webDist = join(pkgRoot, "web", "dist");
 function webDistPath(): string {
 	return webDist;
 }
-if (existsSync(webDist)) {
-	// 优先返回构建期预生成的 Brotli (.br) 静态资源，降低外网/弱网传输体积
-	app.use("/assets", (req, res, next) => {
-		if (req.method !== "GET" && req.method !== "HEAD") return next();
-		const ae = req.headers["accept-encoding"];
-		const acceptBr = typeof ae === "string" ? /\bbr\b/i.test(ae) : Array.isArray(ae) && (ae as string[]).some((v) => /\bbr\b/i.test(v));
-		if (!acceptBr) return next();
-		const rel = req.path.replace(/^\/+/, "");
-		if (!rel || rel.includes("..") || (!rel.endsWith(".js") && !rel.endsWith(".css"))) return next();
-		const brPath = join(webDist, "assets", `${rel}.br`);
-		if (!existsSync(brPath)) return next();
-		res.setHeader("Content-Encoding", "br");
-		res.setHeader("Vary", "Accept-Encoding");
-		res.setHeader("Content-Type", rel.endsWith(".js") ? "application/javascript; charset=utf-8" : "text/css; charset=utf-8");
-		res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-		return res.sendFile(brPath);
-	});
-	app.use(compression());
-	app.use(
-		express.static(webDist, {
-			setHeaders(res, filePath) {
-				if (filePath.includes(`${sep}assets${sep}`)) {
-					res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
-				} else if (filePath.endsWith(`${sep}index.html`) || filePath.endsWith(`${sep}sw.js`)) {
-					// 确保 HTML 入口与 Service Worker 始终拉取最新版本
-					res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
-				}
-			},
-		}),
-	);
-	app.use((req, res, next) => {
-		const p = req.path;
-		if (
-			p.startsWith("/assets/") ||
-			p.startsWith("/icons/") ||
-			p === "/favicon.svg" ||
-			p === "/icon.ico" ||
-			p === "/manifest.webmanifest"
-		) {
-			res.status(404).end();
-			return;
-		}
-		next();
-	});
-	app.get(/^\/(?!api\/|ws).*/, (_req, res) => {
-		const devCache = process.env.PI_WEB_DEV_CACHE;
-		const fromSource = existsSync(join(pkgRoot, ".git"));
-		const envDefault = devCache !== undefined ? devCache !== "0" : fromSource;
-		const stored = readDevNoCacheSetting();
-		const noStore = stored ?? envDefault;
-		res.setHeader("Cache-Control", noStore ? "no-store" : "public, max-age=0");
-		res.sendFile(join(webDist, "index.html"), { dotfiles: "allow" }, (err) => {
-			if (err && !res.headersSent) {
-				res.status(503).send("正在更新 pi-web-ui，请稍后刷新…");
-			}
-		});
-	});
-} else if (process.env[RESTART_CHILD_ENV]) {
-	// complete (Windows: locked files / rollback can leave the global package
-	console.error(
-		"✖ 更新后的安装不完整（缺少 web/dist/index.html）。\n" + "  请手动执行 npm i -g pi-web-ui@latest 修复后重新启动。",
-	);
-	process.exit(1);
-}
+registerWebDistRoutes(app, {
+	pkgRoot,
+	webDist,
+	readDevNoCacheSetting,
+	isRestartChild: Boolean(process.env[RESTART_CHILD_ENV]),
+});
 
 const httpServer = createServer(app);
 const wss = new WebSocketServer({
