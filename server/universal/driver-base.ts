@@ -5,7 +5,7 @@ import type {
 	UiQuestion,
 	QuestionAnswer,
 } from "../protocol.js";
-import { DEFAULT_UNIVERSAL_CAPABILITIES } from "../engine-capabilities.js";
+import { DEFAULT_UNIVERSAL_CAPABILITIES, mapDriverCapabilitiesToEngine } from "../engine-capabilities.js";
 
 export interface AgentCapabilities {
 	supportsTreeFork?: boolean;
@@ -231,13 +231,7 @@ export abstract class BaseAgentDriver {
 	}
 
 	getEngineCapabilities(): AgentEngineCapabilities {
-		return {
-			...DEFAULT_UNIVERSAL_CAPABILITIES,
-			treeFork: this.capabilities.supportsTreeFork ?? false,
-			messageEdit: this.capabilities.supportsHistoryEdit ?? false,
-			toolPromptOverride: this.capabilities.supportsToolPromptOverride ?? false,
-			subagents: this.capabilities.supportsSubagents ?? DEFAULT_UNIVERSAL_CAPABILITIES.subagents,
-		};
+		return mapDriverCapabilitiesToEngine(this.capabilities, DEFAULT_UNIVERSAL_CAPABILITIES);
 	}
 
 	abstract dispose(): Promise<void> | void;

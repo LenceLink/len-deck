@@ -10,7 +10,7 @@ import {
 } from "./turn-diff.js";
 import { normalizeQuickAskSettings } from "../quick-ask-settings.js";
 import { normalizeBotDraftSettings } from "../bot-draft-settings.js";
-import { captureQuickAskConversation } from "../quick-ask-context.js";
+import { resolveQuickAskConversation, runQuickAskStatelessPrompt } from "../domains/quick-ask.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { homedir } from "node:os";
@@ -126,7 +126,6 @@ import {
 	buildCommitMsgPrompt,
 	sanitizeCommitMessage,
 } from "../scm-commitmsg.js";
-import { createQuickAskRuntime } from "../quick-ask.js";
 import { modelSessionId } from "../model-session.js";
 import { getAppVersion } from "../pkg-info.js";
 import { createQueuedEntry, removeQueuedEntry, toQueuedPromptItems, type QueuedMessageEntry } from "../queue-utils.js";
@@ -4088,16 +4087,27 @@ export class UniversalSession implements DispatchSession {
 		source: import("../quick-ask-context.js").QuickAskConversationSource,
 		signal: AbortSignal,
 	): Promise<import("../quick-ask-context.js").QuickAskConversationSnapshot | undefined> {
-		signal.throwIfAborted();
-		const id = source.conversationId ?? source.sessionFile;
-		if (
-			!id ||
-			!/^[a-zA-Z0-9_-]+$/.test(id) ||
-			(source.conversationId && source.sessionFile && source.conversationId !== source.sessionFile)
-		)
-			return undefined;
-		const conv = this.conversations.get(id) ?? this.store.loadConversation(this.cwd, id);
-		return conv ? captureQuickAskConversation(conv.title, conv.id, conv.messages, this.cwd) : undefined;
+		return resolveQuickAskConversation(source, signal, {
+			findInMemory: (src) => {
+				const id = src.conversationId ?? src.sessionFile;
+				if (
+					!id ||
+					!/^[a-zA-Z0-9_-]+$/.test(id) ||
+					(src.conversationId && src.sessionFile && src.conversationId !== src.sessionFile)
+				) {
+					return undefined;
+				}
+				const conv = this.conversations.get(id) ?? this.store.loadConversation(this.cwd, id);
+				return conv
+					? {
+							title: conv.title,
+							sessionFile: conv.id,
+							messages: conv.messages,
+							cwd: this.cwd,
+						}
+					: undefined;
+			},
+		});
 	}
 
 	async switchConversation(id: string): Promise<void> {
@@ -6791,7 +6801,6 @@ export class UniversalSession implements DispatchSession {
 			const rawSettings = (this.stateStore?.getSettingsSnapshot?.(this.clientId) ??
 				this.stateStore?.getSettings?.(this.clientId) ??
 				{}) as Record<string, unknown>;
-			const qaSettings = normalizeQuickAskSettings(rawSettings);
 			const promptMode = rawSettings.commitMsgPromptMode === "replace" ? "replace" : "append";
 			const customPrompt = typeof rawSettings.commitMsgCustomPrompt === "string" ? rawSettings.commitMsgCustomPrompt : "";
 			const baseSystemPrompt = buildCommitMsgPrompt(promptMode, customPrompt);
@@ -6800,11 +6809,6 @@ export class UniversalSession implements DispatchSession {
 			const currentModelSpec = this.currentModel.includes("/")
 				? this.currentModel
 				: `${this.driver.id}/${this.currentModel}`;
-			const spec = qaSettings.quickAskModel ?? currentModelSpec;
-			const slash = spec.indexOf("/");
-			const specProvider = slash > 0 ? spec.slice(0, slash) : "";
-			const specModelId = slash > 0 ? spec.slice(slash + 1) : spec;
-			const isAgySpec = specProvider === "agy-acp" || specProvider === "agy";
 
 			type EphemeralCapableDriver = {
 				runEphemeralPrompt?: (params: {
@@ -6817,51 +6821,32 @@ export class UniversalSession implements DispatchSession {
 			};
 			const ephemeralDriver = this.driver as unknown as EphemeralCapableDriver;
 
-			let commitText = "";
-			if (!isAgySpec && slash > 0) {
-				// 随手问配置了纯 API 模型：直接走无状态 completeSimple，物理零工具
-				const runtime = await createQuickAskRuntime(this.agentDir, ac.signal);
-				const model = runtime.getModel(specProvider, specModelId);
-				if (model) {
-					const msg = await runtime.completeSimple(
-						model,
-						{
+			let commitText = await runQuickAskStatelessPrompt({
+				rawSettings,
+				fallbackModelSpec: currentModelSpec,
+				defaultDriverId: this.driver.id,
+				agentDir: this.agentDir,
+				systemPrompt,
+				userPrompt: input,
+				signal: ac.signal,
+				maxTokens: 400,
+				runEphemeral: async ({ isAgySpec, specModelId, thinkingLevel }) => {
+					const targetDriver = isAgySpec ? getQuickAskAcpDriver() : ephemeralDriver;
+					if (typeof targetDriver.runEphemeralPrompt === "function") {
+						const res = await targetDriver.runEphemeralPrompt({
+							messages: [{ role: "user", content: input }],
+							model: isAgySpec ? specModelId : undefined,
+							thinkingLevel,
 							systemPrompt,
-							messages: [
-								{
-									role: "user",
-									timestamp: Date.now(),
-									content: [{ type: "text", text: input }],
-								},
-							],
-						},
-						{ signal: ac.signal, maxTokens: 400, sessionId: modelSessionId() },
-					);
-					if (msg.stopReason === "error" || msg.stopReason === "aborted") {
-						throw new Error(msg.errorMessage || `Model terminated abnormally (${msg.stopReason})`);
+							signal: ac.signal,
+						});
+						return res.text;
 					}
-					commitText = msg.content
-						.filter((b) => b.type === "text")
-						.map((b) => (b as { text?: string }).text ?? "")
-						.join("\n");
-				} else if (qaSettings.quickAskModel) {
-					throw new Error(`Model not found: ${qaSettings.quickAskModel}`);
-				}
-			}
+					return null;
+				},
+			});
 
-			const targetDriver =
-				isAgySpec || this.driver.id === "agy-acp" ? getQuickAskAcpDriver() : ephemeralDriver;
-			if (!commitText && typeof targetDriver.runEphemeralPrompt === "function") {
-				// 复用全服务端共享的 agy-acp 随手问极简实例（--agent quick-ask、空目录、无历史）
-				const res = await targetDriver.runEphemeralPrompt({
-					messages: [{ role: "user", content: input }],
-					model: isAgySpec ? specModelId : undefined,
-					thinkingLevel: qaSettings.quickAskThinking,
-					systemPrompt,
-					signal: ac.signal,
-				});
-				commitText = res.text;
-			} else if (!commitText) {
+			if (!commitText) {
 				// 其他未实现 runEphemeralPrompt 的 Universal 引擎兜底：禁止抢占正在流式输出的主对话，并带超时保护
 				if (this.isStreaming) {
 					reply(false, {

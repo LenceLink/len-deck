@@ -140,7 +140,7 @@ import {
 	type UpdateItem,
 } from "./update-check.js";
 import { collectInstalledEngineTargets } from "./engine-probe.js";
-import { captureQuickAskConversation } from "./quick-ask-context.js";
+import { resolveQuickAskConversation } from "./domains/quick-ask.js";
 import { checkPluginUpdates } from "./plugin-updater.js";
 import { enablePluginAfterInstall } from "./plugin-installer.js";
 import { getAppVersion, getPkgRoot } from "./pkg-info.js";
@@ -4098,48 +4098,54 @@ export class ClientSession {
 		source: import("./quick-ask-context.js").QuickAskConversationSource,
 		signal: AbortSignal,
 	): Promise<import("./quick-ask-context.js").QuickAskConversationSnapshot | undefined> {
-		signal.throwIfAborted();
-		const conv = source.conversationId
-			? this.convs.get(source.conversationId)
-			: source.sessionFile
-				? [...this.convs.values()].find(
-						(candidate) =>
-							candidate.session.sessionFile &&
-							normalizePathKey(candidate.session.sessionFile) === normalizePathKey(source.sessionFile!),
-					)
-				: undefined;
-		if (conv) {
-			if (
-				source.sessionFile &&
-				(!conv.session.sessionFile ||
-					normalizePathKey(conv.session.sessionFile) !== normalizePathKey(source.sessionFile))
-			)
-				return undefined;
-			if (conv.nativeCli) {
-				const output = conv.terminals.replay().find((item) => item.terminalId === conv.nativeCli!.terminalId)?.data;
-				const text = output ? stripAnsi(output).replace(/\r\n?/g, "\n").trim() : "";
-				return captureQuickAskConversation(
-					conv.title,
-					conv.session.sessionFile,
-					text
-						? [
-								{
-									role: "assistant",
-									content: `CLI terminal output snapshot (${conv.nativeCli.config.preset}):\n${text}`,
-								},
-							]
-						: [],
-					conv.cwd,
-				);
-			}
-			return captureQuickAskConversation(conv.title, conv.session.sessionFile, this.convTranscript(conv), conv.cwd);
-		}
-		if (!source.sessionFile) return undefined;
-		const history = await this.conversationReadHost().readHistorySession(source.sessionFile);
-		signal.throwIfAborted();
-		return history
-			? captureQuickAskConversation(history.title, history.sessionPath, history.messages, history.cwd)
-			: undefined;
+		return resolveQuickAskConversation(source, signal, {
+			findInMemory: (src) => {
+				const conv = src.conversationId
+					? this.convs.get(src.conversationId)
+					: src.sessionFile
+						? [...this.convs.values()].find(
+								(candidate) =>
+									candidate.session.sessionFile &&
+									normalizePathKey(candidate.session.sessionFile) === normalizePathKey(src.sessionFile!),
+							)
+						: undefined;
+				if (!conv) return undefined;
+				if (conv.nativeCli) {
+					const output = conv.terminals.replay().find((item) => item.terminalId === conv.nativeCli!.terminalId)?.data;
+					const text = output ? stripAnsi(output).replace(/\r\n?/g, "\n").trim() : "";
+					return {
+						title: conv.title,
+						sessionFile: conv.session.sessionFile,
+						messages: text
+							? [
+									{
+										role: "assistant",
+										content: `CLI terminal output snapshot (${conv.nativeCli.config.preset}):\n${text}`,
+									},
+								]
+							: [],
+						cwd: conv.cwd,
+					};
+				}
+				return {
+					title: conv.title,
+					sessionFile: conv.session.sessionFile,
+					messages: this.convTranscript(conv),
+					cwd: conv.cwd,
+				};
+			},
+			readFromDisk: async (src) => {
+				const history = await this.conversationReadHost().readHistorySession(src.sessionFile!);
+				return history
+					? {
+							title: history.title,
+							sessionPath: history.sessionPath,
+							messages: history.messages,
+							cwd: history.cwd,
+						}
+					: undefined;
+			},
+		});
 	}
 
 	private conversationReadHost(): ConversationReadHost {

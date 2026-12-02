@@ -5,7 +5,7 @@ import { conversationRowKind } from "../conversation-rows.js";
 import type { AgentEngineCapabilities, EngineId } from "../protocol.js";
 import { mergeQuickAskSettings, normalizeQuickAskSettings, type QuickAskSettings } from "../quick-ask-settings.js";
 import { normalizeBotDraftSettings } from "../bot-draft-settings.js";
-import { captureQuickAskConversation } from "../quick-ask-context.js";
+import { resolveQuickAskConversation } from "../domains/quick-ask.js";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
@@ -5630,36 +5630,40 @@ export class DshClientSession {
 		source: import("../quick-ask-context.js").QuickAskConversationSource,
 		signal: AbortSignal,
 	): Promise<import("../quick-ask-context.js").QuickAskConversationSnapshot | undefined> {
-		signal.throwIfAborted();
-		const conv = source.conversationId
-			? this.convs.get(source.conversationId)
-			: source.sessionFile
-				? [...this.convs.values()].find(
-						(candidate) =>
-							candidate.sessionFile &&
-							normalizePathKey(candidate.sessionFile) === normalizePathKey(source.sessionFile!),
-					)
-				: undefined;
-		if (conv) {
-			const file = this.guessSessionFile(conv);
-			if (source.sessionFile && (!file || normalizePathKey(file) !== normalizePathKey(source.sessionFile)))
-				return undefined;
-			return captureQuickAskConversation(conv.title, file ?? undefined, conv.messages, conv.cwd);
-		}
-		if (!source.sessionFile) return undefined;
-		const cwd = this.cwd;
-		const file = findSessionFilesForCwd(this.sessionRoot, cwd).find(
-			(candidate) => normalizePathKey(candidate) === normalizePathKey(source.sessionFile!),
-		);
-		if (!file || statSync(file).size > 16 * 1024 * 1024) return undefined;
-		const { events } = readSessionLog(file);
-		signal.throwIfAborted();
-		return captureQuickAskConversation(
-			sessionLogTitle(events) || basename(dirname(file)),
-			file,
-			replayEventsToMessages(events),
-			cwd,
-		);
+		return resolveQuickAskConversation(source, signal, {
+			findInMemory: (src) => {
+				const conv = src.conversationId
+					? this.convs.get(src.conversationId)
+					: src.sessionFile
+						? [...this.convs.values()].find(
+								(candidate) =>
+									candidate.sessionFile &&
+									normalizePathKey(candidate.sessionFile) === normalizePathKey(src.sessionFile!),
+							)
+						: undefined;
+				if (!conv) return undefined;
+				return {
+					title: conv.title,
+					sessionFile: this.guessSessionFile(conv) ?? undefined,
+					messages: conv.messages,
+					cwd: conv.cwd,
+				};
+			},
+			readFromDisk: async (src) => {
+				const cwd = this.cwd;
+				const file = findSessionFilesForCwd(this.sessionRoot, cwd).find(
+					(candidate) => normalizePathKey(candidate) === normalizePathKey(src.sessionFile!),
+				);
+				if (!file || statSync(file).size > 16 * 1024 * 1024) return undefined;
+				const { events } = readSessionLog(file);
+				return {
+					title: sessionLogTitle(events) || basename(dirname(file)),
+					sessionPath: file,
+					messages: replayEventsToMessages(events),
+					cwd,
+				};
+			},
+		});
 	}
 
 	activeConversationId(): string {

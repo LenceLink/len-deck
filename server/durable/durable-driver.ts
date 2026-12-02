@@ -11,7 +11,7 @@ import {
 } from "./durable-models.js";
 import { loadDurableModule, loadDurablePeerModule } from "./durable-loader.js";
 import { DurableEventProjector } from "./durable-event-projector.js";
-import { DEFAULT_DURABLE_CAPABILITIES } from "../engine-capabilities.js";
+import { DEFAULT_DURABLE_CAPABILITIES, mapDriverCapabilitiesToEngine } from "../engine-capabilities.js";
 
 export class DurableAgentDriver extends BaseAgentDriver {
 	readonly id = "durable";
@@ -27,7 +27,7 @@ export class DurableAgentDriver extends BaseAgentDriver {
 	};
 
 	override getEngineCapabilities(): AgentEngineCapabilities {
-		return DEFAULT_DURABLE_CAPABILITIES;
+		return mapDriverCapabilitiesToEngine(this.capabilities, DEFAULT_DURABLE_CAPABILITIES);
 	}
 
 	private readonly dataDir: string;

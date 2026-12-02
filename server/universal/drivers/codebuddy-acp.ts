@@ -8,8 +8,6 @@ import type { PromptAttachment, QuestionAnswer, UiQuestion, UiQuestionOption } f
 import { BaseAgentDriver, type AgentCapabilities, type AgentEventSink, type AgentTurnMeta } from "../driver-base.js";
 import { decodeInlineImage, describeCliAttachment } from "../universal-attachments.js";
 import { probeEngineCliVersion } from "../../engine-cli.js";
-import { DEFAULT_UNIVERSAL_CAPABILITIES } from "../../engine-capabilities.js";
-import type { AgentEngineCapabilities } from "../../protocol.js";
 
 /**
  * CodeBuddy Code ACP 驱动（通过常驻 `codebuddy --acp` stdio JSON-RPC 2.0 通信）。
@@ -424,13 +422,6 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		this.clearIdleTimer();
 		void this.abort();
 		this.stopPersistentProcess();
-	}
-
-	/**
-	 * 声明引擎能力：开启 steer、会话分叉与历史编辑回滚。
-	 */
-	override getEngineCapabilities(): AgentEngineCapabilities {
-		return { ...DEFAULT_UNIVERSAL_CAPABILITIES, steer: true, treeFork: true, messageEdit: true };
 	}
 
 	override setThinkingLevel(level: string): void {

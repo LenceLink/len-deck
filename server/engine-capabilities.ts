@@ -76,6 +76,32 @@ export const DEFAULT_DURABLE_CAPABILITIES: Readonly<AgentEngineCapabilities> = O
 	ephemeralChat: true,
 });
 
+export interface DriverCapabilitiesShape {
+	supportsTreeFork?: boolean;
+	supportsHistoryEdit?: boolean;
+	supportsToolPromptOverride?: boolean;
+	supportsSubagents?: boolean;
+	steerAsQueue?: boolean;
+}
+
+/**
+ * 将后端驱动能力（AgentCapabilities）单向派生为前端 wire 协议开关（AgentEngineCapabilities）。
+ * 避免各驱动手动覆盖时漏掉字段或与默认基线漂移。
+ */
+export function mapDriverCapabilitiesToEngine(
+	caps: DriverCapabilitiesShape,
+	base: AgentEngineCapabilities = DEFAULT_UNIVERSAL_CAPABILITIES,
+): AgentEngineCapabilities {
+	return {
+		...base,
+		treeFork: caps.supportsTreeFork ?? base.treeFork,
+		messageEdit: caps.supportsHistoryEdit ?? base.messageEdit,
+		toolPromptOverride: caps.supportsToolPromptOverride ?? base.toolPromptOverride,
+		subagents: caps.supportsSubagents ?? base.subagents,
+		steer: caps.steerAsQueue === true ? false : base.steer,
+	};
+}
+
 export function resolveEngineCapabilities(
 	caps?: Partial<AgentEngineCapabilities> | null,
 	base: AgentEngineCapabilities = DEFAULT_UNIVERSAL_CAPABILITIES,
