@@ -1,4 +1,4 @@
-import type { Conversation } from "./agent-service.js";
+import type { Conversation } from "./contracts/agent-contracts.js";
 import { pick, type ServerLang } from "./i18n.js";
 import { subagentErrorInfo, subagentRunOutcome } from "./subagent-helpers.js";
 import { formatEvidenceSummary } from "./subagent-evidence.js";

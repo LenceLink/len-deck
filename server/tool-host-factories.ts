@@ -10,7 +10,7 @@ import type { CompactContextHost, PendingCompaction } from "./compact-context-to
 import { queuedCompaction } from "./conversation-delivery.js";
 import type { SkillToolHost } from "./skill-tool.js";
 import type { AgentMessage } from "./serialize.js";
-import type { Conversation } from "./agent-service.js";
+import type { Conversation } from "./contracts/agent-contracts.js";
 import { MAX_TRANSCRIPT_SCAN_BYTES, piSessionsRoot } from "./session-search.js";
 import { projectSessionText } from "./session-projection.js";
 

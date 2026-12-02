@@ -1,7 +1,7 @@
 import { contextWindowOf, modelKeyOf } from "./agent-formatters.js";
 import { effectiveSoftCap, softCapToReserve, DEFAULT_COMPACTION_RESERVE_TOKENS } from "./soft-cap.js";
 import { pruneContextHierarchically } from "./context-budget.js";
-import type { Conversation } from "./agent-service.js";
+import type { Conversation } from "./contracts/agent-contracts.js";
 
 export interface ContextPruningResult {
 	pruned: boolean;

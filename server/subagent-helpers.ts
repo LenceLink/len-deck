@@ -1,6 +1,6 @@
 import type { SubagentSnapshot, SubagentState } from "./subagents.js";
 import type { RoleWaitOutcome } from "./goal-service.js";
-import type { Conversation } from "./agent-service.js";
+import type { Conversation } from "./contracts/agent-contracts.js";
 import { SUBAGENT_PROMPT_SNAPSHOT_CAP } from "./agent-formatters.js";
 import { conversationIdentity, parentConversationIdentity, conversationParent } from "./conversation-identity.js";
 import { classifyModelError, type ModelErrorInfo } from "./model-error.js";
