@@ -346,7 +346,7 @@ describe("MessageWindowTap", () => {
 });
 
 describe("resolveClientMessageWindowConfig（移动端自适应收窄）", () => {
-	it("移动端视口收窄为 80 条 / 150 KB；桌面端保持服务端默认；显式关闭时保持关闭", () => {
+	it("移动端视口收窄为 80 条 / 300 KB；桌面端保持服务端默认；显式关闭时保持关闭", () => {
 		const base = readMessageWindowConfig({} as NodeJS.ProcessEnv);
 		expect(resolveClientMessageWindowConfig(base, 390)).toEqual({
 			windowSize: MOBILE_HISTORY_WINDOW,
