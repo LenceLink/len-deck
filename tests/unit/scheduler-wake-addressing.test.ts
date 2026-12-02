@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AgentService } from "../../server/agent-service.js";
+import { AgentService } from "../../server/agent-service-daemon.js";
 
 /**
  * issue #959：唤醒的**寻址边界**。

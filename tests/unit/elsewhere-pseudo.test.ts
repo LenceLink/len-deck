@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { resolve } from "node:path";
-import { AgentService } from "../../server/agent-service.js";
+import { AgentService } from "../../server/agent-service-daemon.js";
 import type { ElsewhereRunning } from "../../server/protocol.js";
 import { fakeAgentService, fakeClientSession } from "../helpers/fake-session.js";
 

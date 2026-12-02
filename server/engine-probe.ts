@@ -1,13 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { VERSION } from "@earendil-works/pi-coding-agent";
-import { runtimeBaseCandidates } from "./dsh/preset-clones.js";
+import { runtimeBaseCandidates } from "./domains/dsh-runtime-paths.js";
 import { runProcess } from "./run-process.js";
 import type { EngineStatus } from "./protocol.js";
-import { probeClaudeCode } from "./universal/drivers/claude-code.js";
-import { probeCodex } from "./universal/drivers/codex.js";
-import { probeAgy } from "./universal/drivers/agy.js";
-import { probeCodebuddyAcp } from "./universal/drivers/codebuddy-acp.js";
 import {
 	compareVersions,
 	defaultFetcher,
@@ -223,8 +219,8 @@ export async function probeDsh(force = false): Promise<EngineStatus> {
 export async function probeClaude(force = false): Promise<EngineStatus> {
 	const pkgName = ENGINE_PACKAGES.claude.packageName;
 	try {
-		const res = await probeClaudeCode();
-		if (res.installed) {
+		const res = await probeEngineCliVersion("claude");
+		if (res.available) {
 			return {
 				id: "claude",
 				installed: true,
@@ -284,24 +280,24 @@ export async function probeEngine(id: string, force = false): Promise<EngineStat
 		} else if (id === "claude") {
 			result = await probeClaude(force);
 		} else if (id === "codex") {
-			const probe = await probeCodex();
+			const probe = await probeEngineCliVersion("codex");
 			result = {
 				id: "codex",
 				installed: probe.available,
-				version: probe.version,
+				version: probe.version ? probe.version.replace(/^codex(?:-cli)?\s+/i, "") : probe.version,
 				packageName: ENGINE_PACKAGES.codex.packageName,
 			};
 		} else if (id === "durable") {
 			result = await probeDurable(force);
 		} else if (id === "agy" || id === "agy-acp" || id === "agy-quick") {
-			const probe = await probeAgy();
+			const probe = await probeEngineCliVersion("agy");
 			result = {
 				id,
-				installed: probe.installed,
+				installed: probe.available,
 				version: probe.version,
 			};
 		} else if (id === "codebuddy-acp") {
-			const probe = await probeCodebuddyAcp();
+			const probe = await probeEngineCliVersion("codebuddy-acp");
 			result = {
 				id,
 				installed: probe.available,

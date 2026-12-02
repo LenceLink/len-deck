@@ -5,7 +5,19 @@ import { normalizePathKey } from "./client-state.js";
 import { piSessionsRoot, readCwdFromSessionHeader } from "./session-search.js";
 import type { EngineId, SessionSummary } from "./protocol.js";
 import type { UnifiedSessionIndex } from "./unified-sessions.js";
-import type { UniversalConversation } from "./universal/universal-types.js";
+
+/** 统一会话索引引导阶段读取 universal-sessions JSON 时所需的最小字段视图 */
+interface UniversalSessionRecord {
+	id?: string;
+	cwd?: string;
+	engine?: string;
+	isEphemeral?: boolean;
+	pinned?: boolean;
+	title?: string;
+	createdAt?: number;
+	updatedAt?: number;
+	messages?: Array<{ role?: string; content?: Array<{ type?: string; text?: string }> }>;
+}
 
 export interface UnifiedBootstrapOptions {
 	dataDir: string;
@@ -54,7 +66,7 @@ async function scanUniversalDir(
 			if (!file.endsWith(".json")) continue;
 			try {
 				const raw = await readFile(join(dirPath, file), "utf-8");
-				const conv = JSON.parse(raw) as Partial<UniversalConversation>;
+				const conv = JSON.parse(raw) as UniversalSessionRecord;
 				const convCwd = conv.cwd || fallbackCwd;
 				const convEngine = (conv.engine as EngineId | undefined) || engine;
 				if (!conv || !conv.id || !Array.isArray(conv.messages) || !convCwd) continue;

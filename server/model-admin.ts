@@ -15,7 +15,7 @@ import { enrichBatch, type EnrichLang } from "./model-enrich.js";
 import { resolveModelReasoningSpec } from "./reasoning-registry.js";
 import { pick, type ServerLang } from "./i18n.js";
 import { ProviderOAuthFlowManager } from "./provider-oauth-flow.js";
-import { calculateSupportedThinkingLevels } from "./durable/durable-models.js";
+import { calculateSupportedThinkingLevels } from "./domains/thinking-levels.js";
 import { readModelsJson } from "./model-resolver.js";
 import { homedir } from "node:os";
 

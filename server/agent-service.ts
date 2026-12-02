@@ -17,13 +17,13 @@ import {
 	buildBiliModelProxyUrl,
 	ensureBillionContextProxyReady,
 	isBillionContextEnabled,
-} from "./universal/billion-context-proxy.js";
+} from "./domains/billion-context-proxy.js";
 import {
 	getCachedBiliSamples,
 	mergeBiliInternalSteps,
 	prefetchBiliCacheSamples,
-} from "./universal/agy-session-sync.js";
-import { calculateSupportedThinkingLevels } from "./durable/durable-models.js";
+} from "./domains/bili-samples.js";
+import { calculateSupportedThinkingLevels } from "./domains/thinking-levels.js";
 import { readModelsJson } from "./model-resolver.js";
 
 const PI_THINKING_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -17920,6 +17920,3 @@ export class ClientSession {
 
 import { checkPluginCwd, isPseudoClientId, isUnattendedClientId } from "./client-id-utils.js";
 export { checkPluginCwd, isPseudoClientId };
-
-import { AgentService } from "./agent-service-daemon.js";
-export { AgentService };

@@ -6,7 +6,7 @@ import {
 	normalizeEngineKeepCount,
 	setEngineIdleTimeoutMin,
 	setEngineKeepCount,
-} from "./universal/engine-idle-timeout.js";
+} from "./domains/engine-idle-timeout.js";
 import { normalizeNativeCliInheritModel, type NativeCliInheritModel } from "./engine-catalog.js";
 import { normalizeUploadMaxMb } from "./payload-limits.js";
 import * as fsPromises from "node:fs/promises";

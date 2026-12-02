@@ -9,6 +9,8 @@ import {
 	resolveModelProtocol,
 } from "../model-resolver.js";
 import { loadDurablePeerModule } from "./durable-loader.js";
+import { calculateSupportedThinkingLevels } from "../domains/thinking-levels.js";
+export { calculateSupportedThinkingLevels };
 
 function mergeProviderHeaders(...sources: Array<Record<string, string> | undefined>): Record<string, string> {
 	const headers = new Map<string, [string, string]>();
@@ -354,27 +356,6 @@ export function resolveDurableModelChoice(
 	};
 }
 
-export function calculateSupportedThinkingLevels(modelDef?: {
-	reasoning?: boolean;
-	thinkingLevelMap?: Record<string, string | null>;
-}): string[] {
-	if (!modelDef) {
-		return ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-	}
-	if (modelDef.reasoning === false) {
-		return ["off"];
-	}
-	const allLevels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-	if (modelDef.thinkingLevelMap && typeof modelDef.thinkingLevelMap === "object") {
-		return allLevels.filter((lvl) => {
-			const mapped = modelDef.thinkingLevelMap?.[lvl];
-			if (mapped === null) return false;
-			if (lvl === "xhigh" || lvl === "max") return mapped !== undefined;
-			return true;
-		});
-	}
-	return ["off", "minimal", "low", "medium", "high"];
-}
 
 export function resolveDurableThinkingLevels(
 	modelId?: string,

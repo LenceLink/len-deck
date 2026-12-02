@@ -54,13 +54,14 @@ import { WebSocket, WebSocketServer } from "ws";
 import { VERSION, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { sdkCopies, sdkOriginNote } from "./sdk-origin.js";
 import { PROTOCOL_VERSION } from "./protocol-version.js";
-import { AgentService, workspacePath, QuiesceRejectedError, ClientSession } from "./agent-service.js";
+import { AgentService } from "./agent-service-daemon.js";
+import { workspacePath, QuiesceRejectedError, ClientSession } from "./agent-service.js";
 import {
 	configureBillionContextManager,
 	stopBillionContextProxy,
 	syncAgyReviewAutoApproveState,
 	syncBillionContextProxyState,
-} from "./universal/billion-context-proxy.js";
+} from "./domains/billion-context-proxy.js";
 import { ClientStateStore } from "./client-state.js";
 import { UnifiedSessionIndex } from "./unified-sessions.js";
 import { bootstrapUnifiedSessionIndex } from "./unified-sessions-bootstrap.js";

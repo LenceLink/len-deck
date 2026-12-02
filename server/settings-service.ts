@@ -4,7 +4,7 @@ import {
 	normalizeEngineKeepCount,
 	setEngineIdleTimeoutMin,
 	setEngineKeepCount,
-} from "./universal/engine-idle-timeout.js";
+} from "./domains/engine-idle-timeout.js";
 import { normalizeNativeCliInheritModel, type NativeCliInheritModel } from "./engine-catalog.js";
 import { normalizeStoredEngineId } from "./client-state.js";
 import { basename, dirname, join } from "node:path";

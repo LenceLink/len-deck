@@ -89,6 +89,16 @@ const DECOUPLED_PERIPHERAL_FILES = [
 	"server/engine-service.ts",
 ];
 
+/** 禁止直连跨引擎实现目录（universal / durable / dsh）的共享与 Pi 核心模块 */
+const CROSS_ENGINE_ISOLATED_FILES = [
+	"server/agent-service.ts",
+	"server/client-state.ts",
+	"server/settings-service.ts",
+	"server/unified-sessions-bootstrap.ts",
+	"server/engine-probe.ts",
+	"server/model-admin.ts",
+];
+
 function walkSourceFiles(dir: string, exts = [".ts"], out: string[] = []): string[] {
 	if (!existsSync(dir)) return out;
 	for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -237,14 +247,41 @@ describe("architecture boundaries", () => {
 					violations.push(`${rel} -> ${target}`);
 				}
 				if (
-					(rel === "server/dsh/dsh-agent-service.ts" && target?.startsWith("server/universal/")) ||
-					(rel === "server/agent-service.ts" && target === "server/universal/universal-attachments.ts")
+					rel === "server/agent-service.ts" &&
+					target === "server/agent-service-daemon.ts"
+				) {
+					violations.push(`${rel} -> ${target} (禁止与 daemon 双向循环引用)`);
+				}
+				if (
+					rel === "server/dsh/dsh-agent-service.ts" &&
+					target?.startsWith("server/universal/")
 				) {
 					violations.push(`${rel} -> ${target} (禁止反向依赖 universal/)`);
 				}
 			}
 		}
 
+		expect(violations).toEqual([]);
+	});
+
+	it("共享模块与 Pi 核心禁止直连跨引擎目录（universal / durable / dsh）", () => {
+		const violations: string[] = [];
+		for (const rel of CROSS_ENGINE_ISOLATED_FILES) {
+			const fileAbs = join(root, rel);
+			if (!existsSync(fileAbs)) continue;
+			const src = readFileSync(fileAbs, "utf8");
+			for (const imp of extractImports(src)) {
+				const target = resolveRepoImport(fileAbs, imp.specifier);
+				if (!target) continue;
+				if (
+					target.startsWith("server/universal/") ||
+					target.startsWith("server/durable/") ||
+					target.startsWith("server/dsh/")
+				) {
+					violations.push(`${rel} -> ${target}`);
+				}
+			}
+		}
 		expect(violations).toEqual([]);
 	});
 
@@ -315,6 +352,27 @@ describe("architecture boundaries", () => {
 			}
 		}
 
+		expect(violations).toEqual([]);
+	});
+
+	it("共享模块与 Pi 核心禁止直连跨引擎目录（universal / durable / dsh）", () => {
+		const violations: string[] = [];
+		for (const rel of CROSS_ENGINE_ISOLATED_FILES) {
+			const fileAbs = join(root, rel);
+			if (!existsSync(fileAbs)) continue;
+			const src = readFileSync(fileAbs, "utf8");
+			for (const imp of extractImports(src)) {
+				const target = resolveRepoImport(fileAbs, imp.specifier);
+				if (!target) continue;
+				if (
+					target.startsWith("server/universal/") ||
+					target.startsWith("server/durable/") ||
+					target.startsWith("server/dsh/")
+				) {
+					violations.push(`${rel} -> ${target}`);
+				}
+			}
+		}
 		expect(violations).toEqual([]);
 	});
 });
