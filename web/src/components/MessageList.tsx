@@ -1486,9 +1486,7 @@ export function MessageList({
 
 	const defaultPageSize = flowStream ? Math.max(240, keepRecentCount * 2) : Math.max(60, keepRecentCount * 2);
 	const earlierPageSize = 500;
-	const FIRST_PAINT_COUNT = 10;
-	const firstPaintSize = Math.min(defaultPageSize, FIRST_PAINT_COUNT);
-	const [visibleCount, setVisibleCount] = useState<number>(() => firstPaintSize);
+	const [visibleCount, setVisibleCount] = useState<number>(() => defaultPageSize);
 	const convKey = `${state.conversationId ?? ""}:${state.sessionFile ?? ""}`;
 	const [lastPreview, setLastPreview] = useState(preview);
 	const previewHandoff = lastPreview && !preview;
@@ -1649,7 +1647,7 @@ export function MessageList({
 	if (prevPagingConvKeyRef.current !== convKey || previewHandoff) {
 		prevPagingConvKeyRef.current = convKey;
 		setVisibleCount(
-			previewHandoff ? Math.max(firstPaintSize, Math.min(visibleCount, prevMsgLenRef.current)) : firstPaintSize,
+			previewHandoff ? Math.max(defaultPageSize, Math.min(visibleCount, prevMsgLenRef.current)) : defaultPageSize,
 		);
 		prevMsgLenRef.current = messages.length;
 		prevFirstMsgIdRef.current = messages[0]?.id;
@@ -1689,19 +1687,6 @@ export function MessageList({
 	}, [visibleCount]);
 
 	const isPagingActive = !!reversePagination && !exportImage.open && !searchOpen;
-	useEffect(() => {
-		if (!isPagingActive || visibleCount >= defaultPageSize) return;
-		let raf2 = 0;
-		const raf1 = requestAnimationFrame(() => {
-			raf2 = requestAnimationFrame(() => {
-				startTransition(() => setVisibleCount((cur) => (cur < defaultPageSize ? defaultPageSize : cur)));
-			});
-		});
-		return () => {
-			cancelAnimationFrame(raf1);
-			cancelAnimationFrame(raf2);
-		};
-	}, [isPagingActive, visibleCount, defaultPageSize, convKey]);
 	const effectiveVisibleCount = isPagingActive ? Math.min(messages.length, visibleCount) : messages.length;
 	useEffect(() => {
 		setPagePending(false);

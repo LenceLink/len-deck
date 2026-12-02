@@ -149,8 +149,6 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		pinToBottom();
 		requestAnimationFrame(() => requestAnimationFrame(pinToBottom));
 		scrollTimersRef.current.push(setTimeout(pinToBottom, 120));
-		scrollTimersRef.current.push(setTimeout(pinToBottom, 300));
-		scrollTimersRef.current.push(setTimeout(pinToBottom, 600));
 	}, [pinToBottom, clearScrollTimers, scrollRef]);
 
 	const hasEarlierRef = useRef(hasEarlier);
