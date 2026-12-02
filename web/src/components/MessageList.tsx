@@ -1484,7 +1484,7 @@ export function MessageList({
 	const lastSweepCountRef = useRef(0);
 	const sweepIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-	const defaultPageSize = flowStream ? Math.max(240, keepRecentCount * 2) : Math.max(60, keepRecentCount * 2);
+	const defaultPageSize = flowStream ? Math.max(240, keepRecentCount * 2) : Math.max(80, keepRecentCount * 2);
 	const earlierPageSize = 100;
 	const [visibleCount, setVisibleCount] = useState<number>(() => defaultPageSize);
 	const convKey = `${state.conversationId ?? ""}:${state.sessionFile ?? ""}`;

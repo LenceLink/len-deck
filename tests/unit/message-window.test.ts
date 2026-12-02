@@ -346,7 +346,7 @@ describe("MessageWindowTap", () => {
 });
 
 describe("resolveClientMessageWindowConfig（移动端自适应收窄）", () => {
-	it("移动端视口收窄为 60 条 / 150 KB；桌面端保持服务端默认；显式关闭时保持关闭", () => {
+	it("移动端视口收窄为 80 条 / 150 KB；桌面端保持服务端默认；显式关闭时保持关闭", () => {
 		const base = readMessageWindowConfig({} as NodeJS.ProcessEnv);
 		expect(resolveClientMessageWindowConfig(base, 390)).toEqual({
 			windowSize: MOBILE_HISTORY_WINDOW,
@@ -367,7 +367,7 @@ describe("resolveClientMessageWindowConfig（移动端自适应收窄）", () =>
 		const out: ServerMessage[] = [];
 		const tap = new MessageWindowTap((m) => out.push(m), readMessageWindowConfig({} as NodeJS.ProcessEnv));
 		tap.updateConfig(resolveClientMessageWindowConfig(readMessageWindowConfig({} as NodeJS.ProcessEnv), 390));
-		const full = Array.from({ length: 80 }, (_, i) => msg(`m${i}`));
+		const full = Array.from({ length: 100 }, (_, i) => msg(`m${i}`));
 		tap.accept(snapshot("c1", full));
 		const snap = out[0] as Extract<ServerMessage, { type: "snapshot" }>;
 		expect(snap.state.messages).toHaveLength(MOBILE_HISTORY_WINDOW);

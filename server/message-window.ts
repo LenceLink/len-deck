@@ -5,7 +5,7 @@ export const DEFAULT_HISTORY_WINDOW = 80;
 export const DEFAULT_HISTORY_CHARS = 500_000;
 export const DEFAULT_HISTORY_PAGE = 30;
 export const MOBILE_VIEWPORT_MAX_WIDTH = 768;
-export const MOBILE_HISTORY_WINDOW = 60;
+export const MOBILE_HISTORY_WINDOW = 80;
 export const MOBILE_HISTORY_CHARS = 150_000;
 const MAX_PAGE = 2000;
 const MAX_CACHED_CONVERSATIONS = 64;
@@ -41,7 +41,7 @@ export function readMessageWindowConfig(env: NodeJS.ProcessEnv): MessageWindowCo
 	return { ...DEFAULT_CONFIG, windowSize: Math.floor(n) };
 }
 
-/** 按客户端视口自适应收敛消息窗口：移动端默认 60 条 / 150 KB，不放大服务端显式配置或关闭状态 */
+/** 按客户端视口自适应收敛消息窗口：移动端默认 80 条 / 150 KB，不放大服务端显式配置或关闭状态 */
 export function resolveClientMessageWindowConfig(
 	base: MessageWindowConfig,
 	viewportWidth?: number,
