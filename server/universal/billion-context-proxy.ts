@@ -328,6 +328,8 @@ export function hasAnyActiveTrackedAgyTurn(): boolean {
 export async function resolveAgyProxyEnv(): Promise<AgyProxyEnvResult> {
 	const baseEnv: NodeJS.ProcessEnv = { ...process.env, NO_COLOR: "1" };
 	if (!isBillionContextEnabled()) {
+		// 开关关闭时强制移除父进程可能继承的 CLOUD_CODE_URL，确保 agy 直连上游不受外部环境污染
+		delete baseEnv.CLOUD_CODE_URL;
 		return { enabled: false, proxyKey: "", env: baseEnv };
 	}
 	const { cloudCodeUrl } = await ensureBillionContextProxyReady();

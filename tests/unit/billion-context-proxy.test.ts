@@ -23,6 +23,7 @@ describe("billion-context-proxy external reuse and admin URL sync", () => {
 		PI_WEB_BILI_URL: process.env.PI_WEB_BILI_URL,
 		PI_WEB_BILI_PORT: process.env.PI_WEB_BILI_PORT,
 		PI_BILI_URL: process.env.PI_BILI_URL,
+		CLOUD_CODE_URL: process.env.CLOUD_CODE_URL,
 	};
 
 	afterEach(() => {
@@ -144,5 +145,14 @@ describe("billion-context-proxy external reuse and admin URL sync", () => {
 		} finally {
 			await new Promise<void>((resolve) => statsServer.close(() => resolve()));
 		}
+	});
+
+	it("开关关闭时移除父进程继承的 CLOUD_CODE_URL，确保 agy 直连上游", async () => {
+		process.env.CLOUD_CODE_URL = "http://127.0.0.1:18788/bili/https://daily-cloudcode-pa.googleapis.com";
+		configureBillionContextManager({ isEnabled: () => false });
+		const res = await resolveAgyProxyEnv();
+		expect(res.enabled).toBe(false);
+		expect(res.proxyKey).toBe("");
+		expect(res.env.CLOUD_CODE_URL).toBeUndefined();
 	});
 });
