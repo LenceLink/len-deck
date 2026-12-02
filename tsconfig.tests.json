@@ -12,10 +12,15 @@
 		"noEmit": true,
 		"allowJs": true,
 		"resolveJsonModule": true,
-		"types": ["node", "vitest/globals"]
+		"types": ["node", "vitest/globals"],
+		"paths": {
+			"@pi-mobile/native-push": ["./mobile/native/push/src/index.ts"],
+			"@pi-mobile/native-local-engine": ["./mobile/native/local-engine/src/index.ts"]
+		}
 	},
 	"include": [
 		"tests/unit/**/*.ts",
+		"tests/types/**/*.d.ts",
 		"server/**/*.ts",
 		"shared/**/*.ts",
 		"web/src/skill-block.ts",

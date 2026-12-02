@@ -3,7 +3,7 @@ import { copyFile, lstat, mkdir, mkdtemp, open, readdir, realpath, rm } from "no
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { pipeline } from "node:stream/promises";
-import { Transform } from "node:stream";
+import { compose, Transform } from "node:stream";
 import { createGunzip } from "node:zlib";
 import * as tar from "tar";
 import * as yauzl from "yauzl";
@@ -168,29 +168,24 @@ async function unpack(source: string, stage: string): Promise<void> {
 		let bytes = 0;
 		const seen = new Set<string>();
 		const paths = new Set<string>();
-		const parser = new tar.Parser({
+		const sourceStream = /\.(tgz|gz)$/i.test(source)
+			? compose(createReadStream(source), createGunzip(), byteLimit())
+			: compose(createReadStream(source), byteLimit());
+		await tar.t({
+			input: sourceStream as AsyncIterable<Uint8Array>,
 			strict: true,
-			onReadEntry: (entry) => {
-				try {
-					if (entry.type === "Directory" && /^(\.\/)*\.?$/.test(entry.path)) return;
-					const name = safeEntryPath(entry.path).toLowerCase();
-					trackEntry(paths, name);
-					if (seen.has(name)) throw new Error(`Duplicate archive entry: ${name}`);
-					seen.add(name);
-					if (entry.type !== "File" && entry.type !== "Directory")
-						throw new Error("Archive contains a link or special file");
-					if (++count > MAX_ENTRIES || (bytes += entry.size) > MAX_BYTES)
-						throw new Error("Archive limit exceeded (20,000 entries / 1 GiB)");
-				} catch (err) {
-					parser.abort(err instanceof Error ? err : new Error(String(err)));
-				} finally {
-					entry.resume();
-				}
+			onEntry: (entry) => {
+				if (entry.type === "Directory" && /^(\.\/)*\.?$/.test(entry.path)) return;
+				const name = safeEntryPath(entry.path).toLowerCase();
+				trackEntry(paths, name);
+				if (seen.has(name)) throw new Error(`Duplicate archive entry: ${name}`);
+				seen.add(name);
+				if (entry.type !== "File" && entry.type !== "Directory")
+					throw new Error("Archive contains a link or special file");
+				if (++count > MAX_ENTRIES || (bytes += entry.size) > MAX_BYTES)
+					throw new Error("Archive limit exceeded (20,000 entries / 1 GiB)");
 			},
 		});
-		const input = createReadStream(source);
-		if (/\.(tgz|gz)$/i.test(source)) await pipeline(input, createGunzip(), byteLimit(), parser);
-		else await pipeline(input, byteLimit(), parser);
 		await tar.x({ file: source, cwd: stage, strict: true, preservePaths: false, noChmod: true, noMtime: true });
 		return;
 	}

@@ -30,9 +30,9 @@ describe("domains/session-meta", () => {
 
 	it("finalizeSessionSearchResults 按 modified 降序排序并截断", () => {
 		const list: SessionSearchResult[] = [
-			{ path: "a", messageCount: 1, modified: 10, source: "web", anchors: [] },
-			{ path: "b", messageCount: 1, modified: 30, source: "web", anchors: [] },
-			{ path: "c", messageCount: 1, modified: 20, source: "web", anchors: [] },
+			{ path: "a", firstMessage: "a", messageCount: 1, modified: 10, source: "web", anchors: [] },
+			{ path: "b", firstMessage: "b", messageCount: 1, modified: 30, source: "web", anchors: [] },
+			{ path: "c", firstMessage: "c", messageCount: 1, modified: 20, source: "web", anchors: [] },
 		];
 		const out = finalizeSessionSearchResults(list, 2);
 		expect(out.map((r) => r.path)).toEqual(["b", "c"]);

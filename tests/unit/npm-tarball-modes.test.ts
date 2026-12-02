@@ -44,9 +44,8 @@ async function listModes(archive: Buffer): Promise<Map<string, number>> {
 	await tar.t({
 		file,
 		strict: true,
-		onReadEntry: (entry) => {
+		onEntry: (entry) => {
 			if (entry.type === "File") modes.set(entry.path, entry.mode ?? 0);
-			entry.resume();
 		},
 	});
 	return modes;

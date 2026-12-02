@@ -18,7 +18,7 @@ import { existsSync, createReadStream, mkdirSync, readFileSync, readdirSync, rmS
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { pipeline } from "node:stream/promises";
+import { compose } from "node:stream";
 import { createZstdDecompress } from "node:zlib";
 import * as tar from "tar";
 import { checkArchiveEntryPath, checkArchiveEntryType } from "./runtime-manifest.js";
@@ -320,28 +320,26 @@ export async function extractRuntimeArchive(options: {
 	// 管线跑完再整包判死（目标目录本来就是新建的，删掉不留半成品）。
 	const violations: string[] = [];
 	try {
-		await pipeline(
-			createReadStream(archivePath),
-			createZstdDecompress(),
-			tar.x({
-				cwd: targetDir,
-				filter: (entryPath, entry) => {
-					const pathVerdict = checkArchiveEntryPath(entryPath);
-					if (!pathVerdict.ok) {
-						violations.push(pathVerdict.reason);
-						return false;
-					}
-					const entryType = (entry as { type?: string }).type;
-					const typeVerdict = checkArchiveEntryType(entryType, entryPath);
-					if (!typeVerdict.ok) {
-						violations.push(typeVerdict.reason);
-						return false;
-					}
-					if (entryType === "File") files += 1;
-					return true;
-				},
-			}),
-		);
+		const input = compose(createReadStream(archivePath), createZstdDecompress());
+		await tar.x({
+			input: input as AsyncIterable<Uint8Array>,
+			cwd: targetDir,
+			filter: (entryPath, entry) => {
+				const pathVerdict = checkArchiveEntryPath(entryPath);
+				if (!pathVerdict.ok) {
+					violations.push(pathVerdict.reason);
+					return false;
+				}
+				const entryType = (entry as { type?: string }).type;
+				const typeVerdict = checkArchiveEntryType(entryType, entryPath);
+				if (!typeVerdict.ok) {
+					violations.push(typeVerdict.reason);
+					return false;
+				}
+				if (entryType === "File") files += 1;
+				return true;
+			},
+		});
 	} catch (error) {
 		rmSync(targetDir, { recursive: true, force: true });
 		return { ok: false, code: "corrupt", reason: (error as Error).message };
