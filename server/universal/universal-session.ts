@@ -48,7 +48,7 @@ import { TerminalManager, loadCommands, makePersistentTerminalTools, saveCommand
 import { TERMINAL_TOOL_NAMES } from "../tool-manager.js";
 import { unattendedApprovalTimeoutMs } from "../tool-approval.js";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { BgServerTracker } from "../bg-servers.js";
+import { BgTaskCoordinator } from "../domains/bg-tasks.js";
 import {
 	ModelAdminService,
 	resolveCatalogThinkingLevels,
@@ -247,7 +247,7 @@ export class UniversalSession implements DispatchSession {
 
 	private readonly files: FilesService;
 	private readonly terminals: TerminalManager;
-	private readonly bg: BgServerTracker;
+	private readonly bg: BgTaskCoordinator;
 	private readonly modelAdmin: ModelAdminService;
 	private readonly agentDir: string;
 
@@ -746,7 +746,7 @@ export class UniversalSession implements DispatchSession {
 			"client",
 		);
 
-		this.bg = new BgServerTracker({
+		this.bg = new BgTaskCoordinator({
 			emit: (msg) => this.send(msg),
 			flushSnapshot: () => this.flushSnapshot(),
 			isDisposed: () => this.disposed,
@@ -5348,21 +5348,16 @@ export class UniversalSession implements DispatchSession {
 		return this.cwd;
 	}
 
-	async killBackgroundServer(port?: number, _taskId?: string): Promise<boolean> {
-		if (port === undefined) return false;
-		const killed = await this.bg.killOne(port);
-		if (killed) this.bg.push();
-		return killed;
+	async killBackgroundServer(port?: number, taskId?: string): Promise<boolean> {
+		return this.bg.killBackgroundServer(port, taskId);
 	}
 
 	async killAllBackgroundServers(): Promise<string[]> {
-		const killed = await this.bg.killAll();
-		this.bg.push();
-		return killed;
+		return this.bg.killAllBackgroundServers();
 	}
 
 	async listBgServers(): Promise<void> {
-		this.bg.push();
+		await this.bg.listBgServers();
 	}
 
 	/**
@@ -5670,13 +5665,11 @@ export class UniversalSession implements DispatchSession {
 	}
 
 	setBackgroundKeep(port: number, keep: boolean): boolean {
-		return this.bg.setKeep(port, keep);
+		return this.bg.setBackgroundKeep(port, keep);
 	}
 
 	async cleanBackgroundLeftovers(minutesOverride?: number): Promise<number[]> {
-		const override = Number(minutesOverride);
-		const minutes = Number.isFinite(override) && override > 0 ? override : 30;
-		return this.bg.cleanStale(minutes * 60_000, { manual: true });
+		return this.bg.cleanBackgroundLeftovers(minutesOverride);
 	}
 
 	async listModels(): Promise<void> {

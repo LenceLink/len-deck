@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writ
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
-import { BG_CLEANUP_FALLBACK_MIN, BgServerTracker } from "../bg-servers.js";
+import { BgTaskCoordinator } from "../domains/bg-tasks.js";
 import {
 	ClientStateStore,
 	DEFAULT_RETRY_MAX_ATTEMPTS,
@@ -404,7 +404,7 @@ export class DshClientSession {
 	private cachedPromptSourceDefaults: Record<string, string> = {};
 
 	private readonly files: FilesService;
-	private readonly bg: BgServerTracker;
+	private readonly bg: BgTaskCoordinator;
 	private readonly sandboxes: SandboxManager;
 	private bridgeCancellation = new AbortController();
 	private cancelBridgedTools(): void {
@@ -467,11 +467,12 @@ export class DshClientSession {
 			isDisposed: () => this.disposed,
 			pushModels: async () => this.listModels(),
 		});
-		this.bg = new BgServerTracker({
+		this.bg = new BgTaskCoordinator({
 			emit: (msg) => this.emit(msg),
 			flushSnapshot: () => this.flushSnapshot(),
 			isDisposed: () => this.disposed,
 			pluginTasks: () => this.pluginBgTasksProvider?.() ?? [],
+			stopPluginTask: (taskId) => this.pluginStopBgTask?.(taskId) ?? false,
 			cleanupMinutes: () => Number(this.settings.bgAutoCleanupMin ?? 0),
 			workspaceCwd: () => this.cwd,
 		});
@@ -2457,41 +2458,27 @@ export class DshClientSession {
 	}
 
 	async listBgServers(): Promise<void> {
-		await this.bg.listAndPush();
+		await this.bg.listBgServers();
 	}
 
 	refreshBgTasks(): void {
-		this.bg.push();
+		this.bg.refreshBgTasks();
 	}
 
 	async killBackgroundServer(port?: number, taskId?: string): Promise<boolean> {
-		if (taskId && this.pluginStopBgTask) {
-			const ok = this.pluginStopBgTask(taskId);
-			if (ok) this.bg.push();
-			return ok;
-		}
-		if (port === undefined) return false;
-		const killed = await this.bg.killOne(port);
-		if (killed) this.bg.push();
-		return killed;
+		return this.bg.killBackgroundServer(port, taskId);
 	}
 
 	async killAllBackgroundServers(): Promise<string[]> {
-		const killed = await this.bg.killAll();
-		this.bg.push();
-		return killed;
+		return this.bg.killAllBackgroundServers();
 	}
 
 	setBackgroundKeep(port: number, keep: boolean): boolean {
-		return this.bg.setKeep(port, keep);
+		return this.bg.setBackgroundKeep(port, keep);
 	}
 
 	async cleanBackgroundLeftovers(minutesOverride?: number): Promise<number[]> {
-		const override = Number(minutesOverride);
-		const policy = Number(this.settings.bgAutoCleanupMin ?? 0);
-		const minutes = Number.isFinite(override) && override > 0 ? override : policy;
-		const thresholdMs = (minutes > 0 ? minutes : BG_CLEANUP_FALLBACK_MIN) * 60_000;
-		return this.bg.cleanStale(thresholdMs, { manual: true });
+		return this.bg.cleanBackgroundLeftovers(minutesOverride);
 	}
 
 	private sessionsTimer: ReturnType<typeof setTimeout> | null = null;

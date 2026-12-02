@@ -7,6 +7,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..", "..");
 const serverDir = join(root, "server");
 const contractsDir = join(serverDir, "contracts");
+const domainsDir = join(serverDir, "domains");
 
 const MAX_NEW_MODULE_LINES = 600;
 
@@ -94,6 +95,37 @@ describe("architecture boundaries", () => {
 				}
 				if (!imp.typeOnly && target && target.startsWith("server/")) {
 					importViolations.push(`${rel} 禁止运行时 import ${target}（contracts 层仅允许 import type）`);
+				}
+			}
+		}
+
+		expect(lineViolations).toEqual([]);
+		expect(importViolations).toEqual([]);
+	});
+
+	it("server/domains/* 文件行数不超过 600 行、域间不互相 import 且禁止反向引用巨型/入口模块", () => {
+		const domainFiles = walkTsFiles(domainsDir);
+		expect(domainFiles.length).toBeGreaterThan(0);
+
+		const lineViolations: string[] = [];
+		const importViolations: string[] = [];
+
+		for (const fileAbs of domainFiles) {
+			const rel = relative(root, fileAbs).replace(/\\/g, "/");
+			const src = readFileSync(fileAbs, "utf8");
+			const lineCount = src.split("\n").length;
+			if (lineCount > MAX_NEW_MODULE_LINES) {
+				lineViolations.push(`${rel}: ${lineCount} 行 (上限 ${MAX_NEW_MODULE_LINES})`);
+			}
+
+			for (const imp of extractImports(src)) {
+				const target = resolveRepoImport(fileAbs, imp.specifier);
+				if (!target) continue;
+				if (FORBIDDEN_GOD_TARGETS.has(target)) {
+					importViolations.push(`${rel} 禁止引用 ${target}`);
+				}
+				if (target.startsWith("server/domains/") && target !== rel) {
+					importViolations.push(`${rel} 禁止跨 domain 引用 ${target}`);
 				}
 			}
 		}

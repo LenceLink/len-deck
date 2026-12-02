@@ -128,9 +128,8 @@ import {
 	mergeModelSamplingParamsIntoProviderPayload,
 	setConversationSamplingOverrides,
 } from "./provider-payload-overrides.js";
-import { BG_CLEANUP_FALLBACK_MIN, BgServerTracker } from "./bg-servers.js";
+import { BgTaskCoordinator } from "./domains/bg-tasks.js";
 import { JobRegistry, JOB_TASK_PREFIX, type JobSnapshot } from "./job-runner.js";
-import { resolveProjectScripts } from "./project-scripts.js";
 import {
 	checkAll as checkAllUpdates,
 	collectTargets,
@@ -1128,23 +1127,30 @@ export class ClientSession {
 		onChange: () => this.bg.push(),
 		onExit: (job) => this.notifyBackgroundJobDone(job),
 	});
-	private readonly bg = new BgServerTracker({
+	private readonly bg = new BgTaskCoordinator({
 		emit: (msg) => this.emit(msg),
 		flushSnapshot: () => this.flushSnapshot(),
 		isDisposed: () => this.disposed,
 		pluginTasks: () => this.pluginBgTasksProvider?.() ?? [],
-		jobs: () =>
-			this.jobs.list().map((job) => ({
-				taskId: `${JOB_TASK_PREFIX}${job.id}`,
-				pid: job.pid,
-				since: job.since,
-				name: job.label,
-				command: job.command,
-				status: "running",
-				...(job.origin ? { origin: job.origin } : {}),
-				logPath: job.logPath,
-			})),
-		killAllJobs: () => this.jobs.killAll(),
+		stopPluginTask: (taskId) => this.pluginStopBgTask?.(taskId) ?? false,
+		jobs: {
+			list: () =>
+				this.jobs.list().map((job) => ({
+					taskId: `${JOB_TASK_PREFIX}${job.id}`,
+					pid: job.pid,
+					since: job.since,
+					name: job.label,
+					command: job.command,
+					status: "running",
+					...(job.origin ? { origin: job.origin } : {}),
+					logPath: job.logPath,
+				})),
+			killAndWait: (id) => this.jobs.killAndWait(id),
+			killAll: () => this.jobs.killAll(),
+			start: (opts) => this.jobs.start(opts),
+			get: (id) => this.jobs.get(id),
+			kill: (id) => this.jobs.kill(id),
+		},
 		cleanupMinutes: () => this.settingsSvc.current.bgAutoCleanupMin ?? 0,
 		workspaceCwd: () => this.convs.get(this.activeId)?.cwd ?? this.cwd,
 	});
@@ -12804,65 +12810,25 @@ export class ClientSession {
 	}
 
 	async listBgServers(): Promise<void> {
-		await this.bg.listAndPush();
+		await this.bg.listBgServers();
 	}
 
 	listProjectScripts(cwd?: string): void {
 		const base = (typeof cwd === "string" && cwd.trim()) || this.convs.get(this.activeId)?.cwd || this.cwd;
-		try {
-			const found = resolveProjectScripts(base);
-			this.emit({ type: "project_scripts", cwd: found.cwd, scripts: found.scripts });
-		} catch (err) {
-			this.emit({
-				type: "project_scripts",
-				cwd: base,
-				scripts: {},
-				error: err instanceof Error ? err.message : String(err),
-			});
-		}
+		this.bg.listProjectScripts(base);
 	}
 
 	startBgScript(script: string, cwd?: string): void {
-		const name = String(script ?? "").trim();
-		if (!/^[A-Za-z0-9 _.:-]+$/.test(name) || name.length > 80) {
-			this.emitNotice("warning", `启动脚本名不合法：「${name}」`);
-			return;
-		}
 		const dir = (typeof cwd === "string" && cwd.trim()) || this.convs.get(this.activeId)?.cwd || this.cwd;
-		const found = resolveProjectScripts(dir);
-		if (!found.scripts[name]) {
-			this.emitNotice("warning", `package.json 里没有脚本「${name}」`);
-			return;
-		}
-		try {
-			this.jobs.start({ command: `npm run ${name}`, cwd: found.cwd, label: name, origin: this.activeId });
-		} catch (err) {
-			this.emitNotice("warning", `启动失败：${err instanceof Error ? err.message : String(err)}`);
-		}
-		this.bg.push();
-		this.flushSnapshot();
+		this.bg.startBgScript(script, dir, this.activeId);
 	}
 
 	restartBgJob(taskId: string): void {
-		const id = String(taskId ?? "");
-		if (!id.startsWith(JOB_TASK_PREFIX)) return;
-		const snap = this.jobs.get(id.slice(JOB_TASK_PREFIX.length));
-		if (!snap) {
-			this.emitNotice("info", `后台任务「${id}」不存在或已结束`);
-			return;
-		}
-		this.jobs.kill(snap.id);
-		try {
-			this.jobs.start({ command: snap.command, cwd: snap.cwd, label: snap.label, origin: this.activeId });
-		} catch (err) {
-			this.emitNotice("warning", `重启失败：${err instanceof Error ? err.message : String(err)}`);
-		}
-		this.bg.push();
-		this.flushSnapshot();
+		this.bg.restartBgJob(taskId, this.activeId);
 	}
 
 	refreshBgTasks(): void {
-		this.bg.push();
+		this.bg.refreshBgTasks();
 	}
 
 	emitNotice(level: "info" | "warning" | "error", text: string, textEn?: string): void {
@@ -12870,67 +12836,19 @@ export class ClientSession {
 	}
 
 	async killBackgroundServer(port: number | undefined, taskId?: string): Promise<boolean> {
-		if (taskId?.startsWith(JOB_TASK_PREFIX)) {
-			const raw = taskId.slice(JOB_TASK_PREFIX.length);
-			const res = await this.jobs.killAndWait(raw);
-			if (!res.ok) {
-				this.emit({
-					type: "notice",
-					level: "info",
-					text: `后台任务「${taskId}」不存在或已结束`,
-					textEn: `Background job "${taskId}" does not exist or has ended`,
-				});
-			}
-			if (res.timedOut) {
-				this.emit({
-					type: "notice",
-					level: "warning",
-					text: `后台任务「${taskId}」停止超时，已强制从列表移除；若进程仍在请手动 kill`,
-					textEn: `Background job "${taskId}" stop timed out, force-removed; kill manually if still alive`,
-				});
-			}
-			this.bg.push();
-			this.flushSnapshot();
-			setTimeout(() => {
-				if (!this.disposed) {
-					this.bg.push();
-					this.flushSnapshot();
-				}
-			}, 2000)?.unref?.();
-			return res.ok;
-		}
-		if (taskId) {
-			const ok = this.pluginStopBgTask?.(taskId) ?? false;
-			if (!ok) {
-				this.emit({
-					type: "notice",
-					level: "info",
-					text: `后台任务「${taskId}」不存在或已结束`,
-					textEn: `Background task "${taskId}" does not exist or has ended`,
-				});
-			}
-			this.bg.push();
-			this.flushSnapshot();
-			return ok;
-		}
-		if (typeof port !== "number") return false;
-		return this.bg.killOne(port);
+		return this.bg.killBackgroundServer(port, taskId);
 	}
 
 	async killAllBackgroundServers(): Promise<string[]> {
-		return this.bg.killAll();
+		return this.bg.killAllBackgroundServers();
 	}
 
 	setBackgroundKeep(port: number, keep: boolean): boolean {
-		return this.bg.setKeep(port, keep);
+		return this.bg.setBackgroundKeep(port, keep);
 	}
 
 	async cleanBackgroundLeftovers(minutesOverride?: number): Promise<number[]> {
-		const override = Number(minutesOverride);
-		const policy = Number(this.settingsSvc.current.bgAutoCleanupMin ?? 0);
-		const minutes = Number.isFinite(override) && override > 0 ? override : policy;
-		const thresholdMs = (minutes > 0 ? minutes : BG_CLEANUP_FALLBACK_MIN) * 60_000;
-		return this.bg.cleanStale(thresholdMs, { manual: true });
+		return this.bg.cleanBackgroundLeftovers(minutesOverride);
 	}
 
 	async abortBash(convId?: string): Promise<void> {
