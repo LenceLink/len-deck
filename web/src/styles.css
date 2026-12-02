@@ -10546,6 +10546,11 @@
 	.main:has(.dialog-inline) .messages-wrap {
 		margin-bottom: 0;
 	}
+	.main:has(.goalbar) .messages,
+	.main:has(.plan-board) .messages,
+	.main:has(.dialog-inline) .messages {
+		padding-block-end: 26px;
+	}
 	.main:has(.goalbar) .scroll-bottom,
 	.main:has(.plan-board) .scroll-bottom,
 	.main:has(.dialog-inline) .scroll-bottom {
@@ -10605,7 +10610,7 @@
 		transform: translateZ(0);
 		will-change: scroll-position;
 
-		padding-block: 20px calc(26px + var(--quick-row-h, 0px));
+		padding-block: 20px calc(26px + var(--composer-strip, 0px));
 		padding-inline: max(0px, calc(var(--chat-inset) - var(--msgs-gutter, 0px)));
 
 		scrollbar-gutter: stable both-edges;

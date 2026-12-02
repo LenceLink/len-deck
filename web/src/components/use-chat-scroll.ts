@@ -373,6 +373,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	const lastQuestionId = questions.length > 0 ? questions[questions.length - 1].id : null;
 	const prevConvKeyRef = useRef(`${conversationId ?? ""}:${sessionFile ?? ""}`);
 	const prevLastQuestionIdRef = useRef<string | null>(lastQuestionId);
+	const pendingConvBottomRef = useRef(false);
 	useEffect(() => {
 		const convKey = `${conversationId ?? ""}:${sessionFile ?? ""}`;
 		const convChanged = convKey !== prevConvKeyRef.current;
@@ -389,10 +390,20 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		});
 		prevConvKeyRef.current = convKey;
 		prevLastQuestionIdRef.current = lastQuestionId;
+		if (convChanged) {
+			pendingConvBottomRef.current = !jumpTarget && !urlJumpMessageId && messages.length === 0;
+		}
 		if (shouldScroll || isOptimisticEcho) {
 			scrollToBottom();
 		}
-	}, [conversationId, sessionFile, lastQuestionId, jumpTarget, urlJumpMessageId, scrollToBottom]);
+	}, [conversationId, sessionFile, lastQuestionId, jumpTarget, urlJumpMessageId, messages.length, scrollToBottom]);
+
+	useEffect(() => {
+		if (pendingConvBottomRef.current && messages.length > 0 && !jumpTarget && !urlJumpMessageId && !escapedRef.current) {
+			pendingConvBottomRef.current = false;
+			scrollToBottom();
+		}
+	}, [messages.length, jumpTarget, urlJumpMessageId, scrollToBottom]);
 
 	const prevUserPromptNonceRef = useRef(userPromptNonce ?? 0);
 	useEffect(() => {
@@ -445,7 +456,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		const el = scrollRef.current;
 		if (!el || typeof MutationObserver === "undefined") return;
 		let queued = false;
-		const mo = new MutationObserver(() => {
+		const schedulePin = () => {
 			if (queued) return;
 			queued = true;
 			requestAnimationFrame(() => {
@@ -464,9 +475,17 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 					setStickBottom(true);
 				}
 			});
-		});
+		};
+		const mo = new MutationObserver(schedulePin);
 		mo.observe(el, { childList: true, subtree: true, characterData: true });
-		return () => mo.disconnect();
+		// 监听 content-visibility: auto 切换为真实布局以及图片加载导致的高度后涨
+		el.addEventListener("contentvisibilityautostatechange", schedulePin, true);
+		el.addEventListener("load", schedulePin, true);
+		return () => {
+			mo.disconnect();
+			el.removeEventListener("contentvisibilityautostatechange", schedulePin, true);
+			el.removeEventListener("load", schedulePin, true);
+		};
 	}, [pinToBottom, scrollRef]);
 
 	useEffect(() => {
