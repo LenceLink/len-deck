@@ -1,0 +1,276 @@
+import { useCallback, useState, type ReactNode } from "react";
+import type { Translate } from "../../i18n";
+import { parseLpWeights } from "../../left-sections";
+import type { ConversationSummary, SessionSummary } from "../../types";
+import { normalizeSessionPathKey } from "../../use-chat";
+
+export function RowMain({
+	editing,
+	children,
+	className,
+	title,
+	...rest
+}: React.ButtonHTMLAttributes<HTMLButtonElement> & { editing: boolean }) {
+	if (editing)
+		return (
+			<div className={`${className ?? ""} renaming`} title={title}>
+				{children}
+			</div>
+		);
+	return (
+		<button type="button" className={className} title={title} {...rest}>
+			{children}
+		</button>
+	);
+}
+
+export type CategoryTag = { key: string; label: string };
+export const CHANNEL_PREFIX_RE = /^\[(微信|feishu|飞书|dingtalk|钉钉|wechat|qq|telegram)[^\]]*\]\s*(.*)$/i;
+
+export function categorizeTitle(
+	rawTitle: string,
+	flags: { fork?: boolean; scheduler?: boolean; tui?: boolean },
+	t: Translate,
+): { cleanTitle: string; categoryTag: CategoryTag | null } {
+	const m = rawTitle.match(CHANNEL_PREFIX_RE);
+	if (m) {
+		const rawCh = m[1]!.toLowerCase();
+		const label =
+			rawCh.includes("微信") || rawCh === "wechat"
+				? t("lpChannelWechat")
+				: rawCh.includes("飞书") || rawCh === "feishu"
+					? t("lpChannelFeishu")
+					: rawCh.includes("钉钉") || rawCh === "dingtalk"
+						? t("lpChannelDingtalk")
+						: rawCh.toUpperCase();
+		return { cleanTitle: m[2]?.trim() || rawTitle, categoryTag: { key: "wechat", label } };
+	}
+	if (flags.fork) return { cleanTitle: rawTitle, categoryTag: { key: "fork", label: t("lpBadgeFork") } };
+	if (flags.scheduler) return { cleanTitle: rawTitle, categoryTag: { key: "scheduler", label: t("lpBadgeScheduler") } };
+	if (flags.tui) return { cleanTitle: rawTitle, categoryTag: { key: "tui", label: "TUI" } };
+	return { cleanTitle: rawTitle, categoryTag: null };
+}
+
+export function formatModified(ts: number): string {
+	const d = new Date(ts);
+	const now = new Date();
+	const sameDay = d.toDateString() === now.toDateString();
+	if (sameDay) {
+		return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+	}
+	return `${d.getMonth() + 1}/${d.getDate()}`;
+}
+
+/**
+ * 项目收起时，钉住的历史行仍然保持展开：钉住就是让它常驻，
+ * 否则一收起项目它就从左栏消失，和没钉一样。
+ */
+export function isPinnedRowVisible(
+	isCollapsed: boolean,
+	block: { kind: "conversation" | "session"; target: { pinned?: boolean } },
+): boolean {
+	return isCollapsed && block.kind === "session" && Boolean(block.target.pinned);
+}
+
+export type SessionMenuTarget = {
+	id: string;
+	kind: "running" | "history" | "section" | "elsewhere";
+	label: string;
+	owner?: string;
+	pseudo?: boolean;
+	pinned?: boolean;
+};
+
+export function isEditableTarget(el: EventTarget | null): boolean {
+	const node = el instanceof HTMLElement ? el : null;
+	if (!node) return false;
+	const tag = node.tagName;
+	if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+	return node.isContentEditable;
+}
+
+export const LS_COLLAPSE_PROJECTS = "pi-web-ui:lp-collapse-projects";
+export const LS_COLLAPSE_CONVS = "pi-web-ui:lp-collapse-convs";
+export const LS_COLLAPSE_SESSIONS = "pi-web-ui:lp-collapse-sessions";
+const LS_COLLAPSE_SUBAGENTS = "pi-web-ui:lp-collapse-subagents";
+const LS_SHOW_SUBAGENTS = "pi-web-ui:lp-show-subagents";
+
+export function useShowSubagentsProjects(): [Set<string>, (projectPath: string) => void] {
+	const [enabled, setEnabled] = useState<Set<string>>(() => {
+		try {
+			const raw = localStorage.getItem(LS_SHOW_SUBAGENTS);
+			if (raw) return new Set(JSON.parse(raw));
+		} catch {}
+		return new Set();
+	});
+	const toggle = useCallback((projectPath: string) => {
+		const norm = normalizeSessionPathKey(projectPath);
+		setEnabled((prev) => {
+			const next = new Set(prev);
+			if (next.has(norm)) next.delete(norm);
+			else next.add(norm);
+			try {
+				localStorage.setItem(LS_SHOW_SUBAGENTS, JSON.stringify([...next]));
+			} catch {}
+			return next;
+		});
+	}, []);
+	return [enabled, toggle];
+}
+
+export function useCollapsedSubagents(): [Set<string>, (id: string) => void] {
+	const [collapsed, setCollapsed] = useState<Set<string>>(() => {
+		try {
+			const raw = localStorage.getItem(LS_COLLAPSE_SUBAGENTS);
+			if (raw) return new Set(JSON.parse(raw));
+		} catch {}
+		return new Set();
+	});
+	const toggle = useCallback((id: string) => {
+		setCollapsed((prev) => {
+			const next = new Set(prev);
+			if (next.has(id)) next.delete(id);
+			else next.add(id);
+			try {
+				localStorage.setItem(LS_COLLAPSE_SUBAGENTS, JSON.stringify([...next]));
+			} catch {}
+			return next;
+		});
+	}, []);
+	return [collapsed, toggle];
+}
+
+const LS_COLLAPSE_PLUGIN_SECTIONS = "pi-web-ui:lp-collapse-plugin-sections";
+export function usePluginSectionCollapse(): [ReadonlySet<string>, (key: string) => void] {
+	const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => {
+		try {
+			const raw = localStorage.getItem(LS_COLLAPSE_PLUGIN_SECTIONS);
+			const arr: unknown = raw ? JSON.parse(raw) : [];
+			return new Set(Array.isArray(arr) ? arr.filter((x): x is string => typeof x === "string") : []);
+		} catch {
+			return new Set<string>();
+		}
+	});
+	const toggle = useCallback((key: string) => {
+		setCollapsed((prev) => {
+			const next = new Set(prev);
+			if (next.has(key)) next.delete(key);
+			else next.add(key);
+			try {
+				localStorage.setItem(LS_COLLAPSE_PLUGIN_SECTIONS, JSON.stringify([...next]));
+			} catch {}
+			return next;
+		});
+	}, []);
+	return [collapsed, toggle];
+}
+
+export const SESSION_ROWS_DEFAULT = 5;
+export const SESSION_ROWS_STEP = 10;
+export const SESSION_LIST_FIRST_PAGE = 20;
+
+try {
+	if (typeof localStorage !== "undefined") localStorage.removeItem("pi-web-ui:lp-visible-counts");
+} catch {}
+
+const LS_PROJECTS_ORDER_KEY = "pi-web-ui:projects-order";
+try {
+	if (typeof localStorage !== "undefined") localStorage.removeItem(LS_PROJECTS_ORDER_KEY);
+} catch {}
+
+export const LS_LP_SIZES = "pi-web-ui:lp-sizes";
+export type LpWeights = Record<string, number>;
+export const DEFAULT_LP_WEIGHTS: LpWeights = { projects: 1, groups: 1, convs: 1, sessions: 1 };
+export const LP_COLLAPSED_HEADER_PX = 32;
+export const PLUGIN_STATUS_KEY = {
+	running: "pluginRunStatusRunning",
+	done: "pluginRunStatusDone",
+	error: "pluginRunStatusError",
+} as const;
+export const LP_MIN_SECTION_PX = 72;
+
+export function loadLpWeights(): LpWeights {
+	try {
+		return parseLpWeights(localStorage.getItem(LS_LP_SIZES), DEFAULT_LP_WEIGHTS);
+	} catch {
+		return { ...DEFAULT_LP_WEIGHTS };
+	}
+}
+
+export const IS_TEST = typeof process !== "undefined" && (Boolean(process.env.VITEST) || process.env.NODE_ENV === "test");
+
+export const LS_CONV_TAB = "pi.leftpanel.conv_tab";
+export type ConvTabMode = "running" | "stream" | "split";
+
+export function loadConvTab(): ConvTabMode {
+	try {
+		const val = localStorage.getItem(LS_CONV_TAB);
+		if (val === "running" || val === "stream" || val === "split") return val;
+	} catch {}
+	return IS_TEST ? "split" : "stream";
+}
+
+export interface TimeGroupItem {
+	label: string;
+	key: string;
+	items: SessionSummary[];
+}
+
+export function groupSessionsByTime(
+	list: readonly SessionSummary[],
+	labels: { today: string; yesterday: string; pastWeek: string; earlier: string },
+): TimeGroupItem[] {
+	const now = new Date();
+	const todayStr = now.toDateString();
+	const yesterday = new Date(now);
+	yesterday.setDate(now.getDate() - 1);
+	const yesterdayStr = yesterday.toDateString();
+	const sevenDaysAgo = now.getTime() - 7 * 86400 * 1000;
+
+	const today: SessionSummary[] = [];
+	const yest: SessionSummary[] = [];
+	const week: SessionSummary[] = [];
+	const earlier: SessionSummary[] = [];
+
+	for (const s of list) {
+		const d = new Date(s.modified);
+		const dateStr = d.toDateString();
+		if (dateStr === todayStr) {
+			today.push(s);
+		} else if (dateStr === yesterdayStr) {
+			yest.push(s);
+		} else if (s.modified >= sevenDaysAgo) {
+			week.push(s);
+		} else {
+			earlier.push(s);
+		}
+	}
+
+	const groups: TimeGroupItem[] = [];
+	if (today.length > 0) groups.push({ label: labels.today, key: "today", items: today });
+	if (yest.length > 0) groups.push({ label: labels.yesterday, key: "yesterday", items: yest });
+	if (week.length > 0) groups.push({ label: labels.pastWeek, key: "week", items: week });
+	if (earlier.length > 0) groups.push({ label: labels.earlier, key: "earlier", items: earlier });
+	return groups;
+}
+
+export function subagentVerdictBadge(c: ConversationSummary, t: Translate) {
+	const verdict = c.subagentVerdict;
+	if (!verdict || verdict === "pass") return null;
+	const meta =
+		verdict === "blocked"
+			? { kind: "blocked", label: t("subagentVerdictBlocked") }
+			: verdict === "partial"
+				? { kind: "partial", label: t("subagentVerdictPartial") }
+				: { kind: "unverified", label: t("subagentVerdictUnverified") };
+	return (
+		<span className={`category-badge-pill evidence-${meta.kind}`} title={t("subagentVerdictHint")}>
+			{meta.label}
+		</span>
+	);
+}
+
+export function ConversationRowIndicator({ children, time }: { children: ReactNode; time?: string }) {
+	if (children) return <span className="conv-indicator-slot">{children}</span>;
+	return time ? <span className="conv-time">{time}</span> : null;
+}
