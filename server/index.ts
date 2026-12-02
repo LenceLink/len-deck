@@ -84,7 +84,11 @@ import { isTabAllowed, parseTabs, tabsRefusal } from "./tabs.js";
 import { nativeCliDiscoveryHandler } from "./native-cli-routes.js";
 import { recordUnknownWsType } from "./ws-unknown-types.js";
 import { refuse } from "./ws-refusal.js";
-import { MessageWindowTap, readMessageWindowConfig } from "./message-window.js";
+import {
+	MessageWindowTap,
+	readMessageWindowConfig,
+	resolveClientMessageWindowConfig,
+} from "./message-window.js";
 import { validateClientId } from "./ws-client-id.js";
 import {
 	PendingCommandQueue,
@@ -2655,7 +2659,8 @@ wss.on("connection", (ws) => {
 		ws.send(wire);
 	};
 
-	const windowTap = new MessageWindowTap(sendRaw, readMessageWindowConfig(process.env));
+	const baseWindowConfig = readMessageWindowConfig(process.env);
+	const windowTap = new MessageWindowTap(sendRaw, baseWindowConfig);
 	const sendShared = (msg: ServerMessage): void => {
 		const shared = clientId ? service.sharedConversationTarget?.(clientId) : undefined;
 		windowTap.setScope(
@@ -3633,6 +3638,7 @@ wss.on("connection", (ws) => {
 
 		if (msg.type === "hello") {
 			clearTimeout(helloTimer);
+			windowTap.updateConfig(resolveClientMessageWindowConfig(baseWindowConfig, msg.viewportWidth));
 			if (clientId) {
 				if (!closed) send(readyMsg(clientId));
 				return;

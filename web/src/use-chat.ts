@@ -1508,7 +1508,7 @@ export function reducer(state: ChatState, action: Action): ChatState {
 				transition: {
 					kind: action.kind,
 					target: action.target,
-					phase: "start",
+					phase: action.kind === "conversation" ? "fs" : "start",
 					progress: action.progress,
 					text: "",
 					textEn: "",
@@ -2328,12 +2328,14 @@ export function useChat() {
 			helloSentAt = performance.now();
 			const cid = getClientId();
 			const resumeCid = resumeClientId && resumeClientId !== cid ? resumeClientId : undefined;
+			const viewportWidth = typeof window !== "undefined" ? Math.round(window.innerWidth) : undefined;
 			ws.send(
 				JSON.stringify({
 					type: "hello",
 					clientId: cid,
 					...(resumeCid ? { resumeClientId: resumeCid } : {}),
 					locale: readUiLocale(),
+					...(viewportWidth ? { viewportWidth } : {}),
 				} satisfies ClientMessage),
 			);
 		};

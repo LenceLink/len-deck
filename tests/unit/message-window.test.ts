@@ -5,8 +5,11 @@ import {
 	DEFAULT_HISTORY_WINDOW,
 	estimateMessageChars,
 	MessageWindowTap,
+	MOBILE_HISTORY_CHARS,
+	MOBILE_HISTORY_WINDOW,
 	pickWindowStart,
 	readMessageWindowConfig,
+	resolveClientMessageWindowConfig,
 } from "../../server/message-window.js";
 import type { ServerMessage, UiMessage, UiState } from "../../server/protocol.js";
 
@@ -339,5 +342,35 @@ describe("MessageWindowTap", () => {
 		expect(page.messages).toHaveLength(20);
 		expect(page.messages[0].id).toBe("m480");
 		expect(page.messages.at(-1)?.id).toBe("m499");
+	});
+});
+
+describe("resolveClientMessageWindowConfig（移动端自适应收窄）", () => {
+	it("移动端视口收窄为 60 条 / 150 KB；桌面端保持服务端默认；显式关闭时保持关闭", () => {
+		const base = readMessageWindowConfig({} as NodeJS.ProcessEnv);
+		expect(resolveClientMessageWindowConfig(base, 390)).toEqual({
+			windowSize: MOBILE_HISTORY_WINDOW,
+			charBudget: MOBILE_HISTORY_CHARS,
+			pageSize: base.pageSize,
+		});
+		expect(resolveClientMessageWindowConfig(base, 1280)).toEqual(base);
+		expect(resolveClientMessageWindowConfig(base, undefined)).toEqual(base);
+
+		const off = readMessageWindowConfig({ PI_WEB_HISTORY_WINDOW: "0" } as NodeJS.ProcessEnv);
+		expect(resolveClientMessageWindowConfig(off, 390).windowSize).toBe(0);
+
+		const smaller = readMessageWindowConfig({ PI_WEB_HISTORY_WINDOW: "20" } as NodeJS.ProcessEnv);
+		expect(resolveClientMessageWindowConfig(smaller, 390).windowSize).toBe(20);
+	});
+
+	it("MessageWindowTap.updateConfig 切换移动端配置后立即对后续 snapshot 生效", () => {
+		const out: ServerMessage[] = [];
+		const tap = new MessageWindowTap((m) => out.push(m), readMessageWindowConfig({} as NodeJS.ProcessEnv));
+		tap.updateConfig(resolveClientMessageWindowConfig(readMessageWindowConfig({} as NodeJS.ProcessEnv), 390));
+		const full = Array.from({ length: 80 }, (_, i) => msg(`m${i}`));
+		tap.accept(snapshot("c1", full));
+		const snap = out[0] as Extract<ServerMessage, { type: "snapshot" }>;
+		expect(snap.state.messages).toHaveLength(MOBILE_HISTORY_WINDOW);
+		expect(snap.state.historyStart).toBe(20);
 	});
 });

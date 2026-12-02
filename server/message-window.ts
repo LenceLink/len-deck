@@ -4,6 +4,9 @@ import type { ServerMessage, UiMessage } from "./protocol.js";
 export const DEFAULT_HISTORY_WINDOW = 80;
 export const DEFAULT_HISTORY_CHARS = 500_000;
 export const DEFAULT_HISTORY_PAGE = 30;
+export const MOBILE_VIEWPORT_MAX_WIDTH = 768;
+export const MOBILE_HISTORY_WINDOW = 60;
+export const MOBILE_HISTORY_CHARS = 150_000;
 const MAX_PAGE = 2000;
 const MAX_CACHED_CONVERSATIONS = 64;
 
@@ -36,6 +39,27 @@ export function readMessageWindowConfig(env: NodeJS.ProcessEnv): MessageWindowCo
 	const n = Number(raw);
 	if (!Number.isFinite(n) || n <= 0) return DEFAULT_CONFIG;
 	return { ...DEFAULT_CONFIG, windowSize: Math.floor(n) };
+}
+
+/** 按客户端视口自适应收敛消息窗口：移动端默认 60 条 / 150 KB，不放大服务端显式配置或关闭状态 */
+export function resolveClientMessageWindowConfig(
+	base: MessageWindowConfig,
+	viewportWidth?: number,
+): MessageWindowConfig {
+	if (base.windowSize <= 0) return base;
+	if (
+		typeof viewportWidth === "number" &&
+		Number.isFinite(viewportWidth) &&
+		viewportWidth > 0 &&
+		viewportWidth <= MOBILE_VIEWPORT_MAX_WIDTH
+	) {
+		return {
+			windowSize: Math.min(base.windowSize, MOBILE_HISTORY_WINDOW),
+			charBudget: base.charBudget > 0 ? Math.min(base.charBudget, MOBILE_HISTORY_CHARS) : MOBILE_HISTORY_CHARS,
+			pageSize: base.pageSize,
+		};
+	}
+	return base;
 }
 
 export function computeWindowStart(prevStart: number, total: number, windowSize: number): number {
@@ -99,8 +123,22 @@ export class MessageWindowTap {
 
 	constructor(
 		private readonly send: (msg: ServerMessage) => void,
-		private readonly cfg: MessageWindowConfig,
+		private cfg: MessageWindowConfig,
 	) {}
+
+	/** 更新当前连接的消息窗口配置（如握手识别到移动端视口后收窄首屏载荷） */
+	updateConfig(next: MessageWindowConfig): void {
+		if (
+			this.cfg.windowSize === next.windowSize &&
+			this.cfg.charBudget === next.charBudget &&
+			this.cfg.pageSize === next.pageSize
+		) {
+			return;
+		}
+		this.cfg = next;
+		this.convs.clear();
+		this.lastConversationId = "";
+	}
 
 	get enabled(): boolean {
 		return this.cfg.windowSize > 0;

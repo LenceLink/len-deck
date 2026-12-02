@@ -1409,7 +1409,7 @@ export interface SamplingOverrides {
 }
 
 export type ClientMessage =
-	| { type: "hello"; clientId: string; protocolVersion?: number; locale?: string }
+	| { type: "hello"; clientId: string; protocolVersion?: number; locale?: string; viewportWidth?: number }
 	| { type: "canvas_list" }
 	| { type: "canvas_load"; id: string; requestId?: string }
 	| { type: "canvas_save"; graph: CanvasGraph; baseRev?: number; requestId?: string }
