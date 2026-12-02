@@ -1664,6 +1664,18 @@ export function MessageList({
 		prevFirstMsgIdRef.current = firstId;
 
 		if (delta <= 0) return;
+		if (isPrepend && pendingAnchorRef.current) {
+			// 在即将扩充 visibleCount 前刷新为当前实时视口锚点，避免等待网络返回期间继续滚动被拉回旧位置
+			const el = scrollRef.current;
+			const a = findTopAnchor();
+			pendingAnchorRef.current = {
+				...pendingAnchorRef.current,
+				sh: el ? el.scrollHeight : 0,
+				st: el ? el.scrollTop : 0,
+				id: a?.id ?? null,
+				top: a?.top ?? 0,
+			};
+		}
 		setVisibleCount((cur) => cur + delta);
 		if (!isPrepend) return;
 		setPagePending(false);
@@ -1681,8 +1693,9 @@ export function MessageList({
 			capturePrependAnchor();
 			return;
 		}
-		pendingAnchorRef.current = null;
+		// 必须先执行 settlePrepend() 恢复位置，再清空 pendingAnchorRef.current
 		settlePrepend();
+		pendingAnchorRef.current = null;
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [visibleCount]);
 
