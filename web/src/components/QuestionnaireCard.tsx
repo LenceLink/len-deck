@@ -12,6 +12,106 @@ export interface QuestionnaireCardProps {
 	waiting?: boolean;
 }
 
+/** 读取从 startIdx 开始的双引号字符串（支持 \"、\\、\n 等转义），返回解码内容与结束引号后的索引。 */
+function readQuotedString(text: string, startIdx: number): { value: string; nextIdx: number } | null {
+	if (text[startIdx] !== '"') return null;
+	let out = "";
+	let i = startIdx + 1;
+	while (i < text.length) {
+		const ch = text[i];
+		if (ch === "\\") {
+			if (i + 1 >= text.length) break;
+			const next = text[i + 1];
+			if (next === "n") out += "\n";
+			else if (next === "r") out += "\r";
+			else if (next === "t") out += "\t";
+			else out += next;
+			i += 2;
+			continue;
+		}
+		if (ch === '"') {
+			return { value: out, nextIdx: i + 1 };
+		}
+		out += ch;
+		i++;
+	}
+	return null;
+}
+
+/**
+ * 拆分逗号分隔的多选答案，兼容 claude-agent-acp `joinMultiSelectAnswer`
+ * 对含 ", " 或 '"' 的选项使用 JSON 双引号包裹的格式。
+ */
+function splitMultiSelectValue(val: string): string[] {
+	const items: string[] = [];
+	let i = 0;
+	while (i < val.length) {
+		while (i < val.length && (val[i] === " " || val[i] === "\t" || val[i] === ",")) i++;
+		if (i >= val.length) break;
+		if (val[i] === '"') {
+			const parsed = readQuotedString(val, i);
+			if (parsed) {
+				if (parsed.value.trim()) items.push(parsed.value.trim());
+				i = parsed.nextIdx;
+				while (i < val.length && val[i] !== ",") i++;
+				continue;
+			}
+		}
+		const comma = val.indexOf(",", i);
+		const seg = (comma === -1 ? val.slice(i) : val.slice(i, comma)).trim();
+		if (seg) items.push(seg);
+		if (comma === -1) break;
+		i = comma + 1;
+	}
+	return items;
+}
+
+/**
+ * 解析 Claude Code / claude-agent-acp `AskUserQuestion` 的输出格式：
+ * `Your questions have been answered: "Q1"="A1", "Q2"="A2" notes: .... You can now continue with these answers in mind.`
+ */
+function parseClaudeAnsweredPairs(output: string): Array<{ key: string; value: string; notes?: string }> | null {
+	const prefixMatch = /^\s*Your questions have been answered:\s*/i.exec(output);
+	if (!prefixMatch) return null;
+	let body = output.slice(prefixMatch[0].length);
+	body = body.replace(/\.\s*You can now continue with these answers in mind\.?\s*$/i, "").trim();
+	if (!body) return null;
+
+	const pairs: Array<{ key: string; value: string; notes?: string }> = [];
+	let i = 0;
+	while (i < body.length) {
+		while (i < body.length && /[\s,]/.test(body[i])) i++;
+		if (i >= body.length) break;
+		const keyParsed = readQuotedString(body, i);
+		if (!keyParsed) break;
+		i = keyParsed.nextIdx;
+		while (i < body.length && /\s/.test(body[i])) i++;
+		if (body[i] !== "=") break;
+		i++;
+		while (i < body.length && /\s/.test(body[i])) i++;
+		const valParsed = readQuotedString(body, i);
+		if (!valParsed) break;
+		i = valParsed.nextIdx;
+
+		let notes: string | undefined;
+		const rest = body.slice(i);
+		const notesPrefix = /^\s*notes:\s*/i.exec(rest);
+		if (notesPrefix) {
+			const noteStart = i + notesPrefix[0].length;
+			const tail = body.slice(noteStart);
+			// 若后面紧跟下一个 ", \"...\"=" 键值对，则在此截断 notes
+			const nextPair = /,\s*"(?:[^"\\]|\\.)*"\s*=/.exec(tail);
+			const noteEnd = nextPair ? noteStart + nextPair.index : body.length;
+			const trimmedNote = body.slice(noteStart, noteEnd).trim();
+			if (trimmedNote) notes = trimmedNote;
+			i = noteEnd;
+		}
+
+		pairs.push({ key: keyParsed.value, value: valParsed.value, notes });
+	}
+	return pairs.length > 0 ? pairs : null;
+}
+
 export function extractAnswers(details: unknown, output?: string, questions?: UiQuestion[]): Map<string, QuestionAnswer> {
 	const map = new Map<string, QuestionAnswer>();
 	const rawAnswers = (details as { answers?: unknown })?.answers;
@@ -30,13 +130,56 @@ export function extractAnswers(details: unknown, output?: string, questions?: Ui
 
 	if (output && !output.includes("User cancelled")) {
 		const optionLabelsByKey = new Map<string, Set<string>>();
+		const knownKeys: string[] = [];
+		const registerKey = (k: string | undefined, labels: Set<string>) => {
+			if (!k) return;
+			optionLabelsByKey.set(k, labels);
+			const trimmed = k.trim();
+			if (trimmed && !optionLabelsByKey.has(trimmed)) optionLabelsByKey.set(trimmed, labels);
+			knownKeys.push(k);
+			if (trimmed && trimmed !== k) knownKeys.push(trimmed);
+		};
 		for (const q of questions ?? []) {
 			const labels = new Set((q.options ?? []).map((o) => o.label));
-			optionLabelsByKey.set(q.id, labels);
-			if (q.header) optionLabelsByKey.set(q.header, labels);
-			// codebuddy-acp AskUserQuestion 输出以完整问题文本为键，同步建立选项索引
-			if (q.question) optionLabelsByKey.set(q.question, labels);
+			registerKey(q.id, labels);
+			registerKey(q.header, labels);
+			// codebuddy-acp / claude AskUserQuestion 输出以完整问题文本为键，同步建立选项索引
+			registerKey(q.question, labels);
 		}
+		// 优先匹配较长的已知键，避免问题/标题内自带冒号时被 indexOf(":") 提前截断
+		knownKeys.sort((a, b) => b.length - a.length);
+
+		const claudePairs = parseClaudeAnsweredPairs(output);
+		if (claudePairs) {
+			for (const { key, value, notes } of claudePairs) {
+				const known = optionLabelsByKey.get(key) ?? optionLabelsByKey.get(key.trim());
+				let selected: string[] = [];
+				let custom: string | undefined;
+				const trimmedVal = value.trim();
+				if (trimmedVal && trimmedVal !== "(no selection)") {
+					if (known?.has(trimmedVal)) {
+						selected = [trimmedVal];
+					} else {
+						const parts = splitMultiSelectValue(trimmedVal);
+						if (known && known.size > 0) {
+							selected = parts.filter((p) => known.has(p));
+							const unknownParts = parts.filter((p) => !known.has(p));
+							if (unknownParts.length > 0) {
+								custom = unknownParts.join(", ");
+							}
+						} else {
+							custom = trimmedVal;
+						}
+					}
+				}
+				if (notes) {
+					custom = custom ? `${custom}; ${notes}` : notes;
+				}
+				map.set(key, { id: key, selected, custom });
+			}
+			if (map.size > 0) return map;
+		}
+
 		const lines = output.split("\n").filter((l) => l.trim());
 		for (const line of lines) {
 			let key: string;
@@ -47,10 +190,17 @@ export function extractAnswers(details: unknown, output?: string, questions?: Ui
 				key = line.slice(0, arrow).replace(/^\s*·\s*/, "").trim();
 				val = line.slice(arrow + 3).trim();
 			} else {
-				const colon = line.indexOf(":");
-				if (colon === -1) continue;
-				key = line.slice(0, colon).trim();
-				val = line.slice(colon + 1).trim();
+				const trimmedLine = line.trimStart();
+				const matchedKey = knownKeys.find((k) => trimmedLine.startsWith(`${k}:`));
+				if (matchedKey) {
+					key = matchedKey;
+					val = trimmedLine.slice(matchedKey.length + 1).trim();
+				} else {
+					const colon = line.indexOf(":");
+					if (colon === -1) continue;
+					key = line.slice(0, colon).trim();
+					val = line.slice(colon + 1).trim();
+				}
 			}
 			if (!key) continue;
 			let selected: string[] = [];
@@ -64,18 +214,19 @@ export function extractAnswers(details: unknown, output?: string, questions?: Ui
 			}
 
 			if (selPart && selPart !== "(no selection)") {
-				const known = optionLabelsByKey.get(key);
+				const known = optionLabelsByKey.get(key) ?? optionLabelsByKey.get(key.trim());
 				if (known?.has(selPart)) {
 					selected = [selPart];
 				} else {
-					selected = selPart
-						.split(",")
-						.map((s) => s.trim())
-						.filter(Boolean);
-					// 若该题存在预设选项但文本未命中任何选项，则作为自定义回答展示，避免所有选项仅变灰
-					if (arrow !== -1 && known && known.size > 0 && !custom && !selected.some((s) => known.has(s))) {
-						custom = selPart;
-						selected = [];
+					const parts = splitMultiSelectValue(selPart);
+					if (arrow !== -1 && known && known.size > 0) {
+						selected = parts.filter((s) => known.has(s));
+						const unknownParts = parts.filter((s) => !known.has(s));
+						if (!custom && unknownParts.length > 0) {
+							custom = selected.length === 0 ? selPart : unknownParts.join(", ");
+						}
+					} else {
+						selected = parts;
 					}
 				}
 			}
@@ -134,8 +285,9 @@ export const QuestionnaireCard = memo(function QuestionnaireCard({
 				{questions.map((q, idx) => {
 					const ans =
 						answersMap.get(q.id) ??
-						(q.header ? answersMap.get(q.header) : undefined) ??
-						answersMap.get(q.question);
+						(q.header ? (answersMap.get(q.header) ?? answersMap.get(q.header.trim())) : undefined) ??
+						answersMap.get(q.question) ??
+						answersMap.get(q.question.trim());
 					const selectedSet = new Set(ans?.selected ?? []);
 					const hasAnswer = ans !== undefined;
 					const options: UiQuestionOption[] = q.options ?? [];

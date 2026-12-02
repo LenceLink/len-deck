@@ -32,10 +32,15 @@ export const LEGACY_SUBAGENT_TOOL_NAMES = [
 export const DELEGATE_TASK_TOOL_NAME = "delegate_task";
 export const ASK_USER_QUESTION_TOOL_NAME = "ask_user_question";
 
-/** 工具名归一化：codebuddy-acp 等引擎上报驼峰 AskUserQuestion，与 snake_case 视为同一问卷工具。 */
+/** 工具名归一化：codebuddy-acp / claude 上报驼峰 AskUserQuestion，agy 上报 ask_question，codex 上报 request_user_input(_async)，视为同一问卷工具。 */
 export function isQuestionnaireToolName(name: string): boolean {
 	const normalized = name.toLowerCase().replace(/[_-]/g, "");
-	return normalized === "askuserquestion" || normalized === "askquestion";
+	return (
+		normalized === "askuserquestion" ||
+		normalized === "askquestion" ||
+		normalized === "requestuserinput" ||
+		normalized === "requestuserinputasync"
+	);
 }
 
 export const BROWSER_PAGE_TOOL_NAME = "browser_page";

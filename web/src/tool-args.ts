@@ -406,10 +406,15 @@ function questionnaireHint(text: string): string | undefined {
 	return cleaned.length > 40 ? `${cleaned.slice(0, 38)}…` : cleaned;
 }
 
-/** 工具名归一化：codebuddy-acp 等引擎上报驼峰 AskUserQuestion，与 snake_case 视为同一问卷工具。 */
+/** 工具名归一化：codebuddy-acp / claude 上报驼峰 AskUserQuestion，agy 上报 ask_question，codex 上报 request_user_input(_async)，视为同一问卷工具。 */
 export function isQuestionnaireToolName(name: string): boolean {
 	const normalized = name.toLowerCase().replace(/[_-]/g, "");
-	return normalized === "askuserquestion" || normalized === "askquestion";
+	return (
+		normalized === "askuserquestion" ||
+		normalized === "askquestion" ||
+		normalized === "requestuserinput" ||
+		normalized === "requestuserinputasync"
+	);
 }
 
 /** 命令执行工具名归一化：pi 上报 bash，codebuddy-acp 上报 Bash，agy 上报 run_command，视为同一类工具以正确显示命令预览与停止按钮。 */
@@ -425,12 +430,12 @@ export function parseQuestionnaireArgs(argsText?: string): { questions: UiQuesti
 		if (!o || typeof o !== "object" || Array.isArray(o)) return null;
 		const qs = (o as { questions?: unknown }).questions;
 		if (!Array.isArray(qs) || qs.length === 0) return null;
-		// 兼容 pi 原生 ask_user_question（options 为对象数组）与 agy ask_question（options 为字符串数组、is_multi_select、缺省 id）
+		// 兼容 pi 原生 ask_user_question（options 为对象数组）、agy ask_question（options 为字符串数组、is_multi_select、缺省 id）与 codex request_user_input（题干字段为 title）
 		const normalized: UiQuestion[] = [];
 		for (let i = 0; i < qs.length; i++) {
 			const raw = qs[i] as Record<string, unknown> | null;
 			if (!raw || typeof raw !== "object") continue;
-			const question = typeof raw.question === "string" ? raw.question : "";
+			const question = typeof raw.question === "string" ? raw.question : typeof raw.title === "string" ? raw.title : "";
 			if (!question) continue;
 			const id = typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : `q${i + 1}`;
 			const multiSelect = Boolean(raw.multiSelect ?? raw.is_multi_select);
