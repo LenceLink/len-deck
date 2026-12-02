@@ -1657,15 +1657,21 @@ export function MessageList({
 		setPagePending(false);
 	}
 	useLayoutEffect(() => {
-		const delta = messages.length - prevMsgLenRef.current;
+		const prevLen = prevMsgLenRef.current;
+		const delta = messages.length - prevLen;
 		prevMsgLenRef.current = messages.length;
 		const firstId = messages[0]?.id;
 		const isPrepend = firstId !== prevFirstMsgIdRef.current;
 		prevFirstMsgIdRef.current = firstId;
 
 		if (delta <= 0) return;
-		if (isPrepend && pendingAnchorRef.current) {
-			// 在即将扩充 visibleCount 前刷新为当前实时视口锚点，避免等待网络返回期间继续滚动被拉回旧位置
+		if (prevLen === 0) {
+			// 首次载入 snapshot：保持在 defaultPageSize 与当前消息数之间，避免 visibleCount 虚高导致后续前插提前泄漏到首帧
+			setVisibleCount((cur) => Math.min(messages.length, Math.max(cur, defaultPageSize)));
+			return;
+		}
+		if (isPrepend && pendingAnchorRef.current && visibleCount <= prevLen) {
+			// 仅当本帧 visibleMessages 尚未包含前插新消息时，刷新为实时视口锚点
 			const el = scrollRef.current;
 			const a = findTopAnchor();
 			pendingAnchorRef.current = {
@@ -1676,7 +1682,7 @@ export function MessageList({
 				top: a?.top ?? 0,
 			};
 		}
-		setVisibleCount((cur) => cur + delta);
+		setVisibleCount((cur) => Math.min(messages.length, cur + delta));
 		if (!isPrepend) return;
 		setPagePending(false);
 		// eslint-disable-next-line react-hooks/exhaustive-deps
