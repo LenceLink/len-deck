@@ -1,4 +1,7 @@
-import { createPortal } from "react-dom";
+import { AppModals } from "./components/AppModals";
+import { appModalActions, useAppModalState } from "./hooks/useAppModalState";
+import { useAppShortcuts } from "./hooks/useAppShortcuts";
+import { useChatSideEffects } from "./hooks/useChatSideEffects";
 import {
 	lazy,
 	Suspense,
@@ -20,15 +23,13 @@ import { RightPanel } from "./components/RightPanel";
 import { MessageList } from "./components/MessageList";
 import { ChatInput } from "./components/ChatInput";
 import { GoalBar } from "./components/GoalBar";
-import { AppDialogHost, appConfirm } from "./components/AppDialog";
+import { appConfirm } from "./components/AppDialog";
 const ProjectPickerHost = lazy(() =>
 	import("./components/ProjectPickerHost").then((m) => ({ default: m.ProjectPickerHost })),
 );
 const EMPTY_ARCHIVED_SESSIONS: string[] = [];
-import { DesktopSplitResizer } from "./components/DesktopSplitResizer";
 import { WorktreeView, useWorktreeRefresh } from "./components/WorktreeBanner";
 import { FiRefreshCw, FiFeather, FiChevronDown, FiChevronUp } from "react-icons/fi";
-import { useEscapeKey } from "./shortcut-stack";
 import { useOverlayZIndex } from "./overlay-stack";
 
 import { FooterBar } from "./components/FooterBar";
@@ -47,9 +48,6 @@ const NativeCliPanel = lazy(() => import("./components/NativeCliPanel").then((m)
 import "./native-cli.css";
 import { requestNativeCliChat } from "./new-chat-request";
 const DeviceCenter = lazy(() => import("./components/DeviceCenter").then((m) => ({ default: m.DeviceCenter })));
-const DeviceGroupCreateDialog = lazy(() =>
-	import("./components/DeviceGroups").then((m) => ({ default: m.DeviceGroupCreateDialog })),
-);
 const CanvasStudio = lazy(() => import("./components/canvas/CanvasStudio").then((m) => ({ default: m.CanvasStudio })));
 import { PluginView } from "./components/PluginView";
 import { PluginViewFallback } from "./components/PluginViewFallback";
@@ -73,10 +71,6 @@ import { renderSlotToolbar } from "./slot-toolbar";
 import { ContextMenu } from "./components/ContextMenu";
 import { contextMenuItems, openContextMenu } from "./context-menu-state";
 import { isExtractableArchive } from "./file-transfer";
-import { BannerContainer } from "./components/BannerContainer";
-const QuickAskPopover = lazy(() =>
-	import("./components/QuickAskPopover").then((m) => ({ default: m.QuickAskPopover })),
-);
 import { openQuickAsk, type QuickAskReferenceSource } from "./quick-ask";
 const IconEditor = lazy(() => import("./components/IconEditor").then((m) => ({ default: m.IconEditor })));
 import { showBanner, dismissBanner, dismissBannersWhere } from "./banner-notice";
@@ -102,7 +96,6 @@ import {
 } from "./plugin-loader";
 import { setFenceSend, syncFenceRenderers, syncMessageWidgets } from "./plugin-fence";
 import { findFileHandler, syncFileHandlers, type FileHandlerPlugin } from "./plugin-file-handlers";
-const PiSetupModal = lazy(() => import("./components/PiSetupModal").then((m) => ({ default: m.PiSetupModal })));
 import {
 	getDesktopBrowserReferenceBridge,
 	getDesktopOpenFilesBridge,
@@ -110,42 +103,17 @@ import {
 	notifyDesktopBrowserReferenceReady,
 } from "./desktop";
 import { browserReferenceAttachments } from "./browser-tab-reference";
-const ModelConfigModal = lazy(() =>
-	import("./components/ModelConfigModal").then((m) => ({ default: m.ModelConfigModal })),
-);
 const DirectoryBrowser = lazy(() =>
 	import("./components/DirectoryBrowser").then((m) => ({ default: m.DirectoryBrowser })),
 );
-
-const SettingsModal = lazy(() => import("./components/SettingsModal").then((m) => ({ default: m.SettingsModal })));
-const BgTasksModal = lazy(() => import("./components/BgTasksModal").then((m) => ({ default: m.BgTasksModal })));
 const PluginPage = lazy(() => import("./components/PluginPage").then((m) => ({ default: m.PluginPage })));
 import { openRollbackDialog } from "./rollback-state";
 
-// 非首屏弹窗统一懒加载（React.lazy），减小首屏 bundle
-const SandboxModal = lazy(() => import("./components/SandboxModal").then((m) => ({ default: m.SandboxModal })));
-const TurnReviewDrawer = lazy(() =>
-	import("./components/TurnReviewDrawer").then((m) => ({ default: m.TurnReviewDrawer })),
-);
-const ToolDiffDrawer = lazy(() =>
-	import("./components/ToolDiffDrawer").then((m) => ({ default: m.ToolDiffDrawer })),
-);
 const NativeCliCreateModal = lazy(() =>
 	import("./components/NativeCliCreateModal").then((m) => ({ default: m.NativeCliCreateModal })),
 );
-const ModelPickerModal = lazy(() => import("./components/ModelPickerModal").then((m) => ({ default: m.ModelPickerModal })));
-const RollbackDialog = lazy(() => import("./components/RollbackDialog").then((m) => ({ default: m.RollbackDialog })));
 const ToolApprovalDialog = lazy(() => import("./components/ToolApprovalDialog").then((m) => ({ default: m.ToolApprovalDialog })));
-const ToolInfoDialog = lazy(() => import("./components/ToolInfoDialog").then((m) => ({ default: m.ToolInfoDialog })));
-const ToolInspectorModal = lazy(() => import("./components/ToolInspectorModal").then((m) => ({ default: m.ToolInspectorModal })));
-const PluginModal = lazy(() => import("./components/PluginModal").then((m) => ({ default: m.PluginModal })));
-const TuiOverlayModal = lazy(() =>
-	import("./components/TuiOverlayModal").then((m) => ({ default: m.TuiOverlayModal })),
-);
 const PlanBoard = lazy(() => import("./components/PlanBoard").then((m) => ({ default: m.PlanBoard })));
-const GlobalSearchModal = lazy(() =>
-	import("./components/GlobalSearchModal").then((m) => ({ default: m.GlobalSearchModal })),
-);
 import { TemplateProvider } from "./components/PromptTemplates";
 import type { PreviewFile } from "./components/FilePreview";
 const FilePreview = lazy(() => import("./components/FilePreview").then((m) => ({ default: m.FilePreview })));
@@ -619,7 +587,6 @@ export function App() {
 	const [nativeCliCreateCwd, setNativeCliCreateCwd] = useState<string | null>(null);
 	const [nativeCliCreating, setNativeCliCreating] = useState(false);
 	const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
-	const [deviceGroupCreateOpen, setDeviceGroupCreateOpen] = useState(false);
 	useEffect(() => {
 		registerSessionSwitchSink(() => {
 			setActiveGroupId(null);
@@ -632,7 +599,7 @@ export function App() {
 			const detail = (event as CustomEvent).detail;
 			if (!detail || typeof detail !== "object") return;
 			if (detail.create === true) {
-				setDeviceGroupCreateOpen(true);
+				appModalActions.setDeviceGroupCreateOpen(true);
 				return;
 			}
 			openDeviceGroup({
@@ -1292,27 +1259,9 @@ export function App() {
 		container: layoutRef,
 		backdropSelector: ".drawer-backdrop.persistent",
 	});
-	const [setupDismissed, setSetupDismissed] = useState(() => {
-		try {
-			return localStorage.getItem("pi_web_setup_dismissed") === "1";
-		} catch {
-			return false;
-		}
-	});
-	const dismissSetup = () => {
-		setSetupDismissed(true);
-		try {
-			localStorage.setItem("pi_web_setup_dismissed", "1");
-		} catch {}
-	};
-	const [manageModelsOpen, setManageModelsOpen] = useState(false);
-	const [settingsOpen, setSettingsOpen] = useState(false);
-	const [settingsInitialSection, setSettingsInitialSection] = useState<"plugins" | undefined>();
-	const [sandboxModalMode, setSandboxModalMode] = useState<"create" | "promote" | "apply" | null>(null);
-	const openSandboxCreateModal = useCallback(() => setSandboxModalMode("create"), []);
-	// 项目选择器由 App 单实例持有：顶栏 chip、侧栏停靠栏、cwd chip 都能打开同一个。
-	const [projectPickerOpen, setProjectPickerOpen] = useState(false);
-	const openProjectPicker = useCallback(() => setProjectPickerOpen(true), []);
+	const modals = useAppModalState();
+	const openSandboxCreateModal = useCallback(() => appModalActions.setSandboxModalMode("create"), []);
+	const openProjectPicker = useCallback(() => appModalActions.setProjectPickerOpen(true), []);
 	const transitionKind = chat.transition?.kind;
 	const transitionTarget = chat.transition?.target;
 	const transitionProgress = chat.transition?.progress;
@@ -1366,11 +1315,7 @@ export function App() {
 		!!chat.settings?.minimalNewChat &&
 		(chat.state?.messages?.length ?? 0) === 0 &&
 		!chat.state?.streamingMessage;
-	const [bgTasksOpen, setBgTasksOpen] = useState(false);
 	const [bgJobsExpanded, setBgJobsExpanded] = useState(false);
-	// Global search panel (sessions / projects / workspace files).
-	const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
-	const [iconEditOpen, setIconEditOpen] = useState(false);
 	const [searchJump, setSearchJump] = useState<{
 		path: string;
 		role: string;
@@ -1639,10 +1584,6 @@ export function App() {
 	const awaitingEngineSnapshotRef = useRef<typeof chat.state | undefined>(undefined);
 	const latestMessagesRef = useRef(chat.state?.messages);
 	latestMessagesRef.current = chat.state?.messages;
-	const notifiedDialogIds = useRef<Set<number>>(new Set());
-	const notifiedQuestionIds = useRef<Set<string>>(new Set());
-	const notifiedApprovalIds = useRef<Set<string>>(new Set());
-	const lastErrorNotice = useRef(0);
 	const terminalOpenRequested = useRef(false);
 	const prevTerminalsRef = useRef(chat.terminals);
 
@@ -1803,171 +1744,22 @@ export function App() {
 		return () => window.removeEventListener("focus", onFocus);
 	}, [chat.state?.conversationId, chat.state?.sessionId, chat.state?.sessionFile]);
 
-	const streamSpeechQueueRef = useRef<StreamSpeechQueue | null>(null);
-	const streamExtractorRef = useRef<StreamSentenceExtractor | null>(null);
-	const streamLastScanTimeRef = useRef(0);
-
-	useEffect(() => {
-		const isStreaming = chat.state?.isStreaming ?? false;
-		const conversationId = chat.state?.conversationId;
-		const canStreamTts = tts.enabled && tts.readReplies && tts.streamReplies;
-
-		if (!canStreamTts || !isStreaming) {
-			if (streamSpeechQueueRef.current) {
-				const msgs = latestMessagesRef.current;
-				const lastMsg = Array.isArray(msgs) && msgs.length > 0 ? msgs[msgs.length - 1] : null;
-				if (lastMsg && lastMsg.role === "assistant" && streamExtractorRef.current) {
-					const text = (lastMsg.content ?? [])
-						.filter((b): b is UiTextBlock => b.type === "text")
-						.map((b) => b.text ?? "")
-						.join("\n");
-					streamExtractorRef.current.flush(text);
-				}
-				streamSpeechQueueRef.current.finish();
-				streamSpeechQueueRef.current = null;
-				streamExtractorRef.current = null;
-				streamLastScanTimeRef.current = 0;
-			}
-			return;
-		}
-
-		const msgs = chat.state?.messages;
-		const lastMsg = Array.isArray(msgs) && msgs.length > 0 ? msgs[msgs.length - 1] : null;
-		if (!lastMsg || lastMsg.role !== "assistant") return;
-
-		const now = Date.now();
-		if (now - streamLastScanTimeRef.current < 150) {
-			return;
-		}
-		streamLastScanTimeRef.current = now;
-
-		if (!streamSpeechQueueRef.current) {
-			const queue = startStreamSpeech(tts, conversationId);
-			streamSpeechQueueRef.current = queue;
-			streamExtractorRef.current = new StreamSentenceExtractor((cleanSentence) => {
-				queue.push(cleanSentence);
-			});
-		}
-
-		const rawText = (lastMsg.content ?? [])
-			.filter((b): b is UiTextBlock => b.type === "text")
-			.map((b) => b.text ?? "")
-			.join("\n");
-
-		streamExtractorRef.current?.feed(rawText);
-	}, [chat.state?.messages, chat.state?.isStreaming, chat.state?.conversationId, tts]);
-
-	useEffect(() => {
-		const id = chat.dialog?.id ?? null;
-		if (id !== null && !notifiedDialogIds.current.has(id)) {
-			notifiedDialogIds.current.add(id);
-			if (notifiedDialogIds.current.size > 64) {
-				const oldest = notifiedDialogIds.current.values().next().value;
-				if (oldest !== undefined) notifiedDialogIds.current.delete(oldest);
-			}
-			playSound("question", sound);
-			void notify(t("notifyQuestionTitle"), t("notifyQuestionBody"), "question");
-			if (tts.enabled && tts.announce && !shouldSuppressNotify(currentPresence())) speak(t("ttsAnnounceQuestion"), tts);
-		}
-	}, [chat.dialog, sound, tts, t]);
-
-	useEffect(() => {
-		const qid = chat.question?.id ?? null;
-		const rid = chat.remoteQuestion ? `${chat.remoteQuestion.owner}:${chat.remoteQuestion.id}` : null;
-		const notificationSessions = new Set<string | undefined>();
-
-		if (qid !== null && !notifiedQuestionIds.current.has(qid)) {
-			notifiedQuestionIds.current.add(qid);
-			notificationSessions.add(activeSessionId);
-		}
-		if (rid !== null && !notifiedQuestionIds.current.has(rid)) {
-			notifiedQuestionIds.current.add(rid);
-			notificationSessions.add(undefined);
-		}
-
-		for (const c of chat.conversations) {
-			if (!c.hasQuestion) continue;
-			const qKey = c.questionId ? `q:${c.questionId}` : `conv-q:${c.id}`;
-			if (!notifiedQuestionIds.current.has(qKey)) {
-				notifiedQuestionIds.current.add(qKey);
-				if (c.questionId) notifiedQuestionIds.current.add(c.questionId);
-				if (qid !== c.questionId) {
-					notificationSessions.add(c.sessionId);
-				}
-			}
-		}
-
-		if (notifiedQuestionIds.current.size > 64) {
-			const oldest = notifiedQuestionIds.current.values().next().value;
-			if (oldest !== undefined) notifiedQuestionIds.current.delete(oldest);
-		}
-
-		if (notificationSessions.size > 0) {
-			playSound("question", sound);
-			for (const sessionId of notificationSessions) {
-				void notify(t("notifyQuestionTitle"), t("notifyQuestionBody"), "question", sessionId);
-			}
-			if (tts.enabled && tts.announce && !shouldSuppressNotify(currentPresence())) speak(t("ttsAnnounceQuestion"), tts);
-		}
-	}, [chat.question, chat.remoteQuestion, chat.conversations, activeSessionId, sound, tts, t]);
-
-	useEffect(() => {
-		const approval = chat.approval;
-		const id = approval?.id ?? null;
-		if (id !== null && !notifiedApprovalIds.current.has(id)) {
-			notifiedApprovalIds.current.add(id);
-			if (notifiedApprovalIds.current.size > 64) {
-				const oldest = notifiedApprovalIds.current.values().next().value;
-				if (oldest !== undefined) notifiedApprovalIds.current.delete(oldest);
-			}
-			playSound("approval", sound);
-			const tool = typeof approval?.toolName === "string" ? approval.toolName : "";
-			void notify(
-				t("notifyApprovalTitle"),
-				tool ? t("notifyApprovalBodyTool", { tool }) : t("notifyApprovalBody"),
-				"approval",
-			);
-			if (tts.enabled && tts.announce && !shouldSuppressNotify(currentPresence())) speak(t("ttsAnnounceApproval"), tts);
-		}
-	}, [chat.approval, sound, tts, t]);
-
-	useEffect(() => {
-		const err = [...chat.notices].reverse().find((n) => n.level === "error");
-		if (err && err.id !== lastErrorNotice.current) {
-			lastErrorNotice.current = err.id;
-			playSound("error", sound);
-			void notify(t("notifyErrorTitle"), t("notifyErrorBody"), "error");
-			if (tts.enabled && tts.announce && !shouldSuppressNotify(currentPresence())) speak(t("ttsAnnounceError"), tts);
-		}
-	}, [chat.notices, sound, tts, t]);
-	const openedPreviewIds = useRef<Set<string>>(new Set());
-	useEffect(() => {
-		const msgs = chat.state?.messages ?? [];
-		for (const m of msgs) {
-			if (m.toolName !== "live_preview" || openedPreviewIds.current.has(m.id)) continue;
-			openedPreviewIds.current.add(m.id);
-			let url = "";
-			for (const b of m.content ?? []) {
-				if ((b as { type?: string }).type !== "text") continue;
-				const hit = /🔗 已自动在浏览器打开\]\((\/(?!\/)[^)\s]+)\)/.exec((b as { text?: string }).text ?? "");
-				if (hit?.[1]) {
-					url = hit[1];
-					break;
-				}
-			}
-			if (!url) continue;
-			let opened: Window | null = null;
-			try {
-				const finalUrl = new URL(appUrl(url), window.location.href);
-				if (finalUrl.origin === window.location.origin && document.hasFocus()) {
-					opened = window.open(finalUrl.href, "_blank", "noopener");
-				}
-			} catch {
-				opened = null;
-			}
-			if (!opened) pushNotice("info", url);
-		}
-	}, [chat.state?.messages, pushNotice]);
+	useChatSideEffects({
+		messages: chat.state?.messages,
+		latestMessagesRef,
+		isStreaming: chat.state?.isStreaming,
+		conversationId: chat.state?.conversationId,
+		activeSessionId,
+		dialogId: chat.dialog?.id ?? null,
+		questionId: chat.question?.id ?? null,
+		remoteQuestion: chat.remoteQuestion,
+		conversations: chat.conversations,
+		approval: chat.approval,
+		notices: chat.notices,
+		pushNotice,
+		sound,
+		tts,
+	});
 
 	const attach = (
 		path: string,
@@ -2396,7 +2188,7 @@ export function App() {
 		[send, restoreQueuedAttachments],
 	);
 
-	const openManageModels = useCallback(() => setManageModelsOpen(true), []);
+	const openManageModels = useCallback(() => appModalActions.setManageModelsOpen(true), []);
 	const draftAttachmentsBySessionRef = useRef<Map<string, PendingAttachment[]>>(new Map());
 	const currentAttachSessionId = chat.state?.sessionId ?? "";
 	const prevAttachSessionRef = useRef("");
@@ -2661,86 +2453,17 @@ export function App() {
 		],
 	);
 
-	useEffect(() => {
-		const onKey = (e: KeyboardEvent) => {
-			if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "k") return;
-			e.preventDefault();
-			setGlobalSearchOpen((v) => !v);
-		};
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, []);
-
-	const [zenMode, setZenMode] = useState<boolean>(() => {
-		try {
-			return localStorage.getItem("pi_zen_mode") === "1";
-		} catch {
-			return false;
-		}
+	const { zenMode, toggleZenMode } = useAppShortcuts({
+		view,
+		setView,
+		drawer,
+		setDrawer,
+		termDrawerOpen,
+		gitDrawerOpen,
+		openTerminalDrawer,
+		openGitDrawer,
+		closeDrawer,
 	});
-
-	useEffect(() => {
-		try {
-			if (zenMode) {
-				localStorage.setItem("pi_zen_mode", "1");
-			} else {
-				localStorage.removeItem("pi_zen_mode");
-			}
-		} catch {}
-	}, [zenMode]);
-
-	const toggleZenMode = useCallback(() => {
-		setZenMode((prev) => {
-			const next = !prev;
-			if (next && view !== "chat") {
-				setView("chat");
-			}
-			return next;
-		});
-	}, [view]);
-
-	useEscapeKey(() => {
-		if (zenMode) {
-			setZenMode(false);
-			return true;
-		}
-		return false;
-	}, zenMode);
-
-	// 手机端子抽屉是主导航：返回键/ESC 逐层退出的第一层就是它（联开后注册，所以优先于其他浮层被消费）。
-	useEscapeKey(() => {
-		if (!drawer) return false;
-		setDrawer(null);
-		return true;
-	}, drawer !== null);
-
-	useEffect(() => {
-		const onKey = (e: KeyboardEvent) => {
-			const isAltZ = e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "z";
-			const isCtrlShiftF = (e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "f";
-			if (isAltZ || isCtrlShiftF) {
-				e.preventDefault();
-				toggleZenMode();
-				return;
-			}
-			// 抽屉开关：Ctrl+` 终端，Ctrl+Shift+G Git（Ctrl+G 被浏览器查找占用）。
-			const isTermToggle = (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === "`" || e.key === "~");
-			const isGitToggle = (e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "g";
-			if (isTermToggle) {
-				e.preventDefault();
-				if (termDrawerOpen) closeDrawer("terminal");
-				else openTerminalDrawer();
-				return;
-			}
-			if (isGitToggle) {
-				e.preventDefault();
-				if (gitDrawerOpen) closeDrawer("git");
-				else openGitDrawer();
-			}
-		};
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, [toggleZenMode, termDrawerOpen, gitDrawerOpen, openTerminalDrawer, openGitDrawer, closeDrawer]);
 
 	const openNativeCliCreate = useCallback(
 		(projectCwd?: string) => {
@@ -2828,15 +2551,12 @@ export function App() {
 		plugins: enabledPlugins,
 		onViewChange: handleViewChange,
 		onOpenPanel: setDrawer,
-		onOpenSettings: (sec) => {
-			setSettingsInitialSection(sec as any);
-			setSettingsOpen(true);
-		},
-		onOpenGlobalSearch: () => setGlobalSearchOpen(true),
-		onOpenBgTasks: () => setBgTasksOpen(true),
+		onOpenSettings: (sec) => appModalActions.openSettings(sec as any),
+		onOpenGlobalSearch: () => appModalActions.setGlobalSearchOpen(true),
+		onOpenBgTasks: () => appModalActions.setBgTasksOpen(true),
 		onOpenSandboxModal: openSandboxCreateModal,
 		onOpenProjectPicker: openProjectPicker,
-		isProjectPickerOpen: projectPickerOpen,
+		isProjectPickerOpen: modals.projectPickerOpen,
 		onCreateCli: openNativeCliCreate,
 		onUiAction,
 		uiContextEntries: uiSlots["contextmenu.topbar"],
@@ -2910,20 +2630,14 @@ export function App() {
 				onToggleZenMode={toggleZenMode}
 				onViewChange={handleViewChange}
 				onOpenPanel={setDrawer}
-				onOpenSettings={() => {
-					setSettingsInitialSection(undefined);
-					setSettingsOpen(true);
-				}}
-				onManagePlugins={() => {
-					setSettingsInitialSection("plugins");
-					setSettingsOpen(true);
-				}}
-				onOpenBgTasks={() => setBgTasksOpen(true)}
-				onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
-				onOpenIconEdit={() => setIconEditOpen(true)}
-				onOpenSandboxModal={() => setSandboxModalMode("create")}
+				onOpenSettings={() => appModalActions.openSettings(undefined)}
+				onManagePlugins={() => appModalActions.openSettings("plugins")}
+				onOpenBgTasks={() => appModalActions.setBgTasksOpen(true)}
+				onOpenGlobalSearch={() => appModalActions.setGlobalSearchOpen(true)}
+				onOpenIconEdit={() => appModalActions.setIconEditOpen(true)}
+				onOpenSandboxModal={() => appModalActions.setSandboxModalMode("create")}
 				onOpenProjectPicker={openProjectPicker}
-				isProjectPickerOpen={projectPickerOpen}
+				isProjectPickerOpen={modals.projectPickerOpen}
 				themes={themes}
 				theme={theme}
 				onThemeChange={switchTheme}
@@ -2941,16 +2655,16 @@ export function App() {
 					/>
 				)}
 				<ProjectPickerHost
-					open={projectPickerOpen}
+					open={modals.projectPickerOpen}
 					pathCompletions={chat.pathCompletions ?? []}
-					onClose={() => setProjectPickerOpen(false)}
+					onClose={() => appModalActions.setProjectPickerOpen(false)}
 				/>
-				{iconEditOpen && (
+				{modals.iconEditOpen && (
 					<IconEditor
 						slots={uiSlots}
 						layout={chat.settings?.uiLayout}
 						exclude={HIDDEN_FROM_LAYOUT_ITEM_IDS}
-						onClose={() => setIconEditOpen(false)}
+						onClose={() => appModalActions.setIconEditOpen(false)}
 					/>
 				)}
 			</Suspense>
@@ -3222,7 +2936,7 @@ export function App() {
 																		type="button"
 																		className="sandbox-banner-btn primary"
 																		title={t("sandboxActionApplySourceTip")}
-																		onClick={() => setSandboxModalMode("apply")}
+																		onClick={() => appModalActions.setSandboxModalMode("apply")}
 																	>
 																		<FiCheck aria-hidden /> {t("sandboxActionApplySource")}
 																	</button>
@@ -3231,7 +2945,7 @@ export function App() {
 																	type="button"
 																	className="sandbox-banner-btn"
 																	title={t("sandboxActionPromoteTip")}
-																	onClick={() => setSandboxModalMode("promote")}
+																	onClick={() => appModalActions.setSandboxModalMode("promote")}
 																>
 																	<FiUpload aria-hidden /> {t("sandboxActionPromote")}
 																</button>
@@ -3589,7 +3303,7 @@ export function App() {
 																	title="打开后台任务详情与实时日志"
 																	onClick={(e) => {
 																		e.stopPropagation();
-																		setBgTasksOpen(true);
+																		appModalActions.setBgTasksOpen(true);
 																	}}
 																	style={{ width: "auto", padding: "0 7px", fontSize: 11, fontWeight: 600 }}
 																>
@@ -3617,7 +3331,7 @@ export function App() {
 																	{runningJobs.map((job, idx) => (
 																		<div
 																			key={job.taskId || idx}
-																			onClick={() => setBgTasksOpen(true)}
+																			onClick={() => appModalActions.setBgTasksOpen(true)}
 																			style={{
 																				display: "flex",
 																				alignItems: "flex-start",
@@ -3908,13 +3622,10 @@ export function App() {
 				chat={chat}
 				bottombarItems={uiSlots["bottombar"]}
 				onUiAction={onUiAction}
-				onOpenSettings={() => {
-					setSettingsInitialSection(undefined);
-					setSettingsOpen(true);
-				}}
+				onOpenSettings={() => appModalActions.openSettings(undefined)}
 				onViewChange={handleViewChange}
-				onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
-				onOpenBgTasks={() => setBgTasksOpen(true)}
+				onOpenGlobalSearch={() => appModalActions.setGlobalSearchOpen(true)}
+				onOpenBgTasks={() => appModalActions.setBgTasksOpen(true)}
 			/>
 			{previewFile && previewFiles && (
 				<Suspense fallback={null}>
@@ -3957,399 +3668,40 @@ export function App() {
 					/>
 				)}
 			</Suspense>
-			{chat.ready &&
-				chat.state &&
-				chat.state.piConfigured === false &&
-				!isNativeCliConversation &&
-				!setupDismissed &&
-				!manageModelsOpen &&
-				!isDesktopShell() && (
-					<Suspense fallback={null}>
-						<PiSetupModal
-							piConfigured={chat.state.piConfigured}
-							piAgentInstalled={chat.state.piAgentInstalled}
-							providers={chat.providers}
-							providerOAuthFlows={chat.providerOAuthFlows}
-							providerOAuthResults={chat.providerOAuthResults}
-							installResult={chat.installResult}
-							onClose={dismissSetup}
-						/>
-					</Suspense>
-				)}
-			{manageModelsOpen && !sharedReadOnly && (
-				<Suspense fallback={null}>
-					<ModelConfigModal
-						providers={chat.modelsConfig}
-						providerStatus={chat.providers}
-						providerKeys={chat.providerKeys}
-						providerOAuthFlows={chat.providerOAuthFlows}
-						providerOAuthResults={chat.providerOAuthResults}
-						fetchModelsResult={chat.fetchModelsResult}
-						testModelConnectionResult={chat.testModelConnectionResult}
-						enrichModelsResult={chat.enrichModelsResult}
-						enrichModelsProgress={chat.enrichModelsProgress}
-						refreshBuiltinResult={chat.refreshBuiltinResult}
-						refreshProviderResult={chat.refreshProviderResult}
-						appendBuiltinResult={chat.appendBuiltinResult}
-						cloneProviderResult={chat.cloneProviderResult}
-						defaultModel={chat.defaultModel}
-						onClose={() => setManageModelsOpen(false)}
-					/>
-				</Suspense>
-			)}
-			{settingsOpen && !sharedReadOnly && (
-				<Suspense fallback={null}>
-					<SettingsModal
-						chat={chat}
-						terminal={terminal}
-						initialSection={settingsInitialSection}
-						onSwitchToTerminal={() => {
-							setSettingsOpen(false);
-							openTerminalDrawer();
-						}}
-						onClose={() => setSettingsOpen(false)}
-						onOpenIconEdit={() => setIconEditOpen(true)}
-						onOpenManageModels={() => {
-							setSettingsOpen(false);
-							setManageModelsOpen(true);
-						}}
-						sound={sound}
-						onSoundChange={setSound}
-						tts={tts}
-						onTtsChange={setTts}
-					/>
-				</Suspense>
-			)}
-			{bgTasksOpen && (
-				<Suspense fallback={null}>
-					<BgTasksModal
-						servers={chat.bgServers}
-						projectScripts={chat.projectScripts}
-						plugins={chat.plugins}
-						epoch={chat.pluginsEpoch}
-						send={send}
-						onUiAction={onUiAction}
-						autoCleanupMin={chat.settings?.bgAutoCleanupMin ?? 0}
-						onSwitchConversation={(convId, cwd) => {
-							if (cwd && cwd !== chat.state?.cwd) {
-								void send({ type: "set_cwd", path: cwd });
-							}
-							void send({ type: "switch_conversation", id: convId });
-						}}
-						onClose={() => setBgTasksOpen(false)}
-					/>
-				</Suspense>
-			)}
-			<Suspense fallback={null}><ToolInfoDialog /></Suspense>
-			<Suspense fallback={null}><ToolInspectorModal /></Suspense>
-			<Suspense fallback={null}><RollbackDialog /></Suspense>
-			{chat.tuiOverlay && (
-				<Suspense fallback={null}>
-					<TuiOverlayModal overlay={chat.tuiOverlay} />
-				</Suspense>
-			)}
-			{openModalEntry && (
-				<Suspense fallback={null}><PluginModal
-					entry={openModalEntry}
-					pluginView={openModalPluginId ? pluginViews.find((v) => v.info.id === openModalPluginId) : undefined}
-					onUiAction={(item, value) => {
-						onUiAction(item, value);
-						setOpenModalId(null);
-					}}
-					onClose={() => setOpenModalId(null)}
-				/></Suspense>
-			)}
-			<DeferredMount active={globalSearchOpen}>
-				<GlobalSearchModal
-					open={globalSearchOpen}
-					projects={chat.projects}
-					fileSearch={chat.fileSearch}
-					sessionSearch={chat.sessionSearch}
-					uiContextSearch={uiSlots["contextmenu.search"]}
-					quickAskReferenceMenus={chat.settings?.quickAskReferenceMenus !== false}
-					onClose={() => setGlobalSearchOpen(false)}
-					onSwitchSession={(path, anchors) => {
-						void send({ type: "switch_session", path });
-						const a = anchors && anchors[0];
-						setSearchJump(a ? { path, role: a.role, timestamp: a.timestamp } : null);
-					}}
-					onSwitchProject={(path) => {
-						void send({ type: "set_cwd", path });
-					}}
-					onPreviewFile={(path, name) => {
-						openFile(path, name);
-					}}
-					onOpenFolder={(path) => {
-						setGlobalSearchOpen(false);
-						setRightCollapsed((v) => {
-							if (v) {
-								try {
-									localStorage.setItem(panelCollapsedKey("right"), "0");
-								} catch {}
-							}
-							return false;
-						});
-						setDrawer(null);
-						window.setTimeout(() => {
-							window.dispatchEvent(new CustomEvent("pi:open-folder", { detail: { path } }));
-						}, 0);
-					}}
-				/>
-			</DeferredMount>
-			{pluginDirPicker && (
-				<Suspense fallback={null}><DirectoryBrowser
-					currentCwd={pluginDirPicker.initialPath || chat.state?.cwd || ""}
-					pathCompletions={chat.pathCompletions}
-					workspaceRoots={chat.state?.workspaceRoots ?? []}
-					onClose={() => {
-						pluginDirPicker.resolve({ ok: false, canceled: true });
-						setPluginDirPicker(null);
-					}}
-					onSelectDirectory={(path) => {
-						pluginDirPicker.resolve({ ok: true, path });
-						setPluginDirPicker(null);
-					}}
-					onCreateProject={(path) => {
-						void send({ type: "make_dir", path });
-						pluginDirPicker.resolve({ ok: true, path });
-						setPluginDirPicker(null);
-					}}
-					mode="project"
-					className="project-picker"
-					backdropClassName="project-picker-backdrop"
-					role="dialog"
-					ariaLabel={t("projectPickerTitle")}
-				/></Suspense>
-			)}
-			{pluginModelPicker && (
-				<Suspense fallback={null}><ModelPickerModal
-					currentModelId={pluginModelPicker.currentModelId}
-					models={chat.models}
-					modelsLoading={chat.modelsLoading}
-					providerKeys={chat.providerKeys}
-					providers={chat.providers}
-					onManageModels={() => setManageModelsOpen(true)}
-					defaultModel={chat.defaultModel}
-					onClose={() => {
-						pluginModelPicker.resolve({ ok: false, canceled: true });
-						setPluginModelPicker(null);
-					}}
-					onSelect={(modelId, model) => {
-						pluginModelPicker.resolve({
-							ok: true,
-							modelId,
-							name: model?.name,
-							provider: model?.provider,
-						});
-						setPluginModelPicker(null);
-					}}
-				/></Suspense>
-			)}
-			{deviceGroupCreateOpen && (
-				<Suspense fallback={null}>
-					<DeviceGroupCreateDialog onClose={() => setDeviceGroupCreateOpen(false)} />
-				</Suspense>
-			)}
-			{(pendingPermRequest || pendingPathRequest || pluginPathConfirm) &&
-				createPortal(
-					<div className="modal-backdrop perm-modal-backdrop" style={{ zIndex: permOverlayZIndex }}>
-						{pendingPermRequest && (
-							<div className="dialog-inline perm-dialog-card" data-dialog-kind="confirm">
-								<div className="dialog-head">
-									<span className="dialog-badge">{t("pluginRequest")}</span>
-									<span className="dialog-title">{t("pluginPermTitle")}</span>
-									<button
-										type="button"
-										className="dialog-dismiss"
-										title={t("cancel")}
-										onClick={() => answerPermRequest(pendingPermRequest.id, false)}
-									>
-										✕
-									</button>
-								</div>
-								<div className="dialog-body">
-									{pendingPermRequest.family === "net"
-										? t("pluginPermBodyNet")
-												.replace("{plugin}", pendingPermRequest.pluginId)
-												.replace("{hosts}", (pendingPermRequest.hosts ?? []).join(", "))
-										: t("pluginPermBodyLlm")
-												.replace("{plugin}", pendingPermRequest.pluginId)
-												.replace(
-													"{models}",
-													(pendingPermRequest.models ?? []).length > 0
-														? ` ${(pendingPermRequest.models ?? []).join(", ")}`
-														: "",
-												)}
-									{pendingPermRequest.reason && <div className="dialog-hint">{pendingPermRequest.reason}</div>}
-									<div className="dialog-actions">
-										<button
-											type="button"
-											className="btn"
-											onClick={() => answerPermRequest(pendingPermRequest.id, false)}
-										>
-											{t("pluginGrantDeny")}
-										</button>
-										<button
-											type="button"
-											className="btn"
-											onClick={() => answerPermRequest(pendingPermRequest.id, true)}
-										>
-											{t("pluginPermOnce")}
-										</button>
-										<button
-											type="button"
-											className="btn primary"
-											onClick={() => answerPermRequest(pendingPermRequest.id, true, true)}
-										>
-											{t("pluginPermAlways")}
-										</button>
-									</div>
-								</div>
-							</div>
-						)}
-						{pendingPathRequest && (
-							<div className="dialog-inline perm-dialog-card" data-dialog-kind="confirm">
-								<div className="dialog-head">
-									<span className="dialog-badge">{t("pluginRequest")}</span>
-									<span className="dialog-title">{t("pluginGrantRequestTitle")}</span>
-									<button
-										type="button"
-										className="dialog-dismiss"
-										title={t("cancel")}
-										onClick={() => answerPathRequest(pendingPathRequest.id, false)}
-									>
-										✕
-									</button>
-								</div>
-								<div className="dialog-body">
-									{t("pluginGrantRequestBody")
-										.replace("{plugin}", pendingPathRequest.pluginId)
-										.replace("{path}", pendingPathRequest.path)}
-									{pendingPathRequest.reason && <div className="dialog-hint">{pendingPathRequest.reason}</div>}
-									<div className="dialog-actions">
-										<button
-											type="button"
-											className="btn"
-											onClick={() => answerPathRequest(pendingPathRequest.id, false)}
-										>
-											{t("pluginGrantDeny")}
-										</button>
-										<button
-											type="button"
-											className="btn primary"
-											onClick={() => answerPathRequest(pendingPathRequest.id, true)}
-										>
-											{t("pluginGrantAllow")}
-										</button>
-									</div>
-								</div>
-							</div>
-						)}
-						{pluginPathConfirm && (
-							<div className="dialog-inline perm-dialog-card" data-dialog-kind="confirm">
-								<div className="dialog-head">
-									<span className="dialog-badge">{t("pluginRequest")}</span>
-									<span className="dialog-title">{t("pluginSessionGrantTitle")}</span>
-									<button
-										type="button"
-										className="dialog-dismiss"
-										title={t("cancel")}
-										onClick={() => {
-											pluginPathConfirmRef.current = null;
-											pluginPathConfirm.resolve(false);
-											setPluginPathConfirm(null);
-										}}
-									>
-										✕
-									</button>
-								</div>
-								<div className="dialog-body">
-									{t("pluginSessionGrantBody").replace("{path}", pluginPathConfirm.path)}
-									<div className="dialog-actions">
-										<button
-											type="button"
-											className="btn"
-											onClick={() => {
-												pluginPathConfirmRef.current = null;
-												pluginPathConfirm.resolve(false);
-												setPluginPathConfirm(null);
-											}}
-										>
-											{t("cancel")}
-										</button>
-										<button
-											type="button"
-											className="btn primary"
-											onClick={() => {
-												pluginPathConfirmRef.current = null;
-												pluginPathConfirm.resolve(true);
-												setPluginPathConfirm(null);
-											}}
-										>
-											{t("ok")}
-										</button>
-									</div>
-								</div>
-							</div>
-						)}
-					</div>,
-					document.body,
-				)}
-			{!settingsOpen && Object.values(chat.pluginJobs ?? {}).some((j) => j.phase !== "done") && (
-				<div
-					className="active-plugin-jobs-bar"
-					onClick={() => {
-						setSettingsInitialSection("plugins");
-						setSettingsOpen(true);
-					}}
-					title={t("pluginJobRunning")}
-				>
-					<FiRefreshCw className="spin" />
-					<span className="active-plugin-jobs-title">
-						{t("pluginJobRunning")}:{" "}
-						{Object.values(chat.pluginJobs ?? {})
-							.filter((j) => j.phase !== "done")
-							.map((j) => j.pluginId)
-							.join(", ")}
-					</span>
-					{(() => {
-						const firstRunning = Object.values(chat.pluginJobs ?? {}).find((j) => j.phase !== "done");
-						const lastLine = firstRunning?.lines[firstRunning.lines.length - 1];
-						return lastLine ? <span className="active-plugin-jobs-line">{lastLine}</span> : null;
-					})()}
-				</div>
-			)}
-			{sandboxModalMode && (
-				<Suspense fallback={null}><SandboxModal
-					mode={sandboxModalMode}
-					currentCwd={chat.state?.cwd}
-					currentSandbox={chat.state?.sandbox}
-					sandboxDiff={chat.sandboxDiff}
-					projects={chat.projects}
-					send={send}
-					onClose={() => setSandboxModalMode(null)}
-				/></Suspense>
-			)}
-			<Suspense fallback={null}><QuickAskPopover
-				settings={chat.settings}
-				clientId={getClientId()}
-				currentConversation={
-					chat.activeConversationId || chat.state?.conversationId
-						? {
-								kind: "conversation",
-								conversationId: chat.activeConversationId || chat.state!.conversationId,
-							}
-						: undefined
-				}
-				fallbackModel={chat.state?.model ? `${chat.state.model.provider}/${chat.state.model.id}` : undefined}
-			/></Suspense>
-			<DesktopSplitResizer />
-			<BannerContainer />
-			<AppDialogHost />
-			<Suspense fallback={null}>
-				<TurnReviewDrawer turnDiffs={chat.state?.turnDiffs} isStreaming={Boolean(chat.state?.isStreaming)} />
-				<ToolDiffDrawer />
-			</Suspense>
+			<AppModals
+				chat={chat}
+				send={send}
+				terminal={terminal}
+				sharedReadOnly={sharedReadOnly}
+				isNativeCliConversation={isNativeCliConversation}
+				uiSlots={uiSlots}
+				sound={sound}
+				onSoundChange={setSound}
+				tts={tts}
+				onTtsChange={setTts}
+				openTerminalDrawer={openTerminalDrawer}
+				onUiAction={onUiAction}
+				openFile={openFile}
+				setSearchJump={setSearchJump}
+				setRightCollapsed={setRightCollapsed}
+				setDrawer={setDrawer}
+				openModalEntry={openModalEntry}
+				openModalPluginId={openModalPluginId}
+				pluginViews={pluginViews}
+				setOpenModalId={setOpenModalId}
+				pluginDirPicker={pluginDirPicker}
+				setPluginDirPicker={setPluginDirPicker}
+				pluginModelPicker={pluginModelPicker}
+				setPluginModelPicker={setPluginModelPicker}
+				pendingPermRequest={pendingPermRequest}
+				pendingPathRequest={pendingPathRequest}
+				pluginPathConfirm={pluginPathConfirm}
+				pluginPathConfirmRef={pluginPathConfirmRef}
+				setPluginPathConfirm={setPluginPathConfirm}
+				permOverlayZIndex={permOverlayZIndex}
+				answerPermRequest={answerPermRequest}
+				answerPathRequest={answerPathRequest}
+			/>
 		</div>
 	);
 }

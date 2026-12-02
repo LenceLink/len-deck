@@ -185,7 +185,7 @@ import {
 	NEVER_LAZY_NAMES,
 } from "../tool-inventory";
 
-interface SettingsTerminalBridge {
+export interface SettingsTerminalBridge {
 	create: (meta: {
 		id: string;
 		conversationId: string;
