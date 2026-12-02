@@ -86,6 +86,13 @@ describe("followOffset", () => {
 	it("跟手线性：位移多少就是多少", () => {
 		expect(followOffset(hidden, 100)).toBe(-hidden + 100);
 	});
+
+	it("开着时从 0 起步往外推（左滑收起）：位移多少往回推多少，不会瞬移到底", () => {
+		expect(followOffset(hidden, 0, true)).toBe(0);
+		expect(followOffset(hidden, -40, true)).toBe(-40);
+		expect(followOffset(hidden, 80, true)).toBe(0);
+		expect(followOffset(hidden, -hidden * 2, true)).toBe(-hidden);
+	});
 });
 
 describe("openProgress", () => {

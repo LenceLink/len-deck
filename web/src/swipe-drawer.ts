@@ -32,8 +32,9 @@ export function swipePull(side: DrawerSide, dx: number): number {
 	return side === "left" ? dx : -dx;
 }
 
-export function followOffset(hidden: number, pull: number): number {
-	return Math.max(-hidden, Math.min(0, -hidden + pull));
+export function followOffset(hidden: number, pull: number, wasOpen = false): number {
+	const base = wasOpen ? 0 : -hidden;
+	return Math.max(-hidden, Math.min(0, base + pull));
 }
 
 export function openProgress(hidden: number, pull: number, wasOpen: boolean): number {

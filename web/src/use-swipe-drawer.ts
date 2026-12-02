@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import {
 	DRAWER_HIDDEN_RATIO,
 	drawerWidth,
@@ -47,6 +47,18 @@ function suppressNextClick(): void {
 export function useSwipeDrawer(options: SwipeDrawerOptions): void {
 	const { enabled, open, onOpenChange, container } = options;
 	const { panelSelector, backdropSelector } = options;
+	const pendingClearRef = useRef<{ panel: HTMLElement | null; backdrop: HTMLElement | null } | null>(null);
+
+	useLayoutEffect(() => {
+		const pending = pendingClearRef.current;
+		if (!pending) return;
+		pendingClearRef.current = null;
+		if (pending.panel) {
+			pending.panel.classList.remove("drawer-dragging");
+			pending.panel.style.transform = "";
+		}
+		if (pending.backdrop) pending.backdrop.style.opacity = "";
+	}, [open]);
 
 	useEffect(() => {
 		const root = container.current;
@@ -124,7 +136,7 @@ export function useSwipeDrawer(options: SwipeDrawerOptions): void {
 			const box = panel;
 			if (!box) return;
 			pull = swipePull(active, dx);
-			const offset = followOffset(hidden, pull);
+			const offset = followOffset(hidden, pull, wasOpen);
 			box.style.transform = `translateX(${active === "left" ? offset : -offset}px)`;
 			if (backdrop) backdrop.style.opacity = String(openProgress(hidden, pull, wasOpen));
 			e.preventDefault();
@@ -136,15 +148,26 @@ export function useSwipeDrawer(options: SwipeDrawerOptions): void {
 			const total = pull;
 			const elapsed = Date.now() - startT;
 			const startedOpen = wasOpen;
+			const curPanel = panel;
+			const curBackdrop = backdrop;
 			const shouldOpen = dragging
 				? swipeShouldOpen({ wasOpen: startedOpen, pull: total, width, durationMs: elapsed })
 				: false;
-			release();
-			if (!dragging || !active) return;
-			if (shouldOpen !== (open === active)) {
+			if (dragging && active && shouldOpen !== (open === active)) {
+				// 状态即将切换：先恢复 CSS transition 并保留当前拖拽 transform，等 React 同步切换 .open 后再清内联样式，避免先跳回原位再动画
+				if (curPanel) curPanel.classList.remove("drawer-dragging");
+				pendingClearRef.current = { panel: curPanel, backdrop: curBackdrop };
+				side = null;
+				locked = "none";
+				panel = null;
+				backdrop = null;
+				pull = 0;
+				wasOpen = false;
 				suppressNextClick();
 				onOpenChange(shouldOpen ? active : null);
+				return;
 			}
+			release();
 		};
 
 		const onCancel = () => release();
