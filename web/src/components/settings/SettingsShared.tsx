@@ -1,9 +1,77 @@
 import type React from "react";
+import type { MutableRefObject, ReactNode } from "react";
 import { useT } from "../../i18n";
 import type { UiLayoutPrefs, UiSettingsState, UiToolPromptOverride } from "../../types";
 import { HintTip } from "../HintTip";
 import type { BotDraftPatch } from "../BotDraftSettings";
 import type { QuickAskPatch } from "../QuickAskSettings";
+
+export function PromptOverrideEditor({
+	mode,
+	onModeChange,
+	draft,
+	onDraftChange,
+	defaultPrompt,
+	placeholder,
+	rows = 4,
+	onCommit,
+	modeLabel,
+	hint,
+	focusRef,
+}: {
+	mode: "append" | "replace";
+	onModeChange: (m: "append" | "replace") => void;
+	draft: string;
+	onDraftChange: (v: string) => void;
+	defaultPrompt?: string;
+	placeholder?: string;
+	rows?: number;
+	onCommit: (mode: "append" | "replace", text: string) => void;
+	modeLabel?: string;
+	hint?: ReactNode;
+	focusRef?: MutableRefObject<boolean>;
+}) {
+	const t = useT();
+
+	const commit = (targetMode: "append" | "replace", targetDraft: string) => {
+		const text = targetMode === "replace" && defaultPrompt && targetDraft === defaultPrompt ? "" : targetDraft;
+		onCommit(targetMode, text);
+	};
+
+	return (
+		<>
+			<FieldRow label={modeLabel ?? t("visionBridgePromptMode")}>
+				<select
+					className="set-select"
+					value={mode}
+					onChange={(e) => {
+						const m = e.target.value as "append" | "replace";
+						onModeChange(m);
+						commit(m, draft);
+					}}
+				>
+					<option value="append">{t("promptModeAppend")}</option>
+					<option value="replace">{t("promptModeReplace")}</option>
+				</select>
+			</FieldRow>
+			<textarea
+				className="set-prompt-input"
+				rows={rows}
+				placeholder={placeholder}
+				value={draft}
+				onFocus={() => {
+					if (focusRef) focusRef.current = true;
+				}}
+				onBlur={() => {
+					if (focusRef) focusRef.current = false;
+					commit(mode, draft);
+				}}
+				onChange={(e) => onDraftChange(e.target.value)}
+			/>
+			{hint && <p className="set-hint">{hint}</p>}
+		</>
+	);
+}
 
 export function ToggleRow({
 	title,
@@ -60,6 +128,31 @@ export function ToggleRow({
 
 export const OFFICIAL_PLUGINS_REPO_URL = "https://github.com/xing-shuyin/pi-web-ui-plugins";
 export const OFFICIAL_PLUGIN_CATALOG_URL = "https://xing-shuyin.github.io/pi-web-ui-plugins/catalog.json";
+
+const CATALOG_SYNC_RECENT_KEY = "pi-web-ui:catalog-sync-urls";
+const CATALOG_SYNC_RECENT_MAX = 8;
+
+export function loadCatalogSyncRecent(): string[] {
+	try {
+		const raw = localStorage.getItem(CATALOG_SYNC_RECENT_KEY);
+		if (!raw) return [];
+		const arr: unknown = JSON.parse(raw);
+		if (!Array.isArray(arr)) return [];
+		return arr.filter((s): s is string => typeof s === "string" && s.trim() !== "").slice(0, CATALOG_SYNC_RECENT_MAX);
+	} catch {
+		return [];
+	}
+}
+
+export function rememberCatalogSyncUrl(url: string): string[] {
+	const src = url.trim();
+	if (!src) return loadCatalogSyncRecent();
+	const next = [src, ...loadCatalogSyncRecent().filter((s) => s !== src)].slice(0, CATALOG_SYNC_RECENT_MAX);
+	try {
+		localStorage.setItem(CATALOG_SYNC_RECENT_KEY, JSON.stringify(next));
+	} catch {}
+	return next;
+}
 
 export function pluginOfficialUrl(entry?: { homepage?: string; source?: string } | null): string | null {
 	if (entry?.homepage && /^https?:\/\//i.test(entry.homepage)) {
