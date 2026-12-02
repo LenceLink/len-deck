@@ -54,6 +54,11 @@ import { bilingual, pick, resolveServerLang, type ServerLang } from "../i18n.js"
 import { ModelAdminService } from "../model-admin.js";
 import { normalizeToolInfo, unsupportedToolInfo } from "../tool-info.js";
 import { TerminalManager, loadCommands, saveCommandsFile } from "../terminals.js";
+import {
+	createClientTerminalManager,
+	findTerminalManagerInHost,
+	pushTerminalHostSnapshot,
+} from "../domains/terminal-host.js";
 import { saveUpload } from "../uploads.js";
 import type { PluginCommandDef } from "../plugins.js";
 import { checkAll as checkAllUpdates, collectTargets, resolveNpmRegistry } from "../update-check.js";
@@ -498,18 +503,12 @@ export class DshClientSession {
 			},
 			lang: () => this.getLang(),
 		});
-		this.userTerminals = new TerminalManager(
-			(msg) => {
-				if (msg.type === "terminal_list") {
-					this.pushTerminals();
-					return;
-				}
-				this.emit(msg);
-			},
-			() => this.cwd,
-			() => this.getLang(),
-			"client",
-		);
+		this.userTerminals = createClientTerminalManager({
+			emit: (msg) => this.emit(msg),
+			onPushTerminals: () => this.pushTerminals(),
+			getCwd: () => this.cwd,
+			getLang: () => this.getLang(),
+		});
 	}
 
 	static create(
@@ -1664,35 +1663,13 @@ export class DshClientSession {
 	}
 
 	private pushTerminals(): void {
-		const userList = this.userTerminals ? this.userTerminals.list() : [];
 		const activeConv = this.convs.get(this.activeId) ?? this.conv;
-		const convList = activeConv ? activeConv.terminals.list() : [];
-		const allTerminals = [...userList, ...convList];
-		this.emit({ type: "terminal_list", conversationId: activeConv?.id, terminals: allTerminals });
-		if (this.userTerminals) {
-			for (const output of this.userTerminals.replay()) {
-				this.emit({
-					type: "terminal_output",
-					conversationId: activeConv?.id,
-					ownerKind: "client",
-					terminalId: output.terminalId,
-					data: output.data,
-					reset: true,
-				});
-			}
-		}
-		if (activeConv) {
-			for (const output of activeConv.terminals.replay()) {
-				this.emit({
-					type: "terminal_output",
-					conversationId: activeConv.id,
-					ownerKind: "conversation",
-					terminalId: output.terminalId,
-					data: output.data,
-					reset: true,
-				});
-			}
-		}
+		pushTerminalHostSnapshot({
+			emit: (msg) => this.emit(msg),
+			conversationId: activeConv?.id,
+			userTerminals: this.userTerminals,
+			convTerminals: activeConv?.terminals,
+		});
 	}
 
 	getUserTerminalManager(): TerminalManager {
@@ -1704,21 +1681,19 @@ export class DshClientSession {
 		conversationId?: string,
 		ownerKind?: "client" | "conversation",
 	): TerminalManager | undefined {
-		if (ownerKind === "client") return this.userTerminals?.has(terminalId) ? this.userTerminals : undefined;
-		if (ownerKind === "conversation") {
-			const manager = this.getTerminalManager(conversationId);
-			return manager?.has(terminalId) ? manager : undefined;
-		}
-		if (this.userTerminals?.has(terminalId)) return this.userTerminals;
-		if (conversationId) {
-			const convTm = this.convs.get(conversationId)?.terminals;
-			if (convTm?.has(terminalId)) return convTm;
-		}
-		if (this.conv?.terminals.has(terminalId)) return this.conv.terminals;
-		for (const conv of this.convs.values()) {
-			if (conv.terminals.has(terminalId)) return conv.terminals;
-		}
-		return this.getTerminalManager(conversationId);
+		return findTerminalManagerInHost({
+			terminalId,
+			conversationId,
+			ownerKind,
+			userTerminals: this.userTerminals,
+			activeConvTerminals: this.conv?.terminals,
+			getConvTerminals: (cid) => this.getTerminalManager(cid),
+			listConvTerminals: () => {
+				const out: TerminalManager[] = [];
+				for (const conv of this.convs.values()) out.push(conv.terminals);
+				return out;
+			},
+		});
 	}
 
 	getTerminalManager(conversationId?: string): TerminalManager | undefined {

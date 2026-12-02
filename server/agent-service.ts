@@ -651,6 +651,11 @@ import {
 import type { ModelRetryRecord } from "./model-error.js";
 import { classifyModelError, modelErrorReport } from "./model-error.js";
 import { loadCommands, saveCommandsFile, TerminalManager } from "./terminals.js";
+import {
+	createClientTerminalManager,
+	findTerminalManagerInHost,
+	pushTerminalHostSnapshot,
+} from "./domains/terminal-host.js";
 
 const SNAPSHOT_INTERVAL_MS = 60;
 const HOME_WIRE = homedir().replace(/\\/g, "/");
@@ -1222,25 +1227,21 @@ export class ClientSession {
 		conversationId?: string,
 		ownerKind?: "client" | "conversation",
 	): TerminalManager | undefined {
-		if (ownerKind === "client") return this.userTerminals?.has(terminalId) ? this.userTerminals : undefined;
-		if (ownerKind === "conversation") {
-			const manager = this.getTerminalManager(conversationId);
-			return manager?.has(terminalId) ? manager : undefined;
-		}
-		if (this.userTerminals?.has(terminalId)) {
-			return this.userTerminals;
-		}
-		if (conversationId) {
-			const convTm = this.convs.get(conversationId)?.terminals;
-			if (convTm?.has(terminalId)) return convTm;
-		}
-		if (this.conv?.terminals?.has(terminalId)) {
-			return this.conv.terminals;
-		}
-		for (const conv of this.convs.values()) {
-			if (conv.terminals?.has(terminalId)) return conv.terminals;
-		}
-		return this.getTerminalManager(conversationId);
+		return findTerminalManagerInHost({
+			terminalId,
+			conversationId,
+			ownerKind,
+			userTerminals: this.userTerminals,
+			activeConvTerminals: this.conv?.terminals,
+			getConvTerminals: (cid) => this.getTerminalManager(cid),
+			listConvTerminals: () => {
+				const out: TerminalManager[] = [];
+				for (const conv of this.convs.values()) {
+					if (conv.terminals) out.push(conv.terminals);
+				}
+				return out;
+			},
+		});
 	}
 
 	getTerminalManager(conversationId?: string): TerminalManager | undefined {
@@ -1252,18 +1253,12 @@ export class ClientSession {
 	}
 
 	private makeUserTerminalManager(): TerminalManager {
-		const mgr = new TerminalManager(
-			(msg) => {
-				if (msg.type === "terminal_list") {
-					this.pushTerminals();
-					return;
-				}
-				this.emit(msg);
-			},
-			() => this.cwd,
-			() => this.getLang(),
-			"client",
-		);
+		const mgr = createClientTerminalManager({
+			emit: (msg) => this.emit(msg),
+			onPushTerminals: () => this.pushTerminals(),
+			getCwd: () => this.cwd,
+			getLang: () => this.getLang(),
+		});
 		return mgr;
 	}
 
@@ -3268,37 +3263,12 @@ export class ClientSession {
 	}
 
 	private pushTerminals(conversation = this.conv): void {
-		const userList = this.userTerminals ? this.userTerminals.list() : [];
-		const convList = conversation ? conversation.terminals.list() : [];
-		this.emit({
-			type: "terminal_list",
+		pushTerminalHostSnapshot({
+			emit: (msg) => this.emit(msg),
 			conversationId: conversation?.id,
-			terminals: [...userList, ...convList],
+			userTerminals: this.userTerminals,
+			convTerminals: conversation?.terminals,
 		});
-		if (this.userTerminals) {
-			for (const output of this.userTerminals.replay()) {
-				this.emit({
-					type: "terminal_output",
-					conversationId: conversation?.id,
-					ownerKind: "client",
-					terminalId: output.terminalId,
-					data: output.data,
-					reset: true,
-				});
-			}
-		}
-		if (conversation) {
-			for (const output of conversation.terminals.replay()) {
-				this.emit({
-					type: "terminal_output",
-					conversationId: conversation.id,
-					ownerKind: "conversation",
-					terminalId: output.terminalId,
-					data: output.data,
-					reset: true,
-				});
-			}
-		}
 	}
 
 	private readonly lazyLoadedBySession = new WeakMap<object, Set<string>>();

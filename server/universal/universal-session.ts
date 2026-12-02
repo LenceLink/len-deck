@@ -45,6 +45,7 @@ import type {
 import { FilesService } from "../files-service.js";
 import { uploadLimitBytes } from "../payload-limits.js";
 import { TerminalManager, loadCommands, makePersistentTerminalTools, saveCommandsFile } from "../terminals.js";
+import { createClientTerminalManager, pushTerminalHostSnapshot } from "../domains/terminal-host.js";
 import { TERMINAL_TOOL_NAMES } from "../tool-manager.js";
 import { unattendedApprovalTimeoutMs } from "../tool-approval.js";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -743,12 +744,17 @@ export class UniversalSession implements DispatchSession {
 			getUploadMaxBytes: () => uploadLimitBytes(this.stateStore?.getSettings(this.clientId) ?? {}, "workspace"),
 		});
 
-		this.terminals = new TerminalManager(
-			(msg) => this.send(msg),
-			() => this.cwd,
-			() => this.getLang(),
-			"client",
-		);
+		this.terminals = createClientTerminalManager({
+			emit: (msg) => this.send(msg),
+			onPushTerminals: () =>
+				this.send({
+					type: "terminal_list",
+					conversationId: this.activeConvId,
+					terminals: this.terminals.list(),
+				}),
+			getCwd: () => this.cwd,
+			getLang: () => this.getLang(),
+		});
 
 		this.bg = new BgTaskCoordinator({
 			emit: (msg) => this.send(msg),
@@ -1135,18 +1141,11 @@ export class UniversalSession implements DispatchSession {
 		if (defModel) {
 			send({ type: "default_model", modelId: defModel });
 		}
-		const terminals = this.terminals.list();
-		this.send({ type: "terminal_list", conversationId: this.activeConvId, terminals });
-		for (const output of this.terminals.replay()) {
-			this.send({
-				type: "terminal_output",
-				conversationId: this.activeConvId,
-				ownerKind: "client",
-				terminalId: output.terminalId,
-				data: output.data,
-				reset: true,
-			});
-		}
+		pushTerminalHostSnapshot({
+			emit: (msg) => this.send(msg),
+			conversationId: this.activeConvId,
+			userTerminals: this.terminals,
+		});
 		this.bg.push();
 		void this.refreshSessions();
 		void this.pushProjects();
