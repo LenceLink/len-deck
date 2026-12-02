@@ -112,7 +112,12 @@ import {
 	createAttachmentUiMessages,
 	formatPromptWithSkills,
 	materializeUploads,
-} from "./universal-attachments.js";
+} from "../domains/attachments.js";
+import {
+	SessionDraftCache,
+	emitSessionSearchResults,
+	finalizeSessionSearchResults,
+} from "../domains/session-meta.js";
 import type { PluginCommandDef } from "../plugins.js";
 import { scmCommitContext } from "../scm.js";
 import {
@@ -321,7 +326,7 @@ export class UniversalSession implements DispatchSession {
 	>();
 	/** Auto-deny timers for approvals nobody may answer (unattended runs). */
 	private readonly approvalTimers = new Map<string, NodeJS.Timeout>();
-	private readonly sessionDrafts = new Map<string, { text: string; ts: number }>();
+	private readonly sessionDrafts = new SessionDraftCache();
 	private followUpQueues = new Map<string, QueuedMessageEntry[]>();
 
 	private getFollowUpQueue(convId: string): QueuedMessageEntry[] {
@@ -4572,11 +4577,7 @@ export class UniversalSession implements DispatchSession {
 	}
 
 	saveDraft(sessionId: string, text: string, ts: number): void {
-		if (!text) {
-			this.sessionDrafts.delete(sessionId);
-		} else {
-			this.sessionDrafts.set(sessionId, { text, ts: ts || Date.now() });
-		}
+		this.sessionDrafts.save(sessionId, text, ts);
 	}
 
 	/**
@@ -5198,7 +5199,7 @@ export class UniversalSession implements DispatchSession {
 	async searchSessions(query: string, reqId: number): Promise<void> {
 		const q = query.trim().toLowerCase();
 		if (!q) {
-			this.send({ type: "session_search_results", reqId, query, ok: true, results: [] });
+			emitSessionSearchResults((m) => this.send(m), reqId, query, true, []);
 			return;
 		}
 		try {
@@ -5256,18 +5257,17 @@ export class UniversalSession implements DispatchSession {
 				}
 			}
 
-			results.sort((a, b) => b.modified - a.modified);
 			const payload: ServerMessage = {
 				type: "session_search_results",
 				reqId,
 				query,
 				ok: true,
-				results: results.slice(0, 50),
+				results: finalizeSessionSearchResults(results),
 			};
 			(payload as Record<string, unknown>).hits = payload.results;
 			this.send(payload);
 		} catch {
-			this.send({ type: "session_search_results", reqId, query, ok: false, results: [] });
+			emitSessionSearchResults((m) => this.send(m), reqId, query, false, []);
 		}
 	}
 

@@ -127,6 +127,9 @@ describe("architecture boundaries", () => {
 				if (target.startsWith("server/domains/") && target !== rel) {
 					importViolations.push(`${rel} 禁止跨 domain 引用 ${target}`);
 				}
+				if (target.startsWith("server/universal/")) {
+					importViolations.push(`${rel} 禁止反向引用 ${target}`);
+				}
 			}
 		}
 
@@ -139,6 +142,7 @@ describe("architecture boundaries", () => {
 			...DECOUPLED_PERIPHERAL_FILES.map((rel) => join(root, rel)),
 			...walkTsFiles(join(serverDir, "universal")),
 			...walkTsFiles(join(serverDir, "durable")),
+			join(serverDir, "agent-service.ts"),
 		];
 
 		const violations: string[] = [];
@@ -148,8 +152,19 @@ describe("architecture boundaries", () => {
 			const src = readFileSync(fileAbs, "utf8");
 			for (const imp of extractImports(src)) {
 				const target = resolveRepoImport(fileAbs, imp.specifier);
-				if (target === "server/agent-service.ts" || target === "server/agent-service-daemon.ts" || target === "server/index.ts") {
+				if (
+					rel !== "server/agent-service.ts" &&
+					(target === "server/agent-service.ts" ||
+						target === "server/agent-service-daemon.ts" ||
+						target === "server/index.ts")
+				) {
 					violations.push(`${rel} -> ${target}`);
+				}
+				if (
+					(rel === "server/dsh/dsh-agent-service.ts" && target?.startsWith("server/universal/")) ||
+					(rel === "server/agent-service.ts" && target === "server/universal/universal-attachments.ts")
+				) {
+					violations.push(`${rel} -> ${target} (禁止反向依赖 universal/)`);
 				}
 			}
 		}

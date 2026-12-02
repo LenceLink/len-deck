@@ -549,7 +549,12 @@ import { getWorktreeContext, removeWorktree, normalizeWirePath } from "./worktre
 import type { WorktreeInfo, MaterialBlob } from "./protocol.js";
 import { type SchedulerStore } from "./scheduler-tasks.js";
 import { buildAttachmentMessages, findTurnBaseEntryId, parseModelSpec } from "./attachments.js";
-import { scanAtMentions } from "./universal/universal-attachments.js";
+import { scanAtMentions } from "./domains/attachments.js";
+import {
+	emitSessionSearchResults,
+	finalizeSessionSearchResults,
+	sessionDisplayName,
+} from "./domains/session-meta.js";
 import {
 	extractStreamingPayload,
 	formatQuotedPrompt,
@@ -16887,7 +16892,7 @@ export class ClientSession {
 		const q = query.trim().toLowerCase();
 		if (!q) {
 			this.sessionSearchController = undefined;
-			this.emit({ type: "session_search_results", reqId, query, ok: true, results: [] });
+			emitSessionSearchResults((m) => this.emit(m), reqId, query, true, []);
 			return;
 		}
 		try {
@@ -16895,30 +16900,31 @@ export class ClientSession {
 			controller.signal.throwIfAborted();
 			const matched = await searchSessionTranscripts(infos, q, { signal: controller.signal });
 			if (controller.signal.aborted || this.cwd !== cwd) return;
-			const results = matched
-				.sort((a, b) => b.session.modified.getTime() - a.session.modified.getTime())
-				.slice(0, 50)
-				.map(({ session: s, anchors }) => {
-					const isPinned = this.stateStore?.isSessionPinned(cwd, s.path);
-					const displayName =
-						s.name?.trim() || (s.firstMessage ? s.firstMessage.trim().replace(/\s+/g, " ") : undefined);
-					const base: SessionSummary = {
-						path: s.path,
-						...(s.id ? { sessionId: s.id } : {}),
-						name: s.name,
-						displayName,
-						firstMessage: s.firstMessage,
-						messageCount: s.messageCount,
-						modified: s.modified.getTime(),
-						source: "web",
-						...(isPinned ? { pinned: true } : {}),
-					};
-					return { ...base, anchors };
-				});
-			this.emit({ type: "session_search_results", reqId, query, ok: true, results });
+			const results = finalizeSessionSearchResults(
+				matched
+					.sort((a, b) => b.session.modified.getTime() - a.session.modified.getTime())
+					.slice(0, 50)
+					.map(({ session: s, anchors }) => {
+						const isPinned = this.stateStore?.isSessionPinned(cwd, s.path);
+						const displayName = sessionDisplayName(s.name, s.firstMessage);
+						const base: SessionSummary = {
+							path: s.path,
+							...(s.id ? { sessionId: s.id } : {}),
+							name: s.name,
+							displayName,
+							firstMessage: s.firstMessage,
+							messageCount: s.messageCount,
+							modified: s.modified.getTime(),
+							source: "web",
+							...(isPinned ? { pinned: true } : {}),
+						};
+						return { ...base, anchors };
+					}),
+			);
+			emitSessionSearchResults((m) => this.emit(m), reqId, query, true, results);
 		} catch {
 			if (!controller.signal.aborted && this.cwd === cwd)
-				this.emit({ type: "session_search_results", reqId, query, ok: false, results: [] });
+				emitSessionSearchResults((m) => this.emit(m), reqId, query, false, []);
 		} finally {
 			if (this.sessionSearchController === controller) this.sessionSearchController = undefined;
 		}

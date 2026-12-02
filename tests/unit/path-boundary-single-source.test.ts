@@ -30,7 +30,7 @@ const KNOWN_LEXICAL_DUPLICATES = new Set([
 	"server/remote-ssh-service.ts",
 	"server/skill-maintenance.ts",
 	"server/terminals.ts",
-	"server/universal/universal-attachments.ts",
+	"server/domains/attachments.ts",
 	"server/workspace-handle.ts",
 ]);
 
