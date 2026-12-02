@@ -160,6 +160,8 @@ function makeCtx(opts: {
 			softCapByModel: {},
 			botDraftModel: null,
 			botDraftThinking: "off" as const,
+			engineIdleTimeoutMin: 120,
+			engineKeepCount: 0,
 		},
 		session: { model: null, modelRuntime: null } as unknown as AttachmentContext["session"],
 	};

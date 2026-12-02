@@ -14455,6 +14455,8 @@
 		padding: 2px 14px;
 		border-left: 3px solid var(--accent);
 		color: var(--text-dim);
+		-webkit-user-select: contain;
+		user-select: contain;
 	}
 	.msg-text table {
 		border-collapse: collapse;

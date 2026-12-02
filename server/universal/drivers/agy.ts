@@ -170,11 +170,36 @@ export function cleanAgyToolOutput(text: string): string {
 	return text.replace(/^(?:Created At: [^\n]+\r?\nCompleted At: [^\n]+\r?\n)+/, "");
 }
 
+const AGY_SHARED_CACHE_TTL_MS = 60_000;
+const agyProbeCache = new Map<string, { value: { installed: boolean; version?: string; error?: string }; at: number }>();
+const inFlightAgyProbes = new Map<string, Promise<{ installed: boolean; version?: string; error?: string }>>();
+const agyModelsCache = new Map<string, { value: AgyModelOption[]; at: number }>();
+const inFlightAgyModels = new Map<string, Promise<AgyModelOption[]>>();
+
 export async function probeAgy(
 	executablePath?: string,
 ): Promise<{ installed: boolean; version?: string; error?: string }> {
-	const { available, ...result } = await probeEngineCliVersion("agy", executablePath);
-	return { installed: available, ...result };
+	const key = executablePath ?? "";
+	const cached = agyProbeCache.get(key);
+	if (cached && Date.now() - cached.at < AGY_SHARED_CACHE_TTL_MS) {
+		return { ...cached.value };
+	}
+	const existing = inFlightAgyProbes.get(key);
+	if (existing) return existing;
+	const task = (async () => {
+		const { available, ...result } = await probeEngineCliVersion("agy", executablePath);
+		const value = { installed: available, ...result };
+		agyProbeCache.set(key, { value, at: Date.now() });
+		return { ...value };
+	})();
+	inFlightAgyProbes.set(key, task);
+	try {
+		return await task;
+	} finally {
+		if (inFlightAgyProbes.get(key) === task) {
+			inFlightAgyProbes.delete(key);
+		}
+	}
 }
 
 /**
@@ -388,35 +413,58 @@ export class AgyDriver extends BaseAgentDriver {
 	}
 
 	override async listModels(): Promise<Array<{ id: string; name: string }>> {
-		try {
-			const launch = resolveEngineCliLaunch("agy", {
-				executablePath: this.executablePath,
-				args: ["models"],
-			});
-			const stdout = await new Promise<string>((resolve, reject) => {
-				execFile(
-					launch.file,
-					launch.args,
-					{ timeout: 8000, windowsHide: true, maxBuffer: 64 * 1024 },
-					(err, out) => {
-						if (err) reject(err);
-						else resolve(out);
-					},
-				);
-			});
-			const parsed: AgyModelOption[] = [];
-			for (const rawLine of stdout.split(/\r?\n/)) {
-				const line = rawLine.replace(/\r/g, "").replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").trim();
-				const match = /^([a-z0-9][a-z0-9._-]+)\s+(.+)$/i.exec(line);
-				if (match) {
-					parsed.push({ id: match[1], name: match[2].trim() });
+		const key = this.executablePath ?? "";
+		const cached = agyModelsCache.get(key);
+		if (cached && Date.now() - cached.at < AGY_SHARED_CACHE_TTL_MS) {
+			return cached.value.map((m) => ({ ...m }));
+		}
+		const existing = inFlightAgyModels.get(key);
+		if (existing) {
+			const list = await existing;
+			return list.map((m) => ({ ...m }));
+		}
+		const task = (async (): Promise<AgyModelOption[]> => {
+			try {
+				const launch = resolveEngineCliLaunch("agy", {
+					executablePath: this.executablePath,
+					args: ["models"],
+				});
+				const stdout = await new Promise<string>((resolve, reject) => {
+					execFile(
+						launch.file,
+						launch.args,
+						{ timeout: 8000, windowsHide: true, maxBuffer: 64 * 1024 },
+						(err, out) => {
+							if (err) reject(err);
+							else resolve(out);
+						},
+					);
+				});
+				const parsed: AgyModelOption[] = [];
+				for (const rawLine of stdout.split(/\r?\n/)) {
+					const line = rawLine.replace(/\r/g, "").replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").trim();
+					const match = /^([a-z0-9][a-z0-9._-]+)\s+(.+)$/i.exec(line);
+					if (match) {
+						parsed.push({ id: match[1], name: match[2].trim() });
+					}
 				}
+				if (parsed.length > 0) {
+					const full = [AGY_DEFAULT_MODELS[0], ...parsed];
+					agyModelsCache.set(key, { value: full, at: Date.now() });
+					return full;
+				}
+			} catch {}
+			return [...AGY_DEFAULT_MODELS];
+		})();
+		inFlightAgyModels.set(key, task);
+		try {
+			const list = await task;
+			return list.map((m) => ({ ...m }));
+		} finally {
+			if (inFlightAgyModels.get(key) === task) {
+				inFlightAgyModels.delete(key);
 			}
-			if (parsed.length > 0) {
-				return [AGY_DEFAULT_MODELS[0], ...parsed];
-			}
-		} catch {}
-		return [...AGY_DEFAULT_MODELS];
+		}
 	}
 
 	noteSessionId(sessionId: unknown, sink: AgentEventSink | null): void {

@@ -25,6 +25,7 @@ export interface CustomModelEntry {
 	baseUrl?: string;
 	reasoning?: boolean;
 	vision?: boolean;
+	credits?: string;
 }
 
 import { stripJsonComments, parseJsonWithComments } from "./json-utils.js";
@@ -178,6 +179,7 @@ export function listCustomModelsFromConfig(
 				}
 
 				const name = typeof row.name === "string" && row.name.trim() ? row.name.trim() : modelId;
+				const credits = typeof row.credits === "string" && row.credits.trim() ? row.credits.trim() : undefined;
 				results.push({
 					providerId,
 					providerName,
@@ -187,6 +189,7 @@ export function listCustomModelsFromConfig(
 					baseUrl,
 					reasoning: Boolean(row.reasoning),
 					vision: Array.isArray(row.input) ? row.input.includes("image") : undefined,
+					...(credits ? { credits } : {}),
 				});
 			}
 		}

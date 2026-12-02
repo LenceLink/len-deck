@@ -1432,6 +1432,19 @@ export class DshClientSession {
 		}
 		if (!conv.streaming) conv.streaming = new DshStreamAccumulator(anchorId, turn);
 		conv.streaming.apply(chunk);
+		if (
+			(chunk.type === "text-delta" || chunk.type === "reasoning-delta") &&
+			conv.turnTiming &&
+			conv.turnTiming.firstTokenAt === undefined
+		) {
+			const now = Date.now();
+			conv.turnTiming = {
+				...conv.turnTiming,
+				firstTokenAt: now,
+				ttftMs: Math.max(1, now - conv.turnTiming.startedAt),
+			};
+			if (conv.id === this.conv.id) this.flushSnapshot();
+		}
 		if (conv.id === this.conv.id && (chunk.type === "text-delta" || chunk.type === "reasoning-delta")) {
 			this.emit({
 				type: "message_delta",
@@ -3405,6 +3418,10 @@ export class DshClientSession {
 		opts?: { path?: string; hash?: string },
 	): Promise<void> {
 		await this.files.scmQuery(kind, reqId, opts);
+	}
+
+	async openPath(rawPath: string): Promise<void> {
+		await this.files.openPath(rawPath);
 	}
 
 	async readFile(relPath: string): Promise<void> {

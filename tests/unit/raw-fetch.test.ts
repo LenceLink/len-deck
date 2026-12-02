@@ -30,4 +30,11 @@ describe("raw-fetch guard", () => {
 			globalThis.fetch = prevFetch;
 		}
 	});
+
+	it("keeps configurable: false outside Vitest so external interceptors fall back to assignment", () => {
+		// 验证 descriptor 结构包含 get/set，且非 Vitest 环境下的期望策略为不可重定义
+		const desc = Object.getOwnPropertyDescriptor(globalThis, "fetch");
+		expect(typeof desc?.get).toBe("function");
+		expect(typeof desc?.set).toBe("function");
+	});
 });

@@ -468,4 +468,136 @@ describe("UnifiedSessionIndex", () => {
 		expect(piCs.deleteSession).toHaveBeenCalledWith("/pi/u1.jsonl");
 		expect(idx.listSessions("/proj/u").sessions).toEqual([]);
 	});
+
+	it("skips hidden engines during background pre-mount", async () => {
+		const makeSvc = () => {
+			const cs = {
+				cwd: "/work",
+				refreshSessions: vi.fn().mockResolvedValue(undefined),
+				pushSessionsForCwd: vi.fn().mockResolvedValue(undefined),
+				pushProjects: vi.fn().mockResolvedValue(undefined),
+			} as unknown as DispatchSession;
+			const service = {
+				attach: vi.fn(async () => cs),
+				detach: vi.fn(),
+			} as unknown as EngineService;
+			return { cs, service };
+		};
+
+		const pi = makeSvc();
+		const claude = makeSvc();
+		const agyQuick = makeSvc();
+		const probeEngine = vi.fn(async () => ({ installed: true }));
+
+		const broker = new MultiEngineBroker({
+			clientId: "c1",
+			initialEngine: "pi",
+			allEngines: ["pi", "claude", "agy-quick"],
+			ensureEngine: (e) => (e === "claude" ? claude.service : e === "agy-quick" ? agyQuick.service : pi.service),
+			probeEngine,
+			getHiddenEngines: () => ["agy-quick"],
+			send: () => {},
+			sendShared: () => {},
+			buildReady: (engine) => ({ type: "ready", clientId: "c1", serverVersion: "1.0.0", engine }) as ServerMessage,
+			onEngineChanged: () => {},
+		});
+
+		await broker.attachInitial();
+		await (broker as unknown as { bgMountPromise: Promise<void> | null }).bgMountPromise;
+
+		expect(pi.service.attach).toHaveBeenCalledTimes(1);
+		expect(claude.service.attach).toHaveBeenCalledTimes(1);
+		expect(agyQuick.service.attach).not.toHaveBeenCalled();
+		expect(probeEngine).toHaveBeenCalledWith("claude");
+		expect(probeEngine).not.toHaveBeenCalledWith("agy-quick");
+	});
+
+	it("marks the target engine active conversation as read when switching engines", async () => {
+		const idx = new UnifiedSessionIndex();
+		const unreadHistory: string[][] = [];
+		idx.setUnreadBroadcaster((keys) => unreadHistory.push(keys));
+		idx.syncEngineSessions("claude", "/work", [
+			{
+				path: "/claude/s1.jsonl",
+				sessionId: "s1",
+				modified: 100,
+				messageCount: 2,
+				firstMessage: "hi",
+			},
+		]);
+
+		let claudeSink: ((msg: ServerMessage) => void) | null = null;
+		const makeSvc = (isClaude = false) => {
+			const cs = {
+				cwd: "/work",
+				refreshSessions: vi.fn().mockResolvedValue(undefined),
+				pushSessionsForCwd: vi.fn().mockResolvedValue(undefined),
+				pushProjects: vi.fn().mockResolvedValue(undefined),
+			} as unknown as DispatchSession;
+			const service = {
+				attach: vi.fn(async (_cid: string, sink: (msg: ServerMessage) => void) => {
+					if (isClaude) claudeSink = sink;
+					return cs;
+				}),
+				detach: vi.fn(),
+			} as unknown as EngineService;
+			return { cs, service };
+		};
+
+		const pi = makeSvc(false);
+		const claude = makeSvc(true);
+		const broker = new MultiEngineBroker({
+			clientId: "c1",
+			initialEngine: "pi",
+			allEngines: ["pi", "claude"],
+			ensureEngine: (e) => (e === "claude" ? claude.service : pi.service),
+			probeEngine: async () => ({ installed: true }),
+			send: () => {},
+			sendShared: () => {},
+			buildReady: (engine) => ({ type: "ready", clientId: "c1", serverVersion: "1.0.0", engine }) as ServerMessage,
+			onEngineChanged: () => {},
+			sessionIndex: idx,
+		});
+
+		await broker.attachInitial();
+		await (broker as unknown as { bgMountPromise: Promise<void> | null }).bgMountPromise;
+
+		claudeSink!({
+			type: "conversations",
+			activeId: "c-claude",
+			conversations: [
+				{
+					id: "c-claude",
+					title: "Claude",
+					cwd: "/work",
+					messageCount: 1,
+					isStreaming: true,
+					isSubagent: false,
+					sessionFile: "/claude/s1.jsonl",
+					sessionId: "s1",
+				},
+			],
+		});
+		claudeSink!({
+			type: "conversations",
+			activeId: "c-claude",
+			conversations: [
+				{
+					id: "c-claude",
+					title: "Claude",
+					cwd: "/work",
+					messageCount: 2,
+					isStreaming: false,
+					isSubagent: false,
+					sessionFile: "/claude/s1.jsonl",
+					sessionId: "s1",
+				},
+			],
+		});
+		expect(idx.listUnreadKeys()).toEqual(["/claude/s1.jsonl", "s1"]);
+
+		await broker.switchActiveEngine("claude");
+		expect(idx.listUnreadKeys()).toEqual([]);
+		expect(unreadHistory.at(-1)).toEqual([]);
+	});
 });

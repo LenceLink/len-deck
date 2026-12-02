@@ -81,7 +81,8 @@ export class CodexDriver extends BaseAgentDriver {
 		this.model = modelId.replace(/^codex\//, "");
 	}
 	setThinkingLevel(level: string): void {
-		this.effort = this.getSupportedThinkingLevels().includes(level) ? level : "medium";
+		const valid = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+		this.effort = valid.includes(level) ? level : "medium";
 	}
 	getSupportedThinkingLevels(): string[] {
 		return ["minimal", "low", "medium", "high", "xhigh"];

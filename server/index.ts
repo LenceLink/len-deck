@@ -2752,7 +2752,8 @@ wss.on("connection", (ws) => {
 					})
 					.catch(() => {});
 			}
-			const resolveBrokerProbe = () => probeEngine(targetEngine, true);
+			// 复用 TTL 缓存的探测结果，避免每次切换引擎额外派生 CLI 子进程
+			const resolveBrokerProbe = () => probeEngine(targetEngine, false);
 			if (targetEngine === "claude") {
 				void resolveBrokerProbe().then((probe) => {
 					if (!probe.installed) {
@@ -3679,6 +3680,7 @@ wss.on("connection", (ws) => {
 					allEngines: ["pi", "dsh", "claude", "codex", "agy", "agy-acp", "agy-quick", "durable", "codebuddy-acp"],
 					ensureEngine,
 					probeEngine: (engine, force) => probeEngine(engine, force),
+					getHiddenEngines: () => sharedStateStore.getSettingsSnapshot(cid).hiddenEngines ?? [],
 					send,
 					sendShared,
 					sessionIndex: unifiedSessionIndex,

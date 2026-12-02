@@ -189,7 +189,9 @@ export class ClaudeAcpDriver extends AcpAgentDriver {
 			await this.trySetSessionMode(connection, sessionId, mode);
 		}
 		if (this.thinkingLevel) {
-			await this.trySetConfigOption(connection, sessionId, "reasoning_effort", this.thinkingLevel);
+			// claude-agent-acp 的配置项 ID 为 "effort"（"off" 需映射为 "default" 以清空 effort pin）
+			const effortVal = this.thinkingLevel === "off" ? "default" : this.thinkingLevel;
+			await this.trySetConfigOption(connection, sessionId, "effort", effortVal);
 		}
 	}
 
@@ -211,8 +213,8 @@ export class ClaudeAcpDriver extends AcpAgentDriver {
 	}
 
 	override setThinkingLevel(level: string): void {
-		const supported = this.getSupportedThinkingLevels();
-		this.thinkingLevel = supported.includes(level) ? level : "medium";
+		const valid = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+		this.thinkingLevel = valid.includes(level) ? level : "medium";
 		this.catalog.setThinkingLevel(this.thinkingLevel);
 	}
 

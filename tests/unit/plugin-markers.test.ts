@@ -6,6 +6,7 @@ import {
 	registerMarker,
 	unregisterMarker,
 	getMarker,
+	parseMarkers,
 	stripMarkers,
 	isKnownMarkerTool,
 	collectGuidance,
@@ -98,6 +99,31 @@ describe("插件动态注册 Marker 体系", () => {
 		expect(stripMarkers(incomplete, { stripTrailingIncomplete: true })).toBe("正文生成中");
 
 		unregisterMarker(markerName);
+	});
+
+	it("parseMarkers 与 stripMarkers 跳过 Markdown 行内代码与围栏代码块中的示例标记", () => {
+		const md = [
+			"内联示例：`[[action:suggest:...]]` 与 `[[conv:rename:...]]`",
+			"",
+			"```markdown",
+			"[[notify:info:代码块里的示例]]",
+			"[[action:suggest:代码块按钮]]",
+			"```",
+			"",
+			"真实生效的按钮 [[action:suggest:继续验证]]",
+		].join("\n");
+
+		const tokens = parseMarkers(md);
+		expect(tokens).toHaveLength(1);
+		expect(tokens[0]?.tool).toBe("action");
+		expect(tokens[0]?.op).toBe("suggest");
+		expect(tokens[0]?.args).toEqual(["继续验证"]);
+
+		const stripped = stripMarkers(md);
+		expect(stripped).toContain("`[[action:suggest:...]]` 与 `[[conv:rename:...]]`");
+		expect(stripped).toContain("[[notify:info:代码块里的示例]]");
+		expect(stripped).toContain("[[action:suggest:代码块按钮]]");
+		expect(stripped).not.toContain("[[action:suggest:继续验证]]");
 	});
 
 	it("MarkerService.listForUi 包含插件 label 与 pluginId", () => {

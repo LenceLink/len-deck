@@ -233,12 +233,8 @@ export class CodexAcpDriver extends AcpAgentDriver {
 	}
 
 	override setThinkingLevel(level: string): void {
-		const supported = this.getSupportedThinkingLevels();
-		this.thinkingLevel = supported.includes(level)
-			? level
-			: supported.includes("medium")
-				? "medium"
-				: supported[0] ?? level;
+		const valid = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+		this.thinkingLevel = valid.includes(level) ? level : "medium";
 		this.catalog.setThinkingLevel(this.thinkingLevel);
 	}
 

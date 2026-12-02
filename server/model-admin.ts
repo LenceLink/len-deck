@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createSerializedJsonWriter, type SerializedJsonWriter } from "./serialized-json-writer.js";
 import { stripJsonComments } from "./json-utils.js";
@@ -15,6 +15,9 @@ import { enrichBatch, type EnrichLang } from "./model-enrich.js";
 import { resolveModelReasoningSpec } from "./reasoning-registry.js";
 import { pick, type ServerLang } from "./i18n.js";
 import { ProviderOAuthFlowManager } from "./provider-oauth-flow.js";
+import { calculateSupportedThinkingLevels } from "./durable/durable-models.js";
+import { readModelsJson } from "./model-resolver.js";
+import { homedir } from "node:os";
 
 export interface ModelAdminHost {
 	agentDir: string;
@@ -350,6 +353,10 @@ const THINKING_LEVEL_META_KEYS = [
 	"reasoningLevels",
 	"supported_reasoning_levels",
 	"supportedReasoningLevels",
+	"reasoning_supported_efforts",
+	"reasoningSupportedEfforts",
+	"supported_efforts",
+	"supportedEfforts",
 	"thinking_levels",
 	"supported_thinking_levels",
 	"supportedThinkingLevels",
@@ -403,24 +410,36 @@ function collectLevelTokens(value: unknown, out: string[], depth = 0): void {
 
 export function buildThinkingLevelMapFromMeta(raw?: Record<string, unknown>): UiThinkingLevelMap | undefined {
 	const meta = raw ?? {};
+	const cannotDisable =
+		meta.can_disable_thinking === false ||
+		meta.canDisableThinking === false ||
+		meta.only_reasoning === true ||
+		meta.onlyReasoning === true;
 	const tokens: string[] = [];
 	for (const key of THINKING_LEVEL_META_KEYS) {
 		if (key in meta) collectLevelTokens(meta[key], tokens);
 	}
-	if (tokens.length === 0) return undefined;
+	if (tokens.length === 0) return cannotDisable ? { off: null } : undefined;
 
 	const advertised = new Map<ThinkingLevel, string>();
 	for (const token of tokens) {
 		const level = THINKING_LEVEL_ALIASES[normalizeLevelToken(token)];
 		if (level && !advertised.has(level)) advertised.set(level, token.trim());
 	}
-	if (![...advertised.keys()].some((level) => level !== "off")) return undefined;
+	if (![...advertised.keys()].some((level) => level !== "off")) {
+		return cannotDisable ? { off: null } : undefined;
+	}
 
 	const map: UiThinkingLevelMap = {};
 	for (const level of THINKING_LEVELS) {
 		if (level === "off") {
-			const offLiteral = advertised.get("off");
-			if (offLiteral) map.off = offLiteral;
+			if (cannotDisable) {
+				// 明确不可关闭思考或仅推理模型：禁用前端 off 选项。
+				map.off = null;
+			} else {
+				const offLiteral = advertised.get("off");
+				if (offLiteral) map.off = offLiteral;
+			}
 			continue;
 		}
 		map[level] = advertised.get(level) ?? null;
@@ -444,6 +463,92 @@ export function sanitizeThinkingLevelMap(value: unknown): UiThinkingLevelMap | u
 		else if (typeof raw === "string" && raw.trim()) out[level] = raw.trim();
 	}
 	return Object.keys(out).length > 0 ? out : undefined;
+}
+
+const catalogThinkingMapCache = new Map<
+	string,
+	{ mtimeMs: number; byPair: Map<string, { reasoning?: boolean; thinkingLevelMap?: Record<string, string | null> }>; byId: Map<string, { reasoning?: boolean; thinkingLevelMap?: Record<string, string | null> }> }
+>();
+
+function loadCatalogThinkingMaps(agentDir: string) {
+	const modelsFile = join(agentDir, "models.json");
+	let mtimeMs = 0;
+	try {
+		mtimeMs = statSync(modelsFile).mtimeMs;
+	} catch {
+		return null;
+	}
+	const cached = catalogThinkingMapCache.get(modelsFile);
+	if (cached && cached.mtimeMs === mtimeMs) return cached;
+	const byPair = new Map<string, { reasoning?: boolean; thinkingLevelMap?: Record<string, string | null> }>();
+	const byId = new Map<string, { reasoning?: boolean; thinkingLevelMap?: Record<string, string | null> }>();
+	try {
+		const doc = readModelsJson(modelsFile);
+		const providers = (doc.providers ?? {}) as Record<string, { models?: Array<Record<string, unknown>> }>;
+		for (const [pid, prov] of Object.entries(providers)) {
+			for (const entry of prov?.models ?? []) {
+				const id = typeof entry?.id === "string" ? entry.id.trim() : "";
+				const rawMap = entry?.thinkingLevelMap;
+				if (!id || !rawMap || typeof rawMap !== "object" || Array.isArray(rawMap)) continue;
+				const rec = {
+					reasoning: typeof entry.reasoning === "boolean" ? entry.reasoning : undefined,
+					thinkingLevelMap: rawMap as Record<string, string | null>,
+				};
+				byPair.set(`${pid}/${id}`, rec);
+				if (!byId.has(id)) byId.set(id, rec);
+			}
+		}
+	} catch {
+		// 忽略损坏的 models.json
+	}
+	const next = { mtimeMs, byPair, byId };
+	catalogThinkingMapCache.set(modelsFile, next);
+	return next;
+}
+
+/**
+ * 结合 models.json 中网关下发的 thinkingLevelMap 解析任意引擎当前模型的可用思考档位：
+ * - 若有下发 thinkingLevelMap，则按真实枚举过滤/开放；
+ * - 若无映射，则回退到引擎默认列表。
+ */
+export function resolveCatalogThinkingLevels(
+	modelId: string | undefined,
+	fallbackLevels: string[],
+	agentDir = join(homedir(), ".pi", "agent"),
+): string[] {
+	const raw = (modelId ?? "").trim();
+	if (!raw || raw === "default") return fallbackLevels;
+	const maps = loadCatalogThinkingMaps(agentDir);
+	if (!maps) return fallbackLevels;
+	const slash = raw.indexOf("/");
+	const rec =
+		(slash > 0 ? maps.byPair.get(raw) : undefined) ??
+		maps.byId.get(slash > 0 ? raw.slice(slash + 1) : raw);
+	if (!rec?.thinkingLevelMap) return fallbackLevels;
+	const resolved = calculateSupportedThinkingLevels({
+		reasoning: rec.reasoning,
+		thinkingLevelMap: rec.thinkingLevelMap,
+	});
+	return resolved.length > 0 ? resolved : fallbackLevels;
+}
+
+/**
+ * 将请求或当前的思考档位对齐到当前模型实际支持的枚举集合内：
+ * - 已在集合内则原样返回；
+ * - 否则优先向上对齐到最低不低于请求的可用档，无更高档则向下取最高可用档。
+ */
+export function clampThinkingLevelToAvailable(level: string, available: string[]): string {
+	if (available.length === 0 || available.includes(level)) return level;
+	const availSet = new Set(available);
+	const reqIdx = THINKING_LEVELS.indexOf(level as (typeof THINKING_LEVELS)[number]);
+	if (reqIdx === -1) return available[0];
+	for (let i = reqIdx + 1; i < THINKING_LEVELS.length; i++) {
+		if (availSet.has(THINKING_LEVELS[i])) return THINKING_LEVELS[i];
+	}
+	for (let i = reqIdx - 1; i >= 0; i--) {
+		if (availSet.has(THINKING_LEVELS[i])) return THINKING_LEVELS[i];
+	}
+	return available[0];
 }
 
 /** 解析上游 /v1/models 返回的倍率字段（如 "x0.29" / "x0.29 credits" / "0.29x" -> "0.29x"）。 */

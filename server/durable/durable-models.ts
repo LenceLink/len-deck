@@ -24,6 +24,7 @@ export interface DurableModelInfo {
 	provider: string;
 	vision?: boolean;
 	reasoning?: boolean;
+	credits?: string;
 }
 
 export async function listGlobalAvailableModels(cwd: string, agentDir?: string): Promise<DurableModelInfo[]> {
@@ -42,6 +43,7 @@ export async function listGlobalAvailableModels(cwd: string, agentDir?: string):
 					provider: cm.providerId,
 					vision: cm.vision ?? false,
 					reasoning: cm.reasoning ?? false,
+					...(cm.credits ? { credits: cm.credits } : {}),
 				});
 			}
 		}

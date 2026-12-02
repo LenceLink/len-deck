@@ -10,6 +10,10 @@ import {
 	sanitizeThinkingLevelMap,
 	type ModelAdminHost,
 } from "../../server/model-admin.js";
+import {
+	clampThinkingLevelToAvailable,
+	resolvePiAvailableThinkingLevels,
+} from "../../server/agent-service.js";
 import type { ServerMessage, UiModelConfigEntry, UiProviderConfig } from "../../server/protocol.js";
 
 describe("buildThinkingLevelMapFromMeta", () => {
@@ -82,6 +86,73 @@ describe("buildThinkingLevelMapFromMeta", () => {
 			xhigh: "extra-high",
 			max: null,
 		});
+	});
+
+	it("wb2api 的 reasoning_supported_efforts 与 can_disable_thinking=false / only_reasoning=true", () => {
+		expect(
+			buildThinkingLevelMapFromMeta({
+				reasoning_supported_efforts: ["high"],
+				can_disable_thinking: false,
+			}),
+		).toEqual({
+			off: null,
+			minimal: null,
+			low: null,
+			medium: null,
+			high: "high",
+			xhigh: null,
+			max: null,
+		});
+		expect(
+			buildThinkingLevelMapFromMeta({
+				supported_efforts: ["low", "medium", "high", "xhigh"],
+				only_reasoning: true,
+			}),
+		).toEqual({
+			off: null,
+			minimal: null,
+			low: "low",
+			medium: "medium",
+			high: "high",
+			xhigh: "xhigh",
+			max: null,
+		});
+		expect(buildThinkingLevelMapFromMeta({ can_disable_thinking: false })).toEqual({ off: null });
+	});
+});
+
+describe("Pi 引擎思考档位解析与对齐", () => {
+	it("有下发 thinkingLevelMap 时按映射过滤/开放；无下发时回退 SDK 默认", () => {
+		const sdkDefault = ["off", "minimal", "low", "medium", "high"];
+		expect(resolvePiAvailableThinkingLevels({ reasoning: true }, sdkDefault, undefined)).toEqual(sdkDefault);
+		expect(
+			resolvePiAvailableThinkingLevels({ reasoning: true }, sdkDefault, {
+				off: null,
+				minimal: null,
+				low: null,
+				medium: null,
+				high: "high",
+				xhigh: null,
+				max: null,
+			}),
+		).toEqual(["high"]);
+		expect(
+			resolvePiAvailableThinkingLevels({ reasoning: true }, sdkDefault, {
+				minimal: null,
+				low: "low",
+				medium: "medium",
+				high: "high",
+				xhigh: "xhigh",
+				max: "max",
+			}),
+		).toEqual(["off", "low", "medium", "high", "xhigh", "max"]);
+	});
+
+	it("clampThinkingLevelToAvailable 按最近可用档位对齐", () => {
+		expect(clampThinkingLevelToAvailable("medium", ["high"])).toBe("high");
+		expect(clampThinkingLevelToAvailable("off", ["low", "high"])).toBe("low");
+		expect(clampThinkingLevelToAvailable("max", ["low", "high"])).toBe("high");
+		expect(clampThinkingLevelToAvailable("high", ["off", "high"])).toBe("high");
 	});
 });
 

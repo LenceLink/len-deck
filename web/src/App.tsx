@@ -88,8 +88,8 @@ import {
 	removeMentionFromComposer,
 	focusComposer,
 } from "./composer-bridge";
-import { appendDraftAttachments } from "./composer-draft";
-import { useComposerSessionReset } from "./use-composer-session";
+import { appendDraftAttachments, advanceComposerSession } from "./composer-draft";
+import { appResourceUrl } from "./base-url";
 import { splitQuotedPrompt } from "../../server/text-quote.js";
 import {
 	syncPluginViews,
@@ -1616,6 +1616,8 @@ export function App() {
 	}, [pluginNotify]);
 	const prevStreamingMapRef = useRef<Map<string, boolean> | null>(null);
 	const prevActiveIdRef = useRef<string | null>(null);
+	const prevEngineRef = useRef<string | undefined>(chat.engine);
+	const awaitingEngineSnapshotRef = useRef<typeof chat.state | undefined>(undefined);
 	const latestMessagesRef = useRef(chat.state?.messages);
 	latestMessagesRef.current = chat.state?.messages;
 	const notifiedDialogIds = useRef<Set<number>>(new Set());
@@ -1655,6 +1657,24 @@ export function App() {
 
 	useEffect(() => {
 		const activeId = chat.state?.conversationId ?? null;
+		const currentEngine = chat.engine;
+		const engineChanged = Boolean(prevEngineRef.current && currentEngine && prevEngineRef.current !== currentEngine);
+		prevEngineRef.current = currentEngine;
+		if (engineChanged) {
+			// 切换引擎时 ready 先于新 snapshot 到达，暂存旧 state 引用，避免把旧引擎的流式状态写进新基准表
+			awaitingEngineSnapshotRef.current = chat.state;
+			prevStreamingMapRef.current = null;
+			prevActiveIdRef.current = null;
+			return;
+		}
+		if (awaitingEngineSnapshotRef.current !== undefined) {
+			if (chat.state === awaitingEngineSnapshotRef.current) {
+				return;
+			}
+			awaitingEngineSnapshotRef.current = undefined;
+			prevStreamingMapRef.current = null;
+			prevActiveIdRef.current = null;
+		}
 		const cues = diffStreamingCues(
 			prevStreamingMapRef.current,
 			activeId,
@@ -1730,6 +1750,7 @@ export function App() {
 			}
 		}
 	}, [
+		chat.engine,
 		chat.state?.conversationId,
 		activeSessionId,
 		chat.state?.isStreaming,
@@ -2227,12 +2248,101 @@ export function App() {
 
 	const [recallDrafts, setRecallDrafts] = useState<{ text: string; seq: number }[]>([]);
 	const recallSeqRef = useRef(0);
+	const restoreQueuedAttachments = useCallback((queuedAtts?: PromptAttachment[]): PendingAttachment[] => {
+		if (!Array.isArray(queuedAtts) || queuedAtts.length === 0) return [];
+		const out: PendingAttachment[] = [];
+		for (const att of queuedAtts) {
+			if (!att) continue;
+			const anyAtt = att as PromptAttachment & { imageUrl?: string; uploadPath?: string };
+			if (att.mode === "quote" && att.quote) {
+				out.push({ path: "", name: "", mode: "quote", quote: att.quote, key: randomUuid() });
+				continue;
+			}
+			if (att.imageData) {
+				out.push({
+					path: att.path || "",
+					name: att.name || "image.png",
+					imageData: att.imageData,
+					mimeType: att.mimeType,
+					size: att.size,
+					key: randomUuid(),
+				});
+				continue;
+			}
+			if (att.fileData) {
+				out.push({
+					path: att.path || "",
+					name: att.name || "file",
+					fileData: att.fileData,
+					mimeType: att.mimeType,
+					size: att.size,
+					key: randomUuid(),
+				});
+				continue;
+			}
+			if (anyAtt.imageUrl) {
+				// 异步拉取落盘图片转回 base64 缩略图，避免队列撤回后丢图
+				const key = randomUuid();
+				const imgName = att.name || "image.png";
+				const imgMime = att.mimeType;
+				void fetch(appResourceUrl(anyAtt.imageUrl))
+					.then((res) => (res.ok ? res.blob() : null))
+					.then((blob) => {
+						if (!blob) return;
+						const reader = new FileReader();
+						reader.onload = () => {
+							const dataUrl = String(reader.result || "");
+							const idx = dataUrl.indexOf(",");
+							if (idx < 0) return;
+							setAttachments((prev) =>
+								appendDraftAttachments(prev, [
+									{
+										path: "",
+										name: imgName,
+										imageData: dataUrl.slice(idx + 1),
+										mimeType: blob.type || imgMime,
+										size: blob.size,
+										key,
+									},
+								]),
+							);
+						};
+						reader.readAsDataURL(blob);
+					})
+					.catch(() => {});
+				continue;
+			}
+			if (att.path || anyAtt.uploadPath) {
+				out.push({
+					path: att.path || anyAtt.uploadPath || "",
+					name: att.name || (att.path || anyAtt.uploadPath || "").split("/").pop() || "file",
+					mode: att.mode,
+					lines: att.lines,
+					terminalId: att.terminalId,
+					conversationId: att.conversationId,
+					sessionPath: att.sessionPath,
+					key: randomUuid(),
+				});
+			}
+		}
+		return out;
+	}, []);
 	const onRecallQueued = useCallback(
-		(kind: "steer" | "followUp", text: string, index: number, id?: string) => {
+		(
+			kind: "steer" | "followUp",
+			text: string,
+			index: number,
+			id?: string,
+			queuedAttachments?: PromptAttachment[],
+		) => {
 			send({ type: "queue_remove", kind, text, index, id });
 			recallSeqRef.current += 1;
 			const parsed = splitQuotedPrompt(text);
 			const item = { text: parsed.text, seq: recallSeqRef.current };
+			const structuredRestored = restoreQueuedAttachments(queuedAttachments);
+			if (structuredRestored.length) {
+				setAttachments((prev) => appendDraftAttachments(prev, structuredRestored));
+			}
 			if (parsed.quotes.length)
 				setAttachments((prev) =>
 					appendDraftAttachments(
@@ -2264,11 +2374,23 @@ export function App() {
 			}
 			setRecallDrafts((prev) => [...prev.slice(-9), item]);
 		},
-		[send],
+		[send, restoreQueuedAttachments],
 	);
 
 	const openManageModels = useCallback(() => setManageModelsOpen(true), []);
-	const clearAttachments = useCallback(() => setAttachments([]), []);
+	const draftAttachmentsBySessionRef = useRef<Map<string, PendingAttachment[]>>(new Map());
+	const currentAttachSessionId = chat.state?.sessionId ?? "";
+	const prevAttachSessionRef = useRef("");
+	useEffect(() => {
+		if (currentAttachSessionId) {
+			if (attachments.length > 0) draftAttachmentsBySessionRef.current.set(currentAttachSessionId, attachments);
+			else draftAttachmentsBySessionRef.current.delete(currentAttachSessionId);
+		}
+	}, [attachments, currentAttachSessionId]);
+	const clearAttachments = useCallback(() => {
+		if (currentAttachSessionId) draftAttachmentsBySessionRef.current.delete(currentAttachSessionId);
+		setAttachments([]);
+	}, [currentAttachSessionId]);
 	const [userPromptNonce, setUserPromptNonce] = useState(0);
 	const handleSent = useCallback(() => {
 		clearAttachments();
@@ -2280,7 +2402,14 @@ export function App() {
 		const allQueued = [...queuedSteer, ...queuedFollow];
 		for (const q of allQueued) {
 			recallSeqRef.current += 1;
-			const parsed = splitQuotedPrompt(q);
+			const qObj = typeof q === "string" ? null : (q as { text: string; attachments?: PromptAttachment[] });
+			const qText = qObj ? qObj.text : (q as string);
+			const qAtts = qObj ? qObj.attachments : undefined;
+			const structuredRestored = restoreQueuedAttachments(qAtts);
+			if (structuredRestored.length) {
+				setAttachments((prev) => appendDraftAttachments(prev, structuredRestored));
+			}
+			const parsed = splitQuotedPrompt(qText);
 			if (parsed.quotes?.length) {
 				setAttachments((prev) =>
 					appendDraftAttachments(
@@ -2312,8 +2441,16 @@ export function App() {
 			setRecallDrafts((prev) => [...prev.slice(-9), { text: parsed.text, seq: recallSeqRef.current }]);
 		}
 		send({ type: "abort" });
-	}, [chat.state?.queue?.steering, chat.state?.queue?.followUp, send]);
-	useComposerSessionReset(chat.state?.sessionId ?? "", clearAttachments);
+	}, [chat.state?.queue?.steering, chat.state?.queue?.followUp, send, restoreQueuedAttachments]);
+	useEffect(() => {
+		const step = advanceComposerSession(prevAttachSessionRef.current, currentAttachSessionId);
+		prevAttachSessionRef.current = step.key;
+		if (step.clear) {
+			setAttachments(
+				currentAttachSessionId ? (draftAttachmentsBySessionRef.current.get(currentAttachSessionId) ?? []) : [],
+			);
+		}
+	}, [currentAttachSessionId]);
 	const removeAttachmentCb = useCallback(removeAttachment, []);
 	const annotateImageCb = useCallback(async (target: PendingAttachment, dataUrl: string) => {
 		if (!dataUrl.startsWith("data:image/png;base64,")) throw new Error("Invalid annotated image");

@@ -143,7 +143,7 @@ describe("UniversalSession PlanBoard 生命周期与自动清理", () => {
 						{ title: "步骤二", status: "in_progress" },
 					],
 				});
-				sink.onToolEnd?.("call-1", "update_steps", "OK", false);
+				sink.onToolEnd?.("call-1", { output: "OK" });
 				sink.onTextDelta?.("第一轮结束，尚未标完第二步");
 			} else {
 				sink.onTextDelta?.("第二轮直接回答新问题，未再调用 update_steps");

@@ -78,6 +78,8 @@ export interface MultiEngineBrokerOptions {
 	onEngineChanged: (engine: EngineId) => void;
 	onAfterActiveAttach?: (engine: EngineId, cs: DispatchSession) => void;
 	sessionIndex?: UnifiedSessionIndex;
+	/** 返回用户隐藏的引擎列表，后台预挂载阶段将跳过这些引擎 */
+	getHiddenEngines?: () => ReadonlySet<string> | readonly string[];
 }
 
 /**
@@ -139,15 +141,20 @@ export class MultiEngineBroker {
 		await new Promise<void>((r) => setTimeout(r, 0));
 		if (this.disposed) return;
 		const activeCwd = this.getActiveSession()?.cwd;
-		const others = this.options.allEngines.filter((e) => {
-			if (e === this.activeEngine) return false;
-			// agy 与 agy-acp 共用同一会话目录；仅按当前活动分支挂载，避免后台重复扫描同一份历史与对话
-			if (this.activeEngine === "agy-acp" && e === "agy") return false;
-			if (this.activeEngine !== "agy-acp" && e === "agy-acp") return false;
-			// agy-quick 为极简独立模式，仅切换时按需挂载
-			if (e === "agy-quick") return false;
-			return true;
-		});
+		const rawHidden = this.options.getHiddenEngines?.();
+		const hiddenSet = rawHidden instanceof Set ? rawHidden : new Set(rawHidden ?? []);
+		const others = this.options.allEngines
+			.filter((e) => {
+				if (e === this.activeEngine) return false;
+				// 跳过用户已隐藏的引擎，避免后台无谓探测与预挂载占用内存；切回时仍可按需挂载
+				if (hiddenSet.has(e)) return false;
+				// agy 与 agy-acp 共用同一会话目录；仅按当前活动分支挂载，避免后台重复扫描同一份历史与对话
+				if (this.activeEngine === "agy-acp" && e === "agy") return false;
+				if (this.activeEngine !== "agy-acp" && e === "agy-acp") return false;
+				return true;
+			})
+			// agy-quick 独立路径但非编码主路径，放队列末尾预挂载，优先保证主力引擎即时热切换
+			.sort((a, b) => (a === "agy-quick" ? 1 : b === "agy-quick" ? -1 : 0));
 		const mountOne = async (engine: EngineId): Promise<void> => {
 			if (this.disposed || this.attached.has(engine)) return;
 			try {
@@ -175,7 +182,7 @@ export class MultiEngineBroker {
 				}
 			} catch {}
 		};
-		const BG_CONCURRENCY = 2;
+		const BG_CONCURRENCY = 4;
 		for (let i = 0; i < others.length; i += BG_CONCURRENCY) {
 			if (this.disposed) return;
 			await Promise.all(others.slice(i, i + BG_CONCURRENCY).map(mountOne));
@@ -489,6 +496,7 @@ export class MultiEngineBroker {
 			if (wasCliOverlay) {
 				this.needsFullSnapshot.add(targetEngine);
 				if (!opts?.skipSnapshot) {
+					this.syncForegroundUnread(targetEngine);
 					this.options.onAfterActiveAttach?.(targetEngine, cs);
 				}
 				this.emitMergedConversations();
@@ -536,6 +544,8 @@ export class MultiEngineBroker {
 		}
 		this.options.send(this.options.buildReady(targetEngine));
 		if (!opts?.skipSnapshot) {
+			// 切引擎默认切到目标引擎的 activeId 会话：以前台身份重新同步一次已读状态，清除其未读红点
+			this.syncForegroundUnread(targetEngine);
 			this.options.onAfterActiveAttach?.(targetEngine, cs);
 		} else {
 			cs.pushSettings?.();
@@ -544,6 +554,18 @@ export class MultiEngineBroker {
 		}
 		this.emitMergedConversations();
 		return cs;
+	}
+
+	private syncForegroundUnread(engine: EngineId): void {
+		const stored = this.conversationsByEngine.get(engine);
+		if (!stored) return;
+		this.options.sessionIndex?.syncEngineConversations(
+			engine,
+			stored.conversations,
+			stored.activeId,
+			true,
+			this.options.clientId,
+		);
 	}
 
 	resolveSessionEngine(path: string, sessionId?: string, explicit?: unknown): EngineId | undefined {

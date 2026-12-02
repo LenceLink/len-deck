@@ -17,7 +17,9 @@ export function installRawFetchGuard(): void {
 	currentFetch = globalThis.fetch;
 
 	Object.defineProperty(globalThis, "fetch", {
-		configurable: true,
+		// 生产运行时锁定 configurable: false，防止第三方拦截器（如 bili fetch-chain）
+		// 通过 Object.defineProperty 覆盖掉本模块的 getter/setter；单测环境下保留可配以兼容 vi.spyOn。
+		configurable: Boolean(process.env.VITEST),
 		enumerable: true,
 		get() {
 			return bypassFetchStore.getStore() ? originalFetch : currentFetch;

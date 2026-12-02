@@ -49,7 +49,11 @@ import { TERMINAL_TOOL_NAMES } from "../tool-manager.js";
 import { unattendedApprovalTimeoutMs } from "../tool-approval.js";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { BgServerTracker } from "../bg-servers.js";
-import { ModelAdminService } from "../model-admin.js";
+import {
+	ModelAdminService,
+	resolveCatalogThinkingLevels,
+	clampThinkingLevelToAvailable,
+} from "../model-admin.js";
 import { WebUIContext } from "../webui-context.js";
 import type { BaseAgentDriver, AgentEventSink, AgentTurnMeta } from "./driver-base.js";
 import {
@@ -707,11 +711,9 @@ export class UniversalSession implements DispatchSession {
 			this.thinkingLevel = rememberedThinking;
 		}
 
-		if (typeof this.driver.getSupportedThinkingLevels === "function") {
-			const supported = this.driver.getSupportedThinkingLevels(this.currentModel);
-			if (supported.length > 0 && !supported.includes(this.thinkingLevel)) {
-				this.thinkingLevel = clampThinkingLevelToSupported(supported, this.thinkingLevel);
-			}
+		const supported = this.getAvailableThinkingLevels(this.currentModel);
+		if (supported.length > 0 && !supported.includes(this.thinkingLevel)) {
+			this.thinkingLevel = clampThinkingLevelToAvailable(this.thinkingLevel, supported);
 		}
 
 		if (typeof this.driver.setThinkingLevel === "function") {
@@ -1334,10 +1336,7 @@ export class UniversalSession implements DispatchSession {
 				vision: curModel.vision,
 			},
 			thinkingLevel: this.thinkingLevel,
-			availableThinkingLevels:
-				typeof this.driver.getSupportedThinkingLevels === "function"
-					? this.driver.getSupportedThinkingLevels(this.currentModel)
-					: ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
+			availableThinkingLevels: this.getAvailableThinkingLevels(this.currentModel),
 			queue: peerLive
 				? peerLive.queue
 				: (() => {
@@ -1649,19 +1648,22 @@ export class UniversalSession implements DispatchSession {
 			}
 		}
 
-		if (this.switchingProject || this.disposed || this.abortPromise || generation !== this.projectGeneration) return;
-		if (this.activeConv !== targetConv) return;
-		if (this.pendingModelRestoreConvId === targetConv.id) {
-			this.pendingModelRestoreConvId = null;
-			await this.restoreConversationModel(targetConv);
-			if (
-				this.switchingProject ||
-				this.disposed ||
-				this.abortPromise ||
-				generation !== this.projectGeneration ||
-				this.activeConv !== targetConv
-			) {
-				return;
+		if (this.disposed) return;
+		if (!isBgStart) {
+			if (this.switchingProject || this.abortPromise || generation !== this.projectGeneration) return;
+			if (this.activeConv !== targetConv) return;
+			if (this.pendingModelRestoreConvId === targetConv.id) {
+				this.pendingModelRestoreConvId = null;
+				await this.restoreConversationModel(targetConv);
+				if (
+					this.switchingProject ||
+					this.disposed ||
+					this.abortPromise ||
+					generation !== this.projectGeneration ||
+					this.activeConv !== targetConv
+				) {
+					return;
+				}
 			}
 		}
 		if (this.pendingResumeConvId === targetConv.id) {
@@ -1672,12 +1674,12 @@ export class UniversalSession implements DispatchSession {
 			targetConv.driverSessionId &&
 			!targetConv.isEphemeral
 		) {
-			this.syncAgyWakeupForConv(targetConv, this.cwd);
+			this.syncAgyWakeupForConv(targetConv, effectiveCwd);
 		}
 		// 真的发消息才算「项目最近对话」：左栏项目排序只认这个，浏览/切换不刷新
-		if (typeof this.stateStore?.remember === "function") this.stateStore.remember(this.clientId, this.cwd);
-		void this.pushProjects().catch(() => {});
 		if (!isBgStart) {
+			if (typeof this.stateStore?.remember === "function") this.stateStore.remember(this.clientId, this.cwd);
+			void this.pushProjects().catch(() => {});
 			this.isStreaming = true;
 		}
 		const conv = targetConv;
@@ -1685,10 +1687,11 @@ export class UniversalSession implements DispatchSession {
 		startTurnTiming(conv, Date.now(), true);
 		const turnDriver = isBgStart ? this.driverFactory!(effectiveCwd) : this.driver;
 		const turnCwdKey = normalizePathKey(effectiveCwd);
+		const turnModel = isBgStart && conv.lastModel ? conv.lastModel : this.currentModel;
 		const turn = {
 			conv,
 			cwd: effectiveCwd,
-			model: this.currentModel,
+			model: turnModel,
 			driver: turnDriver,
 			driverSessionId: conv.driverSessionId ?? null,
 			contextWindow: this.resolveCurrentModelContextWindow(),
@@ -1726,7 +1729,7 @@ export class UniversalSession implements DispatchSession {
 			const effectiveAttachments = materializeUploads([...(attachments ?? []), ...scanResult.detectedAttachments], {
 				clientId: this.clientId,
 				dataDir: this.dataDir,
-				maxInlineImageBytes: this.driver.maxInlineImageBytes,
+				maxInlineImageBytes: turnDriver.maxInlineImageBytes,
 			});
 			const finalPrompt = formatPromptWithSkills(text, scanResult.detectedSkills);
 
@@ -1737,13 +1740,13 @@ export class UniversalSession implements DispatchSession {
 				const cleanTitle = trimmed.length > 30 ? `${trimmed.slice(0, 30)}…` : trimmed;
 				conv.title = cleanTitle;
 				if (this.stateStore) {
-					this.stateStore.saveSessionTitle(this.cwd, conv.id, cleanTitle);
+					this.stateStore.saveSessionTitle(turn.cwd, conv.id, cleanTitle);
 				}
 				if (this.unpersistedConvIds.delete(conv.id)) {
 					becamePersisted = true;
 				}
 				if (!conv.isEphemeral) {
-					await this.store.saveConversation(this.cwd, conv);
+					await this.store.saveConversation(turn.cwd, conv);
 				}
 				void this.refreshSessions();
 			}
@@ -1769,7 +1772,7 @@ export class UniversalSession implements DispatchSession {
 			turn.userPreview = text.trim().replace(/\s+/g, " ").slice(0, 80);
 
 			if (effectiveAttachments.length > 0) {
-				const attCards = createAttachmentUiMessages(effectiveAttachments, now, this.cwd);
+				const attCards = createAttachmentUiMessages(effectiveAttachments, now, turn.cwd);
 				for (const card of attCards) {
 					conv.messages.push(card);
 				}
@@ -1779,7 +1782,7 @@ export class UniversalSession implements DispatchSession {
 			conv.updatedAt = now;
 			const newlyStarted = this.unpersistedConvIds.delete(conv.id) || becamePersisted;
 			if (!conv.isEphemeral) {
-				await this.store.saveConversation(this.cwd, conv);
+				await this.store.saveConversation(turn.cwd, conv);
 			}
 			if (newlyStarted) {
 				this.rememberEngineSession(conv);
@@ -1807,7 +1810,7 @@ export class UniversalSession implements DispatchSession {
 				this.pendingToolResults = turn.pendingToolResults;
 				this.flushSnapshot();
 			}
-			this.notifyPeerViewers?.(this.cwd, conv.id, { conv, refreshSessions: true });
+			this.notifyPeerViewers?.(turn.cwd, conv.id, { conv, refreshSessions: true });
 
 			if (conv.driverSessionId) {
 				await turnDriver.resumeSession(conv.driverSessionId);
@@ -1963,7 +1966,7 @@ export class UniversalSession implements DispatchSession {
 							.filter((s) => s.title.length > 0);
 						this.applyPlanStepsToBoard(conv.id, turn, steps);
 					}
-					this.markFirstToken(turn, conv, Date.now());
+					this.markFirstToken(turn, conv, Date.now(), false);
 					this.pauseStreamGenTiming(turn, conv);
 					const usageUpdated = this.refreshLiveRequestUsage(turn, conv, true);
 					if (!usageUpdated && (turnDriver.id === "agy" || turnDriver.id === "agy-acp")) {
@@ -2384,6 +2387,7 @@ export class UniversalSession implements DispatchSession {
 		turn: NonNullable<UniversalSession["turn"]>,
 		conv: UniversalConversation,
 		nowTs: number,
+		flush = true,
 	): void {
 		if (!turn || turn.firstTokenAt) return;
 		turn.firstTokenAt = nowTs;
@@ -2394,6 +2398,14 @@ export class UniversalSession implements DispatchSession {
 			conv.turnTiming.firstTokenAt = nowTs;
 			if (typeof conv.turnTiming.startedAt === "number") {
 				conv.turnTiming.ttftMs = Math.max(0, nowTs - conv.turnTiming.startedAt);
+			}
+			// 仅在首次锁定 TTFT 时推一次状态快照，让前端无需等到整块结束或工具调用即可立即展示 TTFT
+			if (flush) {
+				if (this.turn === turn && this.activeConvId === conv.id) {
+					this.flushSnapshot();
+				} else {
+					this.notifyPeerViewers?.(turn.cwd, conv.id);
+				}
 			}
 		}
 	}
@@ -3177,33 +3189,33 @@ export class UniversalSession implements DispatchSession {
 			try {
 				void turnDriver.dispose();
 			} catch {}
-			return;
-		}
-		if (isAgyEngine && conv.driverSessionId && !conv.isEphemeral && !this.disposed) {
-			this.watchAgyTranscript(conv, turn.cwd);
-			const postTimer = setTimeout(() => this.syncAgyWakeupForConv(conv, turn.cwd), 300);
-			postTimer.unref?.();
-		}
-		if (finalText && finalText.includes("[[")) {
-			this.markerOrigins.set(conv.id, turn);
-			void this.markerSvc.handleAssistantText(conv.id, finalText);
-		}
-		// 若流式期间用户曾切走并在浏览其他会话，后台完成后静默把底层 driver/model 同步到当前查看会话
-		if (this.activeConvId && this.activeConvId !== conv.id && !this.disposed) {
-			const viewed = this.activeConv;
-			if (this.pendingResumeConvId === viewed.id) {
-				this.pendingResumeConvId = null;
-				if (viewed.driverSessionId) {
-					void this.driver.resumeSession(viewed.driverSessionId).catch(() => {});
-					if (isAgyEngine && !viewed.isEphemeral) {
-						this.syncAgyWakeupForConv(viewed, this.cwd);
-						this.watchAgyTranscript(viewed, this.cwd);
+		} else {
+			if (isAgyEngine && conv.driverSessionId && !conv.isEphemeral && !this.disposed) {
+				this.watchAgyTranscript(conv, turn.cwd);
+				const postTimer = setTimeout(() => this.syncAgyWakeupForConv(conv, turn.cwd), 300);
+				postTimer.unref?.();
+			}
+			if (finalText && finalText.includes("[[")) {
+				this.markerOrigins.set(conv.id, turn);
+				void this.markerSvc.handleAssistantText(conv.id, finalText);
+			}
+			// 若流式期间用户曾切走并在浏览其他会话，后台完成后静默把底层 driver/model 同步到当前查看会话
+			if (this.activeConvId && this.activeConvId !== conv.id && !this.disposed) {
+				const viewed = this.activeConv;
+				if (this.pendingResumeConvId === viewed.id) {
+					this.pendingResumeConvId = null;
+					if (viewed.driverSessionId) {
+						void this.driver.resumeSession(viewed.driverSessionId).catch(() => {});
+						if (isAgyEngine && !viewed.isEphemeral) {
+							this.syncAgyWakeupForConv(viewed, this.cwd);
+							this.watchAgyTranscript(viewed, this.cwd);
+						}
 					}
 				}
-			}
-			if (this.pendingModelRestoreConvId === viewed.id) {
-				this.pendingModelRestoreConvId = null;
-				void this.restoreConversationModel(viewed, { flushAfter: true }).catch(() => {});
+				if (this.pendingModelRestoreConvId === viewed.id) {
+					this.pendingModelRestoreConvId = null;
+					void this.restoreConversationModel(viewed, { flushAfter: true }).catch(() => {});
+				}
 			}
 		}
 		if (pendingUncommittedSteers.length > 0 && !this.disposed) {
@@ -3212,9 +3224,17 @@ export class UniversalSession implements DispatchSession {
 			);
 			this.unshiftFollowUpQueue(conv.id, converted);
 		}
-		this.flushSnapshot();
-		void this.refreshSessions();
-		this.notifyPeerViewers?.(turn.cwd, conv.id, { conv, refreshSessions: true });
+		if (isFg) {
+			this.flushSnapshot();
+			void this.refreshSessions();
+			this.notifyPeerViewers?.(turn.cwd, conv.id, { conv, refreshSessions: true });
+		} else if (pendingUncommittedSteers.length > 0 && !this.disposed) {
+			if (this.activeConvId === conv.id && normalizePathKey(turn.cwd) === normalizePathKey(this.cwd)) {
+				this.flushSnapshot();
+			}
+			void this.refreshSessions();
+			this.notifyPeerViewers?.(turn.cwd, conv.id, { conv, refreshSessions: true });
+		}
 
 		if (!this.disposed) {
 			const next = this.shiftFollowUpQueue(conv.id);
@@ -4350,13 +4370,11 @@ export class UniversalSession implements DispatchSession {
 			if (this.driver.setModel) {
 				await this.driver.setModel(targetModel).catch(() => {});
 			}
-			if (typeof this.driver.getSupportedThinkingLevels === "function") {
-				const supported = this.driver.getSupportedThinkingLevels(targetModel);
-				if (supported.length > 0 && !supported.includes(this.thinkingLevel)) {
-					this.thinkingLevel = supported[0];
-					if (typeof this.driver.setThinkingLevel === "function") {
-						this.driver.setThinkingLevel(this.thinkingLevel);
-					}
+			const supported = this.getAvailableThinkingLevels(targetModel);
+			if (supported.length > 0 && !supported.includes(this.thinkingLevel)) {
+				this.thinkingLevel = clampThinkingLevelToAvailable(this.thinkingLevel, supported);
+				if (typeof this.driver.setThinkingLevel === "function") {
+					this.driver.setThinkingLevel(this.thinkingLevel);
 				}
 			}
 			if (opts?.flushAfter && !this.switchingProject && !this.disposed && this.activeConvId === conv.id) {
@@ -5350,6 +5368,8 @@ export class UniversalSession implements DispatchSession {
 		const conv = this.activeConvId ? this.conversations.get(this.activeConvId) : undefined;
 		const sid = conv?.driverSessionId || this.turn?.driverSessionId;
 		const now = Date.now();
+		// 无日志更新的静默兜底清理阈值（10 分钟），避免远程同步/编译等长静默任务被 60 秒误删
+		const AGY_BG_STALE_MS = 10 * 60_000;
 		const doneRe =
 			/Task id \\?"([^"\\]+)\\?"\s+(?:finished|was cancel(?:l)?ed|cancel(?:l)?ed|failed|timed out|terminated|stopped|exited)|Task \\?"([^"\\]+)\\?"\s+(?:cancel(?:l)?ed|killed|stopped|terminated|finished)/gi;
 		const transcriptBase = join(homedir(), ".gemini", "antigravity-cli", "brain");
@@ -5405,7 +5425,7 @@ export class UniversalSession implements DispatchSession {
 				if (!originStreaming) {
 					const probePath = item.logPath && existsSync(item.logPath) ? item.logPath : otherTranscript;
 					try {
-						if (now - statSync(probePath).mtimeMs > 60_000) isDone = true;
+						if (now - statSync(probePath).mtimeMs > AGY_BG_STALE_MS) isDone = true;
 					} catch {
 						isDone = true;
 					}
@@ -5444,14 +5464,15 @@ export class UniversalSession implements DispatchSession {
 								lastRunCmd = null;
 							}
 						}
-						// 跳过模型回复和用户输入，避免把对话中提到的日志片段/示例文案误识别为后台任务
-						if (line.includes('"type":"PLANNER_RESPONSE"') || line.includes('"type":"USER_INPUT"')) continue;
-						// 服务重启时所有后台任务都会被统一终止，清空此前未配对终态的历史任务
-						if (line.includes("stopped due to server restart")) {
+						// 跳过模型回复，避免把对话中提到的日志片段/示例文案误识别为后台任务
+						if (line.includes('"type":"PLANNER_RESPONSE"')) continue;
+						// 服务重启时所有后台任务都会被统一终止（系统通知以 USER_INPUT 写入 transcript），需在跳过 USER_INPUT 前清理历史任务
+						if (line.includes("All your subagents and background tasks have been stopped due to server restart")) {
 							for (const tid of started.keys()) finished.add(tid);
 							started.clear();
 							continue;
 						}
+						if (line.includes('"type":"USER_INPUT"')) continue;
 						// 匹配所有终态：finished / was canceled / cancelled / failed / killed / terminated 等
 						doneRe.lastIndex = 0;
 						let fm: RegExpExecArray | null;
@@ -5487,13 +5508,19 @@ export class UniversalSession implements DispatchSession {
 						this.agyBgTasks.delete(fid);
 					}
 					for (const [tid, item] of started) {
-						// 非流式运行中的历史会话：若任务日志不存在或超过 60 秒无更新，视为已结束，不上报幽灵任务
+						// 非流式运行中的历史会话：若任务日志不存在或超过 10 分钟无更新，视为已结束，同步清理内存态与返回列表
 						if (!isActiveConvStreaming) {
 							const probePath = item.logPath && existsSync(item.logPath) ? item.logPath : transcriptPath;
 							try {
 								const mtime = statSync(probePath).mtimeMs;
-								if (now - mtime > 60_000) continue;
+								if (now - mtime > AGY_BG_STALE_MS) {
+									merged.delete(tid);
+									this.agyBgTasks.delete(tid);
+									continue;
+								}
 							} catch {
+								merged.delete(tid);
+								this.agyBgTasks.delete(tid);
 								continue;
 							}
 						}
@@ -5717,13 +5744,23 @@ export class UniversalSession implements DispatchSession {
 		this.flushSnapshot();
 	}
 
+	private getAvailableThinkingLevels(modelId = this.currentModel): string[] {
+		const driverSupported =
+			typeof this.driver.getSupportedThinkingLevels === "function"
+				? this.driver.getSupportedThinkingLevels(modelId)
+				: ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+		return resolveCatalogThinkingLevels(modelId, driverSupported, this.agentDir);
+	}
+
 	setThinking(level: string): void {
-		this.thinkingLevel = level;
+		const supported = this.getAvailableThinkingLevels(this.currentModel);
+		const next = supported.length > 0 ? clampThinkingLevelToAvailable(level, supported) : level;
+		this.thinkingLevel = next;
 		if (typeof this.driver.setThinkingLevel === "function") {
-			this.driver.setThinkingLevel(level);
+			this.driver.setThinkingLevel(next);
 		}
 		if (this.currentModel) {
-			saveModelThinkingLevelToSettings(this.currentModel, level, this.agentDir);
+			saveModelThinkingLevelToSettings(this.currentModel, next, this.agentDir);
 		}
 		this.flushSnapshot();
 	}

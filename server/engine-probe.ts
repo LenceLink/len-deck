@@ -265,54 +265,70 @@ export async function probeDurable(force = false): Promise<EngineStatus> {
 	return { id: "durable", installed: false, packageName: pkgName };
 }
 
+const inFlightProbes = new Map<string, Promise<EngineStatus>>();
+
 export async function probeEngine(id: string, force = false): Promise<EngineStatus> {
 	const entry = engineRegistry.get(id);
 	if (!force && entry && entry.probedAt > 0 && Date.now() - entry.probedAt < CACHE_TTL_MS) {
 		return toPublicStatus(entry);
 	}
-	let result: EngineStatus;
-	if (id === "pi") {
-		result = probePi();
-	} else if (id === "dsh") {
-		result = await probeDsh(force);
-	} else if (id === "claude") {
-		result = await probeClaude(force);
-	} else if (id === "codex") {
-		const probe = await probeCodex();
-		result = {
-			id: "codex",
-			installed: probe.available,
-			version: probe.version,
-			packageName: ENGINE_PACKAGES.codex.packageName,
+	const inflightKey = `${id}:${force ? 1 : 0}`;
+	const existingFlight = inFlightProbes.get(inflightKey);
+	if (existingFlight) return existingFlight;
+	const task = (async (): Promise<EngineStatus> => {
+		let result: EngineStatus;
+		if (id === "pi") {
+			result = probePi();
+		} else if (id === "dsh") {
+			result = await probeDsh(force);
+		} else if (id === "claude") {
+			result = await probeClaude(force);
+		} else if (id === "codex") {
+			const probe = await probeCodex();
+			result = {
+				id: "codex",
+				installed: probe.available,
+				version: probe.version,
+				packageName: ENGINE_PACKAGES.codex.packageName,
+			};
+		} else if (id === "durable") {
+			result = await probeDurable(force);
+		} else if (id === "agy" || id === "agy-acp" || id === "agy-quick") {
+			const probe = await probeAgy();
+			result = {
+				id,
+				installed: probe.installed,
+				version: probe.version,
+			};
+		} else if (id === "codebuddy-acp") {
+			const probe = await probeCodebuddyAcp();
+			result = {
+				id,
+				installed: probe.available,
+				version: probe.version,
+			};
+		} else {
+			result = { id: id as any, installed: false };
+		}
+		await enrichWithUpdateInfo(result, force);
+		const prevEntry = engineRegistry.get(id);
+		const updatedEntry: EngineEntry = {
+			status: result,
+			probedAt: Date.now(),
+			updating: prevEntry?.updating ?? false,
+			uninstalling: prevEntry?.uninstalling ?? false,
 		};
-	} else if (id === "durable") {
-		result = await probeDurable(force);
-	} else if (id === "agy" || id === "agy-acp" || id === "agy-quick") {
-		const probe = await probeAgy();
-		result = {
-			id,
-			installed: probe.installed,
-			version: probe.version,
-		};
-	} else if (id === "codebuddy-acp") {
-		const probe = await probeCodebuddyAcp();
-		result = {
-			id,
-			installed: probe.available,
-			version: probe.version,
-		};
-	} else {
-		result = { id: id as any, installed: false };
+		engineRegistry.set(id, updatedEntry);
+		return toPublicStatus(updatedEntry);
+	})();
+	inFlightProbes.set(inflightKey, task);
+	try {
+		return await task;
+	} finally {
+		if (inFlightProbes.get(inflightKey) === task) {
+			inFlightProbes.delete(inflightKey);
+		}
 	}
-	await enrichWithUpdateInfo(result, force);
-	const updatedEntry: EngineEntry = {
-		status: result,
-		probedAt: Date.now(),
-		updating: entry?.updating ?? false,
-		uninstalling: entry?.uninstalling ?? false,
-	};
-	engineRegistry.set(id, updatedEntry);
-	return toPublicStatus(updatedEntry);
 }
 
 export async function probeAllEngines(force = false): Promise<EngineStatus[]> {

@@ -203,6 +203,16 @@ export class AcpConnection {
 		await this.request("session/cancel", { sessionId }, 2000).catch(() => undefined);
 	}
 
+	isAlive(): boolean {
+		return (
+			!this.closed &&
+			this.child.exitCode == null &&
+			!this.child.killed &&
+			!this.child.stdin.destroyed &&
+			!this.child.stdin.writableEnded
+		);
+	}
+
 	async stop(): Promise<void> {
 		if (!this.closed) {
 			try {

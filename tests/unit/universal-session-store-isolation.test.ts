@@ -99,6 +99,7 @@ describe("UniversalSessionStore agy 族引擎会话隔离", () => {
 			sessionId: "uconv-quick-only",
 			cwd,
 			name: "仅 Quick",
+			firstMessage: "仅 Quick",
 			modified: now,
 			messageCount: 1,
 		};

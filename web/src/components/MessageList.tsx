@@ -90,7 +90,13 @@ function QueuedMessage({
 	committed?: boolean;
 	attachments?: PromptAttachment[];
 	onRemoveQueued?: (kind: "steer" | "followUp", text: string, index: number, id?: string) => void;
-	onRecallQueued?: (kind: "steer" | "followUp", text: string, index: number, id?: string) => void;
+	onRecallQueued?: (
+		kind: "steer" | "followUp",
+		text: string,
+		index: number,
+		id?: string,
+		attachments?: PromptAttachment[],
+	) => void;
 	onSendQueuedNow?: (kind: "steer" | "followUp", text: string, index: number, id?: string) => void;
 }) {
 	const t = useT();
@@ -154,7 +160,7 @@ function QueuedMessage({
 								className="msg-queued-recall"
 								title={t("queueRecallTip")}
 								aria-label={t("queueRecallTip")}
-								onClick={() => onRecallQueued(kind, text, index, id)}
+								onClick={() => onRecallQueued(kind, text, index, id, structuredAtts)}
 							>
 								<FiCornerUpLeft aria-hidden="true" />
 							</button>
@@ -583,6 +589,47 @@ interface TurnWorkClusterProps {
 	searchActive?: boolean;
 	renderCard: (m: UiMessage, isDenseCluster?: boolean) => ReactNode;
 }
+
+/**
+ * 首包到达前的等待占位块：复用与 TurnWorkCluster 一致的 `.work-cluster.is-working` 头部样式，
+ * 每秒刷新已用时长（如 `Working for 5s`）并提示 `等待首字…`，首包到达后无缝衔接至工作聚类。
+ */
+const StreamingWaitLine = memo(function StreamingWaitLine({
+	startedAt,
+	model,
+}: {
+	startedAt?: number;
+	model?: string | null;
+}) {
+	const t = useT();
+	const fallbackStartRef = useRef<number>(Date.now());
+	const [nowTick, setNowTick] = useState(() => Date.now());
+	useEffect(() => {
+		fallbackStartRef.current = Date.now();
+		setNowTick(Date.now());
+		const timer = window.setInterval(() => setNowTick(Date.now()), 1000);
+		return () => window.clearInterval(timer);
+	}, [startedAt]);
+	const startTs = typeof startedAt === "number" ? startedAt : fallbackStartRef.current;
+	return (
+		<div className="work-cluster is-working" role="status">
+			<div className="msg-meta work-cluster-meta">
+				<span className="msg-role">{roleLabel("assistant", t)}</span>
+				{model && <span className="msg-model">{model}</span>}
+				<span className="msg-time">{formatTime(startTs)}</span>
+			</div>
+			<div className="work-cluster-head">
+				<div className="work-cluster-toggle is-static">
+					<span className="work-cluster-pulse" aria-hidden="true" />
+					<span className="work-cluster-label">
+						{`Working for ${formatWorkDuration(Math.max(0, nowTick - startTs))}`}
+					</span>
+				</div>
+				<span className="work-cluster-speed">等待首字…</span>
+			</div>
+		</div>
+	);
+});
 
 /**
  * 同一轮中间思考/工具调用的折叠聚类组件：
@@ -1254,7 +1301,13 @@ interface MessageListProps {
 	onKillBash?: () => void;
 	onRetry?: () => void;
 	onRemoveQueued?: (kind: "steer" | "followUp", text: string, index: number, id?: string) => void;
-	onRecallQueued?: (kind: "steer" | "followUp", text: string, index: number, id?: string) => void;
+	onRecallQueued?: (
+		kind: "steer" | "followUp",
+		text: string,
+		index: number,
+		id?: string,
+		attachments?: PromptAttachment[],
+	) => void;
 	onSendQueuedNow?: (kind: "steer" | "followUp", text: string, index: number, id?: string) => void;
 	thinkingWrap?: boolean;
 	quickAskTranslateEnabled?: boolean;
@@ -1319,9 +1372,18 @@ export function MessageList({
 
 	const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
 	const [searchOpen, setSearchOpen] = useState(false);
+	// 首包未到达前，部分引擎（如 universal-session）会提前下发 content 为空的 assistant 占位消息；
+	// 统一将其视为尚未开始输出内容，交由 StreamingWaitLine 渲染 `Working Xs`，保证全引擎等待体验一致。
+	const visibleStreamingMessage =
+		state.streamingMessage &&
+		(state.streamingMessage.role !== "assistant" ||
+			state.streamingMessage.content.length > 0 ||
+			!!state.streamingMessage.errorMessage)
+			? state.streamingMessage
+			: null;
 	const messages = useMemo(
-		() => (state.streamingMessage ? [...state.messages, state.streamingMessage] : state.messages),
-		[state.messages, state.streamingMessage],
+		() => (visibleStreamingMessage ? [...state.messages, visibleStreamingMessage] : state.messages),
+		[state.messages, visibleStreamingMessage],
 	);
 	const toolResults = useMemo(() => {
 		const m = new Map<string, UiMessage>();
@@ -2587,7 +2649,29 @@ export function MessageList({
 					</div>
 				)}
 				{state.compaction && <CompactionBanner compaction={state.compaction} />}
-				{state.isStreaming && messages.length === 0 && <div className="streaming-wait">{t("waitingResponse")}</div>}
+				{state.isStreaming &&
+					(messages.length === 0 ||
+						((messages[messages.length - 1]?.role === "user" ||
+							messages[messages.length - 1]?.role === "custom") &&
+							!visibleStreamingMessage)) && (
+						<StreamingWaitLine
+							startedAt={
+								typeof state.turnTiming?.startedAt === "number"
+									? state.turnTiming.startedAt
+									: typeof messages[messages.length - 1]?.timestamp === "number"
+										? messages[messages.length - 1]?.timestamp
+										: undefined
+							}
+							model={
+								fallbackModel ??
+								(state.model
+									? state.model.provider && !state.model.id.includes("/")
+										? `${state.model.provider}/${state.model.id}`
+										: state.model.id
+									: null)
+							}
+						/>
+					)}
 				{(state.queue.entries?.steering ?? state.queue.steering).map((item, i) => {
 					const isObj = typeof item !== "string";
 					const text = isObj ? item.text : item;

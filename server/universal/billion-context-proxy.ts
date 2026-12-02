@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, realpathSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 
@@ -405,4 +405,63 @@ export function getBillionContextProxyState(): BillionContextProxyState {
 		port: externalPort,
 		pid: null,
 	};
+}
+
+const DEFAULT_ANTHROPIC_UPSTREAM = "https://api.anthropic.com";
+
+/**
+ * 解析当前机器安装的 bili MCP 脚本路径（dist/mcp.js），供 Claude Code 等客户端通过 stdio 挂载 bili 工具。
+ */
+export function resolveBiliMcpScript(): string | null {
+	const bin = resolveBiliBinary();
+	const candidates = new Set<string>();
+	if (bin !== "bili" && existsSync(bin)) {
+		try {
+			const realBin = realpathSync(bin);
+			candidates.add(path.join(path.dirname(realBin), "mcp.js"));
+		} catch {}
+		candidates.add(path.join(path.dirname(bin), "mcp.js"));
+	}
+	for (const candidate of candidates) {
+		if (existsSync(candidate)) return candidate;
+	}
+	return null;
+}
+
+export interface ClaudeBillionContextEnvResult {
+	enabled: boolean;
+	port: number;
+	env: NodeJS.ProcessEnv;
+}
+
+/**
+ * 为 Claude Code / claude-agent-acp 注入 billion-context 代理环境变量：
+ * 将 ANTHROPIC_BASE_URL 改写为 http://127.0.0.1:<port>/bili/anthropic/<upstream>，
+ * 注入 DISABLE_AUTO_COMPACT=1 并保留回环直连 NO_PROXY；若探测失败则回退直连。
+ */
+export async function buildClaudeBillionContextEnv(
+	baseEnv: NodeJS.ProcessEnv,
+): Promise<ClaudeBillionContextEnvResult> {
+	if (!isBillionContextEnabled()) {
+		return { enabled: false, port: 0, env: baseEnv };
+	}
+	try {
+		const endpoint = await ensureBillionContextProxyReady();
+		const rawBaseUrl = String(baseEnv.ANTHROPIC_BASE_URL || "").trim() || DEFAULT_ANTHROPIC_UPSTREAM;
+		const proxiedUrl = buildBiliModelProxyUrl(endpoint.port, "anthropic-messages", rawBaseUrl);
+		return {
+			enabled: true,
+			port: endpoint.port,
+			env: {
+				...baseEnv,
+				ANTHROPIC_BASE_URL: proxiedUrl,
+				DISABLE_AUTO_COMPACT: "1",
+				NO_PROXY: mergeLoopbackNoProxy(baseEnv.NO_PROXY ?? process.env.NO_PROXY),
+				no_proxy: mergeLoopbackNoProxy(baseEnv.no_proxy ?? process.env.no_proxy),
+			},
+		};
+	} catch (err) {
+		console.warn(`[claude-bili] 探测 bili 代理失败，已回退直连：${err instanceof Error ? err.message : String(err)}`);
+		return { enabled: false, port: 0, env: baseEnv };
+	}
 }

@@ -23,6 +23,46 @@ import {
 	mergeBiliInternalSteps,
 	prefetchBiliCacheSamples,
 } from "./universal/agy-session-sync.js";
+import { calculateSupportedThinkingLevels } from "./durable/durable-models.js";
+import { readModelsJson } from "./model-resolver.js";
+
+const PI_THINKING_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+
+/**
+ * 结合上游模型元数据中的 thinkingLevelMap 解析 Pi 引擎可用思考档位：
+ * - 若有下发 thinkingLevelMap，则严格按映射枚举过滤/开放；
+ * - 若未下发，则回退到 Pi SDK 默认列表。
+ */
+export function resolvePiAvailableThinkingLevels(
+	model: { reasoning?: boolean } | undefined,
+	sdkLevels: string[],
+	thinkingLevelMap?: Record<string, string | null>,
+): string[] {
+	if (!model) return sdkLevels;
+	if (thinkingLevelMap && typeof thinkingLevelMap === "object") {
+		return calculateSupportedThinkingLevels({ reasoning: model.reasoning, thinkingLevelMap });
+	}
+	return sdkLevels;
+}
+
+/**
+ * 将请求或当前的思考档位对齐到当前模型实际支持的枚举集合内：
+ * - 已在集合内则原样返回；
+ * - 否则优先向上对齐到最低不低于请求的可用档（与网关 floored 语义一致），无更高档则向下取最高可用档。
+ */
+export function clampThinkingLevelToAvailable(level: string, available: string[]): string {
+	if (available.length === 0 || available.includes(level)) return level;
+	const availSet = new Set(available);
+	const reqIdx = PI_THINKING_ORDER.indexOf(level as (typeof PI_THINKING_ORDER)[number]);
+	if (reqIdx === -1) return available[0];
+	for (let i = reqIdx + 1; i < PI_THINKING_ORDER.length; i++) {
+		if (availSet.has(PI_THINKING_ORDER[i])) return PI_THINKING_ORDER[i];
+	}
+	for (let i = reqIdx - 1; i >= 0; i--) {
+		if (availSet.has(PI_THINKING_ORDER[i])) return PI_THINKING_ORDER[i];
+	}
+	return available[0];
+}
 
 const biliWrappedRuntimes = new WeakSet<object>();
 const piTurnGenState = new WeakMap<object, { stepGenStartAt?: number; turnGenAccumMs: number }>();
@@ -7197,6 +7237,10 @@ export class ClientSession {
 							firstTokenAt: now,
 							ttftMs: Math.max(1, now - conv.turnTiming.startedAt),
 						};
+						// 首次锁定 TTFT 时立即推一次状态快照，前端无需等到本步结束即可实时显示 TTFT
+						if (conv.id === this.conv.id || this.conversationViewers?.has(conv)) {
+							this.flushSnapshot();
+						}
 					}
 					this.emitRun(conv, {
 						type: "turn_first_token",
@@ -7331,6 +7375,10 @@ export class ClientSession {
 							ttftMs: Math.max(1, now - conv.turnTiming.startedAt),
 							inToolWait: false,
 						};
+						// 首次锁定 TTFT 时立即推一次状态快照，前端无需等到本步结束即可实时显示 TTFT
+						if (conv.id === this.conv.id || this.conversationViewers?.has(conv)) {
+							this.flushSnapshot();
+						}
 					}
 					this.emitRun(conv, {
 						type: "turn_first_token",
@@ -7653,7 +7701,7 @@ export class ClientSession {
 					}
 				: null,
 			thinkingLevel: state.thinkingLevel,
-			availableThinkingLevels: conv.session.getAvailableThinkingLevels(),
+			availableThinkingLevels: this.getAvailableThinkingLevels(conv.session),
 			queue: {
 				steering: conv.queueSteering,
 				followUp: conv.queueFollowUp,
@@ -9855,6 +9903,50 @@ export class ClientSession {
 		}
 	}
 
+	private modelsThinkingCache: {
+		mtimeMs: number;
+		providers: Record<string, Record<string, unknown>>;
+	} | null = null;
+
+	/** 从 models.json（按 mtime 缓存）查询指定模型的 thinkingLevelMap */
+	private getThinkingLevelMapForModel(provider: string, modelId: string): Record<string, string | null> | undefined {
+		try {
+			const modelsPath = join(this.agentDir, "models.json");
+			const mtimeMs = existsSync(modelsPath) ? statSync(modelsPath).mtimeMs : -1;
+			if (!this.modelsThinkingCache || this.modelsThinkingCache.mtimeMs !== mtimeMs) {
+				const { providers } = readModelsJson(this.agentDir);
+				this.modelsThinkingCache = { mtimeMs, providers };
+			}
+			const providers = this.modelsThinkingCache.providers;
+			const pModels = (providers[provider] as { models?: unknown[] } | undefined)?.models;
+			if (Array.isArray(pModels)) {
+				const hit = pModels.find((m) => (m as { id?: string })?.id === modelId) as
+					| { thinkingLevelMap?: Record<string, string | null> }
+					| undefined;
+				if (hit?.thinkingLevelMap) return hit.thinkingLevelMap;
+			}
+			for (const pConfig of Object.values(providers)) {
+				const list = (pConfig as { models?: unknown[] } | undefined)?.models;
+				if (Array.isArray(list)) {
+					const hit = list.find((m) => (m as { id?: string })?.id === modelId) as
+						| { thinkingLevelMap?: Record<string, string | null> }
+						| undefined;
+					if (hit?.thinkingLevelMap) return hit.thinkingLevelMap;
+				}
+			}
+		} catch {}
+		return undefined;
+	}
+
+	/** 返回当前 Pi 会话模型的可用思考档位（API 下发优先，未下发走 SDK 默认） */
+	private getAvailableThinkingLevels(session: AgentSession): string[] {
+		const sdkLevels = session.getAvailableThinkingLevels();
+		const m = session.model;
+		if (!m) return sdkLevels;
+		const map = this.getThinkingLevelMapForModel(m.provider, m.id);
+		return resolvePiAvailableThinkingLevels(m, sdkLevels, map);
+	}
+
 	private async applySessionModel(
 		session: AgentSession,
 		model: Parameters<AgentSession["setModel"]>[0],
@@ -9866,6 +9958,11 @@ export class ClientSession {
 				throw new Error("这个智能体的模型由身份固定：请到设备中心改 Bot，或新开一条私聊。 / Bot model is fixed");
 		}
 		await session.setModel(model);
+		const available = this.getAvailableThinkingLevels(session);
+		if (available.length > 0 && !available.includes(session.thinkingLevel)) {
+			const aligned = clampThinkingLevelToAvailable(session.thinkingLevel, available);
+			session.setThinkingLevel(aligned as Parameters<AgentSession["setThinkingLevel"]>[0]);
+		}
 		this.applyCompactionOverrides();
 	}
 
@@ -17121,6 +17218,10 @@ export class ClientSession {
 		});
 	}
 
+	async openPath(rawPath: string): Promise<void> {
+		return this.files.openPath(rawPath);
+	}
+
 	async readFile(relPath: string): Promise<void> {
 		return this.files.readFile(relPath);
 	}
@@ -17897,7 +17998,9 @@ export class ClientSession {
 
 	setThinking(level: string, conv = this.conv): void {
 		try {
-			const thinkingLevel = level as Parameters<AgentSession["setThinkingLevel"]>[0];
+			const available = this.getAvailableThinkingLevels(conv.session);
+			const aligned = clampThinkingLevelToAvailable(level, available);
+			const thinkingLevel = aligned as Parameters<AgentSession["setThinkingLevel"]>[0];
 			conv.session.setThinkingLevel(thinkingLevel, { persist: true });
 			const cur = conv.session.model;
 			if (cur) {

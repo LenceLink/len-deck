@@ -588,7 +588,7 @@ export const Message = memo(function Message({
 	const canRollback = !readOnly && !streaming && !editing && (canEdit || canRollbackEdit);
 	const submitEdit = () => {
 		const text = draft.trim();
-		if (!text && !editAttachments.some((a) => a.mode === "quote" && readTextQuote(a.quote))) return;
+		if (!text && editAttachments.length === 0) return;
 		void resend(text, editAttachments);
 	};
 
@@ -1386,10 +1386,7 @@ export const Message = memo(function Message({
 							<button
 								type="button"
 								className="btn primary sm"
-								disabled={
-									resending ||
-									(!draft.trim() && !editAttachments.some((a) => a.mode === "quote" && readTextQuote(a.quote)))
-								}
+								disabled={resending || (!draft.trim() && editAttachments.length === 0)}
 								title={t("reaskFromHere")}
 								onClick={submitEdit}
 							>

@@ -112,18 +112,36 @@ export function resolveEngineCliLaunch(id: NativeCliEngineId, options: EngineCli
 	);
 }
 
+const inFlightCliVersionProbes = new Map<
+	string,
+	Promise<{ available: boolean; version?: string; error?: string }>
+>();
+
 export async function probeEngineCliVersion(
 	id: NativeCliEngineId,
 	executablePath?: string,
 ): Promise<{ available: boolean; version?: string; error?: string }> {
+	const key = `${id}\0${executablePath ?? ""}`;
+	const existing = inFlightCliVersionProbes.get(key);
+	if (existing) return existing;
+	const task = (async () => {
+		try {
+			const launch = resolveEngineCliLaunch(id, { executablePath, args: ["--version"] });
+			const result = await runProcess({ cmd: launch.file, args: launch.args, timeoutMs: 15000, maxBytes: 8192 });
+			if (result.spawnError) return { available: false, error: result.spawnError };
+			if (result.timedOut) return { available: false, error: "engine CLI --version timed out" };
+			if (result.code !== 0) return { available: false, error: firstLine(result.stderr) || `exit ${result.code}` };
+			return { available: true, version: result.stdout.trim() || undefined };
+		} catch (error) {
+			return { available: false, error: error instanceof Error ? error.message : String(error) };
+		}
+	})();
+	inFlightCliVersionProbes.set(key, task);
 	try {
-		const launch = resolveEngineCliLaunch(id, { executablePath, args: ["--version"] });
-		const result = await runProcess({ cmd: launch.file, args: launch.args, timeoutMs: 15000, maxBytes: 8192 });
-		if (result.spawnError) return { available: false, error: result.spawnError };
-		if (result.timedOut) return { available: false, error: "engine CLI --version timed out" };
-		if (result.code !== 0) return { available: false, error: firstLine(result.stderr) || `exit ${result.code}` };
-		return { available: true, version: result.stdout.trim() || undefined };
-	} catch (error) {
-		return { available: false, error: error instanceof Error ? error.message : String(error) };
+		return await task;
+	} finally {
+		if (inFlightCliVersionProbes.get(key) === task) {
+			inFlightCliVersionProbes.delete(key);
+		}
 	}
 }

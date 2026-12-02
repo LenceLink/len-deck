@@ -447,6 +447,7 @@ export function rebuildAgyConversationFromTranscript(
 	if (messages.length === 0 && maxStepIndex < 0) return null;
 	if (existing?.messages?.length) {
 		preserveAgyMessageMetrics(messages, existing.messages);
+		preserveAgyAttachmentCards(messages, existing.messages);
 	}
 	const cachedBiliSamples = biliSamplesCache.get(convId)?.samples;
 	if (cachedBiliSamples && cachedBiliSamples.length > 0) {
@@ -971,6 +972,76 @@ export function preserveAgyMessageMetrics(messages: AgyUiMessage[], existingMess
 	}
 }
 
+/**
+ * 从已有的本地消息列表中提取 customType === "file" 的附件卡片，
+ * 按其所属 user 消息的文本和出现次序回填到重新同步后的消息列表对应位置，
+ * 避免切换会话同步上游 transcript 时把用户附带的图片/文件卡片覆盖丢失。
+ */
+export function preserveAgyAttachmentCards(messages: AgyUiMessage[], existingMessages: AgyUiMessage[]): void {
+	if (!existingMessages.length || !messages.length) return;
+	const existingIds = new Set(messages.map((m) => m.id));
+	const userText = (m: AgyUiMessage): string => {
+		const b = Array.isArray(m.content) ? m.content.find((x) => (x as { type?: string }).type === "text") : undefined;
+		return typeof (b as { text?: unknown } | undefined)?.text === "string" ? (b as { text: string }).text.trim() : "";
+	};
+
+	type CardGroup = { userTextKey: string; occIndex: number; cards: AgyUiMessage[]; position: "before" | "after" };
+	const groups: CardGroup[] = [];
+	const seenUserCounts = new Map<string, number>();
+
+	for (let i = 0; i < existingMessages.length; i++) {
+		const m = existingMessages[i];
+		if (m.role !== "user") continue;
+		const key = userText(m);
+		const occ = seenUserCounts.get(key) ?? 0;
+		seenUserCounts.set(key, occ + 1);
+
+		const beforeCards: AgyUiMessage[] = [];
+		for (let j = i - 1; j >= 0; j--) {
+			const prev = existingMessages[j];
+			if (prev.role === "custom" && (prev as { customType?: string }).customType === "file") {
+				if (!existingIds.has(prev.id)) beforeCards.unshift(prev);
+			} else break;
+		}
+		if (beforeCards.length > 0) {
+			groups.push({ userTextKey: key, occIndex: occ, cards: beforeCards, position: "before" });
+		}
+
+		const afterCards: AgyUiMessage[] = [];
+		for (let j = i + 1; j < existingMessages.length; j++) {
+			const next = existingMessages[j];
+			if (next.role === "custom" && (next as { customType?: string }).customType === "file") {
+				if (!existingIds.has(next.id)) afterCards.push(next);
+			} else break;
+		}
+		if (afterCards.length > 0) {
+			groups.push({ userTextKey: key, occIndex: occ, cards: afterCards, position: "after" });
+		}
+	}
+	if (groups.length === 0) return;
+
+	const targetCounts = new Map<string, number>();
+	for (let i = 0; i < messages.length; i++) {
+		const m = messages[i];
+		if (m.role !== "user") continue;
+		const key = userText(m);
+		const occ = targetCounts.get(key) ?? 0;
+		targetCounts.set(key, occ + 1);
+		const matched = groups.filter((g) => g.userTextKey === key && g.occIndex === occ);
+		if (matched.length === 0) continue;
+		for (const g of matched) {
+			if (g.position === "before") {
+				messages.splice(i, 0, ...g.cards);
+				i += g.cards.length;
+			} else {
+				messages.splice(i + 1, 0, ...g.cards);
+				i += g.cards.length;
+			}
+			for (const c of g.cards) existingIds.add(c.id);
+		}
+	}
+}
+
 export function syncAgyCliSessions(
 	cwd: string,
 	store: AgySessionSyncStore,
@@ -1068,6 +1139,7 @@ export function syncAgyCliSessions(
 		const { messages, maxStepIndex } = parseTranscriptWithWatermark(convId);
 		if (existing) {
 			preserveAgyMessageMetrics(messages, existing.messages);
+			preserveAgyAttachmentCards(messages, existing.messages);
 		}
 		const cachedBiliSamples = biliSamplesCache.get(convId)?.samples;
 		if (cachedBiliSamples && cachedBiliSamples.length > 0) {
@@ -1254,6 +1326,13 @@ export function getBiliAdminBaseUrl(): string {
 	const activePort = getBillionContextProxyState().port;
 	if (activePort > 0) return `http://127.0.0.1:${activePort}`;
 	return "http://127.0.0.1:18788";
+}
+
+/**
+ * 读取本地内存缓存中的 bili 样本列表（未命中返回空数组）
+ */
+export function getCachedBiliSamples(convId: string): BiliCacheSample[] {
+	return biliSamplesCache.get(convId)?.samples ?? [];
 }
 
 /**

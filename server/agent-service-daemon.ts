@@ -316,6 +316,8 @@ export class AgentService implements EngineService {
 				return reject();
 			case "list_files":
 				return run(() => files().listFiles(message.path));
+			case "open_path":
+				return run(() => files().openPath(message.path));
 			case "read_file":
 				return run(() => files().readFile(message.path));
 			case "write_file":
