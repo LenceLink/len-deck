@@ -25,7 +25,7 @@ export function extractCursorPosition(lines: string[]): { row: number; col: numb
 	return null;
 }
 
-export function formatAnsiScreen(rawLines: string[], _cols: number, _rows?: number): string {
+export function formatAnsiScreen(rawLines: readonly string[], _cols: number, _rows?: number): string {
 	const lines = [...rawLines];
 	const cursor = extractCursorPosition(lines);
 

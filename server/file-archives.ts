@@ -168,7 +168,7 @@ async function unpack(source: string, stage: string): Promise<void> {
 		let bytes = 0;
 		const seen = new Set<string>();
 		const paths = new Set<string>();
-		const parser = tar.t({
+		const parser = new tar.Parser({
 			strict: true,
 			onReadEntry: (entry) => {
 				try {
@@ -183,6 +183,8 @@ async function unpack(source: string, stage: string): Promise<void> {
 						throw new Error("Archive limit exceeded (20,000 entries / 1 GiB)");
 				} catch (err) {
 					parser.abort(err instanceof Error ? err : new Error(String(err)));
+				} finally {
+					entry.resume();
 				}
 			},
 		});
