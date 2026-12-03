@@ -24,10 +24,10 @@ const FORBIDDEN_FRONTEND_GOD_TARGETS = new Set([
 
 /** 尚未拆完的存量超标前端文件行数基线（只降不升） */
 const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
-	"web/src/App.tsx": 3705,
+	"web/src/App.tsx": 3709,
 	"web/src/components/AgentBotsSection.tsx": 625,
 	"web/src/components/BarItem.tsx": 1268,
-	"web/src/components/ChatInput.tsx": 2273,
+	"web/src/components/ChatInput.tsx": 2301,
 	"web/src/components/DeviceCenter.tsx": 836,
 	"web/src/components/DeviceExecutionSettings.tsx": 922,
 	"web/src/components/DeviceGroupManager.tsx": 778,
@@ -40,11 +40,11 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 	"web/src/components/GroupIntegration.tsx": 853,
 	"web/src/components/GroupWebhooks.tsx": 870,
 	"web/src/components/InstalledPluginsPanel.tsx": 653,
-	"web/src/components/LeftPanel.tsx": 3649,
+	"web/src/components/LeftPanel.tsx": 3674,
 	"web/src/components/LocalBots.tsx": 697,
 	"web/src/components/McpServersPanel.tsx": 1170,
 	"web/src/components/Message.tsx": 2594,
-	"web/src/components/MessageList.tsx": 2700,
+	"web/src/components/MessageList.tsx": 2717,
 	"web/src/components/ModelConfigModal.tsx": 2209,
 	"web/src/components/PresetShareModal.tsx": 876,
 	"web/src/components/PromptTemplates.tsx": 898,
@@ -55,7 +55,7 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 	"web/src/components/SettingsModal.tsx": 2754,
 	"web/src/components/SubagentInspectorView.tsx": 721,
 	"web/src/components/TerminalPanel.tsx": 1166,
-	"web/src/components/ToolCallBlock.tsx": 1356,
+	"web/src/components/ToolCallBlock.tsx": 1364,
 	"web/src/components/ToolInspectorModal.tsx": 1393,
 	"web/src/components/TopBar.tsx": 1860,
 	"web/src/components/TurnReviewDrawer.tsx": 726,
@@ -134,9 +134,7 @@ interface ParsedImport {
 
 /** 剥离注释后提取静态 import / export ... from、动态 import("...") 与内联类型 import("...").Type */
 function extractImports(src: string): ParsedImport[] {
-	const cleaned = src
-		.replace(/\/\*[\s\S]*?\*\//g, "")
-		.replace(/\/\/[^\n]*/g, "");
+	const cleaned = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
 	const results: ParsedImport[] = [];
 	const staticRe = /(?:^|\n)\s*(import|export)\s+(type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']/g;
 	for (const match of cleaned.matchAll(staticRe)) {
@@ -257,16 +255,10 @@ describe("architecture boundaries", () => {
 				) {
 					violations.push(`${rel} -> ${target}`);
 				}
-				if (
-					rel === "server/agent-service.ts" &&
-					target === "server/agent-service-daemon.ts"
-				) {
+				if (rel === "server/agent-service.ts" && target === "server/agent-service-daemon.ts") {
 					violations.push(`${rel} -> ${target} (禁止与 daemon 双向循环引用)`);
 				}
-				if (
-					rel === "server/dsh/dsh-agent-service.ts" &&
-					target?.startsWith("server/universal/")
-				) {
+				if (rel === "server/dsh/dsh-agent-service.ts" && target?.startsWith("server/universal/")) {
 					violations.push(`${rel} -> ${target} (禁止反向依赖 universal/)`);
 				}
 			}

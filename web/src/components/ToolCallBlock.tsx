@@ -156,8 +156,9 @@ function toolIcon(name: string): ReactNode {
 }
 
 function toolIconClass(name: string): string {
-	return TOOL_ICON_CLASSES[name] ??
-		(isQuestionnaireToolName(name) ? "toolcall-icon tc-tone-ui" : DEFAULT_TOOL_ICON_CLASS);
+	return (
+		TOOL_ICON_CLASSES[name] ?? (isQuestionnaireToolName(name) ? "toolcall-icon tc-tone-ui" : DEFAULT_TOOL_ICON_CLASS)
+	);
 }
 
 export interface ToolCallBlockProps {
@@ -601,12 +602,11 @@ const ToolCallCard = memo(function ToolCallCard({
 		[isPresent, shown, block.argumentsText],
 	);
 
-	const detailsConv =
-		isDelegate && view.result && typeof view.result.details === "object" && view.result.details !== null
-			? (((view.result.details as Record<string, unknown>).convId ??
-					(view.result.details as Record<string, unknown>).sessionId ??
-					(view.result.details as Record<string, unknown>).agentId) as string | undefined)
-			: undefined;
+	const detailsObj =
+		isDelegate && view.result && typeof view.result.details === "object"
+			? (view.result.details as Record<string, unknown> | null)
+			: null;
+	const detailsConv = (detailsObj?.convId ?? detailsObj?.sessionId ?? detailsObj?.agentId) as string | undefined;
 
 	const delegateConvId = useMemo(() => {
 		if (!isDelegate) return undefined;
@@ -878,7 +878,11 @@ const ToolCallCard = memo(function ToolCallCard({
 										e.stopPropagation();
 										const targetPath = hints.path;
 										if (!targetPath) return;
-										const base = targetPath.split(/[\\/]+/).filter(Boolean).pop() || targetPath;
+										const base =
+											targetPath
+												.split(/[\\/]+/)
+												.filter(Boolean)
+												.pop() || targetPath;
 										openFilePreview({
 											path: targetPath,
 											name: base,

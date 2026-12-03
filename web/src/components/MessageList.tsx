@@ -47,6 +47,7 @@ import { usePrependAnchor } from "../hooks/usePrependAnchor";
 import { SearchBar } from "./SearchBar";
 import { useChatScroll } from "./use-chat-scroll";
 import {
+	canAutoPinToBottom,
 	canRunLazySweep,
 	canTriggerPreload,
 	createScrollViewportState,
@@ -113,8 +114,8 @@ function QueuedMessage({
 			const name = att.name || att.path?.split(/[\\/]/).pop() || `image-${i + 1}`;
 			const isImg = Boolean(
 				att.imageData ||
-					att.mimeType?.startsWith("image/") ||
-					/\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(name || att.path || ""),
+				att.mimeType?.startsWith("image/") ||
+				/\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(name || att.path || ""),
 			);
 			if (!isImg) return null;
 			const src = att.uploadPath
@@ -244,10 +245,10 @@ function QueuedMessage({
 								const name = att.name || att.path?.split(/[\\/]/).pop() || `attachment-${i + 1}`;
 								const hasPath = Boolean(
 									att.path &&
-										att.mode !== "page" &&
-										att.mode !== "conversation" &&
-										att.mode !== "canvas" &&
-										att.mode !== "terminal",
+									att.mode !== "page" &&
+									att.mode !== "conversation" &&
+									att.mode !== "canvas" &&
+									att.mode !== "terminal",
 								);
 								const handleClick = () => {
 									if (hasPath && att.path) openFilePreview({ path: att.path, name });
@@ -534,9 +535,9 @@ function hasSubstantiveContent(m: UiMessage): boolean {
 function isHookToolCallBlock(b: unknown): boolean {
 	return Boolean(
 		b &&
-			typeof b === "object" &&
-			(b as { type?: unknown }).type === "toolCall" &&
-			(b as { name?: unknown }).name === "hook",
+		typeof b === "object" &&
+		(b as { type?: unknown }).type === "toolCall" &&
+		(b as { name?: unknown }).name === "hook",
 	);
 }
 
@@ -597,7 +598,13 @@ export function splitTurnWork(msgs: readonly UiMessage[]): {
 		const trailingHooks = blocks.slice(lastNonEmpty + 1).filter(isHookToolCallBlock);
 		const preBlocks = [...blocks.slice(0, lastNonEmpty), ...trailingHooks];
 		if (preBlocks.length > 0) {
-			const preMsg: UiMessage = { ...last, id: `${last.id}:work`, content: preBlocks, errorMessage: undefined, stopReason: undefined };
+			const preMsg: UiMessage = {
+				...last,
+				id: `${last.id}:work`,
+				content: preBlocks,
+				errorMessage: undefined,
+				stopReason: undefined,
+			};
 			if (hasSubstantiveContent(preMsg)) work.push(preMsg);
 		}
 		work.push(...trailingHookMsgs);
@@ -1053,7 +1060,8 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 		if (tpsRaw !== null) parts.push(`${tpsRaw} t/s`);
 		if (ttftRaw !== null) parts.push(`TTFT ${(ttftRaw / 1000).toFixed(1)}s`);
 		const cacheText = cacheHitRate !== null ? `c${(cacheHitRate * 100).toFixed(1)}%` : null;
-		const waiting = !parts.length && !cacheText && isWorking && useLiveTiming && typeof validTurnTiming.firstTokenAt !== "number";
+		const waiting =
+			!parts.length && !cacheText && isWorking && useLiveTiming && typeof validTurnTiming.firstTokenAt !== "number";
 		return {
 			prefix: parts.join(" · "),
 			cacheText,
@@ -1231,9 +1239,7 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 									<header className="context-usage-header work-cluster-cache-header">
 										<h3>本轮调用缓存明细</h3>
 										<div className="work-cluster-cache-header-right">
-											<span>
-												{cacheHitRate !== null ? `总计 ${(cacheHitRate * 100).toFixed(1)}%` : "--"}
-											</span>
+											<span>{cacheHitRate !== null ? `总计 ${(cacheHitRate * 100).toFixed(1)}%` : "--"}</span>
 											{isMobileCacheSheet && (
 												<button
 													type="button"
@@ -1249,10 +1255,7 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 								</div>
 								<ul className="context-usage-categories work-cluster-cache-list">
 									{stepUsages.map((st, idx) => (
-										<li
-											key={st.id}
-											className={`work-cluster-cache-row${st.source === "bili" ? " is-bili" : ""}`}
-										>
+										<li key={st.id} className={`work-cluster-cache-row${st.source === "bili" ? " is-bili" : ""}`}>
 											<span
 												className="context-usage-label work-cluster-cache-step"
 												title={st.source === "bili" ? `[bili] ${st.label}` : st.label}
@@ -1299,10 +1302,7 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 							</div>
 						);
 						return isMobileCacheSheet ? (
-							<div
-								className="work-cluster-cache-backdrop"
-								onClick={() => setCachePopOpen(false)}
-							>
+							<div className="work-cluster-cache-backdrop" onClick={() => setCachePopOpen(false)}>
 								{panelNode}
 							</div>
 						) : (
@@ -1689,7 +1689,16 @@ export function MessageList({
 				setPagePending(false);
 			}, 3000);
 		},
-		[preview, readOnly, messages, earlierPageSize, cancelSettle, capturePrependAnchor, state.conversationId, setPagePending],
+		[
+			preview,
+			readOnly,
+			messages,
+			earlierPageSize,
+			cancelSettle,
+			capturePrependAnchor,
+			state.conversationId,
+			setPagePending,
+		],
 	);
 
 	const loadEarlier = useCallback(
@@ -2140,9 +2149,9 @@ export function MessageList({
 		urlJumpMessageId,
 		hasEarlier,
 		loadEarlier: () => {
-			if (!canTriggerPreload(viewportRef.current)) return;
-			loadEarlier();
+			if (canTriggerPreload(viewportRef.current)) loadEarlier();
 		},
+		canAutoPin: () => canAutoPinToBottom(viewportRef.current),
 		scheduleActiveFromScroll,
 		scheduleSweep,
 		userPromptNonce,
@@ -2292,7 +2301,10 @@ export function MessageList({
 				)}
 
 				{visibleMessages.length > 0 && !preview && !exportImage.open && !searchOpen && (
-					<div className={`messages-top-indicator${loadingEarlier ? " is-loading" : hasEarlier ? " is-more" : " is-top"}`} aria-live="polite">
+					<div
+						className={`messages-top-indicator${loadingEarlier ? " is-loading" : hasEarlier ? " is-more" : " is-top"}`}
+						aria-live="polite"
+					>
 						{loadingEarlier ? (
 							<span className="messages-top-pill">
 								<span className="messages-top-spinner" aria-hidden="true" />
@@ -2311,209 +2323,213 @@ export function MessageList({
 				{clusteredItems.map((item, itemIdx) => {
 					const afterDiff = turnDiffAfterItemIndex.get(itemIdx);
 					const renderItemNode = () => {
-					// 安静模式折叠项（issue #956）：同一份判定，两种呈现 —— fold 折叠行 / zero 零痕迹。
-					if (item.type === "quiet_fold") {
-						const open = quietExpanded.has(item.id);
-						const summary = summarizeQuietFold(item.messages);
-						const label = t("quietHidden", { count: summary.total });
-						const chips: string[] = [];
-						if (summary.thinking) chips.push(`${t("thinking")} ${summary.thinking}`);
-						if (summary.tools) chips.push(`${t("toolCalls")} ${summary.tools}`);
-						if (summary.bash) chips.push(`${t("bashRuns")} ${summary.bash}`);
-						if (summary.collab) chips.push(`${t("subagentBadge")} ${summary.collab}`);
-						const toggle = () => toggleQuietFold(item.id);
-						const onKeyDown = (e: React.KeyboardEvent) => {
-							if (e.key !== "Enter" && e.key !== " ") return;
-							e.preventDefault();
-							toggle();
-						};
-						return (
-							<Fragment key={item.id}>
-								{quietMode.style === "zero" ? (
-									<div
-										className="quiet-gap"
-										role="button"
-										tabIndex={0}
-										aria-expanded={open}
-										title={label}
-										aria-label={label}
-										onClick={toggle}
-										onKeyDown={onKeyDown}
-									/>
-								) : (
-									<div
-										className="msg-collapsed"
-										role="button"
-										tabIndex={0}
-										aria-expanded={open}
-										title={label}
-										onClick={toggle}
-										onKeyDown={onKeyDown}
-									>
-										<span className="msg-collapsed-role">{t("quietActivity")}</span>
-										<span className="msg-collapsed-body">
-											<span className="msg-collapsed-preview">{label}</span>
-											{chips.length > 0 && (
-												<span className="msg-collapsed-chips">
-													{chips.map((c, i) => (
-														<span key={i} className="msg-collapsed-chip">
-															{c}
-														</span>
-													))}
-												</span>
-											)}
-										</span>
-										<span className="msg-collapsed-action">{open ? t("collapseMsg") : t("expandMsg")}</span>
-									</div>
-								)}
-								{open && <div className="turn-tools-trail">{item.messages.map((m) => renderMessageCard(m))}</div>}
-							</Fragment>
-						);
-					}
-					if (item.type === "tool_cluster") {
-						const streamingId = liveStreamingMessage?.id;
-						const isStreamingCluster =
-							(streamingId ? item.messages.some((m) => m.id === streamingId) : false) ||
-							(state.isStreaming && item.messages.some((m) => m.id === lastId));
-						const isClusterPinned = item.messages.some((m) => pinned.has(m.id));
-						const isClusterAlways = item.messages.some((m) => alwaysSet.has(m.id));
-						const isClusterHidden = effectiveHidden.has(item.id);
-						const transparent = !flowStream && !item.messages.every(isPureToolMessage);
-						const showCluster =
-							!virtualOn || isStreamingCluster || isClusterPinned || isClusterAlways || !isClusterHidden;
-						const isDenseCluster = item.messages.filter(isPureToolMessage).length >= 4;
+						// 安静模式折叠项（issue #956）：同一份判定，两种呈现 —— fold 折叠行 / zero 零痕迹。
+						if (item.type === "quiet_fold") {
+							const open = quietExpanded.has(item.id);
+							const summary = summarizeQuietFold(item.messages);
+							const label = t("quietHidden", { count: summary.total });
+							const chips: string[] = [];
+							if (summary.thinking) chips.push(`${t("thinking")} ${summary.thinking}`);
+							if (summary.tools) chips.push(`${t("toolCalls")} ${summary.tools}`);
+							if (summary.bash) chips.push(`${t("bashRuns")} ${summary.bash}`);
+							if (summary.collab) chips.push(`${t("subagentBadge")} ${summary.collab}`);
+							const toggle = () => toggleQuietFold(item.id);
+							const onKeyDown = (e: React.KeyboardEvent) => {
+								if (e.key !== "Enter" && e.key !== " ") return;
+								e.preventDefault();
+								toggle();
+							};
+							return (
+								<Fragment key={item.id}>
+									{quietMode.style === "zero" ? (
+										<div
+											className="quiet-gap"
+											role="button"
+											tabIndex={0}
+											aria-expanded={open}
+											title={label}
+											aria-label={label}
+											onClick={toggle}
+											onKeyDown={onKeyDown}
+										/>
+									) : (
+										<div
+											className="msg-collapsed"
+											role="button"
+											tabIndex={0}
+											aria-expanded={open}
+											title={label}
+											onClick={toggle}
+											onKeyDown={onKeyDown}
+										>
+											<span className="msg-collapsed-role">{t("quietActivity")}</span>
+											<span className="msg-collapsed-body">
+												<span className="msg-collapsed-preview">{label}</span>
+												{chips.length > 0 && (
+													<span className="msg-collapsed-chips">
+														{chips.map((c, i) => (
+															<span key={i} className="msg-collapsed-chip">
+																{c}
+															</span>
+														))}
+													</span>
+												)}
+											</span>
+											<span className="msg-collapsed-action">{open ? t("collapseMsg") : t("expandMsg")}</span>
+										</div>
+									)}
+									{open && <div className="turn-tools-trail">{item.messages.map((m) => renderMessageCard(m))}</div>}
+								</Fragment>
+							);
+						}
+						if (item.type === "tool_cluster") {
+							const streamingId = liveStreamingMessage?.id;
+							const isStreamingCluster =
+								(streamingId ? item.messages.some((m) => m.id === streamingId) : false) ||
+								(state.isStreaming && item.messages.some((m) => m.id === lastId));
+							const isClusterPinned = item.messages.some((m) => pinned.has(m.id));
+							const isClusterAlways = item.messages.some((m) => alwaysSet.has(m.id));
+							const isClusterHidden = effectiveHidden.has(item.id);
+							const transparent = !flowStream && !item.messages.every(isPureToolMessage);
+							const showCluster =
+								!virtualOn || isStreamingCluster || isClusterPinned || isClusterAlways || !isClusterHidden;
+							const isDenseCluster = item.messages.filter(isPureToolMessage).length >= 4;
 
-						const isLatestTurn = lastId !== null && item.messages.some((m) => m.id === lastId);
-						const firstMsgId = item.messages[0]?.id;
-						const prevUserTs = firstMsgId ? prevUserTsMap.get(firstMsgId) : undefined;
-						const useWorkCluster = mergeWorkCluster && !flowStream;
+							const isLatestTurn = lastId !== null && item.messages.some((m) => m.id === lastId);
+							const firstMsgId = item.messages[0]?.id;
+							const prevUserTs = firstMsgId ? prevUserTsMap.get(firstMsgId) : undefined;
+							const useWorkCluster = mergeWorkCluster && !flowStream;
 
-						return (
-							<LazyToolCluster
-								key={`cluster-${stableKeyMap.get(item.messages[0].id) ?? item.messages[0].id}`}
-								id={item.id}
-								show={showCluster}
-								placeholderHeight={getPlaceholderHeight(
-									item.id,
-									fingerprints.get(item.id) ?? -1,
-									heightMetaRef.current,
-									estimateClusterHeight(item.messages, flowStream),
-								)}
-								attachEl={attachEl}
-								onMeasured={storeHeight}
-								variant={flowStream ? "flow" : useWorkCluster || transparent ? "contents" : "trail"}
-							>
-								{useWorkCluster ? (
-									<TurnWorkCluster
-										msgs={item.messages}
-										isWorking={isStreamingCluster}
-										isLatestTurn={isLatestTurn}
-										turnTiming={state.turnTiming}
-										prevUserTs={prevUserTs}
-										fallbackModel={
-											fallbackModel ??
-											(state.model ? (state.model.provider ? `${state.model.provider}/${state.model.id}` : state.model.id) : null)
-										}
-										forceOpen={isClusterPinned}
-										searchActive={searchOpen}
-										renderCard={renderMessageCard}
-									/>
-								) : (
-									item.messages.map((m) => renderMessageCard(m, isDenseCluster))
-								)}
-							</LazyToolCluster>
-						);
-					}
+							return (
+								<LazyToolCluster
+									key={`cluster-${stableKeyMap.get(item.messages[0].id) ?? item.messages[0].id}`}
+									id={item.id}
+									show={showCluster}
+									placeholderHeight={getPlaceholderHeight(
+										item.id,
+										fingerprints.get(item.id) ?? -1,
+										heightMetaRef.current,
+										estimateClusterHeight(item.messages, flowStream),
+									)}
+									attachEl={attachEl}
+									onMeasured={storeHeight}
+									variant={flowStream ? "flow" : useWorkCluster || transparent ? "contents" : "trail"}
+								>
+									{useWorkCluster ? (
+										<TurnWorkCluster
+											msgs={item.messages}
+											isWorking={isStreamingCluster}
+											isLatestTurn={isLatestTurn}
+											turnTiming={state.turnTiming}
+											prevUserTs={prevUserTs}
+											fallbackModel={
+												fallbackModel ??
+												(state.model
+													? state.model.provider
+														? `${state.model.provider}/${state.model.id}`
+														: state.model.id
+													: null)
+											}
+											forceOpen={isClusterPinned}
+											searchActive={searchOpen}
+											renderCard={renderMessageCard}
+										/>
+									) : (
+										item.messages.map((m) => renderMessageCard(m, isDenseCluster))
+									)}
+								</LazyToolCluster>
+							);
+						}
 
-					const m = item.message;
-					const fold = reviewFoldKind(m);
-					if (fold && !expanded.has(m.id)) {
+						const m = item.message;
+						const fold = reviewFoldKind(m);
+						if (fold && !expanded.has(m.id)) {
+							return (
+								<CollapsedMessage
+									key={m.id}
+									message={m}
+									onExpand={expand}
+									summary={
+										fold.kind === "prompt"
+											? t("goalBarReviewing")
+											: fold.verdict === "pass"
+												? t("goalBarPassed")
+												: t("goalBarFailed")
+									}
+								/>
+							);
+						}
+						const qIdx = m.role === "user" ? qnIndex.get(m.id) : undefined;
+						const show = !virtualOn || alwaysSet.has(m.id) || pinned.has(m.id) || !effectiveHidden.has(m.id);
+						const isStreamingThis =
+							(liveStreamingMessage ? m.id === liveStreamingMessage.id : state.isStreaming && m.id === lastId) &&
+							(m.role === "assistant" || !m.role);
+						// 剥离 splitTurnWork 追加的 :work 后缀，避免末尾出现正文时工作区卡片换 key 重挂导致内部展开状态丢失
+						const baseId = m.id.endsWith(":work") ? m.id.slice(0, -5) : m.id;
+						const renderKey = stableKeyMap.get(baseId) ?? baseId;
 						return (
-							<CollapsedMessage
-								key={m.id}
-								message={m}
-								onExpand={expand}
-								summary={
-									fold.kind === "prompt"
-										? t("goalBarReviewing")
-										: fold.verdict === "pass"
-											? t("goalBarPassed")
-											: t("goalBarFailed")
-								}
-							/>
-						);
-					}
-					const qIdx = m.role === "user" ? qnIndex.get(m.id) : undefined;
-					const show = !virtualOn || alwaysSet.has(m.id) || pinned.has(m.id) || !effectiveHidden.has(m.id);
-					const isStreamingThis =
-						(liveStreamingMessage ? m.id === liveStreamingMessage.id : state.isStreaming && m.id === lastId) &&
-						(m.role === "assistant" || !m.role);
-					// 剥离 splitTurnWork 追加的 :work 后缀，避免末尾出现正文时工作区卡片换 key 重挂导致内部展开状态丢失
-		const baseId = m.id.endsWith(":work") ? m.id.slice(0, -5) : m.id;
-		const renderKey = stableKeyMap.get(baseId) ?? baseId;
-					return (
-						<LazyMount
-							key={renderKey}
-							id={m.id}
-							show={show}
-							height={getPlaceholderHeight(
-								m.id,
-								fingerprints.get(m.id) ?? -1,
-								heightMetaRef.current,
-								estimateMessageHeight(m.role, m.customType),
-							)}
-							containerRef={scrollRef}
-							onMeasured={storeHeight}
-							lazyRef={attachEl}
-						>
-							<Message
-								uiMessageActions={uiMessageActions}
-								uiContextMessage={uiContextMessage}
-								uiContextToolCall={uiContextToolCall}
-								uiToolCardFooter={uiToolCardFooter}
-								onUiAction={readOnly ? undefined : onUiAction}
+							<LazyMount
 								key={renderKey}
-								message={m}
-								qnIndex={qIdx}
-								qnActive={qIdx !== undefined ? qIdx === activeIdx : undefined}
-								onJump={jumpTo}
-								toolResults={toolResults}
-								liveOutputs={hasToolCall(m) ? liveOutputs : EMPTY_LIVE}
-								toolStatuses={toolStatuses}
-								streaming={isStreamingThis}
-								onKillBash={readOnly ? undefined : onKillBash}
-								onRetry={!readOnly && m.id === lastId ? onRetry : undefined}
-								toolsWrap={toolsWrap}
-								streamFoldTools={streamFoldTools}
-								toolImages={toolImages}
-								thinkingWrap={thinkingWrap}
-								thinkingTranslateModel={thinkingTranslateModel}
-								fallbackModel={
-					fallbackModel ??
-					(state.model
-						? state.model.provider && !state.model.id.includes("/")
-							? `${state.model.provider}/${state.model.id}`
-							: state.model.id
-						: null)
-				}
-								isLast={m.id === lastId}
-								onEdit={readOnly ? undefined : onEdit}
-								readOnly={readOnly}
-								messageLabel={messageLabels?.get(m.id)}
-								onRollbackEdit={rollbackEdit}
-								canRollbackEdit={!readOnly && !!onEdit && precedingQuestions.has(m.id)}
-								editRequest={
-									editRequest && editRequest.session === state.sessionFile && editRequest.id === m.id
-										? editRequest
-										: undefined
-								}
-								questionAttachments={questionAttachments.get(m.id)}
-								onCollapse={fold ? collapse : undefined}
-								searchActive={searchOpen}
-								autoExpand={false}
-							/>
-						</LazyMount>
-					);
+								id={m.id}
+								show={show}
+								height={getPlaceholderHeight(
+									m.id,
+									fingerprints.get(m.id) ?? -1,
+									heightMetaRef.current,
+									estimateMessageHeight(m.role, m.customType),
+								)}
+								containerRef={scrollRef}
+								onMeasured={storeHeight}
+								lazyRef={attachEl}
+							>
+								<Message
+									uiMessageActions={uiMessageActions}
+									uiContextMessage={uiContextMessage}
+									uiContextToolCall={uiContextToolCall}
+									uiToolCardFooter={uiToolCardFooter}
+									onUiAction={readOnly ? undefined : onUiAction}
+									key={renderKey}
+									message={m}
+									qnIndex={qIdx}
+									qnActive={qIdx !== undefined ? qIdx === activeIdx : undefined}
+									onJump={jumpTo}
+									toolResults={toolResults}
+									liveOutputs={hasToolCall(m) ? liveOutputs : EMPTY_LIVE}
+									toolStatuses={toolStatuses}
+									streaming={isStreamingThis}
+									onKillBash={readOnly ? undefined : onKillBash}
+									onRetry={!readOnly && m.id === lastId ? onRetry : undefined}
+									toolsWrap={toolsWrap}
+									streamFoldTools={streamFoldTools}
+									toolImages={toolImages}
+									thinkingWrap={thinkingWrap}
+									thinkingTranslateModel={thinkingTranslateModel}
+									fallbackModel={
+										fallbackModel ??
+										(state.model
+											? state.model.provider && !state.model.id.includes("/")
+												? `${state.model.provider}/${state.model.id}`
+												: state.model.id
+											: null)
+									}
+									isLast={m.id === lastId}
+									onEdit={readOnly ? undefined : onEdit}
+									readOnly={readOnly}
+									messageLabel={messageLabels?.get(m.id)}
+									onRollbackEdit={rollbackEdit}
+									canRollbackEdit={!readOnly && !!onEdit && precedingQuestions.has(m.id)}
+									editRequest={
+										editRequest && editRequest.session === state.sessionFile && editRequest.id === m.id
+											? editRequest
+											: undefined
+									}
+									questionAttachments={questionAttachments.get(m.id)}
+									onCollapse={fold ? collapse : undefined}
+									searchActive={searchOpen}
+									autoExpand={false}
+								/>
+							</LazyMount>
+						);
 					};
 					if (!afterDiff) return renderItemNode();
 					return (
@@ -2540,8 +2556,7 @@ export function MessageList({
 				{state.compaction && <CompactionBanner compaction={state.compaction} />}
 				{state.isStreaming &&
 					(messages.length === 0 ||
-						((messages[messages.length - 1]?.role === "user" ||
-							messages[messages.length - 1]?.role === "custom") &&
+						((messages[messages.length - 1]?.role === "user" || messages[messages.length - 1]?.role === "custom") &&
 							!visibleStreamingMessage)) && (
 						<StreamingWaitLine
 							startedAt={

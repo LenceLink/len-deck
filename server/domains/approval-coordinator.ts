@@ -129,12 +129,7 @@ export class ApprovalCoordinator<TMeta = unknown> {
 		return true;
 	}
 
-	resolve(
-		id: string,
-		decision: ApprovalDecision,
-		editedParams?: Record<string, unknown>,
-		reason?: string,
-	): boolean {
+	resolve(id: string, decision: ApprovalDecision, editedParams?: Record<string, unknown>, reason?: string): boolean {
 		const entry = this.pending.get(id);
 		if (!entry) return false;
 		this.pending.delete(id);
@@ -147,12 +142,13 @@ export class ApprovalCoordinator<TMeta = unknown> {
 
 	denyAll(reason: string): void {
 		if (this.pending.size === 0) return;
-		for (const [id, entry] of this.pending) {
+		const entries = [...this.pending.entries()];
+		this.pending.clear();
+		for (const [id, entry] of entries) {
 			this.clearTimer(id);
 			entry.onRespond("deny", undefined, reason);
 			this.hooks.send({ type: "tool_approval_resolved", id });
 		}
-		this.pending.clear();
 		this.hooks.flushSnapshot();
 	}
 
@@ -176,6 +172,7 @@ export class ApprovalCoordinator<TMeta = unknown> {
 	}
 
 	dispose(): void {
+		this.denyAll("disposed");
 		for (const timer of this.timers.values()) {
 			clearTimeout(timer);
 		}

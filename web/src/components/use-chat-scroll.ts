@@ -37,6 +37,8 @@ export interface UseChatScrollOptions {
 	scrollRef?: React.RefObject<HTMLDivElement | null>;
 	stickRef?: React.MutableRefObject<boolean>;
 	escapedRef?: React.MutableRefObject<boolean>;
+	/** 可选自动贴底总闸（如 ScrollViewportController.canAutoPinToBottom） */
+	canAutoPin?: () => boolean;
 }
 
 export interface UseChatScrollReturn {
@@ -129,6 +131,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	const pinToBottom = useCallback(() => {
 		const el = scrollRef.current;
 		if (!el) return;
+		if (opts.canAutoPin && !opts.canAutoPin()) return;
 		if (escapedRef.current || !stickRef.current || Date.now() - userUpwardGestureTimeRef.current < 500) {
 			return;
 		}
@@ -402,7 +405,13 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	}, [conversationId, sessionFile, lastQuestionId, jumpTarget, urlJumpMessageId, messages.length, scrollToBottom]);
 
 	useEffect(() => {
-		if (pendingConvBottomRef.current && messages.length > 0 && !jumpTarget && !urlJumpMessageId && !escapedRef.current) {
+		if (
+			pendingConvBottomRef.current &&
+			messages.length > 0 &&
+			!jumpTarget &&
+			!urlJumpMessageId &&
+			!escapedRef.current
+		) {
 			pendingConvBottomRef.current = false;
 			scrollToBottom();
 		}

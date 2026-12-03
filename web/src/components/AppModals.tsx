@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { Fragment, lazy, Suspense } from "react";
 import { createPortal } from "react-dom";
 import { FiRefreshCw } from "react-icons/fi";
 import { isDesktopShell } from "../desktop";
@@ -330,9 +330,7 @@ export function AppModals({
 						{content}
 					</Suspense>
 				) : (
-					<div key={item.id} style={{ display: "contents" }}>
-						{content}
-					</div>
+					<Fragment key={item.id}>{content}</Fragment>
 				);
 			})}
 			{(pendingPermRequest || pendingPathRequest || pluginPathConfirm) &&

@@ -71,9 +71,7 @@ export function normalizeTurnUsage(
 
 	// 当驱动明确声明 input 包含 cachedRead 且值不小于 cachedRead 时，拆出净 input
 	const input =
-		opts?.inputExcludesCached === false && cachedRead > 0 && rawIn >= cachedRead
-			? rawIn - cachedRead
-			: rawIn;
+		opts?.inputExcludesCached === false && cachedRead > 0 && rawIn >= cachedRead ? rawIn - cachedRead : rawIn;
 
 	const promptTokens = input + cachedRead + cacheWrite;
 	const total = promptTokens + output;
@@ -83,9 +81,7 @@ export function normalizeTurnUsage(
 			: null;
 	const contextUsed = explicitCtx ?? (promptTokens > 0 ? total : null);
 	const costUSD =
-		typeof raw.costUSD === "number" && Number.isFinite(raw.costUSD) && raw.costUSD >= 0
-			? raw.costUSD
-			: undefined;
+		typeof raw.costUSD === "number" && Number.isFinite(raw.costUSD) && raw.costUSD >= 0 ? raw.costUSD : undefined;
 
 	return {
 		input,
@@ -152,9 +148,31 @@ export function mergeToolArgumentsText(prevText: string | undefined, nextChunk: 
 	if (!nextChunk) return prevText ?? "";
 	if (!prevText) return nextChunk;
 	if (nextChunk === prevText) return prevText;
-	// 若新串本身是完整 JSON 对象或已包含旧前缀，直接替换
-	const trimmed = nextChunk.trimStart();
-	if (nextChunk.startsWith(prevText) || (trimmed.startsWith("{") && trimmed.endsWith("}"))) {
+	// 若新串已包含旧前缀，或新串为完整 JSON 对象且旧串并非未闭合 JSON 前缀，则直接替换
+	const trimmed = nextChunk.trim();
+	const isCompleteJsonObject =
+		trimmed.startsWith("{") &&
+		trimmed.endsWith("}") &&
+		(() => {
+			try {
+				JSON.parse(trimmed);
+				return true;
+			} catch {
+				return false;
+			}
+		})();
+	const prevTrimmed = prevText.trimStart();
+	const prevIncompleteJson =
+		prevTrimmed.startsWith("{") &&
+		(() => {
+			try {
+				JSON.parse(prevTrimmed);
+				return false;
+			} catch {
+				return true;
+			}
+		})();
+	if (nextChunk.startsWith(prevText) || (isCompleteJsonObject && !prevIncompleteJson)) {
 		return nextChunk;
 	}
 	return prevText + nextChunk;

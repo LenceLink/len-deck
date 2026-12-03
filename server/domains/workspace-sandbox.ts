@@ -39,7 +39,12 @@ export interface WorkspaceSandboxHost {
 	setWorktreeInfo?: (info: WorktreeInfo | null) => void;
 }
 
-function emitNotice(host: WorkspaceSandboxHost, level: "info" | "warning" | "error", text: string, textEn: string): void {
+function emitNotice(
+	host: WorkspaceSandboxHost,
+	level: "info" | "warning" | "error",
+	text: string,
+	textEn: string,
+): void {
 	host.emit({ type: "notice", level, text, textEn });
 }
 
@@ -65,7 +70,12 @@ export async function createWorkspaceSandbox(
 			`🧪 Sandbox "${sandbox.name}" started (${modeEn}; restricted file editing only, arbitrary scripts are disabled)`,
 		);
 	} catch (err) {
-		emitNotice(host, "error", `创建沙盒失败：${(err as Error).message}`, `Failed to create sandbox: ${(err as Error).message}`);
+		emitNotice(
+			host,
+			"error",
+			`创建沙盒失败：${(err as Error).message}`,
+			`Failed to create sandbox: ${(err as Error).message}`,
+		);
 	}
 }
 
@@ -88,7 +98,12 @@ export async function resetWorkspaceSandbox(host: WorkspaceSandboxHost, path?: s
 				: `🔄 Cleared and reset sandbox "${sandbox.name}"`,
 		);
 	} catch (err) {
-		emitNotice(host, "error", `重置沙盒失败：${(err as Error).message}`, `Failed to reset sandbox: ${(err as Error).message}`);
+		emitNotice(
+			host,
+			"error",
+			`重置沙盒失败：${(err as Error).message}`,
+			`Failed to reset sandbox: ${(err as Error).message}`,
+		);
 	}
 }
 
@@ -137,11 +152,20 @@ export async function promoteWorkspaceSandbox(
 			`📤 Exported sandbox "${sandbox.name}" to formal project: ${resolvedTarget} (${copiedFiles} files)`,
 		);
 	} catch (err) {
-		emitNotice(host, "error", `导出沙盒失败：${(err as Error).message}`, `Failed to export sandbox: ${(err as Error).message}`);
+		emitNotice(
+			host,
+			"error",
+			`导出沙盒失败：${(err as Error).message}`,
+			`Failed to export sandbox: ${(err as Error).message}`,
+		);
 	}
 }
 
-export async function diffWorkspaceSandbox(host: WorkspaceSandboxHost, path?: string, requestId?: string): Promise<void> {
+export async function diffWorkspaceSandbox(
+	host: WorkspaceSandboxHost,
+	path?: string,
+	requestId?: string,
+): Promise<void> {
 	const target = path?.trim() || host.cwd;
 	try {
 		const res = await host.sandboxes.diffWithSource(target);
@@ -185,7 +209,9 @@ export async function applyWorkspaceSandboxToSource(
 	try {
 		const { sandbox, sourcePath, copiedFiles, deletedFiles } = host.coordinateLifecycle
 			? await host.coordinateLifecycle(target, "apply", expectedRevision)
-			: await host.sandboxes.withLifecycle(target, async (_info, lifecycle) => lifecycle.applyToSource(expectedRevision));
+			: await host.sandboxes.withLifecycle(target, async (_info, lifecycle) =>
+					lifecycle.applyToSource(expectedRevision),
+				);
 		const delSuffixZh = deletedFiles ? `，清理 ${deletedFiles} 个已删除文件` : "";
 		const delSuffixEn = deletedFiles ? `, pruned ${deletedFiles} deleted files` : "";
 		emitNotice(
@@ -242,7 +268,12 @@ export async function destroyWorkspaceSandbox(host: WorkspaceSandboxHost, path: 
 			`🗑️ Destroyed sandbox project "${sbx.name}" and cleaned up isolated directory`,
 		);
 	} catch (err) {
-		emitNotice(host, "error", `销毁沙盒失败：${(err as Error).message}`, `Failed to destroy sandbox: ${(err as Error).message}`);
+		emitNotice(
+			host,
+			"error",
+			`销毁沙盒失败：${(err as Error).message}`,
+			`Failed to destroy sandbox: ${(err as Error).message}`,
+		);
 	}
 }
 
@@ -262,7 +293,9 @@ export async function removeHostWorktree(host: WorkspaceSandboxHost, targetPath:
 	try {
 		const normTarget = normalizeWirePath(resolve(host.cwd, targetPath));
 		const currentWt = host.getWorktreeInfo?.();
-		const isCurrent = currentWt?.currentPath === normTarget || isSameOrSubpath(host.cwd, normTarget);
+		const isCurrent =
+			(currentWt?.currentPath ? isSameOrSubpath(currentWt.currentPath, normTarget) : false) ||
+			isSameOrSubpath(host.cwd, normTarget);
 		const fallback = currentWt?.mainPath;
 		if (isCurrent && fallback && !isSameOrSubpath(fallback, normTarget)) {
 			await host.setCwd(fallback);

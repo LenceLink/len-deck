@@ -58,11 +58,7 @@ import {
 	reconcileHangingToolCallsOnTurnEnd,
 	upsertStreamingToolCall,
 } from "../domains/turn-normalizer.js";
-import {
-	ModelAdminService,
-	resolveCatalogThinkingLevels,
-	clampThinkingLevelToAvailable,
-} from "../model-admin.js";
+import { ModelAdminService, resolveCatalogThinkingLevels, clampThinkingLevelToAvailable } from "../model-admin.js";
 import { WebUIContext } from "../webui-context.js";
 import type { BaseAgentDriver, AgentEventSink, AgentTurnMeta } from "./driver-base.js";
 import {
@@ -90,7 +86,11 @@ import {
 	rebuildAgyConversationFromTranscript,
 } from "./agy-session-sync.js";
 import { computeConversationCostBreakdown, subscribeModelPricingChanges } from "./model-pricing.js";
-import { isBillionContextEnabled, syncAgyReviewAutoApproveState, syncBillionContextProxyState } from "./billion-context-proxy.js";
+import {
+	isBillionContextEnabled,
+	syncAgyReviewAutoApproveState,
+	syncBillionContextProxyState,
+} from "./billion-context-proxy.js";
 import type { UniversalSessionStore } from "./session-store.js";
 import type { UniversalConversation } from "./universal-types.js";
 import {
@@ -135,11 +135,7 @@ import {
 	formatPromptWithSkills,
 	materializeUploads,
 } from "../domains/attachments.js";
-import {
-	SessionDraftCache,
-	emitSessionSearchResults,
-	finalizeSessionSearchResults,
-} from "../domains/session-meta.js";
+import { SessionDraftCache, emitSessionSearchResults, finalizeSessionSearchResults } from "../domains/session-meta.js";
 import type { PluginCommandDef } from "../plugins.js";
 import { scmCommitContext } from "../scm.js";
 import {
@@ -207,7 +203,10 @@ function buildRebuiltContext(messages: readonly UiMessage[]): string {
 		let body = messageTextWithQuotes(m).trim();
 		if (m.role === "assistant" && Array.isArray(m.content)) {
 			const toolNames = m.content
-				.filter((b): b is { type: "toolCall"; id: string; name: string } => b.type === "toolCall" && typeof b.name === "string")
+				.filter(
+					(b): b is { type: "toolCall"; id: string; name: string } =>
+						b.type === "toolCall" && typeof b.name === "string",
+				)
 				.map((b) => b.name);
 			if (toolNames.length > 0) {
 				const toolTag = `[Tools called: ${toolNames.join(", ")}]`;
@@ -1006,7 +1005,7 @@ export class UniversalSession implements DispatchSession {
 		const nextWin =
 			typeof usage.contextWindow === "number" && usage.contextWindow > 0
 				? usage.contextWindow
-				: (conv.stats?.contextUsage?.contextWindow || fallbackWin || this.resolveCurrentModelContextWindow());
+				: conv.stats?.contextUsage?.contextWindow || fallbackWin || this.resolveCurrentModelContextWindow();
 		if (!conv.stats) {
 			conv.stats = {
 				tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
@@ -1048,7 +1047,8 @@ export class UniversalSession implements DispatchSession {
 				cost += u.costUSD ?? 0;
 			}
 			// 多步工具调用以最后一步的请求上下文为准，避免把同轮多步输入重复叠加为上下文窗口大小
-			const lastStep = Array.isArray(m.stepUsages) && m.stepUsages.length > 0 ? m.stepUsages[m.stepUsages.length - 1] : undefined;
+			const lastStep =
+				Array.isArray(m.stepUsages) && m.stepUsages.length > 0 ? m.stepUsages[m.stepUsages.length - 1] : undefined;
 			const ctxSource = lastStep ?? u;
 			if (ctxSource) {
 				const stepTotal =
@@ -1185,9 +1185,9 @@ export class UniversalSession implements DispatchSession {
 		const conv = convOverride ?? this.conversations.get(this.activeConvId);
 		const canPersistConv = Boolean(
 			conv &&
-				!conv.isEphemeral &&
-				!conv.isSubagent &&
-				(!this.unpersistedConvIds.has(conv.id) || conv.messages.length > 0),
+			!conv.isEphemeral &&
+			!conv.isSubagent &&
+			(!this.unpersistedConvIds.has(conv.id) || conv.messages.length > 0),
 		);
 		this.stateStore.saveEngineSession(this.clientId, this.engine, {
 			cwd: this.cwd,
@@ -1232,16 +1232,12 @@ export class UniversalSession implements DispatchSession {
 		model: string;
 	} | null {
 		const activeTurn =
-			this.isStreaming && this.turn && this.turnConvId === convId
-				? this.turn
-				: (this.bgTurns.get(convId) ?? null);
+			this.isStreaming && this.turn && this.turnConvId === convId ? this.turn : (this.bgTurns.get(convId) ?? null);
 		if (!activeTurn) return null;
 		const conv = activeTurn.conv;
 		return {
 			messages:
-				activeTurn.pendingToolResults.length > 0
-					? [...conv.messages, ...activeTurn.pendingToolResults]
-					: conv.messages,
+				activeTurn.pendingToolResults.length > 0 ? [...conv.messages, ...activeTurn.pendingToolResults] : conv.messages,
 			streamingMessage: activeTurn.streamingMessage,
 			turnTiming: conv.turnTiming ?? null,
 			turnDiffs: conv.turnDiffs ?? [],
@@ -1368,8 +1364,7 @@ export class UniversalSession implements DispatchSession {
 			queue: peerLive
 				? peerLive.queue
 				: (() => {
-						const convTurn =
-							this.turn && this.turnConvId === conv.id ? this.turn : (this.bgTurns.get(conv.id) ?? null);
+						const convTurn = this.turn && this.turnConvId === conv.id ? this.turn : (this.bgTurns.get(conv.id) ?? null);
 						const convFollowUp = this.getFollowUpQueue(conv.id);
 						return {
 							steering: (convTurn?.steeringQueue ?? []).map((q) => q.text),
@@ -1402,9 +1397,7 @@ export class UniversalSession implements DispatchSession {
 				// 使底栏 Token 用量与预估扣费在每步模型调用后即可更新，而不必等到整轮彻底结束。
 				const liveTurnTiming = peerLive ? peerLive.turnTiming : (conv.turnTiming ?? null);
 				const activeLiveUsage =
-					(localStreaming || Boolean(peerLive)) &&
-					liveTurnTiming &&
-					liveTurnTiming.finishedAt === undefined
+					(localStreaming || Boolean(peerLive)) && liveTurnTiming && liveTurnTiming.finishedAt === undefined
 						? liveTurnTiming.turnUsage
 						: undefined;
 				const liveIn = activeLiveUsage?.inputTokens ?? 0;
@@ -1942,7 +1935,10 @@ export class UniversalSession implements DispatchSession {
 						taskStopId: typeof args.task_id === "string" ? args.task_id : undefined,
 					});
 					// agy 的 run_command 超时转后台后 ACP 可能不推文本，启动轻量轮询同步 transcript.jsonl 的后台任务状态（启动与结束均及时推送）
-					if (toolName === "run_command" && (turnDriver.id === "agy" || turnDriver.id === "agy-acp" || turnDriver.id === "agy-quick")) {
+					if (
+						toolName === "run_command" &&
+						(turnDriver.id === "agy" || turnDriver.id === "agy-acp" || turnDriver.id === "agy-quick")
+					) {
 						let lastCount = this.collectAgyBgTasks().length;
 						let seenActive = lastCount > 0;
 						let ticks = 0;
@@ -2050,10 +2046,14 @@ export class UniversalSession implements DispatchSession {
 					const matched = sm?.content.find((b) => b.type === "toolCall" && b.id === callId);
 					const toolName =
 						matched && matched.type === "toolCall" && typeof matched.name === "string" ? matched.name : "tool";
-					const safeText = outputDelta.length > 64 * 1024 ? outputDelta.slice(outputDelta.length - 64 * 1024) : outputDelta;
+					const safeText =
+						outputDelta.length > 64 * 1024 ? outputDelta.slice(outputDelta.length - 64 * 1024) : outputDelta;
 					// agy-acp 转后台任务时会在 in_progress 阶段通过 onToolUpdate 推送 task id 与日志路径
 					// 必须锚定在输出开头且 taskId 归属当前会话，避免 grep/read_file 读到日志文本时误判为后台任务
-					const bgUpdateMatch = /^(?:Created At:[^\r\n]*\r?\n)?Tool is running as a background task with task id:\s*([^\s\r\n]+)/i.exec(safeText.trimStart());
+					const bgUpdateMatch =
+						/^(?:Created At:[^\r\n]*\r?\n)?Tool is running as a background task with task id:\s*([^\s\r\n]+)/i.exec(
+							safeText.trimStart(),
+						);
 					if (bgUpdateMatch?.[1]) {
 						const taskId = bgUpdateMatch[1].replace(/[.,;]+$/, "");
 						if (!conv.driverSessionId || taskId.startsWith(`${conv.driverSessionId}/task-`)) {
@@ -2110,7 +2110,10 @@ export class UniversalSession implements DispatchSession {
 					const meta = this.toolCallMeta.get(callId);
 					if (meta) {
 						this.toolCallMeta.delete(callId);
-						const bgMatch = /^(?:Created At:[^\r\n]*\r?\n)?Tool is running as a background task with task id:\s*([^\s\r\n]+)/i.exec(text.trimStart());
+						const bgMatch =
+							/^(?:Created At:[^\r\n]*\r?\n)?Tool is running as a background task with task id:\s*([^\s\r\n]+)/i.exec(
+								text.trimStart(),
+							);
 						if (bgMatch?.[1]) {
 							const taskId = bgMatch[1].replace(/[.,;]+$/, "");
 							if (!conv.driverSessionId || taskId.startsWith(`${conv.driverSessionId}/task-`)) {
@@ -2138,8 +2141,7 @@ export class UniversalSession implements DispatchSession {
 								/Command running in background with ID:\s*([^\s.,;]+)|"backgroundTaskId"\s*:\s*"([^"]+)"/i.exec(text);
 							const bgTaskId = claudeBgMatch?.[1] || claudeBgMatch?.[2];
 							if (bgTaskId) {
-								const outFileMatch =
-									/Output file:\s*([^\s\r\n]+)|"outputFilePath"\s*:\s*"([^"]+)"/i.exec(text);
+								const outFileMatch = /Output file:\s*([^\s\r\n]+)|"outputFilePath"\s*:\s*"([^"]+)"/i.exec(text);
 								const logPath = outFileMatch?.[1] || outFileMatch?.[2];
 								this.agyBgTasks.set(bgTaskId, {
 									taskId: bgTaskId,
@@ -2212,7 +2214,10 @@ export class UniversalSession implements DispatchSession {
 					}
 					if (/stopped due to server restart/i.test(chunkText)) {
 						for (const [tid, item] of this.agyBgTasks.entries()) {
-							if (item.origin === conv.id || (conv.driverSessionId && tid.startsWith(`${conv.driverSessionId}/task-`))) {
+							if (
+								item.origin === conv.id ||
+								(conv.driverSessionId && tid.startsWith(`${conv.driverSessionId}/task-`))
+							) {
 								this.agyBgTasks.delete(tid);
 								bgChanged = true;
 							}
@@ -2324,11 +2329,7 @@ export class UniversalSession implements DispatchSession {
 						signal.addEventListener("abort", onAbort, { once: true });
 						// 复用通用 pendingQuestions / question_pending / resolveQuestion 链路
 						const bridgeDriver = {
-							respondQuestion: async (
-								_requestId: string,
-								answers: QuestionAnswer[],
-								cancelled?: boolean,
-							) => {
+							respondQuestion: async (_requestId: string, answers: QuestionAnswer[], cancelled?: boolean) => {
 								finish(cancelled ? null : answers);
 								return true;
 							},
@@ -2516,21 +2517,19 @@ export class UniversalSession implements DispatchSession {
 			return false;
 		}
 		turn.lastUsageCheckAt = now;
-		let live:
-			| {
-					latest: { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number };
-					turnOutputTokens: number;
-					turnUsage: { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number };
-					stepUsages: Array<{
-						label: string;
-						source?: "bili";
-						inputTokens: number;
-						outputTokens: number;
-						cacheReadTokens: number;
-						cacheWriteTokens: number;
-					}>;
-			  }
-			| null = null;
+		let live: {
+			latest: { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number };
+			turnOutputTokens: number;
+			turnUsage: { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number };
+			stepUsages: Array<{
+				label: string;
+				source?: "bili";
+				inputTokens: number;
+				outputTokens: number;
+				cacheReadTokens: number;
+				cacheWriteTokens: number;
+			}>;
+		} | null = null;
 		if (isCb || isClaudeBili) {
 			const userMsg = turn.userMessageId ? conv.messages.find((m) => m.id === turn.userMessageId) : null;
 			const turnStartMs = typeof userMsg?.timestamp === "number" ? userMsg.timestamp : null;
@@ -2685,7 +2684,10 @@ export class UniversalSession implements DispatchSession {
 	}
 
 	/** 将指定会话的后台运行轮次无缝接回前台 */
-	private attachBgTurnToForeground(convId: string, disposeCurrentDriver = true): NonNullable<UniversalSession["turn"]> | null {
+	private attachBgTurnToForeground(
+		convId: string,
+		disposeCurrentDriver = true,
+	): NonNullable<UniversalSession["turn"]> | null {
 		const bgTurn = this.bgTurns.get(convId) ?? null;
 		if (!bgTurn) return null;
 		this.bgTurns.delete(convId);
@@ -2743,7 +2745,10 @@ export class UniversalSession implements DispatchSession {
 		const turnDriver = turn.driver;
 		const turnModel = meta?.model ?? turn.model ?? this.currentModel;
 		const turnWin =
-			meta?.contextWindow ?? meta?.usage?.contextWindow ?? turn.contextWindow ?? this.resolveCurrentModelContextWindow();
+			meta?.contextWindow ??
+			meta?.usage?.contextWindow ??
+			turn.contextWindow ??
+			this.resolveCurrentModelContextWindow();
 		const streamMsg = turn.streamingMessage;
 
 		if (streamMsg) {
@@ -2758,8 +2763,7 @@ export class UniversalSession implements DispatchSession {
 			if (typeof streamMsg.durationMs !== "number") {
 				streamMsg.durationMs = Math.max(0, nowTs - startTs);
 			}
-			const firstTokenAt =
-				conv.turnTiming?.firstTokenAt ?? turn.firstTokenAt ?? streamMsg.firstTokenAt ?? null;
+			const firstTokenAt = conv.turnTiming?.firstTokenAt ?? turn.firstTokenAt ?? streamMsg.firstTokenAt ?? null;
 			if (firstTokenAt) {
 				streamMsg.ttftMs = Math.max(0, firstTokenAt - startTs);
 				const genDurationMs = turn.activeGenMs > 0 ? turn.activeGenMs : Math.max(0, nowTs - firstTokenAt);
@@ -2793,8 +2797,7 @@ export class UniversalSession implements DispatchSession {
 						conv.turnTiming.genDurationMs = genMs;
 						conv.turnTiming.activeGenMs = genMs;
 					}
-					if (typeof streamMsg.tokensPerSec === "number")
-						conv.turnTiming.tokensPerSec = streamMsg.tokensPerSec;
+					if (typeof streamMsg.tokensPerSec === "number") conv.turnTiming.tokensPerSec = streamMsg.tokensPerSec;
 					else delete conv.turnTiming.tokensPerSec;
 				}
 				streamMsg.model = streamMsg.model ?? turnModel;
@@ -2948,7 +2951,15 @@ export class UniversalSession implements DispatchSession {
 		};
 		if ((convEngine === "agy" || convEngine === "agy-acp" || convEngine === "agy-quick") && streamMsg) {
 			// 汇总步骤明细中由 bili 代理内部循环产生的额外 token（agy 的 meta.usage 不含被覆盖的中间轮次）
-			const sumBiliStepTokens = (steps?: Array<{ source?: string; inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number }>) => {
+			const sumBiliStepTokens = (
+				steps?: Array<{
+					source?: string;
+					inputTokens?: number;
+					outputTokens?: number;
+					cacheReadTokens?: number;
+					cacheWriteTokens?: number;
+				}>,
+			) => {
 				let input = 0;
 				let output = 0;
 				let cacheRead = 0;
@@ -3262,8 +3273,7 @@ export class UniversalSession implements DispatchSession {
 		if (!this.disposed) {
 			const next = this.shiftFollowUpQueue(conv.id);
 			if (next) {
-				const shouldRunBg =
-					this.activeConvId !== conv.id || normalizePathKey(turn.cwd) !== normalizePathKey(this.cwd);
+				const shouldRunBg = this.activeConvId !== conv.id || normalizePathKey(turn.cwd) !== normalizePathKey(this.cwd);
 				if (!shouldRunBg) {
 					this.flushSnapshot(true);
 				} else {
@@ -3314,19 +3324,11 @@ export class UniversalSession implements DispatchSession {
 		}
 		const res = await turn.driver.steerTurn(sessionId, item.text, item.attachments);
 		if (!res.ok) {
-			this.fallbackSteerToFollowUp(
-				turn,
-				item.id,
-				`插队发送失败（${res.reason || "未知原因"}），已自动降级为排队发送`,
-			);
+			this.fallbackSteerToFollowUp(turn, item.id, `插队发送失败（${res.reason || "未知原因"}），已自动降级为排队发送`);
 		}
 	}
 
-	private fallbackSteerToFollowUp(
-		turn: NonNullable<UniversalSession["turn"]>,
-		itemId: string,
-		noticeZh: string,
-	): void {
+	private fallbackSteerToFollowUp(turn: NonNullable<UniversalSession["turn"]>, itemId: string, noticeZh: string): void {
 		const idx = turn.steeringQueue.findIndex((q) => q.id === itemId);
 		if (idx < 0) return;
 		const [removed] = turn.steeringQueue.splice(idx, 1);
@@ -3404,8 +3406,7 @@ export class UniversalSession implements DispatchSession {
 				(convEngine === "agy" || convEngine === "agy-acp" || convEngine === "agy-quick") && sid
 					? findAgyTurnLiveUsage(sid, { preSteer: true })
 					: null;
-			const segUsage =
-				preSteerLive?.turnUsage ?? conv.turnTiming?.turnUsage ?? conv.turnTiming?.lastRequestUsage;
+			const segUsage = preSteerLive?.turnUsage ?? conv.turnTiming?.turnUsage ?? conv.turnTiming?.lastRequestUsage;
 			if (segUsage) {
 				streamMsg.usage = {
 					inputTokens: segUsage.inputTokens ?? 0,
@@ -3436,7 +3437,7 @@ export class UniversalSession implements DispatchSession {
 				if (firstText && "text" in firstText && typeof firstText.text === "string") {
 					firstText.text += chunkText;
 					conv.engine = this.engine;
-			conv.updatedAt = now;
+					conv.updatedAt = now;
 					if (!conv.isEphemeral) this.store.saveConversation(turn.cwd, conv);
 					if (isFg) this.flushSnapshot(true);
 					return;
@@ -3655,12 +3656,7 @@ export class UniversalSession implements DispatchSession {
 	}
 
 	/** 处理前端提交或取消的问卷应答，并支持跨端委托给正在运行该会话的宿主端 */
-	resolveQuestion(
-		id: string,
-		answers: QuestionAnswer[],
-		cancelled?: boolean,
-		cancelReason?: string,
-	): boolean {
+	resolveQuestion(id: string, answers: QuestionAnswer[], cancelled?: boolean, cancelReason?: string): boolean {
 		const entry = this.pendingQuestions.get(id);
 		if (!entry) {
 			const peerOwner = this.findStreamingPeer?.(this.cwd, this.activeConvId);
@@ -3740,11 +3736,10 @@ export class UniversalSession implements DispatchSession {
 		peerSteerDelaySec?: number,
 	): Promise<"steer" | "followUp" | null> {
 		const activeTurn =
-			this.isStreaming && this.turn && this.turnConvId === convId
-				? this.turn
-				: (this.bgTurns.get(convId) ?? null);
+			this.isStreaming && this.turn && this.turnConvId === convId ? this.turn : (this.bgTurns.get(convId) ?? null);
 		if (!activeTurn) return null;
-		const forceFollowUp = forceQueue === true || ((this.engine === "agy-acp" || this.engine === "agy-quick") && !peerSteerSettingOn);
+		const forceFollowUp =
+			forceQueue === true || ((this.engine === "agy-acp" || this.engine === "agy-quick") && !peerSteerSettingOn);
 		if (forceFollowUp || typeof activeTurn.driver.steerTurn !== "function") {
 			const entry = createQueuedEntry(text, { attachments });
 			this.pushFollowUpQueue(convId, entry);
@@ -3841,9 +3836,7 @@ export class UniversalSession implements DispatchSession {
 	/** 立即发送指定的排队或插队消息：steer 跳过 1.5s 缓冲窗；followUp 立即转为 steer 注入（空闲时直接发送） */
 	sendQueuedNow(kind: "steer" | "followUp", text: string, index?: number, id?: string): void {
 		const turn =
-			this.turn && this.turnConvId === this.activeConvId
-				? this.turn
-				: (this.bgTurns.get(this.activeConvId) ?? null);
+			this.turn && this.turnConvId === this.activeConvId ? this.turn : (this.bgTurns.get(this.activeConvId) ?? null);
 		if (!turn) {
 			const peerOwner = this.findStreamingPeer?.(this.cwd, this.activeConvId);
 			if (peerOwner) {
@@ -3866,8 +3859,7 @@ export class UniversalSession implements DispatchSession {
 		index?: number,
 		id?: string,
 	): void {
-		const turn =
-			this.turn && this.turnConvId === convId ? this.turn : (this.bgTurns.get(convId) ?? null);
+		const turn = this.turn && this.turnConvId === convId ? this.turn : (this.bgTurns.get(convId) ?? null);
 		if (kind === "steer") {
 			if (!turn) return;
 			const targetIdx = this.resolveQueueIndex(turn.steeringQueue, text, index, id);
@@ -3923,9 +3915,7 @@ export class UniversalSession implements DispatchSession {
 	removeQueued(kind: "steer" | "followUp", text: string, index?: number, id?: string): void {
 		if (kind === "steer") {
 			const turn =
-				this.turn && this.turnConvId === this.activeConvId
-					? this.turn
-					: (this.bgTurns.get(this.activeConvId) ?? null);
+				this.turn && this.turnConvId === this.activeConvId ? this.turn : (this.bgTurns.get(this.activeConvId) ?? null);
 			if (!turn) {
 				const peerOwner = this.findStreamingPeer?.(this.cwd, this.activeConvId);
 				if (peerOwner) {
@@ -3958,8 +3948,7 @@ export class UniversalSession implements DispatchSession {
 		id?: string,
 	): void {
 		if (kind === "steer") {
-			const turn =
-				this.turn && this.turnConvId === convId ? this.turn : (this.bgTurns.get(convId) ?? null);
+			const turn = this.turn && this.turnConvId === convId ? this.turn : (this.bgTurns.get(convId) ?? null);
 			if (!turn) return;
 			const targetIdx = this.resolveQueueIndex(turn.steeringQueue, text, index, id);
 			if (targetIdx < 0) {
@@ -4215,12 +4204,12 @@ export class UniversalSession implements DispatchSession {
 		const switchCwd = this.cwd;
 		const shouldAsyncAgySync = Boolean(
 			conv &&
-				conv.driverSessionId &&
-				(this.driver.id === "agy" || this.driver.id === "agy-acp") &&
-				!conv.isEphemeral &&
-				!this.disposed &&
-				!this.isConvStreamingLocal(conv.id) &&
-				!this.findStreamingPeer?.(this.cwd, conv.id),
+			conv.driverSessionId &&
+			(this.driver.id === "agy" || this.driver.id === "agy-acp") &&
+			!conv.isEphemeral &&
+			!this.disposed &&
+			!this.isConvStreamingLocal(conv.id) &&
+			!this.findStreamingPeer?.(this.cwd, conv.id),
 		);
 		const targetConvId = conv?.id ?? "";
 		setImmediate(() => {
@@ -4257,10 +4246,10 @@ export class UniversalSession implements DispatchSession {
 			const current = this.conversations.get(this.activeConvId);
 			const alreadyEmptyDraft = Boolean(
 				current &&
-					this.unpersistedConvIds.has(current.id) &&
-					current.messages.length === 0 &&
-					!this.isConvStreaming(current.id) &&
-					!current.isEphemeral,
+				this.unpersistedConvIds.has(current.id) &&
+				current.messages.length === 0 &&
+				!this.isConvStreaming(current.id) &&
+				!current.isEphemeral,
 			);
 			if (!alreadyEmptyDraft) {
 				const draft = this.createEmptyConversation("新对话");
@@ -4675,9 +4664,7 @@ export class UniversalSession implements DispatchSession {
 		}
 
 		const cutIdx = this.computeCutIndexForMessage(targetConv, idx);
-		const nativeRollbackEnabled = Boolean(
-			this.stateStore?.getSettingsSnapshot(this.clientId)?.agyNativeRollback,
-		);
+		const nativeRollbackEnabled = Boolean(this.stateStore?.getSettingsSnapshot(this.clientId)?.agyNativeRollback);
 		if (nativeRollbackEnabled && targetConv.driverSessionId) {
 			const ok = await this.applyNativeRollbackBeforeCut(targetConv, idx, cutIdx);
 			if (!ok) return;
@@ -4835,9 +4822,7 @@ export class UniversalSession implements DispatchSession {
 		const cutIdx = this.computeCutIndexForMessage(conv, idx);
 
 		// 开启 agyNativeRollback 时严格走原生回滚（编辑第 0 条无前置上下文除外），不兼容或失败直接报错不降级
-		const nativeRollbackEnabled = Boolean(
-			this.stateStore?.getSettingsSnapshot(this.clientId)?.agyNativeRollback,
-		);
+		const nativeRollbackEnabled = Boolean(this.stateStore?.getSettingsSnapshot(this.clientId)?.agyNativeRollback);
 		let userTurnIndex = 0;
 		for (let i = 0; i < idx; i++) {
 			if (conv.messages[i]?.role === "user") {
@@ -5152,9 +5137,7 @@ export class UniversalSession implements DispatchSession {
 			typeof this.stateStore.getRemovedProjects === "function"
 				? buildRemovedProjectKeys(this.stateStore.getRemovedProjects(this.clientId))
 				: undefined;
-		const filtered = removedKeys
-			? projects.filter((p) => !removedKeys.has(normalizePathKey(p.path)))
-			: projects;
+		const filtered = removedKeys ? projects.filter((p) => !removedKeys.has(normalizePathKey(p.path))) : projects;
 		this.send({ type: "projects", projects: filtered });
 	}
 
@@ -5166,7 +5149,8 @@ export class UniversalSession implements DispatchSession {
 		let removedAnyConv = false;
 		for (const [id, conv] of Array.from(this.conversations.entries())) {
 			if (!conv.cwd || normalizePathKey(conv.cwd) !== targetKey) continue;
-			const isRunning = (this.isStreaming && this.turnConvId === id) || this.bgTurns.has(id) || Boolean(conv.subagentStreaming);
+			const isRunning =
+				(this.isStreaming && this.turnConvId === id) || this.bgTurns.has(id) || Boolean(conv.subagentStreaming);
 			if (isRunning) continue;
 			this.stopAgyWatcher(id);
 			this.conversations.delete(id);
@@ -5421,7 +5405,8 @@ export class UniversalSession implements DispatchSession {
 			}
 			if (!isDone) {
 				const originStreaming = Boolean(
-					item.origin && (this.isConvStreamingLocal(item.origin) || Boolean(this.findStreamingPeer?.(this.cwd, item.origin))),
+					item.origin &&
+					(this.isConvStreamingLocal(item.origin) || Boolean(this.findStreamingPeer?.(this.cwd, item.origin))),
 				);
 				if (!originStreaming) {
 					const probePath = item.logPath && existsSync(item.logPath) ? item.logPath : otherTranscript;
@@ -5796,10 +5781,7 @@ export class UniversalSession implements DispatchSession {
 		this.flushSnapshot();
 	}
 
-	async setCwd(
-		path: string,
-		opts?: { targetConv?: UniversalConversation; deferSnapshot?: boolean },
-	): Promise<void> {
+	async setCwd(path: string, opts?: { targetConv?: UniversalConversation; deferSnapshot?: boolean }): Promise<void> {
 		assertEngineWorkspaceSupported(this.sandboxes, path, this.engine);
 		if (this.switchingProject) throw new Error("Workspace switch already in progress");
 		this.switchingProject = true;
@@ -5899,7 +5881,9 @@ export class UniversalSession implements DispatchSession {
 			const activeHasModel =
 				(typeof this.activeConv?.lastModel === "string" && !!this.activeConv.lastModel.trim()) ||
 				(Array.isArray(this.activeConv?.messages) &&
-					this.activeConv.messages.some((m) => m?.role === "assistant" && typeof m.model === "string" && !!m.model.trim()));
+					this.activeConv.messages.some(
+						(m) => m?.role === "assistant" && typeof m.model === "string" && !!m.model.trim(),
+					));
 			if (activeHasModel) {
 				await this.restoreConversationModel(this.activeConv, { silent: true }).catch(() => {});
 			} else if (savedModel && savedModel !== this.currentModel) {
@@ -6670,7 +6654,8 @@ export class UniversalSession implements DispatchSession {
 				this.stateStore?.getSettings?.(this.clientId) ??
 				{}) as Record<string, unknown>;
 			const promptMode = rawSettings.commitMsgPromptMode === "replace" ? "replace" : "append";
-			const customPrompt = typeof rawSettings.commitMsgCustomPrompt === "string" ? rawSettings.commitMsgCustomPrompt : "";
+			const customPrompt =
+				typeof rawSettings.commitMsgCustomPrompt === "string" ? rawSettings.commitMsgCustomPrompt : "";
 			const baseSystemPrompt = buildCommitMsgPrompt(promptMode, customPrompt);
 			const systemPrompt = `${baseSystemPrompt}\n\nIMPORTANT: Do NOT call any tools, read files, or run any commands. Use ONLY the diff and status provided in the user message, and output ONLY the single commit subject line immediately.`;
 
@@ -6769,9 +6754,7 @@ export class UniversalSession implements DispatchSession {
 				const secs = Math.round(SCM_COMMITMSG_TIMEOUT_MS / 1000);
 				reply(false, {
 					error:
-						this.lang === "zh"
-							? `生成提交信息超时（${secs} 秒）`
-							: `Commit-message generation timed out (${secs}s)`,
+						this.lang === "zh" ? `生成提交信息超时（${secs} 秒）` : `Commit-message generation timed out (${secs}s)`,
 				});
 				return;
 			}
@@ -7190,10 +7173,10 @@ export class UniversalSession implements DispatchSession {
 					conv.stats.tokens.cacheRead += meta.usage.cacheReadTokens ?? 0;
 					conv.stats.tokens.cacheWrite += meta.usage.cacheWriteTokens ?? 0;
 					conv.stats.tokens.total =
-				conv.stats.tokens.input +
-				conv.stats.tokens.output +
-				conv.stats.tokens.cacheRead +
-				conv.stats.tokens.cacheWrite;
+						conv.stats.tokens.input +
+						conv.stats.tokens.output +
+						conv.stats.tokens.cacheRead +
+						conv.stats.tokens.cacheWrite;
 					if (typeof meta.costUSD === "number") {
 						conv.stats.cost += meta.costUSD;
 					}
@@ -7652,7 +7635,11 @@ export class UniversalSession implements DispatchSession {
 			maxStepIndex,
 			transcriptMaxStep,
 			messages: wakeupMsgs,
-		} = collectAgyWakeupMessages(liveConv.driverSessionId, liveConv.agySyncedStep, liveConv.lastModel ?? this.currentModel);
+		} = collectAgyWakeupMessages(
+			liveConv.driverSessionId,
+			liveConv.agySyncedStep,
+			liveConv.lastModel ?? this.currentModel,
+		);
 		if (transcriptMaxStep >= 0 && liveConv.agySyncedStep > transcriptMaxStep) {
 			// 历史残留水位线高于当前 transcript 最大步数时自愈重校准，避免漏掉后续唤醒输出
 			liveConv.agySyncedStep = findAgyTurnWatermark(liveConv.driverSessionId, {
@@ -7691,7 +7678,9 @@ export class UniversalSession implements DispatchSession {
 		const extractUserText = (m: UiMessage): string => {
 			if (!Array.isArray(m.content)) return "";
 			return m.content
-				.filter((b): b is { type: "text"; text: string } => Boolean(b && typeof b === "object" && b.type === "text" && typeof b.text === "string"))
+				.filter((b): b is { type: "text"; text: string } =>
+					Boolean(b && typeof b === "object" && b.type === "text" && typeof b.text === "string"),
+				)
 				.map((b) => b.text)
 				.join("\n")
 				.trim();
@@ -7883,6 +7872,7 @@ export class UniversalSession implements DispatchSession {
 		this.subagentDrivers.clear();
 		this.subagentWaitListeners.clear();
 		this.files.unwatchDir();
+		this.approvalCoordinator.dispose();
 		this.modelAdmin.dispose();
 		this.webUi.dispose();
 		this.terminals.killAll({ shutdown: true });
