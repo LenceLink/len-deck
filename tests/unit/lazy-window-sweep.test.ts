@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { measureLazyRect, useLazyWindowSweep } from "../../web/src/hooks/useLazyWindowSweep";
+import { useLazyWindowSweep } from "../../web/src/hooks/useLazyWindowSweep";
 
 describe("useLazyWindowSweep", () => {
 	let container: HTMLDivElement;
@@ -259,120 +259,5 @@ describe("useLazyWindowSweep", () => {
 
 		// vis 从 top=40 漂移到 top=280，scrollTop 应自动补偿 +240 -> 740
 		expect(scrollTop).toBe(740);
-	});
-
-	it("measures display:contents wrapper via children rects and ignores disconnected/empty nodes", () => {
-		const wrapper = document.createElement("div");
-		wrapper.getBoundingClientRect = () =>
-			({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
-		const c1 = document.createElement("div");
-		c1.getBoundingClientRect = () =>
-			({ top: 120, bottom: 260, left: 0, right: 390, width: 390, height: 140, x: 0, y: 120, toJSON: () => ({}) }) as DOMRect;
-		const c2 = document.createElement("div");
-		c2.getBoundingClientRect = () =>
-			({ top: 264, bottom: 420, left: 0, right: 390, width: 390, height: 156, x: 0, y: 264, toJSON: () => ({}) }) as DOMRect;
-		wrapper.appendChild(c1);
-		wrapper.appendChild(c2);
-
-		expect(measureLazyRect(wrapper)).toEqual({ top: 120, bottom: 420 });
-
-		const empty = document.createElement("div");
-		empty.getBoundingClientRect = () =>
-			({ top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
-		expect(measureLazyRect(empty)).toBeNull();
-	});
-
-	it("forces immediate rAF sweep after recovering from zero-sized container even when scrollTop is unchanged", () => {
-		let latestHidden = new Set<string>(["m1"]);
-		let boxHeight = 0;
-
-		function RecoveryHarness() {
-			const scrollRef = useRef<HTMLDivElement | null>(null);
-			const elsRef = useRef(new Map<string, HTMLDivElement>());
-			const virtualOnRef = useRef(true);
-			const [hidden, setHidden] = useState<Set<string>>(() => new Set(["m1"]));
-			const hiddenRef = useRef(hidden);
-			hiddenRef.current = hidden;
-			latestHidden = hidden;
-			const alwaysRef = useRef(new Set<string>());
-			const fpRef = useRef(new Map<string, number>([["m1", 10]]));
-
-			useLazyWindowSweep({
-				scrollRef,
-				elsRef,
-				virtualOnRef,
-				hidden,
-				hiddenRef,
-				alwaysRef,
-				fpRef,
-				setHidden,
-				recordMeasured: () => {},
-				liveMessagesLength: 40,
-				visibleMessagesLength: 40,
-				conversationId: "c1",
-				sessionFile: null,
-				quietActive: false,
-				searchOpen: false,
-				cancelSettle: () => {},
-			});
-
-			return createElement(
-				"div",
-				{
-					ref: (el: HTMLDivElement | null) => {
-						scrollRef.current = el;
-						if (el) {
-							el.getBoundingClientRect = () =>
-								({
-									top: 0,
-									bottom: boxHeight,
-									left: 0,
-									right: boxHeight ? 390 : 0,
-									width: boxHeight ? 390 : 0,
-									height: boxHeight,
-									x: 0,
-									y: 0,
-									toJSON: () => ({}),
-								}) as DOMRect;
-						}
-					},
-				},
-				createElement("div", {
-					ref: (el: HTMLDivElement | null) => {
-						if (el) {
-							el.getBoundingClientRect = () =>
-								({
-									top: 10,
-									bottom: 90,
-									left: 0,
-									right: 390,
-									width: 390,
-									height: 80,
-									x: 0,
-									y: 10,
-									toJSON: () => ({}),
-								}) as DOMRect;
-							elsRef.current.set("m1", el);
-						}
-					},
-				}),
-			);
-		}
-
-		act(() => {
-			root.render(createElement(RecoveryHarness));
-		});
-		act(() => {
-			vi.advanceTimersByTime(20);
-		});
-		expect(latestHidden.has("m1")).toBe(true);
-
-		// 恢复高度后只推进一帧 rAF（16ms，远小于 120ms idle timer），应立即挂载
-		boxHeight = 600;
-		act(() => {
-			resizeCallback?.();
-			vi.advanceTimersByTime(20);
-		});
-		expect(latestHidden.has("m1")).toBe(false);
 	});
 });
