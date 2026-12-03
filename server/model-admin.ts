@@ -483,7 +483,7 @@ function loadCatalogThinkingMaps(agentDir: string) {
 	const byPair = new Map<string, { reasoning?: boolean; thinkingLevelMap?: Record<string, string | null> }>();
 	const byId = new Map<string, { reasoning?: boolean; thinkingLevelMap?: Record<string, string | null> }>();
 	try {
-		const doc = readModelsJson(modelsFile);
+		const doc = readModelsJson(agentDir);
 		const providers = (doc.providers ?? {}) as Record<string, { models?: Array<Record<string, unknown>> }>;
 		for (const [pid, prov] of Object.entries(providers)) {
 			for (const entry of prov?.models ?? []) {

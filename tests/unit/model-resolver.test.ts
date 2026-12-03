@@ -11,7 +11,7 @@ import {
 	listCustomModelsFromConfig,
 } from "../../server/model-resolver.js";
 import { ClaudeCodeDriver } from "../../server/universal/drivers/claude-code.js";
-import { ModelAdminService } from "../../server/model-admin.js";
+import { ModelAdminService, resolveCatalogThinkingLevels } from "../../server/model-admin.js";
 
 describe("model-resolver", () => {
 	let testAgentDir: string;
@@ -266,6 +266,50 @@ describe("model-resolver", () => {
 			expect(ant?.source).toBe("stored");
 
 			admin.dispose();
+		});
+	});
+
+	describe("resolveCatalogThinkingLevels", () => {
+		it("应从 agentDir/models.json 读取 thinkingLevelMap 并按真实支持档位过滤", () => {
+			writeFileSync(
+				join(testAgentDir, "models.json"),
+				JSON.stringify({
+					providers: {
+						"wbapi-ant": {
+							baseUrl: "https://example.com",
+							api: "anthropic-messages",
+							models: [
+								{
+									id: "cn:deepseek-v4.1-flash",
+									reasoning: true,
+									thinkingLevelMap: {
+										off: null,
+										minimal: null,
+										low: "low",
+										medium: null,
+										high: "high",
+										xhigh: null,
+										max: "max",
+									},
+								},
+								{
+									id: "cn:plain-model",
+									reasoning: true,
+								},
+							],
+						},
+					},
+				}),
+				"utf8",
+			);
+
+			const fallback = ["off", "low", "medium", "high", "xhigh", "max"];
+			expect(resolveCatalogThinkingLevels("wbapi-ant/cn:deepseek-v4.1-flash", fallback, testAgentDir)).toEqual([
+				"low",
+				"high",
+				"max",
+			]);
+			expect(resolveCatalogThinkingLevels("wbapi-ant/cn:plain-model", fallback, testAgentDir)).toEqual(fallback);
 		});
 	});
 });
