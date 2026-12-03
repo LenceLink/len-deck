@@ -92,6 +92,7 @@ export class MultiEngineBroker {
 	private readonly convEngineMap = new Map<string, EngineId>();
 	private readonly sessionEngineMap = new Map<string, EngineId>();
 	private readonly needsFullSnapshot = new Set<EngineId>();
+	private pendingSessionTarget: { engine: EngineId; pathKey: string; sessionId: string; setAt: number } | null = null;
 	private readonly nativeCliConvIds = new Set<string>();
 	private readonly nativeCliSessionKeys = new Set<string>();
 	private readonly requestedProjectPaths = new Set<string>();
@@ -224,7 +225,13 @@ export class MultiEngineBroker {
 				...(msg.elsewhere ? { elsewhere: msg.elsewhere } : {}),
 			});
 			const isForeground = (this.cliOverlayActive ? "pi" : this.activeEngine) === engine;
-			this.options.sessionIndex?.syncEngineConversations(engine, tagged, msg.activeId, isForeground, this.options.clientId);
+			this.options.sessionIndex?.syncEngineConversations(
+				engine,
+				tagged,
+				msg.activeId,
+				isForeground,
+				this.options.clientId,
+			);
 			for (const [id, owner] of this.convEngineMap.entries()) {
 				if (owner === engine) this.convEngineMap.delete(id);
 			}
@@ -299,6 +306,27 @@ export class MultiEngineBroker {
 			return;
 		}
 		if (engine === this.activeEngine) {
+			if (this.pendingSessionTarget) {
+				if (this.pendingSessionTarget.engine !== engine || Date.now() - this.pendingSessionTarget.setAt > 15_000) {
+					this.pendingSessionTarget = null;
+				} else if (msg.type === "transition_progress" && (msg.phase === "done" || msg.phase === "error")) {
+					this.pendingSessionTarget = null;
+				} else if (msg.type === "snapshot_delta") {
+					return;
+				} else if (msg.type === "snapshot") {
+					const t = this.pendingSessionTarget;
+					const sfKey = normalizePathKey(msg.state?.sessionFile ?? "");
+					const sid = msg.state?.sessionId ?? "";
+					const cid = msg.state?.conversationId ?? "";
+					const matches =
+						(Boolean(t.pathKey) &&
+							Boolean(sfKey) &&
+							(sfKey === t.pathKey || sfKey.endsWith("/" + t.pathKey) || t.pathKey.endsWith("/" + sfKey))) ||
+						(Boolean(t.sessionId) && (sid === t.sessionId || cid === t.sessionId));
+					if (!matches) return;
+					this.pendingSessionTarget = null;
+				}
+			}
 			if (msg.type === "snapshot") {
 				this.needsFullSnapshot.delete(engine);
 			} else if (msg.type === "snapshot_delta" && this.needsFullSnapshot.has(engine)) {
@@ -475,7 +503,11 @@ export class MultiEngineBroker {
 		const handoffSource = opts?.handoff ? extractHandoffSource(this.attached.get(prevEngine)?.cs) : null;
 		const handoffPrompt = handoffSource ? buildEngineHandoffPrompt(handoffSource.messages, prevEngine) : undefined;
 		this.activeEngine = targetEngine;
-		this.needsFullSnapshot.add(targetEngine);
+		if (opts?.skipSnapshot) {
+			this.needsFullSnapshot.delete(targetEngine);
+		} else {
+			this.needsFullSnapshot.add(targetEngine);
+		}
 		this.options.onEngineChanged(targetEngine);
 		const cs = await this.ensureAttached(targetEngine);
 		if (this.disposed || seq !== this.switchSeq) return null;
@@ -594,6 +626,7 @@ export class MultiEngineBroker {
 			msg.type === "switch_session"
 		) {
 			this.pendingHandoffs.delete(this.activeEngine);
+			this.pendingSessionTarget = null;
 		}
 		if (msg.type === "new_chat") {
 			const targetEngine = isNativeCliEngineId(msg.engine) ? msg.engine : this.activeEngine;
@@ -635,10 +668,7 @@ export class MultiEngineBroker {
 			return withService(this.activeEngine, cs);
 		}
 		if (msg.type === "switch_session") {
-			this.options.sessionIndex?.markUnreadKeys(
-				[msg.path, ...(msg.sessionId ? [msg.sessionId] : [])],
-				false,
-			);
+			this.options.sessionIndex?.markUnreadKeys([msg.path, ...(msg.sessionId ? [msg.sessionId] : [])], false);
 			const pathKey = normalizePathKey(msg.path);
 			const isCliSession =
 				(pathKey && this.nativeCliSessionKeys.has(pathKey)) ||
@@ -652,6 +682,14 @@ export class MultiEngineBroker {
 			const targetEngine = this.resolveSessionEngine(msg.path, msg.sessionId, msg.engine);
 			if (targetEngine && targetEngine !== this.activeEngine) {
 				const cs = await this.switchActiveEngine(targetEngine, { skipSnapshot: true });
+				if (cs) {
+					this.pendingSessionTarget = {
+						engine: targetEngine,
+						pathKey: normalizePathKey(msg.path),
+						sessionId: msg.sessionId?.trim() ?? "",
+						setAt: Date.now(),
+					};
+				}
 				return cs ? withService(targetEngine, cs) : { handled: true };
 			}
 			const wasCliOverlay = this.cliOverlayActive;
@@ -662,7 +700,8 @@ export class MultiEngineBroker {
 		}
 		if (msg.type === "dismiss_conversation" || msg.type === "rename_conversation" || msg.type === "pin_conversation") {
 			const explicit = msg.type === "dismiss_conversation" ? msg.engine : undefined;
-			const owner = (explicit && isNativeCliEngineId(explicit) ? explicit : undefined) ?? this.convEngineMap.get(msg.id);
+			const owner =
+				(explicit && isNativeCliEngineId(explicit) ? explicit : undefined) ?? this.convEngineMap.get(msg.id);
 			if (owner && owner !== this.activeEngine) {
 				const cs = await this.ensureAttached(owner);
 				return withService(owner, cs);

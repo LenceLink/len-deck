@@ -2173,14 +2173,11 @@ export function MessageList({
 			viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "REACHED_BOTTOM" });
 		}
 	}, [rawOnScroll]);
-	useEffect(() => {
+	useLayoutEffect(() => {
 		if (viewportRef.current.mode !== "SWITCHING" || (messages.length === 0 && !state.sessionFile)) return;
-		const raf = requestAnimationFrame(() => {
-			const jumpToMessage = Boolean(jumpTarget || urlJumpMessageId);
-			viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "SWITCH_SETTLED", jumpToMessage });
-			if (!jumpToMessage && stickRef.current && !escapedRef.current) pinToBottom();
-		});
-		return () => cancelAnimationFrame(raf);
+		const jumpToMessage = Boolean(jumpTarget || urlJumpMessageId);
+		viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "SWITCH_SETTLED", jumpToMessage });
+		if (!jumpToMessage && stickRef.current && !escapedRef.current) pinToBottom();
 	}, [convKey, messages.length, state.sessionFile, jumpTarget, urlJumpMessageId, pinToBottom]);
 
 	const hideQuestionNav = useHideQuestionNav();

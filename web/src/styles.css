@@ -1330,6 +1330,7 @@
 	}
 
 	.main {
+		position: relative;
 		flex: 1;
 		display: flex;
 		flex-direction: column;
@@ -3034,7 +3035,10 @@
 	}
 
 	.workspace-transition-bar {
-		position: relative;
+		position: absolute;
+		top: 0;
+		left: 0;
+		right: 0;
 		z-index: 30;
 		display: flex;
 		flex-direction: column;
