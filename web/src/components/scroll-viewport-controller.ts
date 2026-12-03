@@ -1,0 +1,155 @@
+/**
+ * MessageList 单一滚动/视口状态机（纯函数决策器，零 DOM / React 依赖）
+ *
+ * 互斥 4 态：
+ * - SWITCHING: 切会话首帧期，静默冻结 lazy sweep 与预加载，防止切换抖动与首帧跳顶
+ * - PINNED_BOTTOM: 粘底跟随态，新消息/流式输出/输入框增高时自动贴底
+ * - ANCHORED_PREPEND: 上拉加载更早消息锁锚态，按首条可见消息 ID 维持相对视口位置
+ * - FREE_SCROLL: 用户自由浏览态，绝不强抢 scrollTop，允许上拉触顶预加载与 sweep
+ */
+export type ScrollViewportMode = "SWITCHING" | "PINNED_BOTTOM" | "ANCHORED_PREPEND" | "FREE_SCROLL";
+
+export interface PrependAnchorSnapshot {
+	id: string | null;
+	top: number;
+	sh: number;
+	st: number;
+	msgLen: number;
+	firstId?: string;
+}
+
+export interface ScrollViewportState {
+	mode: ScrollViewportMode;
+	convKey: string;
+	anchor: PrependAnchorSnapshot | null;
+}
+
+export type ScrollViewportEvent =
+	| { type: "CONV_SWITCH"; convKey: string }
+	| { type: "SWITCH_SETTLED"; jumpToMessage?: boolean }
+	| { type: "USER_SCROLL_UP" }
+	| { type: "JUMP_TO_MESSAGE" }
+	| { type: "REACHED_BOTTOM" }
+	| { type: "PIN_TO_BOTTOM" }
+	| { type: "PREPEND_START"; anchor: PrependAnchorSnapshot }
+	| { type: "PREPEND_SETTLED" };
+
+export interface MessageWindowConfig {
+	keepRecentCount: number;
+	initialWindow: number;
+	virtualMin: number;
+	preloadStep: number;
+}
+
+const KEEP_RECENT_DEFAULT = 15;
+const KEEP_RECENT_MIN = 5;
+const KEEP_RECENT_MAX = 100;
+const VIRTUAL_MIN_DESKTOP = 120;
+const VIRTUAL_MIN_MOBILE = 100;
+
+/**
+ * 窗口阈值单一衍生配置函数：
+ * 从公式上严格保证 virtualMin > initialWindow，杜绝两者倒挂导致首屏即触发虚拟化抖动。
+ */
+export function deriveMessageWindowConfig(opts: {
+	keepRecent?: number;
+	flowStream?: boolean;
+	isMobile?: boolean;
+}): MessageWindowConfig {
+	const rawKeep = Number(opts.keepRecent);
+	const keepRecentCount = Math.min(
+		KEEP_RECENT_MAX,
+		Math.max(KEEP_RECENT_MIN, Number.isFinite(rawKeep) && rawKeep > 0 ? Math.floor(rawKeep) : KEEP_RECENT_DEFAULT),
+	);
+	const initialWindow = opts.flowStream ? Math.max(240, keepRecentCount * 2) : Math.max(80, keepRecentCount * 2);
+	const baseVirtualMin = opts.isMobile ? VIRTUAL_MIN_MOBILE : VIRTUAL_MIN_DESKTOP;
+	const virtualMin = Math.max(baseVirtualMin, initialWindow + 20);
+	const preloadStep = Math.max(30, Math.min(80, Math.floor(initialWindow / 2)));
+	return {
+		keepRecentCount,
+		initialWindow,
+		virtualMin,
+		preloadStep,
+	};
+}
+
+export function createScrollViewportState(convKey = ""): ScrollViewportState {
+	return {
+		mode: convKey ? "SWITCHING" : "PINNED_BOTTOM",
+		convKey,
+		anchor: null,
+	};
+}
+
+export function reduceScrollViewport(
+	state: ScrollViewportState,
+	event: ScrollViewportEvent,
+): ScrollViewportState {
+	switch (event.type) {
+		case "CONV_SWITCH": {
+			if (event.convKey === state.convKey && state.mode === "SWITCHING") return state;
+			return {
+				mode: "SWITCHING",
+				convKey: event.convKey,
+				anchor: null,
+			};
+		}
+		case "SWITCH_SETTLED": {
+			if (state.mode !== "SWITCHING") return state;
+			return {
+				...state,
+				mode: event.jumpToMessage ? "FREE_SCROLL" : "PINNED_BOTTOM",
+				anchor: null,
+			};
+		}
+		case "PIN_TO_BOTTOM":
+		case "REACHED_BOTTOM": {
+			if (state.mode === "ANCHORED_PREPEND") return state;
+			return {
+				...state,
+				mode: "PINNED_BOTTOM",
+				anchor: null,
+			};
+		}
+		case "USER_SCROLL_UP":
+		case "JUMP_TO_MESSAGE": {
+			if (state.mode === "ANCHORED_PREPEND") return state;
+			return {
+				...state,
+				mode: "FREE_SCROLL",
+				anchor: null,
+			};
+		}
+		case "PREPEND_START": {
+			if (state.mode === "SWITCHING") return state;
+			return {
+				...state,
+				mode: "ANCHORED_PREPEND",
+				anchor: event.anchor,
+			};
+		}
+		case "PREPEND_SETTLED": {
+			if (state.mode !== "ANCHORED_PREPEND") return state;
+			return {
+				...state,
+				mode: "FREE_SCROLL",
+				anchor: null,
+			};
+		}
+	}
+}
+
+/** 仅 PINNED_BOTTOM 允许自动贴底（FREE_SCROLL / SWITCHING / ANCHORED_PREPEND 绝不抢 scrollTop） */
+export function canAutoPinToBottom(state: ScrollViewportState): boolean {
+	return state.mode === "PINNED_BOTTOM";
+}
+
+/** 仅非切换且非前插锁锚期间允许执行 lazy sweep，避免切会话或上拉加载时容器高度跳动 */
+export function canRunLazySweep(state: ScrollViewportState): boolean {
+	return state.mode === "PINNED_BOTTOM" || state.mode === "FREE_SCROLL";
+}
+
+/** 仅 FREE_SCROLL 允许触发上拉预加载，防止切会话首帧或锁锚恢复期间重入 */
+export function canTriggerPreload(state: ScrollViewportState): boolean {
+	return state.mode === "FREE_SCROLL";
+}

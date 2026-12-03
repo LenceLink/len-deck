@@ -43,8 +43,17 @@ import {
 	type HeightEntry,
 } from "../lazy-window";
 import { useLazyWindowSweep } from "../hooks/useLazyWindowSweep";
+import { usePrependAnchor } from "../hooks/usePrependAnchor";
 import { SearchBar } from "./SearchBar";
 import { useChatScroll } from "./use-chat-scroll";
+import {
+	canRunLazySweep,
+	canTriggerPreload,
+	createScrollViewportState,
+	deriveMessageWindowConfig,
+	reduceScrollViewport,
+	type ScrollViewportState,
+} from "./scroll-viewport-controller";
 import { EmptyTemplateCards } from "./PromptTemplates";
 import { renderSlotToolbar } from "../slot-toolbar";
 import { useT } from "../i18n";
@@ -64,11 +73,6 @@ const EMPTY_LIVE = new Map<string, { toolName: string; text: string }>();
 const EMPTY_ID_SET: ReadonlySet<string> = new Set();
 const EMPTY_FP: ReadonlyMap<string, number> = new Map();
 
-const KEEP_RECENT_DEFAULT = 15;
-const KEEP_RECENT_MIN = 5;
-const KEEP_RECENT_MAX = 100;
-const VIRTUAL_MIN_DESKTOP = 120;
-const VIRTUAL_MIN_MOBILE = 100;
 const ALWAYS_BUDGET = 1600;
 
 function QueuedMessage({
@@ -1423,7 +1427,12 @@ export function MessageList({
 		mq.addEventListener("change", sync);
 		return () => mq.removeEventListener("change", sync);
 	}, []);
-	const virtualMin = isMobileViewport ? VIRTUAL_MIN_MOBILE : VIRTUAL_MIN_DESKTOP;
+	const flowStream = useFlowStreamMode();
+	const windowConfig = useMemo(
+		() => deriveMessageWindowConfig({ keepRecent, flowStream, isMobile: isMobileViewport }),
+		[keepRecent, flowStream, isMobileViewport],
+	);
+	const virtualMin = windowConfig.virtualMin;
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const stickRef = useRef(true);
 	const escapedRef = useRef(false);
@@ -1482,10 +1491,7 @@ export function MessageList({
 		}
 		return null;
 	}, [messages]);
-	const keepRecentCount = Math.min(
-		KEEP_RECENT_MAX,
-		Math.max(KEEP_RECENT_MIN, Math.floor(Number(keepRecent) || KEEP_RECENT_DEFAULT)),
-	);
+	const keepRecentCount = windowConfig.keepRecentCount;
 
 	const collapsedIds = useMemo(() => {
 		const s = new Set<string>();
@@ -1499,7 +1505,6 @@ export function MessageList({
 		return s;
 	}, [liveMessages, expanded]);
 
-	const flowStream = useFlowStreamMode();
 	const quietMode = useQuietMode();
 	// 安静模式：纯展示层开关（issue #956）。搜索 / 导出图片时必须看到全量活动，
 	// 与 needsFullHistory 同一条约定；历史与执行链路一条不动。
@@ -1533,24 +1538,17 @@ export function MessageList({
 	const heightMetaRef = useRef(new Map<string, HeightEntry>());
 	const elsRef = useRef(new Map<string, HTMLDivElement>());
 
-	const defaultPageSize = flowStream ? Math.max(240, keepRecentCount * 2) : Math.max(80, keepRecentCount * 2);
-	const earlierPageSize = 100;
+	const defaultPageSize = windowConfig.initialWindow;
+	const earlierPageSize = windowConfig.preloadStep;
 	const [visibleCount, setVisibleCount] = useState<number>(() => defaultPageSize);
 	const convKey = `${state.conversationId ?? ""}:${state.sessionFile ?? ""}`;
+	const viewportRef = useRef<ScrollViewportState>(createScrollViewportState(convKey));
 	const [lastPreview, setLastPreview] = useState(preview);
 	const previewHandoff = lastPreview && !preview;
 	if (lastPreview !== preview) setLastPreview(preview);
 	const prevPagingConvKeyRef = useRef(convKey);
 	const prevMsgLenRef = useRef(messages.length);
 	const prevFirstMsgIdRef = useRef(messages[0]?.id);
-	const pendingAnchorRef = useRef<{
-		sh: number;
-		st: number;
-		id: string | null;
-		top: number;
-		msgLen: number;
-		firstId: string | undefined;
-	} | null>(null);
 	const pagePendingRef = useRef(false);
 	const pagePendingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const [loadingEarlier, setLoadingEarlier] = useState(false);
@@ -1562,139 +1560,19 @@ export function MessageList({
 			pagePendingTimerRef.current = null;
 		}
 	}, []);
-	const [anchorLock, setAnchorLock] = useState(false);
-	const anchorLockRef = useRef(false);
-	const setAnchorLockBoth = useCallback((v: boolean) => {
-		anchorLockRef.current = v;
-		setAnchorLock(v);
-	}, []);
-	const settleRafRef = useRef(0);
-	const settleBaseRef = useRef<{ id: string | null; top: number; sh: number; st: number } | null>(null);
-	const findTopAnchor = useCallback((): { id: string | null; top: number } | null => {
-		const el = scrollRef.current;
-		if (!el) return null;
-		const cTop = el.getBoundingClientRect().top;
-		const nodes = el.querySelectorAll<HTMLElement>("[data-lazy-id]");
-		for (let i = 0; i < nodes.length; i++) {
-			const node = nodes[i];
-			const r = node.getBoundingClientRect();
-			if (r.bottom > cTop + 2) return { id: node.dataset.lazyId ?? null, top: r.top - cTop };
-		}
-		return null;
-	}, []);
-	const cancelSettle = useCallback(() => {
-		if (settleRafRef.current) {
-			cancelAnimationFrame(settleRafRef.current);
-			settleRafRef.current = 0;
-		}
-		settleBaseRef.current = null;
-	}, []);
-	const capturePrependAnchor = useCallback(() => {
-		const el = scrollRef.current;
-		const a = findTopAnchor();
-		pendingAnchorRef.current = {
-			sh: el ? el.scrollHeight : 0,
-			st: el ? el.scrollTop : 0,
-			id: a?.id ?? null,
-			top: a?.top ?? 0,
-			msgLen: messages.length,
-			firstId: messages[0]?.id,
-		};
-	}, [findTopAnchor, messages]);
-	const restorePrependAnchor = useCallback((pend: { sh: number; st: number; id: string | null; top: number }) => {
-		const el = scrollRef.current;
-		if (!el) return;
-		if (pend.id) {
-			let node: HTMLElement | null = null;
-			try {
-				node = el.querySelector<HTMLElement>('[data-lazy-id="' + CSS.escape(pend.id) + '"]');
-			} catch {
-				node = null;
-			}
-			if (node) {
-				const drift = node.getBoundingClientRect().top - el.getBoundingClientRect().top - pend.top;
-				if (drift !== 0) el.scrollTop += drift;
-				return;
-			}
-		}
-		el.scrollTop = pend.st + (el.scrollHeight - pend.sh);
-	}, []);
-	const settlePrepend = useCallback(() => {
-		const pend = pendingAnchorRef.current;
-		const el = scrollRef.current;
-		if (!el || !pend) return;
-		cancelSettle();
-		setAnchorLockBoth(true);
-		restorePrependAnchor(pend);
-		const cur = findTopAnchor();
-		settleBaseRef.current = {
-			id: cur?.id ?? null,
-			top: cur?.top ?? 0,
-			sh: el.scrollHeight,
-			st: el.scrollTop,
-		};
-		let frames = 0;
-		let still = 0;
-		const step = () => {
-			settleRafRef.current = 0;
-			const root = scrollRef.current;
-			const base = settleBaseRef.current;
-			if (!root || !base) {
-				setAnchorLockBoth(false);
-				return;
-			}
-			if (Math.abs(root.scrollTop - base.st) > 2) {
-				const fresh = findTopAnchor();
-				settleBaseRef.current = {
-					id: fresh?.id ?? null,
-					top: fresh?.top ?? 0,
-					sh: root.scrollHeight,
-					st: root.scrollTop,
-				};
-				still = 0;
-			} else {
-				let drift = 0;
-				let found = false;
-				if (base.id) {
-					let node: HTMLElement | null = null;
-					try {
-						node = root.querySelector<HTMLElement>('[data-lazy-id="' + CSS.escape(base.id) + '"]');
-					} catch {
-						node = null;
-					}
-					if (node) {
-						found = true;
-						drift = node.getBoundingClientRect().top - root.getBoundingClientRect().top - base.top;
-					}
-				}
-				if (!found) {
-					drift = root.scrollHeight - base.sh;
-					const fresh = findTopAnchor();
-					if (drift !== 0) root.scrollTop += drift;
-					settleBaseRef.current = {
-						id: fresh?.id ?? null,
-						top: fresh?.top ?? 0,
-						sh: root.scrollHeight,
-						st: root.scrollTop,
-					};
-				} else {
-					if (drift !== 0) root.scrollTop += drift;
-					settleBaseRef.current = { ...base, sh: root.scrollHeight, st: root.scrollTop };
-				}
-				still = drift === 0 ? still + 1 : 0;
-			}
-			frames++;
-			if ((still >= 3 && frames >= 4) || frames >= 30) {
-				settleBaseRef.current = null;
-				setAnchorLockBoth(false);
-				return;
-			}
-			settleRafRef.current = requestAnimationFrame(step);
-		};
-		settleRafRef.current = requestAnimationFrame(step);
-	}, [cancelSettle, findTopAnchor, restorePrependAnchor, setAnchorLockBoth]);
+	const {
+		pendingAnchorRef,
+		anchorLock,
+		anchorLockRef,
+		setAnchorLockBoth,
+		findTopAnchor,
+		cancelSettle,
+		capturePrependAnchor,
+		settlePrepend,
+	} = usePrependAnchor({ scrollRef, messages, viewportRef });
 	if (prevPagingConvKeyRef.current !== convKey || previewHandoff) {
 		prevPagingConvKeyRef.current = convKey;
+		viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "CONV_SWITCH", convKey });
 		setVisibleCount(
 			previewHandoff ? Math.max(defaultPageSize, Math.min(visibleCount, prevMsgLenRef.current)) : defaultPageSize,
 		);
@@ -1963,7 +1841,7 @@ export function MessageList({
 		[recordMeasured],
 	);
 
-	const { scheduleSweep } = useLazyWindowSweep({
+	const { scheduleSweep: rawScheduleSweep } = useLazyWindowSweep({
 		scrollRef,
 		elsRef,
 		virtualOnRef,
@@ -1983,6 +1861,10 @@ export function MessageList({
 		searchOpen,
 		cancelSettle,
 	});
+	const scheduleSweep = useCallback(() => {
+		if (!canRunLazySweep(viewportRef.current)) return;
+		rawScheduleSweep();
+	}, [rawScheduleSweep]);
 
 	const attachEl = useCallback((el: HTMLDivElement | null) => {
 		if (el) elsRef.current.set(el.dataset.lazyId ?? "", el);
@@ -2229,13 +2111,13 @@ export function MessageList({
 	const {
 		railRef,
 		stickBottom,
-		scrollToBottom,
+		scrollToBottom: rawScrollToBottom,
 		pauseForSelection,
 		handleWheel,
 		handleTouchStart,
 		handleTouchMove,
 		handlePointerDown,
-		onScroll,
+		onScroll: rawOnScroll,
 	} = useChatScroll({
 		scrollRef,
 		stickRef,
@@ -2251,11 +2133,38 @@ export function MessageList({
 		jumpTarget,
 		urlJumpMessageId,
 		hasEarlier,
-		loadEarlier,
+		loadEarlier: () => {
+			if (!canTriggerPreload(viewportRef.current)) return;
+			loadEarlier();
+		},
 		scheduleActiveFromScroll,
 		scheduleSweep,
 		userPromptNonce,
 	});
+	const scrollToBottom = useCallback(() => {
+		viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "PIN_TO_BOTTOM" });
+		rawScrollToBottom();
+	}, [rawScrollToBottom]);
+	const onScroll = useCallback(() => {
+		rawOnScroll();
+		if (viewportRef.current.mode === "SWITCHING") return;
+		if (!stickRef.current || escapedRef.current) {
+			viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "USER_SCROLL_UP" });
+		} else if (!anchorLockRef.current) {
+			viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "REACHED_BOTTOM" });
+		}
+	}, [rawOnScroll]);
+	useEffect(() => {
+		if (viewportRef.current.mode !== "SWITCHING") return;
+		if (messages.length === 0 && !state.sessionFile) return;
+		const raf = requestAnimationFrame(() => {
+			viewportRef.current = reduceScrollViewport(viewportRef.current, {
+				type: "SWITCH_SETTLED",
+				jumpToMessage: Boolean(jumpTarget || urlJumpMessageId),
+			});
+		});
+		return () => cancelAnimationFrame(raf);
+	}, [convKey, messages.length, state.sessionFile, jumpTarget, urlJumpMessageId]);
 
 	const hideQuestionNav = useHideQuestionNav();
 	const [railH, setRailH] = useState(0);
