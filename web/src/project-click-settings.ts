@@ -20,10 +20,10 @@ function subscribe(onStoreChange: () => void): () => void {
 function load(): boolean {
 	try {
 		const raw = localStorage.getItem(KEY);
-		if (raw === null) return true;
-		return raw !== "0";
+		if (raw === null) return false;
+		return raw === "1";
 	} catch {
-		return true;
+		return false;
 	}
 }
 
@@ -42,7 +42,7 @@ export function saveProjectClickSwitch(on: boolean): void {
 	emit();
 }
 
-/** true = 点击项目名切换项目（默认，老行为）；false = 点击只折叠/展开 */
+/** true = 点击项目名切换项目；false = 点击只折叠/展开（默认） */
 export function useProjectClickSwitch(): boolean {
 	return useSyncExternalStore(subscribe, getSnapshot);
 }

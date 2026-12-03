@@ -138,3 +138,25 @@ it("retries a failed theme stylesheet a bounded number of times", async () => {
 	}
 	expect(hrefs.size).toBe(4);
 });
+
+it("reuses pre-inserted boot theme link and clears inline boot vars after load or switch", () => {
+	const bootLink = document.createElement("link");
+	bootLink.id = LINK_ID;
+	bootLink.rel = "stylesheet";
+	bootLink.dataset.bootTheme = "white";
+	bootLink.href = "http://localhost/themes/white.css";
+	document.head.appendChild(bootLink);
+
+	document.documentElement.style.setProperty("--bg", "#ffffff");
+	(window as unknown as { __piBootThemeVars?: boolean }).__piBootThemeVars = true;
+
+	applyTheme("white");
+	expect(link()).toBe(bootLink);
+	expect(bootLink.href).toBe("http://localhost/themes/white.css");
+	expect(isThemeLoaded()).toBe(false);
+
+	bootLink.onload?.(new Event("load"));
+	expect(isThemeLoaded()).toBe(true);
+	expect(document.documentElement.style.getPropertyValue("--bg")).toBe("");
+	expect((window as unknown as { __piBootThemeVars?: boolean }).__piBootThemeVars).toBe(false);
+});

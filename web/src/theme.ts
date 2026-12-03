@@ -13,9 +13,9 @@ export interface ThemeInfo {
 }
 
 const STORAGE_KEY = "pi-web-ui:theme";
+const VARS_STORAGE_KEY = "pi-web-ui:theme-vars";
 export const DEFAULT_THEME_ID = "flow-ink";
 const LINK_ID = "theme-stylesheet";
-const THEME_ASSET_REV = Date.now().toString(36);
 let assetReload = 0;
 const MAX_LINK_RETRIES = 3;
 let linkRetries = 0;
@@ -45,10 +45,45 @@ function saveTheme(id: string | null): void {
 		else localStorage.setItem(STORAGE_KEY, "none");
 	} catch {}
 }
+function clearBootThemeVars(): void {
+	if (typeof document === "undefined") return;
+	const win = window as unknown as { __piBootThemeVars?: boolean };
+	if (!win.__piBootThemeVars) return;
+	const s = document.documentElement.style;
+	s.removeProperty("color-scheme");
+	s.removeProperty("background-color");
+	s.removeProperty("--bg");
+	s.removeProperty("--bg-elev");
+	s.removeProperty("--bg-elev2");
+	s.removeProperty("--text");
+	s.removeProperty("--text-dim");
+	win.__piBootThemeVars = false;
+}
+
+function cacheThemeVars(id: string): void {
+	if (typeof document === "undefined" || typeof getComputedStyle !== "function") return;
+	try {
+		const cs = getComputedStyle(document.documentElement);
+		const payload = {
+			id,
+			colorScheme: cs.colorScheme || cs.getPropertyValue("color-scheme").trim(),
+			bg: cs.getPropertyValue("--bg").trim(),
+			bgElev: cs.getPropertyValue("--bg-elev").trim(),
+			bgElev2: cs.getPropertyValue("--bg-elev2").trim(),
+			text: cs.getPropertyValue("--text").trim(),
+			textDim: cs.getPropertyValue("--text-dim").trim(),
+		};
+		if (payload.bg || payload.text) {
+			localStorage.setItem(VARS_STORAGE_KEY, JSON.stringify(payload));
+		}
+	} catch {}
+}
+
 // 应用幂等：目标 URL 不变就不动样式表 —— 断联/重连/StrictMode 重跑均不会触发重新拉取；
 // 只有换主题、显式 reload（断活重连后补拉/重试）才换 href。
 function themeHref(id: string): string {
-	return appResourceUrl(`/themes/${encodeURIComponent(id)}.css?v=${THEME_ASSET_REV}.${assetReload}`);
+	const suffix = assetReload > 0 ? `?v=${assetReload}` : "";
+	return appResourceUrl(`/themes/${encodeURIComponent(id)}.css${suffix}`);
 }
 
 export function isThemeLoaded(): boolean {
@@ -71,6 +106,10 @@ export function applyTheme(id: string | null, options: { reload?: boolean } = {}
 		}
 	}
 	if (!id) {
+		clearBootThemeVars();
+		try {
+			localStorage.removeItem(VARS_STORAGE_KEY);
+		} catch {}
 		document.getElementById(LINK_ID)?.remove();
 		linkRetries = 0;
 		window.dispatchEvent(new CustomEvent(THEME_CHANGE_EVENT));
@@ -88,33 +127,50 @@ export function applyTheme(id: string | null, options: { reload?: boolean } = {}
 	const prevState = linkStates.get(link);
 	if (prevState && prevState.href === href) return; // 已指向同一 URL：什么都不做（断联/重连/StrictMode 重跑零扰动）
 	const el = link;
+	// 切换主题或显式重载时立即清掉首屏临时内联色板，避免压住新主题变量
+	if (el.dataset.bootTheme !== id || options.reload) {
+		clearBootThemeVars();
+	}
 	const mySeq = ++seq;
 	const state: LinkState = { href, loaded: null, seq: mySeq };
 	linkStates.set(el, state);
-	const crossOrigin = appResourceCrossOrigin(href);
-	if (crossOrigin) el.crossOrigin = crossOrigin;
-	else el.removeAttribute("crossorigin");
-	el.href = href;
-	el.onload = () => {
-		const state = linkStates.get(el);
-		if (!state || state.seq !== mySeq) return;
-		state.loaded = href;
+	const handleLoaded = () => {
+		const latest = linkStates.get(el);
+		if (!latest || latest.seq !== mySeq) return;
+		latest.loaded = href;
 		linkRetries = 0;
+		clearBootThemeVars();
+		cacheThemeVars(id);
 		window.dispatchEvent(new CustomEvent(THEME_CHANGE_EVENT));
 	};
-	el.onerror = () => {
-		const state = linkStates.get(el);
-		if (!state || state.seq !== mySeq || state.loaded === href) return;
+	const handleError = () => {
+		const latest = linkStates.get(el);
+		if (!latest || latest.seq !== mySeq || latest.loaded === href) return;
 		if (linkRetries >= MAX_LINK_RETRIES) return;
 		const delay = 400 * 2 ** linkRetries++;
 		window.setTimeout(() => {
 			// 状态已被更新的 repoint（换主题/重试/reload）接管则作废，避免过期重试劫持 link
-			const latest = linkStates.get(el);
-			if (!latest || latest.seq !== mySeq) return;
+			const current = linkStates.get(el);
+			if (!current || current.seq !== mySeq) return;
 			assetReload++; // 新 URL：绕开失败中可能被毒化的缓存条目
 			applyTheme(id);
 		}, delay);
 	};
+	el.onload = handleLoaded;
+	el.onerror = handleError;
+	// 复用 index.html 同步预插入的 <link>，避免重复设 href 打断正在加载的样式表
+	if (!prevState && !options.reload && el.dataset.bootTheme === id) {
+		delete el.dataset.bootTheme;
+		if (el.sheet) {
+			handleLoaded();
+		}
+		return;
+	}
+	delete el.dataset.bootTheme;
+	const crossOrigin = appResourceCrossOrigin(href);
+	if (crossOrigin) el.crossOrigin = crossOrigin;
+	else el.removeAttribute("crossorigin");
+	el.href = href;
 }
 
 async function fetchThemes(): Promise<ThemeInfo[]> {

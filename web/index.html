@@ -20,6 +20,44 @@
 				}
 			}
 		</script>
+		<!-- 首屏主题预加载：避免等待主 JS 下载执行期间闪出默认黑色主题 -->
+		<script>
+			(() => {
+				try {
+					const saved = localStorage.getItem("pi-web-ui:theme");
+					if (saved === "none") return;
+					const id = saved && saved !== "dark" ? saved : "flow-ink";
+					const root = document.documentElement;
+					root.dataset.theme = id;
+					try {
+						const rawVars = localStorage.getItem("pi-web-ui:theme-vars");
+						if (rawVars) {
+							const v = JSON.parse(rawVars);
+							if (v && v.id === id) {
+								if (v.colorScheme) root.style.colorScheme = v.colorScheme;
+								if (v.bg) {
+									root.style.setProperty("--bg", v.bg);
+									root.style.backgroundColor = v.bg;
+								}
+								if (v.bgElev) root.style.setProperty("--bg-elev", v.bgElev);
+								if (v.bgElev2) root.style.setProperty("--bg-elev2", v.bgElev2);
+								if (v.text) root.style.setProperty("--text", v.text);
+								if (v.textDim) root.style.setProperty("--text-dim", v.textDim);
+								window.__piBootThemeVars = true;
+							}
+						}
+					} catch {}
+					if (window.__MOBILE_SHELL__ || window.__PI_WEB_MOBILE__) return;
+					if (location.protocol !== "http:" && location.protocol !== "https:") return;
+					const link = document.createElement("link");
+					link.id = "theme-stylesheet";
+					link.rel = "stylesheet";
+					link.dataset.bootTheme = id;
+					link.href = new URL("./themes/" + encodeURIComponent(id) + ".css", location.href).href;
+					document.head.appendChild(link);
+				} catch {}
+			})();
+		</script>
 		<!-- 首屏并行 WS 预连接：消除 JS 下载解析后再建连的串行瀑布 -->
 		<script>
 			(() => {
