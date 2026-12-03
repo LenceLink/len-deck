@@ -10560,6 +10560,9 @@
 	.main:has(.dialog-inline) .messages {
 		padding-block-end: 26px;
 	}
+	.main:has(.goalbar-collapsed):not(:has(.plan-board)):not(:has(.dialog-inline)) .messages {
+		padding-block-end: calc(54px + var(--composer-strip, 0px));
+	}
 	.main:has(.goalbar) .scroll-bottom,
 	.main:has(.plan-board) .scroll-bottom,
 	.main:has(.dialog-inline) .scroll-bottom {

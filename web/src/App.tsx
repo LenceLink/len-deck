@@ -2043,7 +2043,9 @@ export function App() {
 
 	const onEditMessage = useCallback(
 		(messageId: string, text: string, attachments?: PromptAttachment[]) => {
-			send({ type: "edit_message", messageId, text, attachments });
+			if (send({ type: "edit_message", messageId, text, attachments })) {
+				setUserPromptNonce((n) => n + 1);
+			}
 		},
 		[send],
 	);
