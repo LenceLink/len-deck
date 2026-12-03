@@ -2152,6 +2152,9 @@ export function MessageList({
 			if (canTriggerPreload(viewportRef.current)) loadEarlier();
 		},
 		canAutoPin: () => canAutoPinToBottom(viewportRef.current),
+		onScrollToBottom: () => {
+			viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "PIN_TO_BOTTOM" });
+		},
 		scheduleActiveFromScroll,
 		scheduleSweep,
 		userPromptNonce,

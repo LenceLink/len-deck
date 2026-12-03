@@ -39,6 +39,8 @@ export interface UseChatScrollOptions {
 	escapedRef?: React.MutableRefObject<boolean>;
 	/** 可选自动贴底总闸（如 ScrollViewportController.canAutoPinToBottom） */
 	canAutoPin?: () => boolean;
+	/** 主动执行 scrollToBottom 时通知外部视口状态机进入 PINNED_BOTTOM */
+	onScrollToBottom?: () => void;
 }
 
 export interface UseChatScrollReturn {
@@ -128,18 +130,21 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		setStickBottom(false);
 	}, [clearScrollTimers]);
 
-	const pinToBottom = useCallback(() => {
-		const el = scrollRef.current;
-		if (!el) return;
-		if (opts.canAutoPin && !opts.canAutoPin()) return;
-		if (escapedRef.current || !stickRef.current || Date.now() - userUpwardGestureTimeRef.current < 500) {
-			return;
-		}
-		progUntilRef.current = Date.now() + PROGRAMMATIC_SCROLL_GRACE_MS;
-		el.scrollTop = el.scrollHeight;
-		prevStRef.current = el.scrollTop;
-		prevScrollHeightRef.current = el.scrollHeight;
-	}, [scrollRef]);
+	const pinToBottom = useCallback(
+		(force = false) => {
+			const el = scrollRef.current;
+			if (!el) return;
+			if (!force && opts.canAutoPin && !opts.canAutoPin()) return;
+			if (escapedRef.current || !stickRef.current || Date.now() - userUpwardGestureTimeRef.current < 500) {
+				return;
+			}
+			progUntilRef.current = Date.now() + PROGRAMMATIC_SCROLL_GRACE_MS;
+			el.scrollTop = el.scrollHeight;
+			prevStRef.current = el.scrollTop;
+			prevScrollHeightRef.current = el.scrollHeight;
+		},
+		[scrollRef],
+	);
 
 	const scrollToBottom = useCallback(() => {
 		const el = scrollRef.current;
@@ -149,9 +154,11 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		stickRef.current = true;
 		escapedRef.current = false;
 		setStickBottom(true);
-		pinToBottom();
-		requestAnimationFrame(() => requestAnimationFrame(pinToBottom));
-		scrollTimersRef.current.push(setTimeout(pinToBottom, 120));
+		opts.onScrollToBottom?.();
+		const forcePin = () => pinToBottom(true);
+		forcePin();
+		requestAnimationFrame(() => requestAnimationFrame(forcePin));
+		scrollTimersRef.current.push(setTimeout(forcePin, 120));
 	}, [pinToBottom, clearScrollTimers, scrollRef]);
 
 	const hasEarlierRef = useRef(hasEarlier);
