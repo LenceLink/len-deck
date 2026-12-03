@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { openImageLightbox } from "../image-lightbox-bridge";
 import { useCopyFeedback } from "../use-copy-feedback";
@@ -229,7 +229,7 @@ function ThinkingInspectorDialog({
 	useEffect(() => {
 		stickRef.current = true;
 	}, [state.toolCallId]);
-	useEffect(() => {
+	useLayoutEffect(() => {
 		if (!state.streaming) return;
 		const el = bodyRef.current;
 		if (!el || !stickRef.current) return;

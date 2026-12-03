@@ -1,5 +1,5 @@
 import "../styles/settings.css";
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { appConfirm } from "./AppDialog";
 import { ENGINE_CATALOG } from "../../../server/engine-catalog";
 import {
@@ -283,12 +283,7 @@ interface SettingsModalProps {
 	onTtsChange: (settings: TtsSettings) => void;
 }
 
-export {
-	OFFICIAL_PLUGIN_CATALOG_URL,
-	OFFICIAL_PLUGINS_REPO_URL,
-	pluginOfficialUrl,
-} from "./settings/SettingsShared";
-
+export { OFFICIAL_PLUGIN_CATALOG_URL, OFFICIAL_PLUGINS_REPO_URL, pluginOfficialUrl } from "./settings/SettingsShared";
 
 type SettingsTab =
 	| "models"
@@ -316,7 +311,6 @@ type SettingsTab =
 	| "subagent-templates"
 	| "device-collab"
 	| "desktop";
-
 
 export function SettingsModal({ chat, ...props }: SettingsModalProps) {
 	const managedChat = useMemo(
@@ -400,7 +394,9 @@ function LoadedSettingsModal({
 			const container = bodyRef.current;
 			if (!container) return;
 			const needle = targetTitle.toLowerCase();
-			const candidates = container.querySelectorAll<HTMLElement>(".set-row, .set-field, .set-section-title, .set-field-label");
+			const candidates = container.querySelectorAll<HTMLElement>(
+				".set-row, .set-field, .set-section-title, .set-field-label",
+			);
 			for (const el of candidates) {
 				if ((el.textContent ?? "").toLowerCase().includes(needle)) {
 					el.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -445,7 +441,7 @@ function LoadedSettingsModal({
 			return 100;
 		}
 	});
-	useEffect(() => {
+	useLayoutEffect(() => {
 		railRef.current?.querySelector(".settings-tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 	}, [tab]);
 
@@ -1471,7 +1467,9 @@ function LoadedSettingsModal({
 												data-tab={tb.id}
 												className={`settings-tab${tab === tb.id ? " active" : ""}`}
 												aria-current={tab === tb.id ? "true" : undefined}
-												title={matchedItemByTab[tb.id] ? `${tb.label} · ${matchedItemByTab[tb.id]}` : (tb.hint ?? tb.label)}
+												title={
+													matchedItemByTab[tb.id] ? `${tb.label} · ${matchedItemByTab[tb.id]}` : (tb.hint ?? tb.label)
+												}
 												onClick={() => handleTabChange(tb.id)}
 											>
 												<span className="settings-tab-icon">{tb.icon}</span>
@@ -1711,7 +1709,9 @@ function LoadedSettingsModal({
 							</div>
 						)}
 
-						{tab === "display" && <DisplayTab settings={settings} isDsh={isDsh} isPi={isPi} qaModels={qaModels} setPartial={setPartial} />}
+						{tab === "display" && (
+							<DisplayTab settings={settings} isDsh={isDsh} isPi={isPi} qaModels={qaModels} setPartial={setPartial} />
+						)}
 
 						{tab === "sound" && (
 							<div className="set-section">

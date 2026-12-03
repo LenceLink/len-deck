@@ -80,11 +80,7 @@ import { isTabAllowed, parseTabs, tabsRefusal } from "./tabs.js";
 import { nativeCliDiscoveryHandler } from "./native-cli-routes.js";
 import { recordUnknownWsType } from "./ws-unknown-types.js";
 import { refuse } from "./ws-refusal.js";
-import {
-	MessageWindowTap,
-	readMessageWindowConfig,
-	resolveClientMessageWindowConfig,
-} from "./message-window.js";
+import { MessageWindowTap, readMessageWindowConfig, resolveClientMessageWindowConfig } from "./message-window.js";
 import { validateClientId } from "./ws-client-id.js";
 import {
 	PendingCommandQueue,
@@ -116,11 +112,7 @@ import { BackgroundExecutorRegistry } from "./background-executors.js";
 import { initHttpProxy } from "./http-proxy.js";
 import { globalLspPool } from "./lsp-tool.js";
 import { isTlsRequest } from "./auth-cookie.js";
-import {
-	configFilePath,
-	loadServerFileConfig,
-	saveServerFileConfig,
-} from "./server-config.js";
+import { configFilePath, loadServerFileConfig, saveServerFileConfig } from "./server-config.js";
 import { setupGate } from "./setup-gate.js";
 import { storageIntegritySnapshot } from "./versioned-doc.js";
 import { formatStartupBannerLines } from "./startup-banner.js";
@@ -332,9 +324,15 @@ if (process.platform === "win32") {
 const app = express();
 const deviceLanAccess = createDeviceLanAccess();
 const mobilePush = createMobilePushService({ dataDir: DATA_DIR });
-let tokenOk: (req: { headers: IncomingMessage["headers"]; url?: string; socket?: { remoteAddress?: string } }) => boolean =
-	() => false;
-const mobileOriginOptions = { tokenConfigured: () => Boolean(AUTH_TOKEN), authorize: (req: Parameters<typeof tokenOk>[0]) => tokenOk(req) };
+let tokenOk: (req: {
+	headers: IncomingMessage["headers"];
+	url?: string;
+	socket?: { remoteAddress?: string };
+}) => boolean = () => false;
+const mobileOriginOptions = {
+	tokenConfigured: () => Boolean(AUTH_TOKEN),
+	authorize: (req: Parameters<typeof tokenOk>[0]) => tokenOk(req),
+};
 app.use((req, res, next) => {
 	const hostHeader = req.headers.host;
 	if (
@@ -380,7 +378,8 @@ export { setupGate };
 	isSuperagentWebhook,
 	isSelfAuthenticatedWebhook,
 	findProxyHit: (path) => pluginMgr.findProxy(path),
-	handleSuperagentWebhook: (provider, req, res) => pluginMgr.handleHttp("superagent", "POST", `/webhooks/${provider}`, req, res),
+	handleSuperagentWebhook: (provider, req, res) =>
+		pluginMgr.handleHttp("superagent", "POST", `/webhooks/${provider}`, req, res),
 }));
 
 mobilePush.registerRoutes(app);
@@ -2212,7 +2211,9 @@ wss.on("connection", (ws) => {
 				attachDone = true;
 				for (const m of pending.drain()) dispatch(m);
 				const resolveSwitchProbe = () =>
-					didPreProbe ? Promise.resolve({ installed: true, version: preProbedVersion }) : probeEngine(targetEngine, true);
+					didPreProbe
+						? Promise.resolve({ installed: true, version: preProbedVersion })
+						: probeEngine(targetEngine, true);
 
 				if (targetEngine === "claude") {
 					void resolveSwitchProbe().then((probe) => {
@@ -2884,6 +2885,9 @@ wss.on("connection", (ws) => {
 					setTimeout(() => void scheduleQuit(), 400);
 					break;
 				}
+				case "mark_session_read":
+					unifiedSessionIndex.markUnreadKeys(msg.keys, false);
+					break;
 				default: {
 					const raw = (msg as unknown as { type?: unknown }).type;
 					const name = typeof raw === "string" ? raw : String(raw);

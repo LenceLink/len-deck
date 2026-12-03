@@ -187,14 +187,17 @@ export function DeviceGroupSection({
 			async (signal) => {
 				const status = await deviceGroupRequest<ChatStatus>("chat-status", signal);
 				// 房间引擎在本机：不再要求“已配对远端 Hub”才去拉列表（旧 Hub 也能列本地房间）。
-				confirmedBound = status.roomsReady === true || !!(status.hubUrl && status.deviceId);
+				const hasHub = !!(status.hubUrl && status.deviceId);
+				confirmedBound = status.roomsReady === true || hasHub;
 				if (!confirmedBound) return [];
 				const [local, shared] = await Promise.all([
 					deviceGroupRequest<{ rooms: SidebarDeviceGroup[] }>("rooms", signal),
-					// 共享群组：未配对（409）或远端不可达时视为空，不挡本机列表。
-					deviceGroupRequest<{ rooms: SidebarDeviceGroup[] }>("shared-rooms", signal).catch(() => ({
-						rooms: [] as SidebarDeviceGroup[],
-					})),
+					// 未配对远端 Hub 时直接视为空，避免触发无意义的 409 控制台报错
+					hasHub
+						? deviceGroupRequest<{ rooms: SidebarDeviceGroup[] }>("shared-rooms", signal).catch(() => ({
+								rooms: [] as SidebarDeviceGroup[],
+							}))
+						: Promise.resolve({ rooms: [] as SidebarDeviceGroup[] }),
 				]);
 				if (!Array.isArray(local.rooms)) throw new Error("Invalid rooms response");
 				const seen = new Set<string>();
@@ -244,8 +247,16 @@ export function DeviceGroupSection({
 
 	const mutate = async (room: SidebarDeviceGroup, action: "rename" | "clear" | "delete") => {
 		if (mutationRef.current) return;
-		if (action === "delete" && !(await appConfirm(t("deviceGroupSectionConfirmDelete", { name: room.name }), { danger: true }))) return;
-		if (action === "clear" && !(await appConfirm(t("deviceGroupSectionConfirmClear", { name: room.name }), { danger: true }))) return;
+		if (
+			action === "delete" &&
+			!(await appConfirm(t("deviceGroupSectionConfirmDelete", { name: room.name }), { danger: true }))
+		)
+			return;
+		if (
+			action === "clear" &&
+			!(await appConfirm(t("deviceGroupSectionConfirmClear", { name: room.name }), { danger: true }))
+		)
+			return;
 		const controller = new AbortController();
 		mutationRef.current = controller;
 		setBusy(true);

@@ -2973,6 +2973,8 @@
 	.lp-project-empty-tip {
 		display: flex;
 		align-items: center;
+		min-height: 36px;
+		box-sizing: border-box;
 		padding: 5px 8px 5px 24px;
 		font-size: calc(11px * var(--ui-font-scale, 1));
 		color: var(--text-faint);
