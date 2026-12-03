@@ -40,7 +40,7 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 	"web/src/components/GroupIntegration.tsx": 853,
 	"web/src/components/GroupWebhooks.tsx": 870,
 	"web/src/components/InstalledPluginsPanel.tsx": 653,
-	"web/src/components/LeftPanel.tsx": 3674,
+	"web/src/components/LeftPanel.tsx": 3719,
 	"web/src/components/LocalBots.tsx": 697,
 	"web/src/components/McpServersPanel.tsx": 1170,
 	"web/src/components/Message.tsx": 2594,

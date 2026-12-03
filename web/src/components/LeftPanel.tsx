@@ -120,7 +120,14 @@ interface LeftPanelProps {
 			| { type: "delete_session"; path: string; engine?: EngineId }
 			| { type: "rename_session"; path: string; name: string }
 			| { type: "rename_conversation"; id: string; name: string }
-			| { type: "dismiss_conversation"; id: string; withFinishedSubagents?: boolean; force?: boolean; owner?: string; engine?: EngineId }
+			| {
+					type: "dismiss_conversation";
+					id: string;
+					withFinishedSubagents?: boolean;
+					force?: boolean;
+					owner?: string;
+					engine?: EngineId;
+			  }
 			| { type: "dismiss_finished_subagents"; parentId?: string }
 			| { type: "persist_conversation"; id: string }
 			| { type: "pin_conversation"; id: string; pinned: boolean }
@@ -250,8 +257,8 @@ export const LeftPanel = memo(function LeftPanel({
 			if (hiddenEngineSet.size === 0 || !s.engine || !hiddenEngineSet.has(s.engine)) return true;
 			return Boolean(
 				normSessionFileKey &&
-					normalizeSessionPathKey(s.path) === normSessionFileKey &&
-					(!engine || s.engine === engine),
+				normalizeSessionPathKey(s.path) === normSessionFileKey &&
+				(!engine || s.engine === engine),
 			);
 		},
 		[hiddenEngineSet, normSessionFileKey, engine],
@@ -272,10 +279,7 @@ export const LeftPanel = memo(function LeftPanel({
 	}, [rawProjectSessions, hiddenEngineSet, isSessionVisible]);
 
 	// 归档会话状态：按规范化路径持久化到 settings.archivedSessions
-	const normArchiveKey = useCallback(
-		(p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase(),
-		[],
-	);
+	const normArchiveKey = useCallback((p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase(), []);
 	const [archOpen, setArchOpen] = useState<Record<string, boolean>>({});
 	const archSet = useMemo(
 		() => new Set((archivedSessions ?? []).map(normArchiveKey).filter(Boolean)),
@@ -740,8 +744,10 @@ export const LeftPanel = memo(function LeftPanel({
 		if (requestedEngine.current !== engine) initialRequestedRef.current.clear();
 		requestedEngine.current = engine;
 	}, [engine]);
+	const [hasUserToggledExpand, setHasUserToggledExpand] = useState(false);
 	const toggleProjectExpand = useCallback(
 		(projectPath: string) => {
+			setHasUserToggledExpand(true);
 			const normP = normalizeSessionPathKey(projectPath);
 			const willExpand = !expandedProjects.has(normP);
 			setExpandedProjects((prev) => {
@@ -973,7 +979,9 @@ export const LeftPanel = memo(function LeftPanel({
 					: scopeId
 						? (() => {
 								const c = conversations.find((item) => item.id === scopeId);
-								return c && !c.isSubagent && !c.isEphemeral ? c.sessionFile || c.sessionId || c.id || undefined : undefined;
+								return c && !c.isSubagent && !c.isEphemeral
+									? c.sessionFile || c.sessionId || c.id || undefined
+									: undefined;
 							})()
 						: undefined;
 			const hasArchiveEntry = entries.some((entry) => entry.id === "host:conv-archive");
@@ -1067,7 +1075,7 @@ export const LeftPanel = memo(function LeftPanel({
 					return true;
 				}
 				forceArmedRef.current = null;
-			deleteArmedRef.current = null;
+				deleteArmedRef.current = null;
 				panelSend({
 					type: "dismiss_conversation",
 					id: targetId,
@@ -1186,7 +1194,9 @@ export const LeftPanel = memo(function LeftPanel({
 						: scopeId
 							? (() => {
 									const c = conversations.find((item) => item.id === scopeId);
-									return c && !c.isSubagent && !c.isEphemeral ? c.sessionFile || c.sessionId || c.id || undefined : undefined;
+									return c && !c.isSubagent && !c.isEphemeral
+										? c.sessionFile || c.sessionId || c.id || undefined
+										: undefined;
 								})()
 							: undefined;
 				if (!delPath || !last) return;
@@ -1456,9 +1466,7 @@ export const LeftPanel = memo(function LeftPanel({
 
 			const pStateSessions = projectSessions?.[pNorm];
 			const pRawSessions =
-				pStateSessions ??
-				(active && sessions.length > 0 ? sessions : undefined) ??
-				readCachedSessions(p.path, engine);
+				pStateSessions ?? (active && sessions.length > 0 ? sessions : undefined) ?? readCachedSessions(p.path, engine);
 			const isLoadingSessions =
 				!active && pStateSessions === undefined && loadingProjects.has(pNorm) && pRawSessions.length === 0;
 
@@ -1718,24 +1726,34 @@ export const LeftPanel = memo(function LeftPanel({
 	);
 
 	// 刷新项目列表及所有已展开项目的会话列表
-	const refreshExpandedProjects = useCallback((opts?: { force?: boolean }) => {
-		if (!ready || status !== "open") return;
-		panelSend({ type: "list_projects" });
-		const curNorm = normalizeSessionPathKey(currentCwd);
-		if (cwd) {
-			panelSend({ type: "list_sessions", path: cwd, limit: serverListLimit(cwd), ...(opts?.force ? { force: true } : {}) });
-		}
-		for (const p of effectiveProjects) {
-			const pNorm = normalizeSessionPathKey(p.path);
-			if (pNorm === curNorm) continue;
-			if (expandedProjects.has(pNorm)) {
-				const limit = serverListLimit(p.path);
-				if (requestSessions({ type: "list_sessions", path: p.path, limit, ...(opts?.force ? { force: true } : {}) })) {
-					initialRequestedRef.current.add(pNorm);
+	const refreshExpandedProjects = useCallback(
+		(opts?: { force?: boolean }) => {
+			if (!ready || status !== "open") return;
+			panelSend({ type: "list_projects" });
+			const curNorm = normalizeSessionPathKey(currentCwd);
+			if (cwd) {
+				panelSend({
+					type: "list_sessions",
+					path: cwd,
+					limit: serverListLimit(cwd),
+					...(opts?.force ? { force: true } : {}),
+				});
+			}
+			for (const p of effectiveProjects) {
+				const pNorm = normalizeSessionPathKey(p.path);
+				if (pNorm === curNorm) continue;
+				if (expandedProjects.has(pNorm)) {
+					const limit = serverListLimit(p.path);
+					if (
+						requestSessions({ type: "list_sessions", path: p.path, limit, ...(opts?.force ? { force: true } : {}) })
+					) {
+						initialRequestedRef.current.add(pNorm);
+					}
 				}
 			}
-		}
-	}, [ready, status, panelSend, currentCwd, cwd, serverListLimit, effectiveProjects, expandedProjects, requestSessions]);
+		},
+		[ready, status, panelSend, currentCwd, cwd, serverListLimit, effectiveProjects, expandedProjects, requestSessions],
+	);
 
 	const refreshExpandedProjectsRef = useRef(refreshExpandedProjects);
 	refreshExpandedProjectsRef.current = refreshExpandedProjects;
@@ -1962,7 +1980,18 @@ export const LeftPanel = memo(function LeftPanel({
 				},
 			});
 		},
-		[cwd, expandedProjects, moveProject, panelSend, showSubagentsProjects, stableProjects, t, toggleProjectExpand, toggleShowSubagents, uiContextProject],
+		[
+			cwd,
+			expandedProjects,
+			moveProject,
+			panelSend,
+			showSubagentsProjects,
+			stableProjects,
+			t,
+			toggleProjectExpand,
+			toggleShowSubagents,
+			uiContextProject,
+		],
 	);
 
 	const openProjectMenu = useCallback(
@@ -2078,10 +2107,10 @@ export const LeftPanel = memo(function LeftPanel({
 		const sameEngine = !s.engine || !engine || s.engine === engine;
 		const active = Boolean(
 			sameEngine &&
-				((!sharedConversationOwner && activeConversationId && runInfo?.conv?.id === activeConversationId) ||
-					(normCur &&
-						normCur === normPath &&
-						(!runInfo?.conv?.id || !activeConversationId || runInfo.conv.id === activeConversationId))),
+			((!sharedConversationOwner && activeConversationId && runInfo?.conv?.id === activeConversationId) ||
+				(normCur &&
+					normCur === normPath &&
+					(!runInfo?.conv?.id || !activeConversationId || runInfo.conv.id === activeConversationId))),
 		);
 		const switching = transition?.kind === "session" && normalizeSessionPathKey(transition.target) === normPath;
 		const isStreaming = Boolean(runInfo?.isStreaming);
@@ -2550,7 +2579,7 @@ export const LeftPanel = memo(function LeftPanel({
 							onClick={(e) => {
 								e.stopPropagation();
 								forceArmedRef.current = null;
-			deleteArmedRef.current = null;
+								deleteArmedRef.current = null;
 								const r = e.currentTarget.getBoundingClientRect();
 								showSessionMenu(r.left, r.bottom + 4, {
 									id: elseConvId ?? c.id,
@@ -2581,7 +2610,8 @@ export const LeftPanel = memo(function LeftPanel({
 				</div>
 			);
 		}
-		const active = !sharedConversationOwner && activeConversationId === c.id && (!c.engine || !engine || c.engine === engine);
+		const active =
+			!sharedConversationOwner && activeConversationId === c.id && (!c.engine || !engine || c.engine === engine);
 		const isCli = Boolean(c.nativeCli);
 		const cliPhase = c.nativeCli?.status?.phase;
 		const cliState = isCli ? nativeCliRowState(c.nativeCli, c.error) : undefined;
@@ -3189,7 +3219,10 @@ export const LeftPanel = memo(function LeftPanel({
 											<div
 												className={`lp-row lp-project-head-row${active ? " active" : ""}${switching ? " switching" : ""}${isCollapsed ? " is-collapsed" : " is-expanded"}${hasRunning ? " has-running" : ""}${hasUnread ? " has-unread" : ""}`}
 												// 移动端触屏禁用 HTML5 draggable，避免长按被浏览器劫持为拖拽导致无法弹出操作菜单
-												draggable={!switching && !(typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches)}
+												draggable={
+													!switching &&
+													!(typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches)
+												}
 												onDragStart={(e) => {
 													e.dataTransfer.effectAllowed = "move";
 													e.dataTransfer.setData("text/plain", p.path);
@@ -3390,215 +3423,224 @@ export const LeftPanel = memo(function LeftPanel({
 											</div>
 
 											{}
-											{shouldMountChildren && (() => {
-												const activeBlocks = orderedBlocks.filter((block) =>
-													block.kind === "conversation" ? !isConvArch(block.target) : !isHistArch(block.target),
-												);
-												const archivedBlocks = orderedBlocks.filter((block) =>
-													block.kind === "conversation" ? isConvArch(block.target) : isHistArch(block.target),
-												);
-												const isArchExpanded = Boolean(archOpen[pNorm]);
-												const isConvRowVisibleWhenCollapsed = (row: ConvRowItem): boolean => {
-													const c = row.c as RowConv;
-													if (c.pinned) return true;
-													if (c.elsewhere) {
-														const elseOwner = c.owner;
-														const elseConvId = c.convId;
-														if (sharedConversationOwner === elseOwner && activeConversationId === elseConvId) return true;
-													} else if (
-														!sharedConversationOwner &&
-														activeConversationId === c.id &&
-														(!c.engine || !engine || c.engine === engine)
-													) {
-														return true;
-													}
-													const cliState = c.nativeCli ? nativeCliRowState(c.nativeCli, c.error) : undefined;
-													return Boolean(
-														c.isStreaming ||
+											{shouldMountChildren &&
+												(() => {
+													const activeBlocks = orderedBlocks.filter((block) =>
+														block.kind === "conversation" ? !isConvArch(block.target) : !isHistArch(block.target),
+													);
+													const archivedBlocks = orderedBlocks.filter((block) =>
+														block.kind === "conversation" ? isConvArch(block.target) : isHistArch(block.target),
+													);
+													const isArchExpanded = Boolean(archOpen[pNorm]);
+													const isConvRowVisibleWhenCollapsed = (row: ConvRowItem): boolean => {
+														const c = row.c as RowConv;
+														if (c.pinned) return true;
+														if (c.elsewhere) {
+															const elseOwner = c.owner;
+															const elseConvId = c.convId;
+															if (sharedConversationOwner === elseOwner && activeConversationId === elseConvId)
+																return true;
+														} else if (
+															!sharedConversationOwner &&
+															activeConversationId === c.id &&
+															(!c.engine || !engine || c.engine === engine)
+														) {
+															return true;
+														}
+														const cliState = c.nativeCli ? nativeCliRowState(c.nativeCli, c.error) : undefined;
+														return Boolean(
+															c.isStreaming ||
 															row.hasStreaming ||
 															c.completionPending ||
 															c.hasQuestion ||
 															row.hasQuestion ||
 															cliState === "busy" ||
 															cliState === "waiting",
-													);
-												};
-												const isConvBlockVisibleWhenCollapsed = (
-													block: Extract<(typeof activeBlocks)[number], { kind: "conversation" }>,
-												): boolean => block.rows.some(isConvRowVisibleWhenCollapsed);
-												const visibleCollapsedConvCount = activeBlocks.filter(
-													(block) => block.kind === "conversation" && isConvBlockVisibleWhenCollapsed(block),
-												).length;
-												const hiddenCollapsedConvCount = activeBlocks.filter(
-													(block) => block.kind === "conversation" && !isConvBlockVisibleWhenCollapsed(block),
-												).length;
-												const collapsedHistoryCount = idleSessions.length + hiddenCollapsedConvCount;
-												return (
-												<div
-													className={`lp-project-tree-children${isCollapsed ? " is-collapsed" : " is-expanded"}${visibleCollapsedConvCount > 0 ? " has-running-rows" : ""}`}
-												>
-													{}
-													{activeBlocks.map((block) => {
-														// 钉住的历史行在项目收起时仍然显示 —— 钉住就是让它常驻，
-														// 否则一收起项目它就从左栏消失了，跟没钉一样。
-														const pinnedVisible = isPinnedRowVisible(isCollapsed, block);
-														const convVisible =
-															block.kind === "conversation" && isConvBlockVisibleWhenCollapsed(block);
-														return (
-															<Fragment key={block.key}>
-																{block.kind === "conversation" ? (
-																	convVisible ? (
-																		block.rows.map((row) => renderSingleConvRow(row, p.path))
-																	) : (
-																		<div
-																			className={`lp-history-collapsible${isCollapsed ? " collapsed" : " expanded"}`}
-																		>
-																			<div className="lp-history-collapsible-inner">
-																				{block.rows.map((row) => renderSingleConvRow(row, p.path))}
-																			</div>
-																		</div>
-																	)
-																) : (
-																	<div
-																		className={`lp-history-collapsible${isCollapsed && !pinnedVisible ? " collapsed" : " expanded"}${pinnedVisible ? " is-pinned-visible" : ""}`}
-																	>
-																		<div className="lp-history-collapsible-inner">
-																			{renderHistorySessionRow(block.target, p.path)}
-																		</div>
-																	</div>
-																)}
-															</Fragment>
 														);
-													})}
-
-													{}
-													<div className={`lp-history-collapsible${isCollapsed ? " collapsed" : " expanded"}`}>
-														<div className="lp-history-collapsible-inner">
+													};
+													const isConvBlockVisibleWhenCollapsed = (
+														block: Extract<(typeof activeBlocks)[number], { kind: "conversation" }>,
+													): boolean => block.rows.some(isConvRowVisibleWhenCollapsed);
+													const visibleCollapsedConvCount = activeBlocks.filter(
+														(block) => block.kind === "conversation" && isConvBlockVisibleWhenCollapsed(block),
+													).length;
+													const hiddenCollapsedConvCount = activeBlocks.filter(
+														(block) => block.kind === "conversation" && !isConvBlockVisibleWhenCollapsed(block),
+													).length;
+													const collapsedHistoryCount = idleSessions.length + hiddenCollapsedConvCount;
+													return (
+														<div
+															className={`lp-project-tree-children${isCollapsed ? " is-collapsed" : " is-expanded"}${visibleCollapsedConvCount > 0 ? " has-running-rows" : ""}`}
+														>
 															{}
-															{pRunningRows.length === 0 && idleSessions.length === 0 && !failedProjects.has(pNorm) && (
-																<div className="lp-project-empty-tip">
-																	{isLoadingSessions ? (
-																		<span>{t("loadingSessions")}</span>
-																	) : (
-																		<span>{t("noSessionsYet")}</span>
+															{activeBlocks.map((block) => {
+																// 钉住的历史行在项目收起时仍然显示 —— 钉住就是让它常驻，
+																// 否则一收起项目它就从左栏消失了，跟没钉一样。
+																const pinnedVisible = isPinnedRowVisible(isCollapsed, block);
+																const convVisible =
+																	block.kind === "conversation" && isConvBlockVisibleWhenCollapsed(block);
+																return (
+																	<Fragment key={block.key}>
+																		{block.kind === "conversation" ? (
+																			convVisible ? (
+																				block.rows.map((row) => renderSingleConvRow(row, p.path))
+																			) : (
+																				<div
+																					className={`lp-history-collapsible${isCollapsed ? " collapsed" : " expanded"}`}
+																				>
+																					<div className="lp-history-collapsible-inner">
+																						{block.rows.map((row) => renderSingleConvRow(row, p.path))}
+																					</div>
+																				</div>
+																			)
+																		) : (
+																			<div
+																				className={`lp-history-collapsible${isCollapsed && !pinnedVisible ? " collapsed" : " expanded"}${pinnedVisible ? " is-pinned-visible" : ""}`}
+																			>
+																				<div className="lp-history-collapsible-inner">
+																					{renderHistorySessionRow(block.target, p.path)}
+																				</div>
+																			</div>
+																		)}
+																	</Fragment>
+																);
+															})}
+
+															{}
+															<div className={`lp-history-collapsible${isCollapsed ? " collapsed" : " expanded"}`}>
+																<div className="lp-history-collapsible-inner">
+																	{}
+																	{pRunningRows.length === 0 &&
+																		idleSessions.length === 0 &&
+																		!failedProjects.has(pNorm) && (
+																			<div className="lp-project-empty-tip">
+																				{isLoadingSessions ? (
+																					<span>{t("loadingSessions")}</span>
+																				) : (
+																					<span>{t("noSessionsYet")}</span>
+																				)}
+																			</div>
+																		)}
+
+																	{}
+																	{failedProjects.has(pNorm) && (
+																		<button
+																			type="button"
+																			className="lp-show-more-row"
+																			disabled={!ready || status !== "open"}
+																			onClick={() =>
+																				requestSessions({
+																					type: "list_sessions",
+																					path: p.path,
+																					limit: serverListLimit(p.path),
+																				})
+																			}
+																		>
+																			{t("sessionsLoadFailed")}
+																		</button>
+																	)}
+																	{hasMore && (
+																		<button
+																			type="button"
+																			className="lp-show-more-row"
+																			data-lp-nav=""
+																			disabled={loadingMore.has(pNorm)}
+																			onClick={(e) => {
+																				e.stopPropagation();
+																				const nextVisible = maxVisible + SESSION_ROWS_STEP;
+																				setProjectVisibleCounts((prev) => ({
+																					...prev,
+																					[pNorm]: nextVisible,
+																				}));
+																				if (serverHasMore && nextVisible >= activeIdleCount) {
+																					// 多要一页当本地余量；服务端按这个数决定解析多少个文件
+																					const limit = Math.max(
+																						SESSION_LIST_FIRST_PAGE,
+																						nextVisible + SESSION_ROWS_STEP + archivedBlocks.length,
+																					);
+																					requestSessions({ type: "list_sessions", path: p.path, limit });
+																				}
+																			}}
+																		>
+																			<span>
+																				{loadingMore.has(pNorm)
+																					? t("loadingSessions")
+																					: t("lpShowMore", {
+																							n:
+																								activeIdleCount > maxVisible
+																									? `${activeIdleCount - maxVisible}${serverHasMore ? "+" : ""}`
+																									: "…",
+																						})}
+																			</span>
+																		</button>
+																	)}
+																	{maxVisible > SESSION_ROWS_DEFAULT && (
+																		<button
+																			type="button"
+																			className="lp-show-more-row"
+																			data-lp-nav=""
+																			onClick={(e) => {
+																				e.stopPropagation();
+																				setProjectVisibleCounts((prev) => {
+																					const next = { ...prev };
+																					delete next[pNorm];
+																					return next;
+																				});
+																			}}
+																		>
+																			<span>{t("lpShowLess")}</span>
+																		</button>
+																	)}
+																	{archivedBlocks.length > 0 && (
+																		<div className="lp-archived-group">
+																			<button
+																				type="button"
+																				className="lp-archived-toggle"
+																				onClick={(e) => {
+																					e.stopPropagation();
+																					setArchOpen((prev) => ({ ...prev, [pNorm]: !prev[pNorm] }));
+																				}}
+																			>
+																				<span>{isArchExpanded ? "▾" : "▸"}</span>
+																				<span>{`已归档 (${archivedBlocks.length})`}</span>
+																			</button>
+																			{isArchExpanded && (
+																				<div className="lp-archived-list">
+																					{archivedBlocks.map((block) => (
+																						<Fragment key={block.key}>
+																							{block.kind === "conversation"
+																								? block.rows.map((row) => renderSingleConvRow(row, p.path))
+																								: renderHistorySessionRow(block.target, p.path)}
+																						</Fragment>
+																					))}
+																				</div>
+																			)}
+																		</div>
 																	)}
 																</div>
-															)}
+															</div>
 
 															{}
-															{failedProjects.has(pNorm) && (
-																<button
-																	type="button"
-																	className="lp-show-more-row"
-																	disabled={!ready || status !== "open"}
-																	onClick={() =>
-																		requestSessions({
-																			type: "list_sessions",
-																			path: p.path,
-																			limit: serverListLimit(p.path),
-																		})
-																	}
-																>
-																	{t("sessionsLoadFailed")}
-																</button>
-															)}
-															{hasMore && (
-																<button
-																	type="button"
-																	className="lp-show-more-row"
-																	data-lp-nav=""
-																	disabled={loadingMore.has(pNorm)}
-																	onClick={(e) => {
-																		e.stopPropagation();
-																		const nextVisible = maxVisible + SESSION_ROWS_STEP;
-																		setProjectVisibleCounts((prev) => ({
-																			...prev,
-																			[pNorm]: nextVisible,
-																		}));
-																		if (serverHasMore && nextVisible >= activeIdleCount) {
-																			// 多要一页当本地余量；服务端按这个数决定解析多少个文件
-																			const limit = Math.max(SESSION_LIST_FIRST_PAGE, nextVisible + SESSION_ROWS_STEP + archivedBlocks.length);
-																			requestSessions({ type: "list_sessions", path: p.path, limit });
-																		}
-																	}}
-																>
-																	<span>
-																		{loadingMore.has(pNorm)
-																			? t("loadingSessions")
-																			: t("lpShowMore", {
-																					n:
-																						activeIdleCount > maxVisible
-																							? `${activeIdleCount - maxVisible}${serverHasMore ? "+" : ""}`
-																							: "…",
-																				})}
-																	</span>
-																</button>
-															)}
-															{maxVisible > SESSION_ROWS_DEFAULT && (
-																<button
-																	type="button"
-																	className="lp-show-more-row"
-																	data-lp-nav=""
-																	onClick={(e) => {
-																		e.stopPropagation();
-																		setProjectVisibleCounts((prev) => {
-																			const next = { ...prev };
-																			delete next[pNorm];
-																			return next;
-																		});
-																	}}
-																>
-																	<span>{t("lpShowLess")}</span>
-																</button>
-															)}
-															{archivedBlocks.length > 0 && (
-																<div className="lp-archived-group">
+															{isCollapsed &&
+																collapsedHistoryCount > 0 &&
+																(visibleCollapsedConvCount > 0 || hasUnread) && (
 																	<button
 																		type="button"
-																		className="lp-archived-toggle"
+																		className="lp-collapsed-history-tip"
+																		data-lp-nav=""
 																		onClick={(e) => {
 																			e.stopPropagation();
-																			setArchOpen((prev) => ({ ...prev, [pNorm]: !prev[pNorm] }));
+																			toggleProjectExpand(p.path);
 																		}}
+																		title={t("expandSection")}
 																	>
-																		<span>{isArchExpanded ? "▾" : "▸"}</span>
-																		<span>{`已归档 (${archivedBlocks.length})`}</span>
+																		<span>{t("lpCollapsedHistory", { n: collapsedHistoryCount })}</span>
+																		<span aria-hidden="true">›</span>
 																	</button>
-																	{isArchExpanded && (
-																		<div className="lp-archived-list">
-																			{archivedBlocks.map((block) => (
-																				<Fragment key={block.key}>
-																					{block.kind === "conversation"
-																						? block.rows.map((row) => renderSingleConvRow(row, p.path))
-																						: renderHistorySessionRow(block.target, p.path)}
-																				</Fragment>
-																			))}
-																		</div>
-																	)}
-																</div>
-															)}
+																)}
 														</div>
-													</div>
-
-													{}
-													{isCollapsed && collapsedHistoryCount > 0 && (visibleCollapsedConvCount > 0 || hasUnread) && (
-														<button
-															type="button"
-															className="lp-collapsed-history-tip"
-															data-lp-nav=""
-															onClick={(e) => {
-																e.stopPropagation();
-																toggleProjectExpand(p.path);
-															}}
-															title={t("expandSection")}
-														>
-															<span>{t("lpCollapsedHistory", { n: collapsedHistoryCount })}</span>
-															<span aria-hidden="true">›</span>
-														</button>
-													)}
-												</div>
-												);
-											})()}
+													);
+												})()}
 										</div>
 									);
 								});
@@ -3646,7 +3688,10 @@ export const LeftPanel = memo(function LeftPanel({
 	};
 
 	return (
-		<aside ref={panelRef as React.RefObject<HTMLDivElement>} className="panel panel-left lp-panel">
+		<aside
+			ref={panelRef as React.RefObject<HTMLDivElement>}
+			className={`panel panel-left lp-panel${hasUserToggledExpand ? "" : " lp-no-expand-anim"}`}
+		>
 			{collapsible && onToggleCollapse && (
 				<button type="button" className="panel-collapse-btn" title={t("collapsePanel")} onClick={onToggleCollapse}>
 					<FiChevronLeft />

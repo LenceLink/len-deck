@@ -381,7 +381,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	const lastQuestionId = questions.length > 0 ? questions[questions.length - 1].id : null;
 	const prevConvKeyRef = useRef(`${conversationId ?? ""}:${sessionFile ?? ""}`);
 	const prevLastQuestionIdRef = useRef<string | null>(lastQuestionId);
-	const pendingConvBottomRef = useRef(false);
+	const pendingConvBottomRef = useRef(!jumpTarget && !urlJumpMessageId);
 	useEffect(() => {
 		const convKey = `${conversationId ?? ""}:${sessionFile ?? ""}`;
 		const convChanged = convKey !== prevConvKeyRef.current;
@@ -411,7 +411,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		}
 	}, [conversationId, sessionFile, lastQuestionId, jumpTarget, urlJumpMessageId, messages.length, scrollToBottom]);
 
-	useEffect(() => {
+	useLayoutEffect(() => {
 		if (
 			pendingConvBottomRef.current &&
 			messages.length > 0 &&

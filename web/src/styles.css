@@ -2603,6 +2603,9 @@
 		color: var(--text);
 	}
 
+	.lp-no-expand-anim .lp-history-collapsible {
+		transition: none;
+	}
 	.lp-history-collapsible {
 		display: grid;
 		grid-template-rows: 1fr;

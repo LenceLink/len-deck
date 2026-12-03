@@ -2127,6 +2127,7 @@ export function MessageList({
 		railRef,
 		stickBottom,
 		scrollToBottom: rawScrollToBottom,
+		pinToBottom,
 		pauseForSelection,
 		handleWheel,
 		handleTouchStart,
@@ -2173,16 +2174,14 @@ export function MessageList({
 		}
 	}, [rawOnScroll]);
 	useEffect(() => {
-		if (viewportRef.current.mode !== "SWITCHING") return;
-		if (messages.length === 0 && !state.sessionFile) return;
+		if (viewportRef.current.mode !== "SWITCHING" || (messages.length === 0 && !state.sessionFile)) return;
 		const raf = requestAnimationFrame(() => {
-			viewportRef.current = reduceScrollViewport(viewportRef.current, {
-				type: "SWITCH_SETTLED",
-				jumpToMessage: Boolean(jumpTarget || urlJumpMessageId),
-			});
+			const jumpToMessage = Boolean(jumpTarget || urlJumpMessageId);
+			viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "SWITCH_SETTLED", jumpToMessage });
+			if (!jumpToMessage && stickRef.current && !escapedRef.current) pinToBottom();
 		});
 		return () => cancelAnimationFrame(raf);
-	}, [convKey, messages.length, state.sessionFile, jumpTarget, urlJumpMessageId]);
+	}, [convKey, messages.length, state.sessionFile, jumpTarget, urlJumpMessageId, pinToBottom]);
 
 	const hideQuestionNav = useHideQuestionNav();
 	const [railH, setRailH] = useState(0);
