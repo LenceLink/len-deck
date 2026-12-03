@@ -207,12 +207,16 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	): Promise<void> {}
 
 	/** Best-effort `session/set_model`; ignores unsupported method (-32601) or unknown model (-32602). */
-	protected async trySetSessionModel(connection: AcpConnection, sessionId: string, modelId: string): Promise<void> {
-		if (!sessionId || !modelId || modelId === "default") return;
+	protected async trySetSessionModel(
+		connection: AcpConnection,
+		sessionId: string,
+		modelId: string,
+	): Promise<Record<string, any> | undefined> {
+		if (!sessionId || !modelId || modelId === "default") return undefined;
 		try {
-			await connection.request("session/set_model", { sessionId, modelId }, 10_000);
+			return await connection.request<Record<string, any>>("session/set_model", { sessionId, modelId }, 10_000);
 		} catch (error) {
-			if (error instanceof AcpRpcError && (error.code === -32601 || error.code === -32602)) return;
+			if (error instanceof AcpRpcError && (error.code === -32601 || error.code === -32602)) return undefined;
 			throw error;
 		}
 	}
@@ -234,12 +238,16 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		sessionId: string,
 		configId: string,
 		value: unknown,
-	): Promise<void> {
-		if (!sessionId || !configId || value === undefined) return;
+	): Promise<Record<string, any> | undefined> {
+		if (!sessionId || !configId || value === undefined) return undefined;
 		try {
-			await connection.request("session/set_config_option", { sessionId, configId, value }, 10_000);
+			return await connection.request<Record<string, any>>(
+				"session/set_config_option",
+				{ sessionId, configId, value },
+				10_000,
+			);
 		} catch (error) {
-			if (error instanceof AcpRpcError && (error.code === -32601 || error.code === -32602)) return;
+			if (error instanceof AcpRpcError && (error.code === -32601 || error.code === -32602)) return undefined;
 			throw error;
 		}
 	}

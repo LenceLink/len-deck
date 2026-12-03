@@ -41,7 +41,39 @@ export function hasClaudeAcpAdapter(options: { executablePath?: string; cwd?: st
 	});
 }
 
+import type { AcpUpdateContext } from "../acp/index.js";
+import { THINKING_LEVELS } from "../../subagent-templates.js";
 import { getEngineIdleTimeoutMs } from "../engine-idle-timeout.js";
+
+/**
+ * 从 ACP `configOptions` 数组中提取 `effort`（或 `category === "thought_level"`）的可选思考档位。
+ * - 将 ACP 的 `"default"` 映射为 `"off"`（表示不锁定 effort）。
+ * - 仅保留系统识别的标准档位并按标准顺序排列；未下发 effort 项时返回 `undefined` 以保留目录/网关兜底。
+ */
+export function extractAcpEffortThinkingLevels(configOptions: unknown): string[] | undefined {
+	if (!Array.isArray(configOptions)) return undefined;
+	const effortOpt = configOptions.find(
+		(opt): opt is Record<string, any> =>
+			Boolean(opt) &&
+			typeof opt === "object" &&
+			(opt.id === "effort" || opt.category === "thought_level"),
+	);
+	if (!effortOpt || !Array.isArray(effortOpt.options)) return undefined;
+	const found = new Set<string>();
+	for (const entry of effortOpt.options) {
+		const rawVal =
+			entry && typeof entry === "object" && typeof (entry as Record<string, unknown>).value === "string"
+				? String((entry as Record<string, unknown>).value).trim().toLowerCase()
+				: "";
+		if (!rawVal) continue;
+		const mapped = rawVal === "default" ? "off" : rawVal;
+		if ((THINKING_LEVELS as readonly string[]).includes(mapped)) {
+			found.add(mapped);
+		}
+	}
+	if (found.size === 0) return undefined;
+	return THINKING_LEVELS.filter((level) => found.has(level));
+}
 
 export class ClaudeAcpDriver extends AcpAgentDriver {
 	readonly id = "claude-code";
@@ -63,6 +95,8 @@ export class ClaudeAcpDriver extends AcpAgentDriver {
 	private model: string;
 	private thinkingLevel = "medium";
 	private activeBiliPort = 0;
+	/** 按标准化模型 ID 缓存 ACP 运行时下发的可用思考档位（来自 session/new、set_model 或 config_option_update）。 */
+	private acpEffortLevelsByModel = new Map<string, string[]>();
 
 	protected override get inputTokensExcludeCached(): boolean {
 		return true;
@@ -172,16 +206,51 @@ export class ClaudeAcpDriver extends AcpAgentDriver {
 		return servers;
 	}
 
+	private applyConfigOptions(configOptions: unknown, sink?: AgentEventSink): void {
+		const levels = extractAcpEffortThinkingLevels(configOptions);
+		if (!levels || levels.length === 0) return;
+		const modelKey = normalizeClaudeModelId(this.model);
+		const prev = this.acpEffortLevelsByModel.get(modelKey);
+		const changed = !prev || prev.length !== levels.length || prev.some((v, i) => v !== levels[i]);
+		if (!changed) return;
+		this.acpEffortLevelsByModel.set(modelKey, levels);
+		if (!levels.includes(this.thinkingLevel)) {
+			// 若当前档位不在上游下发列表中，向后对齐到最接近的可用档位，避免向适配器发送无效 effort。
+			const fallback = levels.includes("medium")
+				? "medium"
+				: levels.find((l) => l !== "off") ?? levels[0];
+			this.setThinkingLevel(fallback);
+		}
+		sink?.onThinkingLevelsChanged?.(levels);
+	}
+
+	protected override onCustomUpdate(update: Record<string, any>, ctx: AcpUpdateContext): void {
+		if (ctx.replaying) return;
+		if (update.sessionUpdate === "config_option_update" && Array.isArray(update.configOptions)) {
+			this.applyConfigOptions(update.configOptions, ctx.sink);
+		}
+	}
+
 	protected override async configureSession(
 		connection: AcpConnection,
 		sessionId: string,
 		_initResult: AcpInitializeResult,
-		_sessionResult: Record<string, any>,
+		sessionResult: Record<string, any>,
 	): Promise<void> {
+		const sink = this.getActiveAcpRun()?.sink;
+		if (Array.isArray(sessionResult?.configOptions)) {
+			this.applyConfigOptions(sessionResult.configOptions, sink);
+		}
 		const { targetModel } = this.resolveTargetModelAndProvider();
 		if (targetModel && targetModel !== "default") {
-			await this.trySetSessionModel(connection, sessionId, targetModel);
-			await this.trySetConfigOption(connection, sessionId, "model", targetModel);
+			const setModelRes = await this.trySetSessionModel(connection, sessionId, targetModel);
+			if (Array.isArray(setModelRes?.configOptions)) {
+				this.applyConfigOptions(setModelRes.configOptions, sink);
+			}
+			const setOptModelRes = await this.trySetConfigOption(connection, sessionId, "model", targetModel);
+			if (Array.isArray(setOptModelRes?.configOptions)) {
+				this.applyConfigOptions(setOptModelRes.configOptions, sink);
+			}
 		}
 		const rawMode = this.currentPermissionMode();
 		const mode = rawMode === "manual" ? "default" : rawMode;
@@ -191,7 +260,10 @@ export class ClaudeAcpDriver extends AcpAgentDriver {
 		if (this.thinkingLevel) {
 			// claude-agent-acp 的配置项 ID 为 "effort"（"off" 需映射为 "default" 以清空 effort pin）
 			const effortVal = this.thinkingLevel === "off" ? "default" : this.thinkingLevel;
-			await this.trySetConfigOption(connection, sessionId, "effort", effortVal);
+			const setEffortRes = await this.trySetConfigOption(connection, sessionId, "effort", effortVal);
+			if (Array.isArray(setEffortRes?.configOptions)) {
+				this.applyConfigOptions(setEffortRes.configOptions, sink);
+			}
 		}
 	}
 
@@ -218,7 +290,12 @@ export class ClaudeAcpDriver extends AcpAgentDriver {
 		this.catalog.setThinkingLevel(this.thinkingLevel);
 	}
 
-	override getSupportedThinkingLevels(): string[] {
+	override getSupportedThinkingLevels(modelId?: string): string[] {
+		const targetKey = normalizeClaudeModelId(modelId ?? this.model);
+		const acpLevels = this.acpEffortLevelsByModel.get(targetKey);
+		if (acpLevels && acpLevels.length > 0) {
+			return [...acpLevels];
+		}
 		return this.catalog.getSupportedThinkingLevels();
 	}
 

@@ -510,5 +510,76 @@ describe("ClaudeAcpDriver", () => {
 		expect(promptTexts).toContain("/compact focus on api");
 		await driver.dispose();
 	});
+
+	it("updates supported thinking levels from ACP configOptions on session/new and config_option_update", async () => {
+		resolveAcpLaunchMock.mockReturnValue({ file: "node", args: ["/bin/claude-agent-acp"] });
+		const child = makeFakeAcpChild((msg, c) => {
+			if (msg.method === "initialize") return { protocolVersion: 1, agentCapabilities: { loadSession: true } };
+			if (msg.method === "session/new") {
+				return {
+					sessionId: "claude-effort-1",
+					configOptions: [
+						{
+							id: "effort",
+							category: "thought_level",
+							type: "select",
+							currentValue: "medium",
+							options: [
+								{ value: "default", name: "Default" },
+								{ value: "low", name: "Low" },
+								{ value: "medium", name: "Medium" },
+								{ value: "high", name: "High" },
+								{ value: "max", name: "Max" },
+							],
+						},
+					],
+				};
+			}
+			if (msg.method === "session/set_model" || msg.method === "session/set_mode" || msg.method === "session/set_config_option") {
+				return {};
+			}
+			if (msg.method === "session/prompt") {
+				c.emitUpdate(
+					{
+						sessionUpdate: "config_option_update",
+						configOptions: [
+							{
+								id: "effort",
+								category: "thought_level",
+								type: "select",
+								currentValue: "high",
+								options: [
+									{ value: "low", name: "Low" },
+									{ value: "high", name: "High" },
+								],
+							},
+						],
+					},
+					"claude-effort-1",
+				);
+				return { stopReason: "end_turn" };
+			}
+			return {};
+		});
+		spawnMock.mockReturnValueOnce(child);
+
+		const onThinkingLevelsChanged = vi.fn();
+		const driver = new ClaudeAcpDriver(process.cwd(), { acpExecutablePath: "claude-agent-acp" });
+		await driver.setModel("claude-code/opus");
+		// xhigh 不在 session/new 下发的列表里，应在 configureSession 时自动对齐到 medium
+		driver.setThinkingLevel("xhigh");
+		const sink = makeSink({ onThinkingLevelsChanged });
+
+		await driver.sendPrompt("test effort", undefined, sink as unknown as AgentEventSink);
+
+		expect(onThinkingLevelsChanged).toHaveBeenNthCalledWith(1, ["off", "low", "medium", "high", "max"]);
+		expect(onThinkingLevelsChanged).toHaveBeenNthCalledWith(2, ["low", "high"]);
+		expect(driver.getSupportedThinkingLevels("claude-code/opus")).toEqual(["low", "high"]);
+		const setEffortCalls = child.messages.filter(
+			(m) => m.method === "session/set_config_option" && m.params?.configId === "effort",
+		);
+		expect(setEffortCalls[0]?.params?.value).toBe("medium");
+		await driver.dispose();
+	});
 });
 

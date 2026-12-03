@@ -130,6 +130,9 @@ export interface AgentEventSink {
 	/** 引擎回执延迟或卡顿时提示状态；只提示、不自动重发，避免重复执行。 */
 	onTurnStatus?(level: "info" | "warning", text: string): void;
 
+	/** 引擎运行时动态更新当前模型支持的思考强度档位时触发（如 ACP configOptions 下发 effort 列表）。 */
+	onThinkingLevelsChanged?(levels: string[]): void;
+
 	onError(err: Error | string): void;
 
 	/**

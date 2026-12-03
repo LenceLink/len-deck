@@ -1841,6 +1841,16 @@ export class UniversalSession implements DispatchSession {
 				onTurnStatus: (level, text) => {
 					this.emitNotice(level, text, text);
 				},
+				onThinkingLevelsChanged: () => {
+					const supported = this.getAvailableThinkingLevels(this.currentModel);
+					if (supported.length > 0 && !supported.includes(this.thinkingLevel)) {
+						this.thinkingLevel = clampThinkingLevelToAvailable(this.thinkingLevel, supported);
+						if (typeof turnDriver.setThinkingLevel === "function") {
+							turnDriver.setThinkingLevel(this.thinkingLevel);
+						}
+					}
+					if (isForeground()) this.flushSnapshot();
+				},
 				onThinkingDelta: (delta: string) => {
 					turn.streamingThinking += delta;
 					const sm = turn.streamingMessage;
