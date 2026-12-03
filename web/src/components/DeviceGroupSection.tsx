@@ -78,7 +78,7 @@ export function deviceGroupErrorKind(error: unknown): "bind" | "running" | "forb
 }
 
 /** `chat-status` 投影：配对身份（`hubUrl`/`deviceId`）与“房间能不能列”（`roomsReady`，本机引擎永远 true）。 */
-type ChatStatus = { hubUrl?: string; deviceId?: string; roomsReady?: boolean };
+type ChatStatus = { hubUrl?: string; deviceId?: string; local?: boolean; roomsReady?: boolean };
 
 export function createDeviceGroupRefresh(
 	load: (signal: AbortSignal) => Promise<SidebarDeviceGroup[]>,
@@ -187,7 +187,7 @@ export function DeviceGroupSection({
 			async (signal) => {
 				const status = await deviceGroupRequest<ChatStatus>("chat-status", signal);
 				// 房间引擎在本机：不再要求“已配对远端 Hub”才去拉列表（旧 Hub 也能列本地房间）。
-				const hasHub = !!(status.hubUrl && status.deviceId);
+				const hasHub = !status.local && !!(status.hubUrl && status.deviceId);
 				confirmedBound = status.roomsReady === true || hasHub;
 				if (!confirmedBound) return [];
 				const [local, shared] = await Promise.all([
