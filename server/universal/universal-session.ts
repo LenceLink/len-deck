@@ -5186,9 +5186,29 @@ export class UniversalSession implements DispatchSession {
 	async removeProject(path: string): Promise<void> {
 		if (typeof this.stateStore?.removeProject !== "function") return;
 		this.stateStore.removeProject(this.clientId, path);
+		const targetKey = normalizePathKey(path);
+		// 将该项目下非运行中的已挂载对话从当前对话列表移出，避免前端依据 conversations 自动回填已移除项目
+		let removedAnyConv = false;
+		for (const [id, conv] of Array.from(this.conversations.entries())) {
+			if (!conv.cwd || normalizePathKey(conv.cwd) !== targetKey) continue;
+			const isRunning = (this.isStreaming && this.turnConvId === id) || this.bgTurns.has(id) || Boolean(conv.subagentStreaming);
+			if (isRunning) continue;
+			this.stopAgyWatcher(id);
+			this.conversations.delete(id);
+			this.sessionDrafts.delete(id);
+			removedAnyConv = true;
+		}
+		if (removedAnyConv) {
+			if (!this.conversations.has(this.activeConvId)) {
+				const fallback =
+					Array.from(this.conversations.values()).find((c) => !c.isSubagent) ??
+					Array.from(this.conversations.values())[0];
+				if (fallback) this.activeConvId = fallback.id;
+			}
+			this.flushSnapshot();
+		}
 		// 若删除的正是当前工作区，需先切换到其他剩余项目（或用户主目录），否则前端收到 projects 后会因 state.cwd 仍指向被删目录而立即回填
-		if (normalizePathKey(path) === normalizePathKey(this.cwd) && !this.switchingProject) {
-			const targetKey = normalizePathKey(path);
+		if (targetKey === normalizePathKey(this.cwd) && !this.switchingProject) {
 			const remaining =
 				typeof this.stateStore?.getRecentProjects === "function"
 					? await this.stateStore.getRecentProjects(this.clientId)

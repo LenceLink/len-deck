@@ -1343,8 +1343,8 @@ export class ClientStateStore {
 		globalRemoved.push(cwd);
 		globalState.removedProjects = globalRemoved;
 
-		for (const [id, cState] of Object.entries(all)) {
-			if (id !== ClientStateStore.GLOBAL_SETTINGS_KEY && cState.projects) {
+		for (const cState of Object.values(all)) {
+			if (cState.projects) {
 				cState.projects = cState.projects.filter((p) => normalizePathKey(p.path) !== targetKey);
 			}
 		}

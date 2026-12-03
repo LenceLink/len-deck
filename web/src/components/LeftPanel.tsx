@@ -548,6 +548,32 @@ export const LeftPanel = memo(function LeftPanel({
 		sessionPositionsRef.current = nextMap;
 	});
 
+	// 记录本会话中用户显式移出的项目归一化键，防止 conversations/elsewhere 在后端未清理完前将其回填回项目列表
+	const [dismissedProjectKeys, setDismissedProjectKeys] = useState<Set<string>>(() => new Set());
+	const markProjectDismissed = useCallback((projectPath: string) => {
+		const norm = normalizeSessionPathKey(projectPath);
+		if (!norm) return;
+		setDismissedProjectKeys((prev) => {
+			if (prev.has(norm)) return prev;
+			const next = new Set(prev);
+			next.add(norm);
+			return next;
+		});
+	}, []);
+	useEffect(() => {
+		if (dismissedProjectKeys.size === 0) return;
+		const serverKeys = new Set(projects.map((p) => normalizeSessionPathKey(p.path)));
+		const hasReopened = Array.from(dismissedProjectKeys).some((k) => serverKeys.has(k));
+		if (!hasReopened) return;
+		setDismissedProjectKeys((prev) => {
+			const next = new Set<string>();
+			for (const k of prev) {
+				if (!serverKeys.has(k)) next.add(k);
+			}
+			return next;
+		});
+	}, [projects, dismissedProjectKeys]);
+
 	const deduplicatedProjects = useMemo(() => {
 		const seen = new Set<string>();
 		const list: ProjectSummary[] = [];
@@ -559,7 +585,7 @@ export const LeftPanel = memo(function LeftPanel({
 		}
 		if (currentCwd && currentCwd !== "@root" && currentCwd !== "machine-root") {
 			const normCur = normalizeSessionPathKey(currentCwd);
-			if (!seen.has(normCur)) {
+			if (!seen.has(normCur) && !dismissedProjectKeys.has(normCur)) {
 				seen.add(normCur);
 				list.push({ path: currentCwd, lastUsed: 0 });
 			}
@@ -567,7 +593,7 @@ export const LeftPanel = memo(function LeftPanel({
 		for (const group of groupConversations(conversations, currentCwd, activeConversationId)) {
 			if (!group.cwd) continue;
 			const normC = normalizeSessionPathKey(group.cwd);
-			if (!seen.has(normC)) {
+			if (!seen.has(normC) && !dismissedProjectKeys.has(normC)) {
 				seen.add(normC);
 				list.push({ path: group.cwd, lastUsed: 0 });
 			}
@@ -575,13 +601,13 @@ export const LeftPanel = memo(function LeftPanel({
 		for (const e of elsewhere) {
 			if (!e.cwd) continue;
 			const normC = normalizeSessionPathKey(e.cwd);
-			if (!seen.has(normC)) {
+			if (!seen.has(normC) && !dismissedProjectKeys.has(normC)) {
 				seen.add(normC);
 				list.push({ path: e.cwd, lastUsed: 0 });
 			}
 		}
 		return list;
-	}, [projects, currentCwd, conversations, elsewhere, activeConversationId]);
+	}, [projects, currentCwd, conversations, elsewhere, activeConversationId, dismissedProjectKeys]);
 
 	const projectOrderManual = useProjectOrderManual();
 	const [projectOrderVersion, setProjectOrderVersion] = useState(0);
@@ -1931,6 +1957,7 @@ export const LeftPanel = memo(function LeftPanel({
 					if (entry.id === "host:project-remove") {
 						clearLastCwdIfMatches(project.path);
 						clearCachedProject(project.path);
+						if (!sbx) markProjectDismissed(project.path);
 						panelSend(
 							sbx ? { type: "destroy_sandbox", path: project.path } : { type: "remove_project", path: project.path },
 						);
@@ -3331,6 +3358,7 @@ export const LeftPanel = memo(function LeftPanel({
 																setConfirmDel(null);
 																clearLastCwdIfMatches(p.path);
 																clearCachedProject(p.path);
+																if (!sbx) markProjectDismissed(p.path);
 																panelSend(
 																	sbx
 																		? { type: "destroy_sandbox", path: p.path }

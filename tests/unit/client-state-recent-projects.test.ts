@@ -217,4 +217,16 @@ describe("ClientStateStore 最近项目删除全局持久化", () => {
 
 		expect(await store.getRecentProjects("clientA")).toEqual([{ path: onlyOnDisk, lastUsed: 12345 }]);
 	});
+
+	it("removeProject 同步清理 __settings__.projects 中的对应记录", () => {
+		const target = join(dir, "global-proj");
+		mkdirSync(target);
+		store.remember("clientA", target);
+		expect(store.get("__settings__").projects.map((p) => p.path)).toContain(target);
+
+		store.removeProject("clientA", target);
+
+		expect(store.get("__settings__").projects.map((p) => p.path)).not.toContain(target);
+		expect(store.getRemovedProjects("clientA")).toContain(target);
+	});
 });
