@@ -67,7 +67,8 @@ const EMPTY_FP: ReadonlyMap<string, number> = new Map();
 const KEEP_RECENT_DEFAULT = 15;
 const KEEP_RECENT_MIN = 5;
 const KEEP_RECENT_MAX = 100;
-const VIRTUAL_MIN = 100;
+const VIRTUAL_MIN_DESKTOP = 120;
+const VIRTUAL_MIN_MOBILE = 100;
 const ALWAYS_BUDGET = 1600;
 
 function QueuedMessage({
@@ -1370,6 +1371,21 @@ export function MessageList({
 	const liveStreamingMessage = useLiveStreamingMessage(state.conversationId, state.streamingMessage ?? null, !preview);
 	const t = useT();
 	const exportImage = useExportImage();
+	// 与服务端 MOBILE_VIEWPORT_MAX_WIDTH = 768 对齐：手机端首屏 80 条配 100 阈值，桌面端首屏 100 条配 120 阈值
+	const [isMobileViewport, setIsMobileViewport] = useState(() =>
+		typeof window !== "undefined" && typeof window.matchMedia === "function"
+			? window.matchMedia("(max-width: 768px)").matches
+			: false,
+	);
+	useEffect(() => {
+		if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+		const mq = window.matchMedia("(max-width: 768px)");
+		const sync = () => setIsMobileViewport(mq.matches);
+		sync();
+		mq.addEventListener("change", sync);
+		return () => mq.removeEventListener("change", sync);
+	}, []);
+	const virtualMin = isMobileViewport ? VIRTUAL_MIN_MOBILE : VIRTUAL_MIN_DESKTOP;
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const stickRef = useRef(true);
 	const escapedRef = useRef(false);
@@ -1461,7 +1477,7 @@ export function MessageList({
 	}, []);
 	const clusterOptions = useMemo<ClusterOptions>(() => ({ mergeTurns: true }), []);
 	const [hidden, setHidden] = useState<Set<string>>(() => {
-		if (reversePagination || liveMessages.length <= VIRTUAL_MIN) return new Set();
+		if (reversePagination || liveMessages.length <= virtualMin) return new Set();
 		const always = pickAlways(liveMessages, new Map(), Math.max(ALWAYS_BUDGET, keepRecentCount * 120));
 		const init = new Set<string>();
 		for (const m of liveMessages) {
@@ -1799,7 +1815,7 @@ export function MessageList({
 
 	// 安静视图本身极小（用户消息 + 每轮一条最终回复 + 几条折叠行），关掉窗口化：
 	// 让 hidden / pinned / 测量 / 锚定那一整套机制整体绕过，而不是去和它协调。
-	const virtualOn = !reversePagination && liveMessages.length > VIRTUAL_MIN && !searchOpen && !quietActive;
+	const virtualOn = !reversePagination && liveMessages.length > virtualMin && !searchOpen && !quietActive;
 	const virtualOnRef = useRef(virtualOn);
 	virtualOnRef.current = virtualOn;
 
@@ -1847,7 +1863,7 @@ export function MessageList({
 			}
 			for (const id of elsRef.current.keys()) if (!keep.has(id)) elsRef.current.delete(id);
 		}
-		if (!reversePagination && liveMessages.length > VIRTUAL_MIN) {
+		if (!reversePagination && liveMessages.length > virtualMin) {
 			const newAlways = pickAlways(liveMessages, heightsRef.current, Math.max(ALWAYS_BUDGET, keepRecentCount * 120));
 			const mountedNow = previewHandoff ? new Set(elsRef.current.keys()) : null;
 			const nextHidden = new Set<string>();

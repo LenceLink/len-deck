@@ -367,7 +367,7 @@ describe("resolveClientMessageWindowConfig（移动端自适应收窄）", () =>
 		const out: ServerMessage[] = [];
 		const tap = new MessageWindowTap((m) => out.push(m), readMessageWindowConfig({} as NodeJS.ProcessEnv));
 		tap.updateConfig(resolveClientMessageWindowConfig(readMessageWindowConfig({} as NodeJS.ProcessEnv), 390));
-		const full = Array.from({ length: 100 }, (_, i) => msg(`m${i}`));
+		const full = Array.from({ length: MOBILE_HISTORY_WINDOW + 20 }, (_, i) => msg(`m${i}`));
 		tap.accept(snapshot("c1", full));
 		const snap = out[0] as Extract<ServerMessage, { type: "snapshot" }>;
 		expect(snap.state.messages).toHaveLength(MOBILE_HISTORY_WINDOW);
