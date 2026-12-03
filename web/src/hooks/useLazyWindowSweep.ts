@@ -4,6 +4,25 @@ import { applyPlan, planWindow, type WinRect } from "../lazy-window";
 const LAZY_MOUNT_MARGIN = 1200;
 const LAZY_UNMOUNT_MARGIN = 2400;
 
+/** 测量懒加载容器的垂直边界；display: contents 节点外盒为 0 时聚合其可见子元素边界 */
+export function measureLazyRect(el: HTMLElement): { top: number; bottom: number } | null {
+	const b = el.getBoundingClientRect();
+	if (b.width > 0 || b.height > 0) {
+		return { top: b.top, bottom: b.bottom };
+	}
+	const children = el.children;
+	if (!children || children.length === 0) return null;
+	let top = Infinity;
+	let bottom = -Infinity;
+	for (let i = 0; i < children.length; i++) {
+		const cb = children[i].getBoundingClientRect();
+		if (cb.width === 0 && cb.height === 0) continue;
+		if (cb.top < top) top = cb.top;
+		if (cb.bottom > bottom) bottom = cb.bottom;
+	}
+	return top < Infinity && bottom > -Infinity ? { top, bottom } : null;
+}
+
 export interface UseLazyWindowSweepParams {
 	scrollRef: RefObject<HTMLDivElement | null>;
 	elsRef: RefObject<Map<string, HTMLDivElement>>;
@@ -56,6 +75,7 @@ export function useLazyWindowSweep({
 	const lastSweepCountRef = useRef(0);
 	const sweepIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const sweepAnchorRef = useRef<{ id: string; top: number } | null>(null);
+	const skippedZeroSizeRef = useRef(false);
 
 	const sweep = useCallback(
 		(force = false) => {
@@ -67,9 +87,16 @@ export function useLazyWindowSweep({
 			}
 
 			const rootRect = root.getBoundingClientRect();
-			if (rootRect.width === 0 || rootRect.height === 0) return;
+			if (rootRect.width === 0 || rootRect.height === 0) {
+				skippedZeroSizeRef.current = true;
+				return;
+			}
 
-			if (!force) {
+			const effectiveForce =
+				force || skippedZeroSizeRef.current || (root.scrollTop <= 2 && hiddenRef.current.size > 0);
+			skippedZeroSizeRef.current = false;
+
+			if (!effectiveForce) {
 				const dSt = Math.abs(root.scrollTop - lastSweepStRef.current);
 				if (dSt < 200 && liveMessagesLength === lastSweepCountRef.current) {
 					return;
@@ -88,14 +115,23 @@ export function useLazyWindowSweep({
 			};
 			const items: WinRect[] = [];
 			for (const [id, el] of elsRef.current) {
-				const b = el.getBoundingClientRect();
+				if (!el.isConnected) continue;
+				const b = measureLazyRect(el);
+				if (!b) continue;
 				items.push({ id, top: b.top, bottom: b.bottom });
 				if (!hiddenRef.current.has(id)) recordMeasured(id, b.bottom - b.top, fpRef.current.get(id));
 			}
 			const plan = planWindow(items, mountViewport, alwaysRef.current, hiddenRef.current, unmountViewport);
 			for (const id of plan.hide) {
 				const el = elsRef.current.get(id);
-				if (el) recordMeasured(id, el.offsetHeight, fpRef.current.get(id));
+				if (!el) continue;
+				const h =
+					el.offsetHeight ||
+					(() => {
+						const b = measureLazyRect(el);
+						return b ? b.bottom - b.top : 0;
+					})();
+				if (h > 0) recordMeasured(id, h, fpRef.current.get(id));
 			}
 			// 非贴底且非翻页锁定期时，由于 .messages 默认 overflow-anchor: none，
 			// 上方占位展开/收起需在同帧 useLayoutEffect 按视口内首条消息补偿 scrollTop，防止上滑跳顶
@@ -135,7 +171,9 @@ export function useLazyWindowSweep({
 		if (!root || stickRef?.current || anchorLockRef?.current) return;
 		const node = elsRef.current.get(anchor.id);
 		if (!node || !node.isConnected) return;
-		const drift = node.getBoundingClientRect().top - root.getBoundingClientRect().top - anchor.top;
+		const rect = measureLazyRect(node);
+		if (!rect) return;
+		const drift = rect.top - root.getBoundingClientRect().top - anchor.top;
 		if (Math.abs(drift) >= 1) {
 			root.scrollTop += drift;
 		}
