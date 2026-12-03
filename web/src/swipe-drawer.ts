@@ -1,4 +1,4 @@
-export const SWIPE_EDGE_ZONE_PX = 140;
+export const SWIPE_EDGE_RATIO = 0.5;
 export const SWIPE_AXIS_LOCK_PX = 12;
 export const SWIPE_AXIS_RATIO = 1.5;
 export const SWIPE_COMMIT_RATIO = 0.4;
@@ -15,10 +15,9 @@ export function drawerWidth(viewportWidth: number): number {
 
 export function swipeCandidate(startX: number, viewportWidth: number, open: DrawerSide | null): DrawerSide | null {
 	if (open) return open;
-	if (viewportWidth <= SWIPE_EDGE_ZONE_PX * 2) return null;
-	if (startX <= SWIPE_EDGE_ZONE_PX) return "left";
-	if (viewportWidth - startX <= SWIPE_EDGE_ZONE_PX) return "right";
-	return null;
+	if (viewportWidth <= 0) return null;
+	// 按屏幕宽度一半划分左右抽屉触发区域
+	return startX <= viewportWidth * SWIPE_EDGE_RATIO ? "left" : "right";
 }
 
 export function lockAxis(dx: number, dy: number): GestureAxis {

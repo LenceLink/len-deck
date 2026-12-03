@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	DRAWER_HIDDEN_RATIO,
 	SWIPE_COMMIT_RATIO,
-	SWIPE_EDGE_ZONE_PX,
+	SWIPE_EDGE_RATIO,
 	drawerWidth,
 	followOffset,
 	lockAxis,
@@ -25,13 +25,11 @@ describe("drawerWidth", () => {
 describe("swipeCandidate", () => {
 	const VW = 390;
 
-	it("关着时只有从边缘起手才算（左滑出左栏 / 右滑出右栏）", () => {
+	it("关着时按视口宽度一半划分左右触发区（左半屏出左栏 / 右半屏出右栏）", () => {
+		const half = VW * SWIPE_EDGE_RATIO;
 		expect(swipeCandidate(0, VW, null)).toBe("left");
-		expect(swipeCandidate(SWIPE_EDGE_ZONE_PX, VW, null)).toBe("left");
-		expect(swipeCandidate(SWIPE_EDGE_ZONE_PX + 1, VW, null)).toBeNull();
-		expect(swipeCandidate(VW / 2, VW, null)).toBeNull();
-		expect(swipeCandidate(VW - SWIPE_EDGE_ZONE_PX, VW, null)).toBe("right");
-		expect(swipeCandidate(VW - SWIPE_EDGE_ZONE_PX - 1, VW, null)).toBeNull();
+		expect(swipeCandidate(half, VW, null)).toBe("left");
+		expect(swipeCandidate(half + 1, VW, null)).toBe("right");
 		expect(swipeCandidate(VW - 1, VW, null)).toBe("right");
 	});
 
@@ -42,9 +40,10 @@ describe("swipeCandidate", () => {
 		expect(swipeCandidate(VW - 10, VW, "left")).toBe("left");
 	});
 
-	it("视口窄到两侧起手区重叠时放弃（不然分不清想开哪边）", () => {
-		expect(swipeCandidate(10, SWIPE_EDGE_ZONE_PX * 2, null)).toBeNull();
-		expect(swipeCandidate(10, SWIPE_EDGE_ZONE_PX * 2 + 1, null)).toBe("left");
+	it("任意正宽度视口均按一半划分，非正宽度返回 null", () => {
+		expect(swipeCandidate(10, 0, null)).toBeNull();
+		expect(swipeCandidate(100, 200, null)).toBe("left");
+		expect(swipeCandidate(101, 200, null)).toBe("right");
 	});
 });
 
