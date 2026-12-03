@@ -67,7 +67,7 @@ const EMPTY_FP: ReadonlyMap<string, number> = new Map();
 const KEEP_RECENT_DEFAULT = 15;
 const KEEP_RECENT_MIN = 5;
 const KEEP_RECENT_MAX = 100;
-const VIRTUAL_MIN = 30;
+const VIRTUAL_MIN = 100;
 const ALWAYS_BUDGET = 1600;
 
 function QueuedMessage({
