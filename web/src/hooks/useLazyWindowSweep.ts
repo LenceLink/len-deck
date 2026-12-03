@@ -8,9 +8,12 @@ export interface UseLazyWindowSweepParams {
 	scrollRef: RefObject<HTMLDivElement | null>;
 	elsRef: RefObject<Map<string, HTMLDivElement>>;
 	virtualOnRef: RefObject<boolean>;
+	hidden: ReadonlySet<string>;
 	hiddenRef: RefObject<ReadonlySet<string>>;
 	alwaysRef: RefObject<ReadonlySet<string>>;
 	fpRef: RefObject<ReadonlyMap<string, number>>;
+	stickRef?: RefObject<boolean>;
+	anchorLockRef?: RefObject<boolean>;
 	setHidden: Dispatch<SetStateAction<Set<string>>>;
 	recordMeasured: (id: string, h: number, fp?: number) => void;
 	liveMessagesLength: number;
@@ -32,9 +35,12 @@ export function useLazyWindowSweep({
 	scrollRef,
 	elsRef,
 	virtualOnRef,
+	hidden,
 	hiddenRef,
 	alwaysRef,
 	fpRef,
+	stickRef,
+	anchorLockRef,
 	setHidden,
 	recordMeasured,
 	liveMessagesLength,
@@ -49,6 +55,7 @@ export function useLazyWindowSweep({
 	const lastSweepStRef = useRef(0);
 	const lastSweepCountRef = useRef(0);
 	const sweepIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const sweepAnchorRef = useRef<{ id: string; top: number } | null>(null);
 
 	const sweep = useCallback(
 		(force = false) => {
@@ -90,10 +97,49 @@ export function useLazyWindowSweep({
 				const el = elsRef.current.get(id);
 				if (el) recordMeasured(id, el.offsetHeight, fpRef.current.get(id));
 			}
+			// 非贴底且非翻页锁定期时，由于 .messages 默认 overflow-anchor: none，
+			// 上方占位展开/收起需在同帧 useLayoutEffect 按视口内首条消息补偿 scrollTop，防止上滑跳顶
+			if (
+				(plan.show.length > 0 || plan.hide.length > 0) &&
+				root.scrollTop > 2 &&
+				!stickRef?.current &&
+				!anchorLockRef?.current
+			) {
+				const hideSet = new Set(plan.hide);
+				let bestMounted: { id: string; top: number } | null = null;
+				let bestFallback: { id: string; top: number } | null = null;
+				for (const it of items) {
+					if (hideSet.has(it.id)) continue;
+					if (it.bottom <= rootRect.top + 2) continue;
+					const topOffset = it.top - rootRect.top;
+					if (!hiddenRef.current.has(it.id)) {
+						if (!bestMounted || it.top < bestMounted.top) {
+							bestMounted = { id: it.id, top: topOffset };
+						}
+					} else if (!bestFallback || it.top < bestFallback.top) {
+						bestFallback = { id: it.id, top: topOffset };
+					}
+				}
+				sweepAnchorRef.current = bestMounted ?? bestFallback;
+			}
 			setHidden((prev) => applyPlan(prev, plan));
 		},
-		[scrollRef, elsRef, virtualOnRef, hiddenRef, alwaysRef, fpRef, setHidden, recordMeasured, liveMessagesLength],
+		[scrollRef, elsRef, virtualOnRef, hiddenRef, alwaysRef, fpRef, stickRef, anchorLockRef, setHidden, recordMeasured, liveMessagesLength],
 	);
+
+	useLayoutEffect(() => {
+		const anchor = sweepAnchorRef.current;
+		sweepAnchorRef.current = null;
+		if (!anchor) return;
+		const root = scrollRef.current;
+		if (!root || stickRef?.current || anchorLockRef?.current) return;
+		const node = elsRef.current.get(anchor.id);
+		if (!node || !node.isConnected) return;
+		const drift = node.getBoundingClientRect().top - root.getBoundingClientRect().top - anchor.top;
+		if (Math.abs(drift) >= 1) {
+			root.scrollTop += drift;
+		}
+	}, [hidden, scrollRef, elsRef, stickRef, anchorLockRef]);
 
 	const scheduleSweep = useCallback(() => {
 		if (sweepIdleTimerRef.current) {

@@ -1698,7 +1698,7 @@ export function MessageList({
 		settlePrepend();
 		pendingAnchorRef.current = null;
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [visibleCount]);
+	}, [visibleCount, messages[0]?.id]);
 
 	const isPagingActive = !!reversePagination && !exportImage.open && !searchOpen;
 	const effectiveVisibleCount = isPagingActive ? Math.min(messages.length, visibleCount) : messages.length;
@@ -1913,9 +1913,12 @@ export function MessageList({
 		scrollRef,
 		elsRef,
 		virtualOnRef,
+		hidden: effectiveHidden,
 		hiddenRef,
 		alwaysRef,
 		fpRef,
+		stickRef,
+		anchorLockRef,
 		setHidden,
 		recordMeasured,
 		liveMessagesLength: liveMessages.length,

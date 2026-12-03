@@ -52,6 +52,7 @@ describe("useLazyWindowSweep", () => {
 				scrollRef,
 				elsRef,
 				virtualOnRef,
+				hidden,
 				hiddenRef,
 				alwaysRef,
 				fpRef,
@@ -134,5 +135,129 @@ describe("useLazyWindowSweep", () => {
 			vi.advanceTimersByTime(20);
 		});
 		expect(latestHidden.has("m1")).toBe(false);
+	});
+
+	it("compensates scrollTop when hidden changes shift the top visible anchor", () => {
+		let scrollTop = 500;
+		let anchorTop = 40;
+		let triggerResize = false;
+
+		function AnchorHarness() {
+			const scrollRef = useRef<HTMLDivElement | null>(null);
+			const elsRef = useRef(new Map<string, HTMLDivElement>());
+			const virtualOnRef = useRef(true);
+			const [hidden, setHidden] = useState<Set<string>>(() => new Set(["above"]));
+			const hiddenRef = useRef(hidden);
+			hiddenRef.current = hidden;
+			const alwaysRef = useRef(new Set<string>());
+			const fpRef = useRef(new Map<string, number>([["above", 10], ["vis", 20]]));
+			const stickRef = useRef(false);
+			const anchorLockRef = useRef(false);
+
+			// 模拟 above 从 hidden 挂载后，vis 被向下推了 240px
+			if (!hidden.has("above") && triggerResize) {
+				anchorTop = 280;
+			}
+
+			useLazyWindowSweep({
+				scrollRef,
+				elsRef,
+				virtualOnRef,
+				hidden,
+				hiddenRef,
+				alwaysRef,
+				fpRef,
+				stickRef,
+				anchorLockRef,
+				setHidden,
+				recordMeasured: () => {},
+				liveMessagesLength: 40,
+				visibleMessagesLength: 40,
+				conversationId: "c1",
+				sessionFile: null,
+				quietActive: false,
+				searchOpen: false,
+				cancelSettle: () => {},
+			});
+
+			return createElement(
+				"div",
+				{
+					ref: (el: HTMLDivElement | null) => {
+						scrollRef.current = el;
+						if (el) {
+							Object.defineProperty(el, "scrollTop", {
+								configurable: true,
+								get: () => scrollTop,
+								set: (v: number) => {
+									scrollTop = v;
+								},
+							});
+							el.getBoundingClientRect = () =>
+								({
+									top: 0,
+									bottom: 600,
+									left: 0,
+									right: 390,
+									width: 390,
+									height: 600,
+									x: 0,
+									y: 0,
+									toJSON: () => ({}),
+								}) as DOMRect;
+						}
+					},
+				},
+				createElement("div", {
+					ref: (el: HTMLDivElement | null) => {
+						if (el) {
+							el.getBoundingClientRect = () =>
+								({
+									top: -200,
+									bottom: 20,
+									left: 0,
+									right: 390,
+									width: 390,
+									height: 220,
+									x: 0,
+									y: -200,
+									toJSON: () => ({}),
+								}) as DOMRect;
+							elsRef.current.set("above", el);
+						}
+					},
+				}),
+				createElement("div", {
+					ref: (el: HTMLDivElement | null) => {
+						if (el) {
+							el.getBoundingClientRect = () =>
+								({
+									top: anchorTop,
+									bottom: anchorTop + 100,
+									left: 0,
+									right: 390,
+									width: 390,
+									height: 100,
+									x: 0,
+									y: anchorTop,
+									toJSON: () => ({}),
+								}) as DOMRect;
+							elsRef.current.set("vis", el);
+						}
+					},
+				}),
+			);
+		}
+
+		triggerResize = true;
+		act(() => {
+			root.render(createElement(AnchorHarness));
+		});
+		act(() => {
+			vi.advanceTimersByTime(150);
+		});
+
+		// vis 从 top=40 漂移到 top=280，scrollTop 应自动补偿 +240 -> 740
+		expect(scrollTop).toBe(740);
 	});
 });
