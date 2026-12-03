@@ -18,11 +18,7 @@ import {
 	ensureBillionContextProxyReady,
 	isBillionContextEnabled,
 } from "./domains/billion-context-proxy.js";
-import {
-	getCachedBiliSamples,
-	mergeBiliInternalSteps,
-	prefetchBiliCacheSamples,
-} from "./domains/bili-samples.js";
+import { getCachedBiliSamples, mergeBiliInternalSteps, prefetchBiliCacheSamples } from "./domains/bili-samples.js";
 import { calculateSupportedThinkingLevels } from "./domains/thinking-levels.js";
 import { readModelsJson } from "./model-resolver.js";
 
@@ -564,11 +560,7 @@ import type { WorktreeInfo, MaterialBlob } from "./protocol.js";
 import { type SchedulerStore } from "./scheduler-tasks.js";
 import { buildAttachmentMessages, findTurnBaseEntryId, parseModelSpec } from "./attachments.js";
 import { scanAtMentions } from "./domains/attachments.js";
-import {
-	emitSessionSearchResults,
-	finalizeSessionSearchResults,
-	sessionDisplayName,
-} from "./domains/session-meta.js";
+import { emitSessionSearchResults, finalizeSessionSearchResults, sessionDisplayName } from "./domains/session-meta.js";
 import {
 	extractStreamingPayload,
 	formatQuotedPrompt,
@@ -4715,7 +4707,10 @@ export class ClientSession {
 					agentDir,
 					sessionManager: m,
 				}),
-			() => (hasPreferredFile && preferredFile ? Promise.resolve(preferredFile) : findMostRecentSessionFileFast(sessionBaseDir, cwd)),
+			() =>
+				hasPreferredFile && preferredFile
+					? Promise.resolve(preferredFile)
+					: findMostRecentSessionFileFast(sessionBaseDir, cwd),
 		);
 		const runtime = opened.runtime;
 		if (opened.repair) {
@@ -6063,7 +6058,12 @@ export class ClientSession {
 
 	/** 持久化当前 pi 引擎所在目录与激活会话文件，确保跨引擎切换或重启后可恢复 */
 	private rememberEngineSession(): void {
-		if (this.disposed || this.botExecution || !this.clientId || typeof this.stateStore?.saveEngineSession !== "function") {
+		if (
+			this.disposed ||
+			this.botExecution ||
+			!this.clientId ||
+			typeof this.stateStore?.saveEngineSession !== "function"
+		) {
 			return;
 		}
 		const activeConv = this.convs.get(this.activeId);
@@ -7489,9 +7489,7 @@ export class ClientSession {
 					this.currentBaseTokens(conv);
 					const effectiveTokens = this.getEffectiveContextTokens(conv);
 					const isEstimated =
-						cu.tokens != null &&
-						(conv.lastTurnBaseTokens == null || !this.hasSettledAssistantUsage(conv)) &&
-						!this.isBlankConversation(conv);
+						cu.tokens != null && !this.hasSettledAssistantUsage(conv) && !this.isBlankConversation(conv);
 					return {
 						tokens: effectiveTokens,
 						contextWindow: cu.contextWindow,
@@ -9756,16 +9754,14 @@ export class ClientSession {
 			const pModels = (providers[provider] as { models?: unknown[] } | undefined)?.models;
 			if (Array.isArray(pModels)) {
 				const hit = pModels.find((m) => (m as { id?: string })?.id === modelId) as
-					| { thinkingLevelMap?: Record<string, string | null> }
-					| undefined;
+					{ thinkingLevelMap?: Record<string, string | null> } | undefined;
 				if (hit?.thinkingLevelMap) return hit.thinkingLevelMap;
 			}
 			for (const pConfig of Object.values(providers)) {
 				const list = (pConfig as { models?: unknown[] } | undefined)?.models;
 				if (Array.isArray(list)) {
 					const hit = list.find((m) => (m as { id?: string })?.id === modelId) as
-						| { thinkingLevelMap?: Record<string, string | null> }
-						| undefined;
+						{ thinkingLevelMap?: Record<string, string | null> } | undefined;
 					if (hit?.thinkingLevelMap) return hit.thinkingLevelMap;
 				}
 			}
@@ -9824,11 +9820,14 @@ export class ClientSession {
 			if (this.isBlankConversation(conv) || cu.tokens == null || cu.tokens === 0) {
 				return baseTokens;
 			}
-			if (conv.lastTurnBaseTokens == null || !this.hasSettledAssistantUsage(conv)) {
+			if (!this.hasSettledAssistantUsage(conv)) {
 				const nonSystemTokens = this.estimateNonSystemTokens(conv);
 				return baseTokens + nonSystemTokens;
 			}
-			const baseDelta = baseTokens - (conv.lastTurnBaseTokens ?? baseTokens);
+			if (conv.lastTurnBaseTokens == null) {
+				conv.lastTurnBaseTokens = baseTokens;
+			}
+			const baseDelta = baseTokens - conv.lastTurnBaseTokens;
 			return Math.max(0, (cu.tokens ?? 0) + baseDelta);
 		} catch {
 			return 0;
