@@ -24,6 +24,7 @@ describe("conversation navigation from group view", () => {
 		{ type: "new_chat" },
 		// 左栏「智能体」点一行 = 打开（或回到）这个 Bot 的私聊：也是一次导航。
 		{ type: "open_bot_chat", botId: "bot-1" },
+		{ type: "switch_engine", engine: "pi" },
 	])("leaves the group when sending $type", (msg) => {
 		let activeGroupId: string | null = "group-1";
 		const leaveGroup = vi.fn(() => {
@@ -80,6 +81,31 @@ describe("conversation navigation from group view", () => {
 				type: "transition_start",
 				kind: "session",
 				target: "other-session-uuid",
+			}),
+		);
+	});
+
+	it("starts transition when switching to a different engine and suppresses same-engine switch", () => {
+		const dispatch = vi.fn();
+		runInNewContext(transitionLogic, {
+			msg: { type: "switch_engine", engine: "agy-quick" },
+			curState: null,
+			currentChat: { engine: "agy-quick" },
+			dispatch,
+		});
+		expect(dispatch).not.toHaveBeenCalled();
+
+		runInNewContext(transitionLogic, {
+			msg: { type: "switch_engine", engine: "pi" },
+			curState: null,
+			currentChat: { engine: "agy-quick" },
+			dispatch,
+		});
+		expect(dispatch).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "transition_start",
+				kind: "engine",
+				target: "pi",
 			}),
 		);
 	});

@@ -465,11 +465,16 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			const h = el.clientHeight;
 			const grew = h - prevH;
 			prevH = h;
-			if (grew > 0) el.scrollTop = Math.min(el.scrollTop, el.scrollHeight - el.clientHeight);
+			if (grew > 0) {
+				el.scrollTop = Math.min(el.scrollTop, el.scrollHeight - el.clientHeight);
+			} else if (grew < 0 && stickRef.current && !escapedRef.current) {
+				// 底部输入区/工具栏增高导致消息视口变矮时，粘底态立即同步贴底，避免延迟拉回造成跳动
+				pinToBottom();
+			}
 		});
 		ro.observe(el);
 		return () => ro.disconnect();
-	}, [scrollRef]);
+	}, [pinToBottom, scrollRef]);
 
 	useEffect(() => {
 		const el = scrollRef.current;

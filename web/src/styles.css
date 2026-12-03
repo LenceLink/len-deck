@@ -10653,7 +10653,7 @@
 		scroll-margin-top: 84px;
 	}
 
-	.msg:not(.msg-streaming):not(:nth-last-child(-n + 8)) {
+	.msg:not(.msg-streaming):not(:nth-last-child(-n + 16)) {
 		content-visibility: auto;
 		contain-intrinsic-size: auto 180px;
 	}

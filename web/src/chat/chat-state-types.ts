@@ -397,7 +397,7 @@ export interface ChatState {
 }
 
 export interface WorkspaceTransitionState {
-	kind: "cwd" | "session" | "new_chat" | "conversation";
+	kind: "cwd" | "session" | "new_chat" | "conversation" | "engine";
 	target: string;
 	phase: "start" | "fs" | "transcript" | "runtime" | "done" | "error";
 	progress: number;

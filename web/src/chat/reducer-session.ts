@@ -13,12 +13,7 @@ import {
 import { updateApprovalQueue } from "../pending-queue";
 import { PROTOCOL_VERSION } from "../protocol-version";
 import type { ToolStatus, UiState } from "../types";
-import {
-	normalizeSessionPathKey,
-	readCachedSessions,
-	writeCachedProjects,
-	writeCachedSessions,
-} from "./chat-storage";
+import { normalizeSessionPathKey, readCachedSessions, writeCachedProjects, writeCachedSessions } from "./chat-storage";
 import { resetStateForConversationSwitch, resetStateForEngineSwitch } from "./state-ownership";
 import type { Action, ChatState } from "./chat-types";
 
@@ -110,7 +105,9 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 		case "snapshot": {
 			const prevCwd = state.state?.cwd;
 			const prevConvId = state.state?.conversationId;
-			const convChanged = Boolean(prevConvId && action.state.conversationId && prevConvId !== action.state.conversationId);
+			const convChanged = Boolean(
+				prevConvId && action.state.conversationId && prevConvId !== action.state.conversationId,
+			);
 			const nextCwd = action.state.cwd;
 			const normNextCwd = normalizeSessionPathKey(nextCwd);
 			let nextSessions = state.sessions;
@@ -150,6 +147,8 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				) {
 					nextTransition = null;
 				} else if (nextTransition.kind === "conversation" && normConvId === normTarget) {
+					nextTransition = null;
+				} else if (nextTransition.kind === "engine" && normPath(state.engine) === normTarget) {
 					nextTransition = null;
 				} else if (
 					nextTransition.kind === "new_chat" &&
@@ -377,7 +376,7 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				transition: {
 					kind: action.kind,
 					target: action.target,
-					phase: action.kind === "conversation" ? "fs" : "start",
+					phase: action.kind === "conversation" || action.kind === "engine" ? "fs" : "start",
 					progress: action.progress,
 					text: "",
 					textEn: "",

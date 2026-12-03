@@ -21,59 +21,7 @@ import { syncKnownInlineMarkers } from "./components/Message";
 import { syncUnreadFromServer } from "./unread-conversations";
 import { pruneLiveTools, pushToolDelta, pushToolStatus } from "./live-tool-store";
 import { syncMessagesFromState } from "./messages-store";
-import type {
-	ClientMessage,
-	BgServer,
-	CommandDef,
-	ConversationSummary,
-	ElsewhereRunning,
-	FileContent,
-	FileListing,
-	FileSearchResult,
-	GoalStatus,
-	ModelInfo,
-	PlanState,
-	ProjectSummary,
-	PromptAttachment,
-	SandboxDiffView,
-	ProviderKeyInfo,
-	ProviderOAuthFlowState,
-	ProviderStatus,
-	ServerMessage,
-	SessionSearchResult,
-	SessionSummary,
-	SlashCommandInfo,
-	ToolStatus,
-	TerminalInfo,
-	DshPermissionOption,
-	UiAgentPreset,
-	UiHostMetrics,
-	UiModelConfigEntry,
-	UiEnrichResult,
-	UiPendingQuestion,
-	UiQueuedQuestion,
-	UiPluginCatalogEntry,
-	UiExtensionInventoryEntry,
-	UiPluginInfo,
-	UiPluginUpdateInfo,
-	UiPresetCatalogEntry,
-	UiPresetImportPreview,
-	UiProviderConfig,
-	UiQuestion,
-	UiServiceInfo,
-	UiSettingsState,
-	UiLayoutPrefs,
-	UiState,
-	UiMessage,
-	UiToolApproval,
-	UiMcpServer,
-	RemoteMcpServer,
-	RemoteSkillSummary,
-	DshPatchFileInfo,
-	DshMarketPlugin,
-	EngineStatus,
-	UpdateItemKind,
-} from "./types";
+import type { ClientMessage, ServerMessage, UiPendingQuestion } from "./types";
 
 import { applyMessageDelta, type MessageDeltaMsg } from "./message-delta";
 import {
@@ -128,7 +76,6 @@ const WS_CLOSING = typeof WebSocket !== "undefined" && WebSocket.CLOSING !== und
 const WS_CLOSED = typeof WebSocket !== "undefined" && WebSocket.CLOSED !== undefined ? WebSocket.CLOSED : 3;
 
 const isWsOpen = (ws?: WebSocket | null): ws is WebSocket => Boolean(ws && ws.readyState === WS_OPEN);
-
 
 export type {
 	Action,
@@ -421,6 +368,7 @@ export function useChat() {
 		if (
 			msg.type === "new_chat" ||
 			msg.type === "new_cli_chat" ||
+			msg.type === "switch_engine" ||
 			(msg.type === "open_bot_chat" && msg.botId) ||
 			(msg.type === "switch_session" && (msg.path || msg.sessionId)) ||
 			((msg.type === "switch_conversation" ||
@@ -490,6 +438,16 @@ export function useChat() {
 					type: "transition_start",
 					kind: "conversation",
 					target: msg.id,
+					progress: 35,
+					textKey: "transitionSwitchConversation",
+				});
+			}
+		} else if (msg.type === "switch_engine" && msg.engine) {
+			if (msg.engine !== currentChat.engine) {
+				dispatch({
+					type: "transition_start",
+					kind: "engine",
+					target: msg.engine,
 					progress: 35,
 					textKey: "transitionSwitchConversation",
 				});
