@@ -146,6 +146,9 @@ export function resetStateForEngineSwitch(
 			remoteQuestion: null,
 			dialog: null,
 			tuiOverlay: null,
+			sandboxDiff: null,
+			widgets: [],
+			statuses: [],
 			liveOutputs: new Map(),
 			toolStatuses: new Map(),
 		};
@@ -159,8 +162,8 @@ export function resetStateForEngineSwitch(
 /** 切会话时按归属表收口对话级瞬态交互字段（保留 Host 级与 Engine 级状态）。 */
 export function resetStateForConversationSwitch(): Partial<ChatState> {
 	return {
-		liveOutputs: new Map(),
-		toolStatuses: new Map(),
+		widgets: [],
+		statuses: [],
 		question: null,
 		questionQueue: null,
 		remoteQuestion: null,

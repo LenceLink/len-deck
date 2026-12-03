@@ -19,7 +19,7 @@ import {
 	writeCachedProjects,
 	writeCachedSessions,
 } from "./chat-storage";
-import { resetStateForEngineSwitch } from "./state-ownership";
+import { resetStateForConversationSwitch, resetStateForEngineSwitch } from "./state-ownership";
 import type { Action, ChatState } from "./chat-types";
 
 const MAX_LIVE_OUTPUT = 200_000;
@@ -110,6 +110,7 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 		case "snapshot": {
 			const prevCwd = state.state?.cwd;
 			const prevConvId = state.state?.conversationId;
+			const convChanged = Boolean(prevConvId && action.state.conversationId && prevConvId !== action.state.conversationId);
 			const nextCwd = action.state.cwd;
 			const normNextCwd = normalizeSessionPathKey(nextCwd);
 			let nextSessions = state.sessions;
@@ -161,6 +162,7 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 			const reconciled = reconcileOptimisticQueue(echoReconciled.tracker, echoReconciled.state);
 			return {
 				...state,
+				...(convChanged ? resetStateForConversationSwitch() : {}),
 				ready: true,
 				state: reconciled.state,
 				optimisticQueue: reconciled.tracker,

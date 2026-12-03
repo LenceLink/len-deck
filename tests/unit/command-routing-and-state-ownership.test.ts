@@ -170,6 +170,23 @@ describe("4.3c command routing & state ownership", () => {
 		const convPatch = resetStateForConversationSwitch();
 		expect(convPatch.question).toBeNull();
 		expect(convPatch.sandboxDiff).toBeNull();
+
+		// 验证 snapshot 切会话时自动收口 conversation 级瞬态字段且保留 host/engine 级字段
+		const prevConv = makeChatState({
+			projects: [{ path: "/proj/a", lastUsed: 1 }],
+			sandboxDiff: { path: "a.ts" } as any,
+			tuiOverlay: { title: "overlay" } as any,
+		});
+		const switched = reducer(prevConv, {
+			type: "snapshot",
+			state: { cwd: "/proj/a", conversationId: "c2", messages: [], isStreaming: false, rev: 1 } as any,
+		});
+		expect(switched.projects).toEqual([{ path: "/proj/a", lastUsed: 1 }]);
+		expect(switched.models).toHaveLength(1);
+		expect(switched.question).toBeNull();
+		expect(switched.questionQueue).toBeNull();
+		expect(switched.sandboxDiff).toBeNull();
+		expect(switched.tuiOverlay).toBeNull();
 	});
 
 	it("4.3b 前端 sessions 与 projectSessions 单源同步：切项目 snapshot 优先复用 projectSessions", () => {
