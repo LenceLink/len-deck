@@ -139,23 +139,25 @@ it("retries a failed theme stylesheet a bounded number of times", async () => {
 	expect(hrefs.size).toBe(4);
 });
 
-it("reuses pre-inserted boot theme link and clears inline boot vars after load or switch", () => {
-	const bootLink = document.createElement("link");
-	bootLink.id = LINK_ID;
-	bootLink.rel = "stylesheet";
-	bootLink.dataset.bootTheme = "white";
-	bootLink.href = "http://localhost/themes/white.css";
-	document.head.appendChild(bootLink);
+it("appends theme link after main stylesheet and clears inline boot vars after load", () => {
+	const mainCss = document.createElement("link");
+	mainCss.rel = "stylesheet";
+	mainCss.href = "http://localhost/assets/index.css";
+	document.head.appendChild(mainCss);
 
 	document.documentElement.style.setProperty("--bg", "#ffffff");
 	(window as unknown as { __piBootThemeVars?: boolean }).__piBootThemeVars = true;
 
-	applyTheme("white");
-	expect(link()).toBe(bootLink);
-	expect(bootLink.href).toBe("http://localhost/themes/white.css");
+	applyTheme("flow-light");
+	const themeLink = link();
+	expect(themeLink).not.toBeNull();
+	expect(document.head.lastElementChild).toBe(themeLink);
+	expect(themeLink?.href).toContain("/themes/flow-light.css");
 	expect(isThemeLoaded()).toBe(false);
+	// 样式表加载前保留首屏内联变量，避免中间帧闪黑
+	expect(document.documentElement.style.getPropertyValue("--bg")).toBe("#ffffff");
 
-	bootLink.onload?.(new Event("load"));
+	themeLink!.onload?.(new Event("load"));
 	expect(isThemeLoaded()).toBe(true);
 	expect(document.documentElement.style.getPropertyValue("--bg")).toBe("");
 	expect((window as unknown as { __piBootThemeVars?: boolean }).__piBootThemeVars).toBe(false);

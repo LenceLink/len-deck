@@ -49,12 +49,13 @@
 					} catch {}
 					if (window.__MOBILE_SHELL__ || window.__PI_WEB_MOBILE__) return;
 					if (location.protocol !== "http:" && location.protocol !== "https:") return;
-					const link = document.createElement("link");
-					link.id = "theme-stylesheet";
-					link.rel = "stylesheet";
-					link.dataset.bootTheme = id;
-					link.href = new URL("./themes/" + encodeURIComponent(id) + ".css", location.href).href;
-					document.head.appendChild(link);
+					// 仅预下载主题 CSS，不在此处插入 stylesheet link（Vite 主样式表会注入在 <head> 末尾，
+					// 若主题 stylesheet 插在主样式表之前会被其暗色 :root 覆盖）；首屏靠上面的内联变量防闪烁。
+					const preload = document.createElement("link");
+					preload.rel = "preload";
+					preload.as = "style";
+					preload.href = new URL("./themes/" + encodeURIComponent(id) + ".css", location.href).href;
+					document.head.appendChild(preload);
 				} catch {}
 			})();
 		</script>

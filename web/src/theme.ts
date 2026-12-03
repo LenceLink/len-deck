@@ -127,8 +127,12 @@ export function applyTheme(id: string | null, options: { reload?: boolean } = {}
 	const prevState = linkStates.get(link);
 	if (prevState && prevState.href === href) return; // 已指向同一 URL：什么都不做（断联/重连/StrictMode 重跑零扰动）
 	const el = link;
-	// 切换主题或显式重载时立即清掉首屏临时内联色板，避免压住新主题变量
-	if (el.dataset.bootTheme !== id || options.reload) {
+	// 确保主题样式表位于 <head> 末尾，优先级高于构建产物主样式表中的默认 :root 变量
+	if (document.head.lastElementChild !== el) {
+		document.head.appendChild(el);
+	}
+	// 仅在切换主题或显式重载时立即清掉首屏临时内联色板；首次启动时保留到新样式表 onload，避免中间帧闪黑
+	if (prevState || options.reload) {
 		clearBootThemeVars();
 	}
 	const mySeq = ++seq;
@@ -158,15 +162,6 @@ export function applyTheme(id: string | null, options: { reload?: boolean } = {}
 	};
 	el.onload = handleLoaded;
 	el.onerror = handleError;
-	// 复用 index.html 同步预插入的 <link>，避免重复设 href 打断正在加载的样式表
-	if (!prevState && !options.reload && el.dataset.bootTheme === id) {
-		delete el.dataset.bootTheme;
-		if (el.sheet) {
-			handleLoaded();
-		}
-		return;
-	}
-	delete el.dataset.bootTheme;
 	const crossOrigin = appResourceCrossOrigin(href);
 	if (crossOrigin) el.crossOrigin = crossOrigin;
 	else el.removeAttribute("crossorigin");
