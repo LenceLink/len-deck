@@ -189,4 +189,63 @@ describe("4.4 workspace-sandbox", () => {
 		expect(calls[0]).toBe("setCwd:/work/repo");
 		expect(calls).toContain("emit:notice");
 	});
+
+	it("switches back to mainPath when cwd is inside a subpath of removed worktree", async () => {
+		const calls: string[] = [];
+		const wt: WorktreeInfo = {
+			isLinkedWorktree: true,
+			currentPath: "/work/repo-wt",
+			branch: "feat",
+			mainPath: "/work/repo",
+			linkedWorktrees: [],
+		};
+		let currentCwd = "/work/repo-wt/packages/app";
+		const host: WorkspaceSandboxHost = {
+			get cwd() {
+				return currentCwd;
+			},
+			sandboxes: {} as SandboxManager,
+			getLang: () => "zh",
+			emit: (m) => calls.push(`emit:${m.type}`),
+			setCwd: async (p) => {
+				calls.push(`setCwd:${p}`);
+				currentCwd = p;
+			},
+			pushProjects: async () => {},
+			flushSnapshot: () => {},
+			removeProjectFromStore: () => {},
+			getWorktreeInfo: () => wt,
+		};
+
+		await removeHostWorktree(host, "/work/repo-wt", false);
+		expect(calls[0]).toBe("setCwd:/work/repo");
+	});
+
+	it("keeps active sandboxes even when extraProjects exceeds limit", () => {
+		const sbx: SandboxInfo = {
+			id: "sbx-keep",
+			name: "keep",
+			path: "/tmp/sandboxes/sbx-keep",
+			ephemeral: false,
+			createdAt: 100,
+		};
+		const sandboxes = {
+			sandboxesRoot: "/tmp/sandboxes",
+			getByCwd: (p: string) => (p === sbx.path ? sbx : undefined),
+			list: () => [sbx],
+		};
+		const extraProjects = Array.from({ length: 12 }, (_, i) => ({
+			path: `/work/extra-${i}`,
+			lastUsed: 200 + i,
+		}));
+		const resolved = resolveEngineProjectList({
+			recentProjects: [{ path: "/work/a", lastUsed: 300 }],
+			currentCwd: "/work/a",
+			removedPaths: [],
+			sandboxes,
+			extraProjects,
+			limit: 5,
+		});
+		expect(resolved.some((p) => p.path === sbx.path)).toBe(true);
+	});
 });

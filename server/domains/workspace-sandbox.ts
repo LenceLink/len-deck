@@ -262,9 +262,9 @@ export async function removeHostWorktree(host: WorkspaceSandboxHost, targetPath:
 	try {
 		const normTarget = normalizeWirePath(resolve(host.cwd, targetPath));
 		const currentWt = host.getWorktreeInfo?.();
-		const isCurrent = currentWt?.currentPath === normTarget;
-		const fallback = currentWt?.mainPath || host.cwd;
-		if (isCurrent && fallback !== normTarget) {
+		const isCurrent = currentWt?.currentPath === normTarget || isSameOrSubpath(host.cwd, normTarget);
+		const fallback = currentWt?.mainPath;
+		if (isCurrent && fallback && !isSameOrSubpath(fallback, normTarget)) {
 			await host.setCwd(fallback);
 		}
 		await removeWorktree(host.cwd, normTarget, force, () => host.getLang());

@@ -93,6 +93,14 @@ export function resolveEngineProjectList(opts: {
 	}
 
 	const existingKeys = new Set(list.map((p) => normalizePathKey(p.path)));
+	for (const sbx of opts.sandboxes.list()) {
+		const k = normalizePathKey(sbx.path);
+		if (k && !existingKeys.has(k) && !removedKeys.has(k)) {
+			list.push({ path: sbx.path, lastUsed: sbx.createdAt, sandbox: sbx });
+			existingKeys.add(k);
+		}
+	}
+
 	if (opts.extraProjects) {
 		for (const p of opts.extraProjects) {
 			if (!p?.path) continue;
@@ -100,14 +108,6 @@ export function resolveEngineProjectList(opts: {
 			if (!k || existingKeys.has(k) || removedKeys.has(k)) continue;
 			if (isSameOrSubpath(p.path, opts.sandboxes.sandboxesRoot) && !opts.sandboxes.getByCwd(p.path)) continue;
 			list.push(p);
-			existingKeys.add(k);
-		}
-	}
-
-	for (const sbx of opts.sandboxes.list()) {
-		const k = normalizePathKey(sbx.path);
-		if (k && !existingKeys.has(k) && !removedKeys.has(k)) {
-			list.push({ path: sbx.path, lastUsed: sbx.createdAt, sandbox: sbx });
 			existingKeys.add(k);
 		}
 	}
