@@ -2200,8 +2200,7 @@ export function MessageList({
 
 	const renderMessageCard = (m: UiMessage, isDenseCluster = false) => {
 		const isStreamingThis =
-			(liveStreamingMessage ? m.id === liveStreamingMessage.id : state.isStreaming && m.id === lastId) &&
-			(m.role === "assistant" || !m.role);
+			Boolean(liveStreamingMessage && m.id === liveStreamingMessage.id) && (m.role === "assistant" || !m.role);
 		// 剥离 splitTurnWork 追加的 :work 后缀，避免末尾出现正文时工作区卡片换 key 重挂导致内部展开状态丢失
 		const baseId = m.id.endsWith(":work") ? m.id.slice(0, -5) : m.id;
 		const renderKey = stableKeyMap.get(baseId) ?? baseId;
@@ -2461,8 +2460,7 @@ export function MessageList({
 						const qIdx = m.role === "user" ? qnIndex.get(m.id) : undefined;
 						const show = !virtualOn || alwaysSet.has(m.id) || pinned.has(m.id) || !effectiveHidden.has(m.id);
 						const isStreamingThis =
-							(liveStreamingMessage ? m.id === liveStreamingMessage.id : state.isStreaming && m.id === lastId) &&
-							(m.role === "assistant" || !m.role);
+							Boolean(liveStreamingMessage && m.id === liveStreamingMessage.id) && (m.role === "assistant" || !m.role);
 						// 剥离 splitTurnWork 追加的 :work 后缀，避免末尾出现正文时工作区卡片换 key 重挂导致内部展开状态丢失
 						const baseId = m.id.endsWith(":work") ? m.id.slice(0, -5) : m.id;
 						const renderKey = stableKeyMap.get(baseId) ?? baseId;

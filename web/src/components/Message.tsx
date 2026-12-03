@@ -1,4 +1,14 @@
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+	Fragment,
+	memo,
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+	type ReactNode,
+} from "react";
 import {
 	FiAlignLeft,
 	FiArchive,
@@ -1884,11 +1894,7 @@ function AttachmentCard({ message, forceOpen = false }: { message: UiMessage; fo
 								: t("fileRefNotExpanded")}
 					</span>
 					{isFolder && details.path && (
-						<button
-							type="button"
-							className="attachcard-ref-open"
-							onClick={() => openFolderInBrowser(details.path!)}
-						>
+						<button type="button" className="attachcard-ref-open" onClick={() => openFolderInBrowser(details.path!)}>
 							<FiFolder /> {t("folderOpenDir")}
 						</button>
 					)}
@@ -1939,21 +1945,26 @@ function AgyUsageCard({ message }: { message: UiMessage }) {
 		busyRef.current = window.setTimeout(() => setBusy(false), 3000);
 	};
 
-	const data = ((message.details as {
-		usage?: {
-			description?: string;
-			groups?: Array<{
-				name?: string;
-				description?: string;
-				buckets?: Array<{
-					id?: string;
-					name?: string;
-					remaining_fraction?: number;
-					reset_time?: string;
-				}>;
-			}>;
-		};
-	} | undefined)?.usage ?? {});
+	const data =
+		(
+			message.details as
+				| {
+						usage?: {
+							description?: string;
+							groups?: Array<{
+								name?: string;
+								description?: string;
+								buckets?: Array<{
+									id?: string;
+									name?: string;
+									remaining_fraction?: number;
+									reset_time?: string;
+								}>;
+							}>;
+						};
+				  }
+				| undefined
+		)?.usage ?? {};
 	const groups = Array.isArray(data.groups) ? data.groups : [];
 	const rawText = message.content
 		.map((b) => asText(b)?.text ?? "")
@@ -2032,9 +2043,7 @@ function AgyUsageCard({ message }: { message: UiMessage }) {
 								<div className="agy-usage-buckets">
 									{buckets.map((b, bi) => {
 										const frac =
-											typeof b?.remaining_fraction === "number"
-												? Math.max(0, Math.min(1, b.remaining_fraction))
-												: 0;
+											typeof b?.remaining_fraction === "number" ? Math.max(0, Math.min(1, b.remaining_fraction)) : 0;
 										const pct = Math.round(frac * 100);
 										const tone = pct <= 20 ? "is-low" : pct <= 50 ? "is-mid" : "is-ok";
 										const bLabel = b?.name || b?.id || "Quota";
@@ -2059,11 +2068,7 @@ function AgyUsageCard({ message }: { message: UiMessage }) {
 			)}
 			{!collapsed && data.description && (
 				<div className="agy-usage-note-wrap">
-					<button
-						type="button"
-						className="agy-usage-note-toggle"
-						onClick={() => setNoteOpen((v) => !v)}
-					>
+					<button type="button" className="agy-usage-note-toggle" onClick={() => setNoteOpen((v) => !v)}>
 						{noteOpen ? <FiChevronDown /> : <FiChevronRight />}
 						<span>{zh ? "配额说明" : "Quota details"}</span>
 					</button>
@@ -2348,6 +2353,8 @@ function Block({
 	const isTrailing = isTrailingBlock ?? true;
 	const rawText = asText(block);
 	const live = !!(rawText && streaming && isLast && isTrailing);
+	// 挂载时即为静态历史块的消息，即使后续状态竞态短暂误标 streaming 也不切到 StreamMarkdown 从头重放
+	const mountedStaticRef = useRef(!live);
 	const liveRef = useRef(live);
 	liveRef.current = live;
 	const wasLiveRef = useRef(live);
@@ -2420,7 +2427,7 @@ function Block({
 				</div>
 			) : role === "user" ? (
 				<Markdown text={text.text} hardBreaks />
-			) : live || draining || wasLiveRef.current ? (
+			) : !mountedStaticRef.current && (live || draining || wasLiveRef.current) ? (
 				<StreamMarkdown text={text.text} finishing={!live && draining} onSettled={handleStreamSettled} />
 			) : (
 				<Markdown text={text.text} />
@@ -2443,11 +2450,7 @@ function Block({
 			role === "user" ? (
 				<>
 					{ucLong && !searchActive && (
-						<button
-							type="button"
-							className="user-msg-fold-btn"
-							onClick={() => setUcExp((prev) => !prev)}
-						>
+						<button type="button" className="user-msg-fold-btn" onClick={() => setUcExp((prev) => !prev)}>
 							{ucExp ? t("collapseMsg") : `${t("expandMsg")} (${text.text.length})`}
 						</button>
 					)}

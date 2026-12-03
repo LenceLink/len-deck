@@ -43,7 +43,7 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 	"web/src/components/LeftPanel.tsx": 3719,
 	"web/src/components/LocalBots.tsx": 697,
 	"web/src/components/McpServersPanel.tsx": 1170,
-	"web/src/components/Message.tsx": 2594,
+	"web/src/components/Message.tsx": 2597,
 	"web/src/components/MessageList.tsx": 2720,
 	"web/src/components/ModelConfigModal.tsx": 2209,
 	"web/src/components/PresetShareModal.tsx": 876,
