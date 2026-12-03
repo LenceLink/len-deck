@@ -113,7 +113,9 @@ import { openRollbackDialog } from "./rollback-state";
 const NativeCliCreateModal = lazy(() =>
 	import("./components/NativeCliCreateModal").then((m) => ({ default: m.NativeCliCreateModal })),
 );
-const ToolApprovalDialog = lazy(() => import("./components/ToolApprovalDialog").then((m) => ({ default: m.ToolApprovalDialog })));
+const ToolApprovalDialog = lazy(() =>
+	import("./components/ToolApprovalDialog").then((m) => ({ default: m.ToolApprovalDialog })),
+);
 const PlanBoard = lazy(() => import("./components/PlanBoard").then((m) => ({ default: m.PlanBoard })));
 import { TemplateProvider } from "./components/PromptTemplates";
 import type { PreviewFile } from "./components/FilePreview";
@@ -784,7 +786,11 @@ export function App() {
 		(entry: UiSlotEntry) => {
 			const plugin = chat.plugins.find((p) => p.id === entry.source.slice("plugin:".length));
 			if (!plugin) return null;
-			return <Suspense fallback={null}><PluginPage plugin={plugin} epoch={chat.pluginsEpoch} send={send} className="lp-plugin-page" /></Suspense>;
+			return (
+				<Suspense fallback={null}>
+					<PluginPage plugin={plugin} epoch={chat.pluginsEpoch} send={send} className="lp-plugin-page" />
+				</Suspense>
+			);
 		},
 		[chat.plugins, chat.pluginsEpoch, send],
 	);
@@ -2138,13 +2144,7 @@ export function App() {
 		return out;
 	}, []);
 	const onRecallQueued = useCallback(
-		(
-			kind: "steer" | "followUp",
-			text: string,
-			index: number,
-			id?: string,
-			queuedAttachments?: PromptAttachment[],
-		) => {
+		(kind: "steer" | "followUp", text: string, index: number, id?: string, queuedAttachments?: PromptAttachment[]) => {
 			send({ type: "queue_remove", kind, text, index, id });
 			recallSeqRef.current += 1;
 			const parsed = splitQuotedPrompt(text);
@@ -2517,7 +2517,11 @@ export function App() {
 			id: entry.id,
 			label: entry.label || plugin.name,
 			hint: entry.hint || entry.label || plugin.name,
-			element: <Suspense fallback={null}><PluginPage plugin={plugin} epoch={chat.pluginsEpoch} send={send} /></Suspense>,
+			element: (
+				<Suspense fallback={null}>
+					<PluginPage plugin={plugin} epoch={chat.pluginsEpoch} send={send} />
+				</Suspense>
+			),
 		});
 	}
 
@@ -2599,7 +2603,9 @@ export function App() {
 				if (others.length > 0) void addLocalFiles(others);
 			}}
 		>
-			<Suspense fallback={null}><RemoteDesktopWindow /></Suspense>
+			<Suspense fallback={null}>
+				<RemoteDesktopWindow />
+			</Suspense>
 			{zenMode && (
 				<button
 					type="button"
@@ -2815,7 +2821,7 @@ export function App() {
 						{!isMobile && !leftCollapsed && <ResizeHandle side="left" width={leftWidth} onResize={resizeLeft} />}
 						<main
 							className={`${wide ? "main wide-chat" : "main"}${hideModelRow ? " hide-model-row" : ""}${
-								chat.transition && !chat.transition.previewMessages?.length ? " main-transitioning" : ""
+								chat.transition ? " main-transitioning" : ""
 							}${isMinimalEmpty ? " main-minimal-empty" : ""}`}
 						>
 							{Object.entries(cachedNativeClis).map(([id, info]) => {
@@ -2959,7 +2965,11 @@ export function App() {
 																	onClick={async () => {
 																		const sbx = chat.state?.sandbox;
 																		if (!sbx) return;
-																		if (await appConfirm(t("sandboxActionResetConfirm", { name: sbx.name }), { danger: true })) {
+																		if (
+																			await appConfirm(t("sandboxActionResetConfirm", { name: sbx.name }), {
+																				danger: true,
+																			})
+																		) {
 																			send({ type: "reset_sandbox", path: sbx.path });
 																		}
 																	}}
@@ -2973,7 +2983,11 @@ export function App() {
 																	onClick={async () => {
 																		const sbx = chat.state?.sandbox;
 																		if (!sbx) return;
-																		if (await appConfirm(t("sandboxActionDestroyConfirm", { name: sbx.name }), { danger: true })) {
+																		if (
+																			await appConfirm(t("sandboxActionDestroyConfirm", { name: sbx.name }), {
+																				danger: true,
+																			})
+																		) {
 																			send({ type: "destroy_sandbox", path: sbx.path });
 																		}
 																	}}
@@ -3004,28 +3018,9 @@ export function App() {
 														uiToolCardFooter={uiSlots["tool.card.footer"]}
 														uiChatEmpty={uiChatEmpty}
 														onUiAction={onUiAction}
-														key={
-															chat.transition?.previewMessages?.length
-																? (chat.transition.previewConversationId ?? chat.transition.target)
-																: (chat.state.conversationId ?? "boot")
-														}
-														preview={Boolean(chat.transition?.previewMessages?.length)}
-														state={
-															chat.transition?.previewMessages?.length
-																? {
-																		...chat.state,
-																		conversationId: chat.transition.previewConversationId ?? chat.transition.target,
-																		sessionFile: chat.transition.previewSessionFile,
-																		historyStart: 0,
-																		historyTotal: chat.transition.previewMessages.length,
-																		messages: chat.transition.previewMessages,
-																		streamingMessage: null,
-																		isStreaming: false,
-																		pendingQuestion: null,
-																		pendingApproval: null,
-																	}
-																: chat.state
-														}
+														key={chat.state.conversationId ?? "boot"}
+														preview={false}
+														state={chat.state}
 														onEdit={onEditMessage}
 														onKillBash={() => {
 															const conversationId = chat.state?.conversationId;
@@ -3046,7 +3041,9 @@ export function App() {
 														}
 														streamFoldTools={chat.settings?.toolAutoCollapse ?? true}
 														mergeWorkCluster={chat.settings?.mergeWorkCluster ?? true}
-														thinkingTranslateModel={chat.settings?.thinkingTranslateModel ?? chat.settings?.quickAskModel ?? null}
+														thinkingTranslateModel={
+															chat.settings?.thinkingTranslateModel ?? chat.settings?.quickAskModel ?? null
+														}
 														fallbackModel={
 															chat.state?.model
 																? chat.state.model.provider && !chat.state.model.id.includes("/")
@@ -3261,23 +3258,27 @@ export function App() {
 												currentCwd={chat.state?.cwd}
 												mode={chat.settings?.questionPresentation ?? "queue"}
 											/>
-											<Suspense fallback={null}><ToolApprovalDialog
-												approvals={mergeOwnedPending(
-													chat.approvals,
-													chat.globalApprovals,
-													chat.state?.sharedConversation?.owner,
-												)}
-												activeConversationId={activeConvId}
-												mode={chat.settings?.toolApprovalPresentation ?? "all"}
-											/></Suspense>
-											<Suspense fallback={null}><PlanBoard
-												plan={
-													chat.activeConversationId && chat.state?.conversationId !== chat.activeConversationId
-														? null
-														: chat.state?.plan
-												}
-												hidePlanModeActions={!chat.state?.planMode}
-											/></Suspense>
+											<Suspense fallback={null}>
+												<ToolApprovalDialog
+													approvals={mergeOwnedPending(
+														chat.approvals,
+														chat.globalApprovals,
+														chat.state?.sharedConversation?.owner,
+													)}
+													activeConversationId={activeConvId}
+													mode={chat.settings?.toolApprovalPresentation ?? "all"}
+												/>
+											</Suspense>
+											<Suspense fallback={null}>
+												<PlanBoard
+													plan={
+														chat.activeConversationId && chat.state?.conversationId !== chat.activeConversationId
+															? null
+															: chat.state?.plan
+													}
+													hidePlanModeActions={!chat.state?.planMode}
+												/>
+											</Suspense>
 											{(() => {
 												const runningJobs = (chat.bgServers ?? []).filter((s) => s.kind === "job");
 												if (runningJobs.length === 0) return null;
@@ -3328,7 +3329,9 @@ export function App() {
 														{bgJobsExpanded && (
 															<>
 																<div style={{ height: 2, background: "var(--border-subtle, rgba(148,163,184,0.2))" }}>
-																	<div style={{ width: "100%", height: "100%", background: "var(--accent, #38bdf8)" }} />
+																	<div
+																		style={{ width: "100%", height: "100%", background: "var(--accent, #38bdf8)" }}
+																	/>
 																</div>
 																<div style={{ display: "flex", flexDirection: "column", gap: 6, padding: "8px 10px" }}>
 																	{runningJobs.map((job, idx) => (
@@ -3387,13 +3390,23 @@ export function App() {
 																							textOverflow: "ellipsis",
 																						}}
 																					>
-																						{(job.originTitle || job.origin) ? `[会话: ${job.originTitle || job.origin?.slice(-8)}] ` : ""}
+																						{job.originTitle || job.origin
+																							? `[会话: ${job.originTitle || job.origin?.slice(-8)}] `
+																							: ""}
 																						{job.taskId ? `[${job.taskId.split("/").pop()}] ` : ""}
 																						{job.command || ""}
 																					</div>
 																				)}
 																			</div>
-																			<div style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0, marginTop: 2 }}>
+																			<div
+																				style={{
+																					display: "inline-flex",
+																					alignItems: "center",
+																					gap: 6,
+																					flexShrink: 0,
+																					marginTop: 2,
+																				}}
+																			>
 																				{job.origin && job.origin !== chat.state?.conversationId && (
 																					<button
 																						type="button"
