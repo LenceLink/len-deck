@@ -527,17 +527,51 @@ function hasSubstantiveContent(m: UiMessage): boolean {
 	return false;
 }
 
+function isHookToolCallBlock(b: unknown): boolean {
+	return Boolean(
+		b &&
+			typeof b === "object" &&
+			(b as { type?: unknown }).type === "toolCall" &&
+			(b as { name?: unknown }).name === "hook",
+	);
+}
+
+function isPureHookMessage(m: UiMessage): boolean {
+	if (m.role !== "assistant" || m.errorMessage || m.stopReason === "aborted") return false;
+	const blocks = Array.isArray(m.content) ? m.content : [];
+	let hasHook = false;
+	for (const b of blocks) {
+		const txt = asText(b);
+		if (txt) {
+			if (txt.text.trim().length > 0) return false;
+			continue;
+		}
+		if (isHookToolCallBlock(b)) {
+			hasHook = true;
+			continue;
+		}
+		return false;
+	}
+	return hasHook;
+}
+
 /**
  * 将一轮的连续助手消息拆分为“中间过程 (work)”与“最终回答 (fin)”。
- * 若末条消息的最后一个非空块是 text，则将其拆分到最终回答，前置思考/工具调用留在 work 中。
+ * 若末条实质消息的最后一个非空非 hook 块是 text，则将其拆分到最终回答，前置思考/工具调用及末尾 hook 留在 work 中。
  */
-function splitTurnWork(msgs: readonly UiMessage[]): {
+export function splitTurnWork(msgs: readonly UiMessage[]): {
 	work: UiMessage[];
 	fin: UiMessage | null;
 	steps: number;
 } {
 	if (!msgs.length) return { work: [], fin: null, steps: 0 };
-	const last = msgs[msgs.length - 1];
+	// 末尾独立的纯 hook 消息（如回合收尾补扫出的 PreInvocation/PostInvocation）不得阻塞前置正文拆出
+	let finIdx = msgs.length - 1;
+	while (finIdx > 0 && isPureHookMessage(msgs[finIdx])) {
+		finIdx--;
+	}
+	const last = msgs[finIdx];
+	const trailingHookMsgs = msgs.slice(finIdx + 1).filter(hasSubstantiveContent);
 	const blocks = Array.isArray(last.content) ? last.content : [];
 	let lastNonEmpty = -1;
 	for (let i = blocks.length - 1; i >= 0; i--) {
@@ -550,26 +584,30 @@ function splitTurnWork(msgs: readonly UiMessage[]): {
 			}
 			continue;
 		}
+		if (isHookToolCallBlock(b)) continue;
 		lastNonEmpty = i;
 		break;
 	}
 	if (lastNonEmpty >= 0 && blocks[lastNonEmpty].type === "text") {
-		const work = msgs.slice(0, -1).filter(hasSubstantiveContent);
-		const preBlocks = blocks.slice(0, lastNonEmpty);
+		const work = msgs.slice(0, finIdx).filter(hasSubstantiveContent);
+		const trailingHooks = blocks.slice(lastNonEmpty + 1).filter(isHookToolCallBlock);
+		const preBlocks = [...blocks.slice(0, lastNonEmpty), ...trailingHooks];
 		if (preBlocks.length > 0) {
 			const preMsg: UiMessage = { ...last, id: `${last.id}:work`, content: preBlocks, errorMessage: undefined, stopReason: undefined };
 			if (hasSubstantiveContent(preMsg)) work.push(preMsg);
 		}
-		const fin: UiMessage = { ...last, content: blocks.slice(lastNonEmpty) };
+		work.push(...trailingHookMsgs);
+		const fin: UiMessage = { ...last, content: [blocks[lastNonEmpty]] };
 		return { work, fin, steps: work.length };
 	}
 	// 若末条消息带有错误信息或中止标记但无结尾文本块，外露为最终气泡以便展示错误与重试按钮
 	if (last.errorMessage || last.stopReason === "aborted") {
-		const work = msgs.slice(0, -1).filter(hasSubstantiveContent);
+		const work = msgs.slice(0, finIdx).filter(hasSubstantiveContent);
 		if (lastNonEmpty >= 0) {
 			const preMsg: UiMessage = { ...last, id: `${last.id}:work`, errorMessage: undefined, stopReason: undefined };
 			if (hasSubstantiveContent(preMsg)) work.push(preMsg);
 		}
+		work.push(...trailingHookMsgs);
 		const fin: UiMessage = { ...last, content: [] };
 		return { work, fin, steps: work.length };
 	}
