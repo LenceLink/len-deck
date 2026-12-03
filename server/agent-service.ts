@@ -546,7 +546,20 @@ import { makeDeviceCollabTool } from "./device-center/collab-tool.js";
 import { makeBotMemoryTool } from "./bot-memory-tool.js";
 import { agentBotToolAvailable, makeAgentBotTool } from "./device-center/bot-creation-tool.js";
 import { makeCanvasTool } from "./canvas/canvas-agent-tool.js";
-import { getWorktreeContext, removeWorktree, normalizeWirePath } from "./worktree-service.js";
+import {
+	applyWorkspaceSandboxToSource,
+	createWorkspaceSandbox,
+	destroyWorkspaceSandbox,
+	diffWorkspaceSandbox,
+	persistWorkspaceSandbox,
+	promoteWorkspaceSandbox,
+	refreshHostWorktreeInfo,
+	removeHostWorktree,
+	resetWorkspaceSandbox,
+	switchHostWorktree,
+	type WorkspaceSandboxHost,
+} from "./domains/workspace-sandbox.js";
+import { resolveEngineProjectList } from "./domains/project-registry.js";
 import type { WorktreeInfo, MaterialBlob } from "./protocol.js";
 import { type SchedulerStore } from "./scheduler-tasks.js";
 import { buildAttachmentMessages, findTurnBaseEntryId, parseModelSpec } from "./attachments.js";
@@ -16491,40 +16504,13 @@ export class ClientSession {
 	}
 
 	private withCurrentCwd(projects: ProjectSummary[], _now: number): ProjectSummary[] {
-		const currentKey = normalizePathKey(this.cwd);
-		const removedKeys = new Set(this.stateStore.getRemovedProjects(this.clientId).map(normalizePathKey));
-		const validProjects = projects.filter((p) => {
-			if (isSameOrSubpath(p.path, this.sandboxes.sandboxesRoot)) {
-				return Boolean(this.sandboxes.getByCwd(p.path));
-			}
-			return true;
+		return resolveEngineProjectList({
+			recentProjects: projects,
+			currentCwd: this.cwd,
+			removedPaths: this.stateStore.getRemovedProjects(this.clientId),
+			sandboxes: this.sandboxes,
+			limit: RECENT_PROJECTS_MAX,
 		});
-
-		let list: ProjectSummary[];
-		if (removedKeys.has(currentKey)) {
-			list = validProjects;
-		} else if (validProjects.some((p) => normalizePathKey(p.path) === currentKey)) {
-			// 当前项目不刷时间：项目顺序只认真实对话，切过去看看不该把它顶到最新
-			list = validProjects;
-		} else {
-			list = [{ path: this.cwd, lastUsed: 0 }, ...validProjects].slice(0, RECENT_PROJECTS_MAX);
-		}
-
-		const existingKeys = new Set(list.map((p) => normalizePathKey(p.path)));
-		for (const sbx of this.sandboxes.list()) {
-			const k = normalizePathKey(sbx.path);
-			if (!existingKeys.has(k) && !removedKeys.has(k)) {
-				list.push({ path: sbx.path, lastUsed: sbx.createdAt, sandbox: sbx });
-				existingKeys.add(k);
-			}
-		}
-
-		return list
-			.map((p) => {
-				const sbx = this.sandboxes.getByCwd(p.path);
-				return sbx ? { ...p, sandbox: sbx } : p;
-			})
-			.slice(0, RECENT_PROJECTS_MAX + 5);
 	}
 
 	private invalidateProjectsCache(): void {
@@ -16928,28 +16914,29 @@ export class ClientSession {
 		this.flushSnapshot();
 	}
 
+	private get workspaceSandboxHost(): WorkspaceSandboxHost {
+		return {
+			cwd: this.cwd,
+			sandboxes: this.sandboxes,
+			getLang: () => this.getLang(),
+			emit: (msg) => this.emit(msg),
+			setCwd: (cwd) => this.setCwd(cwd),
+			pushProjects: () => this.pushProjects(),
+			flushSnapshot: () => this.flushSnapshot(),
+			invalidateProjectsCache: () => this.invalidateProjectsCache(),
+			listFiles: (rel) => this.listFiles(rel),
+			removeProjectFromStore: (path) => this.stateStore.removeProject(this.clientId, path),
+			coordinateLifecycle: (target, action, expectedRevision) =>
+				this.coordinateSandboxLifecycle(target, action, expectedRevision),
+			getWorktreeInfo: () => this.worktreeInfo,
+			setWorktreeInfo: (info) => {
+				this.worktreeInfo = info;
+			},
+		};
+	}
+
 	async createSandbox(opts: { name?: string; sourcePath?: string; ephemeral?: boolean }): Promise<void> {
-		try {
-			const { sandbox, copiedFiles } = await this.sandboxes.create(opts);
-			this.invalidateProjectsCache();
-			await this.setCwd(sandbox.path);
-			await this.pushProjects();
-			const modeZh = sandbox.sourcePath ? `已从源项目导入 ${copiedFiles} 个文件` : "空白隔离环境";
-			const modeEn = sandbox.sourcePath ? `imported ${copiedFiles} files from source` : "blank isolated workspace";
-			this.emit({
-				type: "notice",
-				level: "info",
-				text: `🧪 沙盒「${sandbox.name}」已启动（${modeZh}；仅支持受限文件编辑，禁止任意脚本执行）`,
-				textEn: `🧪 Sandbox "${sandbox.name}" started (${modeEn}; restricted file editing only, arbitrary scripts are disabled)`,
-			});
-		} catch (err) {
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `创建沙盒失败：${(err as Error).message}`,
-				textEn: `Failed to create sandbox: ${(err as Error).message}`,
-			});
-		}
+		await createWorkspaceSandbox(this.workspaceSandboxHost, opts);
 	}
 
 	private async coordinateSandboxLifecycle<T extends "reset" | "destroy" | "apply">(
@@ -17008,209 +16995,39 @@ export class ClientSession {
 	}
 
 	async resetSandbox(path?: string): Promise<void> {
-		const target = path?.trim() || this.cwd;
-		try {
-			const { sandbox, copiedFiles } = await this.coordinateSandboxLifecycle(target, "reset");
-			await this.listFiles();
-			this.flushSnapshot();
-			this.emit({
-				type: "notice",
-				level: "info",
-				text: sandbox.sourcePath
-					? `🔄 已重置沙盒「${sandbox.name}」（重新从源项目同步 ${copiedFiles} 个文件）`
-					: `🔄 已清空并重置沙盒「${sandbox.name}」`,
-				textEn: sandbox.sourcePath
-					? `🔄 Reset sandbox "${sandbox.name}" (re-synced ${copiedFiles} files from source)`
-					: `🔄 Cleared and reset sandbox "${sandbox.name}"`,
-			});
-		} catch (err) {
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `重置沙盒失败：${(err as Error).message}`,
-				textEn: `Failed to reset sandbox: ${(err as Error).message}`,
-			});
-		}
+		await resetWorkspaceSandbox(this.workspaceSandboxHost, path);
 	}
 
 	async persistSandbox(path?: string): Promise<void> {
-		const target = path?.trim() || this.cwd;
-		try {
-			const sandbox = await this.sandboxes.persist(target);
-			this.invalidateProjectsCache();
-			await this.pushProjects();
-			this.flushSnapshot();
-			this.emit({
-				type: "notice",
-				level: "info",
-				text: `📌 沙盒「${sandbox.name}」已转为永久保留`,
-				textEn: `📌 Sandbox "${sandbox.name}" is now saved permanently`,
-			});
-		} catch (err) {
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `转换永久沙盒失败：${(err as Error).message}`,
-				textEn: `Failed to persist sandbox: ${(err as Error).message}`,
-			});
-		}
+		await persistWorkspaceSandbox(this.workspaceSandboxHost, path);
 	}
 
 	async promoteSandbox(targetPath: string, path?: string, switchToTarget = true): Promise<void> {
-		const sbxTarget = path?.trim() || this.cwd;
-		try {
-			const { sandbox, targetPath: resolvedTarget, copiedFiles } = await this.sandboxes.promote(sbxTarget, targetPath);
-			this.invalidateProjectsCache();
-			if (switchToTarget) {
-				await this.setCwd(resolvedTarget);
-			} else {
-				await this.pushProjects();
-			}
-			this.emit({
-				type: "notice",
-				level: "info",
-				text: `📤 已将沙盒「${sandbox.name}」导出为正式项目：${resolvedTarget}（共 ${copiedFiles} 个文件）`,
-				textEn: `📤 Exported sandbox "${sandbox.name}" to formal project: ${resolvedTarget} (${copiedFiles} files)`,
-			});
-		} catch (err) {
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `导出沙盒失败：${(err as Error).message}`,
-				textEn: `Failed to export sandbox: ${(err as Error).message}`,
-			});
-		}
+		await promoteWorkspaceSandbox(this.workspaceSandboxHost, targetPath, path, switchToTarget);
 	}
 
 	async diffSandbox(path?: string, requestId?: string): Promise<void> {
-		const target = path?.trim() || this.cwd;
-		try {
-			const res = await this.sandboxes.diffWithSource(target);
-			this.emit({
-				type: "sandbox_diff",
-				diff: {
-					sandboxId: res.sandbox.id,
-					requestId,
-					expectedRevision: res.expectedRevision,
-					path: res.sandbox.path,
-					sourcePath: res.sourcePath,
-					added: res.added,
-					modified: res.modified,
-					deleted: res.deleted,
-					unchangedCount: res.unchangedCount,
-				},
-			});
-		} catch (err) {
-			this.emit({
-				type: "sandbox_diff",
-				diff: {
-					sandboxId: "",
-					requestId,
-					path: target,
-					added: [],
-					modified: [],
-					deleted: [],
-					unchangedCount: 0,
-					error: (err as Error).message,
-				},
-			});
-		}
+		await diffWorkspaceSandbox(this.workspaceSandboxHost, path, requestId);
 	}
 
 	async applySandboxToSource(path: string | undefined, expectedRevision: string): Promise<void> {
-		const target = path?.trim() || this.cwd;
-		try {
-			const { sandbox, sourcePath, copiedFiles, deletedFiles } = await this.coordinateSandboxLifecycle(
-				target,
-				"apply",
-				expectedRevision,
-			);
-			const delSuffixZh = deletedFiles ? `，清理 ${deletedFiles} 个已删除文件` : "";
-			const delSuffixEn = deletedFiles ? `, pruned ${deletedFiles} deleted files` : "";
-			this.emit({
-				type: "notice",
-				level: "info",
-				text: `✅ 已将沙盒「${sandbox.name}」中的改动同步回源项目：${sourcePath}（同步 ${copiedFiles} 个文件${delSuffixZh}）`,
-				textEn: `✅ Applied changes from sandbox "${sandbox.name}" back to source project: ${sourcePath} (${copiedFiles} files synced${delSuffixEn})`,
-			});
-		} catch (err) {
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `写回源项目失败：${(err as Error).message}`,
-				textEn: `Failed to apply sandbox changes to source: ${(err as Error).message}`,
-			});
-		}
+		await applyWorkspaceSandboxToSource(this.workspaceSandboxHost, path, expectedRevision);
 	}
 
 	async destroySandbox(path: string): Promise<void> {
-		const target = path?.trim() || this.cwd;
-		const sbx = this.sandboxes.get(target) ?? this.sandboxes.getByCwd(target);
-		if (!sbx) {
-			this.stateStore.removeProject(this.clientId, target);
-			this.invalidateProjectsCache();
-			await this.pushProjects();
-			return;
-		}
-		try {
-			await this.coordinateSandboxLifecycle(sbx.id, "destroy");
-			this.stateStore.removeProject(this.clientId, sbx.path);
-			this.invalidateProjectsCache();
-			await this.pushProjects();
-			this.flushSnapshot();
-			this.emit({
-				type: "notice",
-				level: "info",
-				text: `🗑️ 已销毁沙盒项目「${sbx.name}」并清理隔离目录`,
-				textEn: `🗑️ Destroyed sandbox project "${sbx.name}" and cleaned up isolated directory`,
-			});
-		} catch (err) {
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `销毁沙盒失败：${(err as Error).message}`,
-				textEn: `Failed to destroy sandbox: ${(err as Error).message}`,
-			});
-		}
+		await destroyWorkspaceSandbox(this.workspaceSandboxHost, path);
 	}
 
 	async refreshWorktreeInfo(): Promise<void> {
-		const cwd = this.cwd;
-		const info = await getWorktreeContext(cwd);
-		if (this.cwd !== cwd) return;
-		this.worktreeInfo = info;
-		this.flushSnapshot();
+		await refreshHostWorktreeInfo(this.workspaceSandboxHost);
 	}
 
 	async switchWorktree(targetPath: string): Promise<void> {
-		await this.setCwd(targetPath);
+		await switchHostWorktree(this.workspaceSandboxHost, targetPath);
 	}
 
 	async removeWorktree(targetPath: string, force = false): Promise<void> {
-		try {
-			const { resolve } = await import("node:path");
-			const normTarget = normalizeWirePath(resolve(this.cwd, targetPath));
-			const isCurrent = this.worktreeInfo?.currentPath === normTarget;
-			const fallback = this.worktreeInfo?.mainPath || this.cwd;
-			if (isCurrent && fallback !== normTarget) {
-				await this.setCwd(fallback);
-			}
-			await removeWorktree(this.cwd, normTarget, force, () => this.getLang());
-			await this.refreshWorktreeInfo();
-			this.emit({
-				type: "notice",
-				level: "info",
-				text: `🗑️ 已移除 Git 工作树：${normTarget}`,
-				textEn: `🗑️ Removed Git worktree: ${normTarget}`,
-			});
-		} catch (err) {
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `移除工作树失败：${(err as Error).message}`,
-				textEn: `Failed to remove worktree: ${(err as Error).message}`,
-			});
-		}
+		await removeHostWorktree(this.workspaceSandboxHost, targetPath, force);
 	}
 
 	private cleanModelDisplayName(name: string): string {

@@ -1,6 +1,7 @@
 import { isNativeCliEngineId } from "./engine-catalog.js";
 import { buildEngineHandoffPrompt, extractHandoffSource } from "./engine-handoff.js";
 import { isConcurrentHostCommand } from "./domains/command-routing.js";
+import { buildRemovedProjectKeys, mergeProjectLists, normalizePathKey } from "./domains/project-registry.js";
 import type { DispatchSession, EngineService } from "./engine-service.js";
 import { deleteSessionWithLifecycle } from "./session-lifecycle.js";
 import { UnifiedSessionIndex } from "./unified-sessions.js";
@@ -29,11 +30,6 @@ const CLI_OVERLAY_FRAME_TYPES = new Set<ServerMessage["type"]>([
 	"terminal_cli_paste_result",
 	"new_chat_result",
 ]);
-
-function normalizePathKey(p: string | undefined): string {
-	if (!p) return "";
-	return p.trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
-}
 
 interface AttachedEngine {
 	engine: EngineId;
@@ -73,6 +69,8 @@ export interface MultiEngineBrokerOptions {
 	sessionIndex?: UnifiedSessionIndex;
 	/** 返回用户隐藏的引擎列表，后台预挂载阶段将跳过这些引擎 */
 	getHiddenEngines?: () => ReadonlySet<string> | readonly string[];
+	/** 返回已删除项目墓碑列表，防止多引擎聚合期间被旧引擎缓存回填 */
+	getRemovedProjects?: () => readonly string[];
 }
 
 /**
@@ -165,10 +163,11 @@ export class MultiEngineBroker {
 				const csCwdKey = normalizePathKey(cs.cwd);
 				if (csCwdKey) seenCwdKeys.add(csCwdKey);
 				const pushCwdOnce = (cwd: string | undefined) => {
+					if (!cwd) return;
 					const key = normalizePathKey(cwd);
 					if (!key || seenCwdKeys.has(key)) return;
 					seenCwdKeys.add(key);
-					void cs.pushSessionsForCwd?.(cwd!);
+					void cs.pushSessionsForCwd?.(cwd);
 				};
 				pushCwdOnce(activeCwd);
 				for (const reqPath of this.requestedProjectPaths) {
@@ -255,7 +254,7 @@ export class MultiEngineBroker {
 		if (msg.type === "sessions") {
 			const activeCs = this.getActiveSession();
 			const rawCwd = msg.cwd ?? this.attached.get(engine)?.cs?.cwd ?? activeCs?.cwd;
-			const cwdKey = normalizePathKey(rawCwd);
+			const cwdKey = rawCwd ? normalizePathKey(rawCwd) : "";
 			const prevHasForCwd = rawCwd
 				? this.sessionIndex.listSessions(rawCwd).sessions.some((s) => s.engine === engine)
 				: false;
@@ -370,27 +369,10 @@ export class MultiEngineBroker {
 	}
 
 	private emitMergedProjects(): void {
-		const byPath = new Map<string, ProjectSummary>();
-		const mergeList = (list: ProjectSummary[]) => {
-			for (const p of list) {
-				const key = normalizePathKey(p.path);
-				if (!key) continue;
-				const prev = byPath.get(key);
-				if (!prev) {
-					byPath.set(key, p);
-				} else {
-					byPath.set(key, {
-						path: prev.path || p.path,
-						lastUsed: Math.max(prev.lastUsed ?? 0, p.lastUsed ?? 0),
-						...(prev.sandbox || p.sandbox ? { sandbox: prev.sandbox ?? p.sandbox } : {}),
-					});
-				}
-			}
-		};
-		for (const list of this.projectsByEngine.values()) {
-			mergeList(list);
-		}
-		const merged = Array.from(byPath.values()).sort((a, b) => (b.lastUsed ?? 0) - (a.lastUsed ?? 0));
+		const removedKeys = this.options.getRemovedProjects
+			? buildRemovedProjectKeys(this.options.getRemovedProjects())
+			: undefined;
+		const merged = mergeProjectLists(this.projectsByEngine.values(), { removedKeys });
 		const payload: ServerMessage = { type: "projects", projects: merged };
 		// 项目列表内容未变化时跳过重复推送，减少侧栏项目树无意义重绘
 		const digest = JSON.stringify(payload);

@@ -3019,6 +3019,7 @@ wss.on("connection", (ws) => {
 					ensureEngine,
 					probeEngine: (engine, force) => probeEngine(engine, force),
 					getHiddenEngines: () => sharedStateStore.getSettingsSnapshot(cid).hiddenEngines ?? [],
+					getRemovedProjects: () => sharedStateStore.getRemovedProjects(cid),
 					send,
 					sendShared,
 					sessionIndex: unifiedSessionIndex,

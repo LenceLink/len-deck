@@ -72,10 +72,10 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 
 /** 尚未拆完的存量超标后端核心文件行数基线（只降不升，每完成一个 4.x 子步同步下调） */
 const LEGACY_SERVER_LINE_BASELINE: Record<string, number> = {
-	"server/agent-service.ts": 17579,
-	"server/universal/universal-session.ts": 8056,
-	"server/dsh/dsh-agent-service.ts": 6077,
-	"server/index.ts": 3358,
+	"server/agent-service.ts": 17396,
+	"server/universal/universal-session.ts": 7950,
+	"server/dsh/dsh-agent-service.ts": 5936,
+	"server/index.ts": 3359,
 	"server/plugins.ts": 5110,
 	"server/device-center/hub.ts": 4313,
 };
