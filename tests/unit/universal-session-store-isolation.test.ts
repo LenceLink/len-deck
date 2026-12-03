@@ -76,6 +76,23 @@ describe("UniversalSessionStore agy 族引擎会话隔离", () => {
 		const globalIds = storeAgy.getGlobalDriverSessionIds();
 		expect(globalIds.has("drv-quick-1")).toBe(true);
 		expect(globalIds.has("drv-acp-1")).toBe(true);
+
+		// 原生 agy-* 历史在 agy / agy-acp / agy-quick 三者之间共享可见，且不破坏 uconv-* 的引擎隔离
+		await storeAgy.saveConversation(cwd, {
+			id: "agy-native-1",
+			title: "原生 CLI 会话",
+			engine: "agy",
+			driverSessionId: "native-1",
+			createdAt: now + 3,
+			updatedAt: now + 3,
+			messages: [{ id: "m4", role: "user", content: [{ type: "text", text: "native" }], timestamp: now + 3 }],
+		});
+
+		expect(storeQuick.listConversations(cwd).map((c) => c.id)).toEqual(["agy-native-1", "uconv-quick-1"]);
+		expect(storeAcp.listConversations(cwd).map((c) => c.id)).toEqual(["agy-native-1", "uconv-acp-1"]);
+		expect(storeAgy.listConversations(cwd).map((c) => c.id)).toEqual(["agy-native-1", "uconv-legacy-1"]);
+		expect(storeQuick.loadConversation(cwd, "agy-native-1")?.id).toBe("agy-native-1");
+		expect(storeAcp.loadConversation(cwd, "agy-native-1")?.id).toBe("agy-native-1");
 	});
 
 	it("bootstrapUnifiedSessionIndex 启动时清理 agy 族历史跨引擎重复索引", async () => {

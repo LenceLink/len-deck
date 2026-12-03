@@ -36,10 +36,18 @@ export class UniversalSessionStore {
 		} catch {}
 	}
 
-	private matchesEngine(storedEngine: string | undefined): boolean {
+	private matchesEngine(storedEngine: string | undefined, convId?: string): boolean {
 		if (storedEngine === this.engine) return true;
 		// 兼容早期未写入 engine 字段的旧会话文件，默认归属基础存储引擎（如 agy）
 		if (!storedEngine && this.engine === this.storageEngine) return true;
+		// 原生 Antigravity CLI 历史（agy-*）在 agy / agy-acp / agy-quick 之间共享可见，uconv-* 仍严格按 engine 隔离
+		if (
+			this.storageEngine === "agy" &&
+			convId?.startsWith("agy-") &&
+			(!storedEngine || storedEngine === "agy")
+		) {
+			return true;
+		}
 		return false;
 	}
 
@@ -71,7 +79,7 @@ export class UniversalSessionStore {
 		}
 		const cached = this.fileCache.get(full);
 		if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
-			if (!opts?.ignoreEngineFilter && !this.matchesEngine(cached.conv.engine)) {
+			if (!opts?.ignoreEngineFilter && !this.matchesEngine(cached.conv.engine, cached.conv.id)) {
 				return null;
 			}
 			return { ...cached.conv, messages: cached.conv.messages.slice() };
@@ -83,7 +91,7 @@ export class UniversalSessionStore {
 				return null;
 			}
 			this.fileCache.set(full, { mtimeMs: st.mtimeMs, size: st.size, conv: data });
-			if (!opts?.ignoreEngineFilter && !this.matchesEngine(data.engine)) {
+			if (!opts?.ignoreEngineFilter && !this.matchesEngine(data.engine, data.id)) {
 				return null;
 			}
 			return { ...data, messages: data.messages.slice() };
@@ -107,8 +115,8 @@ export class UniversalSessionStore {
 			return items;
 		};
 		let list = readAll();
-		// 仅由基础 agy 引擎负责同步原生 Antigravity CLI 历史（agy-*），避免 agy-acp / agy-quick 重复扫盘或跨引擎混入
-		if (this.engine === "agy") {
+		// agy / agy-acp / agy-quick 共用原生 Antigravity CLI 历史（agy-*），底层以 storageEngine="agy" 节流同步与落盘，避免重复扫盘与跨引擎重复索引
+		if (this.storageEngine === "agy") {
 			const changed = syncAgyCliSessions(cwd, this, list, this.storageEngine);
 			if (changed) list = readAll();
 		}
