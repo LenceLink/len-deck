@@ -3,7 +3,7 @@
 	<head>
 		<meta charset="UTF-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-		<meta name="color-scheme" content="dark" />
+		<meta name="color-scheme" content="light dark" />
 		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 		<!-- PWA manifest: relative so nginx sub-path deployments (/pi/) resolve correctly -->
 		<link rel="manifest" href="./manifest.webmanifest" crossorigin="use-credentials" />
@@ -34,15 +34,36 @@
 						if (rawVars) {
 							const v = JSON.parse(rawVars);
 							if (v && v.id === id) {
-								if (v.colorScheme) root.style.colorScheme = v.colorScheme;
+								if (v.colorScheme) {
+									root.style.colorScheme = v.colorScheme;
+									const schemeMeta = document.querySelector('meta[name="color-scheme"]');
+									if (schemeMeta) schemeMeta.setAttribute("content", v.colorScheme);
+								}
 								if (v.bg) {
 									root.style.setProperty("--bg", v.bg);
 									root.style.backgroundColor = v.bg;
+									const themeMeta = document.querySelector('meta[name="theme-color"]');
+									if (themeMeta) themeMeta.setAttribute("content", v.bg);
 								}
-								if (v.bgElev) root.style.setProperty("--bg-elev", v.bgElev);
-								if (v.bgElev2) root.style.setProperty("--bg-elev2", v.bgElev2);
-								if (v.text) root.style.setProperty("--text", v.text);
-								if (v.textDim) root.style.setProperty("--text-dim", v.textDim);
+								const map = [
+									["--bg-elev", v.bgElev],
+									["--bg-elev2", v.bgElev2],
+									["--text", v.text],
+									["--text-dim", v.textDim],
+									["--topbar-bg", v.topbarBg],
+									["--panel-bg", v.panelBg],
+									["--msgs-bg", v.msgsBg],
+									["--card-bg", v.cardBg],
+									["--inputbox-bg", v.inputboxBg],
+									["--border", v.border],
+									["--accent", v.accent],
+									["--brand-grad-a", v.brandGradA],
+									["--brand-grad-b", v.brandGradB],
+									["--sunken-bg", v.sunkenBg],
+								];
+								for (let i = 0; i < map.length; i++) {
+									if (map[i][1]) root.style.setProperty(map[i][0], map[i][1]);
+								}
 								window.__piBootThemeVars = true;
 							}
 						}

@@ -45,6 +45,24 @@ function saveTheme(id: string | null): void {
 		else localStorage.setItem(STORAGE_KEY, "none");
 	} catch {}
 }
+const BOOT_VAR_PROPS = [
+	"--bg",
+	"--bg-elev",
+	"--bg-elev2",
+	"--text",
+	"--text-dim",
+	"--topbar-bg",
+	"--panel-bg",
+	"--msgs-bg",
+	"--card-bg",
+	"--inputbox-bg",
+	"--border",
+	"--accent",
+	"--brand-grad-a",
+	"--brand-grad-b",
+	"--sunken-bg",
+] as const;
+
 function clearBootThemeVars(): void {
 	if (typeof document === "undefined") return;
 	const win = window as unknown as { __piBootThemeVars?: boolean };
@@ -52,27 +70,49 @@ function clearBootThemeVars(): void {
 	const s = document.documentElement.style;
 	s.removeProperty("color-scheme");
 	s.removeProperty("background-color");
-	s.removeProperty("--bg");
-	s.removeProperty("--bg-elev");
-	s.removeProperty("--bg-elev2");
-	s.removeProperty("--text");
-	s.removeProperty("--text-dim");
+	for (const prop of BOOT_VAR_PROPS) {
+		s.removeProperty(prop);
+	}
 	win.__piBootThemeVars = false;
+}
+
+function syncThemeMetaTags(colorScheme: string, bg: string): void {
+	if (typeof document === "undefined") return;
+	if (colorScheme === "light" || colorScheme === "dark") {
+		document.querySelector('meta[name="color-scheme"]')?.setAttribute("content", colorScheme);
+	}
+	if (bg) {
+		document.querySelector('meta[name="theme-color"]')?.setAttribute("content", bg);
+	}
 }
 
 function cacheThemeVars(id: string): void {
 	if (typeof document === "undefined" || typeof getComputedStyle !== "function") return;
 	try {
 		const cs = getComputedStyle(document.documentElement);
+		const get = (prop: string) => cs.getPropertyValue(prop).trim();
+		const colorScheme = cs.colorScheme || get("color-scheme");
+		const bg = get("--bg");
 		const payload = {
 			id,
-			colorScheme: cs.colorScheme || cs.getPropertyValue("color-scheme").trim(),
-			bg: cs.getPropertyValue("--bg").trim(),
-			bgElev: cs.getPropertyValue("--bg-elev").trim(),
-			bgElev2: cs.getPropertyValue("--bg-elev2").trim(),
-			text: cs.getPropertyValue("--text").trim(),
-			textDim: cs.getPropertyValue("--text-dim").trim(),
+			colorScheme,
+			bg,
+			bgElev: get("--bg-elev"),
+			bgElev2: get("--bg-elev2"),
+			text: get("--text"),
+			textDim: get("--text-dim"),
+			topbarBg: get("--topbar-bg"),
+			panelBg: get("--panel-bg"),
+			msgsBg: get("--msgs-bg"),
+			cardBg: get("--card-bg"),
+			inputboxBg: get("--inputbox-bg"),
+			border: get("--border"),
+			accent: get("--accent"),
+			brandGradA: get("--brand-grad-a"),
+			brandGradB: get("--brand-grad-b"),
+			sunkenBg: get("--sunken-bg"),
 		};
+		syncThemeMetaTags(colorScheme, bg);
 		if (payload.bg || payload.text) {
 			localStorage.setItem(VARS_STORAGE_KEY, JSON.stringify(payload));
 		}
@@ -166,6 +206,33 @@ export function applyTheme(id: string | null, options: { reload?: boolean } = {}
 	if (crossOrigin) el.crossOrigin = crossOrigin;
 	else el.removeAttribute("crossorigin");
 	el.href = href;
+}
+
+/** 应用主题并等待样式表就绪（带超时兜底），避免首屏先以暗色默认变量绘制再跳变 */
+export function applyThemeAndWait(id: string | null, timeoutMs = 400): Promise<void> {
+	applyTheme(id);
+	if (!id || typeof document === "undefined" || isThemeLoaded()) {
+		return Promise.resolve();
+	}
+	const el = document.getElementById(LINK_ID) as HTMLLinkElement | null;
+	if (!el) return Promise.resolve();
+	// 浏览器从 preload/内存缓存瞬间同步命中时，sheet 可能已可用
+	if (el.sheet) return Promise.resolve();
+
+	return new Promise<void>((resolve) => {
+		let settled = false;
+		const done = () => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			el.removeEventListener("load", done);
+			el.removeEventListener("error", done);
+			resolve();
+		};
+		const timer = setTimeout(done, Math.max(0, timeoutMs));
+		el.addEventListener("load", done, { once: true });
+		el.addEventListener("error", done, { once: true });
+	});
 }
 
 async function fetchThemes(): Promise<ThemeInfo[]> {

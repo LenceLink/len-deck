@@ -3,7 +3,7 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { resetAppGlobals, setAppGlobals } from "../../web/src/app-globals.js";
-import { applyTheme, isThemeLoaded, useTheme } from "../../web/src/theme.js";
+import { applyTheme, applyThemeAndWait, isThemeLoaded, useTheme } from "../../web/src/theme.js";
 
 const LINK_ID = "theme-stylesheet";
 const link = () => document.getElementById(LINK_ID) as HTMLLinkElement | null;
@@ -161,4 +161,28 @@ it("appends theme link after main stylesheet and clears inline boot vars after l
 	expect(isThemeLoaded()).toBe(true);
 	expect(document.documentElement.style.getPropertyValue("--bg")).toBe("");
 	expect((window as unknown as { __piBootThemeVars?: boolean }).__piBootThemeVars).toBe(false);
+});
+
+it("waits for theme stylesheet load before resolving applyThemeAndWait and falls back on timeout", async () => {
+	vi.useFakeTimers();
+	let resolved = false;
+	const p1 = applyThemeAndWait("flow-light", 400).then(() => {
+		resolved = true;
+	});
+	const themeLink = link();
+	expect(themeLink).not.toBeNull();
+	expect(resolved).toBe(false);
+	themeLink!.dispatchEvent(new Event("load"));
+	await p1;
+	expect(resolved).toBe(true);
+
+	themeLink?.remove();
+	let timedOut = false;
+	const p2 = applyThemeAndWait("flow-zurich", 400).then(() => {
+		timedOut = true;
+	});
+	expect(timedOut).toBe(false);
+	await vi.advanceTimersByTimeAsync(400);
+	await p2;
+	expect(timedOut).toBe(true);
 });

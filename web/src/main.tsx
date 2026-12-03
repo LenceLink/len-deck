@@ -5,7 +5,7 @@ import { App } from "./App";
 import { LanguageProvider } from "./i18n";
 import "./styles.css";
 import "highlight.js/styles/github-dark.css";
-import { applyTheme, loadTheme } from "./theme";
+import { applyThemeAndWait, loadTheme } from "./theme";
 import { applyFavicon } from "./favicon-settings";
 import { setupDesktopWindowDecorations } from "./desktop";
 import { initAuthToken } from "./auth-token";
@@ -99,8 +99,8 @@ if (isMobileRuntime()) {
 	window.addEventListener("pi-web-ui:sound-settings", syncKinds);
 }
 
-function renderApp() {
-	applyTheme(loadTheme());
+async function renderApp() {
+	await applyThemeAndWait(loadTheme(), 400);
 	createRoot(document.getElementById("root")!).render(
 		<StrictMode>
 			<RootErrorBoundary>
