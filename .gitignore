@@ -10,6 +10,8 @@ web/dist/
 # 材料规格：跨 worktree/沙盒暂存的材料目录（server/material.ts MATERIAL_STAGE_DIR）
 .pi-materials/
 .pi-subagents/
+# Serena 语义索引缓存（本地工具状态，不入库）
+.serena/
 .pi-wechat-media/
 .pi-qq-media/
 .tmp-test-data/

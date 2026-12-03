@@ -67,6 +67,9 @@ const ROOT_ALLOWLIST = new Set([
 	".github",
 	".vscode",
 	"node_modules",
+	// —— 其它 agent 工具固定落点
+	".agents", // 入库：本工作区的重构约束规则（.agents/rules/*.md）
+	".serena", // 不入库：语义索引缓存（.gitignore 覆盖）
 	// —— 运行时数据与产物落点（不入库）
 	".pi",
 	".pi-web",
