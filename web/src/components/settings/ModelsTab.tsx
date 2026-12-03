@@ -114,6 +114,7 @@ export function ModelsTab({
 					const isUpdating = Boolean(status?.updating);
 					const isUninstalling = Boolean(status?.uninstalling);
 					const hasUpdate = Boolean(isInstalled && status?.hasUpdate && status?.latestVersion);
+					const pendingRestart = Boolean(isInstalled && status?.pendingRestart && !hasUpdate && !isUpdating);
 					const showUpdate = hasUpdate || isUpdating;
 					const canUninstall = item.id !== "pi" && isInstalled;
 
@@ -139,6 +140,11 @@ export function ModelsTab({
 						e.stopPropagation();
 						if (isUpdating || isUninstalling) return;
 						appSend({ type: "update_engine", engineId: item.id });
+					};
+
+					const handleRestartForEngine = (e: React.MouseEvent) => {
+						e.stopPropagation();
+						appSend({ type: "restart_service" });
 					};
 
 					const handleUninstall = (e: React.MouseEvent) => {
@@ -233,6 +239,21 @@ export function ModelsTab({
 										>
 											<FiRefreshCw className={`engine-update-icon${isUpdating ? " spinning" : ""}`} />
 											<span>{isUpdating ? t("engineUpdating") : t("engineUpdate")}</span>
+										</button>
+									)}
+									{pendingRestart && (
+										<button
+											type="button"
+											className="engine-picker-update-btn"
+											disabled={isUninstalling}
+											title={t("engineRestartTip", {
+												installed: status?.installedVersion ?? "",
+												current: status?.version ?? "",
+											})}
+											onClick={handleRestartForEngine}
+										>
+											<FiRefreshCw className="engine-update-icon" />
+											<span>{t("engineRestartToApply")}</span>
 										</button>
 									)}
 									{canUninstall && (

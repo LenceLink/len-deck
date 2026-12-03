@@ -971,6 +971,8 @@ export interface EngineStatus {
 	installed: boolean;
 	packageName?: string;
 	version?: string;
+	installedVersion?: string;
+	pendingRestart?: boolean;
 	latestVersion?: string | null;
 	hasUpdate?: boolean;
 	updating?: boolean;

@@ -427,12 +427,18 @@ export const ChatInput = memo(function ChatInput({
 
 	const DRAFT_TEXT_CAP = 20000;
 	const DRAFT_SAVE_DEBOUNCE_MS = 2000;
+	const GLOBAL_DRAFT_LOCAL_KEY = "pi-web-ui:composer-draft:__global__";
 	const draftSessionKey = sessionId ? `${conversationId ?? ""}${sessionId}` : null;
-	const draftLocalKey = draftSessionKey && sessionId ? `pi-web-ui:composer-draft:${sessionId}` : null;
+	const draftLocalKey = preserveDraftAcrossConversations
+		? GLOBAL_DRAFT_LOCAL_KEY
+		: draftSessionKey && sessionId
+			? `pi-web-ui:composer-draft:${sessionId}`
+			: null;
 	const textMirrorRef = useRef("");
 	const lastEditTsRef = useRef(0);
 	const touchedRef = useRef(false);
 	const appliedDraftTsRef = useRef(0);
+	const globalDraftLoadedRef = useRef(false);
 	const draftTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const draftScopeRef = useRef<string | null>(null);
 	const pendingCarryOverRef = useRef<{ text: string; userEditedAfterSwitch: boolean } | null>(null);
@@ -458,7 +464,7 @@ export const ChatInput = memo(function ChatInput({
 			if (capped.trim()) localStorage.setItem(localKey, JSON.stringify({ text: capped, ts }));
 			else localStorage.removeItem(localKey);
 		} catch {}
-		if (!groupDevices) appSend({ type: "draft_update", sessionId: sid, text: capped, ts });
+		if (!groupDevices && !preserveAcrossRef.current) appSend({ type: "draft_update", sessionId: sid, text: capped, ts });
 	};
 
 	const flushComposerDraft = () => {
@@ -601,6 +607,15 @@ export const ChatInput = memo(function ChatInput({
 		draftScopeRef.current = draftSessionKey;
 		const carryInfo = pendingCarryOverRef.current;
 		pendingCarryOverRef.current = null;
+
+		if (preserveAcrossRef.current) {
+			// 全局共享草稿模式：切换对话保留当前输入框内容（含已清空状态），不恢复目标对话的旧草稿
+			touchedRef.current = Boolean(textMirrorRef.current.trim());
+			setMenu(null);
+			historyIndexRef.current = -1;
+			return;
+		}
+
 		const carryText = carryInfo?.text ?? null;
 		const userEditedAfterSwitch = carryInfo?.userEditedAfterSwitch ?? false;
 
@@ -652,7 +667,20 @@ export const ChatInput = memo(function ChatInput({
 	}, [draftSessionKey, hasMessages, ready]);
 
 	useEffect(() => {
-		if (!draftSessionKey || !draftLocalKey) return;
+		if (!draftLocalKey) return;
+		if (preserveAcrossRef.current) {
+			if (globalDraftLoadedRef.current || touchedRef.current || textMirrorRef.current !== "") return;
+			globalDraftLoadedRef.current = true;
+			const local = readLocalDraft(GLOBAL_DRAFT_LOCAL_KEY);
+			if (!local) return;
+			appliedDraftTsRef.current = local.ts;
+			textMirrorRef.current = local.text;
+			lastEditTsRef.current = local.ts;
+			setText(local.text);
+			refreshMenus(local.text, null);
+			return;
+		}
+		if (!draftSessionKey) return;
 		if (touchedRef.current) return;
 		if (textMirrorRef.current !== "") return;
 		const cappedServer =
@@ -1217,7 +1245,7 @@ export const ChatInput = memo(function ChatInput({
 		textMirrorRef.current = "";
 		lastEditTsRef.current = 0;
 		// 同步清空服务端草稿，避免 steer/排队未走常规开轮路径时切换会话又恢复已发送内容
-		if (!groupDevices && draftSessionKey && sessionId && connected) {
+		if (!groupDevices && !preserveAcrossRef.current && draftSessionKey && sessionId && connected) {
 			appSend({ type: "draft_update", sessionId, text: "", ts: now });
 		}
 	};

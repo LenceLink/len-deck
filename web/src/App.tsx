@@ -2188,10 +2188,14 @@ export function App() {
 	);
 
 	const openManageModels = useCallback(() => appModalActions.setManageModelsOpen(true), []);
+	const preserveDraftAcrossConversations = chat.settings?.preserveDraftAcrossConversations ?? false;
+	const preserveDraftAcrossRef = useRef(preserveDraftAcrossConversations);
+	preserveDraftAcrossRef.current = preserveDraftAcrossConversations;
 	const draftAttachmentsBySessionRef = useRef<Map<string, PendingAttachment[]>>(new Map());
 	const currentAttachSessionId = chat.state?.sessionId ?? "";
 	const prevAttachSessionRef = useRef("");
 	useEffect(() => {
+		if (preserveDraftAcrossRef.current) return;
 		if (currentAttachSessionId) {
 			if (attachments.length > 0) draftAttachmentsBySessionRef.current.set(currentAttachSessionId, attachments);
 			else draftAttachmentsBySessionRef.current.delete(currentAttachSessionId);
@@ -2255,7 +2259,7 @@ export function App() {
 	useEffect(() => {
 		const step = advanceComposerSession(prevAttachSessionRef.current, currentAttachSessionId);
 		prevAttachSessionRef.current = step.key;
-		if (step.clear) {
+		if (step.clear && !preserveDraftAcrossRef.current) {
 			setAttachments(
 				currentAttachSessionId ? (draftAttachmentsBySessionRef.current.get(currentAttachSessionId) ?? []) : [],
 			);

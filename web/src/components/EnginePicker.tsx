@@ -239,6 +239,7 @@ export function EnginePicker({ direction, align, className, label, caret = false
 						const isUpdating = Boolean(status?.updating);
 						const isUninstalling = Boolean(status?.uninstalling);
 						const hasUpdate = Boolean(isInstalled && status?.hasUpdate && status?.latestVersion);
+						const pendingRestart = Boolean(isInstalled && status?.pendingRestart && !hasUpdate && !isUpdating);
 
 						const handleInstall = (e: React.MouseEvent) => {
 							e.stopPropagation();
@@ -313,7 +314,7 @@ export function EnginePicker({ direction, align, className, label, caret = false
 											)}
 										</>
 									) : (
-										(isUninstalling || isUpdating || hasUpdate) && (
+										(isUninstalling || isUpdating || hasUpdate || pendingRestart) && (
 											<span
 												className={`engine-picker-item-tag${
 													isUninstalling ? " uninstalling" : " update-available"
@@ -323,7 +324,9 @@ export function EnginePicker({ direction, align, className, label, caret = false
 													? t("engineUninstalling")
 													: isUpdating
 														? t("engineUpdating")
-														: t("engineUpdateAvailable")}
+														: hasUpdate
+															? t("engineUpdateAvailable")
+															: t("enginePendingRestart")}
 											</span>
 										)
 									)}

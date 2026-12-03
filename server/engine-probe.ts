@@ -14,6 +14,7 @@ import {
 import { probeGlobalPackage } from "./global-loader.js";
 import { ENGINE_CATALOG, type BuiltinEngineId } from "./engine-catalog.js";
 import { probeEngineCliVersion } from "./engine-cli.js";
+import { sdkCopies, type SdkCopy } from "./sdk-origin.js";
 
 export interface EnginePackageMeta {
 	id: string;
@@ -141,18 +142,32 @@ export async function enrichWithUpdateInfo(status: EngineStatus, force = false):
 		const latest = await checkPackageLatest(status.packageName, force);
 		if (latest) {
 			status.latestVersion = latest;
-			status.hasUpdate = compareVersions(latest, status.version) > 0;
+			// 若磁盘已安装更高版本（待重启生效），按磁盘版本判断是否仍有更新，避免重复触发 npm i -g
+			const effectiveInstalled = status.installedVersion ?? status.version;
+			status.hasUpdate = compareVersions(latest, effectiveInstalled) > 0;
 		}
 	} catch {}
 	return status;
 }
 
-export function probePi(): EngineStatus {
+export function probePi(options?: { copies?: SdkCopy[]; currentVersion?: string }): EngineStatus {
+	const currentVersion = options?.currentVersion ?? VERSION;
+	let diskVersion: string | null = null;
+	try {
+		const copies = options?.copies ?? sdkCopies(import.meta.url);
+		for (const copy of copies) {
+			if (copy.version && (!diskVersion || compareVersions(copy.version, diskVersion) > 0)) {
+				diskVersion = copy.version;
+			}
+		}
+	} catch {}
+	const pendingRestart = Boolean(diskVersion && compareVersions(diskVersion, currentVersion) > 0);
 	return {
 		id: "pi",
 		installed: true,
 		packageName: ENGINE_PACKAGES.pi.packageName,
-		version: VERSION,
+		version: currentVersion,
+		...(pendingRestart && diskVersion ? { installedVersion: diskVersion, pendingRestart: true } : {}),
 	};
 }
 

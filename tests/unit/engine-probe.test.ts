@@ -170,4 +170,37 @@ describe("引擎探测与更新检测模块 (server/engine-probe.ts)", () => {
 		const afterAll = await probeEngine("claude");
 		expect(afterAll.id).toBe("claude");
 	}, 15000);
+
+	it("probePi() 检测到磁盘全局副本新于当前运行版本时标记 pendingRestart 与 installedVersion", async () => {
+		const pending = probePi({
+			currentVersion: "1.7.0",
+			copies: [
+				{ path: "/app/node_modules/@earendil-works/pi-coding-agent/package.json", version: "1.6.0" },
+				{ path: "/usr/local/lib/node_modules/@earendil-works/pi-coding-agent/package.json", version: "1.8.0" },
+			],
+		});
+		expect(pending.version).toBe("1.7.0");
+		expect(pending.installedVersion).toBe("1.8.0");
+		expect(pending.pendingRestart).toBe(true);
+
+		const same = probePi({
+			currentVersion: "1.8.0",
+			copies: [
+				{ path: "/usr/local/lib/node_modules/@earendil-works/pi-coding-agent/package.json", version: "1.8.0" },
+			],
+		});
+		expect(same.pendingRestart).toBeUndefined();
+		expect(same.installedVersion).toBeUndefined();
+
+		const statusWithPending: EngineStatus = {
+			id: "pi",
+			installed: true,
+			packageName: "@earendil-works/pi-coding-agent",
+			version: "1.7.0",
+			installedVersion: "999.0.0",
+			pendingRestart: true,
+		};
+		await enrichWithUpdateInfo(statusWithPending);
+		expect(statusWithPending.hasUpdate).toBe(false);
+	});
 });

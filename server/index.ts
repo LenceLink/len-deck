@@ -2375,11 +2375,16 @@ wss.on("connection", (ws) => {
 		broadcastStatuses(freshEngines);
 
 		if (res.ok) {
+			const needsRestartHint = targetEngine === "pi";
 			send({
 				type: "notice",
 				level: "info",
-				text: `✅ ${displayName.zh} 引擎更新完成`,
-				textEn: `✅ ${displayName.en} engine updated successfully`,
+				text: needsRestartHint
+					? `✅ ${displayName.zh} 引擎更新完成，重启服务后生效`
+					: `✅ ${displayName.zh} 引擎更新完成`,
+				textEn: needsRestartHint
+					? `✅ ${displayName.en} engine updated successfully, restart the service to take effect`
+					: `✅ ${displayName.en} engine updated successfully`,
 			});
 		} else {
 			const detail = res.error || (res.output ? res.output.slice(-200) : "");
