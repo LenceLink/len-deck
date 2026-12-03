@@ -1,4 +1,4 @@
-export const SWIPE_EDGE_ZONE_PX = 72;
+export const SWIPE_EDGE_ZONE_PX = 120;
 export const SWIPE_AXIS_LOCK_PX = 12;
 export const SWIPE_AXIS_RATIO = 1.2;
 export const SWIPE_COMMIT_RATIO = 0.4;
