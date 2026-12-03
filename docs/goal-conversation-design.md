@@ -1,6 +1,8 @@
 # 目标模式 2.0 设计：把「目标审查」变成对话
 
 > **状态**：**已实施，且只剩一条路径**。目标模式 2.0 = 服务端驱动 + 执行对话干活 + **当前对话当审查者**（本文的 Plan A，下文简称「执行对话模式」）。v1 的隐藏隔离审查会话与自治标记路径（`runGoalReview` / `isAutonomous` / `GOAL_COMPLETION_RE`）已按产品决策**删除**；Plan B（审查者=角色子代理）与 `reviewMode` 开关**不再实现**。实施细节与偏差见 §11。
+>
+> **命名对照**：文中 `runGoalReview` / `isAutonomous` / `GOAL_COMPLETION_RE` / `reviewMode` 等 v1 名称均指**已删除的旧实现**；现行对应 `startDelegatedLoop` / `runDelegatedLoop`（`goal-service.ts:1464` / `:1713`）、`GoalStatus.reviewModel`、`roleDeadline()`、`awaitingVerdict`。
 > 关联：#385（AI 提炼超时，已有 PR #386 待合）、#389（Goal & Plan，本设计可与之 Phase 1 合流）。
 > **修订记录**
 >
@@ -68,7 +70,7 @@ GoalBar 设目标
 4. **推荐配置：⚡ B（当前对话执行，审查是常驻角色子代理），默认。** 用户的输入框始终对着真正在干活的那个会话；审查天然隔离、可只读、可指定便宜模型。
 5. **只读不需要新模板字段**。`permissionPreset` 是**按对话**生效且热读的（`makeConversation` `:4107` 赋值；`wrapWrite/Edit/Bash` 每轮 `getPermission()` `:3917/:3925/:3961/:7187`）→ 角色子代理建好后置 `read-only` 即完成门禁；再让 reviewer 模板的 `enabledExtensions` 非空，插件/MCP 工具整体不进该会话（`agent-service.ts:3976`）。v1 的 `SubagentTemplate.tools` 字段因此**不需要**。
 6. **角色对话默认 `persist=false`**：`persist` 只决定「是否留档到历史」，不影响左栏可见/可输入；而 `persist=true` 的子代理 `isSubagent=false`，会**计入项目驻留普通对话数（默认不限，仅显式配置 `PI_WEB_MAX_OPEN_CONVERSATIONS` 时限制）**（`:2392-2418`）。
-7. **默认行为零变化。** `reviewMode` 默认 `"self"`（= 今天的自治路径）；已设置 `reviewModel` 的客户端自动升级为 `"reviewer"`（它们本来就在用外置审查，换成角色对话只是把隔离会话换成可见会话，token 量级不变）。回滚仍靠既有总开关 `goalModeEnabled`。
+7. **默认行为零变化（设计目标，落点见 §11）。** 原计划 `reviewMode` 默认 `"self"`、已设置 `reviewModel` 的客户端升级为 `"reviewer"`；实际落地没有引入 `reviewMode` 开关，只有 §11 的 delegated 循环，`reviewModel` 仅作为 `GoalStatus` 字段保留。回滚仍靠既有总开关 `goalModeEnabled`。
 8. **落地顺序：先 B（PR-1/2），观察真实使用后再决定 A（PR-3）。** 不为一个未验证的交互提前建抽象。
 
 ---
@@ -127,9 +129,9 @@ GoalBar 设目标
   reviewer 槽：主对话 或 角色子代理 或 无（self 自治）
 
   三种配置（§5）：
-    ⚡ reviewer ：executor=主对话   reviewer=角色子代理   ← 推荐默认
-    🧭 delegated：executor=角色子代理 reviewer=主对话     ← v1 的 A 案
-    🕯 self     ：executor=主对话   reviewer=无           ← 今天的默认行为
+    ⚡ reviewer ：executor=主对话   reviewer=角色子代理   ← 设计推荐，未实现
+    🧭 delegated：executor=角色子代理 reviewer=主对话     ← 唯一落地的路径（§11）
+    🕯 self     ：executor=主对话   reviewer=无           ← v1 行为，2.0 未实现
 ```
 
 ```ts
@@ -158,7 +160,7 @@ ROUND r（服务端）:
  ③ 取样  服务端实测：git diff 指纹（buildDiffFingerprint）+ 会话错误特征（extractErrorSnippet）
          —— 取数对象是 **executor 所在的会话**，不是"主对话"（v1 在这里会取错）
  ④ 审查  reviewer ← 审查消息（goal + "第 r 轮" + executor 自述 + 可选计划进度）
- ⑤ 等待  waitRoleAgent(reviewer, REVIEW_DEADLINE) → 取文本 → parseReviewerVerdict
+ ⑤ 等待  waitRoleAgent(reviewer, roleDeadline()) → 取文本 → parseReviewerVerdict
  ⑥ 判定  服务端（唯一裁判）：
           pass      → 清目标、收掉角色对话、通知
           revise    → r++，feedback 进 ①
@@ -271,7 +273,7 @@ interface GoalHost {
 | ------------------------------------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | 角色对话被用户 dismiss / 批量移出     | 每步前 `hasConv(roleConvId)`                                                 | reviewer 槽：**重建一次**（便宜、无状态）后继续；executor 槽：状态置"受阻（执行对话已失联）"，等用户处置（重建会丢执行者记忆）          |
 | 角色轮跑完但报错（provider 400/超时） | `waitRoleAgent → "error"`                                                    | 审查者报错 → 按 fail 处理（feedback = 错误文本）或重试一次；执行者报错 → 计入 `sameErrorRounds`                                         |
-| 角色轮超时                            | `REVIEW_DEADLINE`（建议 10 min）/ executor deadline（建议 = 工具看门狗口径） | 审查者：按 fail + "审查超时"；执行者：`stopRoleAgent` 后按 fail 处理，避免永久卡住（治痛点 6）                                          |
+| 角色轮超时                            | `roleDeadline()`（默认 20 min，`host.roleDeadlineMs` 可覆盖）/ executor deadline（建议 = 工具看门狗口径） | 审查者：按 fail + "审查超时"；执行者：`stopRoleAgent` 后按 fail 处理，避免永久卡住（治痛点 6）                                          |
 | 子代理配额满（16 内存 / 8 普通对话）  | `spawnRoleAgent` 抛错                                                        | **降级**：角色槽退化为 `self`（无审查者）或"主对话兼任"，并发一条 warning notice；循环不因配额死掉                                      |
 | quiesce（服务排空）/ dispose          | 既有 `quiesceBlocked()` / `isDisposed()`                                     | 与现状一致：中途不再派单，状态置"已中止"，角色对话一并收掉                                                                              |
 | 服务重启                              | 内存态全丢（goal 本身也不落盘）                                              | 语义与现状一致；GoalBar 显示"角色对话已失联"，允许重开                                                                                  |
@@ -283,7 +285,7 @@ interface GoalHost {
 
 ## 5. 三种配置
 
-### 5.1 ⚡ `reviewer`：主对话执行，审查是角色子代理（**推荐默认**，= v1 的 Plan B）
+### 5.1 ⚡ `reviewer`：主对话执行，审查是角色子代理（**设计推荐，未实现**；= v1 的 Plan B）
 
 | 维度       | 结论                                                                                                                |
 | ---------- | ------------------------------------------------------------------------------------------------------------------- |
@@ -305,15 +307,15 @@ interface GoalHost {
 | 轮次预算   | 内层循环越界，`stagnantRounds` 只在最外层看到一次 diff                                                              | 每轮都有独立的 diff 指纹与错误特征取样（§4.5）                                                                                                       |
 | 审查只读   | 需给主对话**临时**置 `read-only` 再恢复（要防覆盖用户手动切换）                                                     | **不需要**：主对话的执行期与审查期分离，审查回合里的写工具仍可拒绝（同上，但恢复窗口极短且由服务端在 ⑤ 之后立即还原）；若嫌麻烦，PR-3 可只靠契约约束 |
 | 输入冲突   | 用户消息会被 `steer` 进审查回合（语义冲突）                                                                         | 审查回合只持续一次模型往返（通常几十秒），期间用户消息按 `followUp` 排队                                                                             |
-| 代价       | —                                                                                                                   | 追加约束：`onAgentEnd(main)` 只在服务端处于 `awaiting_verdict` 标记时才当审查结果读；否则当普通对话（用户插话）忽略                                  |
+| 代价       | —                                                                                                                   | 追加约束：`onAgentEnd(main)` 只在服务端处于 `awaitingVerdict` 标记时才当审查结果读；否则当普通对话（用户插话）忽略                                  |
 
 主线仍是 §4.2 那六步，只是 ① 的槽位换成子代理、④ 的槽位换成主对话。适合"我设个目标就不管了，但要能看见它在审什么"的用户。
 
-### 5.3 🕯 `self`：无审查者（**今天的默认行为，保留**）
+### 5.3 🕯 `self`：无审查者（**未实现**；落地只做了 delegated 一条路径）
 
-- `reviewModel === null` 时的既有路径：主模型自报 `GOAL_COMPLETION_RE` 标记 → pass；`sameErrorRounds/stagnantRounds ≥ 2` → blocked；否则继续（`:1231-1281`）。
-- 保留理由：零额外会话、零额外 token、DSH 与轻量用户仍需要；且"自报标记不可靠"这件事本身要靠 §5.1 去解决，而不是删掉退路。
-- 与 2.0 的关系：`self` 是**降级落点**（配额满/角色失联/用户关掉角色模式），所以它必须健在。
+- v1 路径（**已随旧实现删除**）：`reviewModel === null` 时主模型自报完成标记 → pass；`sameErrorRounds/stagnantRounds ≥ 2` → blocked。2.0 落地时没有保留这条路径，现状只有 §11 的 delegated 循环。
+- 当时的保留理由：零额外会话、零额外 token、DSH 与轻量用户仍需要。**实际落地时未保留**：只有 delegated 一条路径（§11）。
+- 与 2.0 的关系：设计上 `self` 是**降级落点**（配额满/角色失联）；现状里降级靠 `finishDelegated(..., "blocked" | "exhausted", ...)` 结束并提示，没有退回无人审查的自治循环。
 
 ### 5.4 👥 双代理（不做）
 
@@ -339,6 +341,8 @@ interface GoalHost {
 ---
 
 ## 7. 改动清单（对齐仓库硬约束）
+
+> 本节是当时的改造计划；**实际落点以 §11 为准**。文中 `runGoalReview` 等旧名现已不存在（对应 `startDelegatedLoop` / `runDelegatedLoop`，`goal-service.ts:1464` / `:1713`），`reviewMode` 字段亦未落地（现为 `GoalStatus.reviewModel`）。
 
 ### 7.1 协议（单源 `server/protocol.ts`，`scripts/check-protocol-sync.mjs` 守护）
 
@@ -367,7 +371,7 @@ export interface GoalStatus {
 
 | 文件                           | 改动                                                                                                                                                                                                        |
 | ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `server/goal-service.ts`       | `runGoalReview` 拆成 §4.2 六步；新增 `RoleAgent` 状态、`reviewMode` 分支、`REVIEW_DEADLINE`、失联降级；`startRoleRound/waitForRole/applyVerdict` 纯函数化（可单测）；错误特征取数改为 executor 会话（§4.5） |
+| `server/goal-service.ts`       | 实际落点为 `startDelegatedLoop` / `runDelegatedLoop`（`goal-service.ts:1464` / `:1713`，§4.2 六步已内联）；角色状态与 `roleDeadline()`（默认 20 min）已落地，`reviewMode` 分支未落地（现为 `GoalStatus.reviewModel`）；`startRoleRound/waitForRole/applyVerdict` 纯函数化（可单测）；错误特征取数改为 executor 会话（§4.5） |
 | `server/agent-service.ts`      | 实现 §4.4 的 8 个 host 回调；`spawnSubagentConversation` 增 `permissionPreset`/`role` 可选参数；`onEvent` 的 `agent_end` 钩子（`:5085` 附近）加"角色轮结束"通知；`GoalHost` 接线（`:3525-3545`）            |
 | `server/subagent-templates.ts` | 内置两个模板 `goal-executor` / `goal-reviewer`（缺省创建，可被用户改/停用）：reviewer 模板 = append 模式 + 明确只读契约 + `enabledExtensions` 非空；表面无新增字段（D2）                                    |
 | 迁移                           | 启动时若用户已有 `reviewPrompt`（`client-state.ts:246`），把它塞进 `goal-reviewer` 模板的 `systemPrompt`（append），只做一次 → 避免两个配置面                                                               |
@@ -416,10 +420,10 @@ export interface GoalStatus {
 | 角色对话被外部关掉 / 服务重启                                 | §4.6 失效矩阵：reviewer 重建一次，executor 报受阻等用户处置；GoalBar 显示"角色对话已失联"并可重开                                                            |
 | 子代理并发或显式配置的普通对话配额被目标模式吃满              | 角色对话**落盘**（默认不限普通对话数量；显式配置上限且满员时 spawn 抛错 → 降级为 `self` + 明确提示）；每个目标最多 1 个 executor；清目标即移出（转录留历史） |
 | 只读被绕过（自研插件直接写文件）                              | 明确定位为"尽力而为"；模板扩展白名单已挡掉插件/MCP 工具；如要更严再加 `SubagentTemplate.tools`（D2 的后续）                                                  |
-| `delegated` 的 review turn 判定误伤用户插话                   | 只在服务端 `awaiting_verdict` 标记期间把 `onAgentEnd(main)` 当审查结果；其余 agent_end 一律忽略（单测覆盖）                                                  |
+| `delegated` 的 review turn 判定误伤用户插话                   | 只在服务端 `awaitingVerdict` 标记期间把 `onAgentEnd(main)` 当审查结果；其余 agent_end 一律忽略（单测覆盖）                                                  |
 | 配额/超时/失联的叠加态                                        | 全部收敛到 §4.6 一张矩阵，每行一个可测用例（fake host 驱动，不需要真模型）                                                                                   |
 
-**回滚策略**：延续 v1 —— 全部新行为挂在既有总开关 `goalModeEnabled` 之下；`reviewMode` 默认 `self`（= 今天）；协议新增字段全可选；`self` 路径（自治 + 熔断）**一行不动**，任何 PR 单独 revert 都不影响老行为。
+**回滚策略**：全部新行为挂在既有总开关 `goalModeEnabled` 之下；协议新增字段（`reviewModel` / `execModel` / `roles` / `phase`）全可选，`undefined` = 不启用目标模式；`reviewMode` 三态开关最终没有落地，因此也不存在 "退不回 self" 的问题。
 
 ---
 
@@ -441,9 +445,9 @@ export interface GoalStatus {
 
 | 层     | 位置                                                                      | 内容                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | ------ | ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 协议   | `server/protocol.ts`                                                      | `GoalReviewMode`（`self` / `delegated`）、`GoalRoleRef`、`GoalStatus.{reviewMode,phase,execModel,roles}`；`set_goal` / `set_goal_prefs` 各加 `reviewMode?` / `execModel?`（全可选，`undefined` = 旧行为）                                                                                                                                                                                                                                             |
+| 协议   | `server/protocol.ts`                                                      | `GoalStatus.{reviewModel,phase,execModel,roles}`、`GoalRoleRef`（`server/protocol.ts:2578-2596`）；`set_goal` / `set_goal_prefs` 各加 `reviewMode?` / `execModel?`（全可选，`undefined` = 旧行为）                                                                                                                                                                                                                                             |
 | 偏好   | `server/client-state.ts`                                                  | `goalPrefs.{reviewMode,execModel}`（全局记忆，随 reload 恢复）                                                                                                                                                                                                                                                                                                                                                                                        |
-| 循环   | `server/goal-service.ts`                                                  | `isDelegated` / `roleBridgeReady` / `roleDeadline` / `isCurrentDelegated` / `startDelegatedLoop` / `runDelegatedLoop` / `dispatchExecutor` / `sampleRound` / `askDelegatedReview` / `waitMainIdle` / `deliverAndWait` / `deliverDelegatedVerdict` / `finishDelegated` / `degradeToSelf` / `stopDelegated`；契约文案 `executorRoundPrompt` / `reviewerRoundPrompt` / `verdictRetryPrompt` / `roleFailureText`；纯函数 `extractErrorSnippetFromSession` |
+| 循环   | `server/goal-service.ts`                                                  | `roleBridgeReady` / `roleDeadline` / `isCurrentDelegated` / `startDelegatedLoop` / `runDelegatedLoop` / `dispatchExecutor` / `sampleRound` / `askDelegatedReview` / `waitMainIdle` / `deliverAndWait` / `deliverDelegatedVerdict` / `finishDelegated` / `stopDelegated`；契约文案 `executorRoundPrompt` / `reviewerRoundPrompt` / `verdictRetryPrompt` / `roleFailureText`；纯函数 `extractErrorSnippetFromSession` |
 | 宿主桥 | `server/agent-service.ts`                                                 | GoalHost 新增 `spawnRoleAgent` / `waitRoleAgent` / `sendRoleAgent` / `readRoleAgent` / `stopRoleAgent` / `dismissRoleAgent` / `hasConv` / `roleDeadlineMs`；回合结束等待者 `turnEndWaiters` + `waitConversationTurnEnd` / `roleOutcomeOf` / `notifyTurnEnd`（agent_end 与中止路径各唤醒一次）；`conv.kickoff` 记录 spawn 的投递 Promise；`removeConversation` 唤醒等待者为 `gone`                                                                     |
 | 前端   | `web/src/components/GoalBar.tsx`、`ui-slots.ts`、`i18n.tsx`、`styles.css` | 执行方式开关（⚡ 直奔 / 🧭 委托）、委托执行者模型下拉、活跃行「执行对话」一键打开（`switch_conversation`）；三个新宿主 slot id（`host:goal-mode` / `host:goal-execmodel` / `host:goal-openrole`）+ `.goalbar-btn.mode` 样式                                                                                                                                                                                                                           |
 | 测试   | `tests/unit/goal-delegated.test.ts`、`tests/goal-delegated-test.mjs`      | 8 个 fake-host 单测（派活/审查/pass/fail 续轮/无 JSON 重试/熔断/超时降级/清目标代次作废）+ 零 token 端到端冒烟（已在 `tests/run-smoke.mjs` 的 ALL 列表）                                                                                                                                                                                                                                                                                              |

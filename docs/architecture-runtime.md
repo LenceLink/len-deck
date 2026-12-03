@@ -201,7 +201,7 @@ events.jsonl    追加式生命周期流水（有字节上限，截断后只留�
 
 ### 后台任务列表
 
-bash 工具执行前后各拍一次监听快照（`snapshotListeningPorts`，Windows netstat / POSIX lsof），diff 出的新增 LISTENING 进程记入 `bgServers`（端口→pid→since→name，name 经 `lookupProcessName` tasklist/ps 尽力获取），启动后 notice 提示「可在顶栏「后台任务」里单独停止或全部关闭」；**列表按客户端持久**（ClientSession 字段，非对话级）——对话结束/切换/断线重连都不消失（attachSink 重推 `bg_servers`），只有任务被停或进程自行退出才移除（30s 定时器 `refreshBgServers` 重新对端口快照，port+pid 都匹配才算还活着，静默剔除死项）。
+bash 工具执行前后各拍一次监听快照（`snapshotListeningPorts`，Windows netstat / POSIX lsof），diff 出的新增 LISTENING 进程记入 `bgServers`（端口→pid→since→name，name 经 `lookupProcessName` tasklist/ps 尽力获取），启动后 notice 提示「可在顶栏「后台任务」里单独停止或全部关闭」；**列表按客户端持久**（ClientSession 字段，非对话级）——对话结束/切换/断线重连都不消失（attachSink 重推 `bg_servers`），只有任务被停或进程自行退出才移除（`server/bg-servers.ts` 的 `BgServerTracker` 每 30s `refresh()` 重拍端口快照，port+pid 都匹配才算还活着，静默剔除死项后 `push()`）。
 
 **自动清理遗留实例**（面板底部「自动清理遗留」下拉 + 「立即清理」）：阈值档位 `0/15/30/60/120` 分钟（`ClientSettings.bgAutoCleanupMin`，**默认 0 = 关**），同一个 30s 定时器里实时读设置 → `BgServerTracker.cleanStale(thresholdMs)`：先 `verifyBeforeKill` 复核端口→pid 归属（不对就剔条目，**绝不对陌生进程开杀**），再按 `staleLeftovers()`（纯函数，单测覆盖）挑出**未钉住**且 `now - since >= 阈值` 的条目 → `killPidTree` + 汇总 notice。面板每行可 📌 **钉住**（`set_bg_keep`）：钉住的永不参与自动清理（现场：调试时故意留着的 dev server 不该被扫掉）。手动「立即清理」在阈值为关时用 30 分钟兼底，消息可带 `minutes` 覆盖（>0 生效）。插件注册的常驻任务（`registerBackgroundTask`）**不参与**自动清理——它们在宿主进程内，由插件的 `stop` 回调负责。回归：`tests/unit/bg-servers.test.ts` / `tests/bg-cleanup-test.mjs`。
 

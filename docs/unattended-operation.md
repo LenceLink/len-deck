@@ -124,7 +124,7 @@ backgroundExecutors.register({
 | 场景                | 行为                                                                                                                  | 事实源                                              |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
 | `ask_user_question` | 按 `questionTimeoutSeconds`（默认 240s，设置面板可调）超时，返回 `{status:"timed_out"}`                               | `server/pending-question.ts` · `askUser()`          |
-| 工具审批            | `unattendedApprovalTimeoutMs()` 返回超时（默认 120s，`PI_WEB_UNATTENDED_APPROVAL_TIMEOUT` 可覆盖，上限 1h）→ **拒绝** | `server/tool-approval.ts` · `requestToolApproval()` |
+| 工具审批            | `unattendedApprovalTimeoutMs()` 返回超时（默认 120s，`PI_WEB_UNATTENDED_APPROVAL_TIMEOUT` 可覆盖，上限 1h）→ **拒绝** | `server/tool-approval.ts` · `askApproval()`（pi，`agent-service.ts:8299`）/ `requestApproval()`（universal，`universal-session.ts:3544`） |
 
 两条硬约定：
 

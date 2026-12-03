@@ -243,7 +243,7 @@ Agent 可以给网页注入脚本：`browser_script` 工具（`server/browser-sc
 
 **一个引擎挂了不等于翻译挂了**：`translateTexts` 先走设置里的引擎，整批失败就换另一个再试一次（`engineOrder`，次数固定为 1），返回的 `model` 是**实际生效**的引擎标签；两个都失败才整批抛错。这条回退就是「厂商下线端点 / 单边网络不通」时的兜底，不再需要等发版。
 
-**一条窄桥，不给网页任何多余能力**：`browser/preload.cts` 的 `__piTranslate` 只有两个只读口子——`translate(texts, target?)` 送文本拿译文字符串，`config()` 拿 `{ target, autoPrompt }`；引擎、JWT 与厂商地址全在主进程。`browser/runtime/translate-engines.ts` 里是纯函数部分——`parseTranslateBridgeRequest`（1–120 段、单段 ≤12000 字、总量 ≤24000 字，`target` 只收白名单值，`auto` 落到设置值）、`tencentBody`/`googleEndpoint`（语言映射）、`parseTencentResponse`/`parseGoogleResponse`（认不出就抛错，调用方保留原文，绝不写半截译文）。`browser-host.ts` 的 `pi-browser:translate` 与 `pi-browser:translate-config` 都复用 `autofillOrigin` 那套校验：只认 browser session 里的 http(s) frame。
+**一条窄桥，不给网页任何多余能力**：`browser/preload.cts` 的 `__piTranslate` 只有两个只读口子——`translate(texts, target?)` 送文本拿译文字符串，`config()` 拿 `{ target, autoPrompt }`；引擎、JWT 与厂商地址全在主进程。`browser/runtime/translate-engines.ts` 里是纯函数部分——`parseTranslateBridgeRequest`（1–120 段、单段 ≤12000 字、总量 ≤24000 字，`target` 只收白名单值，`auto` 落到设置值）、`tencentBody`/`googleEndpoint`（语言映射）、`parseTencentResponse`/`parseGoogleResponse`（认不出就抛错，调用方保留原文，绝不写半截译文）。`browser-host.ts` 的 `pi-browser:translate` 与 `pi-browser:translate-config` 都复用 `webFrameOrigin`（`desktop/browser-host.ts:537`）那套校验：只认 browser session 里的 http(s) frame。
 
 **页面侧脚本单源**：`browser/renderer/translate.js`（由 `browser/runtime/translate.ts` 读取注入、`scripts/build-browser.mjs` 复制进 dist），只在 http(s) 网站注入——内部页、新标签页、`file://` 全部跳过（`file://` 注入脚本正是之前 PDF 滚动卡的根因）。DOM 文本节点按块级元素聚合，跳过 `script/style/code/pre/textarea` 与 `.notranslate/[translate=no]`，原文存 `WeakMap`，点「显示原文」瞬时还原不重新请求。注入靠 `window.__PI_TRANSLATE__` 占位幂等。
 

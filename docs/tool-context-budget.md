@@ -33,7 +33,7 @@ SDK 没有自动压缩指令及权限前别名解析的公开接口，分别用 
 
 ### 模型自主压缩：正文由模型给，宿主不另发摘要请求
 
-`compact_context` 的 `summary` 是必填项，模型必须在本轮回复里自己写出压缩后的上下文正文（≥300 字符、≥2 个 `## ` 分节，不合格直接返回错误要求重写）。turn 结束后 `executePendingCompaction` 把正文交给 `installCompactionInstructions` 的 patch，`_runDefaultCompaction` 直接返回 `{summary, firstKeptEntryId, tokensBefore, details}` 而**不调用任何模型**：边界与大小来自 SDK 自己的 `prepareCompaction`（`preparation.firstKeptEntryId` / `tokensBefore` / `fileOps`），后续 `appendCompaction`、事件与投影刷新仍是 SDK 原流程。因此这条路径不产生额外请求、不消耗摘要输入 token，也不受压缩请求 `cacheRetention: "none"` 影响。
+`compact_context` 的 `summary` 是必填项，模型必须在本轮回复里自己写出压缩后的上下文正文（≥300 字符、≥2 个 `## ` 分节，不合格直接返回错误要求重写）。turn 结束后正文经 `takeProvidedSummary`（`server/agent-service.ts:5541`）交给 `installCompactionInstructions`（`server/compaction-instructions.ts:89`）装上的 patch，`_runDefaultCompaction` 直接返回 `{summary, firstKeptEntryId, tokensBefore, details}` 而**不调用任何模型**：边界与大小来自 SDK 自己的 `prepareCompaction`（`preparation.firstKeptEntryId` / `tokensBefore` / `fileOps`），后续 `appendCompaction`、事件与投影刷新仍是 SDK 原流程。因此这条路径不产生额外请求、不消耗摘要输入 token，也不受压缩请求 `cacheRetention: "none"` 影响。
 
 正文只读取一次（`AgentService.providedCompactionSummaries` 是会话对象的 WeakMap，`finally` 清空）：模型没给正文时仍回落 SDK 摘要请求。`details` 与 `<read-files>` / `<modified-files>` 尾注由 `compactionFileDetails` / `formatFileDetails` 复刻（SDK 未导出 `computeFileLists` / `formatFileOperations`），SDK 升级时需与 `core/compaction/utils.ts` 对齐。与独立摘要相比质量风险集中在模型当前上下文压力，故保留长度与分节门禁。
 
@@ -255,7 +255,7 @@ SDK 没有自动压缩指令及权限前别名解析的公开接口，分别用 
 3. **tools 数组只追加**。加载只产生 `toolsAdded` 增量（SDK 的 `getToolStateChanges`），
    不会出现 `toolsRemoved`/redefinition；支持中途工具变更的供应商（Anthropic
    `defer_loading`、OpenAI `additional_tools` / `tool_search`）会把新增工具**锚在初始声明
-   上**流式注入（`resolveTranscriptTools` 的 `anchorsAdditions`），其余供应商把当前列表
+   上**流式注入（`resolveTranscriptTools` 的 `"additions"` 模式：新增工具错在各自 system 消息的 `toolsAdded` 上），其余供应商把当前列表
    原样下发，也是「旧前缀 + 新尾巴」。
 4. **顺序稳定**。目录与基线名单都按注册表顺序生成，同一设置下重复渲染结果一致。
 

@@ -149,7 +149,6 @@ server/
 ├── themes.ts               # 主题管理（listThemes/resolveThemeFile）
 ├── tabs.ts                 # 实例能力页签选择（Chat / Terminal / Git / Search / …）
 ├── plugins.ts              # 可选界面组件插件（扫描 <dataDir>/plugins/<id>/ 代码；状态在 <dataDir>/plugin-data/<id>/；renderer 插件字段 view:false + renderers）
-├── plugin-api-catalog.ts   # 机器可读的注册面目录（slot 的 key/kind/occupants/example）
 ├── plugin-catalog.ts       # 插件市场列表（builtin plugins/catalog.json + 用户自定义 <dataDir>/plugin-catalog.json）+ 目录同步纯函数（normalizeSyncPayload/writeCustomCatalog，issue #148）
 ├── plugin-catalog-sync.ts  # 市场目录同步编排（拉取/校验/原子写/可选安装/重载+重推，issue #148）
 ├── plugin-conversation-view.ts # ★ 插件会话快照选会话策略（#542：按 clientId 取本标签页正看的对话 / 缺省跳过子代理回落 + 模型变更去重键，纯函数）

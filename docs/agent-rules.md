@@ -17,7 +17,7 @@
 ## 一、通信协议与数据安全
 
 - **`details` 字段硬限制 ≤64KB**：下发与持久化会超限整包丢弃。新工具严禁塞入大块原始数据（参照 `present-files-tool.ts` 做摘录预算）；前端渲染必须支持无 details 降级（`present-items.ts`）。
-- **服务端 URL 必须包裹 `appUrl()`**：包括 `/ws`、`/api/*`、`/plugins/*`、`/themes/*`，杜绝反向代理子路径部署时 404。
+- **请求服务端 URL 必须包裹 `appUrl()`**（单源 `web/src/base-url.ts`）：包括 `/ws`、`/api/*`、`/plugins/*`、`/themes/*`，杜绝反向代理子路径部署时 404。
 - **Token Cookie 校验前必须解码**：`pi_web_token` 经 `encodeURIComponent` 存储，服务端读取必须先 `decodeCookieToken` 再校验（`server/auth-cookie.ts`）。
 - **未登录页口令表单必须原生 POST**（`POST /__pi/auth`，`server/auth-login.ts`）：账号域 `autocomplete="username"` + 密码域 `autocomplete="current-password"` + 真实表单提交（禁 JS `preventDefault()` 拼 `?token=` 跳转），否则浏览器密码管理器不会询问保存密码；回跳地址一律过 `sanitizeNextPath`（禁开放重定向、剔 `token`）（守卫：`tests/unit/auth-login.test.ts` · `tests/unit/unauthorized-page.test.ts`）。
 - **工作区严禁使用家目录根**：禁止设置 `$HOME` 为工作区根，防止递归扫描坏挂载造成事件循环卡死。
