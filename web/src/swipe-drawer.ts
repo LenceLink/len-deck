@@ -1,6 +1,6 @@
 export const SWIPE_EDGE_ZONE_PX = 140;
 export const SWIPE_AXIS_LOCK_PX = 12;
-export const SWIPE_AXIS_RATIO = 1.2;
+export const SWIPE_AXIS_RATIO = 1.5;
 export const SWIPE_COMMIT_RATIO = 0.4;
 export const SWIPE_FLICK_PX = 48;
 export const SWIPE_FLICK_MS = 320;

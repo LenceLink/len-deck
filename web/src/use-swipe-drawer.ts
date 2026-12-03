@@ -116,8 +116,14 @@ export function useSwipeDrawer(options: SwipeDrawerOptions): void {
 					side = null;
 					return;
 				}
+				const startedOpen = open === active;
+				// 抽屉关闭时仅正向拉出才接管横向拖拽，反方向斜滑直接放行，避免锁死垂直滚动
+				if (!startedOpen && swipePull(active, dx) <= 0) {
+					side = null;
+					return;
+				}
 				locked = "horizontal";
-				wasOpen = open === active;
+				wasOpen = startedOpen;
 				width = drawerWidth(window.innerWidth);
 				hidden = width * DRAWER_HIDDEN_RATIO;
 				const box = root.querySelector<HTMLElement>(
