@@ -1104,9 +1104,11 @@ export const ChatInput = memo(function ChatInput({
 					? t("goalBarPlaceholder")
 					: effectivePlanMode
 						? t("placeholderPlanMode")
-						: isModEnter
-							? t("placeholderIdleMod", { name: idleProjectName })
-							: t("placeholderIdle", { name: idleProjectName })
+						: IS_TOUCH
+							? t("placeholderIdleMobile", { name: idleProjectName })
+							: isModEnter
+								? t("placeholderIdleMod", { name: idleProjectName })
+								: t("placeholderIdle", { name: idleProjectName })
 			: t("placeholderConnecting");
 
 	const composerRef = useRef<HTMLDivElement>(null);

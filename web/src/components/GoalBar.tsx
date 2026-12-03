@@ -389,7 +389,9 @@ export const GoalBar = memo(function GoalBar({
 	}
 
 	if (collapsed) {
-		return null;
+		const pillBar = renderMergedToolbar(goalZone(["host:goal-pill"]), goalHostNodes, onUiAction);
+		if (!pillBar) return null;
+		return <div className="goalbar-collapsed">{pillBar}</div>;
 	}
 
 	return (

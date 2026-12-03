@@ -276,6 +276,7 @@
 	"placeholderStreaming": "智能体正在工作中…回车插队发送，或点「排队」等回答结束后发送",
 	"placeholderStreamingQueued": "智能体正在工作中…回车或点「排队」，回答完全结束后发送（本引擎不支持插队）",
 	"placeholderIdle": "{name} > 输入需求，Enter 发送，/ 看命令",
+	"placeholderIdleMobile": "{name} > 输入需求",
 	"placeholderIdleMod": "{name} > 输入需求，Ctrl+Enter 发送，/ 看命令",
 	"placeholderConnecting": "正在连接服务器…",
 	"stopAgent": "停止智能体",

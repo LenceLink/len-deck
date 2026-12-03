@@ -276,6 +276,7 @@
 	"placeholderStreaming": "The agent is working… press Enter to steer, or click Queue to send after the reply finishes",
 	"placeholderStreamingQueued": "The agent is working… press Enter or click Queue — delivered after the reply finishes (this engine cannot steer)",
 	"placeholderIdle": "{name} > ask anything — Enter to send, / for commands",
+	"placeholderIdleMobile": "{name} > ask anything",
 	"placeholderIdleMod": "{name} > ask anything — Ctrl+Enter to send, / for commands",
 	"placeholderConnecting": "Connecting to server…",
 	"stopAgent": "Stop agent",
