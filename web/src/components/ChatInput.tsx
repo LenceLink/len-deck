@@ -1098,12 +1098,12 @@ export const ChatInput = memo(function ChatInput({
 		: connected
 			? streaming
 				? isDsh
-					? t("placeholderStreamingQueued")
-					: t("placeholderStreaming")
+					? t(IS_TOUCH ? "placeholderStreamingQueuedMobile" : "placeholderStreamingQueued")
+					: t(IS_TOUCH ? "placeholderStreamingMobile" : "placeholderStreaming")
 				: goalMode
 					? t("goalBarPlaceholder")
 					: effectivePlanMode
-						? t("placeholderPlanMode")
+						? t(IS_TOUCH ? "placeholderPlanModeMobile" : "placeholderPlanMode")
 						: IS_TOUCH
 							? t("placeholderIdleMobile", { name: idleProjectName })
 							: isModEnter
