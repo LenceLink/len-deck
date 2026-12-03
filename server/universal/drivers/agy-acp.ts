@@ -30,6 +30,7 @@ import type {
 } from "../../protocol.js";
 import { quickAskAttachmentText } from "../../quick-ask-context.js";
 import { BaseAgentDriver, type AgentCapabilities, type AgentEventSink, type AgentTurnMeta } from "../driver-base.js";
+import { collectEnabledMcpServers, toAcpMcpServers } from "../engine-mcp.js";
 import {
 	isAgyReviewAutoApproveEnabled,
 	maybeCleanupAfterAgyTurn,
@@ -451,6 +452,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	executablePath?: string;
 	extraArgs: string[];
 	quickAskDir?: string;
+	private agentDir?: string;
+	private dataDir?: string;
 	currentModel = "default";
 	currentThinkingLevel = "off";
 	activeSessionId: string | null = null;
@@ -498,7 +501,21 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		this.executablePath = options.executablePath;
 		this.extraArgs = options.extraArgs ?? [];
 		this.quickAskDir = options.quickAskDir;
+		this.agentDir = options.agentDir;
+		this.dataDir = options.dataDir;
 		this.unregisterProxyDriver = registerBillionContextDriver(this);
+	}
+
+	/** 构造 ACP session 所需的 MCP 服务列表；随手问极简模式保持零注入。 */
+	private getMcpServers(cwd: string = this.cwd) {
+		if (this.quickAskDir || this.extraArgs.includes("quick-ask")) return [];
+		return toAcpMcpServers(
+			collectEnabledMcpServers({
+				cwd,
+				agentDir: this.agentDir,
+				dataDir: this.dataDir,
+			}),
+		);
 	}
 
 	hasActiveTurn(): boolean {
@@ -860,7 +877,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 					await this.sendRpc(proc, "session/resume", {
 						sessionId,
 						cwd: this.cwd,
-						mcpServers: [],
+						mcpServers: this.getMcpServers(),
 					});
 					this.loadedSessions.set(sessionId, { cwd: this.cwd, modelId: "", effort: "" });
 				} catch (resumeErr) {
@@ -897,7 +914,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				await this.sendRpc(proc, "session/load", {
 					sessionId,
 					cwd: this.cwd,
-					mcpServers: [],
+					mcpServers: this.getMcpServers(),
 				});
 			} finally {
 				this.suppressReplaySessionIds.delete(sessionId);
@@ -954,7 +971,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 					await this.sendRpc(proc, "session/resume", {
 						sessionId,
 						cwd: this.cwd,
-						mcpServers: [],
+						mcpServers: this.getMcpServers(),
 					});
 					this.loadedSessions.set(sessionId, { cwd: this.cwd, modelId: "", effort: "" });
 				} catch (resumeErr) {
@@ -1910,7 +1927,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 
 		if (!sid || !entry || entry.cwd !== this.cwd) {
 			if (sid) {
-				const resumePayload = { sessionId: sid, cwd: this.cwd, mcpServers: [] };
+				const resumePayload = { sessionId: sid, cwd: this.cwd, mcpServers: this.getMcpServers() };
 				try {
 					await this.sendRpc(activeProc, "session/resume", resumePayload);
 				} catch (firstErr) {
@@ -1928,7 +1945,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			} else {
 				const created = await this.sendRpc<{ sessionId?: string }>(activeProc, "session/new", {
 					cwd: this.cwd,
-					mcpServers: [],
+					mcpServers: this.getMcpServers(),
 				});
 				sid = created?.sessionId ?? null;
 				if (!sid) {

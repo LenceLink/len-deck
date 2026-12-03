@@ -1077,7 +1077,7 @@ function ensureEngine(engine: EngineId): EngineService {
 				agentDir: getAgentDir(),
 				stateStore: sharedStateStore,
 				engine: "agy-acp",
-				driverFactory: (cwd) => new AgyAcpDriver(cwd),
+				driverFactory: (cwd) => new AgyAcpDriver(cwd, { agentDir: getAgentDir(), dataDir: DATA_DIR }),
 			});
 			for (let i = 0; i < sharedSocketCount; i++) agyAcpServiceInstance.noteSocketOpen();
 			if (sharedQuiesced) agyAcpServiceInstance.quiesce();
@@ -1093,7 +1093,7 @@ function ensureEngine(engine: EngineId): EngineService {
 				agentDir: getAgentDir(),
 				stateStore: sharedStateStore,
 				engine: "codebuddy-acp",
-				driverFactory: (cwd) => new CodebuddyAcpDriver(cwd),
+				driverFactory: (cwd) => new CodebuddyAcpDriver(cwd, { agentDir: getAgentDir(), dataDir: DATA_DIR }),
 			});
 			for (let i = 0; i < sharedSocketCount; i++) codebuddyAcpServiceInstance.noteSocketOpen();
 			if (sharedQuiesced) codebuddyAcpServiceInstance.quiesce();

@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import { resolveEngineCliLaunch } from "../../engine-cli.js";
 import type { PromptAttachment, QuestionAnswer, UiQuestion, UiQuestionOption } from "../../protocol.js";
 import { BaseAgentDriver, type AgentCapabilities, type AgentEventSink, type AgentTurnMeta } from "../driver-base.js";
+import { collectEnabledMcpServers, toAcpMcpServers } from "../engine-mcp.js";
 import { decodeInlineImage, describeCliAttachment } from "../universal-attachments.js";
 import { probeEngineCliVersion } from "../../engine-cli.js";
 
@@ -216,6 +217,8 @@ interface AcpActiveTurn {
 interface CodebuddyAcpDriverOptions {
 	executablePath?: string;
 	extraArgs?: ReadonlyArray<string>;
+	agentDir?: string;
+	dataDir?: string;
 }
 
 /**
@@ -340,6 +343,8 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 
 	private executablePath?: string;
 	private extraArgs: ReadonlyArray<string>;
+	private agentDir?: string;
+	private dataDir?: string;
 	private historyBaseDir = join(homedir(), ".codebuddy", "projects");
 	private currentModel = "default";
 	private currentThinkingLevel = "off";
@@ -378,6 +383,19 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		super(cwd);
 		this.executablePath = options.executablePath;
 		this.extraArgs = options.extraArgs ?? [];
+		this.agentDir = options.agentDir;
+		this.dataDir = options.dataDir;
+	}
+
+	/** 构造 ACP session 所需的 MCP 服务列表（对齐 claude/codex/opencode）。 */
+	private getMcpServers(cwd: string = this.cwd) {
+		return toAcpMcpServers(
+			collectEnabledMcpServers({
+				cwd,
+				agentDir: this.agentDir,
+				dataDir: this.dataDir,
+			}),
+		);
 	}
 
 	override setCwd(cwd: string): void {
@@ -1394,7 +1412,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 
 		if (!sid || !entry || entry.cwd !== this.cwd) {
 			if (sid) {
-				const resumePayload = { sessionId: sid, cwd: this.cwd, mcpServers: [] };
+				const resumePayload = { sessionId: sid, cwd: this.cwd, mcpServers: this.getMcpServers() };
 				try {
 					await this.sendRpc(activeProc, "session/resume", resumePayload);
 				} catch (firstErr) {
@@ -1414,7 +1432,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 					models?: {
 						availableModels?: Array<{ modelId?: string; name?: string; _meta?: { credits?: string } }>;
 					};
-				}>(activeProc, "session/new", { cwd: this.cwd, mcpServers: [] });
+				}>(activeProc, "session/new", { cwd: this.cwd, mcpServers: this.getMcpServers() });
 				sid = created?.sessionId ?? null;
 				if (!sid) throw new Error("ACP session/new 未返回 sessionId");
 				// 顺带缓存模型目录，listModels 无需再创建会话
@@ -1936,7 +1954,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 					await this.sendRpc(proc, "session/resume", {
 						sessionId,
 						cwd: this.cwd,
-						mcpServers: [],
+						mcpServers: this.getMcpServers(),
 					});
 					this.loadedSessions.set(sessionId, { cwd: this.cwd, modelId: "", effort: "", mode: "" });
 					this.processHasSession = true;
@@ -1990,7 +2008,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 					await this.sendRpc(proc, "session/resume", {
 						sessionId,
 						cwd: this.cwd,
-						mcpServers: [],
+						mcpServers: this.getMcpServers(),
 					});
 					this.loadedSessions.set(sessionId, { cwd: this.cwd, modelId: "", effort: "", mode: "" });
 					this.processHasSession = true;
