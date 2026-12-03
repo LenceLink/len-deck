@@ -51,6 +51,14 @@ import { unattendedApprovalTimeoutMs } from "../tool-approval.js";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { BgTaskCoordinator } from "../domains/bg-tasks.js";
 import {
+	applyTokenBillingDelta,
+	computeNormalizedContextUsage,
+	matchesTurnReceipt,
+	normalizeTurnUsage,
+	reconcileHangingToolCallsOnTurnEnd,
+	upsertStreamingToolCall,
+} from "../domains/turn-normalizer.js";
+import {
 	ModelAdminService,
 	resolveCatalogThinkingLevels,
 	clampThinkingLevelToAvailable,
@@ -2014,26 +2022,24 @@ export class UniversalSession implements DispatchSession {
 							timer.unref?.();
 						}
 					}
-					const toolBlock: UiContentBlock = {
-						type: "toolCall",
+					upsertStreamingToolCall(sm.content, {
 						id: callId,
 						name: toolName,
-						argumentsText: JSON.stringify(args, null, 2),
-					};
-					sm.content.push(toolBlock);
+						args,
+					});
 					if (isForeground()) this.flushSnapshot();
 					else this.notifyPeerViewers?.(turn.cwd, conv.id);
 				},
 				onToolArgsUpdate: (callId: string, args: Record<string, unknown>, toolName?: string) => {
 					const sm = turn.streamingMessage;
-					const matched = sm?.content.find((b) => b.type === "toolCall" && b.id === callId);
-					if (!matched || matched.type !== "toolCall") return;
-					if (Object.keys(args).length > 0) {
-						matched.argumentsText = JSON.stringify(args, null, 2);
-					}
-					if (toolName && toolName !== "tool" && (!matched.name || matched.name === "tool")) {
-						matched.name = toolName;
-					}
+					if (!sm) return;
+					const existed = sm.content.some((b) => b.type === "toolCall" && b.id === callId);
+					if (!existed) return;
+					upsertStreamingToolCall(sm.content, {
+						id: callId,
+						name: toolName,
+						args,
+					});
 					if (isForeground()) this.flushSnapshot();
 					else this.notifyPeerViewers?.(turn.cwd, conv.id);
 				},
@@ -2867,6 +2873,10 @@ export class UniversalSession implements DispatchSession {
 					}
 				}
 			}
+			reconcileHangingToolCallsOnTurnEnd(streamMsg, turn.pendingToolResults, {
+				aborted: opts?.aborted,
+				errorMessage: opts?.errorMessage,
+			});
 			conv.messages.push(streamMsg);
 			turn.streamingMessage = null;
 			if (isFg) this.streamingMessage = null;
@@ -2887,30 +2897,24 @@ export class UniversalSession implements DispatchSession {
 		}
 
 		if (meta?.usage) {
-			const u = meta.usage;
-			conv.stats.tokens.input += u.inputTokens ?? 0;
-			conv.stats.tokens.output += u.outputTokens ?? 0;
-			conv.stats.tokens.cacheRead += u.cacheReadTokens ?? 0;
-			conv.stats.tokens.cacheWrite += u.cacheWriteTokens ?? 0;
-			conv.stats.tokens.total =
-				conv.stats.tokens.input +
-				conv.stats.tokens.output +
-				conv.stats.tokens.cacheRead +
-				conv.stats.tokens.cacheWrite;
-
-			const turnCost = meta.costUSD ?? u.costUSD ?? 0;
-			conv.stats.cost += turnCost;
-
-			const win = turnWin;
-			const promptTokens = (u.inputTokens ?? 0) + (u.cacheReadTokens ?? 0) + (u.cacheWriteTokens ?? 0);
-			const turnOutput = u.outputTokens ?? 0;
-			const totalCtx = meta.contextTokens ?? u.contextTokens ?? (promptTokens > 0 ? promptTokens + turnOutput : null);
-
-			conv.stats.contextUsage = {
-				tokens: totalCtx,
-				contextWindow: win,
-				percent: totalCtx !== null && win > 0 ? Math.min(100, Math.round((totalCtx / win) * 100)) : null,
-			};
+			const nu = normalizeTurnUsage({
+				...meta.usage,
+				contextTokens: meta.contextTokens ?? meta.usage.contextTokens,
+				costUSD: meta.costUSD ?? meta.usage.costUSD,
+			});
+			if (nu) {
+				conv.stats.tokens.input += nu.input;
+				conv.stats.tokens.output += nu.output;
+				conv.stats.tokens.cacheRead += nu.cachedRead;
+				conv.stats.tokens.cacheWrite += nu.cacheWrite;
+				conv.stats.tokens.total =
+					conv.stats.tokens.input +
+					conv.stats.tokens.output +
+					conv.stats.tokens.cacheRead +
+					conv.stats.tokens.cacheWrite;
+				conv.stats.cost += nu.costUSD ?? 0;
+				conv.stats.contextUsage = computeNormalizedContextUsage(nu.contextUsed, turnWin);
+			}
 		}
 
 		// 使用本轮锁定的 driverSessionId（或回调显式返回的 sessionId），禁止读取可能已被 switchConversation 切换掉的全局 activeSessionId
@@ -2939,23 +2943,7 @@ export class UniversalSession implements DispatchSession {
 			billed: { input: number; output: number; cacheRead: number; cacheWrite: number },
 			next: { input: number; output: number; cacheRead: number; cacheWrite: number },
 		) => {
-			const dIn = Math.max(0, next.input - billed.input);
-			const dOut = Math.max(0, next.output - billed.output);
-			const dCr = Math.max(0, next.cacheRead - billed.cacheRead);
-			const dCw = Math.max(0, next.cacheWrite - billed.cacheWrite);
-			if (dIn === 0 && dOut === 0 && dCr === 0 && dCw === 0) return;
-			const stats = conv.stats;
-			if (!stats) return;
-			stats.tokens.input += dIn;
-			stats.tokens.output += dOut;
-			stats.tokens.cacheRead += dCr;
-			stats.tokens.cacheWrite += dCw;
-			stats.tokens.total =
-				stats.tokens.input + stats.tokens.output + stats.tokens.cacheRead + stats.tokens.cacheWrite;
-			billed.input += dIn;
-			billed.output += dOut;
-			billed.cacheRead += dCr;
-			billed.cacheWrite += dCw;
+			applyTokenBillingDelta(conv.stats?.tokens, billed, next);
 		};
 		if ((convEngine === "agy" || convEngine === "agy-acp" || convEngine === "agy-quick") && streamMsg) {
 			// 汇总步骤明细中由 bili 代理内部循环产生的额外 token（agy 的 meta.usage 不含被覆盖的中间轮次）
@@ -2997,6 +2985,7 @@ export class UniversalSession implements DispatchSession {
 							if (this.disposed || this.isConvStreaming(conv.id)) return;
 							await prefetchBiliCacheSamples(sid, true);
 							if (this.disposed || this.isConvStreaming(conv.id)) return;
+							if (!matchesTurnReceipt({ sessionId: sid }, { sessionId: conv.driverSessionId })) return;
 							const targetIdx = conv.messages.findIndex((m) => m.id === finalizedMsgId);
 							if (targetIdx < 0) return;
 							// 若等待期间用户已发送新一轮消息，transcript 尾部已切到新轮次，跳过回写防止串台
@@ -3085,6 +3074,7 @@ export class UniversalSession implements DispatchSession {
 							if (this.disposed || this.isConvStreaming(conv.id)) return;
 							await prefetchBiliCacheSamples(sid, true);
 							if (this.disposed || this.isConvStreaming(conv.id)) return;
+							if (!matchesTurnReceipt({ sessionId: sid }, { sessionId: conv.driverSessionId })) return;
 							const targetIdx = conv.messages.findIndex((m) => m.id === finalizedMsgId);
 							if (targetIdx < 0) return;
 							// 用下一条 user 消息时间戳作为本轮样本上界，防止把后续轮次并入本轮；

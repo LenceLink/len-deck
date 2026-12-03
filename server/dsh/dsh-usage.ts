@@ -1,3 +1,9 @@
+import {
+	computeNormalizedContextUsage,
+	normalizeTurnUsage,
+	type RawUsageInput,
+} from "../domains/turn-normalizer.js";
+
 export interface DshTokens {
 	input: number;
 	output: number;
@@ -11,23 +17,15 @@ export interface DshContextUsage {
 	percent: number | null;
 }
 
-function count(v: unknown): number {
-	return typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.round(v) : 0;
-}
-
 export function normalizeDshUsage(usage: unknown): DshTokens | null {
 	if (!usage || typeof usage !== "object" || Array.isArray(usage)) return null;
-	const u = usage as {
-		inputTokens?: unknown;
-		outputTokens?: unknown;
-		cacheReadTokens?: unknown;
-		cacheWriteTokens?: unknown;
-	};
+	const nu = normalizeTurnUsage(usage as RawUsageInput);
+	if (!nu) return null;
 	return {
-		input: count(u.inputTokens),
-		output: count(u.outputTokens),
-		cacheRead: count(u.cacheReadTokens),
-		cacheWrite: count(u.cacheWriteTokens),
+		input: nu.input,
+		output: nu.output,
+		cacheRead: nu.cachedRead,
+		cacheWrite: nu.cacheWrite,
 	};
 }
 
@@ -36,10 +34,8 @@ export function dshPromptTokens(tokens: DshTokens): number {
 }
 
 export function dshContextUsage(tokens: DshTokens | null, contextWindow: number): DshContextUsage {
-	if (!tokens) return { tokens: null, contextWindow, percent: null };
-	const used = dshPromptTokens(tokens) + tokens.output;
-	if (!(contextWindow > 0)) return { tokens: used, contextWindow, percent: null };
-	return { tokens: used, contextWindow, percent: Math.min(100, (used / contextWindow) * 100) };
+	const used = tokens ? dshPromptTokens(tokens) + tokens.output : null;
+	return computeNormalizedContextUsage(used, contextWindow, { roundPercent: false });
 }
 
 export function lastUsageFromEvents(
