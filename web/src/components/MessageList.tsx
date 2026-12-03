@@ -2177,7 +2177,11 @@ export function MessageList({
 		if (viewportRef.current.mode !== "SWITCHING" || (messages.length === 0 && !state.sessionFile)) return;
 		const jumpToMessage = Boolean(jumpTarget || urlJumpMessageId);
 		viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "SWITCH_SETTLED", jumpToMessage });
-		if (!jumpToMessage && stickRef.current && !escapedRef.current) pinToBottom();
+		if (!jumpToMessage && stickRef.current && !escapedRef.current) {
+			pinToBottom();
+			const rafId = requestAnimationFrame(() => pinToBottom());
+			return () => cancelAnimationFrame(rafId);
+		}
 	}, [convKey, messages.length, state.sessionFile, jumpTarget, urlJumpMessageId, pinToBottom]);
 
 	const hideQuestionNav = useHideQuestionNav();

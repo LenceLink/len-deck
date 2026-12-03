@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from "react";
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	type Dispatch,
+	type RefObject,
+	type SetStateAction,
+} from "react";
 import { applyPlan, planWindow, type WinRect } from "../lazy-window";
 
 const LAZY_MOUNT_MARGIN = 1200;
@@ -124,15 +132,32 @@ export function useLazyWindowSweep({
 			}
 			setHidden((prev) => applyPlan(prev, plan));
 		},
-		[scrollRef, elsRef, virtualOnRef, hiddenRef, alwaysRef, fpRef, stickRef, anchorLockRef, setHidden, recordMeasured, liveMessagesLength],
+		[
+			scrollRef,
+			elsRef,
+			virtualOnRef,
+			hiddenRef,
+			alwaysRef,
+			fpRef,
+			stickRef,
+			anchorLockRef,
+			setHidden,
+			recordMeasured,
+			liveMessagesLength,
+		],
 	);
 
 	useLayoutEffect(() => {
 		const anchor = sweepAnchorRef.current;
 		sweepAnchorRef.current = null;
-		if (!anchor) return;
 		const root = scrollRef.current;
-		if (!root || stickRef?.current || anchorLockRef?.current) return;
+		if (!root || anchorLockRef?.current) return;
+		// 贴底态下若 sweep 增删了上方挂载项，同帧同步贴底，避免等下一帧 MutationObserver 再拉回造成文字跳动
+		if (stickRef?.current) {
+			root.scrollTop = root.scrollHeight;
+			return;
+		}
+		if (!anchor) return;
 		const node = elsRef.current.get(anchor.id);
 		if (!node || !node.isConnected) return;
 		const drift = node.getBoundingClientRect().top - root.getBoundingClientRect().top - anchor.top;
