@@ -15,11 +15,12 @@ describe("scroll-viewport-controller (4.6)", () => {
 				for (const keepRecent of [undefined, 5, 15, 65, 100, 999]) {
 					const cfg = deriveMessageWindowConfig({ keepRecent, flowStream, isMobile });
 					expect(cfg.virtualMin).toBeGreaterThan(cfg.initialWindow);
-					expect(cfg.preloadStep).toBeGreaterThanOrEqual(30);
-					expect(cfg.preloadStep).toBeLessThanOrEqual(80);
+					expect(cfg.preloadStep).toBe(100);
 				}
 			}
 		}
+		expect(deriveMessageWindowConfig({ isMobile: true }).initialWindow).toBe(100);
+		expect(deriveMessageWindowConfig({ isMobile: false }).initialWindow).toBe(100);
 	});
 
 	it("SWITCHING 切会话期间静默冻结 sweep、预加载与自动粘底", () => {

@@ -45,7 +45,7 @@ const KEEP_RECENT_DEFAULT = 15;
 const KEEP_RECENT_MIN = 5;
 const KEEP_RECENT_MAX = 100;
 const VIRTUAL_MIN_DESKTOP = 120;
-const VIRTUAL_MIN_MOBILE = 100;
+const VIRTUAL_MIN_MOBILE = 120;
 
 /**
  * 窗口阈值单一衍生配置函数：
@@ -61,10 +61,10 @@ export function deriveMessageWindowConfig(opts: {
 		KEEP_RECENT_MAX,
 		Math.max(KEEP_RECENT_MIN, Number.isFinite(rawKeep) && rawKeep > 0 ? Math.floor(rawKeep) : KEEP_RECENT_DEFAULT),
 	);
-	const initialWindow = opts.flowStream ? Math.max(240, keepRecentCount * 2) : Math.max(80, keepRecentCount * 2);
+	const initialWindow = opts.flowStream ? Math.max(240, keepRecentCount * 2) : Math.max(100, keepRecentCount * 2);
 	const baseVirtualMin = opts.isMobile ? VIRTUAL_MIN_MOBILE : VIRTUAL_MIN_DESKTOP;
 	const virtualMin = Math.max(baseVirtualMin, initialWindow + 20);
-	const preloadStep = Math.max(30, Math.min(80, Math.floor(initialWindow / 2)));
+	const preloadStep = 100;
 	return {
 		keepRecentCount,
 		initialWindow,
