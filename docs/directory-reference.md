@@ -188,6 +188,23 @@ server/
 ├── launch-origin.ts        # ★ 启动来源探测：本实例是否被 launchd/systemd/Windows watchdog 托管（更新面板「重启服务」的前置条件）
 ├── terminals.ts            # TerminalManager（PTY 管理 + 增量输出/按键工具）
 ├── marker-service.ts       # 标记服务（内置版 pi-marker-tools）
+├── domains/                # 跨引擎共用领域模块（4.3–4.5 重构从 agent-service / universal/ 下沉；pi、universal、dsh 三套引擎共用，别再往这里塞只服务单引擎的逻辑）
+│   ├── approval-coordinator.ts # 工具审批协调：evaluateToolApprovalGate 门禁判定 + ApprovalCoordinator 管理待决条目/超时/处置
+│   ├── attachments.ts      # 附件实体化、UI 卡片构建与 `@` 引用/技能扫描（原 universal/universal-attachments.ts）
+│   ├── bg-tasks.ts         # 后台任务与服务共享协调器：BgServerTracker 生命周期 + 端口级启停清理 + job:*/插件后台任务动作分发
+│   ├── bili-samples.ts     # bili 缓存样本账本读取（BiliCacheSample / prefetchBiliCacheSamples），供会话缓存统计
+│   ├── billion-context-proxy.ts # 外部独立 bili 代理：探活复用（默认端口 18787/18788/8787）+ 驱动登记 + agy/claude 代理环境拼装
+│   ├── command-routing.ts  # ★ 客户端命令二元归属表（4.3c 单源）：CLIENT_COMMAND_ROUTING 标记每条消息属 host 级还是 engine 级
+│   ├── dsh-runtime-paths.ts # DSH 运行时与预设目录的 node_modules 候选路径枚举（engine-probe / preset-clones 共用）
+│   ├── engine-idle-timeout.ts # 引擎闲置超时（默认 120 分钟，0=不超时）与常驻进程保留个数（LRU，0=不限）
+│   ├── project-registry.ts # 项目列表合并/移除去重/移除后 cwd 回落（PROJECT_LIST_LIMIT 30）
+│   ├── quick-ask.ts        # 随手问：会话查找（resolveQuickAskConversation）+ 无状态一次性提示执行
+│   ├── session-catalog.ts  # ★ 会话目录单源（4.3a）：PiSessionCatalog 磁盘索引/扫描/摘要生成/fork 父会话过滤
+│   ├── session-meta.ts     # 会话元数据辅助：草稿缓存、显示名、搜索结果归并与推送
+│   ├── terminal-host.ts    # 终端宿主协调：per-client TerminalManager 创建 + 终端快照下发
+│   ├── thinking-levels.ts  # 可用思考档位计算（模型元数据 + thinkingLevelMap，多引擎共享）
+│   ├── turn-normalizer.ts  # ★ 单轮/累计 usage 归一（NormalizedTurnUsage / normalizeTurnUsage），独立于具体驱动 SDK
+│   └── workspace-sandbox.ts # 工作区沙盒：创建/重置/持久化/提升/差异（宿主能力由 WorkspaceSandboxHost 注入）
 ├── dsh/                    # DSH 引擎（详见 docs/dsh-engine.md）：dsh-agent-service / dsh-client / dsh-serialize /
 │                           #   dsh-sessions / dsh-usage（底栏统计纯映射）/ preset-clones（file: 克隆）/ probe-*.mjs /
 │                           #   runtime/{launcher.mjs, goal-rpc.mjs（问卷 answerer + 技能钩子挂 agent scope）, custom-prompt.mjs, cordis.yml, override.patch.yml, runtime-root.mjs}
@@ -276,6 +293,7 @@ web/src/
 ├── scm-commit-history.ts / scm-history-filter.ts / scm-quote.ts / scm-sidebar.ts # SCM 面板辅助模块
 ├── scrollbar-gutter.ts # 滚动条槽位
 ├── shortcut-stack.ts   # 快捷键栈
+├── hooks/usePrependAnchor.ts # 上拉加载更早消息的锚定 Hook（按首条可见消息 ID 维持相对视口位置；决策器在 components/scroll-viewport-controller.ts）
 ├── stream-markdown.ts  # 流式 Markdown 渲染
 ├── swipe-drawer.ts / use-swipe-drawer.ts # 手机端抽屉横滑手势（纯判定 + DOM 粘合）
 ├── term-touch.ts       # 终端触屏支持
@@ -296,6 +314,8 @@ web/src/
 | `FilePreview.tsx`                                                                         | 文件预览弹窗：行号、点选/拖拽/Shift 选区、添加到对话；Markdown 预览可切换原文；可编辑保存                                                                                                                                                            |
 | `PluginFilePreview.tsx`                                                                   | 插件提供的文件预览器宿主                                                                                                                                                                                                                             |
 | `PresentedFiles.tsx`                                                                      | `present_files` 工具卡片正文：图片/视频/音频内联显示/播放，文本开头摘录 + 「预览」按钮；每行「预览/本地打开/在文件夹中显示/下载/复制路径」；`focus` 条目按偏好自动弹预览窗（三道闸）                                                                 |
+| `scroll-viewport-controller.ts`                                                           | MessageList 单一滚动/视口状态机（纯函数决策器，零 DOM/React 依赖）：SWITCHING / PINNED_BOTTOM / ANCHORED_PREPEND / FREE_SCROLL 四态互斥，`reduceScrollViewport` 消费 CONV_SWITCH / REACHED_BOTTOM / PREPEND_START 等事件                             |
+| `AppModals.tsx` / `app-modal-registry.ts`                                                 | 弹窗统一调度（4.7）：registry 声明每个弹窗的打开条件与挂载顺序，AppModals 遍历渲染，取代 App.tsx 里分散的条件 JSX                                                                                                                                    |
 | `ToolInfoDialog.tsx`                                                                      | 「工具详细信息」弹窗（工具卡右键）：展示工具**定义**（说明/参数 schema 表格+原始 JSON），点开现取不进快照；portal 到 body（消息流祖先有 overflow/transform）                                                                                         |
 | `ToolPromptEditor.tsx`                                                                    | 逐工具文案编辑器（设置→工具区「编辑文案」）：description/snippet/guidelines 三字段，留空=默认；保存走 `set_settings.toolPromptOverrides`                                                                                                             |
 | `ToolApprovalDialog.tsx`                                                                  | 审批弹窗（ask 规则命中时的人机协同拦截 + 改写执行）                                                                                                                                                                                                  |

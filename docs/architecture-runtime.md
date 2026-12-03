@@ -13,19 +13,19 @@
 - [Codex CLI 引擎](#codex-cli-引擎)
 - [Claude Code / Codex 原版接入约定](#claude-code--codex-原版接入约定)
 - [其他桥接](#其他桥接)
-  - [工具结束实时状态（`tool_status`）](#工具结束实时状态toolstatus)
+  - [工具结束实时状态（`tool_status`）](#工具结束实时状态tool_status)
   - [工具挂死看门狗](#工具挂死看门狗)
   - [审批队列与共享展示](#审批队列与共享展示)
   - [审批三档放行与自定义规则库](#审批三档放行与自定义规则库)
   - [待答问卷进快照（重连恢复对话框）](#待答问卷进快照重连恢复对话框)
   - [后台任务列表](#后台任务列表)
   - [只停止 bash 命令（对话继续）](#只停止-bash-命令对话继续)
-  - [edit 的 soft 参数（原 edit_soft 已合并进来）](#edit-的-soft-参数原-editsoft-已合并进来)
+  - [edit 的 soft 参数（原 edit_soft 已合并进来）](#edit-的-soft-参数原-edit_soft-已合并进来)
   - [read 覆盖：路径是目录时列出目录条目（`server/read-tool.ts`）](#read-覆盖路径是目录时列出目录条目serverread-toolts)
   - [覆盖与第三方扩展同名工具共存（`server/tool-overrides.ts`）](#覆盖与第三方扩展同名工具共存servertool-overridests)
   - [审查者模式：自动委派（`server/delegate-mode.ts`）](#审查者模式自动委派serverdelegate-modets)
   - [计划模式：只规划不实施（`server/plan-mode.ts`）](#计划模式只规划不实施serverplan-modets)
-  - [模型操作浏览器页面（`browser_page` 工具）](#模型操作浏览器页面browserpage-工具)
+  - [模型操作浏览器页面（`browser_page` 工具）](#模型操作浏览器页面browser_page-工具)
   - [扩展 UI 桥](#扩展-ui-桥)
   - [Durable 引擎的数据来源：只认 AgentEvent，不读 `pi.live` 槽位（`server/durable/durable-event-projector.ts`）](#durable-引擎的数据来源只认-agentevent不读-pilive-槽位serverdurabledurable-event-projectorts)
   - [Correlated host conversation creation](#correlated-host-conversation-creation)
@@ -156,6 +156,8 @@ events.jsonl    追加式生命周期流水（有字节上限，截断后只留�
 `UiState.pendingApprovals` 是当前连接持有的全部对话的权威待审批队列（含后台对话），按创建时间排序；完整快照与增量快照均携带，刷新或重连后可恢复。`pendingApproval` 保留单项兼容。即时 `tool_approval_pending` 按 ID 追加或更新，`tool_approval_resolved` 仅移除对应 ID，不能清空其他待办。答复仍通过服务端 `findPendingApproval` 按稳定 ID 定位原对话；允许同类/全部允许仍只作用于该对话。
 
 前端问卷和审批共用 `PendingQueue` 的列表、数量、等待时间、稳定选择、跳转和稍后处理逻辑，分别保留 `QuestionDialog` 与审批编辑面板。新请求和快照不能抢占已打开的请求；审批编辑器只随请求 ID 初始化，避免快照覆盖正在编辑的参数。稍后处理只暂缓展示，不产生审批答复；暂缓状态仅在本次页面生命周期保存。
+
+**跨引擎共享实现**（4.5b 下沉）：待决队列与超时协调在 `server/domains/approval-coordinator.ts`，门禁判定在 `evaluateToolApprovalGate({toolName, params, cwd, workspaceRoots, rules, policy, enabled})` —— 复用 `checkDangerousToolCall` 得 `danger`，再用 `approvalSuppressionReason` 算出 `suppressedBy`(`disabled`/`allow-all`/`category`)，`needsApproval = suppressedBy === null`。队列侧 `ApprovalCoordinator`（`enqueue` / `resolve` / `denyAll` / `getFirstForConv` / `getAllForConv` / `dispose`）统一收口无人连接自动拒绝、伪客户端无人值守超时、决断派发与多端快照恢复，各引擎只通过 `onRespond` 保留自己的阻塞与回传原语（不拉平协议差异）。已接入方：`server/universal/universal-session.ts:338`（`new ApprovalCoordinator<BaseAgentDriver | undefined>`，调用点 `:3579` 入队 / `:3598` 决断 / `:3603` 全部拒绝 / `:7875` dispose）。
 
 ### 审批三档放行与自定义规则库
 

@@ -174,6 +174,8 @@ server → client
 
 ## 8. 测试
 
+> `tests/scratch/` 已被 `.gitignore` 收录，不入库；下列各条 scratch 脚本是**本地自备的一次性联调脚本**，当前工作树中不存在，照做前需自己写。入库的回归覆盖只有 `tests/unit/preset-share.test.ts` 与 `tests/settings-test.mjs`。
+
 - `tests/unit/preset-share.test.ts` — 60 个纯函数/编排单测：slug/短哈希、白名单净化（47 字段 + 可选导入
   选择过滤）、解析与 errorKey、SSRF 收口、目录解析与缓存、env 读取、Issue 文本、port 编排
   （导出/导入/分享回落/目录）。

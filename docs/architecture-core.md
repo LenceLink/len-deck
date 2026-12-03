@@ -7,8 +7,8 @@
 ## 目录
 
 - [快照驱动](#快照驱动)
-  - [`message_delta` 实时增量通道](#messagedelta-实时增量通道)
-  - [`tool_delta` 同协议](#tooldelta-同协议)
+  - [`message_delta` 实时增量通道](#message_delta-实时增量通道)
+  - [`tool_delta` 同协议](#tool_delta-同协议)
   - [文件认领的运行生命周期](#文件认领的运行生命周期)
   - [协议版本协商](#协议版本协商)
   - [历史消息按需加载（服务端窗口化，`server/message-window.ts`）](#历史消息按需加载服务端窗口化servermessage-windowts)
@@ -85,6 +85,14 @@
 - 压缩恢复状态由宿主写入 `<sessionFile>.compaction-state.json`，完成事件仅经 SDK `appendCustomEntry` 写入转录，禁止直接改写运行中的 SDK 会话文件。所有恢复入口消费中断状态，无接收端时通知进入待发队列；旧转录损坏修复仍保留。
 - `terminal_output.reset` 表示历史替换；实时输出继续追加。回放前先 flush 合并中的实时输出；显示终端支持重置，SCM 解析器跳过历史替换帧。
 - 插件 HTTP 代理把下游提前关闭传递到上游；上游截断终止下游，完整响应正常完成。
+
+### 客户端命令与前端状态的归属声明（host / engine / conversation）
+
+四次重构把「一条消息归谁管」变成两张编译期覆盖表，新增字段/命令漏声明会直接编译失败：
+
+- **后端命令归属**（`server/domains/command-routing.ts`）：`CLIENT_COMMAND_ROUTING: Record<ClientMessage["type"], "host" | "engine">` 逐条标记（现有 200+ 条，守卫断言 `> 200`）。`host` = 与会话目录、项目管理、文件/沙盒/Worktree/SCM、终端、后台任务/定时任务、审批规则、插件、MCP/Skills、模型配置/Provider、画布、远程 SSH 相关；`engine` = `prompt` / `abort` / `steer` / 模型与思考强度切换 / 权限模式 / 原生会话与对话状态操控。新增任何 `ClientMessage` 都必须显式归属。查询入口：`classifyClientCommand` / `isHostLevelCommand` / `isEngineLevelCommand` / `isConcurrentHostCommand`；`CONCURRENT_HOST_READ_COMMANDS`（当前只有 `list_sessions`、`search_sessions`）允许绕过 `MultiEngineBroker` 串行切换队列直接并发。
+- **前端状态归属**（`web/src/chat/state-ownership.ts`）：`CHAT_STATE_OWNERSHIP: Record<keyof ChatState, StateOwnershipScope>`，三档 `host`（跨引擎/跨会话持久：连接、设置、项目、插件、定时任务、全局审批/提问）· `engine`（模型列表、权限模式、引擎专有配置）· `conversation`（流式输出、工具状态、对话内提问/审批/弹窗）。切换时统一收口：`resetStateForEngineSwitch(state, engine)`（同引擎只清 `questionQueue`）与 `resetStateForConversationSwitch()`，由 `web/src/chat/reducer-session.ts:105` / `:165` 调用，不在各个 reducer 分支里逐字段手写清理。
+- 回归：`tests/unit/command-routing-and-state-ownership.test.ts`。
 
 ## 对话通信与任务完成
 
