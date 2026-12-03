@@ -1567,12 +1567,23 @@ export function findLatestAgyStepUsage(convId: string): AgyMessageUsage | null {
 	return findAgyTurnLiveUsage(convId)?.latest ?? null;
 }
 
+export interface AgyToolBackfillResult {
+	/** 是否在当前回合 transcript 中匹配到了对应的 GENERIC 输出步骤 */
+	found: boolean;
+	/** 清洗并截断后的工具输出文本 */
+	output: string;
+}
+
 /**
- * 从当前回合的 transcript 中查找最近一条匹配的 read_file 工具输出（用于补全 ACP 未下发内容的 read_file 结果）
+ * 从当前回合的 transcript 中查找最近一条匹配指定工具名与参数的输出（用于补全 ACP 未下发内容的工具结果）
  */
-export function findLatestReadFileOutput(convId: string, args: Record<string, unknown> = {}): string {
+export function findLatestToolOutput(
+	convId: string,
+	toolName: string,
+	args: Record<string, unknown> = {},
+): AgyToolBackfillResult {
 	const steps = readAgyTranscriptSteps(convId);
-	if (steps.length === 0) return "";
+	if (steps.length === 0) return { found: false, output: "" };
 	let turnStart = 0;
 	for (let i = steps.length - 1; i >= 0; i--) {
 		if (steps[i]?.type === "USER_INPUT") {
@@ -1587,10 +1598,21 @@ export function findLatestReadFileOutput(convId: string, args: Record<string, un
 		if (typeof v === "string" && /^\d+$/.test(v.trim())) return Number(v.trim());
 		return null;
 	};
+	const targetName = toolName.trim();
+	const isReadTool = targetName === "read_file";
 	const targetPath = normPath(args?.Path ?? args?.path);
 	const targetStart = normNum(args?.StartLine ?? args?.startLine);
 	const targetEnd = normNum(args?.EndLine ?? args?.endLine);
+
+	// 非 read_file 工具提取可精确比对的标量入参（如 query / CommandLine / TaskId 等），区分同回合并发调用
+	const scalarEntries = !isReadTool
+		? Object.entries(args ?? {}).filter(
+				([, v]) => typeof v === "string" || typeof v === "number" || typeof v === "boolean",
+			)
+		: [];
+
 	const pendingCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
+	let matchedFound = false;
 	let matchedOutput = "";
 	for (let i = turnStart; i < steps.length; i++) {
 		const st = steps[i];
@@ -1603,21 +1625,39 @@ export function findLatestReadFileOutput(convId: string, args: Record<string, un
 			}
 		} else if (st?.type === "GENERIC" && pendingCalls.length > 0) {
 			const paired = pendingCalls.shift();
-			if (paired?.name !== "read_file" || typeof st.content !== "string") continue;
-			const tcPath = normPath(paired.args?.Path ?? paired.args?.path);
-			if (targetPath && tcPath && tcPath !== targetPath) continue;
-			const tcStart = normNum(paired.args?.StartLine ?? paired.args?.startLine);
-			const tcEnd = normNum(paired.args?.EndLine ?? paired.args?.endLine);
-			if (targetStart !== null && tcStart !== null && tcStart !== targetStart) continue;
-			if (targetEnd !== null && tcEnd !== null && tcEnd !== targetEnd) continue;
+			if (!paired || typeof st.content !== "string") continue;
+			if (targetName && targetName !== "tool" && paired.name !== targetName) continue;
+			if (isReadTool) {
+				const tcPath = normPath(paired.args?.Path ?? paired.args?.path);
+				if (targetPath && tcPath && tcPath !== targetPath) continue;
+				const tcStart = normNum(paired.args?.StartLine ?? paired.args?.startLine);
+				const tcEnd = normNum(paired.args?.EndLine ?? paired.args?.endLine);
+				if (targetStart !== null && tcStart !== null && tcStart !== targetStart) continue;
+				if (targetEnd !== null && tcEnd !== null && tcEnd !== targetEnd) continue;
+			} else if (scalarEntries.length > 0) {
+				const mismatch = scalarEntries.some(
+					([k, v]) => paired.args[k] !== undefined && paired.args[k] !== v,
+				);
+				if (mismatch) continue;
+			}
+			matchedFound = true;
 			const cleaned = cleanAgyToolOutput(st.content);
 			if (cleaned) {
 				matchedOutput =
 					cleaned.length > MAX_BG_TOOL_OUTPUT_CHARS
 						? `${cleaned.slice(0, MAX_BG_TOOL_OUTPUT_CHARS)}\n\n[内容过长，已截断]`
 						: cleaned;
+			} else {
+				matchedOutput = "";
 			}
 		}
 	}
-	return matchedOutput;
+	return { found: matchedFound, output: matchedOutput };
+}
+
+/**
+ * 从当前回合的 transcript 中查找最近一条匹配的 read_file 工具输出（用于补全 ACP 未下发内容的 read_file 结果）
+ */
+export function findLatestReadFileOutput(convId: string, args: Record<string, unknown> = {}): string {
+	return findLatestToolOutput(convId, "read_file", args).output;
 }

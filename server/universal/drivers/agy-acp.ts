@@ -38,7 +38,7 @@ import {
 } from "../billion-context-proxy.js";
 import {
 	extractHookSystemMessage,
-	findLatestReadFileOutput,
+	findLatestToolOutput,
 	findLatestUnclosedGenericOutput,
 	getAgyTranscriptPath,
 } from "../agy-session-sync.js";
@@ -217,6 +217,7 @@ interface AcpActiveTurn {
 	seenToolStarts: Set<string>;
 	seenToolEnds: Set<string>;
 	pendingToolOutputs: Map<string, string>;
+	toolCallMeta?: Map<string, { name: string; args: Record<string, unknown> }>;
 	transcriptPath?: string;
 	transcriptOffset?: number;
 	pendingHookCheck?: boolean;
@@ -1773,7 +1774,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			turn.inTextBlock = false;
 			const callId = String(update.toolCallId ?? `acp_call_${Date.now()}`);
 			const toolName = String(update.name ?? update.title ?? "tool");
-			const args = update.args ?? update.rawInput ?? {};
+			const args = (update.args ?? update.rawInput ?? {}) as Record<string, unknown>;
+			if (!turn.toolCallMeta) turn.toolCallMeta = new Map();
+			turn.toolCallMeta.set(callId, { name: toolName, args });
 			if (!turn.seenToolStarts.has(callId)) {
 				turn.seenToolStarts.add(callId);
 				sink.onToolStart(callId, toolName, args);
@@ -1813,7 +1816,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			if (!turn.seenToolStarts.has(callId)) {
 				turn.seenToolStarts.add(callId);
 				const toolName = String(update.name ?? update.title ?? "tool");
-				const args = update.args ?? update.rawInput ?? {};
+				const args = (update.args ?? update.rawInput ?? {}) as Record<string, unknown>;
+				if (!turn.toolCallMeta) turn.toolCallMeta = new Map();
+				turn.toolCallMeta.set(callId, { name: toolName, args });
 				sink.onToolStart(callId, toolName, args);
 			}
 			if (!turn.seenToolEnds.has(callId)) {
@@ -1828,19 +1833,30 @@ export class AgyAcpDriver extends BaseAgentDriver {
 						elicitError = cachedElicit.isError;
 					}
 				}
-				const toolName = String(update.name ?? update.title ?? "");
-				const isReadTool = toolName === "read_file" || update.kind === "read";
-				if (!content && status === "completed" && isReadTool && turn.sessionId) {
-					const toolArgs = update.args ?? update.rawInput ?? {};
-					content = findLatestReadFileOutput(turn.sessionId, toolArgs);
-					if (!content) {
+				const cachedMeta = turn.toolCallMeta?.get(callId);
+				const toolName = String(
+					update.name ??
+						cachedMeta?.name ??
+						update.title ??
+						(update.kind === "read" ? "read_file" : ""),
+				);
+				const rawUpdateArgs =
+					(update.args ?? update.rawInput) && typeof (update.args ?? update.rawInput) === "object"
+						? ((update.args ?? update.rawInput) as Record<string, unknown>)
+						: {};
+				const toolArgs =
+					Object.keys(rawUpdateArgs).length > 0 ? rawUpdateArgs : (cachedMeta?.args ?? {});
+				if (!content && status === "completed" && turn.sessionId) {
+					const backfill = findLatestToolOutput(turn.sessionId, toolName, toolArgs);
+					content = backfill.output;
+					if (!backfill.found) {
 						const scheduleBackfill = (delayMs: number, attempt: number) => {
 							const timer = setTimeout(() => {
 								if (turn.aborted) return;
-								const out = findLatestReadFileOutput(turn.sessionId, toolArgs);
-								if (out) {
-									sink.onToolEnd(callId, { output: out });
-								} else if (attempt < 3) {
+								const res = findLatestToolOutput(turn.sessionId, toolName, toolArgs);
+								if (res.output) {
+									sink.onToolEnd(callId, { output: res.output });
+								} else if (!res.found && attempt < 3) {
 									scheduleBackfill(attempt === 1 ? 400 : 1000, attempt + 1);
 								}
 							}, delayMs);
@@ -2050,7 +2066,13 @@ export class AgyAcpDriver extends BaseAgentDriver {
 							turn.seenToolEnds.add(callId);
 							let fallbackOut = turn.pendingToolOutputs.get(callId) || "";
 							if (!fallbackOut && sid) {
-								fallbackOut = findLatestUnclosedGenericOutput(sid);
+								const meta = turn.toolCallMeta?.get(callId);
+								if (meta?.name) {
+									fallbackOut = findLatestToolOutput(sid, meta.name, meta.args).output;
+								}
+								if (!fallbackOut) {
+									fallbackOut = findLatestUnclosedGenericOutput(sid);
+								}
 							}
 							sink.onToolEnd(callId, { output: fallbackOut });
 						}
