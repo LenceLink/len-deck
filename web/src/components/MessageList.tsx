@@ -36,15 +36,13 @@ import { useQuietMode } from "../quiet-mode";
 import { LazyMount } from "./LazyMount";
 import { useLiveOutputs, useToolStatuses } from "../live-tool-store";
 import {
-	applyPlan,
 	contentFingerprint,
 	estimateMessageHeight,
 	getPlaceholderHeight,
 	pickAlways,
-	planWindow,
 	type HeightEntry,
-	type WinRect,
 } from "../lazy-window";
+import { useLazyWindowSweep } from "../hooks/useLazyWindowSweep";
 import { SearchBar } from "./SearchBar";
 import { useChatScroll } from "./use-chat-scroll";
 import { EmptyTemplateCards } from "./PromptTemplates";
@@ -70,8 +68,6 @@ const KEEP_RECENT_DEFAULT = 15;
 const KEEP_RECENT_MIN = 5;
 const KEEP_RECENT_MAX = 100;
 const VIRTUAL_MIN = 30;
-const LAZY_MOUNT_MARGIN = 1200;
-const LAZY_UNMOUNT_MARGIN = 2400;
 const ALWAYS_BUDGET = 1600;
 
 function QueuedMessage({
@@ -1482,10 +1478,6 @@ export function MessageList({
 	const heightsRef = useRef(new Map<string, number>());
 	const heightMetaRef = useRef(new Map<string, HeightEntry>());
 	const elsRef = useRef(new Map<string, HTMLDivElement>());
-	const sweepRafRef = useRef(0);
-	const lastSweepStRef = useRef(0);
-	const lastSweepCountRef = useRef(0);
-	const sweepIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
 	const defaultPageSize = flowStream ? Math.max(240, keepRecentCount * 2) : Math.max(80, keepRecentCount * 2);
 	const earlierPageSize = 100;
@@ -1917,74 +1909,23 @@ export function MessageList({
 		[recordMeasured],
 	);
 
-	const sweep = useCallback(
-		(force = false) => {
-			const root = scrollRef.current;
-			if (!root) return;
-			if (!virtualOnRef.current) {
-				setHidden((prev) => (prev.size ? new Set<string>() : prev));
-				return;
-			}
-
-			if (!force) {
-				const dSt = Math.abs(root.scrollTop - lastSweepStRef.current);
-				if (dSt < 200 && liveMessages.length === lastSweepCountRef.current) {
-					return;
-				}
-			}
-			lastSweepStRef.current = root.scrollTop;
-			lastSweepCountRef.current = liveMessages.length;
-
-			const rootRect = root.getBoundingClientRect();
-			const mountViewport = {
-				top: rootRect.top - LAZY_MOUNT_MARGIN,
-				bottom: rootRect.bottom + LAZY_MOUNT_MARGIN,
-			};
-			const unmountViewport = {
-				top: rootRect.top - LAZY_UNMOUNT_MARGIN,
-				bottom: rootRect.bottom + LAZY_UNMOUNT_MARGIN,
-			};
-			const items: WinRect[] = [];
-			for (const [id, el] of elsRef.current) {
-				const b = el.getBoundingClientRect();
-				items.push({ id, top: b.top, bottom: b.bottom });
-				if (!hiddenRef.current.has(id)) recordMeasured(id, b.bottom - b.top, fpRef.current.get(id));
-			}
-			const plan = planWindow(items, mountViewport, alwaysRef.current, hiddenRef.current, unmountViewport);
-			for (const id of plan.hide) {
-				const el = elsRef.current.get(id);
-				if (el) recordMeasured(id, el.offsetHeight, fpRef.current.get(id));
-			}
-			setHidden((prev) => applyPlan(prev, plan));
-		},
-		[recordMeasured, liveMessages.length],
-	);
-
-	const scheduleSweep = useCallback(() => {
-		if (sweepIdleTimerRef.current) {
-			clearTimeout(sweepIdleTimerRef.current);
-		}
-		sweepIdleTimerRef.current = setTimeout(() => {
-			sweepIdleTimerRef.current = null;
-			sweep(true);
-		}, 120);
-
-		if (sweepRafRef.current) return;
-		sweepRafRef.current = requestAnimationFrame(() => {
-			sweepRafRef.current = 0;
-			sweep(false);
-		});
-	}, [sweep]);
-
-	useEffect(() => {
-		scheduleSweep();
-	}, [scheduleSweep, state.conversationId, state.sessionFile, liveMessages.length]);
-
-	const prevSearchRef = useRef(searchOpen);
-	useLayoutEffect(() => {
-		if (prevSearchRef.current && !searchOpen) sweep(true);
-		prevSearchRef.current = searchOpen;
-	}, [searchOpen, sweep]);
+	const { scheduleSweep } = useLazyWindowSweep({
+		scrollRef,
+		elsRef,
+		virtualOnRef,
+		hiddenRef,
+		alwaysRef,
+		fpRef,
+		setHidden,
+		recordMeasured,
+		liveMessagesLength: liveMessages.length,
+		visibleMessagesLength: visibleMessages.length,
+		conversationId: state.conversationId,
+		sessionFile: state.sessionFile,
+		quietActive,
+		searchOpen,
+		cancelSettle,
+	});
 
 	const attachEl = useCallback((el: HTMLDivElement | null) => {
 		if (el) elsRef.current.set(el.dataset.lazyId ?? "", el);
@@ -2010,16 +1951,6 @@ export function MessageList({
 			return changed ? next : prev;
 		});
 	}, [liveMessages, clusteredItems, expanded]);
-
-	useEffect(
-		() => () => {
-			cancelAnimationFrame(sweepRafRef.current);
-			cancelSettle();
-			if (sweepIdleTimerRef.current) clearTimeout(sweepIdleTimerRef.current);
-		},
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-		[],
-	);
 
 	const questions = useMemo(() => {
 		const qs: { id: string; text: string }[] = [];
@@ -2281,10 +2212,6 @@ export function MessageList({
 		observer.observe(rail);
 		return () => observer.disconnect();
 	}, [hasQuestions, railRef]);
-	useEffect(() => {
-		window.addEventListener("resize", scheduleSweep);
-		return () => window.removeEventListener("resize", scheduleSweep);
-	}, [scheduleSweep]);
 	const {
 		indices: railIndices,
 		gap: railGap,
