@@ -15,6 +15,7 @@ import { BannerContainer } from "./BannerContainer";
 import { DeferredMount } from "./DeferredMount";
 import { DesktopSplitResizer } from "./DesktopSplitResizer";
 import type { SettingsTerminalBridge } from "./SettingsModal";
+import { resolveVisibleModalItems, type AppModalId } from "./app-modal-registry";
 
 const panelCollapsedKey = (side: "left" | "right") => `pi-web-ui:${side}-panel-collapsed`;
 
@@ -115,30 +116,35 @@ export function AppModals({
 }: AppModalsProps) {
 	const t = useT();
 	const modals = useAppModalState();
+	const visibleModalItems = resolveVisibleModalItems({
+		modals,
+		sharedReadOnly,
+		isNativeCliConversation,
+		isDesktopShell: isDesktopShell(),
+		chatReady: chat.ready,
+		piConfigured: chat.state?.piConfigured,
+		hasTuiOverlay: Boolean(chat.tuiOverlay),
+		hasOpenModalEntry: Boolean(openModalEntry),
+		hasPluginDirPicker: Boolean(pluginDirPicker),
+		hasPluginModelPicker: Boolean(pluginModelPicker),
+	});
 
-	return (
-		<>
-			{chat.ready &&
-				chat.state &&
-				chat.state.piConfigured === false &&
-				!isNativeCliConversation &&
-				!modals.setupDismissed &&
-				!modals.manageModelsOpen &&
-				!isDesktopShell() && (
-					<Suspense fallback={null}>
-						<PiSetupModal
-							piConfigured={chat.state.piConfigured}
-							piAgentInstalled={chat.state.piAgentInstalled}
-							providers={chat.providers}
-							providerOAuthFlows={chat.providerOAuthFlows}
-							providerOAuthResults={chat.providerOAuthResults}
-							installResult={chat.installResult}
-							onClose={appModalActions.dismissSetup}
-						/>
-					</Suspense>
-				)}
-			{modals.manageModelsOpen && !sharedReadOnly && (
-				<Suspense fallback={null}>
+	const renderRegistryModal = (id: AppModalId) => {
+		switch (id) {
+			case "pi-setup":
+				return (
+					<PiSetupModal
+						piConfigured={chat.state?.piConfigured ?? false}
+						piAgentInstalled={chat.state?.piAgentInstalled ?? false}
+						providers={chat.providers}
+						providerOAuthFlows={chat.providerOAuthFlows}
+						providerOAuthResults={chat.providerOAuthResults}
+						installResult={chat.installResult}
+						onClose={appModalActions.dismissSetup}
+					/>
+				);
+			case "model-config":
+				return (
 					<ModelConfigModal
 						providers={chat.modelsConfig}
 						providerStatus={chat.providers}
@@ -156,10 +162,9 @@ export function AppModals({
 						defaultModel={chat.defaultModel}
 						onClose={() => appModalActions.setManageModelsOpen(false)}
 					/>
-				</Suspense>
-			)}
-			{modals.settingsOpen && !sharedReadOnly && (
-				<Suspense fallback={null}>
+				);
+			case "settings":
+				return (
 					<SettingsModal
 						chat={chat}
 						terminal={terminal}
@@ -179,10 +184,9 @@ export function AppModals({
 						tts={tts}
 						onTtsChange={onTtsChange}
 					/>
-				</Suspense>
-			)}
-			{modals.bgTasksOpen && (
-				<Suspense fallback={null}>
+				);
+			case "bg-tasks":
+				return (
 					<BgTasksModal
 						servers={chat.bgServers}
 						projectScripts={chat.projectScripts}
@@ -199,24 +203,17 @@ export function AppModals({
 						}}
 						onClose={() => appModalActions.setBgTasksOpen(false)}
 					/>
-				</Suspense>
-			)}
-			<Suspense fallback={null}>
-				<ToolInfoDialog />
-			</Suspense>
-			<Suspense fallback={null}>
-				<ToolInspectorModal />
-			</Suspense>
-			<Suspense fallback={null}>
-				<RollbackDialog />
-			</Suspense>
-			{chat.tuiOverlay && (
-				<Suspense fallback={null}>
-					<TuiOverlayModal overlay={chat.tuiOverlay} />
-				</Suspense>
-			)}
-			{openModalEntry && (
-				<Suspense fallback={null}>
+				);
+			case "tool-info":
+				return <ToolInfoDialog />;
+			case "tool-inspector":
+				return <ToolInspectorModal />;
+			case "rollback":
+				return <RollbackDialog />;
+			case "tui-overlay":
+				return chat.tuiOverlay ? <TuiOverlayModal overlay={chat.tuiOverlay} /> : null;
+			case "plugin-modal":
+				return openModalEntry ? (
 					<PluginModal
 						entry={openModalEntry}
 						pluginView={openModalPluginId ? pluginViews.find((v) => v.info.id === openModalPluginId) : undefined}
@@ -226,47 +223,49 @@ export function AppModals({
 						}}
 						onClose={() => setOpenModalId(null)}
 					/>
-				</Suspense>
-			)}
-			<DeferredMount active={modals.globalSearchOpen}>
-				<GlobalSearchModal
-					open={modals.globalSearchOpen}
-					projects={chat.projects}
-					fileSearch={chat.fileSearch}
-					sessionSearch={chat.sessionSearch}
-					uiContextSearch={uiSlots["contextmenu.search"]}
-					quickAskReferenceMenus={chat.settings?.quickAskReferenceMenus !== false}
-					onClose={() => appModalActions.setGlobalSearchOpen(false)}
-					onSwitchSession={(path, anchors) => {
-						void send({ type: "switch_session", path });
-						const a = anchors && anchors[0];
-						setSearchJump(a ? { path, role: a.role, timestamp: a.timestamp } : null);
-					}}
-					onSwitchProject={(path) => {
-						void send({ type: "set_cwd", path });
-					}}
-					onPreviewFile={(path, name) => {
-						openFile(path, name);
-					}}
-					onOpenFolder={(path) => {
-						appModalActions.setGlobalSearchOpen(false);
-						setRightCollapsed((v) => {
-							if (v) {
-								try {
-									localStorage.setItem(panelCollapsedKey("right"), "0");
-								} catch {}
-							}
-							return false;
-						});
-						setDrawer(null);
-						window.setTimeout(() => {
-							window.dispatchEvent(new CustomEvent("pi:open-folder", { detail: { path } }));
-						}, 0);
-					}}
-				/>
-			</DeferredMount>
-			{pluginDirPicker && (
-				<Suspense fallback={null}>
+				) : null;
+			case "global-search":
+				return (
+					<DeferredMount active={modals.globalSearchOpen}>
+						<GlobalSearchModal
+							open={modals.globalSearchOpen}
+							projects={chat.projects}
+							fileSearch={chat.fileSearch}
+							sessionSearch={chat.sessionSearch}
+							uiContextSearch={uiSlots["contextmenu.search"]}
+							quickAskReferenceMenus={chat.settings?.quickAskReferenceMenus !== false}
+							onClose={() => appModalActions.setGlobalSearchOpen(false)}
+							onSwitchSession={(path, anchors) => {
+								void send({ type: "switch_session", path });
+								const a = anchors && anchors[0];
+								setSearchJump(a ? { path, role: a.role, timestamp: a.timestamp } : null);
+							}}
+							onSwitchProject={(path) => {
+								void send({ type: "set_cwd", path });
+							}}
+							onPreviewFile={(path, name) => {
+								openFile(path, name);
+							}}
+							onOpenFolder={(path) => {
+								appModalActions.setGlobalSearchOpen(false);
+								setRightCollapsed((v) => {
+									if (v) {
+										try {
+											localStorage.setItem(panelCollapsedKey("right"), "0");
+										} catch {}
+									}
+									return false;
+								});
+								setDrawer(null);
+								window.setTimeout(() => {
+									window.dispatchEvent(new CustomEvent("pi:open-folder", { detail: { path } }));
+								}, 0);
+							}}
+						/>
+					</DeferredMount>
+				);
+			case "plugin-dir-picker":
+				return pluginDirPicker ? (
 					<DirectoryBrowser
 						currentCwd={pluginDirPicker.initialPath || chat.state?.cwd || ""}
 						pathCompletions={chat.pathCompletions}
@@ -290,10 +289,9 @@ export function AppModals({
 						role="dialog"
 						ariaLabel={t("projectPickerTitle")}
 					/>
-				</Suspense>
-			)}
-			{pluginModelPicker && (
-				<Suspense fallback={null}>
+				) : null;
+			case "plugin-model-picker":
+				return pluginModelPicker ? (
 					<ModelPickerModal
 						currentModelId={pluginModelPicker.currentModelId ?? undefined}
 						models={chat.models}
@@ -316,13 +314,27 @@ export function AppModals({
 							setPluginModelPicker(null);
 						}}
 					/>
-				</Suspense>
-			)}
-			{modals.deviceGroupCreateOpen && (
-				<Suspense fallback={null}>
-					<DeviceGroupCreateDialog onClose={() => appModalActions.setDeviceGroupCreateOpen(false)} />
-				</Suspense>
-			)}
+				) : null;
+			case "device-group-create":
+				return <DeviceGroupCreateDialog onClose={() => appModalActions.setDeviceGroupCreateOpen(false)} />;
+		}
+	};
+
+	return (
+		<>
+			{visibleModalItems.map((item) => {
+				const content = renderRegistryModal(item.id);
+				if (!content) return null;
+				return item.suspense ? (
+					<Suspense key={item.id} fallback={null}>
+						{content}
+					</Suspense>
+				) : (
+					<div key={item.id} style={{ display: "contents" }}>
+						{content}
+					</div>
+				);
+			})}
 			{(pendingPermRequest || pendingPathRequest || pluginPathConfirm) &&
 				createPortal(
 					<div className="modal-backdrop perm-modal-backdrop" style={{ zIndex: permOverlayZIndex }}>
