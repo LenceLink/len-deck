@@ -2072,41 +2072,47 @@ export function MessageList({
 			}
 		}
 	}, [liveMessages, state.conversationId]);
-	useEffect(() => {
-		if (!freshCompactionId || jumpedCompactionRef.current === freshCompactionId) return;
-		jumpedCompactionRef.current = freshCompactionId;
-		jumpTo(freshCompactionId);
-	}, [freshCompactionId, jumpTo]);
-
 	const jumpMsgId = useMemo(() => {
 		if (!jumpTarget) return null;
 		return liveMessages.find((m) => m.role === jumpTarget.role && m.timestamp === jumpTarget.timestamp)?.id ?? null;
 	}, [liveMessages, jumpTarget]);
 
 	useEffect(() => {
-		if (!jumpTarget) return;
-		if (jumpMsgId) {
-			jumpTo(jumpMsgId);
-			onJumpDone?.();
-			return;
+		if (freshCompactionId && jumpedCompactionRef.current !== freshCompactionId) {
+			jumpedCompactionRef.current = freshCompactionId;
+			viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "JUMP_TO_MESSAGE" });
+			jumpTo(freshCompactionId);
 		}
-		if (state.sessionFile === jumpTarget.path && liveMessages.length > 0) {
-			onJumpDone?.();
+		if (jumpTarget) {
+			if (jumpMsgId) {
+				viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "JUMP_TO_MESSAGE" });
+				jumpTo(jumpMsgId);
+				onJumpDone?.();
+			} else if (state.sessionFile === jumpTarget.path && liveMessages.length > 0) {
+				onJumpDone?.();
+			}
 		}
-	}, [jumpMsgId, jumpTo, onJumpDone, jumpTarget, state.sessionFile, liveMessages.length]);
-
-	useEffect(() => {
-		if (!urlJumpMessageId) return;
-		const resolved = resolveMessageIdForJump(liveMessages, urlJumpMessageId);
-		if (resolved) {
-			jumpTo(resolved);
-			onUrlJumpDone?.();
-			return;
+		if (urlJumpMessageId) {
+			const resolved = resolveMessageIdForJump(liveMessages, urlJumpMessageId);
+			if (resolved) {
+				viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "JUMP_TO_MESSAGE" });
+				jumpTo(resolved);
+				onUrlJumpDone?.();
+			} else if (liveMessages.length > 0) {
+				onUrlJumpDone?.();
+			}
 		}
-		if (liveMessages.length > 0) {
-			onUrlJumpDone?.();
-		}
-	}, [urlJumpMessageId, liveMessages, jumpTo, onUrlJumpDone]);
+	}, [
+		freshCompactionId,
+		jumpTarget,
+		jumpMsgId,
+		onJumpDone,
+		state.sessionFile,
+		urlJumpMessageId,
+		liveMessages,
+		jumpTo,
+		onUrlJumpDone,
+	]);
 
 	const {
 		railRef,
