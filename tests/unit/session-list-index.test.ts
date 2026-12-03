@@ -3,6 +3,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ClientSession } from "../../server/agent-service.js";
+import { piSessionCatalog } from "../../server/domains/session-catalog.js";
 import { resetSessionListIndexCache } from "../../server/session-list-index.js";
 import { fakeClientSession } from "../helpers/fake-session.js";
 
@@ -14,9 +15,7 @@ const prevEnv = process.env.PI_CODING_AGENT_SESSION_DIR;
 const files: string[] = [];
 
 beforeEach(() => {
-	CS.sessionFileCache.clear();
-	CS.sessionInfosCache.clear();
-	CS.sessionInfosInFlight.clear();
+	piSessionCatalog.clear();
 	resetSessionListIndexCache();
 	dir = mkdtempSync(join(tmpdir(), "piwui-index-sessions-"));
 	dataDir = mkdtempSync(join(tmpdir(), "piwui-index-data-"));
@@ -58,9 +57,7 @@ function svc() {
 
 /** 模拟「服务端重启」：内存里的列表缓存与每文件缓存都清掉，只留磁盘索引。 */
 function simRestart() {
-	CS.sessionFileCache.clear();
-	CS.sessionInfosCache.clear();
-	CS.sessionInfosInFlight.clear();
+	piSessionCatalog.clear();
 	resetSessionListIndexCache();
 }
 

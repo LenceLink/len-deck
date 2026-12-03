@@ -5,14 +5,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { SessionManager, type SessionInfo } from "@earendil-works/pi-coding-agent";
 import { ClientSession } from "../../server/agent-service.js";
+import { piSessionCatalog } from "../../server/domains/session-catalog.js";
 import { normalizePathKey } from "../../server/client-state.js";
 import { fakeClientSession } from "../helpers/fake-session.js";
-
-const caches = ClientSession as unknown as {
-	sessionInfosCache: Map<string, { infos: SessionInfo[]; at: number }>;
-	sessionInfosInFlight: Map<string, Promise<SessionInfo[]>>;
-	sessionFileCache: Map<string, unknown>;
-};
 
 const loadSessionInfos = (
 	ClientSession.prototype as unknown as Record<string, (this: unknown) => Promise<SessionInfo[]>>
@@ -53,9 +48,7 @@ async function setFlatRoot(root: string | null): Promise<void> {
 }
 
 beforeEach(() => {
-	caches.sessionInfosCache.clear();
-	caches.sessionInfosInFlight.clear();
-	caches.sessionFileCache.clear();
+	piSessionCatalog.clear();
 });
 
 afterEach(async () => {

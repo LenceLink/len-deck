@@ -1626,7 +1626,7 @@ export type ClientMessage =
 	| { type: "get_state" }
 	| { type: "get_tool_info"; name: string }
 	| { type: "get_tool_prompt"; name: string }
-	| { type: "list_sessions"; path?: string; limit?: number }
+	| { type: "list_sessions"; path: string; limit?: number; force?: boolean }
 	| { type: "switch_session"; path: string; sessionId?: string; independent?: boolean; engine?: EngineId }
 	| { type: "switch_conversation"; id: string; engine?: EngineId }
 	| { type: "take_over_conversation"; owner: string; id: string }

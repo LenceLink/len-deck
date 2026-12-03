@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ClientSession } from "../../server/agent-service.js";
+import { piSessionCatalog } from "../../server/domains/session-catalog.js";
 import { fakeClientSession } from "../helpers/fake-session.js";
 import { _chatReducerForTest } from "../../web/src/use-chat.js";
 
@@ -18,9 +19,7 @@ beforeEach(() => {
 	CS.SESSION_LIST_DEFAULT = 5;
 	CS.SESSION_LIST_PARSE_LIMIT = 6;
 	CS.SESSION_LIST_MAX = 50;
-	CS.sessionFileCache.clear();
-	CS.sessionInfosCache.clear();
-	CS.sessionInfosInFlight.clear();
+	piSessionCatalog.clear();
 	dir = mkdtempSync(join(tmpdir(), "piwui-paging-"));
 	process.env.PI_CODING_AGENT_SESSION_DIR = dir;
 	const base = Date.now() - 100_000;

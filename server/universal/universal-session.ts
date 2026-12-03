@@ -4788,6 +4788,7 @@ export class UniversalSession implements DispatchSession {
 		const count = position === "at" ? idx + 1 : idx;
 		const forkedMessages = structuredClone(targetConv.messages.slice(0, count));
 		const forkedConv = this.createEmptyConversation(`${targetConv.title} (分支)`, Boolean(targetConv.isEphemeral));
+		forkedConv.parentSessionPath = targetConv.id;
 		forkedConv.messages = forkedMessages;
 		this.recalculateStatsFromMessages(forkedConv);
 		if (forkedMessages.length > 0) {
@@ -4971,7 +4972,7 @@ export class UniversalSession implements DispatchSession {
 		};
 	}
 
-	async refreshSessions(): Promise<void> {
+	async refreshSessions(_opts?: { force?: boolean }): Promise<void> {
 		const { list: allList, activeConvUpdated } = this.sessionConversations(this.cwd);
 		// 动态兜底：若子代理记录的 subagentParentId 是 agy-<uuid>，而当前已有对应 driverSessionId=<uuid> 的会话（如 uconv-*），则映射至真实父会话 id
 		const driverToConvId = new Map<string, string>();
@@ -5131,7 +5132,7 @@ export class UniversalSession implements DispatchSession {
 		return this.sessionListLimits.get(key) ?? 200;
 	}
 
-	async pushSessionsForCwd(targetCwd: string): Promise<void> {
+	async pushSessionsForCwd(targetCwd: string, _opts?: { force?: boolean }): Promise<void> {
 		try {
 			this.sendSessionList(targetCwd, this.sessionConversations(targetCwd).list);
 		} catch {
@@ -5164,7 +5165,9 @@ export class UniversalSession implements DispatchSession {
 					firstMessage: firstMsg,
 					messageCount: c.messages.length,
 					modified: c.updatedAt,
+					source: "web" as const,
 					pinned: Boolean(c.pinned),
+					...(c.parentSessionPath ? { parentSessionPath: c.parentSessionPath } : {}),
 				};
 			});
 		const limit = this.setSessionListLimit(targetCwd);

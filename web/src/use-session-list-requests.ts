@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { SessionSummary } from "./types";
 import { normalizeSessionPathKey } from "./use-chat";
 
-type Request = { type: "list_sessions"; path?: string; limit?: number };
+type Request = { type: "list_sessions"; path: string; limit?: number; force?: boolean };
 export function useSessionListRequests({
 	send,
 	ready,
@@ -72,9 +72,9 @@ export function useSessionListRequests({
 		(message: Request) => {
 			if (!ready || status !== "open") return false;
 			const state = current.current;
-			const key = normalizeSessionPathKey(message.path ?? state.cwd);
+			const key = normalizeSessionPathKey(message.path || state.cwd);
 			const previous = requests.current.get(key);
-			if (previous && !previous.timedOut) return true;
+			if (previous && !previous.timedOut && !message.force) return true;
 			if (previous) clearTimeout(previous.timer);
 			if (!send(message)) return false;
 			const baseline =

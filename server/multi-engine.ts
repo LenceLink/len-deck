@@ -2,7 +2,7 @@ import { isNativeCliEngineId } from "./engine-catalog.js";
 import { buildEngineHandoffPrompt, extractHandoffSource } from "./engine-handoff.js";
 import type { DispatchSession, EngineService } from "./engine-service.js";
 import { deleteSessionWithLifecycle } from "./session-lifecycle.js";
-import type { UnifiedSessionIndex } from "./unified-sessions.js";
+import { UnifiedSessionIndex } from "./unified-sessions.js";
 import type {
 	ClientMessage,
 	ConversationSummary,
@@ -48,14 +48,6 @@ interface StoredConversations {
 	elsewhere?: ElsewhereRunning[];
 }
 
-interface StoredSessions {
-	engine: EngineId;
-	cwdKey: string;
-	cwd?: string;
-	sessions: SessionSummary[];
-	hasMore?: boolean;
-}
-
 interface PendingSearch {
 	reqId: number;
 	query: string;
@@ -97,7 +89,7 @@ export class MultiEngineBroker {
 	private readonly attached = new Map<EngineId, AttachedEngine>();
 	private readonly conversationsByEngine = new Map<EngineId, StoredConversations>();
 	private readonly projectsByEngine = new Map<EngineId, ProjectSummary[]>();
-	private readonly sessionsByKey = new Map<string, StoredSessions>();
+	private readonly sessionIndex: UnifiedSessionIndex;
 	private readonly convEngineMap = new Map<string, EngineId>();
 	private readonly sessionEngineMap = new Map<string, EngineId>();
 	private readonly needsFullSnapshot = new Set<EngineId>();
@@ -112,6 +104,7 @@ export class MultiEngineBroker {
 
 	constructor(private readonly options: MultiEngineBrokerOptions) {
 		this.activeEngine = options.initialEngine;
+		this.sessionIndex = options.sessionIndex ?? new UnifiedSessionIndex();
 	}
 
 	getActiveEngine(): EngineId {
@@ -262,19 +255,14 @@ export class MultiEngineBroker {
 			const activeCs = this.getActiveSession();
 			const rawCwd = msg.cwd ?? this.attached.get(engine)?.cs?.cwd ?? activeCs?.cwd;
 			const cwdKey = normalizePathKey(rawCwd);
-			const key = `${engine}:${cwdKey}`;
-			if (engine !== this.activeEngine && msg.sessions.length === 0 && !this.sessionsByKey.has(key)) {
+			const prevHasForCwd = rawCwd
+				? this.sessionIndex.listSessions(rawCwd).sessions.some((s) => s.engine === engine)
+				: false;
+			if (engine !== this.activeEngine && msg.sessions.length === 0 && !prevHasForCwd) {
 				return;
 			}
 			const tagged: SessionSummary[] = msg.sessions.map((s) => ({ ...s, engine }));
-			this.options.sessionIndex?.syncEngineSessions(engine, rawCwd, tagged);
-			this.sessionsByKey.set(key, {
-				engine,
-				cwdKey,
-				...(rawCwd ? { cwd: rawCwd } : {}),
-				sessions: tagged,
-				...(msg.hasMore ? { hasMore: true } : {}),
-			});
+			this.sessionIndex.syncEngineSessions(engine, rawCwd, tagged, msg.hasMore);
 			for (const s of tagged) {
 				const pathKey = normalizePathKey(s.path);
 				if (pathKey) this.sessionEngineMap.set(pathKey, engine);
@@ -448,39 +436,19 @@ export class MultiEngineBroker {
 	}
 
 	private emitMergedSessions(cwdKey: string, cwd?: string): void {
-		const merged: SessionSummary[] = [];
-		const seenEngines = new Set<EngineId>();
-		let hasMore = false;
-		let resolvedCwd = cwd;
-		for (const entry of this.sessionsByKey.values()) {
-			if (entry.cwdKey !== cwdKey) continue;
-			if (!resolvedCwd && entry.cwd) resolvedCwd = entry.cwd;
-			if (entry.hasMore) hasMore = true;
-			seenEngines.add(entry.engine);
-			merged.push(...entry.sessions);
+		const target = cwd ?? cwdKey;
+		const indexed = target ? this.sessionIndex.listSessions(target) : { sessions: [], hasMore: false };
+		for (const s of indexed.sessions) {
+			if (!s.engine) continue;
+			const pathKey = normalizePathKey(s.path);
+			if (pathKey && !this.sessionEngineMap.has(pathKey)) this.sessionEngineMap.set(pathKey, s.engine);
+			if (s.sessionId && !this.sessionEngineMap.has(s.sessionId)) this.sessionEngineMap.set(s.sessionId, s.engine);
 		}
-		// 补充 UnifiedSessionIndex 中尚未在当前会话生命周期推过帧的其他引擎历史，避免首屏“暂无历史会话”
-		const indexedTarget = resolvedCwd ?? cwdKey;
-		if (indexedTarget && this.options.sessionIndex) {
-			const indexed = this.options.sessionIndex.listSessions(indexedTarget);
-			if (indexed.hasMore) hasMore = true;
-			for (const s of indexed.sessions) {
-				if (!s.engine || seenEngines.has(s.engine)) continue;
-				const pathKey = normalizePathKey(s.path);
-				if (pathKey && !this.sessionEngineMap.has(pathKey)) this.sessionEngineMap.set(pathKey, s.engine);
-				if (s.sessionId && !this.sessionEngineMap.has(s.sessionId)) this.sessionEngineMap.set(s.sessionId, s.engine);
-				merged.push(s);
-			}
-		}
-		merged.sort((a, b) => {
-			if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
-			return (b.modified ?? 0) - (a.modified ?? 0);
-		});
 		this.options.send({
 			type: "sessions",
-			sessions: merged,
-			...(resolvedCwd ? { cwd: resolvedCwd } : {}),
-			...(hasMore ? { hasMore: true } : {}),
+			sessions: indexed.sessions,
+			...(cwd ? { cwd } : {}),
+			...(indexed.hasMore ? { hasMore: true } : {}),
 		});
 	}
 
@@ -725,17 +693,6 @@ export class MultiEngineBroker {
 			const explicitEngine = msg.type === "delete_session" ? msg.engine : undefined;
 			const owner = this.resolveSessionEngine(msg.path, undefined, explicitEngine);
 			if (msg.type === "delete_session") {
-				const pruneSessionsCache = () => {
-					const pathKey = normalizePathKey(msg.path);
-					if (!pathKey) return;
-					for (const [k, entry] of this.sessionsByKey) {
-						if (owner && entry.engine !== owner) continue;
-						const filtered = entry.sessions.filter((s) => normalizePathKey(s.path) !== pathKey);
-						if (filtered.length !== entry.sessions.length) {
-							this.sessionsByKey.set(k, { ...entry, sessions: filtered });
-						}
-					}
-				};
 				if (msg.force) {
 					const targetEngine = owner ?? this.activeEngine;
 					const cs = await this.ensureAttached(targetEngine);
@@ -744,20 +701,18 @@ export class MultiEngineBroker {
 						engine: targetEngine,
 						force: true,
 						cs,
-						sessionIndex: this.options.sessionIndex,
+						sessionIndex: this.sessionIndex,
 					});
-					pruneSessionsCache();
 					return { handled: true };
 				}
-				const running = this.options.sessionIndex?.findRunningConversation(msg.path, owner);
+				const running = this.sessionIndex.findRunningConversation(msg.path, owner);
 				if (!running?.conv.isStreaming) {
-					this.options.sessionIndex?.removeSession(msg.path, owner);
-					pruneSessionsCache();
+					this.sessionIndex.removeSession(msg.path, owner);
 				}
 			} else if (msg.type === "rename_session") {
-				this.options.sessionIndex?.renameSession(msg.path, msg.name, owner);
+				this.sessionIndex.renameSession(msg.path, msg.name, owner);
 			} else if (msg.type === "pin_session") {
-				this.options.sessionIndex?.pinSession(msg.path, msg.pinned, owner);
+				this.sessionIndex.pinSession(msg.path, msg.pinned, owner);
 			}
 			if (owner && owner !== this.activeEngine) {
 				const cs = await this.ensureAttached(owner);
@@ -767,26 +722,17 @@ export class MultiEngineBroker {
 		if (msg.type === "list_sessions") {
 			if (msg.path) this.requestedProjectPaths.add(msg.path);
 			const activeCs = await this.ensureAttached(this.activeEngine);
-			const targetCwd = msg.path ?? activeCs.cwd;
-			if (this.options.sessionIndex && targetCwd) {
-				const cwdKey = normalizePathKey(targetCwd);
-				let hasCached = false;
-				for (const entry of this.sessionsByKey.values()) {
-					if (entry.cwdKey === cwdKey) {
-						hasCached = true;
-						break;
-					}
-				}
-				if (!hasCached) {
-					const indexed = this.options.sessionIndex.listSessions(targetCwd, msg.limit);
-					if (indexed.sessions.length > 0) {
-						this.options.send({
-							type: "sessions",
-							sessions: indexed.sessions,
-							cwd: targetCwd,
-							...(indexed.hasMore ? { hasMore: true } : {}),
-						});
-					}
+			const targetCwd = msg.path || activeCs.cwd;
+			const refreshOpts = msg.force ? { force: true } : undefined;
+			if (!msg.force && targetCwd) {
+				const indexed = this.sessionIndex.listSessions(targetCwd, msg.limit);
+				if (indexed.sessions.length > 0) {
+					this.options.send({
+						type: "sessions",
+						sessions: indexed.sessions,
+						cwd: targetCwd,
+						...(indexed.hasMore ? { hasMore: true } : {}),
+					});
 				}
 			}
 			if (this.bgMountPromise) await this.bgMountPromise.catch(() => {});
@@ -795,15 +741,15 @@ export class MultiEngineBroker {
 				.filter((c): c is DispatchSession => Boolean(c));
 			await Promise.all(
 				targets.map(async (cs) => {
-					if (typeof msg.limit === "number") cs.setSessionListLimit?.(msg.path ?? cs.cwd, msg.limit);
-					if (msg.path && normalizePathKey(msg.path) !== normalizePathKey(cs.cwd)) {
-						await cs.pushSessionsForCwd?.(msg.path);
+					if (typeof msg.limit === "number") cs.setSessionListLimit?.(targetCwd || cs.cwd, msg.limit);
+					if (targetCwd && normalizePathKey(targetCwd) !== normalizePathKey(cs.cwd)) {
+						await cs.pushSessionsForCwd?.(targetCwd, refreshOpts);
 					} else {
-						await cs.refreshSessions();
+						await cs.refreshSessions(refreshOpts);
 					}
 				}),
 			);
-			if (targets.length === 0) await activeCs.refreshSessions();
+			if (targets.length === 0) await activeCs.refreshSessions(refreshOpts);
 			return { handled: true };
 		}
 		if (msg.type === "search_sessions") {
@@ -880,7 +826,6 @@ export class MultiEngineBroker {
 		this.attached.clear();
 		this.conversationsByEngine.clear();
 		this.projectsByEngine.clear();
-		this.sessionsByKey.clear();
 		this.convEngineMap.clear();
 		this.sessionEngineMap.clear();
 		this.requestedProjectPaths.clear();

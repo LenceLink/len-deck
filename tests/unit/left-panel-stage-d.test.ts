@@ -381,8 +381,8 @@ describe("B5：显示更多向服务端翻页", () => {
 		root = createRoot(container);
 		sent.length = 0;
 		render();
-		expect(sent).toContainEqual({ type: "list_sessions", limit: 20 });
-		expect(sent).not.toContainEqual({ type: "list_sessions", limit: 600 });
+		expect(sent).toContainEqual({ type: "list_sessions", path: "/w/a", limit: 20 });
+		expect(sent).not.toContainEqual({ type: "list_sessions", path: "/w/a", limit: 600 });
 		expect(container.querySelectorAll(".lp-tree-session-item").length).toBe(5);
 	});
 });

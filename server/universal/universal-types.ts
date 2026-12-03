@@ -74,6 +74,7 @@ export interface UniversalConversation {
 	messages: UiMessage[];
 	pinned?: boolean;
 	isEphemeral?: boolean;
+	parentSessionPath?: string;
 	stats?: UniversalConversationStats;
 
 	isSubagent?: boolean;

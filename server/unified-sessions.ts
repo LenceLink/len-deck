@@ -30,6 +30,7 @@ export class UnifiedSessionIndex {
 	private readonly pathToEngine = new Map<string, EngineId>();
 	private readonly sessionIdToEngine = new Map<string, EngineId>();
 	private readonly runningByEngine = new Map<EngineId, Map<string, ConversationSummary>>();
+	private readonly hasMoreByEngineCwd = new Map<string, boolean>();
 	/** 各在线客户端当前正在查看的会话 key，防止 A 端正在看某会话时 B 端后台误标为未读 */
 	private readonly activeKeysByClient = new Map<string, Set<string>>();
 	private unreadBroadcaster: ((unreadKeys: string[]) => void) | null = null;
@@ -126,10 +127,13 @@ export class UnifiedSessionIndex {
 	}
 
 	/** 同步某个引擎在指定项目下的历史列表（替换该引擎+项目原有的索引条目）。 */
-	syncEngineSessions(engine: EngineId, cwd: string | undefined, sessions: SessionSummary[]): void {
+	syncEngineSessions(engine: EngineId, cwd: string | undefined, sessions: SessionSummary[], hasMore?: boolean): void {
 		if (!cwd) return;
 		const cwdKey = normalizePathKey(cwd);
 		if (!cwdKey) return;
+		const hmKey = `${engine}:${cwdKey}`;
+		if (hasMore) this.hasMoreByEngineCwd.set(hmKey, true);
+		else this.hasMoreByEngineCwd.delete(hmKey);
 		let changed = false;
 		const nextKeys = new Set<string>();
 
@@ -150,7 +154,9 @@ export class UnifiedSessionIndex {
 				prev.pinned !== next.pinned ||
 				prev.displayName !== next.displayName ||
 				prev.name !== next.name ||
-				prev.messageCount !== next.messageCount
+				prev.messageCount !== next.messageCount ||
+				prev.parentSessionPath !== next.parentSessionPath ||
+				prev.source !== next.source
 			) {
 				this.setEntry(next);
 				changed = true;
@@ -178,10 +184,17 @@ export class UnifiedSessionIndex {
 			if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
 			return (b.modified ?? 0) - (a.modified ?? 0);
 		});
+		let engineHasMore = false;
+		for (const [hmKey, flag] of this.hasMoreByEngineCwd) {
+			if (flag && hmKey.endsWith(`:${cwdKey}`)) {
+				engineHasMore = true;
+				break;
+			}
+		}
 		if (typeof limit === "number" && Number.isFinite(limit) && limit > 0 && matched.length > limit) {
 			return { sessions: matched.slice(0, limit), hasMore: true };
 		}
-		return { sessions: matched, hasMore: false };
+		return { sessions: matched, hasMore: engineHasMore };
 	}
 
 	resolveEngine(path?: string, sessionId?: string): EngineId | undefined {

@@ -6,7 +6,7 @@ import type { DispatchSession } from "../../server/engine-service.js";
 import { isSessionMatchingProject } from "../../web/src/use-chat.js";
 
 describe("list_sessions dispatch and matching", () => {
-	it("routes list_sessions without path or with current cwd to refreshSessions", () => {
+	it("routes list_sessions with current cwd to refreshSessions", () => {
 		const refreshSessions = vi.fn().mockResolvedValue(undefined);
 		const pushSessionsForCwd = vi.fn().mockResolvedValue(undefined);
 		const cs = {
@@ -15,12 +15,13 @@ describe("list_sessions dispatch and matching", () => {
 			pushSessionsForCwd,
 		} as unknown as DispatchSession;
 
-		expect(handleSessionLifecycleMessage({ type: "list_sessions" }, cs)).toBe(true);
+		expect(handleSessionLifecycleMessage({ type: "list_sessions", path: "/work/current" }, cs)).toBe(true);
 		expect(refreshSessions).toHaveBeenCalledTimes(1);
 		expect(pushSessionsForCwd).not.toHaveBeenCalled();
 
-		expect(handleSessionLifecycleMessage({ type: "list_sessions", path: "/work/current" }, cs)).toBe(true);
+		expect(handleSessionLifecycleMessage({ type: "list_sessions", path: "/work/current", force: true }, cs)).toBe(true);
 		expect(refreshSessions).toHaveBeenCalledTimes(2);
+		expect(refreshSessions).toHaveBeenLastCalledWith({ force: true });
 		expect(pushSessionsForCwd).not.toHaveBeenCalled();
 	});
 
@@ -34,7 +35,7 @@ describe("list_sessions dispatch and matching", () => {
 		} as unknown as DispatchSession;
 
 		expect(handleSessionLifecycleMessage({ type: "list_sessions", path: "/work/other-project" }, cs)).toBe(true);
-		expect(pushSessionsForCwd).toHaveBeenCalledWith("/work/other-project");
+		expect(pushSessionsForCwd).toHaveBeenCalledWith("/work/other-project", undefined);
 		expect(refreshSessions).not.toHaveBeenCalled();
 	});
 

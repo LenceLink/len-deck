@@ -714,14 +714,17 @@ export function handleSessionLifecycleMessage(
 		case "revert_turn_files":
 			void runWorkspaceCommand(cs, () => cs.revertTurnFiles?.(msg.turnId, msg.paths, msg.conversationId));
 			return true;
-		case "list_sessions":
-			if (typeof msg.limit === "number") cs.setSessionListLimit?.(msg.path ?? cs.cwd, msg.limit);
-			if (msg.path && normalizePathKey(msg.path) !== normalizePathKey(cs.cwd)) {
-				void cs.pushSessionsForCwd?.(msg.path);
+		case "list_sessions": {
+			const targetPath = msg.path || cs.cwd;
+			const refreshOpts = msg.force ? { force: true } : undefined;
+			if (typeof msg.limit === "number") cs.setSessionListLimit?.(targetPath, msg.limit);
+			if (targetPath && normalizePathKey(targetPath) !== normalizePathKey(cs.cwd)) {
+				void cs.pushSessionsForCwd?.(targetPath, refreshOpts);
 			} else {
-				void cs.refreshSessions();
+				void cs.refreshSessions(refreshOpts);
 			}
 			return true;
+		}
 		case "list_projects":
 			void cs.pushProjects();
 			return true;

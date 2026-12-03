@@ -8,7 +8,7 @@ describe("待确认的目标工作目录（客户端单一意图源）", () => {
 	it("set_cwd 记下目标，其它消息不动意图", () => {
 		let pending = noteSent(null, { type: "set_cwd", path: "E:\\work\\project-a" }, NOW);
 		expect(pending).toEqual({ path: "E:\\work\\project-a", at: NOW });
-		pending = noteSent(pending, { type: "list_sessions" }, NOW + 10);
+		pending = noteSent(pending, { type: "list_sessions", path: "E:\\work\\project-a" }, NOW + 10);
 		expect(pending).toEqual({ path: "E:\\work\\project-a", at: NOW });
 	});
 

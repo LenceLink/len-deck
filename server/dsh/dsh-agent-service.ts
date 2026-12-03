@@ -2474,7 +2474,7 @@ export class DshClientSession {
 		}, 800);
 	}
 
-	async refreshSessions(): Promise<void> {
+	async refreshSessions(_opts?: { force?: boolean }): Promise<void> {
 		await this.pushSessions();
 	}
 

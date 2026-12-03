@@ -5,6 +5,7 @@ import { SessionManager, createAgentSessionRuntime } from "@earendil-works/pi-co
 import { spawn } from "node-pty";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ClientSession } from "../../server/agent-service.js";
+import { piSessionCatalog } from "../../server/domains/session-catalog.js";
 import { normalizePathKey } from "../../server/client-state.js";
 import { handleSessionLifecycleMessage, handleTerminalMessage } from "../../server/dispatch-domain-handlers.js";
 import { persistNativeCliConfig, readNativeCliConfig } from "../../server/native-cli.js";
@@ -178,7 +179,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-	await Promise.allSettled([...(ClientSession as any).sessionInfosInFlight.values()]);
+	await piSessionCatalog.awaitAllInFlight();
 	for (const cs of clients) for (const conv of cs.convs.values()) conv.terminals.killAll();
 	setGlobalRemoteSshService(previousService as any);
 	vi.restoreAllMocks();
@@ -593,20 +594,18 @@ describe("native CLI conversations", () => {
 
 	it("rebuilds history after an in-flight pre-creation scan has published its stale empty cache", async () => {
 		const cs = client();
-		const host = ClientSession as any;
 		const cwdKey = normalizePathKey(project);
 		const flightKey = `${cwdKey}\0list:old`;
-		let finish!: (infos: any[]) => void;
-		const pending = new Promise<any[]>((resolve) => {
+		let finish!: (res: { infos: any[]; truncated: boolean }) => void;
+		const pending = new Promise<{ infos: any[]; truncated: boolean }>((resolve) => {
 			finish = resolve;
 		});
-		host.sessionInfosInFlight.set(flightKey, pending);
+		piSessionCatalog._inFlight.set(flightKey, pending);
 		expect(await cs.newCliChat(config)).toBe(true);
 		const cli = cs.conv;
 		expect(cs.emit.mock.calls.some(([message]: any[]) => message.type === "sessions")).toBe(false);
-		host.sessionInfosCache.set(cwdKey, { infos: [], at: Date.now(), complete: true });
-		host.sessionInfosInFlight.delete(flightKey);
-		finish([]);
+		piSessionCatalog._inFlight.delete(flightKey);
+		finish({ infos: [], truncated: false });
 		await vi.waitFor(() =>
 			expect(cs.emit).toHaveBeenCalledWith(
 				expect.objectContaining({

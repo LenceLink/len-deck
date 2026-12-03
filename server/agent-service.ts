@@ -153,7 +153,8 @@ import {
 } from "./wait-subscription-scan.js";
 import { looksLikeChainCorruption, repairSessionFile, type SessionFileRepair } from "./compaction-markers.js";
 import { prepareTranscriptForOpen, type PreparedTranscript } from "./transcript-prepare.js";
-import { scanSessionListInfo, type SessionListInfo, type SessionListScanState } from "./session-list-scan.js";
+import { type SessionListInfo } from "./session-list-scan.js";
+import { clipSessionListText, piSessionCatalog } from "./domains/session-catalog.js";
 import { assertSupportedTranscriptVersion, openSessionManagerAsync } from "./session-open.js";
 import { calibrateSessionLeaf } from "./session-branch.js";
 import { startLoadTiming } from "./load-timing.js";
@@ -798,14 +799,11 @@ import {
 
 export { workspacePath };
 
-import { mapSessionsConcurrent } from "./session-scan.js";
-
 /** 一条待发的子代理完成通知：带上入队时的轮次，防止「入队后又被 steer 重新开工」的误报。 */
 interface SubagentNoticeItem {
 	conv: Conversation;
 	generation: number;
 }
-import { SessionListDiskIndex } from "./session-list-index.js";
 import {
 	searchSessions as searchSessionTranscripts,
 	piSessionsRoot,
@@ -816,7 +814,6 @@ export { piSessionsRoot, isInsideSessionsDir };
 
 import {
 	discoverRecentProjectsFromDisk,
-	filterForkedParentSessions,
 	findMostRecentSessionFileFast,
 	parentSessionOfManager,
 } from "./session-parser.js";
@@ -924,13 +921,6 @@ export function countExtensionError(counts: Map<string, number>, key: string, ca
 
 export { processTreeKillPlan, resolveCwdTarget };
 
-interface SessionFileCacheEntry {
-	mtime: number;
-	size: number;
-	info: SessionListInfo;
-	scan?: SessionListScanState;
-}
-
 interface PreviewIdSeed {
 	msgIds: Map<string, number>;
 	nextMsgId: number;
@@ -959,13 +949,8 @@ export interface ElsewhereClientRow {
 	parentId?: string;
 }
 
-const LIST_TEXT_MAX = 300;
 export function clipListText(text: string): string {
-	if (text.length <= LIST_TEXT_MAX) return text;
-	let end = LIST_TEXT_MAX;
-	const code = text.charCodeAt(end - 1);
-	if (code >= 0xd800 && code <= 0xdbff) end -= 1;
-	return `${text.slice(0, end)}…`;
+	return clipSessionListText(text);
 }
 
 export class ClientSession {
@@ -7189,8 +7174,10 @@ export class ClientSession {
 			}
 			case "turn_end": {
 				this.emitRun(conv, { type: "turn_end" });
-				// 这一轮写进会话文件后，所属项目的会话列表要跟着刷新（可能属于别的项目）。
-				this.scheduleSessionsPush(conv.cwd);
+				// 这一轮写进会话文件后，所属项目的会话列表立即按 cwd 刷新推送（无 600ms 延迟推）。
+				if (conv.cwd && this.sessionsRequested) {
+					void this.pushSessionsForCwd(conv.cwd).catch(() => {});
+				}
 				break;
 			}
 			case "message_update": {
@@ -13219,11 +13206,7 @@ export class ClientSession {
 	}
 
 	private async publishNativeCliHistory(cwd: string): Promise<void> {
-		const keyPrefix = `${normalizePathKey(cwd)}\0`;
-		const pending = [...ClientSession.sessionInfosInFlight]
-			.filter(([key]) => key.startsWith(keyPrefix))
-			.map(([, scan]) => scan);
-		if (pending.length) await Promise.allSettled(pending);
+		await piSessionCatalog.awaitInFlight(cwd);
 		this.invalidateSessionInfos();
 		await this.pushSessionsForCwd(cwd);
 	}
@@ -14615,7 +14598,7 @@ export class ClientSession {
 		let mtime: number | undefined;
 		try {
 			const statMtime = statSync(f).mtimeMs;
-			mtime = ClientSession.sessionFileCacheLookup(f)?.mtime ?? statMtime;
+			mtime = piSessionCatalog.getCachedMtime(f) ?? statMtime;
 		} catch {
 			mtime = undefined;
 		}
@@ -14730,338 +14713,51 @@ export class ClientSession {
 
 	private sessionsRequested = false;
 
-	/**
-	 * 会话跑完一轮后按它自己的 cwd 补推列表的节流句柄（cwd key → timer）。
-	 * 服务端在内容变化时只做缓存失效、不推送：前端「运行中」分组把会话移走之后，
-	 * 所属项目的会话列表里也没有它，得手点项目发一次 list_sessions 重新扫盘才出现。
-	 */
-	private sessionsPushTimers = new Map<string, ReturnType<typeof setTimeout>>();
-
 	private static projectsCache: { at: number; projects: ProjectSummary[]; stale?: boolean } | null = null;
 	private static readonly PROJECTS_CACHE_TTL = 60_000;
 	private static projectsInFlight: Promise<ProjectSummary[] | null> | null = null;
 
-	private static sessionFileCache = new Map<string, SessionFileCacheEntry>();
-	private static readonly SESSION_FILE_CACHE_MAX = 2048;
-
-	private static sessionFileCacheLookup(key: string): SessionFileCacheEntry | undefined {
-		const entry = ClientSession.sessionFileCache.get(key);
-		if (!entry) return undefined;
-		ClientSession.sessionFileCache.delete(key);
-		ClientSession.sessionFileCache.set(key, entry);
-		return entry;
-	}
-
-	private static sessionFileCacheStore(key: string, entry: SessionFileCacheEntry): void {
-		ClientSession.sessionFileCache.delete(key);
-		ClientSession.sessionFileCache.set(key, entry);
-		while (ClientSession.sessionFileCache.size > ClientSession.SESSION_FILE_CACHE_MAX) {
-			const oldest = ClientSession.sessionFileCache.keys().next();
-			if (oldest.done) break;
-			ClientSession.sessionFileCache.delete(oldest.value);
-		}
-	}
-
-	private static sessionInfosCache = new Map<
-		string,
-		{ infos: SessionInfo[]; at: number; complete: boolean; parsedFor?: number }
-	>();
-	private static sessionInfosInFlight = new Map<string, Promise<SessionInfo[]>>();
-	private static sessionInfosGeneration = 0;
-	/** 会话列表读取失败过的 cwd：只提示一次，避免每帧刷屏（issue #967）。 */
-	private static sessionListWarned = new Set<string>();
-	private static warnSessionListFailure(cwdKey: string): void {
-		if (ClientSession.sessionListWarned.has(cwdKey)) return;
-		if (ClientSession.sessionListWarned.size > 500) ClientSession.sessionListWarned.clear();
-		ClientSession.sessionListWarned.add(cwdKey);
-		console.warn(`[sessions] 会话列表读取失败，已保留上一份有效缓存（cwd=${cwdKey}）`);
-	}
-	private static readonly SESSION_INFO_CACHE_TTL = 30_000;
-	private static readonly SESSION_LIST_PARSE_EXTRA = 60;
 	/** 一页至少要这么多条（客户端首屏要的就是这个数）。 */
 	static readonly SESSION_LIST_MIN = 20;
 	static readonly SESSION_LIST_DEFAULT = 200;
+	static SESSION_LIST_PARSE_LIMIT = 260;
 	static readonly SESSION_LIST_MAX = 5000;
-	private static SESSION_LIST_PARSE_LIMIT = ClientSession.SESSION_LIST_DEFAULT + ClientSession.SESSION_LIST_PARSE_EXTRA;
 
 	private async loadSessionInfos(
 		forCwd?: string,
-		opts?: { listOnly?: boolean; listLimit?: number },
+		opts?: { listOnly?: boolean; listLimit?: number; force?: boolean },
 	): Promise<SessionInfo[]> {
-		const targetCwd = forCwd ?? this.cwd;
-		const listOnly = opts?.listOnly === true;
-		const listLimit = Math.max(ClientSession.SESSION_LIST_MIN, opts?.listLimit ?? ClientSession.SESSION_LIST_DEFAULT);
-		const parseNeed = listOnly
-			? ClientSession.SESSION_LIST_PARSE_LIMIT + (listLimit - ClientSession.SESSION_LIST_DEFAULT)
-			: Number.POSITIVE_INFINITY;
-		const now = Date.now();
-		const cwdKey = normalizePathKey(targetCwd);
-		const c = ClientSession.sessionInfosCache.get(cwdKey);
-		if (
-			c &&
-			now - c.at < ClientSession.SESSION_INFO_CACHE_TTL &&
-			(c.complete || (listOnly && (c.parsedFor ?? ClientSession.SESSION_LIST_PARSE_LIMIT) >= parseNeed))
-		) {
-			return c.infos;
-		}
+		const res = await this.loadSessionInfosResult(forCwd, opts);
+		return res.infos;
+	}
 
-		const fullFlightKey = `${cwdKey}\0full`;
-		const flightKey = listOnly ? `${cwdKey}\0list:${parseNeed}` : fullFlightKey;
-		const inFlight =
-			ClientSession.sessionInfosInFlight.get(flightKey) ??
-			(listOnly ? ClientSession.sessionInfosInFlight.get(fullFlightKey) : undefined);
-		if (inFlight) return inFlight;
-
-		const sessionBaseDir = resolveWorkspaceSessionDir(this.stateStore?.dataDir, targetCwd);
-		const generation = ClientSession.sessionInfosGeneration;
-		const run = (async (): Promise<SessionInfo[]> => {
-			try {
-				const projectDir = SessionManager.create(sessionBaseDir).getSessionDir();
-				const extraRoot = piSessionsRoot() ? resolve(piSessionsRoot()!) : undefined;
-				// 磁盘索引（纯缓存）：命中就不必再读文件内容，只用 readdir + stat 校对文件没变。
-				const diskIndex = SessionListDiskIndex.open(this.stateStore?.dataDir, projectDir);
-				await diskIndex?.ensureLoaded();
-				let enumerationComplete = true;
-
-				const candidateFiles = new Map<string, string>();
-				if (existsSync(projectDir)) {
-					const dirEntries = await fsPromises.readdir(projectDir);
-					for (const f of dirEntries) {
-						if (f.endsWith(".jsonl")) {
-							const fp = join(projectDir, f);
-							candidateFiles.set(normalizePathKey(fp), fp);
-						}
-					}
-				}
-				if (extraRoot && existsSync(extraRoot)) {
-					const dirEntries = await fsPromises.readdir(extraRoot);
-					for (const f of dirEntries) {
-						if (f.endsWith(".jsonl")) {
-							const fp = join(extraRoot, f);
-							candidateFiles.set(normalizePathKey(fp), fp);
-						}
-					}
-					const extraSubdir = join(extraRoot, basename(projectDir));
-					if (normalizePathKey(extraSubdir) !== normalizePathKey(projectDir) && existsSync(extraSubdir)) {
-						try {
-							const subEntries = await fsPromises.readdir(extraSubdir);
-							for (const f of subEntries) {
-								if (f.endsWith(".jsonl")) {
-									const fp = join(extraSubdir, f);
-									candidateFiles.set(normalizePathKey(fp), fp);
-								}
-							}
-						} catch {
-							// 枚举不全时不要根据 present 修剪索引，否则会把没枚举到的条目全删掉
-							enumerationComplete = false;
-						}
-					}
-				}
-
-				if (candidateFiles.size === 0) return [];
-
-				const stats = await Promise.all(
-					Array.from(candidateFiles.values()).map(async (fp) => {
-						try {
-							const st = await fsPromises.stat(fp);
-							return { path: fp, mtime: st.mtimeMs, size: st.size };
-						} catch {
-							return null;
-						}
-					}),
-				);
-
-				const validStats = stats.filter((s): s is { path: string; mtime: number; size: number } => s !== null);
-				validStats.sort((a, b) => b.mtime - a.mtime);
-
-				const baseDirKey = normalizePathKey(sessionBaseDir);
-				const isOwn = (info: SessionInfo): boolean =>
-					info.cwd !== "" && (normalizePathKey(info.cwd) === cwdKey || normalizePathKey(info.cwd) === baseDirKey);
-				const parseLimit = parseNeed;
-				let ownCount = 0;
-				let truncated = false;
-
-				const results = await mapSessionsConcurrent(validStats, async (file) => {
-					const cached = ClientSession.sessionFileCacheLookup(file.path);
-					if (cached && cached.mtime === file.mtime && cached.size === file.size) {
-						if (isOwn(cached.info)) ownCount++;
-						return cached.info;
-					}
-					// 磁盘索引命中：文件 mtime + size 没变，元信息直接用，省掉整份文件扫描。
-					const indexed = diskIndex?.lookup(file);
-					if (indexed) {
-						if (generation === ClientSession.sessionInfosGeneration) {
-							ClientSession.sessionFileCacheStore(file.path, {
-								mtime: file.mtime,
-								size: file.size,
-								info: indexed.info,
-								scan: indexed.scan,
-							});
-						}
-						if (isOwn(indexed.info)) ownCount++;
-						return indexed.info;
-					}
-					if (ownCount >= parseLimit) {
-						truncated = true;
-						return null;
-					}
-					const scanned = await scanSessionListInfo(
-						file.path,
-						file.mtime,
-						cached?.scan ?? diskIndex?.previousScan(file.path),
-					);
-					const info = scanned?.info ?? null;
-					if (info && scanned) {
-						if (generation === ClientSession.sessionInfosGeneration) {
-							ClientSession.sessionFileCacheStore(file.path, {
-								mtime: file.mtime,
-								size: file.size,
-								info,
-								scan: scanned.state,
-							});
-						}
-						diskIndex?.remember(file, scanned.state);
-						if (isOwn(info)) ownCount++;
-					}
-					return info;
-				});
-				diskIndex?.reconcile(new Set(validStats.map((f) => normalizePathKey(f.path))), { prune: enumerationComplete });
-
-				const validInfos = results.filter((info): info is SessionInfo => info !== null);
-				const ownInfos = validInfos.filter(isOwn);
-				const seenIds = new Set<string>();
-				const dedupedOwnInfos: SessionInfo[] = [];
-				for (const info of ownInfos) {
-					if (info.id) {
-						if (seenIds.has(info.id)) continue;
-						seenIds.add(info.id);
-					}
-					dedupedOwnInfos.push(info);
-				}
-				const candidates = dedupedOwnInfos;
-				candidates.sort((a, b) => b.modified.getTime() - a.modified.getTime());
-				const prev = ClientSession.sessionInfosCache.get(cwdKey);
-				const prevFresh = prev && Date.now() - prev.at < ClientSession.SESSION_INFO_CACHE_TTL;
-				const prevCovers = prevFresh && (prev.complete || (truncated && (prev.parsedFor ?? 0) >= parseNeed));
-				if (!prevCovers && generation === ClientSession.sessionInfosGeneration) {
-					ClientSession.sessionInfosCache.set(cwdKey, {
-						infos: candidates,
-						at: Date.now(),
-						complete: !truncated,
-						...(truncated ? { parsedFor: parseNeed } : {}),
-					});
-				}
-				return candidates;
-			} catch {
-				let listFailed = false;
-				try {
-					const projectInfos = await SessionManager.list(sessionBaseDir).catch(() => {
-						listFailed = true;
-						return [];
-					});
-					const extraInfos = piSessionsRoot()
-						? await SessionManager.list(sessionBaseDir, piSessionsRoot()).catch(() => {
-								listFailed = true;
-								return [];
-							})
-						: [];
-					const seenPath = new Set<string>();
-					const seenId = new Set<string>();
-					const combined: SessionInfo[] = [];
-					for (const s of [...projectInfos, ...extraInfos]) {
-						const key = normalizePathKey(s.path);
-						if (seenPath.has(key)) continue;
-						seenPath.add(key);
-						if (s.id) {
-							if (seenId.has(s.id)) continue;
-							seenId.add(s.id);
-						}
-						combined.push({ ...s, allMessagesText: "" });
-					}
-					combined.sort((a, b) => b.modified.getTime() - a.modified.getTime());
-					// 失败不能冒充权威（issue #967）：list 报错时 `combined` 可能是残缺甚至空数组，
-					// 标 `complete: true` 等于用 30s 缓存（前端还会写进 localStorage）把空列表当真。
-					// 保留上一份有效缓存，并只提示一次。
-					if (generation === ClientSession.sessionInfosGeneration) {
-						if (listFailed) {
-							ClientSession.warnSessionListFailure(cwdKey);
-						} else {
-							ClientSession.sessionInfosCache.set(cwdKey, {
-								infos: combined,
-								at: Date.now(),
-								complete: true,
-							});
-						}
-					}
-					return combined;
-				} catch {
-					ClientSession.warnSessionListFailure(cwdKey);
-					return [];
-				}
-			}
-		})()
-			.then((infos) =>
-				generation === ClientSession.sessionInfosGeneration ? infos : this.loadSessionInfos(targetCwd, opts),
-			)
-			.finally(() => {
-				if (ClientSession.sessionInfosInFlight.get(flightKey) === run) {
-					ClientSession.sessionInfosInFlight.delete(flightKey);
-				}
-			});
-
-		ClientSession.sessionInfosInFlight.set(flightKey, run);
-		return run;
+	private async loadSessionInfosResult(
+		forCwd?: string,
+		opts?: { listOnly?: boolean; listLimit?: number; force?: boolean },
+	): Promise<{ infos: SessionListInfo[]; truncated: boolean }> {
+		return piSessionCatalog.loadInfos({
+			cwd: forCwd ?? this.cwd,
+			dataDir: this.stateStore?.dataDir,
+			listOnly: opts?.listOnly,
+			listLimit: opts?.listLimit,
+			force: opts?.force,
+			sessionListMin: ClientSession.SESSION_LIST_MIN,
+			sessionListDefault: ClientSession.SESSION_LIST_DEFAULT,
+			parseLimit: ClientSession.SESSION_LIST_PARSE_LIMIT,
+		});
 	}
 
 	private invalidateSessionInfos(filePath?: string): void {
-		ClientSession.sessionInfosGeneration++;
-		ClientSession.sessionInfosCache.clear();
-		ClientSession.sessionInfosInFlight.clear();
-		if (filePath) {
-			const abs = resolve(filePath);
-			ClientSession.sessionFileCache.delete(abs);
-		}
+		piSessionCatalog.invalidateFile(filePath);
 	}
 
-	async refreshSessions(): Promise<void> {
+	async refreshSessions(opts?: { force?: boolean }): Promise<void> {
 		this.sessionsRequested = true;
-		await this.pushSessions();
+		await this.pushSessions(opts);
 	}
 
 	private refreshSessionsOnSwitch(): void {
-		const cwdKey = normalizePathKey(this.cwd);
-		const cached = ClientSession.sessionInfosCache.get(cwdKey);
-		if (!cached || Date.now() - cached.at > ClientSession.SESSION_INFO_CACHE_TTL) {
-			ClientSession.sessionInfosCache.delete(cwdKey);
-		}
 		if (this.sessionsRequested) void this.refreshSessions();
-	}
-
-	/**
-	 * 会话跑完一轮后，按会话自己的 cwd 补推列表：第一轮立刻推，600ms 内的后续轮次
-	 * 合并成一次尾部推送。
-	 * 不推的话前端「运行中」分组随手把会话移走、左栏里又没有它；推迟 600ms 再推的话
-	 * 中间那段空窗就是「跑完闪一下不见了，过一会儿又冒出来」，所以首轮必须立刻推。
-	 */
-	private scheduleSessionsPush(cwd: string): void {
-		if (!cwd || this.disposed || !this.sessionsRequested) return;
-		const key = normalizePathKey(cwd);
-		// 这一轮刚写进会话文件：先让该项目的列表缓存失效，否则推出去还是旧列表。
-		ClientSession.sessionInfosCache.delete(key);
-		const pending = this.sessionsPushTimers.get(key);
-		if (pending) {
-			clearTimeout(pending);
-		} else {
-			void this.pushSessionsForCwd(cwd).catch(() => {});
-		}
-		const timer = setTimeout(() => {
-			this.sessionsPushTimers.delete(key);
-			if (this.disposed) return;
-			ClientSession.sessionInfosCache.delete(key);
-			void this.pushSessionsForCwd(cwd).catch(() => {});
-		}, 600);
-		(timer as unknown as { unref?: () => void }).unref?.();
-		this.sessionsPushTimers.set(key, timer);
 	}
 
 	private sessionListLimits = new Map<string, number>();
@@ -15079,13 +14775,19 @@ export class ClientSession {
 		return this.sessionListLimits.get(key) ?? ClientSession.SESSION_LIST_DEFAULT;
 	}
 
-	private async sessionListPayload(targetCwd: string): Promise<{ sessions: SessionSummary[]; hasMore: boolean }> {
+	private async sessionListPayload(
+		targetCwd: string,
+		opts?: { force?: boolean },
+	): Promise<{ sessions: SessionSummary[]; hasMore: boolean }> {
 		const limit = this.setSessionListLimit(targetCwd);
-		const infos = await this.loadSessionInfos(targetCwd, { listOnly: true, listLimit: limit });
+		const { infos, truncated } = await this.loadSessionInfosResult(targetCwd, {
+			listOnly: true,
+			listLimit: limit,
+			force: opts?.force,
+		});
 		// 多取一条只是为了判 hasMore：索引命中后 infos 可能是项目全量（上千条），没必要全建摘要。
 		const page = this.buildSessionSummaries(targetCwd, infos, limit + 1);
-		const cached = ClientSession.sessionInfosCache.get(normalizePathKey(targetCwd));
-		const hasMore = page.length > limit || (cached ? !cached.complete : false);
+		const hasMore = page.length > limit || truncated;
 		return { sessions: page.slice(0, limit), hasMore };
 	}
 
@@ -15094,51 +14796,32 @@ export class ClientSession {
 		infos: SessionListInfo[],
 		limit = ClientSession.SESSION_LIST_DEFAULT,
 	): SessionSummary[] {
-		const showForkedParents = this.settingsSvc.current.showForkedParentSessions === true;
-		const visibleInfos = filterForkedParentSessions(infos, showForkedParents);
-
-		const sessions = new Map<string, SessionSummary>();
-		for (const s of visibleInfos) {
-			const isPinned = this.stateStore?.isSessionPinned(targetCwd, s.path);
-			const nativeCli =
-				s.nativeCli ?? [...this.convs.values()].find((conv) => conv.session.sessionFile === s.path)?.nativeCli?.config;
-			const firstMessage =
-				nativeCli && s.messageCount === 0 ? "" : s.firstMessage ? clipListText(s.firstMessage) : s.firstMessage;
-			const displayName =
-				s.name?.trim() || (firstMessage ? clipListText(firstMessage.trim().replace(/\s+/g, " ")) : undefined);
-			sessions.set(s.path, {
-				path: s.path,
-				...(nativeCli ? { nativeCli } : {}),
-				...(s.id ? { sessionId: s.id } : {}),
-				cwd: targetCwd,
-				name: s.name,
-				displayName,
-				firstMessage,
-				messageCount: s.messageCount,
-				modified: s.modified.getTime(),
-				source: "web",
-				...(isPinned ? { pinned: true } : {}),
-				...(s.parentSessionPath ? { parentSessionPath: s.parentSessionPath } : {}),
-			});
-		}
-		const sorted = [...sessions.values()].sort((a, b) => b.modified - a.modified);
-		return Number.isFinite(limit) ? sorted.slice(0, limit) : sorted;
+		return piSessionCatalog.buildSessionSummaries({
+			targetCwd,
+			infos,
+			limit,
+			showForkedParentSessions: this.settingsSvc.current.showForkedParentSessions === true,
+			isSessionPinned: (cwd, path) => Boolean(this.stateStore?.isSessionPinned(cwd, path)),
+			findNativeCliConfig: (sessionPath) =>
+				[...this.convs.values()].find((conv) => conv.session.sessionFile === sessionPath)?.nativeCli?.config,
+		});
 	}
 
-	private async pushSessions(): Promise<void> {
+	private async pushSessions(opts?: { force?: boolean }): Promise<void> {
 		if (!this.sessionsRequested) return;
 		const cwd = this.cwd;
 		try {
-			const { sessions, hasMore } = await this.sessionListPayload(cwd);
+			const { sessions, hasMore } = await this.sessionListPayload(cwd, opts);
 			this.emit({ type: "sessions", sessions, cwd, ...(hasMore ? { hasMore: true } : {}) });
 		} catch {
 			this.emit({ type: "sessions", sessions: [], cwd });
 		}
 	}
 
-	async pushSessionsForCwd(targetCwd: string): Promise<void> {
+	async pushSessionsForCwd(targetCwd: string, opts?: { force?: boolean }): Promise<void> {
+		if (this.disposed) return;
 		try {
-			const { sessions, hasMore } = await this.sessionListPayload(targetCwd);
+			const { sessions, hasMore } = await this.sessionListPayload(targetCwd, opts);
 			this.emit({ type: "sessions", sessions, cwd: targetCwd, ...(hasMore ? { hasMore: true } : {}) });
 		} catch {
 			this.emit({ type: "sessions", sessions: [], cwd: targetCwd });
@@ -17107,7 +16790,6 @@ export class ClientSession {
 				});
 				await new Promise<void>((r) => setImmediate(r));
 				if (this.sessionsRequested) {
-					ClientSession.sessionInfosCache.delete(normalizePathKey(abs));
 					void this.loadSessionInfos(abs, { listOnly: true }).catch(() => {});
 				}
 				let resumeSkipped: SessionOwnerInfo | null = null;
@@ -17822,8 +17504,6 @@ export class ClientSession {
 			clearTimeout(this.sessionsTimer);
 			this.sessionsTimer = null;
 		}
-		for (const timer of this.sessionsPushTimers.values()) clearTimeout(timer);
-		this.sessionsPushTimers.clear();
 		if (this.widgetsTimer) {
 			clearInterval(this.widgetsTimer);
 			this.widgetsTimer = null;

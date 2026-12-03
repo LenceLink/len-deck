@@ -215,7 +215,7 @@ export function GlobalSearchModal({
 
 	useEffect(() => {
 		if (!open) return;
-		appSend({ type: "list_sessions" });
+		if (cwd) appSend({ type: "list_sessions", path: cwd });
 		appSend({ type: "list_projects" });
 		const qq = query.trim();
 		if (qq && searchTabEnabled) {
@@ -409,7 +409,7 @@ export function GlobalSearchModal({
 				onClose();
 			} else if (item.kind === "project") {
 				onSwitchProject(item.path);
-				appSend({ type: "list_sessions" });
+				appSend({ type: "list_sessions", path: item.path });
 				appSend({ type: "list_projects" });
 				const qq = deferredQuery.trim();
 				if (qq && searchTabEnabled) {

@@ -100,8 +100,8 @@ export interface DispatchSession {
 	getToolInfo?(name: string): void | Promise<void>;
 	getToolPrompt?(name: string): void | Promise<void>;
 	getCompactedMessages?(compactionMessageId: string, targetConvId?: string): void | Promise<void>;
-	refreshSessions(): Promise<void>;
-	pushSessionsForCwd?(targetCwd: string): Promise<void>;
+	refreshSessions(opts?: { force?: boolean }): Promise<void>;
+	pushSessionsForCwd?(targetCwd: string, opts?: { force?: boolean }): Promise<void>;
 	setSessionListLimit?(cwd: string, limit?: number): number;
 	pushProjects(): Promise<void>;
 	removeProject(path: string): Promise<void>;

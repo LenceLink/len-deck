@@ -110,7 +110,7 @@ interface LeftPanelProps {
 	panelSend: (
 		msg:
 			| { type: "new_chat"; cwd?: string }
-			| { type: "list_sessions"; path?: string; limit?: number }
+			| { type: "list_sessions"; path: string; limit?: number; force?: boolean }
 			| { type: "list_projects" }
 			| { type: "switch_session"; path: string; engine?: EngineId }
 			| { type: "switch_conversation"; id: string; engine?: EngineId }
@@ -1721,19 +1721,19 @@ export const LeftPanel = memo(function LeftPanel({
 	);
 
 	// 刷新项目列表及所有已展开项目的会话列表
-	const refreshExpandedProjects = useCallback(() => {
+	const refreshExpandedProjects = useCallback((opts?: { force?: boolean }) => {
 		if (!ready || status !== "open") return;
 		panelSend({ type: "list_projects" });
 		const curNorm = normalizeSessionPathKey(currentCwd);
 		if (cwd) {
-			panelSend({ type: "list_sessions", limit: serverListLimit(cwd) });
+			panelSend({ type: "list_sessions", path: cwd, limit: serverListLimit(cwd), ...(opts?.force ? { force: true } : {}) });
 		}
 		for (const p of effectiveProjects) {
 			const pNorm = normalizeSessionPathKey(p.path);
 			if (pNorm === curNorm) continue;
 			if (expandedProjects.has(pNorm)) {
 				const limit = serverListLimit(p.path);
-				if (requestSessions({ type: "list_sessions", path: p.path, limit })) {
+				if (requestSessions({ type: "list_sessions", path: p.path, limit, ...(opts?.force ? { force: true } : {}) })) {
 					initialRequestedRef.current.add(pNorm);
 				}
 			}
@@ -2937,7 +2937,7 @@ export const LeftPanel = memo(function LeftPanel({
 								disabled={!ready || status !== "open"}
 								onClick={(e) => {
 									e.stopPropagation();
-									refreshExpandedProjects();
+									refreshExpandedProjects({ force: true });
 								}}
 							>
 								<FiRefreshCw />
