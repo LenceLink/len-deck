@@ -1,4 +1,14 @@
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+	Fragment,
+	memo,
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+	type ReactNode,
+} from "react";
 import { appResourceCrossOrigin } from "../base-url";
 import { FiList, FiSquare, FiPaperclip, FiArrowUp, FiBookOpen, FiMic, FiCamera, FiTarget } from "react-icons/fi";
 import type {
@@ -464,7 +474,8 @@ export const ChatInput = memo(function ChatInput({
 			if (capped.trim()) localStorage.setItem(localKey, JSON.stringify({ text: capped, ts }));
 			else localStorage.removeItem(localKey);
 		} catch {}
-		if (!groupDevices && !preserveAcrossRef.current) appSend({ type: "draft_update", sessionId: sid, text: capped, ts });
+		if (!groupDevices && !preserveAcrossRef.current)
+			appSend({ type: "draft_update", sessionId: sid, text: capped, ts });
 	};
 
 	const flushComposerDraft = () => {
@@ -1114,13 +1125,7 @@ export const ChatInput = memo(function ChatInput({
 		let h: number;
 
 		ta.style.height = "auto";
-		let naturalH = ta.scrollHeight;
-		// 空输入状态下浏览器不会把折行的 placeholder 算进 scrollHeight，临时写入测算后立即还原
-		if (!isManualFixed && !text && placeholderText && ta.value === "") {
-			ta.value = placeholderText;
-			naturalH = Math.max(naturalH, ta.scrollHeight);
-			ta.value = "";
-		}
+		const naturalH = ta.scrollHeight;
 
 		if (isManualFixed) {
 			h = Math.min(composerH, maxCap);
@@ -1135,7 +1140,7 @@ export const ChatInput = memo(function ChatInput({
 			const grew = box.getBoundingClientRect().height - hBefore;
 			list.scrollTop = stBefore + grew;
 		}
-	}, [text, composerH, placeholderText]);
+	}, [text, composerH]);
 
 	useLayoutEffect(() => {
 		syncTextareaHeight();
@@ -1651,8 +1656,8 @@ export const ChatInput = memo(function ChatInput({
 
 	const canSteer = Boolean(
 		capabilities.steer !== false &&
-			!isDsh &&
-			((engine !== "agy-acp" && engine !== "agy-quick" && engine !== "agy") || agySteerOnSend),
+		!isDsh &&
+		((engine !== "agy-acp" && engine !== "agy-quick" && engine !== "agy") || agySteerOnSend),
 	);
 	const showGoalToggle = !groupDevices && goalModeEnabled && !goalActive;
 	const goalToggle = showGoalToggle ? (

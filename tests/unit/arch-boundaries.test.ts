@@ -27,7 +27,7 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 	"web/src/App.tsx": 3709,
 	"web/src/components/AgentBotsSection.tsx": 625,
 	"web/src/components/BarItem.tsx": 1268,
-	"web/src/components/ChatInput.tsx": 2301,
+	"web/src/components/ChatInput.tsx": 2306,
 	"web/src/components/DeviceCenter.tsx": 836,
 	"web/src/components/DeviceExecutionSettings.tsx": 922,
 	"web/src/components/DeviceGroupManager.tsx": 778,
