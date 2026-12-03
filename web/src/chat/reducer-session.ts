@@ -19,6 +19,7 @@ import {
 	writeCachedProjects,
 	writeCachedSessions,
 } from "./chat-storage";
+import { resetStateForEngineSwitch } from "./state-ownership";
 import type { Action, ChatState } from "./chat-types";
 
 const MAX_LIVE_OUTPUT = 200_000;
@@ -70,8 +71,21 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				hostMetrics: action.status === "closed" ? null : state.hostMetrics,
 				latencyMs: action.status === "open" ? state.latencyMs : null,
 			};
-		case "sync_cached_sessions":
-			return { ...state, sessions: action.sessions };
+		case "sync_cached_sessions": {
+			const normCwd = normalizeSessionPathKey(state.state?.cwd);
+			return {
+				...state,
+				sessions: action.sessions,
+				...(normCwd
+					? {
+							projectSessions: {
+								...(state.projectSessions ?? {}),
+								[normCwd]: action.sessions,
+							},
+						}
+					: {}),
+			};
+		}
 		case "host_metrics":
 			return {
 				...state,
@@ -79,7 +93,6 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				...(action.latencyMs !== undefined ? { latencyMs: action.latencyMs } : {}),
 			};
 		case "ready": {
-			const engineChanged = Boolean(state.engine && action.engine && state.engine !== action.engine);
 			return {
 				...state,
 				serverVersion: action.serverVersion,
@@ -89,22 +102,7 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				tabs: action.tabs,
 				ready: true,
 				...(action.engines ? { engines: action.engines } : {}),
-				...(engineChanged
-					? ({
-							models: [],
-							dsh: null,
-							dshPatches: null,
-							dshMarket: null,
-							dshPresets: null,
-							dshPermission: null,
-							claudePermission: null,
-							questionQueue: null,
-							question: null,
-							remoteQuestion: null,
-						} satisfies Partial<ChatState>)
-					: action.engine && action.engine !== "pi" && state.questionQueue !== null
-						? ({ questionQueue: null } satisfies Partial<ChatState>)
-						: {}),
+				...resetStateForEngineSwitch(state, action.engine),
 				...(typeof action.latencyMs === "number" && state.latencyMs == null ? { latencyMs: action.latencyMs } : {}),
 				protocolMismatch: action.protocolVersion !== undefined && action.protocolVersion !== PROTOCOL_VERSION,
 			};
@@ -113,9 +111,18 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 			const prevCwd = state.state?.cwd;
 			const prevConvId = state.state?.conversationId;
 			const nextCwd = action.state.cwd;
+			const normNextCwd = normalizeSessionPathKey(nextCwd);
 			let nextSessions = state.sessions;
+			let nextProjectSessions = state.projectSessions;
 			if (nextCwd && nextCwd !== prevCwd) {
-				nextSessions = readCachedSessions(nextCwd, state.engine);
+				const fromMap = normNextCwd ? state.projectSessions?.[normNextCwd] : undefined;
+				nextSessions = fromMap ?? readCachedSessions(nextCwd, state.engine);
+				if (normNextCwd && !fromMap && nextSessions.length > 0) {
+					nextProjectSessions = {
+						...(state.projectSessions ?? {}),
+						[normNextCwd]: nextSessions,
+					};
+				}
 			}
 			const normPath = (s?: string) => (s ?? "").trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
 			let nextTransition = state.transition;
@@ -159,6 +166,7 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				optimisticQueue: reconciled.tracker,
 				transition: nextTransition,
 				sessions: nextSessions,
+				projectSessions: nextProjectSessions,
 				approval: reconciled.state.pendingApproval ?? null,
 				approvals:
 					reconciled.state.pendingApprovals ??
@@ -312,7 +320,9 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 			return { ...state, engines: action.engines };
 		case "sessions": {
 			const targetCwd = action.cwd ?? (action as any).targetCwd;
-			const isCurrent = !targetCwd || normalizeSessionPathKey(targetCwd) === normalizeSessionPathKey(state.state?.cwd);
+			const normCurrent = normalizeSessionPathKey(state.state?.cwd);
+			const normTarget = normalizeSessionPathKey(targetCwd) || normCurrent;
+			const isCurrent = !targetCwd || normTarget === normCurrent;
 			const withHasMore = (key: string) => {
 				const prev = state.projectSessionsHasMore ?? {};
 				if (Boolean(prev[key]) === Boolean(action.hasMore)) return state.projectSessionsHasMore;
@@ -321,30 +331,18 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				else delete next[key];
 				return next;
 			};
-			if (isCurrent) {
-				writeCachedSessions(state.state?.cwd, action.sessions, state.engine);
-				const normCurrent = normalizeSessionPathKey(state.state?.cwd);
-				return {
-					...state,
-					sessions: action.sessions,
-					projectSessions: normCurrent
-						? {
-								...(state.projectSessions ?? {}),
-								[normCurrent]: action.sessions,
-							}
-						: state.projectSessions,
-					projectSessionsHasMore: normCurrent ? withHasMore(normCurrent) : state.projectSessionsHasMore,
-				};
-			}
-			writeCachedSessions(targetCwd, action.sessions, state.engine);
-			const normTarget = normalizeSessionPathKey(targetCwd);
+			writeCachedSessions(isCurrent ? state.state?.cwd : targetCwd, action.sessions, state.engine);
+			const nextProjectSessions = normTarget
+				? {
+						...(state.projectSessions ?? {}),
+						[normTarget]: action.sessions,
+					}
+				: state.projectSessions;
 			return {
 				...state,
-				projectSessions: {
-					...(state.projectSessions ?? {}),
-					[normTarget]: action.sessions,
-				},
-				projectSessionsHasMore: withHasMore(normTarget),
+				...(isCurrent ? { sessions: action.sessions } : {}),
+				projectSessions: nextProjectSessions,
+				projectSessionsHasMore: normTarget ? withHasMore(normTarget) : state.projectSessionsHasMore,
 			};
 		}
 		case "conversations":
@@ -367,7 +365,10 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 			return { ...state, projects: nextProjects };
 		}
 		case "transition_start": {
-			const cachedTargetSessions = action.kind === "cwd" ? readCachedSessions(action.target, state.engine) : null;
+			const normTarget = action.kind === "cwd" ? normalizeSessionPathKey(action.target) : "";
+			const fromMap = normTarget ? state.projectSessions?.[normTarget] : undefined;
+			const cachedTargetSessions =
+				action.kind === "cwd" ? (fromMap ?? readCachedSessions(action.target, state.engine)) : null;
 			return {
 				...state,
 				...(cachedTargetSessions && cachedTargetSessions.length > 0 ? { sessions: cachedTargetSessions } : {}),

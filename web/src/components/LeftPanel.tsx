@@ -1455,13 +1455,10 @@ export const LeftPanel = memo(function LeftPanel({
 			const pConvsAll = convsByProject.get(pNorm) ?? [];
 
 			const pStateSessions = projectSessions?.[pNorm];
-			const propSessionsMatch = Boolean(
-				sessions && sessions.length > 0 && isSessionMatchingProject(sessions[0], p.path),
-			);
-			const pCached = readCachedSessions(p.path, engine);
-			const pRawSessions = propSessionsMatch
-				? sessions
-				: (pStateSessions ?? (pCached && pCached.length > 0 ? pCached : undefined) ?? (active ? sessions : []));
+			const pRawSessions =
+				pStateSessions ??
+				(active && sessions.length > 0 ? sessions : undefined) ??
+				readCachedSessions(p.path, engine);
 			const isLoadingSessions =
 				!active && pStateSessions === undefined && loadingProjects.has(pNorm) && pRawSessions.length === 0;
 

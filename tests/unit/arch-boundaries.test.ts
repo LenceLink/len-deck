@@ -70,6 +70,16 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 	"web/src/use-chat.ts": 938,
 };
 
+/** 尚未拆完的存量超标后端核心文件行数基线（只降不升，每完成一个 4.x 子步同步下调） */
+const LEGACY_SERVER_LINE_BASELINE: Record<string, number> = {
+	"server/agent-service.ts": 17579,
+	"server/universal/universal-session.ts": 8056,
+	"server/dsh/dsh-agent-service.ts": 6077,
+	"server/index.ts": 3358,
+	"server/plugins.ts": 5110,
+	"server/device-center/hub.ts": 4313,
+};
+
 /** 禁止被契约层及已解耦外围模块反向引用的巨型/入口模块 */
 const FORBIDDEN_GOD_TARGETS = new Set([
 	"server/agent-service.ts",
@@ -387,6 +397,19 @@ describe("architecture boundaries", () => {
 			}
 		}
 
+		expect(violations).toEqual([]);
+	});
+
+	it("存量后端巨型文件遵循只降不升行数基线（LEGACY_SERVER_LINE_BASELINE）", () => {
+		const violations: string[] = [];
+		for (const [rel, baseline] of Object.entries(LEGACY_SERVER_LINE_BASELINE)) {
+			const fileAbs = join(root, rel);
+			if (!existsSync(fileAbs)) continue;
+			const lineCount = readFileSync(fileAbs, "utf8").split("\n").length;
+			if (lineCount > baseline) {
+				violations.push(`${rel}: ${lineCount} 行超过存量基线 ${baseline} 行`);
+			}
+		}
 		expect(violations).toEqual([]);
 	});
 });

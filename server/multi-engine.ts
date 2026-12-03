@@ -1,5 +1,6 @@
 import { isNativeCliEngineId } from "./engine-catalog.js";
 import { buildEngineHandoffPrompt, extractHandoffSource } from "./engine-handoff.js";
+import { isConcurrentHostCommand } from "./domains/command-routing.js";
 import type { DispatchSession, EngineService } from "./engine-service.js";
 import { deleteSessionWithLifecycle } from "./session-lifecycle.js";
 import { UnifiedSessionIndex } from "./unified-sessions.js";
@@ -572,7 +573,7 @@ export class MultiEngineBroker {
 		targetService?: EngineService;
 		rewrittenMsg?: ClientMessage;
 	}> {
-		if (msg.type === "list_sessions" || msg.type === "search_sessions") {
+		if (isConcurrentHostCommand(msg.type)) {
 			return this.routeMessageInner(msg);
 		}
 		return this.enqueueRoute(() => this.routeMessageInner(msg));
