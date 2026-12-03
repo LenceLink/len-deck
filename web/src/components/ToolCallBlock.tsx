@@ -55,6 +55,7 @@ import {
 	parseDelegateArgs,
 	parseQuestionnaireArgs,
 	resolveToolHeadline,
+	resolveToolSemanticKind,
 	toolArgHints,
 	type DelegateField,
 } from "../tool-args";
@@ -282,7 +283,7 @@ const ToolCallCapsule = memo(function ToolCallCapsule({
 	rootRef: React.RefObject<HTMLDivElement | null>;
 }) {
 	const t = useT();
-	const isPresent = block.name === PRESENT_FILES_TOOL_NAME;
+	const isPresent = block.name === PRESENT_FILES_TOOL_NAME || resolveToolSemanticKind(block.name) === "present";
 	const isBash = isBashToolName(block.name);
 
 	const running = !view.result && view.streaming && !view.status;
@@ -508,7 +509,7 @@ const ToolCallCard = memo(function ToolCallCard({
 }: ToolCallBlockProps & { rootRef: React.RefObject<HTMLDivElement | null> }) {
 	const t = useT();
 	const [open, setOpen] = useState<boolean | null>(null);
-	const isPresent = block.name === PRESENT_FILES_TOOL_NAME;
+	const isPresent = block.name === PRESENT_FILES_TOOL_NAME || resolveToolSemanticKind(block.name) === "present";
 	const expanded = open ?? (isPresent ? true : wrap);
 	const shown = expanded || forceOpen;
 	const { copied, copy } = useCopyFeedback({ duration: 1200 });
@@ -554,13 +555,14 @@ const ToolCallCard = memo(function ToolCallCard({
 		);
 	}, [showImages, view.result]);
 
-	const isDelegate = block.name === "delegate_task";
+	const semanticKind = resolveToolSemanticKind(block.name);
+	const isDelegate = semanticKind === "delegate";
 	const delegateArgs = useMemo(() => {
 		if (!isDelegate || !shown) return {};
 		return parseDelegateArgs(block.argumentsText);
 	}, [isDelegate, shown, block.argumentsText]);
 
-	const isCodemode = block.name === "codemode";
+	const isCodemode = semanticKind === "codemode";
 	const codemodeArgs = useMemo(
 		() => (isCodemode && shown ? parseCodemodeArgs(block.argumentsText) : null),
 		[isCodemode, shown, block.argumentsText],
@@ -601,7 +603,9 @@ const ToolCallCard = memo(function ToolCallCard({
 
 	const detailsConv =
 		isDelegate && view.result && typeof view.result.details === "object" && view.result.details !== null
-			? ((view.result.details as Record<string, unknown>).convId as string | undefined)
+			? (((view.result.details as Record<string, unknown>).convId ??
+					(view.result.details as Record<string, unknown>).sessionId ??
+					(view.result.details as Record<string, unknown>).agentId) as string | undefined)
 			: undefined;
 
 	const delegateConvId = useMemo(() => {

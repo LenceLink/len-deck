@@ -31,6 +31,70 @@ export interface ToolArgHints {
 	questionTitle?: string;
 }
 
+export type ToolSemanticKind =
+	| "shell"
+	| "read"
+	| "write"
+	| "search"
+	| "delegate"
+	| "present"
+	| "question"
+	| "codemode"
+	| "hook"
+	| "other";
+
+/** 统一归一化各引擎（pi / agy-acp / claude / codex / codebuddy / dsh）的工具语义类别 */
+export function resolveToolSemanticKind(name: string): ToolSemanticKind {
+	switch (name.toLowerCase()) {
+		case "bash":
+		case "run_command":
+			return "shell";
+		case "read":
+		case "read_file":
+		case "view_file":
+			return "read";
+		case "write":
+		case "write_file":
+		case "write_to_file":
+		case "edit":
+		case "edit_file":
+		case "multiedit":
+		case "patch":
+		case "replace_file_content":
+		case "multi_replace_file_content":
+			return "write";
+		case "tool_search":
+		case "toolsearch":
+		case "glob":
+		case "grep":
+		case "grep_search":
+		case "find_by_name":
+			return "search";
+		case "delegate_task":
+		case "subagent":
+		case "subagent_spawn":
+		case "tool-subagent":
+		case "tool-subagent-fork":
+			return "delegate";
+		case "present":
+		case "present_files":
+		case "presented_files":
+			return "present";
+		case "ask_user_question":
+		case "askuserquestion":
+		case "ask_question":
+		case "askquestion":
+			return "question";
+		case "codemode":
+		case "eval":
+			return "codemode";
+		case "hook":
+			return "hook";
+		default:
+			return "other";
+	}
+}
+
 export interface ToolHeadline {
 	text: string;
 	title?: string;
@@ -132,13 +196,28 @@ export function resolveToolHeadline(args: {
 				className: "toolcall-path",
 			};
 		}
-		case "delegate_task": {
-			if (!hints.agent) return null;
+		case "delegate_task":
+		case "subagent":
+		case "subagent_spawn":
+		case "tool-subagent":
+		case "tool-subagent-fork": {
+			const label = hints.agent || hints.skillName;
+			if (!label) return null;
 			return {
-				text: hints.agent,
-				title: hints.agent,
+				text: label,
+				title: label,
 				prefix: "◈ ",
 				className: "toolcall-agent",
+			};
+		}
+		case "present":
+		case "present_files":
+		case "presented_files": {
+			if (!hints.path) return null;
+			return {
+				text: baseFileName(hints.path),
+				title: hints.path,
+				className: "toolcall-path",
 			};
 		}
 		case "codemode":
@@ -154,7 +233,9 @@ export function resolveToolHeadline(args: {
 		case "tool_search":
 		case "toolsearch":
 		case "glob":
-		case "grep": {
+		case "grep":
+		case "grep_search":
+		case "find_by_name": {
 			if (!hints.query) return null;
 			return {
 				text: hints.query,

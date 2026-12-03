@@ -47,7 +47,7 @@ import { uploadLimitBytes } from "../payload-limits.js";
 import { TerminalManager, loadCommands, makePersistentTerminalTools, saveCommandsFile } from "../terminals.js";
 import { createClientTerminalManager, pushTerminalHostSnapshot } from "../domains/terminal-host.js";
 import { TERMINAL_TOOL_NAMES } from "../tool-manager.js";
-import { unattendedApprovalTimeoutMs } from "../tool-approval.js";
+import { ApprovalCoordinator } from "../domains/approval-coordinator.js";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { BgTaskCoordinator } from "../domains/bg-tasks.js";
 import {
@@ -335,18 +335,19 @@ export class UniversalSession implements DispatchSession {
 	private deltaSeq = 0;
 	private snapshotTimer: NodeJS.Timeout | null = null;
 	private pendingToolResults: UiMessage[] = [];
-	/** Engine permission requests awaiting a human answer: approval id -> request info. */
-	private readonly pendingApprovals = new Map<
-		string,
-		{ requestId: string; toolName: string; driver?: BaseAgentDriver; approval: UiToolApproval }
-	>();
+	/** Engine permission requests awaiting a human answer, managed by ApprovalCoordinator. */
+	private readonly approvalCoordinator = new ApprovalCoordinator<BaseAgentDriver | undefined>({
+		getClientId: () => this.clientId,
+		hasAttachedClients: () => this.sinks.size > 0,
+		send: (msg) => this.send(msg),
+		flushSnapshot: () => this.flushSnapshot(),
+		emitNotice: (level, text, textEn) => this.emitNotice(level, text, textEn),
+	});
 	/** 引擎交互式提问挂起表（例如 ACP elicitation/create）：question id -> 请求上下文 */
 	private readonly pendingQuestions = new Map<
 		string,
 		{ requestId: string; driver?: BaseAgentDriver; pending: UiPendingQuestion }
 	>();
-	/** Auto-deny timers for approvals nobody may answer (unattended runs). */
-	private readonly approvalTimers = new Map<string, NodeJS.Timeout>();
 	private readonly sessionDrafts = new SessionDraftCache();
 	private followUpQueues = new Map<string, QueuedMessageEntry[]>();
 
@@ -3560,15 +3561,6 @@ export class UniversalSession implements DispatchSession {
 		},
 	): void {
 		const id = `${opts?.idPrefix ?? ""}${requestId}`;
-		if (this.sinks.size === 0) {
-			void driver.respondApproval(requestId, "deny", undefined, "no attached client");
-			this.emitNotice(
-				"warning",
-				`无人可答的审批（该会话没有已连接的界面）：已拒绝工具 ${toolName}。`,
-				`Approval nobody can answer (no attached client): tool ${toolName} was denied.`,
-			);
-			return;
-		}
 		const convId = opts?.conversationId ?? this.turnConvId ?? this.activeConvId;
 		const approval: UiToolApproval = {
 			id,
@@ -3583,27 +3575,16 @@ export class UniversalSession implements DispatchSession {
 			...(opts?.conversationTitle ? { conversationTitle: opts.conversationTitle } : {}),
 			...(opts?.suggestions ? { suggestions: opts.suggestions } : {}),
 		} as UiToolApproval;
-		this.pendingApprovals.set(id, { requestId, toolName, driver, approval });
-		const timeoutMs = unattendedApprovalTimeoutMs(this.clientId);
-		if (timeoutMs !== null) {
-			const timer = setTimeout(() => {
-				this.approvalTimers.delete(id);
-				const entry = this.pendingApprovals.get(id);
-				if (!entry) return;
-				this.pendingApprovals.delete(id);
-				void (entry.driver ?? driver).respondApproval(entry.requestId, "deny", undefined, "unattended timeout");
-				this.send({ type: "tool_approval_resolved", id });
-				this.flushSnapshot();
-				this.emitNotice(
-					"warning",
-					`无人值守审批超时（${Math.round(timeoutMs / 1000)}s）：已拒绝工具 ${toolName}。`,
-					`Unattended approval timed out after ${Math.round(timeoutMs / 1000)}s: tool ${toolName} was denied.`,
-				);
-			}, timeoutMs);
-			timer.unref?.();
-			this.approvalTimers.set(id, timer);
-		}
-		this.send({ type: "tool_approval_pending", ...approval });
+		this.approvalCoordinator.enqueue({
+			id,
+			requestId,
+			toolName,
+			approval,
+			meta: driver,
+			onRespond: (decision, editedParams, reason) => {
+				void (driver ?? this.driver).respondApproval(requestId, decision, editedParams, reason);
+			},
+		});
 	}
 
 	resolveToolApproval(
@@ -3613,51 +3594,22 @@ export class UniversalSession implements DispatchSession {
 		reason?: string,
 		_scope?: unknown,
 	): boolean {
-		const entry = this.pendingApprovals.get(id);
-		if (!entry) return false;
-		this.pendingApprovals.delete(id);
-		this.clearApprovalTimer(id);
-		// A subagent prompt must be answered on the subagent own driver (its own CLI process).
-		void (entry.driver ?? this.driver).respondApproval(entry.requestId, decision, editedParams, reason);
-		this.send({ type: "tool_approval_resolved", id });
-		this.flushSnapshot();
-		return true;
-	}
-
-	private clearApprovalTimer(id: string): void {
-		const timer = this.approvalTimers.get(id);
-		if (!timer) return;
-		clearTimeout(timer);
-		this.approvalTimers.delete(id);
+		return this.approvalCoordinator.resolve(id, decision, editedParams, reason);
 	}
 
 	/** Deny every outstanding approval (turn aborted/ended) so the engine never hangs. */
 	private denyPendingApprovals(reason: string): void {
-		if (this.pendingApprovals.size === 0) return;
-		for (const [id, entry] of this.pendingApprovals) {
-			this.clearApprovalTimer(id);
-			void (entry.driver ?? this.driver).respondApproval(entry.requestId, "deny", undefined, reason);
-			this.send({ type: "tool_approval_resolved", id });
-		}
-		this.pendingApprovals.clear();
-		this.flushSnapshot();
+		this.approvalCoordinator.denyAll(reason);
 	}
 
 	/** 当前会话挂起的首个审批（快照恢复用：前端 approvals 会在每次 snapshot 时被覆盖） */
 	private getPendingApprovalForConv(convId: string): UiToolApproval | null {
-		for (const entry of this.pendingApprovals.values()) {
-			if (!entry.approval.conversationId || entry.approval.conversationId === convId) return entry.approval;
-		}
-		return null;
+		return this.approvalCoordinator.getFirstForConv(convId);
 	}
 
 	/** 当前会话所有挂起审批（多端同步与断线重连恢复） */
 	private getPendingApprovalsForConv(convId: string): UiToolApproval[] {
-		const list: UiToolApproval[] = [];
-		for (const entry of this.pendingApprovals.values()) {
-			if (!entry.approval.conversationId || entry.approval.conversationId === convId) list.push(entry.approval);
-		}
-		return list;
+		return this.approvalCoordinator.getAllForConv(convId);
 	}
 
 	/** 获取指定会话当前挂起的首个交互式问卷（用于快照恢复与多端同步） */
