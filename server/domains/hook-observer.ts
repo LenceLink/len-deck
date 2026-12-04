@@ -11,7 +11,7 @@
  * 本域只出纯数据、不 import 任何引擎实现（守卫见 `tests/unit/arch-boundaries.test.ts`），
  * 由各引擎薄层负责投递到各自的 wire 通道。
  */
-import type { HookObservation, HookPhase, HookSource } from "../contracts/hook-events.js";
+import type { HookObservation, HookObservationSink, HookPhase, HookSource } from "../contracts/hook-events.js";
 import type { UiMessage } from "../protocol.js";
 
 /** 伪工具名：前端 `web/src/tool-args.ts` 已按该名字渲染 `Hook · <event>` 标题 */
@@ -162,4 +162,136 @@ export class HookObservationBuffer {
 	clear(): void {
 		this.seen.clear();
 	}
+}
+
+/**
+ * pi 扩展 handlers 的最小形状（只依赖 SDK 的结构，不 import SDK 运行时，
+ * 以满足 `server/domains/*` 不得反向引用引擎实现的守卫）。
+ */
+export interface ObservableExtension {
+	path: string;
+	hidden?: boolean;
+	handlers: Map<string, Array<(...args: unknown[]) => Promise<unknown>>>;
+}
+
+/**
+ * 有界观测记录器：第 2 步只做服务端记录（不进 UI、不进上下文），
+ * 第 3 步接 UI 时由各引擎薄层从这里读取。
+ */
+export interface HookObservationRecorder extends HookObservationSink {
+	readonly entries: readonly HookObservation[];
+	clear(): void;
+}
+
+export function createHookObservationRecorder(capacity = 256): HookObservationRecorder {
+	const entries: HookObservation[] = [];
+	return {
+		entries,
+		onHookObservation(observation) {
+			entries.push(observation);
+			// 超出容量时丢最旧，保持有界
+			if (entries.length > capacity) entries.splice(0, entries.length - capacity);
+		},
+		clear() {
+			entries.length = 0;
+		},
+	};
+}
+
+/** 进程级默认记录器：`observeExtensionHooks` 不传 sink 时使用，避免各引擎重复建实例。 */
+export const defaultHookObservationRecorder = createHookObservationRecorder();
+
+/** pi 侧 hook 观测开关：关闭时 `observeExtensionHooks` 原样返回，绝不包装。 */
+export function isHookObservationEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = String(env.PI_WEB_HOOK_OBSERVE ?? "")
+		.trim()
+		.toLowerCase();
+	return raw === "1" || raw === "true" || raw === "on" || raw === "yes";
+}
+
+/** 观测摘要：把 handler 返回值压成一行，避免整包 JSON 进日志/存储。 */
+function summarizeHandlerResult(result: unknown): { summary: string; mutated: boolean } {
+	if (result === undefined || result === null) return { summary: "", mutated: false };
+	if (typeof result === "object") {
+		const r = result as Record<string, unknown>;
+		if (r.block === true) return { summary: `block: ${String(r.reason ?? "").slice(0, 200)}`, mutated: true };
+		if (Array.isArray(r.messages)) return { summary: `messages ×${r.messages.length}`, mutated: true };
+		if (typeof r.systemPrompt === "string") return { summary: "systemPrompt 改写", mutated: true };
+		if (r.cancel === true) return { summary: "cancel", mutated: true };
+		try {
+			const json = JSON.stringify(r);
+			return { summary: json.length > 200 ? `${json.slice(0, 200)}…` : json, mutated: true };
+		} catch {
+			return { summary: "[unserializable result]", mutated: true };
+		}
+	}
+	return { summary: String(result).slice(0, 200), mutated: true };
+}
+
+/**
+ * 给 pi 扩展的 handlers 包一层**只读**观测 wrapper（pi 薄层用）。
+ *
+ * 不变量（任一条被破坏都会影响 pi 现有功能，故单测逐条锁死）：
+ * 1. 返回值与入参逐字透传：wrapper 不改 `args`、不改 handler 返回值、不吞异常；
+ * 2. 观测自身整体 try/catch，失败静默降级为「不观测」，绝不向 runner 抛错
+ *    （抛错会被 SDK 记成扩展错误，污染 `onError` 语义）；
+ * 3. **新建 Map 与数组**，不原地替换元素 —— SDK `pi.on()` 的退订靠
+ *    `handlers.indexOf(registeredHandler)`，原地替换会让扩展退订失效；
+ * 4. 只观测非内部扩展：pi-web-ui 自己注入的 `<inline:…>` / `<builtin:…>` / `hidden`
+ *    扩展跳过，避免自观测刷屏；
+ * 5. 开关关闭时原样返回，连 wrapper 都不创建。
+ */
+export function observeExtensionHooks<T extends ObservableExtension>(
+	extensions: readonly T[],
+	sink: HookObservationSink = defaultHookObservationRecorder,
+	options: { enabled?: boolean; policy?: (event: string) => boolean; buffer?: HookObservationBuffer } = {},
+): T[] {
+	const enabled = options.enabled ?? isHookObservationEnabled();
+	if (!enabled) return [...extensions];
+	const buffer = options.buffer ?? new HookObservationBuffer();
+
+	return extensions.map((ext) => {
+		// 内部扩展（pi-web-ui 注入 / SDK 内置）不观测
+		if (ext.hidden || ext.path.startsWith("<inline:") || ext.path.startsWith("<builtin:")) return ext;
+		const handlers = new Map<string, Array<(...args: unknown[]) => Promise<unknown>>>();
+		for (const [event, list] of ext.handlers) {
+			if (!shouldSurfaceHook(event, options.policy)) {
+				handlers.set(event, [...list]);
+				continue;
+			}
+			handlers.set(
+				event,
+				list.map((handler) => {
+					const observed = async (...args: unknown[]): Promise<unknown> => {
+						let result: unknown;
+						try {
+							result = await handler(...args);
+						} catch (err) {
+							// handler 自身的异常必须原样抛给 runner，观测不得吞掉
+							throw err;
+						}
+						try {
+							const { summary, mutated } = summarizeHandlerResult(result);
+							const observation = createHookObservation({
+								id: `${ext.path}|${event}|${Date.now()}`,
+								source: "pi-extension",
+								event,
+								origin: ext.path,
+								phase:
+									event === "tool_call" || event === "before_agent_start" || event === "input" ? "before" : "after",
+								summary,
+								mutated,
+							});
+							if (buffer.accept(observation)) sink.onHookObservation(observation);
+						} catch {
+							// 观测失败静默降级，绝不影响 handler 结果与 pi 行为
+						}
+						return result;
+					};
+					return observed;
+				}),
+			);
+		}
+		return { ...ext, handlers };
+	});
 }

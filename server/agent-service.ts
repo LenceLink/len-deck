@@ -21,6 +21,7 @@ import {
 import { getCachedBiliSamples, mergeBiliInternalSteps, prefetchBiliCacheSamples } from "./domains/bili-samples.js";
 import { calculateSupportedThinkingLevels } from "./domains/thinking-levels.js";
 import { buildPiEngineChrome } from "./domains/engine-chrome.js";
+import { observeExtensionHooks } from "./domains/hook-observer.js";
 import { readModelsJson } from "./model-resolver.js";
 
 const PI_THINKING_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -5009,19 +5010,14 @@ export class ClientSession {
 						},
 						extensionsOverride: (res) => {
 							const keepOwn = (e: { path: string; hidden?: boolean }) => isInternalExtension(e);
-							if (apply && apply.enabledExtensions.length > 0) {
-								const set = new Set(apply.enabledExtensions);
-								return {
-									...res,
-									extensions: res.extensions.filter((e) => keepOwn(e) || isExtensionEnabled(e, [...set])),
-								};
-							}
-							return {
-								...res,
-								extensions: res.extensions.filter(
-									(e) => keepOwn(e) || !isExtensionDisabled(e, this.settingsSvc.current.disabledExtensions),
-								),
-							};
+							const filtered = res.extensions.filter((e) =>
+								keepOwn(e) ||
+								(apply && apply.enabledExtensions.length > 0
+									? isExtensionEnabled(e, [...new Set(apply.enabledExtensions)])
+									: !isExtensionDisabled(e, this.settingsSvc.current.disabledExtensions)),
+							);
+							// hook 观测默认关闭（PI_WEB_HOOK_OBSERVE 未开启时原样返回），只读包装不改变 pi 行为
+							return { ...res, extensions: observeExtensionHooks(filtered) };
 						},
 						disabledBuiltinExtensions: SDK_DISABLED_BUILTIN_EXTENSIONS,
 						extensionFactories: [

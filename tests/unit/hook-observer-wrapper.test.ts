@@ -1,0 +1,174 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+	HookObservationBuffer,
+	isHookObservationEnabled,
+	observeExtensionHooks,
+	type ObservableExtension,
+} from "../../server/domains/hook-observer.js";
+import type { HookObservation } from "../../server/contracts/hook-events.js";
+
+function makeExtension(
+	path: string,
+	handlers: Record<string, Array<(...args: unknown[]) => Promise<unknown>>>,
+	hidden = false,
+): ObservableExtension {
+	return { path, hidden, handlers: new Map(Object.entries(handlers)) };
+}
+
+function collectSink() {
+	const seen: HookObservation[] = [];
+	return { seen, sink: { onHookObservation: (o: HookObservation) => void seen.push(o) } };
+}
+
+describe("pi 扩展 hook 只读观测 wrapper", () => {
+	it("开关关闭时原样返回，连 wrapper 都不创建", () => {
+		const handler = vi.fn(async () => "ok");
+		const ext = makeExtension("/ext/a.ts", { tool_call: [handler] });
+		const { seen, sink } = collectSink();
+
+		const out = observeExtensionHooks([ext], sink, { enabled: false });
+		expect(out[0]).toBe(ext); // 同一引用，未包装
+		expect(out[0].handlers.get("tool_call")?.[0]).toBe(handler);
+		expect(seen).toEqual([]);
+	});
+
+	it("isHookObservationEnabled 默认关闭，只认明确的开启取值", () => {
+		expect(isHookObservationEnabled({})).toBe(false);
+		expect(isHookObservationEnabled({ PI_WEB_HOOK_OBSERVE: "" })).toBe(false);
+		expect(isHookObservationEnabled({ PI_WEB_HOOK_OBSERVE: "0" })).toBe(false);
+		expect(isHookObservationEnabled({ PI_WEB_HOOK_OBSERVE: "false" })).toBe(false);
+		expect(isHookObservationEnabled({ PI_WEB_HOOK_OBSERVE: "1" })).toBe(true);
+		expect(isHookObservationEnabled({ PI_WEB_HOOK_OBSERVE: "true" })).toBe(true);
+		expect(isHookObservationEnabled({ PI_WEB_HOOK_OBSERVE: "ON" })).toBe(true);
+	});
+
+	it("入参与返回值逐字透传：不改 args、不改返回值", async () => {
+		const event = { toolName: "bash", input: { command: "ls" } };
+		const handler = vi.fn(async (e: unknown) => ({ block: true, reason: "denied" }));
+		const ext = makeExtension("/ext/a.ts", { tool_call: [handler as never] });
+		const { sink } = collectSink();
+
+		const wrapped = observeExtensionHooks([ext], sink, { enabled: true });
+		const observed = wrapped[0].handlers.get("tool_call")![0];
+		const result = await observed(event, { some: "ctx" });
+
+		// 返回值完全一致（同一引用语义：深比较相等）
+		expect(result).toEqual({ block: true, reason: "denied" });
+		// handler 收到的入参就是原对象，未被 wrapper 替换或改写
+		expect(handler).toHaveBeenCalledTimes(1);
+		expect(handler.mock.calls[0][0]).toBe(event);
+		expect(event).toEqual({ toolName: "bash", input: { command: "ls" } });
+	});
+
+	it("handler 抛出的异常原样抛给 runner，观测不得吞掉", async () => {
+		const boom = new Error("handler exploded");
+		const handler = vi.fn(async () => {
+			throw boom;
+		});
+		const ext = makeExtension("/ext/a.ts", { tool_call: [handler] });
+		const { seen, sink } = collectSink();
+
+		const wrapped = observeExtensionHooks([ext], sink, { enabled: true });
+		await expect(wrapped[0].handlers.get("tool_call")![0]({})).rejects.toBe(boom);
+		expect(seen).toEqual([]);
+	});
+
+	it("观测自身失败时静默降级，不影响 handler 结果", async () => {
+		const handler = vi.fn(async () => ({ messages: [] }));
+		const ext = makeExtension("/ext/a.ts", { tool_call: [handler as never] });
+		const throwingSink = {
+			onHookObservation: () => {
+				throw new Error("sink exploded");
+			},
+		};
+
+		const wrapped = observeExtensionHooks([ext], throwingSink, { enabled: true });
+		const result = await wrapped[0].handlers.get("tool_call")![0]({});
+		expect(result).toEqual({ messages: [] });
+		expect(handler).toHaveBeenCalledTimes(1);
+	});
+
+	it("新建 Map 与数组，不破坏 SDK pi.on() 的 indexOf 退订", async () => {
+		const h1 = vi.fn(async () => 1);
+		const h2 = vi.fn(async () => 2);
+		const ext = makeExtension("/ext/a.ts", { tool_call: [h1, h2] });
+		const { sink } = collectSink();
+
+		const wrapped = observeExtensionHooks([ext], sink, { enabled: true });
+		const list = wrapped[0].handlers.get("tool_call")!;
+		// 新数组：原数组未被改动
+		expect(list).not.toBe(ext.handlers.get("tool_call"));
+		expect(ext.handlers.get("tool_call")).toEqual([h1, h2]);
+		// 长度与顺序保持，元素被包装
+		expect(list).toHaveLength(2);
+		expect(list[0]).not.toBe(h1);
+		expect(await list[0]({})).toBe(1);
+		expect(await list[1]({})).toBe(2);
+	});
+
+	it("内部扩展（hidden / <inline:> / <builtin:>）不观测", () => {
+		const mk = (path: string, hidden = false) => makeExtension(path, { tool_call: [async () => 1] }, hidden);
+		const exts = [mk("<inline:pi-webui-persona>"), mk("<builtin:codemode>"), mk("/ext/a.ts", true), mk("/ext/user.ts")];
+		const { sink } = collectSink();
+
+		const out = observeExtensionHooks(exts, sink, { enabled: true });
+		expect(out[0]).toBe(exts[0]);
+		expect(out[1]).toBe(exts[1]);
+		expect(out[2]).toBe(exts[2]);
+		expect(out[3]).not.toBe(exts[3]); // 只有用户扩展被包装
+	});
+
+	it("默认白名单外的高频事件不包装、不观测", async () => {
+		const contextHandler = vi.fn(async () => ({ messages: [] }));
+		const toolHandler = vi.fn(async () => undefined);
+		const ext = makeExtension("/ext/a.ts", { context: [contextHandler as never], tool_call: [toolHandler] });
+		const { seen, sink } = collectSink();
+
+		const out = observeExtensionHooks([ext], sink, { enabled: true });
+		expect(out[0].handlers.get("context")![0]).toBe(contextHandler); // 未包装
+		expect(out[0].handlers.get("tool_call")![0]).not.toBe(toolHandler);
+
+		await out[0].handlers.get("context")![0]({});
+		expect(seen).toEqual([]);
+		await out[0].handlers.get("tool_call")![0]({});
+		expect(seen).toHaveLength(1);
+		expect(seen[0].event).toBe("tool_call");
+		expect(seen[0].source).toBe("pi-extension");
+		expect(seen[0].origin).toBe("/ext/a.ts");
+		expect(seen[0].phase).toBe("before");
+	});
+
+	it("观测记录摘要正确：block / messages / systemPrompt / 无返回", async () => {
+		const ext = makeExtension("/ext/a.ts", {
+			tool_call: [async () => ({ block: true, reason: "熔断" })],
+			tool_result: [async () => ({ messages: [1, 2, 3] })],
+			before_agent_start: [async () => ({ systemPrompt: "x" })],
+			input: [async () => undefined],
+		});
+		const { seen, sink } = collectSink();
+
+		const out = observeExtensionHooks([ext], sink, { enabled: true });
+		for (const event of ["tool_call", "tool_result", "before_agent_start", "input"]) {
+			await out[0].handlers.get(event)![0]({});
+		}
+		const byEvent = new Map(seen.map((o) => [o.event, o]));
+		expect(byEvent.get("tool_call")?.summary).toBe("block: 熔断");
+		expect(byEvent.get("tool_call")?.mutated).toBe(true);
+		expect(byEvent.get("tool_result")?.summary).toBe("messages ×3");
+		expect(byEvent.get("before_agent_start")?.summary).toBe("systemPrompt 改写");
+		expect(byEvent.get("input")?.summary).toBe("");
+		expect(byEvent.get("input")?.mutated).toBe(false);
+	});
+
+	it("共享去重缓冲：窗口内同事件只发射一次", async () => {
+		const ext = makeExtension("/ext/a.ts", { tool_call: [async () => ({ block: true })] });
+		const { seen, sink } = collectSink();
+		const buffer = new HookObservationBuffer(128, 1000);
+
+		const out = observeExtensionHooks([ext], sink, { enabled: true, buffer });
+		const observed = out[0].handlers.get("tool_call")![0];
+		await observed({});
+		await observed({});
+		expect(seen).toHaveLength(1);
+	});
+});
