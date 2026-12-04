@@ -382,7 +382,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	const prevConvKeyRef = useRef(`${conversationId ?? ""}:${sessionFile ?? ""}`);
 	const prevLastQuestionIdRef = useRef<string | null>(lastQuestionId);
 	const pendingConvBottomRef = useRef(!jumpTarget && !urlJumpMessageId);
-	useEffect(() => {
+	useLayoutEffect(() => {
 		const convKey = `${conversationId ?? ""}:${sessionFile ?? ""}`;
 		const convChanged = convKey !== prevConvKeyRef.current;
 		const el = scrollRef.current;

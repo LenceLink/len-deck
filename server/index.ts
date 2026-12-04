@@ -3035,15 +3035,15 @@ wss.on("connection", (ws) => {
 						setClientEngine(cid, engine);
 					},
 					onAfterActiveAttach: (_engine, nextCs) => {
-						nextCs.pushSettings(); // 先推设置再推快照，避免首帧目标条晚一帧撑开 padding 跳动
+						nextCs.pushSettings(); // 先推设置与输入栏控件，再推快照，避免切到 PI 后首帧二次增高跳动
+						void nextCs.refreshAgentPresets?.();
+						void nextCs.refreshPermission?.();
+						nextCs.pushClaudePermission?.();
 						nextCs.flushSnapshot(true);
 						void nextCs.listModels();
 						void nextCs.pushProjects();
 						void nextCs.listCommands?.();
-						void nextCs.refreshAgentPresets?.();
-						void nextCs.refreshPermission?.();
 						void nextCs.refreshPermissionOptions?.();
-						nextCs.pushClaudePermission?.();
 					},
 				});
 			}

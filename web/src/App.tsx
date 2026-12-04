@@ -2,6 +2,7 @@ import { AppModals } from "./components/AppModals";
 import { appModalActions, useAppModalState } from "./hooks/useAppModalState";
 import { useAppShortcuts } from "./hooks/useAppShortcuts";
 import { useChatSideEffects } from "./hooks/useChatSideEffects";
+import { useStableEngineChrome } from "./hooks/useStableEngineChrome";
 import {
 	lazy,
 	Suspense,
@@ -32,7 +33,6 @@ import { WorktreeView, useWorktreeRefresh } from "./components/WorktreeBanner";
 import { FiRefreshCw, FiFeather, FiChevronDown, FiChevronUp } from "react-icons/fi";
 import { useOverlayZIndex } from "./overlay-stack";
 import { getLiveMessagesSnapshot, useHasMessages } from "./messages-store";
-
 import { FooterBar } from "./components/FooterBar";
 import { formatSessionHash, parseSessionHash } from "./session-url";
 import { SideDock } from "./components/SideDock";
@@ -744,6 +744,7 @@ export function App() {
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 		[chat.dshPresets, locale],
 	);
+	const engineChrome = useStableEngineChrome(chat);
 	const uiNoticeActions = useMemo(() => uiSlots["notice.actions"].filter((e) => !e.hidden), [uiSlots]);
 	const uiSidebarLeft = useMemo(() => uiSlots["sidebar.left"] ?? [], [uiSlots]);
 	const uiSidebarRight = useMemo(() => uiSlots["sidebar.right"] ?? [], [uiSlots]);
@@ -2999,7 +3000,6 @@ export function App() {
 															</div>
 														</div>
 													)}
-
 													{chat.state.isEphemeral && (
 														<div className="ephemeral-banner">
 															<span>🎭 {t("ephemeralBannerText")}</span>
@@ -3070,7 +3070,7 @@ export function App() {
 												<div className="boot-wait">{chat.ready ? t("loadingSession") : t("connectingServer")}</div>
 											)}
 
-											{chat.settings?.goalModeEnabled !== false && (
+											{engineChrome.goalModeEnabled && (
 												<div className="goalbar-slot">
 													<GoalBar
 														goal={chat.goal}
@@ -3498,11 +3498,11 @@ export function App() {
 													dshPermCurrent={chat.state?.permission ?? null}
 													claudePermCurrent={chat.claudePermission?.current ?? null}
 													claudePermModes={chat.claudePermission?.modes}
-													dshPermOptions={chat.dshPermission?.options ?? undefined}
-													dshPermDefault={chat.dshPermission?.defaultPreset}
+													dshPermOptions={engineChrome.dshPermission?.options ?? undefined}
+													dshPermDefault={engineChrome.dshPermission?.defaultPreset}
 													dshPreset={chat.state?.agentPreset ?? null}
-													dshPresets={chat.dshPresets?.presets ?? undefined}
-													dshPresetDefault={chat.dshPresets?.defaultPreset}
+													dshPresets={engineChrome.dshPresets?.presets ?? undefined}
+													dshPresetDefault={engineChrome.dshPresets?.defaultPreset}
 													dshBlank={!hasMessages}
 													conversationId={chat.activeConversationId || chat.state?.conversationId || ""}
 													sessionDraft={chat.state?.draft ?? null}
@@ -3510,7 +3510,7 @@ export function App() {
 													preserveDraftAcrossConversations={chat.settings?.preserveDraftAcrossConversations ?? false}
 													agySteerOnSend={chat.settings?.agySteerOnSend ?? false}
 													goal={chat.goal}
-													goalModeEnabled={chat.settings?.goalModeEnabled !== false}
+													goalModeEnabled={engineChrome.goalModeEnabled}
 												/>
 											)}
 										</>

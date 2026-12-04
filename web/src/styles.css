@@ -11425,7 +11425,7 @@
 		-webkit-touch-callout: none;
 
 		content-visibility: auto;
-		contain-intrinsic-size: auto 20px;
+		contain-intrinsic-size: auto 36px;
 		min-height: 36px;
 		transition:
 			border-color 0.15s ease,
