@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { normalizePathKey } from "../client-state.js";
 import type { UiContentBlock, UiMessage } from "../protocol.js";
+import { buildHookUiMessages, extractHookSystemMessage } from "../domains/hook-observer.js";
 import type { UniversalConversation, UniversalConversationStats } from "./universal-types.js";
 import { cleanAgyToolOutput } from "./drivers/agy.js";
 import { getBillionContextProxyState } from "../domains/billion-context-proxy.js";
@@ -108,57 +109,8 @@ interface ConversationSummaryRow {
 	agent_name?: string | null;
 }
 
-/**
- * 提取由 Hook（如 PreInvocation / PostInvocation / PreToolUse 等）注入的 SYSTEM_MESSAGE
- */
-export function extractHookSystemMessage(content: unknown): { hookEvent: string; message: string } | null {
-	if (typeof content !== "string" || !content.trim()) return null;
-	const match = content.match(
-		/The following system message was injected by a ([A-Za-z0-9_.-]+) hook:\s*([\s\S]*?)(?:\s*<\/SYSTEM_MESSAGE>|$)/i,
-	);
-	if (!match) return null;
-	const hookEvent = match[1].trim();
-	const message = match[2].trim();
-	if (!hookEvent || !message) return null;
-	return { hookEvent, message };
-}
-
-/**
- * 构造 Hook 注入事件的工具调用 + 工具结果消息对，使其自然嵌入当前轮次的工作流时间线中并支持折叠查看
- */
-function buildHookUiMessages(
-	idPrefix: string,
-	stepIdx: number,
-	hook: { hookEvent: string; message: string },
-	ts: number,
-): AgyUiMessage[] {
-	const callId = `${idPrefix}-hook-tc-${stepIdx}`;
-	const args = { hook: hook.hookEvent };
-	return [
-		{
-			id: `${idPrefix}-hook-a-${stepIdx}`,
-			role: "assistant",
-			content: [
-				{
-					type: "toolCall",
-					id: callId,
-					name: "hook",
-					arguments: args,
-					argumentsText: JSON.stringify(args, null, 2),
-				},
-			],
-			timestamp: ts,
-		},
-		{
-			id: `${idPrefix}-hook-tr-${stepIdx}`,
-			role: "toolResult",
-			toolCallId: callId,
-			content: [{ type: "text", text: hook.message }],
-			isError: false,
-			timestamp: ts,
-		},
-	];
-}
+/** hook 注入提取已下沉到共享域（`server/domains/hook-observer.ts`），此处保留 re-export 供既有调用方继续使用 */
+export { extractHookSystemMessage };
 
 /**
  * 从子代理首条 SYSTEM_MESSAGE 中提取下发给子代理的任务提示词

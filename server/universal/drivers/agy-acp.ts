@@ -37,8 +37,8 @@ import {
 	registerBillionContextDriver,
 	resolveAgyProxyEnv,
 } from "../billion-context-proxy.js";
+import { extractHookSystemMessage } from "../../domains/hook-observer.js";
 import {
-	extractHookSystemMessage,
 	findLatestToolOutput,
 	findLatestUnclosedGenericOutput,
 	getAgyTranscriptPath,
