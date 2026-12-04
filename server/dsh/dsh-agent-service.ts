@@ -126,6 +126,7 @@ import {
 } from "./dsh-sessions.js";
 import { generatePresetClones, PRESET_DEFAULT_ID } from "./preset-clones.js";
 import { dshContextUsage, lastUsageFromEvents, normalizeDshUsage } from "./dsh-usage.js";
+import { DshTurnMetricTracker } from "./dsh-metrics.js";
 import {
 	exportPresetVia,
 	importPresetFromUrlVia,
@@ -234,7 +235,7 @@ interface DshConversation {
 	listed: boolean;
 	promptedSinceActive: boolean;
 	terminals: TerminalManager;
-	toolStartTimes: Map<string, number>;
+	metrics: DshTurnMetricTracker;
 	tokens: { input: number; output: number; cacheRead: number; cacheWrite: number };
 	usageSeen: boolean;
 	liveChunks: boolean;
@@ -1160,7 +1161,7 @@ export class DshClientSession {
 				cwd,
 				() => this.getLang(),
 			),
-			toolStartTimes: new Map(),
+			metrics: new DshTurnMetricTracker(),
 			tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 			usageSeen: false,
 			liveChunks: false,
@@ -1215,6 +1216,10 @@ export class DshClientSession {
 		if (!conv) return;
 		conv.lastEventAt = Date.now();
 		const ev = params.event;
+		const evTime = typeof ev.time === "number" && Number.isFinite(ev.time) ? ev.time : Date.now();
+		conv.metrics.onLifecycleEvent(ev.type, ev.data, evTime);
+		if (ev.type === "turn/start") startTurnTiming(conv, evTime, true);
+		else if (ev.type === "step/start" && conv.turnTiming) conv.turnTiming = { ...conv.turnTiming, inToolWait: false };
 		switch (ev.type) {
 			case "user/message": {
 				const srcKind = (ev.data as { source?: { kind?: string } }).source?.kind;
@@ -1235,7 +1240,7 @@ export class DshClientSession {
 					break;
 				}
 				if (isDshInternalUserMessage(ev.data as Record<string, unknown>)) break;
-				const msg = userMessageEventToUiMessage(ev.data as never);
+				const msg = userMessageEventToUiMessage(ev.data as never, evTime);
 				const text = messageTextWithQuotes(msg);
 				const cleanText = text
 					.replace(/\n\[(?:文件引用|File reference|上传文件|Uploaded file|图片附件|Image attachment):[\s\S]*$/u, "")
@@ -1297,9 +1302,12 @@ export class DshClientSession {
 				break;
 			}
 			case "assistant/message": {
-				const msg = assistantMessageEventToUiMessage(ev.data as never);
+				const msg = assistantMessageEventToUiMessage(ev.data as never, evTime);
 				if (msg) {
 					conv.streaming = null;
+					const d = ev.data as { usage?: unknown; stream?: unknown };
+					const t = conv.metrics.onAssistantMessage(msg, { eventTime: evTime, rawUsage: d.usage, rawStream: d.stream, fallbackModel: this.model, fallbackProvider: this.modelProvider || "deepseek", baseTiming: conv.turnTiming });
+					if (t) conv.turnTiming = t;
 					this.appendMessage(conv, msg);
 				}
 				const rawText = extractDshAssistantRawText(ev.data as never);
@@ -1310,17 +1318,16 @@ export class DshClientSession {
 				break;
 			}
 			case "tool/result": {
-				const msg = toolResultEventToUiMessage(ev.data as never);
+				const msg = toolResultEventToUiMessage(ev.data as never, evTime);
+				const durMs = msg ? conv.metrics.onToolResult(msg, evTime) : undefined;
 				if (msg) this.appendMessage(conv, msg);
-				const startedAt = conv.toolStartTimes.get(msg?.toolCallId ?? "");
-				if (msg) conv.toolStartTimes.delete(msg.toolCallId ?? "");
 				const toolName = (ev.data as { toolName?: string }).toolName;
 				if (toolName === "bash") void this.bg.trackAfterBash();
 				this.onToolEvent?.({
 					phase: "end",
 					toolName: toolName ?? "tool",
 					conversationId: conv.id,
-					...(startedAt !== undefined ? { durationMs: Date.now() - startedAt } : {}),
+					...(durMs !== undefined ? { durationMs: durMs } : {}),
 					isError: msg?.isError === true,
 				});
 				if (msg) {
@@ -1342,9 +1349,7 @@ export class DshClientSession {
 				break;
 			}
 			case "tool/call": {
-				const callId = ev.data?.callId as string;
 				const name = ev.data?.name as string;
-				if (callId) conv.toolStartTimes.set(callId, Date.now());
 				if (name === "bash") this.bg.snapshotBefore();
 				this.onToolEvent?.({ phase: "start", toolName: name ?? "tool", conversationId: conv.id });
 				break;
@@ -1446,17 +1451,10 @@ export class DshClientSession {
 		}
 		if (!conv.streaming) conv.streaming = new DshStreamAccumulator(anchorId, turn);
 		conv.streaming.apply(chunk);
-		if (
-			(chunk.type === "text-delta" || chunk.type === "reasoning-delta") &&
-			conv.turnTiming &&
-			conv.turnTiming.firstTokenAt === undefined
-		) {
+		if ((chunk.type === "text-delta" || chunk.type === "reasoning-delta") && conv.turnTiming && conv.turnTiming.firstTokenAt === undefined) {
 			const now = Date.now();
-			conv.turnTiming = {
-				...conv.turnTiming,
-				firstTokenAt: now,
-				ttftMs: Math.max(1, now - conv.turnTiming.startedAt),
-			};
+			const first = conv.metrics.onFirstToken(now);
+			conv.turnTiming = { ...conv.turnTiming, firstTokenAt: first?.firstTokenAt ?? now, ttftMs: first?.ttftMs ?? Math.max(1, now - conv.turnTiming.startedAt) };
 			if (conv.id === this.conv.id) this.flushSnapshot();
 		}
 		if (conv.id === this.conv.id && (chunk.type === "text-delta" || chunk.type === "reasoning-delta")) {

@@ -71,12 +71,15 @@ export function serializeAssistantBlocks(blocks: DshContentBlock[]): UiContentBl
 	});
 }
 
-export function toolResultEventToUiMessage(data: {
-	message?: {
-		content?: DshContentBlock[];
-		time?: number;
-	};
-}): UiMessage | null {
+export function toolResultEventToUiMessage(
+	data: {
+		message?: {
+			content?: DshContentBlock[];
+			time?: number;
+		};
+	},
+	eventTime?: number,
+): UiMessage | null {
 	const blocks = Array.isArray(data.message?.content) ? data.message!.content! : [];
 	const tr = blocks.find((b) => b?.type === "tool-result") as
 		| {
@@ -97,15 +100,18 @@ export function toolResultEventToUiMessage(data: {
 		content: [{ type: "text", text, truncated }],
 		toolCallId: tr.toolCallId,
 		isError: tr.isError === true,
-		timestamp: data.message?.time,
+		timestamp: data.message?.time ?? eventTime,
 	};
 }
 
-export function userMessageEventToUiMessage(data: {
-	content?: DshContentBlock[];
-	id?: string;
-	time?: number;
-}): UiMessage {
+export function userMessageEventToUiMessage(
+	data: {
+		content?: DshContentBlock[];
+		id?: string;
+		time?: number;
+	},
+	eventTime?: number,
+): UiMessage {
 	const quotes: TextQuote[] = [];
 	const content = (data.content ?? []).filter((block) => {
 		const quote = block.type === "text" ? parseTextQuote(block.text ?? "") : null;
@@ -118,28 +124,31 @@ export function userMessageEventToUiMessage(data: {
 		role: "user",
 		content: serializeUserBlocks(content),
 		...(quotes.length ? { details: { quotes } } : {}),
-		timestamp: data.time,
+		timestamp: data.time ?? eventTime,
 	};
 }
 
-export function assistantMessageEventToUiMessage(data: {
-	message?: {
-		content?: DshContentBlock[];
-		id?: string;
-		time?: number;
-		model?: string;
-		provider?: string;
-		finishReason?: string;
-		errorMessage?: string;
-	};
-}): UiMessage | null {
+export function assistantMessageEventToUiMessage(
+	data: {
+		message?: {
+			content?: DshContentBlock[];
+			id?: string;
+			time?: number;
+			model?: string;
+			provider?: string;
+			finishReason?: string;
+			errorMessage?: string;
+		};
+	},
+	eventTime?: number,
+): UiMessage | null {
 	const m = data.message;
 	if (!m || !m.id) return null;
 	return {
 		id: `a-${m.id}`,
 		role: "assistant",
 		content: serializeAssistantBlocks(m.content ?? []),
-		timestamp: m.time,
+		timestamp: m.time ?? eventTime,
 		model: m.model,
 		provider: m.provider,
 		stopReason: m.finishReason,

@@ -282,6 +282,7 @@ export function sessionLogTitle(events: SessionLog["events"]): string | undefine
 }
 
 import type { UiMessage } from "../protocol.js";
+import { DshTurnMetricTracker } from "./dsh-metrics.js";
 import {
 	assistantMessageEventToUiMessage,
 	toolResultEventToUiMessage,
@@ -291,15 +292,46 @@ import {
 export function replayEventsToMessages(events: SessionLog["events"]): UiMessage[] {
 	const messages: UiMessage[] = [];
 	const seen = new Set<string>();
+	const tracker = new DshTurnMetricTracker();
 	for (const ev of events) {
+		const evTime = typeof ev.time === "number" && Number.isFinite(ev.time) ? ev.time : undefined;
+		if (ev.type === "request/context") {
+			tracker.onRequestContext(ev.data?.model, ev.data?.provider);
+			continue;
+		}
+		if (ev.type === "turn/start") {
+			if (evTime !== undefined) tracker.onTurnStart(evTime);
+			continue;
+		}
+		if (ev.type === "step/start") {
+			if (evTime !== undefined) tracker.onStepStart(evTime);
+			continue;
+		}
+		if (ev.type === "tool/call") {
+			const callId = typeof ev.data?.callId === "string" ? ev.data.callId : undefined;
+			if (evTime !== undefined) tracker.onToolCall(callId, evTime);
+			continue;
+		}
+		if (ev.type === "turn/end") {
+			tracker.onTurnEnd(evTime);
+			continue;
+		}
 		let msg: UiMessage | null = null;
 		if (ev.type === "user/message") {
 			if (isDshInternalUserMessage(ev.data)) continue;
-			msg = userMessageEventToUiMessage(ev.data as never);
+			msg = userMessageEventToUiMessage(ev.data as never, evTime);
 		} else if (ev.type === "assistant/message") {
-			msg = assistantMessageEventToUiMessage(ev.data as never);
+			msg = assistantMessageEventToUiMessage(ev.data as never, evTime);
+			if (msg) {
+				tracker.onAssistantMessage(msg, {
+					eventTime: evTime,
+					rawUsage: ev.data?.usage,
+					rawStream: ev.data?.stream,
+				});
+			}
 		} else if (ev.type === "tool/result") {
-			msg = toolResultEventToUiMessage(ev.data as never);
+			msg = toolResultEventToUiMessage(ev.data as never, evTime);
+			if (msg) tracker.onToolResult(msg, evTime);
 		}
 		if (msg && !seen.has(msg.id)) {
 			seen.add(msg.id);
