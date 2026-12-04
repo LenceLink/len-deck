@@ -5017,8 +5017,8 @@ export class ClientSession {
 										? isExtensionEnabled(e, [...new Set(apply.enabledExtensions)])
 										: !isExtensionDisabled(e, this.settingsSvc.current.disabledExtensions)),
 							);
-							// hook 观测默认关闭（PI_WEB_HOOK_OBSERVE 未开启时原样返回），只读包装不改变 pi 行为
-							return { ...res, extensions: observeExtensionHooks(filtered, piHookObserver.recorderFor(this.convOfOwner(ownerId)?.id ?? "")) };
+							// hook 观测默认关闭；key 用 ownerId：extensionsOverride 执行时会话尚未进 this.convs，convOfOwner 会退化成空串
+							return { ...res, extensions: observeExtensionHooks(filtered, piHookObserver.recorderFor(ownerId ?? "")) };
 						},
 						disabledBuiltinExtensions: SDK_DISABLED_BUILTIN_EXTENSIONS,
 						extensionFactories: [
