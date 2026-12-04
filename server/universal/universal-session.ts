@@ -335,6 +335,10 @@ export class UniversalSession implements DispatchSession {
 	private streamingText = "";
 	private deltaSeq = 0;
 	private snapshotTimer: NodeJS.Timeout | null = null;
+	private emittedMessages: UiMessage[] | null = null;
+	private emittedRev = 0;
+	private emittedConvId: string | null = null;
+	private snapshotForceFullOnce = false;
 	private pendingToolResults: UiMessage[] = [];
 	/** Engine permission requests awaiting a human answer, managed by ApprovalCoordinator. */
 	private readonly approvalCoordinator = new ApprovalCoordinator<BaseAgentDriver | undefined>({
@@ -1291,9 +1295,18 @@ export class UniversalSession implements DispatchSession {
 		}
 	}
 
-	flushSnapshot(_forceFull = false): void {
+	private clearSnapshotTimer(): void {
+		if (this.snapshotTimer) {
+			clearTimeout(this.snapshotTimer);
+			this.snapshotTimer = null;
+		}
+	}
+
+	flushSnapshot(forceFull = false): void {
 		if (this.disposed) return;
-		this.rev++;
+		this.clearSnapshotTimer();
+		const baseRev = this.emittedRev;
+		const rev = ++this.rev;
 		this.version++;
 
 		const conv = this.activeConv;
@@ -1325,18 +1338,56 @@ export class UniversalSession implements DispatchSession {
 					? Math.min(100, Math.round((convStats.contextUsage.tokens / win) * 100))
 					: null,
 		};
-		const state: UiState = {
+		const curMessages = peerLive
+			? [...peerLive.messages]
+			: this.turnConvId === conv.id && this.pendingToolResults.length > 0
+				? [...conv.messages, ...this.pendingToolResults]
+				: [...conv.messages];
+		const convTurn = this.turn && this.turnConvId === conv.id ? this.turn : (this.bgTurns.get(conv.id) ?? null);
+		const convFollowUp = this.getFollowUpQueue(conv.id);
+		const liveTurnTiming = peerLive ? peerLive.turnTiming : (conv.turnTiming ?? null);
+		const activeLiveUsage =
+			(localStreaming || Boolean(peerLive)) && liveTurnTiming && liveTurnTiming.finishedAt === undefined
+				? liveTurnTiming.turnUsage
+				: undefined;
+		const [liveIn, liveOut, liveCr, liveCw] = [
+			activeLiveUsage?.inputTokens ?? 0,
+			activeLiveUsage?.outputTokens ?? 0,
+			activeLiveUsage?.cacheReadTokens ?? 0,
+			activeLiveUsage?.cacheWriteTokens ?? 0,
+		];
+		const hasLiveUsage = liveIn > 0 || liveOut > 0 || liveCr > 0 || liveCw > 0;
+		const effectiveTokens = hasLiveUsage
+			? {
+					input: convStats.tokens.input + liveIn,
+					output: convStats.tokens.output + liveOut,
+					cacheRead: convStats.tokens.cacheRead + liveCr,
+					cacheWrite: convStats.tokens.cacheWrite + liveCw,
+					total: convStats.tokens.total + liveIn + liveOut + liveCr + liveCw,
+				}
+			: convStats.tokens;
+		const pricingConv = hasLiveUsage
+			? {
+					...conv,
+					messages: [
+						...conv.messages,
+						{
+							role: "assistant" as const,
+							model: viewedModelId ?? conv.lastModel ?? this.currentModel,
+							usage: { inputTokens: liveIn, outputTokens: liveOut, cacheReadTokens: liveCr, cacheWriteTokens: liveCw },
+						},
+					],
+					stats: { ...convStats, tokens: effectiveTokens },
+				}
+			: conv;
+		const costInfo = computeConversationCostBreakdown(pricingConv, this.currentModel, this.driver?.id);
+		const lightState: Omit<UiState, "messages" | "rev"> & { rev: number } = {
 			clientId: this.clientId,
 			cwd: this.cwd,
 			sessionId: conv.id,
 			sessionFile: conv.id,
 			conversationId: conv.id,
-			rev: this.rev,
-			messages: peerLive
-				? peerLive.messages
-				: this.turnConvId === conv.id && this.pendingToolResults.length > 0
-					? [...conv.messages, ...this.pendingToolResults]
-					: conv.messages,
+			rev,
 			streamingMessage: peerLive
 				? peerLive.streamingMessage
 				: !this.turnConvId || this.turnConvId === conv.id
@@ -1351,34 +1402,25 @@ export class UniversalSession implements DispatchSession {
 			pendingApprovals: this.getPendingApprovalsForConv(conv.id),
 			isEphemeral: Boolean(conv.isEphemeral),
 			draft: this.sessionDrafts.get(conv.id) ?? null,
-			model: {
-				id: curModel.id,
-				name: curModel.name,
-				provider: curModel.provider,
-				vision: curModel.vision,
-			},
+			model: { id: curModel.id, name: curModel.name, provider: curModel.provider, vision: curModel.vision },
 			thinkingLevel: this.thinkingLevel,
 			availableThinkingLevels: this.getAvailableThinkingLevels(this.currentModel),
 			queue: peerLive
 				? peerLive.queue
-				: (() => {
-						const convTurn = this.turn && this.turnConvId === conv.id ? this.turn : (this.bgTurns.get(conv.id) ?? null);
-						const convFollowUp = this.getFollowUpQueue(conv.id);
-						return {
-							steering: (convTurn?.steeringQueue ?? []).map((q) => q.text),
-							followUp: convFollowUp.map((q) => q.text),
-							entries: {
-								steering: (convTurn?.steeringQueue ?? []).map((q) => ({
-									id: q.id,
-									text: q.text,
-									attachments: q.attachments,
-									createdAt: q.createdAt,
-									committed: q.committed,
-								})),
-								followUp: toQueuedPromptItems(convFollowUp),
-							},
-						};
-					})(),
+				: {
+						steering: (convTurn?.steeringQueue ?? []).map((q) => q.text),
+						followUp: convFollowUp.map((q) => q.text),
+						entries: {
+							steering: (convTurn?.steeringQueue ?? []).map((q) => ({
+								id: q.id,
+								text: q.text,
+								attachments: q.attachments,
+								createdAt: q.createdAt,
+								committed: q.committed,
+							})),
+							followUp: toQueuedPromptItems(convFollowUp),
+						},
+					},
 			tools: [],
 			version: this.version,
 			engineCapabilities: this.driver.getEngineCapabilities?.() ?? DEFAULT_UNIVERSAL_CAPABILITIES,
@@ -1390,77 +1432,59 @@ export class UniversalSession implements DispatchSession {
 			subagentHandoffs: this.subagentHandoffs.length > 0 ? [...this.subagentHandoffs] : undefined,
 			piConfigured: true,
 			piAgentInstalled: true,
-			stats: (() => {
-				// 流式进行中（当前轮尚未 finishTurnTiming）时，将已采集的实时 turnUsage 临时叠加到快照统计，
-				// 使底栏 Token 用量与预估扣费在每步模型调用后即可更新，而不必等到整轮彻底结束。
-				const liveTurnTiming = peerLive ? peerLive.turnTiming : (conv.turnTiming ?? null);
-				const activeLiveUsage =
-					(localStreaming || Boolean(peerLive)) && liveTurnTiming && liveTurnTiming.finishedAt === undefined
-						? liveTurnTiming.turnUsage
-						: undefined;
-				const liveIn = activeLiveUsage?.inputTokens ?? 0;
-				const liveOut = activeLiveUsage?.outputTokens ?? 0;
-				const liveCr = activeLiveUsage?.cacheReadTokens ?? 0;
-				const liveCw = activeLiveUsage?.cacheWriteTokens ?? 0;
-				const hasLiveUsage = liveIn > 0 || liveOut > 0 || liveCr > 0 || liveCw > 0;
-				const effectiveTokens = hasLiveUsage
+			stats: {
+				totalMessages: conv.messages.length,
+				tokens: effectiveTokens,
+				cost: costInfo.total,
+				costBreakdown: costInfo.breakdown
 					? {
-							input: convStats.tokens.input + liveIn,
-							output: convStats.tokens.output + liveOut,
-							cacheRead: convStats.tokens.cacheRead + liveCr,
-							cacheWrite: convStats.tokens.cacheWrite + liveCw,
-							total: convStats.tokens.total + liveIn + liveOut + liveCr + liveCw,
+							input: costInfo.breakdown.input,
+							output: costInfo.breakdown.output,
+							cacheRead: costInfo.breakdown.cacheRead,
+							cacheWrite: costInfo.breakdown.cacheWrite,
 						}
-					: convStats.tokens;
-				const pricingConv = hasLiveUsage
-					? {
-							...conv,
-							messages: [
-								...conv.messages,
-								{
-									role: "assistant" as const,
-									model: viewedModelId ?? conv.lastModel ?? this.currentModel,
-									usage: {
-										inputTokens: liveIn,
-										outputTokens: liveOut,
-										cacheReadTokens: liveCr,
-										cacheWriteTokens: liveCw,
-									},
-								},
-							],
-							stats: { ...convStats, tokens: effectiveTokens },
-						}
-					: conv;
-				const costInfo = computeConversationCostBreakdown(pricingConv, this.currentModel, this.driver?.id);
-				return {
-					totalMessages: conv.messages.length,
-					tokens: effectiveTokens,
-					cost: costInfo.total,
-					costBreakdown: costInfo.breakdown
-						? {
-								input: costInfo.breakdown.input,
-								output: costInfo.breakdown.output,
-								cacheRead: costInfo.breakdown.cacheRead,
-								cacheWrite: costInfo.breakdown.cacheWrite,
-							}
-						: null,
-					contextUsage,
-				};
-			})(),
+					: null,
+				contextUsage,
+			},
 		};
 
-		const claudeModes = this.driver.permissionModeOptions?.();
-		this.send({
-			type: "snapshot",
-			state,
-			engineChrome: buildEngineChromeSnapshot({
-				goalModeEnabled: false,
-				claudePermission:
-					claudeModes && claudeModes.length > 0
-						? { modes: claudeModes, current: this.driver.currentPermissionMode?.() ?? "" }
-						: null,
-			}),
-		});
+		const prev = this.emittedMessages;
+		const incremental =
+			!forceFull &&
+			!peerLive &&
+			!this.snapshotForceFullOnce &&
+			this.emittedConvId === conv.id &&
+			prev !== null &&
+			baseRev > 0 &&
+			prev.length <= curMessages.length &&
+			prev.every((m, i) => m === curMessages[i]);
+		this.snapshotForceFullOnce = false;
+		this.emittedConvId = conv.id;
+		this.emittedMessages = curMessages;
+		this.emittedRev = rev;
+		if (incremental && prev) {
+			this.send({
+				type: "snapshot_delta",
+				conversationId: conv.id,
+				rev,
+				baseRev,
+				appended: curMessages.slice(prev.length),
+				state: lightState,
+			});
+		} else {
+			const claudeModes = this.driver.permissionModeOptions?.();
+			this.send({
+				type: "snapshot",
+				state: { ...lightState, messages: curMessages },
+				engineChrome: buildEngineChromeSnapshot({
+					goalModeEnabled: false,
+					claudePermission:
+						claudeModes && claudeModes.length > 0
+							? { modes: claudeModes, current: this.driver.currentPermissionMode?.() ?? "" }
+							: null,
+				}),
+			});
+		}
 		if (localStreaming && !this.notifyingPeers) {
 			this.notifyingPeers = true;
 			try {
@@ -2182,6 +2206,7 @@ export class UniversalSession implements DispatchSession {
 					if (existingPending) {
 						existingPending.content = [{ type: "text", text }];
 						existingPending.isError = isError;
+						this.snapshotForceFullOnce = true;
 						if (isForeground()) this.scheduleThrottledSnapshot();
 						else this.notifyPeerViewers?.(turn.cwd, conv.id);
 						return;
@@ -2190,9 +2215,8 @@ export class UniversalSession implements DispatchSession {
 					if (existingSaved) {
 						existingSaved.content = [{ type: "text", text }];
 						existingSaved.isError = isError;
-						if (!conv.isEphemeral) {
-							this.store.saveConversation(turn.cwd, conv);
-						}
+						this.snapshotForceFullOnce = true;
+						if (!conv.isEphemeral) this.store.saveConversation(turn.cwd, conv);
 						if (isForeground()) this.scheduleThrottledSnapshot();
 						else this.notifyPeerViewers?.(turn.cwd, conv.id);
 						return;
@@ -2673,10 +2697,7 @@ export class UniversalSession implements DispatchSession {
 	/** 将当前前台流式轮次挂入后台继续运行，按需为新工作区准备独立 driver */
 	private detachForegroundTurnToBg(nextCwd: string, createNextDriver = true): boolean {
 		if (!this.isStreaming || !this.turn || !this.driverFactory) return false;
-		if (this.snapshotTimer) {
-			clearTimeout(this.snapshotTimer);
-			this.snapshotTimer = null;
-		}
+		this.clearSnapshotTimer();
 		this.bgTurns.set(this.turn.conv.id, this.turn);
 		this.turn = null;
 		this.turnConvId = null;
@@ -2733,10 +2754,7 @@ export class UniversalSession implements DispatchSession {
 		if (!turn) return;
 		const isFg = this.turn === turn;
 		if (isFg) {
-			if (this.snapshotTimer) {
-				clearTimeout(this.snapshotTimer);
-				this.snapshotTimer = null;
-			}
+			this.clearSnapshotTimer();
 			this.turn = null;
 			this.turnConvId = null;
 		} else {
@@ -3055,12 +3073,8 @@ export class UniversalSession implements DispatchSession {
 									cacheWriteTokens: live.turnUsage.cacheWriteTokens ?? 0,
 								};
 							}
-							if (!conv.isEphemeral) {
-								this.store.saveConversation(turnCwd, conv);
-							}
-							if (this.activeConvId === conv.id) {
-								this.flushSnapshot();
-							}
+							if (!conv.isEphemeral) this.store.saveConversation(turnCwd, conv);
+							if (this.activeConvId === conv.id) this.flushSnapshot(true);
 							this.notifyPeerViewers?.(turnCwd, conv.id, { conv });
 						})().catch(() => {});
 					}, retryDelays[attempt]);
@@ -3156,12 +3170,8 @@ export class UniversalSession implements DispatchSession {
 									conv.turnTiming.tokensPerSec = targetMsg.tokensPerSec;
 								}
 							}
-							if (!conv.isEphemeral) {
-								this.store.saveConversation(turn.cwd, conv);
-							}
-							if (this.activeConvId === conv.id) {
-								this.flushSnapshot();
-							}
+							if (!conv.isEphemeral) this.store.saveConversation(turn.cwd, conv);
+							if (this.activeConvId === conv.id) this.flushSnapshot(true);
 							this.notifyPeerViewers?.(turn.cwd, conv.id, { conv });
 						})().catch(() => {});
 					}, retryDelays[attempt]);
@@ -5808,10 +5818,7 @@ export class UniversalSession implements DispatchSession {
 			const nextCwdKey = normalizePathKey(path);
 			let detachedToBg = false;
 			if (this.isStreaming && this.turn && this.driverFactory && prevCwdKey !== nextCwdKey) {
-				if (this.snapshotTimer) {
-					clearTimeout(this.snapshotTimer);
-					this.snapshotTimer = null;
-				}
+				this.clearSnapshotTimer();
 				this.bgTurns.set(this.turn.conv.id, this.turn);
 				this.turn = null;
 				this.turnConvId = null;
@@ -7129,9 +7136,8 @@ export class UniversalSession implements DispatchSession {
 				} else {
 					assistantMsg.content.push({ type: "thinking", thinking: delta });
 				}
-				if (this.activeConvId === convId) {
-					this.scheduleThrottledSnapshot();
-				}
+				this.snapshotForceFullOnce = true;
+				if (this.activeConvId === convId) this.scheduleThrottledSnapshot();
 			},
 			onTextDelta: (delta: string) => {
 				assistantText += delta;
@@ -7141,9 +7147,8 @@ export class UniversalSession implements DispatchSession {
 				} else {
 					assistantMsg.content.push({ type: "text", text: delta });
 				}
-				if (this.activeConvId === convId) {
-					this.scheduleThrottledSnapshot();
-				}
+				this.snapshotForceFullOnce = true;
+				if (this.activeConvId === convId) this.scheduleThrottledSnapshot();
 			},
 			onToolStart: (callId: string, toolName: string, args: Record<string, unknown>) => {
 				const toolBlock: UiContentBlock = {
@@ -7153,9 +7158,8 @@ export class UniversalSession implements DispatchSession {
 					argumentsText: JSON.stringify(args, null, 2),
 				};
 				assistantMsg.content.push(toolBlock);
-				if (this.activeConvId === convId) {
-					this.scheduleThrottledSnapshot();
-				}
+				this.snapshotForceFullOnce = true;
+				if (this.activeConvId === convId) this.scheduleThrottledSnapshot();
 			},
 			onToolEnd: (callId: string, result: { output?: string; error?: string }) => {
 				const toolMsg: UiMessage = {
@@ -7167,15 +7171,11 @@ export class UniversalSession implements DispatchSession {
 					timestamp: Date.now(),
 				};
 				conv.messages.push(toolMsg);
-				if (this.activeConvId === convId) {
-					this.scheduleThrottledSnapshot();
-				}
+				if (this.activeConvId === convId) this.scheduleThrottledSnapshot();
 			},
 			onContextUsageUpdate: (usage) => {
 				this.applyContextUsageUpdate(conv, usage);
-				if (this.activeConvId === convId) {
-					this.scheduleThrottledSnapshot();
-				}
+				if (this.activeConvId === convId) this.scheduleThrottledSnapshot();
 			},
 			onTurnComplete: (meta?: AgentTurnMeta) => {
 				conv.subagentStreaming = false;
@@ -7860,10 +7860,7 @@ export class UniversalSession implements DispatchSession {
 		this.clearTurnSteeringTimers(this.turn);
 		this.finalizeTurn(undefined, undefined, { aborted: true, stopReason: "aborted" });
 		this.projectGeneration++;
-		if (this.snapshotTimer) {
-			clearTimeout(this.snapshotTimer);
-			this.snapshotTimer = null;
-		}
+		this.clearSnapshotTimer();
 		for (const timer of this.convPlanClearTimers.values()) {
 			clearTimeout(timer);
 		}

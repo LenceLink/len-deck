@@ -60,6 +60,26 @@ describe("Universal multi-step stream / snapshot consistency (#801)", () => {
 						if (JSON.stringify(old) !== JSON.stringify(next)) mismatches.push({ old, next });
 					}
 					ui = msg.state;
+				} else if (
+					msg.type === "snapshot_delta" &&
+					ui?.conversationId === msg.conversationId &&
+					ui.rev === msg.baseRev
+				) {
+					const nextStreaming = msg.state.streamingMessage;
+					if (
+						ui.streamingMessage &&
+						nextStreaming?.id === ui.streamingMessage.id &&
+						JSON.stringify(ui.streamingMessage.content) !== JSON.stringify(nextStreaming.content)
+					) {
+						const old = ui.streamingMessage.content.filter((b) => b.type !== "toolCall");
+						const next = nextStreaming.content.filter((b) => b.type !== "toolCall");
+						if (JSON.stringify(old) !== JSON.stringify(next)) mismatches.push({ old, next });
+					}
+					ui = {
+						...ui,
+						...msg.state,
+						messages: msg.appended.length > 0 ? [...ui.messages, ...msg.appended] : ui.messages,
+					};
 				} else if (msg.type === "message_delta" && msg.conversationId === ui?.conversationId) {
 					ui = applyMessageDelta(ui, msg);
 				}

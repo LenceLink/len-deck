@@ -675,6 +675,14 @@ export function parseFileMutationArgs(
 				oldText: typeof chunk.TargetContent === "string" ? chunk.TargetContent : "",
 				newText: typeof chunk.ReplacementContent === "string" ? chunk.ReplacementContent : "",
 			}));
+		} else if (Array.isArray(parsedArgs.Edits)) {
+			// 兼容 agy edit_file 多段编辑参数 Edits: [{ Target, Replacement }]
+			edits = (parsedArgs.Edits as Array<Record<string, unknown>>)
+				.map((chunk) => ({
+					oldText: typeof chunk?.Target === "string" ? chunk.Target : "",
+					newText: typeof chunk?.Replacement === "string" ? chunk.Replacement : "",
+				}))
+				.filter((e) => e.oldText !== "" || e.newText !== "");
 		} else if (typeof parsedArgs.Target === "string" || typeof parsedArgs.Replacement === "string") {
 			// 兼容 agy edit_file 参数格式
 			edits = [

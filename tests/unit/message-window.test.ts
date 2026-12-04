@@ -96,6 +96,19 @@ describe("pickWindowStart（条数 + 字符预算取更严者）", () => {
 		expect(pickWindowStart(messages, { windowSize: 0, charBudget: 100 })).toBe(0);
 	});
 
+	it("单条带大图 dataUrl 的消息不会把移动端首屏窗口砍成只剩 1 条", () => {
+		const bigImgMsg = {
+			id: "img-1",
+			role: "user",
+			content: [
+				{ type: "text", text: "看下截图" },
+				{ type: "image", dataUrl: `data:image/jpeg;base64,${"A".repeat(450_000)}` },
+			],
+		} as unknown as UiMessage;
+		const conv = [...messages, bigImgMsg];
+		expect(pickWindowStart(conv, { windowSize: 100, charBudget: MOBILE_HISTORY_CHARS })).toBe(0);
+	});
+
 	it("estimateMessageChars 只累加文本类字段（含图片 dataUrl）", () => {
 		const m = {
 			id: "z",

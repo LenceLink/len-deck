@@ -69,14 +69,18 @@ export function computeWindowStart(prevStart: number, total: number, windowSize:
 	return Math.min(prevStart, tail);
 }
 
-export function estimateMessageChars(m: UiMessage): number {
+export function estimateMessageChars(m: UiMessage, maxMediaFieldChars = Number.POSITIVE_INFINITY): number {
 	let n = 0;
 	const content = (m as { content?: readonly Record<string, unknown>[] }).content;
 	if (Array.isArray(content)) {
 		for (const b of content) {
-			for (const k of ["text", "thinking", "argumentsText", "output", "command", "dataUrl", "data", "summary"]) {
+			for (const k of ["text", "thinking", "argumentsText", "output", "command", "summary"]) {
 				const v = b[k];
 				if (typeof v === "string") n += v.length;
+			}
+			for (const k of ["dataUrl", "data"]) {
+				const v = b[k];
+				if (typeof v === "string") n += Math.min(v.length, maxMediaFieldChars);
 			}
 		}
 	}
@@ -84,6 +88,9 @@ export function estimateMessageChars(m: UiMessage): number {
 	if (typeof summary === "string") n += summary.length;
 	return n;
 }
+
+/** 窗口预算中单张图片 base64 的折算上限，避免单张高清截图打穿移动端 300KB 预算把首屏砍成只剩 1 条 */
+const MAX_WINDOW_MEDIA_FIELD_CHARS = 50_000;
 
 export function pickWindowStart(
 	messages: readonly UiMessage[],
@@ -96,7 +103,7 @@ export function pickWindowStart(
 	let chars = 0;
 	let i = total - 1;
 	for (; i >= byCount; i--) {
-		chars += estimateMessageChars(messages[i]);
+		chars += estimateMessageChars(messages[i], MAX_WINDOW_MEDIA_FIELD_CHARS);
 		if (chars > cfg.charBudget) return Math.min(total - 1, i + 1);
 	}
 	return byCount;
