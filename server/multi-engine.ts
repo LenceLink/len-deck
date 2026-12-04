@@ -73,6 +73,10 @@ export interface MultiEngineBrokerOptions {
 	getRemovedProjects?: () => readonly string[];
 }
 
+function isBlankNewChatConv(c: ConversationSummary): boolean {
+	return c.messageCount === 0 && !c.isStreaming && !c.completionPending && !c.hasQuestion;
+}
+
 /**
  * 连接级多引擎聚合路由器：
  * - 让所有已安装引擎的运行中对话与历史会话合并展示在同一个列表中（各自标注 `engine`）；
@@ -98,6 +102,7 @@ export class MultiEngineBroker {
 	private readonly requestedProjectPaths = new Set<string>();
 	private readonly pendingSearches = new Map<number, PendingSearch>();
 	private readonly pendingHandoffs = new Map<EngineId, string>();
+	private readonly lastNonEmptyConvIdByEngine = new Map<EngineId, string>();
 	private lastMergedConversationsDigest: string | null = null;
 	private lastMergedProjectsDigest: string | null = null;
 	private routeTail: Promise<void> = Promise.resolve();
@@ -219,6 +224,10 @@ export class MultiEngineBroker {
 				return;
 			}
 			const tagged: ConversationSummary[] = msg.conversations.map((c) => ({ ...c, engine }));
+			const activeConv = tagged.find((c) => c.id === msg.activeId);
+			if (activeConv && !activeConv.isSubagent && !isBlankNewChatConv(activeConv)) {
+				this.lastNonEmptyConvIdByEngine.set(engine, activeConv.id);
+			}
 			this.conversationsByEngine.set(engine, {
 				conversations: tagged,
 				activeId: msg.activeId,
@@ -329,6 +338,13 @@ export class MultiEngineBroker {
 			}
 			if (msg.type === "snapshot") {
 				this.needsFullSnapshot.delete(engine);
+				const convId = msg.state?.conversationId;
+				if (convId && Array.isArray(msg.state?.messages) && msg.state.messages.length > 0) {
+					const conv = this.conversationsByEngine.get(engine)?.conversations.find((c) => c.id === convId);
+					if (!conv?.isSubagent) {
+						this.lastNonEmptyConvIdByEngine.set(engine, convId);
+					}
+				}
 			} else if (msg.type === "snapshot_delta" && this.needsFullSnapshot.has(engine)) {
 				this.needsFullSnapshot.delete(engine);
 				const cs = this.attached.get(engine)?.cs;
@@ -465,7 +481,13 @@ export class MultiEngineBroker {
 
 	async switchActiveEngine(
 		targetEngine: EngineId,
-		opts?: { skipSnapshot?: boolean; handoff?: boolean; newChatCwd?: string },
+		opts?: {
+			skipSnapshot?: boolean;
+			handoff?: boolean;
+			fromNewChat?: boolean;
+			newChatCwd?: string;
+			skipRestoreLastSession?: boolean;
+		},
 	): Promise<DispatchSession | null> {
 		if (this.disposed) return null;
 		const wasCliOverlay = this.cliOverlayActive;
@@ -524,11 +546,17 @@ export class MultiEngineBroker {
 				text: `已携带原对话上下文切换至 ${targetEngine.toUpperCase()}，下一条消息将自动续接`,
 				textEn: `Switched to ${targetEngine.toUpperCase()} with conversation context; your next message will continue seamlessly`,
 			});
-		} else if (!handoffSource && opts?.newChatCwd) {
-			if (normalizePathKey(cs.cwd) !== normalizePathKey(opts.newChatCwd)) {
-				await cs.setCwd(opts.newChatCwd);
+		} else if (!handoffSource && opts?.fromNewChat) {
+			// 从新建会话页面切换引擎：保持当前工作目录不变，并停留在新建会话页面
+			if (opts.newChatCwd && normalizePathKey(cs.cwd) !== normalizePathKey(opts.newChatCwd)) {
+				await cs.setCwd(opts.newChatCwd).catch(() => {});
+				if (this.disposed || seq !== this.switchSeq) return null;
 			}
 			await cs.newChat();
+			if (this.disposed || seq !== this.switchSeq) return null;
+		} else if (!handoffSource && !opts?.skipRestoreLastSession && !opts?.skipSnapshot) {
+			// 从非新建会话页面切换引擎：切到目标引擎上一次的非空会话（不包含新建会话）
+			await this.restoreLastNonEmptySession(targetEngine, cs);
 			if (this.disposed || seq !== this.switchSeq) return null;
 		}
 		this.options.send(this.options.buildReady(targetEngine));
@@ -555,6 +583,40 @@ export class MultiEngineBroker {
 			true,
 			this.options.clientId,
 		);
+	}
+
+	/**
+	 * 非新建会话页面切换引擎时，若目标引擎当前停在空白新建会话或无激活会话，
+	 * 自动切回该引擎上一次的非空会话（优先内存运行态，其次统一会话索引中的最近历史）。
+	 */
+	private async restoreLastNonEmptySession(engine: EngineId, cs: DispatchSession): Promise<void> {
+		const stored = this.conversationsByEngine.get(engine);
+		if (stored) {
+			const activeConv = stored.conversations.find((c) => c.id === stored.activeId);
+			if (activeConv && !activeConv.isSubagent && !isBlankNewChatConv(activeConv)) {
+				return;
+			}
+			const nonEmpty = stored.conversations.filter((c) => !c.isSubagent && !isBlankNewChatConv(c));
+			if (nonEmpty.length > 0) {
+				const lastId = this.lastNonEmptyConvIdByEngine.get(engine);
+				const preferred = lastId ? nonEmpty.find((c) => c.id === lastId) : undefined;
+				const target = preferred ?? [...nonEmpty].sort((a, b) => (b.modified ?? 0) - (a.modified ?? 0))[0];
+				if (target) {
+					await cs.switchConversation(target.id).catch(() => {});
+					return;
+				}
+			}
+		} else {
+			const csActiveId = cs.activeConversationId?.();
+			const csMsgs = csActiveId ? cs.getMessagesOfConversation?.(csActiveId) : undefined;
+			if (csActiveId && Array.isArray(csMsgs) && csMsgs.length > 0) {
+				return;
+			}
+		}
+		const latestHistory = this.options.sessionIndex?.getLatestSessionForEngine(engine);
+		if (latestHistory) {
+			await cs.switchSession(latestHistory.path, latestHistory.sessionId).catch(() => {});
+		}
 	}
 
 	resolveSessionEngine(path: string, sessionId?: string, explicit?: unknown): EngineId | undefined {
@@ -862,6 +924,7 @@ export class MultiEngineBroker {
 		}
 		this.pendingSearches.clear();
 		this.pendingHandoffs.clear();
+		this.lastNonEmptyConvIdByEngine.clear();
 		this.lastMergedConversationsDigest = null;
 		this.lastMergedProjectsDigest = null;
 	}

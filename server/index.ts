@@ -2074,14 +2074,16 @@ wss.on("connection", (ws) => {
 					};
 				}
 			}
-			const newChatCwd =
-				msg.fromNewChat && !msg.handoff ? ensureEngine(prevEngine).get(clientId)?.cwd || undefined : undefined;
+			const fromNewChat = Boolean(msg.fromNewChat && !msg.handoff);
+			const newChatCwd = fromNewChat ? ensureEngine(prevEngine).get(clientId)?.cwd || undefined : undefined;
 			const nextCs = await broker.switchActiveEngine(targetEngine, {
 				handoff: msg.handoff,
+				...(fromNewChat ? { fromNewChat: true } : {}),
 				...(newChatCwd ? { newChatCwd } : {}),
+				...(siblingContext ? { skipRestoreLastSession: true } : {}),
 			});
 			if (!nextCs || closed) return;
-			if (!newChatCwd && siblingContext && typeof nextCs.adoptSiblingEngineContext === "function") {
+			if (!fromNewChat && siblingContext && typeof nextCs.adoptSiblingEngineContext === "function") {
 				await nextCs
 					.adoptSiblingEngineContext(siblingContext.cwd, siblingContext.convId, {
 						isEmptyDraft: siblingContext.isEmptyDraft,

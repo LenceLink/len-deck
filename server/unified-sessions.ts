@@ -197,6 +197,19 @@ export class UnifiedSessionIndex {
 		return { sessions: matched, hasMore: engineHasMore };
 	}
 
+	/** 返回指定引擎最近一次有内容的历史会话（排除明确为空的新建会话，按 modified 降序）。 */
+	getLatestSessionForEngine(engine: EngineId): UnifiedSessionEntry | undefined {
+		let best: UnifiedSessionEntry | undefined;
+		for (const entry of this.entries.values()) {
+			if (entry.engine !== engine) continue;
+			if (entry.messageCount === 0) continue;
+			if (!best || (entry.modified ?? 0) > (best.modified ?? 0)) {
+				best = entry;
+			}
+		}
+		return best;
+	}
+
 	resolveEngine(path?: string, sessionId?: string): EngineId | undefined {
 		if (path) {
 			const hit = this.pathToEngine.get(normalizePathKey(path));
@@ -421,7 +434,7 @@ export class UnifiedSessionIndex {
 		for (const entry of this.entries.values()) {
 			if (engine && entry.engine !== engine) continue;
 			const pathKey = normalizePathKey(entry.path);
-			const sidNorm = entry.sessionId ? (normalizePathKey(entry.sessionId) || entry.sessionId) : "";
+			const sidNorm = entry.sessionId ? normalizePathKey(entry.sessionId) || entry.sessionId : "";
 			if (normSet.has(pathKey) || (entry.sessionId && (normSet.has(entry.sessionId) || normSet.has(sidNorm)))) {
 				if (Boolean(entry.unread) !== unread) {
 					if (unread) entry.unread = true;

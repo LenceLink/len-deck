@@ -455,7 +455,7 @@ export function useChat() {
 		}
 		let outboundMsg = msg;
 		if (msg.type === "switch_engine" && msg.engine && !msg.handoff && msg.fromNewChat === undefined) {
-			if (curState && curState.messages.length === 0 && !curState.isStreaming) {
+			if (curState && curState.messages.length === 0 && !curState.isStreaming && !curState.streamingMessage) {
 				outboundMsg = { ...msg, fromNewChat: true };
 			}
 		}
