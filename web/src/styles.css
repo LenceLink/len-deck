@@ -13679,12 +13679,15 @@
 	.toolcall-path.toolcall-path-link {
 		color: var(--link);
 	}
+	/* 卡头里的超时提示是定长短数值（"⏱ 120s" / "λ 24L"），必须完整显示：
+	   窄屏被命令/路径预览挤到只剩图标等于没显示，所以不参与压缩。
+	   9ch 上限兜住极端取值（timeoutHint 的 TIMEOUT_MAX = 1e9 → "⏱ 1000000000s" 约 13ch），
+	   这类 ≥7 位秒数会被省略号收尾，完整值由组件写在 title 悬浮提示里。 */
 	.toolcall-timeout {
-		flex: 0 1 auto;
-		min-width: 0;
+		flex: none;
 		white-space: nowrap;
 
-		max-width: 100%;
+		max-width: 9ch;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		color: var(--text-faint);
@@ -13692,10 +13695,15 @@
 	}
 
 	/* 卡头里的执行时长是定长短数值（最多 "1m 23s"），必须完整显示：
-	   不参与压缩，否则窄屏会被命令/路径预览挤到只剩一两个字符（".toolcall-timeout" 仍保持可缩给超时提示用）。 */
+	   不参与压缩，否则窄屏会被命令/路径预览挤到只剩一两个字符。
+	   9ch 上限与超时一致，只兜住极端长时长（如 "10000m 00s"），完整值在 statusLabel/title 里。 */
 	.toolcall-duration {
 		flex: none;
 		white-space: nowrap;
+
+		max-width: 9ch;
+		overflow: hidden;
+		text-overflow: ellipsis;
 		color: var(--text-faint);
 		font-size: calc(11px * var(--ui-font-scale, 1));
 	}
@@ -25034,13 +25042,29 @@
 		.chead {
 			gap: 4px;
 		}
-	}
 
-	@media (max-width: 360px) {
-		/* 工具卡头在 320px 上把执行时长钉成定宽后，整行内容会比可用宽度多出约 3px；
-		   只收紧工具卡头的间距（不动思考块与其它卡头），让超时提示等可缩项不被挤到 0。 */
+		/* 时长与超时都钉成定宽后，窄屏最坏组合（名称 + 路径 + diff 徽标 + 超时 + 时长）一行放不下；
+		   卡头不折行（红线），只收紧工具卡头自身的间距/内边距与各可缩项地板。 */
 		.toolcall .chead {
 			gap: 2px;
+			padding: 2px 4px 2px 2px;
+		}
+		.toolcall .chead .chead-title.toolcall-name {
+			min-width: 4ch;
+		}
+		.toolcall .chead .toolcall-path {
+			min-width: 4ch;
+			max-width: min(12ch, 22%);
+		}
+		.toolcall .chead .chead-toggle {
+			width: 20px;
+		}
+		.toolcall .chead .toolcall-status {
+			width: 14px;
+		}
+		.toolcall .chead .toolcall-diff-badge {
+			gap: 1px;
+			margin-left: 0;
 		}
 	}
 

@@ -935,7 +935,12 @@ const ToolCallCard = memo(function ToolCallCard({
 								{fileChangeData.stats.deletions > 0 && <span className="del">-{fileChangeData.stats.deletions}</span>}
 							</span>
 						)}
-						{hints.timeout && <span className="toolcall-timeout">⏱ {hints.timeout}</span>}
+						{/* 9ch 上限下极端超时（≥7 位秒数）会被省略号收尾，完整值放悬浮提示 */}
+						{hints.timeout && (
+							<span className="toolcall-timeout" title={`⏱ ${hints.timeout}`}>
+								⏱ {hints.timeout}
+							</span>
+						)}
 						<span className="toolcall-spacer" />
 						{isBashRunning && onKillBash && (
 							<button

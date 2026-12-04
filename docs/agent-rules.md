@@ -61,6 +61,7 @@
   - 独立面板与弹窗列表（如计划看板、沙箱差异）必须声明 `overscroll-behavior: contain` 防止整页滚动条穿透；但流内工具输出与代码文本块等非独立浮层容器严禁声明 `overscroll-behavior: contain`，防止滚轮黑洞锁死外部对话流（守卫：`tests/unit/text-wrap.test.ts`）。
 - **卡头与操作按钮落点规范**：
   - 折叠卡头（`.chead`）右端**仅放置自身复制键**（`.chead-copy`，钉 `flex: none`），卡头内严禁悬挂消息级操作按钮；卡头提示文本设置 `flex: 0 1 auto` + `min-width: 0` 吸收缩放，窄屏下限制最大宽度，严禁用 `flex-wrap: wrap`。
+  - 例外：卡头里的**定长短数值**——执行时长（`.toolcall-duration`）与超时提示（`.toolcall-timeout`）——必须完整显示，钉 `flex: none`，不参与压缩（窄屏被命令/路径预览挤到只剩一两个字符等于没显示）。为了仍然不折行，≤640px 只收紧工具卡头自身（`.toolcall .chead`）的间距/内边距与名称、路径地板；超长取值靠 `max-width` + 省略号兜底，完整值写进 `title`（守卫：`tests/unit/text-wrap.test.ts`）。
   - 消息级操作栏（`.msg-actions`）仅对有正文的助手消息和用户消息生效；助手消息操作栏必须紧锚在最后一个正文块后，杜绝与工具卡分离。
 - **UI 扩展点与浮层规则**：
   - 下拉菜单必须 Portal 到 `body` + `fixed` 布局，防止被父容器 `overflow` 截断；

@@ -154,7 +154,7 @@ describe("卡片头右端按钮列（窄屏对齐 / 不外溢）", () => {
 		).toBe(true);
 	});
 
-	it.each([".toolcall-path", ".toolcall-cmd", ".toolcall-agent", ".toolcall-timeout"])(
+	it.each([".toolcall-path", ".toolcall-cmd", ".toolcall-agent"])(
 		"%s 可缩（min-width: 0，别写 flex-shrink: 0）",
 		(selector) => {
 			const body = bodyOf(selector);
@@ -166,6 +166,30 @@ describe("卡片头右端按钮列（窄屏对齐 / 不外溢）", () => {
 			).toBe(false);
 		},
 	);
+
+	it.each([".toolcall-timeout", ".toolcall-duration"])(
+		"%s 是定宽短数值，不参与压缩（flex: none + nowrap + 省略号兜底）",
+		(selector) => {
+			const body = bodyOf(selector);
+			expect(body, `${selector} 在 styles.css 里没有声明`).not.toBe("");
+			expect(
+				/flex\s*:\s*none/.test(body),
+				`${selector} 必须 flex: none：窄屏被命令/路径预览挤到只剩一两个字符等于没显示`,
+			).toBe(true);
+			expect(/white-space\s*:\s*nowrap/.test(body), `${selector} 缺 white-space: nowrap`).toBe(true);
+			expect(ELLIPSIS(body), `${selector} 缺省略号兜底（极端取值不能撑破卡头行）`).toBe(true);
+			const cap = body.match(/max-width\s*:\s*(\d+(?:\.\d+)?)ch/);
+			expect(cap, `${selector} 缺 ch 级 max-width 上限`).not.toBeNull();
+			expect(Number(cap?.[1]), `${selector} 上限低于 9ch 连 "⏱ 86400s" / "12m 05s" 都放不下`).toBeGreaterThanOrEqual(9);
+		},
+	);
+
+	it("工具卡头不折行（红线），窄屏靠收紧间距与地板放下一行", () => {
+		const body = bodyOf(".toolcall .chead");
+		expect(body, ".toolcall .chead 在 styles.css 里没有声明").not.toBe("");
+		expect(/flex-wrap\s*:\s*wrap/.test(body), "工具卡头严禁 flex-wrap: wrap（docs/agent-rules.md §三）").toBe(false);
+		expect(/gap\s*:\s*2px/.test(body), "窄屏工具卡头应把间距收紧到 2px（给钉死的时长/超时腾位置）").toBe(true);
+	});
 
 	it("右端复制键在流内时钉死宽度（flex: none，否则不是对齐基准）", () => {
 		const body = bodyOf(".chead > .chead-copy");
@@ -179,7 +203,7 @@ describe("卡片头右端按钮列（窄屏对齐 / 不外溢）", () => {
 		expect(path, ".toolcall-path 的 flex 简写里没有 shrink 权重（写成 flex: 0 1 auto 以外的形式也行）").toBeGreaterThan(
 			0,
 		);
-		for (const other of [".toolcall-cmd", ".toolcall-agent", ".toolcall-timeout"]) {
+		for (const other of [".toolcall-cmd", ".toolcall-agent"]) {
 			expect(path, `路径必须比 ${other} 先让位`).toBeGreaterThan(weight(other));
 		}
 	});
