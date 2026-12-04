@@ -1656,7 +1656,7 @@ export type ClientMessage =
 	| { type: "check_updates_all"; force?: true }
 	| { type: "check_plugin_updates" }
 	| { type: "restart_service" }
-	| { type: "switch_engine"; engine: EngineId; handoff?: boolean }
+	| { type: "switch_engine"; engine: EngineId; handoff?: boolean; fromNewChat?: boolean }
 	| { type: "check_engines"; force?: boolean }
 	| { type: "update_engine"; engineId: string }
 	| { type: "uninstall_engine"; engineId: string }

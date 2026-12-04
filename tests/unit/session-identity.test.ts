@@ -54,6 +54,20 @@ describe("sessionLookupKeys", () => {
 		expect(keys.some((k) => k.startsWith("fn:"))).toBe(true);
 		expect(sessionIdentityKeys({ path: FILE }).some((k) => k.startsWith("fn:"))).toBe(false);
 	});
+
+	it("DSH 固定文件名（session.v4.jsonl.zstd / session.jsonl）不生成 fn: 键，避免跨项目误绑定", () => {
+		const a = sessionLookupKeys({
+			path: "/root/.pi-web/dsh-sessions/--proj-a--/chat-111/session.v4.jsonl.zstd",
+			sessionId: "chat-111",
+		});
+		const b = sessionLookupKeys({
+			path: "/root/.pi-web/dsh-sessions/--proj-b--/web-222/session.v4.jsonl.zstd",
+			sessionId: "web-222",
+		});
+		expect(a.some((k) => k.startsWith("fn:"))).toBe(false);
+		expect(b.some((k) => k.startsWith("fn:"))).toBe(false);
+		expect(a.filter((k) => b.includes(k))).toEqual([]);
+	});
 });
 
 describe("SessionIdentityIndex", () => {

@@ -56,6 +56,9 @@ describe("extractSessionIdFromPath (issue #587)", () => {
 			extractSessionIdFromPath("C:\\Users\\c\\.pi\\agent\\sessions\\--proj--\\2026-04-10_01961f3a-1234.jsonl"),
 		).toBe("01961f3a-1234");
 		expect(extractSessionIdFromPath("/data/sessions/dsh-sid-01/session.jsonl")).toBe("dsh-sid-01");
+		expect(
+			extractSessionIdFromPath("/root/.pi-web/dsh-sessions/--root-lbrain-mode-quick--/chat-67832424-155/session.v4.jsonl.zstd"),
+		).toBe("chat-67832424-155");
 		expect(extractSessionIdFromPath("")).toBeNull();
 		expect(extractSessionIdFromPath(null)).toBeNull();
 	});

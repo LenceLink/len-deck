@@ -53,15 +53,19 @@ export function sessionIdentityKeys(source: SessionIdentitySource): string[] {
 	return [...new Set(keys)];
 }
 
+const FIXED_SESSION_FILE_RE = /^session(?:\.v\d+)?\.jsonl(?:\.zstd)?$/i;
+
 /**
  * 弱身份键：只用于关联运行态（状态点、未读、停止按钮）。
  * `fn:`（裸文件名）不进强键集合——不同目录可能同名，用它去重会误吞历史行。
+ * 对于 DSH 固定文件名（session.jsonl / session.v4.jsonl.zstd 等），所有项目下都同名，
+ * 同样禁止生成 `fn:` 键，避免不同项目的运行态跨目录误绑定。
  */
 export function sessionLookupKeys(source: SessionIdentitySource): string[] {
 	const keys = sessionIdentityKeys(source);
 	const file = normalizePath(source.sessionFile || source.path);
 	const fileName = file.split("/").pop();
-	return fileName ? [...keys, `fn:${fileName}`] : keys;
+	return fileName && !FIXED_SESSION_FILE_RE.test(fileName) ? [...keys, `fn:${fileName}`] : keys;
 }
 
 /** 按键查表的小索引：多键指向同一条会话，后写覆盖先写。 */

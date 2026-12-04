@@ -1207,7 +1207,13 @@ export const LeftPanel = memo(function LeftPanel({
 				}
 				deleteArmedRef.current = null;
 				clearCachedSession(delPath, currentCwd);
-				panelSend({ type: "delete_session", path: delPath });
+				const delEngine =
+					target.kind === "history"
+						? sessions.find((s) => s.path === target.id)?.engine
+						: scopeId
+							? conversations.find((item) => item.id === scopeId)?.engine
+							: undefined;
+				panelSend({ type: "delete_session", path: delPath, ...(delEngine ? { engine: delEngine } : {}) });
 				return;
 			}
 		},

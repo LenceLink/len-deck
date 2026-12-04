@@ -453,6 +453,12 @@ export function useChat() {
 				});
 			}
 		}
+		let outboundMsg = msg;
+		if (msg.type === "switch_engine" && msg.engine && !msg.handoff && msg.fromNewChat === undefined) {
+			if (curState && curState.messages.length === 0 && !curState.isStreaming) {
+				outboundMsg = { ...msg, fromNewChat: true };
+			}
+		}
 		if (isWsOpen(ws)) {
 			if (msg.type === "check_updates_all" && msg.force === true) {
 				dispatch({ type: "updates_check_started" });
@@ -460,7 +466,7 @@ export function useChat() {
 			if (msg.type === "check_plugin_updates") {
 				dispatch({ type: "plugin_updates_check_started" });
 			}
-			ws.send(JSON.stringify(msg));
+			ws.send(JSON.stringify(outboundMsg));
 			if (msg.type === "prompt") {
 				if (context?.userInitiated && (msg.text.trim() || msg.attachments?.length)) {
 					const targetId = msg.targetConversationId || curState?.conversationId;

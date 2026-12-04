@@ -35,6 +35,8 @@ export function buildSessionDeepLink(currentHref: string, target: SessionUrlTarg
 	}
 }
 
+const FIXED_SESSION_FILE_RE = /^session(?:\.v\d+)?\.jsonl(?:\.zstd)?$/i;
+
 export function extractSessionIdFromPath(sessionPath: string | null | undefined): string | null {
 	if (!sessionPath) return null;
 	const norm = sessionPath.replace(/\\/g, "/").replace(/\/+$/, "");
@@ -42,11 +44,15 @@ export function extractSessionIdFromPath(sessionPath: string | null | undefined)
 	const parts = norm.split("/");
 	const base = parts[parts.length - 1] ?? "";
 	if (!base) return null;
-	if (base === "session.jsonl") {
+	if (FIXED_SESSION_FILE_RE.test(base)) {
 		const parent = parts[parts.length - 2]?.trim() ?? "";
 		return parent || null;
 	}
-	const stem = base.endsWith(".jsonl") ? base.slice(0, -".jsonl".length) : base;
+	const stem = base.endsWith(".jsonl.zstd")
+		? base.slice(0, -".jsonl.zstd".length)
+		: base.endsWith(".jsonl")
+			? base.slice(0, -".jsonl".length)
+			: base;
 	if (!stem) return null;
 	const underscoreIdx = stem.lastIndexOf("_");
 	const candidate = underscoreIdx >= 0 ? stem.slice(underscoreIdx + 1).trim() : stem.trim();

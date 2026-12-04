@@ -465,7 +465,7 @@ export class MultiEngineBroker {
 
 	async switchActiveEngine(
 		targetEngine: EngineId,
-		opts?: { skipSnapshot?: boolean; handoff?: boolean },
+		opts?: { skipSnapshot?: boolean; handoff?: boolean; newChatCwd?: string },
 	): Promise<DispatchSession | null> {
 		if (this.disposed) return null;
 		const wasCliOverlay = this.cliOverlayActive;
@@ -524,6 +524,12 @@ export class MultiEngineBroker {
 				text: `已携带原对话上下文切换至 ${targetEngine.toUpperCase()}，下一条消息将自动续接`,
 				textEn: `Switched to ${targetEngine.toUpperCase()} with conversation context; your next message will continue seamlessly`,
 			});
+		} else if (!handoffSource && opts?.newChatCwd) {
+			if (normalizePathKey(cs.cwd) !== normalizePathKey(opts.newChatCwd)) {
+				await cs.setCwd(opts.newChatCwd);
+			}
+			await cs.newChat();
+			if (this.disposed || seq !== this.switchSeq) return null;
 		}
 		this.options.send(this.options.buildReady(targetEngine));
 		if (!opts?.skipSnapshot) {

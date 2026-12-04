@@ -2074,9 +2074,14 @@ wss.on("connection", (ws) => {
 					};
 				}
 			}
-			const nextCs = await broker.switchActiveEngine(targetEngine, { handoff: msg.handoff });
+			const newChatCwd =
+				msg.fromNewChat && !msg.handoff ? ensureEngine(prevEngine).get(clientId)?.cwd || undefined : undefined;
+			const nextCs = await broker.switchActiveEngine(targetEngine, {
+				handoff: msg.handoff,
+				...(newChatCwd ? { newChatCwd } : {}),
+			});
 			if (!nextCs || closed) return;
-			if (siblingContext && typeof nextCs.adoptSiblingEngineContext === "function") {
+			if (!newChatCwd && siblingContext && typeof nextCs.adoptSiblingEngineContext === "function") {
 				await nextCs
 					.adoptSiblingEngineContext(siblingContext.cwd, siblingContext.convId, {
 						isEmptyDraft: siblingContext.isEmptyDraft,
