@@ -544,6 +544,7 @@ export const BUILTIN_UI_ITEMS: BuiltinUiItem[] = [
 		icon: "undo",
 		kind: "action",
 		order: 16,
+		hidden: true,
 	},
 	{ id: "host:msg-copy", slot: "message.actions", labelKey: "copyMessage", icon: "copy", kind: "action", order: 20 },
 	{ id: "host:msg-copy-text", slot: "message.actions", labelKey: "copyText", icon: "text", kind: "action", order: 21 },
@@ -1523,8 +1524,9 @@ function migrateScreenshotOrder<T extends UiLayoutPrefs>(src: T): T {
 	const order = [...(src.order ?? [])];
 	const shown = src.shown ?? [];
 	// 用户手动在布局设置里重新勾选过截图时尊重其选择，否则默认隐藏（位置让给权限模式）。
-	const hidden =
-		shown.includes(SCREENSHOT_ITEM_ID) ? (src.hidden ?? []) : [...(src.hidden ?? []).filter((id) => id !== SCREENSHOT_ITEM_ID), SCREENSHOT_ITEM_ID];
+	const hidden = shown.includes(SCREENSHOT_ITEM_ID)
+		? (src.hidden ?? [])
+		: [...(src.hidden ?? []).filter((id) => id !== SCREENSHOT_ITEM_ID), SCREENSHOT_ITEM_ID];
 	if (order.includes(SCREENSHOT_SLOT_REPLACEMENT_ID)) {
 		return { ...src, order, hidden };
 	}
