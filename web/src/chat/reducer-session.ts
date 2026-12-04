@@ -299,17 +299,22 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 			};
 		case "notice": {
 			const nextNotices = enqueueNotice(state.notices, action.notice);
-			const shouldRollback =
-				(action.notice.level === "error" || action.notice.level === "warning") && state.optimisticQueue.adds.length > 0;
+			const isWarnOrError = action.notice.level === "error" || action.notice.level === "warning";
+			const shouldRollback = isWarnOrError && state.optimisticQueue.adds.length > 0;
+			// 切引擎失败（如目标引擎未安装）只下发 warning/error notice，不发 snapshot，需立即清除 engine 过渡态避免卡住 20s
+			const shouldClearEngineTransition = isWarnOrError && state.transition?.kind === "engine";
 			const rolled = shouldRollback
 				? rollbackUnconfirmedOptimisticAdds(state.optimisticQueue, state.state)
 				: { tracker: state.optimisticQueue, state: state.state };
-			if (nextNotices === state.notices && rolled.tracker === state.optimisticQueue) return state;
+			if (nextNotices === state.notices && rolled.tracker === state.optimisticQueue && !shouldClearEngineTransition) {
+				return state;
+			}
 			return {
 				...state,
 				notices: nextNotices,
 				optimisticQueue: rolled.tracker,
 				state: rolled.state,
+				...(shouldClearEngineTransition ? { transition: null } : {}),
 			};
 		}
 		case "dismiss_notice":

@@ -461,14 +461,18 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		const el = scrollRef.current;
 		if (!el || typeof ResizeObserver === "undefined") return;
 		let prevH = el.clientHeight;
+		let prevScrollH = el.scrollHeight;
 		const ro = new ResizeObserver(() => {
 			const h = el.clientHeight;
+			const sh = el.scrollHeight;
 			const grew = h - prevH;
+			const scrollGrew = sh - prevScrollH;
 			prevH = h;
+			prevScrollH = sh;
 			if (grew > 0) {
-				el.scrollTop = Math.min(el.scrollTop, el.scrollHeight - el.clientHeight);
-			} else if (grew < 0 && stickRef.current && !escapedRef.current) {
-				// 底部输入区/工具栏增高导致消息视口变矮时，粘底态立即同步贴底，避免延迟拉回造成跳动
+				el.scrollTop = Math.min(el.scrollTop, sh - h);
+			} else if ((grew < 0 || scrollGrew > 0) && stickRef.current && !escapedRef.current) {
+				// 底部输入区/工具栏增高导致视口变矮，或 padding-block-end 增大（如目标按钮出现）撑大 scrollHeight 时，粘底态立即同步贴底
 				pinToBottom();
 			}
 		});

@@ -2193,8 +2193,8 @@ wss.on("connection", (ws) => {
 					}
 				}
 				nextSvc.applyPluginCommandCatalog();
+				newCs.pushSettings(); // 先推设置再推快照，避免首帧目标条晚一帧撑开 padding 跳动
 				newCs.flushSnapshot(true);
-				newCs.pushSettings();
 				void newCs.refreshSessions();
 				void newCs.pushProjects();
 				void newCs.listModels();
@@ -3035,8 +3035,8 @@ wss.on("connection", (ws) => {
 						setClientEngine(cid, engine);
 					},
 					onAfterActiveAttach: (_engine, nextCs) => {
+						nextCs.pushSettings(); // 先推设置再推快照，避免首帧目标条晚一帧撑开 padding 跳动
 						nextCs.flushSnapshot(true);
-						nextCs.pushSettings();
 						void nextCs.listModels();
 						void nextCs.pushProjects();
 						void nextCs.listCommands?.();
