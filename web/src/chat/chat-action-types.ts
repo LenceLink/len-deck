@@ -7,6 +7,7 @@ import type {
 	DshPatchFileInfo,
 	DshPermissionOption,
 	ElsewhereRunning,
+	EngineChromeSnapshot,
 	EngineStatus,
 	FileContent,
 	FileListing,
@@ -68,7 +69,7 @@ import type {
 
 export type Action =
 	| { type: "status"; status: ConnStatus }
-	| { type: "snapshot"; state: UiState }
+	| { type: "snapshot"; state: UiState; engineChrome?: EngineChromeSnapshot }
 	| { type: "snapshot_delta"; msg: Extract<ServerMessage, { type: "snapshot_delta" }> }
 	| { type: "earlier_messages"; msg: Extract<ServerMessage, { type: "earlier_messages" }> }
 	| { type: "protocol_mismatch" }

@@ -6,6 +6,7 @@ import type { AgentEngineCapabilities, EngineId } from "../protocol.js";
 import { mergeQuickAskSettings, normalizeQuickAskSettings, type QuickAskSettings } from "../quick-ask-settings.js";
 import { normalizeBotDraftSettings } from "../bot-draft-settings.js";
 import { resolveQuickAskConversation } from "../domains/quick-ask.js";
+import { buildDshEngineChrome } from "../domains/engine-chrome.js";
 import { resolveEngineProjectList } from "../domains/project-registry.js";
 import {
 	applyWorkspaceSandboxToSource,
@@ -48,11 +49,7 @@ import { QuiesceRejectedError } from "../contracts/agent-contracts.js";
 
 import { NATIVE_COMMANDS, parseSlash } from "../slash-commands.js";
 import { discoverDiskSkills, readSkillInstruction } from "../skill-discovery.js";
-import {
-	scanAtMentions,
-	formatPromptWithSkills,
-	formatUnavailableCanvasReference,
-} from "../domains/attachments.js";
+import { scanAtMentions, formatPromptWithSkills, formatUnavailableCanvasReference } from "../domains/attachments.js";
 import {
 	SessionDraftCache,
 	emitSessionSearchResults,
@@ -1544,15 +1541,12 @@ export class DshClientSession {
 		const cur = [...conv.messages];
 		const prev = this.emittedMessages;
 		const rev = ++this.snapRev;
-		let incremental = !forceFull && prev !== null && this.emittedRev > 0 && prev.length <= cur.length;
-		if (incremental && prev) {
-			for (let i = 0; i < prev.length; i++) {
-				if (prev[i] !== cur[i]) {
-					incremental = false;
-					break;
-				}
-			}
-		}
+		const incremental =
+			!forceFull &&
+			prev !== null &&
+			this.emittedRev > 0 &&
+			prev.length <= cur.length &&
+			prev.every((m, i) => m === cur[i]);
 		this.emittedMessages = cur;
 		this.emittedRev = rev;
 		if (incremental && prev) {
@@ -1565,9 +1559,17 @@ export class DshClientSession {
 				state: this.buildLightState(rev),
 			});
 		} else {
+			const { settings, agentPresetsAvailable, agentPresets, agentPresetDefault, permissionOptions } = this;
 			this.emit({
 				type: "snapshot",
 				state: { ...this.buildLightState(rev), messages: cur },
+				engineChrome: buildDshEngineChrome({
+					settings,
+					agentPresetsAvailable,
+					agentPresets,
+					agentPresetDefault,
+					permissionOptions,
+				}),
 			});
 		}
 	}
@@ -3802,8 +3804,8 @@ export class DshClientSession {
 		showForkedParentSessions?: boolean;
 		retainFinishedConversations?: boolean;
 		archivedSessions?: string[];
-	hiddenEngines?: string[];
-	defaultEngine?: EngineId | "" | null;
+		hiddenEngines?: string[];
+		defaultEngine?: EngineId | "" | null;
 		openRecentSessionOnProjectSwitch?: boolean;
 		chatUploadMaxMb?: number;
 		workspaceUploadMaxMb?: number;
@@ -3840,8 +3842,7 @@ export class DshClientSession {
 			this.settings.bgAutoCleanupMin = normalizeBgCleanupMinutes(partial.bgAutoCleanupMin);
 		if (partial.engineIdleTimeoutMin !== undefined)
 			this.settings.engineIdleTimeoutMin = Number(partial.engineIdleTimeoutMin);
-		if (partial.engineKeepCount !== undefined)
-			this.settings.engineKeepCount = Number(partial.engineKeepCount);
+		if (partial.engineKeepCount !== undefined) this.settings.engineKeepCount = Number(partial.engineKeepCount);
 		if (partial.questionnaireEnabled !== undefined) this.settings.questionnaireEnabled = partial.questionnaireEnabled;
 		if (partial.toolApprovalEnabled !== undefined) this.settings.toolApprovalEnabled = partial.toolApprovalEnabled;
 		if (partial.goalModeEnabled !== undefined) this.settings.goalModeEnabled = partial.goalModeEnabled;
@@ -3855,10 +3856,8 @@ export class DshClientSession {
 			this.settings.billionContextEnabled = Boolean(partial.billionContextEnabled);
 		if (partial.agyReviewAutoApprove !== undefined)
 			this.settings.agyReviewAutoApprove = Boolean(partial.agyReviewAutoApprove);
-		if (partial.agyNativeRollback !== undefined)
-			this.settings.agyNativeRollback = Boolean(partial.agyNativeRollback);
-		if (partial.agySteerOnSend !== undefined)
-			this.settings.agySteerOnSend = Boolean(partial.agySteerOnSend);
+		if (partial.agyNativeRollback !== undefined) this.settings.agyNativeRollback = Boolean(partial.agyNativeRollback);
+		if (partial.agySteerOnSend !== undefined) this.settings.agySteerOnSend = Boolean(partial.agySteerOnSend);
 		if (partial.agySteerDelaySec !== undefined)
 			this.settings.agySteerDelaySec = normalizeAgySteerDelaySec(partial.agySteerDelaySec);
 		if (partial.toolImagesEnabled !== undefined) this.settings.toolImagesEnabled = partial.toolImagesEnabled;
@@ -3869,9 +3868,13 @@ export class DshClientSession {
 		if (partial.retainFinishedConversations !== undefined)
 			this.settings.retainFinishedConversations = Boolean(partial.retainFinishedConversations);
 		if (Array.isArray(partial.archivedSessions))
-			this.settings.archivedSessions = [...new Set(partial.archivedSessions.filter((x) => typeof x === "string" && x.trim()))];
+			this.settings.archivedSessions = [
+				...new Set(partial.archivedSessions.filter((x) => typeof x === "string" && x.trim())),
+			];
 		if (Array.isArray(partial.hiddenEngines))
-			this.settings.hiddenEngines = [...new Set(partial.hiddenEngines.filter((x) => typeof x === "string" && x.trim()))];
+			this.settings.hiddenEngines = [
+				...new Set(partial.hiddenEngines.filter((x) => typeof x === "string" && x.trim())),
+			];
 		if ("defaultEngine" in partial) {
 			if (partial.defaultEngine === null || partial.defaultEngine === "") {
 				this.settings.defaultEngine = undefined;
@@ -4139,11 +4142,8 @@ export class DshClientSession {
 	}
 
 	pushPermission(): void {
-		this.emit({
-			type: "dsh_permission",
-			options: this.permissionOptions.map((o) => ({ ...o })),
-			defaultPreset: this.settings.defaultPermissionPreset,
-		});
+		const options = this.permissionOptions.map((o) => ({ ...o }));
+		this.emit({ type: "dsh_permission", options, defaultPreset: this.settings.defaultPermissionPreset });
 	}
 
 	async refreshPermissionOptions(): Promise<void> {

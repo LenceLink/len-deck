@@ -960,11 +960,7 @@ export interface AgentEngineCapabilities {
 }
 
 export type EngineId =
-	| import("./engine-catalog.js").BuiltinEngineId
-	| "agy"
-	| "agy-acp"
-	| "agy-quick"
-	| "codebuddy-acp";
+	import("./engine-catalog.js").BuiltinEngineId | "agy" | "agy-acp" | "agy-quick" | "codebuddy-acp";
 
 export interface EngineStatus {
 	id: string;
@@ -2065,7 +2061,14 @@ export type ClientMessage =
 	| { type: "delete_session"; path: string; engine?: EngineId; force?: boolean }
 	| { type: "rename_session"; path: string; name: string }
 	| { type: "rename_conversation"; id: string; name: string }
-	| { type: "dismiss_conversation"; id: string; withFinishedSubagents?: boolean; force?: boolean; owner?: string; engine?: EngineId }
+	| {
+			type: "dismiss_conversation";
+			id: string;
+			withFinishedSubagents?: boolean;
+			force?: boolean;
+			owner?: string;
+			engine?: EngineId;
+	  }
 	| { type: "persist_conversation"; id: string }
 	| { type: "pin_conversation"; id: string; pinned: boolean }
 	| { type: "pin_session"; path: string; pinned: boolean }
@@ -3466,6 +3469,13 @@ export interface DshMarketPlugin {
 
 export type UpdateItemKind = "webui" | "pi-core" | "package" | "git-extension" | "plugin" | "engine";
 
+export interface EngineChromeSnapshot {
+	goalModeEnabled: boolean;
+	dshPresets: { presets: UiAgentPreset[]; defaultPreset: string } | null;
+	dshPermission: { options: DshPermissionOption[]; defaultPreset: string } | null;
+	claudePermission: { modes: string[]; current: string } | null;
+}
+
 export type ServerMessage =
 	| { type: "new_chat_result"; requestId: string; conversationId?: string; ok: boolean }
 	| {
@@ -3586,7 +3596,7 @@ export type ServerMessage =
 			type: "engines_status";
 			engines: EngineStatus[];
 	  }
-	| { type: "snapshot"; state: UiState }
+	| { type: "snapshot"; state: UiState; engineChrome?: EngineChromeSnapshot }
 	| {
 			type: "snapshot_delta";
 			conversationId: string;

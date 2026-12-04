@@ -159,6 +159,19 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 			}
 			const echoReconciled = reconcileOptimisticPromptEchoes(state.optimisticQueue, action.state);
 			const reconciled = reconcileOptimisticQueue(echoReconciled.tracker, echoReconciled.state);
+			const chrome = action.engineChrome;
+			const nextSettings =
+				chrome && state.settings ? { ...state.settings, goalModeEnabled: chrome.goalModeEnabled } : state.settings;
+			const nextDsh = chrome
+				? chrome.dshPresets || chrome.dshPermission || state.dsh?.patches || state.dsh?.market
+					? {
+							patches: state.dsh?.patches ?? null,
+							market: state.dsh?.market ?? null,
+							presets: chrome.dshPresets,
+							permission: chrome.dshPermission,
+						}
+					: null
+				: state.dsh;
 			return {
 				...state,
 				...(convChanged ? resetStateForConversationSwitch() : {}),
@@ -168,6 +181,15 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				transition: nextTransition,
 				sessions: nextSessions,
 				projectSessions: nextProjectSessions,
+				...(chrome
+					? {
+							settings: nextSettings,
+							dsh: nextDsh,
+							dshPresets: chrome.dshPresets,
+							dshPermission: chrome.dshPermission,
+							claudePermission: chrome.claudePermission,
+						}
+					: {}),
 				approval: reconciled.state.pendingApproval ?? null,
 				approvals:
 					reconciled.state.pendingApprovals ??

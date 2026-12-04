@@ -124,23 +124,25 @@ export const CHAT_STATE_OWNERSHIP: Record<keyof ChatState, StateOwnershipScope> 
 };
 
 /** 切引擎时按归属表统一重置所有 Engine 级字段与前台对话瞬态交互字段，替代零散手写清理。 */
-export function resetStateForEngineSwitch(
-	state: ChatState,
-	nextEngine: string | undefined,
-): Partial<ChatState> {
+export function resetStateForEngineSwitch(state: ChatState, nextEngine: string | undefined): Partial<ChatState> {
 	const engineChanged = Boolean(state.engine && nextEngine && state.engine !== nextEngine);
 	if (engineChanged) {
+		const preserveChromeForAtomicSnapshot = state.transition?.kind === "engine";
 		return {
 			models: [],
 			modelsLoading: false,
 			defaultModel: null,
 			slashCommands: [],
-			dsh: null,
-			dshPatches: null,
-			dshMarket: null,
-			dshPresets: null,
-			dshPermission: null,
-			claudePermission: null,
+			...(preserveChromeForAtomicSnapshot
+				? { dshPatches: null, dshMarket: null }
+				: {
+						dsh: null,
+						dshPatches: null,
+						dshMarket: null,
+						dshPresets: null,
+						dshPermission: null,
+						claudePermission: null,
+					}),
 			questionQueue: null,
 			question: null,
 			remoteQuestion: null,

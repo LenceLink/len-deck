@@ -9,9 +9,7 @@ function readLocalUiLayout(): UiLayoutPrefs | null {
 		const raw = localStorage.getItem(LOCAL_UI_LAYOUT_KEY);
 		if (!raw) return null;
 		const parsed = JSON.parse(raw) as unknown;
-		return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
-			? (parsed as UiLayoutPrefs)
-			: null;
+		return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as UiLayoutPrefs) : null;
 	} catch {
 		return null;
 	}
@@ -157,8 +155,15 @@ export function reduceDomainAction(state: ChatState, action: Action): ChatState 
 				state: nextUi,
 			};
 		}
-		case "settings":
-			return { ...state, settings: applyLocalUiLayout(action.settings) };
+		case "settings": {
+			const next = applyLocalUiLayout(action.settings);
+			// 切引擎过渡期保留旧 goalModeEnabled，等待目标引擎 snapshot.engineChrome 同帧原子切换
+			const settings =
+				state.transition?.kind === "engine" && state.settings
+					? { ...next, goalModeEnabled: state.settings.goalModeEnabled }
+					: next;
+			return { ...state, settings };
+		}
 		case "local_ui_layout":
 			return state.settings ? { ...state, settings: { ...state.settings, uiLayout: action.uiLayout } } : state;
 		case "mcp_servers": {
@@ -288,6 +293,7 @@ export function reduceDomainAction(state: ChatState, action: Action): ChatState 
 			};
 		}
 		case "dsh_presets": {
+			if (state.transition?.kind === "engine") return state;
 			const presets = { presets: action.presets, defaultPreset: action.defaultPreset };
 			return {
 				...state,
@@ -296,8 +302,10 @@ export function reduceDomainAction(state: ChatState, action: Action): ChatState 
 			};
 		}
 		case "claude_permission":
+			if (state.transition?.kind === "engine") return state;
 			return { ...state, claudePermission: { modes: action.modes, current: action.current } };
 		case "dsh_permission": {
+			if (state.transition?.kind === "engine") return state;
 			const permission = { options: action.options, defaultPreset: action.defaultPreset };
 			return {
 				...state,

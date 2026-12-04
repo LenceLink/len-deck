@@ -17,16 +17,7 @@ type MsgOf<T extends ServerMessage["type"]> = Extract<ServerMessage, { type: T }
 export const sessionWsHandlers: Record<string, WsMessageHandler> = {
 	ready: (raw, ctx) => {
 		const msg = raw as MsgOf<"ready">;
-		const {
-			dispatch,
-			chatApi,
-			retryRef,
-			bridgeRef,
-			helloSentAt,
-			serverRunIdRef,
-			answeredQuestionsRef,
-			ws,
-		} = ctx;
+		const { dispatch, chatApi, retryRef, bridgeRef, helloSentAt, serverRunIdRef, answeredQuestionsRef, ws } = ctx;
 		retryRef.current = 0;
 		adoptClientId((msg as { clientId?: string }).clientId);
 		const mine = typeof __BUILD_ID__ !== "undefined" ? __BUILD_ID__ : "";
@@ -98,7 +89,7 @@ export const sessionWsHandlers: Record<string, WsMessageHandler> = {
 			kind: "snapshot",
 			cwd: msg.state.cwd,
 		});
-		ctx.dispatch({ type: "snapshot", state: msg.state });
+		ctx.dispatch({ type: "snapshot", state: msg.state, engineChrome: msg.engineChrome });
 		pruneLiveTools(msg.state);
 		ctx.syncPendingQuestion(msg.state.pendingQuestion, msg.state.conversationId);
 	},

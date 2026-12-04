@@ -20,6 +20,7 @@ import {
 } from "./domains/billion-context-proxy.js";
 import { getCachedBiliSamples, mergeBiliInternalSteps, prefetchBiliCacheSamples } from "./domains/bili-samples.js";
 import { calculateSupportedThinkingLevels } from "./domains/thinking-levels.js";
+import { buildPiEngineChrome } from "./domains/engine-chrome.js";
 import { readModelsJson } from "./model-resolver.js";
 
 const PI_THINKING_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -7626,6 +7627,7 @@ export class ClientSession {
 			this.emit({
 				type: "snapshot",
 				state: { ...this.buildLightState(rev, true), messages: cur },
+				engineChrome: buildPiEngineChrome(this.settingsSvc.current, PI_AGENT_PRESETS, PI_PERMISSION_OPTIONS),
 			});
 		}
 	}
@@ -10959,8 +10961,7 @@ export class ClientSession {
 	async refreshAgentPresets(): Promise<void> {
 		this.emit({
 			type: "dsh_presets",
-			presets: PI_AGENT_PRESETS,
-			defaultPreset: this.settingsSvc.current.defaultAgentPreset ?? "standard",
+			...buildPiEngineChrome(this.settingsSvc.current, PI_AGENT_PRESETS, PI_PERMISSION_OPTIONS).dshPresets!,
 		});
 	}
 

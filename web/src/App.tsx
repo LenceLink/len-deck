@@ -2,7 +2,6 @@ import { AppModals } from "./components/AppModals";
 import { appModalActions, useAppModalState } from "./hooks/useAppModalState";
 import { useAppShortcuts } from "./hooks/useAppShortcuts";
 import { useChatSideEffects } from "./hooks/useChatSideEffects";
-import { useStableEngineChrome } from "./hooks/useStableEngineChrome";
 import {
 	lazy,
 	Suspense,
@@ -744,7 +743,6 @@ export function App() {
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 		[chat.dshPresets, locale],
 	);
-	const engineChrome = useStableEngineChrome(chat);
 	const uiNoticeActions = useMemo(() => uiSlots["notice.actions"].filter((e) => !e.hidden), [uiSlots]);
 	const uiSidebarLeft = useMemo(() => uiSlots["sidebar.left"] ?? [], [uiSlots]);
 	const uiSidebarRight = useMemo(() => uiSlots["sidebar.right"] ?? [], [uiSlots]);
@@ -3070,7 +3068,7 @@ export function App() {
 												<div className="boot-wait">{chat.ready ? t("loadingSession") : t("connectingServer")}</div>
 											)}
 
-											{engineChrome.goalModeEnabled && (
+											{chat.settings?.goalModeEnabled !== false && (
 												<div className="goalbar-slot">
 													<GoalBar
 														goal={chat.goal}
@@ -3498,11 +3496,11 @@ export function App() {
 													dshPermCurrent={chat.state?.permission ?? null}
 													claudePermCurrent={chat.claudePermission?.current ?? null}
 													claudePermModes={chat.claudePermission?.modes}
-													dshPermOptions={engineChrome.dshPermission?.options ?? undefined}
-													dshPermDefault={engineChrome.dshPermission?.defaultPreset}
+													dshPermOptions={chat.dshPermission?.options ?? undefined}
+													dshPermDefault={chat.dshPermission?.defaultPreset}
 													dshPreset={chat.state?.agentPreset ?? null}
-													dshPresets={engineChrome.dshPresets?.presets ?? undefined}
-													dshPresetDefault={engineChrome.dshPresets?.defaultPreset}
+													dshPresets={chat.dshPresets?.presets ?? undefined}
+													dshPresetDefault={chat.dshPresets?.defaultPreset}
 													dshBlank={!hasMessages}
 													conversationId={chat.activeConversationId || chat.state?.conversationId || ""}
 													sessionDraft={chat.state?.draft ?? null}
@@ -3510,7 +3508,7 @@ export function App() {
 													preserveDraftAcrossConversations={chat.settings?.preserveDraftAcrossConversations ?? false}
 													agySteerOnSend={chat.settings?.agySteerOnSend ?? false}
 													goal={chat.goal}
-													goalModeEnabled={engineChrome.goalModeEnabled}
+													goalModeEnabled={chat.settings?.goalModeEnabled !== false}
 												/>
 											)}
 										</>

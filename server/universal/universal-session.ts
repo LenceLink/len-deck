@@ -11,6 +11,7 @@ import {
 import { normalizeQuickAskSettings } from "../quick-ask-settings.js";
 import { normalizeBotDraftSettings } from "../bot-draft-settings.js";
 import { resolveQuickAskConversation, runQuickAskStatelessPrompt } from "../domains/quick-ask.js";
+import { buildEngineChromeSnapshot } from "../domains/engine-chrome.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { homedir } from "node:os";
@@ -1451,7 +1452,18 @@ export class UniversalSession implements DispatchSession {
 			})(),
 		};
 
-		this.send({ type: "snapshot", state });
+		const claudeModes = this.driver.permissionModeOptions?.();
+		this.send({
+			type: "snapshot",
+			state,
+			engineChrome: buildEngineChromeSnapshot({
+				goalModeEnabled: false,
+				claudePermission:
+					claudeModes && claudeModes.length > 0
+						? { modes: claudeModes, current: this.driver.currentPermissionMode?.() ?? "" }
+						: null,
+			}),
+		});
 		if (localStreaming && !this.notifyingPeers) {
 			this.notifyingPeers = true;
 			try {
