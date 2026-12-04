@@ -1,8 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import {
 	HookObservationBuffer,
+	HookObservationStore,
+	buildHookUiMessagesFromObservations,
+	createHookObservation,
 	isHookObservationEnabled,
 	observeExtensionHooks,
+	piHookObserver,
 	type ObservableExtension,
 } from "../../server/domains/hook-observer.js";
 import type { HookObservation } from "../../server/contracts/hook-events.js";
@@ -170,5 +174,79 @@ describe("pi 扩展 hook 只读观测 wrapper", () => {
 		await observed({});
 		await observed({});
 		expect(seen).toHaveLength(1);
+	});
+});
+
+describe("按会话隔离的观测仓与 UI-only 消息", () => {
+	it("不同会话的观测互不串台", () => {
+		const store = new HookObservationStore();
+		const a = store.recorderFor("conv-a");
+		const b = store.recorderFor("conv-b");
+		expect(a).toBe(store.recorderFor("conv-a")); // 同一会话复用同一记录器
+		expect(a).not.toBe(b);
+
+		a.onHookObservation(
+			createHookObservation({ id: "1", source: "pi-extension", event: "tool_call", phase: "before", summary: "A" }),
+		);
+		expect(store.entriesFor("conv-a")).toHaveLength(1);
+		expect(store.entriesFor("conv-b")).toHaveLength(0);
+		expect(store.entriesFor("nonexistent")).toEqual([]);
+
+		store.drop("conv-a");
+		expect(store.entriesFor("conv-a")).toEqual([]);
+	});
+
+	it("无观测时 withUiMessages 原样返回同一数组（不影响增量快照的引用判定）", () => {
+		const store = new HookObservationStore();
+		const base = [{ id: "m1", role: "user", content: [] }];
+		expect(store.withUiMessages(base, "conv-x")).toBe(base);
+	});
+
+	it("有观测时追加 hook 伪工具消息对，且保留原有元素引用", () => {
+		const store = new HookObservationStore();
+		store.recorderFor("conv-x").onHookObservation(
+			createHookObservation({
+				id: "1",
+				source: "pi-extension",
+				event: "tool_call",
+				origin: "/ext/a.ts",
+				phase: "before",
+				summary: "block: 熔断",
+				timestamp: 7,
+			}),
+		);
+		const m1 = { id: "m1", role: "user", content: [] };
+		const base = [m1];
+		const out = store.withUiMessages(base, "conv-x");
+
+		expect(base).toHaveLength(1); // 原数组未被改写
+		expect(out).toHaveLength(3); // 原 1 条 + toolCall/toolResult 一对
+		expect(out[0]).toBe(m1); // 元素引用保持
+		expect(out[1].id).toBe("pi-hook-hook-a-0");
+		expect(out[1].role).toBe("assistant");
+		expect((out[1].content[0] as { name?: string }).name).toBe("hook");
+		expect(out[2].id).toBe("pi-hook-hook-tr-0");
+		expect(out[2].role).toBe("toolResult");
+		expect((out[2].content[0] as { text?: string }).text).toBe("/ext/a.ts · tool_call — block: 熔断");
+	});
+
+	it("buildHookUiMessagesFromObservations：无 origin 时只写事件名，多条按序号编号", () => {
+		const msgs = buildHookUiMessagesFromObservations([
+			createHookObservation({ id: "1", source: "pi-extension", event: "tool_call", phase: "before", summary: "" }),
+			createHookObservation({ id: "2", source: "pi-extension", event: "input", phase: "before", summary: "x" }),
+		]);
+		expect(msgs.map((m) => m.id)).toEqual([
+			"pi-hook-hook-a-0",
+			"pi-hook-hook-tr-0",
+			"pi-hook-hook-a-2",
+			"pi-hook-hook-tr-2",
+		]);
+		expect((msgs[1].content[0] as { text?: string }).text).toBe("tool_call");
+		expect((msgs[3].content[0] as { text?: string }).text).toBe("input — x");
+	});
+
+	it("进程级 piHookObserver 默认无观测，调用不抛错", () => {
+		expect(piHookObserver.entriesFor("any-conv")).toEqual([]);
+		expect(piHookObserver.withUiMessages([], "any-conv")).toEqual([]);
 	});
 });

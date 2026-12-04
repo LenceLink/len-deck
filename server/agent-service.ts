@@ -21,7 +21,7 @@ import {
 import { getCachedBiliSamples, mergeBiliInternalSteps, prefetchBiliCacheSamples } from "./domains/bili-samples.js";
 import { calculateSupportedThinkingLevels } from "./domains/thinking-levels.js";
 import { buildPiEngineChrome } from "./domains/engine-chrome.js";
-import { observeExtensionHooks } from "./domains/hook-observer.js";
+import { observeExtensionHooks, piHookObserver } from "./domains/hook-observer.js";
 import { readModelsJson } from "./model-resolver.js";
 
 const PI_THINKING_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -5010,14 +5010,15 @@ export class ClientSession {
 						},
 						extensionsOverride: (res) => {
 							const keepOwn = (e: { path: string; hidden?: boolean }) => isInternalExtension(e);
-							const filtered = res.extensions.filter((e) =>
-								keepOwn(e) ||
-								(apply && apply.enabledExtensions.length > 0
-									? isExtensionEnabled(e, [...new Set(apply.enabledExtensions)])
-									: !isExtensionDisabled(e, this.settingsSvc.current.disabledExtensions)),
+							const filtered = res.extensions.filter(
+								(e) =>
+									keepOwn(e) ||
+									(apply && apply.enabledExtensions.length > 0
+										? isExtensionEnabled(e, [...new Set(apply.enabledExtensions)])
+										: !isExtensionDisabled(e, this.settingsSvc.current.disabledExtensions)),
 							);
 							// hook 观测默认关闭（PI_WEB_HOOK_OBSERVE 未开启时原样返回），只读包装不改变 pi 行为
-							return { ...res, extensions: observeExtensionHooks(filtered) };
+							return { ...res, extensions: observeExtensionHooks(filtered, piHookObserver.recorderFor(this.convOfOwner(ownerId)?.id ?? "")) };
 						},
 						disabledBuiltinExtensions: SDK_DISABLED_BUILTIN_EXTENSIONS,
 						extensionFactories: [
@@ -7416,7 +7417,10 @@ export class ClientSession {
 		rawMessages = withRetrySummary(rawMessages, conv.retryState ? null : conv.lastRetrySummary);
 		this.pruneMessageCache(conv, live);
 		const sig = `${rawMessages.map((m) => m.id).join("\u0001")}\u0002${conv.retryState ? "retrying" : (conv.lastRetrySummary?.attempt ?? 0)}`;
-		const messages = conv.lastMessagesSig === sig ? conv.lastMessagesArray : rawMessages;
+		const messages = piHookObserver.withUiMessages(
+			conv.lastMessagesSig === sig ? conv.lastMessagesArray : rawMessages,
+			conv.id,
+		);
 		conv.lastMessagesSig = sig;
 		conv.lastMessagesArray = rawMessages;
 		return messages;
@@ -14119,6 +14123,7 @@ export class ClientSession {
 		}
 		this.memoryQuotas.delete(id);
 		this.extensionErrorCounts.delete(id);
+		piHookObserver.drop(id);
 		if (conv.nativeCli) conv.nativeCliClosed = true;
 		this.settlePendingsForConv(id);
 		conversationCommunication.close(conv);

@@ -176,7 +176,7 @@ export interface ObservableExtension {
 
 /**
  * 有界观测记录器：第 2 步只做服务端记录（不进 UI、不进上下文），
- * 第 3 步接 UI 时由各引擎薄层从这里读取。
+ * 第 3 步由各引擎薄层从对应会话的记录器读取并渲染成 UI-only 伪工具消息。
  */
 export interface HookObservationRecorder extends HookObservationSink {
 	readonly entries: readonly HookObservation[];
@@ -200,6 +200,69 @@ export function createHookObservationRecorder(capacity = 256): HookObservationRe
 
 /** 进程级默认记录器：`observeExtensionHooks` 不传 sink 时使用，避免各引擎重复建实例。 */
 export const defaultHookObservationRecorder = createHookObservationRecorder();
+
+/**
+ * 按会话隔离的观测仓：会话创建时 `recorderFor(id)` 取一个记录器，
+ * 会话销毁时 `drop(id)` 释放，避免不同会话的 hook 互相串台与内存泄漏。
+ */
+export class HookObservationStore {
+	private readonly byConversation = new Map<string, HookObservationRecorder>();
+
+	constructor(private readonly capacity = 256) {}
+
+	recorderFor(conversationId: string): HookObservationRecorder {
+		let recorder = this.byConversation.get(conversationId);
+		if (!recorder) {
+			recorder = createHookObservationRecorder(this.capacity);
+			this.byConversation.set(conversationId, recorder);
+		}
+		return recorder;
+	}
+
+	entriesFor(conversationId: string): readonly HookObservation[] {
+		return this.byConversation.get(conversationId)?.entries ?? [];
+	}
+
+	/** 该会话的 UI-only hook 伪工具消息（默认关闭时恒为空数组）。 */
+	uiMessagesFor(conversationId: string): UiMessage[] {
+		return buildHookUiMessagesFromObservations(this.entriesFor(conversationId));
+	}
+
+	/**
+	 * 把 UI-only hook 消息拼到消息列表末尾。元素引用保持不变（不影响增量快照的
+	 * `prev[i] === cur[i]` 判定）；无观测时直接返回原数组，不产生额外分配。
+	 */
+	withUiMessages(base: UiMessage[], conversationId: string): UiMessage[] {
+		const extra = this.uiMessagesFor(conversationId);
+		return extra.length > 0 ? base.concat(extra) : base;
+	}
+
+	drop(conversationId: string): void {
+		this.byConversation.delete(conversationId);
+	}
+
+	clear(): void {
+		this.byConversation.clear();
+	}
+}
+
+/** pi 薄层使用的进程级观测仓：按会话隔离，开关关闭时始终为空、不占内存。 */
+export const piHookObserver = new HookObservationStore();
+
+/**
+ * 把一个会话的 hook 观测渲染成 UI-only 伪工具消息对（`hook` 工具调用 + 工具结果）。
+ *
+ * **不写会话、不进模型上下文**：返回值由调用方拼到 UI 消息列表末尾即可。
+ * id 前缀 `pi-hook-` 供后续需要时辨识与去重。
+ */
+export function buildHookUiMessagesFromObservations(observations: readonly HookObservation[]): UiMessage[] {
+	const out: UiMessage[] = [];
+	for (const o of observations) {
+		const detail = [o.origin ? `${o.origin} · ${o.event}` : o.event, o.summary].filter(Boolean).join(" — ");
+		out.push(...buildHookUiMessages("pi-hook", out.length, { hookEvent: o.event, message: detail }, o.timestamp));
+	}
+	return out;
+}
 
 /** pi 侧 hook 观测开关：关闭时 `observeExtensionHooks` 原样返回，绝不包装。 */
 export function isHookObservationEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
