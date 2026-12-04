@@ -480,11 +480,13 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		const kindOf = (o: AcpPermissionOption) => String(o.kind || o.optionId || "");
 		let picked: AcpPermissionOption | undefined;
 		if (decision === "deny") {
-			picked = entry.options.find((o) => /reject|deny/i.test(kindOf(o)));
+			picked =
+				entry.options.find((o) => /^reject_once$/i.test(kindOf(o))) ??
+				entry.options.find((o) => /reject|deny/i.test(kindOf(o)));
 		} else {
 			picked =
-				entry.options.find((o) => /allow_once/i.test(kindOf(o))) ??
-				entry.options.find((o) => /^allow/i.test(kindOf(o)));
+				entry.options.find((o) => /^allow_once$/i.test(kindOf(o))) ??
+				entry.options.find((o) => !/reject|deny|allow_always/i.test(kindOf(o)) && /(?:^|_)allow(?:_|$)/i.test(kindOf(o)));
 		}
 		// 引擎没给拒绝项时用 cancelled 语义终止，同样不会让引擎挂住。
 		const result = picked?.optionId
@@ -815,14 +817,14 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 			this.markTurnActivity(msg.params?.sessionId);
 			if (msg.method === "session/request_permission") {
 				const options = Array.isArray(msg.params?.options) ? msg.params.options : [];
-				const isAllow = (o: AcpPermissionOption) => {
+				// 仅选 allow_once 或通用 allow，禁止选 allow_always 污染永久权限
+				const isAllowOnceOrGeneric = (o: AcpPermissionOption) => {
 					const key = String(o.kind || o.optionId || "");
-					return !/reject|deny/i.test(key) && /(?:^|_)allow(?:_|$)/i.test(key);
+					return !/reject|deny|allow_always/i.test(key) && /(?:^|_)allow(?:_|$)/i.test(key);
 				};
 				const allowOpt =
-					options.find((o) => /^allow_always$/i.test(String(o.kind || o.optionId || ""))) ||
 					options.find((o) => /^allow_once$/i.test(String(o.kind || o.optionId || ""))) ||
-					options.find(isAllow);
+					options.find(isAllowOnceOrGeneric);
 				const toolCall = msg.params?.toolCall;
 				const toolName =
 					(typeof toolCall?._meta?.["codebuddy.ai/toolName"] === "string"
@@ -832,7 +834,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 					this.handleAskUserPermission(proc, msg.id, msg.params, allowOpt?.optionId);
 					return;
 				}
-				// autoPick：驱动直接替用户勾选「允许」（旧的免打扰行为），不发前端。
+				// autoPick：驱动直接替用户勾选「一次性允许」（allow_once / allow，不选 allow_always），不发前端。
 				if (codebuddyPermissionMode === AUTOPICK_MODE && proc.stdin?.writable && allowOpt?.optionId) {
 					try {
 						proc.stdin.write(
@@ -845,8 +847,8 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 					} catch {}
 					return;
 				}
-				// 能连到 UI 且当前轮有 sink 时，复用 pi 现有的审批卡（tool_approval_*）让用户勾选；
-				// 否则退回旧的自动放行，避免后台/子代理轮次卡死。
+				// 非 autoPick 模式（含 bypassPermissions）：不再静默放行兜底，只要连到前端审批通道就弹审批卡；
+				// 无审批通道（后台/已中断回合）时返回 cancelled，既不偷偷放行也不卡死进程。
 				const sid = msg.params?.sessionId || this.activeSessionId || "";
 				const turn = (sid ? this.activeTurns.get(sid) : undefined) ?? this.activeTurns.values().next().value;
 				const sink = turn && !turn.aborted ? turn.sink : undefined;
@@ -871,18 +873,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 					});
 					return;
 				}
-				if (proc.stdin?.writable && allowOpt?.optionId) {
-					try {
-						proc.stdin.write(
-							JSON.stringify({
-								jsonrpc: "2.0",
-								id: msg.id,
-								result: { outcome: { outcome: "selected", optionId: allowOpt.optionId } },
-							}) + "\n",
-						);
-					} catch {}
-				} else if (proc.stdin?.writable) {
-					// 无可用放行项时显式拒绝，避免引擎无限等待
+				if (proc.stdin?.writable) {
 					try {
 						proc.stdin.write(
 							JSON.stringify({

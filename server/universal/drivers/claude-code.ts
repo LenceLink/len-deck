@@ -22,8 +22,16 @@ import { spawnChildPiped, type SpawnedChild } from "../../spawn-child.js";
 import { buildClaudeBillionContextEnv } from "../billion-context-proxy.js";
 import { revertClaudeSessionJsonl } from "./claude-session-jsonl.js";
 
-/** Legal values of Claude Code's `--permission-mode` (there is no "default"). */
-const CLAUDE_PERMISSION_MODES = ["acceptEdits", "auto", "manual", "dontAsk", "plan", "bypassPermissions"] as const;
+/** Legal values of Claude Code's `--permission-mode` plus pi-web-ui virtual `autoPick`. */
+const CLAUDE_PERMISSION_MODES = [
+	"acceptEdits",
+	"auto",
+	"manual",
+	"dontAsk",
+	"plan",
+	"bypassPermissions",
+	"autoPick",
+] as const;
 
 /**
  * How long `forkSession` waits for `system/init` before poking the CLI with a throwaway turn.
@@ -75,8 +83,10 @@ export function currentClaudePermissionMode(): string {
 
 function buildPermissionArgs(): string[] {
 	const mode = currentClaudePermissionMode();
+	// autoPick 属于驱动层虚拟模式：CLI 侧按 manual 启动以触发 can_use_tool，再由驱动层自动单次放行
+	const cliMode = mode === "autoPick" ? "manual" : mode;
 	const prompts = (process.env.PI_WEB_CLAUDE_PERMISSION_PROMPTS ?? "host").trim();
-	const args = ["--permission-mode", mode];
+	const args = ["--permission-mode", cliMode];
 	if (prompts === "none") args.push("--permission-prompts", "none");
 	else args.push("--permission-prompt-tool", "stdio");
 	return args;
@@ -566,6 +576,12 @@ export class ClaudeCodeDriver extends BaseAgentDriver {
 
 		if (subtype !== "can_use_tool") {
 			this.writeControlResponse(requestId, {});
+			return;
+		}
+
+		// autoPick：驱动层直接回复单次 allow（不写永久授权规则）；其他模式（含 bypassPermissions）均不静默放行
+		if (currentClaudePermissionMode() === "autoPick") {
+			this.writeControlResponse(requestId, { behavior: "allow" });
 			return;
 		}
 

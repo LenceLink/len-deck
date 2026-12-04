@@ -253,7 +253,7 @@ export class ClaudeAcpDriver extends AcpAgentDriver {
 			}
 		}
 		const rawMode = this.currentPermissionMode();
-		const mode = rawMode === "manual" ? "default" : rawMode;
+		const mode = rawMode === "manual" || rawMode === "autoPick" ? "default" : rawMode;
 		if (mode) {
 			await this.trySetSessionMode(connection, sessionId, mode);
 		}

@@ -64,6 +64,8 @@ export interface UniversalConversation {
 	/** 回滚或降级分叉后标记：下一轮将从本地历史消息重建上下文并开启新的引擎会话 */
 	pendingContextRebuild?: boolean;
 	lastModel?: string;
+	/** 会话最近一次使用的权限模式（切回历史会话时按此恢复） */
+	lastPermissionMode?: string;
 	agySyncedStep?: number;
 	/** 上次同步时 transcript.jsonl + transcript_full.jsonl 的联合文件指纹（mtimeMs + size） */
 	agyTranscriptFingerprint?: string;

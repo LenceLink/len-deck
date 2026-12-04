@@ -4223,10 +4223,12 @@ export class DshClientSession {
 				return;
 			}
 			conv.permissionPreset = res.currentValue || target;
-			if (Array.isArray(res.options) && res.options.length > 0) {
-				this.permissionOptions = res.options;
-				this.pushPermission();
+			if (conv.messages.length === 0 && !conv.isStreaming) {
+				this.settings.defaultPermissionPreset = conv.permissionPreset;
+				this.stateStore.saveSettings(this.clientId, { defaultPermissionPreset: conv.permissionPreset });
 			}
+			if (Array.isArray(res.options) && res.options.length > 0) this.permissionOptions = res.options;
+			this.pushPermission();
 			this.emitConversations();
 			this.flushSnapshot();
 		} catch (err) {

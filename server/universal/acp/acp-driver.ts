@@ -447,6 +447,9 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 		};
 
 		const handlePermissionRequest = async (params: AcpPermissionRequestParams): Promise<unknown> => {
+			if (this.currentPermissionMode?.() === "autoPick") {
+				return formatAcpPermissionResponse(params, "approve");
+			}
 			if (!sink.supportsApproval || typeof sink.onApprovalRequest !== "function") {
 				return formatAcpPermissionResponse(params, "cancel");
 			}

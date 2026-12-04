@@ -1027,6 +1027,8 @@ export interface ClientState {
 	defaultModel?: string;
 	defaultModels?: Record<string, string>;
 	newChatModels?: Record<string, string>;
+	/** 按引擎记忆的「上次新建会话权限模式」（与历史会话隔离） */
+	newChatPermissionModes?: Record<string, string>;
 	defaultProviderKeys?: Record<string, string>;
 	markers?: MarkerSettings;
 	pinnedSessions?: Record<string, string[]>;
@@ -2164,6 +2166,24 @@ export class ClientStateStore {
 		const all = this.load();
 		const state = (all[ClientStateStore.GLOBAL_SETTINGS_KEY] ??= { projects: [] });
 		(state.newChatModels ??= {})[eng] = trimmed;
+		this.save();
+	}
+
+	/** 读取全局按引擎记忆的「上次新建会话权限模式」（与历史会话隔离） */
+	getNewChatPermissionMode(engine?: string): string | undefined {
+		const eng = engine?.trim() || "pi";
+		const globalSettings = this.load()[ClientStateStore.GLOBAL_SETTINGS_KEY];
+		return globalSettings?.newChatPermissionModes?.[eng];
+	}
+
+	/** 保存全局按引擎记忆的「上次新建会话权限模式」 */
+	saveNewChatPermissionMode(mode: string, engine?: string): void {
+		const eng = engine?.trim() || "pi";
+		const trimmed = mode.trim();
+		if (!trimmed) return;
+		const all = this.load();
+		const state = (all[ClientStateStore.GLOBAL_SETTINGS_KEY] ??= { projects: [] });
+		(state.newChatPermissionModes ??= {})[eng] = trimmed;
 		this.save();
 	}
 

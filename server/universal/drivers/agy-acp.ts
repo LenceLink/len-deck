@@ -63,6 +63,37 @@ import {
 const ACP_EFFORT_LEVELS = new Set(["low", "medium", "high", "xhigh", "max"]);
 const RPC_TIMEOUT_MS = 30 * 1000;
 
+/**
+ * AGY ACP 权限模式：官方 3 项（default / acceptEdits->accept-edits / plan）
+ * + 原生全跳过 bypassPermissions（带 --dangerously-skip-permissions，不做兜底放行，有请求则弹审批）
+ * + 驱动层虚拟模式 autoPick（引擎走 default，驱动自动选 allow_once / allow，禁止选 allow_always）
+ */
+const AGY_PERMISSION_MODES = ["default", "acceptEdits", "plan", "bypassPermissions", "autoPick"] as const;
+const AGY_DEFAULT_PERMISSION_MODE = "bypassPermissions";
+let agyPermissionMode: string = AGY_DEFAULT_PERMISSION_MODE;
+
+function agyEngineModeFor(uiMode: string): string {
+	if (uiMode === "acceptEdits") return "accept-edits";
+	if (uiMode === "plan") return "plan";
+	return "default";
+}
+
+function agyUsesSkipPermissions(uiMode: string): boolean {
+	return uiMode === "bypassPermissions";
+}
+
+/** 仅匹配 allow_once 或通用 allow，禁止选择 allow_always 污染永久权限 */
+function pickAgyAllowOnceOption(options: ReadonlyArray<AcpPermissionOption>): AcpPermissionOption | undefined {
+	const isAllowOnceOrGeneric = (o: AcpPermissionOption) => {
+		const key = String(o.kind || o.optionId || "");
+		return !/reject|deny|allow_always/i.test(key) && /(?:^|_)allow(?:_|$)/i.test(key);
+	};
+	return (
+		options.find((o) => /^allow_once$/i.test(String(o.kind || o.optionId || ""))) ??
+		options.find(isAllowOnceOrGeneric)
+	);
+}
+
 // pi-web-ui 自身管理状态或已有专门实现的斜杠命令，不交给 ACP 原生透传以免冲突
 const PI_OWNED_SLASH = new Set([
 	"new",
@@ -425,6 +456,7 @@ export function buildAgyAcpSpawnArgs(
 	options: {
 		reviewAutoApprove: boolean;
 		reviewAppDataDir?: string;
+		skipPermissions?: boolean;
 		extraArgs?: ReadonlyArray<string>;
 		quickAskDir?: string;
 	},
@@ -449,7 +481,8 @@ export function buildAgyAcpSpawnArgs(
 		}
 		return ["acp", "--stdio", "--app-data-dir", options.reviewAppDataDir, ...preloadArgs, ...extraArgs];
 	}
-	return ["acp", "--stdio", "--dangerously-skip-permissions", ...preloadArgs, ...extraArgs];
+	const skipArgs = options.skipPermissions === false ? [] : ["--dangerously-skip-permissions"];
+	return ["acp", "--stdio", ...skipArgs, ...preloadArgs, ...extraArgs];
 }
 
 /**
@@ -487,7 +520,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	activeStderr = "";
 
 	// 当前常驻进程中已加载的 ACP 会话状态（sessionId -> 状态），支持多会话切换免重复 resume 与重设模型
-	loadedSessions = new Map<string, { cwd: string; modelId: string; effort: string }>();
+	loadedSessions = new Map<string, { cwd: string; modelId: string; effort: string; mode?: string }>();
 
 	// 当前活跃回合映射表（sessionId -> turn），支持同一常驻 ACP 进程内主会话与临时会话并发隔离
 	turnSeq = 0;
@@ -502,6 +535,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	lastContextWindow = 0;
 	activeProxyKey = "";
 	activeReviewAutoApprove = false;
+	activeSkipPermissions = true;
 	unregisterProxyDriver: (() => void) | null = null;
 	// 缓存当前常驻 agy acp 进程的 ConnectRPC 明文 HTTP 端口，避免每次回滚重复探测
 	private connectRpcPid: number | null = null;
@@ -606,6 +640,62 @@ export class AgyAcpDriver extends BaseAgentDriver {
 
 	override setThinkingLevel(level: string): void {
 		this.currentThinkingLevel = level || "off";
+	}
+
+	/** UI 权限模式选择器（复用 ClaudePermissionBar 通道） */
+	override permissionModeOptions(): string[] {
+		return [...AGY_PERMISSION_MODES];
+	}
+
+	override currentPermissionMode(): string {
+		return agyPermissionMode;
+	}
+
+	override setPermissionMode(mode: string): void {
+		if (!(AGY_PERMISSION_MODES as readonly string[]).includes(mode)) return;
+		agyPermissionMode = mode;
+		const proc = this.activeProcess;
+		if (!proc || proc.exitCode !== null || proc.killed) return;
+		const targetSkip = agyUsesSkipPermissions(mode);
+		if (!this.activeReviewAutoApprove && this.activeSkipPermissions !== targetSkip) {
+			// 跨 bypassPermissions 边界：生成中不中断，等全部活跃回合结束后再重建子进程
+			if (!this.hasActiveTurn()) {
+				this.stopPersistentProcess();
+			}
+			return;
+		}
+		const sid = this.activeSessionId;
+		if (sid) {
+			void this.applyEnginePermissionMode(proc, sid);
+		}
+	}
+
+	/** 若目标引擎模式与会话缓存不一致，下发 session/set_mode 并同步缓存 */
+	private async applyEnginePermissionMode(proc: ChildProcess, sid: string): Promise<void> {
+		const engineMode = agyEngineModeFor(agyPermissionMode);
+		const entry = this.loadedSessions.get(sid);
+		if (entry && entry.mode === engineMode) return;
+		try {
+			await this.sendRpc(proc, "session/set_mode", {
+				sessionId: sid,
+				modeId: engineMode,
+			});
+			if (agyEngineModeFor(agyPermissionMode) === engineMode && entry) {
+				entry.mode = engineMode;
+			}
+		} catch {}
+	}
+
+	/** 回合全部结束后，若期间跨过 bypassPermissions 边界则静默清理旧进程，下一轮按新参数拉起 */
+	private maybeCleanupAfterPermissionChange(): void {
+		if (
+			this.activeTurns.size === 0 &&
+			this.activeProcess &&
+			!this.activeReviewAutoApprove &&
+			this.activeSkipPermissions !== agyUsesSkipPermissions(agyPermissionMode)
+		) {
+			this.stopPersistentProcess();
+		}
 	}
 
 	override getSupportedThinkingLevels(_modelId?: string): string[] {
@@ -1181,6 +1271,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		this.initPromise = null;
 		this.activeProxyKey = "";
 		this.activeReviewAutoApprove = false;
+		this.activeSkipPermissions = true;
 		this.loadedSessions.clear();
 		this.mainTurnSessionId = null;
 		this.connectRpcPid = null;
@@ -1360,7 +1451,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	async ensureAcpReady(): Promise<ChildProcess> {
 		const proxyCfg = await resolveAgyProxyEnv();
 		const reviewAutoApprove = isAgyReviewAutoApproveEnabled();
+		const skipPermissions = agyUsesSkipPermissions(agyPermissionMode);
 		const existing = this.activeProcess;
+		const canReuseWhileBusy = this.hasActiveTurn();
 		if (
 			existing &&
 			existing.exitCode === null &&
@@ -1369,7 +1462,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			this.initPromise &&
 			this.activeSpawnCwd === this.cwd &&
 			this.activeProxyKey === proxyCfg.proxyKey &&
-			this.activeReviewAutoApprove === reviewAutoApprove
+			(canReuseWhileBusy ||
+				(this.activeReviewAutoApprove === reviewAutoApprove &&
+					(reviewAutoApprove || this.activeSkipPermissions === skipPermissions)))
 		) {
 			await this.initPromise;
 			if (
@@ -1377,7 +1472,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				existing.exitCode === null &&
 				this.activeSpawnCwd === this.cwd &&
 				this.activeProxyKey === proxyCfg.proxyKey &&
-				this.activeReviewAutoApprove === reviewAutoApprove
+				(this.hasActiveTurn() ||
+					(this.activeReviewAutoApprove === reviewAutoApprove &&
+						(reviewAutoApprove || this.activeSkipPermissions === skipPermissions)))
 			) {
 				return existing;
 			}
@@ -1389,6 +1486,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		const args = buildAgyAcpSpawnArgs(this.cwd, {
 			reviewAutoApprove,
 			reviewAppDataDir: reviewAutoApprove ? this.prepareAgyReviewConfigDir() : undefined,
+			skipPermissions,
 			extraArgs: this.extraArgs,
 			quickAskDir: this.quickAskDir,
 		});
@@ -1408,6 +1506,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		this.activeSpawnCwd = this.cwd;
 		this.activeProxyKey = proxyCfg.proxyKey;
 		this.activeReviewAutoApprove = reviewAutoApprove;
+		this.activeSkipPermissions = skipPermissions;
 		this.activeStderr = "";
 
 		if (proc.stdin) {
@@ -1557,19 +1656,12 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			} catch {}
 		};
 
-		if (this.activeReviewAutoApprove) {
-			const isAllow = (o: AcpPermissionOption) => {
-				const key = String(o.kind || o.optionId || "");
-				return !/reject|deny/i.test(key) && /(?:^|_)allow(?:_|$)/i.test(key);
-			};
-			const allowOpt =
-				options.find((o) => /^allow_always$/i.test(String(o.kind || o.optionId || ""))) ||
-				options.find((o) => /^allow_once$/i.test(String(o.kind || o.optionId || ""))) ||
-				options.find(isAllow);
+		if (agyPermissionMode === "autoPick" || this.activeReviewAutoApprove) {
+			const allowOpt = pickAgyAllowOnceOption(options);
 			if (allowOpt?.optionId) {
 				writeOutcome({ outcome: "selected", optionId: allowOpt.optionId });
 			} else {
-				console.warn("[agy-acp] reviewAutoApprove missing allow option:", JSON.stringify(options));
+				console.warn("[agy-acp] autoPick/reviewAutoApprove missing allow_once/allow option:", JSON.stringify(options));
 				writeOutcome({ outcome: "cancelled" });
 			}
 			return;
@@ -1628,9 +1720,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				entry.options.find((o) => /^reject_once$/i.test(keyOf(o))) ??
 				entry.options.find((o) => /reject|deny/i.test(keyOf(o)));
 		} else {
-			picked =
-				entry.options.find((o) => /^allow_once$/i.test(keyOf(o))) ??
-				entry.options.find((o) => !/reject|deny/i.test(keyOf(o)) && /(?:^|_)allow(?:_|$)/i.test(keyOf(o)));
+			picked = pickAgyAllowOnceOption(entry.options);
 		}
 
 		const result = picked?.optionId
@@ -2123,6 +2213,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			}
 		}
 
+		await this.applyEnginePermissionMode(activeProc, sid);
+
 		return { sid, proc: activeProc };
 	}
 
@@ -2188,6 +2280,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 						this.scheduleIdleTimer();
 					}
 					maybeCleanupAfterAgyTurn(this);
+					this.maybeCleanupAfterPermissionChange();
 					resolve();
 				},
 			};
@@ -2460,6 +2553,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				this.scheduleIdleTimer();
 			}
 			maybeCleanupAfterAgyTurn(this);
+			this.maybeCleanupAfterPermissionChange();
 		}
 	}
 }

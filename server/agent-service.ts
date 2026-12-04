@@ -11051,8 +11051,9 @@ export class ClientSession {
 			this.flushSnapshot();
 			return;
 		}
+		const isBlank = this.isBlankConversation(this.conv);
 		if (unchanged) {
-			if (this.settingsSvc.current.defaultPermissionPreset !== hit.value) {
+			if (isBlank && this.settingsSvc.current.defaultPermissionPreset !== hit.value) {
 				this.stateStore.saveSettings(this.clientId, { defaultPermissionPreset: hit.value });
 				this.refreshPermission();
 			}
@@ -11061,9 +11062,7 @@ export class ClientSession {
 			return;
 		}
 		this.conv.permissionPreset = hit.value;
-		// 同步持久化为默认权限预设，确保新建会话自动沿用上一次选择
-		this.stateStore.saveSettings(this.clientId, { defaultPermissionPreset: hit.value });
-		this.refreshPermission();
+		if (isBlank) { this.stateStore.saveSettings(this.clientId, { defaultPermissionPreset: hit.value }); this.refreshPermission(); }
 		this.emit({
 			type: "notice",
 			level: "info",

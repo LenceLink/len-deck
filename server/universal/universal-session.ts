@@ -12,6 +12,7 @@ import { normalizeQuickAskSettings } from "../quick-ask-settings.js";
 import { normalizeBotDraftSettings } from "../bot-draft-settings.js";
 import { resolveQuickAskConversation, runQuickAskStatelessPrompt } from "../domains/quick-ask.js";
 import { buildEngineChromeSnapshot } from "../domains/engine-chrome.js";
+import { applyUserPermissionMode, restoreConversationPermissionMode } from "./permission-mode-state.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { homedir } from "node:os";
@@ -492,11 +493,7 @@ export class UniversalSession implements DispatchSession {
 		this.store = opts.store;
 		this.stateStore = opts.stateStore;
 		this.driver = opts.driver;
-		// Restore the UI-selected permission mode (env stays the fallback when unset).
-		try {
-			const savedMode = this.stateStore?.getSettings(this.clientId)?.claudePermissionMode;
-			if (savedMode) this.driver.setPermissionMode?.(savedMode);
-		} catch {}
+		restoreConversationPermissionMode(this.permModeCtx());
 		this.driverFactory = opts.driverFactory;
 		this.findStreamingPeer = opts.findStreamingPeer;
 		this.listPeerStreamingTurns = opts.listPeerStreamingTurns;
@@ -2663,8 +2660,7 @@ export class UniversalSession implements DispatchSession {
 			throw new Error("driverFactory is not configured");
 		}
 		const nextDriver = this.driverFactory(cwd);
-		const savedMode = this.stateStore?.getSettings?.(this.clientId)?.claudePermissionMode;
-		if (savedMode) nextDriver.setPermissionMode?.(savedMode);
+		restoreConversationPermissionMode(this.permModeCtx(nextDriver), this.activeConv);
 		if (this.currentModel) {
 			void Promise.resolve(nextDriver.setModel?.(this.currentModel)).catch(() => {});
 		}
@@ -3204,6 +3200,8 @@ export class UniversalSession implements DispatchSession {
 		}
 		conv.updatedAt = Date.now();
 		conv.lastModel = turnModel;
+		const turnPermMode = turnDriver.currentPermissionMode?.();
+		if (turnPermMode) conv.lastPermissionMode = turnPermMode;
 		const isAgyEngine = turnDriver.id === "agy" || turnDriver.id === "agy-acp";
 		if (isAgyEngine && conv.driverSessionId && !conv.isEphemeral) {
 			conv.agySyncedStep = findAgyTurnWatermark(conv.driverSessionId, {
@@ -3507,20 +3505,17 @@ export class UniversalSession implements DispatchSession {
 		}
 	}
 
-	/** UI setting: Claude Code permission mode (env stays the fallback). */
+	private permModeCtx(driver = this.driver) {
+		return { engine: this.engine, clientId: this.clientId, driver, stateStore: this.stateStore };
+	}
+
+	/** UI setting: engine permission mode (blank new chat updates per-engine default; history conv only updates itself). */
 	async setClaudePermissionMode(mode: string): Promise<void> {
-		const options = this.driver.permissionModeOptions?.() ?? [];
-		if (options.length === 0) return;
-		if (!options.includes(mode)) {
-			this.emitNotice(
-				"warning",
-				`未知权限模式「${mode}」，默认未改`,
-				`Unknown permission mode "${mode}"; setting unchanged`,
-			);
-			return;
-		}
-		this.driver.setPermissionMode?.(mode);
-		await this.stateStore?.saveSettings?.(this.clientId, { claudePermissionMode: mode });
+		if (!this.driver.permissionModeOptions?.()?.length) return;
+		const conv = this.activeConv;
+		const res = applyUserPermissionMode(this.permModeCtx(), mode, conv, Boolean(conv && this.isConvStreaming(conv.id)));
+		if (!res.ok) return this.emitNotice("warning", `未知权限模式「${mode}」，默认未改`, `Unknown permission mode "${mode}"; setting unchanged`);
+		if (res.persistConv && conv) this.store.queueWrite(this.cwd, conv);
 		this.pushClaudePermission();
 	}
 
@@ -4030,6 +4025,7 @@ export class UniversalSession implements DispatchSession {
 			this.pendingModelRestoreConvId = newConv.id;
 		} else {
 			this.pendingModelRestoreConvId = null;
+			if (restoreConversationPermissionMode(this.permModeCtx(), newConv)) this.pushClaudePermission();
 			const defaultModel = this.resolveNewChatModel();
 			if (defaultModel && defaultModel !== this.currentModel) {
 				this.currentModel = defaultModel;
@@ -4333,6 +4329,7 @@ export class UniversalSession implements DispatchSession {
 		opts?: { silent?: boolean; flushAfter?: boolean },
 	): Promise<void> {
 		if (!conv) return;
+		if (restoreConversationPermissionMode(this.permModeCtx(), conv)) this.pushClaudePermission();
 		const rawConvModel = this.resolveConversationModelId(conv);
 		const rawTarget =
 			rawConvModel || (conv.messages.length === 0 ? this.resolveNewChatModel() : this.resolveProjectDefaultModel());

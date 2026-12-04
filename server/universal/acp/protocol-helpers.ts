@@ -384,14 +384,22 @@ export function pickAcpPermissionOption(
 	decision: "approve" | "edit" | "deny",
 ): string | undefined {
 	if (!Array.isArray(options) || options.length === 0) return undefined;
-	const preferredKinds = decision === "deny" ? ["reject_once", "reject_always"] : ["allow_once", "allow_always"];
-	for (const kind of preferredKinds) {
-		const match = options.find((opt) => opt.kind === kind && typeof opt.optionId === "string" && opt.optionId);
-		if (match) return match.optionId;
+	if (decision === "deny") {
+		for (const kind of ["reject_once", "reject_always"]) {
+			const match = options.find((opt) => opt.kind === kind && typeof opt.optionId === "string" && opt.optionId);
+			if (match) return match.optionId;
+		}
+		return undefined;
 	}
-	if (decision === "deny") return undefined;
-	const fallback = options.find((opt) => typeof opt.optionId === "string" && opt.optionId);
-	return fallback?.optionId;
+	// 允许类决策仅选 allow_once 或通用 allow，禁止选 allow_always 污染永久权限
+	const allowOnce = options.find((opt) => opt.kind === "allow_once" && typeof opt.optionId === "string" && opt.optionId);
+	if (allowOnce) return allowOnce.optionId;
+	const genericAllow = options.find((opt) => {
+		if (typeof opt.optionId !== "string" || !opt.optionId) return false;
+		const key = String(opt.kind || opt.optionId || "");
+		return !/reject|deny|allow_always/i.test(key) && /(?:^|_)allow(?:_|$)/i.test(key);
+	});
+	return genericAllow?.optionId;
 }
 
 /** Formats an ACP `session/request_permission` response from a host approval decision. */
