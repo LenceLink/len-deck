@@ -15,11 +15,12 @@ interface Props {
 /** Modes that drop the guard rails; show a warning marker like the DSH danger preset. */
 const DANGEROUS = new Set(["bypassPermissions"]);
 
-/** 模式显示名：仅保留引擎英文原名（orig 取自 cb session/new 的 availableModes.name）。 */
+/** 模式显示名：对齐各引擎官方原名（Claude Code 2.1.336 / CodeBuddy ACP / AGY ACP）。 */
 const MODE_LABELS: Record<string, { zh: string; en: string; orig: string }> = {
 	autoPick: { zh: "自动允许（不弹窗）", en: "Auto-allow (no prompt)", orig: "driver autoPick" },
 	default: { zh: "逐次询问", en: "Ask", orig: "Always Ask" },
-	acceptEdits: { zh: "自动接受编辑", en: "Accept edits", orig: "Accept Edits" },
+	manual: { zh: "手动确认", en: "Manual", orig: "Manual" },
+	acceptEdits: { zh: "自动接受编辑", en: "Accept edits", orig: "Accept edits" },
 	plan: { zh: "只读规划", en: "Plan", orig: "Plan" },
 	auto: { zh: "AI 审查", en: "Auto (AI reviewer)", orig: "Auto" },
 	dontAsk: { zh: "不询问（拒绝需审批项）", en: "Don't ask (deny if approval needed)", orig: "Don't Ask" },
