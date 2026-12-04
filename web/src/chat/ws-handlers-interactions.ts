@@ -123,6 +123,7 @@ export const interactionWsHandlers: Record<string, WsMessageHandler> = {
 				...(msg.conversationId !== undefined ? { conversationId: msg.conversationId } : {}),
 				...(msg.conversationTitle !== undefined ? { conversationTitle: msg.conversationTitle } : {}),
 				...(msg.scopeless ? { scopeless: true } : {}),
+				...(msg.disableEdit ? { disableEdit: true } : {}),
 			},
 		});
 	},

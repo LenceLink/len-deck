@@ -4072,6 +4072,7 @@ export type ServerMessage =
 			conversationId?: string;
 			conversationTitle?: string;
 			scopeless?: boolean;
+			disableEdit?: boolean;
 	  }
 	| { type: "tool_approval_resolved"; id: string; owner?: string; global?: boolean }
 	| { type: "global_interactions"; questions: UiPendingQuestion[]; approvals: UiToolApproval[] }
