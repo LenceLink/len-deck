@@ -106,6 +106,14 @@ interface PendingRpcEntry {
 interface AcpPermissionOption {
 	kind?: string;
 	optionId?: string;
+	name?: string;
+}
+
+interface PendingAcpPermission {
+	proc: ChildProcess;
+	rpcId: number | string;
+	options: AcpPermissionOption[];
+	toolName: string;
 }
 
 interface AcpSlashCommandEntry {
@@ -190,6 +198,16 @@ interface AcpJsonRpcMessage {
 			required?: string[];
 		};
 		options?: AcpPermissionOption[];
+		toolCall?: {
+			toolCallId?: string;
+			name?: string;
+			title?: string;
+			kind?: string;
+			input?: unknown;
+			rawInput?: unknown;
+			args?: unknown;
+			_meta?: Record<string, unknown>;
+		};
 		update?: AcpSessionUpdate;
 	};
 }
@@ -495,6 +513,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	// 用户作答后缓存的格式化结果（toolCallId -> 工具输出），用于补全 agy tool_call_update 的空 rawOutput
 	private completedElicitationOutputs = new Map<string, { output: string; isError: boolean }>();
 	private elicitSeq = 0;
+	// 待用户应答的 ACP session/request_permission 请求（requestId -> 挂起上下文）
+	private pendingPermissions = new Map<string, PendingAcpPermission>();
+	private permissionSeq = 0;
 
 	constructor(cwd: string, options: AgyDriverOptions = {}) {
 		super(cwd);
@@ -1167,6 +1188,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		this.suppressReplaySessionIds.clear();
 		this.pendingElicitations.clear();
 		this.completedElicitationOutputs.clear();
+		this.pendingPermissions.clear();
 
 		for (const [, entry] of this.pendingRpcs) {
 			if (entry.timer) clearTimeout(entry.timer);
@@ -1479,31 +1501,10 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			return;
 		}
 
-		// 2. Agent 发起的客户端请求（如工具权限确认，兜底自动放行）
+		// 2. Agent 发起的客户端请求（工具权限审批 / 交互式提问）
 		if (msg.method && msg.id !== undefined) {
 			if (msg.method === "session/request_permission") {
-				const options = Array.isArray(msg.params?.options) ? msg.params.options : [];
-				const isAllow = (o: AcpPermissionOption) => {
-					const key = String(o.kind || o.optionId || "");
-					return !/reject|deny/i.test(key) && /(?:^|_)allow(?:_|$)/i.test(key);
-				};
-				const allowOpt =
-					options.find((o) => /^allow_always$/i.test(String(o.kind || o.optionId || ""))) ||
-					options.find((o) => /^allow_once$/i.test(String(o.kind || o.optionId || ""))) ||
-					options.find(isAllow);
-				if (proc.stdin?.writable && allowOpt?.optionId) {
-					try {
-						proc.stdin.write(
-							JSON.stringify({
-								jsonrpc: "2.0",
-								id: msg.id,
-								result: { outcome: { outcome: "selected", optionId: allowOpt.optionId } },
-							}) + "\n",
-						);
-					} catch {}
-				} else {
-					console.warn("[agy-acp] session/request_permission missing allow option:", JSON.stringify(options));
-				}
+				this.handlePermissionRequest(proc, msg.id, msg.params);
 				return;
 			}
 			if (msg.method === "elicitation/create") {
@@ -1537,6 +1538,115 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	/**
 	 * 将 ACP elicitation/create 表单请求转换为 pi-web-ui 原生问卷弹窗请求，并在无前端支持时回退错误让 agy 降级
 	 */
+	/**
+	 * 处理 ACP session/request_permission：
+	 * - 非审查自动批准模式下不再静默放行兜底，只要存在前端审批通道就弹出审批卡；
+	 * - 无审批通道（如后台/已中断回合）时返回 cancelled，既不偷偷放行也不让进程挂起；
+	 * - 仅在显式开启 reviewAutoApprove（审查自动批准）时沿用自动回复 allow 行为。
+	 */
+	private handlePermissionRequest(
+		proc: ChildProcess,
+		rpcId: number | string,
+		params: AcpJsonRpcMessage["params"],
+	): void {
+		const options = Array.isArray(params?.options) ? params.options : [];
+		const writeOutcome = (outcome: Record<string, unknown>) => {
+			if (!proc.stdin?.writable) return;
+			try {
+				proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: rpcId, result: { outcome } }) + "\n");
+			} catch {}
+		};
+
+		if (this.activeReviewAutoApprove) {
+			const isAllow = (o: AcpPermissionOption) => {
+				const key = String(o.kind || o.optionId || "");
+				return !/reject|deny/i.test(key) && /(?:^|_)allow(?:_|$)/i.test(key);
+			};
+			const allowOpt =
+				options.find((o) => /^allow_always$/i.test(String(o.kind || o.optionId || ""))) ||
+				options.find((o) => /^allow_once$/i.test(String(o.kind || o.optionId || ""))) ||
+				options.find(isAllow);
+			if (allowOpt?.optionId) {
+				writeOutcome({ outcome: "selected", optionId: allowOpt.optionId });
+			} else {
+				console.warn("[agy-acp] reviewAutoApprove missing allow option:", JSON.stringify(options));
+				writeOutcome({ outcome: "cancelled" });
+			}
+			return;
+		}
+
+		const sid = params?.sessionId || this.activeSessionId || "";
+		let turn = sid ? this.activeTurns.get(sid) : undefined;
+		if (!turn && this.activeTurns.size === 1) {
+			turn = this.activeTurns.values().next().value;
+		}
+		const sink = turn && !turn.aborted ? turn.sink : undefined;
+		if (sink?.supportsApproval === true && typeof sink.onApprovalRequest === "function") {
+			const toolCall = params?.toolCall;
+			const callId = toolCall?.toolCallId || params?.toolCallId || "";
+			const cachedMeta = callId ? turn?.toolCallMeta?.get(callId) : undefined;
+			const toolName =
+				(typeof toolCall?.title === "string" && toolCall.title.trim()) ||
+				(typeof toolCall?.name === "string" && toolCall.name.trim()) ||
+				cachedMeta?.name ||
+				(typeof toolCall?.kind === "string" && toolCall.kind.trim()) ||
+				"tool";
+			const raw = toolCall?.rawInput ?? toolCall?.input ?? toolCall?.args ?? cachedMeta?.args;
+			const paramsObj =
+				raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+			const requestId = `agyperm:${++this.permissionSeq}`;
+			this.pendingPermissions.set(requestId, { proc, rpcId, options, toolName });
+			sink.onApprovalRequest(requestId, toolName, paramsObj, {
+				suggestions: options,
+				disableEdit: true,
+			});
+			return;
+		}
+
+		// 无前端审批通道（如后台/无人值守/已中断回合）：拒绝隐式放行，回 cancelled 避免挂起
+		writeOutcome({ outcome: "cancelled" });
+	}
+
+	/**
+	 * 回写前端审批卡答复（复用 tool_approval_response 通道）
+	 */
+	override async respondApproval(
+		requestId: string,
+		decision: "approve" | "edit" | "deny",
+		_editedParams?: Record<string, unknown>,
+		_reason?: string,
+	): Promise<boolean> {
+		const entry = this.pendingPermissions.get(requestId);
+		if (!entry) return false;
+		this.pendingPermissions.delete(requestId);
+		if (!entry.proc.stdin?.writable) return false;
+
+		const keyOf = (o: AcpPermissionOption) => String(o.kind || o.optionId || "");
+		let picked: AcpPermissionOption | undefined;
+		if (decision === "deny") {
+			picked =
+				entry.options.find((o) => /^reject_once$/i.test(keyOf(o))) ??
+				entry.options.find((o) => /reject|deny/i.test(keyOf(o)));
+		} else {
+			picked =
+				entry.options.find((o) => /^allow_once$/i.test(keyOf(o))) ??
+				entry.options.find((o) => !/reject|deny/i.test(keyOf(o)) && /(?:^|_)allow(?:_|$)/i.test(keyOf(o)));
+		}
+
+		const result = picked?.optionId
+			? { outcome: { outcome: "selected", optionId: picked.optionId } }
+			: { outcome: { outcome: "cancelled" } };
+		if (decision !== "deny" && !picked?.optionId) {
+			console.warn("[agy-acp] respondApproval missing allow option:", JSON.stringify(entry.options));
+		}
+		try {
+			entry.proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: entry.rpcId, result }) + "\n");
+			return true;
+		} catch {
+			return false;
+		}
+	}
+
 	private handleElicitationCreate(
 		proc: ChildProcess,
 		rpcId: number | string,
