@@ -9,6 +9,7 @@ import { probeEngineCliVersion, resolveEngineCliLaunch } from "../../engine-cli.
 import { spawnChildPiped, type SpawnedChild } from "../../spawn-child.js";
 import { decodeInlineImage, describeCliAttachment } from "../universal-attachments.js";
 import { collectEnabledMcpServers, toCodexMcpOverrides } from "../engine-mcp.js";
+import { isProtocolSupportedByEngine, listCustomModelsFromConfig } from "../../model-resolver.js";
 
 export interface CodexDriverOptions {
 	executablePath?: string;
@@ -89,15 +90,37 @@ export class CodexDriver extends BaseAgentDriver {
 	}
 	async listModels(): Promise<Array<{ id: string; name: string }>> {
 		const rows = [{ id: "default", name: "Codex config default" }];
-		try {
-			const cache = JSON.parse(
-				readFileSync(join(process.env.CODEX_HOME || join(homedir(), ".codex"), "models_cache.json"), "utf8"),
-			);
-			for (const model of cache.models ?? []) {
-				if (typeof model.slug === "string" && !rows.some((row) => row.id === model.slug))
-					rows.push({ id: model.slug, name: model.display_name || model.slug });
+		const seen = new Set(rows.map((row) => row.id));
+		// 新版 codex 写 models.json，旧版写 models_cache.json：两者字段同为 slug / display_name，挨个试。
+		const codexHome = process.env.CODEX_HOME || join(homedir(), ".codex");
+		for (const file of ["models.json", "models_cache.json"]) {
+			let models: unknown;
+			try {
+				models = JSON.parse(readFileSync(join(codexHome, file), "utf8")).models;
+			} catch {
+				continue;
 			}
-		} catch {}
+			if (!Array.isArray(models)) continue;
+			for (const model of models) {
+				const slug = typeof model?.slug === "string" ? model.slug : "";
+				if (!slug || seen.has(slug)) continue;
+				seen.add(slug);
+				rows.push({ id: slug, name: model.display_name || slug });
+			}
+			break;
+		}
+		// webui 自定义 provider：CodexAcpDriver 只认 `provider/model` 形态并据此起改写代理注入网关，
+		// 所以 id 必须保留 provider 前缀，且只收 Codex 说得通的 responses 协议。
+		for (const custom of listCustomModelsFromConfig(this.options.agentDir, (entry) =>
+			isProtocolSupportedByEngine("codex", entry.api, entry.providerId, entry.modelId),
+		)) {
+			// providerId 为 codex 时 CodexAcpDriver 会当成内置模型处理，选中后必然 set_model 失败，不列。
+			if (custom.providerId === "codex") continue;
+			const id = `${custom.providerId}/${custom.modelId}`;
+			if (seen.has(id)) continue;
+			seen.add(id);
+			rows.push({ id, name: custom.name });
+		}
 		return rows;
 	}
 

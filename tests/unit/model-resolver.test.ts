@@ -9,6 +9,7 @@ import {
 	readProviderKeysJson,
 	resolveProviderCredential,
 	listCustomModelsFromConfig,
+	isProtocolSupportedByEngine,
 } from "../../server/model-resolver.js";
 import { ClaudeCodeDriver } from "../../server/universal/drivers/claude-code.js";
 import { ModelAdminService, resolveCatalogThinkingLevels } from "../../server/model-admin.js";
@@ -232,6 +233,23 @@ describe("model-resolver", () => {
 			expect(models.length).toBe(5);
 			expect(models.some((m) => m.id === "ccproxy/claude-3-7-sonnet")).toBe(true);
 			expect(models.find((m) => m.id === "ccproxy/claude-3-7-sonnet")?.name).toBe("Sonnet 3.7");
+		});
+	});
+
+	describe("isProtocolSupportedByEngine 的 codex 分支", () => {
+		it("只放行 openai-responses，其余协议一律拒绝", () => {
+			expect(isProtocolSupportedByEngine("codex", "openai-responses", "wbapi-oi", "cn:fast-model")).toBe(true);
+			expect(isProtocolSupportedByEngine("codex", "openai-completions", "wbapi-oi", "cn:fast-model")).toBe(false);
+			expect(isProtocolSupportedByEngine("codex", "anthropic-messages", "wbapi-ant", "cn:fast-model")).toBe(false);
+			// 未写 api 时按 providerId 推断，不能因为兜底推断成 completions 而误放行。
+			expect(isProtocolSupportedByEngine("codex", undefined, "my-proxy", "cn:fast-model")).toBe(false);
+		});
+
+		it("不影响其他引擎的判定", () => {
+			expect(isProtocolSupportedByEngine("pi", "anthropic-messages")).toBe(true);
+			expect(isProtocolSupportedByEngine("claude", "anthropic-messages")).toBe(true);
+			expect(isProtocolSupportedByEngine("claude", "openai-completions")).toBe(false);
+			expect(isProtocolSupportedByEngine("dsh", "openai-completions")).toBe(true);
 		});
 	});
 

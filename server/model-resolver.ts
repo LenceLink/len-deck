@@ -311,6 +311,12 @@ export function isProtocolSupportedByEngine(
 		);
 	}
 
+	if (normEngine === "codex") {
+		// Codex 只说 Responses：CLI 直接拒绝 `wire_api = "chat"`（openai/codex 讨论 7782），
+		// codex-acp 的网关白名单也只有 { openai: "responses" }，其他协议列出来也必然连不上。
+		return protocol === "openai-responses";
+	}
+
 	return true;
 }
 

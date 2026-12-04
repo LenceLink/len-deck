@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -256,5 +256,88 @@ describe("Codex CLI driver", () => {
 		expect(sink.onError).not.toHaveBeenCalled();
 		await driver.dispose();
 		await expect(driver.sendPrompt("later", undefined, sink)).rejects.toThrow("disposed");
+	});
+});
+
+describe("Codex 模型列表", () => {
+	// listModels 会读真实的 ~/.codex 与 ~/.pi/agent：两个根都必须指到临时目录，避免读到宿主机配置。
+	let codexHome: string;
+	let agentDir: string;
+	let prevCodexHome: string | undefined;
+
+	beforeEach(() => {
+		codexHome = mkdtempSync(join(tmpdir(), "pi-codex-home-"));
+		agentDir = mkdtempSync(join(tmpdir(), "pi-codex-agent-"));
+		prevCodexHome = process.env.CODEX_HOME;
+		process.env.CODEX_HOME = codexHome;
+	});
+
+	afterEach(() => {
+		if (prevCodexHome === undefined) delete process.env.CODEX_HOME;
+		else process.env.CODEX_HOME = prevCodexHome;
+		for (const dir of [codexHome, agentDir]) rmSync(dir, { recursive: true, force: true });
+	});
+
+	const writeCodexModels = (file: string, models: unknown[]) =>
+		writeFileSync(join(codexHome, file), JSON.stringify({ models }), "utf8");
+	const writeAgentModels = (providers: unknown) =>
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers }), "utf8");
+
+	it("读取新版 models.json 的 slug / display_name", async () => {
+		writeCodexModels("models.json", [
+			{ slug: "gpt-5-codex", display_name: "GPT-5 Codex" },
+			{ slug: "gpt-5-codex", display_name: "重复项" },
+			{ display_name: "没有 slug" },
+		]);
+		const driver = new CodexDriver(process.cwd(), { agentDir });
+		await expect(driver.listModels()).resolves.toEqual([
+			{ id: "default", name: "Codex config default" },
+			{ id: "gpt-5-codex", name: "GPT-5 Codex" },
+		]);
+	});
+
+	it("models.json 缺失时回落到旧版 models_cache.json", async () => {
+		writeCodexModels("models_cache.json", [{ slug: "o3", display_name: "o3" }]);
+		const driver = new CodexDriver(process.cwd(), { agentDir });
+		await expect(driver.listModels()).resolves.toEqual([
+			{ id: "default", name: "Codex config default" },
+			{ id: "o3", name: "o3" },
+		]);
+	});
+
+	it("并入 webui 自定义 provider 的 responses 模型并保留 provider 前缀", async () => {
+		writeAgentModels({
+			"wbapi-oi": {
+				api: "openai-responses",
+				models: [{ id: "cn:fast-model", name: "快速模型" }],
+			},
+			"wbapi-ant": {
+				api: "anthropic-messages",
+				models: [{ id: "cn:fast-model", name: "Anthropic 侧同名模型" }],
+			},
+			"wbapi-chat": {
+				api: "openai-completions",
+				models: [{ id: "cn:chat-only", name: "仅 chat" }],
+			},
+		});
+		const driver = new CodexDriver(process.cwd(), { agentDir });
+		const rows = await driver.listModels();
+		expect(rows).toEqual([
+			{ id: "default", name: "Codex config default" },
+			{ id: "wbapi-oi/cn:fast-model", name: "快速模型" },
+		]);
+		// ACP 驱动靠 `provider/model` 前缀识别自定义 provider；不能被裸 id 或同名模型顶掉。
+		expect(rows.some((r) => r.id === "cn:fast-model")).toBe(false);
+	});
+
+	it("不列出 providerId 为 codex 的自定义条目（会被当成内置模型而 set_model 失败）", async () => {
+		writeAgentModels({ codex: { api: "openai-responses", models: [{ id: "gpt-5-codex", name: "影子条目" }] } });
+		const driver = new CodexDriver(process.cwd(), { agentDir });
+		await expect(driver.listModels()).resolves.toEqual([{ id: "default", name: "Codex config default" }]);
+	});
+
+	it("两个来源都没有时只留 default", async () => {
+		const driver = new CodexDriver(process.cwd(), { agentDir });
+		await expect(driver.listModels()).resolves.toEqual([{ id: "default", name: "Codex config default" }]);
 	});
 });
