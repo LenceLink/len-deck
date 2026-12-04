@@ -930,6 +930,31 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	}
 
 	/**
+	 * 通过 AGY ACP 原生 session/fork 从现有会话分叉出独立新会话，保留完整上下文与前缀缓存
+	 */
+	override async forkSession(sessionId: string, _atEntryId?: number): Promise<string> {
+		const sid = typeof sessionId === "string" ? sessionId.trim() : "";
+		if (!sid) return "";
+		try {
+			const proc = await this.ensureAcpReady();
+			const res = await this.sendRpc<{ sessionId?: string }>(proc, "session/fork", {
+				sessionId: sid,
+				cwd: this.cwd,
+				mcpServers: this.getMcpServers(),
+			});
+			const newSid = typeof res?.sessionId === "string" ? res.sessionId.trim() : "";
+			if (!newSid) return "";
+			this.activeSessionId = newSid;
+			this.loadedSessions.set(newSid, { cwd: this.cwd, modelId: "", effort: "" });
+			return newSid;
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err);
+			console.warn("[agy-acp] forkSession failed:", msg);
+			return "";
+		}
+	}
+
+	/**
 	 * 不中断当前生成，通过 ConnectRPC SendUserCascadeMessage 向进行中的会话注入插队消息
 	 */
 	override async steerTurn(
