@@ -3514,7 +3514,12 @@ export class UniversalSession implements DispatchSession {
 		if (!this.driver.permissionModeOptions?.()?.length) return;
 		const conv = this.activeConv;
 		const res = applyUserPermissionMode(this.permModeCtx(), mode, conv, Boolean(conv && this.isConvStreaming(conv.id)));
-		if (!res.ok) return this.emitNotice("warning", `未知权限模式「${mode}」，默认未改`, `Unknown permission mode "${mode}"; setting unchanged`);
+		if (!res.ok)
+			return this.emitNotice(
+				"warning",
+				`未知权限模式「${mode}」，默认未改`,
+				`Unknown permission mode "${mode}"; setting unchanged`,
+			);
 		if (res.persistConv && conv) this.store.queueWrite(this.cwd, conv);
 		this.pushClaudePermission();
 	}
@@ -4673,7 +4678,7 @@ export class UniversalSession implements DispatchSession {
 		}
 
 		const cutIdx = this.computeCutIndexForMessage(targetConv, idx);
-		const nativeRollbackEnabled = Boolean(this.stateStore?.getSettingsSnapshot(this.clientId)?.agyNativeRollback);
+		const nativeRollbackEnabled = typeof this.driver.revertToTurn === "function";
 		if (nativeRollbackEnabled && targetConv.driverSessionId) {
 			const ok = await this.applyNativeRollbackBeforeCut(targetConv, idx, cutIdx);
 			if (!ok) return;
@@ -4830,8 +4835,8 @@ export class UniversalSession implements DispatchSession {
 
 		const cutIdx = this.computeCutIndexForMessage(conv, idx);
 
-		// 开启 agyNativeRollback 时严格走原生回滚（编辑第 0 条无前置上下文除外），不兼容或失败直接报错不降级
-		const nativeRollbackEnabled = Boolean(this.stateStore?.getSettingsSnapshot(this.clientId)?.agyNativeRollback);
+		// 驱动支持原生回滚（如 agy）时默认直接走原生回滚（编辑第 0 条无前置上下文除外），不兼容或失败直接报错不降级
+		const nativeRollbackEnabled = typeof this.driver.revertToTurn === "function";
 		let userTurnIndex = 0;
 		for (let i = 0; i < idx; i++) {
 			if (conv.messages[i]?.role === "user") {
@@ -6361,7 +6366,7 @@ export class UniversalSession implements DispatchSession {
 			mergeWorkCluster: s?.mergeWorkCluster ?? true,
 			billionContextEnabled: Boolean(s?.billionContextEnabled),
 			agyReviewAutoApprove: Boolean(s?.agyReviewAutoApprove),
-			agyNativeRollback: Boolean(s?.agyNativeRollback),
+			agyNativeRollback: true,
 			agySteerOnSend: Boolean(s?.agySteerOnSend),
 			agySteerDelaySec: normalizeAgySteerDelaySec(s?.agySteerDelaySec),
 			toolImagesEnabled: s?.toolImagesEnabled ?? true,

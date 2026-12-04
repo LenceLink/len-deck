@@ -827,7 +827,7 @@ export const DEFAULT_DARK_MINIMAL_SETTINGS: ClientSettings = Object.freeze({
 	billionContextEnabled: false,
 	piElsewhereEnabled: false,
 	agyReviewAutoApprove: false,
-	agyNativeRollback: false,
+	agyNativeRollback: true,
 	agySteerOnSend: false,
 	agySteerDelaySec: DEFAULT_AGY_STEER_DELAY_SEC,
 	quickAskThinking: "off",
@@ -1616,12 +1616,8 @@ export class ClientStateStore {
 			bgAutoCleanupMin: normalizeBgCleanupMinutes(
 				stored?.bgAutoCleanupMin ?? (stored ? 0 : DEFAULT_CLIENT_SETTINGS.bgAutoCleanupMin),
 			),
-			engineIdleTimeoutMin: setEngineIdleTimeoutMin(
-				stored?.engineIdleTimeoutMin ?? DEFAULT_ENGINE_IDLE_TIMEOUT_MIN,
-			),
-			engineKeepCount: setEngineKeepCount(
-				stored?.engineKeepCount ?? DEFAULT_ENGINE_KEEP_COUNT,
-			),
+			engineIdleTimeoutMin: setEngineIdleTimeoutMin(stored?.engineIdleTimeoutMin ?? DEFAULT_ENGINE_IDLE_TIMEOUT_MIN),
+			engineKeepCount: setEngineKeepCount(stored?.engineKeepCount ?? DEFAULT_ENGINE_KEEP_COUNT),
 			toolLazyLoading: stored?.toolLazyLoading ?? DEFAULT_TOOL_LAZY_LOADING,
 			codemodeMode: normalizeCodemodeMode(stored?.codemodeMode),
 			codemodeInlineBudget: normalizeCodemodeInlineBudget(stored?.codemodeInlineBudget),
@@ -1653,7 +1649,7 @@ export class ClientStateStore {
 			billionContextEnabled: stored?.billionContextEnabled ?? false,
 			piElsewhereEnabled: stored?.piElsewhereEnabled ?? false,
 			agyReviewAutoApprove: stored?.agyReviewAutoApprove ?? false,
-			agyNativeRollback: stored?.agyNativeRollback ?? false,
+			agyNativeRollback: stored?.agyNativeRollback ?? true,
 			agySteerOnSend: stored?.agySteerOnSend ?? false,
 			agySteerDelaySec: normalizeAgySteerDelaySec(stored?.agySteerDelaySec),
 			toolImagesEnabled: stored?.toolImagesEnabled ?? true,
@@ -1785,7 +1781,7 @@ export class ClientStateStore {
 			billionContextEnabled: settings.billionContextEnabled ?? cur.billionContextEnabled ?? false,
 			piElsewhereEnabled: settings.piElsewhereEnabled ?? cur.piElsewhereEnabled ?? false,
 			agyReviewAutoApprove: settings.agyReviewAutoApprove ?? cur.agyReviewAutoApprove ?? false,
-			agyNativeRollback: settings.agyNativeRollback ?? cur.agyNativeRollback ?? false,
+			agyNativeRollback: settings.agyNativeRollback ?? cur.agyNativeRollback ?? true,
 			agySteerOnSend: settings.agySteerOnSend ?? cur.agySteerOnSend ?? false,
 			agySteerDelaySec: normalizeAgySteerDelaySec(settings.agySteerDelaySec ?? cur.agySteerDelaySec),
 			toolImagesEnabled: settings.toolImagesEnabled ?? cur.toolImagesEnabled ?? true,
@@ -1797,10 +1793,14 @@ export class ClientStateStore {
 			retainFinishedConversations: settings.retainFinishedConversations ?? cur.retainFinishedConversations ?? false,
 			archivedSessions: Array.isArray(settings.archivedSessions)
 				? [...new Set(settings.archivedSessions.filter((x) => typeof x === "string" && x.trim()))]
-				: (Array.isArray(cur.archivedSessions) ? [...cur.archivedSessions] : []),
+				: Array.isArray(cur.archivedSessions)
+					? [...cur.archivedSessions]
+					: [],
 			hiddenEngines: Array.isArray(settings.hiddenEngines)
 				? [...new Set(settings.hiddenEngines.filter((x) => typeof x === "string" && x.trim()))]
-				: (Array.isArray(cur.hiddenEngines) ? [...cur.hiddenEngines] : []),
+				: Array.isArray(cur.hiddenEngines)
+					? [...cur.hiddenEngines]
+					: [],
 			defaultEngine: (() => {
 				if ("defaultEngine" in settings) {
 					const raw = settings.defaultEngine as unknown;
@@ -2319,7 +2319,17 @@ export class ClientStateStore {
 
 	getClientEngine(clientId: string): EngineId | undefined {
 		const eng = this.load()[clientId]?.engine;
-		return eng === "dsh" || eng === "pi" || eng === "codex" || eng === "claude" || eng === "agy" || eng === "agy-acp" || eng === "agy-quick" || eng === "durable" || eng === "codebuddy-acp" ? eng : undefined;
+		return eng === "dsh" ||
+			eng === "pi" ||
+			eng === "codex" ||
+			eng === "claude" ||
+			eng === "agy" ||
+			eng === "agy-acp" ||
+			eng === "agy-quick" ||
+			eng === "durable" ||
+			eng === "codebuddy-acp"
+			? eng
+			: undefined;
 	}
 
 	saveClientEngine(clientId: string, engine: EngineId): void {
@@ -2332,7 +2342,17 @@ export class ClientStateStore {
 
 	getDefaultEngine(): EngineId | undefined {
 		const eng = this.load()[ClientStateStore.GLOBAL_SETTINGS_KEY]?.defaultEngine;
-		return eng === "dsh" || eng === "pi" || eng === "codex" || eng === "claude" || eng === "agy" || eng === "agy-acp" || eng === "agy-quick" || eng === "durable" || eng === "codebuddy-acp" ? eng : undefined;
+		return eng === "dsh" ||
+			eng === "pi" ||
+			eng === "codex" ||
+			eng === "claude" ||
+			eng === "agy" ||
+			eng === "agy-acp" ||
+			eng === "agy-quick" ||
+			eng === "durable" ||
+			eng === "codebuddy-acp"
+			? eng
+			: undefined;
 	}
 
 	saveDefaultEngine(engine: EngineId): void {
@@ -2397,11 +2417,7 @@ export class ClientStateStore {
 	 * - 仅传 `cwd` 时只更新目录，保留已有 `sessionRef`；
 	 * - 传 `sessionRef: null` 时显式清空该引擎的会话标识。
 	 */
-	saveEngineSession(
-		clientId: string,
-		engine: string,
-		bookmark: { cwd?: string; sessionRef?: string | null },
-	): void {
+	saveEngineSession(clientId: string, engine: string, bookmark: { cwd?: string; sessionRef?: string | null }): void {
 		const eng = engine?.trim();
 		if (!clientId || !eng) return;
 		const all = this.load();

@@ -296,9 +296,7 @@ export function DisplayBehaviorSection({ settings, qaModels, setPartial }: Displ
 					onChange={(e) => setPartial({ thinkingTranslateModel: e.target.value || null })}
 				>
 					<option value="">{zh ? "跟随随手问模型" : "Follow Quick Ask Model"}</option>
-					{tm && !translateOpts.some((m) => `${m.provider}/${m.id}` === tm) && (
-						<option value={tm}>{tm}</option>
-					)}
+					{tm && !translateOpts.some((m) => `${m.provider}/${m.id}` === tm) && <option value={tm}>{tm}</option>}
 					{translateOpts.map((m) => (
 						<option key={`${m.provider}/${m.id}`} value={`${m.provider}/${m.id}`}>
 							{m.label}
@@ -321,16 +319,6 @@ export function DisplayBehaviorSection({ settings, qaModels, setPartial }: Displ
 				tip={zh ? "用于跳过内部的安全检查，加快工具调用速度" : "Skip internal safety checks to speed up tool calls"}
 				enabled={settings.agyReviewAutoApprove ?? false}
 				onToggle={() => setPartial({ agyReviewAutoApprove: !(settings.agyReviewAutoApprove ?? false) })}
-			/>
-			<ToggleRow
-				title={zh ? "启用 agy 原生回滚（实验性）" : "Enable Native agy Rollback (Experimental)"}
-				tip={
-					zh
-						? "开启后编辑/重问消息时调用 agy 原生回滚接口保留前缀缓存；不兼容或失败时将直接报错提示（默认关闭）"
-						: "Use native agy rollback on message edit to preserve prefix cache; reports an error directly if incompatible or failed (off by default)"
-				}
-				enabled={settings.agyNativeRollback ?? false}
-				onToggle={() => setPartial({ agyNativeRollback: !(settings.agyNativeRollback ?? false) })}
 			/>
 			<ToggleRow
 				title={zh ? "生成中发送自动插队（agy Steer）" : "Steer on Send While Streaming (agy)"}
@@ -383,9 +371,7 @@ export function DisplayBehaviorSection({ settings, qaModels, setPartial }: Displ
 						onBlur={() => {
 							const raw = agySteerDelayDraft.trim();
 							const parsed = raw === "" ? 1.5 : Number(raw);
-							const clamped = Number.isFinite(parsed)
-								? Math.round(Math.min(60, Math.max(0, parsed)) * 100) / 100
-								: 1.5;
+							const clamped = Number.isFinite(parsed) ? Math.round(Math.min(60, Math.max(0, parsed)) * 100) / 100 : 1.5;
 							setAgySteerDelayDraft(String(clamped));
 							if (clamped !== (settings.agySteerDelaySec ?? 1.5)) {
 								setPartial({ agySteerDelaySec: clamped });
@@ -494,9 +480,7 @@ export function DisplayBehaviorSection({ settings, qaModels, setPartial }: Displ
 				title={t("showForkedParents")}
 				tip={t("showForkedParentsDesc")}
 				enabled={settings.showForkedParentSessions ?? false}
-				onToggle={() =>
-					setPartial({ showForkedParentSessions: !(settings.showForkedParentSessions ?? false) })
-				}
+				onToggle={() => setPartial({ showForkedParentSessions: !(settings.showForkedParentSessions ?? false) })}
 			/>
 			<ToggleRow
 				title={t("retainFinishedConversations")}

@@ -335,7 +335,7 @@ const DEFAULT_SETTINGS: DshSettings = {
 	mergeWorkCluster: true,
 	billionContextEnabled: false,
 	agyReviewAutoApprove: false,
-	agyNativeRollback: false,
+	agyNativeRollback: true,
 	agySteerOnSend: false,
 	agySteerDelaySec: DEFAULT_AGY_STEER_DELAY_SEC,
 	toolImagesEnabled: true,
@@ -563,7 +563,7 @@ export class DshClientSession {
 				mergeWorkCluster: savedSettings.mergeWorkCluster ?? true,
 				billionContextEnabled: savedSettings.billionContextEnabled ?? false,
 				agyReviewAutoApprove: savedSettings.agyReviewAutoApprove ?? false,
-				agyNativeRollback: savedSettings.agyNativeRollback ?? false,
+				agyNativeRollback: savedSettings.agyNativeRollback ?? true,
 				agySteerOnSend: savedSettings.agySteerOnSend ?? false,
 				agySteerDelaySec: normalizeAgySteerDelaySec(savedSettings.agySteerDelaySec),
 				toolImagesEnabled: savedSettings.toolImagesEnabled ?? true,
@@ -1306,7 +1306,14 @@ export class DshClientSession {
 				if (msg) {
 					conv.streaming = null;
 					const d = ev.data as { usage?: unknown; stream?: unknown };
-					const t = conv.metrics.onAssistantMessage(msg, { eventTime: evTime, rawUsage: d.usage, rawStream: d.stream, fallbackModel: this.model, fallbackProvider: this.modelProvider || "deepseek", baseTiming: conv.turnTiming });
+					const t = conv.metrics.onAssistantMessage(msg, {
+						eventTime: evTime,
+						rawUsage: d.usage,
+						rawStream: d.stream,
+						fallbackModel: this.model,
+						fallbackProvider: this.modelProvider || "deepseek",
+						baseTiming: conv.turnTiming,
+					});
 					if (t) conv.turnTiming = t;
 					this.appendMessage(conv, msg);
 				}
@@ -1451,10 +1458,18 @@ export class DshClientSession {
 		}
 		if (!conv.streaming) conv.streaming = new DshStreamAccumulator(anchorId, turn);
 		conv.streaming.apply(chunk);
-		if ((chunk.type === "text-delta" || chunk.type === "reasoning-delta") && conv.turnTiming && conv.turnTiming.firstTokenAt === undefined) {
+		if (
+			(chunk.type === "text-delta" || chunk.type === "reasoning-delta") &&
+			conv.turnTiming &&
+			conv.turnTiming.firstTokenAt === undefined
+		) {
 			const now = Date.now();
 			const first = conv.metrics.onFirstToken(now);
-			conv.turnTiming = { ...conv.turnTiming, firstTokenAt: first?.firstTokenAt ?? now, ttftMs: first?.ttftMs ?? Math.max(1, now - conv.turnTiming.startedAt) };
+			conv.turnTiming = {
+				...conv.turnTiming,
+				firstTokenAt: first?.firstTokenAt ?? now,
+				ttftMs: first?.ttftMs ?? Math.max(1, now - conv.turnTiming.startedAt),
+			};
 			if (conv.id === this.conv.id) this.flushSnapshot();
 		}
 		if (conv.id === this.conv.id && (chunk.type === "text-delta" || chunk.type === "reasoning-delta")) {
