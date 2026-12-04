@@ -481,8 +481,12 @@ export function buildAgyAcpSpawnArgs(
 		}
 		return ["acp", "--stdio", "--app-data-dir", options.reviewAppDataDir, ...preloadArgs, ...extraArgs];
 	}
-	const skipArgs = options.skipPermissions === false ? [] : ["--dangerously-skip-permissions"];
-	return ["acp", "--stdio", ...skipArgs, ...preloadArgs, ...extraArgs];
+	if (options.skipPermissions === false) {
+		// 非 bypassPermissions 模式下通过隔离 --app-data-dir 强制 toolPermission="request-review"，避免本机全局 always-proceed 覆盖审批弹窗
+		const appDataArgs = options.reviewAppDataDir ? ["--app-data-dir", options.reviewAppDataDir] : [];
+		return ["acp", "--stdio", ...appDataArgs, ...preloadArgs, ...extraArgs];
+	}
+	return ["acp", "--stdio", "--dangerously-skip-permissions", ...preloadArgs, ...extraArgs];
 }
 
 /**
@@ -1388,8 +1392,14 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				const destPath = join(destDir, entry.name);
 				let hasDest = false;
 				try {
-					lstatSync(destPath);
-					hasDest = true;
+					const st = lstatSync(destPath);
+					// 若原软链被原子 rename 替换成实体文件，自动删掉重新软链回主目录，避免持久化分叉
+					if (process.platform !== "win32" && !st.isSymbolicLink()) {
+						rmSync(destPath, { recursive: true, force: true });
+						hasDest = false;
+					} else {
+						hasDest = true;
+					}
 				} catch {
 					hasDest = false;
 				}
@@ -1483,9 +1493,10 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			this.stopPersistentProcess();
 		}
 
+		const needsReviewConfigDir = reviewAutoApprove || !skipPermissions;
 		const args = buildAgyAcpSpawnArgs(this.cwd, {
 			reviewAutoApprove,
-			reviewAppDataDir: reviewAutoApprove ? this.prepareAgyReviewConfigDir() : undefined,
+			reviewAppDataDir: needsReviewConfigDir ? this.prepareAgyReviewConfigDir() : undefined,
 			skipPermissions,
 			extraArgs: this.extraArgs,
 			quickAskDir: this.quickAskDir,

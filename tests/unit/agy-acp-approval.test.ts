@@ -74,13 +74,17 @@ describe("全引擎权限模式选择器与审批语义统一", () => {
 			quickAskDir: "/tmp/qa",
 		});
 		expect(withSkip).toContain("--dangerously-skip-permissions");
+		expect(withSkip).not.toContain("--app-data-dir");
 
 		const withoutSkip = buildAgyAcpSpawnArgs("/tmp/agy-mode-test", {
 			reviewAutoApprove: false,
 			skipPermissions: false,
+			reviewAppDataDir: "antigravity-cli-review",
 			quickAskDir: "/tmp/qa",
 		});
 		expect(withoutSkip).not.toContain("--dangerously-skip-permissions");
+		expect(withoutSkip).toContain("--app-data-dir");
+		expect(withoutSkip).toContain("antigravity-cli-review");
 	});
 
 	it("AGY bypassPermissions 下收到 request_permission 不静默放行，弹出审批卡并按用户答复回写（不选 allow_always）", async () => {
