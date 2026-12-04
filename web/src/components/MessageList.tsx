@@ -2161,6 +2161,7 @@ export function MessageList({
 		handleTouchMove,
 		handlePointerDown,
 		onScroll: rawOnScroll,
+		isRecentUserScroll,
 	} = useChatScroll({
 		scrollRef,
 		stickRef,
@@ -2679,7 +2680,10 @@ export function MessageList({
 					className="scroll-bottom"
 					title={t("backToBottom")}
 					aria-label={t("backToBottom")}
-					onClick={scrollToBottom}
+					onClick={() => {
+						if (isRecentUserScroll(200)) return;
+						scrollToBottom();
+					}}
 				>
 					<FiArrowDown />
 					<span className="scroll-bottom-label">{t("backToBottom")}</span>
