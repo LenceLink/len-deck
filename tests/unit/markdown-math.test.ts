@@ -133,4 +133,24 @@ describe("backslash math delimiters", () => {
 		expect(hasStretchyInKatex).toBe(true);
 		expect(hasStretchyInStyles).toBe(true);
 	});
+
+	it("does not misparse currency amounts or CJK spans as inline dollar math", () => {
+		const sample =
+			"今日实测 289.42 积分 ↔ ${1.2566} = **230.3 积分/美元**（此为推断，假设 CodeBuddy 积分与上游成本成正比），300 积分对应 $1.3025 = **¥9.25**";
+		const html = render(sample);
+		expect(html).not.toContain('class="katex');
+		expect(html).toContain("${1.2566}");
+		expect(html).toContain("$1.3025");
+		expect(html).toContain("<strong>230.3 积分/美元</strong>");
+		expect(html).toContain("<strong>¥9.25</strong>");
+	});
+
+	it("preserves valid inline math alongside currency amounts and code spans", () => {
+		const mixed = "花费 $10，售价 $20，公式 $x^2$，代码 `$10 and $20`，中文公式 $\\text{成本} = 10$";
+		const html = render(mixed);
+		expect(html).toContain("$10，售价 $20");
+		expect(html).toContain("<code>$10 and $20</code>");
+		expect(html).toContain('class="katex"');
+		expect(html).not.toContain("katex-error");
+	});
 });

@@ -1,4 +1,14 @@
-import { createContext, memo, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+	createContext,
+	memo,
+	useContext,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+	useSyncExternalStore,
+	type ReactNode,
+} from "react";
 import type { JSX } from "react";
 import ReactMarkdown from "react-markdown";
 import type { PluggableList } from "unified";
@@ -55,7 +65,14 @@ const MdBaseDirContext = createContext("");
 /** 将相对路径基于 baseDir 拼接并规范化（处理 `.` 和 `..`） */
 function joinRelativePath(baseDir: string, rel: string): string {
 	const raw = rel.split(/[?#]/)[0];
-	if (!raw || raw.startsWith("/") || raw.startsWith("~/") || /^[A-Za-z]:[\\/]/.test(raw) || /^(?:file:\/\/|sandbox:)/i.test(raw)) return raw;
+	if (
+		!raw ||
+		raw.startsWith("/") ||
+		raw.startsWith("~/") ||
+		/^[A-Za-z]:[\\/]/.test(raw) ||
+		/^(?:file:\/\/|sandbox:)/i.test(raw)
+	)
+		return raw;
 	const base = baseDir.replace(/\/+$/, "");
 	if (!base) return raw;
 	const parts = `${base}/${raw}`.split("/");
@@ -127,7 +144,12 @@ const remarkPluginsHardBreaks: PluggableList = [remarkGfm, remarkBreaks, remarkM
 const remarkPluginsHardBreaksNoMath: PluggableList = [remarkGfm, remarkBreaks];
 const remarkPluginsNoSingleTilde: PluggableList = [remarkGfmNoSingleTilde, remarkMath, remarkBackslashMath];
 const remarkPluginsNoMathNoSingleTilde: PluggableList = [remarkGfmNoSingleTilde];
-const remarkPluginsHardBreaksNoSingleTilde: PluggableList = [remarkGfmNoSingleTilde, remarkBreaks, remarkMath, remarkBackslashMath];
+const remarkPluginsHardBreaksNoSingleTilde: PluggableList = [
+	remarkGfmNoSingleTilde,
+	remarkBreaks,
+	remarkMath,
+	remarkBackslashMath,
+];
 const remarkPluginsHardBreaksNoMathNoSingleTilde: PluggableList = [remarkGfmNoSingleTilde, remarkBreaks];
 
 export function linkifyFileMentions(text: string): string {
@@ -156,6 +178,81 @@ export function linkifyFileMentions(text: string): string {
 				return prefix + "[" + clean + "](pi-path://" + encodeURIComponent(clean) + ")" + tail;
 			});
 		}
+	}
+	return segments.join("");
+}
+
+/**
+ * 转义非数学公式的单 `$`（如 `$1.25`、`${1.2566}` 等货币金额与跨中文段落的误配对），
+ * 保留合法行内公式（`$x^2$`、`$\text{...}$`）、块级公式（`$$...$$`）与代码段内的 `$`。
+ */
+export function escapeNonMathDollars(text: string): string {
+	if (!text || !text.includes("$")) return text;
+	const segments = text.split(/(```[\s\S]*?```|`[^`\r\n]+`|\[[^\]\r\n]*\]\([^)\r\n]+\))/g);
+	for (let sIdx = 0; sIdx < segments.length; sIdx += 2) {
+		const seg = segments[sIdx];
+		if (!seg || !seg.includes("$")) continue;
+		// 按空行分段，CommonMark 单 `$` 行内公式不跨段落
+		const parts = seg.split(/(\r?\n[ \t]*\r?\n)/g);
+		for (let pIdx = 0; pIdx < parts.length; pIdx += 2) {
+			const para = parts[pIdx];
+			if (!para || !para.includes("$")) continue;
+			// 收集当前段落内所有未转义的单 `$`（跳过 `\$` 与 `$$`）
+			const positions: number[] = [];
+			for (let i = 0; i < para.length; i++) {
+				if (para[i] === "\\") {
+					i++;
+					continue;
+				}
+				if (para[i] === "$") {
+					if (para[i + 1] === "$") {
+						while (i + 1 < para.length && para[i + 1] === "$") i++;
+						continue;
+					}
+					positions.push(i);
+				}
+			}
+			if (positions.length < 2) continue;
+			const escapeSet = new Set<number>();
+			let idx = 0;
+			while (idx < positions.length - 1) {
+				const open = positions[idx];
+				let matched = false;
+				for (let j = idx + 1; j < positions.length; j++) {
+					const close = positions[j];
+					// Pandoc/GitHub 规则：闭 `$` 后紧跟数字时属于货币符号（如 `$1.3025`），不能闭合公式
+					if (close + 1 < para.length && /[0-9]/.test(para[close + 1])) {
+						escapeSet.add(open);
+						idx++;
+						matched = true;
+						break;
+					}
+					const inner = para.slice(open + 1, close);
+					// 若候选区间内含中文字符/全角标点且不含 TeX 反斜杠命令，视为普通文本误配对
+					if (/[\u4e00-\u9fff，。！？；：（）【】]/.test(inner) && !inner.includes("\\")) {
+						escapeSet.add(open);
+						idx++;
+						matched = true;
+						break;
+					}
+					// 合法行内公式配对
+					idx = j + 1;
+					matched = true;
+					break;
+				}
+				if (!matched) break;
+			}
+			if (escapeSet.size > 0) {
+				let out = "";
+				let last = 0;
+				for (const pos of Array.from(escapeSet).sort((a, b) => a - b)) {
+					out += para.slice(last, pos) + "\\$";
+					last = pos + 1;
+				}
+				parts[pIdx] = out + para.slice(last);
+			}
+		}
+		segments[sIdx] = parts.join("");
 	}
 	return segments.join("");
 }
@@ -192,7 +289,7 @@ export function MarkdownBody({
 			? [[mathRenderer, { strict: false, throwOnError: false }], ...highlightPlugins]
 			: highlightPlugins;
 	const rh: PluggableList = rawHtml ? [rehypeRaw, rehypeSanitize, ...baseRehype] : baseRehype;
-	const processedText = useMemo(() => linkifyFileMentions(text), [text]);
+	const processedText = useMemo(() => escapeNonMathDollars(linkifyFileMentions(text)), [text]);
 	const singleTilde = useSingleTildeStrikethrough();
 	const activeRemarks = singleTilde
 		? disableMath
@@ -250,7 +347,12 @@ function MdCode({ node: _node, className, children, ...rest }: JSX.IntrinsicElem
 	const { locale } = useI18n();
 	const isZh = locale.startsWith("zh");
 	if (!className) {
-		const raw = typeof children === "string" ? children : Array.isArray(children) && children.every((c) => typeof c === "string") ? children.join("") : "";
+		const raw =
+			typeof children === "string"
+				? children
+				: Array.isArray(children) && children.every((c) => typeof c === "string")
+					? children.join("")
+					: "";
 		if (raw && !raw.includes("\n")) {
 			const clean = raw.replace(/:(\d+)(?::\d+)?$/, "");
 			if (isOpenablePathText(clean)) {

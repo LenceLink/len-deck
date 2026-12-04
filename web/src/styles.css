@@ -11634,6 +11634,8 @@
 	.msg-text td {
 		border: 1px solid var(--border);
 		padding: 4px 10px;
+		overflow-wrap: break-word;
+		word-break: normal;
 	}
 	.msg-text a {
 		color: var(--link);
@@ -11658,6 +11660,13 @@
 	}
 	.msg-text .katex {
 		font-size: 1.05em;
+	}
+	.msg-text :not(.katex-display) > .katex {
+		display: inline-block;
+		max-width: 100%;
+		overflow-x: auto;
+		overflow-y: hidden;
+		vertical-align: -0.15em;
 	}
 
 	.katex .stretchy,
