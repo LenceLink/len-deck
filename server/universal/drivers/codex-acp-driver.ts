@@ -24,6 +24,33 @@ const CODEX_ACP_INSTALL_PACKAGE = "@agentclientprotocol/codex-acp";
 const CODEX_ACP_PACKAGES = [CODEX_ACP_INSTALL_PACKAGE, "@zed-industries/codex-acp"] as const;
 const CODEX_ACP_INSTALL_HINT = `npm i -g ${CODEX_ACP_INSTALL_PACKAGE}`;
 
+/**
+ * codex-acp 的四档 agent mode（`AgentMode.all()`）。默认档是它自己的 `DEFAULT_AGENT_MODE = agent`
+ * （"Auto review"：workspace-write 沙盒 + 无网络 + 仅对可疑动作提问）。
+ */
+const CODEX_PERMISSION_MODES = ["read-only", "workspace-write", "agent", "agent-full-access"] as const;
+const CODEX_DEFAULT_PERMISSION_MODE = "agent";
+
+/** 进程级记住 UI 选择的模式（与 claude-code / codebuddy / agy 驱动一致：单全局设置）。 */
+let codexPermissionMode: string | null = null;
+
+/** 当前生效模式：UI 覆盖 > codex-acp 自身的 INITIAL_AGENT_MODE 环境变量 > 默认 agent。 */
+export function currentCodexPermissionMode(): string {
+	const raw = (codexPermissionMode ?? process.env.INITIAL_AGENT_MODE ?? CODEX_DEFAULT_PERMISSION_MODE).trim();
+	return (CODEX_PERMISSION_MODES as readonly string[]).includes(raw) ? raw : CODEX_DEFAULT_PERMISSION_MODE;
+}
+
+/**
+ * 写入 UI 选择的模式；null 用于重置回落到 env/默认值（单测与跨引擎全局设置共用）。
+ * 非法值直接忽略，避免 UI 显示值与实际下发值不一致。
+ */
+export function setCodexPermissionMode(mode: string | null): void {
+	if (mode !== null && !(CODEX_PERMISSION_MODES as readonly string[]).includes(mode)) return;
+	codexPermissionMode = mode;
+}
+
+export const CODEX_PERMISSION_MODE_OPTIONS = [...CODEX_PERMISSION_MODES];
+
 export interface CodexAcpDriverOptions extends CodexDriverOptions {
 	/** Explicit path to the Codex ACP adapter binary (`codex-acp`). */
 	acpExecutablePath?: string;
@@ -213,6 +240,21 @@ export class CodexAcpDriver extends AcpAgentDriver {
 		if (this.thinkingLevel) {
 			await this.trySetConfigOption(connection, sessionId, "reasoning_effort", this.thinkingLevel);
 		}
+		// codex-acp 不开常驻连接（复用连接会跳过 beforeSessionOpen，自定义 provider 的改写代理会失效），
+		// 所以模式只能在每轮建好会话后下发；运行中切换从下一轮开始生效。
+		await this.trySetSessionMode(connection, sessionId, currentCodexPermissionMode());
+	}
+
+	override permissionModeOptions(): string[] {
+		return CODEX_PERMISSION_MODE_OPTIONS;
+	}
+
+	override currentPermissionMode(): string {
+		return currentCodexPermissionMode();
+	}
+
+	override setPermissionMode(mode: string): void {
+		setCodexPermissionMode(mode);
 	}
 
 	protected override async afterRunCleanup(): Promise<void> {

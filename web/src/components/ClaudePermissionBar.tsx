@@ -13,7 +13,7 @@ interface Props {
 }
 
 /** Modes that drop the guard rails; show a warning marker like the DSH danger preset. */
-const DANGEROUS = new Set(["bypassPermissions"]);
+const DANGEROUS = new Set(["bypassPermissions", "agent-full-access"]);
 
 /** 模式显示名：对齐各引擎官方原名（Claude Code 2.1.336 / CodeBuddy ACP / AGY ACP）。 */
 const MODE_LABELS: Record<string, { zh: string; en: string; orig: string }> = {
@@ -26,6 +26,11 @@ const MODE_LABELS: Record<string, { zh: string; en: string; orig: string }> = {
 	dontAsk: { zh: "不询问（拒绝需审批项）", en: "Don't ask (deny if approval needed)", orig: "Don't Ask" },
 	bypassPermissions: { zh: "跳过全部权限", en: "Bypass permissions", orig: "Bypass Permissions" },
 	fullAccess: { zh: "完全访问（含危险命令）", en: "Full access", orig: "Full Access" },
+	// Codex（codex-acp 的 agent mode）：只读 / 工作区可写 / 自动复核 / 完全访问。
+	"read-only": { zh: "只读", en: "Read-only", orig: "Read-only" },
+	"workspace-write": { zh: "工作区可写", en: "Workspace access", orig: "Workspace access" },
+	agent: { zh: "自动复核（仅危险动作询问）", en: "Auto review", orig: "Auto review" },
+	"agent-full-access": { zh: "完全访问（含网络与任意文件）", en: "Full access", orig: "Full access" },
 };
 
 /**

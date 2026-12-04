@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 
 const { spawnMock, resolveAcpLaunchMock } = vi.hoisted(() => ({
 	spawnMock: vi.fn(),
@@ -24,7 +24,12 @@ vi.mock("../../server/universal/acp/launch.js", async (importOriginal) => ({
 }));
 
 import { ClaudeAcpDriver } from "../../server/universal/drivers/claude-acp-driver.js";
-import { CodexAcpDriver } from "../../server/universal/drivers/codex-acp-driver.js";
+import {
+	CodexAcpDriver,
+	CODEX_PERMISSION_MODE_OPTIONS,
+	currentCodexPermissionMode,
+	setCodexPermissionMode,
+} from "../../server/universal/drivers/codex-acp-driver.js";
 import { startModelRewriteProxy } from "../../server/universal/acp/model-rewrite-proxy.js";
 import type { AgentEventSink } from "../../server/universal/driver-base.js";
 
@@ -228,7 +233,11 @@ describe("ClaudeAcpDriver", () => {
 			makeFakeAcpChild((msg, c) => {
 				if (msg.method === "initialize") return { protocolVersion: 1, agentCapabilities: { loadSession: true } };
 				if (msg.method === "session/new") return { sessionId: sid };
-				if (msg.method === "session/set_model" || msg.method === "session/set_mode" || msg.method === "session/set_config_option") {
+				if (
+					msg.method === "session/set_model" ||
+					msg.method === "session/set_mode" ||
+					msg.method === "session/set_config_option"
+				) {
 					return {};
 				}
 				if (msg.method === "session/prompt") {
@@ -275,9 +284,8 @@ describe("ClaudeAcpDriver", () => {
 	});
 
 	it("rewrites ANTHROPIC_BASE_URL and injects bili MCP server when billion-context is enabled", async () => {
-		const { buildClaudeBillionContextEnv, configureBillionContextManager } = await import(
-			"../../server/universal/billion-context-proxy.js"
-		);
+		const { buildClaudeBillionContextEnv, configureBillionContextManager } =
+			await import("../../server/universal/billion-context-proxy.js");
 		configureBillionContextManager({ isEnabled: () => false });
 		const off = await buildClaudeBillionContextEnv({ ANTHROPIC_BASE_URL: "http://127.0.0.1:7863" });
 		expect(off.enabled).toBe(false);
@@ -535,7 +543,11 @@ describe("ClaudeAcpDriver", () => {
 					],
 				};
 			}
-			if (msg.method === "session/set_model" || msg.method === "session/set_mode" || msg.method === "session/set_config_option") {
+			if (
+				msg.method === "session/set_model" ||
+				msg.method === "session/set_mode" ||
+				msg.method === "session/set_config_option"
+			) {
 				return {};
 			}
 			if (msg.method === "session/prompt") {
@@ -583,3 +595,100 @@ describe("ClaudeAcpDriver", () => {
 	});
 });
 
+describe("CodexAcpDriver 权限模式", () => {
+	// 模式是进程级全局状态，每例前后都要复位，避免与其它用例互相污染。
+	beforeEach(() => {
+		setCodexPermissionMode(null);
+		delete process.env.INITIAL_AGENT_MODE;
+	});
+	afterEach(() => {
+		setCodexPermissionMode(null);
+		delete process.env.INITIAL_AGENT_MODE;
+	});
+
+	/** 一轮最小可跑通的 codex-acp 会话；sessionId 由参数决定，便于区分不同轮次。 */
+	const makeCodexChild = (sessionId: string) =>
+		makeFakeAcpChild((msg, c) => {
+			if (msg.method === "initialize") return { protocolVersion: 1, agentCapabilities: { loadSession: true } };
+			if (msg.method === "session/new") return { sessionId };
+			if (msg.method === "session/load") return { sessionId: msg.params?.sessionId };
+			if (msg.method === "session/set_mode" || msg.method === "session/set_config_option") return {};
+			if (msg.method === "session/prompt") {
+				c.emitUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } }, sessionId);
+				return { stopReason: "end_turn" };
+			}
+			return {};
+		});
+
+	it("默认暴露 codex-acp 的四档 agent mode，且默认档为 agent", () => {
+		const driver = new CodexAcpDriver(process.cwd(), { acpExecutablePath: "codex-acp" });
+		expect(driver.permissionModeOptions()).toEqual(["read-only", "workspace-write", "agent", "agent-full-access"]);
+		expect(driver.permissionModeOptions()).toEqual(CODEX_PERMISSION_MODE_OPTIONS);
+		expect(driver.currentPermissionMode()).toBe("agent");
+	});
+
+	it("尊重 codex-acp 自身的 INITIAL_AGENT_MODE，非法值回落到 agent", () => {
+		process.env.INITIAL_AGENT_MODE = "read-only";
+		expect(currentCodexPermissionMode()).toBe("read-only");
+		process.env.INITIAL_AGENT_MODE = "not-a-mode";
+		expect(currentCodexPermissionMode()).toBe("agent");
+	});
+
+	it("非法模式被忽略，合法模式生效", () => {
+		const driver = new CodexAcpDriver(process.cwd(), { acpExecutablePath: "codex-acp" });
+		driver.setPermissionMode("bypassPermissions");
+		expect(driver.currentPermissionMode()).toBe("agent");
+		driver.setPermissionMode("agent-full-access");
+		expect(driver.currentPermissionMode()).toBe("agent-full-access");
+	});
+
+	it("每轮建会话后下发 session/set_mode，切换后从下一轮生效", async () => {
+		resolveAcpLaunchMock.mockReturnValue({ file: "node", args: ["/bin/codex-acp"] });
+		const child1 = makeCodexChild("codex-m1");
+		const child2 = makeCodexChild("codex-m2");
+		spawnMock.mockReturnValueOnce(child1).mockReturnValueOnce(child2);
+
+		const driver = new CodexAcpDriver(process.cwd(), { acpExecutablePath: "codex-acp" });
+		await driver.sendPrompt("turn 1", undefined, makeSink() as unknown as AgentEventSink);
+		expect(child1.messages.filter((m) => m.method === "session/set_mode").map((m) => m.params)).toEqual([
+			{ sessionId: "codex-m1", modeId: "agent" },
+		]);
+
+		driver.setPermissionMode("read-only");
+		await driver.sendPrompt("turn 2", undefined, makeSink() as unknown as AgentEventSink);
+		// codex 不开常驻连接：第二轮是新进程，但会话靠 session/load 续上（id 仍是 codex-m1）；
+		// 关键是 set_mode 必须带上新值。
+		expect(spawnMock).toHaveBeenCalledTimes(2);
+		expect(child2.messages.some((m) => m.method === "session/load")).toBe(true);
+		expect(child2.messages.filter((m) => m.method === "session/set_mode").map((m) => m.params)).toEqual([
+			{ sessionId: "codex-m1", modeId: "read-only" },
+		]);
+
+		await driver.dispose();
+	});
+
+	it("引擎不认该模式（-32602）时不中断整轮", async () => {
+		resolveAcpLaunchMock.mockReturnValue({ file: "node", args: ["/bin/codex-acp"] });
+		const child = makeFakeAcpChild((msg, c) => {
+			if (msg.method === "initialize") return { protocolVersion: 1, agentCapabilities: { loadSession: true } };
+			if (msg.method === "session/new") return { sessionId: "codex-m3" };
+			if (msg.method === "session/set_mode") {
+				return { __rpcError: { code: -32602, message: "Invalid params" } };
+			}
+			if (msg.method === "session/set_config_option") return {};
+			if (msg.method === "session/prompt") {
+				c.emitUpdate({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "ok" } }, "codex-m3");
+				return { stopReason: "end_turn" };
+			}
+			return {};
+		});
+		spawnMock.mockReturnValueOnce(child);
+
+		const driver = new CodexAcpDriver(process.cwd(), { acpExecutablePath: "codex-acp" });
+		const sink = makeSink();
+		await driver.sendPrompt("hi", undefined, sink as unknown as AgentEventSink);
+		expect(sink.onError).not.toHaveBeenCalled();
+		expect(sink.onTextDelta).toHaveBeenCalledWith("ok");
+		await driver.dispose();
+	});
+});
