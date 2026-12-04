@@ -819,24 +819,30 @@ const TurnWorkCluster = memo(function TurnWorkCluster({
 			validTurnTiming.finishedAt >= validTurnTiming.startedAt
 		) {
 			ms = validTurnTiming.finishedAt - validTurnTiming.startedAt;
-		} else if (typeof metricMsg?.durationMs === "number" && metricMsg.durationMs > 0) {
-			ms = Math.max(metricMsg.durationMs, summedDurMs);
-		} else if (summedDurMs > 0) {
-			ms = summedDurMs;
-		} else if (typeof lastMsg?.durationMs === "number" && lastMsg.durationMs > 0) {
-			ms = lastMsg.durationMs;
-		} else if (
-			typeof prevUserTs === "number" &&
-			typeof lastMsg?.timestamp === "number" &&
-			lastMsg.timestamp >= prevUserTs
-		) {
-			ms = lastMsg.timestamp - prevUserTs;
-		} else if (
-			typeof firstMsg?.timestamp === "number" &&
-			typeof lastMsg?.timestamp === "number" &&
-			lastMsg.timestamp >= firstMsg.timestamp
-		) {
-			ms = lastMsg.timestamp - firstMsg.timestamp;
+		} else {
+			// 非最新轮或缺少整轮 turnTiming 时，单步 assistant 的 durationMs 之和会漏掉工具执行耗时；
+			// 取「单步/累计 durationMs」与「墙钟时间差」中的较大值，既保留单步精确耗时又避免多步长工具回合少算。
+			const wallMs =
+				typeof prevUserTs === "number" && typeof lastMsg?.timestamp === "number" && lastMsg.timestamp >= prevUserTs
+					? lastMsg.timestamp - prevUserTs
+					: typeof firstMsg?.timestamp === "number" &&
+						  typeof lastMsg?.timestamp === "number" &&
+						  lastMsg.timestamp >= firstMsg.timestamp
+						? lastMsg.timestamp - firstMsg.timestamp
+						: null;
+			const metricMs =
+				typeof metricMsg?.durationMs === "number" && metricMsg.durationMs > 0
+					? Math.max(metricMsg.durationMs, summedDurMs)
+					: summedDurMs > 0
+						? summedDurMs
+						: typeof lastMsg?.durationMs === "number" && lastMsg.durationMs > 0
+							? lastMsg.durationMs
+							: null;
+			if (wallMs !== null && metricMs !== null) {
+				ms = Math.max(wallMs, metricMs);
+			} else {
+				ms = wallMs ?? metricMs;
+			}
 		}
 		if (ms !== null) return `Worked for ${formatWorkDuration(ms)}`;
 		return hasWork ? "Worked" : "";
