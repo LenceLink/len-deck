@@ -1726,6 +1726,33 @@ export function MessageList({
 		if (historyStartRef.current > 0) requestServerPage({ all: true });
 	}, [needsFullHistory, requestServerPage]);
 
+	// 若首屏内容不足一屏（无滚动条导致无法上滑）且仍有更早消息，自动补拉一页（每会话最多 2 次且同快照不重复触发）
+	const autoFillStateRef = useRef<{ convKey: string; count: number; lastKey: string }>({
+		convKey: "",
+		count: 0,
+		lastKey: "",
+	});
+	useEffect(() => {
+		if (!hasEarlier || pagePendingRef.current || readOnly) return;
+		if (autoFillStateRef.current.convKey !== convKey) {
+			autoFillStateRef.current = { convKey, count: 0, lastKey: "" };
+		}
+		if (autoFillStateRef.current.count >= 2) return;
+		const snapKey = `${visibleMessages.length}:${historyStart}`;
+		if (autoFillStateRef.current.lastKey === snapKey) return;
+		const raf = requestAnimationFrame(() => {
+			if (pagePendingRef.current) return;
+			const el = scrollRef.current;
+			if (!el || el.clientHeight <= 0) return;
+			if (el.scrollHeight <= el.clientHeight + 20) {
+				autoFillStateRef.current.count += 1;
+				autoFillStateRef.current.lastKey = snapKey;
+				loadEarlier();
+			}
+		});
+		return () => cancelAnimationFrame(raf);
+	}, [convKey, hasEarlier, readOnly, visibleMessages.length, historyStart, loadEarlier, scrollRef]);
+
 	const quietStreamingId = liveStreamingMessage?.id ?? null;
 	const quietStreaming = state.isStreaming;
 	const clusteredItems = useMemo(() => {

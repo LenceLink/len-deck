@@ -338,7 +338,14 @@ export class UniversalSession implements DispatchSession {
 	private emittedMessages: UiMessage[] | null = null;
 	private emittedRev = 0;
 	private emittedConvId: string | null = null;
-	private snapshotForceFullOnce = false;
+	private convMutationSeq = 0;
+	private emittedMutationSeq = 0;
+
+	/** 标记已发消息存在原地修改（非末尾追加），下次 flushSnapshot 需强制全量 */
+	private markMessagesMutated(schedule = false): void {
+		this.convMutationSeq++;
+		if (schedule) this.scheduleThrottledSnapshot();
+	}
 	private pendingToolResults: UiMessage[] = [];
 	/** Engine permission requests awaiting a human answer, managed by ApprovalCoordinator. */
 	private readonly approvalCoordinator = new ApprovalCoordinator<BaseAgentDriver | undefined>({
@@ -1452,13 +1459,13 @@ export class UniversalSession implements DispatchSession {
 		const incremental =
 			!forceFull &&
 			!peerLive &&
-			!this.snapshotForceFullOnce &&
+			this.emittedMutationSeq === this.convMutationSeq &&
 			this.emittedConvId === conv.id &&
 			prev !== null &&
 			baseRev > 0 &&
 			prev.length <= curMessages.length &&
 			prev.every((m, i) => m === curMessages[i]);
-		this.snapshotForceFullOnce = false;
+		this.emittedMutationSeq = this.convMutationSeq;
 		this.emittedConvId = conv.id;
 		this.emittedMessages = curMessages;
 		this.emittedRev = rev;
@@ -2206,19 +2213,17 @@ export class UniversalSession implements DispatchSession {
 					if (existingPending) {
 						existingPending.content = [{ type: "text", text }];
 						existingPending.isError = isError;
-						this.snapshotForceFullOnce = true;
-						if (isForeground()) this.scheduleThrottledSnapshot();
-						else this.notifyPeerViewers?.(turn.cwd, conv.id);
+						this.markMessagesMutated(isForeground());
+						if (!isForeground()) this.notifyPeerViewers?.(turn.cwd, conv.id);
 						return;
 					}
 					const existingSaved = conv.messages.find((m) => m?.role === "toolResult" && m?.toolCallId === callId);
 					if (existingSaved) {
 						existingSaved.content = [{ type: "text", text }];
 						existingSaved.isError = isError;
-						this.snapshotForceFullOnce = true;
 						if (!conv.isEphemeral) this.store.saveConversation(turn.cwd, conv);
-						if (isForeground()) this.scheduleThrottledSnapshot();
-						else this.notifyPeerViewers?.(turn.cwd, conv.id);
+						this.markMessagesMutated(isForeground());
+						if (!isForeground()) this.notifyPeerViewers?.(turn.cwd, conv.id);
 						return;
 					}
 					const toolMsg: UiMessage = {
@@ -7136,8 +7141,7 @@ export class UniversalSession implements DispatchSession {
 				} else {
 					assistantMsg.content.push({ type: "thinking", thinking: delta });
 				}
-				this.snapshotForceFullOnce = true;
-				if (this.activeConvId === convId) this.scheduleThrottledSnapshot();
+				this.markMessagesMutated(this.activeConvId === convId);
 			},
 			onTextDelta: (delta: string) => {
 				assistantText += delta;
@@ -7147,8 +7151,7 @@ export class UniversalSession implements DispatchSession {
 				} else {
 					assistantMsg.content.push({ type: "text", text: delta });
 				}
-				this.snapshotForceFullOnce = true;
-				if (this.activeConvId === convId) this.scheduleThrottledSnapshot();
+				this.markMessagesMutated(this.activeConvId === convId);
 			},
 			onToolStart: (callId: string, toolName: string, args: Record<string, unknown>) => {
 				const toolBlock: UiContentBlock = {
@@ -7158,8 +7161,7 @@ export class UniversalSession implements DispatchSession {
 					argumentsText: JSON.stringify(args, null, 2),
 				};
 				assistantMsg.content.push(toolBlock);
-				this.snapshotForceFullOnce = true;
-				if (this.activeConvId === convId) this.scheduleThrottledSnapshot();
+				this.markMessagesMutated(this.activeConvId === convId);
 			},
 			onToolEnd: (callId: string, result: { output?: string; error?: string }) => {
 				const toolMsg: UiMessage = {

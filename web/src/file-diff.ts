@@ -683,37 +683,25 @@ export function parseFileMutationArgs(
 					newText: typeof chunk?.Replacement === "string" ? chunk.Replacement : "",
 				}))
 				.filter((e) => e.oldText !== "" || e.newText !== "");
-		} else if (typeof parsedArgs.Target === "string" || typeof parsedArgs.Replacement === "string") {
-			// 兼容 agy edit_file 参数格式
-			edits = [
-				{
-					oldText: typeof parsedArgs.Target === "string" ? parsedArgs.Target : "",
-					newText: typeof parsedArgs.Replacement === "string" ? parsedArgs.Replacement : "",
-				},
+		} else {
+			// 兼容单段替换参数格式：agy edit_file / Claude Code Edit / replace_file_content / 原生 edit
+			const singleKeyPairs: ReadonlyArray<readonly [string, string]> = [
+				["Target", "Replacement"],
+				["old_string", "new_string"],
+				["TargetContent", "ReplacementContent"],
+				["oldText", "newText"],
 			];
-		} else if (typeof parsedArgs.old_string === "string" || typeof parsedArgs.new_string === "string") {
-			// 兼容 Claude Code Edit 参数格式
-			edits = [
-				{
-					oldText: typeof parsedArgs.old_string === "string" ? parsedArgs.old_string : "",
-					newText: typeof parsedArgs.new_string === "string" ? parsedArgs.new_string : "",
-				},
-			];
-		} else if (typeof parsedArgs.TargetContent === "string" || typeof parsedArgs.ReplacementContent === "string") {
-			// 兼容 replace_file_content 参数格式
-			edits = [
-				{
-					oldText: typeof parsedArgs.TargetContent === "string" ? parsedArgs.TargetContent : "",
-					newText: typeof parsedArgs.ReplacementContent === "string" ? parsedArgs.ReplacementContent : "",
-				},
-			];
-		} else if (typeof parsedArgs.oldText === "string" || typeof parsedArgs.newText === "string") {
-			edits = [
-				{
-					oldText: typeof parsedArgs.oldText === "string" ? parsedArgs.oldText : "",
-					newText: typeof parsedArgs.newText === "string" ? parsedArgs.newText : "",
-				},
-			];
+			for (const [oldKey, newKey] of singleKeyPairs) {
+				if (typeof parsedArgs[oldKey] === "string" || typeof parsedArgs[newKey] === "string") {
+					edits = [
+						{
+							oldText: typeof parsedArgs[oldKey] === "string" ? (parsedArgs[oldKey] as string) : "",
+							newText: typeof parsedArgs[newKey] === "string" ? (parsedArgs[newKey] as string) : "",
+						},
+					];
+					break;
+				}
+			}
 		}
 	}
 
