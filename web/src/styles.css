@@ -13691,6 +13691,15 @@
 		font-size: calc(11px * var(--ui-font-scale, 1));
 	}
 
+	/* 卡头里的执行时长是定长短数值（最多 "1m 23s"），必须完整显示：
+	   不参与压缩，否则窄屏会被命令/路径预览挤到只剩一两个字符（".toolcall-timeout" 仍保持可缩给超时提示用）。 */
+	.toolcall-duration {
+		flex: none;
+		white-space: nowrap;
+		color: var(--text-faint);
+		font-size: calc(11px * var(--ui-font-scale, 1));
+	}
+
 	.toolcall-cmd {
 		flex: 0 1 auto;
 		min-width: 0;
@@ -25024,6 +25033,14 @@
 
 		.chead {
 			gap: 4px;
+		}
+	}
+
+	@media (max-width: 360px) {
+		/* 工具卡头在 320px 上把执行时长钉成定宽后，整行内容会比可用宽度多出约 3px；
+		   只收紧工具卡头的间距（不动思考块与其它卡头），让超时提示等可缩项不被挤到 0。 */
+		.toolcall .chead {
+			gap: 2px;
 		}
 	}
 
