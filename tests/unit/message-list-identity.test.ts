@@ -4,6 +4,7 @@ import { act, createElement, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { MessageList, syncStreamRenderKeys, type StreamKeyTracker } from "../../web/src/components/MessageList";
 import { LanguageProvider } from "../../web/src/i18n";
+import { syncMessagesFromState } from "../../web/src/messages-store";
 import type { UiMessage, UiState } from "../../web/src/types";
 
 const lifecycle = vi.hoisted(() => ({ mounts: 0, unmounts: 0 }));
@@ -44,7 +45,12 @@ function render(messages: UiMessage[], streamingMessage: UiMessage | null) {
 		streamingMessage,
 		isStreaming: !!streamingMessage,
 		queue: { steering: [], followUp: [] },
+		// syncMessagesFromState 会读 state.stats.tokens，缺了会直接抛 TypeError
+		stats: { tokens: {} },
 	} as unknown as UiState;
+	// 生产路径经 messages-store 局部订阅取数（use-chat.ts:869 每次更新后 syncMessagesFromState），
+	// 测试直传 state 会让 useLiveMessages 走 fallback，导致 stableKeyMap 拿不到流式→持久化的 key 映射。
+	syncMessagesFromState(state);
 	act(() =>
 		root.render(
 			createElement(
@@ -80,6 +86,19 @@ beforeEach(() => {
 			unobserve() {}
 			disconnect() {}
 		},
+	);
+	vi.stubGlobal(
+		"matchMedia",
+		vi.fn().mockImplementation((query: string) => ({
+			matches: false,
+			media: query,
+			onchange: null,
+			addListener: vi.fn(),
+			removeListener: vi.fn(),
+			addEventListener: vi.fn(),
+			removeEventListener: vi.fn(),
+			dispatchEvent: vi.fn(),
+		})),
 	);
 	Element.prototype.scrollIntoView = vi.fn();
 	container = document.createElement("div");

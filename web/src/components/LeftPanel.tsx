@@ -58,6 +58,11 @@ import type {
 	ProjectSummary,
 	SessionSummary,
 } from "../types";
+import {
+	countFinishedSubagents,
+	countRunningSubagentDescendants as countRunningSubagents,
+	countScopeSubagents as countAllScopeSubagents,
+} from "./left-panel/subagent-counts";
 import { useT, type Translate } from "../i18n";
 import { useAppField, useEngineCapabilities } from "../app-globals";
 import { useUnreadConversationKeys, clearConversationUnread } from "../unread-conversations";
@@ -808,64 +813,20 @@ export const LeftPanel = memo(function LeftPanel({
 		return filteredSessions.slice(0, cap);
 	}, [filteredSessions, visibleSessionCount, currentFile]);
 	const finishedSubagentCount = useCallback(
-		(list: ConversationSummary[], scopeId?: string): number => {
-			if (!scopeId) return list.filter((c) => c.isSubagent && !c.isStreaming && c.id !== activeConversationId).length;
-			const byId = new Map(list.map((c) => [c.id, c]));
-			const inScope = (c: ConversationSummary): boolean => {
-				if (c.id === scopeId)
-					return (byId.get(scopeId)?.isSubagent ?? false) && !c.isStreaming && c.id !== activeConversationId;
-				let cur: ConversationSummary | undefined = c;
-				const seen = new Set<string>();
-				while (cur?.parentId) {
-					if (cur.parentId === scopeId) return true;
-					if (seen.has(cur.parentId)) return false;
-					seen.add(cur.parentId);
-					cur = byId.get(cur.parentId);
-					if (!cur) return false;
-				}
-				return false;
-			};
-			return list.filter((c) => c.isSubagent && !c.isStreaming && c.id !== activeConversationId && inScope(c)).length;
-		},
+		(list: ConversationSummary[], scopeId?: string): number =>
+			countFinishedSubagents(list, scopeId, activeConversationId),
 		[activeConversationId],
 	);
 
-	const countScopeSubagents = useCallback((list: ConversationSummary[], scopeId?: string): number => {
-		if (!scopeId) return list.filter((c) => c.isSubagent).length;
-		const byId = new Map(list.map((c) => [c.id, c]));
-		const inScope = (c: ConversationSummary): boolean => {
-			if (c.id === scopeId) return byId.get(scopeId)?.isSubagent ?? false;
-			let cur: ConversationSummary | undefined = c;
-			const seen = new Set<string>();
-			while (cur?.parentId) {
-				if (cur.parentId === scopeId) return true;
-				if (seen.has(cur.parentId)) return false;
-				seen.add(cur.parentId);
-				cur = byId.get(cur.parentId);
-				if (!cur) return false;
-			}
-			return false;
-		};
-		return list.filter((c) => c.isSubagent && inScope(c)).length;
-	}, []);
+	const countScopeSubagents = useCallback(
+		(list: ConversationSummary[], scopeId?: string): number => countAllScopeSubagents(list, scopeId),
+		[],
+	);
 
-	const countRunningSubagentDescendants = useCallback((list: ConversationSummary[], scopeId?: string): number => {
-		if (!scopeId) return 0;
-		const byId = new Map(list.map((c) => [c.id, c]));
-		const inScope = (c: ConversationSummary): boolean => {
-			let cur: ConversationSummary | undefined = c;
-			const seen = new Set<string>();
-			while (cur?.parentId) {
-				if (cur.parentId === scopeId) return true;
-				if (seen.has(cur.parentId)) return false;
-				seen.add(cur.parentId);
-				cur = byId.get(cur.parentId);
-				if (!cur) return false;
-			}
-			return false;
-		};
-		return list.filter((c) => c.isSubagent && c.isStreaming && inScope(c)).length;
-	}, []);
+	const countRunningSubagentDescendants = useCallback(
+		(list: ConversationSummary[], scopeId?: string): number => countRunningSubagents(list, scopeId),
+		[],
+	);
 
 	const sessionMenuRef = useRef<{ x: number; y: number; target: SessionMenuTarget } | null>(null);
 	const forceArmedRef = useRef<string | null>(null);

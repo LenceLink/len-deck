@@ -149,14 +149,16 @@ describe("buildUiSlots / 第 1 层：宿主默认", () => {
 			"host:zen-mode",
 			"host:device-center",
 			"host:settings",
+			"host:reload",
 			"host:language",
 			"host:theme",
 			"host:update",
 			"host:new-chat",
 			"host:new-ephemeral-chat",
 			"host:new-sandbox",
-			"host:files",
+			// host:files 被 pinTopbarEdges 强制钉到最右，host:github（order 200）因此排在它前面
 			"host:github",
+			"host:files",
 		]);
 		expect(ids(slots.bottombar)).toEqual([
 			"host:conn",
@@ -191,12 +193,13 @@ describe("buildUiSlots / 第 1 层：宿主默认", () => {
 		expect(Object.keys(slots)).toHaveLength(40);
 		expect(slots["composer.leading"]).toEqual([]);
 		expect(ids(slots["composer.actions"])).toEqual([
+			// 权限模式选择器顶替截图原来的锚位，截图被 migrateScreenshotOrder 强制隐藏
+			"host:composer-claude-perm",
 			"host:composer-upload",
 			"host:composer-templates",
 			"host:composer-screenshot",
 			"host:composer-model",
 			"host:composer-thinking",
-			"host:composer-claude-perm",
 			"host:composer-dsh-perm",
 			"host:composer-dsh-preset",
 			"host:composer-send",
@@ -230,6 +233,7 @@ describe("buildUiSlots / 第 1 层：宿主默认", () => {
 			"host:zen-mode",
 			"host:device-center",
 			"host:settings",
+			"host:reload",
 			"host:new-chat",
 			"host:new-ephemeral-chat",
 			"host:new-sandbox",
@@ -320,12 +324,13 @@ describe("buildUiSlots / 第 1 层：宿主默认", () => {
 		]);
 		expect(ids(slots["composer.leading"])).toEqual(["third:a", "third:b"]);
 		expect(ids(slots["composer.actions"])).toEqual([
+			// 权限模式选择器占用了截图原来的锚位（模板之后），截图被 migrateScreenshotOrder 强制隐藏
+			"host:composer-claude-perm",
 			"host:composer-upload",
 			"host:composer-templates",
 			"host:composer-screenshot",
 			"host:composer-model",
 			"host:composer-thinking",
-			"host:composer-claude-perm",
 			"host:composer-dsh-perm",
 			"host:composer-dsh-preset",
 			"host:composer-send",
@@ -340,13 +345,13 @@ describe("buildUiSlots / 第 1 层：宿主默认", () => {
 			}),
 		]);
 		expect(ids(slots["composer.actions"])).toEqual([
+			"host:composer-claude-perm",
 			"host:composer-upload",
 			"p:x",
 			"host:composer-templates",
 			"host:composer-screenshot",
 			"host:composer-model",
 			"host:composer-thinking",
-			"host:composer-claude-perm",
 			"host:composer-dsh-perm",
 			"host:composer-dsh-preset",
 			"host:composer-send",
@@ -634,16 +639,21 @@ describe("buildUiSlots / 第 4 层：用户偏好（最高）", () => {
 		expect(slots["topbar.primary"].find((e) => e.id === "host:settings")?.arrangedBy).toEqual(["p"]);
 	});
 
-	it("order 列表：列出的按列表顺序排在最前，未列出的保持原顺序", () => {
+	it("order 列表：列出的按列表顺序排在最前，未列出的保持原顺序（history/files 仍被钉在两端）", () => {
 		const slots = build([], { layout: { order: ["host:github", "host:chat"] } });
-		expect(ids(slots["topbar.primary"]).slice(0, 2)).toEqual(["host:github", "host:chat"]);
-		expect(ids(slots["topbar.primary"]).slice(2, 5)).toEqual(["host:history", "host:brand", "host:open-project"]);
+		// pinTopbarEdges 把 host:history / host:files 强制钉到最左/最右，优先级高于用户 order
+		expect(ids(slots["topbar.primary"]).slice(0, 2)).toEqual(["host:history", "host:github"]);
+		expect(ids(slots["topbar.primary"]).slice(2, 5)).toEqual(["host:chat", "host:brand", "host:open-project"]);
 		expect(slots["topbar.primary"].find((e) => e.id === "host:chat")?.userOverrides).toEqual(["order"]);
 	});
 
 	it("order 列表里的历史 id（条目已不存在）被忽略", () => {
 		const slots = build([], { layout: { order: ["ghost:gone", "host:github"] } });
-		expect(ids(slots["topbar.primary"])[0]).toBe("host:github");
+		const top = ids(slots["topbar.primary"]);
+		expect(top[0]).toBe("host:history");
+		// ghost:gone 被忽略，host:github 仍被提到未列出条目（host:brand）之前
+		expect(top.indexOf("host:github")).toBeLessThan(top.indexOf("host:brand"));
+		expect(top).not.toContain("ghost:gone");
 		expect(slots["topbar.primary"]).toHaveLength(BUILTIN_UI_ITEMS.filter((i) => i.slot === "topbar.primary").length);
 	});
 
@@ -785,7 +795,8 @@ describe("品牌二合一（host:brand-logo/host:brand-name → host:brand）", 
 		expect(brand?.hidden).toBe(true);
 		expect(brand?.label).toBe("我的站");
 		expect(brand?.userOverrides).toEqual(expect.arrayContaining(["hidden", "order", "label"]));
-		expect(ids(slots["topbar.primary"]).slice(0, 2)).toEqual(["host:brand", "host:chat"]);
+		// host:history 被 pinTopbarEdges 钉在最左，其后才是按 order 排的 brand / chat
+		expect(ids(slots["topbar.primary"]).slice(0, 3)).toEqual(["host:history", "host:brand", "host:chat"]);
 		expect(slots["topbar.primary"].some((e) => e.id === "host:brand-logo" || e.id === "host:brand-name")).toBe(false);
 	});
 
@@ -1396,22 +1407,26 @@ describe("左栏插件自定义分区（P4 · leftpanel.sections 接受 kind=vie
 	});
 });
 
-describe("输入框动作栏：截图按钮的位置", () => {
-	it("默认排在附件与模板之后（左侧第三个位）", () => {
+describe("输入框动作栏：截图槽位已被权限模式选择器占用", () => {
+	// dfd86089 起：截图按钮默认强制隐藏，权限模式选择器（host:composer-claude-perm）
+	// 顶替它原来锚定的位置（模板之后，无模板时附件之后）；用户在布局设置里重新勾选截图才恢复显示。
+	it("默认：截图隐藏，权限模式顶替锚位", () => {
 		const slots = build([]);
 		expect(ids(slots["composer.actions"])).toEqual([
+			"host:composer-claude-perm",
 			"host:composer-upload",
 			"host:composer-templates",
 			"host:composer-screenshot",
 			"host:composer-model",
 			"host:composer-thinking",
-			"host:composer-claude-perm",
 			"host:composer-dsh-perm",
 			"host:composer-dsh-preset",
 			"host:composer-send",
 		]);
+		expect(slots["composer.actions"].find((e) => e.id === "host:composer-screenshot")?.hidden).toBe(true);
 	});
-	it("老布局的 order 未登记截图时，锚定到模板之后", () => {
+
+	it("老布局的 order 未登记截图时：权限模式锚定到模板之后", () => {
 		const slots = build([], {
 			layout: {
 				order: [
@@ -1426,21 +1441,32 @@ describe("输入框动作栏：截图按钮的位置", () => {
 		expect(ids(slots["composer.actions"]).slice(0, 5)).toEqual([
 			"host:composer-upload",
 			"host:composer-templates",
-			"host:composer-screenshot",
+			"host:composer-claude-perm",
 			"host:composer-model",
 			"host:composer-thinking",
 		]);
 	});
+
 	it("没有模板按钮时锚定到附件之后，已有排序保持不变", () => {
 		const slots = build([], { layout: { order: ["host:composer-upload", "host:composer-model"] } });
 		expect(ids(slots["composer.actions"]).slice(0, 3)).toEqual([
 			"host:composer-upload",
-			"host:composer-screenshot",
+			"host:composer-claude-perm",
 			"host:composer-model",
 		]);
+		// 截图已在 order 里时不被重新插入，权限模式只能追到 order 尾部
 		const ranked = build([], {
 			layout: { order: ["host:composer-screenshot", "host:composer-upload", "host:composer-model"] },
 		});
-		expect(ids(ranked["composer.actions"]).slice(0, 2)).toEqual(["host:composer-screenshot", "host:composer-upload"]);
+		expect(ids(ranked["composer.actions"]).slice(0, 3)).toEqual([
+			"host:composer-screenshot",
+			"host:composer-upload",
+			"host:composer-claude-perm",
+		]);
+	});
+
+	it("用户在布局设置里重新勾选截图时尊重其选择（不再强制隐藏）", () => {
+		const slots = build([], { layout: { shown: ["host:composer-screenshot"] } });
+		expect(slots["composer.actions"].find((e) => e.id === "host:composer-screenshot")?.hidden).toBe(false);
 	});
 });

@@ -41,6 +41,12 @@ import {
 	RECENT_PROJECTS_MAX,
 } from "../client-state.js";
 import { PLAN_MODE_SYSTEM_PROMPT } from "../plan-mode.js";
+import {
+	buildDshFallbackPromptSections,
+	buildDshFallbackPromptSourceDefaults,
+	buildDshFallbackSystemPrompt,
+	type DshFallbackPromptInput,
+} from "./dsh-fallback-prompt.js";
 import { buildToolsSchemaText, type ToolSchemaEntry } from "../prompt-composer.js";
 import { FilesService, workspacePath, desktopDirWire } from "../files-service.js";
 import { SandboxManager, isSameOrSubpath, evaluateSandboxJail } from "../sandbox-service.js";
@@ -3610,42 +3616,26 @@ export class DshClientSession {
 		this.flushSnapshot();
 	}
 
+	/** 兜底提示词分段构造已抽到 ./dsh-fallback-prompt，这里只把实例状态喂给纯函数 */
+	private fallbackPromptInput(): DshFallbackPromptInput {
+		return {
+			cwd: this.cwd,
+			promptMode: this.settings.promptMode,
+			customSystemPrompt: this.settings.customSystemPrompt,
+			markerGuidance: this.markerSvc.buildGuidance(),
+		};
+	}
+
 	private buildFallbackPromptSections(): { name: string; text: string; chars: number }[] {
-		const identity = "You are an AI agent powered by DeepSeek Harness.";
-		const custom = this.settings.customSystemPrompt.trim();
-		const markerGuidance = this.markerSvc.buildGuidance().trim();
-		const effectiveCustom = [custom, markerGuidance].filter(Boolean).join("\n\n");
-		const sections: { name: string; text: string; chars: number }[] = [
-			{ name: "harness:identity", text: identity, chars: identity.length },
-		];
-		if (this.settings.promptMode === "replace") {
-			const persona =
-				effectiveCustom ||
-				`You are a coding agent powered by the ${this.model} model. Your working directory is ${this.cwd}.`;
-			sections.push({ name: "deployment:persona-prefix", text: persona, chars: persona.length });
-		} else {
-			const persona = `You are a coding agent powered by the ${this.model} model. Your working directory is ${this.cwd}.`;
-			sections.push({ name: "deployment:persona-prefix", text: persona, chars: persona.length });
-			if (effectiveCustom) {
-				sections.push({ name: "pi-webui:custom-prompt", text: effectiveCustom, chars: effectiveCustom.length });
-			}
-		}
-		return sections;
+		return buildDshFallbackPromptSections(this.fallbackPromptInput());
 	}
 
 	private buildFallbackSystemPrompt(): string {
-		return this.buildFallbackPromptSections()
-			.map((s) => s.text)
-			.filter(Boolean)
-			.join("\n\n");
+		return buildDshFallbackSystemPrompt(this.fallbackPromptInput());
 	}
 
 	private buildFallbackPromptSourceDefaults(): Record<string, string> {
-		const defs: Record<string, string> = {};
-		for (const s of this.buildFallbackPromptSections()) {
-			defs[s.name] = s.text;
-		}
-		return defs;
+		return buildDshFallbackPromptSourceDefaults(this.fallbackPromptInput());
 	}
 
 	refreshSettings(): void {

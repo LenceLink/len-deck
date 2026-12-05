@@ -9,6 +9,7 @@ import {
 	LspClient,
 	resolveBinary,
 	clearResolveBinaryCache,
+	resolveNativeTsLsp,
 } from "../../server/lsp-tool.js";
 
 describe("Native LSP Tool", () => {
@@ -865,6 +866,44 @@ function handleMessage(msg) {
 		expect(docRes.content[0].text).toContain("[Truncated: outline exceeds 300 symbols]");
 
 		expect(JSON.stringify(docRes.details).length).toBeLessThan(64_000);
+	});
+
+	it("resolveNativeTsLsp 只认项目本地 TS 7+，且只走项目自己的 tsc", () => {
+		// 每个场景用独立子目录：前一个场景建出的 .bin/tsc 不能泄漏到下一个场景。
+		const makeCase = (name: string, version: string | null, withTsc: boolean) => {
+			const dir = join(tempDir, name);
+			if (version) {
+				mkdirSync(join(dir, "node_modules", "typescript"), { recursive: true });
+				writeFileSync(
+					join(dir, "node_modules", "typescript", "package.json"),
+					JSON.stringify({ name: "typescript", version }),
+				);
+			}
+			if (withTsc) {
+				const binDir = join(dir, "node_modules", ".bin");
+				mkdirSync(binDir, { recursive: true });
+				writeFileSync(join(binDir, process.platform === "win32" ? "tsc.cmd" : "tsc"), "#!/bin/sh\necho ok\n");
+			}
+			clearResolveBinaryCache();
+			return dir;
+		};
+
+		// 没有 typescript 包 → null（不落 PATH 上的全局 tsc，避免用错版本）
+		expect(resolveNativeTsLsp(makeCase("no-ts", null, true))).toBeNull();
+
+		// TS 6 及以下 → null（经典 tsserver 包装器仍适用）
+		expect(resolveNativeTsLsp(makeCase("ts6", "6.0.3", true))).toBeNull();
+
+		// TS 7 但缺 .bin/tsc → null
+		expect(resolveNativeTsLsp(makeCase("ts7-no-bin", "7.0.2", false))).toBeNull();
+
+		// TS 7 + 本地 tsc → 返回项目内路径与原生 LSP 参数
+		const native = resolveNativeTsLsp(makeCase("ts7", "7.0.2", true));
+		expect(native).not.toBeNull();
+		expect(native?.bin.startsWith(join(tempDir, "ts7", "node_modules", ".bin"))).toBe(true);
+		expect(native?.args).toEqual(["--lsp", "--stdio"]);
+
+		clearResolveBinaryCache();
 	});
 
 	it("handles shutdown cleanly and rejects requests when pool is shutting down", async () => {

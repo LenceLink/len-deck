@@ -1,4 +1,4 @@
-import { GIT_DEFAULT_TIMEOUT_MS, runGit, type RunGitResult } from "./git-run.js";
+import { GIT_DEFAULT_TIMEOUT_MS, runGit } from "./git-run.js";
 import { pick, type ServerLang } from "./i18n.js";
 import { getGlobalRemoteSshService, isRemoteWorkspaceUri, shellQuotePosix } from "./remote-ssh-service.js";
 import { firstLine } from "./run-process.js";
@@ -42,7 +42,16 @@ export interface ScmStatusData {
 /**
  * 本地 git 失败 → 本地化错误：保持旧的 `exec` 分支语义（spawn 失败 / 超时 / stderr 首行 / 兜底文案）。
  */
-function gitError(result: RunGitResult, l: ServerLang): Error {
+/** git 原始结果：保留退出码与原始 stdout/stderr，给「退出码 1 也算正常」的调用方（`diff --no-index`）判定。 */
+interface GitRawResult {
+	code: number | null;
+	stdout: string;
+	stderr: string;
+	spawnError?: string;
+	timedOut: boolean;
+}
+
+function gitError(result: GitRawResult, l: ServerLang): Error {
 	if (result.spawnError) {
 		return /ENOENT/.test(result.spawnError)
 			? new Error(
@@ -59,8 +68,8 @@ function gitError(result: RunGitResult, l: ServerLang): Error {
 	return new Error(firstLine(result.stderr) || pick(l, "git 命令失败", "git command failed", "scm.git.failed"));
 }
 
-async function git(cwd: string, args: string[], lang?: () => ServerLang): Promise<string> {
-	const l = lang?.() ?? "en";
+/** 执行 git 并原样返回退出码与输出（本地走 runGit，远程走 SSH），不做成功/失败判定。 */
+async function gitRaw(cwd: string, args: string[]): Promise<GitRawResult> {
 	if (isRemoteWorkspaceUri(cwd)) {
 		const sshSvc = getGlobalRemoteSshService();
 		if (!sshSvc) {
@@ -68,16 +77,24 @@ async function git(cwd: string, args: string[], lang?: () => ServerLang): Promis
 		}
 		const cmd = `git -c core.quotepath=false ${args.map(shellQuotePosix).join(" ")}`;
 		const res = await sshSvc.execInWorkspace(cwd, cmd, { timeoutMs: GIT_DEFAULT_TIMEOUT_MS });
-		if (res.exitCode !== 0) {
-			const detail = (res.stderr || res.stdout || "").trim().split("\n")[0];
-			throw new Error(detail || pick(l, "git 命令失败", "git command failed", "scm.git.failed"));
-		}
-		return res.stdout;
+		return { code: res.exitCode, stdout: res.stdout, stderr: res.stderr, timedOut: false };
 	}
 	// 默认 15s / 16MB，与旧的本地常量一致；quotepath 由 runGit 统一注入。
 	// trim:false —— 旧 `exec` 分支返回原样 stdout（调用方自己按行解析），不要在这里多剪一刀。
 	const result = await runGit(args, { cwd, trim: false });
-	if (result.ok) return result.stdout;
+	return {
+		code: result.code,
+		stdout: result.stdout,
+		stderr: result.stderr,
+		spawnError: result.spawnError,
+		timedOut: result.timedOut,
+	};
+}
+
+async function git(cwd: string, args: string[], lang?: () => ServerLang): Promise<string> {
+	const l = lang?.() ?? "en";
+	const result = await gitRaw(cwd, args);
+	if (result.code === 0) return result.stdout;
 	throw gitError(result, l);
 }
 
@@ -270,7 +287,8 @@ export async function scmHistory(cwd: string, lang?: () => ServerLang): Promise<
 
 export async function scmStatus(cwd: string, lang?: () => ServerLang): Promise<Omit<ScmStatusData, "history">> {
 	const [statusText, branchText, statText, cachedStatText, topLevelText] = await Promise.all([
-		git(cwd, ["status", "--porcelain=v1", "-b", "--find-renames"], lang),
+		// -uall：未跟踪目录展开成逐个文件，否则目录行点进去没法给单文件 diff。
+		git(cwd, ["status", "--porcelain=v1", "-b", "--find-renames", "--untracked-files=all"], lang),
 		git(cwd, ["for-each-ref", "refs/heads", "refs/remotes", "--format=%(refname)%09%(HEAD)"], lang),
 		git(cwd, ["diff", "--numstat"], lang),
 		git(cwd, ["diff", "--cached", "--numstat"], lang),
@@ -306,16 +324,69 @@ export async function scmStatus(cwd: string, lang?: () => ServerLang): Promise<O
 	};
 }
 
+/**
+ * 取单个文件的差异。
+ *
+ * - 已跟踪：暂存区 diff + 工作区 diff（行为不变）。
+ * - 未跟踪：`git diff` 两条都为空，改用 `diff --no-index /dev/null <文件>` 取「整文件新增」内容，
+ *   放在 `worktree` 里，前端按未暂存区段渲染。
+ * - `untracked: true` 只表示「未跟踪且拿不到 diff」（未跟踪目录 / 嵌套仓库），前端据此提示无法预览；
+ *   普通未跟踪文件有完整 diff，`untracked` 为 false。
+ * - `missing: true` 表示路径在工作区已不存在（已删除文件点了预览、或状态刷新前被移走），两条 diff 均为空。
+ */
 export async function scmFileDiff(
 	cwd: string,
 	path: string,
 	lang?: () => ServerLang,
-): Promise<{ staged: string; worktree: string }> {
-	const [staged, worktree] = await Promise.all([
-		git(cwd, ["diff", "--cached", "--no-color", "--no-ext-diff", "--", path], lang).catch(() => ""),
-		git(cwd, ["diff", "--no-color", "--no-ext-diff", "--", path], lang).catch(() => ""),
-	]);
-	return { staged, worktree };
+): Promise<{ staged: string; worktree: string; untracked: boolean; missing: boolean }> {
+	const l = lang?.() ?? "en";
+	// status 给的路径是仓库根相对，而会话 cwd 可能在子目录；pathspec 以 git 的当前目录为基准
+	// （实测子目录下 `diff -- sub/a.txt` 取不到内容），所以统一 `-C <仓库根>` 执行。
+	// `--literal-pathspecs`：文件名以 `:` 开头（如 `:(exclude)x`）时不当成 pathspec 魔法。
+	const root = (await git(cwd, ["rev-parse", "--show-toplevel"], lang)).trim();
+	const atRoot = (args: string[]) => gitRaw(cwd, ["--literal-pathspecs", "-C", root, ...args]);
+	const tracked = await atRoot(["ls-files", "--error-unmatch", "-z", "--", path]);
+	// ls-files：0 = 已跟踪，1 = 未跟踪/不存在；其他退出码是真失败
+	if (tracked.code !== 0 && tracked.code !== 1) throw gitError(tracked, l);
+	if (tracked.code === 0) {
+		const [staged, worktree] = await Promise.all([
+			git(
+				cwd,
+				["--literal-pathspecs", "-C", root, "diff", "--cached", "--no-color", "--no-ext-diff", "--", path],
+				lang,
+			).catch(() => ""),
+			git(cwd, ["--literal-pathspecs", "-C", root, "diff", "--no-color", "--no-ext-diff", "--", path], lang).catch(
+				() => "",
+			),
+		]);
+		return { staged, worktree, untracked: false, missing: false };
+	}
+	// 未跟踪目录（嵌套仓库 / 被 git 当作目录折叠的条目）：`diff --no-index /dev/null <目录>` 会把目录里的
+	// 文件全列成新增，但提交时嵌套仓库只会记一个 gitlink，预览会误导人，所以明确标记为无法预览。
+	// `-z` 输出以 NUL 结尾、路径原样（不转义）；只有目录条目带结尾 `/`，普通文件没有。
+	const dir = await atRoot(["ls-files", "--others", "--exclude-standard", "--directory", "-z", "--", path]);
+	if (dir.code !== 0) throw gitError(dir, l);
+	if (dirEntryIsDirectory(dir.stdout)) return { staged: "", worktree: "", untracked: true, missing: false };
+	// 本地 Windows 的空设备是 NUL（未在 Windows 实测）；远程 SSH 固定 POSIX
+	const nullDevice = process.platform === "win32" ? "NUL" : "/dev/null";
+	const added = await atRoot(["diff", "--no-index", "--no-color", "--no-ext-diff", "--", nullDevice, path]);
+	if (added.spawnError || added.timedOut) throw gitError(added, l);
+	if (added.code === 1) {
+		// 退出码 1 = 有差异（正常）。stdout 为空说明取不到内容（文件已消失 / 路径被忽略）
+		return added.stdout
+			? { staged: "", worktree: added.stdout, untracked: false, missing: false }
+			: { staged: "", worktree: "", untracked: false, missing: true };
+	}
+	if (added.code !== 0) throw gitError(added, l);
+	return { staged: "", worktree: added.stdout, untracked: false, missing: false };
+}
+
+/** `ls-files --others --directory -z` 的输出里只要有以 `/` 结尾的条目就算目录 */
+function dirEntryIsDirectory(out: string): boolean {
+	return out
+		.split("\0")
+		.filter(Boolean)
+		.some((entry) => entry.endsWith("/"));
 }
 
 export async function scmCommitDetail(cwd: string, hash: string, lang?: () => ServerLang): Promise<string> {

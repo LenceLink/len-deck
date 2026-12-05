@@ -55,7 +55,8 @@ export function splitScmFiles<T extends ScmFileLike>(files: readonly T[]): ScmCh
 /** 行首那一个字母：合并成单字符状态位，优先显示暂存位。 */
 export function scmStatusLetter(f: ScmFileLike): string {
 	const code = f.x !== " " && f.x !== "?" ? f.x : f.y;
-	if (!code || code === " " || code === "?") return "U";
+	// 未跟踪（??）按「新增文件」显示：它对用户就是还没提交的新文件，diff 也是整文件新增
+	if (!code || code === " " || code === "?") return "A";
 	return code;
 }
 

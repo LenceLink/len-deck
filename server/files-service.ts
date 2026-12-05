@@ -526,7 +526,8 @@ export class FilesService {
 							pick(this.lang(), "路径超出工作区", "Path is outside the workspace", "files.path.outside.workspace"),
 						);
 				}
-				const { staged, worktree } = await scmFileDiff(cwd, arg.path, () => this.lang());
+				// untracked 只表示「未跟踪且拿不到 diff」（目录 / 嵌套仓库）；普通未跟踪文件的整文件新增在 worktree 里
+				const { staged, worktree, untracked, missing } = await scmFileDiff(cwd, arg.path, () => this.lang());
 				this.host.emit({
 					type: "scm_data",
 					reqId,
@@ -534,6 +535,8 @@ export class FilesService {
 					ok: true,
 					stagedText: staged,
 					worktreeText: worktree,
+					untracked,
+					missing,
 				});
 				return;
 			}
@@ -721,7 +724,9 @@ export class FilesService {
 		}
 		// 提取可选行号后缀（#L12-L34、:12-34 或多段 :7-8,14）并统一转为 #L 格式
 		let hashSuffix = "";
-		const lineMatch = /(?:#L(\d+)(?:-L?(\d+))?(?:,\s*L?\d+(?:-L?\d+)?)*|:(\d+)(?:-(\d+))?(?:,\s*\d+(?:-\d+)?)*)$/i.exec(raw);
+		const lineMatch = /(?:#L(\d+)(?:-L?(\d+))?(?:,\s*L?\d+(?:-L?\d+)?)*|:(\d+)(?:-(\d+))?(?:,\s*\d+(?:-\d+)?)*)$/i.exec(
+			raw,
+		);
 		if (lineMatch && !(IS_WIN32 && /^[A-Za-z]:/.test(raw) && lineMatch.index <= 2)) {
 			const startLine = lineMatch[1] ?? lineMatch[3];
 			const endLine = lineMatch[2] ?? lineMatch[4];

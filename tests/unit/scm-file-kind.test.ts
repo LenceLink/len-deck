@@ -71,8 +71,8 @@ describe("scmStatusLetter", () => {
 		expect(scmStatusLetter(file("a", "A", "M"))).toBe("A");
 	});
 
-	it("未跟踪显示 U", () => {
-		expect(scmStatusLetter(file("a", "?", "?"))).toBe("U");
+	it("未跟踪按新增显示 A", () => {
+		expect(scmStatusLetter(file("a", "?", "?"))).toBe("A");
 	});
 });
 

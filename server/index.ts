@@ -43,7 +43,7 @@ import { homedir } from "node:os";
 import { randomBytes, randomUUID } from "node:crypto";
 import { registerTtsRoutes } from "./tts-routes.js";
 import express from "express";
-import { mobileCors, mobileOriginAuthorized } from "./mobile-origin.js";
+import { mobileCors } from "./mobile-origin.js";
 import { createMobilePushService } from "./mobile-push.js";
 import { WebSocket, WebSocketServer } from "ws";
 import { VERSION, getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -79,6 +79,7 @@ import { buildKernelInfo, classifyKernelInstall, describeKernelInstall } from ".
 import { isTabAllowed, parseTabs, tabsRefusal } from "./tabs.js";
 import { nativeCliDiscoveryHandler } from "./native-cli-routes.js";
 import { recordUnknownWsType } from "./ws-unknown-types.js";
+import { createOriginGuard } from "./domains/ws-origin-guard.js";
 import { refuse } from "./ws-refusal.js";
 import { MessageWindowTap, readMessageWindowConfig, resolveClientMessageWindowConfig } from "./message-window.js";
 import { validateClientId } from "./ws-client-id.js";
@@ -818,34 +819,12 @@ const wss = new WebSocketServer({
 	perMessageDeflate: { threshold: 16 * 1024 },
 });
 
-function parseAuthority(a: string): { hostname: string; port: string } {
-	try {
-		const u = new URL(`http://${a}`);
-		return { hostname: u.hostname.toLowerCase(), port: u.port || "80" };
-	} catch {
-		return { hostname: "", port: "" };
-	}
-}
-
-function originAllowed(req: IncomingMessage): boolean {
-	const hostHeader = req.headers.host ?? "";
-	if (!httpHostAllowed(hostHeader, { allowHosts: ALLOW_HOSTS, hasAuthToken: Boolean(AUTH_TOKEN) })) {
-		return false;
-	}
-	const host = parseAuthority(hostHeader.toLowerCase());
-	if (ALLOW_HOSTS.length > 0 && !ALLOW_HOSTS.includes(host.hostname)) {
-		return false;
-	}
-	const origin = req.headers.origin;
-	if (!origin) return true;
-	const o = origin.toLowerCase();
-	if (ALLOW_ORIGINS.includes(o)) return true;
-	if (mobileOriginAuthorized(req, mobileOriginOptions)) return true;
-	if (o === "null") return false;
-	const ori = parseAuthority(o.replace(/^[a-z]+:\/\//, ""));
-	if (ori.hostname === host.hostname && ori.port === host.port) return true;
-	return false;
-}
+const originAllowed = createOriginGuard({
+	allowHosts: ALLOW_HOSTS,
+	allowOrigins: ALLOW_ORIGINS,
+	hasAuthToken: () => Boolean(AUTH_TOKEN),
+	mobileOriginOptions,
+});
 
 httpServer.on("upgrade", (req, socket, head) => {
 	if (deviceLanAccess.handleUpgrade(req, socket, head)) return;

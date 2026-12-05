@@ -387,11 +387,14 @@ export function ScmPanel({
 	const [commitDetail, setCommitDetail] = useState("");
 	const [commitLoading, setCommitLoading] = useState(false);
 	const [selected, setSelected] = useState<ScmFile | null>(null);
+	// untracked：服务端确认「未跟踪且拿不到 diff」（目录 / 嵌套仓库）。普通未跟踪文件有整文件新增的 diff，这里为 false。
+	// missing：路径在工作区已不存在（已删除文件点了预览），与 untracked 分开提示。
 	const [fileDiff, setFileDiff] = useState<{
 		file: ScmFile;
 		staged: string;
 		worktree: string;
 		untracked: boolean;
+		missing: boolean;
 	} | null>(null);
 	const [diffLoading, setDiffLoading] = useState(false);
 	const [busy, setBusy] = useState(false);
@@ -541,7 +544,8 @@ export function ScmPanel({
 				file,
 				staged: data.stagedText ?? "",
 				worktree: data.worktreeText ?? "",
-				untracked: false,
+				untracked: data.untracked === true,
+				missing: data.missing === true,
 			});
 		} else if (data.reqId === historyReqRef.current) {
 			historyReqRef.current = -1;
@@ -645,10 +649,7 @@ export function ScmPanel({
 			setSelected(f);
 			setSelectedCommit(null);
 			selectedFileRef.current = f;
-			if (f.x === "?" && f.y === "?") {
-				setFileDiff({ file: f, staged: "", worktree: "", untracked: true });
-				return;
-			}
+			// 未跟踪文件也照常请求：服务端用 `diff --no-index` 给出整文件新增内容
 			setDiffLoading(true);
 			setError(null);
 			if (!sendScm({ type: "scm_filediff", path: f.path }, diffReqRef)) {
@@ -804,9 +805,12 @@ export function ScmPanel({
 				return;
 			}
 			if (
-				!(await appConfirm(force ? t("scmBranchForceDeleteConfirm1", { name }) : t("scmBranchDeleteConfirm", { name }), {
-					danger: true,
-				}))
+				!(await appConfirm(
+					force ? t("scmBranchForceDeleteConfirm1", { name }) : t("scmBranchDeleteConfirm", { name }),
+					{
+						danger: true,
+					},
+				))
 			)
 				return;
 			if (force && !(await appConfirm(t("scmBranchForceDeleteConfirm2", { name }), { danger: true }))) return;
@@ -1289,7 +1293,9 @@ export function ScmPanel({
 	const prevFile = selIdx > 0 ? allFiles[selIdx - 1] : null;
 	const nextFile = selIdx >= 0 && selIdx < allFiles.length - 1 ? allFiles[selIdx + 1] : null;
 	const fileEstimate =
-		fileDiff && !fileDiff.untracked ? estimateMultiDiffStats([fileDiff.staged, fileDiff.worktree]) : null;
+		fileDiff && !fileDiff.untracked && !fileDiff.missing
+			? estimateMultiDiffStats([fileDiff.staged, fileDiff.worktree])
+			: null;
 	const fileStatEntry = selected ? statMap.get(selected.path) : undefined;
 	const fileAdd = fileStatEntry?.add ?? fileEstimate?.add ?? 0;
 	const fileDel = fileStatEntry?.del ?? fileEstimate?.del ?? 0;
@@ -1885,6 +1891,7 @@ export function ScmPanel({
 							: selected &&
 								fileDiff &&
 								!fileDiff.untracked &&
+								!fileDiff.missing &&
 								(fileAdd > 0 || fileDel > 0 || fileHunks > 0) && (
 									<span className="scm-file-stat" style={{ flexShrink: 0 }}>
 										{fileAdd > 0 && <span className="add">+{fileAdd}</span>}{" "}
@@ -1998,8 +2005,9 @@ export function ScmPanel({
 								{error && <div className="scm-error">{error}</div>}
 								{!selected && !error && <div className="scm-empty">{t("scmSelectFileHint")}</div>}
 								{selected && !fileDiff && !error && <div className="scm-empty">{t("scmLoading")}</div>}
+								{selected && fileDiff && fileDiff.missing && <div className="scm-empty">{t("scmMissingNote")}</div>}
 								{selected && fileDiff && fileDiff.untracked && <div className="scm-empty">{t("scmUntrackedNote")}</div>}
-								{selected && fileDiff && !fileDiff.untracked && (
+								{selected && fileDiff && !fileDiff.untracked && !fileDiff.missing && (
 									<>
 										{showBlame && (
 											<>

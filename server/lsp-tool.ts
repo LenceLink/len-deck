@@ -157,6 +157,45 @@ const resolveBinaryCache = new Map<string, string | null>();
 
 export function clearResolveBinaryCache(): void {
 	resolveBinaryCache.clear();
+	nativeTsLspCache.clear();
+}
+
+/**
+ * 项目本地 TypeScript 7+ 的原生语言服务器（`tsc --lsp --stdio`）。
+ *
+ * TS 7 改成原生（Go）编译器，`lib/tsserver.js` 不再存在，`typescript-language-server` /
+ * `vtsls` 这类包装器找不到可挂载的 tsserver 会直接启动失败；TS 7 自己通过 `tsc --lsp`
+ * 提供 LSP。**只认项目自己的 `node_modules/typescript`**：PATH 上的全局 tsc 版本可能与项目
+ * 不一致，用错版本会让诊断与 `npm run typecheck` 对不上。
+ */
+const nativeTsLspCache = new Map<string, { bin: string; args: string[] } | null>();
+
+export function resolveNativeTsLsp(cwd: string): { bin: string; args: string[] } | null {
+	const cached = nativeTsLspCache.get(cwd);
+	if (cached !== undefined) return cached;
+	const found = resolveNativeTsLspUncached(cwd);
+	nativeTsLspCache.set(cwd, found);
+	return found;
+}
+
+function resolveNativeTsLspUncached(cwd: string): { bin: string; args: string[] } | null {
+	const pkgPath = join(cwd, "node_modules", "typescript", "package.json");
+	if (!existsSync(pkgPath)) return null;
+	let major = 0;
+	try {
+		const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { version?: unknown };
+		const leading = typeof pkg.version === "string" ? pkg.version.match(/^(\d+)/) : null;
+		major = leading ? Number(leading[1]) : 0;
+	} catch {
+		return null;
+	}
+	if (major < 7) return null;
+	const exts = process.platform === "win32" ? [".cmd", ".exe", ".bat", ""] : [""];
+	for (const ext of exts) {
+		const target = join(cwd, "node_modules", ".bin", `tsc${ext}`);
+		if (existsSync(target)) return { bin: target, args: ["--lsp", "--stdio"] };
+	}
+	return null;
 }
 
 export function resolveBinary(cmd: string, cwd: string): string | null {
@@ -620,7 +659,15 @@ class LspServerPool {
 				}
 			}
 
-			if (!resolvedBin) {
+			// TS 7+ 项目自带原生语言服务器，排在经典包装器之前：语义分析与项目自己的编译器同版本。
+			const attempts: Array<{ bin: string; args: string[] }> = [];
+			if (langInfo.langKey === "ts" || langInfo.langKey === "js") {
+				const native = resolveNativeTsLsp(projectCwd);
+				if (native) attempts.push(native);
+			}
+			if (resolvedBin) attempts.push({ bin: resolvedBin, args: resolvedArgs });
+
+			if (attempts.length === 0) {
 				const installGateHint = autoPkg
 					? `\nOr retry this tool call with { "allowInstall": true } to install \`${autoPkg}\` into ~/.pi-web/lsp-servers (user-space, no sudo) automatically.`
 					: "";
@@ -629,29 +676,35 @@ class LspServerPool {
 				};
 			}
 
-			const newClient = new LspClient(
-				projectCwd,
-				langInfo.langKey,
-				resolvedBin,
-				resolvedArgs,
-				langInfo.config.languageId,
-				() => {
-					if (this.pool.get(poolKey) === newClient) {
-						this.pool.delete(poolKey);
-					}
-				},
-			);
-
+			// 逐个候选起，起不来就试下一个：原生服务器失败时退回经典 tsserver 包装器。
+			let lastError = "unknown error";
 			try {
-				await newClient.start();
-				if (this.shuttingDown) {
-					await newClient.shutdown();
-					return { error: "LSP server pool is shutting down" };
+				for (const attempt of attempts) {
+					const newClient = new LspClient(
+						projectCwd,
+						langInfo.langKey,
+						attempt.bin,
+						attempt.args,
+						langInfo.config.languageId,
+						() => {
+							if (this.pool.get(poolKey) === newClient) {
+								this.pool.delete(poolKey);
+							}
+						},
+					);
+					try {
+						await newClient.start();
+						if (this.shuttingDown) {
+							await newClient.shutdown();
+							return { error: "LSP server pool is shutting down" };
+						}
+						this.pool.set(poolKey, newClient);
+						return { client: newClient };
+					} catch (err) {
+						lastError = (err as Error).message;
+					}
 				}
-				this.pool.set(poolKey, newClient);
-				return { client: newClient };
-			} catch (err) {
-				return { error: `Failed to start ${langInfo.config.languageId} language server: ${(err as Error).message}` };
+				return { error: `Failed to start ${langInfo.config.languageId} language server: ${lastError}` };
 			} finally {
 				this.inFlight.delete(poolKey);
 			}

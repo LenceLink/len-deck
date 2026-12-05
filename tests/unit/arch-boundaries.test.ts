@@ -40,11 +40,11 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 	"web/src/components/GroupIntegration.tsx": 853,
 	"web/src/components/GroupWebhooks.tsx": 870,
 	"web/src/components/InstalledPluginsPanel.tsx": 653,
-	"web/src/components/LeftPanel.tsx": 3719,
+	"web/src/components/LeftPanel.tsx": 3686,
 	"web/src/components/LocalBots.tsx": 697,
 	"web/src/components/McpServersPanel.tsx": 1170,
 	"web/src/components/Message.tsx": 2597,
-	"web/src/components/MessageList.tsx": 2720,
+	"web/src/components/MessageList.tsx": 2557,
 	"web/src/components/ModelConfigModal.tsx": 2209,
 	"web/src/components/PresetShareModal.tsx": 876,
 	"web/src/components/PromptTemplates.tsx": 898,
@@ -66,7 +66,7 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 	"web/src/file-diff.ts": 735,
 	"web/src/optimistic-queue.ts": 632,
 	"web/src/plugin-host.ts": 1166,
-	"web/src/ui-slots.ts": 2223,
+	"web/src/ui-slots.ts": 913,
 	"web/src/use-chat.ts": 938,
 };
 
@@ -74,8 +74,8 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 const LEGACY_SERVER_LINE_BASELINE: Record<string, number> = {
 	"server/agent-service.ts": 17396,
 	"server/universal/universal-session.ts": 7895,
-	"server/dsh/dsh-agent-service.ts": 5936,
-	"server/index.ts": 3363,
+	"server/dsh/dsh-agent-service.ts": 5941,
+	"server/index.ts": 3349,
 	"server/plugins.ts": 5110,
 	"server/device-center/hub.ts": 4313,
 };

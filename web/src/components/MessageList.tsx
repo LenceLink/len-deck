@@ -338,107 +338,6 @@ function hasToolCall(m: UiMessage): boolean {
 	return m.content.some((b) => b.type === "toolCall");
 }
 
-export interface StreamKeyTracker {
-	convKey: string;
-	pending: { index: number; streamKey: string } | null;
-	finalizedMap: Map<string, string>;
-}
-
-export function syncStreamRenderKeys(
-	tracker: StreamKeyTracker,
-	convKey: string,
-	persistedMessages: readonly Pick<UiMessage, "id" | "role">[],
-	streamingMessage: Pick<UiMessage, "id" | "role"> | null | undefined,
-	onTransferred?: (fromStreamKey: string, toMessageId: string) => void,
-): ReadonlyMap<string, string> {
-	if (tracker.convKey !== convKey) {
-		tracker.convKey = convKey;
-		tracker.pending = null;
-		tracker.finalizedMap.clear();
-	}
-	if (tracker.pending && streamingMessage?.id !== tracker.pending.streamKey) {
-		const { index, streamKey } = tracker.pending;
-		for (let i = Math.max(0, index); i < persistedMessages.length; i++) {
-			const candidate = persistedMessages[i];
-			if (candidate.role === "assistant" && !tracker.finalizedMap.has(candidate.id)) {
-				tracker.finalizedMap.set(candidate.id, streamKey);
-				onTransferred?.(streamKey, candidate.id);
-				break;
-			}
-		}
-		tracker.pending = null;
-	}
-	if (streamingMessage && tracker.pending?.streamKey !== streamingMessage.id) {
-		tracker.pending = { index: persistedMessages.length, streamKey: streamingMessage.id };
-	}
-	return tracker.finalizedMap;
-}
-
-function hasMeaningfulText(m: UiMessage): boolean {
-	if (!Array.isArray(m.content)) return false;
-	return m.content.some((b) => {
-		const t = asText(b);
-		return t && t.text.trim().length > 0;
-	});
-}
-
-export function isPureToolMessage(m: UiMessage): boolean {
-	if (m.role && m.role !== "assistant") return false;
-	if (m.customType) return false;
-	if (!Array.isArray(m.content) || m.content.length === 0) return false;
-	if (hasMeaningfulText(m)) return false;
-	return m.content.some((b) => b.type === "toolCall" || b.type === "thinking");
-}
-
-function isAssistantFlowMessage(m: UiMessage): boolean {
-	if (m.customType) return false;
-	return m.role === "assistant" || !m.role;
-}
-
-export type MessageClusterItem =
-	{ type: "single"; message: UiMessage } | { type: "tool_cluster"; id: string; messages: UiMessage[] };
-
-export interface ClusterOptions {
-	mergeTurns?: boolean;
-}
-
-export function clusterMessages(list: readonly UiMessage[], opts?: ClusterOptions): MessageClusterItem[] {
-	const mergeTurns = !!opts?.mergeTurns;
-	const out: MessageClusterItem[] = [];
-	let currentCluster: { type: "tool_cluster"; id: string; messages: UiMessage[] } | null = null;
-
-	for (let i = 0; i < list.length; i++) {
-		const m = list[i];
-		if (m.role === "system" || m.role === "toolResult") continue;
-		const fold = reviewFoldKind(m);
-
-		const isAssistantCandidate = isAssistantFlowMessage(m);
-		const pureTool = isPureToolMessage(m);
-		const isTrailingStreamCandidate =
-			!pureTool && !!currentCluster && isAssistantCandidate && !fold && i === list.length - 1 && !hasMeaningfulText(m);
-
-		const joinsCluster = fold ? false : mergeTurns ? isAssistantCandidate : pureTool || isTrailingStreamCandidate;
-
-		if (joinsCluster) {
-			if (!currentCluster) {
-				currentCluster = { type: "tool_cluster", id: `cluster-${m.id}`, messages: [m] };
-				out.push(currentCluster);
-			} else {
-				currentCluster.messages.push(m);
-			}
-		} else {
-			currentCluster = null;
-			out.push({ type: "single", message: m });
-		}
-	}
-	return out;
-}
-
-export function estimateClusterHeight(messages: readonly UiMessage[], merged = false): number {
-	if (merged) return Math.max(48, Math.ceil(messages.length / 4) * 30);
-	return Math.max(48, messages.length * 52);
-}
-
 interface LazyToolClusterProps {
 	id: string;
 	show: boolean;
@@ -510,121 +409,24 @@ function formatWorkDuration(ms: number): string {
 	return rem ? `${min}m ${rem}s` : `${min}m`;
 }
 
-/** 判断消息是否包含实质性的思考、工具调用、图片或非空文本（排除等待首字时的空占位消息） */
-function hasSubstantiveContent(m: UiMessage): boolean {
-	if (m.role !== "assistant") return true;
-	const blocks = Array.isArray(m.content) ? m.content : [];
-	for (const b of blocks) {
-		const txt = asText(b);
-		if (txt) {
-			if (txt.text.trim().length > 0) return true;
-			continue;
-		}
-		if (b && typeof b === "object") {
-			if (b.type === "thinking") {
-				const th = (b as { thinking?: unknown }).thinking;
-				if (typeof th === "string" && th.trim().length > 0) return true;
-				continue;
-			}
-			return true;
-		}
-	}
-	return false;
-}
-
-function isHookToolCallBlock(b: unknown): boolean {
-	return Boolean(
-		b &&
-		typeof b === "object" &&
-		(b as { type?: unknown }).type === "toolCall" &&
-		(b as { name?: unknown }).name === "hook",
-	);
-}
-
-function isPureHookMessage(m: UiMessage): boolean {
-	if (m.role !== "assistant" || m.errorMessage || m.stopReason === "aborted") return false;
-	const blocks = Array.isArray(m.content) ? m.content : [];
-	let hasHook = false;
-	for (const b of blocks) {
-		const txt = asText(b);
-		if (txt) {
-			if (txt.text.trim().length > 0) return false;
-			continue;
-		}
-		if (isHookToolCallBlock(b)) {
-			hasHook = true;
-			continue;
-		}
-		return false;
-	}
-	return hasHook;
-}
-
-/**
- * 将一轮的连续助手消息拆分为“中间过程 (work)”与“最终回答 (fin)”。
- * 若末条实质消息的最后一个非空非 hook 块是 text，则将其拆分到最终回答，前置思考/工具调用及末尾 hook 留在 work 中。
- */
-export function splitTurnWork(msgs: readonly UiMessage[]): {
-	work: UiMessage[];
-	fin: UiMessage | null;
-	steps: number;
-} {
-	if (!msgs.length) return { work: [], fin: null, steps: 0 };
-	// 末尾独立的纯 hook 消息（如回合收尾补扫出的 PreInvocation/PostInvocation）不得阻塞前置正文拆出
-	let finIdx = msgs.length - 1;
-	while (finIdx > 0 && isPureHookMessage(msgs[finIdx])) {
-		finIdx--;
-	}
-	const last = msgs[finIdx];
-	const trailingHookMsgs = msgs.slice(finIdx + 1).filter(hasSubstantiveContent);
-	const blocks = Array.isArray(last.content) ? last.content : [];
-	let lastNonEmpty = -1;
-	for (let i = blocks.length - 1; i >= 0; i--) {
-		const b = blocks[i];
-		const txt = asText(b);
-		if (txt) {
-			if (txt.text.trim().length > 0) {
-				lastNonEmpty = i;
-				break;
-			}
-			continue;
-		}
-		if (isHookToolCallBlock(b)) continue;
-		lastNonEmpty = i;
-		break;
-	}
-	if (lastNonEmpty >= 0 && blocks[lastNonEmpty].type === "text") {
-		const work = msgs.slice(0, finIdx).filter(hasSubstantiveContent);
-		const trailingHooks = blocks.slice(lastNonEmpty + 1).filter(isHookToolCallBlock);
-		const preBlocks = [...blocks.slice(0, lastNonEmpty), ...trailingHooks];
-		if (preBlocks.length > 0) {
-			const preMsg: UiMessage = {
-				...last,
-				id: `${last.id}:work`,
-				content: preBlocks,
-				errorMessage: undefined,
-				stopReason: undefined,
-			};
-			if (hasSubstantiveContent(preMsg)) work.push(preMsg);
-		}
-		work.push(...trailingHookMsgs);
-		const fin: UiMessage = { ...last, content: [blocks[lastNonEmpty]] };
-		return { work, fin, steps: work.length };
-	}
-	// 若末条消息带有错误信息或中止标记但无结尾文本块，外露为最终气泡以便展示错误与重试按钮
-	if (last.errorMessage || last.stopReason === "aborted") {
-		const work = msgs.slice(0, finIdx).filter(hasSubstantiveContent);
-		if (lastNonEmpty >= 0) {
-			const preMsg: UiMessage = { ...last, id: `${last.id}:work`, errorMessage: undefined, stopReason: undefined };
-			if (hasSubstantiveContent(preMsg)) work.push(preMsg);
-		}
-		work.push(...trailingHookMsgs);
-		const fin: UiMessage = { ...last, content: [] };
-		return { work, fin, steps: work.length };
-	}
-	const work = msgs.filter(hasSubstantiveContent);
-	return { work, fin: null, steps: work.length };
-}
+// 消息聚类 / 流式 key 同步 / 回合拆分纯逻辑已拆到 ./message-cluster，此处仅 re-export 保持既有导入路径
+export {
+	clusterMessages,
+	estimateClusterHeight,
+	isPureToolMessage,
+	splitTurnWork,
+	syncStreamRenderKeys,
+} from "./message-cluster";
+export type { ClusterOptions, MessageClusterItem, StreamKeyTracker } from "./message-cluster";
+import {
+	clusterMessages,
+	estimateClusterHeight,
+	isPureToolMessage,
+	splitTurnWork,
+	syncStreamRenderKeys,
+	type ClusterOptions,
+	type StreamKeyTracker,
+} from "./message-cluster";
 
 interface TurnWorkClusterProps {
 	msgs: readonly UiMessage[];

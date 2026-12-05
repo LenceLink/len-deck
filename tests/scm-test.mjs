@@ -1,7 +1,7 @@
 /**
  * 源代码管理（Git / SCM）端到端回归 —— 对齐 A+C 改版后的真实 UI 语义。
  *
- * A：分组暂存（已暂存 / 更改，行首勾选框 = 暂存开关，组头 +all/−all、同步条、提交栏摘要）
+ * A：分组暂存（已暂存 / 更改，行首勾选框 = 暂存开关，筛选栏 +all / 组头 −all、同步条、提交栏摘要）
  * C：⌘⇧P 操作面板（分组动作 + 搜索 + ↑↓/⏎/Esc）
  *
  * 约定：
@@ -19,8 +19,11 @@ import { fileURLToPath } from "node:url";
 import net from "node:net";
 import { chromium } from "playwright-core";
 import { CHROME_PATH } from "./lib/chrome.mjs";
+import { ensureBuild } from "./lib/ensure-build.mjs";
 
 const here = dirname(dirname(fileURLToPath(import.meta.url)));
+ensureBuild(here, "scm-e2e");
+
 const NODE = realpathSync(process.execPath);
 /**
  * 按 PID 杀进程树：Windows 上 process.kill(-pid) 无效（没有进程组语义），必须 taskkill /T。
@@ -68,11 +71,18 @@ const PORT = await pickPort();
 const workdir = mkdtempSync(join(tmpdir(), "piweb-scm-"));
 const repo = join(workdir, "repo");
 const dataDir = join(workdir, "data");
+const homeDir = join(workdir, "home");
+const agentDir = join(workdir, "agent");
 const remotePath = join(workdir, "remote.git");
 const otherRepo = join(workdir, "other");
+process.env.HOME = homeDir;
+process.env.PI_CODING_AGENT_DIR = agentDir;
+process.env.PI_WEB_HOST = "127.0.0.1";
+process.env.PI_WEB_ALLOW_HOSTS = "127.0.0.1,localhost";
 process.env.PI_WEB_CWD = repo;
 process.env.PI_WEB_DATA_DIR = dataDir;
 process.env.PI_WEB_PORT = String(PORT);
+process.env.PI_WEB_PLUGIN_CATALOG_URL = "off";
 
 const gitEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
 function gitIn(cwd, args) {
@@ -134,6 +144,7 @@ const server = spawn(NODE, [join(here, "dist", "server", "index.js")], {
 });
 server.on("error", (e) => console.error("[srv spawn error]", e));
 server.stderr.on("data", (d) => process.stdout.write(`[srv!] ${d}`));
+server.once("exit", (code, signal) => console.error(`[srv exit] code=${code} signal=${signal}`));
 
 let cleaned = false;
 /**
@@ -176,7 +187,10 @@ async function waitServer() {
 		try {
 			const r = await fetch(`http://127.0.0.1:${PORT}/api/health`);
 			if (r.ok) return;
-		} catch {}
+			if (i === 149) console.error(`[health] unexpected status ${r.status}`);
+		} catch (err) {
+			if (i === 149) console.error("[health] request failed:", err);
+		}
 		await sleep(250);
 	}
 	throw new Error("server did not start");
@@ -298,8 +312,8 @@ const commitTargetText = async () =>
 		.textContent()
 		.catch(() => "")) ?? "";
 const syncButton = (label) => page.locator(`.scm-sync button:has-text("${label}")`).first();
-const stageAllBtn = () => page.locator(".scm-files-header .scm-files-head-actions .scm-act").nth(0);
-const unstageAllBtn = () => page.locator(".scm-files-header .scm-files-head-actions .scm-act").nth(1);
+const stageAllBtn = () => page.locator(".scm-filter .scm-stage-all");
+const unstageAllBtn = () => page.locator(".scm-files-header .scm-unstage-all");
 
 /** 当前渲染出来的终端文本（xterm DOM 渲染器把每行写进 .xterm-rows）。 */
 async function terminalText() {
@@ -384,7 +398,11 @@ async function main() {
 	console.log("server up");
 	const ws = await watchWebSocket();
 
-	const browser = await chromium.launch({ executablePath: CHROME_PATH, headless: true, args: ["--no-sandbox"] });
+	const browser = await chromium.launch({
+		executablePath: CHROME_PATH,
+		headless: true,
+		args: ["--no-sandbox", "--js-flags=--max-old-space-size=512"],
+	});
 	page = await browser.newPage({ viewport: { width: 1400, height: 900 } });
 	page.on("pageerror", (e) => console.log("[pageerror]", e.message));
 	page.on("console", (m) => {
@@ -593,7 +611,7 @@ async function main() {
 	check("[3] 该行回到「更改」组", (await rowOf("changes", "only-staged.txt").count()) === 1);
 
 	/* ---------------------------------------------------------------- */
-	phase("[4] 组头 +all / −all");
+	phase("[4] 筛选栏 +all / 组头 −all");
 	/* ---------------------------------------------------------------- */
 	const stageAllOk = await clickGitAction(
 		() => stageAllBtn().click(),
@@ -690,11 +708,18 @@ async function main() {
 	// 行内动作按钮是 hover 才显形的（.scm-file:hover .scm-file-actions），先 hover 再点。
 	const untrackedRow = rowOf("changes", "temp-new.txt");
 	await untrackedRow.hover();
+	// 当前确认框是应用内 Modal（非原生 dialog），每次动作都明确点击确认。
 	const dialogsBefore = dialogs.length;
+	async function discardFile(row, selector) {
+		await showGit();
+		await row.hover();
+		await row.locator(selector).click();
+		await page.locator(".app-dialog-modal button[type='submit']").click();
+	}
 	check(
 		"[5] 未跟踪文件丢弃 = rm -rf（文件从磁盘消失）",
 		await clickGitAction(
-			() => untrackedRow.locator('.scm-act[title*="未跟踪"]').click(),
+			() => discardFile(untrackedRow, '.scm-act[title*="未跟踪"]'),
 			() => !existsSync(join(repo, "temp-new.txt")),
 			"rm -rf untracked",
 		),
@@ -716,7 +741,7 @@ async function main() {
 	check(
 		"[5] 已跟踪文件丢弃 = git restore（内容回到 HEAD）",
 		await clickGitAction(
-			() => trackedRow.locator('.scm-act[title*="放弃"]').click(),
+			() => discardFile(trackedRow, '.scm-act[title*="放弃"]'),
 			() => readFileSync(join(repo, "discard-me.txt"), "utf8") === "keep\n",
 			"git restore from HEAD",
 		),
@@ -1140,7 +1165,7 @@ async function main() {
 	check("[18] 复位也持久化（存的是 300）", (await readStoredWidth()) === "300", await readStoredWidth());
 
 	/* ---------------------------------------------------------------- */
-	phase("[19] 窄屏 900 / 390 不横向溢出");
+	phase("[19] 窄屏 900 / 390 不横向溢出；手机可全部添加");
 	/* ---------------------------------------------------------------- */
 	for (const width of [900, 390]) {
 		await page.setViewportSize({ width, height: 820 });
@@ -1156,6 +1181,25 @@ async function main() {
 			JSON.stringify(box),
 		);
 		check(`[19] ${width}px 提交输入框可见`, await page.locator(".scm-commit-input").isVisible());
+		if (width === 390) {
+			check("[19] 手机筛选栏右侧显示全部添加", await stageAllBtn().isVisible());
+			await page.locator(".scm-filter input").fill("no-such-file");
+			check("[19] 筛选无匹配时仍按完整列表启用全部添加", await stageAllBtn().isEnabled());
+			await page.locator(".scm-filter-clear").click();
+			const mobileStageAllOk = await clickGitAction(
+				() => stageAllBtn().click(),
+				() => stagedFiles().length > 0 && worktreeFiles().length === 0 && untrackedFiles().length === 0,
+				"mobile git add -A",
+			);
+			check("[19] 手机点击全部添加后所有文件进入索引", mobileStageAllOk, JSON.stringify(stagedFiles()));
+			await showGit();
+			await waitFor(
+				async () => ((await groupCount("changes")) === 0 ? true : null),
+				25000,
+				"mobile changes group empty",
+			);
+			check("[19] 手机全部添加后列表只保留已暂存组", (await groupCount("changes")) === 0);
+		}
 	}
 	await page.setViewportSize({ width: 1400, height: 900 });
 	await sleep(600);

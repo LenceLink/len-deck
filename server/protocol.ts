@@ -3871,6 +3871,8 @@ export type ServerMessage =
 			stagedText?: string;
 			worktreeText?: string;
 			untracked?: boolean;
+			/** 路径在工作区已不存在（已删除文件 / 被移走），两条 diff 均为空 */
+			missing?: boolean;
 			text?: string;
 	  }
 	| {

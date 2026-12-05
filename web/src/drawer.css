@@ -1269,8 +1269,8 @@
 			min-height: 34px;
 		}
 
-		/* 批量操作在窄屏占满头部，先把文字按钮收起来 */
-		.scm-view .scm-files-header .scm-act {
+		/* 窄屏只收起头部的取消暂存，筛选栏右侧保留“全部添加”。 */
+		.scm-view .scm-files-header .scm-unstage-all {
 			display: none;
 		}
 

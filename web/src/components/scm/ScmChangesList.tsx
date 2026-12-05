@@ -35,7 +35,6 @@ export interface ScmChangesListProps {
 
 const LETTER_TONE: Record<string, string> = {
 	A: "green",
-	U: "green",
 	D: "red",
 	R: "accent",
 	M: "amber",
@@ -69,9 +68,10 @@ export function ScmChangesList({
 	}, [files, query]);
 
 	const groups = useMemo(() => splitScmFiles(filtered), [filtered]);
+	const allGroups = useMemo(() => splitScmFiles(files), [files]);
 	const stagedSummary = useMemo(() => sumScmStats(groups.staged, stats), [groups.staged, stats]);
 	const unstagedSummary = useMemo(() => sumScmStats(groups.unstaged, stats), [groups.unstaged, stats]);
-	const hasUnstaged = groups.unstaged.length > 0;
+	const hasUnstaged = allGroups.unstaged.length > 0;
 
 	return (
 		<div className="scm-files">
@@ -81,20 +81,10 @@ export function ScmChangesList({
 					{files.length > 0 && <span className="scm-files-count">{files.length}</span>}
 					<button
 						type="button"
-						className="scm-act"
-						title={t("scmStageAllTip")}
-						aria-label={t("scmStageAllTip")}
-						disabled={notRepo || !hasUnstaged}
-						onClick={onStageAll}
-					>
-						<FiPlus />
-					</button>
-					<button
-						type="button"
-						className="scm-act"
+						className="scm-act scm-unstage-all"
 						title={t("scmUnstageAllTip")}
 						aria-label={t("scmUnstageAllTip")}
-						disabled={notRepo || groups.staged.length === 0}
+						disabled={notRepo || allGroups.staged.length === 0}
 						onClick={onUnstageAll}
 					>
 						<FiMinus />
@@ -118,6 +108,16 @@ export function ScmChangesList({
 							<FiX />
 						</button>
 					)}
+					<button
+						type="button"
+						className="scm-act scm-stage-all"
+						title={t("scmStageAllTip")}
+						aria-label={t("scmStageAllTip")}
+						disabled={notRepo || !hasUnstaged}
+						onClick={onStageAll}
+					>
+						<FiPlus />
+					</button>
 				</div>
 			)}
 
