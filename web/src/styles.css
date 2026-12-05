@@ -12044,8 +12044,10 @@
 		height: 14px;
 	}
 
+	/* 状态图标与名字之间保留 .chead 自身的 gap：早先的 -4px 会把 gap 抵消成 2px，
+	   短工具名（如 read_file）时状态勾会贴住名字，窄屏 gap 收到 2px 后甚至重叠。 */
 	.toolcall-name + .toolcall-status {
-		margin-left: -4px;
+		margin-left: 0;
 	}
 	.toolcall.run .toolcall-status {
 		color: var(--amber);
@@ -25040,11 +25042,15 @@
 		}
 
 		.chead {
-			gap: 4px;
+			gap: 2px;
+			padding: 2px 4px 2px 2px;
+		}
+		.chead-toggle {
+			width: 20px;
 		}
 
 		/* 时长与超时都钉成定宽后，窄屏最坏组合（名称 + 路径 + diff 徽标 + 超时 + 时长）一行放不下；
-		   卡头不折行（红线），只收紧工具卡头自身的间距/内边距与各可缩项地板。 */
+		   卡头不折行（红线），收紧卡头间距/内边距与各可缩项地板，并保持思考与工具卡头左右对齐。 */
 		.toolcall .chead {
 			gap: 2px;
 			padding: 2px 4px 2px 2px;
