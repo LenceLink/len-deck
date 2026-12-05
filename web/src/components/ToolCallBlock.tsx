@@ -854,7 +854,7 @@ const ToolCallCard = memo(function ToolCallCard({
 						{duration && (
 							<span
 								className="toolcall-duration"
-								style={{ marginLeft: -2, fontFamily: "var(--mono)" }}
+								style={{ fontFamily: "var(--mono)" }}
 								title={exitHint ? `${statusLabel} · ${exitHint}` : statusLabel}
 							>
 								{duration}

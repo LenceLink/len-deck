@@ -13709,7 +13709,7 @@
 	}
 
 	.toolcall-cmd {
-		flex: 0 1 auto;
+		flex: 0 4 auto;
 		min-width: 0;
 		max-width: min(60ch, 40vw);
 		overflow: hidden;
@@ -25051,16 +25051,20 @@
 		}
 		.toolcall .chead .chead-title.toolcall-name {
 			min-width: 4ch;
+			max-width: 45%;
+		}
+		.toolcall .chead .toolcall-name + .toolcall-status {
+			margin-left: 0;
 		}
 		.toolcall .chead .toolcall-path {
 			min-width: 4ch;
-			max-width: min(12ch, 22%);
+			max-width: min(26ch, 46%);
 		}
 		.toolcall .chead .chead-toggle {
 			width: 20px;
 		}
 		.toolcall .chead .toolcall-status {
-			width: 14px;
+			width: 18px;
 		}
 		.toolcall .chead .toolcall-diff-badge {
 			gap: 1px;
