@@ -73,6 +73,21 @@ export function ScmChangesList({
 	const unstagedSummary = useMemo(() => sumScmStats(groups.unstaged, stats), [groups.unstaged, stats]);
 	const hasUnstaged = allGroups.unstaged.length > 0;
 
+	// “全部添加”固定在“更改”标题行下方靠右：有筛选栏时贴在筛选栏右端，工作区干净时独占一行；
+	// 干净或全部已暂存时置灰（与“全部提交”一致）
+	const stageAllButton = (
+		<button
+			type="button"
+			className="scm-act scm-stage-all"
+			title={t("scmStageAllTip")}
+			aria-label={t("scmStageAllTip")}
+			disabled={notRepo || pending || !hasUnstaged}
+			onClick={onStageAll}
+		>
+			<FiPlus />
+		</button>
+	);
+
 	return (
 		<div className="scm-files">
 			<div className="scm-files-header">
@@ -91,7 +106,6 @@ export function ScmChangesList({
 					</button>
 				</span>
 			</div>
-
 			{!notRepo && files.length > 0 && (
 				<div className="scm-filter">
 					<FiSearch aria-hidden="true" />
@@ -108,20 +122,11 @@ export function ScmChangesList({
 							<FiX />
 						</button>
 					)}
-					<button
-						type="button"
-						className="scm-act scm-stage-all"
-						title={t("scmStageAllTip")}
-						aria-label={t("scmStageAllTip")}
-						disabled={notRepo || !hasUnstaged}
-						onClick={onStageAll}
-					>
-						<FiPlus />
-					</button>
+					{stageAllButton}
 				</div>
 			)}
-
 			<div className="scm-files-list">
+				{!notRepo && files.length === 0 && <div className="scm-stage-all-row">{stageAllButton}</div>}
 				{notRepo ? (
 					<div className="scm-empty">{t("scmNotGitRepo")}</div>
 				) : pending ? (

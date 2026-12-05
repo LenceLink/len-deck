@@ -137,13 +137,33 @@
 	color: var(--text);
 }
 
-.scm-filter .scm-stage-all {
+/* 没有筛选栏（工作区干净）时“全部添加”独占一行靠右，位置与有筛选栏时一致 */
+.scm-stage-all-row {
+	display: flex;
+	justify-content: flex-end;
+	padding: 5px 10px;
+	border-bottom: 1px solid var(--border-soft);
+	flex: none;
+}
+
+.scm-stage-all {
 	display: grid;
 	place-items: center;
 	width: 24px;
 	height: 24px;
-	margin: -3px -4px -3px 0;
+	margin: -3px 0;
 	flex: none;
+}
+
+.scm-act:disabled {
+	opacity: 0.45;
+	cursor: default;
+}
+
+.scm-act:disabled:hover {
+	background: var(--bg-elev2);
+	color: var(--text-dim);
+	border-color: var(--border);
 }
 
 .scm-group + .scm-group {
