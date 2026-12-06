@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { syncModelDraft } from "../model-config-sync";
 import { appConfirm } from "./AppDialog";
 import {
@@ -9,11 +9,9 @@ import {
 	FiDownload,
 	FiPlus,
 	FiRefreshCw,
-	FiSearch,
 	FiSliders,
 	FiTrash2,
 	FiX,
-	FiZap,
 } from "react-icons/fi";
 import { THINKING_VALUES, THINKING_PRESET_PROFILES, THINKING_FORMAT_OPTIONS, PRESET_BUDGETS } from "../thinking-levels";
 import type {
@@ -23,7 +21,6 @@ import type {
 	UiEnrichResult,
 	UiModelConfigEntry,
 	UiProviderConfig,
-	UiThinkingLevelMap,
 } from "../types";
 import { useT } from "../i18n";
 import { appSend } from "../app-globals";
@@ -35,6 +32,22 @@ import {
 	validateJsonString,
 	type CustomThinkingPreset,
 } from "./model-config-helpers";
+import {
+	API_TYPES,
+	QUICK_PRESETS,
+	CTX_PRESETS,
+	MAX_TOKENS_PRESETS,
+	getPresetTagLabel,
+	emptyModel,
+	emptyDraft,
+	toDraft,
+	parseEnrichHints,
+	mergeAdoptedModels,
+} from "./model-config-presets";
+import type { DraftModel, Draft, QuickProviderPreset } from "./model-config-presets";
+export { mergeAdoptedModels } from "./model-config-presets";
+import { ModelCandidatePickerModal } from "./ModelCandidatePickerModal";
+import { ModelConfigSidebar } from "./ModelConfigSidebar";
 
 interface ModelConfigModalProps {
 	providers: UiProviderConfig[];
@@ -95,509 +108,7 @@ interface ModelConfigModalProps {
 	onClose: () => void;
 }
 
-const API_TYPES = ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"];
-
 let lastFetchModelsReqId = 0;
-
-interface QuickProviderPreset {
-	id: string;
-	name: string;
-	api: string;
-	baseUrl: string;
-	authHeader: boolean;
-	apiKey?: string;
-	tag?: string;
-}
-
-/**
- * `tag` values below are stable enum ids (persisted with saved presets), not UI text:
- * `getPresetTagLabel` maps them to `presetTag*` keys, and brand names (`智谱 GLM`,
- * `硅基流动`) stay verbatim. The hardcoded-string guard therefore records them as
- * reason `data` instead of migrating them.
- */
-const QUICK_PRESETS: QuickProviderPreset[] = [
-	{
-		id: "openai",
-		name: "OpenAI",
-		api: "openai-responses",
-		baseUrl: "https://api.openai.com/v1",
-		authHeader: true,
-		tag: "官方",
-	},
-	{
-		id: "anthropic",
-		name: "Anthropic",
-		api: "anthropic-messages",
-		baseUrl: "https://api.anthropic.com",
-		authHeader: true,
-		tag: "官方",
-	},
-	{
-		id: "google",
-		name: "Google Gemini",
-		api: "google-generative-ai",
-		baseUrl: "https://generativelanguage.googleapis.com/v1beta",
-		authHeader: true,
-		tag: "官方",
-	},
-	{
-		id: "dashscope",
-		name: "Alibaba Cloud Bailian (CN)",
-		api: "openai-completions",
-		baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
-		authHeader: true,
-		tag: "官方",
-	},
-	{
-		id: "dashscope-intl",
-		name: "Alibaba Cloud Bailian (Singapore)",
-		api: "openai-completions",
-		baseUrl: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
-		authHeader: true,
-		tag: "官方",
-	},
-	{
-		id: "minimax-cn",
-		name: "MiniMax (CN)",
-		api: "anthropic-messages",
-		baseUrl: "https://api.minimax.cn/anthropic",
-		authHeader: true,
-		tag: "官方",
-	},
-	{
-		id: "minimax",
-		name: "MiniMax (International)",
-		api: "anthropic-messages",
-		baseUrl: "https://api.minimax.io/anthropic",
-		authHeader: true,
-		tag: "官方",
-	},
-	{
-		id: "mistral",
-		name: "Mistral",
-		api: "openai-completions",
-		baseUrl: "https://api.mistral.ai/v1",
-		authHeader: true,
-		tag: "官方",
-	},
-	{
-		id: "groq",
-		name: "Groq",
-		api: "openai-completions",
-		baseUrl: "https://api.groq.com/openai/v1",
-		authHeader: true,
-		tag: "官方",
-	},
-	{
-		id: "xai",
-		name: "xAI",
-		api: "openai-completions",
-		baseUrl: "https://api.x.ai/v1",
-		authHeader: true,
-		tag: "官方",
-	},
-	{
-		id: "magpie",
-		name: "Magpie",
-		api: "openai-completions",
-		baseUrl: "http://127.0.0.1:3425/v1",
-		authHeader: true,
-		apiKey: "magpie",
-	},
-	{
-		id: "deepseek",
-		name: "DeepSeek",
-		api: "openai-completions",
-		baseUrl: "https://api.deepseek.com/v1",
-		authHeader: true,
-		tag: "官方",
-	},
-	{
-		id: "openrouter",
-		name: "OpenRouter",
-		api: "openai-completions",
-		baseUrl: "https://openrouter.ai/api/v1",
-		authHeader: true,
-		tag: "聚合",
-	},
-	{
-		id: "moonshot",
-		name: "Moonshot (Kimi)",
-		api: "openai-completions",
-		baseUrl: "https://api.moonshot.cn/v1",
-		authHeader: true,
-		tag: "官方",
-	},
-	{
-		id: "zhipu",
-		name: "智谱 GLM",
-		api: "openai-completions",
-		baseUrl: "https://open.bigmodel.cn/api/paas/v4",
-		authHeader: true,
-		tag: "官方",
-	},
-	{
-		id: "siliconflow",
-		name: "硅基流动",
-		api: "openai-completions",
-		baseUrl: "https://api.siliconflow.cn/v1",
-		authHeader: true,
-		tag: "云端",
-	},
-	{
-		id: "ollama",
-		name: "Ollama",
-		api: "openai-completions",
-		baseUrl: "http://127.0.0.1:11434/v1",
-		authHeader: true,
-		tag: "本地",
-	},
-	{
-		id: "vllm",
-		name: "vLLM / LM Studio",
-		api: "openai-completions",
-		baseUrl: "http://127.0.0.1:8000/v1",
-		authHeader: true,
-		tag: "本地",
-	},
-	{
-		id: "antigravity",
-		name: "Antigravity (OpenAI)",
-		api: "openai-completions",
-		baseUrl: "http://127.0.0.1:8045/v1",
-		authHeader: true,
-		tag: "反代",
-	},
-	{
-		id: "antigravity-anthropic",
-		name: "Antigravity (Anthropic)",
-		api: "anthropic-messages",
-		baseUrl: "http://127.0.0.1:8045",
-		authHeader: true,
-		tag: "反代",
-	},
-];
-
-const CTX_PRESETS = [
-	{ label: "8K", value: "8192" },
-	{ label: "16K", value: "16384" },
-	{ label: "32K", value: "32768" },
-	{ label: "64K", value: "65536" },
-	{ label: "128K", value: "131072" },
-	{ label: "200K", value: "200000" },
-	{ label: "1M", value: "1000000" },
-];
-
-const MAX_TOKENS_PRESETS = [
-	{ label: "2K", value: "2048" },
-	{ label: "4K", value: "4096" },
-	{ label: "8K", value: "8192" },
-	{ label: "16K", value: "16384" },
-	{ label: "32K", value: "32768" },
-	{ label: "64K", value: "65536" },
-];
-
-function getPresetTagLabel(tag: string, t: (k: any) => string): string {
-	switch (tag) {
-		case "官方":
-			return t("presetTagOfficial");
-		case "聚合":
-			return t("presetTagAggregator");
-		case "云端":
-			return t("presetTagCloud");
-		case "本地":
-			return t("presetTagLocal");
-		case "反代":
-			return t("presetTagProxy");
-		default:
-			return tag;
-	}
-}
-
-interface DraftModel {
-	id: string;
-	name: string;
-	reasoning: boolean;
-	input: "text" | "text-image";
-	contextWindow: string;
-	maxTokens: string;
-	thinkingLevelMap?: UiThinkingLevelMap;
-	compat?: Record<string, unknown>;
-	customExtraBody?: string;
-	src?: string;
-}
-
-interface Draft {
-	providerId: string;
-	enabled: boolean;
-	name: string;
-	api: string;
-	baseUrl: string;
-	apiKey: string;
-	hasApiKey: boolean;
-	authHeader: boolean;
-	models: DraftModel[];
-}
-
-const emptyModel = (): DraftModel => ({
-	id: "",
-	name: "",
-	reasoning: false,
-	input: "text",
-	contextWindow: "",
-	maxTokens: "",
-});
-
-/** 将新采纳的模型列表合并到现有模型草稿中：已有模型仅补全缺失的参数，新模型追加到末尾 */
-export function mergeAdoptedModels(existing: DraftModel[], selected: UiModelConfigEntry[]): DraftModel[] {
-	const selectedById = new Map<string, UiModelConfigEntry>();
-	for (const s of selected) {
-		const id = s.id.trim();
-		if (id) selectedById.set(id, s);
-	}
-	const mergedExisting = existing.map((m) => {
-		const s = selectedById.get(m.id.trim());
-		if (!s) return m;
-		const hasThinkingMap = Boolean(m.thinkingLevelMap && Object.keys(m.thinkingLevelMap).length > 0);
-		return {
-			...m,
-			name: m.name.trim() ? m.name : (s.name ?? ""),
-			reasoning: m.reasoning || Boolean(s.reasoning),
-			input: m.input === "text-image" || s.input?.includes("image") ? ("text-image" as const) : ("text" as const),
-			contextWindow: m.contextWindow.trim() ? m.contextWindow : s.contextWindow ? String(s.contextWindow) : "",
-			maxTokens: m.maxTokens.trim() ? m.maxTokens : s.maxTokens ? String(s.maxTokens) : "",
-			...(!hasThinkingMap && s.thinkingLevelMap ? { thinkingLevelMap: s.thinkingLevelMap } : {}),
-		};
-	});
-	const have = new Set(existing.map((m) => m.id.trim()));
-	const adopted: DraftModel[] = selected
-		.filter((s) => !have.has(s.id.trim()))
-		.map((s) => ({
-			id: s.id,
-			name: s.name ?? "",
-			reasoning: s.reasoning ?? false,
-			input: s.input?.includes("image") ? "text-image" : "text",
-			contextWindow: s.contextWindow ? String(s.contextWindow) : "",
-			maxTokens: s.maxTokens ? String(s.maxTokens) : "",
-			...(s.thinkingLevelMap ? { thinkingLevelMap: s.thinkingLevelMap } : {}),
-		}));
-	return mergedExisting.length === 0 ? adopted : [...mergedExisting, ...adopted];
-}
-
-const emptyDraft = (): Draft => ({
-	providerId: "",
-	enabled: true,
-	name: "",
-	api: "openai-completions",
-	baseUrl: "",
-	apiKey: "",
-	hasApiKey: false,
-	authHeader: true,
-	models: [emptyModel()],
-});
-
-function toDraft(p: UiProviderConfig): Draft {
-	return {
-		providerId: p.providerId,
-		enabled: p.enabled !== false,
-		name: p.name ?? "",
-		api: p.api ?? "openai-completions",
-		baseUrl: p.baseUrl ?? "",
-		apiKey: "",
-		hasApiKey: p.hasApiKey ?? false,
-		authHeader: p.authHeader ?? false,
-		models: (p.models.length ? p.models : [emptyModel()]).map((m) => ({
-			id: m.id,
-			name: m.name ?? "",
-			reasoning: m.reasoning ?? false,
-			input: m.input?.includes("image") ? "text-image" : "text",
-			contextWindow: m.contextWindow ? String(m.contextWindow) : "",
-			maxTokens: m.maxTokens ? String(m.maxTokens) : "",
-			...(m.thinkingLevelMap ? { thinkingLevelMap: m.thinkingLevelMap } : {}),
-			...(m.compat ? { compat: m.compat } : {}),
-			...(m.customExtraBody ? { customExtraBody: m.customExtraBody } : {}),
-		})),
-	};
-}
-
-function parseEnrichHints(text: string): Record<string, string> {
-	const out: Record<string, string> = {};
-	for (const line of text.split("\n")) {
-		const i = line.indexOf("=");
-		if (i <= 0) continue;
-		const k = line.slice(0, i).trim();
-		const v = line.slice(i + 1).trim();
-		if (k && v) out[k] = v;
-	}
-	return out;
-}
-
-function CandidatePickerModal({
-	candidates,
-	preselectedIds,
-	onAdopt,
-	onClose,
-}: {
-	candidates: UiModelConfigEntry[];
-	preselectedIds?: string[];
-	onAdopt: (selected: UiModelConfigEntry[]) => void;
-	onClose: () => void;
-}) {
-	const t = useT();
-	const [search, setSearch] = useState("");
-	const [selectedIds, setSelectedIds] = useState<Set<string>>(() => {
-		const all = new Set(candidates.map((c) => c.id));
-		const preset = (preselectedIds ?? []).map((id) => id.trim()).filter((id) => all.has(id));
-		if (preset.length > 0) return new Set(preset);
-		const set = new Set<string>();
-		for (const c of candidates) {
-			const lower = c.id.toLowerCase();
-			if (
-				!lower.includes("embed") &&
-				!lower.includes("audio") &&
-				!lower.includes("tts") &&
-				!lower.includes("whisper")
-			) {
-				set.add(c.id);
-			}
-		}
-		if (set.size === 0) {
-			for (const c of candidates) set.add(c.id);
-		}
-		return set;
-	});
-
-	const filtered = useMemo(() => {
-		const q = search.trim().toLowerCase();
-		if (!q) return candidates;
-		return candidates.filter((c) => c.id.toLowerCase().includes(q) || (c.name && c.name.toLowerCase().includes(q)));
-	}, [candidates, search]);
-
-	const toggleSelect = (id: string) => {
-		setSelectedIds((prev) => {
-			const next = new Set(prev);
-			if (next.has(id)) next.delete(id);
-			else next.add(id);
-			return next;
-		});
-	};
-
-	const selectAll = () => {
-		setSelectedIds(new Set(filtered.map((c) => c.id)));
-	};
-
-	const deselectAll = () => {
-		setSelectedIds(new Set());
-	};
-
-	const handleAdopt = () => {
-		const selected = candidates.filter((c) => selectedIds.has(c.id));
-		onAdopt(selected);
-	};
-
-	return (
-		<div className="candidate-picker-backdrop" onClick={onClose}>
-			<div className="candidate-picker-modal" onClick={(e) => e.stopPropagation()}>
-				<div className="candidate-header">
-					<div className="candidate-title-group">
-						<span className="candidate-title">{t("candidatePickerTitle")}</span>
-						<span className="candidate-subtitle">{t("candidatePickerSubtitle", { n: candidates.length })}</span>
-					</div>
-					<button type="button" className="iconbtn" onClick={onClose} aria-label={t("close")}>
-						<FiX />
-					</button>
-				</div>
-
-				<div className="candidate-filter-bar">
-					<FiSearch style={{ color: "var(--text-faint)", flexShrink: 0 }} />
-					<input
-						type="text"
-						className="candidate-search-input"
-						placeholder={t("searchCandidatePlaceholder")}
-						value={search}
-						onChange={(e) => setSearch(e.target.value)}
-						autoFocus
-					/>
-					<div style={{ display: "flex", gap: 6, flexShrink: 0 }}>
-						<button type="button" className="btn sm" onClick={selectAll}>
-							{t("selectAll")}
-						</button>
-						<button type="button" className="btn sm" onClick={deselectAll}>
-							{t("deselectAll")}
-						</button>
-					</div>
-				</div>
-
-				<div className="candidate-list-scroll">
-					{filtered.length === 0 && (
-						<div style={{ padding: "32px 0", textAlign: "center", color: "var(--text-faint)", fontSize: 13 }}>
-							{t("noCandidateMatches")}
-						</div>
-					)}
-					{filtered.map((c) => {
-						const isSelected = selectedIds.has(c.id);
-						return (
-							<div
-								key={c.id}
-								className={`candidate-item-card ${isSelected ? "selected" : ""}`}
-								onClick={() => toggleSelect(c.id)}
-							>
-								<div className="candidate-item-left">
-									<input
-										type="checkbox"
-										className="candidate-checkbox"
-										checked={isSelected}
-										onChange={() => {}}
-										onClick={(e) => e.stopPropagation()}
-									/>
-									<div className="candidate-id-info">
-										<span className="candidate-id-name">{c.id}</span>
-										{c.name && c.name !== c.id && (
-											<span style={{ fontSize: 11.5, color: "var(--text-dim)" }}>{c.name}</span>
-										)}
-									</div>
-								</div>
-								<div className="candidate-item-meta">
-									{c.contextWindow && (
-										<span className="spec-badge ctx" title={t("contextWindowTooltip")}>
-											{c.contextWindow >= 1000000
-												? `${Math.round(c.contextWindow / 1000000)}M`
-												: `${Math.round(c.contextWindow / 1024)}K`}
-										</span>
-									)}
-									{c.reasoning && (
-										<span className="spec-badge reasoning" title={t("reasoningTooltip")}>
-											<FiZap /> {t("reasoning")}
-										</span>
-									)}
-									{c.input?.includes("image") && (
-										<span className="spec-badge vision" title={t("visionTooltip")}>
-											{t("vision")}
-										</span>
-									)}
-								</div>
-							</div>
-						);
-					})}
-				</div>
-
-				<div className="candidate-actions-footer">
-					<span className="candidate-select-summary">
-						{t("selectedCandidatesCount", { count: selectedIds.size, total: candidates.length })}
-					</span>
-					<div style={{ display: "flex", gap: 8 }}>
-						<button type="button" className="btn" onClick={onClose}>
-							{t("cancel")}
-						</button>
-						<button type="button" className="btn primary" disabled={selectedIds.size === 0} onClick={handleAdopt}>
-							{t("adoptSelectedModels", { count: selectedIds.size })}
-						</button>
-					</div>
-				</div>
-			</div>
-		</div>
-	);
-}
 
 export function ModelConfigModal({
 	providers,
@@ -1247,84 +758,28 @@ export function ModelConfigModal({
 				)}
 
 				<div className="model-studio-body">
-					<div className="model-studio-sidebar">
-						<div style={{ padding: "12px 10px 6px" }}>
-							<button
-								type="button"
-								className="btn primary sm"
-								style={{ width: "100%", justifyContent: "center" }}
-								onClick={() => {
-									setActiveNav({ type: "custom", id: "" });
-									setEditing(emptyDraft());
-									setConnFeedback(null);
-									setFetchMsg(null);
-								}}
-							>
-								<FiPlus /> {t("addCustomProvider")}
-							</button>
-						</div>
-
-						<div className="studio-sidebar-section">
-							<span className="studio-sidebar-title">{t("customProvidersCount", { n: providers.length })}</span>
-							{providers.length === 0 && (
-								<div style={{ fontSize: 11.5, color: "var(--text-faint)", padding: "6px 8px" }}>
-									{t("noCustomProviders")}
-								</div>
-							)}
-							{providers.map((p) => {
-								const active = activeNav.type === "custom" && activeNav.id === p.providerId;
-								const isEnabled = p.enabled !== false;
-								return (
-									<div
-										key={p.providerId}
-										className={`studio-nav-item ${active ? "active" : ""} ${!isEnabled ? "is-disabled" : ""}`}
-										onClick={() => {
-											setActiveNav({ type: "custom", id: p.providerId });
-											setEditing(toDraft(p));
-											setConnFeedback(null);
-											setFetchMsg(null);
-										}}
-									>
-										<span className="studio-nav-label">
-											<span className={`studio-nav-dot ${isEnabled ? "configured" : "disabled"}`} />
-											<span>{p.name || p.providerId}</span>
-										</span>
-										<span style={{ fontSize: 10.5, color: "var(--text-faint)", fontFamily: "var(--mono)" }}>
-											{p.models.length}m
-										</span>
-									</div>
-								);
-							})}
-						</div>
-
-						<div className="studio-sidebar-section">
-							<span className="studio-sidebar-title">{t("builtinProvidersCount", { n: providerStatus.length })}</span>
-							{providerStatus.map((p) => {
-								const active = activeNav.type === "builtin" && activeNav.id === p.id;
-								const pkeys = providerKeys[p.id] ?? [];
-								return (
-									<div
-										key={p.id}
-										className={`studio-nav-item ${active ? "active" : ""}`}
-										onClick={() => {
-											setActiveNav({ type: "builtin", id: p.id });
-											setEditing(null);
-										}}
-									>
-										<span className="studio-nav-label">
-											<span className={`studio-nav-dot ${p.configured ? "configured" : ""}`} />
-											<span>{p.name}</span>
-										</span>
-										{pkeys.length > 0 && (
-											<span style={{ fontSize: 10.5, color: "var(--text-faint)", fontFamily: "var(--mono)" }}>
-												{pkeys.length}k
-											</span>
-										)}
-									</div>
-								);
-							})}
-						</div>
-					</div>
+					<ModelConfigSidebar
+						providers={providers}
+						providerStatus={providerStatus}
+						providerKeys={providerKeys}
+						activeNav={activeNav}
+						onAddCustom={() => {
+							setActiveNav({ type: "custom", id: "" });
+							setEditing(emptyDraft());
+							setConnFeedback(null);
+							setFetchMsg(null);
+						}}
+						onSelectCustom={(p) => {
+							setActiveNav({ type: "custom", id: p.providerId });
+							setEditing(toDraft(p));
+							setConnFeedback(null);
+							setFetchMsg(null);
+						}}
+						onSelectBuiltin={(id) => {
+							setActiveNav({ type: "builtin", id });
+							setEditing(null);
+						}}
+					/>
 
 					<div className="model-studio-main">
 						{editing && (
@@ -2184,7 +1639,7 @@ export function ModelConfigModal({
 				</div>
 
 				{candidateList && (
-					<CandidatePickerModal
+					<ModelCandidatePickerModal
 						candidates={candidateList}
 						preselectedIds={editing?.models.map((m) => m.id.trim()).filter(Boolean) ?? []}
 						onAdopt={adoptSelectedModels}

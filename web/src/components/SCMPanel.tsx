@@ -15,7 +15,6 @@ import {
 	FiArrowUp,
 	FiCheck,
 	FiChevronDown,
-	FiChevronLeft,
 	FiCommand,
 	FiCpu,
 	FiGitBranch,
@@ -50,194 +49,20 @@ import type { ScmBlameLine, ScmStashEntry } from "./scm/scm-text-parsers";
 import { ScmChangesList } from "./scm/ScmChangesList";
 import { ScmCommandPalette } from "./scm/ScmCommandPalette";
 import "../scm-panel.css";
-
-/** `scm_status` 的兜底等待上限：服务端不回包时不能让刷新按钮一直转（issue #980）。 */
-const SCM_BUSY_TIMEOUT_MS = 8_000;
-
-/** 收掉 busy 看门狗定时器：不握 hooks，供回调里无 hooks 依赖地调用。 */
-function clearBusyTimer(ref: { current: ReturnType<typeof setTimeout> | null }): void {
-	if (ref.current) clearTimeout(ref.current);
-	ref.current = null;
-}
-
-interface ScmFile {
-	path: string;
-	x: string;
-	y: string;
-}
-
-interface ScmStatus {
-	branch: string;
-	detached: boolean;
-	upstream: string | null;
-	ahead: number;
-	behind: number;
-	upstreamGone: boolean;
-	files: ScmFile[];
-}
-
-interface ScmBranch {
-	name: string;
-	current: boolean;
-	remote?: string | boolean;
-}
-
-interface ScmCommit {
-	hash: string;
-	shortHash: string;
-	author: string;
-	date: string;
-	subject: string;
-	decorations: string;
-	graph: string;
-}
-
-interface StatInfo {
-	add: number;
-	del: number;
-}
-
-function isDiffMetaLine(ln: string): boolean {
-	return (
-		ln.startsWith("diff --git") ||
-		ln.startsWith("index ") ||
-		ln.startsWith("new file") ||
-		ln.startsWith("deleted file") ||
-		ln.startsWith("old mode") ||
-		ln.startsWith("new mode") ||
-		ln.startsWith("similarity index") ||
-		ln.startsWith("rename ") ||
-		ln.startsWith("copy ") ||
-		ln.startsWith("Binary files") ||
-		ln.startsWith("---") ||
-		ln.startsWith("+++")
-	);
-}
-
-function estimateDiffStats(text: string): { add: number; del: number; hunks: number } {
-	let add = 0;
-	let del = 0;
-	let hunks = 0;
-	for (const ln of text.split("\n")) {
-		if (ln.startsWith("@@")) {
-			hunks += 1;
-		} else if (ln.startsWith("+++") || ln.startsWith("---")) {
-			continue;
-		} else if (ln.startsWith("+")) {
-			add += 1;
-		} else if (ln.startsWith("-")) {
-			del += 1;
-		}
-	}
-	return { add, del, hunks };
-}
-
-function estimateMultiDiffStats(texts: string[]): { add: number; del: number; hunks: number } {
-	let add = 0;
-	let del = 0;
-	let hunks = 0;
-	for (const text of texts) {
-		if (!text) continue;
-		const s = estimateDiffStats(text);
-		add += s.add;
-		del += s.del;
-		hunks += s.hunks;
-	}
-	return { add, del, hunks };
-}
-
-function isValidBranchName(name: string): boolean {
-	if (!name || name.length > 200) return false;
-	if (/\s/.test(name)) return false;
-	if (name.includes("..")) return false;
-	if (/[~^:?*\\[\]]/.test(name)) return false;
-	if (name.startsWith("/") || name.endsWith("/")) return false;
-	if (name.includes("//")) return false;
-	if (name.endsWith(".lock") || name.endsWith(".")) return false;
-	if (name.startsWith("-") || name.includes("@{")) return false;
-	return /^[A-Za-z0-9._/-]+$/.test(name);
-}
-
-function parseHunkHeader(ln: string): { oldStart: number; newStart: number } | null {
-	const m = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(ln);
-	if (!m) return null;
-	return { oldStart: Number(m[1]), newStart: Number(m[2]) };
-}
-
-type SideCell = { no: number | null; text: string; kind: "ctx" | "add" | "del" | "empty" };
-type SideRow = { kind: "hdr" | "hunk"; text: string } | { kind: "pair"; left: SideCell; right: SideCell };
-
-function buildSideRows(text: string): SideRow[] {
-	const rows: SideRow[] = [];
-	let oldLine = 0;
-	let newLine = 0;
-	let haveNos = false;
-	let pendingDel: { no: number | null; text: string }[] = [];
-	let pendingAdd: { no: number | null; text: string }[] = [];
-	const flush = () => {
-		const n = Math.max(pendingDel.length, pendingAdd.length);
-		for (let i = 0; i < n; i++) {
-			const d = pendingDel[i];
-			const a = pendingAdd[i];
-			rows.push({
-				kind: "pair",
-				left: d ? { no: d.no, text: d.text, kind: "del" } : { no: null, text: "", kind: "empty" },
-				right: a ? { no: a.no, text: a.text, kind: "add" } : { no: null, text: "", kind: "empty" },
-			});
-		}
-		pendingDel = [];
-		pendingAdd = [];
-	};
-	for (const ln of text.split("\n")) {
-		if (ln.startsWith("@@")) {
-			flush();
-			const p = parseHunkHeader(ln);
-			if (p) {
-				oldLine = p.oldStart;
-				newLine = p.newStart;
-				haveNos = true;
-			}
-			rows.push({ kind: "hunk", text: ln });
-			continue;
-		}
-		if (isDiffMetaLine(ln) || ln.startsWith("\\ ")) {
-			flush();
-			rows.push({ kind: "hdr", text: ln });
-			continue;
-		}
-		if (ln.startsWith("+")) {
-			pendingAdd.push({ no: haveNos ? newLine : null, text: ln.slice(1) });
-			if (haveNos) newLine += 1;
-			continue;
-		}
-		if (ln.startsWith("-")) {
-			pendingDel.push({ no: haveNos ? oldLine : null, text: ln.slice(1) });
-			if (haveNos) oldLine += 1;
-			continue;
-		}
-		flush();
-		const ctx = ln.startsWith(" ") ? ln.slice(1) : ln;
-		rows.push({
-			kind: "pair",
-			left: { no: haveNos ? oldLine : null, text: ctx, kind: "ctx" },
-			right: { no: haveNos ? newLine : null, text: ctx, kind: "ctx" },
-		});
-		if (haveNos) {
-			oldLine += 1;
-			newLine += 1;
-		}
-	}
-	flush();
-	return rows;
-}
-
-interface ScmTerminalBridge {
-	create: (meta: TerminalMeta) => void;
-	close: (id: string) => void;
-	register: (conversationId: string, id: string, writer: { write(data: string): void; dispose(): void }) => () => void;
-	restart: (id: string) => void;
-	select: (id: string) => void;
-}
+import { ScmDiffPanel } from "./scm/ScmDiffPanel";
+import { ScmHistoryView } from "./scm/ScmHistoryView";
+import {
+	clearBusyTimer,
+	estimateMultiDiffStats,
+	isValidBranchName,
+	SCM_BUSY_TIMEOUT_MS,
+	type ScmBranch,
+	type ScmCommit,
+	type ScmFile,
+	type ScmStatus,
+	type ScmTerminalBridge,
+	type StatInfo,
+} from "./scm-diff-utils";
 
 interface ScmPanelProps {
 	chat: ChatState;
@@ -1195,101 +1020,6 @@ export function ScmPanel({
 	const fileAdd = fileStatEntry?.add ?? fileEstimate?.add ?? 0;
 	const fileDel = fileStatEntry?.del ?? fileEstimate?.del ?? 0;
 	const fileHunks = fileEstimate?.hunks ?? 0;
-	const commitStats = commitDetail ? estimateDiffStats(commitDetail) : null;
-	const renderText = (text: string) =>
-		effectiveDiffView === "side" ? renderSideBySide(text, showLineNos) : renderDiff(text);
-
-	const renderDiff = (text: string) => {
-		const lines = text.split("\n");
-		return (
-			<pre className="scm-diff-pre">
-				{lines.map((ln, i) => {
-					let cls = "";
-					if (isDiffMetaLine(ln)) {
-						cls = "hdr";
-					} else if (ln.startsWith("@@")) {
-						cls = "hunk";
-					} else if (ln.startsWith("+")) {
-						cls = "add";
-					} else if (ln.startsWith("-")) {
-						cls = "del";
-					}
-					return (
-						<div key={i} className={`scm-diff-line ${cls}`}>
-							{ln || " "}
-						</div>
-					);
-				})}
-			</pre>
-		);
-	};
-
-	const renderSideCell = (cell: SideCell, showNos: boolean, key: string | number) => {
-		if (cell.kind === "empty") {
-			return <div key={key} style={{ flex: 1, minWidth: 0 }} />;
-		}
-		const bg = cell.kind === "del" ? "var(--red-soft)" : cell.kind === "add" ? "var(--green-soft)" : "transparent";
-		const fg = cell.kind === "del" ? "var(--red)" : cell.kind === "add" ? "var(--green)" : "var(--text-dim)";
-		const sign = cell.kind === "del" ? "-" : cell.kind === "add" ? "+" : " ";
-		return (
-			<div
-				key={key}
-				style={{
-					flex: 1,
-					minWidth: 0,
-					display: "flex",
-					gap: 6,
-					padding: "0 6px",
-					borderRadius: 4,
-					background: bg,
-					color: fg,
-					fontFamily: "var(--mono)",
-					fontSize: "12.5px",
-					lineHeight: 1.55,
-				}}
-			>
-				{showNos && (
-					<span
-						style={{
-							flexShrink: 0,
-							width: 30,
-							textAlign: "right",
-							color: "var(--text-faint)",
-							userSelect: "none",
-						}}
-					>
-						{cell.no ?? ""}
-					</span>
-				)}
-				<span style={{ flex: 1, minWidth: 0, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
-					{`${sign}${cell.text}` || " "}
-				</span>
-			</div>
-		);
-	};
-
-	const renderSideBySide = (text: string, showNos: boolean) => {
-		const rows = buildSideRows(text);
-		return (
-			<div style={{ display: "flex", flexDirection: "column", gap: 2, paddingBottom: 8 }}>
-				{rows.map((row, i) => {
-					if (row.kind !== "pair") {
-						return (
-							<div key={i} className={`scm-diff-line ${row.kind === "hunk" ? "hunk" : "hdr"}`}>
-								{row.text || " "}
-							</div>
-						);
-					}
-					return (
-						<div key={i} style={{ display: "flex", gap: 8, padding: "0 14px" }}>
-							{renderSideCell(row.left, showNos, `l${i}`)}
-							{renderSideCell(row.right, showNos, `r${i}`)}
-						</div>
-					);
-				})}
-			</div>
-		);
-	};
 
 	const SCM_DEFAULT_ORDER = [
 		"host:scm-changes",
@@ -1670,57 +1400,18 @@ export function ScmPanel({
 						</div>
 					</div>
 				) : viewMode === "history" ? (
-					<div className="scm-history">
-						<div className="scm-files-header">
-							<span>{t("scmHistory")}</span>
-							{history.length > 0 && (
-								<span className="scm-files-count">
-									{historyFilter.trim() ? `${filteredHistory.length}/${history.length}` : history.length}
-								</span>
-							)}
-						</div>
-						{history.length > 0 && !notRepo && (
-							<input
-								className="scm-history-filter"
-								value={historyFilter}
-								placeholder={t("scmHistoryFilterPlaceholder")}
-								title={t("scmHistoryFilterTip")}
-								onChange={(e) => setHistoryFilter(e.target.value)}
-							/>
-						)}
-						<div className="scm-history-list">
-							{notRepo ? (
-								<div className="scm-empty">{t("scmNotGitRepo")}</div>
-							) : !status || historyLoading ? (
-								<div className="scm-empty">{chat.status === "open" ? t("scmLoading") : t("scmConnecting")}</div>
-							) : history.length === 0 ? (
-								<div className="scm-empty">{t("scmNoHistory")}</div>
-							) : filteredHistory.length === 0 ? (
-								<div className="scm-empty">{t("scmHistoryFilterEmpty")}</div>
-							) : (
-								filteredHistory.map((commit) => (
-									<button
-										key={commit.hash}
-										type="button"
-										className={`scm-commit ${selectedCommit?.hash === commit.hash ? "active" : ""}`}
-										onClick={() => showCommitDetail(commit)}
-										title={commit.hash}
-									>
-										<span className="scm-commit-graph" aria-hidden="true">
-											{commit.graph || "* "}
-										</span>
-										<span className="scm-commit-info">
-											<span className="scm-commit-subject">{commit.subject}</span>
-											<span className="scm-commit-meta">
-												{commit.shortHash} · {commit.author} · {commit.date}
-											</span>
-											{commit.decorations && <span className="scm-commit-refs">{commit.decorations}</span>}
-										</span>
-									</button>
-								))
-							)}
-						</div>
-					</div>
+					<ScmHistoryView
+						history={history}
+						historyFilter={historyFilter}
+						onHistoryFilterChange={setHistoryFilter}
+						filteredHistory={filteredHistory}
+						notRepo={notRepo}
+						status={status}
+						historyLoading={historyLoading}
+						connected={chat.status === "open"}
+						selectedCommit={selectedCommit}
+						onShowCommitDetail={showCommitDetail}
+					/>
 				) : (
 					<ScmChangesList
 						files={status?.files ?? []}
@@ -1747,246 +1438,36 @@ export function ScmPanel({
 					onDoubleClick={resetSidebarWidth}
 				/>
 
-				<div className="scm-diff">
-					<div className="scm-diff-header">
-						<button
-							type="button"
-							className="scm-back"
-							title={t("scmBackToList")}
-							onClick={() => {
-								setSelected(null);
-								setSelectedCommit(null);
-							}}
-						>
-							<FiChevronLeft />
-						</button>
-						<span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" }}>
-							{viewMode === "history"
-								? selectedCommit
-									? `${selectedCommit.shortHash} ${selectedCommit.subject}`
-									: t("scmCommitDetail")
-								: selected
-									? selected.path
-									: t("scmDiff")}
-						</span>
-						{(viewMode === "history" ? commitLoading : diffLoading) && (
-							<span className="scm-diff-loading">{t("scmLoading")}</span>
-						)}
-						{viewMode === "history"
-							? selectedCommit &&
-								!commitLoading &&
-								commitStats &&
-								(commitStats.add > 0 || commitStats.del > 0) && (
-									<span className="scm-file-stat" style={{ flexShrink: 0 }}>
-										{commitStats.add > 0 && <span className="add">+{commitStats.add}</span>}{" "}
-										{commitStats.del > 0 && <span className="del">-{commitStats.del}</span>}{" "}
-										{commitStats.hunks > 0 && <span>{t("scmDiffHunks", { n: commitStats.hunks })}</span>}
-									</span>
-								)
-							: selected &&
-								fileDiff &&
-								!fileDiff.untracked &&
-								!fileDiff.missing &&
-								(fileAdd > 0 || fileDel > 0 || fileHunks > 0) && (
-									<span className="scm-file-stat" style={{ flexShrink: 0 }}>
-										{fileAdd > 0 && <span className="add">+{fileAdd}</span>}{" "}
-										{fileDel > 0 && <span className="del">-{fileDel}</span>}{" "}
-										{fileHunks > 0 && <span>{t("scmDiffHunks", { n: fileHunks })}</span>}
-									</span>
-								)}
-						{viewMode !== "history" && selected && (
-							<span style={{ display: "inline-flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
-								<button
-									type="button"
-									className="scm-act"
-									style={{ width: "auto", padding: "0 6px", fontSize: 11 }}
-									title={t("scmDiffPrevTip")}
-									aria-label={t("scmDiffPrev")}
-									disabled={!prevFile}
-									onClick={() => prevFile && showFileDiff(prevFile)}
-								>
-									↑
-								</button>
-								<button
-									type="button"
-									className="scm-act"
-									style={{ width: "auto", padding: "0 6px", fontSize: 11 }}
-									title={t("scmDiffNextTip")}
-									aria-label={t("scmDiffNext")}
-									disabled={!nextFile}
-									onClick={() => nextFile && showFileDiff(nextFile)}
-								>
-									↓
-								</button>
-							</span>
-						)}
-						<span style={{ display: "inline-flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
-							<button
-								type="button"
-								className="scm-act"
-								style={{
-									width: "auto",
-									padding: "0 6px",
-									fontSize: 11,
-									...(effectiveDiffView === "inline"
-										? { background: "var(--accent-soft)", borderColor: "var(--accent)" }
-										: {}),
-								}}
-								title={t("scmDiffInlineTip")}
-								onClick={() => setDiffView("inline")}
-							>
-								{t("scmDiffInline")}
-							</button>
-							<button
-								type="button"
-								className="scm-act"
-								style={{
-									width: "auto",
-									padding: "0 6px",
-									fontSize: 11,
-									...(effectiveDiffView === "side"
-										? { background: "var(--accent-soft)", borderColor: "var(--accent)" }
-										: {}),
-								}}
-								title={t("scmDiffSideBySideTip")}
-								disabled={isNarrow}
-								onClick={() => setDiffView("side")}
-							>
-								{t("scmDiffSideBySide")}
-							</button>
-							{effectiveDiffView === "side" && (
-								<label
-									style={{
-										display: "inline-flex",
-										alignItems: "center",
-										gap: 4,
-										fontSize: 11,
-										fontWeight: 400,
-										cursor: "pointer",
-									}}
-								>
-									<input type="checkbox" checked={showLineNos} onChange={(e) => setShowLineNos(e.target.checked)} />
-									{t("scmDiffLineNumbers")}
-								</label>
-							)}
-							{viewMode !== "history" && selected && (
-								<button
-									type="button"
-									className="scm-act"
-									style={{
-										width: "auto",
-										padding: "0 6px",
-										fontSize: 11,
-										...(showBlame ? { background: "var(--accent-soft)", borderColor: "var(--accent)" } : {}),
-									}}
-									title={t("scmBlameTip")}
-									onClick={handleBlameToggle}
-								>
-									{showBlame ? t("scmBlameHide") : t("scmBlame")}
-								</button>
-							)}
-						</span>
-					</div>
-					<div className="scm-diff-body">
-						{viewMode === "history" ? (
-							<>
-								{error && <div className="scm-error">{error}</div>}
-								{!selectedCommit && !error && <div className="scm-empty">{t("scmSelectCommitHint")}</div>}
-								{selectedCommit && commitLoading && !error && <div className="scm-empty">{t("scmLoading")}</div>}
-								{selectedCommit && !commitLoading && !error && commitDetail ? renderText(commitDetail) : null}
-							</>
-						) : (
-							<>
-								{error && <div className="scm-error">{error}</div>}
-								{!selected && !error && <div className="scm-empty">{t("scmSelectFileHint")}</div>}
-								{selected && !fileDiff && !error && <div className="scm-empty">{t("scmLoading")}</div>}
-								{selected && fileDiff && fileDiff.missing && <div className="scm-empty">{t("scmMissingNote")}</div>}
-								{selected && fileDiff && fileDiff.untracked && <div className="scm-empty">{t("scmUntrackedNote")}</div>}
-								{selected && fileDiff && !fileDiff.untracked && !fileDiff.missing && (
-									<>
-										{showBlame && (
-											<>
-												<div className="scm-diff-section">
-													{t("scmBlame")}
-													{blameLoading && (
-														<span style={{ marginLeft: 8, fontWeight: 400 }}>· {t("scmBlameLoading")}</span>
-													)}
-												</div>
-												{blameLoading && !blameLines && <div className="scm-empty">{t("scmBlameLoading")}</div>}
-												{!blameLoading && blameError && <div className="scm-error">{blameError}</div>}
-												{!blameLoading && !blameError && (!blameLines || blameLines.length === 0) && (
-													<div className="scm-empty">{t("scmBlameEmpty")}</div>
-												)}
-												{!blameError && blameLines && blameLines.length > 0 && (
-													<pre className="scm-diff-pre" style={{ maxHeight: 260, overflowY: "auto" }}>
-														{blameLines.map((bl) => (
-															<div
-																key={bl.lineNo}
-																className="scm-diff-line"
-																style={{ display: "flex", gap: 8 }}
-																title={`${bl.hash} · ${bl.author} · ${bl.date}`}
-															>
-																<span
-																	style={{
-																		flexShrink: 0,
-																		width: 36,
-																		textAlign: "right",
-																		color: "var(--text-faint)",
-																		userSelect: "none",
-																	}}
-																>
-																	{bl.lineNo}
-																</span>
-																<span
-																	style={{
-																		flexShrink: 0,
-																		width: 62,
-																		fontFamily: "var(--mono)",
-																		color: "var(--accent)",
-																	}}
-																>
-																	{bl.shortHash}
-																</span>
-																<span
-																	style={{
-																		flexShrink: 0,
-																		maxWidth: 120,
-																		overflow: "hidden",
-																		textOverflow: "ellipsis",
-																		whiteSpace: "nowrap",
-																	}}
-																>
-																	{bl.author}
-																</span>
-																<span style={{ flexShrink: 0, color: "var(--text-faint)" }}>{bl.date}</span>
-																<span style={{ flex: 1, minWidth: 0, whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
-																	{bl.content || " "}
-																</span>
-															</div>
-														))}
-													</pre>
-												)}
-											</>
-										)}
-										{fileDiff.staged && (
-											<>
-												<div className="scm-diff-section">{t("scmStaged")}</div>
-												{renderText(fileDiff.staged)}
-											</>
-										)}
-										{fileDiff.worktree && (
-											<>
-												<div className="scm-diff-section">{t("scmUnstaged")}</div>
-												{renderText(fileDiff.worktree)}
-											</>
-										)}
-										{!fileDiff.staged && !fileDiff.worktree && <div className="scm-empty">{t("scmNoDiff")}</div>}
-									</>
-								)}
-							</>
-						)}
-					</div>
-				</div>
+				<ScmDiffPanel
+					viewMode={viewMode}
+					selected={selected}
+					selectedCommit={selectedCommit}
+					commitDetail={commitDetail}
+					commitLoading={commitLoading}
+					diffLoading={diffLoading}
+					fileDiff={fileDiff}
+					fileAdd={fileAdd}
+					fileDel={fileDel}
+					fileHunks={fileHunks}
+					prevFile={prevFile}
+					nextFile={nextFile}
+					onShowFileDiff={showFileDiff}
+					effectiveDiffView={effectiveDiffView}
+					onChangeDiffView={setDiffView}
+					isNarrow={isNarrow}
+					showLineNos={showLineNos}
+					onChangeShowLineNos={setShowLineNos}
+					showBlame={showBlame}
+					onToggleBlame={handleBlameToggle}
+					error={error}
+					blameLoading={blameLoading}
+					blameLines={blameLines}
+					blameError={blameError}
+					onBack={() => {
+						setSelected(null);
+						setSelectedCommit(null);
+					}}
+				/>
 			</div>
 
 			<div className="gd-commit-bar">

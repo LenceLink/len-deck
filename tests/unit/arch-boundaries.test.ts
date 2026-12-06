@@ -45,12 +45,12 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 	"web/src/components/McpServersPanel.tsx": 1170,
 	"web/src/components/Message.tsx": 1566,
 	"web/src/components/MessageList.tsx": 1417,
-	"web/src/components/ModelConfigModal.tsx": 2199,
+	"web/src/components/ModelConfigModal.tsx": 1653,
 	"web/src/components/PresetShareModal.tsx": 876,
 	"web/src/components/PromptTemplates.tsx": 898,
 	"web/src/components/QuickAskPopover.tsx": 784,
 	"web/src/components/RightPanel.tsx": 1738,
-	"web/src/components/SCMPanel.tsx": 2062,
+	"web/src/components/SCMPanel.tsx": 1542,
 	"web/src/components/SchedulerPanel.tsx": 801,
 	"web/src/components/SettingsModal.tsx": 1648,
 	"web/src/components/SubagentInspectorView.tsx": 721,
@@ -401,12 +401,13 @@ describe("architecture boundaries", () => {
 		]);
 	});
 
-	it("前端子目录（chat / hooks / settings / left-panel）禁止反向引用顶层入口且行数 <= 600", () => {
+	it("前端子目录（chat / hooks / settings / left-panel / scm）禁止反向引用顶层入口且行数 <= 600", () => {
 		const guardedDirs = [
 			join(webSrcDir, "chat"),
 			join(webSrcDir, "hooks"),
 			join(webSrcDir, "components", "settings"),
 			join(webSrcDir, "components", "left-panel"),
+			join(webSrcDir, "components", "scm"),
 		];
 		const files = guardedDirs.flatMap((d) => walkSourceFiles(d, [".ts", ".tsx"]));
 		expect(files.length).toBeGreaterThan(0);
