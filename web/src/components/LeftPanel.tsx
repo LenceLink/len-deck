@@ -78,6 +78,10 @@ import { buildConversationRows, groupConversations, type ConvRowItem } from "../
 import { conversationOrder, conversationOrderScope, useConversationOrderVersion } from "../conversation-order";
 import { ProjectPicker } from "./ProjectPicker.js";
 import { createHostSlotEntry, type UiSlotEntry } from "../ui-slots";
+import { LeftPanelInlineFileTree } from "./left-panel/LeftPanelInlineFileTree";
+import { LeftPanelGroupedHistorySessions, LeftPanelHistoryRow } from "./left-panel/LeftPanelHistorySessions";
+import { LeftPanelElsewhereRow } from "./left-panel/LeftPanelElsewhereRow";
+import type { HistoryRunningInfo, RowConv } from "./left-panel/left-panel-types";
 import { contextMenuItems, openContextMenu } from "../context-menu-state";
 import { HalfRingSpinner } from "./HalfRingSpinner";
 import { nativeCliRowState } from "../native-cli";
@@ -85,7 +89,6 @@ import { composeToComposer, focusComposer } from "../composer-bridge";
 import { SessionIdentityIndex, sessionLookupKeys } from "../session-identity";
 import {
 	clearCachedProject,
-	clearCachedSession,
 	clearLastCwdIfMatches,
 	isSessionMatchingProject,
 	normalizeSessionPathKey,
@@ -192,7 +195,6 @@ import {
 	LS_CONV_TAB,
 	type ConvTabMode,
 	loadConvTab,
-	groupSessionsByTime,
 	subagentVerdictBadge,
 	ConversationRowIndicator,
 } from "./left-panel/left-panel-utils";
@@ -853,78 +855,7 @@ export const LeftPanel = memo(function LeftPanel({
 		clearConfirmDel,
 	});
 
-	const renderInlineEntries = (
-		rows: UiSlotEntry[] | undefined,
-		wrapClass: string,
-		target?: { id: string; kind?: string; label?: string },
-	) => {
-		if (!rows || rows.length === 0) return null;
-		return (
-			<span className={wrapClass}>
-				{rows.map((entry, i) => {
-					const key = `${entry.id}#${i}`;
-					const label = entry.label || entry.id;
-					const tip = entry.hint || label;
-					if (entry.kind === "divider") return <span key={key} className="lp-slot-divider" aria-hidden="true" />;
-					if (entry.kind === "badge")
-						return (
-							<span key={key} className="lp-slot-badge" title={tip}>
-								{entry.badge ?? label}
-							</span>
-						);
-					if (entry.kind === "select" && entry.options?.length)
-						return (
-							<select
-								key={key}
-								className="lp-slot-select"
-								title={tip}
-								aria-label={label}
-								value={
-									entry.options.some((o) => o.value === entry.value) ? (entry.value as string) : entry.options[0]!.value
-								}
-								onClick={(e) => e.stopPropagation()}
-								onChange={(e) => {
-									e.stopPropagation();
-									onUiAction?.(entry, e.target.value);
-								}}
-							>
-								{entry.options.map((o) => (
-									<option key={o.value} value={o.value}>
-										{o.label}
-									</option>
-								))}
-							</select>
-						);
-					return (
-						<button
-							key={key}
-							type="button"
-							className="lp-slot-btn"
-							title={tip}
-							aria-label={label}
-							onClick={(e) => {
-								e.stopPropagation();
-								if (target) onUiAction?.(entry, undefined, target);
-								else onUiAction?.(entry);
-							}}
-						>
-							{entry.icon ? <span aria-hidden>{entry.icon}</span> : <span>{label}</span>}
-						</button>
-					);
-				})}
-			</span>
-		);
-	};
-
-	type RowConv = ConversationSummary & {
-		elsewhere?: boolean;
-		owner?: string;
-		convId?: string;
-		hasQuestion?: boolean;
-		pseudo?: boolean;
-		independent?: boolean;
-		ownerOffline?: boolean;
-	};
+	// RowConv / HistoryRunningInfo 已提到 ./left-panel/left-panel-types（供抽离出的行组件复用）
 	const panelRef = useRef<HTMLElement>(null);
 	const [weights, setWeights] = useState<LpWeights>(() => loadLpWeights());
 	useEffect(() => {
@@ -1000,13 +931,7 @@ export const LeftPanel = memo(function LeftPanel({
 		return [...conversations, ...keptElsewhere];
 	}, [conversations, elsewhere]);
 
-	interface HistoryRunningInfo {
-		conv: RowConv;
-		isStreaming: boolean;
-		hasQuestion: boolean;
-		hasError: boolean;
-		error?: string;
-	}
+	// HistoryRunningInfo 定义见 ./left-panel/left-panel-types
 
 	const runningInfoBySession = useMemo(() => {
 		const byId = new Map<string, RowConv>();
@@ -1704,261 +1629,69 @@ export const LeftPanel = memo(function LeftPanel({
 		[panelSend],
 	);
 
-	const renderHistorySessionRow = (s: SessionSummary, projectPath?: string) => {
-		const normCur = normalizeSessionPathKey(currentFile);
-		const normPath = normalizeSessionPathKey(s.path);
-		const runInfo = getHistoryRunningInfo(s);
-		const sameEngine = !s.engine || !engine || s.engine === engine;
-		const active = Boolean(
-			sameEngine &&
-			((!sharedConversationOwner && activeConversationId && runInfo?.conv?.id === activeConversationId) ||
-				(normCur &&
-					normCur === normPath &&
-					(!runInfo?.conv?.id || !activeConversationId || runInfo.conv.id === activeConversationId))),
-		);
-		const switching = transition?.kind === "session" && normalizeSessionPathKey(transition.target) === normPath;
-		const isStreaming = Boolean(runInfo?.isStreaming);
-		const hasQuestion = Boolean(runInfo?.hasQuestion);
-		const hasError = Boolean(runInfo?.hasError || runInfo?.error);
-		const isCli = Boolean(s.nativeCli || runInfo?.conv?.nativeCli);
-		const cliPhase = runInfo?.conv?.nativeCli?.status?.phase;
-		const cliState = isCli ? nativeCliRowState(runInfo?.conv?.nativeCli, runInfo?.conv?.error) : undefined;
-		const isCliRunning = cliState === "busy";
-		const isCliWaiting = cliState === "waiting";
-		const isCliExited = cliState === "ended";
-		const isActuallyRunning = Boolean(
-			isStreaming || hasQuestion || runInfo?.conv?.completionPending || runInfo?.conv?.isStreaming || isCliRunning,
-		);
-		const isUnread =
-			!active &&
-			!isActuallyRunning &&
-			checkUnread({
-				id: runInfo?.conv?.id,
-				sessionId: s.sessionId,
-				sessionFile: s.path,
-				path: s.path,
-			});
+	const renderHistorySessionRow = (s: SessionSummary, _projectPath?: string) => (
+		<LeftPanelHistoryRow
+			session={s}
+			currentFile={currentFile}
+			engine={engine}
+			activeConversationId={activeConversationId}
+			sharedConversationOwner={sharedConversationOwner}
+			transition={transition}
+			getHistoryRunningInfo={getHistoryRunningInfo}
+			checkUnread={checkUnread}
+			renameOverrides={renameOverrides}
+			displayName={displayName}
+			renaming={renaming}
+			renameDraft={renameDraft}
+			setRenameDraft={setRenameDraft}
+			selectRenameInput={selectRenameInput}
+			commitRename={commitRename}
+			cancelRename={cancelRename}
+			setRenaming={setRenaming}
+			confirmDel={confirmDel}
+			setConfirmDel={setConfirmDel}
+			delButton={delButton}
+			panelSend={panelSend}
+			openSessionMenu={openSessionMenu}
+			openSessionMenuAt={openSessionMenuAt}
+			historyRowEntries={historyRowEntries}
+			onUiAction={onUiAction}
+			currentCwd={currentCwd}
+			t={t}
+		/>
+	);
 
-		const rawTitle = renameOverrides[s.path] ?? displayName(s);
-		const { cleanTitle, categoryTag } = categorizeTitle(
-			rawTitle,
-			{
-				fork: Boolean(s.parentSessionPath || runInfo?.conv?.forkFrom || runInfo?.conv?.forked),
-				scheduler: Boolean(runInfo?.conv?.elsewhere && runInfo.conv.owner?.startsWith("scheduler:")),
-				tui: s.source === "tui",
-			},
-			t,
-		);
-
-		const sessionKey = normPath || normalizeSessionPathKey(s.sessionId) || s.path;
-
-		return (
-			<div
-				className="lp-row"
-				key={`${s.engine ?? engine ?? "pi"}:${s.path}`}
-				data-session-key={sessionKey}
-				onMouseLeave={() => setConfirmDel((k) => (k === `sess:${s.path}` ? null : k))}
-				onContextMenu={(e) => openSessionMenu(e, { id: s.path, kind: "history", label: rawTitle, pinned: s.pinned })}
-			>
-				<RowMain
-					editing={renaming === s.path}
-					className={`session-item lp-tree-session-item ${active ? "active" : ""} ${switching ? "switching" : ""}${isActuallyRunning ? " is-running" : ""}${isUnread ? " is-unread" : ""}`}
-					title={s.path}
-					disabled={switching}
-					aria-current={active ? "true" : undefined}
-					data-lp-nav=""
-					onClick={() => {
-						if (renaming || switching) return;
-						clearConversationUnread(s.path);
-						if (s.sessionId) clearConversationUnread(s.sessionId);
-						if (runInfo?.conv?.id) clearConversationUnread(runInfo.conv.id);
-						panelSend({
-							type: "mark_session_read",
-							keys: [s.path, ...(s.sessionId ? [s.sessionId] : []), ...(runInfo?.conv?.id ? [runInfo.conv.id] : [])],
-						});
-						if (runInfo?.conv?.id && !runInfo.conv.elsewhere) {
-							if (!active) {
-								panelSend({
-									type: "switch_conversation",
-									id: runInfo.conv.id,
-									...(runInfo.conv.engine ? { engine: runInfo.conv.engine } : s.engine ? { engine: s.engine } : {}),
-								});
-							}
-							return;
-						}
-						if (!active) {
-							panelSend({
-								type: "switch_session",
-								path: s.path,
-								...(s.engine ? { engine: s.engine } : {}),
-							});
-						}
-					}}
-				>
-					{active && <span className="conv-current-badge">{t("current")}</span>}
-					{isCli ? (
-						<FiTerminal
-							size={13}
-							className={`native-cli-conversation-icon${isCliRunning ? " is-running" : isCliWaiting ? " is-waiting" : isCliExited ? " is-exited" : ""}`}
-							title={
-								cliPhase
-									? `${t("nativeCli")} (${t(`nativeCliSession.${cliPhase === "waiting_input" ? "waitingInput" : cliPhase === "waiting_approval" ? "waitingApproval" : cliPhase}`) || cliPhase})`
-									: t("nativeCli")
-							}
-							aria-label={t("nativeCli")}
-						/>
-					) : (
-						<EngineGlyph engine={s.engine ?? engine} />
-					)}
-					{renaming === s.path ? (
-						<input
-							autoFocus
-							className="session-rename-input"
-							value={renameDraft}
-							placeholder={t("renameSessionPlaceholder")}
-							onFocus={selectRenameInput}
-							onClick={(e) => e.stopPropagation()}
-							onChange={(e) => setRenameDraft(e.target.value)}
-							onKeyDown={(e) => {
-								e.stopPropagation();
-								if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-									commitRename(s.path, { type: "rename_session", path: s.path }, s.path, rawTitle);
-								} else if (e.key === "Escape") {
-									cancelRename();
-								}
-							}}
-							onBlur={() => commitRename(s.path, { type: "rename_session", path: s.path }, s.path, rawTitle)}
-						/>
-					) : (
-						<span className="conv-title-text" title={rawTitle}>
-							{cleanTitle}
-						</span>
-					)}
-
-					{}
-					<span className="conv-meta-zone">
-						{s.pinned && (
-							<span className="pin-badge" title={t("pinnedConversation")}>
-								📌
-							</span>
-						)}
-						{runInfo?.conv?.isEphemeral && (
-							<span className="ephemeral-badge" title={t("newChatEphemeralTip")}>
-								{t("newChatEphemeral")}
-							</span>
-						)}
-						{categoryTag && <span className={`category-badge-pill ${categoryTag.key}`}>{categoryTag.label}</span>}
-
-						<ConversationRowIndicator time={formatModified(s.modified)}>
-							{switching ? (
-								<HalfRingSpinner className="status-spinner-right" />
-							) : hasQuestion || isCliWaiting ? (
-								<span
-									className="status-question-right"
-									title={
-										cliPhase === "waiting_approval"
-											? t("nativeCliSession.waitingApproval")
-											: t("nativeCliSession.waitingInput") || t("waitingQuestionBadge")
-									}
-								>
-									?
-								</span>
-							) : isStreaming || isCliRunning ? (
-								<div className="status-spinner-right" title={t("streaming")} />
-							) : hasError || cliPhase === "error" ? (
-								<span
-									className="status-error-right"
-									title={runInfo?.error || runInfo?.conv?.nativeCli?.status?.error || t("nativeCliSession.error")}
-								>
-									!
-								</span>
-							) : isActuallyRunning ? (
-								<span className="status-pulse-right" title={t("tabRunning")} />
-							) : isUnread ? (
-								<span className="status-unread-right" title={t("completedUnreadTooltip")}>
-									<FiCheck size={13} strokeWidth={3} aria-hidden="true" />
-								</span>
-							) : null}
-						</ConversationRowIndicator>
-					</span>
-				</RowMain>
-				{confirmDel !== `sess:${s.path}` && (
-					<button
-						type="button"
-						className="lp-del lp-rename"
-						title={t("renameSession")}
-						onClick={(e) => {
-							e.stopPropagation();
-							setConfirmDel(null);
-							setRenameDraft(s.name ?? "");
-							setRenaming(s.path);
-						}}
-					>
-						<FiEdit2 />
-					</button>
-				)}
-				{!isStreaming &&
-					delButton(`sess:${s.path}`, t("deleteSession"), t("deleteSessionConfirm"), () => {
-						clearCachedSession(s.path, currentCwd);
-						panelSend({ type: "delete_session", path: s.path, ...(s.engine ? { engine: s.engine } : {}) });
-					})}
-				{renderInlineEntries(historyRowEntries, "lp-slot-sessions")}
-				<button
-					type="button"
-					className="lp-row-more-btn"
-					title={t("more")}
-					aria-label={t("more")}
-					onClick={(e) => {
-						e.stopPropagation();
-						const r = e.currentTarget.getBoundingClientRect();
-						openSessionMenuAt(r.left, r.bottom + 4, {
-							id: s.path,
-							kind: "history",
-							label: rawTitle,
-							pinned: s.pinned,
-						});
-					}}
-				>
-					…
-				</button>
-			</div>
-		);
-	};
-
-	const renderGroupedHistorySessions = (sessionList: SessionSummary[]) => {
-		const groups = groupSessionsByTime(sessionList, {
-			today: t("timeGroupToday"),
-			yesterday: t("timeGroupYesterday"),
-			pastWeek: t("timeGroupPastWeek"),
-			earlier: t("timeGroupEarlier"),
-		});
-
-		if (groups.length === 0) {
-			return <div className="panel-empty">{t("noHistory")}</div>;
-		}
-
-		return groups.map((g) => (
-			<div key={g.key} className="panel-conv-group">
-				<div
-					style={{
-						padding: "7px 12px 3px",
-						fontSize: "10.5px",
-						fontWeight: 600,
-						color: "var(--text-faint)",
-						letterSpacing: "0.3px",
-						display: "flex",
-						justifyContent: "space-between",
-						alignItems: "center",
-						userSelect: "none",
-					}}
-				>
-					<span>{g.label}</span>
-					<span style={{ fontSize: "10px", opacity: 0.65 }}>{g.items.length}</span>
-				</div>
-				{g.items.map((s) => renderHistorySessionRow(s))}
-			</div>
-		));
-	};
+	const renderGroupedHistorySessions = (sessionList: SessionSummary[]) => (
+		<LeftPanelGroupedHistorySessions
+			sessionList={sessionList}
+			currentFile={currentFile}
+			engine={engine}
+			activeConversationId={activeConversationId}
+			sharedConversationOwner={sharedConversationOwner}
+			transition={transition}
+			getHistoryRunningInfo={getHistoryRunningInfo}
+			checkUnread={checkUnread}
+			renameOverrides={renameOverrides}
+			displayName={displayName}
+			renaming={renaming}
+			renameDraft={renameDraft}
+			setRenameDraft={setRenameDraft}
+			selectRenameInput={selectRenameInput}
+			commitRename={commitRename}
+			cancelRename={cancelRename}
+			setRenaming={setRenaming}
+			confirmDel={confirmDel}
+			setConfirmDel={setConfirmDel}
+			delButton={delButton}
+			panelSend={panelSend}
+			openSessionMenu={openSessionMenu}
+			openSessionMenuAt={openSessionMenuAt}
+			historyRowEntries={historyRowEntries}
+			onUiAction={onUiAction}
+			currentCwd={currentCwd}
+			t={t}
+		/>
+	);
 
 	const renderSingleConvRow = (
 		{ c, depth, hasKids, isCollapsed, descendantCount, hasStreaming, hasError, hasQuestion }: ConvRowItem,
@@ -1980,240 +1713,32 @@ export const LeftPanel = memo(function LeftPanel({
 		const convTime = Math.max(c.modified ?? 0, matchSess?.modified ?? 0, cliActivity ?? 0) || undefined;
 
 		if ((c as RowConv).elsewhere) {
-			const elseOwner = (c as RowConv).owner;
-			const elseConvId = (c as RowConv).convId;
-			const isPseudo = Boolean((c as RowConv).pseudo);
-			const isOffline = Boolean((c as RowConv).ownerOffline) && !isPseudo;
-			const isScheduler = Boolean(typeof elseOwner === "string" && elseOwner.startsWith("scheduler:"));
-			const isShared = (c as RowConv).independent === false;
-			const isSubagentRow = Boolean(c.isSubagent);
-			// 子代理对话不论持有方是谁都只能只读打开（服务端也只允许 readOnly 共享子代理）
-			const canOpenDirectly = Boolean(elseOwner && elseConvId) && (isShared || isScheduler || isSubagentRow);
-			const canTakeover = Boolean(elseOwner && elseConvId) && !isScheduler && !isShared && !isSubagentRow;
-			const canClick = canOpenDirectly || canTakeover;
-			const active = sharedConversationOwner === elseOwner && activeConversationId === elseConvId;
-			const isActuallyRunning = Boolean(c.isStreaming || hasStreaming || c.completionPending);
-			const isUnread =
-				!active &&
-				!isActuallyRunning &&
-				checkUnread({
-					id: c.id,
-					sessionId: c.sessionId,
-					sessionFile: c.sessionFile,
-				});
-			const confirming = !isShared && !isScheduler && !isSubagentRow && confirmTakeover === c.id;
-			const tooltip = isSubagentRow
-				? `${t("subagentBadge")}\n${c.cwd}`
-				: isShared
-					? c.cwd
-					: isScheduler
-						? `${t("schedulerViewTip")}\n${c.cwd}`
-						: confirming
-							? t("takeoverConfirm")
-							: isPseudo
-								? `${t("lpOpenOnDesktopTip")}\n${c.cwd}`
-								: `${t(isOffline ? "elsewhereOfflineTip" : "elsewhereTip")}\n${c.cwd}`;
-
-			const { cleanTitle, categoryTag } = categorizeTitle(
-				c.title,
-				{ fork: Boolean(c.forkFrom || c.forked), scheduler: isScheduler },
-				t,
-			);
-
 			return (
-				<div
-					className={`lp-row${depth > 0 ? " lp-sub" : ""}${hasKids ? " lp-has-kids" : ""}`}
-					key={c.id}
-					data-session-key={convSessionKey}
-					style={depth > 0 ? ({ "--depth": Math.min(depth, 4) } as React.CSSProperties) : undefined}
-					onMouseLeave={() => {
-						setConfirmTakeover((k) => (k === c.id ? null : k));
-						setConfirmDel((k) => (k === `else:${c.id}` ? null : k));
-					}}
-					onContextMenu={(e) =>
-						openSessionMenu(e, {
-							id: elseConvId ?? c.id,
-							kind: "elsewhere",
-							label: c.title,
-							...(elseOwner ? { owner: elseOwner } : {}),
-							...(isPseudo ? { pseudo: true } : {}),
-						})
-					}
-				>
-					{hasKids && (
-						<button
-							type="button"
-							className="lp-tree-caret"
-							title={isCollapsed ? t("expandSubagents") : t("collapseSubagents")}
-							aria-label={isCollapsed ? t("expandSubagents") : t("collapseSubagents")}
-							aria-expanded={!isCollapsed}
-							onClick={(e) => {
-								e.stopPropagation();
-								toggleSubagents(c.id);
-							}}
-						>
-							{isCollapsed ? <FiChevronRight aria-hidden="true" /> : <FiChevronDown aria-hidden="true" />}
-						</button>
-					)}
-					<button
-						type="button"
-						className={`session-item lp-tree-session-item elsewhere-item${active ? " active" : ""}${canClick ? "" : " elsewhere-static"}${confirming ? " confirm" : ""}${isActuallyRunning ? " is-running" : ""}${isUnread ? " is-unread" : ""}`}
-						title={tooltip}
-						tabIndex={canClick ? 0 : -1}
-						onClick={
-							canClick
-								? () => {
-										if (canOpenDirectly) {
-											panelSend({
-												type: "open_shared_conversation",
-												owner: elseOwner as string,
-												id: elseConvId as string,
-												// 子代理对话只能只看：服务端不允许接管/改写子代理
-												...(isSubagentRow ? { readOnly: true } : {}),
-											});
-											return;
-										}
-										if (isPseudo) {
-											panelSend({
-												type: "take_over_conversation",
-												owner: elseOwner as string,
-												id: elseConvId as string,
-											});
-											return;
-										}
-										if (!confirming) {
-											setConfirmTakeover(c.id);
-											return;
-										}
-										setConfirmTakeover(null);
-										panelSend({
-											type: "take_over_conversation",
-											owner: elseOwner as string,
-											id: elseConvId as string,
-										});
-									}
-								: undefined
-						}
-					>
-						{active && <span className="conv-current-badge">{t("current")}</span>}
-						<EngineGlyph engine={c.engine ?? engine} />
-						<span className="conv-title-text" title={c.title}>
-							{confirming ? t("takeoverConfirm") : cleanTitle}
-						</span>
-
-						{}
-						<span className="conv-meta-zone">
-							{c.pinned && (
-								<span className="pin-badge" title={t("pinnedConversation")}>
-									📌
-								</span>
-							)}
-							{c.isEphemeral && (
-								<span className="ephemeral-badge" title={t("newChatEphemeralTip")}>
-									{t("newChatEphemeral")}
-								</span>
-							)}
-							{categoryTag && <span className={`category-badge-pill ${categoryTag.key}`}>{categoryTag.label}</span>}
-
-							{isScheduler ? (
-								<span className="category-badge-pill scheduler">{t("scheduledTaskBadge")}</span>
-							) : !isShared ? (
-								<span className="category-badge-pill elsewhere">
-									{isPseudo ? t("elsewherePseudoBadge") : t("elsewhereBadge")}
-								</span>
-							) : null}
-
-							{isOffline && (
-								<span className="category-badge-pill elsewhere offline" title={t("elsewhereOfflineTip")}>
-									{t("elsewhereOfflineBadge")}
-								</span>
-							)}
-
-							{isSubagentRow && (
-								<span className="category-badge-pill subagent" title={c.title}>
-									{t("subagentBadge")}
-								</span>
-							)}
-
-							{c.agentPreset && c.agentPreset !== "standard" && (
-								<span className="category-badge-pill subagent" title={c.agentPreset}>
-									{presetNames?.[c.agentPreset] ?? c.agentPreset}
-								</span>
-							)}
-
-							{subagentVerdictBadge(c, t)}
-
-							<ConversationRowIndicator time={convTime ? formatModified(convTime) : undefined}>
-								{c.hasQuestion ? (
-									<span
-										className={`status-question-right${elseOwner && elseConvId && !isPseudo ? " clickable" : ""}`}
-										style={elseOwner && elseConvId && !isPseudo ? { cursor: "pointer" } : undefined}
-										title={t("takeoverHasQuestion")}
-										onClick={
-											elseOwner && elseConvId && !isPseudo
-												? (e) => {
-														e.stopPropagation();
-														panelSend({
-															type: "peek_elsewhere_question",
-															owner: elseOwner as string,
-															id: elseConvId as string,
-														});
-													}
-												: undefined
-										}
-									>
-										?
-									</span>
-								) : isActuallyRunning ? (
-									<div className="status-spinner-right" title={t("streaming")} />
-								) : c.error ? (
-									<span className="status-error-right" title={c.error}>
-										!
-									</span>
-								) : isUnread ? (
-									<span className="status-unread-right" title={t("completedUnreadTooltip")}>
-										<FiCheck size={13} strokeWidth={3} aria-hidden="true" />
-									</span>
-								) : null}
-							</ConversationRowIndicator>
-						</span>
-					</button>
-					{delButton(
-						`else:${c.id}`,
-						t("dismissConversation"),
-						t("dismissConversationConfirm"),
-						() =>
-							panelSend({
-								type: "dismiss_conversation",
-								id: (elseConvId ?? c.id) as string,
-								force: true,
-								...(elseOwner ? { owner: elseOwner } : {}),
-								...(c.engine ? { engine: c.engine } : {}),
-							}),
-						<FiX />,
-					)}
-					{sessionMenuAvailable && confirmDel !== `else:${c.id}` && (
-						<button
-							type="button"
-							className="lp-row-more-btn"
-							title={t("elsewhereActions")}
-							aria-label={t("elsewhereActions")}
-							onClick={(e) => {
-								e.stopPropagation();
-								const r = e.currentTarget.getBoundingClientRect();
-								openSessionMenuAt(r.left, r.bottom + 4, {
-									id: elseConvId ?? c.id,
-									kind: "elsewhere",
-									label: c.title,
-									...(elseOwner ? { owner: elseOwner } : {}),
-									...(isPseudo ? { pseudo: true } : {}),
-								});
-							}}
-						>
-							…
-						</button>
-					)}
-				</div>
+				<LeftPanelElsewhereRow
+					conv={c as RowConv}
+					depth={depth}
+					hasKids={hasKids}
+					isCollapsed={isCollapsed}
+					hasStreaming={hasStreaming}
+					convSessionKey={convSessionKey}
+					convTime={convTime}
+					engine={engine}
+					activeConversationId={activeConversationId}
+					sharedConversationOwner={sharedConversationOwner}
+					checkUnread={checkUnread}
+					confirmTakeover={confirmTakeover}
+					setConfirmTakeover={setConfirmTakeover}
+					confirmDel={confirmDel}
+					setConfirmDel={setConfirmDel}
+					delButton={delButton}
+					toggleSubagents={toggleSubagents}
+					panelSend={panelSend}
+					sessionMenuAvailable={sessionMenuAvailable}
+					openSessionMenu={openSessionMenu}
+					openSessionMenuAt={openSessionMenuAt}
+					presetNames={presetNames}
+					t={t}
+				/>
 			);
 		}
 		const active =
@@ -2483,7 +2008,7 @@ export const LeftPanel = memo(function LeftPanel({
 						</span>
 					);
 				})()}
-				{renderInlineEntries(runningRowEntries, "lp-slot-sessions")}
+				<LeftPanelInlineFileTree rows={runningRowEntries} wrapClass="lp-slot-sessions" onUiAction={onUiAction} />
 				<button
 					type="button"
 					className="lp-row-more-btn"
@@ -2589,7 +2114,7 @@ export const LeftPanel = memo(function LeftPanel({
 							>
 								<FiPlus />
 							</button>
-							{renderInlineEntries(uiProjectsActions, "lp-slot-section")}
+							<LeftPanelInlineFileTree rows={uiProjectsActions} wrapClass="lp-slot-section" onUiAction={onUiAction} />
 							{workspaceMenuOpen &&
 								createPortal(
 									<div
@@ -3007,11 +2532,12 @@ export const LeftPanel = memo(function LeftPanel({
 													>
 														{confirmDel === `proj:${p.path}` ? <FiCheck /> : <FiTrash2 />}
 													</button>
-													{renderInlineEntries(uiLeftProject, "lp-slot-project", {
-														id: p.path,
-														kind: "project",
-														label: dispName,
-													})}
+													<LeftPanelInlineFileTree
+														rows={uiLeftProject}
+														wrapClass="lp-slot-project"
+														target={{ id: p.path, kind: "project", label: dispName }}
+														onUiAction={onUiAction}
+													/>
 												</div>
 												<button
 													type="button"

@@ -14,20 +14,17 @@ import {
 	FiClock,
 	FiCpu,
 	FiDownload,
-	FiEdit3,
 	FiExternalLink,
 	FiEye,
 	FiEyeOff,
 	FiFileText,
 	FiFolder,
 	FiGitBranch,
-	FiGlobe,
 	FiHelpCircle,
 	FiKey,
 	FiMessageSquare,
 	FiMonitor,
 	FiPackage,
-	FiPlus,
 	FiRefreshCw,
 	FiSearch,
 	FiSend,
@@ -41,7 +38,6 @@ import {
 	FiTool,
 	FiTerminal,
 	FiTrash2,
-	FiUpload,
 	FiUsers,
 	FiX,
 	FiZap,
@@ -108,9 +104,11 @@ import { PromptTab } from "./settings/PromptTab";
 import { SkillsExtensionsTab } from "./settings/SkillsExtensionsTab";
 import { ToolsTab } from "./settings/ToolsTab";
 import { FieldRow, PromptOverrideEditor, type SettingsPatch, ToggleRow } from "./settings/SettingsShared";
+import { QuickRepliesTab } from "./settings/QuickRepliesTab";
+import { PresetsTab } from "./settings/PresetsTab";
+import { SubagentTemplatesTab } from "./settings/SubagentTemplatesTab";
 import { BotDraftSettings, type BotDraftPatch } from "./BotDraftSettings";
 import type { UiExtensionInventoryEntry } from "../types";
-import { SubagentTemplateWizard } from "./SubagentTemplateWizard";
 import { formatTokenDraft, parseTokenInput } from "../token-input";
 import {
 	useWideChat,
@@ -152,7 +150,6 @@ import type {
 import { PresetShareModal, type PresetShareTab } from "./PresetShareModal";
 import { appSend, useAppGlobals, useEngineStatuses } from "../app-globals";
 import { reconcileOverrideDraft, releaseConfirmedDrafts, useSettingsSync } from "../settings-sync";
-import { quickPhraseDefaults } from "../quick-phrases";
 import {
 	DEFAULT_PROMPT_TEMPLATE,
 	DEFAULT_PROMPT_DISABLED,
@@ -487,7 +484,6 @@ function LoadedSettingsModal({
 	const planModeFocus = useRef(false);
 	const [reviewPromptDraft, setReviewPromptDraft] = useState("");
 	const reviewPromptFocus = useRef(false);
-	const [presetName, setPresetName] = useState("");
 	const [presetShareFor, setPresetShareFor] = useState<{ name: string; tab: PresetShareTab } | null>(null);
 	const [tplDraft, setTplDraft] = useState<UiSubagentTemplate | null>(null);
 	const [tplIsNew, setTplIsNew] = useState(false);
@@ -531,8 +527,6 @@ function LoadedSettingsModal({
 		const id = window.setTimeout(() => setPhClearConfirm(false), 3000);
 		return () => window.clearTimeout(id);
 	}, [phClearConfirm]);
-	const [quickNew, setQuickNew] = useState("");
-	const [quickEdit, setQuickEdit] = useState<{ index: number; value: string } | null>(null);
 	type _I18nKeyPreserve = "pluginCatalogTabAll" | "pluginCatalogTabCustom";
 
 	useEffect(() => {
@@ -995,17 +989,6 @@ function LoadedSettingsModal({
 	const disabledExts = new Set(settings.disabledExtensions);
 
 	const setPartial = (patch: SettingsPatch) => sendSettingsPatch(patch as unknown as Record<string, unknown>);
-
-	const commitQuickEdit = () => {
-		if (!quickEdit || !settings) return;
-		const v = quickEdit.value.trim();
-		const i = quickEdit.index;
-		setQuickEdit(null);
-		if (!v || v === settings.quickPhrases[i]) return;
-		const next = [...settings.quickPhrases];
-		next[i] = v;
-		setPartial({ quickPhrases: next });
-	};
 
 	const fullTextSkills = new Set(settings.skillsFullText ?? []);
 	const toggleSkillFullText = (name: string) => {
@@ -1626,158 +1609,7 @@ function LoadedSettingsModal({
 							</div>
 						)}
 
-						{tab === "quick" && (
-							<div className="set-section">
-								<div className="set-section-title">
-									<FiSend className="set-section-icon" />
-									{t("quickPhrases")}
-									<HintTip text={t("quickPhrasesDesc")} />
-									<span className="set-count">{settings.quickPhrases.length}</span>
-								</div>
-								<ToggleRow
-									title={t("quickPhrasesEnabled")}
-									tip={t("quickPhrasesDesc")}
-									enabled={settings.quickPhrasesEnabled}
-									onToggle={() => setPartial({ quickPhrasesEnabled: !settings.quickPhrasesEnabled })}
-								/>
-								<ToggleRow
-									title={t("minimalNewChat")}
-									tip={t("minimalNewChatDesc")}
-									enabled={settings.minimalNewChat ?? false}
-									onToggle={() => setPartial({ minimalNewChat: !(settings.minimalNewChat ?? false) })}
-								/>
-								<ToggleRow
-									title={t("preserveDraftAcrossConversations")}
-									tip={t("preserveDraftAcrossConversationsDesc")}
-									enabled={settings.preserveDraftAcrossConversations ?? false}
-									onToggle={() =>
-										setPartial({
-											preserveDraftAcrossConversations: !(settings.preserveDraftAcrossConversations ?? false),
-										})
-									}
-								/>
-								{!settings.quickPhrasesEnabled && <p className="set-hint">{t("quickPhrasesOffHint")}</p>}
-								<div className="set-preset-save">
-									<input
-										className="set-input"
-										placeholder={t("quickPhrasesPlaceholder")}
-										value={quickNew}
-										maxLength={200}
-										onChange={(e) => setQuickNew(e.target.value)}
-										onKeyDown={(e) => {
-											if (e.key === "Enter" && quickNew.trim()) {
-												setPartial({ quickPhrases: [...settings.quickPhrases, quickNew.trim()] });
-												setQuickNew("");
-											}
-										}}
-									/>
-									<button
-										type="button"
-										className="set-save-btn"
-										disabled={!quickNew.trim()}
-										onClick={() => {
-											setPartial({ quickPhrases: [...settings.quickPhrases, quickNew.trim()] });
-											setQuickNew("");
-										}}
-									>
-										<FiPlus /> {t("quickPhrasesAdd")}
-									</button>
-								</div>
-								{settings.quickPhrases.length === 0 ? (
-									<p className="set-empty">{t("quickPhrasesEmpty")}</p>
-								) : (
-									<div className="set-list">
-										{settings.quickPhrases.map((p, i) => (
-											<div className="set-row" key={`${i}:${p}`}>
-												{quickEdit?.index === i ? (
-													<div className="set-row-info">
-														<input
-															className="set-input"
-															autoFocus
-															value={quickEdit.value}
-															maxLength={200}
-															placeholder={t("quickPhrasesEditPh")}
-															onChange={(e) => setQuickEdit({ index: i, value: e.target.value })}
-															onKeyDown={(e) => {
-																if (e.key === "Enter") commitQuickEdit();
-																else if (e.key === "Escape") setQuickEdit(null);
-															}}
-															onBlur={commitQuickEdit}
-														/>
-													</div>
-												) : (
-													<>
-														<div className="set-row-info">
-															<div className="set-row-name" title={p}>
-																{p}
-															</div>
-														</div>
-														<div className="set-row-actions">
-															<button
-																type="button"
-																className="set-icon-btn"
-																title={t("quickPhrasesEdit")}
-																onClick={() => setQuickEdit({ index: i, value: p })}
-															>
-																<FiEdit3 />
-															</button>
-															<button
-																type="button"
-																className="set-icon-btn"
-																title={t("quickPhrasesMoveUp")}
-																disabled={i === 0}
-																onClick={() => {
-																	const next = [...settings.quickPhrases];
-																	[next[i - 1], next[i]] = [next[i], next[i - 1]];
-																	setPartial({ quickPhrases: next });
-																}}
-															>
-																↑
-															</button>
-															<button
-																type="button"
-																className="set-icon-btn"
-																title={t("quickPhrasesMoveDown")}
-																disabled={i === settings.quickPhrases.length - 1}
-																onClick={() => {
-																	const next = [...settings.quickPhrases];
-																	[next[i], next[i + 1]] = [next[i + 1], next[i]];
-																	setPartial({ quickPhrases: next });
-																}}
-															>
-																↓
-															</button>
-															<button
-																type="button"
-																className="set-icon-btn danger"
-																title={t("quickPhrasesDelete")}
-																onClick={() =>
-																	setPartial({ quickPhrases: settings.quickPhrases.filter((_, j) => j !== i) })
-																}
-															>
-																<FiTrash2 />
-															</button>
-														</div>
-													</>
-												)}
-											</div>
-										))}
-									</div>
-								)}
-								<div className="compose-toolbar">
-									<button
-										type="button"
-										className="dd-refresh"
-										onClick={() => {
-											setQuickEdit(null);
-											setPartial({ quickPhrases: quickPhraseDefaults(t) });
-										}}
-									>
-										{t("quickPhrasesReset")}
-									</button>
-								</div>
-							</div>
-						)}
+						{tab === "quick" && <QuickRepliesTab settings={settings} setPartial={setPartial} />}
 
 						{(tab === "skills" || tab === "dsh-extensions") && (
 							<SkillsExtensionsTab
@@ -2015,314 +1847,19 @@ function LoadedSettingsModal({
 							</div>
 						)}
 
-						{tab === "presets" && isPi && (
-							<div className="set-section">
-								<div className="set-section-title">
-									<FiSliders className="set-section-icon" />
-									{t("settingsPresets")}
-									<span className="set-count">{settings.presets.filter((p) => p.scope !== "prompt").length}</span>
-								</div>
-								<div className="set-preset-share-actions">
-									<button
-										type="button"
-										className="set-preset-share-btn primary"
-										title={t("presetShareShareBtn")}
-										onClick={() =>
-											setPresetShareFor({
-												name: settings.presets.find((p) => p.scope !== "prompt")?.name ?? "",
-												tab: "export",
-											})
-										}
-									>
-										<FiShare2 />
-										{t("presetShareShareBtn")}
-									</button>
-									<button
-										type="button"
-										className="set-preset-share-btn"
-										title={t("presetShareImportBtn")}
-										onClick={() => setPresetShareFor({ name: "", tab: "import" })}
-									>
-										<FiUpload />
-										{t("presetShareImportBtn")}
-									</button>
-									<button
-										type="button"
-										className="set-preset-share-btn"
-										title={t("presetShareBrowseBtn")}
-										onClick={() => setPresetShareFor({ name: "", tab: "browse" })}
-									>
-										<FiGlobe />
-										{t("presetShareBrowseBtn")}
-									</button>
-								</div>
-								<div className="set-preset-save">
-									<input
-										className="set-input"
-										placeholder={t("presetNamePlaceholder")}
-										value={presetName}
-										onChange={(e) => setPresetName(e.target.value)}
-										onKeyDown={(e) => {
-											if (e.key === "Enter" && presetName.trim()) {
-												appSend({ type: "save_preset", name: presetName.trim() });
-												setPresetName("");
-											}
-										}}
-									/>
-									<button
-										type="button"
-										className="set-save-btn"
-										disabled={!presetName.trim()}
-										onClick={() => {
-											appSend({ type: "save_preset", name: presetName.trim() });
-											setPresetName("");
-										}}
-									>
-										<FiPlus /> {t("saveAsPreset")}
-									</button>
-								</div>
-								{settings.presets.filter((p) => p.scope !== "prompt").length === 0 ? (
-									<p className="set-empty">{t("noPresets")}</p>
-								) : (
-									<div className="set-list">
-										{settings.presets
-											.filter((p) => p.scope !== "prompt")
-											.map((p) => (
-												<div className="set-row" key={p.name}>
-													<div className="set-row-info">
-														<div className="set-row-name">{p.name}</div>
-														<div className="set-row-desc">
-															{p.promptMode === "replace" ? t("promptModeReplace") : t("promptModeAppend")}
-															{p.disabledSkills.length > 0 && ` · ${t("settingsSkills")} ${p.disabledSkills.length}`}
-															{p.disabledExtensions.length > 0 &&
-																` · ${t("settingsExtensions")} ${p.disabledExtensions.length}`}
-														</div>
-													</div>
-													<div className="set-row-actions">
-														<button
-															type="button"
-															className="set-icon-btn"
-															title={t("presetShare")}
-															onClick={() => setPresetShareFor({ name: p.name, tab: "export" })}
-														>
-															<FiShare2 />
-														</button>
-														<button
-															type="button"
-															className="set-uninstall"
-															onClick={() => appSend({ type: "apply_preset", name: p.name })}
-														>
-															{t("applyPreset")}
-														</button>
-														<button
-															type="button"
-															className="set-icon-btn danger"
-															title={t("deletePreset")}
-															onClick={() => appSend({ type: "delete_preset", name: p.name })}
-														>
-															<FiTrash2 />
-														</button>
-													</div>
-												</div>
-											))}
-									</div>
-								)}
-							</div>
-						)}
+						{tab === "presets" && isPi && <PresetsTab settings={settings} onOpenPresetShare={setPresetShareFor} />}
 
 						{tab === "mcp" && <McpServersPanel settings={settings} chat={chat} />}
 
 						{tab === "subagent-templates" && (
-							<div className="set-section">
-								<div className="set-section-title">
-									<FiUsers className="set-section-icon" />
-									{t("settingsSubagentTemplates")}
-									<HintTip text={t("settingsSubagentTemplatesDesc")} />
-									<span className="set-count">{settings.subagentTemplates.length}</span>
-									<button
-										type="button"
-										className="set-save-btn"
-										title={t("subagentTemplateNew")}
-										onClick={() => {
-											setTplDraft({
-												name: "",
-												description: "",
-												promptMode: "replace",
-												systemPrompt: "",
-												enabledSkills: [],
-												enabledExtensions: [],
-												model: "",
-												thinkingLevel: "",
-												enabled: true,
-												// 新建模板显式定为常规：不让名字里的 explore / review 把用户新写的模板悄悄锁成只读
-												securityMode: "normal" as const,
-											});
-											setTplIsNew(true);
-										}}
-									>
-										<FiPlus /> {t("subagentTemplateNew")}
-									</button>
-								</div>
-
-								<FieldRow label={t("subagentDefaultModelLabel")} tip={t("subagentDefaultModelHint")}>
-									<select
-										className="set-select"
-										value={settings.subagentDefaultModel ?? ""}
-										onChange={(e) => setPartial({ subagentDefaultModel: e.target.value || null })}
-									>
-										<option value="">{t("subagentFollowMain")}</option>
-										{settings.subagentModels.map((m) => (
-											<option key={`${m.provider}/${m.id}`} value={`${m.provider}/${m.id}`}>
-												{m.label}
-											</option>
-										))}
-									</select>
-								</FieldRow>
-								{settings.subagentModels.length === 0 && <p className="set-hint">{t("subagentNoModels")}</p>}
-								{engine === "pi" && (
-									<>
-										<FieldRow label={t("subagentMaxDepth")} tip={t("subagentMaxDepthDesc")}>
-											<select
-												className="set-select"
-												value={settings.subagentMaxDepth ?? 0}
-												onChange={(e) => setPartial({ subagentMaxDepth: Number(e.target.value) })}
-											>
-												<option value={0}>{t("subagentMaxDepthUnlimited")}</option>
-												{[...new Set([1, 2, 3, 4, 5, settings.subagentMaxDepth ?? 0])]
-													.filter((n) => n > 0)
-													.map((n) => (
-														<option key={n} value={n}>
-															{n}
-														</option>
-													))}
-											</select>
-										</FieldRow>
-										<FieldRow label={t("subagentAutoWakeMaxTurns")} tip={t("subagentAutoWakeMaxTurnsDesc")}>
-											<select
-												className="set-select"
-												value={settings.subagentAutoWakeMaxTurns ?? 5}
-												onChange={(e) => setPartial({ subagentAutoWakeMaxTurns: Number(e.target.value) })}
-											>
-												<option value={0}>{t("subagentAutoWakeMaxTurnsUnlimited")}</option>
-												{[...new Set([1, 2, 3, 5, 8, 10, 15, 20, settings.subagentAutoWakeMaxTurns ?? 5])]
-													.filter((n) => n > 0)
-													.sort((a, b) => a - b)
-													.map((n) => (
-														<option key={n} value={n}>
-															{n}
-														</option>
-													))}
-											</select>
-										</FieldRow>
-									</>
-								)}
-
-								{tplDraft && (
-									<SubagentTemplateWizard
-										draft={tplDraft}
-										isNew={tplIsNew}
-										skills={settings.skills}
-										extensions={settings.extensions}
-										models={settings.subagentModels}
-										onChange={setTplDraft}
-										onClose={() => setTplDraft(null)}
-										onSave={(d) => {
-											appSend({ type: "save_subagent_template", template: d });
-											setTplDraft(null);
-										}}
-									/>
-								)}
-
-								{settings.subagentTemplates.length === 0 ? (
-									<p className="set-empty">{t("noSubagentTemplates")}</p>
-								) : (
-									<div className="set-list set-list-flat">
-										{settings.subagentTemplates.map((tp) => (
-											<div className="set-row" key={tp.name}>
-												<div className="set-row-info">
-													<div className="set-row-name">
-														{tp.name}
-														{settings.subagentDefaultTemplates.includes(tp.name) && (
-															<span className="tpl-badge default">{t("tplDefaultBadge")}</span>
-														)}
-														{!tp.enabled && <span className="tpl-badge">{t("subagentTemplateClosed")}</span>}
-														{tp.securityMode === "readonly" && (
-															<span className="tpl-badge secure">{t("tplSecurityBadgeReadonly")}</span>
-														)}
-														{tp.securityMode === "verify" && (
-															<span className="tpl-badge secure">{t("tplSecurityBadgeVerify")}</span>
-														)}
-													</div>
-													<div className="set-row-desc">
-														{(!isZhLocale(locale) && tp.descriptionEn ? tp.descriptionEn : tp.description) ||
-															`${tp.promptMode === "replace" ? t("promptModeReplace") : t("promptModeAppend")}`}
-														{tp.model ? ` · ${t("tplModelLabel")} ${tp.model}` : ` · ${t("subagentFollowMain")}`}
-														{tp.thinkingLevel
-															? ` · ${t("tplThinkingLabel")} ${tt(`thinking.${tp.thinkingLevel}`)}`
-															: ""}
-														{tp.enabledSkills.length > 0 && ` · ${t("tplSkillsLabel")} ${tp.enabledSkills.length}`}
-														{tp.enabledExtensions.length > 0 &&
-															` · ${t("tplExtensionsLabel")} ${tp.enabledExtensions.length}`}
-														{!tp.description &&
-															tp.enabledSkills.length === 0 &&
-															tp.enabledExtensions.length === 0 &&
-															` · ${t("tplInherit")}`}
-													</div>
-												</div>
-												<div className="set-row-actions">
-													<button
-														type="button"
-														className={`set-switch${tp.enabled ? " on" : ""}`}
-														role="switch"
-														aria-checked={tp.enabled}
-														title={`${tp.enabled ? t("subagentTemplateDisable") : t("subagentTemplateEnable")} · ${t(
-															"subagentTemplateOffHint",
-														)}`}
-														onClick={() =>
-															appSend({ type: "save_subagent_template", template: { ...tp, enabled: !tp.enabled } })
-														}
-													>
-														<span className="set-switch-knob" />
-													</button>
-													<button
-														type="button"
-														className="set-uninstall"
-														title={t("subagentTemplateEdit")}
-														onClick={() => {
-															setTplDraft({ ...tp });
-															setTplIsNew(false);
-														}}
-													>
-														{t("subagentTemplateEdit")}
-													</button>
-													{confirmTplDelete === tp.name ? (
-														<button
-															type="button"
-															className="set-uninstall confirm"
-															title={t("uninstallConfirmHint")}
-															onClick={() => {
-																appSend({ type: "delete_subagent_template", name: tp.name });
-																setConfirmTplDelete(null);
-															}}
-														>
-															{t("uninstallConfirm")}
-														</button>
-													) : (
-														<button
-															type="button"
-															className="set-icon-btn danger"
-															title={t("tplDelete")}
-															onClick={() => setConfirmTplDelete(tp.name)}
-														>
-															<FiTrash2 />
-														</button>
-													)}
-												</div>
-											</div>
-										))}
-									</div>
-								)}
-							</div>
+							<SubagentTemplatesTab
+								settings={settings}
+								setPartial={setPartial}
+								tplDraft={tplDraft}
+								setTplDraft={setTplDraft}
+								tplIsNew={tplIsNew}
+								setTplIsNew={setTplIsNew}
+							/>
 						)}
 
 						{tab === "device-collab" && isPi && <DeviceExecutionSettings onNotice={() => triggerSyncState()} />}
