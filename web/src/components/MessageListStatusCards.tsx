@@ -1,0 +1,432 @@
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+
+import type { CSSProperties } from "react";
+import { FiChevronDown, FiChevronRight, FiX } from "react-icons/fi";
+import type { UiMessage, UiState } from "../types";
+import { formatTime, roleLabel } from "./Message";
+import { splitTurnWork } from "./message-cluster";
+import { formatTokens } from "../format-tokens";
+import { useFloatingPanel } from "../use-floating-panel";
+import { useT } from "../i18n";
+import { formatWorkDuration, useTurnWorkMetrics } from "../hooks/useMessageListExtras";
+
+interface TurnWorkClusterProps {
+	msgs: readonly UiMessage[];
+	isWorking: boolean;
+	isLatestTurn: boolean;
+	turnTiming?: UiState["turnTiming"];
+	prevUserTs?: number;
+	fallbackModel?: string | null;
+	forceOpen?: boolean;
+	searchActive?: boolean;
+	renderCard: (m: UiMessage, isDenseCluster?: boolean) => ReactNode;
+}
+
+/**
+ * 首包到达前的等待占位块：复用与 TurnWorkCluster 一致的 `.work-cluster.is-working` 头部样式，
+ * 每秒刷新已用时长（如 `Working for 5s`）并提示 `等待首字…`，首包到达后无缝衔接至工作聚类。
+ */
+export const StreamingWaitLine = memo(function StreamingWaitLine({
+	startedAt,
+	model,
+}: {
+	startedAt?: number;
+	model?: string | null;
+}) {
+	const t = useT();
+	const fallbackStartRef = useRef<number>(Date.now());
+	const [nowTick, setNowTick] = useState(() => Date.now());
+	useEffect(() => {
+		fallbackStartRef.current = Date.now();
+		setNowTick(Date.now());
+		const timer = window.setInterval(() => setNowTick(Date.now()), 1000);
+		return () => window.clearInterval(timer);
+	}, [startedAt]);
+	const startTs = typeof startedAt === "number" ? startedAt : fallbackStartRef.current;
+	return (
+		<div className="work-cluster is-working" role="status">
+			<div className="msg-meta work-cluster-meta">
+				<span className="msg-role">{roleLabel("assistant", t)}</span>
+				{model && <span className="msg-model">{model}</span>}
+				<span className="msg-time">{formatTime(startTs)}</span>
+			</div>
+			<div className="work-cluster-head">
+				<div className="work-cluster-toggle is-static">
+					<span className="work-cluster-pulse" aria-hidden="true" />
+					<span className="work-cluster-label">
+						{`Working for ${formatWorkDuration(Math.max(0, nowTick - startTs))}`}
+					</span>
+				</div>
+				<span className="work-cluster-speed">等待首字…</span>
+			</div>
+		</div>
+	);
+});
+
+/**
+ * 同一轮中间思考/工具调用的折叠聚类组件：
+ * 工作进行中展开并自动滚底，完成后自动收起为 `Worked for Xs` 头部，并在右侧展示 OTPS 与 TTFT。
+ */
+export const TurnWorkCluster = memo(function TurnWorkCluster({
+	msgs,
+	isWorking,
+	isLatestTurn,
+	turnTiming,
+	prevUserTs,
+	fallbackModel,
+	forceOpen = false,
+	searchActive = false,
+	renderCard,
+}: TurnWorkClusterProps) {
+	const t = useT();
+	const [manualOpen, setManualOpen] = useState<boolean | null>(null);
+	// 记录用户是否在工作区内部主动展开/翻看过条目，用于保留展开状态与滚动位置
+	const userInspectedRef = useRef(false);
+	const prevWorkingRef = useRef(isWorking);
+	useEffect(() => {
+		if (prevWorkingRef.current && !isWorking) {
+			if (userInspectedRef.current) {
+				setManualOpen((prev) => (prev === null ? true : prev));
+			} else {
+				setManualOpen(null);
+			}
+		}
+		prevWorkingRef.current = isWorking;
+	}, [isWorking]);
+
+	const [nowTick, setNowTick] = useState(() => Date.now());
+	useEffect(() => {
+		if (!isWorking) return;
+		setNowTick(Date.now());
+		const timer = window.setInterval(() => setNowTick(Date.now()), 1000);
+		return () => window.clearInterval(timer);
+	}, [isWorking]);
+
+	const split = useMemo(() => splitTurnWork(msgs), [msgs]);
+	const hasWork = split.work.length > 0;
+	const expanded = Boolean(manualOpen !== null ? manualOpen : isWorking || forceOpen || searchActive);
+
+	const workScrollRef = useRef<HTMLDivElement>(null);
+	const stickWorkBottomRef = useRef(true);
+	useLayoutEffect(() => {
+		if (!expanded || !isWorking || !stickWorkBottomRef.current) return;
+		const el = workScrollRef.current;
+		if (el) el.scrollTop = el.scrollHeight;
+	}, [expanded, isWorking, msgs]);
+
+	const handleWorkScroll = () => {
+		const el = workScrollRef.current;
+		if (!el) return;
+		const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
+		stickWorkBottomRef.current = nearBottom;
+		if (!nearBottom) userInspectedRef.current = true;
+	};
+
+	const handleWorkClickCapture = (e: React.MouseEvent<HTMLDivElement>) => {
+		const target = e.target as HTMLElement | null;
+		if (!target) return;
+		const disclosure = target.closest("[aria-expanded]");
+		const isExpanding =
+			disclosure?.getAttribute("aria-expanded") === "false" || Boolean(target.closest(".thinking-tr-btn"));
+		if (isExpanding) {
+			// 用户主动展开内部思考/工具条目时，暂停自动吸底并保留工作区展开状态
+			userInspectedRef.current = true;
+			stickWorkBottomRef.current = false;
+		}
+	};
+
+	const firstMsg = msgs[0];
+	const lastMsg = msgs[msgs.length - 1];
+	const headModel = useMemo(() => {
+		for (let i = msgs.length - 1; i >= 0; i--) {
+			if (msgs[i].model) return msgs[i].model;
+		}
+		return firstMsg?.model || (isWorking ? fallbackModel : null) || undefined;
+	}, [msgs, firstMsg?.model, isWorking, fallbackModel]);
+	const headTs = firstMsg?.timestamp;
+
+	const { validTurnTiming, durLabel, stepUsages, cacheHitRate, speedMeta, liveLastMetrics, summedTurnMetrics } =
+		useTurnWorkMetrics({
+			msgs,
+			isWorking,
+			isLatestTurn,
+			turnTiming,
+			prevUserTs,
+			firstMsg,
+			lastMsg,
+			nowTick,
+			hasWork,
+		});
+
+	const cacheBtnRef = useRef<HTMLButtonElement>(null);
+	const [cachePopOpen, setCachePopOpen] = useState(false);
+	const [sheetDragY, setSheetDragY] = useState(0);
+	const [sheetDragging, setSheetDragging] = useState(false);
+	const sheetDragRef = useRef<{ startY: number; startAt: number; active: boolean }>({
+		startY: 0,
+		startAt: 0,
+		active: false,
+	});
+	const [isMobileCacheSheet, setIsMobileCacheSheet] = useState(() =>
+		typeof window !== "undefined" && typeof window.matchMedia === "function"
+			? window.matchMedia("(max-width: 640px)").matches
+			: false,
+	);
+	useEffect(() => {
+		if (!cachePopOpen) {
+			setSheetDragY(0);
+			setSheetDragging(false);
+			sheetDragRef.current.active = false;
+			cacheBtnRef.current?.blur();
+			return;
+		}
+		if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+		const mq = window.matchMedia("(max-width: 640px)");
+		const sync = () => setIsMobileCacheSheet(mq.matches);
+		sync();
+		mq.addEventListener?.("change", sync);
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key === "Escape") setCachePopOpen(false);
+		};
+		window.addEventListener("keydown", onKey);
+		return () => {
+			mq.removeEventListener?.("change", sync);
+			window.removeEventListener("keydown", onKey);
+		};
+	}, [cachePopOpen]);
+	const {
+		panelRef: cachePanelRef,
+		style: cachePanelStyle,
+		measure: cachePanelMeasure,
+	} = useFloatingPanel({
+		open: cachePopOpen && !isMobileCacheSheet,
+		anchor: cacheBtnRef,
+		side: "bottom",
+		align: "right",
+		onClose: () => setCachePopOpen(false),
+	});
+	useLayoutEffect(() => {
+		if (cachePopOpen && !isMobileCacheSheet) cachePanelMeasure();
+	});
+
+	const isDenseWork = split.work.length >= 4;
+	const hasSpeedBar = Boolean(speedMeta.prefix || speedMeta.cacheText || speedMeta.waiting);
+	const canShowCachePop = Boolean(
+		stepUsages.length > 0 || validTurnTiming?.lastRequestUsage || validTurnTiming?.turnUsage,
+	);
+
+	return (
+		<div className={`work-cluster${expanded ? " is-open" : ""}${isWorking ? " is-working" : ""}`}>
+			<div className="msg-meta work-cluster-meta">
+				<span className="msg-role">{roleLabel(firstMsg?.role ?? "assistant", t)}</span>
+				{headModel && <span className="msg-model">{headModel}</span>}
+				{typeof headTs === "number" && <span className="msg-time">{formatTime(headTs)}</span>}
+			</div>
+			{(durLabel || hasSpeedBar) && (
+				<div className="work-cluster-head">
+					{hasWork ? (
+						<button
+							type="button"
+							className="work-cluster-toggle"
+							aria-expanded={expanded}
+							onClick={() => setManualOpen(!expanded)}
+						>
+							{isWorking && <span className="work-cluster-pulse" aria-hidden="true" />}
+							<span className="work-cluster-label">{durLabel || "Worked"}</span>
+							<span className="work-cluster-chevron" aria-hidden="true">
+								{expanded ? <FiChevronDown /> : <FiChevronRight />}
+							</span>
+						</button>
+					) : (
+						<div className="work-cluster-toggle is-static">
+							{isWorking && <span className="work-cluster-pulse" aria-hidden="true" />}
+							<span className="work-cluster-label">{durLabel}</span>
+						</div>
+					)}
+					{hasSpeedBar && (
+						<span className="work-cluster-speed">
+							{speedMeta.waiting ? (
+								"等待首字…"
+							) : (
+								<>
+									{speedMeta.prefix}
+									{speedMeta.prefix && speedMeta.cacheText ? " · " : ""}
+									{speedMeta.cacheText &&
+										(canShowCachePop ? (
+											<button
+												ref={cacheBtnRef}
+												type="button"
+												className="work-cluster-cache-btn"
+												title="点击查看本轮每次调用缓存明细"
+												aria-expanded={cachePopOpen}
+												onClick={(e) => {
+													e.stopPropagation();
+													setCachePopOpen((v) => !v);
+												}}
+											>
+												{speedMeta.cacheText}
+											</button>
+										) : (
+											speedMeta.cacheText
+										))}
+								</>
+							)}
+						</span>
+					)}
+				</div>
+			)}
+			{cachePopOpen &&
+				canShowCachePop &&
+				createPortal(
+					(() => {
+						const hasSummary =
+							Boolean(isWorking && liveLastMetrics) ||
+							Boolean(summedTurnMetrics && (stepUsages.length > 1 || isWorking));
+						const handleSheetTouchStart = (e: React.TouchEvent) => {
+							if (!isMobileCacheSheet || e.touches.length !== 1) return;
+							sheetDragRef.current = {
+								startY: e.touches[0].clientY,
+								startAt: Date.now(),
+								active: true,
+							};
+							setSheetDragging(true);
+						};
+						const handleSheetTouchMove = (e: React.TouchEvent) => {
+							if (!sheetDragRef.current.active || e.touches.length !== 1) return;
+							const dy = e.touches[0].clientY - sheetDragRef.current.startY;
+							if (dy > 0) {
+								setSheetDragY(dy);
+							} else {
+								setSheetDragY(0);
+							}
+						};
+						const handleSheetTouchEnd = (e: React.TouchEvent) => {
+							if (!sheetDragRef.current.active) return;
+							sheetDragRef.current.active = false;
+							const endY = e.changedTouches[0]?.clientY ?? sheetDragRef.current.startY;
+							const dy = Math.max(0, endY - sheetDragRef.current.startY);
+							const dt = Math.max(1, Date.now() - sheetDragRef.current.startAt);
+							const velocity = dy / dt; // px/ms
+							setSheetDragging(false);
+							if (dy >= 64 || (dy >= 24 && velocity >= 0.45)) {
+								e.preventDefault();
+								setSheetDragY(0);
+								setCachePopOpen(false);
+								cacheBtnRef.current?.blur();
+							} else {
+								setSheetDragY(0);
+							}
+						};
+						const sheetStyle: CSSProperties | undefined = isMobileCacheSheet
+							? {
+									transform: sheetDragY > 0 ? `translateY(${sheetDragY}px)` : undefined,
+									transition: sheetDragging ? "none" : "transform 180ms ease-out",
+								}
+							: cachePanelStyle;
+						const panelNode = (
+							<div
+								ref={isMobileCacheSheet ? undefined : cachePanelRef}
+								style={sheetStyle}
+								className={`context-usage-panel work-cluster-cache-panel${isMobileCacheSheet ? " is-sheet" : ""}`}
+								role="dialog"
+								aria-label="本轮调用缓存明细"
+								onClick={(e) => e.stopPropagation()}
+							>
+								<div
+									className="work-cluster-cache-drag-zone"
+									onTouchStart={handleSheetTouchStart}
+									onTouchMove={handleSheetTouchMove}
+									onTouchEnd={handleSheetTouchEnd}
+									onTouchCancel={handleSheetTouchEnd}
+								>
+									{isMobileCacheSheet && <div className="work-cluster-cache-handle" aria-hidden="true" />}
+									<header className="context-usage-header work-cluster-cache-header">
+										<h3>本轮调用缓存明细</h3>
+										<div className="work-cluster-cache-header-right">
+											<span>{cacheHitRate !== null ? `总计 ${(cacheHitRate * 100).toFixed(1)}%` : "--"}</span>
+											{isMobileCacheSheet && (
+												<button
+													type="button"
+													className="work-cluster-cache-close"
+													aria-label={t("close")}
+													onClick={() => setCachePopOpen(false)}
+												>
+													<FiX />
+												</button>
+											)}
+										</div>
+									</header>
+								</div>
+								<ul className="context-usage-categories work-cluster-cache-list">
+									{stepUsages.map((st, idx) => (
+										<li key={st.id} className={`work-cluster-cache-row${st.source === "bili" ? " is-bili" : ""}`}>
+											<span
+												className="context-usage-label work-cluster-cache-step"
+												title={st.source === "bili" ? `[bili] ${st.label}` : st.label}
+											>
+												<span className="work-cluster-cache-idx">{`#${idx + 1}`}</span>
+												{st.source === "bili" && <span className="work-cluster-cache-badge">bili</span>}
+												<span className="work-cluster-cache-name">{st.label}</span>
+											</span>
+											<span className="context-usage-value work-cluster-cache-val">
+												<span className="work-cluster-cache-pct">{`${(st.hitRate * 100).toFixed(1)}%`}</span>
+												<span className="work-cluster-cache-tok">
+													{`读 ${formatTokens(st.cacheRead)} / 入 ${formatTokens(st.totalInput)} / 出 ${formatTokens(st.output)}`}
+												</span>
+											</span>
+										</li>
+									))}
+								</ul>
+								{hasSummary && (
+									<div className="work-cluster-cache-footer">
+										{isWorking && liveLastMetrics && (
+											<div className="work-cluster-cache-row is-summary">
+												<span className="context-usage-label work-cluster-cache-step">最新一次调用</span>
+												<span className="context-usage-value work-cluster-cache-val">
+													<span className="work-cluster-cache-pct">{`${(liveLastMetrics.hitRate * 100).toFixed(1)}%`}</span>
+													<span className="work-cluster-cache-tok">
+														{`读 ${formatTokens(liveLastMetrics.read)} / 入 ${formatTokens(liveLastMetrics.totalInput)} / 出 ${formatTokens(liveLastMetrics.output)}`}
+													</span>
+												</span>
+											</div>
+										)}
+										{summedTurnMetrics && (stepUsages.length > 1 || isWorking) && (
+											<div className="work-cluster-cache-row is-summary">
+												<span className="context-usage-label work-cluster-cache-step">本轮累计</span>
+												<span className="context-usage-value work-cluster-cache-val">
+													<span className="work-cluster-cache-pct">{`${(summedTurnMetrics.hitRate * 100).toFixed(1)}%`}</span>
+													<span className="work-cluster-cache-tok">
+														{`读 ${formatTokens(summedTurnMetrics.read)} / 入 ${formatTokens(summedTurnMetrics.totalInput)} / 出 ${formatTokens(summedTurnMetrics.output)}`}
+													</span>
+												</span>
+											</div>
+										)}
+									</div>
+								)}
+							</div>
+						);
+						return isMobileCacheSheet ? (
+							<div className="work-cluster-cache-backdrop" onClick={() => setCachePopOpen(false)}>
+								{panelNode}
+							</div>
+						) : (
+							panelNode
+						);
+					})(),
+					document.body,
+				)}
+			{hasWork && expanded && (
+				<div
+					className="work-cluster-scroll"
+					ref={workScrollRef}
+					onScroll={handleWorkScroll}
+					onClickCapture={handleWorkClickCapture}
+				>
+					{split.work.map((m) => renderCard(m, isDenseWork))}
+				</div>
+			)}
+			{split.fin && <div className="work-cluster-final">{renderCard(split.fin, false)}</div>}
+		</div>
+	);
+});

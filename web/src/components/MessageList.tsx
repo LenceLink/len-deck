@@ -1,21 +1,9 @@
-import {
-	Fragment,
-	memo,
-	startTransition,
-	useCallback,
-	useEffect,
-	useLayoutEffect,
-	useMemo,
-	useRef,
-	useState,
-	type ReactNode,
-} from "react";
-import { createPortal } from "react-dom";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import type { CSSProperties } from "react";
-import { FiArrowDown, FiChevronDown, FiChevronRight, FiX } from "react-icons/fi";
+import { FiArrowDown } from "react-icons/fi";
 import type { ClientMessage, PromptAttachment, ToolStatus, UiMessage, UiState } from "../types";
-import { Message, asText, formatTime, roleLabel } from "./Message";
+import { Message, asText } from "./Message";
 
 import { collectQuestionAttachments } from "../question-attachments";
 import { questionNavLayout } from "../question-nav";
@@ -56,10 +44,16 @@ import {
 import { EmptyTemplateCards } from "./PromptTemplates";
 import { renderSlotToolbar } from "../slot-toolbar";
 import { useT } from "../i18n";
-import { cacheMetrics } from "../cache-stats";
-import { formatTokens } from "../format-tokens";
-import { useFloatingPanel } from "../use-floating-panel";
-import { isExportableMessage, setExportMessageCatalog, useExportImage } from "../export-image-state";
+import { useExportImage } from "../export-image-state";
+import { StreamingWaitLine, TurnWorkCluster } from "./MessageListStatusCards";
+import {
+	useExportImageCatalogSync,
+	useFreshCompactionId,
+	useIsMobileViewport,
+	useQuestionNavActive,
+	useQuestionRailHeight,
+	useSearchShortcut,
+} from "../hooks/useMessageListExtras";
 import { SaveImageDialog } from "./SaveImageDialog";
 import { SelectionQuoteButton } from "./SelectionQuoteButton";
 import { CompactionBanner, LazyToolCluster, QueuedMessage } from "./MessageListWidgets";
@@ -77,15 +71,6 @@ function hasToolCall(m: UiMessage): boolean {
 	return m.content.some((b) => b.type === "toolCall");
 }
 
-/** 格式化工作耗时（秒级四舍五入，与底部状态栏口径一致） */
-function formatWorkDuration(ms: number): string {
-	const sec = Math.max(0, Math.round(ms / 1000));
-	if (sec < 60) return `${sec}s`;
-	const min = Math.floor(sec / 60);
-	const rem = sec % 60;
-	return rem ? `${min}m ${rem}s` : `${min}m`;
-}
-
 // 消息聚类 / 流式 key 同步 / 回合拆分纯逻辑已拆到 ./message-cluster，此处仅 re-export 保持既有导入路径
 export {
 	clusterMessages,
@@ -99,717 +84,10 @@ import {
 	clusterMessages,
 	estimateClusterHeight,
 	isPureToolMessage,
-	splitTurnWork,
 	syncStreamRenderKeys,
 	type ClusterOptions,
 	type StreamKeyTracker,
 } from "./message-cluster";
-
-interface TurnWorkClusterProps {
-	msgs: readonly UiMessage[];
-	isWorking: boolean;
-	isLatestTurn: boolean;
-	turnTiming?: UiState["turnTiming"];
-	prevUserTs?: number;
-	fallbackModel?: string | null;
-	forceOpen?: boolean;
-	searchActive?: boolean;
-	renderCard: (m: UiMessage, isDenseCluster?: boolean) => ReactNode;
-}
-
-/**
- * 首包到达前的等待占位块：复用与 TurnWorkCluster 一致的 `.work-cluster.is-working` 头部样式，
- * 每秒刷新已用时长（如 `Working for 5s`）并提示 `等待首字…`，首包到达后无缝衔接至工作聚类。
- */
-const StreamingWaitLine = memo(function StreamingWaitLine({
-	startedAt,
-	model,
-}: {
-	startedAt?: number;
-	model?: string | null;
-}) {
-	const t = useT();
-	const fallbackStartRef = useRef<number>(Date.now());
-	const [nowTick, setNowTick] = useState(() => Date.now());
-	useEffect(() => {
-		fallbackStartRef.current = Date.now();
-		setNowTick(Date.now());
-		const timer = window.setInterval(() => setNowTick(Date.now()), 1000);
-		return () => window.clearInterval(timer);
-	}, [startedAt]);
-	const startTs = typeof startedAt === "number" ? startedAt : fallbackStartRef.current;
-	return (
-		<div className="work-cluster is-working" role="status">
-			<div className="msg-meta work-cluster-meta">
-				<span className="msg-role">{roleLabel("assistant", t)}</span>
-				{model && <span className="msg-model">{model}</span>}
-				<span className="msg-time">{formatTime(startTs)}</span>
-			</div>
-			<div className="work-cluster-head">
-				<div className="work-cluster-toggle is-static">
-					<span className="work-cluster-pulse" aria-hidden="true" />
-					<span className="work-cluster-label">
-						{`Working for ${formatWorkDuration(Math.max(0, nowTick - startTs))}`}
-					</span>
-				</div>
-				<span className="work-cluster-speed">等待首字…</span>
-			</div>
-		</div>
-	);
-});
-
-/**
- * 同一轮中间思考/工具调用的折叠聚类组件：
- * 工作进行中展开并自动滚底，完成后自动收起为 `Worked for Xs` 头部，并在右侧展示 OTPS 与 TTFT。
- */
-const TurnWorkCluster = memo(function TurnWorkCluster({
-	msgs,
-	isWorking,
-	isLatestTurn,
-	turnTiming,
-	prevUserTs,
-	fallbackModel,
-	forceOpen = false,
-	searchActive = false,
-	renderCard,
-}: TurnWorkClusterProps) {
-	const t = useT();
-	const [manualOpen, setManualOpen] = useState<boolean | null>(null);
-	// 记录用户是否在工作区内部主动展开/翻看过条目，用于保留展开状态与滚动位置
-	const userInspectedRef = useRef(false);
-	const prevWorkingRef = useRef(isWorking);
-	useEffect(() => {
-		if (prevWorkingRef.current && !isWorking) {
-			if (userInspectedRef.current) {
-				setManualOpen((prev) => (prev === null ? true : prev));
-			} else {
-				setManualOpen(null);
-			}
-		}
-		prevWorkingRef.current = isWorking;
-	}, [isWorking]);
-
-	const [nowTick, setNowTick] = useState(() => Date.now());
-	useEffect(() => {
-		if (!isWorking) return;
-		setNowTick(Date.now());
-		const timer = window.setInterval(() => setNowTick(Date.now()), 1000);
-		return () => window.clearInterval(timer);
-	}, [isWorking]);
-
-	const split = useMemo(() => splitTurnWork(msgs), [msgs]);
-	const hasWork = split.work.length > 0;
-	const expanded = Boolean(manualOpen !== null ? manualOpen : isWorking || forceOpen || searchActive);
-
-	const workScrollRef = useRef<HTMLDivElement>(null);
-	const stickWorkBottomRef = useRef(true);
-	useLayoutEffect(() => {
-		if (!expanded || !isWorking || !stickWorkBottomRef.current) return;
-		const el = workScrollRef.current;
-		if (el) el.scrollTop = el.scrollHeight;
-	}, [expanded, isWorking, msgs]);
-
-	const handleWorkScroll = () => {
-		const el = workScrollRef.current;
-		if (!el) return;
-		const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
-		stickWorkBottomRef.current = nearBottom;
-		if (!nearBottom) userInspectedRef.current = true;
-	};
-
-	const handleWorkClickCapture = (e: React.MouseEvent<HTMLDivElement>) => {
-		const target = e.target as HTMLElement | null;
-		if (!target) return;
-		const disclosure = target.closest("[aria-expanded]");
-		const isExpanding =
-			disclosure?.getAttribute("aria-expanded") === "false" || Boolean(target.closest(".thinking-tr-btn"));
-		if (isExpanding) {
-			// 用户主动展开内部思考/工具条目时，暂停自动吸底并保留工作区展开状态
-			userInspectedRef.current = true;
-			stickWorkBottomRef.current = false;
-		}
-	};
-
-	const firstMsg = msgs[0];
-	const lastMsg = msgs[msgs.length - 1];
-	const headModel = useMemo(() => {
-		for (let i = msgs.length - 1; i >= 0; i--) {
-			if (msgs[i].model) return msgs[i].model;
-		}
-		return firstMsg?.model || (isWorking ? fallbackModel : null) || undefined;
-	}, [msgs, firstMsg?.model, isWorking, fallbackModel]);
-	const headTs = firstMsg?.timestamp;
-
-	// 取本轮带有性能指标或耗时的最后一条助手消息
-	const metricMsg = useMemo(() => {
-		for (let i = msgs.length - 1; i >= 0; i--) {
-			const m = msgs[i];
-			if (
-				m.role === "assistant" &&
-				(typeof m.tokensPerSec === "number" || typeof m.ttftMs === "number" || typeof m.durationMs === "number")
-			) {
-				return m;
-			}
-		}
-		return null;
-	}, [msgs]);
-
-	// 多工具累计耗时兜底（当本轮缺少整轮 turnTiming 时使用）
-	const summedDurMs = useMemo(() => {
-		let sum = 0;
-		for (const m of msgs) {
-			if (typeof m.durationMs === "number" && m.durationMs > 0) sum += m.durationMs;
-		}
-		return sum;
-	}, [msgs]);
-
-	// 校验 turnTiming 是否确实属于本轮（避免上一轮未收尾或服务重启后残留更早的 startedAt 错挂到最新一轮）
-	const validTurnTiming = useMemo(() => {
-		if (!isLatestTurn || !turnTiming) return null;
-		if (
-			typeof prevUserTs === "number" &&
-			typeof turnTiming.startedAt === "number" &&
-			turnTiming.startedAt + 2000 < prevUserTs
-		) {
-			return null;
-		}
-		if (!isWorking) {
-			if (
-				typeof firstMsg?.timestamp === "number" &&
-				typeof turnTiming.finishedAt === "number" &&
-				turnTiming.finishedAt + 2000 < firstMsg.timestamp
-			) {
-				return null;
-			}
-		}
-		return turnTiming;
-	}, [isLatestTurn, turnTiming, isWorking, prevUserTs, firstMsg?.timestamp]);
-
-	const durLabel = useMemo(() => {
-		if (isWorking) {
-			const startTs = validTurnTiming?.startedAt ?? prevUserTs ?? firstMsg?.timestamp ?? nowTick;
-			return `Working for ${formatWorkDuration(Math.max(0, nowTick - startTs))}`;
-		}
-		let ms: number | null = null;
-		if (
-			validTurnTiming &&
-			typeof validTurnTiming.startedAt === "number" &&
-			typeof validTurnTiming.finishedAt === "number" &&
-			validTurnTiming.finishedAt >= validTurnTiming.startedAt
-		) {
-			ms = validTurnTiming.finishedAt - validTurnTiming.startedAt;
-		} else {
-			// 非最新轮或缺少整轮 turnTiming 时，单步 assistant 的 durationMs 之和会漏掉工具执行耗时；
-			// 取「单步/累计 durationMs」与「墙钟时间差」中的较大值，既保留单步精确耗时又避免多步长工具回合少算。
-			const wallMs =
-				typeof prevUserTs === "number" && typeof lastMsg?.timestamp === "number" && lastMsg.timestamp >= prevUserTs
-					? lastMsg.timestamp - prevUserTs
-					: typeof firstMsg?.timestamp === "number" &&
-						  typeof lastMsg?.timestamp === "number" &&
-						  lastMsg.timestamp >= firstMsg.timestamp
-						? lastMsg.timestamp - firstMsg.timestamp
-						: null;
-			const metricMs =
-				typeof metricMsg?.durationMs === "number" && metricMsg.durationMs > 0
-					? Math.max(metricMsg.durationMs, summedDurMs)
-					: summedDurMs > 0
-						? summedDurMs
-						: typeof lastMsg?.durationMs === "number" && lastMsg.durationMs > 0
-							? lastMsg.durationMs
-							: null;
-			if (wallMs !== null && metricMs !== null) {
-				ms = Math.max(wallMs, metricMs);
-			} else {
-				ms = wallMs ?? metricMs;
-			}
-		}
-		if (ms !== null) return `Worked for ${formatWorkDuration(ms)}`;
-		return hasWork ? "Worked" : "";
-	}, [isWorking, validTurnTiming, prevUserTs, firstMsg, lastMsg, metricMsg, summedDurMs, nowTick, hasWork]);
-
-	// 整理本轮每次上游调用（优先取实时 stepUsages，其次取消息持久化 stepUsages，最后回退到带 usage 的助手消息）
-	const stepUsages = useMemo(() => {
-		const buildFromSteps = (
-			steps: Array<{
-				label: string;
-				source?: "bili";
-				inputTokens?: number;
-				outputTokens?: number;
-				cacheReadTokens?: number;
-				cacheWriteTokens?: number;
-			}>,
-			prefix: string,
-		) => {
-			const out: Array<{
-				id: string;
-				label: string;
-				source?: "bili";
-				hitRate: number;
-				input: number;
-				cacheRead: number;
-				cacheWrite: number;
-				totalInput: number;
-				output: number;
-			}> = [];
-			for (let idx = 0; idx < steps.length; idx++) {
-				const st = steps[idx];
-				const input = st.inputTokens ?? 0;
-				const cacheRead = st.cacheReadTokens ?? 0;
-				const cacheWrite = st.cacheWriteTokens ?? 0;
-				const output = st.outputTokens ?? 0;
-				const metrics = cacheMetrics({ input, cacheRead, cacheWrite });
-				if (metrics.totalInput <= 0) continue;
-				out.push({
-					id: `${prefix}-${idx}`,
-					label: st.label || "回复",
-					...(st.source ? { source: st.source } : {}),
-					hitRate: metrics.hitRate,
-					input,
-					cacheRead,
-					cacheWrite,
-					totalInput: metrics.totalInput,
-					output,
-				});
-			}
-			return out;
-		};
-		const liveSteps = validTurnTiming?.stepUsages;
-		if (Array.isArray(liveSteps) && liveSteps.length > 0) {
-			const list = buildFromSteps(liveSteps, "live-step");
-			if (list.length > 0) return list;
-		}
-		const msgSteps: Array<{
-			id: string;
-			label: string;
-			source?: "bili";
-			hitRate: number;
-			input: number;
-			cacheRead: number;
-			cacheWrite: number;
-			totalInput: number;
-			output: number;
-		}> = [];
-		for (const m of msgs) {
-			if (m.role !== "assistant") continue;
-			if (Array.isArray(m.stepUsages) && m.stepUsages.length > 0) {
-				msgSteps.push(...buildFromSteps(m.stepUsages, m.id));
-				continue;
-			}
-			if (!m.usage) continue;
-			const input = m.usage.inputTokens ?? 0;
-			const cacheRead = m.usage.cacheReadTokens ?? 0;
-			const cacheWrite = m.usage.cacheWriteTokens ?? 0;
-			const output = m.usage.outputTokens ?? 0;
-			const metrics = cacheMetrics({ input, cacheRead, cacheWrite });
-			if (metrics.totalInput <= 0) continue;
-			const toolNames: string[] = [];
-			if (Array.isArray(m.content)) {
-				for (const b of m.content) {
-					if (b && typeof b === "object" && b.type === "toolCall" && "name" in b && typeof b.name === "string") {
-						toolNames.push(b.name);
-					}
-				}
-			}
-			const label = toolNames.length > 0 ? toolNames.join(" + ") : "回复";
-			msgSteps.push({
-				id: m.id,
-				label,
-				hitRate: metrics.hitRate,
-				input,
-				cacheRead,
-				cacheWrite,
-				totalInput: metrics.totalInput,
-				output,
-			});
-		}
-		return msgSteps;
-	}, [validTurnTiming?.stepUsages, msgs]);
-
-	const cacheBtnRef = useRef<HTMLButtonElement>(null);
-	const [cachePopOpen, setCachePopOpen] = useState(false);
-	const [sheetDragY, setSheetDragY] = useState(0);
-	const [sheetDragging, setSheetDragging] = useState(false);
-	const sheetDragRef = useRef<{ startY: number; startAt: number; active: boolean }>({
-		startY: 0,
-		startAt: 0,
-		active: false,
-	});
-	const [isMobileCacheSheet, setIsMobileCacheSheet] = useState(() =>
-		typeof window !== "undefined" ? window.matchMedia("(max-width: 640px)").matches : false,
-	);
-	useEffect(() => {
-		if (!cachePopOpen) {
-			setSheetDragY(0);
-			setSheetDragging(false);
-			sheetDragRef.current.active = false;
-			cacheBtnRef.current?.blur();
-			return;
-		}
-		if (typeof window === "undefined") return;
-		const mq = window.matchMedia("(max-width: 640px)");
-		const sync = () => setIsMobileCacheSheet(mq.matches);
-		sync();
-		mq.addEventListener?.("change", sync);
-		const onKey = (e: KeyboardEvent) => {
-			if (e.key === "Escape") setCachePopOpen(false);
-		};
-		window.addEventListener("keydown", onKey);
-		return () => {
-			mq.removeEventListener?.("change", sync);
-			window.removeEventListener("keydown", onKey);
-		};
-	}, [cachePopOpen]);
-	const {
-		panelRef: cachePanelRef,
-		style: cachePanelStyle,
-		measure: cachePanelMeasure,
-	} = useFloatingPanel({
-		open: cachePopOpen && !isMobileCacheSheet,
-		anchor: cacheBtnRef,
-		side: "bottom",
-		align: "right",
-		onClose: () => setCachePopOpen(false),
-	});
-	useLayoutEffect(() => {
-		if (cachePopOpen && !isMobileCacheSheet) cachePanelMeasure();
-	});
-
-	// 缓存命中率：无论进行中还是结束后，统一按本轮全部步骤实时累计汇总（每完成一步调用即刷新总缓存率）
-	const cacheHitRate = useMemo(() => {
-		const turnUsage = validTurnTiming?.turnUsage;
-		if (turnUsage) {
-			const turnMetrics = cacheMetrics({
-				input: turnUsage.inputTokens ?? 0,
-				cacheRead: turnUsage.cacheReadTokens ?? 0,
-				cacheWrite: turnUsage.cacheWriteTokens ?? 0,
-			});
-			if (turnMetrics.totalInput > 0) return turnMetrics.hitRate;
-		}
-
-		let totalInput = 0;
-		let totalCacheRead = 0;
-		let totalCacheWrite = 0;
-		for (const m of msgs) {
-			if (m.role !== "assistant") continue;
-			// 存在 stepUsages 时（含 bili 内部子步与空响应重试步）按分步明细累加，与弹窗「本轮累计」口径保持一致
-			if (Array.isArray(m.stepUsages) && m.stepUsages.length > 0) {
-				for (const st of m.stepUsages) {
-					totalInput += st.inputTokens ?? 0;
-					totalCacheRead += st.cacheReadTokens ?? 0;
-					totalCacheWrite += st.cacheWriteTokens ?? 0;
-				}
-				continue;
-			}
-			if (!m.usage) continue;
-			totalInput += m.usage.inputTokens ?? 0;
-			totalCacheRead += m.usage.cacheReadTokens ?? 0;
-			totalCacheWrite += m.usage.cacheWriteTokens ?? 0;
-		}
-		const summedMetrics = cacheMetrics({
-			input: totalInput,
-			cacheRead: totalCacheRead,
-			cacheWrite: totalCacheWrite,
-		});
-		if (summedMetrics.totalInput > 0) return summedMetrics.hitRate;
-
-		// 兜底：部分引擎在流式首步尚未写入 turnUsage / 消息 usage 时回退至最近一次请求用量
-		const liveUsage = validTurnTiming?.lastRequestUsage;
-		if (liveUsage) {
-			const liveMetrics = cacheMetrics({
-				input: liveUsage.inputTokens ?? 0,
-				cacheRead: liveUsage.cacheReadTokens ?? 0,
-				cacheWrite: liveUsage.cacheWriteTokens ?? 0,
-			});
-			if (liveMetrics.totalInput > 0) return liveMetrics.hitRate;
-		}
-		return null;
-	}, [validTurnTiming?.lastRequestUsage, validTurnTiming?.turnUsage, msgs]);
-
-	// 头部右侧指标：OTPS (tok/s)、首字延迟 (TTFT) 与可点击的缓存率
-	const speedMeta = useMemo(() => {
-		const useLiveTiming = validTurnTiming;
-		const tpsRaw =
-			useLiveTiming && typeof validTurnTiming.tokensPerSec === "number" && validTurnTiming.tokensPerSec > 0
-				? validTurnTiming.tokensPerSec
-				: !isWorking && typeof metricMsg?.tokensPerSec === "number" && metricMsg.tokensPerSec > 0
-					? metricMsg.tokensPerSec
-					: null;
-		const ttftRaw =
-			useLiveTiming && typeof validTurnTiming.ttftMs === "number"
-				? validTurnTiming.ttftMs
-				: typeof metricMsg?.ttftMs === "number"
-					? metricMsg.ttftMs
-					: null;
-
-		const parts: string[] = [];
-		if (tpsRaw !== null) parts.push(`${tpsRaw} t/s`);
-		if (ttftRaw !== null) parts.push(`TTFT ${(ttftRaw / 1000).toFixed(1)}s`);
-		const cacheText = cacheHitRate !== null ? `c${(cacheHitRate * 100).toFixed(1)}%` : null;
-		const waiting =
-			!parts.length && !cacheText && isWorking && useLiveTiming && typeof validTurnTiming.firstTokenAt !== "number";
-		return {
-			prefix: parts.join(" · "),
-			cacheText,
-			waiting,
-		};
-	}, [validTurnTiming, metricMsg, cacheHitRate, isWorking]);
-
-	const isDenseWork = split.work.length >= 4;
-	const hasSpeedBar = Boolean(speedMeta.prefix || speedMeta.cacheText || speedMeta.waiting);
-	const canShowCachePop = Boolean(
-		stepUsages.length > 0 || validTurnTiming?.lastRequestUsage || validTurnTiming?.turnUsage,
-	);
-	const liveLastMetrics = useMemo(() => {
-		const u = validTurnTiming?.lastRequestUsage;
-		if (!u) return null;
-		const m = cacheMetrics({
-			input: u.inputTokens ?? 0,
-			cacheRead: u.cacheReadTokens ?? 0,
-			cacheWrite: u.cacheWriteTokens ?? 0,
-		});
-		return m.totalInput > 0 ? { ...m, output: u.outputTokens ?? 0 } : null;
-	}, [validTurnTiming?.lastRequestUsage]);
-	const liveTurnMetrics = useMemo(() => {
-		const u = validTurnTiming?.turnUsage;
-		if (!u) return null;
-		const m = cacheMetrics({
-			input: u.inputTokens ?? 0,
-			cacheRead: u.cacheReadTokens ?? 0,
-			cacheWrite: u.cacheWriteTokens ?? 0,
-		});
-		return m.totalInput > 0 ? { ...m, output: u.outputTokens ?? 0 } : null;
-	}, [validTurnTiming?.turnUsage]);
-	const summedTurnMetrics = useMemo(() => {
-		if (liveTurnMetrics) return liveTurnMetrics;
-		if (stepUsages.length <= 1) return null;
-		let input = 0;
-		let cacheRead = 0;
-		let cacheWrite = 0;
-		let output = 0;
-		for (const st of stepUsages) {
-			input += st.input;
-			cacheRead += st.cacheRead;
-			cacheWrite += st.cacheWrite;
-			output += st.output;
-		}
-		const m = cacheMetrics({ input, cacheRead, cacheWrite });
-		return m.totalInput > 0 ? { ...m, output } : null;
-	}, [liveTurnMetrics, stepUsages]);
-
-	return (
-		<div className={`work-cluster${expanded ? " is-open" : ""}${isWorking ? " is-working" : ""}`}>
-			<div className="msg-meta work-cluster-meta">
-				<span className="msg-role">{roleLabel(firstMsg?.role ?? "assistant", t)}</span>
-				{headModel && <span className="msg-model">{headModel}</span>}
-				{typeof headTs === "number" && <span className="msg-time">{formatTime(headTs)}</span>}
-			</div>
-			{(durLabel || hasSpeedBar) && (
-				<div className="work-cluster-head">
-					{hasWork ? (
-						<button
-							type="button"
-							className="work-cluster-toggle"
-							aria-expanded={expanded}
-							onClick={() => setManualOpen(!expanded)}
-						>
-							{isWorking && <span className="work-cluster-pulse" aria-hidden="true" />}
-							<span className="work-cluster-label">{durLabel || "Worked"}</span>
-							<span className="work-cluster-chevron" aria-hidden="true">
-								{expanded ? <FiChevronDown /> : <FiChevronRight />}
-							</span>
-						</button>
-					) : (
-						<div className="work-cluster-toggle is-static">
-							{isWorking && <span className="work-cluster-pulse" aria-hidden="true" />}
-							<span className="work-cluster-label">{durLabel}</span>
-						</div>
-					)}
-					{hasSpeedBar && (
-						<span className="work-cluster-speed">
-							{speedMeta.waiting ? (
-								"等待首字…"
-							) : (
-								<>
-									{speedMeta.prefix}
-									{speedMeta.prefix && speedMeta.cacheText ? " · " : ""}
-									{speedMeta.cacheText &&
-										(canShowCachePop ? (
-											<button
-												ref={cacheBtnRef}
-												type="button"
-												className="work-cluster-cache-btn"
-												title="点击查看本轮每次调用缓存明细"
-												aria-expanded={cachePopOpen}
-												onClick={(e) => {
-													e.stopPropagation();
-													setCachePopOpen((v) => !v);
-												}}
-											>
-												{speedMeta.cacheText}
-											</button>
-										) : (
-											speedMeta.cacheText
-										))}
-								</>
-							)}
-						</span>
-					)}
-				</div>
-			)}
-			{cachePopOpen &&
-				canShowCachePop &&
-				createPortal(
-					(() => {
-						const hasSummary =
-							Boolean(isWorking && liveLastMetrics) ||
-							Boolean(summedTurnMetrics && (stepUsages.length > 1 || isWorking));
-						const handleSheetTouchStart = (e: React.TouchEvent) => {
-							if (!isMobileCacheSheet || e.touches.length !== 1) return;
-							sheetDragRef.current = {
-								startY: e.touches[0].clientY,
-								startAt: Date.now(),
-								active: true,
-							};
-							setSheetDragging(true);
-						};
-						const handleSheetTouchMove = (e: React.TouchEvent) => {
-							if (!sheetDragRef.current.active || e.touches.length !== 1) return;
-							const dy = e.touches[0].clientY - sheetDragRef.current.startY;
-							if (dy > 0) {
-								setSheetDragY(dy);
-							} else {
-								setSheetDragY(0);
-							}
-						};
-						const handleSheetTouchEnd = (e: React.TouchEvent) => {
-							if (!sheetDragRef.current.active) return;
-							sheetDragRef.current.active = false;
-							const endY = e.changedTouches[0]?.clientY ?? sheetDragRef.current.startY;
-							const dy = Math.max(0, endY - sheetDragRef.current.startY);
-							const dt = Math.max(1, Date.now() - sheetDragRef.current.startAt);
-							const velocity = dy / dt; // px/ms
-							setSheetDragging(false);
-							if (dy >= 64 || (dy >= 24 && velocity >= 0.45)) {
-								e.preventDefault();
-								setSheetDragY(0);
-								setCachePopOpen(false);
-								cacheBtnRef.current?.blur();
-							} else {
-								setSheetDragY(0);
-							}
-						};
-						const sheetStyle: CSSProperties | undefined = isMobileCacheSheet
-							? {
-									transform: sheetDragY > 0 ? `translateY(${sheetDragY}px)` : undefined,
-									transition: sheetDragging ? "none" : "transform 180ms ease-out",
-								}
-							: cachePanelStyle;
-						const panelNode = (
-							<div
-								ref={isMobileCacheSheet ? undefined : cachePanelRef}
-								style={sheetStyle}
-								className={`context-usage-panel work-cluster-cache-panel${isMobileCacheSheet ? " is-sheet" : ""}`}
-								role="dialog"
-								aria-label="本轮调用缓存明细"
-								onClick={(e) => e.stopPropagation()}
-							>
-								<div
-									className="work-cluster-cache-drag-zone"
-									onTouchStart={handleSheetTouchStart}
-									onTouchMove={handleSheetTouchMove}
-									onTouchEnd={handleSheetTouchEnd}
-									onTouchCancel={handleSheetTouchEnd}
-								>
-									{isMobileCacheSheet && <div className="work-cluster-cache-handle" aria-hidden="true" />}
-									<header className="context-usage-header work-cluster-cache-header">
-										<h3>本轮调用缓存明细</h3>
-										<div className="work-cluster-cache-header-right">
-											<span>{cacheHitRate !== null ? `总计 ${(cacheHitRate * 100).toFixed(1)}%` : "--"}</span>
-											{isMobileCacheSheet && (
-												<button
-													type="button"
-													className="work-cluster-cache-close"
-													aria-label={t("close")}
-													onClick={() => setCachePopOpen(false)}
-												>
-													<FiX />
-												</button>
-											)}
-										</div>
-									</header>
-								</div>
-								<ul className="context-usage-categories work-cluster-cache-list">
-									{stepUsages.map((st, idx) => (
-										<li key={st.id} className={`work-cluster-cache-row${st.source === "bili" ? " is-bili" : ""}`}>
-											<span
-												className="context-usage-label work-cluster-cache-step"
-												title={st.source === "bili" ? `[bili] ${st.label}` : st.label}
-											>
-												<span className="work-cluster-cache-idx">{`#${idx + 1}`}</span>
-												{st.source === "bili" && <span className="work-cluster-cache-badge">bili</span>}
-												<span className="work-cluster-cache-name">{st.label}</span>
-											</span>
-											<span className="context-usage-value work-cluster-cache-val">
-												<span className="work-cluster-cache-pct">{`${(st.hitRate * 100).toFixed(1)}%`}</span>
-												<span className="work-cluster-cache-tok">
-													{`读 ${formatTokens(st.cacheRead)} / 入 ${formatTokens(st.totalInput)} / 出 ${formatTokens(st.output)}`}
-												</span>
-											</span>
-										</li>
-									))}
-								</ul>
-								{hasSummary && (
-									<div className="work-cluster-cache-footer">
-										{isWorking && liveLastMetrics && (
-											<div className="work-cluster-cache-row is-summary">
-												<span className="context-usage-label work-cluster-cache-step">最新一次调用</span>
-												<span className="context-usage-value work-cluster-cache-val">
-													<span className="work-cluster-cache-pct">{`${(liveLastMetrics.hitRate * 100).toFixed(1)}%`}</span>
-													<span className="work-cluster-cache-tok">
-														{`读 ${formatTokens(liveLastMetrics.read)} / 入 ${formatTokens(liveLastMetrics.totalInput)} / 出 ${formatTokens(liveLastMetrics.output)}`}
-													</span>
-												</span>
-											</div>
-										)}
-										{summedTurnMetrics && (stepUsages.length > 1 || isWorking) && (
-											<div className="work-cluster-cache-row is-summary">
-												<span className="context-usage-label work-cluster-cache-step">本轮累计</span>
-												<span className="context-usage-value work-cluster-cache-val">
-													<span className="work-cluster-cache-pct">{`${(summedTurnMetrics.hitRate * 100).toFixed(1)}%`}</span>
-													<span className="work-cluster-cache-tok">
-														{`读 ${formatTokens(summedTurnMetrics.read)} / 入 ${formatTokens(summedTurnMetrics.totalInput)} / 出 ${formatTokens(summedTurnMetrics.output)}`}
-													</span>
-												</span>
-											</div>
-										)}
-									</div>
-								)}
-							</div>
-						);
-						return isMobileCacheSheet ? (
-							<div className="work-cluster-cache-backdrop" onClick={() => setCachePopOpen(false)}>
-								{panelNode}
-							</div>
-						) : (
-							panelNode
-						);
-					})(),
-					document.body,
-				)}
-			{hasWork && expanded && (
-				<div
-					className="work-cluster-scroll"
-					ref={workScrollRef}
-					onScroll={handleWorkScroll}
-					onClickCapture={handleWorkClickCapture}
-				>
-					{split.work.map((m) => renderCard(m, isDenseWork))}
-				</div>
-			)}
-			{split.fin && <div className="work-cluster-final">{renderCard(split.fin, false)}</div>}
-		</div>
-	);
-});
 
 interface MessageListProps {
 	messageLabels?: ReadonlyMap<string, string>;
@@ -898,20 +176,7 @@ export function MessageList({
 	const liveStreamingMessage = useLiveStreamingMessage(state.conversationId, state.streamingMessage ?? null, !preview);
 	const t = useT();
 	const exportImage = useExportImage();
-	// 与服务端 MOBILE_VIEWPORT_MAX_WIDTH = 768 对齐：手机端首屏 80 条配 100 阈值，桌面端首屏 100 条配 120 阈值
-	const [isMobileViewport, setIsMobileViewport] = useState(() =>
-		typeof window !== "undefined" && typeof window.matchMedia === "function"
-			? window.matchMedia("(max-width: 768px)").matches
-			: false,
-	);
-	useEffect(() => {
-		if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
-		const mq = window.matchMedia("(max-width: 768px)");
-		const sync = () => setIsMobileViewport(mq.matches);
-		sync();
-		mq.addEventListener("change", sync);
-		return () => mq.removeEventListener("change", sync);
-	}, []);
+	const isMobileViewport = useIsMobileViewport();
 	const flowStream = useFlowStreamMode();
 	const windowConfig = useMemo(
 		() => deriveMessageWindowConfig({ keepRecent, flowStream, isMobile: isMobileViewport }),
@@ -1444,92 +709,18 @@ export function MessageList({
 		return m;
 	}, [questions]);
 
-	const [activeIdx, setActiveIdx] = useState(-1);
-	const activeIdxRef = useRef(-1);
-	const activeRafRef = useRef(0);
-	const questionsRef = useRef(questions);
-	useEffect(() => {
-		questionsRef.current = questions;
-	}, [questions]);
-
-	const updateActiveFromScroll = useCallback(() => {
-		const el = scrollRef.current;
-		const qs = questionsRef.current;
-		if (!el || qs.length === 0) return;
-		if (stickRef.current && !escapedRef.current) {
-			const lastIdx = qs.length - 1;
-			if (lastIdx !== activeIdxRef.current) {
-				activeIdxRef.current = lastIdx;
-				setActiveIdx(lastIdx);
-			}
-			return;
-		}
-		const containerTop = el.getBoundingClientRect().top;
-		const margin = 140;
-		let best = -1;
-		for (let i = 0; i < qs.length; i++) {
-			const node = elsRef.current.get(qs[i].id) ?? el.querySelector<HTMLElement>(`[data-msg-id="${qs[i].id}"]`);
-			if (!node) continue;
-			if (node.getBoundingClientRect().top <= containerTop + margin) best = i;
-			else break;
-		}
-		if (best !== activeIdxRef.current) {
-			activeIdxRef.current = best;
-			setActiveIdx(best);
-		}
-	}, []);
-
-	const scheduleActiveFromScroll = useCallback(() => {
-		if (activeRafRef.current) return;
-		activeRafRef.current = requestAnimationFrame(() => {
-			activeRafRef.current = 0;
-			updateActiveFromScroll();
-		});
-	}, [updateActiveFromScroll]);
-
-	useEffect(() => () => cancelAnimationFrame(activeRafRef.current), []);
-
-	useEffect(() => {
-		updateActiveFromScroll();
-	}, [questions, updateActiveFromScroll]);
+	const { activeIdx, setActiveIdx, activeIdxRef, questionsRef, scheduleActiveFromScroll } = useQuestionNavActive({
+		questions,
+		scrollRef,
+		elsRef,
+		stickRef,
+		escapedRef,
+	});
 
 	const expand = useCallback((id: string) => {
 		setExpanded((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
 	}, []);
 
-	useLayoutEffect(() => {
-		setExportMessageCatalog(
-			liveMessages.filter(isExportableMessage).map((m) => ({ id: m.id, role: m.role, content: m.content })),
-		);
-	}, [liveMessages]);
-
-	useEffect(() => {
-		if (!exportImage.open) return;
-		for (const id of exportImage.selectedIds) expand(id);
-		setPinned((prev) => {
-			let changed = false;
-			const next = new Set(prev);
-			for (const id of exportImage.selectedIds) {
-				if (!next.has(id)) {
-					next.add(id);
-					changed = true;
-				}
-			}
-			return changed ? next : prev;
-		});
-	}, [exportImage.open, exportImage.selectedIds, expand]);
-
-	useEffect(() => {
-		const onKey = (e: KeyboardEvent) => {
-			if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== "f") return;
-			const target = e.target as HTMLElement | null;
-			if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
-			e.preventDefault();
-			setSearchOpen(true);
-		};
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, []);
 	const collapse = useCallback((id: string) => {
 		setExpanded((prev) => {
 			if (!prev.has(id)) return prev;
@@ -1538,6 +729,9 @@ export function MessageList({
 			return next;
 		});
 	}, []);
+
+	useExportImageCatalogSync({ liveMessages, exportImage, expand, setPinned });
+	useSearchShortcut(setSearchOpen);
 
 	// 跳转目标先记录、由 useLayoutEffect 在目标节点挂载后同步定位，避免在 React 生命周期内 flushSync
 	const pendingJumpIdRef = useRef<string | null>(null);
@@ -1580,28 +774,10 @@ export function MessageList({
 		[precedingQuestions, onEdit, jumpTo, state.sessionFile],
 	);
 
-	const [freshCompactionId, setFreshCompactionId] = useState<string | null>(null);
-	const compactionSeenRef = useRef<{ convId: string; ids: Set<string> } | null>(null);
-	const jumpedCompactionRef = useRef<string | null>(null);
-	useEffect(() => {
-		const cur = compactionSeenRef.current;
-		if (!cur || cur.convId !== state.conversationId) {
-			compactionSeenRef.current = {
-				convId: state.conversationId,
-				ids: new Set(liveMessages.filter((m) => m.role === "compactionSummary").map((m) => m.id)),
-			};
-			jumpedCompactionRef.current = null;
-			setFreshCompactionId(null);
-			return;
-		}
-		for (const m of liveMessages) {
-			if (m.role === "compactionSummary" && !cur.ids.has(m.id)) {
-				cur.ids.add(m.id);
-				setFreshCompactionId(m.id);
-				break;
-			}
-		}
-	}, [liveMessages, state.conversationId]);
+	const { freshCompactionId, jumpedCompactionRef } = useFreshCompactionId({
+		liveMessages,
+		conversationId: state.conversationId,
+	});
 	const jumpMsgId = useMemo(() => {
 		if (!jumpTarget) return null;
 		return liveMessages.find((m) => m.role === jumpTarget.role && m.timestamp === jumpTarget.timestamp)?.id ?? null;
@@ -1709,17 +885,8 @@ export function MessageList({
 	}, [convKey, messages.length, state.sessionFile, jumpTarget, urlJumpMessageId, pinToBottom]);
 
 	const hideQuestionNav = useHideQuestionNav();
-	const [railH, setRailH] = useState(0);
 	const hasQuestions = questions.length > 0 && !hideQuestionNav;
-	useLayoutEffect(() => {
-		const rail = railRef.current;
-		if (!rail) return;
-		const update = () => setRailH(rail.clientHeight);
-		update();
-		const observer = new ResizeObserver(update);
-		observer.observe(rail);
-		return () => observer.disconnect();
-	}, [hasQuestions, railRef]);
+	const railH = useQuestionRailHeight(railRef, hasQuestions);
 	const {
 		indices: railIndices,
 		gap: railGap,

@@ -25,22 +25,7 @@ import { getLiveMessagesSnapshot } from "../messages-store";
 import { isZhLocale, useT, useI18n } from "../i18n";
 import { appSend, useAppField, useIsDsh, useEngineCapabilities } from "../app-globals";
 import { mapCanvasHits, searchCanvasMentions } from "../canvas-mentions";
-import {
-	applyTemplateFill,
-	mergeRecalledDraft,
-	selectDraftToRestore,
-	shouldPreserveDraftOnSwitch,
-	shouldConfirmTemplateFill,
-	type TemplateFillChoice,
-} from "../composer-draft";
-import {
-	getLastSessionSwitchTime,
-	registerDraftSink,
-	registerFocusSink,
-	registerInsertSink,
-	registerRemoveMentionSink,
-} from "../composer-bridge";
-import { shouldSkipInsertion } from "../composer-insert";
+import { applyTemplateFill, type TemplateFillChoice } from "../composer-draft";
 import { attachmentKey, goalMaterialsOf, hasSendableContent, sendBlockedReason } from "../composer-gate";
 import { setGoalCompose, setGoalPlan, useGoalCompose, useGoalPlan, useGoalRefine } from "../goal-compose";
 import { caretVisualLineFlags } from "../caret-visual-line";
@@ -68,12 +53,13 @@ import { copyTextToClipboard } from "../use-copy-feedback";
 import { useImeCompositionGuard } from "../use-ime-composition-guard";
 import { groupByAlign } from "../ui-slots";
 import { nextSearchReqId } from "../search-req-id";
-import { DRAFT_TEXT_CAP, GLOBAL_DRAFT_LOCAL_KEY, persistLocalDraft, readLocalDraft } from "../composer-local-draft";
+import { DRAFT_TEXT_CAP, GLOBAL_DRAFT_LOCAL_KEY, persistLocalDraft } from "../composer-local-draft";
 
+import { useChatInputExternalSinks } from "../hooks/useChatInputExternalSinks";
+import { useChatInputDraftSync } from "../hooks/useChatInputDraftSync";
 import { ModelThinking } from "./ModelThinking";
 import { SystemScreenshotButton } from "./SystemScreenshotButton";
 import { groupConversationHits, groupMessageTargets } from "../device-group-messages";
-import { subscribeBotReference } from "../bot-reference";
 import {
 	insertGroupMember,
 	registerGroupMemberSink,
@@ -253,13 +239,6 @@ export const ChatInput = memo(function ChatInput({
 	const goalPlan = useGoalPlan();
 	const goalActive = Boolean(goal?.goal) || Boolean(goal?.wizard?.active);
 	const goalMode = !groupDevices && goalModeEnabled && goalCompose && !goalActive;
-	// 目标已在跑 / 目标模式不可用 / 换对话时退出撰写态，否则占位符会一直挂着「输入要达成的目标…」
-	useEffect(() => {
-		if (goalActive || !goalModeEnabled) setGoalCompose(false);
-	}, [goalActive, goalModeEnabled]);
-	useEffect(() => {
-		setGoalCompose(false);
-	}, [conversationId]);
 	const { locale } = useI18n();
 	const effectiveSendKey = useEffectiveSendKey(IS_TOUCH);
 	const isModEnter = effectiveSendKey === "mod-enter";
@@ -306,137 +285,11 @@ export const ChatInput = memo(function ChatInput({
 	const draftRef = useRef("");
 	const [groupPlanOnly, setGroupPlanOnly] = useState(false);
 	const lastRecallSeqRef = useRef(0);
-	useEffect(() => {
-		if (!recallDrafts || recallDrafts.length === 0) return;
-		const pending = recallDrafts.filter((d) => d.text && d.seq > lastRecallSeqRef.current);
-		if (pending.length === 0) return;
-		lastRecallSeqRef.current = pending[pending.length - 1].seq;
-		setMenu(null);
-		setText((prev) => {
-			const next = pending.reduce((acc, d) => mergeRecalledDraft(acc, d.text), prev);
-			menuTextRef.current = next;
-			return next;
-		});
-		historyIndexRef.current = -1;
-		draftRef.current = "";
-		requestAnimationFrame(() => {
-			const ta = taRef.current;
-			if (!ta) return;
-			ta.focus();
-			ta.selectionStart = ta.selectionEnd = ta.value.length;
-		});
-	}, [recallDrafts]);
-
-	useEffect(() => {
-		if (groupDevices) return;
-		registerDraftSink((incoming) => {
-			setMenu(null);
-			setText((prev) => {
-				const next = mergeRecalledDraft(prev, incoming);
-				menuTextRef.current = next;
-				return next;
-			});
-			historyIndexRef.current = -1;
-			draftRef.current = "";
-			requestAnimationFrame(() => {
-				const ta = taRef.current;
-				if (!ta) return;
-				ta.focus();
-				ta.selectionStart = ta.selectionEnd = ta.value.length;
-			});
-		});
-		return () => registerDraftSink(null);
-	}, []);
-
-	useEffect(() => {
-		registerFocusSink(() => {
-			if (!IS_TOUCH) {
-				requestAnimationFrame(() => {
-					taRef.current?.focus();
-				});
-			}
-		});
-		return () => registerFocusSink(null);
-	}, []);
-
 	const textRef = useRef("");
 	textRef.current = text;
-	useEffect(() => {
-		if (groupDevices) return;
-		registerInsertSink((textToInsert) => {
-			// 只有 @ 提及才去重：同一条引用（浏览器标签页 / 终端选段）插第二次也是用户要的
-			if (shouldSkipInsertion(textRef.current, textToInsert)) return;
-			const ta = taRef.current;
-			const current = textRef.current;
-			// 正文源只有 ref：插完必须把三份镜像一起写，否则「草稿恢复」看到 textMirrorRef 还是空的，
-			// 下一帧就拿持久化的旧草稿 setText 把它盖掉（引用块只闪几十毫秒就没了）
-			const commitInsertion = (next: string) => {
-				textRef.current = next;
-				textMirrorRef.current = next;
-				menuTextRef.current = next;
-				touchedRef.current = true;
-				lastEditTsRef.current = Date.now();
-				setText(next);
-			};
-			if (!ta) {
-				commitInsertion(current + (current && !current.endsWith(" ") ? " " : "") + textToInsert);
-				return;
-			}
-			const start = ta.selectionStart ?? current.length;
-			const end = ta.selectionEnd ?? current.length;
-			const needsPrefixSpace = start > 0 && !/[\s([{]$/.test(current.slice(0, start));
-			const prefix = needsPrefixSpace ? " " : "";
-			const insert = prefix + textToInsert;
-			const next = current.slice(0, start) + insert + current.slice(end);
-			commitInsertion(next);
-			const newCursor = start + insert.length;
-			const isTouchCoarse = typeof window !== "undefined" && Boolean(window.matchMedia?.("(pointer: coarse)")?.matches);
-			const hasPreviewOverlay = typeof document !== "undefined" && Boolean(document.querySelector(".fp-overlay"));
-			requestAnimationFrame(() => {
-				// 移动端触屏或文件预览浮层仍打开时不主动 focus，避免误唤醒系统输入法或抢走弹层焦点
-				if (!isTouchCoarse && !hasPreviewOverlay) {
-					ta.focus();
-				}
-				ta.selectionStart = ta.selectionEnd = newCursor;
-			});
-		});
-		return () => registerInsertSink(null);
-	}, []);
-
-	useEffect(() => {
-		if (groupDevices) return;
-		registerRemoveMentionSink((mention) => {
-			setText((prev) => {
-				const special = new Set([
-					".",
-					"*",
-					"+",
-					"?",
-					"^",
-					"$",
-					"{",
-					"}",
-					"(",
-					")",
-					"|",
-					"[",
-					"]",
-					String.fromCharCode(92),
-				]);
-				const escaped = mention
-					.split("")
-					.map((ch) => (special.has(ch) ? String.fromCharCode(92) + ch : ch))
-					.join("");
-				const regex = new RegExp("(^|\\s)" + escaped + "(?:\\s|$)", "g");
-				let next = prev.replace(regex, (m, p) => (p === " " ? " " : ""));
-				next = next.replace(/ {2,}/g, " ").trim();
-				menuTextRef.current = next;
-				return next;
-			});
-		});
-		return () => registerRemoveMentionSink(null);
-	}, []);
-
+	// 上提声明：外部槽位 hook 需要在草稿恢复之前拿到这两份状态，声明提前不改变行为
+	const lastTextRef = useRef(text);
+	const [pendingFill, setPendingFill] = useState<string | null>(null);
 	const DRAFT_SAVE_DEBOUNCE_MS = 2000;
 	const draftSessionKey = sessionId ? `${conversationId ?? ""}${sessionId}` : null;
 	const draftLocalKey = preserveDraftAcrossConversations
@@ -472,6 +325,30 @@ export const ChatInput = memo(function ChatInput({
 	const selectedGroupDevices = useRef(new Set<string>());
 	const groupReferences = useRef<GroupMemberReference[]>([]);
 	const groupReferenceText = useRef("");
+	// 外部槽位与事件桥接（recallDrafts 回填 / draft·focus·insert·removeMention sink / Bot 引用 / 快捷填词 / Esc）：
+	// 必须先于下面的草稿同步 hook 调用，否则草稿恢复会把回填内容盖掉
+	useChatInputExternalSinks({
+		groupDevices,
+		recallDrafts,
+		setText,
+		setMenu,
+		setPendingFill,
+		setShowHelp,
+		showHelp,
+		pendingFill,
+		taRef,
+		textRef,
+		textMirrorRef,
+		menuTextRef,
+		lastTextRef,
+		draftRef,
+		historyIndexRef,
+		lastRecallSeqRef,
+		touchedRef,
+		lastEditTsRef,
+		groupReferences,
+		groupReferenceText,
+	});
 	useEffect(() => {
 		groupReferences.current = [];
 		groupReferenceText.current = textRef.current;
@@ -497,42 +374,6 @@ export const ChatInput = memo(function ChatInput({
 			});
 		});
 	}, [sessionId, Boolean(groupDevices)]);
-	// 「引用到对话」：左栏智能体右键 → 把这个 Bot 作为 @ 目标塞进输入框。
-	// 群组房间里必须落成成员 chip（`@名字(id)`），否则 @ 不是发送目标；主对话里就是一句普通文本。
-	useEffect(
-		() =>
-			subscribeBotReference((bot) => {
-				const member = groupDevices?.find((device) => device.id === bot.botId || device.name === bot.name);
-				const ta = taRef.current;
-				const current = textRef.current;
-				const start = ta?.selectionStart ?? current.length;
-				const end = ta?.selectionEnd ?? current.length;
-				const next = member ? insertGroupMember(current, start, member) : undefined;
-				const token = `@${bot.name}`;
-				const prefix = start > 0 && !/[\s([{]$/.test(current.slice(0, start)) ? " " : "";
-				const insert = next ? next.text.slice(start, next.cursor) : `${prefix}${token} `;
-				const resolved = next ?? {
-					text: current.slice(0, start) + insert + current.slice(end),
-					cursor: start + insert.length,
-				};
-				if (member) {
-					groupReferences.current = [
-						...groupReferences.current,
-						{ start: resolved.cursor - member.name.length - 2, end: resolved.cursor - 1, member },
-					];
-					groupReferenceText.current = resolved.text;
-				}
-				textMirrorRef.current = resolved.text;
-				textRef.current = resolved.text;
-				menuTextRef.current = resolved.text;
-				setText(resolved.text);
-				requestAnimationFrame(() => {
-					taRef.current?.focus();
-					taRef.current?.setSelectionRange(resolved.cursor, resolved.cursor);
-				});
-			}),
-		[groupDevices],
-	);
 	const noteComposerEdit = (value: string) => {
 		if (groupDevices) {
 			groupReferences.current = updateGroupMemberReferences(groupReferenceText.current, value, groupReferences.current);
@@ -571,123 +412,6 @@ export const ChatInput = memo(function ChatInput({
 		refreshMenus(value, cursor);
 		noteComposerEdit(value);
 	};
-
-	useEffect(() => {
-		const scope = draftSessionKey;
-		const sid = sessionId;
-		const localKey = draftLocalKey;
-		return () => {
-			if (draftTimerRef.current) {
-				clearTimeout(draftTimerRef.current);
-				draftTimerRef.current = null;
-			}
-			const curText = textMirrorRef.current;
-			if (touchedRef.current && curText.trim()) {
-				if (scope && sid && localKey) {
-					persistComposerDraft(sid, localKey, curText, lastEditTsRef.current);
-				}
-				const switchTime = getLastSessionSwitchTime();
-				const userEditedAfterSwitch = Boolean(switchTime > 0 && lastEditTsRef.current > switchTime);
-				pendingCarryOverRef.current = { text: curText, userEditedAfterSwitch };
-			} else {
-				pendingCarryOverRef.current = null;
-			}
-		};
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [draftSessionKey]);
-
-	useEffect(() => {
-		draftScopeRef.current = draftSessionKey;
-		const carryInfo = pendingCarryOverRef.current;
-		pendingCarryOverRef.current = null;
-
-		if (preserveAcrossRef.current) {
-			// 全局共享草稿模式：切换对话保留当前输入框内容（含已清空状态），不恢复目标对话的旧草稿
-			touchedRef.current = Boolean(textMirrorRef.current.trim());
-			setMenu(null);
-			historyIndexRef.current = -1;
-			return;
-		}
-
-		const carryText = carryInfo?.text ?? null;
-		const userEditedAfterSwitch = carryInfo?.userEditedAfterSwitch ?? false;
-
-		const existingLocal = draftLocalKey ? readLocalDraft(draftLocalKey) : null;
-		const hasExistingDraft = Boolean(
-			(sessionDraft && sessionDraft.text?.trim() && sessionDraft.ts > 0) ||
-			(existingLocal && existingLocal.text?.trim()),
-		);
-
-		const shouldPreserve = shouldPreserveDraftOnSwitch(
-			carryText,
-			userEditedAfterSwitch,
-			hasMessages ? 1 : 0,
-			hasExistingDraft,
-			preserveAcrossRef.current,
-		);
-
-		if (shouldPreserve && carryText !== null && draftLocalKey && sessionId) {
-			touchedRef.current = true;
-			appliedDraftTsRef.current = Date.now();
-			textMirrorRef.current = carryText;
-			lastEditTsRef.current = appliedDraftTsRef.current;
-			setText(carryText);
-			if (!hasExistingDraft) {
-				persistComposerDraft(sessionId, draftLocalKey, carryText, lastEditTsRef.current);
-			}
-		} else {
-			touchedRef.current = false;
-			appliedDraftTsRef.current = 0;
-			textMirrorRef.current = "";
-			lastEditTsRef.current = 0;
-			setText("");
-		}
-		setMenu(null);
-		historyIndexRef.current = -1;
-	}, [draftSessionKey]);
-
-	const prevSessionKeyRef = useRef<string | null>(null);
-	useEffect(() => {
-		const isNewChat = !hasMessages;
-		const sessionChanged = prevSessionKeyRef.current !== null && prevSessionKeyRef.current !== draftSessionKey;
-		const isInitialNewChat = prevSessionKeyRef.current === null && isNewChat;
-		prevSessionKeyRef.current = draftSessionKey;
-		if (ready && !IS_TOUCH && (sessionChanged || isInitialNewChat)) {
-			requestAnimationFrame(() => {
-				taRef.current?.focus();
-			});
-		}
-	}, [draftSessionKey, hasMessages, ready]);
-
-	useEffect(() => {
-		if (!draftLocalKey) return;
-		if (preserveAcrossRef.current) {
-			if (globalDraftLoadedRef.current || touchedRef.current || textMirrorRef.current !== "") return;
-			globalDraftLoadedRef.current = true;
-			const local = readLocalDraft(GLOBAL_DRAFT_LOCAL_KEY);
-			if (!local) return;
-			appliedDraftTsRef.current = local.ts;
-			textMirrorRef.current = local.text;
-			lastEditTsRef.current = local.ts;
-			setText(local.text);
-			refreshMenus(local.text, null);
-			return;
-		}
-		if (!draftSessionKey) return;
-		if (touchedRef.current) return;
-		if (textMirrorRef.current !== "") return;
-		const cappedServer =
-			sessionDraft && sessionDraft.text
-				? { text: sessionDraft.text.slice(0, DRAFT_TEXT_CAP), ts: sessionDraft.ts }
-				: null;
-		const best = selectDraftToRestore(cappedServer, readLocalDraft(draftLocalKey), appliedDraftTsRef.current);
-		if (!best) return;
-		appliedDraftTsRef.current = best.ts;
-		textMirrorRef.current = best.text;
-		lastEditTsRef.current = best.ts;
-		setText(best.text);
-		refreshMenus(best.text, null);
-	});
 
 	const SOURCE_LABEL: Record<SlashCommandInfo["source"], string> = {
 		builtin: t("slashBuiltin"),
@@ -830,6 +554,35 @@ export const ChatInput = memo(function ChatInput({
 			}, 3000);
 		});
 	};
+
+	// 跨会话草稿同步 / 恢复与目标撰写态自动退出：必须放在 refreshMenus 之后（hook 入参直接引用它）
+	// 且在外部槽位 hook 之后调用，保持「回填 → 草稿恢复」的副作用顺序
+	useChatInputDraftSync({
+		goalActive,
+		goalModeEnabled,
+		conversationId,
+		sessionId,
+		sessionDraft,
+		hasMessages,
+		ready,
+		draftSessionKey,
+		draftLocalKey,
+		setText,
+		setMenu,
+		refreshMenus,
+		persistComposerDraft,
+		taRef,
+		textMirrorRef,
+		historyIndexRef,
+		lastEditTsRef,
+		touchedRef,
+		appliedDraftTsRef,
+		globalDraftLoadedRef,
+		draftTimerRef,
+		draftScopeRef,
+		pendingCarryOverRef,
+		preserveAcrossRef,
+	});
 
 	useEffect(() => {
 		if (!fileSearch || !fileSearch.ok) return;
@@ -1017,7 +770,6 @@ export const ChatInput = memo(function ChatInput({
 	const connected = ready;
 	const sessionReady = ready && Boolean(sessionId);
 
-	const lastTextRef = useRef(text);
 	useEffect(() => {
 		lastTextRef.current = text;
 	}, [text]);
@@ -1026,7 +778,6 @@ export const ChatInput = memo(function ChatInput({
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [slashCommands]);
 
-	const [pendingFill, setPendingFill] = useState<string | null>(null);
 	const resolvePendingFill = (choice: TemplateFillChoice) => {
 		const incoming = pendingFill;
 		setPendingFill(null);
@@ -1039,39 +790,6 @@ export const ChatInput = memo(function ChatInput({
 		}
 		requestAnimationFrame(() => taRef.current?.focus());
 	};
-	useEffect(() => {
-		if (groupDevices) return;
-		const onFill = (e: Event) => {
-			const detail = (e as CustomEvent<string>).detail;
-			if (typeof detail !== "string") return;
-			if (shouldConfirmTemplateFill(lastTextRef.current, detail)) {
-				setPendingFill(detail);
-				return;
-			}
-			setMenu(null);
-			menuTextRef.current = detail;
-			setText(detail);
-			taRef.current?.focus();
-		};
-		window.addEventListener("pi-web:fill", onFill);
-		return () => window.removeEventListener("pi-web:fill", onFill);
-	}, []);
-
-	useEffect(() => {
-		if (!showHelp && pendingFill === null) return;
-		const onKey = (e: KeyboardEvent) => {
-			if (e.key === "Escape") {
-				if (pendingFill !== null) {
-					setPendingFill(null);
-					requestAnimationFrame(() => taRef.current?.focus());
-				} else {
-					setShowHelp(false);
-				}
-			}
-		};
-		window.addEventListener("keydown", onKey);
-		return () => window.removeEventListener("keydown", onKey);
-	}, [showHelp, pendingFill]);
 
 	const placeholderText = groupDevices
 		? groupPrimaryBotName
