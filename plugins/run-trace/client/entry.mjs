@@ -1,8 +1,6 @@
 import { esc } from "@pi-web-ui/plugin-sdk/client";
 import { detectLang, makeT } from "./i18n.mjs";
 
-const LANE_FILTER = { input: "input", model: "model", tools: "tools" };
-
 /** 泳道 / 页签 / 状态：接口取值 → 词典键（未知取值原样回退）。 */
 const LANE_KEY = { input: "laneInput", model: "laneModel", tools: "laneTools" };
 const TAB_KEY = { overview: "tabOverview", preview: "tabPreview", raw: "tabRaw", source: "tabSource" };
@@ -111,7 +109,6 @@ export default {
 		let tlItems = null;
 		let tlDomEl = null;
 		let tlConv = null;
-		let userZoomed = false;
 		let followEnabled = true;
 		let suppressSelect = false;
 		let tlRO = null;
@@ -435,8 +432,7 @@ export default {
 					}
 				});
 				tl.on("rangechanged", (props) => {
-					if (props.byUser) userZoomed = true;
-					hideTip();
+					if (props.byUser) hideTip();
 					scheduleEpsSync();
 					if (replay.on) refreshPlayhead(false);
 				});
@@ -445,7 +441,6 @@ export default {
 				});
 				tl.on("itemout", () => hideTip());
 				tlConv = selectedConvId;
-				userZoomed = false;
 				followEnabled = true;
 				try {
 					const aw = activeWindow(all);
@@ -955,7 +950,6 @@ ${lanes
 
 		function renderDetail() {
 			const c = convOf(selectedConvId ?? "");
-			const all = visibleSegs();
 			const seg = allSegs().find((s) => s.key === selectedKey) ?? null;
 			const cached = seg ? detailCache.get(`${selectedConvId}\n${seg.key}`) : null;
 
@@ -1248,7 +1242,6 @@ ${kvRow(t("fConv"), esc(`${c.title ?? ""} · ${String(c.id).slice(0, 8)}`))}${kv
 				try {
 					flowStop();
 					tl?.fit({ animation: true });
-					userZoomed = false;
 					flowSpanSeen = flowWin()?.span ?? 0;
 					followEnabled = false;
 					rulerEl.querySelector(".act-follow")?.classList.remove("on");

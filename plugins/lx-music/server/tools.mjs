@@ -1,6 +1,6 @@
 import { getTopListSongs, getPlaylistDetail, searchMusics } from "./music-sdk.mjs";
 
-export function createMusicTool(host, userApi) {
+export function createMusicTool(host, _userApi) {
 	return {
 		name: "music_control",
 		description:

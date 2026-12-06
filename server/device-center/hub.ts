@@ -227,7 +227,6 @@ function handoff(value: unknown): Handoff | undefined {
 }
 const token = () => randomBytes(32).toString("base64url");
 const PAIR_TTL = 10 * 60 * 1000;
-const HISTORY = GROUP_RETENTION_LIMIT;
 
 export async function createDeviceHub(options: DeviceHubOptions) {
 	function currentSettings(): DeviceExecutionSettings {

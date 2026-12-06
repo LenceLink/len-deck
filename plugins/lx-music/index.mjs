@@ -3,7 +3,6 @@ import { createStore } from "./store.mjs";
 import {
 	getLyricInfo,
 	getMusicPlayUrl,
-	getTopList,
 	getTopLists,
 	getTopListSongs,
 	getPlaylists,

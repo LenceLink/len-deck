@@ -139,20 +139,7 @@ import { CanvasOrchestrator } from "./canvas/canvas-orchestrator.js";
 import { executeScheduledCanvas, validateScheduledCanvas } from "./canvas/canvas-scheduled-task.js";
 import { setCanvasBroadcaster, setCanvasRuntime } from "./canvas/canvas-agent-tool.js";
 import { handleCanvasMessage } from "./canvas/canvas-dispatch.js";
-import type {
-	ThinkingLevel,
-	ClientMessage,
-	UiApprovalRule,
-	UiLayoutPrefs,
-	CommandDef,
-	PromptAttachment,
-	ServerMessage,
-	UiServiceInfo,
-	UiSubagentTemplate,
-	AgentEngineCapabilities,
-	NativeCliConfig,
-	TerminalInfo,
-} from "./protocol.js";
+import type { ClientMessage, ServerMessage } from "./protocol.js";
 
 for (const k of Object.keys(process.env)) {
 	if (
@@ -780,7 +767,7 @@ import { DurableAgentService } from "./durable/index.js";
 import { probeAllEngines, probeEngine, getCachedEngineStatuses } from "./engine-probe.js";
 import type { EngineId } from "./protocol.js";
 
-import type { DispatchSession, EngineService, TerminalManagerLike } from "./engine-service.js";
+import type { DispatchSession, EngineService } from "./engine-service.js";
 
 let piServiceInstance: AgentService | null = null;
 let dshServiceInstance: DshAgentService | null = null;
@@ -1750,7 +1737,7 @@ wss.on("connection", (ws) => {
 				return;
 
 			dispatchInlineMessage(
-				{ msg, cs, targetSvc, clientId },
+				{ msg, cs, clientId },
 				{
 					send,
 					sendShared,

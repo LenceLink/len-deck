@@ -2,8 +2,6 @@ import { renameSync } from "node:fs";
 import {
 	DEFAULT_ENGINE_IDLE_TIMEOUT_MIN,
 	DEFAULT_ENGINE_KEEP_COUNT,
-	normalizeEngineIdleTimeoutMin,
-	normalizeEngineKeepCount,
 	setEngineIdleTimeoutMin,
 	setEngineKeepCount,
 } from "./domains/engine-idle-timeout.js";

@@ -85,7 +85,6 @@ export async function deleteSession({
 	signal,
 	fetchImpl = globalThis.fetch,
 	baseUrl = HTTP_BASE,
-	timeoutMs = REQUEST_TIMEOUT_MS,
 } = {}) {
 	const t = assertToken(token);
 	const ids = Array.isArray(sessionIds) ? sessionIds : [sessionIds];

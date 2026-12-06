@@ -10,13 +10,7 @@ import { resolveDefaultPkgRoot } from "./plugin-updater.js";
 // shellQuotePosix 的单源在 shell-quote.ts；这里 re-export 是为了不让 6+ 个既有 import 点全部改一遍。
 import { shellQuotePosix } from "./shell-quote.js";
 import { IMAGE_SNIFF_BYTES, imageMimeOfExt, isAudioFile, previewKind, sniffImageMime } from "./text-sniff.js";
-import type {
-	EditOperations,
-	FindOperations,
-	LsOperations,
-	ReadOperations,
-	WriteOperations,
-} from "@earendil-works/pi-coding-agent";
+import type { FindOperations, LsOperations, ReadOperations, WriteOperations } from "@earendil-works/pi-coding-agent";
 import { openVersionedDoc, type VersionedDoc } from "./versioned-doc.js";
 import type {
 	RemoteSshDirItem,

@@ -1008,25 +1008,25 @@ export default {
 					{
 						type: "num",
 						label: t("crop.x"),
-						get: (st) => Math.round(cropRect(item).x),
+						get: (_st) => Math.round(cropRect(item).x),
 						set: (st, v) => setCrop(st, "x", v),
 					},
 					{
 						type: "num",
 						label: t("crop.y"),
-						get: (st) => Math.round(cropRect(item).y),
+						get: (_st) => Math.round(cropRect(item).y),
 						set: (st, v) => setCrop(st, "y", v),
 					},
 					{
 						type: "num",
 						label: t("crop.w"),
-						get: (st) => Math.round(cropRect(item).w),
+						get: (_st) => Math.round(cropRect(item).w),
 						set: (st, v) => setCrop(st, "w", v),
 					},
 					{
 						type: "num",
 						label: t("crop.h"),
-						get: (st) => Math.round(cropRect(item).h),
+						get: (_st) => Math.round(cropRect(item).h),
 						set: (st, v) => setCrop(st, "h", v),
 					},
 					{

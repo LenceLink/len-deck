@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { resolveEngineCliLaunch } from "../../engine-cli.js";
 import type { PromptAttachment, QuestionAnswer, UiQuestion, UiQuestionOption } from "../../protocol.js";
-import { BaseAgentDriver, type AgentCapabilities, type AgentEventSink, type AgentTurnMeta } from "../driver-base.js";
+import { BaseAgentDriver, type AgentCapabilities, type AgentEventSink } from "../driver-base.js";
 import { collectEnabledMcpServers, toAcpMcpServers } from "../engine-mcp.js";
 import { decodeInlineImage, describeCliAttachment } from "../universal-attachments.js";
 import { probeEngineCliVersion } from "../../engine-cli.js";
@@ -28,11 +28,7 @@ import { probeEngineCliVersion } from "../../engine-cli.js";
  * - session/prompt 结果无 usage 字段，因此 token 统计仅来自 usage_update。
  */
 
-import {
-	getEngineIdleTimeoutMs,
-	touchPersistentEngine,
-	unregisterPersistentEngine,
-} from "../engine-idle-timeout.js";
+import { getEngineIdleTimeoutMs, touchPersistentEngine, unregisterPersistentEngine } from "../engine-idle-timeout.js";
 
 const RPC_TIMEOUT_MS = 30 * 1000;
 const PROMPT_STARTUP_CHECK_MS = 20 * 1000;
@@ -486,7 +482,9 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		} else {
 			picked =
 				entry.options.find((o) => /^allow_once$/i.test(kindOf(o))) ??
-				entry.options.find((o) => !/reject|deny|allow_always/i.test(kindOf(o)) && /(?:^|_)allow(?:_|$)/i.test(kindOf(o)));
+				entry.options.find(
+					(o) => !/reject|deny|allow_always/i.test(kindOf(o)) && /(?:^|_)allow(?:_|$)/i.test(kindOf(o)),
+				);
 		}
 		// 引擎没给拒绝项时用 cancelled 语义终止，同样不会让引擎挂住。
 		const result = picked?.optionId
@@ -692,8 +690,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 	private ensureCleanProcessForSession(targetSessionId: string | null): void {
 		if (!this.activeProcess || this.activeTurns.size > 0) return;
 		const hasUnfinishedRpc = this.pendingRpcs.size > 0;
-		const switchingSession =
-			this.processHasSession && (!targetSessionId || !this.loadedSessions.has(targetSessionId));
+		const switchingSession = this.processHasSession && (!targetSessionId || !this.loadedSessions.has(targetSessionId));
 		if (hasUnfinishedRpc || switchingSession) {
 			this.stopPersistentProcess();
 		}
@@ -1310,7 +1307,8 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 			const realPrompt = realUsage?.prompt_tokens;
 			const realCompletion = realUsage?.completion_tokens;
 			if (typeof realPrompt === "number" && Number.isFinite(realPrompt) && realPrompt > 0) {
-				turn.contextTokens = realPrompt + (typeof realCompletion === "number" && Number.isFinite(realCompletion) ? realCompletion : 0);
+				turn.contextTokens =
+					realPrompt + (typeof realCompletion === "number" && Number.isFinite(realCompletion) ? realCompletion : 0);
 				updated = true;
 			}
 			if (typeof update.size === "number" && update.size > 0) {
@@ -1672,9 +1670,8 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 						if (userTextOf(msg) !== turn.promptText.trim()) continue;
 						// 本会话归属明确时，候选 user 消息必须属于同一请求，排除并行会话里相同的 prompt。
 						if (ownRequestId) {
-							const candidateRequestId = (
-								msg.providerData as { conversationRequestId?: unknown } | undefined
-							)?.conversationRequestId;
+							const candidateRequestId = (msg.providerData as { conversationRequestId?: unknown } | undefined)
+								?.conversationRequestId;
 							if (candidateRequestId !== ownRequestId) continue;
 						}
 						const ts = typeof msg.timestamp === "number" ? msg.timestamp : 0;

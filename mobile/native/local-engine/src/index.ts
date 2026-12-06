@@ -1,5 +1,5 @@
 import { registerPlugin } from "@capacitor/core";
-import type { LocalEngineEndpoint, LocalEnginePlugin, LocalEngineStatus } from "./definitions";
+import type { LocalEngineEndpoint, LocalEnginePlugin } from "./definitions";
 
 export type * from "./definitions";
 

@@ -1074,7 +1074,6 @@ export default {
 		const terminalBody = el.querySelector(".bili-action-terminal-body");
 		const btnClearTerminal = el.querySelector(".bili-btn-clear-terminal");
 		const btnRunTop = el.querySelector(".bili-btn-run-top");
-		const detailLedger = el.querySelector(".bili-ledger");
 		const detailLedgerRows = el.querySelector(".bili-ledger-rows");
 		const reportSelect = el.querySelector(".bili-report-select");
 		const reportContent = el.querySelector(".bili-report-content");
@@ -2047,7 +2046,6 @@ export default {
 		// ══ v2.5 详情弹窗 + 时间范围切换 ══
 		const detailRoot = el.querySelector(".bili-detail");
 		let currentDetailBv = "";
-		let currentDetailItem = null;
 
 		function bindCardClicks() {
 			cardsGrid.querySelectorAll(".bili-b-card").forEach((card) => {
@@ -2109,13 +2107,9 @@ export default {
 					: act.favPartial
 						? t("favDetailPartial")
 						: t("favDetailOk", { day: esc(item.day) });
-			let cTitle = t("noRecordedComment");
 			let cDetail = act.comment ? "" : t("noPublicComment");
 			let cQuote = "";
 			if (act.comment) {
-				const st =
-					act.comment.state === "failed" ? t("dmStateFailed") : stateTxt(act.comment.state) || act.comment.state;
-				cTitle = `${t("commentedLabel")} · <span style="font-weight:400;color:var(--text-dim)">${esc(st)}${act.comment.day ? ` · ${esc(act.comment.day)}` : ""}${act.comment.rpid ? ` · rpid ${act.comment.rpid}` : ""}</span>`;
 				cQuote = esc(act.comment.text || "");
 			} else if (item?.commented) {
 				cDetail = t("commentTraceOnly");
@@ -2176,7 +2170,6 @@ export default {
 		function openDetail(item) {
 			if (!detailRoot || !item) return;
 			currentDetailBv = item.bvid;
-			currentDetailItem = item;
 			el.querySelector(".bili-detail-title").textContent = item.title || item.bvid;
 			el.querySelector(".bili-detail-sub").innerHTML =
 				`<em>${esc(item.bvid)}</em><em>${esc(item.up || t("upUnknown"))}</em><em>${esc(item.day)}</em><em class="detail-stat-sub">${t("statsLoading")}</em>`;

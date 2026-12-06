@@ -65,12 +65,7 @@ import { QuiesceRejectedError } from "../contracts/agent-contracts.js";
 import { NATIVE_COMMANDS, parseSlash } from "../slash-commands.js";
 import { discoverDiskSkills, readSkillInstruction } from "../skill-discovery.js";
 import { scanAtMentions, formatPromptWithSkills, formatUnavailableCanvasReference } from "../domains/attachments.js";
-import {
-	SessionDraftCache,
-	emitSessionSearchResults,
-	finalizeSessionSearchResults,
-	persistSessionTitles,
-} from "../domains/session-meta.js";
+import { SessionDraftCache, emitSessionSearchResults, persistSessionTitles } from "../domains/session-meta.js";
 import type { ProjectRunnerInfo, SessionOwnerInfo } from "../contracts/agent-contracts.js";
 import type { EngineService } from "../engine-service.js";
 import { bilingual, pick, resolveServerLang, type ServerLang } from "../i18n.js";

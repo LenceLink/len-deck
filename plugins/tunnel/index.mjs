@@ -157,7 +157,6 @@ export default {
 			lastNotifyAt: 0,
 			ctrlPending: new Map(),
 		};
-		let ctrlSeq = 0;
 		const readBodyJson = (req) =>
 			new Promise((resolve) => {
 				if (req.body !== undefined) return resolve(req.body ?? {});

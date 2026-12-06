@@ -1,4 +1,4 @@
-import { isSupportedEvery, MIN_EVERY_MINUTES, nextScheduleFire, scheduleText } from "./cron.mjs";
+import { isSupportedEvery, nextScheduleFire, scheduleText } from "./cron.mjs";
 
 export const STORE_VERSION = 1;
 

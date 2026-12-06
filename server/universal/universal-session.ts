@@ -102,7 +102,7 @@ import {
 	type ClientSettings,
 	settingsPresetToUi,
 } from "../client-state.js";
-import { messageTextWithQuotes } from "../text-quote.js";
+
 import { buildRebuiltContext, clampThinkingLevelToSupported } from "./universal-context-rebuild.js";
 import type { QuestionResult } from "../pending-question.js";
 import {
@@ -150,7 +150,7 @@ import {
 	buildCommitMsgPrompt,
 	sanitizeCommitMessage,
 } from "../scm-commitmsg.js";
-import { modelSessionId } from "../model-session.js";
+
 import { getAppVersion } from "../pkg-info.js";
 import { createQueuedEntry, removeQueuedEntry, toQueuedPromptItems, type QueuedMessageEntry } from "../queue-utils.js";
 import { splitQuotedPrompt } from "../text-quote.js";
@@ -1671,7 +1671,6 @@ export class UniversalSession implements DispatchSession {
 		// 启动新回合时强制重置 turnTiming，避免上一轮未正常收尾残留旧 startedAt 污染本轮耗时与 TTFT
 		startTurnTiming(conv, Date.now(), true);
 		const turnDriver = isBgStart ? this.driverFactory!(effectiveCwd) : this.driver;
-		const turnCwdKey = normalizePathKey(effectiveCwd);
 		const turnModel = isBgStart && conv.lastModel ? conv.lastModel : this.currentModel;
 		const turn = {
 			conv,

@@ -253,10 +253,6 @@ function createApp(root) {
 		}
 	}
 
-	function val(sel, key) {
-		const el = root.querySelector(`${sel}[data-${key.startsWith("data-") ? key.slice(5) : key}]`);
-		return el ? el.value : "";
-	}
 	function collect(prefix) {
 		const o = {};
 		root.querySelectorAll(`[data-${prefix}]`).forEach((el) => (o[el.dataset[prefix]] = el.value));

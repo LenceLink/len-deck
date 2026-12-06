@@ -10,7 +10,7 @@
  */
 import { deepLink } from "./indexer.mjs?v=2.4.0";
 import { dayKey } from "./store.mjs?v=2.4.0";
-import { fmtSeconds, jaccard, parseDurationSec, tokens } from "./taste.mjs?v=2.4.0";
+import { fmtSeconds, parseDurationSec, tokens } from "./taste.mjs?v=2.4.0";
 
 const STOP =
 	/(我想|想看|想找|想要|帮我|给我|找点|找找|推荐|有没有|一些|最近|这两天|视频|内容|值得|看看|关于|那种|可以|什么|怎么|如何|是不是|吗|呢|吧|的|了|和|与|或者|不要|别|不看)/g;
@@ -370,7 +370,7 @@ export class AskEngine {
 		// 用户主动问过的话题，记一条弱正反馈（0.2，45 天衰减）
 		this.taste.learnTopics(plan.topics, { weight: 0.2, origin: "ask" });
 
-		const { candidates, stats, seenSet } = await this.retrieve(plan, { emit, seen, signal, profile });
+		const { candidates, stats } = await this.retrieve(plan, { emit, seen, signal, profile });
 		if (!candidates.length) {
 			emit({ step: "abstain", message: "🫗 没有可核验的候选，按规则弃权，不硬凑。" });
 			const res = {

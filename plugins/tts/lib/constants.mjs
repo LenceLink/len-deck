@@ -27,8 +27,6 @@ export const PCM = Object.freeze({
 
 export const PLAYED_SEQ_UNIT_MS = 100;
 
-const TICKET_TTL_SECONDS = 600;
-
 export const VOICES = Object.freeze([
 	Object.freeze({
 		id: "mira",
@@ -79,10 +77,6 @@ export const VOICES = Object.freeze([
 		}),
 	}),
 ]);
-
-const VOICE_IDS = Object.freeze(VOICES.map((v) => v.id));
-
-const SHORT_LANGUAGE_CODES = Object.freeze(["ar", "en", "id", "ja", "ko", "ms", "th", "vi", "yue", "zh"]);
 
 export function getVoice(id) {
 	if (typeof id !== "string") return undefined;

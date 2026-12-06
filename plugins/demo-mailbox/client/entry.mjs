@@ -1,7 +1,5 @@
 import { esc } from "@pi-web-ui/plugin-sdk/client";
 
-let uid = 0;
-
 export default {
 	mount(container, ctx) {
 		container.innerHTML = `

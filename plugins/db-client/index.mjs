@@ -485,7 +485,7 @@ async function sqliteAdapter(cfg) {
 				.prepare(
 					`UPDATE ${qSqlite(t)} SET ${cols
 						.map(qSqlite)
-						.map((c, i) => `${c}=?`)
+						.map((c) => `${c}=?`)
 						.join(", ")} WHERE ${qSqlite(pkCol)}=?`,
 				)
 				.run(...Object.values(changes), pkVal);
@@ -1244,8 +1244,6 @@ export default {
 				);
 			}
 
-			const reply = (err, extra) =>
-				err ? fail(action, reqId, clientId, err) : respond(action, reqId, clientId, extra ?? {});
 			try {
 				switch (action) {
 					case "state": {

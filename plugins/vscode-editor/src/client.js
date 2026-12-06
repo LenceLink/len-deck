@@ -1384,7 +1384,6 @@ export default {
 		// 全局 tabs 仍是文档单源，组只负责“文件显示在哪个窗格”。
 		// ---------------------------------------------------------------------------
 		const emptyHintHTML = () => `${esc(tr("emptyMain"))}<br><small>${esc(tr("emptyHint"))}</small>`;
-		const groupById = (gid) => groups.get(gid) ?? null;
 		const activeGroup = () => groups.get(activeGroupId) ?? [...groups.values()][0] ?? null;
 		function groupOfTab(k) {
 			for (const g of groups.values()) if (g.keys.includes(k)) return g;
@@ -2917,7 +2916,7 @@ export default {
 			dirCache.clear();
 			flatFiles.clear();
 			flatLoaded = false;
-			for (const [k, t] of tabs.entries()) {
+			for (const [, t] of tabs.entries()) {
 				if (t.binary) continue;
 				const r = await req(t.scope, { action: "read", path: t.path });
 				if (r.ok && r.text != null) {
@@ -3028,10 +3027,6 @@ export default {
 				bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
 			}
 			return btoa(bin);
-		}
-
-		function setUploadProgress(text) {
-			setTask(text);
 		}
 
 		async function uploadOne(scope, baseDir, file, prog) {

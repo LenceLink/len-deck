@@ -267,7 +267,7 @@ function updatePipBtnState() {
 	}
 }
 
-function ensureGlobalAudio(apiBase) {
+function ensureGlobalAudio(_apiBase) {
 	if (!globalAudio) {
 		globalAudio = new Audio();
 		globalAudio.volume = globalState.volume;

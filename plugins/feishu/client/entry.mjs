@@ -426,7 +426,6 @@ function renderFeishuWorkbench(container, ctx) {
 					state.models = models;
 					for (const m of models) {
 						const id = typeof m === "string" ? m : m.id || m.name;
-						const opt = document.createElement ? null : null;
 						transModelSelect.insertAdjacentHTML(
 							"beforeend",
 							`<option value="${escapeHtml(id)}">${escapeHtml(id)}</option>`,

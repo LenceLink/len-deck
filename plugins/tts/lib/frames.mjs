@@ -26,14 +26,6 @@ export function parseAudioFrame(input) {
 	return { seq, payload };
 }
 
-function encodeAudioFrame(seq, payload) {
-	const body = payload instanceof Uint8Array ? payload : new Uint8Array(payload);
-	const out = new Uint8Array(FRAME_HEADER_BYTES + body.length);
-	new DataView(out.buffer).setUint32(0, seq >>> 0, false);
-	out.set(body, FRAME_HEADER_BYTES);
-	return out;
-}
-
 export function buildTtsUrl({
 	endpoint = WS_ENDPOINT,
 	sessionId,
@@ -165,10 +157,4 @@ export class FrameAssembler {
 			lastSeq: seqs.length ? seqs[seqs.length - 1] : null,
 		};
 	}
-}
-
-function assembleFrames(entries) {
-	const asm = new FrameAssembler();
-	for (const e of entries) asm.push(e.seq, e.payload);
-	return asm.audit();
 }

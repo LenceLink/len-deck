@@ -189,9 +189,6 @@ function createAudioReactiveEngine(getBgLayer) {
 	return { start, stop };
 }
 
-const THEME_MAP = {
-	obsidian: "wallpaper-obsidian",
-};
 const ALL_WE_THEMES = new Set([
 	"wallpaper-obsidian",
 	"wallpaper-engine",
@@ -201,10 +198,6 @@ const ALL_WE_THEMES = new Set([
 ]);
 const PREV_THEME_KEY = "pi-we-prev-theme";
 let themeLockActive = false;
-
-function getActiveThemeKey() {
-	return "obsidian";
-}
 
 function getActiveThemeId() {
 	return "wallpaper-obsidian";
@@ -1555,7 +1548,7 @@ function createToolInspector() {
 	}
 
 	function renderRawView(data) {
-		const { name, args, output, images, error, statusClass } = data;
+		const { args, output, images, error, statusClass } = data;
 		let sectionsHtml = "";
 		if (args) {
 			sectionsHtml += `
@@ -1689,7 +1682,7 @@ function createToolInspector() {
 
 	function open(data) {
 		currentData = data;
-		const { isThinking, name, status, statusClass, duration, args, output, images, error } = data;
+		const { isThinking, name, status, statusClass, duration, args, output } = data;
 		currentCopyText = "";
 
 		if (isThinking) {

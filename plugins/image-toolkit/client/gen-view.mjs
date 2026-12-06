@@ -807,7 +807,6 @@ export function mountGenView(container, options = {}) {
 				el("span", { class: "ig-dim", text: gt("svc.empty") }),
 			);
 		}
-		const shape = shapeOf(svc.shape);
 		const form = el("div", { class: "ig-form", dataset: { role: "editor" } });
 
 		form.append(

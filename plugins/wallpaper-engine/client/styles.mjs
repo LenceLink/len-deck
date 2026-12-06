@@ -73,13 +73,8 @@ export function getGlassThemeCss(
 	const panelBg = scaleAlpha(pal.panelBg, opRatio);
 	const cardBg = scaleAlpha(pal.cardBg, opRatio);
 	const inputboxBg = scaleAlpha(pal.inputboxBg, opRatio);
-	const userBg = scaleAlpha(pal.userBg, opRatio);
 
 	const fixedGlassFilter = hasBlur
-		? `backdrop-filter: blur(${clampedBlur}px) !important; -webkit-backdrop-filter: blur(${clampedBlur}px) !important;`
-		: `backdrop-filter: none !important; -webkit-backdrop-filter: none !important;`;
-
-	const composerGlassFilter = hasBlur
 		? `backdrop-filter: blur(${clampedBlur}px) !important; -webkit-backdrop-filter: blur(${clampedBlur}px) !important;`
 		: `backdrop-filter: none !important; -webkit-backdrop-filter: none !important;`;
 

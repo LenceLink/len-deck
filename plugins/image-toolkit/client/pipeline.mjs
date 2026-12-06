@@ -355,7 +355,6 @@ export function renderToCanvas(src, state, opts = {}) {
 	const scale = opts.scale ?? 1;
 	const sw = src.width;
 	const sh = src.height;
-	const rs = rotatedSize(state, sw, sh);
 	const bs = baseSize(state, sw, sh);
 	const W = Math.max(1, Math.round(bs.width * scale));
 	const H = Math.max(1, Math.round(bs.height * scale));

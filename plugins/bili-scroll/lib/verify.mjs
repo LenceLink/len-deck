@@ -55,7 +55,7 @@ async function jget(url, headers) {
 	}
 }
 
-export async function verifyOne(record, { cred, aidCache = new Map(), headers }) {
+export async function verifyOne(record, { cred: _cred, aidCache = new Map(), headers }) {
 	const out = { rpid: record.rpid, bv: record.bv, visible: null, how: "", note: "" };
 	if (!aidCache.has(record.bv)) {
 		const v = await jget(`https://api.bilibili.com/x/web-interface/view?bvid=${record.bv}`, headers);

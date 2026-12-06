@@ -4,8 +4,7 @@
 // 刻意单文件：宿主 reload 只给 index.mjs 加缓存击穿，兄弟模块改了不生效。
 import { spawn, execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, chmodSync } from "node:fs";
-import { join, dirname } from "node:path";
-import os from "node:os";
+import { join } from "node:path";
 
 export const FRP_DEFAULT_VERSION = "0.61.1";
 export const STATE_FILE = "state.json";
@@ -216,7 +215,6 @@ export default {
 		};
 
 		const settings = () => host.getSettings?.() ?? {};
-		const exe = process.platform === "win32" ? ".exe" : "";
 		const binName = (k) => (process.platform === "win32" ? `${k}.exe` : k);
 
 		function settingsBin(kind) {

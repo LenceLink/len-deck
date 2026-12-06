@@ -8,7 +8,7 @@ import type { UiContentBlock, UiMessage } from "../protocol.js";
 import { buildHookUiMessages, extractHookSystemMessage } from "../domains/hook-observer.js";
 import type { UniversalConversation, UniversalConversationStats } from "./universal-types.js";
 import { cleanAgyToolOutput } from "./drivers/agy.js";
-import { getBillionContextProxyState } from "../domains/billion-context-proxy.js";
+
 import {
 	formatStepToolLabel,
 	getBiliAdminBaseUrl,

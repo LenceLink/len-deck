@@ -1,5 +1,5 @@
 import * as S from "./store.mjs";
-import { fromLocalInput, occurrencesBetween, MIN_EVERY_MINUTES } from "./cron.mjs";
+import { fromLocalInput, occurrencesBetween } from "./cron.mjs";
 import { el } from "./dom.mjs";
 import { hostApi } from "@pi-web-ui/plugin-sdk/client";
 

@@ -534,7 +534,7 @@ export default async function activate(host) {
 		return rawItems.map((item) => formatMessageItem(item, seenIds));
 	}
 
-	async function readMessage(cfg, messageId, chatId = "") {
+	async function readMessage(cfg, messageId, _chatId = "") {
 		if (!messageId) throw new Error("messageId is required.");
 
 		if (messageId.startsWith("wh_")) {

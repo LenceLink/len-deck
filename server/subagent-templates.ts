@@ -605,10 +605,6 @@ function normalize(raw: unknown): SubagentTemplate | null {
 	};
 }
 
-function seededPathOf(filePath: string): string {
-	return /.json$/i.test(filePath) ? filePath.replace(/.json$/i, ".seeded.json") : `${filePath}.seeded.json`;
-}
-
 export class SubagentTemplatesStore {
 	private templates: SubagentTemplate[] | null = null;
 	/** `.seeded.json` 的可重建标记：`load()` 是同步读，只能排队写；同一文件共用一个队列。 */

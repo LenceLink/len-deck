@@ -1,4 +1,4 @@
-import type { ServerMessage, UiApprovalCategory, UiToolApproval } from "../protocol.js";
+import type { ServerMessage, UiToolApproval } from "../protocol.js";
 import {
 	approvalSuppressionReason,
 	checkDangerousToolCall,

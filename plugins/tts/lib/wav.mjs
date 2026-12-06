@@ -68,36 +68,3 @@ export function pcmToWav(pcm, options = {}) {
 
 	return Buffer.concat([wavHeader({ dataLength: data.length, sampleRate, channels, bitsPerSample }), data]);
 }
-
-function parseWavHeader(buf) {
-	const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
-	if (b.length < WAV_HEADER_BYTES) {
-		throw usageError(`WAV 至少要 ${WAV_HEADER_BYTES} 字节，只有 ${b.length}`);
-	}
-	const chunkId = b.toString("ascii", 0, 4);
-	const format = b.toString("ascii", 8, 12);
-	const subchunk1Id = b.toString("ascii", 12, 16);
-	const subchunk2Id = b.toString("ascii", 36, 40);
-	return {
-		chunkId,
-		chunkSize: b.readUInt32LE(4),
-		format,
-		subchunk1Id,
-		subchunk1Size: b.readUInt32LE(16),
-		audioFormat: b.readUInt16LE(20),
-		channels: b.readUInt16LE(22),
-		sampleRate: b.readUInt32LE(24),
-		byteRate: b.readUInt32LE(28),
-		blockAlign: b.readUInt16LE(32),
-		bitsPerSample: b.readUInt16LE(34),
-		subchunk2Id,
-		dataLength: b.readUInt32LE(40),
-		headerBytes: WAV_HEADER_BYTES,
-		valid:
-			chunkId === "RIFF" &&
-			format === "WAVE" &&
-			subchunk1Id === "fmt " &&
-			subchunk2Id === "data" &&
-			b.readUInt32LE(4) === 36 + b.readUInt32LE(40),
-	};
-}

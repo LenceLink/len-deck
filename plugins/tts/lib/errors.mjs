@@ -21,10 +21,6 @@ export function codeName(code) {
 	return CODE_NAMES[code] ?? `UNKNOWN(${code})`;
 }
 
-function isSuccessCode(code) {
-	return code === ErrorCode.SUCCESS;
-}
-
 const CODE_HINTS = Object.freeze({
 	1: "服务端内部错误",
 	2: "请求参数不对（会话 id / 消息 id 大概率是错的）",

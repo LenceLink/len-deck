@@ -29,13 +29,12 @@ export interface WsDispatchRoutesDeps {
 export interface WsDispatchRoutesContext {
 	msg: ClientMessage;
 	cs: DispatchSession;
-	targetSvc: EngineService;
 	clientId: string;
 }
 
 /** 执行内联 switch 分发；异常分支与抽离前完全一致（console.error + error notice）。 */
 export function dispatchInlineMessage(ctx: WsDispatchRoutesContext, deps: WsDispatchRoutesDeps): void {
-	const { msg, cs, targetSvc, clientId } = ctx;
+	const { msg, cs, clientId } = ctx;
 	const service = deps.service();
 	const scheduler = deps.scheduler();
 	const unifiedSessionIndex = deps.unifiedSessionIndex();

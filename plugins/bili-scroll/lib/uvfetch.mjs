@@ -1,6 +1,5 @@
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
-import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
@@ -78,10 +77,6 @@ export async function findSystemPython() {
 	return null;
 }
 
-function sha256Of(file) {
-	return createHash("sha256").update(readFileSync(file)).digest("hex");
-}
-
 export function findBin(name, dir) {
 	let entries = [];
 	try {
@@ -141,7 +136,7 @@ export async function ensureUv({ dir, log = () => {} }) {
 
 	if (process.platform === "win32") {
 		try {
-			const r = await fetch("https://mirrors.aliyun.com/pypi/simple/uv/");
+			await fetch("https://mirrors.aliyun.com/pypi/simple/uv/");
 		} catch {}
 	}
 

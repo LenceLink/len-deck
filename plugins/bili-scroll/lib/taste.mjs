@@ -175,11 +175,10 @@ export class TasteEngine {
 	 * 单条候选打分。所有分项都在 0..1（相关性可负），最终 score 可负。
 	 * @returns {{score:number, parts:Object, reasons:string[], topic:string, novelty:number, duration:number, play:number}}
 	 */
-	score(cand, profile, { known = [], plan = null } = {}) {
+	score(cand, profile, { known = [], plan: _plan = null } = {}) {
 		const title = String(cand.title || "");
 		const desc = String(cand.description ?? cand.desc ?? "");
 		const text = `${title} ${desc}`;
-		const hay = normalizeText(text);
 		const now = this.now();
 
 		const hits = this.matchTopics(text, profile);

@@ -1,5 +1,3 @@
-import https from "node:https";
-
 const DEFAULT_UA =
 	"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36";
 
@@ -401,7 +399,7 @@ export const kg = {
 		}));
 	},
 
-	async getPlaylists(tag = "全部", page = 1, limit = 30) {
+	async getPlaylists(tag = "全部", page = 1, _limit = 30) {
 		const url = `http://www2.kugou.kugou.com/yueku/v9/special/getSpecial?is_ajax=1&cdn=cdn&t=5&c=&p=${page}`;
 		const json = await fetchJson(url, { Referer: "http://www.kugou.com/" });
 		const list = json?.special_db || [];

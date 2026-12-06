@@ -875,7 +875,7 @@ export default {
 						cwd,
 						stdio: ["ignore", "pipe", "pipe"],
 					});
-				} catch (err) {
+				} catch {
 					return void reject(Object.assign(new Error(SLX(fxLang, "zipNoSys")), { code: "ENOENT" }));
 				}
 				const chunks = [];
@@ -933,7 +933,7 @@ export default {
 				let child;
 				try {
 					child = spawn("unzip", ["-Z1", zipAbs], { stdio: ["ignore", "pipe", "pipe"] });
-				} catch (err) {
+				} catch {
 					return void reject(Object.assign(new Error(SLX(fxLang, "unzipNoSys")), { code: "ENOENT" }));
 				}
 				const chunks = [];
@@ -966,7 +966,7 @@ export default {
 					child = spawn("unzip", ["-o", "-q", zipAbs, "-d", destAbs], {
 						stdio: ["ignore", "ignore", "pipe"],
 					});
-				} catch (err) {
+				} catch {
 					return void reject(Object.assign(new Error(SLX(fxLang, "unzipNoSys")), { code: "ENOENT" }));
 				}
 				let errText = "";

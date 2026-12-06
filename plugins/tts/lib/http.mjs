@@ -31,10 +31,6 @@ export function resolveToken(explicit, env = process.env) {
 	return s.length ? s : null;
 }
 
-function looksLikeToken(token) {
-	return typeof token === "string" && token.length === 64;
-}
-
 export const MISSING_TOKEN_MESSAGE =
 	"缺少登录态：没有 userToken（DS_TOKEN 环境变量和 --token 都是空的）。" +
 	"取 userToken 的办法见 README 的「上手」一节 —— 本包不会去读你的浏览器数据。";
@@ -228,33 +224,4 @@ export async function resolveDemoUrl({
 			`要听 ${voiceId}/${lang}，得带上 --token 或 DS_TOKEN 让程序去问官方音色接口。` +
 			"CDN 文件名里带内容哈希（每个音色+语言一份，各不相同），没实测过的拼不出来。",
 	);
-}
-
-async function fetchBinary(url, { signal, fetchImpl = globalThis.fetch, maxBytes } = {}) {
-	let res;
-	try {
-		res = await fetchImpl(url, { method: "GET", signal });
-	} catch (cause) {
-		if (cause?.name === "AbortError") throw cause;
-		throw new DeepSeekTtsError(`下载 ${url} 失败：${cause?.message ?? cause}`, {
-			kind: "network",
-			cause,
-		});
-	}
-	if (!res.ok) {
-		throw new DeepSeekTtsError(`下载 ${url} 失败：HTTP ${res.status}`, {
-			kind: "network",
-			details: { status: res.status },
-		});
-	}
-	const buf = Buffer.from(await res.arrayBuffer());
-	if (maxBytes && buf.length > maxBytes) {
-		throw new DeepSeekTtsError(`下载 ${url} 超出 ${maxBytes} 字节上限`, { kind: "network" });
-	}
-	return {
-		data: buf,
-		contentType: res.headers.get("content-type") ?? null,
-		status: res.status,
-		url,
-	};
 }

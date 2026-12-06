@@ -386,7 +386,7 @@ const gemini = {
 			body: JSON.stringify(body),
 		};
 	},
-	async parse(payload, ctx) {
+	async parse(payload, _ctx) {
 		const { json } = payload;
 		const images = [];
 		const texts = [];

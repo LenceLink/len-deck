@@ -95,7 +95,6 @@ function autoSession(prompt, project, model, timeoutSec) {
 	let out = "";
 	child.stdout.on("data", (d) => (out += d));
 	child.stderr.on("data", () => {});
-	const code = child.on("close", (c) => c).exitCode ?? undefined;
 	return new Promise((resolve) => {
 		child.on("close", (code2) => {
 			const sessionId = latestSessionId(project);

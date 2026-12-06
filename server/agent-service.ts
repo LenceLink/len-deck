@@ -12,7 +12,7 @@ import {
 	type MobileNotificationEvent,
 	type MobileNotificationTurn,
 } from "./mobile-notification-events.js";
-import * as fsPromises from "node:fs/promises";
+
 import { DEFAULT_PI_CAPABILITIES } from "./engine-capabilities.js";
 import { isBillionContextEnabled } from "./domains/billion-context-proxy.js";
 import { getCachedBiliSamples, mergeBiliInternalSteps, prefetchBiliCacheSamples } from "./domains/bili-samples.js";
@@ -141,7 +141,6 @@ import {
 	reconcileQueuedEntries,
 	createQueuedEntry,
 	toQueuedPromptItems,
-	type QueuedMessageEntry,
 } from "./queue-utils.js";
 import type {
 	PluginAgentTool,
@@ -259,7 +258,7 @@ import {
 } from "./subagent-helpers.js";
 import { SubagentSettleRegistry } from "./subagent-settle.js";
 import { SubagentSpawnBudget } from "./subagent-budget.js";
-import { collectTranscriptFacts, verifyEvidence, type SubagentEvidenceInput } from "./subagent-evidence.js";
+import { collectTranscriptFacts, verifyEvidence } from "./subagent-evidence.js";
 import {
 	buildResumePrompt,
 	disabledSubagentLedger,
@@ -276,7 +275,6 @@ import {
 	requestSubagentCompletion,
 	isSubagentTaskPending,
 	type SubagentNotifyMode,
-	type SubagentTaskState,
 } from "./subagent-task.js";
 import { resolveUserMessageEntryId, resolveConversationMessageEntry } from "./message-entry-resolver.js";
 import { messageDeletionTargets, undeletedContextEntries } from "./message-deletion.js";
@@ -423,7 +421,6 @@ import {
 	deliveryMode,
 	isCompactionRejection,
 	runningCompaction,
-	type CompactionGate,
 	type DeliveryHost,
 	type DeliveryIntent,
 	type DeliveryMode,
@@ -590,7 +587,7 @@ import {
 	withRetrySummary,
 	type AgentMessage,
 } from "./serialize.js";
-import type { ModelRetryRecord } from "./model-error.js";
+
 import { classifyModelError, modelErrorReport } from "./model-error.js";
 import { loadCommands, saveCommandsFile, TerminalManager } from "./terminals.js";
 import {
@@ -660,14 +657,7 @@ import {
 } from "./browser-page-tool.js";
 import { makeBrowserScriptTool } from "./browser-script-tool.js";
 import { makeBrowserDesignTool } from "./browser-design-tool.js";
-import {
-	normalizePhoneCallTimeoutMs,
-	collectPhoneArgs,
-	formatPhoneCallResult,
-	formatPhoneError,
-	makePhoneTool,
-	type PhoneCallResult,
-} from "./phone-tool.js";
+import { normalizePhoneCallTimeoutMs, makePhoneTool, type PhoneCallResult } from "./phone-tool.js";
 export { makeBrowserScriptTool, makeBrowserDesignTool };
 export {
 	makeAskUserQuestionTool,
