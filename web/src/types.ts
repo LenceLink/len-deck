@@ -28,6 +28,7 @@ export interface ToolStatus {
 	toolCallId: string;
 	toolName: string;
 	isError: boolean;
+	running?: boolean;
 	exitCode?: number;
 	durationMs?: number;
 }

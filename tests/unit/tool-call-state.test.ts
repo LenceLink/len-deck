@@ -61,6 +61,29 @@ describe("deriveToolCallState (5.6 pure state machine)", () => {
 		expect(formatToolCallStatusLabel(state, mockT)).toBe(`t:done · ${state.duration}`);
 	});
 
+	it("derives running phase when status reports running before end", () => {
+		const state = deriveToolCallState({
+			streaming: false,
+			status: { toolCallId: "tc-1", toolName: "bash", isError: false, running: true },
+		});
+		expect(state.phase).toBe("running");
+		expect(state.statusClass).toBe("run");
+		expect(state.isRunning).toBe(true);
+		expect(state.isWaitingModel).toBe(false);
+		expect(state.isActive).toBe(true);
+		expect(formatToolCallStatusLabel(state, mockT)).toBe("t:running");
+	});
+
+	it("derives done phase when status reports running false without duration", () => {
+		const state = deriveToolCallState({
+			streaming: false,
+			status: { toolCallId: "tc-1", toolName: "bash", isError: false, running: false },
+		});
+		expect(state.phase).toBe("done");
+		expect(state.statusClass).toBe("ok");
+		expect(state.isActive).toBe(false);
+	});
+
 	it("falls back to waiting_model when status has no duration and result has not arrived", () => {
 		const state = deriveToolCallState({
 			streaming: true,
