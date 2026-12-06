@@ -46,6 +46,56 @@ export function readModelsJson(agentDir?: string): { providers: Record<string, R
 	}
 }
 
+/** 判断 models.json 中的服务商条目是否处于启用状态（未显式设为 false 即视为启用）。 */
+export function isProviderEnabledEntry(entry: unknown): boolean {
+	if (!entry || typeof entry !== "object") return true;
+	return (entry as { enabled?: unknown }).enabled !== false;
+}
+
+/** 收集 models.json 中被显式关闭（enabled === false）的自定义服务商 ID。 */
+export function getDisabledProviderIds(agentDir?: string): Set<string> {
+	const { providers } = readModelsJson(agentDir);
+	const disabled = new Set<string>();
+	for (const [providerId, entry] of Object.entries(providers)) {
+		if (!isProviderEnabledEntry(entry)) {
+			disabled.add(providerId);
+		}
+	}
+	return disabled;
+}
+
+/** 判断指定服务商在 models.json 中是否处于禁用状态。 */
+export function isProviderDisabled(providerId: string, agentDir?: string): boolean {
+	const pid = providerId.trim();
+	if (!pid) return false;
+	return getDisabledProviderIds(agentDir).has(pid);
+}
+
+/** 若服务商已被关闭则抛出错误，阻止切换或使用。 */
+export function assertProviderEnabled(providerId: string, agentDir?: string): void {
+	if (isProviderDisabled(providerId, agentDir)) {
+		throw new Error(`服务商 ${providerId} 已关闭`);
+	}
+}
+
+/** 过滤掉来自已禁用服务商的模型列表。 */
+export function filterEnabledModels<T extends { provider?: string; id?: string }>(
+	models: readonly T[],
+	agentDir?: string,
+): T[] {
+	const disabled = getDisabledProviderIds(agentDir);
+	if (disabled.size === 0) return [...models];
+	return models.filter((m) => {
+		const provider =
+			typeof m.provider === "string" && m.provider.trim()
+				? m.provider.trim()
+				: typeof m.id === "string" && m.id.includes("/")
+					? m.id.slice(0, m.id.indexOf("/")).trim()
+					: "";
+		return !provider || !disabled.has(provider);
+	});
+}
+
 export function readAuthJson(agentDir?: string): Record<string, unknown> {
 	const dir = defaultAgentDir(agentDir);
 	const filePath = join(dir, "auth.json");
@@ -163,6 +213,7 @@ export function listCustomModelsFromConfig(
 	const results: CustomModelEntry[] = [];
 
 	for (const [providerId, p] of Object.entries(providers)) {
+		if (!isProviderEnabledEntry(p)) continue;
 		const api = typeof p.api === "string" ? p.api.trim() : undefined;
 		const baseUrl = typeof p.baseUrl === "string" ? p.baseUrl.trim() : undefined;
 		const providerName = typeof p.name === "string" ? p.name.trim() : undefined;

@@ -2,6 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
 import {
+	filterEnabledModels,
+	isProviderEnabledEntry,
 	listCustomModelsFromConfig,
 	readModelsJson,
 	resolveProviderCredential,
@@ -56,7 +58,7 @@ export async function listGlobalAvailableModels(cwd: string, agentDir?: string):
 
 		if (piSdk && typeof piSdk.createAgentSessionServices === "function") {
 			const services = await piSdk.createAgentSessionServices({ cwd, agentDir });
-			const available = await services.modelRuntime.getAvailable();
+			const available: any[] = filterEnabledModels(await services.modelRuntime.getAvailable(), agentDir);
 			for (const m of available) {
 				if (!isProtocolSupportedByEngine("durable", m.api, m.provider, m.id)) {
 					continue;
@@ -177,7 +179,7 @@ export async function setupDurableModels(agentDir?: string): Promise<any> {
 		}
 
 		for (const [providerId, pConfig] of Object.entries(customProviders)) {
-			if (!pConfig || typeof pConfig !== "object") continue;
+			if (!pConfig || typeof pConfig !== "object" || !isProviderEnabledEntry(pConfig)) continue;
 			const cred = resolveProviderCredential(agentDir, providerId);
 			const builtin = models.getProvider(providerId);
 			const rawModels: any[] = Array.isArray(pConfig.models) ? pConfig.models : [];
@@ -355,7 +357,6 @@ export function resolveDurableModelChoice(
 		modelId: trimmed,
 	};
 }
-
 
 export function resolveDurableThinkingLevels(
 	modelId?: string,

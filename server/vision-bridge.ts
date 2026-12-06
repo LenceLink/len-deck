@@ -1,5 +1,6 @@
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { getServerBlock, pick, type ServerLang } from "./i18n.js";
+import { getDisabledProviderIds } from "./model-resolver.js";
 import { modelSessionId } from "./model-session.js";
 
 type CompleteSimpleArgs = Parameters<ModelRuntime["completeSimple"]>;
@@ -15,9 +16,11 @@ export interface VisionModelRef {
 const TRANSCRIBE_TIMEOUT_MS = Number(process.env.PI_WEB_VISION_TIMEOUT_MS ?? 90_000);
 const MAX_TRANSCRIBE_TOKENS = 4000;
 
-export function findVisionModels(runtime: ModelRuntime): VisionModelRef[] {
+export function findVisionModels(runtime: ModelRuntime, agentDir?: string): VisionModelRef[] {
+	const disabled = getDisabledProviderIds(agentDir);
 	const out: VisionModelRef[] = [];
 	for (const p of runtime.getProviders()) {
+		if (disabled.has(p.id)) continue;
 		if (!runtime.hasConfiguredAuth(p.id)) continue;
 		for (const m of runtime.getModels(p.id)) {
 			if (m.input?.includes("image")) {

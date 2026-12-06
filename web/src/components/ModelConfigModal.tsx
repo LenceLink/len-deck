@@ -28,6 +28,7 @@ import type {
 import { useT, type Translate } from "../i18n";
 import { appSend } from "../app-globals";
 import { ProviderOAuthControls } from "./ProviderOAuthControls";
+import { ProviderEnabledSwitch } from "./ProviderEnabledSwitch";
 
 interface ModelConfigModalProps {
 	providers: UiProviderConfig[];
@@ -362,6 +363,7 @@ interface DraftModel {
 
 interface Draft {
 	providerId: string;
+	enabled: boolean;
 	name: string;
 	api: string;
 	baseUrl: string;
@@ -418,6 +420,7 @@ export function mergeAdoptedModels(existing: DraftModel[], selected: UiModelConf
 
 const emptyDraft = (): Draft => ({
 	providerId: "",
+	enabled: true,
 	name: "",
 	api: "openai-completions",
 	baseUrl: "",
@@ -430,6 +433,7 @@ const emptyDraft = (): Draft => ({
 function toDraft(p: UiProviderConfig): Draft {
 	return {
 		providerId: p.providerId,
+		enabled: p.enabled !== false,
 		name: p.name ?? "",
 		api: p.api ?? "openai-completions",
 		baseUrl: p.baseUrl ?? "",
@@ -671,6 +675,7 @@ export function ModelConfigModal({
 			if (!incoming || incoming === old) return draft;
 			return {
 				...draft,
+				enabled: incoming.enabled !== false,
 				hasApiKey: incoming.hasApiKey ?? false,
 				models: syncModelDraft(draft.models, old ? toDraft(old).models : [], toDraft(incoming).models),
 			};
@@ -1002,6 +1007,7 @@ export function ModelConfigModal({
 			const pid = prev?.providerId.trim() || preset.id;
 			return {
 				providerId: pid,
+				enabled: prev?.enabled ?? true,
 				name: prev?.name.trim() || preset.name,
 				api: preset.api,
 				baseUrl: preset.baseUrl,
@@ -1034,6 +1040,7 @@ export function ModelConfigModal({
 			}));
 		const config: UiProviderConfig = {
 			providerId,
+			enabled: editing.enabled,
 			name: editing.name.trim() || undefined,
 			api: editing.api.trim() || undefined,
 			baseUrl: editing.baseUrl.trim() || undefined,
@@ -1297,10 +1304,11 @@ export function ModelConfigModal({
 							)}
 							{providers.map((p) => {
 								const active = activeNav.type === "custom" && activeNav.id === p.providerId;
+								const isEnabled = p.enabled !== false;
 								return (
 									<div
 										key={p.providerId}
-										className={`studio-nav-item ${active ? "active" : ""}`}
+										className={`studio-nav-item ${active ? "active" : ""} ${!isEnabled ? "is-disabled" : ""}`}
 										onClick={() => {
 											setActiveNav({ type: "custom", id: p.providerId });
 											setEditing(toDraft(p));
@@ -1309,7 +1317,7 @@ export function ModelConfigModal({
 										}}
 									>
 										<span className="studio-nav-label">
-											<span className="studio-nav-dot configured" />
+											<span className={`studio-nav-dot ${isEnabled ? "configured" : "disabled"}`} />
 											<span>{p.name || p.providerId}</span>
 										</span>
 										<span style={{ fontSize: 10.5, color: "var(--text-faint)", fontFamily: "var(--mono)" }}>
@@ -1408,6 +1416,12 @@ export function ModelConfigModal({
 										<button type="button" className="btn primary sm" onClick={saveCustomProvider}>
 											{t("save")}
 										</button>
+										<ProviderEnabledSwitch
+											providerId={editing.providerId}
+											enabled={editing.enabled}
+											providers={providers}
+											onChange={(nextEnabled) => setEditing((prev) => (prev ? { ...prev, enabled: nextEnabled } : prev))}
+										/>
 										<button
 											type="button"
 											className="iconbtn studio-card-close"
@@ -1548,7 +1562,11 @@ export function ModelConfigModal({
 											<button
 												type="button"
 												className="btn sm"
-												disabled={!editing.models.some((m) => m.id.trim() || m.name.trim() || m.contextWindow.trim() || m.maxTokens.trim())}
+												disabled={
+													!editing.models.some(
+														(m) => m.id.trim() || m.name.trim() || m.contextWindow.trim() || m.maxTokens.trim(),
+													)
+												}
 												title={t("clearAllModelsHint")}
 												onClick={clearAllModels}
 												style={{ color: "var(--red)" }}

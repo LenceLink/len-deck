@@ -175,6 +175,7 @@ export const CLIENT_COMMAND_ROUTING: Record<ClientMessage["type"], CommandRoutin
 	list_models_config: "host",
 	reload_models_config: "host",
 	save_model_config: "host",
+	set_model_provider_enabled: "host",
 	delete_model_config: "host",
 	list_providers: "host",
 	fetch_models: "host",

@@ -51,6 +51,7 @@ import {
 import { normalizeAutoCompactionInstructions, normalizeSoftCapByModel, normalizeSoftCapTokens } from "./soft-cap.js";
 import { narrowPresetToGroups } from "./preset-fields.js";
 import { findVisionModels, SYSTEM_PROMPT } from "./vision-bridge.js";
+import { getDisabledProviderIds } from "./model-resolver.js";
 import { COMMITMSG_SYSTEM_PROMPT } from "./scm-commitmsg.js";
 import { PLAN_MODE_SYSTEM_PROMPT } from "./plan-mode.js";
 import { DEFAULT_TEMPLATES, localizeTemplate, type SubagentTemplatesStore } from "./subagent-templates.js";
@@ -648,7 +649,7 @@ export class SettingsService {
 
 	private collectVisionModels(): UiVisionBridgeModel[] {
 		try {
-			return findVisionModels(this.host.getSession().modelRuntime).map((m) => ({
+			return findVisionModels(this.host.getSession().modelRuntime, this.host.agentDir()).map((m) => ({
 				provider: m.provider,
 				id: m.id,
 				label: m.label,
@@ -660,9 +661,11 @@ export class SettingsService {
 
 	private collectSubagentModels(): UiVisionBridgeModel[] {
 		try {
+			const disabled = getDisabledProviderIds(this.host.agentDir());
 			const runtime = this.host.getSession().modelRuntime;
 			const out: UiVisionBridgeModel[] = [];
 			for (const p of runtime.getProviders()) {
+				if (disabled.has(p.id)) continue;
 				if (!runtime.hasConfiguredAuth(p.id)) continue;
 				for (const m of runtime.getModels(p.id)) {
 					out.push({

@@ -104,6 +104,7 @@ import type {
 import { launchOrigin, toServiceInfo } from "../launch-origin.js";
 import { DshRuntime, loadDeepSeekKey, type DshAgentPreset } from "./dsh-client.js";
 import {
+	filterEnabledModels,
 	resolveProviderCredential,
 	listCustomModelsFromConfig,
 	isModelProtocolSupportedByEngine,
@@ -3417,7 +3418,7 @@ export class DshClientSession {
 			}
 		} catch {}
 
-		this.emit({ type: "models", models });
+		this.emit({ type: "models", models: filterEnabledModels(models, this.agentDir) });
 	}
 
 	resolveModelMeta(modelId: string): {
@@ -5098,6 +5099,11 @@ export class DshClientSession {
 		if (this.runtime.alive && (providerId === "deepseek" || providerId === "deepseek-official")) {
 			await this.runtime.restart(this.model);
 		}
+	}
+
+	async setModelProviderEnabled(providerId: string, enabled: boolean): Promise<void> {
+		await this.modelAdmin.setProviderEnabled(providerId, enabled);
+		if (this.runtime.alive && (providerId === "deepseek" || providerId === "deepseek-official")) await this.runtime.restart(this.model);
 	}
 
 	deleteModelConfig(providerId: string): Promise<void> {

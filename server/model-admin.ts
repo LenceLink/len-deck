@@ -27,6 +27,7 @@ export interface ModelAdminHost {
 	modelRuntime?: () => ModelRuntime;
 	invalidatePiConfig?: () => void;
 	pushModels: () => Promise<void>;
+	refreshSettings?: () => void;
 	onOAuthActivated?: (provider: string) => void;
 }
 
@@ -167,6 +168,7 @@ export function mergeProviderConfigEntry(
 		apply("apiKey", config.apiKey.trim() || undefined);
 	}
 	apply("authHeader", config.authHeader ? true : undefined);
+	apply("enabled", config.enabled === false ? false : undefined);
 	mergedEntry.models = mergedModels;
 	return mergedEntry;
 }
@@ -185,18 +187,22 @@ function strArrMeta(v: unknown): string[] | undefined {
 
 export function detectVisionCapability(id: string, rawMeta?: Record<string, unknown>, name?: string): boolean {
 	const r = rawMeta ?? {};
-	const arch = r.architecture && typeof r.architecture === "object" && !Array.isArray(r.architecture)
-		? (r.architecture as Record<string, unknown>)
-		: undefined;
-	const caps = r.capabilities && typeof r.capabilities === "object" && !Array.isArray(r.capabilities)
-		? (r.capabilities as Record<string, unknown>)
-		: undefined;
-	const features = r.features && typeof r.features === "object" && !Array.isArray(r.features)
-		? (r.features as Record<string, unknown>)
-		: undefined;
-	const modalitiesObj = r.modalities && typeof r.modalities === "object" && !Array.isArray(r.modalities)
-		? (r.modalities as Record<string, unknown>)
-		: undefined;
+	const arch =
+		r.architecture && typeof r.architecture === "object" && !Array.isArray(r.architecture)
+			? (r.architecture as Record<string, unknown>)
+			: undefined;
+	const caps =
+		r.capabilities && typeof r.capabilities === "object" && !Array.isArray(r.capabilities)
+			? (r.capabilities as Record<string, unknown>)
+			: undefined;
+	const features =
+		r.features && typeof r.features === "object" && !Array.isArray(r.features)
+			? (r.features as Record<string, unknown>)
+			: undefined;
+	const modalitiesObj =
+		r.modalities && typeof r.modalities === "object" && !Array.isArray(r.modalities)
+			? (r.modalities as Record<string, unknown>)
+			: undefined;
 
 	// 1. 显式否定优先：上游明确声明不支持视觉或明确给出纯文本输入模态时，不做名称兜底
 	if (
@@ -467,7 +473,11 @@ export function sanitizeThinkingLevelMap(value: unknown): UiThinkingLevelMap | u
 
 const catalogThinkingMapCache = new Map<
 	string,
-	{ mtimeMs: number; byPair: Map<string, { reasoning?: boolean; thinkingLevelMap?: Record<string, string | null> }>; byId: Map<string, { reasoning?: boolean; thinkingLevelMap?: Record<string, string | null> }> }
+	{
+		mtimeMs: number;
+		byPair: Map<string, { reasoning?: boolean; thinkingLevelMap?: Record<string, string | null> }>;
+		byId: Map<string, { reasoning?: boolean; thinkingLevelMap?: Record<string, string | null> }>;
+	}
 >();
 
 function loadCatalogThinkingMaps(agentDir: string) {
@@ -521,9 +531,7 @@ export function resolveCatalogThinkingLevels(
 	const maps = loadCatalogThinkingMaps(agentDir);
 	if (!maps) return fallbackLevels;
 	const slash = raw.indexOf("/");
-	const rec =
-		(slash > 0 ? maps.byPair.get(raw) : undefined) ??
-		maps.byId.get(slash > 0 ? raw.slice(slash + 1) : raw);
+	const rec = (slash > 0 ? maps.byPair.get(raw) : undefined) ?? maps.byId.get(slash > 0 ? raw.slice(slash + 1) : raw);
 	if (!rec?.thinkingLevelMap) return fallbackLevels;
 	const resolved = calculateSupportedThinkingLevels({
 		reasoning: rec.reasoning,
@@ -1531,6 +1539,7 @@ export class ModelAdminService {
 				: [];
 			return {
 				providerId,
+				enabled: p.enabled !== false,
 				name: p.name as string | undefined,
 				api: p.api as string | undefined,
 				baseUrl: p.baseUrl as string | undefined,
@@ -1548,6 +1557,7 @@ export class ModelAdminService {
 			this.host.invalidatePiConfig?.();
 			await this.listModelsConfig();
 			await this.host.pushModels();
+			this.host.refreshSettings?.();
 			this.host.emit({
 				type: "notice",
 				level: "info",
@@ -1998,6 +2008,7 @@ export class ModelAdminService {
 		this.host.invalidatePiConfig?.();
 		await this.listModelsConfig();
 		await this.host.pushModels();
+		this.host.refreshSettings?.();
 	}
 
 	async appendBuiltinModel(providerId: string, model: UiModelConfigEntry, reqId: number): Promise<void> {
@@ -2112,6 +2123,43 @@ export class ModelAdminService {
 		this.host.flushSnapshot();
 	}
 
+	async setProviderEnabled(providerId: string, enabled: boolean): Promise<void> {
+		const pid = providerId.trim();
+		try {
+			const { providers } = this.readModelsConfig();
+			const entry = providers[pid];
+			if (!entry || typeof entry !== "object") {
+				this.host.emit({
+					type: "notice",
+					level: "info",
+					text: `服务商 ${pid} 不存在`,
+					textEn: `Provider ${pid} does not exist`,
+				});
+				return;
+			}
+			if (enabled) {
+				delete entry.enabled;
+			} else {
+				entry.enabled = false;
+			}
+			await this.writeModelsConfigAndReload(providers, pid);
+			this.host.emit({
+				type: "notice",
+				level: "info",
+				text: enabled ? `✅ 已启用服务商 ${pid}` : `⏸ 已关闭服务商 ${pid}（配置已保留）`,
+				textEn: enabled ? `✅ Enabled provider ${pid}` : `⏸ Disabled provider ${pid} (configuration preserved)`,
+			});
+		} catch (err) {
+			this.host.emit({
+				type: "notice",
+				level: "error",
+				text: `切换服务商状态失败：${(err as Error).message}`,
+				textEn: `Failed to toggle provider status: ${(err as Error).message}`,
+			});
+		}
+		this.host.flushSnapshot();
+	}
+
 	async deleteModelConfig(providerId: string): Promise<void> {
 		try {
 			const { providers } = this.readModelsConfig();
@@ -2130,6 +2178,7 @@ export class ModelAdminService {
 			this.host.invalidatePiConfig?.();
 			await this.listModelsConfig();
 			await this.host.pushModels();
+			this.host.refreshSettings?.();
 			this.host.emit({
 				type: "notice",
 				level: "info",

@@ -5,6 +5,7 @@ import { runWithRawFetch } from "./raw-fetch.js";
 import type { QuickAskMessage, QuickAskStreamEvent } from "./protocol.js";
 import { isQuickAskModel, normalizeQuickAskSettings, type QuickAskSettings } from "./quick-ask-settings.js";
 import { modelSessionId } from "./model-session.js";
+import { filterEnabledModels, isProviderDisabled } from "./model-resolver.js";
 import {
 	MAX_QUICK_ASK_ATTACHMENTS,
 	MAX_QUICK_ASK_TOTAL_IMAGE_BYTES,
@@ -71,7 +72,12 @@ export function parseQuickAskRequest(body: unknown): QuickAskRequest {
 		throw new QuickAskError(400, "Messages must alternate user/assistant and end with a user question");
 	if (value.fallbackModel !== undefined && !isQuickAskModel(value.fallbackModel))
 		throw new QuickAskError(400, "fallbackModel must be provider/id");
-	if (value.action !== undefined && value.action !== "ask" && value.action !== "explain" && value.action !== "translate")
+	if (
+		value.action !== undefined &&
+		value.action !== "ask" &&
+		value.action !== "explain" &&
+		value.action !== "translate"
+	)
 		throw new QuickAskError(400, "Invalid action");
 	return {
 		messages,
@@ -112,12 +118,15 @@ async function complete(
 	if (isAgySpec && deps?.completeWithAgyAcp) {
 		return deps.completeWithAgyAcp(request, settings, spec!, signal, emit);
 	}
-	let model = spec ? runtime.getModel(spec.slice(0, slash), spec.slice(slash + 1)) : undefined;
+	let model =
+		spec && !(specProvider && isProviderDisabled(specProvider))
+			? runtime.getModel(spec.slice(0, slash), spec.slice(slash + 1))
+			: undefined;
 	if (!model && !settings.quickAskModel) {
 		if (deps?.completeWithAgyAcp) {
 			return deps.completeWithAgyAcp(request, settings, spec ?? "agy-acp/default", signal, emit);
 		}
-		model = (await runtime.getAvailable(undefined, { signal }))[0];
+		model = filterEnabledModels(await runtime.getAvailable(undefined, { signal }))[0];
 	}
 	signal.throwIfAborted();
 	if (!model)
@@ -305,9 +314,13 @@ export function registerQuickAskRoutes(app: Express, deps: Dependencies): void {
 			signal.throwIfAborted();
 			const runtime = await deps.getRuntime(signal);
 			signal.throwIfAborted();
-			const available = await runtime.getAvailable(undefined, { signal });
+			const available = filterEnabledModels(await runtime.getAvailable(undefined, { signal }));
 			signal.throwIfAborted();
-			const runtimeModels = available.map((model) => ({ provider: model.provider, id: model.id, label: model.name || model.id }));
+			const runtimeModels = available.map((model) => ({
+				provider: model.provider,
+				id: model.id,
+				label: model.name || model.id,
+			}));
 			return {
 				models: [...acpModels, ...runtimeModels],
 			};
@@ -329,26 +342,34 @@ export function registerQuickAskRoutes(app: Express, deps: Dependencies): void {
 			return;
 		}
 		const rawFallback = body.fallbackModel;
-		const validFallback = rawFallback !== undefined && isQuickAskModel(rawFallback) ? (rawFallback as string) : undefined;
-		await respondWithCancellation(req, res, deps, async (signal) => {
-			const settings = normalizeQuickAskSettings(deps.getSettings());
-			const effectiveModel = settings.thinkingTranslateModel ?? settings.quickAskTranslateModel ?? settings.quickAskModel;
-			if (!effectiveModel && rawFallback !== undefined && !validFallback) {
-				throw new QuickAskError(400, "fallbackModel must be provider/id");
-			}
-			const effectiveSettings: QuickAskSettings = {
-				...settings,
-				quickAskModel: effectiveModel,
-				quickAskThinking: "off",
-				quickAskSystemPrompt:
-					"你是准确的技术翻译器。请将用户给出的模型思考摘要翻译为自然、简洁的简体中文。保留文件路径、代码标识符、命令、URL 和报错原文不变，只输出译文，不要附加解释。",
-			};
-			const request: QuickAskRequest = {
-				messages: [{ role: "user", content: text }],
-				...(validFallback !== undefined ? { fallbackModel: validFallback } : {}),
-			};
-			return await complete(request, effectiveSettings, await deps.getRuntime(signal), signal, undefined, deps);
-		}, false);
+		const validFallback =
+			rawFallback !== undefined && isQuickAskModel(rawFallback) ? (rawFallback as string) : undefined;
+		await respondWithCancellation(
+			req,
+			res,
+			deps,
+			async (signal) => {
+				const settings = normalizeQuickAskSettings(deps.getSettings());
+				const effectiveModel =
+					settings.thinkingTranslateModel ?? settings.quickAskTranslateModel ?? settings.quickAskModel;
+				if (!effectiveModel && rawFallback !== undefined && !validFallback) {
+					throw new QuickAskError(400, "fallbackModel must be provider/id");
+				}
+				const effectiveSettings: QuickAskSettings = {
+					...settings,
+					quickAskModel: effectiveModel,
+					quickAskThinking: "off",
+					quickAskSystemPrompt:
+						"你是准确的技术翻译器。请将用户给出的模型思考摘要翻译为自然、简洁的简体中文。保留文件路径、代码标识符、命令、URL 和报错原文不变，只输出译文，不要附加解释。",
+				};
+				const request: QuickAskRequest = {
+					messages: [{ role: "user", content: text }],
+					...(validFallback !== undefined ? { fallbackModel: validFallback } : {}),
+				};
+				return await complete(request, effectiveSettings, await deps.getRuntime(signal), signal, undefined, deps);
+			},
+			false,
+		);
 	});
 	app.post("/api/quick-ask", async (req, res) => {
 		let request: QuickAskRequest;

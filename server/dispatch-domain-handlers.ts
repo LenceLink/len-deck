@@ -20,7 +20,12 @@ export function handleFileMessage(msg: ClientMessage, cs: DispatchSession): bool
 			void cs.readFile(msg.path);
 			return true;
 		case "open_path":
-			void (cs as unknown as { openPath?: (p: string) => Promise<void>; files?: { openPath?: (p: string) => Promise<void> } }).openPath?.(msg.path);
+			void (
+				cs as unknown as {
+					openPath?: (p: string) => Promise<void>;
+					files?: { openPath?: (p: string) => Promise<void> };
+				}
+			).openPath?.(msg.path);
 			return true;
 		case "write_file":
 			void cs.writeFile(msg.path, msg.text);
@@ -339,6 +344,9 @@ export function handleModelAndProviderMessage(msg: ClientMessage, cs: DispatchSe
 			return true;
 		case "save_model_config":
 			void cs.saveModelConfig(msg.providerId, msg.config);
+			return true;
+		case "set_model_provider_enabled":
+			void cs.setModelProviderEnabled(msg.providerId, msg.enabled);
 			return true;
 		case "delete_model_config":
 			void cs.deleteModelConfig(msg.providerId);

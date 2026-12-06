@@ -1675,6 +1675,7 @@ export type ClientMessage =
 	| { type: "list_models_config" }
 	| { type: "reload_models_config" }
 	| { type: "save_model_config"; providerId: string; config: UiProviderConfig }
+	| { type: "set_model_provider_enabled"; providerId: string; enabled: boolean }
 	| { type: "delete_model_config"; providerId: string }
 	| { type: "list_providers" }
 	| {
@@ -2645,6 +2646,7 @@ export interface UiModelConfigEntry {
 
 export interface UiProviderConfig {
 	providerId: string;
+	enabled?: boolean;
 	name?: string;
 	api?: string;
 	baseUrl?: string;

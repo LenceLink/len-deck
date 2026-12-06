@@ -23,6 +23,7 @@ import { getMaxOpenConversations } from "./agent-formatters.js";
 import { classifyModelError, formatModelErrorBrief } from "./model-error.js";
 import { collectSubagentDescendantIds } from "./subagents.js";
 import { conversationIdentity } from "./conversation-identity.js";
+import { filterEnabledModels } from "./model-resolver.js";
 import { pickLatestClientSnapshot } from "./plugin-conversation-view.js";
 import { normalizePluginChatAttachments } from "./plugin-chat-attachments.js";
 import type { ToolGuardHook } from "./tool-guards.js";
@@ -708,7 +709,8 @@ export class AgentService implements EngineService {
 		signal.throwIfAborted();
 		const runtime = await this.getGroupRouterModelRuntime(signal);
 		await runtime.refresh({ allowNetwork: false, signal });
-		const models = await runtime.getAvailable(undefined, { signal });
+		const agentDir = process.env.PI_CODING_AGENT_DIR ?? getAgentDir();
+		const models = filterEnabledModels(await runtime.getAvailable(undefined, { signal }), agentDir);
 		return models.map((model) => ({
 			id: `${model.provider}/${model.id}`,
 			name: model.name,
@@ -1922,12 +1924,14 @@ export class AgentService implements EngineService {
 						}
 					}
 					const preferredSessionFile = engineSaved?.sessionRef;
-					let createOpts: {
-						blank?: boolean;
-						blankTitle?: string;
-						idleHeld?: boolean;
-						preferredSessionFile?: string;
-					} | undefined;
+					let createOpts:
+						| {
+								blank?: boolean;
+								blankTitle?: string;
+								idleHeld?: boolean;
+								preferredSessionFile?: string;
+						  }
+						| undefined;
 					const requiresBlankSession = isOrphanAdoptionExcludedClientId(clientId);
 					if (requiresBlankSession) {
 						createOpts = { blank: true };

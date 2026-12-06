@@ -104,11 +104,7 @@ import {
 } from "../client-state.js";
 import { messageTextWithQuotes } from "../text-quote.js";
 import type { QuestionResult } from "../pending-question.js";
-import {
-	readModelsJson,
-	getModelThinkingLevelFromSettings,
-	saveModelThinkingLevelToSettings,
-} from "../model-resolver.js";
+import { assertProviderEnabled, filterEnabledModels, getDisabledProviderIds, readModelsJson, getModelThinkingLevelFromSettings, saveModelThinkingLevelToSettings } from "../model-resolver.js";
 import { DEFAULT_UNIVERSAL_CAPABILITIES } from "../engine-capabilities.js";
 import { unsupportedToolInfo } from "../tool-info.js";
 import { conversationRowKind } from "../conversation-rows.js";
@@ -5690,7 +5686,7 @@ export class UniversalSession implements DispatchSession {
 	async listModels(): Promise<void> {
 		if (this.driver.listModels) {
 			const hadModels = this.modelsMap.size > 0;
-			const models = await this.driver.listModels();
+			const models = filterEnabledModels(await this.driver.listModels(), this.agentDir);
 			const modelInfos: ModelInfo[] = models.map((m) => {
 				const hasSlash = m.id.includes("/");
 				const provider = hasSlash ? m.id.split("/")[0] : this.driver.id;
@@ -5730,6 +5726,8 @@ export class UniversalSession implements DispatchSession {
 
 	async setModel(modelId: string, opts?: { silent?: boolean }): Promise<void> {
 		if (this.driver.id === "claude-code") modelId = normalizeClaudeModelId(modelId);
+		const slash = modelId.indexOf("/");
+		if (slash > 0) assertProviderEnabled(modelId.slice(0, slash), this.agentDir);
 		this.pendingModelRestoreConvId = null;
 		this.currentModel = modelId;
 		if (this.stateStore) {
@@ -6316,9 +6314,10 @@ export class UniversalSession implements DispatchSession {
 	 * 从当前会话已加载的 modelsMap 提取去重后的 { provider, id, label } 列表，供随手问与思考翻译模型兜底展示
 	 */
 	private getKnownSubagentModels(): Array<{ provider: string; id: string; label: string }> {
+		const disabled = getDisabledProviderIds(this.agentDir);
 		const seen = new Map<string, { provider: string; id: string; label: string }>();
 		for (const entry of this.modelsMap.values()) {
-			if (!entry?.id || !entry?.provider) continue;
+			if (!entry?.id || !entry?.provider || disabled.has(entry.provider)) continue;
 			const key = `${entry.provider}/${entry.id}`;
 			if (!seen.has(key)) {
 				seen.set(key, {
@@ -6522,6 +6521,8 @@ export class UniversalSession implements DispatchSession {
 	saveModelConfig(providerId: string, config: unknown): Promise<void> {
 		return this.modelAdmin.saveModelConfig(providerId, config as any);
 	}
+
+	setModelProviderEnabled(providerId: string, enabled: boolean): Promise<void> { return this.modelAdmin.setProviderEnabled(providerId, enabled); }
 
 	deleteModelConfig(providerId: string): Promise<void> {
 		return this.modelAdmin.deleteModelConfig(providerId);

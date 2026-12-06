@@ -1036,6 +1036,36 @@
 	box-shadow: 0 0 5px rgba(52, 211, 153, 0.4);
 }
 
+.studio-nav-dot.disabled {
+	background: var(--text-faint);
+	opacity: 0.55;
+}
+
+.studio-nav-item.is-disabled .studio-nav-label {
+	opacity: 0.65;
+}
+
+.studio-provider-switch {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	flex-shrink: 0;
+}
+
+.studio-provider-switch-label {
+	font-size: 11.5px;
+	font-weight: 500;
+	white-space: nowrap;
+}
+
+.studio-provider-switch-label.on {
+	color: var(--green);
+}
+
+.studio-provider-switch-label.off {
+	color: var(--text-faint);
+}
+
 .studio-nav-dot.active-item {
 	background: var(--accent);
 }

@@ -1,6 +1,7 @@
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { ServerMessage, SlashCommandInfo } from "./protocol.js";
 import type { PluginCommandDef } from "./plugins.js";
+import { filterEnabledModels } from "./model-resolver.js";
 
 export interface SlashHost {
 	emit: (msg: ServerMessage) => void;
@@ -250,6 +251,7 @@ export class SlashCommandsService {
 				if (available.length === 0 && this.host.getAvailableModels) {
 					available = await this.host.getAvailableModels();
 				}
+				available = filterEnabledModels(available);
 				const hasLister = Boolean(this.host.getSession || this.host.getAvailableModels);
 				if (hasLister) {
 					const exact = available.find((m) => (m.provider ? `${m.provider}/${m.id}` : m.id) === args.trim());

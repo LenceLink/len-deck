@@ -22,7 +22,7 @@ import { getCachedBiliSamples, mergeBiliInternalSteps, prefetchBiliCacheSamples 
 import { calculateSupportedThinkingLevels } from "./domains/thinking-levels.js";
 import { buildPiEngineChrome } from "./domains/engine-chrome.js";
 import { observeExtensionHooks, piHookObserver } from "./domains/hook-observer.js";
-import { readModelsJson } from "./model-resolver.js";
+import { assertProviderEnabled, filterEnabledModels, isProviderDisabled, readModelsJson } from "./model-resolver.js";
 
 const PI_THINKING_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
@@ -4560,6 +4560,7 @@ export class ClientSession {
 				this.piCheckCache = null;
 			},
 			pushModels: async () => this.listModels(),
+			refreshSettings: () => this.settingsSvc.push(),
 			onOAuthActivated: (provider) => this.stateStore.deleteProviderEverywhere(provider),
 		});
 		this.bg.start();
@@ -6639,7 +6640,7 @@ export class ClientSession {
 	}
 
 	async listLocalBotModels(): Promise<import("./protocol.js").ModelInfo[]> {
-		const available = await this.runtime.services.modelRuntime.getAvailable();
+		const available = filterEnabledModels(await this.runtime.services.modelRuntime.getAvailable(), this.agentDir);
 		return available.map((m) => ({
 			id: `${m.provider}/${m.id}`,
 			name: this.cleanModelDisplayName(m.name),
@@ -6651,7 +6652,7 @@ export class ClientSession {
 
 	async listModelsForPlugins(): Promise<{ id: string; provider: string; vision: boolean }[]> {
 		try {
-			const available = await this.runtime.services.modelRuntime.getAvailable();
+			const available = filterEnabledModels(await this.runtime.services.modelRuntime.getAvailable(), this.agentDir);
 			return available.map((m) => ({
 				id: `${m.provider}/${m.id}`,
 				provider: m.provider,
@@ -9556,6 +9557,7 @@ export class ClientSession {
 	saveModelConfig(providerId: string, config: unknown): Promise<void> {
 		return this.modelAdmin.saveModelConfig(providerId, config as never);
 	}
+	setModelProviderEnabled(providerId: string, enabled: boolean): Promise<void> { return this.modelAdmin.setProviderEnabled(providerId, enabled); }
 	deleteModelConfig(providerId: string): Promise<void> {
 		return this.modelAdmin.deleteModelConfig(providerId);
 	}
@@ -9659,7 +9661,9 @@ export class ClientSession {
 			const mr = this.runtime.services.modelRuntime;
 			const slash = savedModel.indexOf("/");
 			if (slash <= 0 || slash === savedModel.length - 1) return;
-			const model = mr.getModel(savedModel.slice(0, slash), savedModel.slice(slash + 1));
+			const savedProvider = savedModel.slice(0, slash);
+			if (isProviderDisabled(savedProvider, this.agentDir)) return;
+			const model = mr.getModel(savedProvider, savedModel.slice(slash + 1));
 			if (!model) return;
 			const cur = this.session.model;
 			const curId = cur ? `${cur.provider}/${cur.id}` : null;
@@ -11062,7 +11066,10 @@ export class ClientSession {
 			return;
 		}
 		this.conv.permissionPreset = hit.value;
-		if (isBlank) { this.stateStore.saveSettings(this.clientId, { defaultPermissionPreset: hit.value }); this.refreshPermission(); }
+		if (isBlank) {
+			this.stateStore.saveSettings(this.clientId, { defaultPermissionPreset: hit.value });
+			this.refreshPermission();
+		}
 		this.emit({
 			type: "notice",
 			level: "info",
@@ -17038,7 +17045,7 @@ export class ClientSession {
 		try {
 			const mr = this.runtime.services.modelRuntime;
 			await mr.refresh({ allowNetwork: true, signal: AbortSignal.timeout(15_000) }).catch(() => {});
-			const available = await mr.getAvailable();
+			const available = filterEnabledModels(await mr.getAvailable(), this.agentDir);
 
 			let enabledSet: Set<string> | null = null;
 			try {
@@ -17142,6 +17149,7 @@ export class ClientSession {
 				throw new Error(`无效的模型 ID：${modelId}`);
 			}
 			const provider = modelId.slice(0, slash);
+			assertProviderEnabled(provider, this.agentDir);
 			const id = modelId.slice(slash + 1);
 			const model = mr.getModel(provider, id);
 			if (!model) throw new Error(`模型不存在：${modelId}`);
@@ -17180,6 +17188,7 @@ export class ClientSession {
 				throw new Error(`无效的模型 ID：${modelId}`);
 			}
 			const provider = modelId.slice(0, slash);
+			assertProviderEnabled(provider, this.agentDir);
 			const id = modelId.slice(slash + 1);
 			if (!mr.getModel(provider, id)) throw new Error(`模型不存在：${modelId}`);
 			this.stateStore.saveDefaultModel(modelId, "pi");

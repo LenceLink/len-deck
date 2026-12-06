@@ -1,6 +1,7 @@
 import { createQuickAskRuntime } from "./quick-ask.js";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { modelSessionId } from "./model-session.js";
+import { filterEnabledModels, isProviderDisabled } from "./model-resolver.js";
 import type { ThinkingLevel } from "./protocol.js";
 import { BotDraftError, normalizeBotDraft, type BotDraft, type BotDraftInput } from "./device-center/bot-drafts.js";
 
@@ -103,8 +104,15 @@ export function createBotDraftRunner(options: BotDraftRunnerOptions) {
 			const spec = resolveOption(options.model)?.trim() ?? "";
 			const thinking = resolveOption(options.thinking);
 			const slash = spec.indexOf("/");
-			const preferred = slash > 0 ? runtime.getModel(spec.slice(0, slash), spec.slice(slash + 1)) : undefined;
-			const available = await runtime.getAvailable(undefined, { signal: controller.signal });
+			const specProvider = slash > 0 ? spec.slice(0, slash) : "";
+			const preferred =
+				slash > 0 && !isProviderDisabled(specProvider, options.agentDir)
+					? runtime.getModel(specProvider, spec.slice(slash + 1))
+					: undefined;
+			const available = filterEnabledModels(
+				await runtime.getAvailable(undefined, { signal: controller.signal }),
+				options.agentDir,
+			);
 			const models = draftModelCandidates(preferred, available);
 			if (!models.length) throw new BotDraftError(409, "DRAFT_NO_MODEL", "No model is available for drafting a Bot");
 

@@ -183,6 +183,7 @@ export interface DispatchSession {
 	listModelsConfig(): Promise<void>;
 	reloadModelsConfig(): Promise<void>;
 	saveModelConfig(providerId: string, config: unknown): Promise<void>;
+	setModelProviderEnabled(providerId: string, enabled: boolean): Promise<void>;
 	deleteModelConfig(providerId: string): Promise<void>;
 	listProviders(): Promise<void>;
 	listProviderKeys(): void;
