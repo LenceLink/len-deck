@@ -2493,7 +2493,7 @@ export function MessageList({
 					title={t("backToBottom")}
 					aria-label={t("backToBottom")}
 					onClick={() => {
-						if (isRecentUserScroll(350)) return;
+						if (isRecentUserScroll(500)) return;
 						scrollToBottom();
 					}}
 				>
