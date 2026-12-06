@@ -10,7 +10,6 @@ import { GroupWorkspaceActions } from "./GroupWorkspaceActions";
 import { GroupCanvasBinding } from "./GroupCanvasBinding";
 import { GroupBotPresets } from "./GroupBotPresets";
 import { GroupDrawer, type GroupDrawerTab } from "./GroupDrawer";
-import { useOverlayZIndex } from "../overlay-stack";
 import "./group-share.css";
 import type { GroupRouterConfig } from "./GroupRouterSettings";
 import { GroupSteerModal } from "./GroupSteerModal";
@@ -112,7 +111,6 @@ function GroupRoom({
 	const [shareBusy, setShareBusy] = useState(false);
 	const [shareNotice, setShareNotice] = useState("");
 	const shareKey = useRef<string>("");
-	const shareZIndex = useOverlayZIndex(shareOpen);
 	const openShare = useCallback(() => {
 		setShareOpen(true);
 		setShareNotice("");

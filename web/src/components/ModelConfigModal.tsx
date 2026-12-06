@@ -26,12 +26,7 @@ import { useT } from "../i18n";
 import { appSend } from "../app-globals";
 import { ProviderOAuthControls } from "./ProviderOAuthControls";
 import { ProviderEnabledSwitch } from "./ProviderEnabledSwitch";
-import {
-	CUSTOM_THINKING_PRESETS_KEY,
-	thinkingPresetStore,
-	validateJsonString,
-	type CustomThinkingPreset,
-} from "./model-config-helpers";
+import { thinkingPresetStore, validateJsonString, type CustomThinkingPreset } from "./model-config-helpers";
 import {
 	API_TYPES,
 	QUICK_PRESETS,

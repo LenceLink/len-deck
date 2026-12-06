@@ -20,7 +20,7 @@ export function FileDiffInspectorDialog({
 	const [viewMode, setViewMode] = useState<"unified" | "split" | "raw">("unified");
 	const { copied, copy } = useCopyFeedback({ duration: 1200 });
 
-	const { name = "edit", args = "", details, output = "", isError = false, status, duration } = state;
+	const { name = "edit", args = "", details, output = "" } = state;
 	const isEdit = name === "edit" || name === "patch";
 	const data = useMemo(() => parseFileMutationArgs(name, args, details, output), [name, args, details, output]);
 

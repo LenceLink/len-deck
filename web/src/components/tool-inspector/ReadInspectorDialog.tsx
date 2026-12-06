@@ -25,7 +25,7 @@ export function ReadInspectorDialog({
 	const [viewMode, setViewMode] = useState<"preview" | "raw">("preview");
 	const copyOut = useCopyFeedback({ duration: 1200 });
 
-	const { name = "read", args = "", output = "", details, isError = false, status, duration, images } = state;
+	const { name = "read", args = "", output = "", details, images } = state;
 	const hints = state.hints || toolArgHints(args);
 	const targetPath = hints.path || "";
 	const targetQuery = hints.query || "";

@@ -34,7 +34,7 @@ export function GenericInspectorDialog({
 	const [viewMode, setViewMode] = useState<"preview" | "raw">("preview");
 	const copyAll = useCopyFeedback({ duration: 1200 });
 
-	const { name = "tool", args = "", details, output = "", isError = false, status, duration, images } = state;
+	const { name = "tool", args = "", details, output = "", isError = false, duration, images } = state;
 	const hints = state.hints || toolArgHints(args);
 	const headline = resolveToolHeadline({ name, argumentsText: args, hints });
 	const displayTitle = headline ? `${name}(${headline.text})` : name ? `${name}()` : t("toolInspectorTitle");

@@ -1,26 +1,14 @@
 import "../styles/settings.css";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { appConfirm } from "./AppDialog";
-import { ENGINE_CATALOG } from "../../../server/engine-catalog";
+
 import {
-	FiAlertTriangle,
-	FiAperture,
 	FiBox,
-	FiCheck,
-	FiChevronDown,
 	FiChevronLeft,
-	FiChevronUp,
 	FiClock,
 	FiCpu,
-	FiDownload,
-	FiExternalLink,
 	FiEye,
-	FiEyeOff,
 	FiFileText,
-	FiFolder,
-	FiGitBranch,
 	FiHelpCircle,
-	FiKey,
 	FiMessageSquare,
 	FiMonitor,
 	FiPackage,
@@ -31,45 +19,38 @@ import {
 	FiSettings,
 	FiShare2,
 	FiShield,
-	FiShoppingBag,
 	FiVolume2,
 	FiSliders,
 	FiTool,
-	FiTerminal,
 	FiUsers,
 	FiX,
 	FiZap,
 } from "react-icons/fi";
-import { CopyButton } from "./copy-button";
-import { PluginIcon } from "../plugin-icon";
-import { formatBytes } from "../format-bytes";
-import { HintTip, TipButton } from "./HintTip";
+
+import { HintTip } from "./HintTip";
 import { SettingsMobileHome, type MobileSettingsGroup } from "./settings-mobile/SettingsMobileHome";
 import { groupTabs } from "./settings-mobile/mobile-ia";
 import { useNarrowLayout } from "./settings-mobile/use-narrow-layout";
 import "./settings-mobile/settings-mobile.css";
 import { presetText } from "./DshPresetBar";
-import { InstalledPluginsPanel } from "./InstalledPluginsPanel";
+
 import { ToolPromptEditor } from "./ToolPromptEditor";
 import { McpServersPanel } from "./McpServersPanel";
 import { DeviceExecutionSettings } from "./DeviceExecutionSettings";
 import { DesktopAppSettings } from "./DesktopAppSettings";
 import { isDesktopShell } from "../desktop";
 import { excludeBuiltinModules, isBuiltinModule } from "../../../server/builtin-modules";
-import { SKILL_MARKETS, type SkillMarketCategory } from "../skill-catalog";
-import { SUPPORTED_ENGINES } from "./EnginePicker";
+
 import { Markdown } from "./Markdown";
 import type {
 	CommandDef,
 	DshMarketPlugin,
 	DshPatchFileInfo,
 	DshPermissionOption,
-	EngineId,
 	RemoteMcpServer,
 	RemoteSkillSummary,
 	SchedulerTaskView,
 	UiAgentPreset,
-	UiApprovalRule,
 	UiExtensionInfo,
 	UiPluginCatalogEntry,
 	UiPluginInfo,
@@ -85,7 +66,7 @@ import { playSound, type SoundSettings } from "../sounds";
 import { speak, type TtsSettings } from "../tts";
 import { loadPromptHistory } from "../prompt-history";
 import { randomUuid } from "../uuid";
-import { QuickAskSettings, type QuickAskPatch } from "./QuickAskSettings";
+import { QuickAskSettings } from "./QuickAskSettings";
 import { ApprovalRulesTab } from "./settings/ApprovalRulesTab";
 import { DisplayTab } from "./settings/DisplayTab";
 import { LayoutTab } from "./settings/LayoutTab";
@@ -101,33 +82,11 @@ import { SubagentTemplatesTab } from "./settings/SubagentTemplatesTab";
 import { PromptHistoryTab } from "./settings/PromptHistoryTab";
 import { ReviewTab, VisionTab } from "./settings/ReviewVisionTabs";
 import { DshPresetsTab } from "./settings/DshPresetsTab";
-import { BotDraftSettings, type BotDraftPatch } from "./BotDraftSettings";
+import { BotDraftSettings } from "./BotDraftSettings";
 import type { UiExtensionInventoryEntry } from "../types";
-import { formatTokenDraft, parseTokenInput } from "../token-input";
-import {
-	useWideChat,
-	saveChatWidthSettings,
-	useHideModelRow,
-	saveHideModelRowSettings,
-	useHideQuestionNav,
-	saveHideQuestionNavSettings,
-} from "../chat-width-settings";
-import { usePresentAutoOpen, savePresentAutoOpen } from "../present-settings";
-import { useSingleTildeStrikethrough, saveSingleTildeStrikethrough } from "../markdown-settings";
+
 import { findMatchingSettingItem, getTabSearchItems } from "../settings-search-index";
-import { useQuietMode, saveQuietModeSettings } from "../quiet-mode";
-import { useProjectClickSwitch, saveProjectClickSwitch } from "../project-click-settings";
-import { useProjectOrderManual, saveProjectOrderManual } from "../project-order-settings";
-import { type SendKey, saveSendKeyPref, useEffectiveSendKey } from "../composer-keys";
-import { useProjectTitle, saveTitleSettings } from "../title-settings";
-import {
-	useFaviconSettings,
-	saveFaviconSettings,
-	PRESET_FAVICON_COLORS,
-	DEFAULT_FAVICON_COLOR,
-	sanitizeHexColor,
-} from "../favicon-settings";
-import { sanitizeWallpaperUrl, fileToWallpaperUrl, saveWallpaperSettings, useWallpaperSettings } from "../wallpaper";
+
 import { isZhLocale, useT, useI18n } from "../i18n";
 import { appUrl } from "../base-url";
 import { useEscapeKey } from "../shortcut-stack";
@@ -144,28 +103,9 @@ import type {
 import { PresetShareModal, type PresetShareTab } from "./PresetShareModal";
 import { appSend, useAppGlobals, useEngineStatuses } from "../app-globals";
 import { reconcileOverrideDraft, releaseConfirmedDrafts, useSettingsSync } from "../settings-sync";
-import {
-	DEFAULT_PROMPT_TEMPLATE,
-	DEFAULT_PROMPT_DISABLED,
-	PROMPT_TOKENS,
-	estimatePromptTokens,
-	collectTemplateTokens,
-	effectiveTemplate,
-	isReadonlyPromptSource,
-	isLegacyPromptToken,
-	overrideOf,
-} from "../../../server/prompt-composer.js";
-import { isWindowsPlatform } from "../notify";
-import { AGENT_TOOL_CATALOG, filterToolsByPreset, presetShowsSkillCatalog } from "../../../server/tool-manager.js";
+import { estimatePromptTokens } from "../../../server/prompt-composer.js";
 
-import {
-	buildFlowCategories,
-	buildOnDemandOptions,
-	getFlowState,
-	nextFlowState,
-	applyFlowState,
-	NEVER_LAZY_NAMES,
-} from "../tool-inventory";
+import { AGENT_TOOL_CATALOG, filterToolsByPreset } from "../../../server/tool-manager.js";
 
 export interface SettingsTerminalBridge {
 	create: (meta: {
@@ -330,7 +270,6 @@ function LoadedSettingsModal({
 }: SettingsModalProps & { serverSettings: UiSettingsState }) {
 	const t = useT();
 	const { locale } = useI18n();
-	const tt = (k: string) => t(k as Parameters<typeof t>[0]);
 	const {
 		settings,
 		status: saveStatus,
@@ -404,21 +343,6 @@ function LoadedSettingsModal({
 		})();
 		return () => controller.abort();
 	}, []);
-	// 本地聊天字号与界面字号缩放状态，点击档位时即时高亮并同步到 localStorage / CSS 变量
-	const [chatFontSize, setChatFontSize] = useState<number>(() => {
-		try {
-			return Number(localStorage.getItem("pi-web-ui:chat-font-size")) || 14;
-		} catch {
-			return 14;
-		}
-	});
-	const [uiFontScalePct, setUiFontScalePct] = useState<number>(() => {
-		try {
-			return Math.round((Number(localStorage.getItem("pi-web-ui:ui-font-scale")) || 1) * 100);
-		} catch {
-			return 100;
-		}
-	});
 	useLayoutEffect(() => {
 		railRef.current?.querySelector(".settings-tab.active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 	}, [tab]);
@@ -476,7 +400,6 @@ function LoadedSettingsModal({
 	const [presetShareFor, setPresetShareFor] = useState<{ name: string; tab: PresetShareTab } | null>(null);
 	const [tplDraft, setTplDraft] = useState<UiSubagentTemplate | null>(null);
 	const [tplIsNew, setTplIsNew] = useState(false);
-	const [confirmTplDelete, setConfirmTplDelete] = useState<string | null>(null);
 	const [editingToolPrompt, setEditingToolPrompt] = useState<string | null>(null);
 	const toolPromptEdits = settings?.toolPromptOverrides ?? {};
 
@@ -491,7 +414,6 @@ function LoadedSettingsModal({
 		[settings?.toolsSchema],
 	);
 	const totalContextTokenEstimate = promptTokenEstimate + toolsSchemaTokenEstimate;
-	const effectiveSendKey = useEffectiveSendKey();
 	// 条数留在父层：左侧 tab 列表的 count 也要用；进入该页时由 PromptHistoryTab 重新统计并回传
 	const [phCount, setPhCount] = useState(() => {
 		try {
@@ -553,29 +475,6 @@ function LoadedSettingsModal({
 			templateDirtyRef.current = false;
 		}
 	}, [serverSettings]);
-
-	const [retryDraft, setRetryDraft] = useState<string>(String(settings?.retryMaxAttempts ?? 6));
-	useEffect(() => {
-		setRetryDraft(String(settings?.retryMaxAttempts ?? 6));
-	}, [settings?.retryMaxAttempts]);
-	const [keepRecentDraft, setKeepRecentDraft] = useState<string>(String(settings?.keepRecentMessages ?? 15));
-	useEffect(() => {
-		setKeepRecentDraft(String(settings?.keepRecentMessages ?? 15));
-	}, [settings?.keepRecentMessages]);
-	const [agySteerDelayDraft, setAgySteerDelayDraft] = useState<string>(String(settings?.agySteerDelaySec ?? 1.5));
-	useEffect(() => {
-		setAgySteerDelayDraft(String(settings?.agySteerDelaySec ?? 1.5));
-	}, [settings?.agySteerDelaySec]);
-	const [softCapDraft, setSoftCapDraft] = useState<string>(
-		settings?.softCapTokens && settings.softCapTokens > 0 ? formatTokenDraft(settings.softCapTokens) : "",
-	);
-	useEffect(() => {
-		setSoftCapDraft(
-			settings?.softCapTokens && settings.softCapTokens > 0 ? formatTokenDraft(settings.softCapTokens) : "",
-		);
-	}, [settings?.softCapTokens]);
-	const [newCapModel, setNewCapModel] = useState<string>("");
-	const [newCapTokens, setNewCapTokens] = useState<string>("");
 
 	const uiDiagnostics: UiDiagnostic[] = [];
 	const uiSlots = buildUiSlots(withPluginViewItems(chat.plugins), {
@@ -939,7 +838,6 @@ function LoadedSettingsModal({
 		}
 	}, [tabs, tab]);
 
-	const disabledSkills = new Set(settings.disabledSkills);
 	const disabledExts = new Set(settings.disabledExtensions);
 
 	const setPartial = (patch: SettingsPatch) => sendSettingsPatch(patch as unknown as Record<string, unknown>);

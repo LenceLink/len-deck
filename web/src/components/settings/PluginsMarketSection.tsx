@@ -1,16 +1,5 @@
 import { useEffect, useState } from "react";
-import {
-	FiChevronDown,
-	FiChevronUp,
-	FiDownload,
-	FiExternalLink,
-	FiPlus,
-	FiRefreshCw,
-	FiSearch,
-	FiSliders,
-	FiTrash2,
-	FiX,
-} from "react-icons/fi";
+import { FiChevronDown, FiChevronUp, FiDownload, FiExternalLink, FiRefreshCw, FiTrash2, FiX } from "react-icons/fi";
 import { isZhLocale, useI18n, useT } from "../../i18n";
 import { PluginIcon } from "../../plugin-icon";
 import type { UiPluginCatalogEntry, UiPluginUpdateInfo } from "../../types";
@@ -260,19 +249,11 @@ export function PluginsMarketSection({
 						}}
 					/>
 					<label className="set-catalog-build" title={t("pluginCatalogSyncInstall")}>
-						<input
-							type="checkbox"
-							checked={catSyncInstall}
-							onChange={(ev) => setCatSyncInstall(ev.target.checked)}
-						/>
+						<input type="checkbox" checked={catSyncInstall} onChange={(ev) => setCatSyncInstall(ev.target.checked)} />
 						{t("pluginCatalogSyncInstall")}
 					</label>
 					<label className="set-catalog-build" title={t("pluginCatalogSyncReplace")}>
-						<input
-							type="checkbox"
-							checked={catSyncReplace}
-							onChange={(ev) => setCatSyncReplace(ev.target.checked)}
-						/>
+						<input type="checkbox" checked={catSyncReplace} onChange={(ev) => setCatSyncReplace(ev.target.checked)} />
 						{t("pluginCatalogSyncReplace")}
 					</label>
 					{catSyncRecent.length > 0 && (
@@ -421,10 +402,7 @@ export function PluginsMarketSection({
 							return (
 								<div key={e.id} className={`smart-plugin-row${isExpanded ? " expanded" : ""}`}>
 									<div className="smart-row-wrapper">
-										<div
-											className="smart-row-main"
-											onClick={() => setExpandedPluginId(isExpanded ? null : e.id)}
-										>
+										<div className="smart-row-main" onClick={() => setExpandedPluginId(isExpanded ? null : e.id)}>
 											<div className="smart-plugin-icon">
 												<PluginIcon icon={e.icon} iconSvg={e.iconSvg} />
 											</div>
@@ -432,9 +410,7 @@ export function PluginsMarketSection({
 												<div className="smart-plugin-title-row">
 													<span className="smart-plugin-name">{name}</span>
 													{origin === "community" && (
-														<span className="smart-badge smart-badge-community">
-															{t("pluginCatalogCommunity")}
-														</span>
+														<span className="smart-badge smart-badge-community">{t("pluginCatalogCommunity")}</span>
 													)}
 													{origin === "custom" && (
 														<span className="smart-badge smart-badge-custom" title={t("pluginCatalogCustomHint")}>
@@ -498,9 +474,7 @@ export function PluginsMarketSection({
 													)}
 													<button
 														type="button"
-														className={`smart-btn-action danger${
-															confirmUiUninstall === e.id ? " confirming" : ""
-														}`}
+														className={`smart-btn-action danger${confirmUiUninstall === e.id ? " confirming" : ""}`}
 														disabled={isRunning}
 														title={t("pluginUninstallHint")}
 														onClick={() => {
@@ -511,9 +485,7 @@ export function PluginsMarketSection({
 														}}
 													>
 														<FiTrash2 />
-														<span>
-															{confirmUiUninstall === e.id ? t("uninstallConfirm") : t("pluginUninstall")}
-														</span>
+														<span>{confirmUiUninstall === e.id ? t("uninstallConfirm") : t("pluginUninstall")}</span>
 													</button>
 												</>
 											) : (

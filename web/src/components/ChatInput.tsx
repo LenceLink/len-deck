@@ -8,11 +8,11 @@ import { mapCanvasHits, searchCanvasMentions } from "../canvas-mentions";
 import { applyTemplateFill, type TemplateFillChoice } from "../composer-draft";
 import { goalMaterialsOf, sendBlockedReason } from "../composer-gate";
 import { setGoalCompose, setGoalPlan, useGoalCompose, useGoalPlan, useGoalRefine } from "../goal-compose";
-import { caretVisualLineFlags } from "../caret-visual-line";
+
 import { isRasterImage } from "../image-paste";
 import { collectClipboardFiles } from "../clipboard-files";
 import { recordModelUsage } from "../model-usage";
-import { loadPromptHistory, pushPromptHistory } from "../prompt-history";
+import { pushPromptHistory } from "../prompt-history";
 import { filterSlashCommands } from "../slash-filter";
 import {
 	mapFileHits,
@@ -26,8 +26,8 @@ import {
 import { getLastBrowserControlPages, pokeBrowserControl } from "../browser-control";
 import { getPluginComposerProvider, listPluginComposerProviders } from "../plugin-host";
 import { detectTouchFirstDevice } from "../touch-device";
-import { resolveEnterAction, useEffectiveSendKey } from "../composer-keys";
-import { resolveBackspaceMention } from "../chat-input-backspace";
+import { useEffectiveSendKey } from "../composer-keys";
+
 import { projectNameFromCwd } from "../title-settings";
 import { copyTextToClipboard } from "../use-copy-feedback";
 import { useImeCompositionGuard } from "../use-ime-composition-guard";
@@ -43,7 +43,6 @@ import {
 	updateGroupMemberReferences,
 	serializeGroupMemberReferences,
 	groupReferenceDestination,
-	groupMemberDeletion,
 	type GroupMemberReference,
 } from "../group-member-reference";
 import { useTemplates } from "./PromptTemplates";

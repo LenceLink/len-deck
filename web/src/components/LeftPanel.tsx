@@ -1,14 +1,4 @@
-import {
-	memo,
-	useEffect,
-	useState,
-	useCallback,
-	useRef,
-	useMemo,
-	useLayoutEffect,
-	Fragment,
-	type ReactNode,
-} from "react";
+import { memo, useEffect, useState, useCallback, useRef, useMemo, useLayoutEffect, Fragment } from "react";
 
 import { useFloatingPanel } from "../use-floating-panel";
 import { useCollapsed } from "../use-collapsed";
@@ -131,8 +121,6 @@ interface LeftPanelProps {
 	uiContextProject?: UiSlotEntry[];
 	uiProjectsActions?: UiSlotEntry[];
 	uiLeftProject?: UiSlotEntry[];
-	uiRunningActions?: UiSlotEntry[];
-	uiHistoryActions?: UiSlotEntry[];
 	onUiAction?: (item: UiSlotEntry, value?: string, target?: { id: string; kind?: string; label?: string }) => void;
 	uiSections?: UiSlotEntry[];
 	renderPluginSectionBody?: (entry: UiSlotEntry) => React.ReactNode;
@@ -200,8 +188,6 @@ export const LeftPanel = memo(function LeftPanel({
 	uiContextProject,
 	uiProjectsActions,
 	uiLeftProject,
-	uiRunningActions,
-	uiHistoryActions,
 	uiSections,
 	renderPluginSectionBody,
 	uiPluginRunning,
@@ -387,8 +373,8 @@ export const LeftPanel = memo(function LeftPanel({
 		});
 	}, [sessions, projectSessions, conversations]);
 	const [collapseProjects, toggleProjects] = useCollapsed(LS_COLLAPSE_PROJECTS, false);
-	const [collapseConvs, toggleConvs] = useCollapsed(LS_COLLAPSE_CONVS, false);
-	const [collapseSessions, toggleSessions] = useCollapsed(LS_COLLAPSE_SESSIONS, false);
+	const [collapseConvs] = useCollapsed(LS_COLLAPSE_CONVS, false);
+	const [collapseSessions] = useCollapsed(LS_COLLAPSE_SESSIONS, false);
 	const [pluginCollapsed, togglePluginCollapsed] = usePluginSectionCollapse();
 	const [collapseGroups, setCollapseGroups] = useState(false);
 	const [collapsedSubagents, toggleSubagents] = useCollapsedSubagents();
@@ -410,11 +396,6 @@ export const LeftPanel = memo(function LeftPanel({
 		side: "bottom",
 		align: "right",
 	});
-	const [visibleSessionCount, setVisibleSessionCount] = useState(60);
-	useEffect(() => {
-		setVisibleSessionCount(60);
-	}, [currentCwd]);
-
 	const sessionPositionsRef = useRef<Map<string, { top: number; isRunning: boolean }>>(new Map());
 	const projectScrollRef = useRef<HTMLDivElement | null>(null);
 	const everExpandedRef = useRef<Set<string>>(new Set());
@@ -763,27 +744,6 @@ export const LeftPanel = memo(function LeftPanel({
 		}
 	}, [effectiveProjects, expandedProjects, currentCwd, requestSessions, serverListLimit, ready, status, engine]);
 
-	const activeRunningFiles = useMemo(() => {
-		if (convTab !== "split" || collapseConvs || conversations.length === 0) return new Set<string>();
-		const files = new Set<string>();
-		for (const c of conversations) {
-			if (c.sessionFile) files.add(normalizeSessionPathKey(c.sessionFile));
-		}
-		return files;
-	}, [convTab, collapseConvs, conversations]);
-
-	const filteredSessions = useMemo(() => {
-		if (activeRunningFiles.size === 0) return sessions;
-		return sessions.filter((s) => !activeRunningFiles.has(normalizeSessionPathKey(s.path)));
-	}, [sessions, activeRunningFiles]);
-
-	const visibleSessions = useMemo(() => {
-		if (filteredSessions.length <= visibleSessionCount) return filteredSessions;
-		const normCur = normalizeSessionPathKey(currentFile);
-		const activeIdx = normCur ? filteredSessions.findIndex((s) => normalizeSessionPathKey(s.path) === normCur) : -1;
-		const cap = activeIdx >= visibleSessionCount ? activeIdx + 10 : visibleSessionCount;
-		return filteredSessions.slice(0, cap);
-	}, [filteredSessions, visibleSessionCount, currentFile]);
 	const finishedSubagentCount = useCallback(
 		(list: ConversationSummary[], scopeId?: string): number =>
 			countFinishedSubagents(list, scopeId, activeConversationId),
@@ -1660,7 +1620,6 @@ export const LeftPanel = memo(function LeftPanel({
 							const sbx = p.sandbox;
 							const dispName = sbx ? sbx.name : projectName(p.path);
 							const hasRunning = actuallyRunningCount > 0;
-							const hasHistory = idleSessions.length > 0;
 							const hasUnread = unreadCount > 0;
 
 							if (!isCollapsed) {

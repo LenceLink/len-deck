@@ -42,7 +42,7 @@ import { FiRefreshCw, FiFeather, FiChevronDown, FiChevronUp } from "react-icons/
 import { useOverlayZIndex } from "./overlay-stack";
 import { useHasMessages } from "./messages-store";
 import { FooterBar } from "./components/FooterBar";
-import { formatSessionHash, parseSessionHash } from "./session-url";
+
 import { SideDock } from "./components/SideDock";
 import type { BarHostProps } from "./components/BarItem";
 import { Dialog } from "./components/Dialog";
@@ -130,13 +130,7 @@ import { fileToProcessedImage, isRasterImage, type ProcessedImage } from "./imag
 import { randomUuid } from "./uuid";
 import { recordModelUsage } from "./model-usage";
 import { loadSoundSettings, type SoundSettings } from "./sounds";
-import {
-	StreamSentenceExtractor,
-	loadTtsSettings,
-	startStreamSpeech,
-	type StreamSpeechQueue,
-	type TtsSettings,
-} from "./tts";
+import { loadTtsSettings, type TtsSettings } from "./tts";
 import { useWideChat, useHideModelRow } from "./chat-width-settings";
 const ImageLightbox = lazy(() => import("./components/ImageLightbox").then((m) => ({ default: m.ImageLightbox })));
 import { useUnreadConversationKeys } from "./unread-conversations";
@@ -330,7 +324,6 @@ export function App() {
 		pluginFile,
 		setPluginFile,
 		openFile,
-		openFileList,
 		lightboxImage,
 		setLightboxImage,
 		appDragOver,
@@ -444,8 +437,6 @@ export function App() {
 		[uiSlots],
 	);
 	const uiLeftProject = useMemo(() => uiSlots["leftpanel.project"].filter((e) => !e.hidden), [uiSlots]);
-	const uiLeftRunningActions = useMemo(() => uiSlots["leftpanel.running.actions"].filter((e) => !e.hidden), [uiSlots]);
-	const uiLeftHistoryActions = useMemo(() => uiSlots["leftpanel.history.actions"].filter((e) => !e.hidden), [uiSlots]);
 	const uiLeftSections = uiSlots["leftpanel.sections"];
 	const uiLeftRunning = useMemo(() => uiSlots["leftpanel.running"].filter((e) => !e.hidden), [uiSlots]);
 	const uiLeftHistory = useMemo(() => uiSlots["leftpanel.history"].filter((e) => !e.hidden), [uiSlots]);
@@ -1747,8 +1738,6 @@ export function App() {
 								uiContextProject={uiSlots["contextmenu.project"]}
 								uiProjectsActions={uiLeftProjectsActions}
 								uiLeftProject={uiLeftProject}
-								uiRunningActions={uiLeftRunningActions}
-								uiHistoryActions={uiLeftHistoryActions}
 								uiSections={uiLeftSections}
 								renderPluginSectionBody={renderLeftPluginSectionBody}
 								uiLeftRunning={uiLeftRunning}

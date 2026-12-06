@@ -1,71 +1,30 @@
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef } from "react";
-import { randomUuid } from "./uuid";
-import { updateApprovalQueue } from "./pending-queue";
-import { CANVAS_LIST_EVENT } from "./canvas-mentions";
+
 import {
 	isClientTerminalStream,
 	makeTerminalBridge,
 	type TerminalWriter,
 	type TerminalOwnerKind,
 } from "./terminal-bridge";
-import { withToken } from "./auth-token";
-import { appUrl, appWsUrl } from "./base-url";
-import { isMobileRuntime } from "./mobile-runtime";
-import { handleNativeCliEvent, resolveNativeCliControlResult } from "./native-cli-events";
+
 import { notifySessionSwitch } from "./composer-bridge";
-import { openFilePreview, openFolderInBrowser } from "./file-preview-bridge";
+
 import { useT } from "./i18n";
-import type { MessageKey } from "./i18n/catalog";
-import { phoneHost } from "./phone-control";
-import { syncKnownInlineMarkers } from "./components/Message";
-import { syncUnreadFromServer } from "./unread-conversations";
-import { pruneLiveTools, pushToolDelta, pushToolStatus } from "./live-tool-store";
+
 import { syncMessagesFromState } from "./messages-store";
 import type { ClientMessage, ServerMessage, UiPendingQuestion } from "./types";
 
-import { applyMessageDelta, type MessageDeltaMsg } from "./message-delta";
-import {
-	createOptimisticQueueTracker,
-	markOptimisticPromptEchoQueued,
-	reconcileOptimisticPromptEchoes,
-	reconcileOptimisticQueue,
-	recordOptimisticPromptEcho,
-	recordOptimisticQueueAdd,
-	recordOptimisticQueueRemove,
-	rollbackUnconfirmedOptimisticAdds,
-	type OptimisticQueueTracker,
-} from "./optimistic-queue";
+import { createOptimisticQueueTracker } from "./optimistic-queue";
 import { resolvePendingQuestion, type QuestionSource } from "./pending-question";
-import {
-	confirmQuestionAnswer,
-	hasUnconfirmedAnswer,
-	resendUnconfirmedAnswers,
-	resetUnconfirmedAnswers,
-} from "./question-answer-relay";
-import { emitTuiOverlayRender, resetTuiOverlayRender } from "./tui-overlay-bridge";
+import { hasUnconfirmedAnswer } from "./question-answer-relay";
+
 import { setAppGlobals, setAppSend, type AppSendContext } from "./app-globals";
 import { currentUiLocale, UI_LOCALE_EVENT } from "./ui-locale.js";
 
-import { receiveToolInfo } from "./tool-info-state";
-import { receiveToolPrompt } from "./tool-prompt-state";
-import { receiveCompactedMessages } from "./compacted-history-state";
-import { emitPluginData } from "./plugin-loader";
-import { ingestPluginLogsData } from "./plugin-logs";
-import { resolveCatalogSyncResult } from "./plugin-host";
-import { resolveNewChatResult } from "./new-chat-request";
-import { attachIntentCwd, noteSent, settleIntent, type PendingCwd } from "./pending-workspace";
+import { attachIntentCwd, noteSent, type PendingCwd } from "./pending-workspace";
 import { recordUserPrompt } from "./conversation-order";
-import { PROTOCOL_VERSION } from "./protocol-version";
-import { earlierPageNeedsResync, mergeEarlierPage } from "./history-window";
-import { enqueueNotice } from "./notice-policy";
-import { dispatchRemoteSshMessage } from "./remote-ssh-client";
-import {
-	initialProviderOAuthState,
-	reduceProviderOAuthState,
-	type ProviderOAuthResultState,
-	type ProviderOAuthServerMessage,
-} from "./provider-oauth-state";
-import type { ConnStatus, PluginPanelGroup, SchedulerTaskView } from "./types";
+
+import { initialProviderOAuthState } from "./provider-oauth-state";
 
 function readUiLocale(): string {
 	return currentUiLocale();
@@ -116,24 +75,18 @@ export {
 } from "./chat/chat-storage";
 import { DEFAULT_GOAL, reducer, writeLocalUiLayout } from "./chat/chat-reducer";
 import {
-	adoptClientId,
-	clearCachedProject,
-	clearCachedSession,
-	clearLastCwdIfMatches,
 	getClientId,
 	getResumeClientId,
-	logUnknownServerMessage,
 	normalizeSessionPathKey,
 	readCachedProjects,
 	readCachedSessions,
 	readLastCwd,
 	sessionsStorageKey,
 	writeCachedProjects,
-	writeCachedSessions,
 	writeLastCwd,
 	wsUrl,
 } from "./chat/chat-storage";
-import type { ChatState, Notice, PresetImportState, TerminalMeta } from "./chat/chat-types";
+import type { Notice, TerminalMeta } from "./chat/chat-types";
 import { dispatchServerMessage } from "./chat/ws-dispatch";
 
 export function useChat() {

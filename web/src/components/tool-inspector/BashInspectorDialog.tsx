@@ -23,7 +23,7 @@ export function BashInspectorDialog({
 	const copyCmd = useCopyFeedback({ duration: 1200 });
 	const copyOut = useCopyFeedback({ duration: 1200 });
 
-	const { args = "", output = "", details, isError = false, status, duration, exitHint } = state;
+	const { args = "", output = "", details, exitHint } = state;
 	const hints = state.hints || toolArgHints(args);
 	const command = hints.command || (args && !args.startsWith("{") ? args : "");
 
