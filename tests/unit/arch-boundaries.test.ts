@@ -49,7 +49,7 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 	"web/src/components/PresetShareModal.tsx": 876,
 	"web/src/components/PromptTemplates.tsx": 898,
 	"web/src/components/QuickAskPopover.tsx": 784,
-	"web/src/components/RightPanel.tsx": 1738,
+	"web/src/components/RightPanel.tsx": 1153,
 	"web/src/components/SCMPanel.tsx": 1542,
 	"web/src/components/SchedulerPanel.tsx": 801,
 	"web/src/components/SettingsModal.tsx": 1648,
@@ -57,7 +57,7 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 	"web/src/components/TerminalPanel.tsx": 1166,
 	"web/src/components/ToolCallBlock.tsx": 1364,
 	"web/src/components/ToolInspectorModal.tsx": 1393,
-	"web/src/components/TopBar.tsx": 1814,
+	"web/src/components/TopBar.tsx": 1274,
 	"web/src/components/TurnReviewDrawer.tsx": 726,
 	"web/src/components/canvas/CanvasNodeCard.tsx": 802,
 	"web/src/components/canvas/CanvasNodeDrawer.tsx": 1082,
@@ -401,13 +401,15 @@ describe("architecture boundaries", () => {
 		]);
 	});
 
-	it("前端子目录（chat / hooks / settings / left-panel / scm）禁止反向引用顶层入口且行数 <= 600", () => {
+	it("前端子目录（chat / hooks / settings / left-panel / scm / topbar / right-panel）禁止反向引用顶层入口且行数 <= 600", () => {
 		const guardedDirs = [
 			join(webSrcDir, "chat"),
 			join(webSrcDir, "hooks"),
 			join(webSrcDir, "components", "settings"),
 			join(webSrcDir, "components", "left-panel"),
 			join(webSrcDir, "components", "scm"),
+			join(webSrcDir, "components", "topbar"),
+			join(webSrcDir, "components", "right-panel"),
 		];
 		const files = guardedDirs.flatMap((d) => walkSourceFiles(d, [".ts", ".tsx"]));
 		expect(files.length).toBeGreaterThan(0);

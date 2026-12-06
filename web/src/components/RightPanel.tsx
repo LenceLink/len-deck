@@ -1,31 +1,11 @@
-import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { appConfirm } from "./AppDialog";
-import {
-	FiCheck,
-	FiChevronDown,
-	FiChevronRight,
-	FiClipboard,
-	FiCopy,
-	FiDownload,
-	FiEye,
-	FiEyeOff,
-	FiFile,
-	FiFolder,
-	FiHardDrive,
-	FiHome,
-	FiLink,
-	FiMaximize2,
-	FiMonitor,
-	FiRefreshCw,
-	FiSearch,
-	FiX,
-} from "react-icons/fi";
+import { FiChevronRight, FiMaximize2, FiX } from "react-icons/fi";
 import type { ClientMessage, FileListing, FileSearchResult, UiPluginInfo } from "../types";
 import { useT } from "../i18n";
 import { useAppField } from "../app-globals";
 import { downloadFile, DOWNLOAD_FILE_NOT_FOUND } from "../download";
-import { HintTip, TipButton } from "./HintTip";
-import { FileTransferDialog, type FileTransferRequest } from "./FileTransferDialog";
+import type { FileTransferRequest } from "./FileTransferDialog";
 import { isExtractableArchive } from "../file-transfer";
 import { applySashDrag, parseWeights } from "../panel-sash";
 import { visibleTreeEntries } from "../file-tree-hidden";
@@ -36,134 +16,29 @@ import { SlotTabs, type SlotTab } from "./SlotTabs";
 import { copyTextToClipboard } from "../use-copy-feedback";
 import { isRemoteWorkspaceUri, parseRemoteWorkspaceUri } from "../remote-ssh-client";
 import { DesktopPreview } from "./desktop-preview";
-
-const MACHINE_ROOT = "@root";
-
-const LS_RP_SIZES = "pi-web-ui:rp-sizes";
-const LS_FILES_SHOW_HIDDEN = "pi-web-ui:files-show-hidden";
-type RpWeights = { files: number; widgets: number };
-const DEFAULT_RP_WEIGHTS: RpWeights = { files: 4, widgets: 1 };
-const RP_MIN_FILES_PX = 120;
-const RP_MIN_WIDGETS_PX = 56;
-
-function splitTopPx(panel: HTMLElement, split: HTMLElement | null): number {
-	if (!split) return 32;
-	return Math.max(0, split.getBoundingClientRect().top - panel.getBoundingClientRect().top);
-}
-
-type AttachMode = "reference";
-
-interface FileMenuCtx {
-	target: { id: string; kind: "file" | "dir" | "list"; label: string };
-	dir: string;
-	project: { path: string; name: string } | null;
-}
-
-const FILES_TAB_ID = "files";
-const SCM_TAB_ID = "scm";
-
-const EMPTY_PLUGINS: UiPluginInfo[] = [];
-const NOOP_SEND = (): void => {};
-
-function parentWireOf(p: string): string {
-	const w = p.endsWith("/") && p !== "/" ? p.slice(0, -1) : p;
-	const i = w.lastIndexOf("/");
-	if (i < 0) return "";
-	if (i === 0) return "/";
-	return w.slice(0, i);
-}
-
-function isProtectedRoot(p: string): boolean {
-	return p === MACHINE_ROOT || p === "/" || /^[A-Za-z]:$/.test(p);
-}
-
-interface SearchTreeNode {
-	name: string;
-	path: string;
-	type: "file" | "dir";
-	matched: boolean;
-	children: SearchTreeNode[];
-}
-function SearchTreeRows({
-	nodes,
-	depth,
-	collapsed,
-	onToggle,
-	onOpenDir,
-	onOpenFile,
-}: {
-	nodes: SearchTreeNode[];
-	depth: number;
-	collapsed: readonly string[];
-	onToggle: (path: string) => void;
-	onOpenDir: (path: string) => void;
-	onOpenFile: (path: string, name: string) => void;
-}) {
-	return (
-		<>
-			{nodes.map((n) => (
-				<Fragment key={n.path || n.name}>
-					{n.type === "dir" ? (
-						<div className="file-item dir" style={{ paddingLeft: 4 + depth * 12 }}>
-							<button
-								type="button"
-								className="btn"
-								style={{ padding: 2, flex: "none" }}
-								onClick={() => onToggle(n.path)}
-								aria-label={n.path}
-							>
-								{collapsed.includes(n.path) ? (
-									<FiChevronRight aria-hidden="true" />
-								) : (
-									<FiChevronDown aria-hidden="true" />
-								)}
-							</button>
-							<button type="button" className="file-dir-main" onClick={() => onOpenDir(n.path)} title={n.path}>
-								<FiFolder className="file-icon" />
-								<span className="file-name" style={n.matched ? undefined : { opacity: 0.65 }}>
-									{n.name}
-								</span>
-							</button>
-						</div>
-					) : (
-						<button
-							type="button"
-							className="file-item"
-							style={{ paddingLeft: 8 + depth * 12 }}
-							onClick={() => onOpenFile(n.path, n.name)}
-							title={n.path}
-						>
-							<FiFile className="file-icon" />
-							<span className="file-name">{n.name}</span>
-						</button>
-					)}
-					{n.type === "dir" && !collapsed.includes(n.path) && (
-						<SearchTreeRows
-							nodes={n.children}
-							depth={depth + 1}
-							collapsed={collapsed}
-							onToggle={onToggle}
-							onOpenDir={onOpenDir}
-							onOpenFile={onOpenFile}
-						/>
-					)}
-				</Fragment>
-			))}
-		</>
-	);
-}
-function isAbsoluteWire(p: string): boolean {
-	return p.startsWith("/") || /^[A-Za-z]:([/]|$)/.test(p);
-}
-
-interface FileUploadProgress {
-	id: string;
-	name: string;
-	dir: string;
-	phase: "reading" | "waiting" | "unknown" | "success" | "error";
-	percent: number;
-	error?: string;
-}
+import {
+	DEFAULT_RP_WEIGHTS,
+	EMPTY_PLUGINS,
+	FILES_TAB_ID,
+	LS_FILES_SHOW_HIDDEN,
+	LS_RP_SIZES,
+	MACHINE_ROOT,
+	NOOP_SEND,
+	RP_MIN_FILES_PX,
+	RP_MIN_WIDGETS_PX,
+	SCM_TAB_ID,
+	isAbsoluteWire,
+	isProtectedRoot,
+	parentWireOf,
+	splitTopPx,
+	type AttachMode,
+	type FileMenuCtx,
+	type FileUploadProgress,
+	type RpWeights,
+	type SearchTreeNode,
+} from "./right-panel/right-panel-utils";
+import { FilesToolbar } from "./right-panel/FilesToolbar";
+import { FileBrowserBody } from "./right-panel/FileBrowserBody";
 
 interface RightPanelProps {
 	desktopVisible?: boolean;
@@ -573,28 +448,6 @@ export const RightPanel = memo(function RightPanel({
 		setCreating(null);
 		if (name) panelSend({ type: "file_create", dir: creating.dir, name, kind: creating.kind });
 	}, [creating, createDraft, panelSend]);
-
-	const renderNameInput = (
-		value: string,
-		setValue: (v: string) => void,
-		onSubmit: () => void,
-		onCancel: () => void,
-	) => (
-		<input
-			autoFocus
-			className="session-rename-input"
-			value={value}
-			placeholder={t("fileNamePlaceholder")}
-			onClick={(ev) => ev.stopPropagation()}
-			onChange={(ev) => setValue(ev.target.value)}
-			onKeyDown={(ev) => {
-				ev.stopPropagation();
-				if (ev.key === "Enter" && !ev.nativeEvent.isComposing) onSubmit();
-				else if (ev.key === "Escape") onCancel();
-			}}
-			onBlur={onCancel}
-		/>
-	);
 
 	const deleteTarget = useCallback(async () => {
 		const tg = fileMenuRef.current?.target;
@@ -1134,209 +987,26 @@ export const RightPanel = memo(function RightPanel({
 										label: t("openFiles"),
 										element: (
 											<>
-												<div className="panel-crumbs files-toolbar">
-													<TipButton
-														className={`crumb ${currentPath === MACHINE_ROOT ? "active" : ""}`}
-														tip={t("computer")}
-														onClick={() => request(MACHINE_ROOT)}
-													>
-														<FiHardDrive />
-													</TipButton>
-													{homeDir !== "" && (
-														<TipButton
-															className={`crumb ${currentPath === homeDir || currentPath.startsWith(`${homeDir}/`) ? "active" : ""}`}
-															tip={t("homeDir")}
-															onClick={() => request(homeDir)}
-														>
-															<FiHome />
-														</TipButton>
-													)}
-													{desktopDir !== "" && (
-														<TipButton
-															className={`crumb ${currentPath === desktopDir || currentPath.startsWith(`${desktopDir}/`) ? "active" : ""}`}
-															tip={t("desktopDir")}
-															onClick={() => request(desktopDir)}
-														>
-															<FiMonitor />
-														</TipButton>
-													)}
-													<TipButton
-														className={`crumb ${showHiddenFiles ? "active" : ""}`}
-														tip={showHiddenFiles ? t("filesHideHidden") : t("filesShowHidden")}
-														aria-pressed={showHiddenFiles}
-														onClick={() => setShowHiddenFiles((v) => !v)}
-													>
-														{showHiddenFiles ? <FiEye /> : <FiEyeOff />}
-													</TipButton>
-													<TipButton
-														className={`crumb ${pathSearching ? "active" : ""}`}
-														tip={t("filesFilterPlaceholder")}
-														aria-pressed={pathSearching}
-														onClick={() => {
-															if (pathSearching) setFileFilter("");
-															setPathSearching((v) => !v);
-														}}
-													>
-														<FiSearch />
-													</TipButton>
-													<HintTip text={t("filesHelp")} />
-													<TipButton
-														className="crumb"
-														tip={t("fileRefresh")}
-														aria-label={t("fileRefresh")}
-														onClick={refreshList}
-													>
-														<FiRefreshCw />
-													</TipButton>
-													<TipButton
-														className={`crumb ${currentPath === "" ? "active" : ""}`}
-														tip={t("jumpToProjectDir")}
-														aria-label={t("jumpToProjectDir")}
-														onClick={() => request("")}
-													>
-														<FiFolder />
-													</TipButton>
-													{workspaceRoots.length > 0 && (
-														<div className="root-picker">
-															<button
-																type="button"
-																className="crumb root-picker-trigger"
-																aria-haspopup="menu"
-																aria-expanded={rootsOpen}
-																title={t("workspaceRoots")}
-																onClick={() => setRootsOpen((v) => !v)}
-															>
-																<FiFolder />
-																<span className="root-picker-label">{t("workspaceRoots")}</span>
-																<span className="set-count">{workspaceRoots.length + 1}</span>▾
-															</button>
-															{rootsOpen && (
-																<div className="root-picker-menu" role="menu">
-																	<div className="root-picker-row">
-																		<button
-																			type="button"
-																			role="menuitem"
-																			className={currentPath === "" ? "root-picker-item active" : "root-picker-item"}
-																			title={cwd}
-																			onClick={() => {
-																				setRootsOpen(false);
-																				request("");
-																			}}
-																		>
-																			{t("rootDir")}
-																			<span className="root-picker-path">{cwd}</span>
-																		</button>
-																	</div>
-																	{workspaceRoots.map((r) => (
-																		<div className="root-picker-row" key={r}>
-																			<button
-																				type="button"
-																				role="menuitem"
-																				className={currentPath === r ? "root-picker-item active" : "root-picker-item"}
-																				title={r}
-																				onClick={() => {
-																					setRootsOpen(false);
-																					request(r);
-																				}}
-																			>
-																				<span className="root-picker-path">{r}</span>
-																			</button>
-																			<button
-																				type="button"
-																				className="root-picker-remove"
-																				title={t("removeWorkspaceRoot")}
-																				aria-label={t("removeWorkspaceRoot")}
-																				onClick={() => removeWorkspaceRoot(r)}
-																			>
-																				<FiX />
-																			</button>
-																		</div>
-																	))}
-																	<div className="root-picker-hint">{t("workspaceRootsHint")}</div>
-																</div>
-															)}
-														</div>
-													)}
-												</div>
-												<div className="panel-crumbs files-pathrow" style={{ flexWrap: "nowrap" }}>
-													{pathSearching ? (
-														<span
-															className="crumb file-filter-wrap"
-															style={{ flex: 1, display: "inline-flex", alignItems: "center", gap: 6 }}
-														>
-															<FiSearch aria-hidden="true" />
-															<input
-																className="file-filter-input"
-																autoFocus
-																value={fileFilter}
-																onChange={(e) => setFileFilter(e.target.value)}
-																placeholder={t("filesFilterPlaceholder")}
-																aria-label={t("filesFilterPlaceholder")}
-																onKeyDown={(e) => {
-																	if (e.key === "Escape") {
-																		setFileFilter("");
-																		setPathSearching(false);
-																	}
-																}}
-																style={{
-																	flex: 1,
-																	minWidth: 0,
-																	background: "transparent",
-																	border: "none",
-																	outline: "none",
-																	color: "inherit",
-																}}
-															/>
-															<button
-																type="button"
-																className="btn"
-																style={{ padding: 2 }}
-																onClick={() => {
-																	if (fileFilter !== "") setFileFilter("");
-																	else setPathSearching(false);
-																}}
-																aria-label={t("close")}
-																title={t("close")}
-															>
-																<FiX aria-hidden="true" />
-															</button>
-														</span>
-													) : (
-														<>
-															<span
-																className="file-path-text"
-																title={fullPathTitle}
-																style={{
-																	flex: 1,
-																	minWidth: 0,
-																	overflow: "hidden",
-																	textOverflow: "ellipsis",
-																	whiteSpace: "nowrap",
-																}}
-															>
-																{shownPathSegs.map((s, i) =>
-																	s === null ? (
-																		<span key="ellipsis" className="crumb-seg" style={{ margin: "0 2px" }}>
-																			…<FiChevronRight aria-hidden="true" />
-																		</span>
-																	) : (
-																		<span key={s.path || "root"} className="crumb-seg">
-																			{i > 0 && <FiChevronRight aria-hidden="true" />}
-																			<button
-																				type="button"
-																				className={`crumb ${s.path === currentPath ? "active" : ""}`}
-																				onClick={() => request(s.path)}
-																				title={s.path || fullPathTitle}
-																			>
-																				{s.label}
-																			</button>
-																		</span>
-																	),
-																)}
-															</span>
-														</>
-													)}
-												</div>
+												<FilesToolbar
+													currentPath={currentPath}
+													homeDir={homeDir}
+													desktopDir={desktopDir}
+													showHiddenFiles={showHiddenFiles}
+													setShowHiddenFiles={setShowHiddenFiles}
+													pathSearching={pathSearching}
+													setPathSearching={setPathSearching}
+													fileFilter={fileFilter}
+													setFileFilter={setFileFilter}
+													refreshList={refreshList}
+													request={request}
+													workspaceRoots={workspaceRoots}
+													rootsOpen={rootsOpen}
+													setRootsOpen={setRootsOpen}
+													removeWorkspaceRoot={removeWorkspaceRoot}
+													cwd={cwd}
+													fullPathTitle={fullPathTitle}
+													shownPathSegs={shownPathSegs}
+												/>
 												<div
 													ref={attachBody}
 													className="panel-body"
@@ -1382,300 +1052,45 @@ export const RightPanel = memo(function RightPanel({
 													}}
 													onDragEnd={clearDropHl}
 												>
-													<input ref={fileInput} type="file" multiple hidden onChange={uploadPicked} />
-													{fileUploads.length > 0 && (
-														<div style={{ minWidth: 0, maxWidth: "100%", padding: "4px 8px" }}>
-															{fileUploads.map((upload) => {
-																const status =
-																	upload.phase === "reading"
-																		? t("fileUploadReading", { name: upload.name, percent: upload.percent })
-																		: upload.phase === "waiting"
-																			? t("fileUploadWaiting", { name: upload.name })
-																			: upload.phase === "success"
-																				? t("fileUploadConfirmed")
-																				: upload.phase === "unknown"
-																					? t("fileUploadOutcomeUnknown")
-																					: t("fileUploadFailed", { error: upload.error || upload.name });
-																return (
-																	<div
-																		key={upload.id}
-																		style={{ minWidth: 0, maxWidth: "100%", padding: "3px 0", fontSize: 12 }}
-																	>
-																		<div
-																			style={{
-																				display: "flex",
-																				alignItems: "center",
-																				gap: 4,
-																				minWidth: 0,
-																				maxWidth: "100%",
-																			}}
-																		>
-																			<span
-																				title={`${upload.dir}/${upload.name}`}
-																				style={{
-																					minWidth: 0,
-																					overflow: "hidden",
-																					textOverflow: "ellipsis",
-																					whiteSpace: "nowrap",
-																					flex: 1,
-																				}}
-																			>
-																				{upload.name}
-																			</span>
-																			{upload.phase !== "reading" && (
-																				<button
-																					type="button"
-																					className="btn"
-																					aria-label={`${t("fileUploadDismiss")}: ${upload.name}`}
-																					title={t("fileUploadDismiss")}
-																					onClick={() =>
-																						setFileUploads((rows) => rows.filter((row) => row.id !== upload.id))
-																					}
-																					style={{ flex: "none", padding: 2 }}
-																				>
-																					<FiX aria-hidden="true" />
-																				</button>
-																			)}
-																		</div>
-																		{upload.phase === "reading" && (
-																			<progress
-																				max={100}
-																				value={upload.percent}
-																				aria-label={t("fileUploadReading", {
-																					name: upload.name,
-																					percent: upload.percent,
-																				})}
-																				style={{ width: "100%", height: 4, display: "block" }}
-																			/>
-																		)}
-																		<div
-																			role="status"
-																			aria-live="polite"
-																			aria-atomic="true"
-																			style={{
-																				overflowWrap: "anywhere",
-																				wordBreak: "break-word",
-																				color: upload.phase === "error" ? "var(--err-text)" : "var(--text-dim)",
-																			}}
-																		>
-																			{status}
-																		</div>
-																	</div>
-																);
-															})}
-														</div>
-													)}
-													{transfer && (
-														<FileTransferDialog
-															request={transfer}
-															onClose={() => setTransfer(null)}
-															onComplete={refreshList}
-														/>
-													)}
-													{creating && (
-														<div className="file-item dir">
-															{creating.kind === "dir" ? (
-																<FiFolder className="file-icon" />
-															) : (
-																<FiFile className="file-icon" />
-															)}
-															{renderNameInput(createDraft, setCreateDraft, submitCreate, () => setCreating(null))}
-														</div>
-													)}
-													{loading && <div className="panel-empty">{t("loading")}</div>}
-													{!loading && files && files.path === currentPath && (
-														<>
-															{fileFilterQuery === "" && files.parent != null && (
-																<button type="button" className="file-item dir" onClick={goUp}>
-																	<FiFolder className="file-icon" />
-																	<span className="file-name">..</span>
-																</button>
-															)}
-															{visibleTreeEntries(files.entries, showHiddenFiles)
-																.filter(
-																	(e) =>
-																		fileFilterQuery === "" &&
-																		(fileFilter.trim() === "" ||
-																			e.name.toLowerCase().includes(fileFilter.trim().toLowerCase())),
-																)
-																.map((e) =>
-																	e.type === "dir" ? (
-																		<div
-																			key={e.path}
-																			className={`file-item dir${clipboard?.cut && clipboard.src === e.path ? " cut" : ""}`}
-																			data-type="dir"
-																			data-path={e.path}
-																			onClick={(ev) => {
-																				if (renamingPath === e.path) return;
-																				if ((ev.target as HTMLElement).closest(".file-attach")) return;
-																				openDir(e.path);
-																			}}
-																			onContextMenu={(ev) =>
-																				openFileMenu(ev, { id: e.path, kind: "dir", label: e.name })
-																			}
-																		>
-																			{renamingPath === e.path ? (
-																				renderNameInput(renameDraft, setRenameDraft, submitRename, () =>
-																					setRenamingPath(null),
-																				)
-																			) : (
-																				<button
-																					type="button"
-																					className="file-dir-main"
-																					onClick={(ev) => {
-																						ev.stopPropagation();
-																						openDir(e.path);
-																					}}
-																				>
-																					<FiFolder className="file-icon" />
-																					<span className="file-name">{e.name}</span>
-																				</button>
-																			)}
-																			<button
-																				type="button"
-																				className="file-attach ref"
-																				data-tip={t("linkFolderTip")}
-																				aria-label={t("linkFolderTip")}
-																				onClick={(ev) => {
-																					ev.stopPropagation();
-																					onAttach(e.path, e.name, "reference", true);
-																				}}
-																			>
-																				<FiLink />
-																			</button>
-																			<button
-																				type="button"
-																				className={`file-attach copy${copiedKey === `name:${e.path}` ? " copied" : ""}`}
-																				data-tip={t("copyName")}
-																				aria-label={t("copyName")}
-																				onClick={(ev) => {
-																					ev.stopPropagation();
-																					copyText(e.name, `name:${e.path}`);
-																				}}
-																			>
-																				{copiedKey === `name:${e.path}` ? <FiCheck /> : <FiCopy />}
-																			</button>
-																			<button
-																				type="button"
-																				className={`file-attach copy${copiedKey === `path:${e.path}` ? " copied" : ""}`}
-																				data-tip={t("copyPath")}
-																				aria-label={t("copyPath")}
-																				onClick={(ev) => {
-																					ev.stopPropagation();
-																					copyText(absPathOf(e.path), `path:${e.path}`);
-																				}}
-																			>
-																				{copiedKey === `path:${e.path}` ? <FiCheck /> : <FiClipboard />}
-																			</button>
-																		</div>
-																	) : (
-																		<div
-																			key={e.path}
-																			className={`file-item file${clipboard?.cut && clipboard.src === e.path ? " cut" : ""}`}
-																			data-type="file"
-																			data-path={e.path}
-																			onClick={(ev) => {
-																				if (renamingPath === e.path) return;
-																				if ((ev.target as HTMLElement).closest(".file-attach")) return;
-																				onPreview(e.path, e.name);
-																			}}
-																			onContextMenu={(ev) =>
-																				openFileMenu(ev, { id: e.path, kind: "file", label: e.name })
-																			}
-																		>
-																			{renamingPath === e.path ? (
-																				renderNameInput(renameDraft, setRenameDraft, submitRename, () =>
-																					setRenamingPath(null),
-																				)
-																			) : (
-																				<button
-																					type="button"
-																					className="file-name"
-																					title={`${e.path} — ${t("previewFile")}`}
-																					onClick={(ev) => {
-																						ev.stopPropagation();
-																						onPreview(e.path, e.name);
-																					}}
-																				>
-																					<FiFile className="file-icon" />
-																					<span className="file-name-text">{e.name}</span>
-																				</button>
-																			)}
-																			<button
-																				type="button"
-																				className="file-attach download"
-																				data-tip={t("downloadFile")}
-																				onClick={(ev) => {
-																					ev.stopPropagation();
-																					downloadEntry(e.path, e.name);
-																				}}
-																			>
-																				<FiDownload />
-																			</button>
-																			<button
-																				type="button"
-																				className="file-attach ref"
-																				data-tip={t("referenceTip")}
-																				aria-label={t("referenceTip")}
-																				onClick={(ev) => {
-																					ev.stopPropagation();
-																					onAttach(e.path, e.name, "reference");
-																				}}
-																			>
-																				<FiLink />
-																			</button>
-																			<button
-																				type="button"
-																				className={`file-attach copy${copiedKey === `name:${e.path}` ? " copied" : ""}`}
-																				data-tip={t("copyName")}
-																				aria-label={t("copyName")}
-																				onClick={(ev) => {
-																					ev.stopPropagation();
-																					copyText(e.name, `name:${e.path}`);
-																				}}
-																			>
-																				{copiedKey === `name:${e.path}` ? <FiCheck /> : <FiCopy />}
-																			</button>
-																			<button
-																				type="button"
-																				className={`file-attach copy${copiedKey === `path:${e.path}` ? " copied" : ""}`}
-																				data-tip={t("copyPath")}
-																				aria-label={t("copyPath")}
-																				onClick={(ev) => {
-																					ev.stopPropagation();
-																					copyText(absPathOf(e.path), `path:${e.path}`);
-																				}}
-																			>
-																				{copiedKey === `path:${e.path}` ? <FiCheck /> : <FiClipboard />}
-																			</button>
-																		</div>
-																	),
-																)}
-															{fileFilterQuery !== "" &&
-																(searchTree.length > 0 ? (
-																	<SearchTreeRows
-																		nodes={searchTree}
-																		depth={0}
-																		collapsed={collapsedSearchDirs}
-																		onToggle={toggleSearchDir}
-																		onOpenDir={openDir}
-																		onOpenFile={onPreview}
-																	/>
-																) : (
-																	<div className="panel-empty">{t("searchNoResults")}</div>
-																))}
-															{fileFilterQuery === "" && files.truncated && (
-																<div className="panel-empty files-truncated">{t("filesTruncated")}</div>
-															)}
-														</>
-													)}
-													{!loading && (!files || files.path !== currentPath) && (
-														<div className="panel-empty">
-															<button type="button" className="btn" onClick={() => request(currentPath)}>
-																{t("fileRefresh")}
-															</button>
-														</div>
-													)}
+													<FileBrowserBody
+														fileInput={fileInput}
+														uploadPicked={uploadPicked}
+														fileUploads={fileUploads}
+														setFileUploads={setFileUploads}
+														transfer={transfer}
+														setTransfer={setTransfer}
+														refreshList={refreshList}
+														creating={creating}
+														createDraft={createDraft}
+														setCreateDraft={setCreateDraft}
+														submitCreate={submitCreate}
+														setCreating={setCreating}
+														loading={loading}
+														files={files}
+														currentPath={currentPath}
+														fileFilterQuery={fileFilterQuery}
+														fileFilter={fileFilter}
+														showHiddenFiles={showHiddenFiles}
+														clipboard={clipboard}
+														renamingPath={renamingPath}
+														renameDraft={renameDraft}
+														setRenameDraft={setRenameDraft}
+														setRenamingPath={setRenamingPath}
+														submitRename={submitRename}
+														copiedKey={copiedKey}
+														openDir={openDir}
+														onPreview={onPreview}
+														openFileMenu={openFileMenu}
+														onAttach={onAttach}
+														copyText={copyText}
+														absPathOf={absPathOf}
+														downloadEntry={downloadEntry}
+														searchTree={searchTree}
+														collapsedSearchDirs={collapsedSearchDirs}
+														toggleSearchDir={toggleSearchDir}
+														request={request}
+														goUp={goUp}
+													/>
 												</div>
 											</>
 										),

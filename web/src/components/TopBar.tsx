@@ -1,13 +1,4 @@
-import {
-	Fragment,
-	useEffect,
-	useLayoutEffect,
-	useRef,
-	useState,
-	type MouseEvent as ReactMouseEvent,
-	type PointerEvent as ReactPointerEvent,
-	type ReactNode,
-} from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { BrandDeviceMenu } from "./BrandDeviceMenu";
 import {
@@ -39,10 +30,8 @@ import {
 	LuMonitorSmartphone,
 	LuWorkflow,
 } from "./extra-icons";
-import type { ChatState, UpdateAllItem } from "../use-chat";
+import type { ChatState } from "../use-chat";
 import type { CommandDef } from "../types";
-import { buildUpdateCommand } from "../update-command";
-import { randomUuid } from "../uuid";
 import { Dropdown, DropdownItem } from "./Dropdown";
 import type { ViewName } from "./BarItem";
 import { BrowserControl, BrowserControlModal } from "./BrowserControl";
@@ -61,28 +50,19 @@ import {
 	type UiSlotId,
 } from "../ui-slots";
 import { fitTopbar, MOBILE_ASIDE_TOPBAR_IDS, sortOverflowMenuItems } from "../topbar-fit";
-import { applyIconDrop } from "../ui-layout-edit";
 import { openContextMenu } from "../context-menu-state";
-import { appSend, useAppGlobals, useEngineCapabilities, useIsDsh, useIsManaged, useServiceInfo } from "../app-globals";
+import { appSend, useEngineCapabilities, useIsDsh } from "../app-globals";
 import { PluginMenu } from "./PluginMenu";
 import { LocaleModal } from "./LocaleModal";
 import { focusComposer } from "../composer-bridge";
 import { TopbarOverflowMenu, useIsMobileTopbar } from "./TopbarOverflowMenu";
 import { isDesktopShell } from "../desktop";
-import { hasPendingUpdate, useDesktopUpdater } from "../desktop-updater";
-import { DesktopUpdatePanel } from "./DesktopUpdatePanel";
 import { BarItem } from "./BarItem";
 import { EnginePicker } from "./EnginePicker";
 import { WindowControls } from "./WindowControls";
 import { NativeCliCreateEntry } from "./NativeCliCreateEntry";
-
-const PI_CORE_ITEM: UpdateAllItem = {
-	name: "@earendil-works/pi-coding-agent",
-	kind: "pi-core",
-	current: "",
-	latest: null,
-	upToDate: false,
-};
+import { useTopbarUpdate } from "./topbar/use-topbar-update";
+import { useTopbarDrag } from "./topbar/use-topbar-drag";
 
 interface TopBarProps {
 	chat: ChatState;
@@ -432,366 +412,23 @@ export function TopBar({
 			},
 		});
 	};
-	const { appVersion } = useAppGlobals();
-	const managed = useIsManaged();
-	const service = useServiceInfo();
-	const [restarting, setRestarting] = useState(false);
-	useEffect(() => {
-		if (restarting && chat.status === "open") setRestarting(false);
-	}, [restarting, chat.status]);
 	const [langOpen, setLangOpen] = useState(false);
 	const [themeOpen, setThemeOpen] = useState(false);
-	const [updateOpen, setUpdateOpen] = useState(false);
-	const inDesktopShell = isDesktopShell();
-	const desktopUpdater = useDesktopUpdater();
-	// 桌面版走应用内更新（desktop/updater.ts 的快照），网页/CLI 走 npm 那条：两者的「当前/最新」
-	// 不能混着显示，否则会出现「npm 说有新版、安装包其实已经是最新」的错位。
-	const shownVersion = inDesktopShell
-		? (desktopUpdater.state?.currentVersion ?? chat.update?.current)
-		: chat.update?.current;
-	const pendingDesktopUpdate = inDesktopShell && hasPendingUpdate(desktopUpdater.state);
-	const updateWaiting = inDesktopShell
-		? pendingDesktopUpdate
-		: Boolean(chat.update && !chat.update.upToDate && chat.update.latest);
-	const waitingVersion = inDesktopShell ? (desktopUpdater.state?.targetVersion ?? null) : (chat.update?.latest ?? null);
 	const [localeModalOpen, setLocaleModalOpen] = useState(false);
-
-	const updateTermIdsRef = useRef<Set<string>>(new Set());
-
-	useEffect(() => {
-		if (updateTermIdsRef.current.size === 0) return;
-		let finished = false;
-		for (const tid of Array.from(updateTermIdsRef.current)) {
-			const tm = chat.terminals.find((t) => t.id === tid);
-			if (tm && !tm.running) {
-				updateTermIdsRef.current.delete(tid);
-				finished = true;
-			}
-		}
-		if (finished && chat.ready) {
-			appSend({ type: "check_update" });
-			appSend({ type: "check_updates_all", force: true });
-		}
-	}, [chat.terminals, chat.ready]);
-
-	const runUpdate = () => {
-		if (!chat.ready) return;
-		const title = t("updateTabTitle");
-		const cmd: CommandDef = {
-			name: title,
-			command: "npm i -g pi-web-ui@latest",
-			cwd: "${pwd}",
-		};
-		const existing = chat.terminals.find((tm) => tm.title === title);
-		const targetId = existing ? existing.id : randomUuid();
-		if (existing) {
-			updateTermIdsRef.current.add(existing.id);
-			terminal.restart(existing.id);
-			appSend({
-				type: "run_command",
-				terminalId: existing.id,
-				conversationId: existing.conversationId,
-				command: cmd,
-				cols: 80,
-				rows: 24,
-			});
-		} else {
-			updateTermIdsRef.current.add(targetId);
-			terminal.create({
-				id: targetId,
-				conversationId: chat.activeConversationId || chat.state?.conversationId || "",
-				title,
-				cwd: chat.state?.cwd ?? "",
-				cols: 80,
-				rows: 24,
-				running: true,
-				exitCode: null,
-				command: cmd,
-			});
-		}
-		setUpdateOpen(false);
-		terminal.select?.(targetId);
-		onViewChange("terminal", { skipAutoCreate: true });
-	};
-
-	const runPkgUpdate = (items: UpdateAllItem[], title: string) => {
-		if (!chat.ready || items.length === 0) return;
-		const cmd: CommandDef = {
-			name: title,
-			command: buildUpdateCommand(items),
-			cwd: "${pwd}",
-		};
-		const existing = chat.terminals.find((tm) => tm.title === title);
-		const targetId = existing ? existing.id : randomUuid();
-		if (existing) {
-			updateTermIdsRef.current.add(existing.id);
-			terminal.restart(existing.id);
-			appSend({
-				type: "run_command",
-				terminalId: existing.id,
-				conversationId: existing.conversationId,
-				command: cmd,
-				cols: 80,
-				rows: 24,
-			});
-		} else {
-			updateTermIdsRef.current.add(targetId);
-			terminal.create({
-				id: targetId,
-				conversationId: chat.activeConversationId || chat.state?.conversationId || "",
-				title,
-				cwd: chat.state?.cwd ?? "",
-				cols: 80,
-				rows: 24,
-				running: true,
-				exitCode: null,
-				command: cmd,
-			});
-		}
-		setUpdateOpen(false);
-		terminal.select?.(targetId);
-		onViewChange("terminal", { skipAutoCreate: true });
-	};
-
-	const allUpdates = chat.updatesAll ?? [];
-	const sdkInfo = chat.updatesSdk;
-	const sdkSplit =
-		sdkInfo && sdkInfo.newerInstalled ? { running: sdkInfo.running, installed: sdkInfo.newerInstalled } : null;
-	const bundledInUse = sdkInfo?.bundledInUse === true;
-	const coreRow = allUpdates.find((i) => i.kind === "pi-core" && !i.error);
-	const bundledRelevant = bundledInUse && (!coreRow || !coreRow.upToDate);
-	const bundledButton = bundledRelevant && !coreRow;
-	const updatesCount = allUpdates.filter((i) => !i.upToDate && !i.error).length;
-	const updatable = allUpdates.filter((i) => !i.upToDate && !i.error && i.kind !== "webui");
-	const gitDisplayName = (item: UpdateAllItem) =>
-		item.kind === "git-extension" && item.source ? item.source : item.name;
-	const gitNameTitle = (item: UpdateAllItem) =>
-		item.kind === "git-extension" && item.source && item.source !== item.name
-			? `${item.source} (${item.name})`
-			: item.name;
-	const stripGitSha = (v: string) => {
-		const s = v.replace(/ \([0-9a-f]{7}\)$/, "");
-		return /^[0-9a-f]{7}$/.test(s) ? "" : s;
-	};
-	const extractGitSha = (v: string) => {
-		const m = v.match(/\(([0-9a-f]{7})\)$/) ?? v.match(/^([0-9a-f]{7})$/);
-		return m?.[1] ?? null;
-	};
-	const shortGitRange = (current: string, latest: string | null) => {
-		if (!latest) return stripGitSha(current);
-		const c = stripGitSha(current);
-		const l = stripGitSha(latest);
-		if (c !== l) return `${c} → ${l}`;
-		const cSha = extractGitSha(current);
-		const lSha = extractGitSha(latest);
-		if (cSha && lSha && cSha !== lSha) {
-			return c ? `${c} (${cSha} → ${lSha})` : `${cSha} → ${lSha}`;
-		}
-		return c;
-	};
-	const renderAllUpdatesBody = () => (
-		<div className="dd-updates-all">
-			<div className="dd-header">{t("updatesAllTitle")}</div>
-			{chat.updatesAll === null ? (
-				<div className="dd-note">{t("checkingUpdate")}</div>
-			) : allUpdates.length === 0 ? (
-				<div className="dd-note">{t("updatesAllUpToDate")}</div>
-			) : (
-				<ul className="dd-all-list">
-					{allUpdates.map((item) => {
-						const splitRow = sdkSplit != null && item.kind === "pi-core";
-						const warn = !item.error && (!item.upToDate || splitRow);
-						return (
-							<li
-								key={`${item.kind}:${item.name}`}
-								className={`dd-all-item${item.error ? " err" : warn ? " warn" : ""}`}
-							>
-								{item.kind !== "webui" && !item.upToDate && !item.error && (
-									<button
-										type="button"
-										className="dd-update-btn"
-										onClick={() => runPkgUpdate([item], t("updatePkgTabTitle", { name: item.name }))}
-									>
-										{t("updateBtn")}
-									</button>
-								)}
-								<span className="dd-all-name" title={gitNameTitle(item)}>
-									{gitDisplayName(item)}
-								</span>
-								<span className="dd-all-meta">
-									<span className="dd-all-kind">
-										{item.kind === "webui"
-											? t("kindWebUi")
-											: item.kind === "pi-core"
-												? t("kindPiCore")
-												: item.kind === "engine"
-													? t("kindEngine")
-													: item.kind === "git-extension"
-														? t("kindGitExtension")
-														: item.kind === "plugin"
-															? t("kindPlugin")
-															: t("kindPackage")}
-									</span>
-									<span
-										className="dd-all-vers"
-										title={
-											item.error
-												? item.error
-												: item.kind === "git-extension"
-													? item.upToDate
-														? item.current
-														: `${item.current} → ${item.latest}`
-													: undefined
-										}
-									>
-										{item.error ? (
-											item.kind === "pi-core" && item.current === "unknown" ? (
-												t("piCoreUndetected")
-											) : (
-												t("updateCheckFailed")
-											)
-										) : item.kind === "git-extension" ? (
-											item.upToDate ? (
-												stripGitSha(item.current)
-											) : (
-												shortGitRange(item.current, item.latest)
-											)
-										) : item.kind === "plugin" ? (
-											item.upToDate ? (
-												item.current.startsWith("v") ? (
-													item.current
-												) : (
-													stripGitSha(item.current)
-												)
-											) : (
-												shortGitRange(item.current, item.latest)
-											)
-										) : item.upToDate ? (
-											`v${item.current}`
-										) : (
-											<>
-												v{item.current} → v{item.latest}
-											</>
-										)}
-									</span>
-									{splitRow && !item.error && (
-										<span className="dd-split-run">{t("piCoreSplitRun", { running: sdkSplit.running })}</span>
-									)}
-								</span>
-							</li>
-						);
-					})}
-				</ul>
-			)}
-			{sdkSplit && (
-				<div className="dd-note warn">
-					{t("piSdkSplitNote", { running: sdkSplit.running, installed: sdkSplit.installed })}
-				</div>
-			)}
-			{bundledRelevant && <div className="dd-note">{t("piSdkBundledNote", { running: sdkInfo!.running })}</div>}
-			<div className="dd-actions">
-				{bundledButton && (
-					<button
-						type="button"
-						className="dd-refresh accent"
-						style={{ flex: 1 }}
-						onClick={() => runPkgUpdate([PI_CORE_ITEM], t("installGlobalEngineTabTitle"))}
-					>
-						{t("installGlobalEngineBtn")}
-					</button>
-				)}
-				{updatable.length > 0 && (
-					<button
-						type="button"
-						className="dd-refresh accent"
-						style={{ flex: 1 }}
-						onClick={() => runPkgUpdate(updatable, t("updateAllTabTitle"))}
-					>
-						{t("updateAllBtn")}
-					</button>
-				)}
-				<button
-					type="button"
-					className="dd-refresh"
-					style={updatable.length > 0 ? { flex: 1 } : undefined}
-					onClick={() => appSend({ type: "check_updates_all", force: true })}
-				>
-					{t("updatesAllRefresh")}
-				</button>
-			</div>
-		</div>
-	);
-	const renderUpdateBody = () => (
-		<>
-			<div className="dd-update">
-				{inDesktopShell ? (
-					<DesktopUpdatePanel updater={desktopUpdater} busy={chat.status === "open"} />
-				) : (
-					<>
-						<div className="dd-row">
-							<span>{t("currentVersion")}</span>
-							<b>v{chat.update?.current ?? "…"}</b>
-						</div>
-						<div className="dd-row">
-							<span>{t("latestVersion")}</span>
-							<b>
-								{chat.update === null
-									? t("checkingUpdate")
-									: chat.update.error
-										? chat.update.error
-										: chat.update.latest
-											? `v${chat.update.latest}`
-											: t("checkingUpdate")}
-							</b>
-						</div>
-						{chat.update && chat.update.upToDate && <div className="dd-note ok">{t("upToDate")}</div>}
-						{chat.update && !chat.update.upToDate && chat.update.latest && (
-							<div className="dd-note warn">{t("updateAvailable", { version: chat.update.latest })}</div>
-						)}
-						{chat.update?.latestPublishedAt &&
-							Date.now() - new Date(chat.update.latestPublishedAt).getTime() < 30 * 60_000 && (
-								<div className="dd-note warn">
-									{t("updateJustPublished", {
-										version: chat.update.latest ?? "",
-									})}
-								</div>
-							)}
-						{chat.update && !chat.update.upToDate && chat.update.latest && (
-							<div className="dd-note">{t("updateTerminalHint")}</div>
-						)}
-					</>
-				)}
-			</div>
-			<div className="dd-actions">
-				{/* 桌面版的检查 / 下载 / 安装都在 DesktopUpdatePanel 里按状态出现，这里不再放重复按钮。 */}
-				{!inDesktopShell && (
-					<button type="button" className="dd-refresh" onClick={() => appSend({ type: "check_update" })}>
-						{chat.update === null ? t("checkingUpdate") : t("checkUpdate")}
-					</button>
-				)}
-				{chat.update && !chat.update.upToDate && chat.update.latest && !inDesktopShell && (
-					<button type="button" className="dd-refresh accent" onClick={runUpdate}>
-						{t("updateNow")}
-					</button>
-				)}
-				{service && (
-					<button
-						type="button"
-						className="dd-refresh accent"
-						disabled={restarting}
-						title={t("restartServiceTip", { name: service.name })}
-						onClick={() => {
-							if (restarting) return;
-							setRestarting(true);
-							appSend({ type: "restart_service" });
-						}}
-					>
-						{restarting ? t("restartingService") : t("restartService")}
-					</button>
-				)}
-			</div>
-		</>
-	);
+	const {
+		renderUpdateBody,
+		renderAllUpdatesBody,
+		updatesCount,
+		managed,
+		appVersion,
+		shownVersion,
+		updateWaiting,
+		waitingVersion,
+		updateOpen,
+		setUpdateOpen,
+		desktopUpdater,
+		inDesktopShell,
+	} = useTopbarUpdate(chat, terminal, onViewChange);
 
 	const isMobile = useIsMobileTopbar();
 	const hostNodes: Record<string, ReactNode> = {
@@ -1429,191 +1066,14 @@ export function TopBar({
 		chat.tabs ?? []
 	).join(",")}|${layoutScaleKey}`;
 
-	// ---- 顶栏标签拖拽换位（Pointer 事件，桌面 + 触屏长按）：落点写回 uiLayout.order ----
-	const dragIdRef = useRef<string | null>(null);
-	const dropHintRef = useRef<{ id: string; before: boolean } | null>(null);
-	const dragPressRef = useRef<{
-		id: string;
-		el: HTMLElement;
-		pointerId: number;
-		startX: number;
-		startY: number;
-		touch: boolean;
-		active: boolean;
-		moved: boolean;
-		timer: number;
-	} | null>(null);
-	const suppressClickAtRef = useRef(0);
-	const [draggingId, setDraggingId] = useState<string | null>(null);
-	const dragKids = (flow: HTMLElement): HTMLElement[] =>
-		Array.from(flow.children).filter((el) => !el.classList.contains("tb-spacer")) as HTMLElement[];
-	const topbarDragNode = (node: EventTarget | null): { el: HTMLElement; entry: UiSlotEntry } | null => {
-		const flow = flowRef.current;
-		if (!flow || !(node instanceof Element)) return null;
-		let el: Element | null = node;
-		while (el && el.parentElement !== flow) el = el.parentElement;
-		if (!el || el.classList.contains("tb-spacer")) return null;
-		const index = dragKids(flow).indexOf(el as HTMLElement);
-		const entry = keptVisualRef.current[index]?.entry;
-		return entry ? { el: el as HTMLElement, entry } : null;
-	};
-	const clearDragMarks = () => {
-		const flow = flowRef.current;
-		if (!flow) return;
-		for (const el of flow.querySelectorAll(".tb-dragging, .tb-drop-before, .tb-drop-after")) {
-			el.classList.remove("tb-dragging", "tb-drop-before", "tb-drop-after");
-		}
-	};
-	const commitTopbarReorder = (id: string, targetId: string, before: boolean) => {
-		const entries = uiPrimary ?? [];
-		const dragged = entries.find((e) => e.id === id);
-		if (!dragged || id === targetId) return;
-		const align = dragged.align ?? "start";
-		const target = entries.find((e) => e.id === targetId);
-		if (!target || (target.align ?? "start") !== align) return;
-		const ids = entries.filter((e) => !e.hidden && (e.align ?? "start") === align && e.id !== id).map((e) => e.id);
-		const at = ids.indexOf(targetId);
-		if (at < 0) return;
-		const index = before ? at : at + 1;
-		const next = applyIconDrop(
-			chat.settings?.uiLayout,
-			{ zones: { "topbar.primary": entries }, tray: [] },
-			{ id, slot: "topbar.primary", align, index },
-		);
-		appSend({ type: "set_settings", uiLayout: next });
-	};
-	const markDropHint = (clientX: number, clientY: number) => {
-		const dragId = dragIdRef.current;
-		if (!dragId) return;
-		const hit = topbarDragNode(document.elementFromPoint(clientX, clientY));
-		if (!hit || hit.entry.id === dragId) return;
-		const dragged = (uiPrimary ?? []).find((x) => x.id === dragId);
-		if (!dragged || (hit.entry.align ?? "start") !== (dragged.align ?? "start")) return;
-		const rect = hit.el.getBoundingClientRect();
-		let before =
-			clientY < rect.top + rect.height * 0.25
-				? true
-				: clientY > rect.bottom - rect.height * 0.25
-					? false
-					: clientX < rect.left + rect.width / 2;
-		// 左侧工作树/历史按钮固定最左，右侧文件列表按钮固定最右，禁止把其他图标插到它们外侧
-		if (hit.entry.id === "host:history" && before) before = false;
-		if (hit.entry.id === "host:files" && !before) before = true;
-		const prev = dropHintRef.current;
-		if (prev?.id === hit.entry.id && prev.before === before) return;
-		dropHintRef.current = { id: hit.entry.id, before };
-		for (const el of Array.from(flowRef.current?.querySelectorAll(".tb-drop-before, .tb-drop-after") ?? [])) {
-			el.classList.remove("tb-drop-before", "tb-drop-after");
-		}
-		hit.el.classList.add(before ? "tb-drop-before" : "tb-drop-after");
-	};
-	const beginTopbarDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
-		if (e.button !== 0 || dragPressRef.current) return;
-		if ((e.target as Element).closest?.("input, select, textarea, [contenteditable='true']")) return;
-		const hit = topbarDragNode(e.target);
-		if (!hit) return;
-		// 左侧工作树/历史与右侧文件列表固定在顶栏两端，不允许拖动它们本身
-		if (hit.entry.id === "host:history" || hit.entry.id === "host:files") return;
-		const press = {
-			id: hit.entry.id,
-			el: hit.el,
-			pointerId: e.pointerId,
-			startX: e.clientX,
-			startY: e.clientY,
-			touch: e.pointerType === "touch",
-			active: false,
-			moved: false,
-			timer: 0,
-		};
-		dragPressRef.current = press;
-		const THRESHOLD = 6;
-		const detach = () => {
-			if (press.timer) {
-				window.clearTimeout(press.timer);
-				press.timer = 0;
-			}
-			window.removeEventListener("pointermove", onMove);
-			window.removeEventListener("pointerup", onUp);
-			window.removeEventListener("pointercancel", onCancel);
-		};
-		const activate = () => {
-			if (press.active) return;
-			press.active = true;
-			dragIdRef.current = press.id;
-			setDraggingId(press.id);
-			press.el.classList.add("tb-dragging");
-		};
-		const onMove = (ev: PointerEvent) => {
-			if (ev.pointerId !== press.pointerId) return;
-			if (!press.active) {
-				if (Math.hypot(ev.clientX - press.startX, ev.clientY - press.startY) < THRESHOLD) return;
-				// 触屏：先滑动 = 用户想滚动顶栏，放弃拖拽（长按才算拖拽）
-				if (press.touch) {
-					detach();
-					dragPressRef.current = null;
-					return;
-				}
-				activate();
-			}
-			press.moved = true;
-			ev.preventDefault();
-			markDropHint(ev.clientX, ev.clientY);
-		};
-		const finish = (commit: boolean) => {
-			const hint = dropHintRef.current;
-			detach();
-			dragPressRef.current = null;
-			dragIdRef.current = null;
-			dropHintRef.current = null;
-			setDraggingId(null);
-			clearDragMarks();
-			if (commit && press.active) {
-				// 拖完/长按松手会补一个 click：一次拦掉，避免误触该按钮
-				suppressClickAtRef.current = Date.now();
-				// 松手后浏览器会同步补一个 click；只封它一个事件循环，不制造一段「点不动」的窗口
-				window.setTimeout(() => {
-					suppressClickAtRef.current = 0;
-				}, 50);
-				if (press.moved && hint) commitTopbarReorder(press.id, hint.id, hint.before);
-			}
-		};
-		const onUp = (ev: PointerEvent) => {
-			if (ev.pointerId === press.pointerId) finish(true);
-		};
-		const onCancel = (ev: PointerEvent) => {
-			if (ev.pointerId === press.pointerId) finish(false);
-		};
-		window.addEventListener("pointermove", onMove, { passive: false });
-		window.addEventListener("pointerup", onUp);
-		window.addEventListener("pointercancel", onCancel);
-		if (press.touch) {
-			press.timer = window.setTimeout(() => {
-				press.timer = 0;
-				activate();
-			}, 420);
-		}
-	};
-	const suppressTopbarClick = (e: ReactMouseEvent<HTMLDivElement>) => {
-		// 只吞掉拖拽松手后紧跟的那一次 click（600ms 内），不做一段时间的全局点击封锁
-		const at = suppressClickAtRef.current;
-		if (!at) return;
-		suppressClickAtRef.current = 0;
-		e.preventDefault();
-		e.stopPropagation();
-	};
-	useEffect(() => {
-		const flow = flowRef.current;
-		if (!flow) return;
-		const kids = dragKids(flow);
-		const items = keptVisualRef.current;
-		for (const [index, el] of kids.entries()) {
-			const entry = items[index]?.entry;
-			if (entry) el.dataset.uiId = entry.id;
-		}
-		return () => {
-			for (const el of kids) delete el.dataset.uiId;
-		};
-	}, [dragTagKey]);
+	const { beginTopbarDrag, suppressTopbarClick, draggingId } = useTopbarDrag({
+		flowRef,
+		keptVisualRef,
+		uiPrimary,
+		uiLayout: chat.settings?.uiLayout,
+		dragTagKey,
+	});
+
 	useLayoutEffect(measure, [measureKey]); // eslint-disable-line react-hooks/exhaustive-deps
 	useEffect(() => {
 		const flow = flowRef.current;
