@@ -1,7 +1,9 @@
+import { lazy, type ComponentType } from "react";
+
 export function isChunkLoadError(error: unknown): boolean {
 	const message =
 		typeof error === "object" && error !== null && "message" in error ? String(error.message) : String(error);
-	return /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|Unable to preload CSS for|Loading (?:CSS )?chunk .+ failed/i.test(
+	return /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|Failed to load module script|Expected a JavaScript(?:-or-Wasm)? module script|Unable to preload CSS for|Loading (?:CSS )?chunk .+ failed/i.test(
 		message,
 	);
 }
@@ -33,6 +35,8 @@ export function createChunkRecovery(buildId: string, env: RecoveryEnvironment) {
 	};
 }
 
+let activeRecover: ((error: unknown) => boolean) | null = null;
+
 export function installChunkRecovery(buildId: string): (error: unknown) => boolean {
 	const recover = createChunkRecovery(buildId, {
 		storage: {
@@ -42,8 +46,29 @@ export function installChunkRecovery(buildId: string): (error: unknown) => boole
 		reload: () => window.location.reload(),
 		now: Date.now,
 	});
+	activeRecover = recover;
 	window.addEventListener("vite:preloadError", (event) => {
 		if (recover((event as Event & { payload: unknown }).payload)) event.preventDefault();
 	});
 	return recover;
+}
+
+/**
+ * 带旧版本 chunk 404 自动恢复的 React.lazy 封装：
+ * 前端重新构建后旧标签页首次打开懒加载弹窗时，若命中 chunk 加载失败且允许自动刷新，
+ * 立即触发页面重载并挂起 Promise，避免先闪出红色崩溃页。
+ */
+export function lazyWithChunkRecovery<T extends ComponentType<any>>(
+	loader: () => Promise<{ default: T }>,
+	recoverFn?: (error: unknown) => boolean,
+) {
+	return lazy(() =>
+		loader().catch((error) => {
+			const recover = recoverFn ?? activeRecover;
+			if (recover?.(error)) {
+				return new Promise<{ default: T }>(() => {});
+			}
+			throw error;
+		}),
+	);
 }

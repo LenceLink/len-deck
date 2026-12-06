@@ -44,6 +44,16 @@ function suppressNextClick(): void {
 	setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 400);
 }
 
+/** 抽屉拉出/打开时让抽屉外的输入框失焦，防止移动端系统光标水滴（caret handle）穿透浮在侧栏列表上层 */
+function blurEditableOutside(drawerEl: HTMLElement | null): void {
+	const active = document.activeElement;
+	if (!(active instanceof HTMLElement)) return;
+	const isEditable = active.tagName === "TEXTAREA" || active.tagName === "INPUT" || active.isContentEditable;
+	if (!isEditable) return;
+	if (drawerEl && drawerEl.contains(active)) return;
+	active.blur();
+}
+
 export function useSwipeDrawer(options: SwipeDrawerOptions): void {
 	const { enabled, open, onOpenChange, container } = options;
 	const { panelSelector, backdropSelector } = options;
@@ -51,14 +61,20 @@ export function useSwipeDrawer(options: SwipeDrawerOptions): void {
 
 	useLayoutEffect(() => {
 		const pending = pendingClearRef.current;
-		if (!pending) return;
-		pendingClearRef.current = null;
-		if (pending.panel) {
-			pending.panel.classList.remove("drawer-dragging");
-			pending.panel.style.transform = "";
+		if (pending) {
+			pendingClearRef.current = null;
+			if (pending.panel) {
+				pending.panel.classList.remove("drawer-dragging");
+				pending.panel.style.transform = "";
+			}
+			if (pending.backdrop) pending.backdrop.style.opacity = "";
 		}
-		if (pending.backdrop) pending.backdrop.style.opacity = "";
-	}, [open]);
+		if (enabled && open) {
+			const root = container.current;
+			const selector = panelSelector ? panelSelector(open) : `.panel-drawer.drawer-${open}`;
+			blurEditableOutside(root?.querySelector<HTMLElement>(selector) ?? null);
+		}
+	}, [enabled, open, container, panelSelector]);
 
 	useEffect(() => {
 		const root = container.current;
@@ -134,6 +150,7 @@ export function useSwipeDrawer(options: SwipeDrawerOptions): void {
 					return;
 				}
 				panel = box;
+				if (!startedOpen) blurEditableOutside(box);
 				backdrop =
 					backdropSelector === null ? null : root.querySelector<HTMLElement>(backdropSelector ?? ".drawer-backdrop");
 				box.classList.add("drawer-dragging");

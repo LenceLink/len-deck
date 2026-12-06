@@ -1,4 +1,5 @@
-import { Fragment, lazy, Suspense } from "react";
+import { Fragment, Suspense } from "react";
+import { lazyWithChunkRecovery as lazy } from "../chunk-recovery";
 import { createPortal } from "react-dom";
 import { FiRefreshCw } from "react-icons/fi";
 import { isDesktopShell } from "../desktop";

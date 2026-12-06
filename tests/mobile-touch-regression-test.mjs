@@ -395,15 +395,20 @@ try {
 	await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 	await sleep(300);
 	const clickOk = await page.evaluate(() => window.__clickProbe());
-	// 从左半屏内部纯水平右滑（x 120→260, y 420）应拉出左侧抽屉（锁死半屏触发定制不退化）
+	// 从左半屏内部纯水平右滑（x 120→260, y 420）应拉出左侧抽屉（锁死半屏触发定制不退化，并验证底部聚焦输入框自动失焦防止光标水滴穿透）
+	await page.locator(".inputbar textarea").focus();
 	await swipeUp(120, 420, 260, 420, { steps: 8, stepMs: 45 });
 	await sleep(500);
 	await page.evaluate(() => delete window.__clickProbe);
 	const dHalf = await drawerLeft(page);
+	const inputBlurred = await page.evaluate(() => {
+		const ta = document.querySelector(".inputbar textarea");
+		return !ta || document.activeElement !== ta;
+	});
 	check(
-		"2. 中部斜滑不误拉抽屉且不吞点击；左半屏纯横滑可拉出抽屉",
-		!dMid.open && clickOk && dHalf.open,
-		`midOpen=${dMid.open} clickOk=${clickOk} halfOpen=${dHalf.open} halfTx=${dHalf.tx}`,
+		"2. 中部斜滑不误拉抽屉且不吞点击；左半屏纯横滑可拉出抽屉且失焦底部输入框",
+		!dMid.open && clickOk && dHalf.open && inputBlurred,
+		`midOpen=${dMid.open} clickOk=${clickOk} halfOpen=${dHalf.open} halfTx=${dHalf.tx} blurred=${inputBlurred}`,
 	);
 
 	// 关回抽屉以便继续后续断言

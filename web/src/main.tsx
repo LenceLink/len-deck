@@ -17,20 +17,39 @@ import { syncMobileNotificationKinds } from "./notify";
 
 const recoverChunk = isMobileRuntime() ? () => false : installChunkRecovery(__BUILD_ID__);
 
-class RootErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
-	override state: { error: Error | null } = { error: null };
+class RootErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null; recovering: boolean }> {
+	override state: { error: Error | null; recovering: boolean } = { error: null, recovering: false };
 
 	static getDerivedStateFromError(error: Error) {
-		return { error };
+		return { error, recovering: recoverChunk(error) };
 	}
 
 	override componentDidCatch(error: Error, info: unknown) {
-		if (recoverChunk(error)) return;
+		if (this.state.recovering || recoverChunk(error)) return;
 		console.error("RootErrorBoundary caught error:", error, info);
 	}
 
 	override render() {
 		if (this.state.error) {
+			if (this.state.recovering) {
+				return (
+					<div
+						style={{
+							minHeight: "100vh",
+							display: "flex",
+							alignItems: "center",
+							justifyContent: "center",
+							padding: "24px",
+							background: "var(--bg, rgb(13, 14, 18))",
+							color: "var(--text-muted, #94a3b8)",
+							fontFamily: "system-ui, -apple-system, sans-serif",
+							fontSize: "14px",
+						}}
+					>
+						页面资源已更新，正在重新加载…
+					</div>
+				);
+			}
 			return (
 				<div
 					style={{

@@ -25,6 +25,7 @@ describe("chunk recovery", () => {
 			failure.message,
 			"error loading dynamically imported module",
 			"Importing a module script failed.",
+			'Failed to load module script: Expected a JavaScript-or-Wasm module script but the server responded with a MIME type of "text/html".',
 			"Unable to preload CSS for /assets/a.css",
 			"Loading chunk 12 failed.",
 		]) {
