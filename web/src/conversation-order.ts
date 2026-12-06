@@ -17,6 +17,8 @@ interface Position {
 	promoted: number;
 	sessionId?: string;
 	parent?: Position;
+	/** 初始化后因未带 preferTop 而被追加到末尾的新条目，后续转为 preferTop 时允许一次性抬升到顶部 */
+	appendedAfterInit?: boolean;
 }
 
 const normalize = (value: string) => value.trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
@@ -59,12 +61,22 @@ export class ConversationOrder {
 		const known = [
 			...new Set(candidates.filter((entry) => !sessionId || !entry.sessionId || entry.sessionId === sessionId)),
 		].sort((a, b) => a.key - b.key);
-		const modified = this.initialized.has(scope)
+		const isInit = this.initialized.has(scope);
+		const modified = isInit
 			? target.preferTop
 				? Math.max((this.top.get(scope) ?? 0) + 1, target.modified ?? Date.now())
 				: (this.bottom.get(scope) ?? 0) - 1
 			: (target.modified ?? Date.now());
-		const position: Position = known[0] ?? { key: this.nextKey++, modified, promoted: 0 };
+		const position: Position = known[0] ?? {
+			key: this.nextKey++,
+			modified,
+			promoted: 0,
+			...(isInit && !target.preferTop ? { appendedAfterInit: true } : {}),
+		};
+		if (target.preferTop && position.appendedAfterInit) {
+			position.modified = Math.max((this.top.get(scope) ?? 0) + 1, target.modified ?? Date.now());
+			delete position.appendedAfterInit;
+		}
 		if (sessionId) position.sessionId = sessionId;
 		if (!this.initialized.has(scope) && target.modified != null) position.modified = target.modified;
 		this.bottom.set(scope, Math.min(this.bottom.get(scope) ?? position.modified, position.modified));
