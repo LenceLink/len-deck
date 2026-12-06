@@ -26,7 +26,7 @@ const FORBIDDEN_FRONTEND_GOD_TARGETS = new Set([
 const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 	"web/src/App.tsx": 3724,
 	"web/src/components/AgentBotsSection.tsx": 625,
-	"web/src/components/BarItem.tsx": 1268,
+	"web/src/components/BarItem.tsx": 1204,
 	"web/src/components/ChatInput.tsx": 2290,
 	"web/src/components/DeviceCenter.tsx": 836,
 	"web/src/components/DeviceExecutionSettings.tsx": 922,
@@ -39,7 +39,7 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 	"web/src/components/GroupDeliveries.tsx": 612,
 	"web/src/components/GroupIntegration.tsx": 853,
 	"web/src/components/GroupWebhooks.tsx": 870,
-	"web/src/components/InstalledPluginsPanel.tsx": 653,
+	"web/src/components/InstalledPluginsPanel.tsx": 626,
 	"web/src/components/LeftPanel.tsx": 3666,
 	"web/src/components/LocalBots.tsx": 697,
 	"web/src/components/McpServersPanel.tsx": 1170,
@@ -57,7 +57,7 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 	"web/src/components/TerminalPanel.tsx": 1166,
 	"web/src/components/ToolCallBlock.tsx": 1364,
 	"web/src/components/ToolInspectorModal.tsx": 1393,
-	"web/src/components/TopBar.tsx": 1860,
+	"web/src/components/TopBar.tsx": 1814,
 	"web/src/components/TurnReviewDrawer.tsx": 726,
 	"web/src/components/canvas/CanvasNodeCard.tsx": 802,
 	"web/src/components/canvas/CanvasNodeDrawer.tsx": 1082,
@@ -75,10 +75,10 @@ const STYLES_CSS_LINE_BASELINE = 30247;
 
 /** 尚未拆完的存量超标后端核心文件行数基线（只降不升，每完成一个 4.x 子步同步下调） */
 const LEGACY_SERVER_LINE_BASELINE: Record<string, number> = {
-	"server/agent-service.ts": 17396,
-	"server/universal/universal-session.ts": 7895,
-	"server/dsh/dsh-agent-service.ts": 5941,
-	"server/index.ts": 3349,
+	"server/agent-service.ts": 17363,
+	"server/universal/universal-session.ts": 7842,
+	"server/dsh/dsh-agent-service.ts": 5897,
+	"server/index.ts": 3270,
 	"server/plugins.ts": 5110,
 	"server/device-center/hub.ts": 4313,
 };

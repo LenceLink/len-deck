@@ -2,6 +2,7 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import type { JSX } from "react";
 import { FiChevronDown, FiChevronRight, FiRefreshCw, FiSearch, FiPlus, FiTrash2, FiBox } from "react-icons/fi";
 import type { UiExtensionInfo, UiExtensionInventoryEntry, UiPluginInfo, UiPluginUpdateInfo } from "../types";
+import { inventoryHealth, type DetailTab, type KindFilter, type Row } from "./installed-plugins-rows";
 import type { PluginSelectModel } from "../plugin-setting-options";
 import { appSend } from "../app-globals";
 import { useI18n } from "../i18n";
@@ -21,31 +22,6 @@ import type { UiSlotEntry } from "../ui-slots";
 
 // 插件页只走懒加载：避免静态 import 把 PluginPage chunk 拉回主包。
 const PluginPage = lazy(() => import("./PluginPage").then((m) => ({ default: m.PluginPage })));
-
-/** `page:<entryId>` = manifest `ui.settings` 里声明的一页；`page` = 没声明页时的通用插件页 */
-type DetailTab = "overview" | "config" | "page" | `page:${string}` | "logs" | "caps" | "load";
-type KindFilter = "all" | "ui" | "pi";
-type Health = "online" | "error" | "warn" | "stopped";
-
-interface Row {
-	uid: string;
-	kind: "ui" | "pi";
-	name: string;
-	icon?: string;
-	iconSvg?: string;
-	desc: string;
-	scope: string;
-	version?: string;
-	enabled: boolean;
-	switchable: boolean;
-	health: Health;
-	error?: string;
-	plugin?: UiPluginInfo;
-	extension?: UiExtensionInfo;
-	inventory?: UiExtensionInventoryEntry;
-	updatable?: boolean;
-	jobRunning?: boolean;
-}
 
 export interface InstalledPluginsPanelProps {
 	/** 界面插件（WebUI 插件运行时）。 */
@@ -68,14 +44,6 @@ export interface InstalledPluginsPanelProps {
 	onUninstallPlugin: (id: string) => void;
 	onInstallExtension: (spec: string) => void;
 	onUninstallExtension: (pkgName: string) => void;
-}
-
-function inventoryHealth(entry?: UiExtensionInventoryEntry): Health {
-	if (!entry) return "online";
-	if (entry.error || entry.health === "error") return "error";
-	if (entry.health === "stopped" || entry.enabled === false) return "stopped";
-	if (entry.health === "offline") return "warn";
-	return "online";
 }
 
 /**

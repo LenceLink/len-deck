@@ -67,7 +67,7 @@ import { appSend, useAppGlobals, useEngineCapabilities, useIsDsh, useIsManaged, 
 import { PluginMenu } from "./PluginMenu";
 import { LocaleModal } from "./LocaleModal";
 import { focusComposer } from "../composer-bridge";
-import { useFloatingPanel } from "../use-floating-panel";
+import { TopbarOverflowMenu, useIsMobileTopbar } from "./TopbarOverflowMenu";
 import { isDesktopShell } from "../desktop";
 import { hasPendingUpdate, useDesktopUpdater } from "../desktop-updater";
 import { DesktopUpdatePanel } from "./DesktopUpdatePanel";
@@ -83,61 +83,6 @@ const PI_CORE_ITEM: UpdateAllItem = {
 	latest: null,
 	upToDate: false,
 };
-
-function TopbarOverflowMenu({
-	anchorRef,
-	open,
-	onClose,
-	children,
-}: {
-	anchorRef: React.RefObject<HTMLButtonElement | null>;
-	open: boolean;
-	onClose: () => void;
-	children: ReactNode;
-}) {
-	const {
-		panelRef: menuRef,
-		style,
-		measure,
-	} = useFloatingPanel({
-		open,
-		anchor: anchorRef,
-		onClose,
-	});
-
-	useLayoutEffect(() => {
-		if (open) measure();
-	}, [open, children, measure]);
-
-	if (!open) return null;
-	return createPortal(
-		<div ref={menuRef} className="plugin-topbar-menu portal" role="menu" style={style}>
-			{children}
-		</div>,
-		document.body,
-	);
-}
-
-function useIsMobileTopbar(): boolean {
-	const [isMobile, setIsMobile] = useState(
-		() =>
-			typeof window !== "undefined" &&
-			typeof window.matchMedia !== "undefined" &&
-			window.matchMedia("(max-width: 768px)").matches,
-	);
-	useEffect(() => {
-		if (typeof window === "undefined" || typeof window.matchMedia === "undefined") return;
-		const mq = window.matchMedia("(max-width: 768px)");
-		const onChange = (e: MediaQueryListEvent) => setIsMobile(e.matches);
-		if (typeof mq.addEventListener === "function") mq.addEventListener("change", onChange);
-		else mq.addListener(onChange);
-		return () => {
-			if (typeof mq.removeEventListener === "function") mq.removeEventListener("change", onChange);
-			else mq.removeListener(onChange);
-		};
-	}, []);
-	return isMobile;
-}
 
 interface TopBarProps {
 	chat: ChatState;

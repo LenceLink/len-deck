@@ -67,6 +67,12 @@ import { registerFileTransferRoutes } from "./file-transfer-routes.js";
 import { initAttachmentStore } from "./attachment-store.js";
 import { registerSetupAndAuthRoutes } from "./routes/setup-auth-routes.js";
 import { registerFilePreviewRoutes } from "./routes/file-preview-routes.js";
+import {
+	makeWsUpgradeHandler,
+	startWsHeartbeat,
+	BROADCAST_BACKPRESSURE_MAX_BYTES,
+	type TrackedWebSocket,
+} from "./routes/ws-upgrade-routes.js";
 import { registerAssetsAndPluginsRoutes, registerWebDistRoutes } from "./routes/assets-plugins-routes.js";
 import { startControlServer } from "./control-socket.js";
 import { scheduleUploadCleanup } from "./uploads.js";
@@ -106,7 +112,6 @@ import { createDeviceDesktop } from "./device-center/desktop.js";
 import { createDeviceLanAccess } from "./device-center/device-lan-access.js";
 import { isSelfAuthenticatedWebhook } from "./device-center/hub-webhooks.js";
 
-import { createHostMetricsSampler } from "./host-metrics.js";
 import { SchedulerStore } from "./scheduler-tasks.js";
 import { deliverScheduledRun, type SchedulerWakeReceipt } from "./scheduler-delivery.js";
 import { BackgroundExecutorRegistry } from "./background-executors.js";
@@ -826,140 +831,21 @@ const originAllowed = createOriginGuard({
 	mobileOriginOptions,
 });
 
+// 设备中心（LAN 访问 / 远程桌面）的升级请求优先于插件代理：它们各自处理完就不再往下走。
+const wsUpgradeGuard = {
+	originAllowed,
+	tokenOk: (req: Parameters<typeof tokenOk>[0]) => tokenOk(req),
+	hasAuthToken: () => Boolean(AUTH_TOKEN),
+	findProxy: (path: string) => pluginMgr.findProxy(path),
+};
+const wsUpgradeChain = makeWsUpgradeHandler(wss, wsUpgradeGuard);
 httpServer.on("upgrade", (req, socket, head) => {
 	if (deviceLanAccess.handleUpgrade(req, socket, head)) return;
 	if (deviceDesktop.handleUpgrade(req, socket, head)) return;
-	let pathname = "/";
-	try {
-		pathname = new URL(req.url ?? "/", "http://localhost").pathname;
-	} catch {}
-	const proxyHit = pluginMgr.findProxy(pathname);
-	if (proxyHit) {
-		if (!originAllowed(req)) {
-			socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-			socket.destroy();
-			return;
-		}
-		if (AUTH_TOKEN && !tokenOk(req)) {
-			socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-			socket.destroy();
-			return;
-		}
-		const target = createConnection(proxyHit.port, proxyHit.host);
-		const tearDown = (): void => {
-			try {
-				socket.destroy();
-			} catch {}
-			try {
-				target.destroy();
-			} catch {}
-		};
-		target.on("error", tearDown);
-		socket.on("error", tearDown);
-		target.setTimeout(10000, tearDown);
-		target.on("connect", () => {
-			target.setTimeout(0);
-			let fwdPath = String(req.url ?? "/").slice(proxyHit.prefix.length) || "/";
-			if (!fwdPath.startsWith("/")) fwdPath = `/${fwdPath}`;
-			const lines = [`${req.method} ${fwdPath} HTTP/${req.httpVersion}`];
-			for (const [k, v] of Object.entries(req.headers)) {
-				if (k.toLowerCase() === "host") {
-					lines.push(`host: 127.0.0.1:${proxyHit.port}`);
-					continue;
-				}
-				if (Array.isArray(v)) for (const x of v) lines.push(`${k}: ${x}`);
-				else if (v !== undefined) lines.push(`${k}: ${v}`);
-			}
-			lines.push("", "");
-			try {
-				target.write(lines.join("\r\n"));
-				if (head?.length) target.write(head);
-				socket.pipe(target).pipe(socket);
-			} catch {
-				tearDown();
-			}
-		});
-		return;
-	}
-	if (pathname !== "/ws") {
-		socket.destroy();
-		return;
-	}
-	if (!originAllowed(req)) {
-		socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-		socket.destroy();
-		return;
-	}
-	if (AUTH_TOKEN && !tokenOk(req)) {
-		socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-		socket.destroy();
-		return;
-	}
-	wss.handleUpgrade(req, socket, head, (ws) => {
-		wss.emit("connection", ws, req);
-	});
+	wsUpgradeChain(req, socket, head);
 });
 
-const HEARTBEAT_INTERVAL_MS = 2_000;
-const BROADCAST_BACKPRESSURE_MAX_BYTES = 262_144;
-
-interface TrackedWebSocket extends WebSocket {
-	isAlive?: boolean;
-	missedPings?: number;
-	pingSentAt?: number;
-	latencyMs?: number;
-}
-
-const sampleHostMetrics = createHostMetricsSampler();
-
-const heartbeatTimer = setInterval(() => {
-	let message: ServerMessage = { type: "heartbeat" };
-	try {
-		message = { type: "heartbeat", hostMetrics: sampleHostMetrics() };
-	} catch {}
-
-	if (wss.clients.size > 0) {
-		const payload = JSON.stringify(message);
-		for (const ws of wss.clients) {
-			if (ws.readyState !== WebSocket.OPEN) continue;
-			const tracked = ws as TrackedWebSocket;
-
-			if (tracked.isAlive === false) {
-				tracked.missedPings = (tracked.missedPings || 0) + 1;
-				if (tracked.missedPings >= 3) {
-					try {
-						ws.terminate?.();
-					} catch {}
-					continue;
-				}
-			} else {
-				tracked.missedPings = 0;
-			}
-			const prevLatencyMs = tracked.latencyMs;
-			tracked.isAlive = false;
-			tracked.pingSentAt = performance.now();
-			try {
-				ws.ping();
-			} catch {
-				try {
-					ws.terminate?.();
-				} catch {}
-				continue;
-			}
-
-			if (ws.bufferedAmount <= BROADCAST_BACKPRESSURE_MAX_BYTES) {
-				try {
-					if (typeof prevLatencyMs === "number" && Number.isFinite(prevLatencyMs)) {
-						ws.send(JSON.stringify({ ...message, latencyMs: prevLatencyMs }));
-					} else {
-						ws.send(payload);
-					}
-				} catch {}
-			}
-		}
-	}
-}, HEARTBEAT_INTERVAL_MS);
-heartbeatTimer.unref?.();
+const heartbeatTimer = startWsHeartbeat(wss);
 
 import { DshAgentService } from "./dsh/dsh-agent-service.js";
 import {
