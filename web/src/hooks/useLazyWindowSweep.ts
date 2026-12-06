@@ -8,6 +8,7 @@ import {
 	type SetStateAction,
 } from "react";
 import { applyPlan, planWindow, type WinRect } from "../lazy-window";
+import { PROGRAMMATIC_SCROLL_GRACE_MS } from "../components/use-chat-scroll";
 
 const LAZY_MOUNT_MARGIN = 1200;
 const LAZY_UNMOUNT_MARGIN = 2400;
@@ -22,6 +23,8 @@ export interface UseLazyWindowSweepParams {
 	fpRef: RefObject<ReadonlyMap<string, number>>;
 	stickRef?: RefObject<boolean>;
 	anchorLockRef?: RefObject<boolean>;
+	/** 与 useChatScroll 共享的程序化滚动宽限 ref；写入 scrollTop 前推进它，避免被误判为用户主动滚动 */
+	progUntilRef?: RefObject<number>;
 	setHidden: Dispatch<SetStateAction<Set<string>>>;
 	recordMeasured: (id: string, h: number, fp?: number) => void;
 	liveMessagesLength: number;
@@ -49,6 +52,7 @@ export function useLazyWindowSweep({
 	fpRef,
 	stickRef,
 	anchorLockRef,
+	progUntilRef,
 	setHidden,
 	recordMeasured,
 	liveMessagesLength,
@@ -152,8 +156,13 @@ export function useLazyWindowSweep({
 		sweepAnchorRef.current = null;
 		const root = scrollRef.current;
 		if (!root || anchorLockRef?.current) return;
+		const markProgrammatic = () => {
+			if (progUntilRef)
+				progUntilRef.current = Math.max(progUntilRef.current, Date.now() + PROGRAMMATIC_SCROLL_GRACE_MS);
+		};
 		// 贴底态下若 sweep 增删了上方挂载项，同帧同步贴底，避免等下一帧 MutationObserver 再拉回造成文字跳动
 		if (stickRef?.current) {
+			markProgrammatic();
 			root.scrollTop = root.scrollHeight;
 			return;
 		}
@@ -162,9 +171,10 @@ export function useLazyWindowSweep({
 		if (!node || !node.isConnected) return;
 		const drift = node.getBoundingClientRect().top - root.getBoundingClientRect().top - anchor.top;
 		if (Math.abs(drift) >= 1) {
+			markProgrammatic();
 			root.scrollTop += drift;
 		}
-	}, [hidden, scrollRef, elsRef, stickRef, anchorLockRef]);
+	}, [hidden, scrollRef, elsRef, stickRef, anchorLockRef, progUntilRef]);
 
 	const scheduleSweep = useCallback(() => {
 		if (sweepIdleTimerRef.current) {

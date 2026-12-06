@@ -10,6 +10,7 @@ import {
 	type ReactNode,
 } from "react";
 import { appResourceCrossOrigin } from "../base-url";
+import { shouldCompensateComposerGrowth } from "./use-chat-scroll";
 import { FiList, FiSquare, FiPaperclip, FiArrowUp, FiBookOpen, FiMic, FiCamera, FiTarget } from "react-icons/fi";
 import type {
 	FileSearchResult,
@@ -1140,7 +1141,7 @@ export const ChatInput = memo(function ChatInput({
 
 		if (list) {
 			const grew = box.getBoundingClientRect().height - hBefore;
-			list.scrollTop = stBefore + grew;
+			if (shouldCompensateComposerGrowth(grew, list, stBefore)) list.scrollTop = stBefore + grew;
 		}
 	}, [text, composerH]);
 

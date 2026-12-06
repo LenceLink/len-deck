@@ -1244,6 +1244,8 @@ export function MessageList({
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const stickRef = useRef(true);
 	const escapedRef = useRef(false);
+	// useChatScroll 与 useLazyWindowSweep 共用的程序化滚动宽限截止时间，旁路写 scrollTop 不被误判为用户滚动
+	const progUntilRef = useRef(0);
 
 	const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
 	const [searchOpen, setSearchOpen] = useState(false);
@@ -1695,6 +1697,7 @@ export function MessageList({
 		fpRef,
 		stickRef,
 		anchorLockRef,
+		progUntilRef,
 		setHidden,
 		recordMeasured,
 		liveMessagesLength: liveMessages.length,
@@ -1974,6 +1977,7 @@ export function MessageList({
 		scrollRef,
 		stickRef,
 		escapedRef,
+		progUntilRef,
 		messages,
 		isStreaming: state.isStreaming,
 		liveOutputs,

@@ -18,6 +18,11 @@ export const DISCLOSURE_PIN_HOLD_MS = 900;
 
 export const PRELOAD_EARLIER_THRESHOLD_PX = 400;
 
+/** 高度变化 >=1px 且变化前距底 <=60px 才补偿 scrollTop，用户在上方翻历史时保持位置不动 */
+export function shouldCompensateComposerGrowth(grew: number, list: HTMLElement, stBefore: number): boolean {
+	return Math.abs(grew) >= 1 && list.scrollHeight - list.clientHeight - stBefore <= 60;
+}
+
 export interface UseChatScrollOptions {
 	messages: UiMessage[];
 	isStreaming?: boolean;
@@ -37,6 +42,8 @@ export interface UseChatScrollOptions {
 	scrollRef?: React.RefObject<HTMLDivElement | null>;
 	stickRef?: React.MutableRefObject<boolean>;
 	escapedRef?: React.MutableRefObject<boolean>;
+	/** 可选外部共享的程序化滚动宽限截止时间 ref（与 useLazyWindowSweep 等旁路写 scrollTop 方共用，避免误判为用户滚动） */
+	progUntilRef?: React.MutableRefObject<number>;
 	/** 可选自动贴底总闸（如 ScrollViewportController.canAutoPinToBottom） */
 	canAutoPin?: () => boolean;
 	/** 主动执行 scrollToBottom 时通知外部视口状态机进入 PINNED_BOTTOM */
@@ -91,11 +98,12 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	const stickRef = opts.stickRef ?? internalStickRef;
 	const internalEscapedRef = useRef(false);
 	const escapedRef = opts.escapedRef ?? internalEscapedRef;
+	const internalProgUntilRef = useRef(0);
+	const progUntilRef = opts.progUntilRef ?? internalProgUntilRef;
 
 	const prevStRef = useRef(0);
 	const prevScrollHeightRef = useRef(0);
 	const holdPinUntilRef = useRef(0);
-	const progUntilRef = useRef(0);
 	const userUpwardGestureTimeRef = useRef(0);
 	const touchEndUpwardTimeRef = useRef(0);
 	const lastUserScrollAtRef = useRef(0);
