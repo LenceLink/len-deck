@@ -1049,7 +1049,10 @@ export function ModelConfigModal({
 			models,
 		};
 		appSend({ type: "save_model_config", providerId, config });
-		onClose();
+		setActiveNav({ type: "custom", id: providerId });
+		if (editing.apiKey.trim()) {
+			setEditing((prev) => (prev ? { ...prev, apiKey: "", hasApiKey: true } : prev));
+		}
 	};
 
 	const setModelRow = (i: number, patch: Partial<DraftModel>) => {
@@ -1420,7 +1423,9 @@ export function ModelConfigModal({
 											providerId={editing.providerId}
 											enabled={editing.enabled}
 											providers={providers}
-											onChange={(nextEnabled) => setEditing((prev) => (prev ? { ...prev, enabled: nextEnabled } : prev))}
+											onChange={(nextEnabled) =>
+												setEditing((prev) => (prev ? { ...prev, enabled: nextEnabled } : prev))
+											}
 										/>
 										<button
 											type="button"
