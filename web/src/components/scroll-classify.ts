@@ -100,3 +100,50 @@ export function shouldPreloadEarlier(args: {
 	const threshold = Math.max(clientHeight * 2, scrollHeight * 0.5, 800);
 	return scrollTop <= threshold;
 }
+
+/** 触摸步进方向判定阈值（px）：单步位移小于该值视为手指微颤，不切换方向 */
+export const TOUCH_STEP_MIN_PX = 4;
+
+/** 向下看底部时允许重新吸底的最大距底距离（px），与 onScroll 的 nearBottom 判定保持一致 */
+export const TOUCH_REPIN_NEAR_BOTTOM_PX = 36;
+
+/** 触摸结束后向上意图的保护窗（ms），长惯性滚动中持续续期，避免被流式/布局抖动拉回底 */
+export const TOUCH_UPWARD_INTENT_MS = 1800;
+
+export type TouchStepDirection = "up" | "down" | "none";
+
+/**
+ * 步进增量方向判定：只看相邻两次 touchmove 的位移，不累积起点偏移。
+ * 手指向下滑（stepY >= 4）→ 视口向上看历史；手指向上滑（stepY <= -4）→ 视口向下看底部；
+ * |stepY| < 4 视为微颤返回 "none"，避免往返滑动时方向横跳。
+ */
+export function classifyTouchStep(stepY: number): TouchStepDirection {
+	if (stepY >= TOUCH_STEP_MIN_PX) return "up";
+	if (stepY <= -TOUCH_STEP_MIN_PX) return "down";
+	return "none";
+}
+
+/**
+ * 触摸结束后向上意图是否因长惯性滚动需要续期：非程序化滚动、仍在向上滚（dSt < 0），
+ * 且处于保护窗内或手指仍按住并已向上滑，则把保护窗起点顺延到当前时刻。
+ */
+export function shouldRenewTouchUpwardIntent(args: {
+	dSt: number;
+	programmatic: boolean;
+	now: number;
+	touchEndUpwardAt: number;
+	isTouching: boolean;
+	touchMovedUpward: boolean;
+}): boolean {
+	const { dSt, programmatic, now, touchEndUpwardAt, isTouching, touchMovedUpward } = args;
+	if (programmatic || dSt >= 0) return false;
+	return now - touchEndUpwardAt < TOUCH_UPWARD_INTENT_MS || (isTouching && touchMovedUpward);
+}
+
+/**
+ * 重新吸底距离判定：向下看底部时距底 < 36px 才允许吸底（与 onScroll 的 nearBottom 一致），
+ * 避免距底 80px 时被提前拉回底部。
+ */
+export function shouldTouchRepin(distanceToBottom: number): boolean {
+	return distanceToBottom < TOUCH_REPIN_NEAR_BOTTOM_PX;
+}

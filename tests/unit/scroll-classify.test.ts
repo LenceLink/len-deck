@@ -2,10 +2,13 @@ import { describe, expect, it } from "vitest";
 import {
 	classifyQuestionAddedScroll,
 	classifyScroll,
+	classifyTouchStep,
 	shouldEscapeOnScroll,
 	shouldPinOnDomMutation,
 	shouldPreloadEarlier,
+	shouldRenewTouchUpwardIntent,
 	shouldScrollToBottomOnStreamChange,
+	shouldTouchRepin,
 } from "../../web/src/components/scroll-classify.js";
 
 const base = {
@@ -308,5 +311,66 @@ describe("shouldPinOnDomMutation — user-opened disclosures must not yank the v
 	it("escaped user and detached viewport never pin, hold or not", () => {
 		expect(shouldPinOnDomMutation({ ...base, escaped: true })).toBe(false);
 		expect(shouldPinOnDomMutation({ ...base, stuck: false })).toBe(false);
+	});
+});
+
+describe("classifyTouchStep — 触摸步进增量方向判定", () => {
+	it("stepY >= 4（手指下滑 → 视口向上看历史）返回 up；stepY <= -4（手指上滑 → 看底部）返回 down", () => {
+		expect(classifyTouchStep(4)).toBe("up");
+		expect(classifyTouchStep(60)).toBe("up");
+		expect(classifyTouchStep(-4)).toBe("down");
+		expect(classifyTouchStep(-60)).toBe("down");
+	});
+
+	it("[修复] |stepY| < 4 视为微颤返回 none，不切换方向（防往返抖动横跳）", () => {
+		for (const stepY of [0, 3, -3, 0.5, -0.5]) {
+			expect(classifyTouchStep(stepY)).toBe("none");
+		}
+	});
+});
+
+describe("shouldTouchRepin — 触摸向下看底部时重新吸底距离", () => {
+	it("[修复] 距底 60px（原阈值 96 内会提前吸底）→ 不吸底", () => {
+		expect(shouldTouchRepin(60)).toBe(false);
+		expect(shouldTouchRepin(80)).toBe(false);
+	});
+
+	it("距底 < 36px（与 onScroll nearBottom 一致）→ 允许吸底；恰好 36 不吸", () => {
+		expect(shouldTouchRepin(0)).toBe(true);
+		expect(shouldTouchRepin(35)).toBe(true);
+		expect(shouldTouchRepin(36)).toBe(false);
+	});
+});
+
+describe("shouldRenewTouchUpwardIntent — 长惯性滚动向上意图续期", () => {
+	const base = {
+		dSt: -30,
+		programmatic: false,
+		now: 10_000,
+		touchEndUpwardAt: 9_000,
+		isTouching: false,
+		touchMovedUpward: false,
+	};
+
+	it("保护窗内（<1800ms）且仍在向上滚 → 续期", () => {
+		expect(shouldRenewTouchUpwardIntent(base)).toBe(true);
+		expect(shouldRenewTouchUpwardIntent({ ...base, touchEndUpwardAt: 10_000 - 1799 })).toBe(true);
+	});
+
+	it("[修复] 保护窗已过（>=1800ms）或无触摸记录 → 不续期，保护窗自然失效", () => {
+		expect(shouldRenewTouchUpwardIntent({ ...base, touchEndUpwardAt: 10_000 - 1800 })).toBe(false);
+		expect(shouldRenewTouchUpwardIntent({ ...base, touchEndUpwardAt: 0 })).toBe(false);
+	});
+
+	it("手指仍按住且已向上滑时，即便 touchend 时间为 0 也续期（拖动中持续保护）", () => {
+		expect(
+			shouldRenewTouchUpwardIntent({ ...base, touchEndUpwardAt: 0, isTouching: true, touchMovedUpward: true }),
+		).toBe(true);
+	});
+
+	it("程序化滚动或非向上滚动（dSt >= 0）→ 不续期", () => {
+		expect(shouldRenewTouchUpwardIntent({ ...base, programmatic: true })).toBe(false);
+		expect(shouldRenewTouchUpwardIntent({ ...base, dSt: 0 })).toBe(false);
+		expect(shouldRenewTouchUpwardIntent({ ...base, dSt: 50 })).toBe(false);
 	});
 });

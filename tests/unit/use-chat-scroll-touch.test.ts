@@ -1,0 +1,224 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, createElement, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import { useChatScroll, type UseChatScrollReturn } from "../../web/src/components/use-chat-scroll";
+
+(globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+
+/**
+ * 手机端触摸滚动：步进增量方向判定、重新吸底距离阈值、长惯性续期、内层可滚动容器隔离。
+ * harness 用可控 scrollTop/scrollHeight 的伪滚动元素驱动 useChatScroll 的命令式入口。
+ */
+describe("useChatScroll — 触摸步进方向 / 吸底距离 / 长惯性续期", () => {
+	let container: HTMLDivElement | null = null;
+	let root: ReturnType<typeof createRoot> | null = null;
+
+	afterEach(() => {
+		if (root) act(() => root?.unmount());
+		container?.remove();
+		root = null;
+		container = null;
+		vi.useRealTimers();
+	});
+
+	function mountHarness() {
+		let latest: UseChatScrollReturn | null = null;
+		const scrollEl = document.createElement("div");
+		let st = 500;
+		let sh = 2000;
+		Object.defineProperty(scrollEl, "scrollHeight", { get: () => sh, configurable: true });
+		Object.defineProperty(scrollEl, "clientHeight", { value: 600, configurable: true });
+		Object.defineProperty(scrollEl, "scrollTop", {
+			get: () => st,
+			set: (v: number) => {
+				st = v;
+			},
+			configurable: true,
+		});
+
+		function Harness() {
+			const scrollRef = useRef<HTMLDivElement | null>(scrollEl);
+			latest = useChatScroll({
+				scrollRef,
+				messages: [],
+				questions: [],
+				hasEarlier: false,
+				loadEarlier: () => {},
+				scheduleActiveFromScroll: () => {},
+				scheduleSweep: () => {},
+			});
+			return createElement("div");
+		}
+
+		container = document.createElement("div");
+		document.body.appendChild(container);
+		root = createRoot(container);
+		act(() => {
+			root?.render(createElement(Harness));
+		});
+		return {
+			get api() {
+				return latest!;
+			},
+			setScrollTop(v: number) {
+				st = v;
+			},
+			setScrollHeight(v: number) {
+				sh = v;
+			},
+			getScrollTop() {
+				return st;
+			},
+		};
+	}
+
+	const touch = (clientY: number) => ({ touches: [{ clientY }] }) as any;
+
+	it("[修复] 单指往返：先向下滑脱离吸底，再回推向上（步进 <= -4）切回向下意图；距底 60px 不提前吸底", () => {
+		const h = mountHarness();
+		act(() => {
+			h.api.handleTouchStart(touch(300));
+		});
+		// 距底设为 60px（旧阈值 96 内会被吸底，新阈值 36 外应保持脱离）
+		h.setScrollTop(1340);
+
+		act(() => {
+			h.api.handleTouchMove(touch(330));
+		});
+		expect(h.api.escapedRef.current).toBe(true);
+		expect(h.api.stickRef.current).toBe(false);
+
+		// 回推：相对上一步 -30px，方向切换为向下
+		act(() => {
+			h.api.handleTouchMove(touch(300));
+		});
+		// 距底 60px → 不吸底（修复前 <96 会吸）
+		expect(h.api.stickRef.current).toBe(false);
+		expect(h.api.escapedRef.current).toBe(true);
+	});
+
+	it("向上滑到距底 < 36px 允许重新吸底", () => {
+		const h = mountHarness();
+		act(() => {
+			h.api.handleTouchStart(touch(300));
+			h.api.handleTouchMove(touch(330));
+		});
+		expect(h.api.escapedRef.current).toBe(true);
+		h.setScrollTop(1370); // 距底 30px
+		act(() => {
+			h.api.handleTouchMove(touch(300));
+		});
+		expect(h.api.stickRef.current).toBe(true);
+		expect(h.api.escapedRef.current).toBe(false);
+	});
+
+	it("[修复] 微颤 < 4px 不切换方向：向上滑脱离后，手指回抖 3px 不触发向下意图/吸底判定", () => {
+		const h = mountHarness();
+		act(() => {
+			h.api.handleTouchStart(touch(300));
+			h.api.handleTouchMove(touch(330));
+		});
+		expect(h.api.escapedRef.current).toBe(true);
+
+		h.setScrollTop(1370); // 距底 30px，若误切向下会吸底
+		act(() => {
+			h.api.handleTouchMove(touch(327));
+		});
+		// 微颤被忽略：步进基准未推进，仍视为向上意图
+		expect(h.api.escapedRef.current).toBe(true);
+		expect(h.api.stickRef.current).toBe(false);
+	});
+
+	it("[修复] 长惯性：touchend 后 >1800ms 仍持续 dSt<0 惯性滚动，保护窗随滚动续期，不被拉回底", () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(20000);
+		const h = mountHarness();
+
+		act(() => {
+			h.api.handleTouchStart(touch(300));
+			h.api.handleTouchMove(touch(360));
+			window.dispatchEvent(new Event("touchend"));
+		});
+		expect(h.api.escapedRef.current).toBe(true);
+
+		// 先在保护窗内滚一段，让 prevStRef 对齐当前 scrollTop
+		h.setScrollTop(480);
+		act(() => {
+			h.api.onScroll();
+		});
+
+		// 以 500ms 步长持续向上惯性滚 4000ms（远超 1800ms 保护窗），每步 dSt<0
+		for (let i = 0; i < 8; i++) {
+			vi.advanceTimersByTime(500);
+			h.setScrollTop(480 - (i + 1) * 20);
+			act(() => {
+				h.api.onScroll();
+			});
+			expect(h.api.escapedRef.current).toBe(true);
+			expect(h.api.stickRef.current).toBe(false);
+			expect(h.getScrollTop()).toBe(480 - (i + 1) * 20);
+		}
+	});
+
+	it("惯性停止后保护窗不再续期：>1800ms 无滚动后再被布局抖动拉扯可重新吸底", () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(30000);
+		const h = mountHarness();
+
+		act(() => {
+			h.api.handleTouchStart(touch(300));
+			h.api.handleTouchMove(touch(360));
+			window.dispatchEvent(new Event("touchend"));
+		});
+		expect(h.api.escapedRef.current).toBe(true);
+
+		h.setScrollTop(480);
+		act(() => {
+			h.api.onScroll();
+		});
+		// 无滚动 2000ms，保护窗自然过期
+		vi.advanceTimersByTime(2000);
+		// 距底 < 36 时向下滚动触发吸底（非程序化，无向上意图）
+		h.setScrollTop(1370);
+		act(() => {
+			h.api.onScroll();
+		});
+		expect(h.api.stickRef.current).toBe(true);
+	});
+
+	it("[修复] touchstart 命中可滚动内层容器（工具输出 pre）时，本次触摸不脱离外层吸底", () => {
+		const h = mountHarness();
+		// 选择器是 ".toolcall-output pre"：pre 嵌在 .toolcall-output 容器内且自身可滚动
+		const wrap = document.createElement("div");
+		wrap.className = "toolcall-output";
+		const pre = document.createElement("pre");
+		Object.defineProperty(pre, "scrollHeight", { value: 500, configurable: true });
+		Object.defineProperty(pre, "clientHeight", { value: 100, configurable: true });
+		Object.defineProperty(pre, "scrollTop", { value: 0, writable: true, configurable: true });
+		wrap.appendChild(pre);
+
+		act(() => {
+			h.api.handleTouchStart({ touches: [{ clientY: 300 }], target: pre } as any);
+			h.api.handleTouchMove({ touches: [{ clientY: 350 }], target: pre } as any);
+		});
+		expect(h.api.escapedRef.current).toBe(false);
+		expect(h.api.stickRef.current).toBe(true);
+	});
+
+	it("touchstart 命中不可滚动内层容器（内容未溢出）时，仍正常脱离外层吸底", () => {
+		const h = mountHarness();
+		const pre = document.createElement("pre");
+		pre.className = "codemode-code";
+		Object.defineProperty(pre, "scrollHeight", { value: 100, configurable: true });
+		Object.defineProperty(pre, "clientHeight", { value: 100, configurable: true });
+		document.body.appendChild(pre);
+
+		act(() => {
+			h.api.handleTouchStart({ touches: [{ clientY: 300 }], target: pre } as any);
+			h.api.handleTouchMove({ touches: [{ clientY: 350 }], target: pre } as any);
+		});
+		expect(h.api.escapedRef.current).toBe(true);
+		expect(h.api.stickRef.current).toBe(false);
+	});
+});
