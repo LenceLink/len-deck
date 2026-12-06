@@ -70,10 +70,19 @@ shared/
 
 ```
 server/
-├── index.ts                # 入口：express 静态 + /ws 端点、消息分发、心跳、优雅停机
-├── protocol.ts             # ★ 唯一事实源：wire 协议类型（client↔server 消息）
+├── index.ts                # 入口装配：express 静态 + /ws 端点、连接生命周期、发送漏斗（MessageWindowTap）、dispatch 分发、心跳、优雅停机；具体 HTTP/WS 路由已抽到 routes/
+├── routes/                 # HTTP/WS 路由挂载（从 index.ts 抽离）：http-core / setup-auth / assets-plugins / file-preview / plugin-bridge / ws-upgrade / ws-engine / ws-dispatch
+├── protocol.ts             # ★ 唯一出口：wire 协议类型的纯类型 re-export（实体定义按协议域落在 protocol/）
+├── protocol/               # 协议类型实体：17 个按域拆分的纯类型模块（base / client-messages(-core/-extended) / server-messages(-core/-extended) / settings / workspace / device-center/-delivery/-remote/-tasks / canvas / plugins / extensions / interaction）
 ├── protocol-version.ts     # wire 协议版本（新旧端互斥时顶掉旧 tab）
-├── agent-service.ts        # 核心：ClientSession（每客户端一个会话组，可并行多个对话）+ AgentService
+├── agent-service.ts        # 核心：ClientSession（每客户端一个会话组，可并行多个对话）+ AgentService；顶层无状态辅助见 pi-session-helpers.ts
+├── agent-service-daemon.ts # 会话守护：离线/闲置清理、外部运行态聚合、移动通知、共享会话路由；跨客户端扫描见 external-running-index.ts，viewer 路由见 shared-conversation-dispatch.ts
+├── pi-session-helpers.ts   # agent-service 顶层无状态辅助（cwd 归属/置顶路径过滤/列表文本裁剪），从入口 re-export 保持兼容
+├── pi-bili-runtime.ts      # Pi 引擎 × bili 代理顶层辅助：思考档位对齐 + 把 streamSimple 包成经 bili 代理转发（无状态）
+├── external-running-index.ts # 跨客户端运行态扫描与外部会话去重（从 daemon 抽出，零反向依赖）
+├── shared-conversation-dispatch.ts # 共享会话 viewer 消息路由分发（从 daemon 抽出，零反向依赖）
+├── dispatch-domain-handlers.ts # 会话级域消息处理（文件/工作区/定时任务/远程 CLI 等 dispatchToSession 域分支）
+├── dispatch-plugin-handlers.ts # 插件消息处理（安装/目录同步/审批/宿主 provider 接线）
 ├── serialize.ts            # SDK 消息 → UiMessage 序列化
 ├── message-window.ts       # 历史消息服务端按需加载：尾部窗口（条数 + 字符预算）+ load_earlier_messages 往前翻页；挂在每连接 send 漏斗上，四引擎通吃
 ├── text-sniff.ts           # 文件预览纯函数（previewKind/looksLikeText/decodeText/sniffImageMime/hexDump/countLines）
@@ -294,7 +303,11 @@ web/src/
 ├── scrollbar-gutter.ts # 滚动条槽位
 ├── shortcut-stack.ts   # 快捷键栈
 ├── hooks/usePrependAnchor.ts # 上拉加载更早消息的锚定 Hook（按首条可见消息 ID 维持相对视口位置；决策器在 components/scroll-viewport-controller.ts）
+├── hooks/useChatInputDraftSync.ts / useChatInputExternalSinks.ts # 输入框草稿同步 / 外部注入 sink 的 effect Hook（从 ChatInput.tsx 抽出）
+├── hooks/useMessageListExtras.ts # 消息列表附加逻辑（滚动/状态等）Hook（从 MessageList.tsx 抽出）
+├── hooks/useWorktreeRefresh.ts # 工作树刷新 Hook（WorktreeBanner 抽离）
 ├── stream-markdown.ts  # 流式 Markdown 渲染
+├── markdown-blocks.ts  # 稳定流式 Markdown 块记忆化拆分（避免整段重渲染；配 markdown-blocks 单测）
 ├── swipe-drawer.ts / use-swipe-drawer.ts # 手机端抽屉横滑手势（纯判定 + DOM 粘合）
 ├── term-touch.ts       # 终端触屏支持
 ├── thinking-levels.ts  # 思考强度档位
@@ -311,6 +324,16 @@ web/src/
 
 | 组件                                                                                      | 职责                                                                                                                                                                                                                                                 |
 | ----------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `canvas/`                                                                                 | 智能体画布工作室（CanvasStudio 主视窗 + 节点卡/抽屉/连线/时间线/工具栏 + canvas-client/dag/state 等，详见 `architecture-canvas.md`）                                                                                                                 |
+| `chat-input/`                                                                             | 输入框子模块（从 ChatInput.tsx 拆出）：工具条 / 附件条 / 自动补全 / useComposerKeyDown / 共享 types（子模块只向下依赖，禁反向 import ../ChatInput）                                                                                                  |
+| `left-panel/`                                                                             | 左栏子模块（从 LeftPanel.tsx 拆出）：运行行 / 历史会话 / 别处行 / 内联文件树 / 插件区 / 搜索视图 / 会话菜单与工具函数                                                                                                                                |
+| `tool-call/`                                                                              | 工具卡子模块（从 ToolCallBlock.tsx 拆出）：ToolCallCapsule / ToolCallCard / ToolCallCardParts / ToolCallExtras                                                                                                                                       |
+| `tool-inspector/`                                                                         | 工具详情弹窗子模块（从 ToolInspectorModal.tsx 拆出）：Bash / FileDiff / Generic / Read 四种 inspector 对话框 + inspector-shared                                                                                                                      |
+| `topbar/`                                                                                 | 顶栏子模块（从 TopBar.tsx 拆出）：use-topbar-drag（拖拽排序）/ use-topbar-update（更新检查弹层）                                                                                                                                                     |
+| `right-panel/`                                                                            | 右栏子模块（从 RightPanel.tsx 拆出）：文件浏览主体 / 文件工具条 / 搜索树行 / right-panel-utils                                                                                                                                                       |
+| `scm/`                                                                                    | 源代码管理子模块（从 SCMPanel.tsx 拆出）：ScmDiffPanel / ScmHistoryView / ScmChangesList / ScmCommandPalette / scm-text-parsers                                                                                                                      |
+| `settings/`                                                                               | 设置面板子模块（从 SettingsModal.tsx 拆出）：各 Tab（Models/Tools/Plugins/Presets/QuickReplies/SubagentTemplates/Prompt*/Review-Vision/DshPresets/Layout/Display…）+ SettingsShared                                                                  |
+| `settings-mobile/`                                                                        | 手机端设置主页与窄屏布局（SettingsMobileHome / mobile-ia / use-narrow-layout / settings-mobile.css）                                                                                                                                                 |
 | `FilePreview.tsx`                                                                         | 文件预览弹窗：行号、点选/拖拽/Shift 选区、添加到对话；Markdown 预览可切换原文；可编辑保存                                                                                                                                                            |
 | `PluginFilePreview.tsx`                                                                   | 插件提供的文件预览器宿主                                                                                                                                                                                                                             |
 | `PresentedFiles.tsx`                                                                      | `present_files` 工具卡片正文：图片/视频/音频内联显示/播放，文本开头摘录 + 「预览」按钮；每行「预览/本地打开/在文件夹中显示/下载/复制路径」；`focus` 条目按偏好自动弹预览窗（三道闸）                                                                 |
@@ -323,6 +346,8 @@ web/src/
 | `RightPanel.tsx`                                                                          | 右栏标签容器（文件树 / 源代码管理 / 插件标签）：文件树浏览（list_files），文件名点击→预览，🔗 引用路径（仅路径，无内容注入）/👁 预览/⬇ 下载等按钮；服务端原生递归 watcher                                                                             |
 | `ChatInput.tsx`                                                                           | 输入框 + 附件 chips（引用/行范围/图片/上传/网页/对话多彩）；全窗口拖放目标；followUp 排队/steer 插队；斜杠命令选择器                                                                                                                                 |
 | `Message.tsx` / `MessageList.tsx`                                                         | 消息渲染（附件卡片、流式光标、tool 结果关联）；编辑重问保留原附件；技能卡片折叠；惰性窗口化；问题导航双通道；流式 StreamMarkdown                                                                                                                     |
+| `MessageAuxCards.tsx` / `MessageContentBlock.tsx`                                         | 从 Message.tsx 拆出的辅助卡片（附件/技能等）与消息内容块渲染子模块                                                                                                                                                                                   |
+| `MessageListStatusCards.tsx`                                                              | 从 MessageList.tsx 拆出的状态卡片（连接/更新/降级等提示）子模块                                                                                                                                                                                      |
 | `StreamMarkdown.tsx`                                                                      | 流式 Markdown 渲染组件（配 stream-markdown.ts）                                                                                                                                                                                                      |
 | `ToolCallBlock.tsx` / `ThinkingBlock.tsx` / `BashBlock`                                   | 工具调用卡片（卡头关键参数提示 `.toolcall-path`/`.toolcall-timeout`，脏参数静默不显示）、思考块、bash 输出                                                                                                                                           |
 | `TerminalPanel.tsx` / `TermXterm.tsx`                                                     | 终端视图 + xterm 实例桥接；实例 tab 条在面板头，左列是常驻命令栏（`.term-cmd-rail`，宽度可拖）、右列顶部才是 tab 条，窄屏退成盖住右列的二级页                                                                                                        |
@@ -336,7 +361,8 @@ web/src/
 | `QuestionDialog.tsx`                                                                      | 模型提问对话框（`question_pending`，DSH 经 goal-rpc / pi 经 `ask_user_question` 共用）：单选/多选/自定义文本 + 选项 `preview` 富文本；挂 `UiState.pendingQuestion`，刷新后恢复                                                                       |
 | `DshPresetBar.tsx`                                                                        | DSH Agent 预设条（模式切换 + 首轮锁定）                                                                                                                                                                                                              |
 | `DshPermissionBar.tsx`                                                                    | DSH 权限提示条                                                                                                                                                                                                                                       |
-| `ModelConfigModal.tsx` / `PiSetupModal.tsx`                                               | models.json 管理 / 首次配置引导                                                                                                                                                                                                                      |
+| `ModelConfigModal.tsx` / `PiSetupModal.tsx`                                               | models.json 管理 / 首次配置引导（候选选择弹窗见 ModelCandidatePickerModal、侧栏见 ModelConfigSidebar、预设见 model-config-presets.ts）                                                                                                               |
+| `ModelCandidatePickerModal.tsx` / `ModelConfigSidebar.tsx`                                | 模型候选选择弹窗 / 模型配置侧栏（从 ModelConfigModal.tsx 拆出）                                                                                                                                                                                      |
 | `ProviderOAuthControls.tsx`                                                               | 服务商 OAuth 授权控件                                                                                                                                                                                                                                |
 | `SettingsModal.tsx`                                                                       | 设置面板（扩展分组并排技能/MCP/插件三个菜单；插件页分「安装的插件 / 插件市场」；DSH 另有问卷页、补丁页，无工具页）                                                                                                                                   |
 | `InstalledPluginsPanel.tsx`                                                               | 安装的插件单列折叠列表：界面插件 + Pi 扩展同列表，点行展开配置/插件页/日志或注册能力，启停分别写回两个字段                                                                                                                                           |

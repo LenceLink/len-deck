@@ -63,9 +63,9 @@
 
 ## 协议单源（types.ts 是 re-export shim，不再手工同步）
 
-`server/protocol.ts` 是唯一事实源；`web/src/types.ts` 用 `export type * from "../../server/protocol"` 全量再导出（纯类型，构建时擦除），前端本地类型（FileContent/FileListing/ToolStatus）附在 shim 下方。
+协议类型的实体按域拆在 `server/protocol/*.ts`（base / client-messages(-core/-extended) / server-messages(-core/-extended) / settings / workspace / device-* / canvas / plugins / extensions / interaction 共 17 个模块）；`server/protocol.ts` 只是**唯一出口**，用 `export type * from "./protocol/*.js"` 汇总再导出。`web/src/types.ts` 用 `export type * from "../../server/protocol"` 全量再导出（纯类型，构建时擦除），前端本地类型（FileContent/FileListing/ToolStatus）附在 shim 下方。
 
-新增/修改任何消息：只改 `protocol.ts`，然后在 `server/index.ts` 的 `dispatch` switch 和 `web/src/use-chat.ts` 的 `onmessage` switch 各加一个分支。注意 protocol.ts 必须保持**纯类型导出**（不能加 const/function 等运行时代码，否则破坏 type-only 前提）；`npm run check:protocol` 守护这两个不变量。
+新增/修改任何消息：改对应的 `server/protocol/<域>.ts`（消息族就近落域；新增域模块须在 `protocol.ts` 追加 re-export），然后在 `server/index.ts` 的 `dispatch` switch 和 `web/src/use-chat.ts` 的 `onmessage` switch 各加一个分支。注意协议模块必须保持**纯类型导出**（不能加 const/function 等运行时代码，否则破坏 type-only 前提）；`npm run check:protocol` 守护这两个不变量。
 
 ## 异步归属与持久化边界
 

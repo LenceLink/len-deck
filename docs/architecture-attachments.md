@@ -87,7 +87,7 @@
 
 `settings_state` 带 `visionModels`（`collectVisionModels()` = `findVisionModels` 结果）供下拉选择；预设（preset）**不包含**视觉桥偏好（`SettingsPreset extends Omit<ClientSettings, "visionBridge…">`，apply 时保留当前值）；`setSettings` 里视觉桥字段变更**不触发** `applyRuntimeSettings()`（无需 reload，下次 prompt 即生效）。
 
-**两个 replace 输入框都会预填"原本的提示词"**（settings_state 带 `promptSourceDefaults`（`server/protocol.ts:3410`）+ `visionBridgeDefaultPrompt`）：切换替换模式时空输入框自动填入内置默认文本供直接修改，内容与默认一致时保存为空（= 使用默认），切回 append 不会出现重复追加。
+**两个 replace 输入框都会预填"原本的提示词"**（settings_state 带 `promptSourceDefaults`（`server/protocol/settings.ts`）+ `visionBridgeDefaultPrompt`）：切换替换模式时空输入框自动填入内置默认文本供直接修改，内容与默认一致时保存为空（= 使用默认），切回 append 不会出现重复追加。
 
 ## 文件对话（无工作区路径）
 

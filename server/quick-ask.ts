@@ -281,6 +281,32 @@ async function respondWithCancellation(
 	}
 }
 
+/**
+ * 同名模型去歧义：如 `cn:hy4flash` 与 `cn:hy4flash-free` 的 name 都叫「Hy4 flash」，
+ * 仅显示 name 时下拉里会出现无法区分的重复项。对重名的 label 追加真实 id（还原
+ * 「上游前缀 / -free 后缀」等差异）；若跨 provider 复用相同 id 仍重名，再补上 provider/id。
+ * 唯一的 label 保持原样，避免列表被技术标识污染。
+ */
+function disambiguateModelLabels(
+	models: Array<{ provider: string; id: string; label: string }>,
+): Array<{ provider: string; id: string; label: string }> {
+	const countByLabel = new Map<string, number>();
+	for (const m of models) countByLabel.set(m.label, (countByLabel.get(m.label) ?? 0) + 1);
+	// 第一层：同名 label 追加 id
+	const staged = models.map((m) => ({
+		model: m,
+		display: (countByLabel.get(m.label) ?? 0) > 1 ? `${m.label} (${m.id})` : m.label,
+	}));
+	// 第二层：仍重名（跨 provider 同 id）时追加 provider/id 完整标识
+	const countByDisplay = new Map<string, number>();
+	for (const s of staged) countByDisplay.set(s.display, (countByDisplay.get(s.display) ?? 0) + 1);
+	return staged.map(({ model: m, display }) => ({
+		provider: m.provider,
+		id: m.id,
+		label: (countByDisplay.get(display) ?? 0) > 1 ? `${m.label} (${m.provider}/${m.id})` : display,
+	}));
+}
+
 export function registerQuickAskRoutes(app: Express, deps: Dependencies): void {
 	app.post("/api/quick-ask/context", async (req, res) => {
 		let request: ReturnType<typeof parseQuickAskContextRequest>;
@@ -322,7 +348,7 @@ export function registerQuickAskRoutes(app: Express, deps: Dependencies): void {
 				label: model.name || model.id,
 			}));
 			return {
-				models: [...acpModels, ...runtimeModels],
+				models: disambiguateModelLabels([...acpModels, ...runtimeModels]),
 			};
 		});
 	});

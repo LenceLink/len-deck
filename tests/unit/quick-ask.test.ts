@@ -80,6 +80,23 @@ describe("independent quick ask model catalog", () => {
 		expect(getSettings).not.toHaveBeenCalled();
 		expect(completeSimple).not.toHaveBeenCalled();
 	});
+	it("disambiguates duplicate display names with the real model id", async () => {
+		vi.mocked(runtime.getAvailable).mockResolvedValue([
+			{ ...model, id: "hy4flash", name: "Hy4 flash" },
+			{ ...model, id: "hy4flash-free", name: "Hy4 flash" },
+			{ ...model, id: "kimi-k3", name: "Kimi-K3" },
+		] as any);
+		const response = await fetch(`${url}/models`);
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({
+			models: [
+				{ provider: "test", id: "hy4flash", label: "Hy4 flash (hy4flash)" },
+				{ provider: "test", id: "hy4flash-free", label: "Hy4 flash (hy4flash-free)" },
+				// 唯一名保持简洁，不追加 id
+				{ provider: "test", id: "kimi-k3", label: "Kimi-K3" },
+			],
+		});
+	});
 	it("returns an empty catalog when no model is available", async () => {
 		vi.mocked(runtime.getAvailable).mockResolvedValue([]);
 		const response = await fetch(`${url}/models`);
