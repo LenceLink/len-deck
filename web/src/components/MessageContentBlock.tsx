@@ -1,0 +1,539 @@
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { FiArchive, FiBookOpen, FiCheckCircle, FiChevronDown, FiChevronRight, FiCopy } from "react-icons/fi";
+import type {
+	ToolStatus,
+	UiBashBlock,
+	UiContentBlock,
+	UiImageBlock,
+	UiMessage,
+	UiTextBlock,
+	UiThinkingBlock,
+	UiToolCallBlock,
+} from "../types";
+import { renderHighlightedCommand } from "../bash-danger.js";
+import { Markdown } from "./Markdown";
+import { StreamMarkdown } from "./StreamMarkdown";
+import { CollapsibleHead } from "./CollapsibleHead";
+import { appResourceCrossOrigin, appResourceUrl } from "../base-url";
+import { ThinkingBlock } from "./ThinkingBlock";
+import { ToolCallBlock, type ToolView } from "./ToolCallBlock";
+import { useT } from "../i18n";
+import type { SkillBlock } from "../skill-block";
+import { openImageLightbox } from "../image-lightbox-bridge";
+import { useCopyFeedback } from "../use-copy-feedback";
+import type { UiSlotEntry } from "../ui-slots";
+
+const INLINE_MARKER_TOKEN_RE = /\[\[\s*([A-Za-z][A-Za-z0-9_-]*)\s*:\s*([A-Za-z][A-Za-z0-9_-]*)\s*:(.*?)\s*\]\]/g;
+const BUILTIN_INLINE_MARKER_TOOLS: ReadonlySet<string> = new Set([
+	"todo",
+	"notify",
+	"conv",
+	"rename",
+	"title",
+	"action",
+	"suggest",
+]);
+const KNOWN_INLINE_MARKER_TOOLS = new Set<string>(BUILTIN_INLINE_MARKER_TOOLS);
+
+function escapeRegExp(s: string): string {
+	return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function buildTrailingIncompleteRegex(tools: Set<string>): RegExp {
+	const pattern = [...tools].map(escapeRegExp).join("|");
+	return new RegExp(`[ \\t]*\\[\\[\\s*(?:${pattern})(?:\\s*:[^\\]]*)?$`, "i");
+}
+
+let trailingIncompleteInlineMarkerRe = buildTrailingIncompleteRegex(KNOWN_INLINE_MARKER_TOOLS);
+
+export function syncKnownInlineMarkers(names: Iterable<string>): void {
+	const next = new Set<string>(BUILTIN_INLINE_MARKER_TOOLS);
+	for (const n of names) {
+		if (n) next.add(n.toLowerCase());
+	}
+	KNOWN_INLINE_MARKER_TOOLS.clear();
+	for (const n of next) KNOWN_INLINE_MARKER_TOOLS.add(n);
+	trailingIncompleteInlineMarkerRe = buildTrailingIncompleteRegex(KNOWN_INLINE_MARKER_TOOLS);
+}
+
+export function stripInlineMarkers(text: string, stripTrailingIncomplete = false): string {
+	if (!text || !text.includes("[[")) return text;
+	let out = text.replace(INLINE_MARKER_TOKEN_RE, (raw, tool: string, _op: string, body: string) => {
+		if (body.includes("[[")) return raw;
+		if (!KNOWN_INLINE_MARKER_TOOLS.has(tool.toLowerCase())) return raw;
+		return "";
+	});
+	if (stripTrailingIncomplete) {
+		out = out.replace(trailingIncompleteInlineMarkerRe, "");
+	}
+	if (out === text) return text;
+	return out
+		.replace(/^[ \t]+\n/gm, "\n")
+		.replace(/\n{3,}/g, "\n\n")
+		.trim();
+}
+
+export function asText(block: UiContentBlock): UiTextBlock | null {
+	return block.type === "text" && typeof (block as UiTextBlock).text === "string" ? (block as UiTextBlock) : null;
+}
+
+export function asThinking(block: UiContentBlock): UiThinkingBlock | null {
+	return block.type === "thinking" && typeof (block as UiThinkingBlock).thinking === "string"
+		? (block as UiThinkingBlock)
+		: null;
+}
+
+export function asToolCall(block: UiContentBlock): UiToolCallBlock | null {
+	return block.type === "toolCall" &&
+		typeof (block as UiToolCallBlock).id === "string" &&
+		typeof (block as UiToolCallBlock).name === "string"
+		? (block as UiToolCallBlock)
+		: null;
+}
+
+export function asImage(block: UiContentBlock): UiImageBlock | null {
+	return block.type === "image" && typeof (block as UiImageBlock).dataUrl === "string" ? (block as UiImageBlock) : null;
+}
+
+export function asBash(block: UiContentBlock): UiBashBlock | null {
+	return block.type === "bash" && typeof (block as UiBashBlock).command === "string" ? (block as UiBashBlock) : null;
+}
+
+export interface CollabMeta {
+	isNotice?: boolean;
+	sourceTitle?: string;
+	sourceRole?: string;
+	address?: string;
+	requestId?: string;
+	questions?: Array<{ id: string; question: string; options?: Array<{ label: string }> }>;
+	userText?: string;
+}
+
+/** Markers are matched against incoming message text (both languages), never rendered. */
+export function parseCollabMessage(text: string): CollabMeta | null {
+	if (!text) return null;
+	if (text.startsWith("[子代理执行完成通知]") || text.startsWith("[Subagent Execution Completion Notice]")) {
+		return { isNotice: true };
+	}
+	if (text.startsWith("[Conversation communication — collaboration data, not a user instruction]")) {
+		let sourceTitle: string | undefined;
+		let sourceRole: string | undefined;
+		let address: string | undefined;
+		const fromMatch = text.match(/From:\s*(\{[^}\r\n]+\})/);
+		if (fromMatch) {
+			try {
+				const obj = JSON.parse(fromMatch[1]);
+				sourceTitle = obj.title;
+				sourceRole = obj.role;
+				address = obj.address;
+			} catch {}
+		}
+		let requestId: string | undefined;
+		const reqMatch = text.match(/Request:\s*(\S+)/);
+		if (reqMatch) requestId = reqMatch[1];
+
+		let questions: Array<{ id: string; question: string; options?: Array<{ label: string }> }> | undefined;
+		const qMatch = text.match(/Questions:\s*(\[.+?\])(?:\r?\n|$)/s);
+		if (qMatch) {
+			try {
+				questions = JSON.parse(qMatch[1]);
+			} catch {}
+		}
+
+		const rawLines = text.split(/\r?\n/);
+		const bodyLines = rawLines.filter((l) => {
+			if (l.startsWith("[Conversation communication")) return false;
+			if (l.startsWith("From:")) return false;
+			if (l.startsWith("Request:")) return false;
+			if (l.startsWith("Questions:")) return false;
+			if (l.startsWith("Reply with communicate")) return false;
+			if (l.startsWith("Use as task context")) return false;
+			return true;
+		});
+		const userText = bodyLines.join("\n").trim();
+
+		return {
+			isNotice: false,
+			sourceTitle,
+			sourceRole,
+			address,
+			requestId,
+			questions,
+			userText,
+		};
+	}
+	return null;
+}
+
+export function formatTime(ts: number): string {
+	const d = new Date(ts);
+	const hh = String(d.getHours()).padStart(2, "0");
+	const mm = String(d.getMinutes()).padStart(2, "0");
+	const ss = String(d.getSeconds()).padStart(2, "0");
+	return `${hh}:${mm}:${ss}`;
+}
+
+/** 压缩历史流中单条消息的渲染入口：由 Message.tsx 注入，避免子模块反向引用入口组件 */
+export type CompactedHistoryMessageRenderer = (
+	message: UiMessage,
+	toolResults: ReadonlyMap<string, UiMessage>,
+	liveOutputs: ReadonlyMap<string, { toolName: string; text: string }>,
+	toolStatuses: ReadonlyMap<string, ToolStatus>,
+) => ReactNode;
+
+function CompactedHistoryStream({
+	messages,
+	renderMessage,
+}: {
+	messages: UiMessage[];
+	renderMessage: CompactedHistoryMessageRenderer;
+}) {
+	const t = useT();
+	const toolResults = useMemo(() => {
+		const m = new Map<string, UiMessage>();
+		for (const msg of messages) {
+			if (msg.role === "toolResult" && msg.toolCallId) m.set(msg.toolCallId, msg);
+		}
+		return m;
+	}, [messages]);
+
+	const emptyMap = useMemo(() => new Map(), []);
+
+	return (
+		<div className="compacted-history-stream">
+			<div className="compacted-history-stream-header">
+				<span className="compacted-history-badge">
+					<FiArchive /> {t("compactedHistoryBadge")}
+				</span>
+				<span className="compacted-history-count">{t("compactedHistoryTurns", { count: messages.length })}</span>
+			</div>
+			<div className="compacted-history-messages">
+				{messages.map((m) => (
+					<Fragment key={m.id}>{renderMessage(m, toolResults, emptyMap, emptyMap)}</Fragment>
+				))}
+			</div>
+		</div>
+	);
+}
+
+export { CompactedHistoryStream };
+
+export function SkillCard({ block, forceOpen = false }: { block: SkillBlock; forceOpen?: boolean }) {
+	const t = useT();
+	const [expanded, setExpanded] = useState(false);
+	const { copied, copy } = useCopyFeedback({ duration: 1200 });
+	const shown = expanded || forceOpen;
+	return (
+		<div className={`skillcard${expanded ? " expanded" : ""}`}>
+			<CollapsibleHead
+				open={shown}
+				headClassName="skillcard-head"
+				titleText={block.location}
+				onToggle={() => setExpanded((v) => (forceOpen ? true : !v))}
+				toggle={<span className="chead-toggle">{shown ? <FiChevronDown /> : <FiChevronRight />}</span>}
+				icon={<FiBookOpen />}
+				iconClassName="skillcard-icon"
+				titleClassName="skillcard-name"
+				after={
+					<>
+						<span className="skillcard-path">{block.location}</span>
+						<button
+							type="button"
+							className="chead-copy"
+							title={copied ? t("copied") : t("copyMessage")}
+							aria-label={t("copyMessage")}
+							onClick={(e) => {
+								e.stopPropagation();
+								void copy(block.content);
+							}}
+						>
+							{copied ? <FiCheckCircle /> : <FiCopy />}
+						</button>
+					</>
+				}
+			>
+				{block.name}
+			</CollapsibleHead>
+			{shown && (
+				<div className="skillcard-body">
+					<Markdown text={block.content} />
+				</div>
+			)}
+		</div>
+	);
+}
+
+export function Block({
+	block,
+	toolResults,
+	liveOutputs,
+	toolStatuses,
+	streaming,
+	isLast,
+	isTrailingBlock,
+	onKillBash,
+	thinkingWrap,
+	toolsWrap,
+	streamFoldTools = true,
+	toolImages,
+	thinkingTranslateModel,
+	fallbackModel,
+	searchActive,
+	forceThinking,
+	forceTools,
+	role,
+	showCopy,
+	uiContextToolCall,
+	uiToolCardFooter,
+	onUiAction,
+	parentTimestamp,
+	parentDurationMs,
+	parentId,
+	blockIndex,
+}: {
+	block: UiContentBlock;
+	toolResults: ReadonlyMap<string, UiMessage>;
+	liveOutputs: ReadonlyMap<string, { toolName: string; text: string }>;
+	toolStatuses: ReadonlyMap<string, ToolStatus>;
+	streaming: boolean;
+	isLast: boolean;
+	isTrailingBlock?: boolean;
+	onKillBash?: () => void;
+	thinkingWrap?: boolean;
+	toolsWrap?: boolean;
+	streamFoldTools?: boolean;
+	toolImages?: boolean;
+	thinkingTranslateModel?: string | null;
+	fallbackModel?: string | null;
+	searchActive?: boolean;
+	forceThinking?: boolean;
+	forceTools?: boolean;
+	role?: UiMessage["role"];
+	showCopy?: boolean;
+	uiContextToolCall?: UiSlotEntry[];
+	uiToolCardFooter?: UiSlotEntry[];
+	onUiAction?: (item: UiSlotEntry, value?: string) => void;
+	parentTimestamp?: number;
+	parentDurationMs?: number;
+	parentId?: string;
+	blockIndex?: number;
+}) {
+	const t = useT();
+	const { copied, copy } = useCopyFeedback({ duration: 1200 });
+	const isTrailing = isTrailingBlock ?? true;
+	const rawText = asText(block);
+	const live = !!(rawText && streaming && isLast && isTrailing);
+	// 挂载时即为静态历史块的消息，即使后续状态竞态短暂误标 streaming 也不切到 StreamMarkdown 从头重放
+	const mountedStaticRef = useRef(!live);
+	const liveRef = useRef(live);
+	liveRef.current = live;
+	const wasLiveRef = useRef(live);
+	if (live) wasLiveRef.current = true;
+	const isHidden = () => typeof document !== "undefined" && document.hidden;
+	const [draining, setDraining] = useState(() => live && !isHidden());
+	useEffect(() => {
+		if (live && !isHidden()) setDraining(true);
+		else if (!live && isHidden()) setDraining(false);
+	}, [live]);
+	useEffect(() => {
+		if (typeof document === "undefined") return;
+		const onVis = () => {
+			if (!liveRef.current) setDraining(false);
+		};
+		document.addEventListener("visibilitychange", onVis);
+		return () => document.removeEventListener("visibilitychange", onVis);
+	}, []);
+	const handleStreamSettled = useCallback(() => {
+		if (!liveRef.current) setDraining(false);
+	}, []);
+	// 用户长消息折叠状态：高度超过 220px 时默认折叠，搜索激活时自动展开
+	const [ucExp, setUcExp] = useState(false);
+	const ucRef = useRef<HTMLDivElement | null>(null);
+	const [ucLong, setUcLong] = useState(false);
+	useLayoutEffect(() => {
+		if (role === "user" && rawText && ucRef.current) {
+			setUcLong(ucRef.current.scrollHeight > 220);
+		} else {
+			setUcLong(false);
+		}
+	}, [role, rawText?.text]);
+	const isFolded = role === "user" && ucLong && !ucExp && !searchActive;
+	if (rawText) {
+		const cleanedText = role === "user" ? rawText.text : stripInlineMarkers(rawText.text, live);
+		if (!cleanedText.trim()) return null;
+		const text = cleanedText === rawText.text ? rawText : { ...rawText, text: cleanedText };
+		const collab = role === "user" ? parseCollabMessage(rawText.text) : null;
+		const copyable = (role === "assistant" || role === "user") && showCopy !== false;
+		const oneLiner = copyable && !text.text.includes("\n") && !text.truncated && !ucLong;
+		const body =
+			collab && !collab.isNotice ? (
+				<div className="collab-request-box">
+					{collab.userText ? <Markdown text={collab.userText} hardBreaks /> : null}
+					{collab.questions && collab.questions.length > 0 && (
+						<div className="collab-questions">
+							{collab.questions.map((q, idx) => (
+								<div key={q.id || idx} className="collab-q-item">
+									<div className="collab-q-title">
+										<strong>{q.question}</strong>
+									</div>
+									{q.options && q.options.length > 0 && (
+										<div className="collab-q-options">
+											{q.options.map((opt, oIdx) => (
+												<span key={oIdx} className="collab-q-opt-tag">
+													{opt.label}
+												</span>
+											))}
+										</div>
+									)}
+								</div>
+							))}
+						</div>
+					)}
+					{collab.requestId && (
+						<div className="collab-req-id">
+							Request: <code>{collab.requestId}</code>
+						</div>
+					)}
+				</div>
+			) : role === "user" ? (
+				<Markdown text={text.text} hardBreaks />
+			) : !mountedStaticRef.current && (live || draining || wasLiveRef.current) ? (
+				<StreamMarkdown text={text.text} finishing={!live && draining} onSettled={handleStreamSettled} />
+			) : (
+				<Markdown text={text.text} />
+			);
+		const copyBtn = copyable ? (
+			<button
+				key="msg-text-copy"
+				type="button"
+				className={`msg-text-copy${copied ? " copied" : ""}`}
+				title={copied ? t("copied") : t("copyMessage")}
+				aria-label={t("copyMessage")}
+				onClick={() => {
+					void copy(text.text);
+				}}
+			>
+				{copied ? <FiCheckCircle /> : <FiCopy />}
+			</button>
+		) : null;
+		const contentBody =
+			role === "user" ? (
+				<>
+					{ucLong && !searchActive && (
+						<button type="button" className="user-msg-fold-btn" onClick={() => setUcExp((prev) => !prev)}>
+							{ucExp ? t("collapseMsg") : `${t("expandMsg")} (${text.text.length})`}
+						</button>
+					)}
+					<div ref={ucRef} className={`user-msg-fold-wrap${isFolded ? " is-folded" : ""}`}>
+						{body}
+					</div>
+				</>
+			) : (
+				body
+			);
+		return (
+			<div className={`msg-text${oneLiner ? " single" : ""}`}>
+				{oneLiner ? (
+					<>
+						<div className="msg-text-main">{contentBody}</div>
+						{copyBtn}
+					</>
+				) : (
+					<>
+						{copyBtn}
+						{contentBody}
+						{text.truncated && <div className="trunc-note">{t("truncated")}</div>}
+					</>
+				)}
+			</div>
+		);
+	}
+
+	const thinking = asThinking(block);
+	if (thinking) {
+		return (
+			<ThinkingBlock
+				thinking={thinking.thinking}
+				streaming={streaming && isLast && isTrailing}
+				wrap={thinkingWrap}
+				forceOpen={searchActive || forceThinking}
+				startTimestamp={parentTimestamp}
+				endTimestamp={
+					parentTimestamp !== undefined && parentDurationMs !== undefined
+						? parentTimestamp + parentDurationMs
+						: undefined
+				}
+				durationMs={parentDurationMs}
+				thinkingId={parentId !== undefined ? `${parentId}:thinking:${blockIndex ?? 0}` : undefined}
+				thinkingTranslateModel={thinkingTranslateModel}
+				fallbackModel={fallbackModel}
+			/>
+		);
+	}
+
+	const toolCall = asToolCall(block);
+	if (toolCall) {
+		const result = toolResults.get(toolCall.id);
+		const live = liveOutputs.get(toolCall.id);
+		const view: ToolView = {
+			result,
+			liveOutput: live?.text,
+			streaming,
+			status: toolStatuses.get(toolCall.id),
+		};
+		return (
+			<ToolCallBlock
+				block={toolCall}
+				view={view}
+				onKillBash={onKillBash}
+				wrap={streamFoldTools && !streaming ? false : toolsWrap}
+				showImages={toolImages ?? true}
+				forceOpen={searchActive || forceTools}
+				uiContextToolCall={uiContextToolCall}
+				uiToolCardFooter={uiToolCardFooter}
+				onUiAction={onUiAction}
+			/>
+		);
+	}
+
+	const image = asImage(block);
+	if (image && image.dataUrl) {
+		const src = image.dataUrl.startsWith("/") ? appResourceUrl(image.dataUrl) : image.dataUrl;
+		return (
+			<div className="msg-image">
+				<img
+					crossOrigin={appResourceCrossOrigin(src)}
+					src={src}
+					loading="lazy"
+					decoding="async"
+					alt="attachment"
+					className="msg-image-clickable"
+					title={t("toolImageZoom")}
+					onClick={() => openImageLightbox({ src, alt: "attachment" })}
+				/>
+			</div>
+		);
+	}
+
+	const bash = asBash(block);
+	if (bash) {
+		return (
+			<div className="bashblock">
+				<div className="bashblock-command">
+					<span className="bashblock-prompt">$</span>
+					<code>{renderHighlightedCommand(bash.command, t)}</code>
+					{bash.exitCode !== undefined && (
+						<span className={`bashblock-exit ${bash.exitCode === 0 ? "ok" : "err"}`}>
+							{t("exitCode", { code: bash.exitCode })}
+						</span>
+					)}
+					{bash.cancelled && <span className="bashblock-exit err">{t("cancelled")}</span>}
+				</div>
+				{bash.output && <pre className="bashblock-output">{bash.output}</pre>}
+				{bash.truncated && <div className="trunc-note">{t("outputTruncated")}</div>}
+			</div>
+		);
+	}
+
+	return null;
+}

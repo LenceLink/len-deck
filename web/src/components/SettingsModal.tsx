@@ -5,7 +5,6 @@ import { ENGINE_CATALOG } from "../../../server/engine-catalog";
 import {
 	FiAlertTriangle,
 	FiAperture,
-	FiArchive,
 	FiBox,
 	FiCheck,
 	FiChevronDown,
@@ -37,7 +36,6 @@ import {
 	FiSliders,
 	FiTool,
 	FiTerminal,
-	FiTrash2,
 	FiUsers,
 	FiX,
 	FiZap,
@@ -50,8 +48,7 @@ import { SettingsMobileHome, type MobileSettingsGroup } from "./settings-mobile/
 import { groupTabs } from "./settings-mobile/mobile-ia";
 import { useNarrowLayout } from "./settings-mobile/use-narrow-layout";
 import "./settings-mobile/settings-mobile.css";
-import { sortAgentPresets, presetText } from "./DshPresetBar";
-import { DSH_PERMISSION_ORDER, permDescKey, permLabelKey } from "./DshPermissionBar";
+import { presetText } from "./DshPresetBar";
 import { InstalledPluginsPanel } from "./InstalledPluginsPanel";
 import { ToolPromptEditor } from "./ToolPromptEditor";
 import { McpServersPanel } from "./McpServersPanel";
@@ -78,7 +75,6 @@ import type {
 	UiPluginInfo,
 	UiPluginUpdateInfo,
 	UiSettingsState,
-	UiSkillInfo,
 	UiSubagentTemplate,
 	UiToolPromptOverride,
 } from "../types";
@@ -87,12 +83,7 @@ import { SoundSettingsPanel, TtsSettingsPanel } from "./SoundSettings";
 import { NotifyToggle } from "./NotifyToggle";
 import { playSound, type SoundSettings } from "../sounds";
 import { speak, type TtsSettings } from "../tts";
-import {
-	clearPromptHistory,
-	loadPromptHistory,
-	loadPromptHistorySettings,
-	savePromptHistorySettings,
-} from "../prompt-history";
+import { loadPromptHistory } from "../prompt-history";
 import { randomUuid } from "../uuid";
 import { QuickAskSettings, type QuickAskPatch } from "./QuickAskSettings";
 import { ApprovalRulesTab } from "./settings/ApprovalRulesTab";
@@ -103,10 +94,13 @@ import { PluginsTab } from "./settings/PluginsTab";
 import { PromptTab } from "./settings/PromptTab";
 import { SkillsExtensionsTab } from "./settings/SkillsExtensionsTab";
 import { ToolsTab } from "./settings/ToolsTab";
-import { FieldRow, PromptOverrideEditor, type SettingsPatch, ToggleRow } from "./settings/SettingsShared";
+import { type SettingsPatch, ToggleRow } from "./settings/SettingsShared";
 import { QuickRepliesTab } from "./settings/QuickRepliesTab";
 import { PresetsTab } from "./settings/PresetsTab";
 import { SubagentTemplatesTab } from "./settings/SubagentTemplatesTab";
+import { PromptHistoryTab } from "./settings/PromptHistoryTab";
+import { ReviewTab, VisionTab } from "./settings/ReviewVisionTabs";
+import { DshPresetsTab } from "./settings/DshPresetsTab";
 import { BotDraftSettings, type BotDraftPatch } from "./BotDraftSettings";
 import type { UiExtensionInventoryEntry } from "../types";
 import { formatTokenDraft, parseTokenInput } from "../token-input";
@@ -473,17 +467,12 @@ function LoadedSettingsModal({
 	const dshCustomPromptDraftRef = useRef("");
 	const dshPromptFocus = useRef(false);
 	const dshPromptDebounceTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-	const [vbPromptDraft, setVbPromptDraft] = useState("");
-	const [vbPromptMode, setVbPromptMode] = useState<"append" | "replace">("append");
-	const vbPromptFocus = useRef(false);
 	const [scmMsgDraft, setScmMsgDraft] = useState("");
 	const [scmMsgMode, setScmMsgMode] = useState<"append" | "replace">("append");
 	const scmMsgFocus = useRef(false);
 	const [planModeDraft, setPlanModeDraft] = useState("");
 	const [planModeMode, setPlanModeMode] = useState<"append" | "replace">("append");
 	const planModeFocus = useRef(false);
-	const [reviewPromptDraft, setReviewPromptDraft] = useState("");
-	const reviewPromptFocus = useRef(false);
 	const [presetShareFor, setPresetShareFor] = useState<{ name: string; tab: PresetShareTab } | null>(null);
 	const [tplDraft, setTplDraft] = useState<UiSubagentTemplate | null>(null);
 	const [tplIsNew, setTplIsNew] = useState(false);
@@ -503,7 +492,7 @@ function LoadedSettingsModal({
 	);
 	const totalContextTokenEstimate = promptTokenEstimate + toolsSchemaTokenEstimate;
 	const effectiveSendKey = useEffectiveSendKey();
-	const [phSettings, setPhSettings] = useState(() => loadPromptHistorySettings());
+	// 条数留在父层：左侧 tab 列表的 count 也要用；进入该页时由 PromptHistoryTab 重新统计并回传
 	const [phCount, setPhCount] = useState(() => {
 		try {
 			return loadPromptHistory().length;
@@ -511,22 +500,6 @@ function LoadedSettingsModal({
 			return 0;
 		}
 	});
-	const [phClearConfirm, setPhClearConfirm] = useState(false);
-	const refreshPhCount = () => {
-		try {
-			setPhCount(loadPromptHistory().length);
-		} catch {
-			setPhCount(0);
-		}
-	};
-	useEffect(() => {
-		if (tab === "prompt-history") refreshPhCount();
-	}, [tab]);
-	useEffect(() => {
-		if (!phClearConfirm) return;
-		const id = window.setTimeout(() => setPhClearConfirm(false), 3000);
-		return () => window.clearTimeout(id);
-	}, [phClearConfirm]);
 	type _I18nKeyPreserve = "pluginCatalogTabAll" | "pluginCatalogTabCustom";
 
 	useEffect(() => {
@@ -544,13 +517,6 @@ function LoadedSettingsModal({
 			promptOverridesDraftRef.current = next;
 			return next;
 		});
-		setVbPromptMode(settings.visionBridgePromptMode);
-		if (vbPromptFocus.current) return;
-		setVbPromptDraft(
-			vbPromptMode === "append" || settings.visionBridgePrompt
-				? settings.visionBridgePrompt
-				: settings.visionBridgeDefaultPrompt || "",
-		);
 		setScmMsgMode(settings.scmCommitMsgPromptMode);
 		if (!scmMsgFocus.current) {
 			setScmMsgDraft(
@@ -567,13 +533,12 @@ function LoadedSettingsModal({
 					: settings.planModeDefaultPrompt || "",
 			);
 		}
-		if (!reviewPromptFocus.current) setReviewPromptDraft(settings.reviewPrompt);
 		setDshPromptMode(settings.promptMode ?? "append");
 		if (!dshPromptFocus.current) {
 			setDshCustomPromptDraft(settings.customSystemPrompt ?? "");
 			dshCustomPromptDraftRef.current = settings.customSystemPrompt ?? "";
 		}
-	}, [settings, vbPromptMode, scmMsgMode, planModeMode]);
+	}, [settings, scmMsgMode, planModeMode]);
 
 	// 服务端回执到达：解除本地占用（用服务端快照比对，不能用叠加了本次补丁的 settings，否则永远算“已确认”）
 	useEffect(() => {
@@ -652,17 +617,6 @@ function LoadedSettingsModal({
 				.flatMap((pp) => pp.agentTools ?? [])
 				.filter((pt) => !(settings.disabledPluginTools ?? []).includes(pt.name)).length
 		: 0;
-
-	const defaultAgentPreset = chat.dshPresets
-		? sortAgentPresets(chat.dshPresets.presets).find((p) => p.id === chat.dshPresets!.defaultPreset)
-		: undefined;
-	const defaultAgentPresetDesc = defaultAgentPreset
-		? (defaultAgentPreset.broken ?? presetText(defaultAgentPreset, locale, t).description)
-		: undefined;
-	const hasUserAgentPreset = !!chat.dshPresets?.presets.some((p) => p.trust === "user");
-	const showPresetConfig =
-		!!(chat.dshPresets && chat.dshPresets.presets.length > 0) ||
-		!!(chat.dshPermission && chat.dshPermission.options.length > 0);
 
 	const pluginUpdates = chat.pluginUpdates;
 	const hasBuiltinPluginUpdate = Object.values(pluginUpdates ?? {}).some((u) => u.updatable && (u.builtin ?? false));
@@ -1135,13 +1089,6 @@ function LoadedSettingsModal({
 		runTerminalCommand(`${t("uninstallTitle")} ${pkgName}`, `pi remove npm:${pkgName}`);
 	};
 
-	const toggleReviewSkill = (s: UiSkillInfo) => {
-		const disabled = new Set(settings.reviewSkills.filter((x) => !x.enabled).map((x) => x.name));
-		if (disabled.has(s.name)) disabled.delete(s.name);
-		else disabled.add(s.name);
-		setPartial({ reviewDisabledSkills: [...disabled] });
-	};
-
 	/** 服务端已确认的模板值（未回执前不得被服务端快照覆盖） */
 	const templateSentRef = useRef<string | null>(null);
 
@@ -1442,112 +1389,7 @@ function LoadedSettingsModal({
 								models={settings.subagentModels}
 							/>
 						)}
-						{tab === "prompt-history" && (
-							<div className="set-section">
-								<div className="set-section-title">
-									<FiClock className="set-section-icon" />
-									{t("settingsPromptHistory")}
-									<HintTip text={t("settingsPromptHistoryDesc")} />
-									<span className="set-count">{t("promptHistoryCount", { n: String(phCount) })}</span>
-								</div>
-								{phCount === 0 ? (
-									<p className="set-empty">{t("promptHistoryEmpty")}</p>
-								) : (
-									<p className="set-hint">{t("promptHistoryCount", { n: String(phCount) })}</p>
-								)}
-								<FieldRow label={t("promptHistoryMax")} tip={t("promptHistoryMaxHint")} htmlFor="ph-max">
-									<input
-										id="ph-max"
-										className="set-input"
-										type="number"
-										min={1}
-										max={500}
-										step={1}
-										value={String(phSettings.maxEntries)}
-										onChange={(e) => {
-											const v = Math.floor(Number(e.target.value) || 0);
-											const next = { ...phSettings, maxEntries: v };
-											setPhSettings(next);
-										}}
-										onBlur={() => {
-											const norm = { ...phSettings };
-											if (!Number.isFinite(norm.maxEntries) || norm.maxEntries < 1) norm.maxEntries = 1;
-											if (norm.maxEntries > 500) norm.maxEntries = 500;
-											norm.maxEntries = Math.floor(norm.maxEntries);
-											setPhSettings(norm);
-											savePromptHistorySettings(norm);
-											refreshPhCount();
-										}}
-									/>
-								</FieldRow>
-								<ToggleRow
-									title={t("promptHistoryCharLimit")}
-									tip={t("promptHistoryCharLimitHint")}
-									enabled={phSettings.charLimitEnabled}
-									onToggle={() => {
-										const next = { ...phSettings, charLimitEnabled: !phSettings.charLimitEnabled };
-										setPhSettings(next);
-										savePromptHistorySettings(next);
-										refreshPhCount();
-									}}
-								/>
-								{phSettings.charLimitEnabled && (
-									<FieldRow label={t("promptHistoryCharLimit")} htmlFor="ph-char-limit">
-										<input
-											id="ph-char-limit"
-											className="set-input"
-											type="number"
-											min={100}
-											max={20000}
-											step={100}
-											placeholder={t("promptHistoryCharLimitPlaceholder")}
-											value={String(phSettings.charLimit)}
-											onChange={(e) => {
-												const v = Math.floor(Number(e.target.value) || 0);
-												setPhSettings({ ...phSettings, charLimit: v });
-											}}
-											onBlur={() => {
-												let v = Math.floor(Number(phSettings.charLimit) || 0);
-												if (!Number.isFinite(v) || v < 100) v = 100;
-												if (v > 20000) v = 20000;
-												const norm = { ...phSettings, charLimit: v };
-												setPhSettings(norm);
-												savePromptHistorySettings(norm);
-												refreshPhCount();
-											}}
-										/>
-									</FieldRow>
-								)}
-								<div className="set-field" style={{ marginTop: 12 }}>
-									<button
-										type="button"
-										className={`set-uninstall${phClearConfirm ? " confirm" : ""}`}
-										disabled={phCount === 0}
-										title={phCount === 0 ? t("promptHistoryEmpty") : t("promptHistoryClear")}
-										onClick={() => {
-											if (!phClearConfirm) {
-												setPhClearConfirm(true);
-												return;
-											}
-											clearPromptHistory();
-											setPhClearConfirm(false);
-											refreshPhCount();
-										}}
-									>
-										<FiTrash2 /> {phClearConfirm ? t("promptHistoryClearConfirm") : t("promptHistoryClear")}
-									</button>
-									{phCount > 0 && (
-										<span className="set-hint" style={{ marginLeft: 8 }}>
-											{t("promptHistoryCount", { n: String(phCount) })}
-										</span>
-									)}
-								</div>
-								<p className="set-hint">
-									<FiArchive style={{ verticalAlign: "-2px", marginRight: 4 }} />
-									{t("settingsPromptHistoryDesc")}
-								</p>
-							</div>
-						)}
+						{tab === "prompt-history" && <PromptHistoryTab count={phCount} onCountChange={setPhCount} />}
 
 						{tab === "tools" && (
 							<ToolsTab
@@ -1667,184 +1509,21 @@ function LoadedSettingsModal({
 						)}
 
 						{tab === "review" && (
-							<div className="set-section">
-								<div className="set-section-title">
-									<FiZap className="set-section-icon" />
-									{t("settingsReview")}
-									<HintTip text={t("settingsReviewDesc")} />
-									<span className="set-count">{settings.reviewSkills.length}</span>
-								</div>
-								<ToggleRow
-									title={t("goalModeEnabled")}
-									tip={`${t("goalModeEnabledDesc")}\n${t("goalModeOffHint")}`}
-									enabled={settings.goalModeEnabled}
-									onToggle={() => setPartial({ goalModeEnabled: !settings.goalModeEnabled })}
-								/>
-								<ToggleRow
-									title={t("delegateMode")}
-									tip={`${t("delegateModeDesc")}\n${t("delegateModeOffHint")}`}
-									enabled={chat.state?.delegateMode === true}
-									onToggle={() => appSend({ type: "set_delegate_mode", enabled: !(chat.state?.delegateMode === true) })}
-								/>
-								<textarea
-									className="set-prompt-input"
-									rows={5}
-									placeholder={t("reviewPromptPlaceholder")}
-									value={reviewPromptDraft}
-									onFocus={() => (reviewPromptFocus.current = true)}
-									onBlur={() => {
-										reviewPromptFocus.current = false;
-										setPartial({ reviewPrompt: reviewPromptDraft });
-									}}
-									onChange={(e) => setReviewPromptDraft(e.target.value)}
-								/>
-								<div className="set-field-label">
-									{t("settingsReviewSkills")}
-									{isDsh && (
-										<>
-											{" "}
-											<HintTip text={t("dshReviewPromptNote")} />
-										</>
-									)}
-								</div>
-								{settings.reviewSkills.length === 0 ? (
-									<p className="set-empty">{t("noSkills")}</p>
-								) : (
-									<div className="set-list">
-										{settings.reviewSkills.map((s) => (
-											<ToggleRow
-												key={`review-${s.name}`}
-												title={s.name}
-												subtitle={s.description}
-												enabled={s.enabled}
-												onToggle={() => toggleReviewSkill(s)}
-											/>
-										))}
-									</div>
-								)}
-							</div>
+							<ReviewTab
+								settings={settings}
+								setPartial={setPartial}
+								isDsh={isDsh}
+								delegateMode={chat.state?.delegateMode === true}
+								onToggleDelegateMode={() =>
+									appSend({ type: "set_delegate_mode", enabled: !(chat.state?.delegateMode === true) })
+								}
+							/>
 						)}
 
-						{tab === "vision" && (
-							<div className="set-section">
-								<div className="set-section-title">
-									<FiEye className="set-section-icon" />
-									{t("settingsVisionBridge")}
-								</div>
-								<ToggleRow
-									title={t("visionBridgeEnabled")}
-									tip={`${t("settingsVisionBridgeDesc")}\n${t("visionBridgeOffHint")}`}
-									enabled={settings.visionBridgeEnabled}
-									onToggle={() => setPartial({ visionBridgeEnabled: !settings.visionBridgeEnabled })}
-								/>
-								{settings.visionBridgeEnabled && (
-									<FieldRow label={t("visionBridgeModel")}>
-										<select
-											className="set-select"
-											value={settings.visionBridgeModel ?? ""}
-											onChange={(e) => setPartial({ visionBridgeModel: e.target.value || null })}
-										>
-											<option value="">{t("visionBridgeAuto")}</option>
-											{settings.visionModels.map((m) => (
-												<option key={`${m.provider}/${m.id}`} value={`${m.provider}/${m.id}`}>
-													{m.label}
-												</option>
-											))}
-										</select>
-									</FieldRow>
-								)}
-								{settings.visionBridgeEnabled && (
-									<PromptOverrideEditor
-										mode={vbPromptMode}
-										onModeChange={setVbPromptMode}
-										draft={vbPromptDraft}
-										onDraftChange={setVbPromptDraft}
-										defaultPrompt={settings.visionBridgeDefaultPrompt}
-										placeholder={t("visionBridgePromptPlaceholder")}
-										rows={4}
-										onCommit={(mode, text) => {
-											setPartial({
-												visionBridgePromptMode: mode,
-												visionBridgePrompt: text,
-											});
-										}}
-										hint={
-											settings.visionModels.length === 0
-												? t("visionBridgeNoModels")
-												: t("visionBridgeCurrent", {
-														model: settings.visionBridgeModel ?? t("visionBridgeAuto"),
-													})
-										}
-										focusRef={vbPromptFocus}
-									/>
-								)}
-							</div>
-						)}
+						{tab === "vision" && <VisionTab settings={settings} setPartial={setPartial} />}
 
 						{tab === "dsh-presets" && isDsh && (
-							<div className="set-section">
-								<div className="set-section-title">
-									<FiSliders className="set-section-icon" />
-									{t("dshPreset")} & {t("dshPerm")}
-									<HintTip text={t("dshDefaultPresetDesc")} />
-								</div>
-								<p className="set-desc" style={{ marginTop: 4, marginBottom: 12 }}>
-									{t("settingsEngineDshDesc")}
-								</p>
-								{showPresetConfig && (
-									<div className="set-preset-config" style={{ marginTop: 8 }}>
-										{chat.dshPresets && chat.dshPresets.presets.length > 0 && (
-											<>
-												<div className="set-mode-row">
-													<label className="set-field-label">
-														{t("dshDefaultPreset")}
-														<HintTip text={t("dshDefaultPresetDesc")} />
-													</label>
-													<select
-														className="set-select"
-														value={chat.dshPresets.defaultPreset}
-														onChange={(e) => appSend({ type: "dsh_preset_default", preset: e.target.value })}
-													>
-														{sortAgentPresets(chat.dshPresets.presets).map((p) => (
-															<option key={p.id} value={p.id} disabled={!!p.broken}>
-																{presetText(p, locale, t).name}
-																{p.trust === "user" ? ` · ${t("dshPresetUser")}` : ""}
-																{p.broken ? ` · ${t("dshPresetBroken")}` : ""}
-															</option>
-														))}
-													</select>
-												</div>
-												{defaultAgentPresetDesc && <p className="set-preset-config-desc">{defaultAgentPresetDesc}</p>}
-											</>
-										)}
-										{chat.dshPermission && chat.dshPermission.options.length > 0 && (
-											<>
-												<div className="set-mode-row" style={{ marginTop: 14 }}>
-													<label className="set-field-label">
-														{t("dshPermDefault")}
-														<HintTip text={t("dshPermDefaultDesc")} />
-													</label>
-													<select
-														className="set-select"
-														value={chat.dshPermission.defaultPreset}
-														onChange={(e) => appSend({ type: "dsh_permission_default", preset: e.target.value })}
-													>
-														{DSH_PERMISSION_ORDER.filter((v) =>
-															chat.dshPermission!.options.some((o) => o.value === v),
-														).map((v) => (
-															<option key={v} value={v}>
-																{t(permLabelKey(v))}
-															</option>
-														))}
-													</select>
-												</div>
-												<p className="set-preset-config-desc">{t(permDescKey(chat.dshPermission.defaultPreset))}</p>
-											</>
-										)}
-									</div>
-								)}
-								{hasUserAgentPreset && <p className="set-hint">{t("dshPresetUserNote")}</p>}
-							</div>
+							<DshPresetsTab dshPresets={chat.dshPresets} dshPermission={chat.dshPermission} />
 						)}
 
 						{tab === "presets" && isPi && <PresetsTab settings={settings} onOpenPresetShare={setPresetShareFor} />}
