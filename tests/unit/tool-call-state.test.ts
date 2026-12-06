@@ -45,19 +45,32 @@ describe("deriveToolCallState (5.6 pure state machine)", () => {
 		expect(formatToolCallStatusLabel(state, mockT)).toBe("t:running");
 	});
 
-	it("derives waiting_model phase when status succeeds before final result arrives", () => {
+	it("derives done phase when status carries duration before final result arrives", () => {
 		const state = deriveToolCallState({
 			streaming: true,
 			status: { toolCallId: "tc-1", toolName: "bash", durationMs: 1200, isError: false, exitCode: 0 },
 		});
-		expect(state.phase).toBe("waiting_model");
-		expect(state.statusClass).toBe("run");
+		expect(state.phase).toBe("done");
+		expect(state.statusClass).toBe("ok");
 		expect(state.isRunning).toBe(false);
-		expect(state.isWaitingModel).toBe(true);
-		expect(state.isActive).toBe(true);
+		expect(state.isWaitingModel).toBe(false);
+		expect(state.isActive).toBe(false);
+		expect(state.isDone).toBe(true);
 		expect(state.exitHint).toBe("exit 0");
 		expect(state.duration).toBeTruthy();
-		expect(formatToolCallStatusLabel(state, mockT)).toBe(`t:toolDoneWaitingModel · ${state.duration}`);
+		expect(formatToolCallStatusLabel(state, mockT)).toBe(`t:done · ${state.duration}`);
+	});
+
+	it("falls back to waiting_model when status has no duration and result has not arrived", () => {
+		const state = deriveToolCallState({
+			streaming: true,
+			status: { toolCallId: "tc-1", toolName: "bash", isError: false },
+		});
+		expect(state.phase).toBe("waiting_model");
+		expect(state.statusClass).toBe("run");
+		expect(state.isWaitingModel).toBe(true);
+		expect(state.isActive).toBe(true);
+		expect(formatToolCallStatusLabel(state, mockT)).toBe("t:toolDoneWaitingModel");
 	});
 
 	it("derives error phase (not waiting_model/active) when status reports isError before result arrives", () => {

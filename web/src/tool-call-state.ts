@@ -41,16 +41,19 @@ export interface DerivedToolCallState {
  * 纯函数推导工具调用阶段与衍生展示属性。
  * 优先级（严格互斥）：
  * 1. view.result 存在 → result.isError ? "error" : "done"
- * 2. view.status 存在 → status.isError ? "error" : "waiting_model"
+ * 2. view.status 存在 → status.isError ? "error" : status.durationMs !== undefined ? "done" : "waiting_model"
  * 3. view.streaming 为真 → "running"
  * 4. 其余 → "queued"
+ *
+ * status 带 durationMs 说明工具执行已结束：即使 toolResult 尚未落盘，也应按完成态展示，
+ * 避免「已显示耗时却仍在转圈」；无 durationMs 的旧式状态才退回 waiting_model。
  */
 export function deriveToolCallState(view: ToolCallViewInput, fallbackDurationMs?: number): DerivedToolCallState {
 	let phase: ToolCallPhase;
 	if (view.result !== undefined) {
 		phase = view.result.isError ? "error" : "done";
 	} else if (view.status !== undefined) {
-		phase = view.status.isError ? "error" : "waiting_model";
+		phase = view.status.isError ? "error" : view.status.durationMs !== undefined ? "done" : "waiting_model";
 	} else if (view.streaming) {
 		phase = "running";
 	} else {
