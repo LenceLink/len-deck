@@ -1,5 +1,7 @@
 import { AppModals } from "./components/AppModals";
+import { useAppLocationSync } from "./hooks/useAppLocationSync";
 import { appModalActions, useAppModalState } from "./hooks/useAppModalState";
+import { useAppHostBridges, type PendingAttachment } from "./hooks/useAppHostBridges";
 import { useAppShortcuts } from "./hooks/useAppShortcuts";
 import { useChatSideEffects } from "./hooks/useChatSideEffects";
 import {
@@ -77,13 +79,11 @@ import { showBanner, dismissBanner, dismissBannersWhere } from "./banner-notice"
 import { setFooterStatus as setFooterStatusStore } from "./footer-status";
 import { ensurePluginViewLoaded } from "./plugin-loader";
 import {
-	registerAttachmentSink,
-	registerSessionSwitchSink,
-	composeToComposer,
 	getComposerTarget,
 	insertTextAtCursor,
 	removeMentionFromComposer,
 	focusComposer,
+	composeToComposer,
 } from "./composer-bridge";
 import { appendDraftAttachments, advanceComposerSession } from "./composer-draft";
 import { appResourceUrl } from "./base-url";
@@ -95,14 +95,7 @@ import {
 	type LoadedPluginView,
 } from "./plugin-loader";
 import { setFenceSend, syncFenceRenderers, syncMessageWidgets } from "./plugin-fence";
-import { findFileHandler, syncFileHandlers, type FileHandlerPlugin } from "./plugin-file-handlers";
-import {
-	getDesktopBrowserReferenceBridge,
-	getDesktopOpenFilesBridge,
-	isDesktopShell,
-	notifyDesktopBrowserReferenceReady,
-} from "./desktop";
-import { browserReferenceAttachments } from "./browser-tab-reference";
+import { syncFileHandlers } from "./plugin-file-handlers";
 const DirectoryBrowser = lazy(() =>
 	import("./components/DirectoryBrowser").then((m) => ({ default: m.DirectoryBrowser })),
 );
@@ -117,17 +110,14 @@ const ToolApprovalDialog = lazy(() =>
 );
 const PlanBoard = lazy(() => import("./components/PlanBoard").then((m) => ({ default: m.PlanBoard })));
 import { TemplateProvider } from "./components/PromptTemplates";
-import type { PreviewFile } from "./components/FilePreview";
 const FilePreview = lazy(() => import("./components/FilePreview").then((m) => ({ default: m.FilePreview })));
 import { DeferredMount } from "./components/DeferredMount";
 const PluginFilePreview = lazy(() =>
 	import("./components/PluginFilePreview").then((m) => ({ default: m.PluginFilePreview })),
 );
-import { getClientId, useChat } from "./use-chat";
+import { useChat } from "./use-chat";
 import { useAppField } from "./app-globals";
 import { useSwipeDrawer } from "./use-swipe-drawer";
-import { appUrl } from "./base-url";
-import { openDeviceGroup } from "./device-group-navigation";
 const GroupConversation = lazy(() =>
 	import("./components/GroupConversation").then((m) => ({ default: m.GroupConversation })),
 );
@@ -173,46 +163,16 @@ import {
 	type StreamSpeechQueue,
 	type TtsSettings,
 } from "./tts";
-import { shouldSuppressNotify, currentPresence } from "./notify";
+import { shouldSuppressNotify, currentPresence, notify } from "./notify";
 import { useWideChat, useHideModelRow } from "./chat-width-settings";
-import { registerFilePreviewHost } from "./file-preview-bridge";
-import { registerImageLightboxHost, type ImageLightboxTarget } from "./image-lightbox-bridge";
 const ImageLightbox = lazy(() => import("./components/ImageLightbox").then((m) => ({ default: m.ImageLightbox })));
 import { registerImageOcrInstaller, setImageOcrInstallState } from "./image-ocr-install";
 import { listImageOcrProviders, subscribeImageOcrProviders } from "./image-ocr-providers";
-import { projectNameFromCwd, useProjectTitle } from "./title-settings";
-import { useFaviconSettings, resolveInstanceName, syncServerFaviconConfig } from "./favicon-settings";
-import { notify, subscribeNotificationClicks } from "./notify";
-import {
-	consumeMobileNotificationTarget,
-	hasPendingMobileNotificationTarget,
-	isMobileRuntime,
-	MOBILE_NOTIFICATION_OPEN,
-	mobileNotificationRequest,
-	type MobileNotificationTarget,
-} from "./mobile-runtime";
 import { diffStreamingCues } from "./streaming-cues";
 import { markConversationsUnread, clearConversationUnread, useUnreadConversationKeys } from "./unread-conversations";
 import { getNoticeDurationMs } from "./notice-policy";
 import { useTheme } from "./theme";
 import { useWallpaperEffect } from "./wallpaper";
-
-export interface PendingAttachment {
-	path: string;
-	name: string;
-	mode?: "inline" | "reference" | "lines" | "page" | "conversation" | "quote" | "canvas" | "terminal";
-	quote?: import("./types").TextQuote;
-	terminalId?: string;
-	conversationId?: string;
-	sessionPath?: string;
-	isDir?: boolean;
-	lines?: { start: number; end: number };
-	imageData?: string;
-	mimeType?: string;
-	fileData?: string;
-	size?: number;
-	key?: string;
-}
 
 type TransitionView = {
 	textKey?: MessageKey;
@@ -397,46 +357,6 @@ export function App() {
 	const { chat, send, dismissNotice, pushNotice, terminal } = useChat();
 	const sharedReadOnly = chat.state?.sharedConversation?.readOnly === true;
 	const quickSeedRef = useRef(false);
-	// 移动端软键盘弹出时浏览器可能上推 layout viewport（visualViewport.offsetTop > 0），同步写入 CSS 变量让顶部固定通知条留在可视区
-	useEffect(() => {
-		const vv = window.visualViewport;
-		if (!vv) return;
-		const rootStyle = document.documentElement.style;
-		let raf = 0;
-		const syncOffset = () => {
-			raf = 0;
-			const top = Math.max(0, Math.round(vv.offsetTop));
-			rootStyle.setProperty("--vv-offset-top", `${top}px`);
-		};
-		const schedule = () => {
-			if (!raf) raf = window.requestAnimationFrame(syncOffset);
-		};
-		syncOffset();
-		vv.addEventListener("resize", schedule);
-		vv.addEventListener("scroll", schedule);
-		window.addEventListener("focusin", schedule, true);
-		window.addEventListener("focusout", schedule, true);
-		return () => {
-			if (raf) window.cancelAnimationFrame(raf);
-			vv.removeEventListener("resize", schedule);
-			vv.removeEventListener("scroll", schedule);
-			window.removeEventListener("focusin", schedule, true);
-			window.removeEventListener("focusout", schedule, true);
-			rootStyle.removeProperty("--vv-offset-top");
-		};
-	}, []);
-	// 插件通用 toast：plugin-host 会在无 notifyAction 依赖时 dispatch "pi-web-ui:toast"，接到全局 NoticeToast
-	useEffect(() => {
-		const onPluginToast = (event: Event) => {
-			const detail = (event as CustomEvent).detail as { text?: unknown; level?: unknown } | undefined;
-			const text = typeof detail?.text === "string" ? detail.text.trim() : "";
-			if (!text) return;
-			const level = detail?.level === "warning" || detail?.level === "error" ? detail.level : "info";
-			pushNotice(level, text);
-		};
-		window.addEventListener("pi-web-ui:toast", onPluginToast);
-		return () => window.removeEventListener("pi-web-ui:toast", onPluginToast);
-	}, [pushNotice]);
 	useEffect(() => {
 		if (!chat.ready || !chat.settings) return;
 		if (quickSeedRef.current || chat.settings.quickPhrasesSeeded) return;
@@ -450,132 +370,6 @@ export function App() {
 		}
 	}, [chat.ready, chat.settings, send, t]);
 	const cwd = chat.state?.cwd ?? "";
-	const projectTitle = useProjectTitle();
-	const faviconSettings = useFaviconSettings();
-	const instanceName = resolveInstanceName(faviconSettings);
-
-	useEffect(() => {
-		void syncServerFaviconConfig();
-	}, []);
-
-	useEffect(() => {
-		const name = projectTitle ? projectNameFromCwd(cwd) : "";
-		const base = name ? `${name} — pi-web-ui` : t("docTitle");
-		document.title = instanceName ? `[${instanceName}] ${base}` : base;
-	}, [cwd, projectTitle, instanceName, t]);
-	const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
-	useEffect(() => {
-		registerAttachmentSink((items) => setAttachments((prev) => appendDraftAttachments(prev, items)));
-		return () => registerAttachmentSink(null);
-	}, []);
-	const [previewFiles, setPreviewFiles] = useState<PreviewFile[] | null>(null);
-	const [previewIndex, setPreviewIndex] = useState(0);
-	const previewFile = previewFiles ? (previewFiles[previewIndex] ?? previewFiles[0] ?? null) : null;
-	const [pluginFile, setPluginFile] = useState<{
-		file: PreviewFile;
-		plugin: FileHandlerPlugin;
-		declaration: import("./plugin-file-handlers").FileHandlerDeclaration;
-	} | null>(null);
-	const previewOpenRef = useRef(false);
-	const pluginFileOpenRef = useRef<typeof pluginFile>(null);
-	useEffect(() => {
-		previewOpenRef.current = previewFiles !== null;
-		pluginFileOpenRef.current = pluginFile;
-	}, [previewFiles, pluginFile]);
-	const openFile = useCallback((path: string, name: string, startLine?: number, endLine?: number) => {
-		const entry = findFileHandler(name);
-		if (entry && !startLine) {
-			setPreviewFiles(null);
-			setPluginFile({ file: { path, name }, plugin: entry.plugin, declaration: entry.declaration });
-			return;
-		}
-		setPluginFile(null);
-		setPreviewFiles([{ path, name, startLine, endLine }]);
-		setPreviewIndex(0);
-	}, []);
-	const openFileList = useCallback((files: PreviewFile[], initialIndex = 0) => {
-		const list = (Array.isArray(files) ? files : []).filter((f) => f && typeof f.path === "string" && f.path);
-		if (list.length === 0) return;
-		const clamped = Math.min(Math.max(0, initialIndex | 0), list.length - 1);
-		const first = list[clamped] ?? list[0];
-		const entry = first && !first.startLine ? findFileHandler(first.name) : null;
-		if (entry && first) {
-			setPreviewFiles(null);
-			setPluginFile({
-				file: { path: first.path, name: first.name },
-				plugin: entry.plugin,
-				declaration: entry.declaration,
-			});
-			return;
-		}
-		setPluginFile(null);
-		setPreviewFiles(list.map((f) => ({ path: f.path, name: f.name, startLine: f.startLine, endLine: f.endLine })));
-		setPreviewIndex(clamped);
-	}, []);
-	useEffect(() => {
-		registerFilePreviewHost({
-			open: (f) => openFile(f.path, f.name, f.startLine, f.endLine),
-			openList: (files, initialIndex) => openFileList(files, initialIndex ?? 0),
-			isOpen: () => previewOpenRef.current || pluginFileOpenRef.current !== null,
-			openFolder: (path) => {
-				setPreviewFiles([]);
-				setPluginFile(null);
-				window.dispatchEvent(new CustomEvent("pi-open-dir", { detail: { path } }));
-				window.setTimeout(() => {
-					window.dispatchEvent(new CustomEvent("pi:open-folder", { detail: { path } }));
-				}, 0);
-			},
-		});
-		return () => registerFilePreviewHost(null);
-	}, [openFile]);
-	// 桌面壳：系统里双击关联文件（或在终端点链接）→ 主进程把绝对路径推过来，按扩展名派发
-	useEffect(() => {
-		const subscribe = getDesktopOpenFilesBridge();
-		if (!subscribe) return;
-		return subscribe(({ files }) => {
-			for (const path of files) {
-				const name = path.replace(/\\/g, "/").split("/").pop() || path;
-				openFile(path, name);
-			}
-		});
-	}, [openFile]);
-	// 内置浏览器的标签页右键「引用到输入框」→ 主进程转一手推过来，插成「页面 chip」（和面板里引用 / @页面 同一种）
-	useEffect(() => {
-		const subscribe = getDesktopBrowserReferenceBridge();
-		if (!subscribe) return;
-		// 订阅成功就报一声：壳拿它区分「页面加载完了」与「界面真能收」（界面由内核提供，可能是旧版）
-		notifyDesktopBrowserReferenceReady();
-		return subscribe((payload) => {
-			const attachments = browserReferenceAttachments(payload);
-			if (!attachments.length) return;
-			// 输入框可能还没挂好（应用刚起来就右键）：隔一拍重试，别把用户这一次引用丢掉
-			let attempts = 3;
-			const deliver = () => {
-				if (composeToComposer({ attachments })) return;
-				if (--attempts > 0) window.setTimeout(deliver, 400);
-			};
-			deliver();
-		});
-	}, []);
-	const [lightboxImage, setLightboxImage] = useState<ImageLightboxTarget | null>(null);
-	const lightboxOpenRef = useRef(false);
-	useEffect(() => {
-		lightboxOpenRef.current = lightboxImage !== null;
-	}, [lightboxImage]);
-	useEffect(() => {
-		registerImageLightboxHost({
-			open: (target) => setLightboxImage(target),
-			close: () => setLightboxImage(null),
-			isOpen: () => lightboxOpenRef.current,
-		});
-		return () => registerImageLightboxHost(null);
-	}, []);
-	const [appDragOver, setAppDragOver] = useState(false);
-	useEffect(() => {
-		const clear = () => setAppDragOver(false);
-		window.addEventListener("drop", clear, true);
-		return () => window.removeEventListener("drop", clear, true);
-	}, []);
 	const [viewChosen, setView] = useState<ViewName>(() =>
 		new URLSearchParams(window.location.search).get("view") === "devices" ? "devices" : "chat",
 	);
@@ -588,37 +382,24 @@ export function App() {
 	const [nativeCliCreateCwd, setNativeCliCreateCwd] = useState<string | null>(null);
 	const [nativeCliCreating, setNativeCliCreating] = useState(false);
 	const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
-	useEffect(() => {
-		registerSessionSwitchSink(() => {
-			setActiveGroupId(null);
-			setView("chat");
-		});
-		return () => registerSessionSwitchSink(null);
-	}, []);
-	useEffect(() => {
-		const open = (event: Event) => {
-			const detail = (event as CustomEvent).detail;
-			if (!detail || typeof detail !== "object") return;
-			if (detail.create === true) {
-				appModalActions.setDeviceGroupCreateOpen(true);
-				return;
-			}
-			openDeviceGroup({
-				roomId: typeof detail.roomId === "string" ? detail.roomId : undefined,
-				create: detail.create === true,
-				manage: detail.manage === true,
-			});
-			if (typeof detail.roomId === "string" && !detail.manage && !detail.create) {
-				setActiveGroupId(detail.roomId);
-				setView("chat");
-			} else {
-				setActiveGroupId(null);
-				setView("devices");
-			}
-		};
-		window.addEventListener("pi-web-ui:device-group-open", open);
-		return () => window.removeEventListener("pi-web-ui:device-group-open", open);
-	}, []);
+	// 宿主与全局 DOM 桥接副作用（软键盘 / 插件 toast / 文档标题 / 附件 / 预览 / 灯箱 / 拖放 / 会话切换 / 群组打开）
+	const {
+		attachments,
+		setAttachments,
+		previewFiles,
+		setPreviewFiles,
+		previewIndex,
+		setPreviewIndex,
+		previewFile,
+		pluginFile,
+		setPluginFile,
+		openFile,
+		openFileList,
+		lightboxImage,
+		setLightboxImage,
+		appDragOver,
+		setAppDragOver,
+	} = useAppHostBridges({ cwd, t, pushNotice, setView, setActiveGroupId });
 	const tabOn = (tab: string) =>
 		!chat.tabs || tab === "chat" || tab === "devices" || tab === "worktrees" || chat.tabs.includes(tab);
 	const viewTab = viewChosen.startsWith("plugin:") ? "plugins" : viewChosen;
@@ -1324,156 +1105,17 @@ export function App() {
 	);
 	const isMinimalEmpty = !isNativeCliConversation && !!chat.settings?.minimalNewChat && !hasMessages;
 	const [bgJobsExpanded, setBgJobsExpanded] = useState(false);
-	const [searchJump, setSearchJump] = useState<{
-		path: string;
-		role: string;
-		timestamp: number;
-	} | null>(null);
-	useEffect(() => {
-		if (!searchJump) return;
-		const t = setTimeout(() => setSearchJump(null), 15_000);
-		return () => clearTimeout(t);
-	}, [searchJump]);
-
-	const [urlJump, setUrlJump] = useState<{ sessionId: string; messageId: string } | null>(null);
-	const pendingHashSessionRef = useRef<string | null>(null);
-	const awaitingHashSessionRef = useRef<string | null>(null);
+	// 路由 / 通知位置同步（搜索跳转、URL hash 跳转、移动端通知深链、会话 hash 回写）
 	const activeSessionId = chat.state?.sessionId ?? "";
-	const activeSessionIdRef = useRef(activeSessionId);
-	activeSessionIdRef.current = activeSessionId;
-	const readyRef = useRef(chat.ready);
-	readyRef.current = chat.ready;
-
-	useEffect(() => {
-		const applyFromLocation = () => {
-			if (hasPendingMobileNotificationTarget()) return;
-			const parsed = parseSessionHash(window.location.hash);
-			if (!parsed) return;
-			if (parsed.messageId) {
-				setUrlJump({ sessionId: parsed.sessionId, messageId: parsed.messageId });
-			} else {
-				setUrlJump(null);
-			}
-			if (!readyRef.current || !activeSessionIdRef.current) {
-				pendingHashSessionRef.current = parsed.sessionId;
-				return;
-			}
-			const isAlreadyActive =
-				activeSessionIdRef.current === parsed.sessionId ||
-				(activeSessionIdRef.current &&
-					parsed.sessionId &&
-					(activeSessionIdRef.current.includes(parsed.sessionId) ||
-						parsed.sessionId.includes(activeSessionIdRef.current)));
-			if (!isAlreadyActive) {
-				awaitingHashSessionRef.current = parsed.sessionId;
-				setView("chat");
-				send({ type: "switch_session", path: "", sessionId: parsed.sessionId });
-			}
-		};
-		applyFromLocation();
-		window.addEventListener("hashchange", applyFromLocation);
-		window.addEventListener("popstate", applyFromLocation);
-		const unsubscribeNotifications = subscribeNotificationClicks((url) => {
-			window.history.replaceState(null, "", url);
-			setActiveGroupId(null);
-			setView("chat");
-			applyFromLocation();
-		});
-		return () => {
-			window.removeEventListener("hashchange", applyFromLocation);
-			window.removeEventListener("popstate", applyFromLocation);
-			unsubscribeNotifications();
-		};
-	}, [send]);
-
-	const lastMobileNotificationRef = useRef<string | null>(null);
-	useEffect(() => {
-		if (!isMobileRuntime() || !chat.ready) return;
-		const open = (event?: Event) => {
-			const target =
-				consumeMobileNotificationTarget() ??
-				((event as CustomEvent | undefined)?.detail as MobileNotificationTarget | undefined);
-			if (!target || (target.eventId && target.eventId === lastMobileNotificationRef.current)) return;
-			const request = mobileNotificationRequest(target, getClientId());
-			if (!request) {
-				pushNotice("warning", "The notification no longer identifies an open conversation.");
-				return;
-			}
-			lastMobileNotificationRef.current = target.eventId;
-			pendingHashSessionRef.current = null;
-			awaitingHashSessionRef.current = null;
-			setUrlJump(null);
-			setActiveGroupId(null);
-			setView("chat");
-			const localUrl = new URL(window.location.href);
-			localUrl.searchParams.delete("token");
-			localUrl.searchParams.delete("view");
-			localUrl.hash = "";
-			window.history.replaceState(null, "", localUrl.href);
-			send(request);
-		};
-		window.addEventListener(MOBILE_NOTIFICATION_OPEN, open);
-		open();
-		return () => window.removeEventListener(MOBILE_NOTIFICATION_OPEN, open);
-	}, [chat.ready, pushNotice, send]);
-
-	useEffect(() => {
-		const awaiting = awaitingHashSessionRef.current;
-		if (!awaiting) return;
-		const notFound = chat.notices.some(
-			(n) => n.text.includes(awaiting) && (n.text.includes("未找到会话") || n.text.includes("Session not found")),
-		);
-		if (notFound) {
-			awaitingHashSessionRef.current = null;
-			setUrlJump(null);
-			if (activeSessionId) {
-				const nextHash = formatSessionHash({ sessionId: activeSessionId });
-				if (window.location.hash !== nextHash) {
-					window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${nextHash}`);
-				}
-			}
-		}
-	}, [chat.notices, activeSessionId]);
-
-	useEffect(() => {
-		if (!chat.ready || !activeSessionId) return;
-		if (pendingHashSessionRef.current) {
-			const wantSid = pendingHashSessionRef.current;
-			pendingHashSessionRef.current = null;
-			const isAlreadyActive =
-				wantSid === activeSessionId ||
-				(wantSid && activeSessionId && (wantSid.includes(activeSessionId) || activeSessionId.includes(wantSid)));
-			setActiveGroupId(null);
-			setView("chat");
-			if (!isAlreadyActive) {
-				awaitingHashSessionRef.current = wantSid;
-				send({ type: "switch_session", path: "", sessionId: wantSid });
-				return;
-			}
-		}
-		if (awaitingHashSessionRef.current) {
-			const matchesAwaiting =
-				activeSessionId === awaitingHashSessionRef.current ||
-				(activeSessionId &&
-					awaitingHashSessionRef.current &&
-					(activeSessionId.includes(awaitingHashSessionRef.current) ||
-						awaitingHashSessionRef.current.includes(activeSessionId)));
-			if (matchesAwaiting) {
-				awaitingHashSessionRef.current = null;
-			} else {
-				return;
-			}
-		}
-		const currentParsed = parseSessionHash(window.location.hash);
-		const keepMsgId = currentParsed?.sessionId === activeSessionId ? currentParsed.messageId : undefined;
-		const nextHash = formatSessionHash({
-			sessionId: activeSessionId,
-			...(keepMsgId ? { messageId: keepMsgId } : {}),
-		});
-		if (window.location.hash !== nextHash) {
-			window.history.replaceState(null, "", `${window.location.pathname}${window.location.search}${nextHash}`);
-		}
-	}, [chat.ready, activeSessionId, send]);
+	const { searchJump, setSearchJump, urlJump, setUrlJump } = useAppLocationSync({
+		ready: chat.ready,
+		activeSessionId,
+		notices: chat.notices,
+		send,
+		pushNotice,
+		setView,
+		setActiveGroupId,
+	});
 
 	useEffect(() => {
 		const onPluginRunCommand = (e: Event) => {

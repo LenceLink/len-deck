@@ -1,0 +1,292 @@
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { appendDraftAttachments } from "../composer-draft";
+import { composeToComposer, registerAttachmentSink, registerSessionSwitchSink } from "../composer-bridge";
+import type { ViewName } from "../components/BarItem.types";
+import { registerFilePreviewHost } from "../file-preview-bridge";
+import { registerImageLightboxHost, type ImageLightboxTarget } from "../image-lightbox-bridge";
+import type { Translate } from "../i18n";
+import { findFileHandler, type FileHandlerPlugin } from "../plugin-file-handlers";
+import { projectNameFromCwd, useProjectTitle } from "../title-settings";
+import {
+	getDesktopBrowserReferenceBridge,
+	getDesktopOpenFilesBridge,
+	notifyDesktopBrowserReferenceReady,
+} from "../desktop";
+import { browserReferenceAttachments } from "../browser-tab-reference";
+import { resolveInstanceName, syncServerFaviconConfig, useFaviconSettings } from "../favicon-settings";
+import { openDeviceGroup } from "../device-group-navigation";
+import type { PreviewFile } from "../components/FilePreview";
+import { appModalActions } from "./useAppModalState";
+
+export interface PendingAttachment {
+	path: string;
+	name: string;
+	mode?: "inline" | "reference" | "lines" | "page" | "conversation" | "quote" | "canvas" | "terminal";
+	quote?: import("../types").TextQuote;
+	terminalId?: string;
+	conversationId?: string;
+	sessionPath?: string;
+	isDir?: boolean;
+	lines?: { start: number; end: number };
+	imageData?: string;
+	mimeType?: string;
+	fileData?: string;
+	size?: number;
+	key?: string;
+}
+
+/** 插件文件预览目标：插件 + 其处理声明 + 文件本身 */
+export type PluginFileTarget = {
+	file: PreviewFile;
+	plugin: FileHandlerPlugin;
+	declaration: import("../plugin-file-handlers").FileHandlerDeclaration;
+};
+
+/** 入参全部由 App.tsx 注入：本 hook 不反向依赖入口组件 */
+export interface AppHostBridgesParams {
+	/** 当前会话工作目录，用于推导文档标题 */
+	cwd: string;
+	/** 翻译函数，用于默认文档标题 */
+	t: Translate;
+	/** 全局 Notice 推送（插件 toast 等接到这里） */
+	pushNotice: (level: "info" | "warning" | "error", text: string) => void;
+	/** 切换主视图（会话切换 / 设备群组事件需要切回 chat 或 devices） */
+	setView: (view: ViewName) => void;
+	/** 设置当前打开的群组（会话切换、群组打开事件） */
+	setActiveGroupId: Dispatch<SetStateAction<string | null>>;
+}
+
+export interface AppHostBridgesResult {
+	attachments: PendingAttachment[];
+	setAttachments: Dispatch<SetStateAction<PendingAttachment[]>>;
+	previewFiles: PreviewFile[] | null;
+	setPreviewFiles: Dispatch<SetStateAction<PreviewFile[] | null>>;
+	previewIndex: number;
+	setPreviewIndex: Dispatch<SetStateAction<number>>;
+	previewFile: PreviewFile | null;
+	pluginFile: PluginFileTarget | null;
+	setPluginFile: Dispatch<SetStateAction<PluginFileTarget | null>>;
+	openFile: (path: string, name: string, startLine?: number, endLine?: number) => void;
+	openFileList: (files: PreviewFile[], initialIndex?: number) => void;
+	lightboxImage: ImageLightboxTarget | null;
+	setLightboxImage: Dispatch<SetStateAction<ImageLightboxTarget | null>>;
+	appDragOver: boolean;
+	setAppDragOver: Dispatch<SetStateAction<boolean>>;
+}
+
+export function useAppHostBridges({
+	cwd,
+	t,
+	pushNotice,
+	setView,
+	setActiveGroupId,
+}: AppHostBridgesParams): AppHostBridgesResult {
+	// 移动端软键盘弹出时浏览器可能上推 layout viewport（visualViewport.offsetTop > 0），同步写入 CSS 变量让顶部固定通知条留在可视区
+	useEffect(() => {
+		const vv = window.visualViewport;
+		if (!vv) return;
+		const rootStyle = document.documentElement.style;
+		let raf = 0;
+		const syncOffset = () => {
+			raf = 0;
+			const top = Math.max(0, Math.round(vv.offsetTop));
+			rootStyle.setProperty("--vv-offset-top", `${top}px`);
+		};
+		const schedule = () => {
+			if (!raf) raf = window.requestAnimationFrame(syncOffset);
+		};
+		syncOffset();
+		vv.addEventListener("resize", schedule);
+		vv.addEventListener("scroll", schedule);
+		window.addEventListener("focusin", schedule, true);
+		window.addEventListener("focusout", schedule, true);
+		return () => {
+			if (raf) window.cancelAnimationFrame(raf);
+			vv.removeEventListener("resize", schedule);
+			vv.removeEventListener("scroll", schedule);
+			window.removeEventListener("focusin", schedule, true);
+			window.removeEventListener("focusout", schedule, true);
+			rootStyle.removeProperty("--vv-offset-top");
+		};
+	}, []);
+	// 插件通用 toast：plugin-host 会在无 notifyAction 依赖时 dispatch "pi-web-ui:toast"，接到全局 NoticeToast
+	useEffect(() => {
+		const onPluginToast = (event: Event) => {
+			const detail = (event as CustomEvent).detail as { text?: unknown; level?: unknown } | undefined;
+			const text = typeof detail?.text === "string" ? detail.text.trim() : "";
+			if (!text) return;
+			const level = detail?.level === "warning" || detail?.level === "error" ? detail.level : "info";
+			pushNotice(level, text);
+		};
+		window.addEventListener("pi-web-ui:toast", onPluginToast);
+		return () => window.removeEventListener("pi-web-ui:toast", onPluginToast);
+	}, [pushNotice]);
+	const projectTitle = useProjectTitle();
+	const faviconSettings = useFaviconSettings();
+	const instanceName = resolveInstanceName(faviconSettings);
+	useEffect(() => {
+		void syncServerFaviconConfig();
+	}, []);
+	useEffect(() => {
+		const name = projectTitle ? projectNameFromCwd(cwd) : "";
+		const base = name ? `${name} — pi-web-ui` : t("docTitle");
+		document.title = instanceName ? `[${instanceName}] ${base}` : base;
+	}, [cwd, projectTitle, instanceName, t]);
+	const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
+	useEffect(() => {
+		registerAttachmentSink((items) => setAttachments((prev) => appendDraftAttachments(prev, items)));
+		return () => registerAttachmentSink(null);
+	}, []);
+	const [previewFiles, setPreviewFiles] = useState<PreviewFile[] | null>(null);
+	const [previewIndex, setPreviewIndex] = useState(0);
+	const previewFile = previewFiles ? (previewFiles[previewIndex] ?? previewFiles[0] ?? null) : null;
+	const [pluginFile, setPluginFile] = useState<PluginFileTarget | null>(null);
+	const previewOpenRef = useRef(false);
+	const pluginFileOpenRef = useRef<PluginFileTarget | null>(null);
+	useEffect(() => {
+		previewOpenRef.current = previewFiles !== null;
+		pluginFileOpenRef.current = pluginFile;
+	}, [previewFiles, pluginFile]);
+	const openFile = useCallback((path: string, name: string, startLine?: number, endLine?: number) => {
+		const entry = findFileHandler(name);
+		if (entry && !startLine) {
+			setPreviewFiles(null);
+			setPluginFile({ file: { path, name }, plugin: entry.plugin, declaration: entry.declaration });
+			return;
+		}
+		setPluginFile(null);
+		setPreviewFiles([{ path, name, startLine, endLine }]);
+		setPreviewIndex(0);
+	}, []);
+	const openFileList = useCallback((files: PreviewFile[], initialIndex = 0) => {
+		const list = (Array.isArray(files) ? files : []).filter((f) => f && typeof f.path === "string" && f.path);
+		if (list.length === 0) return;
+		const clamped = Math.min(Math.max(0, initialIndex | 0), list.length - 1);
+		const first = list[clamped] ?? list[0];
+		const entry = first && !first.startLine ? findFileHandler(first.name) : null;
+		if (entry && first) {
+			setPreviewFiles(null);
+			setPluginFile({
+				file: { path: first.path, name: first.name },
+				plugin: entry.plugin,
+				declaration: entry.declaration,
+			});
+			return;
+		}
+		setPluginFile(null);
+		setPreviewFiles(list.map((f) => ({ path: f.path, name: f.name, startLine: f.startLine, endLine: f.endLine })));
+		setPreviewIndex(clamped);
+	}, []);
+	useEffect(() => {
+		registerFilePreviewHost({
+			open: (f) => openFile(f.path, f.name, f.startLine, f.endLine),
+			openList: (files, initialIndex) => openFileList(files, initialIndex ?? 0),
+			isOpen: () => previewOpenRef.current || pluginFileOpenRef.current !== null,
+			openFolder: (path) => {
+				setPreviewFiles([]);
+				setPluginFile(null);
+				window.dispatchEvent(new CustomEvent("pi-open-dir", { detail: { path } }));
+				window.setTimeout(() => {
+					window.dispatchEvent(new CustomEvent("pi:open-folder", { detail: { path } }));
+				}, 0);
+			},
+		});
+		return () => registerFilePreviewHost(null);
+	}, [openFile, openFileList]);
+	// 桌面壳：系统里双击关联文件（或在终端点链接）→ 主进程把绝对路径推过来，按扩展名派发
+	useEffect(() => {
+		const subscribe = getDesktopOpenFilesBridge();
+		if (!subscribe) return;
+		return subscribe(({ files }) => {
+			for (const path of files) {
+				const name = path.replace(/\\/g, "/").split("/").pop() || path;
+				openFile(path, name);
+			}
+		});
+	}, [openFile]);
+	// 内置浏览器的标签页右键「引用到输入框」→ 主进程转一手推过来，插成「页面 chip」（和面板里引用 / @页面 同一种）
+	useEffect(() => {
+		const subscribe = getDesktopBrowserReferenceBridge();
+		if (!subscribe) return;
+		// 订阅成功就报一声：壳拿它区分「页面加载完了」与「界面真能收」（界面由内核提供，可能是旧版）
+		notifyDesktopBrowserReferenceReady();
+		return subscribe((payload) => {
+			const attachments = browserReferenceAttachments(payload);
+			if (!attachments.length) return;
+			// 输入框可能还没挂好（应用刚起来就右键）：隔一拍重试，别把用户这一次引用丢掉
+			let attempts = 3;
+			const deliver = () => {
+				if (composeToComposer({ attachments })) return;
+				if (--attempts > 0) window.setTimeout(deliver, 400);
+			};
+			deliver();
+		});
+	}, []);
+	const [lightboxImage, setLightboxImage] = useState<ImageLightboxTarget | null>(null);
+	const lightboxOpenRef = useRef(false);
+	useEffect(() => {
+		lightboxOpenRef.current = lightboxImage !== null;
+	}, [lightboxImage]);
+	useEffect(() => {
+		registerImageLightboxHost({
+			open: (target) => setLightboxImage(target),
+			close: () => setLightboxImage(null),
+			isOpen: () => lightboxOpenRef.current,
+		});
+		return () => registerImageLightboxHost(null);
+	}, []);
+	const [appDragOver, setAppDragOver] = useState(false);
+	useEffect(() => {
+		const clear = () => setAppDragOver(false);
+		window.addEventListener("drop", clear, true);
+		return () => window.removeEventListener("drop", clear, true);
+	}, []);
+	useEffect(() => {
+		registerSessionSwitchSink(() => {
+			setActiveGroupId(null);
+			setView("chat");
+		});
+		return () => registerSessionSwitchSink(null);
+	}, []);
+	useEffect(() => {
+		const open = (event: Event) => {
+			const detail = (event as CustomEvent).detail;
+			if (!detail || typeof detail !== "object") return;
+			if (detail.create === true) {
+				appModalActions.setDeviceGroupCreateOpen(true);
+				return;
+			}
+			openDeviceGroup({
+				roomId: typeof detail.roomId === "string" ? detail.roomId : undefined,
+				create: detail.create === true,
+				manage: detail.manage === true,
+			});
+			if (typeof detail.roomId === "string" && !detail.manage && !detail.create) {
+				setActiveGroupId(detail.roomId);
+				setView("chat");
+			} else {
+				setActiveGroupId(null);
+				setView("devices");
+			}
+		};
+		window.addEventListener("pi-web-ui:device-group-open", open);
+		return () => window.removeEventListener("pi-web-ui:device-group-open", open);
+	}, []);
+	return {
+		attachments,
+		setAttachments,
+		previewFiles,
+		setPreviewFiles,
+		previewIndex,
+		setPreviewIndex,
+		previewFile,
+		pluginFile,
+		setPluginFile,
+		openFile,
+		openFileList,
+		lightboxImage,
+		setLightboxImage,
+		appDragOver,
+		setAppDragOver,
+	};
+}
