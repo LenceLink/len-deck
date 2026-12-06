@@ -94,6 +94,7 @@ export const SHARED_OWNER_WRITE_OPS = new Set<ClientMessage["type"]>([
 	"edit_message",
 	"retry_last",
 	"queue_remove",
+	"queue_send_now",
 	"draft_update",
 	"dismiss_finished_subagents",
 	"plan_clean_handoff",
@@ -462,6 +463,8 @@ export function dispatchSharedConversationMessage(
 			return run(() => owner.retryLast(conv));
 		case "queue_remove":
 			return run(() => owner.removeQueued(message.kind, message.text, message.index, message.id, conv));
+		case "queue_send_now":
+			return run(() => owner.sendQueuedNow(message.kind, message.text, message.index, message.id, conv));
 		case "draft_update":
 			return run(() => owner.saveDraft(message.sessionId, message.text, message.ts, conv));
 		case "dismiss_finished_subagents":

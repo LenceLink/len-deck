@@ -89,6 +89,8 @@ function assertTurnable(session: AgentSession | undefined, action: string): asse
 export interface PromptSessionOptions {
 	/** 正在跑一轮时怎么投：`steer` 插队 / `followUp` 等这轮结束；缺省 = 开新一轮。 */
 	deliverAs?: "steer" | "followUp";
+	/** 可选的图片附件：队列撤回/立即发送时要把原图一并带回。 */
+	images?: SteerImages;
 }
 
 /**
@@ -108,7 +110,13 @@ export function promptSession(
 	} catch (err) {
 		return Promise.reject(err);
 	}
-	// 参数形态与直接调用保持一字不差（假体与调用方都按原样断言）。
+	// 参数形态与直接调用保持一字不差（假体与调用方都按原样断言）；只有带图时才拼 content 数组。
+	if (options.images && options.images.length > 0) {
+		const content = [{ type: "text" as const, text }, ...options.images];
+		return options.deliverAs
+			? session.sendUserMessage(content, { deliverAs: options.deliverAs })
+			: session.sendUserMessage(content);
+	}
 	return options.deliverAs
 		? session.sendUserMessage(text, { deliverAs: options.deliverAs })
 		: session.sendUserMessage(text);

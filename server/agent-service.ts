@@ -137,10 +137,12 @@ import {
 import {
 	removeQueuedByIndexOrText,
 	removeQueuedEntry,
+	findQueuedEntry,
 	rollbackQueuedEntry,
 	reconcileQueuedEntries,
 	createQueuedEntry,
 	toQueuedPromptItems,
+	type QueuedMessageEntry,
 } from "./queue-utils.js";
 import type {
 	PluginAgentTool,
@@ -12395,6 +12397,9 @@ export class ClientSession {
 		}
 		let steering: string[];
 		let followUp: string[];
+		// 先快照条目再 clearQueue：queue_update 会同步清空 conv 上的镜像，晚读会丢 id/图片。
+		const beforeSteeringEntries = [...(conv.queuedSteeringEntries ?? [])];
+		const beforeFollowUpEntries = [...(conv.queuedFollowUpEntries ?? [])];
 		try {
 			({ steering, followUp } = s.clearQueue());
 		} catch (err) {
@@ -12419,8 +12424,8 @@ export class ClientSession {
 			this.flushSnapshot();
 			return;
 		}
-		const currentSteeringEntries = reconcileQueuedEntries(conv.queuedSteeringEntries ?? [], steering);
-		const currentFollowUpEntries = reconcileQueuedEntries(conv.queuedFollowUpEntries ?? [], followUp);
+		const currentSteeringEntries = reconcileQueuedEntries(beforeSteeringEntries, steering);
+		const currentFollowUpEntries = reconcileQueuedEntries(beforeFollowUpEntries, followUp);
 
 		const keptSteeringEntries =
 			kind === "steer"
@@ -12434,6 +12439,167 @@ export class ClientSession {
 		conv.queuedSteeringEntries = [];
 		conv.queuedFollowUpEntries = [];
 
+		for (const entry of keptSteeringEntries) {
+			if (!current()) return;
+			try {
+				conv.queuedSteeringEntries.push(entry);
+				await steerSession(s, entry.text, entry.images);
+				if (!current()) return;
+			} catch (err) {
+				if (!current()) return;
+				conv.queuedSteeringEntries.pop();
+				this.emit({
+					type: "notice",
+					level: "error",
+					text: `重新入队插队消息失败：${(err as Error).message}`,
+					textEn: `Failed to re-queue the steer message: ${(err as Error).message}`,
+				});
+			}
+		}
+		for (const entry of keptFollowUpEntries) {
+			if (!current()) return;
+			try {
+				conv.queuedFollowUpEntries.push(entry);
+				await s.followUp(entry.text, entry.images);
+				if (!current()) return;
+			} catch (err) {
+				if (!current()) return;
+				conv.queuedFollowUpEntries.pop();
+				this.emit({
+					type: "notice",
+					level: "error",
+					text: `重新入队排队消息失败：${(err as Error).message}`,
+					textEn: `Failed to re-queue the queued message: ${(err as Error).message}`,
+				});
+			}
+		}
+		if (Array.isArray((s as unknown as { _pendingNextTurnMessages?: unknown[] })._pendingNextTurnMessages)) {
+			(s as unknown as { _pendingNextTurnMessages: unknown[] })._pendingNextTurnMessages = [];
+		}
+		this.flushSnapshot();
+	}
+
+	/**
+	 * 立即发送排队消息（pi 引擎）：
+	 * - `followUp`：从 followUp 队列取出并转为 steer，立即在下一个模型调用前注入；会话已空闲时直接开新一轮。
+	 * - `steer`：pi 的 steer 本身没有缓冲延迟，这里把它提升到 steer 队首，保证 one-at-a-time 模式下下一轮先发它。
+	 * 与 `removeQueued` 共用「快照条目 → clearQueue → 过滤 → 重入」路径，其余条目（含图片/附件）原样保留。
+	 */
+	async sendQueuedNow(
+		kind: "steer" | "followUp",
+		text: string,
+		index?: number,
+		id?: string,
+		targetConversation?: Conversation,
+	): Promise<void> {
+		const conv = targetConversation ?? this.conv;
+		if (targetConversation && this.convs.get(conv.id) !== conv)
+			throw new Error("Queue conversation is no longer available");
+		const runtime = conv.runtime;
+		const s = conv.session;
+		const current = () => this.convs.get(conv.id) === conv && conv.runtime === runtime && conv.session === s;
+
+		// 在显示队列里定位目标：优先原样文本，其次去掉引用包装后的正文。
+		const local = kind === "steer" ? conv.queueSteering : conv.queueFollowUp;
+		let targetText = text;
+		if (!local.includes(targetText)) {
+			const parsedTarget = splitQuotedPrompt(text).text.trim();
+			const fallback = parsedTarget
+				? local.find((item) => splitQuotedPrompt(item).text.trim() === parsedTarget)
+				: undefined;
+			if (fallback === undefined) {
+				this.flushSnapshot();
+				return;
+			}
+			targetText = fallback;
+		}
+
+		const entriesBefore = kind === "steer" ? (conv.queuedSteeringEntries ?? []) : (conv.queuedFollowUpEntries ?? []);
+		const targetEntry =
+			findQueuedEntry(entriesBefore, { id, text: targetText, index }) ?? createQueuedEntry(targetText);
+
+		if (!s) {
+			// 没有可用的 SDK 会话：不伪造成功，保持队列原样。
+			this.flushSnapshot();
+			return;
+		}
+
+		// 先快照条目再 clearQueue：queue_update 会同步清空 conv 上的镜像，晚读会丢 id/图片。
+		const beforeSteeringEntries = [...(conv.queuedSteeringEntries ?? [])];
+		const beforeFollowUpEntries = [...(conv.queuedFollowUpEntries ?? [])];
+		let steering: string[];
+		let followUp: string[];
+		try {
+			({ steering, followUp } = s.clearQueue());
+		} catch (err) {
+			console.error("[agent-service] clearQueue failed while sending a queued message now:", err);
+			this.flushSnapshot();
+			return;
+		}
+
+		const currentSteeringEntries = reconcileQueuedEntries(beforeSteeringEntries, steering);
+		const currentFollowUpEntries = reconcileQueuedEntries(beforeFollowUpEntries, followUp);
+		const keptSteeringEntries =
+			kind === "steer"
+				? removeQueuedEntry(currentSteeringEntries, { id: targetEntry.id, text: targetText, index })
+				: currentSteeringEntries;
+		const keptFollowUpEntries =
+			kind === "followUp"
+				? removeQueuedEntry(currentFollowUpEntries, { id: targetEntry.id, text: targetText, index })
+				: currentFollowUpEntries;
+
+		conv.queuedSteeringEntries = [];
+		conv.queuedFollowUpEntries = [];
+
+		const pushSteerEntry = async (entry: QueuedMessageEntry): Promise<boolean> => {
+			if (!current()) return false;
+			try {
+				conv.queuedSteeringEntries.push(entry);
+				await steerSession(s, entry.text, entry.images);
+				if (!current()) return false;
+				return true;
+			} catch (err) {
+				if (!current()) return false;
+				conv.queuedSteeringEntries.pop();
+				this.emit({
+					type: "notice",
+					level: "error",
+					text: `立即发送失败：${(err as Error).message}`,
+					textEn: `Failed to send the queued message now: ${(err as Error).message}`,
+				});
+				return false;
+			}
+		};
+
+		// 目标先入 steer 队首；会话空闲时 steer 不会触发新一轮，改走 promptSession 直接开一轮。
+		const live = s.isStreaming || conv.promptInFlight === true;
+		let sent = false;
+		if (live) {
+			sent = await pushSteerEntry(targetEntry);
+		} else {
+			try {
+				await promptSession(s, targetEntry.text, { images: targetEntry.images });
+				sent = true;
+			} catch (err) {
+				this.emit({
+					type: "notice",
+					level: "error",
+					text: `立即发送失败：${(err as Error).message}`,
+					textEn: `Failed to send the queued message now: ${(err as Error).message}`,
+				});
+			}
+		}
+		if (!sent) {
+			// 目标没能送出去：放回 followUp 队尾，绝不静默丢掉用户消息。
+			try {
+				conv.queuedFollowUpEntries.push(targetEntry);
+				await s.followUp(targetEntry.text, targetEntry.images);
+			} catch {
+				conv.queuedFollowUpEntries.pop();
+			}
+		}
+
+		// 其余条目按原顺序重入：steer 仍走 steer，followUp 仍等本轮结束。
 		for (const entry of keptSteeringEntries) {
 			if (!current()) return;
 			try {

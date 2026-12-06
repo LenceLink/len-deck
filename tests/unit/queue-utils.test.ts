@@ -3,6 +3,7 @@ import {
 	removeFirstOccurrence,
 	removeQueuedByIndexOrText,
 	removeQueuedEntry,
+	findQueuedEntry,
 	rollbackQueuedEntry,
 	reconcileQueuedEntries,
 	createQueuedEntry,
@@ -122,6 +123,31 @@ describe("removeQueuedEntry (跨引擎统一排队契约)", () => {
 				createdAt: expect.any(Number),
 			},
 		]);
+	});
+});
+
+describe("findQueuedEntry (定位待立即发送条目)", () => {
+	const imgA = [{ type: "image" as const, data: "dataA", mimeType: "image/png" }];
+	const imgB = [{ type: "image" as const, data: "dataB", mimeType: "image/png" }];
+
+	it("优先按唯一 id 定位，返回原条目与图片", () => {
+		const list: QueuedMessageEntry[] = [
+			createQueuedEntry("同名文本", { id: "item-1", images: imgA }),
+			createQueuedEntry("同名文本", { id: "item-2", images: imgB }),
+		];
+		expect(findQueuedEntry(list, { id: "item-2", text: "同名文本", index: 0 })?.images).toBe(imgB);
+	});
+
+	it("无 id 时按 index 且校验文本一致", () => {
+		const list = [createQueuedEntry("文本1", { id: "1" }), createQueuedEntry("文本2", { id: "2" })];
+		expect(findQueuedEntry(list, { text: "文本2", index: 1 })?.id).toBe("2");
+		expect(findQueuedEntry(list, { text: "文本2", index: 0 })?.id).toBe("2");
+	});
+
+	it("完全找不到时返回 undefined", () => {
+		const list = [createQueuedEntry("文本1", { id: "1" })];
+		expect(findQueuedEntry(list, { id: "gone" })).toBeUndefined();
+		expect(findQueuedEntry(list, { text: "不存在" })).toBeUndefined();
 	});
 });
 

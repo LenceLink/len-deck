@@ -92,6 +92,30 @@ export function removeQueuedEntryByIndexOrText(
 	return removeQueuedEntry(list, { text, index });
 }
 
+/** 按 id → index（需文本一致）→ 文本的顺序定位队列条目，与 `removeQueuedEntry` 同口径。 */
+export function findQueuedEntry(
+	list: readonly QueuedMessageEntry[],
+	query: { id?: string; text?: string; index?: number },
+): QueuedMessageEntry | undefined {
+	if (query.id) {
+		const hit = list.find((e) => e.id === query.id);
+		if (hit) return hit;
+	}
+	if (
+		typeof query.index === "number" &&
+		Number.isInteger(query.index) &&
+		query.index >= 0 &&
+		query.index < list.length
+	) {
+		const hit = list[query.index];
+		if (!query.text || hit?.text === query.text) return hit;
+	}
+	if (query.text !== undefined) {
+		return list.find((e) => e.text === query.text);
+	}
+	return undefined;
+}
+
 export function rollbackQueuedEntry(list: readonly QueuedMessageEntry[], text: string): QueuedMessageEntry[] {
 	for (let i = list.length - 1; i >= 0; i--) {
 		if (list[i]?.text === text) {
