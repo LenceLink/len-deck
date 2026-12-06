@@ -232,7 +232,7 @@ export class AgentService implements EngineService {
 			this.closeSharedConversation(viewerClientId);
 			return false;
 		}
-		// 仅查询客户端全局视图/侧栏列表的消息不属于当前共享会话操作，直接交回 viewer 自身处理
+		// 仅查询客户端全局视图/侧栏列表/已读状态与检查更新的消息不属于当前共享会话操作，直接交回 viewer 自身处理
 		if (
 			[
 				"list_projects",
@@ -246,6 +246,11 @@ export class AgentService implements EngineService {
 				"list_presets",
 				"list_plugins",
 				"list_bg_servers",
+				"mark_session_read",
+				"check_update",
+				"check_updates_all",
+				"check_plugin_updates",
+				"peek_elsewhere_question",
 			].includes(message.type)
 		) {
 			return false;
