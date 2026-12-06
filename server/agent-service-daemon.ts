@@ -246,6 +246,19 @@ export class AgentService implements EngineService {
 				"list_presets",
 				"list_plugins",
 				"list_bg_servers",
+				"list_commands",
+				"get_commands",
+				"get_tool_info",
+				"get_tool_prompt",
+				"list_skills",
+				"list_templates",
+				"list_prompts",
+				"list_mcp_servers",
+				"get_mcp_status",
+				"list_devices",
+				"list_groups",
+				"list_bots",
+				"list_schedules",
 				"mark_session_read",
 				"check_update",
 				"check_updates_all",
@@ -335,11 +348,7 @@ export class AgentService implements EngineService {
 			case "dsh_permission_set":
 			case "set_workspace_roots":
 			case "extensions_reload":
-			case "list_commands":
 			case "save_commands":
-			case "get_commands":
-			case "get_tool_info":
-			case "get_tool_prompt":
 				return reject();
 			case "list_files":
 				return run(() => files().listFiles(message.path));
