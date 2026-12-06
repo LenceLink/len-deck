@@ -81,10 +81,7 @@ export function createScrollViewportState(convKey = ""): ScrollViewportState {
 	};
 }
 
-export function reduceScrollViewport(
-	state: ScrollViewportState,
-	event: ScrollViewportEvent,
-): ScrollViewportState {
+export function reduceScrollViewport(state: ScrollViewportState, event: ScrollViewportEvent): ScrollViewportState {
 	switch (event.type) {
 		case "CONV_SWITCH": {
 			if (event.convKey === state.convKey && state.mode === "SWITCHING") return state;
@@ -152,4 +149,31 @@ export function canRunLazySweep(state: ScrollViewportState): boolean {
 /** 仅 FREE_SCROLL 允许触发上拉预加载，防止切会话首帧或锁锚恢复期间重入 */
 export function canTriggerPreload(state: ScrollViewportState): boolean {
 	return state.mode === "FREE_SCROLL";
+}
+
+/** 默认程序化滚动宽限时间（与 use-chat-scroll 的 PROGRAMMATIC_SCROLL_GRACE_MS 对齐） */
+export const DEFAULT_PROGRAMMATIC_SCROLL_GRACE_MS = 250;
+
+/**
+ * 唯一程序化 scrollTop 写入出口：
+ * 所有非用户手势发起的 scrollTop 写入（自动贴底、视口增高钳位、上拉翻页锚点补偿、懒加载窗口漂移补偿）
+ * 均通过此函数推进共享的 progUntilRef 宽限时间，避免触发的 onScroll 被误判为用户主动滚动。
+ */
+export function writeProgrammaticScrollTop(
+	el: HTMLElement | null | undefined,
+	progUntilRef: { current: number } | undefined,
+	next: number | { delta: number },
+	graceMs = DEFAULT_PROGRAMMATIC_SCROLL_GRACE_MS,
+): number {
+	if (!el) return 0;
+	if (typeof next === "object" && next.delta === 0) return el.scrollTop;
+	if (progUntilRef) {
+		progUntilRef.current = Math.max(progUntilRef.current, Date.now() + graceMs);
+	}
+	if (typeof next === "number") {
+		el.scrollTop = next;
+	} else {
+		el.scrollTop += next.delta;
+	}
+	return el.scrollTop;
 }

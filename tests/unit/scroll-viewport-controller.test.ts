@@ -6,6 +6,7 @@ import {
 	createScrollViewportState,
 	deriveMessageWindowConfig,
 	reduceScrollViewport,
+	writeProgrammaticScrollTop,
 } from "../../web/src/components/scroll-viewport-controller";
 
 describe("scroll-viewport-controller (4.6)", () => {
@@ -80,5 +81,31 @@ describe("scroll-viewport-controller (4.6)", () => {
 		expect(state.anchor).toBeNull();
 		expect(canRunLazySweep(state)).toBe(true);
 		expect(canTriggerPreload(state)).toBe(true);
+	});
+
+	it("writeProgrammaticScrollTop 统一写入绝对值/增量并推进 progUntilRef，delta=0 或空元素不推进", () => {
+		const el = { scrollTop: 100 } as unknown as HTMLElement;
+		const progUntilRef = { current: 0 };
+
+		// 空元素安全返回 0 且不推进 progUntilRef
+		expect(writeProgrammaticScrollTop(null, progUntilRef, 500)).toBe(0);
+		expect(progUntilRef.current).toBe(0);
+
+		// delta=0 短路不推进 progUntilRef
+		expect(writeProgrammaticScrollTop(el, progUntilRef, { delta: 0 })).toBe(100);
+		expect(progUntilRef.current).toBe(0);
+
+		// 绝对值写入推进 progUntilRef
+		const before = Date.now();
+		expect(writeProgrammaticScrollTop(el, progUntilRef, 420, 300)).toBe(420);
+		expect(el.scrollTop).toBe(420);
+		expect(progUntilRef.current).toBeGreaterThanOrEqual(before + 300);
+
+		// 增量写入叠加且不回退已有更晚的 progUntilRef
+		const later = Date.now() + 5000;
+		progUntilRef.current = later;
+		expect(writeProgrammaticScrollTop(el, progUntilRef, { delta: -70 }, 250)).toBe(350);
+		expect(el.scrollTop).toBe(350);
+		expect(progUntilRef.current).toBe(later);
 	});
 });

@@ -8,6 +8,7 @@ import {
 	type SetStateAction,
 } from "react";
 import { applyPlan, planWindow, type WinRect } from "../lazy-window";
+import { writeProgrammaticScrollTop } from "../components/scroll-viewport-controller";
 import { PROGRAMMATIC_SCROLL_GRACE_MS } from "../components/use-chat-scroll";
 
 const LAZY_MOUNT_MARGIN = 1200;
@@ -156,14 +157,9 @@ export function useLazyWindowSweep({
 		sweepAnchorRef.current = null;
 		const root = scrollRef.current;
 		if (!root || anchorLockRef?.current) return;
-		const markProgrammatic = () => {
-			if (progUntilRef)
-				progUntilRef.current = Math.max(progUntilRef.current, Date.now() + PROGRAMMATIC_SCROLL_GRACE_MS);
-		};
-		// 贴底态下若 sweep 增删了上方挂载项，同帧同步贴底，避免等下一帧 MutationObserver 再拉回造成文字跳动
+		// 贴底态下若 sweep 增删了上方挂载项，同帧同步贴底，避免等下一帧 ResizeObserver 再拉回造成文字跳动
 		if (stickRef?.current) {
-			markProgrammatic();
-			root.scrollTop = root.scrollHeight;
+			writeProgrammaticScrollTop(root, progUntilRef, root.scrollHeight, PROGRAMMATIC_SCROLL_GRACE_MS);
 			return;
 		}
 		if (!anchor) return;
@@ -171,8 +167,7 @@ export function useLazyWindowSweep({
 		if (!node || !node.isConnected) return;
 		const drift = node.getBoundingClientRect().top - root.getBoundingClientRect().top - anchor.top;
 		if (Math.abs(drift) >= 1) {
-			markProgrammatic();
-			root.scrollTop += drift;
+			writeProgrammaticScrollTop(root, progUntilRef, { delta: drift }, PROGRAMMATIC_SCROLL_GRACE_MS);
 		}
 	}, [hidden, scrollRef, elsRef, stickRef, anchorLockRef, progUntilRef]);
 

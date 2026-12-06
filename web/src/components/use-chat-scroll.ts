@@ -13,6 +13,7 @@ import {
 	shouldRenewTouchUpwardIntent,
 	shouldTouchRepin,
 } from "./scroll-classify";
+import { writeProgrammaticScrollTop } from "./scroll-viewport-controller";
 
 /** 内层可滚动容器选择器（工具输出/代码块/压缩摘要）：命中且自身可滚动时不脱离外层吸底 */
 const INNER_SCROLL_SELECTOR = ".toolcall-output pre, .toolcall-args pre, .codemode-code, .compaction-summary";
@@ -46,6 +47,8 @@ export interface UseChatScrollOptions {
 	scheduleSweep: () => void;
 	userPromptNonce?: number;
 	scrollRef?: React.RefObject<HTMLDivElement | null>;
+	/** 可选内容包装器 ref：存在时用单一 ResizeObserver 监听内容高度变化，替代整棵子树 MutationObserver */
+	contentRef?: React.RefObject<HTMLDivElement | null>;
 	stickRef?: React.MutableRefObject<boolean>;
 	escapedRef?: React.MutableRefObject<boolean>;
 	/** 可选外部共享的程序化滚动宽限 ref，与旁路写 scrollTop 方共用，避免误判为用户滚动 */
@@ -97,6 +100,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 
 	const internalScrollRef = useRef<HTMLDivElement | null>(null);
 	const scrollRef = opts.scrollRef ?? internalScrollRef;
+	const contentRef = opts.contentRef;
 	const railRef = useRef<HTMLDivElement | null>(null);
 
 	const [stickBottom, setStickBottom] = useState(true);
@@ -165,8 +169,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			) {
 				return;
 			}
-			progUntilRef.current = Date.now() + PROGRAMMATIC_SCROLL_GRACE_MS;
-			el.scrollTop = el.scrollHeight;
+			writeProgrammaticScrollTop(el, progUntilRef, el.scrollHeight, PROGRAMMATIC_SCROLL_GRACE_MS);
 			prevStRef.current = el.scrollTop;
 			prevScrollHeightRef.current = el.scrollHeight;
 		},
@@ -544,7 +547,10 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			prevH = h;
 			prevScrollH = sh;
 			if (grew > 0) {
-				el.scrollTop = Math.min(el.scrollTop, sh - h);
+				const clamped = Math.min(el.scrollTop, sh - h);
+				if (clamped !== el.scrollTop) {
+					writeProgrammaticScrollTop(el, progUntilRef, clamped, PROGRAMMATIC_SCROLL_GRACE_MS);
+				}
 			} else if ((grew < 0 || scrollGrew > 0) && stickRef.current && !escapedRef.current) {
 				// 底部输入区/工具栏增高导致视口变矮，或 padding-block-end 增大（如目标按钮出现）撑大 scrollHeight 时，粘底态立即同步贴底
 				pinToBottom();
@@ -556,7 +562,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 
 	useEffect(() => {
 		const el = scrollRef.current;
-		if (!el || typeof MutationObserver === "undefined") return;
+		if (!el) return;
 		let queued = false;
 		const schedulePin = () => {
 			if (queued) return;
@@ -578,17 +584,27 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				}
 			});
 		};
-		const mo = new MutationObserver(schedulePin);
-		mo.observe(el, { childList: true, subtree: true, characterData: true });
+		const contentEl = contentRef?.current;
+		let ro: ResizeObserver | null = null;
+		let mo: MutationObserver | null = null;
+		if (contentEl && typeof ResizeObserver !== "undefined") {
+			// 仅监听内容包装器真实尺寸变化，替代整棵子树 MutationObserver，避免高频 token/属性变更刷主线程
+			ro = new ResizeObserver(schedulePin);
+			ro.observe(contentEl);
+		} else if (typeof MutationObserver !== "undefined") {
+			mo = new MutationObserver(schedulePin);
+			mo.observe(el, { childList: true, subtree: true, characterData: true });
+		}
 		// 监听 content-visibility: auto 切换为真实布局以及图片加载导致的高度后涨
 		el.addEventListener("contentvisibilityautostatechange", schedulePin, true);
 		el.addEventListener("load", schedulePin, true);
 		return () => {
-			mo.disconnect();
+			ro?.disconnect();
+			mo?.disconnect();
 			el.removeEventListener("contentvisibilityautostatechange", schedulePin, true);
 			el.removeEventListener("load", schedulePin, true);
 		};
-	}, [pinToBottom, scrollRef]);
+	}, [pinToBottom, scrollRef, contentRef]);
 
 	useEffect(() => {
 		const rail = railRef.current;

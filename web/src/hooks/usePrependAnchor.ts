@@ -2,6 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import type React from "react";
 import {
 	reduceScrollViewport,
+	writeProgrammaticScrollTop,
 	type PrependAnchorSnapshot,
 	type ScrollViewportState,
 } from "../components/scroll-viewport-controller";
@@ -11,8 +12,10 @@ export function usePrependAnchor(opts: {
 	scrollRef: React.RefObject<HTMLDivElement | null>;
 	messages: UiMessage[];
 	viewportRef: React.MutableRefObject<ScrollViewportState>;
+	/** 与 useChatScroll 共享的程序化滚动宽限 ref；补偿 scrollTop 前推进，避免被误判为用户主动滚动 */
+	progUntilRef?: React.MutableRefObject<number>;
 }) {
-	const { scrollRef, messages, viewportRef } = opts;
+	const { scrollRef, messages, viewportRef, progUntilRef } = opts;
 	const pendingAnchorRef = useRef<PrependAnchorSnapshot | null>(null);
 	const [anchorLock, setAnchorLock] = useState(false);
 	const anchorLockRef = useRef(false);
@@ -72,13 +75,13 @@ export function usePrependAnchor(opts: {
 				}
 				if (node) {
 					const drift = node.getBoundingClientRect().top - el.getBoundingClientRect().top - pend.top;
-					if (drift !== 0) el.scrollTop += drift;
+					if (drift !== 0) writeProgrammaticScrollTop(el, progUntilRef, { delta: drift });
 					return;
 				}
 			}
-			el.scrollTop = pend.st + (el.scrollHeight - pend.sh);
+			writeProgrammaticScrollTop(el, progUntilRef, pend.st + (el.scrollHeight - pend.sh));
 		},
-		[scrollRef],
+		[progUntilRef, scrollRef],
 	);
 
 	const settlePrepend = useCallback(() => {
@@ -132,7 +135,7 @@ export function usePrependAnchor(opts: {
 				if (!found) {
 					drift = root.scrollHeight - base.sh;
 					const fresh = findTopAnchor();
-					if (drift !== 0) root.scrollTop += drift;
+					if (drift !== 0) writeProgrammaticScrollTop(root, progUntilRef, { delta: drift });
 					settleBaseRef.current = {
 						id: fresh?.id ?? null,
 						top: fresh?.top ?? 0,
@@ -140,7 +143,7 @@ export function usePrependAnchor(opts: {
 						st: root.scrollTop,
 					};
 				} else {
-					if (drift !== 0) root.scrollTop += drift;
+					if (drift !== 0) writeProgrammaticScrollTop(root, progUntilRef, { delta: drift });
 					settleBaseRef.current = { ...base, sh: root.scrollHeight, st: root.scrollTop };
 				}
 				still = drift === 0 ? still + 1 : 0;
