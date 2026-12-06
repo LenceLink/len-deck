@@ -183,4 +183,20 @@ describe("page conversation order", () => {
 		order.promote(scope, { id: "a" });
 		expect(listener).toHaveBeenCalledOnce();
 	});
+
+	it("places newly discovered active external conversations (preferTop) right below promoted chats instead of the bottom", () => {
+		const order = new ConversationOrder();
+		const active = { id: "active", modified: 300 };
+		const hist1 = { id: "hist1", modified: 200 };
+		const hist2 = { id: "hist2", modified: 100 };
+		order.sort(scope, [active, hist1, hist2], identity);
+		order.promote(scope, active);
+		const delegate = { id: "elsewhere:pi-delegate-1:c1", preferTop: true };
+		expect(ids(order.sort(scope, [active, hist1, hist2, delegate], identity))).toEqual([
+			"active",
+			"elsewhere:pi-delegate-1:c1",
+			"hist1",
+			"hist2",
+		]);
+	});
 });

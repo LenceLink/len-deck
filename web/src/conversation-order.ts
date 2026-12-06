@@ -7,6 +7,8 @@ export interface ConversationOrderTarget {
 	path?: string;
 	parentId?: string;
 	modified?: number;
+	/** 后台/外部新拉起的活跃运行会话：初始化后首次出现时优先排在非置顶列表顶部，避免掉到历史最底下 */
+	preferTop?: boolean;
 }
 
 interface Position {
@@ -25,6 +27,7 @@ export class ConversationOrder {
 	private positions = new Map<string, Position>();
 	private initialized = new Set<string>();
 	private bottom = new Map<string, number>();
+	private top = new Map<string, number>();
 	private nextKey = 0;
 	private version = 0;
 	private listeners = new Set<() => void>();
@@ -56,11 +59,16 @@ export class ConversationOrder {
 		const known = [
 			...new Set(candidates.filter((entry) => !sessionId || !entry.sessionId || entry.sessionId === sessionId)),
 		].sort((a, b) => a.key - b.key);
-		const modified = this.initialized.has(scope) ? (this.bottom.get(scope) ?? 0) - 1 : (target.modified ?? Date.now());
+		const modified = this.initialized.has(scope)
+			? target.preferTop
+				? Math.max((this.top.get(scope) ?? 0) + 1, target.modified ?? Date.now())
+				: (this.bottom.get(scope) ?? 0) - 1
+			: (target.modified ?? Date.now());
 		const position: Position = known[0] ?? { key: this.nextKey++, modified, promoted: 0 };
 		if (sessionId) position.sessionId = sessionId;
 		if (!this.initialized.has(scope) && target.modified != null) position.modified = target.modified;
 		this.bottom.set(scope, Math.min(this.bottom.get(scope) ?? position.modified, position.modified));
+		this.top.set(scope, Math.max(this.top.get(scope) ?? position.modified, position.modified));
 		for (const duplicate of known.slice(1)) {
 			position.promoted = Math.max(position.promoted, duplicate.promoted);
 			for (const [key, entry] of this.positions) {
@@ -129,6 +137,7 @@ export class ConversationOrder {
 		this.positions.clear();
 		this.initialized.clear();
 		this.bottom.clear();
+		this.top.clear();
 		this.submittedEvents.clear();
 		this.nextKey = 0;
 		this.version++;

@@ -1326,6 +1326,8 @@ export const LeftPanel = memo(function LeftPanel({
 				sessionFile: w.sessionFile,
 				...(w.owner && w.convId ? { owner: w.owner, convId: w.convId } : {}),
 				...(w.hasQuestion ? { hasQuestion: true as const } : {}),
+				// 在线运行中的外部会话（如 pi-delegate）在项目已初始化后新出现时排在顶部新会话附近
+				...(!w.ownerOffline && (w.isStreaming || w.hasQuestion) ? { preferTop: true as const } : {}),
 			});
 		}
 
