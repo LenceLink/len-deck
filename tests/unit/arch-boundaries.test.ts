@@ -27,7 +27,7 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 	"web/src/App.tsx": 2668,
 	"web/src/components/AgentBotsSection.tsx": 625,
 	"web/src/components/BarItem.tsx": 1204,
-	"web/src/components/ChatInput.tsx": 2008,
+	"web/src/components/ChatInput.tsx": 1332,
 	"web/src/components/DeviceCenter.tsx": 836,
 	"web/src/components/DeviceExecutionSettings.tsx": 922,
 	"web/src/components/DeviceGroupManager.tsx": 778,
@@ -73,7 +73,7 @@ const STYLES_CSS_LINE_BASELINE = 30247;
 
 /** 尚未拆完的存量超标后端核心文件行数基线（只降不升，每完成一个 4.x 子步同步下调） */
 const LEGACY_SERVER_LINE_BASELINE: Record<string, number> = {
-	"server/agent-service.ts": 17363,
+	"server/agent-service.ts": 17175,
 	"server/universal/universal-session.ts": 7842,
 	"server/dsh/dsh-agent-service.ts": 5897,
 	"server/index.ts": 2196,
@@ -400,7 +400,7 @@ describe("architecture boundaries", () => {
 		]);
 	});
 
-	it("前端子目录（chat / hooks / settings / left-panel / scm / topbar / right-panel / tool-inspector / tool-call）禁止反向引用顶层入口且行数 <= 600", () => {
+	it("前端子目录（chat / hooks / settings / left-panel / scm / topbar / right-panel / tool-inspector / tool-call / chat-input）禁止反向引用顶层入口且行数 <= 600", () => {
 		const guardedDirs = [
 			join(webSrcDir, "chat"),
 			join(webSrcDir, "hooks"),
@@ -411,6 +411,7 @@ describe("architecture boundaries", () => {
 			join(webSrcDir, "components", "right-panel"),
 			join(webSrcDir, "components", "tool-inspector"),
 			join(webSrcDir, "components", "tool-call"),
+			join(webSrcDir, "components", "chat-input"),
 		];
 		const files = guardedDirs.flatMap((d) => walkSourceFiles(d, [".ts", ".tsx"]));
 		expect(files.length).toBeGreaterThan(0);

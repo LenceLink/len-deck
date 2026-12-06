@@ -1,32 +1,12 @@
-import {
-	Fragment,
-	memo,
-	useCallback,
-	useEffect,
-	useLayoutEffect,
-	useMemo,
-	useRef,
-	useState,
-	type ReactNode,
-} from "react";
-import { appResourceCrossOrigin } from "../base-url";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { shouldCompensateComposerGrowth } from "./use-chat-scroll";
-import { FiList, FiSquare, FiPaperclip, FiArrowUp, FiBookOpen, FiMic, FiCamera, FiTarget } from "react-icons/fi";
-import type {
-	FileSearchResult,
-	GoalStatus,
-	ModelInfo,
-	ProviderKeyInfo,
-	ProviderStatus,
-	SlashCommandInfo,
-	UiState,
-} from "../types";
+import type { SlashCommandInfo } from "../types";
 import { getLiveMessagesSnapshot } from "../messages-store";
 import { isZhLocale, useT, useI18n } from "../i18n";
 import { appSend, useAppField, useIsDsh, useEngineCapabilities } from "../app-globals";
 import { mapCanvasHits, searchCanvasMentions } from "../canvas-mentions";
 import { applyTemplateFill, type TemplateFillChoice } from "../composer-draft";
-import { attachmentKey, goalMaterialsOf, hasSendableContent, sendBlockedReason } from "../composer-gate";
+import { goalMaterialsOf, sendBlockedReason } from "../composer-gate";
 import { setGoalCompose, setGoalPlan, useGoalCompose, useGoalPlan, useGoalRefine } from "../goal-compose";
 import { caretVisualLineFlags } from "../caret-visual-line";
 import { isRasterImage } from "../image-paste";
@@ -51,14 +31,11 @@ import { resolveBackspaceMention } from "../chat-input-backspace";
 import { projectNameFromCwd } from "../title-settings";
 import { copyTextToClipboard } from "../use-copy-feedback";
 import { useImeCompositionGuard } from "../use-ime-composition-guard";
-import { groupByAlign } from "../ui-slots";
 import { nextSearchReqId } from "../search-req-id";
 import { DRAFT_TEXT_CAP, GLOBAL_DRAFT_LOCAL_KEY, persistLocalDraft } from "../composer-local-draft";
 
 import { useChatInputExternalSinks } from "../hooks/useChatInputExternalSinks";
 import { useChatInputDraftSync } from "../hooks/useChatInputDraftSync";
-import { ModelThinking } from "./ModelThinking";
-import { SystemScreenshotButton } from "./SystemScreenshotButton";
 import { groupConversationHits, groupMessageTargets } from "../device-group-messages";
 import {
 	insertGroupMember,
@@ -69,16 +46,15 @@ import {
 	groupMemberDeletion,
 	type GroupMemberReference,
 } from "../group-member-reference";
-import { DshPresetBar, type DshPresetInfo } from "./DshPresetBar";
-import { ClaudePermissionBar } from "./ClaudePermissionBar";
-import { DshPermissionBar } from "./DshPermissionBar";
-import type { DshPermissionOption, UiAgentPreset } from "../types";
 import { useTemplates } from "./PromptTemplates";
 import { availableTemplateCommands, expandTemplateCommand, normalizeTemplateCommand } from "../template-commands";
-import { TextQuoteCard } from "./TextQuoteCard";
-import { openImageLightbox } from "../image-lightbox-bridge";
-import { openFilePreview } from "../file-preview-bridge";
-import { resolveWorkspaceFileUrl } from "../workspace-file-url";
+
+import { FiTarget } from "react-icons/fi";
+import type { ChatInputProps } from "./chat-input/types";
+import { ChatInputAttachmentsBar } from "./chat-input/ChatInputAttachmentsBar";
+import { ChatInputAutocomplete, ChatInputSlashHelp } from "./chat-input/ChatInputAutocomplete";
+import { ChatInputToolbar } from "./chat-input/ChatInputToolbar";
+import { useComposerKeyDown } from "./chat-input/useComposerKeyDown";
 
 const IS_TOUCH = detectTouchFirstDevice();
 
@@ -89,90 +65,6 @@ const COMPOSER_H_KEY = "pi-web-ui:composer-height";
 function getComposerSafeMaxH(): number {
 	if (typeof window === "undefined") return COMPOSER_MAX_H;
 	return Math.max(160, Math.min(COMPOSER_MAX_H, Math.floor(window.innerHeight * 0.42)));
-}
-
-interface ChatInputProps {
-	groupDevices?: readonly import("../device-group-messages").GroupDevice[];
-	groupReady?: boolean;
-	groupPrimaryBotName?: string;
-	groupConversationError?: string;
-	groupConversations?: readonly import("../device-group-messages").GroupBotConversation[];
-	onGroupSend?: (
-		text: string,
-		targets: string[],
-		conversationId?: string,
-		options?: { planOnly?: boolean },
-	) => Promise<boolean>;
-	onAbort?: () => void;
-	composerLeading?: import("../ui-slots").UiSlotEntry[];
-	composerActions?: import("../ui-slots").UiSlotEntry[];
-	onUiAction?: (item: import("../ui-slots").UiSlotEntry, value?: string) => void;
-	streaming: boolean;
-	hasMessages: boolean;
-	slashCommands: SlashCommandInfo[];
-	modelState: {
-		model: UiState["model"];
-		thinkingLevel: UiState["thinkingLevel"];
-		availableThinkingLevels: UiState["availableThinkingLevels"];
-	} | null;
-	models: ModelInfo[];
-	modelsLoading: boolean;
-	attachments: {
-		path: string;
-		name: string;
-		mode?: "inline" | "reference" | "lines" | "page" | "conversation" | "quote" | "canvas" | "terminal";
-		quote?: import("../types").TextQuote;
-		terminalId?: string;
-		conversationId?: string;
-		sessionPath?: string;
-		isDir?: boolean;
-		lines?: { start: number; end: number };
-		imageData?: string;
-		mimeType?: string;
-		fileData?: string;
-		size?: number;
-		key?: string;
-	}[];
-	onRemoveAttachment: (path: string) => void;
-	onAnnotateImage?: (attachment: ChatInputProps["attachments"][number], dataUrl: string) => void | Promise<void>;
-	onAddImageFiles: (files: File[]) => void;
-	onAddLocalFiles: (files: File[]) => void;
-	onAddPathAttachment?: (a: {
-		path: string;
-		name: string;
-		mode?: "inline" | "reference" | "lines" | "page" | "canvas";
-		isDir?: boolean;
-		lines?: { start: number; end: number };
-		silent?: boolean;
-	}) => void;
-	fileSearch?: { reqId: number; ok: boolean; results: FileSearchResult[] } | null;
-	onSearchFiles?: (reqId: number, query: string) => void;
-	onNotice: (level: "info" | "warning" | "error", text: string) => void;
-	onSent: () => void;
-	onManageModels: () => void;
-	recallDrafts?: { text: string; seq: number }[];
-	providerKeys: Record<string, ProviderKeyInfo[]>;
-	providers?: ProviderStatus[];
-	defaultModel?: string | null;
-	quickPhrases: string[];
-	quickPhrasesEnabled: boolean;
-	dshPermCurrent?: string | null;
-	claudePermCurrent?: string | null;
-	claudePermModes?: string[];
-	dshPermOptions?: DshPermissionOption[];
-	dshPermDefault?: string;
-	dshPreset?: DshPresetInfo | null;
-	dshPresets?: UiAgentPreset[];
-	dshPresetDefault?: string;
-	dshBlank?: boolean;
-	conversationId?: string;
-	planMode?: boolean;
-	sessionDraft?: { text: string; ts: number } | null;
-	sessionId?: string;
-	preserveDraftAcrossConversations?: boolean;
-	agySteerOnSend?: boolean;
-	goal?: GoalStatus | null;
-	goalModeEnabled?: boolean;
 }
 
 export const ChatInput = memo(function ChatInput({
@@ -672,43 +564,6 @@ export const ChatInput = memo(function ChatInput({
 		});
 	};
 
-	const renderSlashRows = () => {
-		if (menu?.kind !== "slash") return null;
-		return menu.items.map((c, i) => (
-			<button
-				type="button"
-				key={c.name}
-				className={`slash-item${i === menuIndex ? " active" : ""}`}
-				onMouseEnter={() => setMenuIndex(i)}
-				onClick={() => acceptMenu(c)}
-			>
-				<span className="slash-name">/{c.name}</span>
-				<span className={`slash-source ${c.source}`}>{SOURCE_LABEL[c.source]}</span>
-				<span className="slash-desc">
-					{slashDesc(c)}
-					{c.argumentHint && <span className="slash-hint">{slashHint(c)}</span>}
-				</span>
-			</button>
-		));
-	};
-	const renderAtRows = () => {
-		if (menu?.kind !== "at") return null;
-		return menu.items.map((h, i) => (
-			<button
-				type="button"
-				key={`${h.providerId}:${h.title}:${i}`}
-				className={`slash-item${i === menuIndex ? " active" : ""}`}
-				onMouseEnter={() => setMenuIndex(i)}
-				onClick={() => acceptMenu(h)}
-				title={groupDevices ? h.title : (h.hint ?? h.title)}
-			>
-				<span className="slash-name">@{h.title}</span>
-				<span className={`slash-source ${h.providerId === "host:skills" ? "skill" : "plugin"}`}>{h.providerLabel}</span>
-				{h.hint && !groupDevices && <span className="slash-desc">{h.hint}</span>}
-			</button>
-		));
-	};
-
 	const acceptMenu = (item?: SlashCommandInfo | AtHit) => {
 		if (!menu) return;
 		if (menu.kind === "slash") acceptSlash(item as SlashCommandInfo | undefined);
@@ -769,6 +624,30 @@ export const ChatInput = memo(function ChatInput({
 
 	const connected = ready;
 	const sessionReady = ready && Boolean(sessionId);
+
+	const canSteer = Boolean(
+		capabilities.steer !== false &&
+		!isDsh &&
+		((engine !== "agy-acp" && engine !== "agy-quick" && engine !== "agy") || agySteerOnSend),
+	);
+	// 目标靶心按钮：保留在主组件渲染（并作为节点下传给工具栏），保证 buttons 结构单源。
+	const showGoalToggle = !groupDevices && goalModeEnabled && !goalActive;
+	const goalToggle = showGoalToggle ? (
+		<button
+			type="button"
+			className="btn goal-toggle"
+			title={goalMode ? t("goalSendTip") : t("goalComposeEnter")}
+			aria-label={t("goalComposeEnter")}
+			aria-pressed={goalMode}
+			disabled={!connected}
+			onClick={() => {
+				setGoalCompose(!goalCompose);
+				requestAnimationFrame(() => taRef.current?.focus());
+			}}
+		>
+			<FiTarget />
+		</button>
+	) : null;
 
 	useEffect(() => {
 		lastTextRef.current = text;
@@ -831,7 +710,11 @@ export const ChatInput = memo(function ChatInput({
 		try {
 			ta.style.height = "auto";
 			naturalH = ta.scrollHeight;
-			h = isManualFixed ? Math.min(composerH, maxCap) : Math.min(Math.max(naturalH, COMPOSER_MIN_H), maxCap);
+			if (isManualFixed) {
+				h = Math.min(composerH, maxCap);
+			} else {
+				h = Math.min(Math.max(naturalH, COMPOSER_MIN_H), maxCap);
+			}
 			ta.style.height = `${h}px`;
 		} finally {
 			box.style.minHeight = prevBoxMinH;
@@ -1137,381 +1020,29 @@ export const ChatInput = memo(function ChatInput({
 		}
 	};
 
-	const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
-		if (imeGuard.isImeKey(e.nativeEvent)) return;
-		if (menu && menu.items.length > 0) {
-			const len = menu.items.length;
-			switch (e.key) {
-				case "ArrowDown":
-					e.preventDefault();
-					setMenuIndex((i) => (i + 1) % len);
-					return;
-				case "ArrowUp":
-					e.preventDefault();
-					setMenuIndex((i) => (i - 1 + len) % len);
-					return;
-				case "Tab":
-				case "Enter":
-					e.preventDefault();
-					acceptMenu();
-					return;
-				case "Escape":
-					e.preventDefault();
-					setMenu(null);
-					return;
-			}
-		}
-
-		if (groupDevices && (e.key === "Backspace" || e.key === "Delete") && !e.nativeEvent.isComposing) {
-			const ta = taRef.current;
-			if (ta) {
-				const range = groupMemberDeletion(text, ta.selectionStart, ta.selectionEnd, e.key, groupReferences.current);
-				if (range) {
-					e.preventDefault();
-					const next = text.slice(0, range.start) + text.slice(range.end);
-					noteComposerEdit(next);
-					setText(next);
-					textRef.current = next;
-					requestAnimationFrame(() => ta.setSelectionRange(range.start, range.start));
-					return;
-				}
-			}
-		}
-		if (e.key === "Backspace" && !e.ctrlKey && !e.metaKey && !e.altKey) {
-			const ta = taRef.current;
-			if (ta && ta.selectionStart === ta.selectionEnd && ta.selectionStart > 0) {
-				const pos = ta.selectionStart;
-				const before = text.slice(0, pos);
-				const res = resolveBackspaceMention(before, pos, attachments);
-				if (res && res.tokenStart >= 0 && res.tokenStart < pos) {
-					e.preventDefault();
-					const tokenStart = res.tokenStart;
-					const nextText = text.slice(0, tokenStart) + text.slice(pos);
-					menuTextRef.current = nextText;
-					setText(nextText);
-					requestAnimationFrame(() => {
-						if (taRef.current) {
-							taRef.current.selectionStart = taRef.current.selectionEnd = tokenStart;
-						}
-					});
-					const hit = res.attachment;
-					if (hit) {
-						onRemoveAttachment(
-							hit.key ??
-								(hit.mode === "conversation" ? `conv|${hit.conversationId ?? ""}|${hit.sessionPath ?? ""}` : hit.path),
-						);
-					}
-					return;
-				}
-			}
-		}
-		// Global prompt history cycling (issue #68): Up = older, Down = newer.
-		if (!groupDevices && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
-			if (e.ctrlKey || e.metaKey || e.altKey) return;
-			const ta = taRef.current;
-			if (!ta) return;
-			const isUp = e.key === "ArrowUp";
-			const lineFlags = caretVisualLineFlags(ta);
-			if (isUp && !lineFlags.first) return;
-			if (!isUp && !lineFlags.last) return;
-			if (!isUp && historyIndexRef.current === -1) return;
-			const history = loadPromptHistory();
-			if (history.length === 0) return;
-			e.preventDefault();
-			if (isUp) {
-				if (historyIndexRef.current === -1) {
-					draftRef.current = text;
-					const idx = history.length - 1;
-					historyIndexRef.current = idx;
-					const next = history[idx];
-					setText(next);
-					updateCompletions(next);
-					requestAnimationFrame(() => {
-						const el = taRef.current;
-						if (el) el.selectionStart = el.selectionEnd = next.length;
-					});
-				} else if (historyIndexRef.current > 0) {
-					const idx = historyIndexRef.current - 1;
-					historyIndexRef.current = idx;
-					const next = history[idx];
-					setText(next);
-					updateCompletions(next);
-					requestAnimationFrame(() => {
-						const el = taRef.current;
-						if (el) el.selectionStart = el.selectionEnd = next.length;
-					});
-				}
-			} else {
-				const idx = historyIndexRef.current + 1;
-				if (idx < history.length) {
-					historyIndexRef.current = idx;
-					const next = history[idx];
-					setText(next);
-					updateCompletions(next);
-					requestAnimationFrame(() => {
-						const el = taRef.current;
-						if (el) el.selectionStart = el.selectionEnd = next.length;
-					});
-				} else {
-					historyIndexRef.current = -1;
-					const draft = draftRef.current;
-					setText(draft);
-					updateCompletions(draft);
-					requestAnimationFrame(() => {
-						const el = taRef.current;
-						if (el) el.selectionStart = el.selectionEnd = draft.length;
-					});
-				}
-			}
-			return;
-		}
-		if (e.key === "Escape" && historyIndexRef.current !== -1) {
-			e.preventDefault();
-			const draft = draftRef.current;
-			historyIndexRef.current = -1;
-			setText(draft);
-			updateCompletions(draft);
-			requestAnimationFrame(() => {
-				const el = taRef.current;
-				if (el) el.selectionStart = el.selectionEnd = draft.length;
-			});
-			return;
-		}
-		const enterAction = resolveEnterAction({
-			key: e.key,
-			shiftKey: e.shiftKey,
-			ctrlKey: e.ctrlKey,
-			metaKey: e.metaKey,
-			isTouch: IS_TOUCH,
-			pref: effectiveSendKey,
-		});
-		if (enterAction === "send") {
-			e.preventDefault();
-			submit();
-			return;
-		}
-		if (enterAction === "newline") {
-			return;
-		}
-	};
-
-	const sendBlock = sendBlockedReason({
+	const onKeyDown = useComposerKeyDown({
+		imeGuard,
+		menu,
+		setMenuIndex,
+		setMenu,
+		acceptMenu,
+		groupDevices,
+		text,
+		textRef,
+		taRef,
+		menuTextRef,
+		groupReferences,
 		attachments,
-		conversationRefSupported: Boolean(capabilities.conversationRef),
+		noteComposerEdit,
+		setText,
+		onRemoveAttachment,
+		historyIndexRef,
+		draftRef,
+		updateCompletions,
+		submit,
+		isTouch: IS_TOUCH,
+		effectiveSendKey,
 	});
-	const canSubmit =
-		sessionReady &&
-		!sendBlock &&
-		hasSendableContent(text, attachments) &&
-		// 目标是一个字符串：目标态下光有附件不算内容（与 submit 的第一道口径一致）。
-		!(goalMode && !text.trim());
-
-	const pluginActions = useMemo(
-		() => groupByAlign((composerActions ?? []).filter((it) => it.source !== "host" && !it.hidden)),
-		[composerActions],
-	);
-	const leadingActions = useMemo(
-		() => (composerLeading ?? []).filter((it) => it.source !== "host" && !it.hidden),
-		[composerLeading],
-	);
-	const composerWired = composerActions !== undefined;
-	const composerGroups = useMemo(
-		() => groupByAlign((composerActions ?? []).filter((it) => !it.hidden)),
-		[composerActions],
-	);
-	const renderPluginAction = (it: import("../ui-slots").UiSlotEntry) => {
-		if (it.kind === "select" && it.options?.length) {
-			const cur = it.options.some((o) => o.value === it.value) ? (it.value as string) : it.options[0]!.value;
-			return (
-				<select
-					key={it.id}
-					className="composer-plugin-select"
-					title={it.hint || it.label}
-					aria-label={it.label}
-					value={cur}
-					onChange={(e) => onUiAction?.(it, e.target.value)}
-				>
-					{it.options.map((o) => (
-						<option key={o.value} value={o.value}>
-							{o.label}
-						</option>
-					))}
-				</select>
-			);
-		}
-		const icon = it.icon === "mic" ? <FiMic /> : it.icon === "camera" ? <FiCamera /> : it.icon || it.label;
-		return (
-			<button
-				key={it.id}
-				type="button"
-				className="btn composer-plugin-action"
-				data-action={it.action}
-				data-plugin-slot-id={it.id}
-				title={it.hint || it.label}
-				aria-label={it.label}
-				onClick={() => onUiAction?.(it)}
-			>
-				{icon}
-			</button>
-		);
-	};
-
-	const canSteer = Boolean(
-		capabilities.steer !== false &&
-		!isDsh &&
-		((engine !== "agy-acp" && engine !== "agy-quick" && engine !== "agy") || agySteerOnSend),
-	);
-	const showGoalToggle = !groupDevices && goalModeEnabled && !goalActive;
-	const goalToggle = showGoalToggle ? (
-		<button
-			type="button"
-			className="btn goal-toggle"
-			title={goalMode ? t("goalSendTip") : t("goalComposeEnter")}
-			aria-label={t("goalComposeEnter")}
-			aria-pressed={goalMode}
-			disabled={!connected}
-			onClick={() => {
-				setGoalCompose(!goalCompose);
-				requestAnimationFrame(() => taRef.current?.focus());
-			}}
-		>
-			<FiTarget />
-		</button>
-	) : null;
-	const renderActions = () => (
-		<div className="inputbox-actions">
-			{streaming && !goalMode ? (
-				canSubmit ? (
-					<div className={`split-send${!canSteer ? " single" : ""}`}>
-						<button
-							type="button"
-							className="split-queue"
-							title={t("supplementTip")}
-							aria-label={t("queueFollowTag")}
-							onClick={() => submit(true)}
-						>
-							<FiList />
-						</button>
-						{canSteer && (
-							<button
-								type="button"
-								className="split-steer"
-								title={isModEnter ? t("steerTipMod") : t("steerTip")}
-								aria-label={t("queueSteerTag")}
-								onClick={() => submit()}
-							>
-								<FiArrowUp />
-							</button>
-						)}
-					</div>
-				) : (
-					<button
-						type="button"
-						className="btn stop"
-						title={t("stopAgent")}
-						onClick={() => (onAbort ? onAbort() : appSend({ type: "abort" }))}
-					>
-						<FiSquare />
-					</button>
-				)
-			) : (
-				<button
-					type="button"
-					className={`btn send${goalMode ? " goal" : ""}`}
-					title={
-						sendBlock
-							? t(sendBlock.key)
-							: goalMode
-								? t("goalSendTip")
-								: !connected
-									? t("netDisconnected")
-									: !sessionReady
-										? t("sessionInitializingNotice")
-										: isModEnter
-											? t("sendTipMod")
-											: t("sendTip")
-					}
-					disabled={!canSubmit}
-					onClick={() => submit()}
-				>
-					{goalMode ? <FiTarget /> : <FiArrowUp />}
-				</button>
-			)}
-		</div>
-	);
-	const composerHostNodes: Record<string, ReactNode> = {
-		"host:composer-upload": (
-			<button
-				type="button"
-				className="btn attach-img"
-				title={t("uploadFile")}
-				disabled={!connected}
-				onClick={() => fileInputRef.current?.click()}
-			>
-				<FiPaperclip />
-			</button>
-		),
-		"host:composer-screenshot": <SystemScreenshotButton onNotice={onNotice} />,
-		"host:composer-templates": (
-			<button type="button" className="btn tpl-open" title={t("tpl.openPicker")} onClick={openPicker}>
-				<FiBookOpen />
-			</button>
-		),
-		"host:composer-model": (
-			<ModelThinking
-				only="model"
-				state={modelState}
-				models={models}
-				modelsLoading={modelsLoading}
-				onManageModels={onManageModels}
-				providerKeys={providerKeys}
-				providers={providers}
-				defaultModel={defaultModel}
-				compact
-			/>
-		),
-		"host:composer-thinking": (
-			<ModelThinking
-				only="thinking"
-				state={modelState}
-				models={models}
-				modelsLoading={modelsLoading}
-				onManageModels={onManageModels}
-				providerKeys={providerKeys}
-				compact
-			/>
-		),
-		"host:composer-claude-perm":
-			claudePermModes && claudePermModes.length > 0 && claudePermCurrent ? (
-				<ClaudePermissionBar compact current={claudePermCurrent} modes={claudePermModes} />
-			) : null,
-		"host:composer-dsh-perm":
-			dshPermOptions && dshPermOptions.length > 0 && dshPermDefault !== undefined ? (
-				<DshPermissionBar
-					compact
-					current={dshPermCurrent ?? null}
-					options={dshPermOptions}
-					defaultPreset={dshPermDefault}
-					conversationId={conversationId ?? ""}
-				/>
-			) : null,
-		"host:composer-dsh-preset":
-			dshPresets && dshPresets.length > 0 && dshPresetDefault !== undefined ? (
-				<DshPresetBar
-					compact
-					preset={dshPreset ?? null}
-					presets={dshPresets}
-					defaultPreset={dshPresetDefault}
-					blank={dshBlank ?? false}
-					conversationId={conversationId ?? ""}
-				/>
-			) : null,
-		"host:composer-send": renderActions(),
-	};
-	const renderComposerEntry = (it: import("../ui-slots").UiSlotEntry) => {
-		if (it.source === "host") return <Fragment key={it.id}>{composerHostNodes[it.id] ?? null}</Fragment>;
-		return renderPluginAction(it);
-	};
 
 	return (
 		<div
@@ -1527,153 +1058,27 @@ export const ChatInput = memo(function ChatInput({
 			}}
 		>
 			{attachments.length > 0 && (
-				<div className="attach-row" ref={attachRowRef}>
-					{attachments.map((a) => {
-						if (a.mode === "quote" && a.quote) {
-							return (
-								<TextQuoteCard key={a.key} quote={a.quote} onRemove={() => onRemoveAttachment(attachmentKey(a))} />
-							);
-						}
-						const isImage = Boolean(a.imageData || (a.path && /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(a.path)));
-						const isFile = Boolean(
-							a.path && !a.isDir && a.mode !== "conversation" && a.mode !== "page" && a.mode !== "canvas",
-						);
-						const isPreviewable = Boolean(a.imageData || isFile);
-						const imgSrc = a.imageData
-							? a.imageData.startsWith("data:")
-								? a.imageData
-								: `data:${a.mimeType ?? "image/png"};base64,${a.imageData}`
-							: isImage && a.path
-								? resolveWorkspaceFileUrl(a.path)
-								: undefined;
-						const handlePreview = () => {
-							if (imgSrc) {
-								openImageLightbox({
-									src: imgSrc,
-									alt: a.name,
-									onSaveAnnotation: onAnnotateImage ? (dataUrl) => onAnnotateImage(a, dataUrl) : undefined,
-								});
-							} else if (isFile && a.path) {
-								openFilePreview({ path: a.path, name: a.name });
-							}
-						};
-						const baseTitle = a.imageData
-							? t("attachImage", { name: a.name })
-							: a.fileData
-								? t("attachFile", { name: a.name })
-								: a.isDir
-									? t("folderRef", { path: a.path })
-									: a.mode === "page"
-										? t("attachPage", { name: a.name })
-										: a.mode === "canvas"
-											? `${t("canvasTab")} · ${a.name}`
-											: a.mode === "terminal"
-												? t("attachTerminal", { name: a.name })
-												: a.mode === "conversation"
-													? t("attachConversation", { name: a.name })
-													: a.mode === "reference"
-														? t("refOnly", { path: a.path })
-														: a.mode === "lines" && a.lines
-															? t("attachLines", {
-																	path: a.path,
-																	start: a.lines.start,
-																	end: a.lines.end,
-																})
-															: t("attachContent", { path: a.path });
-						return (
-							<span
-								key={
-									a.key ??
-									(a.mode === "conversation"
-										? `conv|${a.conversationId ?? ""}|${a.sessionPath ?? ""}`
-										: `${a.path}|${a.mode}|${a.lines ? `${a.lines.start}-${a.lines.end}` : ""}`)
-								}
-								className={`attach-chip ${a.imageData ? "image" : a.fileData ? "file" : a.mode}${isPreviewable ? " previewable" : ""}`}
-								title={baseTitle + (isPreviewable ? ` (${isImage ? t("toolImageZoom") : t("fileOpenPreview")})` : "")}
-								onClick={isPreviewable ? handlePreview : undefined}
-								role={isPreviewable ? "button" : undefined}
-								tabIndex={isPreviewable ? 0 : undefined}
-								onKeyDown={
-									isPreviewable
-										? (e) => {
-												if (e.key === "Enter" || e.key === " ") {
-													e.preventDefault();
-													handlePreview();
-												}
-											}
-										: undefined
-								}
-							>
-								{imgSrc ? (
-									<img
-										crossOrigin={appResourceCrossOrigin(imgSrc)}
-										src={imgSrc}
-										alt={a.name}
-										className="attach-thumb"
-									/>
-								) : a.fileData ? (
-									"📄"
-								) : a.isDir ? (
-									"📁"
-								) : a.mode === "page" ? (
-									"🌐"
-								) : a.mode === "canvas" ? (
-									"◇"
-								) : a.mode === "terminal" ? (
-									"🖥"
-								) : a.mode === "conversation" ? (
-									"💬"
-								) : a.mode === "reference" ? (
-									"🔗"
-								) : (
-									"📎"
-								)}
-								<span className="attach-label attach-name" title={a.name}>
-									{a.name}
-								</span>
-								{a.mode === "lines" && a.lines && (
-									<span className="attach-range">
-										L{a.lines.start}-{a.lines.end}
-									</span>
-								)}
-								<button
-									type="button"
-									className="attach-remove"
-									title={t("removeAttachment")}
-									onClick={(e) => {
-										e.stopPropagation();
-										onRemoveAttachment(attachmentKey(a));
-									}}
-								>
-									×
-								</button>
-							</span>
-						);
-					})}
-					<span className="attach-hint">{t("attachHint")}</span>
-				</div>
+				<ChatInputAttachmentsBar
+					attachments={attachments}
+					onRemoveAttachment={onRemoveAttachment}
+					onAnnotateImage={onAnnotateImage}
+					rowRef={attachRowRef}
+				/>
 			)}
 			{menu && menu.items.length > 0 && (
-				<div
-					className="slash-menu"
-					role="listbox"
-					ref={menuRef}
-					aria-label={menu.kind === "slash" ? t("slashCommands") : t("atMentions")}
-					data-menu-kind={menu.kind}
-				>
-					<div className="slash-menu-hint">
-						<span>{menu.kind === "slash" ? t("slashMenuHint") : t("atMenuHint")}</span>
-						<span className="slash-menu-close" onClick={() => setMenu(null)}>
-							Esc
-						</span>
-					</div>
-					{menu.kind === "slash" ? renderSlashRows() : renderAtRows()}
-					{groupDevices && menu.kind === "at" && groupConversationError && (
-						<div className="slash-desc" role="status">
-							{groupConversationError}
-						</div>
-					)}
-				</div>
+				<ChatInputAutocomplete
+					menu={menu}
+					menuIndex={menuIndex}
+					setMenuIndex={setMenuIndex}
+					onAccept={acceptMenu}
+					onClose={() => setMenu(null)}
+					groupDevices={Boolean(groupDevices)}
+					groupConversationError={groupConversationError}
+					menuRef={menuRef}
+					sourceLabel={SOURCE_LABEL}
+					slashDesc={slashDesc}
+					slashHint={slashHint}
+				/>
 			)}
 			{pendingFill !== null && (
 				<div className="modal-backdrop" onClick={() => resolvePendingFill("cancel")}>
@@ -1705,38 +1110,15 @@ export const ChatInput = memo(function ChatInput({
 					</div>
 				</div>
 			)}
-			{showHelp && (
-				<div className="modal-backdrop" onClick={() => setShowHelp(false)}>
-					<div
-						className="slash-help"
-						style={helpWidth ? { width: helpWidth } : undefined}
-						onClick={(e) => e.stopPropagation()}
-					>
-						<div className="slash-help-head">
-							<span>⚡ {t("slashHelpTitle")}</span>
-							<button type="button" className="btn" onClick={() => setShowHelp(false)}>
-								{t("close")}
-							</button>
-						</div>
-						<div className="slash-help-body">
-							{allSlashCommands.length === 0 ? (
-								<div className="slash-help-empty">{t("slashLoading")}</div>
-							) : (
-								allSlashCommands.map((c) => (
-									<div className="slash-help-row" key={c.name}>
-										<span className="slash-help-cmd">/{c.name}</span>
-										<span className={`slash-source ${c.source}`}>{SOURCE_LABEL[c.source]}</span>
-										<span className="slash-help-desc">
-											{slashDesc(c)}
-											{c.argumentHint && <span className="slash-hint">{slashHint(c)}</span>}
-										</span>
-									</div>
-								))
-							)}
-						</div>
-					</div>
-				</div>
-			)}
+			<ChatInputSlashHelp
+				showHelp={showHelp}
+				helpWidth={helpWidth}
+				onClose={() => setShowHelp(false)}
+				allSlashCommands={allSlashCommands}
+				sourceLabel={SOURCE_LABEL}
+				slashDesc={slashDesc}
+				slashHint={slashHint}
+			/>
 			{quickPhrasesEnabled && quickPhrases.length > 0 && (
 				<div className="quick-row" aria-label={t("quickPhrases")} ref={quickRowRef}>
 					{quickPhrases.map((p) => (
@@ -1901,106 +1283,48 @@ export const ChatInput = memo(function ChatInput({
 						📋 {t("chatInputGroupPlanMode")} <span style={{ marginLeft: 2, opacity: 0.7 }}>✕</span>
 					</button>
 				)}
-				<div className="composer-tools">
-					{groupDevices ? (
-						<>
-							<div className="composer-tools-left">
-								<button
-									type="button"
-									className="btn group-at-btn"
-									title={t("chatInputGroupMentionTip")}
-									onClick={() => {
-										const ta = taRef.current;
-										const cur = ta ? ta.selectionStart : text.length;
-										const next = text.slice(0, cur) + "@" + text.slice(cur);
-										handleTextChange(next, cur + 1);
-										ta?.focus();
-									}}
-								>
-									@
-								</button>
-								<button
-									type="button"
-									className={`btn group-plan-toggle ${groupPlanOnly ? "active" : ""}`}
-									title={t("chatInputGroupTaskPlanModeTip")}
-									onClick={() => setGroupPlanOnly((prev) => !prev)}
-								>
-									<span className="group-plan-icon">📋</span>
-									<span className="group-plan-label">{t("chatInputGroupPlanOnly")}</span>
-								</button>
-							</div>
-							<div className="composer-tools-right">{renderActions()}</div>
-						</>
-					) : composerWired ? (
-						<>
-							<div className="composer-tools-left">
-								{goalToggle}
-								{leadingActions.map(renderPluginAction)}
-								{composerGroups.start.map(renderComposerEntry)}
-							</div>
-							{composerGroups.center.length > 0 && (
-								<div className="composer-tools-center">{composerGroups.center.map(renderComposerEntry)}</div>
-							)}
-							<div className="composer-tools-right">{composerGroups.end.map(renderComposerEntry)}</div>
-						</>
-					) : (
-						<>
-							<div className="composer-tools-left">
-								{goalToggle}
-								{leadingActions.map(renderPluginAction)}
-								<button
-									type="button"
-									className="btn attach-img"
-									title={t("uploadFile")}
-									disabled={!connected}
-									onClick={() => fileInputRef.current?.click()}
-								>
-									<FiPaperclip />
-								</button>
-								{pluginActions.start.map(renderPluginAction)}
-								<button type="button" className="btn tpl-open" title={t("tpl.openPicker")} onClick={openPicker}>
-									<FiBookOpen />
-								</button>
-								<ModelThinking
-									state={modelState}
-									models={models}
-									modelsLoading={modelsLoading}
-									onManageModels={onManageModels}
-									providerKeys={providerKeys}
-									providers={providers}
-									defaultModel={defaultModel}
-									compact
-								/>
-								{dshPermOptions && dshPermOptions.length > 0 && dshPermDefault !== undefined && (
-									<DshPermissionBar
-										compact
-										current={dshPermCurrent ?? null}
-										options={dshPermOptions}
-										defaultPreset={dshPermDefault}
-										conversationId={conversationId ?? ""}
-									/>
-								)}
-								{dshPresets && dshPresets.length > 0 && dshPresetDefault !== undefined && (
-									<DshPresetBar
-										compact
-										preset={dshPreset ?? null}
-										presets={dshPresets}
-										defaultPreset={dshPresetDefault}
-										blank={dshBlank ?? false}
-										conversationId={conversationId ?? ""}
-									/>
-								)}
-							</div>
-							{pluginActions.center.length > 0 && (
-								<div className="composer-tools-center">{pluginActions.center.map(renderPluginAction)}</div>
-							)}
-							<div className="composer-tools-right">
-								{pluginActions.end.map(renderPluginAction)}
-								{renderActions()}
-							</div>
-						</>
-					)}
-				</div>
+				<ChatInputToolbar
+					streaming={streaming}
+					goalMode={goalMode}
+					goalToggle={goalToggle}
+					connected={connected}
+					sessionReady={sessionReady}
+					canSteer={canSteer}
+					isModEnter={isModEnter}
+					text={text}
+					attachments={attachments}
+					conversationRefSupported={Boolean(capabilities.conversationRef)}
+					taRef={taRef}
+					fileInputRef={fileInputRef}
+					onAbort={onAbort}
+					submit={submit}
+					handleTextChange={handleTextChange}
+					groupDevices={groupDevices}
+					groupPlanOnly={groupPlanOnly}
+					setGroupPlanOnly={setGroupPlanOnly}
+					composerActions={composerActions}
+					composerLeading={composerLeading}
+					onUiAction={onUiAction}
+					openPicker={openPicker}
+					onNotice={onNotice}
+					modelState={modelState}
+					models={models}
+					modelsLoading={modelsLoading}
+					onManageModels={onManageModels}
+					providerKeys={providerKeys}
+					providers={providers}
+					defaultModel={defaultModel}
+					claudePermCurrent={claudePermCurrent}
+					claudePermModes={claudePermModes}
+					dshPermCurrent={dshPermCurrent}
+					dshPermOptions={dshPermOptions}
+					dshPermDefault={dshPermDefault}
+					dshPreset={dshPreset}
+					dshPresets={dshPresets}
+					dshPresetDefault={dshPresetDefault}
+					dshBlank={dshBlank}
+					conversationId={conversationId}
+				/>
 			</div>
 		</div>
 	);

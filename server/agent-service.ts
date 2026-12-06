@@ -14,90 +14,56 @@ import {
 } from "./mobile-notification-events.js";
 import * as fsPromises from "node:fs/promises";
 import { DEFAULT_PI_CAPABILITIES } from "./engine-capabilities.js";
-import {
-	buildBiliModelProxyUrl,
-	ensureBillionContextProxyReady,
-	isBillionContextEnabled,
-} from "./domains/billion-context-proxy.js";
+import { isBillionContextEnabled } from "./domains/billion-context-proxy.js";
 import { getCachedBiliSamples, mergeBiliInternalSteps, prefetchBiliCacheSamples } from "./domains/bili-samples.js";
-import { calculateSupportedThinkingLevels } from "./domains/thinking-levels.js";
 import { buildPiEngineChrome } from "./domains/engine-chrome.js";
 import { observeExtensionHooks, piHookObserver } from "./domains/hook-observer.js";
 import { assertProviderEnabled, filterEnabledModels, isProviderDisabled, readModelsJson } from "./model-resolver.js";
 
-const PI_THINKING_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
-
-/**
- * 结合上游模型元数据中的 thinkingLevelMap 解析 Pi 引擎可用思考档位：
- * - 若有下发 thinkingLevelMap，则严格按映射枚举过滤/开放；
- * - 若未下发，则回退到 Pi SDK 默认列表。
- */
-export function resolvePiAvailableThinkingLevels(
-	model: { reasoning?: boolean } | undefined,
-	sdkLevels: string[],
-	thinkingLevelMap?: Record<string, string | null>,
-): string[] {
-	if (!model) return sdkLevels;
-	if (thinkingLevelMap && typeof thinkingLevelMap === "object") {
-		return calculateSupportedThinkingLevels({ reasoning: model.reasoning, thinkingLevelMap });
-	}
-	return sdkLevels;
-}
-
-/**
- * 将请求或当前的思考档位对齐到当前模型实际支持的枚举集合内：
- * - 已在集合内则原样返回；
- * - 否则优先向上对齐到最低不低于请求的可用档（与网关 floored 语义一致），无更高档则向下取最高可用档。
- */
-export function clampThinkingLevelToAvailable(level: string, available: string[]): string {
-	if (available.length === 0 || available.includes(level)) return level;
-	const availSet = new Set(available);
-	const reqIdx = PI_THINKING_ORDER.indexOf(level as (typeof PI_THINKING_ORDER)[number]);
-	if (reqIdx === -1) return available[0];
-	for (let i = reqIdx + 1; i < PI_THINKING_ORDER.length; i++) {
-		if (availSet.has(PI_THINKING_ORDER[i])) return PI_THINKING_ORDER[i];
-	}
-	for (let i = reqIdx - 1; i >= 0; i--) {
-		if (availSet.has(PI_THINKING_ORDER[i])) return PI_THINKING_ORDER[i];
-	}
-	return available[0];
-}
-
-const biliWrappedRuntimes = new WeakSet<object>();
-const piTurnGenState = new WeakMap<object, { stepGenStartAt?: number; turnGenAccumMs: number }>();
-
-/**
- * 包装 Pi 引擎的 modelRuntime.streamSimple：
- * 当开启 billion-context 时，将带 http(s) baseUrl 的模型请求经本地 bili 代理转发（/bili/<protocol>/<baseUrl>）。
- */
-function wrapPiModelRuntimeWithBili(modelRuntime: unknown): void {
-	if (!modelRuntime || typeof modelRuntime !== "object") return;
-	if (biliWrappedRuntimes.has(modelRuntime)) return;
-	const rt = modelRuntime as {
-		streamSimple?: (model: unknown, context: unknown, options: unknown) => Promise<unknown> | unknown;
-	};
-	if (typeof rt.streamSimple !== "function") return;
-	biliWrappedRuntimes.add(modelRuntime);
-	const origStreamSimple = rt.streamSimple.bind(rt);
-	rt.streamSimple = async (model: unknown, context: unknown, options: unknown) => {
-		if (isBillionContextEnabled() && model && typeof model === "object") {
-			const m = model as { api?: string; baseUrl?: string };
-			const baseUrl = typeof m.baseUrl === "string" ? m.baseUrl.trim() : "";
-			if (baseUrl && !baseUrl.includes("/bili/") && (baseUrl.startsWith("http://") || baseUrl.startsWith("https://"))) {
-				try {
-					const endpoint = await ensureBillionContextProxyReady();
-					const proxiedUrl = buildBiliModelProxyUrl(endpoint.port, m.api, baseUrl);
-					if (proxiedUrl && proxiedUrl !== baseUrl) {
-						return await origStreamSimple({ ...m, baseUrl: proxiedUrl }, context, options);
-					}
-				} catch (err) {
-					console.warn(`[pi-bili] 探测 bili 代理失败，已回退直连：${err instanceof Error ? err.message : String(err)}`);
-				}
-			}
-		}
-		return await origStreamSimple(model, context, options);
-	};
-}
+import {
+	clampThinkingLevelToAvailable,
+	piTurnGenState,
+	resolvePiAvailableThinkingLevels,
+	wrapPiModelRuntimeWithBili,
+} from "./pi-bili-runtime.js";
+import {
+	communicationAddress,
+	consultWaitingParents,
+	DELTA_ACTIVE_WINDOW_MS,
+	DESKTOP_WIRE,
+	EVICT_MIN_IDLE_MS,
+	HOME_WIRE,
+	pinnedPathsOwnedBy,
+	settledApprovalRequests,
+	SNAPSHOT_INTERVAL_MS,
+	SPAWN_TOOLS_BARRED,
+	STATS_CACHE_MS,
+	STALL_NOTIFY_MS,
+	STREAMING_SNAPSHOT_INTERVAL_MS,
+	SUBAGENT_RECYCLE_IDLE_MS,
+	SUBAGENT_RECYCLE_INTERVAL_MS,
+	sessionOwnerCwd,
+	UI_MESSAGE_CACHE_CAP,
+	WIDGET_REFRESH_MS,
+} from "./pi-session-helpers.js";
+import type {
+	ElsewhereClientRow,
+	PreviewIdSeed,
+	SubagentNoticeItem,
+	TakeoverApproval,
+	TakeoverPageCall,
+	TakeoverPayload,
+	TakeoverQuestion,
+} from "./pi-session-helpers.js";
+export { clampThinkingLevelToAvailable, pinnedPathsOwnedBy, resolvePiAvailableThinkingLevels, sessionOwnerCwd };
+export { OFFLINE_ROW_TTL_MS, clipListText } from "./pi-session-helpers.js";
+export type {
+	ElsewhereClientRow,
+	TakeoverApproval,
+	TakeoverPageCall,
+	TakeoverPayload,
+	TakeoverQuestion,
+} from "./pi-session-helpers.js";
 import { existsSync, readFileSync, readdirSync, rmSync, mkdirSync, statSync, watch, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
@@ -153,7 +119,7 @@ import {
 import { looksLikeChainCorruption, repairSessionFile, type SessionFileRepair } from "./compaction-markers.js";
 import { prepareTranscriptForOpen, type PreparedTranscript } from "./transcript-prepare.js";
 import { type SessionListInfo } from "./session-list-scan.js";
-import { clipSessionListText, piSessionCatalog } from "./domains/session-catalog.js";
+import { piSessionCatalog } from "./domains/session-catalog.js";
 import { assertSupportedTranscriptVersion, openSessionManagerAsync } from "./session-open.js";
 import { calibrateSessionLeaf } from "./session-branch.js";
 import { startLoadTiming } from "./load-timing.js";
@@ -200,7 +166,7 @@ import { MarkerService } from "./marker-service.js";
 import { discoverDiskSkills, mergeSkillCollections, readSkillInstruction } from "./skill-discovery.js";
 import { SlashCommandsService, parseSlash } from "./slash-commands.js";
 import { ModelAdminService } from "./model-admin.js";
-import { FilesService, MACHINE_ROOT, desktopDirWire, workspacePath } from "./files-service.js";
+import { FilesService, MACHINE_ROOT, workspacePath } from "./files-service.js";
 import {
 	buildRemoteWorkspacePersona,
 	createRemoteSdkOperations,
@@ -333,39 +299,6 @@ import {
 	unindexConversationChild,
 } from "./conversation-identity.js";
 
-/**
- * 会话文件 header 里的真实 cwd（跨机器 workspace URI 会先还原成本地路径）。
- * 读不到时回落到 fallback —— 不能让一句读盘失败把置顶弄丢。
- */
-export async function sessionOwnerCwd(sessionFile: string, fallback: string): Promise<string> {
-	try {
-		const headerCwd = restoreWorkspaceUriFromSessionDir((await readCwdFromSessionHeader(resolve(sessionFile))) ?? "");
-		return headerCwd || fallback;
-	} catch {
-		return fallback;
-	}
-}
-
-/**
- * 过滤掉不属于当前 cwd 的置顶路径。
- * 历史脏数据（在 A 视图下钉了 B 的会话）就靠这一层拦住，不必要求用户手工清理
- * `client-state.json`。归属读不出来的路径保留原行为，宁多勿丢。
- */
-export async function pinnedPathsOwnedBy(paths: string[], cwd: string): Promise<string[]> {
-	const owner = normalizePathKey(cwd);
-	const kept: string[] = [];
-	for (const path of paths) {
-		try {
-			const headerCwd = restoreWorkspaceUriFromSessionDir((await readCwdFromSessionHeader(resolve(path))) ?? "");
-			if (!headerCwd || normalizePathKey(headerCwd) === owner) kept.push(path);
-		} catch {
-			kept.push(path);
-		}
-	}
-	return kept;
-}
-
-const communicationAddress = conversationIdentity;
 import {
 	answersFromMessage,
 	conversationCommunication,
@@ -666,44 +599,6 @@ import {
 	pushTerminalHostSnapshot,
 } from "./domains/terminal-host.js";
 
-const SNAPSHOT_INTERVAL_MS = 60;
-const HOME_WIRE = homedir().replace(/\\/g, "/");
-const DESKTOP_WIRE = desktopDirWire(HOME_WIRE);
-const STREAMING_SNAPSHOT_INTERVAL_MS = 2000;
-const DELTA_ACTIVE_WINDOW_MS = 1500;
-const STATS_CACHE_MS = 250;
-const WIDGET_REFRESH_MS = 2000;
-const SPAWN_TOOLS_BARRED = new WeakSet<object>();
-const STALL_NOTIFY_MS = (() => {
-	const v = Number(process.env.PI_WEB_STALL_NOTIFY_MS);
-	return Number.isFinite(v) && v >= 0 ? v : 180_000;
-})();
-/**
- * 无人值守会话（伪客户端：plugin:/scheduler:/canvas:）的审批等待上限与工具审批判定。
- * 超时按「拒绝」处理 —— 无人可点时绝不自作主张放行，但也绝不无限期挂住整个 run。
- *
- * 判定与取值见 `unattendedApprovalTimeoutMs`（server/tool-approval.ts）。
- */
-export const OFFLINE_ROW_TTL_MS = (() => {
-	const raw = String(process.env.PI_WEB_OFFLINE_ROWS_TTL_MS ?? "")
-		.trim()
-		.toLowerCase();
-	if (raw === "0" || raw === "off" || raw === "false" || raw === "no") return 0;
-	const v = Number(raw);
-	const ms = Number.isFinite(v) && v > 0 ? v : 30 * 60_000;
-	return Math.min(ms, 6 * 60 * 60_000);
-})();
-const UI_MESSAGE_CACHE_CAP = 4096;
-/** 自动收起闲置对话的最小空闲时长：刚切走的对话不立即收，给「切回去接着写」留出窗口。 */
-const EVICT_MIN_IDLE_MS = 120_000;
-/** 已结束子代理的回收节流：扫一次的开销很小，但没必要更密。 */
-const SUBAGENT_RECYCLE_INTERVAL_MS = (() => {
-	const raw = Number(process.env.PI_WEB_SUBAGENT_RECYCLE_MS);
-	return Number.isFinite(raw) && raw >= 0 ? raw : 5 * 60_000;
-})();
-/** 已结束子代理空闲多久后可回收 runtime（issue #944：此前永不回收，只能手动清）。 */
-const SUBAGENT_RECYCLE_IDLE_MS = 15 * 60_000;
-
 import {
 	QuiesceRejectedError,
 	type Conversation,
@@ -807,11 +702,6 @@ import {
 
 export { workspacePath };
 
-/** 一条待发的子代理完成通知：带上入队时的轮次，防止「入队后又被 steer 重新开工」的误报。 */
-interface SubagentNoticeItem {
-	conv: Conversation;
-	generation: number;
-}
 import {
 	searchSessions as searchSessionTranscripts,
 	piSessionsRoot,
@@ -829,40 +719,6 @@ import { conversationRowKind } from "./conversation-rows.js";
 
 import { pickAdoptableOrphan, sameCwd, type OrphanCandidate } from "./orphan-manager.js";
 export { pickAdoptableOrphan, sameCwd, type OrphanCandidate };
-
-export type TakeoverQuestion = PendingQuestion;
-
-const consultWaitingParents = new WeakSet<Conversation>();
-
-export interface TakeoverPageCall {
-	resolve: (r: PageCallResult) => void;
-	req: PageCallRequest;
-	timeoutMs: number;
-	conversationId: string;
-}
-
-const settledApprovalRequests = new WeakSet<object>();
-
-export interface TakeoverApproval {
-	resolve: (res: ToolApprovalResolution) => void;
-	toolCallId: string;
-	toolName: string;
-	params: Record<string, unknown> | unknown;
-	reason?: string;
-	reasonEn?: string;
-	category?: UiApprovalCategory;
-	hits?: UiApprovalHit[];
-	conversationId: string;
-	conversationTitle?: string;
-	createdAt: number;
-}
-
-export interface TakeoverPayload {
-	convs: Conversation[];
-	questions: TakeoverQuestion[];
-	pageCalls: TakeoverPageCall[];
-	approvals: TakeoverApproval[];
-}
 
 import { runGit } from "./git-run.js";
 import { runProcess } from "./run-process.js";
@@ -884,38 +740,6 @@ import {
 let ephemeralCleanupScheduled = false;
 import { resolveCwdTarget } from "./process-utils.js";
 export { processTreeKillPlan, resolveCwdTarget } from "./process-utils.js";
-
-interface PreviewIdSeed {
-	msgIds: Map<string, number>;
-	nextMsgId: number;
-	uiMessageCache: Map<string, UiMessage>;
-}
-
-/**
- * 一个持有方（ClientSession）向「别处运行中」列表上报的会话行。
- * 子代理行由 `isSubagent` + `parentId` 标出来，客户端据此挂到父行下面；
- * 无人值守持有方（`scheduler:` / `plugin:` 这类伪客户端）也会上报子代理，
- * 否则定时任务里跑的子代理在侧栏里彻底没有落脚点。
- */
-export interface ElsewhereClientRow {
-	title: string;
-	cwd: string;
-	isStreaming: boolean;
-	convId: string;
-	independent: boolean;
-	forked: boolean;
-	hasQuestion: boolean;
-	questionTitle?: string;
-	sessionFile?: string;
-	activity: number;
-	isSubagent: boolean;
-	/** 父对话在本持有方内的 id（跨持有方无法解析，故只给同持有方的父行） */
-	parentId?: string;
-}
-
-export function clipListText(text: string): string {
-	return clipSessionListText(text);
-}
 
 export class ClientSession {
 	static mcpProjects: McpProjectRuntimeRegistry | null = null;
