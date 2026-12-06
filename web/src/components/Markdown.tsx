@@ -36,6 +36,7 @@ import { FiChevronDown, FiChevronRight } from "react-icons/fi";
 import { CopyButton } from "./copy-button";
 import { RunInTerminalButton } from "./terminal-run-button";
 import { splitCodeLines } from "../code-lines";
+import { splitStableMarkdownBlocks } from "../markdown-blocks";
 import { childrenText, fenceLanguage } from "./mermaid";
 import {
 	getFenceRegistryVersion,
@@ -109,7 +110,10 @@ function dirnameOfPath(filePath?: string): string {
 	return idx > 0 ? norm.slice(0, idx) : idx === 0 ? "/" : "";
 }
 
-export function MarkdownBody({
+/**
+ * 单块 Markdown 渲染体（memo 包裹）：流式追加时文本未变的块整体跳过重解析。
+ */
+export const MarkdownBody = memo(function MarkdownBody({
 	text,
 	rawHtml = false,
 	hardBreaks = false,
@@ -170,7 +174,7 @@ export function MarkdownBody({
 		</ReactMarkdown>
 	);
 	return resolvedBaseDir ? <MdBaseDirContext.Provider value={resolvedBaseDir}>{body}</MdBaseDirContext.Provider> : body;
-}
+});
 
 export const Markdown = memo(function Markdown({
 	text,
@@ -180,16 +184,32 @@ export const Markdown = memo(function Markdown({
 	basePath,
 	baseDir,
 }: MarkdownProps) {
+	// rawHtml 下 HTML 可能跨块闭合，保守整段渲染；普通 Markdown 才按稳定块切分以命中 memo
+	const blocks = useMemo(() => (rawHtml ? [text] : splitStableMarkdownBlocks(text)), [text, rawHtml]);
 	return (
 		<div className="md">
-			<MarkdownBody
-				text={text}
-				rawHtml={rawHtml}
-				hardBreaks={hardBreaks}
-				disableMath={disableMath}
-				basePath={basePath}
-				baseDir={baseDir}
-			/>
+			{blocks.length === 1 ? (
+				<MarkdownBody
+					text={text}
+					rawHtml={rawHtml}
+					hardBreaks={hardBreaks}
+					disableMath={disableMath}
+					basePath={basePath}
+					baseDir={baseDir}
+				/>
+			) : (
+				blocks.map((block, idx) => (
+					<MarkdownBody
+						key={idx}
+						text={block}
+						rawHtml={rawHtml}
+						hardBreaks={hardBreaks}
+						disableMath={disableMath}
+						basePath={basePath}
+						baseDir={baseDir}
+					/>
+				))
+			)}
 		</div>
 	);
 });

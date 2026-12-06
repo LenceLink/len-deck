@@ -1,25 +1,8 @@
-import { useEffect } from "react";
 import { appConfirm } from "./AppDialog";
 import { FiArrowLeft, FiGitBranch, FiRefreshCw, FiTrash2 } from "react-icons/fi";
 import type { WorktreeInfo } from "../types";
 import { useT } from "../i18n";
-
-export function useWorktreeRefresh(mainPath: string | undefined, onRefresh: () => void) {
-	useEffect(() => {
-		const refresh = () => {
-			if (document.visibilityState === "visible") onRefresh();
-		};
-		refresh();
-		const timer = window.setInterval(refresh, 30_000);
-		window.addEventListener("focus", refresh);
-		document.addEventListener("visibilitychange", refresh);
-		return () => {
-			window.clearInterval(timer);
-			window.removeEventListener("focus", refresh);
-			document.removeEventListener("visibilitychange", refresh);
-		};
-	}, [mainPath, onRefresh]);
-}
+export { useWorktreeRefresh } from "../hooks/useWorktreeRefresh";
 
 export function WorktreeView({
 	worktree,

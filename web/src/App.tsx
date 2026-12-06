@@ -22,7 +22,10 @@ const RemoteDesktopWindow = lazy(() =>
 	import("./components/RemoteDesktopWindow").then((m) => ({ default: m.RemoteDesktopWindow })),
 );
 import { LeftPanel } from "./components/LeftPanel";
-import { RightPanel } from "./components/RightPanel";
+import { lazyWithChunkRecovery } from "./chunk-recovery";
+const RightPanel = lazyWithChunkRecovery(() =>
+	import("./components/RightPanel").then((m) => ({ default: m.RightPanel })),
+);
 import { MessageList } from "./components/MessageList";
 import { ChatInput } from "./components/ChatInput";
 import { GoalBar } from "./components/GoalBar";
@@ -31,7 +34,10 @@ const ProjectPickerHost = lazy(() =>
 	import("./components/ProjectPickerHost").then((m) => ({ default: m.ProjectPickerHost })),
 );
 const EMPTY_ARCHIVED_SESSIONS: string[] = [];
-import { WorktreeView, useWorktreeRefresh } from "./components/WorktreeBanner";
+import { useWorktreeRefresh } from "./hooks/useWorktreeRefresh";
+const WorktreeView = lazyWithChunkRecovery(() =>
+	import("./components/WorktreeBanner").then((m) => ({ default: m.WorktreeView })),
+);
 import { FiRefreshCw, FiFeather, FiChevronDown, FiChevronUp } from "react-icons/fi";
 import { useOverlayZIndex } from "./overlay-stack";
 import { useHasMessages } from "./messages-store";
@@ -78,9 +84,6 @@ import {
 import { appendDraftAttachments, advanceComposerSession } from "./composer-draft";
 import { appResourceUrl } from "./base-url";
 import { splitQuotedPrompt } from "../../server/text-quote.js";
-const DirectoryBrowser = lazy(() =>
-	import("./components/DirectoryBrowser").then((m) => ({ default: m.DirectoryBrowser })),
-);
 const PluginPage = lazy(() => import("./components/PluginPage").then((m) => ({ default: m.PluginPage })));
 import { openRollbackDialog } from "./rollback-state";
 
@@ -103,14 +106,7 @@ import { useSwipeDrawer } from "./use-swipe-drawer";
 const GroupConversation = lazy(() =>
 	import("./components/GroupConversation").then((m) => ({ default: m.GroupConversation })),
 );
-import type {
-	ClientMessage,
-	NativeCliConfig,
-	NativeCliConversation,
-	PromptAttachment,
-	UiMessage,
-	UiTextBlock,
-} from "./types";
+import type { ClientMessage, NativeCliConfig, NativeCliConversation, PromptAttachment } from "./types";
 import { openPageDesktop, pageDeviceId } from "./device-access";
 import { isZhLocale, useT, useI18n, type Translate } from "./i18n";
 import type { MessageKey } from "./i18n/catalog";
@@ -2468,41 +2464,43 @@ export function App() {
 								isMobile ? "" : rightCollapsed ? " hidden" : ""
 							}`}
 						>
-							<RightPanel
-								desktopVisible={chatPaneVisible && (isMobile ? drawer === "right" : !rightCollapsed)}
-								panelOpen={isMobile ? drawer === "right" : !rightCollapsed}
-								quickAskReferenceMenus={chat.settings?.quickAskReferenceMenus !== false}
-								collapsible={!isMobile}
-								onToggleCollapse={toggleRight}
-								panelSend={panelSend}
-								files={chat.files}
-								fileSearch={chat.fileSearch}
-								fileChanged={chat.fileChanged}
-								widgets={chat.widgets}
-								onAttach={(path, name, mode, isDir) => {
-									setDrawer(null);
-									attach(path, name, mode, isDir);
-								}}
-								onPreview={(path, name) => {
-									// 移动端预览文件时保持右侧文件抽屉打开，关闭预览后可继续浏览目录
-									openFile(path, name);
-								}}
-								onNotice={(level, text) => pushNotice(level, text)}
-								uiRightPanelTabs={uiSlots["rightpanel.tabs"]}
-								uiContextFile={uiSlots["contextmenu.file"]}
-								plugins={enabledPlugins}
-								pluginsEpoch={chat.pluginsEpoch}
-								send={send}
-								scmTab={scmTab}
-								onActiveTabChange={(id) => {
-									setRightTab(id);
-									if (rightCollapsed) return;
-									setView((prev) => {
-										if (id === RIGHT_TAB_SCM) return prev === "terminal" ? prev : "git";
-										return prev === "git" ? (termDrawerOpen ? "terminal" : "chat") : prev;
-									});
-								}}
-							/>
+							<DeferredMount active={isMobile ? drawer === "right" : !rightCollapsed}>
+								<RightPanel
+									desktopVisible={chatPaneVisible && (isMobile ? drawer === "right" : !rightCollapsed)}
+									panelOpen={isMobile ? drawer === "right" : !rightCollapsed}
+									quickAskReferenceMenus={chat.settings?.quickAskReferenceMenus !== false}
+									collapsible={!isMobile}
+									onToggleCollapse={toggleRight}
+									panelSend={panelSend}
+									files={chat.files}
+									fileSearch={chat.fileSearch}
+									fileChanged={chat.fileChanged}
+									widgets={chat.widgets}
+									onAttach={(path, name, mode, isDir) => {
+										setDrawer(null);
+										attach(path, name, mode, isDir);
+									}}
+									onPreview={(path, name) => {
+										// 移动端预览文件时保持右侧文件抽屉打开，关闭预览后可继续浏览目录
+										openFile(path, name);
+									}}
+									onNotice={(level, text) => pushNotice(level, text)}
+									uiRightPanelTabs={uiSlots["rightpanel.tabs"]}
+									uiContextFile={uiSlots["contextmenu.file"]}
+									plugins={enabledPlugins}
+									pluginsEpoch={chat.pluginsEpoch}
+									send={send}
+									scmTab={scmTab}
+									onActiveTabChange={(id) => {
+										setRightTab(id);
+										if (rightCollapsed) return;
+										setView((prev) => {
+											if (id === RIGHT_TAB_SCM) return prev === "terminal" ? prev : "git";
+											return prev === "git" ? (termDrawerOpen ? "terminal" : "chat") : prev;
+										});
+									}}
+								/>
+							</DeferredMount>
 						</div>
 						{!isMobile && rightCollapsed && <PanelRail side="right" onClick={toggleRight} />}
 					</div>
@@ -2523,19 +2521,21 @@ export function App() {
 					</div>
 					{view === "worktrees" && (
 						<div className="view-pane">
-							<WorktreeView
-								worktree={chat.state?.worktree}
-								onRefresh={refreshWorktrees}
-								onSwitch={(path) => {
-									pendingWorktreeSwitch.current = { source: chat.state?.cwd ?? "", target: path };
-									send({ type: "switch_worktree", path });
-								}}
-								onRemove={(path) => send({ type: "remove_worktree", path })}
-								onBack={() => {
-									setView("chat");
-									focusComposer();
-								}}
-							/>
+							<Suspense fallback={null}>
+								<WorktreeView
+									worktree={chat.state?.worktree}
+									onRefresh={refreshWorktrees}
+									onSwitch={(path) => {
+										pendingWorktreeSwitch.current = { source: chat.state?.cwd ?? "", target: path };
+										send({ type: "switch_worktree", path });
+									}}
+									onRemove={(path) => send({ type: "remove_worktree", path })}
+									onBack={() => {
+										setView("chat");
+										focusComposer();
+									}}
+								/>
+							</Suspense>
 						</div>
 					)}
 					<div className={`view-pane ${view === "devices" ? "" : "hidden"}`}>
