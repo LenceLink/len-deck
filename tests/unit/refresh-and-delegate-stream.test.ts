@@ -180,9 +180,31 @@ describe("刷新失效与 pi-delegate 实时流观测修复", () => {
 			closeMock();
 		});
 
-		// 全局只读查询应返回 false 交回 viewer 自身，不报错也不关闭共享绑定
+		// 全局只读查询（含 refresh_worktrees 及任意非共享会话操作）应返回 false 交回 viewer 自身，不报错也不关闭共享绑定
+		const sendMock = vi.fn();
+		svc.sharedConversationTarget = () =>
+			bound
+				? {
+						ownerClientId: "pi-delegate-1",
+						owner: {},
+						conversation: { id: "conv-1", cwd: "/tmp" },
+						send: sendMock,
+						readOnly: true,
+						close: closeMock,
+					}
+				: undefined;
 		expect(svc.dispatchSharedConversationMessage("viewer-1", { type: "list_projects" })).toBe(false);
+		expect(svc.dispatchSharedConversationMessage("viewer-1", { type: "refresh_worktrees" })).toBe(false);
+		expect(svc.dispatchSharedConversationMessage("viewer-1", { type: "list_commands" })).toBe(false);
+		expect(svc.dispatchSharedConversationMessage("viewer-1", { type: "mark_session_read" })).toBe(false);
 		expect(svc.closeSharedConversation).not.toHaveBeenCalled();
+		expect(sendMock).not.toHaveBeenCalled();
+
+		// 对只读共享会话本身的写/控流操作仍必须拒绝并下发错误提示
+		expect(svc.dispatchSharedConversationMessage("viewer-1", { type: "prompt", text: "hi" })).toBe(true);
+		expect(svc.dispatchSharedConversationMessage("viewer-1", { type: "write_file", path: "a", text: "b" })).toBe(true);
+		expect(svc.dispatchSharedConversationMessage("viewer-1", { type: "abort" })).toBe(true);
+		expect(sendMock).toHaveBeenCalledTimes(3);
 
 		// 切换到其他共享会话或切换引擎应先解除旧绑定并返回 false
 		expect(

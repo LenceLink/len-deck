@@ -69,6 +69,90 @@ const PANEL_CONVERSATION_OPS = new Set<ClientMessage["type"]>([
 	"persist_conversation",
 ]);
 
+/** 只读共享视图下允许转发给共享会话 owner 的只读查询与交互应答 */
+const SHARED_READONLY_ALLOWED_OPS = new Set<ClientMessage["type"]>([
+	"get_state",
+	"list_files",
+	"read_file",
+	"search_files",
+	"complete_path",
+	"scm_status",
+	"scm_history",
+	"scm_filediff",
+	"scm_commit",
+	"get_compacted_messages",
+	"question_answer",
+	"tool_approval_response",
+]);
+
+/**
+ * 会由 dispatchSharedConversationMessage 路由到共享会话 owner 的写/控流操作集合。
+ * 只读共享视图仅拒绝此集合内的操作；不在此集合内的全局/工作区/侧栏查询消息一律返回 false 交回 viewer 自身处理，
+ * 避免新消息类型在只读共享模式下被白名单误杀。
+ */
+const SHARED_OWNER_WRITE_OPS = new Set<ClientMessage["type"]>([
+	"run_command",
+	"file_open_default",
+	"make_dir",
+	"dsh_preset_select",
+	"dsh_permission_set",
+	"set_workspace_roots",
+	"extensions_reload",
+	"save_commands",
+	"open_path",
+	"write_file",
+	"upload_file",
+	"file_create",
+	"file_rename",
+	"file_delete",
+	"file_copy",
+	"file_reveal",
+	"scm_commitmsg",
+	"terminal_cli_control",
+	"terminal_create",
+	"terminal_attach",
+	"terminal_input",
+	"terminal_resize",
+	"terminal_kill",
+	"rename_terminal",
+	"set_goal",
+	"clear_goal",
+	"start_goal_wizard",
+	"set_goal_prefs",
+	"apply_preset",
+	"persist_conversation",
+	"dismiss_conversation",
+	"page_response",
+	"phone_response",
+	"dialog_response",
+	"tui_overlay_input",
+	"tui_overlay_resize",
+	"tui_overlay_cancel",
+	"set_approval_policy",
+	"prompt",
+	"abort",
+	"set_model",
+	"set_thinking",
+	"abort_bash",
+	"rename_conversation",
+	"pin_conversation",
+	"plan_update",
+	"plan_step_update",
+	"plan_step_delete",
+	"plan_step_add",
+	"set_plan_mode",
+	"set_delegate_mode",
+	"fork_session",
+	"rollback_session",
+	"delete_message",
+	"edit_message",
+	"retry_last",
+	"queue_remove",
+	"draft_update",
+	"dismiss_finished_subagents",
+	"plan_clean_handoff",
+]);
+
 export class AgentService implements EngineService {
 	static isPseudoClientId = isPseudoClientId;
 
@@ -232,42 +316,6 @@ export class AgentService implements EngineService {
 			this.closeSharedConversation(viewerClientId);
 			return false;
 		}
-		// 仅查询客户端全局视图/侧栏列表/已读状态与检查更新的消息不属于当前共享会话操作，直接交回 viewer 自身处理
-		if (
-			[
-				"list_projects",
-				"list_sessions",
-				"search_sessions",
-				"list_models",
-				"get_settings",
-				"list_engines",
-				"get_engine_status",
-				"set_locale",
-				"list_presets",
-				"list_plugins",
-				"list_bg_servers",
-				"list_commands",
-				"get_commands",
-				"get_tool_info",
-				"get_tool_prompt",
-				"list_skills",
-				"list_templates",
-				"list_prompts",
-				"list_mcp_servers",
-				"get_mcp_status",
-				"list_devices",
-				"list_groups",
-				"list_bots",
-				"list_schedules",
-				"mark_session_read",
-				"check_update",
-				"check_updates_all",
-				"check_plugin_updates",
-				"peek_elsewhere_question",
-			].includes(message.type)
-		) {
-			return false;
-		}
 		const { owner, conversation: conv, send } = binding;
 		const fail = (error: unknown) => {
 			try {
@@ -297,24 +345,11 @@ export class AgentService implements EngineService {
 				return reject();
 			}
 		}
-		if (
-			binding.readOnly &&
-			![
-				"get_state",
-				"list_files",
-				"read_file",
-				"search_files",
-				"complete_path",
-				"scm_status",
-				"scm_history",
-				"scm_filediff",
-				"scm_commit",
-				"get_compacted_messages",
-				"question_answer",
-				"tool_approval_response",
-			].includes(message.type)
-		)
-			return reject();
+		if (binding.readOnly && !SHARED_READONLY_ALLOWED_OPS.has(message.type)) {
+			// 仅拒绝真正发往共享会话 owner 的写/控流操作；其余全局/工作区查询交回 viewer 自身处理
+			if (SHARED_OWNER_WRITE_OPS.has(message.type)) return reject();
+			return false;
+		}
 		if (binding.readOnly && "owner" in message && message.owner && message.owner !== binding.ownerClientId)
 			return reject();
 		const fileBinding = binding as typeof binding & { files?: ReturnType<ClientSession["createConversationFiles"]> };
