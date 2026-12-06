@@ -837,9 +837,14 @@ export class MultiEngineBroker {
 					} else {
 						await cs.refreshSessions(refreshOpts);
 					}
+					// 强制刷新时顺带刷新外部运行中对话列表（elsewhere），让新拉起的委派/后台会话立即可见
+					if (msg.force) {
+						(cs as { refreshExternalRunning?: () => void }).refreshExternalRunning?.();
+					}
 				}),
 			);
 			if (targets.length === 0) await activeCs.refreshSessions(refreshOpts);
+			if (msg.force) this.emitMergedConversations();
 			return { handled: true };
 		}
 		if (msg.type === "search_sessions") {

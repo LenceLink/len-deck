@@ -1058,7 +1058,7 @@ export class AgentService implements EngineService {
 	}
 
 	listExternalRunning(excludeClientId: string): ElsewhereRunning[] {
-		if (!this.isPiElsewhereEnabled()) return [];
+		const elsewhereEnabled = this.isPiElsewhereEnabled();
 		const currentCs = this.clients.get(excludeClientId);
 		const localFiles = new Set<string>();
 		const localCwdTitles = new Set<string>();
@@ -1074,8 +1074,12 @@ export class AgentService implements EngineService {
 
 		for (const [clientId, cs] of this.clients) {
 			if (clientId === excludeClientId) continue;
+			// pi-delegate 委派子会话即使在未全局开启 piElsewhereEnabled 时也暴露为可只读旁观的运行中条目
+			const isDelegate = clientId.startsWith("pi-delegate-");
+			if (!elsewhereEnabled && !isDelegate) continue;
 			const isPseudo = isSharedExecutionClientId(clientId);
 			const offline = !isPseudo && cs.sinkCount() === 0;
+			if (isDelegate && offline) continue;
 			if (offline && OFFLINE_ROW_TTL_MS <= 0) continue;
 			const offlineSince = offline ? (this.offlineSince.get(clientId) ?? 0) : 0;
 
@@ -1098,6 +1102,7 @@ export class AgentService implements EngineService {
 				const entry: ElsewhereRunning = {
 					...rest,
 					owner: clientId,
+					...(isDelegate ? { independent: false as const } : {}),
 					...(isPseudo ? { pseudo: true as const } : {}),
 					...(offline ? { ownerOffline: true as const } : {}),
 				};

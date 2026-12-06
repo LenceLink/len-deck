@@ -1257,13 +1257,19 @@ const service: EngineService = {
 		return ensureEngine(resolveClientEngine(clientId)).setLocale(clientId, locale);
 	},
 	openSharedConversation(viewerId, ownerId, convId, send, options) {
-		return (
-			ensureEngine(resolveClientEngine(viewerId)).openSharedConversation?.(viewerId, ownerId, convId, send, options) ??
-			false
-		);
+		// 跨引擎实时旁观：先试当前客户端引擎，再遍历其他已激活引擎（如 agy-quick 下旁观 pi 的委派会话）
+		const primary = ensureEngine(resolveClientEngine(viewerId));
+		if (primary.openSharedConversation?.(viewerId, ownerId, convId, send, options)) return true;
+		for (const s of activeEngines()) {
+			if (s === primary) continue;
+			if (s.openSharedConversation?.(viewerId, ownerId, convId, send, options)) return true;
+		}
+		return false;
 	},
 	closeSharedConversation(viewerId) {
-		ensureEngine(resolveClientEngine(viewerId)).closeSharedConversation?.(viewerId);
+		for (const s of activeEngines()) {
+			s.closeSharedConversation?.(viewerId);
+		}
 	},
 	scheduledConversationFile(ownerId, convId) {
 		// 定时任务持有方固定在 pi 引擎（无头执行只有 pi 支持）。
@@ -1272,21 +1278,33 @@ const service: EngineService = {
 		).scheduledConversationFile?.(ownerId, convId);
 	},
 	sharedConversationTarget(viewerId) {
-		return ensureEngine(resolveClientEngine(viewerId)).sharedConversationTarget?.(viewerId);
+		const primary = ensureEngine(resolveClientEngine(viewerId));
+		const hit = primary.sharedConversationTarget?.(viewerId);
+		if (hit) return hit;
+		for (const s of activeEngines()) {
+			if (s === primary) continue;
+			const target = s.sharedConversationTarget?.(viewerId);
+			if (target) return target;
+		}
+		return undefined;
 	},
 	dispatchSharedConversationMessage(viewerId, msg) {
-		return ensureEngine(resolveClientEngine(viewerId)).dispatchSharedConversationMessage?.(viewerId, msg) ?? false;
+		const primary = ensureEngine(resolveClientEngine(viewerId));
+		if (primary.dispatchSharedConversationMessage?.(viewerId, msg)) return true;
+		for (const s of activeEngines()) {
+			if (s === primary) continue;
+			if (s.dispatchSharedConversationMessage?.(viewerId, msg)) return true;
+		}
+		return false;
 	},
 	resolveSharedQuestion(viewerId, id, answers, cancelled, cancelReason) {
-		return (
-			ensureEngine(resolveClientEngine(viewerId)).resolveSharedQuestion?.(
-				viewerId,
-				id,
-				answers,
-				cancelled,
-				cancelReason,
-			) ?? false
-		);
+		const primary = ensureEngine(resolveClientEngine(viewerId));
+		if (primary.resolveSharedQuestion?.(viewerId, id, answers, cancelled, cancelReason)) return true;
+		for (const s of activeEngines()) {
+			if (s === primary) continue;
+			if (s.resolveSharedQuestion?.(viewerId, id, answers, cancelled, cancelReason)) return true;
+		}
+		return false;
 	},
 	resolveGlobalQuestion(id, answers, cancelled, cancelReason) {
 		for (const s of activeEngines()) {
@@ -2755,9 +2773,10 @@ wss.on("connection", (ws) => {
 					}
 					break;
 				case "open_shared_conversation":
+					// 委派子会话只允许只读实时旁观，避免误操作插话打断脚本状态机
 					if (
 						!service.openSharedConversation?.(clientId, msg.owner, msg.id, sendShared, {
-							readOnly: msg.readOnly === true,
+							readOnly: msg.readOnly === true || String(msg.owner ?? "").startsWith("pi-delegate-"),
 						})
 					) {
 						send({

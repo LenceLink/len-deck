@@ -89,9 +89,7 @@ export class PiSessionCatalog {
 
 	async awaitInFlight(cwd: string): Promise<void> {
 		const keyPrefix = `${normalizePathKey(cwd)}\0`;
-		const pending = [...this.inFlight.entries()]
-			.filter(([key]) => key.startsWith(keyPrefix))
-			.map(([, scan]) => scan);
+		const pending = [...this.inFlight.entries()].filter(([key]) => key.startsWith(keyPrefix)).map(([, scan]) => scan);
 		if (pending.length) await Promise.allSettled(pending);
 	}
 
@@ -140,17 +138,12 @@ export class PiSessionCatalog {
 		const listDefault = opts.sessionListDefault ?? 200;
 		const listLimit = Math.max(listMin, opts.listLimit ?? listDefault);
 		const defaultParseLimit = opts.parseLimit ?? listDefault + PiSessionCatalog.PARSE_EXTRA;
-		const parseNeed = listOnly
-			? defaultParseLimit + (listLimit - listDefault)
-			: Number.POSITIVE_INFINITY;
+		const parseNeed = listOnly ? defaultParseLimit + (listLimit - listDefault) : Number.POSITIVE_INFINITY;
 		const cwdKey = normalizePathKey(opts.cwd);
 
 		const fullFlightKey = `${cwdKey}\0full${opts.force ? "\0force" : ""}`;
-		const flightKey = listOnly
-			? `${cwdKey}\0list:${parseNeed}${opts.force ? "\0force" : ""}`
-			: fullFlightKey;
-		const existing =
-			this.inFlight.get(flightKey) ?? (listOnly ? this.inFlight.get(fullFlightKey) : undefined);
+		const flightKey = listOnly ? `${cwdKey}\0list:${parseNeed}${opts.force ? "\0force" : ""}` : fullFlightKey;
+		const existing = this.inFlight.get(flightKey) ?? (listOnly ? this.inFlight.get(fullFlightKey) : undefined);
 		if (existing) return existing;
 
 		const sessionBaseDir = resolveWorkspaceSessionDir(opts.dataDir, opts.cwd);
@@ -228,7 +221,8 @@ export class PiSessionCatalog {
 							if (isOwn(cached.info)) ownCount++;
 							return cached.info;
 						}
-						const indexed = diskIndex?.lookup(file);
+						// 强制刷新时跳过磁盘索引缓存，确保新写入或变更的会话文件立即重扫
+						const indexed = opts.force ? undefined : diskIndex?.lookup(file);
 						if (indexed) {
 							if (gen === this.generation) {
 								this.storeFile(file.path, {
@@ -248,7 +242,7 @@ export class PiSessionCatalog {
 						const scanned = await sessionListScan.scanSessionListInfo(
 							file.path,
 							file.mtime,
-							cached?.scan ?? diskIndex?.previousScan(file.path),
+							opts.force ? undefined : (cached?.scan ?? diskIndex?.previousScan(file.path)),
 						);
 						const info = scanned?.info ?? null;
 						if (info && scanned) {
@@ -326,14 +320,9 @@ export class PiSessionCatalog {
 			const isPinned = opts.isSessionPinned(opts.targetCwd, s.path);
 			const nativeCli = s.nativeCli ?? opts.findNativeCliConfig?.(s.path);
 			const firstMessage =
-				nativeCli && s.messageCount === 0
-					? ""
-					: s.firstMessage
-						? clipSessionListText(s.firstMessage)
-						: s.firstMessage;
+				nativeCli && s.messageCount === 0 ? "" : s.firstMessage ? clipSessionListText(s.firstMessage) : s.firstMessage;
 			const displayName =
-				s.name?.trim() ||
-				(firstMessage ? clipSessionListText(firstMessage.trim().replace(/\s+/g, " ")) : undefined);
+				s.name?.trim() || (firstMessage ? clipSessionListText(firstMessage.trim().replace(/\s+/g, " ")) : undefined);
 			sessions.set(s.path, {
 				path: s.path,
 				...(nativeCli ? { nativeCli } : {}),
