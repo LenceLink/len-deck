@@ -4,6 +4,7 @@ import { appModalActions, useAppModalState } from "./hooks/useAppModalState";
 import { useAppHostBridges, type PendingAttachment } from "./hooks/useAppHostBridges";
 import { useAppShortcuts } from "./hooks/useAppShortcuts";
 import { useChatSideEffects } from "./hooks/useChatSideEffects";
+import { useAppNotificationEffects } from "./hooks/useAppNotificationEffects";
 import {
 	lazy,
 	Suspense,
@@ -33,7 +34,7 @@ const EMPTY_ARCHIVED_SESSIONS: string[] = [];
 import { WorktreeView, useWorktreeRefresh } from "./components/WorktreeBanner";
 import { FiRefreshCw, FiFeather, FiChevronDown, FiChevronUp } from "react-icons/fi";
 import { useOverlayZIndex } from "./overlay-stack";
-import { getLiveMessagesSnapshot, useHasMessages } from "./messages-store";
+import { useHasMessages } from "./messages-store";
 import { FooterBar } from "./components/FooterBar";
 import { formatSessionHash, parseSessionHash } from "./session-url";
 import { SideDock } from "./components/SideDock";
@@ -66,7 +67,6 @@ import {
 import { renderSlotToolbar } from "./slot-toolbar";
 import { ContextMenu } from "./components/ContextMenu";
 const IconEditor = lazy(() => import("./components/IconEditor").then((m) => ({ default: m.IconEditor })));
-import { showBanner, dismissBanner, dismissBannersWhere } from "./banner-notice";
 import { ensurePluginViewLoaded } from "./plugin-loader";
 import {
 	getComposerTarget,
@@ -133,22 +133,17 @@ import type { Notice } from "./use-chat";
 import { fileToProcessedImage, isRasterImage, type ProcessedImage } from "./image-paste";
 import { randomUuid } from "./uuid";
 import { recordModelUsage } from "./model-usage";
-import { loadSoundSettings, playSound, saveSoundSettings, type SoundSettings } from "./sounds";
+import { loadSoundSettings, type SoundSettings } from "./sounds";
 import {
-	assistantPlainText,
 	StreamSentenceExtractor,
 	loadTtsSettings,
-	saveTtsSettings,
-	speak,
 	startStreamSpeech,
 	type StreamSpeechQueue,
 	type TtsSettings,
 } from "./tts";
-import { shouldSuppressNotify, currentPresence, notify } from "./notify";
 import { useWideChat, useHideModelRow } from "./chat-width-settings";
 const ImageLightbox = lazy(() => import("./components/ImageLightbox").then((m) => ({ default: m.ImageLightbox })));
-import { diffStreamingCues } from "./streaming-cues";
-import { markConversationsUnread, clearConversationUnread, useUnreadConversationKeys } from "./unread-conversations";
+import { useUnreadConversationKeys } from "./unread-conversations";
 import { getNoticeDurationMs } from "./notice-policy";
 import { useTheme } from "./theme";
 import { useWallpaperEffect } from "./wallpaper";
@@ -733,169 +728,7 @@ export function App() {
 		pluginNotifyRef,
 		setPluginNotify,
 	});
-	const prevStreamingMapRef = useRef<Map<string, boolean> | null>(null);
-	const prevActiveIdRef = useRef<string | null>(null);
-	const prevEngineRef = useRef<string | undefined>(chat.engine);
-	const awaitingEngineSnapshotRef = useRef<typeof chat.state | undefined>(undefined);
 	const terminalOpenRequested = useRef(false);
-	const prevTerminalsRef = useRef(chat.terminals);
-
-	useEffect(() => {
-		saveSoundSettings(sound);
-	}, [sound]);
-
-	useEffect(() => {
-		saveTtsSettings(tts);
-	}, [tts]);
-
-	useEffect(() => {
-		const prev = prevTerminalsRef.current;
-		prevTerminalsRef.current = chat.terminals;
-		for (const tm of chat.terminals) {
-			const cmd = tm.command?.command ?? "";
-			const before = prev.find((p) => p.id === tm.id);
-			if (!before?.running || tm.running) continue;
-			if (cmd.startsWith("pi remove ")) {
-				send({ type: "extensions_reload" });
-			} else if (cmd.startsWith("pi-web-ui install ") || cmd.startsWith("pi-web-ui uninstall ")) {
-				send({ type: "plugins_reload" });
-			} else if (cmd.startsWith("npm i -g ")) {
-				send({ type: "extensions_reload" });
-				send({ type: "plugins_reload" });
-				send({ type: "check_updates_all", force: true });
-				send({ type: "check_engines", force: true });
-			}
-		}
-	}, [chat.terminals, send]);
-
-	useEffect(() => {
-		const activeId = chat.state?.conversationId ?? null;
-		const currentEngine = chat.engine;
-		const engineChanged = Boolean(prevEngineRef.current && currentEngine && prevEngineRef.current !== currentEngine);
-		prevEngineRef.current = currentEngine;
-		if (engineChanged) {
-			// 切换引擎时 ready 先于新 snapshot 到达，暂存旧 state 引用，避免把旧引擎的流式状态写进新基准表
-			awaitingEngineSnapshotRef.current = chat.state;
-			prevStreamingMapRef.current = null;
-			prevActiveIdRef.current = null;
-			return;
-		}
-		if (awaitingEngineSnapshotRef.current !== undefined) {
-			if (chat.state === awaitingEngineSnapshotRef.current) {
-				return;
-			}
-			awaitingEngineSnapshotRef.current = undefined;
-			prevStreamingMapRef.current = null;
-			prevActiveIdRef.current = null;
-		}
-		const cues = diffStreamingCues(
-			prevStreamingMapRef.current,
-			activeId,
-			chat.state?.isStreaming ?? false,
-			chat.conversations,
-			prevActiveIdRef.current,
-			!!chat.state?.completionPending || !!chat.state?.queue?.steering.length || !!chat.state?.queue?.followUp.length,
-		);
-		prevStreamingMapRef.current = cues.nextMap;
-		prevActiveIdRef.current = activeId;
-
-		for (const [id, isStreaming] of cues.nextMap.entries()) {
-			if (isStreaming) {
-				clearConversationUnread(id);
-			}
-		}
-
-		if (cues.startCue) {
-			playSound("start", sound);
-			void notify(t("notifyStartTitle"), t("notifyStartBody"), "start", activeSessionId);
-		}
-
-		if (cues.finishedConvs.length > 0) {
-			const isWindowFocused = typeof document !== "undefined" && document.hasFocus ? document.hasFocus() : true;
-			const toMarkUnread: Array<{ id: string; sessionId?: string; sessionFile?: string }> = [];
-			for (const finished of cues.finishedConvs) {
-				if (!finished.isActive || !isWindowFocused) {
-					const conv = chat.conversations.find((c) => c.id === finished.id);
-					toMarkUnread.push({
-						id: finished.id,
-						sessionId: conv?.sessionId,
-						sessionFile: conv?.sessionFile,
-					});
-				}
-			}
-			if (toMarkUnread.length > 0) {
-				markConversationsUnread(toMarkUnread);
-			}
-
-			if (cues.finishedConvs.some((c) => !c.isSubagent && sound.done)) {
-				playSound("done", sound);
-			} else if (cues.finishedConvs.some((c) => c.isSubagent)) {
-				playSound("subagentDone", sound);
-			}
-
-			const activeFinished = cues.finishedConvs.find((c) => c.isActive);
-			if (activeFinished) {
-				void notify(
-					t("notifyDoneTitle"),
-					t("notifyDoneBody"),
-					activeFinished.isSubagent ? "subagentDone" : "done",
-					activeSessionId,
-				);
-				if (tts.enabled) {
-					if (tts.readReplies) {
-						if (!tts.streamReplies) {
-							const body = assistantPlainText(getLiveMessagesSnapshot().messages);
-							if (body) speak(body, tts);
-							else if (tts.announce && !shouldSuppressNotify(currentPresence())) speak(t("ttsAnnounceDone"), tts);
-						}
-					} else if (tts.announce && !shouldSuppressNotify(currentPresence())) {
-						speak(t("ttsAnnounceDone"), tts);
-					}
-				}
-			}
-			for (const bg of cues.finishedConvs.filter((c) => !c.isActive)) {
-				const body = bg.title ? `${bg.title}：${t("notifyDoneBody")}` : t("notifyDoneBody");
-				const sessionId = chat.conversations.find((c) => c.id === bg.id)?.sessionId;
-				void notify(t("notifyDoneTitle"), body, bg.isSubagent ? "subagentDone" : "done", sessionId);
-			}
-			if (!activeFinished && tts.enabled && tts.announce && !shouldSuppressNotify(currentPresence())) {
-				speak(t("ttsAnnounceDone"), tts);
-			}
-		}
-	}, [
-		chat.engine,
-		chat.state?.conversationId,
-		activeSessionId,
-		chat.state?.isStreaming,
-		chat.state?.completionPending,
-		chat.state?.queue,
-		chat.conversations,
-		sound,
-		tts,
-		t,
-	]);
-
-	useEffect(() => {
-		const activeId = chat.state?.conversationId ?? null;
-		if (activeId) {
-			clearConversationUnread(activeId);
-			if (chat.state?.sessionId) clearConversationUnread(chat.state.sessionId);
-			if (chat.state?.sessionFile) clearConversationUnread(chat.state.sessionFile);
-		}
-	}, [chat.state?.conversationId, chat.state?.sessionId, chat.state?.sessionFile]);
-
-	useEffect(() => {
-		const onFocus = () => {
-			const activeId = chat.state?.conversationId;
-			if (activeId) {
-				clearConversationUnread(activeId);
-				if (chat.state?.sessionId) clearConversationUnread(chat.state.sessionId);
-				if (chat.state?.sessionFile) clearConversationUnread(chat.state.sessionFile);
-			}
-		};
-		window.addEventListener("focus", onFocus);
-		return () => window.removeEventListener("focus", onFocus);
-	}, [chat.state?.conversationId, chat.state?.sessionId, chat.state?.sessionFile]);
 
 	useChatSideEffects({
 		isStreaming: chat.state?.isStreaming,
@@ -978,56 +811,22 @@ export function App() {
 		[send],
 	);
 
-	const dismissedQuestionIdsRef = useRef<Set<string>>(new Set());
 	const activeConvId = chat.activeConversationId || chat.state?.conversationId || "";
 
-	useEffect(() => {
-		const convsWithQuestion = chat.conversations.filter((c) => c.hasQuestion);
-		const currentQuestionConvIds = new Set(convsWithQuestion.map((c) => c.id));
-		const currentQuestionIds = new Set(convsWithQuestion.map((c) => c.questionId).filter(Boolean) as string[]);
-
-		for (const qid of dismissedQuestionIdsRef.current) {
-			if (!currentQuestionIds.has(qid)) {
-				dismissedQuestionIdsRef.current.delete(qid);
-			}
-		}
-
-		for (const c of convsWithQuestion) {
-			const bannerId = `question-${c.id}`;
-			if (c.id === activeConvId) {
-				dismissBanner(bannerId, { silent: true });
-				continue;
-			}
-			if (c.questionId && dismissedQuestionIdsRef.current.has(c.questionId)) {
-				continue;
-			}
-			showBanner({
-				id: bannerId,
-				type: "question",
-				title: c.title || t("chat"),
-				message: c.questionTitle || t("waitingQuestionBadge"),
-				persistent: true,
-				dismissible: true,
-				data: { conversationId: c.id, questionId: c.questionId },
-				onClose: () => {
-					if (c.questionId) dismissedQuestionIdsRef.current.add(c.questionId);
-				},
-				onClick: () => {
-					panelSend({ type: "switch_conversation", id: c.id });
-					dismissBanner(bannerId, { silent: true });
-				},
-			});
-		}
-
-		dismissBannersWhere(
-			(b) => {
-				const convId = b.data?.conversationId as string | undefined;
-				if (!convId) return false;
-				return !currentQuestionConvIds.has(convId) || convId === activeConvId;
-			},
-			{ silent: true },
-		);
-	}, [chat.conversations, activeConvId, panelSend, t]);
+	// 通知/音效/TTS/未读/终端重载副作用（音效设置持久化、终端命令重载、流式提示、未读清理、待回答横幅）
+	useAppNotificationEffects({
+		engine: chat.engine,
+		state: chat.state,
+		conversations: chat.conversations,
+		terminals: chat.terminals,
+		activeSessionId,
+		activeConvId,
+		sound,
+		tts,
+		send,
+		panelSend,
+		t,
+	});
 
 	const chatUploadMaxMb = useAppField("chatUploadMaxMb");
 	const [attachmentProgress, setAttachmentProgress] = useState<Record<string, { name: string; percent?: number }>>({});
