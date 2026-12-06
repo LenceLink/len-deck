@@ -53,15 +53,9 @@ const DeviceCenter = lazy(() => import("./components/DeviceCenter").then((m) => 
 const CanvasStudio = lazy(() => import("./components/canvas/CanvasStudio").then((m) => ({ default: m.CanvasStudio })));
 import { PluginView } from "./components/PluginView";
 import { PluginViewFallback } from "./components/PluginViewFallback";
-import {
-	createPluginHostApi,
-	emitPluginHostLocale,
-	emitPluginHostTheme,
-	emitPluginHostView,
-	emitPluginHostModel,
-	installPluginHostApi,
-	triggerPluginUiAction,
-} from "./plugin-host";
+import { triggerPluginUiAction } from "./plugin-host";
+import { useAppPluginEvents } from "./hooks/useAppPluginEvents";
+import { useAppPluginHost } from "./hooks/useAppPluginHost";
 import {
 	buildUiSlots,
 	withPluginViewItems,
@@ -71,12 +65,8 @@ import {
 } from "./ui-slots";
 import { renderSlotToolbar } from "./slot-toolbar";
 import { ContextMenu } from "./components/ContextMenu";
-import { contextMenuItems, openContextMenu } from "./context-menu-state";
-import { isExtractableArchive } from "./file-transfer";
-import { openQuickAsk, type QuickAskReferenceSource } from "./quick-ask";
 const IconEditor = lazy(() => import("./components/IconEditor").then((m) => ({ default: m.IconEditor })));
 import { showBanner, dismissBanner, dismissBannersWhere } from "./banner-notice";
-import { setFooterStatus as setFooterStatusStore } from "./footer-status";
 import { ensurePluginViewLoaded } from "./plugin-loader";
 import {
 	getComposerTarget,
@@ -88,14 +78,6 @@ import {
 import { appendDraftAttachments, advanceComposerSession } from "./composer-draft";
 import { appResourceUrl } from "./base-url";
 import { splitQuotedPrompt } from "../../server/text-quote.js";
-import {
-	syncPluginViews,
-	subscribeLoadedPluginViews,
-	subscribePluginLoadFailed,
-	type LoadedPluginView,
-} from "./plugin-loader";
-import { setFenceSend, syncFenceRenderers, syncMessageWidgets } from "./plugin-fence";
-import { syncFileHandlers } from "./plugin-file-handlers";
 const DirectoryBrowser = lazy(() =>
 	import("./components/DirectoryBrowser").then((m) => ({ default: m.DirectoryBrowser })),
 );
@@ -123,7 +105,6 @@ const GroupConversation = lazy(() =>
 );
 import type {
 	ClientMessage,
-	CommandDef,
 	NativeCliConfig,
 	NativeCliConversation,
 	PromptAttachment,
@@ -166,8 +147,6 @@ import {
 import { shouldSuppressNotify, currentPresence, notify } from "./notify";
 import { useWideChat, useHideModelRow } from "./chat-width-settings";
 const ImageLightbox = lazy(() => import("./components/ImageLightbox").then((m) => ({ default: m.ImageLightbox })));
-import { registerImageOcrInstaller, setImageOcrInstallState } from "./image-ocr-install";
-import { listImageOcrProviders, subscribeImageOcrProviders } from "./image-ocr-providers";
 import { diffStreamingCues } from "./streaming-cues";
 import { markConversationsUnread, clearConversationUnread, useUnreadConversationKeys } from "./unread-conversations";
 import { getNoticeDurationMs } from "./notice-policy";
@@ -316,40 +295,6 @@ function PanelRail({ side, onClick }: { side: PanelSide; onClick: () => void }) 
 }
 
 type ViewName = import("./components/BarItem").ViewName;
-
-const PLUGIN_PATH_GRANTS_KEY = "pi-web-ui:plugin-path-grants";
-const pluginPathGrantsKey = (pluginId?: string) =>
-	pluginId ? `${PLUGIN_PATH_GRANTS_KEY}:${pluginId}` : PLUGIN_PATH_GRANTS_KEY;
-
-function parseGrants(raw: string | null): string[] {
-	if (raw === null) return [];
-	try {
-		const arr = JSON.parse(raw) as unknown;
-		return Array.isArray(arr) ? arr.filter((x): x is string => typeof x === "string") : [];
-	} catch {
-		return [];
-	}
-}
-
-function readPluginPathGrants(pluginId?: string): string[] {
-	try {
-		const key = pluginPathGrantsKey(pluginId);
-		if (localStorage.getItem(key) !== null) return parseGrants(localStorage.getItem(key));
-		if (!pluginId) return [];
-		const grants = parseGrants(localStorage.getItem(PLUGIN_PATH_GRANTS_KEY));
-		localStorage.setItem(key, JSON.stringify(grants));
-		return grants;
-	} catch {
-		return [];
-	}
-}
-
-function addPluginPathGrant(path: string, pluginId?: string): void {
-	try {
-		const next = [...new Set([...readPluginPathGrants(pluginId), path])];
-		localStorage.setItem(pluginPathGrantsKey(pluginId), JSON.stringify(next));
-	} catch {}
-}
 
 export function App() {
 	const t = useT();
@@ -590,385 +535,9 @@ export function App() {
 		},
 		[t, pushNotice],
 	);
-	const [pluginViews, setPluginViews] = useState<LoadedPluginView[]>([]);
-	useEffect(() => subscribeLoadedPluginViews(setPluginViews), []);
-	const [failedPluginViews, setFailedPluginViews] = useState<string[]>([]);
-	useEffect(() => subscribePluginLoadFailed(setFailedPluginViews), []);
-	const [openModalId, setOpenModalId] = useState<string | null>(null);
-	const [pluginDirPicker, setPluginDirPicker] = useState<{
-		initialPath?: string;
-		resolve: (res: { ok: boolean; path?: string; canceled?: boolean }) => void;
-	} | null>(null);
-	const [pluginModelPicker, setPluginModelPicker] = useState<{
-		currentModelId?: string | null;
-		resolve: (res: { ok: boolean; modelId?: string; name?: string; provider?: string; canceled?: boolean }) => void;
-	} | null>(null);
-	const openModalEntry = openModalId
-		? uiSlots["modal.dialog"].find((e) => e.id === openModalId && !e.hidden)
-		: undefined;
-	const openModalPluginId = useMemo(() => {
-		if (!openModalEntry || openModalEntry.kind !== "view") return "";
-		const view = openModalEntry.view ?? "";
-		if (view.startsWith("plugin:")) return view.slice("plugin:".length);
-		if (openModalEntry.source.startsWith("plugin:")) return openModalEntry.source.slice("plugin:".length);
-		return "";
-	}, [openModalEntry]);
-	useEffect(() => {
-		if (!openModalEntry || !openModalPluginId) return;
-		if (pluginViews.some((v) => v.info.id === openModalPluginId)) return;
-		const info = chatRefForPlugins.current.plugins.find((x) => x.id === openModalPluginId);
-		if (!info) return;
-		void ensurePluginViewLoaded(info, chatRefForPlugins.current.pluginsEpoch);
-	}, [openModalEntry, openModalPluginId, pluginViews, chat.pluginsEpoch]);
-	useEffect(() => {
-		setFenceSend(send);
-		syncFenceRenderers(enabledPlugins, chat.pluginsEpoch);
-		syncMessageWidgets(enabledPlugins, chat.pluginsEpoch);
-		syncFileHandlers(enabledPlugins, chat.pluginsEpoch);
-		void syncPluginViews(enabledPlugins, chat.pluginsEpoch);
-	}, [enabledPlugins, chat.pluginsEpoch, send]);
+	// 插件宿主 API 之外（onUiAction / onPluginRunningAction）仍需同步读取最新 chat 快照
 	const chatRefForPlugins = useRef(chat);
-	const ocrInstallJobRef = useRef<string | null>(null);
 	chatRefForPlugins.current = chat;
-	useEffect(() => {
-		registerImageOcrInstaller(() => {
-			const c = chatRefForPlugins.current;
-			if (!c.ready) throw new Error(t("imageOcrInstallFailed"));
-			const installed = c.plugins.find((plugin) => plugin.id === "image-ocr");
-			if (installed?.error) throw new Error(installed.error);
-			ocrInstallJobRef.current = null;
-			const disabledPlugins = c.settings?.disabledPlugins ?? [];
-			const disabled = disabledPlugins.includes("image-ocr");
-			if (disabled) {
-				send({ type: "set_settings", disabledPlugins: disabledPlugins.filter((id) => id !== "image-ocr") });
-			}
-			if (installed) {
-				if (!disabled) send({ type: "plugins_reload" });
-			} else {
-				const running = Object.values(c.pluginJobs).find((job) => job.pluginId === "image-ocr" && job.phase !== "done");
-				const jobId = running?.jobId ?? randomUuid();
-				ocrInstallJobRef.current = jobId;
-				if (!running)
-					send({
-						type: "plugin_job",
-						jobId,
-						action: "install",
-						id: "image-ocr",
-						source: "xing-shuyin/pi-web-ui/plugins/image-ocr",
-					});
-			}
-		});
-		const unsubscribe = subscribeImageOcrProviders(() => {
-			if (listImageOcrProviders().length) setImageOcrInstallState(false);
-		});
-		const unsubscribeFailures = subscribePluginLoadFailed((ids) => {
-			if (ids.includes("image-ocr")) setImageOcrInstallState(false, t("imageOcrInstallFailed"));
-		});
-		return () => {
-			registerImageOcrInstaller(null);
-			unsubscribe();
-			unsubscribeFailures();
-		};
-	}, [send, t]);
-	useEffect(() => {
-		if (!chat.ready) {
-			setImageOcrInstallState(false);
-			return;
-		}
-		const job = ocrInstallJobRef.current ? chat.pluginJobs[ocrInstallJobRef.current] : undefined;
-		if (job)
-			setImageOcrInstallState(
-				job.phase !== "done",
-				job.phase === "done" && !job.ok ? job.error || t("imageOcrInstallFailed") : "",
-			);
-	}, [chat.pluginJobs, chat.ready, t]);
-	const setViewRefForPlugins = useRef(setView);
-	setViewRefForPlugins.current = setView;
-	const localeRefForPlugins = useRef(locale);
-	localeRefForPlugins.current = locale;
-	const uiSlotsRef = useRef(uiSlots);
-	uiSlotsRef.current = uiSlots;
-	useEffect(() => {
-		installPluginHostApi(
-			createPluginHostApi({
-				send,
-				isReady: () => Boolean(chatRefForPlugins.current.state),
-				setView: (v) => setViewRefForPlugins.current(v as ViewName),
-				getCwd: () => chatRefForPlugins.current.state?.cwd ?? "",
-				getWorkspaceRoots: () => chatRefForPlugins.current.state?.workspaceRoots ?? [],
-				listSessions: () => {
-					const c = chatRefForPlugins.current;
-					const cwd = c.state?.cwd ?? "";
-					return [
-						...c.conversations.map((x) => ({
-							id: x.id,
-							title: x.title,
-							cwd: x.cwd || cwd,
-							kind: "running" as const,
-							isStreaming: x.isStreaming,
-						})),
-						...(c.elsewhere ?? [])
-							.filter((w) => Boolean(w.convId && w.owner))
-							.map((w) => ({
-								id: JSON.stringify([w.owner, w.convId]),
-								conversationId: w.convId!,
-								title: w.title,
-								cwd: w.cwd || cwd,
-								kind: "elsewhere" as const,
-								owner: w.owner,
-								independent: w.independent,
-								isStreaming: w.isStreaming,
-							})),
-						...c.sessions.map((s) => ({
-							id: s.path,
-							title: s.displayName || s.name || s.firstMessage?.trim() || s.path,
-							cwd,
-							kind: "history" as const,
-						})),
-					];
-				},
-				getConversationId: () => chatRefForPlugins.current.state?.conversationId ?? null,
-				getLocale: () => localeRefForPlugins.current,
-				getConversationOwner: () => chatRefForPlugins.current.state?.sharedConversation?.owner ?? null,
-				isConversationBlank: () => {
-					const snap = getLiveMessagesSnapshot();
-					return snap.messages.length === 0 && !snap.streamingMessage;
-				},
-				listModels: () =>
-					chatRefForPlugins.current.models.map((m) => ({
-						id: m.id,
-						provider: m.provider,
-						name: m.name,
-						vision: m.vision,
-						reasoning: m.reasoning,
-					})),
-				getCurrentModelId: () => {
-					const m = chatRefForPlugins.current.state?.model;
-					return m ? `${m.provider}/${m.id}` : null;
-				},
-				listProjects: () => chatRefForPlugins.current.projects.map((p) => p.path),
-				grantedPaths: readPluginPathGrants,
-				grantPath: addPluginPathGrant,
-				confirm: (opts) =>
-					new Promise<boolean>((resolve) => {
-						if (pluginPathConfirmRef.current) {
-							resolve(false);
-							return;
-						}
-						const req = { path: opts.path, resolve };
-						pluginPathConfirmRef.current = req;
-						setPluginPathConfirm(req);
-					}),
-				openModal: (id) => {
-					const target = String(id ?? "").trim();
-					if (!target) return false;
-					const entry = uiSlotsRef.current["modal.dialog"].find((e) => e.id === target);
-					if (!entry || entry.hidden) return false;
-					setOpenModalId(target);
-					return true;
-				},
-				closeModal: () => setOpenModalId(null),
-				setFooterStatus: (key, value) => setFooterStatusStore(key, value ? { ...value } : null),
-				pickDirectory: (opts) =>
-					new Promise((resolve) => {
-						setPluginDirPicker({ initialPath: opts?.initialPath, resolve });
-					}),
-				pickModel: (opts) =>
-					new Promise((resolve) => {
-						setPluginModelPicker({ currentModelId: opts?.currentModelId, resolve });
-					}),
-				dialogConfirm: (opts) =>
-					new Promise<boolean>((resolve) => {
-						if (pluginDialogRef.current) {
-							resolve(false);
-							return;
-						}
-						const d = { kind: "confirm" as const, title: opts.title, resolve: resolve as (v: any) => void };
-						pluginDialogRef.current = d;
-						setPluginDialog(d);
-					}),
-				select: (opts) =>
-					new Promise<{ ok: boolean; selected?: string[]; error?: string }>((resolve) => {
-						if (pluginDialogRef.current) {
-							resolve({ ok: false, error: "busy" });
-							return;
-						}
-						const d = {
-							kind: "select" as const,
-							title: opts.title,
-							options: opts.options,
-							...(opts.multi ? { multi: true as const } : {}),
-							resolve: resolve as (v: any) => void,
-						};
-						pluginDialogRef.current = d;
-						setPluginDialogSel([]);
-						setPluginDialog(d);
-					}),
-				input: (opts) =>
-					new Promise<{ ok: boolean; value?: string; error?: string }>((resolve) => {
-						if (pluginDialogRef.current) {
-							resolve({ ok: false, error: "busy" });
-							return;
-						}
-						const d = {
-							kind: "input" as const,
-							title: opts.title,
-							...(typeof opts.placeholder === "string" ? { placeholder: opts.placeholder } : {}),
-							...(typeof opts.initial === "string" ? { initial: opts.initial } : {}),
-							resolve: resolve as (v: any) => void,
-						};
-						pluginDialogRef.current = d;
-						setPluginDialogInput(opts.initial ?? "");
-						setPluginDialog(d);
-					}),
-				notifyAction: (opts) =>
-					new Promise<string | null>((resolve) => {
-						try {
-							const prev = pluginNotifyRef.current;
-							pluginNotifyRef.current = null;
-							setPluginNotify(null);
-							try {
-								prev?.resolve(null);
-							} catch {}
-							const row = { text: opts.text, actions: opts.actions, resolve };
-							pluginNotifyRef.current = row;
-							setPluginNotify(row);
-						} catch {
-							resolve(null);
-						}
-					}),
-				loadPluginBundle: (pluginId) => {
-					const info = chatRefForPlugins.current.plugins.find((x) => x.id === pluginId);
-					if (!info) return Promise.resolve(false);
-					return ensurePluginViewLoaded(info, chatRefForPlugins.current.pluginsEpoch);
-				},
-				openFileContextMenu: (opts) => {
-					const cleanPath = String(opts.path ?? "")
-						.replace(/\\/g, "/")
-						.replace(/^\/+|\/+$/g, "");
-					const isRoot = !cleanPath;
-					const kind = opts.kind ?? (opts.path.endsWith("/") || isRoot ? "dir" : "file");
-					const label = opts.label ?? (cleanPath ? (cleanPath.split("/").pop() ?? cleanPath) : "workspace");
-					const target = { id: cleanPath, kind, label };
-
-					const isFile = kind === "file";
-					const isDir = kind === "dir" || isRoot;
-					const isList = kind === "list";
-					const referenceCwd = chatRefForPlugins.current.state?.cwd ?? "";
-					const sourcePath = String(opts.path ?? "").replace(/\\/g, "/");
-					const referencePath = /^[A-Za-z]:$/.test(sourcePath)
-						? `${sourcePath}/`
-						: sourcePath.startsWith("/") || /^[A-Za-z]:\//.test(sourcePath) || !referenceCwd
-							? sourcePath
-							: `${referenceCwd.replace(/\\/g, "/").replace(/\/+$/, "")}/${sourcePath}`;
-					const reference: QuickAskReferenceSource | undefined =
-						!isList &&
-						referencePath &&
-						(referenceCwd || referencePath.startsWith("/") || /^[A-Za-z]:\//.test(referencePath))
-							? { kind: isDir ? "directory" : "file", path: referencePath, cwd: referenceCwd || undefined }
-							: undefined;
-
-					const entries = (uiSlotsRef.current["contextmenu.file"] ?? []).map((entry) => {
-						if (entry.source !== "host") {
-							if (isDir && entry.when?.includes("file.isFile")) return { ...entry, hidden: true };
-							if (isFile && entry.when?.includes("file.isDir")) return { ...entry, hidden: true };
-							return entry;
-						}
-						switch (entry.id) {
-							case "host:file-quick-ask":
-								return chatRefForPlugins.current.settings?.quickAskReferenceMenus !== false && reference
-									? entry
-									: { ...entry, hidden: true };
-							case "host:file-compress":
-							case "host:file-compress-download":
-								return !isList ? entry : { ...entry, hidden: true };
-							case "host:file-extract":
-								return isFile && isExtractableArchive(label) ? entry : { ...entry, hidden: true };
-							case "host:file-upload":
-								return isDir || isList ? { ...entry, label: t("uploadToFolder") } : { ...entry, hidden: true };
-							case "host:file-upload-folder":
-								return isDir || isList ? entry : { ...entry, hidden: true };
-							case "host:file-open":
-							case "host:file-download":
-							case "host:file-open-default":
-								return isFile ? entry : { ...entry, hidden: true };
-							case "host:file-attach-ref":
-								return isFile ? entry : { ...entry, hidden: true };
-							case "host:file-attach-folder":
-								return isDir ? entry : { ...entry, hidden: true };
-							case "host:file-reveal":
-								return !isList ? entry : { ...entry, hidden: true };
-							case "host:file-enter":
-							case "host:file-open-project":
-							case "host:file-add-root":
-								return { ...entry, hidden: true };
-							case "host:file-new-file":
-							case "host:file-new-dir":
-							case "host:file-paste":
-								return isDir || isList ? entry : { ...entry, hidden: true };
-							case "host:file-rename":
-							case "host:file-duplicate":
-							case "host:file-cut":
-							case "host:file-copy":
-							case "host:file-delete":
-								return !isList && !isRoot ? entry : { ...entry, hidden: true };
-							case "host:file-copy-name":
-							case "host:file-copy-path":
-							case "host:file-copy-rel":
-								return !isList ? entry : { ...entry, hidden: true };
-							case "host:file-refresh":
-								return isList ? entry : { ...entry, hidden: true };
-							default:
-								return entry;
-						}
-					});
-					if (contextMenuItems(entries).length === 0) return;
-
-					openContextMenu({
-						x: opts.x,
-						y: opts.y,
-						slot: "contextmenu.file",
-						target,
-						entries,
-						onHostAction: (entry, tg) => {
-							if (entry.id === "host:file-quick-ask") {
-								if (reference) openQuickAsk({ reference });
-								return;
-							}
-							if (opts.onHostAction) {
-								const res = opts.onHostAction(entry.id, tg);
-								if (res !== undefined) return res;
-							}
-							switch (entry.id) {
-								case "host:file-reveal":
-									send({ type: "file_reveal", path: tg.id });
-									break;
-								case "host:file-open-default":
-									if (tg.kind === "file") send({ type: "file_open_default", path: tg.id });
-									break;
-								case "host:file-copy-name":
-									void navigator.clipboard?.writeText(tg.label ?? tg.id);
-									pushNotice("info", t("copied"));
-									break;
-								case "host:file-copy-rel":
-									void navigator.clipboard?.writeText(tg.id);
-									pushNotice("info", t("copied"));
-									break;
-								case "host:file-copy-path": {
-									const cwd = chatRefForPlugins.current.state?.cwd ?? "";
-									const full = cwd ? `${cwd.replace(/\\/g, "/").replace(/\/+$/, "")}/${tg.id}` : tg.id;
-									void navigator.clipboard?.writeText(full);
-									pushNotice("info", t("copied"));
-									break;
-								}
-							}
-						},
-					});
-				},
-			}),
-		);
-		return () => installPluginHostApi(null);
-	}, [send]);
 	const [leftWidth, setLeftWidth] = useState(() => readPanelWidth("left"));
 	const [rightWidth, setRightWidth] = useState(() => readPanelWidth("right"));
 	const resizeLeft = useCallback((w: number) => setLeftWidth(w), []);
@@ -1083,6 +652,35 @@ export function App() {
 		resolve: (v: string | null) => void;
 	} | null>(null);
 	const pluginNotifyRef = useRef<typeof pluginNotify>(null);
+	// 插件视图 / Host API / OCR 安装器等宿主副作用（状态由 hook 持有，挂起态 ref/setter 从这里注入）
+	const {
+		pluginViews,
+		failedPluginViews,
+		setOpenModalId,
+		openModalEntry,
+		openModalPluginId,
+		pluginDirPicker,
+		setPluginDirPicker,
+		pluginModelPicker,
+		setPluginModelPicker,
+	} = useAppPluginHost({
+		chat,
+		send,
+		t,
+		locale,
+		setView,
+		enabledPlugins,
+		uiSlots,
+		pushNotice,
+		pluginPathConfirmRef,
+		setPluginPathConfirm,
+		pluginDialogRef,
+		setPluginDialog,
+		setPluginDialogSel,
+		setPluginDialogInput,
+		pluginNotifyRef,
+		setPluginNotify,
+	});
 	const [answeredPathRequests, setAnsweredPathRequests] = useState<Set<string>>(() => new Set());
 	const answerPathRequest = (id: string, ok: boolean) => {
 		send({ type: "plugin_path_response", id, ok });
@@ -1117,117 +715,24 @@ export function App() {
 		setActiveGroupId,
 	});
 
-	useEffect(() => {
-		const onPluginRunCommand = (e: Event) => {
-			const detail = (e as CustomEvent<{ title?: string; command?: string }>).detail;
-			const title = detail?.title || t("pluginCommandFallback");
-			const command = detail?.command;
-			if (!command || !chat.ready) return;
-			const def: CommandDef = { name: title, command, cwd: "${pwd}" };
-			const existing = chat.terminals.find((tm) => tm.title === title);
-			let targetId: string;
-			if (existing) {
-				terminal.restart(existing.id);
-				send({
-					type: "run_command",
-					terminalId: existing.id,
-					conversationId: existing.conversationId,
-					command: def,
-					cols: 80,
-					rows: 24,
-				});
-				targetId = existing.id;
-			} else {
-				targetId = randomUuid();
-				terminal.create({
-					id: targetId,
-					conversationId: chat.activeConversationId || chat.state?.conversationId || "",
-					title,
-					cwd: chat.state?.cwd ?? "",
-					cols: 80,
-					rows: 24,
-					running: true,
-					exitCode: null,
-					command: def,
-				});
-			}
-			terminal.select(targetId);
-			setTermDrawerOpen(true);
-			setView("terminal");
-		};
-		window.addEventListener("pi-web-ui:plugin-run-command", onPluginRunCommand);
-		window.addEventListener("pi-web-ui:run-command", onPluginRunCommand);
-		const onSwitchConversation = (e: Event) => {
-			const id = (e as CustomEvent<string>).detail;
-			if (typeof id === "string" && id) {
-				setView((prev) => (prev !== "chat" ? "chat" : prev));
-				send({ type: "switch_conversation", id });
-				focusComposer();
-			}
-		};
-		window.addEventListener("pi-web-ui:switch-conversation", onSwitchConversation);
-		return () => {
-			window.removeEventListener("pi-web-ui:plugin-run-command", onPluginRunCommand);
-			window.removeEventListener("pi-web-ui:run-command", onPluginRunCommand);
-			window.removeEventListener("pi-web-ui:switch-conversation", onSwitchConversation);
-		};
-	}, [chat, terminal, send]);
-
 	// Ctrl+K / Cmd+K opens global search (also reachable via the topbar button).
 	const [sound, setSound] = useState<SoundSettings>(loadSoundSettings);
 	const [tts, setTts] = useState<TtsSettings>(loadTtsSettings);
 	const { themes, theme, switchTheme, reloadThemes } = useTheme();
 	useWallpaperEffect();
-	useEffect(() => {
-		try {
-			if (typeof emitPluginHostTheme === "function") emitPluginHostTheme(theme ?? "");
-		} catch {}
-	}, [theme]);
-	useEffect(() => {
-		try {
-			if (typeof emitPluginHostLocale === "function") emitPluginHostLocale(locale);
-		} catch {}
-	}, [locale]);
-	useEffect(() => {
-		try {
-			if (typeof emitPluginHostView === "function") emitPluginHostView(view);
-		} catch {}
-	}, [view]);
-	useEffect(() => {
-		try {
-			const m = chat.state?.model;
-			const mid = m ? `${m.provider}/${m.id}` : null;
-			if (typeof emitPluginHostModel === "function") emitPluginHostModel(mid);
-		} catch {}
-	}, [chat.state?.model?.provider, chat.state?.model?.id]);
-	useEffect(() => {
-		if (!pluginDialog) return;
-		const onKey = (e: KeyboardEvent) => {
-			if (e.key !== "Escape") return;
-			const cur = pluginDialogRef.current;
-			pluginDialogRef.current = null;
-			setPluginDialog(null);
-			try {
-				if (!cur) return;
-				if (cur.kind === "confirm") cur.resolve(false);
-				else cur.resolve({ ok: false });
-			} catch {}
-		};
-		document.addEventListener("keydown", onKey);
-		return () => document.removeEventListener("keydown", onKey);
-	}, [pluginDialog]);
-	useEffect(() => {
-		if (!pluginNotify) return;
-		const timer = setTimeout(() => {
-			const cur = pluginNotifyRef.current;
-			pluginNotifyRef.current = null;
-			setPluginNotify(null);
-			try {
-				cur?.resolve(null);
-			} catch {}
-		}, 8000);
-		return () => clearTimeout(timer);
-	}, [pluginNotify]);
+	useAppPluginEvents({
+		theme,
+		locale,
+		view,
+		modelProvider: chat.state?.model?.provider,
+		modelId: chat.state?.model?.id,
+		pluginDialog,
+		pluginDialogRef,
+		setPluginDialog,
+		pluginNotify,
+		pluginNotifyRef,
+		setPluginNotify,
+	});
 	const prevStreamingMapRef = useRef<Map<string, boolean> | null>(null);
 	const prevActiveIdRef = useRef<string | null>(null);
 	const prevEngineRef = useRef<string | undefined>(chat.engine);
