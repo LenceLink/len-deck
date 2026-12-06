@@ -312,7 +312,7 @@ const commitTargetText = async () =>
 		.textContent()
 		.catch(() => "")) ?? "";
 const syncButton = (label) => page.locator(`.scm-sync button:has-text("${label}")`).first();
-const stageAllBtn = () => page.locator(".scm-filter .scm-stage-all");
+const stageAllBtn = () => page.locator(".scm-stage-all").first();
 const unstageAllBtn = () => page.locator(".scm-files-header .scm-unstage-all");
 
 /** 当前渲染出来的终端文本（xterm DOM 渲染器把每行写进 .xterm-rows）。 */

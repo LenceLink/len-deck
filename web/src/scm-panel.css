@@ -526,6 +526,18 @@
 
 /* 手机：面板贴底、行更高 */
 @media (max-width: 640px) {
+	/* 窄屏下筛选框与“全部添加”同行会把按钮挤出右边缘，改为换行后独占下一行靠右 */
+	.scm-filter {
+		flex-wrap: wrap;
+	}
+
+	.scm-filter input {
+		flex: 1 1 calc(100% - 18px);
+	}
+
+	.scm-filter .scm-stage-all {
+		margin-left: auto;
+	}
 	.scm-pal-backdrop {
 		align-items: flex-end;
 		padding: 0;

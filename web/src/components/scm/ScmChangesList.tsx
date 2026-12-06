@@ -73,7 +73,7 @@ export function ScmChangesList({
 	const unstagedSummary = useMemo(() => sumScmStats(groups.unstaged, stats), [groups.unstaged, stats]);
 	const hasUnstaged = allGroups.unstaged.length > 0;
 
-	// “全部添加”固定在“更改”标题行下方靠右：有筛选栏时贴在筛选栏右端，工作区干净时独占一行；
+	// “全部添加”固定在“更改”标题行下方靠右：有筛选栏时贴在筛选栏右端（手机窄屏由 CSS 换到下一行），工作区干净时独占一行；
 	// 干净或全部已暂存时置灰（与“全部提交”一致）
 	const stageAllButton = (
 		<button
