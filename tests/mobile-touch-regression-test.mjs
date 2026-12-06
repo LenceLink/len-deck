@@ -59,7 +59,9 @@ const SESSIONS_DIR = join(AGENT_DIR, "sessions");
 mkdirSync(SESSIONS_DIR, { recursive: true });
 const sessionFile = join(SESSIONS_DIR, `2026-12-06T00-00-00-000Z_${sessionId}.jsonl`);
 const baseTs = Date.now() - 300_000;
-const lines = [JSON.stringify({ type: "session", version: 3, id: sessionId, cwd: WORK, timestamp: new Date(baseTs).toISOString() })];
+const lines = [
+	JSON.stringify({ type: "session", version: 3, id: sessionId, cwd: WORK, timestamp: new Date(baseTs).toISOString() }),
+];
 const OVERFLOW_BODY = [
 	"窄屏溢出检测样本：",
 	"超长路径：`/very/long/nested/workspace/directory/segment_alpha_beta_gamma_delta/sub_module_component_implementation_detail/index.mobile.touch.regression.tsx:1234-5678`",
@@ -83,10 +85,15 @@ for (let i = 1; i <= 60; i++) {
 			id: uId,
 			parentId: prevId,
 			timestamp: new Date(ts).toISOString(),
-			message: { role: "user", timestamp: ts, content: [{ type: "text", text: `第 ${i} 轮测试消息：请检查窄屏触控与滚动稳定性。` }] },
+			message: {
+				role: "user",
+				timestamp: ts,
+				content: [{ type: "text", text: `第 ${i} 轮测试消息：请检查窄屏触控与滚动稳定性。` }],
+			},
 		}),
 	);
-	const body = i === 60 ? OVERFLOW_BODY : `第 ${i} 轮回复：${"移动端触控滚动回归校验文本，用于撑开消息列表高度。".repeat(4)}`;
+	const body =
+		i === 60 ? OVERFLOW_BODY : `第 ${i} 轮回复：${"移动端触控滚动回归校验文本，用于撑开消息列表高度。".repeat(4)}`;
 	lines.push(
 		JSON.stringify({
 			type: "message",
@@ -153,10 +160,22 @@ let server;
 let browser;
 
 async function startServer() {
+	// 隔离环境：清除宿主服务注入的 PI_WEB_* 认证/引擎/域名白名单变量，避免干扰隔离测试服
+	const cleanEnv = { ...process.env };
+	for (const k of [
+		"PI_WEB_TOKEN",
+		"PI_WEB_ENGINE",
+		"PI_WEB_ALLOW_HOSTS",
+		"PI_WEB_ALLOW_ORIGINS",
+		"PI_WEB_LAUNCHED_BY",
+		"PI_WEB_SERVICE_NAME",
+	]) {
+		delete cleanEnv[k];
+	}
 	server = spawn(process.execPath, [join(REPO, "dist", "server", "index.js")], {
 		cwd: REPO,
 		env: {
-			...process.env,
+			...cleanEnv,
 			PI_WEB_PORT: String(PORT),
 			PI_WEB_HOST: "127.0.0.1",
 			PI_WEB_CWD: WORK,
@@ -228,7 +247,7 @@ function makeSwipe(cdp) {
 			await cdp.send("Input.dispatchTouchEvent", {
 				type: "touchMove",
 				touchPoints: [{ x: x0 + (x1 - x0) * k, y: y0 + (y1 - y0) * k }],
-		});
+			});
 			if (stepMs) await sleep(stepMs);
 		}
 		if (end) await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
@@ -237,7 +256,7 @@ function makeSwipe(cdp) {
 
 /** 弧线滑动：以给定步数沿二次贝塞尔曲线派发触点 */
 function makeArcSwipe(cdp) {
-	return async (p0, p1, p2, { steps = 12, stepMs = 25 } = {}) {
+	return async (p0, p1, p2, { steps = 12, stepMs = 25 } = {}) => {
 		await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: p0.x, y: p0.y }] });
 		for (let i = 1; i <= steps; i++) {
 			const t = i / steps;
@@ -248,6 +267,7 @@ function makeArcSwipe(cdp) {
 		}
 		await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 	};
+}
 
 try {
 	console.log(`启动隔离测试服 (port=${PORT}, chrome=${executablePath})`);
@@ -286,15 +306,13 @@ try {
 	const menuBtn = page.locator(".topbar button, button.menu-btn").first();
 	if (await menuBtn.count()) await menuBtn.click().catch(() => {});
 	await sleep(500);
-	const historyRow = page.locator(".panel-left .panel-sessions .lp-row").filter({ hasText: SEED_TITLE }).first();
+	const historyRow = page.locator(".panel-left .lp-row").filter({ hasText: SEED_TITLE }).first();
 	await historyRow.waitFor({ state: "visible", timeout: 15_000 });
 	await historyRow.click();
 	// 等待消息渲染并自动贴底
-	await page.waitForFunction(
-		() => document.querySelectorAll(".messages .msg").length >= 10,
-		undefined,
-		{ timeout: 15_000 },
-	);
+	await page.waitForFunction(() => document.querySelectorAll(".messages .msg").length >= 10, undefined, {
+		timeout: 15_000,
+	});
 	await sleep(1200);
 	// 关闭抽屉（若仍打开）
 	if ((await drawerLeft(page)).open) {
@@ -322,7 +340,8 @@ try {
 	});
 	await sleep(500);
 	await page.evaluate(() => {
-		const last = document.querySelector(".messages .msg:last-of-type") || document.querySelector(".messages").lastElementChild;
+		const msgs = document.querySelectorAll(".messages .msg");
+		const last = msgs[msgs.length - 1] || document.querySelector(".messages").lastElementChild;
 		const probe = document.createElement("div");
 		probe.id = "pw-stream-probe";
 		probe.style.whiteSpace = "pre-wrap";
@@ -335,11 +354,13 @@ try {
 	});
 	await sleep(300);
 	const swipeUp = makeSwipe(cdp);
-	// 手指上滑：content 向上滚 → scrollTop 减小，用户离开底部进入阅读态
+	// 手指向下滑（y 220→640）：内容向下拉动，scrollTop 减小，用户离开底部向上阅读历史消息
 	// 取消息区中部坐标，避开顶部指示条与底部输入区
-	const swipeUpY0 = 520;
-	const swipeUpY1 = 200;
-	await swipeUp(195, swipeUpY0, 195, swipeUpY1, { steps: 14, stepMs: 25 });
+	const pullDownY0 = 220;
+	const pullDownY1 = 640;
+	await swipeUp(195, pullDownY0, 195, pullDownY1, { steps: 14, stepMs: 25 });
+	await sleep(180);
+	await swipeUp(195, pullDownY0, 195, pullDownY1, { steps: 14, stepMs: 25 });
 	await sleep(350);
 	const s1 = await metrics(page);
 	await sleep(2600);
@@ -374,29 +395,28 @@ try {
 	await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 	await sleep(300);
 	const clickOk = await page.evaluate(() => window.__clickProbe());
-	// 从左边缘纯水平右滑（x 12→140, y 420）应拉出左侧抽屉
-	await swipeUp(12, 420, 140, 420, { steps: 8, stepMs: 45 });
+	// 从左半屏内部纯水平右滑（x 120→260, y 420）应拉出左侧抽屉（锁死半屏触发定制不退化）
+	await swipeUp(120, 420, 260, 420, { steps: 8, stepMs: 45 });
 	await sleep(500);
 	await page.evaluate(() => delete window.__clickProbe);
-	const dEdge = await drawerLeft(page);
+	const dHalf = await drawerLeft(page);
 	check(
-		"2. 中部斜滑不误拉抽屉且不吞点击；边缘右滑可拉出抽屉",
-		!dMid.open && clickOk && dEdge.open,
-		`midOpen=${dMid.open} clickOk=${clickOk} edgeOpen=${dEdge.open} edgeTx=${dEdge.tx}`,
+		"2. 中部斜滑不误拉抽屉且不吞点击；左半屏纯横滑可拉出抽屉",
+		!dMid.open && clickOk && dHalf.open,
+		`midOpen=${dMid.open} clickOk=${clickOk} halfOpen=${dHalf.open} halfTx=${dHalf.tx}`,
 	);
 
 	// 关回抽屉以便继续后续断言
-	if (dEdge.open) {
+	if (dHalf.open) {
 		await swipeUp(350, 420, 100, 420, { steps: 10, stepMs: 45 });
 		await sleep(500);
 	}
 
 	// ---- 断言 3：非粘底阅读态下输入框多行增高，.messages scrollTop 不跳动 ----
-	// 先用真实触摸上滑进入非粘底态
-	await page.evaluate(() => {
-		const m = document.querySelector(".messages");
-		m.scrollTop = Math.max(0, m.scrollHeight - m.clientHeight - 1500);
-	});
+	// 先用真实触摸下拉进入非粘底阅读态（触发 touchstart/touchmove 正常脱离吸底）
+	await swipeUp(195, 220, 195, 640, { steps: 12, stepMs: 25 });
+	await sleep(180);
+	await swipeUp(195, 220, 195, 640, { steps: 12, stepMs: 25 });
 	await sleep(400);
 	const cBefore = await metrics(page);
 	await page.locator(".inputbar textarea").fill("第一行\n第二行\n第三行\n第四行\n第五行\n第六行");
@@ -405,10 +425,12 @@ try {
 	await page.locator(".inputbar textarea").fill("");
 	await sleep(300);
 	// 判据：输入框增高后 scrollTop 漂移 <=20px（非粘底态下不得把阅读位置拉走）
+	// 输入区增高会让 .messages 的 clientHeight 变小，这是「确实增高了」的直接证据
+	const composerGrew = cBefore && cAfter && cAfter.ch < cBefore.ch - 4;
 	check(
 		"3. 非粘底阅读态下输入框多行增高不引起消息区跳动",
-		cBefore && cAfter && Math.abs(cAfter.st - cBefore.st) <= 20,
-		`st ${Math.round(cBefore?.st)} → ${ Math.round(cAfter?.st)}`,
+		composerGrew && Math.abs(cAfter.st - cBefore.st) <= 20,
+		`st ${Math.round(cBefore?.st)} → ${Math.round(cAfter?.st)} (Δ${Math.round((cAfter?.st ?? 0) - (cBefore?.st ?? 0))}px), messages clientHeight ${cBefore?.ch} → ${cAfter?.ch}`,
 	);
 
 	// ---- 断言 4：窄屏长路径 / 长代码块 / 宽表格 / 长工具卡头 → 零横向溢出 ----
@@ -422,31 +444,32 @@ try {
 		const m = document.querySelector(".messages");
 		return { docW: doc.scrollWidth, innerW: window.innerWidth, msgW: m.scrollWidth, msgCW: m.clientWidth };
 	});
-	check(
-		"4. 窄屏长路径/代码块/宽表格零横向溢出",
-		ov.docW <= ov.innerW && ov.msgW <= ov.msgCW + 2,
-		JSON.stringify(ov),
-	);
-
+	check("4. 窄屏长路径/代码块/宽表格零横向溢出", ov.docW <= ov.innerW && ov.msgW <= ov.msgCW + 2, JSON.stringify(ov));
 
 	// ---- 断言 5：上拉到顶部附近触发加载更早消息，视口不异常跳回底部 ----
+	const p5Before = await metrics(page);
 	await page.evaluate(() => {
 		const m = document.querySelector(".messages");
 		m.scrollTop = 0;
 	});
-	await sleep(500);
+	await sleep(600);
 	const topBtn = page.locator(".messages-top-btn").first();
 	const hasTopBtn = (await topBtn.count()) > 0 && (await topBtn.isVisible().catch(() => false));
 	if (hasTopBtn) {
 		await topBtn.click();
-		await sleep(1200);
+		// 等待分页前插完成（earlier_messages 回包 + settlePrepend 锚点补偿）
+		await sleep(1500);
+	} else {
+		// 若触顶已自动触发分页前插，给 settlePrepend 留出落位时间
+		await sleep(1000);
 	}
 	const p5 = await metrics(page);
 	const gap5 = p5.sh - p5.st - p5.ch;
+	// 判据：(a) 触顶自动或点击按钮完成分页前插 → scrollHeight 明显增长；(b) 加载后距底仍 >300，未被拉回底部
 	check(
 		"5. 上拉到顶部附近触发加载更早消息后视口不跳回底部",
-		hasTopBtn && p5.st < p5.sh - p5.ch - 300,
-		`hadBtn=${hasTopBtn} st=${Math.round(p5.st)} gap=${Math.round(gap5)}`,
+		Boolean(p5Before && p5.sh > p5Before.sh + 100 && gap5 > 300),
+		`hadBtn=${hasTopBtn} sh ${p5Before?.sh} → ${p5.sh} st=${Math.round(p5.st)} gap=${Math.round(gap5)}`,
 	);
 
 	await mobileCtx.close();

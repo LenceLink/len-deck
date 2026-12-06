@@ -617,7 +617,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		return () => rail.removeEventListener("wheel", onWheel);
 	}, [disengageStick, scrollRef]);
 
-	const isRecentUserScroll = useCallback((ms = 500) => Date.now() - lastUserScrollAtRef.current < ms, []);
+	const isRecentUserScroll = useCallback((ms = 400) => Date.now() - lastUserScrollAtRef.current < ms, []);
 
 	useEffect(() => () => clearScrollTimers(), [clearScrollTimers]);
 
