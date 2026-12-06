@@ -22,7 +22,7 @@ describe("useChatScroll — 触摸步进方向 / 吸底距离 / 长惯性续期"
 		vi.useRealTimers();
 	});
 
-	function mountHarness() {
+	function mountHarness(overrides?: { hasEarlier?: boolean; loadEarlier?: () => void; onScrollToBottom?: () => void }) {
 		let latest: UseChatScrollReturn | null = null;
 		const scrollEl = document.createElement("div");
 		let st = 500;
@@ -43,8 +43,9 @@ describe("useChatScroll — 触摸步进方向 / 吸底距离 / 长惯性续期"
 				scrollRef,
 				messages: [],
 				questions: [],
-				hasEarlier: false,
-				loadEarlier: () => {},
+				hasEarlier: overrides?.hasEarlier ?? false,
+				loadEarlier: overrides?.loadEarlier ?? (() => {}),
+				onScrollToBottom: overrides?.onScrollToBottom,
 				scheduleActiveFromScroll: () => {},
 				scheduleSweep: () => {},
 			});
@@ -220,5 +221,42 @@ describe("useChatScroll — 触摸步进方向 / 吸底距离 / 长惯性续期"
 		});
 		expect(h.api.escapedRef.current).toBe(true);
 		expect(h.api.stickRef.current).toBe(false);
+	});
+
+	it("[修复] 手势滑回距底 < 36px 重新吸底时，同步触发 onScrollToBottom 防止 viewportRef 停留在 FREE_SCROLL", () => {
+		const onScrollToBottom = vi.fn();
+		const h = mountHarness({ onScrollToBottom });
+		act(() => {
+			h.api.handleTouchStart(touch(300));
+			h.api.handleTouchMove(touch(340)); // 脱离吸底
+		});
+		expect(h.api.stickRef.current).toBe(false);
+		onScrollToBottom.mockClear();
+
+		h.setScrollTop(1380); // 距底 20px < 36px
+		act(() => {
+			h.api.handleTouchMove(touch(320)); // 回推向下
+		});
+		expect(h.api.stickRef.current).toBe(true);
+		expect(onScrollToBottom).toHaveBeenCalledTimes(1);
+	});
+
+	it("[修复] 内容折叠导致 scrollHeight 回缩（dSh < 0）触发浏览器钳位 dSt < 0 时，不误触发 loadEarlier", () => {
+		const loadEarlier = vi.fn();
+		const h = mountHarness({ hasEarlier: true, loadEarlier });
+		h.setScrollHeight(1200);
+		h.setScrollTop(600);
+		act(() => {
+			h.api.onScroll();
+		});
+		loadEarlier.mockClear();
+
+		// 模拟工具卡/思考块自动折叠：内容变矮 300px，浏览器强制钳位 scrollTop 同步减 300px
+		h.setScrollHeight(900);
+		h.setScrollTop(300);
+		act(() => {
+			h.api.onScroll();
+		});
+		expect(loadEarlier).not.toHaveBeenCalled();
 	});
 });

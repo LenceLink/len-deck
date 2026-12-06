@@ -235,6 +235,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 					escapedRef.current = false;
 					stickRef.current = true;
 					setStickBottom(true);
+					opts.onScrollToBottom?.();
 				}
 			}
 		},
@@ -276,6 +277,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 					escapedRef.current = false;
 					stickRef.current = true;
 					setStickBottom(true);
+					opts.onScrollToBottom?.();
 				}
 			}
 		},
@@ -419,9 +421,11 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			} else if (nearBottom && (dSt > 0 || !escapedRef.current)) {
 				stickRef.current = true;
 				escapedRef.current = false;
+				opts.onScrollToBottom?.();
 			}
 		}
-		const isMovingUp = dSt < 0 || Date.now() - userUpwardGestureTimeRef.current < 800;
+		// 内容折叠导致 dSh < 0 时浏览器会钳位减小 scrollTop，不视为用户向上翻阅，避免误触发上拉预加载
+		const isMovingUp = (dSt < 0 && dSh >= 0) || Date.now() - userUpwardGestureTimeRef.current < 800;
 		maybePreloadEarlier(isMovingUp);
 		setStickBottom((prev) => (prev !== stickRef.current ? stickRef.current : prev));
 		scheduleActiveFromScroll();
@@ -564,32 +568,35 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		const el = scrollRef.current;
 		if (!el) return;
 		let queued = false;
+		const pinIfAllowed = () => {
+			const el2 = scrollRef.current;
+			if (!el2) return;
+			if (
+				shouldPinOnDomMutation({
+					now: Date.now(),
+					holdUntil: holdPinUntilRef.current,
+					stuck: stickRef.current,
+					escaped: escapedRef.current,
+				})
+			) {
+				pinToBottom();
+				setStickBottom(true);
+			}
+		};
 		const schedulePin = () => {
 			if (queued) return;
 			queued = true;
 			requestAnimationFrame(() => {
 				queued = false;
-				const el2 = scrollRef.current;
-				if (!el2) return;
-				if (
-					shouldPinOnDomMutation({
-						now: Date.now(),
-						holdUntil: holdPinUntilRef.current,
-						stuck: stickRef.current,
-						escaped: escapedRef.current,
-					})
-				) {
-					pinToBottom();
-					setStickBottom(true);
-				}
+				pinIfAllowed();
 			});
 		};
 		const contentEl = contentRef?.current;
 		let ro: ResizeObserver | null = null;
 		let mo: MutationObserver | null = null;
 		if (contentEl && typeof ResizeObserver !== "undefined") {
-			// 仅监听内容包装器真实尺寸变化，替代整棵子树 MutationObserver，避免高频 token/属性变更刷主线程
-			ro = new ResizeObserver(schedulePin);
+			// 内容层尺寸变化时同帧直接贴底，避免等下一帧 rAF 引起流式上跳闪动
+			ro = new ResizeObserver(pinIfAllowed);
 			ro.observe(contentEl);
 		} else if (typeof MutationObserver !== "undefined") {
 			mo = new MutationObserver(schedulePin);
@@ -625,6 +632,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 					escapedRef.current = false;
 					stickRef.current = true;
 					setStickBottom(true);
+					opts.onScrollToBottom?.();
 				}
 			}
 			el.scrollTop += e.deltaY;

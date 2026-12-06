@@ -1127,16 +1127,22 @@ export const ChatInput = memo(function ChatInput({
 		const isManualFixed = composerH != null && composerH > COMPOSER_MIN_H + 4;
 		let h: number;
 
-		ta.style.height = "auto";
-		const naturalH = ta.scrollHeight;
-
-		if (isManualFixed) {
-			h = Math.min(composerH, maxCap);
-		} else {
-			h = Math.min(Math.max(naturalH, COMPOSER_MIN_H), maxCap);
+		// 测量 naturalH 期间临时锁定容器 minHeight，防止 textarea 瞬间塌缩成 1 行导致上方 .messages 变高并把 scrollTop 向上钳位引起跳动
+		const prevBoxMinH = box.style.minHeight;
+		if (hBefore > 0) box.style.minHeight = `${hBefore}px`;
+		let naturalH: number;
+		try {
+			ta.style.height = "auto";
+			naturalH = ta.scrollHeight;
+			if (isManualFixed) {
+				h = Math.min(composerH, maxCap);
+			} else {
+				h = Math.min(Math.max(naturalH, COMPOSER_MIN_H), maxCap);
+			}
+			ta.style.height = `${h}px`;
+		} finally {
+			box.style.minHeight = prevBoxMinH;
 		}
-
-		ta.style.height = `${h}px`;
 		ta.style.overflowY = naturalH > h ? "auto" : "hidden";
 
 		if (list) {

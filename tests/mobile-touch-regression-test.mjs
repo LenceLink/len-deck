@@ -433,6 +433,43 @@ try {
 		`st ${Math.round(cBefore?.st)} → ${Math.round(cAfter?.st)} (Δ${Math.round((cAfter?.st ?? 0) - (cBefore?.st ?? 0))}px), messages clientHeight ${cBefore?.ch} → ${cAfter?.ch}`,
 	);
 
+	// ---- 断言 3b：贴底态下在输入框逐字输入文字，.messages scrollTop 零回流钳位上跳 ----
+	await page.evaluate(() => {
+		const m = document.querySelector(".messages");
+		m.scrollTop = m.scrollHeight;
+	});
+	await sleep(300);
+	const typeProbe = await page.evaluate(async () => {
+		const m = document.querySelector(".messages");
+		const ta = document.querySelector(".inputbar textarea");
+		if (!m || !ta) return { ok: false, reason: "missing-el" };
+		const startSt = m.scrollTop;
+		const startGap = m.scrollHeight - m.scrollTop - m.clientHeight;
+		let minSt = startSt;
+		let maxDrop = 0;
+		const onScroll = () => {
+			if (m.scrollTop < minSt) minSt = m.scrollTop;
+			const drop = startSt - m.scrollTop;
+			if (drop > maxDrop) maxDrop = drop;
+		};
+		m.addEventListener("scroll", onScroll);
+		const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+		for (const txt of ["你", "你好", "你好世", "你好世界测试单行打字不跳动"]) {
+			setter?.call(ta, txt);
+			ta.dispatchEvent(new Event("input", { bubbles: true }));
+			await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+			const drop = startSt - m.scrollTop;
+			if (drop > maxDrop) maxDrop = drop;
+		}
+		setter?.call(ta, "");
+		ta.dispatchEvent(new Event("input", { bubbles: true }));
+		await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+		m.removeEventListener("scroll", onScroll);
+		const endGap = m.scrollHeight - m.scrollTop - m.clientHeight;
+		return { ok: maxDrop <= 2 && endGap <= 8, startSt, minSt, maxDrop, startGap, endGap };
+	});
+	check("3b. 贴底态下输入框逐字输入单行文字不引起消息区上跳抖动", Boolean(typeProbe?.ok), JSON.stringify(typeProbe));
+
 	// ---- 断言 4：窄屏长路径 / 长代码块 / 宽表格 / 长工具卡头 → 零横向溢出 ----
 	await page.evaluate(() => {
 		const m = document.querySelector(".messages");
