@@ -138,6 +138,21 @@ describe("mergeProviderConfigEntry", () => {
 		]);
 	});
 
+	it("credits 倍率：探测带回来的新值覆盖旧值，表单缺省时保留旧值", () => {
+		const prev = {
+			models: [
+				{ id: "refreshed", credits: "0.10x" },
+				{ id: "kept", credits: "0.69x" },
+			],
+		};
+		const rows = [formModel("refreshed", { credits: " 0.35x " }), formModel("kept")];
+		const merged = mergeProviderConfigEntry(prev, formConfig(rows), rows);
+		expect(merged.models).toEqual([
+			{ id: "refreshed", credits: "0.35x" },
+			{ id: "kept", credits: "0.69x" },
+		]);
+	});
+
 	it("容忍旧条目里的脏数据（非对象 / 缺 id / 空白 id）", () => {
 		const prev = { models: [null, "oops", { name: "无 id" }, { id: "   " }, { id: "ok" }] };
 		const rows = [formModel("ok", { name: "OK" })];

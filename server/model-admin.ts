@@ -132,6 +132,10 @@ export function mergeProviderConfigEntry(
 		else delete merged.contextWindow;
 		if (model.maxTokens) merged.maxTokens = Number(model.maxTokens);
 		else delete merged.maxTokens;
+		// credits 倍率：探测/刷新带回来的新值才覆盖，缺省保留旧值——前端表单不提交
+		// 该字段（ModelConfigModal 只发 id/name/reasoning 等），一律删除会让手动保存
+		// 服务商时把已探测到的倍率清空。
+		if (model.credits?.trim()) merged.credits = model.credits.trim();
 		const thinkingLevelMap = sanitizeThinkingLevelMap(model.thinkingLevelMap);
 		if (thinkingLevelMap) merged.thinkingLevelMap = thinkingLevelMap;
 		if (model.compat && typeof model.compat === "object") merged.compat = model.compat;
