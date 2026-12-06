@@ -64,6 +64,20 @@ export function pickAlways(
 	return out;
 }
 
+/**
+ * 会话切换 / 预览回落时的初始隐藏集合（纯计算，渲染期可安全调用）。
+ * `msgs` 须含普通消息与工具簇 id（簇由调用方用 clusterMessages 展开）；`keepMounted` 为预览回落瞬间
+ * 已挂载的 id，避免已见内容闪成占位。
+ */
+export function computeInitialHiddenSet(
+	ids: readonly { id: string; always: boolean }[],
+	keepMounted?: ReadonlySet<string> | null,
+): Set<string> {
+	const out = new Set<string>();
+	for (const it of ids) if (!it.always && !keepMounted?.has(it.id)) out.add(it.id);
+	return out;
+}
+
 export function estimateMessageHeight(role: string, customType?: string): number {
 	switch (role) {
 		case "user":

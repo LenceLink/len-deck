@@ -10658,6 +10658,13 @@
 		contain-intrinsic-size: auto 180px;
 	}
 
+	/* 触屏设备：快速惯性滚动时 180px 估算高度与真实高度的差会引起跳动，改为始终参与布局 */
+	@media (pointer: coarse) {
+		.msg:not(.msg-streaming):not(:nth-last-child(-n + 16)) {
+			content-visibility: visible;
+		}
+	}
+
 	.msg-meta {
 		display: flex;
 		align-items: baseline;

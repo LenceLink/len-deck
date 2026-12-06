@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	applyPlan,
+	computeInitialHiddenSet,
 	contentFingerprint,
 	estimateMessageHeight,
 	getPlaceholderHeight,
@@ -125,6 +126,28 @@ describe("pickAlways", () => {
 
 	it("空消息集返回空集合", () => {
 		expect(pickAlways([], new Map(), 1600).size).toBe(0);
+	});
+});
+
+describe("computeInitialHiddenSet", () => {
+	const ids = [
+		{ id: "u1", always: false },
+		{ id: "a1", always: true },
+		{ id: "c1", always: false },
+		{ id: "a2", always: true },
+	];
+
+	it("非常驻消息与工具簇进入隐藏集，常驻项不进入", () => {
+		expect(computeInitialHiddenSet(ids)).toEqual(new Set(["u1", "c1"]));
+	});
+
+	it("预览回落：已挂载（keepMounted）的非常驻项保持可见", () => {
+		expect(computeInitialHiddenSet(ids, new Set(["c1"]))).toEqual(new Set(["u1"]));
+	});
+
+	it("空输入或 keepMounted 全覆盖时返回空集", () => {
+		expect(computeInitialHiddenSet([]).size).toBe(0);
+		expect(computeInitialHiddenSet(ids, new Set(["u1", "c1"])).size).toBe(0);
 	});
 });
 
