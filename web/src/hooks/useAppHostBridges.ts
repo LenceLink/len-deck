@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { appendDraftAttachments } from "../composer-draft";
-import { composeToComposer, registerAttachmentSink, registerSessionSwitchSink } from "../composer-bridge";
+import {
+	composeToComposer,
+	focusComposer,
+	registerAttachmentSink,
+	registerSessionSwitchSink,
+} from "../composer-bridge";
 import type { ViewName } from "../components/BarItem.types";
 import { registerFilePreviewHost } from "../file-preview-bridge";
 import { registerImageLightboxHost, type ImageLightboxTarget } from "../image-lightbox-bridge";
@@ -17,6 +22,9 @@ import { resolveInstanceName, syncServerFaviconConfig, useFaviconSettings } from
 import { openDeviceGroup } from "../device-group-navigation";
 import type { PreviewFile } from "../components/FilePreview";
 import { appModalActions } from "./useAppModalState";
+import { randomUuid } from "../uuid";
+import type { AppSend } from "../app-globals";
+import type { ChatState, TerminalMeta } from "../chat/chat-types";
 
 export interface PendingAttachment {
 	path: string;
@@ -42,6 +50,13 @@ export type PluginFileTarget = {
 	declaration: import("../plugin-file-handlers").FileHandlerDeclaration;
 };
 
+/** 终端 API 的最小切片：只声明全局命令事件实际调用的方法 */
+type TerminalApi = {
+	create: (meta: TerminalMeta) => void;
+	restart: (id: string) => void;
+	select: (id: string) => void;
+};
+
 /** 入参全部由 App.tsx 注入：本 hook 不反向依赖入口组件 */
 export interface AppHostBridgesParams {
 	/** 当前会话工作目录，用于推导文档标题 */
@@ -54,6 +69,14 @@ export interface AppHostBridgesParams {
 	setView: (view: ViewName) => void;
 	/** 设置当前打开的群组（会话切换、群组打开事件） */
 	setActiveGroupId: Dispatch<SetStateAction<string | null>>;
+	/** 当前聊天快照（终端命令事件需要读取 terminals / cwd） */
+	chat: ChatState;
+	/** WebSocket 发送函数（运行命令 / 切换会话） */
+	send: AppSend;
+	/** 终端 API（创建 / 重启 / 选中标签） */
+	terminal: TerminalApi;
+	/** 打开终端抽屉（命令执行后展示终端） */
+	setTermDrawerOpen: Dispatch<SetStateAction<boolean>>;
 }
 
 export interface AppHostBridgesResult {
@@ -80,6 +103,10 @@ export function useAppHostBridges({
 	pushNotice,
 	setView,
 	setActiveGroupId,
+	chat,
+	send,
+	terminal,
+	setTermDrawerOpen,
 }: AppHostBridgesParams): AppHostBridgesResult {
 	// 移动端软键盘弹出时浏览器可能上推 layout viewport（visualViewport.offsetTop > 0），同步写入 CSS 变量让顶部固定通知条留在可视区
 	useEffect(() => {
@@ -121,6 +148,62 @@ export function useAppHostBridges({
 		window.addEventListener("pi-web-ui:toast", onPluginToast);
 		return () => window.removeEventListener("pi-web-ui:toast", onPluginToast);
 	}, [pushNotice]);
+	// 全局命令事件：Markdown 代码块「在终端运行」与子代理会话跳转。
+	// 原监听在 App.tsx，2d045136 拆分 hooks 时遗漏迁移，导致按钮点击后只派发事件、无人处理。
+	useEffect(() => {
+		const onRunCommand = (event: Event) => {
+			const detail = (event as CustomEvent<{ title?: string; command?: string }>).detail;
+			const title = detail?.title || t("pluginCommandFallback");
+			const command = detail?.command;
+			if (!command || !chat.ready) return;
+			const def = { name: title, command, cwd: "${pwd}" };
+			const existing = chat.terminals.find((tm) => tm.title === title);
+			let targetId: string;
+			if (existing) {
+				terminal.restart(existing.id);
+				send({
+					type: "run_command",
+					terminalId: existing.id,
+					conversationId: existing.conversationId,
+					command: def,
+					cols: 80,
+					rows: 24,
+				});
+				targetId = existing.id;
+			} else {
+				targetId = randomUuid();
+				terminal.create({
+					id: targetId,
+					conversationId: chat.activeConversationId || chat.state?.conversationId || "",
+					title,
+					cwd: chat.state?.cwd ?? "",
+					cols: 80,
+					rows: 24,
+					running: true,
+					exitCode: null,
+					command: def,
+				});
+			}
+			terminal.select(targetId);
+			setTermDrawerOpen(true);
+			setView("terminal");
+		};
+		window.addEventListener("pi-web-ui:plugin-run-command", onRunCommand);
+		window.addEventListener("pi-web-ui:run-command", onRunCommand);
+		const onSwitchConversation = (event: Event) => {
+			const id = (event as CustomEvent<string>).detail;
+			if (typeof id !== "string" || !id) return;
+			setView("chat");
+			send({ type: "switch_conversation", id });
+			focusComposer();
+		};
+		window.addEventListener("pi-web-ui:switch-conversation", onSwitchConversation);
+		return () => {
+			window.removeEventListener("pi-web-ui:plugin-run-command", onRunCommand);
+			window.removeEventListener("pi-web-ui:run-command", onRunCommand);
+			window.removeEventListener("pi-web-ui:switch-conversation", onSwitchConversation);
+		};
+	}, [chat, terminal, send, setView, setTermDrawerOpen, t]);
 	const projectTitle = useProjectTitle();
 	const faviconSettings = useFaviconSettings();
 	const instanceName = resolveInstanceName(faviconSettings);

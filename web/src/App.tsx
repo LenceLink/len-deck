@@ -335,7 +335,7 @@ export function App() {
 		setLightboxImage,
 		appDragOver,
 		setAppDragOver,
-	} = useAppHostBridges({ cwd, t, pushNotice, setView, setActiveGroupId });
+	} = useAppHostBridges({ cwd, t, pushNotice, setView, setActiveGroupId, chat, send, terminal, setTermDrawerOpen });
 	const tabOn = (tab: string) =>
 		!chat.tabs || tab === "chat" || tab === "devices" || tab === "worktrees" || chat.tabs.includes(tab);
 	const viewTab = viewChosen.startsWith("plugin:") ? "plugins" : viewChosen;
