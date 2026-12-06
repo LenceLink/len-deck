@@ -163,3 +163,52 @@ it("单步纯回复无工具调用时，Worked for 仍保留精确的 assistant 
 	const label = container.querySelector(".work-cluster-label")?.textContent?.trim();
 	expect(label).toBe("Worked for 5s");
 });
+
+it("插队切分的两个工作聚类分别展示各自消息上的 TTFT 与 tok/s", () => {
+	const t0 = 2_000_000;
+	const messages = [
+		{
+			id: "u1",
+			role: "user",
+			content: [{ type: "text", text: "先跑一下构建" }],
+			timestamp: t0,
+		},
+		{
+			id: "a1",
+			role: "assistant",
+			content: [{ type: "toolCall", id: "tc1", name: "bash", arguments: { command: "npm run build" } }],
+			timestamp: t0 + 100,
+			durationMs: 5_000,
+			ttftMs: 1_200,
+			tokensPerSec: 40,
+		},
+		{
+			id: "u2",
+			role: "user",
+			content: [{ type: "text", text: "顺便把服务也重启了" }],
+			timestamp: t0 + 95_000,
+		},
+		{
+			id: "a2",
+			role: "assistant",
+			content: [{ type: "text", text: "已完成" }],
+			timestamp: t0 + 103_000,
+			durationMs: 3_000,
+			ttftMs: 800,
+			tokensPerSec: 50,
+		},
+	] as unknown as UiMessage[];
+
+	renderList(messages, {
+		startedAt: t0 + 95_000,
+		finishedAt: t0 + 103_000,
+		firstTokenAt: t0 + 95_800,
+		ttftMs: 800,
+		tokensPerSec: 50,
+	});
+	const speeds = Array.from(container.querySelectorAll(".work-cluster-speed")).map((el) => el.textContent?.trim());
+	expect(speeds[0]).toContain("40 t/s");
+	expect(speeds[0]).toContain("TTFT 1.2s");
+	expect(speeds[1]).toContain("50 t/s");
+	expect(speeds[1]).toContain("TTFT 0.8s");
+});

@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { applyPiTurnMetrics, PI_TURN_METRICS_TYPE, recordPiTurnMetrics } from "../../server/pi-turn-metrics.js";
+import {
+	applyPiTurnMetrics,
+	hasPiTurnOutput,
+	PI_TURN_METRICS_TYPE,
+	recordPiTurnMetrics,
+} from "../../server/pi-turn-metrics.js";
 import type { UiMessage, UiState } from "../../server/protocol.js";
 
 describe("pi-turn-metrics", () => {
@@ -68,5 +73,27 @@ describe("pi-turn-metrics", () => {
 		const msgs: UiMessage[] = [{ id: "a3", role: "assistant", content: [], timestamp: 4000 }];
 		const hydrated = applyPiTurnMetrics(msgs, { getBranch: () => [] });
 		expect(hydrated).toBe(msgs);
+	});
+
+	it("插队封口可用显式 assistant 时间戳，且不把空段的 duration 写到上一条 assistant", () => {
+		const appendCustomEntry = vi.fn();
+		// 有实际输出的上一段：应封口到指定消息
+		recordPiTurnMetrics(
+			{ appendCustomEntry },
+			{ startedAt: 1000, firstTokenAt: 1800, ttftMs: 800, tokensPerSec: 50 },
+			undefined,
+			2000,
+		);
+		expect(appendCustomEntry).toHaveBeenCalledWith(PI_TURN_METRICS_TYPE, {
+			assistantTimestamp: 2000,
+			firstTokenAt: 1800,
+			ttftMs: 800,
+			tokensPerSec: 50,
+		});
+
+		// 空段（无 firstTokenAt/outputTokens/stepUsages）不满足输出判定，调用方不会封口
+		expect(hasPiTurnOutput({ startedAt: 3000, finishedAt: 4000 })).toBe(false);
+		expect(hasPiTurnOutput({ startedAt: 3000, firstTokenAt: 3500 })).toBe(true);
+		expect(hasPiTurnOutput({ startedAt: 3000, outputTokens: 1 })).toBe(true);
 	});
 });

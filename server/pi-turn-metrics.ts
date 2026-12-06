@@ -24,14 +24,28 @@ function finitePositive(v: unknown): number | undefined {
 	return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : undefined;
 }
 
+/** 判断一段 PI 回合计时是否已产生模型输出（无输出的空段不落盘，避免污染上一条 assistant 消息）。 */
+export function hasPiTurnOutput(turnTiming: TurnTimingLike | null | undefined): boolean {
+	if (!turnTiming) return false;
+	return (
+		typeof turnTiming.firstTokenAt === "number" ||
+		(typeof turnTiming.outputTokens === "number" && turnTiming.outputTokens > 0) ||
+		(Array.isArray(turnTiming.stepUsages) && turnTiming.stepUsages.length > 0)
+	);
+}
+
 /**
  * Pi 引擎回合正常结束时，将内存态 TurnTiming 的 TTFT / tokensPerSec / durationMs 落盘为轻量 custom entry，
  * 避免会话退出后作为历史回放打开时丢失首字延迟与输出速率。
+ *
+ * `assistantTimestampOverride` 用于运行中插队（steer/follow-up）把上一段指标封口到指定的最后一条 assistant 消息；
+ * 不传时仍从 `eventMessages` 中取最后一条 assistant 消息。
  */
 export function recordPiTurnMetrics(
 	sessionManager: SessionManagerLike | undefined,
 	turnTiming: TurnTimingLike | null | undefined,
 	eventMessages: unknown,
+	assistantTimestampOverride?: number,
 ): void {
 	if (!sessionManager?.appendCustomEntry || !turnTiming) return;
 	const ttftMs = finitePositive(turnTiming.ttftMs);
@@ -46,8 +60,11 @@ export function recordPiTurnMetrics(
 	const firstTokenAt = finitePositive(turnTiming.firstTokenAt);
 	if (ttftMs === undefined && tokensPerSec === undefined && durationMs === undefined) return;
 
-	let assistantTimestamp: number | undefined;
-	if (Array.isArray(eventMessages)) {
+	let assistantTimestamp =
+		typeof assistantTimestampOverride === "number" && Number.isFinite(assistantTimestampOverride)
+			? assistantTimestampOverride
+			: undefined;
+	if (assistantTimestamp === undefined && Array.isArray(eventMessages)) {
 		for (let i = eventMessages.length - 1; i >= 0; i--) {
 			const m = eventMessages[i] as { role?: unknown; timestamp?: unknown } | undefined;
 			if (m?.role === "assistant" && typeof m.timestamp === "number" && Number.isFinite(m.timestamp)) {

@@ -1,7 +1,12 @@
 import "./patch-remote-catalog.js";
 import { applyQueueModesToSession } from "./queue-modes.js";
 import { startTurnTiming, finishTurnTiming } from "./turn-timing.js";
-import { applyPiTurnMetrics, recordPiTurnMetrics, withHistoricalCompactions } from "./pi-turn-metrics.js";
+import {
+	applyPiTurnMetrics,
+	hasPiTurnOutput,
+	recordPiTurnMetrics,
+	withHistoricalCompactions,
+} from "./pi-turn-metrics.js";
 import { PendingQuestion, type QuestionResult } from "./pending-question.js";
 import { formatSubagentsCompletionNotice } from "./subagent-notify.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -6643,7 +6648,9 @@ export class ClientSession {
 						conv.lastRetrySummary = null;
 					}
 					finishTurnTiming(conv);
-					recordPiTurnMetrics(conv.session.sessionManager, conv.turnTiming, event.messages);
+					if (hasPiTurnOutput(conv.turnTiming)) {
+						recordPiTurnMetrics(conv.session.sessionManager, conv.turnTiming, event.messages);
+					}
 					conv.promptInFlight = false;
 					Object.assign(this.notificationTurn(conv), mobileNotificationOutcome(event.messages), { settled: true });
 				}
@@ -6802,10 +6809,14 @@ export class ClientSession {
 				} catch {}
 				const mm = event.message as {
 					role?: string;
+					timestamp?: number;
 					stopReason?: unknown;
 					content?: unknown;
 					usage?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
 				};
+				if (mm?.role === "assistant" && typeof mm.timestamp === "number" && Number.isFinite(mm.timestamp)) {
+					conv.lastAssistantMessageTs = mm.timestamp;
+				}
 				if (!conv.turnFirstTokenSeen && mm?.role === "assistant") {
 					conv.turnFirstTokenSeen = true;
 					const now = Date.now();
@@ -6828,6 +6839,18 @@ export class ClientSession {
 				}
 				if (mm?.role === "user") {
 					this.bindOrStartWorkspaceSnapshotForUserMessage(conv);
+					// 运行中插队/跟进的用户消息会把工作聚类切成新的一段：先把上一段 TTFT/OTPS 封口到其最后一条
+					// assistant 消息，再从本条消息重新计时，保证每个工作聚类都有独立指标（与 agy-acp 的 steer 处理一致）。
+					const userIndex = (conv.turnUserMessageCount ?? 0) + 1;
+					conv.turnUserMessageCount = userIndex;
+					if (userIndex > 1) {
+						if (hasPiTurnOutput(conv.turnTiming)) {
+							recordPiTurnMetrics(conv.session.sessionManager, conv.turnTiming, undefined, conv.lastAssistantMessageTs);
+						}
+						conv.turnTiming = { startedAt: conv.turnStartAt ?? Date.now(), inToolWait: false };
+						piTurnGenState.set(conv, { turnGenAccumMs: 0 });
+						conv.turnFirstTokenSeen = false;
+					}
 					break;
 				}
 				if (mm?.role !== "assistant") break;
@@ -6911,6 +6934,8 @@ export class ClientSession {
 				Object.assign(this.notificationTurn(conv), { settled: false, error: false, aborted: false });
 				piTurnGenState.set(conv, { turnGenAccumMs: 0 });
 				startTurnTiming(conv, Date.now(), true);
+				conv.turnUserMessageCount = 0;
+				conv.lastAssistantMessageTs = undefined;
 				conv.promptInFlight = false;
 				if (conv.pendingPluginRunId) {
 					conv.pluginRunId = conv.pendingPluginRunId;

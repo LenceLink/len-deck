@@ -20,13 +20,7 @@ import type { NativeCliBinding } from "../native-cli-state.js";
 import type { ModelRetryRecord } from "../model-error.js";
 import type { MobileNotificationTurn } from "../mobile-notification-events.js";
 import type { TerminalManager } from "../terminals.js";
-import type {
-	GoalStatus,
-	NativeCliConversation,
-	UiMessage,
-	UiServiceInfo,
-	UiState,
-} from "../protocol.js";
+import type { GoalStatus, NativeCliConversation, UiMessage, UiServiceInfo, UiState } from "../protocol.js";
 
 /** 当服务器处于 quiesce 排空态时拒绝新写入/新会话启动的错误 */
 export class QuiesceRejectedError extends Error {
@@ -205,5 +199,9 @@ export interface Conversation {
 	promptInFlight?: boolean;
 	turnFirstTokenSeen?: boolean;
 	turnStartAt?: number;
+	/** 本次 agent run 内已结束的用户消息数（含插队/跟进），用于把 PI 回合切成与工作聚类一致的分段。 */
+	turnUserMessageCount?: number;
+	/** 本次 agent run 内最后一条 assistant 消息的时间戳，插队时用于把上一段指标封口到它。 */
+	lastAssistantMessageTs?: number;
 	lastTurnBaseTokens?: number;
 }
