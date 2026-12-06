@@ -1774,6 +1774,17 @@ const SNAPSHOT_RETRY_MS = 250;
 const ATTACH_SLOW_NOTICE_MS = 8_000;
 
 const serializedCache = new WeakMap<ServerMessage, string>();
+const UNBIND_SHARED_MSG_TYPES = new Set(
+	"new_chat,new_cli_chat,switch_session,switch_conversation,open_scheduled_conversation,open_shared_conversation,take_over_conversation,set_cwd".split(
+		",",
+	),
+);
+const BROKER_ROUTED_MSG_TYPES = new Set(
+	"prompt,new_chat,new_cli_chat,switch_conversation,switch_session,dismiss_conversation,rename_conversation,pin_conversation,delete_session,rename_session,pin_session,list_sessions,search_sessions,set_cwd,remove_project".split(
+		",",
+	),
+);
+
 function serializeShared(msg: ServerMessage): string {
 	let s = serializedCache.get(msg);
 	if (s === undefined) {
@@ -2010,43 +2021,17 @@ wss.on("connection", (ws) => {
 			return;
 		}
 		const cidForRoute = clientId;
-		// 导航/切换类消息在进入多引擎 broker 之前统一解除跨引擎共享绑定，
-		// 避免 broker 自行 handled 或转发给其他引擎时残留 pi 侧只读共享会话。
-		if (
-			msg.type === "new_chat" ||
-			msg.type === "new_cli_chat" ||
-			msg.type === "switch_session" ||
-			msg.type === "switch_conversation" ||
-			msg.type === "open_scheduled_conversation" ||
-			msg.type === "open_shared_conversation" ||
-			msg.type === "take_over_conversation" ||
-			msg.type === "set_cwd"
-		) {
-			service.closeSharedConversation?.(cidForRoute);
-		}
-		if (
-			broker &&
-			(msg.type === "prompt" ||
-				msg.type === "new_chat" ||
-				msg.type === "new_cli_chat" ||
-				msg.type === "switch_conversation" ||
-				msg.type === "switch_session" ||
-				msg.type === "dismiss_conversation" ||
-				msg.type === "rename_conversation" ||
-				msg.type === "pin_conversation" ||
-				msg.type === "delete_session" ||
-				msg.type === "rename_session" ||
-				msg.type === "pin_session" ||
-				msg.type === "list_sessions" ||
-				msg.type === "search_sessions" ||
-				msg.type === "set_cwd" ||
-				msg.type === "remove_project")
-		) {
+		// 导航/切换类消息在进入多引擎 broker 之前统一解除跨引擎共享绑定，避免残留 pi 侧只读共享会话。
+		if (UNBIND_SHARED_MSG_TYPES.has(msg.type)) service.closeSharedConversation?.(cidForRoute);
+		if (broker && BROKER_ROUTED_MSG_TYPES.has(msg.type)) {
 			void broker
 				.routeMessage(msg)
 				.then(({ handled, targetCs, targetService, rewrittenMsg }) => {
-					if (!handled && targetCs && !closed)
+					if (!handled && targetCs && !closed) {
 						dispatchToSession(rewrittenMsg ?? msg, targetCs, targetService ?? service, cidForRoute);
+						if (msg.type === "switch_session" && (targetService ?? service).sharedConversationTarget?.(cidForRoute))
+							broker?.clearPendingSessionTarget();
+					}
 				})
 				.catch((err) => {
 					if (closed) return;

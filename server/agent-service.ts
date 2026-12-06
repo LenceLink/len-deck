@@ -14635,7 +14635,13 @@ export class ClientSession {
 			const sig = JSON.stringify(
 				[...this.convs.values()]
 					.filter((c) => this.conversationStreaming(c) || (!c.isSubagent && this.shownInRunningList(c)))
-					.map((c) => `${c.id}:${this.conversationStreaming(c) ? 1 : 0}:${this.isWaitingOnUser(c.id) ? 1 : 0}`)
+					.map((c) => {
+						let sf = "";
+						try {
+							sf = c.session.sessionFile ?? "";
+						} catch {}
+						return `${c.id}:${this.conversationStreaming(c) ? 1 : 0}:${this.isWaitingOnUser(c.id) ? 1 : 0}:${c.title || ""}:${sf}`;
+					})
 					.sort(),
 			);
 			if (sig !== this.lastRunningSig) {
@@ -15572,6 +15578,18 @@ export class ClientSession {
 		let settleOpening: (conversationId?: string) => void = () => {};
 		let openedConversationId: string | undefined;
 		try {
+			const emitSwitchAbort = (target: string, text: string, textEn: string) => {
+				this.emit({
+					type: "transition_progress",
+					kind: "session",
+					target,
+					phase: "error",
+					progress: 100,
+					text,
+					textEn,
+				});
+				this.flushSnapshot();
+			};
 			const wantSid = sessionId?.trim() ?? "";
 			if (!path.trim() && wantSid) {
 				for (const conv of this.convs.values()) {
@@ -15603,7 +15621,7 @@ export class ClientSession {
 						text: `未找到会话：${wantSid}`,
 						textEn: `Session not found: ${wantSid}`,
 					});
-					this.flushSnapshot();
+					emitSwitchAbort(wantSid, `未找到会话：${wantSid}`, `Session not found: ${wantSid}`);
 					return;
 				}
 				path = resolved;
@@ -15616,7 +15634,11 @@ export class ClientSession {
 					text: "只能打开会话目录中的对话记录",
 					textEn: "Only transcripts inside the session directory can be opened",
 				});
-				this.flushSnapshot();
+				emitSwitchAbort(
+					targetPath,
+					"只能打开会话目录中的对话记录",
+					"Only transcripts inside the session directory can be opened",
+				);
 				return;
 			}
 
@@ -15667,7 +15689,7 @@ export class ClientSession {
 					text: "该会话刚刚打开失败，请重试",
 					textEn: "Opening this session just failed — please retry",
 				});
-				this.flushSnapshot();
+				emitSwitchAbort(targetPath, "该会话刚刚打开失败，请重试", "Opening this session just failed — please retry");
 				return;
 			}
 			openingKey = targetPath;
@@ -15697,7 +15719,7 @@ export class ClientSession {
 						text: `这条对话正在被定时任务「${owner.title}」使用，等这一轮结束再打开（也可以到「定时任务」面板看进度）。`,
 						textEn: `A scheduled task ("${owner.title}") is still running in this conversation. Open it after this run finishes, or watch progress in the Scheduled tasks panel.`,
 					});
-					this.flushSnapshot();
+					emitSwitchAbort(targetPath, "定时任务运行中，暂不可打开", "Scheduled task is still running");
 					return;
 				}
 			} else if (owner) {
@@ -15708,7 +15730,7 @@ export class ClientSession {
 						text: `该对话正在另一处运行中（「${owner.title}」），为避免两个 agent 同时写同一份记录，已停止打开。请等它结束后再试，或回到原窗口继续。`,
 						textEn: `This conversation is running in another window ("${owner.title}"). Opening it here would create a second writer for the same transcript, so it was blocked. Wait for it to finish, or continue in the original window.`,
 					});
-					this.flushSnapshot();
+					emitSwitchAbort(targetPath, "该对话正在另一处运行中", "Conversation is running in another window");
 					return;
 				}
 				if (this.takeOverConversationElsewhere) {

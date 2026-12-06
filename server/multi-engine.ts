@@ -212,6 +212,11 @@ export class MultiEngineBroker {
 		return entry.readyPromise;
 	}
 
+	/** 外部共享观战接管 switch_session 时主动清除待匹配目标，避免残留 15s 吞掉后续快照帧 */
+	clearPendingSessionTarget(): void {
+		this.pendingSessionTarget = null;
+	}
+
 	private handleEngineFrame(engine: EngineId, msg: ServerMessage): void {
 		if (this.disposed) return;
 		if (msg.type === "conversations") {

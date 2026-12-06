@@ -235,10 +235,23 @@ export class AgentService implements EngineService {
 		if (!sessionFile) return false;
 		const owner = this.findStreamingSessionOwner(sessionFile, viewerClientId);
 		if (!owner) return false;
-		return this.openSharedConversation(viewerClientId, owner.clientId, owner.convId, send, {
+		const ok = this.openSharedConversation(viewerClientId, owner.clientId, owner.convId, send, {
 			readOnly: true,
 			autoReleaseOnIdle: true,
 		});
+		if (ok) {
+			// 立即结束前端「正在流式载入历史会话…」过渡态，避免跨引擎/路径差异导致进度条停在 26%
+			send({
+				type: "transition_progress",
+				kind: "session",
+				target: sessionFile,
+				phase: "done",
+				progress: 100,
+				text: "已进入只读观战模式",
+				textEn: "Attached in read-only live view",
+			});
+		}
+		return ok;
 	}
 
 	/** 当被观战的会话结束或宿主断开时，自动解除只读绑定并切回观战端可写会话 */

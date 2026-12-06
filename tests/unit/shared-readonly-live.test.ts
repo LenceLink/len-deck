@@ -54,15 +54,24 @@ describe("跨客户端流式对话自动只读观战与结束后释放", () => {
 		const attached = service.tryAttachStreamingSession("viewer-phone", sessionFile, (m: ServerMessage) => sent.push(m));
 		expect(attached).toBe(true);
 		expect(service.sharedConversationTarget("viewer-phone")?.readOnly).toBe(true);
+		// 挂载只读观战后立即结束前端 session transition 进度浮条，避免卡在 26%
+		expect(sent).toHaveLength(1);
+		expect(sent[0]).toMatchObject({
+			type: "transition_progress",
+			kind: "session",
+			target: sessionFile,
+			phase: "done",
+			progress: 100,
+		});
 
 		// 1) 宿主正在流式输出：推送带 sharedConversation.readOnly=true 的快照
 		subscriber!({
 			type: "snapshot",
 			state: { clientId: "owner-pc", isStreaming: true, messages: [] } as any,
 		});
-		expect(sent).toHaveLength(1);
-		expect((sent[0] as any).state.clientId).toBe("viewer-phone");
-		expect((sent[0] as any).state.sharedConversation).toEqual({
+		expect(sent).toHaveLength(2);
+		expect((sent[1] as any).state.clientId).toBe("viewer-phone");
+		expect((sent[1] as any).state.sharedConversation).toEqual({
 			owner: "owner-pc",
 			conversationId: "c1",
 			readOnly: true,
