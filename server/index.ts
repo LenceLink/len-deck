@@ -74,6 +74,8 @@ import {
 	type TrackedWebSocket,
 } from "./routes/ws-upgrade-routes.js";
 import { registerAssetsAndPluginsRoutes, registerWebDistRoutes } from "./routes/assets-plugins-routes.js";
+import { createWsEngineRoutes } from "./routes/ws-engine-routes.js";
+import { dispatchInlineMessage } from "./routes/ws-dispatch-routes.js";
 import { startControlServer } from "./control-socket.js";
 import { scheduleUploadCleanup } from "./uploads.js";
 import { ensureWindowsBash, windowsBashDir } from "./ensure-bash.js";
@@ -84,7 +86,6 @@ import { acquireKernelLock, formatLockDenied, releaseKernelLock } from "../share
 import { buildKernelInfo, classifyKernelInstall, describeKernelInstall } from "./kernel-identity.js";
 import { isTabAllowed, parseTabs, tabsRefusal } from "./tabs.js";
 import { nativeCliDiscoveryHandler } from "./native-cli-routes.js";
-import { recordUnknownWsType } from "./ws-unknown-types.js";
 import { createOriginGuard } from "./domains/ws-origin-guard.js";
 import { refuse } from "./ws-refusal.js";
 import { MessageWindowTap, readMessageWindowConfig, resolveClientMessageWindowConfig } from "./message-window.js";
@@ -858,18 +859,8 @@ import {
 	CodebuddyAcpDriver,
 } from "./universal/index.js";
 import { DurableAgentService } from "./durable/index.js";
-import {
-	probeAllEngines,
-	probeEngine,
-	getCachedEngineStatuses,
-	isEngineCachedInstalled,
-	updateEngineBackground,
-	isEngineUpdating,
-	uninstallEngineBackground,
-	isEngineUninstalling,
-	ENGINE_PACKAGES,
-} from "./engine-probe.js";
-import type { EngineId, EngineStatus } from "./protocol.js";
+import { probeAllEngines, probeEngine, getCachedEngineStatuses } from "./engine-probe.js";
+import type { EngineId } from "./protocol.js";
 
 import type { DispatchSession, EngineService, TerminalManagerLike } from "./engine-service.js";
 
@@ -1905,342 +1896,27 @@ wss.on("connection", (ws) => {
 			.catch(() => {});
 	};
 
-	const handleSwitchEngine = async (msg: Extract<ClientMessage, { type: "switch_engine" }>): Promise<void> => {
-		const targetEngine: EngineId | null =
-			msg.engine === "codex"
-				? "codex"
-				: msg.engine === "agy-quick"
-					? "agy-quick"
-					: msg.engine === "agy-acp"
-						? "agy-acp"
-						: msg.engine === "agy"
-							? "agy"
-							: msg.engine === "codebuddy-acp"
-								? "codebuddy-acp"
-								: msg.engine === "durable"
-									? "durable"
-									: msg.engine === "claude"
-										? "claude"
-										: msg.engine === "dsh"
-											? "dsh"
-											: msg.engine === "pi"
-												? "pi"
-												: null;
-		if (!targetEngine) {
-			send({
-				type: "notice",
-				level: "error",
-				text: `无效的引擎类型：${String(msg.engine)}（仅支持 pi / dsh / codex / claude / agy / agy-acp / agy-quick / durable / codebuddy-acp）`,
-				textEn: `Invalid engine "${String(msg.engine)}" (supported: pi, dsh, codex, claude, agy, agy-acp, agy-quick, durable, codebuddy-acp)`,
-			});
-			return;
-		}
-		if (!clientId) return;
-
-		if (broker) {
-			const prevEngine = broker.getActiveEngine();
-			if (prevEngine === targetEngine) {
-				setClientEngine(clientId, targetEngine);
-				return;
-			}
-			const isAgyCodingSibling = (e: EngineId): boolean => e === "agy" || e === "agy-acp";
-			let siblingContext: { cwd: string; convId?: string; isEmptyDraft: boolean } | null = null;
-			if (isAgyCodingSibling(prevEngine) && isAgyCodingSibling(targetEngine)) {
-				const prevCs = ensureEngine(prevEngine).get(clientId);
-				if (prevCs?.cwd) {
-					const prevConvId = prevCs.activeConversationId?.();
-					const prevMsgs = prevConvId ? prevCs.getMessagesOfConversation?.(prevConvId) : undefined;
-					siblingContext = {
-						cwd: prevCs.cwd,
-						convId: prevConvId,
-						isEmptyDraft: Boolean(prevConvId && Array.isArray(prevMsgs) && prevMsgs.length === 0),
-					};
-				}
-			}
-			const fromNewChat = Boolean(msg.fromNewChat && !msg.handoff);
-			const newChatCwd = fromNewChat ? ensureEngine(prevEngine).get(clientId)?.cwd || undefined : undefined;
-			const nextCs = await broker.switchActiveEngine(targetEngine, {
-				handoff: msg.handoff,
-				...(fromNewChat ? { fromNewChat: true } : {}),
-				...(newChatCwd ? { newChatCwd } : {}),
-				...(siblingContext ? { skipRestoreLastSession: true } : {}),
-			});
-			if (!nextCs || closed) return;
-			if (!fromNewChat && siblingContext && typeof nextCs.adoptSiblingEngineContext === "function") {
-				await nextCs
-					.adoptSiblingEngineContext(siblingContext.cwd, siblingContext.convId, {
-						isEmptyDraft: siblingContext.isEmptyDraft,
-					})
-					.catch(() => {});
-			}
-			// 复用 TTL 缓存的探测结果，避免每次切换引擎额外派生 CLI 子进程
-			const resolveBrokerProbe = () => probeEngine(targetEngine, false);
-			if (targetEngine === "claude") {
-				void resolveBrokerProbe().then((probe) => {
-					if (!probe.installed) {
-						nextCs.emitNotice(
-							"warning",
-							"已热切换至 Claude Code 引擎。检测到未安装 Claude Code CLI，请在终端执行 npm i -g @anthropic-ai/claude-code 安装并运行 claude 完成登录。",
-							"Switched to Claude Code engine. Claude Code CLI not found; run: npm i -g @anthropic-ai/claude-code and log in with claude.",
-						);
-					}
-				});
-			} else if (targetEngine === "agy" || targetEngine === "agy-acp" || targetEngine === "agy-quick") {
-				const label =
-					targetEngine === "agy-quick"
-						? "Antigravity (极简模式)"
-						: targetEngine === "agy-acp"
-							? "Antigravity (ACP)"
-							: "Antigravity";
-				void resolveBrokerProbe().then((probe) => {
-					if (!probe.installed) {
-						nextCs.emitNotice(
-							"warning",
-							`已切换至 ${label} 引擎，但未检测到 agy CLI，请先安装并登录 agy。`,
-							`Switched to ${label} engine, but agy CLI was not found.`,
-						);
-					}
-				});
-			}
-			return;
-		}
-
-		let preProbedVersion: string | undefined;
-		let didPreProbe = false;
-		if (targetEngine !== "pi") {
-			// 若缓存已确认安装或目标引擎已有活跃会话，直接放行热切换，切屏后再异步校验，避免阻塞在 CLI --version
-			const skipPreProbe = isEngineCachedInstalled(targetEngine) || Boolean(ensureEngine(targetEngine).get(clientId));
-			if (!skipPreProbe) {
-				const probe = await probeEngine(targetEngine);
-				didPreProbe = true;
-				preProbedVersion = probe.version;
-				if (!probe.installed) {
-					send({
-						type: "notice",
-						level: "warning",
-						text: `引擎 ${targetEngine.toUpperCase()} 尚未安装全局包（${probe.packageName ?? targetEngine}），请先安装后再切换`,
-						textEn: `Engine ${targetEngine.toUpperCase()} global package (${probe.packageName ?? targetEngine}) is not installed; please install it before switching`,
-					});
-					return;
-				}
-			}
-		}
-
-		const prevEngine = resolveClientEngine(clientId);
-		if (prevEngine === targetEngine) {
-			setClientEngine(clientId, targetEngine);
-			return;
-		}
-
-		// agy 与 agy-acp 同属编码模式且共用底层会话目录，互切时采集当前工作区与激活会话以便无缝带入；agy-quick 保持独立工作目录，不继承编码工作区
-		const isAgyCodingSibling = (e: EngineId): boolean => e === "agy" || e === "agy-acp";
-		let siblingContext: { cwd: string; convId?: string; isEmptyDraft: boolean } | null = null;
-		if (isAgyCodingSibling(prevEngine) && isAgyCodingSibling(targetEngine)) {
-			const prevCs = ensureEngine(prevEngine).get(clientId);
-			if (prevCs?.cwd) {
-				const prevConvId = prevCs.activeConversationId?.();
-				const prevMsgs = prevConvId ? prevCs.getMessagesOfConversation?.(prevConvId) : undefined;
-				siblingContext = {
-					cwd: prevCs.cwd,
-					convId: prevConvId,
-					isEmptyDraft: Boolean(prevConvId && Array.isArray(prevMsgs) && prevMsgs.length === 0),
-				};
-			}
-		}
-
-		try {
-			ensureEngine(prevEngine).detach(clientId, send);
-		} catch {}
-		setClientEngine(clientId, targetEngine);
-		attachDone = false;
-		if (!closed) {
-			send(readyMsg(clientId));
-		}
-		const cid = clientId;
-		const nextSvc = ensureEngine(targetEngine);
-		const switchGen = ++attachGen;
-		nextSvc
-			.attach(cid, send, sendShared)
-			.then(async (newCs) => {
-				if (closed) {
-					nextSvc.detach(cid, send);
-					return;
-				}
-				if (switchGen !== attachGen) {
-					nextSvc.detach(cid, send);
-					return;
-				}
-				// 在首屏快照发出前先同步同族引擎的目录与激活会话，避免先闪出旧实例缓存的无关目录或旧会话
-				if (siblingContext && typeof newCs.adoptSiblingEngineContext === "function") {
-					await newCs
-						.adoptSiblingEngineContext(siblingContext.cwd, siblingContext.convId, {
-							isEmptyDraft: siblingContext.isEmptyDraft,
-						})
-						.catch(() => {});
-					if (closed || switchGen !== attachGen) {
-						nextSvc.detach(cid, send);
-						return;
-					}
-				}
-				nextSvc.applyPluginCommandCatalog();
-				newCs.pushSettings(); // 先推设置再推快照，避免首帧目标条晚一帧撑开 padding 跳动
-				newCs.flushSnapshot(true);
-				void newCs.refreshSessions();
-				void newCs.pushProjects();
-				void newCs.listModels();
-				// 切换引擎后立即推送全局快捷命令列表（命令已改为全局持久化，不再依赖当前引擎/工作区）
-				void newCs.listCommands();
-				pluginMgr
-					.ensureLoaded(() => newCs.getLang())
-					.then((plugins) => {
-						if (closed) return;
-						send({ type: "plugins", plugins, epoch: pluginMgr.epoch });
-						send({ type: "plugin_panel_items", groups: pluginMgr.panelGroups() });
-					})
-					.catch(() => {});
-				attachDone = true;
-				for (const m of pending.drain()) dispatch(m);
-				const resolveSwitchProbe = () =>
-					didPreProbe
-						? Promise.resolve({ installed: true, version: preProbedVersion })
-						: probeEngine(targetEngine, true);
-
-				if (targetEngine === "claude") {
-					void resolveSwitchProbe().then((probe) => {
-						if (!probe.installed) {
-							newCs.emitNotice(
-								"warning",
-								"已热切换至 Claude Code 引擎。检测到未安装 Claude Code CLI，请在终端执行 npm i -g @anthropic-ai/claude-code 安装并运行 claude 完成登录。",
-								"Switched to Claude Code engine. Claude Code CLI not found; run: npm i -g @anthropic-ai/claude-code and log in with claude.",
-							);
-						} else {
-							newCs.emitNotice(
-								"info",
-								"已热切换至 Claude Code 引擎（已连接本地 CLI 登录态，无需在页面配置 API Key）",
-								"Switched to Claude Code engine (connected to local CLI login session, no API Key needed)",
-							);
-						}
-					});
-				} else if (targetEngine === "dsh") {
-					newCs.emitNotice(
-						"info",
-						"已热切换至 DSH 引擎（其他引擎后台会话保持运行，可随时切回）",
-						"Switched to DSH engine in-place (other background conversations keep running)",
-					);
-				} else if (targetEngine === "agy" || targetEngine === "agy-acp" || targetEngine === "agy-quick") {
-					const label =
-						targetEngine === "agy-quick"
-							? "Antigravity (极简模式)"
-							: targetEngine === "agy-acp"
-								? "Antigravity (ACP)"
-								: "Antigravity";
-					void resolveSwitchProbe().then((probe) => {
-						if (!probe.installed) {
-							newCs.emitNotice(
-								"warning",
-								`已切换至 ${label} 引擎，但未检测到 agy CLI，请先安装并登录 agy。`,
-								`Switched to ${label} engine, but agy CLI was not found.`,
-							);
-						} else {
-							newCs.emitNotice(
-								"info",
-								`已热切换至 ${label} 引擎（agy ${probe.version ?? ""}）`,
-								`Switched to ${label} engine (agy ${probe.version ?? ""})`,
-							);
-						}
-					});
-				} else if (targetEngine === "codebuddy-acp") {
-					void resolveSwitchProbe().then((probe) => {
-						if (!probe.installed) {
-							newCs.emitNotice(
-								"warning",
-								"已切换至 CodeBuddy (ACP) 引擎，但 codebuddy CLI 探测失败，请确认已安装并完成登录。",
-								"Switched to CodeBuddy (ACP), but codebuddy CLI probe failed. Please verify installation and login.",
-							);
-						} else {
-							newCs.emitNotice(
-								"info",
-								`已热切换至 CodeBuddy (ACP) 引擎（codebuddy ${probe.version ?? ""}）`,
-								`Switched to CodeBuddy (ACP) engine (codebuddy ${probe.version ?? ""})`,
-							);
-						}
-					});
-				} else {
-					newCs.emitNotice(
-						"info",
-						"已热切换至 pi 引擎（其他引擎后台会话保持运行，可随时切回）",
-						"Switched to pi engine in-place (other background conversations keep running)",
-					);
-				}
-			})
-			.catch((err: unknown) => {
-				setClientEngine(cid, prevEngine);
-				const rollbackGen = ++attachGen;
-				ensureEngine(prevEngine)
-					.attach(cid, send, sendShared)
-					.then((rollbackCs) => {
-						if (closed || rollbackGen !== attachGen) {
-							ensureEngine(prevEngine).detach(cid, send);
-							return;
-						}
-						rollbackCs.flushSnapshot(true);
-						attachDone = true;
-						for (const m of pending.drain()) dispatch(m);
-					})
-					.catch(() => {
-						attachDone = true;
-					});
-				send({
-					type: "notice",
-					level: "error",
-					text: `切换引擎失败，已恢复至 ${prevEngine} 引擎：${(err as Error).message}`,
-					textEn: `Failed to switch engine, rolled back to ${prevEngine}: ${(err as Error).message}`,
-				});
-			});
-	};
-
-	const handleUpdateEngine = async (msg: Extract<ClientMessage, { type: "update_engine" }>): Promise<void> => {
-		const targetEngine = String(msg.engineId || "").trim();
-		const meta = ENGINE_PACKAGES[targetEngine];
-		if (!meta || !meta.packageName) {
-			send({
-				type: "notice",
-				level: "error",
-				text: `不支持或未知的引擎「${targetEngine}」`,
-				textEn: `Unsupported or unknown engine "${targetEngine}"`,
-			});
-			return;
-		}
-
-		const refusal = managedRefusal("update_engine", MANAGED);
-		if (refusal) {
-			send({ type: "notice", level: "error", text: refusal });
-			return;
-		}
-
-		if (isEngineUpdating(targetEngine)) {
-			send({
-				type: "notice",
-				level: "warning",
-				text: `引擎「${targetEngine.toUpperCase()}」正在后台更新中，请稍候…`,
-				textEn: `Engine "${targetEngine.toUpperCase()}" is already updating, please wait…`,
-			});
-			return;
-		}
-
-		const engineDisplayNames: Record<string, { zh: string; en: string }> = {
-			pi: { zh: "Pi", en: "Pi" },
-			dsh: { zh: "DSH", en: "DSH" },
-			claude: { zh: "Claude Code", en: "Claude Code" },
-			codex: { zh: "Codex", en: "Codex" },
-			durable: { zh: "Pi Durable", en: "Pi Durable" },
-		};
-		const displayName = engineDisplayNames[targetEngine] ?? {
-			zh: targetEngine.toUpperCase(),
-			en: targetEngine.toUpperCase(),
-		};
-
-		const broadcastStatuses = (list: EngineStatus[]) => {
+	const engineRoutes = createWsEngineRoutes({
+		clientId: () => clientId,
+		isClosed: () => closed,
+		broker: () => broker,
+		ensureEngine,
+		resolveClientEngine,
+		setClientEngine,
+		send,
+		sendShared,
+		buildReady: (cid) => readyMsg(cid),
+		nextAttachGen: () => ++attachGen,
+		getAttachGen: () => attachGen,
+		setAttachDone: (done) => {
+			attachDone = done;
+		},
+		drainPending: () => pending.drain(),
+		dispatch: (m) => dispatch(m),
+		pluginMgr: () => pluginMgr,
+		managed: () => MANAGED,
+		managedRefusal: (type, managed) => managedRefusal(type, managed),
+		broadcastEngineStatuses: (list) => {
 			const payload = JSON.stringify({ type: "engines_status", engines: list });
 			for (const c of wss.clients) {
 				if (c.readyState === WebSocket.OPEN) {
@@ -2249,148 +1925,8 @@ wss.on("connection", (ws) => {
 					} catch {}
 				}
 			}
-		};
-
-		send({
-			type: "notice",
-			level: "info",
-			text: `正在后台更新 ${displayName.zh} 引擎（npm i -g ${meta.packageName}@latest）…`,
-			textEn: `Updating ${displayName.en} engine in background (npm i -g ${meta.packageName}@latest)…`,
-		});
-
-		const updatePromise = updateEngineBackground(targetEngine);
-		broadcastStatuses(getCachedEngineStatuses());
-
-		const res = await updatePromise;
-		const freshEngines = await probeAllEngines(true);
-		broadcastStatuses(freshEngines);
-
-		if (res.ok) {
-			const needsRestartHint = targetEngine === "pi";
-			send({
-				type: "notice",
-				level: "info",
-				text: needsRestartHint
-					? `✅ ${displayName.zh} 引擎更新完成，重启服务后生效`
-					: `✅ ${displayName.zh} 引擎更新完成`,
-				textEn: needsRestartHint
-					? `✅ ${displayName.en} engine updated successfully, restart the service to take effect`
-					: `✅ ${displayName.en} engine updated successfully`,
-			});
-		} else {
-			const detail = res.error || (res.output ? res.output.slice(-200) : "");
-			send({
-				type: "notice",
-				level: "error",
-				text: `❌ ${displayName.zh} 引擎更新失败${detail ? `：${detail}` : ""}`,
-				textEn: `❌ Failed to update ${displayName.en} engine${detail ? `: ${detail}` : ""}`,
-			});
-		}
-	};
-
-	const handleUninstallEngine = async (msg: Extract<ClientMessage, { type: "uninstall_engine" }>): Promise<void> => {
-		const targetEngine = String(msg.engineId || "").trim();
-		if (targetEngine === "pi") {
-			send({
-				type: "notice",
-				level: "error",
-				text: "Pi 为内置核心引擎，不支持卸载",
-				textEn: "Pi is the built-in core engine and cannot be uninstalled",
-			});
-			return;
-		}
-
-		const meta = ENGINE_PACKAGES[targetEngine];
-		if (!meta || !meta.packageName) {
-			send({
-				type: "notice",
-				level: "error",
-				text: `不支持或未知的引擎「${targetEngine}」`,
-				textEn: `Unsupported or unknown engine "${targetEngine}"`,
-			});
-			return;
-		}
-
-		const refusal = managedRefusal("uninstall_engine", MANAGED);
-		if (refusal) {
-			send({ type: "notice", level: "error", text: refusal });
-			return;
-		}
-
-		if (isEngineUpdating(targetEngine)) {
-			send({
-				type: "notice",
-				level: "warning",
-				text: `引擎「${targetEngine.toUpperCase()}」正在后台更新中，请稍候再试`,
-				textEn: `Engine "${targetEngine.toUpperCase()}" is currently updating, please wait…`,
-			});
-			return;
-		}
-
-		if (isEngineUninstalling(targetEngine)) {
-			send({
-				type: "notice",
-				level: "warning",
-				text: `引擎「${targetEngine.toUpperCase()}」正在后台卸载中，请稍候…`,
-				textEn: `Engine "${targetEngine.toUpperCase()}" is already uninstalling, please wait…`,
-			});
-			return;
-		}
-
-		const engineDisplayNames: Record<string, { zh: string; en: string }> = {
-			pi: { zh: "Pi", en: "Pi" },
-			dsh: { zh: "DSH", en: "DSH" },
-			claude: { zh: "Claude Code", en: "Claude Code" },
-			codex: { zh: "Codex", en: "Codex" },
-			durable: { zh: "Pi Durable", en: "Pi Durable" },
-		};
-		const displayName = engineDisplayNames[targetEngine] ?? {
-			zh: targetEngine.toUpperCase(),
-			en: targetEngine.toUpperCase(),
-		};
-
-		const broadcastStatuses = (list: EngineStatus[]) => {
-			const payload = JSON.stringify({ type: "engines_status", engines: list });
-			for (const c of wss.clients) {
-				if (c.readyState === WebSocket.OPEN) {
-					try {
-						c.send(payload);
-					} catch {}
-				}
-			}
-		};
-
-		send({
-			type: "notice",
-			level: "info",
-			text: `正在后台卸载 ${displayName.zh} 引擎（npm uninstall -g ${meta.packageName}）…`,
-			textEn: `Uninstalling ${displayName.en} engine in background (npm uninstall -g ${meta.packageName})…`,
-		});
-
-		const uninstallPromise = uninstallEngineBackground(targetEngine);
-		broadcastStatuses(getCachedEngineStatuses());
-
-		const res = await uninstallPromise;
-		const freshEngines = await probeAllEngines(true);
-		broadcastStatuses(freshEngines);
-
-		if (res.ok) {
-			send({
-				type: "notice",
-				level: "info",
-				text: `✅ ${displayName.zh} 引擎卸载完成`,
-				textEn: `✅ ${displayName.en} engine uninstalled successfully`,
-			});
-		} else {
-			const detail = res.error || (res.output ? res.output.slice(-200) : "");
-			send({
-				type: "notice",
-				level: "error",
-				text: `❌ ${displayName.zh} 引擎卸载失败${detail ? `：${detail}` : ""}`,
-				textEn: `❌ Failed to uninstall ${displayName.en} engine${detail ? `: ${detail}` : ""}`,
-			});
-		}
-	};
+		},
+	});
 
 	const dispatch = (msg: ClientMessage, wireBytes?: number): void => {
 		if (!clientId) {
@@ -2401,24 +1937,22 @@ wss.on("connection", (ws) => {
 		if (msg.type === "switch_engine") {
 			// 切引擎前先解除任意引擎上的共享会话绑定，防止残留只读视图锁死页面
 			service.closeSharedConversation?.(clientId);
-			void handleSwitchEngine(msg);
+			void engineRoutes.handleSwitchEngine(msg);
 			return;
 		}
 
 		if (msg.type === "update_engine") {
-			void handleUpdateEngine(msg);
+			void engineRoutes.handleUpdateEngine(msg);
 			return;
 		}
 
 		if (msg.type === "uninstall_engine") {
-			void handleUninstallEngine(msg);
+			void engineRoutes.handleUninstallEngine(msg);
 			return;
 		}
 
 		if (msg.type === "check_engines") {
-			void probeAllEngines(msg.force).then((engines) => {
-				if (!closed) send({ type: "engines_status", engines });
-			});
+			engineRoutes.handleCheckEngines(msg.force);
 			return;
 		}
 
@@ -2598,211 +2132,19 @@ wss.on("connection", (ws) => {
 			)
 				return;
 
-			switch (msg.type) {
-				case "prompt": {
-					if (
-						msg.targetConversationId !== undefined &&
-						(typeof msg.targetConversationId !== "string" ||
-							!msg.targetConversationId ||
-							cs.activeConversationId?.() !== msg.targetConversationId)
-					) {
-						send({
-							type: "notice",
-							level: "warning",
-							text: "发送已取消：目标对话已改变，请重新发送。",
-							textEn: "Prompt canceled: the target conversation changed. Please send again.",
-						});
-						break;
-					}
-					const hasAttach = Boolean(msg.attachments && msg.attachments.length > 0);
-					if (!msg.text?.trim() && !hasAttach) {
-						send({
-							type: "notice",
-							level: "warning",
-							text: "发送已忽略：提示词为空且未附带文件或上下文引用。",
-							textEn: "Prompt ignored: text is empty and no attachments were provided.",
-						});
-						break;
-					}
-					void cs.prompt(msg.text, msg.attachments, msg.queue).catch((err: unknown) => {
-						// `prompt()` 的前置门禁是直接抛的：不接住就只剩一条 Unhandled Rejection，
-						// 用户那边看起来就是「点了发送什么都没发生」。
-						send({
-							type: "notice",
-							level: "error",
-							text: `发送失败：${(err as Error)?.message ?? err}`,
-							textEn: `Failed to send: ${(err as Error)?.message ?? err}`,
-						});
-					});
-					break;
-				}
-				case "queue_remove":
-					void cs.removeQueued(msg.kind, msg.text, msg.index, msg.id);
-					break;
-				case "queue_send_now":
-					void cs.sendQueuedNow?.(msg.kind, msg.text, msg.index, msg.id);
-					break;
-				case "draft_update":
-					cs.saveDraft?.(msg.sessionId, msg.text, msg.ts);
-					break;
-				case "abort":
-					void cs.abort();
-					break;
-				case "abort_bash":
-					void cs.abortBash(msg.conversationId);
-					break;
-				case "retry_last":
-					void cs.retryLast();
-					break;
-				case "get_state":
-					cs.flushSnapshot(true);
-					break;
-				case "get_commands":
-					void cs.pushSlashCommands();
-					break;
-				case "get_tool_info":
-					if (typeof cs.getToolInfo === "function") {
-						void cs.getToolInfo(msg.name);
-					} else {
-						send({ type: "tool_info", name: msg.name, found: false, unsupported: true });
-					}
-					break;
-				case "get_tool_prompt":
-					if (typeof cs.getToolPrompt === "function") {
-						void cs.getToolPrompt(msg.name);
-					} else {
-						send({ type: "tool_prompt", name: msg.name, found: false, unsupported: true });
-					}
-					break;
-				case "open_shared_conversation":
-					// 委派子会话只允许只读实时旁观，避免误操作插话打断脚本状态机
-					if (
-						!service.openSharedConversation?.(clientId, msg.owner, msg.id, sendShared, {
-							readOnly: msg.readOnly === true || String(msg.owner ?? "").startsWith("pi-delegate-"),
-						})
-					) {
-						send({
-							type: "notice",
-							level: "error",
-							text: "共享对话不可用",
-							textEn: "Shared conversation is unavailable.",
-						});
-					}
-					return;
-				case "open_scheduled_conversation": {
-					// 定时任务的对话就是一条普通对话：直接打开（走 switch_session，不再另做
-					// 「另一处 / 只读共享」）。打开前服务端会让后台持有方放手，避免两个 writer；
-					// 正在跑那一轮则拒绝，等它结束再开。
-					const taskId = String(msg.taskId ?? "").trim();
-					const owner = `scheduler:${taskId.replace(/[^A-Za-z0-9_-]/g, "") || "task"}`;
-					const task = taskId ? scheduler.list().find((t) => t.id === taskId) : undefined;
-					const recorded = new Set<string>();
-					if (task) {
-						for (const h of [task.lastRun, ...task.history]) {
-							if (h?.sessionFile) recorded.add(resolve(h.sessionFile));
-						}
-						if (task.sessionFile) recorded.add(resolve(task.sessionFile));
-					}
-					// sessionFile 只认该任务运行记录里真的记过的那个（不让这条消息变成任意会话打开器）；
-					// 老记录没有 sessionFile 时，才拿活会话反查文件。
-					let sessionFile = String(msg.sessionFile ?? "").trim();
-					if (sessionFile && !recorded.has(resolve(sessionFile))) sessionFile = "";
-					if (!sessionFile) {
-						const convId = String(msg.conversationId ?? "").trim();
-						const live = convId ? service.scheduledConversationFile?.(owner, convId) : undefined;
-						if (live && recorded.has(resolve(live))) sessionFile = live;
-					}
-					if (sessionFile) {
-						handleSessionLifecycleMessage({ type: "switch_session", path: sessionFile }, cs, send, service, clientId);
-						return;
-					}
-					send({
-						type: "notice",
-						level: "warning",
-						text: "这次运行还没有可打开的对话（既没有存活会话，也没记录会话文件）",
-						textEn: "This run has no conversation to open: the live session is gone and no session file was recorded.",
-					});
-					return;
-				}
-				case "take_over_conversation":
-					if (typeof service.takeOverConversation === "function") {
-						void service.takeOverConversation(clientId, msg.owner, msg.id);
-					} else {
-						send({
-							type: "notice",
-							level: "error",
-							text: "当前引擎不支持过户（take over），请用 pi 引擎",
-							textEn: "Takeover is not supported by the current engine; use the pi engine.",
-						});
-					}
-					break;
-				case "navigate_question":
-					if (typeof service.navigateQuestion === "function") void service.navigateQuestion(clientId, msg.id);
-					break;
-				case "peek_elsewhere_question":
-					if (typeof service.peekElsewhereQuestion === "function") {
-						void service.peekElsewhereQuestion(clientId, msg.owner, msg.id);
-					} else {
-						send({
-							type: "notice",
-							level: "error",
-							text: "当前引擎不支持跨页作答，请用 pi 引擎",
-							textEn: "Cross-page answering is not supported by the current engine; use the pi engine.",
-						});
-					}
-					break;
-				case "set_locale":
-					void service.setLocale(clientId, msg.locale);
-					break;
-				case "check_update":
-					void cs.checkUpdate();
-					break;
-				case "check_updates_all":
-					void cs.checkUpdatesAll(msg.force === true);
-					void probeAllEngines(true).then((engines) => {
-						if (!closed) send({ type: "engines_status", engines });
-					});
-					break;
-				case "check_plugin_updates":
-					if (typeof cs.checkPluginUpdates === "function") {
-						void cs.checkPluginUpdates(true);
-					}
-					break;
-				case "restart_service": {
-					if (!ORIGIN.supervisor) {
-						send({
-							type: "notice",
-							level: "error",
-							text: "当前实例不是由 pi-web-ui 服务启动的（前台运行），无法自动重启；请在终端里重启，或先用 pi-web-ui server install 安装服务。",
-							textEn:
-								"This instance runs in the foreground, not as a pi-web-ui service — nothing would bring it back. Restart it in its terminal, or install the service with `pi-web-ui server install`.",
-						});
-						break;
-					}
-					send({
-						type: "notice",
-						level: "info",
-						text: "正在重启服务…页面会在服务恢复后自动重连，进行中的对话会自动恢复并继续。",
-						textEn:
-							"Restarting the service… this page reconnects once it is back; running conversations resume automatically.",
-					});
-					try {
-						service.recordInterruptedRuns();
-					} catch {}
-					setTimeout(() => void scheduleQuit(), 400);
-					break;
-				}
-				case "mark_session_read":
-					unifiedSessionIndex.markUnreadKeys(msg.keys, false);
-					break;
-				default: {
-					const raw = (msg as unknown as { type?: unknown }).type;
-					const name = typeof raw === "string" ? raw : String(raw);
-					const r = recordUnknownWsType(name);
-					if (r.warn) console.warn(`[ws] unknown message type "${name}" (x${r.count})`);
-					break;
-				}
-			}
+			dispatchInlineMessage(
+				{ msg, cs, targetSvc, clientId },
+				{
+					send,
+					sendShared,
+					isClosed: () => closed,
+					service: () => service,
+					scheduler: () => scheduler,
+					unifiedSessionIndex: () => unifiedSessionIndex,
+					supervisor: () => Boolean(ORIGIN.supervisor),
+					scheduleQuit,
+				},
+			);
 		} catch (err) {
 			console.error(`[dispatch error on "${msg.type}"]:`, err);
 			if (!closed) {
