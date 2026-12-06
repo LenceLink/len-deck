@@ -38,11 +38,7 @@ import {
 	resolveAgyProxyEnv,
 } from "../billion-context-proxy.js";
 import { extractHookSystemMessage } from "../../domains/hook-observer.js";
-import {
-	findLatestToolOutput,
-	findLatestUnclosedGenericOutput,
-	getAgyTranscriptPath,
-} from "../agy-session-sync.js";
+import { findLatestToolOutput, findLatestUnclosedGenericOutput, getAgyTranscriptPath } from "../agy-session-sync.js";
 import { decodeInlineImage, describeCliAttachment } from "../universal-attachments.js";
 import {
 	AgyDriver,
@@ -53,11 +49,7 @@ import {
 	type AgySlashCommandContext,
 } from "./agy.js";
 
-import {
-	getEngineIdleTimeoutMs,
-	touchPersistentEngine,
-	unregisterPersistentEngine,
-} from "../engine-idle-timeout.js";
+import { getEngineIdleTimeoutMs, touchPersistentEngine, unregisterPersistentEngine } from "../engine-idle-timeout.js";
 
 // 支持传给 ACP thought_level 的推理深度集合（max 映射为 xhigh）
 const ACP_EFFORT_LEVELS = new Set(["low", "medium", "high", "xhigh", "max"]);
@@ -70,7 +62,6 @@ const RPC_TIMEOUT_MS = 30 * 1000;
  */
 const AGY_PERMISSION_MODES = ["default", "acceptEdits", "plan", "bypassPermissions", "autoPick"] as const;
 const AGY_DEFAULT_PERMISSION_MODE = "bypassPermissions";
-let agyPermissionMode: string = AGY_DEFAULT_PERMISSION_MODE;
 
 function agyEngineModeFor(uiMode: string): string {
 	if (uiMode === "acceptEdits") return "accept-edits";
@@ -89,8 +80,7 @@ function pickAgyAllowOnceOption(options: ReadonlyArray<AcpPermissionOption>): Ac
 		return !/reject|deny|allow_always/i.test(key) && /(?:^|_)allow(?:_|$)/i.test(key);
 	};
 	return (
-		options.find((o) => /^allow_once$/i.test(String(o.kind || o.optionId || ""))) ??
-		options.find(isAllowOnceOrGeneric)
+		options.find((o) => /^allow_once$/i.test(String(o.kind || o.optionId || ""))) ?? options.find(isAllowOnceOrGeneric)
 	);
 }
 
@@ -119,13 +109,25 @@ const DEFAULT_ACP_SLASH_COMMANDS: ReadonlyArray<readonly [string, string, string
 	["browser", "调用浏览器子智能体执行网页任务", "Invoke a browser agent for web tasks."],
 	["grill-me", "通过多轮访谈对齐方案细节", "Interview me to align on a plan."],
 	["teamwork", "派发智能体团队协作处理复杂项目", "Invoke a team of agents to autonomously tackle large projects."],
-	["learn", "复盘并沉淀可复用技能或规则", "Reflect on recent successes or corrections to capture reusable skills or rules."],
+	[
+		"learn",
+		"复盘并沉淀可复用技能或规则",
+		"Reflect on recent successes or corrections to capture reusable skills or rules.",
+	],
 	["boost", "调用 Boost 多智能体编排器处理复杂任务", "Invoke the Boost multi-agent orchestrator for complex tasks."],
 	["swarm", "并行启动多智能体协作群组", "Run a swarm of parallel agents collaborating on a shared board."],
 	["run-workflow", "运行 Python 多智能体编排工作流", "Run a dynamic Python workflow orchestrating many agents."],
-	["agy-customizations", "Antigravity 自定义系统（技能/规则/插件/MCP）参考", "Guide and reference for Antigravity Customizations."],
+	[
+		"agy-customizations",
+		"Antigravity 自定义系统（技能/规则/插件/MCP）参考",
+		"Guide and reference for Antigravity Customizations.",
+	],
 	["antigravity-guide", "Antigravity CLI/IDE/SDK 使用指南", "Guide and sitemap for Google Antigravity."],
-	["video-transcribe", "提取在线或本地音视频逐字稿与文案", "Extract transcript/subtitles from video URLs or local media files."],
+	[
+		"video-transcribe",
+		"提取在线或本地音视频逐字稿与文案",
+		"Extract transcript/subtitles from video URLs or local media files.",
+	],
 ];
 
 interface PendingRpcEntry {
@@ -168,9 +170,7 @@ interface AcpToolOutputObject {
 interface AcpSessionUpdate {
 	sessionUpdate?: string;
 	availableCommands?: AcpSlashCommandEntry[];
-	content?:
-		| { text?: string }
-		| Array<{ text?: string; content?: { text?: string } }>;
+	content?: { text?: string } | Array<{ text?: string; content?: { text?: string } }>;
 	toolCallId?: string;
 	name?: string;
 	title?: string;
@@ -472,9 +472,7 @@ export function buildAgyAcpSpawnArgs(
 	// 若当前工作目录已自定义 .agents/agents/quick-ask/agent.md，则不额外挂载兜底目录，优先使用目录自身配置
 	const hasLocalQuickAskAgent = existsSync(join(cwd, ".agents", "agents", AGY_QUICK_ASK_AGENT_NAME, "agent.md"));
 	const preloadArgs =
-		resolve(cwd) !== resolvedQuickAsk && !hasExplicitAddDir && !hasLocalQuickAskAgent
-			? ["--add-dir", quickAskDir]
-			: [];
+		resolve(cwd) !== resolvedQuickAsk && !hasExplicitAddDir && !hasLocalQuickAskAgent ? ["--add-dir", quickAskDir] : [];
 	const appDataArgs = options.reviewAppDataDir ? ["--app-data-dir", options.reviewAppDataDir] : [];
 	if (options.reviewAutoApprove) {
 		if (!options.reviewAppDataDir) {
@@ -555,6 +553,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	// 待用户应答的 ACP session/request_permission 请求（requestId -> 挂起上下文）
 	private pendingPermissions = new Map<string, PendingAcpPermission>();
 	private permissionSeq = 0;
+	// 实例级权限模式：按 driver 独立隔离，避免跨会话/多客户端互相覆盖
+	private permissionMode: string = AGY_DEFAULT_PERMISSION_MODE;
 
 	constructor(cwd: string, options: AgyDriverOptions = {}) {
 		super(cwd);
@@ -653,12 +653,12 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	}
 
 	override currentPermissionMode(): string {
-		return agyPermissionMode;
+		return this.permissionMode;
 	}
 
 	override setPermissionMode(mode: string): void {
 		if (!(AGY_PERMISSION_MODES as readonly string[]).includes(mode)) return;
-		agyPermissionMode = mode;
+		this.permissionMode = mode;
 		const proc = this.activeProcess;
 		if (!proc || proc.exitCode !== null || proc.killed) return;
 		const targetSkip = agyUsesSkipPermissions(mode);
@@ -677,7 +677,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 
 	/** 若目标引擎模式与会话缓存不一致，下发 session/set_mode 并同步缓存 */
 	private async applyEnginePermissionMode(proc: ChildProcess, sid: string): Promise<void> {
-		const engineMode = agyEngineModeFor(agyPermissionMode);
+		const engineMode = agyEngineModeFor(this.permissionMode);
 		const entry = this.loadedSessions.get(sid);
 		if (entry && entry.mode === engineMode) return;
 		try {
@@ -685,7 +685,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				sessionId: sid,
 				modeId: engineMode,
 			});
-			if (agyEngineModeFor(agyPermissionMode) === engineMode && entry) {
+			if (agyEngineModeFor(this.permissionMode) === engineMode && entry) {
 				entry.mode = engineMode;
 			}
 		} catch {}
@@ -697,7 +697,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			this.activeTurns.size === 0 &&
 			this.activeProcess &&
 			!this.activeReviewAutoApprove &&
-			this.activeSkipPermissions !== agyUsesSkipPermissions(agyPermissionMode)
+			this.activeSkipPermissions !== agyUsesSkipPermissions(this.permissionMode)
 		) {
 			this.stopPersistentProcess();
 		}
@@ -767,10 +767,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 							stepMap.delete(k);
 						}
 					}
-					const createdAtMs =
-						typeof parsed.created_at === "string" ? Date.parse(parsed.created_at) : Number.NaN;
-					const userText =
-						typeof parsed.content === "string" ? extractUserRequestBody(parsed.content) : undefined;
+					const createdAtMs = typeof parsed.created_at === "string" ? Date.parse(parsed.created_at) : Number.NaN;
+					const userText = typeof parsed.content === "string" ? extractUserRequestBody(parsed.content) : undefined;
 					stepMap.set(parsed.step_index, {
 						step_index: parsed.step_index,
 						type: typeof parsed.type === "string" ? parsed.type : undefined,
@@ -795,9 +793,10 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			target = userInputs.find((entry) => entry.step_index === targetStep);
 		}
 		// 2. 针对新发送消息 (u-<ts>-<rand>) 或序号错位的长会话：按文本内容与时间戳精确匹配
-		let targetTs = typeof options.messageTimestamp === "number" && Number.isFinite(options.messageTimestamp)
-			? options.messageTimestamp
-			: Number.NaN;
+		let targetTs =
+			typeof options.messageTimestamp === "number" && Number.isFinite(options.messageTimestamp)
+				? options.messageTimestamp
+				: Number.NaN;
 		if (!Number.isFinite(targetTs)) {
 			const tsMatch = /^u-(\d{10,15})-/.exec(options.messageId || "");
 			if (tsMatch) targetTs = Number.parseInt(tsMatch[1], 10);
@@ -836,7 +835,11 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		// 4. 若目标消息（及之后）均尚未写入 transcript.jsonl（例如刚发送即遇停服中断），无需底层回滚，仅裁剪前端会话即可
 		if (!target && !options.inclusive && options.userTurnIndex >= userInputs.length) {
 			const lastEntry = userInputs[userInputs.length - 1];
-			if (!Number.isFinite(targetTs) || lastEntry.createdAtMs === undefined || lastEntry.createdAtMs <= targetTs + 1000) {
+			if (
+				!Number.isFinite(targetTs) ||
+				lastEntry.createdAtMs === undefined ||
+				lastEntry.createdAtMs <= targetTs + 1000
+			) {
 				return "noop";
 			}
 		}
@@ -1021,7 +1024,10 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			if (res.status !== 200) {
 				const errBody = await res.text().catch(() => "");
 				console.warn(`[agy-acp] RevertToCascadeStep returned HTTP ${res.status}: ${errBody}`);
-				return { ok: false, reason: `RevertToCascadeStep 返回 HTTP ${res.status}${errBody ? `: ${errBody.slice(0, 160)}` : ""}` };
+				return {
+					ok: false,
+					reason: `RevertToCascadeStep 返回 HTTP ${res.status}${errBody ? `: ${errBody.slice(0, 160)}` : ""}`,
+				};
 			}
 
 			// 关键：回滚 200 后必须紧接着向当前 ACP 子进程发送 session/load 刷新游标，并静默抑制历史重放通知
@@ -1191,11 +1197,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	/**
 	 * 复用 AgyDriver 处理 /usage 等本地快速查询斜杠命令
 	 */
-	override async execSlashCommand(
-		name: string,
-		args: string,
-		context?: AgySlashCommandContext,
-	): Promise<boolean> {
+	override async execSlashCommand(name: string, args: string, context?: AgySlashCommandContext): Promise<boolean> {
 		return AgyDriver.prototype.execSlashCommand.call(this as unknown as AgyDriver, name, args, context);
 	}
 
@@ -1462,7 +1464,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	async ensureAcpReady(): Promise<ChildProcess> {
 		const proxyCfg = await resolveAgyProxyEnv();
 		const reviewAutoApprove = isAgyReviewAutoApproveEnabled();
-		const skipPermissions = agyUsesSkipPermissions(agyPermissionMode);
+		const skipPermissions = agyUsesSkipPermissions(this.permissionMode);
 		const existing = this.activeProcess;
 		const canReuseWhileBusy = this.hasActiveTurn();
 		if (
@@ -1566,9 +1568,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			if (code !== 0 && code !== null) {
 				for (const turn of this.activeTurns.values()) {
 					if (!turn.aborted && !turn.completed) {
-						turn.sink?.onError(
-							`Antigravity ACP 进程退出 (code ${code}): ${stderrHint || `Exit code ${code}`}`,
-						);
+						turn.sink?.onError(`Antigravity ACP 进程退出 (code ${code}): ${stderrHint || `Exit code ${code}`}`);
 					}
 				}
 			}
@@ -1669,7 +1669,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			} catch {}
 		};
 
-		if (agyPermissionMode === "autoPick" || this.activeReviewAutoApprove) {
+		if (this.permissionMode === "autoPick" || this.activeReviewAutoApprove) {
 			const allowOpt = pickAgyAllowOnceOption(options);
 			if (allowOpt?.optionId) {
 				writeOutcome({ outcome: "selected", optionId: allowOpt.optionId });
@@ -1697,8 +1697,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				(typeof toolCall?.kind === "string" && toolCall.kind.trim()) ||
 				"tool";
 			const raw = toolCall?.rawInput ?? toolCall?.input ?? toolCall?.args ?? cachedMeta?.args;
-			const paramsObj =
-				raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+			const paramsObj = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
 			const requestId = `agyperm:${++this.permissionSeq}`;
 			this.pendingPermissions.set(requestId, { proc, rpcId, options, toolName });
 			sink.onApprovalRequest(requestId, toolName, paramsObj, {
@@ -1797,9 +1796,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				? (prop.items?.anyOf ??
 					prop.items?.oneOf ??
 					(prop.items?.enum ?? []).map((v) => ({ const: v, title: String(v) })))
-				: (prop.oneOf ??
-					prop.anyOf ??
-					(prop.enum ?? []).map((v) => ({ const: v, title: String(v) })));
+				: (prop.oneOf ?? prop.anyOf ?? (prop.enum ?? []).map((v) => ({ const: v, title: String(v) })));
 
 			const options: UiQuestionOption[] = [];
 			const optMap = new Map<string, string>();
@@ -1978,9 +1975,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		// 在新一轮思考/正文首片/工具调用开始前检查 Hook 注入，避免在流式正文块中途插队割裂文本
 		if (
 			turn.pendingHookCheck &&
-			(kind === "agent_thought_chunk" ||
-				kind === "tool_call" ||
-				(kind === "agent_message_chunk" && !turn.inTextBlock))
+			(kind === "agent_thought_chunk" || kind === "tool_call" || (kind === "agent_message_chunk" && !turn.inTextBlock))
 		) {
 			const emitted = flushPendingAgyHookEvents(turn);
 			// 思考阶段若尚未检测到新落盘内容，保留待检标记以便后续首片正文/工具前再补扫一次
@@ -2015,9 +2010,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 
 		if (kind === "user_message_chunk") {
 			const text = Array.isArray(update.content)
-				? update.content
-						.map((item) => item?.text ?? item?.content?.text ?? "")
-						.join("")
+				? update.content.map((item) => item?.text ?? item?.content?.text ?? "").join("")
 				: update.content?.text;
 			if (typeof text === "string" && text.length > 0) {
 				sink.onUserMessageChunk?.(text);
@@ -2056,9 +2049,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 					const prevPartial = turn.pendingToolOutputs.get(callId) ?? "";
 					if (partial !== prevPartial) {
 						turn.pendingToolOutputs.set(callId, partial);
-						const delta = prevPartial && partial.startsWith(prevPartial)
-							? partial.slice(prevPartial.length)
-							: partial;
+						const delta = prevPartial && partial.startsWith(prevPartial) ? partial.slice(prevPartial.length) : partial;
 						if (delta) {
 							sink.onToolUpdate?.(callId, delta);
 							// 工具转后台或产生中间输出后可能紧跟 PreInvocation，标记待检 Hook
@@ -2090,17 +2081,13 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				}
 				const cachedMeta = turn.toolCallMeta?.get(callId);
 				const toolName = String(
-					update.name ??
-						cachedMeta?.name ??
-						update.title ??
-						(update.kind === "read" ? "read_file" : ""),
+					update.name ?? cachedMeta?.name ?? update.title ?? (update.kind === "read" ? "read_file" : ""),
 				);
 				const rawUpdateArgs =
 					(update.args ?? update.rawInput) && typeof (update.args ?? update.rawInput) === "object"
 						? ((update.args ?? update.rawInput) as Record<string, unknown>)
 						: {};
-				const toolArgs =
-					Object.keys(rawUpdateArgs).length > 0 ? rawUpdateArgs : (cachedMeta?.args ?? {});
+				const toolArgs = Object.keys(rawUpdateArgs).length > 0 ? rawUpdateArgs : (cachedMeta?.args ?? {});
 				if (!content && status === "completed" && turn.sessionId) {
 					const backfill = findLatestToolOutput(turn.sessionId, toolName, toolArgs);
 					content = backfill.output;
@@ -2231,11 +2218,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		return { sid, proc: activeProc };
 	}
 
-	async sendPrompt(
-		prompt: string,
-		attachments: PromptAttachment[] | undefined,
-		sink: AgentEventSink,
-	): Promise<void> {
+	async sendPrompt(prompt: string, attachments: PromptAttachment[] | undefined, sink: AgentEventSink): Promise<void> {
 		if (this.compactingPromise) {
 			await this.compactingPromise.catch(() => {});
 		}
@@ -2346,11 +2329,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 					const cacheReadTokens = usage?.cachedReadTokens ?? 0;
 					const fallbackCtx = usage?.totalTokens ?? inputTokens + cacheReadTokens + outputTokens;
 					const contextTokens =
-						(turn.contextTokens ?? 0) > 0
-							? turn.contextTokens
-							: fallbackCtx > 0
-								? fallbackCtx
-								: undefined;
+						(turn.contextTokens ?? 0) > 0 ? turn.contextTokens : fallbackCtx > 0 ? fallbackCtx : undefined;
 					const turnMeta: AgentTurnMeta & { sessionId?: string } = {
 						usage: usage ? { inputTokens, outputTokens, cacheReadTokens } : undefined,
 						contextTokens,

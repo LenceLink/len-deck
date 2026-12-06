@@ -1,4 +1,6 @@
 import type { ChildProcess } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentEventSink } from "../../server/universal/driver-base.js";
 import { pickAcpPermissionOption } from "../../server/universal/acp/protocol-helpers.js";
@@ -59,13 +61,7 @@ describe("全引擎权限模式选择器与审批语义统一", () => {
 
 	it("AGY 暴露官方 3 项 + bypassPermissions + autoPick，并按 skipPermissions 组装启动参数", () => {
 		const driver = new AgyAcpDriver("/tmp/agy-mode-test");
-		expect(driver.permissionModeOptions()).toEqual([
-			"default",
-			"acceptEdits",
-			"plan",
-			"bypassPermissions",
-			"autoPick",
-		]);
+		expect(driver.permissionModeOptions()).toEqual(["default", "acceptEdits", "plan", "bypassPermissions", "autoPick"]);
 		expect(driver.currentPermissionMode()).toBe("bypassPermissions");
 
 		const withSkip = buildAgyAcpSpawnArgs("/tmp/agy-mode-test", {
@@ -155,9 +151,9 @@ describe("全引擎权限模式选择器与审批语义统一", () => {
 			pendingToolOutputs: new Map(),
 		});
 
-		const handle = (driver as unknown as { handleAcpMessage: (p: ChildProcess, m: unknown) => void }).handleAcpMessage.bind(
-			driver,
-		);
+		const handle = (
+			driver as unknown as { handleAcpMessage: (p: ChildProcess, m: unknown) => void }
+		).handleAcpMessage.bind(driver);
 		// 有 allow_always 和 allow_once 时，必须选 allow_once
 		handle(proc, {
 			id: 101,
@@ -257,9 +253,9 @@ describe("全引擎权限模式选择器与审批语义统一", () => {
 	it("CodeBuddy autoPick 仅选 allow_once（不选 allow_always），bypassPermissions 无审批通道回 cancelled", () => {
 		const driver = new CodebuddyAcpDriver("/tmp/cb-approval-test");
 		const { proc, written } = createMockProc();
-		const handle = (driver as unknown as { handleAcpMessage: (p: ChildProcess, m: unknown) => void }).handleAcpMessage.bind(
-			driver,
-		);
+		const handle = (
+			driver as unknown as { handleAcpMessage: (p: ChildProcess, m: unknown) => void }
+		).handleAcpMessage.bind(driver);
 
 		driver.setPermissionMode("autoPick");
 		handle(proc, {
@@ -342,12 +338,8 @@ describe("全引擎权限模式选择器与审批语义统一", () => {
 				"approve",
 			),
 		).toBe("once");
-		expect(
-			pickAcpPermissionOption([{ optionId: "always", kind: "allow_always" }], "approve"),
-		).toBeUndefined();
-		expect(
-			pickAcpPermissionOption([{ optionId: "allow", kind: "allow" }], "approve"),
-		).toBe("allow");
+		expect(pickAcpPermissionOption([{ optionId: "always", kind: "allow_always" }], "approve")).toBeUndefined();
+		expect(pickAcpPermissionOption([{ optionId: "allow", kind: "allow" }], "approve")).toBe("allow");
 	});
 
 	it("新会话权限模式单独按引擎持久化，历史会话按会话记录恢复且不污染新会话默认项", () => {
@@ -385,7 +377,9 @@ describe("全引擎权限模式选择器与审批语义统一", () => {
 			createdAt: 1,
 			updatedAt: 2,
 			lastPermissionMode: "plan",
-			messages: [{ id: "m1", role: "user", content: "hi", timestamp: 1 } as unknown as UniversalConversation["messages"][number]],
+			messages: [
+				{ id: "m1", role: "user", content: "hi", timestamp: 1 } as unknown as UniversalConversation["messages"][number],
+			],
 		};
 		expect(restoreConversationPermissionMode(ctx, historyConv)).toBe(true);
 		expect(driver.currentPermissionMode()).toBe("plan");
@@ -407,5 +401,25 @@ describe("全引擎权限模式选择器与审批语义统一", () => {
 		};
 		expect(restoreConversationPermissionMode(ctx, anotherBlank)).toBe(true);
 		expect(driver.currentPermissionMode()).toBe("autoPick");
+	});
+
+	it("不同 AgyAcpDriver 实例的权限模式互相独立，跨会话/多客户端不互相覆盖", () => {
+		const driverA = new AgyAcpDriver("/tmp/agy-iso-a");
+		const driverB = new AgyAcpDriver("/tmp/agy-iso-b");
+		expect(driverA.currentPermissionMode()).toBe("bypassPermissions");
+		expect(driverB.currentPermissionMode()).toBe("bypassPermissions");
+
+		driverA.setPermissionMode("autoPick");
+		expect(driverA.currentPermissionMode()).toBe("autoPick");
+		expect(driverB.currentPermissionMode()).toBe("bypassPermissions");
+
+		driverB.setPermissionMode("plan");
+		expect(driverA.currentPermissionMode()).toBe("autoPick");
+		expect(driverB.currentPermissionMode()).toBe("plan");
+	});
+
+	it("agy-session-sync 同步写回会话时保留 existing.lastPermissionMode", () => {
+		const src = readFileSync(join(process.cwd(), "server", "universal", "agy-session-sync.ts"), "utf8");
+		expect(src).toContain("existing?.lastPermissionMode ? { lastPermissionMode: existing.lastPermissionMode } : {}");
 	});
 });

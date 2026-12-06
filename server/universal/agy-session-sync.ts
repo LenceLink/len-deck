@@ -1118,7 +1118,11 @@ export function syncAgyCliSessions(
 		const firstPromptText = (() => {
 			const firstUser = messages.find((m) => m.role === "user");
 			const blk = firstUser?.content?.find((b) => b.type === "text") as { text?: string } | undefined;
-			const firstLine = (blk?.text ?? "").split(/\r?\n/).find((l) => l.trim())?.trim() ?? "";
+			const firstLine =
+				(blk?.text ?? "")
+					.split(/\r?\n/)
+					.find((l) => l.trim())
+					?.trim() ?? "";
 			return firstLine.length > 48 ? `${firstLine.slice(0, 48)}…` : firstLine;
 		})();
 		const title =
@@ -1160,6 +1164,7 @@ export function syncAgyCliSessions(
 					}
 				: {}),
 			...(lastModel ? { lastModel } : existing?.lastModel ? { lastModel: existing.lastModel } : {}),
+			...(existing?.lastPermissionMode ? { lastPermissionMode: existing.lastPermissionMode } : {}),
 			...(keepTurnTiming ? { turnTiming: keepTurnTiming } : {}),
 			...(existing?.turnDiffs?.length ? { turnDiffs: existing.turnDiffs } : {}),
 			stats,
@@ -1244,7 +1249,11 @@ export function findLatestUnclosedGenericOutput(convId: string): string {
 	for (let i = steps.length - 1; i >= 0; i--) {
 		const st = steps[i];
 		if (st?.type === "USER_INPUT") break;
-		if (st?.type === "GENERIC" && typeof st.content === "string" && st.content.includes("Tool is running as a background task")) {
+		if (
+			st?.type === "GENERIC" &&
+			typeof st.content === "string" &&
+			st.content.includes("Tool is running as a background task")
+		) {
 			return cleanAgyToolOutput(st.content);
 		}
 	}
@@ -1348,7 +1357,12 @@ function scheduleAgyBiliEnrich(cwd: string, targetId: string, convId: string, st
 export function findAgyTurnLiveUsage(
 	convId: string,
 	opts?: { preSteer?: boolean },
-): { latest: AgyMessageUsage; turnOutputTokens: number; turnUsage: AgyMessageUsage; stepUsages: AgyTurnStepUsage[] } | null {
+): {
+	latest: AgyMessageUsage;
+	turnOutputTokens: number;
+	turnUsage: AgyMessageUsage;
+	stepUsages: AgyTurnStepUsage[];
+} | null {
 	const steps = readAgyTranscriptSteps(convId);
 	let latest: AgyMessageUsage | null = null;
 	let turnOutputTokens = 0;
@@ -1587,9 +1601,7 @@ export function findLatestToolOutput(
 				if (targetStart !== null && tcStart !== null && tcStart !== targetStart) continue;
 				if (targetEnd !== null && tcEnd !== null && tcEnd !== targetEnd) continue;
 			} else if (scalarEntries.length > 0) {
-				const mismatch = scalarEntries.some(
-					([k, v]) => paired.args[k] !== undefined && paired.args[k] !== v,
-				);
+				const mismatch = scalarEntries.some(([k, v]) => paired.args[k] !== undefined && paired.args[k] !== v);
 				if (mismatch) continue;
 			}
 			matchedFound = true;
