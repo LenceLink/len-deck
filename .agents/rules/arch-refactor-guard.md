@@ -24,3 +24,9 @@ description: pi-web-ui-update 架构重构阶段的核心边界、行数预算�
 - **类型门禁先行**：保持 `npm run typecheck`（全 6 个 `tsconfig`）零报错，不得带病跳过或靠短路放行。
 - **分级验证**：改协议必跑 `npm run check:protocol`；改结构必跑 `npx vitest run tests/unit/arch-boundaries.test.ts` 及对应模块单测；改前端/消息状态流必在隔离端口（非 `8787`，隔离 `PI_WEB_DATA_DIR` / `PI_CODING_AGENT_DIR` / `--cwd`）做页面实测。
 - **里程碑合入**：每个大阶段独立验收后再 `ff-only` 合回 `/projects/pi-web-ui-src`（`custom`）；日常业务修复优先落 `custom` 再同步至重构分支，避免长分支漂移。
+
+## 4. 用户定制交互保护（防重构/优化静默回滚）
+- **改前必查 `git log`**：修改任何既有交互行为、手势判定或体验阈值前，必须先执行 `git log -n 5 --oneline -- <file>`（及 `origin/main..HEAD`）；凡命中 `custom` 分支自有 commit 的行为均视为**用户有意定制**，严禁以“优化/重构/通用实践”名义静默改回或覆盖，必须单独点名征得用户明确确认后方可修改。
+- **当前受保护的交互定制清单**（主 Agent 与派发给 `pi` 的任务单均须遵守，回归用例锁定制本身）：
+  - **移动端抽屉半屏触发**：`web/src/swipe-drawer.ts` 保持 `SWIPE_EDGE_RATIO = 0.5`（左半屏划开左抽屉、右半屏划开右抽屉，源自 `65ae339f`），配合 `SWIPE_AXIS_RATIO = 2.0` 防止斜滑误触，严禁收紧为仅边缘触发。
+  - **回到底部按钮防误触延时**：`web/src/components/MessageList.tsx` 与 `web/src/components/use-chat-scroll.ts` 保持 `isRecentUserScroll(400)`（400ms），严禁改回 350ms 或更短。
