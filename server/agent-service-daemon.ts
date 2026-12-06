@@ -221,12 +221,33 @@ export class AgentService implements EngineService {
 				"switch_session",
 				"switch_conversation",
 				"open_scheduled_conversation",
+				"open_shared_conversation",
+				"take_over_conversation",
+				"switch_engine",
 				"set_cwd",
 				"resume_session",
 				"close_shared_conversation",
 			].includes(message.type)
 		) {
 			this.closeSharedConversation(viewerClientId);
+			return false;
+		}
+		// 仅查询客户端全局视图/侧栏列表的消息不属于当前共享会话操作，直接交回 viewer 自身处理
+		if (
+			[
+				"list_projects",
+				"list_sessions",
+				"search_sessions",
+				"list_models",
+				"get_settings",
+				"list_engines",
+				"get_engine_status",
+				"set_locale",
+				"list_presets",
+				"list_plugins",
+				"list_bg_servers",
+			].includes(message.type)
+		) {
 			return false;
 		}
 		const { owner, conversation: conv, send } = binding;

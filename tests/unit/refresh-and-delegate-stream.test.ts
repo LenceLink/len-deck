@@ -159,4 +159,39 @@ describe("刷新失效与 pi-delegate 实时流观测修复", () => {
 		expect(refreshExternalRunning).toHaveBeenCalledTimes(1);
 		expect(sent.some((m) => m.type === "conversations")).toBe(true);
 	});
+
+	it("只读共享会话放行全局列表查询并在导航消息到达时自动解除共享绑定", () => {
+		const svc = fakeAgentService() as any;
+		const closeMock = vi.fn();
+		let bound = true;
+		svc.sharedConversationTarget = () =>
+			bound
+				? {
+						ownerClientId: "pi-delegate-1",
+						owner: {},
+						conversation: { id: "conv-1", cwd: "/tmp" },
+						send: vi.fn(),
+						readOnly: true,
+						close: closeMock,
+					}
+				: undefined;
+		svc.closeSharedConversation = vi.fn(() => {
+			bound = false;
+			closeMock();
+		});
+
+		// 全局只读查询应返回 false 交回 viewer 自身，不报错也不关闭共享绑定
+		expect(svc.dispatchSharedConversationMessage("viewer-1", { type: "list_projects" })).toBe(false);
+		expect(svc.closeSharedConversation).not.toHaveBeenCalled();
+
+		// 切换到其他共享会话或切换引擎应先解除旧绑定并返回 false
+		expect(
+			svc.dispatchSharedConversationMessage("viewer-1", {
+				type: "open_shared_conversation",
+				owner: "pi-delegate-2",
+				id: "conv-2",
+			}),
+		).toBe(false);
+		expect(svc.closeSharedConversation).toHaveBeenCalledWith("viewer-1");
+	});
 });

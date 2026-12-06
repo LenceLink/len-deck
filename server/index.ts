@@ -2513,6 +2513,8 @@ wss.on("connection", (ws) => {
 		}
 
 		if (msg.type === "switch_engine") {
+			// 切引擎前先解除任意引擎上的共享会话绑定，防止残留只读视图锁死页面
+			service.closeSharedConversation?.(clientId);
 			void handleSwitchEngine(msg);
 			return;
 		}
@@ -2588,6 +2590,20 @@ wss.on("connection", (ws) => {
 			return;
 		}
 		const cidForRoute = clientId;
+		// 导航/切换类消息在进入多引擎 broker 之前统一解除跨引擎共享绑定，
+		// 避免 broker 自行 handled 或转发给其他引擎时残留 pi 侧只读共享会话。
+		if (
+			msg.type === "new_chat" ||
+			msg.type === "new_cli_chat" ||
+			msg.type === "switch_session" ||
+			msg.type === "switch_conversation" ||
+			msg.type === "open_scheduled_conversation" ||
+			msg.type === "open_shared_conversation" ||
+			msg.type === "take_over_conversation" ||
+			msg.type === "set_cwd"
+		) {
+			service.closeSharedConversation?.(cidForRoute);
+		}
 		if (
 			broker &&
 			(msg.type === "prompt" ||
