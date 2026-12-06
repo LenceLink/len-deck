@@ -5,7 +5,10 @@ import { AGENT_TOOL_CATALOG, CONVERSATION_TOOL_NAME, TERMINAL_TOOL_NAMES } from 
 import { applyFlowState, buildFlowCategories, buildOnDemandOptions } from "../../web/src/tool-inventory.js";
 import { zh } from "../../web/src/i18n.js";
 
-const SETTINGS_SRC = readFileSync(join(__dirname, "..", "..", "web", "src", "components", "SettingsModal.tsx"), "utf8");
+const SETTINGS_SRC = [
+	readFileSync(join(__dirname, "..", "..", "web", "src", "components", "SettingsModal.tsx"), "utf8"),
+	readFileSync(join(__dirname, "..", "..", "web", "src", "components", "settings", "ToolFlowGrid.tsx"), "utf8"),
+].join("\n");
 
 const LOOP_RENDERED = new Set<string>([...TERMINAL_TOOL_NAMES, CONVERSATION_TOOL_NAME]);
 
