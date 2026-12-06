@@ -475,18 +475,19 @@ export function buildAgyAcpSpawnArgs(
 		resolve(cwd) !== resolvedQuickAsk && !hasExplicitAddDir && !hasLocalQuickAskAgent
 			? ["--add-dir", quickAskDir]
 			: [];
+	const appDataArgs = options.reviewAppDataDir ? ["--app-data-dir", options.reviewAppDataDir] : [];
 	if (options.reviewAutoApprove) {
 		if (!options.reviewAppDataDir) {
 			throw new Error("reviewAppDataDir is required when reviewAutoApprove is enabled");
 		}
-		return ["acp", "--stdio", "--app-data-dir", options.reviewAppDataDir, ...preloadArgs, ...extraArgs];
+		return ["acp", "--stdio", ...appDataArgs, ...preloadArgs, ...extraArgs];
 	}
 	if (options.skipPermissions === false) {
 		// 非 bypassPermissions 模式下通过隔离 --app-data-dir 强制 toolPermission="request-review"，避免本机全局 always-proceed 覆盖审批弹窗
-		const appDataArgs = options.reviewAppDataDir ? ["--app-data-dir", options.reviewAppDataDir] : [];
 		return ["acp", "--stdio", ...appDataArgs, ...preloadArgs, ...extraArgs];
 	}
-	return ["acp", "--stdio", "--dangerously-skip-permissions", ...preloadArgs, ...extraArgs];
+	// bypassPermissions 同样复用隔离 --app-data-dir（--dangerously-skip-permissions 优先级高于 settings.json），保持 systemInstruction 路径稳定不打穿前缀缓存
+	return ["acp", "--stdio", ...appDataArgs, "--dangerously-skip-permissions", ...preloadArgs, ...extraArgs];
 }
 
 /**
@@ -1493,10 +1494,11 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			this.stopPersistentProcess();
 		}
 
-		const needsReviewConfigDir = reviewAutoApprove || !skipPermissions;
+		// 所有权限模式统一使用隔离目录 antigravity-cli-review，避免跨 bypassPermissions 边界切换时 systemInstruction 路径变化打穿前缀缓存
+		const reviewAppDataDir = this.prepareAgyReviewConfigDir();
 		const args = buildAgyAcpSpawnArgs(this.cwd, {
 			reviewAutoApprove,
-			reviewAppDataDir: needsReviewConfigDir ? this.prepareAgyReviewConfigDir() : undefined,
+			reviewAppDataDir,
 			skipPermissions,
 			extraArgs: this.extraArgs,
 			quickAskDir: this.quickAskDir,

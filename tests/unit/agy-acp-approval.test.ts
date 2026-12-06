@@ -71,10 +71,12 @@ describe("全引擎权限模式选择器与审批语义统一", () => {
 		const withSkip = buildAgyAcpSpawnArgs("/tmp/agy-mode-test", {
 			reviewAutoApprove: false,
 			skipPermissions: true,
+			reviewAppDataDir: "antigravity-cli-review",
 			quickAskDir: "/tmp/qa",
 		});
 		expect(withSkip).toContain("--dangerously-skip-permissions");
-		expect(withSkip).not.toContain("--app-data-dir");
+		expect(withSkip).toContain("--app-data-dir");
+		expect(withSkip).toContain("antigravity-cli-review");
 
 		const withoutSkip = buildAgyAcpSpawnArgs("/tmp/agy-mode-test", {
 			reviewAutoApprove: false,
