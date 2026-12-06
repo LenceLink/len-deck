@@ -1,6 +1,9 @@
-export const SWIPE_EDGE_RATIO = 0.5;
+// 关闭态只在屏幕左右边缘触发：取「视口宽度 × 比例」与 SWIPE_EDGE_MAX_PX 的较小值，屏幕中部不响应抽屉手势
+export const SWIPE_EDGE_RATIO = 0.12;
+export const SWIPE_EDGE_MAX_PX = 40;
 export const SWIPE_AXIS_LOCK_PX = 12;
-export const SWIPE_AXIS_RATIO = 1.5;
+// 横向位移需超过纵向的 2 倍才锁为横滑，避免消息区上下斜滑误拉出抽屉
+export const SWIPE_AXIS_RATIO = 2.0;
 export const SWIPE_COMMIT_RATIO = 0.4;
 export const SWIPE_FLICK_PX = 48;
 export const SWIPE_FLICK_MS = 320;
@@ -16,8 +19,12 @@ export function drawerWidth(viewportWidth: number): number {
 export function swipeCandidate(startX: number, viewportWidth: number, open: DrawerSide | null): DrawerSide | null {
 	if (open) return open;
 	if (viewportWidth <= 0) return null;
-	// 按屏幕宽度一半划分左右抽屉触发区域
-	return startX <= viewportWidth * SWIPE_EDGE_RATIO ? "left" : "right";
+	// 关闭态触发区宽度：宽屏封顶 SWIPE_EDGE_MAX_PX，窄屏按比例收缩
+	const edge = Math.min(SWIPE_EDGE_MAX_PX, viewportWidth * SWIPE_EDGE_RATIO);
+	if (startX <= edge) return "left";
+	if (startX >= viewportWidth - edge) return "right";
+	// 屏幕中部不响应抽屉手势
+	return null;
 }
 
 export function lockAxis(dx: number, dy: number): GestureAxis {

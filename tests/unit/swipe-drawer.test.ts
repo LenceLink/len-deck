@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	DRAWER_HIDDEN_RATIO,
 	SWIPE_COMMIT_RATIO,
+	SWIPE_EDGE_MAX_PX,
 	SWIPE_EDGE_RATIO,
 	drawerWidth,
 	followOffset,
@@ -25,25 +26,44 @@ describe("drawerWidth", () => {
 describe("swipeCandidate", () => {
 	const VW = 390;
 
-	it("关着时按视口宽度一半划分左右触发区（左半屏出左栏 / 右半屏出右栏）", () => {
-		const half = VW * SWIPE_EDGE_RATIO;
-		expect(swipeCandidate(0, VW, null)).toBe("left");
-		expect(swipeCandidate(half, VW, null)).toBe("left");
-		expect(swipeCandidate(half + 1, VW, null)).toBe("right");
-		expect(swipeCandidate(VW - 1, VW, null)).toBe("right");
+	it("390px 视口关闭态：边缘 40px 内才触发（0.12 比例 46.8 被 40px 封顶）", () => {
+		expect(VW * SWIPE_EDGE_RATIO).toBeGreaterThan(SWIPE_EDGE_MAX_PX);
+		for (const x of [0, 20, 40]) expect(swipeCandidate(x, VW, null)).toBe("left");
+		for (const x of [350, 370, 390]) expect(swipeCandidate(x, VW, null)).toBe("right");
 	});
 
-	it("开着时只认开着的那一侧：关它，不看手指落在哪", () => {
+	it("390px 视口关闭态：屏幕中部（边缘区之外）一律不响应抽屉手势", () => {
+		for (const x of [41, 195, 349]) expect(swipeCandidate(x, VW, null)).toBeNull();
+	});
+
+	it("240px 小屏关闭态：edge = min(40, 240×0.12) = 28.8，按边界划分", () => {
+		const small = 240;
+		const edge = Math.min(SWIPE_EDGE_MAX_PX, small * SWIPE_EDGE_RATIO);
+		expect(edge).toBeCloseTo(28.8);
+		expect(swipeCandidate(0, small, null)).toBe("left");
+		// 边界值直接用计算结果：240 × 0.12 浮点结果略小于 28.8，字面量会落到边缘区外
+		expect(swipeCandidate(edge, small, null)).toBe("left");
+		expect(swipeCandidate(edge + 0.1, small, null)).toBeNull();
+		expect(swipeCandidate(120, small, null)).toBeNull();
+		expect(swipeCandidate(small - edge - 0.1, small, null)).toBeNull();
+		expect(swipeCandidate(small - edge, small, null)).toBe("right");
+		expect(swipeCandidate(240, small, null)).toBe("right");
+	});
+
+	it("开着时只认开着的那一侧：关它，不看手指落在哪（屏幕中部同样可滑回关闭）", () => {
 		expect(swipeCandidate(10, VW, "right")).toBe("right");
 		expect(swipeCandidate(VW / 2, VW, "right")).toBe("right");
+		expect(swipeCandidate(41, VW, "left")).toBe("left");
 		expect(swipeCandidate(VW / 2, VW, "left")).toBe("left");
+		expect(swipeCandidate(349, VW, "left")).toBe("left");
 		expect(swipeCandidate(VW - 10, VW, "left")).toBe("left");
 	});
 
-	it("任意正宽度视口均按一半划分，非正宽度返回 null", () => {
+	it("非正宽度返回 null，窄屏边缘区按比例收缩", () => {
 		expect(swipeCandidate(10, 0, null)).toBeNull();
-		expect(swipeCandidate(100, 200, null)).toBe("left");
-		expect(swipeCandidate(101, 200, null)).toBe("right");
+		expect(swipeCandidate(100, 200, null)).toBeNull();
+		expect(swipeCandidate(0, 200, null)).toBe("left");
+		expect(swipeCandidate(200, 200, null)).toBe("right");
 	});
 });
 
@@ -54,10 +74,18 @@ describe("lockAxis", () => {
 		expect(lockAxis(-11, 0)).toBe("none");
 	});
 
-	it("横向明显主导才算横滑", () => {
+	it("横向位移需超过纵向 2 倍才算横滑（斜滑归纵向，交给滚动）", () => {
 		expect(lockAxis(20, 0)).toBe("horizontal");
 		expect(lockAxis(-20, 5)).toBe("horizontal");
 		expect(lockAxis(20, 17)).toBe("vertical");
+		// 1.6 倍斜滑（dx=32, dy=20）：旧阈值 1.5 判横滑，现判纵向
+		expect(lockAxis(32, 20)).toBe("vertical");
+		expect(lockAxis(-32, 20)).toBe("vertical");
+		// 恰好 2 倍不满足「严格大于」，仍归纵向
+		expect(lockAxis(40, 20)).toBe("vertical");
+		// 超过 2 倍（dx=41, dy=20）才锁横向
+		expect(lockAxis(41, 20)).toBe("horizontal");
+		expect(lockAxis(41, -20)).toBe("horizontal");
 		expect(lockAxis(0, 40)).toBe("vertical");
 		expect(lockAxis(40, -40)).toBe("vertical");
 	});
