@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type React from "react";
-import type { ToolStatus, UiMessage, UiState } from "../types";
 import { isEchoMessageId } from "../optimistic-queue";
 import {
 	classifyQuestionAddedScroll,
@@ -14,70 +13,22 @@ import {
 	shouldTouchRepin,
 } from "./scroll-classify";
 import { writeProgrammaticScrollTop } from "./scroll-viewport-controller";
+import {
+	DISCLOSURE_PIN_HOLD_MS,
+	PROGRAMMATIC_SCROLL_GRACE_MS,
+	attachGlobalScrollGuards,
+	isScrollableInnerTarget,
+} from "./chat-scroll-helpers";
+import type { UseChatScrollOptions, UseChatScrollReturn } from "./chat-scroll-helpers";
 
-/** 内层可滚动容器选择器（工具输出/代码块/压缩摘要）：命中且自身可滚动时不脱离外层吸底 */
-const INNER_SCROLL_SELECTOR = ".toolcall-output pre, .toolcall-args pre, .codemode-code, .compaction-summary";
-
-export const PROGRAMMATIC_SCROLL_GRACE_MS = 250;
-
-/** How long a user-opened disclosure stops stick-to-bottom from pinning. */
-export const DISCLOSURE_PIN_HOLD_MS = 900;
-
-export const PRELOAD_EARLIER_THRESHOLD_PX = 400;
-
-/** 高度变化 >=1px 且变化前距底 <=60px 才补偿 scrollTop，用户在上方翻历史时保持位置不动 */
-export function shouldCompensateComposerGrowth(grew: number, list: HTMLElement, stBefore: number): boolean {
-	return Math.abs(grew) >= 1 && list.scrollHeight - list.clientHeight - stBefore <= 60;
-}
-
-export interface UseChatScrollOptions {
-	messages: UiMessage[];
-	isStreaming?: boolean;
-	liveOutputs?: ReadonlyMap<string, { toolName: string; text: string }> | Map<string, string>;
-	toolStatuses?: ReadonlyMap<string, ToolStatus>;
-	queue?: UiState["queue"];
-	conversationId?: string | null;
-	sessionFile?: string | null;
-	questions: { id: string; text: string }[];
-	jumpTarget?: unknown;
-	urlJumpMessageId?: string | null;
-	hasEarlier: boolean;
-	loadEarlier: () => void;
-	scheduleActiveFromScroll: () => void;
-	scheduleSweep: () => void;
-	userPromptNonce?: number;
-	scrollRef?: React.RefObject<HTMLDivElement | null>;
-	/** 可选内容包装器 ref：存在时用单一 ResizeObserver 监听内容高度变化，替代整棵子树 MutationObserver */
-	contentRef?: React.RefObject<HTMLDivElement | null>;
-	stickRef?: React.MutableRefObject<boolean>;
-	escapedRef?: React.MutableRefObject<boolean>;
-	/** 可选外部共享的程序化滚动宽限 ref，与旁路写 scrollTop 方共用，避免误判为用户滚动 */
-	progUntilRef?: React.MutableRefObject<number>;
-	/** 可选自动贴底总闸（如 ScrollViewportController.canAutoPinToBottom） */
-	canAutoPin?: () => boolean;
-	/** 主动执行 scrollToBottom 时通知外部视口状态机进入 PINNED_BOTTOM */
-	onScrollToBottom?: () => void;
-}
-
-export interface UseChatScrollReturn {
-	scrollRef: React.RefObject<HTMLDivElement | null>;
-	railRef: React.RefObject<HTMLDivElement | null>;
-	stickBottom: boolean;
-	escapedRef: React.MutableRefObject<boolean>;
-	stickRef: React.MutableRefObject<boolean>;
-	scrollToBottom: () => void;
-	pinToBottom: () => void;
-	disengageStick: () => void;
-	pauseForSelection: () => void;
-	suppressAutoPin: (ms?: number) => void;
-	handleWheel: (e: React.WheelEvent<HTMLDivElement>) => void;
-	handleTouchStart: (e: React.TouchEvent<HTMLDivElement>) => void;
-	handleTouchMove: (e: React.TouchEvent<HTMLDivElement>) => void;
-	handlePointerDown: (e: React.PointerEvent<HTMLDivElement>) => void;
-	onScroll: () => void;
-	/** 最近 ms 毫秒内是否发生过用户主动滚动/滑动（用于防止“回到底部”按钮在惯性停滚时误触） */
-	isRecentUserScroll: (ms?: number) => boolean;
-}
+// 5.7 单 B：纯常量 / 类型 / 纯几何工具已搬到 ./chat-scroll-helpers，此处 re-export 保持既有导入路径不变
+export {
+	DISCLOSURE_PIN_HOLD_MS,
+	PRELOAD_EARLIER_THRESHOLD_PX,
+	PROGRAMMATIC_SCROLL_GRACE_MS,
+	shouldCompensateComposerGrowth,
+} from "./chat-scroll-helpers";
+export type { UseChatScrollOptions, UseChatScrollReturn } from "./chat-scroll-helpers";
 
 export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	const {
@@ -220,9 +171,8 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	const handleWheel = useCallback(
 		(e: React.WheelEvent<HTMLDivElement>) => {
 			if (e.deltaY < 0) {
-				const target = e.target instanceof Element ? e.target : null;
-				const innerScroll = target?.closest<HTMLElement>(INNER_SCROLL_SELECTOR);
-				if (innerScroll && innerScroll.scrollHeight > innerScroll.clientHeight && innerScroll.scrollTop > 0) {
+				const innerScroll = isScrollableInnerTarget(e.target);
+				if (innerScroll && innerScroll.scrollTop > 0) {
 					return;
 				}
 				userUpwardGestureTimeRef.current = Date.now();
@@ -249,8 +199,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			touchStartYRef.current = e.touches[0].clientY;
 			touchLastYRef.current = e.touches[0].clientY;
 			// 对齐 handleWheel：起点落在可滚动内层容器时由内层消费，不脱离外层吸底
-			const innerScroll = e.target instanceof Element ? e.target.closest<HTMLElement>(INNER_SCROLL_SELECTOR) : null;
-			touchInnerScrollRef.current = Boolean(innerScroll && innerScroll.scrollHeight > innerScroll.clientHeight);
+			touchInnerScrollRef.current = isScrollableInnerTarget(e.target) !== null;
 		}
 	}, []);
 
@@ -301,57 +250,21 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		[disengageStick, suppressAutoPin],
 	);
 
-	useEffect(() => {
-		const onPointerUp = (e?: MouseEvent | PointerEvent) => {
-			isPointerDownRef.current = false;
-			if (!e || (e as MouseEvent).button === 1) middleDownRef.current = false;
-		};
-		const onPointerDownGlobal = (e: MouseEvent | PointerEvent) => {
-			if (e.button === 1) {
-				middleDownRef.current = true;
-				userUpwardGestureTimeRef.current = Date.now();
-				disengageStick();
-			}
-		};
-		const onKeyDown = (e: KeyboardEvent) => {
-			const target = e.target as HTMLElement | null;
-			if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
-				return;
-			}
-			if ((e.key === "Enter" || e.key === " ") && target?.closest?.("[data-disclosure]")) {
-				suppressAutoPin();
-				return;
-			}
-			if (e.key === "PageUp" || e.key === "ArrowUp" || e.key === "Home") {
-				disengageStick();
-			} else if (e.key === "End") {
-				userUpwardGestureTimeRef.current = 0;
-			}
-		};
-		const onTouchEndGlobal = () => {
-			if (isTouchingRef.current && touchMovedUpwardRef.current) {
-				const now = Date.now();
-				userUpwardGestureTimeRef.current = now;
-				touchEndUpwardTimeRef.current = now;
-			}
-			isTouchingRef.current = false;
-			touchMovedUpwardRef.current = false;
-		};
-		window.addEventListener("pointerup", onPointerUp);
-		window.addEventListener("pointercancel", onPointerUp);
-		window.addEventListener("touchend", onTouchEndGlobal, { passive: true });
-		window.addEventListener("touchcancel", onTouchEndGlobal, { passive: true });
-		window.addEventListener("pointerdown", onPointerDownGlobal, { capture: true });
-		window.addEventListener("keydown", onKeyDown);
-		return () => {
-			window.removeEventListener("pointerup", onPointerUp);
-			window.removeEventListener("pointercancel", onPointerUp);
-			window.removeEventListener("touchend", onTouchEndGlobal);
-			window.removeEventListener("touchcancel", onTouchEndGlobal);
-			window.removeEventListener("pointerdown", onPointerDownGlobal, { capture: true });
-			window.removeEventListener("keydown", onKeyDown);
-		};
-	}, [disengageStick, suppressAutoPin]);
+	// 全局指针/触摸/键盘监听：仅做监听器搬运（attachGlobalScrollGuards 原样绑定并返回清理函数），判定逻辑不变
+	useEffect(
+		() =>
+			attachGlobalScrollGuards({
+				isPointerDownRef,
+				middleDownRef,
+				userUpwardGestureTimeRef,
+				touchEndUpwardTimeRef,
+				isTouchingRef,
+				touchMovedUpwardRef,
+				disengageStick,
+				suppressAutoPin,
+			}),
+		[disengageStick, suppressAutoPin],
+	);
 
 	const onScroll = useCallback(() => {
 		const el = scrollRef.current;
