@@ -102,14 +102,7 @@ export class AgentService implements EngineService {
 		const viewer = this.clients.get(viewerClientId);
 		const owner = this.clients.get(ownerClientId);
 		const conversation = owner?.getConversation(convId);
-		const isScheduler = ownerClientId.startsWith("scheduler:");
-		if (
-			!viewer ||
-			!owner ||
-			!conversation ||
-			(!options.readOnly && ((conversation.independent !== false && !isScheduler) || conversation.isSubagent))
-		)
-			return false;
+		if (!viewer || !owner || !conversation || (!options.readOnly && conversation.isSubagent)) return false;
 		this.closeSharedConversation(viewerClientId);
 		const binding = {
 			owner,
@@ -138,8 +131,11 @@ export class AgentService implements EngineService {
 		if (!target) return false;
 		const owner = findStreamingSessionOwnerImpl(this.clients, sessionFile, viewerClientId, sessionId);
 		if (!owner) return false;
+		const ownerConv = this.clients.get(owner.clientId)?.getConversation(owner.convId);
+		// 仅委派会话与子代理保持只读观战，普通跨端会话允许双方直接发送与停止
+		const readOnly = owner.clientId.startsWith("pi-delegate-") || Boolean(ownerConv?.isSubagent);
 		const ok = this.openSharedConversation(viewerClientId, owner.clientId, owner.convId, send, {
-			readOnly: true,
+			readOnly,
 			autoReleaseOnIdle: true,
 		});
 		if (ok) {
@@ -149,8 +145,8 @@ export class AgentService implements EngineService {
 				target,
 				phase: "done",
 				progress: 100,
-				text: "已进入只读观战模式",
-				textEn: "Attached in read-only live view",
+				text: readOnly ? "已进入只读观战模式" : "已进入实时共享模式",
+				textEn: readOnly ? "Attached in read-only live view" : "Attached in live shared view",
 			});
 		}
 		return ok;
@@ -258,7 +254,7 @@ export class AgentService implements EngineService {
 			binding &&
 			this.clients.get(binding.ownerClientId) === binding.owner &&
 			binding.owner.getConversation(binding.conversationId) === binding.conversation &&
-			(binding.readOnly || binding.conversation.independent === false || binding.ownerClientId.startsWith("scheduler:"))
+			(binding.readOnly || !binding.conversation.isSubagent)
 		)
 			return binding;
 		if (binding) this.closeSharedConversation(viewerClientId);
@@ -1593,8 +1589,10 @@ export class AgentService implements EngineService {
 		} else {
 			cs.attachSink(send);
 			if (autoWatchStreaming) {
+				const watchConv = this.clients.get(autoWatchStreaming.clientId)?.getConversation(autoWatchStreaming.convId);
+				const readOnly = autoWatchStreaming.clientId.startsWith("pi-delegate-") || Boolean(watchConv?.isSubagent);
 				this.openSharedConversation(clientId, autoWatchStreaming.clientId, autoWatchStreaming.convId, sendShared, {
-					readOnly: true,
+					readOnly,
 					autoReleaseOnIdle: true,
 				});
 			} else {

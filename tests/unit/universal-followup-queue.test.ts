@@ -91,6 +91,46 @@ describe("UniversalSession background followUp queue drain", () => {
 		sentPrompts[1].sink.onTurnComplete();
 		await pB;
 	});
+
+	it("allows peer viewers to send followUp prompts and abort an active turn without readOnly lock", async () => {
+		const convA = session.activeConversationId();
+		const p1 = session.prompt("owner task");
+		await viWait(() => sentPrompts.length === 1);
+
+		let viewerUi = null as UiState | null;
+		const viewerStore = new UniversalSessionStore(dir, "mock");
+		const viewer = new UniversalSession({
+			clientId: "viewer-client",
+			cwd: dir,
+			dataDir: dir,
+			agentDir: dir,
+			store: viewerStore,
+			driver: new MockAgentDriver(dir),
+			initialConvId: convA,
+			send: (wire: ServerMessage) => {
+				if (wire.type === "snapshot") viewerUi = wire.state;
+			},
+			findStreamingPeer: () => session,
+		});
+
+		try {
+			await viewer.switchConversation(convA);
+			expect(viewerUi?.sharedConversation).toEqual({
+				owner: "followup-test",
+				conversationId: convA,
+			});
+			expect(viewerUi?.sharedConversation?.readOnly).toBeUndefined();
+
+			await viewer.prompt("peer follow-up", undefined, true);
+			expect(ui?.queue.followUp).toEqual(["peer follow-up"]);
+
+			await viewer.abort();
+			expect(session.isStreaming).toBe(false);
+			await p1;
+		} finally {
+			viewer.dispose();
+		}
+	});
 });
 
 async function viWait(pred: () => boolean, timeoutMs = 2000): Promise<void> {

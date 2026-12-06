@@ -44,7 +44,7 @@ export function mobileNotificationRequest(target: MobileNotificationTarget, curr
 	if (!target.clientId || !target.conversationId) return null;
 	return target.clientId === currentClientId
 		? { type: "switch_conversation" as const, id: target.conversationId }
-		: { type: "open_shared_conversation" as const, owner: target.clientId, id: target.conversationId, readOnly: true };
+		: { type: "open_shared_conversation" as const, owner: target.clientId, id: target.conversationId };
 }
 
 export const MOBILE_NOTIFICATION_OPEN = "pi-mobile:notification-open";

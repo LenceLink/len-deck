@@ -1330,8 +1330,7 @@ export class UniversalSession implements DispatchSession {
 		const costInfo = computeConversationCostBreakdown(pricingConv, this.currentModel, this.driver?.id);
 		const lightState: Omit<UiState, "messages" | "rev"> & { rev: number } = {
 			clientId: this.clientId,
-			sharedConversation:
-				peerOwner && peerLive ? { owner: peerOwner.clientId, conversationId: conv.id, readOnly: true } : null,
+			sharedConversation: peerOwner && peerLive ? { owner: peerOwner.clientId, conversationId: conv.id } : null,
 			cwd: this.cwd,
 			sessionId: conv.id,
 			sessionFile: conv.id,
@@ -1491,7 +1490,21 @@ export class UniversalSession implements DispatchSession {
 		if (!this.isConvStreamingLocal(targetConv.id)) {
 			const peerOwner = this.findStreamingPeer?.(this.cwd, targetConv.id);
 			if (peerOwner) {
-				this.emitNotice("info", "另一客户端正在对话中（只读观战），本轮结束后自动恢复输入");
+				this.sessionDrafts.delete(targetConv.id);
+				const result = await peerOwner.promptFromPeer(targetConv.id, text, attachments, _queue);
+				if (result === "queued") {
+					this.emitNotice(
+						"info",
+						"已加入排队，将在当前回复生成完成后自动发送",
+						"Queued — will send after current response settles",
+					);
+				} else if (result === "abort_and_prompt") {
+					this.emitNotice(
+						"info",
+						"正在插队，中断当前生成并提交新问题...",
+						"Steering: aborting current turn and submitting prompt...",
+					);
+				}
 				this.flushSnapshot(true);
 				return;
 			}
@@ -3723,6 +3736,77 @@ export class UniversalSession implements DispatchSession {
 		}
 		this.notifyPeerViewers?.(activeTurn.cwd, convId);
 		return "steer";
+	}
+
+	/** 接收协同查看端对正在运行的 convId 发起的发送/插话请求，按宿主当前策略入队或插队，不切换宿主前台焦点 */
+	public async promptFromPeer(
+		convId: string,
+		text: string,
+		attachments?: PromptAttachment[],
+		queue?: boolean,
+	): Promise<"queued" | "steer" | "abort_and_prompt" | "none"> {
+		const activeTurn = this.turn && this.turnConvId === convId ? this.turn : (this.bgTurns.get(convId) ?? null);
+		if (!activeTurn) {
+			const conv = this.conversations.get(convId);
+			if (!conv) return "none";
+			const isBg = convId !== this.activeConvId;
+			await this.prompt(text, attachments, queue, conv, "", isBg ? { background: true, cwd: this.cwd } : undefined);
+			return "abort_and_prompt";
+		}
+		const driver = activeTurn.driver;
+		const steerSettingOn = Boolean(this.stateStore?.getSettingsSnapshot(this.clientId)?.agySteerOnSend);
+		const steerAsQueueByCapability = driver?.capabilities?.steerAsQueue === true;
+		const forceFollowUp =
+			queue === true ||
+			((this.engine === "agy-acp" || this.engine === "agy-quick") && !steerSettingOn) ||
+			steerAsQueueByCapability;
+		if (forceFollowUp) {
+			this.sessionDrafts.delete(convId);
+			const entry = createQueuedEntry(text, { attachments });
+			this.pushFollowUpQueue(convId, entry);
+			this.notifyPeerViewers?.(activeTurn.cwd, convId);
+			this.flushSnapshot(true);
+			return "queued";
+		}
+		if (typeof driver.steerTurn === "function") {
+			this.sessionDrafts.delete(convId);
+			const base = createQueuedEntry(text, { attachments });
+			const delayMs = Math.round(
+				normalizeAgySteerDelaySec(this.stateStore?.getSettingsSnapshot(this.clientId)?.agySteerDelaySec) * 1000,
+			);
+			const item: SteeringQueueItem = {
+				id: base.id,
+				text: base.text,
+				attachments: base.attachments,
+				createdAt: base.createdAt ?? Date.now(),
+				committed: false,
+				timer: null,
+			};
+			activeTurn.steeringQueue.push(item);
+			if (delayMs <= 0) {
+				void this.commitSteerItem(activeTurn, item.id);
+			} else {
+				item.timer = setTimeout(() => {
+					void this.commitSteerItem(activeTurn, item.id);
+				}, delayMs);
+				item.timer.unref?.();
+				this.flushSnapshot(true);
+			}
+			this.notifyPeerViewers?.(activeTurn.cwd, convId);
+			return "steer";
+		}
+		if (activeTurn === this.turn) {
+			await this.abort();
+			await this.prompt(text, attachments, false, activeTurn.conv);
+		} else {
+			this.finalizeTurn(undefined, activeTurn, { aborted: true, stopReason: "aborted" });
+			await activeTurn.driver.abort();
+			await this.prompt(text, attachments, false, activeTurn.conv, "", {
+				background: true,
+				cwd: activeTurn.cwd,
+			});
+		}
+		return "abort_and_prompt";
 	}
 
 	/** 接收协同查看端对正在运行的 convId 发起的停止请求，由本宿主唯一执行 finalizeTurn 与落盘 */

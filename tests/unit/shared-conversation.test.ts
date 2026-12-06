@@ -133,12 +133,13 @@ describe("shared conversation identity", () => {
 		expect(owner.sinks.size).toBe(0);
 		expect(owner.convs.get("c1")).toBe(conversation);
 	});
-	it("refuses ordinary legacy conversations and invalidates replaced objects with the same local id", () => {
+	it("allows ordinary independent/legacy conversations to open writable shared view and invalidates replaced objects", () => {
 		const { service, owner, conversation, send } = fixture();
 		delete (conversation as any).independent;
-		expect(service.openSharedConversation("viewer", "owner", "c1", send)).toBe(false);
+		expect(service.openSharedConversation("viewer", "owner", "c1", send)).toBe(true);
+		service.closeSharedConversation("viewer");
 		conversation.independent = false;
-		service.openSharedConversation("viewer", "owner", "c1", send);
+		expect(service.openSharedConversation("viewer", "owner", "c1", send)).toBe(true);
 		owner.convs.set("c1", { ...conversation });
 		expect(service.sharedConversationTarget("viewer")).toBeUndefined();
 		expect(owner.sinks.size).toBe(0);

@@ -19,7 +19,7 @@ function makeFakeConv(id: string, sessionFile: string, isStreaming: boolean, ses
 }
 
 describe("跨客户端流式对话自动只读观战与结束后释放", () => {
-	it("Pi 引擎：另一客户端正在流式输出同一 sessionFile 时自动进入只读观战，结束后自动释放并切回可写会话", () => {
+	it("Pi 引擎：另一客户端正在流式输出同一 sessionFile 时自动进入可写共享，结束后自动释放并切回本地会话", () => {
 		const service = fakeAgentService();
 		const clients = service.clients as Map<string, any>;
 
@@ -55,8 +55,8 @@ describe("跨客户端流式对话自动只读观战与结束后释放", () => {
 		const sent: ServerMessage[] = [];
 		const attached = service.tryAttachStreamingSession("viewer-phone", sessionFile, (m: ServerMessage) => sent.push(m));
 		expect(attached).toBe(true);
-		expect(service.sharedConversationTarget("viewer-phone")?.readOnly).toBe(true);
-		// 挂载只读观战后立即结束前端 session transition 进度浮条，避免卡在 26%
+		expect(service.sharedConversationTarget("viewer-phone")?.readOnly).toBe(false);
+		// 挂载共享视图后立即结束前端 session transition 进度浮条，避免卡在 26%
 		expect(sent).toHaveLength(1);
 		expect(sent[0]).toMatchObject({
 			type: "transition_progress",
@@ -66,7 +66,7 @@ describe("跨客户端流式对话自动只读观战与结束后释放", () => {
 			progress: 100,
 		});
 
-		// 1) 宿主正在流式输出：推送带 sharedConversation.readOnly=true 的快照
+		// 1) 宿主正在流式输出：推送可写 sharedConversation 快照（不带 readOnly: true）
 		subscriber!({
 			type: "snapshot",
 			state: { clientId: "owner-pc", isStreaming: true, messages: [] } as any,
@@ -76,7 +76,6 @@ describe("跨客户端流式对话自动只读观战与结束后释放", () => {
 		expect((sent[1] as any).state.sharedConversation).toEqual({
 			owner: "owner-pc",
 			conversationId: "c1",
-			readOnly: true,
 		});
 
 		// 2) 宿主回合结束（isStreaming=false）：自动解除只读绑定并触发观战端 switchSession 恢复可写
@@ -174,7 +173,14 @@ describe("跨客户端流式对话自动只读观战与结束后释放", () => {
 			state: { clientId: "owner-pc", isStreaming: true, messages: [] } as any,
 		});
 		expect(delivered.some((m) => m.type === "transition_progress" && m.phase === "done")).toBe(true);
-		expect(delivered.some((m) => m.type === "snapshot" && m.state.sharedConversation?.readOnly === true)).toBe(true);
+		expect(
+			delivered.some(
+				(m) =>
+					m.type === "snapshot" &&
+					m.state.sharedConversation?.owner === "owner-pc" &&
+					!m.state.sharedConversation?.readOnly,
+			),
+		).toBe(true);
 	});
 
 	it("空 path 仅带 sessionId（URL 直达）也可挂载正在流式运行的会话进入只读观战", () => {
@@ -228,6 +234,13 @@ describe("跨客户端流式对话自动只读观战与结束后释放", () => {
 					m.type === "transition_progress" && m.phase === "done" && m.target === "01a24ce7-1cc3-7394-b694-f68368150061",
 			),
 		).toBe(true);
-		expect(delivered.some((m) => m.type === "snapshot" && m.state.sharedConversation?.readOnly === true)).toBe(true);
+		expect(
+			delivered.some(
+				(m) =>
+					m.type === "snapshot" &&
+					m.state.sharedConversation?.owner === "owner-pc" &&
+					!m.state.sharedConversation?.readOnly,
+			),
+		).toBe(true);
 	});
 });
