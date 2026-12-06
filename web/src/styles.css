@@ -24304,7 +24304,7 @@
 			.composer-tools-center > .dropdown {
 				flex: 1 1 0;
 				min-width: 24px;
-				max-width: 44px;
+				max-width: 36px;
 				height: auto;
 				min-height: 30px;
 				aspect-ratio: 1 / 1;
@@ -24351,7 +24351,7 @@
 			.inputbox .composer-tools-left .btn.composer-plugin-action:not(:has(svg)),
 			.inputbox .composer-tools-center .btn.composer-plugin-action:not(:has(svg)) {
 				width: auto;
-				max-width: 44px;
+				max-width: 36px;
 				padding: 0 8px;
 				overflow: hidden;
 				text-overflow: clip;
@@ -24361,7 +24361,7 @@
 			.composer-tools-center select.composer-plugin-select {
 				width: auto;
 				min-width: 24px;
-				max-width: 44px;
+				max-width: 36px;
 				flex: 1 1 0;
 			}
 		}
