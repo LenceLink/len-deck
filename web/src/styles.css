@@ -3369,12 +3369,6 @@
 		display: inline-flex;
 	}
 
-	@media (hover: none) {
-		.lp-row .lp-elsewhere-act {
-			display: inline-flex;
-		}
-	}
-
 	.lp-row:hover .project-time,
 	.lp-row:hover .session-time {
 		visibility: hidden;
@@ -29709,7 +29703,7 @@
 	.lp-mobile-more {
 		display: inline-flex;
 	}
-	.lp-row .lp-del:not(.confirm):not(.lp-elsewhere-act),
+	.lp-row .lp-del:not(.confirm),
 	.lp-row .lp-del.lp-rename,
 	.lp-project-actions {
 		display: none !important;

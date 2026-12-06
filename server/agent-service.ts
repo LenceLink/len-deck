@@ -1,6 +1,7 @@
 import "./patch-remote-catalog.js";
 import { applyQueueModesToSession } from "./queue-modes.js";
 import { startTurnTiming, finishTurnTiming } from "./turn-timing.js";
+import { applyPiTurnMetrics, recordPiTurnMetrics, withHistoricalCompactions } from "./pi-turn-metrics.js";
 import { PendingQuestion, type QuestionResult } from "./pending-question.js";
 import { formatSubagentsCompletionNotice } from "./subagent-notify.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -6853,6 +6854,7 @@ export class ClientSession {
 						conv.lastRetrySummary = null;
 					}
 					finishTurnTiming(conv);
+					recordPiTurnMetrics(conv.session.sessionManager, conv.turnTiming, event.messages);
 					conv.promptInFlight = false;
 					Object.assign(this.notificationTurn(conv), mobileNotificationOutcome(event.messages), { settled: true });
 				}
@@ -7356,12 +7358,7 @@ export class ClientSession {
 
 	private messagesOf(conv: Conversation): UiMessage[] {
 		const live = new Set<string>();
-
-		const agentMessages = this.withHistoricalCompactions(
-			conv.session.agent.state.messages,
-			conv.session.sessionManager,
-		);
-
+		const agentMessages = withHistoricalCompactions(conv.session.agent.state.messages, conv.session.sessionManager);
 		let rawMessages = agentMessages
 			.map((m) => {
 				const k = this.uiMessageKey(conv, m);
@@ -7369,6 +7366,7 @@ export class ClientSession {
 				return this.serializeCachedFor(conv, m, k);
 			})
 			.filter((m): m is NonNullable<typeof m> => m !== null);
+		rawMessages = applyPiTurnMetrics(rawMessages, conv.session.sessionManager);
 		rawMessages = stripTransientRetryErrors(rawMessages, !!conv.retryState);
 		// 收尾（issue #978）：最终失败的错误气泡带上「已重试 N 次后失败」。
 		rawMessages = withRetrySummary(rawMessages, conv.retryState ? null : conv.lastRetrySummary);
@@ -7381,39 +7379,6 @@ export class ClientSession {
 		conv.lastMessagesSig = sig;
 		conv.lastMessagesArray = rawMessages;
 		return messages;
-	}
-
-	private withHistoricalCompactions(
-		agentMessages: AgentMessage[],
-		sessionManager: Pick<SessionManager, "getBranch"> | undefined,
-	): AgentMessage[] {
-		if (!sessionManager?.getBranch) return agentMessages;
-		try {
-			const branch = sessionManager.getBranch();
-			const compEntries = branch.filter((e) => e.type === "compaction");
-			if (compEntries.length > 1) {
-				const existingCompKeys = new Set(
-					agentMessages
-						.filter((m) => m.role === "compactionSummary")
-						.map((m) => `${m.timestamp}:${(m as { summary?: string }).summary ?? ""}`),
-				);
-				const missingComps: AgentMessage[] = [];
-				for (const ce of compEntries) {
-					const ts = ce.timestamp ? new Date(ce.timestamp).getTime() : 0;
-					const key = `${ts}:${ce.summary ?? ""}`;
-					if (!existingCompKeys.has(key)) {
-						missingComps.push({
-							role: "compactionSummary",
-							summary: ce.summary ?? "",
-							tokensBefore: ce.tokensBefore,
-							timestamp: ts,
-						} as AgentMessage);
-					}
-				}
-				if (missingComps.length > 0) return [...missingComps, ...agentMessages];
-			}
-		} catch {}
-		return agentMessages;
 	}
 
 	private pruneMessageCache(conv: Conversation, live: ReadonlySet<string>): void {
@@ -13787,7 +13752,7 @@ export class ClientSession {
 		maxPreview: number,
 	): { previewMessages: UiMessage[]; idSeed: PreviewIdSeed } | null {
 		if (typeof (manager as { buildSessionContext?: unknown }).buildSessionContext !== "function") return null;
-		const all = this.withHistoricalCompactions(manager.buildSessionContext().messages, manager);
+		const all = withHistoricalCompactions(manager.buildSessionContext().messages, manager);
 		const ids: Pick<Conversation, "msgIds" | "nextMsgId"> = { msgIds: new Map(), nextMsgId: 1 };
 		const keys = all.map((m) => this.uiMessageKey(ids, m));
 		let start = all.length;
@@ -13812,7 +13777,8 @@ export class ClientSession {
 			uiMessageCache.set(keys[i].cacheKey, ui);
 			previewMessages.push(ui);
 		}
-		return { previewMessages, idSeed: { msgIds: ids.msgIds, nextMsgId: ids.nextMsgId, uiMessageCache } };
+		const preview = applyPiTurnMetrics(previewMessages, manager);
+		return { previewMessages: preview, idSeed: { msgIds: ids.msgIds, nextMsgId: ids.nextMsgId, uiMessageCache } };
 	}
 
 	private seedConversationIds(conv: Conversation, seed: PreviewIdSeed | undefined): void {

@@ -39,7 +39,6 @@ import {
 	FiGitBranch,
 	FiHardDrive,
 	FiMessageSquare,
-	FiMoreVertical,
 	FiPlus,
 	FiRefreshCw,
 	FiSearch,
@@ -2517,12 +2516,26 @@ export const LeftPanel = memo(function LeftPanel({
 							</ConversationRowIndicator>
 						</span>
 					</button>
+					{delButton(
+						`else:${c.id}`,
+						t("dismissConversation"),
+						t("dismissConversationConfirm"),
+						() =>
+							panelSend({
+								type: "dismiss_conversation",
+								id: (elseConvId ?? c.id) as string,
+								force: true,
+								...(elseOwner ? { owner: elseOwner } : {}),
+								...(c.engine ? { engine: c.engine } : {}),
+							}),
+						<FiX />,
+					)}
 					{sessionMenuAvailable && confirmDel !== `else:${c.id}` && (
 						<button
 							type="button"
-							className="lp-del lp-elsewhere-act"
-							style={{ right: 32 }}
+							className="lp-row-more-btn"
 							title={t("elsewhereActions")}
+							aria-label={t("elsewhereActions")}
 							onClick={(e) => {
 								e.stopPropagation();
 								forceArmedRef.current = null;
@@ -2537,22 +2550,8 @@ export const LeftPanel = memo(function LeftPanel({
 								});
 							}}
 						>
-							<FiMoreVertical />
+							…
 						</button>
-					)}
-					{delButton(
-						`else:${c.id}`,
-						t("dismissConversation"),
-						t("dismissConversationConfirm"),
-						() =>
-							panelSend({
-								type: "dismiss_conversation",
-								id: (elseConvId ?? c.id) as string,
-								force: true,
-								...(elseOwner ? { owner: elseOwner } : {}),
-								...(c.engine ? { engine: c.engine } : {}),
-							}),
-						<FiX />,
 					)}
 				</div>
 			);
