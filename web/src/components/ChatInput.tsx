@@ -1104,22 +1104,16 @@ export const ChatInput = memo(function ChatInput({
 
 		const maxCap = getComposerSafeMaxH();
 		ta.style.maxHeight = `${maxCap}px`;
-
 		const isManualFixed = composerH != null && composerH > COMPOSER_MIN_H + 4;
-		let h: number;
-
-		// 测量 naturalH 期间临时锁定容器 minHeight，防止 textarea 瞬间塌缩成 1 行导致上方 .messages 变高并把 scrollTop 向上钳位引起跳动
+		// 测量 naturalH 期间临时锁定容器 minHeight，防止 textarea 塌缩导致 .messages 变高钳位 scrollTop
 		const prevBoxMinH = box.style.minHeight;
 		if (hBefore > 0) box.style.minHeight = `${hBefore}px`;
-		let naturalH: number;
+		let naturalH = 0;
+		let h = COMPOSER_MIN_H;
 		try {
 			ta.style.height = "auto";
 			naturalH = ta.scrollHeight;
-			if (isManualFixed) {
-				h = Math.min(composerH, maxCap);
-			} else {
-				h = Math.min(Math.max(naturalH, COMPOSER_MIN_H), maxCap);
-			}
+			h = isManualFixed ? Math.min(composerH, maxCap) : Math.min(Math.max(naturalH, COMPOSER_MIN_H), maxCap);
 			ta.style.height = `${h}px`;
 		} finally {
 			box.style.minHeight = prevBoxMinH;
