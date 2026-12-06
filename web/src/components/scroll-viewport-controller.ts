@@ -177,3 +177,25 @@ export function writeProgrammaticScrollTop(
 	}
 	return el.scrollTop;
 }
+
+/** 将目标消息滚动到视口顶部、触发一次高亮闪烁，并经由 writeProgrammaticScrollTop 登记宽限时间；返回是否应脱离吸底 */
+export function jumpToMessageElement(
+	scroller: HTMLElement | null | undefined,
+	contentEl: HTMLElement | null | undefined,
+	msgId: string | null | undefined,
+	progUntilRef: { current: number } | undefined,
+	graceMs = DEFAULT_PROGRAMMATIC_SCROLL_GRACE_MS,
+): boolean {
+	if (!scroller || !msgId) return false;
+	const el = scroller.querySelector<HTMLElement>(`[data-msg-id="${msgId}"]`);
+	if (!el) return false;
+	scroller.querySelectorAll(".msg-flash").forEach((n) => n.classList.remove("msg-flash"));
+	const nextTop = Math.max(
+		0,
+		scroller.scrollTop + el.getBoundingClientRect().top - scroller.getBoundingClientRect().top,
+	);
+	writeProgrammaticScrollTop(scroller, progUntilRef, nextTop, graceMs);
+	void el.offsetWidth;
+	el.classList.add("msg-flash");
+	return el !== (contentEl?.lastElementChild ?? scroller.lastElementChild);
+}

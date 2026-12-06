@@ -50,6 +50,7 @@ import {
 	createScrollViewportState,
 	deriveMessageWindowConfig,
 	reduceScrollViewport,
+	jumpToMessageElement,
 	type ScrollViewportState,
 } from "./scroll-viewport-controller";
 import { EmptyTemplateCards } from "./PromptTemplates";
@@ -1564,15 +1565,9 @@ export function MessageList({
 	);
 	useLayoutEffect(() => {
 		const id = pendingJumpIdRef.current;
-		const el = id ? scrollRef.current?.querySelector<HTMLElement>(`[data-msg-id="${id}"]`) : null;
-		if (!el) return;
+		if (!id || !scrollRef.current?.querySelector(`[data-msg-id="${id}"]`)) return;
 		pendingJumpIdRef.current = null;
-		scrollRef.current?.querySelectorAll(".msg-flash").forEach((n) => n.classList.remove("msg-flash"));
-		el.scrollIntoView({ block: "start" });
-		el.classList.remove("msg-flash");
-		void el.offsetWidth;
-		el.classList.add("msg-flash");
-		if (el !== scrollRef.current?.lastElementChild) escapedRef.current = true;
+		if (jumpToMessageElement(scrollRef.current, contentRef.current, id, progUntilRef)) escapedRef.current = true;
 	}, [jumpNonce, visibleCount, pinned, expanded, scrollRef]);
 
 	const rollbackEdit = useCallback(
