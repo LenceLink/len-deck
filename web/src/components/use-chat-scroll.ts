@@ -74,7 +74,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	const middleDownRef = useRef(false);
 	const touchStartYRef = useRef(0);
 	const touchLastYRef = useRef(0); // 上一次 touchmove 的 clientY：步进增量判向，避免累积起点偏移导致方向横跳
-	const touchInnerScrollRef = useRef(false); // 起点命中可滚动内层容器：本次触摸不脱离外层吸底
+	const touchInnerElRef = useRef<HTMLElement | null>(null); // 起点命中的可滚动内层容器：仅当内层 scrollTop > 0 时不脱离外层吸底
 
 	const scrollTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 	const clearScrollTimers = useCallback(() => {
@@ -116,7 +116,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				escapedRef.current ||
 				!stickRef.current ||
 				Date.now() - userUpwardGestureTimeRef.current < 500 ||
-				(isTouchingRef.current && touchMovedUpwardRef.current)
+				(!force && isTouchingRef.current)
 			) {
 				return;
 			}
@@ -192,16 +192,20 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		[disengageStick, maybePreloadEarlier, scrollRef],
 	);
 
-	const handleTouchStart = useCallback((e: React.TouchEvent<HTMLDivElement>) => {
-		if (e.touches.length > 0) {
-			isTouchingRef.current = true;
-			touchMovedUpwardRef.current = false;
-			touchStartYRef.current = e.touches[0].clientY;
-			touchLastYRef.current = e.touches[0].clientY;
-			// 对齐 handleWheel：起点落在可滚动内层容器时由内层消费，不脱离外层吸底
-			touchInnerScrollRef.current = isScrollableInnerTarget(e.target) !== null;
-		}
-	}, []);
+	const handleTouchStart = useCallback(
+		(e: React.TouchEvent<HTMLDivElement>) => {
+			if (e.touches.length > 0) {
+				clearScrollTimers();
+				isTouchingRef.current = true;
+				touchMovedUpwardRef.current = false;
+				touchStartYRef.current = e.touches[0].clientY;
+				touchLastYRef.current = e.touches[0].clientY;
+				// 对齐 handleWheel：仅当起点内层容器自身可滚动且尚未到顶时交给内层消费
+				touchInnerElRef.current = isScrollableInnerTarget(e.target);
+			}
+		},
+		[clearScrollTimers],
+	);
 
 	const handleTouchMove = useCallback(
 		(e: React.TouchEvent<HTMLDivElement>) => {
@@ -213,7 +217,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			touchLastYRef.current = curY;
 			lastUserScrollAtRef.current = Date.now();
 			if (direction === "up") {
-				if (touchInnerScrollRef.current) return; // 内层可滚动时手指下滑先交给内层回滚
+				if (touchInnerElRef.current && touchInnerElRef.current.scrollTop > 0) return; // 内层未到顶时手指下滑先交给内层回滚
 				touchMovedUpwardRef.current = true;
 				disengageStick();
 				maybePreloadEarlier(true);

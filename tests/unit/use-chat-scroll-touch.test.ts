@@ -188,9 +188,27 @@ describe("useChatScroll — 触摸步进方向 / 吸底距离 / 长惯性续期"
 		expect(h.api.stickRef.current).toBe(true);
 	});
 
-	it("[修复] touchstart 命中可滚动内层容器（工具输出 pre）时，本次触摸不脱离外层吸底", () => {
+	it("[修复] touchstart 命中可滚动内层容器（工具输出 pre）且内层 scrollTop > 0 时，本次触摸不脱离外层吸底", () => {
 		const h = mountHarness();
-		// 选择器是 ".toolcall-output pre"：pre 嵌在 .toolcall-output 容器内且自身可滚动
+		// 选择器是 ".toolcall-output pre"：pre 嵌在 .toolcall-output 容器内且自身可滚动、尚未回滚到顶
+		const wrap = document.createElement("div");
+		wrap.className = "toolcall-output";
+		const pre = document.createElement("pre");
+		Object.defineProperty(pre, "scrollHeight", { value: 500, configurable: true });
+		Object.defineProperty(pre, "clientHeight", { value: 100, configurable: true });
+		Object.defineProperty(pre, "scrollTop", { value: 120, writable: true, configurable: true });
+		wrap.appendChild(pre);
+
+		act(() => {
+			h.api.handleTouchStart({ touches: [{ clientY: 300 }], target: pre } as any);
+			h.api.handleTouchMove({ touches: [{ clientY: 350 }], target: pre } as any);
+		});
+		expect(h.api.escapedRef.current).toBe(false);
+		expect(h.api.stickRef.current).toBe(true);
+	});
+
+	it("[修复] touchstart 命中可滚动内层容器但内层已到顶（scrollTop === 0）时，手指下滑正常脱离外层吸底", () => {
+		const h = mountHarness();
 		const wrap = document.createElement("div");
 		wrap.className = "toolcall-output";
 		const pre = document.createElement("pre");
@@ -203,8 +221,33 @@ describe("useChatScroll — 触摸步进方向 / 吸底距离 / 长惯性续期"
 			h.api.handleTouchStart({ touches: [{ clientY: 300 }], target: pre } as any);
 			h.api.handleTouchMove({ touches: [{ clientY: 350 }], target: pre } as any);
 		});
-		expect(h.api.escapedRef.current).toBe(false);
-		expect(h.api.stickRef.current).toBe(true);
+		expect(h.api.escapedRef.current).toBe(true);
+		expect(h.api.stickRef.current).toBe(false);
+	});
+
+	it("[修复] 流式期间手指刚按住屏幕尚未拖动时，非强制 pinToBottom 严禁写 scrollTop 抢占手势", () => {
+		const h = mountHarness();
+		h.setScrollHeight(2000);
+		h.setScrollTop(1400);
+
+		act(() => {
+			h.api.handleTouchStart(touch(300));
+		});
+		// 流式新文本到达撑高 scrollHeight，此时手指仍按在屏幕上，非强制 pinToBottom 必须静默让权
+		h.setScrollHeight(2200);
+		act(() => {
+			h.api.pinToBottom();
+		});
+		expect(h.getScrollTop()).toBe(1400);
+
+		// 松手且未脱离吸底后，下一帧流式追加恢复正常贴底
+		act(() => {
+			window.dispatchEvent(new Event("touchend"));
+		});
+		act(() => {
+			h.api.pinToBottom();
+		});
+		expect(h.getScrollTop()).toBe(2200);
 	});
 
 	it("touchstart 命中不可滚动内层容器（内容未溢出）时，仍正常脱离外层吸底", () => {
