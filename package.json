@@ -108,6 +108,7 @@
 		"test:changed": "vitest run --changed",
 		"test:smoke": "node tests/run-smoke.mjs",
 		"test:smoke:core": "node tests/run-smoke.mjs --core",
+		"test:mobile-touch": "node tests/mobile-touch-regression-test.mjs",
 		"check:protocol": "node scripts/check-protocol-sync.mjs",
 		"ci:local": "node scripts/ci-local.mjs",
 		"hooks:install": "node scripts/install-git-hooks.mjs",
