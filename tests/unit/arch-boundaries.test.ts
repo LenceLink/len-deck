@@ -40,7 +40,7 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 	"web/src/components/GroupIntegration.tsx": 853,
 	"web/src/components/GroupWebhooks.tsx": 870,
 	"web/src/components/InstalledPluginsPanel.tsx": 626,
-	"web/src/components/LeftPanel.tsx": 3325,
+	"web/src/components/LeftPanel.tsx": 2851,
 	"web/src/components/LocalBots.tsx": 697,
 	"web/src/components/McpServersPanel.tsx": 1170,
 	"web/src/components/Message.tsx": 2597,
@@ -52,7 +52,7 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 	"web/src/components/RightPanel.tsx": 1738,
 	"web/src/components/SCMPanel.tsx": 2062,
 	"web/src/components/SchedulerPanel.tsx": 801,
-	"web/src/components/SettingsModal.tsx": 2432,
+	"web/src/components/SettingsModal.tsx": 1969,
 	"web/src/components/SubagentInspectorView.tsx": 721,
 	"web/src/components/TerminalPanel.tsx": 1166,
 	"web/src/components/ToolCallBlock.tsx": 1364,
@@ -233,6 +233,65 @@ describe("architecture boundaries", () => {
 
 		expect(lineViolations).toEqual([]);
 		expect(importViolations).toEqual([]);
+	});
+
+	it("server/protocol/* 协议域文件行数不超过 600 行、纯类型且禁止反向引用巨型/入口模块", () => {
+		const protocolDir = join(serverDir, "protocol");
+		const protocolFiles = walkTsFiles(protocolDir);
+		expect(protocolFiles.length).toBeGreaterThan(0);
+
+		const lineViolations: string[] = [];
+		const runtimeViolations: string[] = [];
+		const importViolations: string[] = [];
+
+		for (const fileAbs of protocolFiles) {
+			const rel = relative(root, fileAbs).replace(/\\/g, "/");
+			const src = readFileSync(fileAbs, "utf8");
+			const lineCount = src.split("\n").length;
+			if (lineCount > MAX_NEW_MODULE_LINES) {
+				lineViolations.push(`${rel}: ${lineCount} 行 (上限 ${MAX_NEW_MODULE_LINES})`);
+			}
+
+			// 协议域必须是纯类型：只允许 export type / export interface / import type。
+			for (const match of src.matchAll(/^export\s+(?!type\b|interface\b)(?:declare\s+)?(\w+)/gm)) {
+				runtimeViolations.push(`${rel} 出现运行时导出 ${match[1]}`);
+			}
+			if (/^(?:const|let|var|function|class|enum)\s/m.test(src)) {
+				runtimeViolations.push(`${rel} 出现顶层运行时声明`);
+			}
+
+			for (const imp of extractImports(src)) {
+				const target = resolveRepoImport(fileAbs, imp.specifier);
+				if (!target) continue;
+				if (FORBIDDEN_GOD_TARGETS.has(target)) {
+					importViolations.push(`${rel} 禁止引用 ${target}`);
+				}
+				if (target.startsWith("server/universal/") || target.startsWith("server/dsh/")) {
+					importViolations.push(`${rel} 禁止反向引用 ${target}`);
+				}
+				if (!imp.typeOnly && target.startsWith("server/")) {
+					importViolations.push(`${rel} 禁止运行时 import ${target}（协议层仅允许 import type）`);
+				}
+			}
+		}
+
+		expect(lineViolations).toEqual([]);
+		expect(runtimeViolations).toEqual([]);
+		expect(importViolations).toEqual([]);
+	});
+
+	it("server/protocol.ts 是纯类型汇聚出口（只 re-export server/protocol/*）", () => {
+		const src = readFileSync(join(serverDir, "protocol.ts"), "utf8");
+		const lines = src
+			.split("\n")
+			.map((line) => line.trim())
+			.filter((line) => line !== "" && !line.startsWith("*") && !line.startsWith("/*") && !line.startsWith("//"));
+		expect(lines.length).toBeGreaterThan(0);
+		for (const line of lines) {
+			expect(line, `protocol.ts 只允许 type-only re-export，发现：${line}`).toMatch(
+				/^export\s+type\s+\*\s+from\s+"\.\/protocol\/[a-z0-9-]+\.js";$/,
+			);
+		}
 	});
 
 	it("已解耦的外围模块与跨引擎目录禁止反向引用 agent-service / index", () => {

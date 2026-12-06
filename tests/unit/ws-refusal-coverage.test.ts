@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -27,24 +27,43 @@ const refusableClientMessage: RefusableClientMessage = true;
  */
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const PROTOCOL = readFileSync(join(ROOT, "server/protocol.ts"), "utf8");
 
-function unionMembers(typeName: string, nextMarker: string): string[] {
-	const start = PROTOCOL.indexOf(`export type ${typeName} =`);
-	expect(start, `protocol.ts 缺少 union ${typeName}`).toBeGreaterThan(-1);
-	const end = PROTOCOL.indexOf(nextMarker, start);
-	expect(end, `protocol.ts 里找不到 ${typeName} 之后的分界 ${nextMarker}`).toBeGreaterThan(start);
-	// 每个成员以行首一个制表符 + `| ` 开头；成员内部的嵌套层级缩进更深，不会被切开。
-	return PROTOCOL.slice(start, end)
-		.split(/\n\t\| /)
-		.slice(1);
+/**
+ * 协议实体定义已按域拆到 server/protocol/*.ts：
+ * `ClientMessage` / `ServerMessage` 分别由 client-messages.ts / server-messages.ts
+ * 聚合成 `ClientCoreMessage | ClientExtendedMessage` 与 `ServerCoreMessage | ServerExtendedMessage`。
+ * 这里直接扫描两个子文件提取全部 union 成员，提取数量与拆分前必须完全一致。
+ */
+function readProtocolFile(rel: string): string {
+	const file = join(ROOT, rel);
+	expect(existsSync(file), `缺少协议文件 ${rel}`).toBe(true);
+	return readFileSync(file, "utf8");
 }
 
-const CLIENT_MEMBERS = unionMembers("ClientMessage", "export type RemoteSshAuth =");
+function unionMembers(rel: string, typeName: string): string[] {
+	const src = readProtocolFile(rel);
+	const start = src.indexOf(`export type ${typeName} =`);
+	expect(start, `${rel} 缺少 union ${typeName}`).toBeGreaterThan(-1);
+	const rest = src.slice(start);
+	// union 体到下一个顶层声明（col0 的 export / import）或文件结尾为止。
+	const nextDecl = rest.slice(1).search(/^(export|import)\s/m);
+	const body = nextDecl === -1 ? rest : rest.slice(0, nextDecl + 1);
+	// 每个成员以行首一个制表符 + `| ` 开头；成员内部的嵌套层级缩进更深，不会被切开。
+	const members = body.split(/\n\t\| /).slice(1);
+	expect(members.length, `${rel} 的 ${typeName} 没有提取到任何成员`).toBeGreaterThan(0);
+	return members;
+}
+
+const CLIENT_MEMBERS = [
+	...unionMembers("server/protocol/client-messages-core.ts", "ClientCoreMessage"),
+	...unionMembers("server/protocol/client-messages-extended.ts", "ClientExtendedMessage"),
+];
+const SERVER_MEMBERS = [
+	...unionMembers("server/protocol/server-messages-core.ts", "ServerCoreMessage"),
+	...unionMembers("server/protocol/server-messages-extended.ts", "ServerExtendedMessage"),
+];
 const SERVER_TYPES = new Set(
-	Array.from(unionMembers("ServerMessage", "export interface DeviceExecutionSettings")).flatMap((member) =>
-		Array.from(member.matchAll(/type: "([a-z0-9_]+)"/g), (m) => m[1]!),
-	),
+	SERVER_MEMBERS.flatMap((member) => Array.from(member.matchAll(/type: "([a-z0-9_]+)"/g), (m) => m[1]!)),
 );
 
 interface ClientMember {

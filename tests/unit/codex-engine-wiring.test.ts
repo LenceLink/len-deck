@@ -132,13 +132,18 @@ describe("Codex engine wiring", () => {
 			"driverFactory: (cwd) => new CodexDriver(cwd, { agentDir: getAgentDir(), dataDir: DATA_DIR })",
 		);
 		expect(index).toContain("if (codexServiceInstance) list.push(codexServiceInstance)");
-		const protocol = readFileSync(new URL("../../server/protocol.ts", import.meta.url), "utf8");
+		// 协议实体定义已按域拆到 server/protocol/*.ts：EngineId 落在 base.ts，CanvasEngineId 落在 canvas.ts。
+		const engineProtocol = readFileSync(new URL("../../server/protocol/base.ts", import.meta.url), "utf8");
+		const canvasProtocol = readFileSync(new URL("../../server/protocol/canvas.ts", import.meta.url), "utf8");
 		const engine: EngineId = "codex";
 		const canvasEngine: CanvasEngineId = "codex";
 		expect(isBuiltinEngineId(engine)).toBe(true);
 		expect(canvasEngine).toBe(engine);
-		expect(protocol).toContain('export type EngineId = import("./engine-catalog.js").BuiltinEngineId;');
-		expect(protocol.match(/export type CanvasEngineId = [^;]+/)?.[0]).toContain('"codex"');
+		// prettier 会把 EngineId 的 union 折行，断言用空白容忍的正则而非整行字面量。
+		expect(engineProtocol).toMatch(
+			/export\s+type\s+EngineId\s*=\s*import\("\.\.\/engine-catalog\.js"\)\.BuiltinEngineId\s*\|/,
+		);
+		expect(canvasProtocol.match(/export type CanvasEngineId = [^;]+/)?.[0]).toContain('"codex"');
 		const cli = readFileSync(new URL("../../bin/pi-web-ui.mjs", import.meta.url), "utf8");
 		expect(cli).toContain("env.PI_WEB_ENGINE = engine");
 		expect(cli.match(/\["pi", "dsh", "claude", "codex", "durable"\]\.includes/g)).toHaveLength(2);

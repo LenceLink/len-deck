@@ -1,12 +1,21 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const typesSrc = readFileSync(join(root, "web/src/types.ts"), "utf8");
-const protocolSrc = readFileSync(join(root, "server/protocol.ts"), "utf8");
+const protocolDir = join(root, "server/protocol");
+// 协议实体定义已按域拆到 server/protocol/*.ts，出口 server/protocol.ts 只做 type-only re-export。
+const protocolFiles = [
+	"server/protocol.ts",
+	...readdirSync(protocolDir)
+		.filter((name) => name.endsWith(".ts"))
+		.sort()
+		.map((name) => `server/protocol/${name}`),
+];
+const protocolSrc = protocolFiles.map((rel) => readFileSync(join(root, rel), "utf8")).join("\n");
 
 let failed = false;
 
@@ -19,16 +28,21 @@ if (!/export\s+type\s+\*\s+from\s+"\.\.\/\.\.\/server\/protocol"/.test(typesSrc)
 	console.log("✓ types.ts 是 protocol.ts 的 type-only re-export shim");
 }
 
+if (!existsSync(protocolDir) || protocolFiles.length < 2) {
+	console.error("✗ server/protocol/ 缺失 —— 协议实体定义必须按域落在 server/protocol/*.ts。");
+	failed = true;
+}
+
 const runtimeExports = [
 	...protocolSrc.matchAll(/^export\s+(?!type\b|interface\b)(?:declare\s+)?(const|let|var|function|class|enum)\b/gm),
 ].map((m) => m[1]);
 if (runtimeExports.length > 0) {
 	console.error(
-		`✗ server/protocol.ts 出现运行时代码导出（${[...new Set(runtimeExports)].join(", ")}）——该文件必须保持纯类型，前端要经 type-only re-export 引用它。`,
+		`✗ 协议文件出现运行时代码导出（${[...new Set(runtimeExports)].join(", ")}）——server/protocol.ts 与 server/protocol/*.ts 必须保持纯类型，前端要经 type-only re-export 引用它们。`,
 	);
 	failed = true;
 } else {
-	console.log("✓ protocol.ts 保持纯类型导出（无运行时代码）");
+	console.log(`✓ 协议保持纯类型导出（无运行时代码，共检查 ${protocolFiles.length} 个文件）`);
 }
 
 const serverVerSrc = readFileSync(join(root, "server/protocol-version.ts"), "utf8");
@@ -72,7 +86,7 @@ if (!mServer) {
 	if (!usable || !tag) {
 		console.log("· 跳过协议版本 git 启发式（无可用 tag 或浅检出环境）");
 	} else {
-		const protocolChanged = diffQuiet(tag, "server/protocol.ts");
+		const protocolChanged = diffQuiet(tag, "server/protocol.ts") || diffQuiet(tag, "server/protocol");
 		const versionChanged =
 			diffQuiet(tag, "server/protocol-version.ts") || diffQuiet(tag, "web/src/protocol-version.ts");
 		if (!usable) {
