@@ -1,9 +1,13 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { JSX } from "react";
+import { lazyWithChunkRecovery as lazy } from "../chunk-recovery";
+import { Suspense } from "react";
 import { PluginIcon } from "../plugin-icon";
-import { PluginPage } from "./PluginPage";
 import type { UiPluginInfo } from "../types";
 import type { UiSlotEntry } from "../ui-slots";
+
+// 插件页只走懒加载：避免静态 import 把 PluginPage chunk 拉回主包。
+const PluginPage = lazy(() => import("./PluginPage").then((m) => ({ default: m.PluginPage })));
 
 export interface SlotTab {
 	id: string;
@@ -167,7 +171,9 @@ export function SlotTabs({
 			) : null}
 			<div className="slot-tabs-body" id={panelId} role="tabpanel" aria-labelledby={`${baseId}-tab-${activeIndex}`}>
 				{active.pluginPage ? (
-					<PluginPage plugin={active.pluginPage.plugin} epoch={epoch} send={send} />
+					<Suspense fallback={null}>
+						<PluginPage plugin={active.pluginPage.plugin} epoch={epoch} send={send} />
+					</Suspense>
 				) : (
 					(active.element ?? null)
 				)}

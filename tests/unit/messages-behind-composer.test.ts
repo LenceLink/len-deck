@@ -55,7 +55,8 @@ describe("输入框上方的带子里是消息正文", () => {
 
 	it("钉底时最后一条消息停在芯片上面（底部留白带上行高）", () => {
 		const messages = bodyOf(".messages");
-		expect(messages).toMatch(/padding-block:\s*20px calc\([^)]*var\(--quick-row-h,\s*0px\)\)/);
+		// 底部留白 = 固定 26px + 输入区带子（--composer-strip 已含上内边距 + --quick-row-h + 6px）
+		expect(messages).toMatch(/padding-block:\s*20px calc\(26px \+ var\(--composer-strip,\s*0px\)\)/);
 	});
 
 	it("浮标 / 提问导航条都补回带子高度（都以浮动容器底缘定位）", () => {

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import type { JSX } from "react";
 import { FiChevronDown, FiChevronRight, FiRefreshCw, FiSearch, FiPlus, FiTrash2, FiBox } from "react-icons/fi";
 import type { UiExtensionInfo, UiExtensionInventoryEntry, UiPluginInfo, UiPluginUpdateInfo } from "../types";
@@ -16,8 +16,11 @@ import {
 	type PluginLogLevel,
 } from "../plugin-logs";
 import { PluginSettingsForm } from "./PluginSettingsForm";
-import { PluginPage } from "./PluginPage";
+import { lazyWithChunkRecovery as lazy } from "../chunk-recovery";
 import type { UiSlotEntry } from "../ui-slots";
+
+// 插件页只走懒加载：避免静态 import 把 PluginPage chunk 拉回主包。
+const PluginPage = lazy(() => import("./PluginPage").then((m) => ({ default: m.PluginPage })));
 
 /** `page:<entryId>` = manifest `ui.settings` 里声明的一页；`page` = 没声明页时的通用插件页 */
 type DetailTab = "overview" | "config" | "page" | `page:${string}` | "logs" | "caps" | "load";
@@ -374,7 +377,9 @@ export function InstalledPluginsPanel({
 			const pageId = activeTab === "page" ? undefined : activeTab.slice("page:".length).split(":").slice(1).join(":");
 			return (
 				<div className="ip-page-host">
-					<PluginPage plugin={r.plugin} epoch={epoch} send={appSend} pageId={pageId} />
+					<Suspense fallback={null}>
+						<PluginPage plugin={r.plugin} epoch={epoch} send={appSend} pageId={pageId} />
+					</Suspense>
 				</div>
 			);
 		}

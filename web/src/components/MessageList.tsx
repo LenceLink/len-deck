@@ -64,7 +64,7 @@ import { SelectionQuoteButton } from "./SelectionQuoteButton";
 import { CompactionBanner, LazyToolCluster, QueuedMessage } from "./MessageListWidgets";
 import { appSend } from "../app-globals";
 import { resolveMessageIdForJump } from "../session-url";
-import { TurnDiffSummaryCard } from "./TurnReviewDrawer";
+import { TurnDiffSummaryCard } from "./TurnDiffSummaryCard";
 
 const EMPTY_LIVE = new Map<string, { toolName: string; text: string }>();
 const EMPTY_ID_SET: ReadonlySet<string> = new Set();

@@ -25,7 +25,7 @@ import {
 import { DeviceGroupSection } from "./DeviceGroupSection";
 import { AgentBotsSection } from "./AgentBotsSection";
 import { EngineGlyph } from "./EngineGlyph";
-import { NativeCliCreateEntry } from "./NativeCliCreateModal";
+import { NativeCliCreateEntry } from "./NativeCliCreateEntry";
 import {
 	FiAlertCircle,
 	FiCheck,

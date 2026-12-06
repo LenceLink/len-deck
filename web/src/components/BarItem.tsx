@@ -1,4 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type MouseEvent as ReactMouseEvent } from "react";
+import {
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+	type ReactNode,
+	type MouseEvent as ReactMouseEvent,
+} from "react";
 import { createPortal } from "react-dom";
 import {
 	FiActivity,
@@ -21,7 +28,16 @@ import {
 	FiSun,
 	FiTerminal,
 } from "react-icons/fi";
-import { LuFlaskConical, LuFolderTree, LuFolders, LuLanguages, LuMessageSquareDashed, LuMessagesSquare, LuMonitorSmartphone, LuWorkflow } from "./extra-icons";
+import {
+	LuFlaskConical,
+	LuFolderTree,
+	LuFolders,
+	LuLanguages,
+	LuMessageSquareDashed,
+	LuMessagesSquare,
+	LuMonitorSmartphone,
+	LuWorkflow,
+} from "./extra-icons";
 import { REQUIRED_TOPBAR_ITEM_IDS, restoreUiItem, type UiSlotEntry, type UiSlotId } from "../ui-slots";
 import type { ChatState } from "../use-chat";
 import { useFormattedCost } from "../cost-format";
@@ -39,7 +55,7 @@ import { BrowserControl } from "./BrowserControl";
 import { isDesktopShell } from "../desktop";
 import { BROWSER_PAGE_TOOL_NAME } from "../../../server/tool-manager.js";
 import { EnginePicker } from "./EnginePicker";
-import { NativeCliCreateEntry } from "./NativeCliCreateModal";
+import { NativeCliCreateEntry } from "./NativeCliCreateEntry";
 import { ContextUsage } from "./ContextUsage";
 import { CostUsage } from "./CostUsage";
 import { formatTokens } from "../format-tokens";
@@ -215,9 +231,7 @@ export function BarItem({
 
 	const liveActMs = typeof timing?.activeGenMs === "number" ? timing.activeGenMs : 0;
 	const estLive =
-		isStreaming && !timing?.inToolWait && liveActMs >= 300 && streamEst > 0
-			? streamEst / (liveActMs / 1000)
-			: 0;
+		isStreaming && !timing?.inToolWait && liveActMs >= 300 && streamEst > 0 ? streamEst / (liveActMs / 1000) : 0;
 	const rate = isStreaming ? streamRate(samplesRef.current) || estLive : 0;
 
 	const cwdClickTimerRef = useRef<number | null>(null);
@@ -652,9 +666,7 @@ export function BarItem({
 		const tps = typeof timing?.tokensPerSec === "number" && timing.tokensPerSec > 0 ? timing.tokensPerSec : null;
 		const ft = typeof timing?.firstTokenAt === "number" ? timing.firstTokenAt : null;
 		const waitSec =
-			working && !ft && timing?.startedAt
-				? Math.max(0, (clockNow - timing.startedAt) / 1000).toFixed(1)
-				: null;
+			working && !ft && timing?.startedAt ? Math.max(0, (clockNow - timing.startedAt) / 1000).toFixed(1) : null;
 		return (
 			<span
 				ref={speedAnchorRef}
@@ -697,13 +709,7 @@ export function BarItem({
 								<li>
 									<span className="context-usage-label">状态</span>
 									<span className="context-usage-value">
-										{working
-											? timing.inToolWait
-												? "工具执行中"
-												: ft
-													? "生成中"
-													: "等待首字"
-											: "已完成"}
+										{working ? (timing.inToolWait ? "工具执行中" : ft ? "生成中" : "等待首字") : "已完成"}
 									</span>
 								</li>
 								<li>

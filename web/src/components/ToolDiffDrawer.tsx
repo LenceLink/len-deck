@@ -6,15 +6,10 @@ import type { DiffWordToken, FileDiffData } from "../file-diff";
 import { isFilePreviewOpen, openFilePreview } from "../file-preview-bridge";
 import { useI18n } from "../i18n";
 import { getClientId } from "../use-chat";
+import { dispatchOpenToolDiff, OPEN_TOOL_DIFF_EVENT } from "./tool-diff-events";
 
-export const OPEN_TOOL_DIFF_EVENT = "pi:open-tool-diff";
-
-/**
- * 触发打开工具编辑差异抽屉（样式与「审查」抽屉一致）
- */
-export function dispatchOpenToolDiff(data: FileDiffData): void {
-	window.dispatchEvent(new CustomEvent<FileDiffData>(OPEN_TOOL_DIFF_EVENT, { detail: data }));
-}
+// 事件桥已拆到 tool-diff-events.ts；此处 re-export 保持既有导入路径兼容。
+export { OPEN_TOOL_DIFF_EVENT, dispatchOpenToolDiff };
 
 interface ReviewLine {
 	type: "ctx" | "add" | "del";
@@ -109,9 +104,7 @@ export function findSnippetStartLine(fileContent: string, data: FileDiffData): n
 	if (data.isWrite) return 1;
 	const firstHunk = Array.isArray(data.hunks) ? data.hunks[0] : undefined;
 	if (!firstHunk || !Array.isArray(firstHunk.lines)) return null;
-	const newLines = firstHunk.lines
-		.filter((l) => l.type === "add" || l.type === "context")
-		.map((l) => l.content);
+	const newLines = firstHunk.lines.filter((l) => l.type === "add" || l.type === "context").map((l) => l.content);
 	if (newLines.length === 0) return null;
 	const normFile = fileContent.replace(/\r\n/g, "\n");
 	const needle = newLines.join("\n");
@@ -217,7 +210,8 @@ export function ToolDiffDrawer() {
 			path: filePath,
 			name: base || filePath,
 			startLine: firstChangedLine,
-			endLine: lastChangedLine && firstChangedLine && lastChangedLine >= firstChangedLine ? lastChangedLine : firstChangedLine,
+			endLine:
+				lastChangedLine && firstChangedLine && lastChangedLine >= firstChangedLine ? lastChangedLine : firstChangedLine,
 		});
 	};
 
@@ -245,9 +239,7 @@ export function ToolDiffDrawer() {
 					<div className="turn-review-file-card">
 						<div className="turn-review-file-head" style={{ cursor: "default" }}>
 							<span className="turn-review-caret">▾</span>
-							<span className={`turn-diff-status-dot status-${status}`}>
-								{status === "added" ? "A" : "M"}
-							</span>
+							<span className={`turn-diff-status-dot status-${status}`}>{status === "added" ? "A" : "M"}</span>
 							<div className="turn-review-file-path-wrap" title={filePath}>
 								<span className="turn-review-file-base">{base}</span>
 								{dir && <span className="turn-review-file-dir">{dir}</span>}

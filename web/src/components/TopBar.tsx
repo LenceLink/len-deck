@@ -29,7 +29,16 @@ import {
 	FiLayers,
 	FiTerminal,
 } from "react-icons/fi";
-import { GoTriangleDown, LuFlaskConical, LuFolderTree, LuFolders, LuLanguages, LuMessageSquareDashed, LuMonitorSmartphone, LuWorkflow } from "./extra-icons";
+import {
+	GoTriangleDown,
+	LuFlaskConical,
+	LuFolderTree,
+	LuFolders,
+	LuLanguages,
+	LuMessageSquareDashed,
+	LuMonitorSmartphone,
+	LuWorkflow,
+} from "./extra-icons";
 import type { ChatState, UpdateAllItem } from "../use-chat";
 import type { CommandDef } from "../types";
 import { buildUpdateCommand } from "../update-command";
@@ -65,7 +74,7 @@ import { DesktopUpdatePanel } from "./DesktopUpdatePanel";
 import { BarItem } from "./BarItem";
 import { EnginePicker } from "./EnginePicker";
 import { WindowControls } from "./WindowControls";
-import { NativeCliCreateEntry } from "./NativeCliCreateModal";
+import { NativeCliCreateEntry } from "./NativeCliCreateEntry";
 
 const PI_CORE_ITEM: UpdateAllItem = {
 	name: "@earendil-works/pi-coding-agent",

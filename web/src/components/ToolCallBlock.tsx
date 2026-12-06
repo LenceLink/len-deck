@@ -63,7 +63,7 @@ import {
 import { PRESENT_FILES_TOOL_NAME } from "../../../server/tool-manager.js";
 import { parsePresentArgs, presentCardItems, primaryPreviewItem } from "../present-items";
 import { openFilePreview } from "../file-preview-bridge";
-import { dispatchOpenToolDiff } from "./ToolDiffDrawer";
+import { dispatchOpenToolDiff } from "./tool-diff-events";
 import { useCopyFeedback } from "../use-copy-feedback";
 import { PresentedFiles } from "./PresentedFiles";
 import { QuestionnaireCard } from "./QuestionnaireCard";

@@ -1,12 +1,27 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { FiArrowUpRight, FiCheck, FiChevronDown, FiChevronUp, FiCopy, FiLayers, FiPlay, FiRefreshCw, FiSquare, FiTerminal, FiX } from "react-icons/fi";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import {
+	FiArrowUpRight,
+	FiCheck,
+	FiChevronDown,
+	FiChevronUp,
+	FiCopy,
+	FiLayers,
+	FiPlay,
+	FiRefreshCw,
+	FiSquare,
+	FiTerminal,
+	FiX,
+} from "react-icons/fi";
 import type { BgServer, UiPluginInfo } from "../types";
 import { useI18n, useT } from "../i18n";
 import { requestJson } from "../api-client";
 import { appSend } from "../app-globals";
 import { buildUiSlots, withPluginViewItems, type UiSlotEntry } from "../ui-slots";
 import { Modal } from "./Modal";
-import { PluginPage } from "./PluginPage";
+import { lazyWithChunkRecovery as lazy } from "../chunk-recovery";
+
+// 插件页只走懒加载：避免静态 import 把 PluginPage chunk 拉回主包。
+const PluginPage = lazy(() => import("./PluginPage").then((m) => ({ default: m.PluginPage })));
 
 interface BgTasksModalProps {
 	servers: BgServer[];
@@ -86,7 +101,12 @@ export function BgTasksModal({
 		if (!silent) {
 			setLogData((prev) => ({
 				...prev,
-				[key]: { loading: true, lines: prev[key]?.lines ?? [], totalBytes: prev[key]?.totalBytes ?? 0, updatedAt: prev[key]?.updatedAt ?? 0 },
+				[key]: {
+					loading: true,
+					lines: prev[key]?.lines ?? [],
+					totalBytes: prev[key]?.totalBytes ?? 0,
+					updatedAt: prev[key]?.updatedAt ?? 0,
+				},
 			}));
 		}
 		try {
@@ -95,7 +115,12 @@ export function BgTasksModal({
 			);
 			setLogData((prev) => ({
 				...prev,
-				[key]: { loading: false, lines: res.lines ?? [], totalBytes: res.totalBytes ?? 0, updatedAt: res.updatedAt ?? 0 },
+				[key]: {
+					loading: false,
+					lines: res.lines ?? [],
+					totalBytes: res.totalBytes ?? 0,
+					updatedAt: res.updatedAt ?? 0,
+				},
 			}));
 		} catch (err) {
 			setLogData((prev) => ({
@@ -224,7 +249,9 @@ export function BgTasksModal({
 								.join(" · ");
 							const cmdExpanded = expandedCmds.has(key);
 							const logExpanded = openLogs.has(key);
-							const canReadLog = Boolean(s.logPath || (s.taskId && /^[a-zA-Z0-9_-]+\/task-[a-zA-Z0-9_-]+$/.test(s.taskId)));
+							const canReadLog = Boolean(
+								s.logPath || (s.taskId && /^[a-zA-Z0-9_-]+\/task-[a-zA-Z0-9_-]+$/.test(s.taskId)),
+							);
 							const curLog = logData[key];
 							return (
 								<div key={key} className="bg-task-run-card-wrap">
@@ -254,10 +281,13 @@ export function BgTasksModal({
 														className="bg-task-mini-btn"
 														title="复制命令"
 														onClick={() => {
-															navigator.clipboard?.writeText(s.command || "").then(() => {
-																setCopiedKey(key);
-																setTimeout(() => setCopiedKey((c) => (c === key ? null : c)), 1500);
-															}).catch(() => {});
+															navigator.clipboard
+																?.writeText(s.command || "")
+																.then(() => {
+																	setCopiedKey(key);
+																	setTimeout(() => setCopiedKey((c) => (c === key ? null : c)), 1500);
+																})
+																.catch(() => {});
 														}}
 													>
 														{copiedKey === key ? <FiCheck /> : <FiCopy />}
@@ -340,7 +370,8 @@ export function BgTasksModal({
 										<div className="bg-task-log-panel">
 											<div className="bg-task-log-head">
 												<span>
-													实时日志（最后 60 行{curLog?.totalBytes ? ` · ${(curLog.totalBytes / 1024).toFixed(1)} KB` : ""}）
+													实时日志（最后 60 行
+													{curLog?.totalBytes ? ` · ${(curLog.totalBytes / 1024).toFixed(1)} KB` : ""}）
 												</span>
 												<button
 													type="button"
@@ -412,7 +443,9 @@ export function BgTasksModal({
 						if (!plugin) return null;
 						return (
 							<div key={entry.id} className="bg-task-plugin-panel">
-								<PluginPage plugin={plugin} epoch={epoch} send={send ?? (() => {})} />
+								<Suspense fallback={null}>
+									<PluginPage plugin={plugin} epoch={epoch} send={send ?? (() => {})} />
+								</Suspense>
 							</div>
 						);
 					}

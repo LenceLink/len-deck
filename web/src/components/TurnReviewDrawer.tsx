@@ -9,147 +9,12 @@ import { useI18n } from "../i18n";
 import { getClientId } from "../use-chat";
 import { appConfirm } from "./AppDialog";
 import { extractFirstChangedLineRange, parseUnifiedPatch, splitDirAndBase } from "./turn-review-diff";
+import { dispatchOpenTurnReview, OPEN_TURN_REVIEW_EVENT, TurnDiffSummaryCard } from "./TurnDiffSummaryCard";
 
-export const OPEN_TURN_REVIEW_EVENT = "pi:open-turn-review";
+// 事件与摘要卡片已拆到 TurnDiffSummaryCard.tsx；此处 re-export 保持既有导入路径兼容。
+export { OPEN_TURN_REVIEW_EVENT, dispatchOpenTurnReview, TurnDiffSummaryCard };
 
-export function dispatchOpenTurnReview(turnId?: string, filePath?: string) {
-	window.dispatchEvent(new CustomEvent(OPEN_TURN_REVIEW_EVENT, { detail: { turnId, filePath } }));
-}
-
-export function TurnDiffSummaryCard({
-	diff,
-	isStreaming,
-}: {
-	diff: UiTurnDiff;
-	isStreaming?: boolean;
-}) {
-	const { locale } = useI18n();
-	const zh = locale.startsWith("zh");
-	const [collapsed, setCollapsed] = useState(true);
-
-	const totals = useMemo(() => {
-		let additions = 0;
-		let deletions = 0;
-		let activeCount = 0;
-		for (const f of diff.files) {
-			additions += f.additions;
-			deletions += f.deletions;
-			if (!f.reverted) activeCount++;
-		}
-		return { additions, deletions, activeCount };
-	}, [diff.files]);
-
-	const handleRevertTurn = async () => {
-		if (isStreaming || totals.activeCount === 0) return;
-		const ok = await appConfirm(
-			zh
-				? `确定将本轮修改的 ${totals.activeCount} 个文件恢复到修改前状态吗？`
-				: `Revert ${totals.activeCount} modified file(s) from this turn?`,
-			{
-				title: zh ? "撤回本轮文件更改" : "Revert Turn Changes",
-				confirmText: zh ? "确认撤回" : "Revert",
-				danger: true,
-			},
-		);
-		if (!ok) return;
-		appSend({ type: "revert_turn_files", turnId: diff.turnId });
-	};
-
-	const previewFiles = diff.files.slice(0, 6);
-	const hiddenCount = Math.max(0, diff.files.length - previewFiles.length);
-
-	return (
-		<div className="turn-diff-card">
-			<div className="turn-diff-card-head">
-				<button
-					type="button"
-					className="turn-diff-card-toggle"
-					onClick={() => setCollapsed((v) => !v)}
-					title={zh ? "展开/折叠变更列表" : "Toggle changed files"}
-				>
-					<span className="turn-diff-card-caret">{collapsed ? "▸" : "▾"}</span>
-					<span className="turn-diff-card-title">
-						{zh ? `已更改 ${diff.files.length} 个文件` : `${diff.files.length} file${diff.files.length > 1 ? "s" : ""} changed`}
-					</span>
-					<span className="turn-diff-stat-add">+{totals.additions}</span>
-					<span className="turn-diff-stat-del">-{totals.deletions}</span>
-				</button>
-				<div className="turn-diff-card-actions">
-					{totals.activeCount > 0 ? (
-						<button
-							type="button"
-							className="turn-diff-btn subtle"
-							disabled={isStreaming}
-							onClick={() => void handleRevertTurn()}
-							title={zh ? "将本轮所有文件恢复至修改前" : "Revert all files in this turn"}
-						>
-							{zh ? "撤回本轮" : "Undo"}
-						</button>
-					) : (
-						<span className="turn-diff-reverted-pill">{zh ? "已全部撤回" : "Reverted"}</span>
-					)}
-					<button
-						type="button"
-						className="turn-diff-btn primary"
-						onClick={() => dispatchOpenTurnReview(diff.turnId)}
-					>
-						{zh ? "审查 ›" : "Review ›"}
-					</button>
-				</div>
-			</div>
-			{!collapsed && (
-				<div className="turn-diff-file-list">
-					{previewFiles.map((f) => {
-						const fullPath = f.path || f.displayPath;
-						const { base, dir } = splitDirAndBase(fullPath);
-						return (
-							<button
-								key={f.path}
-								type="button"
-								className={`turn-diff-file-row ${f.reverted ? "reverted" : ""}`}
-								title={fullPath}
-								onClick={() => dispatchOpenTurnReview(diff.turnId, f.path)}
-							>
-								<span className={`turn-diff-status-dot status-${f.status}`}>
-									{f.status === "added" ? "A" : f.status === "deleted" ? "D" : "M"}
-								</span>
-								<span className="turn-diff-file-name">{base}</span>
-								{dir && <span className="turn-diff-file-dir">{dir}</span>}
-								<span className="turn-diff-file-stats">
-									{f.reverted ? (
-										<span className="turn-diff-reverted-tag">{zh ? "已撤回" : "Reverted"}</span>
-									) : (
-										<>
-											<span className="turn-diff-stat-add">+{f.additions}</span>
-											<span className="turn-diff-stat-del">-{f.deletions}</span>
-										</>
-									)}
-								</span>
-							</button>
-						);
-					})}
-					{hiddenCount > 0 && (
-						<button
-							type="button"
-							className="turn-diff-more-row"
-							onClick={() => dispatchOpenTurnReview(diff.turnId)}
-						>
-							{zh ? `查看全部 ${diff.files.length} 个文件（还有 ${hiddenCount} 个）›` : `View all ${diff.files.length} files ›`}
-						</button>
-					)}
-				</div>
-			)}
-		</div>
-	);
-}
-
-export function TurnReviewDrawer({
-	turnDiffs,
-	isStreaming,
-}: {
-	turnDiffs?: UiTurnDiff[];
-	isStreaming?: boolean;
-}) {
+export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTurnDiff[]; isStreaming?: boolean }) {
 	const { locale } = useI18n();
 	const zh = locale.startsWith("zh");
 	const [open, setOpen] = useState(false);
@@ -191,7 +56,13 @@ export function TurnReviewDrawer({
 		}
 	};
 
-	const renderOmittedGap = (gapKey: string, filePath: string, oldStart: number, newStart: number, count: number | null) => {
+	const renderOmittedGap = (
+		gapKey: string,
+		filePath: string,
+		oldStart: number,
+		newStart: number,
+		count: number | null,
+	) => {
 		const isGapExpanded = !!expandedGaps[gapKey];
 		const isGapLoading = !!loadingGaps[gapKey];
 		const cachedLines = fileLinesCache[filePath];
@@ -200,21 +71,32 @@ export function TurnReviewDrawer({
 			if (count !== null) {
 				slice = cachedLines.slice(Math.max(0, newStart - 1), Math.max(0, newStart - 1 + count));
 			} else {
-				const end = cachedLines.length > 0 && cachedLines[cachedLines.length - 1] === "" ? cachedLines.length - 1 : cachedLines.length;
+				const end =
+					cachedLines.length > 0 && cachedLines[cachedLines.length - 1] === ""
+						? cachedLines.length - 1
+						: cachedLines.length;
 				slice = end >= newStart ? cachedLines.slice(Math.max(0, newStart - 1), end) : [];
 			}
 		}
 		const label = isGapLoading
-			? zh ? "··· 正在加载省略代码 ···" : "··· Loading omitted lines ···"
+			? zh
+				? "··· 正在加载省略代码 ···"
+				: "··· Loading omitted lines ···"
 			: isGapExpanded
 				? count === null && slice && slice.length === 0
-					? zh ? "··· 已到文件末尾 ···" : "··· End of file ···"
+					? zh
+						? "··· 已到文件末尾 ···"
+						: "··· End of file ···"
 					: zh
-						? `··· 收起 ${slice ? slice.length : count ?? ""} 行未改动代码 ···`
-						: `··· Collapse ${slice ? slice.length : count ?? ""} unchanged lines ···`
+						? `··· 收起 ${slice ? slice.length : (count ?? "")} 行未改动代码 ···`
+						: `··· Collapse ${slice ? slice.length : (count ?? "")} unchanged lines ···`
 				: count !== null
-					? zh ? `··· 展开省略的 ${count} 行未改动代码 ···` : `··· Expand ${count} unchanged lines ···`
-					: zh ? "··· 展开后续未改动代码 ···" : "··· Expand remaining unchanged lines ···";
+					? zh
+						? `··· 展开省略的 ${count} 行未改动代码 ···`
+						: `··· Expand ${count} unchanged lines ···`
+					: zh
+						? "··· 展开后续未改动代码 ···"
+						: "··· Expand remaining unchanged lines ···";
 		return (
 			<>
 				<button
@@ -286,7 +168,11 @@ export function TurnReviewDrawer({
 		const idx = list.findIndex((td) => td.turnId === selectedTurnId);
 		const target = idx >= 0 ? list[idx] : list[list.length - 1];
 		if (!target) return [];
-		return target.files.map((file) => ({ turnId: target.turnId, turnIndex: (idx >= 0 ? idx : list.length - 1) + 1, file }));
+		return target.files.map((file) => ({
+			turnId: target.turnId,
+			turnIndex: (idx >= 0 ? idx : list.length - 1) + 1,
+			file,
+		}));
 	}, [list, selectedTurnId]);
 
 	// 默认展开焦点文件或前 3 个文件
@@ -364,7 +250,11 @@ export function TurnReviewDrawer({
 
 	return (
 		<div className="turn-review-backdrop" onClick={() => setOpen(false)}>
-			<aside className="turn-review-drawer" onClick={(e) => e.stopPropagation()} aria-label={zh ? "代码变更审查" : "Code Review"}>
+			<aside
+				className="turn-review-drawer"
+				onClick={(e) => e.stopPropagation()}
+				aria-label={zh ? "代码变更审查" : "Code Review"}
+			>
 				<header className="turn-review-header">
 					<div className="turn-review-title-wrap">
 						<span className="turn-review-title">{zh ? "审查" : "Review"}</span>
@@ -533,14 +423,22 @@ export function TurnReviewDrawer({
 															}
 															return (
 																<div className="turn-review-hunk">
-																	{renderOmittedGap(`${turnId}:${file.path}:tail`, file.path, tailOldStart, tailNewStart, null)}
+																	{renderOmittedGap(
+																		`${turnId}:${file.path}:tail`,
+																		file.path,
+																		tailOldStart,
+																		tailNewStart,
+																		null,
+																	)}
 																</div>
 															);
 														})()}
 												</>
 											)}
 											{file.truncated && (
-												<div className="turn-review-truncated">{zh ? "（差异内容过长，已截断展示）" : "(Diff truncated)"}</div>
+												<div className="turn-review-truncated">
+													{zh ? "（差异内容过长，已截断展示）" : "(Diff truncated)"}
+												</div>
 											)}
 										</div>
 									)}
