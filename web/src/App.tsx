@@ -2402,7 +2402,7 @@ export function App() {
 											))}
 											{sharedReadOnly ? (
 												<div className="sound-hint" role="status">
-													Read-only conversation. Questions and approvals remain available above.
+													另一客户端正在对话中（只读观战），本轮结束后自动恢复输入；问题与审批仍可在上方操作。
 												</div>
 											) : (
 												<ChatInput

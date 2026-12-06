@@ -635,6 +635,7 @@ export function handleSessionLifecycleMessage(
 			clientId: string,
 			msg: { id: string; withFinishedSubagents?: boolean; force?: boolean; owner?: string },
 		) => Promise<boolean>;
+		tryAttachStreamingSession?: (viewerId: string, sessionFile: string, send: (msg: ServerMessage) => void) => boolean;
 	},
 	clientId?: string,
 ): boolean {
@@ -768,6 +769,9 @@ export function handleSessionLifecycleMessage(
 			void cs.dismissFinishedSubagents(msg.parentId);
 			return true;
 		case "switch_session":
+			if (clientId && send && msg.path && daemon?.tryAttachStreamingSession?.(clientId, msg.path, send)) {
+				return true;
+			}
 			void runWorkspaceCommand(cs, () => cs.switchSession(msg.path, msg.sessionId, msg.independent));
 			return true;
 		case "switch_conversation":

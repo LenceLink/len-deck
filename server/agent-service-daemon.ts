@@ -164,6 +164,8 @@ export class AgentService implements EngineService {
 			ownerClientId: string;
 			conversationId: string;
 			readOnly: boolean;
+			autoReleaseOnIdle?: boolean;
+			sessionFile?: string;
 			close: () => void;
 			send: (message: ServerMessage) => void;
 		}
@@ -174,7 +176,7 @@ export class AgentService implements EngineService {
 		ownerClientId: string,
 		convId: string,
 		send: (message: ServerMessage) => void,
-		options: { readOnly?: boolean } = {},
+		options: { readOnly?: boolean; autoReleaseOnIdle?: boolean } = {},
 	): boolean {
 		const viewer = this.clients.get(viewerClientId);
 		const owner = this.clients.get(ownerClientId);
@@ -194,12 +196,67 @@ export class AgentService implements EngineService {
 			ownerClientId,
 			conversationId: convId,
 			readOnly: options.readOnly === true,
+			autoReleaseOnIdle: options.autoReleaseOnIdle === true,
+			sessionFile: conversation.session.sessionFile,
 			close: () => {},
 			send,
 		};
 		this.sharedViewers.set(viewerClientId, binding);
 		this.subscribeSharedConversation(viewerClientId, binding);
 		return true;
+	}
+
+	/** 仅按运行态查找正在流式输出同一会话文件的另一客户端（不受 piElsewhereEnabled 开关限制） */
+	private findStreamingSessionOwner(targetPath: string, excludeClientId: string): SessionOwnerInfo | null {
+		const abs = resolve(targetPath);
+		for (const [clientId, cs] of this.clients) {
+			if (clientId === excludeClientId) continue;
+			const conv = cs.findConversationBySessionFile(abs);
+			if (conv && cs.conversationStreaming(conv)) {
+				return {
+					clientId,
+					convId: conv.id,
+					title: conv.title,
+					cwd: conv.cwd,
+					isStreaming: true,
+					connected: cs.sinkCount() > 0,
+				};
+			}
+		}
+		return null;
+	}
+
+	/** 若另一客户端正在流式输出目标会话文件，自动以只读观战模式挂载并在对方回合结束后释放 */
+	tryAttachStreamingSession(
+		viewerClientId: string,
+		sessionFile: string,
+		send: (message: ServerMessage) => void,
+	): boolean {
+		if (!sessionFile) return false;
+		const owner = this.findStreamingSessionOwner(sessionFile, viewerClientId);
+		if (!owner) return false;
+		return this.openSharedConversation(viewerClientId, owner.clientId, owner.convId, send, {
+			readOnly: true,
+			autoReleaseOnIdle: true,
+		});
+	}
+
+	/** 当被观战的会话结束或宿主断开时，自动解除只读绑定并切回观战端可写会话 */
+	private releaseAutoSharedViewer(
+		viewerClientId: string,
+		binding: { sessionFile?: string; conversation: Conversation },
+	): void {
+		const sessionFile = binding.conversation.session.sessionFile || binding.sessionFile;
+		this.closeSharedConversation(viewerClientId);
+		const viewer = this.clients.get(viewerClientId);
+		if (!viewer) return;
+		if (sessionFile) {
+			void viewer.switchSession(sessionFile).catch(() => {
+				viewer.flushSnapshot(true);
+			});
+		} else {
+			viewer.flushSnapshot(true);
+		}
 	}
 
 	private subscribeSharedConversation(
@@ -209,7 +266,11 @@ export class AgentService implements EngineService {
 		const { owner, conversation, ownerClientId, conversationId: convId, send } = binding;
 		binding.close = owner.subscribeConversation(conversation, (message) => {
 			if (this.sharedConversationTarget(viewerClientId) !== binding) return;
-			if (message.type === "snapshot")
+			if (message.type === "snapshot") {
+				if (binding.autoReleaseOnIdle && message.state.isStreaming === false) {
+					this.releaseAutoSharedViewer(viewerClientId, binding);
+					return;
+				}
 				send({
 					...message,
 					state: {
@@ -222,7 +283,11 @@ export class AgentService implements EngineService {
 						},
 					},
 				});
-			else if (message.type === "snapshot_delta")
+			} else if (message.type === "snapshot_delta") {
+				if (binding.autoReleaseOnIdle && message.state.isStreaming === false) {
+					this.releaseAutoSharedViewer(viewerClientId, binding);
+					return;
+				}
 				send({
 					...message,
 					state: {
@@ -235,7 +300,7 @@ export class AgentService implements EngineService {
 						},
 					},
 				});
-			else send(message);
+			} else send(message);
 		});
 	}
 
@@ -249,7 +314,11 @@ export class AgentService implements EngineService {
 
 	private releaseSharedClient(client: ClientSession): void {
 		for (const [viewerId, binding] of this.sharedViewers) {
-			if (binding.owner === client || this.clients.get(viewerId) === client) this.closeSharedConversation(viewerId);
+			if (binding.owner === client && binding.autoReleaseOnIdle) {
+				this.releaseAutoSharedViewer(viewerId, binding);
+			} else if (binding.owner === client || this.clients.get(viewerId) === client) {
+				this.closeSharedConversation(viewerId);
+			}
 		}
 		const relay = this.sharedInteractionSinks.get(client);
 		if (relay) {
@@ -1964,6 +2033,7 @@ export class AgentService implements EngineService {
 		sendShared: (msg: ServerMessage) => void = send,
 	): Promise<ClientSession> {
 		let cs = this.clients.get(clientId);
+		let autoWatchStreaming: SessionOwnerInfo | null = null;
 		if (!cs) {
 			const inflight = this.pending.get(clientId);
 			if (inflight) {
@@ -2022,13 +2092,15 @@ export class AgentService implements EngineService {
 										? preferredSessionFile
 										: await findMostRecentSessionFileFast(sessionBaseDir, cwd);
 								const recent = recentPath ? resolve(recentPath) : undefined;
-								const owner = recent ? this.findSessionOwner(recent, clientId) : null;
+								const streamingOwner = recent ? this.findStreamingSessionOwner(recent, clientId) : null;
+								const owner = streamingOwner ?? (recent ? this.findSessionOwner(recent, clientId) : null);
 								if (owner && (owner.connected || owner.isStreaming)) {
 									createOpts = {
 										blank: true,
 										blankTitle: owner.title,
 										...(owner.isStreaming ? {} : { idleHeld: true }),
 									};
+									if (streamingOwner) autoWatchStreaming = streamingOwner;
 								}
 							} catch {}
 						}
@@ -2067,7 +2139,14 @@ export class AgentService implements EngineService {
 			}
 		} else {
 			cs.attachSink(send);
-			this.resumeSharedConversation(clientId, sendShared);
+			if (autoWatchStreaming) {
+				this.openSharedConversation(clientId, autoWatchStreaming.clientId, autoWatchStreaming.convId, sendShared, {
+					readOnly: true,
+					autoReleaseOnIdle: true,
+				});
+			} else {
+				this.resumeSharedConversation(clientId, sendShared);
+			}
 			if (!isSharedExecutionClientId(clientId)) send(this.globalInteractions());
 			this.clearOfflineRows(clientId);
 		}

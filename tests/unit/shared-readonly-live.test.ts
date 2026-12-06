@@ -1,0 +1,104 @@
+import { describe, expect, it, vi } from "vitest";
+import { fakeAgentService } from "../helpers/fake-session.js";
+import type { ServerMessage } from "../../server/protocol.js";
+
+function makeFakeConv(id: string, sessionFile: string, isStreaming: boolean) {
+	return {
+		id,
+		title: "测试对话",
+		cwd: "/tmp/demo",
+		independent: true,
+		isSubagent: false,
+		session: {
+			sessionFile,
+			isStreaming,
+		},
+	} as any;
+}
+
+describe("跨客户端流式对话自动只读观战与结束后释放", () => {
+	it("Pi 引擎：另一客户端正在流式输出同一 sessionFile 时自动进入只读观战，结束后自动释放并切回可写会话", () => {
+		const service = fakeAgentService();
+		const clients = service.clients as Map<string, any>;
+
+		const sessionFile = "/tmp/demo/session-1.jsonl";
+		const ownerConv = makeFakeConv("c1", sessionFile, true);
+		let subscriber: ((msg: ServerMessage) => void) | null = null;
+		const unsub = vi.fn();
+
+		const ownerSession = {
+			getConversation: (id: string) => (id === "c1" ? ownerConv : undefined),
+			findConversationBySessionFile: (p: string) => (p === sessionFile ? ownerConv : undefined),
+			conversationStreaming: () => ownerConv.session.isStreaming,
+			sinkCount: () => 1,
+			subscribeConversation: (_conv: any, cb: (msg: ServerMessage) => void) => {
+				subscriber = cb;
+				return unsub;
+			},
+		};
+		const switchSession = vi.fn().mockResolvedValue(undefined);
+		const flushSnapshot = vi.fn();
+		const viewerSession = {
+			getConversation: () => undefined,
+			findConversationBySessionFile: () => undefined,
+			conversationStreaming: () => false,
+			sinkCount: () => 1,
+			switchSession,
+			flushSnapshot,
+		};
+
+		clients.set("owner-pc", ownerSession);
+		clients.set("viewer-phone", viewerSession);
+
+		const sent: ServerMessage[] = [];
+		const attached = service.tryAttachStreamingSession("viewer-phone", sessionFile, (m: ServerMessage) => sent.push(m));
+		expect(attached).toBe(true);
+		expect(service.sharedConversationTarget("viewer-phone")?.readOnly).toBe(true);
+
+		// 1) 宿主正在流式输出：推送带 sharedConversation.readOnly=true 的快照
+		subscriber!({
+			type: "snapshot",
+			state: { clientId: "owner-pc", isStreaming: true, messages: [] } as any,
+		});
+		expect(sent).toHaveLength(1);
+		expect((sent[0] as any).state.clientId).toBe("viewer-phone");
+		expect((sent[0] as any).state.sharedConversation).toEqual({
+			owner: "owner-pc",
+			conversationId: "c1",
+			readOnly: true,
+		});
+
+		// 2) 宿主回合结束（isStreaming=false）：自动解除只读绑定并触发观战端 switchSession 恢复可写
+		ownerConv.session.isStreaming = false;
+		subscriber!({
+			type: "snapshot",
+			state: { clientId: "owner-pc", isStreaming: false, messages: [] } as any,
+		});
+		expect(unsub).toHaveBeenCalledTimes(1);
+		expect(service.sharedConversationTarget("viewer-phone")).toBeUndefined();
+		expect(switchSession).toHaveBeenCalledWith(sessionFile);
+	});
+
+	it("Pi 引擎：另一客户端已空闲（isStreaming=false）时不拦截，允许正常打开", () => {
+		const service = fakeAgentService();
+		const clients = service.clients as Map<string, any>;
+
+		const sessionFile = "/tmp/demo/session-idle.jsonl";
+		const ownerConv = makeFakeConv("c2", sessionFile, false);
+		clients.set("owner-pc", {
+			getConversation: () => ownerConv,
+			findConversationBySessionFile: (p: string) => (p === sessionFile ? ownerConv : undefined),
+			conversationStreaming: () => false,
+			sinkCount: () => 1,
+		});
+		clients.set("viewer-phone", {
+			getConversation: () => undefined,
+			findConversationBySessionFile: () => undefined,
+			conversationStreaming: () => false,
+			sinkCount: () => 1,
+		});
+
+		const attached = service.tryAttachStreamingSession("viewer-phone", sessionFile, () => {});
+		expect(attached).toBe(false);
+	});
+});

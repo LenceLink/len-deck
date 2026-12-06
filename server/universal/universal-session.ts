@@ -1330,6 +1330,8 @@ export class UniversalSession implements DispatchSession {
 		const costInfo = computeConversationCostBreakdown(pricingConv, this.currentModel, this.driver?.id);
 		const lightState: Omit<UiState, "messages" | "rev"> & { rev: number } = {
 			clientId: this.clientId,
+			sharedConversation:
+				peerOwner && peerLive ? { owner: peerOwner.clientId, conversationId: conv.id, readOnly: true } : null,
 			cwd: this.cwd,
 			sessionId: conv.id,
 			sessionFile: conv.id,
@@ -1489,25 +1491,7 @@ export class UniversalSession implements DispatchSession {
 		if (!this.isConvStreamingLocal(targetConv.id)) {
 			const peerOwner = this.findStreamingPeer?.(this.cwd, targetConv.id);
 			if (peerOwner) {
-				const settingsSnap = this.stateStore?.getSettingsSnapshot(this.clientId);
-				const steerSettingOn = Boolean(settingsSnap?.agySteerOnSend);
-				const steerDelaySec = normalizeAgySteerDelaySec(settingsSnap?.agySteerDelaySec);
-				const queuedKind = await peerOwner.enqueueFromPeer(
-					targetConv.id,
-					text,
-					attachments,
-					_queue,
-					steerSettingOn,
-					steerDelaySec,
-				);
-				this.sessionDrafts.delete(targetConv.id);
-				if (queuedKind === "followUp") {
-					this.emitNotice(
-						"info",
-						"已加入排队，将在当前回复生成完成后自动发送",
-						"Queued — will send after current response settles",
-					);
-				}
+				this.emitNotice("info", "另一客户端正在对话中（只读观战），本轮结束后自动恢复输入");
 				this.flushSnapshot(true);
 				return;
 			}
