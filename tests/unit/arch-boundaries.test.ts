@@ -40,7 +40,7 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 	"web/src/components/GroupIntegration.tsx": 853,
 	"web/src/components/GroupWebhooks.tsx": 870,
 	"web/src/components/InstalledPluginsPanel.tsx": 626,
-	"web/src/components/LeftPanel.tsx": 2851,
+	"web/src/components/LeftPanel.tsx": 2232,
 	"web/src/components/LocalBots.tsx": 697,
 	"web/src/components/McpServersPanel.tsx": 1170,
 	"web/src/components/Message.tsx": 1566,
@@ -77,6 +77,7 @@ const LEGACY_SERVER_LINE_BASELINE: Record<string, number> = {
 	"server/universal/universal-session.ts": 7842,
 	"server/dsh/dsh-agent-service.ts": 5897,
 	"server/index.ts": 2196,
+	"server/agent-service-daemon.ts": 1747,
 	"server/plugins.ts": 5110,
 	"server/device-center/hub.ts": 4313,
 };

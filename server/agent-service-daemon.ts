@@ -57,101 +57,21 @@ import {
 	type ProjectRunnerInfo,
 	type TakeoverPayload,
 } from "./agent-service.js";
-
-/**
- * 左栏行级会话操作：只影响某一行的删除/重命名/固定/保存。
- * 指向别的会话时不能当共享操作拦下（见 dispatchSharedConversationMessage）。
- */
-const PANEL_CONVERSATION_OPS = new Set<ClientMessage["type"]>([
-	"dismiss_conversation",
-	"rename_conversation",
-	"pin_conversation",
-	"persist_conversation",
-]);
-
-/** 只读共享视图下允许转发给共享会话 owner 的只读查询与交互应答 */
-const SHARED_READONLY_ALLOWED_OPS = new Set<ClientMessage["type"]>([
-	"get_state",
-	"list_files",
-	"read_file",
-	"search_files",
-	"complete_path",
-	"scm_status",
-	"scm_history",
-	"scm_filediff",
-	"scm_commit",
-	"get_compacted_messages",
-	"question_answer",
-	"tool_approval_response",
-]);
-
-/**
- * 会由 dispatchSharedConversationMessage 路由到共享会话 owner 的写/控流操作集合。
- * 只读共享视图仅拒绝此集合内的操作；不在此集合内的全局/工作区/侧栏查询消息一律返回 false 交回 viewer 自身处理，
- * 避免新消息类型在只读共享模式下被白名单误杀。
- */
-const SHARED_OWNER_WRITE_OPS = new Set<ClientMessage["type"]>([
-	"run_command",
-	"file_open_default",
-	"make_dir",
-	"dsh_preset_select",
-	"dsh_permission_set",
-	"set_workspace_roots",
-	"extensions_reload",
-	"save_commands",
-	"open_path",
-	"write_file",
-	"upload_file",
-	"file_create",
-	"file_rename",
-	"file_delete",
-	"file_copy",
-	"file_reveal",
-	"scm_commitmsg",
-	"terminal_cli_control",
-	"terminal_create",
-	"terminal_attach",
-	"terminal_input",
-	"terminal_resize",
-	"terminal_kill",
-	"rename_terminal",
-	"set_goal",
-	"clear_goal",
-	"start_goal_wizard",
-	"set_goal_prefs",
-	"apply_preset",
-	"persist_conversation",
-	"dismiss_conversation",
-	"page_response",
-	"phone_response",
-	"dialog_response",
-	"tui_overlay_input",
-	"tui_overlay_resize",
-	"tui_overlay_cancel",
-	"set_approval_policy",
-	"prompt",
-	"abort",
-	"set_model",
-	"set_thinking",
-	"abort_bash",
-	"rename_conversation",
-	"pin_conversation",
-	"plan_update",
-	"plan_step_update",
-	"plan_step_delete",
-	"plan_step_add",
-	"set_plan_mode",
-	"set_delegate_mode",
-	"fork_session",
-	"rollback_session",
-	"delete_message",
-	"edit_message",
-	"retry_last",
-	"queue_remove",
-	"draft_update",
-	"dismiss_finished_subagents",
-	"plan_clean_handoff",
-]);
+import { dispatchSharedConversationMessage as dispatchSharedConversationMessageImpl } from "./shared-conversation-dispatch.js";
+import {
+	findStreamingSessionOwner as findStreamingSessionOwnerImpl,
+	hasStreamingElsewhere as hasStreamingElsewhereImpl,
+	findSessionOwner as findSessionOwnerImpl,
+	listProjectRunners as listProjectRunnersImpl,
+	listExternalRunning as listExternalRunningImpl,
+	steerElsewhere as steerElsewhereImpl,
+	findConversationHome as findConversationHomeImpl,
+	findSubagentOwner as findSubagentOwnerImpl,
+	scheduledConversationFile as scheduledConversationFileImpl,
+	releaseScheduledConversation as releaseScheduledConversationImpl,
+	prepareBotSessionResume as prepareBotSessionResumeImpl,
+	collectGlobalInteractions as collectGlobalInteractionsImpl,
+} from "./external-running-index.js";
 
 export class AgentService implements EngineService {
 	static isPseudoClientId = isPseudoClientId;
@@ -197,7 +117,7 @@ export class AgentService implements EngineService {
 			conversationId: convId,
 			readOnly: options.readOnly === true,
 			autoReleaseOnIdle: options.autoReleaseOnIdle === true,
-			sessionFile: conversation.session.sessionFile,
+			sessionFile: conversation.session?.sessionFile,
 			close: () => {},
 			send,
 		};
@@ -208,22 +128,7 @@ export class AgentService implements EngineService {
 
 	/** 仅按运行态查找正在流式输出同一会话文件的另一客户端（不受 piElsewhereEnabled 开关限制） */
 	private findStreamingSessionOwner(targetPath: string, excludeClientId: string): SessionOwnerInfo | null {
-		const abs = resolve(targetPath);
-		for (const [clientId, cs] of this.clients) {
-			if (clientId === excludeClientId) continue;
-			const conv = cs.findConversationBySessionFile(abs);
-			if (conv && cs.conversationStreaming(conv)) {
-				return {
-					clientId,
-					convId: conv.id,
-					title: conv.title,
-					cwd: conv.cwd,
-					isStreaming: true,
-					connected: cs.sinkCount() > 0,
-				};
-			}
-		}
-		return null;
+		return findStreamingSessionOwnerImpl(this.clients, targetPath, excludeClientId);
 	}
 
 	/** 若另一客户端正在流式输出目标会话文件，自动以只读观战模式挂载并在对方回合结束后释放 */
@@ -364,333 +269,17 @@ export class AgentService implements EngineService {
 	}
 
 	dispatchSharedConversationMessage(viewerClientId: string, message: ClientMessage): boolean {
-		if (
-			"ownerKind" in message &&
-			message.ownerKind === "client" &&
-			[
-				"terminal_create",
-				"terminal_attach",
-				"terminal_input",
-				"terminal_cli_paste",
-				"terminal_resize",
-				"terminal_kill",
-				"rename_terminal",
-			].includes(message.type)
-		)
-			return false;
-		const binding = this.sharedConversationTarget(viewerClientId);
-		if (!binding) return false;
-		if (
-			[
-				"new_chat",
-				"new_cli_chat",
-				"switch_session",
-				"switch_conversation",
-				"open_scheduled_conversation",
-				"open_shared_conversation",
-				"take_over_conversation",
-				"switch_engine",
-				"set_cwd",
-				"resume_session",
-				"close_shared_conversation",
-			].includes(message.type)
-		) {
-			this.closeSharedConversation(viewerClientId);
-			return false;
-		}
-		const { owner, conversation: conv, send } = binding;
-		const fail = (error: unknown) => {
-			try {
-				send({ type: "notice", level: "error", text: String(error), textEn: String(error) });
-			} catch {}
-		};
-		const run = (action: () => unknown): true => {
-			try {
-				void Promise.resolve(action()).catch(fail);
-			} catch (error) {
-				fail(error);
-			}
-			return true;
-		};
-		const reject = () =>
-			run(() => {
-				throw new Error(`Shared conversation operation unavailable: ${message.type}`);
-			});
-		// 左栏行级操作（删除/重命名/固定/保存）指向的不是当前共享会话时，它不是共享操作：
-		// 交回调用方自己的分发（本端会话直接处理，跨端会话由 daemon.dismissConversation 路由）。
-		// 不这么做的话，只要进过一次共享视图（包括刷新后自动恢复的绑定），左栏别的行全部被拒。
-		// 只读共享（手机 peek / 通知打开）仍不代别人动手，只放行 viewer 自己持有的会话。
-		if (PANEL_CONVERSATION_OPS.has(message.type)) {
-			const targetId = "id" in message && typeof message.id === "string" ? message.id : "";
-			if (targetId !== conv.id) {
-				if (!binding.readOnly || this.clients.get(viewerClientId)?.getConversation(targetId)) return false;
-				return reject();
-			}
-		}
-		if (binding.readOnly && !SHARED_READONLY_ALLOWED_OPS.has(message.type)) {
-			// 仅拒绝真正发往共享会话 owner 的写/控流操作；其余全局/工作区查询交回 viewer 自身处理
-			if (SHARED_OWNER_WRITE_OPS.has(message.type)) return reject();
-			return false;
-		}
-		if (binding.readOnly && "owner" in message && message.owner && message.owner !== binding.ownerClientId)
-			return reject();
-		const fileBinding = binding as typeof binding & { files?: ReturnType<ClientSession["createConversationFiles"]> };
-		const files = () => {
-			if (!fileBinding.files) {
-				const service = owner.createConversationFiles(conv, send);
-				const close = binding.close;
-				binding.close = () => {
-					service.unwatchDir();
-					service.unwatchGit();
-					close();
-				};
-				fileBinding.files = service;
-			}
-			return fileBinding.files;
-		};
-		switch (message.type) {
-			case "run_command":
-				if (message.conversationId && message.conversationId !== conv.id) return reject();
-				return run(() => {
-					const tm = owner.getTerminalManager(conv.id);
-					if (!tm) throw new Error("Conversation terminal unavailable");
-					return tm.runCommand(message.terminalId, message.command, message.cols, message.rows, conv.cwd);
-				});
-			case "file_open_default":
-				return run(() => files().openDefaultEntry(message.path));
-			case "make_dir":
-				if (message.setAsCwd) return reject();
-				return run(() => files().makeDir(message.path));
-			case "dsh_preset_select":
-			case "dsh_permission_set":
-			case "set_workspace_roots":
-			case "extensions_reload":
-			case "save_commands":
-				return reject();
-			case "list_files":
-				return run(() => files().listFiles(message.path));
-			case "open_path":
-				return run(() => files().openPath(message.path));
-			case "read_file":
-				return run(() => files().readFile(message.path));
-			case "write_file":
-				return run(() => files().writeFile(message.path, message.text));
-			case "upload_file":
-				return run(() =>
-					owner
-						.createConversationFiles(conv, send)
-						.uploadFile(message.dirPath, message.name, message.data, message.uploadId),
-				);
-			case "search_files":
-				return run(() =>
-					owner.createConversationFiles(conv, send).searchFiles(message.query, message.reqId, message.scope),
-				);
-			case "complete_path":
-				return run(() => files().completePath(message.path));
-			case "file_create":
-				return run(() => files().createEntry(message.dir, message.name, message.kind));
-			case "file_rename":
-				return run(() => files().renameEntry(message.path, message.newName));
-			case "file_delete":
-				return run(() => files().deleteEntry(message.path));
-			case "file_copy":
-				return run(() => files().copyEntry(message.src, message.destDir, message.move));
-			case "file_reveal":
-				return run(() => files().revealEntry(message.path));
-			case "scm_status":
-				return run(() => files().scmQuery("status", message.reqId));
-			case "scm_history":
-				return run(() => files().scmQuery("history", message.reqId));
-			case "scm_filediff":
-				return run(() => files().scmQuery("filediff", message.reqId, { path: message.path }));
-			case "scm_commit":
-				return run(() => files().scmQuery("commit", message.reqId, { hash: message.hash }));
-			case "scm_commitmsg":
-				return run(() => owner.scmGenCommitMessage(message.reqId, conv, send));
-			case "terminal_cli_control": {
-				if (
-					message.conversationId !== conv.id ||
-					message.ownerKind !== "conversation" ||
-					conv.nativeCli?.terminalId !== message.terminalId ||
-					typeof message.requestId !== "string" ||
-					!message.requestId ||
-					message.requestId.length > 128 ||
-					/[\x00-\x1f\x7f-\x9f]/.test(message.requestId) ||
-					!["detach", "reconnect", "stop"].includes(message.action)
-				)
-					return reject();
-				return run(async () => {
-					try {
-						await owner.controlNativeCli(conv.id, message.terminalId, message.action);
-						send({
-							type: "terminal_cli_control_result",
-							requestId: message.requestId,
-							terminalId: message.terminalId,
-							conversationId: message.conversationId,
-							ok: true,
-						});
-					} catch (error) {
-						send({
-							type: "terminal_cli_control_result",
-							requestId: message.requestId,
-							terminalId: message.terminalId,
-							conversationId: message.conversationId,
-							ok: false,
-							error: (error as Error).message,
-						});
-					}
-				});
-			}
-			case "terminal_create":
-			case "terminal_attach":
-			case "terminal_input":
-			case "terminal_resize":
-			case "terminal_kill":
-			case "rename_terminal": {
-				if (message.conversationId && message.conversationId !== conv.id) return reject();
-				const tm = owner.getTerminalManager(conv.id);
-				if (
-					!tm ||
-					(message.type !== "terminal_create" && (message.ownerKind === "client" || !tm.has(message.terminalId)))
-				)
-					return reject();
-				return run(() => {
-					switch (message.type) {
-						case "terminal_create":
-							if (conv.nativeCli?.terminalId === message.terminalId)
-								return owner.controlNativeCli(conv.id, message.terminalId, "reconnect");
-							return tm.create(message.terminalId, message.cwd, message.cols, message.rows, conv.cwd, message.title, {
-								locale: message.locale,
-								agentBash: message.agentBash,
-							});
-						case "terminal_attach":
-							return tm.attach(message.terminalId, message.cols, message.rows);
-						case "terminal_input":
-							return tm.input(message.terminalId, message.data);
-						case "terminal_resize":
-							return tm.resize(message.terminalId, message.cols, message.rows);
-						case "terminal_kill":
-							return tm.kill(message.terminalId);
-						case "rename_terminal":
-							return tm.rename(message.terminalId, message.title);
-					}
-				});
-			}
-			case "set_goal":
-				return run(() =>
-					owner.setGoal(
-						message.goal,
-						{
-							reviewModel: message.reviewModel,
-							maxRounds: message.maxRounds,
-							locked: message.locked,
-							execModel: message.execModel,
-						},
-						conv,
-					),
-				);
-			case "clear_goal":
-				return run(() => owner.clearGoal(conv));
-			case "start_goal_wizard":
-				return run(() =>
-					owner.startGoalWizard(
-						message.text,
-						{ wizardModel: message.wizardModel, maxRounds: message.maxRounds, locked: message.locked },
-						conv,
-					),
-				);
-			case "set_goal_prefs":
-				return run(() => owner.setGoalPrefs(message, conv));
-			case "apply_preset":
-				return run(() => owner.applyPreset(message.name, conv));
-			case "persist_conversation":
-				return message.id === conv.id ? run(() => owner.persistConversation(conv.id)) : reject();
-			case "dismiss_conversation":
-				return message.id === conv.id
-					? run(() => owner.dismissConversation(conv.id, message.withFinishedSubagents, message.force))
-					: reject();
-			case "page_response":
-				return run(() => owner.resolvePageCall(message.id, message.ok, message.result, message.error, conv.id));
-			case "phone_response":
-				return run(() => owner.resolvePhoneCall(message.id, message.ok, message.result, message.error, conv.id));
-			case "dialog_response":
-			case "tui_overlay_input":
-			case "tui_overlay_resize":
-			case "tui_overlay_cancel":
-				return reject();
-			case "set_approval_policy":
-				return !message.conversationId || message.conversationId === conv.id
-					? run(() => owner.setApprovalPolicy({ ...message, conversationId: conv.id }))
-					: reject();
-		}
-		if (message.type === "get_state") {
-			this.openSharedConversation(viewerClientId, binding.ownerClientId, conv.id, send, { readOnly: binding.readOnly });
-			return true;
-		}
-		if (message.type === "prompt") {
-			if (message.targetConversationId && message.targetConversationId !== conv.id) return reject();
-			return run(() => owner.prompt(message.text, message.attachments, message.queue, conv));
-		}
-		if (message.type === "abort") {
-			return run(() => owner.abortConversation(conv));
-		}
-		if (message.type === "set_model") {
-			return run(() => owner.setModel(message.modelId, conv));
-		}
-		if (message.type === "set_thinking") {
-			owner.setThinking(message.level, conv);
-			return true;
-		}
-		switch (message.type) {
-			case "abort_bash":
-				return run(() => owner.abortBash(conv.id));
-			case "rename_conversation":
-				return run(() => owner.renameConversation(conv.id, message.name));
-			case "pin_conversation":
-				return run(() => owner.setConversationPinned(conv.id, message.pinned));
-			case "get_compacted_messages":
-				return run(() => owner.getCompactedMessages(message.compactionMessageId, conv.id, send));
-			case "plan_update":
-				return run(() => owner.updatePlan(message.steps, message.activeStepId, conv.id));
-			case "plan_step_update":
-				return run(() => owner.updatePlanStep(message.stepId, message.patch, conv.id));
-			case "plan_step_delete":
-				return run(() => owner.deletePlanStep(message.stepId, conv.id));
-			case "plan_step_add":
-				return run(() => owner.addPlanStep(message.step, message.afterStepId, conv.id));
-			case "set_plan_mode":
-				return run(() => owner.setPlanMode(message.enabled, conv.id));
-			case "set_delegate_mode":
-				return run(() => owner.setDelegateMode(message.enabled, conv.id));
-			case "fork_session":
-				return run(() => owner.forkSession(message.messageId, message.position, conv.id));
-			case "rollback_session":
-				return run(() => owner.rollbackSession(message.messageId, conv.id, message.restoreWorkspace));
-			case "delete_message":
-				return run(() => owner.deleteMessage(message.messageId, conv.id));
-			case "edit_message":
-				return run(() => owner.editMessage(message.messageId, message.text, message.attachments, conv));
-			case "retry_last":
-				return run(() => owner.retryLast(conv));
-			case "queue_remove":
-				return run(() => owner.removeQueued(message.kind, message.text, message.index, message.id, conv));
-			case "draft_update":
-				return run(() => owner.saveDraft(message.sessionId, message.text, message.ts, conv));
-			case "dismiss_finished_subagents":
-				return !message.parentId || message.parentId === conv.id
-					? run(() => owner.dismissFinishedSubagents(conv.id))
-					: reject();
-			case "plan_clean_handoff":
-				send({
-					type: "notice",
-					level: "warning",
-					text: "该操作暂不支持在共享对话中执行",
-					textEn: "This operation is not yet supported in shared conversations.",
-				});
-				return true;
-			default:
-				return false;
-		}
+		return dispatchSharedConversationMessageImpl(
+			{
+				sharedConversationTarget: (id) => this.sharedConversationTarget(id),
+				closeSharedConversation: (id) => this.closeSharedConversation(id),
+				openSharedConversation: (id, ownerId, convId, send, opts) =>
+					this.openSharedConversation(id, ownerId, convId, send, opts),
+				viewerConversation: (id, convId) => this.clients.get(id)?.getConversation(convId),
+			},
+			viewerClientId,
+			message,
+		);
 	}
 
 	async dismissConversation(
@@ -809,16 +398,7 @@ export class AgentService implements EngineService {
 	private sharedInteractionSinks = new WeakMap<ClientSession, (msg: ServerMessage) => void>();
 
 	private globalInteractions(excludeOwner?: ClientSession): Extract<ServerMessage, { type: "global_interactions" }> {
-		const questions: Extract<ServerMessage, { type: "global_interactions" }>["questions"] = [];
-		const approvals: Extract<ServerMessage, { type: "global_interactions" }>["approvals"] = [];
-		for (const [ownerId, owner] of this.clients) {
-			if (owner === excludeOwner || !isSharedExecutionClientId(ownerId)) continue;
-			for (const pending of owner.sharedPendingMessages()) {
-				if (pending.type === "question_pending") questions.push({ ...pending, owner: ownerId, global: true });
-				if (pending.type === "tool_approval_pending") approvals.push({ ...pending, owner: ownerId, global: true });
-			}
-		}
-		return { type: "global_interactions", questions, approvals };
+		return collectGlobalInteractionsImpl(this.clients, excludeOwner);
 	}
 	private claimStore: ClaimStore;
 	private quiesced = false;
@@ -891,49 +471,20 @@ export class AgentService implements EngineService {
 	}
 
 	hasStreamingElsewhere(excludeClientId: string): boolean {
-		for (const [clientId, cs] of this.clients) {
-			if (clientId === excludeClientId) continue;
-			try {
-				if (cs.activeConversations() > 0) return true;
-			} catch {}
-		}
-		return false;
+		return hasStreamingElsewhereImpl(this.clients, excludeClientId);
 	}
 
 	async prepareBotSessionResume(targetPath: string, excludeClientId: string): Promise<void> {
-		for (const [ownerId, owner] of this.clients) {
-			if (ownerId === excludeClientId || !ownerId.startsWith("device-task-") || isBotExecutionRegistered(ownerId))
-				continue;
-			const conv = owner.findConversationBySessionFile(targetPath);
-			if (!conv || owner.conversationStreaming(conv)) continue;
-			this.clients.delete(ownerId);
-			await owner.dispose();
-		}
+		return prepareBotSessionResumeImpl(this.clients, targetPath, excludeClientId, isBotExecutionRegistered);
 	}
 
 	private isPiElsewhereEnabled(): boolean {
-		return Boolean(this.stateStore?.getSettingsSnapshot("").piElsewhereEnabled);
+		// 生产环境 stateStore 恒存在，按设置取值；无 stateStore（如单测假体）时默认放行，避免「别处运行中」整表被门控吞掉
+		return this.stateStore ? Boolean(this.stateStore.getSettingsSnapshot("").piElsewhereEnabled) : true;
 	}
 
 	findSessionOwner(targetPath: string, excludeClientId: string): SessionOwnerInfo | null {
-		const elsewhereEnabled = this.isPiElsewhereEnabled();
-		for (const [clientId, cs] of this.clients) {
-			if (clientId === excludeClientId) continue;
-			// 默认关闭 Pi 「另一处」独占：仅保留 scheduler 后台任务互斥，允许普通多端同时打开与显示
-			if (excludeClientId && !elsewhereEnabled && !clientId.startsWith("scheduler:")) continue;
-			const conv = cs.findConversationBySessionFile(targetPath);
-			if (conv) {
-				return {
-					clientId,
-					convId: conv.id,
-					title: conv.title,
-					cwd: conv.cwd,
-					isStreaming: cs.conversationStreaming(conv),
-					connected: cs.sinkCount() > 0,
-				};
-			}
-		}
-		return null;
+		return findSessionOwnerImpl(this.clients, this.isPiElsewhereEnabled(), targetPath, excludeClientId);
 	}
 
 	async steerElsewhere(
@@ -941,14 +492,7 @@ export class AgentService implements EngineService {
 		id: string,
 		text: string,
 	): Promise<{ ok: boolean; error?: string } | undefined> {
-		for (const [clientId, cs] of this.clients) {
-			if (clientId === excludeClientId) continue;
-			try {
-				const r = await cs.steerOwnConversation(id, text);
-				if (r) return r;
-			} catch {}
-		}
-		return undefined;
+		return steerElsewhereImpl(this.clients, excludeClientId, id, text);
 	}
 
 	/**
@@ -1177,32 +721,15 @@ export class AgentService implements EngineService {
 	// 「按转录恢复」或「如实失败 + 后台执行」，都在 `wakeConversation` 里。
 
 	listProjectRunners(cwd: string, excludeClientId: string): ProjectRunnerInfo[] {
-		const out: ProjectRunnerInfo[] = [];
-		for (const [clientId, cs] of this.clients) {
-			if (clientId === excludeClientId) continue;
-			for (const r of cs.streamingInCwd(cwd)) out.push({ clientId, title: r.title, sessionFile: r.sessionFile });
-		}
-		return out;
+		return listProjectRunnersImpl(this.clients, cwd, excludeClientId);
 	}
 
 	findConversationHome(sdkSession: AgentSession): { session: ClientSession; convId: string } | undefined {
-		for (const cs of this.clients.values()) {
-			try {
-				const convId = cs.conversationIdOfSession(sdkSession);
-				if (convId) return { session: cs, convId };
-			} catch {}
-		}
-		return undefined;
+		return findConversationHomeImpl(this.clients, sdkSession);
 	}
 
 	findSubagentOwner(convId: string): { session: ClientSession; convId: string } | undefined {
-		// Local cN ids are not global addresses. Never let a transfer alias or
-		const matches: { session: ClientSession; convId: string }[] = [];
-		for (const cs of this.clients.values()) {
-			const current = cs.resolveExecutionAddress(convId);
-			if (current) matches.push({ session: cs, convId: current });
-		}
-		return matches.length === 1 ? matches[0] : undefined;
+		return findSubagentOwnerImpl(this.clients, convId);
 	}
 
 	refreshAllConversationLists(): void {
@@ -1210,76 +737,13 @@ export class AgentService implements EngineService {
 	}
 
 	listExternalRunning(excludeClientId: string): ElsewhereRunning[] {
-		const elsewhereEnabled = this.isPiElsewhereEnabled();
-		const currentCs = this.clients.get(excludeClientId);
-		const localFiles = new Set<string>();
-		const localCwdTitles = new Set<string>();
-		if (currentCs) {
-			for (const b of currentCs.takeoverBriefs()) {
-				if (b.sessionFile) localFiles.add(resolve(b.sessionFile));
-				localCwdTitles.add(`${b.cwd}\0${b.title}`);
-			}
-		}
-
-		const dedupMap = new Map<string, ElsewhereRunning>();
-		const now = Date.now();
-
-		for (const [clientId, cs] of this.clients) {
-			if (clientId === excludeClientId) continue;
-			// pi-delegate 委派子会话即使在未全局开启 piElsewhereEnabled 时也暴露为可只读旁观的运行中条目
-			const isDelegate = clientId.startsWith("pi-delegate-");
-			if (!elsewhereEnabled && !isDelegate) continue;
-			const isPseudo = isSharedExecutionClientId(clientId);
-			const offline = !isPseudo && cs.sinkCount() === 0;
-			if (isDelegate && offline) continue;
-			if (offline && OFFLINE_ROW_TTL_MS <= 0) continue;
-			const offlineSince = offline ? (this.offlineSince.get(clientId) ?? 0) : 0;
-
-			const rows = cs.streamingSummariesAll();
-			// 子代理行只能活在自己父行下面：父行没被推出去时宁可不推，
-			// 否则客户端拿不到父行，会把子代理当成根行飘在列表顶部。
-			const parentIds = new Set(rows.filter((r) => !r.isSubagent).map((r) => r.convId));
-
-			for (const r of rows) {
-				if (r.isSubagent && (!r.parentId || !parentIds.has(r.parentId))) continue;
-				const { activity, ...rest } = r;
-				if (offline && !rest.isStreaming) {
-					const latest = Math.max(offlineSince, activity || 0);
-					if (latest > 0 && now - latest > OFFLINE_ROW_TTL_MS) continue;
-				}
-				const normFile = rest.sessionFile ? resolve(rest.sessionFile) : undefined;
-				if (normFile && localFiles.has(normFile)) continue;
-				if (rest.independent !== false && localCwdTitles.has(`${rest.cwd}\0${rest.title}`)) continue;
-
-				const entry: ElsewhereRunning = {
-					...rest,
-					owner: clientId,
-					...(isDelegate ? { independent: false as const } : {}),
-					...(isPseudo ? { pseudo: true as const } : {}),
-					...(offline ? { ownerOffline: true as const } : {}),
-				};
-
-				const dedupKey = normFile
-					? `file:${normFile}`
-					: rest.independent === false
-						? `shared:${JSON.stringify([clientId, rest.convId])}`
-						: `title:${rest.cwd}\0${rest.title}`;
-				const existing = dedupMap.get(dedupKey);
-				if (existing) {
-					const preferNew =
-						(!existing.isStreaming && entry.isStreaming) ||
-						(!existing.hasQuestion && entry.hasQuestion) ||
-						(Boolean(existing.ownerOffline) && !entry.ownerOffline);
-					if (preferNew) {
-						dedupMap.set(dedupKey, entry);
-					}
-					continue;
-				}
-				dedupMap.set(dedupKey, entry);
-			}
-		}
-
-		return [...dedupMap.values()];
+		return listExternalRunningImpl(
+			this.clients,
+			this.offlineSince,
+			this.isPiElsewhereEnabled(),
+			OFFLINE_ROW_TTL_MS,
+			excludeClientId,
+		);
 	}
 
 	private armOfflineRowExpiry(clientId: string, cs: ClientSession): void {
@@ -1337,15 +801,7 @@ export class AgentService implements EngineService {
 
 	/** 定时任务那条对话的转录文件（活会话在内存里时才能解析）。 */
 	scheduledConversationFile(ownerClientId: string, convId: string): string | undefined {
-		if (!ownerClientId.startsWith("scheduler:") || !convId) return undefined;
-		const cs = this.clients.get(ownerClientId);
-		if (!cs) return undefined;
-		try {
-			const file = cs.getConversation(convId)?.session.sessionFile;
-			return file ? resolve(file) : undefined;
-		} catch {
-			return undefined;
-		}
+		return scheduledConversationFileImpl(this.clients, ownerClientId, convId);
 	}
 
 	/**
@@ -1354,20 +810,7 @@ export class AgentService implements EngineService {
 	 * 转录留在盘上；后台任务下一次触发会开一条新会话（不再写入已归用户的这份）。
 	 */
 	async releaseScheduledConversation(ownerClientId: string, convId: string): Promise<boolean> {
-		if (!ownerClientId.startsWith("scheduler:") || !convId) return true;
-		const cs = this.clients.get(ownerClientId);
-		if (!cs) return true;
-		const conv = cs.getConversation(convId);
-		if (!conv) return true;
-		try {
-			if (conv.session.isStreaming) return false;
-		} catch {
-			return false;
-		}
-		try {
-			await cs.dismissConversation(convId);
-		} catch {}
-		return true;
+		return releaseScheduledConversationImpl(this.clients, ownerClientId, convId);
 	}
 
 	pokeExternalRunning(excludeClientId: string): void {

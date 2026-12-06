@@ -9,7 +9,7 @@ import {
 	Fragment,
 	type ReactNode,
 } from "react";
-import { createPortal } from "react-dom";
+
 import { useFloatingPanel } from "../use-floating-panel";
 import { useCollapsed } from "../use-collapsed";
 import { useSessionListRequests } from "../use-session-list-requests";
@@ -24,29 +24,9 @@ import {
 } from "../project-order-settings";
 import { DeviceGroupSection } from "./DeviceGroupSection";
 import { AgentBotsSection } from "./AgentBotsSection";
-import { EngineGlyph } from "./EngineGlyph";
+
 import { NativeCliCreateEntry } from "./NativeCliCreateEntry";
-import {
-	FiAlertCircle,
-	FiCheck,
-	FiChevronDown,
-	FiChevronLeft,
-	FiChevronRight,
-	FiChevronUp,
-	FiEdit2,
-	FiFolder,
-	FiFolderPlus,
-	FiGitBranch,
-	FiHardDrive,
-	FiMessageSquare,
-	FiPlus,
-	FiRefreshCw,
-	FiSearch,
-	FiServer,
-	FiTrash2,
-	FiTerminal,
-	FiX,
-} from "react-icons/fi";
+import { FiCheck, FiChevronLeft, FiPlus, FiTrash2 } from "react-icons/fi";
 import { LuFlaskConical } from "./extra-icons";
 import type {
 	ConversationSummary,
@@ -62,30 +42,27 @@ import {
 	countRunningSubagentDescendants as countRunningSubagents,
 	countScopeSubagents as countAllScopeSubagents,
 } from "./left-panel/subagent-counts";
-import { useT, type Translate } from "../i18n";
+import { useT } from "../i18n";
 import { useAppField, useEngineCapabilities } from "../app-globals";
-import { useUnreadConversationKeys, clearConversationUnread } from "../unread-conversations";
+import { useUnreadConversationKeys } from "../unread-conversations";
 import { applySashDrag } from "../panel-sash";
-import {
-	type LpSectionKey,
-	flexSectionKeys,
-	parseLpWeights,
-	planLeftSections,
-	sashPairs,
-	withDeviceGroupSection,
-} from "../left-sections";
+import { type LpSectionKey, planLeftSections, sashPairs, withDeviceGroupSection } from "../left-sections";
 import { buildConversationRows, groupConversations, type ConvRowItem } from "../conv-groups";
 import { conversationOrder, conversationOrderScope, useConversationOrderVersion } from "../conversation-order";
 import { ProjectPicker } from "./ProjectPicker.js";
 import { createHostSlotEntry, type UiSlotEntry } from "../ui-slots";
 import { LeftPanelInlineFileTree } from "./left-panel/LeftPanelInlineFileTree";
-import { LeftPanelGroupedHistorySessions, LeftPanelHistoryRow } from "./left-panel/LeftPanelHistorySessions";
-import { LeftPanelElsewhereRow } from "./left-panel/LeftPanelElsewhereRow";
+import { LeftPanelHistoryRow } from "./left-panel/LeftPanelHistorySessions";
+
+import { LeftPanelRunningRow, type LeftPanelRunningRowProps } from "./left-panel/LeftPanelRunningRow";
+import { LeftPanelSearchView, computeProjectViews } from "./left-panel/LeftPanelSearchView";
+import { LeftPanelPluginRunning, LeftPanelSectionHeader } from "./left-panel/LeftPanelPluginSections";
+import { makeDelButton } from "./left-panel/del-button";
 import type { HistoryRunningInfo, RowConv } from "./left-panel/left-panel-types";
 import { contextMenuItems, openContextMenu } from "../context-menu-state";
 import { HalfRingSpinner } from "./HalfRingSpinner";
 import { nativeCliRowState } from "../native-cli";
-import { composeToComposer, focusComposer } from "../composer-bridge";
+import { focusComposer } from "../composer-bridge";
 import { SessionIdentityIndex, sessionLookupKeys } from "../session-identity";
 import {
 	clearCachedProject,
@@ -171,8 +148,6 @@ interface LeftPanelProps {
 }
 
 import {
-	RowMain,
-	categorizeTitle,
 	formatModified,
 	isPinnedRowVisible,
 	isEditableTarget,
@@ -189,14 +164,11 @@ import {
 	type LpWeights,
 	DEFAULT_LP_WEIGHTS,
 	LP_COLLAPSED_HEADER_PX,
-	PLUGIN_STATUS_KEY,
 	LP_MIN_SECTION_PX,
 	loadLpWeights,
 	LS_CONV_TAB,
 	type ConvTabMode,
 	loadConvTab,
-	subagentVerdictBadge,
-	ConversationRowIndicator,
 } from "./left-panel/left-panel-utils";
 import { focusTreeItem, projectNameOf } from "./left-panel/tree-nav";
 import { useLeftPanelSessionMenu } from "./left-panel/useLeftPanelSessionMenu";
@@ -1199,38 +1171,6 @@ export const LeftPanel = memo(function LeftPanel({
 		() => effectivePlan.filter((p) => p.key !== "convs" && p.key !== "sessions").map((p) => p.key),
 		[effectivePlan],
 	);
-	const renderPluginRunning = () => {
-		const groups = uiPluginRunning ?? [];
-		if (groups.length === 0) return null;
-		return groups.map((g) => (
-			<div key={`plugin:${g.pluginId}`} className="panel-conv-group lp-plugin-group">
-				<div className="panel-conv-group-title" title={g.pluginId}>
-					{t("leftPanelPluginGroup")} · {g.pluginName}
-				</div>
-				{g.items.map((it) => (
-					<div key={it.id} className="lp-row lp-plugin-row">
-						<button
-							type="button"
-							className={`session-item lp-plugin-item${it.action ? "" : " is-static"}`}
-							title={it.hint ? `${it.title} — ${it.hint}` : it.title}
-							onClick={() => onPluginRunningAction?.(g, it)}
-						>
-							<span className={`lp-plugin-dot st-${it.status}`} title={t(PLUGIN_STATUS_KEY[it.status])} />
-							{it.icon ? (
-								<span className="lp-plugin-icon" aria-hidden>
-									{it.icon}
-								</span>
-							) : null}
-							<span className="session-info">
-								<span className="session-title">{it.title}</span>
-								{it.hint ? <span className="session-sub">{it.hint}</span> : null}
-							</span>
-						</button>
-					</div>
-				))}
-			</div>
-		));
-	};
 	const runningRowEntries = useMemo(
 		() => [...(uiLeftSessions ?? []), ...(uiLeftRunning ?? [])],
 		[uiLeftSessions, uiLeftRunning],
@@ -1535,64 +1475,7 @@ export const LeftPanel = memo(function LeftPanel({
 		[openProjectMenuAt],
 	);
 
-	const delButton = (
-		key: string,
-		hint: string,
-		confirmHint: string,
-		onConfirm: () => void,
-		icon?: React.ReactNode,
-		requiresConfirmation = true,
-	) => {
-		const armed = confirmDel === key;
-		return (
-			<button
-				type="button"
-				className={`lp-del ${armed ? "confirm" : ""}`}
-				title={armed ? confirmHint : hint}
-				onClick={(e) => {
-					e.stopPropagation();
-					if (!requiresConfirmation || armed) {
-						setConfirmDel(null);
-						onConfirm();
-					} else {
-						setConfirmDel(key);
-					}
-				}}
-			>
-				{armed ? <FiCheck /> : (icon ?? <FiTrash2 />)}
-			</button>
-		);
-	};
-
-	const sectionHeader = (
-		title: string,
-		collapsed: boolean,
-		onToggle: () => void,
-		count?: number,
-		actions?: React.ReactNode,
-		pluginActions?: React.ReactNode,
-	) => (
-		<div className="lp-section-header">
-			<button
-				type="button"
-				className="lp-section-title panel-section-title"
-				onClick={onToggle}
-				title={collapsed ? t("expandSection") : t("collapseSection")}
-			>
-				<span className="lp-section-title-text">
-					{title}
-					{count !== undefined ? ` (${count})` : ""}
-				</span>
-				<span className="lp-section-chevron">{collapsed ? <FiChevronDown /> : <FiChevronUp />}</span>
-			</button>
-			{actions || pluginActions ? (
-				<div className="lp-section-actions">
-					{actions}
-					{pluginActions}
-				</div>
-			) : null}
-		</div>
-	);
+	const delButton = makeDelButton(confirmDel, setConfirmDel);
 
 	const expandedForFlex = flexKeys.filter((k) => !collapsedOf(k));
 	const totalWeightForFlex = expandedForFlex.reduce((sum, k) => sum + (weights[k] ?? 1), 0) || 1;
@@ -1661,398 +1544,42 @@ export const LeftPanel = memo(function LeftPanel({
 		/>
 	);
 
-	const renderGroupedHistorySessions = (sessionList: SessionSummary[]) => (
-		<LeftPanelGroupedHistorySessions
-			sessionList={sessionList}
-			currentFile={currentFile}
-			engine={engine}
-			activeConversationId={activeConversationId}
-			sharedConversationOwner={sharedConversationOwner}
-			transition={transition}
-			getHistoryRunningInfo={getHistoryRunningInfo}
-			checkUnread={checkUnread}
-			renameOverrides={renameOverrides}
-			displayName={displayName}
-			renaming={renaming}
-			renameDraft={renameDraft}
-			setRenameDraft={setRenameDraft}
-			selectRenameInput={selectRenameInput}
-			commitRename={commitRename}
-			cancelRename={cancelRename}
-			setRenaming={setRenaming}
-			confirmDel={confirmDel}
-			setConfirmDel={setConfirmDel}
-			delButton={delButton}
-			panelSend={panelSend}
-			openSessionMenu={openSessionMenu}
-			openSessionMenuAt={openSessionMenuAt}
-			historyRowEntries={historyRowEntries}
-			onUiAction={onUiAction}
-			currentCwd={currentCwd}
-			t={t}
-		/>
-	);
-
-	const renderSingleConvRow = (
-		{ c, depth, hasKids, isCollapsed, descendantCount, hasStreaming, hasError, hasQuestion }: ConvRowItem,
-		projectPath?: string,
-	) => {
-		const convSessionKey = normalizeSessionPathKey(c.sessionFile || c.sessionId || c.id);
-		const matchSess = projectPath
-			? (
-					projectSessions?.[normalizeSessionPathKey(projectPath)] ??
-					(normalizeSessionPathKey(projectPath) === normalizeSessionPathKey(currentCwd) ? sessions : undefined)
-				)?.find((s) => {
-					if (c.sessionFile && normalizeSessionPathKey(s.path) === normalizeSessionPathKey(c.sessionFile)) return true;
-					if (c.sessionId && s.sessionId && s.sessionId.trim().toLowerCase() === c.sessionId.trim().toLowerCase())
-						return true;
-					return false;
-				})
-			: undefined;
-		const cliActivity = c.nativeCli?.status?.lastActivityAt ?? c.nativeCli?.status?.updatedAt;
-		const convTime = Math.max(c.modified ?? 0, matchSess?.modified ?? 0, cliActivity ?? 0) || undefined;
-
-		if ((c as RowConv).elsewhere) {
-			return (
-				<LeftPanelElsewhereRow
-					conv={c as RowConv}
-					depth={depth}
-					hasKids={hasKids}
-					isCollapsed={isCollapsed}
-					hasStreaming={hasStreaming}
-					convSessionKey={convSessionKey}
-					convTime={convTime}
-					engine={engine}
-					activeConversationId={activeConversationId}
-					sharedConversationOwner={sharedConversationOwner}
-					checkUnread={checkUnread}
-					confirmTakeover={confirmTakeover}
-					setConfirmTakeover={setConfirmTakeover}
-					confirmDel={confirmDel}
-					setConfirmDel={setConfirmDel}
-					delButton={delButton}
-					toggleSubagents={toggleSubagents}
-					panelSend={panelSend}
-					sessionMenuAvailable={sessionMenuAvailable}
-					openSessionMenu={openSessionMenu}
-					openSessionMenuAt={openSessionMenuAt}
-					presetNames={presetNames}
-					t={t}
-				/>
-			);
-		}
-		const active =
-			!sharedConversationOwner && activeConversationId === c.id && (!c.engine || !engine || c.engine === engine);
-		const isCli = Boolean(c.nativeCli);
-		const cliPhase = c.nativeCli?.status?.phase;
-		const cliState = isCli ? nativeCliRowState(c.nativeCli, c.error) : undefined;
-		const isCliRunning = cliState === "busy";
-		const isCliWaiting = cliState === "waiting";
-		const isCliExited = cliState === "ended";
-		const isActuallyRunning = Boolean(c.isStreaming || hasStreaming || c.completionPending || isCliRunning);
-		const isUnread =
-			!active &&
-			!isActuallyRunning &&
-			checkUnread({
-				id: c.id,
-				sessionId: c.sessionId,
-				sessionFile: c.sessionFile,
-			});
-		const convKey = `conv:${c.id}`;
-		const isArmed = confirmDel === convKey;
-
-		const { cleanTitle, categoryTag } = categorizeTitle(
-			renameOverrides[c.id] ?? c.title,
-			{
-				fork: Boolean(c.forkFrom || c.forked || matchSess?.parentSessionPath),
-				scheduler: Boolean((c as RowConv).elsewhere && (c as RowConv).owner?.startsWith("scheduler:")),
-			},
-			t,
-		);
-
-		return (
-			<div
-				className={`lp-row${depth > 0 ? " lp-sub" : ""}${hasKids ? " lp-has-kids" : ""}`}
-				key={c.id}
-				data-session-key={convSessionKey}
-				style={depth > 0 ? ({ "--depth": Math.min(depth, 4) } as React.CSSProperties) : undefined}
-				onMouseLeave={() => setConfirmDel((k) => (k === convKey ? null : k))}
-				onContextMenu={(e) => openSessionMenu(e, { id: c.id, kind: "running", label: c.title })}
-			>
-				{hasKids && (
-					<button
-						type="button"
-						className="lp-tree-caret"
-						title={isCollapsed ? t("expandSubagents") : t("collapseSubagents")}
-						aria-label={isCollapsed ? t("expandSubagents") : t("collapseSubagents")}
-						aria-expanded={!isCollapsed}
-						onClick={(e) => {
-							e.stopPropagation();
-							toggleSubagents(c.id);
-						}}
-					>
-						{isCollapsed ? <FiChevronRight aria-hidden="true" /> : <FiChevronDown aria-hidden="true" />}
-					</button>
-				)}
-				<RowMain
-					editing={renaming === `conv:${c.id}`}
-					className={`session-item lp-tree-session-item ${active ? "active" : ""}${isActuallyRunning ? " is-running" : ""}${isUnread ? " is-unread" : ""}`}
-					title={`${c.title}${projectPath ? "" : ` — ${c.cwd}`}`}
-					aria-current={active ? "true" : undefined}
-					data-lp-nav=""
-					onClick={() => {
-						clearConversationUnread(c.id);
-						if (c.sessionId) clearConversationUnread(c.sessionId);
-						if (c.sessionFile) clearConversationUnread(c.sessionFile);
-						panelSend({
-							type: "mark_session_read",
-							keys: [c.id, ...(c.sessionId ? [c.sessionId] : []), ...(c.sessionFile ? [c.sessionFile] : [])],
-						});
-						if (!active) {
-							panelSend({
-								type: "switch_conversation",
-								id: c.id,
-								...(c.engine ? { engine: c.engine } : {}),
-							});
-						}
-					}}
-				>
-					{}
-					{c.nativeCli ? (
-						<FiTerminal
-							size={13}
-							className={`native-cli-conversation-icon${isCliRunning ? " is-running" : isCliWaiting ? " is-waiting" : isCliExited ? " is-exited" : ""}`}
-							title={
-								cliPhase
-									? `${t("nativeCli")} (${t(`nativeCliSession.${cliPhase === "waiting_input" ? "waitingInput" : cliPhase === "waiting_approval" ? "waitingApproval" : cliPhase}`) || cliPhase})`
-									: t("nativeCli")
-							}
-							aria-label={t("nativeCli")}
-						/>
-					) : (
-						<EngineGlyph engine={c.engine ?? engine} />
-					)}
-					{active && <span className="conv-current-badge">{t("current")}</span>}
-					{renaming === `conv:${c.id}` ? (
-						<input
-							autoFocus
-							className="session-rename-input"
-							value={renameDraft}
-							placeholder={t("renameSessionPlaceholder")}
-							onFocus={selectRenameInput}
-							onClick={(e) => e.stopPropagation()}
-							onChange={(e) => setRenameDraft(e.target.value)}
-							onKeyDown={(e) => {
-								e.stopPropagation();
-								if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-									commitRename(`conv:${c.id}`, { type: "rename_conversation", id: c.id }, c.id, c.title);
-								} else if (e.key === "Escape") {
-									cancelRename();
-								}
-							}}
-							onBlur={() => commitRename(`conv:${c.id}`, { type: "rename_conversation", id: c.id }, c.id, c.title)}
-						/>
-					) : (
-						<span className="conv-title-text" title={c.title}>
-							{cleanTitle}
-						</span>
-					)}
-
-					{}
-					<span className="conv-meta-zone">
-						{c.pinned && (
-							<span className="pin-badge" title={t("pinnedConversation")}>
-								📌
-							</span>
-						)}
-						{c.isEphemeral && (
-							<span className="ephemeral-badge" title={t("newChatEphemeralTip")}>
-								{t("newChatEphemeral")}
-							</span>
-						)}
-						{categoryTag && <span className={`category-badge-pill ${categoryTag.key}`}>{categoryTag.label}</span>}
-
-						{c.agentPreset && c.agentPreset !== "standard" && (
-							<span className="category-badge-pill subagent" title={c.agentPreset}>
-								{presetNames?.[c.agentPreset] ?? c.agentPreset}
-							</span>
-						)}
-
-						{subagentVerdictBadge(c, t)}
-
-						<ConversationRowIndicator time={convTime ? formatModified(convTime) : undefined}>
-							{hasQuestion || c.hasQuestion || isCliWaiting ? (
-								<span
-									className="status-question-right"
-									title={
-										cliPhase === "waiting_approval"
-											? t("nativeCliSession.waitingApproval")
-											: t("nativeCliSession.waitingInput") || t("waitingQuestionBadge")
-									}
-								>
-									?
-								</span>
-							) : isActuallyRunning ? (
-								<div className="status-spinner-right" title={t("streaming")} />
-							) : c.error || cliPhase === "error" ? (
-								<span
-									className="status-error-right"
-									title={c.error || c.nativeCli?.status?.error || t("nativeCliSession.error")}
-								>
-									!
-								</span>
-							) : isUnread ? (
-								<span className="status-unread-right" title={t("completedUnreadTooltip")}>
-									<FiCheck size={13} strokeWidth={3} aria-hidden="true" />
-								</span>
-							) : null}
-						</ConversationRowIndicator>
-					</span>
-				</RowMain>
-				{!isArmed && (
-					<button
-						type="button"
-						className="lp-del lp-rename"
-						title={t("renameSession")}
-						onClick={(e) => {
-							e.stopPropagation();
-							setConfirmDel(null);
-							setRenameDraft(c.title);
-							setRenaming(convKey);
-						}}
-					>
-						<FiEdit2 />
-					</button>
-				)}
-				{(() => {
-					const key = convKey;
-					const armed = isArmed;
-					const nFinished = finishedSubagentCount(conversations, c.id);
-					const nRunning = countRunningSubagentDescendants(conversations, c.id);
-					const nAll = countScopeSubagents(conversations, c.id);
-					if (nAll === 0 && !c.isStreaming) {
-						if (c.hasUserTerminals) {
-							return delButton(
-								key,
-								t("dismissConversation"),
-								t("dismissTerminalsConfirm"),
-								() => panelSend({ type: "dismiss_conversation", id: c.id, force: true }),
-								<FiX />,
-							);
-						}
-						return delButton(
-							key,
-							t("dismissConversation"),
-							t("dismissConversationConfirm"),
-							() => panelSend({ type: "dismiss_conversation", id: c.id }),
-							<FiX />,
-							!c.nativeCli,
-						);
-					}
-					if (nAll === 0) {
-						return delButton(
-							key,
-							t("dismissConversation"),
-							t("dismissStreamingConfirm"),
-							() => panelSend({ type: "dismiss_conversation", id: c.id, force: true }),
-							<FiX />,
-						);
-					}
-					if (!armed) {
-						return (
-							<button
-								type="button"
-								className="lp-del"
-								title={t("dismissConversation")}
-								onClick={(e) => {
-									e.stopPropagation();
-									setConfirmDel(key);
-								}}
-							>
-								<FiX />
-							</button>
-						);
-					}
-					return (
-						<span className="lp-del-group">
-							<button
-								type="button"
-								className="lp-del-opt danger"
-								title={t("forceDismissTitle", { n: nAll, m: nRunning })}
-								onClick={(e) => {
-									e.stopPropagation();
-									setConfirmDel(null);
-									panelSend({ type: "dismiss_conversation", id: c.id, force: true });
-								}}
-							>
-								{t("dismissForceAll")}
-							</button>
-							<button
-								type="button"
-								className="lp-del confirm"
-								title={
-									nRunning > 0
-										? nFinished > 0
-											? t("dismissFinishedSubagentsScoped", { n: nFinished })
-											: t("dismissConversationConfirm")
-										: t("dismissConversationConfirm")
-								}
-								onClick={(e) => {
-									e.stopPropagation();
-									setConfirmDel(null);
-									panelSend({ type: "dismiss_conversation", id: c.id, withFinishedSubagents: true });
-								}}
-							>
-								<FiCheck />
-							</button>
-						</span>
-					);
-				})()}
-				<LeftPanelInlineFileTree rows={runningRowEntries} wrapClass="lp-slot-sessions" onUiAction={onUiAction} />
-				<button
-					type="button"
-					className="lp-row-more-btn"
-					title={t("more")}
-					aria-label={t("more")}
-					onClick={(e) => {
-						e.stopPropagation();
-						const r = e.currentTarget.getBoundingClientRect();
-						openSessionMenuAt(r.left, r.bottom + 4, { id: c.id, kind: "running", label: c.title });
-					}}
-				>
-					…
-				</button>
-			</div>
-		);
+	// 运行中对话行的渲染 props（已抽离到 LeftPanelRunningRow，供项目树内多处复用）
+	const runningRowProps: Omit<LeftPanelRunningRowProps, "row" | "projectPath"> = {
+		engine,
+		activeConversationId,
+		sharedConversationOwner,
+		checkUnread,
+		confirmTakeover,
+		setConfirmTakeover,
+		confirmDel,
+		setConfirmDel,
+		delButton,
+		toggleSubagents,
+		panelSend,
+		sessionMenuAvailable,
+		openSessionMenu,
+		openSessionMenuAt,
+		presetNames,
+		t,
+		renameOverrides,
+		renaming,
+		renameDraft,
+		setRenameDraft,
+		selectRenameInput,
+		commitRename,
+		cancelRename,
+		setRenaming,
+		finishedSubagentCount,
+		countRunningSubagentDescendants,
+		countScopeSubagents,
+		conversations,
+		projectSessions,
+		sessions,
+		currentCwd,
+		runningRowEntries,
+		onUiAction,
 	};
-
-	const renderRunningConversationsBody = () => (
-		<>
-			{groupConversations(runningAll, cwd, activeConversationId).map((g) => (
-				<div key={g.cwd} className="panel-conv-group">
-					{!g.isCurrent && (
-						<div
-							className="panel-conv-group-title"
-							title={g.cwd}
-							onContextMenu={(e) => openProjectMenu(e, { path: g.cwd, lastUsed: 0 })}
-							onDoubleClick={(e) => {
-								e.stopPropagation();
-								panelSend({ type: "new_chat", cwd: g.cwd });
-								focusComposer();
-							}}
-						>
-							{projectName(g.cwd)}
-						</div>
-					)}
-					{buildConversationRows(
-						conversationOrder.sort(conversationOrderScope("all", g.cwd), g.convs, (c) => c, false),
-						collapsedSubagents,
-					).map((row) => renderSingleConvRow(row, g.cwd))}
-				</div>
-			))}
-			{renderPluginRunning()}
-		</>
-	);
 
 	const sectionNodes: Record<"projects" | "convs" | "sessions", React.ReactNode> = {
 		projects: (
@@ -2068,719 +1595,568 @@ export const LeftPanel = memo(function LeftPanel({
 						autoHeight
 					/>
 				)}
-				<div
-					className={`lp-section panel-projects ${collapseProjects ? "collapsed" : ""}`}
-					style={!collapseProjects ? { flex: `${effFlex("projects")} 1 0px` } : undefined}
+				<LeftPanelSearchView
+					collapseProjects={collapseProjects}
+					projectFlex={effFlex("projects")}
+					projectCount={projects.length}
+					toggleProjects={toggleProjects}
+					refreshExpandedProjects={refreshExpandedProjects}
+					ready={ready}
+					status={status}
+					workspaceMenuAnchor={workspaceMenuAnchor}
+					workspaceMenuOpen={workspaceMenuOpen}
+					setWorkspaceMenuOpen={setWorkspaceMenuOpen}
+					workspaceMenu={workspaceMenu}
+					uiProjectsActions={uiProjectsActions}
+					onUiAction={onUiAction}
+					onCreateCli={onCreateCli}
+					tabs={tabs}
+					cwd={cwd}
+					setProjectPickerInitialTab={setProjectPickerInitialTab}
+					setProjectPickerOpen={setProjectPickerOpen}
+					onOpenSandboxModal={onOpenSandboxModal}
+					panelSend={panelSend}
+					focusComposer={focusComposer}
+					hasProjects={effectiveProjects.length > 0}
+					scrollRef={projectScrollRef}
+					onBlankDoubleClick={handleBlankDoubleClick}
+					onTreeKeyDown={handleTreeKeyDown}
+					filterText={filterText}
+					setFilterText={setFilterText}
+					t={t}
 				>
-					<div className="lp-section-header">
-						<button
-							type="button"
-							className="lp-section-title panel-section-title"
-							onClick={toggleProjects}
-							title={collapseProjects ? t("expandSection") : t("collapseSection")}
-						>
-							<span className="lp-section-title-text lp-section-title-chip">
-								<FiFolder aria-hidden="true" style={{ fontSize: "12.5px" }} />
-								<span>{t("tabProjects")}</span>
-								<span className="lp-section-count">({projects.length})</span>
-							</span>
-							<span className="lp-section-chevron">{collapseProjects ? <FiChevronDown /> : <FiChevronUp />}</span>
-						</button>
-						<div className="lp-section-actions">
-							<button
-								type="button"
-								className="lp-section-action lp-project-action"
-								title={t("refreshSessions")}
-								aria-label={t("refreshSessions")}
-								disabled={!ready || status !== "open"}
-								onClick={(e) => {
-									e.stopPropagation();
-									refreshExpandedProjects({ force: true });
-								}}
-							>
-								<FiRefreshCw />
-							</button>
-							<button
-								type="button"
-								ref={workspaceMenuAnchor}
-								className={`lp-section-action lp-project-action ${workspaceMenuOpen ? "active" : ""}`}
-								title={workspaceMenuOpen ? undefined : t("openProject")}
-								aria-label={t("openProject")}
-								aria-expanded={workspaceMenuOpen}
-								onClick={(e) => {
-									e.stopPropagation();
-									setWorkspaceMenuOpen((prev) => !prev);
-								}}
-							>
-								<FiPlus />
-							</button>
-							<LeftPanelInlineFileTree rows={uiProjectsActions} wrapClass="lp-slot-section" onUiAction={onUiAction} />
-							{workspaceMenuOpen &&
-								createPortal(
+					{(() => {
+						const transitionCwdNorm = transition?.kind === "cwd" ? normalizeSessionPathKey(transition.target) : null;
+						const q = filterText.trim().toLowerCase();
+						const views = computeProjectViews(projectTreeModel, {
+							filterText,
+							isHistArch,
+							renameOverrides,
+							displayName,
+							projectName,
+						});
+						if (q && views.every((v) => v === null)) {
+							return <div className="lp-filter-empty">{t("lpFilterNoMatch")}</div>;
+						}
+						return views.map((m) => {
+							if (!m) return null;
+							const {
+								p,
+								pNorm,
+								active,
+								isCollapsed,
+								isLoadingSessions,
+								pRunningRows,
+								idleSessions,
+								activeIdleCount,
+								orderedBlocks,
+								maxVisible,
+								hasMore,
+								actuallyRunningCount,
+								unreadCount,
+								serverHasMore,
+							} = m;
+							const switching = transitionCwdNorm !== null && transitionCwdNorm === pNorm;
+							const sbx = p.sandbox;
+							const dispName = sbx ? sbx.name : projectName(p.path);
+							const hasRunning = actuallyRunningCount > 0;
+							const hasHistory = idleSessions.length > 0;
+							const hasUnread = unreadCount > 0;
+
+							if (!isCollapsed) {
+								everExpandedRef.current.add(pNorm);
+							}
+							const hasPinnedHistory = idleSessions.some((s) => s.pinned);
+							const shouldMountChildren =
+								!isCollapsed ||
+								pRunningRows.length > 0 ||
+								hasUnread ||
+								active ||
+								// 刷新后一直是收起状态、也没展开过的项目：只要里面有钉住的行，
+								// 子节点就得挂上，否则那行永远不出现（要手动展开再收才看得到）。
+								hasPinnedHistory ||
+								everExpandedRef.current.has(pNorm);
+
+							const dropClass =
+								dropHint?.path === p.path && dragProject && dragProject !== p.path
+									? dropHint.after
+										? " drop-after"
+										: " drop-before"
+									: "";
+							return (
+								<div
+									className={`lp-project-node${dragProject === p.path ? " dragging" : ""}${dropClass}`}
+									key={p.path}
+									role="treeitem"
+									aria-expanded={!isCollapsed}
+									aria-selected={active}
+									onDragOver={(e) => {
+										if (!dragProject || dragProject === p.path) return;
+										e.preventDefault();
+										e.dataTransfer.dropEffect = "move";
+										const r = e.currentTarget.getBoundingClientRect();
+										const after = e.clientY > r.top + Math.min(r.height, 32) / 2;
+										if (dropHint?.path !== p.path || dropHint.after !== after) setDropHint({ path: p.path, after });
+									}}
+									onDrop={(e) => {
+										if (!dragProject) return;
+										e.preventDefault();
+										const r = e.currentTarget.getBoundingClientRect();
+										moveProject(dragProject, p.path, e.clientY > r.top + Math.min(r.height, 32) / 2);
+										setDragProject(null);
+										setDropHint(null);
+									}}
+								>
 									<div
-										ref={workspaceMenu.panelRef}
-										className="lp-workspace-menu"
-										style={workspaceMenu.style}
-										role="menu"
-										onClick={(e) => e.stopPropagation()}
+										className={`lp-row lp-project-head-row${active ? " active" : ""}${switching ? " switching" : ""}${isCollapsed ? " is-collapsed" : " is-expanded"}${hasRunning ? " has-running" : ""}${hasUnread ? " has-unread" : ""}`}
+										// 移动端触屏禁用 HTML5 draggable，避免长按被浏览器劫持为拖拽导致无法弹出操作菜单
+										draggable={
+											!switching && !(typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches)
+										}
+										onDragStart={(e) => {
+											e.dataTransfer.effectAllowed = "move";
+											e.dataTransfer.setData("text/plain", p.path);
+											setDragProject(p.path);
+										}}
+										onDragEnd={() => {
+											setDragProject(null);
+											setDropHint(null);
+										}}
+										onMouseLeave={() => setConfirmDel((k) => (k === `proj:${p.path}` ? null : k))}
+										onContextMenu={(e) => openProjectMenu(e, p)}
+										onTouchStart={(e) => {
+											if (switching || e.touches.length !== 1) return;
+											const touch = e.touches[0];
+											clearProjectLongPress();
+											projectLongPressStartRef.current = { x: touch.clientX, y: touch.clientY };
+											projectLongPressTimerRef.current = window.setTimeout(() => {
+												projectLongPressTimerRef.current = null;
+												projectLongPressStartRef.current = null;
+												projectLongPressOpenedAtRef.current = Date.now();
+												navigator.vibrate?.(12);
+												openProjectMenuAt(touch.clientX, touch.clientY, p);
+											}, 480);
+										}}
+										onTouchMove={(e) => {
+											const start = projectLongPressStartRef.current;
+											if (!start || e.touches.length !== 1) return;
+											const touch = e.touches[0];
+											if (Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 10) {
+												clearProjectLongPress();
+											}
+										}}
+										onTouchEnd={clearProjectLongPress}
+										onTouchCancel={clearProjectLongPress}
+										onClickCapture={(e) => {
+											// 长按刚弹出菜单时拦截紧随其后的松手 click，避免误切目录
+											if (Date.now() - projectLongPressOpenedAtRef.current < 600) {
+												e.preventDefault();
+												e.stopPropagation();
+											}
+										}}
 									>
 										<button
 											type="button"
-											className="lp-workspace-menu-item lp-new-chat-btn"
-											title={t("newChatInCurrentProjectTip")}
+											className={`lp-project-header-item project-item ${active ? "active" : ""} ${switching ? "switching" : ""}${hasRunning ? " has-running" : ""}${hasUnread ? " has-unread" : ""}`}
+											title={`${
+												sbx?.sourcePath
+													? `${dispName}\n${t("sandboxSourceLabel")}: ${sbx.sourcePath}\n${p.path}`
+													: p.path
+											}\n${t("lpDragToReorder")}`}
+											disabled={switching}
+											data-lp-nav=""
+											data-project-path={p.path}
+											aria-current={active ? "true" : undefined}
+											aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
 											onClick={() => {
-												setWorkspaceMenuOpen(false);
-												panelSend({ type: "new_chat" });
+												if (!switching) {
+													if (!active && loadProjectClickSwitch()) {
+														panelSend({ type: "set_cwd", path: p.path });
+														setExpandedProjects((prev) => {
+															const norm = normalizeSessionPathKey(p.path);
+															if (prev.has(norm)) return prev;
+															const next = new Set(prev);
+															next.add(norm);
+															return next;
+														});
+													} else {
+														toggleProjectExpand(p.path);
+													}
+												}
+											}}
+											onDoubleClick={(e) => {
+												e.stopPropagation();
+												if (switching) return;
+												// 目标项目直接写在 new_chat 上：服务端先切工作区、核验后再建会话（#872），
+												// 不再发「set_cwd + new_chat」两条各自竞速的消息。
+												panelSend({ type: "new_chat", cwd: p.path });
 												focusComposer();
 											}}
 										>
-											<FiMessageSquare style={{ fontSize: "13px" }} />
-											<span>{t("newChatAction")}</span>
-										</button>
-										{onCreateCli && (!tabs || tabs.includes("terminal")) && (
-											<button
-												type="button"
-												className="lp-workspace-menu-item lp-new-cli-btn"
-												onClick={() => {
-													setWorkspaceMenuOpen(false);
-													onCreateCli(cwd);
+											<span
+												className="lp-project-chevron"
+												aria-hidden="true"
+												onClick={(e) => {
+													e.stopPropagation();
+													toggleProjectExpand(p.path);
 												}}
+												title={isCollapsed ? t("expandSection") : t("collapseSection")}
 											>
-												<FiTerminal style={{ fontSize: "13px" }} />
-												<span>{t("nativeCliCreate")}</span>
-											</button>
-										)}
-										<button
-											type="button"
-											className="lp-workspace-menu-item lp-manage-projects-btn"
-											onClick={() => {
-												setWorkspaceMenuOpen(false);
-												setProjectPickerInitialTab("local");
-												setProjectPickerOpen(true);
-											}}
-										>
-											<FiHardDrive style={{ fontSize: "13px" }} />
-											<span>{t("openLocalProject")}</span>
+												<svg
+													width="11"
+													height="11"
+													viewBox="0 0 12 12"
+													fill="currentColor"
+													style={{ display: "block" }}
+												>
+													<path d="M2.5 4h7l-3.5 5z" />
+												</svg>
+											</span>
+											{sbx && <LuFlaskConical className="project-icon sandbox-icon" />}
+											<span className="lp-project-name" title={dispName}>
+												{dispName}
+											</span>
+											{sbx && (
+												<span className={`lp-sandbox-badge ${sbx.ephemeral ? "ephemeral" : "permanent"}`}>
+													{sbx.ephemeral ? t("sandboxBadgeEphemeral") : t("sandboxBadgePermanent")}
+												</span>
+											)}
+											<span className="conv-meta-zone">
+												{switching && <HalfRingSpinner className="status-spinner-right" />}
+												{hasRunning && (
+													<span className="lp-project-running-badge" title={t("tabRunning")}>
+														<span className="lp-project-running-dot" />
+														<span>{actuallyRunningCount}</span>
+													</span>
+												)}
+												{hasUnread && (
+													<span className="lp-project-unread-badge" title={t("completedUnreadBadge")}>
+														<span className="lp-project-unread-dot" />
+														<span>{unreadCount}</span>
+													</span>
+												)}
+												<span className={`project-time ${switching ? "switching-pct" : ""}`}>
+													{switching
+														? `${transition?.progress ?? 0}%`
+														: p.lastUsed > 0
+															? formatModified(p.lastUsed)
+															: ""}
+												</span>
+											</span>
 										</button>
-										<button
-											type="button"
-											className="lp-workspace-menu-item lp-manage-projects-btn"
-											onClick={() => {
-												setWorkspaceMenuOpen(false);
-												setProjectPickerInitialTab("remote");
-												setProjectPickerOpen(true);
-											}}
-										>
-											<FiServer style={{ fontSize: "13px" }} />
-											<span>{t("openRemoteProject")}</span>
-										</button>
-										{onOpenSandboxModal && (
-											<button
-												type="button"
-												className="lp-workspace-menu-item"
-												onClick={() => {
-													setWorkspaceMenuOpen(false);
-													onOpenSandboxModal();
-												}}
-											>
-												<LuFlaskConical style={{ fontSize: "13px" }} />
-												<span>{t("sandboxNewShort")}</span>
-											</button>
-										)}
-									</div>,
-									document.body,
-								)}
-						</div>
-					</div>
-					{!collapseProjects && effectiveProjects.length > 0 && (
-						<div
-							className="lp-section-body projects-scroll"
-							ref={projectScrollRef}
-							onDoubleClick={handleBlankDoubleClick}
-							role="tree"
-							aria-label={t("lpProjectsTree")}
-							onKeyDown={handleTreeKeyDown}
-						>
-							<div className="lp-filter">
-								<FiSearch aria-hidden="true" />
-								<input
-									type="search"
-									value={filterText}
-									placeholder={t("lpFilterPlaceholder")}
-									aria-label={t("lpFilterPlaceholder")}
-									onChange={(e) => setFilterText(e.target.value)}
-									onKeyDown={(e) => {
-										if (e.key === "Escape" && filterText) {
-											e.stopPropagation();
-											setFilterText("");
-										} else if (e.key === "ArrowDown") {
-											e.preventDefault();
-											focusTreeItem(e.currentTarget, 1);
-										}
-									}}
-								/>
-								{filterText && (
-									<button
-										type="button"
-										className="lp-filter-clear"
-										title={t("lpFilterClear")}
-										aria-label={t("lpFilterClear")}
-										onClick={() => setFilterText("")}
-									>
-										<FiX />
-									</button>
-								)}
-							</div>
-							{(() => {
-								const transitionCwdNorm =
-									transition?.kind === "cwd" ? normalizeSessionPathKey(transition.target) : null;
-								const q = filterText.trim().toLowerCase();
-								const views = projectTreeModel.map((m) => {
-									// 钉住的行与已归档行不占用未归档的 maxVisible 展示配额，避免归档后主列表条数变少。
-									const visibleIdle = new Set([
-										...m.idleSessions.filter((s) => !isHistArch(s)).slice(0, m.maxVisible),
-										...m.idleSessions.filter((s) => s.pinned || isHistArch(s)),
-									]);
-									const visibleModel = {
-										...m,
-										orderedBlocks: m.orderedBlocks.filter(
-											(block) => block.kind === "conversation" || visibleIdle.has(block.target),
-										),
-									};
-									if (!q) return visibleModel;
-									const sbxName = m.p.sandbox?.name;
-									const name = (sbxName ?? projectName(m.p.path)).toLowerCase();
-									if (name.includes(q) || m.p.path.toLowerCase().includes(q)) return visibleModel;
-									const runRows = m.pRunningRows.filter((r) => (r.c.title ?? "").toLowerCase().includes(q));
-									const idle = m.idleSessions.filter((s) =>
-										(renameOverrides[s.path] ?? displayName(s)).toLowerCase().includes(q),
-									);
-									if (runRows.length === 0 && idle.length === 0) return null;
-									const matchingIds = new Set(runRows.map((row) => row.c.id));
-									const matchingIdle = new Set(idle.slice(0, 50));
-									const orderedBlocks = m.orderedBlocks
-										.map((block) => {
-											if (block.kind === "session") return matchingIdle.has(block.target) ? block : null;
-											const rows = block.rows.filter((row) => matchingIds.has(row.c.id));
-											return rows.length > 0 ? { ...block, rows } : null;
-										})
-										.filter((block) => block !== null);
-									return {
-										...m,
-										isCollapsed: false,
-										pRunningRows: runRows,
-										idleSessions: idle,
-										orderedBlocks,
-										maxVisible: 50,
-										hasMore: false,
-									};
-								});
-								if (q && views.every((v) => v === null)) {
-									return <div className="lp-filter-empty">{t("lpFilterNoMatch")}</div>;
-								}
-								return views.map((m) => {
-									if (!m) return null;
-									const {
-										p,
-										pNorm,
-										active,
-										isCollapsed,
-										isLoadingSessions,
-										pRunningRows,
-										idleSessions,
-										activeIdleCount,
-										orderedBlocks,
-										maxVisible,
-										hasMore,
-										actuallyRunningCount,
-										unreadCount,
-										serverHasMore,
-									} = m;
-									const switching = transitionCwdNorm !== null && transitionCwdNorm === pNorm;
-									const sbx = p.sandbox;
-									const dispName = sbx ? sbx.name : projectName(p.path);
-									const hasRunning = actuallyRunningCount > 0;
-									const hasHistory = idleSessions.length > 0;
-									const hasUnread = unreadCount > 0;
 
-									if (!isCollapsed) {
-										everExpandedRef.current.add(pNorm);
-									}
-									const hasPinnedHistory = idleSessions.some((s) => s.pinned);
-									const shouldMountChildren =
-										!isCollapsed ||
-										pRunningRows.length > 0 ||
-										hasUnread ||
-										active ||
-										// 刷新后一直是收起状态、也没展开过的项目：只要里面有钉住的行，
-										// 子节点就得挂上，否则那行永远不出现（要手动展开再收才看得到）。
-										hasPinnedHistory ||
-										everExpandedRef.current.has(pNorm);
-
-									const dropClass =
-										dropHint?.path === p.path && dragProject && dragProject !== p.path
-											? dropHint.after
-												? " drop-after"
-												: " drop-before"
-											: "";
-									return (
-										<div
-											className={`lp-project-node${dragProject === p.path ? " dragging" : ""}${dropClass}`}
-											key={p.path}
-											role="treeitem"
-											aria-expanded={!isCollapsed}
-											aria-selected={active}
-											onDragOver={(e) => {
-												if (!dragProject || dragProject === p.path) return;
-												e.preventDefault();
-												e.dataTransfer.dropEffect = "move";
-												const r = e.currentTarget.getBoundingClientRect();
-												const after = e.clientY > r.top + Math.min(r.height, 32) / 2;
-												if (dropHint?.path !== p.path || dropHint.after !== after) setDropHint({ path: p.path, after });
-											}}
-											onDrop={(e) => {
-												if (!dragProject) return;
-												e.preventDefault();
-												const r = e.currentTarget.getBoundingClientRect();
-												moveProject(dragProject, p.path, e.clientY > r.top + Math.min(r.height, 32) / 2);
-												setDragProject(null);
-												setDropHint(null);
-											}}
-										>
-											<div
-												className={`lp-row lp-project-head-row${active ? " active" : ""}${switching ? " switching" : ""}${isCollapsed ? " is-collapsed" : " is-expanded"}${hasRunning ? " has-running" : ""}${hasUnread ? " has-unread" : ""}`}
-												// 移动端触屏禁用 HTML5 draggable，避免长按被浏览器劫持为拖拽导致无法弹出操作菜单
-												draggable={
-													!switching &&
-													!(typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches)
-												}
-												onDragStart={(e) => {
-													e.dataTransfer.effectAllowed = "move";
-													e.dataTransfer.setData("text/plain", p.path);
-													setDragProject(p.path);
-												}}
-												onDragEnd={() => {
-													setDragProject(null);
-													setDropHint(null);
-												}}
-												onMouseLeave={() => setConfirmDel((k) => (k === `proj:${p.path}` ? null : k))}
-												onContextMenu={(e) => openProjectMenu(e, p)}
-												onTouchStart={(e) => {
-													if (switching || e.touches.length !== 1) return;
-													const touch = e.touches[0];
-													clearProjectLongPress();
-													projectLongPressStartRef.current = { x: touch.clientX, y: touch.clientY };
-													projectLongPressTimerRef.current = window.setTimeout(() => {
-														projectLongPressTimerRef.current = null;
-														projectLongPressStartRef.current = null;
-														projectLongPressOpenedAtRef.current = Date.now();
-														navigator.vibrate?.(12);
-														openProjectMenuAt(touch.clientX, touch.clientY, p);
-													}, 480);
-												}}
-												onTouchMove={(e) => {
-													const start = projectLongPressStartRef.current;
-													if (!start || e.touches.length !== 1) return;
-													const touch = e.touches[0];
-													if (Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 10) {
-														clearProjectLongPress();
-													}
-												}}
-												onTouchEnd={clearProjectLongPress}
-												onTouchCancel={clearProjectLongPress}
-												onClickCapture={(e) => {
-													// 长按刚弹出菜单时拦截紧随其后的松手 click，避免误切目录
-													if (Date.now() - projectLongPressOpenedAtRef.current < 600) {
-														e.preventDefault();
-														e.stopPropagation();
-													}
-												}}
-											>
+										<div className="lp-project-actions">
+											<NativeCliCreateEntry cwd={p.path} onCreateCli={onCreateCli}>
 												<button
 													type="button"
-													className={`lp-project-header-item project-item ${active ? "active" : ""} ${switching ? "switching" : ""}${hasRunning ? " has-running" : ""}${hasUnread ? " has-unread" : ""}`}
-													title={`${
-														sbx?.sourcePath
-															? `${dispName}\n${t("sandboxSourceLabel")}: ${sbx.sourcePath}\n${p.path}`
-															: p.path
-													}\n${t("lpDragToReorder")}`}
-													disabled={switching}
-													data-lp-nav=""
-													data-project-path={p.path}
-													aria-current={active ? "true" : undefined}
-													aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
-													onClick={() => {
-														if (!switching) {
-															if (!active && loadProjectClickSwitch()) {
-																panelSend({ type: "set_cwd", path: p.path });
-																setExpandedProjects((prev) => {
-																	const norm = normalizeSessionPathKey(p.path);
-																	if (prev.has(norm)) return prev;
-																	const next = new Set(prev);
-																	next.add(norm);
-																	return next;
-																});
-															} else {
-																toggleProjectExpand(p.path);
-															}
-														}
-													}}
-													onDoubleClick={(e) => {
+													className="lp-project-btn lp-project-new-chat-btn"
+													title={t("newChat")}
+													onClick={(e) => {
 														e.stopPropagation();
-														if (switching) return;
-														// 目标项目直接写在 new_chat 上：服务端先切工作区、核验后再建会话（#872），
-														// 不再发「set_cwd + new_chat」两条各自竞速的消息。
 														panelSend({ type: "new_chat", cwd: p.path });
 														focusComposer();
 													}}
 												>
-													<span
-														className="lp-project-chevron"
-														aria-hidden="true"
-														onClick={(e) => {
-															e.stopPropagation();
-															toggleProjectExpand(p.path);
-														}}
-														title={isCollapsed ? t("expandSection") : t("collapseSection")}
-													>
-														<svg
-															width="11"
-															height="11"
-															viewBox="0 0 12 12"
-															fill="currentColor"
-															style={{ display: "block" }}
-														>
-															<path d="M2.5 4h7l-3.5 5z" />
-														</svg>
-													</span>
-													{sbx && <LuFlaskConical className="project-icon sandbox-icon" />}
-													<span className="lp-project-name" title={dispName}>
-														{dispName}
-													</span>
-													{sbx && (
-														<span className={`lp-sandbox-badge ${sbx.ephemeral ? "ephemeral" : "permanent"}`}>
-															{sbx.ephemeral ? t("sandboxBadgeEphemeral") : t("sandboxBadgePermanent")}
-														</span>
-													)}
-													<span className="conv-meta-zone">
-														{switching && <HalfRingSpinner className="status-spinner-right" />}
-														{hasRunning && (
-															<span className="lp-project-running-badge" title={t("tabRunning")}>
-																<span className="lp-project-running-dot" />
-																<span>{actuallyRunningCount}</span>
-															</span>
-														)}
-														{hasUnread && (
-															<span className="lp-project-unread-badge" title={t("completedUnreadBadge")}>
-																<span className="lp-project-unread-dot" />
-																<span>{unreadCount}</span>
-															</span>
-														)}
-														<span className={`project-time ${switching ? "switching-pct" : ""}`}>
-															{switching
-																? `${transition?.progress ?? 0}%`
-																: p.lastUsed > 0
-																	? formatModified(p.lastUsed)
-																	: ""}
-														</span>
-													</span>
+													<FiPlus />
 												</button>
-
-												<div className="lp-project-actions">
-													<NativeCliCreateEntry cwd={p.path} onCreateCli={onCreateCli}>
-														<button
-															type="button"
-															className="lp-project-btn lp-project-new-chat-btn"
-															title={t("newChat")}
-															onClick={(e) => {
-																e.stopPropagation();
-																panelSend({ type: "new_chat", cwd: p.path });
-																focusComposer();
-															}}
-														>
-															<FiPlus />
-														</button>
-													</NativeCliCreateEntry>
-													<button
-														type="button"
-														className={`lp-project-btn lp-project-del-btn ${confirmDel === `proj:${p.path}` ? "confirm danger" : ""}`}
-														title={
-															confirmDel === `proj:${p.path}`
-																? sbx
-																	? t("sandboxActionDestroy")
-																	: t("deleteProjectConfirm")
-																: sbx
-																	? t("sandboxActionDestroyTip")
-																	: t("deleteProject")
-														}
-														onClick={(e) => {
-															e.stopPropagation();
-															if (confirmDel === `proj:${p.path}`) {
-																setConfirmDel(null);
-																clearLastCwdIfMatches(p.path);
-																clearCachedProject(p.path);
-																if (!sbx) markProjectDismissed(p.path);
-																panelSend(
-																	sbx
-																		? { type: "destroy_sandbox", path: p.path }
-																		: { type: "remove_project", path: p.path },
-																);
-															} else {
-																setConfirmDel(`proj:${p.path}`);
-															}
-														}}
-													>
-														{confirmDel === `proj:${p.path}` ? <FiCheck /> : <FiTrash2 />}
-													</button>
-													<LeftPanelInlineFileTree
-														rows={uiLeftProject}
-														wrapClass="lp-slot-project"
-														target={{ id: p.path, kind: "project", label: dispName }}
-														onUiAction={onUiAction}
-													/>
-												</div>
-												<button
-													type="button"
-													className="lp-row-more-btn"
-													title={t("more")}
-													aria-label={t("more")}
-													onClick={(e) => {
-														e.stopPropagation();
-														const r = e.currentTarget.getBoundingClientRect();
-														openProjectMenuAt(r.left, r.bottom + 4, p);
-													}}
-												>
-													…
-												</button>
-											</div>
-
-											{}
-											{shouldMountChildren &&
-												(() => {
-													const activeBlocks = orderedBlocks.filter((block) =>
-														block.kind === "conversation" ? !isConvArch(block.target) : !isHistArch(block.target),
-													);
-													const archivedBlocks = orderedBlocks.filter((block) =>
-														block.kind === "conversation" ? isConvArch(block.target) : isHistArch(block.target),
-													);
-													const isArchExpanded = Boolean(archOpen[pNorm]);
-													const isConvRowVisibleWhenCollapsed = (row: ConvRowItem): boolean => {
-														const c = row.c as RowConv;
-														if (c.pinned) return true;
-														if (c.elsewhere) {
-															const elseOwner = c.owner;
-															const elseConvId = c.convId;
-															if (sharedConversationOwner === elseOwner && activeConversationId === elseConvId)
-																return true;
-														} else if (
-															!sharedConversationOwner &&
-															activeConversationId === c.id &&
-															(!c.engine || !engine || c.engine === engine)
-														) {
-															return true;
-														}
-														const cliState = c.nativeCli ? nativeCliRowState(c.nativeCli, c.error) : undefined;
-														return Boolean(
-															c.isStreaming ||
-															row.hasStreaming ||
-															c.completionPending ||
-															c.hasQuestion ||
-															row.hasQuestion ||
-															cliState === "busy" ||
-															cliState === "waiting",
+											</NativeCliCreateEntry>
+											<button
+												type="button"
+												className={`lp-project-btn lp-project-del-btn ${confirmDel === `proj:${p.path}` ? "confirm danger" : ""}`}
+												title={
+													confirmDel === `proj:${p.path}`
+														? sbx
+															? t("sandboxActionDestroy")
+															: t("deleteProjectConfirm")
+														: sbx
+															? t("sandboxActionDestroyTip")
+															: t("deleteProject")
+												}
+												onClick={(e) => {
+													e.stopPropagation();
+													if (confirmDel === `proj:${p.path}`) {
+														setConfirmDel(null);
+														clearLastCwdIfMatches(p.path);
+														clearCachedProject(p.path);
+														if (!sbx) markProjectDismissed(p.path);
+														panelSend(
+															sbx
+																? { type: "destroy_sandbox", path: p.path }
+																: { type: "remove_project", path: p.path },
 														);
-													};
-													const isConvBlockVisibleWhenCollapsed = (
-														block: Extract<(typeof activeBlocks)[number], { kind: "conversation" }>,
-													): boolean => block.rows.some(isConvRowVisibleWhenCollapsed);
-													const visibleCollapsedConvCount = activeBlocks.filter(
-														(block) => block.kind === "conversation" && isConvBlockVisibleWhenCollapsed(block),
-													).length;
-													const hiddenCollapsedConvCount = activeBlocks.filter(
-														(block) => block.kind === "conversation" && !isConvBlockVisibleWhenCollapsed(block),
-													).length;
-													const collapsedHistoryCount = idleSessions.length + hiddenCollapsedConvCount;
-													return (
-														<div
-															className={`lp-project-tree-children${isCollapsed ? " is-collapsed" : " is-expanded"}${visibleCollapsedConvCount > 0 ? " has-running-rows" : ""}`}
-														>
-															{}
-															{activeBlocks.map((block) => {
-																// 钉住的历史行在项目收起时仍然显示 —— 钉住就是让它常驻，
-																// 否则一收起项目它就从左栏消失了，跟没钉一样。
-																const pinnedVisible = isPinnedRowVisible(isCollapsed, block);
-																const convVisible =
-																	block.kind === "conversation" && isConvBlockVisibleWhenCollapsed(block);
-																return (
-																	<Fragment key={block.key}>
-																		{block.kind === "conversation" ? (
-																			convVisible ? (
-																				block.rows.map((row) => renderSingleConvRow(row, p.path))
-																			) : (
-																				<div
-																					className={`lp-history-collapsible${isCollapsed ? " collapsed" : " expanded"}`}
-																				>
-																					<div className="lp-history-collapsible-inner">
-																						{block.rows.map((row) => renderSingleConvRow(row, p.path))}
-																					</div>
-																				</div>
-																			)
-																		) : (
-																			<div
-																				className={`lp-history-collapsible${isCollapsed && !pinnedVisible ? " collapsed" : " expanded"}${pinnedVisible ? " is-pinned-visible" : ""}`}
-																			>
-																				<div className="lp-history-collapsible-inner">
-																					{renderHistorySessionRow(block.target, p.path)}
-																				</div>
+													} else {
+														setConfirmDel(`proj:${p.path}`);
+													}
+												}}
+											>
+												{confirmDel === `proj:${p.path}` ? <FiCheck /> : <FiTrash2 />}
+											</button>
+											<LeftPanelInlineFileTree
+												rows={uiLeftProject}
+												wrapClass="lp-slot-project"
+												target={{ id: p.path, kind: "project", label: dispName }}
+												onUiAction={onUiAction}
+											/>
+										</div>
+										<button
+											type="button"
+											className="lp-row-more-btn"
+											title={t("more")}
+											aria-label={t("more")}
+											onClick={(e) => {
+												e.stopPropagation();
+												const r = e.currentTarget.getBoundingClientRect();
+												openProjectMenuAt(r.left, r.bottom + 4, p);
+											}}
+										>
+											…
+										</button>
+									</div>
+
+									{}
+									{shouldMountChildren &&
+										(() => {
+											const activeBlocks = orderedBlocks.filter((block) =>
+												block.kind === "conversation" ? !isConvArch(block.target) : !isHistArch(block.target),
+											);
+											const archivedBlocks = orderedBlocks.filter((block) =>
+												block.kind === "conversation" ? isConvArch(block.target) : isHistArch(block.target),
+											);
+											const isArchExpanded = Boolean(archOpen[pNorm]);
+											const isConvRowVisibleWhenCollapsed = (row: ConvRowItem): boolean => {
+												const c = row.c as RowConv;
+												if (c.pinned) return true;
+												if (c.elsewhere) {
+													const elseOwner = c.owner;
+													const elseConvId = c.convId;
+													if (sharedConversationOwner === elseOwner && activeConversationId === elseConvId) return true;
+												} else if (
+													!sharedConversationOwner &&
+													activeConversationId === c.id &&
+													(!c.engine || !engine || c.engine === engine)
+												) {
+													return true;
+												}
+												const cliState = c.nativeCli ? nativeCliRowState(c.nativeCli, c.error) : undefined;
+												return Boolean(
+													c.isStreaming ||
+													row.hasStreaming ||
+													c.completionPending ||
+													c.hasQuestion ||
+													row.hasQuestion ||
+													cliState === "busy" ||
+													cliState === "waiting",
+												);
+											};
+											const isConvBlockVisibleWhenCollapsed = (
+												block: Extract<(typeof activeBlocks)[number], { kind: "conversation" }>,
+											): boolean => block.rows.some(isConvRowVisibleWhenCollapsed);
+											const visibleCollapsedConvCount = activeBlocks.filter(
+												(block) => block.kind === "conversation" && isConvBlockVisibleWhenCollapsed(block),
+											).length;
+											const hiddenCollapsedConvCount = activeBlocks.filter(
+												(block) => block.kind === "conversation" && !isConvBlockVisibleWhenCollapsed(block),
+											).length;
+											const collapsedHistoryCount = idleSessions.length + hiddenCollapsedConvCount;
+											return (
+												<div
+													className={`lp-project-tree-children${isCollapsed ? " is-collapsed" : " is-expanded"}${visibleCollapsedConvCount > 0 ? " has-running-rows" : ""}`}
+												>
+													{}
+													{activeBlocks.map((block) => {
+														// 钉住的历史行在项目收起时仍然显示 —— 钉住就是让它常驻，
+														// 否则一收起项目它就从左栏消失了，跟没钉一样。
+														const pinnedVisible = isPinnedRowVisible(isCollapsed, block);
+														const convVisible = block.kind === "conversation" && isConvBlockVisibleWhenCollapsed(block);
+														return (
+															<Fragment key={block.key}>
+																{block.kind === "conversation" ? (
+																	convVisible ? (
+																		block.rows.map((row) => (
+																			<LeftPanelRunningRow
+																				key={row.c.id}
+																				row={row}
+																				projectPath={p.path}
+																				{...runningRowProps}
+																			/>
+																		))
+																	) : (
+																		<div
+																			className={`lp-history-collapsible${isCollapsed ? " collapsed" : " expanded"}`}
+																		>
+																			<div className="lp-history-collapsible-inner">
+																				{block.rows.map((row) => (
+																					<LeftPanelRunningRow
+																						key={row.c.id}
+																						row={row}
+																						projectPath={p.path}
+																						{...runningRowProps}
+																					/>
+																				))}
 																			</div>
-																		)}
-																	</Fragment>
-																);
-															})}
+																		</div>
+																	)
+																) : (
+																	<div
+																		className={`lp-history-collapsible${isCollapsed && !pinnedVisible ? " collapsed" : " expanded"}${pinnedVisible ? " is-pinned-visible" : ""}`}
+																	>
+																		<div className="lp-history-collapsible-inner">
+																			{renderHistorySessionRow(block.target, p.path)}
+																		</div>
+																	</div>
+																)}
+															</Fragment>
+														);
+													})}
+
+													{}
+													<div className={`lp-history-collapsible${isCollapsed ? " collapsed" : " expanded"}`}>
+														<div className="lp-history-collapsible-inner">
+															{}
+															{pRunningRows.length === 0 && idleSessions.length === 0 && !failedProjects.has(pNorm) && (
+																<div className="lp-project-empty-tip">
+																	{isLoadingSessions ? (
+																		<span>{t("loadingSessions")}</span>
+																	) : (
+																		<span>{t("noSessionsYet")}</span>
+																	)}
+																</div>
+															)}
 
 															{}
-															<div className={`lp-history-collapsible${isCollapsed ? " collapsed" : " expanded"}`}>
-																<div className="lp-history-collapsible-inner">
-																	{}
-																	{pRunningRows.length === 0 &&
-																		idleSessions.length === 0 &&
-																		!failedProjects.has(pNorm) && (
-																			<div className="lp-project-empty-tip">
-																				{isLoadingSessions ? (
-																					<span>{t("loadingSessions")}</span>
-																				) : (
-																					<span>{t("noSessionsYet")}</span>
-																				)}
-																			</div>
-																		)}
-
-																	{}
-																	{failedProjects.has(pNorm) && (
-																		<button
-																			type="button"
-																			className="lp-show-more-row"
-																			disabled={!ready || status !== "open"}
-																			onClick={() =>
-																				requestSessions({
-																					type: "list_sessions",
-																					path: p.path,
-																					limit: serverListLimit(p.path),
-																				})
-																			}
-																		>
-																			{t("sessionsLoadFailed")}
-																		</button>
-																	)}
-																	{hasMore && (
-																		<button
-																			type="button"
-																			className="lp-show-more-row"
-																			data-lp-nav=""
-																			disabled={loadingMore.has(pNorm)}
-																			onClick={(e) => {
-																				e.stopPropagation();
-																				const nextVisible = maxVisible + SESSION_ROWS_STEP;
-																				setProjectVisibleCounts((prev) => ({
-																					...prev,
-																					[pNorm]: nextVisible,
-																				}));
-																				if (serverHasMore && nextVisible >= activeIdleCount) {
-																					// 多要一页当本地余量；服务端按这个数决定解析多少个文件
-																					const limit = Math.max(
-																						SESSION_LIST_FIRST_PAGE,
-																						nextVisible + SESSION_ROWS_STEP + archivedBlocks.length,
-																					);
-																					requestSessions({ type: "list_sessions", path: p.path, limit });
-																				}
-																			}}
-																		>
-																			<span>
-																				{loadingMore.has(pNorm)
-																					? t("loadingSessions")
-																					: t("lpShowMore", {
-																							n:
-																								activeIdleCount > maxVisible
-																									? `${activeIdleCount - maxVisible}${serverHasMore ? "+" : ""}`
-																									: "…",
-																						})}
-																			</span>
-																		</button>
-																	)}
-																	{maxVisible > SESSION_ROWS_DEFAULT && (
-																		<button
-																			type="button"
-																			className="lp-show-more-row"
-																			data-lp-nav=""
-																			onClick={(e) => {
-																				e.stopPropagation();
-																				setProjectVisibleCounts((prev) => {
-																					const next = { ...prev };
-																					delete next[pNorm];
-																					return next;
-																				});
-																			}}
-																		>
-																			<span>{t("lpShowLess")}</span>
-																		</button>
-																	)}
-																	{archivedBlocks.length > 0 && (
-																		<div className="lp-archived-group">
-																			<button
-																				type="button"
-																				className="lp-archived-toggle"
-																				onClick={(e) => {
-																					e.stopPropagation();
-																					setArchOpen((prev) => ({ ...prev, [pNorm]: !prev[pNorm] }));
-																				}}
-																			>
-																				<span>{isArchExpanded ? "▾" : "▸"}</span>
-																				<span>{`已归档 (${archivedBlocks.length})`}</span>
-																			</button>
-																			{isArchExpanded && (
-																				<div className="lp-archived-list">
-																					{archivedBlocks.map((block) => (
-																						<Fragment key={block.key}>
-																							{block.kind === "conversation"
-																								? block.rows.map((row) => renderSingleConvRow(row, p.path))
-																								: renderHistorySessionRow(block.target, p.path)}
-																						</Fragment>
-																					))}
-																				</div>
-																			)}
+															{failedProjects.has(pNorm) && (
+																<button
+																	type="button"
+																	className="lp-show-more-row"
+																	disabled={!ready || status !== "open"}
+																	onClick={() =>
+																		requestSessions({
+																			type: "list_sessions",
+																			path: p.path,
+																			limit: serverListLimit(p.path),
+																		})
+																	}
+																>
+																	{t("sessionsLoadFailed")}
+																</button>
+															)}
+															{hasMore && (
+																<button
+																	type="button"
+																	className="lp-show-more-row"
+																	data-lp-nav=""
+																	disabled={loadingMore.has(pNorm)}
+																	onClick={(e) => {
+																		e.stopPropagation();
+																		const nextVisible = maxVisible + SESSION_ROWS_STEP;
+																		setProjectVisibleCounts((prev) => ({
+																			...prev,
+																			[pNorm]: nextVisible,
+																		}));
+																		if (serverHasMore && nextVisible >= activeIdleCount) {
+																			// 多要一页当本地余量；服务端按这个数决定解析多少个文件
+																			const limit = Math.max(
+																				SESSION_LIST_FIRST_PAGE,
+																				nextVisible + SESSION_ROWS_STEP + archivedBlocks.length,
+																			);
+																			requestSessions({ type: "list_sessions", path: p.path, limit });
+																		}
+																	}}
+																>
+																	<span>
+																		{loadingMore.has(pNorm)
+																			? t("loadingSessions")
+																			: t("lpShowMore", {
+																					n:
+																						activeIdleCount > maxVisible
+																							? `${activeIdleCount - maxVisible}${serverHasMore ? "+" : ""}`
+																							: "…",
+																				})}
+																	</span>
+																</button>
+															)}
+															{maxVisible > SESSION_ROWS_DEFAULT && (
+																<button
+																	type="button"
+																	className="lp-show-more-row"
+																	data-lp-nav=""
+																	onClick={(e) => {
+																		e.stopPropagation();
+																		setProjectVisibleCounts((prev) => {
+																			const next = { ...prev };
+																			delete next[pNorm];
+																			return next;
+																		});
+																	}}
+																>
+																	<span>{t("lpShowLess")}</span>
+																</button>
+															)}
+															{archivedBlocks.length > 0 && (
+																<div className="lp-archived-group">
+																	<button
+																		type="button"
+																		className="lp-archived-toggle"
+																		onClick={(e) => {
+																			e.stopPropagation();
+																			setArchOpen((prev) => ({ ...prev, [pNorm]: !prev[pNorm] }));
+																		}}
+																	>
+																		<span>{isArchExpanded ? "▾" : "▸"}</span>
+																		<span>{`已归档 (${archivedBlocks.length})`}</span>
+																	</button>
+																	{isArchExpanded && (
+																		<div className="lp-archived-list">
+																			{archivedBlocks.map((block) => (
+																				<Fragment key={block.key}>
+																					{block.kind === "conversation"
+																						? block.rows.map((row) => (
+																								<LeftPanelRunningRow
+																									key={row.c.id}
+																									row={row}
+																									projectPath={p.path}
+																									{...runningRowProps}
+																								/>
+																							))
+																						: renderHistorySessionRow(block.target, p.path)}
+																				</Fragment>
+																			))}
 																		</div>
 																	)}
 																</div>
-															</div>
-
-															{}
-															{isCollapsed &&
-																collapsedHistoryCount > 0 &&
-																(visibleCollapsedConvCount > 0 || hasUnread) && (
-																	<button
-																		type="button"
-																		className="lp-collapsed-history-tip"
-																		data-lp-nav=""
-																		onClick={(e) => {
-																			e.stopPropagation();
-																			toggleProjectExpand(p.path);
-																		}}
-																		title={t("expandSection")}
-																	>
-																		<span>{t("lpCollapsedHistory", { n: collapsedHistoryCount })}</span>
-																		<span aria-hidden="true">›</span>
-																	</button>
-																)}
+															)}
 														</div>
-													);
-												})()}
-										</div>
-									);
-								});
-							})()}
-							{renderPluginRunning()}
-						</div>
-					)}
-				</div>
+													</div>
+
+													{}
+													{isCollapsed && collapsedHistoryCount > 0 && (visibleCollapsedConvCount > 0 || hasUnread) && (
+														<button
+															type="button"
+															className="lp-collapsed-history-tip"
+															data-lp-nav=""
+															onClick={(e) => {
+																e.stopPropagation();
+																toggleProjectExpand(p.path);
+															}}
+															title={t("expandSection")}
+														>
+															<span>{t("lpCollapsedHistory", { n: collapsedHistoryCount })}</span>
+															<span aria-hidden="true">›</span>
+														</button>
+													)}
+												</div>
+											);
+										})()}
+								</div>
+							);
+						});
+					})()}
+					<LeftPanelPluginRunning
+						uiPluginRunning={uiPluginRunning}
+						onPluginRunningAction={onPluginRunningAction}
+						t={t}
+					/>
+				</LeftPanelSearchView>
 			</>
 		),
 		convs: null,
@@ -2796,7 +2172,12 @@ export const LeftPanel = memo(function LeftPanel({
 				className={`lp-section lp-section-plugin ${collapsed ? "collapsed" : ""}`}
 				style={!collapsed ? { flex: `${effFlex(key)} 1 0px` } : undefined}
 			>
-				{sectionHeader(entry.label, collapsed, () => togglePluginCollapsed(key))}
+				<LeftPanelSectionHeader
+					title={entry.label}
+					collapsed={collapsed}
+					onToggle={() => togglePluginCollapsed(key)}
+					t={t}
+				/>
 				{!collapsed && (
 					<div className="lp-section-body lp-plugin-section-body">{renderPluginSectionBody?.(entry) ?? null}</div>
 				)}
