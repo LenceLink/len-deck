@@ -68,6 +68,7 @@ import { copyTextToClipboard } from "../use-copy-feedback";
 import { useImeCompositionGuard } from "../use-ime-composition-guard";
 import { groupByAlign } from "../ui-slots";
 import { nextSearchReqId } from "../search-req-id";
+import { DRAFT_TEXT_CAP, GLOBAL_DRAFT_LOCAL_KEY, persistLocalDraft, readLocalDraft } from "../composer-local-draft";
 
 import { ModelThinking } from "./ModelThinking";
 import { SystemScreenshotButton } from "./SystemScreenshotButton";
@@ -436,9 +437,7 @@ export const ChatInput = memo(function ChatInput({
 		return () => registerRemoveMentionSink(null);
 	}, []);
 
-	const DRAFT_TEXT_CAP = 20000;
 	const DRAFT_SAVE_DEBOUNCE_MS = 2000;
-	const GLOBAL_DRAFT_LOCAL_KEY = "pi-web-ui:composer-draft:__global__";
 	const draftSessionKey = sessionId ? `${conversationId ?? ""}${sessionId}` : null;
 	const draftLocalKey = preserveDraftAcrossConversations
 		? GLOBAL_DRAFT_LOCAL_KEY
@@ -457,27 +456,9 @@ export const ChatInput = memo(function ChatInput({
 	preserveAcrossRef.current = preserveDraftAcrossConversations;
 	const imeGuard = useImeCompositionGuard();
 
-	const readLocalDraft = (key: string): { text: string; ts: number } | null => {
-		try {
-			const raw = localStorage.getItem(key);
-			if (!raw) return null;
-			const o = JSON.parse(raw) as { text?: unknown; ts?: unknown };
-			if (typeof o.text !== "string" || !o.text || typeof o.ts !== "number") return null;
-			return { text: o.text.slice(0, DRAFT_TEXT_CAP), ts: o.ts };
-		} catch {
-			return null;
-		}
-	};
-
-	const persistComposerDraft = (sid: string, localKey: string, text: string, ts: number) => {
-		const capped = text.slice(0, DRAFT_TEXT_CAP);
-		try {
-			if (capped.trim()) localStorage.setItem(localKey, JSON.stringify({ text: capped, ts }));
-			else localStorage.removeItem(localKey);
-		} catch {}
-		if (!groupDevices && !preserveAcrossRef.current)
-			appSend({ type: "draft_update", sessionId: sid, text: capped, ts });
-	};
+	// 草稿落盘规则：群聊中、或开启跨会话保留草稿时不向服务端发 draft_update（仅存本地）
+	const persistComposerDraft = (sid: string, localKey: string, text: string, ts: number) =>
+		persistLocalDraft(sid, localKey, text, ts, !groupDevices && !preserveAcrossRef.current, appSend);
 
 	const flushComposerDraft = () => {
 		if (draftTimerRef.current) {

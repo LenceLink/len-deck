@@ -200,6 +200,7 @@ import {
 	subagentVerdictBadge,
 	ConversationRowIndicator,
 } from "./left-panel/left-panel-utils";
+import { focusTreeItem, projectNameOf } from "./left-panel/tree-nav";
 export { isPinnedRowVisible };
 
 export const LeftPanel = memo(function LeftPanel({
@@ -1739,31 +1740,8 @@ export const LeftPanel = memo(function LeftPanel({
 		return title && title.length > 0 ? title : t("emptyChat");
 	};
 
-	const projectName = (path: string): string => path.split(/[\\/]/).pop() || path;
-
-	const treeNavItems = (from: HTMLElement): HTMLElement[] => {
-		const tree = from.closest<HTMLElement>('[role="tree"]');
-		if (!tree) return [];
-		return [...tree.querySelectorAll<HTMLElement>("[data-lp-nav]")].filter(
-			(el) => !el.closest(".lp-history-collapsible.collapsed") && !(el as HTMLButtonElement).disabled,
-		);
-	};
-	const focusTreeItem = (from: HTMLElement, delta: number | "first" | "last") => {
-		const items = treeNavItems(from);
-		if (items.length === 0) return;
-		const idx = items.indexOf(from);
-		const next =
-			delta === "first"
-				? 0
-				: delta === "last"
-					? items.length - 1
-					: idx < 0
-						? delta > 0
-							? 0
-							: items.length - 1
-						: Math.min(items.length - 1, Math.max(0, idx + delta));
-		items[next]?.focus();
-	};
+	// projectName 在组件内保留为别名，调用点不变
+	const projectName = projectNameOf;
 	const handleTreeKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
 		const el = e.target as HTMLElement;
 		if (!el.hasAttribute("data-lp-nav")) return;

@@ -25,10 +25,16 @@ import type {
 	UiProviderConfig,
 	UiThinkingLevelMap,
 } from "../types";
-import { useT, type Translate } from "../i18n";
+import { useT } from "../i18n";
 import { appSend } from "../app-globals";
 import { ProviderOAuthControls } from "./ProviderOAuthControls";
 import { ProviderEnabledSwitch } from "./ProviderEnabledSwitch";
+import {
+	CUSTOM_THINKING_PRESETS_KEY,
+	thinkingPresetStore,
+	validateJsonString,
+	type CustomThinkingPreset,
+} from "./model-config-helpers";
 
 interface ModelConfigModalProps {
 	providers: UiProviderConfig[];
@@ -305,46 +311,6 @@ function getPresetTagLabel(tag: string, t: (k: any) => string): string {
 			return t("presetTagProxy");
 		default:
 			return tag;
-	}
-}
-
-const CUSTOM_THINKING_PRESETS_KEY = "pi_web_ui_thinking_custom_presets";
-
-export interface CustomThinkingPreset {
-	id: string;
-	name: string;
-	thinkingFormat?: string;
-	customExtraBody?: string;
-	map: UiThinkingLevelMap;
-}
-
-function loadCustomThinkingPresets(): CustomThinkingPreset[] {
-	if (typeof localStorage === "undefined") return [];
-	try {
-		const raw = localStorage.getItem(CUSTOM_THINKING_PRESETS_KEY);
-		return raw ? JSON.parse(raw) : [];
-	} catch {
-		return [];
-	}
-}
-
-function saveCustomThinkingPresets(presets: CustomThinkingPreset[]): void {
-	if (typeof localStorage === "undefined") return;
-	try {
-		localStorage.setItem(CUSTOM_THINKING_PRESETS_KEY, JSON.stringify(presets));
-	} catch {}
-}
-
-function validateJsonString(str: string, t: Translate): { valid: boolean; error?: string } {
-	if (!str.trim()) return { valid: true };
-	try {
-		const parsed = JSON.parse(str.trim());
-		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-			return { valid: false, error: t("modelConfigJsonObjectError") };
-		}
-		return { valid: true };
-	} catch (e) {
-		return { valid: false, error: (e as Error).message };
 	}
 }
 
@@ -724,7 +690,7 @@ export function ModelConfigModal({
 	const handledEnrichReq = useRef(0);
 
 	const [expandedThinkingIdx, setExpandedThinkingIdx] = useState<number | null>(null);
-	const [userPresets, setUserPresets] = useState<CustomThinkingPreset[]>(loadCustomThinkingPresets);
+	const [userPresets, setUserPresets] = useState<CustomThinkingPreset[]>(thinkingPresetStore.load);
 	const [presetNameInput, setPresetNameInput] = useState("");
 	const [savingPresetForIdx, setSavingPresetForIdx] = useState<number | null>(null);
 
@@ -742,7 +708,7 @@ export function ModelConfigModal({
 		};
 		const updated = [...userPresets, newPreset];
 		setUserPresets(updated);
-		saveCustomThinkingPresets(updated);
+		thinkingPresetStore.save(updated);
 		setPresetNameInput("");
 		setSavingPresetForIdx(null);
 	};
@@ -751,7 +717,7 @@ export function ModelConfigModal({
 		e.stopPropagation();
 		const updated = userPresets.filter((p) => p.id !== id);
 		setUserPresets(updated);
-		saveCustomThinkingPresets(updated);
+		thinkingPresetStore.save(updated);
 	};
 
 	const [builtinBusy, setBuiltinBusy] = useState(false);

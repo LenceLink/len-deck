@@ -27,7 +27,7 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 	"web/src/App.tsx": 3724,
 	"web/src/components/AgentBotsSection.tsx": 625,
 	"web/src/components/BarItem.tsx": 1268,
-	"web/src/components/ChatInput.tsx": 2308,
+	"web/src/components/ChatInput.tsx": 2290,
 	"web/src/components/DeviceCenter.tsx": 836,
 	"web/src/components/DeviceExecutionSettings.tsx": 922,
 	"web/src/components/DeviceGroupManager.tsx": 778,
@@ -40,17 +40,17 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 	"web/src/components/GroupIntegration.tsx": 853,
 	"web/src/components/GroupWebhooks.tsx": 870,
 	"web/src/components/InstalledPluginsPanel.tsx": 653,
-	"web/src/components/LeftPanel.tsx": 3686,
+	"web/src/components/LeftPanel.tsx": 3666,
 	"web/src/components/LocalBots.tsx": 697,
 	"web/src/components/McpServersPanel.tsx": 1170,
 	"web/src/components/Message.tsx": 2597,
 	"web/src/components/MessageList.tsx": 2557,
-	"web/src/components/ModelConfigModal.tsx": 2209,
+	"web/src/components/ModelConfigModal.tsx": 2199,
 	"web/src/components/PresetShareModal.tsx": 876,
 	"web/src/components/PromptTemplates.tsx": 898,
 	"web/src/components/QuickAskPopover.tsx": 784,
 	"web/src/components/RightPanel.tsx": 1738,
-	"web/src/components/SCMPanel.tsx": 2158,
+	"web/src/components/SCMPanel.tsx": 2062,
 	"web/src/components/SchedulerPanel.tsx": 801,
 	"web/src/components/SettingsModal.tsx": 2754,
 	"web/src/components/SubagentInspectorView.tsx": 721,
@@ -69,6 +69,9 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 	"web/src/ui-slots.ts": 913,
 	"web/src/use-chat.ts": 938,
 };
+
+/** 单文件全局样式表行数冻结基线（只降不升；新增样式应落到按域拆分的 css 文件） */
+const STYLES_CSS_LINE_BASELINE = 30247;
 
 /** 尚未拆完的存量超标后端核心文件行数基线（只降不升，每完成一个 4.x 子步同步下调） */
 const LEGACY_SERVER_LINE_BASELINE: Record<string, number> = {
@@ -390,6 +393,16 @@ describe("architecture boundaries", () => {
 		}
 
 		expect(violations).toEqual([]);
+	});
+
+	it("web/src/styles.css 行数不超过冻结基线（STYLES_CSS_LINE_BASELINE，只降不升）", () => {
+		const rel = "web/src/styles.css";
+		const fileAbs = join(root, rel);
+		expect(existsSync(fileAbs), `${rel} 必须存在`).toBe(true);
+		const lineCount = readFileSync(fileAbs, "utf8").split("\n").length;
+		expect(lineCount, `${rel}: ${lineCount} 行超过冻结基线 ${STYLES_CSS_LINE_BASELINE} 行`).toBeLessThanOrEqual(
+			STYLES_CSS_LINE_BASELINE,
+		);
 	});
 
 	it("存量后端巨型文件遵循只降不升行数基线（LEGACY_SERVER_LINE_BASELINE）", () => {
