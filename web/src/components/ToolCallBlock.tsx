@@ -39,7 +39,8 @@ import {
 	FiZap,
 } from "react-icons/fi";
 import type { ToolStatus, UiImageBlock, UiMessage, UiToolCallBlock } from "../types";
-import { formatDuration as formatDurationShared, formatTimeFull, resolveToolTimeRange } from "../tool-time";
+import { formatDuration as formatDurationShared, formatTimeFull } from "../tool-time";
+import { deriveToolCallState, formatToolCallStatusLabel, type ToolCallStatusClass } from "../tool-call-state";
 import { useT } from "../i18n";
 import { openContextMenu } from "../context-menu-state";
 import { openToolInfo } from "../tool-info-state";
@@ -199,7 +200,7 @@ function useToolInspectorLiveSync({
 }: {
 	blockId: string;
 	view: ToolView;
-	statusClass: "ok" | "run" | "err" | "idle";
+	statusClass: ToolCallStatusClass;
 	statusLabel: string;
 	duration: string;
 	durationMs?: number;
@@ -287,31 +288,10 @@ const ToolCallCapsule = memo(function ToolCallCapsule({
 	const isPresent = block.name === PRESENT_FILES_TOOL_NAME || resolveToolSemanticKind(block.name) === "present";
 	const isBash = isBashToolName(block.name);
 
-	const running = !view.result && view.streaming && !view.status;
-	const isBashRunning = isBash && running;
-	const done = view.result !== undefined;
-	const waitingModel = !view.result && !!view.status;
-	const isError = view.result?.isError ?? view.status?.isError ?? false;
-
-	const statusDuration = view.status?.durationMs;
-	const resultDuration = (view.result as unknown as { durationMs?: number } | undefined)?.durationMs;
-	const durationMs = typeof resultDuration === "number" ? resultDuration : statusDuration;
-	const timeRange = resolveToolTimeRange(view.result?.timestamp, resultDuration, statusDuration);
-
-	const statusClass = isError ? "err" : done ? "ok" : running || waitingModel ? "run" : "idle";
-	let statusLabel = isError
-		? t("error")
-		: done
-			? t("done")
-			: running
-				? t("running")
-				: waitingModel
-					? t("toolDoneWaitingModel")
-					: t("toolQueued");
-	const duration = (waitingModel || done) && durationMs !== undefined ? formatDurationShared(durationMs) : "";
-	if ((waitingModel || done) && duration) statusLabel = `${statusLabel} · ${duration}`;
-
-	const exitHint = waitingModel && view.status?.exitCode !== undefined ? `exit ${view.status.exitCode}` : "";
+	const toolState = deriveToolCallState(view);
+	const isBashRunning = isBash && toolState.isRunning;
+	const { statusClass, durationMs, duration, timeRange, exitHint, isError, isDone: done, isActive } = toolState;
+	const statusLabel = formatToolCallStatusLabel(toolState, t);
 	const hints = toolArgHints(block.argumentsText);
 	const headline = resolveToolHeadline({ name: block.name, argumentsText: block.argumentsText, hints });
 	const inspectorTitle = headline ? `${block.name}(${headline.text})` : `${block.name}()`;
@@ -479,7 +459,7 @@ const ToolCallCapsule = memo(function ToolCallCapsule({
 					title={exitHint ? `${statusLabel} · ${exitHint}` : statusLabel}
 					aria-label={exitHint ? `${statusLabel} · ${exitHint}` : statusLabel}
 				>
-					{isError ? <FiX /> : done ? <FiCheck /> : running || waitingModel ? <HalfRingSpinner /> : <FiMinus />}
+					{isError ? <FiX /> : done ? <FiCheck /> : isActive ? <HalfRingSpinner /> : <FiMinus />}
 				</span>
 				{hasImages && (
 					<span className="toolcall-out-badge img" title={t("toolImageZoom")} aria-label="image output">
@@ -516,12 +496,30 @@ const ToolCallCard = memo(function ToolCallCard({
 	const { copied, copy } = useCopyFeedback({ duration: 1200 });
 	const { copied: outputCopied, copy: copyOutput } = useCopyFeedback({ duration: 1200 });
 
-	const running = !view.result && view.streaming && !view.status;
+	const durationMsRef = useRef<number | undefined>(undefined);
+	const statusDuration = view.status?.durationMs;
+	const resultDuration = (view.result as unknown as { durationMs?: number } | undefined)?.durationMs;
+	useEffect(() => {
+		if (statusDuration !== undefined) durationMsRef.current = statusDuration;
+		if (typeof resultDuration === "number") durationMsRef.current = resultDuration;
+	}, [statusDuration, resultDuration]);
+
+	const toolState = deriveToolCallState(view, durationMsRef.current);
 	const isBash = isBashToolName(block.name);
-	const isBashRunning = isBash && running;
-	const done = view.result !== undefined;
-	const waitingModel = !view.result && !!view.status;
-	const isError = view.result?.isError ?? view.status?.isError ?? false;
+	const isBashRunning = isBash && toolState.isRunning;
+	const {
+		statusClass,
+		durationMs,
+		duration,
+		timeRange,
+		exitHint,
+		isError,
+		isRunning: running,
+		isWaitingModel: waitingModel,
+		isActive,
+		isDone: done,
+	} = toolState;
+	const statusLabel = formatToolCallStatusLabel(toolState, t);
 
 	const outputPreRef = useRef<HTMLPreElement>(null);
 	const outputStickRef = useRef(true);
@@ -539,10 +537,10 @@ const ToolCallCard = memo(function ToolCallCard({
 	}, [shown, rawOutput, t]);
 
 	useEffect(() => {
-		if (shown && (running || waitingModel) && outputStickRef.current && outputPreRef.current) {
+		if (shown && isActive && outputStickRef.current && outputPreRef.current) {
 			outputPreRef.current.scrollTop = outputPreRef.current.scrollHeight;
 		}
-	}, [shown, output, running, waitingModel]);
+	}, [shown, output, isActive]);
 
 	const resultImages = useMemo(() => {
 		if (!showImages) return [];
@@ -617,35 +615,6 @@ const ToolCallCard = memo(function ToolCallCard({
 		}
 		return undefined;
 	}, [isDelegate, detailsConv, view.result?.content]);
-
-	const durationMsRef = useRef<number | undefined>(undefined);
-	const statusDuration = view.status?.durationMs;
-	const resultDuration = (view.result as unknown as { durationMs?: number } | undefined)?.durationMs;
-	useEffect(() => {
-		if (statusDuration !== undefined) durationMsRef.current = statusDuration;
-		if (typeof resultDuration === "number") durationMsRef.current = resultDuration;
-	}, [statusDuration, resultDuration]);
-	const durationMs = typeof resultDuration === "number" ? resultDuration : (statusDuration ?? durationMsRef.current);
-	const timeRange = resolveToolTimeRange(
-		view.result?.timestamp,
-		resultDuration,
-		statusDuration ?? durationMsRef.current,
-	);
-
-	const statusClass = isError ? "err" : done ? "ok" : running || waitingModel ? "run" : "idle";
-	let statusLabel = isError
-		? t("error")
-		: done
-			? t("done")
-			: running
-				? t("running")
-				: waitingModel
-					? t("toolDoneWaitingModel")
-					: t("toolQueued");
-	const duration = (waitingModel || done) && durationMs !== undefined ? formatDurationShared(durationMs) : "";
-	if ((waitingModel || done) && duration) statusLabel = `${statusLabel} · ${duration}`;
-
-	const exitHint = waitingModel && view.status?.exitCode !== undefined ? `exit ${view.status.exitCode}` : "";
 
 	const hints = toolArgHints(block.argumentsText);
 	const bashCommand = isBashToolName(block.name) ? hints.command : undefined;
@@ -835,7 +804,7 @@ const ToolCallCard = memo(function ToolCallCard({
 							title={exitHint ? `${statusLabel} · ${exitHint}` : statusLabel}
 							aria-label={exitHint ? `${statusLabel} · ${exitHint}` : statusLabel}
 						>
-							{isError ? <FiX /> : done ? <FiCheck /> : running || waitingModel ? <HalfRingSpinner /> : <FiMinus />}
+							{isError ? <FiX /> : done ? <FiCheck /> : isActive ? <HalfRingSpinner /> : <FiMinus />}
 						</span>
 						{hasImages && (
 							<span className="toolcall-out-badge img" title={t("toolImageZoom")} aria-label="image output">
@@ -1043,7 +1012,7 @@ const ToolCallCard = memo(function ToolCallCard({
 							details={view.result?.details}
 							output={output}
 							isError={isError}
-							waiting={running || waitingModel}
+							waiting={isActive}
 						/>
 					) : isFileChange ? (
 						<FileChangeCard
@@ -1068,7 +1037,7 @@ const ToolCallCard = memo(function ToolCallCard({
 							<div className="toolcall-output-label">
 								<span>
 									{isError ? t("errorOutput") : t("output")}
-									{(running || waitingModel) && <span className="cursor" />}
+									{isActive && <span className="cursor" />}
 								</span>
 								<button
 									type="button"
