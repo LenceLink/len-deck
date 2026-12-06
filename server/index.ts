@@ -29,7 +29,7 @@ import { setBotChatHost } from "./device-center/bot-chat.js";
 import { startBotMemoryMaintenance } from "./device-center/bot-memory-scheduler.js";
 import { ALL_AGENT_TOOL_ENTRIES, effectiveDisabledAgentTools, isToolSupportedOnPlatform } from "./tool-manager.js";
 import "./patch-remote-catalog.js";
-import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync } from "node:fs";
 import { registerPromptTemplateRoutes } from "./prompt-templates.js";
 import { createQuickAskRuntime, registerQuickAskRoutes } from "./quick-ask.js";
 import { QuickAskError, readQuickAskHistoryConversation } from "./quick-ask-context.js";
@@ -41,9 +41,7 @@ import { createConnection } from "node:net";
 import { delimiter, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { randomBytes, randomUUID } from "node:crypto";
-import { registerTtsRoutes } from "./tts-routes.js";
 import express from "express";
-import { mobileCors } from "./mobile-origin.js";
 import { createMobilePushService } from "./mobile-push.js";
 import { WebSocket, WebSocketServer } from "ws";
 import { VERSION, getAgentDir } from "@earendil-works/pi-coding-agent";
@@ -62,18 +60,17 @@ import { UnifiedSessionIndex } from "./unified-sessions.js";
 import { bootstrapUnifiedSessionIndex } from "./unified-sessions-bootstrap.js";
 import { MultiEngineBroker } from "./multi-engine.js";
 import { WS_MAX_PAYLOAD_BYTES } from "./payload-limits.js";
-import { httpHostAllowed, isLoopbackHost } from "./host-guard.js";
-import { registerFileTransferRoutes } from "./file-transfer-routes.js";
+import { isLoopbackHost } from "./host-guard.js";
 import { initAttachmentStore } from "./attachment-store.js";
-import { registerSetupAndAuthRoutes } from "./routes/setup-auth-routes.js";
-import { registerFilePreviewRoutes } from "./routes/file-preview-routes.js";
 import {
 	makeWsUpgradeHandler,
 	startWsHeartbeat,
 	BROADCAST_BACKPRESSURE_MAX_BYTES,
 	type TrackedWebSocket,
 } from "./routes/ws-upgrade-routes.js";
-import { registerAssetsAndPluginsRoutes, registerWebDistRoutes } from "./routes/assets-plugins-routes.js";
+import { registerWebDistRoutes } from "./routes/assets-plugins-routes.js";
+import { registerHttpCoreRoutes, readDevNoCacheSetting, createBuildId } from "./routes/http-core-routes.js";
+import { createPluginBridge } from "./routes/plugin-bridge-routes.js";
 import { createWsEngineRoutes } from "./routes/ws-engine-routes.js";
 import { dispatchInlineMessage } from "./routes/ws-dispatch-routes.js";
 import { startControlServer } from "./control-socket.js";
@@ -85,7 +82,6 @@ import { launchOrigin, toServiceInfo } from "./launch-origin.js";
 import { acquireKernelLock, formatLockDenied, releaseKernelLock } from "../shared/instance-lock.js";
 import { buildKernelInfo, classifyKernelInstall, describeKernelInstall } from "./kernel-identity.js";
 import { isTabAllowed, parseTabs, tabsRefusal } from "./tabs.js";
-import { nativeCliDiscoveryHandler } from "./native-cli-routes.js";
 import { createOriginGuard } from "./domains/ws-origin-guard.js";
 import { refuse } from "./ws-refusal.js";
 import { MessageWindowTap, readMessageWindowConfig, resolveClientMessageWindowConfig } from "./message-window.js";
@@ -98,9 +94,7 @@ import {
 } from "./ws-pending-queue.js";
 import { loadServerStrings } from "./locales.js";
 import { PluginManager } from "./plugins.js";
-import { confirmPluginInstall, PluginInstaller } from "./plugin-installer.js";
-import { syncPluginCatalog } from "./plugin-catalog-sync.js";
-import type { ServerLang } from "./i18n.js";
+import { PluginInstaller } from "./plugin-installer.js";
 import { McpProjectRuntimeRegistry } from "./mcp-project-runtime.js";
 import { installLocalDeviceCenter, requestDeviceHub } from "./device-center/local.js";
 import { createGroupRouterRuntime } from "./device-center/group-router-runtime.js";
@@ -208,17 +202,6 @@ try {
 		);
 	}
 } catch {}
-// route runs before any client attaches). Reads the same global settings blob.
-function readDevNoCacheSetting(): boolean | undefined {
-	try {
-		const raw = readFileSync(join(DATA_DIR, "client-state.json"), "utf8");
-		const all = JSON.parse(raw) as Record<string, { settings?: { devNoCache?: unknown } }>;
-		const v = all["__settings__"]?.settings?.devNoCache;
-		return typeof v === "boolean" ? v : undefined;
-	} catch {
-		return undefined;
-	}
-}
 
 const HOST = cliFlag("--host") ?? process.env.PI_WEB_HOST ?? FILE_CFG.host ?? "127.0.0.1";
 const ALLOW_HOSTS = (process.env.PI_WEB_ALLOW_HOSTS ?? FILE_CFG.allowHosts ?? "")
@@ -253,21 +236,6 @@ function appVersion(): string {
 	return getAppVersion();
 }
 const SERVER_RUN_ID = randomUUID();
-let buildIdCache: string | null = null;
-function buildId(): string {
-	if (buildIdCache === null) {
-		try {
-			const html = readFileSync(join(webDistPath(), "index.html"), "utf8");
-			buildIdCache =
-				html.match(/<meta\s+name="pi-web-build-id"\s+content="([^"]+)"/)?.[1] ??
-				html.match(/(?:\/|\.\/)assets\/index-([A-Za-z0-9_-]+)\.js/)?.[1] ??
-				"";
-		} catch {
-			buildIdCache = "";
-		}
-	}
-	return buildIdCache;
-}
 const SESSION_DIR_ROOT = join(getAgentDir(), "sessions");
 
 const proxyInfo = initHttpProxy(getAgentDir());
@@ -340,57 +308,43 @@ const mobileOriginOptions = {
 	tokenConfigured: () => Boolean(AUTH_TOKEN),
 	authorize: (req: Parameters<typeof tokenOk>[0]) => tokenOk(req),
 };
-app.use((req, res, next) => {
-	const hostHeader = req.headers.host;
-	if (
-		typeof hostHeader === "string" &&
-		!httpHostAllowed(hostHeader, { allowHosts: ALLOW_HOSTS, hasAuthToken: Boolean(AUTH_TOKEN) })
-	) {
-		res.status(403).end("host not allowed");
-		return;
-	}
-	next();
-});
-app.use((req, res, next) => {
-	if (!deviceLanAccess.handleRequest(req, res)) next();
-});
-app.use(mobileCors(mobileOriginOptions));
-const superagentWebhookPaths = new Set(["/api/superagent/webhooks/github", "/api/superagent/webhooks/feishu"]);
-const isSuperagentWebhook = (req: { method?: string; url?: string }) =>
-	req.method === "POST" && superagentWebhookPaths.has((req.url ?? "").split("?")[0]);
-const webhookJson = express.json({
-	limit: "1mb",
-	type: () => true,
-	verify: (req, _res, buffer) => {
-		if (isSuperagentWebhook(req)) (req as IncomingMessage & { rawBody: Buffer }).rawBody = Buffer.from(buffer);
-	},
-});
-const defaultJson = express.json({ limit: "10mb" });
-app.use((req, res, next) => (isSuperagentWebhook(req) ? webhookJson : defaultJson)(req, res, next));
-
 export { setupGate };
 
-({ tokenOk } = registerSetupAndAuthRoutes(app, {
+const pkgRoot = getPkgRoot();
+
+// 核心 HTTP 管道（Host 校验 / 局域网访问 / CORS / 请求体 / 鉴权中间件 / 健康检查 / 核心路由）
+// 统一抽离到 routes/http-core-routes.ts 挂载，index.ts 只保留服务装配。
+({ tokenOk } = registerHttpCoreRoutes(app, {
+	allowHosts: ALLOW_HOSTS,
+	getAuthToken: () => AUTH_TOKEN,
+	deviceLanAccess,
+	mobileOriginOptions,
+	mobilePush,
+	setupGate,
 	dataDir: DATA_DIR,
 	host: HOST,
 	port: PORT,
-	allowHosts: ALLOW_HOSTS,
 	allowOrigins: ALLOW_ORIGINS,
-	setupGate,
-	getAuthToken: () => AUTH_TOKEN,
+	isTlsRequest,
+	isSelfAuthenticatedWebhook,
 	setAuthToken: (next) => {
 		AUTH_TOKEN = next;
 	},
-	isTlsRequest,
-	isSuperagentWebhook,
-	isSelfAuthenticatedWebhook,
 	findProxyHit: (path) => pluginMgr.findProxy(path),
 	handleSuperagentWebhook: (provider, req, res) =>
 		pluginMgr.handleHttp("superagent", "POST", `/webhooks/${provider}`, req, res),
+	getService: () => service,
+	getPluginMgr: () => pluginMgr,
+	getRemoteSshService: () => remoteSshService,
+	resolveWorkspacePath: workspacePath,
+	defaultCwd: CWD,
+	getMaxUploadBytes: (clientId) =>
+		(sharedStateStore.getSettingsSnapshot(clientId).folderUploadMaxMb ?? 32) * 1024 * 1024,
+	isTerminalTabAllowed: () => isTabAllowed("terminal", TABS),
+	pkgRoot,
+	localeBaseUrl: LOCALE_BASE_URL,
+	appVersion,
 }));
-
-mobilePush.registerRoutes(app);
-registerTtsRoutes(app);
 
 const sharedStateStore = new ClientStateStore(join(DATA_DIR, "client-state.json"));
 const unifiedSessionIndex = new UnifiedSessionIndex(DATA_DIR);
@@ -614,18 +568,7 @@ function kernelInfo() {
 }
 const TABS = parseTabs();
 
-app.get(
-	"/api/native-cli/discovery",
-	nativeCliDiscoveryHandler(() => isTabAllowed("terminal", TABS)),
-);
-
-registerFileTransferRoutes(
-	app,
-	(clientId) => service.get(clientId)?.cwd,
-	undefined,
-	(clientId) => (sharedStateStore.getSettingsSnapshot(clientId).folderUploadMaxMb ?? 32) * 1024 * 1024,
-);
-
+// /api/health 保留在入口：内核单源守卫要求它在此带 kernel 块（客户端据此判断常驻与否）。
 app.get("/api/health", (_req, res) => {
 	res.json({
 		ok: true,
@@ -634,40 +577,17 @@ app.get("/api/health", (_req, res) => {
 		engine: getEffectiveDefaultEngine(),
 		instanceName: process.env.PI_WEB_INSTANCE_NAME?.trim() || undefined,
 		faviconColor: process.env.PI_WEB_FAVICON_COLOR?.trim() || undefined,
-		// 内核身份（客户端据此判断"关掉桌面壳后这个内核还在不在、归谁托管"）。
-		// 免鉴权端点上只给"形态"，不给 pid/路径：见 server/kernel-identity.ts 的注释。
+		// 内核身份（客户端据此判断"关掉桌面壳后这个内核还在不在、归谁托管"）；免鉴权端点只给形态，不给 pid/路径。
 		kernel: kernelInfo(),
-		// 存储完整性：「文件存在但认不出」与「文件不存在」是两回事，但两者都不该只活在日志里。
-		// 只给文件名与原因（数据目录路径不出免鉴权端点）。见 server/versioned-doc.ts。
+		// 存储完整性：「文件存在但认不出」与「文件不存在」是两回事，但都不该只活在日志里（只给文件名与原因）。
 		storage: storageIntegritySnapshot(),
 		executors: backgroundExecutors.snapshotLive(),
 		unhealthy: backgroundExecutors.unhealthy(),
 	});
 });
 
-registerFilePreviewRoutes(app, {
-	defaultCwd: CWD,
-	getClientRoot: (clientId) => service.get(clientId)?.cwd,
-	getRemoteSshService: () => remoteSshService,
-	resolveWorkspacePath: workspacePath,
-});
-
-function resolvePkgRoot(): string {
-	return getPkgRoot();
-}
-const pkgRoot = resolvePkgRoot();
-
-registerAssetsAndPluginsRoutes(app, {
-	pkgRoot,
-	dataDir: DATA_DIR,
-	localeBaseUrl: LOCALE_BASE_URL,
-	appVersion,
-	getClientWorkspace: (clientId) => {
-		const cs = service.get(clientId);
-		return cs ? { cwd: cs.cwd, roots: cs.workspaceRoots } : undefined;
-	},
-	getPluginMgr: () => pluginMgr,
-});
+// 其余核心路由（原生 CLI 发现 / 文件传输 / 文件预览 / 主题与插件静态资源）已在
+// registerHttpCoreRoutes（routes/http-core-routes.ts）内统一挂载。
 const deviceDesktop = createDeviceDesktop({ app, dataDir: DATA_DIR, authorize: (req) => !AUTH_TOKEN || tokenOk(req) });
 const deviceBots = await createLocalBotRegistry(DATA_DIR);
 const deviceBotDrafts = createBotDraftStore(DATA_DIR);
@@ -808,13 +728,11 @@ setAgentBotHost({
 	cancel: (id) => deviceBotDrafts.discard(id),
 });
 const webDist = join(pkgRoot, "web", "dist");
-function webDistPath(): string {
-	return webDist;
-}
+const buildId = createBuildId(webDist);
 registerWebDistRoutes(app, {
 	pkgRoot,
 	webDist,
-	readDevNoCacheSetting,
+	readDevNoCacheSetting: () => readDevNoCacheSetting(DATA_DIR),
 	isRestartChild: Boolean(process.env[RESTART_CHILD_ENV]),
 });
 
@@ -1258,125 +1176,33 @@ const backgroundExecutors = new BackgroundExecutorRegistry({
 		else console.log(`[background] ${message}`);
 	},
 });
-async function reloadPluginsAndPush(lang?: () => ServerLang): Promise<void> {
-	await pluginMgr.reload(lang);
-	await pluginMgr.pushToAll();
-	await pluginMgr.pushCatalog();
-}
-interface PendingPathRequest {
-	resolve: (ok: boolean) => void;
-	timer: ReturnType<typeof setTimeout>;
-	recipients: Set<string>;
-}
-const pendingPathRequests = new Map<string, PendingPathRequest>();
-function pushPluginGrants(): void {
-	const grants = pluginMgr.grants.list();
-	const payload = JSON.stringify({ type: "plugin_grants", grants });
-	for (const client of wss.clients) {
-		if (client.readyState === WebSocket.OPEN) {
-			try {
-				client.send(payload);
-			} catch {}
-		}
-	}
-}
-pluginMgr.pathAccessRequester = (pluginId, dir, reason) =>
-	new Promise<boolean>((resolve) => {
-		const id = randomUUID();
-		const timer = setTimeout(() => {
-			pendingPathRequests.delete(id);
-			resolve(false);
-		}, 120_000);
-		const recipients = new Set(pluginMgr.onlineClientIds());
-		pendingPathRequests.set(id, { resolve, timer, recipients });
-		const payload = JSON.stringify({
-			type: "plugin_path_request",
-			id,
-			pluginId,
-			path: dir,
-			...(reason ? { reason } : {}),
-		});
-		for (const client of wss.clients) {
-			if (client.readyState === WebSocket.OPEN) {
-				try {
-					client.send(payload);
-				} catch {}
-			}
-		}
-	});
-
-pluginMgr.onGrantsChanged = () => pushPluginGrants();
-interface PendingPermissionRequest {
-	resolve: (ans: { ok: boolean; remember: boolean }) => void;
-	timer: ReturnType<typeof setTimeout>;
-	recipients: Set<string>;
-}
-const pendingPermissionRequests = new Map<string, PendingPermissionRequest>();
-function pushPluginPermissions(): void {
-	const payload = JSON.stringify({ type: "plugin_permissions", grants: pluginMgr.permGrants.list() });
-	for (const client of wss.clients) {
-		if (client.readyState === WebSocket.OPEN) {
-			try {
-				client.send(payload);
-			} catch {}
-		}
-	}
-}
-pluginMgr.permissionRequester = (pluginId, req) =>
-	new Promise<{ ok: boolean; remember: boolean }>((resolve) => {
-		const id = randomUUID();
-		const resolved = JSON.stringify({ type: "plugin_permission_resolved", id });
-		const timer = setTimeout(() => {
-			pendingPermissionRequests.delete(id);
-			for (const client of wss.clients) {
-				if (client.readyState === WebSocket.OPEN) {
-					try {
-						client.send(resolved);
-					} catch {}
-				}
-			}
-			resolve({ ok: false, remember: false });
-		}, 120_000);
-		const recipients = new Set(pluginMgr.onlineClientIds());
-		pendingPermissionRequests.set(id, { resolve, timer, recipients });
-		const ask = JSON.stringify({
-			type: "plugin_permission_request",
-			id,
-			pluginId,
-			family: req.family,
-			...(req.hosts ? { hosts: req.hosts } : {}),
-			...(req.models ? { models: req.models } : {}),
-			...(req.reason ? { reason: req.reason } : {}),
-		});
-		for (const client of wss.clients) {
-			if (client.readyState === WebSocket.OPEN) {
-				try {
-					client.send(ask);
-				} catch {}
-			}
-		}
-	});
-pluginMgr.onPermGrantsChanged = () => pushPluginPermissions();
-
-interface PendingDomConsent {
-	id: string;
-	pluginId: string;
-	recipients: Set<string>;
-	timer: ReturnType<typeof setTimeout>;
-}
-const pendingDomConsents = new Map<string, PendingDomConsent>();
-function findDomConsentById(id: string): PendingDomConsent | undefined {
-	for (const p of pendingDomConsents.values()) if (p.id === id) return p;
-	return undefined;
-}
-
-async function confirmPluginInstallHelper(items: Array<{ id: string; source: string }>): Promise<boolean> {
-	return confirmPluginInstall(items, {
-		permGrants: pluginMgr.permGrants,
-		permissionRequester: pluginMgr.permissionRequester,
-		onGrantsChanged: pushPluginPermissions,
-	});
-}
+// 插件桥接：审批 / 授权 / DOM 同意 / 重载推送 + 宿主 provider + 引擎回调接线，统一由 routes 模块装配。
+const pluginBridge = createPluginBridge({
+	pluginMgr,
+	wss,
+	service,
+	deviceCenter,
+	mobilePush,
+	backgroundExecutors,
+	pluginInstaller,
+	dataDir: DATA_DIR,
+	getPiServiceInstance: () => piServiceInstance,
+	activeEngines,
+	ensurePi: () => ensureEngine("pi"),
+	getMcpProjects: () => mcpProjects,
+	getScheduler: () => scheduler,
+	getScheduleQuit: () => scheduleQuit,
+});
+const {
+	reloadPluginsAndPush,
+	pushPluginGrants,
+	pushPluginPermissions,
+	findDomConsentById,
+	confirmPluginInstallHelper,
+	pendingPathRequests,
+	pendingPermissionRequests,
+	pendingDomConsents,
+} = pluginBridge;
 
 const remoteSshService = new RemoteSshService(DATA_DIR);
 setGlobalRemoteSshService(remoteSshService);
@@ -1533,59 +1359,10 @@ const mcpProjects = new McpProjectRuntimeRegistry({
 });
 ClientSession.mcpProjects = mcpProjects;
 pluginMgr.mcpProjects = mcpProjects;
-wireEngineHooks = (svc: EngineService) => {
-	svc.onNotificationEvent = async (event) => {
-		const results = await Promise.allSettled([
-			mobilePush.handleEvent(event),
-			deviceCenter.publishMobileNotification(event),
-		]);
-		for (const result of results) {
-			if (result.status === "rejected")
-				console.warn(
-					"[mobile-push] notification queue failed",
-					result.reason instanceof Error ? result.reason.message : "unknown error",
-				);
-		}
-	};
-	svc.onToolEvent = (ev) => pluginMgr.emitToolEvent(ev);
-	svc.toolGuard = {
-		pre: (req, lang) => pluginMgr.evaluateToolPre(req, lang),
-		post: (req, lang) => pluginMgr.evaluateToolPost(req, lang),
-	};
-	svc.onRunEvent = (ev) => pluginMgr.emitRunEvent(ev);
-	svc.onConversationChanged = () => pluginMgr.emitConversationChanged();
-	svc.onClientModelChanged = (snap) => pluginMgr.emitClientModelChanged(snap);
-	svc.pluginToolsProvider = (cwd) => [...pluginMgr.getAgentTools(), ...(cwd ? mcpProjects.getTools(cwd) : [])];
-	svc.pluginCommandsProvider = () => pluginMgr.listCommands();
-	svc.pluginBgTasksProvider = () => pluginMgr.bgTasks();
-	svc.pluginStopBgTask = (taskId) => pluginMgr.stopPluginBgTask(taskId);
-	svc.onClientCwdChanged = (cwd, roots) => {
-		pluginMgr.notifyCwd(cwd);
-		pluginMgr.notifyWorkspaceRoots(roots);
-	};
-	svc.onQuit = scheduleQuit;
-	if ("schedulerStore" in svc) {
-		(svc as unknown as { schedulerStore: typeof scheduler }).schedulerStore = scheduler;
-	}
-};
+wireEngineHooks = pluginBridge.wireEngineHooks;
 for (const s of activeEngines()) wireEngineHooks(s);
 
-pluginMgr.conversationProvider = (opts) => service.readConversationForPlugins?.(opts) ?? null;
-pluginMgr.workItemsProvider = (pluginId, method, args) =>
-	deviceCenter.workItems(method, { ...args, connectorId: pluginId });
-pluginMgr.chatProvider = (pluginId, req) =>
-	service.chatFromPlugin?.(pluginId, req) ?? Promise.reject(new Error("当前引擎不支持无头调用（仅标准 pi 引擎）"));
-pluginMgr.onAgentToolsChanged = () => {
-	service.applyPluginAgentTools();
-	void pluginMgr.pushToAll().catch(() => {});
-};
-pluginMgr.onCommandsChanged = () => service.applyPluginCommandCatalog();
-pluginMgr.onMarkersChanged = () => service.applyPluginMarkers?.();
-pluginMgr.onBgTasksChanged = () => service.refreshBackgroundServers();
-
 // ── 后台执行者登记：所有「无客户端连接也该活着」的组件都在这里启动 ──
-// 只影响 boot 期插件诊断文案的语言（无客户端时取不到 cs.getLang()），复用已有的 PI_WEB_LOCALE。
-const bootLang = (): string => process.env.PI_WEB_LOCALE?.trim() || "zh";
 backgroundExecutors.register({
 	id: "scheduler",
 	kind: "boot",
@@ -1598,154 +1375,9 @@ backgroundExecutors.register({
 		return { ok: true, detail: `${tasks.length} task(s), ${enabled} enabled`, stats: { tasks: tasks.length, enabled } };
 	},
 });
-backgroundExecutors.register({
-	id: "plugins:always-on",
-	kind: "boot",
-	// 激活失败通常是暂时的（数据目录瞬断 / 外部依赖未就绪）：5min 冷却、最多 3 次，之后只报警。
-	restart: "on-failure",
-	start: async () => {
-		const plugins = await pluginMgr.rescanAlwaysOn(bootLang);
-		const alwaysOn = plugins.filter((p) => p.alwaysOn === true);
-		const failed = alwaysOn.filter((p) => p.error);
-		if (failed.length > 0) {
-			throw new Error(
-				`${failed.length}/${alwaysOn.length} alwaysOn plugin(s) failed: ${failed.map((p) => p.id).join(", ")}`,
-			);
-		}
-	},
-	health: () => {
-		const loaded = pluginMgr.alwaysOnSnapshot();
-		const broken = loaded.filter((p) => !p.active);
-		// 出站/入站的死信与积压是「静默失败」的唯一可观测出口，一起进 health。
-		const delivery = pluginMgr.deliveryStats();
-		const deadLetters = delivery.totalDead;
-		return {
-			ok: broken.length === 0,
-			detail:
-				broken.length > 0
-					? `${broken.length}/${loaded.length} alwaysOn plugin(s) not active: ${broken.map((p) => p.id).join(", ")}`
-					: `${loaded.length} alwaysOn plugin(s) active; outbox queued ${delivery.totalQueued}, dead letters ${deadLetters}`,
-			stats: {
-				active: loaded.length - broken.length,
-				total: loaded.length,
-				ids: loaded.map((p) => p.id),
-				outbox: delivery.plugins,
-				outboxQueued: delivery.totalQueued,
-				deadLetters,
-			},
-		};
-	},
-});
-{
-	const pm = pluginMgr as unknown as Record<string, unknown>;
-	type PluginConvListItem = { id: string; title: string; cwd: string; kind: string; isStreaming: boolean };
-	type PluginListerClient = {
-		listRunningForPlugins?: () => PluginConvListItem[];
-		listHistoryForPlugins?: (limit?: number) => Promise<PluginConvListItem[]>;
-	};
-	type PluginSearchClient = {
-		searchForPlugins?: (q: string, n?: number) => Promise<{ id: string; title: string }[]>;
-	};
-	type PluginWriteClient = {
-		writeForPlugins?: (cid: string, t: string) => Promise<{ ok: boolean; error?: string }>;
-	};
-	type PluginModelsClient = {
-		listModelsForPlugins?: () => Promise<{ id: string; provider: string; vision: boolean }[]>;
-	};
-	type PluginAbortClient = {
-		abortForPlugins?: (cid: string) => Promise<{ ok: boolean; error?: string }>;
-	};
-	type PluginSteerClient = {
-		steerForPlugins?: (cid: string, t: string) => Promise<{ ok: boolean; error?: string }>;
-	};
-	const pickClient = (): ReturnType<AgentService["pluginClient"]> => {
-		try {
-			return piServiceInstance ? piServiceInstance.pluginClient() : undefined;
-		} catch {
-			return undefined;
-		}
-	};
-	(pm as any).conversationLister = async () => {
-		try {
-			const cs = pickClient() as PluginListerClient | undefined;
-			if (!cs) return [];
-			const running = typeof cs.listRunningForPlugins === "function" ? cs.listRunningForPlugins() : [];
-			const history = typeof cs.listHistoryForPlugins === "function" ? await cs.listHistoryForPlugins(50) : [];
-			return [...running, ...history];
-		} catch {
-			return [];
-		}
-	};
-	(pm as any).conversationSearcher = async (query: string, limit?: number) => {
-		try {
-			const cs = pickClient() as PluginSearchClient | undefined;
-			if (!cs || typeof cs.searchForPlugins !== "function") return [];
-			return await cs.searchForPlugins(query, limit ?? 20);
-		} catch {
-			return [];
-		}
-	};
-	(pm as any).conversationWriter = async (id: string, text: string) => {
-		try {
-			const cs = pickClient() as PluginWriteClient | undefined;
-			if (!cs || typeof cs.writeForPlugins !== "function")
-				return { ok: false, error: "当前引擎不支持对话投递（仅标准 pi 引擎）" };
-			return await cs.writeForPlugins(id, text);
-		} catch (err) {
-			return { ok: false, error: (err as Error).message };
-		}
-	};
-	(pm as any).modelLister = async () => {
-		try {
-			const cs = pickClient() as PluginModelsClient | undefined;
-			if (!cs || typeof cs.listModelsForPlugins !== "function") return [];
-			return await cs.listModelsForPlugins();
-		} catch {
-			return [];
-		}
-	};
-	(pm as any).runSteerer = async (id: string, text: string) => {
-		try {
-			const cs = pickClient() as PluginSteerClient | undefined;
-			if (!cs || typeof cs.steerForPlugins !== "function") return { ok: false, error: "not supported" };
-			return await cs.steerForPlugins(id, text);
-		} catch (err) {
-			return { ok: false, error: (err as Error).message };
-		}
-	};
-	(pm as any).runAborter = async (id: string) => {
-		try {
-			if (id.startsWith("pr-")) {
-				if (!piServiceInstance) return { ok: false, error: "not supported" };
-				return await piServiceInstance.abortPluginRun(id);
-			}
-			const cs = pickClient() as PluginAbortClient | undefined;
-			if (!cs || typeof cs.abortForPlugins !== "function") return { ok: false, error: "not supported" };
-			return await cs.abortForPlugins(id);
-		} catch (err) {
-			return { ok: false, error: (err as Error).message };
-		}
-	};
-	(pm as any).llmProvider = async (pluginId: string, req: unknown) => {
-		try {
-			for (const s of activeEngines()) {
-				if (s && typeof (s as any).completeForPlugins === "function") {
-					return await (s as any).completeForPlugins(pluginId, (req ?? {}) as { prompt?: string });
-				}
-			}
-			const svc = ensureEngine("pi") as unknown as {
-				completeForPlugins?: (
-					pluginId: string,
-					req: { prompt?: string; system?: string; model?: string; maxChars?: number; timeoutMs?: number },
-				) => Promise<{ ok: boolean; text?: string; model?: string; error?: string }>;
-			};
-			if (typeof svc.completeForPlugins !== "function") return { ok: false, error: "当前引擎不支持 LLM 直调" };
-			return await svc.completeForPlugins(pluginId, (req ?? {}) as { prompt?: string });
-		} catch (err) {
-			return { ok: false, error: (err as Error).message };
-		}
-	};
-}
+pluginBridge.registerAlwaysOnExecutor();
+// 插件宿主 provider（对话列表/搜索/写入、模型、中断、引导、LLM 直调）
+// 已移入 createPluginBridge（routes/plugin-bridge-routes.ts）。
 
 function scheduleQuit(): boolean {
 	const isLaunchd = process.platform === "darwin" && process.ppid === 1;
@@ -2477,41 +2109,8 @@ httpServer.listen(PORT, HOST, () => {
 
 scheduleUploadCleanup();
 
-const OFFICIAL_PLUGIN_CATALOG_URL = "https://xing-shuyin.github.io/pi-web-ui-plugins/catalog.json";
-const BOOT_CATALOG_URL =
-	process.env.PI_WEB_PLUGIN_CATALOG_URL === undefined
-		? OFFICIAL_PLUGIN_CATALOG_URL
-		: process.env.PI_WEB_PLUGIN_CATALOG_URL.trim();
-const bootCatalogDisabled = !BOOT_CATALOG_URL || /^(0|off|false|no)$/i.test(BOOT_CATALOG_URL);
-const autoInstall = /^(1|true|yes)$/i.test(process.env.PI_WEB_PLUGIN_CATALOG_INSTALL ?? "");
-
-if (!bootCatalogDisabled) {
-	void syncPluginCatalog(
-		BOOT_CATALOG_URL,
-		{ install: autoInstall },
-		{
-			customCatalogPath: pluginMgr.customCatalogPath,
-			communityCatalogPath: pluginMgr.communityCatalogPath,
-			pluginsDir: join(DATA_DIR, "plugins"),
-			installer: pluginInstaller,
-			afterWrite: () => (autoInstall ? reloadPluginsAndPush() : pluginMgr.pushCatalog()),
-		},
-	).then((r) => {
-		if (!r.ok) {
-			console.warn(`[catalog] 插件目录预同步失败（不阻断启动）: ${r.error}`);
-			return;
-		}
-		if (autoInstall) {
-			const bad = (r.installed ?? []).filter((i) => !i.ok);
-			console.log(
-				`[catalog] 插件目录预同步完成：安装 ${(r.installed ?? []).length - bad.length} 成功 / ${bad.length} 失败` +
-					(bad.length ? `：${bad.map((i) => `${i.id}(${i.error ?? "?"})`).join("；")}` : ""),
-			);
-		} else {
-			console.log(`[catalog] 插件市场列表预同步完成（共 ${(r.entries ?? []).length} 个条目，按需安装）`);
-		}
-	});
-}
+// 插件市场目录预同步已移入 pluginBridge.startCatalogSync（routes/plugin-bridge-routes.ts）。
+pluginBridge.startCatalogSync();
 
 const stopControl = startControlServer({
 	service,

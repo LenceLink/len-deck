@@ -55,7 +55,6 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 	"web/src/components/SettingsModal.tsx": 1648,
 	"web/src/components/SubagentInspectorView.tsx": 721,
 	"web/src/components/TerminalPanel.tsx": 1166,
-	"web/src/components/ToolCallBlock.tsx": 1364,
 	"web/src/components/TopBar.tsx": 1274,
 	"web/src/components/TurnReviewDrawer.tsx": 726,
 	"web/src/components/canvas/CanvasNodeCard.tsx": 802,
@@ -77,7 +76,7 @@ const LEGACY_SERVER_LINE_BASELINE: Record<string, number> = {
 	"server/agent-service.ts": 17363,
 	"server/universal/universal-session.ts": 7842,
 	"server/dsh/dsh-agent-service.ts": 5897,
-	"server/index.ts": 2612,
+	"server/index.ts": 2196,
 	"server/plugins.ts": 5110,
 	"server/device-center/hub.ts": 4313,
 };
@@ -400,7 +399,7 @@ describe("architecture boundaries", () => {
 		]);
 	});
 
-	it("前端子目录（chat / hooks / settings / left-panel / scm / topbar / right-panel / tool-inspector）禁止反向引用顶层入口且行数 <= 600", () => {
+	it("前端子目录（chat / hooks / settings / left-panel / scm / topbar / right-panel / tool-inspector / tool-call）禁止反向引用顶层入口且行数 <= 600", () => {
 		const guardedDirs = [
 			join(webSrcDir, "chat"),
 			join(webSrcDir, "hooks"),
@@ -410,6 +409,7 @@ describe("architecture boundaries", () => {
 			join(webSrcDir, "components", "topbar"),
 			join(webSrcDir, "components", "right-panel"),
 			join(webSrcDir, "components", "tool-inspector"),
+			join(webSrcDir, "components", "tool-call"),
 		];
 		const files = guardedDirs.flatMap((d) => walkSourceFiles(d, [".ts", ".tsx"]));
 		expect(files.length).toBeGreaterThan(0);

@@ -109,18 +109,61 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 
 	const workScrollRef = useRef<HTMLDivElement>(null);
 	const stickWorkBottomRef = useRef(true);
+	const workTouchingRef = useRef(false);
+	const workTouchLastYRef = useRef<number | null>(null);
+	const workProgUntilRef = useRef(0);
 	useLayoutEffect(() => {
-		if (!expanded || !isWorking || !stickWorkBottomRef.current) return;
+		if (!expanded || !isWorking || !stickWorkBottomRef.current || workTouchingRef.current) return;
 		const el = workScrollRef.current;
-		if (el) el.scrollTop = el.scrollHeight;
+		if (!el) return;
+		workProgUntilRef.current = performance.now() + 80;
+		el.scrollTop = el.scrollHeight;
 	}, [expanded, isWorking, msgs]);
 
 	const handleWorkScroll = () => {
 		const el = workScrollRef.current;
 		if (!el) return;
-		const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
+		if (performance.now() < workProgUntilRef.current) return;
+		const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+		if (workTouchingRef.current) {
+			if (gap > 8) {
+				stickWorkBottomRef.current = false;
+				userInspectedRef.current = true;
+			}
+			return;
+		}
+		const nearBottom = gap < 12;
 		stickWorkBottomRef.current = nearBottom;
 		if (!nearBottom) userInspectedRef.current = true;
+	};
+
+	const handleWorkTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+		workTouchingRef.current = true;
+		workTouchLastYRef.current = e.touches[0]?.clientY ?? null;
+	};
+
+	const handleWorkTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+		const y = e.touches[0]?.clientY;
+		if (y === undefined) return;
+		const prevY = workTouchLastYRef.current;
+		workTouchLastYRef.current = y;
+		// 手指向下划（想往上翻看历史过程卡片）时立即脱离吸底，绝不再被流式思考强拉回底
+		if (prevY !== null && y - prevY > 4) {
+			stickWorkBottomRef.current = false;
+			userInspectedRef.current = true;
+		}
+	};
+
+	const handleWorkTouchEnd = () => {
+		workTouchingRef.current = false;
+		workTouchLastYRef.current = null;
+	};
+
+	const handleWorkWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+		if (e.deltaY < 0) {
+			stickWorkBottomRef.current = false;
+			userInspectedRef.current = true;
+		}
 	};
 
 	const handleWorkClickCapture = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -421,6 +464,11 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 					className="work-cluster-scroll"
 					ref={workScrollRef}
 					onScroll={handleWorkScroll}
+					onTouchStart={handleWorkTouchStart}
+					onTouchMove={handleWorkTouchMove}
+					onTouchEnd={handleWorkTouchEnd}
+					onTouchCancel={handleWorkTouchEnd}
+					onWheel={handleWorkWheel}
 					onClickCapture={handleWorkClickCapture}
 				>
 					{split.work.map((m) => renderCard(m, isDenseWork))}
