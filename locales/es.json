@@ -1923,6 +1923,8 @@
 		"questionnaireOffHint": "Desactivado: el modelo ya no puede mostrarle cuadros de diálogo de preguntas",
 		"parallelReminderEnabled": "Aviso de trabajo en paralelo en el mismo proyecto",
 		"parallelReminderEnabledDesc": "Cuando otra conversación se está ejecutando en el mismo proyecto, avisar una vez antes de empezar un nuevo turno (activado por defecto). El aviso también pide a la IA que evalúe conflictos y te pregunte si duda: seguir en paralelo / esperar / solo mirar.",
+		"autoResumeOnRestart": "Auto-resume running conversations after restart",
+		"autoResumeOnRestartDesc": "When enabled (default), conversations that were actively running before a graceful server restart are automatically resumed in the background across all engines and reattach seamlessly when you reconnect. Manually stopped runs or interruptions older than 12 hours are never auto-resumed.",
 		"parallelReminderOffHint": "Desactivado: sin avisos de trabajo en paralelo; la IA tampoco recibe el aviso de conflicto",
 		"browserPageEnabledDesc": "Permite que el modelo actúe en las páginas que autorices en la extensión page-picker (browser_page: leer / clic / escribir / desplazar / navegar; eval tiene su propio interruptor).",
 		"browserPageOffHint": "Desactivado: el modelo ya no puede hacer clic en tus páginas ni ejecutar scripts en ellas",

@@ -552,6 +552,7 @@ export class SettingsService {
 				approvalRules: this.approvalRules?.list() ?? [],
 				questionnaireEnabled: legacyTools.questionnaireEnabled,
 				parallelReminderEnabled: this.settings.parallelReminderEnabled ?? true,
+				autoResumeOnRestart: this.settings.autoResumeOnRestart ?? true,
 				goalModeEnabled: this.settings.goalModeEnabled,
 				devNoCache: this.settings.devNoCache ?? this.defaultDevNoCache(),
 				autoReload: this.settings.autoReload ?? this.defaultDevNoCache(),
@@ -713,6 +714,7 @@ export class SettingsService {
 		toolApprovalPresentation?: "queue" | "all" | "manual";
 		questionTimeoutSeconds?: number;
 		parallelReminderEnabled?: boolean;
+		autoResumeOnRestart?: boolean;
 		goalModeEnabled?: boolean;
 		thinkingWrap?: boolean;
 		toolAutoCollapse?: boolean;
@@ -913,6 +915,9 @@ export class SettingsService {
 		}
 		if (partial.parallelReminderEnabled !== undefined) {
 			next.parallelReminderEnabled = partial.parallelReminderEnabled;
+		}
+		if (partial.autoResumeOnRestart !== undefined) {
+			next.autoResumeOnRestart = partial.autoResumeOnRestart;
 		}
 		if (partial.devNoCache !== undefined) {
 			next.devNoCache = partial.devNoCache;

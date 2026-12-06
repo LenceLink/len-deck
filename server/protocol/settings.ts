@@ -375,6 +375,8 @@ export interface UiSettingsState {
 	approvalPolicy: UiApprovalPolicyState;
 	approvalRules: UiApprovalRule[];
 	parallelReminderEnabled: boolean;
+	/** 服务重启后自动在后台继续之前进行中的会话（默认开启） */
+	autoResumeOnRestart?: boolean;
 	goalModeEnabled: boolean;
 	thinkingWrap: boolean;
 	toolAutoCollapse?: boolean;

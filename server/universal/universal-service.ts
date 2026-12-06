@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import type { EngineService, DispatchSession } from "../engine-service.js";
 import type { ServerMessage, UiServiceInfo, AgentEngineCapabilities, BgServer } from "../protocol.js";
 import { normalizePathKey, type ClientStateStore } from "../client-state.js";
+import { RESTART_RESUME_PROMPT, runEngineInterruptedResume } from "../domains/restart-resume.js";
 import type { PluginCommandDef } from "../plugins.js";
 import { UniversalSessionStore } from "./session-store.js";
 import { UniversalSession } from "./universal-session.js";
@@ -20,6 +21,7 @@ export class UniversalAgentService implements EngineService {
 	private readonly stateStore?: ClientStateStore;
 	private readonly driverFactory: DriverFactory;
 	readonly sessions = new Map<string, UniversalSession>();
+	private readonly pending = new Map<string, Promise<UniversalSession>>();
 	private readonly agentDir?: string;
 	private readonly engine: string;
 
@@ -50,49 +52,84 @@ export class UniversalAgentService implements EngineService {
 	async attach(clientId: string, send: (msg: ServerMessage) => void): Promise<DispatchSession> {
 		let session = this.sessions.get(clientId);
 		if (!session) {
-			let effectiveCwd = this.cwd;
-			const saved = this.stateStore?.get(clientId);
-			const engineSaved = this.stateStore?.getEngineSession?.(clientId, this.engine);
-			const candidateCwd = engineSaved?.cwd || (this.engine !== "agy-quick" ? saved?.lastCwd : undefined);
-			// agy-quick 固定以自身默认工作目录（如 ~/lbrain/mode/quick）作为初始目录，不被其他引擎留下的全局 lastCwd 覆盖
-			if (candidateCwd && candidateCwd !== this.cwd) {
-				try {
-					if (existsSync(candidateCwd)) {
-						effectiveCwd = candidateCwd;
+			const inflight = this.pending.get(clientId);
+			if (inflight) {
+				session = await inflight;
+			} else {
+				const creating = Promise.resolve().then(() => {
+					let effectiveCwd = this.cwd;
+					const saved = this.stateStore?.get(clientId);
+					const engineSaved = this.stateStore?.getEngineSession?.(clientId, this.engine);
+					const candidateCwd = engineSaved?.cwd || (this.engine !== "agy-quick" ? saved?.lastCwd : undefined);
+					// agy-quick 固定以自身默认工作目录（如 ~/lbrain/mode/quick）作为初始目录，不被其他引擎留下的全局 lastCwd 覆盖
+					if (candidateCwd && candidateCwd !== this.cwd) {
+						try {
+							if (existsSync(candidateCwd)) {
+								effectiveCwd = candidateCwd;
+							}
+						} catch {}
 					}
-				} catch {}
-			}
-			if (typeof this.stateStore?.remember === "function") {
-				this.stateStore.remember(clientId, effectiveCwd, { promote: false });
-			}
+					if (typeof this.stateStore?.remember === "function") {
+						this.stateStore.remember(clientId, effectiveCwd, { promote: false });
+					}
 
-			const driver = this.driverFactory(effectiveCwd);
-			session = new UniversalSession({
-				clientId,
-				cwd: effectiveCwd,
-				dataDir: this.dataDir,
-				agentDir: this.agentDir,
-				send,
-				store: this.createScopedStore(clientId),
-				stateStore: this.stateStore,
-				driver,
-				driverFactory: this.driverFactory,
-				engine: this.engine,
-				initialConvId: engineSaved?.sessionRef,
-				pluginCommandsProvider: () => this.pluginCommandsProvider?.() ?? [],
-				onQuit: () => this.onQuit?.() ?? false,
-				findStreamingPeer: (cwd, convId) => this.findStreamingPeer(clientId, cwd, convId),
-				listPeerStreamingTurns: () => this.listPeerStreamingTurns(clientId),
-				notifyPeerViewers: (cwd, convId, opts) => this.notifyPeerViewers(clientId, cwd, convId, opts),
-				broadcastPeerDelta: (cwd, convId, msg) => this.broadcastPeerDelta(clientId, cwd, convId, msg),
-				listPeerBgTasks: () => this.listPeerBgTasks(clientId),
-			});
-			this.sessions.set(clientId, session);
-			session.attachSink(send);
-		} else {
-			session.attachSink(send);
+					const driver = this.driverFactory(effectiveCwd);
+					const created = new UniversalSession({
+						clientId,
+						cwd: effectiveCwd,
+						dataDir: this.dataDir,
+						agentDir: this.agentDir,
+						send,
+						store: this.createScopedStore(clientId),
+						stateStore: this.stateStore,
+						driver,
+						driverFactory: this.driverFactory,
+						engine: this.engine,
+						initialConvId: engineSaved?.sessionRef,
+						pluginCommandsProvider: () => this.pluginCommandsProvider?.() ?? [],
+						onQuit: () => this.onQuit?.() ?? false,
+						findStreamingPeer: (cwd, convId) => this.findStreamingPeer(clientId, cwd, convId),
+						listPeerStreamingTurns: () => this.listPeerStreamingTurns(clientId),
+						notifyPeerViewers: (cwd, convId, opts) => this.notifyPeerViewers(clientId, cwd, convId, opts),
+						broadcastPeerDelta: (cwd, convId, msg) => this.broadcastPeerDelta(clientId, cwd, convId, msg),
+						listPeerBgTasks: () => this.listPeerBgTasks(clientId),
+					});
+					this.sessions.set(clientId, created);
+					return created;
+				});
+				this.pending.set(clientId, creating);
+				try {
+					session = await creating;
+				} finally {
+					this.pending.delete(clientId);
+				}
+			}
 		}
+		session.attachSink(send);
+		void this.triggerInterruptedResume(clientId, session).catch(() => {});
 		return session;
+	}
+
+	private async triggerInterruptedResume(clientId: string, session: UniversalSession): Promise<void> {
+		if (!this.stateStore || session.isDisposed) return;
+		await runEngineInterruptedResume({
+			clientId,
+			engineId: this.engine,
+			stateStore: this.stateStore,
+			isQuiesced: () => this.quiesced || session.isDisposed,
+			emitNotice: (msg) => session.emitNotice(msg.level, msg.text, msg.textEn),
+			restoreAndContinue: async (entry) => {
+				if (
+					entry.cwd &&
+					normalizePathKey(entry.cwd) !== normalizePathKey(session.currentCwd) &&
+					existsSync(entry.cwd)
+				) {
+					await session.setCwd(entry.cwd);
+				}
+				await session.switchSession("", entry.sessionId);
+				void session.prompt(RESTART_RESUME_PROMPT).catch(() => {});
+			},
+		});
 	}
 
 	detach(clientId: string, send?: (msg: ServerMessage) => void): void {
@@ -146,7 +183,12 @@ export class UniversalAgentService implements EngineService {
 	/**
 	 * 将某客户端的对话变更（新增/更新/重命名/删除）通知同工作目录下的其他客户端
 	 */
-	private notifyConversationChange(sourceClientId: string, cwd: string, convId: string, kind: "updated" | "deleted"): void {
+	private notifyConversationChange(
+		sourceClientId: string,
+		cwd: string,
+		convId: string,
+		kind: "updated" | "deleted",
+	): void {
 		if (!cwd || !convId) return;
 		const targetCwdKey = normalizePathKey(cwd);
 		for (const [otherClientId, session] of this.sessions.entries()) {
@@ -194,11 +236,7 @@ export class UniversalAgentService implements EngineService {
 			const sameCwd = normalizePathKey(session.currentCwd) === targetCwdKey;
 			if (!sameCwd && !opts?.refreshSessions) continue;
 			try {
-				session.acceptPeerConversationUpdate(
-					cwd,
-					convId,
-					sameCwd ? opts : { refreshSessions: true },
-				);
+				session.acceptPeerConversationUpdate(cwd, convId, sameCwd ? opts : { refreshSessions: true });
 			} catch {}
 		}
 	}
@@ -218,13 +256,43 @@ export class UniversalAgentService implements EngineService {
 	}
 
 	async disposeAll(): Promise<void> {
+		this.recordInterruptedRuns();
 		for (const session of this.sessions.values()) {
 			session.dispose();
 		}
 		this.sessions.clear();
 	}
 
-	recordInterruptedRuns(): void {}
+	recordInterruptedRuns(): void {
+		if (!this.stateStore) return;
+		const now = Date.now();
+		for (const [clientId, session] of this.sessions.entries()) {
+			if (!session || session.isDisposed) continue;
+			try {
+				const running = session.listLocalStreamingTurns();
+				if (running.length === 0) continue;
+				this.stateStore.saveInterrupted(
+					clientId,
+					running.map(({ cwd, conv }) => ({
+						title: conv.title || "Untitled",
+						cwd,
+						at: now,
+						engineId: this.engine,
+						sessionId: conv.id,
+					})),
+					this.engine,
+				);
+			} catch {}
+		}
+	}
+
+	async resumeInterruptedInBackground(clientId: string): Promise<void> {
+		if (this.quiesced) return;
+		const noop = () => {};
+		const session = (await this.attach(clientId, noop)) as UniversalSession;
+		session.detachSink(noop);
+		await this.triggerInterruptedResume(clientId, session);
+	}
 
 	noteSocketOpen(): void {
 		this.socketCount++;

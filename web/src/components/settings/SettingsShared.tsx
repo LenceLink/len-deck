@@ -232,6 +232,7 @@ export interface SettingsPatch extends QuickAskPatch, BotDraftPatch {
 	questionTimeoutSeconds?: number;
 	goalModeEnabled?: boolean;
 	parallelReminderEnabled?: boolean;
+	autoResumeOnRestart?: boolean;
 	thinkingWrap?: boolean;
 	toolAutoCollapse?: boolean;
 	toolsWrap?: boolean;

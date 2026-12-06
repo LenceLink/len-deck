@@ -397,6 +397,8 @@ export interface EngineService {
 	get(clientId: string): DispatchSession | undefined;
 	disposeAll(): Promise<void>;
 	recordInterruptedRuns(): void;
+	/** 服务启动后在后台按原 clientId 恢复并继续该引擎之前被中断的会话 */
+	resumeInterruptedInBackground?(clientId: string): Promise<void>;
 	noteSocketOpen(): void;
 	noteSocketClose(): void;
 	isQuiesced(): boolean;

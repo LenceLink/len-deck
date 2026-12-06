@@ -56,6 +56,7 @@ import {
 	syncBillionContextProxyState,
 } from "./domains/billion-context-proxy.js";
 import { ClientStateStore } from "./client-state.js";
+import { scheduleBackgroundRestartResume } from "./domains/restart-resume.js";
 import { UnifiedSessionIndex } from "./unified-sessions.js";
 import { bootstrapUnifiedSessionIndex } from "./unified-sessions-bootstrap.js";
 import { MultiEngineBroker } from "./multi-engine.js";
@@ -2092,6 +2093,12 @@ httpServer.listen(PORT, HOST, () => {
 		.then(() => backgroundExecutors.probe())
 		.then(() => backgroundExecutors.startProbing())
 		.catch((err) => console.warn(`[background] start failed: ${(err as Error).message}`));
+	// 服务启动后自动在后台继续重启前正在运行中的全引擎会话（按原 clientId 挂载，原客户端重连无缝接回）。
+	void scheduleBackgroundRestartResume({
+		stateStore: sharedStateStore,
+		ensureEngine: (engineId) => ensureEngine(engineId as EngineId),
+		isQuiesced: () => service.isQuiesced(),
+	}).catch((err) => console.warn(`[restart-resume] startup resume failed: ${(err as Error).message}`));
 });
 
 scheduleUploadCleanup();

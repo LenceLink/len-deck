@@ -282,6 +282,7 @@ const PRESET_FIELD_KINDS = {
 	planModePrompt: "text",
 	goalModeEnabled: "bool",
 	parallelReminderEnabled: "bool",
+	autoResumeOnRestart: "bool",
 	uiLayout: "uiLayout",
 	disabledPlugins: "list",
 	thinkingWrap: "bool",

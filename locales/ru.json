@@ -1923,6 +1923,8 @@
 		"questionnaireOffHint": "Отключено: модель больше не может показывать Вам диалоги вопросов/опросов",
 		"parallelReminderEnabled": "Напоминание о параллельной работе в том же проекте",
 		"parallelReminderEnabledDesc": "Когда в том же проекте выполняется другой диалог, один раз напомнить перед началом нового витка (включено по умолчанию). Напоминание также просит ИИ оценить конфликты и спросить вас при сомнениях: продолжать параллельно / подождать / только наблюдать.",
+		"autoResumeOnRestart": "Auto-resume running conversations after restart",
+		"autoResumeOnRestartDesc": "When enabled (default), conversations that were actively running before a graceful server restart are automatically resumed in the background across all engines and reattach seamlessly when you reconnect. Manually stopped runs or interruptions older than 12 hours are never auto-resumed.",
 		"parallelReminderOffHint": "Выключено: напоминаний о параллельной работе нет; ИИ тоже не получает подсказку о конфликте",
 		"browserPageEnabledDesc": "Разрешить модели действовать на страницах, которые вы разрешили в расширении page-picker (browser_page: чтение / клик / ввод / прокрутка / переход; у eval отдельный переключатель).",
 		"browserPageOffHint": "Отключено: модель больше не может кликать по вашим страницам и выполнять в них скрипты",

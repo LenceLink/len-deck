@@ -90,6 +90,7 @@ export const PRESET_FIELD_GROUPS = {
 		"planModePrompt",
 		"goalModeEnabled",
 		"parallelReminderEnabled",
+		"autoResumeOnRestart",
 	],
 	ui: [
 		"uiLayout",
@@ -527,6 +528,12 @@ export const PRESET_FIELD_META = {
 		hintZh: "多个标签页同时编辑同一会话时的冲突告警",
 		hintEn: "Warn when multiple tabs edit the same session",
 	},
+	autoResumeOnRestart: {
+		labelZh: "服务重启后自动继续运行中对话",
+		labelEn: "Auto-resume Running Conversations on Restart",
+		hintZh: "服务优雅重启完成后在后台自动恢复并继续之前进行中的对话",
+		hintEn: "Automatically resume interrupted conversations in the background after a graceful restart",
+	},
 	uiLayout: {
 		labelZh: "界面布局与图标排列",
 		labelEn: "UI Layout & Icons",
@@ -572,7 +579,8 @@ export const PRESET_FIELD_META = {
 	billionContextEnabled: {
 		labelZh: "Antigravity 上下文压缩 (billion-context)",
 		labelEn: "Antigravity Context Compression (billion-context)",
-		hintZh: "开启后为 Antigravity CLI (agy) 启动本地 billion-context 代理并改写 CLOUD_CODE_URL 进行上下文压缩；默认关闭",
+		hintZh:
+			"开启后为 Antigravity CLI (agy) 启动本地 billion-context 代理并改写 CLOUD_CODE_URL 进行上下文压缩；默认关闭",
 		hintEn: "Run a local billion-context proxy for agy and rewrite CLOUD_CODE_URL; off by default",
 	},
 	agyReviewAutoApprove: {
@@ -585,19 +593,23 @@ export const PRESET_FIELD_META = {
 		labelZh: "启用 agy 原生回滚（实验性）",
 		labelEn: "Enable Native agy Rollback (Experimental)",
 		hintZh: "开启后编辑/重问消息时调用 agy 原生回滚接口保留前缀缓存；不兼容或失败时将直接报错提示（默认关闭）",
-		hintEn: "Use native agy rollback on message edit to preserve prefix cache; reports an error directly if incompatible or failed (off by default)",
+		hintEn:
+			"Use native agy rollback on message edit to preserve prefix cache; reports an error directly if incompatible or failed (off by default)",
 	},
 	agySteerOnSend: {
 		labelZh: "生成中发送自动插队（agy Steer）",
 		labelEn: "Steer on Send While Streaming (agy)",
-		hintZh: "开启后在 agy 生成中发送消息默认走插队注入（缓冲延迟内可撤回，不中断当前生成）；关闭则走普通排队（默认关闭）",
-		hintEn: "Inject messages mid-turn via agy steer by default while streaming (undoable during buffer delay, no abort); queue for next turn when off (off by default)",
+		hintZh:
+			"开启后在 agy 生成中发送消息默认走插队注入（缓冲延迟内可撤回，不中断当前生成）；关闭则走普通排队（默认关闭）",
+		hintEn:
+			"Inject messages mid-turn via agy steer by default while streaming (undoable during buffer delay, no abort); queue for next turn when off (off by default)",
 	},
 	agySteerDelaySec: {
 		labelZh: "Steer 延迟发送时间（秒）",
 		labelEn: "Steer Send Delay (seconds)",
 		hintZh: "开启生成中自动插队后，消息进入 Steer 队列后等待多少秒再注入底层引擎（0–60 秒，默认 1.5 秒；0 为立即发送）",
-		hintEn: "Seconds to wait before injecting a queued steer message into the engine while streaming (0–60s, default 1.5s; 0 sends immediately)",
+		hintEn:
+			"Seconds to wait before injecting a queued steer message into the engine while streaming (0–60s, default 1.5s; 0 sends immediately)",
 	},
 	toolImagesEnabled: {
 		labelZh: "工具调用图片渲染",
@@ -689,8 +701,10 @@ export const PRESET_FIELD_META = {
 	claudePermissionMode: {
 		labelZh: "引擎权限模式",
 		labelEn: "Engine Permission Mode",
-		hintZh: "Claude 与 CodeBuddy 共用此项；各引擎只采用自己支持的值：auto 走内置 AI 审查器，bypassPermissions 跳过全部检查，default 每次询问",
-		hintEn: "Shared by Claude and CodeBuddy; each engine keeps only the values it supports: auto = built-in AI reviewer, bypassPermissions skips every check, default asks every time",
+		hintZh:
+			"Claude 与 CodeBuddy 共用此项；各引擎只采用自己支持的值：auto 走内置 AI 审查器，bypassPermissions 跳过全部检查，default 每次询问",
+		hintEn:
+			"Shared by Claude and CodeBuddy; each engine keeps only the values it supports: auto = built-in AI reviewer, bypassPermissions skips every check, default asks every time",
 	},
 } as const satisfies Record<PresetFieldName, PresetFieldInfo>;
 

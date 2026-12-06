@@ -195,6 +195,7 @@ import {
 	INTERRUPTED_RESUME_TTL_MS,
 	RECENT_PROJECTS_MAX,
 } from "./client-state.js";
+import { RESTART_RESUME_PROMPT, runEngineInterruptedResume } from "./domains/restart-resume.js";
 import { isTraditionalLocale, pick, resolveServerLang, type ServerLang } from "./i18n.js";
 import {
 	SubagentTemplatesStore,
@@ -5684,66 +5685,30 @@ export class ClientSession {
 		opts?: { clientId?: string },
 	): Promise<void> {
 		const clientId = opts?.clientId ?? this.clientId;
-		const store = clientId ? this.stateStore : undefined;
-		// 源优先用「还没 ack 的记录」（成功后才会被 drop），拿不到就退回调用方给的那份。
-		let persisted: { title: string; cwd: string; at: number; sessionFile?: string }[] = [];
-		if (store && typeof store.listInterrupted === "function") persisted = store.listInterrupted(clientId!);
-		const source = persisted.length > 0 ? persisted : (list ?? []);
-		if (source.length === 0) return;
-		const now = Date.now();
-		const stale = source.filter((r) => r.sessionFile && now - r.at > INTERRUPTED_RESUME_TTL_MS);
-		const fresh = source.filter((r) => !r.sessionFile || now - r.at <= INTERRUPTED_RESUME_TTL_MS);
-		if (stale.length > 0) {
-			const names = stale.map((r) => `「${r.title}」`).join("、");
-			this.emit({
-				type: "notice",
-				level: "info",
-				text: `有 ${stale.length} 个中断较早（超过 ${Math.round(INTERRUPTED_RESUME_TTL_MS / 60000)} 分钟）的对话未自动续跑：${names}。可在历史对话里手动恢复，不会自动重跑。`,
-				textEn: `${stale.length} interrupted conversation(s) are older than ${Math.round(INTERRUPTED_RESUME_TTL_MS / 60000)} minutes and were not resumed automatically: ${names}. Resume them manually from History; nothing is re-run behind your back.`,
-			});
-		}
-		if (fresh.length === 0) return;
-		const resumable = fresh.filter((r) => r.sessionFile);
-		const orphaned = fresh.filter((r) => !r.sessionFile);
-		if (orphaned.length > 0) {
-			const names = orphaned.map((r) => `「${r.title}」（${r.cwd}）`).join("、");
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: `上次服务重启时有 ${orphaned.length} 个进行中的对话被中断且无法自动恢复：${names}。可在历史对话中手动恢复继续。`,
-				textEn: `${orphaned.length} running conversation(s) were interrupted by the last restart and could not be resumed automatically: ${names}. Resume them manually from History.`,
-			});
-		}
-		if (resumable.length === 0) return;
 		const restoreId = this.activeId;
-		for (const r of resumable) this.restartInterruptedFiles.add(r.sessionFile!);
-		for (const r of resumable) {
-			try {
-				this.emit({
-					type: "notice",
-					level: "info",
-					text: `上次服务重启中断了「${r.title}」，正在自动恢复并继续。`,
-					textEn: `Restart interrupted "${r.title}" — reopening it and continuing automatically.`,
-				});
+		await runEngineInterruptedResume({
+			clientId,
+			engineId: "pi",
+			stateStore: this.stateStore,
+			fallbackList: list,
+			isQuiesced: () => this.quiesceBlocked(),
+			emitNotice: (msg) => this.emit({ type: "notice", ...msg }),
+			onBefore: (resumable) => {
+				for (const r of resumable) if (r.sessionFile) this.restartInterruptedFiles.add(r.sessionFile);
+			},
+			restoreAndContinue: async (r) => {
 				await this.switchSession(r.sessionFile!);
 				void this.continueResumedConversation(r.sessionFile!).catch(() => {});
-			} catch (error) {
-				// 恢复失败就不能 ack：下一条启动还有机会再试，不让记录被静默吐掉。
-				console.warn(`[resume] 无法恢复被中断的「${r.title}」`, error);
-				continue;
-			}
-			if (clientId) this.stateStore?.dropInterrupted(clientId, [r.sessionFile!]);
-		}
-		if (clientId && orphaned.length > 0) {
-			// 没转录可用 = 无法自动续跑，但也不能反复吃掉能力：告诉过用户就 ack。
-			this.stateStore?.dropInterrupted(clientId, [""]);
-		}
-		for (const r of resumable) this.restartInterruptedFiles.delete(r.sessionFile!);
-		try {
-			if (restoreId && this.convs.has(restoreId) && restoreId !== this.activeId) {
-				await this.switchConversation(restoreId);
-			}
-		} catch {}
+			},
+			onAfter: async (resumable) => {
+				for (const r of resumable) if (r.sessionFile) this.restartInterruptedFiles.delete(r.sessionFile);
+				try {
+					if (restoreId && this.convs.has(restoreId) && restoreId !== this.activeId) {
+						await this.switchConversation(restoreId);
+					}
+				} catch {}
+			},
+		});
 	}
 
 	private conversationIdBySessionFile(file: string): string | null {
@@ -5777,8 +5742,7 @@ export class ClientSession {
 			await session.sendCustomMessage(
 				{
 					customType: "restart-resume",
-					content:
-						"The service restarted and interrupted this run. Continue the unfinished task from the saved conversation context.",
+					content: RESTART_RESUME_PROMPT,
 					display: false,
 				},
 				{ triggerTurn: true },
@@ -9663,6 +9627,7 @@ export class ClientSession {
 		toolApprovalPresentation?: "queue" | "all" | "manual";
 		questionTimeoutSeconds?: number;
 		parallelReminderEnabled?: boolean;
+		autoResumeOnRestart?: boolean;
 		thinkingWrap?: boolean;
 		toolsWrap?: boolean;
 		toolImagesEnabled?: boolean;

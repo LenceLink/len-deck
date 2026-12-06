@@ -49,6 +49,7 @@ export type ClientExtendedMessage =
 			questionTimeoutSeconds?: number;
 			toolApprovalEnabled?: boolean;
 			parallelReminderEnabled?: boolean;
+			autoResumeOnRestart?: boolean;
 			goalModeEnabled?: boolean;
 			thinkingWrap?: boolean;
 			toolAutoCollapse?: boolean;

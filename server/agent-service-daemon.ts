@@ -6,6 +6,7 @@ import type { MobileNotificationCallback } from "./mobile-notification-events.js
 import type { EngineService } from "./engine-service.js";
 import { VERSION, getAgentDir, ModelRuntime, type AgentSession } from "@earendil-works/pi-coding-agent";
 import { ClientStateStore } from "./client-state.js";
+import { recordPiInterruptedRuns } from "./domains/restart-resume.js";
 import { ClaimStore } from "./claim-store.js";
 import { isBotExecutionRegistered } from "./device-center/bot-execution.js";
 import { toServiceInfo, launchOrigin } from "./launch-origin.js";
@@ -1617,7 +1618,7 @@ export class AgentService implements EngineService {
 		this.wireClient(cs, clientId);
 		cs.onCwdChanged = (abs, roots) => this.onClientCwdChanged?.(abs, roots);
 		this.onClientCwdChanged?.(cs.cwd, cs.workspaceRoots);
-		void cs.resumeInterrupted(this.stateStore.takeInterrupted(clientId));
+		void cs.resumeInterrupted(this.stateStore.listInterrupted(clientId, "pi"));
 		return cs;
 	}
 
@@ -1715,18 +1716,14 @@ export class AgentService implements EngineService {
 	}
 
 	recordInterruptedRuns(): void {
-		// eslint-disable-next-line unicorn/no-useless-spread -- snapshot: handlers may unsubscribe mid-emit
-		for (const [clientId, cs] of [...this.clients]) {
-			try {
-				const running = cs.streamingSummaries();
-				if (running.length > 0) {
-					this.stateStore.saveInterrupted(
-						clientId,
-						running.map((r) => ({ ...r, at: Date.now() })),
-					);
-				}
-			} catch {}
-		}
+		recordPiInterruptedRuns(this.clients, this.stateStore);
+	}
+
+	async resumeInterruptedInBackground(clientId: string): Promise<void> {
+		if (this.quiesced) return;
+		const noop = () => {};
+		const cs = await this.attach(clientId, noop);
+		cs.detachSink(noop);
 	}
 
 	getCapabilities(): AgentEngineCapabilities {

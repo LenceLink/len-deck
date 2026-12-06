@@ -150,6 +150,15 @@ import {
 } from "../preset-share.js";
 import { getAppVersion } from "../pkg-info.js";
 import { getMaxOpenConversations } from "../agent-formatters.js";
+import {
+	completeDshForPlugins,
+	listDshExternalRunning,
+	listDshProjectRunners,
+	pokeDshExternalRunning,
+	recordDshInterruptedRuns,
+	resumeDshInBackground,
+	resumeDshInterruptedRuns,
+} from "./dsh-restart-resume.js";
 import type { PluginChatRequest, PluginConversationQuery, PluginConversationSnapshot } from "../plugins.js";
 
 const SNAPSHOT_INTERVAL_MS = 60;
@@ -233,6 +242,7 @@ interface DshSettings {
 	questionnaireEnabled: boolean;
 	toolApprovalEnabled: boolean;
 	parallelReminderEnabled: boolean;
+	autoResumeOnRestart?: boolean;
 	goalModeEnabled: boolean;
 	thinkingWrap: boolean;
 	toolAutoCollapse?: boolean;
@@ -1718,6 +1728,16 @@ export class DshClientSession {
 		return out;
 	}
 
+	streamingSummariesForRestart(): Array<{ title: string; cwd: string; sessionId: string; sessionFile?: string }> {
+		return [...this.convs.values()]
+			.filter((c) => c.isStreaming)
+			.map((c) => ({
+				title: c.title,
+				cwd: c.cwd,
+				sessionId: c.id,
+				sessionFile: this.guessSessionFile(c) ?? undefined,
+			}));
+	}
 	refreshExternalRunning(): void {
 		if (this.disposed) return;
 		this.emitConversations();
@@ -3633,6 +3653,7 @@ export class DshClientSession {
 			approvalRules: [],
 			goalModeEnabled: this.settings.goalModeEnabled,
 			parallelReminderEnabled: this.settings.parallelReminderEnabled,
+			autoResumeOnRestart: this.stateStore.getSettingsSnapshot(this.clientId).autoResumeOnRestart ?? true,
 			thinkingWrap: this.settings.thinkingWrap,
 			toolAutoCollapse: this.settings.toolAutoCollapse ?? true,
 			toolsWrap: this.settings.toolsWrap,
@@ -3738,6 +3759,7 @@ export class DshClientSession {
 		toolApprovalEnabled?: boolean;
 		goalModeEnabled?: boolean;
 		parallelReminderEnabled?: boolean;
+		autoResumeOnRestart?: boolean;
 		thinkingWrap?: boolean;
 		toolAutoCollapse?: boolean;
 		toolsWrap?: boolean;
@@ -3872,6 +3894,7 @@ export class DshClientSession {
 			toolApprovalEnabled: this.settings.toolApprovalEnabled !== false,
 			goalModeEnabled: this.settings.goalModeEnabled,
 			parallelReminderEnabled: this.settings.parallelReminderEnabled,
+			...(partial.autoResumeOnRestart !== undefined ? { autoResumeOnRestart: partial.autoResumeOnRestart } : {}),
 			thinkingWrap: this.settings.thinkingWrap,
 			toolAutoCollapse: this.settings.toolAutoCollapse ?? true,
 			toolsWrap: this.settings.toolsWrap,
@@ -5698,30 +5721,14 @@ export class DshAgentService implements EngineService {
 	}
 
 	listProjectRunners(cwd: string, excludeClientId: string): ProjectRunnerInfo[] {
-		const out: ProjectRunnerInfo[] = [];
-		for (const [clientId, cs] of this.clients) {
-			if (clientId === excludeClientId) continue;
-			for (const r of cs.streamingInCwd(cwd)) out.push({ clientId, title: r.title });
-		}
-		return out;
+		return listDshProjectRunners(this.clients, cwd, excludeClientId);
 	}
 
 	listExternalRunning(excludeClientId: string): ElsewhereRunning[] {
-		const out: ElsewhereRunning[] = [];
-		for (const [clientId, cs] of this.clients) {
-			if (clientId === excludeClientId) continue;
-			for (const r of cs.streamingSummariesAll()) out.push(r);
-		}
-		return out;
+		return listDshExternalRunning(this.clients, excludeClientId);
 	}
-
 	pokeExternalRunning(excludeClientId: string): void {
-		for (const [clientId, cs] of this.clients) {
-			if (clientId === excludeClientId) continue;
-			try {
-				cs.refreshExternalRunning();
-			} catch {}
-		}
+		pokeDshExternalRunning(this.clients, excludeClientId);
 	}
 
 	notifyClientsExcept(
@@ -5778,6 +5785,12 @@ export class DshAgentService implements EngineService {
 		cs.onRunningChanged = () => this.pokeExternalRunning(clientId);
 		cs.onCwdChanged = (abs) => this.onClientCwdChanged?.(abs);
 		this.onClientCwdChanged?.(cs.cwd);
+		void resumeDshInterruptedRuns({
+			clientId,
+			client: cs,
+			stateStore: this.stateStore,
+			isQuiesced: () => this.quiesced,
+		}).catch(() => {});
 		return cs;
 	}
 
@@ -5815,6 +5828,7 @@ export class DshAgentService implements EngineService {
 	}
 
 	async disposeAll(): Promise<void> {
+		this.recordInterruptedRuns();
 		for (const cs of this.clients.values()) {
 			try {
 				await cs.dispose();
@@ -5822,13 +5836,21 @@ export class DshAgentService implements EngineService {
 		}
 		this.clients.clear();
 	}
-
 	getCapabilities(): AgentEngineCapabilities {
 		return DEFAULT_DSH_CAPABILITIES;
 	}
-
-	recordInterruptedRuns(): void {}
-
+	recordInterruptedRuns(): void {
+		recordDshInterruptedRuns(this.clients, this.stateStore);
+	}
+	async resumeInterruptedInBackground(clientId: string): Promise<void> {
+		return resumeDshInBackground({
+			clientId,
+			quiesced: this.quiesced,
+			attach: (id, s) => this.attach(id, s),
+			stateStore: this.stateStore,
+			isQuiesced: () => this.quiesced,
+		});
+	}
 	pluginClient(): DshClientSession | undefined {
 		let fallback: DshClientSession | undefined;
 		for (const cs of this.clients.values()) {
@@ -5839,22 +5861,17 @@ export class DshAgentService implements EngineService {
 		}
 		return fallback;
 	}
-
 	readConversationForPlugins(opts?: PluginConversationQuery): PluginConversationSnapshot | null {
-		const targetId = opts?.clientId;
-		if (targetId) {
-			const cs = this.clients.get(targetId);
-			return cs ? cs.readConversationForPlugins({ clientId: targetId }) : null;
-		}
+		if (opts?.clientId)
+			return this.clients.get(opts.clientId)?.readConversationForPlugins({ clientId: opts.clientId }) ?? null;
 		for (const cs of this.clients.values()) {
 			const s = cs.readConversationForPlugins();
 			if (s) return s;
 		}
 		return null;
 	}
-
 	async chatFromPlugin(
-		pluginId: string,
+		_pluginId: string,
 		req: PluginChatRequest,
 	): Promise<{ conversationId: string; clientId: string }> {
 		const cs = this.pluginClient();
@@ -5863,29 +5880,16 @@ export class DshAgentService implements EngineService {
 		await cs.prompt(req.text);
 		return { conversationId: targetConvId, clientId: cs.clientId };
 	}
-
 	async completeForPlugins(
 		pluginId: string,
 		req: { prompt?: string; system?: string; model?: string; maxChars?: number; timeoutMs?: number },
-	): Promise<{
-		ok: boolean;
-		text?: string;
-		model?: string;
-		usage?: { input: number; output: number };
-		error?: string;
-	}> {
-		try {
-			if (this.quiesced) return { ok: false, error: "插件 LLM 调用被拒绝，请等服务器恢复后重试" };
-			const cs = this.pluginClient();
-			const agentDir = this.agentDir ?? process.env.PI_CODING_AGENT_DIR ?? "";
-			const env = { cwd: cs?.cwd ?? this.cwd, agentDir };
-			const mod = await import("../plugin-llm.js");
-			const r = await mod.completeWithIsolatedSession(env, { ...req, prompt: String(req?.prompt ?? "") });
-			if (!r.ok) return r;
-			console.log(`[plugin:${pluginId}] dsh llm.complete ok（模型 ${r.model}，输出 ${r.text.length} 字）`);
-			return r;
-		} catch (err) {
-			return { ok: false, error: (err as Error).message };
-		}
+	) {
+		return completeDshForPlugins({
+			quiesced: this.quiesced,
+			pluginId,
+			cwd: this.pluginClient()?.cwd ?? this.cwd,
+			agentDir: this.agentDir ?? process.env.PI_CODING_AGENT_DIR ?? "",
+			req,
+		});
 	}
 }

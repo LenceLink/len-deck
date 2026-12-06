@@ -981,6 +981,7 @@ export function handleSettingsMessage(
 				toolApprovalPresentation: msg.toolApprovalPresentation,
 				questionTimeoutSeconds: msg.questionTimeoutSeconds,
 				parallelReminderEnabled: (msg as { parallelReminderEnabled?: boolean }).parallelReminderEnabled,
+				autoResumeOnRestart: (msg as { autoResumeOnRestart?: boolean }).autoResumeOnRestart,
 				goalModeEnabled: (msg as { goalModeEnabled?: boolean }).goalModeEnabled,
 				thinkingWrap: msg.thinkingWrap,
 				toolAutoCollapse: msg.toolAutoCollapse,

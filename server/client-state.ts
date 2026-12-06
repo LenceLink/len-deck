@@ -530,6 +530,8 @@ export interface ClientSettings {
 	questionTimeoutSeconds?: number;
 	toolApprovalEnabled: boolean;
 	parallelReminderEnabled: boolean;
+	/** 服务重启后是否自动在后台继续之前进行中的会话（默认开启） */
+	autoResumeOnRestart?: boolean;
 	goalModeEnabled: boolean;
 	chatUploadMaxMb?: number;
 	workspaceUploadMaxMb?: number;
@@ -792,6 +794,7 @@ export const DEFAULT_DARK_MINIMAL_SETTINGS: ClientSettings = Object.freeze({
 	questionTimeoutSeconds: 240,
 	goalModeEnabled: false,
 	parallelReminderEnabled: true,
+	autoResumeOnRestart: true,
 	thinkingWrap: false,
 	toolAutoCollapse: true,
 	toolsWrap: false,
@@ -1005,6 +1008,21 @@ export interface EngineSessionBookmark {
 	updatedAt?: number;
 }
 
+export interface InterruptedRunEntry {
+	title: string;
+	cwd: string;
+	at: number;
+	sessionFile?: string;
+	engineId?: string;
+	sessionId?: string;
+}
+
+export interface InterruptedClientGroup {
+	clientId: string;
+	engineId: string;
+	entries: InterruptedRunEntry[];
+}
+
 export interface ClientState {
 	lastCwd?: string;
 	projects: { path: string; lastUsed: number }[];
@@ -1016,7 +1034,7 @@ export interface ClientState {
 	};
 	settings?: ClientSettings;
 	presets?: SettingsPreset[];
-	interrupted?: { title: string; cwd: string; at: number; sessionFile?: string }[];
+	interrupted?: InterruptedRunEntry[];
 	removedProjects?: string[];
 	workspaceRoots?: Record<string, string[]>;
 	projectProviderKeys?: Record<string, Record<string, string>>;
@@ -1512,31 +1530,74 @@ export class ClientStateStore {
 		this.save();
 	}
 
-	saveInterrupted(clientId: string, list: { title: string; cwd: string; at: number; sessionFile?: string }[]): void {
+	/**
+	 * 记录某客户端在服务停机时仍在运行的会话。
+	 * - 传入 engineId 时，仅替换该引擎名下的旧记录，保留同客户端其他引擎的中断记录，避免多引擎互相覆盖；
+	 * - 未传 engineId 时视为 "pi"（向后兼容旧调用方）。
+	 */
+	saveInterrupted(clientId: string, list: InterruptedRunEntry[], engineId?: string): void {
 		if (list.length === 0) return;
 		const all = this.load();
 		const state = (all[clientId] ??= { projects: [] });
 		this.touchClient(all, clientId);
-		state.interrupted = list.slice(0, 8);
+		const normalizedEngine = (engineId ?? list[0]?.engineId ?? "pi").trim() || "pi";
+		const normalized = list.slice(0, 8).map((entry) => ({
+			...entry,
+			engineId: (entry.engineId ?? normalizedEngine).trim() || "pi",
+		}));
+		const others = (state.interrupted ?? []).filter(
+			(entry) => ((entry.engineId ?? "pi").trim() || "pi") !== normalizedEngine,
+		);
+		state.interrupted = [...others, ...normalized].slice(-24);
 		this.save();
 	}
 
 	/**
 	 * 只读中断列表：续跑链路以「成功才 ack」为准，所以取用与删除必须分开
 	 * （`takeInterrupted` 是旧的「取完即清」语义，不再用于续跑）。
+	 * 传入 engineId 时仅返回归属该引擎的条目（无 engineId 的历史记录默认归属 "pi"）。
 	 */
-	listInterrupted(clientId: string): NonNullable<ClientState["interrupted"]> {
+	listInterrupted(clientId: string, engineId?: string): NonNullable<ClientState["interrupted"]> {
 		const list = this.load()[clientId]?.interrupted;
-		return list?.length ? structuredClone(list) : [];
+		if (!list?.length) return [];
+		const filtered = engineId ? list.filter((entry) => ((entry.engineId ?? "pi").trim() || "pi") === engineId) : list;
+		return filtered.length ? structuredClone(filtered) : [];
 	}
 
-	/** 按 `sessionFile` 精确剔除已成功续跑的记录（`""` 代表没有 sessionFile 的那类）。 */
-	dropInterrupted(clientId: string, sessionFiles: string[]): void {
+	/** 列出所有存在待恢复中断记录的 (clientId, engineId) 分组，供服务启动时后台自动续跑 */
+	listAllInterrupted(): InterruptedClientGroup[] {
+		const all = this.load();
+		const groups: InterruptedClientGroup[] = [];
+		for (const [clientId, state] of Object.entries(all)) {
+			if (!state?.interrupted?.length) continue;
+			const byEngine = new Map<string, InterruptedRunEntry[]>();
+			for (const entry of state.interrupted) {
+				const eid = (entry.engineId ?? "pi").trim() || "pi";
+				let bucket = byEngine.get(eid);
+				if (!bucket) {
+					bucket = [];
+					byEngine.set(eid, bucket);
+				}
+				bucket.push(structuredClone(entry));
+			}
+			for (const [engineId, entries] of byEngine) {
+				groups.push({ clientId, engineId, entries });
+			}
+		}
+		return groups;
+	}
+
+	/** 按 `sessionFile || sessionId || ""` 精确剔除已成功续跑的记录；传入 engineId 时仅操作该引擎。 */
+	dropInterrupted(clientId: string, keys: string[], engineId?: string): void {
 		const all = this.load();
 		const state = all[clientId];
-		if (!state?.interrupted?.length || sessionFiles.length === 0) return;
-		const drop = new Set(sessionFiles);
-		const kept = state.interrupted.filter((entry) => !drop.has(entry.sessionFile ?? ""));
+		if (!state?.interrupted?.length || keys.length === 0) return;
+		const drop = new Set(keys);
+		const kept = state.interrupted.filter((entry) => {
+			if (engineId && ((entry.engineId ?? "pi").trim() || "pi") !== engineId) return true;
+			const key = entry.sessionFile || entry.sessionId || "";
+			return !drop.has(key);
+		});
 		if (kept.length === state.interrupted.length) return;
 		this.touchClient(all, clientId);
 		if (kept.length > 0) state.interrupted = kept;
@@ -1638,6 +1699,7 @@ export class ClientStateStore {
 					: 240,
 			goalModeEnabled: stored?.goalModeEnabled ?? true,
 			parallelReminderEnabled: stored?.parallelReminderEnabled ?? true,
+			autoResumeOnRestart: stored?.autoResumeOnRestart ?? true,
 			thinkingWrap: stored?.thinkingWrap ?? false,
 			toolAutoCollapse: stored?.toolAutoCollapse ?? true,
 			devNoCache: stored?.devNoCache,
@@ -1770,6 +1832,7 @@ export class ClientStateStore {
 			questionTimeoutSeconds: settings.questionTimeoutSeconds ?? cur.questionTimeoutSeconds ?? 240,
 			goalModeEnabled: settings.goalModeEnabled ?? cur.goalModeEnabled ?? true,
 			parallelReminderEnabled: settings.parallelReminderEnabled ?? cur.parallelReminderEnabled ?? true,
+			autoResumeOnRestart: settings.autoResumeOnRestart ?? cur.autoResumeOnRestart ?? true,
 			thinkingWrap: settings.thinkingWrap ?? cur.thinkingWrap ?? false,
 			toolAutoCollapse: settings.toolAutoCollapse ?? cur.toolAutoCollapse ?? true,
 			devNoCache: settings.devNoCache ?? cur.devNoCache,

@@ -554,6 +554,12 @@ export function DisplayBehaviorSection({ settings, qaModels, setPartial }: Displ
 				onToggle={() => setPartial({ parallelReminderEnabled: !(settings.parallelReminderEnabled ?? true) })}
 			/>
 			<ToggleRow
+				title={t("autoResumeOnRestart")}
+				tip={t("autoResumeOnRestartDesc")}
+				enabled={settings.autoResumeOnRestart ?? true}
+				onToggle={() => setPartial({ autoResumeOnRestart: !(settings.autoResumeOnRestart ?? true) })}
+			/>
+			<ToggleRow
 				title={t("devNoCache")}
 				tip={t("devNoCacheDesc")}
 				enabled={settings.devNoCache ?? true}

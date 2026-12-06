@@ -74,6 +74,7 @@ export function getTabSearchItems(t: TFunction, isZh: boolean): Record<string, s
 			t("preserveDraftAcrossConversations"),
 			t("presentAutoOpen"),
 			t("parallelReminderEnabled"),
+			t("autoResumeOnRestart"),
 			t("devNoCache"),
 			t("autoReload"),
 			t("wideChat"),

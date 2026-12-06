@@ -2589,7 +2589,7 @@ export class UniversalSession implements DispatchSession {
 	public listLocalStreamingTurns(): Array<{ cwd: string; conv: UniversalConversation }> {
 		const out: Array<{ cwd: string; conv: UniversalConversation }> = [];
 		const seen = new Set<string>();
-		if (this.isStreaming && this.turn) {
+		if (this.isStreaming && this.turn && !this.abortPromise) {
 			seen.add(this.turn.conv.id);
 			out.push({ cwd: this.turn.cwd, conv: this.turn.conv });
 		}
@@ -6298,6 +6298,7 @@ export class UniversalSession implements DispatchSession {
 			approvalRules: [],
 			goalModeEnabled: false,
 			parallelReminderEnabled: false,
+			autoResumeOnRestart: s?.autoResumeOnRestart ?? true,
 			thinkingWrap: s?.thinkingWrap ?? false,
 			toolAutoCollapse: s?.toolAutoCollapse ?? true,
 			toolsWrap: s?.toolsWrap ?? false,
