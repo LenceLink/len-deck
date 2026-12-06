@@ -635,9 +635,15 @@ export function handleSessionLifecycleMessage(
 			clientId: string,
 			msg: { id: string; withFinishedSubagents?: boolean; force?: boolean; owner?: string },
 		) => Promise<boolean>;
-		tryAttachStreamingSession?: (viewerId: string, sessionFile: string, send: (msg: ServerMessage) => void) => boolean;
+		tryAttachStreamingSession?: (
+			viewerId: string,
+			sessionFile: string,
+			send: (msg: ServerMessage) => void,
+			sessionId?: string,
+		) => boolean;
 	},
 	clientId?: string,
+	sendShared?: (message: ServerMessage) => void,
 ): boolean {
 	switch (msg.type) {
 		case "new_chat":
@@ -768,12 +774,20 @@ export function handleSessionLifecycleMessage(
 		case "dismiss_finished_subagents":
 			void cs.dismissFinishedSubagents(msg.parentId);
 			return true;
-		case "switch_session":
-			if (clientId && send && msg.path && daemon?.tryAttachStreamingSession?.(clientId, msg.path, send)) {
+		case "switch_session": {
+			// 共享观战帧必须走 sendShared，不能传会被 sharedConversationTarget 拦截丢弃的本地 send
+			const sharedSend = sendShared ?? send;
+			if (
+				clientId &&
+				sharedSend &&
+				(msg.path || msg.sessionId) &&
+				daemon?.tryAttachStreamingSession?.(clientId, msg.path, sharedSend, msg.sessionId)
+			) {
 				return true;
 			}
 			void runWorkspaceCommand(cs, () => cs.switchSession(msg.path, msg.sessionId, msg.independent));
 			return true;
+		}
 		case "switch_conversation":
 			void runWorkspaceCommand(cs, () => cs.switchConversation(msg.id));
 			return true;

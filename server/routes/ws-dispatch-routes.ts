@@ -155,7 +155,14 @@ export function dispatchInlineMessage(ctx: WsDispatchRoutesContext, deps: WsDisp
 				if (live && recorded.has(resolve(live))) sessionFile = live;
 			}
 			if (sessionFile) {
-				handleSessionLifecycleMessage({ type: "switch_session", path: sessionFile }, cs, send, service, clientId);
+				handleSessionLifecycleMessage(
+					{ type: "switch_session", path: sessionFile },
+					cs,
+					send,
+					service,
+					clientId,
+					deps.sendShared,
+				);
 				return;
 			}
 			send({

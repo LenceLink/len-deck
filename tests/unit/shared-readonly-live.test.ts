@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { fakeAgentService } from "../helpers/fake-session.js";
+import { handleSessionLifecycleMessage } from "../../server/dispatch-domain-handlers.js";
 import type { ServerMessage } from "../../server/protocol.js";
 
-function makeFakeConv(id: string, sessionFile: string, isStreaming: boolean) {
+function makeFakeConv(id: string, sessionFile: string, isStreaming: boolean, sessionId?: string) {
 	return {
 		id,
 		title: "测试对话",
@@ -11,6 +12,7 @@ function makeFakeConv(id: string, sessionFile: string, isStreaming: boolean) {
 		isSubagent: false,
 		session: {
 			sessionFile,
+			...(sessionId ? { sessionId } : {}),
 			isStreaming,
 		},
 	} as any;
@@ -109,5 +111,123 @@ describe("跨客户端流式对话自动只读观战与结束后释放", () => {
 
 		const attached = service.tryAttachStreamingSession("viewer-phone", sessionFile, () => {});
 		expect(attached).toBe(false);
+	});
+
+	it("switch_session 挂载只读观战时走 sendShared，不会被屏蔽本地帧的 send 吞掉快照", () => {
+		const service = fakeAgentService();
+		const clients = service.clients as Map<string, any>;
+
+		const sessionFile = "/tmp/demo/session-live.jsonl";
+		const ownerConv = makeFakeConv("c-live", sessionFile, true, "sid-live-1");
+		let subscriber: ((msg: ServerMessage) => void) | null = null;
+
+		clients.set("owner-pc", {
+			getConversation: (id: string) => (id === "c-live" ? ownerConv : undefined),
+			findConversationBySessionFile: (p: string) => (p === sessionFile ? ownerConv : undefined),
+			streamingSummariesAll: () => [{ convId: "c-live", isStreaming: true, sessionFile }],
+			conversationStreaming: () => true,
+			sinkCount: () => 1,
+			subscribeConversation: (_conv: any, cb: (msg: ServerMessage) => void) => {
+				subscriber = cb;
+				return vi.fn();
+			},
+		});
+		const switchSession = vi.fn().mockResolvedValue(undefined);
+		clients.set("viewer-tab", {
+			getConversation: () => undefined,
+			findConversationBySessionFile: () => undefined,
+			streamingSummariesAll: () => [],
+			conversationStreaming: () => false,
+			sinkCount: () => 1,
+			switchSession,
+			flushSnapshot: vi.fn(),
+		});
+
+		const delivered: ServerMessage[] = [];
+		// 复刻 server/index.ts 中的 send / sendShared 语义：共享态下本地 send 会丢弃 snapshot 帧
+		const localSend = (msg: ServerMessage) => {
+			if (
+				service.sharedConversationTarget("viewer-tab") &&
+				(msg.type === "snapshot" || msg.type === "snapshot_delta")
+			) {
+				return;
+			}
+			delivered.push(msg);
+		};
+		const sharedSend = (msg: ServerMessage) => {
+			delivered.push(msg);
+		};
+
+		const handled = handleSessionLifecycleMessage(
+			{ type: "switch_session", path: sessionFile },
+			{ switchSession } as any,
+			localSend,
+			service,
+			"viewer-tab",
+			sharedSend,
+		);
+		expect(handled).toBe(true);
+		expect(switchSession).not.toHaveBeenCalled();
+
+		subscriber!({
+			type: "snapshot",
+			state: { clientId: "owner-pc", isStreaming: true, messages: [] } as any,
+		});
+		expect(delivered.some((m) => m.type === "transition_progress" && m.phase === "done")).toBe(true);
+		expect(delivered.some((m) => m.type === "snapshot" && m.state.sharedConversation?.readOnly === true)).toBe(true);
+	});
+
+	it("空 path 仅带 sessionId（URL 直达）也可挂载正在流式运行的会话进入只读观战", () => {
+		const service = fakeAgentService();
+		const clients = service.clients as Map<string, any>;
+
+		const sessionFile = "/tmp/demo/session-by-id.jsonl";
+		const ownerConv = makeFakeConv("c-by-id", sessionFile, true, "01a24ce7-1cc3-7394-b694-f68368150061");
+		let subscriber: ((msg: ServerMessage) => void) | null = null;
+
+		clients.set("owner-pc", {
+			getConversation: (id: string) => (id === "c-by-id" ? ownerConv : undefined),
+			findConversationBySessionFile: () => undefined,
+			streamingSummariesAll: () => [{ convId: "c-by-id", isStreaming: true, sessionFile }],
+			conversationStreaming: () => true,
+			sinkCount: () => 1,
+			subscribeConversation: (_conv: any, cb: (msg: ServerMessage) => void) => {
+				subscriber = cb;
+				return vi.fn();
+			},
+		});
+		const switchSession = vi.fn().mockResolvedValue(undefined);
+		clients.set("viewer-url", {
+			getConversation: () => undefined,
+			findConversationBySessionFile: () => undefined,
+			streamingSummariesAll: () => [],
+			conversationStreaming: () => false,
+			sinkCount: () => 1,
+			switchSession,
+			flushSnapshot: vi.fn(),
+		});
+
+		const delivered: ServerMessage[] = [];
+		const handled = handleSessionLifecycleMessage(
+			{ type: "switch_session", path: "", sessionId: "01a24ce7-1cc3-7394-b694-f68368150061" },
+			{ switchSession } as any,
+			() => {},
+			service,
+			"viewer-url",
+			(m) => delivered.push(m),
+		);
+		expect(handled).toBe(true);
+		expect(switchSession).not.toHaveBeenCalled();
+		subscriber!({
+			type: "snapshot",
+			state: { clientId: "owner-pc", isStreaming: true, messages: [] } as any,
+		});
+		expect(
+			delivered.some(
+				(m) =>
+					m.type === "transition_progress" && m.phase === "done" && m.target === "01a24ce7-1cc3-7394-b694-f68368150061",
+			),
+		).toBe(true);
+		expect(delivered.some((m) => m.type === "snapshot" && m.state.sharedConversation?.readOnly === true)).toBe(true);
 	});
 });

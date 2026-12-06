@@ -126,30 +126,26 @@ export class AgentService implements EngineService {
 		return true;
 	}
 
-	/** 仅按运行态查找正在流式输出同一会话文件的另一客户端（不受 piElsewhereEnabled 开关限制） */
-	private findStreamingSessionOwner(targetPath: string, excludeClientId: string): SessionOwnerInfo | null {
-		return findStreamingSessionOwnerImpl(this.clients, targetPath, excludeClientId);
-	}
-
-	/** 若另一客户端正在流式输出目标会话文件，自动以只读观战模式挂载并在对方回合结束后释放 */
+	/** 若另一客户端正在流式输出目标会话，自动以只读观战模式挂载并在对方回合结束后释放 */
 	tryAttachStreamingSession(
 		viewerClientId: string,
 		sessionFile: string,
-		send: (message: ServerMessage) => void,
+		send: (m: ServerMessage) => void,
+		sessionId?: string,
 	): boolean {
-		if (!sessionFile) return false;
-		const owner = this.findStreamingSessionOwner(sessionFile, viewerClientId);
+		const target = sessionFile.trim() || sessionId?.trim() || "";
+		if (!target) return false;
+		const owner = findStreamingSessionOwnerImpl(this.clients, sessionFile, viewerClientId, sessionId);
 		if (!owner) return false;
 		const ok = this.openSharedConversation(viewerClientId, owner.clientId, owner.convId, send, {
 			readOnly: true,
 			autoReleaseOnIdle: true,
 		});
 		if (ok) {
-			// 立即结束前端「正在流式载入历史会话…」过渡态，避免跨引擎/路径差异导致进度条停在 26%
 			send({
 				type: "transition_progress",
 				kind: "session",
-				target: sessionFile,
+				target,
 				phase: "done",
 				progress: 100,
 				text: "已进入只读观战模式",
@@ -1548,7 +1544,7 @@ export class AgentService implements EngineService {
 										? preferredSessionFile
 										: await findMostRecentSessionFileFast(sessionBaseDir, cwd);
 								const recent = recentPath ? resolve(recentPath) : undefined;
-								const streamingOwner = recent ? this.findStreamingSessionOwner(recent, clientId) : null;
+								const streamingOwner = recent ? findStreamingSessionOwnerImpl(this.clients, recent, clientId) : null;
 								const owner = streamingOwner ?? (recent ? this.findSessionOwner(recent, clientId) : null);
 								if (owner && (owner.connected || owner.isStreaming)) {
 									createOpts = {

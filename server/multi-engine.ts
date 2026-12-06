@@ -771,6 +771,16 @@ export class MultiEngineBroker {
 			if (wasCliOverlay) this.emitMergedConversations();
 			return withService(this.activeEngine, cs);
 		}
+		if (msg.type === "take_over_conversation") {
+			// 过户仅由 pi 引擎持有；当前处于其他引擎（如 agy-acp）时先切回 pi 并挂载客户端，避免静默无反应
+			const targetEngine = this.resolveConversationEngine(msg.id) ?? "pi";
+			if (targetEngine !== this.activeEngine) {
+				const cs = await this.switchActiveEngine(targetEngine, { skipSnapshot: true });
+				return cs ? withService(targetEngine, cs) : { handled: true };
+			}
+			const cs = await this.ensureAttached(targetEngine);
+			return withService(targetEngine, cs);
+		}
 		if (msg.type === "dismiss_conversation" || msg.type === "rename_conversation" || msg.type === "pin_conversation") {
 			const explicit = msg.type === "dismiss_conversation" ? msg.engine : undefined;
 			const owner =

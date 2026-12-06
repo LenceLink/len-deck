@@ -57,16 +57,33 @@ interface RunnerClient {
 /** 跨客户端扫描的只读客户端登记簿：只需 get 与迭代能力。 */
 type Clients = ReadonlyMap<string, RunnerClient>;
 
-/** 仅按运行态查找正在流式输出同一会话文件的另一客户端（不受 piElsewhereEnabled 开关限制）。 */
+/** 仅按运行态查找正在流式输出同一会话文件或会话 ID 的另一客户端（不受 piElsewhereEnabled 开关限制）。 */
 export function findStreamingSessionOwner(
 	clients: Clients,
 	targetPath: string,
 	excludeClientId: string,
+	sessionId?: string,
 ): SessionOwnerInfo | null {
-	const abs = resolve(targetPath);
+	const trimmedPath = targetPath.trim();
+	const abs = trimmedPath ? resolve(trimmedPath) : "";
+	const wantSid = sessionId?.trim() ?? "";
+	if (!abs && !wantSid) return null;
 	for (const [clientId, cs] of clients) {
 		if (clientId === excludeClientId) continue;
-		const conv = cs.findConversationBySessionFile(abs);
+		let conv = abs ? cs.findConversationBySessionFile(abs) : undefined;
+		if (!conv && wantSid) {
+			conv = cs.getConversation(wantSid);
+			if (!conv && typeof cs.streamingSummariesAll === "function") {
+				for (const row of cs.streamingSummariesAll()) {
+					if (!row?.isStreaming || !row.convId) continue;
+					const candidate = cs.getConversation(row.convId);
+					if (candidate && (candidate.id === wantSid || candidate.session?.sessionId === wantSid)) {
+						conv = candidate;
+						break;
+					}
+				}
+			}
+		}
 		if (conv && cs.conversationStreaming(conv)) {
 			return {
 				clientId,

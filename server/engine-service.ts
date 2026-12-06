@@ -432,7 +432,12 @@ export interface EngineService {
 		send: (msg: ServerMessage) => void,
 		options?: { readOnly?: boolean; autoReleaseOnIdle?: boolean },
 	): boolean;
-	tryAttachStreamingSession?(viewerId: string, sessionFile: string, send: (msg: ServerMessage) => void): boolean;
+	tryAttachStreamingSession?(
+		viewerId: string,
+		sessionFile: string,
+		send: (msg: ServerMessage) => void,
+		sessionId?: string,
+	): boolean;
 	closeSharedConversation?(viewerId: string): void;
 	/** 定时任务持有方那份对话的转录文件（活会话在内存里时可解析）。 */
 	scheduledConversationFile?(ownerId: string, convId: string): string | undefined;

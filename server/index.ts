@@ -1412,7 +1412,7 @@ const UNBIND_SHARED_MSG_TYPES = new Set(
 	),
 );
 const BROKER_ROUTED_MSG_TYPES = new Set(
-	"prompt,new_chat,new_cli_chat,switch_conversation,switch_session,dismiss_conversation,rename_conversation,pin_conversation,delete_session,rename_session,pin_session,list_sessions,search_sessions,set_cwd,remove_project".split(
+	"prompt,new_chat,new_cli_chat,switch_conversation,switch_session,take_over_conversation,dismiss_conversation,rename_conversation,pin_conversation,delete_session,rename_session,pin_session,list_sessions,search_sessions,set_cwd,remove_project".split(
 		",",
 	),
 );
@@ -1720,7 +1720,7 @@ wss.on("connection", (ws) => {
 				})
 			)
 				return;
-			if (handleSessionLifecycleMessage(msg, cs, send, targetSvc, clientId)) return;
+			if (handleSessionLifecycleMessage(msg, cs, send, targetSvc, clientId, sendShared)) return;
 			if (handlePlanAndGoalMessage(msg, cs)) return;
 			if (handleScheduleMessage(msg, scheduler, send)) return;
 			if (handleRemoteSshMessage(msg, remoteSshService, send)) return;
