@@ -8,7 +8,7 @@ import {
 	type SetStateAction,
 } from "react";
 import { applyPlan, planWindow, type WinRect } from "../lazy-window";
-import { writeProgrammaticScrollTop } from "../components/scroll-viewport-controller";
+import { getElementVisualRect, writeProgrammaticScrollTop } from "../components/scroll-viewport-controller";
 import { PROGRAMMATIC_SCROLL_GRACE_MS } from "../components/use-chat-scroll";
 
 const LAZY_MOUNT_MARGIN = 1200;
@@ -100,15 +100,18 @@ export function useLazyWindowSweep({
 				bottom: rootRect.bottom + LAZY_UNMOUNT_MARGIN,
 			};
 			const items: WinRect[] = [];
+			const itemHeights = new Map<string, number>();
 			for (const [id, el] of elsRef.current) {
-				const b = el.getBoundingClientRect();
+				const b = getElementVisualRect(el);
 				items.push({ id, top: b.top, bottom: b.bottom });
-				if (!hiddenRef.current.has(id)) recordMeasured(id, b.bottom - b.top, fpRef.current.get(id));
+				itemHeights.set(id, b.height);
+				if (!hiddenRef.current.has(id) && b.height > 0) recordMeasured(id, b.height, fpRef.current.get(id));
 			}
 			const plan = planWindow(items, mountViewport, alwaysRef.current, hiddenRef.current, unmountViewport);
 			for (const id of plan.hide) {
 				const el = elsRef.current.get(id);
-				if (el) recordMeasured(id, el.offsetHeight, fpRef.current.get(id));
+				const h = itemHeights.get(id) ?? el?.offsetHeight ?? 0;
+				if (h > 0) recordMeasured(id, h, fpRef.current.get(id));
 			}
 			// 非贴底且非翻页锁定期时，由于 .messages 默认 overflow-anchor: none，
 			// 上方占位展开/收起需在同帧 useLayoutEffect 按视口内首条消息补偿 scrollTop，防止上滑跳顶
@@ -165,7 +168,9 @@ export function useLazyWindowSweep({
 		if (!anchor) return;
 		const node = elsRef.current.get(anchor.id);
 		if (!node || !node.isConnected) return;
-		const drift = node.getBoundingClientRect().top - root.getBoundingClientRect().top - anchor.top;
+		const nodeRect = getElementVisualRect(node);
+		if (nodeRect.height <= 0) return;
+		const drift = nodeRect.top - root.getBoundingClientRect().top - anchor.top;
 		if (Math.abs(drift) >= 1) {
 			writeProgrammaticScrollTop(root, progUntilRef, { delta: drift }, PROGRAMMATIC_SCROLL_GRACE_MS);
 		}

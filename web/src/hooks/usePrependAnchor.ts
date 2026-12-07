@@ -1,6 +1,7 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import type React from "react";
 import {
+	getElementVisualRect,
 	reduceScrollViewport,
 	writeProgrammaticScrollTop,
 	type PrependAnchorSnapshot,
@@ -11,11 +12,21 @@ import type { UiMessage } from "../types";
 export function usePrependAnchor(opts: {
 	scrollRef: React.RefObject<HTMLDivElement | null>;
 	messages: UiMessage[];
+	/** 当前实际渲染到 DOM 的消息切片；省略时默认等于 messages */
+	visibleMessages?: UiMessage[];
+	/** 会话/预览切换重置键；变化时不把首条变化视为前插 */
+	convResetKey?: string;
 	viewportRef: React.MutableRefObject<ScrollViewportState>;
 	/** 与 useChatScroll 共享的程序化滚动宽限 ref；补偿 scrollTop 前推进，避免被误判为用户主动滚动 */
 	progUntilRef?: React.MutableRefObject<number>;
 }) {
 	const { scrollRef, messages, viewportRef, progUntilRef } = opts;
+	const visibleMessages = opts.visibleMessages ?? messages;
+	const visibleFirstId = visibleMessages[0]?.id;
+	const convResetKey = opts.convResetKey ?? "";
+	const prevResetKeyRef = useRef(convResetKey);
+	const prevRenderedFirstIdRef = useRef<string | undefined>(visibleFirstId);
+	const prevRenderedLenRef = useRef<number>(visibleMessages.length);
 	const pendingAnchorRef = useRef<PrependAnchorSnapshot | null>(null);
 	const [anchorLock, setAnchorLock] = useState(false);
 	const anchorLockRef = useRef(false);
@@ -33,8 +44,8 @@ export function usePrependAnchor(opts: {
 		const nodes = el.querySelectorAll<HTMLElement>("[data-lazy-id]");
 		for (let i = 0; i < nodes.length; i++) {
 			const node = nodes[i];
-			const r = node.getBoundingClientRect();
-			if (r.bottom > cTop + 2) return { id: node.dataset.lazyId ?? null, top: r.top - cTop };
+			const r = getElementVisualRect(node);
+			if (r.height > 0 && r.bottom > cTop + 2) return { id: node.dataset.lazyId ?? null, top: r.top - cTop };
 		}
 		return null;
 	}, [scrollRef]);
@@ -47,20 +58,23 @@ export function usePrependAnchor(opts: {
 		settleBaseRef.current = null;
 	}, []);
 
-	const capturePrependAnchor = useCallback(() => {
-		const el = scrollRef.current;
-		const a = findTopAnchor();
-		const anchor: PrependAnchorSnapshot = {
-			sh: el ? el.scrollHeight : 0,
-			st: el ? el.scrollTop : 0,
-			id: a?.id ?? null,
-			top: a?.top ?? 0,
-			msgLen: messages.length,
-			firstId: messages[0]?.id,
-		};
-		pendingAnchorRef.current = anchor;
-		viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "PREPEND_START", anchor });
-	}, [findTopAnchor, messages, scrollRef, viewportRef]);
+	const capturePrependAnchor = useCallback(
+		(override?: { firstId?: string; msgLen?: number }) => {
+			const el = scrollRef.current;
+			const a = findTopAnchor();
+			const anchor: PrependAnchorSnapshot = {
+				sh: el ? el.scrollHeight : 0,
+				st: el ? el.scrollTop : 0,
+				id: a?.id ?? null,
+				top: a?.top ?? 0,
+				msgLen: override?.msgLen ?? messages.length,
+				firstId: override?.firstId ?? messages[0]?.id,
+			};
+			pendingAnchorRef.current = anchor;
+			viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "PREPEND_START", anchor });
+		},
+		[findTopAnchor, messages, scrollRef, viewportRef],
+	);
 
 	const restorePrependAnchor = useCallback(
 		(pend: { sh: number; st: number; id: string | null; top: number }) => {
@@ -74,9 +88,12 @@ export function usePrependAnchor(opts: {
 					node = null;
 				}
 				if (node) {
-					const drift = node.getBoundingClientRect().top - el.getBoundingClientRect().top - pend.top;
-					if (drift !== 0) writeProgrammaticScrollTop(el, progUntilRef, { delta: drift });
-					return;
+					const rect = getElementVisualRect(node);
+					if (rect.height > 0) {
+						const drift = rect.top - el.getBoundingClientRect().top - pend.top;
+						if (drift !== 0) writeProgrammaticScrollTop(el, progUntilRef, { delta: drift });
+						return;
+					}
 				}
 			}
 			writeProgrammaticScrollTop(el, progUntilRef, pend.st + (el.scrollHeight - pend.sh));
@@ -128,8 +145,11 @@ export function usePrependAnchor(opts: {
 						node = null;
 					}
 					if (node) {
-						found = true;
-						drift = node.getBoundingClientRect().top - root.getBoundingClientRect().top - base.top;
+						const rect = getElementVisualRect(node);
+						if (rect.height > 0) {
+							found = true;
+							drift = rect.top - root.getBoundingClientRect().top - base.top;
+						}
 					}
 				}
 				if (!found) {
@@ -160,6 +180,52 @@ export function usePrependAnchor(opts: {
 		settleRafRef.current = requestAnimationFrame(step);
 	}, [cancelSettle, findTopAnchor, restorePrependAnchor, scrollRef, setAnchorLockBoth, viewportRef]);
 
+	const releaseStalePrependAnchor = useCallback(() => {
+		if (!anchorLockRef.current && viewportRef.current.mode === "ANCHORED_PREPEND") {
+			pendingAnchorRef.current = null;
+			viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "PREPEND_SETTLED" });
+		}
+	}, [viewportRef]);
+
+	if (prevResetKeyRef.current !== convResetKey) {
+		prevResetKeyRef.current = convResetKey;
+		prevRenderedFirstIdRef.current = visibleFirstId;
+		prevRenderedLenRef.current = visibleMessages.length;
+	} else {
+		// DOM 尚未 commit：若本次渲染即将向可见列表顶部前插更早消息，
+		// 在提交前的最后一刻从实时 DOM 采样视口锚点（规避异步等待期间继续滑动导致的旧快照过时，
+		// 也避免默认模式下在 useLayoutEffect 中误用已前插后的 DOM 覆写锚点）。
+		const prevDomFirstId = prevRenderedFirstIdRef.current;
+		const isDomPrepend =
+			prevDomFirstId !== undefined &&
+			visibleFirstId !== undefined &&
+			visibleFirstId !== prevDomFirstId &&
+			visibleMessages.length > prevRenderedLenRef.current &&
+			visibleMessages.some((m) => m.id === prevDomFirstId);
+		if (isDomPrepend) {
+			capturePrependAnchor({ firstId: prevDomFirstId, msgLen: prevRenderedLenRef.current });
+		}
+	}
+
+	useLayoutEffect(() => {
+		const prevDomFirstId = prevRenderedFirstIdRef.current;
+		prevRenderedFirstIdRef.current = visibleFirstId;
+		prevRenderedLenRef.current = visibleMessages.length;
+
+		const pend = pendingAnchorRef.current;
+		if (!pend) return;
+		// 仅当实际渲染进 DOM 的首条消息真正变化时才结算锚点，
+		// 避免 reversePagination 模式下 Render #1 尚未更新 visibleMessages 就提前清空锚点。
+		const domPrepended =
+			visibleFirstId !== undefined &&
+			pend.firstId !== undefined &&
+			visibleFirstId !== pend.firstId &&
+			prevDomFirstId !== visibleFirstId;
+		if (!domPrepended) return;
+		settlePrepend();
+		pendingAnchorRef.current = null;
+	}, [visibleFirstId, visibleMessages.length, settlePrepend]);
+
 	return {
 		pendingAnchorRef,
 		anchorLock,
@@ -169,5 +235,6 @@ export function usePrependAnchor(opts: {
 		cancelSettle,
 		capturePrependAnchor,
 		settlePrepend,
+		releaseStalePrependAnchor,
 	};
 }

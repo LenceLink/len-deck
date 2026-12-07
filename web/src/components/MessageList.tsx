@@ -318,16 +318,27 @@ export function MessageList({
 			pagePendingTimerRef.current = null;
 		}
 	}, []);
+	const isPagingActive = !!reversePagination && !exportImage.open && !searchOpen;
+	const effectiveVisibleCount = isPagingActive ? Math.min(messages.length, visibleCount) : messages.length;
+	const visibleMessages =
+		isPagingActive && effectiveVisibleCount < messages.length ? messages.slice(-effectiveVisibleCount) : messages;
 	const {
 		pendingAnchorRef,
 		anchorLock,
 		anchorLockRef,
 		setAnchorLockBoth,
-		findTopAnchor,
 		cancelSettle,
 		capturePrependAnchor,
-		settlePrepend,
-	} = usePrependAnchor({ scrollRef, messages, viewportRef, progUntilRef });
+		releaseStalePrependAnchor,
+	} = usePrependAnchor({
+		scrollRef,
+		messages,
+		visibleMessages,
+		convResetKey: `${convKey}:${preview ? "1" : "0"}`,
+		viewportRef,
+		progUntilRef,
+	});
+
 	if (prevPagingConvKeyRef.current !== convKey || previewHandoff) {
 		prevPagingConvKeyRef.current = convKey;
 		viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "CONV_SWITCH", convKey });
@@ -341,6 +352,7 @@ export function MessageList({
 		if (anchorLockRef.current) setAnchorLockBoth(false);
 		setPagePending(false);
 	}
+
 	useLayoutEffect(() => {
 		const prevLen = prevMsgLenRef.current;
 		const delta = messages.length - prevLen;
@@ -355,46 +367,16 @@ export function MessageList({
 			setVisibleCount((cur) => Math.min(messages.length, Math.max(cur, defaultPageSize)));
 			return;
 		}
-		if (isPrepend && pendingAnchorRef.current && visibleCount <= prevLen) {
-			// 仅当本帧 visibleMessages 尚未包含前插新消息时，刷新为实时视口锚点
-			const el = scrollRef.current;
-			const a = findTopAnchor();
-			pendingAnchorRef.current = {
-				...pendingAnchorRef.current,
-				sh: el ? el.scrollHeight : 0,
-				st: el ? el.scrollTop : 0,
-				id: a?.id ?? null,
-				top: a?.top ?? 0,
-			};
-		}
 		setVisibleCount((cur) => Math.min(messages.length, cur + delta));
 		if (!isPrepend) return;
 		setPagePending(false);
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [messages.length]);
-	useLayoutEffect(() => {
-		const pend = pendingAnchorRef.current;
-		if (!pend) return;
-		const firstId = messages[0]?.id;
-		const serverArrived = firstId !== pend.firstId;
-		const pureLocal = messages.length === pend.msgLen && !serverArrived;
-		if (!serverArrived && !pureLocal) return;
-		if (pagePendingRef.current && pureLocal) {
-			settlePrepend();
-			capturePrependAnchor();
-			return;
-		}
-		// 必须先执行 settlePrepend() 恢复位置，再清空 pendingAnchorRef.current
-		settlePrepend();
-		pendingAnchorRef.current = null;
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [visibleCount, messages[0]?.id]);
 
-	const isPagingActive = !!reversePagination && !exportImage.open && !searchOpen;
-	const effectiveVisibleCount = isPagingActive ? Math.min(messages.length, visibleCount) : messages.length;
 	useEffect(() => {
 		setPagePending(false);
-	}, [state.historyStart, state.historyTotal, setPagePending]);
+		releaseStalePrependAnchor();
+	}, [state.historyStart, state.historyTotal, setPagePending, releaseStalePrependAnchor]);
 	useEffect(() => {
 		return () => {
 			if (pagePendingTimerRef.current) {
@@ -413,8 +395,6 @@ export function MessageList({
 		historyStart,
 	});
 	const hasEarlier = !preview && !exportImage.open && !searchOpen && earlierCount > 0;
-	const visibleMessages =
-		isPagingActive && effectiveVisibleCount < messages.length ? messages.slice(-effectiveVisibleCount) : messages;
 
 	const requestServerPage = useCallback(
 		(opts: { count?: number; all?: boolean }) => {
@@ -445,6 +425,7 @@ export function MessageList({
 			if (pagePendingTimerRef.current) clearTimeout(pagePendingTimerRef.current);
 			pagePendingTimerRef.current = setTimeout(() => {
 				setPagePending(false);
+				releaseStalePrependAnchor();
 			}, 3000);
 		},
 		[

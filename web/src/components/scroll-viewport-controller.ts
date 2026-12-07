@@ -178,6 +178,32 @@ export function writeProgrammaticScrollTop(
 	return el.scrollTop;
 }
 
+/**
+ * 计算节点在视口中的视觉边界：
+ * 对 `display: contents` 元素（如 LazyToolCluster variant="contents"），其自身
+ * getBoundingClientRect() 恒为 0x0，需回退聚合其非空子元素的包围盒。
+ */
+export function getElementVisualRect(el: HTMLElement): { top: number; bottom: number; height: number } {
+	const r = el.getBoundingClientRect();
+	if (r.width > 0 || r.height > 0 || el.children.length === 0) {
+		return { top: r.top, bottom: r.bottom, height: r.bottom - r.top };
+	}
+	let minTop = Infinity;
+	let maxBottom = -Infinity;
+	for (let i = 0; i < el.children.length; i++) {
+		const child = el.children[i];
+		if (!(child instanceof HTMLElement)) continue;
+		const cr = child.getBoundingClientRect();
+		if (cr.width === 0 && cr.height === 0) continue;
+		if (cr.top < minTop) minTop = cr.top;
+		if (cr.bottom > maxBottom) maxBottom = cr.bottom;
+	}
+	if (minTop === Infinity || maxBottom === -Infinity) {
+		return { top: r.top, bottom: r.bottom, height: r.bottom - r.top };
+	}
+	return { top: minTop, bottom: maxBottom, height: Math.max(0, maxBottom - minTop) };
+}
+
 /** 将目标消息滚动到视口顶部、触发一次高亮闪烁，并经由 writeProgrammaticScrollTop 登记宽限时间；返回是否应脱离吸底 */
 export function jumpToMessageElement(
 	scroller: HTMLElement | null | undefined,
