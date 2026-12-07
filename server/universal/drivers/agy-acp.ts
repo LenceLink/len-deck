@@ -1,4 +1,4 @@
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn, type ChildProcess } from "node:child_process";
 import {
 	closeSync,
 	copyFileSync,
@@ -9,16 +9,17 @@ import {
 	openSync,
 	readdirSync,
 	readFileSync,
-	readlinkSync,
 	readSync,
 	rmSync,
 	statSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
+import { readdir, readFile, readlink } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { promisify } from "node:util";
 import { resolveEngineCliLaunch } from "../../engine-cli.js";
 import type {
 	PromptAttachment,
@@ -50,6 +51,8 @@ import {
 } from "./agy.js";
 
 import { getEngineIdleTimeoutMs, touchPersistentEngine, unregisterPersistentEngine } from "../engine-idle-timeout.js";
+
+const execFileAsync = promisify(execFile);
 
 // 支持传给 ACP thought_level 的推理深度集合（max 映射为 xhigh）
 const ACP_EFFORT_LEVELS = new Set(["low", "medium", "high", "xhigh", "max"]);
@@ -543,6 +546,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	// 缓存当前常驻 agy acp 进程的 ConnectRPC 明文 HTTP 端口，避免每次回滚重复探测
 	private connectRpcPid: number | null = null;
 	private connectRpcPort: number | null = null;
+	// 正在进行中的 ConnectRPC 端口探测（按 pid 去重，避免并发插队/回滚重复探测）
+	private connectRpcDiscovering: { pid: number; promise: Promise<number | null> } | null = null;
 	// 在 session/load 刷新游标期间静默抑制对应 sessionId 的历史消息重放通知
 	private suppressReplaySessionIds = new Set<string>();
 	// 待用户应答的 ACP elicitation/create 请求（requestId -> 挂起上下文）
@@ -856,14 +861,14 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	}
 
 	/**
-	 * 枚举指定进程（及可选子进程）正在监听的本地 TCP 端口
+	 * 异步枚举指定进程正在监听的本地 TCP 端口（不阻塞 Node 主线程）
 	 */
-	private listListeningPortsForPid(pid: number): number[] {
+	private async listListeningPortsForPid(pid: number): Promise<number[]> {
 		const ports = new Set<number>();
 		if (process.platform === "linux") {
 			// 优先通过 ss -tlnp 精确匹配进程 PID
 			try {
-				const out = execFileSync("ss", ["-tlnp"], { encoding: "utf8", timeout: 2000 });
+				const { stdout: out } = await execFileAsync("ss", ["-tlnp"], { encoding: "utf8", timeout: 2000 });
 				for (const line of out.split("\n")) {
 					if (!line.includes(`pid=${pid},`) && !line.includes(`pid=${pid})`)) continue;
 					const m = /(?:127\.0\.0\.1|0\.0\.0\.0|\*|\[::1?\]):(\d+)\b/.exec(line);
@@ -878,15 +883,15 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				try {
 					const socketInodes = new Set<string>();
 					const fdDir = `/proc/${pid}/fd`;
-					for (const name of readdirSync(fdDir)) {
+					for (const name of await readdir(fdDir)) {
 						try {
-							const target = readlinkSync(join(fdDir, name));
+							const target = await readlink(join(fdDir, name));
 							const m = /^socket:\[(\d+)\]$/.exec(target);
 							if (m) socketInodes.add(m[1]);
 						} catch {}
 					}
 					if (socketInodes.size > 0) {
-						const tcpRaw = readFileSync(`/proc/${pid}/net/tcp`, "utf8");
+						const tcpRaw = await readFile(`/proc/${pid}/net/tcp`, "utf8");
 						for (const line of tcpRaw.split("\n").slice(1)) {
 							const cols = line.trim().split(/\s+/);
 							if (cols.length < 10 || cols[3] !== "0A") continue;
@@ -901,7 +906,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			}
 		} else if (process.platform === "win32") {
 			try {
-				const out = execFileSync("netstat", ["-ano", "-p", "tcp"], {
+				const { stdout: out } = await execFileAsync("netstat", ["-ano", "-p", "tcp"], {
 					encoding: "utf8",
 					timeout: 3000,
 					windowsHide: true,
@@ -922,13 +927,26 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	}
 
 	/**
-	 * 探测当前常驻 agy acp 进程的明文 HTTP ConnectRPC 端口并缓存
+	 * 探测当前常驻 agy acp 进程的明文 HTTP ConnectRPC 端口并缓存（同 PID 并发去重）
 	 */
 	private async discoverConnectRpcPort(pid: number): Promise<number | null> {
 		if (this.connectRpcPid === pid && this.connectRpcPort !== null) {
 			return this.connectRpcPort;
 		}
-		const candidates = this.listListeningPortsForPid(pid);
+		if (this.connectRpcDiscovering?.pid === pid) {
+			return this.connectRpcDiscovering.promise;
+		}
+		const promise = this.probeConnectRpcPort(pid).finally(() => {
+			if (this.connectRpcDiscovering?.promise === promise) {
+				this.connectRpcDiscovering = null;
+			}
+		});
+		this.connectRpcDiscovering = { pid, promise };
+		return promise;
+	}
+
+	private async probeConnectRpcPort(pid: number): Promise<number | null> {
+		const candidates = await this.listListeningPortsForPid(pid);
 		for (const port of candidates) {
 			try {
 				const res = await fetch(
@@ -1283,6 +1301,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		this.mainTurnSessionId = null;
 		this.connectRpcPid = null;
 		this.connectRpcPort = null;
+		this.connectRpcDiscovering = null;
 		this.suppressReplaySessionIds.clear();
 		this.pendingElicitations.clear();
 		this.completedElicitationOutputs.clear();
