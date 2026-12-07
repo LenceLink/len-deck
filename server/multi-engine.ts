@@ -3,6 +3,7 @@ import { buildEngineHandoffPrompt, extractHandoffSource } from "./engine-handoff
 import { isConcurrentHostCommand } from "./domains/command-routing.js";
 import { buildRemovedProjectKeys, mergeProjectLists, normalizePathKey } from "./domains/project-registry.js";
 import type { DispatchSession, EngineService } from "./engine-service.js";
+import type { GlobalRunningRegistry } from "./domains/running-registry.js";
 import { deleteSessionWithLifecycle } from "./session-lifecycle.js";
 import { UnifiedSessionIndex } from "./unified-sessions.js";
 import type {
@@ -71,6 +72,10 @@ export interface MultiEngineBrokerOptions {
 	getHiddenEngines?: () => ReadonlySet<string> | readonly string[];
 	/** 返回已删除项目墓碑列表，防止多引擎聚合期间被旧引擎缓存回填 */
 	getRemovedProjects?: () => readonly string[];
+	/** 跨客户端运行态注册表：本连接所有引擎在汇聚点统一上报，并补上他端的流式转圈条目 */
+	runningRegistry?: GlobalRunningRegistry;
+	/** pi 是否走独占 elsewhere 模式（true 时不再额外补 pi 的跨端转圈条目，沿用原行为） */
+	isPiElsewhereEnabled?: () => boolean;
 }
 
 function isBlankNewChatConv(c: ConversationSummary): boolean {
@@ -105,11 +110,17 @@ export class MultiEngineBroker {
 	private readonly lastNonEmptyConvIdByEngine = new Map<EngineId, string>();
 	private lastMergedConversationsDigest: string | null = null;
 	private lastMergedProjectsDigest: string | null = null;
+	private readonly unsubscribeRunningPeer?: () => void;
 	private routeTail: Promise<void> = Promise.resolve();
 
 	constructor(private readonly options: MultiEngineBrokerOptions) {
 		this.activeEngine = options.initialEngine;
 		this.sessionIndex = options.sessionIndex ?? new UnifiedSessionIndex();
+		// 其他客户端运行态变化时重算合并列表；自己上报引起的变化由本端 conversations 帧自行收敛
+		this.unsubscribeRunningPeer = options.runningRegistry?.onPeerChange((sourceClientId) => {
+			if (sourceClientId === options.clientId) return;
+			this.emitMergedConversations();
+		});
 	}
 
 	getActiveEngine(): EngineId {
@@ -229,6 +240,8 @@ export class MultiEngineBroker {
 				return;
 			}
 			const tagged: ConversationSummary[] = msg.conversations.map((c) => ({ ...c, engine }));
+			// 所有引擎（含 durable）在汇聚点统一上报运行态，跨端共享同一份事实源
+			this.options.runningRegistry?.reportClientEngine(this.options.clientId, engine, tagged);
 			const activeConv = tagged.find((c) => c.id === msg.activeId);
 			if (activeConv && !activeConv.isSubagent && !isBlankNewChatConv(activeConv)) {
 				this.lastNonEmptyConvIdByEngine.set(engine, activeConv.id);
@@ -395,6 +408,36 @@ export class MultiEngineBroker {
 					if (item.convId) this.convEngineMap.set(item.convId, itemEngine);
 					elsewhere.push({ ...item, engine: itemEngine });
 				}
+			}
+		}
+		// 其他客户端正在流式运行的会话：跨端补齐转圈标记（不与本地条目或 elsewhere 重复）
+		const registry = this.options.runningRegistry;
+		if (registry) {
+			const covered = new Set<string>();
+			for (const c of merged) {
+				if (c.id) covered.add(`id:${c.id}`);
+				if (c.sessionId) covered.add(`id:${c.sessionId}`);
+				const fileKey = normalizePathKey(c.sessionFile ?? "");
+				if (fileKey) covered.add(`file:${fileKey}`);
+			}
+			for (const item of elsewhere) {
+				const fileKey = normalizePathKey(item.sessionFile ?? "");
+				if (fileKey) covered.add(`file:${fileKey}`);
+				if (item.convId) covered.add(`id:${item.convId}`);
+			}
+			// piElsewhereEnabled 开启时 pi 走独占 elsewhere 机制，不再额外补 pi 的跨端条目
+			const skipPiPeers = this.options.isPiElsewhereEnabled?.() === true;
+			for (const peer of registry.listPeerRunning(this.options.clientId)) {
+				if (!peer.engine) continue;
+				if (peer.engine === "pi" && skipPiPeers) continue;
+				if (covered.has(`id:${peer.id}`)) continue;
+				if (peer.sessionId && covered.has(`id:${peer.sessionId}`)) continue;
+				const fileKey = normalizePathKey(peer.sessionFile ?? "");
+				if (fileKey && covered.has(`file:${fileKey}`)) continue;
+				covered.add(`id:${peer.id}`);
+				merged.push(peer);
+				// 点击他端运行中条目要路由回它自己的引擎
+				this.convEngineMap.set(peer.id, peer.engine);
 			}
 		}
 		const activeId = this.cliOverlayActive
@@ -927,6 +970,9 @@ export class MultiEngineBroker {
 
 	dispose(): void {
 		this.disposed = true;
+		this.unsubscribeRunningPeer?.();
+		// 断线只清注册表记录，不补发 finished（回合可能仍在其他端继续跑）
+		this.options.runningRegistry?.removeClient(this.options.clientId);
 		this.options.sessionIndex?.clearClientActiveKeys(this.options.clientId);
 		for (const entry of this.attached.values()) {
 			try {

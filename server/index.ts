@@ -57,6 +57,7 @@ import {
 } from "./domains/billion-context-proxy.js";
 import { ClientStateStore } from "./client-state.js";
 import { scheduleBackgroundRestartResume } from "./domains/restart-resume.js";
+import { GlobalRunningRegistry } from "./domains/running-registry.js";
 import { UnifiedSessionIndex } from "./unified-sessions.js";
 import { bootstrapUnifiedSessionIndex } from "./unified-sessions-bootstrap.js";
 import { MultiEngineBroker } from "./multi-engine.js";
@@ -336,6 +337,7 @@ const pkgRoot = getPkgRoot();
 
 const sharedStateStore = new ClientStateStore(join(DATA_DIR, "client-state.json"));
 const unifiedSessionIndex = new UnifiedSessionIndex(DATA_DIR);
+const globalRunningRegistry = new GlobalRunningRegistry();
 unifiedSessionIndex.setUnreadBroadcaster((unreadKeys) => {
 	const payload = JSON.stringify({ type: "unread_state", unreadKeys });
 	for (const client of wss.clients) {
@@ -1881,6 +1883,8 @@ wss.on("connection", (ws) => {
 					send,
 					sendShared,
 					sessionIndex: unifiedSessionIndex,
+					runningRegistry: globalRunningRegistry,
+					isPiElsewhereEnabled: () => Boolean(sharedStateStore.getSettingsSnapshot("").piElsewhereEnabled),
 					buildReady: (engine) => {
 						setClientEngine(cid, engine);
 						return readyMsg(cid);
