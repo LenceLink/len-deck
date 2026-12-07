@@ -38,7 +38,8 @@ export function extractHookSystemMessage(content: unknown): { hookEvent: string;
  * 默认不展示，否则会刷屏；需要时由调用方传入自定义策略覆盖。
  */
 const DEFAULT_SURFACED_EVENTS: ReadonlySet<string> = new Set([
-	// pi 扩展事件
+	// pi 扩展事件（实际触发时仅记录 mutated === true 的生效拦截/注入，避免高频空回调刷屏）
+	"context",
 	"tool_call",
 	"tool_result",
 	"before_agent_start",
@@ -229,12 +230,14 @@ export class HookObservationStore {
 	}
 
 	/**
-	 * 把 UI-only hook 消息拼到消息列表末尾。元素引用保持不变（不影响增量快照的
-	 * `prev[i] === cur[i]` 判定）；无观测时直接返回原数组，不产生额外分配。
+	 * 把 UI-only hook 消息按触发时间戳插入到对应轮次的工具调用流位置。
+	 * 元素引用保持不变（不影响增量快照的 `prev[i] === cur[i]` 判定）；
+	 * 无观测时直接返回原数组，不产生额外分配。
 	 */
 	withUiMessages(base: UiMessage[], conversationId: string): UiMessage[] {
-		const extra = this.uiMessagesFor(conversationId);
-		return extra.length > 0 ? base.concat(extra) : base;
+		const observations = this.entriesFor(conversationId);
+		if (observations.length === 0) return base;
+		return mergeHookObservationsIntoMessages(base, observations);
 	}
 
 	drop(conversationId: string): void {
@@ -249,37 +252,153 @@ export class HookObservationStore {
 /** pi 薄层使用的进程级观测仓：按会话隔离，开关关闭时始终为空、不占内存。 */
 export const piHookObserver = new HookObservationStore();
 
+/** 格式化单条 hook 观测在 UI 工具结果卡片中的展示正文 */
+function formatObservationBody(o: HookObservation): string {
+	const header = o.origin ? `${o.origin} · ${o.event}` : o.event;
+	if (o.detail) return `${header}\n${o.detail}`;
+	return [header, o.summary].filter(Boolean).join(" — ");
+}
+
 /**
  * 把一个会话的 hook 观测渲染成 UI-only 伪工具消息对（`hook` 工具调用 + 工具结果）。
  *
- * **不写会话、不进模型上下文**：返回值由调用方拼到 UI 消息列表末尾即可。
+ * **不写会话、不进模型上下文**：返回值由调用方合并到 UI 消息列表即可。
  * id 前缀 `pi-hook-` 供后续需要时辨识与去重。
  */
 export function buildHookUiMessagesFromObservations(observations: readonly HookObservation[]): UiMessage[] {
 	const out: UiMessage[] = [];
-	for (const o of observations) {
-		const detail = [o.origin ? `${o.origin} · ${o.event}` : o.event, o.summary].filter(Boolean).join(" — ");
-		out.push(...buildHookUiMessages("pi-hook", out.length, { hookEvent: o.event, message: detail }, o.timestamp));
+	for (let i = 0; i < observations.length; i++) {
+		const o = observations[i];
+		out.push(
+			...buildHookUiMessages("pi-hook", i * 2, { hookEvent: o.event, message: formatObservationBody(o) }, o.timestamp),
+		);
 	}
 	return out;
 }
 
-/** pi 侧 hook 观测开关：关闭时 `observeExtensionHooks` 原样返回，绝不包装。 */
+/**
+ * 按触发时间戳把 hook 观测归位到对应轮次（跳过紧邻的 `toolResult` 避免拆散工具调用配对）。
+ * 若基础消息无时间戳或 hook 晚于全部消息，则追加到末尾。
+ */
+function mergeHookObservationsIntoMessages(base: UiMessage[], observations: readonly HookObservation[]): UiMessage[] {
+	const buckets = new Map<number, UiMessage[]>();
+	const tail: UiMessage[] = [];
+	for (let i = 0; i < observations.length; i++) {
+		const o = observations[i];
+		const pair = buildHookUiMessages(
+			"pi-hook",
+			i * 2,
+			{ hookEvent: o.event, message: formatObservationBody(o) },
+			o.timestamp,
+		);
+		// 找到第一条晚于该 hook 且不是 toolResult 的消息，插在其之前（自然归入同一轮 work 块）
+		let insertAt = -1;
+		for (let j = 0; j < base.length; j++) {
+			const msg = base[j];
+			if (msg.role === "toolResult") continue;
+			if (typeof msg.timestamp === "number" && msg.timestamp > o.timestamp) {
+				insertAt = j;
+				break;
+			}
+		}
+		if (insertAt === -1) {
+			tail.push(...pair);
+		} else {
+			let list = buckets.get(insertAt);
+			if (!list) {
+				list = [];
+				buckets.set(insertAt, list);
+			}
+			list.push(...pair);
+		}
+	}
+	if (buckets.size === 0) return base.concat(tail);
+	const merged: UiMessage[] = [];
+	for (let j = 0; j < base.length; j++) {
+		const before = buckets.get(j);
+		if (before) merged.push(...before);
+		merged.push(base[j]);
+	}
+	if (tail.length > 0) merged.push(...tail);
+	return merged;
+}
+
+/** pi 侧 hook 观测开关：默认开启；显式设置 `PI_WEB_HOOK_OBSERVE=0/false/off/no` 时关闭。 */
 export function isHookObservationEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 	const raw = String(env.PI_WEB_HOOK_OBSERVE ?? "")
 		.trim()
 		.toLowerCase();
-	return raw === "1" || raw === "true" || raw === "on" || raw === "yes";
+	if (!raw) return true;
+	return !(raw === "0" || raw === "false" || raw === "off" || raw === "no");
 }
 
-/** 观测摘要：把 handler 返回值压成一行，避免整包 JSON 进日志/存储。 */
-function summarizeHandlerResult(result: unknown): { summary: string; mutated: boolean } {
+/** 从单条 SDK 消息对象中提取纯文本，并去除 `<SYSTEM_MESSAGE>` 外壳标签 */
+function extractTextFromSdkMessage(msg: unknown): string {
+	if (!msg || typeof msg !== "object") return "";
+	const content = (msg as { content?: unknown }).content;
+	let raw = "";
+	if (typeof content === "string") {
+		raw = content;
+	} else if (Array.isArray(content)) {
+		raw = content
+			.filter((b): b is { type?: unknown; text?: unknown } => Boolean(b && typeof b === "object"))
+			.filter((b) => b.type === "text" && typeof b.text === "string")
+			.map((b) => b.text as string)
+			.join("\n");
+	}
+	return raw
+		.replace(/^\s*<SYSTEM_MESSAGE>\s*/i, "")
+		.replace(/\s*<\/SYSTEM_MESSAGE>\s*$/i, "")
+		.trim();
+}
+
+/** 从 `context` 等返回 `{ messages }` 的 hook 结果中提取新增注入的文本 */
+function extractInjectedMessagesText(resultMessages: unknown[], args: readonly unknown[]): string | undefined {
+	const firstArg = args[0];
+	const inputMessages =
+		firstArg && typeof firstArg === "object" && Array.isArray((firstArg as { messages?: unknown }).messages)
+			? ((firstArg as { messages: unknown[] }).messages as unknown[])
+			: undefined;
+	const added =
+		inputMessages && resultMessages.length > inputMessages.length
+			? resultMessages.slice(inputMessages.length)
+			: resultMessages.slice(-1);
+	const texts = added.map(extractTextFromSdkMessage).filter(Boolean);
+	if (texts.length === 0) return undefined;
+	return texts.join("\n\n");
+}
+
+/** 观测摘要：把 handler 返回值压成摘要与可选详情，避免整包 JSON 进日志/存储。 */
+function summarizeHandlerResult(
+	result: unknown,
+	args: readonly unknown[] = [],
+): { summary: string; detail?: string; mutated: boolean } {
 	if (result === undefined || result === null) return { summary: "", mutated: false };
 	if (typeof result === "object") {
 		const r = result as Record<string, unknown>;
-		if (r.block === true) return { summary: `block: ${String(r.reason ?? "").slice(0, 200)}`, mutated: true };
-		if (Array.isArray(r.messages)) return { summary: `messages ×${r.messages.length}`, mutated: true };
+		if (r.block === true) {
+			const reason = String(r.reason ?? "").trim();
+			return {
+				summary: `block: ${reason.slice(0, 200)}`,
+				...(reason.length > 200 ? { detail: `block: ${reason}` } : {}),
+				mutated: true,
+			};
+		}
+		if (Array.isArray(r.messages)) {
+			const injected = extractInjectedMessagesText(r.messages, args);
+			return {
+				summary: injected ? injected.slice(0, 200) : `messages ×${r.messages.length}`,
+				...(injected ? { detail: injected } : {}),
+				mutated: true,
+			};
+		}
 		if (typeof r.systemPrompt === "string") return { summary: "systemPrompt 改写", mutated: true };
+		if (r.message && typeof r.message === "object") {
+			const msgText = extractTextFromSdkMessage(r.message);
+			if (msgText) {
+				return { summary: msgText.slice(0, 200), detail: msgText, mutated: true };
+			}
+		}
 		if (r.cancel === true) return { summary: "cancel", mutated: true };
 		try {
 			const json = JSON.stringify(r);
@@ -334,18 +453,24 @@ export function observeExtensionHooks<T extends ObservableExtension>(
 							throw err;
 						}
 						try {
-							const { summary, mutated } = summarizeHandlerResult(result);
-							const observation = createHookObservation({
-								id: `${ext.path}|${event}|${Date.now()}`,
-								source: "pi-extension",
-								event,
-								origin: ext.path,
-								phase:
-									event === "tool_call" || event === "before_agent_start" || event === "input" ? "before" : "after",
-								summary,
-								mutated,
-							});
-							if (buffer.accept(observation)) sink.onHookObservation(observation);
+							const { summary, detail, mutated } = summarizeHandlerResult(result, args);
+							// 只记录真正生效（拦截 / 改写 / 注入）的 hook，避免无返回放行刷屏
+							if (mutated) {
+								const observation = createHookObservation({
+									id: `${ext.path}|${event}|${Date.now()}`,
+									source: "pi-extension",
+									event,
+									origin: ext.path,
+									phase:
+										event === "tool_call" || event === "before_agent_start" || event === "input" || event === "context"
+											? "before"
+											: "after",
+									summary,
+									...(detail !== undefined ? { detail } : {}),
+									mutated,
+								});
+								if (buffer.accept(observation)) sink.onHookObservation(observation);
+							}
 						} catch {
 							// 观测失败静默降级，绝不影响 handler 结果与 pi 行为
 						}
