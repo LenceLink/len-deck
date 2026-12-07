@@ -6505,10 +6505,15 @@ export class ClientSession {
 						scheduleLiveTurnDiff(
 							liveEntry.capture,
 							() => {
+								const latestMeta = this.resolveLatestUserMessageMeta(conv);
 								if (!liveEntry.userMessageId) {
-									Object.assign(liveEntry, this.resolveLatestUserMessageMeta(conv));
+									Object.assign(liveEntry, latestMeta);
 								}
-								return { userMessageId: liveEntry.userMessageId, userPreview: liveEntry.userPreview };
+								return {
+									userMessageId: liveEntry.userMessageId,
+									anchorUserMessageId: latestMeta.userMessageId ?? liveEntry.userMessageId,
+									userPreview: liveEntry.userPreview,
+								};
 							},
 							(liveDiff, liveTurnId) => {
 								if (this.disposed) return;
@@ -6697,11 +6702,13 @@ export class ClientSession {
 					const finalEntry = this.turnDiffCaptures.get(conv.id);
 					if (finalEntry) {
 						this.turnDiffCaptures.delete(conv.id);
+						const latestMeta = this.resolveLatestUserMessageMeta(conv);
 						if (!finalEntry.userMessageId) {
-							Object.assign(finalEntry, this.resolveLatestUserMessageMeta(conv));
+							Object.assign(finalEntry, latestMeta);
 						}
 						void finalizeTurnDiff(finalEntry.capture, {
 							userMessageId: finalEntry.userMessageId,
+							anchorUserMessageId: latestMeta.userMessageId ?? finalEntry.userMessageId,
 							userPreview: finalEntry.userPreview,
 						})
 							.then((finalDiff) => {

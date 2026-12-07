@@ -216,4 +216,99 @@ describe("MultiEngineBroker 切换引擎行为", () => {
 
 		broker.dispose();
 	});
+
+	it("在新建会话页面切换引擎时，屏蔽 attach 与 setCwd 期间的旧会话快照和 activeId，不先跳旧会话再跳回", async () => {
+		const pi = createFakeEngine(
+			"/work/pi-dir",
+			[makeConv("pi-blank", { messageCount: 0, cwd: "/work/pi-dir" })],
+			"pi-blank",
+		);
+		let agySink: ((msg: ServerMessage) => void) | null = null;
+		const agyConvs = [makeConv("agy-old", { messageCount: 5, cwd: "/work/agy-old" })];
+		const agyBlank = makeConv("agy-new", { messageCount: 0, cwd: "/work/pi-dir" });
+		let agyActiveId = "agy-old";
+		const agyCs = {
+			cwd: "/work/agy-old",
+			setCwd: vi.fn(async (next: string) => {
+				agyCs.cwd = next;
+				agySink?.({
+					type: "snapshot",
+					state: { conversationId: "agy-old", cwd: next, messages: [{ role: "user", content: "old" }] },
+				} as unknown as ServerMessage);
+			}),
+			newChat: vi.fn(async () => {
+				agyActiveId = "agy-new";
+				agySink?.({ type: "conversations", conversations: [...agyConvs, agyBlank], activeId: "agy-new" });
+				agySink?.({
+					type: "snapshot",
+					state: { conversationId: "agy-new", cwd: agyCs.cwd, messages: [] },
+				} as unknown as ServerMessage);
+				return true;
+			}),
+			switchConversation: vi.fn(async () => {}),
+			switchSession: vi.fn(async () => {}),
+			flushSnapshot: vi.fn(() => {
+				agySink?.({
+					type: "snapshot",
+					state: { conversationId: agyActiveId, cwd: agyCs.cwd, messages: [] },
+				} as unknown as ServerMessage);
+			}),
+			pushSettings: vi.fn(),
+			listModels: vi.fn(async () => {}),
+			pushProjects: vi.fn(async () => {}),
+			pushClaudePermission: vi.fn(),
+		};
+		const agyService: EngineService = {
+			attach: vi.fn(async (_clientId, nextSink) => {
+				agySink = nextSink;
+				nextSink({ type: "conversations", conversations: agyConvs, activeId: "agy-old" });
+				nextSink({
+					type: "snapshot",
+					state: { conversationId: "agy-old", cwd: "/work/agy-old", messages: [{ role: "user", content: "old" }] },
+				} as unknown as ServerMessage);
+				return agyCs as unknown as DispatchSession;
+			}),
+			detach: vi.fn(),
+			get: vi.fn(() => agyCs as unknown as DispatchSession),
+		} as unknown as EngineService;
+
+		const sent: ServerMessage[] = [];
+		const broker = new MultiEngineBroker({
+			clientId: "c1",
+			initialEngine: "pi",
+			allEngines: ["pi", "agy-acp"],
+			ensureEngine: (e) => (e === "pi" ? pi.service : agyService),
+			probeEngine: async () => ({ installed: true }),
+			send: (msg) => {
+				sent.push(msg);
+			},
+			sendShared: () => {},
+			buildReady: (engine) => ({ type: "ready", engine, capabilities: {} }) as unknown as ServerMessage,
+			onEngineChanged: () => {},
+			onAfterActiveAttach: (_engine, cs) => {
+				cs.flushSnapshot(true);
+			},
+			sessionIndex: new UnifiedSessionIndex(),
+		});
+
+		await broker.attachInitial();
+		sent.length = 0;
+
+		await broker.switchActiveEngine("agy-acp", { fromNewChat: true, newChatCwd: "/work/pi-dir" });
+
+		const snapshots = sent.filter((m) => m.type === "snapshot") as Array<{
+			type: "snapshot";
+			state: { conversationId: string };
+		}>;
+		const convFrames = sent.filter((m) => m.type === "conversations") as Array<{
+			type: "conversations";
+			activeId: string;
+		}>;
+
+		expect(snapshots.map((s) => s.state.conversationId)).toEqual(["agy-new"]);
+		expect(convFrames.some((c) => c.activeId === "agy-old")).toBe(false);
+		expect(convFrames.at(-1)?.activeId).toBe("agy-new");
+
+		broker.dispose();
+	});
 });

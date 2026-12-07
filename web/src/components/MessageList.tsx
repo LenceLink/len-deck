@@ -940,8 +940,9 @@ export function MessageList({
 			}
 		}
 		for (const d of diffs) {
-			if (d.userMessageId && lastIdxByUserMsgId.has(d.userMessageId)) {
-				map.set(lastIdxByUserMsgId.get(d.userMessageId)!, d);
+			const anchorId = d.anchorUserMessageId || d.userMessageId;
+			if (anchorId && lastIdxByUserMsgId.has(anchorId)) {
+				map.set(lastIdxByUserMsgId.get(anchorId)!, d);
 			}
 		}
 		return map;

@@ -201,6 +201,8 @@ export interface UiTurnDiffFile {
 export interface UiTurnDiff {
 	turnId: string;
 	userMessageId?: string;
+	/** 展示锚点用户消息 ID（中途插话时更新为最新插话消息，使统计卡跟随到本轮末尾） */
+	anchorUserMessageId?: string;
 	userPreview?: string;
 	createdAt: number;
 	gitRoot?: string;

@@ -102,6 +102,7 @@ export class MultiEngineBroker {
 	private readonly sessionEngineMap = new Map<string, EngineId>();
 	private readonly needsFullSnapshot = new Set<EngineId>();
 	private pendingSessionTarget: { engine: EngineId; pathKey: string; sessionId: string; setAt: number } | null = null;
+	private readonly preparingSwitchEngines = new Map<EngineId, number>();
 	private readonly nativeCliConvIds = new Set<string>();
 	private readonly nativeCliSessionKeys = new Set<string>();
 	private readonly requestedProjectPaths = new Set<string>();
@@ -335,6 +336,10 @@ export class MultiEngineBroker {
 			return;
 		}
 		if (engine === this.activeEngine) {
+			if (this.preparingSwitchEngines.has(engine) && (msg.type === "snapshot" || msg.type === "snapshot_delta")) {
+				// 切引擎准备阶段（ensureAttached / setCwd / newChat / restoreLastNonEmptySession）屏蔽旧会话中间快照，避免前端先闪跳旧会话再跳回
+				return;
+			}
 			if (this.pendingSessionTarget) {
 				if (this.pendingSessionTarget.engine !== engine || Date.now() - this.pendingSessionTarget.setAt > 15_000) {
 					this.pendingSessionTarget = null;
@@ -380,6 +385,10 @@ export class MultiEngineBroker {
 	}
 
 	private emitMergedConversations(): void {
+		if (!this.cliOverlayActive && this.preparingSwitchEngines.has(this.activeEngine)) {
+			// 切引擎准备阶段暂缓广播 conversations，避免 activeId 先指向目标引擎旧会话再跳回
+			return;
+		}
 		const merged: ConversationSummary[] = [];
 		const seenIndexById = new Map<string, number>();
 		const isLiveConv = (c: ConversationSummary): boolean =>
@@ -603,34 +612,42 @@ export class MultiEngineBroker {
 		} else {
 			this.needsFullSnapshot.add(targetEngine);
 		}
+		this.preparingSwitchEngines.set(targetEngine, seq);
 		this.options.onEngineChanged(targetEngine);
-		const cs = await this.ensureAttached(targetEngine);
-		if (this.disposed || seq !== this.switchSeq) return null;
-		if (handoffSource && handoffPrompt) {
-			if (normalizePathKey(cs.cwd) !== normalizePathKey(handoffSource.cwd)) {
-				await cs.setCwd(handoffSource.cwd);
-			}
-			await cs.newChat();
+		let cs: DispatchSession;
+		try {
+			cs = await this.ensureAttached(targetEngine);
 			if (this.disposed || seq !== this.switchSeq) return null;
-			this.pendingHandoffs.set(targetEngine, handoffPrompt);
-			this.options.send({
-				type: "notice",
-				level: "info",
-				text: `已携带原对话上下文切换至 ${targetEngine.toUpperCase()}，下一条消息将自动续接`,
-				textEn: `Switched to ${targetEngine.toUpperCase()} with conversation context; your next message will continue seamlessly`,
-			});
-		} else if (!handoffSource && opts?.fromNewChat) {
-			// 从新建会话页面切换引擎：保持当前工作目录不变，并停留在新建会话页面
-			if (opts.newChatCwd && normalizePathKey(cs.cwd) !== normalizePathKey(opts.newChatCwd)) {
-				await cs.setCwd(opts.newChatCwd).catch(() => {});
+			if (handoffSource && handoffPrompt) {
+				if (normalizePathKey(cs.cwd) !== normalizePathKey(handoffSource.cwd)) {
+					await cs.setCwd(handoffSource.cwd);
+				}
+				await cs.newChat();
+				if (this.disposed || seq !== this.switchSeq) return null;
+				this.pendingHandoffs.set(targetEngine, handoffPrompt);
+				this.options.send({
+					type: "notice",
+					level: "info",
+					text: `已携带原对话上下文切换至 ${targetEngine.toUpperCase()}，下一条消息将自动续接`,
+					textEn: `Switched to ${targetEngine.toUpperCase()} with conversation context; your next message will continue seamlessly`,
+				});
+			} else if (!handoffSource && opts?.fromNewChat) {
+				// 从新建会话页面切换引擎：保持当前工作目录不变，并停留在新建会话页面
+				if (opts.newChatCwd && normalizePathKey(cs.cwd) !== normalizePathKey(opts.newChatCwd)) {
+					await cs.setCwd(opts.newChatCwd).catch(() => {});
+					if (this.disposed || seq !== this.switchSeq) return null;
+				}
+				await cs.newChat();
+				if (this.disposed || seq !== this.switchSeq) return null;
+			} else if (!handoffSource && !opts?.skipRestoreLastSession && !opts?.skipSnapshot) {
+				// 从非新建会话页面切换引擎：切到目标引擎上一次的非空会话（不包含新建会话）
+				await this.restoreLastNonEmptySession(targetEngine, cs);
 				if (this.disposed || seq !== this.switchSeq) return null;
 			}
-			await cs.newChat();
-			if (this.disposed || seq !== this.switchSeq) return null;
-		} else if (!handoffSource && !opts?.skipRestoreLastSession && !opts?.skipSnapshot) {
-			// 从非新建会话页面切换引擎：切到目标引擎上一次的非空会话（不包含新建会话）
-			await this.restoreLastNonEmptySession(targetEngine, cs);
-			if (this.disposed || seq !== this.switchSeq) return null;
+		} finally {
+			if (this.preparingSwitchEngines.get(targetEngine) === seq) {
+				this.preparingSwitchEngines.delete(targetEngine);
+			}
 		}
 		this.options.send(this.options.buildReady(targetEngine));
 		if (!opts?.skipSnapshot) {

@@ -259,6 +259,7 @@ export class UniversalSession implements DispatchSession {
 		lastUsageCheckAt?: number;
 		turnDiffCapture?: TurnDiffCaptureState | null;
 		userMessageId?: string;
+		turnDiffAnchorUserMessageId?: string;
 		userPreview?: string;
 		/** 本轮是否调用过 update_steps（用于回合结束时清理跨轮僵尸任务看板） */
 		planTouched?: boolean;
@@ -1755,6 +1756,7 @@ export class UniversalSession implements DispatchSession {
 			steeringQueue: [] as SteeringQueueItem[],
 			turnDiffCapture: null as TurnDiffCaptureState | null,
 			userMessageId: undefined as string | undefined,
+			turnDiffAnchorUserMessageId: undefined as string | undefined,
 			userPreview: undefined as string | undefined,
 			planTouched: false,
 			invocationAnchors: [] as InvocationStreamAnchor[],
@@ -1814,10 +1816,20 @@ export class UniversalSession implements DispatchSession {
 				timestamp: now,
 			};
 			conv.messages.push(userMsg);
+			turn.turnDiffAnchorUserMessageId = userMsg.id;
+			if (turn.turnDiffCapture && Array.isArray(conv.turnDiffs)) {
+				const diffIdx = conv.turnDiffs.findIndex((d) => d.turnId === turn.turnDiffCapture!.turnId);
+				if (diffIdx !== -1 && conv.turnDiffs[diffIdx].anchorUserMessageId !== userMsg.id) {
+					const nextDiffs = conv.turnDiffs.slice();
+					nextDiffs[diffIdx] = { ...nextDiffs[diffIdx], anchorUserMessageId: userMsg.id };
+					conv.turnDiffs = nextDiffs;
+				}
+			}
 			const turnDiffId = `td-${now}-${randomUUID().slice(0, 6)}`;
 			const turnDiffBackupRoot = join(this.dataDir || join(homedir(), ".pi-web"), "turn-backups");
 			turn.turnDiffCapture = startTurnDiffCapture(turn.cwd, conv.id, turnDiffId, turnDiffBackupRoot);
 			turn.userMessageId = userMsg.id;
+			turn.turnDiffAnchorUserMessageId = userMsg.id;
 			turn.userPreview = text.trim().replace(/\s+/g, " ").slice(0, 80);
 
 			if (effectiveAttachments.length > 0) {
@@ -2226,7 +2238,11 @@ export class UniversalSession implements DispatchSession {
 					if (turn.turnDiffCapture && isPotentialFileMutatingTool(meta?.name)) {
 						scheduleLiveTurnDiff(
 							turn.turnDiffCapture,
-							() => ({ userMessageId: turn.userMessageId, userPreview: turn.userPreview }),
+							() => ({
+								userMessageId: turn.userMessageId,
+								anchorUserMessageId: turn.turnDiffAnchorUserMessageId ?? turn.userMessageId,
+								userPreview: turn.userPreview,
+							}),
 							(liveDiff, liveTurnId) => {
 								if (this.disposed) return;
 								conv.turnDiffs = upsertTurnDiff(conv.turnDiffs, liveDiff, liveTurnId);
@@ -3261,9 +3277,10 @@ export class UniversalSession implements DispatchSession {
 		if (turn.turnDiffCapture) {
 			const diffCapture = turn.turnDiffCapture;
 			const userMessageId = turn.userMessageId;
+			const anchorUserMessageId = turn.turnDiffAnchorUserMessageId ?? userMessageId;
 			const userPreview = turn.userPreview;
 			turn.turnDiffCapture = null;
-			void finalizeTurnDiff(diffCapture, { userMessageId, userPreview })
+			void finalizeTurnDiff(diffCapture, { userMessageId, anchorUserMessageId, userPreview })
 				.then((finalizedDiff) => {
 					if (this.disposed) return;
 					const nextList = upsertTurnDiff(conv.turnDiffs, finalizedDiff, diffCapture.turnId);
@@ -3553,6 +3570,15 @@ export class UniversalSession implements DispatchSession {
 			timestamp: now,
 		};
 		conv.messages.push(userMsg);
+		turn.turnDiffAnchorUserMessageId = userMsg.id;
+		if (turn.turnDiffCapture && Array.isArray(conv.turnDiffs)) {
+			const diffIdx = conv.turnDiffs.findIndex((d) => d.turnId === turn.turnDiffCapture!.turnId);
+			if (diffIdx !== -1 && conv.turnDiffs[diffIdx].anchorUserMessageId !== userMsg.id) {
+				const nextDiffs = conv.turnDiffs.slice();
+				nextDiffs[diffIdx] = { ...nextDiffs[diffIdx], anchorUserMessageId: userMsg.id };
+				conv.turnDiffs = nextDiffs;
+			}
+		}
 		if (matchedSteer?.attachments && matchedSteer.attachments.length > 0) {
 			const attCards = createAttachmentUiMessages(matchedSteer.attachments, now, turn.cwd);
 			for (const card of attCards) {

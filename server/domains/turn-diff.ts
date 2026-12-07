@@ -32,6 +32,7 @@ export interface ExternalFileBackup {
 
 export interface TurnDiffMeta {
 	userMessageId?: string;
+	anchorUserMessageId?: string;
 	userPreview?: string;
 }
 
@@ -425,6 +426,7 @@ async function computeTurnDiff(
 	return {
 		turnId: state.turnId,
 		userMessageId: meta.userMessageId,
+		...(meta.anchorUserMessageId ? { anchorUserMessageId: meta.anchorUserMessageId } : {}),
 		userPreview: meta.userPreview,
 		createdAt: Date.now(),
 		gitRoot: state.gitRoot ?? undefined,
