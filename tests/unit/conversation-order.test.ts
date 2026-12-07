@@ -127,7 +127,11 @@ describe("page conversation order", () => {
 		const child = { id: "child", parentId: "parent", cwd: "/worktree", modified: 300 };
 		conversationOrder.sort(scope, [recent, parent, child], identity);
 		recordUserPrompt({ engine: "pi", cwd: "/worktree", conversationId: "child" }, [child, parent, recent]);
-		expect(ids(conversationOrder.sort(scope, [recent, parent], identity))).toEqual(["parent", "recent"]);
+		// recordUserPrompt 生产路径按 “all” 引擎作用域归集（root 项目路径决定归属），断言需用同一作用域
+		expect(ids(conversationOrder.sort(conversationOrderScope("all", "/project"), [recent, parent], identity))).toEqual([
+			"parent",
+			"recent",
+		]);
 	});
 
 	it("appends a newly discovered conversation until the user sends its first message", () => {
@@ -197,6 +201,38 @@ describe("page conversation order", () => {
 			"elsewhere:pi-delegate-1:c1",
 			"hist1",
 			"hist2",
+		]);
+	});
+
+	it("places newly discovered offline disk sessions by their modified timestamp instead of sinking to the bottom", () => {
+		const order = new ConversationOrder();
+		const hist1 = { path: "/project/hist1.jsonl", sessionId: "h1", modified: 200 };
+		const hist2 = { path: "/project/hist2.jsonl", sessionId: "h2", modified: 100 };
+		order.sort(scope, [hist1, hist2], identity);
+		const cliSession = { path: "/project/cli.jsonl", sessionId: "cli", modified: 500 };
+		expect(order.sort(scope, [cliSession, hist1, hist2], identity).map((s) => s.sessionId)).toEqual([
+			"cli",
+			"h1",
+			"h2",
+		]);
+	});
+
+	it("refreshScope allows re-reading disk modified timestamps while keeping promoted items on top", () => {
+		const order = new ConversationOrder();
+		const hist1 = { path: "/project/hist1.jsonl", sessionId: "h1", modified: 200 };
+		const hist2 = { path: "/project/hist2.jsonl", sessionId: "h2", modified: 100 };
+		order.sort(scope, [hist1, hist2], identity);
+		order.promote(scope, hist1);
+		// 外部 CLI 续写了 hist2 使其时间戳更新，刷新作用域后 hist2 应排到未置顶项之前，但仍在已发送置顶的 hist1 之下
+		const hist3 = { path: "/project/hist3.jsonl", sessionId: "h3", modified: 150 };
+		order.sort(scope, [hist1, hist3, hist2], identity);
+		expect(order.sort(scope, [hist1, hist3, hist2], identity).map((s) => s.sessionId)).toEqual(["h1", "h3", "h2"]);
+		order.refreshScope(scope);
+		const updatedHist2 = { ...hist2, modified: 900 };
+		expect(order.sort(scope, [hist1, hist3, updatedHist2], identity).map((s) => s.sessionId)).toEqual([
+			"h1",
+			"h2",
+			"h3",
 		]);
 	});
 });

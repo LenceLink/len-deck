@@ -1179,6 +1179,7 @@ export const LeftPanel = memo(function LeftPanel({
 			panelSend({ type: "list_projects" });
 			const curNorm = normalizeSessionPathKey(currentCwd);
 			if (cwd) {
+				if (opts?.force) conversationOrder.refreshScope(conversationOrderScope("all", cwd));
 				panelSend({
 					type: "list_sessions",
 					path: cwd,
@@ -1190,6 +1191,7 @@ export const LeftPanel = memo(function LeftPanel({
 				const pNorm = normalizeSessionPathKey(p.path);
 				if (pNorm === curNorm) continue;
 				if (expandedProjects.has(pNorm)) {
+					if (opts?.force) conversationOrder.refreshScope(conversationOrderScope("all", p.path));
 					const limit = serverListLimit(p.path);
 					if (
 						requestSessions({ type: "list_sessions", path: p.path, limit, ...(opts?.force ? { force: true } : {}) })
@@ -1209,6 +1211,12 @@ export const LeftPanel = memo(function LeftPanel({
 		if (!active || !ready || status !== "open") return;
 		if (!cwd) return;
 		refreshExpandedProjectsRef.current();
+		if (typeof document === "undefined") return;
+		const onVisible = () => {
+			if (document.visibilityState === "visible") refreshExpandedProjectsRef.current();
+		};
+		document.addEventListener("visibilitychange", onVisible);
+		return () => document.removeEventListener("visibilitychange", onVisible);
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [active, ready, status, cwd, panelSend]);
 

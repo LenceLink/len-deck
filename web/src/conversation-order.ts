@@ -62,10 +62,14 @@ export class ConversationOrder {
 			...new Set(candidates.filter((entry) => !sessionId || !entry.sessionId || entry.sessionId === sessionId)),
 		].sort((a, b) => a.key - b.key);
 		const isInit = this.initialized.has(scope);
+		// 初始化后新发现的离线磁盘历史会话（无运行时 id）保留其真实 modified，避免被压到列表最底部；
+		// 尚未发消息的新建运行时对话（带 id 且无 preferTop）仍追加到末尾，直到用户主动发送消息。
 		const modified = isInit
 			? target.preferTop
 				? Math.max((this.top.get(scope) ?? 0) + 1, target.modified ?? Date.now())
-				: (this.bottom.get(scope) ?? 0) - 1
+				: !target.id && target.modified != null
+					? target.modified
+					: (this.bottom.get(scope) ?? 0) - 1
 			: (target.modified ?? Date.now());
 		const position: Position = known[0] ?? {
 			key: this.nextKey++,
@@ -142,6 +146,15 @@ export class ConversationOrder {
 		}
 		position.promoted = ++this.version;
 		this.promoteAncestors(position);
+		for (const listener of this.listeners) listener();
+	}
+
+	/** 显式刷新某作用域时允许下一批快照按真实 modified 重排（保留已发送置顶的 promoted 顺序） */
+	refreshScope(scope: string) {
+		if (!this.initialized.delete(scope)) return;
+		this.bottom.delete(scope);
+		this.top.delete(scope);
+		this.version++;
 		for (const listener of this.listeners) listener();
 	}
 
