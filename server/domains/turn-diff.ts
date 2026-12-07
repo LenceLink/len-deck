@@ -46,6 +46,10 @@ export interface TurnDiffCaptureState {
 	gitRoot: string | null;
 	preTreeHash: string | null;
 	externalFiles: Map<string, ExternalFileBackup>;
+	/** 仓库内路径的异步 .gitignore 检查任务队列（计算 diff 前等待落定） */
+	pendingIgnoreChecks?: Promise<void>[];
+	/** 本轮已派发过 .gitignore 检查的归一化路径，避免重复检查 */
+	checkedGitPaths?: Set<string>;
 	readyPromise?: Promise<void>;
 	/** 运行中实时刷新并发控制（仅内存态） */
 	liveInFlight?: boolean;
@@ -193,33 +197,39 @@ function reconstructOldTextFromEditArgs(currentText: string, args: Record<string
 }
 
 /**
- * 工具调用开始前同步记录跨目录/非 Git 文件的轮前备份，保障非 Git 目录与跨仓库改动也能展示与回滚
+ * 异步检查仓库内相对路径是否被 .gitignore 忽略（仅忽略未跟踪且匹配规则的文件，已跟踪文件返回 false）
  */
-export function recordToolPreEdit(
-	state: TurnDiffCaptureState | null | undefined,
-	toolName: string,
-	args: Record<string, unknown>,
-): void {
-	if (!state || state.finalized) return;
-	const normName = toolName.trim().toLowerCase();
-	if (!EDIT_TOOL_NAMES.has(normName)) return;
-	const rawPath = extractTargetPath(args);
-	if (!rawPath) return;
-	const absPath = isAbsolute(rawPath) ? resolve(rawPath) : resolve(state.cwd, rawPath);
-	// 若已知在当前 Git 仓库快照覆盖范围内，由 Git 幽灵快照统一处理
-	if (state.isGit && state.gitRoot && state.preTreeHash && isInsideDir(absPath, state.gitRoot)) {
-		return;
+async function isGitIgnored(gitRoot: string, relPath: string): Promise<boolean> {
+	try {
+		await gitExec(gitRoot, ["check-ignore", "-q", "--", relPath]);
+		return true;
+	} catch {
+		return false;
 	}
-	const key = normalizeCmpPath(absPath);
-	if (state.externalFiles.has(key)) return;
+}
 
+interface CapturedPreEditSnapshot {
+	existedBefore: boolean;
+	buffer?: Buffer;
+	binary?: boolean;
+	lateCaptured?: boolean;
+}
+
+/**
+ * 同步捕获编辑工具改前的文件快照（纯内存与 stat 判定，不写磁盘）
+ */
+function capturePreEditSnapshot(
+	state: TurnDiffCaptureState,
+	normName: string,
+	absPath: string,
+	args: Record<string, unknown>,
+): CapturedPreEditSnapshot | null {
 	if (!existsSync(absPath)) {
-		state.externalFiles.set(key, { absPath, existedBefore: false });
-		return;
+		return { existedBefore: false };
 	}
 	try {
 		const st = statSync(absPath);
-		if (!st.isFile()) return;
+		if (!st.isFile()) return null;
 		const modifiedDuringTurn = st.mtimeMs > state.startedAt;
 		const hasBirthtime = Number.isFinite(st.birthtimeMs) && st.birthtimeMs > 0;
 		const createdDuringTurn = hasBirthtime && st.birthtimeMs > state.startedAt;
@@ -233,36 +243,103 @@ export function recordToolPreEdit(
 		// 仅当文件明确创建于本轮内，或文件系统无 birthtime 时才用纯新建工具兜底；
 		// 若 birthtimeMs <= startedAt（轮前已存在），绝不误判为新建，避免撤回时误删原文件
 		if (modifiedDuringTurn && (createdDuringTurn || (!hasBirthtime && isPureCreateTool))) {
-			state.externalFiles.set(key, { absPath, existedBefore: false });
-			return;
+			return { existedBefore: false };
 		}
 		if (st.size > MAX_BACKUP_FILE_BYTES) {
-			state.externalFiles.set(key, { absPath, existedBefore: true, binary: true });
-			return;
+			return { existedBefore: true, binary: true };
 		}
 		const buf = readFileSync(absPath);
 		if (buf.includes(0)) {
-			state.externalFiles.set(key, { absPath, existedBefore: true, binary: true });
-			return;
+			return { existedBefore: true, binary: true };
 		}
 		if (modifiedDuringTurn) {
 			const restoredOld = reconstructOldTextFromEditArgs(buf.toString("utf8"), args);
 			if (restoredOld !== null) {
-				mkdirSync(state.backupDir, { recursive: true });
-				const backupPath = join(state.backupDir, `f-${state.externalFiles.size}.bak`);
-				writeFileSync(backupPath, restoredOld, "utf8");
-				state.externalFiles.set(key, { absPath, existedBefore: true, backupPath });
-				return;
+				return { existedBefore: true, buffer: Buffer.from(restoredOld, "utf8") };
 			}
 			// 外部 CLI 抢先覆盖且无法反推旧内容：仍记录到变更列表中，避免整张卡片消失
-			state.externalFiles.set(key, { absPath, existedBefore: true, lateCaptured: true });
-			return;
+			return { existedBefore: true, lateCaptured: true };
 		}
+		return { existedBefore: true, buffer: buf };
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * 将已捕获的改前快照落盘并登记到 externalFiles
+ */
+function commitExternalBackup(
+	state: TurnDiffCaptureState,
+	key: string,
+	absPath: string,
+	snapshot: CapturedPreEditSnapshot,
+): void {
+	if (state.externalFiles.has(key)) return;
+	if (!snapshot.existedBefore) {
+		state.externalFiles.set(key, { absPath, existedBefore: false });
+		return;
+	}
+	if (snapshot.binary) {
+		state.externalFiles.set(key, { absPath, existedBefore: true, binary: true });
+		return;
+	}
+	if (snapshot.lateCaptured) {
+		state.externalFiles.set(key, { absPath, existedBefore: true, lateCaptured: true });
+		return;
+	}
+	try {
 		mkdirSync(state.backupDir, { recursive: true });
 		const backupPath = join(state.backupDir, `f-${state.externalFiles.size}.bak`);
-		writeFileSync(backupPath, buf);
+		writeFileSync(backupPath, snapshot.buffer ?? Buffer.alloc(0));
 		state.externalFiles.set(key, { absPath, existedBefore: true, backupPath });
 	} catch {}
+}
+
+/**
+ * 工具调用开始前同步记录跨目录/非 Git/被 .gitignore 忽略文件的轮前备份，保障变更展示与回滚
+ */
+export function recordToolPreEdit(
+	state: TurnDiffCaptureState | null | undefined,
+	toolName: string,
+	args: Record<string, unknown>,
+): void {
+	if (!state || state.finalized) return;
+	const normName = toolName.trim().toLowerCase();
+	if (!EDIT_TOOL_NAMES.has(normName)) return;
+	const rawPath = extractTargetPath(args);
+	if (!rawPath) return;
+	const absPath = isAbsolute(rawPath) ? resolve(rawPath) : resolve(state.cwd, rawPath);
+	const key = normalizeCmpPath(absPath);
+
+	// 在当前 Git 仓库目录内时：常规文件由 Git 幽灵快照处理，但被 .gitignore 忽略的文件会被 git add -A 跳过，
+	// 因此先同步捕获改前内容，再异步确认是否被忽略，被忽略时才落盘纳入 externalFiles
+	if (state.isGit && state.gitRoot && state.preTreeHash && isInsideDir(absPath, state.gitRoot)) {
+		if (state.externalFiles.has(key) || state.checkedGitPaths?.has(key)) return;
+		const relPath = relative(state.gitRoot, absPath).replace(/\\/g, "/");
+		if (!relPath || relPath === ".") return;
+		const snapshot = capturePreEditSnapshot(state, normName, absPath, args);
+		if (!snapshot) return;
+		const checked = state.checkedGitPaths ?? (state.checkedGitPaths = new Set());
+		checked.add(key);
+		const pending = state.pendingIgnoreChecks ?? (state.pendingIgnoreChecks = []);
+		const gitRoot = state.gitRoot;
+		pending.push(
+			isGitIgnored(gitRoot, relPath)
+				.then((ignored) => {
+					if (!ignored) return;
+					commitExternalBackup(state, key, absPath, snapshot);
+				})
+				.catch(() => {}),
+		);
+		return;
+	}
+
+	if (state.externalFiles.has(key)) return;
+	const snapshot = capturePreEditSnapshot(state, normName, absPath, args);
+	if (snapshot) {
+		commitExternalBackup(state, key, absPath, snapshot);
+	}
 }
 
 function splitGitUnifiedDiffByFile(rawDiff: string): Map<string, string> {
@@ -291,6 +368,10 @@ async function computeTurnDiff(
 	if (!state) return null;
 	if (state.readyPromise) {
 		await state.readyPromise.catch(() => {});
+	}
+	if (state.pendingIgnoreChecks && state.pendingIgnoreChecks.length > 0) {
+		const checks = state.pendingIgnoreChecks.splice(0);
+		await Promise.all(checks).catch(() => {});
 	}
 
 	const files: UiTurnDiffFile[] = [];

@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -203,5 +203,60 @@ describe("domains/turn-diff 跨引擎实时汇总与撤回", () => {
 		// 无法反推旧内容时撤回必须保守跳过，绝不能把原有文件当新建删掉
 		await revertTurnFiles(finalDiff!);
 		expect(readFileSync(existingFile, "utf8")).toBe("overwritten\n");
+	});
+
+	it("Git 仓库内通过编辑工具修改或新建被 .gitignore 忽略的文件时，能计入 diff 并支持撤回", async () => {
+		const repo = makeTempDir("pi-turn-diff-gitignore-");
+		const backupRoot = makeTempDir("pi-turn-diff-bak5-");
+		execFileSync("git", ["-C", repo, "init"]);
+		execFileSync("git", ["-C", repo, "config", "user.email", "test@example.com"]);
+		execFileSync("git", ["-C", repo, "config", "user.name", "Test"]);
+		writeFileSync(join(repo, ".gitignore"), "*.md\n", "utf8");
+		writeFileSync(join(repo, "a.txt"), "hello\n", "utf8");
+		execFileSync("git", ["-C", repo, "add", "-A"]);
+		execFileSync("git", ["-C", repo, "commit", "-m", "init"]);
+
+		// 轮前已存在的被忽略文件
+		const customMd = join(repo, "custom.md");
+		writeFileSync(customMd, "# old\n", "utf8");
+		await new Promise((r) => setTimeout(r, 5));
+
+		// 第 1 轮：同时修改受跟踪文件 a.txt 与被忽略文件 custom.md，并新建另一个被忽略文件 notes.md
+		const notesMd = join(repo, "notes.md");
+		const state = startTurnDiffCapture(repo, "conv-5", "turn-5", backupRoot);
+		await state.readyPromise;
+		await new Promise((r) => setTimeout(r, 5));
+
+		recordToolPreEdit(state, "edit", { path: "a.txt" });
+		writeFileSync(join(repo, "a.txt"), "hello\nworld\n", "utf8");
+
+		recordToolPreEdit(state, "edit", { path: "custom.md" });
+		writeFileSync(customMd, "# old\n# updated\n", "utf8");
+
+		recordToolPreEdit(state, "write", { path: "notes.md" });
+		writeFileSync(notesMd, "new ignored doc\n", "utf8");
+
+		const finalDiff = await finalizeTurnDiff(state, { userMessageId: "u-5" });
+		expect(finalDiff?.files).toHaveLength(3);
+
+		const aEntry = finalDiff?.files.find((f) => f.displayPath === "a.txt");
+		const customEntry = finalDiff?.files.find((f) => f.displayPath === "custom.md");
+		const notesEntry = finalDiff?.files.find((f) => f.displayPath === "notes.md");
+
+		expect(aEntry?.isGit).toBe(true);
+		expect(aEntry?.status).toBe("modified");
+		expect(customEntry?.isGit).toBe(false);
+		expect(customEntry?.status).toBe("modified");
+		expect(customEntry?.additions).toBe(1);
+		expect(notesEntry?.isGit).toBe(false);
+		expect(notesEntry?.status).toBe("added");
+
+		// 撤回本轮：a.txt 恢复、custom.md 还原旧内容、notes.md 被删除
+		const reverted = await revertTurnFiles(finalDiff!);
+		expect(reverted.revertedCount).toBe(3);
+		expect(reverted.errors).toEqual([]);
+		expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("hello\n");
+		expect(readFileSync(customMd, "utf8")).toBe("# old\n");
+		expect(existsSync(notesMd)).toBe(false);
 	});
 });
