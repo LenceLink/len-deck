@@ -32,22 +32,20 @@ export interface ToolArgHints {
 }
 
 export type ToolSemanticKind =
-	| "shell"
-	| "read"
-	| "write"
-	| "search"
-	| "delegate"
-	| "present"
-	| "question"
-	| "codemode"
-	| "hook"
-	| "other";
+	"shell" | "read" | "write" | "search" | "delegate" | "plan" | "present" | "question" | "codemode" | "hook" | "other";
 
 /** 统一归一化各引擎（pi / agy-acp / claude / codex / codebuddy / dsh）的工具语义类别 */
 export function resolveToolSemanticKind(name: string): ToolSemanticKind {
 	switch (name.toLowerCase()) {
 		case "bash":
 		case "run_command":
+		case "command_execution":
+		case "terminal_exec":
+		case "shell":
+		case "pwsh":
+		case "powershell":
+		case "tool-bash":
+		case "tool-pwsh":
 			return "shell";
 		case "read":
 		case "read_file":
@@ -56,12 +54,20 @@ export function resolveToolSemanticKind(name: string): ToolSemanticKind {
 		case "write":
 		case "write_file":
 		case "write_to_file":
+		case "create_file":
 		case "edit":
 		case "edit_file":
 		case "multiedit":
 		case "patch":
+		case "apply_patch":
 		case "replace_file_content":
 		case "multi_replace_file_content":
+		case "str_replace_editor":
+		case "tool-str-replace-editor":
+		case "file_change":
+		case "delete_file":
+		case "copy_file":
+		case "move_file":
 			return "write";
 		case "tool_search":
 		case "toolsearch":
@@ -69,13 +75,33 @@ export function resolveToolSemanticKind(name: string): ToolSemanticKind {
 		case "grep":
 		case "grep_search":
 		case "find_by_name":
+		case "search_files":
+		case "list_dir":
+		case "list_files":
+		case "search_web":
+		case "web_search":
+		case "web_fetch":
+		case "browser_search":
+		case "tool-web":
+		case "tool-fs-search":
 			return "search";
 		case "delegate_task":
 		case "subagent":
 		case "subagent_spawn":
+		case "invoke_subagent":
+		case "task":
 		case "tool-subagent":
 		case "tool-subagent-fork":
+		case "tool-subagent-control":
+		case "tool-subagent-list-agents":
 			return "delegate";
+		case "plan_update":
+		case "update_plan":
+		case "update_steps":
+		case "todowrite":
+		case "todo_list":
+		case "tool-todo":
+			return "plan";
 		case "present":
 		case "present_files":
 		case "presented_files":
@@ -84,6 +110,8 @@ export function resolveToolSemanticKind(name: string): ToolSemanticKind {
 		case "askuserquestion":
 		case "ask_question":
 		case "askquestion":
+		case "request_user_input":
+		case "request_user_input_async":
 			return "question";
 		case "codemode":
 		case "eval":
@@ -124,7 +152,14 @@ export function resolveToolHeadline(args: {
 	switch (name.toLowerCase()) {
 		// agy 的命令工具名为 run_command（参数 CommandLine），与 bash 同样展示命令预览
 		case "bash":
-		case "run_command": {
+		case "run_command":
+		case "command_execution":
+		case "terminal_exec":
+		case "shell":
+		case "pwsh":
+		case "powershell":
+		case "tool-bash":
+		case "tool-pwsh": {
 			if (!isCollapsed || !hints.command) return null;
 			const preview = formatCollapsedBashCommand(hints.command);
 			if (!preview) return null;
@@ -150,12 +185,20 @@ export function resolveToolHeadline(args: {
 		case "write":
 		case "write_file":
 		case "write_to_file":
+		case "create_file":
 		case "edit":
 		case "edit_file":
 		case "multiedit":
 		case "patch":
+		case "apply_patch":
 		case "replace_file_content":
-		case "multi_replace_file_content": {
+		case "multi_replace_file_content":
+		case "str_replace_editor":
+		case "tool-str-replace-editor":
+		case "file_change":
+		case "delete_file":
+		case "copy_file":
+		case "move_file": {
 			if (!hints.path) return null;
 			return {
 				text: baseFileName(hints.path),
@@ -163,7 +206,9 @@ export function resolveToolHeadline(args: {
 				className: "toolcall-path",
 			};
 		}
-		case "ls": {
+		case "ls":
+		case "list_dir":
+		case "list_files": {
 			if (!hints.path) return null;
 			return {
 				text: shortenPath(hints.path),
@@ -199,8 +244,12 @@ export function resolveToolHeadline(args: {
 		case "delegate_task":
 		case "subagent":
 		case "subagent_spawn":
+		case "invoke_subagent":
+		case "task":
 		case "tool-subagent":
-		case "tool-subagent-fork": {
+		case "tool-subagent-fork":
+		case "tool-subagent-control":
+		case "tool-subagent-list-agents": {
 			const label = hints.agent || hints.skillName;
 			if (!label) return null;
 			return {
@@ -235,7 +284,14 @@ export function resolveToolHeadline(args: {
 		case "glob":
 		case "grep":
 		case "grep_search":
-		case "find_by_name": {
+		case "find_by_name":
+		case "search_files":
+		case "search_web":
+		case "web_search":
+		case "web_fetch":
+		case "browser_search":
+		case "tool-web":
+		case "tool-fs-search": {
 			if (!hints.query) return null;
 			return {
 				text: hints.query,
@@ -246,7 +302,9 @@ export function resolveToolHeadline(args: {
 		case "ask_user_question":
 		case "askuserquestion":
 		case "ask_question":
-		case "askquestion": {
+		case "askquestion":
+		case "request_user_input":
+		case "request_user_input_async": {
 			if (!hints.questionTitle) return null;
 			return {
 				text: hints.questionTitle,

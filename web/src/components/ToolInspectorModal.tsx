@@ -1,33 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { FiCheck, FiCopy, FiCpu, FiMaximize2, FiMinimize2, FiX } from "react-icons/fi";
 import { useCopyFeedback } from "../use-copy-feedback";
-import {
-	FiBookOpen,
-	FiCheck,
-	FiCode,
-	FiCompass,
-	FiCopy,
-	FiCpu,
-	FiEdit2,
-	FiEdit3,
-	FiFileText,
-	FiGlobe,
-	FiHelpCircle,
-	FiLayers,
-	FiMaximize2,
-	FiMessageSquare,
-	FiMinimize2,
-	FiPackage,
-	FiSearch,
-	FiTerminal,
-	FiUsers,
-	FiX,
-	FiZap,
-} from "react-icons/fi";
 import { useT } from "../i18n";
 import { closeToolInspector, useToolInspectorState, type ToolInspectorState } from "../tool-inspector-state";
 import { useOverlayZIndex } from "../overlay-stack";
 import { isFileMutationTool } from "../file-diff";
+import { resolveToolSemanticKind } from "../tool-args";
+import { toolIcon } from "../tool-visual";
 import { Markdown } from "./Markdown";
 import {
 	InspectorTimeText,
@@ -37,28 +17,6 @@ import { BashInspectorDialog } from "./tool-inspector/BashInspectorDialog";
 import { ReadInspectorDialog } from "./tool-inspector/ReadInspectorDialog";
 import { FileDiffInspectorDialog } from "./tool-inspector/FileDiffInspectorDialog";
 import { GenericInspectorDialog } from "./tool-inspector/GenericInspectorDialog";
-
-const TOOL_ICONS: Record<string, ReactNode> = {
-	bash: <FiTerminal />,
-	skill: <FiBookOpen />,
-	read: <FiFileText />,
-	write: <FiEdit3 />,
-	edit: <FiEdit2 />,
-	grep: <FiSearch />,
-	find: <FiCompass />,
-	codemode: <FiZap />,
-	eval: <FiCode />,
-	lsp: <FiCode />,
-	tool_search: <FiSearch />,
-	conversation: <FiUsers />,
-	delegate_task: <FiLayers />,
-	present_files: <FiPackage />,
-	browser_search: <FiSearch />,
-	browser_use: <FiGlobe />,
-	ask_user_question: <FiHelpCircle />,
-	ask_question: <FiHelpCircle />,
-	conversation_read: <FiMessageSquare />,
-};
 
 /**
  * 检查器状态机单源已下沉到 inspector-shared，这里保留同名导出供既有入口/单测继续使用。
@@ -108,25 +66,25 @@ function ToolInspectorRouter({ state }: { state: ToolInspectorState }) {
 	}
 
 	const name = state.name || "";
+	const semanticKind = resolveToolSemanticKind(name);
 
 	const isFileChange = isFileMutationTool(name);
 	if (isFileChange) {
 		return <FileDiffInspectorDialog state={state} isMaximized={isMaximized} onToggleMaximize={onToggleMaximize} />;
 	}
 
-	if (name === "bash") {
+	// 按语义类别而非硬编码 pi 工具名路由，agy 的 run_command / read_file 等别名同样命中。
+	if (semanticKind === "shell") {
 		return <BashInspectorDialog state={state} isMaximized={isMaximized} onToggleMaximize={onToggleMaximize} />;
 	}
 
-	const isReadOrSearch =
-		name === "read" || name === "ls" || name === "grep" || name === "find" || name === "tool_search";
-	if (isReadOrSearch) {
+	if (semanticKind === "read" || semanticKind === "search") {
 		return (
 			<ReadInspectorDialog
 				state={state}
 				isMaximized={isMaximized}
 				onToggleMaximize={onToggleMaximize}
-				toolIcons={TOOL_ICONS}
+				toolIcon={toolIcon}
 			/>
 		);
 	}
@@ -136,7 +94,7 @@ function ToolInspectorRouter({ state }: { state: ToolInspectorState }) {
 			state={state}
 			isMaximized={isMaximized}
 			onToggleMaximize={onToggleMaximize}
-			toolIcons={TOOL_ICONS}
+			toolIcon={toolIcon}
 		/>
 	);
 }

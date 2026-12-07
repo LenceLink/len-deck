@@ -1114,10 +1114,10 @@ export class AgyDriver extends BaseAgentDriver {
 		const resolve = this.activeTurnResolve;
 		this.activeSink = null;
 		this.activeTurnResolve = null;
-		if (this.activeProcess) {
-			const proc = this.activeProcess;
-			this.activeProcess = null;
-			this.activeProcKey = "";
+		const proc = this.activeProcess;
+		if (proc) {
+			// 先发 SIGINT 让 agy 尝试取消当前轮；随后统一走 stopPersistentProcess 的
+			// SIGTERM 兜底，避免 CLI 在 stream-json 模式下忽略 SIGINT 后留下继续跑的进程。
 			try {
 				if (process.platform === "win32") {
 					if (proc.pid !== undefined) {
@@ -1133,6 +1133,7 @@ export class AgyDriver extends BaseAgentDriver {
 					proc.kill("SIGINT");
 				}
 			} catch {}
+			this.stopPersistentProcess();
 		}
 		resolve?.();
 	}

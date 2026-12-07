@@ -97,16 +97,14 @@ describe("设置「工具」页覆盖率", () => {
 		}
 	});
 
-	it("工具卡与详情用协作图标，且不再保留已删除的 subagent 别名", () => {
+	it("工具卡与详情共用协作图标，且不再保留已删除的 subagent 别名", () => {
 		for (const file of ["ToolCallBlock.tsx", "ToolInspectorModal.tsx"]) {
 			const source = readFileSync(join(__dirname, "../../web/src/components", file), "utf8");
-			expect(source).toMatch(/conversation: <FiUsers \/>/);
-			expect(source).not.toMatch(/subagent: <FiUsers \/>/);
-			if (file === "ToolCallBlock.tsx") {
-				expect(source).toContain('conversation: "toolcall-icon tc-tone-agent"');
-				expect(source).not.toContain('subagent: "toolcall-icon tc-tone-agent"');
-			}
+			expect(source).toContain('from "../tool-visual"');
 		}
+		const source = readFileSync(join(__dirname, "../../web/src/tool-visual.tsx"), "utf8");
+		expect(source).toContain('conversation: { icon: <FiUsers />, tone: "agent" }');
+		expect(source).not.toContain('subagent: "conversation"');
 	});
 
 	it("循环组里没有目录外的名字", () => {

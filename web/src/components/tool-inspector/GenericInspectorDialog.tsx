@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { FiCheck, FiCopy, FiHelpCircle, FiMaximize2, FiMinimize2, FiPackage, FiX } from "react-icons/fi";
+import { FiCheck, FiCopy, FiMaximize2, FiMinimize2, FiX } from "react-icons/fi";
 import { useT } from "../../i18n";
 import { useCopyFeedback } from "../../use-copy-feedback";
 import { closeToolInspector, type ToolInspectorState } from "../../tool-inspector-state";
@@ -23,12 +23,12 @@ export function GenericInspectorDialog({
 	state,
 	isMaximized,
 	onToggleMaximize,
-	toolIcons,
+	toolIcon,
 }: {
 	state: ToolInspectorState;
 	isMaximized: boolean;
 	onToggleMaximize: () => void;
-	toolIcons: Record<string, ReactNode>;
+	toolIcon: (name: string) => ReactNode;
 }) {
 	const t = useT();
 	const [viewMode, setViewMode] = useState<"preview" | "raw">("preview");
@@ -91,9 +91,7 @@ export function GenericInspectorDialog({
 			>
 				<div className="file-diff-inspector-header" onDoubleClick={onToggleMaximize}>
 					<div className="file-diff-inspector-title-group">
-						<span className="file-diff-file-icon">
-							{toolIcons[name] ?? (isQuestionnaireToolName(name) ? <FiHelpCircle /> : <FiPackage />)}
-						</span>
+						<span className="file-diff-file-icon">{toolIcon(name)}</span>
 						<span className="file-diff-path" title={displayTitle}>
 							{displayTitle}
 						</span>
