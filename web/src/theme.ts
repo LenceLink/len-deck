@@ -82,7 +82,10 @@ function syncThemeMetaTags(colorScheme: string, bg: string): void {
 		document.querySelector('meta[name="color-scheme"]')?.setAttribute("content", colorScheme);
 	}
 	if (bg) {
-		document.querySelector('meta[name="theme-color"]')?.setAttribute("content", bg);
+		// 同步所有 theme-color meta（含 prefers-color-scheme 双标签），确保系统深浅模式下均生效
+		document.querySelectorAll('meta[name="theme-color"]').forEach((el) => {
+			el.setAttribute("content", bg);
+		});
 	}
 }
 

@@ -186,3 +186,32 @@ it("waits for theme stylesheet load before resolving applyThemeAndWait and falls
 	await p2;
 	expect(timedOut).toBe(true);
 });
+
+it("updates all prefers-color-scheme theme-color meta tags after theme stylesheet loads", () => {
+	const lightMeta = document.createElement("meta");
+	lightMeta.setAttribute("name", "theme-color");
+	lightMeta.setAttribute("media", "(prefers-color-scheme: light)");
+	lightMeta.setAttribute("content", "#ffffff");
+	const darkMeta = document.createElement("meta");
+	darkMeta.setAttribute("name", "theme-color");
+	darkMeta.setAttribute("media", "(prefers-color-scheme: dark)");
+	darkMeta.setAttribute("content", "#0f172a");
+	document.head.append(lightMeta, darkMeta);
+	const origGetComputedStyle = window.getComputedStyle;
+	window.getComputedStyle = (() => ({
+		colorScheme: "light",
+		getPropertyValue: (prop: string) => (prop === "--bg" ? "#f5f1e8" : ""),
+	})) as unknown as typeof window.getComputedStyle;
+	try {
+		applyTheme("zhupi");
+		const themeLink = link();
+		expect(themeLink).not.toBeNull();
+		themeLink!.onload?.(new Event("load"));
+		expect(lightMeta.getAttribute("content")).toBe("#f5f1e8");
+		expect(darkMeta.getAttribute("content")).toBe("#f5f1e8");
+	} finally {
+		window.getComputedStyle = origGetComputedStyle;
+		lightMeta.remove();
+		darkMeta.remove();
+	}
+});
