@@ -39,6 +39,7 @@ import {
 	resolveAgyProxyEnv,
 } from "../billion-context-proxy.js";
 import { extractHookSystemMessage } from "../../domains/hook-observer.js";
+import { inferHookPhase } from "../hook-stream-anchor.js";
 import { findLatestToolOutput, findLatestUnclosedGenericOutput, getAgyTranscriptPath } from "../agy-session-sync.js";
 import { decodeInlineImage, describeCliAttachment } from "../universal-attachments.js";
 import {
@@ -275,10 +276,44 @@ interface AcpActiveTurn {
 	transcriptOffset?: number;
 	pendingHookCheck?: boolean;
 	seenHookSteps?: Set<number>;
+	hookRetryTimers?: Set<ReturnType<typeof setTimeout>>;
 	resolve?: () => void;
 }
 
 const MAX_HOOK_TAIL_READ_BYTES = 256 * 1024;
+/** 落盘滞后时的阶梯异步补扫间隔（毫秒），不阻塞流式吐字 */
+const HOOK_BACKFILL_DELAYS_MS = [150, 450, 1200] as const;
+
+function clearAgyHookRetryTimers(turn: { hookRetryTimers?: Set<ReturnType<typeof setTimeout>> }): void {
+	if (!turn.hookRetryTimers || turn.hookRetryTimers.size === 0) return;
+	for (const timer of turn.hookRetryTimers) {
+		clearTimeout(timer);
+	}
+	turn.hookRetryTimers.clear();
+}
+
+/**
+ * 调度短周期阶梯异步补扫，捕获在 ACP 首帧之后才刷入 transcript.jsonl 的 Hook（如 PreInvocation）。
+ * 扫到任意新 Hook 或回合结束/取消时自动清理剩余定时器。
+ */
+function scheduleAgyHookBackfill(turn: AcpActiveTurn): void {
+	if (!turn.transcriptPath || turn.aborted || turn.completed) return;
+	clearAgyHookRetryTimers(turn);
+	const timers = (turn.hookRetryTimers ??= new Set<ReturnType<typeof setTimeout>>());
+	for (const delayMs of HOOK_BACKFILL_DELAYS_MS) {
+		const timer = setTimeout(() => {
+			timers.delete(timer);
+			if (turn.aborted || turn.completed || !turn.sink) return;
+			turn.pendingHookCheck = true;
+			const emitted = flushPendingAgyHookEvents(turn);
+			if (emitted > 0) {
+				clearAgyHookRetryTimers(turn);
+			}
+		}, delayMs);
+		timer.unref?.();
+		timers.add(timer);
+	}
+}
 
 /**
  * 增量读取 transcript.jsonl 新增的完整行，将 agy Hook（如 PreInvocation）透传为标准工具流事件。
@@ -336,7 +371,7 @@ export function flushPendingAgyHookEvents(turn: {
 	let emitted = 0;
 	for (const line of chunk.split("\n")) {
 		if (!line || !line.includes("injected by a ")) continue;
-		let step: { step_index?: number; type?: string; content?: unknown };
+		let step: { step_index?: number; type?: string; content?: unknown; created_at?: unknown };
 		try {
 			step = JSON.parse(line);
 		} catch {
@@ -349,8 +384,20 @@ export function flushPendingAgyHookEvents(turn: {
 		if (stepIdx >= 0 && seen.has(stepIdx)) continue;
 		if (stepIdx >= 0) seen.add(stepIdx);
 		const callId = stepIdx >= 0 ? `agy-hook-tc-${stepIdx}` : `agy-hook-tc-${Date.now()}-${emitted}`;
-		turn.sink.onToolStart(callId, "hook", { hook: hook.hookEvent });
-		turn.sink.onToolEnd(callId, { output: hook.message });
+		const parsedTs = typeof step.created_at === "string" ? Date.parse(step.created_at) : Number.NaN;
+		const timestamp = Number.isFinite(parsedTs) ? parsedTs : undefined;
+		if (typeof turn.sink.onHookEvent === "function") {
+			turn.sink.onHookEvent({
+				callId,
+				hookEvent: hook.hookEvent,
+				message: hook.message,
+				timestamp,
+				phase: inferHookPhase(hook.hookEvent),
+			});
+		} else {
+			turn.sink.onToolStart(callId, "hook", { hook: hook.hookEvent });
+			turn.sink.onToolEnd(callId, { output: hook.message });
+		}
 		emitted++;
 	}
 	return emitted;
@@ -1997,14 +2044,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			(kind === "agent_thought_chunk" || kind === "tool_call" || (kind === "agent_message_chunk" && !turn.inTextBlock))
 		) {
 			const emitted = flushPendingAgyHookEvents(turn);
-			// 思考阶段若尚未检测到新落盘内容，保留待检标记以便后续首片正文/工具前再补扫一次
-			if (emitted === 0 && kind === "agent_thought_chunk" && turn.transcriptPath) {
-				try {
-					const size = statSync(turn.transcriptPath).size;
-					if (size <= (turn.transcriptOffset ?? 0)) {
-						turn.pendingHookCheck = true;
-					}
-				} catch {}
+			// 若 transcript 落盘滞后导致首帧未扫到，不阻塞流式输出，改由阶梯异步补扫捕获并按锚点原地插回
+			if (emitted === 0 && turn.transcriptPath) {
+				scheduleAgyHookBackfill(turn);
 			}
 		}
 
@@ -2072,6 +2114,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 						if (delta) {
 							sink.onToolUpdate?.(callId, delta);
 							// 工具转后台或产生中间输出后可能紧跟 PreInvocation，标记待检 Hook
+							clearAgyHookRetryTimers(turn);
 							turn.pendingHookCheck = true;
 						}
 					}
@@ -2135,7 +2178,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 					status === "failed" ||
 					(typeof rawObj?.exit_code === "number" && rawObj.exit_code !== 0 && Boolean(rawObj?.error));
 				sink.onToolEnd(callId, isError ? { error: content } : { output: content });
-				// 工具结束后标记待检 Hook（如 PreInvocation），在下一次思考/工具调用前做一次 O(新增字节) 尾部扫描
+				// 工具结束后标记待检 Hook（如 PreInvocation），在下一次思考/正文/工具调用前扫描并按需异步补扫
+				clearAgyHookRetryTimers(turn);
 				turn.pendingHookCheck = true;
 			}
 			return;
@@ -2285,6 +2329,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				pendingHookCheck: Boolean(transcriptPath),
 				seenHookSteps: new Set(),
 				resolve: () => {
+					clearAgyHookRetryTimers(turn);
 					if (this.activeTurns.get(sid) === turn) {
 						this.activeTurns.delete(sid);
 					}

@@ -62,7 +62,8 @@ import {
 } from "../domains/turn-normalizer.js";
 import { ModelAdminService, resolveCatalogThinkingLevels, clampThinkingLevelToAvailable } from "../model-admin.js";
 import { WebUIContext } from "../webui-context.js";
-import type { BaseAgentDriver, AgentEventSink, AgentTurnMeta } from "./driver-base.js";
+import type { BaseAgentDriver, AgentEventSink, AgentTurnMeta, DriverHookEvent } from "./driver-base.js";
+import { insertHookEventIntoStream, type InvocationStreamAnchor } from "./hook-stream-anchor.js";
 import {
 	CLAUDE_CODE_MODELS,
 	ClaudeCodeDriver,
@@ -258,6 +259,10 @@ export class UniversalSession implements DispatchSession {
 		userPreview?: string;
 		/** 本轮是否调用过 update_steps（用于回合结束时清理跨轮僵尸任务看板） */
 		planTouched?: boolean;
+		/** 每轮模型调用（invocation）在 streamingMessage.content 中的首块锚点，用于滞后 Hook 原地归位 */
+		invocationAnchors: InvocationStreamAnchor[];
+		/** 当前是否正等待下一轮 invocation 的首块到达 */
+		awaitingInvocationAnchor: boolean;
 	} | null = null;
 	/** 跨项目切换时暂存的后台运行中轮次（key = normalizePathKey(cwd)），切回原项目时可无缝续上实时流 */
 	// 后台运行中的会话轮次表（按 conv.id 索引），支持同项目多会话及跨项目切换时保活不中断
@@ -1750,6 +1755,8 @@ export class UniversalSession implements DispatchSession {
 			userMessageId: undefined as string | undefined,
 			userPreview: undefined as string | undefined,
 			planTouched: false,
+			invocationAnchors: [] as InvocationStreamAnchor[],
+			awaitingInvocationAnchor: true,
 		};
 		if (isBgStart) {
 			this.bgTurns.set(conv.id, turn);
@@ -1866,6 +1873,12 @@ export class UniversalSession implements DispatchSession {
 				}
 			}
 
+			const recordInvocationAnchor = (block: UiContentBlock) => {
+				if (!turn.awaitingInvocationAnchor) return;
+				turn.awaitingInvocationAnchor = false;
+				turn.invocationAnchors.push({ startedAt: Date.now(), anchorBlock: block });
+			};
+
 			const sink: AgentEventSink = {
 				onSessionStarted: (sessionId) => {
 					if (sessionId) turn.driverSessionId = sessionId;
@@ -1894,10 +1907,16 @@ export class UniversalSession implements DispatchSession {
 					if (lastBlock?.type === "thinking") {
 						lastBlock.thinking += delta;
 					} else if ((turnDriver.id === "agy" || turnDriver.id === "agy-acp") && lastBlock?.type === "text") {
-						sm.content.splice(sm.content.length - 1, 0, {
+						const thinkingBlock: UiContentBlock = {
 							type: "thinking",
 							thinking: delta,
-						});
+						};
+						sm.content.splice(sm.content.length - 1, 0, thinkingBlock);
+						// 若当前步锚点正好指在刚到达的 text 块上，将锚点前移至新插在前面的 thinking 块
+						const latestAnchor = turn.invocationAnchors[turn.invocationAnchors.length - 1];
+						if (latestAnchor && latestAnchor.anchorBlock === lastBlock) {
+							latestAnchor.anchorBlock = thinkingBlock;
+						}
 						if (isForeground()) {
 							this.streamingThinking = turn.streamingThinking;
 							this.flushSnapshot();
@@ -1906,7 +1925,9 @@ export class UniversalSession implements DispatchSession {
 						}
 						return;
 					} else {
-						sm.content.push({ type: "thinking", thinking: delta });
+						const thinkingBlock: UiContentBlock = { type: "thinking", thinking: delta };
+						sm.content.push(thinkingBlock);
+						recordInvocationAnchor(thinkingBlock);
 					}
 					if (isForeground()) {
 						this.streamingThinking = turn.streamingThinking;
@@ -1924,7 +1945,9 @@ export class UniversalSession implements DispatchSession {
 					if (lastBlock && lastBlock.type === "text" && !lastBlock.truncated) {
 						(lastBlock as UiTextBlock).text += delta;
 					} else {
-						sm.content.push({ type: "text", text: delta });
+						const textBlock: UiContentBlock = { type: "text", text: delta };
+						sm.content.push(textBlock);
+						recordInvocationAnchor(textBlock);
 					}
 					if (isForeground()) {
 						this.streamingText = turn.streamingText;
@@ -2043,6 +2066,10 @@ export class UniversalSession implements DispatchSession {
 						name: toolName,
 						args,
 					});
+					if (toolName !== "hook" && turn.awaitingInvocationAnchor) {
+						const tcBlock = sm.content.find((b) => b.type === "toolCall" && b.id === callId);
+						if (tcBlock) recordInvocationAnchor(tcBlock);
+					}
 					if (isForeground()) this.flushSnapshot();
 					else this.notifyPeerViewers?.(turn.cwd, conv.id);
 				},
@@ -2056,6 +2083,10 @@ export class UniversalSession implements DispatchSession {
 						name: toolName,
 						args,
 					});
+					if (toolName !== "hook" && turn.awaitingInvocationAnchor) {
+						const tcBlock = sm.content.find((b) => b.type === "toolCall" && b.id === callId);
+						if (tcBlock) recordInvocationAnchor(tcBlock);
+					}
 					if (isForeground()) this.flushSnapshot();
 					else this.notifyPeerViewers?.(turn.cwd, conv.id);
 				},
@@ -2074,6 +2105,8 @@ export class UniversalSession implements DispatchSession {
 							safeText.trimStart(),
 						);
 					if (bgUpdateMatch?.[1]) {
+						// 工具转后台后即将开启下一轮模型调用，标记等待新一步锚点
+						turn.awaitingInvocationAnchor = true;
 						const taskId = bgUpdateMatch[1].replace(/[.,;]+$/, "");
 						if (!conv.driverSessionId || taskId.startsWith(`${conv.driverSessionId}/task-`)) {
 							const meta = this.toolCallMeta.get(callId);
@@ -2214,8 +2247,38 @@ export class UniversalSession implements DispatchSession {
 						timestamp: Date.now(),
 					};
 					turn.pendingToolResults.push(toolMsg);
+					if (meta?.name !== "hook") {
+						turn.awaitingInvocationAnchor = true;
+					}
 					if (isForeground()) this.scheduleThrottledSnapshot();
 					else this.notifyPeerViewers?.(turn.cwd, conv.id);
+				},
+				onHookEvent: (hook: DriverHookEvent) => {
+					const sm = turn.streamingMessage;
+					if (!sm) return;
+					const inserted = insertHookEventIntoStream(
+						sm.content,
+						turn.invocationAnchors,
+						hook,
+						turn.awaitingInvocationAnchor,
+					);
+					const existingPending = turn.pendingToolResults.find((m) => m?.toolCallId === hook.callId);
+					if (!existingPending) {
+						turn.pendingToolResults.push({
+							id: `t-${hook.callId}`,
+							role: "toolResult",
+							toolCallId: hook.callId,
+							content: [{ type: "text", text: hook.message }],
+							isError: false,
+							timestamp: hook.timestamp ?? Date.now(),
+						});
+					}
+					if (inserted) {
+						// 原地 splice 插入到正在流式的块之前，必须立刻 flushSnapshot 让前端同步新顺序；
+						// 末尾正在吐字的 text/thinking 块保持在 content 末尾，后续 delta 无缝续写
+						if (isForeground()) this.flushSnapshot();
+						else this.notifyPeerViewers?.(turn.cwd, conv.id);
+					}
 				},
 				onUserMessageChunk: (chunkText: string) => {
 					// 识别 agy 后台任务完成/取消/失败等终态通知，及时从 BgTasksModal 移除

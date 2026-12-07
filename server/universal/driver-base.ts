@@ -91,6 +91,19 @@ export interface DriverContextUsageUpdate {
 	}>;
 }
 
+export interface DriverHookEvent {
+	/** 唯一调用 ID（用于与 toolResult 匹配与幂等去重） */
+	callId: string;
+	/** Hook 事件名，例如 PreInvocation / PostInvocation / PreToolUse / PostToolUse / Stop */
+	hookEvent: string;
+	/** Hook 注入或输出的完整内容 */
+	message: string;
+	/** Hook 在 transcript 中的时间戳（毫秒，可选） */
+	timestamp?: number;
+	/** 相对步骤的时机：before 插回对应步骤首块前；after 追加到末尾 */
+	phase: "before" | "after";
+}
+
 export interface AgentEventSink {
 	onSessionStarted?(sessionId: string): void;
 	onTextDelta(delta: string): void;
@@ -107,6 +120,12 @@ export interface AgentEventSink {
 	onToolUpdate?(callId: string, outputDelta: string): void;
 
 	onToolEnd(callId: string, result: { output?: string; error?: string }): void;
+
+	/**
+	 * 引擎旁路观测到的 Hook 事件（如 agy transcript 中的 PreInvocation / PostInvocation）。
+	 * 允许滞后落盘时按步骤锚点原地插回对应步骤首块之前，不阻塞流式输出。
+	 */
+	onHookEvent?(hook: DriverHookEvent): void;
 
 	onAskUser?(
 		questionId: string,
