@@ -600,4 +600,265 @@ describe("UnifiedSessionIndex", () => {
 		expect(idx.listUnreadKeys()).toEqual([]);
 		expect(unreadHistory.at(-1)).toEqual([]);
 	});
+
+	it("persists pending unread when conversation finishes before syncEngineSessions and migrates on sync", async () => {
+		const idx = new UnifiedSessionIndex(dir);
+		const broadcasts: string[][] = [];
+		idx.setUnreadBroadcaster((keys) => broadcasts.push(keys));
+
+		// 先收到 conversations（尚未同步 sessions 历史条目，如新会话或先推 conversations 后推 sessions）
+		idx.syncEngineConversations(
+			"agy-acp",
+			[
+				{
+					id: "c-active",
+					title: "Active",
+					cwd: "/work",
+					messageCount: 1,
+					isStreaming: false,
+					isSubagent: false,
+					sessionId: "uconv-active",
+				},
+				{
+					id: "uconv-bg-1",
+					title: "BG",
+					cwd: "/work",
+					messageCount: 1,
+					isStreaming: true,
+					isSubagent: false,
+					sessionId: "uconv-bg-1",
+				},
+			],
+			"c-active",
+			true,
+			"client-1",
+		);
+		idx.syncEngineConversations(
+			"agy-acp",
+			[
+				{
+					id: "c-active",
+					title: "Active",
+					cwd: "/work",
+					messageCount: 1,
+					isStreaming: false,
+					isSubagent: false,
+					sessionId: "uconv-active",
+				},
+				{
+					id: "uconv-bg-1",
+					title: "BG",
+					cwd: "/work",
+					messageCount: 2,
+					isStreaming: false,
+					isSubagent: false,
+					sessionId: "uconv-bg-1",
+				},
+			],
+			"c-active",
+			true,
+			"client-1",
+		);
+
+		expect(idx.listUnreadKeys()).toContain("uconv-bg-1");
+		expect(broadcasts.at(-1)).toContain("uconv-bg-1");
+
+		// 持久化重载后（模拟刷新/重启）仍保留未读
+		await idx.flush();
+		const reloaded = new UnifiedSessionIndex(dir);
+		expect(reloaded.listUnreadKeys()).toContain("uconv-bg-1");
+
+		// 后续 sessions 历史入库后自动迁移到 entry.unread
+		reloaded.syncEngineSessions("agy-acp", "/work", [
+			{
+				path: "uconv-bg-1",
+				sessionId: "uconv-bg-1",
+				cwd: "/work",
+				firstMessage: "bg task",
+				modified: 500,
+				messageCount: 2,
+			},
+		]);
+		expect(reloaded.listSessions("/work").sessions[0]?.unread).toBe(true);
+		expect(reloaded.listUnreadKeys()).toEqual(["uconv-bg-1"]);
+
+		// 通过非路径 sessionId 清除已读也能准确命中
+		expect(reloaded.markUnreadKeys(["uconv-bg-1"], false)).toBe(true);
+		expect(reloaded.listUnreadKeys()).toEqual([]);
+	});
+
+	it("marks cross-directory streaming task unread when it disappears on finish without multi-client interference", () => {
+		const idx = new UnifiedSessionIndex();
+
+		// client-1 正在看 /proj/a，同时后台 /proj/b 的 externalRunning 正在流式运行
+		idx.syncEngineConversations(
+			"claude",
+			[
+				{
+					id: "conv-a",
+					title: "A",
+					cwd: "/proj/a",
+					messageCount: 1,
+					isStreaming: false,
+					isSubagent: false,
+					sessionId: "conv-a",
+				},
+				{
+					id: "conv-b",
+					title: "B",
+					cwd: "/proj/b",
+					messageCount: 1,
+					isStreaming: true,
+					isSubagent: false,
+					sessionId: "conv-b",
+				},
+			],
+			"conv-a",
+			true,
+			"client-1",
+		);
+
+		// client-2 查看另一个项目 /proj/c，不应误把 client-1 的运行中任务标为未读
+		idx.syncEngineConversations(
+			"claude",
+			[
+				{
+					id: "conv-c",
+					title: "C",
+					cwd: "/proj/c",
+					messageCount: 1,
+					isStreaming: false,
+					isSubagent: false,
+					sessionId: "conv-c",
+				},
+			],
+			"conv-c",
+			true,
+			"client-2",
+		);
+		expect(idx.listUnreadKeys()).toEqual([]);
+
+		// client-1 的后台任务 conv-b 跑完后直接从 conversations 列表中消失 → 标为未读
+		idx.syncEngineConversations(
+			"claude",
+			[
+				{
+					id: "conv-a",
+					title: "A",
+					cwd: "/proj/a",
+					messageCount: 1,
+					isStreaming: false,
+					isSubagent: false,
+					sessionId: "conv-a",
+				},
+			],
+			"conv-a",
+			true,
+			"client-1",
+		);
+		expect(idx.listUnreadKeys()).toContain("conv-b");
+
+		// 删除该会话时同步清除 pendingUnread
+		expect(idx.removeSession("conv-b", "claude")).toBe(true);
+		expect(idx.listUnreadKeys()).toEqual([]);
+	});
+
+	it("clears previous unread when a background conversation starts streaming again", () => {
+		const idx = new UnifiedSessionIndex();
+		idx.syncEngineSessions("pi", "/work", [
+			{
+				path: "/pi/bg.jsonl",
+				sessionId: "sid-bg",
+				cwd: "/work",
+				firstMessage: "bg",
+				modified: 100,
+				messageCount: 2,
+			},
+		]);
+		idx.syncEngineConversations(
+			"pi",
+			[
+				{
+					id: "c-active",
+					title: "Active",
+					cwd: "/work",
+					messageCount: 1,
+					isStreaming: false,
+					isSubagent: false,
+					sessionId: "sid-act",
+				},
+				{
+					id: "c-bg",
+					title: "BG",
+					cwd: "/work",
+					messageCount: 2,
+					isStreaming: true,
+					isSubagent: false,
+					sessionId: "sid-bg",
+					sessionFile: "/pi/bg.jsonl",
+				},
+			],
+			"c-active",
+			true,
+			"client-1",
+		);
+		idx.syncEngineConversations(
+			"pi",
+			[
+				{
+					id: "c-active",
+					title: "Active",
+					cwd: "/work",
+					messageCount: 1,
+					isStreaming: false,
+					isSubagent: false,
+					sessionId: "sid-act",
+				},
+				{
+					id: "c-bg",
+					title: "BG",
+					cwd: "/work",
+					messageCount: 3,
+					isStreaming: false,
+					isSubagent: false,
+					sessionId: "sid-bg",
+					sessionFile: "/pi/bg.jsonl",
+				},
+			],
+			"c-active",
+			true,
+			"client-1",
+		);
+		expect(idx.listUnreadKeys()).toEqual(["/pi/bg.jsonl", "sid-bg"]);
+
+		// 再次开始流式运行时清除旧未读
+		idx.syncEngineConversations(
+			"pi",
+			[
+				{
+					id: "c-active",
+					title: "Active",
+					cwd: "/work",
+					messageCount: 1,
+					isStreaming: false,
+					isSubagent: false,
+					sessionId: "sid-act",
+				},
+				{
+					id: "c-bg",
+					title: "BG",
+					cwd: "/work",
+					messageCount: 4,
+					isStreaming: true,
+					isSubagent: false,
+					sessionId: "sid-bg",
+					sessionFile: "/pi/bg.jsonl",
+				},
+			],
+			"c-active",
+			true,
+			"client-1",
+		);
+		expect(idx.listUnreadKeys()).toEqual([]);
+	});
 });
