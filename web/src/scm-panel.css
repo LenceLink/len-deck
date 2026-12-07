@@ -137,21 +137,9 @@
 	color: var(--text);
 }
 
-/* 没有筛选栏（工作区干净）时“全部添加”独占一行靠右，位置与有筛选栏时一致 */
-.scm-stage-all-row {
-	display: flex;
-	justify-content: flex-end;
-	padding: 5px 10px;
-	border-bottom: 1px solid var(--border-soft);
-	flex: none;
-}
-
-.scm-stage-all {
-	display: grid;
-	place-items: center;
-	width: 24px;
-	height: 24px;
-	margin: -3px 0;
+/* “全部添加”位于「更改」分组头行最右侧（与 +增/−删 统计同行） */
+.scm-group-head .scm-stage-all {
+	margin-left: auto;
 	flex: none;
 }
 
@@ -526,18 +514,6 @@
 
 /* 手机：面板贴底、行更高 */
 @media (max-width: 640px) {
-	/* 窄屏下筛选框与“全部添加”同行会把按钮挤出右边缘，改为换行后独占下一行靠右 */
-	.scm-filter {
-		flex-wrap: wrap;
-	}
-
-	.scm-filter input {
-		flex: 1 1 calc(100% - 18px);
-	}
-
-	.scm-filter .scm-stage-all {
-		margin-left: auto;
-	}
 	.scm-pal-backdrop {
 		align-items: flex-end;
 		padding: 0;

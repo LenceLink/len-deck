@@ -1,7 +1,7 @@
 /**
  * 源代码管理（Git / SCM）端到端回归 —— 对齐 A+C 改版后的真实 UI 语义。
  *
- * A：分组暂存（已暂存 / 更改，行首勾选框 = 暂存开关，筛选栏 +all / 组头 −all、同步条、提交栏摘要）
+ * A：分组暂存（已暂存 / 更改，行首勾选框 = 暂存开关，组头 +all / 头部 −all、同步条、提交栏摘要）
  * C：⌘⇧P 操作面板（分组动作 + 搜索 + ↑↓/⏎/Esc）
  *
  * 约定：
@@ -611,7 +611,7 @@ async function main() {
 	check("[3] 该行回到「更改」组", (await rowOf("changes", "only-staged.txt").count()) === 1);
 
 	/* ---------------------------------------------------------------- */
-	phase("[4] 筛选栏 +all / 组头 −all");
+	phase("[4] 组头 +all / 头部 −all");
 	/* ---------------------------------------------------------------- */
 	const stageAllOk = await clickGitAction(
 		() => stageAllBtn().click(),
@@ -1182,10 +1182,11 @@ async function main() {
 		);
 		check(`[19] ${width}px 提交输入框可见`, await page.locator(".scm-commit-input").isVisible());
 		if (width === 390) {
-			check("[19] 手机筛选栏右侧显示全部添加", await stageAllBtn().isVisible());
-			await page.locator(".scm-filter input").fill("no-such-file");
-			check("[19] 筛选无匹配时仍按完整列表启用全部添加", await stageAllBtn().isEnabled());
-			await page.locator(".scm-filter-clear").click();
+			check("[19] 手机「更改」分组头行显示全部添加", await stageAllBtn().isVisible());
+			check(
+				"[19] 全部添加挂在「更改」分组头行右侧",
+				(await page.locator('.scm-group[data-group="changes"] .scm-group-head .scm-stage-all').count()) === 1,
+			);
 			const mobileStageAllOk = await clickGitAction(
 				() => stageAllBtn().click(),
 				() => stagedFiles().length > 0 && worktreeFiles().length === 0 && untrackedFiles().length === 0,
