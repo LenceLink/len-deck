@@ -73,7 +73,7 @@ export function ScmChangesList({
 	const unstagedSummary = useMemo(() => sumScmStats(groups.unstaged, stats), [groups.unstaged, stats]);
 	const hasUnstaged = allGroups.unstaged.length > 0;
 
-	// “全部添加”固定在“更改”标题行下方靠右：有筛选栏时贴在筛选栏右端（手机窄屏由 CSS 换到下一行），工作区干净时独占一行；
+	// “全部添加”落在“更改”分组头行最右侧（紧跟在 +增/−删 统计后面）；分组不存在（无未暂存改动）时不渲染；
 	// 干净或全部已暂存时置灰（与“全部提交”一致）
 	const stageAllButton = (
 		<button
@@ -122,11 +122,9 @@ export function ScmChangesList({
 							<FiX />
 						</button>
 					)}
-					{stageAllButton}
 				</div>
 			)}
 			<div className="scm-files-list">
-				{!notRepo && files.length === 0 && <div className="scm-stage-all-row">{stageAllButton}</div>}
 				{notRepo ? (
 					<div className="scm-empty">{t("scmNotGitRepo")}</div>
 				) : pending ? (
@@ -167,6 +165,7 @@ export function ScmChangesList({
 									<span className="scm-group-count">{groups.unstaged.length}</span>
 									{unstagedSummary.add > 0 && <span className="scm-group-stat add">+{unstagedSummary.add}</span>}
 									{unstagedSummary.del > 0 && <span className="scm-group-stat del">-{unstagedSummary.del}</span>}
+									{stageAllButton}
 								</div>
 								{groups.unstaged.map((f) => (
 									<FileRow
