@@ -5782,9 +5782,18 @@
 		color: var(--text-faint);
 		white-space: nowrap;
 		overflow: hidden;
+		font-variant-numeric: tabular-nums;
+	}
+
+	/* user-select 不是继承属性：只给 .statusbar 容器写 none 时，子节点的计算值仍是 auto
+	 * （实测 Firefox/WebKit 下 .bar-item-engine-wrap、.status-latency 都是 auto），
+	 * 拖选引擎文字就会把相邻的「已连接 198ms」一起圈进选区。这里显式覆盖全部后代，
+	 * 把整条状态栏做成一个完整的禁选边界。状态栏里的目录选择器 / 引擎面板都是
+	 * portal 到 body 的，不在这个选择器范围内，不受影响。 */
+	.statusbar,
+	.statusbar * {
 		user-select: none;
 		-webkit-user-select: none;
-		font-variant-numeric: tabular-nums;
 	}
 
 	.statusbar [data-tip]::after {
