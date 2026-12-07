@@ -102,6 +102,8 @@
 		flex: 1 1 auto;
 		display: flex;
 		align-items: flex-start;
+		justify-content: flex-start;
+		text-align: left;
 		gap: 6px;
 		min-width: 0;
 		max-width: 100%;
@@ -120,6 +122,7 @@
 		max-width: 100%;
 		overflow-wrap: anywhere;
 		word-break: break-word;
+		text-align: left;
 	}
 
 .question-option .set-row-desc {
@@ -128,6 +131,18 @@
 		white-space: normal;
 		overflow: visible;
 		text-overflow: clip;
+		text-align: left;
+	}
+
+/* 选项块内一律左对齐：<button> 的 UA 默认 text-align: center，一旦继承进块内或被 .set-row / .set-row-name 这类泛化规则覆盖，序号徽标、标题与推荐 pill 就会在块内逐行居中（手机端同样受影响）。这里用 dialog-inline 级选择器把排版方向钉死，别再改回 center。 */
+.dialog-inline .question-option .set-row-name {
+		justify-content: flex-start;
+		text-align: left;
+	}
+
+.dialog-inline .question-option .set-row-name .md,
+	.dialog-inline .question-option .set-row-desc,
+	.dialog-inline .question-option .set-row-desc .md {
 		text-align: left;
 	}
 
