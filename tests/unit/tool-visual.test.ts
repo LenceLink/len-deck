@@ -1,6 +1,9 @@
 import { isValidElement, type ReactElement } from "react";
 import { describe, expect, it } from "vitest";
 import {
+	FiAnchor,
+	FiArchive,
+	FiBox,
 	FiCheckSquare,
 	FiCompass,
 	FiEdit2,
@@ -9,6 +12,7 @@ import {
 	FiFileText,
 	FiHelpCircle,
 	FiLayers,
+	FiMessageSquare,
 	FiSearch,
 	FiTerminal,
 	FiTool,
@@ -32,6 +36,12 @@ describe("tool-visual — 跨引擎工具图标与色调", () => {
 		expect(iconType("grep_search")).toBe(FiSearch);
 		expect(iconType("find_by_name")).toBe(FiCompass);
 		expect(iconType("invoke_subagent")).toBe(FiLayers);
+		expect(iconType("define_subagent")).toBe(FiLayers);
+		expect(iconType("manage_subagents")).toBe(FiLayers);
+		expect(iconType("call_mcp_tool")).toBe(FiBox);
+		expect(iconType("send_message")).toBe(FiMessageSquare);
+		expect(iconType("compress")).toBe(FiArchive);
+		expect(iconType("hook")).toBe(FiAnchor);
 		expect(iconType("ask_question")).toBe(FiHelpCircle);
 		expect(iconType("update_steps")).toBe(FiCheckSquare);
 	});
@@ -41,6 +51,7 @@ describe("tool-visual — 跨引擎工具图标与色调", () => {
 		expect(iconType("Read")).toBe(FiFileText);
 		expect(iconType("Edit")).toBe(FiEdit2);
 		expect(iconType("Write")).toBe(FiEdit3);
+		expect(iconType("Glob")).toBe(FiCompass);
 		expect(iconType("AskUserQuestion")).toBe(FiHelpCircle);
 		expect(iconType("command_execution")).toBe(FiTerminal);
 		expect(iconType("file_change")).toBe(FiEdit2);
