@@ -36,11 +36,13 @@ describe("pi 扩展 hook 只读观测 wrapper", () => {
 		expect(seen).toEqual([]);
 	});
 
-	it("isHookObservationEnabled 默认关闭，只认明确的开启取值", () => {
-		expect(isHookObservationEnabled({})).toBe(false);
-		expect(isHookObservationEnabled({ PI_WEB_HOOK_OBSERVE: "" })).toBe(false);
+	it("isHookObservationEnabled 默认开启，显式关闭值返回 false", () => {
+		expect(isHookObservationEnabled({})).toBe(true);
+		expect(isHookObservationEnabled({ PI_WEB_HOOK_OBSERVE: "" })).toBe(true);
 		expect(isHookObservationEnabled({ PI_WEB_HOOK_OBSERVE: "0" })).toBe(false);
 		expect(isHookObservationEnabled({ PI_WEB_HOOK_OBSERVE: "false" })).toBe(false);
+		expect(isHookObservationEnabled({ PI_WEB_HOOK_OBSERVE: "OFF" })).toBe(false);
+		expect(isHookObservationEnabled({ PI_WEB_HOOK_OBSERVE: "no" })).toBe(false);
 		expect(isHookObservationEnabled({ PI_WEB_HOOK_OBSERVE: "1" })).toBe(true);
 		expect(isHookObservationEnabled({ PI_WEB_HOOK_OBSERVE: "true" })).toBe(true);
 		expect(isHookObservationEnabled({ PI_WEB_HOOK_OBSERVE: "ON" })).toBe(true);
@@ -122,19 +124,27 @@ describe("pi 扩展 hook 只读观测 wrapper", () => {
 		expect(out[3]).not.toBe(exts[3]); // 只有用户扩展被包装
 	});
 
-	it("默认白名单外的高频事件不包装、不观测", async () => {
-		const contextHandler = vi.fn(async () => ({ messages: [] }));
-		const toolHandler = vi.fn(async () => undefined);
-		const ext = makeExtension("/ext/a.ts", { context: [contextHandler as never], tool_call: [toolHandler] });
+	it("默认白名单外的高频事件不包装、不观测；白名单内仅记录 mutated === true", async () => {
+		const providerHandler = vi.fn(async () => ({ payload: {} }));
+		const passThroughTool = vi.fn(async () => undefined);
+		const blockingTool = vi.fn(async () => ({ block: true, reason: "熔断" }));
+		const ext = makeExtension("/ext/a.ts", {
+			before_provider_request: [providerHandler as never],
+			tool_call: [passThroughTool, blockingTool as never],
+		});
 		const { seen, sink } = collectSink();
 
 		const out = observeExtensionHooks([ext], sink, { enabled: true });
-		expect(out[0].handlers.get("context")![0]).toBe(contextHandler); // 未包装
-		expect(out[0].handlers.get("tool_call")![0]).not.toBe(toolHandler);
+		expect(out[0].handlers.get("before_provider_request")![0]).toBe(providerHandler); // 未包装
+		expect(out[0].handlers.get("tool_call")![0]).not.toBe(passThroughTool);
 
-		await out[0].handlers.get("context")![0]({});
+		await out[0].handlers.get("before_provider_request")![0]({});
 		expect(seen).toEqual([]);
+		// 无返回（放行）不记录，避免刷屏
 		await out[0].handlers.get("tool_call")![0]({});
+		expect(seen).toEqual([]);
+		// 真正拦截才记录
+		await out[0].handlers.get("tool_call")![1]({});
 		expect(seen).toHaveLength(1);
 		expect(seen[0].event).toBe("tool_call");
 		expect(seen[0].source).toBe("pi-extension");
@@ -142,8 +152,22 @@ describe("pi 扩展 hook 只读观测 wrapper", () => {
 		expect(seen[0].phase).toBe("before");
 	});
 
-	it("观测记录摘要正确：block / messages / systemPrompt / 无返回", async () => {
+	it("观测记录摘要与详情正确：block / context 注入文本 / messages / systemPrompt / 无返回不记录", async () => {
 		const ext = makeExtension("/ext/a.ts", {
+			context: [
+				async (e: unknown) => {
+					const base = (e as { messages: unknown[] }).messages;
+					return {
+						messages: [
+							...base,
+							{
+								role: "user",
+								content: [{ type: "text", text: "<SYSTEM_MESSAGE>\n【进度提醒】请汇报进度\n</SYSTEM_MESSAGE>" }],
+							},
+						],
+					};
+				},
+			],
 			tool_call: [async () => ({ block: true, reason: "熔断" })],
 			tool_result: [async () => ({ messages: [1, 2, 3] })],
 			before_agent_start: [async () => ({ systemPrompt: "x" })],
@@ -152,16 +176,19 @@ describe("pi 扩展 hook 只读观测 wrapper", () => {
 		const { seen, sink } = collectSink();
 
 		const out = observeExtensionHooks([ext], sink, { enabled: true });
+		await out[0].handlers.get("context")![0]({ messages: [{ role: "user", content: "hi" }] });
 		for (const event of ["tool_call", "tool_result", "before_agent_start", "input"]) {
 			await out[0].handlers.get(event)![0]({});
 		}
 		const byEvent = new Map(seen.map((o) => [o.event, o]));
+		expect(byEvent.get("context")?.summary).toBe("【进度提醒】请汇报进度");
+		expect(byEvent.get("context")?.detail).toBe("【进度提醒】请汇报进度");
+		expect(byEvent.get("context")?.phase).toBe("before");
 		expect(byEvent.get("tool_call")?.summary).toBe("block: 熔断");
 		expect(byEvent.get("tool_call")?.mutated).toBe(true);
 		expect(byEvent.get("tool_result")?.summary).toBe("messages ×3");
 		expect(byEvent.get("before_agent_start")?.summary).toBe("systemPrompt 改写");
-		expect(byEvent.get("input")?.summary).toBe("");
-		expect(byEvent.get("input")?.mutated).toBe(false);
+		expect(byEvent.has("input")).toBe(false); // 返回 undefined 不记录
 	});
 
 	it("共享去重缓冲：窗口内同事件只发射一次", async () => {
@@ -243,6 +270,46 @@ describe("按会话隔离的观测仓与 UI-only 消息", () => {
 		]);
 		expect((msgs[1].content[0] as { text?: string }).text).toBe("tool_call");
 		expect((msgs[3].content[0] as { text?: string }).text).toBe("input — x");
+	});
+
+	it("多轮对话时按触发时间戳归位到对应轮次，且不拆散 toolCall/toolResult 配对", () => {
+		const store = new HookObservationStore();
+		store.recorderFor("conv-t").onHookObservation(
+			createHookObservation({
+				id: "h1",
+				source: "pi-extension",
+				event: "context",
+				origin: "/ext/progress-guard/index.ts",
+				phase: "before",
+				summary: "【进度提醒】请汇报进度",
+				detail: "【进度提醒】请汇报进度",
+				mutated: true,
+				timestamp: 125,
+			}),
+		);
+		const u1 = { id: "u1", role: "user", content: [], timestamp: 100 };
+		const a1 = { id: "a1", role: "assistant", content: [], timestamp: 110 };
+		const tr1 = { id: "tr1", role: "toolResult", toolCallId: "tc1", content: [], timestamp: 120 };
+		const fin1 = { id: "fin1", role: "assistant", content: [], timestamp: 130 };
+		const u2 = { id: "u2", role: "user", content: [], timestamp: 200 };
+		const fin2 = { id: "fin2", role: "assistant", content: [], timestamp: 210 };
+
+		const out = store.withUiMessages([u1, a1, tr1, fin1, u2, fin2], "conv-t");
+		expect(out.map((m) => m.id)).toEqual([
+			"u1",
+			"a1",
+			"tr1",
+			"pi-hook-hook-a-0",
+			"pi-hook-hook-tr-0",
+			"fin1",
+			"u2",
+			"fin2",
+		]);
+		expect(out[0]).toBe(u1);
+		expect(out[5]).toBe(fin1);
+		expect((out[4].content[0] as { text?: string }).text).toBe(
+			"/ext/progress-guard/index.ts · context\n【进度提醒】请汇报进度",
+		);
 	});
 
 	it("进程级 piHookObserver 默认无观测，调用不抛错", () => {

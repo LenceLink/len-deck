@@ -65,15 +65,22 @@ describe("hook-observer 共享域", () => {
 		expect(wakeup[1].toolCallId).toBe("agy-wakeup-hook-tc-7");
 	});
 
-	it("默认白名单只放行会改变后续行为的 hook，高频只读事件不展示", () => {
-		for (const event of ["tool_call", "before_agent_start", "PreToolUse", "Stop", "session_before_compact"]) {
+	it("默认白名单放行会改变后续行为的 hook（含 context），高频只读事件不展示", () => {
+		for (const event of [
+			"context",
+			"tool_call",
+			"before_agent_start",
+			"PreToolUse",
+			"Stop",
+			"session_before_compact",
+		]) {
 			expect(shouldSurfaceHook(event)).toBe(true);
 		}
-		for (const event of ["context", "before_provider_request", "tool_execution_update", "message_update"]) {
+		for (const event of ["before_provider_request", "tool_execution_update", "message_update"]) {
 			expect(shouldSurfaceHook(event)).toBe(false);
 		}
 		// 自定义策略优先
-		expect(shouldSurfaceHook("context", () => true)).toBe(true);
+		expect(shouldSurfaceHook("before_provider_request", () => true)).toBe(true);
 		expect(shouldSurfaceHook("tool_call", () => false)).toBe(false);
 	});
 
