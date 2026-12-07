@@ -489,7 +489,6 @@ describe("native CLI conversations", () => {
 			applyCwdSideEffects: (ClientSession.prototype as any).applyCwdSideEffects,
 			stateStore: { getWorkspaceRoots: vi.fn(() => roots), remember: vi.fn() },
 			onCwdChanged: vi.fn(),
-			invalidateProjectsCache: vi.fn(),
 			refreshSessionsOnSwitch: vi.fn(),
 			listFiles: vi.fn(async () => {}),
 			listCommands: vi.fn(async () => {}),

@@ -708,11 +708,7 @@ import {
 } from "./session-search.js";
 export { piSessionsRoot, isInsideSessionsDir };
 
-import {
-	discoverRecentProjectsFromDisk,
-	findMostRecentSessionFileFast,
-	parentSessionOfManager,
-} from "./session-parser.js";
+import { findMostRecentSessionFileFast, parentSessionOfManager } from "./session-parser.js";
 import { conversationRowKind } from "./conversation-rows.js";
 
 import { pickAdoptableOrphan, sameCwd, type OrphanCandidate } from "./orphan-manager.js";
@@ -5267,7 +5263,6 @@ export class ClientSession {
 								getCwd: () => (ownerId ? this.convs.get(ownerId)?.cwd : undefined) ?? effectiveCwd,
 								setCwd: (newCwd) => this.setCwd(newCwd),
 								onSandboxesChanged: async () => {
-									this.invalidateProjectsCache();
 									await this.pushProjects();
 									this.flushSnapshot();
 								},
@@ -14433,7 +14428,6 @@ export class ClientSession {
 			this.onCwdChanged?.(abs, this.roots);
 		} catch {}
 		this.stateStore.remember(this.clientId, abs, { promote: false });
-		this.invalidateProjectsCache();
 		void this.pushProjects();
 		this.refreshSessionsOnSwitch();
 		void this.listFiles(undefined);
@@ -14663,10 +14657,6 @@ export class ClientSession {
 
 	private sessionsRequested = false;
 
-	private static projectsCache: { at: number; projects: ProjectSummary[]; stale?: boolean } | null = null;
-	private static readonly PROJECTS_CACHE_TTL = 60_000;
-	private static projectsInFlight: Promise<ProjectSummary[] | null> | null = null;
-
 	/** 一页至少要这么多条（客户端首屏要的就是这个数）。 */
 	static readonly SESSION_LIST_MIN = 20;
 	static readonly SESSION_LIST_DEFAULT = 200;
@@ -14785,7 +14775,6 @@ export class ClientSession {
 			return;
 		}
 		this.stateStore.removeProject(this.clientId, path);
-		this.invalidateProjectsCache();
 		await this.pushProjects();
 	}
 
@@ -16400,77 +16389,26 @@ export class ClientSession {
 		this.flushSnapshot();
 	}
 
+	/**
+	 * 项目列表只来自「用户真的在 pi-web-ui 里打开/使用过」的项目（状态库 `remember` 记录）。
+	 * 不再扫描磁盘会话目录推断项目：CLI 在某个没被打开过的目录跑过会话不会让它出现在左栏。
+	 */
 	async pushProjects(): Promise<void> {
-		const now = Date.now();
 		try {
-			const cache = ClientSession.projectsCache;
-			if (!cache) {
-				await this.ensureProjectsCache(false);
-			} else if (cache.stale || now - cache.at >= ClientSession.PROJECTS_CACHE_TTL) {
-				// stale-while-revalidate（issue #946）：先用现有列表渲染，后台重扫，扫完再推。
-				void this.ensureProjectsCache(true).catch(() => {});
-			}
 			const recent = await this.stateStore.getRecentProjects(this.clientId);
-			this.emit({ type: "projects", projects: this.withCurrentCwd(recent, now) });
+			this.emit({ type: "projects", projects: this.engineProjects(recent) });
 		} catch {
-			this.emit({ type: "projects", projects: this.withCurrentCwd([], now) });
+			this.emit({ type: "projects", projects: this.engineProjects([]) });
 		}
 	}
 
-	private async ensureProjectsCache(emitResult: boolean): Promise<void> {
-		if (ClientSession.projectsInFlight) {
-			try {
-				const projects = await ClientSession.projectsInFlight;
-				if (projects && emitResult) {
-					this.emit({ type: "projects", projects: this.withCurrentCwd(projects, Date.now()) });
-				}
-			} catch {}
-			return;
-		}
-
-		const sessionRoots = [resolve(this.agentDir, "sessions")];
-		const extra = piSessionsRoot();
-		if (extra) sessionRoots.push(resolve(extra));
-
-		const run = (async (): Promise<ProjectSummary[] | null> => {
-			try {
-				const discovered = await discoverRecentProjectsFromDisk(sessionRoots, 30);
-				this.stateStore.mergeDiscoveredProjects(discovered);
-				const merged = await this.stateStore.getRecentProjects(this.clientId);
-				ClientSession.projectsCache = { at: Date.now(), projects: merged };
-				if (emitResult) {
-					this.emit({ type: "projects", projects: this.withCurrentCwd(merged, Date.now()) });
-				}
-				return merged;
-			} catch {
-				const fallback = this.withCurrentCwd(await this.stateStore.getRecentProjects(this.clientId), Date.now());
-				if (emitResult) {
-					this.emit({ type: "projects", projects: fallback });
-				}
-				return fallback;
-			} finally {
-				ClientSession.projectsInFlight = null;
-			}
-		})();
-		ClientSession.projectsInFlight = run;
-		await run;
-	}
-
-	private withCurrentCwd(projects: ProjectSummary[], _now: number): ProjectSummary[] {
+	private engineProjects(projects: ProjectSummary[]): ProjectSummary[] {
 		return resolveEngineProjectList({
 			recentProjects: projects,
-			currentCwd: this.cwd,
 			removedPaths: this.stateStore.getRemovedProjects(this.clientId),
 			sandboxes: this.sandboxes,
 			limit: RECENT_PROJECTS_MAX,
 		});
-	}
-
-	private invalidateProjectsCache(): void {
-		// 标脏而非置空（issue #946）：`applyCwdSideEffects` 每次跨项目切换都会走到这里，
-		// 置空会让紧接着的 `pushProjects` 同步 `await` 一次全盘 session 根扫描（并阻塞切换）。
-		// 列表权威数据在 stateStore，`pushProjects` 每次都会重读，旧缓存只是不再代表「刚刚扫过」。
-		if (ClientSession.projectsCache) ClientSession.projectsCache = { ...ClientSession.projectsCache, stale: true };
 	}
 
 	async listFiles(relPath?: string): Promise<void> {
@@ -16876,7 +16814,6 @@ export class ClientSession {
 			setCwd: (cwd) => this.setCwd(cwd),
 			pushProjects: () => this.pushProjects(),
 			flushSnapshot: () => this.flushSnapshot(),
-			invalidateProjectsCache: () => this.invalidateProjectsCache(),
 			listFiles: (rel) => this.listFiles(rel),
 			removeProjectFromStore: (path) => this.stateStore.removeProject(this.clientId, path),
 			coordinateLifecycle: (target, action, expectedRevision) =>

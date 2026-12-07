@@ -135,7 +135,7 @@ fork 基准的旧算法针对预归一化单链重现原固定点传播，不包
 - **子代理自动回收。** 已结束子代理不再只能手动 dismiss：空闲 ≥ 15 分钟、无流式/压缩/投递/终端/存活后代、任务已结算且结果已交付或消费的，定时（5 分钟一轮，`PI_WEB_SUBAGENT_RECYCLE_MS`）释放 runtime。已持久化的转录与历史行保留。
 - **同一转录不再能被并发打开两份。** `switchSession` 在任何 `await` 之前用 `openingSessions`（归一化绝对路径 → 创建 promise）占位；冲突请求等第一份的结果复用，第一份失败则不重复再来一轮。前端在同一行点击上加 1.5s 抑制，避开「切换慢 → 以为没点上 → 再点」。
 - **父链解析去 O((S·C)²)。** `parentExecution` 增加「同一会话直接命中 → 持有会话登记表（`WeakRef`）→ 兜底扫描」三级快路径；`hasLiveSubagentChild` 改为一次算出「有子对话集合」后逐候选查表，不再每个候选全量扫所有会话的所有对话。反向索引在 `bindConversationParent`（唯一绑定入口）维护，对话真正移除时同步 unindex，避免把已 dispose 的 runtime 吊在父对话上。
-- **跨项目切换不再同步全盘扫描项目列表。** `invalidateProjectsCache` 改为标脏：`pushProjects` 先用现有列表渲染，后台重扫完成后补推（stale-while-revalidate）。列表权威数据本就在 `stateStore`，每次推送都会重读。另给「确认不存在的 cwd」加了 10 分钟负缓存，避免每次切换都重新 `access` 已删目录。
+- **跨项目切换不再扫盘，也不再缓存扫盘结果。** 项目列表的唯一来源是状态库里的「打开过」记录（`remember`），启动/切目录都不再扫描会话目录推断项目，`pushProjects` 每次直接 `getRecentProjects` 重读（上限 100 条 + 异步 `access` 探测），因此切换项目不会触发全盘扫描；同时删除 `invalidateProjectsCache` 与其负缓存。
 
 测试：`tests/unit/open-conversation-lru.test.ts`、`tests/unit/concurrent-session-open.test.ts`。
 

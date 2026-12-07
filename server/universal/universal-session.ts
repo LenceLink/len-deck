@@ -768,9 +768,8 @@ export class UniversalSession implements DispatchSession {
 		}
 		this.rememberEngineSession();
 
-		if (typeof this.stateStore?.remember === "function" && this.cwd) {
-			this.stateStore.remember(this.clientId, this.cwd, { promote: false });
-		}
+		// 项目登记由服务层负责：只有真的从历史恢复到别的目录、或用户主动切目录（setCwd）时才 remember，
+		// 这里不再无条件登记启动 cwd，避免「从没打开过的默认目录」出现在左栏项目列表。
 		if (
 			(this.driver.id === "agy" || this.driver.id === "agy-acp") &&
 			this.activeConv?.driverSessionId &&

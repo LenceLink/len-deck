@@ -42,7 +42,7 @@ describe("Durable 引擎项目记录与对话持久化真实测试", () => {
 		throw new Error(`Timeout waiting for message type: ${type}`);
 	}
 
-	it("1. 打开项目与切换工作区时，自动记录并实时推送 projects 列表", async () => {
+	it("1. 启动默认目录不算项目；切换工作区才记录并实时推送 projects 列表", async () => {
 		const stateStore = new ClientStateStore(join(dataDir, "client-state.json"));
 		const service = new DurableAgentService({
 			cwd: workspace1,
@@ -53,8 +53,9 @@ describe("Durable 引擎项目记录与对话持久化真实测试", () => {
 		const emitted: ServerMessage[] = [];
 		const session = await service.attach("test-client-1", (msg) => emitted.push(msg));
 
-		const lastProjMsg = await waitForMessage(emitted, "projects");
-		expect(lastProjMsg.projects.some((p) => p.path === workspace1)).toBe(true);
+		// 启动 cwd 只是「工作位置」，不是「打开过的项目」：不应进左栏项目列表
+		const firstProjMsg = await waitForMessage(emitted, "projects");
+		expect(firstProjMsg.projects.some((p) => p.path === workspace1)).toBe(false);
 
 		emitted.length = 0;
 		await (session as any).setCwd(workspace2);
@@ -62,9 +63,15 @@ describe("Durable 引擎项目记录与对话持久化真实测试", () => {
 		const afterSwitchMsg = await waitForMessage(emitted, "projects");
 		expect(afterSwitchMsg.projects.some((p) => p.path === workspace2)).toBe(true);
 
+		emitted.length = 0;
+		await (session as any).setCwd(workspace1);
+		const backMsg = await waitForMessage(emitted, "projects");
+		expect(backMsg.projects.some((p) => p.path === workspace1)).toBe(true);
+
 		await (session as any).removeProject(workspace1);
 		const finalProjects = await stateStore.getRecentProjects("test-client-1");
 		expect(finalProjects.some((p) => p.path === workspace1)).toBe(false);
+		expect(finalProjects.some((p) => p.path === workspace2)).toBe(true);
 
 		await service.disposeAll();
 	});

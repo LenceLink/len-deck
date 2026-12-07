@@ -69,7 +69,9 @@ export class UniversalAgentService implements EngineService {
 							}
 						} catch {}
 					}
-					if (typeof this.stateStore?.remember === "function") {
+					// 只有真的从历史恢复到别的目录才算「打开过这个项目」；启动默认目录不登记，
+					// 否则从没打开过的目录会以 lastUsed:0 出现在左栏项目列表里。
+					if (effectiveCwd !== this.cwd && typeof this.stateStore?.remember === "function") {
 						this.stateStore.remember(clientId, effectiveCwd, { promote: false });
 					}
 

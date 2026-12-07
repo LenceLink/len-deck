@@ -57,6 +57,7 @@
 - **长文本与长路径防溢出标准**：
   - 行容器（flex 容器）必须添加 `min-width: 0` 与 `max-width: 100%`；
   - 可断行文本（`.md` 内正文、路径）必须使用 `overflow-wrap: anywhere` 与 `word-break: break-word`；
+  - 例外：表格单元格内的路径链接（`th/td .path-pill-code`、`th/td .path-pill`）禁 `word-break: break-all`——break-all 会把单元格 min-content 压到 1 字符，表格自动布局随后把整列挤成一字一行（窄屏行高暴涨），改用 `word-break: normal` + `overflow-wrap: break-word`，让列宽按词计算、放不下时由整表横向滚动（守卫：`tests/unit/text-wrap.test.ts`）；
   - 单行文本使用 `overflow: hidden` 与 `text-overflow: ellipsis`；
   - 独立面板与弹窗列表（如计划看板、沙箱差异）必须声明 `overscroll-behavior: contain` 防止整页滚动条穿透；但流内工具输出与代码文本块等非独立浮层容器严禁声明 `overscroll-behavior: contain`，防止滚轮黑洞锁死外部对话流（守卫：`tests/unit/text-wrap.test.ts`）。
 - **卡头与操作按钮落点规范**：
@@ -66,6 +67,7 @@
 - **UI 扩展点与浮层规则**：
   - 下拉菜单必须 Portal 到 `body` + `fixed` 布局，防止被父容器 `overflow` 截断；
   - 浮层统一使用 `useFloatingPanel`，禁止在 `scroll` 事件中强制关闭浮层（仅重算锚点，通过 mousedown/Escape 关闭）；
+  - **长清单浮层的高度上限按可用空间算，不写死 vh**：`useFloatingPanel` 传 `fitSide: true` 后，上下任一侧能完整放下就不下发上限；两侧都放不下时取空间更大的一侧下发 `maxHeight`（纯函数 `computePanelMaxHeight`，用 `scrollHeight` 当内容自然高度，避免上限/撤销上限来回抖），超出部分交给浮层自身 `overflow-y: auto`。浮层是 flex 列时**子项必须 `flex: 0 0 auto`**——否则上限一到行就被压扁到比字高还矮，按钮的 `overflow: hidden` 直接把文字切掉半截（顶栏「⋯」里的「编辑图标」曾因此只显示一半，且 `scrollHeight` 等于盒高、滚都滚不动）。守卫：`tests/unit/floating-panel.test.ts`、`topbar-overflow-menu.test.ts`。
   - **叠人式浮层禁写死 z-index**：能盖在另一个浮层之上的浮层（工具详情、文件预览、图片预览、全屏 diff、审批/授权弹窗……）一律用 `web/src/overlay-stack.ts` 的 `useOverlayZIndex()` 取层号，内联 `style.zIndex` 覆盖主题；叠栈从 `var(--z-overlay-stack)`（100000）起、按打开顺序往上排，临时通知固定在 `var(--z-notice)`（100050）永远在最上。**不要再给“比谁高”另挑一个更大的数字**（100001/100005 那类叠上去只会把下一个套娃浮层又盖住）；需要自开 stacking context 的弹窗用 `.overlay-layer` 壳。静态浮层最高 10000（守卫：`tests/unit/overlay-stack.test.ts`）。
   - 侧边停靠栏（`SideDock`）为流内 flex 项目，浮动模式由 `sideDockFloat` 控制，严禁写死 fixed 遮挡侧边按钮。宿主回调一律**整份透传**（`BarHostProps` → `barProps` → `BarItem`），严禁在 `SideDock` 里逐个手抄 `BarItem` 的 props：漏一个的后果就是那条按钮挪进侧栏后画得出来、点下去毫无反应（沙箱 / 打开项目真出过这事，守卫：`tests/unit/side-dock-host-callbacks.test.ts`）。
 - **状态栏三个分区都是 flex 行**：`.statusbar-left` / `.statusbar-center` / `.statusbar-right` 必须同为 `display: flex; align-items: center`，中间组 `flex: 0 0 auto`（窄屏先让左侧状态项裁切，「搜索」这类入口保持完整不被压扁）。中间组一旦退回块级行盒，`align: center` 的入口就在行盒里按基线落位，整体比相邻状态项高半个像素，看着图标与文字都没垂直居中（守卫：`tests/unit/statusbar-center-align.test.ts`）。

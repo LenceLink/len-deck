@@ -48,3 +48,16 @@ describe("顶栏溢出菜单（issue #183）", () => {
 		);
 	});
 });
+
+describe("顶栏溢出菜单高度自适应（长清单不再压扁行）", () => {
+	it("菜单列内各项不参与 flex 压缩：超高时溢出交给 overflow-y 滚动，而不是把行压到字高以下裁字", () => {
+		expect(CSS).toMatch(/\.plugin-topbar-menu\s*>\s*\*\s*\{[^}]*flex:\s*0\s+0\s+auto/s);
+	});
+
+	it("portal 不再写死 60vh 高度上限（上限由 useFloatingPanel 的 fitSide 按可用空间下发），但保留纵向滚动", () => {
+		const portal = CSS.match(/\.plugin-topbar-menu\.portal\s*\{([^}]*)\}/s);
+		expect(portal).toBeTruthy();
+		expect(portal![1]).not.toMatch(/max-height/);
+		expect(portal![1]).toMatch(/overflow-y:\s*auto/);
+	});
+});

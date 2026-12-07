@@ -545,13 +545,8 @@ export const LeftPanel = memo(function LeftPanel({
 			seen.add(normP);
 			list.push(p);
 		}
-		if (currentCwd && currentCwd !== "@root" && currentCwd !== "machine-root") {
-			const normCur = normalizeSessionPathKey(currentCwd);
-			if (!seen.has(normCur) && !dismissedProjectKeys.has(normCur)) {
-				seen.add(normCur);
-				list.push({ path: currentCwd, lastUsed: 0 });
-			}
-		}
+		// 不再把「当前 cwd」无条件当项目显示：项目列表只认服务端 remember 登记过的项目。
+		// 仍保留有真实对话（conversations / elsewhere）的目录补位，避免历史会话行找不到归属而凭空消失。
 		for (const group of groupConversations(conversations, currentCwd, activeConversationId)) {
 			if (!group.cwd) continue;
 			const normC = normalizeSessionPathKey(group.cwd);

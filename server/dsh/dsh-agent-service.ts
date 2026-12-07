@@ -3007,51 +3007,19 @@ export class DshClientSession {
 		}
 	}
 
+	/**
+	 * 项目列表只来自「用户真的在 pi-web-ui 里打开/使用过」的项目（状态库 `remember` 记录）。
+	 * 不再枚举会话根下的目录推断项目：DSH CLI 在未打开过的目录跑过会话不会让它出现在左栏。
+	 */
 	async pushProjects(): Promise<void> {
 		const recent = await this.stateStore.getRecentProjects(this.clientId);
-		const extra: ProjectSummary[] = [];
-		try {
-			const { readdirSync } = await import("node:fs");
-			const entries = readdirSync(this.sessionRoot, { withFileTypes: true });
-			const now = Date.now();
-			for (const e of entries) {
-				if (e.isDirectory()) {
-					const cwd = this.decodeProjectKey(e.name);
-					if (cwd) extra.push({ path: cwd, lastUsed: now });
-				}
-			}
-		} catch {}
 		const list = resolveEngineProjectList({
 			recentProjects: recent,
-			currentCwd: this.cwd,
 			removedPaths: this.stateStore.getRemovedProjects(this.clientId),
 			sandboxes: this.sandboxes,
-			extraProjects: extra,
 			limit: RECENT_PROJECTS_MAX,
 		}).sort((a, b) => b.lastUsed - a.lastUsed);
 		this.emit({ type: "projects", projects: list.slice(0, RECENT_PROJECTS_MAX) });
-	}
-
-	private decodeProjectKey(key: string): string | null {
-		if (!key.startsWith("--") || !key.endsWith("--")) return null;
-		const inner = key.slice(2, -2);
-		let out = "";
-		for (let i = 0; i < inner.length; i++) {
-			if (inner[i] === "-") {
-				out += "/";
-			} else if (inner[i] === "~" && i + 4 < inner.length) {
-				const hex = inner.slice(i + 1, i + 5);
-				if (/^[0-9A-Fa-f]{4}$/.test(hex)) {
-					out += String.fromCharCode(parseInt(hex, 16));
-					i += 4;
-				} else {
-					out += "~";
-				}
-			} else {
-				out += inner[i];
-			}
-		}
-		return out || null;
 	}
 
 	async removeProject(path: string): Promise<void> {
@@ -5760,7 +5728,8 @@ export class DshAgentService implements EngineService {
 			}
 			cs = DshClientSession.create(clientId, cwd, this.stateStore, this.dataDir, this.agentDir);
 			this.clients.set(clientId, cs);
-			this.stateStore.remember(clientId, cwd, { promote: false });
+			// 只有真的从历史恢复到别的目录才算「打开过这个项目」；启动默认目录不登记。
+			if (cwd !== this.cwd) this.stateStore.remember(clientId, cwd, { promote: false });
 			if (cwd !== this.cwd) {
 				send({
 					type: "notice",

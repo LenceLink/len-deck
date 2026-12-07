@@ -61,11 +61,13 @@ export function mergeProjectLists(
 }
 
 /**
- * 单源收口单引擎项目列表：注入当前 cwd（未入墓碑时置前、不刷新时间戳）、注入活跃沙盒、挂载 sandbox 元数据并过滤失效沙盒与墓碑。
+ * 单源收口单引擎项目列表：只列真使用过的项目（注入活跃沙盒、挂载 sandbox 元数据，过滤失效沙盒与墓碑）。
+ *
+ * 刻意不注入当前 cwd：当前目录只是“工作位置”，不等于“打开过这个项目”；
+ * 切目录时引擎会 `remember(promote:false)` 登记，登记过的项目才出现在列表里。
  */
 export function resolveEngineProjectList(opts: {
 	recentProjects: readonly ProjectSummary[];
-	currentCwd: string;
 	removedPaths: readonly string[];
 	sandboxes: Pick<SandboxManager, "sandboxesRoot" | "getByCwd" | "list">;
 	extraProjects?: readonly ProjectSummary[];
@@ -73,7 +75,6 @@ export function resolveEngineProjectList(opts: {
 }): ProjectSummary[] {
 	const limit = opts.limit ?? PROJECT_LIST_LIMIT;
 	const removedKeys = buildRemovedProjectKeys(opts.removedPaths);
-	const currentKey = normalizePathKey(opts.currentCwd);
 
 	const validProjects = opts.recentProjects.filter((p) => {
 		if (!p?.path) return false;
@@ -85,12 +86,7 @@ export function resolveEngineProjectList(opts: {
 		return true;
 	});
 
-	let list: ProjectSummary[];
-	if (!currentKey || removedKeys.has(currentKey) || validProjects.some((p) => normalizePathKey(p.path) === currentKey)) {
-		list = [...validProjects];
-	} else {
-		list = [{ path: opts.currentCwd, lastUsed: 0 }, ...validProjects].slice(0, limit);
-	}
+	const list: ProjectSummary[] = [...validProjects].slice(0, limit);
 
 	const existingKeys = new Set(list.map((p) => normalizePathKey(p.path)));
 	for (const sbx of opts.sandboxes.list()) {

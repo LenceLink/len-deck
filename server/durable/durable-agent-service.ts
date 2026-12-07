@@ -43,7 +43,8 @@ export class DurableAgentService implements EngineService {
 					}
 				} catch {}
 			}
-			if (typeof this.stateStore?.remember === "function") {
+			// 只有真的从历史恢复到别的目录才算「打开过这个项目」；启动默认目录不登记。
+			if (effectiveCwd !== this.cwd && typeof this.stateStore?.remember === "function") {
 				this.stateStore.remember(clientId, effectiveCwd, { promote: false });
 			}
 

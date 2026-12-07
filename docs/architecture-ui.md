@@ -61,7 +61,7 @@ React + Capacitor 手机客户端、Hub 账号隔离推送与设备切换见 [`m
 项目顺序与「最近对话」时间解耦，事实源：`server/client-state.ts` 的 `remember(clientId, cwd, { promote })` 与 `web/src/project-order-settings.ts`。
 
 - **时间只认真实对话**：`promote`（默认）只在真的发消息时调用（pi `ClientSession.prompt`、`dsh` 与 `universal` 的 `prompt`），刷新该项目 `lastUsed` 并推 `projects`。浏览/切换/恢复（`set_cwd`、`switchConversation`、打开历史对话、连接时恢复 `lastCwd`）一律 `{ promote: false }`：只写 `lastCwd`、清 tombstone，未登记的补一条 `lastUsed: 0`，不动时间；`withCurrentCwd()` 也不再给当前项目打时间戳。否则「只是点开看看」会把项目顶到最新，下次加载顺序就变了。
-- **磁盘 mtime 不参与排序**：`mergeDiscoveredProjects()`（扫盘发现历史里才有的项目）只登记**没登记过**的项目，用其磁盘 mtime 当初始排序值；已登记项目的 `lastUsed` 一概不改写。会话文件的 mtime 会被流式输出、持久化、压缩、打开重写刷新，拿它顶 `lastUsed` 就等于「切到别的项目的对话」会把那个项目顶到最上面（跨项目切换对话会 `invalidateProjectsCache()` 触发一次扫盘，症状因此表现为「有时切对话项目顺序就变了」）。回归：`tests/unit/client-state-recent-projects.test.ts`。
+- **项目只来自「打开过」**：项目列表的唯一来源是 `remember(clientId, cwd)` 登记（切目录 `{ promote: false }`、真发消息 `promote`）。启动与切换 cwd 时**不再扫描磁盘会话目录推断项目**，也**不再把当前 cwd 无条件注入列表**（`resolveEngineProjectList` 已无 `currentCwd` 参数），因此「只用 CLI 在某个目录跑过会话」不会让该目录出现在左栏；该目录下的会话记录在其项目被打开过之后照常按 cwd 列出（`server/domains/session-catalog.ts` 同时枚举项目目录与 `PI_CODING_AGENT_SESSION_DIR`）。回归：`tests/unit/client-state-recent-projects.test.ts`、`tests/unit/workspace-sandbox-and-project-registry.test.ts`。
 - **客户端两种模式**（localStorage）：自动模式（默认）按 `lastUsed` 降序，`lastUsed === 0`（从没对话过）回退到「本浏览器首次出现时间」，所以新添加的项目天然在最上方；手动模式（设置「项目顺序全靠手动」）只认持久化的拖拽/添加顺序，新出现的项目置顶，聊天不再重排。拖拽或 Alt+↑/↓ 会自动切到手动模式。切模式不跳变：自动模式持续把当前顺序镜像进存储，手动模式直接接手眼前排列。
 - 项目行右侧时间只在 `lastUsed > 0` 时显示；验证：`tests/unit/left-panel-stage-d.test.ts`、`tests/unit/left-panel-actions.test.ts`、`tests/unit/left-panel-open-conv-order.test.ts`、`tests/unit/client-state-recent-projects.test.ts`。相邻项目节点之间使用主题边框色分隔线与间距，分隔范围覆盖整个会话子树。
 

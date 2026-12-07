@@ -21,6 +21,8 @@ export function TopbarOverflowMenu({
 	} = useFloatingPanel({
 		open,
 		anchor: anchorRef,
+		// 条目多时按锚点下方真实可用空间下发 max-height，超高改为滚动（不再写死 60vh + 压扁行）
+		fitSide: true,
 		onClose,
 	});
 

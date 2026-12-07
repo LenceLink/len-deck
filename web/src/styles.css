@@ -5403,6 +5403,11 @@
 		font-size: calc(12.5px * var(--ui-font-scale, 1));
 	}
 
+	.plugin-topbar-menu > * {
+		/* 列内各项不参与压缩：碰到高度上限时宁可溢出交给 overflow-y 滚动，也不要把行压到比文字还矮而切掉半个字 */
+		flex: 0 0 auto;
+	}
+
 	.plugin-topbar-menu.portal > a.chip.github {
 		width: 100%;
 		justify-content: flex-start;
@@ -5554,7 +5559,7 @@
 	.plugin-topbar-menu.portal {
 		position: fixed;
 		z-index: 70;
-		max-height: min(60vh, 480px);
+		/* 高度上限由 useFloatingPanel（fitSide）按锚点周边可用空间下发；此处只保留滚动，不再写死 60vh */
 		overflow-y: auto;
 	}
 
@@ -29682,6 +29687,18 @@
 .path-pill:active {
 	background: var(--accent-soft);
 	text-decoration-color: var(--accent);
+}
+/* 表格单元格内的路径链接不许 break-all：break-all 会把单元格 min-content 压到 1 字符，
+   表格自动布局随后把整列挤成一字一行（窄屏行高暴涨，如「文件:行」列只剩 2 字宽）。
+   改用 word-break: normal + overflow-wrap: break-word：路径仍可在放不下时折行，但最小宽度按词计算。 */
+th .path-pill-code,
+td .path-pill-code,
+th .path-pill-code code,
+td .path-pill-code code,
+th .path-pill,
+td .path-pill {
+	word-break: normal;
+	overflow-wrap: break-word;
 }
 
 /* 左侧栏移动端更多按钮与归档会话分组 */

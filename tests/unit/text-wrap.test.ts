@@ -128,6 +128,20 @@ describe("长 token 断行口径（窄屏横向溢出体检）", () => {
 		).toBe(true);
 	});
 
+	it.each(["th .path-pill-code", "td .path-pill-code", "th .path-pill", "td .path-pill"])(
+		"表格单元格内的 %s 不许 break-all（会把整列挤成一字一行）",
+		(selector) => {
+			const body = bodyOf(selector);
+			expect(body, `${selector} 缺表格内的反折叠规则`).not.toBe("");
+			expect(
+				/word-break\s*:\s*break-all/.test(body),
+				`${selector} 在单元格里禁 break-all：单元格 min-content 被压到 1 字符，窄屏整列一字一行`,
+			).toBe(false);
+			expect(/word-break\s*:\s*normal/.test(body), `${selector} 需要 word-break: normal`).toBe(true);
+			expect(/overflow-wrap\s*:\s*break-word/.test(body), `${selector} 需要 overflow-wrap: break-word`).toBe(true);
+		},
+	);
+
 	it("行内 pre 文本（工具参数/工具输出/终端输出/裸 pre）自己横向滚动，不外溢", () => {
 		for (const selector of [
 			".toolcall-args pre",

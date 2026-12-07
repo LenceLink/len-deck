@@ -1564,7 +1564,9 @@ export class AgentService implements EngineService {
 					cs = await creating;
 					this.clients.set(clientId, cs);
 					this.wireClient(cs, clientId);
-					this.stateStore.remember(clientId, cwd, { promote: false });
+					// 只有真的从历史恢复到别的目录才算「打开过这个项目」；启动默认目录不登记，
+					// 否则从没打开过的目录会以 lastUsed:0 出现在左栏项目列表里。
+					if (cwd !== this.cwd) this.stateStore.remember(clientId, cwd, { promote: false });
 					if (cwd !== this.cwd) {
 						send({
 							type: "notice",

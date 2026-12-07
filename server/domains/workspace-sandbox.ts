@@ -16,7 +16,6 @@ export interface WorkspaceSandboxHost {
 	setCwd(cwd: string): Promise<void>;
 	pushProjects(): Promise<void>;
 	flushSnapshot(): void;
-	invalidateProjectsCache?: () => void;
 	listFiles?: (relPath?: string) => Promise<void>;
 	removeProjectFromStore: (path: string) => void;
 	/** 销毁或切换沙盒前查找安全回退目录 */
@@ -58,7 +57,6 @@ export async function createWorkspaceSandbox(
 			throw new Error(unsupportedReason);
 		}
 		const { sandbox, copiedFiles } = await host.sandboxes.create(opts);
-		host.invalidateProjectsCache?.();
 		await host.setCwd(sandbox.path);
 		await host.pushProjects();
 		const modeZh = sandbox.sourcePath ? `已从源项目导入 ${copiedFiles} 个文件` : "空白隔离环境";
@@ -111,7 +109,6 @@ export async function persistWorkspaceSandbox(host: WorkspaceSandboxHost, path?:
 	const target = path?.trim() || host.cwd;
 	try {
 		const sandbox = await host.sandboxes.persist(target);
-		host.invalidateProjectsCache?.();
 		await host.pushProjects();
 		host.flushSnapshot();
 		emitNotice(
@@ -139,7 +136,6 @@ export async function promoteWorkspaceSandbox(
 	const sbxTarget = path?.trim() || host.cwd;
 	try {
 		const { sandbox, targetPath: resolvedTarget, copiedFiles } = await host.sandboxes.promote(sbxTarget, targetPath);
-		host.invalidateProjectsCache?.();
 		if (switchToTarget) {
 			await host.setCwd(resolvedTarget);
 		} else {
@@ -235,7 +231,6 @@ export async function destroyWorkspaceSandbox(host: WorkspaceSandboxHost, path: 
 	const sbx = host.sandboxes.get(target) ?? host.sandboxes.getByCwd(target);
 	if (!sbx) {
 		host.removeProjectFromStore(target);
-		host.invalidateProjectsCache?.();
 		await host.pushProjects();
 		return;
 	}
@@ -258,7 +253,6 @@ export async function destroyWorkspaceSandbox(host: WorkspaceSandboxHost, path: 
 			});
 		}
 		host.removeProjectFromStore(sbx.path);
-		host.invalidateProjectsCache?.();
 		await host.pushProjects();
 		host.flushSnapshot();
 		emitNotice(

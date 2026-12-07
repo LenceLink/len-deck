@@ -53,10 +53,12 @@ describe("4.4 project-registry", () => {
 		]);
 	});
 
-	it("does not re-inject tombstoned currentCwd in resolveEngineProjectList", () => {
+	it("resolveEngineProjectList 不再注入当前 cwd：只返回登记过的项目并过滤墓碑", () => {
 		const list = resolveEngineProjectList({
-			recentProjects: [{ path: "/work/app", lastUsed: 50 }],
-			currentCwd: "/work/deleted",
+			recentProjects: [
+				{ path: "/work/app", lastUsed: 50 },
+				{ path: "/work/deleted", lastUsed: 80 },
+			],
 			removedPaths: ["/work/deleted"],
 			sandboxes: {
 				sandboxesRoot: "/tmp/sandboxes",
@@ -112,7 +114,10 @@ describe("4.4 workspace-sandbox", () => {
 			sandboxesRoot: "/tmp/sandboxes",
 			get: (id: string) => (id === "sbx-1" ? sbx : undefined),
 			getByCwd: () => sbx,
-			withLifecycle: async (_id: string, fn: (info: SandboxInfo, l: { destroy: () => Promise<void> }) => Promise<unknown>) =>
+			withLifecycle: async (
+				_id: string,
+				fn: (info: SandboxInfo, l: { destroy: () => Promise<void> }) => Promise<unknown>,
+			) =>
 				fn(sbx, {
 					destroy: async () => {
 						calls.push("lifecycle.destroy");
@@ -240,7 +245,6 @@ describe("4.4 workspace-sandbox", () => {
 		}));
 		const resolved = resolveEngineProjectList({
 			recentProjects: [{ path: "/work/a", lastUsed: 300 }],
-			currentCwd: "/work/a",
 			removedPaths: [],
 			sandboxes,
 			extraProjects,

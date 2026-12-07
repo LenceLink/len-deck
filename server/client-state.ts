@@ -1444,35 +1444,8 @@ export class ClientStateStore {
 	}
 
 	/**
-	 * 记录扫盘发现的项目到全局设置（不碰墓碑）。
-	 *
-	 * 只负责「发现」：没登记过的项目才插入，`lastUsed` 用磁盘 mtime 当初始排序值。
-	 * 已登记项目的 `lastUsed` **绝不改写**——它是「最近真实对话」时间，只由 `remember(promote)`
-	 * （用户真的发了消息）写。磁盘 mtime 是「会话文件最后写入时间」，流式输出、打开/切换、
-	 * 持久化都会刷新它；拿它去顶 `lastUsed` 会让「切到别的项目的对话」把那个项目顶到最上面。
+	 * 不再提供「扫盘发现项目」写入：项目只由 `remember()` 登记（用户在 pi-web-ui 真的打开/使用过）。
 	 */
-	mergeDiscoveredProjects(projects: { path: string; lastUsed: number }[]): void {
-		if (!projects.length) return;
-		const all = this.load();
-		const globalState = (all[ClientStateStore.GLOBAL_SETTINGS_KEY] ??= { projects: [] });
-		const removedKeys = new Set((globalState.removedProjects ?? []).map(normalizePathKey));
-		const map = new Map<string, { path: string; lastUsed: number }>();
-		for (const p of globalState.projects ?? []) {
-			const key = normalizePathKey(p.path);
-			if (!removedKeys.has(key)) map.set(key, p);
-		}
-		let changed = false;
-		for (const p of projects) {
-			const key = normalizePathKey(p.path);
-			if (removedKeys.has(key) || map.has(key)) continue;
-			map.set(key, p);
-			changed = true;
-		}
-		if (changed) {
-			globalState.projects = [...map.values()].sort((a, b) => b.lastUsed - a.lastUsed).slice(0, 50);
-			this.save();
-		}
-	}
 
 	getGoalPrefs(clientId: string): ClientState["goalPrefs"] {
 		const s = this.load()[clientId];

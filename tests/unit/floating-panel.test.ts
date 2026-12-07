@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeFloatingPosition } from "../../web/src/use-floating-panel.js";
+import { computeFloatingPosition, computePanelMaxHeight } from "../../web/src/use-floating-panel.js";
 
 describe("computeFloatingPosition", () => {
 	const viewport = { width: 1000, height: 800 };
@@ -71,5 +71,42 @@ describe("computeFloatingPosition", () => {
 		const anchor2 = { left: 400, right: 500, top: 50, bottom: 80 };
 		const pos2 = computeFloatingPosition(anchor2, panel, viewport, { side: "top", gap: 5 });
 		expect(pos2.y).toBe(85);
+	});
+});
+
+describe("computePanelMaxHeight（按锚点周边可用空间下发 max-height）", () => {
+	const phone = { width: 393, height: 507 };
+	const desktop = { width: 1000, height: 800 };
+
+	it("手机竖屏：内容比下方空间高时按下方可用空间收敛（不再写死 60vh 压扁行）", () => {
+		const anchor = { left: 340, right: 380, top: 20, bottom: 52 };
+		const mh = computePanelMaxHeight(anchor, { width: 280, height: 465 }, phone);
+		// 507 - 8（margin） - (52 + 6) = 441
+		expect(mh).toBe(441);
+	});
+
+	it("任一侧放得下就不下发上限（保持既有 CSS 行为，不会白缩）", () => {
+		const anchor = { left: 960, right: 990, top: 100, bottom: 130 };
+		const mh = computePanelMaxHeight(anchor, { width: 280, height: 465 }, desktop);
+		expect(mh).toBeUndefined();
+	});
+
+	it("下方放不下但上方放得下：返回 undefined（交给 computeFloatingPosition 翻转到上方）", () => {
+		const anchor = { left: 400, right: 500, top: 600, bottom: 630 };
+		const panel = { width: 280, height: 465 };
+		const mh = computePanelMaxHeight(anchor, panel, desktop);
+		expect(mh).toBeUndefined();
+		expect(computeFloatingPosition(anchor, panel, desktop, { margin: 8 }).y).toBe(600 - 465 - 6);
+	});
+
+	it("上下都放不下：取空间更大的一侧，并保证不塌到文字高度以下", () => {
+		// 下方 56px、上方 686px → 取上方
+		const tall = { left: 400, right: 500, top: 700, bottom: 730 };
+		expect(computePanelMaxHeight(tall, { width: 280, height: 900 }, desktop)).toBe(686);
+
+		// 视口极矮（键盘弹起）：下方 96px、上方 0px → 兜底到最小可用高度 120px
+		const tiny = { width: 393, height: 150 };
+		const anchor = { left: 340, right: 380, top: 10, bottom: 40 };
+		expect(computePanelMaxHeight(anchor, { width: 280, height: 200 }, tiny)).toBe(120);
 	});
 });
