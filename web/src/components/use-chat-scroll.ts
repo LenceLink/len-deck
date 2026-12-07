@@ -17,6 +17,8 @@ import {
 	DISCLOSURE_PIN_HOLD_MS,
 	PROGRAMMATIC_SCROLL_GRACE_MS,
 	attachGlobalScrollGuards,
+	computeFinalReplyPinTop,
+	findFinalReplyMessageId,
 	isScrollableInnerTarget,
 } from "./chat-scroll-helpers";
 import type { UseChatScrollOptions, UseChatScrollReturn } from "./chat-scroll-helpers";
@@ -51,9 +53,8 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 
 	const internalScrollRef = useRef<HTMLDivElement | null>(null);
 	const scrollRef = opts.scrollRef ?? internalScrollRef;
-	const contentRef = opts.contentRef;
+	const { contentRef } = opts;
 	const railRef = useRef<HTMLDivElement | null>(null);
-
 	const [stickBottom, setStickBottom] = useState(true);
 	const internalStickRef = useRef(true);
 	const stickRef = opts.stickRef ?? internalStickRef;
@@ -75,6 +76,9 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	const touchStartYRef = useRef(0);
 	const touchLastYRef = useRef(0); // 上一次 touchmove 的 clientY：步进增量判向，避免累积起点偏移导致方向横跳
 	const touchInnerElRef = useRef<HTMLElement | null>(null); // 起点命中的可滚动内层容器：仅当内层 scrollTop > 0 时不脱离外层吸底
+	const finalReplyIdRef = useRef<string | null>(findFinalReplyMessageId(messages));
+	finalReplyIdRef.current = findFinalReplyMessageId(messages);
+	const userPinnedReplyIdRef = useRef<string | null>(finalReplyIdRef.current);
 
 	const scrollTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 	const clearScrollTimers = useCallback(() => {
@@ -120,9 +124,18 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			) {
 				return;
 			}
-			writeProgrammaticScrollTop(el, progUntilRef, el.scrollHeight, PROGRAMMATIC_SCROLL_GRACE_MS);
+			const stopTop =
+				!force && finalReplyIdRef.current !== userPinnedReplyIdRef.current
+					? computeFinalReplyPinTop(el, finalReplyIdRef.current)
+					: null;
+			writeProgrammaticScrollTop(el, progUntilRef, stopTop ?? el.scrollHeight, PROGRAMMATIC_SCROLL_GRACE_MS);
 			prevStRef.current = el.scrollTop;
 			prevScrollHeightRef.current = el.scrollHeight;
+			if (stopTop !== null) {
+				escapedRef.current = true;
+				stickRef.current = false;
+				setStickBottom(false);
+			}
 		},
 		[scrollRef],
 	);
@@ -136,6 +149,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		touchMovedUpwardRef.current = false;
 		stickRef.current = true;
 		escapedRef.current = false;
+		userPinnedReplyIdRef.current = finalReplyIdRef.current;
 		setStickBottom(true);
 		opts.onScrollToBottom?.();
 		const forcePin = () => pinToBottom(true);
@@ -184,6 +198,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 96) {
 					escapedRef.current = false;
 					stickRef.current = true;
+					userPinnedReplyIdRef.current = finalReplyIdRef.current;
 					setStickBottom(true);
 					opts.onScrollToBottom?.();
 				}
@@ -229,6 +244,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				if (el && shouldTouchRepin(el.scrollHeight - el.scrollTop - el.clientHeight)) {
 					escapedRef.current = false;
 					stickRef.current = true;
+					userPinnedReplyIdRef.current = finalReplyIdRef.current;
 					setStickBottom(true);
 					opts.onScrollToBottom?.();
 				}
@@ -338,6 +354,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			} else if (nearBottom && (dSt > 0 || !escapedRef.current)) {
 				stickRef.current = true;
 				escapedRef.current = false;
+				if (dSt > 0) userPinnedReplyIdRef.current = finalReplyIdRef.current;
 				opts.onScrollToBottom?.();
 			}
 		}
@@ -397,6 +414,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		prevConvKeyRef.current = convKey;
 		prevLastQuestionIdRef.current = lastQuestionId;
 		if (convChanged) {
+			userPinnedReplyIdRef.current = finalReplyIdRef.current;
 			if (!jumpTarget && !urlJumpMessageId) {
 				escapedRef.current = false;
 				stickRef.current = true;
@@ -427,6 +445,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		const nonce = userPromptNonce ?? 0;
 		if (nonce > prevUserPromptNonceRef.current) {
 			prevUserPromptNonceRef.current = nonce;
+			userPinnedReplyIdRef.current = null;
 			scrollToBottom();
 		}
 	}, [userPromptNonce, scrollToBottom]);

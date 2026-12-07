@@ -22,6 +22,59 @@ export function shouldCompensateComposerGrowth(grew: number, list: HTMLElement, 
 }
 
 /**
+ * 识别当前轮末尾是否已有 AI 纯文字最终回复（非思考/非工具调用阶段）：
+ * 从消息末尾往回查到最近一条真实用户消息为止，若最后一条 assistant 消息含非空文本且不含 toolCall，返回其 id。
+ */
+export function findFinalReplyMessageId(messages: readonly UiMessage[]): string | null {
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const m = messages[i];
+		if (m.role === "user" && !m.customType) return null;
+		if (m.role !== "assistant" && m.role) continue;
+		if (!Array.isArray(m.content)) return null;
+		let hasText = false;
+		let hasToolCall = false;
+		for (const block of m.content) {
+			if (!block || typeof block !== "object") continue;
+			const b = block as { type?: string; text?: string };
+			if (b.type === "toolCall") {
+				hasToolCall = true;
+				break;
+			}
+			if (b.type === "text" && typeof b.text === "string" && b.text.trim().length > 0) {
+				hasText = true;
+			}
+		}
+		return hasText && !hasToolCall ? m.id : null;
+	}
+	return null;
+}
+
+/**
+ * 计算最终回复开头停靠位置：若直接滚到列表最底会把该消息开头推出视口上方，
+ * 则返回停在消息顶部（留 topInsetPx 呼吸间距）的 scrollTop；若整条回复在一屏内完整可见则返回 null。
+ */
+export function computeFinalReplyPinTop(scrollEl: HTMLElement, msgId: string | null, topInsetPx = 12): number | null {
+	if (!msgId) return null;
+	let msgEl: HTMLElement | null = null;
+	if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
+		msgEl = scrollEl.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(msgId)}"]`);
+	} else {
+		const nodes = scrollEl.querySelectorAll<HTMLElement>("[data-msg-id]");
+		for (const node of nodes) {
+			if (node.getAttribute("data-msg-id") === msgId) {
+				msgEl = node;
+				break;
+			}
+		}
+	}
+	if (!msgEl) return null;
+	const msgTop = msgEl.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top + scrollEl.scrollTop;
+	const anchorTop = Math.max(0, Math.floor(msgTop - topInsetPx));
+	const bottomTop = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
+	return bottomTop > anchorTop ? anchorTop : null;
+}
+
+/**
  * wheel/touchstart 事件目标是否落在“自身可滚动”的内层容器（工具输出/代码块等）内：
  * 命中时由内层消费该手势，外层不脱离吸底。纯 DOM 几何判断，无副作用。
  */

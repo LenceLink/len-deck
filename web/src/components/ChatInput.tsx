@@ -942,8 +942,7 @@ export const ChatInput = memo(function ChatInput({
 				clearDraftAfterConsume();
 				setGoalCompose(false);
 				onSent();
-				if (IS_TOUCH) taRef.current?.blur();
-				else taRef.current?.focus();
+				taRef.current?.focus();
 			} else {
 				onNotice("error", t("netDisconnected"));
 			}
@@ -955,15 +954,13 @@ export const ChatInput = memo(function ChatInput({
 			setShowHelp(true);
 			setText("");
 			clearDraftAfterConsume();
-			if (IS_TOUCH) taRef.current?.blur();
-			else taRef.current?.focus();
+			taRef.current?.focus();
 			return;
 		}
 		if (trimmed === "/copy") {
 			setText("");
 			clearDraftAfterConsume();
-			if (IS_TOUCH) taRef.current?.blur();
-			else taRef.current?.focus();
+			taRef.current?.focus();
 			void copyLastAssistant();
 			return;
 		}
@@ -983,8 +980,7 @@ export const ChatInput = memo(function ChatInput({
 			onSent();
 			const m = modelState?.model;
 			if (m) recordModelUsage(`${m.provider}/${m.id}`);
-			if (IS_TOUCH) taRef.current?.blur();
-			else taRef.current?.focus();
+			taRef.current?.focus();
 		} else {
 			onNotice("error", t("netDisconnected"));
 		}
