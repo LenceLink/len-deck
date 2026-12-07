@@ -9521,6 +9521,25 @@ export class ClientSession {
 		return resolvePiAvailableThinkingLevels(m, sdkLevels, map);
 	}
 
+	/**
+	 * 新建会话应使用的思考强度：按模型的全局记忆优先，其次全局默认档位，都没有则返回 undefined。
+	 * 只读 SettingsManager（全局 settings.json），刻意不读当前会话状态——
+	 * 否则「上一条会话在哪选的档位」会被继承进新会话，表现成思考强度随目录漂移。
+	 */
+	private newChatThinkingLevel(session: AgentSession): string | undefined {
+		try {
+			const sm = session.settingsManager;
+			const model = session.model;
+			const remembered =
+				(model ? sm.getModelThinkingLevel(model.provider, model.id) : undefined) ?? sm.getDefaultThinkingLevel();
+			if (!remembered) return undefined;
+			const available = this.getAvailableThinkingLevels(session);
+			return available.length > 0 ? clampThinkingLevelToAvailable(remembered, available) : remembered;
+		} catch {
+			return undefined;
+		}
+	}
+
 	private async applySessionModel(
 		session: AgentSession,
 		model: Parameters<AgentSession["setModel"]>[0],
@@ -13405,7 +13424,6 @@ export class ClientSession {
 		const releaseSlot = ephemeral ? undefined : this.reserveConversationSlot(this.cwd);
 		const displaced = this.displaceActive();
 		const prevModel = this.conv.session.agent.state.model ?? null;
-		const prevThinking = this.conv.session.thinkingLevel ?? null;
 		const rememberedNewChatId = !botChat ? this.stateStore?.getNewChatModel("pi") : undefined;
 		let preferredNewChatModel: typeof prevModel | undefined;
 		if (rememberedNewChatId) {
@@ -13504,9 +13522,12 @@ export class ClientSession {
 					await this.restoreProjectModelForCwd(this.cwd);
 				} catch {}
 			}
-			if (prevThinking) {
+			// 新会话的思考强度走全局记忆（按模型 → 全局默认），不再继承上一条会话的档位：
+			// 继承会把「上次在哪个目录/哪条会话里选的档位」带进新会话，表现成思考强度随工作目录漂移。
+			const newChatThinking = this.newChatThinkingLevel(this.session);
+			if (newChatThinking) {
 				try {
-					this.session.setThinkingLevel(prevThinking as Parameters<AgentSession["setThinkingLevel"]>[0]);
+					this.session.setThinkingLevel(newChatThinking as Parameters<AgentSession["setThinkingLevel"]>[0]);
 				} catch {}
 			}
 			this.emitConversations();
