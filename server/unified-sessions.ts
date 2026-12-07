@@ -2,6 +2,12 @@ import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeJsonAtomic } from "./atomic-file.js";
 import { normalizePathKey } from "./client-state.js";
+import {
+	expandSessionKeys,
+	normalizeSessionKey,
+	sessionEntityMatchesLookup,
+	type SessionIdentityEntity,
+} from "./domains/session-identity.js";
 import type { ConversationSummary, EngineId, ProjectSummary, SessionSearchResult, SessionSummary } from "./protocol.js";
 
 export interface UnifiedSessionEntry extends SessionSummary {
@@ -20,47 +26,18 @@ interface PersistedUnifiedIndex {
 	pendingUnread?: PendingUnreadEntry[];
 }
 
+/**
+ * 索引条目的内部主键。
+ * 历史条目的 path 有两种形态：pi 引擎是转录文件绝对路径，universal/claude 系引擎直接拿会话 id 当 path。
+ * 只有路径形态才能交给 resolve()，否则 id 会被拼上当前工作目录（还会随进程 cwd 漂移）。
+ */
 function entryKey(engine: EngineId, pathOrId: string): string {
-	return `${engine}:${normalizePathKey(pathOrId) || pathOrId}`;
+	return `${engine}:${normalizeSessionKey(pathOrId) || pathOrId}`;
 }
 
-function isPathLikeKey(raw: string): boolean {
-	return raw.startsWith("/") || raw.startsWith("\\") || /^[a-zA-Z]:[\\/]/.test(raw) || raw.startsWith("ssh://");
-}
-
-/** 构造未读/已读查找键集合：保留原始与小写值，仅对路径形态额外做 normalizePathKey，避免把 sessionId 误拼成绝对路径。 */
-function expandLookupKeys(keys: Iterable<string>): Set<string> {
-	const out = new Set<string>();
-	for (const raw0 of keys) {
-		const raw = raw0?.trim();
-		if (!raw) continue;
-		out.add(raw);
-		out.add(raw.toLowerCase());
-		if (isPathLikeKey(raw)) {
-			const norm = normalizePathKey(raw);
-			if (norm) {
-				out.add(norm);
-				out.add(norm.toLowerCase());
-			}
-		}
-	}
-	return out;
-}
-
-function entryMatchesLookup(entry: UnifiedSessionEntry, lookup: Set<string>): boolean {
-	if (entry.path) {
-		const rawPath = entry.path.trim();
-		if (lookup.has(rawPath) || lookup.has(rawPath.toLowerCase())) return true;
-		if (isPathLikeKey(rawPath)) {
-			const normPath = normalizePathKey(rawPath);
-			if (normPath && (lookup.has(normPath) || lookup.has(normPath.toLowerCase()))) return true;
-		}
-	}
-	if (entry.sessionId) {
-		const rawSid = entry.sessionId.trim();
-		if (lookup.has(rawSid) || lookup.has(rawSid.toLowerCase())) return true;
-	}
-	return false;
+/** 条目 → 会话身份实体（`path` 可能本身就是会话 id，匹配时与 sessionId 同等对待）。 */
+function entryIdentity(entry: UnifiedSessionEntry): SessionIdentityEntity {
+	return { sessionId: entry.sessionId, path: entry.path };
 }
 
 /**
@@ -126,7 +103,7 @@ export class UnifiedSessionIndex {
 	private setEntry(entry: UnifiedSessionEntry): void {
 		const k = entryKey(entry.engine, entry.path);
 		this.entries.set(k, entry);
-		const pathKey = normalizePathKey(entry.path);
+		const pathKey = normalizeSessionKey(entry.path);
 		if (pathKey) this.pathToEngine.set(pathKey, entry.engine);
 		if (entry.sessionId) this.sessionIdToEngine.set(entry.sessionId, entry.engine);
 	}
@@ -135,7 +112,7 @@ export class UnifiedSessionIndex {
 		const existing = this.entries.get(k);
 		if (!existing) return false;
 		this.entries.delete(k);
-		const pathKey = normalizePathKey(existing.path);
+		const pathKey = normalizeSessionKey(existing.path);
 		if (pathKey && this.pathToEngine.get(pathKey) === existing.engine) {
 			this.pathToEngine.delete(pathKey);
 		}
@@ -285,7 +262,7 @@ export class UnifiedSessionIndex {
 
 	resolveEngine(path?: string, sessionId?: string): EngineId | undefined {
 		if (path) {
-			const hit = this.pathToEngine.get(normalizePathKey(path));
+			const hit = this.pathToEngine.get(normalizeSessionKey(path));
 			if (hit) return hit;
 		}
 		if (sessionId) {
@@ -296,12 +273,12 @@ export class UnifiedSessionIndex {
 	}
 
 	removeSession(pathOrId: string, engine?: EngineId): boolean {
-		const lookup = expandLookupKeys([pathOrId]);
+		const lookup = expandSessionKeys([pathOrId]);
 		let changed = false;
 		let unreadChanged = false;
 		for (const [k, entry] of this.entries) {
 			if (engine && entry.engine !== engine) continue;
-			if (entryMatchesLookup(entry, lookup)) {
+			if (sessionEntityMatchesLookup(entryIdentity(entry), lookup)) {
 				if (entry.unread) unreadChanged = true;
 				if (this.deleteEntryByKey(k)) changed = true;
 			}
@@ -322,10 +299,10 @@ export class UnifiedSessionIndex {
 		let unreadChanged = false;
 		const engines = new Set<EngineId>();
 		const removedKeys: string[] = [];
+		const protectedLookup = protectedKeys ? expandSessionKeys(protectedKeys) : undefined;
 		for (const [k, entry] of this.entries) {
 			if (entry.cwdKey !== cwdKey) continue;
-			const pathKey = normalizePathKey(entry.path);
-			if (protectedKeys && (protectedKeys.has(pathKey) || (entry.sessionId && protectedKeys.has(entry.sessionId)))) {
+			if (protectedLookup && sessionEntityMatchesLookup(entryIdentity(entry), protectedLookup)) {
 				continue;
 			}
 			engines.add(entry.engine);
@@ -334,7 +311,7 @@ export class UnifiedSessionIndex {
 			if (entry.sessionId) removedKeys.push(entry.sessionId);
 			if (this.deleteEntryByKey(k)) removed++;
 		}
-		if (removedKeys.length > 0 && this.removePendingUnreadByLookup(expandLookupKeys(removedKeys))) {
+		if (removedKeys.length > 0 && this.removePendingUnreadByLookup(expandSessionKeys(removedKeys))) {
 			unreadChanged = true;
 		}
 		if (unreadChanged) this.emitUnreadIfChanged(true);
@@ -343,13 +320,14 @@ export class UnifiedSessionIndex {
 	}
 
 	renameSession(pathOrId: string, name: string, engine?: EngineId): boolean {
-		const norm = normalizePathKey(pathOrId);
 		const trimmed = name.trim();
 		if (!trimmed) return false;
+		const lookup = expandSessionKeys([pathOrId]);
+		if (lookup.size === 0) return false;
 		let changed = false;
 		for (const entry of this.entries.values()) {
 			if (engine && entry.engine !== engine) continue;
-			if (normalizePathKey(entry.path) === norm || entry.sessionId === pathOrId) {
+			if (sessionEntityMatchesLookup(entryIdentity(entry), lookup)) {
 				entry.name = trimmed;
 				entry.displayName = trimmed;
 				changed = true;
@@ -360,11 +338,12 @@ export class UnifiedSessionIndex {
 	}
 
 	pinSession(pathOrId: string, pinned: boolean, engine?: EngineId): boolean {
-		const norm = normalizePathKey(pathOrId);
+		const lookup = expandSessionKeys([pathOrId]);
+		if (lookup.size === 0) return false;
 		let changed = false;
 		for (const entry of this.entries.values()) {
 			if (engine && entry.engine !== engine) continue;
-			if (normalizePathKey(entry.path) === norm || entry.sessionId === pathOrId) {
+			if (sessionEntityMatchesLookup(entryIdentity(entry), lookup)) {
 				entry.pinned = pinned;
 				changed = true;
 			}
@@ -446,7 +425,7 @@ export class UnifiedSessionIndex {
 
 	private isViewedByAnyClient(keys: string[]): boolean {
 		if (keys.length === 0) return false;
-		const lookup = expandLookupKeys(keys);
+		const lookup = expandSessionKeys(keys);
 		if (lookup.size === 0) return false;
 		for (const set of this.activeKeysByClient.values()) {
 			for (const k of lookup) {
@@ -468,7 +447,7 @@ export class UnifiedSessionIndex {
 		for (let i = this.pendingUnread.length - 1; i >= 0; i--) {
 			const item = this.pendingUnread[i]!;
 			if (item.engine !== engine) continue;
-			if (entryMatchesLookup(entry, expandLookupKeys(item.keys))) {
+			if (sessionEntityMatchesLookup(entryIdentity(entry), expandSessionKeys(item.keys))) {
 				this.pendingUnread.splice(i, 1);
 				matched = true;
 			}
@@ -482,7 +461,7 @@ export class UnifiedSessionIndex {
 		for (let i = this.pendingUnread.length - 1; i >= 0; i--) {
 			const item = this.pendingUnread[i]!;
 			if (engine && item.engine !== engine) continue;
-			const itemLookup = expandLookupKeys(item.keys);
+			const itemLookup = expandSessionKeys(item.keys);
 			let hit = false;
 			for (const k of itemLookup) {
 				if (lookup.has(k)) {
@@ -501,10 +480,10 @@ export class UnifiedSessionIndex {
 	private addPendingUnread(engine: EngineId, keys: string[]): boolean {
 		const cleaned = Array.from(new Set(keys.map((k) => k.trim()).filter(Boolean)));
 		if (cleaned.length === 0) return false;
-		const lookup = expandLookupKeys(cleaned);
+		const lookup = expandSessionKeys(cleaned);
 		for (const item of this.pendingUnread) {
 			if (item.engine !== engine) continue;
-			const itemLookup = expandLookupKeys(item.keys);
+			const itemLookup = expandSessionKeys(item.keys);
 			let overlaps = false;
 			for (const k of lookup) {
 				if (itemLookup.has(k)) {
@@ -553,7 +532,7 @@ export class UnifiedSessionIndex {
 					if (raw) rawActiveKeys.push(raw);
 				}
 			}
-			this.activeKeysByClient.set(clientId, expandLookupKeys(rawActiveKeys));
+			this.activeKeysByClient.set(clientId, expandSessionKeys(rawActiveKeys));
 		}
 
 		for (const c of conversations) {
@@ -587,13 +566,13 @@ export class UnifiedSessionIndex {
 
 	private setUnreadForKeys(engine: EngineId, keys: string[], unread: boolean): boolean {
 		if (keys.length === 0) return false;
-		const lookup = expandLookupKeys(keys);
+		const lookup = expandSessionKeys(keys);
 		if (lookup.size === 0) return false;
 		let changed = false;
 		let matchedEntry = false;
 		for (const entry of this.entries.values()) {
 			if (entry.engine !== engine) continue;
-			if (entryMatchesLookup(entry, lookup)) {
+			if (sessionEntityMatchesLookup(entryIdentity(entry), lookup)) {
 				matchedEntry = true;
 				const nextVal = unread ? true : undefined;
 				if (Boolean(entry.unread) !== Boolean(nextVal)) {
@@ -619,13 +598,13 @@ export class UnifiedSessionIndex {
 
 	markUnreadKeys(keys: string[], unread: boolean, engine?: EngineId): boolean {
 		if (!Array.isArray(keys) || keys.length === 0) return false;
-		const lookup = expandLookupKeys(keys);
+		const lookup = expandSessionKeys(keys);
 		if (lookup.size === 0) return false;
 		let changed = false;
 		let matchedEntry = false;
 		for (const entry of this.entries.values()) {
 			if (engine && entry.engine !== engine) continue;
-			if (entryMatchesLookup(entry, lookup)) {
+			if (sessionEntityMatchesLookup(entryIdentity(entry), lookup)) {
 				matchedEntry = true;
 				if (Boolean(entry.unread) !== unread) {
 					if (unread) entry.unread = true;
@@ -655,14 +634,19 @@ export class UnifiedSessionIndex {
 		pathOrId: string,
 		engine?: EngineId,
 	): { engine: EngineId; conv: ConversationSummary } | undefined {
-		const norm = normalizePathKey(pathOrId);
+		const lookup = expandSessionKeys([pathOrId]);
+		if (lookup.size === 0) return undefined;
 		for (const [runKey, convMap] of this.runningByClientEngine) {
 			const eng = runKey.slice(runKey.indexOf(":") + 1) as EngineId;
 			if (engine && eng !== engine) continue;
 			for (const conv of convMap.values()) {
-				const matchPath = conv.sessionFile && normalizePathKey(conv.sessionFile) === norm;
-				const matchId = conv.id === pathOrId || conv.sessionId === pathOrId;
-				if (matchPath || matchId) {
+				// 对话 id、会话 id、转录文件三种面孔任一对上即视为同一条会话
+				const identity: SessionIdentityEntity = {
+					id: conv.id,
+					sessionId: conv.sessionId,
+					sessionFile: conv.sessionFile,
+				};
+				if (sessionEntityMatchesLookup(identity, lookup)) {
 					return { engine: eng, conv };
 				}
 			}

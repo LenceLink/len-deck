@@ -6,6 +6,7 @@
  */
 import { resolve } from "node:path";
 import { isPseudoClientId, isDeviceTaskClientId } from "./client-id-utils.js";
+import { isPathLikeSessionKey, normalizeSessionKey } from "./domains/session-identity.js";
 import type { ConversationSummary, ElsewhereRunning, ServerMessage } from "./protocol.js";
 
 /** 会话持有者信息（与 agent-service 的 SessionOwnerInfo 结构一致）。 */
@@ -64,8 +65,11 @@ export function findStreamingSessionOwner(
 	excludeClientId: string,
 	sessionId?: string,
 ): SessionOwnerInfo | null {
+	// 只有路径形态才拼绝对路径：UUID / uconv-* / cN 这类 sessionId 拼上工作目录会变成永远查不到的假路径。
+	// 这里保留 resolve()（而非 normalizeSessionKey）是因为 ClientSession.findConversationBySessionFile
+	// 用 `resolve(sessionFile) === targetPath` 做精确比较，Windows 下小写化会被坏这个大小写敏感的等值判断。
 	const trimmedPath = targetPath.trim();
-	const abs = trimmedPath ? resolve(trimmedPath) : "";
+	const abs = isPathLikeSessionKey(trimmedPath) ? resolve(trimmedPath) : "";
 	const wantSid = sessionId?.trim() ?? "";
 	if (!abs && !wantSid) return null;
 	for (const [clientId, cs] of clients) {
@@ -300,7 +304,9 @@ export function listPeerStreamingConversations(
 				}
 			} catch {}
 
-			const normFile = sessionFile ? resolve(sessionFile) : undefined;
+			// 只对路径形态做归一：sessionFile 理论上恒为路径，但 transcript 尚未落盘时可能为空/占位值，
+			// 空串归一成 undefined，避免不同客户端的空文件互相去重。
+			const normFile = sessionFile ? normalizeSessionKey(sessionFile) || undefined : undefined;
 			const peerId = sessionId || (r.convId ? `peer:${clientId}:${r.convId}` : normFile ? `peerfile:${normFile}` : "");
 			if (!peerId) continue;
 			if (r.convId) convIdToPeerId.set(r.convId, peerId);
