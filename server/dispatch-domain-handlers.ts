@@ -788,9 +788,14 @@ export function handleSessionLifecycleMessage(
 			void runWorkspaceCommand(cs, () => cs.switchSession(msg.path, msg.sessionId, msg.independent));
 			return true;
 		}
-		case "switch_conversation":
+		case "switch_conversation": {
+			const sharedSend = sendShared ?? send;
+			if (clientId && sharedSend && msg.id && daemon?.tryAttachStreamingSession?.(clientId, "", sharedSend, msg.id)) {
+				return true;
+			}
 			void runWorkspaceCommand(cs, () => cs.switchConversation(msg.id));
 			return true;
+		}
 		case "search_sessions":
 			void cs.searchSessions(msg.query, msg.reqId);
 			return true;

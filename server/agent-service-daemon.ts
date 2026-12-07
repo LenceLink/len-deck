@@ -65,6 +65,7 @@ import {
 	findSessionOwner as findSessionOwnerImpl,
 	listProjectRunners as listProjectRunnersImpl,
 	listExternalRunning as listExternalRunningImpl,
+	listPeerStreamingConversations as listPeerStreamingConversationsImpl,
 	steerElsewhere as steerElsewhereImpl,
 	findConversationHome as findConversationHomeImpl,
 	findSubagentOwner as findSubagentOwnerImpl,
@@ -120,16 +121,63 @@ export class AgentService implements EngineService {
 		return true;
 	}
 
-	/** 若另一客户端正在流式输出目标会话，自动以只读观战模式挂载并在对方回合结束后释放 */
+	/** 若另一客户端正在流式输出目标会话，自动以共享/只读模式挂载并在对方回合结束后释放 */
 	tryAttachStreamingSession(
 		viewerClientId: string,
 		sessionFile: string,
 		send: (m: ServerMessage) => void,
 		sessionId?: string,
 	): boolean {
-		const target = sessionFile.trim() || sessionId?.trim() || "";
+		const rawFile = sessionFile.trim();
+		const rawSid = sessionId?.trim() ?? "";
+		const target = rawFile || rawSid;
 		if (!target) return false;
-		const owner = findStreamingSessionOwnerImpl(this.clients, sessionFile, viewerClientId, sessionId);
+
+		let owner: SessionOwnerInfo | null = null;
+		let lookupFile = rawFile;
+		let lookupSid = rawSid;
+
+		// 处理无 sessionId 的跨端流式临时标识：peer:<ownerClientId>:<convId> / peerfile:<absPath>
+		if (!lookupFile && lookupSid.startsWith("peer:")) {
+			const rest = lookupSid.slice("peer:".length);
+			const sep = rest.lastIndexOf(":");
+			if (sep > 0) {
+				const ownerClientId = rest.slice(0, sep);
+				const ownerConvId = rest.slice(sep + 1);
+				if (ownerClientId && ownerClientId !== viewerClientId && ownerConvId) {
+					const ownerCs = this.clients.get(ownerClientId);
+					const conv = ownerCs?.getConversation(ownerConvId);
+					if (ownerCs && conv && ownerCs.conversationStreaming(conv)) {
+						owner = {
+							clientId: ownerClientId,
+							convId: conv.id,
+							title: conv.title,
+							cwd: conv.cwd,
+							isStreaming: true,
+							connected: ownerCs.sinkCount() > 0,
+						};
+					}
+				}
+			}
+		} else if (!lookupFile && lookupSid.startsWith("peerfile:")) {
+			lookupFile = lookupSid.slice("peerfile:".length);
+			lookupSid = "";
+		} else if (!lookupFile && lookupSid) {
+			// 若传的是 viewer 本地对话 id（switch_conversation）：本端已在流式则不抢占；本端空闲则按其 sessionFile/sessionId 查对端流式宿主
+			const viewer = this.clients.get(viewerClientId);
+			const localConv = viewer?.getConversation(lookupSid);
+			if (viewer && localConv) {
+				if (viewer.conversationStreaming(localConv)) return false;
+				try {
+					lookupFile = localConv.session?.sessionFile ?? "";
+					lookupSid = localConv.session?.sessionId ?? lookupSid;
+				} catch {}
+			}
+		}
+
+		if (!owner) {
+			owner = findStreamingSessionOwnerImpl(this.clients, lookupFile, viewerClientId, lookupSid);
+		}
 		if (!owner) return false;
 		const ownerConv = this.clients.get(owner.clientId)?.getConversation(owner.convId);
 		// 仅委派会话与子代理保持只读观战，普通跨端会话允许双方直接发送与停止
@@ -739,6 +787,10 @@ export class AgentService implements EngineService {
 		);
 	}
 
+	listPeerStreamingConversations(excludeClientId: string) {
+		return listPeerStreamingConversationsImpl(this.clients, this.isPiElsewhereEnabled(), excludeClientId);
+	}
+
 	private armOfflineRowExpiry(clientId: string, cs: ClientSession): void {
 		if (OFFLINE_ROW_TTL_MS <= 0) return;
 		const prev = this.offlineTimers.get(clientId);
@@ -1194,6 +1246,7 @@ export class AgentService implements EngineService {
 		cs.findSubagentOwner = (convId) => this.findSubagentOwner(convId);
 		cs.allSubagentSessions = () => [...this.clients.values()];
 		cs.listExternalRunning = () => this.listExternalRunning(clientId);
+		cs.listPeerStreamingConversations = () => this.listPeerStreamingConversations(clientId);
 		cs.notifyExternalClients = (msg) => this.notifyClientsExcept(clientId, msg);
 		cs.onRunningChanged = () => this.pokeExternalRunning(clientId);
 		cs.steerConversationElsewhere = (id, text) => this.steerElsewhere(clientId, id, text);

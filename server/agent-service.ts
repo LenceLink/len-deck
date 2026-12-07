@@ -8795,6 +8795,7 @@ export class ClientSession {
 	listProjectRunners: ((cwd: string) => ProjectRunnerInfo[]) | undefined = undefined;
 	getClaimStore: (() => ClaimStore) | undefined = undefined;
 	listExternalRunning: (() => ElsewhereRunning[]) | undefined = undefined;
+	listPeerStreamingConversations: (() => ConversationSummary[]) | undefined = undefined;
 	notifyExternalClients:
 		| ((msg: { type: "notice"; level: "info" | "warning" | "error"; text: string; textEn?: string }) => void)
 		| undefined = undefined;
@@ -14558,6 +14559,22 @@ export class ClientSession {
 				.map((conv) => this.localParentId(conv))
 				.filter(Boolean),
 		);
+		const peerStreaming = this.listPeerStreamingConversations?.() ?? [];
+		const peerStreamingFiles = new Set<string>();
+		const peerStreamingSessionIds = new Set<string>();
+		for (const p of peerStreaming) {
+			if (p.sessionFile) {
+				try {
+					peerStreamingFiles.add(resolve(p.sessionFile));
+				} catch {
+					peerStreamingFiles.add(p.sessionFile);
+				}
+			}
+			if (p.sessionId) peerStreamingSessionIds.add(p.sessionId);
+		}
+		const localCoveredIds = new Set<string>();
+		const localCoveredFiles = new Set<string>();
+		const localCoveredSessionIds = new Set<string>();
 		for (const conv of this.convs.values()) {
 			if (!this.shownInRunningList(conv) && !visibleParents.has(conv.id)) continue;
 			let messageCount = 0;
@@ -14570,6 +14587,23 @@ export class ClientSession {
 				sessionId = conv.session.sessionId;
 				sessionFile = conv.session.sessionFile;
 			} catch {}
+			const normFile = sessionFile
+				? (() => {
+						try {
+							return resolve(sessionFile);
+						} catch {
+							return sessionFile;
+						}
+					})()
+				: undefined;
+			if (!isStreaming) {
+				if ((normFile && peerStreamingFiles.has(normFile)) || (sessionId && peerStreamingSessionIds.has(sessionId))) {
+					isStreaming = true;
+				}
+			}
+			localCoveredIds.add(conv.id);
+			if (normFile) localCoveredFiles.add(normFile);
+			if (sessionId) localCoveredSessionIds.add(sessionId);
 			const completionPending = this.completionPending(conv);
 			const parentId = this.localParentId(conv);
 			const pendingQuestion = this.getPendingQuestionForConv(conv.id);
@@ -14624,6 +14658,22 @@ export class ClientSession {
 				...(conv.botId ? { botId: conv.botId } : {}),
 				...(conv.botName ? { botName: conv.botName } : {}),
 			});
+		}
+		// 补充其他客户端正在流式运行的普通 Pi 会话（piElsewhereEnabled 关闭时启用，不与本端已有条目重复）
+		for (const p of peerStreaming) {
+			const normFile = p.sessionFile
+				? (() => {
+						try {
+							return resolve(p.sessionFile);
+						} catch {
+							return p.sessionFile;
+						}
+					})()
+				: undefined;
+			if (localCoveredIds.has(p.id)) continue;
+			if (normFile && localCoveredFiles.has(normFile)) continue;
+			if (p.sessionId && localCoveredSessionIds.has(p.sessionId)) continue;
+			conversations.push(p);
 		}
 		try {
 			const sig = JSON.stringify(

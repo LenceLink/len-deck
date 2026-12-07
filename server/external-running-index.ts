@@ -6,7 +6,7 @@
  */
 import { resolve } from "node:path";
 import { isPseudoClientId, isDeviceTaskClientId } from "./client-id-utils.js";
-import type { ElsewhereRunning, ServerMessage } from "./protocol.js";
+import type { ConversationSummary, ElsewhereRunning, ServerMessage } from "./protocol.js";
 
 /** 会话持有者信息（与 agent-service 的 SessionOwnerInfo 结构一致）。 */
 export interface SessionOwnerInfo {
@@ -242,6 +242,94 @@ export function listExternalRunning(
 				continue;
 			}
 			dedupMap.set(dedupKey, entry);
+		}
+	}
+
+	return [...dedupMap.values()];
+}
+
+/**
+ * 在 piElsewhereEnabled 关闭（非独占锁定）时，汇总其他普通客户端正在流式运行的会话，
+ * 以便各端像 Universal 引擎（agy/claude/codex）一样在左栏列表/历史行上实时显示运行中转圈标记。
+ * - elsewhereEnabled 开启时返回空数组（沿用原有的 elsewhere 独占/接管机制）。
+ * - 跳过 pi-delegate-*（已通过 elsewhere 只读旁观）与 scheduler:*（独立后台互斥任务）。
+ * - 为避免不同客户端的局部 cN 对话 id 撞车，优先使用 sessionId，否则使用 peer:<owner>:<convId> 稳定 id。
+ */
+export function listPeerStreamingConversations(
+	clients: Clients,
+	elsewhereEnabled: boolean,
+	excludeClientId: string,
+): ConversationSummary[] {
+	if (elsewhereEnabled) return [];
+
+	const dedupMap = new Map<string, ConversationSummary>();
+
+	for (const [clientId, cs] of clients) {
+		if (clientId === excludeClientId) continue;
+		if (clientId.startsWith("pi-delegate-") || clientId.startsWith("scheduler:")) continue;
+
+		const rows = cs.streamingSummariesAll().filter((r) => Boolean(r?.isStreaming));
+		if (rows.length === 0) continue;
+
+		// 先为本客户端所有正在流式运行的根会话建立 convId -> 全局唯一 peerId 映射，供子代理绑定 parentId
+		const convIdToPeerId = new Map<string, string>();
+		const parentIds = new Set<string>();
+		for (const r of rows) {
+			if (!r.isSubagent && r.convId) parentIds.add(r.convId);
+		}
+
+		for (const r of rows) {
+			if (r.isSubagent && (!r.parentId || !parentIds.has(r.parentId))) continue;
+			const conv = r.convId ? cs.getConversation(r.convId) : undefined;
+			let sessionId: string | undefined;
+			let sessionFile: string | undefined = r.sessionFile;
+			let messageCount = 0;
+			let model: string | undefined;
+			let thinkingLevel: string | undefined;
+			try {
+				if (conv?.session) {
+					sessionId = conv.session.sessionId || undefined;
+					if (!sessionFile) sessionFile = conv.session.sessionFile || undefined;
+					if (typeof conv.session.getSessionStats === "function") {
+						messageCount = conv.session.getSessionStats().totalMessages ?? 0;
+					}
+					if (conv.session.model) {
+						model = `${conv.session.model.provider}/${conv.session.model.id}`;
+					}
+					thinkingLevel = conv.session.thinkingLevel ?? undefined;
+				}
+			} catch {}
+
+			const normFile = sessionFile ? resolve(sessionFile) : undefined;
+			const peerId = sessionId || (r.convId ? `peer:${clientId}:${r.convId}` : normFile ? `peerfile:${normFile}` : "");
+			if (!peerId) continue;
+			if (r.convId) convIdToPeerId.set(r.convId, peerId);
+
+			const dedupKey = normFile ? `file:${normFile}` : sessionId ? `sid:${sessionId}` : `id:${peerId}`;
+			if (dedupMap.has(dedupKey)) continue;
+
+			const parentId = r.isSubagent && r.parentId ? convIdToPeerId.get(r.parentId) : undefined;
+			if (r.isSubagent && !parentId) continue;
+
+			const summary: ConversationSummary = {
+				id: peerId,
+				rowKind: "open",
+				independent: r.independent !== false,
+				title: r.title,
+				cwd: r.cwd,
+				messageCount,
+				isStreaming: true,
+				isSubagent: Boolean(r.isSubagent),
+				...(sessionId ? { sessionId } : {}),
+				...(sessionFile ? { sessionFile } : {}),
+				...(r.activity ? { modified: r.activity } : {}),
+				...(r.hasQuestion ? { hasQuestion: true as const } : {}),
+				...(r.forked ? { forked: true as const } : {}),
+				...(parentId ? { parentId } : {}),
+				...(model ? { model } : {}),
+				...(thinkingLevel ? { thinkingLevel } : {}),
+			};
+			dedupMap.set(dedupKey, summary);
 		}
 	}
 
