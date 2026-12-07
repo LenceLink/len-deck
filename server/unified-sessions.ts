@@ -3,11 +3,13 @@ import { dirname, join } from "node:path";
 import { writeJsonAtomic } from "./atomic-file.js";
 import { normalizePathKey } from "./client-state.js";
 import {
+	collectSessionEntityKeys,
 	expandSessionKeys,
 	normalizeSessionKey,
 	sessionEntityMatchesLookup,
 	type SessionIdentityEntity,
 } from "./domains/session-identity.js";
+import type { GlobalRunningRegistry, RunningSessionEvent } from "./domains/running-registry.js";
 import type { ConversationSummary, EngineId, ProjectSummary, SessionSearchResult, SessionSummary } from "./protocol.js";
 
 export interface UnifiedSessionEntry extends SessionSummary {
@@ -59,6 +61,8 @@ export class UnifiedSessionIndex {
 	/** 各在线客户端当前正在查看的会话 key，防止 A 端正在看某会话时 B 端后台误标为未读 */
 	private readonly activeKeysByClient = new Map<string, Set<string>>();
 	private unreadBroadcaster: ((unreadKeys: string[]) => void) | null = null;
+	/** 已挂接的运行态注册表退订函数：非空即表示未读已由显式 started/finished 事件单源裁决 */
+	private readonly runningUnsubscribers = new Set<() => void>();
 	private writeChain: Promise<void> = Promise.resolve();
 	private dirty = false;
 	private flushScheduled = false;
@@ -130,6 +134,42 @@ export class UnifiedSessionIndex {
 				? { pendingUnread: this.pendingUnread.map((p) => ({ engine: p.engine, keys: [...p.keys] })) }
 				: {}),
 		};
+	}
+
+	/** 是否已挂接运行态注册表（挂接后 conversations 帧不再靠前后对比反推运行态） */
+	private get runningRegistryAttached(): boolean {
+		return this.runningUnsubscribers.size > 0;
+	}
+
+	/**
+	 * 挂接进程级运行态注册表：改用显式的 started / finished 事件维护未读状态，
+	 * 彻底摆脱对 conversations 帧到达顺序的依赖。返回退订函数（可重复调用，幂等）。
+	 */
+	attachRunningRegistry(registry: GlobalRunningRegistry): () => void {
+		const off = registry.onRunEvent((event) => this.handleRunningEvent(event));
+		this.runningUnsubscribers.add(off);
+		return () => {
+			if (!this.runningUnsubscribers.delete(off)) return;
+			off();
+		};
+	}
+
+	/** 显式运行态事件：started 清残留未读，finished 在无人查看时标未读（同步线程内即可完成） */
+	private handleRunningEvent(event: RunningSessionEvent): void {
+		const keys = collectSessionEntityKeys({
+			id: event.conversation.id,
+			sessionId: event.conversation.sessionId,
+			sessionFile: event.conversation.sessionFile,
+		});
+		if (keys.length === 0) return;
+		if (event.kind === "started") {
+			// 会话重新开始运行：清掉上一轮残留的未读（含尚未落盘的 pendingUnread）
+			this.emitUnreadIfChanged(this.setUnreadForKeys(event.engine, keys, false));
+			return;
+		}
+		// 结束：任一客户端正在查看就不算未读（查看态由 syncEngineConversations 先行写入）
+		if (this.isViewedByAnyClient(keys)) return;
+		this.emitUnreadIfChanged(this.setUnreadForKeys(event.engine, keys, true));
 	}
 
 	private schedulePersist(): void {
@@ -511,6 +551,8 @@ export class UnifiedSessionIndex {
 	 * - 按连接维护全引擎运行态视图（供跨引擎停止/删除判定）；
 	 * - 当非活动对话从流式运行结束（`isStreaming: true -> false`，或跨目录任务跑完后从运行列表消失）且无其他端正在查看时写入持久化 `unread`，
 	 *   当对话被激活（`id === activeId`）或重新开始流式生成时自动清除 `unread`，并广播最新未读状态。
+	 * - 已 `attachRunningRegistry` 时，运行态未读只由显式 started/finished 事件裁决，
+	 *   本方法仅承担查看态与运行中快照维护（未注入注册表的场景仍走原来的前后帧对比兜底）。
 	 */
 	syncEngineConversations(
 		engine: EngineId,
@@ -522,6 +564,8 @@ export class UnifiedSessionIndex {
 		const runKey = `${clientId ?? "*"}:${engine}`;
 		const prevMap = this.runningByClientEngine.get(runKey) ?? new Map<string, ConversationSummary>();
 		const nextMap = new Map<string, ConversationSummary>();
+		// 已挂接注册表时，started/finished 只认显式事件，不再按帧前后差异反推（否则同一事件双重触发）
+		const useExplicitEvents = this.runningRegistryAttached;
 		let changed = false;
 
 		if (clientId && isForegroundEngine) {
@@ -542,22 +586,28 @@ export class UnifiedSessionIndex {
 			const keyHints = [c.sessionFile, c.sessionId, c.id].filter((x): x is string => Boolean(x));
 
 			if (isActive) {
+				// 查看态驱动的清未读与运行态无关，挂接注册表后仍保留
 				if (this.setUnreadForKeys(engine, keyHints, false)) changed = true;
-			} else if (c.isStreaming && !prev?.isStreaming) {
-				if (this.setUnreadForKeys(engine, keyHints, false)) changed = true;
-			} else if (prev?.isStreaming && !c.isStreaming && !this.isViewedByAnyClient(keyHints)) {
-				if (this.setUnreadForKeys(engine, keyHints, true)) changed = true;
+			} else if (!useExplicitEvents) {
+				if (c.isStreaming && !prev?.isStreaming) {
+					if (this.setUnreadForKeys(engine, keyHints, false)) changed = true;
+				} else if (prev?.isStreaming && !c.isStreaming && !this.isViewedByAnyClient(keyHints)) {
+					if (this.setUnreadForKeys(engine, keyHints, true)) changed = true;
+				}
 			}
 		}
 
 		// 跨目录后台运行任务（如 universal externalRunning）跑完后会直接从 conversations 列表中消失；
 		// 只要上一帧在流式运行、本帧消失且无人正在查看，同样记为未读。
-		for (const [prevId, prev] of prevMap) {
-			if (nextMap.has(prevId)) continue;
-			if (!prev.isStreaming) continue;
-			const keyHints = [prev.sessionFile, prev.sessionId, prev.id].filter((x): x is string => Boolean(x));
-			if (this.isViewedByAnyClient(keyHints)) continue;
-			if (this.setUnreadForKeys(engine, keyHints, true)) changed = true;
+		// 挂接注册表后「消失」等价于显式 finished，此处交回 handleRunningEvent 处理。
+		if (!useExplicitEvents) {
+			for (const [prevId, prev] of prevMap) {
+				if (nextMap.has(prevId)) continue;
+				if (!prev.isStreaming) continue;
+				const keyHints = [prev.sessionFile, prev.sessionId, prev.id].filter((x): x is string => Boolean(x));
+				if (this.isViewedByAnyClient(keyHints)) continue;
+				if (this.setUnreadForKeys(engine, keyHints, true)) changed = true;
+			}
 		}
 
 		this.runningByClientEngine.set(runKey, nextMap);

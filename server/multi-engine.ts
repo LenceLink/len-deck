@@ -240,8 +240,6 @@ export class MultiEngineBroker {
 				return;
 			}
 			const tagged: ConversationSummary[] = msg.conversations.map((c) => ({ ...c, engine }));
-			// 所有引擎（含 durable）在汇聚点统一上报运行态，跨端共享同一份事实源
-			this.options.runningRegistry?.reportClientEngine(this.options.clientId, engine, tagged);
 			const activeConv = tagged.find((c) => c.id === msg.activeId);
 			if (activeConv && !activeConv.isSubagent && !isBlankNewChatConv(activeConv)) {
 				this.lastNonEmptyConvIdByEngine.set(engine, activeConv.id);
@@ -259,6 +257,10 @@ export class MultiEngineBroker {
 				isForeground,
 				this.options.clientId,
 			);
+			// 上报顺序很关键：先让 sessionIndex 写入最新查看态，再由注册表发 started/finished 事件，
+			// 否则「刚切到某会话且该会话同时结束」时 finished 的 isViewedByAnyClient 会误判为未读。
+			// 所有引擎（含 durable）在汇聚点统一上报运行态，跨端共享同一份事实源。
+			this.options.runningRegistry?.reportClientEngine(this.options.clientId, engine, tagged);
 			for (const [id, owner] of this.convEngineMap.entries()) {
 				if (owner === engine) this.convEngineMap.delete(id);
 			}
@@ -414,12 +416,24 @@ export class MultiEngineBroker {
 		const registry = this.options.runningRegistry;
 		if (registry) {
 			const covered = new Set<string>();
-			for (const c of merged) {
-				if (c.id) covered.add(`id:${c.id}`);
-				if (c.sessionId) covered.add(`id:${c.sessionId}`);
+			// 本端已有会话的位置索引（id / sessionId / 会话文件三种面孔），用于把他端运行态就地翻到空闲条目上
+			const localIndexById = new Map<string, number>();
+			const localIndexByFile = new Map<string, number>();
+			merged.forEach((c, idx) => {
+				if (c.id) {
+					covered.add(`id:${c.id}`);
+					localIndexById.set(`id:${c.id}`, idx);
+				}
+				if (c.sessionId) {
+					covered.add(`id:${c.sessionId}`);
+					localIndexById.set(`id:${c.sessionId}`, idx);
+				}
 				const fileKey = normalizePathKey(c.sessionFile ?? "");
-				if (fileKey) covered.add(`file:${fileKey}`);
-			}
+				if (fileKey) {
+					covered.add(`file:${fileKey}`);
+					localIndexByFile.set(`file:${fileKey}`, idx);
+				}
+			});
 			for (const item of elsewhere) {
 				const fileKey = normalizePathKey(item.sessionFile ?? "");
 				if (fileKey) covered.add(`file:${fileKey}`);
@@ -430,9 +444,20 @@ export class MultiEngineBroker {
 			for (const peer of registry.listPeerRunning(this.options.clientId)) {
 				if (!peer.engine) continue;
 				if (peer.engine === "pi" && skipPiPeers) continue;
+				// 本端已打开但空闲（未流式）的同一条会话：就地翻为运行态，让所有引擎都能亮起对端转圈，
+				// 且不重复追加条目（保持本端 id/行归属不变）
+				const fileKey = normalizePathKey(peer.sessionFile ?? "");
+				const localIdx =
+					localIndexById.get(`id:${peer.id}`) ??
+					(peer.sessionId ? localIndexById.get(`id:${peer.sessionId}`) : undefined) ??
+					(fileKey ? localIndexByFile.get(`file:${fileKey}`) : undefined);
+				if (localIdx !== undefined) {
+					const local = merged[localIdx]!;
+					if (local.isStreaming !== true) merged[localIdx] = { ...local, isStreaming: true };
+					continue;
+				}
 				if (covered.has(`id:${peer.id}`)) continue;
 				if (peer.sessionId && covered.has(`id:${peer.sessionId}`)) continue;
-				const fileKey = normalizePathKey(peer.sessionFile ?? "");
 				if (fileKey && covered.has(`file:${fileKey}`)) continue;
 				covered.add(`id:${peer.id}`);
 				merged.push(peer);

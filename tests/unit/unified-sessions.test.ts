@@ -4,10 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { UnifiedSessionIndex } from "../../server/unified-sessions.js";
 import { bootstrapUnifiedSessionIndex } from "../../server/unified-sessions-bootstrap.js";
+import { GlobalRunningRegistry } from "../../server/domains/running-registry.js";
 import { buildEngineHandoffPrompt } from "../../server/engine-handoff.js";
 import { MultiEngineBroker } from "../../server/multi-engine.js";
 import type { DispatchSession, EngineService } from "../../server/engine-service.js";
-import type { EngineId, ServerMessage } from "../../server/protocol.js";
+import type { ConversationSummary, EngineId, ServerMessage } from "../../server/protocol.js";
 
 describe("UnifiedSessionIndex", () => {
 	let dir: string;
@@ -860,5 +861,134 @@ describe("UnifiedSessionIndex", () => {
 			"client-1",
 		);
 		expect(idx.listUnreadKeys()).toEqual([]);
+	});
+
+	it("attachRunningRegistry：显式 finished 只在无人查看时标未读，退订后不再响应", () => {
+		const idx = new UnifiedSessionIndex(dir);
+		idx.syncEngineSessions("pi", "/proj/r", [
+			{
+				path: "/pi/r1.jsonl",
+				sessionId: "r1",
+				cwd: "/proj/r",
+				firstMessage: "run",
+				modified: 100,
+				messageCount: 2,
+			},
+		]);
+		const registry = new GlobalRunningRegistry();
+		const off = idx.attachRunningRegistry(registry);
+
+		const running: ConversationSummary = {
+			id: "c1",
+			title: "R",
+			cwd: "/proj/r",
+			messageCount: 1,
+			isStreaming: true,
+			isSubagent: false,
+			sessionFile: "/pi/r1.jsonl",
+			sessionId: "r1",
+		};
+		const stopped: ConversationSummary = { ...running, messageCount: 2, isStreaming: false };
+
+		// 无人查看：显式 finished 直接标未读（不依赖 conversations 帧顺序）
+		registry.reportClientEngine("client-a", "pi", [running]);
+		registry.reportClientEngine("client-a", "pi", [stopped]);
+		expect(idx.listUnreadKeys()).toEqual(["/pi/r1.jsonl", "r1"]);
+
+		// 任一客户端正在查看该会话：finished 不标未读
+		idx.markUnreadKeys(["/pi/r1.jsonl"], false);
+		expect(idx.listUnreadKeys()).toEqual([]);
+		idx.syncEngineConversations("pi", [stopped], "c1", true, "client-view");
+		registry.reportClientEngine("client-a", "pi", [running]);
+		registry.reportClientEngine("client-a", "pi", [stopped]);
+		expect(idx.listUnreadKeys()).toEqual([]);
+
+		// 退订后不再消费显式事件
+		off();
+		registry.reportClientEngine("client-a", "pi", [running]);
+		registry.reportClientEngine("client-a", "pi", [stopped]);
+		expect(idx.listUnreadKeys()).toEqual([]);
+	});
+
+	it("attachRunningRegistry：显式 finished 早于 sessions 入库时先挂起 pendingUnread，随后自动迁移", async () => {
+		const idx = new UnifiedSessionIndex(dir);
+		const registry = new GlobalRunningRegistry();
+		idx.attachRunningRegistry(registry);
+		const running: ConversationSummary = {
+			id: "uconv-bg-1",
+			title: "BG",
+			cwd: "/work",
+			messageCount: 1,
+			isStreaming: true,
+			isSubagent: false,
+			sessionId: "uconv-bg-1",
+		};
+
+		registry.reportClientEngine("client-b", "agy-acp", [running]);
+		registry.reportClientEngine("client-b", "agy-acp", [{ ...running, messageCount: 2, isStreaming: false }]);
+		expect(idx.listUnreadKeys()).toEqual(["uconv-bg-1"]);
+
+		// 会话此时还没落盘到历史条目：未读必须持久化为 pendingUnread
+		await idx.flush();
+		const reloaded = new UnifiedSessionIndex(dir);
+		expect(reloaded.listUnreadKeys()).toEqual(["uconv-bg-1"]);
+
+		// 历史条目入库后自动迁移成正式 unread
+		reloaded.syncEngineSessions("agy-acp", "/work", [
+			{
+				path: "uconv-bg-1",
+				sessionId: "uconv-bg-1",
+				cwd: "/work",
+				firstMessage: "bg task",
+				modified: 500,
+				messageCount: 2,
+			},
+		]);
+		expect(reloaded.listSessions("/work").sessions[0]?.unread).toBe(true);
+		expect(reloaded.listUnreadKeys()).toEqual(["uconv-bg-1"]);
+	});
+
+	it("attachRunningRegistry：显式 started 清除已有未读，且挂接后 conversations 帧不再反推未读", () => {
+		const idx = new UnifiedSessionIndex(dir);
+		idx.syncEngineSessions("pi", "/work", [
+			{
+				path: "/pi/bg.jsonl",
+				sessionId: "sid-bg",
+				cwd: "/work",
+				firstMessage: "bg",
+				modified: 100,
+				messageCount: 2,
+			},
+		]);
+		const registry = new GlobalRunningRegistry();
+		idx.attachRunningRegistry(registry);
+		const running: ConversationSummary = {
+			id: "c-bg",
+			title: "BG",
+			cwd: "/work",
+			messageCount: 2,
+			isStreaming: true,
+			isSubagent: false,
+			sessionFile: "/pi/bg.jsonl",
+			sessionId: "sid-bg",
+		};
+		const stopped: ConversationSummary = { ...running, messageCount: 3, isStreaming: false };
+
+		registry.reportClientEngine("client-1", "pi", [running]);
+		registry.reportClientEngine("client-1", "pi", [stopped]);
+		expect(idx.listUnreadKeys()).toEqual(["/pi/bg.jsonl", "sid-bg"]);
+
+		// 再次开始运行：显式 started 立即清除上一轮未读
+		registry.reportClientEngine("client-1", "pi", [running]);
+		expect(idx.listUnreadKeys()).toEqual([]);
+
+		// 挂接注册表后，同样的前后帧对比不再触发任何未读变更（单源，绝不双重触发）
+		idx.syncEngineConversations("pi", [running], "c-other", true, "client-1");
+		idx.syncEngineConversations("pi", [stopped], "c-other", true, "client-1");
+		expect(idx.listUnreadKeys()).toEqual([]);
+
+		// 但显式 finished 依然生效：说明不是把标注能力整体关死
+		registry.reportClientEngine("client-1", "pi", [stopped]);
+		expect(idx.listUnreadKeys()).toEqual(["/pi/bg.jsonl", "sid-bg"]);
 	});
 });

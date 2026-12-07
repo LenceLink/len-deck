@@ -421,4 +421,61 @@ describe("MultiEngineBroker 跨客户端运行态接入", () => {
 
 		ctx.brokerA.dispose();
 	});
+
+	it("本端已打开但空闲的同会话条目被对端运行态就地翻为 isStreaming，且不产生重复行", async () => {
+		const registry = new GlobalRunningRegistry();
+		const sharedFile = "/work/a/sessions/s1.jsonl";
+		const idleB = makeConv("b-idle", {
+			cwd: "/work/a",
+			isStreaming: false,
+			sessionFile: sharedFile,
+			sessionId: "a-sid-1",
+		});
+		const piB = createFakeEngine([idleB], "b-idle");
+		const sentB: ServerMessage[] = [];
+		const brokerB = createBroker({
+			clientId: "client-b",
+			engines: new Map<EngineId, FakeEngine>([["pi", piB]]),
+			sent: sentB,
+			runningRegistry: registry,
+		});
+		const durableA = createFakeEngine([], "");
+		const brokerA = createBroker({
+			clientId: "client-a",
+			engines: new Map<EngineId, FakeEngine>([["durable", durableA]]),
+			sent: [],
+			runningRegistry: registry,
+		});
+		await brokerB.attachInitial();
+		await brokerA.ensureAttached("durable");
+
+		// B 端本地这条会话属于 pi 引擎且处于空闲态
+		expect(lastConversationFrame(sentB).find((c) => c.sessionId === "a-sid-1")?.isStreaming).toBe(false);
+
+		// A 端 durable 在同一会话文件上开始流式运行
+		durableA.emitConversations(
+			[
+				makeConv("c1", {
+					isStreaming: true,
+					cwd: "/work/a",
+					sessionFile: sharedFile,
+					sessionId: "a-sid-1",
+					title: "对端跑着",
+				}),
+			],
+			"c1",
+		);
+
+		const rows = lastConversationFrame(sentB).filter((c) => c.sessionId === "a-sid-1");
+		// 就地翻成运行态：仍只有一条，id / 引擎沿用本端条目
+		expect(rows).toHaveLength(1);
+		expect(rows[0]).toMatchObject({ id: "b-idle", engine: "pi", isStreaming: true });
+
+		// 对端停流后回到本端空闲态，不留粘滞的运行标记
+		durableA.emitConversations([], "c1");
+		expect(lastConversationFrame(sentB).find((c) => c.sessionId === "a-sid-1")?.isStreaming).toBe(false);
+
+		brokerA.dispose();
+		brokerB.dispose();
+	});
 });

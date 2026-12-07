@@ -348,6 +348,7 @@ unifiedSessionIndex.setUnreadBroadcaster((unreadKeys) => {
 		} catch {}
 	}
 });
+unifiedSessionIndex.attachRunningRegistry(globalRunningRegistry);
 void Promise.resolve(sharedStateStore.getRecentProjects("")).then((projs) =>
 	bootstrapUnifiedSessionIndex(unifiedSessionIndex, {
 		dataDir: DATA_DIR,
