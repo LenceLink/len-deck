@@ -1,0 +1,145 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+	finalizeTurnDiff,
+	isPotentialFileMutatingTool,
+	recordToolPreEdit,
+	revertTurnFiles,
+	scheduleLiveTurnDiff,
+	snapshotTurnDiff,
+	startTurnDiffCapture,
+} from "../../server/domains/turn-diff.js";
+import { loadTurnDiffs, saveTurnDiffs, upsertTurnDiff } from "../../server/domains/turn-diff-store.js";
+import type { UiTurnDiff } from "../../server/protocol.js";
+
+const tempDirs: string[] = [];
+
+function makeTempDir(prefix: string): string {
+	const dir = mkdtempSync(join(tmpdir(), prefix));
+	tempDirs.push(dir);
+	return dir;
+}
+
+afterEach(() => {
+	while (tempDirs.length > 0) {
+		const dir = tempDirs.pop()!;
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+describe("domains/turn-diff 跨引擎实时汇总与撤回", () => {
+	it("能准确区分可能修改文件的工具与只读工具", () => {
+		expect(isPotentialFileMutatingTool("edit")).toBe(true);
+		expect(isPotentialFileMutatingTool("write_file")).toBe(true);
+		expect(isPotentialFileMutatingTool("bash")).toBe(true);
+		expect(isPotentialFileMutatingTool("run_command")).toBe(true);
+		expect(isPotentialFileMutatingTool("read")).toBe(false);
+		expect(isPotentialFileMutatingTool("grep")).toBe(false);
+		expect(isPotentialFileMutatingTool("")).toBe(false);
+	});
+
+	it("Git 仓库内运行途中每改一个文件都能实时合并到同一 turnId，且轮末可撤回", async () => {
+		const repo = makeTempDir("pi-turn-diff-git-");
+		const backupRoot = makeTempDir("pi-turn-diff-bak-");
+		execFileSync("git", ["-C", repo, "init"]);
+		execFileSync("git", ["-C", repo, "config", "user.email", "test@example.com"]);
+		execFileSync("git", ["-C", repo, "config", "user.name", "Test"]);
+		writeFileSync(join(repo, "a.txt"), "hello\n", "utf8");
+		execFileSync("git", ["-C", repo, "add", "-A"]);
+		execFileSync("git", ["-C", repo, "commit", "-m", "init"]);
+
+		const state = startTurnDiffCapture(repo, "conv-1", "turn-1", backupRoot);
+		await state.readyPromise;
+
+		// 第 1 次改动：修改 a.txt
+		writeFileSync(join(repo, "a.txt"), "hello\nworld\n", "utf8");
+		const live1 = await snapshotTurnDiff(state, { userMessageId: "u-1", userPreview: "edit a and b" });
+		expect(live1?.turnId).toBe("turn-1");
+		expect(live1?.files.map((f) => f.displayPath)).toEqual(["a.txt"]);
+
+		let list: UiTurnDiff[] = upsertTurnDiff([], live1, "turn-1");
+		expect(list).toHaveLength(1);
+
+		// 第 2 次改动：新增 b.txt，合并到同一 turnId
+		writeFileSync(join(repo, "b.txt"), "new file\n", "utf8");
+		const live2 = await snapshotTurnDiff(state, { userMessageId: "u-1", userPreview: "edit a and b" });
+		expect(live2?.files.map((f) => f.displayPath).sort()).toEqual(["a.txt", "b.txt"]);
+
+		list = upsertTurnDiff(list, live2, "turn-1");
+		expect(list).toHaveLength(1);
+		expect(list[0].files).toHaveLength(2);
+
+		// 轮末结单 + 撤回本轮
+		const finalDiff = await finalizeTurnDiff(state, { userMessageId: "u-1", userPreview: "edit a and b" });
+		expect(finalDiff?.files).toHaveLength(2);
+		const reverted = await revertTurnFiles(finalDiff!);
+		expect(reverted.revertedCount).toBe(2);
+		expect(reverted.errors).toEqual([]);
+		expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("hello\n");
+	});
+
+	it("非 Git 目录通过 recordToolPreEdit 实时汇总且不提前清理备份", async () => {
+		const dir = makeTempDir("pi-turn-diff-nogit-");
+		const backupRoot = makeTempDir("pi-turn-diff-bak2-");
+		const filePath = join(dir, "note.md");
+		writeFileSync(filePath, "line1\n", "utf8");
+
+		const state = startTurnDiffCapture(dir, "conv-2", "turn-2", backupRoot);
+		await state.readyPromise;
+
+		// 尚未改动时采样不清理备份目录
+		expect(await snapshotTurnDiff(state, { userMessageId: "u-2" })).toBeNull();
+
+		recordToolPreEdit(state, "edit", { path: "note.md" });
+		writeFileSync(filePath, "line1\nline2\n", "utf8");
+
+		const updates: Array<UiTurnDiff | null> = [];
+		await new Promise<void>((resolve) => {
+			scheduleLiveTurnDiff(
+				state,
+				() => ({ userMessageId: "u-2" }),
+				(diff) => {
+					updates.push(diff);
+					resolve();
+				},
+			);
+		});
+		expect(updates).toHaveLength(1);
+		expect(updates[0]?.files[0]?.displayPath).toBe("note.md");
+		expect(updates[0]?.files[0]?.additions).toBe(1);
+
+		const finalDiff = await finalizeTurnDiff(state, { userMessageId: "u-2" });
+		expect(finalDiff?.files).toHaveLength(1);
+		const reverted = await revertTurnFiles(finalDiff!);
+		expect(reverted.revertedCount).toBe(1);
+		expect(readFileSync(filePath, "utf8")).toBe("line1\n");
+	});
+
+	it("turn-diff-store 支持原子持久化与空列表清理", () => {
+		const dataDir = makeTempDir("pi-turn-diff-store-");
+		const sample: UiTurnDiff = {
+			turnId: "td-1",
+			userMessageId: "u-1",
+			createdAt: Date.now(),
+			files: [
+				{
+					path: "/tmp/a.ts",
+					displayPath: "a.ts",
+					status: "modified",
+					additions: 3,
+					deletions: 1,
+					patch: "",
+					isGit: true,
+				},
+			],
+		};
+		saveTurnDiffs(dataDir, "pi:sess-1", [sample]);
+		expect(loadTurnDiffs(dataDir, "pi:sess-1")).toHaveLength(1);
+
+		saveTurnDiffs(dataDir, "pi:sess-1", []);
+		expect(loadTurnDiffs(dataDir, "pi:sess-1")).toEqual([]);
+	});
+});

@@ -4,7 +4,10 @@ import { normalizeAgySteerDelaySec } from "../client-state.js";
 import {
 	startTurnDiffCapture,
 	recordToolPreEdit,
+	isPotentialFileMutatingTool,
+	scheduleLiveTurnDiff,
 	finalizeTurnDiff,
+	upsertTurnDiff,
 	revertTurnFiles as revertTurnFilesSnapshot,
 	type TurnDiffCaptureState,
 } from "./turn-diff.js";
@@ -2220,6 +2223,18 @@ export class UniversalSession implements DispatchSession {
 							}
 						}
 					}
+					if (turn.turnDiffCapture && isPotentialFileMutatingTool(meta?.name)) {
+						scheduleLiveTurnDiff(
+							turn.turnDiffCapture,
+							() => ({ userMessageId: turn.userMessageId, userPreview: turn.userPreview }),
+							(liveDiff, liveTurnId) => {
+								if (this.disposed) return;
+								conv.turnDiffs = upsertTurnDiff(conv.turnDiffs, liveDiff, liveTurnId);
+								if (this.activeConvId === conv.id) this.flushSnapshot();
+								this.notifyPeerViewers?.(turn.cwd, conv.id, { conv });
+							},
+						);
+					}
 					const existingPending = turn.pendingToolResults.find((m) => m?.toolCallId === callId);
 					if (existingPending) {
 						existingPending.content = [{ type: "text", text }];
@@ -3250,10 +3265,10 @@ export class UniversalSession implements DispatchSession {
 			turn.turnDiffCapture = null;
 			void finalizeTurnDiff(diffCapture, { userMessageId, userPreview })
 				.then((finalizedDiff) => {
-					if (!finalizedDiff || this.disposed) return;
-					const list = Array.isArray(conv.turnDiffs) ? [...conv.turnDiffs, finalizedDiff] : [finalizedDiff];
-					while (list.length > 40) list.shift();
-					conv.turnDiffs = list;
+					if (this.disposed) return;
+					const nextList = upsertTurnDiff(conv.turnDiffs, finalizedDiff, diffCapture.turnId);
+					if (nextList === conv.turnDiffs) return;
+					conv.turnDiffs = nextList;
 					if (!conv.isEphemeral) {
 						this.store.saveConversation(turn.cwd, conv);
 					}

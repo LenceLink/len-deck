@@ -1210,7 +1210,7 @@ export function MessageList({
 						return (
 							<Fragment key={`turn-wrap-${itemIdx}`}>
 								{renderItemNode()}
-								<TurnDiffSummaryCard diff={afterDiff} isStreaming={state.isStreaming} />
+								<TurnDiffSummaryCard key={afterDiff.turnId} diff={afterDiff} isStreaming={state.isStreaming} />
 							</Fragment>
 						);
 					})}

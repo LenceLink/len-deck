@@ -16,6 +16,17 @@ import {
 // 对外导出保持兼容：既有单测仍从本模块导入 resumeDshSdkSession。
 export { resumeDshSdkSession };
 import { buildDshEngineChrome } from "../domains/engine-chrome.js";
+import {
+	finalizeTurnDiff,
+	isPotentialFileMutatingTool,
+	recordToolPreEdit,
+	revertTurnFiles as revertTurnFilesSnapshot,
+	scheduleLiveTurnDiff,
+	startTurnDiffCapture,
+	type TurnDiffCaptureState,
+} from "../domains/turn-diff.js";
+import { loadTurnDiffs, saveTurnDiffs, upsertTurnDiff } from "../domains/turn-diff-store.js";
+import type { UiTurnDiff } from "../protocol.js";
 import { resolveEngineProjectList } from "../domains/project-registry.js";
 import {
 	applyWorkspaceSandboxToSource,
@@ -335,6 +346,11 @@ export class DshClientSession {
 	private activeId = "";
 	private convSeq = 0;
 	private pendingQuestion: NonNullable<UiState["pendingQuestion"]> | null = null;
+	private turnDiffCaptures = new Map<
+		string,
+		{ capture: TurnDiffCaptureState; userMessageId?: string; userPreview?: string }
+	>();
+	private turnDiffsBySession = new Map<string, UiTurnDiff[]>();
 
 	private goalPrefs = { reviewModel: null as string | null, maxRounds: 2, locked: false };
 
@@ -1217,6 +1233,17 @@ export class DshClientSession {
 						conv.messageIds.delete(pendingMsg.id);
 						conv.messageIds.add(msg.id);
 						conv.messages[pendingIdx] = msg;
+						const activeDiff = this.turnDiffCaptures.get(conv.id);
+						if (activeDiff && activeDiff.userMessageId === pendingMsg.id) {
+							activeDiff.userMessageId = msg.id;
+							const prevDiffs = this.getTurnDiffs(conv);
+							const idx = prevDiffs.findIndex((d) => d.turnId === activeDiff.capture.turnId);
+							if (idx !== -1 && prevDiffs[idx].userMessageId !== msg.id) {
+								const next = [...prevDiffs];
+								next[idx] = { ...next[idx], userMessageId: msg.id };
+								this.setTurnDiffs(conv, next, false);
+							}
+						}
 						const imgRefs = ((ev.data as { content?: unknown[] }).content ?? [])
 							.filter((b) => (b as { type?: string })?.type === "image")
 							.map((b) => (b as { attachment?: { attachmentId?: string; mediaType?: string } }).attachment)
@@ -1291,6 +1318,23 @@ export class DshClientSession {
 				if (msg) this.appendMessage(conv, msg);
 				const toolName = (ev.data as { toolName?: string }).toolName;
 				if (toolName === "bash") void this.bg.trackAfterBash();
+				if (isPotentialFileMutatingTool(toolName)) {
+					const liveEntry = this.turnDiffCaptures.get(conv.id);
+					if (liveEntry) {
+						scheduleLiveTurnDiff(
+							liveEntry.capture,
+							() => ({ userMessageId: liveEntry.userMessageId, userPreview: liveEntry.userPreview }),
+							(liveDiff, liveTurnId) => {
+								if (this.disposed) return;
+								const prev = this.getTurnDiffs(conv);
+								const next = upsertTurnDiff(prev, liveDiff, liveTurnId);
+								if (next === prev) return;
+								this.setTurnDiffs(conv, next, false);
+								if (conv.id === this.activeId) this.flushSnapshot();
+							},
+						);
+					}
+				}
 				this.onToolEvent?.({
 					phase: "end",
 					toolName: toolName ?? "tool",
@@ -1319,6 +1363,11 @@ export class DshClientSession {
 			case "tool/call": {
 				const name = ev.data?.name as string;
 				if (name === "bash") this.bg.snapshotBefore();
+				const dshTurnDiff = this.turnDiffCaptures.get(conv.id);
+				if (dshTurnDiff && name) {
+					const rawArgs = (ev.data?.input ?? ev.data?.args ?? ev.data?.arguments ?? {}) as Record<string, unknown>;
+					recordToolPreEdit(dshTurnDiff.capture, name, rawArgs && typeof rawArgs === "object" ? rawArgs : {});
+				}
 				this.onToolEvent?.({ phase: "start", toolName: name ?? "tool", conversationId: conv.id });
 				break;
 			}
@@ -1328,6 +1377,7 @@ export class DshClientSession {
 			}
 			case "turn/end": {
 				conv.streaming = null;
+				this.finalizeDshTurnDiff(conv);
 				const reason = (ev.data?.reason as { kind?: string; error?: { message?: string } }) ?? {};
 				if (reason.kind === "error" && /id collision/i.test(reason.error?.message ?? "") && !conv.fromDisk) {
 					this.forkAndReprompt(conv);
@@ -1591,6 +1641,7 @@ export class DshClientSession {
 			streamingMessage: conv.streaming ? conv.streaming.toUiMessage(conv.lastEventAt, this.model, "deepseek") : null,
 			isStreaming: conv.isStreaming,
 			turnTiming: conv.turnTiming ?? null,
+			turnDiffs: this.getTurnDiffs(conv),
 			draft: this.sessionDrafts.get(conv.sessionId) ?? null,
 			model: {
 				id: this.model,
@@ -1616,6 +1667,92 @@ export class DshClientSession {
 
 	getCapabilities(): AgentEngineCapabilities {
 		return DEFAULT_DSH_CAPABILITIES;
+	}
+
+	private turnDiffKey(conv: DshConversation): string {
+		return `dsh:${conv.sessionId || conv.id}`;
+	}
+
+	private getTurnDiffs(conv: DshConversation): UiTurnDiff[] {
+		const key = this.turnDiffKey(conv);
+		const cached = this.turnDiffsBySession.get(key);
+		if (cached) return cached;
+		const loaded = loadTurnDiffs(this.dataDir, key);
+		this.turnDiffsBySession.set(key, loaded);
+		return loaded;
+	}
+
+	private setTurnDiffs(conv: DshConversation, list: UiTurnDiff[], persist: boolean): void {
+		const key = this.turnDiffKey(conv);
+		this.turnDiffsBySession.set(key, list);
+		if (persist) {
+			saveTurnDiffs(this.dataDir, key, list);
+		}
+	}
+
+	private startDshTurnDiff(conv: DshConversation, userMessageId: string, userText: string): void {
+		const turnDiffId = `td-${Date.now()}-${randomUUID().slice(0, 6)}`;
+		const backupRoot = join(this.dataDir, "turn-backups");
+		const capture = startTurnDiffCapture(conv.cwd, conv.id, turnDiffId, backupRoot);
+		const userPreview = userText.trim().replace(/\s+/g, " ").slice(0, 80) || undefined;
+		this.turnDiffCaptures.set(conv.id, { capture, userMessageId, userPreview });
+	}
+
+	private finalizeDshTurnDiff(conv: DshConversation): void {
+		const finalEntry = this.turnDiffCaptures.get(conv.id);
+		if (!finalEntry) return;
+		this.turnDiffCaptures.delete(conv.id);
+		void finalizeTurnDiff(finalEntry.capture, {
+			userMessageId: finalEntry.userMessageId,
+			userPreview: finalEntry.userPreview,
+		})
+			.then((finalDiff) => {
+				if (this.disposed) return;
+				const prev = this.getTurnDiffs(conv);
+				const next = upsertTurnDiff(prev, finalDiff, finalEntry.capture.turnId);
+				if (next === prev && !finalDiff) return;
+				this.setTurnDiffs(conv, next, true);
+				if (conv.id === this.activeId) this.flushSnapshot();
+			})
+			.catch(() => {});
+	}
+
+	async revertTurnFiles(turnId: string, paths?: string[], conversationId?: string): Promise<void> {
+		const conv = (conversationId ? this.convs.get(conversationId) : undefined) ?? this.conv;
+		if (!conv) return;
+		if (conv.isStreaming) {
+			this.emit({
+				type: "notice",
+				level: "warning",
+				text: "当前轮次正在生成中，请等待完成或停止后再回滚文件",
+				textEn: "Generation in progress, wait or abort before reverting files",
+			});
+			return;
+		}
+		const diffs = this.getTurnDiffs(conv);
+		const target = diffs.find((d) => d.turnId === turnId);
+		if (!target) {
+			this.emit({
+				type: "notice",
+				level: "warning",
+				text: "找不到该轮次的改动快照",
+				textEn: "Turn diff snapshot not found",
+			});
+			return;
+		}
+		const { revertedCount, errors } = await revertTurnFilesSnapshot(target, paths);
+		if (revertedCount > 0) {
+			this.setTurnDiffs(conv, [...diffs], true);
+			if (conv.id === this.activeId) this.flushSnapshot();
+		}
+		if (errors.length > 0) {
+			this.emit({
+				type: "notice",
+				level: "error",
+				text: `部分文件撤回失败：${errors.join("；")}`,
+				textEn: `Failed to revert some files: ${errors.join("; ")}`,
+			});
+		}
 	}
 
 	attachSink(send: (msg: ServerMessage) => void): void {
@@ -2109,6 +2246,9 @@ export class DshClientSession {
 			};
 			optimisticId = optimistic.id;
 			this.appendMessage(conv, optimistic);
+			if (!conv.isStreaming) {
+				this.startDshTurnDiff(conv, optimistic.id, text);
+			}
 			if (conv.isStreaming) {
 				conv.queue.followUp.push(text);
 				followUpAdded = true;
@@ -2340,6 +2480,7 @@ export class DshClientSession {
 		finishTurnTiming(conv);
 		conv.isStreaming = false;
 		conv.streaming = null;
+		this.finalizeDshTurnDiff(conv);
 		this.emitConversations();
 		if (conv.dsGoal || conv.goal.goal) {
 			try {

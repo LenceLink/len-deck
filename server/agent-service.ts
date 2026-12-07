@@ -23,6 +23,17 @@ import { isBillionContextEnabled } from "./domains/billion-context-proxy.js";
 import { getCachedBiliSamples, mergeBiliInternalSteps, prefetchBiliCacheSamples } from "./domains/bili-samples.js";
 import { buildPiEngineChrome } from "./domains/engine-chrome.js";
 import { observeExtensionHooks, piHookObserver } from "./domains/hook-observer.js";
+import {
+	finalizeTurnDiff,
+	isPotentialFileMutatingTool,
+	recordToolPreEdit,
+	revertTurnFiles as revertTurnFilesSnapshot,
+	scheduleLiveTurnDiff,
+	startTurnDiffCapture,
+	type TurnDiffCaptureState,
+} from "./domains/turn-diff.js";
+import { loadTurnDiffs, saveTurnDiffs, upsertTurnDiff } from "./domains/turn-diff-store.js";
+import type { UiTurnDiff } from "./protocol.js";
 import { assertProviderEnabled, filterEnabledModels, isProviderDisabled, readModelsJson } from "./model-resolver.js";
 
 import {
@@ -3649,6 +3660,11 @@ export class ClientSession {
 	});
 
 	private subagentHandoffs: SubagentHandoffRecord[] = [];
+	private turnDiffCaptures = new Map<
+		string,
+		{ capture: TurnDiffCaptureState; userMessageId?: string; userPreview?: string }
+	>();
+	private turnDiffsBySession = new Map<string, UiTurnDiff[]>();
 
 	async handoffSubagent(fromRunId: string, toRunId: string, payload: string): Promise<void> {
 		await this.communicate(fromRunId, "send", { to: toRunId, message: payload });
@@ -6435,6 +6451,14 @@ export class ClientSession {
 				if (event.toolName === "bash") {
 					this.bg.snapshotBefore();
 				}
+				const piTurnDiff = this.turnDiffCaptures.get(conv.id);
+				if (piTurnDiff && event.toolName) {
+					recordToolPreEdit(
+						piTurnDiff.capture,
+						event.toolName,
+						event.args && typeof event.args === "object" ? (event.args as Record<string, unknown>) : {},
+					);
+				}
 				if (event.toolName === "update_plan") {
 					conv.toolPendingArgs.set(event.toolCallId, event.args);
 				}
@@ -6475,6 +6499,28 @@ export class ClientSession {
 					this.syncSolUpdatePlan(conv, pendingArgs);
 				}
 				if (event.toolName === "bash") void this.bg.trackAfterBash();
+				if (isPotentialFileMutatingTool(event.toolName)) {
+					const liveEntry = this.turnDiffCaptures.get(conv.id);
+					if (liveEntry) {
+						scheduleLiveTurnDiff(
+							liveEntry.capture,
+							() => {
+								if (!liveEntry.userMessageId) {
+									Object.assign(liveEntry, this.resolveLatestUserMessageMeta(conv));
+								}
+								return { userMessageId: liveEntry.userMessageId, userPreview: liveEntry.userPreview };
+							},
+							(liveDiff, liveTurnId) => {
+								if (this.disposed) return;
+								const prev = this.getTurnDiffs(conv);
+								const next = upsertTurnDiff(prev, liveDiff, liveTurnId);
+								if (next === prev) return;
+								this.setTurnDiffs(conv, next, false);
+								if (conv === this.conv) this.flushSnapshot();
+							},
+						);
+					}
+				}
 				const durationMs = startedAt !== undefined ? Date.now() - startedAt : undefined;
 				this.onToolEvent?.({
 					phase: "end",
@@ -6648,6 +6694,26 @@ export class ClientSession {
 					}
 					conv.promptInFlight = false;
 					Object.assign(this.notificationTurn(conv), mobileNotificationOutcome(event.messages), { settled: true });
+					const finalEntry = this.turnDiffCaptures.get(conv.id);
+					if (finalEntry) {
+						this.turnDiffCaptures.delete(conv.id);
+						if (!finalEntry.userMessageId) {
+							Object.assign(finalEntry, this.resolveLatestUserMessageMeta(conv));
+						}
+						void finalizeTurnDiff(finalEntry.capture, {
+							userMessageId: finalEntry.userMessageId,
+							userPreview: finalEntry.userPreview,
+						})
+							.then((finalDiff) => {
+								if (this.disposed) return;
+								const prev = this.getTurnDiffs(conv);
+								const next = upsertTurnDiff(prev, finalDiff, finalEntry.capture.turnId);
+								if (next === prev && !finalDiff) return;
+								this.setTurnDiffs(conv, next, true);
+								if (conv === this.conv) this.flushSnapshot();
+							})
+							.catch(() => {});
+					}
 				}
 				try {
 					const lastAssistant = [...(event.messages as unknown[])].reverse().find((m) => {
@@ -6929,6 +6995,13 @@ export class ClientSession {
 				Object.assign(this.notificationTurn(conv), { settled: false, error: false, aborted: false });
 				piTurnGenState.set(conv, { turnGenAccumMs: 0 });
 				startTurnTiming(conv, Date.now(), true);
+				{
+					const turnDiffId = `td-${Date.now()}-${randomUUID().slice(0, 6)}`;
+					const backupRoot = join(this.turnDiffDataDir(), "turn-backups");
+					const capture = startTurnDiffCapture(conv.cwd, conv.id, turnDiffId, backupRoot);
+					const userMeta = this.resolveLatestUserMessageMeta(conv);
+					this.turnDiffCaptures.set(conv.id, { capture, ...userMeta });
+				}
 				conv.turnUserMessageCount = 0;
 				conv.lastAssistantMessageTs = undefined;
 				conv.promptInFlight = false;
@@ -7257,6 +7330,7 @@ export class ClientSession {
 			isStreaming: conv.session.isStreaming,
 			completionPending: this.completionPending(conv),
 			turnTiming: conv.turnTiming ?? null,
+			turnDiffs: this.getTurnDiffs(conv),
 			model: model
 				? {
 						id: model.id,
@@ -7314,6 +7388,88 @@ export class ClientSession {
 
 	getCapabilities(): AgentEngineCapabilities {
 		return DEFAULT_PI_CAPABILITIES;
+	}
+
+	private turnDiffDataDir(): string {
+		return this.stateStore?.dataDir ?? resolve(process.env.PI_WEB_DATA_DIR ?? join(homedir(), ".pi-web"));
+	}
+
+	private turnDiffKey(conv: Conversation): string {
+		return `pi:${conv.session?.sessionId || conv.id}`;
+	}
+
+	private getTurnDiffs(conv: Conversation): UiTurnDiff[] {
+		const key = this.turnDiffKey(conv);
+		const cached = this.turnDiffsBySession.get(key);
+		if (cached) return cached;
+		const loaded = loadTurnDiffs(this.turnDiffDataDir(), key);
+		this.turnDiffsBySession.set(key, loaded);
+		return loaded;
+	}
+
+	private setTurnDiffs(conv: Conversation, list: UiTurnDiff[], persist: boolean): void {
+		const key = this.turnDiffKey(conv);
+		this.turnDiffsBySession.set(key, list);
+		if (persist && !conv.isEphemeral) {
+			saveTurnDiffs(this.turnDiffDataDir(), key, list);
+		}
+	}
+
+	private resolveLatestUserMessageMeta(conv: Conversation): { userMessageId?: string; userPreview?: string } {
+		try {
+			const msgs = this.messagesOf(conv);
+			for (let i = msgs.length - 1; i >= 0; i--) {
+				const m = msgs[i];
+				if (m.role !== "user") continue;
+				const text = (m.content ?? [])
+					.map((b) => (b.type === "text" ? b.text : ""))
+					.join(" ")
+					.trim()
+					.replace(/\s+/g, " ")
+					.slice(0, 80);
+				return { userMessageId: m.id, userPreview: text || undefined };
+			}
+		} catch {}
+		return {};
+	}
+
+	async revertTurnFiles(turnId: string, paths?: string[], conversationId?: string): Promise<void> {
+		const conv = (conversationId ? this.convs.get(conversationId) : undefined) ?? this.conv;
+		if (!conv) return;
+		if (conv.session.isStreaming) {
+			this.emit({
+				type: "notice",
+				level: "warning",
+				text: "当前轮次正在生成中，请等待完成或停止后再回滚文件",
+				textEn: "Generation in progress, wait or abort before reverting files",
+			});
+			return;
+		}
+		const diffs = this.getTurnDiffs(conv);
+		const target = diffs.find((d) => d.turnId === turnId);
+		if (!target) {
+			this.emit({
+				type: "notice",
+				level: "warning",
+				text: "找不到该轮次的改动快照",
+				textEn: "Turn diff snapshot not found",
+			});
+			return;
+		}
+		const { revertedCount, errors } = await revertTurnFilesSnapshot(target, paths);
+		if (revertedCount > 0) {
+			const next = [...diffs];
+			this.setTurnDiffs(conv, next, true);
+			if (conv === this.conv) this.flushSnapshot();
+		}
+		if (errors.length > 0) {
+			this.emit({
+				type: "notice",
+				level: "error",
+				text: `部分文件撤回失败：${errors.join("；")}`,
+				textEn: `Failed to revert some files: ${errors.join("; ")}`,
+			});
+		}
 	}
 
 	private emitSnapshotNow(forceFull = false): void {
