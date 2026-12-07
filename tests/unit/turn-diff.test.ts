@@ -179,4 +179,29 @@ describe("domains/turn-diff 跨引擎实时汇总与撤回", () => {
 		expect(reverted.revertedCount).toBe(2);
 		expect(readFileSync(editFile, "utf8")).toBe("alpha\nbeta\n");
 	});
+
+	it("轮前已存在的文件被外部 CLI 用 write 抢先覆盖时，不误判为新建且撤回不误删原文件", async () => {
+		const dir = makeTempDir("pi-turn-diff-existing-");
+		const backupRoot = makeTempDir("pi-turn-diff-bak4-");
+		const existingFile = join(dir, "keep.txt");
+		writeFileSync(existingFile, "original\n", "utf8");
+		// 等待 5ms 确保 birthtime 严格早于轮次开始时间
+		await new Promise((r) => setTimeout(r, 5));
+
+		const state = startTurnDiffCapture(dir, "conv-4", "turn-4", backupRoot);
+		await state.readyPromise;
+		await new Promise((r) => setTimeout(r, 5));
+
+		// 外部 CLI 抢先覆写后才上报不带 Overwrite 标记的 write 工具
+		writeFileSync(existingFile, "overwritten\n", "utf8");
+		recordToolPreEdit(state, "write", { path: existingFile, content: "overwritten\n" });
+
+		const finalDiff = await finalizeTurnDiff(state, { userMessageId: "u-4" });
+		expect(finalDiff?.files).toHaveLength(1);
+		expect(finalDiff?.files[0]?.status).toBe("modified");
+
+		// 无法反推旧内容时撤回必须保守跳过，绝不能把原有文件当新建删掉
+		await revertTurnFiles(finalDiff!);
+		expect(readFileSync(existingFile, "utf8")).toBe("overwritten\n");
+	});
 });

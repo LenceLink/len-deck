@@ -220,15 +220,18 @@ export function recordToolPreEdit(
 		const st = statSync(absPath);
 		if (!st.isFile()) return;
 		const modifiedDuringTurn = st.mtimeMs > state.startedAt;
-		const createdDuringTurn = st.birthtimeMs > 0 && st.birthtimeMs > state.startedAt;
+		const hasBirthtime = Number.isFinite(st.birthtimeMs) && st.birthtimeMs > 0;
+		const createdDuringTurn = hasBirthtime && st.birthtimeMs > state.startedAt;
 		const isPureCreateTool =
 			(normName === "write_file" || normName === "create_file" || normName === "write") &&
 			args.Overwrite !== true &&
 			args.overwrite !== true &&
 			args.Append !== true &&
 			args.append !== true;
-		// 外部 CLI（如 agy-acp/claude）的 tool_call 事件可能晚于磁盘写入：新建文件直接按 existedBefore=false 处理
-		if (modifiedDuringTurn && (createdDuringTurn || isPureCreateTool)) {
+		// 外部 CLI（如 agy-acp/claude）的 tool_call 事件可能晚于磁盘写入：
+		// 仅当文件明确创建于本轮内，或文件系统无 birthtime 时才用纯新建工具兜底；
+		// 若 birthtimeMs <= startedAt（轮前已存在），绝不误判为新建，避免撤回时误删原文件
+		if (modifiedDuringTurn && (createdDuringTurn || (!hasBirthtime && isPureCreateTool))) {
 			state.externalFiles.set(key, { absPath, existedBefore: false });
 			return;
 		}
