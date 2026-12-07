@@ -44,14 +44,49 @@ function suppressNextClick(): void {
 	setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 400);
 }
 
+/** 判断目标或其祖先是否为可编辑元素（输入框 / contenteditable） */
+function isEditableTarget(target: EventTarget | null, root: HTMLElement): boolean {
+	let el: Element | null = target instanceof Element ? target : null;
+	while (el) {
+		if (el instanceof HTMLElement && (el.tagName === "TEXTAREA" || el.tagName === "INPUT" || el.isContentEditable)) {
+			return true;
+		}
+		if (el === root) break;
+		el = el.parentElement;
+	}
+	return false;
+}
+
 /** 抽屉拉出/打开时让抽屉外的输入框失焦，防止移动端系统光标水滴（caret handle）穿透浮在侧栏列表上层 */
 function blurEditableOutside(drawerEl: HTMLElement | null): void {
 	const active = document.activeElement;
-	if (!(active instanceof HTMLElement)) return;
-	const isEditable = active.tagName === "TEXTAREA" || active.tagName === "INPUT" || active.isContentEditable;
-	if (!isEditable) return;
-	if (drawerEl && drawerEl.contains(active)) return;
-	active.blur();
+	if (active instanceof HTMLElement) {
+		const isEditable = active.tagName === "TEXTAREA" || active.tagName === "INPUT" || active.isContentEditable;
+		if (isEditable && (!drawerEl || !drawerEl.contains(active))) {
+			active.blur();
+		}
+	}
+	const sel = window.getSelection?.();
+	if (sel && sel.rangeCount > 0) {
+		const anchor = sel.anchorNode;
+		const inDrawer = drawerEl && anchor ? drawerEl.contains(anchor) : false;
+		if (!inDrawer) sel.removeAllRanges();
+	}
+}
+
+/** 滑动结束后短窗口内抑制抽屉外输入框被松手合成事件误聚焦（避免亮出光标/蓝色水滴） */
+function suppressEditableFocus(drawerEl: HTMLElement | null): void {
+	blurEditableOutside(drawerEl);
+	const onFocusIn = (ev: FocusEvent) => {
+		const target = ev.target;
+		if (!(target instanceof HTMLElement)) return;
+		const isEditable = target.tagName === "TEXTAREA" || target.tagName === "INPUT" || target.isContentEditable;
+		if (!isEditable) return;
+		if (drawerEl && drawerEl.contains(target)) return;
+		target.blur();
+	};
+	window.addEventListener("focusin", onFocusIn, { capture: true });
+	setTimeout(() => window.removeEventListener("focusin", onFocusIn, { capture: true }), 350);
 }
 
 export function useSwipeDrawer(options: SwipeDrawerOptions): void {
@@ -112,6 +147,8 @@ export function useSwipeDrawer(options: SwipeDrawerOptions): void {
 			const touch = e.touches[0]!;
 			const candidate = swipeCandidate(touch.clientX, window.innerWidth, open);
 			if (!candidate || hasHorizontalScroller(e.target, root)) return;
+			// 抽屉关闭时，起手落在输入框内不接管为侧边栏滑动，避免误拉抽屉或触发光标水滴
+			if (!open && isEditableTarget(e.target, root)) return;
 			side = candidate;
 			startX = touch.clientX;
 			startY = touch.clientY;
@@ -187,8 +224,13 @@ export function useSwipeDrawer(options: SwipeDrawerOptions): void {
 				pull = 0;
 				wasOpen = false;
 				suppressNextClick();
+				suppressEditableFocus(shouldOpen ? curPanel : null);
 				onOpenChange(shouldOpen ? active : null);
 				return;
+			}
+			if (dragging) {
+				suppressNextClick();
+				suppressEditableFocus(open ? curPanel : null);
 			}
 			release();
 		};
