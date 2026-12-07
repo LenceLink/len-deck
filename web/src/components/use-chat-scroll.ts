@@ -132,31 +132,40 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			prevStRef.current = el.scrollTop;
 			prevScrollHeightRef.current = el.scrollHeight;
 			if (stopTop !== null) {
+				clearScrollTimers();
 				escapedRef.current = true;
 				stickRef.current = false;
 				setStickBottom(false);
 			}
 		},
-		[scrollRef],
+		[clearScrollTimers, scrollRef],
+	);
+
+	// 区分用户主动回底（强拉到底并豁免当前最终回复）与系统自动滚底（不覆盖豁免标记且尊重最终回复刹车）
+	const scrollToBottomInternal = useCallback(
+		(userInitiated: boolean) => {
+			const el = scrollRef.current;
+			if (!el) return;
+			clearScrollTimers();
+			userUpwardGestureTimeRef.current = 0;
+			touchEndUpwardTimeRef.current = 0;
+			touchMovedUpwardRef.current = false;
+			stickRef.current = true;
+			escapedRef.current = false;
+			if (userInitiated) userPinnedReplyIdRef.current = finalReplyIdRef.current;
+			setStickBottom(true);
+			opts.onScrollToBottom?.();
+			const runPin = () => pinToBottom(userInitiated);
+			runPin();
+			requestAnimationFrame(() => requestAnimationFrame(runPin));
+			scrollTimersRef.current.push(setTimeout(runPin, 120));
+		},
+		[pinToBottom, clearScrollTimers, scrollRef],
 	);
 
 	const scrollToBottom = useCallback(() => {
-		const el = scrollRef.current;
-		if (!el) return;
-		clearScrollTimers();
-		userUpwardGestureTimeRef.current = 0;
-		touchEndUpwardTimeRef.current = 0;
-		touchMovedUpwardRef.current = false;
-		stickRef.current = true;
-		escapedRef.current = false;
-		userPinnedReplyIdRef.current = finalReplyIdRef.current;
-		setStickBottom(true);
-		opts.onScrollToBottom?.();
-		const forcePin = () => pinToBottom(true);
-		forcePin();
-		requestAnimationFrame(() => requestAnimationFrame(forcePin));
-		scrollTimersRef.current.push(setTimeout(forcePin, 120));
-	}, [pinToBottom, clearScrollTimers, scrollRef]);
+		scrollToBottomInternal(true);
+	}, [scrollToBottomInternal]);
 
 	const hasEarlierRef = useRef(hasEarlier);
 	hasEarlierRef.current = hasEarlier;
@@ -354,7 +363,8 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			} else if (nearBottom && (dSt > 0 || !escapedRef.current)) {
 				stickRef.current = true;
 				escapedRef.current = false;
-				if (dSt > 0) userPinnedReplyIdRef.current = finalReplyIdRef.current;
+				// 仅鼠标按住滚动条拖回底部时豁免最终回复刹车，避免流式停顿/浏览器锚定触发误豁免
+				if (dSt > 0 && isPointerDownRef.current) userPinnedReplyIdRef.current = finalReplyIdRef.current;
 				opts.onScrollToBottom?.();
 			}
 		}
@@ -378,7 +388,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				hasJumpTarget: Boolean(jumpTarget || urlJumpMessageId),
 			})
 		) {
-			scrollToBottom();
+			scrollToBottomInternal(false);
 			return;
 		}
 		if (was && !isStreaming && !escapedRef.current) {
@@ -391,7 +401,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			};
 			requestAnimationFrame(() => requestAnimationFrame(snap));
 		}
-	}, [isStreaming, jumpTarget, urlJumpMessageId, scrollToBottom, pinToBottom, scrollRef]);
+	}, [isStreaming, jumpTarget, urlJumpMessageId, scrollToBottomInternal, pinToBottom, scrollRef]);
 
 	const lastQuestionId = questions.length > 0 ? questions[questions.length - 1].id : null;
 	const prevConvKeyRef = useRef(`${conversationId ?? ""}:${sessionFile ?? ""}`);
@@ -423,9 +433,17 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			pendingConvBottomRef.current = !jumpTarget && !urlJumpMessageId && messages.length === 0;
 		}
 		if (shouldScroll || isOptimisticEcho) {
-			scrollToBottom();
+			scrollToBottomInternal(convChanged);
 		}
-	}, [conversationId, sessionFile, lastQuestionId, jumpTarget, urlJumpMessageId, messages.length, scrollToBottom]);
+	}, [
+		conversationId,
+		sessionFile,
+		lastQuestionId,
+		jumpTarget,
+		urlJumpMessageId,
+		messages.length,
+		scrollToBottomInternal,
+	]);
 
 	useLayoutEffect(() => {
 		if (
@@ -446,9 +464,9 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		if (nonce > prevUserPromptNonceRef.current) {
 			prevUserPromptNonceRef.current = nonce;
 			userPinnedReplyIdRef.current = null;
-			scrollToBottom();
+			scrollToBottomInternal(false);
 		}
-	}, [userPromptNonce, scrollToBottom]);
+	}, [userPromptNonce, scrollToBottomInternal]);
 
 	useLayoutEffect(() => {
 		const el = scrollRef.current;
@@ -465,14 +483,14 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		const added = queueTotal > prevQueueTotalRef.current;
 		prevQueueTotalRef.current = queueTotal;
 		if (added) {
-			scrollToBottom();
+			scrollToBottomInternal(false);
 			return;
 		}
 		const el = scrollRef.current;
 		if (el && stickRef.current && !escapedRef.current) {
 			pinToBottom();
 		}
-	}, [queueSig, queueTotal, scrollToBottom, pinToBottom, scrollRef]);
+	}, [queueSig, queueTotal, scrollToBottomInternal, pinToBottom, scrollRef]);
 
 	useEffect(() => {
 		const el = scrollRef.current;

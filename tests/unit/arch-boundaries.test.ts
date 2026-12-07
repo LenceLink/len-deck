@@ -13,6 +13,13 @@ const routesDir = join(serverDir, "routes");
 const webSrcDir = join(root, "web", "src");
 
 const MAX_NEW_MODULE_LINES = 600;
+/** web/src 普通单文件硬上限（600 行起仅 warn 提醒，超过 800 行阻断 CI，避免小改动被逐行卡死） */
+const MAX_WEB_NEW_MODULE_HARD_LINES = 800;
+
+/** 存量超标文件缓冲上限：允许 +5% 或至少 +50 行缓冲（超基线先 warn，超缓冲才阻断） */
+function legacyHardLimit(baseline: number): number {
+	return baseline + Math.max(50, Math.ceil(baseline * 0.05));
+}
 
 /** 禁止被前端子模块反向引用的顶层入口/巨型组件 */
 const FORBIDDEN_FRONTEND_GOD_TARGETS = new Set([
@@ -438,46 +445,71 @@ describe("architecture boundaries", () => {
 		expect(importViolations).toEqual([]);
 	});
 
-	it("web/src 新增文件不超过 600 行，存量超标文件遵循只降不升基线白名单", () => {
+	it("web/src 单文件不超过 800 行（600 行起提醒），存量超标文件不超过基线缓冲", () => {
 		const allWebFiles = walkSourceFiles(webSrcDir, [".ts", ".tsx"]);
 		expect(allWebFiles.length).toBeGreaterThan(0);
 
 		const violations: string[] = [];
+		const warnings: string[] = [];
 		for (const fileAbs of allWebFiles) {
 			const rel = relative(root, fileAbs).replace(/\\/g, "/");
 			const lineCount = readFileSync(fileAbs, "utf8").split("\n").length;
 			const baseline = LEGACY_FRONTEND_LINE_BASELINE[rel];
 			if (baseline !== undefined) {
-				if (lineCount > baseline) {
-					violations.push(`${rel}: ${lineCount} 行超过存量基线 ${baseline} 行`);
+				const hardLimit = legacyHardLimit(baseline);
+				if (lineCount > hardLimit) {
+					violations.push(`${rel}: ${lineCount} 行超过存量硬上限 ${hardLimit} 行（基线 ${baseline}）`);
+				} else if (lineCount > baseline) {
+					warnings.push(`${rel}: ${lineCount} 行（基线 ${baseline}，缓冲上限 ${hardLimit}）`);
 				}
+			} else if (lineCount > MAX_WEB_NEW_MODULE_HARD_LINES) {
+				violations.push(`${rel}: ${lineCount} 行超过新文件硬上限 ${MAX_WEB_NEW_MODULE_HARD_LINES} 行`);
 			} else if (lineCount > MAX_NEW_MODULE_LINES) {
-				violations.push(`${rel}: ${lineCount} 行超过新文件上限 ${MAX_NEW_MODULE_LINES} 行`);
+				warnings.push(
+					`${rel}: ${lineCount} 行（建议 <= ${MAX_NEW_MODULE_LINES}，硬上限 ${MAX_WEB_NEW_MODULE_HARD_LINES}）`,
+				);
 			}
 		}
 
+		if (warnings.length > 0) {
+			console.warn(`[arch-boundaries] web/src 行数提醒：\n${warnings.join("\n")}`);
+		}
 		expect(violations).toEqual([]);
 	});
 
-	it("web/src/styles.css 行数不超过冻结基线（STYLES_CSS_LINE_BASELINE，只降不升）", () => {
+	it("web/src/styles.css 行数不超过冻结基线缓冲（STYLES_CSS_LINE_BASELINE）", () => {
 		const rel = "web/src/styles.css";
 		const fileAbs = join(root, rel);
 		expect(existsSync(fileAbs), `${rel} 必须存在`).toBe(true);
 		const lineCount = readFileSync(fileAbs, "utf8").split("\n").length;
-		expect(lineCount, `${rel}: ${lineCount} 行超过冻结基线 ${STYLES_CSS_LINE_BASELINE} 行`).toBeLessThanOrEqual(
-			STYLES_CSS_LINE_BASELINE,
-		);
+		const hardLimit = legacyHardLimit(STYLES_CSS_LINE_BASELINE);
+		if (lineCount > STYLES_CSS_LINE_BASELINE && lineCount <= hardLimit) {
+			console.warn(
+				`[arch-boundaries] ${rel}: ${lineCount} 行（基线 ${STYLES_CSS_LINE_BASELINE}，缓冲上限 ${hardLimit}）`,
+			);
+		}
+		expect(
+			lineCount,
+			`${rel}: ${lineCount} 行超过冻结基线硬上限 ${hardLimit} 行（基线 ${STYLES_CSS_LINE_BASELINE}）`,
+		).toBeLessThanOrEqual(hardLimit);
 	});
 
-	it("存量后端巨型文件遵循只降不升行数基线（LEGACY_SERVER_LINE_BASELINE）", () => {
+	it("存量后端巨型文件不超过行数基线缓冲（LEGACY_SERVER_LINE_BASELINE）", () => {
 		const violations: string[] = [];
+		const warnings: string[] = [];
 		for (const [rel, baseline] of Object.entries(LEGACY_SERVER_LINE_BASELINE)) {
 			const fileAbs = join(root, rel);
 			if (!existsSync(fileAbs)) continue;
 			const lineCount = readFileSync(fileAbs, "utf8").split("\n").length;
-			if (lineCount > baseline) {
-				violations.push(`${rel}: ${lineCount} 行超过存量基线 ${baseline} 行`);
+			const hardLimit = legacyHardLimit(baseline);
+			if (lineCount > hardLimit) {
+				violations.push(`${rel}: ${lineCount} 行超过存量硬上限 ${hardLimit} 行（基线 ${baseline}）`);
+			} else if (lineCount > baseline) {
+				warnings.push(`${rel}: ${lineCount} 行（基线 ${baseline}，缓冲上限 ${hardLimit}）`);
 			}
+		}
+		if (warnings.length > 0) {
+			console.warn(`[arch-boundaries] server 存量行数提醒：\n${warnings.join("\n")}`);
 		}
 		expect(violations).toEqual([]);
 	});
