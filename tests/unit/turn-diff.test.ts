@@ -89,6 +89,7 @@ describe("domains/turn-diff 跨引擎实时汇总与撤回", () => {
 
 		const state = startTurnDiffCapture(dir, "conv-2", "turn-2", backupRoot);
 		await state.readyPromise;
+		state.startedAt = Date.now() + 10;
 
 		// 尚未改动时采样不清理备份目录
 		expect(await snapshotTurnDiff(state, { userMessageId: "u-2" })).toBeNull();
@@ -141,5 +142,41 @@ describe("domains/turn-diff 跨引擎实时汇总与撤回", () => {
 
 		saveTurnDiffs(dataDir, "pi:sess-1", []);
 		expect(loadTurnDiffs(dataDir, "pi:sess-1")).toEqual([]);
+	});
+
+	it("外部 CLI 在 tool_call 到达前已抢先落盘（非 Git 目录）时仍能正确识别新建与编辑并支持撤回", async () => {
+		const dir = makeTempDir("pi-turn-diff-late-");
+		const backupRoot = makeTempDir("pi-turn-diff-bak3-");
+		const newFile = join(dir, "test");
+		const editFile = join(dir, "existing.txt");
+		writeFileSync(editFile, "alpha\nbeta\n", "utf8");
+
+		// 模拟轮次开始（将 existing.txt 的修改时间拉回轮次开始之前）
+		const state = startTurnDiffCapture(dir, "conv-3", "turn-3", backupRoot);
+		await state.readyPromise;
+		state.startedAt = Date.now() - 1;
+
+		// 场景 1：外部 CLI 先把 /tmp/test 写到磁盘，随后才上报 write_file 事件
+		writeFileSync(newFile, "test\n", "utf8");
+		recordToolPreEdit(state, "write_file", { Path: newFile, Content: "test\n" });
+
+		// 场景 2：外部 CLI 先把 existing.txt 改掉，随后才上报 edit_file 事件
+		writeFileSync(editFile, "alpha\ngamma\n", "utf8");
+		recordToolPreEdit(state, "edit_file", { Path: editFile, Target: "beta", Replacement: "gamma" });
+
+		const live = await snapshotTurnDiff(state, { userMessageId: "u-3" });
+		expect(live?.files).toHaveLength(2);
+		const added = live?.files.find((f) => f.path === newFile);
+		const edited = live?.files.find((f) => f.path === editFile);
+		expect(added?.status).toBe("added");
+		expect(added?.additions).toBe(2);
+		expect(edited?.status).toBe("modified");
+		expect(edited?.additions).toBe(1);
+		expect(edited?.deletions).toBe(1);
+
+		const finalDiff = await finalizeTurnDiff(state, { userMessageId: "u-3" });
+		const reverted = await revertTurnFiles(finalDiff!);
+		expect(reverted.revertedCount).toBe(2);
+		expect(readFileSync(editFile, "utf8")).toBe("alpha\nbeta\n");
 	});
 });
