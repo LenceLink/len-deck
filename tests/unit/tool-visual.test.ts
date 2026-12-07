@@ -5,6 +5,7 @@ import {
 	FiCompass,
 	FiEdit2,
 	FiEdit3,
+	FiFilePlus,
 	FiFileText,
 	FiHelpCircle,
 	FiLayers,
@@ -62,10 +63,14 @@ describe("tool-visual — 跨引擎工具图标与色调", () => {
 		expect(toolIconClass("some_future_tool")).toBe("toolcall-icon tc-tone-default");
 		expect(iconType("bash")).toBe(FiTerminal);
 		expect(iconType("read")).toBe(FiFileText);
+		expect(iconType("patch")).toBe(FiFilePlus);
+		expect(iconType("apply_patch")).toBe(FiFilePlus);
 		expect(resolveToolVisual("bash").tone).toBe("exec");
 	});
 
-	it("语义归一化覆盖 codex / dsh 的工具名", () => {
+	it("语义归一化覆盖 pi / codex / dsh 的工具名", () => {
+		expect(resolveToolSemanticKind("ls")).toBe("search");
+		expect(resolveToolSemanticKind("find")).toBe("search");
 		expect(resolveToolSemanticKind("command_execution")).toBe("shell");
 		expect(resolveToolSemanticKind("file_change")).toBe("write");
 		expect(resolveToolSemanticKind("web_search")).toBe("search");

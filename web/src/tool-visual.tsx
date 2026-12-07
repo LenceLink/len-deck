@@ -51,7 +51,6 @@ function normalizeToolName(name: string): string {
 /** 规范名 → 图标/色调。规范名只用于内部查表，不直接暴露给业务代码。 */
 const CANONICAL_VISUALS: Record<string, ToolVisual> = {
 	bash: { icon: <FiTerminal />, tone: "exec" },
-	terminal: { icon: <FiTerminal />, tone: "exec" },
 	sftp: { icon: <FiServer />, tone: "exec" },
 	read: { icon: <FiFileText />, tone: "read" },
 	ls: { icon: <FiFolder />, tone: "read" },
@@ -118,8 +117,8 @@ const TOOL_NAME_ALIASES: Record<string, string> = {
 	edit: "edit",
 	editfile: "edit",
 	multiedit: "edit",
-	patch: "edit",
-	applypatch: "edit",
+	patch: "patch",
+	applypatch: "patch",
 	replacefilecontent: "edit",
 	multireplacefilecontent: "edit",
 	strreplaceeditor: "edit",

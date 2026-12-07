@@ -1374,7 +1374,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 
 		const killTimer = setTimeout(() => {
 			try {
-				if (proc.exitCode === null && !proc.killed) {
+				// 以 exitCode/signalCode 判定进程是否真正退出，避免 proc.killed 提前短路兜底
+				if (proc.exitCode === null && proc.signalCode === null) {
 					if (process.platform === "win32") {
 						if (proc.pid !== undefined) {
 							spawn("taskkill", ["/pid", String(proc.pid), "/t", "/f"], { windowsHide: true });
@@ -1387,6 +1388,24 @@ export class AgyAcpDriver extends BaseAgentDriver {
 						}
 					} else {
 						proc.kill("SIGTERM");
+					}
+					if (process.platform !== "win32") {
+						const forceKillTimer = setTimeout(() => {
+							try {
+								if (proc.exitCode === null && proc.signalCode === null) {
+									if (proc.pid !== undefined) {
+										try {
+											process.kill(-proc.pid, "SIGKILL");
+										} catch {
+											proc.kill("SIGKILL");
+										}
+									} else {
+										proc.kill("SIGKILL");
+									}
+								}
+							} catch {}
+						}, 1500);
+						forceKillTimer.unref?.();
 					}
 				}
 			} catch {}
@@ -2294,8 +2313,11 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		let sid: string;
 		try {
 			proc = await this.ensureAcpReady();
+			if (mySeq !== this.turnSeq) return;
 			({ sid, proc } = await this.prepareSession(proc, sink));
+			if (mySeq !== this.turnSeq) return;
 		} catch (err) {
+			if (mySeq !== this.turnSeq) return;
 			const msg = err instanceof Error ? err.message : String(err);
 			sink.onError(`无法启动 Antigravity ACP: ${msg}。请确保已安装 agy 并完成登录。`);
 			return;
@@ -2446,16 +2468,22 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			this.activeTurns.delete(sid);
 			this.mainTurnSessionId = null;
 			turn.resolve?.();
+			// 给 ACP Server 短暂优雅取消时间；若 2s 内被取消的 prompt RPC 仍挂起，强制重建进程
+			if (proc && turn.promptRpcId !== undefined) {
+				const cancelledRpcId = turn.promptRpcId;
+				const killFallback = setTimeout(() => {
+					if (this.activeProcess === proc && this.pendingRpcs.has(cancelledRpcId)) {
+						this.stopPersistentProcess();
+					}
+				}, 2000);
+				killFallback.unref?.();
+			}
+			return;
 		}
-		// 给 ACP Server 短暂优雅取消时间；仅当本次被取消的 prompt RPC 仍挂起时才重建进程
-		if (proc && turn?.promptRpcId !== undefined) {
-			const cancelledRpcId = turn.promptRpcId;
-			const killFallback = setTimeout(() => {
-				if (this.activeProcess === proc && this.pendingRpcs.has(cancelledRpcId)) {
-					this.stopPersistentProcess();
-				}
-			}, 5000);
-			killFallback.unref?.();
+		// 尚处于 initialize / session/new / session/load 准备阶段（尚未注册主回合），
+		// 若无其他活跃回合，直接停止挂起的常驻进程，避免准备完成后继续执行或卡死。
+		if (proc && this.activeTurns.size === 0 && (this.pendingRpcs.size > 0 || this.initPromise !== null)) {
+			this.stopPersistentProcess();
 		}
 	}
 

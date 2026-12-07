@@ -74,8 +74,10 @@ export function resolveToolSemanticKind(name: string): ToolSemanticKind {
 		case "glob":
 		case "grep":
 		case "grep_search":
+		case "find":
 		case "find_by_name":
 		case "search_files":
+		case "ls":
 		case "list_dir":
 		case "list_files":
 		case "search_web":

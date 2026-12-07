@@ -46,11 +46,7 @@ export const AGY_DEFAULT_MODELS: AgyModelOption[] = [
 	{ id: "gpt-oss-120b-medium", name: "GPT-OSS 120B (Medium)" },
 ];
 
-import {
-	getEngineIdleTimeoutMs,
-	touchPersistentEngine,
-	unregisterPersistentEngine,
-} from "../engine-idle-timeout.js";
+import { getEngineIdleTimeoutMs, touchPersistentEngine, unregisterPersistentEngine } from "../engine-idle-timeout.js";
 
 const AGY_EFFORT_LEVELS = new Set(["low", "medium", "high", "xhigh", "max"]);
 
@@ -173,7 +169,10 @@ export function cleanAgyToolOutput(text: string): string {
 }
 
 const AGY_SHARED_CACHE_TTL_MS = 60_000;
-const agyProbeCache = new Map<string, { value: { installed: boolean; version?: string; error?: string }; at: number }>();
+const agyProbeCache = new Map<
+	string,
+	{ value: { installed: boolean; version?: string; error?: string }; at: number }
+>();
 const inFlightAgyProbes = new Map<string, Promise<{ installed: boolean; version?: string; error?: string }>>();
 const agyModelsCache = new Map<string, { value: AgyModelOption[]; at: number }>();
 const inFlightAgyModels = new Map<string, Promise<AgyModelOption[]>>();
@@ -218,8 +217,7 @@ export function formatAgyUsageText(data: AgyUsageData | null | undefined): strin
 		}
 		const buckets = Array.isArray(g?.buckets) ? g.buckets : [];
 		for (const b of buckets) {
-			const pct =
-				typeof b?.remaining_fraction === "number" ? `${Math.round(b.remaining_fraction * 100)}%` : "—";
+			const pct = typeof b?.remaining_fraction === "number" ? `${Math.round(b.remaining_fraction * 100)}%` : "—";
 			const reset = b?.reset_time ? `（重置：${b.reset_time}）` : "";
 			lines.push(`- **${b?.name || b?.id || "Quota"}**: ${pct} ${reset}`.trim());
 		}
@@ -432,19 +430,17 @@ export class AgyDriver extends BaseAgentDriver {
 					args: ["models"],
 				});
 				const stdout = await new Promise<string>((resolve, reject) => {
-					execFile(
-						launch.file,
-						launch.args,
-						{ timeout: 8000, windowsHide: true, maxBuffer: 64 * 1024 },
-						(err, out) => {
-							if (err) reject(err);
-							else resolve(out);
-						},
-					);
+					execFile(launch.file, launch.args, { timeout: 8000, windowsHide: true, maxBuffer: 64 * 1024 }, (err, out) => {
+						if (err) reject(err);
+						else resolve(out);
+					});
 				});
 				const parsed: AgyModelOption[] = [];
 				for (const rawLine of stdout.split(/\r?\n/)) {
-					const line = rawLine.replace(/\r/g, "").replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").trim();
+					const line = rawLine
+						.replace(/\r/g, "")
+						.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "")
+						.trim();
 					const match = /^([a-z0-9][a-z0-9._-]+)\s+(.+)$/i.exec(line);
 					if (match) {
 						parsed.push({ id: match[1], name: match[2].trim() });
@@ -529,7 +525,9 @@ export class AgyDriver extends BaseAgentDriver {
 		} catch {}
 		const killTimer = setTimeout(() => {
 			try {
-				if (proc.exitCode === null && !proc.killed) {
+				// 不能用 !proc.killed：若前面回退调过 proc.kill("SIGINT")，Node 会立即置 killed=true，
+				// 即使子进程忽略 SIGINT 仍存活；应以 exitCode/signalCode 判定进程是否真正退出。
+				if (proc.exitCode === null && proc.signalCode === null) {
 					if (process.platform === "win32") {
 						if (proc.pid !== undefined) {
 							spawn("taskkill", ["/pid", String(proc.pid), "/t", "/f"], { windowsHide: true });
@@ -542,6 +540,24 @@ export class AgyDriver extends BaseAgentDriver {
 						}
 					} else {
 						proc.kill("SIGTERM");
+					}
+					if (process.platform !== "win32") {
+						const forceKillTimer = setTimeout(() => {
+							try {
+								if (proc.exitCode === null && proc.signalCode === null) {
+									if (proc.pid !== undefined) {
+										try {
+											process.kill(-proc.pid, "SIGKILL");
+										} catch {
+											proc.kill("SIGKILL");
+										}
+									} else {
+										proc.kill("SIGKILL");
+									}
+								}
+							} catch {}
+						}, 1500);
+						forceKillTimer.unref?.();
 					}
 				}
 			} catch {}
@@ -675,11 +691,7 @@ export class AgyDriver extends BaseAgentDriver {
 		return proc;
 	}
 
-	async sendPrompt(
-		prompt: string,
-		attachments: PromptAttachment[] | undefined,
-		sink: AgentEventSink,
-	): Promise<void> {
+	async sendPrompt(prompt: string, attachments: PromptAttachment[] | undefined, sink: AgentEventSink): Promise<void> {
 		if (this.compactingPromise) {
 			await this.compactingPromise.catch(() => {});
 		}
@@ -801,8 +813,7 @@ export class AgyDriver extends BaseAgentDriver {
 						if (output === undefined && step.conversation_id && typeof step.step_index === "number") {
 							output = this.readTranscriptStep(step.conversation_id, step.step_index)?.content;
 						}
-						const rawContent =
-							output === undefined ? "" : typeof output === "string" ? output : JSON.stringify(output);
+						const rawContent = output === undefined ? "" : typeof output === "string" ? output : JSON.stringify(output);
 						const content = cleanAgyToolOutput(rawContent);
 						sink.onToolEnd(callId, step.tool_info?.error ? { error: content } : { output: content });
 					}
@@ -1155,11 +1166,7 @@ export class AgyDriver extends BaseAgentDriver {
 	/**
 	 * 执行 Antigravity 驱动专属斜杠命令（/usage）
 	 */
-	override async execSlashCommand(
-		name: string,
-		_args: string,
-		context?: AgySlashCommandContext,
-	): Promise<boolean> {
+	override async execSlashCommand(name: string, _args: string, context?: AgySlashCommandContext): Promise<boolean> {
 		if (name !== "usage") {
 			return false;
 		}
