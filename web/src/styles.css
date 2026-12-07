@@ -23096,6 +23096,10 @@
 		white-space: normal;
 	}
 
+	.shared-readonly-hint {
+		margin: 0 var(--chat-inset) 8px;
+	}
+
 	.notify-actions {
 		display: flex;
 		justify-content: flex-end;

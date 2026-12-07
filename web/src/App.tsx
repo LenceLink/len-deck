@@ -2386,7 +2386,7 @@ export function App() {
 												</div>
 											))}
 											{sharedReadOnly ? (
-												<div className="sound-hint" role="status">
+												<div className="sound-hint shared-readonly-hint" role="status">
 													另一客户端正在对话中（只读观战），本轮结束后自动恢复输入；问题与审批仍可在上方操作。
 												</div>
 											) : (
