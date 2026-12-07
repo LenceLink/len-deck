@@ -615,11 +615,13 @@ describe("UniversalSession 会话模型自动恢复", () => {
 		expect(stateStore.getProjectModel("c1", cwd, "agy-acp")).toBe("agy-acp/gemini-4-neon-medium");
 		expect((session as any).activeConv.lastModel).toBe("agy-acp/gemini-4-neon-medium");
 
-		// 2) 用户手动切模型：立即更新 activeConv.lastModel 并落盘，切走再切回仍保持新模型
+		// 2) 用户手动切模型（带该模型的全局思考强度记忆）：立即同步更新并持久化 activeConv.lastModel 与 lastThinking
+		saveModelThinkingLevelToSettings("agy-acp/claude-sonnet-5-5-low", "high", testAgentDir);
 		await session.setModel("agy-acp/claude-sonnet-5-5-low");
 		await agyStore.flush();
 		const reloaded = await agyStore.loadConversation(cwd, "uconv-persisted");
 		expect(reloaded?.lastModel).toBe("agy-acp/claude-sonnet-5-5-low");
+		expect(reloaded?.lastThinking).toBe("high");
 
 		// 3) 空白未发言草稿上修改模型或思考强度，不应提前落盘生成空历史会话
 		await session.newChat();
@@ -643,6 +645,7 @@ describe("UniversalSession 会话模型自动恢复", () => {
 			createdAt: now - 2000,
 			updatedAt: now,
 			lastModel: "agy-acp/gemini-4-neon-medium",
+			lastThinking: "high",
 			messages: [{ id: "m-fg", role: "user", content: [{ type: "text", text: "old" }], timestamp: now - 1000 }],
 		});
 		await agyStore.saveConversation(cwd, {
@@ -652,10 +655,12 @@ describe("UniversalSession 会话模型自动恢复", () => {
 			createdAt: now - 3000,
 			updatedAt: now - 500,
 			lastModel: "agy-acp/claude-sonnet-5-5-low",
+			lastThinking: "medium",
 			messages: [{ id: "m-bg", role: "user", content: [{ type: "text", text: "bg" }], timestamp: now - 500 }],
 		});
 
 		const fgCalls: string[] = [];
+		const fgThinkingCalls: string[] = [];
 		const bgCalls: string[] = [];
 		const bgThinkingCalls: string[] = [];
 		const makeDriver = (setModelSink: string[], thinkingSink: string[], endModel?: string) =>
@@ -687,7 +692,7 @@ describe("UniversalSession 会话模型自动恢复", () => {
 				dispose: () => {},
 			}) as unknown as BaseAgentDriver;
 
-		const fgDriver = makeDriver(fgCalls, [], "agy-acp/gemini-4-hydrogen-medium");
+		const fgDriver = makeDriver(fgCalls, fgThinkingCalls, "agy-acp/gemini-4-hydrogen-medium");
 		const bgDriver = makeDriver(bgCalls, bgThinkingCalls);
 
 		const session = new UniversalSession({
@@ -703,12 +708,16 @@ describe("UniversalSession 会话模型自动恢复", () => {
 		});
 		await session.listModels();
 
-		// 1) 模拟内存中 currentModel 被异常污染为其他模型，发请求前强对齐门禁应以 conv.lastModel 为准
+		// 1) 模拟内存中 currentModel 与 thinkingLevel 被异常污染，发请求前强对齐门禁应以 conv.lastModel / lastThinking 为准
 		fgCalls.length = 0;
+		fgThinkingCalls.length = 0;
 		(session as any).currentModel = "agy-acp/claude-sonnet-5-5-low";
+		(session as any).thinkingLevel = "low";
 		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
 		await session.prompt("hello");
 		expect(fgCalls).toContain("agy-acp/gemini-4-neon-medium");
+		expect(fgThinkingCalls).toContain("high");
+		expect((session as any).thinkingLevel).toBe("high");
 		// 底层实际回报不同模型时：告警并将 streamMsg.model 与 conv.lastModel 对齐为真实模型，不留分裂
 		expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("[universal-session] 模型执行偏移 conv=uconv-fg"));
 		const fgConv = (session as any).conversations.get("uconv-fg");
@@ -725,8 +734,10 @@ describe("UniversalSession 会话模型自动恢复", () => {
 		expect(bgCalls).toContain("agy-acp/claude-sonnet-5-5-low");
 		expect(bgThinkingCalls.length).toBeGreaterThanOrEqual(1);
 
-		// 3) attachBgTurnToForeground 切回后台轮次时应同步调用被接管前台 driver（bgDriver）的 setModel
+		// 3) attachBgTurnToForeground 切回后台轮次时应同步调用被接管前台 driver（bgDriver）的 setModel 与 setThinkingLevel
 		bgCalls.length = 0;
+		bgThinkingCalls.length = 0;
+		(session as any).thinkingLevel = "low";
 		(session as any).isStreaming = false;
 		(session as any).turnConvId = null;
 		(session as any).bgTurns.set("uconv-bg", {
@@ -751,6 +762,25 @@ describe("UniversalSession 会话模型自动恢复", () => {
 		});
 		await session.switchConversation("uconv-bg");
 		expect(bgCalls[bgCalls.length - 1]).toBe("agy-acp/claude-sonnet-5-5-low");
+		expect(bgThinkingCalls[bgThinkingCalls.length - 1]).toBe("medium");
+		expect((session as any).thinkingLevel).toBe("medium");
+
+		// 4) 切回模型已下线（不在动态列表中）的历史会话时，虽不切模型但仍应恢复其 lastThinking
+		await agyStore.saveConversation(cwd, {
+			id: "uconv-removed-model",
+			title: "旧模型会话",
+			engine: "agy-acp",
+			createdAt: now - 4000,
+			updatedAt: now - 2000,
+			lastModel: "agy-acp/non-existent-legacy-model",
+			lastThinking: "high",
+			messages: [{ id: "m-old", role: "user", content: [{ type: "text", text: "old" }], timestamp: now - 2000 }],
+		});
+		(session as any).isStreaming = false;
+		(session as any).turnConvId = null;
+		(session as any).thinkingLevel = "low";
+		await session.switchConversation("uconv-removed-model");
+		expect((session as any).thinkingLevel).toBe("high");
 
 		session.dispose();
 	});

@@ -847,6 +847,17 @@ export class UniversalSession implements DispatchSession {
 		}
 	}
 
+	/** 将内存 thinkingLevel 与底层 driver.setThinkingLevel 收口到唯一同步出口，避免前后端思考强度分裂 */
+	private applyCurrentThinking(level: string, driver: BaseAgentDriver = this.driver): void {
+		if (!level) return;
+		if (driver === this.driver) {
+			this.thinkingLevel = level;
+		}
+		if (typeof driver.setThinkingLevel === "function") {
+			driver.setThinkingLevel(level);
+		}
+	}
+
 	/** 提取指定会话最后一次使用的模型 ID（优先 conv.lastModel，缺省时回溯最后一条 assistant 消息） */
 	private resolveConversationModelId(conv: UniversalConversation | null | undefined): string {
 		if (!conv) return "";
@@ -1706,8 +1717,16 @@ export class UniversalSession implements DispatchSession {
 		if (!isBgStart && turnModel && this.currentModel !== turnModel) {
 			this.currentModel = turnModel;
 		}
-		// 本轮实际使用的思考强度（前台与后台轮均取当前档位，后台 driver 在启动时已同步过）
-		const turnThinking = this.thinkingLevel;
+		// 本轮实际使用的思考强度：已有会话优先以 conv.lastThinking 为准并按本轮模型支持范围对齐，防止串台
+		const rawTurnThinking = conv.lastThinking || this.thinkingLevel;
+		const turnSupportedThinking = this.getAvailableThinkingLevels(turnModel);
+		const turnThinking =
+			turnSupportedThinking.length > 0
+				? clampThinkingLevelToAvailable(rawTurnThinking, turnSupportedThinking)
+				: rawTurnThinking;
+		if (!isBgStart && turnThinking && this.thinkingLevel !== turnThinking) {
+			this.thinkingLevel = turnThinking;
+		}
 		const turn = {
 			conv,
 			cwd: effectiveCwd,
@@ -2342,15 +2361,15 @@ export class UniversalSession implements DispatchSession {
 			};
 
 			try {
-				// 发请求前唯一强对齐门禁：无论前台复用还是 isBgStart 独立 driver，均确保底层模型与本轮 turn.model 一致
+				// 发请求前唯一强对齐门禁：无论前台复用还是 isBgStart 独立 driver，均确保底层模型与思考强度与本轮一致
 				if (turn.model && turnDriver.setModel) {
 					await turnDriver.setModel(turn.model).catch(() => {});
 				}
+				if (turn.thinking && typeof turnDriver.setThinkingLevel === "function") {
+					turnDriver.setThinkingLevel(turn.thinking);
+				}
 				if (isBgStart) {
 					restoreConversationPermissionMode(this.permModeCtx(turnDriver), conv);
-					if (typeof turnDriver.setThinkingLevel === "function") {
-						turnDriver.setThinkingLevel(turn.thinking);
-					}
 				}
 				// Must return: async sink methods (onApprovalRequest wiring, future ones) rely on
 				// the value/promise; the original form swallowed it, so callers waited forever.
@@ -2716,6 +2735,10 @@ export class UniversalSession implements DispatchSession {
 		);
 		if (resumedModel) {
 			void this.applyCurrentModel(resumedModel);
+		}
+		const resumedThinking = bgTurn.thinking || bgTurn.conv.lastThinking;
+		if (resumedThinking) {
+			this.applyCurrentThinking(resumedThinking);
 		}
 		return bgTurn;
 	}
@@ -4395,12 +4418,39 @@ export class UniversalSession implements DispatchSession {
 	): Promise<void> {
 		if (!conv) return;
 		if (restoreConversationPermissionMode(this.permModeCtx(), conv)) this.pushClaudePermission();
+		const restoreThinkingForConv = (stateChangedSoFar: boolean): void => {
+			// 思考强度跟会话走：优先该会话上一次实际使用的档位（用户手动改过就以改后的为准），
+			// 老会话没记录时回落全局记忆（按模型 → 全局默认），最后统一 clamp 到当前模型支持的档位。
+			const desiredThinking =
+				conv.lastThinking ??
+				(this.currentModel ? getModelThinkingLevelFromSettings(this.currentModel, this.agentDir) : undefined) ??
+				this.thinkingLevel;
+			const supportedThinking = this.getAvailableThinkingLevels(this.currentModel);
+			const nextThinking =
+				supportedThinking.length > 0
+					? clampThinkingLevelToAvailable(desiredThinking, supportedThinking)
+					: desiredThinking;
+			let changed = stateChangedSoFar;
+			if (nextThinking !== this.thinkingLevel) {
+				this.applyCurrentThinking(nextThinking);
+				changed = true;
+			}
+			if (changed && opts?.flushAfter && !this.switchingProject && !this.disposed && this.activeConvId === conv.id) {
+				this.flushSnapshot();
+			}
+		};
 		const rawConvModel = this.resolveConversationModelId(conv);
 		const rawTarget =
 			rawConvModel || (conv.messages.length === 0 ? this.resolveNewChatModel() : this.resolveProjectDefaultModel());
-		if (!rawTarget) return;
+		if (!rawTarget) {
+			restoreThinkingForConv(false);
+			return;
+		}
 		const targetModel = this.normalizeModelForCurrentDriver(rawTarget);
-		if (!targetModel) return;
+		if (!targetModel) {
+			restoreThinkingForConv(false);
+			return;
+		}
 		// 仅当已拉取过完整动态模型列表且目标是会话历史模型时才按 modelsMap 过滤；静态种子列表可能缺少新模型，禁止在 listModels 完成前静默丢弃
 		if (
 			rawConvModel &&
@@ -4409,6 +4459,7 @@ export class UniversalSession implements DispatchSession {
 			this.modelsMap.size > 0 &&
 			!this.modelsMap.has(targetModel)
 		) {
+			restoreThinkingForConv(false);
 			return;
 		}
 		const prevModel = this.currentModel;
@@ -4418,25 +4469,7 @@ export class UniversalSession implements DispatchSession {
 			await this.applyCurrentModel(targetModel);
 			stateChanged = true;
 		}
-		// 思考强度跟会话走：优先该会话上一次实际使用的档位（用户手动改过就以改后的为准），
-		// 老会话没记录时回落全局记忆（按模型 → 全局默认），最后统一 clamp 到当前模型支持的档位。
-		const desiredThinking =
-			conv.lastThinking ??
-			(this.currentModel ? getModelThinkingLevelFromSettings(this.currentModel, this.agentDir) : undefined) ??
-			this.thinkingLevel;
-		const supportedThinking = this.getAvailableThinkingLevels(this.currentModel);
-		const nextThinking =
-			supportedThinking.length > 0
-				? clampThinkingLevelToAvailable(desiredThinking, supportedThinking)
-				: desiredThinking;
-		if (nextThinking !== this.thinkingLevel) {
-			this.thinkingLevel = nextThinking;
-			if (typeof this.driver.setThinkingLevel === "function") this.driver.setThinkingLevel(nextThinking);
-			stateChanged = true;
-		}
-		if (stateChanged && opts?.flushAfter && !this.switchingProject && !this.disposed && this.activeConvId === conv.id) {
-			this.flushSnapshot();
-		}
+		restoreThinkingForConv(stateChanged);
 		if (!opts?.silent) {
 			this.lastAnnouncedModel = targetModel;
 			if (prevAnnounced !== targetModel) {
@@ -5794,17 +5827,6 @@ export class UniversalSession implements DispatchSession {
 				this.stateStore.saveNewChatModel(modelId, this.engine);
 			}
 		}
-		if (!opts?.silent) {
-			// 手动切换模型即成为当前会话的新基线，避免未发完一轮就切走/刷新时被旧 lastModel 盖回
-			const conv = this.activeConv;
-			if (conv) {
-				conv.lastModel = modelId;
-				if (!conv.isEphemeral && !this.unpersistedConvIds.has(conv.id)) {
-					conv.updatedAt = Date.now();
-					this.store.queueWrite(this.cwd, conv);
-				}
-			}
-		}
 		if (this.driver.setModel) {
 			await this.driver.setModel(modelId);
 		}
@@ -5819,10 +5841,18 @@ export class UniversalSession implements DispatchSession {
 				this.thinkingLevel = clamped;
 			}
 		}
-		if (typeof this.driver.setThinkingLevel === "function") {
-			this.driver.setThinkingLevel(this.thinkingLevel);
-		}
+		this.applyCurrentThinking(this.thinkingLevel);
 		if (!opts?.silent) {
+			// 手动切换模型（及随之调整的思考强度）即成为当前会话的新基线，避免未发完一轮就切走/刷新时被旧值盖回
+			const conv = this.activeConv;
+			if (conv) {
+				conv.lastModel = modelId;
+				conv.lastThinking = this.thinkingLevel;
+				if (!conv.isEphemeral && !this.unpersistedConvIds.has(conv.id)) {
+					conv.updatedAt = Date.now();
+					this.store.queueWrite(this.cwd, conv);
+				}
+			}
 			this.lastAnnouncedModel = modelId;
 			const info = this.resolveCurrentModelInfo();
 			this.emitNotice("info", `已切换到模型：${info.name}`, `Switched to model: ${info.name}`);
