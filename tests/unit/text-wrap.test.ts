@@ -198,6 +198,20 @@ describe("卡片头右端按钮列（窄屏对齐 / 不外溢）", () => {
 		},
 	);
 
+	it(".toolcall-out-badge 固定尺寸且不参与压缩（图标溢出会盖住后面的执行时长）", () => {
+		const body = bodyOf(".toolcall-out-badge");
+		expect(body, ".toolcall-out-badge 在 styles.css 里没有声明").not.toBe("");
+		expect(/flex\s*:\s*none/.test(body), ".toolcall-out-badge 必须 flex: none，否则窄屏会被压扁而 SVG 仍溢出").toBe(
+			true,
+		);
+		expect(/width\s*:\s*11px/.test(body), ".toolcall-out-badge 缺固定宽度 11px").toBe(true);
+		expect(/height\s*:\s*11px/.test(body), ".toolcall-out-badge 缺固定高度 11px").toBe(true);
+		const svg = bodyOf(".toolcall-out-badge svg");
+		expect(svg, ".toolcall-out-badge svg 在 styles.css 里没有声明").not.toBe("");
+		expect(/width\s*:\s*10px/.test(svg), ".toolcall-out-badge svg 缺固定宽度 10px").toBe(true);
+		expect(/height\s*:\s*10px/.test(svg), ".toolcall-out-badge svg 缺固定高度 10px").toBe(true);
+	});
+
 	it("工具卡头不折行（红线），窄屏靠收紧间距与地板放下一行", () => {
 		const body = bodyOf(".toolcall .chead");
 		expect(body, ".toolcall .chead 在 styles.css 里没有声明").not.toBe("");

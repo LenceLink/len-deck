@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { FiAlertTriangle, FiEdit3, FiHelpCircle, FiInfo } from "react-icons/fi";
 import { Modal } from "./Modal";
 import { useT } from "../i18n";
 
@@ -59,7 +60,10 @@ function dispatchNext() {
 	hostListener?.(activeDialog);
 }
 
-function enqueueDialog<T>(makeReq: (id: number, resolve: (value: T) => void) => DialogRequest, fallback: () => T): Promise<T> {
+function enqueueDialog<T>(
+	makeReq: (id: number, resolve: (value: T) => void) => DialogRequest,
+	fallback: () => T,
+): Promise<T> {
 	if (!hostListener || typeof document === "undefined") {
 		return Promise.resolve(fallback());
 	}
@@ -149,17 +153,27 @@ export function AppDialogHost() {
 	};
 
 	const title =
-		current.options?.title ||
-		(current.kind === "prompt" ? "输入" : current.kind === "alert" ? "提示" : "确认");
+		current.options?.title || (current.kind === "prompt" ? "输入" : current.kind === "alert" ? "提示" : "确认");
 	const confirmLabel = current.options?.confirmText || t("confirm") || "确定";
-	const cancelLabel =
-		current.kind !== "alert" ? current.options?.cancelText || t("cancel") || "取消" : "";
+	const cancelLabel = current.kind !== "alert" ? current.options?.cancelText || t("cancel") || "取消" : "";
+	const isDanger = current.kind === "confirm" && Boolean(current.options?.danger);
+	// 按弹窗语义给头部配图标：危险确认用警示三角，其余用对应语义图标。
+	const dialogIcon = isDanger ? (
+		<FiAlertTriangle />
+	) : current.kind === "prompt" ? (
+		<FiEdit3 />
+	) : current.kind === "alert" ? (
+		<FiInfo />
+	) : (
+		<FiHelpCircle />
+	);
 
 	return (
 		<Modal
 			open
-			className="app-dialog-modal"
+			className={`app-dialog-modal${isDanger ? " is-danger" : ""}`}
 			title={title}
+			icon={dialogIcon}
 			onClose={() => finish(current.kind === "confirm" ? false : null)}
 		>
 			<form
