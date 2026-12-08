@@ -301,6 +301,21 @@ function LoadedSettingsModal({
 	}, [narrow]);
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const pendingScrollTitleRef = useRef<string | null>(null);
+	// 同一页签内重复点击搜索结果也要能再次定位，因此用自增序号强制重跑滚动 effect。
+	const [searchJumpNonce, setSearchJumpNonce] = useState(0);
+	const searchHitElRef = useRef<HTMLElement | null>(null);
+	const searchHitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+	// 清理搜索定位高亮，避免切页签或关闭弹窗后残留。
+	const clearSearchHit = () => {
+		if (searchHitTimerRef.current) {
+			clearTimeout(searchHitTimerRef.current);
+			searchHitTimerRef.current = null;
+		}
+		searchHitElRef.current?.classList.remove("settings-search-hit");
+		searchHitElRef.current = null;
+	};
+
 	useEffect(() => {
 		const targetTitle = pendingScrollTitleRef.current;
 		if (!targetTitle) {
@@ -312,19 +327,36 @@ function LoadedSettingsModal({
 			const container = bodyRef.current;
 			if (!container) return;
 			const needle = targetTitle.toLowerCase();
-			const candidates = container.querySelectorAll<HTMLElement>(
-				".set-row, .set-field, .set-section-title, .set-field-label",
-			);
-			for (const el of candidates) {
-				if ((el.textContent ?? "").toLowerCase().includes(needle)) {
-					el.scrollIntoView({ behavior: "smooth", block: "center" });
-					return;
+			// 优先匹配行标题，再上溯到整行，避免只高亮一行里的一小段文字。
+			const labels = container.querySelectorAll<HTMLElement>(".set-row-name, .set-field-label, .set-section-title");
+			let target: HTMLElement | null = null;
+			for (const label of labels) {
+				if ((label.textContent ?? "").toLowerCase().includes(needle)) {
+					target = label.closest<HTMLElement>(".set-row") ?? label;
+					break;
 				}
 			}
-			container.scrollTo({ top: 0 });
+			if (!target) {
+				container.scrollTo({ top: 0 });
+				return;
+			}
+			target.scrollIntoView({ behavior: "smooth", block: "center" });
+			clearSearchHit();
+			searchHitElRef.current = target;
+			// 先移除再加类并强制重排，确保同一元素连续命中时动画也能重新播放。
+			target.classList.remove("settings-search-hit");
+			void target.offsetWidth;
+			target.classList.add("settings-search-hit");
+			searchHitTimerRef.current = setTimeout(() => {
+				target.classList.remove("settings-search-hit");
+				if (searchHitElRef.current === target) searchHitElRef.current = null;
+				searchHitTimerRef.current = null;
+			}, 2200);
 		});
 		return () => cancelAnimationFrame(raf);
-	}, [tab]);
+	}, [tab, searchJumpNonce]);
+
+	useEffect(() => clearSearchHit, []);
 	const railRef = useRef<HTMLElement>(null);
 	// 拉取随手问可用模型列表，供「思考过程翻译模型」下拉选择复用
 	const [qaModels, setQaModels] = useState<Array<{ provider: string; id: string; label: string }> | null>(null);
@@ -1054,6 +1086,8 @@ function LoadedSettingsModal({
 		const hitItem = tabSearchQuery.trim() ? matchedItemByTab[nextTab] : undefined;
 		pendingScrollTitleRef.current = hitItem ?? null;
 		setTab(nextTab);
+		// 目标页签与当前页签相同时 tab 不变，必须用 nonce 触发定位 effect。
+		if (hitItem) setSearchJumpNonce((n) => n + 1);
 		if (narrow) setMobileHome(false);
 	};
 

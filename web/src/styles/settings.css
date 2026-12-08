@@ -631,6 +631,32 @@
 		flex-shrink: 0;
 	}
 
+/* 设置搜索定位高亮：从搜索结果进入二级页时，目标行短暂闪烁，便于在长列表中一眼找到 */
+@keyframes settings-search-hit {
+	0%,
+	25% {
+		background-color: color-mix(in srgb, var(--accent) 16%, transparent);
+		box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent);
+	}
+	100% {
+		background-color: transparent;
+		box-shadow: 0 0 0 2px transparent;
+	}
+}
+
+.settings-search-hit {
+	border-radius: 10px;
+	animation: settings-search-hit 1.8s ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.settings-search-hit {
+		background-color: color-mix(in srgb, var(--accent) 16%, transparent);
+		box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 60%, transparent);
+		animation: none;
+	}
+}
+
 .settings-modal .set-catalog-row + .set-catalog-row {
 		margin-top: 0;
 	}
