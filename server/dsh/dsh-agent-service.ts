@@ -2179,20 +2179,63 @@ export class DshClientSession {
 		} catch {}
 	}
 
+	private createOptimisticUserMessage(
+		conv: DshConversation,
+		text: string,
+		attachments?: PromptAttachment[],
+	): UiMessage {
+		const seq = conv.deltaSeq ?? 0;
+		conv.deltaSeq = seq + 1;
+		return {
+			id: `u-pending-${Date.now()}-${seq}`,
+			role: "user",
+			content: [
+				{ type: "text", text },
+				...(Array.isArray(attachments)
+					? attachments.filter((a) => a.imageData).map((a) => ({ type: "image" as const, dataUrl: a.imageData! }))
+					: []),
+			],
+			timestamp: Date.now(),
+			details: {
+				quotes: (attachments ?? [])
+					.filter((a) => a.mode === "quote")
+					.map((a) => readTextQuote(a.quote))
+					.filter((q) => q !== null),
+			},
+		};
+	}
+
+	private removeOptimisticMessage(conv: DshConversation, optimisticId?: string): void {
+		if (!optimisticId) return;
+		const optIdx = conv.messages.findIndex((m) => m.id === optimisticId);
+		if (optIdx !== -1) {
+			conv.messages.splice(optIdx, 1);
+			conv.messageIds.delete(optimisticId);
+		}
+	}
+
 	private async promptConv(
 		conv: DshConversation,
 		text: string,
 		attachments?: PromptAttachment[],
 		_queue = false,
 		sysPrefix = "",
+		existingOptimisticId?: string,
 	): Promise<void> {
-		if (this.switchingWorkspace) return;
+		if (this.switchingWorkspace) {
+			this.removeOptimisticMessage(conv, existingOptimisticId);
+			return;
+		}
 		const generation = this.workspaceGeneration;
-		let optimisticId: string | undefined;
+		let optimisticId: string | undefined = existingOptimisticId;
 		let followUpAdded = false;
 		try {
 			assertEngineWorkspaceSupported(this.sandboxes, conv.cwd, "dsh");
-			if (this.quiesceBlocked()) return;
+			if (this.quiesceBlocked()) {
+				this.removeOptimisticMessage(conv, optimisticId);
+				this.flushSnapshot(true);
+				return;
+			}
 			startTurnTiming(conv);
 			conv.promptedSinceActive = true;
 			conv.lastEventAt = Date.now();
@@ -2202,9 +2245,15 @@ export class DshClientSession {
 					conv.assignedGen = this.runtimeGen;
 				} catch {}
 			}
-			if (this.switchingWorkspace || generation !== this.workspaceGeneration) return;
+			if (this.switchingWorkspace || generation !== this.workspaceGeneration) {
+				this.removeOptimisticMessage(conv, optimisticId);
+				return;
+			}
 			await this.ensurePermissionDefault(conv);
-			if (this.switchingWorkspace || generation !== this.workspaceGeneration) return;
+			if (this.switchingWorkspace || generation !== this.workspaceGeneration) {
+				this.removeOptimisticMessage(conv, optimisticId);
+				return;
+			}
 			this.flushSnapshot();
 			const allSkills = [
 				...this.skillsCache.map((s) => ({
@@ -2223,30 +2272,20 @@ export class DshClientSession {
 				sysPrefix ? `${sysPrefix}${promptText}` : promptText,
 				effectiveAttachments,
 			);
-			if (this.switchingWorkspace || generation !== this.workspaceGeneration || conv.cwd !== this.cwd) return;
-			const optimistic: UiMessage = {
-				id: `u-pending-${Date.now()}-${conv.deltaSeq++}`,
-				role: "user",
-				content: [
-					{ type: "text", text },
-					...(Array.isArray(attachments)
-						? attachments.filter((a) => a.imageData).map((a) => ({ type: "image" as const, dataUrl: a.imageData! }))
-						: []),
-				],
-				timestamp: Date.now(),
-				details: {
-					quotes: (attachments ?? [])
-						.filter((a) => a.mode === "quote")
-						.map((a) => readTextQuote(a.quote))
-						.filter((q) => q !== null),
-				},
-			};
-			optimisticId = optimistic.id;
-			this.appendMessage(conv, optimistic);
-			if (!conv.isStreaming) {
-				this.startDshTurnDiff(conv, optimistic.id, text);
+			if (this.switchingWorkspace || generation !== this.workspaceGeneration || conv.cwd !== this.cwd) {
+				this.removeOptimisticMessage(conv, optimisticId);
+				return;
 			}
-			if (conv.isStreaming) {
+			if (!optimisticId) {
+				const optimistic = this.createOptimisticUserMessage(conv, text, attachments);
+				optimisticId = optimistic.id;
+				this.appendMessage(conv, optimistic);
+			}
+			const alreadyStreaming = conv.isStreaming && !existingOptimisticId;
+			if (!alreadyStreaming) {
+				this.startDshTurnDiff(conv, optimisticId, text);
+			}
+			if (alreadyStreaming) {
 				conv.queue.followUp.push(text);
 				followUpAdded = true;
 				this.flushSnapshot();
@@ -2263,7 +2302,12 @@ export class DshClientSession {
 				this.emitConversations();
 			}
 		} catch (err) {
-			if (!conv.isStreaming) finishTurnTiming(conv);
+			if (existingOptimisticId) {
+				conv.isStreaming = false;
+				delete conv.turnTiming;
+			} else if (!conv.isStreaming) {
+				finishTurnTiming(conv);
+			}
 			if (optimisticId) {
 				const optIdx = conv.messages.findIndex((m) => m.id === optimisticId);
 				if (optIdx !== -1) {
@@ -5303,11 +5347,18 @@ export class DshClientSession {
 			const log = readSessionLog(file);
 			const eventIndex = log.events.findIndex((e) => e.type === "user/message" && `u-${e.data.id}` === messageId);
 			if (!log.header || eventIndex < 0) throw new Error("Question not found in persisted DSH history");
-			const saved =
-				[{ ...log.header, type: "session" }, ...log.events.slice(0, eventIndex)]
-					.map((e) => JSON.stringify(e))
-					.join("\n") + "\n";
-			await writeAtomic(file, file.endsWith(".zstd") ? zstdCompressSync(Buffer.from(saved)) : saved, { fsync: true });
+			const headerLine = `${JSON.stringify({ ...log.header, type: "session" })}\n`;
+			const keptBody = log.events
+				.slice(0, eventIndex)
+				.map((e) => `${JSON.stringify(e)}\n`)
+				.join("");
+			// DSH .zstd 日志要求多帧结构且第一帧必须严格只有一行 header，后续事件单独成帧
+			const payload = file.endsWith(".zstd")
+				? keptBody
+					? Buffer.concat([zstdCompressSync(Buffer.from(headerLine)), zstdCompressSync(Buffer.from(keptBody))])
+					: zstdCompressSync(Buffer.from(headerLine))
+				: headerLine + keptBody;
+			await writeAtomic(file, payload, { fsync: true });
 			let cutIdx = idx;
 			while (
 				cutIdx > 0 &&
@@ -5324,16 +5375,44 @@ export class DshClientSession {
 			delete conv.turnTiming;
 			conv.queue.steering.length = 0;
 			conv.queue.followUp.length = 0;
+			// 截断后立即插入乐观用户消息并进入 working 状态，避免等待 runtime 重启与恢复期间界面空白或无运行反馈
+			const optimistic = this.createOptimisticUserMessage(conv, text, attachments);
+			let pendingOptimisticId: string | undefined = optimistic.id;
+			this.appendMessage(conv, optimistic);
+			conv.isStreaming = true;
+			startTurnTiming(conv);
 			this.flushSnapshot(true);
-			await runtime.start();
-			if (!current()) return;
-			await resumeDshSdkSession(
-				runtime as unknown as { _request(method: string, params: unknown): Promise<unknown> },
-				sessionId,
-			);
-			if (!current()) return;
-			conv.fromDisk = false;
-			await this.promptConv(conv, text, attachments);
+			try {
+				await runtime.start();
+				if (!current()) {
+					conv.isStreaming = false;
+					delete conv.turnTiming;
+					this.removeOptimisticMessage(conv, pendingOptimisticId);
+					return;
+				}
+				await resumeDshSdkSession(
+					runtime as unknown as { _request(method: string, params: unknown): Promise<unknown> },
+					sessionId,
+				);
+				if (!current()) {
+					conv.isStreaming = false;
+					delete conv.turnTiming;
+					this.removeOptimisticMessage(conv, pendingOptimisticId);
+					return;
+				}
+				conv.fromDisk = false;
+				const handedOverId = pendingOptimisticId;
+				pendingOptimisticId = undefined;
+				await this.promptConv(conv, text, attachments, false, "", handedOverId);
+			} catch (err) {
+				if (pendingOptimisticId) {
+					conv.isStreaming = false;
+					delete conv.turnTiming;
+					this.removeOptimisticMessage(conv, pendingOptimisticId);
+					this.flushSnapshot(true);
+				}
+				throw err;
+			}
 			this.emitConversations();
 			this.flushSnapshot(true);
 		} catch (err) {

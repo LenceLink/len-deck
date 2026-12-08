@@ -73,8 +73,15 @@ it.each([false, true])("rebuilds the same DSH session and recovers the runtime (
 		expect(conv.sessionId).toBe("sid");
 		expect(session.activeId).toBe("other");
 		expect(runtime._request).toHaveBeenCalledWith("session/resume", { sessionId: "sid" });
-		expect(promptConv).toHaveBeenCalledWith(conv, "edited", attachments);
-		expect(conv.messages.map((m) => m.id)).toEqual(["u-old", "answer"]);
+		expect(promptConv).toHaveBeenCalledWith(
+			conv,
+			"edited",
+			attachments,
+			false,
+			"",
+			expect.stringMatching(/^u-pending-\d+-\d+$/),
+		);
+		expect(conv.messages.map((m) => m.id)).toEqual(["u-old", "answer", expect.stringMatching(/^u-pending-\d+-\d+$/)]);
 		expect(conv.queue).toEqual({ steering: [], followUp: [] });
 		expect(
 			readFileSync(file, "utf8")

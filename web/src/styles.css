@@ -5815,9 +5815,10 @@
 		-webkit-user-select: none;
 	}
 
+	/* .statusbar 与 .statusbar-left 均为 overflow: hidden，::after 气泡本体会被裁切，
+	 * 仅露出向下扩散的 box-shadow 覆盖左侧相邻项；底栏按钮已有原生 title 提示，此处禁用伪元素气泡。 */
 	.statusbar [data-tip]::after {
-		top: auto;
-		bottom: calc(100% + 6px);
+		display: none;
 	}
 
 	.status-dot {

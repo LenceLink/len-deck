@@ -273,6 +273,7 @@ interface AcpActiveTurn {
 	toolCallMeta?: Map<string, { name: string; args: Record<string, unknown> }>;
 	transcriptPath?: string;
 	transcriptOffset?: number;
+	lastToolReconcileSize?: number;
 	pendingHookCheck?: boolean;
 	seenHookSteps?: Set<number>;
 	hookRetryTimers?: Set<ReturnType<typeof setTimeout>>;
@@ -289,6 +290,36 @@ function clearAgyHookRetryTimers(turn: { hookRetryTimers?: Set<ReturnType<typeof
 		clearTimeout(timer);
 	}
 	turn.hookRetryTimers.clear();
+}
+
+/**
+ * 流式期间对账未收到 ACP 结束事件的工具调用：仅在 transcript.jsonl 文件增长且已落盘对应完成记录时补发 onToolEnd，绝不盲关运行中工具。
+ */
+export function reconcilePendingAgyTools(turn: AcpActiveTurn): void {
+	if (!turn.sink || !turn.sessionId || !turn.transcriptPath || turn.aborted || turn.completed) return;
+	const pendingIds: string[] = [];
+	for (const callId of turn.seenToolStarts) {
+		if (!turn.seenToolEnds.has(callId)) pendingIds.push(callId);
+	}
+	if (pendingIds.length === 0) return;
+
+	let size = 0;
+	try {
+		size = statSync(turn.transcriptPath).size;
+	} catch {
+		return;
+	}
+	if (size === turn.lastToolReconcileSize) return;
+	turn.lastToolReconcileSize = size;
+
+	for (const callId of pendingIds) {
+		const meta = turn.toolCallMeta?.get(callId);
+		if (!meta?.name) continue;
+		const res = findLatestToolOutput(turn.sessionId, meta.name, meta.args, { requireAllSettled: true });
+		if (!res.found) continue;
+		turn.seenToolEnds.add(callId);
+		turn.sink.onToolEnd(callId, { output: res.output || turn.pendingToolOutputs.get(callId) || "" });
+	}
 }
 
 /**
@@ -321,6 +352,7 @@ function scheduleAgyHookBackfill(turn: AcpActiveTurn): void {
 export function flushPendingAgyHookEvents(turn: {
 	transcriptPath?: string;
 	transcriptOffset?: number;
+	lastToolReconcileSize?: number;
 	pendingHookCheck?: boolean;
 	seenHookSteps?: Set<number>;
 	sink: AgentEventSink | null;
@@ -2035,11 +2067,16 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		if (!sink) return;
 		const kind = String(update.sessionUpdate ?? "");
 
+		const isBoundaryEvent =
+			kind === "agent_thought_chunk" || kind === "tool_call" || (kind === "agent_message_chunk" && !turn.inTextBlock);
+
+		// 在新一轮思考/正文首片/新工具调用到来前，对账已在 transcript.jsonl 落盘完成但 ACP 漏发结束事件的旧工具
+		if (isBoundaryEvent) {
+			reconcilePendingAgyTools(turn);
+		}
+
 		// 在新一轮思考/正文首片/工具调用开始前检查 Hook 注入，避免在流式正文块中途插队割裂文本
-		if (
-			turn.pendingHookCheck &&
-			(kind === "agent_thought_chunk" || kind === "tool_call" || (kind === "agent_message_chunk" && !turn.inTextBlock))
-		) {
+		if (turn.pendingHookCheck && isBoundaryEvent) {
 			const emitted = flushPendingAgyHookEvents(turn);
 			// 若 transcript 落盘滞后导致首帧未扫到，不阻塞流式输出，改由阶梯异步补扫捕获并按锚点原地插回
 			if (emitted === 0 && turn.transcriptPath) {

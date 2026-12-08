@@ -76,30 +76,38 @@ export function toolResultEventToUiMessage(
 		message?: {
 			content?: DshContentBlock[];
 			time?: number;
+			toolCallId?: string;
+			source?: { callId?: string };
+			isError?: boolean;
 		};
+		isError?: boolean;
 	},
 	eventTime?: number,
 ): UiMessage | null {
 	const blocks = Array.isArray(data.message?.content) ? data.message!.content! : [];
-	const tr = blocks.find((b) => b?.type === "tool-result") as
+	// 兼容旧版嵌套 tool-result 块与 DSH v4 顶层 toolCallId + content 两种结构
+	const nested = blocks.find((b) => b?.type === "tool-result") as
 		| {
 				toolCallId?: string;
 				content?: DshContentBlock[];
 				isError?: boolean;
 		  }
 		| undefined;
-	if (!tr) return null;
-	const raw = (Array.isArray(tr.content) ? tr.content : [])
+	const toolCallId = nested?.toolCallId ?? data.message?.toolCallId ?? data.message?.source?.callId;
+	if (!nested && !toolCallId) return null;
+	const contentBlocks = nested ? (Array.isArray(nested.content) ? nested.content : []) : blocks;
+	const isError = nested ? nested.isError === true : data.message?.isError === true || data.isError === true;
+	const raw = contentBlocks
 		.map((c) => (c?.type === "text" ? String(c.text ?? "") : "[image result]"))
 		.filter((t) => t !== undefined && t !== null)
 		.join("\n");
 	const { text, truncated } = truncate(raw, TOOL_OUTPUT_CAP);
 	return {
-		id: `t-${tr.toolCallId}`,
+		id: `t-${toolCallId}`,
 		role: "toolResult",
 		content: [{ type: "text", text, truncated }],
-		toolCallId: tr.toolCallId,
-		isError: tr.isError === true,
+		toolCallId,
+		isError,
 		timestamp: data.message?.time ?? eventTime,
 	};
 }

@@ -2,7 +2,11 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { findLatestReadFileOutput, findLatestToolOutput } from "../../server/universal/agy-session-sync.js";
+import {
+	findLatestReadFileOutput,
+	findLatestToolOutput,
+	getAgyTranscriptPath,
+} from "../../server/universal/agy-session-sync.js";
 import { AgyAcpDriver } from "../../server/universal/drivers/agy-acp.js";
 
 function writeTranscript(homeDir: string, convId: string, steps: Array<Record<string, unknown>>): void {
@@ -87,9 +91,7 @@ describe("agy-acp 通用工具输出回填", () => {
 			found: true,
 			output: "",
 		});
-		expect(findLatestReadFileOutput(convId, { Path: "/tmp/a.ts", StartLine: 1, EndLine: 10 })).toBe(
-			"1: const a = 1;",
-		);
+		expect(findLatestReadFileOutput(convId, { Path: "/tmp/a.ts", StartLine: 1, EndLine: 10 })).toBe("1: const a = 1;");
 		// 不存在的工具返回 found: false
 		expect(findLatestToolOutput(convId, "schedule", { Prompt: "x" })).toEqual({
 			found: false,
@@ -161,5 +163,118 @@ describe("agy-acp 通用工具输出回填", () => {
 				res: { output: "The Google Antigravity IDE is built on Electron." },
 			},
 		]);
+	});
+
+	it("findLatestToolOutput(requireAllSettled=true) 在同回合同名同参仍有未落盘调用时不误判完成", () => {
+		const convId = "conv-require-settled";
+		writeTranscript(tempHome, convId, [
+			{ step_index: 1, type: "USER_INPUT", content: "<USER_REQUEST>\nread twice\n</USER_REQUEST>" },
+			{
+				step_index: 2,
+				type: "PLANNER_RESPONSE",
+				tool_calls: [{ name: "read_file", args: { Path: "/tmp/a.ts", StartLine: 1, EndLine: 10 } }],
+			},
+			{
+				step_index: 3,
+				type: "GENERIC",
+				content: "Created At: 2026-12-03T16:00:00+08:00\nCompleted At: 2026-12-03T16:00:01+08:00\n1: first",
+			},
+			{
+				step_index: 4,
+				type: "PLANNER_RESPONSE",
+				tool_calls: [{ name: "read_file", args: { Path: "/tmp/a.ts", StartLine: 1, EndLine: 10 } }],
+			},
+		]);
+
+		// 第二次同名同参调用尚未收到 GENERIC，requireAllSettled 必须返回 found: false
+		expect(
+			findLatestToolOutput(
+				convId,
+				"read_file",
+				{ Path: "/tmp/a.ts", StartLine: 1, EndLine: 10 },
+				{ requireAllSettled: true },
+			),
+		).toEqual({ found: false, output: "" });
+	});
+
+	it("AgyAcpDriver.dispatchSessionUpdate 流式阶段按 transcript.jsonl 增量对账漏发结束事件的工具且不盲关运行中工具", () => {
+		const convId = "conv-stream-reconcile";
+		writeTranscript(tempHome, convId, [
+			{ step_index: 1, type: "USER_INPUT", content: "<USER_REQUEST>\nread\n</USER_REQUEST>" },
+			{
+				step_index: 2,
+				type: "PLANNER_RESPONSE",
+				tool_calls: [
+					{ name: "read_file", args: { Path: "/tmp/a.ts", StartLine: 544, EndLine: 580 } },
+					{ name: "run_command", args: { CommandLine: "sleep 60" } },
+				],
+			},
+			{
+				step_index: 3,
+				type: "GENERIC",
+				content: "Created At: 2026-12-09T04:54:13+08:00\nCompleted At: 2026-12-09T04:54:13+08:00\n544: def ok(): pass",
+			},
+		]);
+		const transcriptPath = getAgyTranscriptPath(convId);
+
+		const driver = new AgyAcpDriver("");
+		const ends: Array<{ callId: string; res: unknown }> = [];
+		const turn = {
+			sessionId: convId,
+			transcriptPath,
+			aborted: false,
+			completed: false,
+			hadText: false,
+			seenToolStarts: new Set<string>(),
+			seenToolEnds: new Set<string>(),
+			pendingToolOutputs: new Map<string, string>(),
+			sink: {
+				onThinkingDelta: () => {},
+				onTextDelta: () => {},
+				onToolStart: () => {},
+				onToolEnd: (callId: string, res: unknown) => {
+					ends.push({ callId, res });
+				},
+				onTurnComplete: () => {},
+				onError: () => {},
+			},
+		};
+
+		driver.dispatchSessionUpdate(
+			{
+				sessionUpdate: "tool_call",
+				toolCallId: "call_read_544",
+				name: "read_file",
+				rawInput: { Path: "/tmp/a.ts", StartLine: 544, EndLine: 580 },
+			},
+			turn,
+		);
+		driver.dispatchSessionUpdate(
+			{
+				sessionUpdate: "tool_call",
+				toolCallId: "call_cmd_running",
+				name: "run_command",
+				rawInput: { CommandLine: "sleep 60" },
+			},
+			turn,
+		);
+		// ACP 漏发 call_read_544 的 completed，随后模型进入下一段思考
+		driver.dispatchSessionUpdate(
+			{
+				sessionUpdate: "agent_thought_chunk",
+				content: { text: "next thought" },
+			},
+			turn,
+		);
+
+		// 只有 transcript 已落盘完成的 read_file 被补发结束，仍在运行的 run_command 不被误关
+		expect(ends).toEqual([
+			{
+				callId: "call_read_544",
+				res: { output: "544: def ok(): pass" },
+			},
+		]);
+		expect(turn.seenToolEnds.has("call_read_544")).toBe(true);
+		expect(turn.seenToolEnds.has("call_cmd_running")).toBe(false);
 	});
 });

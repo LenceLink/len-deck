@@ -1547,6 +1547,7 @@ export function findLatestToolOutput(
 	convId: string,
 	toolName: string,
 	args: Record<string, unknown> = {},
+	options?: { requireAllSettled?: boolean },
 ): AgyToolBackfillResult {
 	const steps = readAgyTranscriptSteps(convId);
 	if (steps.length === 0) return { found: false, output: "" };
@@ -1577,6 +1578,22 @@ export function findLatestToolOutput(
 			)
 		: [];
 
+	const matchesTargetCall = (call: { name: string; args: Record<string, unknown> }): boolean => {
+		if (targetName && targetName !== "tool" && call.name !== targetName) return false;
+		if (isReadTool) {
+			const tcPath = normPath(call.args?.Path ?? call.args?.path);
+			if (targetPath && tcPath && tcPath !== targetPath) return false;
+			const tcStart = normNum(call.args?.StartLine ?? call.args?.startLine);
+			const tcEnd = normNum(call.args?.EndLine ?? call.args?.endLine);
+			if (targetStart !== null && tcStart !== null && tcStart !== targetStart) return false;
+			if (targetEnd !== null && tcEnd !== null && tcEnd !== targetEnd) return false;
+		} else if (scalarEntries.length > 0) {
+			const mismatch = scalarEntries.some(([k, v]) => call.args[k] !== undefined && call.args[k] !== v);
+			if (mismatch) return false;
+		}
+		return true;
+	};
+
 	const pendingCalls: Array<{ name: string; args: Record<string, unknown> }> = [];
 	let matchedFound = false;
 	let matchedOutput = "";
@@ -1592,18 +1609,7 @@ export function findLatestToolOutput(
 		} else if (st?.type === "GENERIC" && pendingCalls.length > 0) {
 			const paired = pendingCalls.shift();
 			if (!paired || typeof st.content !== "string") continue;
-			if (targetName && targetName !== "tool" && paired.name !== targetName) continue;
-			if (isReadTool) {
-				const tcPath = normPath(paired.args?.Path ?? paired.args?.path);
-				if (targetPath && tcPath && tcPath !== targetPath) continue;
-				const tcStart = normNum(paired.args?.StartLine ?? paired.args?.startLine);
-				const tcEnd = normNum(paired.args?.EndLine ?? paired.args?.endLine);
-				if (targetStart !== null && tcStart !== null && tcStart !== targetStart) continue;
-				if (targetEnd !== null && tcEnd !== null && tcEnd !== targetEnd) continue;
-			} else if (scalarEntries.length > 0) {
-				const mismatch = scalarEntries.some(([k, v]) => paired.args[k] !== undefined && paired.args[k] !== v);
-				if (mismatch) continue;
-			}
+			if (!matchesTargetCall(paired)) continue;
 			matchedFound = true;
 			const cleaned = cleanAgyToolOutput(st.content);
 			if (cleaned) {
@@ -1615,6 +1621,10 @@ export function findLatestToolOutput(
 				matchedOutput = "";
 			}
 		}
+	}
+	// 流式对账模式下，若同回合仍有同名同参调用尚未收到 GENERIC 结果，避免误用前一次完成结果提前关闭
+	if (options?.requireAllSettled && pendingCalls.some((call) => matchesTargetCall(call))) {
+		return { found: false, output: "" };
 	}
 	return { found: matchedFound, output: matchedOutput };
 }
