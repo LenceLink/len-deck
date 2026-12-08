@@ -400,17 +400,18 @@ export function AgyUsageCard({ message }: { message: UiMessage }) {
 									{buckets.map((b, bi) => {
 										const frac =
 											typeof b?.remaining_fraction === "number" ? Math.max(0, Math.min(1, b.remaining_fraction)) : 0;
-										const pct = Math.round(frac * 100);
+										const pct = frac * 100;
+										const pctLabel = `${pct.toFixed(2)}%`;
 										const tone = pct <= 20 ? "is-low" : pct <= 50 ? "is-mid" : "is-ok";
 										const bLabel = b?.name || b?.id || "Quota";
 										return (
 											<div className="agy-usage-bucket" key={b?.id || bi}>
 												<div className="agy-usage-bucket-top">
 													<span className="agy-usage-bucket-name">{bLabel}</span>
-													<span className={`agy-usage-bucket-pct ${tone}`}>{`${pct}%`}</span>
+													<span className={`agy-usage-bucket-pct ${tone}`}>{pctLabel}</span>
 												</div>
 												<div className="agy-usage-bar">
-													<div className={`agy-usage-bar-fill ${tone}`} style={{ width: `${pct}%` }} />
+													<div className={`agy-usage-bar-fill ${tone}`} style={{ width: `${pct.toFixed(2)}%` }} />
 												</div>
 												{b?.reset_time && <div className="agy-usage-reset">{fmtReset(b.reset_time)}</div>}
 											</div>

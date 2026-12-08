@@ -217,7 +217,10 @@ export function formatAgyUsageText(data: AgyUsageData | null | undefined): strin
 		}
 		const buckets = Array.isArray(g?.buckets) ? g.buckets : [];
 		for (const b of buckets) {
-			const pct = typeof b?.remaining_fraction === "number" ? `${Math.round(b.remaining_fraction * 100)}%` : "—";
+			const pct =
+				typeof b?.remaining_fraction === "number"
+					? `${(Math.max(0, Math.min(1, b.remaining_fraction)) * 100).toFixed(2)}%`
+					: "—";
 			const reset = b?.reset_time ? `（重置：${b.reset_time}）` : "";
 			lines.push(`- **${b?.name || b?.id || "Quota"}**: ${pct} ${reset}`.trim());
 		}
