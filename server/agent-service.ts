@@ -7000,17 +7000,22 @@ export class ClientSession {
 			}
 			case "agent_start": {
 				Object.assign(this.notificationTurn(conv), { settled: false, error: false, aborted: false });
-				piTurnGenState.set(conv, { turnGenAccumMs: 0 });
-				startTurnTiming(conv, Date.now(), true);
-				{
-					const turnDiffId = `td-${Date.now()}-${randomUUID().slice(0, 6)}`;
-					const backupRoot = join(this.turnDiffDataDir(), "turn-backups");
-					const capture = startTurnDiffCapture(conv.cwd, conv.id, turnDiffId, backupRoot);
-					const userMeta = this.resolveLatestUserMessageMeta(conv);
-					this.turnDiffCaptures.set(conv.id, { capture, ...userMeta });
+				// 只有初次 prompt 才开启新轮：自动重试 / 压缩续跑会经 agent.continue() 再次触发 agent_start，
+				// 若一并重置 turnTiming 会清空本轮已累积的 stepUsages / turnUsage，导致缓存明细丢失重试前的步骤。
+				const isNewTurn = conv.promptInFlight === true;
+				if (isNewTurn) {
+					piTurnGenState.set(conv, { turnGenAccumMs: 0 });
+					startTurnTiming(conv, Date.now(), true);
+					{
+						const turnDiffId = `td-${Date.now()}-${randomUUID().slice(0, 6)}`;
+						const backupRoot = join(this.turnDiffDataDir(), "turn-backups");
+						const capture = startTurnDiffCapture(conv.cwd, conv.id, turnDiffId, backupRoot);
+						const userMeta = this.resolveLatestUserMessageMeta(conv);
+						this.turnDiffCaptures.set(conv.id, { capture, ...userMeta });
+					}
+					conv.turnUserMessageCount = 0;
+					conv.lastAssistantMessageTs = undefined;
 				}
-				conv.turnUserMessageCount = 0;
-				conv.lastAssistantMessageTs = undefined;
 				conv.promptInFlight = false;
 				if (conv.pendingPluginRunId) {
 					conv.pluginRunId = conv.pendingPluginRunId;
