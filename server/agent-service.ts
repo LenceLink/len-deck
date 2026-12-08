@@ -7221,8 +7221,11 @@ export class ClientSession {
 	private uiMessageKey(
 		conv: Pick<Conversation, "msgIds" | "nextMsgId">,
 		m: AgentMessage,
+		occurrence = 0,
 	): { cacheKey: string; n: number } {
-		const key = m.role === "toolResult" ? `t:${m.toolCallId}` : `${m.role}:${m.timestamp}:${contentFingerprint(m)}`;
+		const baseKey = m.role === "toolResult" ? `t:${m.toolCallId}` : `${m.role}:${m.timestamp}:${contentFingerprint(m)}`;
+		// 同毫秒同内容的重复消息通过出现序号区分，避免命中同一缓存对象并生成重复 UI ID
+		const key = occurrence > 0 ? `${baseKey}@${occurrence}` : baseKey;
 		let n = conv.msgIds.get(key);
 		if (n === undefined) {
 			n = conv.nextMsgId++;
@@ -7257,10 +7260,15 @@ export class ClientSession {
 
 	private messagesOf(conv: Conversation): UiMessage[] {
 		const live = new Set<string>();
+		const seenBaseKeys = new Map<string, number>();
 		const agentMessages = this.displayMessagesOf(conv);
 		let rawMessages = agentMessages
 			.map((m) => {
-				const k = this.uiMessageKey(conv, m);
+				const baseKey =
+					m.role === "toolResult" ? `t:${m.toolCallId}` : `${m.role}:${m.timestamp}:${contentFingerprint(m)}`;
+				const occurrence = seenBaseKeys.get(baseKey) ?? 0;
+				seenBaseKeys.set(baseKey, occurrence + 1);
+				const k = this.uiMessageKey(conv, m, occurrence);
 				live.add(k.cacheKey);
 				return this.serializeCachedFor(conv, m, k);
 			})
@@ -16380,8 +16388,7 @@ export class ClientSession {
 					: [];
 			const rollbackEntryIdx = branchBeforeRollback.findIndex((e) => e.id === entry.id);
 			const discardedCompaction =
-				rollbackEntryIdx >= 0 &&
-				branchBeforeRollback.slice(rollbackEntryIdx + 1).some((e) => e.type === "compaction");
+				rollbackEntryIdx >= 0 && branchBeforeRollback.slice(rollbackEntryIdx + 1).some((e) => e.type === "compaction");
 
 			targetConv.session.sessionManager.branch(entry.id);
 			clearFullHistoryCache(targetConv.session.sessionManager);

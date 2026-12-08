@@ -166,7 +166,8 @@ export function createBotDraftRunner(options: BotDraftRunnerOptions) {
 			},
 			{
 				signal,
-				maxTokens: 1200,
+				// 思考模型与 JSON 正文共用 max_output_tokens，预留足够预算避免在思考阶段截断
+				maxTokens: 2400,
 				...(thinking && thinking !== "off" ? { reasoning: thinking } : {}),
 				sessionId: modelSessionId(sentence),
 			},

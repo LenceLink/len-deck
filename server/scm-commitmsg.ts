@@ -169,7 +169,8 @@ export async function generateScmCommitMessage(opts: {
 						},
 					],
 				},
-				{ signal: ac.signal, maxTokens: 400, sessionId: modelSessionId() },
+				// 思考模型（reasoning）与正文共用 max_output_tokens，过小会在思考阶段被截断导致正文为空
+				{ signal: ac.signal, maxTokens: 2048, sessionId: modelSessionId() },
 			);
 		} finally {
 			clearTimeout(timer);

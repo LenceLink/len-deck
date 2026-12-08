@@ -5318,6 +5318,10 @@ export class DshClientSession {
 			}
 			conv.messages.splice(cutIdx);
 			conv.messageIds = new Set(conv.messages.map((m) => m.id));
+			// 截断历史后清理已失效的轮次统计与计时，避免重问出结果前或失败时残留被删轮次的旧值
+			conv.tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+			conv.usageSeen = false;
+			delete conv.turnTiming;
 			conv.queue.steering.length = 0;
 			conv.queue.followUp.length = 0;
 			this.flushSnapshot(true);

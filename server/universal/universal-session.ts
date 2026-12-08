@@ -4880,15 +4880,21 @@ export class UniversalSession implements DispatchSession {
 		const cutIdx = this.computeCutIndexForMessage(targetConv, idx);
 		const discardedCompaction = targetConv.messages.slice(cutIdx).some((m) => m.role === "compactionSummary");
 		const nativeRollbackEnabled = typeof this.driver.revertToTurn === "function";
+		let resetDriverSession = false;
 		if (nativeRollbackEnabled && targetConv.driverSessionId) {
 			const ok = await this.applyNativeRollbackBeforeCut(targetConv, idx, cutIdx);
 			if (!ok) return;
 		} else if (targetConv.driverSessionId) {
 			// 未开启原生回滚时解绑旧底层会话，防止已回退的上下文继续残留给下一轮
 			this.setDriverSessionId(targetConv, undefined);
+			resetDriverSession = true;
 		}
 
 		targetConv.messages = targetConv.messages.slice(0, cutIdx);
+		// 非原生回滚解绑旧底层会话后，若仍有保留的历史消息，下一轮需重建上下文再发送
+		if (resetDriverSession && targetConv.messages.length > 0) {
+			targetConv.pendingContextRebuild = true;
+		}
 		this.recalculateStatsFromMessages(targetConv);
 		delete targetConv.turnTiming;
 		targetConv.updatedAt = Date.now();
@@ -4901,9 +4907,7 @@ export class UniversalSession implements DispatchSession {
 		this.emitNotice(
 			"info",
 			discardedCompaction ? "已回滚到指定历史位置，之后的压缩记录与后续对话已移除" : "已回滚到指定历史位置",
-			discardedCompaction
-				? "Rolled back to message; later compactions and history removed"
-				: "Rolled back to message",
+			discardedCompaction ? "Rolled back to message; later compactions and history removed" : "Rolled back to message",
 		);
 	}
 

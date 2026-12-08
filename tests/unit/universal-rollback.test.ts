@@ -9,10 +9,7 @@ import { AgyAcpDriver } from "../../server/universal/drivers/agy-acp.js";
 import type { BaseAgentDriver } from "../../server/universal/driver-base.js";
 import type { ServerMessage } from "../../server/protocol.js";
 
-function createTestSession(opts: {
-	agyNativeRollback: boolean;
-	revertToTurn?: BaseAgentDriver["revertToTurn"];
-}) {
+function createTestSession(opts: { agyNativeRollback: boolean; revertToTurn?: BaseAgentDriver["revertToTurn"] }) {
 	const testAgentDir = mkdtempSync(join(tmpdir(), "pi-rb-agent-"));
 	const testDataDir = mkdtempSync(join(tmpdir(), "pi-rb-data-"));
 	const store = new UniversalSessionStore(testDataDir);
@@ -69,7 +66,11 @@ describe("UniversalSession.rollbackSession 原生回滚同步", () => {
 		const { session, testAgentDir, testDataDir } = createTestSession({ agyNativeRollback: true, revertToTurn });
 		cleanups.push({ session, dirs: [testAgentDir, testDataDir] });
 
-		const conv = (session as unknown as { activeConv: { id: string; driverSessionId?: string; agySyncedStep?: number; messages: unknown[] } }).activeConv;
+		const conv = (
+			session as unknown as {
+				activeConv: { id: string; driverSessionId?: string; agySyncedStep?: number; messages: unknown[] };
+			}
+		).activeConv;
 		conv.driverSessionId = "driver-sid-1";
 		conv.agySyncedStep = 12;
 		conv.messages = [
@@ -142,7 +143,10 @@ describe("UniversalSession.rollbackSession 原生回滚同步", () => {
 
 	it("revertToTurn 失败时保留原消息不截断并输出错误提示", async () => {
 		const revertToTurn = vi.fn().mockResolvedValue({ ok: false, reason: "step missing" });
-		const { session, testAgentDir, testDataDir, notices } = createTestSession({ agyNativeRollback: true, revertToTurn });
+		const { session, testAgentDir, testDataDir, notices } = createTestSession({
+			agyNativeRollback: true,
+			revertToTurn,
+		});
 		cleanups.push({ session, dirs: [testAgentDir, testDataDir] });
 
 		const conv = (session as unknown as { activeConv: { driverSessionId?: string; messages: unknown[] } }).activeConv;
@@ -181,17 +185,19 @@ describe("UniversalSession.rollbackSession 原生回滚同步", () => {
 		const { session, testAgentDir, testDataDir } = createTestSession({ agyNativeRollback: false });
 		cleanups.push({ session, dirs: [testAgentDir, testDataDir] });
 
-		const conv = (session as unknown as {
-			activeConv: {
-				messages: Array<Record<string, unknown>>;
-				stats?: {
-					tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
-					cost: number;
-					contextUsage: { tokens: number | null; contextWindow: number; percent: number | null };
+		const conv = (
+			session as unknown as {
+				activeConv: {
+					messages: Array<Record<string, unknown>>;
+					stats?: {
+						tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
+						cost: number;
+						contextUsage: { tokens: number | null; contextWindow: number; percent: number | null };
+					};
+					turnTiming?: unknown;
 				};
-				turnTiming?: unknown;
-			};
-		}).activeConv;
+			}
+		).activeConv;
 
 		conv.messages = [
 			{ id: "u-1", role: "user", content: [{ type: "text", text: "第一句" }], timestamp: 1000 },
@@ -201,7 +207,9 @@ describe("UniversalSession.rollbackSession 原生回滚同步", () => {
 				content: [{ type: "text", text: "答1" }],
 				timestamp: 1001,
 				usage: { inputTokens: 1000, outputTokens: 20, cacheReadTokens: 2000, cacheWriteTokens: 0 },
-				stepUsages: [{ label: "回复", inputTokens: 1000, outputTokens: 20, cacheReadTokens: 2000, cacheWriteTokens: 0 }],
+				stepUsages: [
+					{ label: "回复", inputTokens: 1000, outputTokens: 20, cacheReadTokens: 2000, cacheWriteTokens: 0 },
+				],
 			},
 			{ id: "u-2", role: "user", content: [{ type: "text", text: "第二句" }], timestamp: 2000 },
 			{
@@ -237,16 +245,18 @@ describe("UniversalSession.rollbackSession 原生回滚同步", () => {
 		const { session, testAgentDir, testDataDir } = createTestSession({ agyNativeRollback: false });
 		cleanups.push({ session, dirs: [testAgentDir, testDataDir] });
 
-		const conv = (session as unknown as {
-			activeConv: {
-				messages: Array<Record<string, unknown>>;
-				stats?: {
-					tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
-					cost: number;
-					contextUsage: { tokens: number | null; contextWindow: number; percent: number | null };
+		const conv = (
+			session as unknown as {
+				activeConv: {
+					messages: Array<Record<string, unknown>>;
+					stats?: {
+						tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
+						cost: number;
+						contextUsage: { tokens: number | null; contextWindow: number; percent: number | null };
+					};
 				};
-			};
-		}).activeConv;
+			}
+		).activeConv;
 
 		conv.messages = [
 			{ id: "u-1", role: "user", content: [{ type: "text", text: "旧第一句" }], timestamp: 1000 },
@@ -310,8 +320,45 @@ describe("UniversalSession.rollbackSession 原生回滚同步", () => {
 		await session.forkSession("u-2", "before");
 
 		expect(internal.activeConv.messages).toHaveLength(2);
-		expect(internal.activeConv.stats?.tokens).toEqual({ input: 400, output: 10, cacheRead: 1000, cacheWrite: 0, total: 1410 });
+		expect(internal.activeConv.stats?.tokens).toEqual({
+			input: 400,
+			output: 10,
+			cacheRead: 1000,
+			cacheWrite: 0,
+			total: 1410,
+		});
 		expect(internal.activeConv.stats?.contextUsage.tokens).toBe(1410);
+	});
+
+	it("非原生回滚解绑旧 driverSessionId 后标记 pendingContextRebuild 以便下一轮重建历史上下文", async () => {
+		const { session, testAgentDir, testDataDir } = createTestSession({ agyNativeRollback: false });
+		cleanups.push({ session, dirs: [testAgentDir, testDataDir] });
+
+		const conv = (
+			session as unknown as {
+				activeConv: { driverSessionId?: string; pendingContextRebuild?: boolean; messages: unknown[] };
+			}
+		).activeConv;
+		conv.driverSessionId = "driver-sid-non-native";
+		conv.messages = [
+			{ id: "u-1", role: "user", content: [{ type: "text", text: "第一轮" }], timestamp: 1000 },
+			{ id: "a-1", role: "assistant", content: [{ type: "text", text: "第一轮回答" }], timestamp: 1001 },
+			{ id: "u-2", role: "user", content: [{ type: "text", text: "第二轮" }], timestamp: 2000 },
+			{ id: "a-2", role: "assistant", content: [{ type: "text", text: "第二轮回答" }], timestamp: 2001 },
+		];
+
+		await session.rollbackSession("u-2");
+		expect(conv.driverSessionId).toBeUndefined();
+		expect(conv.messages).toHaveLength(2);
+		expect(conv.pendingContextRebuild).toBe(true);
+
+		// 回滚清空全部消息时不应触发上下文重建
+		conv.driverSessionId = "driver-sid-empty";
+		conv.pendingContextRebuild = false;
+		await session.rollbackSession("u-1");
+		expect(conv.driverSessionId).toBeUndefined();
+		expect(conv.messages).toHaveLength(0);
+		expect(conv.pendingContextRebuild).toBe(false);
 	});
 });
 
@@ -327,27 +374,57 @@ describe("AgyAcpDriver.resolveRevertStepIndex 多次回滚重复 step_index 覆�
 		const logsDir = join(brainDir, ".system_generated", "logs");
 		mkdirSync(logsDir, { recursive: true });
 		const rows = [
-			{ step_index: 0, type: "USER_INPUT", created_at: "2026-11-25T14:00:00Z", content: "<USER_REQUEST>\n你是谁\n</USER_REQUEST>" },
+			{
+				step_index: 0,
+				type: "USER_INPUT",
+				created_at: "2026-11-25T14:00:00Z",
+				content: "<USER_REQUEST>\n你是谁\n</USER_REQUEST>",
+			},
 			{ step_index: 1, type: "PLANNER_RESPONSE", created_at: "2026-11-25T14:00:01Z" },
-			{ step_index: 2, type: "USER_INPUT", created_at: "2026-11-25T14:01:00Z", content: "<USER_REQUEST>\n旧消息A\n</USER_REQUEST>" },
-			{ step_index: 4, type: "USER_INPUT", created_at: "2026-11-25T14:02:00Z", content: "<USER_REQUEST>\n旧消息B\n</USER_REQUEST>" },
+			{
+				step_index: 2,
+				type: "USER_INPUT",
+				created_at: "2026-11-25T14:01:00Z",
+				content: "<USER_REQUEST>\n旧消息A\n</USER_REQUEST>",
+			},
+			{
+				step_index: 4,
+				type: "USER_INPUT",
+				created_at: "2026-11-25T14:02:00Z",
+				content: "<USER_REQUEST>\n旧消息B\n</USER_REQUEST>",
+			},
 			// 回滚后重跑：step_index 2 被新分支重写，旧 step_index 4 应被清理
-			{ step_index: 2, type: "USER_INPUT", created_at: "2026-11-25T14:05:00Z", content: "<USER_REQUEST>\n新消息A\n</USER_REQUEST>" },
+			{
+				step_index: 2,
+				type: "USER_INPUT",
+				created_at: "2026-11-25T14:05:00Z",
+				content: "<USER_REQUEST>\n新消息A\n</USER_REQUEST>",
+			},
 			{ step_index: 3, type: "PLANNER_RESPONSE", created_at: "2026-11-25T14:05:01Z" },
 		];
 		writeFileSync(join(logsDir, "transcript.jsonl"), rows.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
 
 		const driver = new AgyAcpDriver("/tmp");
-		const resolver = (driver as unknown as {
-			resolveRevertStepIndex: (
-				sid: string,
-				opts: { messageId: string; userTurnIndex: number; messageTimestamp?: number; messageText?: string; inclusive?: boolean },
-			) => number | "noop" | null;
-		}).resolveRevertStepIndex.bind(driver);
+		const resolver = (
+			driver as unknown as {
+				resolveRevertStepIndex: (
+					sid: string,
+					opts: {
+						messageId: string;
+						userTurnIndex: number;
+						messageTimestamp?: number;
+						messageText?: string;
+						inclusive?: boolean;
+					},
+				) => number | "noop" | null;
+			}
+		).resolveRevertStepIndex.bind(driver);
 
 		// 新消息A 位于 step_index 2 -> inclusive=false 应返回 1，inclusive=true 应返回 2
 		expect(resolver(testSid, { messageId: "u-new", userTurnIndex: 1, messageText: "新消息A" })).toBe(1);
-		expect(resolver(testSid, { messageId: "u-new", userTurnIndex: 1, messageText: "新消息A", inclusive: true })).toBe(2);
+		expect(resolver(testSid, { messageId: "u-new", userTurnIndex: 1, messageText: "新消息A", inclusive: true })).toBe(
+			2,
+		);
 		// 旧消息B 已被新分支覆盖清理；目标尚未写入 transcript 时返回 "noop"（仅裁剪前端，无需底层回滚）
 		expect(resolver(testSid, { messageId: "u-old", userTurnIndex: 2, messageText: "旧消息B" })).toBe("noop");
 	});

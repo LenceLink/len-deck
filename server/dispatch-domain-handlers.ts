@@ -721,10 +721,28 @@ export function handleSessionLifecycleMessage(
 			void cs.editMessage(msg.messageId, msg.text, msg.attachments);
 			return true;
 		case "fork_session":
-			void runWorkspaceCommand(cs, () => cs.forkSession?.(msg.messageId, msg.position, msg.conversationId));
+			if (cs.forkSession)
+				void runWorkspaceCommand(cs, () => cs.forkSession!(msg.messageId, msg.position, msg.conversationId));
+			else
+				send?.({
+					type: "notice",
+					level: "error",
+					text: "当前引擎不支持分叉会话",
+					textEn: "This engine does not support forking sessions",
+				});
 			return true;
 		case "rollback_session":
-			void runWorkspaceCommand(cs, () => cs.rollbackSession?.(msg.messageId, msg.conversationId, msg.restoreWorkspace));
+			if (cs.rollbackSession)
+				void runWorkspaceCommand(cs, () =>
+					cs.rollbackSession!(msg.messageId, msg.conversationId, msg.restoreWorkspace),
+				);
+			else
+				send?.({
+					type: "notice",
+					level: "error",
+					text: "当前引擎不支持回滚会话",
+					textEn: "This engine does not support rolling back sessions",
+				});
 			return true;
 		case "revert_turn_files":
 			void runWorkspaceCommand(cs, () => cs.revertTurnFiles?.(msg.turnId, msg.paths, msg.conversationId));

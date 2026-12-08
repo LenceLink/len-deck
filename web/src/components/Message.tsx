@@ -438,7 +438,10 @@ export const Message = memo(function Message({
 		if (canEdit) startEdit();
 		else onRollbackEdit?.(message.id);
 	};
-	const canRollback = !readOnly && !streaming && !editing && (canEdit || canRollbackEdit);
+	const engineCapabilities = useAppField("engineCapabilities");
+	// DSH 未实现 forkSession / rollbackSession；其他引擎（pi / universal）均已支持
+	const canFork = !readOnly && !streaming && !editing && (engine !== "dsh" || engineCapabilities.treeFork);
+	const canRollback = !readOnly && !streaming && !editing && (canEdit || canRollbackEdit) && engine !== "dsh";
 	const submitEdit = () => {
 		const text = draft.trim();
 		if (!text && editAttachments.length === 0) return;
@@ -582,7 +585,7 @@ export const Message = memo(function Message({
 				case "host:msg-ctx-rollback":
 					return canRollback ? entry : { ...entry, hidden: true };
 				case "host:msg-ctx-fork":
-					return !readOnly && !streaming && !editing ? entry : { ...entry, hidden: true };
+					return canFork ? entry : { ...entry, hidden: true };
 				case "host:msg-ctx-delete":
 					return canDelete ? entry : { ...entry, hidden: true };
 				case "host:msg-ctx-speak":
@@ -895,7 +898,7 @@ export const Message = memo(function Message({
 				return;
 			}
 			if (entry.id === "host:msg-fork") {
-				if (readOnly || streaming || editing) return;
+				if (!canFork) return;
 				nodes.push(
 					<MessageActionButton
 						key={key}

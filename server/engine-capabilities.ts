@@ -33,7 +33,7 @@ export const DEFAULT_DSH_CAPABILITIES: Readonly<AgentEngineCapabilities> = Objec
 	lazyTools: false,
 	softCap: false,
 	treeFork: false,
-	messageEdit: false,
+	messageEdit: true,
 	steer: false,
 	ephemeralChat: false,
 });
