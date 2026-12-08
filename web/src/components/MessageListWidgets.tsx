@@ -10,6 +10,7 @@ import { openFilePreview } from "../file-preview-bridge";
 import { TextQuoteCard } from "./TextQuoteCard";
 import { splitQuotedPrompt } from "../../../server/text-quote.js";
 import { useT } from "../i18n";
+import { useAppField } from "../app-globals";
 
 export function QueuedMessage({
 	kind,
@@ -39,9 +40,12 @@ export function QueuedMessage({
 	onSendQueuedNow?: (kind: "steer" | "followUp", text: string, index: number, id?: string) => void;
 }) {
 	const t = useT();
+	const engine = useAppField("engine");
 	const parsed = splitQuotedPrompt(text);
 	const structuredAtts = Array.isArray(attachments) ? attachments : [];
-	const canSendNow = !committed && Boolean(onSendQueuedNow);
+	// pi 引擎的 steer 没有缓冲延迟，「立即发送」只能重排队首，单条时无任何可见效果；
+	// 该按钮只对 universal/agy 的 1.5s 插队缓冲有意义。
+	const canSendNow = !committed && Boolean(onSendQueuedNow) && !(kind === "steer" && engine === "pi");
 	const sendNowTip = kind === "steer" ? t("queueSendNowTip") : t("queueFollowSendNowTip");
 	const canEdit = !committed && (canSendNow || Boolean(onRecallQueued) || Boolean(onRemoveQueued));
 	const imageThumbs = structuredAtts
