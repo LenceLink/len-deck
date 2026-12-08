@@ -137,6 +137,7 @@ interface MessageProps {
 	messageLabel?: string;
 	onRollbackEdit?: (messageId: string) => void;
 	canRollbackEdit?: boolean;
+	beforeCompaction?: boolean;
 	editRequest?: object;
 	onKillBash?: () => void;
 	onRetry?: () => void;
@@ -177,6 +178,7 @@ export const Message = memo(function Message({
 	messageLabel,
 	onRollbackEdit,
 	canRollbackEdit = false,
+	beforeCompaction = false,
 	editRequest,
 
 	qnIndex,
@@ -1191,6 +1193,11 @@ export const Message = memo(function Message({
 										</span>
 									</div>
 								))}
+							</div>
+						)}
+						{beforeCompaction && (
+							<div className="msg-editor-notice" role="status">
+								{t("editBeforeCompactionWarning")}
 							</div>
 						)}
 						{editNotice && <div className="msg-editor-notice">{editNotice}</div>}

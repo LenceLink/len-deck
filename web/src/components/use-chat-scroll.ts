@@ -83,6 +83,10 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	// 后续增长不再吸底，用户看到的就是发送后卡在消息中间。停靠只在流式结束后（真正成为最终回复）生效。
 	const isStreamingRef = useRef(!!isStreaming);
 	isStreamingRef.current = !!isStreaming;
+	// 用户主动发送/重新提问/编辑重发后、新流式尚未开始前的等待保护标记：
+	// 防止服务端截断或重载历史时先下发 isStreaming=false 中间快照，误把上一轮历史回复当成最终回复触发停靠并锁死 escapedRef。
+	const pendingPromptRef = useRef(false);
+	const pendingPromptTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
 	const scrollTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 	const clearScrollTimers = useCallback(() => {
@@ -108,6 +112,11 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 
 	const disengageStick = useCallback(() => {
 		clearScrollTimers();
+		pendingPromptRef.current = false;
+		if (pendingPromptTimerRef.current) {
+			clearTimeout(pendingPromptTimerRef.current);
+			pendingPromptTimerRef.current = null;
+		}
 		userUpwardGestureTimeRef.current = Date.now();
 		progUntilRef.current = 0;
 		escapedRef.current = true;
@@ -129,7 +138,10 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				return;
 			}
 			const stopTop =
-				!force && !isStreamingRef.current && finalReplyIdRef.current !== userPinnedReplyIdRef.current
+				!force &&
+				!isStreamingRef.current &&
+				!pendingPromptRef.current &&
+				finalReplyIdRef.current !== userPinnedReplyIdRef.current
 					? computeFinalReplyPinTop(el, finalReplyIdRef.current)
 					: null;
 			writeProgrammaticScrollTop(el, progUntilRef, stopTop ?? el.scrollHeight, PROGRAMMATIC_SCROLL_GRACE_MS);
@@ -384,6 +396,13 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	useEffect(() => {
 		const was = wasStreamingRef.current;
 		wasStreamingRef.current = !!isStreaming;
+		if (isStreaming) {
+			pendingPromptRef.current = false;
+			if (pendingPromptTimerRef.current) {
+				clearTimeout(pendingPromptTimerRef.current);
+				pendingPromptTimerRef.current = null;
+			}
+		}
 		if (
 			shouldScrollToBottomOnStreamChange({
 				wasStreaming: was,
@@ -428,6 +447,11 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		prevConvKeyRef.current = convKey;
 		prevLastQuestionIdRef.current = lastQuestionId;
 		if (convChanged) {
+			pendingPromptRef.current = false;
+			if (pendingPromptTimerRef.current) {
+				clearTimeout(pendingPromptTimerRef.current);
+				pendingPromptTimerRef.current = null;
+			}
 			userPinnedReplyIdRef.current = finalReplyIdRef.current;
 			if (!jumpTarget && !urlJumpMessageId) {
 				escapedRef.current = false;
@@ -463,12 +487,18 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	}, [messages.length, jumpTarget, urlJumpMessageId, scrollToBottom]);
 
 	const prevUserPromptNonceRef = useRef(userPromptNonce ?? 0);
-	useEffect(() => {
+	useLayoutEffect(() => {
 		const nonce = userPromptNonce ?? 0;
 		if (nonce > prevUserPromptNonceRef.current) {
 			prevUserPromptNonceRef.current = nonce;
-			// 用户主动发送（含重新发送/编辑重发）必须强制贴底：此时列表末尾可能还是上一轮的最终回复，
-			// 若走非强制贴底会被「最终回复停靠」拦在旧回复顶部，随后 escaped=true 导致流式也不再吸底。
+			// 用户主动发送（含重新发送/编辑重发）必须强制贴底，并在新流式开始前保持等待保护，
+			// 避免服务端截断历史下发 isStreaming=false 中间快照时误触发旧回复停靠并锁死 escapedRef。
+			pendingPromptRef.current = true;
+			if (pendingPromptTimerRef.current) clearTimeout(pendingPromptTimerRef.current);
+			pendingPromptTimerRef.current = setTimeout(() => {
+				pendingPromptRef.current = false;
+				pendingPromptTimerRef.current = null;
+			}, 10_000);
 			userPinnedReplyIdRef.current = null;
 			scrollToBottom();
 		}
@@ -603,7 +633,16 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 
 	const isRecentUserScroll = useCallback((ms = 400) => Date.now() - lastUserScrollAtRef.current < ms, []);
 
-	useEffect(() => () => clearScrollTimers(), [clearScrollTimers]);
+	useEffect(
+		() => () => {
+			clearScrollTimers();
+			if (pendingPromptTimerRef.current) {
+				clearTimeout(pendingPromptTimerRef.current);
+				pendingPromptTimerRef.current = null;
+			}
+		},
+		[clearScrollTimers],
+	);
 
 	return {
 		scrollRef,

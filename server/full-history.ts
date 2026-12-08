@@ -11,6 +11,7 @@
  */
 import type { ContextEditEntry, SessionEntry } from "@earendil-works/pi-coding-agent";
 import { sessionEntryToContextMessages } from "@earendil-works/pi-coding-agent";
+import { contentFingerprint } from "./agent-formatters.js";
 import type { AgentMessage } from "./serialize.js";
 
 export interface FullHistoryManagerLike {
@@ -103,4 +104,104 @@ export function getFullHistoryMessages(manager: FullHistoryManagerLike): AgentMe
 /** 测试 / 会话重置时清掉缓存。 */
 export function clearFullHistoryCache(manager: object): void {
 	projectionCache.delete(manager);
+}
+
+/**
+ * 落盘条目重新生成 ISO 时间戳（custom_message / compaction / branch_summary）时，
+ * 可能与内存副本存在毫秒级漂移；只接受极小时间窗内的内容等价匹配。
+ */
+const PERSIST_TIMESTAMP_TOLERANCE_MS = 1000;
+
+function agentMessageDedupeKey(m: AgentMessage): string {
+	return m.role === "toolResult" ? `t:${m.toolCallId}` : `${m.role}:${m.timestamp}:${contentFingerprint(m)}`;
+}
+
+function customMessageIdentity(m: Extract<AgentMessage, { role: "custom" }>): string {
+	let details = "";
+	try {
+		details = JSON.stringify(m.details ?? null);
+	} catch {}
+	return `${m.customType}:${contentFingerprint(m)}:${details}`;
+}
+
+function isSameCustomMessage(a: AgentMessage, b: AgentMessage): boolean {
+	if (a.role !== "custom" || b.role !== "custom") return false;
+	if (Math.abs((a.timestamp ?? 0) - (b.timestamp ?? 0)) > PERSIST_TIMESTAMP_TOLERANCE_MS) return false;
+	return customMessageIdentity(a) === customMessageIdentity(b);
+}
+
+function summaryTextOf(m: AgentMessage): string | null {
+	if (m.role !== "compactionSummary" && m.role !== "branchSummary") return null;
+	const summary = (m as { summary?: unknown }).summary;
+	return typeof summary === "string" ? summary : null;
+}
+
+function isSameSummaryMessage(a: AgentMessage, b: AgentMessage): boolean {
+	if (a.role !== b.role) return false;
+	const sa = summaryTextOf(a);
+	const sb = summaryTextOf(b);
+	if (sa === null || sb === null || sa !== sb) return false;
+	return Math.abs((a.timestamp ?? 0) - (b.timestamp ?? 0)) <= PERSIST_TIMESTAMP_TOLERANCE_MS;
+}
+
+/**
+ * 仅按“最后一个已落盘锚点之后”的增量策略拼接尚未落盘的尾部消息。
+ *
+ * 相比对整段 `agent.state.messages` 做全量差集，锚点截尾可避免：
+ * - 中间已被 `context_edit` 删除/替换的旧消息在内存未同步瞬间被幽灵追加到最底部；
+ * - 历史 `compactionSummary` / `branchSummary` / `custom` 因 ISO 时间戳漂移被重复拼尾。
+ */
+export function appendUnpersistedTail(
+	base: readonly AgentMessage[],
+	stateMessages: readonly AgentMessage[],
+): AgentMessage[] {
+	const candidates = stateMessages.filter((m) => m.role !== "system");
+	if (candidates.length === 0) return base as AgentMessage[];
+	if (base.length === 0) return candidates;
+
+	const seenKeys = new Set<string>();
+	const baseCustom: AgentMessage[] = [];
+	const baseSummaries: AgentMessage[] = [];
+	for (const m of base) {
+		if (m.role === "custom") baseCustom.push(m);
+		else if (m.role === "compactionSummary" || m.role === "branchSummary") baseSummaries.push(m);
+		else seenKeys.add(agentMessageDedupeKey(m));
+	}
+
+	const usedCustom = new Set<AgentMessage>();
+	const usedSummaries = new Set<AgentMessage>();
+	let lastMatchedIdx = -1;
+
+	for (let i = 0; i < candidates.length; i++) {
+		const m = candidates[i]!;
+		if (m.role === "custom") {
+			const match = baseCustom.find((b) => !usedCustom.has(b) && isSameCustomMessage(b, m));
+			if (match) {
+				usedCustom.add(match);
+				lastMatchedIdx = i;
+			}
+		} else if (m.role === "compactionSummary" || m.role === "branchSummary") {
+			const match = baseSummaries.find((b) => !usedSummaries.has(b) && isSameSummaryMessage(b, m));
+			if (match) {
+				usedSummaries.add(match);
+				lastMatchedIdx = i;
+			}
+		} else if (seenKeys.has(agentMessageDedupeKey(m))) {
+			lastMatchedIdx = i;
+		}
+	}
+
+	let tail: AgentMessage[];
+	if (lastMatchedIdx >= 0) {
+		tail = candidates.slice(lastMatchedIdx + 1);
+	} else {
+		// base 非空但 stateMessages 与其毫无重叠（如分支切换后的陈旧快照）：只接受时间戳严格晚于 base 末条的新消息
+		const lastBaseTs = base[base.length - 1]?.timestamp;
+		tail =
+			typeof lastBaseTs === "number" && lastBaseTs > 0
+				? candidates.filter((m) => typeof m.timestamp === "number" && m.timestamp > lastBaseTs)
+				: [];
+	}
+
+	return tail.length > 0 ? [...base, ...tail] : (base as AgentMessage[]);
 }

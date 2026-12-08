@@ -117,4 +117,46 @@ describe("useChatScroll — 用户发送后的强制贴底", () => {
 		expect(h.api.escapedRef.current).toBe(true);
 		expect(h.api.stickRef.current).toBe(false);
 	});
+
+	it("多轮对话重发截断露出上一轮长回复（isStreaming=false 中间快照）时不触发停靠，后续流式继续吸底", () => {
+		const multiTurn: UiMessage[] = [
+			{ id: "u1", role: "user", content: [{ type: "text", text: "q1" }] } as unknown as UiMessage,
+			{ id: "a1", role: "assistant", content: [{ type: "text", text: "long answer 1" }] } as unknown as UiMessage,
+			{ id: "u2", role: "user", content: [{ type: "text", text: "q2" }] } as unknown as UiMessage,
+			{ id: "a2", role: "assistant", content: [{ type: "text", text: "answer 2" }] } as unknown as UiMessage,
+		];
+		const h = mountHarness({ messages: multiTurn, isStreaming: false, nonce: 0 });
+		Object.defineProperty(h.scrollEl, "scrollHeight", { value: 3200, configurable: true });
+		const a2El = document.createElement("div");
+		a2El.setAttribute("data-msg-id", "a2");
+		a2El.getBoundingClientRect = () => {
+			const top = 2400 - h.getScrollTop();
+			return { top, left: 0, right: 0, bottom: top + 180, width: 0, height: 180, x: 0, y: top } as DOMRect;
+		};
+		h.scrollEl.appendChild(a2El);
+
+		// 1. 点击 u2 重新发送：nonce 递增，强制贴底
+		h.render({ messages: multiTurn, isStreaming: false, nonce: 1 });
+		expect(h.getScrollTop()).toBe(3200);
+		expect(h.api.escapedRef.current).toBe(false);
+
+		// 2. 服务端截断 u2/a2 后先下发 isStreaming=false 中间快照（末尾暴露出旧长回复 a1）
+		Object.defineProperty(h.scrollEl, "scrollHeight", { value: 2000, configurable: true });
+		h.render({ messages: multiTurn.slice(0, 2), isStreaming: false, nonce: 1 });
+		expect(h.getScrollTop()).toBe(2000);
+		expect(h.api.escapedRef.current).toBe(false);
+		expect(h.api.stickRef.current).toBe(true);
+
+		// 3. 紧接着开始新流式输出：必须继续吸底，不能被 a1 锁死在页面中间
+		const streamingTurn: UiMessage[] = [
+			...multiTurn.slice(0, 2),
+			{ id: "u2-new", role: "user", content: [{ type: "text", text: "q2" }] } as unknown as UiMessage,
+			{ id: "a2-new", role: "assistant", content: [{ type: "text", text: "new streaming" }] } as unknown as UiMessage,
+		];
+		Object.defineProperty(h.scrollEl, "scrollHeight", { value: 3400, configurable: true });
+		h.render({ messages: streamingTurn, isStreaming: true, nonce: 1 });
+		expect(h.getScrollTop()).toBe(3400);
+		expect(h.api.escapedRef.current).toBe(false);
+		expect(h.api.stickRef.current).toBe(true);
+	});
 });

@@ -85,7 +85,7 @@ import { appendDraftAttachments, advanceComposerSession } from "./composer-draft
 import { appResourceUrl } from "./base-url";
 import { splitQuotedPrompt } from "../../server/text-quote.js";
 const PluginPage = lazy(() => import("./components/PluginPage").then((m) => ({ default: m.PluginPage })));
-import { openRollbackDialog } from "./rollback-state";
+import { isMessageBeforeCompaction, openRollbackDialog } from "./rollback-state";
 
 const NativeCliCreateModal = lazy(() =>
 	import("./components/NativeCliCreateModal").then((m) => ({ default: m.NativeCliCreateModal })),
@@ -464,7 +464,10 @@ export function App() {
 			}
 			if (item.id === "host:msg-rollback") {
 				if (target?.id) {
-					openRollbackDialog({ messageId: target.id });
+					openRollbackDialog({
+						messageId: target.id,
+						beforeCompaction: isMessageBeforeCompaction(chatRefForPlugins.current.state?.messages, target.id),
+					});
 				}
 				return;
 			}
@@ -1959,6 +1962,7 @@ export function App() {
 														}}
 														onRetry={() => {
 															if (send({ type: "retry_last" })) {
+																setUserPromptNonce((n) => n + 1);
 																const m = chat.state?.model;
 																if (m) recordModelUsage(`${m.provider}/${m.id}`);
 															}

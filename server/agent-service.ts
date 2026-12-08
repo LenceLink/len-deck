@@ -7,7 +7,7 @@ import {
 	recordPiTurnMetrics,
 	withHistoricalCompactions,
 } from "./pi-turn-metrics.js";
-import { getFullHistoryMessages } from "./full-history.js";
+import { appendUnpersistedTail, clearFullHistoryCache, getFullHistoryMessages } from "./full-history.js";
 import { PendingQuestion, type QuestionResult } from "./pending-question.js";
 import { formatSubagentsCompletionNotice } from "./subagent-notify.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -748,32 +748,6 @@ import {
 let ephemeralCleanupScheduled = false;
 import { resolveCwdTarget } from "./process-utils.js";
 export { processTreeKillPlan, resolveCwdTarget } from "./process-utils.js";
-
-/** 展示消息去重键：与 uiMessageKey 同口径（toolResult 按 callId，其余按 role/timestamp/内容指纹）。 */
-function agentMessageDedupeKey(m: AgentMessage): string {
-	return m.role === "toolResult" ? `t:${m.toolCallId}` : `${m.role}:${m.timestamp}:${contentFingerprint(m)}`;
-}
-
-/**
- * custom_message 落盘时由 `appendCustomMessageEntry()` 重新生成 ISO timestamp，
- * 而内存里的 appMessage 用的是发送瞬间的 `Date.now()`，两者可能差几毫秒；
- * 因此不能把 timestamp 当成同一条消息的精确判据，只接受一个很小的时间窗。
- */
-const CUSTOM_MESSAGE_TIMESTAMP_TOLERANCE_MS = 1000;
-
-function customMessageIdentity(m: Extract<AgentMessage, { role: "custom" }>): string {
-	let details = "";
-	try {
-		details = JSON.stringify(m.details ?? null);
-	} catch {}
-	return `${m.customType}:${contentFingerprint(m)}:${details}`;
-}
-
-function isSameCustomMessage(a: AgentMessage, b: AgentMessage): boolean {
-	if (a.role !== "custom" || b.role !== "custom") return false;
-	if (Math.abs((a.timestamp ?? 0) - (b.timestamp ?? 0)) > CUSTOM_MESSAGE_TIMESTAMP_TOLERANCE_MS) return false;
-	return customMessageIdentity(a) === customMessageIdentity(b);
-}
 
 export class ClientSession {
 	static mcpProjects: McpProjectRuntimeRegistry | null = null;
@@ -7325,28 +7299,7 @@ export class ClientSession {
 		} catch {
 			base = withHistoricalCompactions(conv.session.agent.state.messages, manager);
 		}
-		const seen = new Set<string>();
-		const baseCustom: AgentMessage[] = [];
-		for (const m of base) {
-			if (m.role === "custom") baseCustom.push(m);
-			else seen.add(agentMessageDedupeKey(m));
-		}
-		// custom_message 单独按内容 + details + 时间窗匹配：既排除同一条附件的内存副本，
-		// 又保留用户后来真正重复发送的同一附件。
-		const usedCustom = new Set<AgentMessage>();
-		const tail = conv.session.agent.state.messages.filter((m) => {
-			if (m.role === "system") return false;
-			if (m.role === "custom") {
-				const match = baseCustom.find((b) => !usedCustom.has(b) && isSameCustomMessage(b, m));
-				if (match) {
-					usedCustom.add(match);
-					return false;
-				}
-				return true;
-			}
-			return !seen.has(agentMessageDedupeKey(m));
-		});
-		return tail.length > 0 ? [...base, ...tail] : base;
+		return appendUnpersistedTail(base, conv.session.agent.state.messages);
 	}
 
 	/** 当前叶链上未被 context_edit 删除的条目；旧消息的编辑 / 删除 / 分叉都靠它定位。 */
@@ -15427,6 +15380,7 @@ export class ClientSession {
 
 			if (sm) {
 				sm.setSessionFile(sessionFile);
+				clearFullHistoryCache(sm);
 				(sm as unknown as { sessionDir: string }).sessionDir = sessionDir;
 				(sm as unknown as { persist: boolean }).persist = true;
 				(sm as unknown as { flushed: boolean }).flushed = true;
@@ -16420,7 +16374,17 @@ export class ClientSession {
 				sessionLenAtRollback = targetConv.session.agent.state.messages.length;
 			} catch {}
 
+			const branchBeforeRollback =
+				typeof targetConv.session.sessionManager.getBranch === "function"
+					? targetConv.session.sessionManager.getBranch()
+					: [];
+			const rollbackEntryIdx = branchBeforeRollback.findIndex((e) => e.id === entry.id);
+			const discardedCompaction =
+				rollbackEntryIdx >= 0 &&
+				branchBeforeRollback.slice(rollbackEntryIdx + 1).some((e) => e.type === "compaction");
+
 			targetConv.session.sessionManager.branch(entry.id);
+			clearFullHistoryCache(targetConv.session.sessionManager);
 			const branchedContext = targetConv.session.sessionManager.buildSessionContext();
 			targetConv.session.agent.state.messages = [...branchedContext.messages];
 			if (branchedContext.thinkingLevel) {
@@ -16431,13 +16395,13 @@ export class ClientSession {
 				} catch {}
 			}
 			await targetConv.session.reload();
+			clearFullHistoryCache(targetConv.session.sessionManager);
 
 			this.applySessionOverrides(targetConv);
 
+			// 保留 msgIds / nextMsgId，避免截断后前置保留消息的 ID 重排导致前端整屏重挂载或旧压缩卡误跳
 			targetConv.uiMessageCache.clear();
-			targetConv.msgIds.clear();
 			targetConv.userSeqByTs.clear();
-			targetConv.nextMsgId = 1;
 			targetConv.lastMessagesSig = "";
 			targetConv.lastMessagesArray = [];
 			targetConv.queueSteering = [];
@@ -16503,11 +16467,19 @@ export class ClientSession {
 				type: "notice",
 				level: "info",
 				text: workspaceRestored
-					? "已回滚至选定消息，工作区物理文件已联动还原至该检查点时刻。"
-					: "已回滚至选定消息，后续内容已丢弃，可直接继续对话。",
+					? discardedCompaction
+						? "已回滚至选定消息，之后的压缩记录与后续内容已丢弃，工作区物理文件已联动还原至该检查点时刻。"
+						: "已回滚至选定消息，工作区物理文件已联动还原至该检查点时刻。"
+					: discardedCompaction
+						? "已回滚至选定消息，之后的压缩记录与后续内容已丢弃，可直接继续对话。"
+						: "已回滚至选定消息，后续内容已丢弃，可直接继续对话。",
 				textEn: workspaceRestored
-					? "Rolled back to selected message; workspace physical files restored to checkpoint state."
-					: "Rolled back to selected message; subsequent content discarded, ready to continue.",
+					? discardedCompaction
+						? "Rolled back to selected message; later compactions and content discarded, and workspace files restored."
+						: "Rolled back to selected message; workspace physical files restored to checkpoint state."
+					: discardedCompaction
+						? "Rolled back to selected message; later compactions and content discarded, ready to continue."
+						: "Rolled back to selected message; subsequent content discarded, ready to continue.",
 			});
 			this.emittedMessages = null;
 			this.emitConversations();
@@ -16534,13 +16506,18 @@ export class ClientSession {
 				throw new Error("This engine does not support message deletion");
 			const entry = this.resolveMessageEntry(target, messageId);
 			if (!entry) throw new Error("Message not found");
-			const ids = messageDeletionTargets(this.visibleBranchEntries(target), entry.id);
+			const visibleEntries = this.visibleBranchEntries(target);
+			const entryIndex = visibleEntries.findIndex((item) => item.id === entry.id);
+			const beforeCompaction =
+				entryIndex >= 0 && visibleEntries.slice(entryIndex + 1).some((item) => item.type === "compaction");
+			const ids = messageDeletionTargets(visibleEntries, entry.id);
 			try {
 				for (const id of ids) manager.appendContextEdit(id, null);
 			} catch (error) {
 				if (session.sessionFile) manager.setSessionFile(session.sessionFile);
 				throw error;
 			} finally {
+				clearFullHistoryCache(manager);
 				session.agent.state.messages = manager.buildSessionContext().messages;
 				target.uiMessageCache.clear();
 				target.userSeqByTs.clear();
@@ -16549,6 +16526,15 @@ export class ClientSession {
 			}
 			this.invalidateSessionInfos();
 			this.scheduleSessionsRefresh();
+			if (beforeCompaction) {
+				this.emit({
+					type: "notice",
+					level: "info",
+					text: "该消息位于历史压缩之前，已从当前视图隐藏；此前生成的压缩摘要仍可能保留相关内容。",
+					textEn:
+						"This message is before a compaction and has been hidden from view; the compaction summary may still retain its content.",
+				});
+			}
 		} catch (error) {
 			this.emit({
 				type: "notice",
@@ -16616,6 +16602,11 @@ export class ClientSession {
 			if (!current()) return;
 			const manager = session.sessionManager;
 			const baseEntryId = findTurnBaseEntryId(manager, entryId);
+			const branchBeforeEdit = typeof manager.getBranch === "function" ? manager.getBranch() : [];
+			const editBaseIndex = baseEntryId ? branchBeforeEdit.findIndex((entry) => entry.id === baseEntryId) : -1;
+			const discardedCompaction = branchBeforeEdit
+				.slice(editBaseIndex + 1)
+				.some((entry) => entry.type === "compaction");
 			const commitReask = () => {
 				const previousLeaf = manager.getLeafId();
 				try {
@@ -16626,6 +16617,7 @@ export class ClientSession {
 					if (sessionFile) manager.setSessionFile(sessionFile);
 					if (previousLeaf) manager.branch(previousLeaf);
 					else manager.resetLeaf();
+					clearFullHistoryCache(manager);
 					throw err;
 				}
 			};
@@ -16645,16 +16637,17 @@ export class ClientSession {
 			} else {
 				commitReask();
 			}
+			clearFullHistoryCache(manager);
 			session.agent.state.messages = manager.buildSessionContext().messages;
 			await session.reload();
+			clearFullHistoryCache(manager);
 			if (!current()) return;
 			this.applySessionOverrides(target);
 			this.invalidateSessionInfos();
 			this.scheduleSessionsRefresh();
+			// 保留 msgIds / nextMsgId，避免编辑回退后前置保留消息的 ID 重排导致前端整屏重挂载或旧压缩卡误跳
 			target.uiMessageCache.clear();
-			target.msgIds.clear();
 			target.userSeqByTs.clear();
-			target.nextMsgId = 1;
 			target.lastMessagesSig = "";
 			target.lastMessagesArray = [];
 			target.queueSteering = [];
@@ -16680,8 +16673,12 @@ export class ClientSession {
 			this.emit({
 				type: "notice",
 				level: "info",
-				text: "已在当前对话重新提问，后续历史已移除",
-				textEn: "Re-asked in the same conversation; later history removed",
+				text: discardedCompaction
+					? "已在当前对话重新提问，之后的压缩记录与后续历史已移除"
+					: "已在当前对话重新提问，后续历史已移除",
+				textEn: discardedCompaction
+					? "Re-asked in the same conversation; later compactions and history removed"
+					: "Re-asked in the same conversation; later history removed",
 			});
 		} catch (err) {
 			this.emit({

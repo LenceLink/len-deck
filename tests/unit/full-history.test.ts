@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { SessionManager, type SessionEntry } from "@earendil-works/pi-coding-agent";
-import { buildFullHistoryMessages, getFullHistoryMessages } from "../../server/full-history.js";
+import {
+	appendUnpersistedTail,
+	buildFullHistoryMessages,
+	clearFullHistoryCache,
+	getFullHistoryMessages,
+} from "../../server/full-history.js";
 import type { AgentMessage } from "../../server/serialize.js";
+import { isMessageBeforeCompaction } from "../../web/src/rollback-state.js";
 import { fakeClientSession } from "../helpers/fake-session.js";
 
 function user(text: string, ts: number): SessionEntry {
@@ -278,5 +284,62 @@ describe("full-history", () => {
 		const second = getFullHistoryMessages(manager);
 		expect(second).not.toBe(first);
 		expect(second.map(textOf)).toEqual(["一", "二"]);
+
+		clearFullHistoryCache(manager);
+		const third = getFullHistoryMessages(manager);
+		expect(third).not.toBe(second);
+		expect(third.map(textOf)).toEqual(["一", "二"]);
+	});
+
+	it("appendUnpersistedTail 锚点截尾不幽灵追加中间被删旧消息，且正常补齐真实尾消息", () => {
+		const u1 = { role: "user", content: [{ type: "text", text: "旧1" }], timestamp: 1000 } as unknown as AgentMessage;
+		const deletedMid = {
+			role: "assistant",
+			content: [{ type: "text", text: "被删回复" }],
+			timestamp: 2000,
+		} as unknown as AgentMessage;
+		const u2 = { role: "user", content: [{ type: "text", text: "新2" }], timestamp: 3000 } as unknown as AgentMessage;
+		const unpersisted = {
+			role: "assistant",
+			content: [{ type: "text", text: "刚生成未落盘" }],
+			timestamp: 4000,
+		} as unknown as AgentMessage;
+
+		const merged = appendUnpersistedTail([u1, u2], [u1, deletedMid, u2, unpersisted]);
+		expect(merged.map(textOf)).toEqual(["旧1", "新2", "刚生成未落盘"]);
+	});
+
+	it("appendUnpersistedTail 容忍 compactionSummary 毫秒漂移，不重复追加压缩卡", () => {
+		const cmpPersisted = {
+			role: "compactionSummary",
+			summary: "压缩摘要",
+			tokensBefore: 1000,
+			timestamp: 5000,
+		} as unknown as AgentMessage;
+		const cmpMemory = {
+			role: "compactionSummary",
+			summary: "压缩摘要",
+			tokensBefore: 1000,
+			timestamp: 4940,
+		} as unknown as AgentMessage;
+		const u2 = { role: "user", content: [{ type: "text", text: "继续" }], timestamp: 6000 } as unknown as AgentMessage;
+
+		const merged = appendUnpersistedTail([cmpPersisted, u2], [cmpMemory, u2]);
+		expect(merged.filter((m) => m.role === "compactionSummary")).toHaveLength(1);
+		expect(merged).toHaveLength(2);
+	});
+
+	it("isMessageBeforeCompaction 准确识别压缩前消息（通用覆盖 Pi 与 agy-acp）", () => {
+		const list = [
+			{ id: "m1", role: "user" },
+			{ id: "m2", role: "assistant" },
+			{ id: "cmp-1", role: "compactionSummary" },
+			{ id: "m3", role: "user" },
+		];
+		expect(isMessageBeforeCompaction(list, "m1")).toBe(true);
+		expect(isMessageBeforeCompaction(list, "m2")).toBe(true);
+		expect(isMessageBeforeCompaction(list, "cmp-1")).toBe(false);
+		expect(isMessageBeforeCompaction(list, "m3")).toBe(false);
+		expect(isMessageBeforeCompaction(list.slice(0, 2), "m1")).toBe(false);
 	});
 });

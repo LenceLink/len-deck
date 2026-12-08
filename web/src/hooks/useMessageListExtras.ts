@@ -517,38 +517,63 @@ export function useSearchShortcut(setSearchOpen: (open: boolean) => void): void 
 	}, []);
 }
 
+/** 为 compactionSummary 生成不依赖服务端递增序号（seq）的稳定去重键，避免 edit_message 重排 ID 后误判为新压缩卡。 */
+export function compactionStableKey(m: UiMessage): string {
+	const text = m.content
+		.map((b) => (b && typeof b === "object" && "text" in b && typeof b.text === "string" ? b.text : ""))
+		.join("\n")
+		.slice(0, 120);
+	const tokens = "tokensBefore" in m && typeof m.tokensBefore === "number" ? m.tokensBefore : "";
+	if (m.timestamp !== undefined || text || tokens !== "") {
+		return `${m.timestamp ?? ""}:${tokens}:${text}`;
+	}
+	return m.id;
+}
+
 /**
  * 新压缩卡首次出现检测：返回本会话内新出现的 compactionSummary 消息 id，
  * 供调用方在统一的跳转 effect 中首次自动跳转。
+ * 仅在刚经历压缩（isCompacting）或压缩卡位于列表末尾时触发，避免历史重排/翻页露出旧压缩卡时误跳转。
  */
 export function useFreshCompactionId({
 	liveMessages,
 	conversationId,
+	isCompacting = false,
 }: {
 	liveMessages: readonly UiMessage[];
 	conversationId: UiState["conversationId"];
+	isCompacting?: boolean;
 }): { freshCompactionId: string | null; jumpedCompactionRef: RefObject<string | null> } {
 	const [freshCompactionId, setFreshCompactionId] = useState<string | null>(null);
-	const compactionSeenRef = useRef<{ convId: UiState["conversationId"]; ids: Set<string> } | null>(null);
+	const compactionSeenRef = useRef<{ convId: UiState["conversationId"]; keys: Set<string> } | null>(null);
+	const sawCompactingRef = useRef(false);
 	const jumpedCompactionRef = useRef<string | null>(null);
 	useEffect(() => {
 		const cur = compactionSeenRef.current;
 		if (!cur || cur.convId !== conversationId) {
 			compactionSeenRef.current = {
 				convId: conversationId,
-				ids: new Set(liveMessages.filter((m) => m.role === "compactionSummary").map((m) => m.id)),
+				keys: new Set(liveMessages.filter((m) => m.role === "compactionSummary").map(compactionStableKey)),
 			};
+			sawCompactingRef.current = isCompacting;
 			jumpedCompactionRef.current = null;
 			setFreshCompactionId(null);
 			return;
 		}
-		for (const m of liveMessages) {
-			if (m.role === "compactionSummary" && !cur.ids.has(m.id)) {
-				cur.ids.add(m.id);
+		if (isCompacting) sawCompactingRef.current = true;
+		for (let i = 0; i < liveMessages.length; i++) {
+			const m = liveMessages[i];
+			if (m.role !== "compactionSummary") continue;
+			const key = compactionStableKey(m);
+			if (cur.keys.has(key)) continue;
+			cur.keys.add(key);
+			const isTail = !liveMessages.slice(i + 1).some((later) => later.role !== "compactionSummary");
+			if (sawCompactingRef.current || isTail) {
+				sawCompactingRef.current = false;
 				setFreshCompactionId(m.id);
 				break;
 			}
 		}
-	}, [liveMessages, conversationId]);
+	}, [liveMessages, conversationId, isCompacting]);
 	return { freshCompactionId, jumpedCompactionRef };
 }

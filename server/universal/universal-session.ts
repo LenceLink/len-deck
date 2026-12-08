@@ -4878,6 +4878,7 @@ export class UniversalSession implements DispatchSession {
 		}
 
 		const cutIdx = this.computeCutIndexForMessage(targetConv, idx);
+		const discardedCompaction = targetConv.messages.slice(cutIdx).some((m) => m.role === "compactionSummary");
 		const nativeRollbackEnabled = typeof this.driver.revertToTurn === "function";
 		if (nativeRollbackEnabled && targetConv.driverSessionId) {
 			const ok = await this.applyNativeRollbackBeforeCut(targetConv, idx, cutIdx);
@@ -4897,7 +4898,13 @@ export class UniversalSession implements DispatchSession {
 		}
 		this.flushSnapshot(true);
 		void this.refreshSessions();
-		this.emitNotice("info", "已回滚到指定历史位置", "Rolled back to message");
+		this.emitNotice(
+			"info",
+			discardedCompaction ? "已回滚到指定历史位置，之后的压缩记录与后续对话已移除" : "已回滚到指定历史位置",
+			discardedCompaction
+				? "Rolled back to message; later compactions and history removed"
+				: "Rolled back to message",
+		);
 	}
 
 	async persistConversation(id: string): Promise<void> {
@@ -5034,6 +5041,7 @@ export class UniversalSession implements DispatchSession {
 		}
 
 		const cutIdx = this.computeCutIndexForMessage(conv, idx);
+		const discardedCompaction = conv.messages.slice(cutIdx).some((m) => m.role === "compactionSummary");
 
 		// 驱动支持原生回滚（如 agy）时默认直接走原生回滚（编辑第 0 条无前置上下文除外），不兼容或失败直接报错不降级
 		const nativeRollbackEnabled = typeof this.driver.revertToTurn === "function";
@@ -5056,6 +5064,13 @@ export class UniversalSession implements DispatchSession {
 			}
 			this.flushSnapshot(true);
 			void this.refreshSessions();
+			if (discardedCompaction) {
+				this.emitNotice(
+					"info",
+					"已回退至该消息重新提问，之后的压缩记录与后续对话已移除",
+					"Re-asked from this message; later compactions and history removed",
+				);
+			}
 			await this.prompt(text, attachments, undefined, conv, "");
 			return;
 		}
@@ -5073,6 +5088,13 @@ export class UniversalSession implements DispatchSession {
 		}
 		this.flushSnapshot(true);
 		void this.refreshSessions();
+		if (discardedCompaction) {
+			this.emitNotice(
+				"info",
+				"已回退至该消息重新提问，之后的压缩记录与后续对话已移除",
+				"Re-asked from this message; later compactions and history removed",
+			);
+		}
 
 		const header =
 			"[Previous conversation context (background continuity only — do NOT reply acknowledging context sync; answer the Current User Message below directly)]";

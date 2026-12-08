@@ -60,6 +60,23 @@ export function RollbackDialog() {
 
 				<div className="tool-info-body" style={{ padding: "16px 20px" }}>
 					<p style={{ margin: "0 0 16px 0", fontSize: 14, lineHeight: 1.6 }}>{t("rollbackConfirm")}</p>
+					{req.beforeCompaction && (
+						<div
+							role="status"
+							style={{
+								margin: "0 0 16px 0",
+								padding: "10px 12px",
+								borderRadius: 8,
+								fontSize: 13,
+								lineHeight: 1.5,
+								color: "var(--amber, #f59e0b)",
+								backgroundColor: "rgba(245, 158, 11, 0.1)",
+								border: "1px solid rgba(245, 158, 11, 0.35)",
+							}}
+						>
+							{t("rollbackBeforeCompactionWarning")}
+						</div>
+					)}
 
 					<label
 						style={{

@@ -633,6 +633,8 @@
 	"clear": "清空",
 	"confirm": "确定",
 	"reaskFromHere": "从此处重新提问",
+	"editBeforeCompactionWarning": "该消息位于历史压缩之前，重新发送将回退到此位置，并移除之后的压缩记录与所有后续对话。",
+	"rollbackBeforeCompactionWarning": "该消息位于历史压缩之前，确认回滚将一并移除之后的压缩记录与所有后续对话。",
 	"editPlaceholder": "修改问题内容…",
 	"editAttachmentHint": "原附件已保留，可粘贴/拖入新图片或文件 · ⌘/Ctrl+Enter 提交 · Esc 取消",
 	"expandMsg": "展开",

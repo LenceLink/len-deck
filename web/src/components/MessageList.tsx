@@ -758,6 +758,7 @@ export function MessageList({
 	const { freshCompactionId, jumpedCompactionRef } = useFreshCompactionId({
 		liveMessages,
 		conversationId: state.conversationId,
+		isCompacting: Boolean(state.compaction),
 	});
 	const jumpMsgId = useMemo(() => {
 		if (!jumpTarget) return null;
@@ -874,6 +875,22 @@ export function MessageList({
 		many,
 	} = useMemo(() => questionNavLayout(questions.length, railH, activeIdx), [questions.length, railH, activeIdx]);
 
+	const beforeCompactionIds = useMemo(() => {
+		const set = new Set<string>();
+		let lastCmpIdx = -1;
+		for (let i = state.messages.length - 1; i >= 0; i--) {
+			if (state.messages[i]?.role === "compactionSummary") {
+				lastCmpIdx = i;
+				break;
+			}
+		}
+		for (let i = 0; i < lastCmpIdx; i++) {
+			const id = state.messages[i]?.id;
+			if (id) set.add(id);
+		}
+		return set;
+	}, [state.messages]);
+
 	const renderMessageCard = (m: UiMessage, isDenseCluster = false) => {
 		const isStreamingThis =
 			Boolean(liveStreamingMessage && m.id === liveStreamingMessage.id) && (m.role === "assistant" || !m.role);
@@ -890,6 +907,7 @@ export function MessageList({
 				onUiAction={readOnly ? undefined : onUiAction}
 				key={renderKey}
 				message={m}
+				beforeCompaction={beforeCompactionIds.has(m.id)}
 				toolResults={toolResults}
 				liveOutputs={hasToolCall(m) ? liveOutputs : EMPTY_LIVE}
 				toolStatuses={toolStatuses}
@@ -1166,6 +1184,7 @@ export function MessageList({
 										onUiAction={readOnly ? undefined : onUiAction}
 										key={renderKey}
 										message={m}
+										beforeCompaction={beforeCompactionIds.has(m.id)}
 										qnIndex={qIdx}
 										qnActive={qIdx !== undefined ? qIdx === activeIdx : undefined}
 										onJump={jumpTo}
