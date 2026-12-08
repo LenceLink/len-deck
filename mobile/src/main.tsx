@@ -5,6 +5,7 @@ import { App as NativeApp } from "@capacitor/app";
 import { Network } from "@capacitor/network";
 import { StatusBar } from "@capacitor/status-bar";
 import { PiPhoneControl } from "@pi-mobile/native-phone-control";
+import { PiPhoneFiles } from "@pi-mobile/native-phone-files";
 import { PiCredentials } from "@pi-mobile/native-push";
 import { configureMobileRuntime, openMobileNotificationTarget } from "../../web/src/mobile-runtime";
 import {
@@ -362,6 +363,52 @@ function installPhoneBridge(): void {
 			const a = args ?? {};
 			try {
 				switch (op) {
+					case "files_roots":
+						return { ok: true, result: await PiPhoneFiles.getRoots() };
+					case "files_list": {
+						const root = str(a.root);
+						if (!root) return { ok: false, error: "files_list 需要 root。" };
+						return { ok: true, result: await PiPhoneFiles.list({ root, path: str(a.path) }) };
+					}
+					case "files_read": {
+						const root = str(a.root);
+						const path = str(a.path);
+						if (!root || !path) return { ok: false, error: "files_read 需要 root/path。" };
+						return { ok: true, result: await PiPhoneFiles.read({ root, path, maxBytes: num(a.maxBytes) }) };
+					}
+					case "files_write": {
+						const root = str(a.root);
+						const path = str(a.path);
+						if (!root || !path) return { ok: false, error: "files_write 需要 root/path。" };
+						return {
+							ok: true,
+							result: await PiPhoneFiles.write({
+								root,
+								path,
+								content: str(a.content) ?? "",
+								append: a.append === true,
+							}),
+						};
+					}
+					case "files_mkdir": {
+						const root = str(a.root);
+						const path = str(a.path);
+						if (!root || !path) return { ok: false, error: "files_mkdir 需要 root/path。" };
+						return { ok: true, result: await PiPhoneFiles.mkdir({ root, path }) };
+					}
+					case "files_delete": {
+						const root = str(a.root);
+						const path = str(a.path);
+						if (!root || !path) return { ok: false, error: "files_delete 需要 root/path。" };
+						return { ok: true, result: await PiPhoneFiles.delete({ root, path }) };
+					}
+					case "files_rename": {
+						const root = str(a.root);
+						const path = str(a.path);
+						const newName = str(a.newName);
+						if (!root || !path || !newName) return { ok: false, error: "files_rename 需要 root/path/newName。" };
+						return { ok: true, result: await PiPhoneFiles.rename({ root, path, newName }) };
+					}
 					case "status":
 						return { ok: true, result: await PiPhoneControl.getStatus() };
 					case "dump":

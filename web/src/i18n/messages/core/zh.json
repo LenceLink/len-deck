@@ -1926,6 +1926,8 @@
 	"browserPageOffHint": "已关闭：模型不能再点你的页面、也不能在页面里执行脚本",
 	"phoneEnabledDesc": "让模型读写这台手机的屏幕并操作它（无障碍服务：读控件树 / 点击 / 滑动 / 输入 / 返回等键 / 启动应用 / 截图）。开启即授予整机操控权限：读屏类（控件树 / 截图）直接放行，点击 / 滑动 / 输入 / 系统按键 / 启动应用每次先弹审批，同意时可选「记住本类」，也可在设置→审批规则里按档停用。需要先在系统设置里开启「pi 手机操控」无障碍服务；密码输入框不会被代填。",
 	"phoneOffHint": "已关闭：模型不能读取或操作这台手机",
+	"phoneFilesEnabledDesc": "让模型读写你在手机 App「设置 → 手机文件」里授权的目录（SAF 目录授权：列出 / 读取 / 写入 / 新建目录 / 删除 / 重命名）。只访问你明确选择的目录，不申请整机存储权限；读取类直接放行，写入、删除、重命名每次先弹审批。",
+	"phoneFilesOffHint": "已关闭：模型不能访问手机授权目录",
 	"browserScriptEnabledDesc": "让模型给 AI 浏览器的网页注入 JavaScript 或 CSS，可临时也可长期生效（browser_script 工具：list / status / create / update / remove / enable / disable / run）。",
 	"browserScriptOffHint": "已关闭：模型不能再注入或管理页面脚本",
 	"browserDesignEnabledDesc": "让模型重写 AI 浏览器自己的新标签页（一份自包含 HTML）与主题覆盖 CSS（browser_design 工具：status / get / save / reset / preview，写完能直接截图预览）。",

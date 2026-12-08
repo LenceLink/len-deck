@@ -677,6 +677,7 @@ import {
 import { makeBrowserScriptTool } from "./browser-script-tool.js";
 import { makeBrowserDesignTool } from "./browser-design-tool.js";
 import { normalizePhoneCallTimeoutMs, makePhoneTool, type PhoneCallResult } from "./phone-tool.js";
+import { makePhoneFilesTool } from "./phone-files-tool.js";
 export { makeBrowserScriptTool, makeBrowserDesignTool };
 export {
 	makeAskUserQuestionTool,
@@ -5230,6 +5231,7 @@ export class ClientSession {
 						makeAskUserQuestionTool(bridge, ownerId),
 						makeBrowserPageTool(bridge, ownerId),
 						makePhoneTool(bridge, ownerId),
+						makePhoneFilesTool(bridge, ownerId),
 						makeBrowserScriptTool(bridge, ownerId),
 						makeBrowserDesignTool(bridge, ownerId),
 						makeConversationReadTool(this.conversationReadHost(), () => this.getLang(), {

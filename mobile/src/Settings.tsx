@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { PiPhoneControl } from "@pi-mobile/native-phone-control";
+import { PiPhoneFiles, type PhoneFileRoot } from "@pi-mobile/native-phone-files";
 import { PiPush } from "@pi-mobile/native-push";
 import type { PushController } from "./push-controller";
 import type { PushKind } from "./connection";
@@ -154,6 +155,7 @@ export function NotificationSettings({
 					</p>
 				)}
 				<PhoneControlSection />
+				<PhoneFilesSection />
 				<footer className="mobile-settings-footer">
 					<button className="btn" disabled={busy} onClick={() => void run(onDisconnect)}>
 						断开并更换连接方式
@@ -268,6 +270,100 @@ function PhoneControlSection() {
 				</p>
 			)}
 			{shot && <img className="mobile-shot-preview" src={shot} alt="当前屏幕缩略图" />}
+			{error && (
+				<p className="mobile-error" role="alert">
+					{error}
+				</p>
+			)}
+		</section>
+	);
+}
+
+/**
+ * 手机文件：用户通过 SAF 选择目录后，智能体才能通过 phone_files 工具访问。
+ * 授权只覆盖用户选中的目录，不申请整机共享存储权限。
+ */
+function PhoneFilesSection() {
+	const [roots, setRoots] = useState<PhoneFileRoot[]>([]);
+	const [error, setError] = useState("");
+	const [busy, setBusy] = useState(false);
+
+	const refresh = async () => {
+		try {
+			const result = await PiPhoneFiles.getRoots();
+			setRoots(result.roots);
+			setError("");
+		} catch (cause) {
+			setError(cause instanceof Error ? cause.message : "读取授权目录失败。");
+		}
+	};
+
+	useEffect(() => {
+		void refresh();
+	}, []);
+
+	const run = async (action: () => Promise<unknown>) => {
+		setBusy(true);
+		setError("");
+		try {
+			await action();
+		} catch (cause) {
+			setError(cause instanceof Error ? cause.message : "操作未完成，请重试。");
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	return (
+		<section className="mobile-settings-section" aria-label="手机文件">
+			<h2 className="mobile-settings-section-title">手机文件</h2>
+			<p className="mobile-hint">
+				授权一个目录后，智能体可以通过 phone_files
+				工具读取和修改该目录内的文件。只访问你选择的目录，不读取其他手机文件。
+			</p>
+			<div className="mobile-status-list">
+				{roots.length === 0 ? (
+					<div>
+						<span>授权目录</span>
+						<strong>未添加</strong>
+					</div>
+				) : (
+					roots.map((root) => (
+						<div key={root.id}>
+							<span>{root.name}</span>
+							<button
+								className="btn"
+								disabled={busy}
+								onClick={() =>
+									void run(async () => {
+										await PiPhoneFiles.revokeRoot({ id: root.id });
+										await refresh();
+									})
+								}
+							>
+								撤销
+							</button>
+						</div>
+					))
+				)}
+			</div>
+			<div className="mobile-settings-actions">
+				<button
+					className="btn"
+					disabled={busy}
+					onClick={() =>
+						void run(async () => {
+							await PiPhoneFiles.pickDirectory();
+							await refresh();
+						})
+					}
+				>
+					添加授权目录
+				</button>
+				<button className="btn" disabled={busy} onClick={() => void run(refresh)}>
+					刷新
+				</button>
+			</div>
 			{error && (
 				<p className="mobile-error" role="alert">
 					{error}

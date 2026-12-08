@@ -17816,11 +17816,23 @@
 		max-width: 100%;
 	}
 	@media (max-width: 600px) {
+		/* 窄屏改为纵向排列：动作行置顶右对齐，避免被摘要挤窄后随垂直居中被卡片高度裁掉。 */
 		.question-queue-item {
-			flex-wrap: wrap;
+			flex-direction: column;
+			align-items: stretch;
+			flex-wrap: nowrap;
+		}
+		.question-queue-summary {
+			flex: none;
 		}
 		.question-queue-actions {
-			margin-left: auto;
+			order: -2;
+			align-self: flex-end;
+			margin-left: 0;
+		}
+		.question-queue-wait {
+			order: -1;
+			align-self: flex-end;
 		}
 	}
 

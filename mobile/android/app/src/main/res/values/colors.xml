@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 移动端首屏/启动页统一底色，避免系统浅色模式下白闪 -->
+    <color name="splash_background">#101216</color>
+</resources>

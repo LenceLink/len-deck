@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- SAF 通过系统目录选择器授权，不需要声明共享存储权限。 -->
+</manifest>

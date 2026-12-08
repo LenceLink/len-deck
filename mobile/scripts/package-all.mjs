@@ -11,7 +11,7 @@
 // 结束后把 assets 恢复成默认 ABI（arm64），保证工作区与真机包一致。
 import { spawn } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const mobileRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -129,6 +129,14 @@ async function buildRuntime(abi, tgz) {
 	if (!existsSync(baseTar)) console.warn(`! 缺少本地 base rootfs ${baseTar}，改为从镜像源下载（更慢）。`);
 	const env = [`RUNTIME_REVISION=${revision}`, `PI_WEB_UI_VERSION=${repoVersion}`, `PI_WEB_UI_TGZ=/repo/${tgz}`];
 	if (existsSync(baseTar)) env.push(`UBUNTU_BASE_TAR=/repo/mobile/local-engine/runtime/out/${baseName}`);
+	// 可选：同一个 rootfs 里再装 agy CLI（AGY_BINARY 必须位于仓库内，Docker 只挂载仓库）。
+	if (process.env.AGY_BINARY) {
+		const agyPath = resolve(process.env.AGY_BINARY);
+		if (!existsSync(agyPath)) fail(`AGY_BINARY 不存在：${agyPath}`);
+		const rel = relative(repoRoot, agyPath).replace(/\\/g, "/");
+		if (rel.startsWith("..")) fail("AGY_BINARY 必须位于仓库目录内；或直接运行 build-runtime.sh");
+		env.push(`AGY_BINARY=/repo/${rel}`);
+	}
 	const inner = [
 		"set -e",
 		"apt-get update -qq",

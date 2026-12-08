@@ -47,6 +47,7 @@ export const BROWSER_PAGE_TOOL_NAME = "browser_page";
 export const BROWSER_SCRIPT_TOOL_NAME = "browser_script";
 export const BROWSER_DESIGN_TOOL_NAME = "browser_design";
 export const PHONE_TOOL_NAME = "phone";
+export const PHONE_FILES_TOOL_NAME = "phone_files";
 export const CONVERSATION_READ_TOOL_NAME = CONVERSATION_TOOL_NAME;
 export const SKILL_TOOL_NAME = "skill";
 export const SCHEDULE_TOOL_NAME = "schedule";
@@ -182,6 +183,15 @@ export const AGENT_TOOL_CATALOG: AgentToolEntry[] = [
 		dshVisible: false,
 		descKey: "phoneEnabledDesc",
 		offHintKey: "phoneOffHint",
+	},
+	{
+		// 让智能体读写用户通过 SAF 授权的手机目录。默认关：手机文件属于用户隐私。
+		name: PHONE_FILES_TOOL_NAME,
+		group: "other",
+		defaultOn: false,
+		dshVisible: false,
+		descKey: "phoneFilesEnabledDesc",
+		offHintKey: "phoneFilesOffHint",
 	},
 	{
 		name: CLAIM_FILES_TOOL_NAME,

@@ -23,6 +23,7 @@ sudo RUNTIME_REVISION=r1 ./build-runtime.sh arm64 --sync-assets
 - `--sync-assets` 把 `runtime.json + rootfs.tgz.part-*` 覆盖到
   `mobile/native/local-engine/android/src/main/assets/localengine/`（gitignore；未填充时 APK 无法安装运行环境并给出明确报错）。
 - 分卷 100MiB；`runtime.json.volumes` 记录每卷 bytes/sha256，安装器流式校验后才提交解压。
+- 双引擎（pi + agy）：额外传 `AGY_BINARY=/path/to/.agy-real`，脚本会把 agy 原生 CLI 装进 rootfs 的 `/usr/local/bin/agy`，同一个 APK 即可在设置里切换 pi / agy 引擎；agy 二进制仅支持 ARM64，x86_64 模拟器包不要传。
 - pin 输入：Ubuntu base / Node LTS / proot（termux 静态二进制）；镜像与 URL 均可用环境变量覆盖。
 - x86_64 包用于模拟器冒烟：`sudo RUNTIME_REVISION=r1 ./build-runtime.sh x86_64 --sync-assets`。
 

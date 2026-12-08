@@ -4,6 +4,8 @@ const config: CapacitorConfig = {
 	appId: "com.piwebui.mobile",
 	appName: "π",
 	webDir: "dist",
+	// WebView 首帧底色，避免页面 CSS 绘制前露出默认白底
+	backgroundColor: "#101216",
 	server: {
 		hostname: "localhost",
 		androidScheme: "https",

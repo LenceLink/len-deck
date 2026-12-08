@@ -1926,6 +1926,8 @@
 	"browserPageOffHint": "Disabled: the model can no longer click your pages or run scripts in them",
 	"phoneEnabledDesc": "Let the model read and drive this phone through its accessibility service (UI tree / tap / swipe / type / back-home keys / launch app / screenshots). Enabling grants full control of the phone, but every control op (tap / swipe / type / keys / launch) asks for your approval first, per op, and can be remembered by category; read ops never ask. Enable the phone-control accessibility service in system settings first; password fields are never filled.",
 	"phoneOffHint": "Disabled: the model can neither read nor operate this phone",
+	"phoneFilesEnabledDesc": "Let the model read and edit folders you explicitly authorized in the phone app under Settings → Phone files (SAF folder access: list / read / write / mkdir / delete / rename). Only the folders you choose are accessible, with no all-files storage permission; read ops run freely and write/delete/rename ask for approval first.",
+	"phoneFilesOffHint": "Disabled: the model cannot access authorized phone folders",
 	"browserScriptEnabledDesc": "Let the model inject JavaScript or CSS into AI Browser pages, temporarily or permanently (browser_script tool: list / status / create / update / remove / enable / disable / run).",
 	"browserScriptOffHint": "Disabled: the model can no longer inject or manage page scripts",
 	"browserDesignEnabledDesc": "Let the model rewrite the AI Browser's own new tab page (one self-contained HTML file) and theme override CSS (browser_design tool: status / get / save / reset / preview, with a screenshot preview after saving).",

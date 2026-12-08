@@ -41,6 +41,8 @@ UBUNTU_EXTRA_DEBS="${UBUNTU_EXTRA_DEBS:-tzdata ca-certificates git python3 make 
 PI_WEB_UI_VERSION="${PI_WEB_UI_VERSION:?请设置 pi-web-ui 版本号（如 0.119.0）}"
 PI_WEB_UI_TGZ="${PI_WEB_UI_TGZ:-}"                    # 指向 npm pack 产物则离线安装
 PI_SDK_VERSION="${PI_SDK_VERSION:-latest}"
+# 可选：把 ARM64 agy 原生 CLI 一并装进 rootfs（同一 APK 同时支持 pi 与 agy）。
+AGY_BINARY="${AGY_BINARY:-}"
 PI_SDK_SKIP_SHA="${PI_SDK_SKIP_SHA:-0}"
 MIRROR_UBUNTU_CD="${MIRROR_UBUNTU_CD:-https://mirrors.tuna.tsinghua.edu.cn/ubuntu-cdimage}"
 MIRROR_UBUNTU_ARCHIVE="${MIRROR_UBUNTU_ARCHIVE:-https://mirrors.aliyun.com/ubuntu-ports}"
@@ -48,7 +50,7 @@ UBUNTU_BASE_URL_arm64="$MIRROR_UBUNTU_CD/ubuntu-base/releases/$UBUNTU_VERSION/re
 UBUNTU_BASE_URL_x86_64="$MIRROR_UBUNTU_CD/ubuntu-base/releases/$UBUNTU_VERSION/release/ubuntu-base-$UBUNTU_VERSION-base-amd64.tar.gz"
 UBUNTU_BASE_SHA256_arm64="${UBUNTU_BASE_SHA256_arm64:-}"
 UBUNTU_BASE_SHA256_x86_64="${UBUNTU_BASE_SHA256_x86_64:-}"
-PROOT_VERSION="${PROOT_VERSION:-5.1.107.102}"
+PROOT_VERSION="${PROOT_VERSION:-5.1.107.104}"
 PROOT_SHA256_arm64="${PROOT_SHA256_arm64:-}"
 PROOT_SHA256_x86_64="${PROOT_SHA256_x86_64:-}"
 PROOT_POOL_URL="${PROOT_POOL_URL:-https://packages.termux.dev/apt/termux-main/pool/main/p/proot}"
@@ -174,6 +176,22 @@ rm -f "$ROOT/install-packages.sh" "$ROOT/pi-web-ui.tgz"
 [[ -f "$ROOT/usr/local/lib/node_modules/pi-web-ui/dist/server/index.js" ]] || { echo "pi-web-ui dist/server 缺失" >&2; exit 1; }
 [[ -f "$ROOT/usr/local/lib/node_modules/pi-web-ui/dist/server/resolve-global-sdk.js" ]] || { echo "SDK hook 缺失" >&2; exit 1; }
 [[ -d "$ROOT/usr/local/lib/node_modules/@earendil-works/pi-coding-agent" ]] || { echo "pi SDK 缺失" >&2; exit 1; }
+
+# 可选 agy CLI：pi-web-ui 的 agy 驱动从 PATH 查找 `agy`，所以放进 /usr/local/bin。
+# 二进制按 ARM64 真机准备；x86_64 模拟器 flavor 不传 AGY_BINARY。
+if [[ -n "$AGY_BINARY" ]]; then
+	[[ -f "$AGY_BINARY" ]] || { echo "AGY_BINARY 不存在：$AGY_BINARY" >&2; exit 1; }
+	echo "==> 4c/7 安装 agy CLI（$(basename "$AGY_BINARY")）"
+	install -m 0755 "$AGY_BINARY" "$ROOT/usr/local/bin/.agy-real"
+	cat > "$ROOT/usr/local/bin/agy" <<'AGY_WRAPPER'
+#!/usr/bin/env bash
+set -euo pipefail
+# proot 下通常不能 unshare mount namespace，直接 exec 真实二进制；
+# 需要 machine-id 隔离时由用户在 rootfs 内设置 AGY_DISABLE_NS=0 并使用宿主支持的 namespace。
+exec /usr/local/bin/.agy-real "$@"
+AGY_WRAPPER
+	chmod 0755 "$ROOT/usr/local/bin/agy"
+fi
 
 # App 沙箱的 zygote seccomp 过滤器对 renameat2 返回 ENOSYS，glibc 的 rename() 不回退：compile 一个
 # rename→renameat 垫片，用 /etc/ld.so.preload 让 guest 内所有 glibc 程序（node / git / bash）自动加载。
