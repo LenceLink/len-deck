@@ -144,7 +144,7 @@
 
 ### 暂存分组与 Git 操作面板（A + C 改版）
 
-列表按「已暂存 / 更改」分组，行首勾选框就是暂存开关：勾上 → `git add -- <path>`，取消 → `git reset HEAD -- <path>`；同一个文件在 `x`、`y` 两位都有标记时（改完又改）两组都出现，与 GitHub Desktop 一致。筛选栏右侧的「＋」是全部添加入口，桌面和手机均执行 `git add -A`，未暂存文件为零时禁用；禁用状态按完整文件列表计算，不受路径筛选影响。未跟踪文件按新增（`A`）显示，点开用 `git diff --no-index /dev/null <文件>` 取整文件新增内容；未跟踪目录 / 嵌套仓库回 `untracked: true`、路径已不存在回 `missing: true`，两者都在右侧给提示而不是空白。x/y 的解释只允许写在 `web/src/scm-file-kind.ts`：`scmFileKind` / `splitScmFiles` / `scmStatusLetter` / `sumScmStats`，组件里不再自己判 `x !== " "`（单测 `tests/unit/scm-file-kind.test.ts`）；提交摘要的「N 个文件 · +a −d」也只从 `sumScmStats(staged, statMap)` 来，不在组件里另存一份计数。
+列表按「已暂存 / 更改」分组，行首勾选框就是暂存开关：勾上 → `git add -- <path>`，取消 → `git reset HEAD -- <path>`；同一个文件在 `x`、`y` 两位都有标记时（改完又改）两组都出现，与 GitHub Desktop 一致。筛选栏右侧的「＋」是全部添加入口，桌面和手机均执行 `git add -A`，未暂存文件为零时禁用；禁用状态按完整文件列表计算，不受路径筛选影响。未跟踪文件按新增（`A`）显示，点开用 `git diff --no-index /dev/null <文件>` 取整文件新增内容；列表行数也由 `scmStatus` 逐个用 `git diff --no-index --numstat /dev/null <文件>` 补算（未跟踪目录 / 嵌套仓库跳过）；未跟踪目录 / 嵌套仓库回 `untracked: true`、路径已不存在回 `missing: true`，两者都在右侧给提示而不是空白。x/y 的解释只允许写在 `web/src/scm-file-kind.ts`：`scmFileKind` / `splitScmFiles` / `scmStatusLetter` / `sumScmStats`，组件里不再自己判 `x !== " "`（单测 `tests/unit/scm-file-kind.test.ts`）；提交摘要的「N 个文件 · +a −d」也只从 `sumScmStats(staged, statMap)` 来，不在组件里另存一份计数。
 
 头部改成同步条：`获取`（`git fetch --all --prune`）+ `拉取 ↓n` + `推送 ↑n`，两个按钮按 ahead/behind 给主色、为 0 时禁用，不再靠箭头猜该推还是该拉。
 

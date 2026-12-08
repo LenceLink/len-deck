@@ -50,6 +50,21 @@ describe.skipIf(!hasGit)("scmStatus：未跟踪目录展开", () => {
 		const untracked = status.files.filter((f) => f.x === "?" && f.y === "?");
 		expect(untracked.map((f) => f.path)).toEqual(["sub/inner.ts"]);
 	});
+
+	it("未跟踪文件也计入 stats（整文件新增）", async () => {
+		const repo = tempRepo();
+		writeFileSync(join(repo, "new.txt"), "line1\nline2\n");
+		const status = await scmStatus(repo);
+		expect(status.stats["new.txt"]).toEqual([2, 0]);
+	});
+
+	it("子目录 cwd 的未跟踪文件也计入 stats", async () => {
+		const repo = tempRepo();
+		mkdirSync(join(repo, "sub"));
+		writeFileSync(join(repo, "sub", "new.txt"), "line1\nline2\n");
+		const status = await scmStatus(join(repo, "sub"));
+		expect(status.stats["sub/new.txt"]).toEqual([2, 0]);
+	});
 });
 
 describe.skipIf(!hasGit)("scmFileDiff：未跟踪文件按新增显示", () => {

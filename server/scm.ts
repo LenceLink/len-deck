@@ -270,6 +270,47 @@ function parseNumStat(text: string): Record<string, [number, number]> {
 	return stats;
 }
 
+/** 未跟踪文件不在 `git diff --numstat` 里，逐个用 `--no-index` 取整文件新增统计。 */
+async function collectUntrackedStats(
+	cwd: string,
+	repoRoot: string | undefined,
+	files: readonly ScmFileEntry[],
+): Promise<Record<string, [number, number]>> {
+	const untracked = files.filter((f) => f.x === "?" && f.y === "?" && !f.path.endsWith("/"));
+	if (untracked.length === 0) return {};
+	const nullDevice = isRemoteWorkspaceUri(cwd) || process.platform !== "win32" ? "/dev/null" : "NUL";
+	const stats: Record<string, [number, number]> = {};
+	let cursor = 0;
+	const worker = async () => {
+		for (;;) {
+			const index = cursor++;
+			if (index >= untracked.length) return;
+			const path = untracked[index].path;
+			const result = await gitRaw(cwd, [
+				"--literal-pathspecs",
+				...(repoRoot ? ["-C", repoRoot] : []),
+				"diff",
+				"--no-index",
+				"--no-color",
+				"--no-ext-diff",
+				"--numstat",
+				"--",
+				nullDevice,
+				path,
+			]);
+			// `diff --no-index` 有差异时退出码为 1；0 表示空文件或完全一致。
+			if (result.spawnError || result.timedOut || (result.code !== 0 && result.code !== 1)) continue;
+			const first = result.stdout.split("\n").find((line) => line.trim());
+			if (!first) continue;
+			const [add, del] = first.split("\t");
+			stats[path] = [Number(add) || 0, Number(del) || 0];
+		}
+	};
+	// 未跟踪文件可能很多，限制并发，避免刷新时瞬间拉起大量 git 子进程。
+	await Promise.all(Array.from({ length: Math.min(8, untracked.length) }, () => worker()));
+	return stats;
+}
+
 const HISTORY_ARGS = [
 	"log",
 	"--all",
@@ -300,6 +341,8 @@ export async function scmStatus(cwd: string, lang?: () => ServerLang): Promise<O
 			.find((l) => l.startsWith("## "))
 			?.slice(3) ?? "",
 	);
+	const files = parseStatusFiles(statusText);
+	const repoRoot = topLevelText.trim() || undefined;
 	const merged: Record<string, [number, number]> = {};
 	for (const [path, pair] of Object.entries(parseNumStat(statText))) {
 		merged[path] = pair;
@@ -308,7 +351,7 @@ export async function scmStatus(cwd: string, lang?: () => ServerLang): Promise<O
 		const prev = merged[path];
 		merged[path] = [(prev?.[0] ?? 0) + pair[0], (prev?.[1] ?? 0) + pair[1]];
 	}
-	const repoRoot = topLevelText.trim() || undefined;
+	const untrackedStats = await collectUntrackedStats(cwd, repoRoot, files);
 	return {
 		notRepo: false,
 		...(repoRoot ? { repoRoot } : {}),
@@ -318,9 +361,9 @@ export async function scmStatus(cwd: string, lang?: () => ServerLang): Promise<O
 		ahead: header.ahead,
 		behind: header.behind,
 		upstreamGone: header.upstreamGone,
-		files: parseStatusFiles(statusText),
+		files,
 		branches: parseBranches(branchText),
-		stats: merged,
+		stats: { ...merged, ...untrackedStats },
 	};
 }
 
