@@ -7,6 +7,7 @@ import {
 	recordPiTurnMetrics,
 	withHistoricalCompactions,
 } from "./pi-turn-metrics.js";
+import { getFullHistoryMessages } from "./full-history.js";
 import { PendingQuestion, type QuestionResult } from "./pending-question.js";
 import { formatSubagentsCompletionNotice } from "./subagent-notify.js";
 import { createHash, randomUUID } from "node:crypto";
@@ -100,6 +101,7 @@ import {
 	type AgentSessionRuntime,
 	type CreateAgentSessionRuntimeFactory,
 	type ExtensionError,
+	type SessionEntry,
 	type SessionInfo,
 	type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
@@ -746,6 +748,11 @@ import {
 let ephemeralCleanupScheduled = false;
 import { resolveCwdTarget } from "./process-utils.js";
 export { processTreeKillPlan, resolveCwdTarget } from "./process-utils.js";
+
+/** 展示消息去重键：与 uiMessageKey 同口径（toolResult 按 callId，其余按 role/timestamp/内容指纹）。 */
+function agentMessageDedupeKey(m: AgentMessage): string {
+	return m.role === "toolResult" ? `t:${m.toolCallId}` : `${m.role}:${m.timestamp}:${contentFingerprint(m)}`;
+}
 
 export class ClientSession {
 	static mcpProjects: McpProjectRuntimeRegistry | null = null;
@@ -7255,7 +7262,7 @@ export class ClientSession {
 
 	private messagesOf(conv: Conversation): UiMessage[] {
 		const live = new Set<string>();
-		const agentMessages = withHistoricalCompactions(conv.session.agent.state.messages, conv.session.sessionManager);
+		const agentMessages = this.displayMessagesOf(conv);
 		let rawMessages = agentMessages
 			.map((m) => {
 				const k = this.uiMessageKey(conv, m);
@@ -7276,6 +7283,44 @@ export class ClientSession {
 		conv.lastMessagesSig = sig;
 		conv.lastMessagesArray = rawMessages;
 		return messages;
+	}
+
+	/**
+	 * UI 展示用的消息序列。
+	 *
+	 * Pi 引擎按当前叶链全量投影（压缩前历史继续显示，compaction 卡按真实位置内联）；
+	 * 叶链不可用时回退到 SDK 的压缩感知上下文，保持旧行为。
+	 * `agent.state.messages` 里可能还有尚未落盘的尾部消息（message_end 早于持久化），按内容键补在末尾。
+	 */
+	private displayMessagesOf(conv: Conversation): AgentMessage[] {
+		const manager = conv.session.sessionManager;
+		let base: AgentMessage[];
+		try {
+			const branch = typeof manager.getBranch === "function" ? manager.getBranch() : [];
+			base =
+				branch.length > 0
+					? getFullHistoryMessages(manager)
+					: withHistoricalCompactions(conv.session.agent.state.messages, manager);
+		} catch {
+			base = withHistoricalCompactions(conv.session.agent.state.messages, manager);
+		}
+		const seen = new Set(base.map(agentMessageDedupeKey));
+		const tail = conv.session.agent.state.messages.filter(
+			(m) => m.role !== "system" && !seen.has(agentMessageDedupeKey(m)),
+		);
+		return tail.length > 0 ? [...base, ...tail] : base;
+	}
+
+	/** 当前叶链上未被 context_edit 删除的条目；旧消息的编辑 / 删除 / 分叉都靠它定位。 */
+	private visibleBranchEntries(conv: Conversation): SessionEntry[] {
+		const manager = conv.session.sessionManager;
+		try {
+			if (typeof manager.getBranch === "function") {
+				const branch = manager.getBranch();
+				if (branch.length > 0) return undeletedContextEntries(branch);
+			}
+		} catch {}
+		return undeletedContextEntries(manager.buildContextEntries());
 	}
 
 	private pruneMessageCache(conv: Conversation, live: ReadonlySet<string>): void {
@@ -13919,7 +13964,11 @@ export class ClientSession {
 		maxPreview: number,
 	): { previewMessages: UiMessage[]; idSeed: PreviewIdSeed } | null {
 		if (typeof (manager as { buildSessionContext?: unknown }).buildSessionContext !== "function") return null;
-		const all = withHistoricalCompactions(manager.buildSessionContext().messages, manager);
+		const branch = typeof manager.getBranch === "function" ? manager.getBranch() : [];
+		const all =
+			branch.length > 0
+				? getFullHistoryMessages(manager)
+				: withHistoricalCompactions(manager.buildSessionContext().messages, manager);
 		const ids: Pick<Conversation, "msgIds" | "nextMsgId"> = { msgIds: new Map(), nextMsgId: 1 };
 		const keys = all.map((m) => this.uiMessageKey(ids, m));
 		let start = all.length;
@@ -16122,10 +16171,7 @@ export class ClientSession {
 	}
 
 	private resolveUserMessageEntryId(messageId: string, targetConversation?: Conversation): string | null {
-		return resolveUserMessageEntryId(
-			undeletedContextEntries((targetConversation ?? this.conv).session.sessionManager.buildContextEntries()),
-			messageId,
-		);
+		return resolveUserMessageEntryId(this.visibleBranchEntries(targetConversation ?? this.conv), messageId);
 	}
 
 	private resolveMessageEntry(
@@ -16133,7 +16179,7 @@ export class ClientSession {
 		messageId: string,
 	): import("@earendil-works/pi-coding-agent").SessionEntry | null {
 		return resolveConversationMessageEntry(
-			undeletedContextEntries(conv.session.sessionManager.buildContextEntries()) as never,
+			this.visibleBranchEntries(conv) as never,
 			messageId,
 			(m) => this.uiMessageKey(conv, m).n,
 			(id) => conv.session.sessionManager.getEntry(id),
@@ -16450,7 +16496,7 @@ export class ClientSession {
 				throw new Error("This engine does not support message deletion");
 			const entry = this.resolveMessageEntry(target, messageId);
 			if (!entry) throw new Error("Message not found");
-			const ids = messageDeletionTargets(manager.buildContextEntries(), entry.id);
+			const ids = messageDeletionTargets(this.visibleBranchEntries(target), entry.id);
 			try {
 				for (const id of ids) manager.appendContextEdit(id, null);
 			} catch (error) {

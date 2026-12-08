@@ -2437,7 +2437,7 @@ export function App() {
 													sessionDraft={chat.state?.draft ?? null}
 													sessionId={chat.state?.sessionId ?? ""}
 													preserveDraftAcrossConversations={chat.settings?.preserveDraftAcrossConversations ?? false}
-													agySteerOnSend={chat.settings?.agySteerOnSend ?? false}
+													agySteerOnSend={chat.settings?.agySteerOnSend ?? true}
 													goal={chat.goal}
 													goalModeEnabled={chat.settings?.goalModeEnabled !== false}
 												/>

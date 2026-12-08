@@ -7,6 +7,8 @@ interface PendingQueueProps<T> {
 	items: T[];
 	itemKey: (item: T) => string;
 	title: string;
+	/** 可选的标题行：窄屏时放在动作按钮左侧，避免按钮上方留白。 */
+	heading?: (item: T) => ReactNode;
 	summary: (item: T) => ReactNode;
 	canAutoOpen: (item: T) => boolean;
 	createdAt: (item: T) => number;
@@ -19,6 +21,7 @@ export function PendingQueue<T>({
 	items,
 	itemKey,
 	title,
+	heading,
 	summary,
 	canAutoOpen,
 	createdAt,
@@ -44,6 +47,18 @@ export function PendingQueue<T>({
 	}, [hasTimedItems]);
 	if (!items.length) return null;
 	const queuedItems = items.filter((item) => item !== selected);
+	const renderActions = (item: T) => (
+		<div className="question-queue-actions">
+			<button type="button" className="btn" onClick={() => setOpened(itemKey(item))}>
+				{t("questionQueueOpen")}
+			</button>
+			{onNavigate && canNavigate?.(item) && (
+				<button type="button" className="btn" onClick={() => onNavigate(item)}>
+					{t("questionQueueNavigate")}
+				</button>
+			)}
+		</div>
+	);
 	return (
 		<section className="question-queue" aria-label={title}>
 			{queuedItems.length > 0 && (
@@ -51,24 +66,29 @@ export function PendingQueue<T>({
 					<div>
 						{title} · {items.length}
 					</div>
-					{queuedItems.map((item) => (
-						<div className="question-queue-item" key={itemKey(item)}>
-							<div className="question-queue-summary">{summary(item)}</div>
-							{questionWaitTime(createdAt(item), now) && (
-								<span className="question-queue-wait">⏱ {questionWaitTime(createdAt(item), now)}</span>
-							)}
-							<div className="question-queue-actions">
-								<button type="button" className="btn" onClick={() => setOpened(itemKey(item))}>
-									{t("questionQueueOpen")}
-								</button>
-								{onNavigate && canNavigate?.(item) && (
-									<button type="button" className="btn" onClick={() => onNavigate(item)}>
-										{t("questionQueueNavigate")}
-									</button>
+					{queuedItems.map((item) => {
+						const wait = questionWaitTime(createdAt(item), now);
+						return (
+							<div className={`question-queue-item${heading ? " has-heading" : ""}`} key={itemKey(item)}>
+								{heading ? (
+									<>
+										<div className="question-queue-head">
+											<div className="question-queue-heading">{heading(item)}</div>
+											{renderActions(item)}
+										</div>
+										{wait && <span className="question-queue-wait">⏱ {wait}</span>}
+										<div className="question-queue-summary">{summary(item)}</div>
+									</>
+								) : (
+									<>
+										<div className="question-queue-summary">{summary(item)}</div>
+										{wait && <span className="question-queue-wait">⏱ {wait}</span>}
+										{renderActions(item)}
+									</>
 								)}
 							</div>
-						</div>
-					))}
+						);
+					})}
 				</div>
 			)}
 			{selected && (

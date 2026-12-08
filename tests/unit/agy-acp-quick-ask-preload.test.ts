@@ -12,36 +12,25 @@ import {
 } from "../../server/universal/agy-session-sync.js";
 
 describe("agy-acp 随手问目录预挂载", () => {
-	it("常规与审核模式下均会为主工作区预挂载 --add-dir", () => {
+	it("常规模式下会为主工作区预挂载 --add-dir", () => {
 		const qaDir = join(tmpdir(), "pi-quick-ask");
 		expect(
 			buildAgyAcpSpawnArgs("/root/lbrain", {
-				reviewAutoApprove: false,
 				quickAskDir: qaDir,
 			}),
 		).toEqual(["acp", "--stdio", "--dangerously-skip-permissions", "--add-dir", qaDir]);
-
-		expect(
-			buildAgyAcpSpawnArgs("/root/lbrain", {
-				reviewAutoApprove: true,
-				reviewAppDataDir: "/tmp/review-dir",
-				quickAskDir: qaDir,
-			}),
-		).toEqual(["acp", "--stdio", "--app-data-dir", "/tmp/review-dir", "--add-dir", qaDir]);
 	});
 
 	it("当 cwd 本身就是随手问目录或 extraArgs 已显式指定时不重复添加 --add-dir", () => {
 		const qaDir = join(tmpdir(), "pi-quick-ask");
 		expect(
 			buildAgyAcpSpawnArgs(qaDir, {
-				reviewAutoApprove: false,
 				quickAskDir: qaDir,
 			}),
 		).toEqual(["acp", "--stdio", "--dangerously-skip-permissions"]);
 
 		expect(
 			buildAgyAcpSpawnArgs("/root/lbrain", {
-				reviewAutoApprove: false,
 				quickAskDir: qaDir,
 				extraArgs: ["--add-dir", qaDir],
 			}),
@@ -49,7 +38,6 @@ describe("agy-acp 随手问目录预挂载", () => {
 
 		expect(
 			buildAgyAcpSpawnArgs("/root/lbrain", {
-				reviewAutoApprove: false,
 				quickAskDir: qaDir,
 				extraArgs: [`--add-dir=${qaDir}`],
 			}),

@@ -329,6 +329,7 @@ async function startSharedUi(connection: MobileConnection): Promise<void> {
 			},
 			openDeviceCenter,
 		},
+		openNativeSettings: openSettings,
 	});
 	if (pendingTarget) {
 		openMobileNotificationTarget(pendingTarget);

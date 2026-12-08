@@ -30,13 +30,13 @@ export function QuestionQueue({ questions, activeConversationId, currentCwd, mod
 			items={questions.filter((q) => q.audience === "user")}
 			itemKey={questionQueueKey}
 			title={t("questionQueueTitle")}
-			summary={(q) => (
+			heading={(q) => (
 				<>
 					{projectOf(q) && <span className="question-conv-title">{projectOf(q)}</span>}
-					{q.conversationTitle && <strong>{q.conversationTitle} · </strong>}
-					{q.questions[0]?.header || q.questions[0]?.question || t("modelQuestion")}
+					<span className="question-queue-heading-title">{q.conversationTitle || t("modelQuestion")}</span>
 				</>
 			)}
+			summary={(q) => q.questions[0]?.header || q.questions[0]?.question || t("modelQuestion")}
 			createdAt={(q) => q.createdAt}
 			canAutoOpen={(q) =>
 				mode !== "manual" &&

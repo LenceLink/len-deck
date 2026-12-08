@@ -57,7 +57,6 @@ export function getTabSearchItems(t: TFunction, isZh: boolean): Record<string, s
 			t("toolsWrap"),
 			isZh ? "合并折叠工作过程" : "Work Process Folding",
 			isZh ? "Antigravity 上下文压缩 (billion-context)" : "Antigravity Context Compression (billion-context)",
-			isZh ? "审核模式自动通过" : "Auto-Approve in Review Mode",
 			isZh ? "生成中发送自动插队（agy Steer）" : "Steer on Send While Streaming (agy)",
 			isZh ? "Steer 延迟发送时间（秒）" : "Steer Send Delay (seconds)",
 			t("singleTildeStrikethrough"),

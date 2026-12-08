@@ -52,7 +52,6 @@ import { workspacePath, QuiesceRejectedError, ClientSession } from "./agent-serv
 import {
 	configureBillionContextManager,
 	stopBillionContextProxy,
-	syncAgyReviewAutoApproveState,
 	syncBillionContextProxyState,
 } from "./domains/billion-context-proxy.js";
 import { ClientStateStore } from "./client-state.js";
@@ -358,7 +357,6 @@ void Promise.resolve(sharedStateStore.getRecentProjects("")).then((projs) =>
 );
 configureBillionContextManager({
 	isEnabled: () => Boolean(sharedStateStore.getSettingsSnapshot("").billionContextEnabled),
-	isReviewAutoApprove: () => Boolean(sharedStateStore.getSettingsSnapshot("").agyReviewAutoApprove),
 });
 sharedStateStore.subscribeSettings((change) => {
 	const prevEnabled = Boolean(change.before?.billionContextEnabled);
@@ -367,11 +365,6 @@ sharedStateStore.subscribeSettings((change) => {
 		void syncBillionContextProxyState(nextEnabled).catch((err: unknown) => {
 			console.warn(`[billion-context] sync failed: ${(err as Error)?.message ?? err}`);
 		});
-	}
-	const prevReviewAutoApprove = Boolean(change.before?.agyReviewAutoApprove);
-	const nextReviewAutoApprove = Boolean(change.settings?.agyReviewAutoApprove);
-	if (prevReviewAutoApprove !== nextReviewAutoApprove) {
-		syncAgyReviewAutoApproveState();
 	}
 	const prevPiElsewhere = Boolean(change.before?.piElsewhereEnabled);
 	const nextPiElsewhere = Boolean(change.settings?.piElsewhereEnabled);

@@ -240,7 +240,6 @@ export interface SettingsPatch extends QuickAskPatch, BotDraftPatch {
 	thinkingTranslateModel?: string | null;
 	billionContextEnabled?: boolean;
 	piElsewhereEnabled?: boolean;
-	agyReviewAutoApprove?: boolean;
 	agyNativeRollback?: boolean;
 	agySteerOnSend?: boolean;
 	agySteerDelaySec?: number;

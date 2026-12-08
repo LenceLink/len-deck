@@ -290,7 +290,9 @@ export function recordOptimisticQueueAdd(
 
 	const agyEngine = opts.engine === "agy-acp" || opts.engine === "agy-quick" || opts.engine === "agy";
 	const steerSupported =
-		state?.engineCapabilities?.steer !== false && opts.engine !== "dsh" && (!agyEngine || Boolean(opts.agySteerOnSend));
+		state?.engineCapabilities?.steer !== false &&
+		opts.engine !== "dsh" &&
+		(!agyEngine || opts.agySteerOnSend !== false);
 	const kind: "steer" | "followUp" = opts.queue || !steerSupported ? "followUp" : "steer";
 	const formattedText = formatOptimisticQueuedPrompt(opts.text, opts.attachments);
 	const rawText = splitQuotedPrompt(formattedText).text.trim();

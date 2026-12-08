@@ -386,7 +386,6 @@ export interface UiSettingsState {
 	mergeWorkCluster?: boolean;
 	billionContextEnabled?: boolean;
 	piElsewhereEnabled?: boolean;
-	agyReviewAutoApprove?: boolean;
 	agyNativeRollback?: boolean;
 	agySteerOnSend?: boolean;
 	agySteerDelaySec?: number;

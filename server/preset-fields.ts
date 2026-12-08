@@ -101,7 +101,6 @@ export const PRESET_FIELD_GROUPS = {
 		"mergeWorkCluster",
 		"thinkingTranslateModel",
 		"billionContextEnabled",
-		"agyReviewAutoApprove",
 		"agyNativeRollback",
 		"agySteerOnSend",
 		"agySteerDelaySec",
@@ -582,12 +581,6 @@ export const PRESET_FIELD_META = {
 		hintZh:
 			"开启后为 Antigravity CLI (agy) 启动本地 billion-context 代理并改写 CLOUD_CODE_URL 进行上下文压缩；默认关闭",
 		hintEn: "Run a local billion-context proxy for agy and rewrite CLOUD_CODE_URL; off by default",
-	},
-	agyReviewAutoApprove: {
-		labelZh: "审核模式自动通过",
-		labelEn: "Auto-Approve in Review Mode",
-		hintZh: "用于跳过内部的安全检查，加快工具调用速度",
-		hintEn: "Skip internal safety checks to speed up tool calls",
 	},
 	agyNativeRollback: {
 		labelZh: "启用 agy 原生回滚（实验性）",

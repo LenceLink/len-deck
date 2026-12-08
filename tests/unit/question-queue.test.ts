@@ -103,7 +103,8 @@ describe("question queue compatibility and modes", () => {
 			}),
 		);
 		expect(queued.querySelector(".question-queue-dialog")).toBeNull();
-		expect(queued.querySelector(".question-queue-summary .question-conv-title")?.textContent).toBe("proj-b");
+		expect(queued.querySelector(".question-queue-heading .question-conv-title")?.textContent).toBe("proj-b");
+		expect(queued.querySelector(".question-queue-heading-title")?.textContent).toBe("Ship it");
 		act(() => root!.unmount());
 
 		const opened = mount(

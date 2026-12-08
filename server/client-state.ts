@@ -438,7 +438,6 @@ export interface ClientSettings {
 	thinkingTranslateModel: string | null;
 	billionContextEnabled?: boolean;
 	piElsewhereEnabled?: boolean;
-	agyReviewAutoApprove?: boolean;
 	agyNativeRollback?: boolean;
 	agySteerOnSend?: boolean;
 	agySteerDelaySec?: number;
@@ -718,9 +717,8 @@ export const DEFAULT_DARK_MINIMAL_SETTINGS: ClientSettings = Object.freeze({
 	thinkingTranslateModel: null,
 	billionContextEnabled: false,
 	piElsewhereEnabled: false,
-	agyReviewAutoApprove: false,
 	agyNativeRollback: true,
-	agySteerOnSend: false,
+	agySteerOnSend: true,
 	agySteerDelaySec: DEFAULT_AGY_STEER_DELAY_SEC,
 	quickAskThinking: "off",
 	botDraftModel: null,
@@ -1572,9 +1570,8 @@ export class ClientStateStore {
 			mergeWorkCluster: stored?.mergeWorkCluster ?? true,
 			billionContextEnabled: stored?.billionContextEnabled ?? false,
 			piElsewhereEnabled: stored?.piElsewhereEnabled ?? false,
-			agyReviewAutoApprove: stored?.agyReviewAutoApprove ?? false,
 			agyNativeRollback: stored?.agyNativeRollback ?? true,
-			agySteerOnSend: stored?.agySteerOnSend ?? false,
+			agySteerOnSend: stored?.agySteerOnSend ?? true,
 			agySteerDelaySec: normalizeAgySteerDelaySec(stored?.agySteerDelaySec),
 			toolImagesEnabled: stored?.toolImagesEnabled ?? true,
 			keepRecentMessages: normalizeKeepRecentMessages(stored?.keepRecentMessages),
@@ -1705,9 +1702,8 @@ export class ClientStateStore {
 			mergeWorkCluster: settings.mergeWorkCluster ?? cur.mergeWorkCluster ?? true,
 			billionContextEnabled: settings.billionContextEnabled ?? cur.billionContextEnabled ?? false,
 			piElsewhereEnabled: settings.piElsewhereEnabled ?? cur.piElsewhereEnabled ?? false,
-			agyReviewAutoApprove: settings.agyReviewAutoApprove ?? cur.agyReviewAutoApprove ?? false,
 			agyNativeRollback: settings.agyNativeRollback ?? cur.agyNativeRollback ?? true,
-			agySteerOnSend: settings.agySteerOnSend ?? cur.agySteerOnSend ?? false,
+			agySteerOnSend: settings.agySteerOnSend ?? cur.agySteerOnSend ?? true,
 			agySteerDelaySec: normalizeAgySteerDelaySec(settings.agySteerDelaySec ?? cur.agySteerDelaySec),
 			toolImagesEnabled: settings.toolImagesEnabled ?? cur.toolImagesEnabled ?? true,
 			keepRecentMessages: normalizeKeepRecentMessages(

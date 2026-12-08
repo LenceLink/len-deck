@@ -9,13 +9,11 @@ export const DEFAULT_EXTERNAL_BILI_PORTS = [18787, 18788, 8787] as const;
 
 export interface BillionContextManagerConfig {
 	isEnabled?: () => boolean;
-	isReviewAutoApprove?: () => boolean;
 }
 
 export interface BillionContextDriverHandle {
 	hasActiveTurn?: () => boolean;
 	getActiveProxyKey?: () => string;
-	getActiveReviewAutoApprove?: () => boolean;
 	stopPersistentProcess?: () => void;
 }
 
@@ -46,31 +44,13 @@ function setExternalPort(port: number): void {
 	externalPort = port;
 	(globalThis as { __piBiliActivePort?: number }).__piBiliActivePort = port;
 }
-let isReviewAutoApproveFn: () => boolean = () => false;
 
 /**
- * 配置 billion-context 及 agy 审核模式开关读取函数（由服务端主入口注入）
+ * 配置 billion-context 代理开关读取函数（由服务端主入口注入）
  */
-export function configureBillionContextManager({
-	isEnabled,
-	isReviewAutoApprove,
-}: BillionContextManagerConfig = {}): void {
+export function configureBillionContextManager({ isEnabled }: BillionContextManagerConfig = {}): void {
 	if (typeof isEnabled === "function") {
 		isEnabledFn = isEnabled;
-	}
-	if (typeof isReviewAutoApprove === "function") {
-		isReviewAutoApproveFn = isReviewAutoApprove;
-	}
-}
-
-/**
- * 判断设置中是否已启用 agy 审核模式自动通过（默认关闭）
- */
-export function isAgyReviewAutoApproveEnabled(): boolean {
-	try {
-		return Boolean(isReviewAutoApproveFn());
-	} catch {
-		return false;
 	}
 }
 
@@ -210,13 +190,7 @@ async function probeBiliInstance(host: string, port: number): Promise<boolean> {
 	);
 	if (healthy) return true;
 	// 兼容旧版或仅实现 /__bili/stats 的场景，放宽至 4MB 上限
-	return probeBiliJson(
-		host,
-		port,
-		"/__bili/stats",
-		(parsed) => Array.isArray(parsed.sessions),
-		BILI_STATS_MAX_BYTES,
-	);
+	return probeBiliJson(host, port, "/__bili/stats", (parsed) => Array.isArray(parsed.sessions), BILI_STATS_MAX_BYTES);
 }
 
 interface ExternalBiliResolution {
@@ -368,32 +342,7 @@ export async function syncBillionContextProxyState(enabled: boolean = isBillionC
 	}
 }
 
-export function syncAgyReviewAutoApproveState(): void {
-	const targetReview = isAgyReviewAutoApproveEnabled();
-	for (const driver of trackedDrivers) {
-		if (!driver) continue;
-		if (
-			!driver.hasActiveTurn?.() &&
-			typeof driver.getActiveReviewAutoApprove === "function" &&
-			driver.getActiveReviewAutoApprove() !== targetReview
-		) {
-			driver.stopPersistentProcess?.();
-		}
-	}
-}
-
-/**
- * 当某路 agy 回合结束且用户此前已关闭开关时，顺便清理不再需要的旧代理环境变量进程
- */
 export function maybeCleanupAfterAgyTurn(driver: BillionContextDriverHandle | null | undefined): void {
-	if (
-		driver &&
-		!driver.hasActiveTurn?.() &&
-		typeof driver.getActiveReviewAutoApprove === "function" &&
-		driver.getActiveReviewAutoApprove() !== isAgyReviewAutoApproveEnabled()
-	) {
-		driver.stopPersistentProcess?.();
-	}
 	if (isBillionContextEnabled()) return;
 	if (driver && !driver.hasActiveTurn?.() && driver.getActiveProxyKey?.()) {
 		driver.stopPersistentProcess?.();
@@ -445,9 +394,7 @@ export interface ClaudeBillionContextEnvResult {
  * 将 ANTHROPIC_BASE_URL 改写为 http://127.0.0.1:<port>/bili/anthropic/<upstream>，
  * 注入 DISABLE_AUTO_COMPACT=1 并保留回环直连 NO_PROXY；若探测失败则回退直连。
  */
-export async function buildClaudeBillionContextEnv(
-	baseEnv: NodeJS.ProcessEnv,
-): Promise<ClaudeBillionContextEnvResult> {
+export async function buildClaudeBillionContextEnv(baseEnv: NodeJS.ProcessEnv): Promise<ClaudeBillionContextEnvResult> {
 	if (!isBillionContextEnabled()) {
 		return { enabled: false, port: 0, env: baseEnv };
 	}

@@ -29,6 +29,8 @@ export interface MobileRuntimeConfig {
 	token: string;
 	pushAdapter?: MobilePushAdapter;
 	deviceAdapter?: MobileDeviceAdapter;
+	/** 打开手机壳原生设置面板（连接与通知 / 手机文件）。 */
+	openNativeSettings?: () => void;
 }
 
 export interface MobileNotificationTarget {

@@ -291,7 +291,6 @@ const PRESET_FIELD_KINDS = {
 	mergeWorkCluster: "bool",
 	thinkingTranslateModel: "nullableString",
 	billionContextEnabled: "bool",
-	agyReviewAutoApprove: "bool",
 	agyNativeRollback: "bool",
 	agySteerOnSend: "bool",
 	agySteerDelaySec: "number",

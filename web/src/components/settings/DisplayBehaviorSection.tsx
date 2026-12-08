@@ -315,20 +315,14 @@ export function DisplayBehaviorSection({ settings, qaModels, setPartial }: Displ
 				onToggle={() => setPartial({ billionContextEnabled: !(settings.billionContextEnabled ?? false) })}
 			/>
 			<ToggleRow
-				title={zh ? "审核模式自动通过" : "Auto-Approve in Review Mode"}
-				tip={zh ? "用于跳过内部的安全检查，加快工具调用速度" : "Skip internal safety checks to speed up tool calls"}
-				enabled={settings.agyReviewAutoApprove ?? false}
-				onToggle={() => setPartial({ agyReviewAutoApprove: !(settings.agyReviewAutoApprove ?? false) })}
-			/>
-			<ToggleRow
 				title={zh ? "生成中发送自动插队（agy Steer）" : "Steer on Send While Streaming (agy)"}
 				tip={
 					zh
 						? "开启后在 agy 生成中发送消息默认走插队注入（延迟期内可撤回，不中断当前生成）；关闭则走普通排队（默认关闭）"
 						: "Inject messages mid-turn via agy steer by default while streaming (undoable during delay, no abort); queue for next turn when off (off by default)"
 				}
-				enabled={settings.agySteerOnSend ?? false}
-				onToggle={() => setPartial({ agySteerOnSend: !(settings.agySteerOnSend ?? false) })}
+				enabled={settings.agySteerOnSend ?? true}
+				onToggle={() => setPartial({ agySteerOnSend: !(settings.agySteerOnSend ?? true) })}
 			/>
 			<ToggleRow
 				title={zh ? "启用 Pi 多端「另一处」同步" : "Enable Pi Multi-Window 'Elsewhere' Sync"}
@@ -340,7 +334,7 @@ export function DisplayBehaviorSection({ settings, qaModels, setPartial }: Displ
 				enabled={settings.piElsewhereEnabled ?? false}
 				onToggle={() => setPartial({ piElsewhereEnabled: !(settings.piElsewhereEnabled ?? false) })}
 			/>
-			{Boolean(settings.agySteerOnSend) && (
+			{(settings.agySteerOnSend ?? true) && (
 				<FieldRow
 					label={zh ? "Steer 延迟发送时间（秒）" : "Steer Send Delay (seconds)"}
 					tip={

@@ -92,11 +92,7 @@ import {
 	rebuildAgyConversationFromTranscript,
 } from "./agy-session-sync.js";
 import { computeConversationCostBreakdown, subscribeModelPricingChanges } from "./model-pricing.js";
-import {
-	isBillionContextEnabled,
-	syncAgyReviewAutoApproveState,
-	syncBillionContextProxyState,
-} from "./billion-context-proxy.js";
+import { isBillionContextEnabled, syncBillionContextProxyState } from "./billion-context-proxy.js";
 import type { UniversalSessionStore } from "./session-store.js";
 import type { UniversalConversation } from "./universal-types.js";
 import {
@@ -1552,7 +1548,7 @@ export class UniversalSession implements DispatchSession {
 				// 切到同项目其他会话发送消息时，将原正在生成的会话挂入后台继续跑，不中断原会话
 				this.detachForegroundTurnToBg(this.cwd);
 			} else {
-				const steerSettingOn = Boolean(this.stateStore?.getSettingsSnapshot(this.clientId)?.agySteerOnSend);
+				const steerSettingOn = this.stateStore?.getSettingsSnapshot(this.clientId)?.agySteerOnSend ?? true;
 				// 保守引擎（如 codebuddy-acp）通过驱动能力声明"默认排队"，不依赖 agy 专属设置项名，也不硬编码引擎名
 				const steerAsQueueByCapability = this.driver?.capabilities?.steerAsQueue === true;
 				const forceFollowUp =
@@ -3919,7 +3915,7 @@ export class UniversalSession implements DispatchSession {
 			return "abort_and_prompt";
 		}
 		const driver = activeTurn.driver;
-		const steerSettingOn = Boolean(this.stateStore?.getSettingsSnapshot(this.clientId)?.agySteerOnSend);
+		const steerSettingOn = this.stateStore?.getSettingsSnapshot(this.clientId)?.agySteerOnSend ?? true;
 		const steerAsQueueByCapability = driver?.capabilities?.steerAsQueue === true;
 		const forceFollowUp =
 			queue === true ||
@@ -6600,9 +6596,8 @@ export class UniversalSession implements DispatchSession {
 			toolsWrap: s?.toolsWrap ?? false,
 			mergeWorkCluster: s?.mergeWorkCluster ?? true,
 			billionContextEnabled: Boolean(s?.billionContextEnabled),
-			agyReviewAutoApprove: Boolean(s?.agyReviewAutoApprove),
 			agyNativeRollback: true,
-			agySteerOnSend: Boolean(s?.agySteerOnSend),
+			agySteerOnSend: s?.agySteerOnSend ?? true,
 			agySteerDelaySec: normalizeAgySteerDelaySec(s?.agySteerDelaySec),
 			toolImagesEnabled: s?.toolImagesEnabled ?? true,
 			keepRecentMessages: s?.keepRecentMessages ?? 0,
@@ -6673,9 +6668,6 @@ export class UniversalSession implements DispatchSession {
 		}
 		if (partial.billionContextEnabled !== undefined) {
 			void syncBillionContextProxyState(Boolean(partial.billionContextEnabled)).catch(() => {});
-		}
-		if (partial.agyReviewAutoApprove !== undefined) {
-			syncAgyReviewAutoApproveState();
 		}
 		this.pushSettings();
 	}

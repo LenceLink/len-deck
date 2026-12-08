@@ -37,10 +37,27 @@ export const DOWNLOAD_FILE_NOT_FOUND = "FILE_NOT_FOUND";
 
 type DownloadResult = { ok: true } | { ok: false; cancelled: true } | { ok: false; cancelled: false; error: string };
 
-export async function downloadFile(path: string, name: string): Promise<DownloadResult> {
+export async function downloadFile(path: string, name: string, knownSize?: number): Promise<DownloadResult> {
 	const saveName = IS_WINDOWS ? sanitizeFileName(name) : name;
+	const url = downloadUrl(path);
 	try {
-		const res = await fetch(downloadUrl(path));
+		// 大文件直接交给浏览器原生下载，避免 fetch 把整个响应读进内存；
+		// 未知大小时先 HEAD 预检 Content-Length，再决定走直链还是 Blob。
+		if (knownSize && knownSize > BLOB_MAX_BYTES) {
+			window.location.assign(url);
+			return { ok: true };
+		}
+		if (knownSize === undefined) {
+			const head = await fetch(url, { method: "HEAD" });
+			if (head.ok) {
+				const headLen = Number(head.headers.get("content-length") ?? "0");
+				if (headLen > BLOB_MAX_BYTES) {
+					window.location.assign(url);
+					return { ok: true };
+				}
+			}
+		}
+		const res = await fetch(url);
 		if (!res.ok) {
 			const body = await res.text().catch(() => "");
 			return {
@@ -51,7 +68,7 @@ export async function downloadFile(path: string, name: string): Promise<Download
 		}
 		const len = Number(res.headers.get("content-length") ?? "0");
 		if (len > BLOB_MAX_BYTES) {
-			window.location.assign(downloadUrl(path));
+			window.location.assign(url);
 			return { ok: true };
 		}
 		const blob = await res.blob();

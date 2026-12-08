@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { FiChevronRight, FiSearch, FiX } from "react-icons/fi";
+import { FiChevronRight, FiSearch, FiSmartphone, FiX } from "react-icons/fi";
 import { useT } from "../../i18n";
 import type { SettingsSaveStatus } from "../../settings-sync";
 
@@ -29,6 +29,8 @@ interface SettingsMobileHomeProps {
 	onQueryChange: (value: string) => void;
 	onOpen: (id: string) => void;
 	onClose: () => void;
+	/** 手机壳原生设置入口；仅移动壳注入，普通浏览器不显示。 */
+	onOpenNativeSettings?: () => void;
 	saveStatus: SettingsSaveStatus;
 	onRetrySave: () => void;
 }
@@ -44,6 +46,7 @@ export function SettingsMobileHome({
 	onQueryChange,
 	onOpen,
 	onClose,
+	onOpenNativeSettings,
 	saveStatus,
 	onRetrySave,
 }: SettingsMobileHomeProps) {
@@ -101,6 +104,25 @@ export function SettingsMobileHome({
 			</div>
 
 			<div className="sm-scroll">
+				{!searching && onOpenNativeSettings && (
+					<section className="sm-group" aria-labelledby="sm-group-mobile">
+						<h2 className="sm-group-title" id="sm-group-mobile">
+							{t("settingsGroupMobile")}
+						</h2>
+						<div className="sm-card">
+							<button type="button" className="sm-row" onClick={onOpenNativeSettings}>
+								<span className="sm-row-icon" aria-hidden="true">
+									<FiSmartphone />
+								</span>
+								<span className="sm-row-main">
+									<span className="sm-row-label">{t("mobileSettingsTitle")}</span>
+									<span className="sm-row-crumb">{t("mobileSettingsHint")}</span>
+								</span>
+								<FiChevronRight className="sm-chev" aria-hidden="true" />
+							</button>
+						</div>
+					</section>
+				)}
 				{searching ? (
 					results.length > 0 ? (
 						<div className="sm-card">

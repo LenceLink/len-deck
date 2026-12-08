@@ -1019,7 +1019,6 @@ export function handleSettingsMessage(
 				quickAskModel: msg.quickAskModel,
 				thinkingTranslateModel: msg.thinkingTranslateModel,
 				billionContextEnabled: msg.billionContextEnabled,
-				agyReviewAutoApprove: msg.agyReviewAutoApprove,
 				agyNativeRollback: msg.agyNativeRollback,
 				agySteerOnSend: msg.agySteerOnSend,
 				agySteerDelaySec: msg.agySteerDelaySec,

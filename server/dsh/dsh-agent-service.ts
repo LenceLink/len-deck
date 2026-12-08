@@ -260,7 +260,6 @@ interface DshSettings {
 	toolsWrap: boolean;
 	mergeWorkCluster?: boolean;
 	billionContextEnabled?: boolean;
-	agyReviewAutoApprove?: boolean;
 	agyNativeRollback?: boolean;
 	agySteerOnSend?: boolean;
 	agySteerDelaySec?: number;
@@ -306,9 +305,8 @@ const DEFAULT_SETTINGS: DshSettings = {
 	toolsWrap: true,
 	mergeWorkCluster: true,
 	billionContextEnabled: false,
-	agyReviewAutoApprove: false,
 	agyNativeRollback: true,
-	agySteerOnSend: false,
+	agySteerOnSend: true,
 	agySteerDelaySec: DEFAULT_AGY_STEER_DELAY_SEC,
 	toolImagesEnabled: true,
 	keepRecentMessages: DEFAULT_KEEP_RECENT_MESSAGES,
@@ -539,9 +537,8 @@ export class DshClientSession {
 				toolsWrap: savedSettings.toolsWrap,
 				mergeWorkCluster: savedSettings.mergeWorkCluster ?? true,
 				billionContextEnabled: savedSettings.billionContextEnabled ?? false,
-				agyReviewAutoApprove: savedSettings.agyReviewAutoApprove ?? false,
 				agyNativeRollback: savedSettings.agyNativeRollback ?? true,
-				agySteerOnSend: savedSettings.agySteerOnSend ?? false,
+				agySteerOnSend: savedSettings.agySteerOnSend ?? true,
 				agySteerDelaySec: normalizeAgySteerDelaySec(savedSettings.agySteerDelaySec),
 				toolImagesEnabled: savedSettings.toolImagesEnabled ?? true,
 				keepRecentMessages: normalizeKeepRecentMessages(savedSettings.keepRecentMessages),
@@ -3768,7 +3765,6 @@ export class DshClientSession {
 			toolsWrap: this.settings.toolsWrap,
 			mergeWorkCluster: this.settings.mergeWorkCluster ?? true,
 			billionContextEnabled: Boolean(this.settings.billionContextEnabled),
-			agyReviewAutoApprove: Boolean(this.settings.agyReviewAutoApprove),
 			agyNativeRollback: Boolean(this.settings.agyNativeRollback),
 			agySteerOnSend: Boolean(this.settings.agySteerOnSend),
 			agySteerDelaySec: normalizeAgySteerDelaySec(this.settings.agySteerDelaySec),
@@ -3874,7 +3870,6 @@ export class DshClientSession {
 		toolsWrap?: boolean;
 		mergeWorkCluster?: boolean;
 		billionContextEnabled?: boolean;
-		agyReviewAutoApprove?: boolean;
 		agyNativeRollback?: boolean;
 		agySteerOnSend?: boolean;
 		agySteerDelaySec?: number;
@@ -3933,8 +3928,6 @@ export class DshClientSession {
 		if (partial.mergeWorkCluster !== undefined) this.settings.mergeWorkCluster = Boolean(partial.mergeWorkCluster);
 		if (partial.billionContextEnabled !== undefined)
 			this.settings.billionContextEnabled = Boolean(partial.billionContextEnabled);
-		if (partial.agyReviewAutoApprove !== undefined)
-			this.settings.agyReviewAutoApprove = Boolean(partial.agyReviewAutoApprove);
 		if (partial.agyNativeRollback !== undefined) this.settings.agyNativeRollback = Boolean(partial.agyNativeRollback);
 		if (partial.agySteerOnSend !== undefined) this.settings.agySteerOnSend = Boolean(partial.agySteerOnSend);
 		if (partial.agySteerDelaySec !== undefined)
@@ -4009,7 +4002,6 @@ export class DshClientSession {
 			toolsWrap: this.settings.toolsWrap,
 			mergeWorkCluster: this.settings.mergeWorkCluster ?? true,
 			billionContextEnabled: Boolean(this.settings.billionContextEnabled),
-			agyReviewAutoApprove: Boolean(this.settings.agyReviewAutoApprove),
 			agyNativeRollback: Boolean(this.settings.agyNativeRollback),
 			agySteerOnSend: Boolean(this.settings.agySteerOnSend),
 			agySteerDelaySec: normalizeAgySteerDelaySec(this.settings.agySteerDelaySec),

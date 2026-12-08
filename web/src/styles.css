@@ -15083,7 +15083,7 @@
 	   In-flow scroller on purpose — overscroll-behavior: contain would cut the
 	   wheel chain (see text-wrap guard); stick protection lives in handleWheel. */
 	.compaction-summary {
-		max-height: min(58vh, 520px);
+		max-height: min(43.5vh, 390px);
 		overflow-y: auto;
 		min-width: 0;
 	}
@@ -17795,6 +17795,49 @@
 		max-width: 100%;
 		padding: 6px 0;
 	}
+	/* 有标题行的条目（问卷）：标题与动作同一行，题目摘要单独占下一行。 */
+	.question-queue-item.has-heading {
+		flex-direction: column;
+		align-items: stretch;
+		gap: 4px;
+	}
+	.question-queue-head {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+		width: 100%;
+	}
+	.question-queue-heading {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 2px;
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+	}
+	.question-queue-heading .question-conv-title {
+		max-width: 100%;
+	}
+	.question-queue-heading-title {
+		display: -webkit-box;
+		-webkit-line-clamp: 2;
+		-webkit-box-orient: vertical;
+		min-width: 0;
+		overflow: hidden;
+		white-space: normal;
+		font-size: calc(12px * var(--ui-font-scale, 1));
+		font-weight: 600;
+		line-height: 1.35;
+		color: var(--text);
+	}
+	.question-queue-item.has-heading .question-queue-summary {
+		flex: none;
+	}
+	.question-queue-item.has-heading .question-queue-wait {
+		align-self: flex-end;
+	}
 	.question-queue-summary {
 		flex: 1;
 		min-width: 0;
@@ -17816,21 +17859,21 @@
 		max-width: 100%;
 	}
 	@media (max-width: 600px) {
-		/* 窄屏改为纵向排列：动作行置顶右对齐，避免被摘要挤窄后随垂直居中被卡片高度裁掉。 */
-		.question-queue-item {
+		/* 无标题行的条目（审批）：窄屏改为纵向排列，动作行置顶右对齐。 */
+		.question-queue-item:not(.has-heading) {
 			flex-direction: column;
 			align-items: stretch;
 			flex-wrap: nowrap;
 		}
-		.question-queue-summary {
+		.question-queue-item:not(.has-heading) .question-queue-summary {
 			flex: none;
 		}
-		.question-queue-actions {
+		.question-queue-item:not(.has-heading) .question-queue-actions {
 			order: -2;
 			align-self: flex-end;
 			margin-left: 0;
 		}
-		.question-queue-wait {
+		.question-queue-item:not(.has-heading) .question-queue-wait {
 			order: -1;
 			align-self: flex-end;
 		}

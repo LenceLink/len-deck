@@ -65,7 +65,6 @@ describe("全引擎权限模式选择器与审批语义统一", () => {
 		expect(driver.currentPermissionMode()).toBe("bypassPermissions");
 
 		const withSkip = buildAgyAcpSpawnArgs("/tmp/agy-mode-test", {
-			reviewAutoApprove: false,
 			skipPermissions: true,
 			reviewAppDataDir: "antigravity-cli-review",
 			quickAskDir: "/tmp/qa",
@@ -75,7 +74,6 @@ describe("全引擎权限模式选择器与审批语义统一", () => {
 		expect(withSkip).toContain("antigravity-cli-review");
 
 		const withoutSkip = buildAgyAcpSpawnArgs("/tmp/agy-mode-test", {
-			reviewAutoApprove: false,
 			skipPermissions: false,
 			reviewAppDataDir: "antigravity-cli-review",
 			quickAskDir: "/tmp/qa",

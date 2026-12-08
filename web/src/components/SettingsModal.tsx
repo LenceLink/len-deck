@@ -39,6 +39,7 @@ import { McpServersPanel } from "./McpServersPanel";
 import { DeviceExecutionSettings } from "./DeviceExecutionSettings";
 import { DesktopAppSettings } from "./DesktopAppSettings";
 import { isDesktopShell } from "../desktop";
+import { getMobileRuntime } from "../mobile-runtime";
 import { excludeBuiltinModules, isBuiltinModule } from "../../../server/builtin-modules";
 
 import { Markdown } from "./Markdown";
@@ -1211,6 +1212,7 @@ function LoadedSettingsModal({
 							query={tabSearchQuery}
 							onQueryChange={setTabSearchQuery}
 							onOpen={(id) => handleTabChange(id as SettingsTab)}
+							onOpenNativeSettings={getMobileRuntime()?.openNativeSettings}
 							onClose={handleClose}
 							saveStatus={saveStatus}
 							onRetrySave={retryFailedSave}

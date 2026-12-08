@@ -33,7 +33,6 @@ import { quickAskAttachmentText } from "../../quick-ask-context.js";
 import { BaseAgentDriver, type AgentCapabilities, type AgentEventSink, type AgentTurnMeta } from "../driver-base.js";
 import { collectEnabledMcpServers, toAcpMcpServers } from "../engine-mcp.js";
 import {
-	isAgyReviewAutoApproveEnabled,
 	maybeCleanupAfterAgyTurn,
 	registerBillionContextDriver,
 	resolveAgyProxyEnv,
@@ -504,7 +503,6 @@ export function getQuickAskAcpDriver(): AgyAcpDriver {
 export function buildAgyAcpSpawnArgs(
 	cwd: string,
 	options: {
-		reviewAutoApprove: boolean;
 		reviewAppDataDir?: string;
 		skipPermissions?: boolean;
 		extraArgs?: ReadonlyArray<string>;
@@ -524,12 +522,6 @@ export function buildAgyAcpSpawnArgs(
 	const preloadArgs =
 		resolve(cwd) !== resolvedQuickAsk && !hasExplicitAddDir && !hasLocalQuickAskAgent ? ["--add-dir", quickAskDir] : [];
 	const appDataArgs = options.reviewAppDataDir ? ["--app-data-dir", options.reviewAppDataDir] : [];
-	if (options.reviewAutoApprove) {
-		if (!options.reviewAppDataDir) {
-			throw new Error("reviewAppDataDir is required when reviewAutoApprove is enabled");
-		}
-		return ["acp", "--stdio", ...appDataArgs, ...preloadArgs, ...extraArgs];
-	}
 	if (options.skipPermissions === false) {
 		// 非 bypassPermissions 模式下通过隔离 --app-data-dir 强制 toolPermission="request-review"，避免本机全局 always-proceed 覆盖审批弹窗
 		return ["acp", "--stdio", ...appDataArgs, ...preloadArgs, ...extraArgs];
@@ -587,7 +579,6 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	slashCommandsChanged = false;
 	lastContextWindow = 0;
 	activeProxyKey = "";
-	activeReviewAutoApprove = false;
 	activeSkipPermissions = true;
 	unregisterProxyDriver: (() => void) | null = null;
 	// 缓存当前常驻 agy acp 进程的 ConnectRPC 明文 HTTP 端口，避免每次回滚重复探测
@@ -636,10 +627,6 @@ export class AgyAcpDriver extends BaseAgentDriver {
 
 	getActiveProxyKey(): string {
 		return this.activeProxyKey;
-	}
-
-	getActiveReviewAutoApprove(): boolean {
-		return this.activeReviewAutoApprove;
 	}
 
 	override setCwd(cwd: string): void {
@@ -714,7 +701,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		const proc = this.activeProcess;
 		if (!proc || proc.exitCode !== null || proc.killed) return;
 		const targetSkip = agyUsesSkipPermissions(mode);
-		if (!this.activeReviewAutoApprove && this.activeSkipPermissions !== targetSkip) {
+		if (this.activeSkipPermissions !== targetSkip) {
 			// 跨 bypassPermissions 边界：生成中不中断，等全部活跃回合结束后再重建子进程
 			if (!this.hasActiveTurn()) {
 				this.stopPersistentProcess();
@@ -748,7 +735,6 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		if (
 			this.activeTurns.size === 0 &&
 			this.activeProcess &&
-			!this.activeReviewAutoApprove &&
 			this.activeSkipPermissions !== agyUsesSkipPermissions(this.permissionMode)
 		) {
 			this.stopPersistentProcess();
@@ -1342,7 +1328,6 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		this.activeSpawnCwd = null;
 		this.initPromise = null;
 		this.activeProxyKey = "";
-		this.activeReviewAutoApprove = false;
 		this.activeSkipPermissions = true;
 		this.loadedSessions.clear();
 		this.mainTurnSessionId = null;
@@ -1548,7 +1533,6 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	 */
 	async ensureAcpReady(): Promise<ChildProcess> {
 		const proxyCfg = await resolveAgyProxyEnv();
-		const reviewAutoApprove = isAgyReviewAutoApproveEnabled();
 		const skipPermissions = agyUsesSkipPermissions(this.permissionMode);
 		const existing = this.activeProcess;
 		const canReuseWhileBusy = this.hasActiveTurn();
@@ -1560,9 +1544,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			this.initPromise &&
 			this.activeSpawnCwd === this.cwd &&
 			this.activeProxyKey === proxyCfg.proxyKey &&
-			(canReuseWhileBusy ||
-				(this.activeReviewAutoApprove === reviewAutoApprove &&
-					(reviewAutoApprove || this.activeSkipPermissions === skipPermissions)))
+			(canReuseWhileBusy || this.activeSkipPermissions === skipPermissions)
 		) {
 			await this.initPromise;
 			if (
@@ -1570,9 +1552,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				existing.exitCode === null &&
 				this.activeSpawnCwd === this.cwd &&
 				this.activeProxyKey === proxyCfg.proxyKey &&
-				(this.hasActiveTurn() ||
-					(this.activeReviewAutoApprove === reviewAutoApprove &&
-						(reviewAutoApprove || this.activeSkipPermissions === skipPermissions)))
+				(this.hasActiveTurn() || this.activeSkipPermissions === skipPermissions)
 			) {
 				return existing;
 			}
@@ -1584,7 +1564,6 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		// 所有权限模式统一使用隔离目录 antigravity-cli-review，避免跨 bypassPermissions 边界切换时 systemInstruction 路径变化打穿前缀缓存
 		const reviewAppDataDir = this.prepareAgyReviewConfigDir();
 		const args = buildAgyAcpSpawnArgs(this.cwd, {
-			reviewAutoApprove,
 			reviewAppDataDir,
 			skipPermissions,
 			extraArgs: this.extraArgs,
@@ -1605,7 +1584,6 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		this.activeProcess = proc;
 		this.activeSpawnCwd = this.cwd;
 		this.activeProxyKey = proxyCfg.proxyKey;
-		this.activeReviewAutoApprove = reviewAutoApprove;
 		this.activeSkipPermissions = skipPermissions;
 		this.activeStderr = "";
 
@@ -1737,9 +1715,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	 */
 	/**
 	 * 处理 ACP session/request_permission：
-	 * - 非审查自动批准模式下不再静默放行兜底，只要存在前端审批通道就弹出审批卡；
+	 * - 非 autoPick 模式下不再静默放行兜底，只要存在前端审批通道就弹出审批卡；
 	 * - 无审批通道（如后台/已中断回合）时返回 cancelled，既不偷偷放行也不让进程挂起；
-	 * - 仅在显式开启 reviewAutoApprove（审查自动批准）时沿用自动回复 allow 行为。
+	 * - 仅 autoPick 模式沿用自动回复 allow 行为。
 	 */
 	private handlePermissionRequest(
 		proc: ChildProcess,
@@ -1754,12 +1732,12 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			} catch {}
 		};
 
-		if (this.permissionMode === "autoPick" || this.activeReviewAutoApprove) {
+		if (this.permissionMode === "autoPick") {
 			const allowOpt = pickAgyAllowOnceOption(options);
 			if (allowOpt?.optionId) {
 				writeOutcome({ outcome: "selected", optionId: allowOpt.optionId });
 			} else {
-				console.warn("[agy-acp] autoPick/reviewAutoApprove missing allow_once/allow option:", JSON.stringify(options));
+				console.warn("[agy-acp] autoPick missing allow_once/allow option:", JSON.stringify(options));
 				writeOutcome({ outcome: "cancelled" });
 			}
 			return;

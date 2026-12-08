@@ -30,7 +30,7 @@ import { withToken } from "../auth-token";
 import { appUrl } from "../base-url";
 import { appSend } from "../app-globals";
 import { formatSize } from "../format-bytes";
-import { downloadFile } from "../download";
+import { downloadUrl } from "../download";
 import { useCopyFeedback } from "../use-copy-feedback";
 import { ImageLightbox } from "./ImageLightbox";
 
@@ -488,14 +488,15 @@ export function FilePreview({
 				</span>
 			) : null,
 		"host:fp-download": (
-			<button
-				type="button"
+			<a
 				className="fp-attach download"
 				data-tip={t("downloadFile")}
-				onClick={() => void downloadFile(file.path, file.name)}
+				href={downloadUrl(file.path)}
+				download={file.name}
+				aria-label={t("downloadFile")}
 			>
 				<FiDownload />
-			</button>
+			</a>
 		),
 		"host:fp-ref": (
 			<button

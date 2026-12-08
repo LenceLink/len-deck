@@ -114,7 +114,7 @@ export const ChatInput = memo(function ChatInput({
 	sessionDraft,
 	sessionId,
 	preserveDraftAcrossConversations = false,
-	agySteerOnSend = false,
+	agySteerOnSend = true,
 	goal,
 	goalModeEnabled = true,
 }: ChatInputProps) {

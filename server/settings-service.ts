@@ -561,9 +561,8 @@ export class SettingsService {
 				toolsWrap: this.settings.toolsWrap,
 				mergeWorkCluster: this.settings.mergeWorkCluster ?? true,
 				billionContextEnabled: Boolean(this.settings.billionContextEnabled),
-				agyReviewAutoApprove: Boolean(this.settings.agyReviewAutoApprove),
 				agyNativeRollback: Boolean(this.settings.agyNativeRollback),
-				agySteerOnSend: Boolean(this.settings.agySteerOnSend),
+				agySteerOnSend: this.settings.agySteerOnSend !== false,
 				agySteerDelaySec: normalizeAgySteerDelaySec(this.settings.agySteerDelaySec),
 				toolImagesEnabled: this.settings.toolImagesEnabled ?? true,
 				keepRecentMessages: normalizeKeepRecentMessages(this.settings.keepRecentMessages),
@@ -721,7 +720,6 @@ export class SettingsService {
 		toolsWrap?: boolean;
 		mergeWorkCluster?: boolean;
 		billionContextEnabled?: boolean;
-		agyReviewAutoApprove?: boolean;
 		agyNativeRollback?: boolean;
 		agySteerOnSend?: boolean;
 		agySteerDelaySec?: number;
@@ -939,9 +937,6 @@ export class SettingsService {
 		}
 		if (partial.billionContextEnabled !== undefined) {
 			next.billionContextEnabled = Boolean(partial.billionContextEnabled);
-		}
-		if (partial.agyReviewAutoApprove !== undefined) {
-			next.agyReviewAutoApprove = Boolean(partial.agyReviewAutoApprove);
 		}
 		if (partial.agyNativeRollback !== undefined) {
 			next.agyNativeRollback = Boolean(partial.agyNativeRollback);
