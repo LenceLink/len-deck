@@ -79,6 +79,10 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	const finalReplyIdRef = useRef<string | null>(findFinalReplyMessageId(messages));
 	finalReplyIdRef.current = findFinalReplyMessageId(messages);
 	const userPinnedReplyIdRef = useRef<string | null>(finalReplyIdRef.current);
+	// 流式期间消息正文会持续增长，此时不能启用「最终回复停靠」：否则正文一开始输出就把视口停在回复顶部，
+	// 后续增长不再吸底，用户看到的就是发送后卡在消息中间。停靠只在流式结束后（真正成为最终回复）生效。
+	const isStreamingRef = useRef(!!isStreaming);
+	isStreamingRef.current = !!isStreaming;
 
 	const scrollTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 	const clearScrollTimers = useCallback(() => {
@@ -125,7 +129,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				return;
 			}
 			const stopTop =
-				!force && finalReplyIdRef.current !== userPinnedReplyIdRef.current
+				!force && !isStreamingRef.current && finalReplyIdRef.current !== userPinnedReplyIdRef.current
 					? computeFinalReplyPinTop(el, finalReplyIdRef.current)
 					: null;
 			writeProgrammaticScrollTop(el, progUntilRef, stopTop ?? el.scrollHeight, PROGRAMMATIC_SCROLL_GRACE_MS);
@@ -463,10 +467,12 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		const nonce = userPromptNonce ?? 0;
 		if (nonce > prevUserPromptNonceRef.current) {
 			prevUserPromptNonceRef.current = nonce;
+			// 用户主动发送（含重新发送/编辑重发）必须强制贴底：此时列表末尾可能还是上一轮的最终回复，
+			// 若走非强制贴底会被「最终回复停靠」拦在旧回复顶部，随后 escaped=true 导致流式也不再吸底。
 			userPinnedReplyIdRef.current = null;
-			scrollToBottomInternal(false);
+			scrollToBottom();
 		}
-	}, [userPromptNonce, scrollToBottomInternal]);
+	}, [userPromptNonce, scrollToBottom]);
 
 	useLayoutEffect(() => {
 		const el = scrollRef.current;
