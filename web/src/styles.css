@@ -17128,8 +17128,10 @@
 	.composer-resize {
 		position: absolute;
 		top: -7px;
-		left: 16px;
-		right: 16px;
+		/* 拖动热区只覆盖中间标识区域，不再整条上沿拦截指针/触摸手势 */
+		left: 50%;
+		width: 64px;
+		transform: translateX(-50%);
 		height: 14px;
 		display: flex;
 		align-items: center;
