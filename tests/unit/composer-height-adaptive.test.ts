@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CHAT_INPUT_SRC = readFileSync(join(ROOT, "web/src/components/ChatInput.tsx"), "utf8");
+const STYLES_SRC = readFileSync(join(ROOT, "web/src/styles.css"), "utf8");
 
 describe("输入框高度自适应与手动拉高交互规则", () => {
 	it("COMPOSER_MAX_H 必须是有安全保护的紧凑值（<=360px），绝不能是 720px 遮挡正文", () => {
@@ -35,5 +36,15 @@ describe("输入框高度自适应与手动拉高交互规则", () => {
 		expect(CHAT_INPUT_SRC).toContain('className="composer-resize-tip"');
 		expect(CHAT_INPUT_SRC).toContain('t("composerResizeFixed")');
 		expect(CHAT_INPUT_SRC).toContain('t("composerResize")');
+	});
+
+	it("拖动热区只覆盖中间手柄（不许铺满整条输入框上沿拦截触摸手势）", () => {
+		// 只取顶层 .composer-resize 规则块（避开 .main-minimal-empty 等后代选择器与 -tip 变体）
+		const block = /^\t\.composer-resize\s*\{([\s\S]*?)^\t\}/m.exec(STYLES_SRC)?.[1] ?? "";
+		expect(block).not.toBe("");
+		expect(block).toMatch(/left:\s*50%/);
+		expect(block).toMatch(/width:\s*\d+px/);
+		// 一旦出现右边缘定位就又变回整条上沿热区
+		expect(block).not.toMatch(/right:\s*\d+px/);
 	});
 });
