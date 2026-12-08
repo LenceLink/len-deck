@@ -754,6 +754,27 @@ function agentMessageDedupeKey(m: AgentMessage): string {
 	return m.role === "toolResult" ? `t:${m.toolCallId}` : `${m.role}:${m.timestamp}:${contentFingerprint(m)}`;
 }
 
+/**
+ * custom_message 落盘时由 `appendCustomMessageEntry()` 重新生成 ISO timestamp，
+ * 而内存里的 appMessage 用的是发送瞬间的 `Date.now()`，两者可能差几毫秒；
+ * 因此不能把 timestamp 当成同一条消息的精确判据，只接受一个很小的时间窗。
+ */
+const CUSTOM_MESSAGE_TIMESTAMP_TOLERANCE_MS = 1000;
+
+function customMessageIdentity(m: Extract<AgentMessage, { role: "custom" }>): string {
+	let details = "";
+	try {
+		details = JSON.stringify(m.details ?? null);
+	} catch {}
+	return `${m.customType}:${contentFingerprint(m)}:${details}`;
+}
+
+function isSameCustomMessage(a: AgentMessage, b: AgentMessage): boolean {
+	if (a.role !== "custom" || b.role !== "custom") return false;
+	if (Math.abs((a.timestamp ?? 0) - (b.timestamp ?? 0)) > CUSTOM_MESSAGE_TIMESTAMP_TOLERANCE_MS) return false;
+	return customMessageIdentity(a) === customMessageIdentity(b);
+}
+
 export class ClientSession {
 	static mcpProjects: McpProjectRuntimeRegistry | null = null;
 	clientId: string;
@@ -7304,10 +7325,27 @@ export class ClientSession {
 		} catch {
 			base = withHistoricalCompactions(conv.session.agent.state.messages, manager);
 		}
-		const seen = new Set(base.map(agentMessageDedupeKey));
-		const tail = conv.session.agent.state.messages.filter(
-			(m) => m.role !== "system" && !seen.has(agentMessageDedupeKey(m)),
-		);
+		const seen = new Set<string>();
+		const baseCustom: AgentMessage[] = [];
+		for (const m of base) {
+			if (m.role === "custom") baseCustom.push(m);
+			else seen.add(agentMessageDedupeKey(m));
+		}
+		// custom_message 单独按内容 + details + 时间窗匹配：既排除同一条附件的内存副本，
+		// 又保留用户后来真正重复发送的同一附件。
+		const usedCustom = new Set<AgentMessage>();
+		const tail = conv.session.agent.state.messages.filter((m) => {
+			if (m.role === "system") return false;
+			if (m.role === "custom") {
+				const match = baseCustom.find((b) => !usedCustom.has(b) && isSameCustomMessage(b, m));
+				if (match) {
+					usedCustom.add(match);
+					return false;
+				}
+				return true;
+			}
+			return !seen.has(agentMessageDedupeKey(m));
+		});
 		return tail.length > 0 ? [...base, ...tail] : base;
 	}
 

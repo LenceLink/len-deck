@@ -194,6 +194,78 @@ describe("full-history", () => {
 		expect(cs.resolveMessageEntry(conv, "u-1-1")?.id).toBe(first);
 	});
 
+	it("ClientSession.messagesOf 不重复追加同一 custom_message（内存 timestamp 与落盘差几毫秒）", () => {
+		const manager = SessionManager.inMemory();
+		manager.appendMessage({ role: "user", content: "看图", timestamp: 1 });
+		manager.appendCustomMessageEntry("file", [{ type: "text", text: '<file path="x.png" />' }], true, {
+			name: "x.png",
+			path: "x.png",
+			mode: "reference",
+			size: 3,
+		});
+		const entries = manager.getEntries();
+		const customEntry = entries[entries.length - 1] as { timestamp: string };
+		const persistedTs = new Date(customEntry.timestamp).getTime();
+		const context = manager.buildSessionContext().messages;
+		const persistedCustom = context.find((m) => m.role === "custom")!;
+
+		const cs = fakeClientSession() as any;
+		const conv = {
+			msgIds: new Map(),
+			nextMsgId: 1,
+			userSeqByTs: new Map(),
+			uiMessageCache: new Map(),
+			lastMessagesSig: "",
+			lastMessagesArray: [],
+			session: {
+				agent: {
+					state: {
+						messages: [context.find((m) => m.role === "user")!, { ...persistedCustom, timestamp: persistedTs - 51 }],
+					},
+				},
+				sessionManager: manager,
+			},
+		};
+		const messages = cs.messagesOf(conv) as { role: string }[];
+		expect(messages.filter((m) => m.role === "custom")).toHaveLength(1);
+	});
+
+	it("ClientSession.messagesOf 保留真正重复发送的同一 custom_message", () => {
+		const manager = SessionManager.inMemory();
+		manager.appendMessage({ role: "user", content: "看图", timestamp: 1 });
+		manager.appendCustomMessageEntry("file", [{ type: "text", text: '<file path="x.png" />' }], true, {
+			name: "x.png",
+			path: "x.png",
+			mode: "reference",
+			size: 3,
+		});
+		const entries = manager.getEntries();
+		const customEntry = entries[entries.length - 1] as { timestamp: string };
+		const persistedTs = new Date(customEntry.timestamp).getTime();
+		const context = manager.buildSessionContext().messages;
+		const persistedCustom = context.find((m) => m.role === "custom")!;
+
+		const cs = fakeClientSession() as any;
+		const conv = {
+			msgIds: new Map(),
+			nextMsgId: 1,
+			userSeqByTs: new Map(),
+			uiMessageCache: new Map(),
+			lastMessagesSig: "",
+			lastMessagesArray: [],
+			session: {
+				agent: {
+					state: {
+						messages: [context.find((m) => m.role === "user")!, { ...persistedCustom, timestamp: persistedTs + 5000 }],
+					},
+				},
+				sessionManager: manager,
+			},
+		};
+		const messages = cs.messagesOf(conv) as { role: string }[];
+		expect(messages.filter((m) => m.role === "custom")).toHaveLength(2);
+	});
+
 	it("getFullHistoryMessages 按叶链长度缓存，叶链变化后重建", () => {
 		let branch: SessionEntry[] = [user("一", 1)];
 		const manager = {
