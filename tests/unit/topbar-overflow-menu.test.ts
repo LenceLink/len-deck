@@ -36,10 +36,10 @@ describe("顶栏溢出菜单（issue #183）", () => {
 	it("菜单里的行与文字统一 12.5px（不再让 .tb-row 继承 body 的 14px）", () => {
 		const menu = CSS.match(/\.plugin-topbar-menu\s*\{([^}]*)\}/s);
 		expect(menu).toBeTruthy();
-		expect(menu![1]).toMatch(/font-size:\s*12\.5px/);
+		expect(menu![1]).toMatch(/font-size:\s*(?:12\.5px|calc\(12\.5px \* var\(--ui-font-scale, 1\)\))/);
 		const rows = CSS.match(/\.plugin-topbar-menu\.portal\s+:is\(\.tb-row[^{]*\{([^}]*)\}/s);
 		expect(rows).toBeTruthy();
-		expect(rows![1]).toMatch(/font-size:\s*12\.5px/);
+		expect(rows![1]).toMatch(/font-size:\s*(?:12\.5px|calc\(12\.5px \* var\(--ui-font-scale, 1\)\))/);
 	});
 
 	it("菜单里的图标格包着的 svg 也要填满方盒", () => {

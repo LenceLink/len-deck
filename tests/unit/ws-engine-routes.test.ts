@@ -1,0 +1,112 @@
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("../../server/engine-probe.js", () => ({
+	ENGINE_PACKAGES: {},
+	getCachedEngineStatuses: () => [],
+	isEngineCachedInstalled: () => true,
+	isEngineUninstalling: () => false,
+	isEngineUpdating: () => false,
+	probeAllEngines: vi.fn(async () => [{ engine: "pi", installed: true }]),
+	probeEngine: vi.fn(async () => ({ installed: true, version: "1.0.0" })),
+	uninstallEngineBackground: vi.fn(),
+	updateEngineBackground: vi.fn(),
+}));
+
+import { createWsEngineRoutes, type WsEngineRoutesDeps } from "../../server/routes/ws-engine-routes.js";
+import { probeAllEngines } from "../../server/engine-probe.js";
+
+function makeDeps(overrides: Partial<WsEngineRoutesDeps> = {}) {
+	const send = vi.fn();
+	const sendShared = vi.fn();
+	const attach = vi.fn(async () => {
+		const cs = {
+			adoptSiblingEngineContext: vi.fn(async () => {}),
+			applyPluginCommandCatalog: vi.fn(),
+			pushSettings: vi.fn(),
+			flushSnapshot: vi.fn(),
+			refreshSessions: vi.fn(async () => {}),
+			pushProjects: vi.fn(async () => {}),
+			listModels: vi.fn(async () => {}),
+			listCommands: vi.fn(async () => {}),
+			emitNotice: vi.fn(),
+			getLang: () => "zh",
+		};
+		return cs;
+	});
+	const services = new Map<string, any>();
+	const makeService = (engine: string) => ({
+		get: vi.fn(() => undefined),
+		detach: vi.fn(),
+		attach,
+		applyPluginCommandCatalog: vi.fn(),
+	});
+	for (const engine of ["pi", "dsh", "claude", "codex"]) services.set(engine, makeService(engine));
+	const deps: WsEngineRoutesDeps = {
+		clientId: () => "client-1",
+		isClosed: () => false,
+		broker: () => null,
+		ensureEngine: (engine) => services.get(engine) ?? makeService(engine),
+		resolveClientEngine: () => "dsh",
+		setClientEngine: vi.fn(),
+		send,
+		sendShared,
+		buildReady: () => ({ type: "ready" }) as any,
+		nextAttachGen: () => 1,
+		getAttachGen: () => 1,
+		setAttachDone: vi.fn(),
+		drainPending: () => [],
+		dispatch: vi.fn(),
+		pluginMgr: () => ({ ensureLoaded: vi.fn(async () => []), epoch: 1, panelGroups: () => [] }) as any,
+		managed: () => false,
+		managedRefusal: () => null,
+		broadcastEngineStatuses: vi.fn(),
+		...overrides,
+	};
+	return { deps, send, attach, services };
+}
+
+describe("ws-engine-routes", () => {
+	it("非法 engine 发 notice 且不切换", async () => {
+		const { deps, send } = makeDeps();
+		const routes = createWsEngineRoutes(deps);
+		await routes.handleSwitchEngine({ type: "switch_engine", engine: "nope" } as any);
+		expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "notice", level: "error" }));
+		expect(deps.setClientEngine).not.toHaveBeenCalled();
+	});
+
+	it("没有 clientId 时直接返回", async () => {
+		const { deps, send } = makeDeps({ clientId: () => null });
+		const routes = createWsEngineRoutes(deps);
+		await routes.handleSwitchEngine({ type: "switch_engine", engine: "pi" } as any);
+		expect(send).not.toHaveBeenCalled();
+		expect(deps.setClientEngine).not.toHaveBeenCalled();
+	});
+
+	it("切到当前引擎只同步 clientEngine，不重复 attach", async () => {
+		const { deps, attach } = makeDeps({ resolveClientEngine: () => "pi" });
+		const routes = createWsEngineRoutes(deps);
+		await routes.handleSwitchEngine({ type: "switch_engine", engine: "pi" } as any);
+		expect(deps.setClientEngine).toHaveBeenCalledWith("client-1", "pi");
+		expect(attach).not.toHaveBeenCalled();
+	});
+
+	it("切到 pi 会 detach 旧引擎、attach 新引擎并推 ready", async () => {
+		const { deps, send, attach } = makeDeps();
+		const routes = createWsEngineRoutes(deps);
+		await routes.handleSwitchEngine({ type: "switch_engine", engine: "pi" } as any);
+		expect(deps.setClientEngine).toHaveBeenCalledWith("client-1", "pi");
+		expect(attach).toHaveBeenCalledWith("client-1", deps.send, deps.sendShared);
+		expect(send).toHaveBeenCalledWith({ type: "ready" });
+		await vi.waitFor(() => expect(deps.setAttachDone).toHaveBeenCalledWith(true));
+	});
+
+	it("check_engines 强制探测并广播状态", async () => {
+		const { deps } = makeDeps();
+		const routes = createWsEngineRoutes(deps);
+		routes.handleCheckEngines(true);
+		await vi.waitFor(() => expect(probeAllEngines).toHaveBeenCalledWith(true));
+		await vi.waitFor(() =>
+			expect(deps.send).toHaveBeenCalledWith({ type: "engines_status", engines: [{ engine: "pi", installed: true }] }),
+		);
+	});
+});

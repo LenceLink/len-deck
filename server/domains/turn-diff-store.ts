@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
+import { writeJsonAtomicSync } from "../atomic-file.js";
 import type { UiTurnDiff } from "../protocol.js";
 
 const MAX_STORED_TURNS = 40;
@@ -47,9 +48,8 @@ export function saveTurnDiffs(dataDir: string, sessionKey: string, diffs: UiTurn
 		const dir = join(dataDir, "turn-diffs");
 		mkdirSync(dir, { recursive: true });
 		const trimmed = diffs.length > MAX_STORED_TURNS ? diffs.slice(-MAX_STORED_TURNS) : diffs;
-		const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-		writeFileSync(tmpPath, JSON.stringify(trimmed), "utf8");
-		renameSync(tmpPath, filePath);
+		// 轮次 diff 是可重建缓存，数据量小；保存接口保持同步，统一走 atomic-file 的原子写。
+		writeJsonAtomicSync(filePath, trimmed);
 	} catch {
 		// 持久化失败不影响主对话运行
 	}

@@ -4488,6 +4488,7 @@ export class ClientSession {
 				}
 				if (hasPreferredFile && preferredFile) {
 					try {
+						assertSupportedTranscriptVersion(preferredFile);
 						return SessionManager.open(preferredFile);
 					} catch {
 						// 上次记住的会话文件损坏或不可读时，回退至最近会话

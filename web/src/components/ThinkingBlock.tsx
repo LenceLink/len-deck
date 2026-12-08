@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { FiCheck, FiCheckCircle, FiClock, FiCopy, FiCpu } from "react-icons/fi";
 import { useT } from "../i18n";
 import { useCopyFeedback } from "../use-copy-feedback";
-import { apiFetch } from "../api-client";
+import { apiFetch, readApiFailure } from "../api-client";
 import {
 	getToolInspectorState,
 	isFlowMode,
@@ -27,10 +27,7 @@ let globalThinkTranslateModel: string | null = null;
 let globalThinkFallbackModel: string | null = null;
 
 /** 允许外部在未透传 props 时同步当前翻译模型/回落模型上下文 */
-export function setThinkingTranslateContext(
-	translateModel?: string | null,
-	fallbackModel?: string | null,
-): void {
+export function setThinkingTranslateContext(translateModel?: string | null, fallbackModel?: string | null): void {
 	if (translateModel !== undefined) globalThinkTranslateModel = translateModel;
 	if (fallbackModel !== undefined) globalThinkFallbackModel = fallbackModel;
 }
@@ -54,10 +51,17 @@ async function translateThinkingToZh(
 		const res = await apiFetch("/api/quick-ask/translate", {
 			body: { text, ...(validFallback ? { fallbackModel: validFallback } : {}) },
 		});
-		const data = (await res.json().catch(() => null)) as { text?: unknown; error?: unknown } | null;
-		if (!res.ok || !data || typeof data.text !== "string" || !data.text.trim()) {
-			const errMsg = typeof data?.error === "string" && data.error ? data.error : `HTTP ${res.status}`;
-			throw new Error(errMsg);
+		if (!res.ok) {
+			throw new Error((await readApiFailure(res)).error);
+		}
+		let data: { text?: unknown } | null = null;
+		try {
+			data = (await res.json()) as { text?: unknown };
+		} catch {
+			data = null;
+		}
+		if (!data || typeof data.text !== "string" || !data.text.trim()) {
+			throw new Error(`HTTP ${res.status}`);
 		}
 		const translated = data.text.trim();
 		if (thinkTransCache.size >= THINKING_TRANS_CACHE_MAX) {

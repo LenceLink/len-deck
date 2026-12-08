@@ -2,8 +2,14 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const SETTINGS_SRC = readFileSync(join(__dirname, "..", "..", "web", "src", "components", "SettingsModal.tsx"), "utf8");
-const APP_SRC = readFileSync(join(__dirname, "..", "..", "web", "src", "App.tsx"), "utf8");
+const SETTINGS_SRC = [
+	readFileSync(join(__dirname, "..", "..", "web", "src", "components", "SettingsModal.tsx"), "utf8"),
+	readFileSync(join(__dirname, "..", "..", "web", "src", "components", "settings", "ModelsTab.tsx"), "utf8"),
+].join("\n");
+const APP_SRC = [
+	readFileSync(join(__dirname, "..", "..", "web", "src", "components", "AppModals.tsx"), "utf8"),
+	readFileSync(join(__dirname, "..", "..", "web", "src", "App.tsx"), "utf8"),
+].join("\n");
 
 describe("设置面板多引擎动态自适应（分区条件隐藏与模型中枢集成）", () => {
 	it("SettingsModalProps 声明了 onOpenManageModels 回调且在 App.tsx 中完成接线", () => {

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { writeAtomicSync } from "../../atomic-file.js";
 
 export interface ClaudeRevertOptions {
 	userTurnIndex: number;
@@ -161,16 +162,11 @@ export function revertClaudeSessionJsonl(
 	const keptLines = lines.slice(0, keepCount);
 	const removedLines = lines.length - keptLines.length;
 
-	// 原子写回，避免截断过程中断电或并发导致会话损坏
-	const tmpPath = `${filePath}.tmp-${process.pid}-${Date.now()}`;
+	// 原子写回，避免截断过程中断电或并发导致会话损坏；统一走 atomic-file 的重试与临时文件清理。
 	try {
 		const output = keptLines.length > 0 ? `${keptLines.join("\n")}\n` : "";
-		fs.writeFileSync(tmpPath, output, "utf8");
-		fs.renameSync(tmpPath, filePath);
+		writeAtomicSync(filePath, output);
 	} catch (err) {
-		try {
-			if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-		} catch {}
 		return { ok: false, reason: `写入 Claude 会话文件失败: ${err instanceof Error ? err.message : String(err)}` };
 	}
 

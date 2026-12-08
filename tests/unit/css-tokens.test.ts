@@ -19,6 +19,7 @@ const RUNTIME_TOKENS = new Map<string, string>([
 		"mobile/src/main.tsx（Capacitor StatusBar 读数 → documentElement.setProperty；web/src/styles.css 的 --safe-top 用它兜底）",
 	],
 	["--pi-boot-bg", "web/index.html、mobile/index.html（首屏内联脚本按主题缓存写入，避免首帧闪色）"],
+	["--vv-offset-top", "web/src/hooks/useAppHostBridges.ts（style.setProperty，移动端可视视口偏移）"],
 ]);
 
 const GUEST_FALLBACK_TOKENS = new Set([

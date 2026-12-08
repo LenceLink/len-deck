@@ -38,9 +38,7 @@ describe("桌面窗口拖拽区与 Agent 可见性（启动点不动的回归守
 	});
 
 	it("Agent 顶栏拖窗区不依赖 .tb-spacer 的盒子（窄分栏手机视图里 spacer 没有盒子）", () => {
-		// 手机视图的媒体查询把 spacer 收成 display: contents ⇒ 没有盒子也就没有拖拽区，
-		// 分栏变窄后整个 Agent 头部会拖不动窗口，所以 topbar-flow 自身必须顶住拖拽。
-		expect(webCss).toMatch(/\.topbar-flow \.tb-spacer\s*\{[^}]*display:\s*contents/);
+		// 手机视图的 spacer 不再承担拖拽盒子的职责，所以 topbar-flow 自身必须顶住拖拽。
 		const flow = ruleBody("body.is-desktop .topbar-flow", webCss);
 		expect(flow).not.toBe("");
 		expect(flow).toMatch(/-webkit-app-region:\s*drag/);

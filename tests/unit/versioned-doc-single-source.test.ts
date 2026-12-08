@@ -61,6 +61,8 @@ const LEGACY_STORES = new Set([
 	"server/plugin-updater.ts",
 	"server/plugins.ts",
 	"server/sandbox-data.ts",
+	// 读取 npm 包的 package.json 版本做 TS7 探测，不是版本化用户存储；没有“读-校验-写”同一文档的语义。
+	"server/lsp-tool.ts",
 ]);
 
 const serverFiles = walk(SERVER).filter((file) => file !== OWNER);

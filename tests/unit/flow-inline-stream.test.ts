@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const FLOW_BASE = readFileSync(join(ROOT, "themes", "bases", "flow-base.css"), "utf8");
 const MESSAGE_LIST = readFileSync(join(ROOT, "web", "src", "components", "MessageList.tsx"), "utf8");
+const MESSAGE_WIDGETS = readFileSync(join(ROOT, "web", "src", "components", "MessageListWidgets.tsx"), "utf8");
 const FLOW_MODE = readFileSync(join(ROOT, "web", "src", "flow-mode.ts"), "utf8");
 
 function ruleBlock(prefix: string): string {
@@ -47,7 +48,7 @@ describe("极简行文字级输入流布局契约", () => {
 	});
 
 	it("渲染层与样式表的容器类名一致（防「改了 CSS 忘了 JS」与前端包过期）", () => {
-		expect(MESSAGE_LIST).toContain('variant === "flow" ? "flow-turn"');
+		expect(MESSAGE_WIDGETS).toContain('variant === "flow" ? "flow-turn"');
 		expect(FLOW_BASE).toContain(".flow-turn {");
 		expect(MESSAGE_LIST).toContain("mergeTurns");
 	});

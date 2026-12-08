@@ -31,6 +31,7 @@ import { appUrl } from "../base-url";
 import { appSend } from "../app-globals";
 import { formatSize } from "../format-bytes";
 import { downloadFile } from "../download";
+import { useCopyFeedback } from "../use-copy-feedback";
 import { ImageLightbox } from "./ImageLightbox";
 
 const MAX_PREVIEW_LINES = 10000;
@@ -82,7 +83,7 @@ export function FilePreview({
 	const [sel, setSel] = useState<Range | null>(null);
 	const [dragging, setDragging] = useState(false);
 	const [added, setAdded] = useState(false);
-	const [copied, setCopied] = useState(false);
+	const { copied, copy: copyText } = useCopyFeedback({ duration: 1400 });
 	const [editing, setEditing] = useState(false);
 	const [draft, setDraft] = useState("");
 	const [markdownPreview, setMarkdownPreview] = useState(true);
@@ -96,7 +97,6 @@ export function FilePreview({
 	const codeContainerRef = useRef<HTMLDivElement | null>(null);
 	const initialScrollKeyRef = useRef<string>("");
 	const addedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-	const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const [saving, setSaving] = useState(false);
 	const [saveUnknown, setSaveUnknown] = useState(false);
 	const savingRef = useRef(false);
@@ -104,7 +104,6 @@ export function FilePreview({
 	useEffect(
 		() => () => {
 			if (addedTimer.current) clearTimeout(addedTimer.current);
-			if (copiedTimer.current) clearTimeout(copiedTimer.current);
 			if (saveTimer.current) clearTimeout(saveTimer.current);
 		},
 		[],
@@ -252,14 +251,8 @@ export function FilePreview({
 		const endIdx = Math.min(lines.length, sel.end);
 		if (startIdx >= endIdx) return;
 		const text = lines.slice(startIdx, endIdx).join("\n");
-		try {
-			await navigator.clipboard.writeText(text);
-			setCopied(true);
-			if (copiedTimer.current) clearTimeout(copiedTimer.current);
-			copiedTimer.current = setTimeout(() => setCopied(false), 1400);
-		} catch (err) {
-			console.error("Failed to copy selected lines", err);
-		}
+		const ok = await copyText(text);
+		if (!ok) console.error("Failed to copy selected lines");
 	};
 	const copySelectedLinesRef = useRef(copySelectedLines);
 	copySelectedLinesRef.current = copySelectedLines;

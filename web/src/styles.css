@@ -1117,6 +1117,14 @@
 	}
 
 	:root {
+		--ui-font-scale: 1;
+		--chat-font-size: 16px;
+		--font-mono: var(--mono);
+		--text-primary: var(--text);
+		--bg-surface: var(--bg-elev);
+		--bg-soft: rgba(255, 255, 255, 0.025);
+		--bg-elevated: rgba(255, 255, 255, 0.02);
+		--bg-hover: rgba(255, 255, 255, 0.08);
 		--bg: #0d0e12;
 		--bg-elev: #14161c;
 		--bg-elev2: #1a1d26;
@@ -24297,7 +24305,7 @@
 				.chip
 				> span:not(.update-dot):not(.bg-task-badge):not(.update-badge):not(.plugin-icon-svg):not(
 					.plugin-icon-glyph
-				):not(.chip-emoji):not(.goalbar-opt) {
+				):not(.chip-emoji):not(.goalbar-opt):not(.bar-item-icon):not(.lp-engine-glyph) {
 				display: inline;
 			}
 		}
@@ -29771,17 +29779,17 @@ td .path-pill {
 	.lp-row .lp-del:not(.confirm),
 	.lp-row .lp-del.lp-rename,
 	.lp-project-actions {
-		display: none !important;
+		display: none;
 	}
 	.lp-row:hover .project-time,
 	.lp-row:hover .session-time {
-		visibility: visible !important;
-		opacity: 1 !important;
+		visibility: visible;
+		opacity: 1;
 	}
 	.lp-project-tree-children .lp-row:hover .conv-time {
-		display: inline !important;
-		visibility: visible !important;
-		opacity: 1 !important;
+		display: inline;
+		visibility: visible;
+		opacity: 1;
 	}
 }
 .lp-archived-group {
