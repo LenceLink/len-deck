@@ -33,6 +33,7 @@ import { formatSize } from "../format-bytes";
 import { downloadUrl } from "../download";
 import { useCopyFeedback } from "../use-copy-feedback";
 import { ImageLightbox } from "./ImageLightbox";
+import { samePreviewPath, toPreviewWirePath } from "../file-preview-path";
 
 const MAX_PREVIEW_LINES = 10000;
 const LS_PREVIEW_TOC = "pi-web-ui:preview-toc";
@@ -128,7 +129,7 @@ export function FilePreview({
 	}, [file.path, file.startLine, file.endLine]);
 
 	useEffect(() => {
-		if (content && content.path === file.path) {
+		if (content && samePreviewPath(content.path, file.path)) {
 			setLoaded(content);
 			if (!editing) setDraft(content.text);
 			setLoading(false);
@@ -202,7 +203,7 @@ export function FilePreview({
 
 	// 当外部携带 startLine / endLine 打开预览时，自动高亮并滚动到对应读取位置
 	useEffect(() => {
-		if (!loaded || loaded.path !== file.path || lines.length === 0) return;
+		if (!loaded || !samePreviewPath(loaded.path, file.path) || lines.length === 0) return;
 		if (typeof file.startLine !== "number" || file.startLine <= 0) return;
 		const key = `${file.path}:${file.startLine}:${file.endLine ?? ""}`;
 		if (initialScrollKeyRef.current === key) return;
@@ -381,11 +382,12 @@ export function FilePreview({
 	const mediaUrl = (p: string) =>
 		withToken(appUrl(`/api/file?clientId=${encodeURIComponent(getClientId())}&path=${encodeURIComponent(p)}`));
 	const htmlUrl = (p: string) => {
-		const segs = p
+		const wire = toPreviewWirePath(p);
+		const segs = wire
 			.split("/")
 			.map((s) => encodeURIComponent(s))
 			.join("/");
-		const abs = /^[A-Za-z]:([\\/]|$)/.test(p) || p.startsWith("/");
+		const abs = /^[A-Za-z]:(\/|$)/.test(wire) || wire.startsWith("/");
 		const base = abs ? `/api/preview/__abs__/${segs}` : `/api/preview/${segs}`;
 		return withToken(appUrl(`${base}?clientId=${encodeURIComponent(getClientId())}&allowJs=1`));
 	};

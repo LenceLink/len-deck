@@ -1,0 +1,64 @@
+/**
+ * 将文件路径归一化为统一的前端预览匹配键，用于比对前端请求路径与服务端返回的 wire path。
+ * - 统一把反斜杠转为正斜杠
+ * - 折叠冗余斜杠、`.` 与 `..` 段（保留 UNC `//` 前缀与驱动器盘符）
+ * - Windows 盘符统一小写，避免 `e:/...` 与 `E:/...` 不匹配
+ */
+export function normalizePreviewPath(rawPath: string): string {
+	const trimmed = String(rawPath ?? "").trim();
+	if (!trimmed) return "";
+
+	const slash = trimmed.replace(/\\/g, "/");
+	const isUnc = slash.startsWith("//");
+	const driveMatch = /^([A-Za-z]):(\/|$)/.exec(slash);
+
+	let prefix = "";
+	let rest = slash;
+	if (isUnc) {
+		prefix = "//";
+		rest = slash.replace(/^\/+/, "");
+	} else if (driveMatch) {
+		prefix = `${driveMatch[1].toLowerCase()}:/`;
+		rest = slash.slice(driveMatch[0].length);
+	} else if (slash.startsWith("/")) {
+		prefix = "/";
+		rest = slash.replace(/^\/+/, "");
+	}
+
+	const isAbs = prefix !== "";
+	const segments: string[] = [];
+	for (const part of rest.split("/")) {
+		if (!part || part === ".") continue;
+		if (part === "..") {
+			if (segments.length > 0 && segments[segments.length - 1] !== "..") {
+				segments.pop();
+			} else if (!isAbs) {
+				segments.push("..");
+			}
+			continue;
+		}
+		segments.push(part);
+	}
+
+	if (isUnc) return `//${segments.join("/")}`;
+	if (driveMatch) return segments.length > 0 ? `${prefix}${segments.join("/")}` : prefix;
+	if (prefix === "/") return `/${segments.join("/")}`;
+	return segments.join("/");
+}
+
+/**
+ * 判断两个预览路径是否指向同一目标（兼容 Windows 反斜杠、盘符大小写与相对路径规范化）。
+ */
+export function samePreviewPath(a: string, b: string): boolean {
+	if (a === b) return true;
+	const na = normalizePreviewPath(a);
+	const nb = normalizePreviewPath(b);
+	return na !== "" && na === nb;
+}
+
+/**
+ * 将路径转换为 URL 友好的正斜杠形式，供 `/api/preview` 逐段编码使用。
+ */
+export function toPreviewWirePath(rawPath: string): string {
+	return String(rawPath ?? "").replace(/\\/g, "/");
+}
