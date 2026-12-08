@@ -44,3 +44,41 @@ it("preserves streamed body DOM when the message receives its persisted ID", asy
 	expect(container.querySelector(".md p")).toBe(body);
 	expect(body?.textContent).toBe("Final answer updated");
 });
+
+it("preserves StreamMarkdown DOM when streaming text transitions from single-line to multi-line with copy button enabled", async () => {
+	const maps = { toolResults: new Map(), liveOutputs: new Map(), toolStatuses: new Map() };
+	const render = async (text: string) => {
+		await act(async () => {
+			root.render(
+				createElement(
+					LanguageProvider,
+					null,
+					createElement(Message, {
+						...maps,
+						message: {
+							id: "stream-single-to-multi",
+							role: "assistant",
+							content: [{ type: "text", text }],
+							timestamp: 456,
+						},
+						streaming: true,
+						isLast: true,
+					}),
+				),
+			);
+		});
+	};
+	await render("需要。根路径 `/` 没有内容");
+	const msgText = container.querySelector(".msg-text");
+	const mdRoot = container.querySelector(".msg-text .md");
+	const firstParagraph = container.querySelector(".msg-text .md p");
+	expect(msgText?.classList.contains("single")).toBe(true);
+	expect(container.querySelector(".msg-text-copy")).not.toBeNull();
+	expect(mdRoot).not.toBeNull();
+	expect(firstParagraph).not.toBeNull();
+
+	await render("需要。根路径 `/` 没有内容，要访问具体接口路径。\n\n- 第二段列表项");
+	expect(msgText?.classList.contains("single")).toBe(false);
+	expect(container.querySelector(".msg-text .md")).toBe(mdRoot);
+	expect(container.querySelector(".msg-text .md p")).toBe(firstParagraph);
+});

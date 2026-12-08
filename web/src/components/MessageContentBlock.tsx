@@ -431,20 +431,12 @@ export function Block({
 			) : (
 				body
 			);
+		// 保持 DOM 结构与子元素顺序恒定，避免流式首段收到换行符导致 oneLiner 切换时卸载重挂载 StreamMarkdown
 		return (
 			<div className={`msg-text${oneLiner ? " single" : ""}`}>
-				{oneLiner ? (
-					<>
-						<div className="msg-text-main">{contentBody}</div>
-						{copyBtn}
-					</>
-				) : (
-					<>
-						{copyBtn}
-						{contentBody}
-						{text.truncated && <div className="trunc-note">{t("truncated")}</div>}
-					</>
-				)}
+				{copyBtn}
+				<div className="msg-text-main">{contentBody}</div>
+				{text.truncated && <div className="trunc-note">{t("truncated")}</div>}
 			</div>
 		);
 	}

@@ -12660,6 +12660,7 @@
 		min-width: 0;
 	}
 	.msg-text.single .msg-text-copy {
+		order: 1;
 		position: static;
 		transform: none;
 	}
@@ -25145,7 +25146,9 @@
 		}
 
 		.msg-text > .md > .codeblock:first-child,
-		.msg-text > .md > table:first-child {
+		.msg-text > .md > table:first-child,
+		.msg-text > .msg-text-main > .md > .codeblock:first-child,
+		.msg-text > .msg-text-main > .md > table:first-child {
 			clear: both;
 		}
 	}
