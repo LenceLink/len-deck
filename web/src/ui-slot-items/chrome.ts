@@ -40,7 +40,6 @@ export const BUILTIN_UI_ITEMS_CHROME: BuiltinUiItem[] = [
 		slot: "topbar.primary",
 		labelKey: "brand",
 		kind: "badge",
-		order: 1,
 		group: "brand",
 	},
 	{
@@ -49,7 +48,6 @@ export const BUILTIN_UI_ITEMS_CHROME: BuiltinUiItem[] = [
 		labelKey: "openProject",
 		icon: "folder",
 		kind: "action",
-		order: 3,
 		group: "primary",
 	},
 	{
@@ -58,7 +56,6 @@ export const BUILTIN_UI_ITEMS_CHROME: BuiltinUiItem[] = [
 		labelKey: "worktreeViewTitle",
 		icon: "folders",
 		kind: "action",
-		order: 4,
 		group: "primary",
 	},
 	{

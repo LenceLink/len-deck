@@ -60,6 +60,45 @@ export function segmentStream(text: string): StreamSegments {
 	return { frozen, active: current.join("\n"), inFence: fence !== null };
 }
 
+/** 纯标题标记行：`#` ~ `######`（可带尾随空格），还没有标题正文 */
+const ATX_MARKER_ONLY_RE = /^ {0,3}#{1,6}[ \t]*$/;
+/** 纯 setext 下划线候选行：`-`/`=` 的连续串（可带尾随空格） */
+const SETEXT_UNDERLINE_RE = /^(\s*)([-=]+)([ \t]*)$/;
+
+/**
+ * 流式活动尾段的不完整 Markdown 保护（纯函数）：
+ * - 仅剩 `#`~`######` 的标题标记时先隐藏，避免 ReactMarkdown 把它解析成空 <h1>，
+ *   在正文 14px 环境中闪出 2em 字号和上下大 margin；
+ * - 末尾一行为纯 `-`/`=` 且尚未收到换行时转义为普通文本，避免被当作上一行的
+ *   setext 下划线而把整段临时解析成 <h1>/<h2>；收到后续字符（如 `- ` 列表）后恢复原解析。
+ */
+export function maskIncompleteMarkdownTail(text: string): string {
+	if (!text) return text;
+	const hasTrailingNewline = text.endsWith("\n");
+	const content = hasTrailingNewline ? text.slice(0, -1) : text;
+	if (!content) return text;
+	const lines = content.split("\n");
+	const last = lines[lines.length - 1] ?? "";
+
+	// 标题标记还没等到正文：先不渲染这一行，避免空标题撑出大字号与 margin。
+	if (ATX_MARKER_ONLY_RE.test(last)) {
+		lines.pop();
+		return lines.join("\n");
+	}
+
+	// 末尾的纯 -/= 行可能只是列表/分隔线的前缀；未收到换行前按普通文本渲染，
+	// 防止它和上一行组成 setext 标题（例如 `结论如下：\n-` 会闪成 <h2>）。
+	if (!hasTrailingNewline && lines.length >= 2) {
+		const prev = lines[lines.length - 2] ?? "";
+		const match = SETEXT_UNDERLINE_RE.exec(last);
+		if (match && prev.trim() !== "") {
+			lines[lines.length - 1] = `${match[1]}\\${match[2]}${match[3]}`;
+		}
+	}
+
+	return lines.join("\n");
+}
+
 export function stepSmoothStream(targetText: string, displayedLen: number, finishing = false): number {
 	const targetLen = targetText.length;
 	if (displayedLen >= targetLen) return targetLen;

@@ -7,10 +7,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { REQUIRED_TOPBAR_ITEM_IDS } from "../../web/src/ui-slots.js";
 
 const ROOT = join(__dirname, "..", "..");
 const EDITOR_SRC = readFileSync(join(ROOT, "web", "src", "components", "IconEditor.tsx"), "utf8");
-const SETTINGS_SRC = readFileSync(join(ROOT, "web", "src", "components", "SettingsModal.tsx"), "utf8");
+const LAYOUT_TAB_SRC = readFileSync(join(ROOT, "web", "src", "components", "settings", "LayoutTab.tsx"), "utf8");
 const STYLES_SRC = readFileSync(join(ROOT, "web", "src", "styles.css"), "utf8");
 const ZH = JSON.parse(readFileSync(join(ROOT, "web", "src", "i18n", "messages", "core", "zh.json"), "utf8")) as Record<
 	string,
@@ -30,8 +31,11 @@ describe("图标编辑：一键隐藏", () => {
 		expect(EDITOR_SRC).toContain("onPointerDown={(e) => e.stopPropagation()}");
 	});
 
-	it("固定入口（设置 / 历史 / 文件）不给 ×：隐藏写了也不生效，别给假按钮", () => {
+	it("固定入口（历史 / 文件）不给 ×；设置入口可隐藏", () => {
 		expect(EDITOR_SRC).toMatch(/const hideable = !inTray && !REQUIRED_TOPBAR_ITEM_IDS\.has\(entry\.id\)/);
+		expect(REQUIRED_TOPBAR_ITEM_IDS.has("host:settings")).toBe(false);
+		expect(REQUIRED_TOPBAR_ITEM_IDS.has("host:history")).toBe(true);
+		expect(REQUIRED_TOPBAR_ITEM_IDS.has("host:files")).toBe(true);
 	});
 
 	it("隐藏区在滚动区外、常驻面板底部（body 只包四个栏）", () => {
@@ -73,8 +77,8 @@ describe("图标编辑：文案纯中文", () => {
 	});
 
 	it("设置里的对齐下拉 / 分段标题也走中文标签，不再手写 start/center/end", () => {
-		expect(SETTINGS_SRC).not.toContain('value="start">start</option>');
-		expect(SETTINGS_SRC).toContain("alignLabel(t, al, verticalAlignSlot(slot))");
-		expect(SETTINGS_SRC).toContain("alignLabel(t, seg.align as UiAlign, verticalAlignSlot(slot))");
+		expect(LAYOUT_TAB_SRC).not.toContain('value="start">start</option>');
+		expect(LAYOUT_TAB_SRC).toContain("alignLabel(t, al, verticalAlignSlot(slot))");
+		expect(LAYOUT_TAB_SRC).toContain("alignLabel(t, seg.align as UiAlign, verticalAlignSlot(slot))");
 	});
 });

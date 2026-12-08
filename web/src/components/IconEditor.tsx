@@ -152,7 +152,7 @@ export function IconEditor({ slots, layout, exclude, onClose }: IconEditorProps)
 	};
 
 	const renderChip = (entry: UiSlotEntry, inTray: boolean): ReactNode => {
-		// 固定入口（设置 / 历史 / 文件）服务端强制可见，给 × 只会让人以为点了没反应。
+		// 固定入口（历史 / 文件）服务端强制可见，给 × 只会让人以为点了没反应；设置入口可隐藏。
 		const hideable = !inTray && !REQUIRED_TOPBAR_ITEM_IDS.has(entry.id);
 		return (
 			<span key={entry.id} className={`icon-editor-chip-wrap${dragId === entry.id ? " dragging" : ""}`}>

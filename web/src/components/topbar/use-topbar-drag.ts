@@ -91,7 +91,7 @@ export function useTopbarDrag({ flowRef, keptVisualRef, uiPrimary, uiLayout, dra
 				: clientY > rect.bottom - rect.height * 0.25
 					? false
 					: clientX < rect.left + rect.width / 2;
-		// 左侧工作树/历史按钮固定最左，右侧文件列表按钮固定最右，禁止把其他图标插到它们外侧
+		// 左侧历史按钮固定最左，右侧文件列表按钮固定最右，禁止把其他图标插到它们外侧
 		if (hit.entry.id === "host:history" && before) before = false;
 		if (hit.entry.id === "host:files" && !before) before = true;
 		const prev = dropHintRef.current;
@@ -107,7 +107,7 @@ export function useTopbarDrag({ flowRef, keptVisualRef, uiPrimary, uiLayout, dra
 		if ((e.target as Element).closest?.("input, select, textarea, [contenteditable='true']")) return;
 		const hit = topbarDragNode(e.target);
 		if (!hit) return;
-		// 左侧工作树/历史与右侧文件列表固定在顶栏两端，不允许拖动它们本身
+		// 左侧历史与右侧文件列表固定在顶栏两端，不允许拖动它们本身
 		if (hit.entry.id === "host:history" || hit.entry.id === "host:files") return;
 		const press = {
 			id: hit.entry.id,

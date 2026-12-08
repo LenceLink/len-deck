@@ -88,6 +88,16 @@
 	--control-fg: #59636e;
 	--control-bg: #f6f8fa;
 	--control-border: #d0d7de;
+	--wallpaper-panel-alpha: 100%;
+	--topbar-bg: #ffffff;
+	--statusbar-bg: #ffffff;
+	--panel-bg: #ffffff;
+	--card-bg: #ffffff;
+	--chip-bg: #f6f8fa;
+	--msgs-bg: #ffffff;
+	--inputbox-bg: #f6f8fa;
+	--inputbox-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+	--inputbox-shadow-focus: 0 4px 14px rgba(0, 0, 0, 0.1);
 }
 
 .hljs {

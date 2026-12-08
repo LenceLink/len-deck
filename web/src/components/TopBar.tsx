@@ -1024,9 +1024,12 @@ export function TopBar({
 		if (!flow || typeof ResizeObserver === "undefined") return;
 		const kids = Array.from(flow.children).filter((el) => !el.classList.contains("tb-spacer"));
 		const kept = keptVisualRef.current;
-		if (kids.length === kept.length) {
-			kept.forEach((it, i) => widthCacheRef.current.set(it.id, (kids[i] as HTMLElement).offsetWidth));
-		}
+		// 优先按 data-ui-id 精确回填；拖拽标记尚未写入时按 kept 顺序回填，
+		// 避免新出现的条目因缓存缺 0 被误判成「放得下」而裁成窄条。
+		kids.forEach((el, i) => {
+			const id = (el as HTMLElement).dataset.uiId ?? kept[i]?.id;
+			if (id) widthCacheRef.current.set(id, (el as HTMLElement).offsetWidth);
+		});
 		for (const child of kids) {
 			const el = child as HTMLElement;
 			if (
@@ -1042,11 +1045,13 @@ export function TopBar({
 		const gap = Number.parseFloat(getComputedStyle(flow).columnGap) || 0;
 		const fitInput = visualAllRef.current;
 		const next = fitTopbar(
-			fitInput.map((it) => ({ id: it.id, width: it.entry ? (widthCacheRef.current.get(it.id) ?? 0) : 0 })),
+			// -1 = 尚未测量：先保留，等 DOM 宽度回填后再决定是否进「更多」；
+			// 无 slot 元数据的回退条目同样不参与溢出。
+			fitInput.map((it) => ({ id: it.id, width: it.entry ? (widthCacheRef.current.get(it.id) ?? -1) : -1 })),
 			flow.clientWidth,
 			gap,
 			0,
-			new Set([...REQUIRED_TOPBAR_ITEM_IDS, "host:worktrees", ...(isDesktopShell() ? ["host:browser"] : [])]),
+			new Set(REQUIRED_TOPBAR_ITEM_IDS),
 		);
 		setDroppedIds((prev) => (prev.size === next.size && [...next].every((id) => prev.has(id)) ? prev : next));
 	};

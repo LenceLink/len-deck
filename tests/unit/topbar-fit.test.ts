@@ -41,8 +41,37 @@ describe("fitTopbar", () => {
 			["host:files", 0],
 			["c", 60],
 		]);
-		expect(fitTopbar(rows, 388, gap, 48).size).toBe(0);
-		expect([...fitTopbar(rows, 208, gap, 48)]).toEqual(["c"]);
+		const keep = new Set(["host:history", "host:files"]);
+		expect(fitTopbar(rows, 388, gap, 48, keep).size).toBe(0);
+		expect([...fitTopbar(rows, 208, gap, 48, keep)]).toEqual(["c"]);
+	});
+
+	it("实测为 0 的普通条目直接进溢出，避免留在主栏被裁成窄条", () => {
+		expect([
+			...fitTopbar(
+				items([
+					["a", 0],
+					["b", 60],
+				]),
+				100,
+				gap,
+				0,
+			),
+		]).toEqual(["a"]);
+	});
+
+	it("尚未测量（-1）的条目先保留，等第一轮 DOM 实测后再决定", () => {
+		expect([
+			...fitTopbar(
+				items([
+					["a", -1],
+					["b", 60],
+				]),
+				100,
+				gap,
+				0,
+			),
+		]).toEqual([]);
 	});
 
 	it("未测量（available ≤ 0 / NaN）时全保留，不清空顶栏", () => {

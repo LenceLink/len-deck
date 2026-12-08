@@ -114,6 +114,8 @@
 	--msgs-bg: color-mix(in srgb, var(--bg) var(--wallpaper-panel-alpha, 65%), transparent);
 	--inputbox-bg: color-mix(in srgb, var(--bg-elev2) var(--wallpaper-panel-alpha, 65%), transparent);
 	--menu-bg: #10131d;
+	--inputbox-shadow: 0 10px 28px -12px rgba(0, 0, 0, 0.45);
+	--inputbox-shadow-focus: 0 14px 34px -12px rgba(0, 0, 0, 0.55);
 }
 
 body,
@@ -207,7 +209,7 @@ body,
 	border-radius: 22px;
 	padding: 14px 16px 12px;
 	box-shadow:
-		0 28px 70px -12px rgba(0, 0, 0, 0.85),
+		var(--inputbox-shadow),
 		0 0 0 1px rgba(255, 255, 255, 0.04),
 		inset 0 1px 0 rgba(255, 255, 255, 0.16);
 	transition:
@@ -219,7 +221,7 @@ body,
 .inputbox:focus-within {
 	border-color: rgba(0, 245, 212, 0.5);
 	box-shadow:
-		0 36px 85px -12px rgba(0, 0, 0, 0.95),
+		var(--inputbox-shadow-focus),
 		0 0 35px rgba(0, 245, 212, 0.24),
 		inset 0 1px 0 rgba(255, 255, 255, 0.28);
 	transform: translateY(-3px);

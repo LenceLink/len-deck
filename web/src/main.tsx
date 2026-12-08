@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { App } from "./App";
 import { LanguageProvider } from "./i18n";
 import "./styles.css";
+import "./styles/message-markdown.css";
 import "highlight.js/styles/github-dark.css";
 import { applyThemeAndWait, loadTheme } from "./theme";
 import { applyFavicon } from "./favicon-settings";

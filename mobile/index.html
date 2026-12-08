@@ -3,8 +3,51 @@
 	<head>
 		<meta charset="UTF-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-		<meta name="theme-color" content="#101216" />
+		<meta name="color-scheme" content="light dark" />
+		<meta name="theme-color" media="(prefers-color-scheme: light)" content="#101216" />
+		<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#101216" />
 		<title>π</title>
+		<!-- 首帧主题底色：优先跟随主题的 --bg，CSS 未加载时用缓存/默认色兜底；避免键盘收起时 html 露出默认深色 -->
+		<style>
+			html,
+			body {
+				margin: 0;
+				background-color: var(--bg, var(--pi-boot-bg, #101216));
+			}
+		</style>
+		<!-- 首屏主题预加载：已有主题缓存时直接对齐用户自选主题背景 -->
+		<script>
+			(() => {
+				try {
+					const saved = localStorage.getItem("pi-web-ui:theme");
+					if (saved === "none") return;
+					const id = saved && saved !== "dark" ? saved : "flow-ink";
+					const root = document.documentElement;
+					root.dataset.theme = id;
+					// 默认主题色先铺底，主题缓存命中后覆盖
+					root.style.setProperty("--pi-boot-bg", "#101216");
+					const rawVars = localStorage.getItem("pi-web-ui:theme-vars");
+					if (!rawVars) return;
+					const v = JSON.parse(rawVars);
+					if (!v || v.id !== id) return;
+					if (v.colorScheme) {
+						root.style.colorScheme = v.colorScheme;
+						const schemeMeta = document.querySelector('meta[name="color-scheme"]');
+						if (schemeMeta) schemeMeta.setAttribute("content", v.colorScheme);
+					}
+					if (v.bg) {
+						root.style.setProperty("--bg", v.bg);
+						root.style.setProperty("--pi-boot-bg", v.bg);
+						root.style.backgroundColor = v.bg;
+						const themeMetas = document.querySelectorAll('meta[name="theme-color"]');
+						for (let i = 0; i < themeMetas.length; i++) {
+							themeMetas[i].setAttribute("content", v.bg);
+						}
+					}
+					window.__piBootThemeVars = true;
+				} catch {}
+			})();
+		</script>
 	</head>
 	<body>
 		<div id="root"></div>

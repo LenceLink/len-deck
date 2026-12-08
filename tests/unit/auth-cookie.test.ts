@@ -42,7 +42,7 @@ describe("isTlsRequest", () => {
 describe("buildPiWebTokenCookie", () => {
 	it("明文不带 Secure（保持 loopback 可用）", () => {
 		expect(buildPiWebTokenCookie("abc", 31536000, false)).toBe(
-			"pi_web_token=abc; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000",
+			"pi_web_token=abc; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000",
 		);
 	});
 
@@ -60,7 +60,7 @@ describe("buildPiWebTokenCookie", () => {
 	});
 
 	it("清除 cookie 两路都跟 Secure 走", () => {
-		expect(buildPiWebTokenCookie("", 0, false)).toBe("pi_web_token=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0");
+		expect(buildPiWebTokenCookie("", 0, false)).toBe("pi_web_token=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0");
 		expect(buildPiWebTokenCookie("", 0, true)).toContain("; Secure");
 	});
 });

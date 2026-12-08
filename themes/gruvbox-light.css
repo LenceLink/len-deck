@@ -88,6 +88,8 @@
 	--chip-bg: #d5c4a1;
 	--msgs-bg: #fbf1c7;
 	--inputbox-bg: #d5c4a1;
+	--inputbox-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
+	--inputbox-shadow-focus: 0 4px 14px rgba(0, 0, 0, 0.1);
 }
 
 .hljs {

@@ -23,8 +23,12 @@ export function isTlsRequest(req: TlsProbe): boolean {
 	return false;
 }
 
+/**
+ * SameSite 使用 Lax：PWA 从桌面图标冷启动是外部发起的顶层 GET 导航，
+ * Strict 不会携带 Cookie，会导致每次冷启动都回到登录页；Lax 仍不会随跨站 POST 发送。
+ */
 export function buildPiWebTokenCookie(encodedValue: string, maxAge: number, secure: boolean): string {
-	return `pi_web_token=${encodedValue}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
+	return `pi_web_token=${encodedValue}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
 }
 
 export function decodeCookieToken(raw: string): string {

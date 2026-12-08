@@ -135,9 +135,6 @@ describe("buildUiSlots / 第 1 层：宿主默认", () => {
 		const slots = build([]);
 		expect(ids(slots["topbar.primary"])).toEqual([
 			"host:history",
-			"host:brand",
-			"host:open-project",
-			"host:worktrees",
 			"host:chat",
 			"host:terminal",
 			"host:git",
@@ -156,6 +153,9 @@ describe("buildUiSlots / 第 1 层：宿主默认", () => {
 			"host:new-chat",
 			"host:new-ephemeral-chat",
 			"host:new-sandbox",
+			"host:brand",
+			"host:open-project",
+			"host:worktrees",
 			// host:files 被 pinTopbarEdges 强制钉到最右，host:github（order 200）因此排在它前面
 			"host:github",
 			"host:files",
@@ -220,9 +220,6 @@ describe("buildUiSlots / 第 1 层：宿主默认", () => {
 		]);
 		expect(top.filter((e) => !e.hidden).map((e) => e.id)).toEqual([
 			"host:history",
-			"host:brand",
-			"host:open-project",
-			"host:worktrees",
 			"host:chat",
 			"host:terminal",
 			"host:git",
@@ -237,6 +234,9 @@ describe("buildUiSlots / 第 1 层：宿主默认", () => {
 			"host:new-chat",
 			"host:new-ephemeral-chat",
 			"host:new-sandbox",
+			"host:brand",
+			"host:open-project",
+			"host:worktrees",
 			"host:files",
 		]);
 		for (const e of top) expect(e.userOverrides).toEqual([]);
@@ -486,14 +486,16 @@ describe("buildUiSlots / 第 3 层：插件 arrange", () => {
 		expect(slots["topbar.primary"].find((e) => e.id === "host:terminal")?.arrangedBy).toEqual([]);
 	});
 
-	it("设置入口不能被插件移走或隐藏", () => {
+	it("设置入口可以被插件移走或隐藏", () => {
 		const p = plugin("p", {
 			items: [],
 			arrange: [{ id: "host:settings", slot: "topbar.overflow", hide: true }],
 		});
-		const settings = build([p])["topbar.primary"].find((e) => e.id === "host:settings");
-		expect(settings?.hidden).toBe(false);
-		expect(settings?.slot).toBe("topbar.primary");
+		const slots = build([p]);
+		const settings = slots["topbar.overflow"].find((e) => e.id === "host:settings");
+		expect(settings?.hidden).toBe(true);
+		expect(settings?.slot).toBe("topbar.overflow");
+		expect(settings?.movedFrom).toBe("topbar.primary");
 	});
 
 	it("手机端抽屉入口（host:history / host:files）不能被插件或偏好移走或隐藏", () => {
@@ -643,8 +645,22 @@ describe("buildUiSlots / 第 4 层：用户偏好（最高）", () => {
 		const slots = build([], { layout: { order: ["host:github", "host:chat"] } });
 		// pinTopbarEdges 把 host:history / host:files 强制钉到最左/最右，优先级高于用户 order
 		expect(ids(slots["topbar.primary"]).slice(0, 2)).toEqual(["host:history", "host:github"]);
-		expect(ids(slots["topbar.primary"]).slice(2, 5)).toEqual(["host:chat", "host:brand", "host:open-project"]);
+		expect(ids(slots["topbar.primary"]).slice(2, 5)).toEqual(["host:chat", "host:terminal", "host:git"]);
 		expect(slots["topbar.primary"].find((e) => e.id === "host:chat")?.userOverrides).toEqual(["order"]);
+	});
+
+	it("语言/工作树严格按用户 order 排在末尾，不被隐藏规则提前", () => {
+		const base = ids(build([])["topbar.primary"]);
+		const movable = base.filter((id) => id !== "host:history" && id !== "host:files");
+		const order = [
+			...movable.filter((id) => id !== "host:language" && id !== "host:worktrees"),
+			"host:language",
+			"host:worktrees",
+		];
+		const slots = build([], { layout: { shown: ["host:language"], order } });
+		const top = ids(slots["topbar.primary"]);
+		expect(top[0]).toBe("host:history");
+		expect(top.slice(-3)).toEqual(["host:language", "host:worktrees", "host:files"]);
 	});
 
 	it("order 列表里的历史 id（条目已不存在）被忽略", () => {

@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { segmentStream, stepSmoothStream } from "../stream-markdown";
+import { maskIncompleteMarkdownTail, segmentStream, stepSmoothStream } from "../stream-markdown";
 import { MarkdownBody } from "./Markdown";
 
 const SMOOTH_PACE_MS = 22;
@@ -184,9 +184,11 @@ export const StreamMarkdown = memo(function StreamMarkdown({
 }) {
 	const smoothed = useSmoothStreamText(text, true, finishing, onSettled);
 	const { frozen, active, inFence } = useMemo(() => segmentStream(smoothed), [smoothed]);
+	// 代码围栏内是纯文本，不能做 Markdown 尾段保护（否则会吞掉代码里的 # 或 -）。
+	const activeText = useMemo(() => (inFence ? active : maskIncompleteMarkdownTail(active)), [active, inFence]);
 	return (
 		<div className="md">
-			{[...frozen, ...(active.length > 0 ? [active] : [])].map((seg, i) => (
+			{[...frozen, ...(activeText.length > 0 ? [activeText] : [])].map((seg, i) => (
 				<Segment key={i} text={seg} active={i === frozen.length} inFence={i === frozen.length && inFence} />
 			))}
 		</div>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { segmentStream, stepSmoothStream } from "../../web/src/stream-markdown.js";
+import { maskIncompleteMarkdownTail, segmentStream, stepSmoothStream } from "../../web/src/stream-markdown.js";
 
 describe("segmentStream", () => {
 	it("空文本 → 无 frozen、无 active", () => {
@@ -80,6 +80,36 @@ describe("segmentStream", () => {
 		const s = segmentStream(text);
 		expect(s.frozen[0]).toContain('echo "```"');
 		expect(s.inFence).toBe(false);
+	});
+});
+
+describe("maskIncompleteMarkdownTail — 流式半成品语法保护", () => {
+	it("纯标题标记先隐藏，避免空 h1/h2 的大字号与 margin", () => {
+		expect(maskIncompleteMarkdownTail("#")).toBe("");
+		expect(maskIncompleteMarkdownTail("## ")).toBe("");
+		expect(maskIncompleteMarkdownTail("######\t")).toBe("");
+		expect(maskIncompleteMarkdownTail("前文\n##")).toBe("前文");
+	});
+
+	it("完整标题或标题正文不动", () => {
+		expect(maskIncompleteMarkdownTail("# 标题")).toBe("# 标题");
+		expect(maskIncompleteMarkdownTail("## 标题\n正文")).toBe("## 标题\n正文");
+	});
+
+	it("末尾纯 -/= 行按普通文本转义，避免 setext 标题瞬态", () => {
+		expect(maskIncompleteMarkdownTail("结论如下：\n-")).toBe("结论如下：\n\\-");
+		expect(maskIncompleteMarkdownTail("结论如下：\n- ")).toBe("结论如下：\n\\- ");
+		expect(maskIncompleteMarkdownTail("标题\n==")).toBe("标题\n\\==");
+	});
+
+	it("已有空白分隔或首行分隔线不转义", () => {
+		expect(maskIncompleteMarkdownTail("---")).toBe("---");
+		expect(maskIncompleteMarkdownTail("前文\n\n---")).toBe("前文\n\n---");
+	});
+
+	it("列表/正文继续到达后恢复正常", () => {
+		expect(maskIncompleteMarkdownTail("结论如下：\n- 第一项")).toBe("结论如下：\n- 第一项");
+		expect(maskIncompleteMarkdownTail("结论如下：\n- 第一项\n- 第二项")).toBe("结论如下：\n- 第一项\n- 第二项");
 	});
 });
 

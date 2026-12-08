@@ -152,7 +152,7 @@ export const BUILTIN_UI_ITEMS: BuiltinUiItem[] = [
 
 export const PLUGIN_VIEW_ITEM_ID = "__view";
 
-export const REQUIRED_TOPBAR_ITEM_IDS: ReadonlySet<string> = new Set(["host:settings", "host:history", "host:files"]);
+export const REQUIRED_TOPBAR_ITEM_IDS: ReadonlySet<string> = new Set(["host:history", "host:files"]);
 
 export const HIDDEN_FROM_LAYOUT_ITEM_IDS: ReadonlySet<string> = new Set([
 	"host:history",
@@ -527,22 +527,7 @@ function sortEntries(entries: WorkingEntry[], rank: RankMap): WorkingEntry[] {
 	});
 }
 
-function placeTopbarPluginViews(entries: WorkingEntry[], rank: RankMap): WorkingEntry[] {
-	const unrankedViews = entries.filter((entry) => isPluginViewItem(entry) && !rank.has(entry.id));
-	if (unrankedViews.length === 0) return entries;
-	const rest = entries.filter((entry) => !isPluginViewItem(entry) || rank.has(entry.id));
-	const anchor =
-		["host:git", "host:terminal", "host:chat"]
-			.map((id) => rest.findIndex((entry) => entry.id === id))
-			.find((index) => index >= 0) ?? -1;
-	const panel = rest.findIndex((entry) => entry.id === "host:plugins");
-	let insertAt = anchor + 1;
-	if (panel >= insertAt) insertAt = panel;
-	insertAt = Math.max(0, Math.min(insertAt, rest.length));
-	return [...rest.slice(0, insertAt), ...unrankedViews, ...rest.slice(insertAt)];
-}
-
-/** 顶栏左右两端固定项：左侧工作树/历史按钮始终最左，右侧文件列表按钮始终最右。 */
+/** 顶栏左右两端固定项：左侧历史按钮始终最左，右侧文件列表按钮始终最右。 */
 function pinTopbarEdges(entries: WorkingEntry[]): WorkingEntry[] {
 	const head: WorkingEntry[] = [];
 	const middle: WorkingEntry[] = [];
@@ -771,7 +756,7 @@ export function buildUiSlots(
 	const out = {} as Record<UiSlotId, UiSlotEntry[]>;
 	for (const id of SLOT_IDS) {
 		const sorted = sortEntries(buckets.get(id) ?? [], rank);
-		const placed = id === "topbar.primary" ? pinTopbarEdges(placeTopbarPluginViews(sorted, rank)) : sorted;
+		const placed = id === "topbar.primary" ? pinTopbarEdges(sorted) : sorted;
 		const resolved = applyUiSlotCardinality(placed, uiSlotCardinality(id));
 		if (resolved.winner && resolved.conflicts.length > 0) {
 			for (const conflict of resolved.conflicts) {

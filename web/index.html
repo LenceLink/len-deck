@@ -7,12 +7,20 @@
 		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
 		<!-- PWA manifest: relative so nginx sub-path deployments (/pi/) resolve correctly -->
 		<link rel="manifest" href="./manifest.webmanifest" crossorigin="use-credentials" />
-		<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
-		<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f172a" />
+		<meta name="theme-color" media="(prefers-color-scheme: light)" content="#1e1e2e" />
+		<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1e1e2e" />
 		<link rel="apple-touch-icon" href="./icons/icon-192.png" />
 		<meta name="mobile-web-app-capable" content="yes" />
 		<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 		<title>pi-web-ui — pi 编码智能体</title>
+		<!-- 首帧主题底色：优先跟随主题的 --bg，CSS 未加载时用缓存/默认色兜底；避免键盘收起时 html 露出默认深色 -->
+		<style>
+			html,
+			body {
+				margin: 0;
+				background-color: var(--bg, var(--pi-boot-bg, #1e1e2e));
+			}
+		</style>
 		<!-- 插件公共依赖 Import Maps（支持子路径反代部署） -->
 		<script type="importmap">
 			{
@@ -27,9 +35,11 @@
 				try {
 					const saved = localStorage.getItem("pi-web-ui:theme");
 					if (saved === "none") return;
-					const id = saved && saved !== "dark" ? saved : "flow-ink";
+					const id = saved && saved !== "dark" ? saved : "catppuccin";
 					const root = document.documentElement;
 					root.dataset.theme = id;
+					// 默认主题色先铺底，主题缓存命中后覆盖
+					root.style.setProperty("--pi-boot-bg", "#1e1e2e");
 					try {
 						const rawVars = localStorage.getItem("pi-web-ui:theme-vars");
 						if (rawVars) {
@@ -42,6 +52,7 @@
 								}
 								if (v.bg) {
 									root.style.setProperty("--bg", v.bg);
+									root.style.setProperty("--pi-boot-bg", v.bg);
 									root.style.backgroundColor = v.bg;
 									const themeMetas = document.querySelectorAll('meta[name="theme-color"]');
 									for (let i = 0; i < themeMetas.length; i++) {

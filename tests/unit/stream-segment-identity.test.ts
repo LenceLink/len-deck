@@ -76,6 +76,21 @@ describe("stream segment identity", () => {
 		expect(container.querySelectorAll("p")[1].textContent).toBe("Next tail");
 	});
 
+	it("does not flash empty headings for incomplete stream prefixes", () => {
+		render("#");
+		expect(container.querySelector("h1")).toBeNull();
+		expect(container.querySelector("h2")).toBeNull();
+
+		render("结论如下：\n-");
+		expect(container.querySelector("h2")).toBeNull();
+		expect(container.textContent).toContain("结论如下：");
+		expect(container.textContent).toContain("-");
+
+		render("结论如下：\n- 第一项");
+		expect(container.querySelector("h2")).toBeNull();
+		expect(container.querySelector("ul li")?.textContent).toBe("第一项");
+	});
+
 	it("allows an open code fence to become highlighted while preserving preceding blocks", () => {
 		const prefix = "Keep this `inline code`.\n\n";
 		const open = "```js\nconst answer = 42;";
