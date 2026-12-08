@@ -10,6 +10,7 @@ import {
 	resolveBinary,
 	clearResolveBinaryCache,
 	resolveNativeTsLsp,
+	findWorkspaceSymbolEntryFiles,
 } from "../../server/lsp-tool.js";
 
 describe("Native LSP Tool", () => {
@@ -260,6 +261,17 @@ function handleMessage(msg) {
 		expect(wsRes[0].name).toBe("Calculator");
 
 		await client.shutdown();
+	});
+
+	it("finds multi-project entry files for workspaceSymbol auto routing", () => {
+		mkdirSync(join(tempDir, "server"), { recursive: true });
+		mkdirSync(join(tempDir, "web", "src"), { recursive: true });
+		mkdirSync(join(tempDir, "desktop"), { recursive: true });
+		writeFileSync(join(tempDir, "server/index.ts"), "export {};\n");
+		writeFileSync(join(tempDir, "web/src/main.tsx"), "export {};\n");
+		writeFileSync(join(tempDir, "desktop/main.ts"), "export {};\n");
+
+		expect(findWorkspaceSymbolEntryFiles(tempDir)).toEqual(["server/index.ts", "web/src/main.tsx", "desktop/main.ts"]);
 	});
 
 	it("resolves binary with local node_modules/.bin priority and proper executable extensions", () => {
@@ -538,6 +550,97 @@ function handleMessage(msg) {
 		});
 		expect(wsEmpty.details.ok).toBe(false);
 		expect(wsEmpty.content[0].text).toContain("cannot be empty");
+	});
+
+	it("auto-opens multi-project entries and returns actionable hint when workspaceSymbol is empty", async () => {
+		const mockServerScript = join(tempDir, "mock-lsp-server.mjs");
+		const mockCode = `
+let buffer = Buffer.alloc(0);
+const openedUris = [];
+process.stdin.on("data", (chunk) => {
+  buffer = Buffer.concat([buffer, chunk]);
+  while (true) {
+    const headerEnd = buffer.indexOf("\\r\\n\\r\\n");
+    if (headerEnd === -1) break;
+    const header = buffer.slice(0, headerEnd).toString("utf8");
+    const lenMatch = header.match(/Content-Length:\\s*(\\d+)/i);
+    if (!lenMatch) { buffer = buffer.slice(headerEnd + 4); continue; }
+    const len = parseInt(lenMatch[1], 10);
+    if (buffer.length < headerEnd + 4 + len) break;
+    const body = JSON.parse(buffer.slice(headerEnd + 4, headerEnd + 4 + len).toString("utf8"));
+    buffer = buffer.slice(headerEnd + 4 + len);
+
+    handleMessage(body);
+  }
+});
+
+function send(msg) {
+  const payload = JSON.stringify(msg);
+  const wire = \`Content-Length: \${Buffer.byteLength(payload, "utf8")}\\r\\n\\r\\n\${payload}\`;
+  process.stdout.write(wire);
+}
+
+function handleMessage(msg) {
+  if (msg.method === "initialize") {
+    send({ jsonrpc: "2.0", id: msg.id, result: { capabilities: {} } });
+  } else if (msg.method === "textDocument/didOpen") {
+    openedUris.push(String(msg.params.textDocument.uri));
+  } else if (msg.method === "workspace/symbol") {
+    if (msg.params.query === "none") {
+      send({ jsonrpc: "2.0", id: msg.id, result: [] });
+    } else {
+      send({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: openedUris.map((uri, i) => ({
+          name: "Sym" + i,
+          kind: 12,
+          location: { uri, range: { start: { line: 0, character: 0 }, end: { line: 0, character: 1 } } }
+        }))
+      });
+    }
+  }
+}
+`;
+		writeFileSync(mockServerScript, mockCode);
+
+		const binDir = join(tempDir, "node_modules", ".bin");
+		mkdirSync(binDir, { recursive: true });
+		if (process.platform === "win32") {
+			writeFileSync(join(binDir, "vtsls.cmd"), `@"${process.execPath}" "${mockServerScript.replace(/\\/g, "/")}" %*\n`);
+		} else {
+			const shFile = join(binDir, "vtsls");
+			writeFileSync(shFile, `#!/bin/sh\nexec "${process.execPath}" "${mockServerScript}" "$@"\n`);
+			try {
+				chmodSync(shFile, 0o755);
+			} catch {}
+		}
+		clearResolveBinaryCache();
+
+		mkdirSync(join(tempDir, "server"), { recursive: true });
+		mkdirSync(join(tempDir, "web", "src"), { recursive: true });
+		writeFileSync(join(tempDir, "server/index.ts"), "export const serverEntry = 1;\n");
+		writeFileSync(join(tempDir, "web/src/main.tsx"), "export const webEntry = 1;\n");
+		// 非 TS 入口不应被发给 TS 语言服务器
+		writeFileSync(join(tempDir, "main.py"), "print('entry')\n");
+
+		const tool = makeLspTool({ cwd: tempDir });
+		const exec = tool.execute as unknown as (
+			_id: string,
+			p: any,
+		) => Promise<{
+			content: Array<{ type: "text"; text: string }>;
+			details: any;
+		}>;
+
+		const res = await exec("call-ws-auto", { action: "workspaceSymbol", query: "all" });
+		expect(res.details.ok).toBe(true);
+		expect(res.details.count).toBe(2);
+
+		const empty = await exec("call-ws-none", { action: "workspaceSymbol", query: "none" });
+		expect(empty.details.ok).toBe(true);
+		expect(empty.content[0].text).toContain("only searches opened/loaded project files");
+		expect(empty.details.autoOpenedEntries).toEqual(["server/index.ts", "web/src/main.tsx"]);
 	});
 
 	it("executes cascade action through makeLspTool.execute (impact check on referencing files)", async () => {

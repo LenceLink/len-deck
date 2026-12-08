@@ -869,24 +869,38 @@ function collectSymbolNames(symbols: any[], prefix = "", names: string[] = []): 
 	return names;
 }
 
-function findDefaultSourceFileForLsp(cwd: string): string | null {
-	const candidates = [
-		"src/index.ts",
-		"src/main.ts",
-		"src/app.ts",
-		"index.ts",
-		"main.ts",
-		"app.ts",
-		"server.ts",
-		"main.py",
-		"app.py",
-		"main.go",
-		"src/main.rs",
-	];
-	for (const c of candidates) {
-		if (existsSync(join(cwd, c))) return c;
+/**
+ * workspaceSymbol 自动模式的项目入口候选（按优先级）。
+ * TypeScript 7 原生 LSP 的 workspace/symbol 只搜索「已打开项目」，打开哪个文件决定加载哪个项目；
+ * 因此自动模式需要打开多个常见入口，才能覆盖 server / web / desktop / mobile 这类多项目仓库。
+ */
+const WORKSPACE_SYMBOL_ENTRY_CANDIDATES = [
+	"src/index.ts",
+	"src/main.ts",
+	"src/app.ts",
+	"server/index.ts",
+	"server/main.ts",
+	"web/src/main.tsx",
+	"web/src/main.ts",
+	"desktop/main.ts",
+	"mobile/src/main.tsx",
+	"index.ts",
+	"main.ts",
+	"app.ts",
+	"server.ts",
+	"main.py",
+	"app.py",
+	"main.go",
+	"src/main.rs",
+];
+
+/** 返回工作区内存在的全部项目入口文件（相对路径，按候选优先级） */
+export function findWorkspaceSymbolEntryFiles(cwd: string): string[] {
+	const found: string[] = [];
+	for (const c of WORKSPACE_SYMBOL_ENTRY_CANDIDATES) {
+		if (existsSync(join(cwd, c))) found.push(c);
 	}
-	return null;
+	return found;
 }
 
 export interface LspToolOptions {
@@ -948,8 +962,11 @@ export function makeLspTool(options: LspToolOptions) {
 			const L = getLang();
 			const action = params.action;
 			let targetPath = params.path;
+			// workspaceSymbol 未显式传 path 时自动探测项目入口；同时记录全部入口，供多项目预热使用
+			let autoEntryFiles: string[] = [];
 			if (!targetPath && action === "workspaceSymbol") {
-				targetPath = findDefaultSourceFileForLsp(cwd) ?? undefined;
+				autoEntryFiles = findWorkspaceSymbolEntryFiles(cwd);
+				targetPath = autoEntryFiles[0];
 				if (!targetPath) {
 					return {
 						content: [
@@ -957,8 +974,8 @@ export function makeLspTool(options: LspToolOptions) {
 								type: "text",
 								text: pick(
 									L,
-									"错误：无法自动检测项目主要源码文件以路由语言服务器。请提供 'path' 参数（指向项目中任意源码文件，例如 path='src/index.ts'）。",
-									"Error: Could not automatically detect a primary project source file to route language server. Please provide 'path' (pointing to any source file in the project, e.g. path='src/index.ts') to select the language server.",
+									"错误：无法自动检测项目主要源码文件以路由语言服务器。请提供 'path' 参数（指向项目中任意源码文件，例如 path='server/index.ts' 或 'web/src/main.tsx'）。",
+									"Error: Could not automatically detect a primary project source file to route language server. Please provide 'path' (pointing to any source file in the project, e.g. path='server/index.ts' or 'web/src/main.tsx') to select the language server.",
 								),
 							},
 						],
@@ -1353,13 +1370,40 @@ export function makeLspTool(options: LspToolOptions) {
 						};
 					}
 
+					// TS7 原生 LSP 只搜索已打开项目：自动模式先打开同语言的其余项目入口，覆盖多项目仓库
+					const routeLangKey = getLanguageForPath(absPath)?.langKey;
+					const openedEntries: string[] = autoEntryFiles.length > 0 ? [targetPath] : [];
+					for (const entry of autoEntryFiles.slice(1)) {
+						const entryAbs = resolve(cwd, entry);
+						if (routeLangKey && getLanguageForPath(entryAbs)?.langKey !== routeLangKey) continue;
+						await client.syncDocument(entryAbs);
+						openedEntries.push(entry);
+					}
+
 					const result = await client.request("workspace/symbol", { query }, timeoutMs);
 					const locs: any[] = Array.isArray(result) ? result : [];
 
 					if (locs.length === 0) {
+						const openedHint =
+							autoEntryFiles.length > 0
+								? `已自动打开入口：${openedEntries.join(", ")}。`
+								: `当前仅加载了 ${rel} 所属项目。`;
+						const openedHintEn =
+							autoEntryFiles.length > 0
+								? `auto-opened entries: ${openedEntries.join(", ")}`
+								: `only ${rel}'s project is loaded`;
 						return {
-							content: [{ type: "text", text: `No symbols found across workspace matching '${query}'` }],
-							details: { ok: true, symbols: [] },
+							content: [
+								{
+									type: "text",
+									text: pick(
+										L,
+										`No symbols found across workspace matching '${query}'\n提示：当前语言服务器只搜索已打开/已加载的项目文件（${openedHint}）。若目标符号属于其他文件或项目，请显式传 path 指向目标文件或项目入口，或改用 grep 搜索。`,
+										`No symbols found across workspace matching '${query}'\nHint: the current language server only searches opened/loaded project files (${openedHintEn}). If the symbol belongs to another file or project, pass path to the target file or project entry, or use grep.`,
+									),
+								},
+							],
+							details: { ok: true, symbols: [], autoOpenedEntries: openedEntries },
 						};
 					}
 
