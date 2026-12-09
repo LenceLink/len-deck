@@ -2131,14 +2131,23 @@ export class DshClientSession {
 		await this.promptConv(conv, text, attachments, queue, sysPrefix);
 	}
 
-	removeQueued(kind: "steer" | "followUp", text: string, index?: number, _id?: string): void {
+	removeQueued(kind: "steer" | "followUp", text: string, index?: number, _id?: string): boolean {
 		const conv = this.conv;
 		const arr = kind === "steer" ? conv.queue.steering : conv.queue.followUp;
 		const next = removeQueuedByIndexOrText(arr, text, index);
-		if (next.length !== arr.length) {
+		const removed = next.length !== arr.length;
+		if (removed) {
 			arr.splice(0, arr.length, ...next);
+		} else {
+			this.emit({
+				type: "notice",
+				level: "warning",
+				text: "排队消息已进入发送流程，无法撤销",
+				textEn: "Queued message already dispatched; cannot cancel",
+			});
 		}
 		this.flushSnapshot();
+		return removed;
 	}
 
 	private quiesceBlocked(): boolean {

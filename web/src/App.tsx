@@ -40,6 +40,7 @@ const WorktreeView = lazyWithChunkRecovery(() =>
 );
 import { FiRefreshCw, FiFeather, FiChevronDown, FiChevronUp } from "react-icons/fi";
 import { useOverlayZIndex } from "./overlay-stack";
+import { registerQueueRemoveAck } from "./queue-remove-ack";
 import { useHasMessages } from "./messages-store";
 import { FooterBar } from "./components/FooterBar";
 
@@ -1112,48 +1113,55 @@ export function App() {
 	);
 	const onRecallQueued = useCallback(
 		(kind: "steer" | "followUp", text: string, index: number, id?: string, queuedAttachments?: PromptAttachment[]) => {
-			send({ type: "queue_remove", kind, text, index, id });
-			recallSeqRef.current += 1;
-			const parsed = splitQuotedPrompt(text);
-			const item = { text: parsed.text, seq: recallSeqRef.current };
-			const hasStructured = Array.isArray(queuedAttachments) && queuedAttachments.length > 0;
-			if (hasStructured) {
-				const structuredRestored = restoreQueuedAttachments(queuedAttachments);
-				if (structuredRestored.length) {
-					setAttachments((prev) => appendDraftAttachments(prev, structuredRestored));
-				}
-			} else {
-				if (parsed.quotes.length)
-					setAttachments((prev) =>
-						appendDraftAttachments(
-							prev,
-							parsed.quotes.map((quote) => ({ path: "", name: "", mode: "quote", quote, key: randomUuid() })),
-						),
-					);
-				if (parsed.attachments?.length) {
-					const restored = parsed.attachments
-						.filter((att) => att.type !== "vision-bridge" && att.type !== "image")
-						.map((att) => ({
-							path: att.path || att.url || "",
-							name: att.name,
-							mode: (att.type === "page"
-								? "page"
-								: att.type === "canvas"
-									? "canvas"
-									: att.type === "conversation"
-										? "conversation"
-										: att.lines
-											? "lines"
-											: "reference") as PromptAttachment["mode"],
-							lines: att.lines,
-							key: randomUuid(),
-						}));
-					if (restored.length) {
-						setAttachments((prev) => appendDraftAttachments(prev, restored));
+			// 等待服务端确认真正拦截/移除了该排队消息后，再回填文本与附件到输入框，避免「已发出却误以为撤回」
+			const reqId = randomUuid();
+			const originSessionId = currentAttachSessionIdRef.current;
+			registerQueueRemoveAck(reqId, (ok) => {
+				if (!ok) return;
+				if (currentAttachSessionIdRef.current !== originSessionId) return;
+				recallSeqRef.current += 1;
+				const parsed = splitQuotedPrompt(text);
+				const item = { text: parsed.text, seq: recallSeqRef.current };
+				const hasStructured = Array.isArray(queuedAttachments) && queuedAttachments.length > 0;
+				if (hasStructured) {
+					const structuredRestored = restoreQueuedAttachments(queuedAttachments);
+					if (structuredRestored.length) {
+						setAttachments((prev) => appendDraftAttachments(prev, structuredRestored));
+					}
+				} else {
+					if (parsed.quotes.length)
+						setAttachments((prev) =>
+							appendDraftAttachments(
+								prev,
+								parsed.quotes.map((quote) => ({ path: "", name: "", mode: "quote", quote, key: randomUuid() })),
+							),
+						);
+					if (parsed.attachments?.length) {
+						const restored = parsed.attachments
+							.filter((att) => att.type !== "vision-bridge" && att.type !== "image")
+							.map((att) => ({
+								path: att.path || att.url || "",
+								name: att.name,
+								mode: (att.type === "page"
+									? "page"
+									: att.type === "canvas"
+										? "canvas"
+										: att.type === "conversation"
+											? "conversation"
+											: att.lines
+												? "lines"
+												: "reference") as PromptAttachment["mode"],
+								lines: att.lines,
+								key: randomUuid(),
+							}));
+						if (restored.length) {
+							setAttachments((prev) => appendDraftAttachments(prev, restored));
+						}
 					}
 				}
-			}
-			setRecallDrafts((prev) => [...prev.slice(-9), item]);
+				setRecallDrafts((prev) => [...prev.slice(-9), item]);
+			});
+			send({ type: "queue_remove", kind, text, index, id, reqId });
 		},
 		[send, restoreQueuedAttachments],
 	);

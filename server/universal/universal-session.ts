@@ -4119,32 +4119,39 @@ export class UniversalSession implements DispatchSession {
 		}
 	}
 
-	removeQueued(kind: "steer" | "followUp", text: string, index?: number, id?: string): void {
+	removeQueued(kind: "steer" | "followUp", text: string, index?: number, id?: string): boolean {
 		if (kind === "steer") {
 			const turn =
 				this.turn && this.turnConvId === this.activeConvId ? this.turn : (this.bgTurns.get(this.activeConvId) ?? null);
 			if (!turn) {
 				const peerOwner = this.findStreamingPeer?.(this.cwd, this.activeConvId);
 				if (peerOwner) {
-					peerOwner.removeQueuedForConv(this.activeConvId, kind, text, index, id);
+					const ok = peerOwner.removeQueuedForConv(this.activeConvId, kind, text, index, id);
 					this.flushSnapshot(true);
+					return ok;
 				}
-				return;
+				this.emitNotice(
+					"warning",
+					"插队消息已进入发送流程，无法撤销",
+					"Steer message already dispatched; cannot cancel",
+				);
+				this.flushSnapshot(true);
+				return false;
 			}
-			this.removeQueuedForConv(turn.conv.id, kind, text, index, id);
-			return;
+			return this.removeQueuedForConv(turn.conv.id, kind, text, index, id);
 		}
 		if (kind === "followUp") {
 			if (!this.isConvStreamingLocal(this.activeConvId)) {
 				const peerOwner = this.findStreamingPeer?.(this.cwd, this.activeConvId);
 				if (peerOwner) {
-					peerOwner.removeQueuedForConv(this.activeConvId, kind, text, index, id);
+					const ok = peerOwner.removeQueuedForConv(this.activeConvId, kind, text, index, id);
 					this.flushSnapshot(true);
-					return;
+					return ok;
 				}
 			}
-			this.removeQueuedForConv(this.activeConvId, kind, text, index, id);
+			return this.removeQueuedForConv(this.activeConvId, kind, text, index, id);
 		}
+		return false;
 	}
 
 	public removeQueuedForConv(
@@ -4153,19 +4160,37 @@ export class UniversalSession implements DispatchSession {
 		text: string,
 		index?: number,
 		id?: string,
-	): void {
+	): boolean {
 		if (kind === "steer") {
 			const turn = this.turn && this.turnConvId === convId ? this.turn : (this.bgTurns.get(convId) ?? null);
-			if (!turn) return;
+			if (!turn) {
+				this.emitNotice(
+					"warning",
+					"插队消息已进入发送流程，无法撤销",
+					"Steer message already dispatched; cannot cancel",
+				);
+				this.flushSnapshot(true);
+				return false;
+			}
 			const targetIdx = this.resolveQueueIndex(turn.steeringQueue, text, index, id);
 			if (targetIdx < 0) {
+				this.emitNotice(
+					"warning",
+					"插队消息已进入发送流程，无法撤销",
+					"Steer message already dispatched; cannot cancel",
+				);
 				this.flushSnapshot(true);
-				return;
+				return false;
 			}
 			const target = turn.steeringQueue[targetIdx];
 			if (!target) {
+				this.emitNotice(
+					"warning",
+					"插队消息已进入发送流程，无法撤销",
+					"Steer message already dispatched; cannot cancel",
+				);
 				this.flushSnapshot(true);
-				return;
+				return false;
 			}
 			if (target.committed) {
 				this.emitNotice(
@@ -4175,7 +4200,7 @@ export class UniversalSession implements DispatchSession {
 				);
 				this.flushSnapshot(true);
 				this.notifyPeerViewers?.(turn.cwd, convId);
-				return;
+				return false;
 			}
 			if (target.timer) {
 				clearTimeout(target.timer);
@@ -4184,19 +4209,36 @@ export class UniversalSession implements DispatchSession {
 			turn.steeringQueue.splice(targetIdx, 1);
 			this.flushSnapshot(true);
 			this.notifyPeerViewers?.(turn.cwd, convId);
-			return;
+			return true;
 		}
 		if (kind === "followUp") {
 			const list = this.followUpQueues.get(convId);
-			if (!list || list.length === 0) return;
+			if (!list || list.length === 0) {
+				this.emitNotice(
+					"warning",
+					"排队消息已进入发送流程，无法撤销",
+					"Queued message already dispatched; cannot cancel",
+				);
+				this.flushSnapshot(true);
+				return false;
+			}
 			const next = removeQueuedEntry(list, { id, text, index });
 			if (next.length !== list.length) {
 				if (next.length === 0) this.followUpQueues.delete(convId);
 				else this.followUpQueues.set(convId, next);
 				this.flushSnapshot();
 				this.notifyPeerViewers?.(this.cwd, convId);
+				return true;
 			}
+			this.emitNotice(
+				"warning",
+				"排队消息已进入发送流程，无法撤销",
+				"Queued message already dispatched; cannot cancel",
+			);
+			this.flushSnapshot(true);
+			return false;
 		}
+		return false;
 	}
 
 	async newChat(_preset?: string, ephemeral = false, onReady?: (id: string) => void): Promise<boolean | void> {

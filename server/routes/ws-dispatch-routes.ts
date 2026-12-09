@@ -78,7 +78,17 @@ export function dispatchInlineMessage(ctx: WsDispatchRoutesContext, deps: WsDisp
 			break;
 		}
 		case "queue_remove":
-			void cs.removeQueued(msg.kind, msg.text, msg.index, msg.id);
+			void Promise.resolve(cs.removeQueued(msg.kind, msg.text, msg.index, msg.id))
+				.then((result) => {
+					if (msg.reqId) {
+						send({ type: "queue_remove_result", reqId: msg.reqId, ok: result !== false, kind: msg.kind });
+					}
+				})
+				.catch(() => {
+					if (msg.reqId) {
+						send({ type: "queue_remove_result", reqId: msg.reqId, ok: false, kind: msg.kind });
+					}
+				});
 			break;
 		case "queue_send_now":
 			void cs.sendQueuedNow?.(msg.kind, msg.text, msg.index, msg.id);

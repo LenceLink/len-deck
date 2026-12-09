@@ -1,5 +1,6 @@
 import { phoneHost } from "../phone-control";
 import { confirmQuestionAnswer } from "../question-answer-relay";
+import { resolveQueueRemoveAck } from "../queue-remove-ack";
 import { receiveToolInfo } from "../tool-info-state";
 import { receiveToolPrompt } from "../tool-prompt-state";
 import { emitTuiOverlayRender, resetTuiOverlayRender } from "../tui-overlay-bridge";
@@ -28,6 +29,11 @@ export const interactionWsHandlers: Record<string, WsMessageHandler> = {
 				latencyMs: typeof msg.latencyMs === "number" ? msg.latencyMs : undefined,
 			});
 		}
+	},
+
+	queue_remove_result: (raw) => {
+		const msg = raw as MsgOf<"queue_remove_result">;
+		resolveQueueRemoveAck(msg.reqId, msg.ok);
 	},
 
 	widgets: (raw, ctx) => {

@@ -462,7 +462,12 @@ export function dispatchSharedConversationMessage(
 		case "retry_last":
 			return run(() => owner.retryLast(conv));
 		case "queue_remove":
-			return run(() => owner.removeQueued(message.kind, message.text, message.index, message.id, conv));
+			return run(async () => {
+				const ok = (await owner.removeQueued(message.kind, message.text, message.index, message.id, conv)) !== false;
+				if (message.reqId) {
+					send({ type: "queue_remove_result", reqId: message.reqId, ok, kind: message.kind });
+				}
+			});
 		case "queue_send_now":
 			return run(() => owner.sendQueuedNow(message.kind, message.text, message.index, message.id, conv));
 		case "draft_update":

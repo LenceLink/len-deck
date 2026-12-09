@@ -64,7 +64,7 @@ export interface DispatchSession {
 	cwd: string;
 	readonly workspaceRoots?: readonly string[];
 	prompt(text: string, attachments?: PromptAttachment[], queue?: boolean): Promise<void>;
-	removeQueued(kind: "steer" | "followUp", text: string, index?: number, id?: string): void;
+	removeQueued(kind: "steer" | "followUp", text: string, index?: number, id?: string): boolean | Promise<boolean> | void;
 	sendQueuedNow?(kind: "steer" | "followUp", text: string, index?: number, id?: string): void | Promise<void>;
 	saveDraft?(sessionId: string, text: string, ts: number): void;
 	abort(): Promise<void>;

@@ -37,6 +37,7 @@ export type ClientCoreMessage =
 			text: string;
 			index?: number;
 			id?: string;
+			reqId?: string;
 	  }
 	| {
 			type: "queue_send_now";

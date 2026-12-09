@@ -11208,13 +11208,20 @@ export class ClientSession {
 		if (!list || list.length === 0) return false;
 		const normRaw = rawText.trim();
 		const normFull = splitQuotedPrompt(fullPromptText).text.trim();
-		const idx = list.findIndex(
-			(item) =>
-				item.kind === kind &&
-				(item.text === fullPromptText ||
-					item.text.trim() === normRaw ||
-					splitQuotedPrompt(item.text).text.trim() === normFull),
-		);
+		const idx = list.findIndex((item) => {
+			if (item.kind !== kind) return false;
+			if (item.text === fullPromptText) return true;
+			const itemTrimmed = item.text.trim();
+			const itemBody = splitQuotedPrompt(item.text).text.trim();
+			// 纯附件（无正文）场景：仅匹配同样无正文的在途取消项，避免空串误命中带正文消息
+			if (!normRaw && !normFull) {
+				return itemTrimmed === "" || itemBody === "";
+			}
+			return (
+				(normRaw !== "" && itemTrimmed === normRaw) ||
+				(normFull !== "" && itemBody === normFull)
+			);
+		});
 		if (idx < 0) return false;
 		list.splice(idx, 1);
 		return true;
@@ -12669,7 +12676,7 @@ export class ClientSession {
 		index?: number,
 		id?: string,
 		targetConversation?: Conversation,
-	): Promise<void> {
+	): Promise<boolean> {
 		const conv = targetConversation ?? this.conv;
 		if (targetConversation && this.convs.get(conv.id) !== conv)
 			throw new Error("Queue conversation is no longer available");
@@ -12695,16 +12702,32 @@ export class ClientSession {
 				} else {
 					if (conv.promptInFlight) {
 						(conv.cancelledInFlightQueue ??= []).push({ kind, text });
+						this.flushSnapshot();
+						return true;
 					}
+					this.emit({
+						type: "notice",
+						level: "warning",
+						text: "消息已进入发送流程，无法撤销",
+						textEn: "Queued message already dispatched; cannot cancel",
+					});
 					this.flushSnapshot();
-					return;
+					return false;
 				}
 			}
 		}
 		if (!s) {
 			const next = removeQueuedByIndexOrText(local, targetText, index);
-			if (next.length !== local.length) {
+			const removed = next.length !== local.length;
+			if (removed) {
 				local.splice(0, local.length, ...next);
+			} else {
+				this.emit({
+					type: "notice",
+					level: "warning",
+					text: "消息已进入发送流程，无法撤销",
+					textEn: "Queued message already dispatched; cannot cancel",
+				});
 			}
 			if (kind === "steer") {
 				conv.queuedSteeringEntries = removeQueuedEntry(conv.queuedSteeringEntries ?? [], {
@@ -12720,7 +12743,7 @@ export class ClientSession {
 				});
 			}
 			this.flushSnapshot();
-			return;
+			return removed;
 		}
 		let steering: string[];
 		let followUp: string[];
@@ -12732,7 +12755,8 @@ export class ClientSession {
 		} catch (err) {
 			console.error("[agent-service] clearQueue failed while removing a queued message:", err);
 			const next = removeQueuedByIndexOrText(local, targetText, index);
-			if (next.length !== local.length) {
+			const removed = next.length !== local.length;
+			if (removed) {
 				local.splice(0, local.length, ...next);
 			}
 			if (kind === "steer") {
@@ -12749,7 +12773,7 @@ export class ClientSession {
 				});
 			}
 			this.flushSnapshot();
-			return;
+			return removed;
 		}
 		const currentSteeringEntries = reconcileQueuedEntries(beforeSteeringEntries, steering);
 		const currentFollowUpEntries = reconcileQueuedEntries(beforeFollowUpEntries, followUp);
@@ -12762,18 +12786,22 @@ export class ClientSession {
 			kind === "followUp"
 				? removeQueuedEntry(currentFollowUpEntries, { id, text: targetText, index })
 				: currentFollowUpEntries;
+		const removed =
+			kind === "steer"
+				? keptSteeringEntries.length < currentSteeringEntries.length
+				: keptFollowUpEntries.length < currentFollowUpEntries.length;
 
 		conv.queuedSteeringEntries = [];
 		conv.queuedFollowUpEntries = [];
 
 		for (const entry of keptSteeringEntries) {
-			if (!current()) return;
+			if (!current()) return removed;
 			try {
 				conv.queuedSteeringEntries.push(entry);
 				await steerSession(s, entry.text, entry.images);
-				if (!current()) return;
+				if (!current()) return removed;
 			} catch (err) {
-				if (!current()) return;
+				if (!current()) return removed;
 				conv.queuedSteeringEntries.pop();
 				this.emit({
 					type: "notice",
@@ -12784,13 +12812,13 @@ export class ClientSession {
 			}
 		}
 		for (const entry of keptFollowUpEntries) {
-			if (!current()) return;
+			if (!current()) return removed;
 			try {
 				conv.queuedFollowUpEntries.push(entry);
 				await s.followUp(entry.text, entry.images);
-				if (!current()) return;
+				if (!current()) return removed;
 			} catch (err) {
-				if (!current()) return;
+				if (!current()) return removed;
 				conv.queuedFollowUpEntries.pop();
 				this.emit({
 					type: "notice",
@@ -12800,10 +12828,19 @@ export class ClientSession {
 				});
 			}
 		}
+		if (!removed) {
+			this.emit({
+				type: "notice",
+				level: "warning",
+				text: "消息已进入发送流程，无法撤销",
+				textEn: "Queued message already dispatched; cannot cancel",
+			});
+		}
 		if (Array.isArray((s as unknown as { _pendingNextTurnMessages?: unknown[] })._pendingNextTurnMessages)) {
 			(s as unknown as { _pendingNextTurnMessages: unknown[] })._pendingNextTurnMessages = [];
 		}
 		this.flushSnapshot();
+		return removed;
 	}
 
 	/**
