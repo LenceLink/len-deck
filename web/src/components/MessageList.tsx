@@ -219,7 +219,8 @@ export function MessageList({
 		hasOptimisticPendingTurn ||
 		(state.isStreaming &&
 			(messages.length === 0 ||
-				((lastMessage?.role === "user" || lastMessage?.role === "custom") && !visibleStreamingMessage)));
+				((lastMessage?.role === "user" || lastMessage?.role === "custom") &&
+					visibleStreamingMessage?.role !== "assistant")));
 	const streamingWaitStartedAt = hasOptimisticPendingTurn
 		? typeof lastMessage?.timestamp === "number"
 			? lastMessage.timestamp
