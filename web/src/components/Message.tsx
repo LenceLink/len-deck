@@ -743,7 +743,21 @@ export const Message = memo(function Message({
 					)}
 				{selectTextOpen &&
 					createPortal(
-						<div className="msg-select-overlay" role="dialog" aria-modal="true" aria-label={t("selectText")}>
+						<div
+							className="msg-select-overlay"
+							role="dialog"
+							aria-modal="true"
+							aria-label={t("selectText")}
+							// 复制浮层虽挂在 body，但 portal 事件仍会沿 React 树冒泡到 .messages 的滚动手势；
+							// 不阻断会把长按拖选误判成聊天列表滚动，导致选区中断。
+							onTouchStart={(e) => e.stopPropagation()}
+							onTouchMove={(e) => e.stopPropagation()}
+							onTouchEnd={(e) => e.stopPropagation()}
+							onTouchCancel={(e) => e.stopPropagation()}
+							onPointerDown={(e) => e.stopPropagation()}
+							onWheel={(e) => e.stopPropagation()}
+							onContextMenu={(e) => e.stopPropagation()}
+						>
 							<div className="msg-select-header">
 								<div className="msg-select-tabs" role="tablist">
 									<button
@@ -799,7 +813,14 @@ export const Message = memo(function Message({
 										<Markdown text={wholeMarkdown.trim()} />
 									</div>
 								) : (
-									<div className="msg-select-content">{messagePlainText(message.content).trim()}</div>
+									<textarea
+										className="msg-select-content msg-select-textarea"
+										readOnly
+										inputMode="none"
+										spellCheck={false}
+										aria-label={t("selectTextPlain")}
+										value={messagePlainText(message.content).trim()}
+									/>
 								)}
 							</div>
 						</div>,

@@ -19,27 +19,28 @@ const entries = ["reask", "edit-reask", "fork", "rollback", "copy-markdown"].map
 	kind: "button",
 	label: name,
 })) as unknown as UiSlotEntry[];
-function mount(extra: Record<string, unknown> = {}) {
+function mount(extra: Record<string, unknown> = {}, wrapperProps: Record<string, unknown> = {}) {
 	container = document.createElement("div");
 	document.body.append(container);
 	root = createRoot(container);
 	setAppSend(send);
+	const message = createElement(Message, {
+		message: { id: "u1", role: "user", timestamp: 1, content: [{ type: "text", text: "Original question" }] },
+		toolResults: new Map(),
+		liveOutputs: new Map(),
+		toolStatuses: new Map(),
+		streaming: false,
+		isLast: false,
+		onEdit: edit,
+		uiMessageActions: entries,
+		...extra,
+	});
 	act(() =>
 		root.render(
 			createElement(
 				LanguageProvider,
 				null,
-				createElement(Message, {
-					message: { id: "u1", role: "user", timestamp: 1, content: [{ type: "text", text: "Original question" }] },
-					toolResults: new Map(),
-					liveOutputs: new Map(),
-					toolStatuses: new Map(),
-					streaming: false,
-					isLast: false,
-					onEdit: edit,
-					uiMessageActions: entries,
-					...extra,
-				}),
+				Object.keys(wrapperProps).length > 0 ? createElement("div", wrapperProps, message) : message,
 			),
 		),
 	);
@@ -188,4 +189,30 @@ it("消息正文右键仍正常打开消息右键菜单", () => {
 		body.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 30 })),
 	);
 	expect(getContextMenu()?.slot).toBe("contextmenu.message");
+});
+
+it("复制文本浮层触摸事件不冒泡到消息列表滚动容器", () => {
+	const touchMove = vi.fn();
+	mount({}, { onTouchMove: touchMove });
+	click(".msg-copy-caret-btn");
+	const menuItems = document.body.querySelectorAll<HTMLElement>(".msg-copy-menu-item");
+	expect(menuItems).toHaveLength(4);
+	act(() => menuItems[3]!.click());
+
+	const content = document.body.querySelector<HTMLElement>(".msg-select-content");
+	expect(content).not.toBeNull();
+	act(() => content!.dispatchEvent(new Event("touchmove", { bubbles: true, cancelable: true })));
+	expect(touchMove).not.toHaveBeenCalled();
+});
+
+it("复制文本浮层纯文本模式使用只读 textarea 承载长文本", () => {
+	mount();
+	click(".msg-copy-caret-btn");
+	const menuItems = document.body.querySelectorAll<HTMLElement>(".msg-copy-menu-item");
+	act(() => menuItems[3]!.click());
+
+	const textarea = document.body.querySelector<HTMLTextAreaElement>(".msg-select-textarea");
+	expect(textarea).not.toBeNull();
+	expect(textarea!.readOnly).toBe(true);
+	expect(textarea!.value).toContain("Original question");
 });
