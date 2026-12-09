@@ -15265,7 +15265,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: 12px;
-		max-height: 480px;
+		max-height: 360px;
 		overflow-y: auto;
 		overscroll-behavior: contain;
 		min-width: 0;
