@@ -8,7 +8,7 @@ import { appResourceUrl } from "../base-url";
 import { openImageLightbox } from "../image-lightbox-bridge";
 import { openFilePreview } from "../file-preview-bridge";
 import { TextQuoteCard } from "./TextQuoteCard";
-import { splitQuotedPrompt } from "../../../server/text-quote.js";
+import { readTextQuote, splitQuotedPrompt, type TextQuote } from "../../../server/text-quote.js";
 import { useT } from "../i18n";
 import { useAppField } from "../app-globals";
 
@@ -70,6 +70,7 @@ export function QueuedMessage({
 		})
 		.filter((item): item is { key: string; src: string; name: string } => item !== null);
 	const nonImageAtts = structuredAtts.filter((att) => {
+		if (att.mode === "quote") return false;
 		const name = att.name || att.path?.split(/[\\/]/).pop() || "";
 		return !(
 			att.imageData ||
@@ -77,6 +78,18 @@ export function QueuedMessage({
 			/\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(name || att.path || "")
 		);
 	});
+	// 合并来自 text(<quoted-text>) 与结构化 attachments(mode==="quote") 的文字引用并去重，确保 entries 渲染也能展示引用卡
+	const displayQuotes: TextQuote[] = [...parsed.quotes];
+	const seenQuoteKeys = new Set(displayQuotes.map((q) => `${q.role}:${q.messageId}:${q.text.trim()}`));
+	for (const att of structuredAtts) {
+		if (att.mode !== "quote") continue;
+		const q = readTextQuote(att.quote);
+		if (!q) continue;
+		const key = `${q.role}:${q.messageId}:${q.text.trim()}`;
+		if (seenQuoteKeys.has(key)) continue;
+		seenQuoteKeys.add(key);
+		displayQuotes.push(q);
+	}
 	return (
 		<div className="msg msg-user msg-queued" data-role="user">
 			<div className="msg-meta">
@@ -124,7 +137,7 @@ export function QueuedMessage({
 			</div>
 			<div className="msg-body">
 				<div className="msg-text">
-					{parsed.quotes.map((quote, i) => (
+					{displayQuotes.map((quote, i) => (
 						<TextQuoteCard key={`quote-${i}`} quote={quote} />
 					))}
 					{((parsed.attachments && parsed.attachments.length > 0) || nonImageAtts.length > 0) && (

@@ -1,7 +1,7 @@
 import type { PromptAttachment, UiContentBlock, UiMessage, UiState } from "./types";
 import { hasSendableContent } from "./composer-gate";
 import { removeQueuedByIndexOrText } from "../../server/queue-utils.js";
-import { formatStreamingPrompt, readTextQuote, splitQuotedPrompt } from "../../server/text-quote.js";
+import { formatQueuedPromptDisplay, splitQuotedPrompt } from "../../server/text-quote.js";
 
 export const OPTIMISTIC_ADD_TTL_MS = 15_000;
 export const OPTIMISTIC_REMOVE_TTL_MS = 3_000;
@@ -61,53 +61,8 @@ export function createOptimisticQueueTracker(): OptimisticQueueTracker {
 	return { adds: [], removes: [], echoes: [] };
 }
 
-function escapeXmlAttr(value: string): string {
-	return value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
 export function formatOptimisticQueuedPrompt(text: string, attachments?: readonly PromptAttachment[]): string {
-	const quotes = (attachments ?? [])
-		.filter((a) => a.mode === "quote")
-		.map((a) => readTextQuote(a.quote))
-		.filter((q) => q !== null);
-	const imageNames: string[] = [];
-	const textAsides: string[] = [];
-
-	for (const att of attachments ?? []) {
-		if (att.mode === "quote") continue;
-		if (att.imageData) {
-			imageNames.push(att.name || "image.png");
-			continue;
-		}
-		if (att.fileData) {
-			const name = att.name || "file";
-			textAsides.push(`<file path="${escapeXmlAttr(name)}" />`);
-			continue;
-		}
-		if (att.mode === "page") {
-			const url = att.path || "";
-			const title = att.name || url;
-			textAsides.push(`<browser-page url="${escapeXmlAttr(url)}" title="${escapeXmlAttr(title)}"></browser-page>`);
-			continue;
-		}
-		if (att.mode === "canvas") {
-			textAsides.push(
-				`<canvas-ref id="${escapeXmlAttr(att.path)}" title="${escapeXmlAttr(att.name || att.path)}"></canvas-ref>`,
-			);
-			continue;
-		}
-		if (att.mode === "conversation") {
-			const title = att.name || att.conversationId || att.sessionPath || "conversation";
-			textAsides.push(`<conversation-ref title="${escapeXmlAttr(title)}"></conversation-ref>`);
-			continue;
-		}
-		if (att.path) {
-			const linesAttr = att.lines ? ` lines="${att.lines.start}-${att.lines.end}"` : "";
-			textAsides.push(`<file path="${escapeXmlAttr(att.path)}"${linesAttr} />`);
-		}
-	}
-
-	return formatStreamingPrompt(text, textAsides, quotes, imageNames);
+	return formatQueuedPromptDisplay(text, attachments);
 }
 
 export function normalizeQueuedPromptKey(value: string): string {

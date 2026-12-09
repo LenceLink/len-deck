@@ -1,5 +1,5 @@
 export type { TextQuote } from "./protocol.js";
-import type { TextQuote } from "./protocol.js";
+import type { PromptAttachment, TextQuote } from "./protocol.js";
 
 export function readTextQuote(value: unknown): TextQuote | null {
 	if (!value || typeof value !== "object") return null;
@@ -77,6 +77,55 @@ export function formatStreamingPrompt(
 		parts.push(formatTextQuote(q));
 	}
 	return parts.join("\n\n");
+}
+
+/**
+ * 将排队/插队消息的原始文本与附件（含文字引用、图片、文件、页面等）格式化为统一展示串，
+ * 供前端乐观队列与服务端快照共用，避免文字引用/附件导致前后端 key 失配出现重复气泡。
+ */
+export function formatQueuedPromptDisplay(text: string, attachments?: readonly PromptAttachment[]): string {
+	const quotes = (attachments ?? [])
+		.filter((a) => a.mode === "quote")
+		.map((a) => readTextQuote(a.quote))
+		.filter((q): q is TextQuote => q !== null);
+	const imageNames: string[] = [];
+	const textAsides: string[] = [];
+
+	for (const att of attachments ?? []) {
+		if (att.mode === "quote") continue;
+		if (att.imageData) {
+			imageNames.push(att.name || "image.png");
+			continue;
+		}
+		if (att.fileData) {
+			const name = att.name || "file";
+			textAsides.push(`<file path="${escapeAttr(name)}" />`);
+			continue;
+		}
+		if (att.mode === "page") {
+			const url = att.path || "";
+			const title = att.name || url;
+			textAsides.push(`<browser-page url="${escapeAttr(url)}" title="${escapeAttr(title)}"></browser-page>`);
+			continue;
+		}
+		if (att.mode === "canvas") {
+			textAsides.push(
+				`<canvas-ref id="${escapeAttr(att.path)}" title="${escapeAttr(att.name || att.path)}"></canvas-ref>`,
+			);
+			continue;
+		}
+		if (att.mode === "conversation") {
+			const title = att.name || att.conversationId || att.sessionPath || "conversation";
+			textAsides.push(`<conversation-ref title="${escapeAttr(title)}"></conversation-ref>`);
+			continue;
+		}
+		if (att.path) {
+			const linesAttr = att.lines ? ` lines="${att.lines.start}-${att.lines.end}"` : "";
+			textAsides.push(`<file path="${escapeAttr(att.path)}"${linesAttr} />`);
+		}
+	}
+
+	return formatStreamingPrompt(text, textAsides, quotes, imageNames);
 }
 
 export interface StreamingPayload {

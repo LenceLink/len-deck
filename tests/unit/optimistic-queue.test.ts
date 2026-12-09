@@ -11,7 +11,7 @@ import {
 	recordOptimisticQueueRemove,
 	rollbackUnconfirmedOptimisticAdds,
 } from "../../web/src/optimistic-queue";
-import { formatStreamingPrompt, splitQuotedPrompt } from "../../server/text-quote";
+import { formatQueuedPromptDisplay, formatStreamingPrompt, splitQuotedPrompt } from "../../server/text-quote";
 import type { UiState } from "../../web/src/types";
 
 function makeBaseState(overrides?: Partial<UiState>): UiState {
@@ -470,5 +470,40 @@ describe("前端排队与插队消息乐观更新与快照对账 (optimistic-que
 		expect(followAdded.state!.queue.steering).toEqual(["已存在"]);
 		expect(followAdded.state!.queue.followUp).toEqual(["关闭插队开关时发的消息"]);
 		expect(followAdded.state!.queue.entries?.followUp.map((e) => e.text)).toEqual(["关闭插队开关时发的消息"]);
+	});
+
+	it("带文字引用的插队消息经 formatQueuedPromptDisplay 下发后与乐观气泡精准合并，不会出现两条重复气泡", () => {
+		const quoteAttachment = {
+			name: "引用",
+			path: "",
+			mode: "quote" as const,
+			quote: { text: "such", messageId: "a-1", role: "assistant" as const },
+		};
+		const base = makeBaseState({ isStreaming: true });
+		const added = recordOptimisticQueueAdd(createOptimisticQueueTracker(), base, {
+			text: "测试",
+			attachments: [quoteAttachment],
+			engine: "agy-acp",
+			agySteerOnSend: true,
+			now: 2000,
+		});
+		expect(added.state!.queue.steering).toHaveLength(1);
+
+		// 服务端 universal-session 使用 formatQueuedPromptDisplay 格式化 queue.steering 并保留 entries 原始结构
+		const serverSnap = makeBaseState({
+			isStreaming: true,
+			queue: {
+				steering: [formatQueuedPromptDisplay("测试", [quoteAttachment])],
+				followUp: [],
+				entries: {
+					steering: [{ id: "q-1", text: "测试", attachments: [quoteAttachment], createdAt: 2005, committed: false }],
+					followUp: [],
+				},
+			},
+		});
+		const reconciled = reconcileOptimisticQueue(added.tracker, serverSnap, 2050);
+		expect(reconciled.tracker.adds).toHaveLength(0);
+		expect(reconciled.state.queue.steering).toHaveLength(1);
+		expect(reconciled.state.queue.entries?.steering).toHaveLength(1);
 	});
 });

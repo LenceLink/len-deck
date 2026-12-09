@@ -166,7 +166,7 @@ import {
 
 import { getAppVersion } from "../pkg-info.js";
 import { createQueuedEntry, removeQueuedEntry, toQueuedPromptItems, type QueuedMessageEntry } from "../queue-utils.js";
-import { splitQuotedPrompt } from "../text-quote.js";
+import { formatQueuedPromptDisplay, splitQuotedPrompt } from "../text-quote.js";
 import {
 	SubagentTemplatesStore,
 	DEFAULT_TEMPLATES,
@@ -1235,8 +1235,8 @@ export class UniversalSession implements DispatchSession {
 			pendingQuestion: this.getPendingQuestionForConv(convId),
 			model: activeTurn.model,
 			queue: {
-				steering: activeTurn.steeringQueue.map((q) => q.text),
-				followUp: this.getFollowUpQueue(convId).map((q) => q.text),
+				steering: activeTurn.steeringQueue.map((q) => formatQueuedPromptDisplay(q.text, q.attachments)),
+				followUp: this.getFollowUpQueue(convId).map((q) => formatQueuedPromptDisplay(q.text, q.attachments)),
 				entries: {
 					steering: activeTurn.steeringQueue.map((q) => ({
 						id: q.id,
@@ -1398,8 +1398,8 @@ export class UniversalSession implements DispatchSession {
 			queue: peerLive
 				? peerLive.queue
 				: {
-						steering: (convTurn?.steeringQueue ?? []).map((q) => q.text),
-						followUp: convFollowUp.map((q) => q.text),
+						steering: (convTurn?.steeringQueue ?? []).map((q) => formatQueuedPromptDisplay(q.text, q.attachments)),
+						followUp: convFollowUp.map((q) => formatQueuedPromptDisplay(q.text, q.attachments)),
 						entries: {
 							steering: (convTurn?.steeringQueue ?? []).map((q) => ({
 								id: q.id,
