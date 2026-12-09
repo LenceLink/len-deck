@@ -169,7 +169,7 @@ export function useAppHostBridges({
 						dismissTimer = null;
 						root.classList.remove("kbd-dismiss-anim");
 						rootStyle.removeProperty("--kbd-dismiss-pad");
-					}, 180);
+					}, 210);
 				});
 			}
 		};
