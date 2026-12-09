@@ -93,8 +93,8 @@ describe("computeFinalReplyPinTop", () => {
 	});
 
 	it("returns anchorTop when scrolling to bottom would push reply start above viewport", () => {
-		// msgTop = 120 - 100 + 400 = 420, anchorTop = 420 (topInsetPx = 0); bottomTop = 1400 - 500 = 900 > 420
+		// msgTop = 120 - 100 + 400 = 420, anchorTop = 416 (topInsetPx = 4); bottomTop = 1400 - 500 = 900 > 416
 		const el = makeScrollEl({ scrollTop: 400, scrollHeight: 1400, clientHeight: 500, msgTopInViewport: 120 });
-		expect(computeFinalReplyPinTop(el, "a2")).toBe(420);
+		expect(computeFinalReplyPinTop(el, "a2")).toBe(416);
 	});
 });

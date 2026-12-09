@@ -92,8 +92,8 @@ describe("useChatScroll — 用户发送后的强制贴底", () => {
 	it("userPromptNonce 增加时即使末尾是旧最终回复也贴到列表底部，且保持吸底", () => {
 		const h = mountHarness({ messages, nonce: 0 });
 
-		// 前提自检：刹车确实会把落点算到旧回复顶部（1200），而不是列表底部（2000）
-		expect(computeFinalReplyPinTop(h.scrollEl, "a1")).toBe(1200);
+		// 前提自检：刹车确实会把落点算到旧回复顶部（1200 - 4 = 1196），而不是列表底部（2000）
+		expect(computeFinalReplyPinTop(h.scrollEl, "a1")).toBe(1196);
 
 		h.render({ messages, nonce: 1 });
 
@@ -111,26 +111,26 @@ describe("useChatScroll — 用户发送后的强制贴底", () => {
 		expect(h.getScrollTop()).toBe(1600);
 		expect(h.api.stickBottom).toBe(true);
 
-		// 2. 继续流式增长至超出一屏（scrollHeight=2000, bottomTop=1400 > 1200）：立即停在 1200，不先滚到底再拖回
+		// 2. 继续流式增长至超出一屏（scrollHeight=2000, bottomTop=1400 > 1196）：立即停在 1196，不先滚到底再拖回
 		Object.defineProperty(h.scrollEl, "scrollHeight", { value: 2000, configurable: true });
 		act(() => {
 			h.api.pinToBottom();
 		});
-		expect(h.getScrollTop()).toBe(1200);
+		expect(h.getScrollTop()).toBe(1196);
 		expect(h.api.stickBottom).toBe(false);
 		expect(h.api.escapedRef.current).toBe(false);
 		expect(h.api.stickRef.current).toBe(true);
 
-		// 3. 流式结束时仍稳稳停在 1200，无回拉跳变
+		// 3. 流式结束时仍稳稳停在 1196，无回拉跳变
 		h.render({ messages, isStreaming: false });
-		expect(h.getScrollTop()).toBe(1200);
+		expect(h.getScrollTop()).toBe(1196);
 	});
 
 	it("流式先输出超屏文本停在开头，随后出现 toolCall 时自动恢复吸底跟随", () => {
 		const userOnly = messages.slice(0, 1);
 		const h = mountHarness({ messages: userOnly, isStreaming: true });
 		h.render({ messages, isStreaming: true });
-		expect(h.getScrollTop()).toBe(1200);
+		expect(h.getScrollTop()).toBe(1196);
 		expect(h.api.stickBottom).toBe(false);
 
 		const withTool: UiMessage[] = [
@@ -155,7 +155,7 @@ describe("useChatScroll — 用户发送后的强制贴底", () => {
 		const h = mountHarness({ messages: [], isStreaming: false, nonce: 0 });
 		h.render({ messages: [], isStreaming: false, nonce: 1 });
 		h.render({ messages, isStreaming: false, nonce: 1 });
-		expect(h.getScrollTop()).toBe(1200);
+		expect(h.getScrollTop()).toBe(1196);
 		expect(h.api.stickBottom).toBe(false);
 	});
 
@@ -169,12 +169,12 @@ describe("useChatScroll — 用户发送后的强制贴底", () => {
 			h.api.handleWheel({ deltaY: 16 } as unknown as React.WheelEvent<HTMLDivElement>);
 		});
 
-		// 后续继续增长超出一屏时仍应停在回复顶部 1200，不能被提前豁免
+		// 后续继续增长超出一屏时仍应停在回复顶部 1196，不能被提前豁免
 		Object.defineProperty(h.scrollEl, "scrollHeight", { value: 2000, configurable: true });
 		act(() => {
 			h.api.pinToBottom();
 		});
-		expect(h.getScrollTop()).toBe(1200);
+		expect(h.getScrollTop()).toBe(1196);
 
 		// 当停靠在顶部时用户主动点击回到底部，则豁免当前回复并追底
 		act(() => {

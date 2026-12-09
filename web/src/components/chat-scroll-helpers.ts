@@ -54,10 +54,11 @@ export function findFinalReplyMessageId(messages: readonly UiMessage[]): string 
 
 /**
  * 计算最终回复开头停靠位置：若直接滚到列表最底会把该消息开头推出视口上方，
- * 则返回停在消息顶部的 scrollTop（默认 topInsetPx = 0，避免把紧邻上方的 Worked for 头部露进顶栏下沿）；
+ * 则返回停在消息顶部的 scrollTop（默认 topInsetPx = 4，正好落在 .work-cluster 4px gap 安全区内，
+ * 既给正文顶边留呼吸感，又在收起/展开态都不露上方元素）；
  * 若整条回复在一屏内完整可见则返回 null。
  */
-export function computeFinalReplyPinTop(scrollEl: HTMLElement, msgId: string | null, topInsetPx = 0): number | null {
+export function computeFinalReplyPinTop(scrollEl: HTMLElement, msgId: string | null, topInsetPx = 4): number | null {
 	if (!msgId) return null;
 	let msgEl: HTMLElement | null = null;
 	if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {
