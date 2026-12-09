@@ -165,7 +165,7 @@ import {
 } from "../scm-commitmsg.js";
 
 import { getAppVersion } from "../pkg-info.js";
-import { createQueuedEntry, removeQueuedEntry, toQueuedPromptItems, type QueuedMessageEntry } from "../queue-utils.js";
+import { createQueuedEntry, matchesQueuedEntryText, removeQueuedEntry, toQueuedPromptItems, type QueuedMessageEntry } from "../queue-utils.js";
 import { formatQueuedPromptDisplay, splitQuotedPrompt } from "../text-quote.js";
 import {
 	SubagentTemplatesStore,
@@ -4016,15 +4016,13 @@ export class UniversalSession implements DispatchSession {
 	}
 
 	/** 定位队列中的目标下标（优先按 id，其次按合法 index 与文本兜底，兼容带引用/附件的格式化文本） */
-	private resolveQueueIndex<T extends { id: string; text: string }>(
+	private resolveQueueIndex<T extends { id: string; text: string; attachments?: PromptAttachment[] }>(
 		list: readonly T[],
 		text: string,
 		index?: number,
 		id?: string,
 	): number {
 		if (list.length === 0) return -1;
-		const isSameText = (a: string, b: string): boolean =>
-			a === b || splitQuotedPrompt(a).text.trim() === splitQuotedPrompt(b).text.trim();
 		let targetIdx = id ? list.findIndex((q) => q.id === id) : -1;
 		if (
 			targetIdx < 0 &&
@@ -4032,12 +4030,12 @@ export class UniversalSession implements DispatchSession {
 			Number.isInteger(index) &&
 			index >= 0 &&
 			index < list.length &&
-			(!text || isSameText(list[index]!.text, text))
+			(!text || matchesQueuedEntryText(list[index]!, text))
 		) {
 			targetIdx = index;
 		}
 		if (targetIdx < 0 && text !== undefined) {
-			targetIdx = list.findIndex((q) => isSameText(q.text, text));
+			targetIdx = list.findIndex((q) => matchesQueuedEntryText(q, text));
 		}
 		return targetIdx;
 	}

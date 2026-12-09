@@ -1055,13 +1055,20 @@ export function App() {
 					});
 					continue;
 				}
-				if (anyAtt.imageUrl) {
+				const fetchableImageUrl =
+					anyAtt.imageUrl ||
+					(anyAtt.uploadPath &&
+					(att.mimeType?.startsWith("image/") ||
+						/\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(att.name || anyAtt.uploadPath))
+						? anyAtt.uploadPath
+						: undefined);
+				if (fetchableImageUrl) {
 					// 异步拉取落盘图片转回 base64 缩略图，避免队列撤回后丢图；绑定发起时会话防止切会话串台
 					const originSessionId = currentAttachSessionIdRef.current;
 					const key = randomUuid();
 					const imgName = att.name || "image.png";
 					const imgMime = att.mimeType;
-					void fetch(appResourceUrl(anyAtt.imageUrl))
+					void fetch(appResourceUrl(fetchableImageUrl))
 						.then((res) => (res.ok ? res.blob() : null))
 						.then((blob) => {
 							if (!blob) return;
@@ -1109,37 +1116,41 @@ export function App() {
 			recallSeqRef.current += 1;
 			const parsed = splitQuotedPrompt(text);
 			const item = { text: parsed.text, seq: recallSeqRef.current };
-			const structuredRestored = restoreQueuedAttachments(queuedAttachments);
-			if (structuredRestored.length) {
-				setAttachments((prev) => appendDraftAttachments(prev, structuredRestored));
-			}
-			if (parsed.quotes.length)
-				setAttachments((prev) =>
-					appendDraftAttachments(
-						prev,
-						parsed.quotes.map((quote) => ({ path: "", name: "", mode: "quote", quote, key: randomUuid() })),
-					),
-				);
-			if (parsed.attachments?.length) {
-				const restored = parsed.attachments
-					.filter((att) => att.type !== "vision-bridge")
-					.map((att) => ({
-						path: att.path || att.url || "",
-						name: att.name,
-						mode: (att.type === "page"
-							? "page"
-							: att.type === "canvas"
-								? "canvas"
-								: att.type === "conversation"
-									? "conversation"
-									: att.lines
-										? "lines"
-										: "reference") as PromptAttachment["mode"],
-						lines: att.lines,
-						key: randomUuid(),
-					}));
-				if (restored.length) {
-					setAttachments((prev) => appendDraftAttachments(prev, restored));
+			const hasStructured = Array.isArray(queuedAttachments) && queuedAttachments.length > 0;
+			if (hasStructured) {
+				const structuredRestored = restoreQueuedAttachments(queuedAttachments);
+				if (structuredRestored.length) {
+					setAttachments((prev) => appendDraftAttachments(prev, structuredRestored));
+				}
+			} else {
+				if (parsed.quotes.length)
+					setAttachments((prev) =>
+						appendDraftAttachments(
+							prev,
+							parsed.quotes.map((quote) => ({ path: "", name: "", mode: "quote", quote, key: randomUuid() })),
+						),
+					);
+				if (parsed.attachments?.length) {
+					const restored = parsed.attachments
+						.filter((att) => att.type !== "vision-bridge" && att.type !== "image")
+						.map((att) => ({
+							path: att.path || att.url || "",
+							name: att.name,
+							mode: (att.type === "page"
+								? "page"
+								: att.type === "canvas"
+									? "canvas"
+									: att.type === "conversation"
+										? "conversation"
+										: att.lines
+											? "lines"
+											: "reference") as PromptAttachment["mode"],
+							lines: att.lines,
+							key: randomUuid(),
+						}));
+					if (restored.length) {
+						setAttachments((prev) => appendDraftAttachments(prev, restored));
+					}
 				}
 			}
 			setRecallDrafts((prev) => [...prev.slice(-9), item]);

@@ -27,6 +27,7 @@ export interface PendingQueueAdd {
 	kind: "steer" | "followUp";
 	rawText: string;
 	formattedText: string;
+	attachments?: PromptAttachment[];
 	baselineQueueMatches: number;
 	baselineUserMsgMatches: number;
 	createdAt: number;
@@ -263,18 +264,24 @@ export function recordOptimisticQueueAdd(
 	const baselineQueueMatches = Math.max(0, currentTotalMatches - unconfirmedSameCount);
 	const baselineUserMsgMatches = countMatchingUserMessages(state.messages, rawText);
 
+	const clonedAttachments = opts.attachments?.length ? [...opts.attachments] : undefined;
 	const addEntry: PendingQueueAdd = {
 		conversationId: state.conversationId,
 		kind,
 		rawText,
 		formattedText,
+		...(clonedAttachments ? { attachments: clonedAttachments } : {}),
 		baselineQueueMatches,
 		baselineUserMsgMatches,
 		createdAt: now,
 	};
 
 	const prevEntries = state.queue.entries;
-	const optEntry = { id: `opt-${now}-${unconfirmedSameCount}`, text: formattedText };
+	const optEntry = {
+		id: `opt-${now}-${unconfirmedSameCount}`,
+		text: formattedText,
+		...(clonedAttachments ? { attachments: clonedAttachments } : {}),
+	};
 	const nextEntries = prevEntries
 		? {
 				steering: kind === "steer" ? [...prevEntries.steering, optEntry] : prevEntries.steering,
@@ -321,32 +328,51 @@ export function recordOptimisticQueueRemove(
 	const now = opts.now ?? Date.now();
 	const { kind, text, index } = opts;
 	const currentList = kind === "steer" ? state.queue.steering : state.queue.followUp;
-	const nextList = removeQueuedByIndexOrText(currentList, text, index);
+	const prevEntries = state.queue.entries;
+	const currentEntries = prevEntries ? (kind === "steer" ? prevEntries.steering : prevEntries.followUp) : undefined;
+	// 点击 entries 时传入的可能是裸 text，而 currentList 存的是带引用/附件标签的格式化串；按 index 归一化口径
+	const canonicalText =
+		typeof index === "number" &&
+		index >= 0 &&
+		index < currentList.length &&
+		(!currentEntries ||
+			!currentEntries[index] ||
+			currentEntries[index].text === text ||
+			isSameQueuedPrompt(currentList[index]!, text))
+			? currentList[index]!
+			: text;
+	const nextList = removeQueuedByIndexOrText(currentList, canonicalText, index);
 
 	let nextAdds = tracker.adds;
 	const pendingAddIdx = nextAdds.findIndex(
-		(a) => a.conversationId === state.conversationId && a.kind === kind && isSameQueuedPrompt(a.formattedText, text),
+		(a) =>
+			a.conversationId === state.conversationId &&
+			a.kind === kind &&
+			isSameQueuedPrompt(a.formattedText, canonicalText),
 	);
 	if (pendingAddIdx >= 0) {
 		nextAdds = [...nextAdds.slice(0, pendingAddIdx), ...nextAdds.slice(pendingAddIdx + 1)];
 	}
 
-	const expectedRemainingMatches = countMatchingInQueue(nextList, text);
+	const expectedRemainingMatches = countMatchingInQueue(nextList, canonicalText);
 	const removeEntry: PendingQueueRemove = {
 		conversationId: state.conversationId,
 		kind,
-		text,
+		text: canonicalText,
 		index,
 		expectedRemainingMatches,
 		createdAt: now,
 	};
 
-	const prevEntries = state.queue.entries;
-	const removeFromEntries = <T extends { text: string }>(entries: readonly T[]): T[] => {
+	const removeFromEntries = <T extends { text: string; attachments?: PromptAttachment[] }>(entries: readonly T[]): T[] => {
 		if (typeof index === "number" && index >= 0 && index < entries.length) {
 			return [...entries.slice(0, index), ...entries.slice(index + 1)];
 		}
-		const matchIdx = entries.findIndex((item) => isSameQueuedPrompt(item.text, text));
+		const matchIdx = entries.findIndex(
+			(item) =>
+				isSameQueuedPrompt(item.text, canonicalText) ||
+				isSameQueuedPrompt(formatQueuedPromptDisplay(item.text, item.attachments), canonicalText),
+		);
 		if (matchIdx < 0) return [...entries];
 		return [...entries.slice(0, matchIdx), ...entries.slice(matchIdx + 1)];
 	};
@@ -402,7 +428,27 @@ export function reconcileOptimisticQueue(
 
 	let steering = [...incomingState.queue.steering];
 	let followUp = [...incomingState.queue.followUp];
+	const hasEntries = Boolean(incomingState.queue.entries);
+	let steeringEntries = incomingState.queue.entries ? [...incomingState.queue.entries.steering] : null;
+	let followUpEntries = incomingState.queue.entries ? [...incomingState.queue.entries.followUp] : null;
 	let queueMutated = false;
+
+	const removeEntryAt = <T extends { text: string; attachments?: PromptAttachment[] }>(
+		entries: T[],
+		text: string,
+		index?: number,
+	): T[] => {
+		if (typeof index === "number" && index >= 0 && index < entries.length) {
+			return [...entries.slice(0, index), ...entries.slice(index + 1)];
+		}
+		const matchIdx = entries.findIndex(
+			(item) =>
+				isSameQueuedPrompt(item.text, text) ||
+				isSameQueuedPrompt(formatQueuedPromptDisplay(item.text, item.attachments), text),
+		);
+		if (matchIdx < 0) return entries;
+		return [...entries.slice(0, matchIdx), ...entries.slice(matchIdx + 1)];
+	};
 
 	const nextRemoves: PendingQueueRemove[] = [];
 	for (const rem of tracker.removes) {
@@ -421,8 +467,13 @@ export function reconcileOptimisticQueue(
 					stripped = [...targetList.slice(0, fallbackIdx), ...targetList.slice(fallbackIdx + 1)];
 				}
 			}
-			if (rem.kind === "steer") steering = stripped;
-			else followUp = stripped;
+			if (rem.kind === "steer") {
+				steering = stripped;
+				if (steeringEntries) steeringEntries = removeEntryAt(steeringEntries, rem.text, rem.index);
+			} else {
+				followUp = stripped;
+				if (followUpEntries) followUpEntries = removeEntryAt(followUpEntries, rem.text, rem.index);
+			}
 			queueMutated = true;
 			nextRemoves.push(rem);
 		}
@@ -455,10 +506,17 @@ export function reconcileOptimisticQueue(
 			continue;
 		}
 
+		const optEntry = {
+			id: `opt-${add.createdAt}-${claimed}`,
+			text: add.formattedText,
+			...(add.attachments ? { attachments: add.attachments } : {}),
+		};
 		if (add.kind === "steer") {
 			steering.push(add.formattedText);
+			steeringEntries?.push(optEntry);
 		} else {
 			followUp.push(add.formattedText);
+			followUpEntries?.push(optEntry);
 		}
 		claimedServerExtras.set(key, claimed + 1);
 		queueMutated = true;
@@ -478,7 +536,13 @@ export function reconcileOptimisticQueue(
 		tracker: nextTracker,
 		state: {
 			...incomingState,
-			queue: { steering, followUp },
+			queue: {
+				steering,
+				followUp,
+				...(hasEntries && steeringEntries && followUpEntries
+					? { entries: { steering: steeringEntries, followUp: followUpEntries } }
+					: {}),
+			},
 		},
 	};
 }
@@ -495,11 +559,28 @@ export function rollbackUnconfirmedOptimisticAdds(
 
 	let steering = [...state.queue.steering];
 	let followUp = [...state.queue.followUp];
+	const hasEntries = Boolean(state.queue.entries);
+	let steeringEntries = state.queue.entries ? [...state.queue.entries.steering] : null;
+	let followUpEntries = state.queue.entries ? [...state.queue.entries.followUp] : null;
+	const stripOneEntry = <T extends { text: string; attachments?: PromptAttachment[] }>(
+		entries: T[],
+		formattedText: string,
+	): T[] => {
+		const idx = entries.findIndex(
+			(e) =>
+				isSameQueuedPrompt(e.text, formattedText) ||
+				isSameQueuedPrompt(formatQueuedPromptDisplay(e.text, e.attachments), formattedText),
+		);
+		if (idx < 0) return entries;
+		return [...entries.slice(0, idx), ...entries.slice(idx + 1)];
+	};
 	for (const item of toRollback) {
 		if (item.kind === "steer") {
 			steering = removeQueuedByIndexOrText(steering, item.formattedText);
+			if (steeringEntries) steeringEntries = stripOneEntry(steeringEntries, item.formattedText);
 		} else {
 			followUp = removeQueuedByIndexOrText(followUp, item.formattedText);
+			if (followUpEntries) followUpEntries = stripOneEntry(followUpEntries, item.formattedText);
 		}
 	}
 
@@ -514,7 +595,13 @@ export function rollbackUnconfirmedOptimisticAdds(
 		},
 		state: {
 			...state,
-			queue: { steering, followUp },
+			queue: {
+				steering,
+				followUp,
+				...(hasEntries && steeringEntries && followUpEntries
+					? { entries: { steering: steeringEntries, followUp: followUpEntries } }
+					: {}),
+			},
 			messages: nextMessages,
 		},
 	};

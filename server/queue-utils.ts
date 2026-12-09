@@ -1,4 +1,5 @@
 import type { PromptAttachment, QueuedPromptItem } from "./protocol.js";
+import { formatQueuedPromptDisplay, splitQuotedPrompt } from "./text-quote.js";
 
 export function removeFirstOccurrence(list: readonly string[], text: string): string[] {
 	const index = list.indexOf(text);
@@ -56,6 +57,23 @@ export function createQueuedEntry(
 	};
 }
 
+/**
+ * 匹配队列条目与前端传回的查询文本：
+ * 兼容原始 text、带引用/附件标签的格式化展示串，以及非空正文兜底（避免纯附件空正文误匹配不同条目）。
+ */
+export function matchesQueuedEntryText(
+	entry: { text: string; attachments?: readonly PromptAttachment[] },
+	queryText: string,
+): boolean {
+	if (entry.text === queryText) return true;
+	const formatted = formatQueuedPromptDisplay(entry.text, entry.attachments);
+	if (formatted === queryText) return true;
+	const entryBody = splitQuotedPrompt(entry.text).text.trim();
+	const queryBody = splitQuotedPrompt(queryText).text.trim();
+	if (entryBody && entryBody === queryBody) return true;
+	return false;
+}
+
 export function removeQueuedEntry(
 	list: readonly QueuedMessageEntry[],
 	query: { id?: string; text?: string; index?: number },
@@ -71,12 +89,12 @@ export function removeQueuedEntry(
 		Number.isInteger(query.index) &&
 		query.index >= 0 &&
 		query.index < list.length &&
-		(!query.text || list[query.index]?.text === query.text)
+		(!query.text || matchesQueuedEntryText(list[query.index]!, query.text))
 	) {
 		return [...list.slice(0, query.index), ...list.slice(query.index + 1)];
 	}
 	if (query.text !== undefined) {
-		const idx = list.findIndex((e) => e.text === query.text);
+		const idx = list.findIndex((e) => matchesQueuedEntryText(e, query.text!));
 		if (idx >= 0) {
 			return [...list.slice(0, idx), ...list.slice(idx + 1)];
 		}
@@ -108,10 +126,10 @@ export function findQueuedEntry(
 		query.index < list.length
 	) {
 		const hit = list[query.index];
-		if (!query.text || hit?.text === query.text) return hit;
+		if (hit && (!query.text || matchesQueuedEntryText(hit, query.text))) return hit;
 	}
 	if (query.text !== undefined) {
-		return list.find((e) => e.text === query.text);
+		return list.find((e) => matchesQueuedEntryText(e, query.text!));
 	}
 	return undefined;
 }

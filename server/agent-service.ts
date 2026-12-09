@@ -12677,20 +12677,28 @@ export class ClientSession {
 		const s = conv.session;
 		const current = () => this.convs.get(conv.id) === conv && conv.runtime === runtime && conv.session === s;
 		const local = kind === "steer" ? conv.queueSteering : conv.queueFollowUp;
+		const entriesForKind = kind === "steer" ? (conv.queuedSteeringEntries ?? []) : (conv.queuedFollowUpEntries ?? []);
 		let targetText = text;
 		if (!local.includes(targetText)) {
-			const parsedTarget = splitQuotedPrompt(text).text.trim();
-			const fallback = parsedTarget
-				? local.find((item) => splitQuotedPrompt(item).text.trim() === parsedTarget)
-				: undefined;
-			if (fallback !== undefined) {
-				targetText = fallback;
+			const hitEntry = findQueuedEntry(entriesForKind, { id, text, index });
+			if (hitEntry && local.includes(hitEntry.text)) {
+				targetText = hitEntry.text;
+			} else if (typeof index === "number" && Number.isInteger(index) && index >= 0 && index < local.length) {
+				targetText = local[index]!;
 			} else {
-				if (conv.promptInFlight) {
-					(conv.cancelledInFlightQueue ??= []).push({ kind, text });
+				const parsedTarget = splitQuotedPrompt(text).text.trim();
+				const fallback = parsedTarget
+					? local.find((item) => splitQuotedPrompt(item).text.trim() === parsedTarget)
+					: undefined;
+				if (fallback !== undefined) {
+					targetText = fallback;
+				} else {
+					if (conv.promptInFlight) {
+						(conv.cancelledInFlightQueue ??= []).push({ kind, text });
+					}
+					this.flushSnapshot();
+					return;
 				}
-				this.flushSnapshot();
-				return;
 			}
 		}
 		if (!s) {
@@ -12818,22 +12826,29 @@ export class ClientSession {
 		const s = conv.session;
 		const current = () => this.convs.get(conv.id) === conv && conv.runtime === runtime && conv.session === s;
 
-		// 在显示队列里定位目标：优先原样文本，其次去掉引用包装后的正文。
+		// 在显示队列里定位目标：优先原样文本，其次按 id/entries/index，最后去掉引用包装后的正文。
 		const local = kind === "steer" ? conv.queueSteering : conv.queueFollowUp;
+		const entriesBefore = kind === "steer" ? (conv.queuedSteeringEntries ?? []) : (conv.queuedFollowUpEntries ?? []);
 		let targetText = text;
 		if (!local.includes(targetText)) {
-			const parsedTarget = splitQuotedPrompt(text).text.trim();
-			const fallback = parsedTarget
-				? local.find((item) => splitQuotedPrompt(item).text.trim() === parsedTarget)
-				: undefined;
-			if (fallback === undefined) {
-				this.flushSnapshot();
-				return;
+			const hitEntry = findQueuedEntry(entriesBefore, { id, text, index });
+			if (hitEntry && local.includes(hitEntry.text)) {
+				targetText = hitEntry.text;
+			} else if (typeof index === "number" && Number.isInteger(index) && index >= 0 && index < local.length) {
+				targetText = local[index]!;
+			} else {
+				const parsedTarget = splitQuotedPrompt(text).text.trim();
+				const fallback = parsedTarget
+					? local.find((item) => splitQuotedPrompt(item).text.trim() === parsedTarget)
+					: undefined;
+				if (fallback === undefined) {
+					this.flushSnapshot();
+					return;
+				}
+				targetText = fallback;
 			}
-			targetText = fallback;
 		}
 
-		const entriesBefore = kind === "steer" ? (conv.queuedSteeringEntries ?? []) : (conv.queuedFollowUpEntries ?? []);
 		const targetEntry =
 			findQueuedEntry(entriesBefore, { id, text: targetText, index }) ?? createQueuedEntry(targetText);
 

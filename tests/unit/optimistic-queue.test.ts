@@ -12,6 +12,7 @@ import {
 	rollbackUnconfirmedOptimisticAdds,
 } from "../../web/src/optimistic-queue";
 import { formatQueuedPromptDisplay, formatStreamingPrompt, splitQuotedPrompt } from "../../server/text-quote";
+import { createQueuedEntry, removeQueuedEntry } from "../../server/queue-utils";
 import type { UiState } from "../../web/src/types";
 
 function makeBaseState(overrides?: Partial<UiState>): UiState {
@@ -505,5 +506,76 @@ describe("前端排队与插队消息乐观更新与快照对账 (optimistic-que
 		expect(reconciled.tracker.adds).toHaveLength(0);
 		expect(reconciled.state.queue.steering).toHaveLength(1);
 		expect(reconciled.state.queue.entries?.steering).toHaveLength(1);
+	});
+
+	it("携带附件的队列消息在乐观对账后保留 entries/committed/attachments，且按裸文本或格式化文本删除均能命中", () => {
+		const fileAtt = { path: "/repo/a.ts", name: "a.ts", mode: "reference" as const };
+		const base = makeBaseState({
+			isStreaming: true,
+			queue: {
+				steering: ["已提交"],
+				followUp: [],
+				entries: {
+					steering: [{ id: "q-committed", text: "已提交", createdAt: 1000, committed: true }],
+					followUp: [],
+				},
+			},
+		});
+		// 1. 发送带附件的乐观插队，entries 中保留 attachments
+		const added = recordOptimisticQueueAdd(createOptimisticQueueTracker(), base, {
+			text: "看看这个文件",
+			attachments: [fileAtt],
+			engine: "agy-acp",
+			agySteerOnSend: true,
+			now: 2000,
+		});
+		expect(added.state!.queue.entries?.steering).toHaveLength(2);
+		expect(added.state!.queue.entries?.steering[1]?.attachments).toEqual([fileAtt]);
+
+		// 2. 在途旧快照到达：reconcile 后必须保留服务端已提交条目的 id 与 committed=true，以及乐观条目的 attachments
+		const reconciledOld = reconcileOptimisticQueue(added.tracker, base, 2050);
+		expect(reconciledOld.state.queue.entries?.steering).toHaveLength(2);
+		expect(reconciledOld.state.queue.entries?.steering[0]).toMatchObject({ id: "q-committed", committed: true });
+		expect(reconciledOld.state.queue.entries?.steering[1]?.attachments).toEqual([fileAtt]);
+
+		// 3. 服务端确认入队后，前端从 entries 裸文本点退回/删除，乐观删除与在途旧快照抵消均生效
+		const formatted = formatQueuedPromptDisplay("看看这个文件", [fileAtt]);
+		const serverConfirmed = makeBaseState({
+			isStreaming: true,
+			queue: {
+				steering: ["已提交", formatted],
+				followUp: [],
+				entries: {
+					steering: [
+						{ id: "q-committed", text: "已提交", createdAt: 1000, committed: true },
+						{ id: "q-file", text: "看看这个文件", attachments: [fileAtt], createdAt: 2010, committed: false },
+					],
+					followUp: [],
+				},
+			},
+		});
+		const afterConfirm = reconcileOptimisticQueue(reconciledOld.tracker, serverConfirmed, 2100);
+		const removed = recordOptimisticQueueRemove(afterConfirm.tracker, afterConfirm.state, {
+			kind: "steer",
+			text: "看看这个文件",
+			index: 1,
+			now: 2200,
+		});
+		expect(removed.state!.queue.steering).toEqual(["已提交"]);
+		expect(removed.state!.queue.entries?.steering.map((e) => e.id)).toEqual(["q-committed"]);
+
+		// 在途旧快照（仍含第 2 条）到达时被抵消且仍保留第 1 条的 committed=true
+		const afterStale = reconcileOptimisticQueue(removed.tracker, serverConfirmed, 2250);
+		expect(afterStale.state.queue.steering).toEqual(["已提交"]);
+		expect(afterStale.state.queue.entries?.steering).toEqual([
+			{ id: "q-committed", text: "已提交", createdAt: 1000, committed: true },
+		]);
+
+		// 4. 服务端 removeQueuedEntry 用前端乐观 id + 格式化文本（含纯附件空正文）也能精准移除
+		const entryWithFile = createQueuedEntry("", { id: "q-only-file", attachments: [fileAtt] });
+		const entryFormatted = formatQueuedPromptDisplay("", [fileAtt]);
+		expect(
+			removeQueuedEntry([entryWithFile], { id: "opt-999", text: entryFormatted, index: 0 }),
+		).toEqual([]);
 	});
 });
