@@ -2,6 +2,7 @@ import type { PromptAttachment, UiContentBlock, UiMessage, UiState } from "./typ
 import { hasSendableContent } from "./composer-gate";
 import { removeQueuedByIndexOrText } from "../../server/queue-utils.js";
 import { formatQueuedPromptDisplay, readTextQuote, splitQuotedPrompt } from "../../server/text-quote.js";
+import { buildAttachmentUiMessage } from "../../shared/attachment-ui.js";
 import { getServerNow } from "./server-clock";
 
 export const OPTIMISTIC_ADD_TTL_MS = 15_000;
@@ -64,6 +65,20 @@ export interface OptimisticQueueTracker {
 
 export function createOptimisticQueueTracker(): OptimisticQueueTracker {
 	return { adds: [], removes: [], echoes: [] };
+}
+
+/**
+ * 服务端拒绝 queue_remove（ok=false，例如消息已发出或未命中）时，
+ * 立即清除对应方向的乐观删除墓碑，避免后续快照中的真实排队条目被误隐藏。
+ */
+export function clearPendingQueueRemoves(
+	tracker: OptimisticQueueTracker,
+	kind?: "steer" | "followUp",
+): OptimisticQueueTracker {
+	if (tracker.removes.length === 0) return tracker;
+	const nextRemoves = kind ? tracker.removes.filter((r) => r.kind !== kind) : [];
+	if (nextRemoves.length === tracker.removes.length) return tracker;
+	return { ...tracker, removes: nextRemoves };
 }
 
 export function formatOptimisticQueuedPrompt(text: string, attachments?: readonly PromptAttachment[]): string {
@@ -238,98 +253,12 @@ function buildEchoMessages(entry: PendingPromptEcho, createdAt: number): UiMessa
 
 	const atts = entry.attachments ?? [];
 	for (let i = 0; i < atts.length; i++) {
-		const att = atts[i];
-		const cardId = `${entry.messageId}-att-${i}`;
-		if (att.imageData) {
-			const mimeType = att.mimeType || "image/png";
-			const dataUrl = att.imageData.startsWith("data:") ? att.imageData : `data:${mimeType};base64,${att.imageData}`;
-			const raw = att.imageData.replace(/^data:[^;,]+;base64,/, "");
-			const size = typeof att.size === "number" ? att.size : Math.floor((raw.length * 3) / 4);
-			out.push({
-				id: cardId,
-				role: "custom",
-				customType: "file",
-				timestamp: createdAt,
-				content: [{ type: "image", dataUrl }],
-				details: {
-					name: att.name || "image.png",
-					mode: "image",
-					size,
-				},
-			});
-			continue;
-		}
-		if (att.mode === "quote") {
-			const q = readTextQuote(att.quote);
-			if (q) {
-				out.push({
-					id: cardId,
-					role: "custom",
-					customType: "file",
-					timestamp: createdAt,
-					content: [{ type: "text", text: q.text }],
-					details: {
-						mode: "quote",
-						quote: q,
-					},
-				});
-			}
-			continue;
-		}
-		if (att.mode === "page") {
-			const url = att.path || "";
-			out.push({
-				id: cardId,
-				role: "custom",
-				customType: "file",
-				timestamp: createdAt,
-				content: [{ type: "text", text: `<browser-page url="${url}" title="${att.name || url}" />` }],
-				details: {
-					name: att.name || url,
-					path: url,
-					mode: "page",
-				},
-			});
-			continue;
-		}
-		if (att.mode === "canvas") {
-			const title = att.name || att.path || "canvas";
-			out.push({
-				id: cardId,
-				role: "custom",
-				customType: "file",
-				timestamp: createdAt,
-				content: [{ type: "text", text: `<canvas path="${att.path || ""}" title="${title}" />` }],
-				details: {
-					mode: "canvas",
-					path: att.path,
-					name: title,
-					title,
-				},
-			});
-			continue;
-		}
-		const name = att.name || att.path?.split(/[\\/]/).pop() || "file";
-		const isLines = att.mode === "lines" && !!att.lines;
-		const filePath = att.path || name;
-		const text = isLines
-			? `<file path="${filePath}" lines="${att.lines!.start}-${att.lines!.end}" />`
-			: `<file path="${filePath}" />`;
-		out.push({
-			id: cardId,
-			role: "custom",
-			customType: "file",
+		const card = buildAttachmentUiMessage(atts[i], {
+			id: `${entry.messageId}-att-${i}`,
 			timestamp: createdAt,
-			content: [{ type: "text", text }],
-			details: {
-				name,
-				...(att.path ? { path: att.path } : {}),
-				mode: isLines ? "lines" : att.mode || "reference",
-				isDir: false,
-				...(typeof att.size === "number" ? { size: att.size } : {}),
-				...(isLines ? { startLine: att.lines!.start, endLine: att.lines!.end } : {}),
-			},
+			readQuote: readTextQuote,
 		});
+		if (card) out.push(card as UiMessage);
 	}
 
 	return out;
@@ -482,7 +411,9 @@ export function recordOptimisticQueueRemove(
 		createdAt: now,
 	};
 
-	const removeFromEntries = <T extends { text: string; attachments?: PromptAttachment[] }>(entries: readonly T[]): T[] => {
+	const removeFromEntries = <T extends { text: string; attachments?: PromptAttachment[] }>(
+		entries: readonly T[],
+	): T[] => {
 		if (typeof index === "number" && index >= 0 && index < entries.length) {
 			return [...entries.slice(0, index), ...entries.slice(index + 1)];
 		}
@@ -703,7 +634,8 @@ export function rollbackUnconfirmedOptimisticAdds(
 	}
 
 	const echoIds = new Set(echoesToRollback.map((e) => e.messageId));
-	const nextMessages = echoIds.size > 0 ? state.messages.filter((m) => !matchesEchoIdSet(m.id, echoIds)) : state.messages;
+	const nextMessages =
+		echoIds.size > 0 ? state.messages.filter((m) => !matchesEchoIdSet(m.id, echoIds)) : state.messages;
 
 	return {
 		tracker: {

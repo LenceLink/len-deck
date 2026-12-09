@@ -377,4 +377,5 @@ export type Action =
 	| { type: "optimistic_queue_add"; text: string; attachments?: PromptAttachment[]; queue?: boolean }
 	| { type: "optimistic_prompt_echo"; text: string; attachments?: PromptAttachment[] }
 	| { type: "prompt_queued"; conversationId: string; text: string }
-	| { type: "optimistic_queue_remove"; kind: "steer" | "followUp"; text: string; index?: number };
+	| { type: "optimistic_queue_remove"; kind: "steer" | "followUp"; text: string; index?: number }
+	| { type: "optimistic_queue_remove_rejected"; kind?: "steer" | "followUp" };

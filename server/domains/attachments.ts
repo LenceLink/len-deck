@@ -8,6 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { basename, isAbsolute, relative, resolve, sep } from "node:path";
+import { buildAttachmentUiMessage } from "../../shared/attachment-ui.js";
 import type { PromptAttachment, UiMessage } from "../protocol.js";
 import { readSkillInstruction, type DiscoveredSkill } from "../skill-discovery.js";
 import { isRemoteWorkspaceUri } from "../remote-ssh-service.js";
@@ -160,133 +161,33 @@ export function createAttachmentUiMessages(
 	const out: UiMessage[] = [];
 
 	for (const att of attachments) {
-		const cardId = `u-att-${timestamp}-${randomUUID().slice(0, 6)}`;
-
-		if (att.imageData) {
-			const dataUrl = att.imageData.startsWith("data:")
-				? att.imageData
-				: `data:${att.mimeType || "image/png"};base64,${att.imageData}`;
-			const raw = att.imageData.replace(/^data:[^;,]+;base64,/, "");
-			const size = typeof (att as { size?: number }).size === "number"
-				? (att as { size?: number }).size
-				: Buffer.byteLength(raw, "base64");
-			out.push({
-				id: cardId,
-				role: "custom",
-				customType: "file",
-				timestamp,
-				content: [{ type: "image", dataUrl }],
-				details: {
-					name: att.name || "image.png",
-					// 内联图片必须标记为 image，否则前端会走「仅引用」卡片逻辑而隐藏图片且无法点击预览
-					mode: "image",
-					size,
-				},
-			});
-			continue;
-		}
-
-		if (att.mode === "quote" && att.quote) {
-			out.push({
-				id: cardId,
-				role: "custom",
-				customType: "file",
-				timestamp,
-				content: [{ type: "text", text: att.quote.text }],
-				details: {
-					mode: "quote",
-					quote: att.quote,
-				},
-			});
-			continue;
-		}
-
-		if (att.mode === "page") {
-			out.push({
-				id: cardId,
-				role: "custom",
-				customType: "file",
-				timestamp,
-				content: [{ type: "text", text: `<browser-page url="${att.path}" title="${att.name || att.path}" />` }],
-				details: {
-					name: att.name || att.path,
-					path: att.path,
-					mode: "page",
-				},
-			});
-			continue;
-		}
-
-		if (att.uploadPath) {
-			let size = typeof (att as { size?: number }).size === "number" ? (att as { size?: number }).size : undefined;
-			if (size === undefined) {
+		const card = buildAttachmentUiMessage(att, {
+			id: `u-att-${timestamp}-${randomUUID().slice(0, 6)}`,
+			timestamp,
+			estimateBase64Bytes: (raw) => Buffer.byteLength(raw, "base64"),
+			resolveUploadSize: (uploadPath) => {
 				try {
-					size = statSync(att.uploadPath).size;
-				} catch {}
-			}
-			out.push({
-				id: cardId,
-				role: "custom",
-				customType: "file",
-				timestamp,
-				content: [{ type: "text", text: `<file path="${att.uploadPath}" />` }],
-				details: {
-					name: att.name || basename(att.uploadPath),
-					path: att.uploadPath,
-					mode: "reference",
-					isDir: false,
-					...(size !== undefined ? { size } : {}),
-				},
-			});
-			continue;
-		}
-
-		if (att.mode === "canvas") {
-			out.push({
-				id: cardId,
-				role: "custom",
-				customType: "file",
-				timestamp,
-				content: [{ type: "text", text: formatUnavailableCanvasReference(att) }],
-				details: { mode: "canvas", path: att.path, name: att.name || att.path, title: att.name || att.path },
-			});
-			continue;
-		}
-		if (att.path) {
-			const isLines = att.mode === "lines" && att.lines;
-			let isDir = false;
-			let size: number | undefined;
-			try {
-				const absPath = isAbsolute(att.path) ? att.path : cwd ? resolve(cwd, att.path) : att.path;
-				if (existsSync(absPath)) {
-					const st = statSync(absPath);
-					isDir = st.isDirectory();
-					if (!isDir) size = st.size;
+					return statSync(uploadPath).size;
+				} catch {
+					return undefined;
 				}
-			} catch {}
-			const text = isLines
-				? `<file path="${att.path}" lines="${att.lines!.start}-${att.lines!.end}" />`
-				: isDir
-					? `<folder path="${att.path}" />`
-					: `<file path="${att.path}" />`;
-
-			out.push({
-				id: cardId,
-				role: "custom",
-				customType: "file",
-				timestamp,
-				content: [{ type: "text", text }],
-				details: {
-					name: att.name || basename(att.path),
-					path: att.path,
-					mode: isLines ? "lines" : "reference",
-					isDir,
-					...(isDir ? { type: "folder" as const } : {}),
-					...(size !== undefined ? { size } : {}),
-					...(isLines ? { startLine: att.lines!.start, endLine: att.lines!.end } : {}),
-				},
-			});
-		}
+			},
+			resolvePathMeta: (filePath) => {
+				let isDir = false;
+				let size: number | undefined;
+				try {
+					const absPath = isAbsolute(filePath) ? filePath : cwd ? resolve(cwd, filePath) : filePath;
+					if (existsSync(absPath)) {
+						const st = statSync(absPath);
+						isDir = st.isDirectory();
+						if (!isDir) size = st.size;
+					}
+				} catch {}
+				return { isDir, size };
+			},
+			formatCanvasText: () => formatUnavailableCanvasReference(att),
+		});
+		if (card) out.push(card as UiMessage);
 	}
 
 	return out;

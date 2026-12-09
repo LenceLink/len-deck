@@ -7,6 +7,7 @@ import {
 	reconcileOptimisticQueue,
 	recordOptimisticPromptEcho,
 	recordOptimisticQueueAdd,
+	clearPendingQueueRemoves,
 	recordOptimisticQueueRemove,
 	rollbackUnconfirmedOptimisticAdds,
 } from "../optimistic-queue";
@@ -260,6 +261,14 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				...state,
 				optimisticQueue: res.tracker,
 				state: res.state,
+			};
+		}
+		case "optimistic_queue_remove_rejected": {
+			const nextTracker = clearPendingQueueRemoves(state.optimisticQueue, action.kind);
+			if (nextTracker === state.optimisticQueue) return state;
+			return {
+				...state,
+				optimisticQueue: nextTracker,
 			};
 		}
 		case "optimistic_prompt_echo": {

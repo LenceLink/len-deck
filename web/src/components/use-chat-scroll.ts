@@ -14,6 +14,18 @@ import {
 } from "./scroll-classify";
 import { writeProgrammaticScrollTop } from "./scroll-viewport-controller";
 import {
+	createChatScrollFsmState,
+	isFsmAtReplyStop,
+	isFsmAutoFollowing,
+	isFsmEscaped,
+	isFsmStickBottomUi,
+	isReplyExemptFromStop,
+	reduceChatScrollFsm,
+	shouldPinOnLayoutGrowth,
+	type ChatScrollFsmEvent,
+	type ChatScrollFsmState,
+} from "./chat-scroll-fsm";
+import {
 	DISCLOSURE_PIN_HOLD_MS,
 	PROGRAMMATIC_SCROLL_GRACE_MS,
 	attachGlobalScrollGuards,
@@ -78,9 +90,31 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	const touchInnerElRef = useRef<HTMLElement | null>(null); // 起点命中的可滚动内层容器：仅当内层 scrollTop > 0 时不脱离外层吸底
 	const finalReplyIdRef = useRef<string | null>(findFinalReplyMessageId(messages));
 	finalReplyIdRef.current = findFinalReplyMessageId(messages);
-	const userPinnedReplyIdRef = useRef<string | null>(finalReplyIdRef.current);
-	// 当前是否处于“超长最终回复顶部停靠”状态（仅用于 UI 显示回到底部按钮与用户向下浏览判定，不修改 escapedRef）
-	const atReplyStopRef = useRef(false);
+	// 单一互斥滚动状态机（stick-bottom / pinned-reply-top / user-free + exemptReplyId）
+	const fsmRef = useRef<ChatScrollFsmState>(createChatScrollFsmState(finalReplyIdRef.current));
+	// 读取状态机前同步外部旁路对 escapedRef 的直接写入（如 jumpToMessageElement）
+	const readFsm = useCallback((): ChatScrollFsmState => {
+		if (escapedRef.current && !isFsmEscaped(fsmRef.current)) {
+			fsmRef.current = reduceChatScrollFsm(fsmRef.current, { type: "USER_ESCAPE" });
+			stickRef.current = false;
+			setStickBottom((prev) => (prev ? false : prev));
+		}
+		return fsmRef.current;
+	}, [escapedRef, stickRef]);
+	// 唯一状态迁移出口：同步投影到外部兼容 ref（stickRef / escapedRef）与 UI stickBottom
+	const dispatchFsm = useCallback(
+		(event: ChatScrollFsmEvent): ChatScrollFsmState => {
+			const cur = readFsm();
+			const next = reduceChatScrollFsm(cur, event);
+			fsmRef.current = next;
+			stickRef.current = isFsmAutoFollowing(next);
+			escapedRef.current = isFsmEscaped(next);
+			const nextStickUi = isFsmStickBottomUi(next);
+			setStickBottom((prev) => (prev !== nextStickUi ? nextStickUi : prev));
+			return next;
+		},
+		[readFsm, escapedRef, stickRef],
+	);
 	// 用户主动发送/重新提问/编辑重发后、新流式尚未开始前的等待保护标记：
 	// 记录发送前已存在的 assistant 回复 ID，防止服务端截断或重载历史时先下发中间快照，误把上一轮旧回复当成新回复触发停靠。
 	const pendingPromptRef = useRef(false);
@@ -97,10 +131,8 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 
 	const pauseForSelection = useCallback(() => {
 		clearScrollTimers();
-		escapedRef.current = true;
-		stickRef.current = false;
-		setStickBottom(false);
-	}, [clearScrollTimers]);
+		dispatchFsm({ type: "USER_ESCAPE" });
+	}, [clearScrollTimers, dispatchFsm]);
 
 	/**
 	 * A disclosure just opened/closes inside the transcript. Its extra height is
@@ -119,22 +151,19 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			clearTimeout(pendingPromptTimerRef.current);
 			pendingPromptTimerRef.current = null;
 		}
-		atReplyStopRef.current = false;
 		userUpwardGestureTimeRef.current = Date.now();
 		progUntilRef.current = 0;
-		escapedRef.current = true;
-		stickRef.current = false;
-		setStickBottom(false);
-	}, [clearScrollTimers]);
+		dispatchFsm({ type: "USER_ESCAPE" });
+	}, [clearScrollTimers, dispatchFsm, progUntilRef]);
 
 	const pinToBottom = useCallback(
 		(force = false) => {
 			const el = scrollRef.current;
 			if (!el) return;
 			if (!force && opts.canAutoPin && !opts.canAutoPin()) return;
+			const fsm = readFsm();
 			if (
-				escapedRef.current ||
-				!stickRef.current ||
+				!isFsmAutoFollowing(fsm) ||
 				Date.now() - userUpwardGestureTimeRef.current < 500 ||
 				(!force && isTouchingRef.current)
 			) {
@@ -144,18 +173,16 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			const isPendingOldReply =
 				pendingPromptRef.current && finalId !== null && prePromptReplyIdsRef.current.has(finalId);
 			const stopTop =
-				!force && !isPendingOldReply && finalId !== userPinnedReplyIdRef.current
+				!force && !isPendingOldReply && !isReplyExemptFromStop(fsm, finalId)
 					? computeFinalReplyPinTop(el, finalId)
 					: null;
 			writeProgrammaticScrollTop(el, progUntilRef, stopTop ?? el.scrollHeight, PROGRAMMATIC_SCROLL_GRACE_MS);
 			prevStRef.current = el.scrollTop;
 			prevScrollHeightRef.current = el.scrollHeight;
-			// 超长回复停靠只做纯位置钳制，不修改 escapedRef/stickRef：若后续出现 toolCall 导致 stopTop 回到 null，可自动恢复追底
-			const atReplyStop = stopTop !== null;
-			atReplyStopRef.current = atReplyStop;
-			setStickBottom((prev) => (prev !== !atReplyStop ? !atReplyStop : prev));
+			// 超长回复停靠只做纯位置钳制（切入 pinned-reply-top），若后续出现 toolCall 导致 stopTop 回到 null，自动回 stick-bottom
+			dispatchFsm({ type: "PIN_SETTLED", atReplyStop: stopTop !== null });
 		},
-		[scrollRef],
+		[scrollRef, readFsm, dispatchFsm, progUntilRef],
 	);
 
 	// 区分用户主动回底（强拉到底并豁免当前最终回复）与系统自动滚底（不覆盖豁免标记且尊重最终回复刹车）
@@ -164,21 +191,21 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			const el = scrollRef.current;
 			if (!el) return;
 			clearScrollTimers();
-			atReplyStopRef.current = false;
 			userUpwardGestureTimeRef.current = 0;
 			touchEndUpwardTimeRef.current = 0;
 			touchMovedUpwardRef.current = false;
-			stickRef.current = true;
-			escapedRef.current = false;
-			if (userInitiated) userPinnedReplyIdRef.current = finalReplyIdRef.current;
-			setStickBottom(true);
+			dispatchFsm({
+				type: "SCROLL_TO_BOTTOM",
+				userInitiated,
+				finalReplyId: finalReplyIdRef.current,
+			});
 			opts.onScrollToBottom?.();
 			const runPin = () => pinToBottom(userInitiated);
 			runPin();
 			requestAnimationFrame(() => requestAnimationFrame(runPin));
 			scrollTimersRef.current.push(setTimeout(runPin, 120));
 		},
-		[pinToBottom, clearScrollTimers, scrollRef],
+		[pinToBottom, clearScrollTimers, scrollRef, dispatchFsm],
 	);
 
 	const scrollToBottom = useCallback(() => {
@@ -223,21 +250,19 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				userUpwardGestureTimeRef.current = 0;
 				const el = scrollRef.current;
 				if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 96) {
-					if (atReplyStopRef.current || escapedRef.current) {
-						userPinnedReplyIdRef.current = finalReplyIdRef.current;
-					}
-					atReplyStopRef.current = false;
-					escapedRef.current = false;
-					stickRef.current = true;
-					setStickBottom(true);
+					dispatchFsm({
+						type: "USER_REACH_BOTTOM",
+						finalReplyId: finalReplyIdRef.current,
+						explicitDownward: true,
+					});
 					opts.onScrollToBottom?.();
-				} else if (atReplyStopRef.current) {
+				} else if (isFsmAtReplyStop(readFsm())) {
 					// 停靠在长回复开头时用户向下滚看中间内容：交还控制权，避免下次增量又拉回开头
 					disengageStick();
 				}
 			}
 		},
-		[disengageStick, maybePreloadEarlier, scrollRef],
+		[disengageStick, maybePreloadEarlier, scrollRef, dispatchFsm, readFsm],
 	);
 
 	const handleTouchStart = useCallback(
@@ -275,20 +300,18 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				touchEndUpwardTimeRef.current = 0;
 				const el = scrollRef.current;
 				if (el && shouldTouchRepin(el.scrollHeight - el.scrollTop - el.clientHeight)) {
-					if (atReplyStopRef.current || escapedRef.current) {
-						userPinnedReplyIdRef.current = finalReplyIdRef.current;
-					}
-					atReplyStopRef.current = false;
-					escapedRef.current = false;
-					stickRef.current = true;
-					setStickBottom(true);
+					dispatchFsm({
+						type: "USER_REACH_BOTTOM",
+						finalReplyId: finalReplyIdRef.current,
+						explicitDownward: true,
+					});
 					opts.onScrollToBottom?.();
-				} else if (atReplyStopRef.current) {
+				} else if (isFsmAtReplyStop(readFsm())) {
 					disengageStick();
 				}
 			}
 		},
-		[disengageStick, maybePreloadEarlier, scrollRef],
+		[disengageStick, maybePreloadEarlier, scrollRef, dispatchFsm, readFsm],
 	);
 
 	const handlePointerDown = useCallback(
@@ -364,41 +387,43 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			(isPointerDownRef.current && dSt < 0) ||
 			middleDownRef.current;
 
+		const fsm = readFsm();
 		const decision = classifyScroll({
 			dSt,
 			dSh,
-			escaped: escapedRef.current,
+			escaped: isFsmEscaped(fsm),
 			graceActive: programmatic,
-			stuck: stickRef.current,
+			stuck: isFsmAutoFollowing(fsm),
 		});
 		if (decision.reassert && !hasUserUpwardIntent) {
 			pinToBottom();
 		}
+		const afterDecision = readFsm();
 		const { shouldEscape, shouldReassert } = shouldEscapeOnScroll({
 			decisionFlipEscape: decision.flipEscape,
 			hasUserUpwardIntent,
-			stuck: stickRef.current,
-			escaped: escapedRef.current,
+			stuck: isFsmAutoFollowing(afterDecision),
+			escaped: isFsmEscaped(afterDecision),
 		});
 		if (shouldEscape) {
-			escapedRef.current = true;
-			stickRef.current = false;
+			dispatchFsm({ type: "USER_ESCAPE" });
 		} else if (shouldReassert) {
 			pinToBottom();
 		}
 
 		if (!programmatic && !hasUserUpwardIntent) {
+			const curFsm = readFsm();
 			if (dSt < 0) {
-			} else if (nearBottom && (dSt > 0 || !escapedRef.current)) {
-				// 用户脱离粘底/停靠后主动向下滚到底（含手机触摸惯性滑到底、滚轮、拖动滚动条），即豁免当前最终回复顶部停靠
-				if (dSt > 0 && (escapedRef.current || atReplyStopRef.current || isPointerDownRef.current)) {
-					userPinnedReplyIdRef.current = finalReplyIdRef.current;
-				}
-				atReplyStopRef.current = false;
-				stickRef.current = true;
-				escapedRef.current = false;
+			} else if (nearBottom && (dSt > 0 || !isFsmEscaped(curFsm))) {
+				// 用户脱离粘底/停靠后主动向下滚到底（含手机触摸惯性滑到底、滚轮、拖动滚动条），由状态机统一豁免当前最终回复
+				dispatchFsm({
+					type: "USER_REACH_BOTTOM",
+					finalReplyId: finalReplyIdRef.current,
+					explicitDownward: dSt > 0,
+					viaPointerScrollbar: isPointerDownRef.current,
+				});
 				opts.onScrollToBottom?.();
-			} else if (dSt > 0 && atReplyStopRef.current) {
+			} else if (dSt > 0 && isFsmAtReplyStop(curFsm)) {
 				// 停靠在开头时用户通过滚动条/键盘向下查看中间区域，脱离停靠钳制
 				disengageStick();
 			}
@@ -406,37 +431,45 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		// 内容折叠导致 dSh < 0 时浏览器会钳位减小 scrollTop，不视为用户向上翻阅，避免误触发上拉预加载
 		const isMovingUp = (dSt < 0 && dSh >= 0) || Date.now() - userUpwardGestureTimeRef.current < 800;
 		maybePreloadEarlier(isMovingUp);
-		const nextStickUi = stickRef.current && !atReplyStopRef.current;
-		setStickBottom((prev) => (prev !== nextStickUi ? nextStickUi : prev));
 		scheduleActiveFromScroll();
 		scheduleSweep();
-	}, [scheduleActiveFromScroll, scheduleSweep, pinToBottom, disengageStick, maybePreloadEarlier, scrollRef]);
+	}, [
+		scheduleActiveFromScroll,
+		scheduleSweep,
+		pinToBottom,
+		disengageStick,
+		maybePreloadEarlier,
+		scrollRef,
+		readFsm,
+		dispatchFsm,
+	]);
 
 	const wasStreamingRef = useRef(!!isStreaming);
 	useEffect(() => {
 		const was = wasStreamingRef.current;
 		wasStreamingRef.current = !!isStreaming;
+		const fsm = readFsm();
 		if (
 			shouldScrollToBottomOnStreamChange({
 				wasStreaming: was,
 				isStreaming: !!isStreaming,
-				escaped: escapedRef.current,
+				escaped: isFsmEscaped(fsm),
 				hasJumpTarget: Boolean(jumpTarget || urlJumpMessageId),
 			})
 		) {
 			scrollToBottomInternal(false);
 			return;
 		}
-		if (was && !isStreaming && !escapedRef.current) {
+		if (was && !isStreaming && isFsmAutoFollowing(fsm)) {
 			const snap = () => {
-				if (scrollRef.current && !escapedRef.current) {
-					stickRef.current = true;
+				if (scrollRef.current && isFsmAutoFollowing(readFsm())) {
+					dispatchFsm({ type: "STREAM_END_SNAP" });
 					pinToBottom();
 				}
 			};
 			requestAnimationFrame(() => requestAnimationFrame(snap));
 		}
-	}, [isStreaming, jumpTarget, urlJumpMessageId, scrollToBottomInternal, pinToBottom, scrollRef]);
+	}, [isStreaming, jumpTarget, urlJumpMessageId, scrollToBottomInternal, pinToBottom, scrollRef, readFsm, dispatchFsm]);
 
 	const lastQuestionId = questions.length > 0 ? questions[questions.length - 1].id : null;
 	const prevConvKeyRef = useRef(`${conversationId ?? ""}:${sessionFile ?? ""}`);
@@ -452,7 +485,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			convChanged,
 			lastQuestionId,
 			prevLastQuestionId: prevLastQuestionIdRef.current,
-			escaped: escapedRef.current,
+			escaped: isFsmEscaped(readFsm()),
 			nearBottom,
 			hasJumpTarget: Boolean(jumpTarget || urlJumpMessageId),
 		});
@@ -465,13 +498,11 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				clearTimeout(pendingPromptTimerRef.current);
 				pendingPromptTimerRef.current = null;
 			}
-			atReplyStopRef.current = false;
-			userPinnedReplyIdRef.current = finalReplyIdRef.current;
-			if (!jumpTarget && !urlJumpMessageId) {
-				escapedRef.current = false;
-				stickRef.current = true;
-				setStickBottom(true);
-			}
+			dispatchFsm({
+				type: "CONV_CHANGE",
+				hasJumpTarget: Boolean(jumpTarget || urlJumpMessageId),
+				finalReplyId: finalReplyIdRef.current,
+			});
 			pendingConvBottomRef.current = !jumpTarget && !urlJumpMessageId && messages.length === 0;
 		}
 		if (shouldScroll || isOptimisticEcho) {
@@ -485,6 +516,8 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		urlJumpMessageId,
 		messages.length,
 		scrollToBottomInternal,
+		readFsm,
+		dispatchFsm,
 	]);
 
 	useLayoutEffect(() => {
@@ -493,12 +526,12 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			messages.length > 0 &&
 			!jumpTarget &&
 			!urlJumpMessageId &&
-			!escapedRef.current
+			isFsmAutoFollowing(readFsm())
 		) {
 			pendingConvBottomRef.current = false;
 			scrollToBottomInternal(false);
 		}
-	}, [messages.length, jumpTarget, urlJumpMessageId, scrollToBottomInternal]);
+	}, [messages.length, jumpTarget, urlJumpMessageId, scrollToBottomInternal, readFsm]);
 
 	const prevUserPromptNonceRef = useRef(userPromptNonce ?? 0);
 	useLayoutEffect(() => {
@@ -519,7 +552,6 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				prePromptReplyIdsRef.current.clear();
 				pendingPromptTimerRef.current = null;
 			}, 10_000);
-			userPinnedReplyIdRef.current = null;
 			scrollToBottom();
 		}
 	}, [userPromptNonce, scrollToBottom]);
@@ -527,10 +559,10 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	useLayoutEffect(() => {
 		const el = scrollRef.current;
 		if (!el) return;
-		if (stickRef.current && !escapedRef.current) {
+		if (shouldPinOnLayoutGrowth(readFsm())) {
 			pinToBottom();
 		}
-	}, [messages, isStreaming, liveOutputs, toolStatuses, pinToBottom, scrollRef]);
+	}, [messages, isStreaming, liveOutputs, toolStatuses, pinToBottom, scrollRef, readFsm]);
 
 	const queueSig = queue ? queue.steering.join("\u0000") + "\u0001" + queue.followUp.join("\u0000") : "";
 	const queueTotal = queue ? queue.steering.length + queue.followUp.length : 0;
@@ -543,10 +575,10 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			return;
 		}
 		const el = scrollRef.current;
-		if (el && stickRef.current && !escapedRef.current) {
+		if (el && shouldPinOnLayoutGrowth(readFsm())) {
 			pinToBottom();
 		}
-	}, [queueSig, queueTotal, scrollToBottomInternal, pinToBottom, scrollRef]);
+	}, [queueSig, queueTotal, scrollToBottomInternal, pinToBottom, scrollRef, readFsm]);
 
 	useEffect(() => {
 		const el = scrollRef.current;
@@ -561,23 +593,23 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			prevH = h;
 			prevScrollH = sh;
 			if (grew > 0) {
-				// 视口变高（如移动端软键盘收起/输入框变矮）时，浏览器会自动向下钳位 scrollTop；
-				// 必须无条件续期 programmatic 保护窗并同步 prevStRef，避免 onScroll 把钳位负 dSt 误判为需要 reassert/pinToBottom，
-				// 进而把已在底部阅读的视图倒车拉回超长回复顶部。
+				// 视口变高（如移动端软键盘收起/输入框变矮）时，状态机显式 no-op，
+				// 并无条件续期 programmatic 保护窗且同步 prevStRef，避免 onScroll 把浏览器钳位负 dSt 误判为需要 pinToBottom。
+				dispatchFsm({ type: "VIEWPORT_GROW" });
 				progUntilRef.current = Math.max(progUntilRef.current, Date.now() + PROGRAMMATIC_SCROLL_GRACE_MS);
 				const clamped = Math.min(el.scrollTop, sh - h);
 				if (clamped !== el.scrollTop) {
 					writeProgrammaticScrollTop(el, progUntilRef, clamped, PROGRAMMATIC_SCROLL_GRACE_MS);
 				}
 				prevStRef.current = el.scrollTop;
-			} else if ((grew < 0 || scrollGrew > 0) && stickRef.current && !escapedRef.current) {
+			} else if ((grew < 0 || scrollGrew > 0) && shouldPinOnLayoutGrowth(readFsm())) {
 				// 底部输入区/工具栏增高导致视口变矮，或 padding-block-end 增大（如目标按钮出现）撑大 scrollHeight 时，粘底态立即同步贴底
 				pinToBottom();
 			}
 		});
 		ro.observe(el);
 		return () => ro.disconnect();
-	}, [pinToBottom, scrollRef]);
+	}, [pinToBottom, scrollRef, readFsm, dispatchFsm, progUntilRef]);
 
 	useEffect(() => {
 		const el = scrollRef.current;
@@ -586,12 +618,13 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		const pinIfAllowed = () => {
 			const el2 = scrollRef.current;
 			if (!el2) return;
+			const fsm = readFsm();
 			if (
 				shouldPinOnDomMutation({
 					now: Date.now(),
 					holdUntil: holdPinUntilRef.current,
-					stuck: stickRef.current,
-					escaped: escapedRef.current,
+					stuck: isFsmAutoFollowing(fsm),
+					escaped: isFsmEscaped(fsm),
 				})
 			) {
 				pinToBottom();
@@ -625,7 +658,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			el.removeEventListener("contentvisibilityautostatechange", schedulePin, true);
 			el.removeEventListener("load", schedulePin, true);
 		};
-	}, [pinToBottom, scrollRef, contentRef]);
+	}, [pinToBottom, scrollRef, contentRef, readFsm]);
 
 	useEffect(() => {
 		const rail = railRef.current;
@@ -643,17 +676,21 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			} else if (e.deltaY > 0) {
 				userUpwardGestureTimeRef.current = 0;
 				if (el.scrollHeight - el.scrollTop - el.clientHeight < 96) {
-					escapedRef.current = false;
-					stickRef.current = true;
-					setStickBottom(true);
+					dispatchFsm({
+						type: "USER_REACH_BOTTOM",
+						finalReplyId: finalReplyIdRef.current,
+						explicitDownward: true,
+					});
 					opts.onScrollToBottom?.();
+				} else if (isFsmAtReplyStop(readFsm())) {
+					disengageStick();
 				}
 			}
 			el.scrollTop += e.deltaY;
 		};
 		rail.addEventListener("wheel", onWheel, { passive: false });
 		return () => rail.removeEventListener("wheel", onWheel);
-	}, [disengageStick, scrollRef]);
+	}, [disengageStick, scrollRef, dispatchFsm, readFsm]);
 
 	const isRecentUserScroll = useCallback((ms = 400) => Date.now() - lastUserScrollAtRef.current < ms, []);
 

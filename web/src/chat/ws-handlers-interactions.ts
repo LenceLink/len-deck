@@ -31,9 +31,12 @@ export const interactionWsHandlers: Record<string, WsMessageHandler> = {
 		}
 	},
 
-	queue_remove_result: (raw) => {
+	queue_remove_result: (raw, ctx) => {
 		const msg = raw as MsgOf<"queue_remove_result">;
 		resolveQueueRemoveAck(msg.reqId, msg.ok);
+		if (!msg.ok) {
+			ctx.dispatch({ type: "optimistic_queue_remove_rejected", kind: msg.kind });
+		}
 	},
 
 	widgets: (raw, ctx) => {

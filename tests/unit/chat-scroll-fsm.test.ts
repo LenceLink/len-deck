@@ -1,0 +1,132 @@
+import { describe, expect, it } from "vitest";
+import {
+	createChatScrollFsmState,
+	isFsmAtReplyStop,
+	isFsmAutoFollowing,
+	isFsmEscaped,
+	isFsmStickBottomUi,
+	isReplyExemptFromStop,
+	reduceChatScrollFsm,
+	shouldPinOnLayoutGrowth,
+} from "../../web/src/components/chat-scroll-fsm";
+
+describe("chat-scroll-fsm — 聊天滚动单一互斥有限状态机", () => {
+	it("初始态为 stick-bottom 且豁免初始已有回复；遇到新超长回复切入 pinned-reply-top", () => {
+		const s0 = createChatScrollFsmState("a0");
+		expect(s0.mode).toBe("stick-bottom");
+		expect(isFsmAutoFollowing(s0)).toBe(true);
+		expect(isFsmEscaped(s0)).toBe(false);
+		expect(isFsmStickBottomUi(s0)).toBe(true);
+		expect(isReplyExemptFromStop(s0, "a0")).toBe(true);
+		expect(isReplyExemptFromStop(s0, "a1")).toBe(false);
+
+		const s1 = reduceChatScrollFsm(s0, { type: "PIN_SETTLED", atReplyStop: true });
+		expect(s1.mode).toBe("pinned-reply-top");
+		expect(isFsmAtReplyStop(s1)).toBe(true);
+		expect(isFsmAutoFollowing(s1)).toBe(true);
+		expect(isFsmEscaped(s1)).toBe(false);
+		expect(isFsmStickBottomUi(s1)).toBe(false);
+
+		// 流式后续出现 toolCall 取消停靠 → 自动回 stick-bottom
+		const s2 = reduceChatScrollFsm(s1, { type: "PIN_SETTLED", atReplyStop: false });
+		expect(s2.mode).toBe("stick-bottom");
+		expect(isFsmStickBottomUi(s2)).toBe(true);
+	});
+
+	it("pinned-reply-top 或 user-free 下用户主动向下滚到底 → 恢复 stick-bottom 并豁免当前最终回复", () => {
+		const pinned = reduceChatScrollFsm(createChatScrollFsmState(null), {
+			type: "PIN_SETTLED",
+			atReplyStop: true,
+		});
+		// 停靠态用户向下浏览中间内容 → user-free
+		const free = reduceChatScrollFsm(pinned, { type: "USER_LEAVE_REPLY_STOP" });
+		expect(free.mode).toBe("user-free");
+		expect(shouldPinOnLayoutGrowth(free)).toBe(false);
+		expect(isReplyExemptFromStop(free, "a1")).toBe(false);
+
+		// 继续向下惯性滑到底部 → 统一豁免 a1，避免后续布局变化又拉回 a1 顶部
+		const back = reduceChatScrollFsm(free, {
+			type: "USER_REACH_BOTTOM",
+			finalReplyId: "a1",
+			explicitDownward: true,
+		});
+		expect(back.mode).toBe("stick-bottom");
+		expect(isReplyExemptFromStop(back, "a1")).toBe(true);
+	});
+
+	it("stick-bottom 态下轻微向下滚轮不提前豁免未超屏的当前回复（拖动滚动条除外）", () => {
+		const s0 = createChatScrollFsmState(null);
+		const s1 = reduceChatScrollFsm(s0, {
+			type: "USER_REACH_BOTTOM",
+			finalReplyId: "a1",
+			explicitDownward: true,
+			viaPointerScrollbar: false,
+		});
+		expect(s1.mode).toBe("stick-bottom");
+		expect(isReplyExemptFromStop(s1, "a1")).toBe(false);
+
+		const s2 = reduceChatScrollFsm(s0, {
+			type: "USER_REACH_BOTTOM",
+			finalReplyId: "a1",
+			explicitDownward: true,
+			viaPointerScrollbar: true,
+		});
+		expect(isReplyExemptFromStop(s2, "a1")).toBe(true);
+	});
+
+	it("VIEWPORT_GROW（键盘收起/输入框变矮）在任意模式下均为严格 no-op", () => {
+		const states = [
+			createChatScrollFsmState("a1"),
+			reduceChatScrollFsm(createChatScrollFsmState(null), { type: "PIN_SETTLED", atReplyStop: true }),
+			reduceChatScrollFsm(createChatScrollFsmState(null), { type: "USER_ESCAPE" }),
+		];
+		for (const st of states) {
+			expect(reduceChatScrollFsm(st, { type: "VIEWPORT_GROW" })).toBe(st);
+		}
+	});
+
+	it("user-free 态下 PIN_SETTLED 不得把状态拉回跟随态", () => {
+		const free = reduceChatScrollFsm(createChatScrollFsmState(null), { type: "USER_ESCAPE" });
+		expect(reduceChatScrollFsm(free, { type: "PIN_SETTLED", atReplyStop: false })).toBe(free);
+		expect(reduceChatScrollFsm(free, { type: "PIN_SETTLED", atReplyStop: true })).toBe(free);
+	});
+
+	it("SCROLL_TO_BOTTOM 区分 userInitiated（豁免当前回复）与系统自动滚底（保留原豁免）", () => {
+		const free = reduceChatScrollFsm(createChatScrollFsmState("a0"), { type: "USER_ESCAPE" });
+		const autoBack = reduceChatScrollFsm(free, {
+			type: "SCROLL_TO_BOTTOM",
+			userInitiated: false,
+			finalReplyId: "a1",
+		});
+		expect(autoBack.mode).toBe("stick-bottom");
+		expect(isReplyExemptFromStop(autoBack, "a1")).toBe(false);
+		expect(isReplyExemptFromStop(autoBack, "a0")).toBe(true);
+
+		const userBack = reduceChatScrollFsm(free, {
+			type: "SCROLL_TO_BOTTOM",
+			userInitiated: true,
+			finalReplyId: "a1",
+		});
+		expect(userBack.mode).toBe("stick-bottom");
+		expect(isReplyExemptFromStop(userBack, "a1")).toBe(true);
+	});
+
+	it("CONV_CHANGE 无跳转目标时恢复 stick-bottom 并豁免新会话已有末尾回复", () => {
+		const free = reduceChatScrollFsm(createChatScrollFsmState("old"), { type: "USER_ESCAPE" });
+		const switched = reduceChatScrollFsm(free, {
+			type: "CONV_CHANGE",
+			hasJumpTarget: false,
+			finalReplyId: "new-last",
+		});
+		expect(switched.mode).toBe("stick-bottom");
+		expect(isReplyExemptFromStop(switched, "new-last")).toBe(true);
+
+		const switchedJump = reduceChatScrollFsm(free, {
+			type: "CONV_CHANGE",
+			hasJumpTarget: true,
+			finalReplyId: "jump-last",
+		});
+		expect(switchedJump.mode).toBe("user-free");
+		expect(isReplyExemptFromStop(switchedJump, "jump-last")).toBe(true);
+	});
+});

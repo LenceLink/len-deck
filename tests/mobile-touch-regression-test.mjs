@@ -17,7 +17,9 @@ import { BROWSER_LAUNCH_TIMEOUT_MS, CHROME_PATH } from "./lib/chrome.mjs";
  * 3. 非粘底阅读态下输入框多行换行增高，.messages scrollTop 不跳动；
  * 4. 长路径 / 长代码块 / 宽表格 / 长工具卡头 → 页面与消息区零横向溢出；
  * 5. 上拉到顶部附近触发加载更早消息（真实分页前插），视口不异常跳回底部；
- * 6. 移动端 + 桌面端（1280x800）全流程零 console.error / pageerror。
+ * 6. 移动端 + 桌面端（1280x800）全流程零 console.error / pageerror；
+ * 7. 超长最终回复底部阅读时模拟软键盘弹出/收起（视口缩扩），视口稳停底部不倒车回拉到回复开头；
+ * 8. 移动端点击发送后自动收起软键盘（textarea 失焦），且首帧立即出现用户气泡与 Working 等待行。
  */
 
 const REPO = fileURLToPath(new URL("../", import.meta.url));
@@ -73,6 +75,11 @@ const OVERFLOW_BODY = [
 	"| Col1 | Col2 | Col3 | Col4 | Col5 | Col6 | Col7 | Col8 |",
 	"| --- | --- | --- | --- | --- | --- | --- | --- |",
 	"| val_alpha_1 | val_beta_2 | val_gamma_3 | val_delta_4 | val_epsilon_5 | val_zeta_6 | val_eta_7 | val_theta_8 |",
+	"",
+	...Array.from(
+		{ length: 24 },
+		(_, idx) => `超长最终回复第 ${idx + 1} 段：用于撑开单条回复高度超过两屏，验证软键盘收起时不会倒车拉回开头。`,
+	),
 ].join("\n");
 let prevId = null;
 for (let i = 1; i <= 60; i++) {
@@ -293,6 +300,9 @@ try {
 		hasTouch: true,
 		isMobile: true,
 		locale: "zh-CN",
+		// 必须携带 Android Mobile UA，使 detectTouchFirstDevice() 与真机一致（否则 Linux 无头浏览器默认 UA 会被判为桌面 Linux）
+		userAgent:
+			"Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
 	});
 	const page = await mobileCtx.newPage();
 	bindErrorCollectors(page, "mobile");
@@ -512,6 +522,93 @@ try {
 		"5. 上拉到顶部附近触发加载更早消息后视口不跳回底部",
 		Boolean(p5Before && p5.sh > p5Before.sh + 100 && gap5 > 300),
 		`hadBtn=${hasTopBtn} sh ${p5Before?.sh} → ${p5.sh} st=${Math.round(p5.st)} gap=${Math.round(gap5)}`,
+	);
+
+	// ---- 断言 7：超长最终回复底部阅读时模拟软键盘弹出/收起，不倒车拉回长回复顶部 ----
+	// 先模拟软键盘弹出（视口变矮到 520px），再用真实手势/滚动滑到底部阅读超长末尾回复
+	await page.setViewportSize({ width: 390, height: 520 });
+	await sleep(300);
+	await page.evaluate(() => {
+		const m = document.querySelector(".messages");
+		if (m) m.scrollTop = m.scrollHeight;
+	});
+	await sleep(250);
+	// 向上微滑再滑回到底部，模拟用户触摸滑到长回复最底端阅读
+	await swipeUp(195, 220, 195, 360, { steps: 6, stepMs: 15 });
+	await sleep(120);
+	await swipeUp(195, 380, 195, 160, { steps: 8, stepMs: 15 });
+	await sleep(250);
+	await page.evaluate(() => {
+		const m = document.querySelector(".messages");
+		if (m) m.scrollTop = m.scrollHeight;
+	});
+	await sleep(250);
+	const kbdBefore = await metrics(page);
+	// 模拟软键盘收起（视口恢复 844px，触发 ResizeObserver grew > 0 + 浏览器向下钳位 scrollTop）
+	await page.setViewportSize({ width: 390, height: 844 });
+	await sleep(450);
+	const kbdAfter = await metrics(page);
+	const kbdPadAfter = await page.evaluate(() =>
+		getComputedStyle(document.documentElement).getPropertyValue("--kbd-dismiss-pad").trim(),
+	);
+	const kbdGapBefore = kbdBefore ? kbdBefore.sh - kbdBefore.st - kbdBefore.ch : 9999;
+	const kbdGapAfter = kbdAfter ? kbdAfter.sh - kbdAfter.st - kbdAfter.ch : 9999;
+	check(
+		"7. 超长回复底部阅读时软键盘收起（视口变高）不倒车拉回回复顶部",
+		Boolean(
+			kbdBefore &&
+			kbdAfter &&
+			kbdAfter.ch > kbdBefore.ch + 200 &&
+			kbdGapBefore < 40 &&
+			kbdGapAfter < 40 &&
+			(kbdPadAfter === "" || kbdPadAfter === "0px"),
+		),
+		`ch ${kbdBefore?.ch}→${kbdAfter?.ch} gap ${Math.round(kbdGapBefore)}→${Math.round(kbdGapAfter)} pad="${kbdPadAfter}"`,
+	);
+
+	// ---- 断言 8：移动端点击发送后自动收起软键盘，且首帧立即出现用户气泡与 Working 等待行 ----
+	await page.evaluate(() => {
+		window.__sendProbe = { sawWaitLine: false, waitDelayMs: -1, t0: 0 };
+		const root = document.querySelector(".messages");
+		if (!root) return;
+		const obs = new MutationObserver(() => {
+			if (!window.__sendProbe.t0) return;
+			if (!window.__sendProbe.sawWaitLine && document.querySelector(".work-cluster.is-working")) {
+				window.__sendProbe.sawWaitLine = true;
+				window.__sendProbe.waitDelayMs = Math.round(performance.now() - window.__sendProbe.t0);
+			}
+		});
+		obs.observe(root, { childList: true, subtree: true });
+		window.__sendProbeObs = obs;
+	});
+	const ta = page.locator(".inputbar textarea");
+	await ta.focus();
+	await ta.fill("移动端回归测试发送");
+	await sleep(100);
+	const focusedBeforeSend = await page.evaluate(
+		() => document.activeElement === document.querySelector(".inputbar textarea"),
+	);
+	await page.evaluate(() => {
+		if (window.__sendProbe) window.__sendProbe.t0 = performance.now();
+	});
+	const sendBtn = page.locator(".inputbar .send-btn, .inputbar button.send").first();
+	await sendBtn.click();
+	await sleep(300);
+	const sendCheck = await page.evaluate(() => {
+		window.__sendProbeObs?.disconnect();
+		const activeIsTa = document.activeElement === document.querySelector(".inputbar textarea");
+		const hasUserBubble = Array.from(document.querySelectorAll(".messages .msg-user")).some((el) =>
+			(el.textContent || "").includes("移动端回归测试发送"),
+		);
+		const probe = window.__sendProbe || { sawWaitLine: false, waitDelayMs: -1 };
+		delete window.__sendProbe;
+		delete window.__sendProbeObs;
+		return { activeIsTa, hasUserBubble, sawWaitLine: probe.sawWaitLine, waitDelayMs: probe.waitDelayMs };
+	});
+	check(
+		"8. 移动端点击发送后自动收起键盘（textarea 失焦）且首帧出现用户气泡与 Working 等待行",
+		Boolean(focusedBeforeSend && !sendCheck.activeIsTa && sendCheck.hasUserBubble && sendCheck.sawWaitLine),
+		`focusedBefore=${focusedBeforeSend} blurredAfter=${!sendCheck.activeIsTa} hasBubble=${sendCheck.hasUserBubble} sawWaitLine=${sendCheck.sawWaitLine} (${sendCheck.waitDelayMs}ms)`,
 	);
 
 	await mobileCtx.close();

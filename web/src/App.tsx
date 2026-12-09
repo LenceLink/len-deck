@@ -1009,7 +1009,7 @@ export function App() {
 
 	const onRemoveQueued = useCallback(
 		(kind: "steer" | "followUp", text: string, index: number, id?: string) => {
-			send({ type: "queue_remove", kind, text, index, id });
+			send({ type: "queue_remove", kind, text, index, id, reqId: randomUuid() });
 		},
 		[send],
 	);
@@ -1059,8 +1059,7 @@ export function App() {
 				const fetchableImageUrl =
 					anyAtt.imageUrl ||
 					(anyAtt.uploadPath &&
-					(att.mimeType?.startsWith("image/") ||
-						/\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(att.name || anyAtt.uploadPath))
+					(att.mimeType?.startsWith("image/") || /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(att.name || anyAtt.uploadPath))
 						? anyAtt.uploadPath
 						: undefined);
 				if (fetchableImageUrl) {
