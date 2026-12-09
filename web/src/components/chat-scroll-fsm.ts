@@ -24,33 +24,39 @@ export type ChatScrollFsmEvent =
 	| { type: "USER_LEAVE_REPLY_STOP" }
 	/**
 	 * 用户滚动/滑动到达底部附近（滚轮、触摸拖动、触摸惯性、拖动滚动条、侧轨滚轮统一入口）：
-	 * 当 explicitDownward 为真且此前不在 stick-bottom（或来自滚动条拖动）时，自动豁免当前最终回复。
+	 * 当 explicitDownward 为真且允许豁免（流式态仅在已超屏时允许），且此前不在 stick-bottom（或来自滚动条拖动）时，自动豁免当前最终回复。
 	 */
 	| {
 			type: "USER_REACH_BOTTOM";
 			finalReplyId: string | null;
 			explicitDownward: boolean;
 			viaPointerScrollbar?: boolean;
+			canExempt?: boolean;
 	  }
 	/** 主动点击回底按钮或系统自动触发滚底 */
 	| {
 			type: "SCROLL_TO_BOTTOM";
 			userInitiated: boolean;
 			finalReplyId: string | null;
+			canExempt?: boolean;
 	  }
 	/** pinToBottom 写完 scrollTop 后回报本次是否落在超长回复顶部停靠点 */
 	| { type: "PIN_SETTLED"; atReplyStop: boolean }
-	/** 切换会话：豁免当前已存在的旧最终回复；无跳转目标时恢复粘底 */
-	| { type: "CONV_CHANGE"; hasJumpTarget: boolean; finalReplyId: string | null }
+	/** 切换会话：仅非流式历史会话豁免当前旧最终回复；流式进行中保持未豁免以允许超屏停靠 */
+	| { type: "CONV_CHANGE"; hasJumpTarget: boolean; finalReplyId: string | null; isStreaming?: boolean }
 	/** 视口变高（如移动端软键盘收起/输入框变矮）：显式 no-op，绝不切换模式或触发追底 */
 	| { type: "VIEWPORT_GROW" }
 	/** 流式刚结束时的尾帧补齐：仅非 user-free 态允许维持跟随 */
 	| { type: "STREAM_END_SNAP" };
 
-export function createChatScrollFsmState(initialFinalReplyId: string | null = null): ChatScrollFsmState {
+export function createChatScrollFsmState(
+	initialFinalReplyId: string | null = null,
+	isStreaming = false,
+): ChatScrollFsmState {
 	return {
 		mode: "stick-bottom",
-		exemptReplyId: initialFinalReplyId,
+		// 仅非流式（已结束）会话首次挂载/刷新时默认豁免当前旧最终回复；流式进行中不豁免，确保超屏仍停在回复开头
+		exemptReplyId: isStreaming ? null : initialFinalReplyId,
 	};
 }
 
@@ -67,7 +73,9 @@ export function reduceChatScrollFsm(state: ChatScrollFsmState, event: ChatScroll
 
 		case "USER_REACH_BOTTOM": {
 			const shouldExempt =
-				event.explicitDownward && (state.mode !== "stick-bottom" || Boolean(event.viaPointerScrollbar));
+				event.explicitDownward &&
+				(event.canExempt ?? true) &&
+				(state.mode !== "stick-bottom" || Boolean(event.viaPointerScrollbar));
 			const nextExempt = shouldExempt ? event.finalReplyId : state.exemptReplyId;
 			if (state.mode === "stick-bottom" && nextExempt === state.exemptReplyId) return state;
 			return {
@@ -77,7 +85,7 @@ export function reduceChatScrollFsm(state: ChatScrollFsmState, event: ChatScroll
 		}
 
 		case "SCROLL_TO_BOTTOM": {
-			const nextExempt = event.userInitiated ? event.finalReplyId : state.exemptReplyId;
+			const nextExempt = event.userInitiated && (event.canExempt ?? true) ? event.finalReplyId : state.exemptReplyId;
 			if (state.mode === "stick-bottom" && nextExempt === state.exemptReplyId) return state;
 			return {
 				mode: "stick-bottom",
@@ -94,10 +102,11 @@ export function reduceChatScrollFsm(state: ChatScrollFsmState, event: ChatScroll
 
 		case "CONV_CHANGE": {
 			const nextMode: ChatScrollMode = event.hasJumpTarget ? state.mode : "stick-bottom";
-			if (state.mode === nextMode && state.exemptReplyId === event.finalReplyId) return state;
+			const nextExempt = event.isStreaming ? null : event.finalReplyId;
+			if (state.mode === nextMode && state.exemptReplyId === nextExempt) return state;
 			return {
 				mode: nextMode,
-				exemptReplyId: event.finalReplyId,
+				exemptReplyId: nextExempt,
 			};
 		}
 

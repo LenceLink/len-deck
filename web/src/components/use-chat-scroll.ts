@@ -90,8 +90,18 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	const touchInnerElRef = useRef<HTMLElement | null>(null); // 起点命中的可滚动内层容器：仅当内层 scrollTop > 0 时不脱离外层吸底
 	const finalReplyIdRef = useRef<string | null>(findFinalReplyMessageId(messages));
 	finalReplyIdRef.current = findFinalReplyMessageId(messages);
+	const isStreamingRef = useRef<boolean>(Boolean(isStreaming));
+	isStreamingRef.current = Boolean(isStreaming);
+	// 流式未结束时，仅当最终回复已超出一屏（computeFinalReplyPinTop !== null）才允许用户主动豁免停靠；
+	// 未满一屏时滑到底/点回底不提前豁免，待后续长满一屏时仍可停靠在回复开头。
+	const canExemptCurrentReply = useCallback((el: HTMLElement | null): boolean => {
+		if (!isStreamingRef.current) return true;
+		const finalId = finalReplyIdRef.current;
+		if (!el || !finalId) return false;
+		return computeFinalReplyPinTop(el, finalId) !== null;
+	}, []);
 	// 单一互斥滚动状态机（stick-bottom / pinned-reply-top / user-free + exemptReplyId）
-	const fsmRef = useRef<ChatScrollFsmState>(createChatScrollFsmState(finalReplyIdRef.current));
+	const fsmRef = useRef<ChatScrollFsmState>(createChatScrollFsmState(finalReplyIdRef.current, Boolean(isStreaming)));
 	// 读取状态机前同步外部旁路对 escapedRef 的直接写入（如 jumpToMessageElement）
 	const readFsm = useCallback((): ChatScrollFsmState => {
 		if (escapedRef.current && !isFsmEscaped(fsmRef.current)) {
@@ -185,7 +195,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		[scrollRef, readFsm, dispatchFsm, progUntilRef],
 	);
 
-	// 区分用户主动回底（强拉到底并豁免当前最终回复）与系统自动滚底（不覆盖豁免标记且尊重最终回复刹车）
+	// 区分用户主动回底（强拉到底并按条件豁免当前最终回复）与系统自动滚底（不覆盖豁免标记且尊重最终回复刹车）
 	const scrollToBottomInternal = useCallback(
 		(userInitiated: boolean) => {
 			const el = scrollRef.current;
@@ -194,18 +204,20 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			userUpwardGestureTimeRef.current = 0;
 			touchEndUpwardTimeRef.current = 0;
 			touchMovedUpwardRef.current = false;
+			const allowExempt = userInitiated && canExemptCurrentReply(el);
 			dispatchFsm({
 				type: "SCROLL_TO_BOTTOM",
 				userInitiated,
 				finalReplyId: finalReplyIdRef.current,
+				canExempt: allowExempt,
 			});
 			opts.onScrollToBottom?.();
-			const runPin = () => pinToBottom(userInitiated);
+			const runPin = () => pinToBottom(allowExempt);
 			runPin();
 			requestAnimationFrame(() => requestAnimationFrame(runPin));
 			scrollTimersRef.current.push(setTimeout(runPin, 120));
 		},
-		[pinToBottom, clearScrollTimers, scrollRef, dispatchFsm],
+		[pinToBottom, clearScrollTimers, scrollRef, dispatchFsm, canExemptCurrentReply],
 	);
 
 	const scrollToBottom = useCallback(() => {
@@ -254,6 +266,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 						type: "USER_REACH_BOTTOM",
 						finalReplyId: finalReplyIdRef.current,
 						explicitDownward: true,
+						canExempt: canExemptCurrentReply(el),
 					});
 					opts.onScrollToBottom?.();
 				} else if (isFsmAtReplyStop(readFsm())) {
@@ -262,7 +275,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				}
 			}
 		},
-		[disengageStick, maybePreloadEarlier, scrollRef, dispatchFsm, readFsm],
+		[disengageStick, maybePreloadEarlier, scrollRef, dispatchFsm, readFsm, canExemptCurrentReply],
 	);
 
 	const handleTouchStart = useCallback(
@@ -415,12 +428,13 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			const curFsm = readFsm();
 			if (dSt < 0) {
 			} else if (nearBottom && (dSt > 0 || !isFsmEscaped(curFsm))) {
-				// 用户脱离粘底/停靠后主动向下滚到底（含手机触摸惯性滑到底、滚轮、拖动滚动条），由状态机统一豁免当前最终回复
+				// 用户脱离粘底/停靠后主动向下滚到底（含手机触摸惯性滑到底、滚轮、拖动滚动条），由状态机按条件豁免当前最终回复
 				dispatchFsm({
 					type: "USER_REACH_BOTTOM",
 					finalReplyId: finalReplyIdRef.current,
 					explicitDownward: dSt > 0,
 					viaPointerScrollbar: isPointerDownRef.current,
+					canExempt: canExemptCurrentReply(el),
 				});
 				opts.onScrollToBottom?.();
 			} else if (dSt > 0 && isFsmAtReplyStop(curFsm)) {
@@ -442,6 +456,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		scrollRef,
 		readFsm,
 		dispatchFsm,
+		canExemptCurrentReply,
 	]);
 
 	const wasStreamingRef = useRef(!!isStreaming);
@@ -502,11 +517,12 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				type: "CONV_CHANGE",
 				hasJumpTarget: Boolean(jumpTarget || urlJumpMessageId),
 				finalReplyId: finalReplyIdRef.current,
+				isStreaming: isStreamingRef.current,
 			});
 			pendingConvBottomRef.current = !jumpTarget && !urlJumpMessageId && messages.length === 0;
 		}
 		if (shouldScroll || isOptimisticEcho) {
-			scrollToBottomInternal(convChanged);
+			scrollToBottomInternal(convChanged && !isStreamingRef.current);
 		}
 	}, [
 		conversationId,
@@ -680,6 +696,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 						type: "USER_REACH_BOTTOM",
 						finalReplyId: finalReplyIdRef.current,
 						explicitDownward: true,
+						canExempt: canExemptCurrentReply(el),
 					});
 					opts.onScrollToBottom?.();
 				} else if (isFsmAtReplyStop(readFsm())) {
@@ -690,7 +707,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		};
 		rail.addEventListener("wheel", onWheel, { passive: false });
 		return () => rail.removeEventListener("wheel", onWheel);
-	}, [disengageStick, scrollRef, dispatchFsm, readFsm]);
+	}, [disengageStick, scrollRef, dispatchFsm, readFsm, canExemptCurrentReply]);
 
 	const isRecentUserScroll = useCallback((ms = 400) => Date.now() - lastUserScrollAtRef.current < ms, []);
 

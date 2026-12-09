@@ -128,5 +128,47 @@ describe("chat-scroll-fsm — 聊天滚动单一互斥有限状态机", () => {
 		});
 		expect(switchedJump.mode).toBe("user-free");
 		expect(isReplyExemptFromStop(switchedJump, "jump-last")).toBe(true);
+
+		const streamingInit = createChatScrollFsmState("stream-1", true);
+		expect(isReplyExemptFromStop(streamingInit, "stream-1")).toBe(false);
+
+		const switchedStreaming = reduceChatScrollFsm(free, {
+			type: "CONV_CHANGE",
+			hasJumpTarget: false,
+			finalReplyId: "stream-2",
+			isStreaming: true,
+		});
+		expect(switchedStreaming).toEqual({ mode: "stick-bottom", exemptReplyId: null });
+	});
+
+	it("流式未超屏（canExempt=false）时滑到底/点回底不提前豁免，超屏后（canExempt=true）才允许豁免", () => {
+		let s = createChatScrollFsmState(null, true);
+		s = reduceChatScrollFsm(s, {
+			type: "SCROLL_TO_BOTTOM",
+			userInitiated: true,
+			finalReplyId: "a2",
+			canExempt: false,
+		});
+		expect(isReplyExemptFromStop(s, "a2")).toBe(false);
+
+		s = reduceChatScrollFsm(s, { type: "USER_ESCAPE" });
+		s = reduceChatScrollFsm(s, {
+			type: "USER_REACH_BOTTOM",
+			finalReplyId: "a2",
+			explicitDownward: true,
+			canExempt: false,
+		});
+		expect(s.mode).toBe("stick-bottom");
+		expect(isReplyExemptFromStop(s, "a2")).toBe(false);
+
+		s = reduceChatScrollFsm(s, { type: "PIN_SETTLED", atReplyStop: true });
+		s = reduceChatScrollFsm(s, {
+			type: "USER_REACH_BOTTOM",
+			finalReplyId: "a2",
+			explicitDownward: true,
+			canExempt: true,
+		});
+		expect(s.mode).toBe("stick-bottom");
+		expect(isReplyExemptFromStop(s, "a2")).toBe(true);
 	});
 });
