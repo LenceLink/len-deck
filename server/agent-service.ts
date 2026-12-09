@@ -17066,7 +17066,7 @@ export class ClientSession {
 		this.flushSnapshot();
 	}
 
-	async setCwd(newCwd: string, options?: { forBotChat?: boolean }): Promise<void> {
+	async setCwd(newCwd: string, options?: { forBotChat?: boolean; forNewChat?: boolean }): Promise<void> {
 		if (this.botExecution) throw new Error("Bot cwd is fixed");
 		try {
 			const { resolve } = await import("node:path");
@@ -17110,9 +17110,12 @@ export class ClientSession {
 
 			const displaced = this.displaceActive();
 
-			// 打开 Bot 私聊时不要顺带恢复“该项目最近的普通会话”：用户要的是和这个 Bot 说话。
+			const forNewChat = options?.forNewChat === true;
+			// 打开 Bot 私聊或跨目录直接新建会话时，不要顺带恢复“该项目最近的普通会话”，避免界面先闪出旧会话再切走。
 			const openRecent =
-				options?.forBotChat === true ? false : (this.settingsSvc?.current.openRecentSessionOnProjectSwitch ?? true);
+				options?.forBotChat === true || forNewChat
+					? false
+					: (this.settingsSvc?.current.openRecentSessionOnProjectSwitch ?? true);
 
 			let target: Conversation | undefined;
 			if (openRecent) {
@@ -17127,16 +17130,20 @@ export class ClientSession {
 				this.activeId = target.id;
 				if (displaced) this.removeConversation(displaced.id);
 			} else {
-				this.emit({
-					type: "transition_progress",
-					kind: "cwd",
-					target: abs,
-					phase: "fs",
-					progress: 28,
-					text: openRecent ? `正在同步目录与检查最近会话：${abs}` : `正在切换工作目录：${abs}`,
-					textEn: openRecent ? `Validating workspace & checking recent session: ${abs}` : `Switching workspace: ${abs}`,
-				});
-				await new Promise<void>((r) => setImmediate(r));
+				if (!forNewChat) {
+					this.emit({
+						type: "transition_progress",
+						kind: "cwd",
+						target: abs,
+						phase: "fs",
+						progress: 28,
+						text: openRecent ? `正在同步目录与检查最近会话：${abs}` : `正在切换工作目录：${abs}`,
+						textEn: openRecent
+							? `Validating workspace & checking recent session: ${abs}`
+							: `Switching workspace: ${abs}`,
+					});
+					await new Promise<void>((r) => setImmediate(r));
+				}
 				if (this.sessionsRequested) {
 					void this.loadSessionInfos(abs, { listOnly: true }).catch(() => {});
 				}
@@ -17238,7 +17245,7 @@ export class ClientSession {
 			this.conv.promptedSinceActive = false;
 			this.conv.lastActiveAt = Date.now();
 			this.cwd = abs;
-			{
+			if (!forNewChat) {
 				const convId = this.activeId;
 				void (async () => {
 					try {
@@ -17255,15 +17262,17 @@ export class ClientSession {
 			this.emitConversations();
 			this.goalSvc.emitGoalStatus();
 			void this.pushSlashCommands();
-			this.emit({
-				type: "transition_progress",
-				kind: "cwd",
-				target: abs,
-				phase: "done",
-				progress: 100,
-				text: `已切换到工作目录：${abs}`,
-				textEn: `Switched to directory: ${abs}`,
-			});
+			if (!forNewChat) {
+				this.emit({
+					type: "transition_progress",
+					kind: "cwd",
+					target: abs,
+					phase: "done",
+					progress: 100,
+					text: `已切换到工作目录：${abs}`,
+					textEn: `Switched to directory: ${abs}`,
+				});
+			}
 			this.notifyConversationChanged();
 			this.pushSettings();
 			void this.refreshWorktreeInfo();

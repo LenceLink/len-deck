@@ -5467,7 +5467,7 @@ export class DshClientSession {
 		this.flushSnapshot();
 	}
 
-	async setCwd(newCwd: string): Promise<void> {
+	async setCwd(newCwd: string, options?: { forNewChat?: boolean }): Promise<void> {
 		assertEngineWorkspaceSupported(this.sandboxes, resolve(newCwd), "dsh");
 		if (this.switchingWorkspace) return;
 		this.switchingWorkspace = true;
@@ -5504,16 +5504,19 @@ export class DshClientSession {
 				});
 				return;
 			}
-			this.emit({
-				type: "transition_progress",
-				kind: "cwd",
-				target: abs,
-				phase: "runtime",
-				progress: 45,
-				text: `正在切换工作目录并重启运行环境：${abs}`,
-				textEn: `Switching workspace & restarting runtime: ${abs}`,
-			});
-			await new Promise<void>((r) => setImmediate(r));
+			const forNewChat = options?.forNewChat === true;
+			if (!forNewChat) {
+				this.emit({
+					type: "transition_progress",
+					kind: "cwd",
+					target: abs,
+					phase: "runtime",
+					progress: 45,
+					text: `正在切换工作目录并重启运行环境：${abs}`,
+					textEn: `Switching workspace & restarting runtime: ${abs}`,
+				});
+				await new Promise<void>((r) => setImmediate(r));
+			}
 			const savedModel =
 				this.stateStore.getProjectModel(this.clientId, abs, "dsh") ?? this.stateStore.getDefaultModel("dsh");
 			const previousModel = this.model;
@@ -5535,7 +5538,7 @@ export class DshClientSession {
 			this.stateStore.remember(this.clientId, abs, { promote: false });
 			const prev = this.conv;
 			prev.listed = this.shouldRetainDshConversation(prev) || prev.messages.length > 0;
-			const openRecent = this.settings.openRecentSessionOnProjectSwitch ?? true;
+			const openRecent = forNewChat ? false : (this.settings.openRecentSessionOnProjectSwitch ?? true);
 			const recentFiles = openRecent
 				? findSessionFilesForCwd(this.sessionRoot, abs).filter((f) => !basename(dirname(f)).startsWith("review-"))
 				: [];
@@ -5570,22 +5573,26 @@ export class DshClientSession {
 				this.removeConversation(id);
 			}
 			this.onCwdChanged?.(abs);
-			this.emit({
-				type: "transition_progress",
-				kind: "cwd",
-				target: abs,
-				phase: "done",
-				progress: 100,
-				text: `已切换到工作目录：${abs}`,
-				textEn: `Switched to directory: ${abs}`,
-			});
+			if (!forNewChat) {
+				this.emit({
+					type: "transition_progress",
+					kind: "cwd",
+					target: abs,
+					phase: "done",
+					progress: 100,
+					text: `已切换到工作目录：${abs}`,
+					textEn: `Switched to directory: ${abs}`,
+				});
+			}
 			this.emitConversations();
 			void this.pushSessions();
 			void this.pushProjects();
 			void this.listFiles(undefined);
 			this.pushTerminals();
 			this.pushSettings();
-			this.flushSnapshot(true);
+			if (!forNewChat) {
+				this.flushSnapshot(true);
+			}
 		} catch (err) {
 			this.emit({
 				type: "transition_progress",

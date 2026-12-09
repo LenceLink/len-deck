@@ -678,7 +678,7 @@ export function handleSessionLifecycleMessage(
 					const target = (msg.cwd ?? "").trim();
 					if (target && normalizePathKey(target) !== normalizePathKey(cs.cwd)) {
 						try {
-							await cs.setCwd(target);
+							await cs.setCwd(target, { forNewChat: true });
 						} catch {
 							// 失败由下面的核验统一报：能切就是好，切不过去就不建会话、给出回执
 						}

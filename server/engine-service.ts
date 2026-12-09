@@ -164,7 +164,7 @@ export interface DispatchSession {
 	setDefaultModel?(modelId: string): Promise<void>;
 	clearDefaultModel?(): void;
 	setThinking(level: string): void;
-	setCwd(path: string): Promise<void>;
+	setCwd(path: string, options?: { forNewChat?: boolean }): Promise<void>;
 	setWorkspaceRoots(roots?: string[]): Promise<void>;
 	completePath(path: string): Promise<void>;
 	makeDir(path: string, setAsCwd?: boolean): Promise<void>;

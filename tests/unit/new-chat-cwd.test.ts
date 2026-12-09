@@ -51,6 +51,7 @@ describe("new_chat 的目标 cwd", () => {
 
 		await vi.waitFor(() => expect(state.newChat).toHaveBeenCalledTimes(1));
 		expect(state.order).toEqual(["setCwd:E:\\work\\project-b", "newChat:E:\\work\\project-b"]);
+		expect(state.setCwd).toHaveBeenCalledWith("E:\\work\\project-b", { forNewChat: true });
 	});
 
 	it("目标目录就是当前目录时不重复切（大小写、分隔符、尾斜杠都算同一个）", async () => {

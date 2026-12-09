@@ -6117,7 +6117,10 @@ export class UniversalSession implements DispatchSession {
 		if (typeof this.driver.setThinkingLevel === "function") this.driver.setThinkingLevel(next);
 	}
 
-	async setCwd(path: string, opts?: { targetConv?: UniversalConversation; deferSnapshot?: boolean }): Promise<void> {
+	async setCwd(
+		path: string,
+		opts?: { targetConv?: UniversalConversation; deferSnapshot?: boolean; forNewChat?: boolean },
+	): Promise<void> {
 		assertEngineWorkspaceSupported(this.sandboxes, path, this.engine);
 		if (this.switchingProject) throw new Error("Workspace switch already in progress");
 		this.switchingProject = true;
@@ -6149,14 +6152,18 @@ export class UniversalSession implements DispatchSession {
 			const currentGen = this.projectGeneration;
 			this.cwd = path;
 
-			// 若目标项目已有后台运行中的轮次，优先接回第一个匹配的后台会话及其独立 driver
+			const forNewChat = opts?.forNewChat === true;
+			// 若目标项目已有后台运行中的轮次，优先接回第一个匹配的后台会话及其独立 driver；
+			// 但若是跨目录直接新建会话，不接回旧后台轮次，避免界面先闪出旧会话。
 			let resumedBgTurn: NonNullable<UniversalSession["turn"]> | null = null;
-			for (const bgTurn of this.bgTurns.values()) {
-				if (normalizePathKey(bgTurn.cwd) === nextCwdKey) {
-					// 跨项目指定切换某个会话时，仅在后台轮次正好是该会话时接回前台，否则继续保留后台运行
-					if (opts?.targetConv && bgTurn.conv.id !== opts.targetConv.id) continue;
-					resumedBgTurn = this.attachBgTurnToForeground(bgTurn.conv.id, !detachedToBg);
-					break;
+			if (!forNewChat) {
+				for (const bgTurn of this.bgTurns.values()) {
+					if (normalizePathKey(bgTurn.cwd) === nextCwdKey) {
+						// 跨项目指定切换某个会话时，仅在后台轮次正好是该会话时接回前台，否则继续保留后台运行
+						if (opts?.targetConv && bgTurn.conv.id !== opts.targetConv.id) continue;
+						resumedBgTurn = this.attachBgTurnToForeground(bgTurn.conv.id, !detachedToBg);
+						break;
+					}
 				}
 			}
 			if (!resumedBgTurn && detachedToBg && this.driverFactory) {
@@ -6172,6 +6179,12 @@ export class UniversalSession implements DispatchSession {
 				// 跨项目直达指定会话：先直接装入目标会话，不阻塞等待全目录 listConversations
 				this.conversations.set(opts.targetConv.id, opts.targetConv);
 				this.activeConvId = opts.targetConv.id;
+			} else if (forNewChat) {
+				// 跨目录新建会话：跳过恢复目标目录历史会话，直接准备空白草稿等待 newChat 收尾推快照
+				const initialConv = this.createEmptyConversation("新对话");
+				this.activeConvId = initialConv.id;
+				this.conversations.set(initialConv.id, initialConv);
+				this.unpersistedConvIds.add(initialConv.id);
 			} else {
 				const existing = this.store.listConversations(this.cwd);
 				if (existing.length > 0) {
@@ -6221,6 +6234,10 @@ export class UniversalSession implements DispatchSession {
 				await this.restoreConversationModel(this.activeConv, { silent: true }).catch(() => {});
 			} else if (savedModel && savedModel !== this.currentModel) {
 				await this.setModel(savedModel, { silent: true }).catch(() => {});
+			}
+			// 跨目录新建会话由紧随其后的 newChat() 统一推送快照与刷新侧边栏，避免先推一次空白/旧状态
+			if (forNewChat) {
+				return;
 			}
 			const activeSnapshotConv = this.activeConv;
 			if (
