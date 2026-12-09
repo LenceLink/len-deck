@@ -569,6 +569,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		supportsModelSwitch: true,
 		supportsThinkingLevels: true,
 		supportsAskUser: true,
+		systemPromptChannel: "append-flag",
 	};
 	executablePath?: string;
 	extraArgs: string[];
@@ -603,6 +604,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	);
 	slashCommandsChanged = false;
 	lastContextWindow = 0;
+	lastContextTokens = 0;
+	private systemPromptAppendix = "";
 	activeProxyKey = "";
 	activeSkipPermissions = true;
 	unregisterProxyDriver: (() => void) | null = null;
@@ -775,6 +778,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		if (this.currentModel !== next) {
 			this.currentModel = next;
 			this.lastContextWindow = 0;
+			this.lastContextTokens = 0;
 		}
 	}
 
@@ -1204,8 +1208,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				turn.steerAcceptCallbacks?.delete(prevPromptRpcId);
 			}
 			if (result.ok) {
-				// 官方 ACP 并发 session/prompt 不会回推 user_message_chunk，主动合成以消费前端插队气泡并插入正式 user 消息
-				const syntheticText = text.trim() ? text : effectiveText;
+				// 官方 ACP 并发 session/prompt 不会回推 user_message_chunk，主动合成以消费前端插队气泡并插入正式 user 消息；
+				// 纯图片插话（无文本与非图片附件）使用占位文本触发上层按已提交 steer 匹配，正式气泡正文仍沿用原空文本并保留图片附件卡片
+				const syntheticText = text.trim() ? text : effectiveText || (hasImage ? "[图片]" : "");
 				if (syntheticText && turn.sink?.onUserMessageChunk) {
 					turn.pendingSynthesizedSteers ??= [];
 					turn.pendingSynthesizedSteers.push(syntheticText.trim());
@@ -1259,6 +1264,22 @@ export class AgyAcpDriver extends BaseAgentDriver {
 
 	getContextWindow(): number | undefined {
 		return this.lastContextWindow > 0 ? this.lastContextWindow : undefined;
+	}
+
+	/** 设置当前会话追加到 Antigravity 原生系统提示词末尾的自定义指令 */
+	override setSystemPromptAppendix(appendix: string): void {
+		this.systemPromptAppendix = appendix.trim();
+	}
+
+	/** 构造官方 ACP `_meta.antigravity.systemPrompt.append` 载荷（无追加内容时返回 undefined） */
+	private buildSystemPromptMeta(overridePrompt?: string): Record<string, unknown> | undefined {
+		const append = (typeof overridePrompt === "string" ? overridePrompt : this.systemPromptAppendix).trim();
+		if (!append) return undefined;
+		return {
+			antigravity: {
+				systemPrompt: { append },
+			},
+		};
 	}
 
 	override async listModels(): Promise<Array<{ id: string; name: string }>> {
@@ -2161,6 +2182,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			let updated = false;
 			if (typeof update.used === "number" && update.used > 0) {
 				turn.contextTokens = update.used;
+				this.lastContextTokens = update.used;
 				updated = true;
 			}
 			if (typeof update.size === "number" && update.size > 0) {
@@ -2186,8 +2208,16 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		let entry = sid ? this.loadedSessions.get(sid) : undefined;
 
 		if (!sid || !entry || entry.cwd !== this.cwd) {
+			const sessionMeta = this.buildSystemPromptMeta();
 			if (sid) {
-				const resumePayload = { sessionId: sid, cwd: this.cwd, mcpServers: this.getMcpServers() };
+				const resumePayload: Record<string, unknown> = {
+					sessionId: sid,
+					cwd: this.cwd,
+					mcpServers: this.getMcpServers(),
+				};
+				if (sessionMeta) {
+					resumePayload._meta = sessionMeta;
+				}
 				try {
 					await this.sendRpc(activeProc, "session/resume", resumePayload);
 				} catch (firstErr) {
@@ -2203,10 +2233,14 @@ export class AgyAcpDriver extends BaseAgentDriver {
 					}
 				}
 			} else {
-				const created = await this.sendRpc<{ sessionId?: string }>(activeProc, "session/new", {
+				const newPayload: Record<string, unknown> = {
 					cwd: this.cwd,
 					mcpServers: this.getMcpServers(),
-				});
+				};
+				if (sessionMeta) {
+					newPayload._meta = sessionMeta;
+				}
+				const created = await this.sendRpc<{ sessionId?: string }>(activeProc, "session/new", newPayload);
 				sid = created?.sessionId ?? null;
 				if (!sid) {
 					throw new Error("ACP session/new 未返回 sessionId");
@@ -2436,14 +2470,154 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			});
 	}
 
+	/**
+	 * 从本地 transcript.jsonl 末尾读取最新一条 CHECKPOINT 记录，供官方 ACP /compact 提取完整压缩摘要
+	 */
+	private readLatestAgyCheckpoint(sessionId: string): { stepIndex: number; content: string } {
+		const transcriptPath = getAgyTranscriptPath(sessionId);
+		if (!transcriptPath || !existsSync(transcriptPath)) {
+			return { stepIndex: -1, content: "" };
+		}
+		try {
+			const lines = readFileSync(transcriptPath, "utf8").split(/\r?\n/);
+			for (let i = lines.length - 1; i >= 0; i--) {
+				const line = lines[i].trim();
+				if (!line.startsWith("{")) continue;
+				try {
+					const obj = JSON.parse(line) as { type?: string; step_index?: number; content?: string };
+					if (obj.type === "CHECKPOINT" && typeof obj.content === "string" && obj.content.trim()) {
+						return {
+							stepIndex: typeof obj.step_index === "number" ? obj.step_index : i,
+							content: obj.content.trim(),
+						};
+					}
+				} catch {}
+			}
+		} catch {}
+		return { stepIndex: -1, content: "" };
+	}
+
+	/**
+	 * 通过官方 ACP session/prompt 原位发送 `/compact` 压缩当前会话上下文，无需杀进程或拉起独立 PTY 子进程
+	 */
 	async compactSession(instructions?: string): Promise<AgyCompactResult> {
 		if (this.compactingPromise) {
 			return this.compactingPromise;
 		}
 		const run = async (): Promise<AgyCompactResult> => {
-			// 压缩前释放 ACP 会话，确保 CLI transcript 写入无锁冲突，压缩后再重新 resume
-			if (this.activeSessionId) this.loadedSessions.delete(this.activeSessionId);
-			return AgyDriver.prototype.compactSession.call(this as unknown as AgyDriver, instructions);
+			const sessionId = this.activeSessionId;
+			if (!sessionId) {
+				return { ok: false, error: "当前是空白新对话，无需压缩" };
+			}
+			if (this.activeTurns.has(sessionId)) {
+				return { ok: false, error: "当前会话正在生成中，请等待完成或停止后再压缩" };
+			}
+
+			const preCheckpoint = this.readLatestAgyCheckpoint(sessionId);
+			let tokensBefore = this.lastContextTokens > 0 ? this.lastContextTokens : undefined;
+			let firstObservedUsed: number | undefined;
+			let replyText = "";
+			let compactError: string | undefined;
+
+			const compactSink: AgentEventSink = {
+				onTextDelta: (delta) => {
+					replyText += delta;
+				},
+				onThinkingDelta: () => {},
+				onToolStart: () => {},
+				onToolEnd: () => {},
+				onTurnComplete: () => {},
+				onError: (msg) => {
+					if (!compactError) compactError = typeof msg === "string" ? msg : msg.message;
+				},
+				onContextUsageUpdate: (info) => {
+					if (typeof info.contextTokens === "number" && info.contextTokens > 0 && firstObservedUsed === undefined) {
+						firstObservedUsed = info.contextTokens;
+					}
+				},
+			};
+
+			let proc: ChildProcess;
+			let sid: string;
+			try {
+				proc = await this.ensureAcpReady();
+				({ sid, proc } = await this.prepareSession(proc, compactSink));
+			} catch (err) {
+				const msg = err instanceof Error ? err.message : String(err);
+				return { ok: false, error: `启动或恢复 Antigravity ACP 失败: ${msg}` };
+			}
+
+			const compactTurn: AcpActiveTurn = {
+				sessionId: sid,
+				sink: compactSink,
+				aborted: false,
+				completed: false,
+				hadText: false,
+				inTextBlock: false,
+				contextTokens: 0,
+				contextWindow: this.lastContextWindow,
+				seenToolStarts: new Set(),
+				seenToolEnds: new Set(),
+				pendingToolOutputs: new Map(),
+				toolCallMeta: new Map(),
+			};
+
+			const cmdText = instructions?.trim() ? `/compact ${instructions.trim()}` : "/compact";
+			this.activeTurns.set(sid, compactTurn);
+			this.clearIdleTimer();
+			try {
+				const res = await this.sendRpc<AcpPromptResponse>(
+					proc,
+					"session/prompt",
+					{
+						sessionId: sid,
+						prompt: [{ type: "text", text: cmdText }],
+					},
+					180_000,
+				);
+				compactTurn.completed = true;
+				const postCheckpoint = this.readLatestAgyCheckpoint(sid);
+				const hasNewCheckpoint = postCheckpoint.stepIndex > preCheckpoint.stepIndex && Boolean(postCheckpoint.content);
+				const trimmedReply = replyText.trim();
+				if (compactError && !hasNewCheckpoint && !trimmedReply) {
+					return { ok: false, error: compactError };
+				}
+				if (!hasNewCheckpoint && !trimmedReply) {
+					return { ok: false, error: "ACP /compact 未生成新的压缩摘要" };
+				}
+				if (tokensBefore === undefined && firstObservedUsed !== undefined) {
+					tokensBefore = firstObservedUsed;
+				}
+				const usage = res?.usage;
+				const fallbackAfter =
+					usage?.totalTokens ??
+					(usage ? (usage.inputTokens ?? 0) + (usage.cachedReadTokens ?? 0) + (usage.outputTokens ?? 0) : 0);
+				const tokensAfter =
+					(compactTurn.contextTokens ?? 0) > 0
+						? compactTurn.contextTokens
+						: fallbackAfter > 0
+							? fallbackAfter
+							: undefined;
+				if (typeof tokensAfter === "number" && tokensAfter > 0) {
+					this.lastContextTokens = tokensAfter;
+				}
+				const firstLine = trimmedReply.split(/\r?\n/).find((l) => l.trim())?.trim() ?? "";
+				return {
+					ok: true,
+					summary: firstLine,
+					checkpointSummary: hasNewCheckpoint ? postCheckpoint.content : undefined,
+					tokensBefore,
+					tokensAfter,
+				};
+			} catch (err) {
+				const msg = err instanceof Error ? err.message : String(err);
+				return { ok: false, error: `ACP /compact 执行失败: ${msg}` };
+			} finally {
+				if (this.activeTurns.get(sid) === compactTurn) {
+					this.activeTurns.delete(sid);
+				}
+				this.scheduleIdleTimer();
+			}
 		};
 		this.compactingPromise = run().finally(() => {
 			this.compactingPromise = null;
@@ -2503,10 +2677,15 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		const proc = await this.ensureAcpReady();
 		signal?.throwIfAborted?.();
 
-		const created = await this.sendRpc<{ sessionId?: string }>(proc, "session/new", {
+		const ephemeralMeta = this.buildSystemPromptMeta(systemPrompt);
+		const ephemeralNewPayload: Record<string, unknown> = {
 			cwd: qaCwd,
 			mcpServers: [],
-		});
+		};
+		if (ephemeralMeta) {
+			ephemeralNewPayload._meta = ephemeralMeta;
+		}
+		const created = await this.sendRpc<{ sessionId?: string }>(proc, "session/new", ephemeralNewPayload);
 		const sid = created?.sessionId;
 		if (!sid) {
 			throw new Error("ACP 随手问创建临时会话失败");
@@ -2540,12 +2719,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			}
 		}
 
-		// 构造单次 prompt 内容块（拼接系统提示、多轮历史和附件/图片）
+		// 构造单次 prompt 内容块（systemPrompt 已通过官方 _meta.antigravity.systemPrompt.append 注入，这里仅拼历史和附件/图片）
 		const promptBlocks: AcpContentBlock[] = [];
 		const textParts: string[] = [];
-		if (typeof systemPrompt === "string" && systemPrompt.trim()) {
-			textParts.push(`[System Instructions]\n${systemPrompt.trim()}`);
-		}
 		if (messages.length > 1) {
 			const historyLines: string[] = [];
 			for (const m of messages.slice(0, -1)) {

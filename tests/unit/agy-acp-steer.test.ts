@@ -215,4 +215,155 @@ describe("AgyAcpDriver.steerTurn (官方 ACP 并发 session/prompt)", () => {
 		const { sid } = setupActiveTurn(driver);
 		expect((await driver.steerTurn(sid, "   ")).ok).toBe(false);
 	});
+
+	it("纯图片插话（无文本）在接管成功后触发 [图片] 占位回流以即时消费前端插队气泡", async () => {
+		const driver = new AgyAcpDriver(process.cwd());
+		const { d, sid, rpc1, onUserMessageChunk } = setupActiveTurn(driver);
+
+		const rpc2 = createDeferred<Record<string, unknown>>();
+		const sendRpcSpy = vi.spyOn(d, "sendRpc").mockImplementation(() => {
+			d.nextRpcId += 1;
+			queueMicrotask(() => rpc1.resolve({ stopReason: "end_turn" }));
+			return rpc2.promise;
+		});
+
+		const res = await driver.steerTurn(sid, "", [
+			{
+				name: "test.png",
+				path: "test.png",
+				mimeType: "image/png",
+				imageData: "data:image/png;base64,iVBORw0KGgo=",
+			},
+		]);
+
+		expect(res).toEqual({ ok: true });
+		expect(onUserMessageChunk).toHaveBeenCalledTimes(1);
+		expect(onUserMessageChunk).toHaveBeenCalledWith("[图片]");
+		const [, method, rawParams] = sendRpcSpy.mock.calls[0];
+		const params = rawParams as Record<string, unknown>;
+		expect(method).toBe("session/prompt");
+		expect((params.prompt as Array<{ type: string }>).some((b) => b.type === "image")).toBe(true);
+
+		rpc2.resolve({ stopReason: "end_turn" });
+		await Promise.resolve();
+	});
+});
+
+describe("AgyAcpDriver 官方 ACP compactSession 与 systemPrompt.append", () => {
+	it("compactSession 通过原 ACP 连接发送 /compact 并提取摘要与 token 变化，且不重启常驻进程", async () => {
+		const driver = new AgyAcpDriver(process.cwd());
+		const d = driver as unknown as {
+			activeSessionId: string | null;
+			activeProcess: Record<string, unknown> | null;
+			activeTurns: Map<string, Record<string, unknown>>;
+			lastContextTokens: number;
+			ensureAcpReady: () => Promise<Record<string, unknown>>;
+			prepareSession: (proc: Record<string, unknown>, sink: unknown) => Promise<{ sid: string; proc: Record<string, unknown> }>;
+			sendRpc: (proc: unknown, method: string, params: Record<string, unknown>, timeoutMs?: number) => Promise<Record<string, unknown>>;
+			dispatchSessionUpdate: (update: Record<string, unknown>, turn: Record<string, unknown>) => void;
+		};
+
+		// 空白会话直接返回失败
+		expect((await driver.compactSession()).ok).toBe(false);
+
+		const fakeProc = { exitCode: null, killed: false, pid: 43210 };
+		d.activeSessionId = "sid-compact-1";
+		d.activeProcess = fakeProc;
+		d.lastContextTokens = 48000;
+
+		vi.spyOn(d, "ensureAcpReady").mockResolvedValue(fakeProc);
+		vi.spyOn(d, "prepareSession").mockResolvedValue({ sid: "sid-compact-1", proc: fakeProc });
+		const sendRpcSpy = vi.spyOn(d, "sendRpc").mockImplementation(async (_proc, method, params) => {
+			expect(method).toBe("session/prompt");
+			expect(params).toEqual({
+				sessionId: "sid-compact-1",
+				prompt: [{ type: "text", text: "/compact 保留关键结论" }],
+			});
+			const turn = d.activeTurns.get("sid-compact-1");
+			expect(turn).toBeDefined();
+			d.dispatchSessionUpdate(
+				{ sessionUpdate: "agent_message_chunk", content: { text: "上下文已压缩，保留关键结论。" } },
+				turn!,
+			);
+			d.dispatchSessionUpdate({ sessionUpdate: "usage_update", used: 12500, size: 1048576 }, turn!);
+			return { stopReason: "end_turn", usage: { inputTokens: 12000, outputTokens: 500, totalTokens: 12500 } };
+		});
+
+		const res = await driver.compactSession("保留关键结论");
+		expect(sendRpcSpy).toHaveBeenCalledTimes(1);
+		expect(res.ok).toBe(true);
+		expect(res.summary).toBe("上下文已压缩，保留关键结论。");
+		expect(res.tokensBefore).toBe(48000);
+		expect(res.tokensAfter).toBe(12500);
+		expect(d.activeTurns.has("sid-compact-1")).toBe(false);
+		expect(d.lastContextTokens).toBe(12500);
+	});
+
+	it("setSystemPromptAppendix 与 runEphemeralPrompt 均通过 _meta.antigravity.systemPrompt.append 传递系统提示词", async () => {
+		const driver = new AgyAcpDriver(process.cwd());
+		const d = driver as unknown as {
+			activeProcess: Record<string, unknown> | null;
+			ensureAcpReady: () => Promise<Record<string, unknown>>;
+			sendRpc: (proc: unknown, method: string, params: Record<string, unknown>, timeoutMs?: number) => Promise<Record<string, unknown>>;
+			prepareSession: (proc: Record<string, unknown>, sink: unknown) => Promise<{ sid: string; proc: Record<string, unknown> }>;
+			dispatchSessionUpdate: (update: Record<string, unknown>, turn: Record<string, unknown>) => void;
+			activeTurns: Map<string, Record<string, unknown>>;
+		};
+		const fakeProc = { exitCode: null, killed: false, pid: 54321 };
+		d.activeProcess = fakeProc;
+		vi.spyOn(d, "ensureAcpReady").mockResolvedValue(fakeProc);
+
+		driver.setSystemPromptAppendix("请始终使用中文回复");
+		const sendRpcSpy = vi.spyOn(d, "sendRpc").mockImplementation(async (_proc, method, params) => {
+			if (method === "session/new") {
+				return { sessionId: "sid-sys-1" };
+			}
+			if (method === "session/prompt") {
+				const turn = d.activeTurns.get("sid-sys-1");
+				if (turn) {
+					d.dispatchSessionUpdate({ sessionUpdate: "agent_message_chunk", content: { text: "OK" } }, turn);
+				}
+				return { stopReason: "end_turn" };
+			}
+			return {};
+		});
+
+		// 1. 主会话 prepareSession -> session/new 携带 _meta.antigravity.systemPrompt.append
+		await d.prepareSession(fakeProc, {
+			onTextDelta: () => {},
+			onThinkingDelta: () => {},
+			onToolStart: () => {},
+			onToolEnd: () => {},
+			onTurnComplete: () => {},
+			onError: () => {},
+		});
+		const firstNewCall = sendRpcSpy.mock.calls.find((c) => c[1] === "session/new");
+		expect(firstNewCall?.[2]).toMatchObject({
+			_meta: {
+				antigravity: {
+					systemPrompt: { append: "请始终使用中文回复" },
+				},
+			},
+		});
+
+		// 2. 临时会话 runEphemeralPrompt -> 通过 _meta.antigravity.systemPrompt.append 传递，正文不拼 [System Instructions]
+		sendRpcSpy.mockClear();
+		const ephemeralRes = await driver.runEphemeralPrompt({
+			messages: [{ role: "user", content: "生成提交信息" }],
+			systemPrompt: "只输出一行英文 commit message",
+		});
+		expect(ephemeralRes.text).toBe("OK");
+		const ephNewCall = sendRpcSpy.mock.calls.find((c) => c[1] === "session/new");
+		expect(ephNewCall?.[2]).toMatchObject({
+			_meta: {
+				antigravity: {
+					systemPrompt: { append: "只输出一行英文 commit message" },
+				},
+			},
+		});
+		const ephPromptCall = sendRpcSpy.mock.calls.find((c) => c[1] === "session/prompt");
+		const promptText = ((ephPromptCall?.[2].prompt as Array<{ text?: string }>) ?? [])[0]?.text ?? "";
+		expect(promptText).not.toContain("[System Instructions]");
+		expect(promptText).toContain("生成提交信息");
+	});
 });
