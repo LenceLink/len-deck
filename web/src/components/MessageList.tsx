@@ -59,6 +59,7 @@ import { SelectionQuoteButton } from "./SelectionQuoteButton";
 import { CompactionBanner, LazyToolCluster, QueuedMessage } from "./MessageListWidgets";
 import { appSend } from "../app-globals";
 import { resolveMessageIdForJump } from "../session-url";
+import { isEchoMessageId } from "../optimistic-queue";
 import { TurnDiffSummaryCard } from "./TurnDiffSummaryCard";
 
 const EMPTY_LIVE = new Map<string, { toolName: string; text: string }>();
@@ -205,6 +206,29 @@ export function MessageList({
 		() => (visibleStreamingMessage ? [...liveMessages, visibleStreamingMessage] : liveMessages),
 		[liveMessages, visibleStreamingMessage],
 	);
+	const lastMessage = messages[messages.length - 1];
+	// 空闲态刚发送普通消息时，前端会立即插入 echo- 乐观用户气泡；
+	// 此时同步提前渲染 StreamingWaitLine，避免服务端 isStreaming 到达后突然插入工作块导致消息列表向上跳动。
+	const hasOptimisticPendingTurn =
+		!state.isStreaming &&
+		!state.compaction &&
+		!visibleStreamingMessage &&
+		lastMessage?.role === "user" &&
+		isEchoMessageId(lastMessage.id);
+	const showStreamingWaitLine =
+		hasOptimisticPendingTurn ||
+		(state.isStreaming &&
+			(messages.length === 0 ||
+				((lastMessage?.role === "user" || lastMessage?.role === "custom") && !visibleStreamingMessage)));
+	const streamingWaitStartedAt = hasOptimisticPendingTurn
+		? typeof lastMessage?.timestamp === "number"
+			? lastMessage.timestamp
+			: undefined
+		: typeof state.turnTiming?.startedAt === "number"
+			? state.turnTiming.startedAt
+			: typeof lastMessage?.timestamp === "number"
+				? lastMessage.timestamp
+				: undefined;
 	const toolResults = useMemo(() => {
 		const m = new Map<string, UiMessage>();
 		for (const msg of liveMessages) {
@@ -1252,28 +1276,19 @@ export function MessageList({
 						</div>
 					)}
 					{state.compaction && <CompactionBanner compaction={state.compaction} />}
-					{state.isStreaming &&
-						(messages.length === 0 ||
-							((messages[messages.length - 1]?.role === "user" || messages[messages.length - 1]?.role === "custom") &&
-								!visibleStreamingMessage)) && (
-							<StreamingWaitLine
-								startedAt={
-									typeof state.turnTiming?.startedAt === "number"
-										? state.turnTiming.startedAt
-										: typeof messages[messages.length - 1]?.timestamp === "number"
-											? messages[messages.length - 1]?.timestamp
-											: undefined
-								}
-								model={
-									fallbackModel ??
-									(state.model
-										? state.model.provider && !state.model.id.includes("/")
-											? `${state.model.provider}/${state.model.id}`
-											: state.model.id
-										: null)
-								}
-							/>
-						)}
+					{showStreamingWaitLine && (
+						<StreamingWaitLine
+							startedAt={streamingWaitStartedAt}
+							model={
+								fallbackModel ??
+								(state.model
+									? state.model.provider && !state.model.id.includes("/")
+										? `${state.model.provider}/${state.model.id}`
+										: state.model.id
+									: null)
+							}
+						/>
+					)}
 					{(state.queue.entries?.steering ?? state.queue.steering).map((item, i) => {
 						const isObj = typeof item !== "string";
 						const text = isObj ? item.text : item;
