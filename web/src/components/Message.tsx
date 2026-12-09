@@ -572,6 +572,8 @@ export const Message = memo(function Message({
 		}));
 
 	const onMsgContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+		// React portal（复制下拉、复制文本浮层等）会把事件冒泡回组件树，只处理消息卡片 DOM 内的右键
+		if (!(e.target instanceof Node) || !e.currentTarget.contains(e.target)) return;
 		const el = e.target;
 		if (el instanceof Element && el.closest("a, input, textarea, [contenteditable='true']")) return;
 		const sel = window.getSelection?.();

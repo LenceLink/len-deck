@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { Message } from "../../web/src/components/Message";
 import { LanguageProvider } from "../../web/src/i18n";
 import { setAppSend } from "../../web/src/app-globals";
+import { getContextMenu, resetContextMenu } from "../../web/src/context-menu-state";
 import type { UiSlotEntry } from "../../web/src/ui-slots";
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -52,6 +53,7 @@ afterEach(() => {
 	if (root) act(() => root.unmount());
 	document.body.replaceChildren();
 	setAppSend(null);
+	resetContextMenu();
 	vi.clearAllMocks();
 	vi.unstubAllGlobals();
 });
@@ -160,4 +162,30 @@ it("all action buttons have immediate portal tooltips without native title attri
 	expect(container.querySelector('[role="menu"]')).toBeNull();
 	act(() => document.body.dispatchEvent(new MouseEvent("mousedown", { bubbles: true })));
 	expect(document.querySelector('[role="menu"]')).toBeNull();
+});
+
+it("复制文本浮层内右键不触发消息右键菜单", () => {
+	mount();
+	click(".msg-copy-caret-btn");
+	const menuItems = document.body.querySelectorAll<HTMLElement>(".msg-copy-menu-item");
+	expect(menuItems).toHaveLength(4);
+	act(() => menuItems[3]!.click());
+
+	const overlay = document.body.querySelector<HTMLElement>(".msg-select-overlay");
+	expect(overlay).not.toBeNull();
+	act(() =>
+		overlay!
+			.querySelector(".msg-select-content")!
+			.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 30 })),
+	);
+	expect(getContextMenu()).toBeNull();
+});
+
+it("消息正文右键仍正常打开消息右键菜单", () => {
+	mount();
+	const body = container.querySelector<HTMLElement>(".msg-body")!;
+	act(() =>
+		body.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 20, clientY: 30 })),
+	);
+	expect(getContextMenu()?.slot).toBe("contextmenu.message");
 });
