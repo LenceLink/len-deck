@@ -277,4 +277,36 @@ describe("agy-acp 通用工具输出回填", () => {
 		expect(turn.seenToolEnds.has("call_read_544")).toBe(true);
 		expect(turn.seenToolEnds.has("call_cmd_running")).toBe(false);
 	});
+
+	it("findLatestToolOutput 支持 transcript.jsonl 中带二次 JSON 字符串引号的标量入参回填", () => {
+		const convId = "conv-json-quoted-args";
+		writeTranscript(tempHome, convId, [
+			{ step_index: 1, type: "USER_INPUT", content: "<USER_REQUEST>\nquota\n</USER_REQUEST>" },
+			{
+				step_index: 2,
+				type: "PLANNER_RESPONSE",
+				tool_calls: [
+					{
+						name: "search_web",
+						args: { query: JSON.stringify("Oracle Cloud Always Free VM.Standard.A1.Flex") },
+					},
+				],
+			},
+			{
+				step_index: 3,
+				type: "GENERIC",
+				content:
+					"Created At: 2026-12-09T17:25:52+08:00\nCompleted At: 2026-12-09T17:25:55+08:00\nThe search returned Always Free quota details.",
+			},
+		]);
+
+		expect(
+			findLatestToolOutput(convId, "search_web", {
+				query: "Oracle Cloud Always Free VM.Standard.A1.Flex",
+			}),
+		).toEqual({
+			found: true,
+			output: "The search returned Always Free quota details.",
+		});
+	});
 });

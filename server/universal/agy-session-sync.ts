@@ -1602,7 +1602,8 @@ export function findLatestToolOutput(
 		if (st?.type === "PLANNER_RESPONSE" && Array.isArray(st.tool_calls)) {
 			for (const tc of st.tool_calls) {
 				if (tc && tc.name) {
-					const tcArgs = tc.args && typeof tc.args === "object" ? (tc.args as Record<string, unknown>) : {};
+					// transcript.jsonl 中标量入参常带一层 JSON 字符串引号（如 "\"query\""），需与解析路径保持一致先做归一化
+					const tcArgs = normalizeToolArgs(tc.args);
 					pendingCalls.push({ name: String(tc.name), args: tcArgs });
 				}
 			}
