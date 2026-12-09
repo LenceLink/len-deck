@@ -205,14 +205,14 @@ it("复制文本浮层触摸事件不冒泡到消息列表滚动容器", () => {
 	expect(touchMove).not.toHaveBeenCalled();
 });
 
-it("复制文本浮层纯文本模式使用只读 textarea 承载长文本", () => {
+it("复制文本浮层纯文本模式使用可原生选择的 div 承载文本", () => {
 	mount();
 	click(".msg-copy-caret-btn");
 	const menuItems = document.body.querySelectorAll<HTMLElement>(".msg-copy-menu-item");
 	act(() => menuItems[3]!.click());
 
-	const textarea = document.body.querySelector<HTMLTextAreaElement>(".msg-select-textarea");
-	expect(textarea).not.toBeNull();
-	expect(textarea!.readOnly).toBe(true);
-	expect(textarea!.value).toContain("Original question");
+	const content = document.body.querySelector<HTMLElement>(".msg-select-content");
+	expect(content).not.toBeNull();
+	expect(content!.tagName).toBe("DIV");
+	expect(content!.textContent).toContain("Original question");
 });
