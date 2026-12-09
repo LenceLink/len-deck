@@ -1336,7 +1336,7 @@
 	}
 
 	html.kbd-dismiss-anim .app {
-		transition: padding-bottom 240ms cubic-bezier(0.22, 1, 0.36, 1);
+		transition: padding-bottom 300ms cubic-bezier(0.22, 1, 0.36, 1);
 	}
 
 	.layout {
