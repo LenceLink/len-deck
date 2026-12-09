@@ -193,6 +193,10 @@ export function reduceDomainAction(state: ChatState, action: Action): ChatState 
 			return { ...state, skillMarketResult: action.result };
 		case "skill_content_result":
 			return { ...state, skillContentResult: action.result };
+		case "engine_rules_result":
+			return { ...state, engineRules: action.state };
+		case "engine_rule_content_result":
+			return { ...state, engineRuleContent: action.result };
 		case "bg_servers":
 			return { ...state, bgServers: action.servers };
 		case "project_scripts":

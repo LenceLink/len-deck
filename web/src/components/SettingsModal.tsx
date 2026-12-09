@@ -63,6 +63,7 @@ import type {
 } from "../types";
 import { SchedulerPanel } from "./SchedulerPanel";
 import { SoundSettingsPanel, TtsSettingsPanel } from "./SoundSettings";
+import { RulesPanel, type EngineRuleContentState } from "./settings/RulesPanel";
 import { NotifyToggle } from "./NotifyToggle";
 import { playSound, type SoundSettings } from "../sounds";
 import { speak, type TtsSettings } from "../tts";
@@ -191,6 +192,8 @@ interface SettingsModalProps {
 			content: string;
 			error?: string;
 		} | null;
+		engineRules?: import("../types").UiEngineRulesState | null;
+		engineRuleContent?: EngineRuleContentState | null;
 	};
 	terminal: SettingsTerminalBridge;
 	onSwitchToTerminal: () => void;
@@ -208,6 +211,7 @@ export { OFFICIAL_PLUGIN_CATALOG_URL, OFFICIAL_PLUGINS_REPO_URL, pluginOfficialU
 type SettingsTab =
 	| "models"
 	| "prompt"
+	| "rules"
 	| "quick-ask"
 	| "bots"
 	| "prompt-history"
@@ -576,6 +580,16 @@ function LoadedSettingsModal({
 				]
 			: []),
 		...(isPi || isDsh ? [{ id: "prompt" as const, icon: <FiFileText />, label: t("settingsSystemPrompt") }] : []),
+		...(isPi
+			? [
+					{
+						id: "rules" as const,
+						icon: <FiFileText />,
+						label: t("settingsRules"),
+						count: chat.engineRules?.rules.length || undefined,
+					},
+				]
+			: []),
 		{ id: "quick-ask" as const, icon: <FiMessageSquare />, label: t("quickAskSettingsTitle") },
 		...(isPi ? [{ id: "bots" as const, icon: <FiCpu />, label: t("settingsBotsTitle") }] : []),
 		{
@@ -746,6 +760,7 @@ function LoadedSettingsModal({
 	const TAB_GROUPS: Record<string, "core" | "tools" | "ui" | "advanced"> = {
 		models: "core",
 		prompt: "core",
+		rules: "core",
 		"quick-ask": "core",
 		bots: "core",
 		presets: "core",
@@ -1402,6 +1417,20 @@ function LoadedSettingsModal({
 						)}
 
 						{tab === "quick" && <QuickRepliesTab settings={settings} setPartial={setPartial} />}
+
+						{tab === "rules" && isPi && (
+							<RulesPanel
+								engineId={engine?.startsWith("agy") ? "agy" : "pi"}
+								rulesState={chat.engineRules ?? null}
+								ruleContent={chat.engineRuleContent ?? null}
+								onList={() => appSend({ type: "engine_rules_list" })}
+								onRead={(scope, name) => appSend({ type: "engine_rule_read", scope, name })}
+								onSave={(scope, content, name, prevName) =>
+									appSend({ type: "engine_rule_save", scope, name, content, prevName })
+								}
+								onDelete={(scope, name) => appSend({ type: "engine_rule_delete", scope, name })}
+							/>
+						)}
 
 						{(tab === "skills" || tab === "dsh-extensions") && (
 							<SkillsExtensionsTab

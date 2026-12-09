@@ -291,6 +291,24 @@ export type Action =
 			type: "skill_content_result";
 			result: { ok: boolean; skillId: string; content: string; error?: string };
 	  }
+	| { type: "engine_rules_result"; state: import("../types.js").UiEngineRulesState }
+	| {
+			type: "engine_rule_content_result";
+			result: {
+				ok: boolean;
+				engine: import("../types.js").RuleEngineId;
+				scope: import("../types.js").EngineRuleScope;
+				name: string;
+				filePath: string;
+				resolvedPath?: string;
+				content: string;
+				trigger: import("../types.js").AgyRuleTrigger;
+				description: string;
+				globs: string;
+				body: string;
+				error?: string;
+			};
+	  }
 	| { type: "bg_servers"; servers: BgServer[] }
 	| { type: "project_scripts"; cwd: string; scripts: Record<string, string> }
 	| { type: "scheduler_tasks"; tasks: SchedulerTaskView[] }

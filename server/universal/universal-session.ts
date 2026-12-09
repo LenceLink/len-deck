@@ -147,6 +147,7 @@ import {
 	readLocalSkillInstruction,
 	uninstallEngineSkill,
 } from "../domains/engine-skill-config.js";
+import { listEngineRules, readEngineRule, executeEngineRulesMutation } from "../domains/engine-rules-config.js";
 import {
 	scanAtMentions,
 	createAttachmentUiMessages,
@@ -7295,6 +7296,10 @@ export class UniversalSession implements DispatchSession {
 			error: res.error,
 		});
 	}
+	async listEngineRules() { this.send({ type: "engine_rules_result", state: listEngineRules({ engine: this.driver.id === "agy" ? "agy" : "pi", cwd: this.cwd, agentDir: this.agentDir }) }); }
+	async readEngineRule(scope: import("../protocol.js").EngineRuleScope, name?: string) { this.send({ type: "engine_rule_content_result", ...readEngineRule({ engine: this.driver.id === "agy" ? "agy" : "pi", cwd: this.cwd, agentDir: this.agentDir, scope, name }) }); }
+	async saveEngineRule(scope: import("../protocol.js").EngineRuleScope, content: string, name?: string, prevName?: string) { executeEngineRulesMutation({ action: "save", engine: this.driver.id === "agy" ? "agy" : "pi", cwd: this.cwd, agentDir: this.agentDir, scope, name, content, prevName, send: (m) => this.send(m) }); }
+	async deleteEngineRule(scope: "global" | "project", name: string) { executeEngineRulesMutation({ action: "delete", engine: this.driver.id === "agy" ? "agy" : "pi", cwd: this.cwd, agentDir: this.agentDir, scope, name, send: (m) => this.send(m) }); }
 
 	private getLiveSubagentsCount(): number {
 		let count = 0;

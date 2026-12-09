@@ -120,6 +120,8 @@ function makeChatState(overrides: Partial<ChatState> = {}): ChatState {
 		mcpMarketResult: null,
 		skillMarketResult: null,
 		skillContentResult: null,
+		engineRules: null,
+		engineRuleContent: null,
 		transition: null,
 		sandboxDiff: null,
 		optimisticQueue: createOptimisticQueueTracker(),

@@ -1880,6 +1880,7 @@
 	"settingsViewToolsSchemaEmpty": "会话尚未就绪，暂无工具 schema。",
 	"settingsPromptContextTotal": "合计: {n} tokens",
 	"settingsSkills": "技能",
+	"settingsRules": "规则",
 	"settingsReview": "目标审查",
 	"settingsReviewDesc": "为独立的目标审查会话配置额外提示词和技能；不会改变主会话设置。",
 	"settingsReviewSkills": "审查可用技能",

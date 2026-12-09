@@ -27,6 +27,7 @@ import {
 	saveEngineMcpServer,
 	toggleEngineMcpServer,
 } from "./domains/engine-mcp-config.js";
+import { listEngineRules, readEngineRule, executeEngineRulesMutation } from "./domains/engine-rules-config.js";
 import { getCachedBiliSamples, mergeBiliInternalSteps, prefetchBiliCacheSamples } from "./domains/bili-samples.js";
 import { buildPiEngineChrome } from "./domains/engine-chrome.js";
 import { observeExtensionHooks, piHookObserver } from "./domains/hook-observer.js";
@@ -10498,6 +10499,48 @@ export class ClientSession {
 			skillId: res.skillId,
 			content: res.content,
 			error: res.error,
+		});
+	}
+
+	async listEngineRules() {
+		this.emit({
+			type: "engine_rules_result",
+			state: listEngineRules({ engine: "pi", cwd: this.cwd, agentDir: this.agentDir }),
+		});
+	}
+	async readEngineRule(scope: import("./protocol.js").EngineRuleScope, name?: string) {
+		this.emit({
+			type: "engine_rule_content_result",
+			...readEngineRule({ engine: "pi", cwd: this.cwd, agentDir: this.agentDir, scope, name }),
+		});
+	}
+	async saveEngineRule(
+		scope: import("./protocol.js").EngineRuleScope,
+		content: string,
+		name?: string,
+		prevName?: string,
+	) {
+		executeEngineRulesMutation({
+			action: "save",
+			engine: "pi",
+			cwd: this.cwd,
+			agentDir: this.agentDir,
+			scope,
+			name,
+			content,
+			prevName,
+			send: (m) => this.emit(m),
+		});
+	}
+	async deleteEngineRule(scope: "global" | "project", name: string) {
+		executeEngineRulesMutation({
+			action: "delete",
+			engine: "pi",
+			cwd: this.cwd,
+			agentDir: this.agentDir,
+			scope,
+			name,
+			send: (m) => this.emit(m),
 		});
 	}
 

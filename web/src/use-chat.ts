@@ -184,6 +184,8 @@ export function useChat() {
 		mcpMarketResult: null,
 		skillMarketResult: null,
 		skillContentResult: null,
+		engineRules: null,
+		engineRuleContent: null,
 		dshPresets: null,
 		dshPermission: null,
 		claudePermission: null,

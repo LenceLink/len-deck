@@ -1126,6 +1126,18 @@ export function handleSettingsMessage(
 		case "fetch_skill_content":
 			void cs.fetchSkillContent?.(msg.repo, msg.skillId, msg.engine);
 			return true;
+		case "engine_rules_list":
+			void cs.listEngineRules?.();
+			return true;
+		case "engine_rule_read":
+			void cs.readEngineRule?.(msg.scope, msg.name);
+			return true;
+		case "engine_rule_save":
+			void cs.saveEngineRule?.(msg.scope, msg.content, msg.name, msg.prevName);
+			return true;
+		case "engine_rule_delete":
+			void cs.deleteEngineRule?.(msg.scope, msg.name);
+			return true;
 		default:
 			return false;
 	}

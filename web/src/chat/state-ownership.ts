@@ -89,6 +89,8 @@ export const CHAT_STATE_OWNERSHIP: Record<keyof ChatState, StateOwnershipScope> 
 	mcpMarketResult: "host",
 	skillMarketResult: "host",
 	skillContentResult: "host",
+	engineRules: "engine",
+	engineRuleContent: "engine",
 
 	// ── Engine 级（切引擎时统一重置） ──
 	engine: "engine",

@@ -76,6 +76,14 @@ export const pluginWsHandlers: Record<string, WsMessageHandler> = {
 		ctx.dispatch({ type: "skill_content_result", result: raw as MsgOf<"skill_content_result"> });
 	},
 
+	engine_rules_result: (raw, ctx) => {
+		ctx.dispatch({ type: "engine_rules_result", state: (raw as MsgOf<"engine_rules_result">).state });
+	},
+
+	engine_rule_content_result: (raw, ctx) => {
+		ctx.dispatch({ type: "engine_rule_content_result", result: raw as MsgOf<"engine_rule_content_result"> });
+	},
+
 	bg_servers: (raw, ctx) => {
 		ctx.dispatch({ type: "bg_servers", servers: (raw as MsgOf<"bg_servers">).servers });
 	},

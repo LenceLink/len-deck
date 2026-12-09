@@ -387,6 +387,15 @@ export interface DispatchSession {
 	fetchMcpMarket?(source?: string, query?: string, page?: number, refresh?: boolean): Promise<void>;
 	fetchSkillMarket?(repo?: string, refresh?: boolean): Promise<void>;
 	fetchSkillContent?(repo: string, skillId: string, engine?: import("./protocol.js").SkillEngineId): Promise<void>;
+	listEngineRules?(): Promise<void>;
+	readEngineRule?(scope: import("./protocol.js").EngineRuleScope, name?: string): Promise<void>;
+	saveEngineRule?(
+		scope: import("./protocol.js").EngineRuleScope,
+		content: string,
+		name?: string,
+		prevName?: string,
+	): Promise<void>;
+	deleteEngineRule?(scope: "global" | "project", name: string): Promise<void>;
 	exportPreset(msg: Extract<ClientMessage, { type: "preset_export" }>): Promise<void>;
 	importPreset(msg: Extract<ClientMessage, { type: "preset_import" }>): Promise<void>;
 	importPresetFromUrl(msg: Extract<ClientMessage, { type: "preset_import_url" }>): Promise<void>;

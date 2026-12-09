@@ -138,6 +138,25 @@ export type ServerCoreMessage =
 			error?: string;
 	  }
 	| {
+			type: "engine_rules_result";
+			state: import("./extensions.js").UiEngineRulesState;
+	  }
+	| {
+			type: "engine_rule_content_result";
+			ok: boolean;
+			engine: import("./extensions.js").RuleEngineId;
+			scope: import("./extensions.js").EngineRuleScope;
+			name: string;
+			filePath: string;
+			resolvedPath?: string;
+			content: string;
+			trigger: import("./extensions.js").AgyRuleTrigger;
+			description: string;
+			globs: string;
+			body: string;
+			error?: string;
+	  }
+	| {
 			type: "ready";
 			clientId: string;
 			serverVersion: string;

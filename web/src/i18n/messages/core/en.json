@@ -1880,6 +1880,7 @@
 	"settingsViewToolsSchemaEmpty": "Session not ready yet — no tools schema available.",
 	"settingsPromptContextTotal": "Total: {n} tokens",
 	"settingsSkills": "Skills",
+	"settingsRules": "Rules",
 	"settingsReview": "Goal review",
 	"settingsReviewDesc": "Configure extra instructions and skills for the isolated goal-review session; the main session is unaffected.",
 	"settingsReviewSkills": "Skills available to review",

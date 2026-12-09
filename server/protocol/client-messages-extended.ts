@@ -177,6 +177,24 @@ export type ClientExtendedMessage =
 			skillId: string;
 			engine?: import("./extensions.js").SkillEngineId;
 	  }
+	| { type: "engine_rules_list" }
+	| {
+			type: "engine_rule_read";
+			scope: import("./extensions.js").EngineRuleScope;
+			name?: string;
+	  }
+	| {
+			type: "engine_rule_save";
+			scope: import("./extensions.js").EngineRuleScope;
+			name?: string;
+			content: string;
+			prevName?: string;
+	  }
+	| {
+			type: "engine_rule_delete";
+			scope: "global" | "project";
+			name: string;
+	  }
 	| { type: "plugin_settings"; pluginId: string; values: Record<string, unknown> }
 	| {
 			type: "plugin_catalog_add";

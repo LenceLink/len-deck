@@ -17,6 +17,39 @@ export interface UiSkillInfo {
 	removable?: boolean;
 }
 
+export type AgyRuleTrigger = "always_on" | "model_decision" | "glob" | "manual";
+
+export type RuleEngineId = "pi" | "agy";
+
+export type EngineRuleScope = "global" | "project" | "primary";
+
+export interface UiEngineRuleInfo {
+	name: string;
+	fileName: string;
+	scope: "global" | "project";
+	filePath: string;
+	resolvedPath?: string;
+	trigger: AgyRuleTrigger;
+	description: string;
+	globs?: string;
+	size: number;
+	pinned?: boolean;
+}
+
+export interface UiEngineRulesState {
+	engine: RuleEngineId;
+	globalDir: string;
+	projectDir: string;
+	primaryFile: {
+		name: string;
+		path: string;
+		resolvedPath?: string;
+		exists: boolean;
+		size: number;
+	};
+	rules: UiEngineRuleInfo[];
+}
+
 export interface UiExtensionInfo {
 	id: string;
 	name: string;

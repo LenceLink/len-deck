@@ -389,6 +389,21 @@ export interface ChatState {
 		content: string;
 		error?: string;
 	} | null;
+	engineRules: import("../types.js").UiEngineRulesState | null;
+	engineRuleContent: {
+		ok: boolean;
+		engine: import("../types.js").RuleEngineId;
+		scope: import("../types.js").EngineRuleScope;
+		name: string;
+		filePath: string;
+		resolvedPath?: string;
+		content: string;
+		trigger: import("../types.js").AgyRuleTrigger;
+		description: string;
+		globs: string;
+		body: string;
+		error?: string;
+	} | null;
 	transition: WorkspaceTransitionState | null;
 	sandboxDiff: SandboxDiffView | null;
 	optimisticQueue: OptimisticQueueTracker;
