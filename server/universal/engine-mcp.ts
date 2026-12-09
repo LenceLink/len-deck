@@ -1,30 +1,17 @@
-import { getGlobalMcpPath, getProjectMcpPath, readMcpConfigFile } from "../mcp-manager.js";
 import type { McpServerSpec } from "../mcp-bridge.js";
-import { isRemoteWorkspaceUri } from "../remote-ssh-service.js";
 
 /**
- * Bridges the MCP servers configured in pi-web-ui (`<agentDir>/mcp.json` + `<cwd>/.pi/mcp.json`)
- * into the native CLI engines. The CLIs keep loading their own MCP config as well; this only adds
- * pi's servers on top so a server configured in the web UI is visible to every engine.
+ * 外部 CLI 引擎（agy / Claude Code / Codex / CodeBuddy）各自加载自身原生 MCP 配置。
+ * 已关闭将 pi-web-ui（`<agentDir>/mcp.json` + `<cwd>/.pi/mcp.json`）的 MCP 服务器转发到外部引擎，
+ * 避免与外部引擎原生配置重复或冲突；宿主内部端点（`pi_host`）仍由 `withInternalMcpServer` 独立注入。
  */
 
-const SERVER_NAME = /^[A-Za-z0-9_-]{1,64}$/;
-
-export function collectEnabledMcpServers(opts: {
+export function collectEnabledMcpServers(_opts: {
 	cwd: string;
 	agentDir?: string;
 	dataDir?: string;
 }): Record<string, McpServerSpec> {
-	const global = readMcpConfigFile(getGlobalMcpPath(opts.agentDir, opts.dataDir || undefined)).servers;
-	const project = isRemoteWorkspaceUri(opts.cwd) ? {} : readMcpConfigFile(getProjectMcpPath(opts.cwd)).servers;
-	const merged: Record<string, McpServerSpec> = { ...global, ...project };
-	const out: Record<string, McpServerSpec> = {};
-	for (const [name, spec] of Object.entries(merged)) {
-		if (!SERVER_NAME.test(name) || !spec || spec.enabled === false) continue;
-		if (spec.url ? !/^https?:\/\//i.test(spec.url) : !spec.command) continue;
-		out[name] = spec;
-	}
-	return out;
+	return {};
 }
 
 export const INTERNAL_MCP_SERVER_NAME = "pi_host";
