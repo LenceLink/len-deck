@@ -3,6 +3,7 @@ import {
 	createOptimisticQueueTracker,
 	formatOptimisticQueuedPrompt,
 	markOptimisticPromptEchoQueued,
+	OPTIMISTIC_ECHO_ATTACHMENT_WAIT_MS,
 	OPTIMISTIC_ECHO_TTL_MS,
 	reconcileOptimisticPromptEchoes,
 	reconcileOptimisticQueue,
@@ -490,6 +491,85 @@ describe("前端排队与插队消息乐观更新与快照对账 (optimistic-que
 		expect(after.tracker.echoes).toHaveLength(0);
 	});
 
+	it("流式快照先落账 user、后落账附件卡片时，前端保留未落账的乐观附件卡片直到真实附件齐备或超时回收", () => {
+		const tracker0 = createOptimisticQueueTracker();
+		const idleState = makeBaseState({ isStreaming: false });
+		const sent = recordOptimisticPromptEcho(tracker0, idleState, {
+			text: "测试",
+			attachments: [
+				{ path: "", mode: "quote", quote: { role: "assistant", messageId: "a-1", text: "恢复为" } },
+				{ path: "/tmp/a.ts", name: "a.ts", mode: "reference" },
+			],
+			now: 1000,
+		});
+		expect(sent.state!.messages.map((m) => m.id)).toEqual(["u-1", "echo-1", "echo-1-att-0", "echo-1-att-1"]);
+
+		// 中间快照 1：isStreaming=true 且真实 user 已到，但 2 张附件都还没落账 → 保留 2 张乐观附件紧跟真实 user
+		const partialSnap1 = makeBaseState({
+			isStreaming: true,
+			rev: 2,
+			messages: [
+				{ id: "u-1", role: "user", content: [{ type: "text", text: "初始问题" }], timestamp: 900 },
+				{ id: "u-2", role: "user", content: [{ type: "text", text: "测试" }], timestamp: 1050 },
+			],
+		});
+		const afterPartial1 = reconcileOptimisticPromptEchoes(sent.tracker, partialSnap1, 1100);
+		expect(afterPartial1.state.messages.map((m) => m.id)).toEqual(["u-1", "u-2", "echo-1-att-0", "echo-1-att-1"]);
+		expect(afterPartial1.tracker.echoes).toHaveLength(1);
+
+		// 中间快照 2：第 1 张真实附件已落账，第 2 张尚未到达 → 仅补位第 2 张
+		const partialSnap2 = makeBaseState({
+			isStreaming: true,
+			rev: 3,
+			messages: [
+				{ id: "u-1", role: "user", content: [{ type: "text", text: "初始问题" }], timestamp: 900 },
+				{ id: "u-2", role: "user", content: [{ type: "text", text: "测试" }], timestamp: 1050 },
+				{ id: "c-1", role: "custom", customType: "file", content: [], timestamp: 1051 },
+			],
+		});
+		const afterPartial2 = reconcileOptimisticPromptEchoes(afterPartial1.tracker, partialSnap2, 1150);
+		expect(afterPartial2.state.messages.map((m) => m.id)).toEqual(["u-1", "u-2", "c-1", "echo-1-att-1"]);
+		expect(afterPartial2.tracker.echoes).toHaveLength(1);
+
+		// 完整快照：2 张真实附件都齐备 → 彻底回收乐观回显
+		const fullSnap = makeBaseState({
+			isStreaming: true,
+			rev: 4,
+			messages: [
+				{ id: "u-1", role: "user", content: [{ type: "text", text: "初始问题" }], timestamp: 900 },
+				{ id: "u-2", role: "user", content: [{ type: "text", text: "测试" }], timestamp: 1050 },
+				{ id: "c-1", role: "custom", customType: "file", content: [], timestamp: 1051 },
+				{ id: "c-2", role: "custom", customType: "file", content: [], timestamp: 1052 },
+			],
+		});
+		const afterFull = reconcileOptimisticPromptEchoes(afterPartial2.tracker, fullSnap, 1200);
+		expect(afterFull.state.messages.map((m) => m.id)).toEqual(["u-1", "u-2", "c-1", "c-2"]);
+		expect(afterFull.tracker.echoes).toHaveLength(0);
+
+		// 超时兜底：若服务端始终少发附件，超过 OPTIMISTIC_ECHO_ATTACHMENT_WAIT_MS 后自动回收
+		const afterTimeout = reconcileOptimisticPromptEchoes(
+			afterPartial1.tracker,
+			partialSnap1,
+			1000 + OPTIMISTIC_ECHO_ATTACHMENT_WAIT_MS + 1,
+		);
+		expect(afterTimeout.state.messages.map((m) => m.id)).toEqual(["u-1", "u-2"]);
+		expect(afterTimeout.tracker.echoes).toHaveLength(0);
+
+		// assistant 落账兜底：一旦本轮 assistant 已写入 messages，不再补插乐观附件
+		const withAssistant = makeBaseState({
+			isStreaming: false,
+			rev: 5,
+			messages: [
+				{ id: "u-1", role: "user", content: [{ type: "text", text: "初始问题" }], timestamp: 900 },
+				{ id: "u-2", role: "user", content: [{ type: "text", text: "测试" }], timestamp: 1050 },
+				{ id: "a-2", role: "assistant", content: [{ type: "text", text: "收到" }], timestamp: 1200 },
+			],
+		});
+		const afterAssistant = reconcileOptimisticPromptEchoes(afterPartial1.tracker, withAssistant, 1250);
+		expect(afterAssistant.state.messages.map((m) => m.id)).toEqual(["u-1", "u-2", "a-2"]);
+		expect(afterAssistant.tracker.echoes).toHaveLength(0);
+	});
+
 	it("entries 存在时增删乐观队列同步更新 entries，且 agy-acp 关闭 agySteerOnSend 时归入 followUp", () => {
 		const tracker0 = createOptimisticQueueTracker();
 		const base = makeBaseState({
@@ -628,8 +708,6 @@ describe("前端排队与插队消息乐观更新与快照对账 (optimistic-que
 		// 4. 服务端 removeQueuedEntry 用前端乐观 id + 格式化文本（含纯附件空正文）也能精准移除
 		const entryWithFile = createQueuedEntry("", { id: "q-only-file", attachments: [fileAtt] });
 		const entryFormatted = formatQueuedPromptDisplay("", [fileAtt]);
-		expect(
-			removeQueuedEntry([entryWithFile], { id: "opt-999", text: entryFormatted, index: 0 }),
-		).toEqual([]);
+		expect(removeQueuedEntry([entryWithFile], { id: "opt-999", text: entryFormatted, index: 0 })).toEqual([]);
 	});
 });

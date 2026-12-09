@@ -9,6 +9,11 @@ export const OPTIMISTIC_ADD_TTL_MS = 15_000;
 export const OPTIMISTIC_REMOVE_TTL_MS = 3_000;
 export const OPTIMISTIC_ECHO_TTL_MS = 15_000;
 /**
+ * 真实 user 消息已落账但同批附件卡片尚未到达时的前端防撕裂等待上限：
+ * 超过此窗口（如某附件读取失败被服务端跳过）自动回收残留的乐观附件卡片，避免变成幽灵卡片。
+ */
+export const OPTIMISTIC_ECHO_ATTACHMENT_WAIT_MS = 4_000;
+/**
  * 已入队回显的「安全上限」：压缩期间服务端回执 `prompt_queued` 后，气泡不能按 15 秒 TTL 消失
  * （压缩常超过 15 秒，消失再冒出来比直接报错更糟）。真正的回收点是真实 user 消息落账。
  * 这里只给一个「不会变成永久幽灵」的上限：服务端丢弃排队意图会另有 warning 提示。
@@ -105,17 +110,47 @@ export function countMatchingInQueue(list: readonly string[], target: string): n
 	return count;
 }
 
+function matchesUserMessageText(msg: UiMessage, normRawText: string): boolean {
+	if (msg.role !== "user") return false;
+	if (isEchoMessageId(msg.id)) return false;
+	const textBlock = msg.content.find((b) => b.type === "text") as { type: "text"; text: string } | undefined;
+	const msgText = (textBlock?.text ?? "").trim();
+	return msgText === normRawText || splitQuotedPrompt(msgText).text.trim() === normRawText;
+}
+
 export function countMatchingUserMessages(messages: readonly UiMessage[], rawText: string): number {
 	const norm = rawText.trim();
 	let count = 0;
 	for (const msg of messages) {
-		if (msg.role !== "user") continue;
-		if (isEchoMessageId(msg.id)) continue;
-		const textBlock = msg.content.find((b) => b.type === "text") as { type: "text"; text: string } | undefined;
-		const msgText = (textBlock?.text ?? "").trim();
-		if (msgText === norm || splitQuotedPrompt(msgText).text.trim() === norm) count += 1;
+		if (matchesUserMessageText(msg, norm)) count += 1;
 	}
 	return count;
+}
+
+function findLastMatchingUserMessageIndex(messages: readonly UiMessage[], rawText: string): number {
+	const norm = rawText.trim();
+	for (let i = messages.length - 1; i >= 0; i--) {
+		if (matchesUserMessageText(messages[i]!, norm)) return i;
+	}
+	return -1;
+}
+
+function inspectLandedAttachmentsAfter(
+	messages: readonly UiMessage[],
+	userIdx: number,
+): { count: number; hasAssistantAfter: boolean } {
+	let count = 0;
+	let hasAssistantAfter = false;
+	for (let i = userIdx + 1; i < messages.length; i++) {
+		const m = messages[i]!;
+		if (isEchoMessageId(m.id)) continue;
+		if (m.role === "custom" && m.customType === "file") {
+			count += 1;
+		} else if (m.role === "assistant") {
+			hasAssistantAfter = true;
+		}
+	}
+	return { count, hasAssistantAfter };
 }
 
 export function shouldOptimisticallyQueuePrompt(opts: {
@@ -240,6 +275,20 @@ function matchesEchoIdSet(msgId: string, idSet: Set<string>): boolean {
  * N 条折叠的 `role: "custom", customType: "file"` 附件卡片（图片/引用/网页/文件），
  * 避免首帧把图片渲染成展开大图、服务端回包后又突然折叠跳动。
  */
+function buildEchoAttachmentMessages(entry: PendingPromptEcho, createdAt: number): UiMessage[] {
+	const out: UiMessage[] = [];
+	const atts = entry.attachments ?? [];
+	for (let i = 0; i < atts.length; i++) {
+		const card = buildAttachmentUiMessage(atts[i], {
+			id: `${entry.messageId}-att-${i}`,
+			timestamp: createdAt,
+			readQuote: readTextQuote,
+		});
+		if (card) out.push(card as UiMessage);
+	}
+	return out;
+}
+
 function buildEchoMessages(entry: PendingPromptEcho, createdAt: number): UiMessage[] {
 	const out: UiMessage[] = [];
 	const content: UiContentBlock[] = [];
@@ -250,17 +299,7 @@ function buildEchoMessages(entry: PendingPromptEcho, createdAt: number): UiMessa
 		content,
 		timestamp: createdAt,
 	});
-
-	const atts = entry.attachments ?? [];
-	for (let i = 0; i < atts.length; i++) {
-		const card = buildAttachmentUiMessage(atts[i], {
-			id: `${entry.messageId}-att-${i}`,
-			timestamp: createdAt,
-			readQuote: readTextQuote,
-		});
-		if (card) out.push(card as UiMessage);
-	}
-
+	out.push(...buildEchoAttachmentMessages(entry, createdAt));
 	return out;
 }
 
@@ -663,47 +702,71 @@ export function reconcileOptimisticPromptEchoes(
 	now = Date.now(),
 ): { tracker: OptimisticQueueTracker; state: UiState } {
 	if (echoesOf(tracker).length === 0) return { tracker, state: incomingState };
-	if (incomingState.isStreaming) {
-		const staleIds = new Set<string>();
-		const kept: PendingPromptEcho[] = [];
-		for (const e of echoesOf(tracker)) {
-			if (echoExpired(e, now)) {
-				if (e.conversationId === incomingState.conversationId) staleIds.add(e.messageId);
-				continue;
-			}
-			if (e.conversationId === incomingState.conversationId) staleIds.add(e.messageId);
-			else kept.push(e);
-		}
-		const nextTracker = kept.length === echoesOf(tracker).length ? tracker : { ...tracker, echoes: kept };
-		if (staleIds.size === 0) return { tracker: nextTracker, state: incomingState };
-		return {
-			tracker: nextTracker,
-			state: { ...incomingState, messages: incomingState.messages.filter((m) => !matchesEchoIdSet(m.id, staleIds)) },
-		};
-	}
 
 	const convId = incomingState.conversationId;
 	const keptEchoes: PendingPromptEcho[] = [];
-	const staleEchoIds = new Set<string>();
+	const stripIds = new Set<string>();
 	const appendEchoes: UiMessage[] = [];
+	const pendingAttachmentBridges: Array<{ insertAfterUserIdx: number; cards: UiMessage[] }> = [];
 
-	for (const echo of echoesOf(tracker)) {
-		if (echoExpired(echo, now)) {
-			if (echo.conversationId === convId) staleEchoIds.add(echo.messageId);
-			continue;
-		}
-		if (echo.conversationId !== convId) {
-			keptEchoes.push(echo);
-			continue;
-		}
-		const serverMatches = countMatchingUserMessages(incomingState.messages, echo.rawText);
-		if (serverMatches > echo.baselineUserMsgMatches) {
-			staleEchoIds.add(echo.messageId);
-			continue;
-		}
+	// 先过滤出不含当前对话回显的真实消息视图，用于准确核对真实 user 与附件卡片是否已落账
+	const realMessages = incomingState.messages.filter((m) => !isEchoMessageId(m.id));
+
+	const tryBridgeMissingAttachments = (echo: PendingPromptEcho): boolean => {
+		const expectedCards = buildEchoAttachmentMessages(echo, echo.displayTimestamp ?? echo.createdAt);
+		if (expectedCards.length === 0) return false;
+		if (now - echo.createdAt >= OPTIMISTIC_ECHO_ATTACHMENT_WAIT_MS) return false;
+		const userIdx = findLastMatchingUserMessageIndex(realMessages, echo.rawText);
+		if (userIdx < 0) return false;
+		const { count: landedCount, hasAssistantAfter } = inspectLandedAttachmentsAfter(realMessages, userIdx);
+		if (hasAssistantAfter || landedCount >= expectedCards.length) return false;
+		// 真实 user 已落账但同批附件尚未齐：清掉 echo 的 user 气泡，仅补齐未落账的乐观附件卡片，避免界面闪跳
+		stripIds.add(echo.messageId);
+		pendingAttachmentBridges.push({
+			insertAfterUserIdx: userIdx + landedCount,
+			cards: expectedCards.slice(landedCount),
+		});
 		keptEchoes.push(echo);
-		if (!incomingState.messages.some((m) => m.id === echo.messageId)) {
-			appendEchoes.push(...buildEchoMessages(echo, echo.displayTimestamp ?? echo.createdAt));
+		return true;
+	};
+
+	if (incomingState.isStreaming) {
+		for (const echo of echoesOf(tracker)) {
+			if (echoExpired(echo, now)) {
+				if (echo.conversationId === convId) stripIds.add(echo.messageId);
+				continue;
+			}
+			if (echo.conversationId !== convId) {
+				keptEchoes.push(echo);
+				continue;
+			}
+			const serverMatches = countMatchingUserMessages(realMessages, echo.rawText);
+			if (serverMatches > echo.baselineUserMsgMatches && tryBridgeMissingAttachments(echo)) {
+				continue;
+			}
+			stripIds.add(echo.messageId);
+		}
+	} else {
+		for (const echo of echoesOf(tracker)) {
+			if (echoExpired(echo, now)) {
+				if (echo.conversationId === convId) stripIds.add(echo.messageId);
+				continue;
+			}
+			if (echo.conversationId !== convId) {
+				keptEchoes.push(echo);
+				continue;
+			}
+			const serverMatches = countMatchingUserMessages(realMessages, echo.rawText);
+			if (serverMatches > echo.baselineUserMsgMatches) {
+				if (!tryBridgeMissingAttachments(echo)) {
+					stripIds.add(echo.messageId);
+				}
+				continue;
+			}
+			keptEchoes.push(echo);
+			if (!incomingState.messages.some((m) => m.id === echo.messageId)) {
+				appendEchoes.push(...buildEchoMessages(echo, echo.displayTimestamp ?? echo.createdAt));
+			}
 		}
 	}
 
@@ -711,17 +774,35 @@ export function reconcileOptimisticPromptEchoes(
 		keptEchoes.length === echoesOf(tracker).length
 			? tracker
 			: { adds: tracker.adds, removes: tracker.removes, echoes: keptEchoes };
-	if (staleEchoIds.size === 0 && appendEchoes.length === 0) {
+	if (stripIds.size === 0 && appendEchoes.length === 0 && pendingAttachmentBridges.length === 0) {
 		return { tracker: nextTracker, state: incomingState };
 	}
 
-	const messages =
-		staleEchoIds.size > 0
-			? incomingState.messages.filter((m) => !matchesEchoIdSet(m.id, staleEchoIds))
+	let messages =
+		stripIds.size > 0
+			? incomingState.messages.filter((m) => !matchesEchoIdSet(m.id, stripIds))
 			: [...incomingState.messages];
+
+	if (pendingAttachmentBridges.length > 0) {
+		// 将补位附件卡片插到对应真实 user（及其已落账附件）紧后位置，保持与最终服务端顺序一致
+		for (const bridge of pendingAttachmentBridges) {
+			const anchorMsg = realMessages[bridge.insertAfterUserIdx];
+			const anchorIdx = anchorMsg ? messages.findIndex((m) => m.id === anchorMsg.id) : -1;
+			if (anchorIdx >= 0) {
+				messages = [...messages.slice(0, anchorIdx + 1), ...bridge.cards, ...messages.slice(anchorIdx + 1)];
+			} else {
+				messages = [...messages, ...bridge.cards];
+			}
+		}
+	}
+
+	if (appendEchoes.length > 0) {
+		messages = [...messages, ...appendEchoes];
+	}
+
 	const nextState: UiState = {
 		...incomingState,
-		messages: appendEchoes.length > 0 ? [...messages, ...appendEchoes] : messages,
+		messages,
 	};
 	return { tracker: nextTracker, state: nextState };
 }
