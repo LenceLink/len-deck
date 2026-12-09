@@ -420,7 +420,7 @@ describe("前端排队与插队消息乐观更新与快照对账 (optimistic-que
 		expect(expired.tracker.echoes).toHaveLength(0);
 	});
 
-	it("带引用文字、图片与文件附件发送时，回显气泡首帧即携带完整引用、图片与附件信息", () => {
+	it("带引用文字、图片与文件附件发送时，首帧生成与服务端同构的 user 气泡与折叠 custom/file 卡片并在对账后完整清理", () => {
 		const tracker0 = createOptimisticQueueTracker();
 		const idle = makeBaseState({ isStreaming: false });
 		const sent = recordOptimisticPromptEcho(tracker0, idle, {
@@ -436,24 +436,42 @@ describe("前端排队与插队消息乐观更新与快照对账 (optimistic-que
 					name: "shot.png",
 					imageData: "AAAA",
 					mimeType: "image/png",
+					size: 3,
 				},
 				{
 					path: "/tmp/demo.ts",
 					name: "demo.ts",
+					mode: "lines",
 					lines: { start: 10, end: 20 },
 				},
 			],
 			now: 2000,
 		});
-		const echo = sent.state!.messages.find((m) => m.id === "echo-1")!;
-		expect(echo.content).toEqual([
-			{ type: "text", text: "帮我看下" },
-			{ type: "image", dataUrl: "data:image/png;base64,AAAA", mimeType: "image/png" },
-		]);
-		expect(echo.details).toEqual({
-			quotes: [{ role: "assistant", messageId: "a-1", text: "被引用片段" }],
-			attachments: [{ type: "file", name: "demo.ts", path: "/tmp/demo.ts", lines: { start: 10, end: 20 } }],
+		const echoUser = sent.state!.messages.find((m) => m.id === "echo-1")!;
+		expect(echoUser.content).toEqual([{ type: "text", text: "帮我看下" }]);
+		const echoQuote = sent.state!.messages.find((m) => m.id === "echo-1-att-0")!;
+		expect(echoQuote).toMatchObject({
+			role: "custom",
+			customType: "file",
+			details: { mode: "quote", quote: { role: "assistant", messageId: "a-1", text: "被引用片段" } },
 		});
+		const echoImg = sent.state!.messages.find((m) => m.id === "echo-1-att-1")!;
+		expect(echoImg).toMatchObject({
+			role: "custom",
+			customType: "file",
+			content: [{ type: "image", dataUrl: "data:image/png;base64,AAAA" }],
+			details: { name: "shot.png", mode: "image", size: 3 },
+		});
+		const echoFile = sent.state!.messages.find((m) => m.id === "echo-1-att-2")!;
+		expect(echoFile).toMatchObject({
+			role: "custom",
+			customType: "file",
+			details: { name: "demo.ts", path: "/tmp/demo.ts", mode: "lines", isDir: false, startLine: 10, endLine: 20 },
+		});
+
+		// 回滚时连同全部 -att-i 卡片一并清除，不残留幽灵卡片
+		const rolled = rollbackUnconfirmedOptimisticAdds(sent.tracker, sent.state!);
+		expect(rolled.state!.messages.some((m) => m.id.startsWith("echo-1"))).toBe(false);
 	});
 
 	it("流式启动的快照会剥离残留回显气泡（防幽灵消息）", () => {

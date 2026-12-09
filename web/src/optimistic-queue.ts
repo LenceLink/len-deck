@@ -159,11 +159,11 @@ export function recordOptimisticPromptEcho(
 		createdAt: now,
 		displayTimestamp: opts.now ?? getServerNow(now),
 	};
-	const echoMessage = buildEchoMessage(entry, entry.displayTimestamp ?? now);
+	const echoMessages = buildEchoMessages(entry, entry.displayTimestamp ?? now);
 
 	return {
 		tracker: { ...tracker, echoes: [...echoesOf(tracker), entry] },
-		state: { ...state, messages: [...state.messages, echoMessage] },
+		state: { ...state, messages: [...state.messages, ...echoMessages] },
 	};
 }
 
@@ -212,67 +212,127 @@ function makeEchoId(seq: number): string {
 	return makeEchoMessageId(seq);
 }
 
-function buildEchoMessage(entry: PendingPromptEcho, createdAt: number): UiMessage {
+function matchesEchoIdSet(msgId: string, idSet: Set<string>): boolean {
+	if (idSet.has(msgId)) return true;
+	const attIdx = msgId.indexOf("-att-");
+	if (attIdx > 0 && idSet.has(msgId.slice(0, attIdx))) return true;
+	return false;
+}
+
+/**
+ * 构建首帧乐观回显消息列表：
+ * 与服务端 `createAttachmentUiMessages` 保持完全同构——1 条 `role: "user"` 文本气泡 +
+ * N 条折叠的 `role: "custom", customType: "file"` 附件卡片（图片/引用/网页/文件），
+ * 避免首帧把图片渲染成展开大图、服务端回包后又突然折叠跳动。
+ */
+function buildEchoMessages(entry: PendingPromptEcho, createdAt: number): UiMessage[] {
+	const out: UiMessage[] = [];
 	const content: UiContentBlock[] = [];
 	if (entry.rawText) content.push({ type: "text", text: entry.rawText });
+	out.push({
+		id: entry.messageId,
+		role: "user",
+		content,
+		timestamp: createdAt,
+	});
 
-	// 同步还原首帧引用文字、图片缩略图与非图片附件芯片，避免服务端回包时气泡突然撑高跳动
-	const quotes: ReturnType<typeof readTextQuote>[] = [];
-	const attachments: { type: string; name: string; path?: string; url?: string; lines?: { start: number; end: number } }[] = [];
-	for (const att of entry.attachments ?? []) {
-		if (att.mode === "quote") {
-			const q = readTextQuote(att.quote);
-			if (q) quotes.push(q);
-			continue;
-		}
+	const atts = entry.attachments ?? [];
+	for (let i = 0; i < atts.length; i++) {
+		const att = atts[i];
+		const cardId = `${entry.messageId}-att-${i}`;
 		if (att.imageData) {
 			const mimeType = att.mimeType || "image/png";
 			const dataUrl = att.imageData.startsWith("data:") ? att.imageData : `data:${mimeType};base64,${att.imageData}`;
-			content.push({ type: "image", dataUrl, mimeType });
+			const raw = att.imageData.replace(/^data:[^;,]+;base64,/, "");
+			const size = typeof att.size === "number" ? att.size : Math.floor((raw.length * 3) / 4);
+			out.push({
+				id: cardId,
+				role: "custom",
+				customType: "file",
+				timestamp: createdAt,
+				content: [{ type: "image", dataUrl }],
+				details: {
+					name: att.name || "image.png",
+					mode: "image",
+					size,
+				},
+			});
+			continue;
+		}
+		if (att.mode === "quote") {
+			const q = readTextQuote(att.quote);
+			if (q) {
+				out.push({
+					id: cardId,
+					role: "custom",
+					customType: "file",
+					timestamp: createdAt,
+					content: [{ type: "text", text: q.text }],
+					details: {
+						mode: "quote",
+						quote: q,
+					},
+				});
+			}
 			continue;
 		}
 		if (att.mode === "page") {
 			const url = att.path || "";
-			attachments.push({ type: "page", name: att.name || url, url });
-			continue;
-		}
-		if (att.mode === "conversation") {
-			attachments.push({ type: "conversation", name: att.name || att.conversationId || att.path || "conversation" });
+			out.push({
+				id: cardId,
+				role: "custom",
+				customType: "file",
+				timestamp: createdAt,
+				content: [{ type: "text", text: `<browser-page url="${url}" title="${att.name || url}" />` }],
+				details: {
+					name: att.name || url,
+					path: url,
+					mode: "page",
+				},
+			});
 			continue;
 		}
 		if (att.mode === "canvas") {
-			attachments.push({ type: "canvas", name: att.name || att.path || "canvas", path: att.path });
-			continue;
-		}
-		if (att.mode === "terminal") {
-			attachments.push({ type: "terminal", name: att.name || att.terminalId || "terminal" });
+			const title = att.name || att.path || "canvas";
+			out.push({
+				id: cardId,
+				role: "custom",
+				customType: "file",
+				timestamp: createdAt,
+				content: [{ type: "text", text: `<canvas path="${att.path || ""}" title="${title}" />` }],
+				details: {
+					mode: "canvas",
+					path: att.path,
+					name: title,
+					title,
+				},
+			});
 			continue;
 		}
 		const name = att.name || att.path?.split(/[\\/]/).pop() || "file";
-		attachments.push({
-			type: "file",
-			name,
-			...(att.path ? { path: att.path } : {}),
-			...(att.lines ? { lines: att.lines } : {}),
+		const isLines = att.mode === "lines" && !!att.lines;
+		const filePath = att.path || name;
+		const text = isLines
+			? `<file path="${filePath}" lines="${att.lines!.start}-${att.lines!.end}" />`
+			: `<file path="${filePath}" />`;
+		out.push({
+			id: cardId,
+			role: "custom",
+			customType: "file",
+			timestamp: createdAt,
+			content: [{ type: "text", text }],
+			details: {
+				name,
+				...(att.path ? { path: att.path } : {}),
+				mode: isLines ? "lines" : att.mode || "reference",
+				isDir: false,
+				...(typeof att.size === "number" ? { size: att.size } : {}),
+				...(isLines ? { startLine: att.lines!.start, endLine: att.lines!.end } : {}),
+			},
 		});
 	}
 
-	const validQuotes = quotes.filter((q): q is NonNullable<typeof q> => q !== null);
-	const details =
-		validQuotes.length > 0 || attachments.length > 0
-			? {
-					...(validQuotes.length > 0 ? { quotes: validQuotes } : {}),
-					...(attachments.length > 0 ? { attachments } : {}),
-				}
-			: undefined;
-
-	return {
-		id: entry.messageId,
-		role: "user",
-		content,
-		...(details ? { details } : {}),
-		timestamp: createdAt,
-	};
+	return out;
 }
 
 export function recordOptimisticQueueAdd(
@@ -643,7 +703,7 @@ export function rollbackUnconfirmedOptimisticAdds(
 	}
 
 	const echoIds = new Set(echoesToRollback.map((e) => e.messageId));
-	const nextMessages = echoIds.size > 0 ? state.messages.filter((m) => !echoIds.has(m.id)) : state.messages;
+	const nextMessages = echoIds.size > 0 ? state.messages.filter((m) => !matchesEchoIdSet(m.id, echoIds)) : state.messages;
 
 	return {
 		tracker: {
@@ -686,7 +746,7 @@ export function reconcileOptimisticPromptEchoes(
 		if (staleIds.size === 0) return { tracker: nextTracker, state: incomingState };
 		return {
 			tracker: nextTracker,
-			state: { ...incomingState, messages: incomingState.messages.filter((m) => !staleIds.has(m.id)) },
+			state: { ...incomingState, messages: incomingState.messages.filter((m) => !matchesEchoIdSet(m.id, staleIds)) },
 		};
 	}
 
@@ -711,7 +771,7 @@ export function reconcileOptimisticPromptEchoes(
 		}
 		keptEchoes.push(echo);
 		if (!incomingState.messages.some((m) => m.id === echo.messageId)) {
-			appendEchoes.push(buildEchoMessage(echo, echo.displayTimestamp ?? echo.createdAt));
+			appendEchoes.push(...buildEchoMessages(echo, echo.displayTimestamp ?? echo.createdAt));
 		}
 	}
 
@@ -724,7 +784,9 @@ export function reconcileOptimisticPromptEchoes(
 	}
 
 	const messages =
-		staleEchoIds.size > 0 ? incomingState.messages.filter((m) => !staleEchoIds.has(m.id)) : [...incomingState.messages];
+		staleEchoIds.size > 0
+			? incomingState.messages.filter((m) => !matchesEchoIdSet(m.id, staleEchoIds))
+			: [...incomingState.messages];
 	const nextState: UiState = {
 		...incomingState,
 		messages: appendEchoes.length > 0 ? [...messages, ...appendEchoes] : messages,
