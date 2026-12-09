@@ -12,6 +12,7 @@ import { createPortal } from "react-dom";
 import { FiChevronDown } from "react-icons/fi";
 import { useClickOutside } from "../use-click-outside";
 import { useEscapeKey } from "../shortcut-stack";
+import { useOverlayZIndex } from "../overlay-stack";
 
 interface DropdownProps {
 	trigger: ReactNode;
@@ -192,6 +193,7 @@ export function Dropdown({
 	const internalMenuRef = useRef<HTMLDivElement | null>(null);
 	const [shift, setShift] = useState(0);
 	const [portalPos, setPortalPos] = useState<{ left: number; top: number; maxHeight?: number } | null>(null);
+	const portalZIndex = useOverlayZIndex(open && portal);
 
 	const setMenuNode = (node: HTMLDivElement | null) => {
 		internalMenuRef.current = node;
@@ -334,7 +336,7 @@ export function Dropdown({
 								width: "100%",
 								height: "100%",
 								pointerEvents: "none",
-								zIndex: 9999,
+								zIndex: portalZIndex,
 							}}
 						>
 							<div

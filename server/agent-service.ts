@@ -13708,15 +13708,27 @@ export class ClientSession {
 				if (hit) conv.agentPreset = hit.id;
 			}
 			this.applyToolGating(conv.session, conv.agentPreset);
+			const prevActiveId = this.activeId;
 			this.convs.set(conv.id, conv);
 			this.activeId = conv.id;
-			if (_preset && conv.agentPreset !== (this.settingsSvc.current.defaultAgentPreset ?? "standard")) {
-				try {
-					await conv.session.resourceLoader.reload();
-				} catch {}
+			try {
+				if (_preset && conv.agentPreset !== (this.settingsSvc.current.defaultAgentPreset ?? "standard")) {
+					try {
+						await conv.session.resourceLoader.reload();
+					} catch {}
+				}
+				await this.bindSession(conv);
+			} catch (bindErr) {
+				// bindSession 失败时回滚新会话与 activeId 并释放资源，避免留下半初始化僵尸会话
+				if (this.convs.get(conv.id) === conv) this.convs.delete(conv.id);
+				if (this.activeId === conv.id && prevActiveId && this.convs.has(prevActiveId)) {
+					this.activeId = prevActiveId;
+				}
+				conv.terminals.killAll();
+				await conv.runtime.dispose().catch(() => {});
+				throw bindErr;
 			}
 			if (displaced) this.removeConversation(displaced.id);
-			await this.bindSession();
 			this.invalidateSessionInfos();
 			let modelRestored = !!this.session.model;
 			if (!modelRestored && baseModel && this.sharedModelRuntime) {
@@ -14289,6 +14301,13 @@ export class ClientSession {
 			void this.getClaimStore?.().releaseByOwner(id);
 		} catch {}
 		this.convs.delete(id);
+		// 清理仍挂在该会话上的共享观察者与 deltaSink，避免订阅方未退订时残留强引用与 sink 泄漏
+		const viewerSinks = this.sharedTerminalSinks.get(conv);
+		if (viewerSinks) {
+			for (const sink of viewerSinks) this.detachSink(sink);
+			this.sharedTerminalSinks.delete(conv);
+		}
+		this.conversationViewers.delete(conv);
 		forgetConversationHome(conv);
 		// 反向索引不能把已 dispose 的子对话吊在父对话上（否则那份 runtime 永远回收不掉）。
 		unindexConversationChild(conv);
@@ -16097,13 +16116,23 @@ export class ClientSession {
 				conv.viewOnly = false;
 			}
 			this.noticeInterruptedCompaction(conv);
+			const prevActiveId = this.activeId;
 			this.convs.set(conv.id, conv);
 			this.activeId = conv.id;
+			try {
+				await this.bindSession(conv);
+			} catch (bindErr) {
+				// bindSession 失败时回滚新会话与 activeId，并保留 openedRuntime/openedTerminals 供外层 catch 释放
+				if (this.convs.get(conv.id) === conv) this.convs.delete(conv.id);
+				if (this.activeId === conv.id && prevActiveId && this.convs.has(prevActiveId)) {
+					this.activeId = prevActiveId;
+				}
+				throw bindErr;
+			}
 			openedConversationId = conv.id;
 			openedRuntime = null;
 			openedTerminals = null;
 			if (displaced) this.removeConversation(displaced.id);
-			await this.bindSession();
 			timing.mark("bind-session");
 			this.cwd = targetCwd;
 			this.files.unwatchGit();
@@ -17031,16 +17060,27 @@ export class ClientSession {
 				}
 				const conv = this.makeConversation(newRuntime, conversationId, terminals);
 				conv.cwd = abs;
+				const prevActiveId = this.activeId;
 				this.convs.set(conv.id, conv);
 				this.activeId = conv.id;
 				this.noticeInterruptedCompaction(conv);
+				try {
+					await this.bindSession(conv);
+				} catch (bindErr) {
+					if (this.convs.get(conv.id) === conv) this.convs.delete(conv.id);
+					if (this.activeId === conv.id && prevActiveId && this.convs.has(prevActiveId)) {
+						this.activeId = prevActiveId;
+					}
+					conv.terminals.killAll();
+					await conv.runtime.dispose().catch(() => {});
+					throw bindErr;
+				}
 				if (displaced) this.removeConversation(displaced.id);
 				for (const d of newRuntime.diagnostics) {
 					if (d.type !== "info") {
 						this.emit({ type: "notice", level: d.type, text: d.message, textEn: d.message });
 					}
 				}
-				await this.bindSession();
 				this.applyToolGating(conv.session, conv.agentPreset);
 				if (resumeSkipped && openRecent) {
 					this.emit(

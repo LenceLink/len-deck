@@ -321,6 +321,7 @@ export function SearchBar({
 					setQuery(e.target.value);
 				}}
 				onKeyDown={(e) => {
+					if (e.nativeEvent.isComposing || e.keyCode === 229) return;
 					if (e.key === "Enter") {
 						e.preventDefault();
 						step(e.shiftKey ? -1 : 1);

@@ -235,6 +235,7 @@ export function MessageList({
 		return map;
 	}, [messages]);
 	const [editRequest, setEditRequest] = useState<{ id: string; session: typeof state.sessionFile } | null>(null);
+	const clearEditRequest = useCallback(() => setEditRequest(null), []);
 	const lastId = useMemo(() => {
 		// clusterMessages 会跳过 system 与 toolResult；若工具执行完刚写入 toolResult 且下一轮尚未开始流式输出，
 		// lastId 仍须指向最后一条可渲染消息，否则正在工作中的 TurnWorkCluster 会因匹配不到而提前收起。
@@ -937,6 +938,7 @@ export function MessageList({
 				editRequest={
 					editRequest && editRequest.session === state.sessionFile && editRequest.id === m.id ? editRequest : undefined
 				}
+				onEditRequestConsumed={clearEditRequest}
 				searchActive={searchOpen}
 			/>
 		);
@@ -1218,6 +1220,7 @@ export function MessageList({
 												? editRequest
 												: undefined
 										}
+										onEditRequestConsumed={clearEditRequest}
 										questionAttachments={questionAttachments.get(m.id)}
 										onCollapse={fold ? collapse : undefined}
 										searchActive={searchOpen}

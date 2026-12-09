@@ -644,6 +644,21 @@ export class MultiEngineBroker {
 				await this.restoreLastNonEmptySession(targetEngine, cs);
 				if (this.disposed || seq !== this.switchSeq) return null;
 			}
+		} catch (err) {
+			// 切引擎失败时回滚活动引擎状态，避免丢弃旧引擎帧导致前端永久卡死
+			if (!this.disposed && seq === this.switchSeq) {
+				this.activeEngine = prevEngine;
+				this.needsFullSnapshot.delete(targetEngine);
+				this.options.onEngineChanged(prevEngine);
+			}
+			const message = err instanceof Error ? err.message : String(err);
+			this.options.send({
+				type: "notice",
+				level: "error",
+				text: `切换引擎 ${targetEngine.toUpperCase()} 失败：${message}`,
+				textEn: `Failed to switch to engine ${targetEngine.toUpperCase()}: ${message}`,
+			});
+			return null;
 		} finally {
 			if (this.preparingSwitchEngines.get(targetEngine) === seq) {
 				this.preparingSwitchEngines.delete(targetEngine);

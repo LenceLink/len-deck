@@ -39,6 +39,7 @@ import { McpServersPanel } from "./McpServersPanel";
 import { DeviceExecutionSettings } from "./DeviceExecutionSettings";
 import { DesktopAppSettings } from "./DesktopAppSettings";
 import { isDesktopShell } from "../desktop";
+import { useOverlayZIndex } from "../overlay-stack";
 import { getMobileRuntime } from "../mobile-runtime";
 import { excludeBuiltinModules, isBuiltinModule } from "../../../server/builtin-modules";
 
@@ -381,6 +382,7 @@ function LoadedSettingsModal({
 	}, [tab]);
 
 	const [inspectingSkill, setInspectingSkill] = useState<{ name: string; content?: string } | null>(null);
+	const skillInspectZIndex = useOverlayZIndex(Boolean(inspectingSkill));
 	const [inspectLoading, setInspectLoading] = useState(false);
 	const [inspectCopied, setInspectCopied] = useState(false);
 
@@ -850,6 +852,7 @@ function LoadedSettingsModal({
 	const showMobileHome = narrow && mobileHome;
 
 	const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+		if (e.nativeEvent.isComposing || e.keyCode === 229) return;
 		if (e.key === "Escape") {
 			if (tabSearchQuery) {
 				e.preventDefault();
@@ -1510,7 +1513,7 @@ function LoadedSettingsModal({
 			)}
 
 			{inspectingSkill && (
-				<div className="modal-backdrop" onClick={() => setInspectingSkill(null)} style={{ zIndex: 1200 }}>
+				<div className="modal-backdrop" onClick={() => setInspectingSkill(null)} style={{ zIndex: skillInspectZIndex }}>
 					<div className="modal-dialog skill-inspect-dialog" onClick={(e) => e.stopPropagation()}>
 						<div className="modal-header">
 							<div className="modal-title" style={{ display: "flex", alignItems: "center", gap: 8 }}>

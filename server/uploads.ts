@@ -101,7 +101,8 @@ export async function writeRemoteUploadExclusive(
 			throw error;
 		}
 	} finally {
-		await cleanup();
+		// 临时文件清理失败不应覆盖已成功的发布结果或掩盖 try 块中的原始错误（如 EEXIST）
+		await cleanup().catch(() => {});
 	}
 }
 

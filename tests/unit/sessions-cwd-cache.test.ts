@@ -52,15 +52,16 @@ describe("sessionsStorageKey and readCachedSessions (#439)", () => {
 		expect(readCachedSessions("/proj/c", "default")).toEqual(sessC);
 	});
 
-	it("readCachedSessions 在明确指定 engine 时严禁跨引擎串台兜底", () => {
+	it("readCachedSessions 跨引擎共享同一 cwd 的 all 缓存键，避免切引擎时侧栏闪烁", () => {
 		const keyAgy = sessionsStorageKey("/proj/d", "agy-acp");
 		const keyCb = sessionsStorageKey("/proj/d", "codebuddy-acp");
+		expect(keyAgy).toBe(keyCb);
 		const sessAgy = [{ path: "/proj/d/s1.jsonl", name: "agy", firstMessage: "hello", messageCount: 1, modified: 1 }];
 		localStorage.setItem(keyAgy, JSON.stringify(sessAgy));
 
-		// 缓存不存在时不借用 agy-acp 的会话
-		expect(readCachedSessions("/proj/d", "codebuddy-acp")).toEqual([]);
-		// 缓存为空数组时同样返回空数组
+		// 跨引擎统一列表场景下，不同引擎读到同一目录的共享聚合缓存
+		expect(readCachedSessions("/proj/d", "codebuddy-acp")).toEqual(sessAgy);
+		// 缓存显式置为空数组时返回空数组
 		localStorage.setItem(keyCb, JSON.stringify([]));
 		expect(readCachedSessions("/proj/d", "codebuddy-acp")).toEqual([]);
 	});

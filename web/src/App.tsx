@@ -818,13 +818,33 @@ export function App() {
 		t,
 	});
 
+	const preserveDraftAcrossConversations = chat.settings?.preserveDraftAcrossConversations ?? false;
+	const preserveDraftAcrossRef = useRef(preserveDraftAcrossConversations);
+	preserveDraftAcrossRef.current = preserveDraftAcrossConversations;
+	const draftAttachmentsBySessionRef = useRef<Map<string, PendingAttachment[]>>(new Map());
+	const currentAttachSessionId = chat.state?.sessionId ?? "";
+	const currentAttachSessionIdRef = useRef(currentAttachSessionId);
+	currentAttachSessionIdRef.current = currentAttachSessionId;
+	const attachmentsRef = useRef(attachments);
+	attachmentsRef.current = attachments;
+	// 按发起时会话归属追加附件：仍在原会话或开启跨会话保留时写入当前态，已切走则写回原会话草稿缓存
+	const appendAttachmentForSession = useCallback((originSessionId: string | undefined, items: PendingAttachment[]) => {
+		if (items.length === 0) return;
+		const activeSessionId = currentAttachSessionIdRef.current;
+		if (!originSessionId || preserveDraftAcrossRef.current || originSessionId === activeSessionId) {
+			setAttachments((prev) => appendDraftAttachments(prev, items));
+			return;
+		}
+		const prevDraft = draftAttachmentsBySessionRef.current.get(originSessionId) ?? [];
+		draftAttachmentsBySessionRef.current.set(originSessionId, appendDraftAttachments(prevDraft, items));
+	}, []);
 	const chatUploadMaxMb = useAppField("chatUploadMaxMb");
 	const [attachmentProgress, setAttachmentProgress] = useState<Record<string, { name: string; percent?: number }>>({});
 	const preparationId = useRef(0);
 	const pasteImageId = useRef(0);
 	const lastVisionWarn = useRef(0);
 	const attachImage = useCallback(
-		(img: ProcessedImage) => {
+		(img: ProcessedImage, targetSessionId?: string) => {
 			const now = Date.now();
 			if (chat.state?.model && !chat.state.model.vision) {
 				if (now - lastVisionWarn.current > 10000) {
@@ -833,21 +853,21 @@ export function App() {
 				}
 			}
 			const key = `paste-${++pasteImageId.current}`;
-			setAttachments((prev) => [
-				...prev,
-				{
-					path: "",
-					key,
-					name: img.name,
-					imageData: img.data,
-					mimeType: img.mimeType,
-				},
-			]);
+			const nextAtt: PendingAttachment = {
+				path: "",
+				key,
+				name: img.name,
+				imageData: img.data,
+				mimeType: img.mimeType,
+			};
+			appendAttachmentForSession(targetSessionId, [nextAtt]);
 		},
-		[chat.state?.model, pushNotice, t],
+		[appendAttachmentForSession, chat.state?.model, pushNotice, t],
 	);
 	const addImageFiles = useCallback(
 		async (files: File[]) => {
+			// 在异步处理图片前捕获所属会话，防止读取期间切会话导致附件串台
+			const originSessionId = currentAttachSessionIdRef.current;
 			for (const f of files) {
 				if (f.size > chatUploadMaxMb * 1024 * 1024) {
 					pushNotice("warning", t("fileTooLarge", { name: f.name, size: chatUploadMaxMb }));
@@ -858,7 +878,7 @@ export function App() {
 				try {
 					const img = await fileToProcessedImage(f);
 					if (!img) pushNotice("error", t("imageLoadFailed", { name: f.name }));
-					else attachImage(img);
+					else attachImage(img, originSessionId);
 				} catch {
 					pushNotice("error", t("imageLoadFailed", { name: f.name }));
 				} finally {
@@ -881,6 +901,8 @@ export function App() {
 				pushNotice("warning", t("fileTooLarge", { name: f.name, size: MAX_UPLOAD_BYTES / 1024 / 1024 }));
 				return;
 			}
+			// 在异步读取文件前捕获所属会话，防止切换会话后追加到错误会话
+			const originSessionId = currentAttachSessionIdRef.current;
 			const id = String(++preparationId.current);
 			setAttachmentProgress((prev) => ({ ...prev, [id]: { name: f.name, percent: 0 } }));
 			let base64: string;
@@ -911,8 +933,7 @@ export function App() {
 				});
 			}
 			const key = `upload-${++uploadId.current}`;
-			setAttachments((prev) => [
-				...prev,
+			appendAttachmentForSession(originSessionId, [
 				{
 					path: "",
 					key,
@@ -923,7 +944,7 @@ export function App() {
 				},
 			]);
 		},
-		[MAX_UPLOAD_BYTES, pushNotice, t],
+		[MAX_UPLOAD_BYTES, appendAttachmentForSession, pushNotice, t],
 	);
 	const addLocalFiles = useCallback(
 		async (files: File[]) => {
@@ -1001,54 +1022,55 @@ export function App() {
 
 	const [recallDrafts, setRecallDrafts] = useState<{ text: string; seq: number }[]>([]);
 	const recallSeqRef = useRef(0);
-	const restoreQueuedAttachments = useCallback((queuedAtts?: PromptAttachment[]): PendingAttachment[] => {
-		if (!Array.isArray(queuedAtts) || queuedAtts.length === 0) return [];
-		const out: PendingAttachment[] = [];
-		for (const att of queuedAtts) {
-			if (!att) continue;
-			const anyAtt = att as PromptAttachment & { imageUrl?: string; uploadPath?: string };
-			if (att.mode === "quote" && att.quote) {
-				out.push({ path: "", name: "", mode: "quote", quote: att.quote, key: randomUuid() });
-				continue;
-			}
-			if (att.imageData) {
-				out.push({
-					path: att.path || "",
-					name: att.name || "image.png",
-					imageData: att.imageData,
-					mimeType: att.mimeType,
-					size: att.size,
-					key: randomUuid(),
-				});
-				continue;
-			}
-			if (att.fileData) {
-				out.push({
-					path: att.path || "",
-					name: att.name || "file",
-					fileData: att.fileData,
-					mimeType: att.mimeType,
-					size: att.size,
-					key: randomUuid(),
-				});
-				continue;
-			}
-			if (anyAtt.imageUrl) {
-				// 异步拉取落盘图片转回 base64 缩略图，避免队列撤回后丢图
-				const key = randomUuid();
-				const imgName = att.name || "image.png";
-				const imgMime = att.mimeType;
-				void fetch(appResourceUrl(anyAtt.imageUrl))
-					.then((res) => (res.ok ? res.blob() : null))
-					.then((blob) => {
-						if (!blob) return;
-						const reader = new FileReader();
-						reader.onload = () => {
-							const dataUrl = String(reader.result || "");
-							const idx = dataUrl.indexOf(",");
-							if (idx < 0) return;
-							setAttachments((prev) =>
-								appendDraftAttachments(prev, [
+	const restoreQueuedAttachments = useCallback(
+		(queuedAtts?: PromptAttachment[]): PendingAttachment[] => {
+			if (!Array.isArray(queuedAtts) || queuedAtts.length === 0) return [];
+			const out: PendingAttachment[] = [];
+			for (const att of queuedAtts) {
+				if (!att) continue;
+				const anyAtt = att as PromptAttachment & { imageUrl?: string; uploadPath?: string };
+				if (att.mode === "quote" && att.quote) {
+					out.push({ path: "", name: "", mode: "quote", quote: att.quote, key: randomUuid() });
+					continue;
+				}
+				if (att.imageData) {
+					out.push({
+						path: att.path || "",
+						name: att.name || "image.png",
+						imageData: att.imageData,
+						mimeType: att.mimeType,
+						size: att.size,
+						key: randomUuid(),
+					});
+					continue;
+				}
+				if (att.fileData) {
+					out.push({
+						path: att.path || "",
+						name: att.name || "file",
+						fileData: att.fileData,
+						mimeType: att.mimeType,
+						size: att.size,
+						key: randomUuid(),
+					});
+					continue;
+				}
+				if (anyAtt.imageUrl) {
+					// 异步拉取落盘图片转回 base64 缩略图，避免队列撤回后丢图；绑定发起时会话防止切会话串台
+					const originSessionId = currentAttachSessionIdRef.current;
+					const key = randomUuid();
+					const imgName = att.name || "image.png";
+					const imgMime = att.mimeType;
+					void fetch(appResourceUrl(anyAtt.imageUrl))
+						.then((res) => (res.ok ? res.blob() : null))
+						.then((blob) => {
+							if (!blob) return;
+							const reader = new FileReader();
+							reader.onload = () => {
+								const dataUrl = String(reader.result || "");
+								const idx = dataUrl.indexOf(",");
+								if (idx < 0) return;
+								appendAttachmentForSession(originSessionId, [
 									{
 										path: "",
 										name: imgName,
@@ -1057,29 +1079,30 @@ export function App() {
 										size: blob.size,
 										key,
 									},
-								]),
-							);
-						};
-						reader.readAsDataURL(blob);
-					})
-					.catch(() => {});
-				continue;
+								]);
+							};
+							reader.readAsDataURL(blob);
+						})
+						.catch(() => {});
+					continue;
+				}
+				if (att.path || anyAtt.uploadPath) {
+					out.push({
+						path: att.path || anyAtt.uploadPath || "",
+						name: att.name || (att.path || anyAtt.uploadPath || "").split("/").pop() || "file",
+						mode: att.mode,
+						lines: att.lines,
+						terminalId: att.terminalId,
+						conversationId: att.conversationId,
+						sessionPath: att.sessionPath,
+						key: randomUuid(),
+					});
+				}
 			}
-			if (att.path || anyAtt.uploadPath) {
-				out.push({
-					path: att.path || anyAtt.uploadPath || "",
-					name: att.name || (att.path || anyAtt.uploadPath || "").split("/").pop() || "file",
-					mode: att.mode,
-					lines: att.lines,
-					terminalId: att.terminalId,
-					conversationId: att.conversationId,
-					sessionPath: att.sessionPath,
-					key: randomUuid(),
-				});
-			}
-		}
-		return out;
-	}, []);
+			return out;
+		},
+		[appendAttachmentForSession],
+	);
 	const onRecallQueued = useCallback(
 		(kind: "steer" | "followUp", text: string, index: number, id?: string, queuedAttachments?: PromptAttachment[]) => {
 			send({ type: "queue_remove", kind, text, index, id });
@@ -1125,19 +1148,15 @@ export function App() {
 	);
 
 	const openManageModels = useCallback(() => appModalActions.setManageModelsOpen(true), []);
-	const preserveDraftAcrossConversations = chat.settings?.preserveDraftAcrossConversations ?? false;
-	const preserveDraftAcrossRef = useRef(preserveDraftAcrossConversations);
-	preserveDraftAcrossRef.current = preserveDraftAcrossConversations;
-	const draftAttachmentsBySessionRef = useRef<Map<string, PendingAttachment[]>>(new Map());
-	const currentAttachSessionId = chat.state?.sessionId ?? "";
 	const prevAttachSessionRef = useRef("");
+	// 仅在当前会话稳定（未发生切换）时同步附件草稿，避免切会话瞬间把旧会话附件误写到新会话 key
 	useEffect(() => {
 		if (preserveDraftAcrossRef.current) return;
-		if (currentAttachSessionId) {
-			if (attachments.length > 0) draftAttachmentsBySessionRef.current.set(currentAttachSessionId, attachments);
-			else draftAttachmentsBySessionRef.current.delete(currentAttachSessionId);
-		}
-	}, [attachments, currentAttachSessionId]);
+		const ownerSessionId = prevAttachSessionRef.current;
+		if (!ownerSessionId || ownerSessionId !== currentAttachSessionIdRef.current) return;
+		if (attachments.length > 0) draftAttachmentsBySessionRef.current.set(ownerSessionId, attachments);
+		else draftAttachmentsBySessionRef.current.delete(ownerSessionId);
+	}, [attachments]);
 	const clearAttachments = useCallback(() => {
 		if (currentAttachSessionId) draftAttachmentsBySessionRef.current.delete(currentAttachSessionId);
 		setAttachments([]);
@@ -1194,7 +1213,15 @@ export function App() {
 		send({ type: "abort" });
 	}, [chat.state?.queue?.steering, chat.state?.queue?.followUp, send, restoreQueuedAttachments]);
 	useEffect(() => {
-		const step = advanceComposerSession(prevAttachSessionRef.current, currentAttachSessionId);
+		const prevSessionId = prevAttachSessionRef.current;
+		const step = advanceComposerSession(prevSessionId, currentAttachSessionId);
+		if (!preserveDraftAcrossRef.current && prevSessionId && prevSessionId !== step.key) {
+			if (attachmentsRef.current.length > 0) {
+				draftAttachmentsBySessionRef.current.set(prevSessionId, attachmentsRef.current);
+			} else {
+				draftAttachmentsBySessionRef.current.delete(prevSessionId);
+			}
+		}
 		prevAttachSessionRef.current = step.key;
 		if (step.clear && !preserveDraftAcrossRef.current) {
 			setAttachments(

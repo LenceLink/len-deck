@@ -19,6 +19,10 @@ const EMPTY_SNAPSHOT: LiveMessagesSnapshot = {
 };
 
 let snapshot: LiveMessagesSnapshot = EMPTY_SNAPSHOT;
+// 记录上一次从主状态同步的权威引用，避免本地乐观状态更新触发 syncMessagesFromState 时回退已到达的 message_delta
+let lastSyncedConvId = "";
+let lastSyncedStreaming: UiMessage | null = null;
+let lastSyncedTokens: UiState["stats"]["tokens"] | null = null;
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -44,13 +48,23 @@ export function getLiveMessagesSnapshot(): LiveMessagesSnapshot {
  */
 export function syncMessagesFromState(state: UiState | null): void {
 	if (!state) {
+		lastSyncedConvId = "";
+		lastSyncedStreaming = null;
+		lastSyncedTokens = null;
 		if (snapshot === EMPTY_SNAPSHOT) return;
 		snapshot = EMPTY_SNAPSHOT;
 		emit();
 		return;
 	}
-	const nextStreaming = state.streamingMessage ?? null;
-	const nextTokens = state.stats.tokens;
+	const stateStreaming = state.streamingMessage ?? null;
+	const stateTokens = state.stats?.tokens ?? null;
+	const sameConv = snapshot.conversationId === state.conversationId && lastSyncedConvId === state.conversationId;
+	// 同一会话内若主状态中的 streamingMessage/tokens 引用未变，说明只是本地 UI 字段变更（如乐观排队），保留局部流式进度
+	const nextStreaming = sameConv && stateStreaming === lastSyncedStreaming ? snapshot.streamingMessage : stateStreaming;
+	const nextTokens = sameConv && stateTokens === lastSyncedTokens ? snapshot.tokens : stateTokens;
+	lastSyncedConvId = state.conversationId;
+	lastSyncedStreaming = stateStreaming;
+	lastSyncedTokens = stateTokens;
 	if (
 		snapshot.conversationId === state.conversationId &&
 		snapshot.messages === state.messages &&

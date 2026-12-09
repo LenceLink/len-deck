@@ -998,6 +998,15 @@ export const ChatInput = memo(function ChatInput({
 			onNotice("warning", t("sessionInitializingNotice"));
 			return;
 		}
+		// 与 submit() 共用发送门禁，防止快捷短语携带不支持的附件（如对话引用）绕过拦截
+		const block = sendBlockedReason({
+			attachments,
+			conversationRefSupported: Boolean(capabilities.conversationRef),
+		});
+		if (block) {
+			onNotice(block.level, t(block.key));
+			return;
+		}
 		if (
 			appSend({
 				type: "prompt",

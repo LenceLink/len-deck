@@ -128,12 +128,24 @@ export function createWsEngineRoutes(deps: WsEngineRoutesDeps): WsEngineRoutes {
 			}
 			const fromNewChat = Boolean(msg.fromNewChat && !msg.handoff);
 			const newChatCwd = fromNewChat ? ensureEngine(prevEngine).get(clientId)?.cwd || undefined : undefined;
-			const nextCs = await broker.switchActiveEngine(targetEngine, {
-				handoff: msg.handoff,
-				...(fromNewChat ? { fromNewChat: true } : {}),
-				...(newChatCwd ? { newChatCwd } : {}),
-				...(siblingContext ? { skipRestoreLastSession: true } : {}),
-			});
+			let nextCs: Awaited<ReturnType<typeof broker.switchActiveEngine>> = null;
+			try {
+				nextCs = await broker.switchActiveEngine(targetEngine, {
+					handoff: msg.handoff,
+					...(fromNewChat ? { fromNewChat: true } : {}),
+					...(newChatCwd ? { newChatCwd } : {}),
+					...(siblingContext ? { skipRestoreLastSession: true } : {}),
+				});
+			} catch (err) {
+				const message = err instanceof Error ? err.message : String(err);
+				send({
+					type: "notice",
+					level: "error",
+					text: `切换引擎 ${targetEngine.toUpperCase()} 失败：${message}`,
+					textEn: `Failed to switch to engine ${targetEngine.toUpperCase()}: ${message}`,
+				});
+				return;
+			}
 			if (!nextCs || deps.isClosed()) return;
 			if (!fromNewChat && siblingContext && typeof nextCs.adoptSiblingEngineContext === "function") {
 				await nextCs

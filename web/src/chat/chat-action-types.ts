@@ -76,7 +76,7 @@ export type Action =
 	| { type: "tool_delta"; toolCallId: string; toolName: string; delta: string; mode?: "append" | "replace" }
 	| { type: "message_delta"; msg: MessageDeltaMsg }
 	| { type: "tool_status"; status: ToolStatus }
-	| { type: "notice"; notice: Notice }
+	| { type: "notice"; notice: Notice; fromServer?: boolean }
 	| { type: "dismiss_notice"; id: number }
 	| {
 			type: "ready";

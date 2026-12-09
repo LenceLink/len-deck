@@ -6,6 +6,8 @@ const escapeStack: EscapeHandler[] = [];
 let listenerAttached = false;
 
 function onKeyDown(e: KeyboardEvent) {
+	// 中文/日文等输入法组字期间按 Esc 仅取消候选，不应关闭浮层
+	if (e.isComposing || e.keyCode === 229) return;
 	if (e.key !== "Escape") return;
 	if (escapeStack.length === 0) return;
 

@@ -85,7 +85,8 @@ export function handleFileMessage(msg: ClientMessage, cs: DispatchSession): bool
 			});
 			return true;
 		case "set_workspace_roots":
-			void (async () => {
+			// 纳入工作区命令队列，确保在 set_cwd 落定后再针对目标工作目录保存额外根目录
+			void runWorkspaceCommand(cs, async () => {
 				try {
 					await cs.setWorkspaceRoots(msg.roots);
 				} catch (err) {
@@ -95,7 +96,7 @@ export function handleFileMessage(msg: ClientMessage, cs: DispatchSession): bool
 						`Failed to set workspace roots: ${(err as Error).message}`,
 					);
 				}
-			})();
+			});
 			return true;
 		case "create_sandbox":
 			// 沙盒创建末尾会 setCwd（工作区换到沙盒里），所以它在队列里占位，后续建会话排在它之后。

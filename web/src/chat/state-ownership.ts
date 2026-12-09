@@ -172,5 +172,7 @@ export function resetStateForConversationSwitch(): Partial<ChatState> {
 		dialog: null,
 		tuiOverlay: null,
 		sandboxDiff: null,
+		liveOutputs: new Map(),
+		toolStatuses: new Map(),
 	};
 }

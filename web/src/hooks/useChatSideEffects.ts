@@ -4,13 +4,7 @@ import { useT } from "../i18n";
 import { getLiveMessagesSnapshot, subscribeLiveMessages } from "../messages-store";
 import { currentPresence, notify, shouldSuppressNotify } from "../notify";
 import { playSound, type SoundSettings } from "../sounds";
-import {
-	speak,
-	startStreamSpeech,
-	StreamSentenceExtractor,
-	type StreamSpeechQueue,
-	type TtsSettings,
-} from "../tts";
+import { speak, startStreamSpeech, StreamSentenceExtractor, type StreamSpeechQueue, type TtsSettings } from "../tts";
 import type { UiTextBlock } from "../types";
 import type { ChatState, Notice } from "../chat/chat-types";
 
@@ -54,6 +48,7 @@ export function useChatSideEffects({
 	const lastErrorNotice = useRef(0);
 	const streamSpeechQueueRef = useRef<StreamSpeechQueue | null>(null);
 	const streamExtractorRef = useRef<StreamSentenceExtractor | null>(null);
+	const streamConvIdRef = useRef<string | null>(null);
 	const streamLastScanTimeRef = useRef(0);
 	const openedPreviewIds = useRef<Set<string>>(new Set());
 
@@ -63,20 +58,29 @@ export function useChatSideEffects({
 		const flushAndClose = () => {
 			if (!streamSpeechQueueRef.current) return;
 			const snap = getLiveMessagesSnapshot();
-			const msgs = snap.messages;
-			const lastMsg = snap.streamingMessage ?? (msgs.length > 0 ? msgs[msgs.length - 1] : null);
-			if (lastMsg && lastMsg.role === "assistant" && streamExtractorRef.current) {
-				const text = (lastMsg.content ?? [])
-					.filter((b): b is UiTextBlock => b.type === "text")
-					.map((b) => b.text ?? "")
-					.join("\n");
-				streamExtractorRef.current.flush(text);
+			// 仅当全局快照仍属于当前朗读队列对应的会话时才 flush 尾部文本，防止切会话串话
+			if (streamConvIdRef.current && snap.conversationId === streamConvIdRef.current) {
+				const msgs = snap.messages;
+				const lastMsg = snap.streamingMessage ?? (msgs.length > 0 ? msgs[msgs.length - 1] : null);
+				if (lastMsg && lastMsg.role === "assistant" && streamExtractorRef.current) {
+					const text = (lastMsg.content ?? [])
+						.filter((b): b is UiTextBlock => b.type === "text")
+						.map((b) => b.text ?? "")
+						.join("\n");
+					streamExtractorRef.current.flush(text);
+				}
 			}
 			streamSpeechQueueRef.current.finish();
 			streamSpeechQueueRef.current = null;
 			streamExtractorRef.current = null;
+			streamConvIdRef.current = null;
 			streamLastScanTimeRef.current = 0;
 		};
+
+		// 切会话时先结束旧会话的流式朗读队列，避免跨会话混流
+		if (streamConvIdRef.current && streamConvIdRef.current !== conversationId) {
+			flushAndClose();
+		}
 
 		if (!canStreamTts || !isStreaming) {
 			flushAndClose();
@@ -85,7 +89,9 @@ export function useChatSideEffects({
 
 		const processStreamTts = () => {
 			const snap = getLiveMessagesSnapshot();
-			const lastMsg = snap.streamingMessage ?? (snap.messages.length > 0 ? snap.messages[snap.messages.length - 1] : null);
+			if (snap.conversationId !== conversationId) return;
+			const lastMsg =
+				snap.streamingMessage ?? (snap.messages.length > 0 ? snap.messages[snap.messages.length - 1] : null);
 			if (!lastMsg || lastMsg.role !== "assistant") return;
 
 			const now = Date.now();
@@ -97,6 +103,7 @@ export function useChatSideEffects({
 			if (!streamSpeechQueueRef.current) {
 				const queue = startStreamSpeech(tts, conversationId);
 				streamSpeechQueueRef.current = queue;
+				streamConvIdRef.current = conversationId;
 				streamExtractorRef.current = new StreamSentenceExtractor((cleanSentence) => {
 					queue.push(cleanSentence);
 				});
@@ -197,10 +204,17 @@ export function useChatSideEffects({
 
 	useEffect(() => {
 		const scanPreviews = () => {
-			const msgs = getLiveMessagesSnapshot().messages;
+			const snap = getLiveMessagesSnapshot();
+			if (snap.conversationId !== conversationId) return;
+			const msgs = snap.messages;
 			for (const m of msgs) {
-				if (m.toolName !== "live_preview" || openedPreviewIds.current.has(m.id)) continue;
-				openedPreviewIds.current.add(m.id);
+				const previewKey = `${conversationId}:${m.id}`;
+				if (m.toolName !== "live_preview" || openedPreviewIds.current.has(previewKey)) continue;
+				openedPreviewIds.current.add(previewKey);
+				if (openedPreviewIds.current.size > 256) {
+					const oldest = openedPreviewIds.current.values().next().value;
+					if (oldest !== undefined) openedPreviewIds.current.delete(oldest);
+				}
 				let url = "";
 				for (const b of m.content ?? []) {
 					if ((b as { type?: string }).type !== "text") continue;

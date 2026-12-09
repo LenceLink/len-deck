@@ -1454,12 +1454,13 @@ wss.on("connection", (ws) => {
 			lastSnapshotBytes > 0 &&
 			ws.bufferedAmount > Math.max(SNAPSHOT_BACKPRESSURE_MIN_BYTES, SNAPSHOT_BACKPRESSURE_FACTOR * lastSnapshotBytes)
 		) {
-			const wasFull = msg.type === "snapshot";
+			// 无论丢弃的是 snapshot 还是 snapshot_delta，底层 emittedRev 与 MessageWindowTap 都已前移，
+			// 重试必须强制全量 snapshot，避免客户端 baseRev 断链陷入反复 resync
 			if (!snapshotRetryTimer) {
 				snapshotRetryTimer = setTimeout(() => {
 					snapshotRetryTimer = null;
 					if (!service.dispatchSharedConversationMessage?.(clientId ?? "", { type: "get_state" })) {
-						(broker?.getActiveSession() ?? service.get(clientId ?? ""))?.flushSnapshot(wasFull);
+						(broker?.getActiveSession() ?? service.get(clientId ?? ""))?.flushSnapshot(true);
 					}
 				}, SNAPSHOT_RETRY_MS);
 			}
@@ -2004,6 +2005,9 @@ wss.on("connection", (ws) => {
 			broker = null;
 		} else if (clientId) {
 			service.detach(clientId, send);
+		}
+		if (clientId) {
+			clientEngines.delete(clientId);
 		}
 	});
 });

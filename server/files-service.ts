@@ -16,6 +16,7 @@ import {
 	resolveRemoteWorkspacePath,
 } from "./remote-ssh-service.js";
 import { launchShell, openArgv, revealArgv, type ShellName } from "./shell-activate.js";
+import { isInsideRoots } from "./path-boundary.js";
 
 export const IS_WIN32 = process.platform === "win32";
 
@@ -115,6 +116,8 @@ export function workspacePath(root: string, raw: string): { abs: string; rel: st
 	const abs = resolve(root, raw);
 	const rawRel = relative(root, abs);
 	if (rawRel.startsWith("..") || rawRel.includes(`${sep}..`) || isAbsolute(rawRel)) return null;
+	// 叠加 path-boundary.ts 的 realpath 校验，阻断工作区内指向区外的软链接逃逸
+	if (!isInsideRoots(raw, [root], root)) return null;
 	return { abs, rel: rawRel.split(sep).join("/") };
 }
 

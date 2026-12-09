@@ -1,7 +1,7 @@
 import { setAppGlobals } from "../app-globals";
 import { recordUserPrompt } from "../conversation-order";
 import { earlierPageNeedsResync } from "../history-window";
-import { pruneLiveTools, pushToolDelta, pushToolStatus } from "../live-tool-store";
+import { clearLiveTools, pruneLiveTools, pushToolDelta, pushToolStatus } from "../live-tool-store";
 import { pushMessageDelta } from "../messages-store";
 import { resolveNewChatResult } from "../new-chat-request";
 import { settleIntent } from "../pending-workspace";
@@ -84,12 +84,17 @@ export const sessionWsHandlers: Record<string, WsMessageHandler> = {
 
 	snapshot: (raw, ctx) => {
 		const msg = raw as MsgOf<"snapshot">;
+		const prevConvId = ctx.chatApi.current.chat.state?.conversationId;
 		ctx.lastDeltaSeqRef.current = new Map();
 		ctx.pendingCwdRef.current = settleIntent(ctx.pendingCwdRef.current, {
 			kind: "snapshot",
 			cwd: msg.state.cwd,
 		});
 		ctx.dispatch({ type: "snapshot", state: msg.state, engineChrome: msg.engineChrome });
+		// 切会话时清空旧会话残留的实时工具输出与状态，再按新会话消息做裁剪
+		if (prevConvId && prevConvId !== msg.state.conversationId) {
+			clearLiveTools();
+		}
 		pruneLiveTools(msg.state);
 		ctx.syncPendingQuestion(msg.state.pendingQuestion, msg.state.conversationId);
 	},
@@ -152,6 +157,7 @@ export const sessionWsHandlers: Record<string, WsMessageHandler> = {
 		ctx.dispatch({
 			type: "notice",
 			notice: { id, level: msg.level, text: msg.text, textEn: msg.textEn },
+			fromServer: true,
 		});
 	},
 

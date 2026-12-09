@@ -12867,6 +12867,27 @@
 		border-color: var(--red);
 		color: var(--on-red);
 	}
+	@media (max-width: 640px) {
+		.file-diff-toolbar {
+			padding: 5px 8px;
+			gap: 6px;
+			flex-wrap: wrap;
+		}
+		.file-diff-toolbar > .file-diff-info,
+		.file-diff-toolbar > .file-diff-path {
+			display: none;
+		}
+		.file-diff-actions {
+			width: 100%;
+			justify-content: space-between;
+			flex-wrap: wrap;
+			gap: 4px;
+		}
+		.file-diff-actions .btn-tag {
+			padding: 2px 6px;
+			white-space: nowrap;
+		}
+	}
 
 	.file-diff-body {
 		max-height: 480px;
@@ -13271,12 +13292,18 @@
 	.file-diff-fullscreen-body .diff-unified-view,
 	.file-diff-fullscreen-body .diff-split-table,
 	.file-diff-fullscreen-body .diff-code-table {
+		width: 100%;
 		max-width: 1600px;
 		margin: 0 auto;
 		background: var(--bg-elev);
 		border: 1px solid var(--border-soft);
 		border-radius: 8px;
-		overflow: hidden;
+		overflow: auto;
+	}
+	.file-diff-fullscreen-body .diff-unified-view .diff-hunk-section,
+	.file-diff-fullscreen-body .diff-code-table .diff-code-row {
+		width: max-content;
+		min-width: 100%;
 	}
 
 	.file-diff-status-bar {
@@ -13426,6 +13453,7 @@
 	.file-diff-inspector-body > .read-inspector-viewport,
 	.file-diff-inspector-body > .file-diff-raw-body,
 	.file-diff-inspector-body > .diff-unified-view,
+	.file-diff-inspector-body > .diff-split-table,
 	.file-diff-inspector-body > .diff-code-table,
 	.file-diff-inspector-body > .thinking-inspector-content,
 	.file-diff-inspector-body > .bash-terminal-viewport,
@@ -13437,6 +13465,19 @@
 		max-height: none;
 		overflow: auto;
 		overscroll-behavior: contain;
+	}
+
+	/* 弹窗/全屏内由 diff 视口自身承担横向滚动，覆写全局 width: max-content 避免被父级 overflow: hidden 裁切 */
+	.file-diff-inspector-body > .diff-unified-view,
+	.file-diff-inspector-body > .diff-split-table,
+	.file-diff-inspector-body > .diff-code-table {
+		width: 100%;
+		max-width: 100%;
+	}
+	.file-diff-inspector-body > .diff-unified-view .diff-hunk-section,
+	.file-diff-inspector-body > .diff-code-table .diff-code-row {
+		width: max-content;
+		min-width: 100%;
 	}
 
 	.tool-inspector-dialog.is-maximized.is-file-diff {

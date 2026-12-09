@@ -322,7 +322,9 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 		case "notice": {
 			const nextNotices = enqueueNotice(state.notices, action.notice);
 			const isWarnOrError = action.notice.level === "error" || action.notice.level === "warning";
-			const shouldRollback = isWarnOrError && state.optimisticQueue.adds.length > 0;
+			// 仅服务端下发的 error notice 才回滚未确认的乐观排队项，避免本地/插件 warning 或无关提示误撤回队列
+			const shouldRollback =
+				action.fromServer === true && action.notice.level === "error" && state.optimisticQueue.adds.length > 0;
 			// 切引擎失败（如目标引擎未安装）只下发 warning/error notice，不发 snapshot，需立即清除 engine 过渡态避免卡住 20s
 			const shouldClearEngineTransition = isWarnOrError && state.transition?.kind === "engine";
 			const rolled = shouldRollback

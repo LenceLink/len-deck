@@ -77,8 +77,12 @@ export const FileChangeCard = memo(function FileChangeCard({
 
 	const handleToggleFullscreen = (e: React.MouseEvent) => {
 		e.stopPropagation();
+		// 优先打开统一的工具检查器弹窗，避免与内置全屏弹窗同时弹出造成双层重叠
+		if (onOpenInspector) {
+			onOpenInspector();
+			return;
+		}
 		setIsFullscreen((prev) => !prev);
-		onOpenInspector?.();
 	};
 
 	if (!data || viewMode === "raw") {

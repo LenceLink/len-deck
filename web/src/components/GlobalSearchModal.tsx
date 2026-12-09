@@ -569,6 +569,7 @@ export function GlobalSearchModal({
 	useEffect(() => {
 		if (!open) return;
 		const onKey = (e: KeyboardEvent) => {
+			if (e.isComposing || e.keyCode === 229) return;
 			// 菜单打开时键盘归菜单（上下键/回车/Esc 都不该再驱动结果列表）
 			if (getContextMenu()) return;
 			if (e.key === "Escape") {

@@ -139,6 +139,7 @@ interface MessageProps {
 	canRollbackEdit?: boolean;
 	beforeCompaction?: boolean;
 	editRequest?: object;
+	onEditRequestConsumed?: () => void;
 	onKillBash?: () => void;
 	onRetry?: () => void;
 	onCollapse?: (messageId: string) => void;
@@ -180,6 +181,7 @@ export const Message = memo(function Message({
 	canRollbackEdit = false,
 	beforeCompaction = false,
 	editRequest,
+	onEditRequestConsumed,
 
 	qnIndex,
 	qnActive,
@@ -432,7 +434,11 @@ export const Message = memo(function Message({
 		setEditing(true);
 	};
 	useEffect(() => {
-		if (editRequest && canEdit) startEdit();
+		if (editRequest && canEdit) {
+			startEdit();
+			// 消费编辑请求，防止取消编辑后虚拟列表重挂时再次自动进入编辑态
+			onEditRequestConsumed?.();
+		}
 	}, [editRequest]);
 	const rollbackEdit = () => {
 		if (canEdit) startEdit();
@@ -1224,6 +1230,7 @@ export const Message = memo(function Message({
 								void addEditImageFiles(images);
 							}}
 							onKeyDown={(e) => {
+								if (e.nativeEvent.isComposing || e.keyCode === 229) return;
 								if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
 									e.preventDefault();
 									submitEdit();

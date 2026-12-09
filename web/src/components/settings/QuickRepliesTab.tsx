@@ -68,6 +68,7 @@ export function QuickRepliesTab({ settings, setPartial }: QuickRepliesTabProps) 
 					maxLength={200}
 					onChange={(e) => setQuickNew(e.target.value)}
 					onKeyDown={(e) => {
+						if (e.nativeEvent.isComposing || e.keyCode === 229) return;
 						if (e.key === "Enter" && quickNew.trim()) {
 							setPartial({ quickPhrases: [...settings.quickPhrases, quickNew.trim()] });
 							setQuickNew("");
@@ -102,6 +103,7 @@ export function QuickRepliesTab({ settings, setPartial }: QuickRepliesTabProps) 
 										placeholder={t("quickPhrasesEditPh")}
 										onChange={(e) => setQuickEdit({ index: i, value: e.target.value })}
 										onKeyDown={(e) => {
+											if (e.nativeEvent.isComposing || e.keyCode === 229) return;
 											if (e.key === "Enter") commitQuickEdit();
 											else if (e.key === "Escape") setQuickEdit(null);
 										}}

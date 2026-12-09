@@ -113,7 +113,10 @@ export function registerSetupAndAuthRoutes(app: Express, deps: SetupAuthRouteDep
 			return undefined;
 		}
 		if (
-			!timingSafeEqual(createHash("sha256").update(candidate).digest(), createHash("sha256").update(hit.prefix).digest())
+			!timingSafeEqual(
+				createHash("sha256").update(candidate).digest(),
+				createHash("sha256").update(hit.prefix).digest(),
+			)
 		) {
 			return undefined;
 		}
@@ -207,6 +210,11 @@ export function registerSetupAndAuthRoutes(app: Express, deps: SetupAuthRouteDep
 			next();
 			return;
 		}
+		// 健康检查与自鉴权 webhook 免口令放行，必须早于 tokenOk()，避免无口令探针触发 authFailure 计数锁死登录
+		if (req.path === "/api/health" || isSelfAuthenticatedWebhook(req)) {
+			next();
+			return;
+		}
 		const ok = tokenOk(req);
 		const cookie = cookieToken(req);
 		const secure = isTlsRequest(req);
@@ -217,7 +225,7 @@ export function registerSetupAndAuthRoutes(app: Express, deps: SetupAuthRouteDep
 		} else if (cookie) {
 			res.setHeader("Set-Cookie", [buildPiWebTokenCookie("", 0, false), buildPiWebTokenCookie("", 0, true)]);
 		}
-		if (req.path === "/api/health" || ok || isSelfAuthenticatedWebhook(req)) {
+		if (ok) {
 			next();
 			return;
 		}

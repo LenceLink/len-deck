@@ -175,7 +175,7 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 		}));
 	}, [list, selectedTurnId]);
 
-	// 默认展开焦点文件或前 3 个文件
+	// 仅在点击具体文件进入时展开焦点文件；直接点「查看全部 / 审查」时默认全部收起
 	useEffect(() => {
 		if (!open) return;
 		const next = new Set<string>();
@@ -184,11 +184,6 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 				if (item.file.path === focusFilePath) {
 					next.add(`${item.turnId}:${item.file.path}`);
 				}
-			}
-		}
-		if (next.size === 0) {
-			for (const item of visibleItems.slice(0, 3)) {
-				next.add(`${item.turnId}:${item.file.path}`);
 			}
 		}
 		setExpandedFiles(next);

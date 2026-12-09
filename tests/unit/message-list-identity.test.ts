@@ -62,6 +62,8 @@ function render(messages: UiMessage[], streamingMessage: UiMessage | null) {
 					toolStatuses: empty,
 					toolsWrap: true,
 					minimalNewChat: true,
+					// custom 分支默认 mergeWorkCluster=true 聚合工作流卡片；本用例验证非聚合流式节点 DOM 身份稳定性
+					mergeWorkCluster: false,
 				}),
 			),
 		),
@@ -134,8 +136,9 @@ describe("MessageList stable assistant ownership", () => {
 		const history = [message("a-tool", [tool])];
 		render(history, message("stream-tail", []));
 		const cluster = container.querySelector("[data-cluster-id]")!;
-		const card = container.querySelector(".toolcall");
+		// 空 stream-tail 不挂载占位消息，首个可见块（thinking）到达后进入同一簇，此后全程保持 DOM 身份稳定
 		render(history, message("stream-tail", [{ type: "thinking", thinking: "Considering identity" } as any]));
+		const card = container.querySelector(".toolcall");
 		render(history, message("stream-tail", [text("Stable `identity` paragraph.")]));
 		const paragraph = container.querySelector(".md p");
 		const code = paragraph?.querySelector("code");
@@ -169,10 +172,13 @@ describe("MessageList stable assistant ownership", () => {
 
 	it.each([false, true])("keeps the first empty frame through tools and prose (flow=%s)", (flow) => {
 		document.documentElement.style.setProperty("--flow-inline-stream", flow ? "1" : "0");
+		// 空 content 流式占位帧交由 StreamingWaitLine 渲染，不提前挂载空 assistant DOM
 		render([], message("stream-first", []));
-		const cluster = container.querySelector("[data-cluster-id]");
+		expect(container.querySelector("[data-cluster-id]")).toBeNull();
 		render([], message("stream-first", [tool]));
+		const cluster = container.querySelector("[data-cluster-id]");
 		const shell = container.querySelector(".msg-assistant");
+		expect(cluster).not.toBeNull();
 		render([], message("stream-first", [tool, text("Final answer.")]));
 		expect(container.querySelector("[data-cluster-id]")).toBe(cluster);
 		expect(container.querySelector(".msg-assistant")).toBe(shell);
@@ -186,6 +192,10 @@ describe("MessageList stable assistant ownership", () => {
 		const oldShell = container.querySelector(".msg-assistant");
 		const old = message("a-old", [text("Old answer.")]);
 		render([old], message("stream-new", []));
+		expect(container.querySelector(".msg-assistant")).toBe(oldShell);
+		// stream-new 尚无可见内容时不挂载空 DOM
+		expect(lifecycle).toEqual({ mounts: 1, unmounts: 0 });
+		render([old], message("stream-new", [text("New ")]));
 		expect(container.querySelector(".msg-assistant")).toBe(oldShell);
 		expect(lifecycle).toEqual({ mounts: 2, unmounts: 0 });
 		render([old, message("a-new", [text("New answer.")])], null);

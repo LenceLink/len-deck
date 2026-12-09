@@ -58,7 +58,7 @@ function receive(message: object) {
 function mount(engine = "pi") {
 	localStorage.clear();
 	vi.stubGlobal("WebSocket", FakeSocket);
-	const scope = conversationOrderScope(engine, "/project");
+	const scope = conversationOrderScope("all", "/project");
 	conversationOrder.sort(scope, conversations, (conversation) => conversation);
 	const container = document.createElement("div");
 	document.body.appendChild(container);
@@ -80,6 +80,7 @@ function mount(engine = "pi") {
 			cwd: "/project",
 			messages: [],
 			queue: { steering: [], followUp: [] },
+			stats: { tokens: {} },
 			isStreaming: false,
 			rev: 1,
 		},
