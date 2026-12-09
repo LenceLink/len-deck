@@ -1,20 +1,5 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
-import {
-	closeSync,
-	copyFileSync,
-	existsSync,
-	linkSync,
-	lstatSync,
-	mkdirSync,
-	openSync,
-	readdirSync,
-	readFileSync,
-	readSync,
-	rmSync,
-	statSync,
-	symlinkSync,
-	writeFileSync,
-} from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { readdir, readFile, readlink } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -535,7 +520,6 @@ export function getQuickAskAcpDriver(): AgyAcpDriver {
 export function buildAgyAcpSpawnArgs(
 	cwd: string,
 	options: {
-		reviewAppDataDir?: string;
 		skipPermissions?: boolean;
 		extraArgs?: ReadonlyArray<string>;
 		quickAskDir?: string;
@@ -553,13 +537,11 @@ export function buildAgyAcpSpawnArgs(
 	const hasLocalQuickAskAgent = existsSync(join(cwd, ".agents", "agents", AGY_QUICK_ASK_AGENT_NAME, "agent.md"));
 	const preloadArgs =
 		resolve(cwd) !== resolvedQuickAsk && !hasExplicitAddDir && !hasLocalQuickAskAgent ? ["--add-dir", quickAskDir] : [];
-	const appDataArgs = options.reviewAppDataDir ? ["--app-data-dir", options.reviewAppDataDir] : [];
 	if (options.skipPermissions === false) {
-		// 非 bypassPermissions 模式下通过隔离 --app-data-dir 强制 toolPermission="request-review"，避免本机全局 always-proceed 覆盖审批弹窗
-		return ["acp", "--stdio", ...appDataArgs, ...preloadArgs, ...extraArgs];
+		// 非 bypassPermissions 模式下不传 --dangerously-skip-permissions，完全读取 agy 原生配置中的 toolPermission
+		return ["acp", "--stdio", ...preloadArgs, ...extraArgs];
 	}
-	// bypassPermissions 同样复用隔离 --app-data-dir（--dangerously-skip-permissions 优先级高于 settings.json），保持 systemInstruction 路径稳定不打穿前缀缓存
-	return ["acp", "--stdio", ...appDataArgs, "--dangerously-skip-permissions", ...preloadArgs, ...extraArgs];
+	return ["acp", "--stdio", "--dangerously-skip-permissions", ...preloadArgs, ...extraArgs];
 }
 
 /**
@@ -1480,87 +1462,6 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	}
 
 	/**
-	 * 准备隔离的审核模式配置目录（保留原目录登录态与会话数据，仅覆写 settings.json 为 request-review）
-	 */
-	prepareAgyReviewConfigDir(): string {
-		const reviewAppDataDir = "antigravity-cli-review";
-		const srcDir = join(homedir(), ".gemini", "antigravity-cli");
-		const destDir = join(homedir(), ".gemini", reviewAppDataDir);
-		mkdirSync(destDir, { recursive: true });
-		const validNames = new Set(["settings.json", "cli.log"]);
-		if (existsSync(srcDir)) {
-			const entries = readdirSync(srcDir, { withFileTypes: true });
-			for (const entry of entries) {
-				if (entry.name === "settings.json" || entry.name === "cli.log") continue;
-				validNames.add(entry.name);
-				const srcPath = join(srcDir, entry.name);
-				const destPath = join(destDir, entry.name);
-				let hasDest = false;
-				try {
-					const st = lstatSync(destPath);
-					// 若原软链被原子 rename 替换成实体文件，自动删掉重新软链回主目录，避免持久化分叉
-					if (process.platform !== "win32" && !st.isSymbolicLink()) {
-						rmSync(destPath, { recursive: true, force: true });
-						hasDest = false;
-					} else {
-						hasDest = true;
-					}
-				} catch {
-					hasDest = false;
-				}
-				if (hasDest && !existsSync(destPath)) {
-					rmSync(destPath, { recursive: true, force: true });
-					hasDest = false;
-				}
-				if (!hasDest) {
-					if (entry.isDirectory()) {
-						symlinkSync(srcPath, destPath, process.platform === "win32" ? "junction" : "dir");
-					} else if (process.platform === "win32") {
-						try {
-							symlinkSync(srcPath, destPath, "file");
-						} catch {
-							try {
-								linkSync(srcPath, destPath);
-							} catch {
-								copyFileSync(srcPath, destPath);
-							}
-						}
-					} else {
-						symlinkSync(srcPath, destPath);
-					}
-				}
-			}
-			for (const existing of readdirSync(destDir)) {
-				if (!validNames.has(existing)) {
-					rmSync(join(destDir, existing), { recursive: true, force: true });
-				}
-			}
-		}
-		let baseSettings: Record<string, unknown> = {};
-		const srcSettingsPath = join(srcDir, "settings.json");
-		if (existsSync(srcSettingsPath)) {
-			try {
-				const parsed: unknown = JSON.parse(readFileSync(srcSettingsPath, "utf-8"));
-				if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-					baseSettings = parsed as Record<string, unknown>;
-				}
-			} catch {}
-		}
-		const nextSettingsText = JSON.stringify({ ...baseSettings, toolPermission: "request-review" }, null, 2) + "\n";
-		const destSettingsPath = join(destDir, "settings.json");
-		let prevSettingsText = "";
-		if (existsSync(destSettingsPath)) {
-			try {
-				prevSettingsText = readFileSync(destSettingsPath, "utf-8");
-			} catch {}
-		}
-		if (prevSettingsText !== nextSettingsText) {
-			writeFileSync(destSettingsPath, nextSettingsText, "utf-8");
-		}
-		return reviewAppDataDir;
-	}
-
-	/**
 	 * 确保常驻 ACP 子进程已启动并完成 initialize 握手
 	 */
 	async ensureAcpReady(): Promise<ChildProcess> {
@@ -1593,10 +1494,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			this.stopPersistentProcess();
 		}
 
-		// 所有权限模式统一使用隔离目录 antigravity-cli-review，避免跨 bypassPermissions 边界切换时 systemInstruction 路径变化打穿前缀缓存
-		const reviewAppDataDir = this.prepareAgyReviewConfigDir();
+		// 直接使用 agy 原生配置目录，不再创建临时隔离目录
 		const args = buildAgyAcpSpawnArgs(this.cwd, {
-			reviewAppDataDir,
 			skipPermissions,
 			extraArgs: this.extraArgs,
 			quickAskDir: this.quickAskDir,
