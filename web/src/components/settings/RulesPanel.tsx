@@ -1,12 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { FiEdit2, FiFileText, FiPlus, FiRefreshCw, FiSearch, FiTrash2 } from "react-icons/fi";
-import type {
-	AgyRuleTrigger,
-	EngineRuleScope,
-	RuleEngineId,
-	UiEngineRuleInfo,
-	UiEngineRulesState,
-} from "../../types";
+import type { AgyRuleTrigger, EngineRuleScope, RuleEngineId, UiEngineRuleInfo, UiEngineRulesState } from "../../types";
 import { useI18n } from "../../i18n";
 
 export interface EngineRuleContentState {
@@ -198,7 +192,7 @@ export function RulesPanel({ engineId, rulesState, ruleContent, onList, onRead, 
 			{/* 全局主指令卡片（GEMINI.md / AGENTS.md） */}
 			<div className="mcp-card" style={{ marginBottom: 14 }}>
 				<div className="mcp-card-header">
-					<div className="mcp-card-title">
+					<div className="mcp-card-title" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
 						<FiFileText />
 						<strong>{primary?.name ?? (engineId === "agy" ? "GEMINI.md" : "AGENTS.md")}</strong>
 						<span className="mcp-badge mcp-badge-on">{isZh ? "全局主指令" : "Global Primary"}</span>
@@ -265,7 +259,10 @@ export function RulesPanel({ engineId, rulesState, ruleContent, onList, onRead, 
 					{visibleRules.map((rule) => (
 						<div key={`${rule.scope}:${rule.filePath}`} className="mcp-card">
 							<div className="mcp-card-header">
-								<div className="mcp-card-title">
+								<div
+									className="mcp-card-title"
+									style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}
+								>
 									<strong>{rule.fileName}</strong>
 									<span className="mcp-badge">
 										{rule.scope === "project" ? (isZh ? "项目" : "Project") : isZh ? "全局" : "Global"}
