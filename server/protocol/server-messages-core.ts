@@ -104,6 +104,7 @@ export type ServerCoreMessage =
 			servers: UiMcpServer[];
 			globalConfigPath?: string;
 			projectConfigPath?: string;
+			agyConfigPath?: string;
 	  }
 	| {
 			type: "mcp_oauth_result";

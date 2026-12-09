@@ -277,6 +277,7 @@ export type Action =
 			servers: UiMcpServer[];
 			globalConfigPath?: string;
 			projectConfigPath?: string;
+			agyConfigPath?: string;
 	  }
 	| {
 			type: "mcp_market_result";

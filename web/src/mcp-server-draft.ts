@@ -1,8 +1,37 @@
-import type { McpScope, UiMcpServer } from "./types";
+import type { McpEngineId, McpScope, UiMcpServer } from "./types";
+
+export interface McpEngineCapabilities {
+	supportsProjectScope: boolean;
+	supportsExposure: boolean;
+	supportsOAuth: boolean;
+	supportsLiveReload: boolean;
+	supportsCwd: boolean;
+	supportsDescription: boolean;
+}
+
+export const MCP_ENGINE_CAPABILITIES: Record<McpEngineId, McpEngineCapabilities> = {
+	pi: {
+		supportsProjectScope: true,
+		supportsExposure: true,
+		supportsOAuth: true,
+		supportsLiveReload: true,
+		supportsCwd: true,
+		supportsDescription: true,
+	},
+	agy: {
+		supportsProjectScope: false,
+		supportsExposure: false,
+		supportsOAuth: false,
+		supportsLiveReload: false,
+		supportsCwd: false,
+		supportsDescription: false,
+	},
+};
 
 export interface McpDraft {
 	name: string;
 	scope: McpScope;
+	engine: McpEngineId;
 	transport: "stdio" | "http";
 	command: string;
 	args: string[];
@@ -23,6 +52,7 @@ export function createMcpDraft(server: UiMcpServer): McpDraft {
 	return {
 		name: server.name,
 		scope: server.scope,
+		engine: server.engine ?? "pi",
 		transport: server.url || server.type === "http" || server.type === "streamable-http" ? "http" : "stdio",
 		command: server.command ?? "",
 		args: [...(server.args ?? [])],
@@ -68,18 +98,20 @@ function draftFields(draft: McpDraft): UiMcpServer {
 		return entries.length ? Object.fromEntries(entries) : undefined;
 	};
 	const timeout = Number(draft.timeout);
+	const cap = MCP_ENGINE_CAPABILITIES[draft.engine];
 	return {
 		name: draft.name.trim(),
-		scope: draft.scope,
+		scope: cap.supportsProjectScope ? draft.scope : "global",
+		engine: draft.engine,
 		type: draft.transport,
 		command: draft.transport === "stdio" ? draft.command.trim() || undefined : undefined,
 		args: draft.transport === "stdio" ? [...draft.args] : undefined,
-		cwd: draft.transport === "stdio" ? draft.cwd.trim() || undefined : undefined,
+		cwd: draft.transport === "stdio" && cap.supportsCwd ? draft.cwd.trim() || undefined : undefined,
 		env: draft.transport === "stdio" ? toMap(draft.env) : undefined,
 		url: draft.transport === "http" ? draft.url.trim() || undefined : undefined,
 		headers: draft.transport === "http" ? toMap(draft.headers) : undefined,
 		timeout: Number.isFinite(timeout) && timeout > 0 ? timeout : undefined,
-		description: draft.description.trim() || undefined,
+		description: cap.supportsDescription ? draft.description.trim() || undefined : undefined,
 		enabled: draft.enabled,
 	};
 }

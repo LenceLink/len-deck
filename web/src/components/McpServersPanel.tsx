@@ -13,23 +13,26 @@ import {
 	FiLayers,
 	FiPlus,
 	FiRefreshCw,
-	FiSearch,
 	FiServer,
-	FiShare2,
 	FiShoppingBag,
 	FiTerminal,
 	FiTrash2,
 	FiX,
 } from "react-icons/fi";
-import { appSend } from "../app-globals";
+import { appSend, useAppGlobals } from "../app-globals";
 import { CopyButton } from "./copy-button";
 import { HintTip } from "./HintTip";
 import { isZhLocale, useI18n, useT } from "../i18n";
-import type { McpExposure, McpScope, UiMcpServer, UiMcpToolInfo, UiSettingsState } from "../types";
+import type { McpEngineId, McpExposure, McpScope, UiMcpServer, UiMcpToolInfo, UiSettingsState } from "../types";
 import { MCP_MARKETS } from "../mcp-catalog";
-import { createMcpDraft, getMcpServerDisplayState, serializeMcpDraft, type McpDraft } from "../mcp-server-draft";
-
-export type McpMarketCategoryFilter = "all" | "cn" | "marketplace" | "community" | "official";
+import {
+	createMcpDraft,
+	getMcpServerDisplayState,
+	MCP_ENGINE_CAPABILITIES,
+	serializeMcpDraft,
+	type McpDraft,
+} from "../mcp-server-draft";
+import { McpMarketView } from "./settings/McpMarketView";
 
 /** 下拉里可选的服务器默认暴露方式：空串 = 不写字段（pi 的 codemode 缺省）。 */
 type McpExposureChoice = "" | Exclude<McpExposure, "codemode">;
@@ -151,62 +154,45 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 		appSend({ type: "mcp_oauth_start", reqId, name: server.name, scope: server.scope });
 	};
 	const { locale } = useI18n();
+	const { engine: activeSessionEngine } = useAppGlobals();
 	const [viewMode, setViewMode] = useState<"configured" | "market">("configured");
+	const [engineFilter, setEngineFilter] = useState<McpEngineId>(() =>
+		activeSessionEngine?.startsWith("agy") ? "agy" : "pi",
+	);
 	const [scopeFilter, setScopeFilter] = useState<"all" | McpScope>("all");
-	const [marketCategory, setMarketCategory] = useState<McpMarketCategoryFilter>("all");
-	const [marketSearch, setMarketSearch] = useState<string>("");
-	const [copiedMarketId, setCopiedMarketId] = useState<string | null>(null);
 	const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
 	const [reloading, setReloading] = useState(false);
 	const [draft, setDraft] = useState<McpDraft | null>(null);
 	const [draftExposure, setDraftExposure] = useState<McpExposureChoice>("");
-	const [deleteConfirm, setDeleteConfirm] = useState<{ name: string; scope: McpScope } | null>(null);
+	const [deleteConfirm, setDeleteConfirm] = useState<{ name: string; scope: McpScope; engine: McpEngineId } | null>(
+		null,
+	);
 	const [selectedPresetId, setSelectedPresetId] = useState<string>("custom");
 
 	const servers: UiMcpServer[] = settings.mcpServers ?? [];
 	const globalPath = settings.mcpGlobalConfigPath || "";
 	const projectPath = settings.mcpProjectConfigPath || "";
+	const agyPath = settings.agyMcpConfigPath || "";
 
+	const piCount = useMemo(() => servers.filter((s) => (s.engine ?? "pi") === "pi").length, [servers]);
+	const agyCount = useMemo(() => servers.filter((s) => s.engine === "agy").length, [servers]);
+	const activeCap = MCP_ENGINE_CAPABILITIES[engineFilter];
+	const draftCap = draft ? MCP_ENGINE_CAPABILITIES[draft.engine] : activeCap;
+	const engineServers = useMemo(
+		() => servers.filter((s) => (s.engine ?? "pi") === engineFilter),
+		[servers, engineFilter],
+	);
 	const filteredServers = useMemo(() => {
-		if (scopeFilter === "all") return servers;
-		return servers.filter((s) => s.scope === scopeFilter);
-	}, [servers, scopeFilter]);
+		if (!activeCap.supportsProjectScope || scopeFilter === "all") return engineServers;
+		return engineServers.filter((s) => s.scope === scopeFilter);
+	}, [engineServers, activeCap.supportsProjectScope, scopeFilter]);
 
-	const handleCopyMarketUrl = (id: string, url: string) => {
-		navigator.clipboard.writeText(url).then(
-			() => {
-				setCopiedMarketId(id);
-				setTimeout(() => setCopiedMarketId(null), 1500);
-			},
-			() => {},
-		);
-	};
-
-	const filteredMcpMarkets = useMemo(() => {
-		const q = marketSearch.trim().toLowerCase();
-		return MCP_MARKETS.filter((item) => {
-			if (marketCategory === "cn" && item.region !== "cn") return false;
-			if (marketCategory === "marketplace" && item.category !== "marketplace") return false;
-			if (marketCategory === "community" && item.category !== "community") return false;
-			if (marketCategory === "official" && item.category !== "official" && item.category !== "directory") {
-				return false;
-			}
-
-			if (!q) return true;
-			const matchName = item.name.toLowerCase().includes(q) || item.nameZh.toLowerCase().includes(q);
-			const matchDesc = item.description.toLowerCase().includes(q) || item.descriptionZh.toLowerCase().includes(q);
-			const matchUrl = item.url.toLowerCase().includes(q);
-			const matchTags = item.tags?.some((t) => t.toLowerCase().includes(q));
-			return matchName || matchDesc || matchUrl || matchTags;
-		});
-	}, [marketCategory, marketSearch]);
-
-	const globalCount = useMemo(() => servers.filter((s) => s.scope === "global").length, [servers]);
-	const projectCount = useMemo(() => servers.filter((s) => s.scope === "project").length, [servers]);
+	const globalCount = useMemo(() => engineServers.filter((s) => s.scope === "global").length, [engineServers]);
+	const projectCount = useMemo(() => engineServers.filter((s) => s.scope === "project").length, [engineServers]);
 
 	const handleReload = () => {
 		setReloading(true);
-		appSend({ type: "reload_mcp" });
+		appSend({ type: "reload_mcp", engine: engineFilter });
 		setTimeout(() => setReloading(false), 800);
 	};
 
@@ -216,14 +202,16 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 			name: s.name,
 			scope: s.scope,
 			enabled: !s.enabled,
+			engine: s.engine ?? "pi",
 		});
 	};
 
-	const handleDelete = (name: string, scope: McpScope) => {
+	const handleDelete = (name: string, scope: McpScope, engine: McpEngineId) => {
 		appSend({
 			type: "delete_mcp_server",
 			name,
 			scope,
+			engine,
 		});
 		setDeleteConfirm(null);
 	};
@@ -238,7 +226,8 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 		setDraftExposure("");
 		setDraft({
 			name: preset.id === "custom" ? "" : preset.id,
-			scope,
+			scope: engineFilter === "agy" ? "global" : scope,
+			engine: engineFilter,
 			transport: preset.transport,
 			command: preset.command ?? "",
 			args: [...(preset.args ?? [])],
@@ -283,8 +272,9 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 		const name = draft.name.trim();
 		if (!name) return;
 
-		// exposure 单独传：空串交给服务端删掉该字段（回到 pi 的 codemode 缺省），不传则保留文件里的原值。
-		const server = { ...serializeMcpDraft(draft), exposure: draftExposure || null };
+		// exposure 仅支持该能力的引擎附带：空串交给服务端删掉该字段。
+		const base = serializeMcpDraft(draft);
+		const server = draftCap.supportsExposure ? { ...base, exposure: draftExposure || null } : base;
 
 		appSend({
 			type: "save_mcp_server",
@@ -307,11 +297,13 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 					<button
 						type="button"
 						className={`set-save-btn mcp-reload-btn${reloading ? " spinning" : ""}`}
-						title={t("mcpReload")}
+						title={activeCap.supportsLiveReload ? t("mcpReload") : isZhLocale(locale) ? "刷新配置" : "Refresh Config"}
 						onClick={handleReload}
 					>
 						<FiRefreshCw />
-						<span>{t("mcpReload")}</span>
+						<span>
+							{activeCap.supportsLiveReload ? t("mcpReload") : isZhLocale(locale) ? "刷新配置" : "Refresh Config"}
+						</span>
 					</button>
 					<button
 						type="button"
@@ -352,31 +344,51 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 						<div className="mcp-scope-filter">
 							<button
 								type="button"
-								className={`mcp-scope-btn${scopeFilter === "all" ? " active" : ""}`}
-								onClick={() => setScopeFilter("all")}
+								className={`mcp-scope-btn${engineFilter === "pi" ? " active" : ""}`}
+								onClick={() => setEngineFilter("pi")}
 							>
-								{t("mcpFilterAll")}
-								<span className="mcp-filter-count">{servers.length}</span>
+								pi
+								<span className="mcp-filter-count">{piCount}</span>
 							</button>
 							<button
 								type="button"
-								className={`mcp-scope-btn${scopeFilter === "global" ? " active" : ""}`}
-								onClick={() => setScopeFilter("global")}
+								className={`mcp-scope-btn${engineFilter === "agy" ? " active" : ""}`}
+								onClick={() => setEngineFilter("agy")}
 							>
-								{t("mcpFilterGlobal")}
-								<span className="mcp-filter-count">{globalCount}</span>
-							</button>
-							<button
-								type="button"
-								className={`mcp-scope-btn${scopeFilter === "project" ? " active" : ""}`}
-								onClick={() => setScopeFilter("project")}
-							>
-								{t("mcpFilterProject")}
-								<span className="mcp-filter-count">{projectCount}</span>
+								agy
+								<span className="mcp-filter-count">{agyCount}</span>
 							</button>
 						</div>
+						{activeCap.supportsProjectScope && (
+							<div className="mcp-scope-filter">
+								<button
+									type="button"
+									className={`mcp-scope-btn${scopeFilter === "all" ? " active" : ""}`}
+									onClick={() => setScopeFilter("all")}
+								>
+									{t("mcpFilterAll")}
+									<span className="mcp-filter-count">{engineServers.length}</span>
+								</button>
+								<button
+									type="button"
+									className={`mcp-scope-btn${scopeFilter === "global" ? " active" : ""}`}
+									onClick={() => setScopeFilter("global")}
+								>
+									{t("mcpFilterGlobal")}
+									<span className="mcp-filter-count">{globalCount}</span>
+								</button>
+								<button
+									type="button"
+									className={`mcp-scope-btn${scopeFilter === "project" ? " active" : ""}`}
+									onClick={() => setScopeFilter("project")}
+								>
+									{t("mcpFilterProject")}
+									<span className="mcp-filter-count">{projectCount}</span>
+								</button>
+							</div>
+						)}
 						<div className="mcp-paths-summary">
-							{globalPath && (
+							{engineFilter === "pi" && globalPath && (
 								<div className="mcp-path-row">
 									<span className="mcp-path-label">{t("mcpGlobalPath")}:</span>
 									<code className="mcp-path-text" title={globalPath}>
@@ -385,13 +397,22 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 									<CopyButton text={globalPath} />
 								</div>
 							)}
-							{projectPath && (
+							{engineFilter === "pi" && projectPath && (
 								<div className="mcp-path-row">
 									<span className="mcp-path-label">{t("mcpProjectPath")}:</span>
 									<code className="mcp-path-text" title={projectPath}>
 										{projectPath}
 									</code>
 									<CopyButton text={projectPath} />
+								</div>
+							)}
+							{engineFilter === "agy" && agyPath && (
+								<div className="mcp-path-row">
+									<span className="mcp-path-label">agy:</span>
+									<code className="mcp-path-text" title={agyPath}>
+										{agyPath}
+									</code>
+									<CopyButton text={agyPath} />
 								</div>
 							)}
 						</div>
@@ -426,7 +447,8 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 					) : (
 						<div className="mcp-servers-list">
 							{filteredServers.map((s) => {
-								const cardKey = `${s.scope}:${s.name}`;
+								const cardEngine: McpEngineId = s.engine ?? "pi";
+								const cardKey = `${cardEngine}:${s.scope}:${s.name}`;
 								const isExpanded = !!expandedTools[cardKey];
 								const { status, label, toolsCount } = getMcpServerDisplayState(s);
 								return (
@@ -435,17 +457,27 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 											<div className="mcp-card-title-group">
 												<span className="mcp-server-name">{s.name}</span>
 												<span className={`mcp-scope-badge scope-${s.scope}`}>
-													{s.scope === "global" ? t("mcpScopeGlobal") : t("mcpScopeProject")}
+													{cardEngine === "agy"
+														? "agy"
+														: s.scope === "global"
+															? t("mcpScopeGlobal")
+															: t("mcpScopeProject")}
 												</span>
 												<span className="mcp-transport-badge">{s.url ? "HTTP" : "stdio"}</span>
 												<span className={`mcp-status-pill status-${status}`}>
 													<span className="mcp-status-dot" />
-													{t(label)}
+													{cardEngine === "agy"
+														? s.enabled !== false
+															? isZhLocale(locale)
+																? "由 agy CLI 托管"
+																: "Managed by agy CLI"
+															: t("mcpStatusStopped")
+														: t(label)}
 													{status === "running" && toolsCount > 0 ? ` (${toolsCount})` : ""}
 												</span>
 											</div>
 											<div className="mcp-card-actions">
-												{s.url && (
+												{s.url && MCP_ENGINE_CAPABILITIES[cardEngine].supportsOAuth && (
 													<button
 														type="button"
 														className="mcp-quick-btn"
@@ -477,7 +509,7 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 													type="button"
 													className="icon-btn mcp-action-btn delete-btn"
 													title={t("delete")}
-													onClick={() => setDeleteConfirm({ name: s.name, scope: s.scope })}
+													onClick={() => setDeleteConfirm({ name: s.name, scope: s.scope, engine: cardEngine })}
 												>
 													<FiTrash2 />
 												</button>
@@ -503,7 +535,7 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 												)}
 											</div>
 
-											{s.cwd && (
+											{s.cwd && MCP_ENGINE_CAPABILITIES[cardEngine].supportsCwd && (
 												<div className="mcp-spec-detail">
 													<FiFolder className="mcp-detail-icon" />
 													<span className="mcp-detail-label">cwd:</span>
@@ -559,145 +591,7 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 				</>
 			)}
 
-			{viewMode === "market" && (
-				<div className="mcp-market-view skill-market-view">
-					<div className="mcp-market-toolbar">
-						<div className="mcp-search-wrap">
-							<FiSearch className="mcp-search-icon" />
-							<input
-								type="text"
-								className="set-input mcp-search-input"
-								placeholder={t("mcpMarketSearchPlaceholder")}
-								value={marketSearch}
-								onChange={(e) => setMarketSearch(e.target.value)}
-							/>
-							{marketSearch && (
-								<button type="button" className="mcp-search-clear" onClick={() => setMarketSearch("")}>
-									<FiX />
-								</button>
-							)}
-						</div>
-						<div className="mcp-category-chips">
-							{[
-								{ id: "all", label: `${t("mcpCatAll")} (${MCP_MARKETS.length})` },
-								{
-									id: "cn",
-									label: `${t("mcpCatCn")} (${MCP_MARKETS.filter((m) => m.region === "cn").length})`,
-								},
-								{
-									id: "marketplace",
-									label: `${t("mcpCatMarketplace")} (${MCP_MARKETS.filter((m) => m.category === "marketplace").length})`,
-								},
-								{
-									id: "community",
-									label: `${t("mcpCatCommunity")} (${MCP_MARKETS.filter((m) => m.category === "community").length})`,
-								},
-								{
-									id: "official",
-									label: `${t("mcpCatOfficial")} (${MCP_MARKETS.filter((m) => m.category === "official" || m.category === "directory").length})`,
-								},
-							].map((cat) => (
-								<button
-									key={cat.id}
-									type="button"
-									className={`mcp-cat-chip${marketCategory === cat.id ? " active" : ""}`}
-									onClick={() => setMarketCategory(cat.id as McpMarketCategoryFilter)}
-								>
-									{cat.label}
-								</button>
-							))}
-						</div>
-					</div>
-
-					{filteredMcpMarkets.length === 0 ? (
-						<div className="mcp-empty-card">
-							<div className="mcp-empty-icon">
-								<FiSearch />
-							</div>
-							<div className="mcp-empty-title">{t("mcpMarketEmpty")}</div>
-							<button
-								type="button"
-								className="mcp-mini-btn"
-								onClick={() => {
-									setMarketSearch("");
-									setMarketCategory("all");
-								}}
-							>
-								{t("mcpMarketEmptyClear")}
-							</button>
-						</div>
-					) : (
-						<div className="mcp-market-grid">
-							{filteredMcpMarkets.map((market) => {
-								const descText = isZhLocale(locale) ? market.descriptionZh : market.description;
-								const badgeText = isZhLocale(locale) ? market.badgeZh || market.badge : market.badge || market.badgeZh;
-
-								return (
-									<div key={market.id} className="mcp-market-card skill-market-card">
-										<div className="mcp-market-card-head">
-											<div className="mcp-market-title-wrap">
-												<span className="mcp-market-name">{market.name}</span>
-												{isZhLocale(locale) && market.nameZh !== market.name && (
-													<span className="mcp-market-subname">({market.nameZh})</span>
-												)}
-											</div>
-											{badgeText && <span className="mcp-badge-official">{badgeText}</span>}
-										</div>
-
-										<p className="mcp-market-desc">{descText}</p>
-
-										<div className="skill-market-url-row" title={market.url}>
-											<FiGlobe className="skill-market-url-icon" />
-											<span className="skill-market-url-text">{market.url}</span>
-										</div>
-
-										{market.tags && market.tags.length > 0 && (
-											<div className="skill-market-tags">
-												{market.tags.map((tag) => (
-													<span key={tag} className="skill-market-tag-chip">
-														#{tag}
-													</span>
-												))}
-											</div>
-										)}
-
-										<div className="skill-market-card-actions">
-											<button
-												type="button"
-												className="skill-market-copy-btn"
-												title={market.url}
-												onClick={() => handleCopyMarketUrl(market.id, market.url)}
-											>
-												{copiedMarketId === market.id ? (
-													<>
-														<FiCheck />
-														<span>{t("mcpMarketCopied")}</span>
-													</>
-												) : (
-													<>
-														<FiShare2 />
-														<span>{t("mcpMarketCopyLink")}</span>
-													</>
-												)}
-											</button>
-											<a
-												href={market.url}
-												target="_blank"
-												rel="noopener noreferrer"
-												className="skill-market-open-btn"
-												title={t("mcpMarketVisit")}
-											>
-												<span>{t("mcpMarketVisit")}</span>
-												<FiExternalLink />
-											</a>
-										</div>
-									</div>
-								);
-							})}
-						</div>
-					)}
-				</div>
-			)}
+			{viewMode === "market" && <McpMarketView />}
 
 			{login && (
 				<div className="modal-backdrop sub-modal" onClick={closeLogin}>
@@ -802,7 +696,7 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 							<button
 								type="button"
 								className="btn-danger"
-								onClick={() => handleDelete(deleteConfirm.name, deleteConfirm.scope)}
+								onClick={() => handleDelete(deleteConfirm.name, deleteConfirm.scope, deleteConfirm.engine)}
 							>
 								{t("delete")}
 							</button>
@@ -840,38 +734,59 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 								</div>
 							)}
 
-							<div className="set-field">
-								<label className="set-field-label">
-									{t("mcpScopeLabel")}
-									<span className="field-required">*</span>
-								</label>
-								<div className="mcp-scope-selector">
-									<label className={`mcp-scope-radio${draft.scope === "global" ? " selected" : ""}`}>
-										<input
-											type="radio"
-											name="scope"
-											checked={draft.scope === "global"}
-											onChange={() => setDraft((d) => (d ? { ...d, scope: "global" } : null))}
-										/>
-										<div className="mcp-radio-content">
-											<div className="mcp-radio-title">{t("mcpScopeGlobal")}</div>
-											<div className="mcp-radio-hint">{t("mcpScopeGlobalHint")}</div>
-										</div>
-									</label>
-									<label className={`mcp-scope-radio${draft.scope === "project" ? " selected" : ""}`}>
-										<input
-											type="radio"
-											name="scope"
-											checked={draft.scope === "project"}
-											onChange={() => setDraft((d) => (d ? { ...d, scope: "project" } : null))}
-										/>
-										<div className="mcp-radio-content">
-											<div className="mcp-radio-title">{t("mcpScopeProject")}</div>
-											<div className="mcp-radio-hint">{t("mcpScopeProjectHint")}</div>
-										</div>
-									</label>
+							{draft.isNew && (
+								<div className="set-field">
+									<label className="set-field-label">{isZhLocale(locale) ? "目标引擎" : "Target Engine"}</label>
+									<select
+										className="set-select"
+										value={draft.engine}
+										onChange={(e) => {
+											const nextEngine = e.target.value as McpEngineId;
+											setDraft((d) =>
+												d ? { ...d, engine: nextEngine, scope: nextEngine === "agy" ? "global" : d.scope } : null,
+											);
+										}}
+									>
+										<option value="pi">pi</option>
+										<option value="agy">agy</option>
+									</select>
 								</div>
-							</div>
+							)}
+
+							{draftCap.supportsProjectScope && (
+								<div className="set-field">
+									<label className="set-field-label">
+										{t("mcpScopeLabel")}
+										<span className="field-required">*</span>
+									</label>
+									<div className="mcp-scope-selector">
+										<label className={`mcp-scope-radio${draft.scope === "global" ? " selected" : ""}`}>
+											<input
+												type="radio"
+												name="scope"
+												checked={draft.scope === "global"}
+												onChange={() => setDraft((d) => (d ? { ...d, scope: "global" } : null))}
+											/>
+											<div className="mcp-radio-content">
+												<div className="mcp-radio-title">{t("mcpScopeGlobal")}</div>
+												<div className="mcp-radio-hint">{t("mcpScopeGlobalHint")}</div>
+											</div>
+										</label>
+										<label className={`mcp-scope-radio${draft.scope === "project" ? " selected" : ""}`}>
+											<input
+												type="radio"
+												name="scope"
+												checked={draft.scope === "project"}
+												onChange={() => setDraft((d) => (d ? { ...d, scope: "project" } : null))}
+											/>
+											<div className="mcp-radio-content">
+												<div className="mcp-radio-title">{t("mcpScopeProject")}</div>
+												<div className="mcp-radio-hint">{t("mcpScopeProjectHint")}</div>
+											</div>
+										</label>
+									</div>
+								</div>
+							)}
 
 							<div className="set-field">
 								<label className="set-field-label">
@@ -966,16 +881,18 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 										))}
 									</div>
 
-									<div className="set-field">
-										<label className="set-field-label">{t("mcpCwdLabel")}</label>
-										<input
-											type="text"
-											className="set-input"
-											placeholder={t("mcpCwdPlaceholder")}
-											value={draft.cwd}
-											onChange={(e) => setDraft((d) => (d ? { ...d, cwd: e.target.value } : null))}
-										/>
-									</div>
+									{draftCap.supportsCwd && (
+										<div className="set-field">
+											<label className="set-field-label">{t("mcpCwdLabel")}</label>
+											<input
+												type="text"
+												className="set-input"
+												placeholder={t("mcpCwdPlaceholder")}
+												value={draft.cwd}
+												onChange={(e) => setDraft((d) => (d ? { ...d, cwd: e.target.value } : null))}
+											/>
+										</div>
+									)}
 
 									<div className="set-field">
 										<div className="mcp-field-header">
@@ -1097,34 +1014,38 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 								</>
 							)}
 
-							<div className="set-field">
-								<label className="set-field-label">{t("mcpDescriptionLabel")}</label>
-								<input
-									type="text"
-									className="set-input"
-									placeholder={t("mcpDescriptionPlaceholder")}
-									value={draft.description}
-									onChange={(e) => setDraft((d) => (d ? { ...d, description: e.target.value } : null))}
-								/>
-							</div>
+							{draftCap.supportsDescription && (
+								<div className="set-field">
+									<label className="set-field-label">{t("mcpDescriptionLabel")}</label>
+									<input
+										type="text"
+										className="set-input"
+										placeholder={t("mcpDescriptionPlaceholder")}
+										value={draft.description}
+										onChange={(e) => setDraft((d) => (d ? { ...d, description: e.target.value } : null))}
+									/>
+								</div>
+							)}
 
-							<div className="set-field">
-								<label className="set-field-label" htmlFor="mcp-exposure-select">
-									{t("mcpExposureLabel")}
-								</label>
-								<select
-									id="mcp-exposure-select"
-									className="set-select"
-									value={draftExposure}
-									onChange={(e) => setDraftExposure(e.target.value as McpExposureChoice)}
-								>
-									<option value="">{t("mcpExposureDefault")}</option>
-									<option value="direct">{t("mcpExposureDirect")}</option>
-									<option value="deferred">{t("mcpExposureDeferred")}</option>
-									<option value="hidden">{t("mcpExposureHidden")}</option>
-								</select>
-								<div className="mcp-radio-hint">{t("mcpExposureHint")}</div>
-							</div>
+							{draftCap.supportsExposure && (
+								<div className="set-field">
+									<label className="set-field-label" htmlFor="mcp-exposure-select">
+										{t("mcpExposureLabel")}
+									</label>
+									<select
+										id="mcp-exposure-select"
+										className="set-select"
+										value={draftExposure}
+										onChange={(e) => setDraftExposure(e.target.value as McpExposureChoice)}
+									>
+										<option value="">{t("mcpExposureDefault")}</option>
+										<option value="direct">{t("mcpExposureDirect")}</option>
+										<option value="deferred">{t("mcpExposureDeferred")}</option>
+										<option value="hidden">{t("mcpExposureHidden")}</option>
+									</select>
+									<div className="mcp-radio-hint">{t("mcpExposureHint")}</div>
+								</div>
+							)}
 
 							<div className="set-row">
 								<div className="set-row-text">

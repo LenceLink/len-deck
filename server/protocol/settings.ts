@@ -469,6 +469,7 @@ export interface UiSettingsState {
 	mcpServers?: UiMcpServer[];
 	mcpGlobalConfigPath?: string;
 	mcpProjectConfigPath?: string;
+	agyMcpConfigPath?: string;
 }
 
 export interface DshPatchFileInfo {

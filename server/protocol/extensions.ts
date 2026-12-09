@@ -65,6 +65,8 @@ export interface UiVisionBridgeModel {
 
 export type McpScope = "global" | "project";
 
+export type McpEngineId = "pi" | "agy";
+
 /**
  * MCP 工具暴露方式，与 pi 的 `McpExposure` 同口径：
  * `direct` 内联声明进上下文，`codemode` / `deferred` 不内联（分别走 codemode / tool_search），`hidden` 不可达。
@@ -81,6 +83,8 @@ export interface UiMcpToolInfo {
 export interface UiMcpServer {
 	name: string;
 	scope: McpScope;
+	/** 所属引擎；缺省视为 `"pi"`，用于多引擎统一管理 */
+	engine?: McpEngineId;
 	command?: string;
 	args?: string[];
 	cwd?: string;

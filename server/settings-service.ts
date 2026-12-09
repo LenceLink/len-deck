@@ -150,6 +150,7 @@ export interface SettingsHost {
 		servers: import("./protocol.js").UiMcpServer[];
 		globalPath: string;
 		projectPath: string;
+		agyConfigPath?: string;
 	};
 	getLocale?: () => string | undefined;
 }
@@ -643,6 +644,7 @@ export class SettingsService {
 				mcpServers: mcp.servers,
 				mcpGlobalConfigPath: mcp.globalPath,
 				mcpProjectConfigPath: mcp.projectPath,
+				agyMcpConfigPath: (mcp as { agyConfigPath?: string }).agyConfigPath,
 			} satisfies UiSettingsState,
 		});
 	}

@@ -14,6 +14,7 @@ import {
 import { normalizeQuickAskSettings } from "../quick-ask-settings.js";
 import { normalizeBotDraftSettings } from "../bot-draft-settings.js";
 import { resolveQuickAskConversation, runQuickAskStatelessPrompt } from "../domains/quick-ask.js";
+import { executeSessionMcpMutation, listAllEnginesMcpServers } from "../domains/engine-mcp-config.js";
 import { buildEngineChromeSnapshot } from "../domains/engine-chrome.js";
 import { applyUserPermissionMode, restoreConversationPermissionMode } from "./permission-mode-state.js";
 import { randomUUID } from "node:crypto";
@@ -26,7 +27,10 @@ import type {
 	ClientMessage,
 	CommandDef,
 	ConversationSummary,
+	McpEngineId,
+	McpScope,
 	ModelInfo,
+	UiMcpServer,
 	PlanState,
 	PlanStep,
 	PlanStepStatus,
@@ -6684,8 +6688,50 @@ export class UniversalSession implements DispatchSession {
 			minimalNewChat: s?.minimalNewChat ?? false,
 			preserveDraftAcrossConversations: s?.preserveDraftAcrossConversations ?? false,
 			quickPhrasesSeeded: this.stateStore?.getQuickPhrasesSeeded() ?? true,
+			...(() => {
+				const mcp = listAllEnginesMcpServers({
+					agentDir: this.agentDir,
+					cwd: this.cwd,
+					dataDir: this.stateStore?.dataDir,
+				});
+				return {
+					mcpServers: mcp.servers,
+					mcpGlobalConfigPath: mcp.globalPath,
+					mcpProjectConfigPath: mcp.projectPath,
+					agyMcpConfigPath: mcp.agyConfigPath,
+				};
+			})(),
 		};
 		this.send({ type: "settings_state", settings });
+	}
+
+	private mcpOpts() {
+		return {
+			agentDir: this.agentDir,
+			cwd: this.cwd,
+			dataDir: this.stateStore?.dataDir,
+			send: (msg: ServerMessage) => this.send(msg),
+			pushSettings: () => this.pushSettings(),
+		};
+	}
+
+	async saveMcpServer(server: UiMcpServer, prevName?: string, prevScope?: McpScope): Promise<void> {
+		await executeSessionMcpMutation({ ...this.mcpOpts(), action: { type: "save", server, prevName, prevScope } });
+	}
+
+	async deleteMcpServer(name: string, scope: McpScope, engine?: McpEngineId): Promise<void> {
+		await executeSessionMcpMutation({ ...this.mcpOpts(), action: { type: "delete", name, scope, engine } });
+	}
+
+	async toggleMcpServer(name: string, scope: McpScope, enabled: boolean, engine?: McpEngineId): Promise<void> {
+		await executeSessionMcpMutation({
+			...this.mcpOpts(),
+			action: { type: "toggle", name, scope, enabled, engine },
+		});
+	}
+
+	async reloadMcp(engine?: McpEngineId): Promise<void> {
+		await executeSessionMcpMutation({ ...this.mcpOpts(), action: { type: "reload", engine } });
 	}
 
 	async setSettings(partial: Record<string, unknown>): Promise<void> {

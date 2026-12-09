@@ -56,6 +56,7 @@ export const pluginWsHandlers: Record<string, WsMessageHandler> = {
 			servers: msg.servers,
 			globalConfigPath: msg.globalConfigPath,
 			projectConfigPath: msg.projectConfigPath,
+			agyConfigPath: msg.agyConfigPath,
 		});
 	},
 

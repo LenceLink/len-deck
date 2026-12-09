@@ -1103,13 +1103,13 @@ export function handleSettingsMessage(
 			void cs.saveMcpServer?.(msg.server, msg.prevName, msg.prevScope);
 			return true;
 		case "delete_mcp_server":
-			void cs.deleteMcpServer?.(msg.name, msg.scope);
+			void cs.deleteMcpServer?.(msg.name, msg.scope, msg.engine);
 			return true;
 		case "toggle_mcp_server":
-			void cs.toggleMcpServer?.(msg.name, msg.scope, msg.enabled);
+			void cs.toggleMcpServer?.(msg.name, msg.scope, msg.enabled, msg.engine);
 			return true;
 		case "reload_mcp":
-			void cs.reloadMcp?.();
+			void cs.reloadMcp?.(msg.engine);
 			return true;
 		case "install_skill":
 			void cs.installSkill?.(msg.name, msg.scope, msg.content);

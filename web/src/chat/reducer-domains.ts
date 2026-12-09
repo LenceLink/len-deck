@@ -175,6 +175,7 @@ export function reduceDomainAction(state: ChatState, action: Action): ChatState 
 					mcpServers: action.servers,
 					mcpGlobalConfigPath: action.globalConfigPath ?? state.settings.mcpGlobalConfigPath,
 					mcpProjectConfigPath: action.projectConfigPath ?? state.settings.mcpProjectConfigPath,
+					agyMcpConfigPath: action.agyConfigPath ?? state.settings.agyMcpConfigPath,
 				},
 			};
 		}

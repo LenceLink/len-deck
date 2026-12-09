@@ -3,6 +3,7 @@ import type { NativeCliInheritModel } from "../engine-catalog.js";
 import type { EngineId, QueueMode, ThinkingLevel } from "./base.js";
 import type { RemoteSshProbeParams } from "./device-remote.js";
 import type {
+	McpEngineId,
 	McpScope,
 	QuickAskTranslateStyle,
 	QuickAskTranslateTarget,
@@ -138,9 +139,9 @@ export type ClientExtendedMessage =
 			prevName?: string;
 			prevScope?: McpScope;
 	  }
-	| { type: "delete_mcp_server"; name: string; scope: McpScope }
-	| { type: "toggle_mcp_server"; name: string; scope: McpScope; enabled: boolean }
-	| { type: "reload_mcp" }
+	| { type: "delete_mcp_server"; name: string; scope: McpScope; engine?: McpEngineId }
+	| { type: "toggle_mcp_server"; name: string; scope: McpScope; enabled: boolean; engine?: McpEngineId }
+	| { type: "reload_mcp"; engine?: McpEngineId }
 	| { type: "mcp_oauth_start"; reqId: string; name: string; scope: McpScope }
 	| { type: "mcp_oauth_finish"; reqId: string; id: string; redirectUrl: string }
 	| { type: "mcp_oauth_status"; reqId: string; id: string }

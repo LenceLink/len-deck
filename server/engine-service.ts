@@ -355,9 +355,18 @@ export interface DispatchSession {
 		prevName?: string,
 		prevScope?: import("./protocol.js").McpScope,
 	): Promise<void>;
-	deleteMcpServer?(name: string, scope: import("./protocol.js").McpScope): Promise<void>;
-	toggleMcpServer?(name: string, scope: import("./protocol.js").McpScope, enabled: boolean): Promise<void>;
-	reloadMcp?(): Promise<void>;
+	deleteMcpServer?(
+		name: string,
+		scope: import("./protocol.js").McpScope,
+		engine?: import("./protocol.js").McpEngineId,
+	): Promise<void>;
+	toggleMcpServer?(
+		name: string,
+		scope: import("./protocol.js").McpScope,
+		enabled: boolean,
+		engine?: import("./protocol.js").McpEngineId,
+	): Promise<void>;
+	reloadMcp?(engine?: import("./protocol.js").McpEngineId): Promise<void>;
 	handleMcpOAuth?(
 		msg: Extract<
 			ClientMessage,

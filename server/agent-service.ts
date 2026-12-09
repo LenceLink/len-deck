@@ -21,6 +21,12 @@ import {
 
 import { DEFAULT_PI_CAPABILITIES } from "./engine-capabilities.js";
 import { isBillionContextEnabled } from "./domains/billion-context-proxy.js";
+import {
+	deleteEngineMcpServer,
+	listAllEnginesMcpServers,
+	saveEngineMcpServer,
+	toggleEngineMcpServer,
+} from "./domains/engine-mcp-config.js";
 import { getCachedBiliSamples, mergeBiliInternalSteps, prefetchBiliCacheSamples } from "./domains/bili-samples.js";
 import { buildPiEngineChrome } from "./domains/engine-chrome.js";
 import { observeExtensionHooks, piHookObserver } from "./domains/hook-observer.js";
@@ -34,7 +40,7 @@ import {
 	type TurnDiffCaptureState,
 } from "./domains/turn-diff.js";
 import { loadTurnDiffs, saveTurnDiffs, upsertTurnDiff } from "./domains/turn-diff-store.js";
-import type { UiTurnDiff } from "./protocol.js";
+import type { McpEngineId, UiTurnDiff } from "./protocol.js";
 import { assertProviderEnabled, filterEnabledModels, isProviderDisabled, readModelsJson } from "./model-resolver.js";
 
 import {
@@ -10070,8 +10076,13 @@ export class ClientSession {
 		return this.settingsSvc.deleteTemplate(name);
 	}
 
-	listMcpServers(cwd = this.cwd): { servers: UiMcpServer[]; globalPath: string; projectPath: string } {
-		return listAllMcpServers({
+	listMcpServers(cwd = this.cwd): {
+		servers: UiMcpServer[];
+		globalPath: string;
+		projectPath: string;
+		agyConfigPath: string;
+	} {
+		return listAllEnginesMcpServers({
 			agentDir: this.agentDir,
 			cwd,
 			dataDir: this.stateStore.dataDir,
@@ -10092,7 +10103,9 @@ export class ClientSession {
 			cwd,
 			agentDir: this.agentDir,
 			resolveServer: (name, scope) =>
-				this.listMcpServers(cwd).servers.find((server) => server.name === name && server.scope === scope)?.url,
+				this.listMcpServers(cwd).servers.find(
+					(server) => (server.engine ?? "pi") === "pi" && server.name === name && server.scope === scope,
+				)?.url,
 			reload: async (capturedCwd) => {
 				await ClientSession.mcpProjects?.reload(capturedCwd, "global");
 				if (!this.disposed) {
@@ -10106,7 +10119,9 @@ export class ClientSession {
 
 	async saveMcpServer(server: UiMcpServer, prevName?: string, prevScope?: McpScope): Promise<void> {
 		const cwd = this.cwd;
-		const res = await saveMcpServerFile({
+		const targetEngine: McpEngineId = server.engine ?? "pi";
+		const res = await saveEngineMcpServer({
+			engine: targetEngine,
 			agentDir: this.agentDir,
 			cwd,
 			dataDir: this.stateStore.dataDir,
@@ -10123,17 +10138,21 @@ export class ClientSession {
 			});
 			return;
 		}
-		await ClientSession.mcpProjects?.reload(
-			cwd,
-			server.scope === "global" || prevScope === "global" ? "global" : "project",
-		);
+		if (targetEngine === "pi") {
+			await ClientSession.mcpProjects?.reload(
+				cwd,
+				server.scope === "global" || prevScope === "global" ? "global" : "project",
+			);
+		}
 		this.broadcastMcpServers();
 		this.pushSettings();
 	}
 
-	async deleteMcpServer(name: string, scope: McpScope): Promise<void> {
+	async deleteMcpServer(name: string, scope: McpScope, engine?: McpEngineId): Promise<void> {
 		const cwd = this.cwd;
-		const res = await deleteMcpServerFile({
+		const targetEngine: McpEngineId = engine ?? "pi";
+		const res = await deleteEngineMcpServer({
+			engine: targetEngine,
 			agentDir: this.agentDir,
 			cwd,
 			dataDir: this.stateStore.dataDir,
@@ -10149,14 +10168,18 @@ export class ClientSession {
 			});
 			return;
 		}
-		await ClientSession.mcpProjects?.reload(cwd, scope);
+		if (targetEngine === "pi") {
+			await ClientSession.mcpProjects?.reload(cwd, scope);
+		}
 		this.broadcastMcpServers();
 		this.pushSettings();
 	}
 
-	async toggleMcpServer(name: string, scope: McpScope, enabled: boolean): Promise<void> {
+	async toggleMcpServer(name: string, scope: McpScope, enabled: boolean, engine?: McpEngineId): Promise<void> {
 		const cwd = this.cwd;
-		const res = await toggleMcpServerFile({
+		const targetEngine: McpEngineId = engine ?? "pi";
+		const res = await toggleEngineMcpServer({
+			engine: targetEngine,
 			agentDir: this.agentDir,
 			cwd,
 			dataDir: this.stateStore.dataDir,
@@ -10173,21 +10196,25 @@ export class ClientSession {
 			});
 			return;
 		}
-		await ClientSession.mcpProjects?.reload(cwd, scope);
+		if (targetEngine === "pi") {
+			await ClientSession.mcpProjects?.reload(cwd, scope);
+		}
 		this.broadcastMcpServers();
 		this.pushSettings();
 	}
 
-	async reloadMcp(): Promise<void> {
+	async reloadMcp(engine?: McpEngineId): Promise<void> {
 		const cwd = this.cwd;
-		await ClientSession.mcpProjects?.reload(cwd, "global");
+		if ((engine ?? "pi") === "pi") {
+			await ClientSession.mcpProjects?.reload(cwd, "global");
+		}
 		this.broadcastMcpServers();
 		this.pushSettings();
 		this.emit({
 			type: "notice",
 			level: "info",
-			text: "已重新加载所有 MCP 服务器",
-			textEn: "Reloaded all MCP servers",
+			text: engine === "agy" ? "已刷新 agy MCP 配置" : "已重新加载所有 MCP 服务器",
+			textEn: engine === "agy" ? "Refreshed agy MCP config" : "Reloaded all MCP servers",
 		});
 	}
 
@@ -10198,6 +10225,7 @@ export class ClientSession {
 			servers: data.servers,
 			globalConfigPath: data.globalPath,
 			projectConfigPath: data.projectPath,
+			agyConfigPath: data.agyConfigPath,
 		});
 		// #885 自动刷新：MCP 配置增删改（经 save/delete/toggle/reload 或热加载）后通知前端重拉统一清单。
 		this.emit({ type: "extension_inventory_changed" });
