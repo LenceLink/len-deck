@@ -1,7 +1,7 @@
 import type { PromptAttachment, UiContentBlock, UiMessage, UiState } from "./types";
 import { hasSendableContent } from "./composer-gate";
 import { removeQueuedByIndexOrText } from "../../server/queue-utils.js";
-import { formatQueuedPromptDisplay, splitQuotedPrompt } from "../../server/text-quote.js";
+import { formatQueuedPromptDisplay, readTextQuote, splitQuotedPrompt } from "../../server/text-quote.js";
 import { getServerNow } from "./server-clock";
 
 export const OPTIMISTIC_ADD_TTL_MS = 15_000;
@@ -46,6 +46,7 @@ export interface PendingQueueRemove {
 export interface PendingPromptEcho {
 	conversationId: string;
 	rawText: string;
+	attachments?: PromptAttachment[];
 	messageId: string;
 	baselineUserMsgMatches: number;
 	createdAt: number;
@@ -152,6 +153,7 @@ export function recordOptimisticPromptEcho(
 	const entry: PendingPromptEcho = {
 		conversationId: state.conversationId,
 		rawText,
+		...(opts.attachments?.length ? { attachments: [...opts.attachments] } : {}),
 		messageId: makeEchoId(seq),
 		baselineUserMsgMatches: countMatchingUserMessages(state.messages, rawText),
 		createdAt: now,
@@ -213,10 +215,62 @@ function makeEchoId(seq: number): string {
 function buildEchoMessage(entry: PendingPromptEcho, createdAt: number): UiMessage {
 	const content: UiContentBlock[] = [];
 	if (entry.rawText) content.push({ type: "text", text: entry.rawText });
+
+	// 同步还原首帧引用文字、图片缩略图与非图片附件芯片，避免服务端回包时气泡突然撑高跳动
+	const quotes: ReturnType<typeof readTextQuote>[] = [];
+	const attachments: { type: string; name: string; path?: string; url?: string; lines?: { start: number; end: number } }[] = [];
+	for (const att of entry.attachments ?? []) {
+		if (att.mode === "quote") {
+			const q = readTextQuote(att.quote);
+			if (q) quotes.push(q);
+			continue;
+		}
+		if (att.imageData) {
+			const mimeType = att.mimeType || "image/png";
+			const dataUrl = att.imageData.startsWith("data:") ? att.imageData : `data:${mimeType};base64,${att.imageData}`;
+			content.push({ type: "image", dataUrl, mimeType });
+			continue;
+		}
+		if (att.mode === "page") {
+			const url = att.path || "";
+			attachments.push({ type: "page", name: att.name || url, url });
+			continue;
+		}
+		if (att.mode === "conversation") {
+			attachments.push({ type: "conversation", name: att.name || att.conversationId || att.path || "conversation" });
+			continue;
+		}
+		if (att.mode === "canvas") {
+			attachments.push({ type: "canvas", name: att.name || att.path || "canvas", path: att.path });
+			continue;
+		}
+		if (att.mode === "terminal") {
+			attachments.push({ type: "terminal", name: att.name || att.terminalId || "terminal" });
+			continue;
+		}
+		const name = att.name || att.path?.split(/[\\/]/).pop() || "file";
+		attachments.push({
+			type: "file",
+			name,
+			...(att.path ? { path: att.path } : {}),
+			...(att.lines ? { lines: att.lines } : {}),
+		});
+	}
+
+	const validQuotes = quotes.filter((q): q is NonNullable<typeof q> => q !== null);
+	const details =
+		validQuotes.length > 0 || attachments.length > 0
+			? {
+					...(validQuotes.length > 0 ? { quotes: validQuotes } : {}),
+					...(attachments.length > 0 ? { attachments } : {}),
+				}
+			: undefined;
+
 	return {
 		id: entry.messageId,
 		role: "user",
 		content,
+		...(details ? { details } : {}),
 		timestamp: createdAt,
 	};
 }

@@ -43,6 +43,7 @@ import {
 	stripMarkdownForSpeech,
 } from "../tts";
 import { openExportImage, toggleExportImageSelect, useExportImage } from "../export-image-state";
+import { appConfirm } from "./AppDialog";
 import { hasMessageWidget } from "../plugin-fence";
 import { MessageActionButton } from "./MessageActionTooltip";
 import { createPortal } from "react-dom";
@@ -447,6 +448,14 @@ export const Message = memo(function Message({
 	const engineCapabilities = useAppField("engineCapabilities");
 	// DSH 未实现 forkSession / rollbackSession；其他引擎（pi / universal）均已支持
 	const canFork = !readOnly && !streaming && !editing && (engine !== "dsh" || engineCapabilities.treeFork);
+	const forkFromHere = async () => {
+		const ok = await appConfirm(t("forkSessionConfirm"), {
+			title: t("forkSession"),
+			confirmText: t("forkSession"),
+		});
+		if (!ok) return;
+		appSend({ type: "fork_session", messageId: message.id, position: "at" });
+	};
 	const canRollback = !readOnly && !streaming && !editing && (canEdit || canRollbackEdit) && engine !== "dsh";
 	const submitEdit = () => {
 		const text = draft.trim();
@@ -645,7 +654,7 @@ export const Message = memo(function Message({
 						startEdit();
 						return undefined;
 					case "host:msg-ctx-fork":
-						appSend({ type: "fork_session", messageId: message.id, position: "at" });
+						void forkFromHere();
 						return undefined;
 					case "host:msg-ctx-rollback":
 						rollbackEdit();
@@ -912,7 +921,7 @@ export const Message = memo(function Message({
 						className="msg-action"
 						title={t("forkSessionTip")}
 						aria-label={label}
-						onClick={() => appSend({ type: "fork_session", messageId: message.id, position: "at" })}
+						onClick={() => void forkFromHere()}
 					>
 						{slotIcon(entry.icon)} <span className="msg-action-label">{label}</span>
 					</MessageActionButton>,

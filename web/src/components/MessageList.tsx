@@ -215,6 +215,7 @@ export function MessageList({
 		!visibleStreamingMessage &&
 		lastMessage?.role === "user" &&
 		isEchoMessageId(lastMessage.id);
+	const fallbackModelDisplay = fallbackModel ?? state.model?.id ?? null;
 	const showStreamingWaitLine =
 		hasOptimisticPendingTurn ||
 		(state.isStreaming &&
@@ -945,14 +946,7 @@ export function MessageList({
 				toolImages={toolImages}
 				thinkingWrap={thinkingWrap}
 				thinkingTranslateModel={thinkingTranslateModel}
-				fallbackModel={
-					fallbackModel ??
-					(state.model
-						? state.model.provider && !state.model.id.includes("/")
-							? `${state.model.provider}/${state.model.id}`
-							: state.model.id
-						: null)
-				}
+				fallbackModel={fallbackModelDisplay}
 				isLast={m.id === lastId}
 				onEdit={readOnly ? undefined : onEdit}
 				readOnly={readOnly}
@@ -1143,14 +1137,7 @@ export function MessageList({
 												isLatestTurn={isLatestTurn}
 												turnTiming={state.turnTiming}
 												prevUserTs={prevUserTs}
-												fallbackModel={
-													fallbackModel ??
-													(state.model
-														? state.model.provider
-															? `${state.model.provider}/${state.model.id}`
-															: state.model.id
-														: null)
-												}
+												fallbackModel={fallbackModelDisplay}
 												forceOpen={isClusterPinned}
 												searchActive={searchOpen}
 												renderCard={renderMessageCard}
@@ -1226,14 +1213,7 @@ export function MessageList({
 										toolImages={toolImages}
 										thinkingWrap={thinkingWrap}
 										thinkingTranslateModel={thinkingTranslateModel}
-										fallbackModel={
-											fallbackModel ??
-											(state.model
-												? state.model.provider && !state.model.id.includes("/")
-													? `${state.model.provider}/${state.model.id}`
-													: state.model.id
-												: null)
-										}
+										fallbackModel={fallbackModelDisplay}
 										isLast={m.id === lastId}
 										onEdit={readOnly ? undefined : onEdit}
 										readOnly={readOnly}
@@ -1278,17 +1258,7 @@ export function MessageList({
 					)}
 					{state.compaction && <CompactionBanner compaction={state.compaction} />}
 					{showStreamingWaitLine && (
-						<StreamingWaitLine
-							startedAt={streamingWaitStartedAt}
-							model={
-								fallbackModel ??
-								(state.model
-									? state.model.provider && !state.model.id.includes("/")
-										? `${state.model.provider}/${state.model.id}`
-										: state.model.id
-									: null)
-							}
-						/>
+						<StreamingWaitLine startedAt={streamingWaitStartedAt} model={fallbackModelDisplay} />
 					)}
 					{(state.queue.entries?.steering ?? state.queue.steering).map((item, i) => {
 						const isObj = typeof item !== "string";

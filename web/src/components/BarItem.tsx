@@ -8,6 +8,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { getServerNow } from "../server-clock";
+import { isEchoMessageId } from "../optimistic-queue";
 import {
 	FiActivity,
 	FiBox,
@@ -104,13 +105,22 @@ export function BarItem({
 	const isStreaming = state?.isStreaming ?? false;
 	const timing = state?.turnTiming;
 	const timingRunning = !!timing && timing.finishedAt === undefined;
+	// 空闲态发送普通消息后，前端会立即插入 echo- 乐观气泡；同步让底栏进入“工作中 0:00”避免晚一个 RTT 才切换
+	const lastMessage = state?.messages?.length ? state.messages[state.messages.length - 1] : null;
+	const optimisticWorkingStartedAt =
+		!isStreaming && !state?.compaction && lastMessage?.role === "user" && isEchoMessageId(lastMessage.id)
+			? typeof lastMessage.timestamp === "number"
+				? lastMessage.timestamp
+				: getServerNow()
+			: null;
+	const optimisticWorking = optimisticWorkingStartedAt !== null;
 	const [clockNow, setClockNow] = useState(() => getServerNow());
 	useEffect(() => {
-		if (entry.id !== "host:working" || !timingRunning) return;
+		if (entry.id !== "host:working" || (!timingRunning && !optimisticWorking)) return;
 		setClockNow(getServerNow());
 		const timer = window.setInterval(() => setClockNow(getServerNow()), 1000);
 		return () => window.clearInterval(timer);
-	}, [entry.id, timingRunning, timing?.startedAt]);
+	}, [entry.id, timingRunning, optimisticWorking, timing?.startedAt, optimisticWorkingStartedAt]);
 	const costDisplay = useFormattedCost(stats?.cost ?? 0, { fixedDigits: 2 });
 	// 插件写入的底栏状态（`host:quota`）：在顶部无条件订阅，branch 里只读
 	const footerStatus = useFooterStatus();
@@ -574,18 +584,21 @@ export function BarItem({
 	}
 
 	if (id === "host:working") {
-		if (!isStreaming && !timing) return null;
-		const working = isStreaming || timingRunning;
+		if (!isStreaming && !timing && !optimisticWorking) return null;
+		const working = isStreaming || timingRunning || optimisticWorking;
 		const label = working ? t("working") : t("done");
 		// 完成后采用 Math.round，与 TurnWorkCluster 头部计时口径保持一致
-		const seconds = timing
-			? Math.max(
-					0,
-					timing.finishedAt !== undefined
-						? Math.round((timing.finishedAt - timing.startedAt) / 1000)
-						: Math.floor((clockNow - timing.startedAt) / 1000),
-				)
-			: 0;
+		const seconds = optimisticWorking
+			? Math.max(0, Math.floor((clockNow - optimisticWorkingStartedAt) / 1000))
+			: timing
+				? Math.max(
+						0,
+						timing.finishedAt !== undefined
+							? Math.round((timing.finishedAt - timing.startedAt) / 1000)
+							: Math.floor((clockNow - timing.startedAt) / 1000),
+					)
+				: 0;
+		const showDuration = Boolean(timing || optimisticWorking);
 		const duration =
 			seconds < 3600
 				? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`
@@ -602,8 +615,8 @@ export function BarItem({
 			<span
 				ref={speedAnchorRef}
 				className={`bar-item status-item bar-item-working${working ? " working" : ""}`}
-				title={speedPopOpen ? undefined : `${label}${timing ? ` · ${duration}` : ""}`}
-				data-tip={speedPopOpen ? undefined : `${label}${timing ? ` · ${duration}` : ""}`}
+				title={speedPopOpen ? undefined : `${label}${showDuration ? ` · ${duration}` : ""}`}
+				data-tip={speedPopOpen ? undefined : `${label}${showDuration ? ` · ${duration}` : ""}`}
 				onClick={(e) => {
 					e.stopPropagation();
 					setSpeedPopOpen((v) => !v);
@@ -616,7 +629,7 @@ export function BarItem({
 					{named(label)}
 					{queueTotal > 0 && ` ⏳ ${queueTotal}`}
 				</span>
-				{timing && <span className="bar-item-duration">{duration}</span>}
+				{showDuration && <span className="bar-item-duration">{duration}</span>}
 				{working && rate > 0 && (
 					<span className="status-rate bar-item-rate" title={t("rateTip")}>
 						{`${Math.round(rate)}${t("tps")}`}

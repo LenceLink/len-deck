@@ -435,6 +435,7 @@
 	"editReaskTip": "Edit and re-ask",
 	"forkSession": "Fork branch",
 	"forkSessionTip": "New conversation from here",
+	"forkSessionConfirm": "Fork a new conversation branch from this message?",
 	"rollbackSession": "Rollback to here",
 	"rollbackSessionTip": "Go back and edit",
 	"rollbackConfirm": "Are you sure you want to rollback to this message? All subsequent messages will be discarded.",

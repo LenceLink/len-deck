@@ -435,6 +435,7 @@
 	"editReaskTip": "编辑后重问",
 	"forkSession": "派生分支",
 	"forkSessionTip": "从这里新建对话",
+	"forkSessionConfirm": "确定要从这条消息派生新的对话分支吗？",
 	"rollbackSession": "回滚到此",
 	"rollbackSessionTip": "回退并编辑",
 	"rollbackConfirm": "确定要回滚到此消息吗？该消息之后的所有对话将被丢弃，并在当前会话继续。",
