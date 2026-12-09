@@ -76,10 +76,30 @@ function clearBootThemeVars(): void {
 	win.__piBootThemeVars = false;
 }
 
+function inferColorSchemeFromBg(bg: string): "light" | "dark" | null {
+	const m = bg.trim().match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+	if (!m) return null;
+	const hex = m[1];
+	const full =
+		hex.length === 3
+			? hex
+					.split("")
+					.map((c) => c + c)
+					.join("")
+			: hex;
+	const r = parseInt(full.slice(0, 2), 16);
+	const g = parseInt(full.slice(2, 4), 16);
+	const b = parseInt(full.slice(4, 6), 16);
+	// 相对亮度阈值：浅色背景走 light，避免未显式声明 color-scheme 的浅色主题回退到暗色代码高亮
+	return (0.299 * r + 0.587 * g + 0.114 * b) / 255 >= 0.55 ? "light" : "dark";
+}
+
 function syncThemeMetaTags(colorScheme: string, bg: string): void {
 	if (typeof document === "undefined") return;
-	if (colorScheme === "light" || colorScheme === "dark") {
-		document.querySelector('meta[name="color-scheme"]')?.setAttribute("content", colorScheme);
+	const resolvedScheme = colorScheme === "light" || colorScheme === "dark" ? colorScheme : inferColorSchemeFromBg(bg);
+	if (resolvedScheme) {
+		document.documentElement.dataset.colorScheme = resolvedScheme;
+		document.querySelector('meta[name="color-scheme"]')?.setAttribute("content", resolvedScheme);
 	}
 	if (bg) {
 		// 同步所有 theme-color meta（含 prefers-color-scheme 双标签），确保系统深浅模式下均生效
@@ -154,6 +174,7 @@ export function applyTheme(id: string | null, options: { reload?: boolean } = {}
 			localStorage.removeItem(VARS_STORAGE_KEY);
 		} catch {}
 		document.getElementById(LINK_ID)?.remove();
+		document.documentElement.dataset.colorScheme = "dark";
 		linkRetries = 0;
 		window.dispatchEvent(new CustomEvent(THEME_CHANGE_EVENT));
 		return;
