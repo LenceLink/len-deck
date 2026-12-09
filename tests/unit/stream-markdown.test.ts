@@ -111,6 +111,11 @@ describe("maskIncompleteMarkdownTail — 流式半成品语法保护", () => {
 		expect(maskIncompleteMarkdownTail("结论如下：\n- 第一项")).toBe("结论如下：\n- 第一项");
 		expect(maskIncompleteMarkdownTail("结论如下：\n- 第一项\n- 第二项")).toBe("结论如下：\n- 第一项\n- 第二项");
 	});
+
+	it("CRLF 换行同样拦截纯标题标记与末尾 setext 前缀", () => {
+		expect(maskIncompleteMarkdownTail("前文\r\n##\r\n")).toBe("前文\r");
+		expect(maskIncompleteMarkdownTail("结论如下：\r\n-")).toBe("结论如下：\r\n\\-");
+	});
 });
 
 describe("stepSmoothStream — 自适应平滑流式步进（大段接收、逐字细腻丝滑渲染）", () => {

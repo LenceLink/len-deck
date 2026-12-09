@@ -40,6 +40,7 @@ import {
 } from "../quick-ask-context";
 import { QuickAskAttachButton, QuickAskReferenceChips, keepQuickAskFocus } from "./QuickAskAttachments";
 import { Markdown } from "./Markdown";
+import { StreamMarkdown } from "./StreamMarkdown";
 import { CopyButton } from "./copy-button";
 
 export function QuickAskPopover({
@@ -582,27 +583,29 @@ export function QuickAskPopover({
 								<p>{t("quickAskEmpty")}</p>
 							</div>
 						)}
-						{messages.map((message, index) => (
-							<div key={index} className={`quick-ask-message quick-ask-${message.role}`}>
-								{message.role === "assistant" ? (
-									<>
-										<div
-											className={`quick-ask-answer${loading && index === messages.length - 1 ? " is-streaming" : ""}`}
-										>
-											<Markdown text={message.content} />
-										</div>
-										{(!loading || index < messages.length - 1) && <CopyButton text={message.content} />}
-									</>
-								) : (
-									<>
-										<QuickAskReferenceChips attachments={message.attachments || []} />
-										<div className={index === 0 && selection ? "quick-ask-selection" : undefined}>
-											{index === 0 && selection ? selection : message.content}
-										</div>
-									</>
-								)}
-							</div>
-						))}
+						{messages.map((message, index) => {
+							const isStreamingMsg = loading && index === messages.length - 1;
+							const Body = isStreamingMsg ? StreamMarkdown : Markdown;
+							return (
+								<div key={index} className={`quick-ask-message quick-ask-${message.role}`}>
+									{message.role === "assistant" ? (
+										<>
+											<div className={`quick-ask-answer${isStreamingMsg ? " is-streaming" : ""}`}>
+												<Body text={message.content} />
+											</div>
+											{!isStreamingMsg && <CopyButton text={message.content} />}
+										</>
+									) : (
+										<>
+											<QuickAskReferenceChips attachments={message.attachments || []} />
+											<div className={index === 0 && selection ? "quick-ask-selection" : undefined}>
+												{index === 0 && selection ? selection : message.content}
+											</div>
+										</>
+									)}
+								</div>
+							);
+						})}
 						{referencesLoading > 0 && (
 							<p role="status" className="quick-ask-reference-status">
 								{t("quickAskReferenceLoading")}

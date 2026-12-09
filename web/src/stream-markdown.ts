@@ -61,9 +61,9 @@ export function segmentStream(text: string): StreamSegments {
 }
 
 /** 纯标题标记行：`#` ~ `######`（可带尾随空格），还没有标题正文 */
-const ATX_MARKER_ONLY_RE = /^ {0,3}#{1,6}[ \t]*$/;
+const ATX_MARKER_ONLY_RE = /^ {0,3}#{1,6}[ \t]*\r?$/;
 /** 纯 setext 下划线候选行：`-`/`=` 的连续串（可带尾随空格） */
-const SETEXT_UNDERLINE_RE = /^(\s*)([-=]+)([ \t]*)$/;
+const SETEXT_UNDERLINE_RE = /^(\s*)([-=]+)([ \t]*\r?)$/;
 
 /**
  * 流式活动尾段的不完整 Markdown 保护（纯函数）：
