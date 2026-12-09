@@ -409,6 +409,12 @@ export function useChat() {
 			}
 		}
 		let outboundMsg = msg;
+		let promptClientTurnId: string | undefined;
+		if (msg.type === "prompt") {
+			promptClientTurnId =
+				msg.clientTurnId ?? `ct-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+			outboundMsg = { ...msg, clientTurnId: promptClientTurnId };
+		}
 		if (msg.type === "switch_engine" && msg.engine && !msg.handoff && msg.fromNewChat === undefined) {
 			if (curState && curState.messages.length === 0 && !curState.isStreaming && !curState.streamingMessage) {
 				outboundMsg = { ...msg, fromNewChat: true };
@@ -443,7 +449,12 @@ export function useChat() {
 					attachments: msg.attachments,
 					queue: msg.queue,
 				});
-				dispatch({ type: "optimistic_prompt_echo", text: msg.text, attachments: msg.attachments });
+				dispatch({
+					type: "optimistic_prompt_echo",
+					text: msg.text,
+					attachments: msg.attachments,
+					clientTurnId: promptClientTurnId,
+				});
 			} else if (msg.type === "terminal_cli_paste") {
 				if (msg.data?.trim() || msg.attachments?.length) {
 					const targetId = msg.conversationId || curState?.conversationId;

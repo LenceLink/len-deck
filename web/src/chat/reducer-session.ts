@@ -275,6 +275,7 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 			const res = recordOptimisticPromptEcho(state.optimisticQueue, state.state, {
 				text: action.text,
 				attachments: action.attachments,
+				clientTurnId: action.clientTurnId,
 			});
 			if (res.tracker === state.optimisticQueue && res.state === state.state) return state;
 			return {

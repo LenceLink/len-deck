@@ -65,7 +65,11 @@ export function dispatchInlineMessage(ctx: WsDispatchRoutesContext, deps: WsDisp
 				});
 				break;
 			}
-			void cs.prompt(msg.text, msg.attachments, msg.queue).catch((err: unknown) => {
+			const clientTurnId =
+				typeof msg.clientTurnId === "string" && msg.clientTurnId.length > 0 && msg.clientTurnId.length <= 128
+					? msg.clientTurnId
+					: undefined;
+			void cs.prompt(msg.text, msg.attachments, msg.queue, clientTurnId).catch((err: unknown) => {
 				// `prompt()` 的前置门禁是直接抛的：不接住就只剩一条 Unhandled Rejection，
 				// 用户那边看起来就是「点了发送什么都没发生」。
 				send({

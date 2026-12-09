@@ -491,11 +491,12 @@ describe("前端排队与插队消息乐观更新与快照对账 (optimistic-que
 		expect(after.tracker.echoes).toHaveLength(0);
 	});
 
-	it("流式快照先落账 user、后落账附件卡片时，前端保留未落账的乐观附件卡片直到真实附件齐备或超时回收", () => {
+	it("带 clientTurnId 发送附件时，流式半成品快照按 ID 与附件序号精确补位（支持乱序落账与超时/assistant 回收）", () => {
 		const tracker0 = createOptimisticQueueTracker();
 		const idleState = makeBaseState({ isStreaming: false });
 		const sent = recordOptimisticPromptEcho(tracker0, idleState, {
 			text: "测试",
+			clientTurnId: "ct-1",
 			attachments: [
 				{ path: "", mode: "quote", quote: { role: "assistant", messageId: "a-1", text: "恢复为" } },
 				{ path: "/tmp/a.ts", name: "a.ts", mode: "reference" },
@@ -503,50 +504,77 @@ describe("前端排队与插队消息乐观更新与快照对账 (optimistic-que
 			now: 1000,
 		});
 		expect(sent.state!.messages.map((m) => m.id)).toEqual(["u-1", "echo-1", "echo-1-att-0", "echo-1-att-1"]);
+		expect(sent.state!.messages[1]).toMatchObject({ clientTurnId: "ct-1" });
+		expect(sent.state!.messages[2]).toMatchObject({ clientTurnId: "ct-1", clientAttachmentIndex: 0 });
+		expect(sent.state!.messages[3]).toMatchObject({ clientTurnId: "ct-1", clientAttachmentIndex: 1 });
 
-		// 中间快照 1：isStreaming=true 且真实 user 已到，但 2 张附件都还没落账 → 保留 2 张乐观附件紧跟真实 user
+		// 中间快照 1：isStreaming=true 且真实 user 已按 clientTurnId 落账，但 2 张附件都还没到 → 精确保留 2 张附件
 		const partialSnap1 = makeBaseState({
 			isStreaming: true,
 			rev: 2,
 			messages: [
 				{ id: "u-1", role: "user", content: [{ type: "text", text: "初始问题" }], timestamp: 900 },
-				{ id: "u-2", role: "user", content: [{ type: "text", text: "测试" }], timestamp: 1050 },
+				{ id: "u-2", role: "user", clientTurnId: "ct-1", content: [{ type: "text", text: "测试" }], timestamp: 1050 },
 			],
 		});
 		const afterPartial1 = reconcileOptimisticPromptEchoes(sent.tracker, partialSnap1, 1100);
 		expect(afterPartial1.state.messages.map((m) => m.id)).toEqual(["u-1", "u-2", "echo-1-att-0", "echo-1-att-1"]);
 		expect(afterPartial1.tracker.echoes).toHaveLength(1);
 
-		// 中间快照 2：第 1 张真实附件已落账，第 2 张尚未到达 → 仅补位第 2 张
+		// 中间快照 2：哪怕第 2 张附件（index=1）先落账、第 1 张（index=0）还没到 → 精确只补 index=0，不按数量瞎猜
 		const partialSnap2 = makeBaseState({
 			isStreaming: true,
 			rev: 3,
 			messages: [
 				{ id: "u-1", role: "user", content: [{ type: "text", text: "初始问题" }], timestamp: 900 },
-				{ id: "u-2", role: "user", content: [{ type: "text", text: "测试" }], timestamp: 1050 },
-				{ id: "c-1", role: "custom", customType: "file", content: [], timestamp: 1051 },
+				{ id: "u-2", role: "user", clientTurnId: "ct-1", content: [{ type: "text", text: "测试" }], timestamp: 1050 },
+				{
+					id: "c-2",
+					role: "custom",
+					customType: "file",
+					clientTurnId: "ct-1",
+					clientAttachmentIndex: 1,
+					content: [],
+					timestamp: 1051,
+				},
 			],
 		});
 		const afterPartial2 = reconcileOptimisticPromptEchoes(afterPartial1.tracker, partialSnap2, 1150);
-		expect(afterPartial2.state.messages.map((m) => m.id)).toEqual(["u-1", "u-2", "c-1", "echo-1-att-1"]);
+		expect(afterPartial2.state.messages.map((m) => m.id)).toEqual(["u-1", "u-2", "c-2", "echo-1-att-0"]);
 		expect(afterPartial2.tracker.echoes).toHaveLength(1);
 
-		// 完整快照：2 张真实附件都齐备 → 彻底回收乐观回显
+		// 完整快照：2 张真实附件都按序号落账 → 彻底回收乐观回显
 		const fullSnap = makeBaseState({
 			isStreaming: true,
 			rev: 4,
 			messages: [
 				{ id: "u-1", role: "user", content: [{ type: "text", text: "初始问题" }], timestamp: 900 },
-				{ id: "u-2", role: "user", content: [{ type: "text", text: "测试" }], timestamp: 1050 },
-				{ id: "c-1", role: "custom", customType: "file", content: [], timestamp: 1051 },
-				{ id: "c-2", role: "custom", customType: "file", content: [], timestamp: 1052 },
+				{ id: "u-2", role: "user", clientTurnId: "ct-1", content: [{ type: "text", text: "测试" }], timestamp: 1050 },
+				{
+					id: "c-1",
+					role: "custom",
+					customType: "file",
+					clientTurnId: "ct-1",
+					clientAttachmentIndex: 0,
+					content: [],
+					timestamp: 1051,
+				},
+				{
+					id: "c-2",
+					role: "custom",
+					customType: "file",
+					clientTurnId: "ct-1",
+					clientAttachmentIndex: 1,
+					content: [],
+					timestamp: 1052,
+				},
 			],
 		});
 		const afterFull = reconcileOptimisticPromptEchoes(afterPartial2.tracker, fullSnap, 1200);
 		expect(afterFull.state.messages.map((m) => m.id)).toEqual(["u-1", "u-2", "c-1", "c-2"]);
 		expect(afterFull.tracker.echoes).toHaveLength(0);
 
-		// 超时兜底：若服务端始终少发附件，超过 OPTIMISTIC_ECHO_ATTACHMENT_WAIT_MS 后自动回收
+		// 超时兜底：超过 OPTIMISTIC_ECHO_ATTACHMENT_WAIT_MS 自动回收
 		const afterTimeout = reconcileOptimisticPromptEchoes(
 			afterPartial1.tracker,
 			partialSnap1,
@@ -555,13 +583,13 @@ describe("前端排队与插队消息乐观更新与快照对账 (optimistic-que
 		expect(afterTimeout.state.messages.map((m) => m.id)).toEqual(["u-1", "u-2"]);
 		expect(afterTimeout.tracker.echoes).toHaveLength(0);
 
-		// assistant 落账兜底：一旦本轮 assistant 已写入 messages，不再补插乐观附件
+		// assistant 落账兜底：本轮 assistant 写入后立即回收
 		const withAssistant = makeBaseState({
 			isStreaming: false,
 			rev: 5,
 			messages: [
 				{ id: "u-1", role: "user", content: [{ type: "text", text: "初始问题" }], timestamp: 900 },
-				{ id: "u-2", role: "user", content: [{ type: "text", text: "测试" }], timestamp: 1050 },
+				{ id: "u-2", role: "user", clientTurnId: "ct-1", content: [{ type: "text", text: "测试" }], timestamp: 1050 },
 				{ id: "a-2", role: "assistant", content: [{ type: "text", text: "收到" }], timestamp: 1200 },
 			],
 		});

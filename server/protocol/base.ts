@@ -93,6 +93,10 @@ export interface UiMessage {
 	toolName?: string;
 	isError?: boolean;
 	customType?: string;
+	/** 客户端本次 prompt 的回合追踪 ID（用于乐观回显精确对账与稳定 React key，不持久化） */
+	clientTurnId?: string;
+	/** 客户端同批附件在本次 prompt 中的顺序索引（与 clientTurnId 配套使用，不持久化） */
+	clientAttachmentIndex?: number;
 	details?: unknown;
 	tokensBefore?: number;
 }

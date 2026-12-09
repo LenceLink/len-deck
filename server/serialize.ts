@@ -301,7 +301,7 @@ function serializeAssistantMessage(
 	};
 }
 
-export function serializeMessage(m: AgentMessage, seq: number): UiMessage | null {
+export function serializeMessage(m: AgentMessage, seq: number, clientTurnId?: string): UiMessage | null {
 	if ((m as { role?: string }).role === "system") {
 		return null;
 	}
@@ -328,6 +328,7 @@ export function serializeMessage(m: AgentMessage, seq: number): UiMessage | null
 				role: "user",
 				content: serializeUserContent(content),
 				...(Object.keys(details).length ? { details } : {}),
+				...(clientTurnId ? { clientTurnId } : {}),
 				timestamp: m.timestamp,
 			};
 		}
@@ -437,6 +438,15 @@ export function serializeMessage(m: AgentMessage, seq: number): UiMessage | null
 			};
 			const rawDetails = (m as { details?: unknown }).details;
 			if (rawDetails !== undefined) {
+				if (typeof rawDetails === "object" && rawDetails !== null) {
+					const rec = rawDetails as Record<string, unknown>;
+					if (typeof rec.clientTurnId === "string" && rec.clientTurnId) {
+						msg.clientTurnId = rec.clientTurnId;
+					}
+					if (typeof rec.clientAttachmentIndex === "number" && Number.isInteger(rec.clientAttachmentIndex)) {
+						msg.clientAttachmentIndex = rec.clientAttachmentIndex;
+					}
+				}
 				try {
 					if (JSON.stringify(rawDetails).length <= TOOL_DETAILS_CAP) msg.details = rawDetails;
 				} catch {}

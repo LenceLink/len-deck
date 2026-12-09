@@ -1,135 +1,77 @@
+/**
+ * 验证 Pi 引擎 `clientTurnId` 公开事件边界透传：
+ * - `message_start(user)` 在内存 WeakMap 绑定 `activeClientTurnId` 并消费清空；
+ * - `serializeMessage` 将 `user` 的 `clientTurnId` 与 `custom/file` 附件的 `clientTurnId` / `clientAttachmentIndex` 原样投影到 `UiMessage`；
+ * - `message_start(user)` 不触发空帧 `flushSnapshot()`，`message_end(user)` 与 `message_end(custom)` 均立即 `flushSnapshot()`。
+ */
 import { describe, expect, it, vi } from "vitest";
-import { fakeClientSession } from "../helpers/fake-session.js";
+import { ClientSession } from "../../server/agent-service";
+import { serializeMessage } from "../../server/serialize";
+import { fakeClientSession } from "../helpers/fake-session";
 
-function makeSessionFixture(pendingInitialAsides = 0) {
+function makeHarness(activeClientTurnId?: string) {
 	const flushSnapshot = vi.fn();
 	const scheduleSnapshot = vi.fn();
-	const viewerPush = vi.fn();
 	const conv: any = {
 		id: "conv-1",
-		cwd: "/tmp/test-pi-asides",
-		title: "Test",
-		session: {
-			sessionId: "sid-1",
-			isStreaming: true,
-			agent: { state: { messages: [] } },
-			sessionManager: { getBranch: () => [] },
-		},
-		pendingInitialAsides,
-		queueSteering: [],
-		queueFollowUp: [],
-		queuedSteeringEntries: [],
-		queuedFollowUpEntries: [],
-		turnUserMessageCount: 0,
+		session: { messages: [] },
+		activeClientTurnId,
 	};
-	const cs: any = fakeClientSession({
-		activeId: conv.id,
-		convs: new Map([[conv.id, conv]]),
+	const cs = fakeClientSession({
+		conv,
 		flushSnapshot,
 		scheduleSnapshot,
 		emit: vi.fn(),
-		emitRun: vi.fn(),
-		emitConversations: vi.fn(),
-		notificationTurn: vi.fn(() => ({})),
-		bindOrStartWorkspaceSnapshotForUserMessage: vi.fn(),
-		resolveLatestUserMessageMeta: vi.fn(() => ({})),
-		turnDiffDataDir: vi.fn(() => "/tmp/test-pi-asides"),
-		conversationViewers: new Map([[conv, new Set([viewerPush])]]),
-		settingsSvc: {
-			current: {},
-			hasPendingReload: () => false,
-			consumePendingReload: () => false,
-		},
-		goalSvc: { onAgentEnd: vi.fn() },
-		notifyTurnEnd: vi.fn(),
-		schedulePiBiliCacheRefresh: vi.fn(),
-		triggerSoftCapCompactionIfExceeded: vi.fn(async () => false),
-		markerSvc: { handleAssistantText: vi.fn() },
-		conversationSettingsTargets: new Map(),
-	});
-	return { cs, conv, flushSnapshot, scheduleSnapshot, viewerPush };
+		emitDelta: vi.fn(),
+		conversationViewers: new Map(),
+	}) as any;
+	const onEvent = (ClientSession.prototype as unknown as { onEvent: (conv: any, ev: any) => void }).onEvent.bind(cs);
+	return { conv, flushSnapshot, scheduleSnapshot, onEvent };
 }
 
-describe("pi 引擎带附件首帧快照防撕裂", () => {
-	it("单附件场景：user 落账时暂缓 flushSnapshot，待 custom 附件 message_end 后一次性推送", () => {
-		const { cs, conv, flushSnapshot, scheduleSnapshot, viewerPush } = makeSessionFixture(1);
+describe("pi 引擎 clientTurnId 透传与首帧刷新", () => {
+	it("message_start(user) 绑定并消费 activeClientTurnId，serializeMessage 正确投影 user 与 custom/file", () => {
+		const { conv, flushSnapshot, onEvent } = makeHarness("ct-turn-1");
+		const userMsg: any = { role: "user", content: [{ type: "text", text: "测试" }], timestamp: 1000 };
+		const attMsg: any = {
+			role: "custom",
+			customType: "file",
+			content: [{ type: "text", text: "<quote>恢复为</quote>" }],
+			details: { mode: "quote", clientTurnId: "ct-turn-1", clientAttachmentIndex: 0 },
+			timestamp: 1001,
+		};
 
-		cs.onEvent(conv, { type: "agent_start" });
-		cs.onEvent(conv, { type: "turn_start" });
-		cs.onEvent(conv, {
-			type: "message_start",
-			message: { role: "user", content: [{ type: "text", text: "测试" }], timestamp: 1000 },
-		});
-		cs.onEvent(conv, {
-			type: "message_end",
-			message: { role: "user", content: [{ type: "text", text: "测试" }], timestamp: 1000 },
-		});
-		// 附件尚未落账前不得 flush，也不得推半成品给 viewer
-		expect(flushSnapshot).toHaveBeenCalledTimes(0);
-		expect(viewerPush).toHaveBeenCalledTimes(0);
-		expect(scheduleSnapshot).toHaveBeenCalled();
-
-		cs.onEvent(conv, {
-			type: "message_start",
-			message: { role: "custom", customType: "file", content: [], display: true, timestamp: 1001 },
-		});
+		// message_start(user) 只绑定 ID，不触发无意义的前置 flushSnapshot
+		onEvent(conv, { type: "message_start", message: userMsg });
+		expect(conv.activeClientTurnId).toBeUndefined();
+		expect(conv.messageClientTurnIds?.get(userMsg)).toBe("ct-turn-1");
 		expect(flushSnapshot).toHaveBeenCalledTimes(0);
 
-		cs.onEvent(conv, {
-			type: "message_end",
-			message: { role: "custom", customType: "file", content: [], display: true, timestamp: 1001 },
-		});
-		// 附件落账完成后立即合并推送首帧
-		expect(conv.pendingInitialAsides).toBe(0);
+		// 序列化 user 时从 WeakMap 带出 clientTurnId
+		const uiUser = serializeMessage(userMsg, 1, conv.messageClientTurnIds?.get(userMsg));
+		expect(uiUser?.clientTurnId).toBe("ct-turn-1");
+
+		// 序列化 custom/file 时从 details 自动投影 clientTurnId 与 clientAttachmentIndex
+		const uiAtt = serializeMessage(attMsg, 2);
+		expect(uiAtt?.clientTurnId).toBe("ct-turn-1");
+		expect(uiAtt?.clientAttachmentIndex).toBe(0);
+
+		// message_end(user) 与 message_end(custom) 均立即 flushSnapshot
+		onEvent(conv, { type: "message_end", message: userMsg });
 		expect(flushSnapshot).toHaveBeenCalledTimes(1);
-		expect(viewerPush).toHaveBeenCalledTimes(1);
+		onEvent(conv, { type: "message_end", message: attMsg });
+		expect(flushSnapshot).toHaveBeenCalledTimes(2);
 	});
 
-	it("多附件场景：需等全部待落账 custom 消息结束后才 flushSnapshot", () => {
-		const { cs, conv, flushSnapshot } = makeSessionFixture(2);
+	it("消费后的 activeClientTurnId 不会误绑定到后续 user 消息", () => {
+		const { conv, onEvent } = makeHarness("ct-only-first");
+		const firstUser: any = { role: "user", content: [{ type: "text", text: "第一条" }], timestamp: 1000 };
+		const secondUser: any = { role: "user", content: [{ type: "text", text: "第二条" }], timestamp: 2000 };
 
-		cs.onEvent(conv, {
-			type: "message_end",
-			message: { role: "user", content: [{ type: "text", text: "测试" }], timestamp: 2000 },
-		});
-		expect(flushSnapshot).toHaveBeenCalledTimes(0);
+		onEvent(conv, { type: "message_start", message: firstUser });
+		onEvent(conv, { type: "message_start", message: secondUser });
 
-		cs.onEvent(conv, {
-			type: "message_end",
-			message: { role: "custom", customType: "parallel-work-reminder", content: [], display: false, timestamp: 2001 },
-		});
-		expect(conv.pendingInitialAsides).toBe(1);
-		expect(flushSnapshot).toHaveBeenCalledTimes(0);
-
-		cs.onEvent(conv, {
-			type: "message_end",
-			message: { role: "custom", customType: "file", content: [], display: true, timestamp: 2002 },
-		});
-		expect(conv.pendingInitialAsides).toBe(0);
-		expect(flushSnapshot).toHaveBeenCalledTimes(1);
-	});
-
-	it("无附件场景：message_start(user) 不发缺 user 的半成品，message_end(user) 立即 flushSnapshot", () => {
-		const { cs, conv, flushSnapshot } = makeSessionFixture(0);
-
-		cs.onEvent(conv, {
-			type: "message_start",
-			message: { role: "user", content: [{ type: "text", text: "纯文本" }], timestamp: 3000 },
-		});
-		expect(flushSnapshot).toHaveBeenCalledTimes(0);
-
-		cs.onEvent(conv, {
-			type: "message_end",
-			message: { role: "user", content: [{ type: "text", text: "纯文本" }], timestamp: 3000 },
-		});
-		expect(flushSnapshot).toHaveBeenCalledTimes(1);
-	});
-
-	it("异常兜底：未等到 custom 即触发 agent_end 时清零计数并立刻 flushSnapshot", () => {
-		const { cs, conv, flushSnapshot } = makeSessionFixture(2);
-
-		cs.onEvent(conv, { type: "agent_end", messages: [], willRetry: false });
-		expect(conv.pendingInitialAsides).toBe(0);
-		expect(flushSnapshot).toHaveBeenCalledTimes(1);
+		expect(conv.messageClientTurnIds?.get(firstUser)).toBe("ct-only-first");
+		expect(conv.messageClientTurnIds?.get(secondUser)).toBeUndefined();
 	});
 });

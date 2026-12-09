@@ -165,7 +165,13 @@ import {
 } from "../scm-commitmsg.js";
 
 import { getAppVersion } from "../pkg-info.js";
-import { createQueuedEntry, matchesQueuedEntryText, removeQueuedEntry, toQueuedPromptItems, type QueuedMessageEntry } from "../queue-utils.js";
+import {
+	createQueuedEntry,
+	matchesQueuedEntryText,
+	removeQueuedEntry,
+	toQueuedPromptItems,
+	type QueuedMessageEntry,
+} from "../queue-utils.js";
 import { formatQueuedPromptDisplay, splitQuotedPrompt } from "../text-quote.js";
 import {
 	SubagentTemplatesStore,
@@ -1510,10 +1516,12 @@ export class UniversalSession implements DispatchSession {
 		text: string,
 		attachments?: PromptAttachment[],
 		_queue?: boolean,
-		targetConv = this.activeConv,
+		targetConvOrTurnId: UniversalConversation | string = this.activeConv,
 		rebuiltContext = "",
-		opts?: { background?: boolean; cwd?: string },
+		opts?: { background?: boolean; cwd?: string; clientTurnId?: string },
 	): Promise<void> {
+		const clientTurnId = typeof targetConvOrTurnId === "string" ? targetConvOrTurnId : opts?.clientTurnId;
+		const targetConv = typeof targetConvOrTurnId === "string" ? this.activeConv : targetConvOrTurnId;
 		const effectiveCwd = opts?.cwd || this.cwd;
 		const isBgStart = Boolean(opts?.background && this.driverFactory);
 		assertEngineWorkspaceSupported(this.sandboxes, effectiveCwd, this.engine);
@@ -1823,6 +1831,7 @@ export class UniversalSession implements DispatchSession {
 				id: `u-${now}-${randomUUID().slice(0, 6)}`,
 				role: "user",
 				content: [{ type: "text", text }],
+				...(clientTurnId ? { clientTurnId } : {}),
 				timestamp: now,
 			};
 			conv.messages.push(userMsg);
@@ -1844,8 +1853,9 @@ export class UniversalSession implements DispatchSession {
 
 			if (effectiveAttachments.length > 0) {
 				const attCards = createAttachmentUiMessages(effectiveAttachments, now, turn.cwd);
-				for (const card of attCards) {
-					conv.messages.push(card);
+				for (let i = 0; i < attCards.length; i++) {
+					const card = attCards[i]!;
+					conv.messages.push(clientTurnId ? { ...card, clientTurnId, clientAttachmentIndex: i } : card);
 				}
 			}
 
@@ -7336,10 +7346,57 @@ export class UniversalSession implements DispatchSession {
 			error: res.error,
 		});
 	}
-	async listEngineRules() { this.send({ type: "engine_rules_result", state: listEngineRules({ engine: this.driver.id.startsWith("agy") ? "agy" : "pi", cwd: this.cwd, agentDir: this.agentDir }) }); }
-	async readEngineRule(scope: import("../protocol.js").EngineRuleScope, name?: string) { this.send({ type: "engine_rule_content_result", ...readEngineRule({ engine: this.driver.id.startsWith("agy") ? "agy" : "pi", cwd: this.cwd, agentDir: this.agentDir, scope, name }) }); }
-	async saveEngineRule(scope: import("../protocol.js").EngineRuleScope, content: string, name?: string, prevName?: string) { executeEngineRulesMutation({ action: "save", engine: this.driver.id.startsWith("agy") ? "agy" : "pi", cwd: this.cwd, agentDir: this.agentDir, scope, name, content, prevName, send: (m) => this.send(m) }); }
-	async deleteEngineRule(scope: "global" | "project", name: string) { executeEngineRulesMutation({ action: "delete", engine: this.driver.id.startsWith("agy") ? "agy" : "pi", cwd: this.cwd, agentDir: this.agentDir, scope, name, send: (m) => this.send(m) }); }
+	async listEngineRules() {
+		this.send({
+			type: "engine_rules_result",
+			state: listEngineRules({
+				engine: this.driver.id.startsWith("agy") ? "agy" : "pi",
+				cwd: this.cwd,
+				agentDir: this.agentDir,
+			}),
+		});
+	}
+	async readEngineRule(scope: import("../protocol.js").EngineRuleScope, name?: string) {
+		this.send({
+			type: "engine_rule_content_result",
+			...readEngineRule({
+				engine: this.driver.id.startsWith("agy") ? "agy" : "pi",
+				cwd: this.cwd,
+				agentDir: this.agentDir,
+				scope,
+				name,
+			}),
+		});
+	}
+	async saveEngineRule(
+		scope: import("../protocol.js").EngineRuleScope,
+		content: string,
+		name?: string,
+		prevName?: string,
+	) {
+		executeEngineRulesMutation({
+			action: "save",
+			engine: this.driver.id.startsWith("agy") ? "agy" : "pi",
+			cwd: this.cwd,
+			agentDir: this.agentDir,
+			scope,
+			name,
+			content,
+			prevName,
+			send: (m) => this.send(m),
+		});
+	}
+	async deleteEngineRule(scope: "global" | "project", name: string) {
+		executeEngineRulesMutation({
+			action: "delete",
+			engine: this.driver.id.startsWith("agy") ? "agy" : "pi",
+			cwd: this.cwd,
+			agentDir: this.agentDir,
+			scope,
+			name,
+			send: (m) => this.send(m),
+		});
+	}
 
 	private getLiveSubagentsCount(): number {
 		let count = 0;

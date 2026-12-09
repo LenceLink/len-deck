@@ -2021,7 +2021,7 @@ export class DshClientSession {
 		conv.terminals.killAll();
 	}
 
-	async prompt(text: string, attachments?: PromptAttachment[], queue = false): Promise<void> {
+	async prompt(text: string, attachments?: PromptAttachment[], queue = false, clientTurnId?: string): Promise<void> {
 		if (this.switchingWorkspace) return;
 		let conv = this.conv;
 		const trimmedText = (text ?? "").trim();
@@ -2128,7 +2128,7 @@ export class DshClientSession {
 			conv.title = trimmed.length > 30 ? `${trimmed.slice(0, 30)}…` : trimmed;
 			this.emitConversations();
 		}
-		await this.promptConv(conv, text, attachments, queue, sysPrefix);
+		await this.promptConv(conv, text, attachments, queue, sysPrefix, undefined, clientTurnId);
 	}
 
 	removeQueued(kind: "steer" | "followUp", text: string, index?: number, _id?: string): boolean {
@@ -2192,6 +2192,7 @@ export class DshClientSession {
 		conv: DshConversation,
 		text: string,
 		attachments?: PromptAttachment[],
+		clientTurnId?: string,
 	): UiMessage {
 		const seq = conv.deltaSeq ?? 0;
 		conv.deltaSeq = seq + 1;
@@ -2204,6 +2205,7 @@ export class DshClientSession {
 					? attachments.filter((a) => a.imageData).map((a) => ({ type: "image" as const, dataUrl: a.imageData! }))
 					: []),
 			],
+			...(clientTurnId ? { clientTurnId } : {}),
 			timestamp: Date.now(),
 			details: {
 				quotes: (attachments ?? [])
@@ -2230,6 +2232,7 @@ export class DshClientSession {
 		_queue = false,
 		sysPrefix = "",
 		existingOptimisticId?: string,
+		clientTurnId?: string,
 	): Promise<void> {
 		if (this.switchingWorkspace) {
 			this.removeOptimisticMessage(conv, existingOptimisticId);
@@ -2286,7 +2289,7 @@ export class DshClientSession {
 				return;
 			}
 			if (!optimisticId) {
-				const optimistic = this.createOptimisticUserMessage(conv, text, attachments);
+				const optimistic = this.createOptimisticUserMessage(conv, text, attachments, clientTurnId);
 				optimisticId = optimistic.id;
 				this.appendMessage(conv, optimistic);
 			}

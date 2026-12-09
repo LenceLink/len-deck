@@ -30,6 +30,8 @@ export type ClientCoreMessage =
 			queue?: boolean;
 			steer?: boolean;
 			attachments?: PromptAttachment[];
+			/** 客户端生成的本轮发送追踪 ID，服务端原样透传到落账的 user 与同批附件消息 */
+			clientTurnId?: string;
 	  }
 	| {
 			type: "queue_remove";

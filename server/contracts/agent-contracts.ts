@@ -204,6 +204,8 @@ export interface Conversation {
 	/** 本次 agent run 内最后一条 assistant 消息的时间戳，插队时用于把上一段指标封口到它。 */
 	lastAssistantMessageTs?: number;
 	lastTurnBaseTokens?: number;
-	/** 本轮 prompt 随 user 消息一起投递的待落账 custom（如附件/并行提醒）条数；归零前暂缓 user 的 flushSnapshot，避免中间快照缺附件导致界面跳动。 */
-	pendingInitialAsides?: number;
+	/** 当前即将通过 runTurn 落账的客户端回合追踪 ID（仅内存态，message_start(user) 时绑定到 user 消息，不持久化）。 */
+	activeClientTurnId?: string;
+	/** 内存态 AgentMessage -> clientTurnId 映射，供 serializeMessage 投影给前端精确对账与稳定 React key。 */
+	messageClientTurnIds?: WeakMap<object, string>;
 }
