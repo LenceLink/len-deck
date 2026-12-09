@@ -7,6 +7,7 @@ import {
 	type MouseEvent as ReactMouseEvent,
 } from "react";
 import { createPortal } from "react-dom";
+import { getServerNow } from "../server-clock";
 import {
 	FiActivity,
 	FiBox,
@@ -103,11 +104,11 @@ export function BarItem({
 	const isStreaming = state?.isStreaming ?? false;
 	const timing = state?.turnTiming;
 	const timingRunning = !!timing && timing.finishedAt === undefined;
-	const [clockNow, setClockNow] = useState(Date.now);
+	const [clockNow, setClockNow] = useState(() => getServerNow());
 	useEffect(() => {
 		if (entry.id !== "host:working" || !timingRunning) return;
-		setClockNow(Date.now());
-		const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
+		setClockNow(getServerNow());
+		const timer = window.setInterval(() => setClockNow(getServerNow()), 1000);
 		return () => window.clearInterval(timer);
 	}, [entry.id, timingRunning, timing?.startedAt]);
 	const costDisplay = useFormattedCost(stats?.cost ?? 0, { fixedDigits: 2 });

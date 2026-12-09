@@ -3,6 +3,7 @@ import { confirmQuestionAnswer } from "../question-answer-relay";
 import { receiveToolInfo } from "../tool-info-state";
 import { receiveToolPrompt } from "../tool-prompt-state";
 import { emitTuiOverlayRender, resetTuiOverlayRender } from "../tui-overlay-bridge";
+import { syncServerClock } from "../server-clock";
 import type { ServerMessage } from "../types";
 import type { WsMessageHandler } from "./ws-dispatch-types";
 
@@ -19,6 +20,7 @@ export const interactionWsHandlers: Record<string, WsMessageHandler> = {
 
 	heartbeat: (raw, ctx) => {
 		const msg = raw as MsgOf<"heartbeat">;
+		syncServerClock(msg.serverNow, msg.latencyMs);
 		if (msg.hostMetrics || typeof msg.latencyMs === "number") {
 			ctx.dispatch({
 				type: "host_metrics",

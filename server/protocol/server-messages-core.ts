@@ -170,6 +170,8 @@ export type ServerCoreMessage =
 			tabs?: string[];
 			service?: UiServiceInfo;
 			engines?: EngineStatus[];
+			/** 服务端发出 ready 时的毫秒时间戳，供前端校准时钟偏移 */
+			serverNow?: number;
 	  }
 	| {
 			type: "engines_status";
@@ -265,7 +267,7 @@ export type ServerCoreMessage =
 	| { type: "prompt_queued"; conversationId: string; text: string }
 	| { type: "scm_changed" }
 	| { type: "extension_inventory_changed" }
-	| { type: "heartbeat"; hostMetrics?: UiHostMetrics; latencyMs?: number }
+	| { type: "heartbeat"; hostMetrics?: UiHostMetrics; latencyMs?: number; serverNow?: number }
 	| { type: "sessions"; sessions: SessionSummary[]; cwd?: string; hasMore?: boolean }
 	/** Filename matches for the global search panel (reqId echo). Always sent
 	 *  in reply to a search_files request — ok:false means the walk failed. */

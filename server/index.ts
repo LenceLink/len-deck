@@ -1774,6 +1774,7 @@ wss.on("connection", (ws) => {
 		tabs: TABS ? [...TABS] : undefined,
 		service: SERVICE_INFO ?? undefined,
 		engines: getCachedEngineStatuses(),
+		serverNow: Date.now(),
 	});
 
 	ws.on("message", (data) => {

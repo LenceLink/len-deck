@@ -7,6 +7,7 @@ import { resolveNewChatResult } from "../new-chat-request";
 import { settleIntent } from "../pending-workspace";
 import { resendUnconfirmedAnswers, resetUnconfirmedAnswers } from "../question-answer-relay";
 import { syncUnreadFromServer } from "../unread-conversations";
+import { syncServerClock } from "../server-clock";
 import { isMobileRuntime } from "../mobile-runtime";
 import type { ClientMessage, ServerMessage } from "../types";
 import { adoptClientId } from "./chat-storage";
@@ -49,6 +50,7 @@ export const sessionWsHandlers: Record<string, WsMessageHandler> = {
 			...(msg.engines ? { engines: msg.engines } : {}),
 		});
 		const initialLatencyMs = helloSentAt > 0 ? Math.max(0, Math.round(performance.now() - helloSentAt)) : null;
+		syncServerClock(msg.serverNow, initialLatencyMs);
 		dispatch({
 			type: "ready",
 			serverVersion: msg.serverVersion,

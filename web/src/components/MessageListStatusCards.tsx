@@ -10,6 +10,7 @@ import { formatTokens } from "../format-tokens";
 import { useFloatingPanel } from "../use-floating-panel";
 import { useT } from "../i18n";
 import { formatWorkDuration, useTurnWorkMetrics } from "../hooks/useMessageListExtras";
+import { getServerNow } from "../server-clock";
 
 interface TurnWorkClusterProps {
 	msgs: readonly UiMessage[];
@@ -35,12 +36,12 @@ export const StreamingWaitLine = memo(function StreamingWaitLine({
 	model?: string | null;
 }) {
 	const t = useT();
-	const fallbackStartRef = useRef<number>(Date.now());
-	const [nowTick, setNowTick] = useState(() => Date.now());
+	const fallbackStartRef = useRef<number>(getServerNow());
+	const [nowTick, setNowTick] = useState(() => getServerNow());
 	useEffect(() => {
-		fallbackStartRef.current = Date.now();
-		setNowTick(Date.now());
-		const timer = window.setInterval(() => setNowTick(Date.now()), 1000);
+		fallbackStartRef.current = getServerNow();
+		setNowTick(getServerNow());
+		const timer = window.setInterval(() => setNowTick(getServerNow()), 1000);
 		return () => window.clearInterval(timer);
 	}, [startedAt]);
 	const startTs = typeof startedAt === "number" ? startedAt : fallbackStartRef.current;
@@ -95,11 +96,11 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 		prevWorkingRef.current = isWorking;
 	}, [isWorking]);
 
-	const [nowTick, setNowTick] = useState(() => Date.now());
+	const [nowTick, setNowTick] = useState(() => getServerNow());
 	useEffect(() => {
 		if (!isWorking) return;
-		setNowTick(Date.now());
-		const timer = window.setInterval(() => setNowTick(Date.now()), 1000);
+		setNowTick(getServerNow());
+		const timer = window.setInterval(() => setNowTick(getServerNow()), 1000);
 		return () => window.clearInterval(timer);
 	}, [isWorking]);
 

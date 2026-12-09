@@ -2,6 +2,7 @@ import type { PromptAttachment, UiContentBlock, UiMessage, UiState } from "./typ
 import { hasSendableContent } from "./composer-gate";
 import { removeQueuedByIndexOrText } from "../../server/queue-utils.js";
 import { formatQueuedPromptDisplay, splitQuotedPrompt } from "../../server/text-quote.js";
+import { getServerNow } from "./server-clock";
 
 export const OPTIMISTIC_ADD_TTL_MS = 15_000;
 export const OPTIMISTIC_REMOVE_TTL_MS = 3_000;
@@ -48,6 +49,8 @@ export interface PendingPromptEcho {
 	messageId: string;
 	baselineUserMsgMatches: number;
 	createdAt: number;
+	/** 展示给用户的气泡时间戳（优先使用服务端校准后的时间，避免与服务端落账时跳秒）。 */
+	displayTimestamp?: number;
 	/** 服务端回执「这条消息已进队列」的时刻；有值就不再按 15 秒 TTL 回收。 */
 	queuedAt?: number;
 }
@@ -152,8 +155,9 @@ export function recordOptimisticPromptEcho(
 		messageId: makeEchoId(seq),
 		baselineUserMsgMatches: countMatchingUserMessages(state.messages, rawText),
 		createdAt: now,
+		displayTimestamp: opts.now ?? getServerNow(now),
 	};
-	const echoMessage = buildEchoMessage(entry, now);
+	const echoMessage = buildEchoMessage(entry, entry.displayTimestamp ?? now);
 
 	return {
 		tracker: { ...tracker, echoes: [...echoesOf(tracker), entry] },
@@ -653,7 +657,7 @@ export function reconcileOptimisticPromptEchoes(
 		}
 		keptEchoes.push(echo);
 		if (!incomingState.messages.some((m) => m.id === echo.messageId)) {
-			appendEchoes.push(buildEchoMessage(echo, echo.createdAt));
+			appendEchoes.push(buildEchoMessage(echo, echo.displayTimestamp ?? echo.createdAt));
 		}
 	}
 

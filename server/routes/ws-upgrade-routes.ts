@@ -122,9 +122,10 @@ export function makeWsUpgradeHandler(
 export function startWsHeartbeat(wss: WebSocketServer): NodeJS.Timeout {
 	const sampleHostMetrics = createHostMetricsSampler();
 	const timer = setInterval(() => {
-		let message: ServerMessage = { type: "heartbeat" };
+		const serverNow = Date.now();
+		let message: ServerMessage = { type: "heartbeat", serverNow };
 		try {
-			message = { type: "heartbeat", hostMetrics: sampleHostMetrics() };
+			message = { type: "heartbeat", hostMetrics: sampleHostMetrics(), serverNow };
 		} catch {}
 
 		if (wss.clients.size > 0) {
