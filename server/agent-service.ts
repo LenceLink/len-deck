@@ -7112,12 +7112,30 @@ export class ClientSession {
 			default:
 				break;
 		}
-		for (const push of this.conversationViewers?.get(conv) ?? []) push();
-		if (conv.id !== this.conv.id) return;
 		const eventMsgRole =
 			event.type === "message_start" || event.type === "message_end"
 				? (event.message as { role?: string } | undefined)?.role
 				: undefined;
+		let initialAsidesReady = false;
+		if (event.type === "message_end" && eventMsgRole === "custom" && (conv.pendingInitialAsides ?? 0) > 0) {
+			conv.pendingInitialAsides = Math.max(0, (conv.pendingInitialAsides ?? 0) - 1);
+			if (conv.pendingInitialAsides === 0) initialAsidesReady = true;
+		}
+		if (event.type === "agent_end") {
+			conv.pendingInitialAsides = 0;
+		}
+		// 本轮带附件/nextTurn custom 消息时，runAgentLoop 会先发 user 再发各条 custom；
+		// 在全部待落账 custom 的 message_end 到达前暂缓推送中间快照，避免前端回收乐观回显后附件卡片短暂消失再复现。
+		const deferForInitialAsides =
+			(conv.pendingInitialAsides ?? 0) > 0 &&
+			(event.type === "agent_start" ||
+				event.type === "turn_start" ||
+				event.type === "message_start" ||
+				(event.type === "message_end" && (eventMsgRole === "user" || eventMsgRole === "custom")));
+		if (!deferForInitialAsides) {
+			for (const push of this.conversationViewers?.get(conv) ?? []) push();
+		}
+		if (conv.id !== this.conv.id) return;
 		if (
 			event.type === "agent_end" ||
 			event.type === "tool_execution_end" ||
@@ -7125,7 +7143,8 @@ export class ClientSession {
 			event.type === "auto_retry_start" ||
 			event.type === "auto_retry_end" ||
 			event.type === "queue_update" ||
-			eventMsgRole === "user" ||
+			initialAsidesReady ||
+			(event.type === "message_end" && eventMsgRole === "user" && !deferForInitialAsides) ||
 			(event.type === "message_end" && eventMsgRole === "assistant")
 		) {
 			if (event.type === "message_end" && eventMsgRole === "assistant") {
@@ -11217,10 +11236,7 @@ export class ClientSession {
 			if (!normRaw && !normFull) {
 				return itemTrimmed === "" || itemBody === "";
 			}
-			return (
-				(normRaw !== "" && itemTrimmed === normRaw) ||
-				(normFull !== "" && itemBody === normFull)
-			);
+			return (normRaw !== "" && itemTrimmed === normRaw) || (normFull !== "" && itemBody === normFull);
 		});
 		if (idx < 0) return false;
 		list.splice(idx, 1);
@@ -12478,15 +12494,16 @@ export class ClientSession {
 					return;
 				}
 
-				if (asides.length > 0) {
-					this.flushSnapshot();
-				}
-
 				const snapshotPromise = this.startWorkspaceSnapshot(conv);
+				const pendingNextTurn = (s as unknown as { _pendingNextTurnMessages?: unknown[] })._pendingNextTurnMessages;
+				conv.pendingInitialAsides = Array.isArray(pendingNextTurn)
+					? Math.max(asides.length, pendingNextTurn.length)
+					: asides.length;
 				try {
 					this.assertSubagentWorktreeAdmission(conv);
 					await runTurn(s, formatQuotedPrompt(text, streamingQuotes));
 				} finally {
+					conv.pendingInitialAsides = 0;
 					if (conv.pendingWorkspaceSnapshot === snapshotPromise) {
 						conv.pendingWorkspaceSnapshot = undefined;
 					}

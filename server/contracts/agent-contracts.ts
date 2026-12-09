@@ -204,4 +204,6 @@ export interface Conversation {
 	/** 本次 agent run 内最后一条 assistant 消息的时间戳，插队时用于把上一段指标封口到它。 */
 	lastAssistantMessageTs?: number;
 	lastTurnBaseTokens?: number;
+	/** 本轮 prompt 随 user 消息一起投递的待落账 custom（如附件/并行提醒）条数；归零前暂缓 user 的 flushSnapshot，避免中间快照缺附件导致界面跳动。 */
+	pendingInitialAsides?: number;
 }
