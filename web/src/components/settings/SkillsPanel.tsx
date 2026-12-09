@@ -71,15 +71,16 @@ export function SkillsPanel({
 	const t = useT();
 	const { locale } = useI18n();
 	const [skillSubTab, setSkillSubTab] = useState<"installed" | "market">("installed");
-	const [engineFilter, setEngineFilter] = useState<SkillEngineId>(() => (engine?.startsWith("agy") ? "agy" : "pi"));
+	const engineFilter: SkillEngineId = engine?.startsWith("agy") ? "agy" : "pi";
 	const [deleteConfirm, setDeleteConfirm] = useState<{ name: string; scope: "global" | "project" } | null>(null);
 	const [skillMarketCategory, setSkillMarketCategory] = useState<SkillMarketCategory | "all">("all");
 	const [skillMarketSearch, setSkillMarketSearch] = useState<string>("");
 	const [copiedMarketId, setCopiedMarketId] = useState<string | null>(null);
 
-	const piSkills = useMemo(() => settings.skills.filter((s) => (s.engine ?? "pi") === "pi"), [settings.skills]);
-	const agySkills = useMemo(() => settings.skills.filter((s) => s.engine === "agy"), [settings.skills]);
-	const visibleSkills = engineFilter === "agy" ? agySkills : piSkills;
+	const visibleSkills = useMemo(
+		() => settings.skills.filter((s) => (s.engine ?? "pi") === engineFilter),
+		[settings.skills, engineFilter],
+	);
 	const activeCap = SKILL_ENGINE_CAPABILITIES[engineFilter];
 
 	const [skillsMaxDescDraft, setSkillsMaxDescDraft] = useState<string>(String(settings?.skillsCatalogMaxDesc ?? 250));
@@ -151,7 +152,7 @@ export function SkillsPanel({
 				<FiCpu className="set-section-icon" />
 				{t("settingsSkills")}
 				<HintTip text={`${t("skillFullTextLabel")}：${t("skillFullTextDesc")}`} />
-				<span className="set-count">{settings.skills.length}</span>
+				<span className="set-count">{visibleSkills.length}</span>
 			</div>
 
 			<div className="mcp-tab-bar">
@@ -162,7 +163,7 @@ export function SkillsPanel({
 				>
 					<FiCpu />
 					<span>{t("skillTabInstalled")}</span>
-					<span className="set-count">{settings.skills.length}</span>
+					<span className="set-count">{visibleSkills.length}</span>
 				</button>
 				<button
 					type="button"
@@ -177,26 +178,8 @@ export function SkillsPanel({
 
 			{skillSubTab === "installed" && (
 				<>
-					<div className="mcp-meta-card">
-						<div className="mcp-scope-filter">
-							<button
-								type="button"
-								className={`mcp-scope-btn${engineFilter === "pi" ? " active" : ""}`}
-								onClick={() => setEngineFilter("pi")}
-							>
-								pi
-								<span className="mcp-filter-count">{piSkills.length}</span>
-							</button>
-							<button
-								type="button"
-								className={`mcp-scope-btn${engineFilter === "agy" ? " active" : ""}`}
-								onClick={() => setEngineFilter("agy")}
-							>
-								agy
-								<span className="mcp-filter-count">{agySkills.length}</span>
-							</button>
-						</div>
-						{engineFilter === "agy" && settings.agySkillsPath && (
+					{engineFilter === "agy" && settings.agySkillsPath && (
+						<div className="mcp-meta-card">
 							<div className="mcp-paths-summary">
 								<div className="mcp-path-row">
 									<span className="mcp-path-label">{t("skillAgyPathLabel")}:</span>
@@ -206,8 +189,8 @@ export function SkillsPanel({
 									<CopyButton text={settings.agySkillsPath} />
 								</div>
 							</div>
-						)}
-					</div>
+						</div>
+					)}
 					{engineFilter === "agy" && <p className="set-catalog-hint">{t("skillAgyManagedNote")}</p>}
 					{activeCap.supportsPromptBudget &&
 						!isDsh &&

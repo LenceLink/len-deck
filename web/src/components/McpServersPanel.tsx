@@ -156,9 +156,7 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 	const { locale } = useI18n();
 	const { engine: activeSessionEngine } = useAppGlobals();
 	const [viewMode, setViewMode] = useState<"configured" | "market">("configured");
-	const [engineFilter, setEngineFilter] = useState<McpEngineId>(() =>
-		activeSessionEngine?.startsWith("agy") ? "agy" : "pi",
-	);
+	const engineFilter: McpEngineId = activeSessionEngine?.startsWith("agy") ? "agy" : "pi";
 	const [scopeFilter, setScopeFilter] = useState<"all" | McpScope>("all");
 	const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({});
 	const [reloading, setReloading] = useState(false);
@@ -174,8 +172,6 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 	const projectPath = settings.mcpProjectConfigPath || "";
 	const agyPath = settings.agyMcpConfigPath || "";
 
-	const piCount = useMemo(() => servers.filter((s) => (s.engine ?? "pi") === "pi").length, [servers]);
-	const agyCount = useMemo(() => servers.filter((s) => s.engine === "agy").length, [servers]);
 	const activeCap = MCP_ENGINE_CAPABILITIES[engineFilter];
 	const draftCap = draft ? MCP_ENGINE_CAPABILITIES[draft.engine] : activeCap;
 	const engineServers = useMemo(
@@ -292,7 +288,7 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 				<FiServer className="set-section-icon" />
 				{t("settingsMcp")}
 				<HintTip text={t("settingsMcpDesc")} />
-				<span className="set-count">{servers.length}</span>
+				<span className="set-count">{engineServers.length}</span>
 				<div className="mcp-title-actions">
 					<button
 						type="button"
@@ -325,7 +321,7 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 				>
 					<FiServer />
 					<span>{t("mcpTabConfigured")}</span>
-					<span className="set-count">{servers.length}</span>
+					<span className="set-count">{engineServers.length}</span>
 				</button>
 				<button
 					type="button"
@@ -340,83 +336,69 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 
 			{viewMode === "configured" && (
 				<>
-					<div className="mcp-meta-card">
-						<div className="mcp-scope-filter">
-							<button
-								type="button"
-								className={`mcp-scope-btn${engineFilter === "pi" ? " active" : ""}`}
-								onClick={() => setEngineFilter("pi")}
-							>
-								pi
-								<span className="mcp-filter-count">{piCount}</span>
-							</button>
-							<button
-								type="button"
-								className={`mcp-scope-btn${engineFilter === "agy" ? " active" : ""}`}
-								onClick={() => setEngineFilter("agy")}
-							>
-								agy
-								<span className="mcp-filter-count">{agyCount}</span>
-							</button>
-						</div>
-						{activeCap.supportsProjectScope && (
-							<div className="mcp-scope-filter">
-								<button
-									type="button"
-									className={`mcp-scope-btn${scopeFilter === "all" ? " active" : ""}`}
-									onClick={() => setScopeFilter("all")}
-								>
-									{t("mcpFilterAll")}
-									<span className="mcp-filter-count">{engineServers.length}</span>
-								</button>
-								<button
-									type="button"
-									className={`mcp-scope-btn${scopeFilter === "global" ? " active" : ""}`}
-									onClick={() => setScopeFilter("global")}
-								>
-									{t("mcpFilterGlobal")}
-									<span className="mcp-filter-count">{globalCount}</span>
-								</button>
-								<button
-									type="button"
-									className={`mcp-scope-btn${scopeFilter === "project" ? " active" : ""}`}
-									onClick={() => setScopeFilter("project")}
-								>
-									{t("mcpFilterProject")}
-									<span className="mcp-filter-count">{projectCount}</span>
-								</button>
+					{(activeCap.supportsProjectScope ||
+						(engineFilter === "pi" && (globalPath || projectPath)) ||
+						(engineFilter === "agy" && agyPath)) && (
+						<div className="mcp-meta-card">
+							{activeCap.supportsProjectScope && (
+								<div className="mcp-scope-filter">
+									<button
+										type="button"
+										className={`mcp-scope-btn${scopeFilter === "all" ? " active" : ""}`}
+										onClick={() => setScopeFilter("all")}
+									>
+										{t("mcpFilterAll")}
+										<span className="mcp-filter-count">{engineServers.length}</span>
+									</button>
+									<button
+										type="button"
+										className={`mcp-scope-btn${scopeFilter === "global" ? " active" : ""}`}
+										onClick={() => setScopeFilter("global")}
+									>
+										{t("mcpFilterGlobal")}
+										<span className="mcp-filter-count">{globalCount}</span>
+									</button>
+									<button
+										type="button"
+										className={`mcp-scope-btn${scopeFilter === "project" ? " active" : ""}`}
+										onClick={() => setScopeFilter("project")}
+									>
+										{t("mcpFilterProject")}
+										<span className="mcp-filter-count">{projectCount}</span>
+									</button>
+								</div>
+							)}
+							<div className="mcp-paths-summary">
+								{engineFilter === "pi" && globalPath && (
+									<div className="mcp-path-row">
+										<span className="mcp-path-label">{t("mcpGlobalPath")}:</span>
+										<code className="mcp-path-text" title={globalPath}>
+											{globalPath}
+										</code>
+										<CopyButton text={globalPath} />
+									</div>
+								)}
+								{engineFilter === "pi" && projectPath && (
+									<div className="mcp-path-row">
+										<span className="mcp-path-label">{t("mcpProjectPath")}:</span>
+										<code className="mcp-path-text" title={projectPath}>
+											{projectPath}
+										</code>
+										<CopyButton text={projectPath} />
+									</div>
+								)}
+								{engineFilter === "agy" && agyPath && (
+									<div className="mcp-path-row">
+										<span className="mcp-path-label">agy:</span>
+										<code className="mcp-path-text" title={agyPath}>
+											{agyPath}
+										</code>
+										<CopyButton text={agyPath} />
+									</div>
+								)}
 							</div>
-						)}
-						<div className="mcp-paths-summary">
-							{engineFilter === "pi" && globalPath && (
-								<div className="mcp-path-row">
-									<span className="mcp-path-label">{t("mcpGlobalPath")}:</span>
-									<code className="mcp-path-text" title={globalPath}>
-										{globalPath}
-									</code>
-									<CopyButton text={globalPath} />
-								</div>
-							)}
-							{engineFilter === "pi" && projectPath && (
-								<div className="mcp-path-row">
-									<span className="mcp-path-label">{t("mcpProjectPath")}:</span>
-									<code className="mcp-path-text" title={projectPath}>
-										{projectPath}
-									</code>
-									<CopyButton text={projectPath} />
-								</div>
-							)}
-							{engineFilter === "agy" && agyPath && (
-								<div className="mcp-path-row">
-									<span className="mcp-path-label">agy:</span>
-									<code className="mcp-path-text" title={agyPath}>
-										{agyPath}
-									</code>
-									<CopyButton text={agyPath} />
-								</div>
-							)}
 						</div>
-					</div>
+					)}
 
 					{filteredServers.length === 0 ? (
 						<div className="mcp-empty-card">

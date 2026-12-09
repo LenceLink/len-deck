@@ -616,7 +616,15 @@ function LoadedSettingsModal({
 		{ id: "sound", icon: <FiVolume2 />, label: t("settingsSoundVoice") },
 		{ id: "quick", icon: <FiSend />, label: t("quickPhrases"), count: settings.quickPhrases.length },
 		...(isPi
-			? [{ id: "skills" as const, icon: <FiCpu />, label: t("settingsSkills"), count: settings.skills.length }]
+			? [
+					{
+						id: "skills" as const,
+						icon: <FiCpu />,
+						label: t("settingsSkills"),
+						count: settings.skills.filter((s) => (s.engine ?? "pi") === (engine?.startsWith("agy") ? "agy" : "pi"))
+							.length,
+					},
+				]
 			: []),
 		...(isPi
 			? [
@@ -624,8 +632,13 @@ function LoadedSettingsModal({
 						id: "mcp" as const,
 						icon: <FiServer />,
 						label: t("settingsMcp"),
-						count: (settings.mcpServers ?? []).length || undefined,
-						dot: (settings.mcpServers ?? []).some((s) => s.status === "error"),
+						count:
+							(settings.mcpServers ?? []).filter(
+								(s) => (s.engine ?? "pi") === (engine?.startsWith("agy") ? "agy" : "pi"),
+							).length || undefined,
+						dot: (settings.mcpServers ?? [])
+							.filter((s) => (s.engine ?? "pi") === (engine?.startsWith("agy") ? "agy" : "pi"))
+							.some((s) => s.status === "error"),
 					},
 				]
 			: []),
