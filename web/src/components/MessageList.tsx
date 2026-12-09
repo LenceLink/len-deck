@@ -870,8 +870,21 @@ export function MessageList({
 		userPromptNonce,
 	});
 	const [scrollBottomNonce, setScrollBottomNonce] = useState(0);
+	// 工作小窗内部滚动脱离底部的聚类 ID 集合：任一存在时都要显示外层「回到底部」浮标
+	const [workAwayClusterIds, setWorkAwayClusterIds] = useState<ReadonlySet<string>>(() => new Set());
+	const handleWorkAwayChange = useCallback((clusterId: string, away: boolean) => {
+		setWorkAwayClusterIds((prev) => {
+			const has = prev.has(clusterId);
+			if (away === has) return prev;
+			const next = new Set(prev);
+			if (away) next.add(clusterId);
+			else next.delete(clusterId);
+			return next;
+		});
+	}, []);
 	const scrollToBottom = useCallback(() => {
 		viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "PIN_TO_BOTTOM" });
+		setWorkAwayClusterIds((prev) => (prev.size > 0 ? new Set() : prev));
 		setScrollBottomNonce((n) => n + 1);
 		rawScrollToBottom();
 	}, [rawScrollToBottom]);
@@ -1134,6 +1147,7 @@ export function MessageList({
 									>
 										{useWorkCluster ? (
 											<TurnWorkCluster
+												clusterId={item.id}
 												msgs={item.messages}
 												isWorking={isStreamingCluster}
 												isLatestTurn={isLatestTurn}
@@ -1142,7 +1156,8 @@ export function MessageList({
 												fallbackModel={fallbackModelDisplay}
 												forceOpen={isClusterPinned}
 												searchActive={searchOpen}
-												scrollBottomNonce={isStreamingCluster ? scrollBottomNonce : 0}
+												scrollBottomNonce={scrollBottomNonce}
+												onWorkAwayChange={handleWorkAwayChange}
 												renderCard={renderMessageCard}
 											/>
 										) : (
@@ -1335,7 +1350,7 @@ export function MessageList({
 					)}
 				</div>
 			</div>
-			{!stickBottom && (
+			{(!stickBottom || workAwayClusterIds.size > 0) && (
 				<button
 					type="button"
 					className="scroll-bottom"

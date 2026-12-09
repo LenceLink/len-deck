@@ -1,0 +1,184 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { MessageList } from "../../web/src/components/MessageList.js";
+import { LanguageProvider } from "../../web/src/i18n.js";
+import type { UiMessage, UiState } from "../../web/src/types.js";
+
+let root: Root;
+let container: HTMLDivElement;
+const empty = new Map();
+
+function renderList(messages: UiMessage[], isStreaming: boolean) {
+	const state = {
+		conversationId: "pi-work-cluster-scroll",
+		sessionId: "pi-work-cluster-scroll-session",
+		messages,
+		streamingMessage: null,
+		isStreaming,
+		turnTiming: { startedAt: 1000 },
+		queue: { steering: [], followUp: [] },
+	} as unknown as UiState;
+	act(() =>
+		root.render(
+			createElement(
+				LanguageProvider,
+				null,
+				createElement(MessageList, {
+					state,
+					liveOutputs: empty,
+					toolStatuses: empty,
+					toolsWrap: true,
+					mergeWorkCluster: true,
+					minimalNewChat: true,
+				}),
+			),
+		),
+	);
+}
+
+function defineScrollMetrics(el: HTMLElement, scrollHeight: number, clientHeight: number, scrollTop = scrollHeight) {
+	Object.defineProperty(el, "scrollHeight", { value: scrollHeight, configurable: true });
+	Object.defineProperty(el, "clientHeight", { value: clientHeight, configurable: true });
+	Object.defineProperty(el, "scrollTop", {
+		get: () => scrollTop,
+		set: (v: number) => {
+			scrollTop = v;
+		},
+		configurable: true,
+	});
+}
+
+function fireScroll(el: HTMLElement) {
+	act(() => {
+		el.dispatchEvent(new Event("scroll", { bubbles: false }));
+	});
+}
+
+beforeEach(() => {
+	vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+	vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+	document.documentElement.dataset.theme = "light";
+	document.documentElement.style.removeProperty("--flow-inline-stream");
+	vi.stubGlobal(
+		"ResizeObserver",
+		class {
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		},
+	);
+	vi.stubGlobal(
+		"IntersectionObserver",
+		class {
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		},
+	);
+	Element.prototype.scrollIntoView = vi.fn();
+	vi.stubGlobal(
+		"matchMedia",
+		vi.fn().mockImplementation((query: string) => ({
+			matches: false,
+			media: query,
+			onchange: null,
+			addListener: vi.fn(),
+			removeListener: vi.fn(),
+			addEventListener: vi.fn(),
+			removeEventListener: vi.fn(),
+			dispatchEvent: vi.fn(),
+		})),
+	);
+	container = document.createElement("div");
+	document.body.append(container);
+	root = createRoot(container);
+});
+
+afterEach(() => {
+	act(() => root.unmount());
+	container.remove();
+	vi.unstubAllGlobals();
+	vi.restoreAllMocks();
+});
+
+it("工作小窗内部滚离底部时显示「回到底部」浮标，点击后小窗滚回底部并隐藏浮标", async () => {
+	const userMsg = {
+		id: "u1",
+		role: "user",
+		content: [{ type: "text", text: "跑一个长任务" }],
+		timestamp: 1000,
+	} as unknown as UiMessage;
+	const assistantToolCall = {
+		id: "a1",
+		role: "assistant",
+		content: [
+			{ type: "thinking", thinking: "准备执行" },
+			{ type: "toolCall", id: "tc1", name: "bash", arguments: { command: "sleep 10" } },
+		],
+		timestamp: 1100,
+	} as unknown as UiMessage;
+
+	renderList([userMsg, assistantToolCall], true);
+
+	const workScroll = container.querySelector<HTMLElement>(".work-cluster-scroll");
+	expect(workScroll).not.toBeNull();
+	defineScrollMetrics(workScroll!, 500, 100);
+
+	// 等过工作小窗自动吸底的 80ms 程序化滚动保护窗
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 120));
+	});
+
+	// 用户在小窗内向上翻看历史过程：距底 400px
+	workScroll!.scrollTop = 0;
+	fireScroll(workScroll!);
+
+	const button = container.querySelector<HTMLButtonElement>(".scroll-bottom");
+	expect(button, "小窗未到底部时外层应显示回到底部浮标").not.toBeNull();
+
+	act(() => button!.click());
+	expect(workScroll!.scrollTop).toBe(500);
+	expect(container.querySelector(".scroll-bottom")).toBeNull();
+});
+
+it("已完成的工作小窗手动展开后滚离底部，同样显示「回到底部」浮标", async () => {
+	const userMsg = {
+		id: "u2",
+		role: "user",
+		content: [{ type: "text", text: "查看历史过程" }],
+		timestamp: 1000,
+	} as unknown as UiMessage;
+	const assistantToolCall = {
+		id: "a2",
+		role: "assistant",
+		content: [
+			{ type: "thinking", thinking: "历史思考" },
+			{ type: "toolCall", id: "tc2", name: "bash", arguments: { command: "echo done" } },
+		],
+		timestamp: 1100,
+	} as unknown as UiMessage;
+
+	renderList([userMsg, assistantToolCall], false);
+	const toggle = container.querySelector<HTMLButtonElement>(".work-cluster-toggle");
+	expect(toggle).not.toBeNull();
+	act(() => toggle!.click());
+
+	const workScroll = container.querySelector<HTMLElement>(".work-cluster-scroll");
+	expect(workScroll).not.toBeNull();
+	defineScrollMetrics(workScroll!, 500, 100);
+
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	});
+	workScroll!.scrollTop = 0;
+	fireScroll(workScroll!);
+
+	const button = container.querySelector<HTMLButtonElement>(".scroll-bottom");
+	expect(button, "已完成小窗未到底部时也应显示回到底部浮标").not.toBeNull();
+
+	act(() => button!.click());
+	expect(workScroll!.scrollTop).toBe(500);
+	expect(container.querySelector(".scroll-bottom")).toBeNull();
+});

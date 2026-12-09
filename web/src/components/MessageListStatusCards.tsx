@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import type { CSSProperties } from "react";
@@ -13,6 +13,8 @@ import { formatWorkDuration, useTurnWorkMetrics } from "../hooks/useMessageListE
 import { getServerNow } from "../server-clock";
 
 interface TurnWorkClusterProps {
+	/** 工作聚类稳定 ID：用于向 MessageList 上报小窗滚动是否脱离底部 */
+	clusterId: string;
 	msgs: readonly UiMessage[];
 	isWorking: boolean;
 	isLatestTurn: boolean;
@@ -21,8 +23,10 @@ interface TurnWorkClusterProps {
 	fallbackModel?: string | null;
 	forceOpen?: boolean;
 	searchActive?: boolean;
-	/** 外层点击「回到底部」时递增，用于通知正在运行中的工作小窗同步滚到底并恢复吸底 */
+	/** 外层点击「回到底部」时递增，用于通知已展开的工作小窗同步滚到底并恢复吸底 */
 	scrollBottomNonce?: number;
+	/** 小窗内部是否脱离底部：外层据此显示「回到底部」浮标 */
+	onWorkAwayChange?: (clusterId: string, away: boolean) => void;
 	renderCard: (m: UiMessage, isDenseCluster?: boolean) => ReactNode;
 }
 
@@ -72,6 +76,7 @@ export const StreamingWaitLine = memo(function StreamingWaitLine({
  * 工作进行中展开并自动滚底，完成后自动收起为 `Worked for Xs` 头部，并在右侧展示 OTPS 与 TTFT。
  */
 export const TurnWorkCluster = memo(function TurnWorkCluster({
+	clusterId,
 	msgs,
 	isWorking,
 	isLatestTurn,
@@ -81,6 +86,7 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 	forceOpen = false,
 	searchActive = false,
 	scrollBottomNonce = 0,
+	onWorkAwayChange,
 	renderCard,
 }: TurnWorkClusterProps) {
 	const t = useT();
@@ -113,9 +119,35 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 
 	const workScrollRef = useRef<HTMLDivElement>(null);
 	const stickWorkBottomRef = useRef(true);
+	const workAwayRef = useRef(false);
 	const workTouchingRef = useRef(false);
 	const workTouchLastYRef = useRef<number | null>(null);
 	const workProgUntilRef = useRef(0);
+	const reportWorkAway = useCallback(
+		(away: boolean) => {
+			if (workAwayRef.current === away) return;
+			workAwayRef.current = away;
+			onWorkAwayChange?.(clusterId, away);
+		},
+		[clusterId, onWorkAwayChange],
+	);
+	const setWorkStick = useCallback(
+		(stick: boolean) => {
+			stickWorkBottomRef.current = stick;
+			reportWorkAway(!stick);
+		},
+		[reportWorkAway],
+	);
+	// 回调挂载时同步当前贴底状态；卸载/回调撤销时清除上报，避免外层浮标被已消失的小窗永久占住
+	useEffect(() => {
+		if (!onWorkAwayChange) return;
+		onWorkAwayChange(clusterId, !stickWorkBottomRef.current);
+		return () => onWorkAwayChange(clusterId, false);
+	}, [clusterId, onWorkAwayChange]);
+	// 小窗收起后内部滚动区不再存在，恢复贴底并撤销上报
+	useEffect(() => {
+		if (!expanded) setWorkStick(true);
+	}, [expanded, setWorkStick]);
 	useLayoutEffect(() => {
 		if (!expanded || !isWorking || !stickWorkBottomRef.current || workTouchingRef.current) return;
 		const el = workScrollRef.current;
@@ -128,14 +160,16 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 	useLayoutEffect(() => {
 		if (scrollBottomNonce === prevScrollBottomNonceRef.current) return;
 		prevScrollBottomNonceRef.current = scrollBottomNonce;
-		if (!isWorking || !expanded) return;
-		stickWorkBottomRef.current = true;
+		if (!expanded) return;
+		// 点击「回到底部」视为用户不再检查历史过程，允许本轮结束后自动收起
 		userInspectedRef.current = false;
+		if (stickWorkBottomRef.current) return;
+		setWorkStick(true);
 		const el = workScrollRef.current;
 		if (!el) return;
 		workProgUntilRef.current = performance.now() + 80;
 		el.scrollTop = el.scrollHeight;
-	}, [scrollBottomNonce, isWorking, expanded]);
+	}, [scrollBottomNonce, expanded, setWorkStick]);
 
 	const handleWorkScroll = () => {
 		const el = workScrollRef.current;
@@ -144,13 +178,13 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 		const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
 		if (workTouchingRef.current) {
 			if (gap > 8) {
-				stickWorkBottomRef.current = false;
+				setWorkStick(false);
 				userInspectedRef.current = true;
 			}
 			return;
 		}
 		const nearBottom = gap < 12;
-		stickWorkBottomRef.current = nearBottom;
+		setWorkStick(nearBottom);
 		if (!nearBottom) userInspectedRef.current = true;
 	};
 
@@ -166,7 +200,7 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 		workTouchLastYRef.current = y;
 		// 手指向下划（想往上翻看历史过程卡片）时立即脱离吸底，绝不再被流式思考强拉回底
 		if (prevY !== null && y - prevY > 4) {
-			stickWorkBottomRef.current = false;
+			setWorkStick(false);
 			userInspectedRef.current = true;
 		}
 	};
@@ -178,7 +212,7 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 
 	const handleWorkWheel = (e: React.WheelEvent<HTMLDivElement>) => {
 		if (e.deltaY < 0) {
-			stickWorkBottomRef.current = false;
+			setWorkStick(false);
 			userInspectedRef.current = true;
 		}
 	};
@@ -192,7 +226,7 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 		if (isExpanding) {
 			// 用户主动展开内部思考/工具条目时，暂停自动吸底并保留工作区展开状态
 			userInspectedRef.current = true;
-			stickWorkBottomRef.current = false;
+			setWorkStick(false);
 		}
 	};
 
