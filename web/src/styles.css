@@ -1328,9 +1328,15 @@
 		overflow: hidden;
 		/* 手机壳的状态栏压在 WebView 上，让出这块安全区（浏览器里 --safe-top 为 0）。 */
 		padding-top: var(--safe-top);
+		/* 移动端软键盘骤然收起时由 JS 同步顶住旧键盘高度再过渡归零，避免底栏与输入框瞬间掉进键盘背后 */
+		padding-bottom: var(--kbd-dismiss-pad, 0px);
 
 		position: relative;
 		z-index: 1;
+	}
+
+	html.kbd-dismiss-anim .app {
+		transition: padding-bottom 240ms cubic-bezier(0.22, 1, 0.36, 1);
 	}
 
 	.layout {

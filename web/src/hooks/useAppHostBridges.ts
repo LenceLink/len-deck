@@ -23,6 +23,7 @@ import { openDeviceGroup } from "../device-group-navigation";
 import type { PreviewFile } from "../components/FilePreview";
 import { appModalActions } from "./useAppModalState";
 import { randomUuid } from "../uuid";
+import { detectTouchFirstDevice } from "../touch-device";
 import type { AppSend } from "../app-globals";
 import type { ChatState, TerminalMeta } from "../chat/chat-types";
 
@@ -108,30 +109,100 @@ export function useAppHostBridges({
 	terminal,
 	setTermDrawerOpen,
 }: AppHostBridgesParams): AppHostBridgesResult {
-	// 移动端软键盘弹出时浏览器可能上推 layout viewport（visualViewport.offsetTop > 0），同步写入 CSS 变量让顶部固定通知条留在可视区
+	// 移动端软键盘弹出时浏览器可能上推 layout viewport（visualViewport.offsetTop > 0），同步写入 CSS 变量让顶部固定通知条留在可视区；
+	// 软键盘收起时浏览器常在 blur 同帧将视口瞬间拉回满屏，导致输入框与底栏先掉进键盘背后再露出，这里在 resize 同帧顶住旧键盘高度再平滑降回 0。
 	useEffect(() => {
 		const vv = window.visualViewport;
-		if (!vv) return;
-		const rootStyle = document.documentElement.style;
+		const root = document.documentElement;
+		const rootStyle = root.style;
+		const isTouch = detectTouchFirstDevice();
 		let raf = 0;
+		let dismissRaf = 0;
+		let dismissTimer: number | null = null;
+		const readViewportHeight = () => Math.round(vv ? vv.height : window.innerHeight);
+		const readViewportWidth = () => Math.round(vv ? vv.width : window.innerWidth);
+		let prevHeight = readViewportHeight();
+		let prevWidth = readViewportWidth();
+
+		const clearDismissAnim = () => {
+			if (dismissRaf) {
+				window.cancelAnimationFrame(dismissRaf);
+				dismissRaf = 0;
+			}
+			if (dismissTimer !== null) {
+				window.clearTimeout(dismissTimer);
+				dismissTimer = null;
+			}
+			root.classList.remove("kbd-dismiss-anim");
+			rootStyle.removeProperty("--kbd-dismiss-pad");
+		};
+
+		const handleViewportResizeSync = () => {
+			if (!isTouch) return;
+			const nextHeight = readViewportHeight();
+			const nextWidth = readViewportWidth();
+			const widthChanged = Math.abs(nextWidth - prevWidth) > 20;
+			const delta = nextHeight - prevHeight;
+			prevHeight = nextHeight;
+			prevWidth = nextWidth;
+			if (widthChanged) {
+				clearDismissAnim();
+				return;
+			}
+			// 键盘再次弹起（视口骤降）时立刻取消收起过渡，避免底部留白或卡顿
+			if (delta <= -120) {
+				clearDismissAnim();
+				return;
+			}
+			// 视口瞬间拉高 >= 120px（典型软键盘高度 240~380px，高于地址栏微调）：
+			// 同步注入 --kbd-dismiss-pad 顶住当前帧，下一帧开 transition 平滑降回 0px
+			if (delta >= 120) {
+				clearDismissAnim();
+				rootStyle.setProperty("--kbd-dismiss-pad", `${delta}px`);
+				// 强制浏览器把顶住态落成起始帧，确保下一帧过渡生效
+				void root.offsetHeight;
+				dismissRaf = window.requestAnimationFrame(() => {
+					dismissRaf = 0;
+					root.classList.add("kbd-dismiss-anim");
+					rootStyle.setProperty("--kbd-dismiss-pad", "0px");
+					dismissTimer = window.setTimeout(() => {
+						dismissTimer = null;
+						root.classList.remove("kbd-dismiss-anim");
+						rootStyle.removeProperty("--kbd-dismiss-pad");
+					}, 270);
+				});
+			}
+		};
+
 		const syncOffset = () => {
 			raf = 0;
-			const top = Math.max(0, Math.round(vv.offsetTop));
+			const top = vv ? Math.max(0, Math.round(vv.offsetTop)) : 0;
 			rootStyle.setProperty("--vv-offset-top", `${top}px`);
 		};
 		const schedule = () => {
 			if (!raf) raf = window.requestAnimationFrame(syncOffset);
 		};
+		const onResize = () => {
+			handleViewportResizeSync();
+			schedule();
+		};
+		const onFocusIn = () => {
+			if (isTouch) clearDismissAnim();
+			schedule();
+		};
 		syncOffset();
-		vv.addEventListener("resize", schedule);
-		vv.addEventListener("scroll", schedule);
-		window.addEventListener("focusin", schedule, true);
+		vv?.addEventListener("resize", onResize);
+		vv?.addEventListener("scroll", schedule);
+		window.addEventListener("resize", onResize);
+		window.addEventListener("focusin", onFocusIn, true);
 		window.addEventListener("focusout", schedule, true);
 		return () => {
 			if (raf) window.cancelAnimationFrame(raf);
-			vv.removeEventListener("resize", schedule);
-			vv.removeEventListener("scroll", schedule);
-			window.removeEventListener("focusin", schedule, true);
+			clearDismissAnim();
+			vv?.removeEventListener("resize", onResize);
+			vv?.removeEventListener("scroll", schedule);
+			window.removeEventListener("resize", onResize);
+			window.removeEventListener("focusin", onFocusIn, true);
 			window.removeEventListener("focusout", schedule, true);
 			rootStyle.removeProperty("--vv-offset-top");
 		};
