@@ -470,6 +470,7 @@ export interface UiSettingsState {
 	mcpGlobalConfigPath?: string;
 	mcpProjectConfigPath?: string;
 	agyMcpConfigPath?: string;
+	agySkillsPath?: string;
 }
 
 export interface DshPatchFileInfo {

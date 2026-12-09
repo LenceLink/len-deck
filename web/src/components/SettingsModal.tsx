@@ -393,10 +393,10 @@ function LoadedSettingsModal({
 		}
 	}, [chat.skillContentResult]);
 
-	const handleOpenSkillInspect = (skillName: string) => {
+	const handleOpenSkillInspect = (skillName: string, skillEngine?: import("../types").SkillEngineId) => {
 		setInspectingSkill({ name: skillName });
 		setInspectLoading(true);
-		appSend({ type: "fetch_skill_content", repo: "local", skillId: skillName });
+		appSend({ type: "fetch_skill_content", repo: "local", skillId: skillName, engine: skillEngine });
 	};
 
 	useEffect(() => {

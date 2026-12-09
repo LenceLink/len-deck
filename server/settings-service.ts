@@ -5,6 +5,7 @@ import {
 	setEngineIdleTimeoutMin,
 	setEngineKeepCount,
 } from "./domains/engine-idle-timeout.js";
+import { discoverAgySkills, getAgySkillsDir, toAgyUiSkills } from "./domains/engine-skill-config.js";
 import { normalizeNativeCliInheritModel, type NativeCliInheritModel } from "./engine-catalog.js";
 import { normalizeStoredEngineId } from "./client-state.js";
 import { basename, dirname, join } from "node:path";
@@ -506,9 +507,11 @@ export class SettingsService {
 				});
 			}
 		} catch {}
-		const skills = [...this.knownSkills.values()]
-			.map((s) => ({ ...s, enabled: !disabledSkills.has(s.name) }))
+		const piSkills = [...this.knownSkills.values()]
+			.map((s) => ({ ...s, enabled: !disabledSkills.has(s.name), engine: "pi" as const }))
 			.sort((a, b) => a.name.localeCompare(b.name));
+		const agySkills = toAgyUiSkills(discoverAgySkills({ cwd: this.host.cwd() }));
+		const skills = [...piSkills, ...agySkills];
 		const reviewSkills = [...this.knownSkills.values()]
 			.map((s) => ({ ...s, enabled: !reviewDisabledSkills.has(s.name) }))
 			.sort((a, b) => a.name.localeCompare(b.name));
@@ -645,6 +648,7 @@ export class SettingsService {
 				mcpGlobalConfigPath: mcp.globalPath,
 				mcpProjectConfigPath: mcp.projectPath,
 				agyMcpConfigPath: (mcp as { agyConfigPath?: string }).agyConfigPath,
+				agySkillsPath: getAgySkillsDir(),
 			} satisfies UiSettingsState,
 		});
 	}

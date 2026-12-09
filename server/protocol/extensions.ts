@@ -2,10 +2,19 @@
 
 export type SubagentSecurityMode = "normal" | "readonly" | "verify";
 
+export type SkillEngineId = "pi" | "agy";
+
+export type UiSkillScope = "project" | "global" | "builtin" | "package";
+
 export interface UiSkillInfo {
 	name: string;
 	description: string;
 	enabled: boolean;
+	engine?: SkillEngineId;
+	scope?: UiSkillScope;
+	source?: string;
+	filePath?: string;
+	removable?: boolean;
 }
 
 export interface UiExtensionInfo {

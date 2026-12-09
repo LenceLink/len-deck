@@ -140,6 +140,14 @@ import { MarkerService } from "../marker-service.js";
 import { SlashCommandsService, parseSlash } from "../slash-commands.js";
 import { discoverDiskSkills, readSkillInstruction, type DiscoveredSkill } from "../skill-discovery.js";
 import {
+	buildUniversalUiSkills,
+	discoverAgySkills,
+	getAgySkillsDir,
+	installEngineSkill,
+	readLocalSkillInstruction,
+	uninstallEngineSkill,
+} from "../domains/engine-skill-config.js";
+import {
 	scanAtMentions,
 	createAttachmentUiMessages,
 	formatPromptWithSkills,
@@ -227,6 +235,7 @@ export class UniversalSession implements DispatchSession {
 	private readonly onQuit?: () => boolean;
 	private readonly subagentTemplates: SubagentTemplatesStore;
 	private skillsCache: DiscoveredSkill[] = [];
+	private skillsCacheLoaded = false;
 
 	private disposed = false;
 	private rev = 1;
@@ -6435,6 +6444,20 @@ export class UniversalSession implements DispatchSession {
 	async collectUniversalSkills(): Promise<DiscoveredSkill[]> {
 		const disk = discoverDiskSkills({ cwd: this.cwd, agentDir: this.agentDir });
 		const out = [...disk];
+		if (this.driver.id === "agy") {
+			for (const agySk of discoverAgySkills({ cwd: this.cwd })) {
+				if (!out.some((s) => s.name.toLowerCase() === agySk.name.toLowerCase())) {
+					out.push({
+						name: agySk.name,
+						description: agySk.description,
+						filePath: agySk.filePath,
+						dirPath: agySk.dirPath,
+						source: "custom",
+						scope: agySk.scope === "project" ? "project" : "global",
+					});
+				}
+			}
+		}
 		if (this.driver.getSkills) {
 			try {
 				const extra = await this.driver.getSkills();
@@ -6451,6 +6474,7 @@ export class UniversalSession implements DispatchSession {
 			} catch {}
 		}
 		this.skillsCache = out;
+		this.skillsCacheLoaded = true;
 		return out;
 	}
 
@@ -6585,6 +6609,14 @@ export class UniversalSession implements DispatchSession {
 
 	pushSettings(): void {
 		const s = this.stateStore?.getSettings(this.clientId);
+		const piDiskSkills = this.skillsCacheLoaded
+			? this.skillsCache.filter((sk) => !sk.filePath?.includes("/.gemini/"))
+			: discoverDiskSkills({ cwd: this.cwd, agentDir: this.agentDir });
+		if (!this.skillsCacheLoaded) {
+			void this.collectUniversalSkills().then(() => {
+				if (!this.disposed) this.pushSettings();
+			});
+		}
 		const settings: UiSettingsState = {
 			...normalizeQuickAskSettings(s ?? {}),
 			...normalizeBotDraftSettings(s ?? {}),
@@ -6669,11 +6701,12 @@ export class UniversalSession implements DispatchSession {
 			visionBridgeDefaultPrompt: "",
 			scmCommitMsgDefaultPrompt: "",
 			visionModels: [],
-			skills: this.skillsCache.map((sk) => ({
-				name: sk.name,
-				description: sk.description,
-				enabled: !(s?.disabledSkills ?? []).includes(sk.name),
-			})),
+			skills: buildUniversalUiSkills({
+				piSkills: piDiskSkills,
+				disabledSkills: s?.disabledSkills,
+				cwd: this.cwd,
+			}),
+			agySkillsPath: getAgySkillsDir(),
 			reviewSkills: [],
 			extensions: [],
 			presets: (this.stateStore?.getPresets(this.clientId) ?? []).map(settingsPresetToUi),
@@ -7136,72 +7169,62 @@ export class UniversalSession implements DispatchSession {
 		this.emitNotice("info", `子代理模板已删除：${name}`, `Subagent template deleted: ${name}`);
 	}
 
-	async installSkill(name: string, scope: "global" | "project", content: string): Promise<void> {
+	async installSkill(
+		name: string,
+		scope: "global" | "project",
+		content: string,
+		engine?: import("../protocol.js").SkillEngineId,
+	): Promise<void> {
 		const cleanName = name.trim();
-		if (!cleanName || !/^[a-zA-Z0-9_-]+$/.test(cleanName)) {
+		const res = installEngineSkill({
+			engine,
+			name: cleanName,
+			scope,
+			content,
+			cwd: this.cwd,
+			agentDir: this.agentDir,
+		});
+		if (!res.ok) {
+			this.emitNotice("error", res.error ?? "安装技能失败", res.errorEn ?? "Failed to install skill");
+			return;
+		}
+		await this.reloadSessionResources();
+		this.pushSettings();
+		this.emitNotice(
+			"info",
+			`技能「${cleanName}」已成功安装至${scope === "global" ? "全局" : "当前项目"}`,
+			`Skill "${cleanName}" installed successfully to ${scope === "global" ? "global" : "project"}`,
+		);
+	}
+
+	async uninstallSkill(
+		name: string,
+		scope: "global" | "project",
+		engine?: import("../protocol.js").SkillEngineId,
+	): Promise<void> {
+		const cleanName = name.trim();
+		const res = uninstallEngineSkill({
+			engine,
+			name: cleanName,
+			scope,
+			cwd: this.cwd,
+			agentDir: this.agentDir,
+		});
+		if (!res.ok) {
 			this.emitNotice(
-				"error",
-				"技能名称非法，仅允许包含英文字母、数字、下划线及中划线",
-				"Invalid skill name: only letters, numbers, underscores and hyphens are allowed",
+				res.error?.includes("未找到") ? "warning" : "error",
+				res.error ?? "卸载技能失败",
+				res.errorEn ?? "Failed to uninstall skill",
 			);
 			return;
 		}
-
-		const baseDir = scope === "global" ? join(this.agentDir, "skills") : join(this.cwd, ".pi", "skills");
-		const targetDir = join(baseDir, cleanName);
-		try {
-			mkdirSync(targetDir, { recursive: true });
-			writeFileSync(join(targetDir, "SKILL.md"), content.trim() + "\n", "utf8");
-
-			await this.reloadSessionResources();
-			this.pushSettings();
-			this.emitNotice(
-				"info",
-				`技能「${cleanName}」已成功安装至${scope === "global" ? "全局" : "当前项目"}`,
-				`Skill "${cleanName}" installed successfully to ${scope === "global" ? "global" : "project"}`,
-			);
-		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
-			this.emitNotice("error", `安装技能失败：${msg}`, `Failed to install skill: ${msg}`);
-		}
-	}
-
-	async uninstallSkill(name: string, scope: "global" | "project"): Promise<void> {
-		const cleanName = name.trim();
-		const baseDir = scope === "global" ? join(this.agentDir, "skills") : join(this.cwd, ".pi", "skills");
-		const targetDir = join(baseDir, cleanName);
-		const singleFile = join(baseDir, `${cleanName}.md`);
-		try {
-			let deleted = false;
-			if (existsSync(targetDir)) {
-				rmSync(targetDir, { recursive: true, force: true });
-				deleted = true;
-			}
-			if (existsSync(singleFile)) {
-				rmSync(singleFile, { force: true });
-				deleted = true;
-			}
-
-			if (!deleted) {
-				this.emitNotice(
-					"warning",
-					`未找到技能「${cleanName}」的安装文件`,
-					`Skill "${cleanName}" installation file not found`,
-				);
-				return;
-			}
-
-			await this.reloadSessionResources();
-			this.pushSettings();
-			this.emitNotice(
-				"info",
-				`技能「${cleanName}」已从${scope === "global" ? "全局" : "当前项目"}卸载`,
-				`Skill "${cleanName}" uninstalled from ${scope === "global" ? "global" : "project"}`,
-			);
-		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
-			this.emitNotice("error", `卸载技能失败：${msg}`, `Failed to uninstall skill: ${msg}`);
-		}
+		await this.reloadSessionResources();
+		this.pushSettings();
+		this.emitNotice(
+			"info",
+			`技能「${cleanName}」已从${scope === "global" ? "全局" : "当前项目"}卸载`,
+			`Skill "${cleanName}" uninstalled from ${scope === "global" ? "global" : "project"}`,
+		);
 	}
 
 	async fetchMcpMarket(source?: string, query?: string, page?: number, refresh?: boolean): Promise<void> {
@@ -7237,7 +7260,28 @@ export class UniversalSession implements DispatchSession {
 		});
 	}
 
-	async fetchSkillContent(repo: string, skillId: string): Promise<void> {
+	async fetchSkillContent(
+		repo: string,
+		skillId: string,
+		engine?: import("../protocol.js").SkillEngineId,
+	): Promise<void> {
+		if (repo === "local" || !repo) {
+			const local = readLocalSkillInstruction({
+				cwd: this.cwd,
+				agentDir: this.agentDir,
+				skillId,
+				engine,
+			});
+			if (local.found) {
+				this.send({
+					type: "skill_content_result",
+					ok: true,
+					skillId,
+					content: local.content,
+				});
+				return;
+			}
+		}
 		const res = await fetchRemoteSkillContent({
 			repo,
 			skillId,

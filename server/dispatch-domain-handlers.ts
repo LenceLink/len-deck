@@ -1112,10 +1112,10 @@ export function handleSettingsMessage(
 			void cs.reloadMcp?.(msg.engine);
 			return true;
 		case "install_skill":
-			void cs.installSkill?.(msg.name, msg.scope, msg.content);
+			void cs.installSkill?.(msg.name, msg.scope, msg.content, msg.engine);
 			return true;
 		case "uninstall_skill":
-			void cs.uninstallSkill?.(msg.name, msg.scope);
+			void cs.uninstallSkill?.(msg.name, msg.scope, msg.engine);
 			return true;
 		case "fetch_mcp_market":
 			void cs.fetchMcpMarket?.(msg.source, msg.query, msg.page, msg.refresh);
@@ -1124,7 +1124,7 @@ export function handleSettingsMessage(
 			void cs.fetchSkillMarket?.(msg.repo, msg.refresh);
 			return true;
 		case "fetch_skill_content":
-			void cs.fetchSkillContent?.(msg.repo, msg.skillId);
+			void cs.fetchSkillContent?.(msg.repo, msg.skillId, msg.engine);
 			return true;
 		default:
 			return false;

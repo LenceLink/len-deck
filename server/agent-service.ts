@@ -188,7 +188,8 @@ import {
 } from "./goal-service.js";
 import { buildEvidenceDigest, sessionMessagesOf } from "./goal-evidence.js";
 import { MarkerService } from "./marker-service.js";
-import { discoverDiskSkills, mergeSkillCollections, readSkillInstruction } from "./skill-discovery.js";
+import { discoverDiskSkills, mergeSkillCollections } from "./skill-discovery.js";
+import { installEngineSkill, readLocalSkillInstruction, uninstallEngineSkill } from "./domains/engine-skill-config.js";
 import { SlashCommandsService, parseSlash } from "./slash-commands.js";
 import { ModelAdminService } from "./model-admin.js";
 import { FilesService, MACHINE_ROOT, workspacePath } from "./files-service.js";
@@ -10361,86 +10362,74 @@ export class ClientSession {
 		};
 	}
 
-	async installSkill(name: string, scope: "global" | "project", content: string): Promise<void> {
+	async installSkill(
+		name: string,
+		scope: "global" | "project",
+		content: string,
+		engine?: import("./protocol.js").SkillEngineId,
+	): Promise<void> {
 		const cleanName = name.trim();
-		if (!cleanName || !/^[a-zA-Z0-9_-]+$/.test(cleanName)) {
+		const res = installEngineSkill({
+			engine,
+			name: cleanName,
+			scope,
+			content,
+			cwd: this.cwd,
+			agentDir: this.agentDir,
+		});
+		if (!res.ok) {
 			this.emit({
 				type: "notice",
 				level: "error",
-				text: "技能名称非法，仅允许包含英文字母、数字、下划线及中划线",
-				textEn: "Invalid skill name: only letters, numbers, underscores and hyphens are allowed",
+				text: res.error ?? "安装技能失败",
+				textEn: res.errorEn ?? "Failed to install skill",
 			});
 			return;
 		}
-
-		const baseDir = scope === "global" ? join(this.agentDir, "skills") : join(this.cwd, ".pi", "skills");
-		const targetDir = join(baseDir, cleanName);
-		try {
-			mkdirSync(targetDir, { recursive: true });
-			writeFileSync(join(targetDir, "SKILL.md"), content.trim() + "\n", "utf8");
-
+		if (engine !== "agy") {
 			await this.reloadSessionDirect();
-			this.pushSettings();
-			this.emit({
-				type: "notice",
-				level: "info",
-				text: `技能「${cleanName}」已成功安装至${scope === "global" ? "全局" : "当前项目"}`,
-				textEn: `Skill "${cleanName}" installed successfully to ${scope === "global" ? "global" : "project"}`,
-			});
-		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `安装技能失败：${msg}`,
-				textEn: `Failed to install skill: ${msg}`,
-			});
 		}
+		this.pushSettings();
+		this.emit({
+			type: "notice",
+			level: "info",
+			text: `技能「${cleanName}」已成功安装至${scope === "global" ? "全局" : "当前项目"}`,
+			textEn: `Skill "${cleanName}" installed successfully to ${scope === "global" ? "global" : "project"}`,
+		});
 	}
 
-	async uninstallSkill(name: string, scope: "global" | "project"): Promise<void> {
+	async uninstallSkill(
+		name: string,
+		scope: "global" | "project",
+		engine?: import("./protocol.js").SkillEngineId,
+	): Promise<void> {
 		const cleanName = name.trim();
-		const baseDir = scope === "global" ? join(this.agentDir, "skills") : join(this.cwd, ".pi", "skills");
-		const targetDir = join(baseDir, cleanName);
-		const singleFile = join(baseDir, `${cleanName}.md`);
-		try {
-			let deleted = false;
-			if (existsSync(targetDir)) {
-				rmSync(targetDir, { recursive: true, force: true });
-				deleted = true;
-			}
-			if (existsSync(singleFile)) {
-				rmSync(singleFile, { force: true });
-				deleted = true;
-			}
-
-			if (!deleted) {
-				this.emit({
-					type: "notice",
-					level: "warning",
-					text: `未找到技能「${cleanName}」的安装文件`,
-					textEn: `Skill "${cleanName}" installation file not found`,
-				});
-				return;
-			}
-
-			await this.reloadSessionDirect();
-			this.pushSettings();
+		const res = uninstallEngineSkill({
+			engine,
+			name: cleanName,
+			scope,
+			cwd: this.cwd,
+			agentDir: this.agentDir,
+		});
+		if (!res.ok) {
 			this.emit({
 				type: "notice",
-				level: "info",
-				text: `技能「${cleanName}」已从${scope === "global" ? "全局" : "当前项目"}卸载`,
-				textEn: `Skill "${cleanName}" uninstalled from ${scope === "global" ? "global" : "project"}`,
+				level: res.error?.includes("未找到") ? "warning" : "error",
+				text: res.error ?? "卸载技能失败",
+				textEn: res.errorEn ?? "Failed to uninstall skill",
 			});
-		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `卸载技能失败：${msg}`,
-				textEn: `Failed to uninstall skill: ${msg}`,
-			});
+			return;
 		}
+		if (engine !== "agy") {
+			await this.reloadSessionDirect();
+		}
+		this.pushSettings();
+		this.emit({
+			type: "notice",
+			level: "info",
+			text: `技能「${cleanName}」已从${scope === "global" ? "全局" : "当前项目"}卸载`,
+			textEn: `Skill "${cleanName}" uninstalled from ${scope === "global" ? "global" : "project"}`,
+		});
 	}
 
 	async fetchMcpMarket(source?: string, query?: string, page?: number, refresh?: boolean): Promise<void> {
@@ -10476,20 +10465,24 @@ export class ClientSession {
 		});
 	}
 
-	async fetchSkillContent(repo: string, skillId: string): Promise<void> {
+	async fetchSkillContent(
+		repo: string,
+		skillId: string,
+		engine?: import("./protocol.js").SkillEngineId,
+	): Promise<void> {
 		if (repo === "local" || !repo) {
-			const diskSkills = discoverDiskSkills({
+			const local = readLocalSkillInstruction({
 				cwd: this.cwd,
 				agentDir: this.agentDir,
+				skillId,
+				engine,
 			});
-			const matched = diskSkills.find((s) => s.name.toLowerCase() === skillId.toLowerCase());
-			if (matched) {
-				const content = readSkillInstruction(matched.filePath);
+			if (local.found) {
 				this.emit({
 					type: "skill_content_result",
 					ok: true,
 					skillId,
-					content,
+					content: local.content,
 				});
 				return;
 			}

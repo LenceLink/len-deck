@@ -151,11 +151,13 @@ export type ClientExtendedMessage =
 			name: string;
 			scope: "global" | "project";
 			content: string;
+			engine?: import("./extensions.js").SkillEngineId;
 	  }
 	| {
 			type: "uninstall_skill";
 			name: string;
 			scope: "global" | "project";
+			engine?: import("./extensions.js").SkillEngineId;
 	  }
 	| {
 			type: "fetch_mcp_market";
@@ -173,6 +175,7 @@ export type ClientExtendedMessage =
 			type: "fetch_skill_content";
 			repo: string;
 			skillId: string;
+			engine?: import("./extensions.js").SkillEngineId;
 	  }
 	| { type: "plugin_settings"; pluginId: string; values: Record<string, unknown> }
 	| {

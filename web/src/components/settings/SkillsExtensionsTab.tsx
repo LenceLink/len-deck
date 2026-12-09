@@ -2,6 +2,7 @@ import type {
 	DshMarketPlugin,
 	DshPatchFileInfo,
 	RemoteSkillSummary,
+	SkillEngineId,
 	UiSettingsState,
 } from "../../types";
 import { DshExtensionsPanel } from "./DshExtensionsPanel";
@@ -20,7 +21,7 @@ export interface SkillsExtensionsTabProps {
 	fullTextSkills: Set<string>;
 	setPartial: (patch: SettingsPatch) => void;
 	onToggleSkillFullText: (name: string) => void;
-	onInspectSkill: (skillName: string) => void;
+	onInspectSkill: (skillName: string, skillEngine?: SkillEngineId) => void;
 	chat: {
 		dshPatches: { patchDir: string; files: DshPatchFileInfo[] } | null;
 		dshMarket: {
@@ -42,6 +43,7 @@ export interface SkillsExtensionsTabProps {
 export function SkillsExtensionsTab({
 	tab,
 	settings,
+	engine,
 	isDsh,
 	piPresetFiltering,
 	piPresetId,
@@ -57,6 +59,7 @@ export function SkillsExtensionsTab({
 		return (
 			<SkillsPanel
 				settings={settings}
+				engine={engine}
 				isDsh={isDsh}
 				piPresetFiltering={piPresetFiltering}
 				piPresetId={piPresetId}
@@ -65,6 +68,7 @@ export function SkillsExtensionsTab({
 				setPartial={setPartial}
 				onToggleSkillFullText={onToggleSkillFullText}
 				onInspectSkill={onInspectSkill}
+				appSend={appSend}
 			/>
 		);
 	}
