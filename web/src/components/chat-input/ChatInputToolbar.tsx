@@ -1,6 +1,6 @@
 // 输入框底部工具按钮栏：附件/模板/模型/思考档/权限/发送按钮、目标靶心、插件槽位与群组工具栏。
 // 从 ChatInput.tsx 抽离的展示组件，仅渲染 composer-tools 及其内部节点，动作通过 props 回调主组件。
-import { Fragment, useMemo, type ReactNode, type RefObject } from "react";
+import { Fragment, useMemo, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { FiList, FiSquare, FiPaperclip, FiArrowUp, FiBookOpen, FiMic, FiCamera, FiTarget } from "react-icons/fi";
 import { appSend } from "../../app-globals";
 import { sendBlockedReason, hasSendableContent } from "../../composer-gate";
@@ -39,6 +39,7 @@ export function ChatInputToolbar({
 	fileInputRef,
 	onAbort,
 	submit,
+	onSubmitPointerDown,
 	handleTextChange,
 	groupDevices,
 	groupPlanOnly,
@@ -80,6 +81,7 @@ export function ChatInputToolbar({
 	fileInputRef: RefObject<HTMLInputElement | null>;
 	onAbort?: () => void;
 	submit: (queue?: boolean) => void;
+	onSubmitPointerDown?: () => void;
 	handleTextChange: (value: string, cursor: number | null) => void;
 	groupDevices?: readonly GroupDevice[];
 	groupPlanOnly: boolean;
@@ -169,6 +171,14 @@ export function ChatInputToolbar({
 		hasSendableContent(text, attachments) &&
 		// 目标是一个字符串：目标态下光有附件不算内容（与 submit 的第一道口径一致）。
 		!(goalMode && !text.trim());
+	// 发送/排队/插队按钮按下时保持输入框原有焦点状态：
+	// 若键盘已打开（textarea 聚焦），阻止 mousedown 默认失焦使键盘不收起也不闪烁；
+	// 若键盘已收起（textarea 未聚焦），不做干预，避免点击按钮后拉起键盘。
+	const handleSendActionMouseDown = (e: MouseEvent<HTMLButtonElement>) => {
+		if (taRef.current && document.activeElement === taRef.current) {
+			e.preventDefault();
+		}
+	};
 	const renderActions = () => (
 		<div className="inputbox-actions">
 			{streaming && !goalMode ? (
@@ -179,6 +189,8 @@ export function ChatInputToolbar({
 							className="split-queue"
 							title={t("supplementTip")}
 							aria-label={t("queueFollowTag")}
+							onPointerDown={onSubmitPointerDown}
+							onMouseDown={handleSendActionMouseDown}
 							onClick={() => submit(true)}
 						>
 							<FiList />
@@ -189,6 +201,8 @@ export function ChatInputToolbar({
 								className="split-steer"
 								title={isModEnter ? t("steerTipMod") : t("steerTip")}
 								aria-label={t("queueSteerTag")}
+								onPointerDown={onSubmitPointerDown}
+								onMouseDown={handleSendActionMouseDown}
 								onClick={() => submit()}
 							>
 								<FiArrowUp />
@@ -223,6 +237,8 @@ export function ChatInputToolbar({
 											: t("sendTip")
 					}
 					disabled={!canSubmit}
+					onPointerDown={onSubmitPointerDown}
+					onMouseDown={handleSendActionMouseDown}
 					onClick={() => submit()}
 				>
 					{goalMode ? <FiTarget /> : <FiArrowUp />}

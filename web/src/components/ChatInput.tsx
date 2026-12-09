@@ -247,7 +247,7 @@ export const ChatInput = memo(function ChatInput({
 		return registerGroupMemberSink(sessionId.slice("device-group:".length), (member) => {
 			const existing = groupReferences.current.find((ref) => ref.member.id === member.id);
 			if (existing) {
-				taRef.current?.focus();
+				if (!IS_TOUCH) taRef.current?.focus();
 				return;
 			}
 			const ta = taRef.current;
@@ -260,7 +260,7 @@ export const ChatInput = memo(function ChatInput({
 			menuTextRef.current = next.text;
 			setText(next.text);
 			requestAnimationFrame(() => {
-				taRef.current?.focus();
+				if (!IS_TOUCH) taRef.current?.focus();
 				taRef.current?.setSelectionRange(next.cursor, next.cursor);
 			});
 		});
@@ -641,7 +641,7 @@ export const ChatInput = memo(function ChatInput({
 			disabled={!connected}
 			onClick={() => {
 				setGoalCompose(!goalCompose);
-				requestAnimationFrame(() => taRef.current?.focus());
+				if (!IS_TOUCH) requestAnimationFrame(() => taRef.current?.focus());
 			}}
 		>
 			<FiTarget />
@@ -666,7 +666,7 @@ export const ChatInput = memo(function ChatInput({
 			menuTextRef.current = next;
 			setText(next);
 		}
-		requestAnimationFrame(() => taRef.current?.focus());
+		if (!IS_TOUCH) requestAnimationFrame(() => taRef.current?.focus());
 	};
 
 	const placeholderText = groupDevices
@@ -839,8 +839,27 @@ export const ChatInput = memo(function ChatInput({
 		}
 	};
 
+	// 记录发送/排队/插队按钮按下瞬间输入框是否处于聚焦状态（键盘是否已打开）
+	const keepFocusOnSubmitRef = useRef(false);
+	const noteFocusBeforeSubmitAction = () => {
+		keepFocusOnSubmitRef.current = Boolean(taRef.current && document.activeElement === taRef.current);
+	};
+	const restoreFocusAfterSubmit = (wasFocusedBeforeAction: boolean) => {
+		const shouldKeep =
+			wasFocusedBeforeAction || Boolean(taRef.current && document.activeElement === taRef.current);
+		// 桌面端发送后始终回焦；触屏端严格保持点击前的键盘状态：
+		// 原本已收起则不拉起，原本已打开且被点击意外失焦时补回焦点以保活键盘。
+		if (!IS_TOUCH) {
+			taRef.current?.focus();
+		} else if (shouldKeep && taRef.current && document.activeElement !== taRef.current) {
+			taRef.current.focus();
+		}
+	};
+
 	const groupSending = useRef(false);
 	const submit = (queue = false) => {
+		const wasFocusedBeforeAction = keepFocusOnSubmitRef.current;
+		keepFocusOnSubmitRef.current = false;
 		const trimmed = text.trim();
 		const hasAttach = attachments.length > 0;
 		// 目标是一个字符串：目标态下光有附件不算内容（附件只能是目标的材料，不能代替目标）。
@@ -942,7 +961,7 @@ export const ChatInput = memo(function ChatInput({
 				clearDraftAfterConsume();
 				setGoalCompose(false);
 				onSent();
-				taRef.current?.focus();
+				restoreFocusAfterSubmit(wasFocusedBeforeAction);
 			} else {
 				onNotice("error", t("netDisconnected"));
 			}
@@ -954,13 +973,13 @@ export const ChatInput = memo(function ChatInput({
 			setShowHelp(true);
 			setText("");
 			clearDraftAfterConsume();
-			taRef.current?.focus();
+			restoreFocusAfterSubmit(wasFocusedBeforeAction);
 			return;
 		}
 		if (trimmed === "/copy") {
 			setText("");
 			clearDraftAfterConsume();
-			taRef.current?.focus();
+			restoreFocusAfterSubmit(wasFocusedBeforeAction);
 			void copyLastAssistant();
 			return;
 		}
@@ -980,7 +999,7 @@ export const ChatInput = memo(function ChatInput({
 			onSent();
 			const m = modelState?.model;
 			if (m) recordModelUsage(`${m.provider}/${m.id}`);
-			taRef.current?.focus();
+			restoreFocusAfterSubmit(wasFocusedBeforeAction);
 		} else {
 			onNotice("error", t("netDisconnected"));
 		}
@@ -1306,6 +1325,7 @@ export const ChatInput = memo(function ChatInput({
 					fileInputRef={fileInputRef}
 					onAbort={onAbort}
 					submit={submit}
+					onSubmitPointerDown={noteFocusBeforeSubmitAction}
 					handleTextChange={handleTextChange}
 					groupDevices={groupDevices}
 					groupPlanOnly={groupPlanOnly}

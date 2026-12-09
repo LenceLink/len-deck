@@ -90,7 +90,8 @@ export function useChatInputExternalSinks(params: ChatInputExternalSinksParams):
 		requestAnimationFrame(() => {
 			const ta = taRef.current;
 			if (!ta) return;
-			ta.focus();
+			// 触屏设备撤回/停止回填草稿时不主动唤起虚拟键盘，桌面端保留回焦
+			if (!IS_TOUCH) ta.focus();
 			ta.selectionStart = ta.selectionEnd = ta.value.length;
 		});
 	}, [recallDrafts]);
@@ -109,7 +110,7 @@ export function useChatInputExternalSinks(params: ChatInputExternalSinksParams):
 			requestAnimationFrame(() => {
 				const ta = taRef.current;
 				if (!ta) return;
-				ta.focus();
+				if (!IS_TOUCH) ta.focus();
 				ta.selectionStart = ta.selectionEnd = ta.value.length;
 			});
 		});
@@ -156,11 +157,10 @@ export function useChatInputExternalSinks(params: ChatInputExternalSinksParams):
 			const next = current.slice(0, start) + insert + current.slice(end);
 			commitInsertion(next);
 			const newCursor = start + insert.length;
-			const isTouchCoarse = typeof window !== "undefined" && Boolean(window.matchMedia?.("(pointer: coarse)")?.matches);
 			const hasPreviewOverlay = typeof document !== "undefined" && Boolean(document.querySelector(".fp-overlay"));
 			requestAnimationFrame(() => {
 				// 移动端触屏或文件预览浮层仍打开时不主动 focus，避免误唤醒系统输入法或抢走弹层焦点
-				if (!isTouchCoarse && !hasPreviewOverlay) {
+				if (!IS_TOUCH && !hasPreviewOverlay) {
 					ta.focus();
 				}
 				ta.selectionStart = ta.selectionEnd = newCursor;
@@ -233,7 +233,7 @@ export function useChatInputExternalSinks(params: ChatInputExternalSinksParams):
 				menuTextRef.current = resolved.text;
 				setText(resolved.text);
 				requestAnimationFrame(() => {
-					taRef.current?.focus();
+					if (!IS_TOUCH) taRef.current?.focus();
 					taRef.current?.setSelectionRange(resolved.cursor, resolved.cursor);
 				});
 			}),
@@ -252,7 +252,7 @@ export function useChatInputExternalSinks(params: ChatInputExternalSinksParams):
 			setMenu(null);
 			menuTextRef.current = detail;
 			setText(detail);
-			taRef.current?.focus();
+			if (!IS_TOUCH) taRef.current?.focus();
 		};
 		window.addEventListener("pi-web:fill", onFill);
 		return () => window.removeEventListener("pi-web:fill", onFill);
@@ -264,7 +264,7 @@ export function useChatInputExternalSinks(params: ChatInputExternalSinksParams):
 			if (e.key === "Escape") {
 				if (pendingFill !== null) {
 					setPendingFill(null);
-					requestAnimationFrame(() => taRef.current?.focus());
+					if (!IS_TOUCH) requestAnimationFrame(() => taRef.current?.focus());
 				} else {
 					setShowHelp(false);
 				}
