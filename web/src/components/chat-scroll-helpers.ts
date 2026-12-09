@@ -2,6 +2,7 @@
 // 本文件不得持有任何 ref / 状态，滚动状态机仍只住在 use-chat-scroll.ts。
 import type React from "react";
 import type { ToolStatus, UiMessage, UiState } from "../types";
+import { splitTurnWork } from "./message-cluster";
 
 type BoolRef = React.MutableRefObject<boolean>;
 type NumRef = React.MutableRefObject<number>;
@@ -22,38 +23,41 @@ export function shouldCompensateComposerGrowth(grew: number, list: HTMLElement, 
 }
 
 /**
- * 识别当前轮末尾是否已有 AI 纯文字最终回复（非思考/非工具调用阶段）：
- * 从消息末尾往回查到最近一条真实用户消息为止，若最后一条 assistant 消息含非空文本且不含 toolCall，返回其 id。
+ * 识别当前轮末尾是否已有 AI 最终文字回复：
+ * 直接复用渲染层 splitTurnWork 判定，使同一条消息内前置 hook/toolCall/thinking + 末尾最终正文
+ * （agy-acp / universal-session 常见形态）及末尾纯 hook 收尾消息均与 DOM [data-msg-id] 严格一致。
  */
 export function findFinalReplyMessageId(messages: readonly UiMessage[]): string | null {
+	const turnMsgs: UiMessage[] = [];
 	for (let i = messages.length - 1; i >= 0; i--) {
 		const m = messages[i];
-		if (m.role === "user" && !m.customType) return null;
-		if (m.role !== "assistant" && m.role) continue;
-		if (!Array.isArray(m.content)) return null;
-		let hasText = false;
-		let hasToolCall = false;
-		for (const block of m.content) {
-			if (!block || typeof block !== "object") continue;
-			const b = block as { type?: string; text?: string };
-			if (b.type === "toolCall") {
-				hasToolCall = true;
-				break;
-			}
-			if (b.type === "text" && typeof b.text === "string" && b.text.trim().length > 0) {
-				hasText = true;
-			}
+		if (m.role === "user" && !m.customType) break;
+		if (m.role === "system" || m.role === "toolResult") continue;
+		if ((m.role === "assistant" || !m.role) && !m.customType) {
+			turnMsgs.push(m);
 		}
-		return hasText && !hasToolCall ? m.id : null;
 	}
-	return null;
+	if (turnMsgs.length === 0) return null;
+	turnMsgs.reverse();
+	const { fin } = splitTurnWork(turnMsgs);
+	if (!fin || !Array.isArray(fin.content)) return null;
+	const hasText = fin.content.some(
+		(b) =>
+			b &&
+			typeof b === "object" &&
+			(b as { type?: string; text?: string }).type === "text" &&
+			typeof (b as { text?: string }).text === "string" &&
+			(b as { text: string }).text.trim().length > 0,
+	);
+	return hasText ? fin.id : null;
 }
 
 /**
  * 计算最终回复开头停靠位置：若直接滚到列表最底会把该消息开头推出视口上方，
- * 则返回停在消息顶部（留 topInsetPx 呼吸间距）的 scrollTop；若整条回复在一屏内完整可见则返回 null。
+ * 则返回停在消息顶部的 scrollTop（默认 topInsetPx = 0，避免把紧邻上方的 Worked for 头部露进顶栏下沿）；
+ * 若整条回复在一屏内完整可见则返回 null。
  */
-export function computeFinalReplyPinTop(scrollEl: HTMLElement, msgId: string | null, topInsetPx = 12): number | null {
+export function computeFinalReplyPinTop(scrollEl: HTMLElement, msgId: string | null, topInsetPx = 0): number | null {
 	if (!msgId) return null;
 	let msgEl: HTMLElement | null = null;
 	if (typeof CSS !== "undefined" && typeof CSS.escape === "function") {

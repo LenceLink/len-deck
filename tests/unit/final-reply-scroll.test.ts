@@ -38,6 +38,26 @@ describe("findFinalReplyMessageId", () => {
 		expect(findFinalReplyMessageId(list)).toBe("a2");
 	});
 
+	it("returns the assistant message id when final text follows hook/toolCall/thinking in the same message", () => {
+		const list = [
+			msg("u1", "user", [{ type: "text", text: "hi" }]),
+			msg("a1", "assistant", [
+				{ type: "toolCall", id: "hk1", name: "hook", arguments: {} },
+				{ type: "text", text: "- 已完成：进度汇报" },
+				{ type: "toolCall", id: "tc1", name: "read_file", arguments: {} },
+				{ type: "thinking", thinking: "analyzing" },
+				{ type: "text", text: "这是真正的超长最终回复正文。" },
+			]),
+		];
+		expect(findFinalReplyMessageId(list)).toBe("a1");
+
+		const withTrailingHook = [
+			...list,
+			msg("a2", "assistant", [{ type: "toolCall", id: "hk2", name: "hook", arguments: {} }]),
+		];
+		expect(findFinalReplyMessageId(withTrailingHook)).toBe("a1");
+	});
+
 	it("does not cross turn boundary back to previous assistant reply", () => {
 		const list = [
 			msg("a1", "assistant", [{ type: "text", text: "old answer" }]),
@@ -73,8 +93,8 @@ describe("computeFinalReplyPinTop", () => {
 	});
 
 	it("returns anchorTop when scrolling to bottom would push reply start above viewport", () => {
-		// msgTop = 120 - 100 + 400 = 420, anchorTop = 408; bottomTop = 1400 - 500 = 900 > 408
+		// msgTop = 120 - 100 + 400 = 420, anchorTop = 420 (topInsetPx = 0); bottomTop = 1400 - 500 = 900 > 420
 		const el = makeScrollEl({ scrollTop: 400, scrollHeight: 1400, clientHeight: 500, msgTopInViewport: 120 });
-		expect(computeFinalReplyPinTop(el, "a2")).toBe(408);
+		expect(computeFinalReplyPinTop(el, "a2")).toBe(420);
 	});
 });
