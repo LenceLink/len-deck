@@ -390,7 +390,8 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		if (!programmatic && !hasUserUpwardIntent) {
 			if (dSt < 0) {
 			} else if (nearBottom && (dSt > 0 || !escapedRef.current)) {
-				if (dSt > 0 && (isPointerDownRef.current || atReplyStopRef.current)) {
+				// 用户脱离粘底/停靠后主动向下滚到底（含手机触摸惯性滑到底、滚轮、拖动滚动条），即豁免当前最终回复顶部停靠
+				if (dSt > 0 && (escapedRef.current || atReplyStopRef.current || isPointerDownRef.current)) {
 					userPinnedReplyIdRef.current = finalReplyIdRef.current;
 				}
 				atReplyStopRef.current = false;
@@ -560,10 +561,15 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			prevH = h;
 			prevScrollH = sh;
 			if (grew > 0) {
+				// 视口变高（如移动端软键盘收起/输入框变矮）时，浏览器会自动向下钳位 scrollTop；
+				// 必须无条件续期 programmatic 保护窗并同步 prevStRef，避免 onScroll 把钳位负 dSt 误判为需要 reassert/pinToBottom，
+				// 进而把已在底部阅读的视图倒车拉回超长回复顶部。
+				progUntilRef.current = Math.max(progUntilRef.current, Date.now() + PROGRAMMATIC_SCROLL_GRACE_MS);
 				const clamped = Math.min(el.scrollTop, sh - h);
 				if (clamped !== el.scrollTop) {
 					writeProgrammaticScrollTop(el, progUntilRef, clamped, PROGRAMMATIC_SCROLL_GRACE_MS);
 				}
+				prevStRef.current = el.scrollTop;
 			} else if ((grew < 0 || scrollGrew > 0) && stickRef.current && !escapedRef.current) {
 				// 底部输入区/工具栏增高导致视口变矮，或 padding-block-end 增大（如目标按钮出现）撑大 scrollHeight 时，粘底态立即同步贴底
 				pinToBottom();
