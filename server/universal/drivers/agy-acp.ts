@@ -244,6 +244,7 @@ interface AcpPromptResponse {
 interface AcpActiveTurn {
 	seq?: number;
 	sessionId: string;
+	model?: string;
 	sink: AgentEventSink | null;
 	aborted: boolean;
 	completed: boolean;
@@ -252,6 +253,16 @@ interface AcpActiveTurn {
 	contextTokens?: number;
 	contextWindow?: number;
 	promptRpcId?: number;
+	/** 原生并发 session/prompt steer 接管前，旧 RPC 返回时通知 steerTurn 的回调表 */
+	steerAcceptCallbacks?: Map<number, () => void>;
+	/** 被 steer 接管提前返回的旧 session/prompt 累计用量 */
+	accumulatedUsage?: {
+		inputTokens: number;
+		outputTokens: number;
+		cacheReadTokens: number;
+	};
+	/** steer 成功后主动合成的用户消息队列，用于防重忽略引擎可能重复下发的 user_message_chunk */
+	pendingSynthesizedSteers?: string[];
 	seenToolStarts: Set<string>;
 	seenToolEnds: Set<string>;
 	pendingToolOutputs: Map<string, string>;
@@ -1142,7 +1153,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	}
 
 	/**
-	 * 不中断当前生成，通过 ConnectRPC SendUserCascadeMessage 向进行中的会话注入插队消息
+	 * 不中断当前生成，通过官方 ACP 并发 session/prompt 向进行中的会话注入插队消息。
+	 * agy acp 1.5.27+ 原生支持会话内并发 session/prompt（内部通过 Lease.Steer 接管当前 turn），
+	 * 走官方 ACP 路径可完整保留 CLI cascadeConfig（含 <cli_overrides>），避免直连 SendUserCascadeMessage 丢失系统提示前缀导致缓存失效。
 	 */
 	override async steerTurn(
 		sessionId: string,
@@ -1152,79 +1165,96 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		if (!sessionId) {
 			return { ok: false, reason: "缺少 sessionId" };
 		}
-		// 复用内联图片与附件解析，使 steer 插队消息与普通 prompt 一样支持图片和附件
-		const notes: string[] = [];
-		const media: Array<{ mimeType: string; inlineData: string }> = [];
-		for (const att of attachments ?? []) {
-			const image = decodeInlineImage(att);
-			if (image) {
-				media.push({ mimeType: image.mimeType, inlineData: image.data });
-				continue;
-			}
-			const note = describeCliAttachment(att);
-			if (note) {
-				notes.push(note);
-			}
+		const proc = this.activeProcess;
+		if (!proc || proc.exitCode !== null) {
+			return { ok: false, reason: "Antigravity ACP 进程未运行" };
 		}
-		const effectiveText = notes.length > 0 ? `${text}\n\n[Attachments]\n${notes.join("\n")}` : text;
-		if (!effectiveText.trim() && media.length === 0) {
+		const turn = this.activeTurns.get(sessionId);
+		if (!turn || turn.aborted || turn.completed) {
+			return { ok: false, reason: "当前会话没有运行中的轮次" };
+		}
+		const promptBlocks = this.buildPromptBlocks(text, attachments);
+		const effectiveText = promptBlocks[0]?.type === "text" ? (promptBlocks[0].text ?? "") : "";
+		const hasImage = promptBlocks.some((b) => b.type === "image");
+		if (!effectiveText.trim() && !hasImage) {
 			return { ok: false, reason: "插队消息不能为空" };
 		}
-		try {
-			const proc = await this.ensureAcpReady();
-			const pid = proc.pid;
-			if (!pid) {
-				return { ok: false, reason: "未获取到 agy acp 进程 PID" };
+
+		const prevPromptRpcId = turn.promptRpcId;
+		const nextPromptRpcId = this.nextRpcId;
+		// 在发出新 session/prompt 之前切换 promptRpcId，确保旧 RPC 立即被 steer 接管返回时不会被误判为整轮结束
+		turn.promptRpcId = nextPromptRpcId;
+
+		let settled = false;
+		let earlyRejected = false;
+		let settleTimer: ReturnType<typeof setTimeout> | null = null;
+		let resolveAck!: (result: { ok: boolean; reason?: string }) => void;
+		const ackPromise = new Promise<{ ok: boolean; reason?: string }>((resolve) => {
+			resolveAck = resolve;
+		});
+
+		const finishAck = (result: { ok: boolean; reason?: string }) => {
+			if (settled) return;
+			settled = true;
+			if (settleTimer) {
+				clearTimeout(settleTimer);
+				settleTimer = null;
 			}
-			let port = await this.discoverConnectRpcPort(pid);
-			if (!port) {
-				// 服务刚重启后 agy acp 尚未加载任何会话，ConnectRPC 端口尚未监听；先 session/resume 唤醒后再探测
-				try {
-					await this.sendRpc(proc, "session/resume", {
-						sessionId,
-						cwd: this.cwd,
-						mcpServers: this.getMcpServers(),
-					});
-					this.loadedSessions.set(sessionId, { cwd: this.cwd, modelId: "", effort: "" });
-				} catch (resumeErr) {
-					console.warn("[agy-acp] revertToTurn pre-resume failed:", resumeErr);
+			if (prevPromptRpcId !== undefined) {
+				turn.steerAcceptCallbacks?.delete(prevPromptRpcId);
+			}
+			if (result.ok) {
+				// 官方 ACP 并发 session/prompt 不会回推 user_message_chunk，主动合成以消费前端插队气泡并插入正式 user 消息
+				const syntheticText = text.trim() ? text : effectiveText;
+				if (syntheticText && turn.sink?.onUserMessageChunk) {
+					turn.pendingSynthesizedSteers ??= [];
+					turn.pendingSynthesizedSteers.push(syntheticText.trim());
+					turn.sink.onUserMessageChunk(syntheticText);
 				}
-				port = await this.discoverConnectRpcPort(pid);
 			}
-			if (!port) {
-				return { ok: false, reason: `未探测到进程 PID=${pid} 的明文 ConnectRPC 端口` };
-			}
-			const payload: Record<string, unknown> = {
-				cascadeId: sessionId,
-				items: [{ text: effectiveText }],
-				deliveryStrategy: "MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION",
-			};
-			if (media.length > 0) {
-				payload.media = media;
-			}
-			const res = await fetch(
-				`http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage`,
-				{
-					method: "POST",
-					headers: { "Content-Type": "application/json" },
-					body: JSON.stringify(payload),
-					signal: AbortSignal.timeout(5000),
-				},
-			);
-			if (res.status !== 200) {
-				const errBody = await res.text().catch(() => "");
-				console.warn(`[agy-acp] SendUserCascadeMessage returned HTTP ${res.status}: ${errBody}`);
-				return {
-					ok: false,
-					reason: `SendUserCascadeMessage 返回 HTTP ${res.status}${errBody ? `: ${errBody.slice(0, 160)}` : ""}`,
-				};
-			}
-			return { ok: true };
-		} catch (err) {
-			const msg = err instanceof Error ? err.message : String(err);
-			console.warn("[agy-acp] steerTurn failed:", msg);
-			return { ok: false, reason: msg };
+			resolveAck(result);
+		};
+
+		if (prevPromptRpcId !== undefined) {
+			turn.steerAcceptCallbacks ??= new Map();
+			turn.steerAcceptCallbacks.set(prevPromptRpcId, () => finishAck({ ok: true }));
 		}
+
+		// 若服务端在短确认窗内既未报错也未提前返回旧 RPC，视为已受理并发 session/prompt
+		settleTimer = setTimeout(() => finishAck({ ok: true }), 150);
+		settleTimer.unref?.();
+
+		const steerPromise = this.sendRpc<AcpPromptResponse>(
+			proc,
+			"session/prompt",
+			{
+				sessionId,
+				prompt: promptBlocks,
+			},
+			0,
+		);
+
+		steerPromise.then(
+			() => {
+				// 若 steer 回合在 150ms 内就极速结束，先确保 user 气泡已合成再由 bindPromptRpc 完成收尾
+				finishAck({ ok: true });
+			},
+			(err) => {
+				if (!settled) {
+					earlyRejected = true;
+					// 短确认窗内立刻报错（如旧版 agy acp 拒绝并发 session/prompt），回滚 promptRpcId 并交给上层降级排队
+					if (turn.promptRpcId === nextPromptRpcId) {
+						turn.promptRpcId = prevPromptRpcId;
+					}
+					const msg = err instanceof Error ? err.message : String(err);
+					console.warn("[agy-acp] steerTurn session/prompt rejected:", msg);
+					finishAck({ ok: false, reason: msg });
+				}
+			},
+		);
+
+		this.bindPromptRpc(turn, nextPromptRpcId, steerPromise, () => earlyRejected);
+		return ackPromise;
 	}
 
 	getContextWindow(): number | undefined {
@@ -2007,6 +2037,15 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				? update.content.map((item) => item?.text ?? item?.content?.text ?? "").join("")
 				: update.content?.text;
 			if (typeof text === "string" && text.length > 0) {
+				const trimmed = text.trim();
+				const pending = turn.pendingSynthesizedSteers;
+				if (pending && pending.length > 0) {
+					const dupIdx = pending.indexOf(trimmed);
+					if (dupIdx >= 0) {
+						pending.splice(dupIdx, 1);
+						return;
+					}
+				}
 				sink.onUserMessageChunk?.(text);
 			}
 			return;
@@ -2250,6 +2289,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			const turn: AcpActiveTurn = {
 				seq: mySeq,
 				sessionId: sid,
+				model: turnModel,
 				sink,
 				aborted: false,
 				completed: false,
@@ -2286,7 +2326,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			// session/prompt 可能运行较长时间（含多步工具调用），不设短 RPC 超时（timeoutMs = 0）
 			const promptRpcId = this.nextRpcId;
 			turn.promptRpcId = promptRpcId;
-			this.sendRpc<AcpPromptResponse>(
+			const promptPromise = this.sendRpc<AcpPromptResponse>(
 				proc,
 				"session/prompt",
 				{
@@ -2294,63 +2334,106 @@ export class AgyAcpDriver extends BaseAgentDriver {
 					prompt: promptBlocks,
 				},
 				0,
-			)
-				.then((res) => {
-					if (turn.aborted || mySeq !== this.turnSeq) {
-						turn.resolve?.();
-						return;
-					}
-					turn.completed = true;
-					// 若底层 ACP 在轮次结束时仍未发出某个工具的 completed/failed 更新，补发结束事件并尽量携带中间或后台提示输出
-					for (const callId of turn.seenToolStarts) {
-						if (!turn.seenToolEnds.has(callId)) {
-							turn.seenToolEnds.add(callId);
-							let fallbackOut = turn.pendingToolOutputs.get(callId) || "";
-							if (!fallbackOut && sid) {
-								const meta = turn.toolCallMeta?.get(callId);
-								if (meta?.name) {
-									fallbackOut = findLatestToolOutput(sid, meta.name, meta.args).output;
-								}
-								if (!fallbackOut) {
-									fallbackOut = findLatestUnclosedGenericOutput(sid);
-								}
-							}
-							sink.onToolEnd(callId, { output: fallbackOut });
-						}
-					}
-					// 回合收尾前再做一次轻量尾扫，覆盖 PostInvocation / Stop 等末尾 Hook
-					if (turn.transcriptPath) {
-						turn.pendingHookCheck = true;
-						flushPendingAgyHookEvents(turn);
-					}
-					const usage = res?.usage;
-					const inputTokens = usage?.inputTokens ?? 0;
-					const outputTokens = usage?.outputTokens ?? 0;
-					const cacheReadTokens = usage?.cachedReadTokens ?? 0;
-					const fallbackCtx = usage?.totalTokens ?? inputTokens + cacheReadTokens + outputTokens;
-					const contextTokens =
-						(turn.contextTokens ?? 0) > 0 ? turn.contextTokens : fallbackCtx > 0 ? fallbackCtx : undefined;
-					const turnMeta: AgentTurnMeta & { sessionId?: string } = {
-						usage: usage ? { inputTokens, outputTokens, cacheReadTokens } : undefined,
-						contextTokens,
-						contextWindow: (turn.contextWindow ?? 0) > 0 ? turn.contextWindow : undefined,
-						model: turnModel,
-						sessionId: sid,
-						stopReason: typeof res?.stopReason === "string" && res.stopReason ? res.stopReason : undefined,
-					};
-					sink.onTurnComplete(turnMeta);
-					turn.resolve?.();
-				})
-				.catch((err) => {
-					if (turn.aborted || mySeq !== this.turnSeq) {
-						turn.resolve?.();
-						return;
-					}
-					const msg = err instanceof Error ? err.message : String(err);
-					sink.onError(`Antigravity ACP 执行失败: ${msg}`);
-					turn.resolve?.();
-				});
+			);
+			this.bindPromptRpc(turn, promptRpcId, promptPromise);
 		});
+	}
+
+	/**
+	 * 绑定一次 session/prompt RPC 的完成与异常处理：
+	 * - 若该 RPC 已被更新的并发 steer session/prompt 接管（turn.promptRpcId !== promptRpcId），仅累加用量并唤醒 steer 确认，不结束整个 turn；
+	 * - 若该 RPC 是当前最新掌管 turn 的请求，则在结束时执行工具补全、Hook 尾扫与 onTurnComplete 收尾。
+	 */
+	private bindPromptRpc(
+		turn: AcpActiveTurn,
+		promptRpcId: number,
+		rpcPromise: Promise<AcpPromptResponse>,
+		isEarlyRejected?: () => boolean,
+	): void {
+		const sid = turn.sessionId;
+		const mySeq = turn.seq;
+		const sink = turn.sink;
+		rpcPromise
+			.then((res) => {
+				if (turn.aborted || (mySeq !== undefined && mySeq !== this.turnSeq)) {
+					turn.resolve?.();
+					return;
+				}
+				if (turn.promptRpcId !== promptRpcId) {
+					// 被更新的 steer session/prompt 接管提前返回：累加前段用量并通知 steer 已受理，不结束当前 turn
+					if (res?.usage) {
+						const acc = (turn.accumulatedUsage ??= { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 });
+						acc.inputTokens += res.usage.inputTokens ?? 0;
+						acc.outputTokens += res.usage.outputTokens ?? 0;
+						acc.cacheReadTokens += res.usage.cachedReadTokens ?? 0;
+					}
+					const cb = turn.steerAcceptCallbacks?.get(promptRpcId);
+					if (cb) {
+						turn.steerAcceptCallbacks?.delete(promptRpcId);
+						cb();
+					}
+					return;
+				}
+				turn.completed = true;
+				// 若底层 ACP 在轮次结束时仍未发出某个工具的 completed/failed 更新，补发结束事件并尽量携带中间或后台提示输出
+				for (const callId of turn.seenToolStarts) {
+					if (!turn.seenToolEnds.has(callId)) {
+						turn.seenToolEnds.add(callId);
+						let fallbackOut = turn.pendingToolOutputs.get(callId) || "";
+						if (!fallbackOut && sid) {
+							const meta = turn.toolCallMeta?.get(callId);
+							if (meta?.name) {
+								fallbackOut = findLatestToolOutput(sid, meta.name, meta.args).output;
+							}
+							if (!fallbackOut) {
+								fallbackOut = findLatestUnclosedGenericOutput(sid);
+							}
+						}
+						sink?.onToolEnd(callId, { output: fallbackOut });
+					}
+				}
+				// 回合收尾前再做一次轻量尾扫，覆盖 PostInvocation / Stop 等末尾 Hook
+				if (turn.transcriptPath) {
+					turn.pendingHookCheck = true;
+					flushPendingAgyHookEvents(turn);
+				}
+				const usage = res?.usage;
+				const acc = turn.accumulatedUsage;
+				const hasUsage = Boolean(usage || acc);
+				const inputTokens = (acc?.inputTokens ?? 0) + (usage?.inputTokens ?? 0);
+				const outputTokens = (acc?.outputTokens ?? 0) + (usage?.outputTokens ?? 0);
+				const cacheReadTokens = (acc?.cacheReadTokens ?? 0) + (usage?.cachedReadTokens ?? 0);
+				const fallbackCtx =
+					usage?.totalTokens ??
+					(usage ? (usage.inputTokens ?? 0) + (usage.cachedReadTokens ?? 0) + (usage.outputTokens ?? 0) : 0);
+				const contextTokens =
+					(turn.contextTokens ?? 0) > 0 ? turn.contextTokens : fallbackCtx > 0 ? fallbackCtx : undefined;
+				const turnMeta: AgentTurnMeta & { sessionId?: string } = {
+					usage: hasUsage ? { inputTokens, outputTokens, cacheReadTokens } : undefined,
+					contextTokens,
+					contextWindow: (turn.contextWindow ?? 0) > 0 ? turn.contextWindow : undefined,
+					model: turn.model,
+					sessionId: sid,
+					stopReason: typeof res?.stopReason === "string" && res.stopReason ? res.stopReason : undefined,
+				};
+				sink?.onTurnComplete(turnMeta);
+				turn.resolve?.();
+			})
+			.catch((err) => {
+				if (isEarlyRejected?.()) {
+					return;
+				}
+				if (turn.aborted || (mySeq !== undefined && mySeq !== this.turnSeq)) {
+					turn.resolve?.();
+					return;
+				}
+				if (turn.promptRpcId !== promptRpcId) {
+					return;
+				}
+				const msg = err instanceof Error ? err.message : String(err);
+				sink?.onError(`Antigravity ACP 执行失败: ${msg}`);
+				turn.resolve?.();
+			});
 	}
 
 	async compactSession(instructions?: string): Promise<AgyCompactResult> {
