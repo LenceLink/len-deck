@@ -869,8 +869,10 @@ export function MessageList({
 		scheduleSweep,
 		userPromptNonce,
 	});
+	const [scrollBottomNonce, setScrollBottomNonce] = useState(0);
 	const scrollToBottom = useCallback(() => {
 		viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "PIN_TO_BOTTOM" });
+		setScrollBottomNonce((n) => n + 1);
 		rawScrollToBottom();
 	}, [rawScrollToBottom]);
 	const onScroll = useCallback(() => {
@@ -1140,6 +1142,7 @@ export function MessageList({
 												fallbackModel={fallbackModelDisplay}
 												forceOpen={isClusterPinned}
 												searchActive={searchOpen}
+												scrollBottomNonce={isStreamingCluster ? scrollBottomNonce : 0}
 												renderCard={renderMessageCard}
 											/>
 										) : (

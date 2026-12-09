@@ -21,6 +21,8 @@ interface TurnWorkClusterProps {
 	fallbackModel?: string | null;
 	forceOpen?: boolean;
 	searchActive?: boolean;
+	/** 外层点击「回到底部」时递增，用于通知正在运行中的工作小窗同步滚到底并恢复吸底 */
+	scrollBottomNonce?: number;
 	renderCard: (m: UiMessage, isDenseCluster?: boolean) => ReactNode;
 }
 
@@ -78,6 +80,7 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 	fallbackModel,
 	forceOpen = false,
 	searchActive = false,
+	scrollBottomNonce = 0,
 	renderCard,
 }: TurnWorkClusterProps) {
 	const t = useT();
@@ -120,6 +123,19 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 		workProgUntilRef.current = performance.now() + 80;
 		el.scrollTop = el.scrollHeight;
 	}, [expanded, isWorking, msgs]);
+
+	const prevScrollBottomNonceRef = useRef(scrollBottomNonce);
+	useLayoutEffect(() => {
+		if (scrollBottomNonce === prevScrollBottomNonceRef.current) return;
+		prevScrollBottomNonceRef.current = scrollBottomNonce;
+		if (!isWorking || !expanded) return;
+		stickWorkBottomRef.current = true;
+		userInspectedRef.current = false;
+		const el = workScrollRef.current;
+		if (!el) return;
+		workProgUntilRef.current = performance.now() + 80;
+		el.scrollTop = el.scrollHeight;
+	}, [scrollBottomNonce, isWorking, expanded]);
 
 	const handleWorkScroll = () => {
 		const el = workScrollRef.current;
