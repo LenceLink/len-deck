@@ -102,20 +102,86 @@ describe("useChatScroll — 用户发送后的强制贴底", () => {
 		expect(h.api.stickRef.current).toBe(true);
 	});
 
-	it("流式期间不启用最终回复停靠（持续吸底），流式结束后才停到回复顶部", () => {
+	it("流式期间未超屏时吸底，超出一屏后立即钳制停在回复顶部，流式结束零回拉", () => {
 		const userOnly = messages.slice(0, 1);
 		const h = mountHarness({ messages: userOnly, isStreaming: true });
+		// 1. 刚开始输出且仍在视口一屏内（scrollHeight=1600, clientHeight=600, bottomTop=1000 <= anchorTop=1188）：正常吸底
+		Object.defineProperty(h.scrollEl, "scrollHeight", { value: 1600, configurable: true });
 		h.render({ messages, isStreaming: true });
+		expect(h.getScrollTop()).toBe(1600);
+		expect(h.api.stickBottom).toBe(true);
 
+		// 2. 继续流式增长至超出一屏（scrollHeight=2000, bottomTop=1400 > 1188）：立即停在 1188，不先滚到底再拖回
+		Object.defineProperty(h.scrollEl, "scrollHeight", { value: 2000, configurable: true });
 		act(() => {
 			h.api.pinToBottom();
 		});
-		expect(h.getScrollTop()).toBe(2000);
+		expect(h.getScrollTop()).toBe(1188);
+		expect(h.api.stickBottom).toBe(false);
+		expect(h.api.escapedRef.current).toBe(false);
+		expect(h.api.stickRef.current).toBe(true);
 
+		// 3. 流式结束时仍稳稳停在 1188，无回拉跳变
 		h.render({ messages, isStreaming: false });
 		expect(h.getScrollTop()).toBe(1188);
-		expect(h.api.escapedRef.current).toBe(true);
-		expect(h.api.stickRef.current).toBe(false);
+	});
+
+	it("流式先输出超屏文本停在开头，随后出现 toolCall 时自动恢复吸底跟随", () => {
+		const userOnly = messages.slice(0, 1);
+		const h = mountHarness({ messages: userOnly, isStreaming: true });
+		h.render({ messages, isStreaming: true });
+		expect(h.getScrollTop()).toBe(1188);
+		expect(h.api.stickBottom).toBe(false);
+
+		const withTool: UiMessage[] = [
+			messages[0],
+			{
+				id: "a1",
+				role: "assistant",
+				content: [
+					{ type: "text", text: "long answer" },
+					{ type: "toolCall", id: "tc1", name: "read", arguments: {} },
+				],
+			} as unknown as UiMessage,
+		];
+		Object.defineProperty(h.scrollEl, "scrollHeight", { value: 2300, configurable: true });
+		h.render({ messages: withTool, isStreaming: true });
+		expect(h.getScrollTop()).toBe(2300);
+		expect(h.api.stickBottom).toBe(true);
+		expect(h.api.escapedRef.current).toBe(false);
+	});
+
+	it("用户发送后非流式秒回（未经过 isStreaming=true）时，新长回复立即停靠到顶部", () => {
+		const h = mountHarness({ messages: [], isStreaming: false, nonce: 0 });
+		h.render({ messages: [], isStreaming: false, nonce: 1 });
+		h.render({ messages, isStreaming: false, nonce: 1 });
+		expect(h.getScrollTop()).toBe(1188);
+		expect(h.api.stickBottom).toBe(false);
+	});
+
+	it("流式未超屏时轻微向下滚轮不提前豁免当前回复，超屏后仍正常停靠到顶部", () => {
+		const h = mountHarness({ messages: messages.slice(0, 1), isStreaming: true });
+		Object.defineProperty(h.scrollEl, "scrollHeight", { value: 1600, configurable: true });
+		h.render({ messages, isStreaming: true });
+		// 模拟贴底时轻微向下拨动滚轮（距底 < 96px）
+		h.scrollEl.scrollTop = 1000;
+		act(() => {
+			h.api.handleWheel({ deltaY: 16 } as unknown as React.WheelEvent<HTMLDivElement>);
+		});
+
+		// 后续继续增长超出一屏时仍应停在回复顶部 1188，不能被提前豁免
+		Object.defineProperty(h.scrollEl, "scrollHeight", { value: 2000, configurable: true });
+		act(() => {
+			h.api.pinToBottom();
+		});
+		expect(h.getScrollTop()).toBe(1188);
+
+		// 当停靠在顶部时用户主动点击回到底部，则豁免当前回复并追底
+		act(() => {
+			h.api.scrollToBottom();
+		});
+		expect(h.getScrollTop()).toBe(2000);
+		expect(h.api.stickBottom).toBe(true);
 	});
 
 	it("多轮对话重发截断露出上一轮长回复（isStreaming=false 中间快照）时不触发停靠，后续流式继续吸底", () => {

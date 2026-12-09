@@ -79,14 +79,15 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	const finalReplyIdRef = useRef<string | null>(findFinalReplyMessageId(messages));
 	finalReplyIdRef.current = findFinalReplyMessageId(messages);
 	const userPinnedReplyIdRef = useRef<string | null>(finalReplyIdRef.current);
-	// 流式期间消息正文会持续增长，此时不能启用「最终回复停靠」：否则正文一开始输出就把视口停在回复顶部，
-	// 后续增长不再吸底，用户看到的就是发送后卡在消息中间。停靠只在流式结束后（真正成为最终回复）生效。
-	const isStreamingRef = useRef(!!isStreaming);
-	isStreamingRef.current = !!isStreaming;
+	// 当前是否处于“超长最终回复顶部停靠”状态（仅用于 UI 显示回到底部按钮与用户向下浏览判定，不修改 escapedRef）
+	const atReplyStopRef = useRef(false);
 	// 用户主动发送/重新提问/编辑重发后、新流式尚未开始前的等待保护标记：
-	// 防止服务端截断或重载历史时先下发 isStreaming=false 中间快照，误把上一轮历史回复当成最终回复触发停靠并锁死 escapedRef。
+	// 记录发送前已存在的 assistant 回复 ID，防止服务端截断或重载历史时先下发中间快照，误把上一轮旧回复当成新回复触发停靠。
 	const pendingPromptRef = useRef(false);
 	const pendingPromptTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const prePromptReplyIdsRef = useRef<Set<string>>(new Set());
+	const latestMessagesRef = useRef(messages);
+	latestMessagesRef.current = messages;
 
 	const scrollTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
 	const clearScrollTimers = useCallback(() => {
@@ -113,10 +114,12 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	const disengageStick = useCallback(() => {
 		clearScrollTimers();
 		pendingPromptRef.current = false;
+		prePromptReplyIdsRef.current.clear();
 		if (pendingPromptTimerRef.current) {
 			clearTimeout(pendingPromptTimerRef.current);
 			pendingPromptTimerRef.current = null;
 		}
+		atReplyStopRef.current = false;
 		userUpwardGestureTimeRef.current = Date.now();
 		progUntilRef.current = 0;
 		escapedRef.current = true;
@@ -137,24 +140,22 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			) {
 				return;
 			}
+			const finalId = finalReplyIdRef.current;
+			const isPendingOldReply =
+				pendingPromptRef.current && finalId !== null && prePromptReplyIdsRef.current.has(finalId);
 			const stopTop =
-				!force &&
-				!isStreamingRef.current &&
-				!pendingPromptRef.current &&
-				finalReplyIdRef.current !== userPinnedReplyIdRef.current
-					? computeFinalReplyPinTop(el, finalReplyIdRef.current)
+				!force && !isPendingOldReply && finalId !== userPinnedReplyIdRef.current
+					? computeFinalReplyPinTop(el, finalId)
 					: null;
 			writeProgrammaticScrollTop(el, progUntilRef, stopTop ?? el.scrollHeight, PROGRAMMATIC_SCROLL_GRACE_MS);
 			prevStRef.current = el.scrollTop;
 			prevScrollHeightRef.current = el.scrollHeight;
-			if (stopTop !== null) {
-				clearScrollTimers();
-				escapedRef.current = true;
-				stickRef.current = false;
-				setStickBottom(false);
-			}
+			// 超长回复停靠只做纯位置钳制，不修改 escapedRef/stickRef：若后续出现 toolCall 导致 stopTop 回到 null，可自动恢复追底
+			const atReplyStop = stopTop !== null;
+			atReplyStopRef.current = atReplyStop;
+			setStickBottom((prev) => (prev !== !atReplyStop ? !atReplyStop : prev));
 		},
-		[clearScrollTimers, scrollRef],
+		[scrollRef],
 	);
 
 	// 区分用户主动回底（强拉到底并豁免当前最终回复）与系统自动滚底（不覆盖豁免标记且尊重最终回复刹车）
@@ -163,6 +164,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			const el = scrollRef.current;
 			if (!el) return;
 			clearScrollTimers();
+			atReplyStopRef.current = false;
 			userUpwardGestureTimeRef.current = 0;
 			touchEndUpwardTimeRef.current = 0;
 			touchMovedUpwardRef.current = false;
@@ -221,11 +223,17 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				userUpwardGestureTimeRef.current = 0;
 				const el = scrollRef.current;
 				if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 96) {
+					if (atReplyStopRef.current || escapedRef.current) {
+						userPinnedReplyIdRef.current = finalReplyIdRef.current;
+					}
+					atReplyStopRef.current = false;
 					escapedRef.current = false;
 					stickRef.current = true;
-					userPinnedReplyIdRef.current = finalReplyIdRef.current;
 					setStickBottom(true);
 					opts.onScrollToBottom?.();
+				} else if (atReplyStopRef.current) {
+					// 停靠在长回复开头时用户向下滚看中间内容：交还控制权，避免下次增量又拉回开头
+					disengageStick();
 				}
 			}
 		},
@@ -267,11 +275,16 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				touchEndUpwardTimeRef.current = 0;
 				const el = scrollRef.current;
 				if (el && shouldTouchRepin(el.scrollHeight - el.scrollTop - el.clientHeight)) {
+					if (atReplyStopRef.current || escapedRef.current) {
+						userPinnedReplyIdRef.current = finalReplyIdRef.current;
+					}
+					atReplyStopRef.current = false;
 					escapedRef.current = false;
 					stickRef.current = true;
-					userPinnedReplyIdRef.current = finalReplyIdRef.current;
 					setStickBottom(true);
 					opts.onScrollToBottom?.();
+				} else if (atReplyStopRef.current) {
+					disengageStick();
 				}
 			}
 		},
@@ -377,17 +390,23 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		if (!programmatic && !hasUserUpwardIntent) {
 			if (dSt < 0) {
 			} else if (nearBottom && (dSt > 0 || !escapedRef.current)) {
+				if (dSt > 0 && (isPointerDownRef.current || atReplyStopRef.current)) {
+					userPinnedReplyIdRef.current = finalReplyIdRef.current;
+				}
+				atReplyStopRef.current = false;
 				stickRef.current = true;
 				escapedRef.current = false;
-				// 仅鼠标按住滚动条拖回底部时豁免最终回复刹车，避免流式停顿/浏览器锚定触发误豁免
-				if (dSt > 0 && isPointerDownRef.current) userPinnedReplyIdRef.current = finalReplyIdRef.current;
 				opts.onScrollToBottom?.();
+			} else if (dSt > 0 && atReplyStopRef.current) {
+				// 停靠在开头时用户通过滚动条/键盘向下查看中间区域，脱离停靠钳制
+				disengageStick();
 			}
 		}
 		// 内容折叠导致 dSh < 0 时浏览器会钳位减小 scrollTop，不视为用户向上翻阅，避免误触发上拉预加载
 		const isMovingUp = (dSt < 0 && dSh >= 0) || Date.now() - userUpwardGestureTimeRef.current < 800;
 		maybePreloadEarlier(isMovingUp);
-		setStickBottom((prev) => (prev !== stickRef.current ? stickRef.current : prev));
+		const nextStickUi = stickRef.current && !atReplyStopRef.current;
+		setStickBottom((prev) => (prev !== nextStickUi ? nextStickUi : prev));
 		scheduleActiveFromScroll();
 		scheduleSweep();
 	}, [scheduleActiveFromScroll, scheduleSweep, pinToBottom, disengageStick, maybePreloadEarlier, scrollRef]);
@@ -396,13 +415,6 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	useEffect(() => {
 		const was = wasStreamingRef.current;
 		wasStreamingRef.current = !!isStreaming;
-		if (isStreaming) {
-			pendingPromptRef.current = false;
-			if (pendingPromptTimerRef.current) {
-				clearTimeout(pendingPromptTimerRef.current);
-				pendingPromptTimerRef.current = null;
-			}
-		}
 		if (
 			shouldScrollToBottomOnStreamChange({
 				wasStreaming: was,
@@ -418,7 +430,6 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			const snap = () => {
 				if (scrollRef.current && !escapedRef.current) {
 					stickRef.current = true;
-					setStickBottom(true);
 					pinToBottom();
 				}
 			};
@@ -448,10 +459,12 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		prevLastQuestionIdRef.current = lastQuestionId;
 		if (convChanged) {
 			pendingPromptRef.current = false;
+			prePromptReplyIdsRef.current.clear();
 			if (pendingPromptTimerRef.current) {
 				clearTimeout(pendingPromptTimerRef.current);
 				pendingPromptTimerRef.current = null;
 			}
+			atReplyStopRef.current = false;
 			userPinnedReplyIdRef.current = finalReplyIdRef.current;
 			if (!jumpTarget && !urlJumpMessageId) {
 				escapedRef.current = false;
@@ -482,21 +495,27 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			!escapedRef.current
 		) {
 			pendingConvBottomRef.current = false;
-			scrollToBottom();
+			scrollToBottomInternal(false);
 		}
-	}, [messages.length, jumpTarget, urlJumpMessageId, scrollToBottom]);
+	}, [messages.length, jumpTarget, urlJumpMessageId, scrollToBottomInternal]);
 
 	const prevUserPromptNonceRef = useRef(userPromptNonce ?? 0);
 	useLayoutEffect(() => {
 		const nonce = userPromptNonce ?? 0;
 		if (nonce > prevUserPromptNonceRef.current) {
 			prevUserPromptNonceRef.current = nonce;
-			// 用户主动发送（含重新发送/编辑重发）必须强制贴底，并在新流式开始前保持等待保护，
-			// 避免服务端截断历史下发 isStreaming=false 中间快照时误触发旧回复停靠并锁死 escapedRef。
+			// 用户主动发送（含重新发送/编辑重发）必须强制贴底；仅在 10s 等待期内豁免发送前已存在的旧回复，
+			// 新产生的回复（含非流式秒回）到达后可立即正常启用顶部停靠。
+			const preIds = new Set<string>();
+			for (const m of latestMessagesRef.current) {
+				if (m.role === "assistant" && m.id) preIds.add(m.id);
+			}
+			prePromptReplyIdsRef.current = preIds;
 			pendingPromptRef.current = true;
 			if (pendingPromptTimerRef.current) clearTimeout(pendingPromptTimerRef.current);
 			pendingPromptTimerRef.current = setTimeout(() => {
 				pendingPromptRef.current = false;
+				prePromptReplyIdsRef.current.clear();
 				pendingPromptTimerRef.current = null;
 			}, 10_000);
 			userPinnedReplyIdRef.current = null;
@@ -570,7 +589,6 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				})
 			) {
 				pinToBottom();
-				setStickBottom(true);
 			}
 		};
 		const schedulePin = () => {
