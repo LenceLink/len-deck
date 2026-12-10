@@ -29450,6 +29450,16 @@
 .work-cluster-toggle.is-static:hover {
 	color: var(--text-dim);
 }
+/* 窄屏收紧头部字号：时长文案（如 Working 3m 52s）与右侧指标共用一行时容易挤压折行，
+   各降 1px 可把单行所需宽度从 294px 降到 271px，尽量保住单行 */
+@media (max-width: 480px) {
+	.work-cluster-toggle {
+		font-size: calc(12px * var(--ui-font-scale, 1));
+	}
+	.work-cluster-speed {
+		font-size: calc(10px * var(--ui-font-scale, 1));
+	}
+}
 .work-cluster-pulse {
 	width: 7px;
 	height: 7px;
