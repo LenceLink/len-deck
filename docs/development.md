@@ -43,13 +43,13 @@ npm run dev          # 并行：node --watch --import tsx 后端(:8788，dev:ser
 #                     注意：不要用 `tsx watch` 起后端——它在 Windows 下、stdio 为管道（concurrently 的 spawn 方式）
 #                     时会静默挂死（tsx 上游 bug），改用 Node 原生 --watch。
 npm run dev:totp     # 本地 TOTP 测试站（http://127.0.0.1:8791，测内置浏览器「TOTP 验证器」的扫码/自动匹配/填码，见下文「TOTP 测试站」）
-npm run typecheck    # 双端 tsc --noEmit（提交前必跑）
+npm run typecheck    # 并发增量跑全 6 个 tsconfig --noEmit（提交前必跑；缓存放 dist/.typecheck-cache/，加 -- --clean 全量重检）
 npm run check:protocol  # 守护协议单源 shim 机制（CI 必跑）
 npm run ci:local     # 本地按 ci.yml 逐条复刻 CI 门禁（见下文「本地复刻 CI」；--profile static 秒级）
 npm run hooks:install # 装 pre-push 钩子（默认跑 ci:local 的 static 档）
 npm run format       # prettier 全仓库格式化（.prettierrc.json：tabs + 宽 120；提交前必跑）
 npm run format:check # 只检查不改写（CI 跑这个）
-npm run build        # build:web (vite) + build:server (tsc) + build:dsh-runtime + build:mermaid-vendor + build:runtrace-vendor
+npm run build        # build:web (vite) + build:server (默认增量 tsc，自动清理已删源文件孤儿产物；node scripts/build-server.mjs --clean 可全量重编) + build:dsh-runtime + build:mermaid-vendor + build:runtrace-vendor
 npm start            # 跑编译产物 dist/server/index.js（生产）
 npm test             # Vitest 快池（快慢分层见下文「两个池」，≈180s）
 npm run test:changed # 开发回路：只跑受 Git 改动影响的文件（改叶子模块时几秒~几十秒）
