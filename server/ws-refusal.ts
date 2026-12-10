@@ -64,6 +64,17 @@ function firstString(value: unknown): string {
 }
 
 export const REQUEST_REPLIES: Partial<Record<ClientMessage["type"], RequestReply>> = {
+	// —— 队列撤回 ——
+	queue_remove: {
+		correlation: "reqId",
+		idKind: "string",
+		reply: (msg, _reason, reqId) => ({
+			type: "queue_remove_result",
+			reqId,
+			ok: false,
+			kind: msg.kind === "steer" ? "steer" : "followUp",
+		}),
+	},
 	// —— 全局搜索（#980 复现路径：PI_WEB_TABS=chat 时两个请求都被拒）——
 	search_files: {
 		correlation: "reqId",
