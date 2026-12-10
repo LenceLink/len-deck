@@ -1019,15 +1019,16 @@ export const LeftPanel = memo(function LeftPanel({
 
 			// 计数必须与「看得见的行」同源（issue #964）：折叠父行后子代理行不渲染，
 			// 再用 openRowConvs 数就会“有计数、没行”。
-			const actuallyRunningCount = pRunningRows.filter(
-				(r) =>
+			const isRowRunning = (r: ConvRowItem): boolean =>
+				Boolean(
 					r.c.isStreaming ||
 					r.hasStreaming ||
 					r.c.hasQuestion ||
 					r.hasQuestion ||
 					r.c.completionPending ||
-					Boolean(r.c.nativeCli && nativeCliRowState(r.c.nativeCli, r.c.error) === "busy"),
-			).length;
+					(r.c.nativeCli && nativeCliRowState(r.c.nativeCli, r.c.error) === "busy"),
+				);
+			const actuallyRunningCount = pRunningRows.filter(isRowRunning).length;
 			const unreadRunningCount = openRowConvs.filter(
 				(c) =>
 					!c.isStreaming &&
@@ -1049,12 +1050,20 @@ export const LeftPanel = memo(function LeftPanel({
 				else blocks.push({ kind: "conversation", target: row.c, rows: [row] });
 			}
 			for (const session of idleSessions) blocks.push({ kind: "session", target: session });
+			const isBlockRunning = (block: (typeof blocks)[number]) =>
+				block.kind === "conversation" && block.rows.some(isRowRunning);
 			const orderedBlocks = conversationOrder
 				.sort(orderScope, blocks, (block) => block.target, false)
 				.map((block) => ({
 					...block,
 					key: conversationOrder.key(orderScope, block.target),
-				}));
+				}))
+				.sort((a, b) => {
+					// 正在跑的会话置顶，同组内按修改时间（新建会话即创建时间）降序，同时间按稳定 key
+					const runDiff = Number(isBlockRunning(b)) - Number(isBlockRunning(a));
+					if (runDiff !== 0) return runDiff;
+					return (b.target.modified ?? 0) - (a.target.modified ?? 0) || a.key - b.key;
+				});
 			const serverHasMore = Boolean(projectSessionsHasMore?.[pNorm]);
 			const activeIdleCount = idleSessions.filter((s) => !isHistArch(s)).length;
 			return {

@@ -206,7 +206,7 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 		expect(currentRow.querySelector(".conv-meta-zone .conv-current-badge")).toBeNull();
 	});
 
-	it("首次加载按更新时间排列全部会话，运行状态不优先于较新的历史会话", () => {
+	it("正在跑的会话置顶（按修改时间降序），其余按修改时间降序排列", () => {
 		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
 		const sessions = [
 			{ path: "/test/session-new.jsonl", sessionId: "s-new", name: "最新会话", modified: Date.now() },
@@ -222,6 +222,7 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 				messageCount: 6,
 				isStreaming: true,
 				isSubagent: false,
+				modified: Date.now() - 3600000,
 			},
 		];
 
@@ -236,11 +237,11 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 		expect(sessionRows.length).toBe(2);
 
 		const titles = Array.from(sessionRows).map((r) => r.querySelector(".conv-title-text")?.textContent?.trim());
-		expect(titles).toEqual(["最新会话", "历史会话"]);
+		expect(titles).toEqual(["历史会话", "最新会话"]);
 
-		expect(sessionRows[1].querySelector(".status-spinner-right")).toBeTruthy();
-		expect(sessionRows[1].querySelector(".conv-time")).toBeNull();
-		expect(sessionRows[0].querySelector(".conv-time")).toBeTruthy();
+		expect(sessionRows[0].querySelector(".status-spinner-right")).toBeTruthy();
+		expect(sessionRows[0].querySelector(".conv-time")).toBeNull();
+		expect(sessionRows[1].querySelector(".conv-time")).toBeTruthy();
 	});
 
 	it.each(
