@@ -1948,6 +1948,7 @@ export class DshClientSession {
 				}),
 				title: conv.title,
 				cwd: conv.cwd,
+				createdAt: conv.createdAt,
 				messageCount: conv.messages.length,
 				isStreaming: conv.isStreaming,
 				isSubagent: false,

@@ -15017,6 +15017,8 @@ export class ClientSession {
 			const pendingQuestion = this.getPendingQuestionForConv(conv.id);
 			const subagentOutcome = conv.isSubagent ? this.subagentRunOutcome(conv) : {};
 			let modified = sessionFile ? ClientSession.conversationFileMtime(sessionFile) : undefined;
+			const headerTs = Date.parse(conv.session?.sessionManager?.getHeader?.()?.timestamp ?? "");
+			const createdAt = Number.isFinite(headerTs) ? headerTs : undefined;
 			if (conv.nativeCli) {
 				const cliTime = Math.max(conv.nativeCli.status?.lastActivityAt ?? 0, conv.nativeCli.status?.updatedAt ?? 0);
 				if (cliTime > 0) modified = Math.max(modified ?? 0, cliTime);
@@ -15046,6 +15048,7 @@ export class ClientSession {
 				...(conv.isEphemeral ? { isEphemeral: true as const } : {}),
 				...(sessionId ? { sessionId } : {}),
 				...(sessionFile ? { sessionFile } : {}),
+				...(createdAt ? { createdAt } : {}),
 				...(modified ? { modified } : {}),
 				...(conv.isSubagent ? subagentOutcome : {}),
 				...(subagentOutcome.error ? { errorInfo: modelErrorReport(classifyModelError(subagentOutcome.error)) } : {}),

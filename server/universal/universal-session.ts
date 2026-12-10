@@ -5094,6 +5094,7 @@ export class UniversalSession implements DispatchSession {
 				isSubagent: Boolean(c.isSubagent),
 				pinned: Boolean(c.pinned),
 				sessionId: c.id,
+				createdAt: c.createdAt,
 				modified: c.updatedAt,
 				rowKind: conversationRowKind({
 					isStreaming: Boolean(this.isConvStreaming(c.id) || c.subagentStreaming),

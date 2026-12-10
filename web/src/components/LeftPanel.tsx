@@ -1059,9 +1059,18 @@ export const LeftPanel = memo(function LeftPanel({
 					key: conversationOrder.key(orderScope, block.target),
 				}))
 				.sort((a, b) => {
-					// 正在跑的会话置顶，同组内按修改时间（新建会话即创建时间）降序，同时间按稳定 key
-					const runDiff = Number(isBlockRunning(b)) - Number(isBlockRunning(a));
+					// 正在跑的会话置顶：先按会话创建时间倒序，其次按更新时间倒序，同时间按稳定 key；
+					// 非置顶会话保持原样（按更新时间倒序）。
+					const aRun = isBlockRunning(a);
+					const bRun = isBlockRunning(b);
+					const runDiff = Number(bRun) - Number(aRun);
 					if (runDiff !== 0) return runDiff;
+					if (aRun && bRun) {
+						const aCreated = a.kind === "conversation" ? (a.target.createdAt ?? 0) : 0;
+						const bCreated = b.kind === "conversation" ? (b.target.createdAt ?? 0) : 0;
+						const createdDiff = bCreated - aCreated;
+						if (createdDiff !== 0) return createdDiff;
+					}
 					return (b.target.modified ?? 0) - (a.target.modified ?? 0) || a.key - b.key;
 				});
 			const serverHasMore = Boolean(projectSessionsHasMore?.[pNorm]);

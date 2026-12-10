@@ -10,7 +10,7 @@ import { LeftPanel } from "../../web/src/components/LeftPanel.js";
 import { setAppGlobals } from "../../web/src/app-globals.js";
 import { clearAllUnread, markConversationUnread } from "../../web/src/unread-conversations.js";
 import { conversationOrder, recordUserPrompt } from "../../web/src/conversation-order.js";
-import { saveProjectOrderManual } from "../../web/src/project-order-settings.js";
+import { loadProjectOrderManual, saveProjectOrderManual } from "../../web/src/project-order-settings.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CSS = readFileSync(join(ROOT, "web/src/styles.css"), "utf8");
@@ -244,6 +244,79 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 		expect(sessionRows[0].querySelector(".status-spinner-right")).toBeTruthy();
 		expect(sessionRows[0].querySelector(".conv-time")).toBeNull();
 		expect(sessionRows[1].querySelector(".conv-time")).toBeTruthy();
+	});
+
+	it("运行中的置顶会话先按创建时间倒序，其次更新时间倒序；非置顶不改", () => {
+		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
+		const now = Date.now();
+		const conversations = [
+			{
+				id: "run-old-created-new-mod",
+				cwd: "/test",
+				title: "运行中-旧创建新更新",
+				messageCount: 5,
+				isStreaming: true,
+				isSubagent: false,
+				createdAt: now - 300_000,
+				modified: now - 1_000,
+			},
+			{
+				id: "run-new-created-old-mod",
+				cwd: "/test",
+				title: "运行中-新创建旧更新",
+				messageCount: 2,
+				isStreaming: true,
+				isSubagent: false,
+				createdAt: now - 100_000,
+				modified: now - 50_000,
+			},
+			{
+				id: "run-same-created-new-mod",
+				cwd: "/test",
+				title: "运行中-同创建新更新",
+				messageCount: 3,
+				isStreaming: true,
+				isSubagent: false,
+				createdAt: now - 100_000,
+				modified: now - 10_000,
+			},
+			{
+				id: "idle-new-created-old-mod",
+				cwd: "/test",
+				title: "非置顶-新创建旧更新",
+				messageCount: 2,
+				isStreaming: false,
+				isSubagent: false,
+				createdAt: now - 10_000,
+				modified: now - 200_000,
+			},
+			{
+				id: "idle-old-created-new-mod",
+				cwd: "/test",
+				title: "非置顶-旧创建新更新",
+				messageCount: 4,
+				isStreaming: false,
+				isSubagent: false,
+				createdAt: now - 500_000,
+				modified: now - 5_000,
+			},
+		];
+
+		const { container } = mountLeftPanel({
+			sessions: [],
+			conversations,
+			activeConversationId: "run-old-created-new-mod",
+		});
+
+		const sessionRows = container.querySelectorAll(".lp-project-tree-children .lp-row");
+		const titles = Array.from(sessionRows).map((r) => r.querySelector(".conv-title-text")?.textContent?.trim());
+		expect(titles).toEqual([
+			"运行中-同创建新更新",
+			"运行中-新创建旧更新",
+			"运行中-旧创建新更新",
+			"非置顶-旧创建新更新",
+			"非置顶-新创建旧更新",
+		]);
 	});
 
 	it.each(
@@ -538,6 +611,52 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 		const titles = Array.from(rows).map((r) => r.querySelector(".conv-title-text")?.textContent?.trim());
 		expect(titles[0]).toBe("任务 1（较新）");
 		expect(titles[1]).toBe("任务 2（较旧）");
+	});
+
+	it("项目顺序默认手动：未设置开关时聊天不重排项目，新项目仍置顶", () => {
+		setAppGlobals({ cwd: "/first", ready: true, status: "open", workspaceRoots: [] });
+		const conversations = [
+			{ id: "first", cwd: "/first", title: "第一个项目的对话", messageCount: 1, modified: 2000 },
+			{ id: "second", cwd: "/second", title: "第二个项目的对话", messageCount: 1, modified: 1000 },
+		];
+		const { container, rerender } = mountLeftPanel({
+			projects: [
+				{ path: "/first", lastUsed: 2000 },
+				{ path: "/second", lastUsed: 1000 },
+			],
+			conversations,
+			activeConversationId: "first",
+		});
+		const projectOrder = () =>
+			Array.from(container.querySelectorAll(".lp-project-header-item")).map((node) =>
+				node.getAttribute("data-project-path"),
+			);
+		// 未显式关闭即手动排序（回归保护 13faec25）：默认值变了这里会先炸
+		expect(loadProjectOrderManual()).toBe(true);
+		expect(projectOrder()).toEqual(["/first", "/second"]);
+
+		// /second 聊出新消息把 lastUsed 顶到最新：手动模式不重排
+		rerender({
+			projects: [
+				{ path: "/second", lastUsed: 9000 },
+				{ path: "/first", lastUsed: 2000 },
+			],
+			conversations,
+			activeConversationId: "second",
+		});
+		expect(projectOrder()).toEqual(["/first", "/second"]);
+
+		// 新出现的项目仍置顶，其余沿用用户排列
+		rerender({
+			projects: [
+				{ path: "/second", lastUsed: 9000 },
+				{ path: "/first", lastUsed: 2000 },
+				{ path: "/third", lastUsed: 100 },
+			],
+			conversations,
+			activeConversationId: "second",
+		});
+		expect(projectOrder()).toEqual(["/third", "/first", "/second"]);
 	});
 
 	it("用户发送提升所属项目内的会话；自动排序模式下项目按最近真实对话时间上浮", () => {

@@ -221,6 +221,7 @@ export interface ConversationSummary {
 	 * 所以客户端判角标要同时看 `forkFrom || forked`。
 	 */
 	forked?: true;
+	createdAt?: number;
 	modified?: number;
 	/**
 	 * 左栏行归属（引擎裁定，客户端不再猜）：
