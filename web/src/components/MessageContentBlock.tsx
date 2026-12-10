@@ -238,8 +238,14 @@ export function MessageTime({ timestamp }: { timestamp: number }) {
 				ref={btnRef}
 				type="button"
 				className="msg-time msg-time-btn"
-				title={fullText}
+				aria-label={fullText}
 				aria-expanded={open}
+				onPointerEnter={(e) => {
+					if (e.pointerType === "mouse") setOpen(true);
+				}}
+				onPointerLeave={(e) => {
+					if (e.pointerType === "mouse") setOpen(false);
+				}}
 				onClick={(e) => {
 					e.stopPropagation();
 					setOpen((v) => !v);
