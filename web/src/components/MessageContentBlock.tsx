@@ -516,14 +516,14 @@ export function Block({
 		const contentBody =
 			role === "user" ? (
 				<>
+					<div ref={ucRef} className={`user-msg-fold-wrap${isFolded ? " is-folded" : ""}`}>
+						{body}
+					</div>
 					{ucLong && !searchActive && (
 						<button type="button" className="user-msg-fold-btn" onClick={() => setUcExp((prev) => !prev)}>
 							{ucExp ? t("collapseMsg") : `${t("expandMsg")} (${text.text.length})`}
 						</button>
 					)}
-					<div ref={ucRef} className={`user-msg-fold-wrap${isFolded ? " is-folded" : ""}`}>
-						{body}
-					</div>
 				</>
 			) : (
 				body
