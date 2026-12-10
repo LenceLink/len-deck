@@ -40,11 +40,15 @@ export interface UsageLike {
 
 export interface PricingConversationLike {
 	lastModel?: string;
-	messages?: Array<{
-		role?: string;
-		model?: string;
-		usage?: UsageLike;
-	} | null | undefined>;
+	messages?: Array<
+		| {
+				role?: string;
+				model?: string;
+				usage?: UsageLike;
+		  }
+		| null
+		| undefined
+	>;
 	stats?: {
 		cost?: number;
 		tokens?: {
@@ -76,7 +80,8 @@ let cachedState: CachedPricingState = {
 	envJson: undefined,
 	filePath: DEFAULT_PRICING_FILE,
 	mtimeMs: -2,
-	config: { overrideDriverCost: false, rules: [] },
+	// 默认按 API 价格表计费，不采用驱动/上游上报的费用
+	config: { overrideDriverCost: true, rules: [] },
 	lastErrorKey: "",
 };
 
@@ -112,10 +117,14 @@ function normalizePriceEntry(raw: unknown): ModelPriceEntry | null {
 
 function parseRawPricingObject(obj: unknown): ModelPricingConfig {
 	if (!obj || typeof obj !== "object" || Array.isArray(obj)) {
-		return { overrideDriverCost: false, rules: [] };
+		return { overrideDriverCost: true, rules: [] };
 	}
 	const record = obj as Record<string, unknown>;
-	const overrideDriverCost = Boolean(record.overrideDriverCost ?? record.override_driver_cost);
+	// 未显式配置时默认 true：统一按 API 价格表计费
+	const overrideDriverCost =
+		record.overrideDriverCost === undefined && record.override_driver_cost === undefined
+			? true
+			: Boolean(record.overrideDriverCost ?? record.override_driver_cost);
 	const modelsMap =
 		record.models && typeof record.models === "object" && !Array.isArray(record.models)
 			? (record.models as Record<string, unknown>)
@@ -137,7 +146,14 @@ function parseRawPricingObject(obj: unknown): ModelPricingConfig {
 			isDefault,
 			isWildcard,
 			regex: isWildcard
-				? new RegExp("^" + pattern.toLowerCase().replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$")
+				? new RegExp(
+						"^" +
+							pattern
+								.toLowerCase()
+								.replace(/[.+?^${}()|[\]\\]/g, "\\$&")
+								.replace(/\*/g, ".*") +
+							"$",
+					)
 				: null,
 			price,
 		});
@@ -150,7 +166,8 @@ function mergePricingConfigs(baseCfg: ModelPricingConfig, extraCfg: ModelPricing
 	for (const r of baseCfg.rules) merged.set(r.lower, r);
 	for (const r of extraCfg.rules) merged.set(r.lower, r);
 	return {
-		overrideDriverCost: extraCfg.overrideDriverCost || baseCfg.overrideDriverCost,
+		// 任一来源显式关闭时保留驱动上报值；默认各来源为 true，即统一按 API 价格表计费
+		overrideDriverCost: extraCfg.overrideDriverCost && baseCfg.overrideDriverCost,
 		rules: [...merged.values()],
 	};
 }
@@ -179,7 +196,7 @@ export function loadModelPricingConfig(): ModelPricingConfig {
 		return cachedState.config;
 	}
 
-	let envConfig: ModelPricingConfig = { overrideDriverCost: false, rules: [] };
+	let envConfig: ModelPricingConfig = { overrideDriverCost: true, rules: [] };
 	if (envJson && envJson.trim()) {
 		try {
 			envConfig = parseRawPricingObject(JSON.parse(envJson));
@@ -193,7 +210,7 @@ export function loadModelPricingConfig(): ModelPricingConfig {
 		}
 	}
 
-	let fileConfig: ModelPricingConfig = { overrideDriverCost: false, rules: [] };
+	let fileConfig: ModelPricingConfig = { overrideDriverCost: true, rules: [] };
 	if (mtimeMs >= 0) {
 		try {
 			const text = fs.readFileSync(filePath, "utf8");
@@ -284,10 +301,7 @@ export function calculateUsageCost(
 	const cacheRead = toNonNegNumber(usage.cacheReadTokens ?? usage.cacheRead);
 	const cacheWrite = toNonNegNumber(usage.cacheWriteTokens ?? usage.cacheWrite);
 	return (
-		(input * price.input +
-			output * price.output +
-			cacheRead * price.cacheRead +
-			cacheWrite * price.cacheWrite) /
+		(input * price.input + output * price.output + cacheRead * price.cacheRead + cacheWrite * price.cacheWrite) /
 		TOKEN_DIVISOR
 	);
 }
@@ -304,7 +318,8 @@ function addBreakdownUsageCost(acc: CostBreakdown, usage: UsageLike, price: Mode
 	const inputCost = (toNonNegNumber(usage.inputTokens ?? usage.input) * price.input) / TOKEN_DIVISOR;
 	const outputCost = (toNonNegNumber(usage.outputTokens ?? usage.output) * price.output) / TOKEN_DIVISOR;
 	const cacheReadCost = (toNonNegNumber(usage.cacheReadTokens ?? usage.cacheRead) * price.cacheRead) / TOKEN_DIVISOR;
-	const cacheWriteCost = (toNonNegNumber(usage.cacheWriteTokens ?? usage.cacheWrite) * price.cacheWrite) / TOKEN_DIVISOR;
+	const cacheWriteCost =
+		(toNonNegNumber(usage.cacheWriteTokens ?? usage.cacheWrite) * price.cacheWrite) / TOKEN_DIVISOR;
 	acc.input += inputCost;
 	acc.output += outputCost;
 	acc.cacheRead += cacheReadCost;

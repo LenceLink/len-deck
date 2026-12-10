@@ -43,6 +43,7 @@ import {
 import { loadTurnDiffs, saveTurnDiffs, upsertTurnDiff } from "./domains/turn-diff-store.js";
 import type { McpEngineId, UiTurnDiff } from "./protocol.js";
 import { assertProviderEnabled, filterEnabledModels, isProviderDisabled, readModelsJson } from "./model-resolver.js";
+import { computeConversationCostBreakdown } from "./universal/model-pricing.js";
 
 import {
 	clampThinkingLevelToAvailable,
@@ -7357,10 +7358,42 @@ export class ClientSession {
 		};
 		try {
 			const s = this.sessionStats(conv.session);
+			// 统一按 API 价格表计算费用，忽略 Pi SDK 基于 models.json cost 字段算出的驱动值
+			const pricingMessages: Array<{
+				role: "assistant";
+				model?: string;
+				usage: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
+			}> = [];
+			for (const m of state.messages) {
+				if (m.role !== "assistant" || !m.usage) continue;
+				pricingMessages.push({
+					role: "assistant",
+					model: m.model ?? model?.id,
+					usage: {
+						inputTokens: m.usage.input ?? 0,
+						outputTokens: m.usage.output ?? 0,
+						cacheReadTokens: m.usage.cacheRead ?? 0,
+						cacheWriteTokens: m.usage.cacheWrite ?? 0,
+					},
+				});
+			}
+			const costInfo = computeConversationCostBreakdown(
+				{ lastModel: model?.id, messages: pricingMessages, stats: { tokens: s.tokens } },
+				model?.id,
+				model?.provider,
+			);
 			stats = {
 				totalMessages: s.totalMessages,
 				tokens: s.tokens,
-				cost: s.cost,
+				cost: costInfo.total,
+				costBreakdown: costInfo.breakdown
+					? {
+							input: costInfo.breakdown.input,
+							output: costInfo.breakdown.output,
+							cacheRead: costInfo.breakdown.cacheRead,
+							cacheWrite: costInfo.breakdown.cacheWrite,
+						}
+					: null,
 				contextUsage: (() => {
 					const cu = s.contextUsage;
 					if (!cu || cu.contextWindow <= 0) return stats.contextUsage;

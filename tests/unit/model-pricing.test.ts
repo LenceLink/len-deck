@@ -63,6 +63,12 @@ describe("model-pricing 配置解析与匹配", () => {
 		expect(resolveModelPrice("openai/gpt-4o", undefined, config)?.input).toBe(5);
 	});
 
+	it("未显式配置 overrideDriverCost 时默认按 API 价格表计费", () => {
+		vi.stubEnv("PI_WEB_MODEL_PRICING_JSON", JSON.stringify({ models: PRICING.models }));
+		const config = loadModelPricingConfig();
+		expect(config.overrideDriverCost).toBe(true);
+	});
+
 	it("非法 env JSON 回退为空配置且不抛错", () => {
 		vi.stubEnv("PI_WEB_MODEL_PRICING_JSON", "{not-json");
 		const config = loadModelPricingConfig();
@@ -108,6 +114,35 @@ describe("model-pricing 费用计算", () => {
 		expect(computeConversationCost(conv)).toBe(5 + 5 + 15);
 		const detail = computeConversationCostBreakdown(conv);
 		expect(detail.breakdown).toMatchObject({ input: 10, output: 15, total: 25 });
+	});
+
+	it("默认按 API 价格表计费，忽略消息里的 driver costUSD", () => {
+		const conv = {
+			lastModel: "openai/gpt-4o",
+			messages: [
+				{
+					role: "assistant",
+					model: "openai/gpt-4o",
+					usage: { input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0, costUSD: 99 },
+				},
+			],
+		};
+		expect(computeConversationCost(conv)).toBe(5);
+	});
+
+	it("显式 overrideDriverCost=false 时保留 driver costUSD", () => {
+		vi.stubEnv("PI_WEB_MODEL_PRICING_JSON", JSON.stringify({ overrideDriverCost: false, models: PRICING.models }));
+		const conv = {
+			lastModel: "openai/gpt-4o",
+			messages: [
+				{
+					role: "assistant",
+					model: "openai/gpt-4o",
+					usage: { input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0, costUSD: 99 },
+				},
+			],
+		};
+		expect(computeConversationCost(conv)).toBe(99);
 	});
 
 	it("未配置自定义计价时沿用会话已有 cost", () => {

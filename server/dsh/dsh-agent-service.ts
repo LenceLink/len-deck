@@ -6,13 +6,7 @@ import type { AgentEngineCapabilities, EngineId } from "../protocol.js";
 import { mergeQuickAskSettings, normalizeQuickAskSettings, type QuickAskSettings } from "../quick-ask-settings.js";
 import { normalizeBotDraftSettings } from "../bot-draft-settings.js";
 import { resolveQuickAskConversation } from "../domains/quick-ask.js";
-import {
-	dshSessionRoot,
-	resumeDshSdkSession,
-	estimateCost,
-	normalizeToolResult,
-	DSH_CONTEXT_WINDOW,
-} from "./dsh-session-helpers.js";
+import { dshSessionRoot, resumeDshSdkSession, normalizeToolResult, DSH_CONTEXT_WINDOW } from "./dsh-session-helpers.js";
 // 对外导出保持兼容：既有单测仍从本模块导入 resumeDshSdkSession。
 export { resumeDshSdkSession };
 import { buildDshEngineChrome } from "../domains/engine-chrome.js";
@@ -28,6 +22,7 @@ import {
 import { loadTurnDiffs, saveTurnDiffs, upsertTurnDiff } from "../domains/turn-diff-store.js";
 import type { UiTurnDiff } from "../protocol.js";
 import { resolveEngineProjectList } from "../domains/project-registry.js";
+import { computeConversationCostBreakdown } from "../universal/model-pricing.js";
 import {
 	applyWorkspaceSandboxToSource,
 	createWorkspaceSandbox,
@@ -1612,6 +1607,41 @@ export class DshClientSession {
 	private buildLightState(rev: number): Omit<UiState, "messages" | "rev"> & { rev: number } {
 		const conv = this.conv;
 		const tokens = conv.tokens;
+		// 统一按 API 价格表计算费用，不再使用 DSH 内置价或上游返回的费用
+		const pricingMessages: Array<{
+			role: "assistant";
+			model?: string;
+			usage: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
+		}> = [];
+		for (const m of conv.messages) {
+			if (m.role !== "assistant" || !m.usage) continue;
+			pricingMessages.push({
+				role: "assistant",
+				model: m.model ?? this.model,
+				usage: {
+					inputTokens: m.usage.inputTokens ?? 0,
+					outputTokens: m.usage.outputTokens ?? 0,
+					cacheReadTokens: m.usage.cacheReadTokens ?? 0,
+					cacheWriteTokens: m.usage.cacheWriteTokens ?? 0,
+				},
+			});
+		}
+		const costInfo = computeConversationCostBreakdown(
+			{
+				lastModel: this.model,
+				messages: pricingMessages,
+				stats: {
+					tokens: {
+						input: tokens.input,
+						output: tokens.output,
+						cacheRead: tokens.cacheRead,
+						cacheWrite: tokens.cacheWrite,
+					},
+				},
+			},
+			this.model,
+			this.modelProvider || "deepseek",
+		);
 		const stats: UiState["stats"] = {
 			totalMessages: conv.messages.length,
 			tokens: {
@@ -1621,7 +1651,15 @@ export class DshClientSession {
 				cacheWrite: tokens.cacheWrite,
 				total: tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite,
 			},
-			cost: estimateCost(tokens),
+			cost: costInfo.total,
+			costBreakdown: costInfo.breakdown
+				? {
+						input: costInfo.breakdown.input,
+						output: costInfo.breakdown.output,
+						cacheRead: costInfo.breakdown.cacheRead,
+						cacheWrite: costInfo.breakdown.cacheWrite,
+					}
+				: null,
 			contextUsage: dshContextUsage(conv.usageSeen ? tokens : null, DSH_CONTEXT_WINDOW),
 		};
 		return {
