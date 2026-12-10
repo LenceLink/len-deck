@@ -6,6 +6,9 @@ import { normalizePathKey } from "../client-state.js";
 import { syncAgyCliSessions } from "./agy-session-sync.js";
 import type { UniversalConversation } from "./universal-types.js";
 
+const FILE_CACHE_MAX_ENTRIES = 128;
+const FILE_CACHE_MAX_BYTES = 64 * 1024 * 1024;
+
 export class UniversalSessionStore {
 	private readonly storageEngine: string;
 	private readonly baseDir: string;
@@ -18,8 +21,10 @@ export class UniversalSessionStore {
 	/**
 	 * 按文件路径缓存已解析的会话 JSON（校验 mtimeMs + size），避免每次列目录或切会话时
 	 * 同步反复 JSON.parse 数十 MB 的历史文件阻塞主线程；读取返回浅拷贝防止外部原地修改污染缓存。
+	 * 采用条数 + 原始文件字节数双阈值 LRU 淘汰，防止长期运行内存无限增长。
 	 */
 	private readonly fileCache = new Map<string, { mtimeMs: number; size: number; conv: UniversalConversation }>();
+	private fileCacheBytes = 0;
 	/** 已检查过遗留目录的工作区 hash，避免每次 loadConversation / listConversations 重复扫盘 */
 	private readonly legacyCheckedHashes = new Set<string>();
 
@@ -41,11 +46,7 @@ export class UniversalSessionStore {
 		// 兼容早期未写入 engine 字段的旧会话文件，默认归属基础存储引擎（如 agy）
 		if (!storedEngine && this.engine === this.storageEngine) return true;
 		// 原生 Antigravity CLI 历史（agy-*）在 agy / agy-acp / agy-quick 之间共享可见，uconv-* 仍严格按 engine 隔离
-		if (
-			this.storageEngine === "agy" &&
-			convId?.startsWith("agy-") &&
-			(!storedEngine || storedEngine === "agy")
-		) {
+		if (this.storageEngine === "agy" && convId?.startsWith("agy-") && (!storedEngine || storedEngine === "agy")) {
 			return true;
 		}
 		return false;
@@ -66,19 +67,46 @@ export class UniversalSessionStore {
 		return join(this.cwdDir(cwd), `${safeId}.json`);
 	}
 
+	private cacheDelete(file: string): void {
+		const existing = this.fileCache.get(file);
+		if (!existing) return;
+		this.fileCache.delete(file);
+		this.fileCacheBytes = Math.max(0, this.fileCacheBytes - existing.size);
+	}
+
+	private cachePut(file: string, entry: { mtimeMs: number; size: number; conv: UniversalConversation }): void {
+		this.cacheDelete(file);
+		this.fileCache.set(file, entry);
+		this.fileCacheBytes += entry.size;
+		while (
+			this.fileCache.size > 1 &&
+			(this.fileCache.size > FILE_CACHE_MAX_ENTRIES || this.fileCacheBytes > FILE_CACHE_MAX_BYTES)
+		) {
+			const oldestKey = this.fileCache.keys().next().value;
+			if (!oldestKey) break;
+			this.cacheDelete(oldestKey);
+		}
+	}
+
 	/**
 	 * 带 mtimeMs + size 校验的单文件读取缓存；返回浅拷贝隔离外部对 messages 数组的原地增改。
 	 */
-	private readConversationFile(full: string, opts?: { ignoreEngineFilter?: boolean }): UniversalConversation | null {
+	private readConversationFile(
+		full: string,
+		opts?: { ignoreEngineFilter?: boolean; skipCacheWrite?: boolean },
+	): UniversalConversation | null {
 		let st: ReturnType<typeof statSync>;
 		try {
 			st = statSync(full);
 		} catch {
-			this.fileCache.delete(full);
+			this.cacheDelete(full);
 			return null;
 		}
 		const cached = this.fileCache.get(full);
 		if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+			// 命中时刷新 LRU 顺序
+			this.fileCache.delete(full);
+			this.fileCache.set(full, cached);
 			if (!opts?.ignoreEngineFilter && !this.matchesEngine(cached.conv.engine, cached.conv.id)) {
 				return null;
 			}
@@ -87,16 +115,18 @@ export class UniversalSessionStore {
 		try {
 			const data = JSON.parse(readFileSync(full, "utf-8")) as UniversalConversation;
 			if (!data || !data.id || !Array.isArray(data.messages)) {
-				this.fileCache.delete(full);
+				this.cacheDelete(full);
 				return null;
 			}
-			this.fileCache.set(full, { mtimeMs: st.mtimeMs, size: st.size, conv: data });
+			if (!opts?.skipCacheWrite) {
+				this.cachePut(full, { mtimeMs: st.mtimeMs, size: st.size, conv: data });
+			}
 			if (!opts?.ignoreEngineFilter && !this.matchesEngine(data.engine, data.id)) {
 				return null;
 			}
 			return { ...data, messages: data.messages.slice() };
 		} catch {
-			this.fileCache.delete(full);
+			this.cacheDelete(full);
 			return null;
 		}
 	}
@@ -135,8 +165,11 @@ export class UniversalSessionStore {
 				const subDir = join(this.baseDir, entry.name);
 				for (const file of readdirSync(subDir)) {
 					if (!file.endsWith(".json") || file.startsWith("agy-")) continue;
-					// 跨引擎收集（忽略 engine 过滤），防止 agy 将 agy-acp / agy-quick 的 uconv-* 会话重复同步为 agy-*
-					const conv = this.readConversationFile(join(subDir, file), { ignoreEngineFilter: true });
+					// 跨引擎收集（忽略 engine 过滤，且不写入 fileCache 避免冷历史挤掉热会话）
+					const conv = this.readConversationFile(join(subDir, file), {
+						ignoreEngineFilter: true,
+						skipCacheWrite: true,
+					});
 					if (conv?.driverSessionId) ids.add(conv.driverSessionId);
 				}
 			}
@@ -144,11 +177,15 @@ export class UniversalSessionStore {
 		return ids;
 	}
 
-	loadConversation(cwd: string, convId: string, opts?: { allowSiblingEngines?: boolean }): UniversalConversation | null {
+	loadConversation(
+		cwd: string,
+		convId: string,
+		opts?: { allowSiblingEngines?: boolean },
+	): UniversalConversation | null {
 		this.importLegacy(cwd);
 		const p = this.convPath(cwd, convId);
 		if (!existsSync(p)) {
-			this.fileCache.delete(p);
+			this.cacheDelete(p);
 			return null;
 		}
 		const data = this.readConversationFile(p, { ignoreEngineFilter: opts?.allowSiblingEngines });
@@ -180,7 +217,7 @@ export class UniversalSessionStore {
 	private enqueueWrite(file: string, data: UniversalConversation): Promise<void> {
 		// 入队瞬间冻结 messages 浅拷贝，避免异步落盘期间外部原地 push 污染写后缓存
 		const snapshot: UniversalConversation = { ...data, messages: data.messages.slice() };
-		this.fileCache.delete(file);
+		this.cacheDelete(file);
 		const previous = this.writeChains.get(file) ?? Promise.resolve();
 		// 前一笔失败不阻断后一笔：一次 EPERM 不能让这份会话从此再也写不进去。
 		const next = previous
@@ -189,13 +226,13 @@ export class UniversalSessionStore {
 				await writeJsonAtomic(file, snapshot);
 				try {
 					const st = statSync(file);
-					this.fileCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, conv: snapshot });
+					this.cachePut(file, { mtimeMs: st.mtimeMs, size: st.size, conv: snapshot });
 				} catch {
-					this.fileCache.delete(file);
+					this.cacheDelete(file);
 				}
 			})
 			.catch((err) => {
-				this.fileCache.delete(file);
+				this.cacheDelete(file);
 				throw err;
 			});
 		const tail = next.catch(() => {});
@@ -277,7 +314,7 @@ export class UniversalSessionStore {
 	 */
 	private saveConversationSync(cwd: string, conv: UniversalConversation): void {
 		const p = this.convPath(cwd, conv.id);
-		this.fileCache.delete(p);
+		this.cacheDelete(p);
 		writeJsonAtomicSync(p, { ...conv, engine: conv.engine || this.engine });
 	}
 
@@ -285,7 +322,7 @@ export class UniversalSessionStore {
 		this.importLegacy(cwd);
 		const p = this.convPath(cwd, convId);
 		await this.flushWrites(p);
-		this.fileCache.delete(p);
+		this.cacheDelete(p);
 		if (existsSync(p)) {
 			try {
 				unlinkSync(p);
