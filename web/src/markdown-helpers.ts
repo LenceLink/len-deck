@@ -43,8 +43,8 @@ export function isOpenablePathText(raw: string): boolean {
 		return trimmed.length >= 3;
 	}
 	if (trimmed.startsWith("/")) {
-		// 排除单个 / 或纯双斜杠注释
-		if (trimmed.length < 2 || trimmed.startsWith("//")) return false;
+		// 排除单个 /、纯双斜杠注释与过短片段（如 `x /2`、`A /B` 里的 `/2`）
+		if (trimmed.length < 3 || trimmed.startsWith("//")) return false;
 		// 至少包含一个字母/数字/中文字符
 		return /[\p{L}\p{N}]/u.test(trimmed);
 	}
@@ -55,18 +55,46 @@ export function isOpenablePathText(raw: string): boolean {
 	}
 	return false;
 }
+/**
+ * 裸文本路径的终止字符：空白、半角括号/引号/花括号、`?`/`#`，以及中文标点与全角符号的 Unicode 区段
+ * （U+2010–U+2027 破折号/引号/省略号、U+3000–U+303F 中文标点、U+FE30–U+FE6F 竖排标点、
+ * U+FF00–U+FF20 全角符号与全角数字、U+FF3B–U+FF40 与 U+FF5B–U+FF65 全角括号/波浪号）。
+ * 中文标点一旦被并入路径（如 `AGENTS.md（全局规范）`、`a.md——说明`），点击后会 stat 失败。
+ */
+const PATH_STOP_CLASS =
+	"\\s`\"'<>()\\[\\]{}|?#·\\u2010-\\u2027\\u3000-\\u303f\\ufe30-\\ufe6f\\uff00-\\uff20\\uff3b-\\uff40\\uff5b-\\uff65";
+/** 裸文本路径允许出现的字符（`PATH_STOP_CLASS` 的补集） */
+const PATH_CHARS = `[^${PATH_STOP_CLASS}]`;
+
+/**
+ * 裸文本路径的右边界：中文与英文之间没有空格，`AGENTS.md中文说明` 里的中文属于正文。
+ * 只在扩展名之后紧跟中文、且其后不再出现 `/` 时截断，因此中文文件名（如 `~/文档/报告.md`）不受影响。
+ */
+function trimCjkAfterExtension(path: string): string {
+	const match = /^([\s\S]*?\.[a-zA-Z0-9]{1,10})([\u4e00-\u9fff][^/]*)$/.exec(path);
+	return match ? match[1] : path;
+}
 
 export function linkifyFileMentions(text: string): string {
 	if (!text) return text;
 	const hasAt = text.includes("@");
-	const hasSlash = text.includes("/");
-	if (!hasAt && !hasSlash) return text;
+	// 早退判据需同时覆盖 `/` 与 `\`（Windows 盘符路径如 `E:\Project\a.md` 只含反斜杠）
+	const hasPathSep = text.includes("/") || text.includes("\\");
+	if (!hasAt && !hasPathSep) return text;
 	// 跳过代码块、行内代码与已有的 Markdown 链接，避免破坏已有语法
 	const segments = text.split(/(```[\s\S]*?```|`[^`\r\n]+`|\[[^\]\r\n]*\]\([^)\r\n]+\))/g);
-	const fileRegex = /(^|[\s(（“"'[])@((?:[\w.-]+\/)*[\w.-]+\.(?:[a-zA-Z0-9]{1,10}))(?=[)\s\],.;:!?，。！？’”"']|$)/g;
-	// 匹配裸文本路径：支持隐藏目录（如 .lbrain）、行号后缀，以及含空格且带扩展名的文件/目录路径（不跨越独立路径、中文连接词或已结束的 .ext 边界）
-	const pathRegex =
-		/(^|[\s(（“"'[：:])((?:~\/|\.{1,2}\/|\/)(?:(?:[^\s`"'<>()\[\]，。！？；：、]+(?<!\.[a-zA-Z0-9]{1,10}))(?: (?![~.]?\/|[\u4e00-\u9fff])(?:[^\s`"'<>()\[\]，。！？；：、]+(?<!\.[a-zA-Z0-9]{1,10})))* (?![~.]?\/|[\u4e00-\u9fff])[^\s`"'<>()\[\]，。！？；：、]+\.[a-zA-Z0-9]{1,10}(?::\d+(?:-\d+)?)?|[^\s`"'<>()\[\]，。！？；：、]+))/g;
+	const fileRegex =
+		/(^|[\s(（“"'[])@((?:[\w.-]+\/)*[\w.-]+\.(?:[a-zA-Z0-9]{1,10}))(?=[()（）\s\],.;:!?，。！？；：、’”"']|$)/g;
+	// 匹配裸文本路径：支持隐藏目录（如 .lbrain）、Windows 盘符、行号后缀，以及含空格且带扩展名的文件/目录路径
+	// （不跨越独立路径、中文连接词或已结束的 .ext 边界）
+	const pathRegex = new RegExp(
+		`(^|[\\s(（“"'\\[：:])((?:[A-Za-z]:[\\\\/]|~/|\\.{1,2}/|/)(?:` +
+			`(?:${PATH_CHARS}+(?<!\\.[a-zA-Z0-9]{1,10}))` +
+			`(?: (?![~.]?/|[\\u4e00-\\u9fff])(?:${PATH_CHARS}+(?<!\\.[a-zA-Z0-9]{1,10})))* ` +
+			`(?![~.]?/|[\\u4e00-\\u9fff])${PATH_CHARS}+\\.[a-zA-Z0-9]{1,10}(?::\\d+(?:-\\d+)?)?|${PATH_CHARS}+))`,
+		"g",
+	);
+
 	for (let i = 0; i < segments.length; i += 2) {
 		if (!segments[i]) continue;
 		if (hasAt) {
@@ -74,9 +102,9 @@ export function linkifyFileMentions(text: string): string {
 				return prefix + "[" + "@" + path + "](pi-file://" + encodeURIComponent(path) + ")";
 			});
 		}
-		if (hasSlash) {
+		if (hasPathSep) {
 			segments[i] = segments[i].replace(pathRegex, (match, prefix, rawPath) => {
-				const clean = rawPath.replace(/[.,;:!?]+$/, "");
+				const clean = trimCjkAfterExtension(rawPath).replace(/[.,;:!?]+$/, "");
 				const tail = rawPath.slice(clean.length);
 				if (!isOpenablePathText(clean)) return match;
 				return prefix + "[" + clean + "](pi-path://" + encodeURIComponent(clean) + ")" + tail;

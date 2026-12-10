@@ -72,3 +72,72 @@ describe("isOpenablePathText", () => {
 		expect(isOpenablePathText("/bin/sh -c echo")).toBe(false);
 	});
 });
+
+describe("裸文本路径边界（中文紧随其后）", () => {
+	it("全角括号里的说明不并入路径", () => {
+		expect(linkifyFileMentions("| /root/.pi/agent/AGENTS.md（全局规范） | 10,444 B |")).toBe(
+			"| [/root/.pi/agent/AGENTS.md](pi-path://%2Froot%2F.pi%2Fagent%2FAGENTS.md)（全局规范） | 10,444 B |",
+		);
+		expect(linkifyFileMentions("见 /root/a.md:12（备注）")).toBe(
+			"见 [/root/a.md:12](pi-path://%2Froot%2Fa.md%3A12)（备注）",
+		);
+	});
+
+	it("扩展名后紧跟的中文属于正文", () => {
+		expect(linkifyFileMentions("见 /root/a.md中文说明")).toBe("见 [/root/a.md](pi-path://%2Froot%2Fa.md)中文说明");
+		expect(linkifyFileMentions("见 /root/a.md后继续，下一步")).toBe(
+			"见 [/root/a.md](pi-path://%2Froot%2Fa.md)后继续，下一步",
+		);
+	});
+
+	it("中文文件名与中文目录仍完整链接", () => {
+		expect(linkifyFileMentions("见 ~/文档/报告.md")).toBe(
+			"见 [~/文档/报告.md](pi-path://~%2F%E6%96%87%E6%A1%A3%2F%E6%8A%A5%E5%91%8A.md)",
+		);
+		expect(linkifyFileMentions("见 /projects/中文目录/a.md 后")).toBe(
+			"见 [/projects/中文目录/a.md](pi-path://%2Fprojects%2F%E4%B8%AD%E6%96%87%E7%9B%AE%E5%BD%95%2Fa.md) 后",
+		);
+	});
+});
+
+describe("误触发防护（review 派生用例）", () => {
+	it("中文破折号/省略号/间隔号/全角波浪与全角数字不并入路径", () => {
+		expect(linkifyFileMentions("见 /root/a.md——说明")).toBe("见 [/root/a.md](pi-path://%2Froot%2Fa.md)——说明");
+		expect(linkifyFileMentions("见 /root/a.md…省略")).toBe("见 [/root/a.md](pi-path://%2Froot%2Fa.md)…省略");
+		expect(linkifyFileMentions("见 /root/a.md·注")).toBe("见 [/root/a.md](pi-path://%2Froot%2Fa.md)·注");
+		expect(linkifyFileMentions("见 /root/a.md～后")).toBe("见 [/root/a.md](pi-path://%2Froot%2Fa.md)～后");
+		expect(linkifyFileMentions("见 /root/a.md２全角数字")).toBe("见 [/root/a.md](pi-path://%2Froot%2Fa.md)２全角数字");
+	});
+
+	it("`#` 锚点与 `?` 查询串留在链接外", () => {
+		expect(linkifyFileMentions("文档 /docs/a.md#L12 这段")).toBe(
+			"文档 [/docs/a.md](pi-path://%2Fdocs%2Fa.md)#L12 这段",
+		);
+		expect(linkifyFileMentions("见 /api/health?x=1 接口")).toBe("见 [/api/health](pi-path://%2Fapi%2Fhealth)?x=1 接口");
+	});
+
+	it("Windows 盘符路径整段链接（含反斜杠）", () => {
+		expect(linkifyFileMentions("Windows 下 C:/Users/foo/a.md 打开")).toBe(
+			"Windows 下 [C:/Users/foo/a.md](pi-path://C%3A%2FUsers%2Ffoo%2Fa.md) 打开",
+		);
+		expect(linkifyFileMentions("见 E:\\Project\\a.md 后")).toBe(
+			"见 [E:\\Project\\a.md](pi-path://E%3A%5CProject%5Ca.md) 后",
+		);
+	});
+
+	it("过短的绝对片段不建链接", () => {
+		expect(linkifyFileMentions("计算 x /2 的值")).toBe("计算 x /2 的值");
+		expect(linkifyFileMentions("见 A /B 段")).toBe("见 A /B 段");
+	});
+
+	it("文件提及后紧跟全角括号仍可链接", () => {
+		expect(linkifyFileMentions("见 @a.md（说明）")).toBe("见 [@a.md](pi-file://a.md)（说明）");
+	});
+
+	it("URL、分数与注释不被误判", () => {
+		expect(linkifyFileMentions("URL https://a.com/b.md 保留")).toBe("URL https://a.com/b.md 保留");
+		expect(linkifyFileMentions("分数 3/4 与 1/2")).toBe("分数 3/4 与 1/2");
+		expect(linkifyFileMentions("见 //comment 说明")).toBe("见 //comment 说明");
+		expect(linkifyFileMentions("见 …/a.md 省略号")).toBe("见 …/a.md 省略号");
+	});
+});
