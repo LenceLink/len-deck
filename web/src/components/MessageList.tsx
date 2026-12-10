@@ -350,25 +350,13 @@ export function MessageList({
 		}
 	}
 	const visibleMessages = windowStartIdx > 0 ? messages.slice(windowStartIdx) : messages;
-	// 保存 useChatScroll 返回的 isTouchingRef 引用，供 usePrependAnchor 在 rAF 中实时读取触摸态
-	const userTouchingRefHolder = useRef<React.MutableRefObject<boolean> | null>(null);
-	const {
-		pendingAnchorRef,
-		anchorLock,
-		anchorLockRef,
-		setAnchorLockBoth,
-		cancelSettle,
-		cancelSettleByUser,
-		capturePrependAnchor,
-		releaseStalePrependAnchor,
-	} = usePrependAnchor({
+	const { pendingAnchorRef, capturePrependAnchor, releaseStalePrependAnchor } = usePrependAnchor({
 		scrollRef,
 		messages,
 		visibleMessages,
 		convResetKey: `${convKey}:${preview ? "1" : "0"}`,
 		viewportRef,
 		progUntilRef,
-		isUserInteracting: () => Boolean(userTouchingRefHolder.current?.current),
 	});
 
 	if (prevPagingConvKeyRef.current !== convKey || previewHandoff) {
@@ -380,8 +368,6 @@ export function MessageList({
 		prevMsgLenRef.current = messages.length;
 		prevFirstMsgIdRef.current = messages[0]?.id;
 		pendingAnchorRef.current = null;
-		cancelSettle();
-		if (anchorLockRef.current) setAnchorLockBoth(false);
 		setPagePending(false);
 	}
 
@@ -433,7 +419,6 @@ export function MessageList({
 			if (preview || readOnly) return;
 			if (pagePendingRef.current) return;
 			setPagePending(true);
-			cancelSettle();
 			capturePrependAnchor();
 			const firstMsgId = messages[0]?.id;
 			const curStart = historyStartRef.current;
@@ -460,23 +445,13 @@ export function MessageList({
 				releaseStalePrependAnchor();
 			}, 3000);
 		},
-		[
-			preview,
-			readOnly,
-			messages,
-			earlierPageSize,
-			cancelSettle,
-			capturePrependAnchor,
-			state.conversationId,
-			setPagePending,
-		],
+		[preview, readOnly, messages, earlierPageSize, capturePrependAnchor, state.conversationId, setPagePending],
 	);
 
 	const loadEarlier = useCallback(
 		(count?: number) => {
 			if (preview) return;
 			const page = count ?? earlierPageSize;
-			cancelSettle();
 			if (isPagingActive && windowStartIdx >= page) {
 				capturePrependAnchor();
 				setVisibleCount((cur) => Math.min(messages.length, Math.max(cur, visibleMessages.length) + page));
@@ -495,7 +470,6 @@ export function MessageList({
 			visibleMessages.length,
 			requestServerPage,
 			earlierPageSize,
-			cancelSettle,
 			capturePrependAnchor,
 		],
 	);
@@ -828,10 +802,11 @@ export function MessageList({
 		handleWheel,
 		handleTouchStart,
 		handleTouchMove,
+		handleTouchEnd,
 		handlePointerDown,
 		onScroll: rawOnScroll,
 		isRecentUserScroll,
-		isTouchingRef,
+		pullEarlierReady,
 	} = useChatScroll({
 		scrollRef,
 		contentRef,
@@ -856,12 +831,10 @@ export function MessageList({
 		onScrollToBottom: () => {
 			viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "PIN_TO_BOTTOM" });
 		},
-		onUserScroll: cancelSettleByUser,
 		scheduleActiveFromScroll,
 		scheduleSweep,
 		userPromptNonce,
 	});
-	userTouchingRefHolder.current = isTouchingRef;
 	const [scrollBottomNonce, setScrollBottomNonce] = useState(0);
 	// 工作小窗内部滚动脱离底部的聚类 ID 集合：任一存在时都要显示外层「回到底部」浮标
 	const [workAwayClusterIds, setWorkAwayClusterIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -886,7 +859,7 @@ export function MessageList({
 		if (viewportRef.current.mode === "SWITCHING") return;
 		if (!stickRef.current || escapedRef.current) {
 			viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "USER_SCROLL_UP" });
-		} else if (!anchorLockRef.current) {
+		} else {
 			viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "REACHED_BOTTOM" });
 		}
 	}, [rawOnScroll]);
@@ -1015,12 +988,14 @@ export function MessageList({
 				onSelect={pauseForSelection}
 			/>
 			<div
-				className={`messages${searchOpen || anchorLock || state.isStreaming || !escapedRef.current ? "" : " anchor-live"}`}
+				className={`messages${searchOpen || state.isStreaming || !escapedRef.current ? "" : " anchor-live"}`}
 				ref={scrollRef}
 				onScroll={onScroll}
 				onWheel={handleWheel}
 				onTouchStart={handleTouchStart}
 				onTouchMove={handleTouchMove}
+				onTouchEnd={handleTouchEnd}
+				onTouchCancel={handleTouchEnd}
 				onPointerDown={handlePointerDown}
 			>
 				<div className="messages-content" ref={contentRef}>
@@ -1045,7 +1020,9 @@ export function MessageList({
 								</span>
 							) : hasEarlier ? (
 								<button type="button" className="messages-top-btn" onClick={() => loadEarlier()}>
-									加载更早消息（还有 {earlierCount} 条）
+									{pullEarlierReady
+										? `松手加载更早消息（还有 ${earlierCount} 条）`
+										: `下拉或点击加载更早消息（还有 ${earlierCount} 条）`}
 								</button>
 							) : (
 								<span className="messages-top-reached">已到顶部</span>

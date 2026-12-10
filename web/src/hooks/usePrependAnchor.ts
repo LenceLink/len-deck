@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useLayoutEffect, useRef } from "react";
 import type React from "react";
 import {
 	getElementVisualRect,
@@ -9,6 +9,12 @@ import {
 } from "../components/scroll-viewport-controller";
 import type { UiMessage } from "../types";
 
+/**
+ * 顶部前插更早消息时的单次同步视口对齐 Hook：
+ * 1. 发起前插（顶部下拉松手 / 桌面到顶再滚轮 / 点击按钮）时采样视口顶部前 3 个候选锚点；
+ * 2. 前插 DOM commit 后在 useLayoutEffect 里按首个仍可见的候选锚点做 1 次同步 scrollTop += drift 对齐；
+ * 3. 不再运行多帧 rAF 追踪循环，也不锁定 overflow-anchor，彻底避免与用户手势拉锯。
+ */
 export function usePrependAnchor(opts: {
 	scrollRef: React.RefObject<HTMLDivElement | null>;
 	messages: UiMessage[];
@@ -19,12 +25,8 @@ export function usePrependAnchor(opts: {
 	viewportRef: React.MutableRefObject<ScrollViewportState>;
 	/** 与 useChatScroll 共享的程序化滚动宽限 ref；补偿 scrollTop 前推进，避免被误判为用户主动滚动 */
 	progUntilRef?: React.MutableRefObject<number>;
-	/** 可选用户交互状态查询（如触摸进行中），为真时结算循环立即让权 */
-	isUserInteracting?: () => boolean;
 }) {
-	const { scrollRef, messages, viewportRef, progUntilRef, isUserInteracting } = opts;
-	const isUserInteractingRef = useRef(isUserInteracting);
-	isUserInteractingRef.current = isUserInteracting;
+	const { scrollRef, messages, viewportRef, progUntilRef } = opts;
 	const visibleMessages = opts.visibleMessages ?? messages;
 	const visibleFirstId = visibleMessages[0]?.id;
 	const visibleLastId = visibleMessages[visibleMessages.length - 1]?.id;
@@ -35,16 +37,8 @@ export function usePrependAnchor(opts: {
 	const prevRenderedLenRef = useRef<number>(visibleMessages.length);
 	const pendingAnchorRef = useRef<PrependAnchorSnapshot | null>(null);
 	const pendingAnchorsRef = useRef<Array<{ id: string; top: number }>>([]);
-	const [anchorLock, setAnchorLock] = useState(false);
-	const anchorLockRef = useRef(false);
-	const setAnchorLockBoth = useCallback((v: boolean) => {
-		anchorLockRef.current = v;
-		setAnchorLock(v);
-	}, []);
-	const settleRafRef = useRef(0);
-	const settleBaseRef = useRef<{ id: string | null; top: number; sh: number; st: number } | null>(null);
 
-	/** 采样视口内前 maxCount 个有正高度的锚点候选，防止首个节点被懒窗口/工具簇合并后失锚 */
+	/** 采样视口内前 maxCount 个有正高度的锚点候选，防止首个节点被工具簇合并后失锚 */
 	const findTopAnchors = useCallback(
 		(maxCount = 3): Array<{ id: string; top: number }> => {
 			const el = scrollRef.current;
@@ -69,22 +63,6 @@ export function usePrependAnchor(opts: {
 		return list.length > 0 ? list[0] : null;
 	}, [findTopAnchors]);
 
-	const cancelSettle = useCallback(() => {
-		if (settleRafRef.current) {
-			cancelAnimationFrame(settleRafRef.current);
-			settleRafRef.current = 0;
-		}
-		settleBaseRef.current = null;
-	}, []);
-
-	/** 用户主动滚动（滚轮/触摸/非程序化滚动）时显式中止前插结算并交还视口控制权 */
-	const cancelSettleByUser = useCallback(() => {
-		if (!settleRafRef.current && !settleBaseRef.current) return;
-		cancelSettle();
-		if (anchorLockRef.current) setAnchorLockBoth(false);
-		viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "PREPEND_SETTLED" });
-	}, [cancelSettle, setAnchorLockBoth, viewportRef]);
-
 	const capturePrependAnchor = useCallback(
 		(override?: { firstId?: string; msgLen?: number }) => {
 			const el = scrollRef.current;
@@ -105,11 +83,11 @@ export function usePrependAnchor(opts: {
 		[findTopAnchors, messages, scrollRef, viewportRef],
 	);
 
-	/** 按候选锚点链补偿 scrollTop；返回命中的锚点，全失锚时绝不用 scrollHeight 差值盲推 */
+	/** 按候选锚点链执行单次同步 scrollTop 补偿；全失锚时不盲推 scrollHeight 差值 */
 	const restorePrependAnchor = useCallback(
-		(pend: { id: string | null; top: number }): { id: string; top: number } | null => {
+		(pend: { id: string | null; top: number }): boolean => {
 			const el = scrollRef.current;
-			if (!el) return null;
+			if (!el) return false;
 			const candidates =
 				pendingAnchorsRef.current.length > 0
 					? pendingAnchorsRef.current
@@ -128,90 +106,23 @@ export function usePrependAnchor(opts: {
 				if (rect.height > 0) {
 					const drift = rect.top - el.getBoundingClientRect().top - cand.top;
 					if (Math.abs(drift) >= 1) writeProgrammaticScrollTop(el, progUntilRef, { delta: drift });
-					return cand;
+					return true;
 				}
 			}
-			return null;
+			return false;
 		},
 		[progUntilRef, scrollRef],
 	);
 
 	const settlePrepend = useCallback(() => {
 		const pend = pendingAnchorRef.current;
-		const el = scrollRef.current;
-		if (!el || !pend) return;
-		cancelSettle();
-		const matched = restorePrependAnchor(pend);
-		if (!matched) {
-			// 所有候选锚点均已失效（如列表整体替换/节点全卸载）：不盲推 scrollTop，直接结束结算
-			if (anchorLockRef.current) setAnchorLockBoth(false);
-			viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "PREPEND_SETTLED" });
-			return;
-		}
-		setAnchorLockBoth(true);
-		settleBaseRef.current = {
-			id: matched.id,
-			top: matched.top,
-			sh: el.scrollHeight,
-			st: el.scrollTop,
-		};
-		let frames = 0;
-		let still = 0;
-		const step = () => {
-			settleRafRef.current = 0;
-			const root = scrollRef.current;
-			const base = settleBaseRef.current;
-			if (!root || !base) {
-				setAnchorLockBoth(false);
-				return;
-			}
-			// 让位层：触摸进行中，或非“缩高贴底钳位”的 scrollTop 偏离（如惯性滚动/拖拽滚动条），立即中止结算
-			const stDelta = root.scrollTop - base.st;
-			const shDelta = root.scrollHeight - base.sh;
-			const isShrinkClamp = stDelta < -2 && shDelta < -2 && root.scrollTop >= root.scrollHeight - root.clientHeight - 4;
-			if (isUserInteractingRef.current?.() || (Math.abs(stDelta) > 2 && !isShrinkClamp)) {
-				cancelSettleByUser();
-				return;
-			}
-			let drift = 0;
-			let found = false;
-			if (base.id) {
-				let node: HTMLElement | null = null;
-				try {
-					node = root.querySelector<HTMLElement>('[data-lazy-id="' + CSS.escape(base.id) + '"]');
-				} catch {
-					node = null;
-				}
-				if (node) {
-					const rect = getElementVisualRect(node);
-					if (rect.height > 0) {
-						found = true;
-						drift = rect.top - root.getBoundingClientRect().top - base.top;
-					}
-				}
-			}
-			if (!found) {
-				// 锚点消失后不再用 scrollHeight 总差值硬推，直接交还控制权
-				cancelSettleByUser();
-				return;
-			}
-			if (Math.abs(drift) >= 1) writeProgrammaticScrollTop(root, progUntilRef, { delta: drift });
-			settleBaseRef.current = { ...base, sh: root.scrollHeight, st: root.scrollTop };
-			still = Math.abs(drift) < 1 ? still + 1 : 0;
-			frames++;
-			if ((still >= 3 && frames >= 4) || frames >= 30) {
-				settleBaseRef.current = null;
-				setAnchorLockBoth(false);
-				viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "PREPEND_SETTLED" });
-				return;
-			}
-			settleRafRef.current = requestAnimationFrame(step);
-		};
-		settleRafRef.current = requestAnimationFrame(step);
-	}, [cancelSettle, cancelSettleByUser, progUntilRef, restorePrependAnchor, scrollRef, setAnchorLockBoth, viewportRef]);
+		if (!pend) return;
+		restorePrependAnchor(pend);
+		viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "PREPEND_SETTLED" });
+	}, [restorePrependAnchor, viewportRef]);
 
 	const releaseStalePrependAnchor = useCallback(() => {
-		if (!anchorLockRef.current && viewportRef.current.mode === "ANCHORED_PREPEND") {
+		if (viewportRef.current.mode === "ANCHORED_PREPEND") {
 			pendingAnchorRef.current = null;
 			pendingAnchorsRef.current = [];
 			viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "PREPEND_SETTLED" });
@@ -226,8 +137,7 @@ export function usePrependAnchor(opts: {
 		pendingAnchorRef.current = null;
 		pendingAnchorsRef.current = [];
 	} else if (pendingAnchorRef.current) {
-		// 仅当已有显式发起的前插等待（requestServerPage / loadEarlier）且尾部未变、旧首条后移时，
-		// 在 DOM commit 前最后一刻从实时 DOM 重采样锚点；杜绝切会话首次快照（3条→100条）误判为前插。
+		// 仅当已有显式发起的前插等待且尾部未变、旧首条后移时，在 DOM commit 前重采样实时锚点
 		const prevDomFirstId = prevRenderedFirstIdRef.current;
 		const prevDomLastId = prevRenderedLastIdRef.current;
 		const isDomPrepend =
@@ -250,8 +160,6 @@ export function usePrependAnchor(opts: {
 
 		const pend = pendingAnchorRef.current;
 		if (!pend) return;
-		// 仅当实际渲染进 DOM 的首条消息真正变化时才结算锚点，
-		// 避免 reversePagination 模式下 Render #1 尚未更新 visibleMessages 就提前清空锚点。
 		const domPrepended =
 			visibleFirstId !== undefined &&
 			pend.firstId !== undefined &&
@@ -265,12 +173,7 @@ export function usePrependAnchor(opts: {
 
 	return {
 		pendingAnchorRef,
-		anchorLock,
-		anchorLockRef,
-		setAnchorLockBoth,
 		findTopAnchor,
-		cancelSettle,
-		cancelSettleByUser,
 		capturePrependAnchor,
 		settlePrepend,
 		releaseStalePrependAnchor,

@@ -6,7 +6,6 @@ import {
 	classifyScroll,
 	shouldEscapeOnScroll,
 	shouldPinOnDomMutation,
-	shouldPreloadEarlier,
 	shouldScrollToBottomOnStreamChange,
 	classifyTouchStep,
 	shouldRenewTouchUpwardIntent,
@@ -28,6 +27,8 @@ import {
 import {
 	DISCLOSURE_PIN_HOLD_MS,
 	PROGRAMMATIC_SCROLL_GRACE_MS,
+	PULL_EARLIER_THRESHOLD_PX,
+	WHEEL_TOP_ARM_DELAY_MS,
 	attachGlobalScrollGuards,
 	computeFinalReplyPinTop,
 	findFinalReplyMessageId,
@@ -232,37 +233,40 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	hasEarlierRef.current = hasEarlier;
 	const loadEarlierRef = useRef(loadEarlier);
 	loadEarlierRef.current = loadEarlier;
+	const pullTopStartYRef = useRef<number | null>(null);
+	const pullEarlierReadyRef = useRef(false);
+	const [pullEarlierReady, setPullEarlierReady] = useState(false);
+	const setPullReady = useCallback((ready: boolean) => {
+		if (pullEarlierReadyRef.current === ready) return;
+		pullEarlierReadyRef.current = ready;
+		setPullEarlierReady(ready);
+	}, []);
+	const reachedTopAtRef = useRef(0);
 
-	const maybePreloadEarlier = useCallback(
-		(isMovingUp: boolean) => {
-			const el = scrollRef.current;
-			if (!el) return;
-			if (
-				shouldPreloadEarlier({
-					scrollTop: el.scrollTop,
-					scrollHeight: el.scrollHeight,
-					clientHeight: el.clientHeight,
-					hasEarlier: hasEarlierRef.current,
-					isMovingUp,
-				})
-			) {
-				loadEarlierRef.current();
-			}
-		},
-		[scrollRef],
-	);
+	useEffect(() => {
+		if (hasEarlier) return;
+		pullTopStartYRef.current = null;
+		setPullReady(false);
+	}, [hasEarlier, conversationId, sessionFile, setPullReady]);
 
 	const handleWheel = useCallback(
 		(e: React.WheelEvent<HTMLDivElement>) => {
 			if (e.deltaY < 0) {
 				const innerScroll = isScrollableInnerTarget(e.target);
-				if (innerScroll && innerScroll.scrollTop > 0) {
-					return;
-				}
+				if (innerScroll && innerScroll.scrollTop > 0) return;
 				onUserScroll?.();
 				userUpwardGestureTimeRef.current = Date.now();
 				disengageStick();
-				maybePreloadEarlier(true);
+				// 桌面端：贴顶并短暂停顿后再次向上滚轮才加载，避免惯性滚到顶瞬间误触
+				const el = scrollRef.current;
+				if (el && el.scrollTop <= 2 && hasEarlierRef.current) {
+					const now = Date.now();
+					if (reachedTopAtRef.current === 0) reachedTopAtRef.current = now;
+					else if (now - reachedTopAtRef.current >= WHEEL_TOP_ARM_DELAY_MS) {
+						reachedTopAtRef.current = now;
+						loadEarlierRef.current();
+					}
+				}
 			} else if (e.deltaY > 0) {
 				onUserScroll?.();
 				userUpwardGestureTimeRef.current = 0;
@@ -276,51 +280,66 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 					});
 					opts.onScrollToBottom?.();
 				} else if (isFsmAtReplyStop(readFsm())) {
-					// 停靠在长回复开头时用户向下滚看中间内容：交还控制权，避免下次增量又拉回开头
 					disengageStick();
 				}
 			}
 		},
-		[disengageStick, maybePreloadEarlier, scrollRef, dispatchFsm, readFsm, canExemptCurrentReply, onUserScroll],
+		[disengageStick, scrollRef, dispatchFsm, readFsm, canExemptCurrentReply, onUserScroll],
 	);
 
 	const handleTouchStart = useCallback(
 		(e: React.TouchEvent<HTMLDivElement>) => {
-			if (e.touches.length > 0) {
-				clearScrollTimers();
-				isTouchingRef.current = true;
-				touchMovedUpwardRef.current = false;
-				touchStartYRef.current = e.touches[0].clientY;
-				touchLastYRef.current = e.touches[0].clientY;
-				// 对齐 handleWheel：仅当起点内层容器自身可滚动且尚未到顶时交给内层消费
-				touchInnerElRef.current = isScrollableInnerTarget(e.target);
-				onUserScroll?.();
-			}
+			if (e.touches.length === 0) return;
+			clearScrollTimers();
+			isTouchingRef.current = true;
+			touchMovedUpwardRef.current = false;
+			const startY = e.touches[0].clientY;
+			touchStartYRef.current = startY;
+			touchLastYRef.current = startY;
+			const inner = isScrollableInnerTarget(e.target);
+			touchInnerElRef.current = inner;
+			const el = scrollRef.current;
+			pullTopStartYRef.current =
+				!(inner && inner.scrollTop > 0) && el && el.scrollTop <= 2 && hasEarlierRef.current ? startY : null;
+			setPullReady(false);
+			onUserScroll?.();
 		},
-		[clearScrollTimers, onUserScroll],
+		[clearScrollTimers, onUserScroll, scrollRef, setPullReady],
 	);
 
 	const handleTouchMove = useCallback(
 		(e: React.TouchEvent<HTMLDivElement>) => {
 			if (e.touches.length === 0) return;
 			const curY = e.touches[0].clientY;
-			const stepY = curY - touchLastYRef.current;
-			const direction = classifyTouchStep(stepY);
+			const direction = classifyTouchStep(curY - touchLastYRef.current);
 			if (direction === "none") return;
 			touchLastYRef.current = curY;
 			lastUserScrollAtRef.current = Date.now();
+			const el = scrollRef.current;
 			if (direction === "up") {
-				if (touchInnerElRef.current && touchInnerElRef.current.scrollTop > 0) return; // 内层未到顶时手指下滑先交给内层回滚
+				if (touchInnerElRef.current && touchInnerElRef.current.scrollTop > 0) return;
 				onUserScroll?.();
 				touchMovedUpwardRef.current = true;
 				disengageStick();
-				maybePreloadEarlier(true);
+				// 移动端到顶下拉：贴顶后继续下拉达到阈值进入松手就绪态，绝不在滑动中途抢跑前插
+				if (el && el.scrollTop <= 2 && hasEarlierRef.current) {
+					if (pullTopStartYRef.current === null) pullTopStartYRef.current = curY;
+					else if (curY - pullTopStartYRef.current >= PULL_EARLIER_THRESHOLD_PX) setPullReady(true);
+				} else {
+					pullTopStartYRef.current = null;
+					setPullReady(false);
+				}
 			} else {
 				onUserScroll?.();
 				touchMovedUpwardRef.current = false;
 				userUpwardGestureTimeRef.current = 0;
 				touchEndUpwardTimeRef.current = 0;
-				const el = scrollRef.current;
+				if (
+					pullTopStartYRef.current !== null &&
+					(!el || el.scrollTop > 2 || curY - pullTopStartYRef.current < PULL_EARLIER_THRESHOLD_PX)
+				) {
+					setPullReady(false);
+				}
 				if (el && shouldTouchRepin(el.scrollHeight - el.scrollTop - el.clientHeight)) {
 					dispatchFsm({
 						type: "USER_REACH_BOTTOM",
@@ -333,8 +352,15 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				}
 			}
 		},
-		[disengageStick, maybePreloadEarlier, scrollRef, dispatchFsm, readFsm, onUserScroll],
+		[disengageStick, scrollRef, dispatchFsm, readFsm, onUserScroll, setPullReady],
 	);
+
+	const handleTouchEnd = useCallback(() => {
+		const shouldLoad = pullEarlierReadyRef.current && hasEarlierRef.current;
+		pullTopStartYRef.current = null;
+		setPullReady(false);
+		if (shouldLoad && (scrollRef.current?.scrollTop ?? 99) <= 4) loadEarlierRef.current();
+	}, [scrollRef, setPullReady]);
 
 	const handlePointerDown = useCallback(
 		(e: React.PointerEvent<HTMLDivElement>) => {
@@ -453,9 +479,13 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				disengageStick();
 			}
 		}
-		// 内容折叠导致 dSh < 0 时浏览器会钳位减小 scrollTop，不视为用户向上翻阅，避免误触发上拉预加载
-		const isMovingUp = (dSt < 0 && dSh >= 0) || Date.now() - userUpwardGestureTimeRef.current < 800;
-		maybePreloadEarlier(isMovingUp);
+		// 维护贴顶状态，供桌面端到顶二次上滚触发加载；滑动过程中绝不抢跑预加载
+		if (el.scrollTop <= 2) {
+			if (reachedTopAtRef.current === 0) reachedTopAtRef.current = now;
+		} else {
+			reachedTopAtRef.current = 0;
+			if (pullEarlierReadyRef.current) setPullReady(false);
+		}
 		scheduleActiveFromScroll();
 		scheduleSweep();
 	}, [
@@ -463,12 +493,12 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		scheduleSweep,
 		pinToBottom,
 		disengageStick,
-		maybePreloadEarlier,
 		scrollRef,
 		readFsm,
 		dispatchFsm,
 		canExemptCurrentReply,
 		onUserScroll,
+		setPullReady,
 	]);
 
 	const wasStreamingRef = useRef(!!isStreaming);
@@ -752,9 +782,11 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		handleWheel,
 		handleTouchStart,
 		handleTouchMove,
+		handleTouchEnd,
 		handlePointerDown,
 		onScroll,
 		isRecentUserScroll,
 		isTouchingRef,
+		pullEarlierReady,
 	};
 }

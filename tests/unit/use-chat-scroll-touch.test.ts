@@ -302,4 +302,72 @@ describe("useChatScroll — 触摸步进方向 / 吸底距离 / 长惯性续期"
 		});
 		expect(loadEarlier).not.toHaveBeenCalled();
 	});
+
+	it("滑动中途距顶较近（scrollTop > 2）时不抢跑触发 loadEarlier", () => {
+		const loadEarlier = vi.fn();
+		const h = mountHarness({ hasEarlier: true, loadEarlier });
+		h.setScrollTop(120);
+		act(() => {
+			h.api.handleTouchStart(touch(300));
+			h.api.handleTouchMove(touch(380));
+			h.api.onScroll();
+			h.api.handleTouchEnd();
+		});
+		expect(h.api.pullEarlierReady).toBe(false);
+		expect(loadEarlier).not.toHaveBeenCalled();
+	});
+
+	it("移动端贴顶（scrollTop <= 2）下拉 >= 40px 松手触发 loadEarlier；不足 40px 不触发", () => {
+		const loadEarlier = vi.fn();
+		const h = mountHarness({ hasEarlier: true, loadEarlier });
+		h.setScrollTop(0);
+
+		// 下拉 30px（不足 40px）松手：不触发
+		act(() => {
+			h.api.handleTouchStart(touch(200));
+			h.api.handleTouchMove(touch(230));
+		});
+		expect(h.api.pullEarlierReady).toBe(false);
+		act(() => {
+			h.api.handleTouchEnd();
+		});
+		expect(loadEarlier).not.toHaveBeenCalled();
+
+		// 下拉 50px（>= 40px）：进入就绪态，松手触发一次
+		act(() => {
+			h.api.handleTouchStart(touch(200));
+			h.api.handleTouchMove(touch(250));
+		});
+		expect(h.api.pullEarlierReady).toBe(true);
+		expect(loadEarlier).not.toHaveBeenCalled();
+		act(() => {
+			h.api.handleTouchEnd();
+		});
+		expect(h.api.pullEarlierReady).toBe(false);
+		expect(loadEarlier).toHaveBeenCalledTimes(1);
+	});
+
+	it("桌面端贴顶后短暂停顿 >= 180ms 再向上滚轮触发 loadEarlier，刚到顶瞬间不误触", () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(10000);
+		const loadEarlier = vi.fn();
+		const h = mountHarness({ hasEarlier: true, loadEarlier });
+		h.setScrollTop(0);
+		act(() => {
+			h.api.onScroll();
+		});
+
+		// 刚贴顶（0ms）立即上滚：不误触
+		act(() => {
+			h.api.handleWheel({ deltaY: -80, target: document.createElement("div") } as any);
+		});
+		expect(loadEarlier).not.toHaveBeenCalled();
+
+		// 停顿 200ms 后再次向上滚轮：触发加载
+		vi.advanceTimersByTime(200);
+		act(() => {
+			h.api.handleWheel({ deltaY: -80, target: document.createElement("div") } as any);
+		});
+		expect(loadEarlier).toHaveBeenCalledTimes(1);
+	});
 });

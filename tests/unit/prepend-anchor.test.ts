@@ -216,59 +216,42 @@ describe("usePrependAnchor", () => {
 		}
 	});
 
-	it("restores original anchor instead of locking at bottom when post-prepend shrink clamps scrollTop", () => {
+	it("settles prepend synchronously in one pass without scheduling rAF loops", () => {
 		const origRaf = globalThis.requestAnimationFrame;
-		const origCancelRaf = globalThis.cancelAnimationFrame;
-		const rafQueue: FrameRequestCallback[] = [];
+		let rafCalls = 0;
 		globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
-			rafQueue.push(cb);
-			return rafQueue.length;
+			rafCalls++;
+			return rafCalls;
 		}) as typeof requestAnimationFrame;
-		globalThis.cancelAnimationFrame = ((id: number) => {
-			if (id >= 1 && id <= rafQueue.length) rafQueue[id - 1] = () => {};
-		}) as typeof cancelAnimationFrame;
 
 		try {
 			let scrollEl: HTMLDivElement | null = null;
-			let prependedItemHeight = 300; // 前插首帧未折叠高度
-			const existingItemHeight = 400; // 原有长消息（总高 4 * 400 = 1600）
+			const itemHeight = 200;
 			const prependCount = 10;
 			let triggerPrepend!: () => void;
-			let cancelByUser!: () => void;
-			let latestAnchorLock = false;
+			let viewportMode = "";
 
 			function Harness() {
 				const [messages, setMessages] = useState<UiMessage[]>(() =>
 					Array.from({ length: 4 }, (_, i) => makeMsg(`old-${i}`)),
 				);
 				const scrollRef = useRef<HTMLDivElement | null>(null);
-				const viewportRef = useRef<ScrollViewportState>(createScrollViewportState("conv-shrink"));
+				const viewportRef = useRef<ScrollViewportState>(createScrollViewportState("conv-sync"));
 				const progUntilRef = useRef(0);
-				const { capturePrependAnchor, cancelSettleByUser, anchorLock } = usePrependAnchor({
+				const { capturePrependAnchor } = usePrependAnchor({
 					scrollRef,
 					messages,
 					visibleMessages: messages,
-					convResetKey: "conv-shrink",
+					convResetKey: "conv-sync",
 					viewportRef,
 					progUntilRef,
 				});
-				latestAnchorLock = anchorLock;
-				cancelByUser = cancelSettleByUser;
+				viewportMode = viewportRef.current.mode;
 
 				triggerPrepend = () => {
 					capturePrependAnchor();
 					setMessages((prev) => [...Array.from({ length: prependCount }, (_, i) => makeMsg(`pre-${i}`)), ...prev]);
 				};
-
-				const offsetOf = (idx: number) => {
-					let y = 0;
-					for (let i = 0; i < idx; i++) {
-						y += messages[i].id.startsWith("pre-") ? prependedItemHeight : existingItemHeight;
-					}
-					return y;
-				};
-				const totalHeight = () =>
-					messages.reduce((sum, m) => sum + (m.id.startsWith("pre-") ? prependedItemHeight : existingItemHeight), 0);
 
 				return createElement(
 					"div",
@@ -279,7 +262,10 @@ describe("usePrependAnchor", () => {
 							if (el) {
 								mockRect(el, 0, 400);
 								Object.defineProperty(el, "clientHeight", { configurable: true, get: () => 400 });
-								Object.defineProperty(el, "scrollHeight", { configurable: true, get: () => totalHeight() });
+								Object.defineProperty(el, "scrollHeight", {
+									configurable: true,
+									get: () => messages.length * itemHeight,
+								});
 							}
 						},
 					},
@@ -291,19 +277,18 @@ describe("usePrependAnchor", () => {
 								"data-lazy-id": m.id,
 								ref: (el: HTMLDivElement | null) => {
 									if (!el) return;
-									const h = () => (m.id.startsWith("pre-") ? prependedItemHeight : existingItemHeight);
 									Object.defineProperty(el, "getBoundingClientRect", {
 										configurable: true,
 										value: () => {
 											const st = scrollRef.current?.scrollTop ?? 0;
-											const top = offsetOf(idx) - st;
+											const top = idx * itemHeight - st;
 											return {
 												top,
-												bottom: top + h(),
+												bottom: top + itemHeight,
 												left: 0,
 												right: 320,
 												width: 320,
-												height: h(),
+												height: itemHeight,
 												x: 0,
 												y: top,
 												toJSON: () => ({}),
@@ -321,40 +306,15 @@ describe("usePrependAnchor", () => {
 			act(() => {
 				root.render(createElement(Harness));
 			});
-			// 初始总高 1600，视口 400，停在 scrollTop = 600（距底 600，锚定 old-1 top=-200）
-			scrollEl!.scrollTop = 600;
+			scrollEl!.scrollTop = 10;
 			act(() => {
 				triggerPrepend();
 			});
-			// 首帧按未折叠 300px * 10 = 3000px 补偿，scrollTop = 3600（总高 4600，距底 600）
-			expect(scrollEl!.scrollTop).toBe(3600);
-			expect(latestAnchorLock).toBe(true);
-
-			// 模拟同帧/次帧前插消息折叠（300px -> 200px，总高 4600 -> 3600，maxScrollTop = 3200），
-			// 浏览器因 overflow-anchor: none 直接把 scrollTop 从 3600 钳位到 3200（最底部！）
-			prependedItemHeight = 200;
-			scrollEl!.scrollTop = 3200;
-
-			// 跑下一帧 settlePrepend rAF：必须按原锚点 old-1 拉回 2600（距底 600），不得锁死在 3200
-			act(() => {
-				const cb = rafQueue.shift();
-				cb?.(16);
-			});
-			expect(scrollEl!.scrollTop).toBe(2600);
-
-			// 若此时用户主动滚动并触发 cancelSettleByUser，应立即中止后续 rAF 拉回并释放 anchorLock
-			act(() => {
-				scrollEl!.scrollTop = 2100;
-				cancelByUser();
-			});
-			expect(latestAnchorLock).toBe(false);
-			act(() => {
-				while (rafQueue.length > 0) rafQueue.shift()?.(32);
-			});
-			expect(scrollEl!.scrollTop).toBe(2100);
+			expect(scrollEl!.scrollTop).toBe(10 + prependCount * itemHeight);
+			expect(rafCalls).toBe(0);
+			expect(viewportMode).not.toBe("ANCHORED_PREPEND");
 		} finally {
 			globalThis.requestAnimationFrame = origRaf;
-			globalThis.cancelAnimationFrame = origCancelRaf;
 		}
 	});
 
@@ -439,127 +399,86 @@ describe("usePrependAnchor", () => {
 		expect(scrollEl!.scrollTop).toBe(120);
 	});
 
-	it("yields immediately on inertia scroll or missing anchor instead of pushing by scrollHeight delta", () => {
-		const origRaf = globalThis.requestAnimationFrame;
-		const origCancelRaf = globalThis.cancelAnimationFrame;
-		const rafQueue: FrameRequestCallback[] = [];
-		globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
-			rafQueue.push(cb);
-			return rafQueue.length;
-		}) as typeof requestAnimationFrame;
-		globalThis.cancelAnimationFrame = ((id: number) => {
-			if (id >= 1 && id <= rafQueue.length) rafQueue[id - 1] = () => {};
-		}) as typeof cancelAnimationFrame;
+	it("does not push by scrollHeight delta when all candidate anchors disappear", () => {
+		let scrollEl: HTMLDivElement | null = null;
+		let triggerPrepend!: (dropOldAnchors: boolean) => void;
 
-		try {
-			let scrollEl: HTMLDivElement | null = null;
-			let triggerPrepend!: (dropOldAnchors: boolean) => void;
-			let latestAnchorLock = false;
-			let touching = false;
-
-			function Harness() {
-				const [messages, setMessages] = useState<UiMessage[]>(() =>
-					Array.from({ length: 4 }, (_, i) => makeMsg(`old-${i}`)),
-				);
-				const [zeroHeightOld, setZeroHeightOld] = useState(false);
-				const scrollRef = useRef<HTMLDivElement | null>(null);
-				const viewportRef = useRef<ScrollViewportState>(createScrollViewportState("conv-yield"));
-				const progUntilRef = useRef(0);
-				const { capturePrependAnchor, anchorLock } = usePrependAnchor({
-					scrollRef,
-					messages,
-					visibleMessages: messages,
-					convResetKey: "conv-yield",
-					viewportRef,
-					progUntilRef,
-					isUserInteracting: () => touching,
-				});
-				latestAnchorLock = anchorLock;
-				triggerPrepend = (dropOldAnchors: boolean) => {
-					capturePrependAnchor();
-					setZeroHeightOld(dropOldAnchors);
-					setMessages((prev) => [...Array.from({ length: 6 }, (_, i) => makeMsg(`pre-${i}`)), ...prev]);
-				};
-				return createElement(
-					"div",
-					{
-						ref: (el: HTMLDivElement | null) => {
-							scrollRef.current = el;
-							scrollEl = el;
-							if (el) {
-								mockRect(el, 0, 400);
-								Object.defineProperty(el, "clientHeight", { configurable: true, get: () => 400 });
-								Object.defineProperty(el, "scrollHeight", { configurable: true, get: () => messages.length * 200 });
-							}
-						},
+		function Harness() {
+			const [messages, setMessages] = useState<UiMessage[]>(() =>
+				Array.from({ length: 4 }, (_, i) => makeMsg(`old-${i}`)),
+			);
+			const [zeroHeightOld, setZeroHeightOld] = useState(false);
+			const scrollRef = useRef<HTMLDivElement | null>(null);
+			const viewportRef = useRef<ScrollViewportState>(createScrollViewportState("conv-missing"));
+			const progUntilRef = useRef(0);
+			const { capturePrependAnchor } = usePrependAnchor({
+				scrollRef,
+				messages,
+				visibleMessages: messages,
+				convResetKey: "conv-missing",
+				viewportRef,
+				progUntilRef,
+			});
+			triggerPrepend = (dropOldAnchors: boolean) => {
+				capturePrependAnchor();
+				setZeroHeightOld(dropOldAnchors);
+				setMessages((prev) => [...Array.from({ length: 6 }, (_, i) => makeMsg(`pre-${i}`)), ...prev]);
+			};
+			return createElement(
+				"div",
+				{
+					ref: (el: HTMLDivElement | null) => {
+						scrollRef.current = el;
+						scrollEl = el;
+						if (el) {
+							mockRect(el, 0, 400);
+							Object.defineProperty(el, "clientHeight", { configurable: true, get: () => 400 });
+							Object.defineProperty(el, "scrollHeight", { configurable: true, get: () => messages.length * 200 });
+						}
 					},
-					messages.map((m, idx) =>
-						createElement(
-							"div",
-							{
-								key: m.id,
-								"data-lazy-id": m.id,
-								ref: (el: HTMLDivElement | null) => {
-									if (!el) return;
-									const h = zeroHeightOld && m.id.startsWith("old-") ? 0 : 200;
-									Object.defineProperty(el, "getBoundingClientRect", {
-										configurable: true,
-										value: () => {
-											const st = scrollRef.current?.scrollTop ?? 0;
-											const top = idx * 200 - st;
-											return {
-												top,
-												bottom: top + h,
-												left: 0,
-												right: 320,
-												width: 320,
-												height: h,
-												x: 0,
-												y: top,
-												toJSON: () => ({}),
-											};
-										},
-									});
-								},
+				},
+				messages.map((m, idx) =>
+					createElement(
+						"div",
+						{
+							key: m.id,
+							"data-lazy-id": m.id,
+							ref: (el: HTMLDivElement | null) => {
+								if (!el) return;
+								const h = zeroHeightOld && m.id.startsWith("old-") ? 0 : 200;
+								Object.defineProperty(el, "getBoundingClientRect", {
+									configurable: true,
+									value: () => {
+										const st = scrollRef.current?.scrollTop ?? 0;
+										const top = idx * 200 - st;
+										return {
+											top,
+											bottom: top + h,
+											left: 0,
+											right: 320,
+											width: 320,
+											height: h,
+											x: 0,
+											y: top,
+											toJSON: () => ({}),
+										};
+									},
+								});
 							},
-							m.id,
-						),
+						},
+						m.id,
 					),
-				);
-			}
-
-			// 场景 1：前插后所有候选锚点均高度为 0（失锚）→ 不得按 scrollHeight 差值盲推
-			act(() => {
-				root.render(createElement(Harness, { key: "missing" }));
-			});
-			scrollEl!.scrollTop = 250;
-			act(() => {
-				triggerPrepend(true);
-			});
-			expect(scrollEl!.scrollTop).toBe(250);
-			expect(latestAnchorLock).toBe(false);
-
-			// 场景 2：正常前插后用户在 rAF 期间惯性向上滑动（非缩高钳位）→ 第 1 帧立刻让权，不拉锯回弹
-			rafQueue.length = 0;
-			act(() => {
-				root.render(createElement(Harness, { key: "inertia" }));
-			});
-			scrollEl!.scrollTop = 250;
-			act(() => {
-				triggerPrepend(false);
-			});
-			expect(scrollEl!.scrollTop).toBe(250 + 6 * 200);
-			expect(latestAnchorLock).toBe(true);
-			// 惯性向上滚动了 150px（scrollHeight 未缩）
-			scrollEl!.scrollTop = 1300;
-			act(() => {
-				rafQueue.shift()?.(16);
-			});
-			expect(scrollEl!.scrollTop).toBe(1300);
-			expect(latestAnchorLock).toBe(false);
-		} finally {
-			globalThis.requestAnimationFrame = origRaf;
-			globalThis.cancelAnimationFrame = origCancelRaf;
+				),
+			);
 		}
+
+		act(() => {
+			root.render(createElement(Harness));
+		});
+		scrollEl!.scrollTop = 250;
+		act(() => {
+			triggerPrepend(true);
+		});
+		expect(scrollEl!.scrollTop).toBe(250);
 	});
 });

@@ -16,6 +16,10 @@ export const PROGRAMMATIC_SCROLL_GRACE_MS = 250;
 export const DISCLOSURE_PIN_HOLD_MS = 900;
 
 export const PRELOAD_EARLIER_THRESHOLD_PX = 400;
+/** 移动端贴顶下拉触发加载更早消息的位移阈值（px） */
+export const PULL_EARLIER_THRESHOLD_PX = 40;
+/** 桌面端贴顶后再次向上滚轮触发加载的防误触冷却（ms） */
+export const WHEEL_TOP_ARM_DELAY_MS = 180;
 
 /** 高度变化 >=1px 且变化前距底 <=60px 才补偿 scrollTop，用户在上方翻历史时保持位置不动 */
 export function shouldCompensateComposerGrowth(grew: number, list: HTMLElement, stBefore: number): boolean {
@@ -133,12 +137,15 @@ export interface UseChatScrollReturn {
 	handleWheel: (e: React.WheelEvent<HTMLDivElement>) => void;
 	handleTouchStart: (e: React.TouchEvent<HTMLDivElement>) => void;
 	handleTouchMove: (e: React.TouchEvent<HTMLDivElement>) => void;
+	handleTouchEnd: () => void;
 	handlePointerDown: (e: React.PointerEvent<HTMLDivElement>) => void;
 	onScroll: () => void;
 	/** 最近 ms 毫秒内是否发生过用户主动滚动/滑动（用于防止“回到底部”按钮在惯性停滚时误触） */
 	isRecentUserScroll: (ms?: number) => boolean;
-	/** 当前是否正处于用户触摸中（供前插结算循环及时让权） */
+	/** 当前是否正处于用户触摸中 */
 	isTouchingRef: React.MutableRefObject<boolean>;
+	/** 移动端在顶部下拉达到阈值、松手即可触发加载更早消息 */
+	pullEarlierReady: boolean;
 }
 
 /** attachGlobalScrollGuards 需要的 live ref 与回调（由 useChatScroll 传入，ref 身份全程不变） */
