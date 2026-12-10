@@ -54,6 +54,32 @@ describe("segmentStream", () => {
 		expect(s.frozen[0]).toContain("x = 1;");
 	});
 
+	it("围栏内以 ``` 开头但带信息串的行不算闭围栏", () => {
+		const text = "```js\nconst a = 1;\n```python\nstill code\n```\n\n后文";
+		const s = segmentStream(text);
+		expect(s.frozen).toEqual(["```js\nconst a = 1;\n```python\nstill code\n```"]);
+		expect(s.active).toBe("后文");
+		expect(s.inFence).toBe(false);
+	});
+
+	it("$$ 数学块内空行不切分", () => {
+		const s = segmentStream("$$\nA\n\nB\n$$\n\n尾");
+		expect(s.frozen).toEqual(["$$\nA\n\nB\n$$"]);
+		expect(s.active).toBe("尾");
+	});
+
+	it("缩进代码块内空行不切分", () => {
+		const s = segmentStream("    line1\n\n    line2\n\n后文");
+		expect(s.frozen).toEqual(["    line1\n\n    line2"]);
+		expect(s.active).toBe("后文");
+	});
+
+	it("同一引用块内空行不切分", () => {
+		const s = segmentStream("> 第一段\n\n> 第二段\n\n后文");
+		expect(s.frozen).toEqual(["> 第一段\n\n> 第二段"]);
+		expect(s.active).toBe("后文");
+	});
+
 	it("空行 + 列表标记不切分（loose list 保持编号连续）", () => {
 		const text = "1. 第一项\n\n2. 第二项\n\n3. 第三项";
 		const s = segmentStream(text);

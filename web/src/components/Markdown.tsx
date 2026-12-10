@@ -1,5 +1,7 @@
 import {
+	Children,
 	createContext,
+	isValidElement,
 	memo,
 	useContext,
 	useEffect,
@@ -7,6 +9,7 @@ import {
 	useRef,
 	useState,
 	useSyncExternalStore,
+	type CSSProperties,
 	type ReactNode,
 } from "react";
 import type { JSX } from "react";
@@ -168,7 +171,7 @@ export const MarkdownBody = memo(function MarkdownBody({
 			remarkPlugins={activeRemarks}
 			rehypePlugins={rh}
 			urlTransform={markdownFileUrlTransform}
-			components={{ pre: PreWithCopy, code: MdCode, a: MdLink, img: MdImage }}
+			components={{ pre: PreWithCopy, code: MdCode, a: MdLink, img: MdImage, table: MdTable }}
 		>
 			{processedText}
 		</ReactMarkdown>
@@ -389,6 +392,43 @@ function MdImage({ node: _node, src, alt, ...rest }: JSX.IntrinsicElements["img"
 	);
 }
 
+/** 统计表格首行的列数（用于窄屏按列数给表格设置最小宽度，避免固定布局把列压得过窄） */
+function countTableColumns(children: ReactNode): number {
+	let count = 0;
+	const visit = (nodes: ReactNode): boolean => {
+		for (const node of Children.toArray(nodes)) {
+			if (!isValidElement(node)) continue;
+			if (node.type === "tr") {
+				count = Children.toArray((node.props as { children?: ReactNode }).children).filter(
+					(cell) => isValidElement(cell) && (cell.type === "th" || cell.type === "td"),
+				).length;
+				return true;
+			}
+			if (visit((node.props as { children?: ReactNode }).children)) return true;
+		}
+		return false;
+	};
+	visit(children);
+	return count;
+}
+
+/**
+ * 表格外层统一套滚动容器：
+ * `<table>` 自身设 display:block 时，内部匿名表格会按内容收缩，流式追加内容会让
+ * 表格可视宽度不断变宽；改为外层 div 承担横向滚动，table 保持 width:100% 的稳定宽度。
+ */
+function MdTable({ node: _node, children, style, ...rest }: JSX.IntrinsicElements["table"] & { node?: unknown }) {
+	const columnCount = countTableColumns(children);
+	const tableStyle = columnCount > 0 ? ({ ...style, "--md-table-cols": String(columnCount) } as CSSProperties) : style;
+	return (
+		<div className="md-table-wrap">
+			<table {...rest} style={tableStyle}>
+				{children}
+			</table>
+		</div>
+	);
+}
+
 function PreWithCopy({ children, ...props }: JSX.IntrinsicElements["pre"]) {
 	useSyncExternalStore(subscribeFenceRegistry, getFenceRegistryVersion, getFenceRegistryVersion);
 	const lang = fenceLanguage(children);
@@ -451,6 +491,23 @@ function PlainCodeBlock({ children, ...props }: JSX.IntrinsicElements["pre"]) {
 				</pre>
 			)}
 		</div>
+	);
+}
+
+/**
+ * 流式未闭合代码块的展示：复用正式代码块外壳（头部/行号/复制），
+ * 只把开围栏那一行从代码内容里去掉，避免流式过程中闪出 ```js 字样。
+ */
+export function StreamingCodeBlock({ text }: { text: string }) {
+	const newline = text.indexOf("\n");
+	const firstLine = newline >= 0 ? text.slice(0, newline) : text;
+	const match = /^ {0,3}(?:`{3,}|~{3,})\s*([^\s`]*)/.exec(firstLine);
+	const lang = match?.[1] ?? "";
+	const code = newline >= 0 ? text.slice(newline + 1) : "";
+	return (
+		<PlainCodeBlock>
+			<code className={lang ? `language-${lang}` : undefined}>{code}</code>
+		</PlainCodeBlock>
 	);
 }
 

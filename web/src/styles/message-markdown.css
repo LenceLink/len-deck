@@ -1,3 +1,13 @@
+/* Markdown 表格统一由外层容器承担横向滚动（table 自身 display:block 会让内部匿名表格按内容收缩）。 */
+.md-table-wrap {
+	max-width: 100%;
+	overflow-x: auto;
+}
+
+.md-table-wrap > table {
+	margin: 0;
+}
+
 /* 聊天正文 Markdown 标题字号。
    浏览器对 h1–h6 的默认字号是 2em/1.5em/1.17em…，在 14px 正文里会显得异常巨大；
    这里统一按正文比例收敛，同时把首尾标题的外边距压平，避免消息开头出现大块留白。

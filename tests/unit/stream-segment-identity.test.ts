@@ -1,8 +1,13 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { StreamMarkdown } from "../../web/src/components/StreamMarkdown";
+import { loadHighlightPlugin } from "../../web/src/markdown-highlight-loader";
+
+beforeAll(async () => {
+	await loadHighlightPlugin();
+});
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -97,7 +102,8 @@ describe("stream segment identity", () => {
 		render(prefix + open);
 		const paragraph = container.querySelector("p")!;
 		const inlineCode = paragraph.querySelector("code")!;
-		expect(container.querySelector("pre code")!.textContent).toBe(open);
+		// 未闭合围栏也按正式代码块渲染：只显示代码正文，不把 ```js 当正文
+		expect(container.querySelector("pre code")!.textContent).toBe("const answer = 42;");
 
 		render(`${prefix}${open}\n\`\`\`\n\nNew tail`);
 		expect(container.querySelector("p")).toBe(paragraph);

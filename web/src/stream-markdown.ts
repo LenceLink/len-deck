@@ -4,16 +4,24 @@ interface StreamSegments {
 	inFence: boolean;
 }
 
-const FENCE_RE = /^\s{0,3}(`{3,}|~{3,})/;
+const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const LIST_RE = /^\s{0,3}(?:[-*+]|\d{1,9}[.)])\s/;
+const INDENTED_LINE = /^(?:[ \t]{2,}|\t)/;
+const QUOTE_LINE = /^[ \t]*>/;
 
 function isBlank(line: string): boolean {
 	return line.trim() === "";
 }
 
 function fenceMarker(line: string): string | null {
-	const m = FENCE_RE.exec(line);
+	const m = FENCE_LINE.exec(line);
 	return m ? m[1] : null;
+}
+
+/** 闭围栏必须与开围栏同字符、长度足够，且标记后只能有空白（` ```python ` 是代码内容，不是闭围栏） */
+function isClosingFence(line: string, fence: string): boolean {
+	const m = FENCE_LINE.exec(line);
+	return !!m && m[1][0] === fence[0] && m[1].length >= fence.length && m[2].trim() === "";
 }
 
 export function segmentStream(text: string): StreamSegments {
@@ -21,16 +29,21 @@ export function segmentStream(text: string): StreamSegments {
 	const frozen: string[] = [];
 	let current: string[] = [];
 	let fence: string | null = null;
+	let inMath = false;
 
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i];
 
 		if (fence !== null) {
-			const marker = fenceMarker(line);
-			if (marker && marker[0] === fence[0] && marker.length >= fence.length) {
-				fence = null;
-			}
+			if (isClosingFence(line, fence)) fence = null;
 			current.push(line);
+			continue;
+		}
+
+		// 独立 $$ 数学块内空行不切分，否则公式会被拆成两个半成品块
+		if (inMath) {
+			current.push(line);
+			if (line.trim() === "$$") inMath = false;
 			continue;
 		}
 
@@ -41,11 +54,22 @@ export function segmentStream(text: string): StreamSegments {
 			continue;
 		}
 
+		if (line.trim() === "$$") {
+			inMath = true;
+			current.push(line);
+			continue;
+		}
+
 		if (isBlank(line)) {
 			let j = i;
 			while (j < lines.length && isBlank(lines[j])) j++;
-			const nextIsList = j < lines.length && LIST_RE.test(lines[j]);
-			if (!nextIsList && current.length > 0) {
+			const next = j < lines.length ? lines[j] : "";
+			const nextIsList = LIST_RE.test(next);
+			const nextIsIndented = INDENTED_LINE.test(next);
+			const currentIsQuote = QUOTE_LINE.test(current[0] ?? "");
+			const nextIsQuote = QUOTE_LINE.test(next);
+			// 列表/缩进代码/同一引用块的续写保持在同一段，避免空行把结构切碎
+			if (!nextIsList && !nextIsIndented && !(currentIsQuote && nextIsQuote) && current.length > 0) {
 				frozen.push(current.join("\n"));
 				current = [];
 				continue;

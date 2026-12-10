@@ -142,6 +142,17 @@ describe("长 token 断行口径（窄屏横向溢出体检）", () => {
 		},
 	);
 
+	it("消息表格由外层容器横向滚动，table 保持稳定宽度", () => {
+		const wrap = bodyOf(".msg-text .md-table-wrap");
+		expect(wrap, ".msg-text .md-table-wrap 缺滚动容器声明").not.toBe("");
+		expect(/overflow-x\s*:\s*auto/.test(wrap), ".msg-text .md-table-wrap 缺 overflow-x: auto").toBe(true);
+
+		const table = bodyOf(".msg-text .md-table-wrap > table");
+		expect(table, ".msg-text .md-table-wrap > table 缺稳定布局声明").not.toBe("");
+		expect(/table-layout\s*:\s*fixed/.test(table), "表格必须固定列宽，避免流式内容导致列宽/表宽跳动").toBe(true);
+		expect(/width\s*:\s*100%/.test(table), "表格需占满容器宽度，避免流式过程中宽度增长").toBe(true);
+	});
+
 	it("行内 pre 文本（工具参数/工具输出/终端输出/裸 pre）自己横向滚动，不外溢", () => {
 		for (const selector of [
 			".toolcall-args pre",

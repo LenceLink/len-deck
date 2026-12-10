@@ -2,11 +2,13 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createElement } from "react";
 import { MarkdownBody } from "../../web/src/components/Markdown.js";
+import { loadHighlightPlugin } from "../../web/src/markdown-highlight-loader.js";
 import { loadMathRenderer } from "../../web/src/markdown-math-loader.js";
 import { LanguageProvider } from "../../web/src/i18n.js";
 
 beforeAll(async () => {
 	await loadMathRenderer();
+	await loadHighlightPlugin();
 });
 
 function render(text: string, rawHtml = true): string {
@@ -53,6 +55,12 @@ describe("MarkdownBody rawHtml — HTML 渲染", () => {
 		expect(html).toContain("<table");
 		expect(html).toContain("<td>1</td>");
 		expect(html).toContain("<td>2</td>");
+	});
+
+	it("markdown 表格外层包 md-table-wrap，并按列数设置稳定布局变量", () => {
+		const html = render("| a | b | c |\n|---|---|---|\n| 1 | 2 | 3 |");
+		expect(html).toContain('class="md-table-wrap"');
+		expect(html).toContain("--md-table-cols:3");
 	});
 
 	it("rawHtml=true：有序/无序列表渲染", () => {
