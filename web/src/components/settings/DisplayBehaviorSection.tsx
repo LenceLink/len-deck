@@ -384,56 +384,87 @@ export function DisplayBehaviorSection({ settings, qaModels, setPartial }: Displ
 				onToggle={() => saveSingleTildeStrikethrough(!singleTildeStrikethrough)}
 			/>
 			<div className="set-field" style={{ marginTop: 8, marginBottom: 8 }}>
-				<label className="set-field-label">聊天字号 / Font Size</label>
-				<div className="compose-toolbar" style={{ gap: 6, marginTop: 6, flexWrap: "wrap" }}>
-					{[12, 13, 14, 15, 16, 18].map((sz) => {
-						const act = chatFontSize === sz;
-						return (
-							<button
-								key={sz}
-								type="button"
-								className="token-chip"
-								style={act ? { borderColor: "var(--accent)", color: "var(--accent)", fontWeight: 600 } : undefined}
-								onClick={() => {
-									try {
-										localStorage.setItem("pi-web-ui:chat-font-size", String(sz));
-										document.documentElement.style.setProperty("--chat-font-size", `${sz}px`);
-										setChatFontSize(sz);
-										window.dispatchEvent(new Event("pi-chat-font-change"));
-									} catch {}
-								}}
-							>
-								{sz}px
-							</button>
-						);
-					})}
+				<label className="set-field-label" htmlFor="chat-font-size-range">
+					聊天正文字号 / Chat Font Size
+				</label>
+				<div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 6 }}>
+					<input
+						id="chat-font-size-range"
+						type="range"
+						min={10}
+						max={28}
+						step={1}
+						value={chatFontSize}
+						style={{ flex: 1, accentColor: "var(--accent)" }}
+						onChange={(e) => {
+							const sz = Number(e.target.value);
+							try {
+								localStorage.setItem("pi-web-ui:chat-font-size", String(sz));
+								document.documentElement.style.setProperty("--chat-font-size", `${sz}px`);
+								setChatFontSize(sz);
+								window.dispatchEvent(new Event("pi-chat-font-change"));
+							} catch {}
+						}}
+					/>
+					<output style={{ minWidth: 42, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
+						{chatFontSize}px
+					</output>
+					<button
+						type="button"
+						className="token-chip"
+						onClick={() => {
+							try {
+								localStorage.removeItem("pi-web-ui:chat-font-size");
+								document.documentElement.style.removeProperty("--chat-font-size");
+								setChatFontSize(14);
+								window.dispatchEvent(new Event("pi-chat-font-change"));
+							} catch {}
+						}}
+					>
+						重置
+					</button>
 				</div>
 			</div>
 			<div className="set-field" style={{ marginTop: 8, marginBottom: 8 }}>
-				<label className="set-field-label">界面字号 / UI Font Size</label>
-				<div className="compose-toolbar" style={{ gap: 6, marginTop: 6, flexWrap: "wrap" }}>
-					{[85, 95, 100, 110, 120, 130].map((pct) => {
-						const act = uiFontScalePct === pct;
-						return (
-							<button
-								key={pct}
-								type="button"
-								className="token-chip"
-								style={act ? { borderColor: "var(--accent)", color: "var(--accent)", fontWeight: 600 } : undefined}
-								onClick={() => {
-									try {
-										const sc = pct / 100;
-										localStorage.setItem("pi-web-ui:ui-font-scale", String(sc));
-										document.documentElement.style.setProperty("--ui-font-scale", String(sc));
-										setUiFontScalePct(pct);
-										window.dispatchEvent(new Event("pi-chat-font-change"));
-									} catch {}
-								}}
-							>
-								{pct}%
-							</button>
-						);
-					})}
+				<label className="set-field-label" htmlFor="ui-font-scale-range">
+					全局界面缩放 / UI Scale
+				</label>
+				<div style={{ display: "flex", alignItems: "center", gap: 10, marginTop: 6 }}>
+					<input
+						id="ui-font-scale-range"
+						type="range"
+						min={75}
+						max={200}
+						step={5}
+						value={uiFontScalePct}
+						style={{ flex: 1, accentColor: "var(--accent)" }}
+						onChange={(e) => {
+							const pct = Number(e.target.value);
+							try {
+								localStorage.setItem("pi-web-ui:ui-font-scale", String(pct / 100));
+								document.documentElement.style.setProperty("--ui-font-scale", String(pct / 100));
+								setUiFontScalePct(pct);
+								window.dispatchEvent(new Event("pi-chat-font-change"));
+							} catch {}
+						}}
+					/>
+					<output style={{ minWidth: 42, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
+						{uiFontScalePct}%
+					</output>
+					<button
+						type="button"
+						className="token-chip"
+						onClick={() => {
+							try {
+								localStorage.removeItem("pi-web-ui:ui-font-scale");
+								document.documentElement.style.removeProperty("--ui-font-scale");
+								setUiFontScalePct(100);
+								window.dispatchEvent(new Event("pi-chat-font-change"));
+							} catch {}
+						}}
+					>
+						重置
+					</button>
 				</div>
 			</div>
 			<ToggleRow

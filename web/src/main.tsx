@@ -191,7 +191,7 @@ try {
 } catch {}
 try {
 	const uiFontScale = Number(localStorage.getItem("pi-web-ui:ui-font-scale"));
-	if (uiFontScale >= 0.8 && uiFontScale <= 1.4) {
+	if (uiFontScale >= 0.75 && uiFontScale <= 2) {
 		document.documentElement.style.setProperty("--ui-font-scale", String(uiFontScale));
 	}
 } catch {}
