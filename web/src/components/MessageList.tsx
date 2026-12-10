@@ -27,13 +27,11 @@ import {
 	pickAlways,
 	type HeightEntry,
 } from "../lazy-window";
-import { useLazyWindowSweep } from "../hooks/useLazyWindowSweep";
 import { usePrependAnchor } from "../hooks/usePrependAnchor";
 import { SearchBar } from "./SearchBar";
 import { useChatScroll } from "./use-chat-scroll";
 import {
 	canAutoPinToBottom,
-	canRunLazySweep,
 	canTriggerPreload,
 	createScrollViewportState,
 	deriveMessageWindowConfig,
@@ -299,20 +297,8 @@ export function MessageList({
 		});
 	}, []);
 	const clusterOptions = useMemo<ClusterOptions>(() => ({ mergeTurns: true }), []);
-	const [hidden, setHidden] = useState<Set<string>>(() => {
-		if (reversePagination || liveMessages.length <= virtualMin) return new Set();
-		const always = pickAlways(liveMessages, new Map(), Math.max(ALWAYS_BUDGET, keepRecentCount * 120));
-		const init = new Set<string>();
-		for (const m of liveMessages) {
-			if (!always.has(m.id)) init.add(m.id);
-		}
-		for (const it of clusterMessages(liveMessages, clusterOptions)) {
-			if (it.type === "tool_cluster" && it.messages.every((m) => !always.has(m.id))) {
-				init.add(it.id);
-			}
-		}
-		return init;
-	});
+	// 已改用浏览器原生 CSS content-visibility: auto（触屏端 visible），不再由 JS 卸载成占位块
+	const [hidden, setHidden] = useState<Set<string>>(() => new Set());
 	const [pinned, setPinned] = useState<Set<string>>(() => new Set());
 	const heightsRef = useRef(new Map<string, number>());
 	const heightMetaRef = useRef(new Map<string, HeightEntry>());
@@ -559,9 +545,9 @@ export function MessageList({
 		});
 	}, [visibleMessages, clusterOptions, quietActive, quietStreamingId, quietStreaming, lastId]);
 
-	// 安静视图本身极小（用户消息 + 每轮一条最终回复 + 几条折叠行），关掉窗口化：
-	// 让 hidden / pinned / 测量 / 锚定那一整套机制整体绕过，而不是去和它协调。
-	const virtualOn = !reversePagination && liveMessages.length > virtualMin && !searchOpen && !quietActive;
+	// 停用 JS 懒窗口占位卸载与 useLazyWindowSweep 的 drift 补偿，统一交由 CSS content-visibility 处理，
+	// 消除上滑中途占位估算高度与真实高度差值导致的视口突跳。
+	const virtualOn = false;
 	const virtualOnRef = useRef(virtualOn);
 	virtualOnRef.current = virtualOn;
 
@@ -672,31 +658,7 @@ export function MessageList({
 		[recordMeasured],
 	);
 
-	const { scheduleSweep: rawScheduleSweep } = useLazyWindowSweep({
-		scrollRef,
-		elsRef,
-		virtualOnRef,
-		hidden: effectiveHidden,
-		hiddenRef,
-		alwaysRef,
-		fpRef,
-		stickRef,
-		anchorLockRef,
-		progUntilRef,
-		setHidden,
-		recordMeasured,
-		liveMessagesLength: liveMessages.length,
-		visibleMessagesLength: visibleMessages.length,
-		conversationId: state.conversationId,
-		sessionFile: state.sessionFile,
-		quietActive,
-		searchOpen,
-		cancelSettle,
-	});
-	const scheduleSweep = useCallback(() => {
-		if (!canRunLazySweep(viewportRef.current)) return;
-		rawScheduleSweep();
-	}, [rawScheduleSweep]);
+	const scheduleSweep = useCallback(() => {}, []);
 
 	const attachEl = useCallback((el: HTMLDivElement | null) => {
 		if (el) elsRef.current.set(el.dataset.lazyId ?? "", el);

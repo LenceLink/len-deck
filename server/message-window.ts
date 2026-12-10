@@ -1,12 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { ServerMessage, UiMessage } from "./protocol.js";
 
-export const DEFAULT_HISTORY_WINDOW = 100;
-export const DEFAULT_HISTORY_CHARS = 500_000;
-export const DEFAULT_HISTORY_PAGE = 30;
+export const DEFAULT_HISTORY_WINDOW = 300;
+export const DEFAULT_HISTORY_CHARS = 1_500_000;
+export const DEFAULT_HISTORY_PAGE = 60;
 export const MOBILE_VIEWPORT_MAX_WIDTH = 768;
-export const MOBILE_HISTORY_WINDOW = 100;
-export const MOBILE_HISTORY_CHARS = 300_000;
+export const MOBILE_HISTORY_WINDOW = 250;
+export const MOBILE_HISTORY_CHARS = 900_000;
 const MAX_PAGE = 2000;
 const MAX_CACHED_CONVERSATIONS = 64;
 
