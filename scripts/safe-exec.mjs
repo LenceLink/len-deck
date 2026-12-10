@@ -282,8 +282,14 @@ async function killTree(pid) {
 		await cachedKillTree(pid);
 	} catch (error) {
 		// 单源在 server/process-utils.ts（Win: taskkill /T /F，Posix: kill(-pgid)）。
-		// 走到这里说明本机 Node 无法加载 .ts（< 22.18）：退化为单进程 SIGKILL，并明确告警，别默默降级。
-		console.error(`[safe-exec] 无法加载进程树杀手（${error?.message ?? error}），降级为单进程 SIGKILL`);
+		// 走到这里说明本机 Node 无法加载 .ts（类型擦除未开启）：Posix 上子进程是 detached 的进程组组长，
+		// 必须先按进程组杀一次，只杀单进程会把孙进程留成孤儿（--kill 后进程树清不空）。
+		console.error(`[safe-exec] 无法加载进程树杀手（${error?.message ?? error}），降级为进程组 + 单进程 SIGKILL`);
+		if (process.platform !== "win32") {
+			try {
+				process.kill(-pid, "SIGKILL");
+			} catch {}
+		}
 		try {
 			process.kill(pid, "SIGKILL");
 		} catch {}
