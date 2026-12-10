@@ -10888,9 +10888,9 @@
 		position: fixed;
 		padding: 6px 10px;
 		border-radius: 8px;
-		background: var(--bg-elevated, var(--surface));
+		background: var(--bg-elev, var(--bg));
 		border: 1px solid var(--border);
-		box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+		box-shadow: 0 8px 24px rgb(0 0 0 / 28%);
 		color: var(--text);
 		font-size: calc(12px * var(--ui-font-scale, 1));
 		font-variant-numeric: tabular-nums;
