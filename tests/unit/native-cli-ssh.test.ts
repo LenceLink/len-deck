@@ -131,8 +131,13 @@ describe("SSH CLI terminal lifecycle", () => {
 					}),
 			);
 			const tm = manager(ownerKind);
+			// findTerminalManager 会读 `this.conv`（活动会话守卫）：补一个真实的活动会话夹具，
+			// 让 ownerKind 路由仍走生产实现，而不是绕开守卫。
+			const conv = { id: "remote", cwd, messages: [], terminals: tm };
 			const cs = fakeClientSession({
 				userTerminals: tm,
+				activeId: "remote",
+				convs: new Map([["remote", conv]]),
 				getTerminalManager: () => tm,
 				getTerminalCwd: () => cwd,
 				getNativeCliConversation: () => ({ terminalId: "cli", config }),
