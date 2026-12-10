@@ -294,9 +294,10 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				touchLastYRef.current = e.touches[0].clientY;
 				// 对齐 handleWheel：仅当起点内层容器自身可滚动且尚未到顶时交给内层消费
 				touchInnerElRef.current = isScrollableInnerTarget(e.target);
+				onUserScroll?.();
 			}
 		},
-		[clearScrollTimers],
+		[clearScrollTimers, onUserScroll],
 	);
 
 	const handleTouchMove = useCallback(
@@ -754,5 +755,6 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		handlePointerDown,
 		onScroll,
 		isRecentUserScroll,
+		isTouchingRef,
 	};
 }

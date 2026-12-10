@@ -364,6 +364,8 @@ export function MessageList({
 		}
 	}
 	const visibleMessages = windowStartIdx > 0 ? messages.slice(windowStartIdx) : messages;
+	// 保存 useChatScroll 返回的 isTouchingRef 引用，供 usePrependAnchor 在 rAF 中实时读取触摸态
+	const userTouchingRefHolder = useRef<React.MutableRefObject<boolean> | null>(null);
 	const {
 		pendingAnchorRef,
 		anchorLock,
@@ -380,6 +382,7 @@ export function MessageList({
 		convResetKey: `${convKey}:${preview ? "1" : "0"}`,
 		viewportRef,
 		progUntilRef,
+		isUserInteracting: () => Boolean(userTouchingRefHolder.current?.current),
 	});
 
 	if (prevPagingConvKeyRef.current !== convKey || previewHandoff) {
@@ -866,6 +869,7 @@ export function MessageList({
 		handlePointerDown,
 		onScroll: rawOnScroll,
 		isRecentUserScroll,
+		isTouchingRef,
 	} = useChatScroll({
 		scrollRef,
 		contentRef,
@@ -895,6 +899,7 @@ export function MessageList({
 		scheduleSweep,
 		userPromptNonce,
 	});
+	userTouchingRefHolder.current = isTouchingRef;
 	const [scrollBottomNonce, setScrollBottomNonce] = useState(0);
 	// 工作小窗内部滚动脱离底部的聚类 ID 集合：任一存在时都要显示外层「回到底部」浮标
 	const [workAwayClusterIds, setWorkAwayClusterIds] = useState<ReadonlySet<string>>(() => new Set());

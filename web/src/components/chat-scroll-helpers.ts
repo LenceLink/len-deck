@@ -137,6 +137,8 @@ export interface UseChatScrollReturn {
 	onScroll: () => void;
 	/** 最近 ms 毫秒内是否发生过用户主动滚动/滑动（用于防止“回到底部”按钮在惯性停滚时误触） */
 	isRecentUserScroll: (ms?: number) => boolean;
+	/** 当前是否正处于用户触摸中（供前插结算循环及时让权） */
+	isTouchingRef: React.MutableRefObject<boolean>;
 }
 
 /** attachGlobalScrollGuards 需要的 live ref 与回调（由 useChatScroll 传入，ref 身份全程不变） */
