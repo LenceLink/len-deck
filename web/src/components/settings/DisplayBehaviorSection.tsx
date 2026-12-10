@@ -406,12 +406,22 @@ export function DisplayBehaviorSection({ settings, qaModels, setPartial }: Displ
 							} catch {}
 						}}
 					/>
-					<output style={{ minWidth: 42, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
+					<output
+						style={{
+							width: 56,
+							flexShrink: 0,
+							textAlign: "right",
+							fontSize: 13,
+							fontVariantNumeric: "tabular-nums",
+							whiteSpace: "nowrap",
+						}}
+					>
 						{chatFontSize}px
 					</output>
 					<button
 						type="button"
 						className="token-chip"
+						style={{ flexShrink: 0, fontSize: 12 }}
 						onClick={() => {
 							try {
 								localStorage.removeItem("pi-web-ui:chat-font-size");
@@ -437,7 +447,7 @@ export function DisplayBehaviorSection({ settings, qaModels, setPartial }: Displ
 						max={200}
 						step={5}
 						value={uiFontScalePct}
-						style={{ flex: 1, accentColor: "var(--accent)" }}
+						style={{ flex: 1, minWidth: 0, accentColor: "var(--accent)" }}
 						onChange={(e) => {
 							const pct = Number(e.target.value);
 							try {
@@ -448,12 +458,22 @@ export function DisplayBehaviorSection({ settings, qaModels, setPartial }: Displ
 							} catch {}
 						}}
 					/>
-					<output style={{ minWidth: 42, textAlign: "right", fontVariantNumeric: "tabular-nums" }}>
+					<output
+						style={{
+							width: 56,
+							flexShrink: 0,
+							textAlign: "right",
+							fontSize: 13,
+							fontVariantNumeric: "tabular-nums",
+							whiteSpace: "nowrap",
+						}}
+					>
 						{uiFontScalePct}%
 					</output>
 					<button
 						type="button"
 						className="token-chip"
+						style={{ flexShrink: 0, fontSize: 12 }}
 						onClick={() => {
 							try {
 								localStorage.removeItem("pi-web-ui:ui-font-scale");
