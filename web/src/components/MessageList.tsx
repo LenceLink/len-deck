@@ -1046,7 +1046,7 @@ export function MessageList({
 				onSelect={pauseForSelection}
 			/>
 			<div
-				className={`messages${searchOpen || anchorLock || state.isStreaming ? "" : stickBottom && !escapedRef.current ? "" : " anchor-live"}`}
+				className={`messages${searchOpen || anchorLock || state.isStreaming || !escapedRef.current ? "" : " anchor-live"}`}
 				ref={scrollRef}
 				onScroll={onScroll}
 				onWheel={handleWheel}

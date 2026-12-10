@@ -186,7 +186,10 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				!force && !isPendingOldReply && !isReplyExemptFromStop(fsm, finalId)
 					? computeFinalReplyPinTop(el, finalId)
 					: null;
-			writeProgrammaticScrollTop(el, progUntilRef, stopTop ?? el.scrollHeight, PROGRAMMATIC_SCROLL_GRACE_MS);
+			const targetTop = stopTop ?? Math.max(0, el.scrollHeight - el.clientHeight);
+			if (Math.abs(el.scrollTop - targetTop) >= 1) {
+				writeProgrammaticScrollTop(el, progUntilRef, stopTop ?? el.scrollHeight, PROGRAMMATIC_SCROLL_GRACE_MS);
+			}
 			prevStRef.current = el.scrollTop;
 			prevScrollHeightRef.current = el.scrollHeight;
 			// 超长回复停靠只做纯位置钳制（切入 pinned-reply-top），若后续出现 toolCall 导致 stopTop 回到 null，自动回 stick-bottom
@@ -460,7 +463,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	]);
 
 	const wasStreamingRef = useRef(!!isStreaming);
-	useEffect(() => {
+	useLayoutEffect(() => {
 		const was = wasStreamingRef.current;
 		wasStreamingRef.current = !!isStreaming;
 		const fsm = readFsm();
@@ -476,13 +479,11 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			return;
 		}
 		if (was && !isStreaming && isFsmAutoFollowing(fsm)) {
-			const snap = () => {
-				if (scrollRef.current && isFsmAutoFollowing(readFsm())) {
-					dispatchFsm({ type: "STREAM_END_SNAP" });
-					pinToBottom();
-				}
-			};
-			requestAnimationFrame(() => requestAnimationFrame(snap));
+			// 在浏览器首帧绘制前同步对齐，避免流式结束瞬间上方工作块收起或底部元素变化导致先闪 2 帧再拉回
+			if (scrollRef.current && isFsmAutoFollowing(readFsm())) {
+				dispatchFsm({ type: "STREAM_END_SNAP" });
+				pinToBottom();
+			}
 		}
 	}, [isStreaming, jumpTarget, urlJumpMessageId, scrollToBottomInternal, pinToBottom, scrollRef, readFsm, dispatchFsm]);
 
