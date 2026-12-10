@@ -1597,7 +1597,7 @@ export function App() {
 																<button
 																	type="button"
 																	className="plan-board-iconbtn"
-																	title="打开后台任务详情与实时日志"
+																	title={t("bgTaskOpenDetail")}
 																	onClick={(e) => {
 																		e.stopPropagation();
 																		appModalActions.setBgTasksOpen(true);
@@ -1644,7 +1644,7 @@ export function App() {
 																				border: "1px solid rgba(56, 189, 248, 0.25)",
 																				cursor: "pointer",
 																			}}
-																			title="点击查看完整命令与实时日志"
+																			title={t("bgTaskCommandTip")}
 																		>
 																			<div style={{ flex: "1 1 180px", minWidth: 0, paddingRight: 10 }}>
 																				<div style={{ display: "flex", alignItems: "flex-start", gap: 6, minWidth: 0 }}>
@@ -1684,7 +1684,7 @@ export function App() {
 																						}}
 																					>
 																						{job.originTitle || job.origin
-																							? `[会话: ${job.originTitle || job.origin?.slice(-8)}] `
+																							? `${t("bgTaskOriginLabel", { title: job.originTitle || job.origin?.slice(-8) || "" })} `
 																							: ""}
 																						{job.taskId ? `[${job.taskId.split("/").pop()}] ` : ""}
 																						{job.command || ""}
@@ -1705,7 +1705,11 @@ export function App() {
 																						type="button"
 																						className="plan-board-iconbtn"
 																						style={{ width: "auto", padding: "0 6px", fontSize: 11, fontWeight: 600 }}
-																						title={`切换到所属会话${job.originTitle ? `：${job.originTitle}` : ""}`}
+																						title={
+																							job.originTitle
+																								? t("bgTaskSwitchToOriginWithTitle", { title: job.originTitle })
+																								: t("bgTaskSwitchToOrigin")
+																						}
 																						onClick={(e) => {
 																							e.stopPropagation();
 																							if (job.originCwd && job.originCwd !== chat.state?.cwd) {
