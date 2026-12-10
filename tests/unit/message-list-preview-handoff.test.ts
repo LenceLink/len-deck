@@ -104,9 +104,10 @@ afterEach(() => {
 const total = (m: Map<string, number>) => [...m.values()].reduce((a, b) => a + b, 0);
 
 describe("MessageList preview → snapshot handoff", () => {
-	it("同 key 交接：尾部预览消息节点原地保留，更早消息按占位预置", () => {
+	it("同 key 交接：尾部预览消息节点原地保留，更早消息补齐后不重挂", () => {
 		const all = Array.from({ length: 100 }, (_, i) => msg(i));
 		const tail = all.slice(-16);
+		const earlier = all.slice(0, all.length - tail.length);
 		render(tail, true);
 		const lastNode = container.querySelector('[data-msg-id="a-99"]');
 		expect(lastNode).not.toBeNull();
@@ -118,8 +119,10 @@ describe("MessageList preview → snapshot handoff", () => {
 		expect(total(lifecycle.unmounts)).toBe(0);
 		for (const m of tail) expect(lifecycle.mounts.get(m.id)).toBe(1);
 		expect(container.querySelector('[data-msg-id="a-99"]')).toBe(lastNode);
-		const earlierMounted = all.slice(0, 84).filter((m) => (lifecycle.mounts.get(m.id) ?? 0) > 0).length;
-		expect(earlierMounted).toBeLessThan(84);
+		// JS 懒窗口占位已停用（MessageList 的 virtualOn=false，滚动跳过渲染交给 CSS content-visibility），
+		// 所以更早的消息一律以真实节点补齐：这里守「补齐而非重挂」——每条只挂载一次、无占位节点。
+		expect(earlier.every((m) => lifecycle.mounts.get(m.id) === 1)).toBe(true);
+		expect(container.querySelectorAll(".msg-lazy-ph").length).toBe(0);
 	});
 
 	it("对照：换 key（旧行为）会整列卸载重挂", () => {

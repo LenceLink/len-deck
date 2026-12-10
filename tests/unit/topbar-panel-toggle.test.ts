@@ -273,7 +273,20 @@ describe("TopBar 面板抽屉按钮的视图门禁", () => {
 		expect(opened).toEqual(["left", "right"]);
 	});
 
-	for (const view of ["terminal", "git", "plugin:demo-mailbox"] as const) {
+	// 抽屉开关门禁：chat / terminal / git 三个视图都保留左右两个按钮（7c2021e9 起终端与 Git 视图不再丢抽屉入口）
+	for (const view of ["terminal", "git"] as const) {
+		it(`${view} 视图：保留左右两个抽屉按钮，点击按对应侧打开抽屉`, () => {
+			const { container, opened } = mount(view);
+			const toggles = Array.from(container.querySelectorAll<HTMLButtonElement>("button.panel-toggle"));
+			expect(toggles.length).toBe(2);
+			act(() => toggles[0].click());
+			act(() => toggles[1].click());
+			expect(opened).toEqual(["left", "right"]);
+		});
+	}
+
+	// canvas 与插件视图没有左右抽屉可开，按钮必须彻底不渲染
+	for (const view of ["canvas", "plugin:demo-mailbox"] as const) {
 		it(`${view} 视图：不渲染面板抽屉按钮`, () => {
 			const { container, opened } = mount(view);
 			expect(container.querySelectorAll("button.panel-toggle").length).toBe(0);
