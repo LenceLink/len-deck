@@ -471,16 +471,29 @@ export function getAgyTranscriptFingerprint(convId: string): AgyTranscriptFinger
 	};
 }
 
+const TRANSCRIPT_STEPS_CACHE_MAX = 12;
+const transcriptStepsCache = new Map<string, { fingerprint: string; steps: AgyTranscriptStep[] }>();
+
 /**
- * 读取并按 step_index 去重排序的 transcript 步骤列表；若存在被截断字段则按需从 transcript_full.jsonl 补全
+ * 读取并按 step_index 去重排序的 transcript 步骤列表；若存在被截断字段则按需从 transcript_full.jsonl 补全。
+ * 按 logPath + 文件指纹（mtimeMs + size）做小容量 LRU 缓存，避免同一次同步内多次重复全量读盘与解析。
  */
 function readAgyTranscriptSteps(convId: string): AgyTranscriptStep[] {
-	const logPath = getAgyTranscriptPath(convId);
-	if (!logPath || !existsSync(logPath)) return [];
+	const fp = getAgyTranscriptFingerprint(convId);
+	if (!fp) return [];
+	const cached = transcriptStepsCache.get(fp.logPath);
+	if (cached && cached.fingerprint === fp.fingerprint) {
+		// 命中时刷新 LRU 顺序，并返回浅拷贝数组防止调用方原地修改污染缓存
+		transcriptStepsCache.delete(fp.logPath);
+		transcriptStepsCache.set(fp.logPath, cached);
+		return cached.steps.slice();
+	}
+	const logPath = fp.logPath;
 	let raw = "";
 	try {
 		raw = readFileSync(logPath, "utf-8");
 	} catch {
+		transcriptStepsCache.delete(logPath);
 		return [];
 	}
 	const seenStepMap = new Map<number | string, AgyTranscriptStep>();
@@ -543,7 +556,14 @@ function readAgyTranscriptSteps(convId: string): AgyTranscriptStep[] {
 			} catch {}
 		}
 	}
-	return [...seenStepMap.values()].sort((a, b) => (a.step_index ?? 0) - (b.step_index ?? 0));
+	const steps = [...seenStepMap.values()].sort((a, b) => (a.step_index ?? 0) - (b.step_index ?? 0));
+	transcriptStepsCache.delete(logPath);
+	transcriptStepsCache.set(logPath, { fingerprint: fp.fingerprint, steps });
+	if (transcriptStepsCache.size > TRANSCRIPT_STEPS_CACHE_MAX) {
+		const oldestKey = transcriptStepsCache.keys().next().value;
+		if (oldestKey !== undefined) transcriptStepsCache.delete(oldestKey);
+	}
+	return steps.slice();
 }
 
 export interface FindAgyTurnWatermarkOptions {
