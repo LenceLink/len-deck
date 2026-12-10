@@ -3,7 +3,7 @@ import type { ServerMessage, UiMessage } from "./protocol.js";
 
 export const DEFAULT_HISTORY_WINDOW = 300;
 export const DEFAULT_HISTORY_CHARS = 1_500_000;
-export const DEFAULT_HISTORY_PAGE = 60;
+export const DEFAULT_HISTORY_PAGE = 200;
 export const MOBILE_VIEWPORT_MAX_WIDTH = 768;
 export const MOBILE_HISTORY_WINDOW = 250;
 export const MOBILE_HISTORY_CHARS = 900_000;
