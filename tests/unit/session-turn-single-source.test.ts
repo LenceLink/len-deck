@@ -64,8 +64,9 @@ describe("session-turns 是唯一喂轮出口（#958）", () => {
 
 	it("Conversation.session 是 runtime.session 的只读投影（禁再长出可赋值的会话字段）", () => {
 		const service = readFileSync(join(SERVER, "agent-service.ts"), "utf8");
-		// 接口层：readonly —— 赋值在编译期就是错。
-		expect(service).toContain("readonly session: AgentSession;");
+		// 接口层声明已拆到 contracts/agent-contracts.ts（仍是唯一事实源）：readonly —— 赋值在编译期就是错。
+		const contracts = readFileSync(join(SERVER, "contracts", "agent-contracts.ts"), "utf8");
+		expect(contracts).toContain("readonly session: AgentSession;");
 		// 实现层：对象字面量里必须是读 `this.runtime.session` 的 getter（不能闭包捕获局部 runtime，
 		// 否则 force reset 换 runtime 后拿到的还是旧会话）。
 		const makeConversation = service.slice(service.indexOf("private makeConversation("));

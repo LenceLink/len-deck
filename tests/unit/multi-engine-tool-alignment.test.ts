@@ -36,22 +36,24 @@ describe("multi-engine tool alignment", () => {
 		return { cwd, agentDir };
 	}
 
-	it("AgyAcpDriver injects enabled MCP servers for normal mode and skips quick-ask mode", () => {
+	// 14f910b8：pi 侧 MCP 配置不再转发给外部 CLI 引擎（各引擎加载自身原生配置），两种模式都应返回空。
+	it("AgyAcpDriver 不再转发 pi 侧 MCP 配置（normal 与 quick-ask 都为空）", () => {
 		const { cwd, agentDir } = createMcpFixture();
 		const normal = new AgyAcpDriver(cwd, { agentDir });
 		const normalServers = (normal as unknown as { getMcpServers: () => Array<{ name: string }> }).getMcpServers();
-		expect(normalServers.map((s) => s.name)).toEqual(["demo_http", "demo_stdio"]);
+		expect(normalServers).toEqual([]);
 
 		const quick = new AgyAcpDriver(cwd, { agentDir, extraArgs: ["--agent", "quick-ask"], quickAskDir: cwd });
 		const quickServers = (quick as unknown as { getMcpServers: () => Array<{ name: string }> }).getMcpServers();
 		expect(quickServers).toEqual([]);
 	});
 
-	it("CodebuddyAcpDriver injects enabled MCP servers from agentDir/project mcp.json", () => {
+	// 同上：外部引擎不再接收 pi 侧 MCP 配置。
+	it("CodebuddyAcpDriver 不再转发 pi 侧 MCP 配置", () => {
 		const { cwd, agentDir } = createMcpFixture();
 		const driver = new CodebuddyAcpDriver(cwd, { agentDir });
 		const servers = (driver as unknown as { getMcpServers: () => Array<{ name: string }> }).getMcpServers();
-		expect(servers.map((s) => s.name)).toEqual(["demo_http", "demo_stdio"]);
+		expect(servers).toEqual([]);
 	});
 
 	it("isBotToolHighPrivilege aligns all high-risk browser/phone/eval tools", () => {

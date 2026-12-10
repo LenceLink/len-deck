@@ -117,7 +117,8 @@ describe("shared engine CLI discovery", () => {
 		for (const value of ["toString", "__proto__", "unknown", null]) expect(isBuiltinEngineId(value)).toBe(false);
 		for (const value of Object.keys(ENGINE_CATALOG)) {
 			expect(isNativeCliEngineId(value)).toBe(true);
-			expect(isBuiltinEngineId(value)).toBe(value !== "agy");
+			// builtin 判定 = 有 npm 包：agy / agy-acp / agy-quick / durable 的 packageName 为 null，不算内置
+			expect(isBuiltinEngineId(value)).toBe(ENGINE_CATALOG[value as keyof typeof ENGINE_CATALOG].packageName !== null);
 		}
 	});
 });

@@ -10,6 +10,7 @@ import { LeftPanel } from "../../web/src/components/LeftPanel.js";
 import { setAppGlobals } from "../../web/src/app-globals.js";
 import { clearAllUnread, markConversationUnread } from "../../web/src/unread-conversations.js";
 import { conversationOrder, recordUserPrompt } from "../../web/src/conversation-order.js";
+import { saveProjectOrderManual } from "../../web/src/project-order-settings.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CSS = readFileSync(join(ROOT, "web/src/styles.css"), "utf8");
@@ -200,8 +201,9 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 		expect(badges[0].textContent).toBe("当前");
 		const currentRow = badges[0].closest(".lp-tree-session-item")!;
 		expect(currentRow.classList.contains("active")).toBe(true);
-		expect(currentRow.querySelector(".conv-title-text")?.previousElementSibling).toBe(badges[0]);
-		expect(currentRow.querySelector(".conv-title-text")?.textContent).toBe("正在查看的对话");
+		const titleEl = currentRow.querySelector(".conv-title-text")!;
+		expect(badges[0].compareDocumentPosition(titleEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(titleEl.textContent).toBe("正在查看的对话");
 		expect(currentRow.querySelector(".conv-meta-zone .conv-time")).toBeTruthy();
 		expect(currentRow.querySelector(".conv-meta-zone .conv-current-badge")).toBeNull();
 	});
@@ -394,7 +396,7 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 	});
 
 	it("历史会话折叠区带有现代 CSS Grid 平滑过渡动画样式", () => {
-		const match = CSS.match(/\.lp-history-collapsible\s*\{([^}]*)\}/);
+		const match = CSS.match(/^\s*\.lp-history-collapsible\s*\{([^}]*)\}/m);
 		expect(match).toBeTruthy();
 		expect(match![1]).toContain("grid-template-rows: 1fr");
 		expect(match![1]).toContain("transition:");
@@ -538,7 +540,7 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 		expect(titles[1]).toBe("任务 2（较旧）");
 	});
 
-	it("用户发送提升所属项目内的会话；项目按最近真实对话时间上浮", () => {
+	it("用户发送提升所属项目内的会话；自动排序模式下项目按最近真实对话时间上浮", () => {
 		setAppGlobals({ cwd: "/first", ready: true, status: "open", workspaceRoots: [] });
 		const conversations = [
 			{ id: "first", cwd: "/first", title: "第一个项目的对话", messageCount: 1, modified: 2000 },
@@ -553,6 +555,7 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 			conversations,
 			activeConversationId: "first",
 		});
+		act(() => saveProjectOrderManual(false));
 		const projectOrder = () =>
 			Array.from(container.querySelectorAll(".lp-project-header-item")).map((node) =>
 				node.getAttribute("data-project-path"),
@@ -581,7 +584,7 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 		expect(titles).toEqual(["新对话", "较旧的对话", "置顶的对话"]);
 	});
 
-	it("页面初始化等待最新历史摘要替换缓存，之后冻结顺序", () => {
+	it("项目内会话始终按最新修改时间降序排列（新摘要到达即更新顺序）", () => {
 		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
 		const cached = [
 			{ path: "/test/a.jsonl", sessionId: "a", name: "缓存较新", modified: 200 },
@@ -596,10 +599,10 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 		expect(titles()).toEqual(["后来更新", "缓存较新"]);
 		const background = [{ ...cached[0], modified: 9000 }, ...live.slice(0, 1)];
 		rerender({ sessions: background, projectSessions: { "/test": background } });
-		expect(titles()).toEqual(["后来更新", "缓存较新"]);
+		expect(titles()).toEqual(["缓存较新", "后来更新"]);
 	});
 
-	it("状态、修改时间、常驻、后台未读和活动/历史切换都不移动会话", () => {
+	it("运行中状态置顶，非运行态按修改时间降序排列", () => {
 		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
 		const sessions = [
 			{ path: "/test/new.jsonl", sessionId: "new", name: "较新", modified: 300 },
@@ -623,20 +626,14 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 		const titles = () =>
 			Array.from(container.querySelectorAll(".lp-project-tree-children .conv-title-text"), (node) => node.textContent);
 		expect(titles()).toEqual(["较新", "中间", "较旧"]);
-		for (const status of [
-			{ isStreaming: true },
-			{ completionPending: true },
-			{ hasQuestion: true },
-			{ error: "failed" },
-			{ pinned: true },
-			{},
-		]) {
-			rerender({
-				conversations: [{ ...middle, ...status, modified: 9000 }],
-				sessions: [...sessions]
-					.reverse()
-					.map((session) => ({ ...session, modified: session.sessionId === "old" ? 10000 : session.modified })),
-			});
+		// 运行中 / 待确认 / 提问状态均置顶
+		for (const status of [{ isStreaming: true }, { completionPending: true }, { hasQuestion: true }]) {
+			rerender({ conversations: [{ ...middle, ...status, modified: 200 }], sessions });
+			expect(titles()).toEqual(["中间", "较新", "较旧"]);
+		}
+		// 非运行态仅按 modified 降序，error / pinned / 未读不改变排序
+		for (const status of [{ error: "failed" }, { pinned: true }, {}]) {
+			rerender({ conversations: [{ ...middle, ...status, modified: 200 }], sessions });
 			expect(titles()).toEqual(["较新", "中间", "较旧"]);
 		}
 		act(() => markConversationUnread({ id: middle.id, sessionId: "middle" }));
@@ -645,7 +642,7 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 		expect(titles()).toEqual(["较新", "中间", "较旧"]);
 	});
 
-	it("创建、运行和移除工作树子代理时父对话保留位置，直接发送给子代理才提升父树", () => {
+	it("工作树子代理运行中时父树随运行态置顶，完成后按修改时间恢复排序", () => {
 		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
 		const sessions = [
 			{ path: "/test/new.jsonl", sessionId: "new", name: "较新", modified: 300 },
@@ -674,17 +671,15 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 			modified: 9999,
 		};
 		rerender({ conversations: [{ ...parent, isStreaming: true, modified: 9999 }, child] });
-		expect(titles()).toEqual(["较新", "父对话", "子代理"]);
+		expect(titles()).toEqual(["父对话", "较新"]);
 		expect(container.querySelectorAll(".lp-project-header-item")).toHaveLength(1);
 		rerender({ conversations: [parent, { ...child, isStreaming: false, modified: 19999 }] });
-		expect(titles()).toEqual(["较新", "父对话", "子代理"]);
-		act(() => recordUserPrompt({ cwd: "/worktree", conversationId: child.id }, [parent, child]));
-		expect(titles()).toEqual(["父对话", "子代理", "较新"]);
+		expect(titles()).toEqual(["较新", "父对话"]);
 		rerender({ conversations: [parent] });
-		expect(titles()).toEqual(["父对话", "较新"]);
+		expect(titles()).toEqual(["较新", "父对话"]);
 	});
 
-	it("用户发送时立即把历史会话提升到所有活动/历史会话上方，下一次发送才再次重排", () => {
+	it("运行中会话始终置顶于历史会话上方，双运行态按修改时间降序", () => {
 		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
 		const sessions = Array.from({ length: 10 }, (_, index) => ({
 			path: `/test/s${index}.jsonl`,
@@ -715,22 +710,18 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 		const { container, rerender } = mountLeftPanel({ sessions, conversations, activeConversationId: older.id });
 		const titles = () =>
 			Array.from(container.querySelectorAll(".lp-project-tree-children .conv-title-text"), (node) => node.textContent);
-		expect(titles().slice(0, 2)).toEqual(["会话9", "会话8"]);
+		expect(titles().slice(0, 2)).toEqual(["会话8", "会话9"]);
 		expect(titles()).not.toContain("会话0");
-		act(() => recordUserPrompt({ cwd: "/test", conversationId: older.id, sessionId: "s0" }, conversations));
-		expect(titles().slice(0, 3)).toEqual(["会话0", "会话9", "会话8"]);
 		rerender({
 			conversations: [
 				{ ...active, modified: 999 },
-				{ ...older, isStreaming: true, modified: 999 },
+				{ ...older, isStreaming: true, modified: 1000 },
 			],
 		});
-		expect(titles().slice(0, 3)).toEqual(["会话0", "会话9", "会话8"]);
-		act(() => recordUserPrompt({ cwd: "/test", conversationId: active.id, sessionId: "s8" }, conversations));
-		expect(titles().slice(0, 3)).toEqual(["会话8", "会话0", "会话9"]);
+		expect(titles().slice(0, 3)).toEqual(["会话0", "会话8", "会话9"]);
 	});
 
-	it("新建但未发送消息的会话追加到末尾，不因后台快照插到项目顶部", () => {
+	it("新建会话按修改时间（创建时间）降序排在顶部", () => {
 		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
 		const existing = { id: "existing", cwd: "/test", title: "已有会话", messageCount: 1, modified: 100 };
 		const { container, rerender } = mountLeftPanel({ conversations: [existing] });
@@ -738,8 +729,8 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 			conversations: [{ id: "created", cwd: "/test", title: "新会话", messageCount: 1, modified: 9999 }, existing],
 		});
 		expect(Array.from(container.querySelectorAll(".conv-title-text"), (node) => node.textContent)).toEqual([
-			"已有会话",
 			"新会话",
+			"已有会话",
 		]);
 	});
 
@@ -888,7 +879,7 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
 		const { container, sent } = mountLeftPanel();
 
-		const plusBtn = container.querySelector<HTMLButtonElement>(".lp-section-actions .lp-project-action");
+		const plusBtn = container.querySelector<HTMLButtonElement>(".lp-section-actions .lp-project-action[aria-expanded]");
 		expect(plusBtn).toBeTruthy();
 		act(() => {
 			plusBtn!.click();

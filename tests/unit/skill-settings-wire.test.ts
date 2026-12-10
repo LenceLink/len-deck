@@ -21,7 +21,8 @@ describe("Skill 技能市场消息分发与清单体检", () => {
 
 		const handled = handleSettingsMessage(msg, mockSession);
 		expect(handled).toBe(true);
-		expect(installSkill).toHaveBeenCalledWith("code-review", "global", msg.content);
+		// 签名新增可选 engine 参数，dispatch 层显式传 undefined
+		expect(installSkill).toHaveBeenCalledWith("code-review", "global", msg.content, undefined);
 	});
 
 	it("分发 uninstall_skill 消息", () => {
@@ -38,7 +39,7 @@ describe("Skill 技能市场消息分发与清单体检", () => {
 
 		const handled = handleSettingsMessage(msg, mockSession);
 		expect(handled).toBe(true);
-		expect(uninstallSkill).toHaveBeenCalledWith("code-review", "project");
+		expect(uninstallSkill).toHaveBeenCalledWith("code-review", "project", undefined);
 	});
 
 	it("PUBLIC_SKILLS 目录清单规范性校验", () => {

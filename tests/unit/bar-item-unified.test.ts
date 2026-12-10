@@ -240,7 +240,7 @@ describe("上下左右四栏通用 BarItem 渲染测试", () => {
 		const costWrap = container.querySelector('[data-bar-item="host:cost"]');
 		expect(costWrap).not.toBeNull();
 		expect(costWrap?.textContent).toContain("$");
-		expect(costWrap?.textContent).toContain("0.012");
+		expect(costWrap?.textContent).toContain("$0.01");
 		act(() => root.unmount());
 		container.remove();
 
@@ -455,7 +455,7 @@ describe("上下左右四栏通用 BarItem 渲染测试", () => {
 		expect(css).toMatch(/\.side-dock\s+\.bar-item-text\s*\{[^}]*display:\s*none;/);
 		expect(css).toMatch(/\.bar-item\s*\{[^}]*border:\s*1px\s*solid\s*transparent/);
 		expect(css).toMatch(/\.bar-item\s*\{[^}]*border-radius:\s*7px/);
-		expect(css).toMatch(/\.statusbar\s+\.bar-item-text[^{]*\{[^}]*font-size:\s*11px/);
+		expect(css).toMatch(/\.statusbar\s+\.bar-item-text[^{]*\{[^}]*font-size:\s*(?:calc\()?11px/);
 	});
 
 	const buttonEntry = (extra: Partial<UiSlotEntry> = {}): UiSlotEntry => ({
@@ -534,7 +534,7 @@ describe("上下左右四栏通用 BarItem 渲染测试", () => {
 		expect(costWrap?.querySelector(".bar-item-text")?.textContent).toBe("总花费");
 		expect(costWrap?.querySelector(".bar-item-char")?.textContent).toBe("$");
 		expect(costWrap?.classList.contains("has-name")).toBe(true);
-		expect(costWrap?.textContent).toBe("总花费$0.0123");
+		expect(costWrap?.textContent).toBe("总花费$0.01");
 		act(() => costRendered.root.unmount());
 		costRendered.container.remove();
 	});
@@ -562,7 +562,7 @@ describe("上下左右四栏通用 BarItem 渲染测试", () => {
 			arrangedBy: [],
 		};
 		const { container, root } = renderBarItem(engEntry, "bottom");
-		const icon = container.querySelector("svg.bar-item-icon.engine-picker-icon");
+		const icon = container.querySelector(".bar-item-icon.engine-picker-icon");
 		expect(icon).not.toBeNull();
 		const badge = container.querySelector(".engine-badge.engine-pi");
 		expect(badge).not.toBeNull();
@@ -573,7 +573,7 @@ describe("上下左右四栏通用 BarItem 渲染测试", () => {
 		act(() => {
 			triggerBtn?.click();
 		});
-		const portalWrapper = document.body.querySelector(".dd-portal-wrapper.dd-up");
+		const portalWrapper = document.body.querySelector(".engine-picker-panel");
 		expect(portalWrapper).not.toBeNull();
 		const items = document.body.querySelectorAll(".engine-picker-item");
 		expect(items.length).toBeGreaterThanOrEqual(2);
@@ -605,7 +605,7 @@ describe("上下左右四栏通用 BarItem 渲染测试", () => {
 			triggerBtn?.click();
 		});
 
-		const portalWrapper = document.body.querySelector(".dd-portal-wrapper");
+		const portalWrapper = document.body.querySelector(".engine-picker-panel");
 		expect(portalWrapper).not.toBeNull();
 		const portalItems = document.body.querySelectorAll(".engine-picker-item");
 		expect(portalItems.length).toBeGreaterThanOrEqual(2);

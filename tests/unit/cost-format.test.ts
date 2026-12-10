@@ -75,13 +75,13 @@ describe("cost-format (#607)", () => {
 		});
 
 		expect(container.querySelector(".bar-item-char")?.textContent).toBe("$");
-		expect(container.querySelector(".bar-item-text")?.textContent).toBe("0.025");
+		expect(container.querySelector(".bar-item-text")?.textContent).toBe("0.03");
 
 		act(() => {
 			setCostCurrencySymbol("¥");
 		});
 		expect(container.querySelector(".bar-item-char")?.textContent).toBe("¥");
-		expect(container.querySelector(".bar-item-text")?.textContent).toBe("0.025");
+		expect(container.querySelector(".bar-item-text")?.textContent).toBe("0.03");
 
 		act(() => root.unmount());
 		container.remove();
@@ -112,7 +112,7 @@ describe("cost-format (#607)", () => {
 			unregister();
 		});
 		expect(container.querySelector(".bar-item-char")?.textContent).toBe("$");
-		expect(container.querySelector(".bar-item-text")?.textContent).toBe("0.025");
+		expect(container.querySelector(".bar-item-text")?.textContent).toBe("0.03");
 
 		act(() => root.unmount());
 		container.remove();

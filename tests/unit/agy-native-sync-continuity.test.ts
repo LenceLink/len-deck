@@ -40,13 +40,51 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 	it("外部连续新增多轮对话时，findAgyTurnWatermark 按历史 lastAssistantText 向前精确定位，不跳过中间轮次", () => {
 		const convId = "conv-multi-turn-1";
 		writeTranscript(tempHome, convId, [
-			{ step_index: 10, type: "USER_INPUT", content: "<USER_REQUEST>\n修\n</USER_REQUEST>", created_at: "2026-11-24T09:54:00Z" },
-			{ step_index: 11, type: "PLANNER_RESPONSE", content: "已修复模型恢复", model: "gemini-4-neon-medium", created_at: "2026-11-24T09:57:00Z" },
-			{ step_index: 12, type: "USER_INPUT", content: "<USER_REQUEST>\n读取和编辑工具加样式\n</USER_REQUEST>", created_at: "2026-11-24T10:01:00Z" },
-			{ step_index: 13, type: "PLANNER_RESPONSE", content: "完全可以做到", model: "gemini-4-neon-medium", created_at: "2026-11-24T10:02:00Z" },
-			{ step_index: 14, type: "USER_INPUT", content: "<USER_REQUEST>\n可以\n</USER_REQUEST>", created_at: "2026-11-24T10:05:00Z" },
-			{ step_index: 15, type: "USER_INPUT", content: "<USER_REQUEST>\n前面的图标和配色不要\n</USER_REQUEST>", created_at: "2026-11-24T10:06:00Z" },
-			{ step_index: 16, type: "PLANNER_RESPONSE", content: "已完成并部署生效", model: "gemini-4-neon-medium", created_at: "2026-11-24T10:10:00Z" },
+			{
+				step_index: 10,
+				type: "USER_INPUT",
+				content: "<USER_REQUEST>\n修\n</USER_REQUEST>",
+				created_at: "2026-11-24T09:54:00Z",
+			},
+			{
+				step_index: 11,
+				type: "PLANNER_RESPONSE",
+				content: "已修复模型恢复",
+				model: "gemini-4-neon-medium",
+				created_at: "2026-11-24T09:57:00Z",
+			},
+			{
+				step_index: 12,
+				type: "USER_INPUT",
+				content: "<USER_REQUEST>\n读取和编辑工具加样式\n</USER_REQUEST>",
+				created_at: "2026-11-24T10:01:00Z",
+			},
+			{
+				step_index: 13,
+				type: "PLANNER_RESPONSE",
+				content: "完全可以做到",
+				model: "gemini-4-neon-medium",
+				created_at: "2026-11-24T10:02:00Z",
+			},
+			{
+				step_index: 14,
+				type: "USER_INPUT",
+				content: "<USER_REQUEST>\n可以\n</USER_REQUEST>",
+				created_at: "2026-11-24T10:05:00Z",
+			},
+			{
+				step_index: 15,
+				type: "USER_INPUT",
+				content: "<USER_REQUEST>\n前面的图标和配色不要\n</USER_REQUEST>",
+				created_at: "2026-11-24T10:06:00Z",
+			},
+			{
+				step_index: 16,
+				type: "PLANNER_RESPONSE",
+				content: "已完成并部署生效",
+				model: "gemini-4-neon-medium",
+				created_at: "2026-11-24T10:10:00Z",
+			},
 		]);
 
 		const wm = findAgyTurnWatermark(convId, {
@@ -69,10 +107,32 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 	it("rebuildAgyConversationFromTranscript 权威重建完整消息列表并返回 maxStepIndex，同时保留已有计时指标", () => {
 		const convId = "conv-rebuild-1";
 		writeTranscript(tempHome, convId, [
-			{ step_index: 1, type: "USER_INPUT", content: "<USER_REQUEST>\n第一轮\n</USER_REQUEST>", created_at: "2026-11-24T10:00:00Z" },
-			{ step_index: 2, type: "PLANNER_RESPONSE", content: "第一轮回复", model: "gemini-4-neon-medium", created_at: "2026-11-24T10:00:10Z" },
-			{ step_index: 3, type: "USER_INPUT", content: "<USER_REQUEST>\n第二轮\n</USER_REQUEST>", created_at: "2026-11-24T10:01:00Z" },
-			{ step_index: 4, type: "PLANNER_RESPONSE", content: "第二轮回复", model: "gemini-4-neon-medium", created_at: "2026-11-24T10:01:10Z" },
+			{
+				step_index: 1,
+				type: "USER_INPUT",
+				content: "<USER_REQUEST>\n第一轮\n</USER_REQUEST>",
+				created_at: "2026-11-24T10:00:00Z",
+			},
+			{
+				step_index: 2,
+				type: "PLANNER_RESPONSE",
+				content: "第一轮回复",
+				model: "gemini-4-neon-medium",
+				created_at: "2026-11-24T10:00:10Z",
+			},
+			{
+				step_index: 3,
+				type: "USER_INPUT",
+				content: "<USER_REQUEST>\n第二轮\n</USER_REQUEST>",
+				created_at: "2026-11-24T10:01:00Z",
+			},
+			{
+				step_index: 4,
+				type: "PLANNER_RESPONSE",
+				content: "第二轮回复",
+				model: "gemini-4-neon-medium",
+				created_at: "2026-11-24T10:01:10Z",
+			},
 		]);
 
 		const rebuilt = rebuildAgyConversationFromTranscript(convId, {
@@ -103,7 +163,12 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 	it("getAgyTranscriptFingerprint 在 transcript.jsonl 或 transcript_full.jsonl 改动时立即变化", () => {
 		const convId = "conv-fp-1";
 		writeTranscript(tempHome, convId, [
-			{ step_index: 1, type: "USER_INPUT", content: "<USER_REQUEST>\nhello\n</USER_REQUEST>", created_at: "2026-11-24T10:00:00Z" },
+			{
+				step_index: 1,
+				type: "USER_INPUT",
+				content: "<USER_REQUEST>\nhello\n</USER_REQUEST>",
+				created_at: "2026-11-24T10:00:00Z",
+			},
 		]);
 		const fp1 = getAgyTranscriptFingerprint(convId);
 		expect(fp1).not.toBeNull();
@@ -129,10 +194,32 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 	it("syncAgyWakeupForConv 指纹未变时跳过重建，过去中间某条消息被改写时也能准确同步", () => {
 		const convId = "conv-middle-edit-1";
 		writeTranscript(tempHome, convId, [
-			{ step_index: 1, type: "USER_INPUT", content: "<USER_REQUEST>\n第一句\n</USER_REQUEST>", created_at: "2026-11-24T10:00:00Z" },
-			{ step_index: 2, type: "PLANNER_RESPONSE", content: "旧的中间回复", model: "gemini-4-neon-medium", created_at: "2026-11-24T10:00:10Z" },
-			{ step_index: 3, type: "USER_INPUT", content: "<USER_REQUEST>\n第二句\n</USER_REQUEST>", created_at: "2026-11-24T10:01:00Z" },
-			{ step_index: 4, type: "PLANNER_RESPONSE", content: "末尾回复不变", model: "gemini-4-neon-medium", created_at: "2026-11-24T10:01:10Z" },
+			{
+				step_index: 1,
+				type: "USER_INPUT",
+				content: "<USER_REQUEST>\n第一句\n</USER_REQUEST>",
+				created_at: "2026-11-24T10:00:00Z",
+			},
+			{
+				step_index: 2,
+				type: "PLANNER_RESPONSE",
+				content: "旧的中间回复",
+				model: "gemini-4-neon-medium",
+				created_at: "2026-11-24T10:00:10Z",
+			},
+			{
+				step_index: 3,
+				type: "USER_INPUT",
+				content: "<USER_REQUEST>\n第二句\n</USER_REQUEST>",
+				created_at: "2026-11-24T10:01:00Z",
+			},
+			{
+				step_index: 4,
+				type: "PLANNER_RESPONSE",
+				content: "末尾回复不变",
+				model: "gemini-4-neon-medium",
+				created_at: "2026-11-24T10:01:10Z",
+			},
 		]);
 		const initialFp = getAgyTranscriptFingerprint(convId)!;
 		const rebuiltInitial = rebuildAgyConversationFromTranscript(convId)!;
@@ -154,16 +241,28 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 			agyWatchers: new Map(),
 			disposed: false,
 			currentModel: "gemini-4-neon-medium",
-			store: { queueWrite: () => { queued++; } },
+			// syncAgyWakeupForConv 现在会经 store.loadConversation 取最新会话（真实 UniversalSessionStore 的方法）
+			store: {
+				queueWrite: () => {
+					queued++;
+				},
+				loadConversation: () => conv,
+			},
 			isConvStreaming: () => false,
 			isConvStreamingLocal: () => false,
-			flushSnapshot: () => { flushed++; },
+			flushSnapshot: () => {
+				flushed++;
+			},
 			refreshSessions: async () => {},
 			hasAgyMessagesChanged: (UniversalSession.prototype as unknown as Record<string, unknown>).hasAgyMessagesChanged,
+			reconcileAgyStatsFromMessages: (UniversalSession.prototype as unknown as Record<string, unknown>)
+				.reconcileAgyStatsFromMessages,
 		};
-		const syncFn = (UniversalSession.prototype as unknown as {
-			syncAgyWakeupForConv: (this: unknown, c: unknown, cwd: string, force?: boolean) => boolean;
-		}).syncAgyWakeupForConv;
+		const syncFn = (
+			UniversalSession.prototype as unknown as {
+				syncAgyWakeupForConv: (this: unknown, c: unknown, cwd: string, force?: boolean) => boolean;
+			}
+		).syncAgyWakeupForConv;
 
 		// 1) 文件未变动时：命中指纹直接跳过，不触发写盘或快照刷新
 		expect(syncFn.call(fakeSession, conv, "/tmp", false)).toBe(false);
@@ -172,10 +271,32 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 
 		// 2) 原地改写中间第 2 条消息（消息总数、maxStepIndex、最后一条消息全都不变）
 		writeTranscript(tempHome, convId, [
-			{ step_index: 1, type: "USER_INPUT", content: "<USER_REQUEST>\n第一句\n</USER_REQUEST>", created_at: "2026-11-24T10:00:00Z" },
-			{ step_index: 2, type: "PLANNER_RESPONSE", content: "已修订的中间回复内容", model: "gemini-4-neon-medium", created_at: "2026-11-24T10:00:10Z" },
-			{ step_index: 3, type: "USER_INPUT", content: "<USER_REQUEST>\n第二句\n</USER_REQUEST>", created_at: "2026-11-24T10:01:00Z" },
-			{ step_index: 4, type: "PLANNER_RESPONSE", content: "末尾回复不变", model: "gemini-4-neon-medium", created_at: "2026-11-24T10:01:10Z" },
+			{
+				step_index: 1,
+				type: "USER_INPUT",
+				content: "<USER_REQUEST>\n第一句\n</USER_REQUEST>",
+				created_at: "2026-11-24T10:00:00Z",
+			},
+			{
+				step_index: 2,
+				type: "PLANNER_RESPONSE",
+				content: "已修订的中间回复内容",
+				model: "gemini-4-neon-medium",
+				created_at: "2026-11-24T10:00:10Z",
+			},
+			{
+				step_index: 3,
+				type: "USER_INPUT",
+				content: "<USER_REQUEST>\n第二句\n</USER_REQUEST>",
+				created_at: "2026-11-24T10:01:00Z",
+			},
+			{
+				step_index: 4,
+				type: "PLANNER_RESPONSE",
+				content: "末尾回复不变",
+				model: "gemini-4-neon-medium",
+				created_at: "2026-11-24T10:01:10Z",
+			},
 		]);
 		expect(syncFn.call(fakeSession, conv, "/tmp", false)).toBe(true);
 		expect(flushed).toBe(1);
@@ -191,7 +312,12 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 	it("PreInvocation 等 Hook 注入的 SYSTEM_MESSAGE 在全量重建与增量同步中均展示为 hook 折叠卡片", () => {
 		const convId = "conv-hook-display";
 		writeTranscript(tempHome, convId, [
-			{ step_index: 1, type: "USER_INPUT", content: "<USER_REQUEST>\n测试 hook\n</USER_REQUEST>", created_at: "2026-11-24T13:30:00Z" },
+			{
+				step_index: 1,
+				type: "USER_INPUT",
+				content: "<USER_REQUEST>\n测试 hook\n</USER_REQUEST>",
+				created_at: "2026-11-24T13:30:00Z",
+			},
 			{
 				step_index: 2,
 				source: "SYSTEM_SDK",
@@ -200,7 +326,13 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 					"The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\nThe following system message was injected by a PreInvocation hook:\n【进度提醒】你已连续 4 轮纯工具调用未输出可见正文。\n</SYSTEM_MESSAGE>",
 				created_at: "2026-11-24T13:30:05Z",
 			},
-			{ step_index: 3, type: "PLANNER_RESPONSE", content: "收到，补充进度。", model: "gemini-4-neon-medium", created_at: "2026-11-24T13:30:10Z" },
+			{
+				step_index: 3,
+				type: "PLANNER_RESPONSE",
+				content: "收到，补充进度。",
+				model: "gemini-4-neon-medium",
+				created_at: "2026-11-24T13:30:10Z",
+			},
 		]);
 
 		const rebuilt = rebuildAgyConversationFromTranscript(convId);
@@ -298,7 +430,12 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 	it("空输出报错但已产生 token 消耗的 PLANNER_RESPONSE 不被丢弃，且 stats.tokens.total 包含 cacheRead", () => {
 		const convId = "conv-empty-planner-usage";
 		writeTranscript(tempHome, convId, [
-			{ step_index: 1, type: "USER_INPUT", content: "<USER_REQUEST>\n检查状态\n</USER_REQUEST>", created_at: "2026-11-24T16:29:08Z" },
+			{
+				step_index: 1,
+				type: "USER_INPUT",
+				content: "<USER_REQUEST>\n检查状态\n</USER_REQUEST>",
+				created_at: "2026-11-24T16:29:08Z",
+			},
 			{
 				step_index: 2,
 				type: "PLANNER_RESPONSE",
@@ -367,10 +504,32 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 		const convId = "conv-dedup-wakeup";
 		const userTs = Date.parse("2026-11-24T20:38:34Z");
 		writeTranscript(tempHome, convId, [
-			{ step_index: 1, type: "USER_INPUT", content: "<USER_REQUEST>\n第一轮\n</USER_REQUEST>", created_at: "2026-11-24T20:30:00Z" },
-			{ step_index: 2, type: "PLANNER_RESPONSE", content: "第一轮回复", model: "gemini-4-neon-medium", created_at: "2026-11-24T20:30:10Z" },
-			{ step_index: 3, type: "USER_INPUT", content: "<USER_REQUEST>\n改成其他数据库能更加高效吗\n</USER_REQUEST>", created_at: "2026-11-24T20:38:34Z" },
-			{ step_index: 4, type: "PLANNER_RESPONSE", content: "第二轮回复", model: "gemini-4-neon-medium", created_at: "2026-11-24T20:38:36Z" },
+			{
+				step_index: 1,
+				type: "USER_INPUT",
+				content: "<USER_REQUEST>\n第一轮\n</USER_REQUEST>",
+				created_at: "2026-11-24T20:30:00Z",
+			},
+			{
+				step_index: 2,
+				type: "PLANNER_RESPONSE",
+				content: "第一轮回复",
+				model: "gemini-4-neon-medium",
+				created_at: "2026-11-24T20:30:10Z",
+			},
+			{
+				step_index: 3,
+				type: "USER_INPUT",
+				content: "<USER_REQUEST>\n改成其他数据库能更加高效吗\n</USER_REQUEST>",
+				created_at: "2026-11-24T20:38:34Z",
+			},
+			{
+				step_index: 4,
+				type: "PLANNER_RESPONSE",
+				content: "第二轮回复",
+				model: "gemini-4-neon-medium",
+				created_at: "2026-11-24T20:38:36Z",
+			},
 		]);
 
 		const conv = {
@@ -380,16 +539,33 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 			createdAt: 1,
 			updatedAt: 1,
 			messages: [
-				{ id: "u-1", role: "user", content: [{ type: "text", text: "第一轮" }], timestamp: Date.parse("2026-11-24T20:30:00Z") },
-				{ id: "a-2", role: "assistant", content: [{ type: "text", text: "第一轮回复" }], timestamp: Date.parse("2026-11-24T20:30:10Z") },
-				{ id: "u-1795552713858-68b80f", role: "user", content: [{ type: "text", text: "改成其他数据库能更加高效吗" }], timestamp: userTs - 142 },
+				{
+					id: "u-1",
+					role: "user",
+					content: [{ type: "text", text: "第一轮" }],
+					timestamp: Date.parse("2026-11-24T20:30:00Z"),
+				},
+				{
+					id: "a-2",
+					role: "assistant",
+					content: [{ type: "text", text: "第一轮回复" }],
+					timestamp: Date.parse("2026-11-24T20:30:10Z"),
+				},
+				{
+					id: "u-1795552713858-68b80f",
+					role: "user",
+					content: [{ type: "text", text: "改成其他数据库能更加高效吗" }],
+					timestamp: userTs - 142,
+				},
 				{ id: "u-att-1795552713858-6c09", role: "custom", content: [], timestamp: userTs - 142 },
 			],
 		};
 
-		const syncFn = (UniversalSession.prototype as unknown as {
-			syncAgyWakeupForConv: (this: unknown, c: unknown, cwd: string, force?: boolean) => boolean;
-		}).syncAgyWakeupForConv;
+		const syncFn = (
+			UniversalSession.prototype as unknown as {
+				syncAgyWakeupForConv: (this: unknown, c: unknown, cwd: string, force?: boolean) => boolean;
+			}
+		).syncAgyWakeupForConv;
 
 		let streaming = true;
 		const fakeSession = {
@@ -397,12 +573,14 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 			agyWatchers: new Map(),
 			disposed: false,
 			currentModel: "gemini-4-neon-medium",
-			store: { queueWrite: () => {} },
+			store: { queueWrite: () => {}, loadConversation: () => conv },
 			isConvStreaming: () => streaming,
 			isConvStreamingLocal: () => false,
 			flushSnapshot: () => {},
 			refreshSessions: async () => {},
 			extractLastAssistantText: () => "第一轮回复",
+			reconcileAgyStatsFromMessages: (UniversalSession.prototype as unknown as Record<string, unknown>)
+				.reconcileAgyStatsFromMessages,
 		};
 
 		// 1) 其他标签页正在流式（isConvStreaming=true, isConvStreamingLocal=false）：必须直接跳过
@@ -412,7 +590,9 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 		// 2) 非流式后触发增量同步：重复的 agy-wakeup-u-3 被内容+时间窗去重，仅追加助手回复
 		streaming = false;
 		expect(syncFn.call(fakeSession, conv, "/tmp", false)).toBe(true);
-		const userTexts = conv.messages.filter((m) => m.role === "user").map((m) => (m.content[0] as { text?: string })?.text);
+		const userTexts = conv.messages
+			.filter((m) => m.role === "user")
+			.map((m) => (m.content[0] as { text?: string })?.text);
 		expect(userTexts).toEqual(["第一轮", "改成其他数据库能更加高效吗"]);
 		expect(conv.messages.some((m) => m.id === "agy-wakeup-u-3")).toBe(false);
 		expect(conv.messages.some((m) => m.id === "agy-wakeup-a-4")).toBe(true);
@@ -447,22 +627,20 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 			const fakeDriver = {
 				cwd: "/tmp",
 				loadedSessions: new Map(),
+				// steerTurn 前置检查 activeProcess 是否存活（exitCode===null）
+				activeProcess: { exitCode: null },
+				activeTurns: new Map(),
 				ensureAcpReady: async () => ({ pid: 12345 }),
 				discoverConnectRpcPort: async () => port,
 			};
-			const res = await AgyAcpDriver.prototype.steerTurn.call(
-				fakeDriver as unknown as AgyAcpDriver,
-				"sess-img-1",
-				"",
-				[
-					{
-						path: "clipboard.png",
-						name: "clipboard.png",
-						mimeType: "image/png",
-						imageData: "data:image/png;base64,iVBORw0KGgo=",
-					},
-				],
-			);
+			const res = await AgyAcpDriver.prototype.steerTurn.call(fakeDriver as unknown as AgyAcpDriver, "sess-img-1", "", [
+				{
+					path: "clipboard.png",
+					name: "clipboard.png",
+					mimeType: "image/png",
+					imageData: "data:image/png;base64,iVBORw0KGgo=",
+				},
+			]);
 			expect(res).toEqual({ ok: true });
 			expect(capturedBody).toEqual({
 				cascadeId: "sess-img-1",
@@ -546,7 +724,12 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 
 		// 3) 模拟前序工具在正文吐字中途才异步 completed，且 transcript 新增另一条 Hook
 		driver.dispatchSessionUpdate(
-			{ sessionUpdate: "tool_call_update", toolCallId: "cmd-1", status: "completed", rawOutput: { output: "done" } } as any,
+			{
+				sessionUpdate: "tool_call_update",
+				toolCallId: "cmd-1",
+				status: "completed",
+				rawOutput: { output: "done" },
+			} as any,
 			turn,
 		);
 		appendFileSync(

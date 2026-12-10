@@ -6,7 +6,7 @@ import { McpServersPanel, type McpServersPanelProps } from "../../web/src/compon
 import { LanguageProvider } from "../../web/src/i18n";
 import { appSend } from "../../web/src/app-globals";
 import type { ServerMessage, UiSettingsState } from "../../server/protocol";
-vi.mock("../../web/src/app-globals", () => ({ appSend: vi.fn() }));
+vi.mock("../../web/src/app-globals", () => ({ appSend: vi.fn(), useAppGlobals: () => ({ engine: undefined }) }));
 let root: Root | undefined;
 let host: HTMLDivElement;
 afterEach(() => {

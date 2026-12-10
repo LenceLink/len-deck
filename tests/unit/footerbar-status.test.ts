@@ -209,9 +209,9 @@ describe("FooterBar 连接状态", () => {
 		const costWrapper = container.querySelector(".status-cost");
 		expect(costWrapper).toBeTruthy();
 		expect(costWrapper?.tagName.toLowerCase()).toBe("span");
-		expect(costWrapper?.textContent).toContain("$0.0125");
+		expect(costWrapper?.textContent).toContain("$0.01");
 		expect(costWrapper?.querySelector(".bar-item-char")?.textContent).toBe("$");
-		expect(costWrapper?.querySelector(".bar-item-text")?.textContent).toBe("0.0125");
+		expect(costWrapper?.querySelector(".bar-item-text")?.textContent).toBe("0.01");
 		expect(costWrapper?.getAttribute("title")).toContain("累计成本");
 	});
 

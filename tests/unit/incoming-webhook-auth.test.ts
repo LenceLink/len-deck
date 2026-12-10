@@ -57,8 +57,10 @@ describe("incoming webhook self-authentication (pure)", () => {
 
 describe("incoming webhook auth wiring (single source)", () => {
 	it("main app lets self-authenticated incoming webhooks reach the Hub forwarder", () => {
-		const source = readFileSync(join(root, "server", "index.ts"), "utf8");
-		const gate = source.slice(source.indexOf("const ok = tokenOk(req);"), source.indexOf("const isHtml ="));
+		// 鉴权路由已从 index.ts 拆到 routes/setup-auth-routes.ts，源码断言读新落点。
+		const source = readFileSync(join(root, "server", "routes", "setup-auth-routes.ts"), "utf8");
+		// 自鉴权放行已前移到 tokenOk 之前（避免无口令探针触发 authFailure 计数），切片从免口令判定处起。
+		const gate = source.slice(source.indexOf('if (req.path === "/api/health"'), source.indexOf("const isHtml ="));
 		expect(gate).toContain("isSelfAuthenticatedWebhook(req)");
 		// 不允许用更宽的路径判断替代单源判定：那会把整个 /api/rooms 变成免登录。
 		expect(gate).not.toMatch(/startsWith\("\/api\/rooms"\)/);

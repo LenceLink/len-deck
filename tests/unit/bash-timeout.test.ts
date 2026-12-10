@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	DEFAULT_BASH_TIMEOUT_SEC,
 	MAX_BACKGROUND_TIMEOUT_SEC,
@@ -35,6 +35,14 @@ afterAll(() => {
 });
 
 describe("bash 默认超时归一（server/bash-timeout.ts）", () => {
+	// 默认值断言必须与宿主环境无关：开发机/CI 可能设了 PI_WEB_BASH_TIMEOUT_SEC（defaultBashTimeoutSec 会读它）。
+	beforeEach(() => {
+		vi.stubEnv("PI_WEB_BASH_TIMEOUT_SEC", "");
+	});
+	afterEach(() => {
+		vi.unstubAllEnvs();
+	});
+
 	it("缺省 / 非法值一律回落到默认值，SDK 不会因 0 抛 Invalid timeout", () => {
 		expect(resolveBashTimeoutSec()).toBe(DEFAULT_BASH_TIMEOUT_SEC);
 		expect(resolveBashTimeoutSec(undefined)).toBe(DEFAULT_BASH_TIMEOUT_SEC);

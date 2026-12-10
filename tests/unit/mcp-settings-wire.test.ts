@@ -42,7 +42,8 @@ describe("MCP 设置消息分发 (handleSettingsMessage)", () => {
 
 		const handled = handleSettingsMessage(msg, mockSession);
 		expect(handled).toBe(true);
-		expect(deleteMcpServer).toHaveBeenCalledWith("test-fs", "project");
+		// 签名新增可选 engine 参数，dispatch 层显式传 undefined
+		expect(deleteMcpServer).toHaveBeenCalledWith("test-fs", "project", undefined);
 	});
 
 	it("分发 toggle_mcp_server 消息", () => {
@@ -60,7 +61,7 @@ describe("MCP 设置消息分发 (handleSettingsMessage)", () => {
 
 		const handled = handleSettingsMessage(msg, mockSession);
 		expect(handled).toBe(true);
-		expect(toggleMcpServer).toHaveBeenCalledWith("test-fs", "global", false);
+		expect(toggleMcpServer).toHaveBeenCalledWith("test-fs", "global", false, undefined);
 	});
 
 	it("分发 reload_mcp 消息", () => {

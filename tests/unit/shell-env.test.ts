@@ -113,7 +113,8 @@ describe("交互式登录 shell 的 PATH 捕获", () => {
 	it("抓不到（shell 不存在）时安静失败，PATH 原样不动", async () => {
 		const env = { SHELL: join(root, "missing-shell"), PATH: "/usr/bin" };
 		const result = await augmentNodePathFromShell({ platform: "linux", env, timeoutMs: 1200 });
-		expect(result.reason).toBe("failed");
+		// shell 不存在属于「跳过」而非「失败」（node-path.ts 区分 merged/skipped/failed）
+		expect(result.reason).toBe("skipped");
 		expect(result.timeoutMs).toBe(1200);
 		expect(env.PATH).toBe("/usr/bin");
 	});

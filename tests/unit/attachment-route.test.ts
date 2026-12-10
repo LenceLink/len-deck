@@ -6,9 +6,11 @@ import express from "express";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { findAttachment, initAttachmentStore, saveAttachmentSync } from "../../server/attachment-store.js";
 
-const source = readFileSync(new URL("../../server/index.ts", import.meta.url), "utf8");
+// 附件路由已从 index.ts 拆到 routes/file-preview-routes.ts，handler 源码从这里提取。
+const source = readFileSync(new URL("../../server/routes/file-preview-routes.ts", import.meta.url), "utf8");
 const start = source.indexOf('app.get("/api/attachment/:hash"');
-const handler = source.slice(start, source.indexOf("\n});", start) + 4);
+// 路由函数内缩进一层，结束标记是 "\n\t});"（内部嵌套回调缩进更深，不会误匹配）
+const handler = source.slice(start, source.indexOf("\n\t});", start) + 5);
 const app = express();
 new Function(
 	"app",

@@ -9,6 +9,7 @@ import {
 	sessionLogTitle,
 } from "../../server/dsh/dsh-sessions";
 import { extractDshAssistantRawText, serializeAssistantBlocks } from "../../server/dsh/dsh-serialize";
+import { DshTurnMetricTracker } from "../../server/dsh/dsh-metrics";
 import type { SessionLog } from "../../server/dsh/dsh-sessions";
 
 const ev = (type: string, data: Record<string, unknown> = {}) => ({ type, seq: 1, time: 1, data });
@@ -284,6 +285,8 @@ describe("DshClientSession 历史会话继承与模型选择持久化", () => {
 			id: "c-1",
 			sessionId: "web-test-123",
 			title: "未命名",
+			// 真实会话的 conv 带 metrics（handleSessionEvent 会调 conv.metrics.onLifecycleEvent）
+			metrics: new DshTurnMetricTracker(),
 			messages: [
 				{
 					id: "u-pending-12345",
@@ -299,6 +302,8 @@ describe("DshClientSession 历史会话继承与模型选择持久化", () => {
 		const session = Object.assign(Object.create(DshClientSession.prototype), {
 			activeId: "c-1",
 			convs: new Map([["c-1", conv]]),
+			// handleSessionEvent 会查 turnDiffCaptures（实例字段，Object.create 不执行构造器）
+			turnDiffCaptures: new Map(),
 			findConv: () => conv,
 			appendMessage: (c: any, m: any) => {
 				c.messageIds.add(m.id);

@@ -10,10 +10,7 @@ const { spawnMock, launchMock, probeMock } = vi.hoisted(() => ({
 	launchMock: vi.fn(),
 	probeMock: vi.fn(),
 }));
-vi.mock("node:child_process", async (importOriginal) => ({
-	...(await importOriginal<typeof import("node:child_process")>()),
-	spawn: spawnMock,
-}));
+vi.mock("../../server/spawn-child.js", () => ({ spawnChildPiped: spawnMock, spawnChild: spawnMock }));
 vi.mock("../../server/engine-cli.js", () => ({
 	resolveEngineCliLaunch: launchMock,
 	probeEngineCliVersion: probeMock,
@@ -28,6 +25,14 @@ import {
 let workspace = "";
 let agentDir = "";
 
+/** spawn 发生在 sendPrompt 的 await 之后，读调用参数前先等它真的被调用 */
+async function spawnCall(index = 0) {
+	await vi.waitFor(() => {
+		if (!spawnMock.mock.calls[index]) throw new Error(`spawn #${index} 尚未发生`);
+	});
+	return spawnMock.mock.calls[index][0];
+}
+
 function setup(executablePath?: string) {
 	const child = Object.assign(new EventEmitter(), {
 		stdin: new PassThrough(),
@@ -36,7 +41,7 @@ function setup(executablePath?: string) {
 		// Real ChildProcess has kill(); forkSession relies on it.
 		kill: vi.fn(),
 	});
-	spawnMock.mockReturnValue(child);
+	spawnMock.mockReturnValue({ child, stop: vi.fn() });
 	const sink = {
 		onTextDelta: vi.fn(),
 		onThinkingDelta: vi.fn(),
@@ -83,7 +88,7 @@ describe("Claude Code CLI launch", () => {
 			const prompt = 'first line\n"quoted" & $(literal)';
 			const done = driver.sendPrompt(prompt, undefined, sink);
 			expect(launchMock).toHaveBeenCalledExactlyOnceWith("claude", { executablePath, cwd: workspace });
-			const [file, args, options] = spawnMock.mock.calls[0];
+			const { cmd: file, args, cwd } = await spawnCall();
 			expect(file).toBe("shared-node");
 			expect(args).toEqual([
 				"/cli path/claude.js",
@@ -101,9 +106,7 @@ describe("Claude Code CLI launch", () => {
 				"--effort",
 				"medium",
 			]);
-			expect(options.shell).toBeUndefined();
-			expect(options.cwd).toBe(workspace);
-			expect(options.detached).toBe(process.platform !== "win32");
+			expect(cwd).toBe(workspace);
 			expect(userLine(input)).toEqual({
 				type: "user",
 				message: { role: "user", content: [{ type: "text", text: prompt }] },
@@ -125,6 +128,7 @@ describe("Claude Code CLI launch", () => {
 		expect(spawnMock).not.toHaveBeenCalled();
 		expect(sink.onError).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("Claude CLI executable not found"));
 		const done = driver.sendPrompt("retry", undefined, sink);
+		await spawnCall();
 		child.emit("close", 0);
 		await done;
 		expect(sink.onTurnComplete).toHaveBeenCalledOnce();
@@ -157,7 +161,7 @@ describe("Claude Code native input", () => {
 			input += chunk.toString();
 		});
 		const done = driver.sendPrompt(prompt, attachments, sink);
-		const args = spawnMock.mock.calls[0][1] as string[];
+		const args = (await spawnCall()).args as string[];
 		const mcpIndex = args.indexOf("--mcp-config");
 		const mcpFile = mcpIndex >= 0 ? args[mcpIndex + 1] : undefined;
 		const mcp = mcpFile ? JSON.parse(readFileSync(mcpFile, "utf8")) : undefined;
@@ -203,7 +207,7 @@ describe("Claude Code native input", () => {
 		const { child, sink, driver } = setup();
 		expect(await driver.createSession()).toBe("");
 		const done = driver.sendPrompt("hi", undefined, sink as any);
-		expect(spawnMock.mock.calls[0][1]).not.toContain("--resume");
+		expect((await spawnCall()).args).not.toContain("--resume");
 		const sid = "aaaaaaaa-0000-0000-0000-000000000002";
 		child.stdout.write(JSON.stringify({ type: "system", subtype: "init", session_id: sid }) + "\n");
 		await new Promise((r) => setImmediate(r));
@@ -219,14 +223,14 @@ describe("Claude Code native input", () => {
 		const { child, sink, driver } = setup();
 		await driver.setModel("claude-code/sonnet");
 		const done = driver.sendPrompt("hi", undefined, sink);
-		expect(spawnMock.mock.calls[0][1]).toEqual(expect.arrayContaining(["--model", "sonnet"]));
+		expect((await spawnCall()).args).toEqual(expect.arrayContaining(["--model", "sonnet"]));
 		child.emit("close", 0);
 		await done;
 		await driver.setModel("claude-code/claude-3-7-sonnet-20250219");
 		expect((driver as any).currentModel).toBe("claude-code/default");
 	});
 
-	it("loads enabled pi MCP servers via a private --mcp-config file removed after the turn", async () => {
+	it("不再把 pi 侧 MCP 配置转发给外部引擎（不写 --mcp-config）", async () => {
 		writeFileSync(
 			join(agentDir, "mcp.json"),
 			JSON.stringify({
@@ -242,14 +246,9 @@ describe("Claude Code native input", () => {
 			join(workspace, ".pi", "mcp.json"),
 			JSON.stringify({ mcpServers: { fs: { command: "node", args: ["local.js"] } } }),
 		);
-		const { mcp, mcpFile } = await run("hi");
-		expect(mcp).toEqual({
-			mcpServers: {
-				fs: { type: "stdio", command: "node", args: ["local.js"] },
-				web: { type: "http", url: "https://mcp.example/mcp", headers: { Authorization: "Bearer k" } },
-			},
-		});
-		expect(existsSync(mcpFile!)).toBe(false);
+		const { args } = await run("hi");
+		// 14f910b8：pi 侧 MCP 配置不再转发，外部引擎只加载自身原生配置
+		expect(args).not.toContain("--mcp-config");
 	});
 
 	it("passes no --mcp-config when pi has no MCP servers", async () => {
@@ -266,6 +265,7 @@ describe("Claude Code permission bridge", () => {
 			written += chunk.toString();
 		});
 		const done = driver.sendPrompt("hi", undefined, sink);
+		await spawnCall();
 		written = "";
 
 		child.stdout.write(
@@ -308,6 +308,7 @@ describe("Claude Code permission bridge", () => {
 			written += chunk.toString();
 		});
 		const done = driver.sendPrompt("hi", undefined, bareSink);
+		await spawnCall();
 		written = "";
 
 		child.stdout.write(
@@ -340,6 +341,7 @@ describe("Claude Code permission bridge", () => {
 			written += chunk.toString();
 		});
 		const done = driver.sendPrompt("hi", undefined, sink);
+		await spawnCall();
 		written = "";
 
 		child.stdout.write(
@@ -373,14 +375,14 @@ describe("Claude Code permission bridge", () => {
 	it("re-reads the permission mode per turn, so a UI switch applies without restart", async () => {
 		const { child, sink, driver } = setup();
 		const first = driver.sendPrompt("turn 1", undefined, sink);
-		let args = spawnMock.mock.calls[0][1];
+		let args = (await spawnCall()).args;
 		expect(args).toContain("bypassPermissions");
 		child.emit("close", 0);
 		await first;
 
 		driver.setPermissionMode("manual");
 		const second = driver.sendPrompt("turn 2", undefined, sink);
-		args = spawnMock.mock.calls[1][1];
+		args = (await spawnCall(1)).args;
 		expect(args).toContain("manual");
 		expect(args).not.toContain("acceptEdits");
 		child.emit("close", 0);
@@ -403,6 +405,7 @@ describe("Claude Code permission bridge", () => {
 			onError: vi.fn(),
 		} as unknown as Parameters<typeof driver.sendPrompt>[2];
 		const done = driver.sendPrompt("hi", undefined, strictSink);
+		await spawnCall();
 		written = "";
 
 		child.stdout.write(
@@ -434,7 +437,7 @@ describe("Claude Code permission bridge", () => {
 		try {
 			const { child, sink, driver } = setup();
 			const done = driver.sendPrompt("hi", undefined, sink);
-			const [, args] = spawnMock.mock.calls[0];
+			const { args } = await spawnCall();
 			expect(args).toContain("manual");
 			expect(args).toContain("--permission-prompts");
 			expect(args).not.toContain("--permission-prompt-tool");
@@ -455,7 +458,7 @@ describe("Claude Code session fork", () => {
 		const newSid = await forkPromise;
 
 		expect(newSid).toBe("new-session-id");
-		const [, args] = spawnMock.mock.calls[0];
+		const { args } = await spawnCall();
 		expect(args).toContain("--resume");
 		expect(args).toContain("old-session-id");
 		expect(args).toContain("--fork-session");
@@ -512,9 +515,9 @@ describe("setClaudePermissionMode 跨引擎非法值校验", () => {
 		setClaudePermissionMode(null);
 		expect(currentClaudePermissionMode()).toBe("bypassPermissions");
 
-		// autoPick / fullAccess 来自 codebuddy-acp，claude-code 不认识；恢复时必须忽略，回落默认
+		// autoPick 是驱动层虚拟模式（已合法）；fullAccess 来自 codebuddy-acp，恢复时必须忽略并回落默认
 		setClaudePermissionMode("autoPick");
-		expect(currentClaudePermissionMode()).toBe("bypassPermissions");
+		expect(currentClaudePermissionMode()).toBe("autoPick");
 		setClaudePermissionMode(null);
 		setClaudePermissionMode("fullAccess");
 		expect(currentClaudePermissionMode()).toBe("bypassPermissions");
@@ -525,7 +528,7 @@ describe("setClaudePermissionMode 跨引擎非法值校验", () => {
 		expect(currentClaudePermissionMode()).toBe("manual");
 
 		setClaudePermissionMode("autoPick");
-		expect(currentClaudePermissionMode()).toBe("manual");
+		expect(currentClaudePermissionMode()).toBe("autoPick");
 	});
 
 	it("null 重置后回落到 env / 默认值", () => {
@@ -536,8 +539,8 @@ describe("setClaudePermissionMode 跨引擎非法值校验", () => {
 
 		process.env.PI_WEB_CLAUDE_PERMISSION_MODE = "dontAsk";
 		expect(currentClaudePermissionMode()).toBe("dontAsk");
-		// 非法值忽略后应回落 env，而不是默认值
-		setClaudePermissionMode("autoPick");
+		// 非法值忽略后应回落 env，而不是默认值（autoPick 已是合法虚拟模式，这里用 codebuddy 的 fullAccess）
+		setClaudePermissionMode("fullAccess");
 		expect(currentClaudePermissionMode()).toBe("dontAsk");
 	});
 });

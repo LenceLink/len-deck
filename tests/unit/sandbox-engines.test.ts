@@ -153,12 +153,15 @@ describe("sandbox engine admission and execution", () => {
 		"reset fails while another owner holds an execution lease",
 		async (Session) => {
 			const send = vi.fn();
+			// Object.create 绕过构造器，需手动补实例字段 sinks（universal-session.ts 里是 readonly 实例属性）
 			const session = Object.assign(Object.create(Session.prototype), {
 				sandboxes: manager,
 				cwd: root,
 				emit: send,
 				emitNotice: send,
 				engine: "claude",
+				// sinks 为空时通知会进 pendingNotices 而不是直接 emit，测试要断言 emit 必须挂上订阅者
+				sinks: new Set([send]),
 			});
 			const release = manager.acquireExecution(sandboxPath);
 			try {

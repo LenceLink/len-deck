@@ -55,7 +55,7 @@ describe("UniversalSession 会话模型自动恢复", () => {
 	beforeEach(() => {
 		testAgentDir = mkdtempSync(join(tmpdir(), "pi-model-restore-agent-"));
 		testDataDir = mkdtempSync(join(tmpdir(), "pi-model-restore-data-"));
-		store = new UniversalSessionStore(testDataDir);
+		store = new UniversalSessionStore(testDataDir, "agy");
 		stateStore = new ClientStateStore(join(testDataDir, "client-state.json"));
 	});
 

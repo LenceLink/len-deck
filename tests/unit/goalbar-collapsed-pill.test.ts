@@ -99,7 +99,7 @@ describe("目标条折叠态", () => {
 		expect(jump).toMatch(/left:\s*50%/);
 		expect(jump).toMatch(/transform:\s*translateX\(-50%\)/);
 		expect(jump).toMatch(/bottom:\s*calc\(4px \+ var\(--composer-strip\)\)/);
-		expect(jump).toMatch(/font-size:\s*12px/);
+		expect(jump).toMatch(/font-size:\s*(?:calc\()?12px/);
 		expect(jump).toMatch(/padding:\s*6px 14px/);
 		expect(jump).toMatch(/gap:\s*6px/);
 		const lifted = bodyOf(
@@ -113,7 +113,7 @@ describe("目标条折叠态", () => {
 
 	it("CSS：收起态药丸尺寸是原件（只收贴边间距，不缩药丸）", () => {
 		const hint = bodyOf(".goalbar-hint");
-		expect(hint).toMatch(/font-size:\s*12px/);
+		expect(hint).toMatch(/font-size:\s*(?:calc\()?12px/);
 		expect(hint).toMatch(/padding:\s*4px 10px/);
 		expect(hint).toMatch(/gap:\s*7px/);
 		expect(bodyOf(".goalbar-collapsed")).toMatch(/margin:\s*0 var\(--chat-inset\) 4px/);

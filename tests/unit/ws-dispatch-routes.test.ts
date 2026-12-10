@@ -78,7 +78,8 @@ describe("dispatchInlineMessage", () => {
 		const cs = makeCs();
 		cs.prompt.mockRejectedValueOnce(new Error("boom"));
 		dispatchInlineMessage({ msg: { type: "prompt", text: "hi" } as any, cs, clientId: "c" }, deps);
-		expect(cs.prompt).toHaveBeenCalledWith("hi", undefined, undefined);
+		// prompt() 新增 targetConversationOrTurnId / samplingOverrides 两个可选参数
+		expect(cs.prompt).toHaveBeenCalledWith("hi", undefined, undefined, undefined);
 		await vi.waitFor(() =>
 			expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: "notice", level: "error" })),
 		);

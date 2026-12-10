@@ -70,15 +70,16 @@ it("shows full branch names, detached HEAD, dirty state and a main repository in
 	expect(switchTree).toHaveBeenCalledWith("/repo/wt");
 	expect(back).not.toHaveBeenCalled();
 });
-it("keeps removal in collapsed details and respects cancellation without force", () => {
+it("keeps removal in collapsed details and respects cancellation without force", async () => {
 	render();
 	const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
 	expect(container.querySelector(".worktree-card-details")?.hasAttribute("open")).toBe(false);
 	click(".worktree-card-details button");
+	await Promise.resolve();
 	expect(remove).not.toHaveBeenCalled();
 	confirm.mockReturnValue(true);
 	click(".worktree-card-details button");
-	expect(remove).toHaveBeenCalledExactlyOnceWith("/repo/wt");
+	await vi.waitFor(() => expect(remove).toHaveBeenCalledExactlyOnceWith("/repo/wt"));
 });
 it("supports current worktrees missing from sibling lists and returning to main", () => {
 	render({ ...info, isLinkedWorktree: true, currentPath: "/repo/other", branch: "other" });

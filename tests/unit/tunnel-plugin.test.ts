@@ -95,7 +95,8 @@ describe("sanitizeMeshTo (Mesh 跨设备注入与路径穿越防御)", () => {
 });
 
 describe("isRestrictedBrowsePath (目录浏览枚举边界)", () => {
-	const home = os.homedir();
+	// 避免以 root 用户运行测试时 os.homedir() === "/root" 与敏感目录断言冲突
+	const home = process.platform === "win32" ? os.homedir() : "/home/pi-test";
 
 	it("允许用户主目录及子目录", () => {
 		expect(isRestrictedBrowsePath(home, home)).toBe(false);

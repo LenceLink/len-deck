@@ -77,7 +77,10 @@ describe("Claude 引擎模型切换与状态联动", () => {
 
 		await session.setModel("claude-code/sonnet");
 
-		const snapshots = emitted.filter((m): m is Extract<ServerMessage, { type: "snapshot" }> => m.type === "snapshot");
+		// 模型切换不追加消息时走增量快照（snapshot_delta），其 state 同样携带 model
+		const snapshots = emitted.filter((m) => m.type === "snapshot" || m.type === "snapshot_delta") as Array<{
+			state: UiState;
+		}>;
 		const notices = emitted.filter((m): m is Extract<ServerMessage, { type: "notice" }> => m.type === "notice");
 
 		expect(snapshots.length).toBeGreaterThan(0);
@@ -134,7 +137,10 @@ describe("Claude 引擎模型切换与状态联动", () => {
 		emitted.length = 0;
 		await session.setModel("my-proxy/claude-3-7-sonnet");
 
-		const snapshots = emitted.filter((m): m is Extract<ServerMessage, { type: "snapshot" }> => m.type === "snapshot");
+		// 模型切换不追加消息时走增量快照（snapshot_delta），其 state 同样携带 model
+		const snapshots = emitted.filter((m) => m.type === "snapshot" || m.type === "snapshot_delta") as Array<{
+			state: UiState;
+		}>;
 		expect(snapshots.length).toBeGreaterThan(0);
 		const state: UiState = snapshots[snapshots.length - 1].state;
 

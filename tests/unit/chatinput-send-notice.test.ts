@@ -216,7 +216,8 @@ describe("ChatInput 目标撰写态 × 附件（issue #962：不再拦截，改�
 
 		expect(notices).toEqual([]);
 		expect(onSent).toHaveBeenCalledTimes(1);
-		expect(sent).toHaveLength(1);
+		// 发送后还会同步一条 draft_update 清空服务端草稿（ae36ad5f）
+		expect(sent.map((m) => (m as { type: string }).type)).toEqual(["set_goal", "draft_update"]);
 		const msg = sent[0] as { type: string; goal: string; materials?: string[] };
 		expect(msg.type).toBe("set_goal");
 		expect(msg.goal).toBe("按 spec.md 把接口补完");
@@ -311,7 +312,7 @@ describe("ChatInput 目标撰写态 × 附件（issue #962：不再拦截，改�
 		typeText(c, "把目标做完");
 		clickSend(c);
 
-		expect(sent.map((m) => (m as { type: string }).type)).toEqual(["set_goal", "set_plan_mode"]);
+		expect(sent.map((m) => (m as { type: string }).type)).toEqual(["set_goal", "set_plan_mode", "draft_update"]);
 		expect(localStorage.getItem("pi-web-ui:goal-plan")).toBe("0");
 	});
 });

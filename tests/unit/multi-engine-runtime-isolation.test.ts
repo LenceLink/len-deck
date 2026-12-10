@@ -66,7 +66,7 @@ describe("engine history isolation", () => {
 function universal() {
 	const root = temp();
 	const driver = new MockAgentDriver(root);
-	const store = new UniversalSessionStore(root);
+	const store = new UniversalSessionStore(root, driver.id);
 	const session = new UniversalSession({
 		clientId: "test",
 		cwd: root,

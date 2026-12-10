@@ -63,7 +63,8 @@ describe("标签页右键 → 引用到输入框", () => {
 		expect(HOST_TS).toContain('"pi-desktop:browser-reference"');
 		expect(PRELOAD_CTS).toContain("pi-desktop:browser-reference");
 		expect(PRELOAD_CTS).toContain("onBrowserReference");
-		const app = read("web/src/App.tsx");
+		// 浏览器引用桥已从 App.tsx 抽到 hooks/useAppHostBridges.ts，源码断言读新落点。
+		const app = read("web/src/hooks/useAppHostBridges.ts");
 		expect(app).toContain("getDesktopBrowserReferenceBridge");
 		// 引用形式与「浏览器面板里的引用 / @页面」一致：只落 chip，不落文字
 		expect(app).toContain("browserReferenceAttachments");
@@ -79,7 +80,7 @@ describe("标签页右键 → 引用到输入框", () => {
 		// 界面侧：订阅的同时报一声，桥口只在 preload 里
 		expect(PRELOAD_CTS).toContain("browserReferenceReady");
 		expect(read("web/src/desktop.ts")).toContain("notifyDesktopBrowserReferenceReady");
-		expect(read("web/src/App.tsx")).toContain("notifyDesktopBrowserReferenceReady");
+		expect(read("web/src/hooks/useAppHostBridges.ts")).toContain("notifyDesktopBrowserReferenceReady");
 	});
 });
 

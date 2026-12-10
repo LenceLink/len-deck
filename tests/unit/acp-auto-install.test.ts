@@ -73,7 +73,7 @@ describe("ACP adapter auto-install and engine catalog coupling", () => {
 
 	it("associates claude engine with its official ACP adapter package", () => {
 		expect(ENGINE_PACKAGES.claude.acpPackageName).toBe("@agentclientprotocol/claude-agent-acp");
-		expect(ENGINE_PACKAGES.codex.acpPackageName).toBeNull();
+		expect(ENGINE_PACKAGES.codex.acpPackageName).toBe("@agentclientprotocol/codex-acp");
 		expect(ENGINE_PACKAGES.pi.acpPackageName).toBeNull();
 	});
 });

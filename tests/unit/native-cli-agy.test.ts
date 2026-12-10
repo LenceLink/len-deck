@@ -24,7 +24,8 @@ describe("standalone Antigravity CLI", () => {
 	it("stays out of SDK chat engines and npm install/update actions", () => {
 		expect(ENGINE_CATALOG.agy.packageName).toBeNull();
 		expect(ENGINE_PACKAGES).not.toHaveProperty("agy");
-		expect(getCachedEngineStatuses().some((engine) => engine.id === "agy")).toBe(false);
+		// agy 已并入 ENGINE_CATALOG，缓存状态里会出现（但仍是独立 CLI，不走 npm 安装）
+		expect(getCachedEngineStatuses().some((engine) => engine.id === "agy")).toBe(true);
 		expect(ENGINE_PACKAGES).toHaveProperty("dsh");
 	});
 	it("round-trips persisted agy metadata and supports the documented model option", () => {

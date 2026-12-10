@@ -13,6 +13,11 @@ import {
 } from "../../web/src/settings-sync.js";
 
 const SETTINGS_SRC = readFileSync(join(__dirname, "..", "..", "web", "src", "components", "SettingsModal.tsx"), "utf8");
+// 提示词装配面板已从 SettingsModal 拆成独立文件（settings/PromptAssemblySection.tsx），源码断言分开读。
+const PROMPT_ASSEMBLY_SRC = readFileSync(
+	join(__dirname, "..", "..", "web", "src", "components", "settings", "PromptAssemblySection.tsx"),
+	"utf8",
+);
 
 describe("设置补丁 overlay：map 字段必须按服务端合并语义叠加", () => {
 	it("局部 promptOverrides 补丁不能抹掉其它 token", () => {
@@ -125,13 +130,13 @@ describe("设置面板接线守卫（禁止退回“整块用服务端覆盖本�
 	});
 
 	it("「恢复默认模板并清空所有覆盖」逐 token 发空串（空对象补丁删不掉服务端覆盖）", () => {
-		expect(SETTINGS_SRC).toContain("const clearing: Record<string, string> = {};");
-		expect(SETTINGS_SRC).toContain("promptOverrides: clearing,");
-		expect(SETTINGS_SRC).not.toContain("promptOverrides: {},");
+		expect(PROMPT_ASSEMBLY_SRC).toContain("const clearing: Record<string, string> = {};");
+		expect(PROMPT_ASSEMBLY_SRC).toContain("promptOverrides: clearing,");
+		expect(PROMPT_ASSEMBLY_SRC).not.toContain("promptOverrides: {},");
 	});
 
 	it("覆盖编辑有自动落盘（不依赖 blur）+ 失焦提交", () => {
-		expect(SETTINGS_SRC).toContain("scheduleOverrideCommit(tk)");
-		expect(SETTINGS_SRC).toContain("commitOverride(tk)");
+		expect(PROMPT_ASSEMBLY_SRC).toContain("scheduleOverrideCommit(tk)");
+		expect(PROMPT_ASSEMBLY_SRC).toContain("commitOverride(tk)");
 	});
 });

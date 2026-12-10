@@ -104,7 +104,7 @@ describe("LeftPanel 标题栏操作与项目管理", () => {
 		expect(projectsSection).toBeTruthy();
 		expect(projectsSection?.querySelector(".lp-section-title-text")?.textContent).toContain("项目");
 
-		const projectActionBtn = container.querySelector(".lp-project-action");
+		const projectActionBtn = container.querySelector(".lp-project-action[aria-expanded]");
 		expect(projectActionBtn).toBeTruthy();
 
 		expect(container.querySelector(".projects-scroll")).toBeNull();
@@ -136,7 +136,7 @@ describe("LeftPanel 标题栏操作与项目管理", () => {
 		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
 		const { container } = mountLeftPanel({ projects: [] });
 
-		const projectActionBtn = container.querySelector<HTMLButtonElement>(".lp-project-action");
+		const projectActionBtn = container.querySelector<HTMLButtonElement>(".lp-project-action[aria-expanded]");
 		expect(projectActionBtn).toBeTruthy();
 
 		act(() => projectActionBtn!.click());
@@ -166,7 +166,7 @@ describe("LeftPanel 标题栏操作与项目管理", () => {
 		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
 		const { container, sent } = mountLeftPanel({ projects: [] });
 
-		const projectActionBtn = container.querySelector<HTMLButtonElement>(".lp-project-action");
+		const projectActionBtn = container.querySelector<HTMLButtonElement>(".lp-project-action[aria-expanded]");
 		act(() => projectActionBtn!.click());
 		const manageItem = document.querySelector<HTMLButtonElement>(".lp-manage-projects-btn");
 		act(() => manageItem!.click());
@@ -210,7 +210,7 @@ describe("LeftPanel 标题栏操作与项目管理", () => {
 		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
 		const { container, sent } = mountLeftPanel({ projects: [] });
 
-		const projectActionBtn = container.querySelector<HTMLButtonElement>(".lp-project-action");
+		const projectActionBtn = container.querySelector<HTMLButtonElement>(".lp-project-action[aria-expanded]");
 		act(() => projectActionBtn!.click());
 		const manageItem = document.querySelector<HTMLButtonElement>(".lp-manage-projects-btn");
 		act(() => manageItem!.click());
@@ -362,17 +362,19 @@ describe("LeftPanel P1：分区标题栏 / 项目行 / 项目右键插件位", (
 		const menu = getContextMenu();
 		expect(menu?.slot).toBe("contextmenu.project");
 		expect(menu?.target).toEqual({ id: "/test/p1", kind: "project", label: "p1" });
-		expect(menu?.entries.map((e) => e.label)).toEqual(["项目菜单"]);
+		expect(menu?.entries.map((e) => e.label)).toContain("项目菜单");
 	});
 
-	it("项目行右键但没有任何插件条目 → 不抢浏览器右键（不开菜单）", () => {
+	it("项目行右键即使没有插件条目，也打开内置菜单（新对话/打开项目/展开…）", () => {
 		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
 		const { container } = mountLeftPanel({ projects: oneProject, uiContextProject: [] });
 		const row = container.querySelector<HTMLElement>(".lp-row");
 		act(() => {
 			row!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
 		});
-		expect(getContextMenu()).toBeNull();
+		const menu = getContextMenu();
+		expect(menu?.slot).toBe("contextmenu.project");
+		expect(menu?.entries.length).toBeGreaterThan(0);
 	});
 });
 
@@ -655,7 +657,7 @@ describe("LeftPanel Tab 模式：一体化会话与拖动分割条 (Sash)", () =
 		const p2 = { path: "/test/p2", lastUsed: 90 };
 		const p3 = { path: "/test/p3", lastUsed: 80 };
 
-		const { container } = mountLeftPanel({ projects: [p1, p2, p3] });
+		const { container } = mountLeftPanel({ projects: [p1, p2, p3] }, { "pi-web-ui:project-order-manual": "0" });
 		const getRenderedNames = () =>
 			Array.from(container.querySelectorAll(".lp-project-name")).map((el) => el.textContent?.trim());
 		expect(getRenderedNames()).toEqual(["p1", "p2", "p3"]);
