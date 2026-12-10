@@ -1,7 +1,7 @@
 import type { PromptAttachment, UiQuestion } from "../../protocol.js";
 import type { QuestionResult } from "../../pending-question.js";
 import type { AgentEventSink, AgentTurnUsage } from "../driver-base.js";
-import { decodeInlineImage, describeCliAttachment } from "../universal-attachments.js";
+import { decodeInlineImage, describeCliAttachment } from "../../domains/attachments.js";
 import { toAcpMcpServers } from "../engine-mcp.js";
 import type {
 	AcpContentBlock,
@@ -392,7 +392,9 @@ export function pickAcpPermissionOption(
 		return undefined;
 	}
 	// 允许类决策仅选 allow_once 或通用 allow，禁止选 allow_always 污染永久权限
-	const allowOnce = options.find((opt) => opt.kind === "allow_once" && typeof opt.optionId === "string" && opt.optionId);
+	const allowOnce = options.find(
+		(opt) => opt.kind === "allow_once" && typeof opt.optionId === "string" && opt.optionId,
+	);
 	if (allowOnce) return allowOnce.optionId;
 	const genericAllow = options.find((opt) => {
 		if (typeof opt.optionId !== "string" || !opt.optionId) return false;

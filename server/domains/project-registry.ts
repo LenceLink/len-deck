@@ -1,7 +1,8 @@
 import { homedir } from "node:os";
 import { normalizePathKey } from "../client-state.js";
 import type { ProjectSummary } from "../protocol.js";
-import { isSameOrSubpath, type SandboxManager } from "../sandbox-service.js";
+import { isSameOrSubpath } from "../sandbox-paths.js";
+import type { SandboxManager } from "../sandbox-service.js";
 
 export { normalizePathKey };
 

@@ -7,7 +7,7 @@ import {
 	ensureBillionContextProxyReady,
 	getBillionContextProxyState,
 	resolveAgyProxyEnv,
-} from "../../server/universal/billion-context-proxy.js";
+} from "../../server/domains/billion-context-proxy.js";
 import { getBiliAdminBaseUrl } from "../../server/universal/agy-session-sync.js";
 
 async function allocateUnusedPort(): Promise<number> {

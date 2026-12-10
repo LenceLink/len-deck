@@ -1,0 +1,275 @@
+/** 设置 / 预设 / DSH 配置域消息处理。 */
+import type { ClientMessage, ServerMessage } from "../../protocol.js";
+import type { DispatchSession } from "../../engine-service.js";
+
+export function handlePresetAndDshMessage(msg: ClientMessage, cs: DispatchSession): boolean {
+	switch (msg.type) {
+		case "dsh_patches_list":
+			void cs.listDshPatches?.();
+			return true;
+		case "dsh_preset_list":
+			void cs.refreshAgentPresets?.();
+			return true;
+		case "dsh_preset_select":
+			void cs.selectAgentPreset?.(msg.preset);
+			return true;
+		case "dsh_preset_default":
+			void cs.setDefaultAgentPreset?.(msg.preset);
+			return true;
+		case "dsh_permission_set":
+			void cs.setPermissionPreset?.(msg.preset);
+			return true;
+		case "dsh_permission_default":
+			void cs.setDefaultPermissionPreset?.(msg.preset);
+			return true;
+		case "claude_permission_mode":
+			void cs.setClaudePermissionMode?.(msg.mode);
+			return true;
+		case "dsh_patches_rescan":
+			void cs.rescanDshPatches?.();
+			return true;
+		case "dsh_patch_install":
+			void cs.installDshPatch?.(msg.spec, msg.id);
+			return true;
+		case "dsh_patch_toggle":
+			void cs.toggleDshPatch?.(msg.name, msg.enabled);
+			return true;
+		case "dsh_patch_delete":
+			void cs.deleteDshPatch?.(msg.name);
+			return true;
+		case "dsh_market_fetch":
+			void cs.fetchDshMarket?.(msg.force);
+			return true;
+		case "save_preset":
+			void cs.savePreset(msg.name, msg.groups);
+			return true;
+		case "preset_export":
+			void cs.exportPreset(msg);
+			return true;
+		case "preset_import":
+			void cs.importPreset(msg);
+			return true;
+		case "preset_import_url":
+			void cs.importPresetFromUrl(msg);
+			return true;
+		case "preset_catalog":
+			void cs.pushPresetCatalog(msg);
+			return true;
+		case "preset_share":
+			void cs.sharePreset(msg);
+			return true;
+		case "save_subagent_template":
+			void cs.saveSubagentTemplate(msg.template);
+			return true;
+		case "delete_subagent_template":
+			void cs.deleteSubagentTemplate(msg.name);
+			return true;
+		case "save_approval_rule":
+			void cs.saveApprovalRule?.(msg.rule);
+			return true;
+		case "save_approval_rules":
+			void cs.saveApprovalRules?.(msg.rules);
+			return true;
+		case "delete_approval_rule":
+			void cs.deleteApprovalRule?.(msg.id);
+			return true;
+		case "reset_builtin_approval_rule":
+			void cs.resetBuiltinApprovalRule?.(msg.id);
+			return true;
+		case "apply_preset":
+			void cs.applyPreset(msg.name);
+			return true;
+		case "delete_preset":
+			void cs.deletePreset(msg.name);
+			return true;
+		default:
+			return false;
+	}
+}
+
+export function handleSettingsMessage(
+	msg: ClientMessage,
+	cs: DispatchSession,
+	send?: (message: ServerMessage) => void,
+): boolean {
+	switch (msg.type) {
+		case "list_commands":
+			void cs.listCommands();
+			return true;
+		case "save_commands":
+			void cs.saveCommands(msg.commands);
+			return true;
+		case "get_settings":
+			cs.refreshSettings();
+			return true;
+		case "set_settings": {
+			// 同步抛错与 Promise 拒绝都要回告前端；实现可能是同步 mock（返回 undefined）
+			const saving = (
+				cs as unknown as { setSettings: (p: Record<string, unknown>) => Promise<void> | void }
+			).setSettings({
+				promptMode: msg.promptMode,
+				customSystemPrompt: msg.customSystemPrompt,
+				promptTemplate: (msg as { promptTemplate?: string }).promptTemplate,
+				promptOverrides: (msg as { promptOverrides?: Record<string, string> }).promptOverrides,
+				promptDisabled: (msg as { promptDisabled?: string[] }).promptDisabled,
+				toolPromptOverrides: (msg as { toolPromptOverrides?: Record<string, unknown> }).toolPromptOverrides,
+				disabledSkills: msg.disabledSkills,
+				disabledExtensions: msg.disabledExtensions,
+				disabledAgentTools: msg.disabledAgentTools,
+				toolOnDemandTools: (msg as { toolOnDemandTools?: string[] }).toolOnDemandTools,
+				disabledPluginTools: (msg as { disabledPluginTools?: string[] }).disabledPluginTools,
+				disabledPlugins: msg.disabledPlugins,
+				terminalToolsEnabled: msg.terminalToolsEnabled,
+				nativeCliInheritModel: msg.nativeCliInheritModel,
+				terminalBash: msg.terminalBash,
+				terminalBashIdleMs: msg.terminalBashIdleMs,
+				terminalBashMaxForegroundMs: (msg as { terminalBashMaxForegroundMs?: number }).terminalBashMaxForegroundMs,
+				toolWatchdogTimeoutMs: (msg as { toolWatchdogTimeoutMs?: number }).toolWatchdogTimeoutMs,
+				readDirEnabled: (msg as { readDirEnabled?: boolean }).readDirEnabled,
+				bgAutoCleanupMin: (msg as { bgAutoCleanupMin?: number }).bgAutoCleanupMin,
+				engineIdleTimeoutMin: (msg as { engineIdleTimeoutMin?: number }).engineIdleTimeoutMin,
+				engineKeepCount: (msg as { engineKeepCount?: number }).engineKeepCount,
+				toolLazyLoading: (msg as { toolLazyLoading?: boolean }).toolLazyLoading,
+				toolApprovalEnabled: (msg as { toolApprovalEnabled?: boolean }).toolApprovalEnabled,
+				questionnaireEnabled: (msg as { questionnaireEnabled?: boolean }).questionnaireEnabled,
+				questionPresentation: msg.questionPresentation,
+				toolApprovalPresentation: msg.toolApprovalPresentation,
+				questionTimeoutSeconds: msg.questionTimeoutSeconds,
+				parallelReminderEnabled: (msg as { parallelReminderEnabled?: boolean }).parallelReminderEnabled,
+				autoResumeOnRestart: (msg as { autoResumeOnRestart?: boolean }).autoResumeOnRestart,
+				goalModeEnabled: (msg as { goalModeEnabled?: boolean }).goalModeEnabled,
+				thinkingWrap: msg.thinkingWrap,
+				toolAutoCollapse: msg.toolAutoCollapse,
+				toolsWrap: msg.toolsWrap,
+				mergeWorkCluster: msg.mergeWorkCluster,
+				toolImagesEnabled: (msg as { toolImagesEnabled?: boolean }).toolImagesEnabled,
+				keepRecentMessages: (msg as { keepRecentMessages?: number }).keepRecentMessages,
+				reversePagination: (msg as { reversePagination?: boolean }).reversePagination,
+				showForkedParentSessions: (msg as { showForkedParentSessions?: boolean }).showForkedParentSessions,
+				retainFinishedConversations: msg.retainFinishedConversations,
+				archivedSessions: msg.archivedSessions,
+				hiddenEngines: msg.hiddenEngines,
+				defaultEngine: msg.defaultEngine,
+				openRecentSessionOnProjectSwitch: msg.openRecentSessionOnProjectSwitch,
+				devNoCache: (msg as { devNoCache?: boolean }).devNoCache,
+				autoReload: (msg as { autoReload?: boolean }).autoReload,
+				skillsFullText: (msg as { skillsFullText?: string[] }).skillsFullText,
+				skillsCatalogMaxDesc: msg.skillsCatalogMaxDesc,
+				skillsCatalogShowLocation: msg.skillsCatalogShowLocation,
+				skillsCatalogBudget: msg.skillsCatalogBudget,
+				skillsMaxFileBytes: msg.skillsMaxFileBytes,
+				skillsFullTextMaxBytes: msg.skillsFullTextMaxBytes,
+				codemodeMode: msg.codemodeMode,
+				codemodeInlineBudget: msg.codemodeInlineBudget,
+				visionBridgeEnabled: msg.visionBridgeEnabled,
+				visionBridgeModel: msg.visionBridgeModel,
+				visionBridgePromptMode: msg.visionBridgePromptMode,
+				visionBridgePrompt: msg.visionBridgePrompt,
+				quickAskEnabled: msg.quickAskEnabled,
+				quickAskModel: msg.quickAskModel,
+				thinkingTranslateModel: msg.thinkingTranslateModel,
+				billionContextEnabled: msg.billionContextEnabled,
+				agyNativeRollback: msg.agyNativeRollback,
+				agySteerOnSend: msg.agySteerOnSend,
+				agySteerDelaySec: msg.agySteerDelaySec,
+				quickAskThinking: msg.quickAskThinking,
+				botDraftModel: msg.botDraftModel,
+				botDraftThinking: msg.botDraftThinking,
+				quickAskSystemPrompt: msg.quickAskSystemPrompt,
+				quickAskExplainPrompt: msg.quickAskExplainPrompt,
+				quickAskTranslateModel: msg.quickAskTranslateModel,
+				quickAskTranslateEnabled: msg.quickAskTranslateEnabled,
+				quickAskTranslateTarget: msg.quickAskTranslateTarget,
+				quickAskTranslateStyle: msg.quickAskTranslateStyle,
+				quickAskTranslatePrompt: msg.quickAskTranslatePrompt,
+				quickAskReferenceMenus: msg.quickAskReferenceMenus,
+				quickAskConversationScope: msg.quickAskConversationScope,
+				quickAskFolderScope: msg.quickAskFolderScope,
+				subagentDefaultModel: (msg as { subagentDefaultModel?: string | null }).subagentDefaultModel,
+				subagentMaxDepth: (msg as { subagentMaxDepth?: number }).subagentMaxDepth,
+				subagentAutoWakeMaxTurns: (msg as { subagentAutoWakeMaxTurns?: number }).subagentAutoWakeMaxTurns,
+				retryMaxAttempts: (msg as { retryMaxAttempts?: number }).retryMaxAttempts,
+				softCapTokens: (msg as { softCapTokens?: number }).softCapTokens,
+				softCapByModel: (msg as { softCapByModel?: Record<string, number> }).softCapByModel,
+				autoCompactionInstructions: (msg as { autoCompactionInstructions?: string }).autoCompactionInstructions,
+				reviewPrompt: msg.reviewPrompt,
+				reviewDisabledSkills: msg.reviewDisabledSkills,
+				disabledMarkers: (msg as { disabledMarkers?: string[] }).disabledMarkers,
+				quickPhrases: (msg as { quickPhrases?: string[] }).quickPhrases,
+				quickPhrasesEnabled: (msg as { quickPhrasesEnabled?: boolean }).quickPhrasesEnabled,
+				minimalNewChat: (msg as { minimalNewChat?: boolean }).minimalNewChat,
+				preserveDraftAcrossConversations: (msg as { preserveDraftAcrossConversations?: boolean })
+					.preserveDraftAcrossConversations,
+				quickPhrasesSeeded: (msg as { quickPhrasesSeeded?: boolean }).quickPhrasesSeeded,
+				uiLayout: (msg as { uiLayout?: unknown }).uiLayout,
+			});
+			void Promise.resolve(saving).catch((error) => {
+				// 保存失败必须回告前端：否则面板只能靠超时猜，用户永远不知道改没生效
+				send?.({
+					type: "notice",
+					level: "error",
+					text: `设置保存失败，修改未生效：${error instanceof Error ? error.message : String(error)}`,
+					textEn: `Settings were not saved: ${error instanceof Error ? error.message : String(error)}`,
+				});
+			});
+			return true;
+		}
+		case "extensions_reload":
+			void cs.reloadExtensions();
+			return true;
+		case "mcp_oauth_start":
+		case "mcp_oauth_finish":
+		case "mcp_oauth_status":
+		case "mcp_oauth_cancel":
+			if (cs.handleMcpOAuth) void cs.handleMcpOAuth(msg);
+			else
+				send?.({
+					type: "mcp_oauth_result",
+					reqId: msg.reqId,
+					status: "error",
+					error: "MCP OAuth is unavailable in this session.",
+				});
+			return true;
+		case "save_mcp_server":
+			void cs.saveMcpServer?.(msg.server, msg.prevName, msg.prevScope);
+			return true;
+		case "delete_mcp_server":
+			void cs.deleteMcpServer?.(msg.name, msg.scope, msg.engine);
+			return true;
+		case "toggle_mcp_server":
+			void cs.toggleMcpServer?.(msg.name, msg.scope, msg.enabled, msg.engine);
+			return true;
+		case "reload_mcp":
+			void cs.reloadMcp?.(msg.engine);
+			return true;
+		case "install_skill":
+			void cs.installSkill?.(msg.name, msg.scope, msg.content, msg.engine);
+			return true;
+		case "uninstall_skill":
+			void cs.uninstallSkill?.(msg.name, msg.scope, msg.engine);
+			return true;
+		case "fetch_mcp_market":
+			void cs.fetchMcpMarket?.(msg.source, msg.query, msg.page, msg.refresh);
+			return true;
+		case "fetch_skill_market":
+			void cs.fetchSkillMarket?.(msg.repo, msg.refresh);
+			return true;
+		case "fetch_skill_content":
+			void cs.fetchSkillContent?.(msg.repo, msg.skillId, msg.engine);
+			return true;
+		case "engine_rules_list":
+			void cs.listEngineRules?.();
+			return true;
+		case "engine_rule_read":
+			void cs.readEngineRule?.(msg.scope, msg.name);
+			return true;
+		case "engine_rule_save":
+			void cs.saveEngineRule?.(msg.scope, msg.content, msg.name, msg.prevName);
+			return true;
+		case "engine_rule_delete":
+			void cs.deleteEngineRule?.(msg.scope, msg.name);
+			return true;
+		default:
+			return false;
+	}
+}

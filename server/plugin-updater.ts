@@ -5,6 +5,9 @@ import { runGit } from "./git-run.js";
 import { pick, type ServerLang } from "./i18n.js";
 import { parseInstallSpec, manifestCandidateUrls } from "./plugin-install-spec.js";
 import { copyTree } from "./fs-copy.js";
+import { compareVersions } from "./version-utils.js";
+
+export { compareVersions };
 
 const PLUGIN_ID_RE = /^[A-Za-z0-9_-]+$/;
 export const BACKUP_KEEP = 3;
@@ -151,69 +154,6 @@ export interface CheckPluginUpdatesOptions {
 	builtinCatalogPath?: string;
 	pkgRoot?: string;
 	fetcher?: PluginManifestFetcher;
-}
-
-export function compareVersions(a: string, b: string): number {
-	const clean = (s: string) =>
-		String(s ?? "")
-			.trim()
-			.replace(/^[vV]/, "")
-			.split("+")[0]
-			.trim();
-
-	const cleanA = clean(a);
-	const cleanB = clean(b);
-	if (cleanA === cleanB) return 0;
-	if (!cleanA && !cleanB) return 0;
-	if (!cleanA) return -1;
-	if (!cleanB) return 1;
-
-	const dashA = cleanA.indexOf("-");
-	const mainAStr = dashA >= 0 ? cleanA.slice(0, dashA) : cleanA;
-	const preA = dashA >= 0 ? cleanA.slice(dashA + 1) : null;
-
-	const dashB = cleanB.indexOf("-");
-	const mainBStr = dashB >= 0 ? cleanB.slice(0, dashB) : cleanB;
-	const preB = dashB >= 0 ? cleanB.slice(dashB + 1) : null;
-
-	const segsA = mainAStr.split(".").map((n) => parseInt(n, 10) || 0);
-	const segsB = mainBStr.split(".").map((n) => parseInt(n, 10) || 0);
-	const maxLen = Math.max(segsA.length, segsB.length);
-
-	for (let i = 0; i < maxLen; i++) {
-		const x = segsA[i] ?? 0;
-		const y = segsB[i] ?? 0;
-		if (x !== y) return x - y;
-	}
-
-	if (preA === null && preB !== null) return 1;
-	if (preA !== null && preB === null) return -1;
-	if (preA !== null && preB !== null) {
-		const partsA = preA.split(".");
-		const partsB = preB.split(".");
-		const maxPreLen = Math.max(partsA.length, partsB.length);
-		for (let i = 0; i < maxPreLen; i++) {
-			const pa = partsA[i];
-			const pb = partsB[i];
-			if (pa === undefined) return -1;
-			if (pb === undefined) return 1;
-			if (pa === pb) continue;
-			const isNumA = /^\d+$/.test(pa);
-			const isNumB = /^\d+$/.test(pb);
-			if (isNumA && isNumB) {
-				const diff = parseInt(pa, 10) - parseInt(pb, 10);
-				if (diff !== 0) return diff;
-			} else if (isNumA && !isNumB) {
-				return -1;
-			} else if (!isNumA && isNumB) {
-				return 1;
-			} else {
-				return pa.localeCompare(pb);
-			}
-		}
-	}
-
-	return 0;
 }
 
 export function isBuiltinPlugin(id: string, source?: string, builtinCatalogPath?: string): boolean {

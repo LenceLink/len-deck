@@ -7,7 +7,7 @@ import { resolveEngineCliLaunch } from "../../engine-cli.js";
 import type { PromptAttachment, QuestionAnswer, UiQuestion, UiQuestionOption } from "../../protocol.js";
 import { BaseAgentDriver, type AgentCapabilities, type AgentEventSink } from "../driver-base.js";
 import { collectEnabledMcpServers, toAcpMcpServers } from "../engine-mcp.js";
-import { decodeInlineImage, describeCliAttachment } from "../universal-attachments.js";
+import { decodeInlineImage, describeCliAttachment } from "../../domains/attachments.js";
 import { probeEngineCliVersion } from "../../engine-cli.js";
 
 /**
@@ -28,7 +28,11 @@ import { probeEngineCliVersion } from "../../engine-cli.js";
  * - session/prompt 结果无 usage 字段，因此 token 统计仅来自 usage_update。
  */
 
-import { getEngineIdleTimeoutMs, touchPersistentEngine, unregisterPersistentEngine } from "../engine-idle-timeout.js";
+import {
+	getEngineIdleTimeoutMs,
+	touchPersistentEngine,
+	unregisterPersistentEngine,
+} from "../../domains/engine-idle-timeout.js";
 
 const RPC_TIMEOUT_MS = 30 * 1000;
 const PROMPT_STARTUP_CHECK_MS = 20 * 1000;

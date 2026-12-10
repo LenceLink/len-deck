@@ -1,0 +1,204 @@
+/** 会话生命周期域消息处理。 */
+import type { ClientMessage, ServerMessage } from "../../protocol.js";
+import type { DispatchSession } from "../../engine-service.js";
+import { normalizePathKey } from "../../client-state.js";
+import { runWorkspaceCommand } from "../../workspace-queue.js";
+
+export function handleSessionLifecycleMessage(
+	msg: ClientMessage,
+	cs: DispatchSession,
+	send?: (message: ServerMessage) => void,
+	daemon?: {
+		dismissConversation?: (
+			clientId: string,
+			msg: { id: string; withFinishedSubagents?: boolean; force?: boolean; owner?: string },
+		) => Promise<boolean>;
+		tryAttachStreamingSession?: (
+			viewerId: string,
+			sessionFile: string,
+			send: (msg: ServerMessage) => void,
+			sessionId?: string,
+		) => boolean;
+	},
+	clientId?: string,
+	sendShared?: (message: ServerMessage) => void,
+): boolean {
+	switch (msg.type) {
+		case "new_chat":
+		case "new_cli_chat": {
+			let acknowledged = false;
+			const acknowledge = (conversationId?: string) => {
+				if (!msg.requestId || acknowledged) return;
+				acknowledged = true;
+				send?.({
+					type: "new_chat_result",
+					requestId: msg.requestId,
+					ok: !!conversationId,
+					...(conversationId ? { conversationId } : {}),
+				});
+			};
+			if (msg.type === "new_cli_chat" && !cs.newCliChat) {
+				send?.({
+					type: "notice",
+					level: "error",
+					text: "当前会话引擎尚不支持独立 CLI 对话；请在标准 Pi 会话宿主中创建",
+					textEn:
+						"This conversation engine does not support independent CLI conversations yet; create one in the standard Pi session host",
+				});
+				acknowledge();
+				return true;
+			}
+			// 工作区绑定一律入队（顺序 = 到达顺序）：先切目录再建会话、或 client 直接声明 cwd，
+			// 都保证 newChat() 读到的是目标工作区。声明了 cwd 却切不过去就不建会话（#872）。
+			void runWorkspaceCommand(cs, async () => {
+				if (msg.type === "new_chat") {
+					const target = (msg.cwd ?? "").trim();
+					if (target && normalizePathKey(target) !== normalizePathKey(cs.cwd)) {
+						try {
+							await cs.setCwd(target, { forNewChat: true });
+						} catch {
+							// 失败由下面的核验统一报：能切就是好，切不过去就不建会话、给出回执
+						}
+						if (normalizePathKey(target) !== normalizePathKey(cs.cwd)) {
+							send?.({
+								type: "notice",
+								level: "error",
+								text: `新建对话失败：没能切换到工作目录 ${target}`,
+								textEn: `Failed to create chat: could not switch the workspace to ${target}`,
+							});
+							return;
+						}
+					}
+				}
+				const pending =
+					msg.type === "new_cli_chat"
+						? cs.newCliChat?.(msg.config, msg.cwd, acknowledge)
+						: cs.newChat(msg.preset, msg.ephemeral, acknowledge, msg.independent, msg.botId);
+				await Promise.resolve(pending);
+			}).then(
+				() => acknowledge(),
+				() => acknowledge(),
+			);
+			return true;
+		}
+		// 私聊入口：可能切会话/工作区，同样入队列（顺序与 new_chat 一致）。
+		case "open_bot_chat":
+			void runWorkspaceCommand(cs, () => cs.openBotChat?.(msg.botId, { fresh: msg.fresh }));
+			return true;
+		case "delete_message":
+			if (cs.deleteMessage) void cs.deleteMessage(msg.messageId, msg.conversationId);
+			else
+				send?.({
+					type: "notice",
+					level: "error",
+					text: "当前引擎不支持删除消息",
+					textEn: "This engine does not support message deletion",
+				});
+			return true;
+		case "edit_message":
+			void cs.editMessage(msg.messageId, msg.text, msg.attachments);
+			return true;
+		case "fork_session":
+			if (cs.forkSession)
+				void runWorkspaceCommand(cs, () => cs.forkSession!(msg.messageId, msg.position, msg.conversationId));
+			else
+				send?.({
+					type: "notice",
+					level: "error",
+					text: "当前引擎不支持分叉会话",
+					textEn: "This engine does not support forking sessions",
+				});
+			return true;
+		case "rollback_session":
+			if (cs.rollbackSession)
+				void runWorkspaceCommand(cs, () =>
+					cs.rollbackSession!(msg.messageId, msg.conversationId, msg.restoreWorkspace),
+				);
+			else
+				send?.({
+					type: "notice",
+					level: "error",
+					text: "当前引擎不支持回滚会话",
+					textEn: "This engine does not support rolling back sessions",
+				});
+			return true;
+		case "revert_turn_files":
+			void runWorkspaceCommand(cs, () => cs.revertTurnFiles?.(msg.turnId, msg.paths, msg.conversationId));
+			return true;
+		case "list_sessions": {
+			const targetPath = msg.path || cs.cwd;
+			const refreshOpts = msg.force ? { force: true } : undefined;
+			if (typeof msg.limit === "number") cs.setSessionListLimit?.(targetPath, msg.limit);
+			if (targetPath && normalizePathKey(targetPath) !== normalizePathKey(cs.cwd)) {
+				void cs.pushSessionsForCwd?.(targetPath, refreshOpts);
+			} else {
+				void cs.refreshSessions(refreshOpts);
+			}
+			return true;
+		}
+		case "list_projects":
+			void cs.pushProjects();
+			return true;
+		case "remove_project":
+			void cs.removeProject(msg.path);
+			return true;
+		case "delete_session":
+			void cs.deleteSession(msg.path);
+			return true;
+		case "rename_session":
+			void cs.renameSession(msg.path, msg.name);
+			return true;
+		case "rename_conversation":
+			void cs.renameConversation(msg.id, msg.name);
+			return true;
+		case "dismiss_conversation":
+			if (clientId && daemon?.dismissConversation) {
+				void daemon.dismissConversation(clientId, msg);
+			} else {
+				void cs.dismissConversation(msg.id, msg.withFinishedSubagents, msg.force);
+			}
+			return true;
+		case "persist_conversation":
+			void cs.persistConversation?.(msg.id);
+			return true;
+		case "pin_conversation":
+			void cs.setConversationPinned?.(msg.id, msg.pinned);
+			return true;
+		case "pin_session":
+			void cs.pinSession?.(msg.path, msg.pinned);
+			return true;
+		case "dismiss_finished_subagents":
+			void cs.dismissFinishedSubagents(msg.parentId);
+			return true;
+		case "switch_session": {
+			// 共享观战帧必须走 sendShared，不能传会被 sharedConversationTarget 拦截丢弃的本地 send
+			const sharedSend = sendShared ?? send;
+			if (
+				clientId &&
+				sharedSend &&
+				(msg.path || msg.sessionId) &&
+				daemon?.tryAttachStreamingSession?.(clientId, msg.path, sharedSend, msg.sessionId)
+			) {
+				return true;
+			}
+			void runWorkspaceCommand(cs, () => cs.switchSession(msg.path, msg.sessionId, msg.independent));
+			return true;
+		}
+		case "switch_conversation": {
+			const sharedSend = sendShared ?? send;
+			if (clientId && sharedSend && msg.id && daemon?.tryAttachStreamingSession?.(clientId, "", sharedSend, msg.id)) {
+				return true;
+			}
+			void runWorkspaceCommand(cs, () => cs.switchConversation(msg.id));
+			return true;
+		}
+		case "search_sessions":
+			void cs.searchSessions(msg.query, msg.reqId);
+			return true;
+		case "get_compacted_messages":
+			void cs.getCompactedMessages?.(msg.compactionMessageId, msg.conversationId);
+			return true;
+		default:
+			return false;
+	}
+}

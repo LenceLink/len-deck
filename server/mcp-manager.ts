@@ -2,6 +2,7 @@ import { readFileSync, unlinkSync } from "node:fs";
 import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { writeAtomic } from "./atomic-file.js";
+import { isPlainRecord } from "./json-utils.js";
 import type { McpScope, UiMcpServer, UiMcpToolInfo } from "./protocol.js";
 import {
 	getGlobalMcpPath,
@@ -41,9 +42,12 @@ export function readMcpConfigFile(filePath: string): {
 function readWritableConfig(filePath: string): Record<string, unknown> | null {
 	try {
 		const raw = JSON.parse(readFileSync(filePath, "utf8"));
-		if (!isRecord(raw)) throw new Error("MCP 配置必须是 JSON 对象");
+		if (!isPlainRecord(raw)) throw new Error("MCP 配置必须是 JSON 对象");
 		for (const key of ["servers", "mcpServers"]) {
-			if (raw[key] !== undefined && (!isRecord(raw[key]) || Object.values(raw[key]).some((v) => !isRecord(v)))) {
+			if (
+				raw[key] !== undefined &&
+				(!isPlainRecord(raw[key]) || Object.values(raw[key]).some((v) => !isPlainRecord(v)))
+			) {
 				throw new Error(`MCP 配置 ${key} 格式无效`);
 			}
 		}
@@ -74,10 +78,6 @@ export async function writeMcpConfigFile(
 	}
 
 	await atomicWrite(filePath, next);
-}
-
-function isRecord(value: unknown): value is Record<string, any> {
-	return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
 async function atomicWrite(filePath: string, value: unknown): Promise<void> {
@@ -335,13 +335,13 @@ async function migrateMcpServer(
 		await atomicWrite(journalPath, journal);
 	}
 	if (
-		!isRecord(journal) ||
+		!isPlainRecord(journal) ||
 		journal.version !== 1 ||
 		journal.sourcePath !== resolve(sourcePath) ||
 		journal.targetPath !== resolve(targetPath) ||
 		journal.sourceName !== sourceName ||
 		journal.targetName !== targetName ||
-		!isRecord(journal.sourceSpec) ||
+		!isPlainRecord(journal.sourceSpec) ||
 		!isDeepStrictEqual(journal.targetSpec, desired)
 	) {
 		throw new Error(`存在不同或损坏的 MCP 迁移事务：${journalPath}`);

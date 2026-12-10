@@ -13,8 +13,8 @@ import {
 	registerBillionContextDriver,
 	resolveAgyProxyEnv,
 	type AgyProxyEnvResult,
-} from "../billion-context-proxy.js";
-import { describeCliAttachment } from "../universal-attachments.js";
+} from "../../domains/billion-context-proxy.js";
+import { describeCliAttachment } from "../../domains/attachments.js";
 
 export interface AgyModelOption {
 	id: string;
@@ -46,7 +46,11 @@ export const AGY_DEFAULT_MODELS: AgyModelOption[] = [
 	{ id: "gpt-oss-120b-medium", name: "GPT-OSS 120B (Medium)" },
 ];
 
-import { getEngineIdleTimeoutMs, touchPersistentEngine, unregisterPersistentEngine } from "../engine-idle-timeout.js";
+import {
+	getEngineIdleTimeoutMs,
+	touchPersistentEngine,
+	unregisterPersistentEngine,
+} from "../../domains/engine-idle-timeout.js";
 
 const AGY_EFFORT_LEVELS = new Set(["low", "medium", "high", "xhigh", "max"]);
 

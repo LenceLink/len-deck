@@ -14,22 +14,35 @@ import type {
 	PluginRunEvent,
 } from "./plugins.js";
 import type { ToolPostRequest, ToolPreRequest } from "./plugin-tool-guard.js";
-import type { MaterialBlob } from "./protocol.js";
 import type {
 	AgentEngineCapabilities,
 	BgServer,
 	ClientMessage,
 	CommandDef,
 	NativeCliConfig,
-	PromptAttachment,
 	ServerMessage,
 	TerminalInfo,
-	ThinkingLevel,
-	UiApprovalRule,
-	UiLayoutPrefs,
 	UiServiceInfo,
-	UiSubagentTemplate,
 } from "./protocol.js";
+import type {
+	CollaborationSession,
+	CoreSession,
+	FileSession,
+	GoalPlanSession,
+	ModelProviderSession,
+	SandboxSession,
+	SettingsPluginSession,
+} from "./contracts/session-slices.js";
+
+export type {
+	CollaborationSession,
+	CoreSession,
+	FileSession,
+	GoalPlanSession,
+	ModelProviderSession,
+	SandboxSession,
+	SettingsPluginSession,
+} from "./contracts/session-slices.js";
 
 export interface TerminalManagerLike {
 	attach?(id: string, cols: number, rows: number): boolean;
@@ -60,21 +73,10 @@ export interface TerminalManagerLike {
 	runCommand(id: string, command: CommandDef, cols: number, rows: number, fallbackCwd: string): void;
 }
 
-export interface DispatchSession {
-	cwd: string;
-	readonly workspaceRoots?: readonly string[];
-	prompt(text: string, attachments?: PromptAttachment[], queue?: boolean, clientTurnId?: string): Promise<void>;
-	removeQueued(
-		kind: "steer" | "followUp",
-		text: string,
-		index?: number,
-		id?: string,
-	): boolean | Promise<boolean> | void;
-	sendQueuedNow?(kind: "steer" | "followUp", text: string, index?: number, id?: string): void | Promise<void>;
-	saveDraft?(sessionId: string, text: string, ts: number): void;
-	abort(): Promise<void>;
-	abortBash(conversationId?: string): Promise<void>;
-	retryLast(): Promise<void>;
+// ===== DispatchSession 能力切片 =====
+
+/** 终端与后台任务能力：PTY 管理器、原生 CLI 与后台进程。 */
+export interface TerminalSession {
 	killBackgroundServer(port?: number, taskId?: string): Promise<boolean>;
 	killAllBackgroundServers(): Promise<string[]>;
 	listBgServers(): Promise<void>;
@@ -83,140 +85,9 @@ export interface DispatchSession {
 	restartBgJob?(taskId: string): void;
 	setBackgroundKeep(port: number, keep: boolean): boolean;
 	cleanBackgroundLeftovers(minutesOverride?: number): Promise<number[]>;
-	newChat(
-		preset?: string,
-		ephemeral?: boolean,
-		onReady?: (id: string) => void,
-		independent?: boolean,
-		botId?: string,
-	): Promise<boolean | void>;
-	/** 打开某个 Bot 的私聊：默认回到同一个对话，`fresh` 才新开一条（见 device-center/bot-chat.ts）。 */
-	openBotChat?(botId: string, opts?: { fresh?: boolean }): Promise<boolean>;
 	newCliChat?(config: NativeCliConfig, cwd?: string, onReady?: (id: string) => void): Promise<boolean>;
 	controlNativeCli?(conversationId: string, terminalId: string, action: "detach" | "reconnect" | "stop"): Promise<void>;
 	getNativeCliConversation?(conversationId?: string): import("./protocol.js").NativeCliConversation | undefined;
-	deleteMessage?(messageId: string, conversationId?: string): Promise<void>;
-	editMessage(messageId: string, text: string, attachments?: PromptAttachment[]): Promise<void>;
-	forkSession?(messageId: string, position?: "before" | "at", targetConvId?: string): Promise<void>;
-	flushSnapshot(forceFull?: boolean): void;
-	activeConversationId?(): string;
-	getMessagesOfConversation?(convId: string): import("./protocol.js").UiMessage[] | undefined;
-	pushSlashCommands(): Promise<void>;
-	getToolInfo?(name: string): void | Promise<void>;
-	getToolPrompt?(name: string): void | Promise<void>;
-	getCompactedMessages?(compactionMessageId: string, targetConvId?: string): void | Promise<void>;
-	refreshSessions(opts?: { force?: boolean }): Promise<void>;
-	pushSessionsForCwd?(targetCwd: string, opts?: { force?: boolean }): Promise<void>;
-	setSessionListLimit?(cwd: string, limit?: number): number;
-	pushProjects(): Promise<void>;
-	removeProject(path: string): Promise<void>;
-	createSandbox?(opts: { name?: string; sourcePath?: string; ephemeral?: boolean }): Promise<void>;
-	resetSandbox?(path?: string): Promise<void>;
-	persistSandbox?(path?: string): Promise<void>;
-	promoteSandbox?(targetPath: string, path?: string, switchToTarget?: boolean): Promise<void>;
-	diffSandbox?(path?: string, requestId?: string): Promise<void>;
-	applySandboxToSource?(path: string | undefined, expectedRevision: string): Promise<void>;
-	destroySandbox?(path: string): Promise<void>;
-	refreshWorktreeInfo?(): Promise<void>;
-	switchWorktree?(path: string): Promise<void>;
-	removeWorktree?(path: string, force?: boolean): Promise<void>;
-	deleteSession(path: string): Promise<void>;
-	renameSession(path: string, name: string): Promise<void>;
-	renameConversation(id: string, name: string): Promise<void>;
-	dismissConversation(id: string, withFinishedSubagents?: boolean, force?: boolean): Promise<void>;
-	dismissFinishedSubagents(parentId?: string): Promise<void>;
-	persistConversation?(id: string): Promise<void>;
-	setConversationPinned?(id: string, pinned: boolean): Promise<void>;
-	pinSession?(path: string, pinned: boolean): Promise<void>;
-	updatePlanStep?(stepId: string, patch: Partial<import("./protocol.js").PlanStep>, conversationId?: string): void;
-	deletePlanStep?(stepId: string, conversationId?: string): void;
-	addPlanStep?(step: import("./protocol.js").PlanStep, afterStepId?: string, conversationId?: string): void;
-	planCleanHandoff?(steps: import("./protocol.js").PlanStep[], promptText: string): Promise<void>;
-	switchSession(path: string, sessionId?: string, independent?: boolean): Promise<void>;
-	switchConversation(id: string): Promise<void>;
-	/** 同族引擎热切换时，从上一个引擎继承当前工作目录与激活会话（未落盘空白草稿则保持空白） */
-	adoptSiblingEngineContext?(
-		targetCwd: string,
-		targetConvId?: string,
-		opts?: { isEmptyDraft?: boolean },
-	): Promise<void>;
-	listFiles(path?: string): Promise<void>;
-	searchFiles(query: string, reqId: number, scope?: string): Promise<void>;
-	searchSessions(query: string, reqId: number): Promise<void>;
-	scmQuery(
-		kind: "status" | "history" | "filediff" | "commit",
-		reqId: number,
-		opts?: { path?: string; hash?: string },
-	): Promise<void>;
-	scmGenCommitMessage?(reqId: number): Promise<void>;
-	readFile(path: string): Promise<void>;
-	writeFile(path: string, text: string): Promise<void>;
-	uploadFile(dirPath: string, name: string, data: string, uploadId?: string): Promise<void>;
-	createEntry(dir: string, name: string, kind: "file" | "dir"): Promise<void>;
-	renameEntry(path: string, newName: string): Promise<void>;
-	deleteEntry(path: string): Promise<void>;
-	copyEntry(src: string, destDir: string, move?: boolean): Promise<void>;
-	revealEntry(path: string): Promise<void>;
-	openDefaultEntry(path: string): Promise<void>;
-	openPath?(path: string): Promise<void>;
-	listModels(): Promise<void>;
-	setModel(modelId: string): Promise<void>;
-	setDefaultModel?(modelId: string): Promise<void>;
-	clearDefaultModel?(): void;
-	setThinking(level: string): void;
-	setCwd(path: string, options?: { forNewChat?: boolean }): Promise<void>;
-	setWorkspaceRoots(roots?: string[]): Promise<void>;
-	completePath(path: string): Promise<void>;
-	makeDir(path: string, setAsCwd?: boolean): Promise<void>;
-	checkUpdate(): Promise<void>;
-	checkUpdatesAll(force?: boolean): Promise<void>;
-	checkPluginUpdates?(manual?: boolean): Promise<void>;
-	/** 安装成功即启用：把插件从 disabledPlugins 摘掉（返回是否真的改了设置）。 */
-	enableInstalledPlugin?(pluginId: string): Promise<boolean>;
-	resolveDialog(id: number, value: string | boolean | null): void;
-	handleTuiOverlayInput?(id: number, data: string): void;
-	handleTuiOverlayResize?(id: number, cols: number, rows: number): void;
-	handleTuiOverlayCancel?(id: number): void;
-	installPiAgent(): Promise<void>;
-	setProviderApiKey(provider: string, apiKey: string): Promise<void>;
-	clearProviderApiKey(provider: string): Promise<void>;
-	startProviderOAuth(provider: string): void;
-	replyProviderOAuth(flowId: string, promptId: string, value: string): void;
-	cancelProviderOAuth(flowId: string): void;
-	listProviderOAuthFlows(): void;
-	logoutProviderOAuth(provider: string): Promise<void>;
-	listModelsConfig(): Promise<void>;
-	reloadModelsConfig(): Promise<void>;
-	saveModelConfig(providerId: string, config: unknown): Promise<void>;
-	setModelProviderEnabled(providerId: string, enabled: boolean): Promise<void>;
-	deleteModelConfig(providerId: string): Promise<void>;
-	listProviders(): Promise<void>;
-	listProviderKeys(): void;
-	addProviderKey(provider: string, apiKey: string, name?: string): Promise<void>;
-	activateProviderKey(provider: string, keyName: string): Promise<void>;
-	removeProviderKey(provider: string, keyName: string): Promise<void>;
-	fetchModelsList(
-		reqId: number,
-		baseUrl: string,
-		apiKey?: string,
-		authHeader?: boolean,
-		api?: string,
-		providerId?: string,
-	): Promise<void>;
-	testModelConnection?(
-		reqId: number,
-		baseUrl: string,
-		apiKey?: string,
-		authHeader?: boolean,
-		api?: string,
-		providerId?: string,
-	): Promise<void>;
-	refreshProviderModels(providerId: string, reqId: number): Promise<void>;
-	refreshBuiltinModels(reqId: number): Promise<void>;
-	appendBuiltinModel(providerId: string, model: unknown, reqId: number): Promise<void>;
-	cloneProvider(provider: string, reqId: number): Promise<void>;
-	enrichModels(reqId: number, ids: string[], hints?: Record<string, string>): Promise<void>;
-	abortEnrichModels(reqId?: number): void;
 	getTerminalManager(conversationId?: string): TerminalManagerLike | undefined;
 	getUserTerminalManager?(): TerminalManagerLike | undefined;
 	findTerminalManager?(
@@ -227,199 +98,31 @@ export interface DispatchSession {
 	getTerminalCwd(conversationId?: string): string;
 	listCommands(): Promise<void>;
 	saveCommands(commands: CommandDef[]): Promise<void>;
-	setGoal(
-		goal: string,
-		opts?: {
-			reviewModel?: string;
-			maxRounds?: number;
-			locked?: boolean;
-			execModel?: string;
-			materials?: string[];
-			materialBlobs?: MaterialBlob[];
-		},
-	): Promise<void>;
-	clearGoal(): Promise<void>;
-	startGoalWizard(
-		text: string,
-		opts?: {
-			wizardModel?: string;
-			maxRounds?: number;
-			locked?: boolean;
-			materials?: string[];
-			materialBlobs?: MaterialBlob[];
-		},
-	): Promise<void>;
-	setGoalPrefs(opts?: {
-		reviewModel?: string;
-		maxRounds?: number;
-		locked?: boolean;
-		execModel?: string;
-	}): Promise<void>;
-	pageCall?(
-		req: import("./browser-page-tool.js").PageCallRequest,
-		signal: { aborted?: boolean },
-		conversationId?: string,
-	): Promise<import("./browser-page-tool.js").PageCallResult>;
-	readQuickAskConversation?(
-		source: import("./quick-ask-context.js").QuickAskConversationSource,
-		signal: AbortSignal,
-	): Promise<import("./quick-ask-context.js").QuickAskConversationSnapshot | undefined>;
-	pushSettings(): void;
-	refreshSettings(): void;
-	setSettings(partial: {
-		promptMode?: "append" | "replace";
-		customSystemPrompt?: string;
-		promptTemplate?: string;
-		promptOverrides?: Record<string, string>;
-		disabledSkills?: string[];
-		disabledExtensions?: string[];
-		disabledPlugins?: string[];
-		uiLayout?: UiLayoutPrefs;
-		terminalToolsEnabled?: boolean;
-		terminalBash?: boolean;
-		terminalBashIdleMs?: number;
-		terminalBashMaxForegroundMs?: number;
-		thinkingWrap?: boolean;
-		toolsWrap?: boolean;
-		toolImagesEnabled?: boolean;
-		keepRecentMessages?: number;
-		showForkedParentSessions?: boolean;
-		visionBridgeEnabled?: boolean;
-		visionBridgeModel?: string | null;
-		visionBridgePromptMode?: "append" | "replace";
-		visionBridgePrompt?: string;
-		scmCommitMsgPromptMode?: "append" | "replace";
-		scmCommitMsgPrompt?: string;
-		quickAskEnabled?: boolean;
-		quickAskModel?: string | null;
-		quickAskThinking?: ThinkingLevel;
-		botDraftModel?: string | null;
-		botDraftThinking?: ThinkingLevel;
-		quickAskSystemPrompt?: string;
-		quickAskExplainPrompt?: string;
-		quickAskTranslateModel?: import("./quick-ask-settings.js").QuickAskSettings["quickAskTranslateModel"];
-		quickAskTranslateEnabled?: import("./quick-ask-settings.js").QuickAskSettings["quickAskTranslateEnabled"];
-		quickAskTranslateTarget?: import("./quick-ask-settings.js").QuickAskSettings["quickAskTranslateTarget"];
-		quickAskTranslateStyle?: import("./quick-ask-settings.js").QuickAskSettings["quickAskTranslateStyle"];
-		quickAskTranslatePrompt?: import("./quick-ask-settings.js").QuickAskSettings["quickAskTranslatePrompt"];
-		quickAskReferenceMenus?: import("./quick-ask-settings.js").QuickAskSettings["quickAskReferenceMenus"];
-		quickAskConversationScope?: import("./quick-ask-settings.js").QuickAskSettings["quickAskConversationScope"];
-		quickAskFolderScope?: import("./quick-ask-settings.js").QuickAskSettings["quickAskFolderScope"];
-		reviewPrompt?: string;
-		reviewDisabledSkills?: string[];
-	}): Promise<void>;
-	reloadExtensions(): Promise<void>;
-	listDshPatches?(): Promise<void>;
-	rescanDshPatches?(): Promise<void>;
-	installDshPatch?(spec: string, id?: string): Promise<void>;
-	toggleDshPatch?(name: string, enabled: boolean): Promise<void>;
-	deleteDshPatch?(name: string): Promise<void>;
-	fetchDshMarket?(force?: boolean): Promise<void>;
-	refreshAgentPresets?(): Promise<void>;
-	refreshPermission?(): Promise<void>;
-	refreshPermissionOptions?(): Promise<void>;
-	pushClaudePermission?(): void;
-	selectAgentPreset?(preset: string): Promise<void>;
-	setDefaultAgentPreset?(preset: string): Promise<void>;
-	setPermissionPreset?(preset: string): Promise<void>;
-	setDefaultPermissionPreset?(preset: string): Promise<void>;
-	setClaudePermissionMode?(mode: string): Promise<void>;
-	answerQuestion?(
-		id: string,
-		answers: { id: string; selected: string[]; custom?: string }[],
-		cancelled?: boolean,
-		cancelReason?: string,
-	): Promise<void>;
-	resolveQuestion?(
-		id: string,
-		answers: { id: string; selected: string[]; custom?: string }[],
-		cancelled?: boolean,
-		cancelReason?: string,
-	): boolean;
-	resolvePageCall?(id: string, ok: boolean, result?: unknown, error?: string): void;
-	resolvePhoneCall?(id: string, ok: boolean, result?: unknown, error?: string): void;
-	forkSession?(messageId: string, position?: "before" | "at", conversationId?: string): Promise<void>;
-	rollbackSession?(messageId: string, conversationId?: string, restoreWorkspace?: boolean): Promise<void>;
-	revertTurnFiles?(turnId: string, paths?: string[], conversationId?: string): Promise<void>;
-	resolveToolApproval?(
-		id: string,
-		decision: "approve" | "deny" | "edit",
-		editedParams?: unknown,
-		reason?: string,
-		scope?: "once" | "category" | "all",
-	): boolean;
-	setApprovalPolicy?(partial: { conversationId?: string; allowAll?: boolean; categories?: string[] }): void;
-	updatePlan?(steps: import("./protocol.js").PlanStep[], activeStepId?: string | null, conversationId?: string): void;
-	setPlanMode?(enabled: boolean, conversationId?: string): Promise<void>;
-	setDelegateMode?(enabled: boolean, conversationId?: string): Promise<void>;
-	savePreset(name: string, groups?: readonly string[]): Promise<void>;
-	applyPreset(name: string): Promise<void>;
-	deletePreset(name: string): Promise<void>;
-	saveMcpServer?(
-		server: import("./protocol.js").UiMcpServer,
-		prevName?: string,
-		prevScope?: import("./protocol.js").McpScope,
-	): Promise<void>;
-	deleteMcpServer?(
-		name: string,
-		scope: import("./protocol.js").McpScope,
-		engine?: import("./protocol.js").McpEngineId,
-	): Promise<void>;
-	toggleMcpServer?(
-		name: string,
-		scope: import("./protocol.js").McpScope,
-		enabled: boolean,
-		engine?: import("./protocol.js").McpEngineId,
-	): Promise<void>;
-	reloadMcp?(engine?: import("./protocol.js").McpEngineId): Promise<void>;
-	handleMcpOAuth?(
-		msg: Extract<
-			ClientMessage,
-			{ type: "mcp_oauth_start" | "mcp_oauth_finish" | "mcp_oauth_status" | "mcp_oauth_cancel" }
-		>,
-	): Promise<void>;
-	installSkill?(
-		name: string,
-		scope: "global" | "project",
-		content: string,
-		engine?: import("./protocol.js").SkillEngineId,
-	): Promise<void>;
-	uninstallSkill?(
-		name: string,
-		scope: "global" | "project",
-		engine?: import("./protocol.js").SkillEngineId,
-	): Promise<void>;
-	fetchMcpMarket?(source?: string, query?: string, page?: number, refresh?: boolean): Promise<void>;
-	fetchSkillMarket?(repo?: string, refresh?: boolean): Promise<void>;
-	fetchSkillContent?(repo: string, skillId: string, engine?: import("./protocol.js").SkillEngineId): Promise<void>;
-	listEngineRules?(): Promise<void>;
-	readEngineRule?(scope: import("./protocol.js").EngineRuleScope, name?: string): Promise<void>;
-	saveEngineRule?(
-		scope: import("./protocol.js").EngineRuleScope,
-		content: string,
-		name?: string,
-		prevName?: string,
-	): Promise<void>;
-	deleteEngineRule?(scope: "global" | "project", name: string): Promise<void>;
-	exportPreset(msg: Extract<ClientMessage, { type: "preset_export" }>): Promise<void>;
-	importPreset(msg: Extract<ClientMessage, { type: "preset_import" }>): Promise<void>;
-	importPresetFromUrl(msg: Extract<ClientMessage, { type: "preset_import_url" }>): Promise<void>;
-	pushPresetCatalog(msg: Extract<ClientMessage, { type: "preset_catalog" }>): Promise<void>;
-	sharePreset(msg: Extract<ClientMessage, { type: "preset_share" }>): Promise<void>;
-	saveSubagentTemplate(template: UiSubagentTemplate): Promise<void>;
-	saveApprovalRule?(rule: UiApprovalRule): Promise<void>;
-	saveApprovalRules?(rules: UiApprovalRule[]): Promise<void>;
-	deleteApprovalRule?(id: string): Promise<void>;
-	resetBuiltinApprovalRule?(id: string): Promise<void>;
-	getLang(): string;
-	setLocale(locale: string): Promise<void>;
-	deleteSubagentTemplate(name: string): Promise<void>;
-	emitNotice(level: "info" | "warning" | "error", text: string, textEn?: string): void;
-	activeConversations(): number;
-	pendingMessages(): number;
 }
 
-export interface EngineService {
+/**
+ * 会话契约：对外唯一类型入口。
+ *
+ * 空声明作为契约锚点，成员全部由上方能力切片组合（TypeScript 声明合并）；
+ * 这样 `server/engine-service.ts` 仍是 `DispatchSession` 的唯一声明处。
+ */
+export interface DispatchSession {}
+
+export interface DispatchSession
+	extends
+		CoreSession,
+		FileSession,
+		ModelProviderSession,
+		SandboxSession,
+		TerminalSession,
+		SettingsPluginSession,
+		GoalPlanSession,
+		CollaborationSession {}
+
+// ===== EngineService 能力切片 =====
+
+/** 引擎核心能力：客户端接入、排空/状态与服务生命周期。 */
+export interface CoreEngineService {
 	attach(
 		clientId: string,
 		send: (msg: ServerMessage) => void,
@@ -450,15 +153,22 @@ export interface EngineService {
 	};
 	activeConversations(): number;
 	pendingMessages(): number;
-	applyPluginAgentTools(): void;
-	onNotificationEvent?: (event: MobileNotificationEvent) => void | Promise<void>;
-	refreshMcpProject?(cwd: string): void;
-	mcpProjectCwds?(): string[];
-	applyPluginCommandCatalog(): void;
-	applyPluginMarkers?(): void;
-	refreshBackgroundServers(): void;
 	getCapabilities?(): AgentEngineCapabilities;
 	setLocale(clientId: string, locale: string): Promise<void>;
+	onQuit?: (() => boolean) | undefined;
+	onToolEvent?:
+		| ((ev: {
+				phase: "start" | "end";
+				toolName: string;
+				conversationId: string;
+				durationMs?: number;
+				isError?: boolean;
+		  }) => void)
+		| undefined;
+}
+
+/** 共享会话能力：跨客户端查看、接管与全局交互路由。 */
+export interface SharedConversationEngine {
 	openSharedConversation?(
 		viewerId: string,
 		ownerId: string,
@@ -511,16 +221,17 @@ export interface EngineService {
 		cancelled?: boolean,
 		cancelReason?: string,
 	): Promise<void>;
-	onQuit?: (() => boolean) | undefined;
-	onToolEvent?:
-		| ((ev: {
-				phase: "start" | "end";
-				toolName: string;
-				conversationId: string;
-				durationMs?: number;
-				isError?: boolean;
-		  }) => void)
-		| undefined;
+}
+
+/** 插件宿主能力：插件工具/命令目录、运行事件与插件回调。 */
+export interface PluginEngineService {
+	applyPluginAgentTools(): void;
+	onNotificationEvent?: (event: MobileNotificationEvent) => void | Promise<void>;
+	refreshMcpProject?(cwd: string): void;
+	mcpProjectCwds?(): string[];
+	applyPluginCommandCatalog(): void;
+	applyPluginMarkers?(): void;
+	refreshBackgroundServers(): void;
 	toolGuard?:
 		| {
 				pre: (
@@ -551,3 +262,12 @@ export interface EngineService {
 	pluginStopBgTask?: ((taskId: string) => boolean) | undefined;
 	onClientCwdChanged?: ((cwd: string, roots: string[]) => void) | undefined;
 }
+
+/**
+ * 引擎服务契约：对外唯一类型入口。
+ *
+ * 空声明作为契约锚点，成员全部由上方能力切片组合（TypeScript 声明合并）。
+ */
+export interface EngineService {}
+
+export interface EngineService extends CoreEngineService, SharedConversationEngine, PluginEngineService {}

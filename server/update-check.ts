@@ -3,23 +3,15 @@ import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { runGitText } from "./git-run.js";
 import { pick, type ServerLang } from "./i18n.js";
 import { sdkCopies, type SdkCopy } from "./sdk-origin.js";
+import { compareThreePartVersions as compareVersions } from "./version-utils.js";
+
+export { compareVersions };
 
 const PI_CORE_PACKAGE = "@earendil-works/pi-coding-agent";
 
 export const NPM_DEFAULT_REGISTRY = "https://registry.npmjs.org";
 const FETCH_TIMEOUT_MS = 8_000;
 const CONCURRENCY = 5;
-
-export function compareVersions(a: string, b: string): number {
-	const pa = a.split(".").map((n) => parseInt(n, 10) || 0);
-	const pb = b.split(".").map((n) => parseInt(n, 10) || 0);
-	for (let i = 0; i < 3; i++) {
-		const x = pa[i] ?? 0;
-		const y = pb[i] ?? 0;
-		if (x !== y) return x - y;
-	}
-	return 0;
-}
 
 export function parsePiVersionOutput(stdout: string): string | null {
 	const exact = stdout.match(/^\s*v?(\d+\.\d+\.\d+(?:[-+][\w.]+)*)\s*$/m)?.[1];

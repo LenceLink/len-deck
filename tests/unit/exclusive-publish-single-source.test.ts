@@ -47,7 +47,7 @@ describe("独占发布单源（issues/933）", () => {
 	});
 
 	it("没有第二份手写降级表：既试 link 又回退 COPYFILE 的地方只能是 atomic-file.ts", () => {
-		// 单纯用 COPYFILE_EXCL 做「快照拷贝不缺盖」是正当的（file-archives / skill-maintenance）；
+		// 单纯用 COPYFILE_EXCL 做「快照拷贝不缺盖」是正当的（file-archives）；
 		// 违规形态是「先 link、失败了再 copy」这套降级被抄了第二份（码表往往还漏码）。
 		const offenders = files
 			.filter((file) => {

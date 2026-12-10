@@ -1,7 +1,5 @@
 import { join, resolve } from "node:path";
-import { sleep } from "./async-utils.js";
-import { existsSync, statSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
 import type { MobileNotificationCallback } from "./mobile-notification-events.js";
 import type { EngineService } from "./engine-service.js";
 import { VERSION, getAgentDir, ModelRuntime, type AgentSession } from "@earendil-works/pi-coding-agent";
@@ -10,23 +8,15 @@ import { recordPiInterruptedRuns } from "./domains/restart-resume.js";
 import { ClaimStore } from "./claim-store.js";
 import { isBotExecutionRegistered } from "./device-center/bot-execution.js";
 import { toServiceInfo, launchOrigin } from "./launch-origin.js";
-import {
-	isPseudoClientId,
-	isDeviceTaskClientId,
-	isOrphanAdoptionExcludedClientId,
-	checkPluginCwd,
-} from "./client-id-utils.js";
+import { isPseudoClientId, isDeviceTaskClientId, isOrphanAdoptionExcludedClientId } from "./client-id-utils.js";
 const isSharedExecutionClientId = (id: string) => isPseudoClientId(id) || isDeviceTaskClientId(id);
 import { pickAdoptableOrphan, sameCwd, type OrphanCandidate } from "./orphan-manager.js";
 import { findMostRecentSessionFileFast } from "./session-parser.js";
 import { isRemoteWorkspaceUri, resolveWorkspaceSessionDir } from "./remote-ssh-service.js";
 import { getMaxOpenConversations } from "./agent-formatters.js";
-import { classifyModelError, formatModelErrorBrief } from "./model-error.js";
 import { collectSubagentDescendantIds } from "./subagents.js";
 import { conversationIdentity } from "./conversation-identity.js";
 import { filterEnabledModels } from "./model-resolver.js";
-import { pickLatestClientSnapshot } from "./plugin-conversation-view.js";
-import { normalizePluginChatAttachments } from "./plugin-chat-attachments.js";
 import type { ToolGuardHook } from "./tool-guards.js";
 import type {
 	ServerMessage,
@@ -74,24 +64,80 @@ import {
 	prepareBotSessionResume as prepareBotSessionResumeImpl,
 	collectGlobalInteractions as collectGlobalInteractionsImpl,
 } from "./external-running-index.js";
+import {
+	openSharedConversation as openSharedConversationImpl,
+	tryAttachStreamingSession as tryAttachStreamingSessionImpl,
+	releaseAutoSharedViewer as releaseAutoSharedViewerImpl,
+	subscribeSharedConversation as subscribeSharedConversationImpl,
+	resumeSharedConversation as resumeSharedConversationImpl,
+	releaseSharedClient as releaseSharedClientImpl,
+	closeSharedConversation as closeSharedConversationImpl,
+	sharedConversationTarget as sharedConversationTargetImpl,
+	resolveSharedQuestion as resolveSharedQuestionImpl,
+	resolveSharedToolApproval as resolveSharedToolApprovalImpl,
+	type SharedConversationHost,
+	type SharedViewerBinding,
+} from "./daemon-shared-conversation.js";
+import {
+	readConversationForPlugins as readConversationForPluginsImpl,
+	chatFromPlugin as chatFromPluginImpl,
+	abortPluginRun as abortPluginRunImpl,
+	completeForPlugins as completeForPluginsImpl,
+	type PluginChatHost,
+	type PluginLlmHost,
+} from "./daemon-plugin-chat.js";
+import {
+	chatFromScheduler as chatFromSchedulerImpl,
+	releaseSchedulerClient as releaseSchedulerClientImpl,
+	type SchedulerHost,
+} from "./daemon-scheduler.js";
 
 export class AgentService implements EngineService {
 	static isPseudoClientId = isPseudoClientId;
 
-	private sharedViewers = new Map<
-		string,
-		{
-			owner: ClientSession;
-			conversation: Conversation;
-			ownerClientId: string;
-			conversationId: string;
-			readOnly: boolean;
-			autoReleaseOnIdle?: boolean;
-			sessionFile?: string;
-			close: () => void;
-			send: (message: ServerMessage) => void;
-		}
-	>();
+	private sharedViewers = new Map<string, SharedViewerBinding<ClientSession>>();
+
+	/** 共享会话模块的宿主上下文：登记簿与绑定表仍由本类持有。 */
+	private get sharedHost(): SharedConversationHost<ClientSession> {
+		return {
+			clients: this.clients,
+			sharedViewers: this.sharedViewers,
+			sharedInteractionSinks: this.sharedInteractionSinks,
+			globalInteractions: (excludeOwner) => this.globalInteractions(excludeOwner),
+			openSharedConversation: (viewerClientId, ownerClientId, convId, send, options) =>
+				this.openSharedConversation(viewerClientId, ownerClientId, convId, send, options),
+			closeSharedConversation: (viewerClientId) => this.closeSharedConversation(viewerClientId),
+			subscribeSharedConversation: (viewerClientId, binding) =>
+				this.subscribeSharedConversation(viewerClientId, binding),
+			sharedConversationTarget: (viewerClientId) => this.sharedConversationTarget(viewerClientId),
+			releaseAutoSharedViewer: (viewerClientId, binding) => this.releaseAutoSharedViewer(viewerClientId, binding),
+		};
+	}
+
+	/** 插件无头会话模块的宿主上下文。 */
+	private get pluginChatHost(): PluginChatHost {
+		return {
+			clients: this.clients,
+			isQuiesced: () => this.quiesced,
+			attach: (clientId, send) => this.attach(clientId, send),
+		};
+	}
+
+	/** 插件 LLM 补全模块的宿主上下文。 */
+	private get pluginLlmHost(): PluginLlmHost {
+		return { cwd: this.cwd, isQuiesced: () => this.quiesced, pluginClient: () => this.pluginClient() };
+	}
+
+	/** 定时任务模块的宿主上下文。 */
+	private get schedulerHost(): SchedulerHost {
+		return {
+			clients: this.clients,
+			disposingClients: this.disposingClients,
+			isQuiesced: () => this.quiesced,
+			attach: (clientId, send) => this.attach(clientId, send),
+			pokeExternalRunning: (clientId) => this.pokeExternalRunning(clientId),
+		};
+	}
 
 	openSharedConversation(
 		viewerClientId: string,
@@ -100,25 +146,7 @@ export class AgentService implements EngineService {
 		send: (message: ServerMessage) => void,
 		options: { readOnly?: boolean; autoReleaseOnIdle?: boolean } = {},
 	): boolean {
-		const viewer = this.clients.get(viewerClientId);
-		const owner = this.clients.get(ownerClientId);
-		const conversation = owner?.getConversation(convId);
-		if (!viewer || !owner || !conversation || (!options.readOnly && conversation.isSubagent)) return false;
-		this.closeSharedConversation(viewerClientId);
-		const binding = {
-			owner,
-			conversation,
-			ownerClientId,
-			conversationId: convId,
-			readOnly: options.readOnly === true,
-			autoReleaseOnIdle: options.autoReleaseOnIdle === true,
-			sessionFile: conversation.session?.sessionFile,
-			close: () => {},
-			send,
-		};
-		this.sharedViewers.set(viewerClientId, binding);
-		this.subscribeSharedConversation(viewerClientId, binding);
-		return true;
+		return openSharedConversationImpl(this.sharedHost, viewerClientId, ownerClientId, convId, send, options);
 	}
 
 	/** 若另一客户端正在流式输出目标会话，自动以共享/只读模式挂载并在对方回合结束后释放 */
@@ -128,185 +156,32 @@ export class AgentService implements EngineService {
 		send: (m: ServerMessage) => void,
 		sessionId?: string,
 	): boolean {
-		const rawFile = sessionFile.trim();
-		const rawSid = sessionId?.trim() ?? "";
-		const target = rawFile || rawSid;
-		if (!target) return false;
-
-		let owner: SessionOwnerInfo | null = null;
-		let lookupFile = rawFile;
-		let lookupSid = rawSid;
-
-		// 处理无 sessionId 的跨端流式临时标识：peer:<ownerClientId>:<convId> / peerfile:<absPath>
-		if (!lookupFile && lookupSid.startsWith("peer:")) {
-			const rest = lookupSid.slice("peer:".length);
-			const sep = rest.lastIndexOf(":");
-			if (sep > 0) {
-				const ownerClientId = rest.slice(0, sep);
-				const ownerConvId = rest.slice(sep + 1);
-				if (ownerClientId && ownerClientId !== viewerClientId && ownerConvId) {
-					const ownerCs = this.clients.get(ownerClientId);
-					const conv = ownerCs?.getConversation(ownerConvId);
-					if (ownerCs && conv && ownerCs.conversationStreaming(conv)) {
-						owner = {
-							clientId: ownerClientId,
-							convId: conv.id,
-							title: conv.title,
-							cwd: conv.cwd,
-							isStreaming: true,
-							connected: ownerCs.sinkCount() > 0,
-						};
-					}
-				}
-			}
-		} else if (!lookupFile && lookupSid.startsWith("peerfile:")) {
-			lookupFile = lookupSid.slice("peerfile:".length);
-			lookupSid = "";
-		} else if (!lookupFile && lookupSid) {
-			// 若传的是 viewer 本地对话 id（switch_conversation）：本端已在流式则不抢占；本端空闲则按其 sessionFile/sessionId 查对端流式宿主
-			const viewer = this.clients.get(viewerClientId);
-			const localConv = viewer?.getConversation(lookupSid);
-			if (viewer && localConv) {
-				if (viewer.conversationStreaming(localConv)) return false;
-				try {
-					lookupFile = localConv.session?.sessionFile ?? "";
-					lookupSid = localConv.session?.sessionId ?? lookupSid;
-				} catch {}
-			}
-		}
-
-		if (!owner) {
-			owner = findStreamingSessionOwnerImpl(this.clients, lookupFile, viewerClientId, lookupSid);
-		}
-		if (!owner) return false;
-		const ownerConv = this.clients.get(owner.clientId)?.getConversation(owner.convId);
-		// 仅委派会话与子代理保持只读观战，普通跨端会话允许双方直接发送与停止
-		const readOnly = owner.clientId.startsWith("pi-delegate-") || Boolean(ownerConv?.isSubagent);
-		const ok = this.openSharedConversation(viewerClientId, owner.clientId, owner.convId, send, {
-			readOnly,
-			autoReleaseOnIdle: true,
-		});
-		if (ok) {
-			send({
-				type: "transition_progress",
-				kind: "session",
-				target,
-				phase: "done",
-				progress: 100,
-				text: readOnly ? "已进入只读观战模式" : "已进入实时共享模式",
-				textEn: readOnly ? "Attached in read-only live view" : "Attached in live shared view",
-			});
-		}
-		return ok;
+		return tryAttachStreamingSessionImpl(this.sharedHost, viewerClientId, sessionFile, send, sessionId);
 	}
 
 	/** 当被观战的会话结束或宿主断开时，自动解除只读绑定并切回观战端可写会话 */
-	private releaseAutoSharedViewer(
-		viewerClientId: string,
-		binding: { sessionFile?: string; conversation: Conversation },
-	): void {
-		const sessionFile = binding.conversation.session.sessionFile || binding.sessionFile;
-		this.closeSharedConversation(viewerClientId);
-		const viewer = this.clients.get(viewerClientId);
-		if (!viewer) return;
-		if (sessionFile) {
-			void viewer.switchSession(sessionFile).catch(() => {
-				viewer.flushSnapshot(true);
-			});
-		} else {
-			viewer.flushSnapshot(true);
-		}
+	private releaseAutoSharedViewer(viewerClientId: string, binding: SharedViewerBinding<ClientSession>): void {
+		releaseAutoSharedViewerImpl(this.sharedHost, viewerClientId, binding);
 	}
 
-	private subscribeSharedConversation(
-		viewerClientId: string,
-		binding: NonNullable<ReturnType<AgentService["sharedConversationTarget"]>>,
-	): void {
-		const { owner, conversation, ownerClientId, conversationId: convId, send } = binding;
-		binding.close = owner.subscribeConversation(conversation, (message) => {
-			if (this.sharedConversationTarget(viewerClientId) !== binding) return;
-			if (message.type === "snapshot") {
-				if (binding.autoReleaseOnIdle && message.state.isStreaming === false) {
-					this.releaseAutoSharedViewer(viewerClientId, binding);
-					return;
-				}
-				send({
-					...message,
-					state: {
-						...message.state,
-						clientId: viewerClientId,
-						sharedConversation: {
-							owner: ownerClientId,
-							conversationId: convId,
-							...(binding.readOnly ? { readOnly: true } : {}),
-						},
-					},
-				});
-			} else if (message.type === "snapshot_delta") {
-				if (binding.autoReleaseOnIdle && message.state.isStreaming === false) {
-					this.releaseAutoSharedViewer(viewerClientId, binding);
-					return;
-				}
-				send({
-					...message,
-					state: {
-						...message.state,
-						clientId: viewerClientId,
-						sharedConversation: {
-							owner: ownerClientId,
-							conversationId: convId,
-							...(binding.readOnly ? { readOnly: true } : {}),
-						},
-					},
-				});
-			} else send(message);
-		});
+	private subscribeSharedConversation(viewerClientId: string, binding: SharedViewerBinding<ClientSession>): void {
+		subscribeSharedConversationImpl(this.sharedHost, viewerClientId, binding);
 	}
 
 	private resumeSharedConversation(viewerClientId: string, send: (message: ServerMessage) => void): void {
-		const binding = this.sharedConversationTarget(viewerClientId);
-		if (!binding) return;
-		binding.close();
-		binding.send = send;
-		this.subscribeSharedConversation(viewerClientId, binding);
+		resumeSharedConversationImpl(this.sharedHost, viewerClientId, send);
 	}
 
 	private releaseSharedClient(client: ClientSession): void {
-		for (const [viewerId, binding] of this.sharedViewers) {
-			if (binding.owner === client && binding.autoReleaseOnIdle) {
-				this.releaseAutoSharedViewer(viewerId, binding);
-			} else if (binding.owner === client || this.clients.get(viewerId) === client) {
-				this.closeSharedConversation(viewerId);
-			}
-		}
-		const relay = this.sharedInteractionSinks.get(client);
-		if (relay) {
-			client.detachSink(relay);
-			this.sharedInteractionSinks.delete(client);
-			const interactions = this.globalInteractions(client);
-			for (const [id, viewer] of this.clients) {
-				if (viewer !== client && !isSharedExecutionClientId(id)) viewer.emitSharedInteraction(interactions);
-			}
-		}
+		releaseSharedClientImpl(this.sharedHost, client);
 	}
 
 	closeSharedConversation(viewerClientId: string): void {
-		const binding = this.sharedViewers.get(viewerClientId);
-		this.sharedViewers.delete(viewerClientId);
-		binding?.close();
+		closeSharedConversationImpl(this.sharedHost, viewerClientId);
 	}
 
-	sharedConversationTarget(viewerClientId: string) {
-		const binding = this.sharedViewers.get(viewerClientId);
-		if (
-			binding &&
-			this.clients.get(binding.ownerClientId) === binding.owner &&
-			binding.owner.getConversation(binding.conversationId) === binding.conversation &&
-			(binding.readOnly || !binding.conversation.isSubagent)
-		)
-			return binding;
-		if (binding) this.closeSharedConversation(viewerClientId);
-		return undefined;
+	sharedConversationTarget(viewerClientId: string): SharedViewerBinding<ClientSession> | undefined {
+		return sharedConversationTargetImpl(this.sharedHost, viewerClientId);
 	}
 
 	dispatchSharedConversationMessage(viewerClientId: string, message: ClientMessage): boolean {
@@ -701,25 +576,7 @@ export class AgentService implements EngineService {
 		cancelled?: boolean,
 		cancelReason?: string,
 	): boolean {
-		if (!this.clients.has(viewerId) || isSharedExecutionClientId(viewerId)) return false;
-		const shared = this.sharedConversationTarget(viewerId);
-		if (
-			shared?.owner
-				.sharedPendingMessages()
-				.some(
-					(pending) =>
-						pending.type === "question_pending" &&
-						pending.id === id &&
-						pending.conversationId === shared.conversationId,
-				)
-		) {
-			return shared.owner.resolveQuestion(id, answers, cancelled, cancelReason);
-		}
-		for (const [ownerId, owner] of this.clients) {
-			if (isSharedExecutionClientId(ownerId) && owner.resolveQuestion(id, answers, cancelled, cancelReason))
-				return true;
-		}
-		return false;
+		return resolveSharedQuestionImpl(this.sharedHost, viewerId, id, answers, cancelled, cancelReason);
 	}
 
 	resolveGlobalQuestion(id: string, answers: QuestionAnswer[], cancelled?: boolean, cancelReason?: string): boolean {
@@ -732,29 +589,7 @@ export class AgentService implements EngineService {
 	}
 
 	resolveSharedToolApproval(viewerId: string, ...args: Parameters<ClientSession["resolveToolApproval"]>): boolean {
-		if (!this.clients.has(viewerId) || isSharedExecutionClientId(viewerId)) return false;
-		const shared = this.sharedConversationTarget(viewerId);
-		if (
-			shared?.owner
-				.sharedPendingMessages()
-				.some(
-					(pending) =>
-						pending.type === "tool_approval_pending" &&
-						pending.id === args[0] &&
-						pending.conversationId === shared.conversationId,
-				)
-		) {
-			shared.owner.resolveToolApproval(...args);
-			return true;
-		}
-		for (const [ownerId, owner] of this.clients) {
-			if (!isSharedExecutionClientId(ownerId)) continue;
-			if (!owner.sharedPendingMessages().some((msg) => msg.type === "tool_approval_pending" && msg.id === args[0]))
-				continue;
-			owner.resolveToolApproval(...args);
-			return true;
-		}
-		return false;
+		return resolveSharedToolApprovalImpl(this.sharedHost, viewerId, args);
 	}
 
 	// #959：「同项目最活跃对话」回落已删。它不是回落，是换了一个实体：
@@ -824,24 +659,7 @@ export class AgentService implements EngineService {
 	}
 
 	releaseSchedulerClient(taskId: string): void {
-		const safe = String(taskId ?? "").replace(/[^A-Za-z0-9_-]/g, "") || "task";
-		// 无人值守持有方与「按转录唤醒」的后台持有方都是这个任务的，一起放手。
-		for (const clientId of [`scheduler:${safe}`, `scheduler:wake-${safe}`]) {
-			const cs = this.clients.get(clientId);
-			if (!cs) continue;
-			// 先标记「正在释放」，再在 dispose 完成后才从登记簿里摘掉（issue #975）：
-			// 先 delete 再 fire-and-forget dispose，会留下一段「登记簿查不到、runtime 还没清完」的真空，
-			// 此刻打开同一对话会判成无主，多出一个 writer。
-			this.disposingClients.add(clientId);
-			void cs
-				.dispose()
-				.catch(() => {})
-				.finally(() => {
-					this.disposingClients.delete(clientId);
-					if (this.clients.get(clientId) === cs) this.clients.delete(clientId);
-					this.pokeExternalRunning(clientId);
-				});
-		}
+		releaseSchedulerClientImpl(this.schedulerHost, taskId);
 	}
 
 	/** 定时任务那条对话的转录文件（活会话在内存里时才能解析）。 */
@@ -900,109 +718,15 @@ export class AgentService implements EngineService {
 	}
 
 	readConversationForPlugins(opts?: PluginConversationQuery): PluginConversationSnapshot | null {
-		const want = (opts?.clientId ?? "").trim();
-		if (want) {
-			const cs = this.clients.get(want);
-			if (cs) {
-				try {
-					const s = cs.readConversationForPlugins({ preferActive: true, includeSubagents: true });
-					if (s) return s;
-				} catch {}
-			}
-		}
-		const snaps: (PluginConversationSnapshot | null)[] = [];
-		for (const cs of this.clients.values()) {
-			try {
-				snaps.push(cs.readConversationForPlugins());
-			} catch {}
-		}
-		return pickLatestClientSnapshot(snaps);
+		return readConversationForPluginsImpl(this.clients, opts);
 	}
 
 	async chatFromPlugin(pluginId: string, req: PluginChatRequest): Promise<PluginChatResult> {
-		const safe = String(pluginId ?? "plugin").replace(/[^A-Za-z0-9_-]/g, "") || "plugin";
-		const acct = String(req?.accountId ?? "default").replace(/[^A-Za-z0-9_-]/g, "") || "default";
-		const clientId = `plugin:${safe}:${acct}`;
-		const text = String(req?.text ?? "");
-		const attachments = normalizePluginChatAttachments(req?.attachments);
-		if (!text.trim()) throw new Error("chatFromPlugin: text 为空");
-		if (this.quiesced) throw new QuiesceRejectedError("插件无头调用被拒绝，请等服务器恢复后重试");
-		const runId = `pr-${randomUUID()}`;
-		const target = String(req?.conversationId ?? "").trim();
-		if (target) {
-			const own = this.clients.get(clientId);
-			const ownConv = own?.getConversation(target);
-			const hits: { owner: ClientSession; conv: Conversation; ownerId: string }[] = [];
-			if (own && ownConv) hits.push({ owner: own, conv: ownConv, ownerId: clientId });
-			else {
-				for (const [ownerId, owner] of this.clients) {
-					const conv = owner.getConversation(target);
-					if (conv) hits.push({ owner, conv, ownerId });
-				}
-			}
-			if (hits.length > 1) throw new Error("chatFromPlugin: ambiguous conversation id; rebind the channel");
-			if (hits.length === 1) {
-				const { owner, conv, ownerId } = hits[0];
-				if (req.cwd && resolve(req.cwd) !== resolve(conv.cwd))
-					throw new Error("chatFromPlugin: bound conversation cwd differs; start a new channel conversation");
-				if (req.model || req.thinkingLevel) {
-					if (owner.readConversationForPlugins()?.conversationId !== conv.id)
-						throw new Error("chatFromPlugin: cannot change settings of an inactive bound conversation");
-					if (req.model) await owner.switchModelOrThrow(req.model);
-					if (req.thinkingLevel) owner.setThinking(req.thinkingLevel);
-				}
-				owner.markPluginRun(runId, conv);
-				void owner
-					.prompt(text, attachments, false, conv)
-					.catch((err) => console.error("[plugin chat] prompt failed", err));
-				return { conversationId: conv.id, clientId: ownerId, sessionId: conv.session.sessionId, runId };
-			}
-		}
-		const cwdReq = String(req?.cwd ?? "").trim();
-		let cwdAbs = "";
-		if (cwdReq) {
-			const chk = checkPluginCwd(cwdReq);
-			if (!chk.ok) throw new Error(`chatFromPlugin: ${chk.error}`);
-			cwdAbs = chk.abs ?? "";
-		}
-		const cs = await this.attach(clientId, () => {});
-		cs.setConversationIndependent(cs.readConversationForPlugins()!.conversationId, req.independent ?? false);
-		try {
-			if (cwdAbs && cs.cwd !== cwdAbs) await cs.setCwd(cwdAbs);
-		} catch (err) {
-			throw new Error(`chatFromPlugin: 切换工作目录失败（${cwdAbs}）：${(err as Error).message}`);
-		}
-		const model = String(req?.model ?? "").trim();
-		if (model) {
-			try {
-				await cs.switchModelOrThrow(model);
-			} catch (err) {
-				throw new Error(`chatFromPlugin: 切换模型失败（${model}）：${(err as Error).message}`);
-			}
-		}
-		const thinking = String(req?.thinkingLevel ?? "").trim();
-		if (thinking) {
-			try {
-				cs.setThinking(thinking);
-			} catch (err) {
-				throw new Error(`chatFromPlugin: 切换思考强度失败（${thinking}）：${(err as Error).message}`);
-			}
-		}
-		let stampedId = "";
-		try {
-			stampedId = cs.markPluginRun(runId);
-		} catch {}
-		const conversationId = stampedId || (cs.readConversationForPlugins()?.conversationId ?? "");
-		const conv = cs.getConversation(conversationId);
-		void cs.prompt(text, attachments, false, conv).catch((err) => console.error("[plugin chat] prompt failed", err));
-		return { conversationId, clientId, sessionId: conv?.session.sessionId, runId };
+		return chatFromPluginImpl(this.pluginChatHost, pluginId, req);
 	}
 
 	async abortPluginRun(runId: string): Promise<{ ok: boolean; error?: string }> {
-		for (const owner of this.clients.values()) {
-			if (owner.findPluginRun(runId)) return owner.abortPluginRun(runId);
-		}
-		return { ok: false, error: "Plugin run is no longer active" };
+		return abortPluginRunImpl(this.clients, runId);
 	}
 
 	async chatFromScheduler(task: {
@@ -1013,106 +737,7 @@ export class AgentService implements EngineService {
 		model?: string;
 		thinkingLevel?: string;
 	}): Promise<{ ok: boolean; conversationId?: string; sessionFile?: string; error?: string }> {
-		const safe = String(task.id ?? "task").replace(/[^A-Za-z0-9_-]/g, "") || "task";
-		const clientId = `scheduler:${safe}`;
-		const text = String(task.prompt ?? "");
-		if (!text.trim()) return { ok: false, error: "触发指令为空" };
-		if (this.quiesced) return { ok: false, error: "服务器正忙（quiesced），请稍后重试" };
-		const cwd = String(task.cwd ?? "").trim();
-		try {
-			if (!cwd || !statSync(cwd).isDirectory()) throw new Error("not-a-dir");
-		} catch {
-			return { ok: false, error: `目标项目不存在或不是目录：${cwd || "（空）"}` };
-		}
-		try {
-			const cs = await this.attach(clientId, () => {});
-			if (cs.cwd !== cwd) await cs.setCwd(cwd);
-			const model = String(task.model ?? "").trim();
-			if (model) {
-				try {
-					await cs.switchModelOrThrow(model);
-				} catch (err) {
-					return { ok: false, error: `切换模型失败（${model}）：${(err as Error).message}` };
-				}
-			}
-			const thinking = String(task.thinkingLevel ?? "").trim();
-			if (thinking) {
-				try {
-					cs.setThinking(thinking);
-				} catch (err) {
-					return { ok: false, error: `切换思考强度失败（${thinking}）：${(err as Error).message}` };
-				}
-			}
-			const conversationId = cs.readConversationForPlugins()?.conversationId ?? "";
-			const taskTitle = (task.name || "").trim() || (text.length > 30 ? text.slice(0, 30) : text);
-			if (conversationId && taskTitle) {
-				void cs.renameConversation(conversationId, taskTitle);
-			}
-			// 无人值守持有方没人给它开浏览器，跑完的会话只靠任务记录里的 sessionFile 打开
-			// （面板「查看对话」/历史直接开），不再往侧栏「另一处」里透一条常驻行。
-			const sessionFileOf = (id: string): string | undefined => (id ? cs.conversationSessionFile(id) : undefined);
-			const done = (r: {
-				ok: boolean;
-				error?: string;
-			}): { ok: boolean; conversationId?: string; sessionFile?: string; error?: string } => {
-				// 跑这一轮的过程中对话可能已经被重建（用户打开即接手 → 后台客户端被收掉再建），
-				// 所以用「此刻的」对话 id 取文件，而不是起跑时抓到的那份。
-				const liveId = cs.readConversationForPlugins()?.conversationId || conversationId;
-				const sessionFile = sessionFileOf(liveId);
-				return {
-					...r,
-					...(liveId ? { conversationId: liveId } : {}),
-					...(sessionFile ? { sessionFile } : {}),
-				};
-			};
-			if (cs.readConversationForPlugins()?.isStreaming === true) {
-				return done({ ok: false, error: "上一轮后台任务仍在执行中，跳过本次触发" });
-			}
-			let promptError: string | undefined;
-			void cs.prompt(`[定时任务] ${text}`).catch((err) => {
-				promptError = String((err as Error)?.message ?? err);
-			});
-			const deadline = Date.now() + 10 * 60 * 1000;
-			for (;;) {
-				await sleep(2000);
-				if (promptError) {
-					return done({ ok: false, error: promptError });
-				}
-				let streaming = false;
-				let lastError: string | undefined;
-				try {
-					const snap = cs.readConversationForPlugins();
-					streaming = snap?.isStreaming === true;
-					const msgs = snap?.messages ?? [];
-					for (let i = msgs.length - 1; i >= 0; i--) {
-						const m = msgs[i];
-						if (m.role === "assistant" && m.errorMessage) {
-							lastError = m.errorMessage;
-							break;
-						}
-						if (m.role === "assistant") break;
-					}
-				} catch {
-					streaming = false;
-				}
-				if (!streaming) {
-					// 机读字段仍是原文，但通知文案要给可读摘要（issue #978：不要把 <html>408… 推给手机）。
-					if (lastError) {
-						// 这里就是给用户看的通知文案（issue #978）：不要把 <html>408… 原样推给手机。
-						return done({ ok: false, error: formatModelErrorBrief(classifyModelError(lastError)) });
-					}
-					return done({ ok: true });
-				}
-				if (Date.now() >= deadline) {
-					try {
-						await cs.abort();
-					} catch {}
-					return done({ ok: false, error: "运行超时（10 分钟），已中止后台会话" });
-				}
-			}
-		} catch (err) {
-			return { ok: false, error: (err as Error).message };
-		}
+		return chatFromSchedulerImpl(this.schedulerHost, task);
 	}
 
 	async completeForPlugins(
@@ -1125,24 +750,7 @@ export class AgentService implements EngineService {
 		usage?: { input: number; output: number };
 		error?: string;
 	}> {
-		try {
-			if (this.quiesced) return { ok: false, error: "插件 LLM 调用被拒绝，请等服务器恢复后重试" };
-			let env: { cwd: string; agentDir: string; fallbackModel?: { provider: string; id: string } };
-			const agentDir = process.env.PI_CODING_AGENT_DIR ?? getAgentDir();
-			try {
-				const cs = this.pluginClient();
-				env = cs?.llmEnvForPlugins() ?? { cwd: this.cwd, agentDir };
-			} catch {
-				env = { cwd: this.cwd, agentDir };
-			}
-			const mod = await import("./plugin-llm.js");
-			const r = await mod.completeWithIsolatedSession(env, { ...req, prompt: String(req?.prompt ?? "") });
-			if (!r.ok) return r;
-			console.log(`[plugin:${pluginId}] llm.complete ok（模型 ${r.model}，输出 ${r.text.length} 字）`);
-			return r;
-		} catch (err) {
-			return { ok: false, error: (err as Error).message };
-		}
+		return completeForPluginsImpl(this.pluginLlmHost, pluginId, req);
 	}
 
 	noteSocketOpen(): void {

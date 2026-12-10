@@ -21,11 +21,11 @@ import {
 	maybeCleanupAfterAgyTurn,
 	registerBillionContextDriver,
 	resolveAgyProxyEnv,
-} from "../billion-context-proxy.js";
+} from "../../domains/billion-context-proxy.js";
 import { extractHookSystemMessage } from "../../domains/hook-observer.js";
 import { inferHookPhase } from "../hook-stream-anchor.js";
 import { findLatestToolOutput, findLatestUnclosedGenericOutput, getAgyTranscriptPath } from "../agy-session-sync.js";
-import { decodeInlineImage, describeCliAttachment } from "../universal-attachments.js";
+import { decodeInlineImage, describeCliAttachment } from "../../domains/attachments.js";
 import {
 	AgyDriver,
 	cleanAgyToolOutput,
@@ -35,7 +35,11 @@ import {
 	type AgySlashCommandContext,
 } from "./agy.js";
 
-import { getEngineIdleTimeoutMs, touchPersistentEngine, unregisterPersistentEngine } from "../engine-idle-timeout.js";
+import {
+	getEngineIdleTimeoutMs,
+	touchPersistentEngine,
+	unregisterPersistentEngine,
+} from "../../domains/engine-idle-timeout.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -2601,7 +2605,11 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				if (typeof tokensAfter === "number" && tokensAfter > 0) {
 					this.lastContextTokens = tokensAfter;
 				}
-				const firstLine = trimmedReply.split(/\r?\n/).find((l) => l.trim())?.trim() ?? "";
+				const firstLine =
+					trimmedReply
+						.split(/\r?\n/)
+						.find((l) => l.trim())
+						?.trim() ?? "";
 				return {
 					ok: true,
 					summary: firstLine,

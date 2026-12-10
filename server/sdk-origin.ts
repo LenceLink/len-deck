@@ -1,6 +1,9 @@
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, delimiter, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
+import { compareNumericVersions as compareVersions } from "./version-utils.js";
+
+export { compareVersions };
 
 const PKG = "@earendil-works/pi-coding-agent";
 
@@ -138,17 +141,6 @@ export function sdkCopies(fromFile: string = import.meta.url, options: SdkCopies
 	}
 
 	return out;
-}
-
-export function compareVersions(a: string, b: string): number {
-	const pa = a.split(".");
-	const pb = b.split(".");
-	for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-		const na = Number.parseInt(pa[i] ?? "0", 10) || 0;
-		const nb = Number.parseInt(pb[i] ?? "0", 10) || 0;
-		if (na !== nb) return na < nb ? -1 : 1;
-	}
-	return 0;
 }
 
 export function isBundledInUse(copies: SdkCopy[], effectiveVersion: string, bundledCopy?: SdkCopy | null): boolean {

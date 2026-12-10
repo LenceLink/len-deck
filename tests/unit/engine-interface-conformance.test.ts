@@ -1,7 +1,38 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { ClientSession } from "../../server/agent-service";
 import { DshClientSession } from "../../server/dsh/dsh-agent-service";
+import type {
+	CollaborationSession,
+	CoreEngineService,
+	CoreSession,
+	DispatchSession,
+	EngineService,
+	FileSession,
+	GoalPlanSession,
+	ModelProviderSession,
+	PluginEngineService,
+	SandboxSession,
+	SettingsPluginSession,
+	SharedConversationEngine,
+	TerminalSession,
+} from "../../server/engine-service";
 import { UniversalSession } from "../../server/universal/universal-session";
+
+/** 编译期断言：确保组合后的契约覆盖全部能力切片。 */
+type AssertTrue<T extends true> = T;
+type DispatchSessionSliceSet = CoreSession &
+	FileSession &
+	ModelProviderSession &
+	SandboxSession &
+	TerminalSession &
+	SettingsPluginSession &
+	GoalPlanSession &
+	CollaborationSession;
+type _DispatchSessionCoversAllSlices = AssertTrue<DispatchSession extends DispatchSessionSliceSet ? true : false>;
+type EngineServiceSliceSet = CoreEngineService & SharedConversationEngine & PluginEngineService;
+type _EngineServiceCoversAllSlices = AssertTrue<EngineService extends EngineServiceSliceSet ? true : false>;
 
 describe("引擎接口一致性门禁 (DispatchSession Interface Conformance)", () => {
 	const CORE_PLATFORM_METHODS = [
@@ -224,5 +255,74 @@ describe("引擎接口一致性门禁 (DispatchSession Interface Conformance)", 
 		for (const m of UNIVERSAL_EXTENDED_METHODS) {
 			expect(typeof uniProto[m], `UniversalSession 必须实现高级方法 ${m}`).toBe("function");
 		}
+	});
+});
+
+const ENGINE_SERVICE_SOURCE = readFileSync(
+	fileURLToPath(new URL("../../server/engine-service.ts", import.meta.url)),
+	"utf8",
+);
+
+/** 解析文件内所有导出的接口名（含从纯类型切片文件 re-export 的名字）。 */
+function exportedInterfaceNames(source: string): Set<string> {
+	const names = new Set<string>();
+	for (const match of source.matchAll(/export interface\s+(\w+)/g)) names.add(match[1]);
+	for (const match of source.matchAll(/export type\s*\{([\s\S]*?)\}\s*from\s*"[^"]+"/g)) {
+		for (const part of match[1].split(",")) {
+			const name = part
+				.trim()
+				.split(/\s+as\s+/)[0]
+				.trim();
+			if (name) names.add(name);
+		}
+	}
+	return names;
+}
+
+/** 解析指定接口 extends 子句里的接口名列表。 */
+function extendedInterfaceNames(source: string, interfaceName: string): string[] {
+	const match = source.match(new RegExp(`export interface ${interfaceName}\\s+extends\\s+([\\s\\S]*?)\\{`));
+	if (!match) return [];
+	return match[1]
+		.split(",")
+		.map((name) => name.trim())
+		.filter(Boolean);
+}
+
+describe("引擎接口能力切片分组 (Engine Interface Slices)", () => {
+	const DISPATCH_SESSION_SLICES = [
+		"CoreSession",
+		"FileSession",
+		"ModelProviderSession",
+		"SandboxSession",
+		"TerminalSession",
+		"SettingsPluginSession",
+		"GoalPlanSession",
+		"CollaborationSession",
+	] as const;
+	const ENGINE_SERVICE_SLICES = ["CoreEngineService", "SharedConversationEngine", "PluginEngineService"] as const;
+
+	it("DispatchSession 由全部会话能力切片继承，切片均从 engine-service.ts 导出", () => {
+		const exported = exportedInterfaceNames(ENGINE_SERVICE_SOURCE);
+		const extended = extendedInterfaceNames(ENGINE_SERVICE_SOURCE, "DispatchSession");
+		for (const slice of DISPATCH_SESSION_SLICES) {
+			expect(exported.has(slice), `${slice} 必须由 server/engine-service.ts 导出`).toBe(true);
+			expect(extended, `DispatchSession 必须继承 ${slice}`).toContain(slice);
+		}
+		expect([...extended].sort(), "DispatchSession 不应遗漏或新增未登记的能力切片").toEqual(
+			[...DISPATCH_SESSION_SLICES].sort(),
+		);
+	});
+
+	it("EngineService 由全部引擎能力切片继承，切片均从 engine-service.ts 导出", () => {
+		const exported = exportedInterfaceNames(ENGINE_SERVICE_SOURCE);
+		const extended = extendedInterfaceNames(ENGINE_SERVICE_SOURCE, "EngineService");
+		for (const slice of ENGINE_SERVICE_SLICES) {
+			expect(exported.has(slice), `${slice} 必须由 server/engine-service.ts 导出`).toBe(true);
+			expect(extended, `EngineService 必须继承 ${slice}`).toContain(slice);
+		}
+		expect([...extended].sort(), "EngineService 不应遗漏或新增未登记的能力切片").toEqual(
+			[...ENGINE_SERVICE_SLICES].sort(),
+		);
 	});
 });

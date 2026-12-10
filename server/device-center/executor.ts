@@ -2,6 +2,7 @@ import os from "node:os";
 import { boundTaskReport as report } from "./task-report.js";
 import type { DeviceTaskActivity } from "../protocol.js";
 import { createHash } from "node:crypto";
+import { samePath } from "../path-utils.js";
 import { createHumanInteractionBridge, type TaskInteraction } from "./human-interaction.js";
 import { executionRoot, executionRootsOverlap } from "./execution-workspace.js";
 import { isAbsolute, resolve } from "node:path";
@@ -95,12 +96,6 @@ function originUrl(value: string): URL {
 	)
 		throw new Error("localOrigin must be a credential-free loopback http origin");
 	return url;
-}
-
-function samePath(a?: string, b?: string): boolean {
-	if (!a || !b) return false;
-	const fold = (p: string) => (process.platform === "win32" ? resolve(p).toLowerCase() : resolve(p));
-	return fold(a) === fold(b);
 }
 
 export function taskPrompt(task: DeviceExecutorTask): string {

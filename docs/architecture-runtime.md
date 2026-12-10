@@ -128,7 +128,7 @@ events.jsonl    追加式生命周期流水（有字节上限，截断后只留�
 
 ## Claude Code / Codex 原版接入约定
 
-**事实源**：`server/universal/drivers/claude-code.ts`、`drivers/codex.ts`、`server/universal/engine-mcp.ts`、`universal-attachments.ts`（`materializeUploads` / `describeCliAttachment`）。回归：`tests/unit/claude-driver-launch.test.ts`、`codex-driver.test.ts`、`universal-commands.test.ts`（第 4 组）、`universal-attachments.test.ts`。
+**事实源**：`server/universal/drivers/claude-code.ts`、`drivers/codex.ts`、`server/universal/engine-mcp.ts`、`server/domains/attachments.ts`（`materializeUploads` / `describeCliAttachment`）。回归：`tests/unit/claude-driver-launch.test.ts`、`codex-driver.test.ts`、`universal-commands.test.ts`（第 4 组）、`universal-attachments.test.ts`。
 
 - **执行即原版 CLI**：两个引擎都只启动本机 `claude` / `codex`，工具、登录、会话存储、CLAUDE.md/AGENTS.md、CLI 自己的 MCP 与技能全部由 CLI 负责；底座不模拟 CLI 能力。
 - **图片**：Claude 走 `-p --input-format stream-json`，图片作为原生 `image` 块（>5MB 或非 png/jpeg/webp/gif 时落盘为文件交给 CLI 读取）；Codex 走 `--image`。

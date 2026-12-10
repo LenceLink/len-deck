@@ -28,8 +28,9 @@ const KNOWN_LEXICAL_DUPLICATES = new Set([
 	"server/native-cli-remote-files.ts",
 	"server/native-cli.ts",
 	"server/remote-ssh-service.ts",
-	"server/skill-maintenance.ts",
 	"server/terminals.ts",
+	// turn-diff 纯函数的展示路径判定（词法比较，存量；只用于 UI 展示，不参与授权）
+	"server/turn-diff-utils.ts",
 	"server/domains/attachments.ts",
 	"server/workspace-handle.ts",
 ]);

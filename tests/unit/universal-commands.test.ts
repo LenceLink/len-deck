@@ -13,7 +13,7 @@ import {
 	scanAtMentions,
 	createAttachmentUiMessages,
 	formatPromptWithSkills,
-} from "../../server/universal/universal-attachments.js";
+} from "../../server/domains/attachments.js";
 import type { ServerMessage } from "../../server/protocol.js";
 
 describe("通用底座与多引擎 / 和 @ 命令体系测试", () => {

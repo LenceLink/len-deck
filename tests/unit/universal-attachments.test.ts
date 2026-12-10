@@ -7,7 +7,7 @@ import {
 	formatUnavailableCanvasReference,
 	materializeUploads,
 	scanAtMentions,
-} from "../../server/universal/universal-attachments.js";
+} from "../../server/domains/attachments.js";
 
 describe("uploads for native CLI engines", () => {
 	it("persists browser uploads under the client upload dir and shows a file card", () => {

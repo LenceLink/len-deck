@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { writeJsonAtomic } from "./atomic-file.js";
 import { createSerializedJsonWriter, type SerializedJsonWriter } from "./serialized-json-writer.js";
 import { DEFAULT_APPROVAL_RULES } from "./approval-default-rules.js";
+import { extractStringField } from "./json-utils.js";
 import { isInsideRoots } from "./path-boundary.js";
 import { LEGACY_TERMINAL_TOOL_NAMES } from "./tool-manager.js";
 import { conversationToolAllowed } from "./conversation-tool-names.js";
@@ -85,13 +86,7 @@ export function globToRegex(pattern: string): RegExp {
 }
 
 export function extractTargetPath(params: unknown): string {
-	if (!params || typeof params !== "object") return "";
-	const obj = params as Record<string, unknown>;
-	for (const key of ["path", "file_path", "file"]) {
-		const value = obj[key];
-		if (typeof value === "string" && value.trim()) return value;
-	}
-	return "";
+	return extractStringField(params, ["path", "file_path", "file"]) ?? "";
 }
 
 export function extractRuleFieldValue(field: ApprovalRuleField, toolName: string, params: unknown): string {

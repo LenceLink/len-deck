@@ -7,10 +7,10 @@ import {
 	isPotentialFileMutatingTool,
 	scheduleLiveTurnDiff,
 	finalizeTurnDiff,
-	upsertTurnDiff,
 	revertTurnFiles as revertTurnFilesSnapshot,
 	type TurnDiffCaptureState,
-} from "./turn-diff.js";
+} from "../domains/turn-diff.js";
+import { upsertTurnDiff } from "../domains/turn-diff-store.js";
 import { normalizeQuickAskSettings } from "../quick-ask-settings.js";
 import { normalizeBotDraftSettings } from "../bot-draft-settings.js";
 import { resolveQuickAskConversation, runQuickAskStatelessPrompt } from "../domains/quick-ask.js";
@@ -105,7 +105,7 @@ import {
 	resolveModelInfoById as resolveModelInfoByIdPure,
 	type UniversalModelInfo,
 } from "./universal-model-stats.js";
-import { isBillionContextEnabled, syncBillionContextProxyState } from "./billion-context-proxy.js";
+import { isBillionContextEnabled, syncBillionContextProxyState } from "../domains/billion-context-proxy.js";
 import type { UniversalSessionStore } from "./session-store.js";
 import type { UniversalConversation } from "./universal-types.js";
 import {

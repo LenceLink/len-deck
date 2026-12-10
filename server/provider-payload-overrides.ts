@@ -1,3 +1,4 @@
+import { isPlainRecord } from "./json-utils.js";
 import type { SamplingOverrides } from "./protocol.js";
 
 const conversationSamplingOverrides = new Map<string, SamplingOverrides>();
@@ -29,16 +30,12 @@ type ProviderModelLike =
 	  }
 	| undefined;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 export function mergeModelSamplingParamsIntoProviderPayload(
 	payload: unknown,
 	model: ProviderModelLike,
 	overrides?: SamplingOverrides,
 ): unknown {
-	if (!isRecord(payload)) return payload;
+	if (!isPlainRecord(payload)) return payload;
 
 	const modelParams = model?.samplingParams;
 	const overrideParams: Record<string, unknown> = {};
@@ -47,7 +44,7 @@ export function mergeModelSamplingParamsIntoProviderPayload(
 	// Gemma's llama.cpp chat template expects all three controls inside
 	// chat_template_kwargs, including reasoning_effort while thinking is disabled.
 	const isGemma4Model = /(?:^|[-_/])gemma[-_]?4(?:[-_/]|$)/i.test(model?.id ?? "");
-	const hasModelChatTemplate = isRecord(modelParams) && isRecord(modelParams.chat_template_kwargs);
+	const hasModelChatTemplate = isPlainRecord(modelParams) && isPlainRecord(modelParams.chat_template_kwargs);
 	const usesChatTemplateThinking =
 		model?.api === "openai-completions" &&
 		(overrides?.profile === "gemma4" || isGemma4Model || hasModelChatTemplate) &&
@@ -60,29 +57,34 @@ export function mergeModelSamplingParamsIntoProviderPayload(
 		};
 	}
 
-	if ((!isRecord(modelParams) || Object.keys(modelParams).length === 0) && Object.keys(overrideParams).length === 0) {
+	if (
+		(!isPlainRecord(modelParams) || Object.keys(modelParams).length === 0) &&
+		Object.keys(overrideParams).length === 0
+	) {
 		return payload;
 	}
 
 	const merged: Record<string, unknown> = {
-		...(isRecord(modelParams) ? modelParams : {}),
+		...(isPlainRecord(modelParams) ? modelParams : {}),
 		...payload,
 		...overrideParams,
 	};
 	const modelChatTemplateKwargs =
-		isRecord(modelParams) && isRecord(modelParams.chat_template_kwargs) ? modelParams.chat_template_kwargs : {};
+		isPlainRecord(modelParams) && isPlainRecord(modelParams.chat_template_kwargs)
+			? modelParams.chat_template_kwargs
+			: {};
 	const requestChatTemplateKwargs = payload.chat_template_kwargs;
 	const overrideChatTemplateKwargs = overrideParams.chat_template_kwargs;
 
 	if (
 		Object.keys(modelChatTemplateKwargs).length > 0 ||
-		isRecord(requestChatTemplateKwargs) ||
-		isRecord(overrideChatTemplateKwargs)
+		isPlainRecord(requestChatTemplateKwargs) ||
+		isPlainRecord(overrideChatTemplateKwargs)
 	) {
 		merged.chat_template_kwargs = {
 			...modelChatTemplateKwargs,
-			...(isRecord(requestChatTemplateKwargs) ? requestChatTemplateKwargs : {}),
-			...(isRecord(overrideChatTemplateKwargs) ? overrideChatTemplateKwargs : {}),
+			...(isPlainRecord(requestChatTemplateKwargs) ? requestChatTemplateKwargs : {}),
+			...(isPlainRecord(overrideChatTemplateKwargs) ? overrideChatTemplateKwargs : {}),
 		};
 	}
 

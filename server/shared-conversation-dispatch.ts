@@ -218,6 +218,8 @@ export function dispatchSharedConversationMessage(
 		}
 	}
 	if (binding.readOnly && !SHARED_READONLY_ALLOWED_OPS.has(message.type)) {
+		// 终端挂载与尺寸同步由前端组件自动触发，只读观战下静默忽略，避免弹出无意义的错误红条
+		if (message.type === "terminal_attach" || message.type === "terminal_resize") return true;
 		// 仅拒绝真正发往共享会话 owner 的写/控流操作；其余全局/工作区查询交回 viewer 自身处理
 		if (SHARED_OWNER_WRITE_OPS.has(message.type)) return reject();
 		return false;

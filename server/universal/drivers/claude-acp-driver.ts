@@ -11,7 +11,7 @@ import {
 	type AcpLaunchSpec,
 } from "../acp/index.js";
 import { ClaudeCodeDriver, normalizeClaudeModelId, type ClaudeCodeDriverOptions } from "./claude-code.js";
-import { buildClaudeBillionContextEnv, resolveBiliMcpScript } from "../billion-context-proxy.js";
+import { buildClaudeBillionContextEnv, resolveBiliMcpScript } from "../../domains/billion-context-proxy.js";
 import { revertClaudeSessionJsonl } from "./claude-session-jsonl.js";
 
 const CLAUDE_ACP_CANDIDATES = ["claude-agent-acp", "claude-code-acp"] as const;
@@ -43,7 +43,7 @@ export function hasClaudeAcpAdapter(options: { executablePath?: string; cwd?: st
 
 import type { AcpUpdateContext } from "../acp/index.js";
 import { THINKING_LEVELS } from "../../subagent-templates.js";
-import { getEngineIdleTimeoutMs } from "../engine-idle-timeout.js";
+import { getEngineIdleTimeoutMs } from "../../domains/engine-idle-timeout.js";
 
 /**
  * 从 ACP `configOptions` 数组中提取 `effort`（或 `category === "thought_level"`）的可选思考档位。
@@ -54,16 +54,16 @@ export function extractAcpEffortThinkingLevels(configOptions: unknown): string[]
 	if (!Array.isArray(configOptions)) return undefined;
 	const effortOpt = configOptions.find(
 		(opt): opt is Record<string, any> =>
-			Boolean(opt) &&
-			typeof opt === "object" &&
-			(opt.id === "effort" || opt.category === "thought_level"),
+			Boolean(opt) && typeof opt === "object" && (opt.id === "effort" || opt.category === "thought_level"),
 	);
 	if (!effortOpt || !Array.isArray(effortOpt.options)) return undefined;
 	const found = new Set<string>();
 	for (const entry of effortOpt.options) {
 		const rawVal =
 			entry && typeof entry === "object" && typeof (entry as Record<string, unknown>).value === "string"
-				? String((entry as Record<string, unknown>).value).trim().toLowerCase()
+				? String((entry as Record<string, unknown>).value)
+						.trim()
+						.toLowerCase()
 				: "";
 		if (!rawVal) continue;
 		const mapped = rawVal === "default" ? "off" : rawVal;
@@ -216,9 +216,7 @@ export class ClaudeAcpDriver extends AcpAgentDriver {
 		this.acpEffortLevelsByModel.set(modelKey, levels);
 		if (!levels.includes(this.thinkingLevel)) {
 			// 若当前档位不在上游下发列表中，向后对齐到最接近的可用档位，避免向适配器发送无效 effort。
-			const fallback = levels.includes("medium")
-				? "medium"
-				: levels.find((l) => l !== "off") ?? levels[0];
+			const fallback = levels.includes("medium") ? "medium" : (levels.find((l) => l !== "off") ?? levels[0]);
 			this.setThinkingLevel(fallback);
 		}
 		sink?.onThinkingLevelsChanged?.(levels);

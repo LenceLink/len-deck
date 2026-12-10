@@ -15,7 +15,14 @@ import { enrichBatch, type EnrichLang } from "./model-enrich.js";
 import { resolveModelReasoningSpec } from "./reasoning-registry.js";
 import { pick, type ServerLang } from "./i18n.js";
 import { ProviderOAuthFlowManager } from "./provider-oauth-flow.js";
-import { calculateSupportedThinkingLevels } from "./domains/thinking-levels.js";
+import {
+	calculateSupportedThinkingLevels,
+	clampThinkingLevelToAvailable,
+	THINKING_LEVELS,
+	type ThinkingLevel,
+} from "./domains/thinking-levels.js";
+
+export { clampThinkingLevelToAvailable };
 import { readModelsJson } from "./model-resolver.js";
 import { homedir } from "node:os";
 
@@ -326,9 +333,6 @@ export function detectReasoningCapability(id: string, rawMeta?: Record<string, u
 	return REASONING_PATTERNS.some((pattern) => pattern.test(lower));
 }
 
-const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
-type ThinkingLevel = (typeof THINKING_LEVELS)[number];
-
 const DEFAULT_THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high"];
 
 const THINKING_LEVEL_ALIASES: Record<string, ThinkingLevel> = {
@@ -542,25 +546,6 @@ export function resolveCatalogThinkingLevels(
 		thinkingLevelMap: rec.thinkingLevelMap,
 	});
 	return resolved.length > 0 ? resolved : fallbackLevels;
-}
-
-/**
- * 将请求或当前的思考档位对齐到当前模型实际支持的枚举集合内：
- * - 已在集合内则原样返回；
- * - 否则优先向上对齐到最低不低于请求的可用档，无更高档则向下取最高可用档。
- */
-export function clampThinkingLevelToAvailable(level: string, available: string[]): string {
-	if (available.length === 0 || available.includes(level)) return level;
-	const availSet = new Set(available);
-	const reqIdx = THINKING_LEVELS.indexOf(level as (typeof THINKING_LEVELS)[number]);
-	if (reqIdx === -1) return available[0];
-	for (let i = reqIdx + 1; i < THINKING_LEVELS.length; i++) {
-		if (availSet.has(THINKING_LEVELS[i])) return THINKING_LEVELS[i];
-	}
-	for (let i = reqIdx - 1; i >= 0; i--) {
-		if (availSet.has(THINKING_LEVELS[i])) return THINKING_LEVELS[i];
-	}
-	return available[0];
 }
 
 /** 解析上游 /v1/models 返回的倍率字段（如 "x0.29" / "x0.29 credits" / "0.29x" -> "0.29x"）。 */

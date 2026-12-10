@@ -1,6 +1,6 @@
 import type { PromptAttachment, SlashCommandInfo } from "../../protocol.js";
 import { BaseAgentDriver, type AgentEventSink, type AgentTurnUsage, type InternalMcpEndpoint } from "../driver-base.js";
-import { touchPersistentEngine, unregisterPersistentEngine } from "../engine-idle-timeout.js";
+import { touchPersistentEngine, unregisterPersistentEngine } from "../../domains/engine-idle-timeout.js";
 import { spawnChildPiped } from "../../spawn-child.js";
 import { collectEnabledMcpServers, withInternalMcpServer } from "../engine-mcp.js";
 import { AcpConnection, AcpRpcError } from "./connection.js";
@@ -330,7 +330,8 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 	}
 
 	/** 返回当前正在运行的 ACP 连接与事件回调（供子类实现原生中途插队等扩展能力）。 */
-	protected getActiveAcpRun(): { connection: AcpConnection; sessionId: string; sink: AgentEventSink; cancelled: boolean } | undefined {
+	protected getActiveAcpRun():
+		{ connection: AcpConnection; sessionId: string; sink: AgentEventSink; cancelled: boolean } | undefined {
 		return this.active;
 	}
 
@@ -630,13 +631,7 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 				cwd,
 				...(launch.env ? { env: launch.env } : {}),
 			});
-			connection = new AcpConnection(
-				spawned.child,
-				spawned,
-				this.acpLabel,
-				onUpdate,
-				handleRequest,
-			);
+			connection = new AcpConnection(spawned.child, spawned, this.acpLabel, onUpdate, handleRequest);
 		}
 		run.connection = connection;
 
@@ -651,7 +646,12 @@ export abstract class AcpAgentDriver extends BaseAgentDriver {
 			}
 
 			const canLoadSession = initResult.agentCapabilities?.loadSession !== false;
-			if (reusingConnection && persistentState && this.sessionId && persistentState.loadedSessionId === this.sessionId) {
+			if (
+				reusingConnection &&
+				persistentState &&
+				this.sessionId &&
+				persistentState.loadedSessionId === this.sessionId
+			) {
 				run.sessionId = this.sessionId;
 				await this.configureSession(connection, run.sessionId, initResult, {});
 			} else {

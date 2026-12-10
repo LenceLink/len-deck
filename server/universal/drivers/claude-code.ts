@@ -16,10 +16,10 @@ import {
 	resolveModelProtocol,
 } from "../../model-resolver.js";
 import { discoverDiskSkills } from "../../skill-discovery.js";
-import { decodeInlineImage, describeCliAttachment } from "../universal-attachments.js";
+import { decodeInlineImage, describeCliAttachment } from "../../domains/attachments.js";
 import { collectEnabledMcpServers, toClaudeMcpConfig } from "../engine-mcp.js";
 import { spawnChildPiped, type SpawnedChild } from "../../spawn-child.js";
-import { buildClaudeBillionContextEnv } from "../billion-context-proxy.js";
+import { buildClaudeBillionContextEnv } from "../../domains/billion-context-proxy.js";
 import { revertClaudeSessionJsonl } from "./claude-session-jsonl.js";
 
 /** Legal values of Claude Code's `--permission-mode` plus pi-web-ui virtual `autoPick`. */

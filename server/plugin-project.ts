@@ -3,6 +3,7 @@ import { readdir as fspReaddir } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { gitEnv, runGit } from "./git-run.js";
 import { isInsideRoots, realPathOrNearest } from "./path-boundary.js";
+import { samePath } from "./path-utils.js";
 import { runProcess, type RunProcessResult } from "./run-process.js";
 
 /** 调用方（`deps.gitTimeoutMs`）缺省值：clone 是慢命令，不能用 git-run 的 15s 默认。 */
@@ -38,14 +39,6 @@ export interface ProjectCreateDeps {
 	onProgress?: (line: string) => void;
 	gitTimeoutMs?: number;
 	gitBin?: string;
-}
-
-function foldCase(p: string): string {
-	return process.platform === "win32" ? p.toLowerCase() : p;
-}
-
-export function samePath(a: string, b: string): boolean {
-	return foldCase(resolve(a)) === foldCase(resolve(b));
 }
 
 export function isInsideRoot(root: string, abs: string): boolean {

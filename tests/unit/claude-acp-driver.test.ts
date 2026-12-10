@@ -285,7 +285,7 @@ describe("ClaudeAcpDriver", () => {
 
 	it("rewrites ANTHROPIC_BASE_URL and injects bili MCP server when billion-context is enabled", async () => {
 		const { buildClaudeBillionContextEnv, configureBillionContextManager } =
-			await import("../../server/universal/billion-context-proxy.js");
+			await import("../../server/domains/billion-context-proxy.js");
 		configureBillionContextManager({ isEnabled: () => false });
 		const off = await buildClaudeBillionContextEnv({ ANTHROPIC_BASE_URL: "http://127.0.0.1:7863" });
 		expect(off.enabled).toBe(false);

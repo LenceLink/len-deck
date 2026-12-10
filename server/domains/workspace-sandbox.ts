@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import type { ServerLang } from "../i18n.js";
 import type { SandboxInfo, ServerMessage, WorktreeInfo } from "../protocol.js";
 import type { SandboxManager } from "../sandbox-service.js";
-import { isSameOrSubpath } from "../sandbox-service.js";
+import { isSameOrSubpath } from "../sandbox-paths.js";
 import { getWorktreeContext, normalizeWirePath, removeWorktree } from "../worktree-service.js";
 
 /** 沙盒与 Worktree 共享域向各引擎（pi / universal / dsh）暴露的最小宿主接口 */

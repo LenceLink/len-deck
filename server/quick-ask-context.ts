@@ -4,7 +4,7 @@ import { open, opendir, realpath, lstat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import type { QuickAskAttachment, QuickAskContextRequest, QuickAskContextSource } from "./protocol.js";
 import { isAbsoluteWirePath, wireToAbs, workspacePath } from "./files-service.js";
-import { isSameOrSubpath } from "./sandbox-service.js";
+import { isSameOrSubpath } from "./sandbox-paths.js";
 import { isRemoteWorkspaceUri } from "./remote-ssh-service.js";
 import { decodeText, looksLikeText, sniffImageMime } from "./text-sniff.js";
 import { createConversationReadHost } from "./tool-host-factories.js";

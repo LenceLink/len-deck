@@ -1,4 +1,5 @@
 import { isAbsolute, relative } from "node:path";
+import { extractStringField } from "./json-utils.js";
 
 /**
  * turn-diff 纯函数辅助模块：只做路径比较、展示路径生成与文本反推，
@@ -28,11 +29,10 @@ export function formatDisplayPath(absPath: string, cwd: string, gitRoot: string 
 
 /** 从编辑工具参数中提取目标文件路径（兼容各引擎的字段命名） */
 export function extractTargetPath(args: Record<string, unknown>): string | null {
-	const raw =
-		args.Path ?? args.TargetFile ?? args.path ?? args.filePath ?? args.file_path ?? args.filename ?? args.target_file;
-	if (typeof raw !== "string") return null;
-	const trimmed = raw.trim();
-	return trimmed ? trimmed : null;
+	return extractStringField(args, ["Path", "TargetFile", "path", "filePath", "file_path", "filename", "target_file"], {
+		trimResult: true,
+		mode: "firstPresent",
+	});
 }
 
 /**

@@ -17,6 +17,7 @@
  * 不是假装接上原转录；落盘的持久化子代理仍在历史里可回看，账本给出 sessionFile。
  */
 import { mkdir, readFile, readdir, rm, stat, appendFile } from "node:fs/promises";
+import { isRecordObject } from "./json-utils.js";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { writeAtomic } from "./atomic-file.js";
@@ -132,12 +133,8 @@ function safeSegment(runId: string): string {
 	return cleaned.length > 0 ? cleaned : "run";
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null;
-}
-
 function normalizeRecord(raw: unknown): LedgerRunRecord | undefined {
-	if (!isRecord(raw)) return undefined;
+	if (!isRecordObject(raw)) return undefined;
 	const runId = typeof raw.runId === "string" ? raw.runId : "";
 	if (!runId) return undefined;
 	const state = raw.state;
@@ -161,14 +158,14 @@ function normalizeRecord(raw: unknown): LedgerRunRecord | undefined {
 		finishedAt: typeof raw.finishedAt === "number" ? raw.finishedAt : undefined,
 		sessionFile: typeof raw.sessionFile === "string" ? raw.sessionFile : undefined,
 		persisted: raw.persisted === true,
-		worktree: isRecord(raw.worktree)
+		worktree: isRecordObject(raw.worktree)
 			? {
 					path: typeof raw.worktree.path === "string" ? raw.worktree.path : "",
 					branch: typeof raw.worktree.branch === "string" ? raw.worktree.branch : "",
 					cleanedUp: raw.worktree.cleanedUp === true,
 				}
 			: undefined,
-		evidence: isRecord(raw.evidence)
+		evidence: isRecordObject(raw.evidence)
 			? {
 					verdict: (typeof raw.evidence.verdict === "string"
 						? raw.evidence.verdict

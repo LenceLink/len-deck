@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { writeAtomic } from "../atomic-file.js";
+import { isPlainRecord } from "../json-utils.js";
 import type { McpBridge } from "../mcp-bridge.js";
 import {
 	deleteMcpServer as deletePiMcpServer,
@@ -31,10 +32,6 @@ export interface McpMutationResult {
 	error?: string;
 }
 
-function isRecord(value: unknown): value is Record<string, any> {
-	return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
 /** 获取 agy 原生 MCP 配置文件路径 */
 export function getAgyMcpConfigPath(): string {
 	return join(homedir(), ".gemini", "config", "mcp_config.json");
@@ -43,10 +40,10 @@ export function getAgyMcpConfigPath(): string {
 function readAgyRawConfig(filePath = getAgyMcpConfigPath()): Record<string, unknown> {
 	try {
 		const raw = JSON.parse(readFileSync(filePath, "utf8"));
-		if (!isRecord(raw)) throw new Error("agy MCP 配置必须是 JSON 对象");
+		if (!isPlainRecord(raw)) throw new Error("agy MCP 配置必须是 JSON 对象");
 		if (
 			raw.mcpServers !== undefined &&
-			(!isRecord(raw.mcpServers) || Object.values(raw.mcpServers).some((v) => !isRecord(v)))
+			(!isPlainRecord(raw.mcpServers) || Object.values(raw.mcpServers).some((v) => !isPlainRecord(v)))
 		) {
 			throw new Error("agy MCP 配置 mcpServers 格式无效");
 		}
@@ -62,7 +59,7 @@ async function writeAgyRawConfig(filePath: string, raw: Record<string, unknown>)
 }
 
 function toStringRecord(value: unknown): Record<string, string> | undefined {
-	if (!isRecord(value)) return undefined;
+	if (!isPlainRecord(value)) return undefined;
 	const entries = Object.entries(value)
 		.filter(([, v]) => v !== undefined && v !== null)
 		.map(([k, v]) => [k, String(v)] as const);
@@ -73,10 +70,10 @@ function toStringRecord(value: unknown): Record<string, string> | undefined {
 export function readAgyMcpServers(filePath = getAgyMcpConfigPath()): UiMcpServer[] {
 	try {
 		const raw = readAgyRawConfig(filePath);
-		const map = isRecord(raw.mcpServers) ? raw.mcpServers : {};
+		const map = isPlainRecord(raw.mcpServers) ? raw.mcpServers : {};
 		const result: UiMcpServer[] = [];
 		for (const [name, entry] of Object.entries(map)) {
-			if (!isRecord(entry)) continue;
+			if (!isPlainRecord(entry)) continue;
 			const url =
 				typeof entry.serverUrl === "string" && entry.serverUrl.trim()
 					? entry.serverUrl.trim()
@@ -120,7 +117,7 @@ export async function saveAgyMcpServer(
 	try {
 		const raw = readAgyRawConfig(filePath);
 		const servers: Record<string, Record<string, unknown>> = {
-			...(isRecord(raw.mcpServers) ? (raw.mcpServers as Record<string, Record<string, unknown>>) : {}),
+			...(isPlainRecord(raw.mcpServers) ? (raw.mcpServers as Record<string, Record<string, unknown>>) : {}),
 		};
 		const oldName = prevName?.trim();
 		const renaming = Boolean(oldName && oldName !== name);
@@ -131,7 +128,7 @@ export async function saveAgyMcpServer(
 
 		// 保留原条目中的未知扩展字段，仅覆写 UI 可编辑字段
 		const prevEntry = renaming && oldName ? servers[oldName] : servers[name];
-		const entry: Record<string, unknown> = isRecord(prevEntry) ? { ...prevEntry } : {};
+		const entry: Record<string, unknown> = isPlainRecord(prevEntry) ? { ...prevEntry } : {};
 		const isHttp = Boolean(server.url?.trim()) || server.type === "http" || server.type === "streamable-http";
 
 		if (isHttp) {
@@ -188,7 +185,7 @@ export async function deleteAgyMcpServer(name: string, filePath = getAgyMcpConfi
 	try {
 		const raw = readAgyRawConfig(filePath);
 		const servers: Record<string, unknown> = {
-			...(isRecord(raw.mcpServers) ? raw.mcpServers : {}),
+			...(isPlainRecord(raw.mcpServers) ? raw.mcpServers : {}),
 		};
 		if (!Object.hasOwn(servers, clean)) {
 			return { ok: false, error: `agy MCP 服务器 ${clean} 不存在` };
@@ -211,9 +208,9 @@ export async function toggleAgyMcpServer(
 	try {
 		const raw = readAgyRawConfig(filePath);
 		const servers: Record<string, Record<string, unknown>> = {
-			...(isRecord(raw.mcpServers) ? (raw.mcpServers as Record<string, Record<string, unknown>>) : {}),
+			...(isPlainRecord(raw.mcpServers) ? (raw.mcpServers as Record<string, Record<string, unknown>>) : {}),
 		};
-		if (!Object.hasOwn(servers, clean) || !isRecord(servers[clean])) {
+		if (!Object.hasOwn(servers, clean) || !isPlainRecord(servers[clean])) {
 			return { ok: false, error: `agy MCP 服务器 ${clean} 不存在` };
 		}
 		servers[clean] = { ...servers[clean], disabled: !enabled };

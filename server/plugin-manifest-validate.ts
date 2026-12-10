@@ -1,3 +1,5 @@
+import { isPlainRecord } from "./json-utils.js";
+
 export interface ManifestIssue {
 	path: string;
 	message: string;
@@ -31,10 +33,6 @@ export const KNOWN_PERMISSION_FAMILIES: ReadonlySet<string> = new Set([
 	"secrets",
 ]);
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-	return Boolean(v) && typeof v === "object" && !Array.isArray(v);
-}
-
 export function isKnownPermission(v: string): boolean {
 	return KNOWN_PERMISSION_FAMILIES.has(v) || KNOWN_PERMISSION_FAMILIES.has(v.split(":")[0]!);
 }
@@ -42,7 +40,7 @@ export function isKnownPermission(v: string): boolean {
 export function validatePluginManifest(raw: unknown, dirName: string): ManifestValidation {
 	const errors: ManifestIssue[] = [];
 	const warnings: ManifestIssue[] = [];
-	if (!isRecord(raw)) {
+	if (!isPlainRecord(raw)) {
 		errors.push({
 			path: "manifest",
 			message: "manifest.json 必须是对象",
@@ -158,7 +156,7 @@ export function validatePluginManifest(raw: unknown, dirName: string): ManifestV
 	}
 
 	if (o.engines !== undefined) {
-		if (!isRecord(o.engines)) {
+		if (!isPlainRecord(o.engines)) {
 			errors.push({ path: "engines", message: "engines 必须是对象", messageEn: '"engines" must be an object' });
 		} else {
 			for (const [k, v] of Object.entries(o.engines).slice(0, 8)) {
@@ -174,7 +172,7 @@ export function validatePluginManifest(raw: unknown, dirName: string): ManifestV
 	}
 
 	if (o.requires !== undefined) {
-		if (!isRecord(o.requires)) {
+		if (!isPlainRecord(o.requires)) {
 			errors.push({ path: "requires", message: "requires 必须是对象", messageEn: '"requires" must be an object' });
 		} else {
 			const r = o.requires;
@@ -284,7 +282,7 @@ export function validatePluginManifest(raw: unknown, dirName: string): ManifestV
 			});
 		}
 	}
-	if (o.settings !== undefined && !Array.isArray(o.settings) && !isRecord(o.settings)) {
+	if (o.settings !== undefined && !Array.isArray(o.settings) && !isPlainRecord(o.settings)) {
 		warnings.push({
 			path: "settings",
 			message: "settings 必须是数组或对象，已忽略",

@@ -1,0 +1,368 @@
+/**
+ * 共享会话（跨客户端观战 / 共享读写）注册与路由（从 agent-service-daemon 抽出，零反向依赖）。
+ *
+ * 本模块只接收调用方注入的客户端登记簿、共享绑定表与全局交互收集器，
+ * 不反向 import agent-service-daemon / agent-service / index；会话对象以最小结构接口描述。
+ * 行为、报错文案与边界条件与原 daemon 内实现保持完全一致。
+ */
+import { isDeviceTaskClientId, isPseudoClientId } from "./client-id-utils.js";
+import type { Conversation } from "./contracts/agent-contracts.js";
+import {
+	findStreamingSessionOwner as findStreamingSessionOwnerImpl,
+	type SessionOwnerInfo,
+} from "./external-running-index.js";
+import type { QuestionAnswer, ServerMessage } from "./protocol.js";
+
+/** 共享会话用到的持有方最小结构（ClientSession 结构兼容）。 */
+export interface SharedClient {
+	getConversation(id: string): Conversation | undefined;
+	conversationStreaming(conv: Conversation): boolean;
+	sinkCount(): number;
+	switchSession(sessionFile: string): Promise<unknown>;
+	flushSnapshot(forceFull?: boolean): void;
+	subscribeConversation(conv: Conversation, send: (message: ServerMessage) => void): () => void;
+	detachSink(send: (msg: ServerMessage) => void): void;
+	sharedPendingMessages(): ServerMessage[];
+	resolveQuestion(id: string, answers: QuestionAnswer[], cancelled?: boolean, cancelReason?: string): boolean;
+	resolveToolApproval(
+		id: string,
+		decision: "approve" | "deny" | "edit",
+		editedParams?: unknown,
+		reason?: string,
+		scope?: "once" | "category" | "all",
+	): boolean;
+	emitSharedInteraction(msg: ServerMessage): void;
+}
+
+/** 共享观战绑定：owner 上的某条会话以 viewer 身份接收快照与交互事件。 */
+export interface SharedViewerBinding<C extends SharedClient = SharedClient> {
+	owner: C;
+	conversation: Conversation;
+	ownerClientId: string;
+	conversationId: string;
+	readOnly: boolean;
+	autoReleaseOnIdle?: boolean;
+	sessionFile?: string;
+	close: () => void;
+	send: (message: ServerMessage) => void;
+}
+
+/** 共享会话模块的宿主上下文（由 AgentService 提供，状态仍归 daemon 持有）。 */
+export interface SharedConversationHost<C extends SharedClient = SharedClient> {
+	readonly clients: ReadonlyMap<string, C>;
+	readonly sharedViewers: Map<string, SharedViewerBinding<C>>;
+	readonly sharedInteractionSinks: WeakMap<C, (msg: ServerMessage) => void>;
+	globalInteractions(excludeOwner?: C): Extract<ServerMessage, { type: "global_interactions" }>;
+	openSharedConversation(
+		viewerClientId: string,
+		ownerClientId: string,
+		convId: string,
+		send: (message: ServerMessage) => void,
+		options?: { readOnly?: boolean; autoReleaseOnIdle?: boolean },
+	): boolean;
+	closeSharedConversation(viewerClientId: string): void;
+	subscribeSharedConversation(viewerClientId: string, binding: SharedViewerBinding<C>): void;
+	sharedConversationTarget(viewerClientId: string): SharedViewerBinding<C> | undefined;
+	releaseAutoSharedViewer(viewerClientId: string, binding: SharedViewerBinding<C>): void;
+}
+
+const isSharedExecutionClientId = (id: string): boolean => isPseudoClientId(id) || isDeviceTaskClientId(id);
+
+export function openSharedConversation<C extends SharedClient>(
+	host: SharedConversationHost<C>,
+	viewerClientId: string,
+	ownerClientId: string,
+	convId: string,
+	send: (message: ServerMessage) => void,
+	options: { readOnly?: boolean; autoReleaseOnIdle?: boolean } = {},
+): boolean {
+	const viewer = host.clients.get(viewerClientId);
+	const owner = host.clients.get(ownerClientId);
+	const conversation = owner?.getConversation(convId);
+	if (!viewer || !owner || !conversation || (!options.readOnly && conversation.isSubagent)) return false;
+	host.closeSharedConversation(viewerClientId);
+	const binding: SharedViewerBinding<C> = {
+		owner,
+		conversation,
+		ownerClientId,
+		conversationId: convId,
+		readOnly: options.readOnly === true,
+		autoReleaseOnIdle: options.autoReleaseOnIdle === true,
+		sessionFile: conversation.session?.sessionFile,
+		close: () => {},
+		send,
+	};
+	host.sharedViewers.set(viewerClientId, binding);
+	host.subscribeSharedConversation(viewerClientId, binding);
+	return true;
+}
+
+/** 若另一客户端正在流式输出目标会话，自动以共享/只读模式挂载并在对方回合结束后释放 */
+export function tryAttachStreamingSession<C extends SharedClient>(
+	host: SharedConversationHost<C>,
+	viewerClientId: string,
+	sessionFile: string,
+	send: (m: ServerMessage) => void,
+	sessionId?: string,
+): boolean {
+	const rawFile = sessionFile.trim();
+	const rawSid = sessionId?.trim() ?? "";
+	const target = rawFile || rawSid;
+	if (!target) return false;
+
+	let owner: SessionOwnerInfo | null = null;
+	let lookupFile = rawFile;
+	let lookupSid = rawSid;
+
+	// 处理无 sessionId 的跨端流式临时标识：peer:<ownerClientId>:<convId> / peerfile:<absPath>
+	if (!lookupFile && lookupSid.startsWith("peer:")) {
+		const rest = lookupSid.slice("peer:".length);
+		const sep = rest.lastIndexOf(":");
+		if (sep > 0) {
+			const ownerClientId = rest.slice(0, sep);
+			const ownerConvId = rest.slice(sep + 1);
+			if (ownerClientId && ownerClientId !== viewerClientId && ownerConvId) {
+				const ownerCs = host.clients.get(ownerClientId);
+				const conv = ownerCs?.getConversation(ownerConvId);
+				if (ownerCs && conv && ownerCs.conversationStreaming(conv)) {
+					owner = {
+						clientId: ownerClientId,
+						convId: conv.id,
+						title: conv.title,
+						cwd: conv.cwd,
+						isStreaming: true,
+						connected: ownerCs.sinkCount() > 0,
+					};
+				}
+			}
+		}
+	} else if (!lookupFile && lookupSid.startsWith("peerfile:")) {
+		lookupFile = lookupSid.slice("peerfile:".length);
+		lookupSid = "";
+	} else if (!lookupFile && lookupSid) {
+		// 若传的是 viewer 本地对话 id（switch_conversation）：本端已在流式则不抢占；本端空闲则按其 sessionFile/sessionId 查对端流式宿主
+		const viewer = host.clients.get(viewerClientId);
+		const localConv = viewer?.getConversation(lookupSid);
+		if (viewer && localConv) {
+			if (viewer.conversationStreaming(localConv)) return false;
+			try {
+				lookupFile = localConv.session?.sessionFile ?? "";
+				lookupSid = localConv.session?.sessionId ?? lookupSid;
+			} catch {}
+		}
+	}
+
+	if (!owner) {
+		owner = findStreamingSessionOwnerImpl(
+			host.clients as unknown as Parameters<typeof findStreamingSessionOwnerImpl>[0],
+			lookupFile,
+			viewerClientId,
+			lookupSid,
+		);
+	}
+	if (!owner) return false;
+	const ownerConv = host.clients.get(owner.clientId)?.getConversation(owner.convId);
+	// 仅委派会话与子代理保持只读观战，普通跨端会话允许双方直接发送与停止
+	const readOnly = owner.clientId.startsWith("pi-delegate-") || Boolean(ownerConv?.isSubagent);
+	const ok = host.openSharedConversation(viewerClientId, owner.clientId, owner.convId, send, {
+		readOnly,
+		autoReleaseOnIdle: true,
+	});
+	if (ok) {
+		send({
+			type: "transition_progress",
+			kind: "session",
+			target,
+			phase: "done",
+			progress: 100,
+			text: readOnly ? "已进入只读观战模式" : "已进入实时共享模式",
+			textEn: readOnly ? "Attached in read-only live view" : "Attached in live shared view",
+		});
+	}
+	return ok;
+}
+
+/** 当被观战的会话结束或宿主断开时，自动解除只读绑定并切回观战端可写会话 */
+export function releaseAutoSharedViewer<C extends SharedClient>(
+	host: SharedConversationHost<C>,
+	viewerClientId: string,
+	binding: SharedViewerBinding<C>,
+): void {
+	const sessionFile = binding.conversation.session.sessionFile || binding.sessionFile;
+	host.closeSharedConversation(viewerClientId);
+	const viewer = host.clients.get(viewerClientId);
+	if (!viewer) return;
+	if (sessionFile) {
+		void viewer.switchSession(sessionFile).catch(() => {
+			viewer.flushSnapshot(true);
+		});
+	} else {
+		viewer.flushSnapshot(true);
+	}
+}
+
+export function subscribeSharedConversation<C extends SharedClient>(
+	host: SharedConversationHost<C>,
+	viewerClientId: string,
+	binding: SharedViewerBinding<C>,
+): void {
+	const { owner, conversation, ownerClientId, conversationId: convId, send } = binding;
+	binding.close = owner.subscribeConversation(conversation, (message) => {
+		if (host.sharedConversationTarget(viewerClientId) !== binding) return;
+		if (message.type === "snapshot") {
+			if (binding.autoReleaseOnIdle && message.state.isStreaming === false) {
+				host.releaseAutoSharedViewer(viewerClientId, binding);
+				return;
+			}
+			send({
+				...message,
+				state: {
+					...message.state,
+					clientId: viewerClientId,
+					sharedConversation: {
+						owner: ownerClientId,
+						conversationId: convId,
+						...(binding.readOnly ? { readOnly: true } : {}),
+					},
+				},
+			});
+		} else if (message.type === "snapshot_delta") {
+			if (binding.autoReleaseOnIdle && message.state.isStreaming === false) {
+				host.releaseAutoSharedViewer(viewerClientId, binding);
+				return;
+			}
+			send({
+				...message,
+				state: {
+					...message.state,
+					clientId: viewerClientId,
+					sharedConversation: {
+						owner: ownerClientId,
+						conversationId: convId,
+						...(binding.readOnly ? { readOnly: true } : {}),
+					},
+				},
+			});
+		} else send(message);
+	});
+}
+
+export function resumeSharedConversation<C extends SharedClient>(
+	host: SharedConversationHost<C>,
+	viewerClientId: string,
+	send: (message: ServerMessage) => void,
+): void {
+	const binding = host.sharedConversationTarget(viewerClientId);
+	if (!binding) return;
+	binding.close();
+	binding.send = send;
+	host.subscribeSharedConversation(viewerClientId, binding);
+}
+
+export function releaseSharedClient<C extends SharedClient>(host: SharedConversationHost<C>, client: C): void {
+	for (const [viewerId, binding] of host.sharedViewers) {
+		if (binding.owner === client && binding.autoReleaseOnIdle) {
+			host.releaseAutoSharedViewer(viewerId, binding);
+		} else if (binding.owner === client || host.clients.get(viewerId) === client) {
+			host.closeSharedConversation(viewerId);
+		}
+	}
+	const relay = host.sharedInteractionSinks.get(client);
+	if (relay) {
+		client.detachSink(relay);
+		host.sharedInteractionSinks.delete(client);
+		const interactions = host.globalInteractions(client);
+		for (const [id, viewer] of host.clients) {
+			if (viewer !== client && !isSharedExecutionClientId(id)) viewer.emitSharedInteraction(interactions);
+		}
+	}
+}
+
+export function closeSharedConversation<C extends SharedClient>(
+	host: SharedConversationHost<C>,
+	viewerClientId: string,
+): void {
+	const binding = host.sharedViewers.get(viewerClientId);
+	host.sharedViewers.delete(viewerClientId);
+	binding?.close();
+}
+
+export function sharedConversationTarget<C extends SharedClient>(
+	host: SharedConversationHost<C>,
+	viewerClientId: string,
+): SharedViewerBinding<C> | undefined {
+	const binding = host.sharedViewers.get(viewerClientId);
+	if (
+		binding &&
+		host.clients.get(binding.ownerClientId) === binding.owner &&
+		binding.owner.getConversation(binding.conversationId) === binding.conversation &&
+		(binding.readOnly || !binding.conversation.isSubagent)
+	)
+		return binding;
+	if (binding) host.closeSharedConversation(viewerClientId);
+	return undefined;
+}
+
+export function resolveSharedQuestion<C extends SharedClient>(
+	host: SharedConversationHost<C>,
+	viewerId: string,
+	id: string,
+	answers: QuestionAnswer[],
+	cancelled?: boolean,
+	cancelReason?: string,
+): boolean {
+	if (!host.clients.has(viewerId) || isSharedExecutionClientId(viewerId)) return false;
+	const shared = host.sharedConversationTarget(viewerId);
+	if (
+		shared?.owner
+			.sharedPendingMessages()
+			.some(
+				(pending) =>
+					pending.type === "question_pending" && pending.id === id && pending.conversationId === shared.conversationId,
+			)
+	) {
+		return shared.owner.resolveQuestion(id, answers, cancelled, cancelReason);
+	}
+	for (const [ownerId, owner] of host.clients) {
+		if (isSharedExecutionClientId(ownerId) && owner.resolveQuestion(id, answers, cancelled, cancelReason)) return true;
+	}
+	return false;
+}
+
+export type ToolApprovalArgs = [
+	id: string,
+	decision: "approve" | "deny" | "edit",
+	editedParams?: unknown,
+	reason?: string,
+	scope?: "once" | "category" | "all",
+];
+
+export function resolveSharedToolApproval<C extends SharedClient>(
+	host: SharedConversationHost<C>,
+	viewerId: string,
+	args: ToolApprovalArgs,
+): boolean {
+	if (!host.clients.has(viewerId) || isSharedExecutionClientId(viewerId)) return false;
+	const shared = host.sharedConversationTarget(viewerId);
+	if (
+		shared?.owner
+			.sharedPendingMessages()
+			.some(
+				(pending) =>
+					pending.type === "tool_approval_pending" &&
+					pending.id === args[0] &&
+					pending.conversationId === shared.conversationId,
+			)
+	) {
+		shared.owner.resolveToolApproval(...args);
+		return true;
+	}
+	for (const [ownerId, owner] of host.clients) {
+		if (!isSharedExecutionClientId(ownerId)) continue;
+		if (!owner.sharedPendingMessages().some((msg) => msg.type === "tool_approval_pending" && msg.id === args[0]))
+			continue;
+		owner.resolveToolApproval(...args);
+		return true;
+	}
+	return false;
+}

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { samePath } from "../path-utils.js";
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { createSerializedJsonWriter, type SerializedJsonWriter } from "../serialized-json-writer.js";
@@ -78,12 +79,6 @@ type TaskOwner = {
 };
 type Transcript = { binding: string; path: string };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-function samePath(a?: string, b?: string): boolean {
-	if (!a || !b) return false;
-	const fold = (p: string) => (process.platform === "win32" ? resolve(p).toLowerCase() : resolve(p));
-	return fold(a) === fold(b);
-}
 
 export class DeviceTaskStopUnconfirmedError extends Error {
 	readonly stopUnconfirmed = true;

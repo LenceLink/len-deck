@@ -7,7 +7,7 @@ import { BaseAgentDriver, type AgentCapabilities, type AgentEventSink, type Agen
 import type { PromptAttachment } from "../../protocol.js";
 import { probeEngineCliVersion, resolveEngineCliLaunch } from "../../engine-cli.js";
 import { spawnChildPiped, type SpawnedChild } from "../../spawn-child.js";
-import { decodeInlineImage, describeCliAttachment } from "../universal-attachments.js";
+import { decodeInlineImage, describeCliAttachment } from "../../domains/attachments.js";
 import { collectEnabledMcpServers, toCodexMcpOverrides } from "../engine-mcp.js";
 import { isProtocolSupportedByEngine, listCustomModelsFromConfig } from "../../model-resolver.js";
 

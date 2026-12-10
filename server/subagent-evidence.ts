@@ -10,6 +10,8 @@
  * 只做**可证伪**的判断：声称跑过的命令在转录里找不到 → 驳回；声称没改文件但转录有编辑 →
  * 驳回；声称改过的文件找不到写入调用 → 只记疑点（bash 里 sed/mv 也会改文件，不能一票否决）。
  */
+import { isRecordObject } from "./json-utils.js";
+import { normalizeEvidencePath, samePathSuffix } from "./path-utils.js";
 import { SUBAGENT_WRITE_TOOL_NAMES } from "./subagent-security-gate.js";
 
 export type SubagentEvidenceVerdict = "pass" | "partial" | "unverified" | "blocked";
@@ -59,10 +61,6 @@ const SHELL_TOOL_NAMES = new Set(["bash", "powershell", "shell", "sh", "run_comm
 const PATH_KEYS = ["path", "file_path", "filePath", "file", "target", "dest", "destination"] as const;
 const PATH_LIST_KEYS = ["paths", "files"] as const;
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return typeof value === "object" && value !== null;
-}
-
 function oneLine(value: string, max = EVIDENCE_LIMITS.fieldChars): string {
 	const s = value.replace(/\s+/g, " ").trim();
 	return s.length > max ? `${s.slice(0, max)}…` : s;
@@ -72,10 +70,7 @@ export function normalizeCommandText(command: string): string {
 	return command.replace(/\s+/g, " ").trim();
 }
 
-export function normalizeEvidencePath(path: string): string {
-	const s = path.replace(/\\/g, "/").trim().replace(/^\.\//, "");
-	return s.length > 1 ? s.replace(/\/+$/, "") : s;
-}
+export { normalizeEvidencePath };
 
 function normalizeList(raw: unknown, limit: number, normalize: (s: string) => string): string[] {
 	if (!Array.isArray(raw)) return [];
@@ -111,7 +106,7 @@ function hasNonStringElement(raw: unknown): boolean {
  */
 export function normalizeEvidenceInput(raw: unknown): NormalizedEvidence {
 	if (raw === undefined || raw === null) return { ok: true, value: {} };
-	if (!isRecord(raw)) return { ok: false, error: "not_object" };
+	if (!isRecordObject(raw)) return { ok: false, error: "not_object" };
 	const badFields: string[] = [];
 	if (hasNonStringElement(raw.files)) badFields.push("files");
 	if (hasNonStringElement(raw.commands)) badFields.push("commands");
@@ -126,11 +121,11 @@ export function normalizeEvidenceInput(raw: unknown): NormalizedEvidence {
 
 function argsOf(block: Record<string, unknown>): Record<string, unknown> | undefined {
 	const raw = block.args ?? block.arguments;
-	if (isRecord(raw)) return raw;
+	if (isRecordObject(raw)) return raw;
 	if (typeof raw === "string" && raw.trim()) {
 		try {
 			const parsed: unknown = JSON.parse(raw);
-			return isRecord(parsed) ? parsed : undefined;
+			return isRecordObject(parsed) ? parsed : undefined;
 		} catch {
 			return undefined;
 		}
@@ -171,10 +166,10 @@ export function collectTranscriptFacts(
 	const byCallId = new Map<string, { command?: string }>();
 
 	for (const message of messages) {
-		if (!isRecord(message)) continue;
+		if (!isRecordObject(message)) continue;
 		if (message.role === "assistant" && Array.isArray(message.content)) {
 			for (const block of message.content) {
-				if (!isRecord(block) || block.type !== "toolCall") continue;
+				if (!isRecordObject(block) || block.type !== "toolCall") continue;
 				const name = typeof block.name === "string" ? block.name : "";
 				const callId =
 					typeof block.toolCallId === "string" ? block.toolCallId : typeof block.id === "string" ? block.id : "";
@@ -211,14 +206,6 @@ export function collectTranscriptFacts(
 	return { editedFiles: [...edited], commands };
 }
 
-function samePath(a: string, b: string): boolean {
-	const x = normalizeEvidencePath(a).toLowerCase();
-	const y = normalizeEvidencePath(b).toLowerCase();
-	if (!x || !y) return false;
-	if (x === y) return true;
-	return x.endsWith(`/${y}`) || y.endsWith(`/${x}`);
-}
-
 function commandMatches(claimed: string, executed: string): boolean {
 	const a = normalizeCommandText(claimed);
 	const b = normalizeCommandText(executed);
@@ -246,7 +233,7 @@ export function verifyEvidence(
 
 	let matchedFiles = 0;
 	for (const file of files) {
-		if (facts.editedFiles.some((edited) => samePath(file, edited))) matchedFiles++;
+		if (facts.editedFiles.some((edited) => samePathSuffix(file, edited))) matchedFiles++;
 		else warnings.push(`declared file not seen in this run's edits: ${file}`);
 	}
 
@@ -271,7 +258,7 @@ export function verifyEvidence(
 	}
 
 	if (!none && files.length > 0 && facts.editedFiles.length > 0) {
-		const undeclared = facts.editedFiles.filter((edited) => !files.some((file) => samePath(file, edited)));
+		const undeclared = facts.editedFiles.filter((edited) => !files.some((file) => samePathSuffix(file, edited)));
 		if (undeclared.length > 0) {
 			warnings.push(
 				`${undeclared.length} file(s) were edited but not declared: ${listFor(undeclared, EVIDENCE_LIMITS.warningListed)}`,

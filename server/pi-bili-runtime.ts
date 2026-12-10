@@ -8,9 +8,9 @@ import {
 	ensureBillionContextProxyReady,
 	isBillionContextEnabled,
 } from "./domains/billion-context-proxy.js";
-import { calculateSupportedThinkingLevels } from "./domains/thinking-levels.js";
+import { calculateSupportedThinkingLevels, clampThinkingLevelToAvailable } from "./domains/thinking-levels.js";
 
-const PI_THINKING_ORDER = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export { clampThinkingLevelToAvailable };
 
 /**
  * 结合上游模型元数据中的 thinkingLevelMap 解析 Pi 引擎可用思考档位：
@@ -27,25 +27,6 @@ export function resolvePiAvailableThinkingLevels(
 		return calculateSupportedThinkingLevels({ reasoning: model.reasoning, thinkingLevelMap });
 	}
 	return sdkLevels;
-}
-
-/**
- * 将请求或当前的思考档位对齐到当前模型实际支持的枚举集合内：
- * - 已在集合内则原样返回；
- * - 否则优先向上对齐到最低不低于请求的可用档（与网关 floored 语义一致），无更高档则向下取最高可用档。
- */
-export function clampThinkingLevelToAvailable(level: string, available: string[]): string {
-	if (available.length === 0 || available.includes(level)) return level;
-	const availSet = new Set(available);
-	const reqIdx = PI_THINKING_ORDER.indexOf(level as (typeof PI_THINKING_ORDER)[number]);
-	if (reqIdx === -1) return available[0];
-	for (let i = reqIdx + 1; i < PI_THINKING_ORDER.length; i++) {
-		if (availSet.has(PI_THINKING_ORDER[i])) return PI_THINKING_ORDER[i];
-	}
-	for (let i = reqIdx - 1; i >= 0; i--) {
-		if (availSet.has(PI_THINKING_ORDER[i])) return PI_THINKING_ORDER[i];
-	}
-	return available[0];
 }
 
 const biliWrappedRuntimes = new WeakSet<object>();

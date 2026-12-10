@@ -1,4 +1,5 @@
 import { checkBashCommandDanger } from "./approval-rules.js";
+import { isRecordObject } from "./json-utils.js";
 
 export interface EvidenceEntry {
 	tool: string;
@@ -20,10 +21,6 @@ const DEFAULT_MAX_TOTAL_CHARS = 6000;
 const DEFAULT_WINDOW = 200;
 
 const HINT_KEYS = ["command", "path", "file_path", "filePath", "pattern", "query", "url", "name"] as const;
-
-function isRecord(v: unknown): v is Record<string, unknown> {
-	return typeof v === "object" && v !== null;
-}
 
 function dangerPrefix(hits: { label: string }[]): string {
 	if (hits.length === 0) return "";
@@ -49,7 +46,7 @@ function resultText(content: unknown): string {
 	if (typeof content === "string") return content;
 	if (!Array.isArray(content)) return "";
 	return content
-		.map((c) => (isRecord(c) && typeof c.text === "string" ? c.text : ""))
+		.map((c) => (isRecordObject(c) && typeof c.text === "string" ? c.text : ""))
 		.filter(Boolean)
 		.join("\n");
 }
@@ -63,12 +60,12 @@ export function collectToolEvidence(messages: unknown, opts: EvidenceOptions = {
 
 	const calls = new Map<string, { name: string; hint: string }>();
 	for (const m of recent) {
-		if (!isRecord(m) || m.role !== "assistant" || !Array.isArray(m.content)) continue;
+		if (!isRecordObject(m) || m.role !== "assistant" || !Array.isArray(m.content)) continue;
 		for (const b of m.content) {
-			if (!isRecord(b) || b.type !== "toolCall") continue;
+			if (!isRecordObject(b) || b.type !== "toolCall") continue;
 			const id = typeof b.toolCallId === "string" ? b.toolCallId : typeof b.id === "string" ? b.id : "";
 			if (!id) continue;
-			const args = isRecord(b.args) ? b.args : undefined;
+			const args = isRecordObject(b.args) ? b.args : undefined;
 			let hint = "";
 			if (args) {
 				for (const k of HINT_KEYS) {
@@ -83,7 +80,7 @@ export function collectToolEvidence(messages: unknown, opts: EvidenceOptions = {
 	const out: EvidenceEntry[] = [];
 	for (let i = recent.length - 1; i >= 0 && out.length < maxEntries; i--) {
 		const m = recent[i];
-		if (!isRecord(m)) continue;
+		if (!isRecordObject(m)) continue;
 		if (m.role === "bashExecution") {
 			const cmd = typeof m.command === "string" ? m.command : "";
 			const dangerHits = checkBashCommandDanger(cmd);
