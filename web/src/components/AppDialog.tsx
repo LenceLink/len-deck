@@ -153,9 +153,15 @@ export function AppDialogHost() {
 	};
 
 	const title =
-		current.options?.title || (current.kind === "prompt" ? "输入" : current.kind === "alert" ? "提示" : "确认");
-	const confirmLabel = current.options?.confirmText || t("confirm") || "确定";
-	const cancelLabel = current.kind !== "alert" ? current.options?.cancelText || t("cancel") || "取消" : "";
+		current.options?.title ||
+		(current.kind === "prompt"
+			? t("appDialogPromptTitle")
+			: current.kind === "alert"
+				? t("appDialogAlertTitle")
+				: t("appDialogConfirmTitle"));
+	// t() 恒返回字符串，原来的 || "确定" / || "取消" 是永远不会走到的死兜底
+	const confirmLabel = current.options?.confirmText || t("confirm");
+	const cancelLabel = current.kind !== "alert" ? current.options?.cancelText || t("cancel") : "";
 	const isDanger = current.kind === "confirm" && Boolean(current.options?.danger);
 	// 按弹窗语义给头部配图标：危险确认用警示三角，其余用对应语义图标。
 	const dialogIcon = isDanger ? (

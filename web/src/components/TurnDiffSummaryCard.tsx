@@ -16,7 +16,7 @@ export function dispatchOpenTurnReview(turnId?: string, filePath?: string) {
  * 这里只通过 window 事件触发打开，避免把抽屉 chunk 静态拉进消息列表。
  */
 export function TurnDiffSummaryCard({ diff, isStreaming }: { diff: UiTurnDiff; isStreaming?: boolean }) {
-	const { locale } = useI18n();
+	const { locale, t } = useI18n();
 	const zh = locale.startsWith("zh");
 	const [collapsed, setCollapsed] = useState(true);
 
@@ -36,11 +36,11 @@ export function TurnDiffSummaryCard({ diff, isStreaming }: { diff: UiTurnDiff; i
 		if (isStreaming || totals.activeCount === 0) return;
 		const ok = await appConfirm(
 			zh
-				? `确定将本轮修改的 ${totals.activeCount} 个文件恢复到修改前状态吗？`
+				? t("turnDiffRevertConfirm", { n: totals.activeCount })
 				: `Revert ${totals.activeCount} modified file(s) from this turn?`,
 			{
-				title: zh ? "撤回本轮文件更改" : "Revert Turn Changes",
-				confirmText: zh ? "确认撤回" : "Revert",
+				title: t("turnDiffRevertTitle"),
+				confirmText: t("turnDiffRevertConfirmText"),
 				danger: true,
 			},
 		);
@@ -58,12 +58,12 @@ export function TurnDiffSummaryCard({ diff, isStreaming }: { diff: UiTurnDiff; i
 					type="button"
 					className="turn-diff-card-toggle"
 					onClick={() => setCollapsed((v) => !v)}
-					title={zh ? "展开/折叠变更列表" : "Toggle changed files"}
+					title={t("turnDiffToggleList")}
 				>
 					<span className="turn-diff-card-caret">{collapsed ? "▸" : "▾"}</span>
 					<span className="turn-diff-card-title">
 						{zh
-							? `已更改 ${diff.files.length} 个文件`
+							? t("turnDiffChangedFiles", { n: diff.files.length })
 							: `${diff.files.length} file${diff.files.length > 1 ? "s" : ""} changed`}
 					</span>
 					<span className="turn-diff-stat-add">+{totals.additions}</span>
@@ -76,15 +76,15 @@ export function TurnDiffSummaryCard({ diff, isStreaming }: { diff: UiTurnDiff; i
 							className="turn-diff-btn subtle"
 							disabled={isStreaming}
 							onClick={() => void handleRevertTurn()}
-							title={zh ? "将本轮所有文件恢复至修改前" : "Revert all files in this turn"}
+							title={t("turnDiffRevertAllTip")}
 						>
-							{zh ? "撤回本轮" : "Undo"}
+							{t("turnDiffUndo")}
 						</button>
 					) : (
-						<span className="turn-diff-reverted-pill">{zh ? "已全部撤回" : "Reverted"}</span>
+						<span className="turn-diff-reverted-pill">{t("turnDiffRevertedAll")}</span>
 					)}
 					<button type="button" className="turn-diff-btn primary" onClick={() => dispatchOpenTurnReview(diff.turnId)}>
-						{zh ? "审查 ›" : "Review ›"}
+						{t("turnDiffReviewMore")}
 					</button>
 				</div>
 			</div>
@@ -108,7 +108,7 @@ export function TurnDiffSummaryCard({ diff, isStreaming }: { diff: UiTurnDiff; i
 								{dir && <span className="turn-diff-file-dir">{dir}</span>}
 								<span className="turn-diff-file-stats">
 									{f.reverted ? (
-										<span className="turn-diff-reverted-tag">{zh ? "已撤回" : "Reverted"}</span>
+										<span className="turn-diff-reverted-tag">{t("turnDiffRevertedTag")}</span>
 									) : (
 										<>
 											<span className="turn-diff-stat-add">+{f.additions}</span>
@@ -122,7 +122,7 @@ export function TurnDiffSummaryCard({ diff, isStreaming }: { diff: UiTurnDiff; i
 					{hiddenCount > 0 && (
 						<button type="button" className="turn-diff-more-row" onClick={() => dispatchOpenTurnReview(diff.turnId)}>
 							{zh
-								? `查看全部 ${diff.files.length} 个文件（还有 ${hiddenCount} 个）›`
+								? t("turnDiffViewAllFiles", { n: diff.files.length, hidden: hiddenCount })
 								: `View all ${diff.files.length} files ›`}
 						</button>
 					)}

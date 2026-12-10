@@ -22,7 +22,7 @@ import {
 import { appSend, useAppGlobals } from "../app-globals";
 import { CopyButton } from "./copy-button";
 import { HintTip } from "./HintTip";
-import { isZhLocale, useI18n, useT } from "../i18n";
+import { useT } from "../i18n";
 import type { McpEngineId, McpExposure, McpScope, UiMcpServer, UiMcpToolInfo, UiSettingsState } from "../types";
 import { MCP_MARKETS } from "../mcp-catalog";
 import {
@@ -153,7 +153,6 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 		setFinishing(false);
 		appSend({ type: "mcp_oauth_start", reqId, name: server.name, scope: server.scope });
 	};
-	const { locale } = useI18n();
 	const { engine: activeSessionEngine } = useAppGlobals();
 	const [viewMode, setViewMode] = useState<"configured" | "market">("configured");
 	const engineFilter: McpEngineId = activeSessionEngine?.startsWith("agy") ? "agy" : "pi";
@@ -293,13 +292,11 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 					<button
 						type="button"
 						className={`set-save-btn mcp-reload-btn${reloading ? " spinning" : ""}`}
-						title={activeCap.supportsLiveReload ? t("mcpReload") : isZhLocale(locale) ? "刷新配置" : "Refresh Config"}
+						title={activeCap.supportsLiveReload ? t("mcpReload") : t("mcpRefreshConfig")}
 						onClick={handleReload}
 					>
 						<FiRefreshCw />
-						<span>
-							{activeCap.supportsLiveReload ? t("mcpReload") : isZhLocale(locale) ? "刷新配置" : "Refresh Config"}
-						</span>
+						<span>{activeCap.supportsLiveReload ? t("mcpReload") : t("mcpRefreshConfig")}</span>
 					</button>
 					<button
 						type="button"
@@ -450,9 +447,7 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 													<span className="mcp-status-dot" />
 													{cardEngine === "agy"
 														? s.enabled !== false
-															? isZhLocale(locale)
-																? "由 agy CLI 托管"
-																: "Managed by agy CLI"
+															? t("mcpManagedByAgy")
 															: t("mcpStatusStopped")
 														: t(label)}
 													{status === "running" && toolsCount > 0 ? ` (${toolsCount})` : ""}
@@ -718,7 +713,7 @@ export function McpServersPanel({ settings, chat }: McpServersPanelProps) {
 
 							{draft.isNew && (
 								<div className="set-field">
-									<label className="set-field-label">{isZhLocale(locale) ? "目标引擎" : "Target Engine"}</label>
+									<label className="set-field-label">{t("mcpTargetEngine")}</label>
 									<select
 										className="set-select"
 										value={draft.engine}

@@ -336,16 +336,16 @@ export function AgyUsageCard({ message }: { message: UiMessage }) {
 		const pad = (n: number) => String(n).padStart(2, "0");
 		const localStr = `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 		const diff = ms - Date.now();
-		if (diff <= 0) return localStr + (zh ? " (已到期)" : " (due)");
+		if (diff <= 0) return localStr + t("agyQuotaDue");
 		const mins = Math.floor(diff / 60000);
 		const days = Math.floor(mins / 1440);
 		const hrs = Math.floor((mins % 1440) / 60);
 		const rm = mins % 60;
 		const rel: string[] = [];
-		if (days > 0) rel.push(days + (zh ? "天" : "d"));
-		if (hrs > 0) rel.push(hrs + (zh ? "小时" : "h"));
-		if ((days === 0 && rm > 0) || rel.length === 0) rel.push(rm + (zh ? "分钟" : "m"));
-		return `${localStr} · ${zh ? `${rel.join("")}后重置` : `resets in ${rel.join(" ")}`}`;
+		if (days > 0) rel.push(days + t("agyQuotaDayUnit"));
+		if (hrs > 0) rel.push(hrs + t("agyQuotaHourUnit"));
+		if ((days === 0 && rm > 0) || rel.length === 0) rel.push(rm + t("agyQuotaMinuteUnit"));
+		return `${localStr} · ${t("agyQuotaResetsIn", { span: rel.join(zh ? "" : " ") })}`;
 	};
 
 	return (
@@ -354,23 +354,23 @@ export function AgyUsageCard({ message }: { message: UiMessage }) {
 				<button
 					type="button"
 					className="agy-usage-head-toggle"
-					title={collapsed ? (zh ? "展开模型配额" : "Expand quota") : zh ? "折叠模型配额" : "Collapse quota"}
+					title={collapsed ? t("agyQuotaExpand") : t("agyQuotaCollapse")}
 					aria-expanded={!collapsed}
 					onClick={() => setCollapsed((v) => !v)}
 				>
 					{collapsed ? <FiChevronRight /> : <FiChevronDown />}
-					<span className="agy-usage-title">{zh ? "Antigravity 模型配额" : "Antigravity Model Quota"}</span>
+					<span className="agy-usage-title">{t("agyQuotaTitle")}</span>
 				</button>
 				<div className="agy-usage-actions">
 					<button
 						type="button"
 						className="agy-usage-btn"
 						disabled={busy}
-						title={zh ? "重新查询配额" : "Refresh quota"}
+						title={t("agyQuotaRefreshTip")}
 						onClick={onRefresh}
 					>
 						<FiRefreshCw />
-						<span>{busy ? (zh ? "查询中…" : "Loading…") : zh ? "刷新" : "Refresh"}</span>
+						<span>{busy ? t("agyQuotaLoading") : t("agyQuotaRefresh")}</span>
 					</button>
 					{rawText && (
 						<button
@@ -428,7 +428,7 @@ export function AgyUsageCard({ message }: { message: UiMessage }) {
 				<div className="agy-usage-note-wrap">
 					<button type="button" className="agy-usage-note-toggle" onClick={() => setNoteOpen((v) => !v)}>
 						{noteOpen ? <FiChevronDown /> : <FiChevronRight />}
-						<span>{zh ? "配额说明" : "Quota details"}</span>
+						<span>{t("agyQuotaDetails")}</span>
 					</button>
 					{noteOpen && <div className="agy-usage-note">{data.description}</div>}
 				</div>

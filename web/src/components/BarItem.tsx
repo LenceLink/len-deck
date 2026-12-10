@@ -653,13 +653,23 @@ export function BarItem({
 								<li>
 									<span className="context-usage-label">状态</span>
 									<span className="context-usage-value">
-										{working ? (timing.inToolWait ? "工具执行中" : ft ? "生成中" : "等待首字") : "已完成"}
+										{working
+											? timing.inToolWait
+												? t("ctxStateInTool")
+												: ft
+													? t("ctxStateGenerating")
+													: t("ctxStateWaitingFirstToken")
+											: t("ctxStateCompleted")}
 									</span>
 								</li>
 								<li>
 									<span className="context-usage-label">首字延迟 (TTFT)</span>
 									<span className="context-usage-value">
-										{ttft !== null ? `${(ttft / 1000).toFixed(1)}s` : waitSec ? `等待中 ${waitSec}s…` : "--"}
+										{ttft !== null
+											? `${(ttft / 1000).toFixed(1)}s`
+											: waitSec
+												? t("ctxStateWaitingSeconds", { n: waitSec })
+												: "--"}
 									</span>
 								</li>
 								<li>
@@ -670,7 +680,7 @@ export function BarItem({
 											: working && ft && rate > 0
 												? `~${rate.toFixed(1)} tok/s`
 												: !working && outTok !== null
-													? "-- (短包直出)"
+													? t("ctxStateShortPacket")
 													: "--"}
 									</span>
 								</li>

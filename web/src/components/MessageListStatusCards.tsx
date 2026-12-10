@@ -63,7 +63,7 @@ export const StreamingWaitLine = memo(function StreamingWaitLine({
 					<span className="work-cluster-pulse" aria-hidden="true" />
 					<span className="work-cluster-label">{`Working ${formatWorkDuration(Math.max(0, nowTick - startTs))}`}</span>
 				</div>
-				<span className="work-cluster-speed">等待首字…</span>
+				<span className="work-cluster-speed">{t("workClusterWaitingFirstToken")}</span>
 			</div>
 		</div>
 	);
@@ -339,7 +339,7 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 					{hasSpeedBar && (
 						<span className="work-cluster-speed">
 							{speedMeta.waiting ? (
-								"等待首字…"
+								t("workClusterWaitingFirstToken")
 							) : (
 								<>
 									{speedMeta.prefix}
@@ -350,7 +350,7 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 												ref={cacheBtnRef}
 												type="button"
 												className="work-cluster-cache-btn"
-												title="点击查看本轮每次调用缓存明细"
+												title={t("workClusterCachePopTitle")}
 												aria-expanded={cachePopOpen}
 												onClick={(e) => {
 													e.stopPropagation();
@@ -422,7 +422,7 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 								style={sheetStyle}
 								className={`context-usage-panel work-cluster-cache-panel${isMobileCacheSheet ? " is-sheet" : ""}`}
 								role="dialog"
-								aria-label="本轮调用缓存明细"
+								aria-label={t("workClusterCachePanelTitle")}
 								onClick={(e) => e.stopPropagation()}
 							>
 								<div
@@ -434,9 +434,13 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 								>
 									{isMobileCacheSheet && <div className="work-cluster-cache-handle" aria-hidden="true" />}
 									<header className="context-usage-header work-cluster-cache-header">
-										<h3>本轮调用缓存明细</h3>
+										<h3>{t("workClusterCachePanelTitle")}</h3>
 										<div className="work-cluster-cache-header-right">
-											<span>{cacheHitRate !== null ? `总计 ${(cacheHitRate * 100).toFixed(1)}%` : "--"}</span>
+											<span>
+												{cacheHitRate !== null
+													? t("workClusterCacheTotal", { pct: (cacheHitRate * 100).toFixed(1) })
+													: "--"}
+											</span>
 											{isMobileCacheSheet && (
 												<button
 													type="button"
@@ -464,7 +468,11 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 											<span className="context-usage-value work-cluster-cache-val">
 												<span className="work-cluster-cache-pct">{`${(st.hitRate * 100).toFixed(1)}%`}</span>
 												<span className="work-cluster-cache-tok">
-													{`读 ${formatTokens(st.cacheRead)} / 入 ${formatTokens(st.totalInput)} / 出 ${formatTokens(st.output)}`}
+													{t("workClusterCacheTokens", {
+														read: formatTokens(st.cacheRead),
+														input: formatTokens(st.totalInput),
+														output: formatTokens(st.output),
+													})}
 												</span>
 											</span>
 										</li>
@@ -478,7 +486,11 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 												<span className="context-usage-value work-cluster-cache-val">
 													<span className="work-cluster-cache-pct">{`${(liveLastMetrics.hitRate * 100).toFixed(1)}%`}</span>
 													<span className="work-cluster-cache-tok">
-														{`读 ${formatTokens(liveLastMetrics.read)} / 入 ${formatTokens(liveLastMetrics.totalInput)} / 出 ${formatTokens(liveLastMetrics.output)}`}
+														{t("workClusterCacheTokens", {
+															read: formatTokens(liveLastMetrics.read),
+															input: formatTokens(liveLastMetrics.totalInput),
+															output: formatTokens(liveLastMetrics.output),
+														})}
 													</span>
 												</span>
 											</div>
@@ -489,7 +501,11 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 												<span className="context-usage-value work-cluster-cache-val">
 													<span className="work-cluster-cache-pct">{`${(summedTurnMetrics.hitRate * 100).toFixed(1)}%`}</span>
 													<span className="work-cluster-cache-tok">
-														{`读 ${formatTokens(summedTurnMetrics.read)} / 入 ${formatTokens(summedTurnMetrics.totalInput)} / 出 ${formatTokens(summedTurnMetrics.output)}`}
+														{t("workClusterCacheTokens", {
+															read: formatTokens(summedTurnMetrics.read),
+															input: formatTokens(summedTurnMetrics.totalInput),
+															output: formatTokens(summedTurnMetrics.output),
+														})}
 													</span>
 												</span>
 											</div>

@@ -237,7 +237,6 @@ export interface SettingsPatch extends QuickAskPatch, BotDraftPatch {
 	toolAutoCollapse?: boolean;
 	toolsWrap?: boolean;
 	mergeWorkCluster?: boolean;
-	thinkingTranslateModel?: string | null;
 	billionContextEnabled?: boolean;
 	piElsewhereEnabled?: boolean;
 	agyNativeRollback?: boolean;

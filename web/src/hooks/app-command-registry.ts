@@ -1,3 +1,4 @@
+import type { MessageKey } from "../i18n/catalog";
 import { appModalActions } from "./useAppModalState";
 
 export interface AppCommandContext {
@@ -19,7 +20,8 @@ export interface ShortcutKeyLike {
 
 export interface AppShortcutCommand {
 	id: string;
-	description: string;
+	/** 快捷键说明的字典 key（不存文案本体：注册表是模块级常量，语言在渲染时才确定） */
+	descriptionKey: MessageKey;
 	matches: (e: ShortcutKeyLike) => boolean;
 	run: (ctx: AppCommandContext) => void;
 }
@@ -31,13 +33,13 @@ export interface AppShortcutCommand {
 export const APP_SHORTCUT_COMMANDS: readonly AppShortcutCommand[] = [
 	{
 		id: "toggle-global-search",
-		description: "打开/关闭全局搜索 (Ctrl/Cmd+K)",
+		descriptionKey: "cmdToggleGlobalSearch",
 		matches: (e) => (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k",
 		run: () => appModalActions.setGlobalSearchOpen((v) => !v),
 	},
 	{
 		id: "toggle-zen-mode",
-		description: "切换禅模式 (Alt+Z / Ctrl+Shift+F)",
+		descriptionKey: "cmdToggleZenMode",
 		matches: (e) =>
 			(e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "z") ||
 			((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "f"),
@@ -45,7 +47,7 @@ export const APP_SHORTCUT_COMMANDS: readonly AppShortcutCommand[] = [
 	},
 	{
 		id: "toggle-terminal-drawer",
-		description: "打开/关闭终端抽屉 (Ctrl/Cmd+`)",
+		descriptionKey: "cmdToggleTerminalDrawer",
 		matches: (e) => (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && (e.key === "`" || e.key === "~"),
 		run: (ctx) => {
 			if (ctx.termDrawerOpen) ctx.closeDrawer("terminal");
@@ -54,7 +56,7 @@ export const APP_SHORTCUT_COMMANDS: readonly AppShortcutCommand[] = [
 	},
 	{
 		id: "toggle-git-drawer",
-		description: "打开/关闭 Git 抽屉 (Ctrl/Cmd+Shift+G)",
+		descriptionKey: "cmdToggleGitDrawer",
 		matches: (e) => (e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "g",
 		run: (ctx) => {
 			if (ctx.gitDrawerOpen) ctx.closeDrawer("git");

@@ -330,7 +330,7 @@ export function TerminalPanel({
 				return;
 			}
 		} catch {}
-		const manual = await appPrompt("粘贴文本到终端");
+		const manual = await appPrompt(t("terminalPastePrompt"));
 		if (manual) sendTermKey(manual);
 	};
 
@@ -1035,7 +1035,7 @@ export function TerminalPanel({
 												whiteSpace: "nowrap",
 											}}
 										>
-											长按可选中部分内容复制
+											t("terminalLongPressHint")
 										</span>
 										<div style={{ display: "flex", gap: "6px", flexShrink: 0 }}>
 											<button
@@ -1044,7 +1044,7 @@ export function TerminalPanel({
 												style={{ padding: "4px 10px", fontSize: "12px", whiteSpace: "nowrap" }}
 												onClick={selectAllTermText}
 											>
-												全选
+												{t("terminalSelectAll")}
 											</button>
 											<button
 												type="button"
@@ -1052,7 +1052,7 @@ export function TerminalPanel({
 												style={{ padding: "4px 10px", fontSize: "12px", whiteSpace: "nowrap" }}
 												onClick={() => void copyAllTermText()}
 											>
-												{copyDone ? "已复制" : "复制全部"}
+												{copyDone ? t("copied") : t("terminalCopyAll")}
 											</button>
 											<button
 												type="button"
@@ -1060,7 +1060,7 @@ export function TerminalPanel({
 												style={{ padding: "4px 10px", fontSize: "12px", whiteSpace: "nowrap" }}
 												onClick={() => setCopyModalText(null)}
 											>
-												关闭
+												{t("close")}
 											</button>
 										</div>
 									</div>
@@ -1087,7 +1087,7 @@ export function TerminalPanel({
 											touchAction: "pan-y",
 										}}
 									>
-										{copyModalText || "(终端暂无输出)"}
+										{copyModalText || t("terminalEmptyOutput")}
 									</pre>
 								</div>
 							</div>,
@@ -1104,7 +1104,7 @@ export function TerminalPanel({
 							<button
 								type="button"
 								className="term-key-btn"
-								title="键盘"
+								title={t("terminalKeyboard")}
 								onMouseDown={(e) => e.preventDefault()}
 								onClick={toggleTermKb}
 							>
@@ -1113,20 +1113,20 @@ export function TerminalPanel({
 							<button
 								type="button"
 								className="term-key-btn"
-								title="粘贴"
+								title={t("terminalPaste")}
 								onMouseDown={handleAuxKeyPointerDown}
 								onClick={() => void pasteToTerm()}
 							>
-								粘贴
+								{t("terminalPaste")}
 							</button>
 							<button
 								type="button"
 								className="term-key-btn"
-								title="选择/复制终端内容"
+								title={t("terminalSelectCopy")}
 								onMouseDown={handleAuxKeyPointerDown}
 								onClick={() => void openTermCopy()}
 							>
-								复制
+								{t("copy")}
 							</button>
 							{TERM_KEYS.map((k) => (
 								<button

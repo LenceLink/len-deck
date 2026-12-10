@@ -50,7 +50,7 @@ import {
 	widgetRegistry,
 } from "../plugin-fence";
 import type { FenceRenderContext } from "../plugin-loader";
-import { useI18n, useT } from "../i18n";
+import { useT } from "../i18n";
 import { PluginFenceBlock } from "./PluginFenceBlock";
 import { openFilePreview } from "../file-preview-bridge";
 import { openImageLightbox } from "../image-lightbox-bridge";
@@ -219,8 +219,7 @@ export const Markdown = memo(function Markdown({
 
 /** 行内代码识别可打开路径（支持含空格的文件/目录路径） */
 function MdCode({ node: _node, className, children, ...rest }: JSX.IntrinsicElements["code"] & { node?: unknown }) {
-	const { locale } = useI18n();
-	const isZh = locale.startsWith("zh");
+	const t = useT();
 	if (!className) {
 		const raw =
 			typeof children === "string"
@@ -235,7 +234,7 @@ function MdCode({ node: _node, className, children, ...rest }: JSX.IntrinsicElem
 					<a
 						href={`pi-path://${encodeURIComponent(clean)}`}
 						className="path-pill-code"
-						title={(isZh ? "点击打开文件或目录: " : "Click to open file or folder: ") + clean}
+						title={t("mdOpenFileOrFolder", { path: clean })}
 						onClick={(e) => {
 							e.preventDefault();
 							e.stopPropagation();
@@ -258,8 +257,6 @@ function MdCode({ node: _node, className, children, ...rest }: JSX.IntrinsicElem
 function MdLink({ node: _node, href, children, ...rest }: JSX.IntrinsicElements["a"] & { node?: unknown }) {
 	const target = String(href ?? "");
 	const t = useT();
-	const { locale } = useI18n();
-	const isZh = locale.startsWith("zh");
 	const cwd = useAppField("cwd");
 	const baseDir = useContext(MdBaseDirContext);
 	if (target.startsWith("pi-path://")) {
@@ -274,7 +271,7 @@ function MdLink({ node: _node, href, children, ...rest }: JSX.IntrinsicElements[
 			<a
 				href={`pi-path://${encodeURIComponent(path)}`}
 				className="path-pill"
-				title={(isZh ? "点击打开: " : "Click to open: ") + path}
+				title={t("mdOpenPath", { path })}
 				onClick={(e) => {
 					e.preventDefault();
 					e.stopPropagation();
@@ -452,8 +449,7 @@ function PreWithCopy({ children, ...props }: JSX.IntrinsicElements["pre"]) {
 
 function PlainCodeBlock({ children, ...props }: JSX.IntrinsicElements["pre"]) {
 	const [collapsed, setCollapsed] = useState(false);
-	const { locale } = useI18n();
-	const isZh = locale.startsWith("zh");
+	const t = useT();
 	const inner =
 		children && typeof children === "object" && "props" in children
 			? (children as { props?: { children?: ReactNode } }).props?.children
@@ -463,15 +459,9 @@ function PlainCodeBlock({ children, ...props }: JSX.IntrinsicElements["pre"]) {
 	const numWidth = multi ? `${String(lines.length).length + 1}ch` : undefined;
 	const rawCode = codeText(children);
 	const lang = fenceLanguage(children);
-	const lineLabel = isZh ? `${lines.length} 行` : `${lines.length} ${lines.length === 1 ? "line" : "lines"}`;
+	const lineLabel = t("mdCodeLines", { count: lines.length });
 	const metaText = lang ? `${lang} · ${lineLabel}` : lineLabel;
-	const toggleTitle = collapsed
-		? isZh
-			? "展开代码块"
-			: "Expand code block"
-		: isZh
-			? "折叠代码块"
-			: "Collapse code block";
+	const toggleTitle = collapsed ? t("mdExpandCodeBlock") : t("mdCollapseCodeBlock");
 	return (
 		<div className={collapsed ? "codeblock is-collapsed" : "codeblock"}>
 			<div className="codeblock-actions">

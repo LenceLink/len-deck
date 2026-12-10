@@ -1,4 +1,5 @@
 import type { UiModelConfigEntry, UiProviderConfig, UiThinkingLevelMap } from "../types";
+import { zh } from "../i18n/catalog";
 
 export const API_TYPES = ["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"];
 
@@ -13,10 +14,9 @@ export interface QuickProviderPreset {
 }
 
 /**
- * `tag` values below are stable enum ids (persisted with saved presets), not UI text:
- * `getPresetTagLabel` maps them to `presetTag*` keys, and brand names (`智谱 GLM`,
- * `硅基流动`) stay verbatim. The hardcoded-string guard therefore records them as
- * reason `data` instead of migrating them.
+ * `tag` 存的是标签 key（如 `presetTagOfficial`），不是展示文案：`getPresetTagLabel` 把它交给 `t(...)`。
+ * 旧版本曾直接写入中文标签（已随预设持久化），`getPresetTagLabel` 会按字典原文回认，保持向后兼容。
+ * 品牌名用厂商自己的英文写法（智谱 Zhipu、硅基流动 SiliconFlow），不随界面语言改写。
  */
 export const QUICK_PRESETS: QuickProviderPreset[] = [
 	{
@@ -25,7 +25,7 @@ export const QUICK_PRESETS: QuickProviderPreset[] = [
 		api: "openai-responses",
 		baseUrl: "https://api.openai.com/v1",
 		authHeader: true,
-		tag: "官方",
+		tag: "presetTagOfficial",
 	},
 	{
 		id: "anthropic",
@@ -33,7 +33,7 @@ export const QUICK_PRESETS: QuickProviderPreset[] = [
 		api: "anthropic-messages",
 		baseUrl: "https://api.anthropic.com",
 		authHeader: true,
-		tag: "官方",
+		tag: "presetTagOfficial",
 	},
 	{
 		id: "google",
@@ -41,7 +41,7 @@ export const QUICK_PRESETS: QuickProviderPreset[] = [
 		api: "google-generative-ai",
 		baseUrl: "https://generativelanguage.googleapis.com/v1beta",
 		authHeader: true,
-		tag: "官方",
+		tag: "presetTagOfficial",
 	},
 	{
 		id: "dashscope",
@@ -49,7 +49,7 @@ export const QUICK_PRESETS: QuickProviderPreset[] = [
 		api: "openai-completions",
 		baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
 		authHeader: true,
-		tag: "官方",
+		tag: "presetTagOfficial",
 	},
 	{
 		id: "dashscope-intl",
@@ -57,7 +57,7 @@ export const QUICK_PRESETS: QuickProviderPreset[] = [
 		api: "openai-completions",
 		baseUrl: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
 		authHeader: true,
-		tag: "官方",
+		tag: "presetTagOfficial",
 	},
 	{
 		id: "minimax-cn",
@@ -65,7 +65,7 @@ export const QUICK_PRESETS: QuickProviderPreset[] = [
 		api: "anthropic-messages",
 		baseUrl: "https://api.minimax.cn/anthropic",
 		authHeader: true,
-		tag: "官方",
+		tag: "presetTagOfficial",
 	},
 	{
 		id: "minimax",
@@ -73,7 +73,7 @@ export const QUICK_PRESETS: QuickProviderPreset[] = [
 		api: "anthropic-messages",
 		baseUrl: "https://api.minimax.io/anthropic",
 		authHeader: true,
-		tag: "官方",
+		tag: "presetTagOfficial",
 	},
 	{
 		id: "mistral",
@@ -81,7 +81,7 @@ export const QUICK_PRESETS: QuickProviderPreset[] = [
 		api: "openai-completions",
 		baseUrl: "https://api.mistral.ai/v1",
 		authHeader: true,
-		tag: "官方",
+		tag: "presetTagOfficial",
 	},
 	{
 		id: "groq",
@@ -89,7 +89,7 @@ export const QUICK_PRESETS: QuickProviderPreset[] = [
 		api: "openai-completions",
 		baseUrl: "https://api.groq.com/openai/v1",
 		authHeader: true,
-		tag: "官方",
+		tag: "presetTagOfficial",
 	},
 	{
 		id: "xai",
@@ -97,7 +97,7 @@ export const QUICK_PRESETS: QuickProviderPreset[] = [
 		api: "openai-completions",
 		baseUrl: "https://api.x.ai/v1",
 		authHeader: true,
-		tag: "官方",
+		tag: "presetTagOfficial",
 	},
 	{
 		id: "magpie",
@@ -113,7 +113,7 @@ export const QUICK_PRESETS: QuickProviderPreset[] = [
 		api: "openai-completions",
 		baseUrl: "https://api.deepseek.com/v1",
 		authHeader: true,
-		tag: "官方",
+		tag: "presetTagOfficial",
 	},
 	{
 		id: "openrouter",
@@ -121,7 +121,7 @@ export const QUICK_PRESETS: QuickProviderPreset[] = [
 		api: "openai-completions",
 		baseUrl: "https://openrouter.ai/api/v1",
 		authHeader: true,
-		tag: "聚合",
+		tag: "presetTagAggregator",
 	},
 	{
 		id: "moonshot",
@@ -129,23 +129,23 @@ export const QUICK_PRESETS: QuickProviderPreset[] = [
 		api: "openai-completions",
 		baseUrl: "https://api.moonshot.cn/v1",
 		authHeader: true,
-		tag: "官方",
+		tag: "presetTagOfficial",
 	},
 	{
 		id: "zhipu",
-		name: "智谱 GLM",
+		name: "Zhipu GLM",
 		api: "openai-completions",
 		baseUrl: "https://open.bigmodel.cn/api/paas/v4",
 		authHeader: true,
-		tag: "官方",
+		tag: "presetTagOfficial",
 	},
 	{
 		id: "siliconflow",
-		name: "硅基流动",
+		name: "SiliconFlow",
 		api: "openai-completions",
 		baseUrl: "https://api.siliconflow.cn/v1",
 		authHeader: true,
-		tag: "云端",
+		tag: "presetTagCloud",
 	},
 	{
 		id: "ollama",
@@ -153,7 +153,7 @@ export const QUICK_PRESETS: QuickProviderPreset[] = [
 		api: "openai-completions",
 		baseUrl: "http://127.0.0.1:11434/v1",
 		authHeader: true,
-		tag: "本地",
+		tag: "presetTagLocal",
 	},
 	{
 		id: "vllm",
@@ -161,7 +161,7 @@ export const QUICK_PRESETS: QuickProviderPreset[] = [
 		api: "openai-completions",
 		baseUrl: "http://127.0.0.1:8000/v1",
 		authHeader: true,
-		tag: "本地",
+		tag: "presetTagLocal",
 	},
 	{
 		id: "antigravity",
@@ -169,7 +169,7 @@ export const QUICK_PRESETS: QuickProviderPreset[] = [
 		api: "openai-completions",
 		baseUrl: "http://127.0.0.1:8045/v1",
 		authHeader: true,
-		tag: "反代",
+		tag: "presetTagProxy",
 	},
 	{
 		id: "antigravity-anthropic",
@@ -177,7 +177,7 @@ export const QUICK_PRESETS: QuickProviderPreset[] = [
 		api: "anthropic-messages",
 		baseUrl: "http://127.0.0.1:8045",
 		authHeader: true,
-		tag: "反代",
+		tag: "presetTagProxy",
 	},
 ];
 
@@ -200,21 +200,22 @@ export const MAX_TOKENS_PRESETS = [
 	{ label: "64K", value: "65536" },
 ];
 
+/** 预设标签 key 全集（供旧版持久化的中文标签反向识别） */
+const PRESET_TAG_KEYS = [
+	"presetTagOfficial",
+	"presetTagAggregator",
+	"presetTagCloud",
+	"presetTagLocal",
+	"presetTagProxy",
+] as const satisfies ReadonlyArray<keyof typeof zh>;
+
+/**
+ * 标签 key（或旧版持久化的中文标签）→ 当前语言的展示文案；未知标签原样返回。
+ * 中文旧值用字典原文（`zh[key]`）回认，源码里因此不必再对着写死的中文比较。
+ */
 export function getPresetTagLabel(tag: string, t: (k: any) => string): string {
-	switch (tag) {
-		case "官方":
-			return t("presetTagOfficial");
-		case "聚合":
-			return t("presetTagAggregator");
-		case "云端":
-			return t("presetTagCloud");
-		case "本地":
-			return t("presetTagLocal");
-		case "反代":
-			return t("presetTagProxy");
-		default:
-			return tag;
-	}
+	const key = PRESET_TAG_KEYS.find((item) => item === tag || zh[item] === tag);
+	return key ? t(key) : tag;
 }
 
 export interface DraftModel {

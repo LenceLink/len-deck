@@ -28,7 +28,7 @@ export function CostUsage({
 	children: ReactNode;
 }) {
 	const id = useId();
-	const { locale } = useI18n();
+	const { locale, t } = useI18n();
 	const zh = isZhLocale(locale);
 	const anchor = useRef<HTMLButtonElement>(null);
 	const [open, setOpen] = useState(false);
@@ -64,16 +64,16 @@ export function CostUsage({
 	};
 
 	const rows: Array<{ key: string; label: string; value: number; itemCost: number | null }> = [
-		{ key: "totalInput", label: zh ? "输入总 Token" : "Total Input", value: metrics.totalInput, itemCost: inputCost },
+		{ key: "totalInput", label: t("costUsageTotalInput"), value: metrics.totalInput, itemCost: inputCost },
 		{
 			key: "uncached",
-			label: zh ? "未缓存输入" : "Uncached Input",
+			label: t("costUsageUncachedInput"),
 			value: metrics.miss,
 			itemCost: costBreakdown ? costBreakdown.input : null,
 		},
 		{
 			key: "cacheRead",
-			label: zh ? "缓存读取" : "Cache Read",
+			label: t("costUsageCacheRead"),
 			value: metrics.read,
 			itemCost: costBreakdown ? costBreakdown.cacheRead : null,
 		},
@@ -81,14 +81,14 @@ export function CostUsage({
 	if (metrics.write > 0) {
 		rows.push({
 			key: "cacheWrite",
-			label: zh ? "缓存写入" : "Cache Write",
+			label: t("costUsageCacheWrite"),
 			value: metrics.write,
 			itemCost: costBreakdown ? costBreakdown.cacheWrite : null,
 		});
 	}
 	rows.push({
 		key: "output",
-		label: zh ? "输出 Token" : "Output",
+		label: t("costUsageOutput"),
 		value: outputTokens,
 		itemCost: costBreakdown ? costBreakdown.output : null,
 	});
@@ -123,17 +123,17 @@ export function CostUsage({
 						aria-labelledby={`${id}-title`}
 					>
 						<header className="context-usage-header">
-							<h3 id={`${id}-title`}>{zh ? "Token 用量" : "Token Usage"}</h3>
+							<h3 id={`${id}-title`}>{t("costUsageTitle")}</h3>
 							<span>{costLabel}</span>
 						</header>
 						{hasAny ? (
 							<>
-								<ul className="cost-usage-rows" aria-label={zh ? "Token 明细" : "Token Breakdown"}>
+								<ul className="cost-usage-rows" aria-label={t("costUsageBreakdown")}>
 									<li className="cost-usage-head">
-										<span>{zh ? "分项" : "Item"}</span>
-										<span>{zh ? "用量" : "Tokens"}</span>
-										<span>{zh ? "扣费" : "Cost"}</span>
-										<span>{zh ? "占比" : "Share"}</span>
+										<span>{t("costUsageColItem")}</span>
+										<span>{t("costUsageColTokens")}</span>
+										<span>{t("costUsageColCost")}</span>
+										<span>{t("costUsageColShare")}</span>
 									</li>
 									{rows.map((row) => (
 										<li key={row.key} data-cost-row={row.key}>
@@ -155,15 +155,12 @@ export function CostUsage({
 									))}
 								</ul>
 								<p className="context-usage-note">
-									{zh
-										? `当前会话累计统计${hitPct ? ` · 缓存命中率 ${hitPct}` : ""}`
-										: `Session cumulative usage${hitPct ? ` · Cache hit ${hitPct}` : ""}`}
+									{t("costUsageSessionSummary")}
+									{hitPct ? t("costUsageCacheHitSuffix", { pct: hitPct }) : ""}
 								</p>
 							</>
 						) : (
-							<p className="context-usage-note">
-								{zh ? "当前会话暂无 Token 用量记录。" : "No token usage recorded in this session yet."}
-							</p>
+							<p className="context-usage-note">{t("costUsageEmpty")}</p>
 						)}
 					</div>,
 					document.body,

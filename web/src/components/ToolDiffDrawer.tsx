@@ -119,7 +119,7 @@ export function findSnippetStartLine(fileContent: string, data: FileDiffData): n
 }
 
 export function ToolDiffDrawer() {
-	const { locale } = useI18n();
+	const { locale, t } = useI18n();
 	const zh = locale.startsWith("zh");
 	const [data, setData] = useState<FileDiffData | null>(null);
 	const [resolvedStartLine, setResolvedStartLine] = useState<number | null>(null);
@@ -217,14 +217,10 @@ export function ToolDiffDrawer() {
 
 	return (
 		<div className="turn-review-backdrop" onClick={() => setData(null)}>
-			<aside
-				className="turn-review-drawer"
-				onClick={(e) => e.stopPropagation()}
-				aria-label={zh ? "文件变更差异" : "File Diff"}
-			>
+			<aside className="turn-review-drawer" onClick={(e) => e.stopPropagation()} aria-label={t("toolDiffFileDiff")}>
 				<header className="turn-review-header">
 					<div className="turn-review-title-wrap">
-						<span className="turn-review-title">{zh ? "审查" : "Review"}</span>
+						<span className="turn-review-title">{t("toolDiffReview")}</span>
 						<span className="turn-diff-stat-add">+{data.stats?.additions ?? 0}</span>
 						<span className="turn-diff-stat-del">-{data.stats?.deletions ?? 0}</span>
 					</div>
@@ -255,16 +251,16 @@ export function ToolDiffDrawer() {
 										e.stopPropagation();
 										handleOpenFile();
 									}}
-									title={zh ? "打开文件并定位改动位置" : "Open file at changed lines"}
+									title={t("toolDiffOpenAtChange")}
 								>
-									{zh ? "打开" : "Open"}
+									{t("toolDiffOpen")}
 								</button>
 							)}
 						</div>
 
 						<div className="turn-review-diff-box">
 							{hunks.length === 0 ? (
-								<div className="turn-review-diff-raw">{zh ? "无文本差异" : "No text diff"}</div>
+								<div className="turn-review-diff-raw">{t("toolDiffNoTextDiff")}</div>
 							) : (
 								hunks.map((hunk, hi) => (
 									<div key={hi} className="turn-review-hunk">

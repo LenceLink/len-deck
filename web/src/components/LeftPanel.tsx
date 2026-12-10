@@ -2084,7 +2084,7 @@ export const LeftPanel = memo(function LeftPanel({
 																		}}
 																	>
 																		<span>{isArchExpanded ? "▾" : "▸"}</span>
-																		<span>{`已归档 (${archivedBlocks.length})`}</span>
+																		<span>{t("lpArchivedGroupCount", { count: archivedBlocks.length })}</span>
 																	</button>
 																	{isArchExpanded && (
 																		<div className="lp-archived-list">

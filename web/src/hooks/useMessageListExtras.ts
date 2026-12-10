@@ -13,6 +13,16 @@ import {
 import type { UiMessage, UiState } from "../types";
 import { cacheMetrics } from "../cache-stats";
 import { isExportableMessage, setExportMessageCatalog, useExportImage } from "../export-image-state";
+import { en, interpolate, isZhLocale, zh } from "../i18n";
+
+/**
+ * 纯函数（不拿 hook）里的文案走本模块 `tr`：按 `document.documentElement.lang`（i18n 自己写的那个）
+ * 选字典，node 环境下回退中文 —— 与 browser-tab-reference.ts 同一约定。
+ */
+function tr(key: keyof typeof zh, vars?: Record<string, string | number>): string {
+	const lang = typeof document !== "undefined" ? document.documentElement.lang : "zh";
+	return interpolate((isZhLocale(lang) ? zh : en)[key] ?? zh[key], vars);
+}
 
 /** 格式化工作耗时（秒级四舍五入，与底部状态栏口径一致） */
 export function formatWorkDuration(ms: number): string {
@@ -173,7 +183,7 @@ export function useTurnWorkMetrics({
 				if (metrics.totalInput <= 0) continue;
 				out.push({
 					id: `${prefix}-${idx}`,
-					label: st.label || "回复",
+					label: st.label || tr("turnStepReply"),
 					...(st.source ? { source: st.source } : {}),
 					hitRate: metrics.hitRate,
 					input,
@@ -222,7 +232,7 @@ export function useTurnWorkMetrics({
 					}
 				}
 			}
-			const label = toolNames.length > 0 ? toolNames.join(" + ") : "回复";
+			const label = toolNames.length > 0 ? toolNames.join(" + ") : tr("turnStepReply");
 			msgSteps.push({
 				id: m.id,
 				label,

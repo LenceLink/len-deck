@@ -5,8 +5,10 @@ type TFunction = ReturnType<typeof useT>;
 /**
  * 为 SettingsModal 每个页签提供具体的设置项标题索引，
  * 使设置页搜索框既能搜页签名称/同义词，也能直接搜到具体的设置项标题。
+ *
+ * 所有标题都来自字典（`t(...)`），因此不再需要按语言二选一；第二参数保留只为调用方签名兼容。
  */
-export function getTabSearchItems(t: TFunction, isZh: boolean): Record<string, string[]> {
+export function getTabSearchItems(t: TFunction, _isZh: boolean): Record<string, string[]> {
 	return {
 		models: [
 			t("settingsEngineSection"),
@@ -53,15 +55,15 @@ export function getTabSearchItems(t: TFunction, isZh: boolean): Record<string, s
 			t("steeringDeliverAll"),
 			t("followUpDeliverAll"),
 			t("thinkingWrap"),
-			isZh ? "流式折叠工具" : "Streaming Tool Collapse",
+			t("toolAutoCollapseTitle"),
 			t("toolsWrap"),
-			isZh ? "合并折叠工作过程" : "Work Process Folding",
-			isZh ? "Antigravity 上下文压缩 (billion-context)" : "Antigravity Context Compression (billion-context)",
-			isZh ? "生成中发送自动插队（agy Steer）" : "Steer on Send While Streaming (agy)",
-			isZh ? "Steer 延迟发送时间（秒）" : "Steer Send Delay (seconds)",
+			t("mergeWorkClusterTitle"),
+			t("settingsSearchBillionContext"),
+			t("agySteerOnSendTitle"),
+			t("agySteerDelayLabel"),
 			t("singleTildeStrikethrough"),
-			isZh ? "聊天字号 / Font Size" : "Font Size",
-			isZh ? "界面字号 / UI Font Size" : "UI Font Size",
+			t("settingsSearchChatFontSize"),
+			t("settingsSearchUiFontSize"),
 			t("toolImages"),
 			t("reversePagination"),
 			t("showForkedParents"),
@@ -82,7 +84,7 @@ export function getTabSearchItems(t: TFunction, isZh: boolean): Record<string, s
 			t("quietMode"),
 			t("quietModeStyle"),
 			t("projectTitle"),
-			isZh ? "翻译模型" : "Translation Model",
+			t("quickAskTranslateModel"),
 			t("keepRecent"),
 			t("sendKeyMode"),
 		],

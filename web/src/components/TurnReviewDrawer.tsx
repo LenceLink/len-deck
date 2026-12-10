@@ -15,7 +15,7 @@ import { dispatchOpenTurnReview, OPEN_TURN_REVIEW_EVENT, TurnDiffSummaryCard } f
 export { OPEN_TURN_REVIEW_EVENT, dispatchOpenTurnReview, TurnDiffSummaryCard };
 
 export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTurnDiff[]; isStreaming?: boolean }) {
-	const { locale } = useI18n();
+	const { locale, t } = useI18n();
 	const zh = locale.startsWith("zh");
 	const [open, setOpen] = useState(false);
 	const [selectedTurnId, setSelectedTurnId] = useState<string>("all");
@@ -79,24 +79,14 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 			}
 		}
 		const label = isGapLoading
-			? zh
-				? "··· 正在加载省略代码 ···"
-				: "··· Loading omitted lines ···"
+			? t("turnReviewLoadingOmitted")
 			: isGapExpanded
 				? count === null && slice && slice.length === 0
-					? zh
-						? "··· 已到文件末尾 ···"
-						: "··· End of file ···"
-					: zh
-						? `··· 收起 ${slice ? slice.length : (count ?? "")} 行未改动代码 ···`
-						: `··· Collapse ${slice ? slice.length : (count ?? "")} unchanged lines ···`
+					? t("turnReviewEndOfFile")
+					: t("turnReviewCollapseUnchanged", { n: slice ? slice.length : (count ?? "") })
 				: count !== null
-					? zh
-						? `··· 展开省略的 ${count} 行未改动代码 ···`
-						: `··· Expand ${count} unchanged lines ···`
-					: zh
-						? "··· 展开后续未改动代码 ···"
-						: "··· Expand remaining unchanged lines ···";
+					? t("turnReviewExpandUnchanged", { n: count })
+					: t("turnReviewExpandFollowing");
 		return (
 			<>
 				<button
@@ -118,9 +108,7 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 							</div>
 						))
 					) : (
-						<div className="turn-review-gap">
-							{zh ? "无法读取当前文件内容（文件可能已删除或移动）" : "Unable to load current file content"}
-						</div>
+						<div className="turn-review-gap">{t("turnReviewFileUnreadable")}</div>
 					))}
 			</>
 		);
@@ -213,11 +201,11 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 		if (isStreaming || file.reverted) return;
 		const ok = await appConfirm(
 			zh
-				? `确定将 ${file.displayPath} 恢复到该轮修改前状态吗？`
+				? t("turnReviewRevertFileConfirm", { path: file.displayPath })
 				: `Revert ${file.displayPath} to its state before this turn?`,
 			{
-				title: zh ? "撤回此文件改动" : "Revert File",
-				confirmText: zh ? "确认撤回" : "Revert",
+				title: t("turnReviewRevertFileTitle"),
+				confirmText: t("turnDiffRevertConfirmText"),
 				danger: true,
 			},
 		);
@@ -232,10 +220,10 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 		if (!activeTurn || isStreaming || !canRevertActiveTurn) return;
 		const count = activeTurn.files.filter((f) => !f.reverted).length;
 		const ok = await appConfirm(
-			zh ? `确定撤回该轮的 ${count} 个文件改动吗？` : `Revert ${count} file(s) from this turn?`,
+			zh ? t("turnReviewRevertTurnConfirm", { n: count }) : `Revert ${count} file(s) from this turn?`,
 			{
-				title: zh ? "撤回整轮改动" : "Revert Turn",
-				confirmText: zh ? "确认撤回" : "Revert",
+				title: t("turnReviewRevertTurnTitle"),
+				confirmText: t("turnDiffRevertConfirmText"),
 				danger: true,
 			},
 		);
@@ -248,11 +236,11 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 			<aside
 				className="turn-review-drawer"
 				onClick={(e) => e.stopPropagation()}
-				aria-label={zh ? "代码变更审查" : "Code Review"}
+				aria-label={t("turnReviewCodeDiffAria")}
 			>
 				<header className="turn-review-header">
 					<div className="turn-review-title-wrap">
-						<span className="turn-review-title">{zh ? "审查" : "Review"}</span>
+						<span className="turn-review-title">{t("toolDiffReview")}</span>
 						<span className="turn-diff-stat-add">+{totals.additions}</span>
 						<span className="turn-diff-stat-del">-{totals.deletions}</span>
 					</div>
@@ -264,7 +252,7 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 								disabled={isStreaming}
 								onClick={() => void handleRevertSelectedTurn()}
 							>
-								{zh ? "撤回本轮" : "Revert Turn"}
+								{t("turnReviewRevertTurnBtn")}
 							</button>
 						)}
 						<button type="button" className="turn-review-close" onClick={() => setOpen(false)} aria-label="Close">
@@ -282,10 +270,14 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 							setSelectedTurnId(e.target.value);
 						}}
 					>
-						<option value="all">{zh ? `所有轮次（共 ${list.length} 轮）` : `All turns (${list.length})`}</option>
+						<option value="all">
+							{zh ? t("turnReviewAllTurns", { n: list.length }) : `All turns (${list.length})`}
+						</option>
 						{list.map((td, idx) => (
 							<option key={td.turnId} value={td.turnId}>
-								{zh ? `第 ${idx + 1} 轮 · ${td.files.length} 个文件` : `Turn ${idx + 1} · ${td.files.length} files`}
+								{zh
+									? t("turnReviewTurnOption", { idx: idx + 1, n: td.files.length })
+									: `Turn ${idx + 1} · ${td.files.length} files`}
 								{td.userPreview ? ` — ${td.userPreview.slice(0, 26)}` : ""}
 							</option>
 						))}
@@ -294,7 +286,7 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 
 				<div className="turn-review-body">
 					{visibleItems.length === 0 ? (
-						<div className="turn-review-empty">{zh ? "暂无文件更改记录" : "No file changes recorded"}</div>
+						<div className="turn-review-empty">{t("turnReviewEmpty")}</div>
 					) : (
 						visibleItems.map(({ turnId, turnIndex, file }) => {
 							const key = `${turnId}:${file.path}`;
@@ -320,7 +312,9 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 											{dir && <span className="turn-review-file-dir">{dir}</span>}
 										</div>
 										{selectedTurnId === "all" && (
-											<span className="turn-review-turn-badge">{zh ? `第${turnIndex}轮` : `T${turnIndex}`}</span>
+											<span className="turn-review-turn-badge">
+												{zh ? t("turnReviewTurnBadge", { idx: turnIndex }) : `T${turnIndex}`}
+											</span>
 										)}
 										<span className="turn-diff-stat-add">+{file.additions}</span>
 										<span className="turn-diff-stat-del">-{file.deletions}</span>
@@ -334,12 +328,12 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 													e.stopPropagation();
 													void handleRevertSingle(turnId, file);
 												}}
-												title={zh ? "撤回此文件" : "Revert this file"}
+												title={t("turnReviewRevertFileTip")}
 											>
-												{zh ? "撤回" : "Undo"}
+												{t("turnReviewUndo")}
 											</button>
 										) : (
-											<span className="turn-diff-reverted-tag">{zh ? "已撤回" : "Reverted"}</span>
+											<span className="turn-diff-reverted-tag">{t("turnDiffRevertedTag")}</span>
 										)}
 										{file.status !== "deleted" && fullPath && (
 											<button
@@ -356,9 +350,9 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 														endLine: range?.endLine,
 													});
 												}}
-												title={zh ? "打开文件并定位改动位置" : "Open file at changed lines"}
+												title={t("toolDiffOpenAtChange")}
 											>
-												{zh ? "打开" : "Open"}
+												{t("toolDiffOpen")}
 											</button>
 										)}
 									</div>
@@ -366,7 +360,7 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 									{isOpen && (
 										<div className="turn-review-diff-box">
 											{hunks.length === 0 ? (
-												<div className="turn-review-diff-raw">{file.patch || (zh ? "无文本差异" : "No text diff")}</div>
+												<div className="turn-review-diff-raw">{file.patch || t("toolDiffNoTextDiff")}</div>
 											) : (
 												<>
 													{hunks.map((hunk, hi) => {
@@ -430,11 +424,7 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 														})()}
 												</>
 											)}
-											{file.truncated && (
-												<div className="turn-review-truncated">
-													{zh ? "（差异内容过长，已截断展示）" : "(Diff truncated)"}
-												</div>
-											)}
+											{file.truncated && <div className="turn-review-truncated">{t("turnReviewDiffTruncated")}</div>}
 										</div>
 									)}
 								</div>

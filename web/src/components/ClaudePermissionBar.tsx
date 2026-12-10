@@ -15,22 +15,23 @@ interface Props {
 /** Modes that drop the guard rails; show a warning marker like the DSH danger preset. */
 const DANGEROUS = new Set(["bypassPermissions", "agent-full-access"]);
 
-/** 模式显示名：对齐各引擎官方原名（Claude Code 2.1.336 / CodeBuddy ACP / AGY ACP）。 */
-const MODE_LABELS: Record<string, { zh: string; en: string; orig: string }> = {
-	autoPick: { zh: "自动允许（不弹窗）", en: "Auto-allow (no prompt)", orig: "driver autoPick" },
-	default: { zh: "逐次询问", en: "Ask", orig: "Always Ask" },
-	manual: { zh: "手动确认", en: "Manual", orig: "Manual" },
-	acceptEdits: { zh: "自动接受编辑", en: "Accept edits", orig: "Accept edits" },
-	plan: { zh: "只读规划", en: "Plan", orig: "Plan" },
-	auto: { zh: "AI 审查", en: "Auto (AI reviewer)", orig: "Auto" },
-	dontAsk: { zh: "不询问（拒绝需审批项）", en: "Don't ask (deny if approval needed)", orig: "Don't Ask" },
-	bypassPermissions: { zh: "跳过全部权限", en: "Bypass permissions", orig: "Bypass Permissions" },
-	fullAccess: { zh: "完全访问（含危险命令）", en: "Full access", orig: "Full Access" },
+/** 模式显示名：对齐各引擎官方原名（Claude Code 2.1.336 / CodeBuddy ACP / AGY ACP）。
+ *  只保留官方原名与英文回退——界面按官方原名显示，中文译名此前从未被读取，已删。 */
+const MODE_LABELS: Record<string, { en: string; orig: string }> = {
+	autoPick: { en: "Auto-allow (no prompt)", orig: "driver autoPick" },
+	default: { en: "Ask", orig: "Always Ask" },
+	manual: { en: "Manual", orig: "Manual" },
+	acceptEdits: { en: "Accept edits", orig: "Accept edits" },
+	plan: { en: "Plan", orig: "Plan" },
+	auto: { en: "Auto (AI reviewer)", orig: "Auto" },
+	dontAsk: { en: "Don't ask (deny if approval needed)", orig: "Don't Ask" },
+	bypassPermissions: { en: "Bypass permissions", orig: "Bypass Permissions" },
+	fullAccess: { en: "Full access", orig: "Full Access" },
 	// Codex（codex-acp 的 agent mode）：只读 / 工作区可写 / 自动复核 / 完全访问。
-	"read-only": { zh: "只读", en: "Read-only", orig: "Read-only" },
-	"workspace-write": { zh: "工作区可写", en: "Workspace access", orig: "Workspace access" },
-	agent: { zh: "自动复核（仅危险动作询问）", en: "Auto review", orig: "Auto review" },
-	"agent-full-access": { zh: "完全访问（含网络与任意文件）", en: "Full access", orig: "Full access" },
+	"read-only": { en: "Read-only", orig: "Read-only" },
+	"workspace-write": { en: "Workspace access", orig: "Workspace access" },
+	agent: { en: "Auto review", orig: "Auto review" },
+	"agent-full-access": { en: "Full access", orig: "Full access" },
 };
 
 /**

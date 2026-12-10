@@ -238,11 +238,15 @@ export function BgTasksModal({
 							const originLabel = s.originTitle || (s.origin ? s.origin.slice(-8) : null);
 							const meta = [
 								tidShort || null,
-								originLabel ? `会话: ${originLabel}` : null,
-								s.originCwd ? `目录: ${s.originCwd.split(/[\\/]/).filter(Boolean).pop() || s.originCwd}` : null,
+								originLabel ? t("bgTaskSessionPrefix", { title: originLabel }) : null,
+								s.originCwd
+									? t("bgTaskDirPrefix", {
+											name: s.originCwd.split(/[\\/]/).filter(Boolean).pop() || s.originCwd,
+										})
+									: null,
 								s.name && !isJob ? s.name : null,
 								isPlugin && s.status ? s.status : null,
-								`已运行 ${formatSince(s.since, nowTick)}`,
+								t("bgTaskRunningFor", { duration: formatSince(s.since, nowTick) }),
 								!isPlugin && s.pid ? `${t("bgTaskPid")} ${s.pid}` : null,
 							]
 								.filter(Boolean)
@@ -272,14 +276,14 @@ export function BgTasksModal({
 																return next;
 															})
 														}
-														title="点击展开/收起完整命令"
+														title={t("bgTaskCommandToggleTip")}
 													>
 														{s.command}
 													</code>
 													<button
 														type="button"
 														className="bg-task-mini-btn"
-														title="复制命令"
+														title={t("bgTaskCopyCommand")}
 														onClick={() => {
 															navigator.clipboard
 																?.writeText(s.command || "")
@@ -300,7 +304,15 @@ export function BgTasksModal({
 												<button
 													type="button"
 													className="bg-task-chip-btn"
-													title={`切换到所属会话${s.originTitle ? `：${s.originTitle}` : ""}${s.originCwd ? `（${s.originCwd}）` : ""}`}
+													title={
+														s.originTitle && s.originCwd
+															? t("bgTaskSwitchToOriginWithCwd", { title: s.originTitle, cwd: s.originCwd })
+															: s.originTitle
+																? t("bgTaskSwitchToOriginWithTitle", { title: s.originTitle })
+																: s.originCwd
+																	? t("bgTaskSwitchToOriginWithCwdOnly", { cwd: s.originCwd })
+																	: t("bgTaskSwitchToOrigin")
+													}
 													onClick={() => {
 														onSwitchConversation(s.origin!, s.originCwd);
 														onClose();
@@ -314,7 +326,7 @@ export function BgTasksModal({
 												<button
 													type="button"
 													className={`bg-task-chip-btn ${logExpanded ? "active" : ""}`}
-													title={logExpanded ? "收起日志" : "查看实时日志"}
+													title={logExpanded ? t("bgTaskHideLogs") : t("bgTaskShowLogs")}
 													onClick={() => {
 														setOpenLogs((prev) => {
 															const next = new Set(prev);
@@ -376,7 +388,7 @@ export function BgTasksModal({
 												<button
 													type="button"
 													className="bg-task-mini-btn"
-													title="立即刷新日志"
+													title={t("bgTaskRefreshLogs")}
 													onClick={() => void fetchTaskLog(key, s)}
 												>
 													<FiRefreshCw className={curLog?.loading ? "spin" : ""} />
@@ -387,7 +399,9 @@ export function BgTasksModal({
 											) : curLog && curLog.lines.length > 0 ? (
 												<pre className="bg-task-log-pre">{curLog.lines.join("\n")}</pre>
 											) : (
-												<div className="bg-task-log-empty">{curLog?.loading ? "加载中..." : "暂无日志输出"}</div>
+												<div className="bg-task-log-empty">
+													{curLog?.loading ? t("bgTaskLoading") : t("bgTaskNoLogs")}
+												</div>
 											)}
 										</div>
 									)}

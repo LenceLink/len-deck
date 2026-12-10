@@ -55,7 +55,7 @@ function serializeFrontmatter(trigger: AgyRuleTrigger, description: string, glob
 }
 
 export function RulesPanel({ engineId, rulesState, ruleContent, onList, onRead, onSave, onDelete }: RulesPanelProps) {
-	const { locale } = useI18n();
+	const { locale, t } = useI18n();
 	const isZh = locale !== "en";
 
 	const [filterScope, setFilterScope] = useState<FilterScope>("all");
@@ -112,13 +112,13 @@ export function RulesPanel({ engineId, rulesState, ruleContent, onList, onRead, 
 		if (!isZh) return tr;
 		switch (tr) {
 			case "always_on":
-				return "常驻生效";
+				return t("rulesTriggerAlwaysOn");
 			case "model_decision":
-				return "按描述触发";
+				return t("rulesTriggerModelDecision");
 			case "glob":
-				return "按文件匹配";
+				return t("rulesTriggerGlob");
 			case "manual":
-				return "手动引用";
+				return t("rulesTriggerManual");
 		}
 	};
 
@@ -166,25 +166,25 @@ export function RulesPanel({ engineId, rulesState, ruleContent, onList, onRead, 
 		<div className="settings-section">
 			<div className="settings-section-header">
 				<div>
-					<h3>{isZh ? `规则（${engineId === "agy" ? "agy" : "pi"}）` : `Rules (${engineId})`}</h3>
+					<h3>{isZh ? t("rulesTitle", { engine: engineId === "agy" ? "agy" : "pi" }) : `Rules (${engineId})`}</h3>
 					<p className="settings-hint">
 						{engineId === "agy"
 							? isZh
-								? "管理全局主指令（~/.gemini/GEMINI.md）及全局/项目分文件规则（~/.gemini/config/rules、.agents/rules）。"
+								? t("rulesAgyDesc")
 								: "Manage ~/.gemini/GEMINI.md and global/project rule files."
 							: isZh
-								? "查看与编辑 pi 全局规范（AGENTS.md / APPEND_SYSTEM.md / SYSTEM.md）及工作区规则文件。"
+								? t("rulesPiDesc")
 								: "View and edit pi global instructions and workspace rule files."}
 					</p>
 				</div>
 				<div style={{ display: "flex", gap: 8 }}>
 					<button type="button" className="btn btn-secondary btn-sm" onClick={onList}>
 						<FiRefreshCw />
-						<span>{isZh ? "刷新" : "Refresh"}</span>
+						<span>{t("commonRefresh")}</span>
 					</button>
 					<button type="button" className="btn btn-primary btn-sm" onClick={openCreate}>
 						<FiPlus />
-						<span>{isZh ? "新建规则" : "New Rule"}</span>
+						<span>{t("rulesNew")}</span>
 					</button>
 				</div>
 			</div>
@@ -195,18 +195,18 @@ export function RulesPanel({ engineId, rulesState, ruleContent, onList, onRead, 
 					<div className="mcp-card-title" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
 						<FiFileText />
 						<strong>{primary?.name ?? (engineId === "agy" ? "GEMINI.md" : "AGENTS.md")}</strong>
-						<span className="mcp-badge mcp-badge-on">{isZh ? "全局主指令" : "Global Primary"}</span>
+						<span className="mcp-badge mcp-badge-on">{t("rulesGlobalPrimary")}</span>
 					</div>
 					<button type="button" className="btn btn-secondary btn-sm" onClick={openEditPrimary}>
 						<FiEdit2 />
-						<span>{primary?.exists ? (isZh ? "编辑" : "Edit") : isZh ? "创建" : "Create"}</span>
+						<span>{primary?.exists ? t("commonEdit") : t("commonCreate")}</span>
 					</button>
 				</div>
 				<div className="mcp-card-meta">
 					<span className="settings-mono-path">{primary?.path ?? "—"}</span>
 					{primary?.resolvedPath ? (
 						<span className="settings-hint">
-							{isZh ? ` → 软链接至 ${primary.resolvedPath}` : ` → symlink to ${primary.resolvedPath}`}
+							{isZh ? t("rulesSymlinkTo", { path: primary.resolvedPath }) : ` → symlink to ${primary.resolvedPath}`}
 						</span>
 					) : null}
 				</div>
@@ -224,14 +224,14 @@ export function RulesPanel({ engineId, rulesState, ruleContent, onList, onRead, 
 						>
 							{sc === "all"
 								? isZh
-									? "全部"
+									? t("rulesFilterAll")
 									: "All"
 								: sc === "project"
 									? isZh
-										? "项目"
+										? t("rulesFilterProject")
 										: "Project"
 									: isZh
-										? "全局"
+										? t("rulesFilterGlobal")
 										: "Global"}
 						</button>
 					))}
@@ -244,16 +244,14 @@ export function RulesPanel({ engineId, rulesState, ruleContent, onList, onRead, 
 						style={{ paddingLeft: 30, width: "100%" }}
 						value={query}
 						onChange={(e) => setQuery(e.target.value)}
-						placeholder={isZh ? "搜索规则名称、描述或路径..." : "Search rules..."}
+						placeholder={t("rulesSearchPlaceholder")}
 					/>
 				</div>
 			</div>
 
 			{/* 规则列表 */}
 			{visibleRules.length === 0 ? (
-				<div className="settings-empty">
-					{isZh ? "当前目录下暂无匹配的规则文件。" : "No matching rule files found."}
-				</div>
+				<div className="settings-empty">{t("rulesEmpty")}</div>
 			) : (
 				<div className="mcp-list">
 					{visibleRules.map((rule) => (
@@ -265,21 +263,21 @@ export function RulesPanel({ engineId, rulesState, ruleContent, onList, onRead, 
 								>
 									<strong>{rule.fileName}</strong>
 									<span className="mcp-badge">
-										{rule.scope === "project" ? (isZh ? "项目" : "Project") : isZh ? "全局" : "Global"}
+										{rule.scope === "project" ? t("rulesFilterProject") : t("rulesFilterGlobal")}
 									</span>
 									{engineId === "agy" ? <span className="mcp-badge">{triggerLabel(rule.trigger)}</span> : null}
 								</div>
 								<div style={{ display: "flex", gap: 6 }}>
 									<button type="button" className="btn btn-secondary btn-sm" onClick={() => openEditRule(rule)}>
 										<FiEdit2 />
-										<span>{isZh ? "编辑" : "Edit"}</span>
+										<span>{t("commonEdit")}</span>
 									</button>
 									{!rule.pinned ? (
 										<button
 											type="button"
 											className="btn btn-secondary btn-sm"
 											onClick={() => onDelete(rule.scope, rule.name)}
-											title={isZh ? "删除" : "Delete"}
+											title={t("commonDelete")}
 										>
 											<FiTrash2 />
 										</button>
@@ -308,14 +306,14 @@ export function RulesPanel({ engineId, rulesState, ruleContent, onList, onRead, 
 							<h3>
 								{draft.mode === "create"
 									? isZh
-										? "新建规则"
+										? t("rulesNew")
 										: "New Rule"
 									: isZh
-										? `编辑 ${draft.name}`
+										? t("rulesEditTitle", { name: draft.name })
 										: `Edit ${draft.name}`}
 							</h3>
 							<button type="button" className="btn btn-secondary btn-sm" onClick={() => setDraft(null)}>
-								{isZh ? "关闭" : "Close"}
+								{t("commonClose")}
 							</button>
 						</div>
 
@@ -333,7 +331,7 @@ export function RulesPanel({ engineId, rulesState, ruleContent, onList, onRead, 
 							{draft.scope !== "primary" ? (
 								<div style={{ display: "grid", gridTemplateColumns: "1fr 140px", gap: 8 }}>
 									<label className="field-label">
-										<span>{isZh ? "文件名（自动补 .md）" : "File name"}</span>
+										<span>{t("rulesFileName")}</span>
 										<input
 											type="text"
 											className="field-input"
@@ -347,15 +345,15 @@ export function RulesPanel({ engineId, rulesState, ruleContent, onList, onRead, 
 										/>
 									</label>
 									<label className="field-label">
-										<span>{isZh ? "作用域" : "Scope"}</span>
+										<span>{t("rulesScope")}</span>
 										<select
 											className="field-input"
 											value={draft.scope}
 											disabled={draft.mode === "edit"}
 											onChange={(e) => setDraft({ ...draft, scope: e.target.value as "global" | "project" })}
 										>
-											<option value="global">{isZh ? "全局" : "Global"}</option>
-											<option value="project">{isZh ? "项目" : "Project"}</option>
+											<option value="global">{t("rulesFilterGlobal")}</option>
+											<option value="project">{t("rulesFilterProject")}</option>
 										</select>
 									</label>
 								</div>
@@ -365,7 +363,7 @@ export function RulesPanel({ engineId, rulesState, ruleContent, onList, onRead, 
 								<>
 									<div style={{ display: "grid", gridTemplateColumns: "180px 1fr", gap: 8 }}>
 										<label className="field-label">
-											<span>{isZh ? "触发方式" : "Trigger"}</span>
+											<span>{t("rulesTrigger")}</span>
 											<select
 												className="field-input"
 												value={draft.trigger}
@@ -378,19 +376,19 @@ export function RulesPanel({ engineId, rulesState, ruleContent, onList, onRead, 
 											</select>
 										</label>
 										<label className="field-label">
-											<span>{isZh ? "适用说明（description）" : "Description"}</span>
+											<span>{t("rulesDescription")}</span>
 											<input
 												type="text"
 												className="field-input"
 												value={draft.description}
 												onChange={(e) => setDraft({ ...draft, description: e.target.value })}
-												placeholder={isZh ? "何时触发此规则..." : "When to apply..."}
+												placeholder={t("rulesDescriptionPlaceholder")}
 											/>
 										</label>
 									</div>
 									{draft.trigger === "glob" ? (
 										<label className="field-label">
-											<span>{isZh ? "文件匹配（globs）" : "Globs"}</span>
+											<span>{t("rulesGlobs")}</span>
 											<input
 												type="text"
 												className="field-input"
@@ -401,7 +399,7 @@ export function RulesPanel({ engineId, rulesState, ruleContent, onList, onRead, 
 										</label>
 									) : null}
 									<label className="field-label">
-										<span>{isZh ? "规则正文（Markdown）" : "Rule Content (Markdown)"}</span>
+										<span>{t("rulesContent")}</span>
 										<textarea
 											className="field-input"
 											rows={14}
@@ -413,7 +411,7 @@ export function RulesPanel({ engineId, rulesState, ruleContent, onList, onRead, 
 								</>
 							) : (
 								<label className="field-label">
-									<span>{isZh ? "文件内容（Markdown）" : "File Content (Markdown)"}</span>
+									<span>{t("rulesFileContent")}</span>
 									<textarea
 										className="field-input"
 										rows={18}
@@ -427,7 +425,7 @@ export function RulesPanel({ engineId, rulesState, ruleContent, onList, onRead, 
 
 						<div className="modal-footer" style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
 							<button type="button" className="btn btn-secondary" onClick={() => setDraft(null)}>
-								{isZh ? "取消" : "Cancel"}
+								{t("cancel")}
 							</button>
 							<button
 								type="button"
@@ -435,7 +433,7 @@ export function RulesPanel({ engineId, rulesState, ruleContent, onList, onRead, 
 								disabled={draft.scope !== "primary" && !draft.name.trim()}
 								onClick={handleSave}
 							>
-								{isZh ? "保存" : "Save"}
+								{t("save")}
 							</button>
 						</div>
 					</div>

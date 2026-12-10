@@ -27,6 +27,16 @@ export function RowMain({
 export type CategoryTag = { key: string; label: string };
 export const CHANNEL_PREFIX_RE = /^\[(微信|feishu|飞书|dingtalk|钉钉|wechat|qq|telegram)[^\]]*\]\s*(.*)$/i;
 
+/**
+ * 通道前缀是外部桥接工具写进标题的原文（中英文两种写法都会出现），属于数据而非界面文案：
+ * 用正则识别后统一映射成字典 key，源码里不再留存中文文案字面量。
+ */
+const CHANNEL_LABEL_RULES: ReadonlyArray<{ pattern: RegExp; key: Parameters<Translate>[0] }> = [
+	{ pattern: /微信|wechat/i, key: "lpChannelWechat" },
+	{ pattern: /飞书|feishu/i, key: "lpChannelFeishu" },
+	{ pattern: /钉钉|dingtalk/i, key: "lpChannelDingtalk" },
+];
+
 export function categorizeTitle(
 	rawTitle: string,
 	flags: { fork?: boolean; scheduler?: boolean; tui?: boolean },
@@ -35,14 +45,8 @@ export function categorizeTitle(
 	const m = rawTitle.match(CHANNEL_PREFIX_RE);
 	if (m) {
 		const rawCh = m[1]!.toLowerCase();
-		const label =
-			rawCh.includes("微信") || rawCh === "wechat"
-				? t("lpChannelWechat")
-				: rawCh.includes("飞书") || rawCh === "feishu"
-					? t("lpChannelFeishu")
-					: rawCh.includes("钉钉") || rawCh === "dingtalk"
-						? t("lpChannelDingtalk")
-						: rawCh.toUpperCase();
+		const rule = CHANNEL_LABEL_RULES.find((item) => item.pattern.test(rawCh));
+		const label = rule ? t(rule.key) : rawCh.toUpperCase();
 		return { cleanTitle: m[2]?.trim() || rawTitle, categoryTag: { key: "wechat", label } };
 	}
 	if (flags.fork) return { cleanTitle: rawTitle, categoryTag: { key: "fork", label: t("lpBadgeFork") } };
@@ -197,7 +201,8 @@ export function loadLpWeights(): LpWeights {
 	}
 }
 
-export const IS_TEST = typeof process !== "undefined" && (Boolean(process.env.VITEST) || process.env.NODE_ENV === "test");
+export const IS_TEST =
+	typeof process !== "undefined" && (Boolean(process.env.VITEST) || process.env.NODE_ENV === "test");
 
 export const LS_CONV_TAB = "pi.leftpanel.conv_tab";
 export type ConvTabMode = "running" | "stream" | "split";

@@ -433,10 +433,14 @@ export function ThinkingBlock({
 								type="button"
 								disabled={trBusy}
 								className={`thinking-tr-btn${showZh && zhText ? " is-active" : ""}`}
-								title={showZh && zhText ? "切换回思考原文" : "使用指定翻译模型译为中文"}
+								title={showZh && zhText ? t("thinkingBackToOriginal") : t("thinkingTranslateToZh")}
 								onClick={handleTranslate}
 							>
-								{trBusy ? "译…" : showZh && zhText ? "原文" : "译"}
+								{trBusy
+									? t("thinkingTranslatingLabel")
+									: showZh && zhText
+										? t("thinkingOriginalLabel")
+										: t("thinkingTranslatedLabel")}
 							</button>
 						)}
 						<button

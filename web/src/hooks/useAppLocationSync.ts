@@ -12,6 +12,12 @@ import {
 } from "../mobile-runtime";
 import type { ClientMessage } from "../types";
 
+/**
+ * 服务端「未找到会话」通知的两种语言前缀：用来识别回滚时机，属数据而非界面文案，
+ * 所以用正则字面量表达（通知由服务端按自己的语言发出，前端只做匹配、不展示匹配结果）。
+ */
+const SESSION_NOT_FOUND_RE = /未找到会话|[Ss]ession not found/;
+
 /** 搜索跳转目标（全局搜索点一条结果时写入，15s 后自动清空） */
 export interface SearchJump {
 	path: string;
@@ -151,9 +157,7 @@ export function useAppLocationSync({
 	useEffect(() => {
 		const awaiting = awaitingHashSessionRef.current;
 		if (!awaiting) return;
-		const notFound = notices.some(
-			(n) => n.text.includes(awaiting) && (n.text.includes("未找到会话") || n.text.includes("Session not found")),
-		);
+		const notFound = notices.some((n) => n.text.includes(awaiting) && SESSION_NOT_FOUND_RE.test(n.text));
 		if (notFound) {
 			awaitingHashSessionRef.current = null;
 			setUrlJump(null);

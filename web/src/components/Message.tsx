@@ -1081,9 +1081,7 @@ export const Message = memo(function Message({
 									: message.customType === "background-job-done"
 										? t("bgTaskJobKind")
 										: message.customType === "agy-usage"
-											? /[\u4e00-\u9fff]/.test(t("plugin"))
-												? "模型配额"
-												: "Model Quota"
+											? t("modelQuota")
 											: `${t("plugin")} · ${message.customType ?? t("unknown")}`
 						: collabMeta
 							? collabMeta.isNotice

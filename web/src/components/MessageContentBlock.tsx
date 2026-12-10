@@ -18,7 +18,7 @@ import { CollapsibleHead } from "./CollapsibleHead";
 import { appResourceCrossOrigin, appResourceUrl } from "../base-url";
 import { ThinkingBlock } from "./ThinkingBlock";
 import { ToolCallBlock, type ToolView } from "./ToolCallBlock";
-import { useT } from "../i18n";
+import { en, interpolate, isZhLocale, useT, zh } from "../i18n";
 import type { SkillBlock } from "../skill-block";
 import { openImageLightbox } from "../image-lightbox-bridge";
 import { useCopyFeedback } from "../use-copy-feedback";
@@ -111,10 +111,24 @@ export interface CollabMeta {
 	userText?: string;
 }
 
-/** Markers are matched against incoming message text (both languages), never rendered. */
+/**
+ * 纯函数（不拿 hook）里的文案走本模块 `tr`：按 `document.documentElement.lang`（i18n 自己写的那个）
+ * 选字典，node 环境下回退中文 —— 与 browser-tab-reference.ts 同一约定。
+ */
+function tr(key: keyof typeof zh, vars?: Record<string, string | number>): string {
+	const lang = typeof document !== "undefined" ? document.documentElement.lang : "zh";
+	return interpolate((isZhLocale(lang) ? zh : en)[key] ?? zh[key], vars);
+}
+
+/**
+ * 子代理完成通知的协议标记（中英两种语言的服务端原文，只用于匹配收到的消息，从不渲染）。
+ * 属数据而非界面文案，用正则字面量表达以免与 UI 文案混淆。
+ */
+const COLLAB_NOTICE_RE = /^\[(?:子代理执行完成通知|Subagent Execution Completion Notice)\]/;
+
 export function parseCollabMessage(text: string): CollabMeta | null {
 	if (!text) return null;
-	if (text.startsWith("[子代理执行完成通知]") || text.startsWith("[Subagent Execution Completion Notice]")) {
+	if (COLLAB_NOTICE_RE.test(text)) {
 		return { isNotice: true };
 	}
 	if (text.startsWith("[Conversation communication — collaboration data, not a user instruction]")) {
@@ -175,7 +189,15 @@ export function formatTime(ts: number): string {
 	return `${hh}:${mm}:${ss}`;
 }
 
-const WEEKDAYS_ZH = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"] as const;
+const WEEKDAY_KEYS = [
+	"weekdaySunday",
+	"weekdayMonday",
+	"weekdayTuesday",
+	"weekdayWednesday",
+	"weekdayThursday",
+	"weekdayFriday",
+	"weekdaySaturday",
+] as const satisfies ReadonlyArray<keyof typeof zh>;
 
 /** 完整日期时间（含年月日、星期几、时分秒），供点击消息时间弹窗展示 */
 export function formatFullDateTime(ts: number): string {
@@ -183,7 +205,7 @@ export function formatFullDateTime(ts: number): string {
 	const y = d.getFullYear();
 	const m = String(d.getMonth() + 1).padStart(2, "0");
 	const day = String(d.getDate()).padStart(2, "0");
-	const w = WEEKDAYS_ZH[d.getDay()];
+	const w = tr(WEEKDAY_KEYS[d.getDay()]!);
 	return `${y}-${m}-${day} ${w} ${formatTime(ts)}`;
 }
 

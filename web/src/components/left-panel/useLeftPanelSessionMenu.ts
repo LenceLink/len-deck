@@ -202,7 +202,7 @@ export function useLeftPanelSessionMenu(options: UseLeftPanelSessionMenuOptions)
 				const archiveEntry = createHostSlotEntry({
 					id: "host:conv-archive",
 					slot: "contextmenu.session",
-					label: isArch ? "取消归档" : "归档会话",
+					label: isArch ? t("lpUnarchiveConversation") : t("lpArchiveConversation"),
 					order: 26,
 				});
 				const pinIdx = entries.findIndex((entry) => entry.id === "host:conv-pin");
