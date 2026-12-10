@@ -169,17 +169,24 @@ const Segment = memo(function Segment({ text, active, inFence }: { text: string;
 
 export const StreamMarkdown = memo(function StreamMarkdown({
 	text,
+	active = true,
 	finishing = false,
 	onSettled,
 }: {
 	text: string;
+	active?: boolean;
 	finishing?: boolean;
 	onSettled?: () => void;
 }) {
-	const smoothed = useSmoothStreamText(text, true, finishing, onSettled);
-	const { frozen, active, inFence } = useMemo(() => segmentStream(smoothed), [smoothed]);
+	const smoothed = useSmoothStreamText(text, active, finishing, onSettled);
+	// 流式已结束（active=false）时同步定格全文，避免与工作块折叠叠加出现半截闪帧
+	const resolved = active ? smoothed : text;
+	const { frozen, active: activeSeg, inFence } = useMemo(() => segmentStream(resolved), [resolved]);
 	// 代码围栏内是纯文本，不能做 Markdown 尾段保护（否则会吞掉代码里的 # 或 -）。
-	const activeText = useMemo(() => (inFence ? active : maskIncompleteMarkdownTail(active)), [active, inFence]);
+	const activeText = useMemo(
+		() => (inFence ? activeSeg : active ? maskIncompleteMarkdownTail(activeSeg) : activeSeg),
+		[activeSeg, inFence, active],
+	);
 	return (
 		<div className="md">
 			{[...frozen, ...(activeText.length > 0 ? [activeText] : [])].map((seg, i) => (

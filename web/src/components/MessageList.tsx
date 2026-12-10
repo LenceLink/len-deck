@@ -1130,11 +1130,19 @@ export function MessageList({
 								</LazyMount>
 							);
 						};
-						if (!afterDiff) return renderItemNode();
+						const itemWrapKey =
+							item.type === "quiet_fold"
+								? item.id
+								: item.type === "tool_cluster"
+									? `cluster-${stableKeyMap.get(item.messages[0].id) ?? item.messages[0].id}`
+									: stableMessageRenderKey(item.message);
+						// 外层始终使用稳定 key，避免 afterDiff 到达/消失时切换 Fragment 导致最终消息被卸载重挂
 						return (
-							<Fragment key={`turn-wrap-${itemIdx}`}>
+							<Fragment key={itemWrapKey}>
 								{renderItemNode()}
-								<TurnDiffSummaryCard key={afterDiff.turnId} diff={afterDiff} isStreaming={state.isStreaming} />
+								{afterDiff && (
+									<TurnDiffSummaryCard key={afterDiff.turnId} diff={afterDiff} isStreaming={state.isStreaming} />
+								)}
 							</Fragment>
 						);
 					})}

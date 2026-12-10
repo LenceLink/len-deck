@@ -519,7 +519,7 @@ export function Block({
 			) : role === "user" ? (
 				<Markdown text={text.text} hardBreaks />
 			) : !mountedStaticRef.current && (live || draining || wasLiveRef.current) ? (
-				<StreamMarkdown text={text.text} finishing={!live && draining} onSettled={handleStreamSettled} />
+				<StreamMarkdown text={text.text} active={live} finishing={!live && draining} onSettled={handleStreamSettled} />
 			) : (
 				<Markdown text={text.text} />
 			);
