@@ -92,6 +92,7 @@
 	--inputbox-shadow-focus: 0 4px 14px rgba(0, 0, 0, 0.1);
 }
 
+/* ---- syntax highlighting (Gruvbox Light) ---- */
 .hljs {
 	color: #3c3836;
 	background: #ebdbb2;

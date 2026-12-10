@@ -93,6 +93,7 @@
 	--inputbox-shadow-focus: 0 4px 14px rgba(0, 0, 0, 0.1);
 }
 
+/* ---- syntax highlighting (Ayu Light) ---- */
 .hljs {
 	color: #5c6166;
 	background: #f0f1f3;

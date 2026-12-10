@@ -92,6 +92,7 @@
 	--inputbox-shadow-focus: 0 4px 14px rgba(0, 0, 0, 0.1);
 }
 
+/* ---- syntax highlighting (Everforest Light) ---- */
 .hljs {
 	color: #5c6a72;
 	background: #f4f0d9;

@@ -91,6 +91,7 @@
 	--inputbox-shadow-focus: 0 4px 14px rgba(0, 0, 0, 0.1);
 }
 
+/* ---- syntax highlighting (Codex Light) ---- */
 .hljs {
 	color: #18181b;
 	background: #f4f4f5;

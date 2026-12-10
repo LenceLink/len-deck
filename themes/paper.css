@@ -102,6 +102,7 @@
 	--inputbox-shadow-focus: 0 4px 14px rgba(0, 0, 0, 0.1);
 }
 
+/* ---- syntax highlighting (overrides static github-dark import) ---- */
 .hljs {
 	color: #3f372c;
 	background: #efe7d3;

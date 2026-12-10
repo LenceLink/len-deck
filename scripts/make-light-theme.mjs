@@ -24,6 +24,8 @@ const LIGHT_NOTICE_COLORS = {
 	"--notice-err-border": "var(--red)",
 	"--notice-warn-border": "var(--amber)",
 	"--notice-info-border": "var(--info-blue)",
+	"--inputbox-shadow": "0 2px 10px rgba(0, 0, 0, 0.08)",
+	"--inputbox-shadow-focus": "0 4px 14px rgba(0, 0, 0, 0.1)",
 };
 
 const emitTheme = (name, overrides = {}, tail = "", nameEn = "", group = "", base = "") => {

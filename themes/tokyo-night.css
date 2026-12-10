@@ -82,6 +82,7 @@
 	--inputbox-bg: #1f2335;
 }
 
+/* ---- syntax highlighting (Tokyo Night) ---- */
 .hljs {
 	color: #c0caf5;
 	background: #16161e;
