@@ -77,6 +77,7 @@
   - 手机端横滑手势（`swipe-drawer.ts`）必须避开系统侧滑区，手势期间直写内联 transform 禁用动画过渡，松手后清理内联值交由 CSS 类过渡；移动端遮罩常驻（守卫：`swipe-drawer.test.ts`）。
 - **消息操作语义**：提示悬浮即显且简短；重新提问和编辑后重问在当前会话截断原问题及后续内容后重发；分叉包含所选消息并创建新对话；回退打开对应用户问题的编辑框，提交后在当前会话重问，取消不改历史。详见 [`architecture-ui.md`](architecture-ui.md)「消息操作」。
 - **新会话初始化交互**：切换或新建会话须经 `focusComposer()` 聚焦（触屏除外），非 chat 视图自动切回，待发附件 chips 随新会话清空（守卫：`composer-draft.test.ts`）。
+- **消息流卡片展开态迁移禁放 `useEffect`**：流内组件（`MessageList*`、`ThinkingBlock`、`ToolCallBlock`）在 `isWorking` / `isStreaming` 边沿切换时若影响节点挂载或布局高度，必须采用渲染期同步状态迁移或纯派生计算，严禁在 `useEffect` 中二次 `setManualOpen`/`setOpen`/`setExpanded`/`setCollapsed` 补救——`useEffect` 晚于 commit 与 `useLayoutEffect`，会导致卡片先卸载、外层滚动补偿后再重挂归零，停留在正文时出现单帧闪入视口后瞬消；对应回归单测须同时锁住 DOM 节点引用不变与内部 `scrollTop` 不归零（守卫：`tests/unit/message-stream-effect-guard.test.ts`、`work-cluster-scroll-bottom.test.ts`）。
 
 ## 四、架构与运行态约束
 
