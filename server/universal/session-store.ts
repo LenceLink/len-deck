@@ -25,6 +25,11 @@ export class UniversalSessionStore {
 	 */
 	private readonly fileCache = new Map<string, { mtimeMs: number; size: number; conv: UniversalConversation }>();
 	private fileCacheBytes = 0;
+	/** 轻量元数据缓存：仅存 mtimeMs + size + driverSessionId，供 getGlobalDriverSessionIds 避免重复解析数百 MB 会话且不占堆内存 */
+	private readonly driverSessionIdCache = new Map<
+		string,
+		{ mtimeMs: number; size: number; driverSessionId: string | null }
+	>();
 	/** 已检查过遗留目录的工作区 hash，避免每次 loadConversation / listConversations 重复扫盘 */
 	private readonly legacyCheckedHashes = new Set<string>();
 
@@ -68,6 +73,7 @@ export class UniversalSessionStore {
 	}
 
 	private cacheDelete(file: string): void {
+		this.driverSessionIdCache.delete(file);
 		const existing = this.fileCache.get(file);
 		if (!existing) return;
 		this.fileCache.delete(file);
@@ -154,7 +160,8 @@ export class UniversalSessionStore {
 	}
 
 	/**
-	 * 收集全局所有工作区下非 agy-*（如 uconv-*）会话已绑定的 driverSessionId，供 agy 同步跨目录去重
+	 * 收集全局所有工作区下非 agy-*（如 uconv-*）会话已绑定的 driverSessionId，供 agy 同步跨目录去重。
+	 * 走轻量 driverSessionIdCache（仅缓存几十字节元数据），既不污染 fileCache 也不重复同步解析数百 MB 会话。
 	 */
 	getGlobalDriverSessionIds(): Set<string> {
 		const ids = new Set<string>();
@@ -165,12 +172,35 @@ export class UniversalSessionStore {
 				const subDir = join(this.baseDir, entry.name);
 				for (const file of readdirSync(subDir)) {
 					if (!file.endsWith(".json") || file.startsWith("agy-")) continue;
-					// 跨引擎收集（忽略 engine 过滤，且不写入 fileCache 避免冷历史挤掉热会话）
-					const conv = this.readConversationFile(join(subDir, file), {
-						ignoreEngineFilter: true,
-						skipCacheWrite: true,
-					});
-					if (conv?.driverSessionId) ids.add(conv.driverSessionId);
+					const full = join(subDir, file);
+					let st: ReturnType<typeof statSync>;
+					try {
+						st = statSync(full);
+					} catch {
+						this.driverSessionIdCache.delete(full);
+						continue;
+					}
+					const meta = this.driverSessionIdCache.get(full);
+					if (meta && meta.mtimeMs === st.mtimeMs && meta.size === st.size) {
+						if (meta.driverSessionId) ids.add(meta.driverSessionId);
+						continue;
+					}
+					const cached = this.fileCache.get(full);
+					if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+						const dsid = cached.conv.driverSessionId ?? null;
+						this.driverSessionIdCache.set(full, { mtimeMs: st.mtimeMs, size: st.size, driverSessionId: dsid });
+						if (dsid) ids.add(dsid);
+						continue;
+					}
+					try {
+						const data = JSON.parse(readFileSync(full, "utf-8")) as { driverSessionId?: string };
+						const dsid =
+							typeof data?.driverSessionId === "string" && data.driverSessionId ? data.driverSessionId : null;
+						this.driverSessionIdCache.set(full, { mtimeMs: st.mtimeMs, size: st.size, driverSessionId: dsid });
+						if (dsid) ids.add(dsid);
+					} catch {
+						this.driverSessionIdCache.delete(full);
+					}
 				}
 			}
 		} catch {}
