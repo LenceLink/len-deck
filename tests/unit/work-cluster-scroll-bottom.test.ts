@@ -182,3 +182,48 @@ it("已完成的工作小窗手动展开后滚离底部，同样显示「回到�
 	expect(workScroll!.scrollTop).toBe(500);
 	expect(container.querySelector(".scroll-bottom")).toBeNull();
 });
+
+it("工作小窗翻看后流式结束时保持同一 DOM 节点不卸载重挂，避免闪入视野后瞬消", async () => {
+	const userMsg = {
+		id: "u3",
+		role: "user",
+		content: [{ type: "text", text: "检查更新" }],
+		timestamp: 1000,
+	} as unknown as UiMessage;
+	const assistantToolCall = {
+		id: "a3-work",
+		role: "assistant",
+		content: [
+			{ type: "thinking", thinking: "分析历史提交" },
+			{ type: "toolCall", id: "tc3", name: "bash", arguments: { command: "git log -n 5" } },
+		],
+		timestamp: 1100,
+	} as unknown as UiMessage;
+	const assistantFinal = {
+		id: "a3-final",
+		role: "assistant",
+		content: [{ type: "text", text: "结论：本次无需更新。" }],
+		timestamp: 1200,
+	} as unknown as UiMessage;
+
+	renderList([userMsg, assistantToolCall, assistantFinal], true);
+
+	const workScrollBefore = container.querySelector<HTMLElement>(".work-cluster-scroll");
+	expect(workScrollBefore).not.toBeNull();
+	defineScrollMetrics(workScrollBefore!, 500, 100, 400);
+
+	// 等过 80ms 自动吸底保护窗后，模拟用户在小窗内翻看过历史过程（userInspectedRef = true）
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 120));
+	});
+	workScrollBefore!.scrollTop = 180;
+	fireScroll(workScrollBefore!);
+
+	// 流式结束（isWorking: true -> false）：同帧保持展开，不先卸载再由 useEffect 重挂
+	renderList([userMsg, assistantToolCall, assistantFinal], false);
+
+	const workScrollAfter = container.querySelector<HTMLElement>(".work-cluster-scroll");
+	expect(workScrollAfter).not.toBeNull();
+	expect(workScrollAfter, "小窗 DOM 节点不应在流式结束瞬间经历卸载重挂").toBe(workScrollBefore);
+	expect(workScrollAfter!.scrollTop, "小窗内部滚动位置不应因重挂而归零").toBe(180);
+});

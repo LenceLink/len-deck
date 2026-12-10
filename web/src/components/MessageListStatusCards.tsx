@@ -91,17 +91,19 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 	const [manualOpen, setManualOpen] = useState<boolean | null>(null);
 	// 记录用户是否在工作区内部主动展开/翻看过条目，用于保留展开状态与滚动位置
 	const userInspectedRef = useRef(false);
-	const prevWorkingRef = useRef(isWorking);
-	useEffect(() => {
-		if (prevWorkingRef.current && !isWorking) {
-			if (userInspectedRef.current) {
-				setManualOpen((prev) => (prev === null ? true : prev));
-			} else {
-				setManualOpen(null);
+	// 渲染期同步处理 isWorking: true -> false 的展开态收敛，避免先在首轮渲染卸载 .work-cluster-scroll
+	// （引发外层 scrollTop 上移与内层 scrollTop 归零）再在 useEffect 中重新挂载造成小窗闪入视野后瞬消
+	const [prevWorking, setPrevWorking] = useState(isWorking);
+	let effectiveManualOpen = manualOpen;
+	if (prevWorking !== isWorking) {
+		setPrevWorking(isWorking);
+		if (prevWorking && !isWorking) {
+			effectiveManualOpen = userInspectedRef.current ? (manualOpen === null ? true : manualOpen) : null;
+			if (effectiveManualOpen !== manualOpen) {
+				setManualOpen(effectiveManualOpen);
 			}
 		}
-		prevWorkingRef.current = isWorking;
-	}, [isWorking]);
+	}
 
 	const [nowTick, setNowTick] = useState(() => getServerNow());
 	useEffect(() => {
@@ -113,7 +115,7 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 
 	const split = useMemo(() => splitTurnWork(msgs), [msgs]);
 	const hasWork = split.work.length > 0;
-	const expanded = Boolean(manualOpen !== null ? manualOpen : isWorking || forceOpen || searchActive);
+	const expanded = Boolean(effectiveManualOpen !== null ? effectiveManualOpen : isWorking || forceOpen || searchActive);
 
 	const workScrollRef = useRef<HTMLDivElement>(null);
 	const stickWorkBottomRef = useRef(true);
