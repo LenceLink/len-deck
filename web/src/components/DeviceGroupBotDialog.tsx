@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { useT } from "../i18n";
 import { useEscapeKey } from "../shortcut-stack";
 import { LocalBots } from "./LocalBots";
-import { DEVICE_GROUPS_CHANGED, deviceGroupRequest, type SidebarDeviceGroup } from "./DeviceGroupSection";
+import { DEVICE_GROUPS_CHANGED, deviceGroupRequest, type SidebarDeviceGroup } from "../device-group-api";
 
 type Bot = { id: string; name: string; enabled: boolean; deviceName?: string };
 export function DeviceGroupBotDialog({ room, onClose }: { room: SidebarDeviceGroup; onClose: () => void }) {

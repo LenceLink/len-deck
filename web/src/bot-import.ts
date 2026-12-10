@@ -1,4 +1,4 @@
-import { deviceGroupRequest } from "./components/DeviceGroupSection";
+import { deviceGroupRequest } from "./device-group-api";
 
 /**
  * 导入 Bot（迁移包 JSON）——设备中心 Bot 管理的入口，不再挂在左栏加号上。

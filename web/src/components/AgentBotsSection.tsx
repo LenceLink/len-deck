@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { FiChevronDown, FiChevronUp, FiCpu, FiSettings, FiUsers } from "react-icons/fi";
 import { useT, type Translate } from "../i18n";
-import { DEVICE_GROUPS_CHANGED, deviceGroupRequest } from "./DeviceGroupSection";
+import { DEVICE_GROUPS_CHANGED, deviceGroupRequest } from "../device-group-api";
 import { openBotChat, openBotManagement } from "../bot-chat";
 import { openContextMenu } from "../context-menu-state";
 import type { UiSlotEntry } from "../ui-slots";

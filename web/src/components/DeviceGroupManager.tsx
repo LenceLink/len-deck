@@ -3,14 +3,13 @@ import { appConfirm } from "./AppDialog";
 import { createPortal } from "react-dom";
 import { FiCheck, FiEdit2, FiMessageSquare, FiPlus, FiRefreshCw, FiTrash2, FiUsers, FiX } from "react-icons/fi";
 import { requestJson } from "../api-client";
+import { DEVICE_GROUPS_CHANGED } from "../device-group-api";
 import { useT } from "../i18n";
 import { GroupRouterSettings, type GroupRouterConfig } from "./GroupRouterSettings";
 import { GroupWorkItems } from "./GroupWorkItems";
 
 type Bot = { id: string; name: string; deviceId?: string; enabled: boolean; online?: boolean };
 type Room = { id: string; name: string; botIds: string[]; primaryBotId?: string; router?: GroupRouterConfig };
-
-const DEVICE_GROUPS_CHANGED = "pi-web-ui:device-groups-changed";
 
 function openChat(roomId: string) {
 	window.dispatchEvent(new CustomEvent("pi-web-ui:device-group-open", { detail: { roomId } }));

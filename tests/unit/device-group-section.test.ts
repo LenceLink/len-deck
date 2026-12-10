@@ -5,7 +5,7 @@ import {
 	deviceGroupRequest,
 	DeviceGroupRequestError,
 	type SidebarDeviceGroup,
-} from "../../web/src/components/DeviceGroupSection";
+} from "../../web/src/device-group-api";
 
 const room: SidebarDeviceGroup = { id: "one", name: "One", botIds: [] };
 const drain = async () => {

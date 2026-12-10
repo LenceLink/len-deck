@@ -1,8 +1,16 @@
 import { AppModals } from "./components/AppModals";
 import { useAppLocationSync } from "./hooks/useAppLocationSync";
 import { appModalActions, useAppModalState } from "./hooks/useAppModalState";
-import { useAppHostBridges, type PendingAttachment } from "./hooks/useAppHostBridges";
-import { useAppShortcuts } from "./hooks/useAppShortcuts";
+import { useAppHostBridges } from "./hooks/useAppHostBridges";
+import {
+	useAppViewLayout,
+	PANEL_MIN,
+	PANEL_DEFAULT,
+	panelMax,
+	panelWidthKey,
+	type PanelSide,
+} from "./hooks/useAppViewLayout";
+import { useAppAttachments } from "./hooks/useAppAttachments";
 import { useChatSideEffects } from "./hooks/useChatSideEffects";
 import { useAppNotificationEffects } from "./hooks/useAppNotificationEffects";
 import {
@@ -75,15 +83,8 @@ import { renderSlotToolbar } from "./slot-toolbar";
 import { ContextMenu } from "./components/ContextMenu";
 const IconEditor = lazy(() => import("./components/IconEditor").then((m) => ({ default: m.IconEditor })));
 import { ensurePluginViewLoaded } from "./plugin-loader";
-import {
-	getComposerTarget,
-	insertTextAtCursor,
-	removeMentionFromComposer,
-	focusComposer,
-	composeToComposer,
-} from "./composer-bridge";
-import { appendDraftAttachments, advanceComposerSession } from "./composer-draft";
-import { appResourceUrl } from "./base-url";
+import { focusComposer } from "./composer-bridge";
+import { appendDraftAttachments } from "./composer-draft";
 import { splitQuotedPrompt } from "../../server/text-quote.js";
 const PluginPage = lazy(() => import("./components/PluginPage").then((m) => ({ default: m.PluginPage })));
 import { isMessageBeforeCompaction, openRollbackDialog } from "./rollback-state";
@@ -102,8 +103,6 @@ const PluginFilePreview = lazy(() =>
 	import("./components/PluginFilePreview").then((m) => ({ default: m.PluginFilePreview })),
 );
 import { useChat } from "./use-chat";
-import { useAppField } from "./app-globals";
-import { useSwipeDrawer } from "./use-swipe-drawer";
 const GroupConversation = lazy(() =>
 	import("./components/GroupConversation").then((m) => ({ default: m.GroupConversation })),
 );
@@ -127,7 +126,6 @@ import {
 } from "react-icons/fi";
 import { LuFlaskConical } from "./components/extra-icons";
 import type { Notice } from "./chat/chat-types";
-import { fileToProcessedImage, isRasterImage, type ProcessedImage } from "./image-paste";
 import { randomUuid } from "./uuid";
 import { recordModelUsage } from "./model-usage";
 import { loadSoundSettings, type SoundSettings } from "./sounds";
@@ -189,49 +187,6 @@ function NoticeToast({ notice, onDismiss }: { notice: Notice; onDismiss: (id: nu
 			</button>
 		</div>
 	);
-}
-
-const PANEL_MIN = 180;
-const PANEL_MAX = 520;
-// 右栏还要装“文件列表 + diff”（源代码管理标签），给它更宽的上限。
-const PANEL_MAX_RIGHT = 780;
-const PANEL_DEFAULT = 240;
-/** 切到源代码管理标签时的最小右栏宽度：再窄就只剩一列文件名了。 */
-const SCM_DOCK_MIN_W = 560;
-const RIGHT_TAB_FILES = "files";
-const RIGHT_TAB_SCM = "scm";
-const BOTTOM_TAB_TERMINAL = "host:bottom-terminal";
-type PanelSide = "left" | "right";
-const panelMax = (side: PanelSide) => (side === "right" ? PANEL_MAX_RIGHT : PANEL_MAX);
-const panelWidthKey = (side: PanelSide) => `pi-web-ui:${side}-panel-width`;
-function readPanelWidth(side: PanelSide): number {
-	try {
-		const v = Number(localStorage.getItem(panelWidthKey(side)));
-		return Number.isFinite(v) && v >= PANEL_MIN && v <= panelMax(side) ? v : PANEL_DEFAULT;
-	} catch {
-		return PANEL_DEFAULT;
-	}
-}
-const panelCollapsedKey = (side: PanelSide) => `pi-web-ui:${side}-panel-collapsed`;
-function savePanelCollapsed(side: PanelSide, collapsed: boolean): void {
-	try {
-		localStorage.setItem(panelCollapsedKey(side), collapsed ? "1" : "0");
-	} catch {}
-}
-function readPanelCollapsed(side: PanelSide): boolean {
-	try {
-		return localStorage.getItem(panelCollapsedKey(side)) === "1";
-	} catch {
-		return false;
-	}
-}
-/** 右栏标签的选中态由 SlotTabs 持久化，这里只读一份用于顶栏高亮。 */
-function readRightDockTab(): string {
-	try {
-		return localStorage.getItem("pi-web-ui:rightpanel:tab") ?? RIGHT_TAB_FILES;
-	} catch {
-		return RIGHT_TAB_FILES;
-	}
 }
 
 function ResizeHandle({ side, width, onResize }: { side: PanelSide; width: number; onResize: (w: number) => void }) {
@@ -305,14 +260,81 @@ export function App() {
 		new URLSearchParams(window.location.search).get("view") === "devices" ? "devices" : "chat",
 	);
 	// 终端 / 源码管理不再是“页面”：终端是底部全宽抽屉，源码管理是右栏的一个标签。
-	const [termDrawerOpen, setTermDrawerOpen] = useState(false);
-	const [termCollapsed, setTermCollapsed] = useState(false);
-	const [bottomTab, setBottomTab] = useState<string>(BOTTOM_TAB_TERMINAL);
-	// 右栏当前标签的镜像（SlotTabs 自己持有选中态并写 localStorage，这里只是读一份用于高亮）。
-	const [rightTab, setRightTab] = useState<string>(readRightDockTab);
 	const [nativeCliCreateCwd, setNativeCliCreateCwd] = useState<string | null>(null);
 	const [nativeCliCreating, setNativeCliCreating] = useState(false);
 	const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
+	const tabOn = (tab: string) =>
+		!chat.tabs || tab === "chat" || tab === "devices" || tab === "worktrees" || chat.tabs.includes(tab);
+	const viewTab = viewChosen.startsWith("plugin:") ? "plugins" : viewChosen;
+	const view: ViewName =
+		tabOn(viewTab) &&
+		viewChosen !== "native-cli" &&
+		(!sharedReadOnly || viewChosen === "chat" || viewChosen === "devices")
+			? viewChosen
+			: "chat";
+	const isNativeCliConversation = Boolean(chat.state?.nativeCli) && !activeGroupId && !sharedReadOnly;
+	// 终端 / Git 抽屉不遮住聊天区，所以这三个 view 下聊天主体仍算“可见”。
+	const chatPaneVisible = view === "chat" || view === "terminal" || view === "git";
+	const nativeCliView = view === "chat" && isNativeCliConversation;
+	const shellTerminalCount = chat.terminals.filter(
+		(item) =>
+			!item.nativeCli &&
+			((item.ownerKind ?? "client") === "client" ||
+				item.conversationId === (chat.activeConversationId || chat.state?.conversationId || "")),
+	).length;
+	const createShell = useCallback(() => {
+		if (!chat.ready || shellTerminalCount !== 0) return false;
+		terminal.create({
+			id: randomUuid(),
+			conversationId: chat.activeConversationId || chat.state?.conversationId || "",
+			title: t("terminalTitle", { n: 1 }),
+			cwd: chat.state?.cwd ?? "",
+			cols: 80,
+			rows: 24,
+			running: true,
+			exitCode: null,
+		});
+		return true;
+	}, [chat.ready, chat.state?.cwd, shellTerminalCount, t, terminal]);
+	// 布局 / 面板折叠与宽度 / drawer / zen / mobile 域统一由 useAppViewLayout 管理。
+	const {
+		leftWidth,
+		rightWidth,
+		resizeLeft,
+		resizeRight,
+		leftCollapsed,
+		rightCollapsed,
+		setRightCollapsed,
+		toggleLeft,
+		toggleRight,
+		drawer,
+		setDrawer,
+		isMobile,
+		layoutRef,
+		termDrawerOpen,
+		setTermDrawerOpen,
+		termCollapsed,
+		setTermCollapsed,
+		bottomTab,
+		setBottomTab,
+		gitDrawerOpen,
+		zenMode,
+		toggleZenMode,
+		openTerminalDrawer,
+		closeDrawer,
+		handleViewChange,
+		handleRightTabChange,
+	} = useAppViewLayout({
+		view,
+		setView,
+		chatPaneVisible,
+		shellTerminalCount,
+		createShell,
+		sharedReadOnly,
+		cwd,
+		pushNotice,
+		setNativeCliCreateCwd,
+	});
 	// 宿主与全局 DOM 桥接副作用（软键盘 / 插件 toast / 文档标题 / 附件 / 预览 / 灯箱 / 拖放 / 会话切换 / 群组打开）
 	const {
 		attachments,
@@ -330,18 +352,44 @@ export function App() {
 		appDragOver,
 		setAppDragOver,
 	} = useAppHostBridges({ cwd, t, pushNotice, setView, setActiveGroupId, chat, send, terminal, setTermDrawerOpen });
-	const tabOn = (tab: string) =>
-		!chat.tabs || tab === "chat" || tab === "devices" || tab === "worktrees" || chat.tabs.includes(tab);
-	const viewTab = viewChosen.startsWith("plugin:") ? "plugins" : viewChosen;
-	const view: ViewName =
-		tabOn(viewTab) &&
-		viewChosen !== "native-cli" &&
-		(!sharedReadOnly || viewChosen === "chat" || viewChosen === "devices")
-			? viewChosen
-			: "chat";
-	const isNativeCliConversation = Boolean(chat.state?.nativeCli) && !activeGroupId && !sharedReadOnly;
-	// 终端 / Git 抽屉不遮住聊天区，所以这三个 view 下聊天主体仍算“可见”。
-	const chatPaneVisible = view === "chat" || view === "terminal" || view === "git";
+	// 附件 / 预览 / 上传进度 / 拖拽上传域统一由 useAppAttachments 编排。
+	const {
+		attach,
+		removeAttachmentCb,
+		annotateImageCb,
+		attachmentProgress,
+		addNativeCliFiles,
+		addImageFilesCb,
+		addLocalFilesCb,
+		addPathAttachmentCb,
+		restoreQueuedAttachments,
+		currentAttachSessionIdRef,
+		clearAttachments,
+		appDragProps,
+	} = useAppAttachments({
+		chat,
+		pushNotice,
+		t,
+		nativeCliActive: nativeCliView,
+		attachments,
+		setAttachments,
+		previewFiles,
+		setPreviewFiles,
+		previewIndex,
+		setPreviewIndex,
+		previewFile,
+		openFile,
+		appDragOver,
+		setAppDragOver,
+	});
+	// RightPanel 是 memo 组件：onAttach 必须保持稳定引用，避免每次渲染都击穿 memo。
+	const handleRightPanelAttach = useCallback(
+		(path: string, name: string, mode: "reference", isDir?: boolean) => {
+			setDrawer(null);
+			attach(path, name, mode, isDir);
+		},
+		[setDrawer, attach],
+	);
 	const [cachedNativeClis, setCachedNativeClis] = useState<
 		Record<string, { nativeCli: NativeCliConversation; cwd: string }>
 	>({});
@@ -375,8 +423,6 @@ export function App() {
 		});
 	}, [chat.conversations]);
 
-	const nativeCliViewRef = useRef(false);
-	nativeCliViewRef.current = view === "chat" && isNativeCliConversation;
 	const refreshWorktrees = useCallback(() => send({ type: "refresh_worktrees" }), [send]);
 	useWorktreeRefresh(chat.state?.worktree?.mainPath, refreshWorktrees);
 	const pendingWorktreeSwitch = useRef<{ source: string; target: string } | null>(null);
@@ -524,85 +570,13 @@ export function App() {
 	// 插件宿主 API 之外（onUiAction / onPluginRunningAction）仍需同步读取最新 chat 快照
 	const chatRefForPlugins = useRef(chat);
 	chatRefForPlugins.current = chat;
-	const [leftWidth, setLeftWidth] = useState(() => readPanelWidth("left"));
-	const [rightWidth, setRightWidth] = useState(() => readPanelWidth("right"));
-	const resizeLeft = useCallback((w: number) => setLeftWidth(w), []);
-	const resizeRight = useCallback((w: number) => setRightWidth(w), []);
-	const [leftCollapsed, setLeftCollapsed] = useState(() => readPanelCollapsed("left"));
-	const [rightCollapsed, setRightCollapsed] = useState(() => readPanelCollapsed("right"));
-	// 源码管理标签在右栏里显示着（= 顶栏 Git 高亮 / 再点一次收起）。
-	const gitDrawerOpen = !rightCollapsed && rightTab === RIGHT_TAB_SCM;
-	const toggleLeft = useCallback(() => {
-		setLeftCollapsed((v) => {
-			try {
-				localStorage.setItem(panelCollapsedKey("left"), v ? "0" : "1");
-			} catch {}
-			return !v;
-		});
-	}, []);
-	const toggleRight = useCallback(() => {
-		setRightCollapsed((v) => {
-			savePanelCollapsed("right", !v);
-			return !v;
-		});
-	}, []);
-	// 右栏被收起时，顶栏 Git 不应该还亮着（源码管理已经看不见了）。
-	useEffect(() => {
-		if (!rightCollapsed || view !== "git") return;
-		setView(termDrawerOpen ? "terminal" : "chat");
-	}, [rightCollapsed, view, termDrawerOpen]);
-	const [drawer, setDrawer] = useState<"left" | "right" | null>(null);
 	const unreadConvKeys = useUnreadConversationKeys();
-	const layoutRef = useRef<HTMLDivElement | null>(null);
-	const [isMobile, setIsMobile] = useState(() => window.matchMedia("(max-width: 768px)").matches);
-	useEffect(() => {
-		const open = () => {
-			setView("chat");
-			setRightCollapsed(false);
-			if (isMobile) setDrawer("right");
-		};
-		window.addEventListener("pi:desktop-open", open);
-		return () => window.removeEventListener("pi:desktop-open", open);
-	}, [isMobile]);
-	// 监听 open_path_result(dir) 派发的 pi-open-dir 事件，打开右侧文件面板并切到文件标签
-	useEffect(() => {
-		const onOpenDir = (ev: Event) => {
-			const path = (ev as CustomEvent<{ path?: string }>).detail?.path;
-			if (typeof path !== "string" || !path) return;
-			if (isMobile) {
-				setDrawer("right");
-			} else {
-				setRightCollapsed(false);
-				try {
-					localStorage.setItem(panelCollapsedKey("right"), "0");
-				} catch {}
-			}
-			window.dispatchEvent(
-				new CustomEvent("pi:select-slot-tab", { detail: { group: "rightpanel", id: RIGHT_TAB_FILES } }),
-			);
-		};
-		window.addEventListener("pi-open-dir", onOpenDir);
-		return () => window.removeEventListener("pi-open-dir", onOpenDir);
-	}, [isMobile]);
 	useEffect(() => {
 		if (!pageDeviceId()) return;
 		const controller = new AbortController();
 		void openPageDesktop(t, t("desktop.currentDevice"), controller.signal).catch(() => {});
 		return () => controller.abort();
 	}, []);
-	useEffect(() => {
-		const mq = window.matchMedia("(max-width: 768px)");
-		const onChange = (e: MediaQueryListEvent) => setIsMobile(e.matches);
-		mq.addEventListener("change", onChange);
-		return () => mq.removeEventListener("change", onChange);
-	}, []);
-	useSwipeDrawer({
-		enabled: isMobile && chatPaneVisible,
-		open: drawer,
-		onOpenChange: setDrawer,
-		container: layoutRef,
-		backdropSelector: ".drawer-backdrop.persistent",
-	});
 	const modals = useAppModalState();
 	const openSandboxCreateModal = useCallback(() => appModalActions.setSandboxModalMode("create"), []);
 	const openProjectPicker = useCallback(() => appModalActions.setProjectPickerOpen(true), []);
@@ -719,7 +693,6 @@ export function App() {
 		pluginNotifyRef,
 		setPluginNotify,
 	});
-	const terminalOpenRequested = useRef(false);
 
 	useChatSideEffects({
 		isStreaming: chat.state?.isStreaming,
@@ -735,49 +708,6 @@ export function App() {
 		sound,
 		tts,
 	});
-
-	const attach = (
-		path: string,
-		name: string,
-		mode: "inline" | "reference" | "lines" | "page" | "canvas",
-		isDir = false,
-		lines?: { start: number; end: number },
-		silent = false,
-	) => {
-		if (nativeCliViewRef.current) {
-			if (!composeToComposer({ attachments: [{ path, name, mode, isDir, ...(lines ? { lines } : {}) }] }))
-				pushNotice("warning", t("nativeCliDisconnected"));
-			return;
-		}
-		const key = `${path}|${mode}|${lines ? `${lines.start}-${lines.end}` : ""}`;
-		setAttachments((prev) =>
-			prev.some((a) => `${a.path}|${a.mode}|${a.lines ? `${a.lines.start}-${a.lines.end}` : ""}` === key)
-				? prev
-				: [...prev, { path, name, mode, isDir, ...(lines ? { lines } : {}) }],
-		);
-		const mention = mode === "page" || mode === "canvas" ? name : path;
-		if (!silent && mention && !nativeCliViewRef.current) {
-			insertTextAtCursor(`@${mention} `);
-		}
-	};
-	const removeAttachment = (pathOrKey: string) => {
-		let removedName = "";
-		setAttachments((prev) =>
-			prev.filter((a) => {
-				const isHit = a.key
-					? a.key === pathOrKey
-					: a.mode === "conversation"
-						? `conv|${a.conversationId ?? ""}|${a.sessionPath ?? ""}` === pathOrKey
-						: a.path === pathOrKey;
-				if (isHit && !removedName)
-					removedName = a.mode === "page" || a.mode === "conversation" || a.mode === "canvas" ? a.name : a.path;
-				return !isHit;
-			}),
-		);
-		if (removedName) {
-			removeMentionFromComposer(`@${removedName}`);
-		}
-	};
 
 	const panelSend = useCallback(
 		(msg: ClientMessage) => {
@@ -819,185 +749,6 @@ export function App() {
 		t,
 	});
 
-	const preserveDraftAcrossConversations = chat.settings?.preserveDraftAcrossConversations ?? false;
-	const preserveDraftAcrossRef = useRef(preserveDraftAcrossConversations);
-	preserveDraftAcrossRef.current = preserveDraftAcrossConversations;
-	const draftAttachmentsBySessionRef = useRef<Map<string, PendingAttachment[]>>(new Map());
-	const currentAttachSessionId = chat.state?.sessionId ?? "";
-	const currentAttachSessionIdRef = useRef(currentAttachSessionId);
-	currentAttachSessionIdRef.current = currentAttachSessionId;
-	const attachmentsRef = useRef(attachments);
-	attachmentsRef.current = attachments;
-	// 按发起时会话归属追加附件：仍在原会话或开启跨会话保留时写入当前态，已切走则写回原会话草稿缓存
-	const appendAttachmentForSession = useCallback((originSessionId: string | undefined, items: PendingAttachment[]) => {
-		if (items.length === 0) return;
-		const activeSessionId = currentAttachSessionIdRef.current;
-		if (!originSessionId || preserveDraftAcrossRef.current || originSessionId === activeSessionId) {
-			setAttachments((prev) => appendDraftAttachments(prev, items));
-			return;
-		}
-		const prevDraft = draftAttachmentsBySessionRef.current.get(originSessionId) ?? [];
-		draftAttachmentsBySessionRef.current.set(originSessionId, appendDraftAttachments(prevDraft, items));
-	}, []);
-	const chatUploadMaxMb = useAppField("chatUploadMaxMb");
-	const [attachmentProgress, setAttachmentProgress] = useState<Record<string, { name: string; percent?: number }>>({});
-	const preparationId = useRef(0);
-	const pasteImageId = useRef(0);
-	const lastVisionWarn = useRef(0);
-	const attachImage = useCallback(
-		(img: ProcessedImage, targetSessionId?: string) => {
-			const now = Date.now();
-			if (chat.state?.model && !chat.state.model.vision) {
-				if (now - lastVisionWarn.current > 10000) {
-					lastVisionWarn.current = now;
-					pushNotice("warning", t("imageNotSupported"));
-				}
-			}
-			const key = `paste-${++pasteImageId.current}`;
-			const nextAtt: PendingAttachment = {
-				path: "",
-				key,
-				name: img.name,
-				imageData: img.data,
-				mimeType: img.mimeType,
-			};
-			appendAttachmentForSession(targetSessionId, [nextAtt]);
-		},
-		[appendAttachmentForSession, chat.state?.model, pushNotice, t],
-	);
-	const addImageFiles = useCallback(
-		async (files: File[]) => {
-			// 在异步处理图片前捕获所属会话，防止读取期间切会话导致附件串台
-			const originSessionId = currentAttachSessionIdRef.current;
-			for (const f of files) {
-				if (f.size > chatUploadMaxMb * 1024 * 1024) {
-					pushNotice("warning", t("fileTooLarge", { name: f.name, size: chatUploadMaxMb }));
-					continue;
-				}
-				const id = String(++preparationId.current);
-				setAttachmentProgress((prev) => ({ ...prev, [id]: { name: f.name } }));
-				try {
-					const img = await fileToProcessedImage(f);
-					if (!img) pushNotice("error", t("imageLoadFailed", { name: f.name }));
-					else attachImage(img, originSessionId);
-				} catch {
-					pushNotice("error", t("imageLoadFailed", { name: f.name }));
-				} finally {
-					setAttachmentProgress((prev) => {
-						const next = { ...prev };
-						delete next[id];
-						return next;
-					});
-				}
-			}
-		},
-		[attachImage, pushNotice, t, chatUploadMaxMb],
-	);
-
-	const MAX_UPLOAD_BYTES = chatUploadMaxMb * 1024 * 1024;
-	const uploadId = useRef(0);
-	const attachLocalFile = useCallback(
-		async (f: File) => {
-			if (f.size > MAX_UPLOAD_BYTES) {
-				pushNotice("warning", t("fileTooLarge", { name: f.name, size: MAX_UPLOAD_BYTES / 1024 / 1024 }));
-				return;
-			}
-			// 在异步读取文件前捕获所属会话，防止切换会话后追加到错误会话
-			const originSessionId = currentAttachSessionIdRef.current;
-			const id = String(++preparationId.current);
-			setAttachmentProgress((prev) => ({ ...prev, [id]: { name: f.name, percent: 0 } }));
-			let base64: string;
-			try {
-				const dataUrl = await new Promise<string>((res, rej) => {
-					const r = new FileReader();
-					r.onprogress = (event) => {
-						if (event.lengthComputable)
-							setAttachmentProgress((prev) => ({
-								...prev,
-								[id]: { name: f.name, percent: Math.round((event.loaded / event.total) * 100) },
-							}));
-					};
-					r.onload = () => res(r.result as string);
-					r.onerror = () => rej(r.error ?? new Error("read failed"));
-					r.onabort = () => rej(new Error("read aborted"));
-					r.readAsDataURL(f);
-				});
-				base64 = dataUrl.replace(/^data:[^;]*;base64,/, "");
-			} catch {
-				pushNotice("error", t("fileLoadFailed", { name: f.name }));
-				return;
-			} finally {
-				setAttachmentProgress((prev) => {
-					const next = { ...prev };
-					delete next[id];
-					return next;
-				});
-			}
-			const key = `upload-${++uploadId.current}`;
-			appendAttachmentForSession(originSessionId, [
-				{
-					path: "",
-					key,
-					name: f.name,
-					fileData: base64,
-					size: f.size,
-					mimeType: f.type || undefined,
-				},
-			]);
-		},
-		[MAX_UPLOAD_BYTES, appendAttachmentForSession, pushNotice, t],
-	);
-	const addLocalFiles = useCallback(
-		async (files: File[]) => {
-			for (const f of files) {
-				if (isRasterImage(f.type)) {
-					await addImageFiles([f]);
-				} else {
-					await attachLocalFile(f);
-				}
-			}
-		},
-		[addImageFiles, attachLocalFile],
-	);
-
-	const addNativeCliFiles = useCallback(
-		async (files: File[]) => {
-			const target = getComposerTarget();
-			if (!target) {
-				pushNotice("warning", t("nativeCliDisconnected"));
-				return;
-			}
-			for (const file of files) {
-				if (file.size > MAX_UPLOAD_BYTES) {
-					pushNotice("warning", t("fileTooLarge", { name: file.name, size: chatUploadMaxMb }));
-					continue;
-				}
-				try {
-					const fileData = await new Promise<string>((resolve, reject) => {
-						const reader = new FileReader();
-						reader.onload = () => resolve(String(reader.result).replace(/^data:[^;]*;base64,/, ""));
-						reader.onerror = () => reject(reader.error);
-						reader.onabort = () => reject(new Error("read aborted"));
-						reader.readAsDataURL(file);
-					});
-					if (
-						!target.compose({
-							attachments: [{ path: "", name: file.name, fileData, size: file.size, mimeType: file.type || undefined }],
-						})
-					)
-						pushNotice("error", t("fileLoadFailed", { name: file.name }));
-				} catch {
-					pushNotice("error", t("fileLoadFailed", { name: file.name }));
-				}
-			}
-		},
-		[MAX_UPLOAD_BYTES, chatUploadMaxMb, pushNotice, t],
-	);
-	useEffect(() => {
-		const result = chat.nativeCliPasteResult;
-		if (result && !result.ok) pushNotice("error", t("nativeCliPasteFailed", { error: result.error ?? "" }));
-	}, [chat.nativeCliPasteResult, pushNotice, t]);
-
 	const onEditMessage = useCallback(
 		(messageId: string, text: string, attachments?: PromptAttachment[]) => {
 			if (send({ type: "edit_message", messageId, text, attachments })) {
@@ -1023,93 +774,6 @@ export function App() {
 
 	const [recallDrafts, setRecallDrafts] = useState<{ text: string; seq: number }[]>([]);
 	const recallSeqRef = useRef(0);
-	const restoreQueuedAttachments = useCallback(
-		(queuedAtts?: PromptAttachment[]): PendingAttachment[] => {
-			if (!Array.isArray(queuedAtts) || queuedAtts.length === 0) return [];
-			const out: PendingAttachment[] = [];
-			for (const att of queuedAtts) {
-				if (!att) continue;
-				const anyAtt = att as PromptAttachment & { imageUrl?: string; uploadPath?: string };
-				if (att.mode === "quote" && att.quote) {
-					out.push({ path: "", name: "", mode: "quote", quote: att.quote, key: randomUuid() });
-					continue;
-				}
-				if (att.imageData) {
-					out.push({
-						path: att.path || "",
-						name: att.name || "image.png",
-						imageData: att.imageData,
-						mimeType: att.mimeType,
-						size: att.size,
-						key: randomUuid(),
-					});
-					continue;
-				}
-				if (att.fileData) {
-					out.push({
-						path: att.path || "",
-						name: att.name || "file",
-						fileData: att.fileData,
-						mimeType: att.mimeType,
-						size: att.size,
-						key: randomUuid(),
-					});
-					continue;
-				}
-				const fetchableImageUrl =
-					anyAtt.imageUrl ||
-					(anyAtt.uploadPath &&
-					(att.mimeType?.startsWith("image/") || /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(att.name || anyAtt.uploadPath))
-						? anyAtt.uploadPath
-						: undefined);
-				if (fetchableImageUrl) {
-					// 异步拉取落盘图片转回 base64 缩略图，避免队列撤回后丢图；绑定发起时会话防止切会话串台
-					const originSessionId = currentAttachSessionIdRef.current;
-					const key = randomUuid();
-					const imgName = att.name || "image.png";
-					const imgMime = att.mimeType;
-					void fetch(appResourceUrl(fetchableImageUrl))
-						.then((res) => (res.ok ? res.blob() : null))
-						.then((blob) => {
-							if (!blob) return;
-							const reader = new FileReader();
-							reader.onload = () => {
-								const dataUrl = String(reader.result || "");
-								const idx = dataUrl.indexOf(",");
-								if (idx < 0) return;
-								appendAttachmentForSession(originSessionId, [
-									{
-										path: "",
-										name: imgName,
-										imageData: dataUrl.slice(idx + 1),
-										mimeType: blob.type || imgMime,
-										size: blob.size,
-										key,
-									},
-								]);
-							};
-							reader.readAsDataURL(blob);
-						})
-						.catch(() => {});
-					continue;
-				}
-				if (att.path || anyAtt.uploadPath) {
-					out.push({
-						path: att.path || anyAtt.uploadPath || "",
-						name: att.name || (att.path || anyAtt.uploadPath || "").split("/").pop() || "file",
-						mode: att.mode,
-						lines: att.lines,
-						terminalId: att.terminalId,
-						conversationId: att.conversationId,
-						sessionPath: att.sessionPath,
-						key: randomUuid(),
-					});
-				}
-			}
-			return out;
-		},
-		[appendAttachmentForSession],
-	);
 	const onRecallQueued = useCallback(
 		(kind: "steer" | "followUp", text: string, index: number, id?: string, queuedAttachments?: PromptAttachment[]) => {
 			// 等待服务端确认真正拦截/移除了该排队消息后，再回填文本与附件到输入框，避免「已发出却误以为撤回」
@@ -1166,19 +830,6 @@ export function App() {
 	);
 
 	const openManageModels = useCallback(() => appModalActions.setManageModelsOpen(true), []);
-	const prevAttachSessionRef = useRef("");
-	// 仅在当前会话稳定（未发生切换）时同步附件草稿，避免切会话瞬间把旧会话附件误写到新会话 key
-	useEffect(() => {
-		if (preserveDraftAcrossRef.current) return;
-		const ownerSessionId = prevAttachSessionRef.current;
-		if (!ownerSessionId || ownerSessionId !== currentAttachSessionIdRef.current) return;
-		if (attachments.length > 0) draftAttachmentsBySessionRef.current.set(ownerSessionId, attachments);
-		else draftAttachmentsBySessionRef.current.delete(ownerSessionId);
-	}, [attachments]);
-	const clearAttachments = useCallback(() => {
-		if (currentAttachSessionId) draftAttachmentsBySessionRef.current.delete(currentAttachSessionId);
-		setAttachments([]);
-	}, [currentAttachSessionId]);
 	const [userPromptNonce, setUserPromptNonce] = useState(0);
 	const handleSent = useCallback(() => {
 		clearAttachments();
@@ -1230,60 +881,10 @@ export function App() {
 		}
 		send({ type: "abort" });
 	}, [chat.state?.queue?.steering, chat.state?.queue?.followUp, send, restoreQueuedAttachments]);
-	useEffect(() => {
-		const prevSessionId = prevAttachSessionRef.current;
-		const step = advanceComposerSession(prevSessionId, currentAttachSessionId);
-		if (!preserveDraftAcrossRef.current && prevSessionId && prevSessionId !== step.key) {
-			if (attachmentsRef.current.length > 0) {
-				draftAttachmentsBySessionRef.current.set(prevSessionId, attachmentsRef.current);
-			} else {
-				draftAttachmentsBySessionRef.current.delete(prevSessionId);
-			}
-		}
-		prevAttachSessionRef.current = step.key;
-		if (step.clear && !preserveDraftAcrossRef.current) {
-			setAttachments(
-				currentAttachSessionId ? (draftAttachmentsBySessionRef.current.get(currentAttachSessionId) ?? []) : [],
-			);
-		}
-	}, [currentAttachSessionId]);
-	const removeAttachmentCb = useCallback(removeAttachment, []);
-	const annotateImageCb = useCallback(async (target: PendingAttachment, dataUrl: string) => {
-		if (!dataUrl.startsWith("data:image/png;base64,")) throw new Error("Invalid annotated image");
-		const blob = await (await fetch(dataUrl)).blob();
-		const name = `${target.name.replace(/\.[^.]+$/, "").replace(/-annotated$/, "")}-annotated`;
-		const processed = await fileToProcessedImage(new File([blob], `${name}.png`, { type: "image/png" }));
-		if (!processed || processed.size > 2 * 1024 * 1024) throw new Error("Annotated image exceeds the attachment limit");
-		const ext = processed.mimeType === "image/jpeg" ? "jpg" : processed.mimeType === "image/webp" ? "webp" : "png";
-		const replacement: PendingAttachment = {
-			path: "",
-			name: `${name}.${ext}`,
-			key: target.key || randomUuid(),
-			imageData: processed.data,
-			mimeType: processed.mimeType,
-			size: processed.size,
-		};
-		setAttachments((prev) => prev.map((item) => (item === target ? replacement : item)));
-	}, []);
-	const addImageFilesCb = addImageFiles;
-	const addLocalFilesCb = addLocalFiles;
 	const searchFilesCb = useCallback(
 		(reqId: number, query: string) => send({ type: "search_files", reqId, query }),
 		[send],
 	);
-	const addPathAttachmentCb = useCallback(
-		(a: {
-			path: string;
-			name: string;
-			mode?: "inline" | "reference" | "lines" | "page" | "canvas";
-			isDir?: boolean;
-			lines?: { start: number; end: number };
-			silent?: boolean;
-		}) => attach(a.path, a.name, a.mode ?? "reference", a.isDir ?? false, a.lines, a.silent ?? false),
-		// eslint-disable-next-line react-hooks/exhaustive-deps -- attach 只用 setAttachments（稳定），跟随其余 Cb 同口径
-		[],
-	);
-
 	const model = chat.state?.model;
 	const thinkingLevel = chat.state?.thinkingLevel;
 	const availableThinkingLevels = chat.state?.availableThinkingLevels;
@@ -1298,157 +899,6 @@ export function App() {
 				: null,
 		[model, thinkingLevel, availableThinkingLevels],
 	);
-
-	const shellTerminalCount = chat.terminals.filter(
-		(item) =>
-			!item.nativeCli &&
-			((item.ownerKind ?? "client") === "client" ||
-				item.conversationId === (chat.activeConversationId || chat.state?.conversationId || "")),
-	).length;
-	const createShell = useCallback(() => {
-		if (!chat.ready || shellTerminalCount !== 0) return false;
-		terminal.create({
-			id: randomUuid(),
-			conversationId: chat.activeConversationId || chat.state?.conversationId || "",
-			title: t("terminalTitle", { n: 1 }),
-			cwd: chat.state?.cwd ?? "",
-			cols: 80,
-			rows: 24,
-			running: true,
-			exitCode: null,
-		});
-		return true;
-	}, [chat.ready, chat.state?.cwd, shellTerminalCount, t, terminal]);
-
-	useEffect(() => {
-		if (!terminalOpenRequested.current) return;
-		if (view !== "terminal" || shellTerminalCount !== 0) {
-			terminalOpenRequested.current = false;
-			return;
-		}
-		if (createShell()) terminalOpenRequested.current = false;
-	}, [shellTerminalCount, createShell, view]);
-
-	/** 打开终端抽屉。view 跟着切到 terminal，顶栏 / 左侧 dock 的高亮才能对上（聊天区不受影响）。 */
-	const openTerminalDrawer = useCallback(() => {
-		terminalOpenRequested.current = shellTerminalCount === 0;
-		if (terminalOpenRequested.current && createShell()) terminalOpenRequested.current = false;
-		setTermDrawerOpen(true);
-		setTermCollapsed(false);
-		setBottomTab(BOTTOM_TAB_TERMINAL);
-		setView("terminal");
-		setDrawer(null);
-		// 在用户点击打开终端的同步手势栈内直接聚焦已挂载的 xterm 隐藏输入框，以便移动端自动唤起输入法
-		const ta = document.querySelector<HTMLTextAreaElement>(
-			".term-drawer .term-pane:not(.hidden) .xterm-helper-textarea",
-		);
-		if (ta) ta.focus();
-	}, [shellTerminalCount, createShell]);
-
-	/** 源码管理是右栏的一个标签：打开（必要时展开右栏）并选中它。 */
-	const openGitDrawer = useCallback(() => {
-		if (isMobile) setDrawer("right");
-		setRightTab(RIGHT_TAB_SCM);
-		setRightCollapsed(false);
-		savePanelCollapsed("right", false);
-		// 右栏 240px 装不下“文件列表 + diff”，直接给到够用的宽度（用户之后还能拖）。
-		setRightWidth((w) => (w < SCM_DOCK_MIN_W ? SCM_DOCK_MIN_W : w));
-		// 标签选中态住在 SlotTabs 里，靠既有的切换事件告诉它。
-		window.dispatchEvent(new CustomEvent("pi:select-slot-tab", { detail: { group: "rightpanel", id: RIGHT_TAB_SCM } }));
-		setView("git");
-		setDrawer(null);
-	}, [isMobile]);
-
-	/** 关掉一个抽屉；如果当前 view 正是它，交给另一个还开着的抽屉，否则回聊天。 */
-	const closeDrawer = useCallback(
-		(which: "terminal" | "git") => {
-			if (which === "terminal") setTermDrawerOpen(false);
-			else {
-				// 源码管理不是独立抽屉：把它收起来 = 收起整个右栏（文件树一起下）。
-				setRightCollapsed(true);
-				savePanelCollapsed("right", true);
-			}
-			setView((prev) => {
-				if (which === "terminal" && prev === "terminal") return gitDrawerOpen ? "git" : "chat";
-				if (which === "git" && prev === "git") return termDrawerOpen ? "terminal" : "chat";
-				return prev;
-			});
-		},
-		[termDrawerOpen, gitDrawerOpen],
-	);
-
-	const handleViewChange = useCallback(
-		(v: ViewName, opts?: { skipAutoCreate?: boolean }) => {
-			if (sharedReadOnly && v !== "chat" && v !== "devices") {
-				pushNotice("info", "This conversation is open in read-only mode.");
-				return;
-			}
-			if (v === "native-cli") {
-				setNativeCliCreateCwd(cwd);
-				return;
-			}
-			// 终端 / Git 不是“页面”而是抽屉，两者可以并存；view 跟着抽屉走，只为了高亮。
-			if (v === "terminal" || v === "git") {
-				// 同一个按钮既是开也是关：面板已经开着再点一次就收起（两个面板可以并存，所以按各自的
-				// 开关判断，而不是"当前 view 是不是它"）。从 native CLI 运行命令走 skipAutoCreate，
-				// 那是"去终端看输出"，不能把已经开着的面板关掉。
-				const alreadyOpen = v === "terminal" ? termDrawerOpen : gitDrawerOpen;
-				const keepOpen = v === "terminal" && opts?.skipAutoCreate;
-				if (alreadyOpen && !keepOpen) {
-					closeDrawer(v);
-					setDrawer(null);
-					return;
-				}
-				if (v === "terminal") {
-					if (opts?.skipAutoCreate) {
-						terminalOpenRequested.current = false;
-						setTermDrawerOpen(true);
-						setTermCollapsed(false);
-						setBottomTab(BOTTOM_TAB_TERMINAL);
-						setView("terminal");
-					} else {
-						openTerminalDrawer();
-					}
-					setDrawer(null);
-				} else {
-					openGitDrawer();
-					// 手机上右栏是抽屉，必须显式拉开；桌面端右栏本就是常驻的一块。
-					setDrawer(isMobile ? "right" : null);
-				}
-				return;
-			}
-			// 回聊天页时顺手把两个抽屉都收起来，避免“回到对话但还剩半个抽屉”。
-			if (v === "chat") {
-				setTermDrawerOpen(false);
-			}
-			setView(v);
-			setDrawer(null);
-		},
-		[
-			sharedReadOnly,
-			pushNotice,
-			cwd,
-			openTerminalDrawer,
-			openGitDrawer,
-			termDrawerOpen,
-			gitDrawerOpen,
-			view,
-			closeDrawer,
-			isMobile,
-		],
-	);
-
-	const { zenMode, toggleZenMode } = useAppShortcuts({
-		view,
-		setView,
-		drawer,
-		setDrawer,
-		termDrawerOpen,
-		gitDrawerOpen,
-		openTerminalDrawer,
-		openGitDrawer,
-		closeDrawer,
-	});
 
 	const openNativeCliCreate = useCallback(
 		(projectCwd?: string) => {
@@ -1508,18 +958,45 @@ export function App() {
 	}
 
 	/** 源码管理：右栏里的一个标签（懒加载，只有激活时 SlotTabs 才挂载它）。 */
-	const scmTab = (
-		<Suspense fallback={null}>
-			<ScmPanel
-				chat={chat}
-				terminal={terminal}
-				// 只有这一个标签会挂载，所以"可见"就等于"激活"：桌面看右栏是否展开，手机看右抽屉。
-				active={isMobile ? drawer === "right" : !rightCollapsed}
-				onSwitchToTerminal={openTerminalDrawer}
-				uiScmToolbar={uiScmToolbar}
-				onUiAction={onUiAction}
-			/>
-		</Suspense>
+	// RightPanel 为 memo 组件：useChat 每轮返回新对象，scmTab 必须按 ScmPanel 真实依赖缓存，避免每次渲染新建击穿 memo。
+	const scmChat = useMemo(
+		() => chat,
+		[
+			chat.activeConversationId,
+			chat.ready,
+			chat.scmData,
+			chat.scmDirty,
+			chat.status,
+			chat.terminals,
+			chat.state?.cwd,
+			chat.state?.conversationId,
+		],
+	);
+	const scmTerminal = useMemo(
+		() => ({
+			create: terminal.create,
+			close: terminal.close,
+			register: terminal.register,
+			restart: terminal.restart,
+			select: terminal.select,
+		}),
+		[terminal.create, terminal.close, terminal.register, terminal.restart, terminal.select],
+	);
+	const scmTab = useMemo(
+		() => (
+			<Suspense fallback={null}>
+				<ScmPanel
+					chat={scmChat}
+					terminal={scmTerminal}
+					// 只有这一个标签会挂载，所以"可见"就等于"激活"：桌面看右栏是否展开，手机看右抽屉。
+					active={isMobile ? drawer === "right" : !rightCollapsed}
+					onSwitchToTerminal={openTerminalDrawer}
+					uiScmToolbar={uiScmToolbar}
+					onUiAction={onUiAction}
+				/>
+			</Suspense>
+		),
+		[scmChat, scmTerminal, isMobile, drawer, rightCollapsed, openTerminalDrawer, uiScmToolbar, onUiAction],
 	);
 
 	const createNativeCliConversation = async (config: NativeCliConfig) => {
@@ -1555,36 +1032,7 @@ export function App() {
 	};
 
 	return (
-		<div
-			className={`app${zenMode ? " zen-mode" : ""}`}
-			data-pi-anchor="app"
-			onDragOver={(e) => {
-				if (!Array.from(e.dataTransfer?.types ?? []).includes("Files")) return;
-				e.preventDefault();
-				setAppDragOver(true);
-			}}
-			onDragLeave={(e) => {
-				if (!e.currentTarget.contains(e.relatedTarget as Node)) setAppDragOver(false);
-			}}
-			onDrop={(e) => {
-				setAppDragOver(false);
-				if (!Array.from(e.dataTransfer?.types ?? []).includes("Files")) return;
-				e.preventDefault();
-				const files = Array.from(e.dataTransfer?.files ?? []);
-				if (files.length === 0) {
-					pushNotice("warning", t("foldersNotSupported"));
-					return;
-				}
-				if (nativeCliViewRef.current) {
-					void addNativeCliFiles(files);
-					return;
-				}
-				const images = files.filter((f) => isRasterImage(f.type));
-				const others = files.filter((f) => !isRasterImage(f.type));
-				if (images.length > 0) void addImageFiles(images);
-				if (others.length > 0) void addLocalFiles(others);
-			}}
-		>
+		<div className={`app${zenMode ? " zen-mode" : ""}`} data-pi-anchor="app" {...appDragProps}>
 			<Suspense fallback={null}>
 				<RemoteDesktopWindow />
 			</Suspense>
@@ -2515,29 +1963,16 @@ export function App() {
 									fileSearch={chat.fileSearch}
 									fileChanged={chat.fileChanged}
 									widgets={chat.widgets}
-									onAttach={(path, name, mode, isDir) => {
-										setDrawer(null);
-										attach(path, name, mode, isDir);
-									}}
-									onPreview={(path, name) => {
-										// 移动端预览文件时保持右侧文件抽屉打开，关闭预览后可继续浏览目录
-										openFile(path, name);
-									}}
-									onNotice={(level, text) => pushNotice(level, text)}
+									onAttach={handleRightPanelAttach}
+									onPreview={openFile}
+									onNotice={pushNotice}
 									uiRightPanelTabs={uiSlots["rightpanel.tabs"]}
 									uiContextFile={uiSlots["contextmenu.file"]}
 									plugins={enabledPlugins}
 									pluginsEpoch={chat.pluginsEpoch}
 									send={send}
 									scmTab={scmTab}
-									onActiveTabChange={(id) => {
-										setRightTab(id);
-										if (rightCollapsed) return;
-										setView((prev) => {
-											if (id === RIGHT_TAB_SCM) return prev === "terminal" ? prev : "git";
-											return prev === "git" ? (termDrawerOpen ? "terminal" : "chat") : prev;
-										});
-									}}
+									onActiveTabChange={handleRightTabChange}
 								/>
 							</DeferredMount>
 						</div>

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FiCheck, FiX } from "react-icons/fi";
 import { ApiError, requestJson } from "../api-client";
+import { DEVICE_GROUPS_CHANGED } from "../device-group-api";
 import { useT } from "../i18n";
 import { useEscapeKey } from "../shortcut-stack";
 
@@ -21,8 +22,6 @@ type RoomDetail = {
 	router?: { enabled?: boolean };
 	scope?: "local" | "shared";
 };
-
-const DEVICE_GROUPS_CHANGED = "pi-web-ui:device-groups-changed";
 
 async function api<T>(path: string, signal: AbortSignal, body?: object): Promise<T> {
 	return requestJson<T>(`/api/device-center/${path}`, {

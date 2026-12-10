@@ -5,7 +5,7 @@
  * 但真正原因（套餐不含这个模型 / 超时 / 模型乱答）全被丢掉了。
  */
 import { describe, expect, it } from "vitest";
-import { DeviceGroupRequestError } from "../../web/src/components/DeviceGroupSection";
+import { DeviceGroupRequestError } from "../../web/src/device-group-api";
 import { botDraftFailureKind, botDraftFailureText } from "../../web/src/bot-create";
 
 const words = {

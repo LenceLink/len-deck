@@ -2,8 +2,9 @@ import { createHash } from "node:crypto";
 import { lstat, open, mkdtemp, writeFile, rm } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { tmpdir } from "node:os";
-import { CLIPBOARD_LIMITS, clipboardName, type ClipboardKind } from "./desktop-clipboard-protocol.js";
+import { CLIPBOARD_LIMITS, clipboardName } from "./desktop-clipboard-protocol.js";
 import type { ClipboardOffer } from "./desktop-clipboard-protocol.js";
+import { clipboardDigest, type ClipboardContent } from "./desktop-clipboard-content.js";
 import {
 	bufferClipboardSource,
 	fileClipboardSource,
@@ -12,18 +13,14 @@ import {
 	type ClipboardSink,
 } from "./desktop-clipboard-transfer.js";
 
-export type ClipboardContent = { kind: ClipboardKind; items: { name: string; data: Buffer }[] };
+export { clipboardDigest, type ClipboardContent } from "./desktop-clipboard-content.js";
+
 export interface ClipboardBackend {
 	read(): Promise<ClipboardContent | undefined>;
 	write(content: ClipboardContent): Promise<void>;
 	watch(changed: () => void): () => void;
 	readSource?(signal: AbortSignal, maxBytes: number): Promise<ClipboardSource | undefined>;
 	receiveFiles?(offer: ClipboardOffer, signal: AbortSignal): Promise<ClipboardSink>;
-}
-export function clipboardDigest(content: ClipboardContent): string {
-	const hash = createHash("sha256").update(content.kind);
-	for (const item of content.items) hash.update(JSON.stringify([item.name, item.data.length])).update(item.data);
-	return hash.digest("hex");
 }
 function nativeDigest(content: ClipboardContent): string {
 	if (content.kind !== "text") return clipboardDigest(content);

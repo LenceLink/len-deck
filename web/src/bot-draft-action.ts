@@ -1,4 +1,4 @@
-import { DeviceGroupRequestError } from "./components/DeviceGroupSection";
+import { DeviceGroupRequestError } from "./device-group-api";
 
 /**
  * 确认/取消草案失败时讲人话。

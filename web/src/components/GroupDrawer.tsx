@@ -1,7 +1,7 @@
 import { memo, useEffect, useState } from "react";
 import { FiX } from "react-icons/fi";
 import type { GroupDetail, GroupDevice, GroupBotConversation } from "../device-group-messages";
-import { deviceGroupRequest } from "./DeviceGroupSection";
+import { deviceGroupRequest } from "../device-group-api";
 import { openBotChat } from "../bot-chat";
 import { GroupDeliveries } from "./GroupDeliveries";
 import { DeviceFileTransfer } from "./DeviceFileTransfer";

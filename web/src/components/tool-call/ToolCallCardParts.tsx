@@ -10,7 +10,7 @@ import { formatDuration as formatDurationShared, formatTimeFull, type ResolvedTi
 import type { UiImageBlock } from "../../types";
 import type { UiSlotEntry } from "../../ui-slots";
 import { dispatchOpenToolDiff } from "../tool-diff-events";
-import { slotIcon } from "../Message";
+import { slotIcon } from "../slot-icon";
 
 /** 工具结果图片九宫格（点击放大）。 */
 export function ToolResultImages({ images }: { images: UiImageBlock[] }) {

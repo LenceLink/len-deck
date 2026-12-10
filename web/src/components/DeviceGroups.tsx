@@ -6,6 +6,7 @@ import { FiUsers, FiPlus, FiMessageSquare, FiMonitor, FiSearch } from "react-ico
 import type { DeviceGroupNavigation } from "../device-group-navigation";
 import { searchGroupRoomsAndTasks, GroupNotificationManager, type SearchableGroupTask } from "../group-view-state";
 import { createDeviceCenterRequester } from "../device-center-client";
+import { DEVICE_GROUPS_CHANGED } from "../device-group-api";
 import { useT } from "../i18n";
 import type { GroupRouterConfig } from "./GroupRouterSettings";
 
@@ -255,7 +256,7 @@ export function DeviceGroups({
 			setSelected(isCreate ? [] : room.botIds);
 			setPrimaryBotId(room.primaryBotId ?? "");
 			setRefresh((value) => value + 1);
-			window.dispatchEvent(new CustomEvent("pi-web-ui:device-groups-changed"));
+			window.dispatchEvent(new CustomEvent(DEVICE_GROUPS_CHANGED));
 			if (isCreate) {
 				openChat(room.id);
 				if (createOnly) onClose?.();

@@ -3,41 +3,13 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import * as sandboxJailFs from "node:fs";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { normalizePathKey } from "./client-state.js";
 import { isConversationTool } from "./conversation-tool-names.js";
 import { pick, type ServerLang } from "./i18n.js";
 import { realPathOrNearest } from "./path-boundary.js";
 import type { SandboxInfo } from "./protocol.js";
+import { isSameOrSubpath } from "./sandbox-paths.js";
 
-export const SANDBOX_IGNORED_DIRS = new Set([
-	"node_modules",
-	".venv",
-	"venv",
-	"__pycache__",
-	".pytest_cache",
-	".mypy_cache",
-	".ruff_cache",
-	".next",
-	".nuxt",
-	".svelte-kit",
-	".turbo",
-	".parcel-cache",
-	"target",
-	".gradle",
-	".cache",
-	"coverage",
-	".nyc_output",
-]);
-
-function toComparablePath(p: string): string {
-	return normalizePathKey(p).replace(/\\/g, "/").replace(/\/+$/, "");
-}
-
-export function isSameOrSubpath(childAbs: string, parentAbs: string): boolean {
-	const c = toComparablePath(childAbs);
-	const p = toComparablePath(parentAbs);
-	return c === p || c.startsWith(p + "/");
-}
+export { SANDBOX_IGNORED_DIRS, isSameOrSubpath } from "./sandbox-paths.js";
 
 export function isStrictlyInsideSandbox(targetPath: string, cwd: string, sandboxRoot: string): boolean {
 	if (!targetPath || typeof targetPath !== "string") return false;

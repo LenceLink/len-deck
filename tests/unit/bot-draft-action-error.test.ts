@@ -5,7 +5,7 @@
  * 现在草案区顶部直接显示可读原因（`detail` 优先，其次 `code`），因此文案映射必须独立可测。
  */
 import { describe, expect, it } from "vitest";
-import { DeviceGroupRequestError } from "../../web/src/components/DeviceGroupSection";
+import { DeviceGroupRequestError } from "../../web/src/device-group-api";
 import { botDraftActionErrorText, botDraftActionFailureKind } from "../../web/src/bot-draft-action";
 
 const words = {

@@ -1,4 +1,4 @@
-import { DEVICE_GROUPS_CHANGED, DeviceGroupRequestError, deviceGroupRequest } from "./components/DeviceGroupSection";
+import { DEVICE_GROUPS_CHANGED, DeviceGroupRequestError, deviceGroupRequest } from "./device-group-api";
 
 /**
  * 「新建智能体」的两个入口（单源）。

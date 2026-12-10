@@ -5,7 +5,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
-vi.mock("../../web/src/components/DeviceGroupSection", () => ({
+vi.mock("../../web/src/device-group-api", () => ({
 	DEVICE_GROUPS_CHANGED: "pi-web-ui:device-groups-changed",
 	deviceGroupRequest: vi.fn(),
 }));

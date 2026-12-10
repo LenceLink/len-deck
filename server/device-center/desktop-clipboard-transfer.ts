@@ -8,7 +8,7 @@ import {
 	parseClipboardOffer,
 	type ClipboardOffer,
 } from "./desktop-clipboard-protocol.js";
-import { clipboardDigest, type ClipboardContent } from "./desktop-clipboard-native.js";
+import { clipboardDigest, type ClipboardContent } from "./desktop-clipboard-content.js";
 
 export interface ClipboardSource {
 	offer: ClipboardOffer;

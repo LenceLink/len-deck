@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from "vitest";
-import { BOT_DRAFT_REQUEST_TIMEOUT_MS } from "../../web/src/components/DeviceGroupSection";
+import { BOT_DRAFT_REQUEST_TIMEOUT_MS } from "../../web/src/device-group-api";
 import { BOT_DRAFT_REQUEST_TIMEOUT_MS as SERVER_DRAFT_TIMEOUT_MS } from "../../server/bot-draft-runner.js";
 
 /**

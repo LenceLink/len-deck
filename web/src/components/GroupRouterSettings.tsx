@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { appUrl } from "../base-url";
 import { withToken } from "../auth-token";
 import { useT } from "../i18n";
+import { DEVICE_GROUPS_CHANGED } from "../device-group-api";
 import type { MessageKey } from "../i18n/catalog";
 
 export interface GroupRouterConfig {
@@ -143,7 +144,7 @@ export function GroupRouterSettings({
 			await routerRequest(`rooms/${encodeURIComponent(roomId)}`, controller.signal, { router: draft });
 			if (controller.signal.aborted) return;
 			onSaved();
-			window.dispatchEvent(new CustomEvent("pi-web-ui:device-groups-changed"));
+			window.dispatchEvent(new CustomEvent(DEVICE_GROUPS_CHANGED));
 			setNotice(t("groupRouterSaved"));
 		} catch (cause) {
 			if (!controller.signal.aborted) setError((cause as Error).message);

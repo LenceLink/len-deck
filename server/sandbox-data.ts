@@ -5,7 +5,7 @@ import { dirname, join, resolve, basename, parse } from "node:path";
 import { homedir } from "node:os";
 import type { SandboxInfo } from "./protocol.js";
 import { writeAtomic } from "./atomic-file.js";
-import { SANDBOX_IGNORED_DIRS, isSameOrSubpath } from "./sandbox-service.js";
+import { SANDBOX_IGNORED_DIRS, isSameOrSubpath } from "./sandbox-paths.js";
 
 type Tree = Record<string, string>;
 type Baseline = { version: 1; files: Tree };

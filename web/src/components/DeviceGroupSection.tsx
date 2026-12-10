@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { appConfirm } from "./AppDialog";
 import { FiChevronDown, FiChevronUp, FiPlus, FiUsers } from "react-icons/fi";
-import { requestJson } from "../api-client";
+import {
+	DEVICE_GROUPS_CHANGED,
+	createDeviceGroupRefresh,
+	deviceGroupErrorKind,
+	deviceGroupRequest,
+	type SidebarDeviceGroup,
+} from "../device-group-api";
 import { DeviceGroupMembers } from "./DeviceGroupMembers";
 import { DeviceGroupBotDialog } from "./DeviceGroupBotDialog";
 import { DeviceGroupEditDialog } from "./DeviceGroupEditDialog";
@@ -11,8 +17,6 @@ import type { UiSlotEntry } from "../ui-slots";
 import { hostEntryIcon } from "../host-icon";
 import { useCollapsed } from "../use-collapsed";
 
-export type SidebarDeviceGroup = { id: string; name: string; botIds: string[]; scope?: "local" | "shared" };
-export const DEVICE_GROUPS_CHANGED = "pi-web-ui:device-groups-changed";
 const ACTION_LABELS = {
 	rename: "deviceGroupManagerRename",
 	edit: "edit",
@@ -27,109 +31,8 @@ const ERROR_LABELS = {
 	failed: "deviceGroupSectionFailed",
 } as const;
 
-export class DeviceGroupRequestError extends Error {
-	constructor(
-		readonly status: number,
-		readonly code: string,
-		/**
-		 * 本地接口（目前只有 `bot-drafts`）明确允许展示的原因文本；Hub 上游的 `error` 永远不会落到这里。
-		 * 见 `server/device-center/local.ts` 的 `draftDetail`。
-		 */
-		readonly detail = "",
-	) {
-		super(`Device group request failed (${status})`);
-	}
-}
-
-/** 只有本地草案接口会写 `detail`：路径写死，避免把 Hub 上游文本读上来。 */
-const DETAIL_PATHS = ["bot-drafts"];
-
-/** 普通设备中心请求的默认超时。 */
-const DEVICE_REQUEST_TIMEOUT_MS = 15_000;
-/**
- * 起草/确认草案要等一次真实模型调用（服务端上限 90s），15s 会先把客户端超时掉：
- * 界面报"失败"，服务端其实还在跑。这里给足余量，且只对 `bot-drafts` 生效。
- */
-export const BOT_DRAFT_REQUEST_TIMEOUT_MS = 120_000;
-
-function mayCarryDetail(path: string): boolean {
-	return DETAIL_PATHS.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
-}
-
-export async function deviceGroupRequest<T>(path: string, signal: AbortSignal, body?: object): Promise<T> {
-	return requestJson<T>(`/api/device-center/${path}`, {
-		body,
-		signal: AbortSignal.any([
-			signal,
-			AbortSignal.timeout(mayCarryDetail(path) ? BOT_DRAFT_REQUEST_TIMEOUT_MS : DEVICE_REQUEST_TIMEOUT_MS),
-		]),
-		// 只有本地接口允许把 detail 展示给用户；Hub 上游的 error 永远不落到这里。
-		errorFor: (failure) =>
-			new DeviceGroupRequestError(failure.status, failure.code, mayCarryDetail(path) ? failure.detail.trim() : ""),
-	});
-}
-
-export function deviceGroupErrorKind(error: unknown): "bind" | "running" | "forbidden" | "failed" {
-	if (!(error instanceof DeviceGroupRequestError)) return "failed";
-	if (["NOT_PAIRED", "REPAIR_REQUIRED", "DEVICE_CHANGED"].includes(error.code)) return "bind";
-	if (["ROOM_BUSY", "ROOM_RUNNING", "TASKS_RUNNING", "ACTIVE_TASKS"].includes(error.code)) return "running";
-	if (error.status === 403) return "forbidden";
-	return "failed";
-}
-
 /** `chat-status` 投影：配对身份（`hubUrl`/`deviceId`）与“房间能不能列”（`roomsReady`，本机引擎永远 true）。 */
 type ChatStatus = { hubUrl?: string; deviceId?: string; local?: boolean; roomsReady?: boolean };
-
-export function createDeviceGroupRefresh(
-	load: (signal: AbortSignal) => Promise<SidebarDeviceGroup[]>,
-	onResult: (rooms: SidebarDeviceGroup[]) => void,
-	onError: (error: unknown) => void,
-) {
-	let controller: AbortController | undefined;
-	let generation = 0;
-	let queued = false;
-	let stopped = false;
-	const refresh = () => {
-		if (stopped) return;
-		const current = ++generation;
-		if (controller) {
-			queued = true;
-			return;
-		}
-		const request = new AbortController();
-		controller = request;
-		void load(request.signal)
-			.then(
-				(rooms) => {
-					if (!stopped && current === generation) onResult(rooms);
-				},
-				(error) => {
-					if (!stopped && current === generation && !request.signal.aborted) onError(error);
-				},
-			)
-			.finally(() => {
-				controller = undefined;
-				if (queued && !stopped) {
-					queued = false;
-					refresh();
-				}
-			});
-	};
-	return {
-		refresh,
-		pause: () => {
-			generation++;
-			queued = false;
-			controller?.abort();
-		},
-		stop: () => {
-			stopped = true;
-			generation++;
-			queued = false;
-			controller?.abort();
-		},
-	};
-}
 
 function openGroup(detail: { roomId?: string; create?: boolean; manage?: boolean }) {
 	window.dispatchEvent(new CustomEvent("pi-web-ui:device-group-open", { detail }));

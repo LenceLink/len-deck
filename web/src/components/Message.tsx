@@ -8,14 +8,11 @@ import {
 	FiCopy,
 	FiEdit3,
 	FiFileText,
-	FiGitBranch,
 	FiImage,
 	FiRefreshCw,
-	FiRotateCcw,
 	FiSquare,
 	FiVolume2,
 	FiX,
-	FiZap,
 } from "react-icons/fi";
 import type { TextQuote, PromptAttachment, ToolStatus, UiMessage } from "../types";
 import { readTextQuote } from "../../../server/text-quote.js";
@@ -60,6 +57,10 @@ import {
 	type CompactedHistoryMessageRenderer,
 } from "./MessageContentBlock";
 import { BackgroundJobCard, AttachmentCard, AgyUsageCard, CompactionCard } from "./MessageAuxCards";
+import { slotIcon } from "./slot-icon";
+
+// 兼容既有从 Message 导入 slotIcon 的调用方；实现已迁到叶子模块，避免下层组件反向依赖本文件。
+export { slotIcon };
 
 /**
  * 模型错误分类 → 文案 key（issue #978）。分类判据只在 `server/model-error.ts`，
@@ -97,28 +98,6 @@ function editAttLabel(att: PromptAttachment, t: Translate): string {
 	if (att.mode === "conversation") return t("attachConversation", { name: att.name ?? att.path });
 	if (att.mode === "reference") return t("refOnly", { path: base });
 	return t("attachContent", { path: base });
-}
-
-const SLOT_ICONS: Record<string, ReactNode> = {
-	edit: <FiEdit3 />,
-	copy: <FiCopy />,
-	branch: <FiGitBranch />,
-	text: <FiFileText />,
-	markdown: <FiCode />,
-	image: <FiImage />,
-	undo: <FiRotateCcw />,
-	volume: <FiVolume2 />,
-	refresh: <FiRefreshCw />,
-	x: <FiX />,
-};
-
-export function slotIcon(icon?: string): ReactNode {
-	const s = (icon ?? "").trim();
-	if (!s) return <FiZap />;
-	const known = SLOT_ICONS[s.toLowerCase()];
-	if (known) return known;
-	if (!/[\p{L}\p{N}]/u.test(s) && s.length <= 4) return <span className="msg-action-glyph">{s}</span>;
-	return <FiZap />;
 }
 
 function truncateText(text: string, max: number): string {

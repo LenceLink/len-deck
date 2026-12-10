@@ -29,6 +29,9 @@ import { probeDeviceLan } from "./device-lan.js";
 import { connectDeviceP2P, deviceP2PAvailable } from "./device-p2p.js";
 import type { DeviceP2PSignal } from "./device-p2p-protocol.js";
 import { INTEGRATION_HTTP_TIMEOUT_MS, VERIFICATION_HTTP_TIMEOUT_MS } from "./verification-limits.js";
+import { scrubHubMessage } from "./hub-message-scrub.js";
+
+export { scrubHubMessage } from "./hub-message-scrub.js";
 
 export interface LocalDeviceConfig {
 	hubUrl: string;
@@ -97,24 +100,6 @@ export function normalizeHubUrl(input: unknown): string {
 	)
 		throw new Error("Hub must use HTTP(S), without a path, query, fragment or credentials");
 	return url.origin;
-}
-
-/**
- * Hub failures reach the browser as a cause the user can act on, but never verbatim: the raw message
- * may echo configured credentials or opaque tokens. Redact known secrets plus token-shaped runs.
- */
-export function scrubHubMessage(message: string, secrets: (string | undefined)[]): string {
-	let safe = message;
-	for (const secret of secrets) if (secret && secret.length >= 6) safe = safe.split(secret).join("[REDACTED]");
-	safe = safe
-		.replace(
-			/((?:bearer|token|api[-_]?key|secret|password|passwd|credential|authorization)[\s:="']{1,4})[A-Za-z0-9_\-./+=]{8,}/gi,
-			"$1[REDACTED]",
-		)
-		.replace(/[A-Za-z0-9_\-./+=]{32,}/g, (token) =>
-			/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(token) ? token : "[REDACTED]",
-		);
-	return safe.trim().slice(0, 300);
 }
 
 export async function requestDeviceHub(

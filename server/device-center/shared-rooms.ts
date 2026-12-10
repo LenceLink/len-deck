@@ -1,5 +1,6 @@
 import type { Express, Request, Response } from "express";
-import { scrubHubMessage, type LocalDeviceConfig } from "./local.js";
+import type { LocalDeviceConfig } from "./local.js";
+import { scrubHubMessage } from "./hub-message-scrub.js";
 
 type SharedCtx = {
 	getPaired: () => LocalDeviceConfig | undefined;
