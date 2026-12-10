@@ -64,7 +64,7 @@ export function deriveMessageWindowConfig(opts: {
 	const initialWindow = opts.flowStream ? Math.max(240, keepRecentCount * 2) : Math.max(100, keepRecentCount * 2);
 	const baseVirtualMin = opts.isMobile ? VIRTUAL_MIN_MOBILE : VIRTUAL_MIN_DESKTOP;
 	const virtualMin = Math.max(baseVirtualMin, initialWindow + 20);
-	const preloadStep = 200;
+	const preloadStep = 60;
 	return {
 		keepRecentCount,
 		initialWindow,

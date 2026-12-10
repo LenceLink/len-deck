@@ -8,7 +8,7 @@ import { Message, asText } from "./Message";
 import { collectQuestionAttachments } from "../question-attachments";
 import { questionNavLayout } from "../question-nav";
 import { useHideQuestionNav } from "../chat-width-settings";
-import { useLiveMessages, useLiveStreamingMessage } from "../messages-store";
+import { useLiveStreamingMessage } from "../messages-store";
 
 import { parseSkillBlock } from "../skill-block";
 import { CollapsedMessage } from "./CollapsedMessage";
@@ -168,7 +168,8 @@ export function MessageList({
 	const storeToolStatuses = useToolStatuses(toolStatusesProp === undefined);
 	const liveOutputs = liveOutputsProp ?? storeLiveOutputs;
 	const toolStatuses = toolStatusesProp ?? storeToolStatuses;
-	const liveMessages = useLiveMessages(state.conversationId, state.messages, !preview);
+	// pushMessageDelta 仅更新 streamingMessage / tokens，不改 messages；直接读 state.messages 可保证与 historyStart 同帧同步，避免前插锚点被滞后一帧误杀
+	const liveMessages = state.messages;
 	const liveStreamingMessage = useLiveStreamingMessage(state.conversationId, state.streamingMessage ?? null, !preview);
 	const t = useT();
 	const exportImage = useExportImage();
@@ -345,8 +346,7 @@ export function MessageList({
 
 	useEffect(() => {
 		setPagePending(false);
-		releaseStalePrependAnchor();
-	}, [state.historyStart, state.historyTotal, setPagePending, releaseStalePrependAnchor]);
+	}, [state.historyStart, state.historyTotal, setPagePending]);
 	useEffect(() => {
 		return () => {
 			if (pagePendingTimerRef.current) {
