@@ -495,7 +495,13 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		const convChanged = convKey !== prevConvKeyRef.current;
 		const el = scrollRef.current;
 		const nearBottom = el ? el.scrollHeight - el.scrollTop - el.clientHeight < 36 : true;
-		const isOptimisticEcho = Boolean(lastQuestionId && isEchoMessageId(lastQuestionId));
+		const isNewOptimisticEcho = Boolean(
+			!jumpTarget &&
+			!urlJumpMessageId &&
+			lastQuestionId &&
+			lastQuestionId !== prevLastQuestionIdRef.current &&
+			isEchoMessageId(lastQuestionId),
+		);
 		const { shouldScroll } = classifyQuestionAddedScroll({
 			convChanged,
 			lastQuestionId,
@@ -521,7 +527,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			});
 			pendingConvBottomRef.current = !jumpTarget && !urlJumpMessageId && messages.length === 0;
 		}
-		if (shouldScroll || isOptimisticEcho) {
+		if (shouldScroll || isNewOptimisticEcho) {
 			scrollToBottomInternal(convChanged && !isStreamingRef.current);
 		}
 	}, [

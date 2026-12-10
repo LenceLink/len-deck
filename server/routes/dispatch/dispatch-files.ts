@@ -2,8 +2,13 @@
 import type { ClientMessage, ServerMessage } from "../../protocol.js";
 import type { DispatchSession } from "../../engine-service.js";
 import { runWorkspaceCommand } from "../../workspace-queue.js";
+import { buildHostCommandContext, dispatchHostCommand } from "./host-command-bus.js";
+import { SANDBOX_HOST_COMMAND_HANDLERS } from "./dispatch-sandbox.js";
 
 export function handleFileMessage(msg: ClientMessage, cs: DispatchSession): boolean {
+	// 沙盒域已迁到宿主命令总线（架构重构 10.2b 单域试点）：这里只做一次会话适配 + 派发，
+	// 命中即返回，未命中继续走下面的文件域分支，派发顺序与抽离前一致。
+	if (dispatchHostCommand(msg, buildHostCommandContext(cs), SANDBOX_HOST_COMMAND_HANDLERS)) return true;
 	switch (msg.type) {
 		case "list_files":
 			void cs.listFiles(msg.path);
@@ -92,42 +97,6 @@ export function handleFileMessage(msg: ClientMessage, cs: DispatchSession): bool
 					);
 				}
 			});
-			return true;
-		case "create_sandbox":
-			// 沙盒创建末尾会 setCwd（工作区换到沙盒里），所以它在队列里占位，后续建会话排在它之后。
-			void runWorkspaceCommand(cs, async () => {
-				try {
-					await cs.createSandbox?.({
-						name: msg.name,
-						sourcePath: msg.sourcePath,
-						ephemeral: msg.ephemeral,
-					});
-				} catch (err) {
-					cs.emitNotice(
-						"error",
-						`创建沙盒失败：${(err as Error).message}`,
-						`Failed to create sandbox: ${(err as Error).message}`,
-					);
-				}
-			});
-			return true;
-		case "reset_sandbox":
-			void runWorkspaceCommand(cs, () => cs.resetSandbox?.(msg.path));
-			return true;
-		case "persist_sandbox":
-			void runWorkspaceCommand(cs, () => cs.persistSandbox?.(msg.path));
-			return true;
-		case "promote_sandbox":
-			void runWorkspaceCommand(cs, () => cs.promoteSandbox?.(msg.targetPath, msg.path, msg.switchToTarget));
-			return true;
-		case "diff_sandbox":
-			void cs.diffSandbox?.(msg.path, msg.requestId);
-			return true;
-		case "apply_sandbox_to_source":
-			void cs.applySandboxToSource?.(msg.path, msg.expectedRevision);
-			return true;
-		case "destroy_sandbox":
-			void cs.destroySandbox?.(msg.path);
 			return true;
 		default:
 			return false;

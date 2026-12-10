@@ -267,6 +267,12 @@ interface AcpActiveTurn {
 	};
 	/** steer 成功后主动合成的用户消息队列，用于防重忽略引擎可能重复下发的 user_message_chunk */
 	pendingSynthesizedSteers?: string[];
+	/** 当前文本段已输出的流式正文，用于 steer 期间过滤底层重放的重复 agent_message_chunk */
+	currentTextBuf?: string;
+	/** steer 发出时快照的已输出正文基线（非空表示正在过滤旧 RPC 结束前可能重放的正文） */
+	steerReplayBase?: string;
+	/** 已匹配丢弃的重放偏移量 */
+	steerReplayCursor?: number;
 	seenToolStarts: Set<string>;
 	seenToolEnds: Set<string>;
 	pendingToolOutputs: Map<string, string>;
@@ -1192,6 +1198,11 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		const nextPromptRpcId = this.nextRpcId;
 		// 在发出新 session/prompt 之前切换 promptRpcId，确保旧 RPC 立即被 steer 接管返回时不会被误判为整轮结束
 		turn.promptRpcId = nextPromptRpcId;
+		// 快照当前已展示的流式正文，拦截底层在旧 RPC 结束前重放的重复 agent_message_chunk
+		if (turn.currentTextBuf) {
+			turn.steerReplayBase = turn.currentTextBuf;
+			turn.steerReplayCursor = 0;
+		}
 
 		let settled = false;
 		let earlyRejected = false;
@@ -1211,7 +1222,10 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			if (prevPromptRpcId !== undefined) {
 				turn.steerAcceptCallbacks?.delete(prevPromptRpcId);
 			}
+			turn.steerReplayBase = "";
+			turn.steerReplayCursor = 0;
 			if (result.ok) {
+				turn.currentTextBuf = "";
 				// 官方 ACP 并发 session/prompt 不会回推 user_message_chunk，主动合成以消费前端插队气泡并插入正式 user 消息；
 				// 纯图片插话（无文本与非图片附件）使用占位文本触发上层按已提交 steer 匹配，正式气泡正文仍沿用原空文本并保留图片附件卡片
 				const syntheticText = text.trim() ? text : effectiveText || (hasImage ? "[图片]" : "");
@@ -2050,6 +2064,20 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		if (kind === "agent_message_chunk") {
 			const text = !Array.isArray(update.content) ? update.content?.text : undefined;
 			if (typeof text === "string" && text.length > 0) {
+				if (turn.steerReplayBase) {
+					const cursor = turn.steerReplayCursor ?? 0;
+					if (turn.steerReplayBase.startsWith(text, cursor)) {
+						turn.steerReplayCursor = cursor + text.length;
+						if (turn.steerReplayCursor >= turn.steerReplayBase.length) {
+							turn.steerReplayBase = "";
+							turn.steerReplayCursor = 0;
+						}
+						return;
+					}
+					turn.steerReplayBase = "";
+					turn.steerReplayCursor = 0;
+				}
+				turn.currentTextBuf = (turn.currentTextBuf ?? "") + text;
 				turn.hadText = true;
 				turn.inTextBlock = true;
 				sink.onTextDelta(text);
@@ -2071,6 +2099,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 						return;
 					}
 				}
+				turn.currentTextBuf = "";
+				turn.steerReplayBase = "";
+				turn.steerReplayCursor = 0;
 				sink.onUserMessageChunk?.(text);
 			}
 			return;
@@ -2078,6 +2109,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 
 		if (kind === "tool_call") {
 			turn.inTextBlock = false;
+			turn.currentTextBuf = "";
+			turn.steerReplayBase = "";
+			turn.steerReplayCursor = 0;
 			const callId = String(update.toolCallId ?? `acp_call_${Date.now()}`);
 			const toolName = String(update.name ?? update.title ?? "tool");
 			const args = (update.args ?? update.rawInput ?? {}) as Record<string, unknown>;
