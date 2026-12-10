@@ -1,4 +1,7 @@
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { killPidTree } from "../../process-utils.js";
+import { runProcess } from "../../run-process.js";
+import { spawnChild } from "../../spawn-child.js";
 import "../../patch-node-pty.js";
 import { spawn as ptySpawn, type IPty } from "node-pty";
 import { existsSync, readFileSync } from "node:fs";
@@ -246,50 +249,48 @@ export async function fetchAgyUsage(executablePath?: string, cwd?: string): Prom
 		executablePath,
 		cwd,
 	});
-	inFlightUsagePromise = new Promise<AgyUsageResult>((resolve) => {
-		execFile(
-			launch.file,
-			[...launch.args, "-p", "/usage", "--output-format", "json"],
-			{ cwd: cwd || process.cwd(), timeout: 15000, maxBuffer: 512 * 1024 },
-			(err, stdout, stderr) => {
-				const rawOut = String(stdout || "").trim();
-				const rawErr = String(stderr || "").trim();
-				if (rawOut) {
-					try {
-						const parsed = JSON.parse(rawOut) as {
-							status?: string;
-							response?: unknown;
-							error?: { message?: string } | string;
-							command?: { name?: string; data?: AgyUsageData };
-						};
-						if (parsed?.command?.name === "usage" && parsed?.command?.data) {
-							resolve({
-								ok: true,
-								data: parsed.command.data,
-								text: formatAgyUsageText(parsed.command.data) || String(parsed.response || "").trim(),
-								fetchedAt: Date.now(),
-							});
-							return;
-						}
-						const jsonErr =
-							(typeof parsed?.error === "object" && parsed.error !== null ? parsed.error.message : parsed?.error) ||
-							parsed?.response;
-						if (typeof jsonErr === "string" && jsonErr.trim()) {
-							resolve({
-								ok: parsed.status === "SUCCESS",
-								error: parsed.status === "SUCCESS" ? undefined : jsonErr.trim(),
-								text: jsonErr.trim(),
-								fetchedAt: Date.now(),
-							});
-							return;
-						}
-					} catch {}
+	inFlightUsagePromise = (async (): Promise<AgyUsageResult> => {
+		const res = await runProcess({
+			cmd: launch.file,
+			args: [...launch.args, "-p", "/usage", "--output-format", "json"],
+			cwd: cwd || process.cwd(),
+			timeoutMs: 15000,
+			maxBytes: 512 * 1024,
+		});
+		const rawOut = String(res.stdout || "").trim();
+		const rawErr = String(res.stderr || "").trim();
+		if (rawOut) {
+			try {
+				const parsed = JSON.parse(rawOut) as {
+					status?: string;
+					response?: unknown;
+					error?: { message?: string } | string;
+					command?: { name?: string; data?: AgyUsageData };
+				};
+				if (parsed?.command?.name === "usage" && parsed?.command?.data) {
+					return {
+						ok: true,
+						data: parsed.command.data,
+						text: formatAgyUsageText(parsed.command.data) || String(parsed.response || "").trim(),
+						fetchedAt: Date.now(),
+					};
 				}
-				const msg = rawErr || rawOut || (err instanceof Error ? err.message : "查询 Antigravity 配额失败");
-				resolve({ ok: false, error: msg });
-			},
-		);
-	}).finally(() => {
+				const jsonErr =
+					(typeof parsed?.error === "object" && parsed.error !== null ? parsed.error.message : parsed?.error) ||
+					parsed?.response;
+				if (typeof jsonErr === "string" && jsonErr.trim()) {
+					return {
+						ok: parsed.status === "SUCCESS",
+						error: parsed.status === "SUCCESS" ? undefined : jsonErr.trim(),
+						text: jsonErr.trim(),
+						fetchedAt: Date.now(),
+					};
+				}
+			} catch {}
+		}
+		const msg = rawErr || rawOut || res.spawnError || "查询 Antigravity 配额失败";
+		return { ok: false, error: msg };
+	})().finally(() => {
 		inFlightUsagePromise = null;
 	});
 	return inFlightUsagePromise;
@@ -436,12 +437,16 @@ export class AgyDriver extends BaseAgentDriver {
 					executablePath: this.executablePath,
 					args: ["models"],
 				});
-				const stdout = await new Promise<string>((resolve, reject) => {
-					execFile(launch.file, launch.args, { timeout: 8000, windowsHide: true, maxBuffer: 64 * 1024 }, (err, out) => {
-						if (err) reject(err);
-						else resolve(out);
-					});
+				const res = await runProcess({
+					cmd: launch.file,
+					args: launch.args,
+					timeoutMs: 8000,
+					maxBytes: 64 * 1024,
 				});
+				if (res.spawnError || res.timedOut || res.code !== 0) {
+					throw new Error(res.spawnError || res.stderr || `agy models exited with ${res.code}`);
+				}
+				const stdout = res.stdout;
 				const parsed: AgyModelOption[] = [];
 				for (const rawLine of stdout.split(/\r?\n/)) {
 					const line = rawLine
@@ -537,7 +542,7 @@ export class AgyDriver extends BaseAgentDriver {
 				if (proc.exitCode === null && proc.signalCode === null) {
 					if (process.platform === "win32") {
 						if (proc.pid !== undefined) {
-							spawn("taskkill", ["/pid", String(proc.pid), "/t", "/f"], { windowsHide: true });
+							killPidTree(proc.pid);
 						}
 					} else if (proc.pid !== undefined) {
 						try {
@@ -622,13 +627,13 @@ export class AgyDriver extends BaseAgentDriver {
 			executablePath: this.executablePath,
 			cwd: this.cwd,
 		});
-		const proc = spawn(launch.file, [...launch.args, ...args], {
+		const proc = spawnChild({
+			cmd: launch.file,
+			args: [...launch.args, ...args],
 			cwd: this.cwd,
-			env: proxyCfg.env,
-			detached: process.platform !== "win32",
-			windowsHide: true,
-			stdio: ["pipe", "pipe", "pipe"],
-		});
+			inheritEnv: proxyCfg.env,
+			keepColor: true,
+		}).child;
 
 		this.activeProcess = proc;
 		this.activeProcKey = key;
@@ -1139,7 +1144,7 @@ export class AgyDriver extends BaseAgentDriver {
 			try {
 				if (process.platform === "win32") {
 					if (proc.pid !== undefined) {
-						spawn("taskkill", ["/pid", String(proc.pid), "/t", "/f"], { windowsHide: true });
+						killPidTree(proc.pid);
 					}
 				} else if (proc.pid !== undefined) {
 					try {

@@ -1,4 +1,6 @@
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { execFile, type ChildProcess } from "node:child_process";
+import { killPidTree } from "../../process-utils.js";
+import { spawnChild } from "../../spawn-child.js";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { readdir, readFile, readlink } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -1464,7 +1466,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				if (proc.exitCode === null && proc.signalCode === null) {
 					if (process.platform === "win32") {
 						if (proc.pid !== undefined) {
-							spawn("taskkill", ["/pid", String(proc.pid), "/t", "/f"], { windowsHide: true });
+							killPidTree(proc.pid);
 						}
 					} else if (proc.pid !== undefined) {
 						try {
@@ -1591,13 +1593,13 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			executablePath: this.executablePath,
 			cwd: this.cwd,
 		});
-		const proc = spawn(launch.file, [...launch.args, ...args], {
+		const proc = spawnChild({
+			cmd: launch.file,
+			args: [...launch.args, ...args],
 			cwd: this.cwd,
-			env: proxyCfg.env,
-			detached: process.platform !== "win32",
-			windowsHide: true,
-			stdio: ["pipe", "pipe", "pipe"],
-		});
+			inheritEnv: proxyCfg.env,
+			keepColor: true,
+		}).child;
 
 		this.activeProcess = proc;
 		this.activeSpawnCwd = this.cwd;

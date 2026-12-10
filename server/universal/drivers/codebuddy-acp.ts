@@ -1,4 +1,6 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { killPidTree } from "../../process-utils.js";
+import { spawnChild } from "../../spawn-child.js";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -625,8 +627,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 			try {
 				if (proc.exitCode === null && !proc.killed) {
 					if (process.platform === "win32") {
-						if (proc.pid !== undefined)
-							spawn("taskkill", ["/pid", String(proc.pid), "/t", "/f"], { windowsHide: true });
+						if (proc.pid !== undefined) killPidTree(proc.pid);
 					} else if (proc.pid !== undefined) {
 						try {
 							process.kill(-proc.pid, "SIGTERM");
@@ -722,12 +723,12 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 			executablePath: this.executablePath,
 			cwd: this.cwd,
 		});
-		const proc = spawn(launch.file, [...launch.args, "--acp", ...this.extraArgs], {
+		const proc = spawnChild({
+			cmd: launch.file,
+			args: [...launch.args, "--acp", ...this.extraArgs],
 			cwd: this.cwd,
-			detached: process.platform !== "win32",
-			windowsHide: true,
-			stdio: ["pipe", "pipe", "pipe"],
-		});
+			keepColor: true,
+		}).child;
 
 		this.activeProcess = proc;
 		this.activeSpawnCwd = this.cwd;
