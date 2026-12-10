@@ -152,7 +152,7 @@ describe("pi 扩展 hook 只读观测 wrapper", () => {
 		expect(seen[0].phase).toBe("before");
 	});
 
-	it("观测记录摘要与详情正确：block / context 注入文本 / messages / systemPrompt / 无返回不记录", async () => {
+	it("观测记录摘要与详情正确：block / context 注入文本 / 非系统消息裁剪忽略 / systemPrompt / 无返回不记录", async () => {
 		const ext = makeExtension("/ext/a.ts", {
 			context: [
 				async (e: unknown) => {
@@ -167,6 +167,11 @@ describe("pi 扩展 hook 只读观测 wrapper", () => {
 						],
 					};
 				},
+				// 仅替换/裁剪历史消息、未新增 <SYSTEM_MESSAGE> 的 context 不应刷屏
+				async (e: unknown) => {
+					const base = (e as { messages: unknown[] }).messages;
+					return { messages: base.slice(0) };
+				},
 			],
 			tool_call: [async () => ({ block: true, reason: "熔断" })],
 			tool_result: [async () => ({ messages: [1, 2, 3] })],
@@ -177,16 +182,18 @@ describe("pi 扩展 hook 只读观测 wrapper", () => {
 
 		const out = observeExtensionHooks([ext], sink, { enabled: true });
 		await out[0].handlers.get("context")![0]({ messages: [{ role: "user", content: "hi" }] });
+		await out[0].handlers.get("context")![1]({ messages: [{ role: "user", content: "hi" }] });
 		for (const event of ["tool_call", "tool_result", "before_agent_start", "input"]) {
 			await out[0].handlers.get(event)![0]({});
 		}
 		const byEvent = new Map(seen.map((o) => [o.event, o]));
+		expect(seen.filter((o) => o.event === "context")).toHaveLength(1);
 		expect(byEvent.get("context")?.summary).toBe("【进度提醒】请汇报进度");
 		expect(byEvent.get("context")?.detail).toBe("【进度提醒】请汇报进度");
 		expect(byEvent.get("context")?.phase).toBe("before");
 		expect(byEvent.get("tool_call")?.summary).toBe("block: 熔断");
 		expect(byEvent.get("tool_call")?.mutated).toBe(true);
-		expect(byEvent.get("tool_result")?.summary).toBe("messages ×3");
+		expect(byEvent.has("tool_result")).toBe(false); // 高频 tool_result 默认不展示
 		expect(byEvent.get("before_agent_start")?.summary).toBe("systemPrompt 改写");
 		expect(byEvent.has("input")).toBe(false); // 返回 undefined 不记录
 	});
@@ -310,6 +317,73 @@ describe("按会话隔离的观测仓与 UI-only 消息", () => {
 		expect((out[4].content[0] as { text?: string }).text).toBe(
 			"/ext/progress-guard/index.ts · context\n【进度提醒】请汇报进度",
 		);
+	});
+
+	it("同一插槽内多条 hook 自动去重并聚合为单张卡片，避免连续堆叠", () => {
+		const store = new HookObservationStore();
+		const rec = store.recorderFor("conv-merge");
+		// 两条完全相同的 context 提醒 + 一条不同的 context + 一条 tool_call，全落在 tr1(120) 与 fin1(150) 之间
+		rec.onHookObservation(
+			createHookObservation({
+				id: "h1",
+				source: "pi-extension",
+				event: "context",
+				origin: "/ext/progress-guard/index.ts",
+				phase: "before",
+				summary: "【进度提醒】A",
+				detail: "【进度提醒】A",
+				timestamp: 121,
+			}),
+		);
+		rec.onHookObservation(
+			createHookObservation({
+				id: "h2",
+				source: "pi-extension",
+				event: "context",
+				origin: "/ext/progress-guard/index.ts",
+				phase: "before",
+				summary: "【进度提醒】A",
+				detail: "【进度提醒】A",
+				timestamp: 122,
+			}),
+		);
+		rec.onHookObservation(
+			createHookObservation({
+				id: "h3",
+				source: "pi-extension",
+				event: "context",
+				origin: "/ext/other/index.ts",
+				phase: "before",
+				summary: "【提醒】B",
+				detail: "【提醒】B",
+				timestamp: 123,
+			}),
+		);
+		rec.onHookObservation(
+			createHookObservation({
+				id: "h4",
+				source: "pi-extension",
+				event: "tool_call",
+				origin: "/ext/progress-guard/index.ts",
+				phase: "before",
+				summary: "block: 熔断",
+				timestamp: 124,
+			}),
+		);
+
+		const a1 = { id: "a1", role: "assistant", content: [], timestamp: 110 };
+		const tr1 = { id: "tr1", role: "toolResult", toolCallId: "tc1", content: [], timestamp: 120 };
+		const fin1 = { id: "fin1", role: "assistant", content: [], timestamp: 150 };
+		const out = store.withUiMessages([a1, tr1, fin1], "conv-merge");
+
+		// 只插入 1 对 hook 卡片（a + tr），而非 4 对
+		expect(out.map((m) => m.id)).toEqual(["a1", "tr1", "pi-hook-hook-a-0", "pi-hook-hook-tr-0", "fin1"]);
+		const tcArgs = (out[2].content[0] as { arguments?: { hook?: string } }).arguments;
+		expect(tcArgs?.hook).toBe("context ×2, tool_call");
+		const trText = (out[3].content[0] as { text?: string }).text ?? "";
+		expect(trText).toContain("【进度提醒】A");
+		expect(trText).toContain("【提醒】B");
+		expect(trText).toContain("block: 熔断");
 	});
 
 	it("进程级 piHookObserver 默认无观测，调用不抛错", () => {

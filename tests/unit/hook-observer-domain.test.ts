@@ -76,7 +76,7 @@ describe("hook-observer 共享域", () => {
 		]) {
 			expect(shouldSurfaceHook(event)).toBe(true);
 		}
-		for (const event of ["before_provider_request", "tool_execution_update", "message_update"]) {
+		for (const event of ["before_provider_request", "tool_execution_update", "message_update", "tool_result"]) {
 			expect(shouldSurfaceHook(event)).toBe(false);
 		}
 		// 自定义策略优先

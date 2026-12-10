@@ -38,10 +38,10 @@ export function extractHookSystemMessage(content: unknown): { hookEvent: string;
  * 默认不展示，否则会刷屏；需要时由调用方传入自定义策略覆盖。
  */
 const DEFAULT_SURFACED_EVENTS: ReadonlySet<string> = new Set([
-	// pi 扩展事件（实际触发时仅记录 mutated === true 的生效拦截/注入，避免高频空回调刷屏）
+	// pi 扩展事件：默认仅展示低频决策/拦截事件；`context` 仅在新增 `<SYSTEM_MESSAGE>` 注入时记录，
+	// `tool_result` 等高频改写事件默认不展示，避免长工具链刷屏。
 	"context",
 	"tool_call",
-	"tool_result",
 	"before_agent_start",
 	"session_before_compact",
 	"input",
@@ -276,21 +276,49 @@ export function buildHookUiMessagesFromObservations(observations: readonly HookO
 	return out;
 }
 
-/**
- * 按触发时间戳把 hook 观测归位到对应轮次（跳过紧邻的 `toolResult` 避免拆散工具调用配对）。
- * 若基础消息无时间戳或 hook 晚于全部消息，则追加到末尾。
- */
-function mergeHookObservationsIntoMessages(base: UiMessage[], observations: readonly HookObservation[]): UiMessage[] {
-	const buckets = new Map<number, UiMessage[]>();
-	const tail: UiMessage[] = [];
-	for (let i = 0; i < observations.length; i++) {
-		const o = observations[i];
-		const pair = buildHookUiMessages(
+/** 聚合同一插槽内的多条 hook 观测为单张卡片，避免同一位置连续堆叠多条 hook。 */
+function buildMergedSlotMessages(slotIndex: number, list: readonly HookObservation[]): UiMessage[] {
+	// 同插槽内按 (event, origin, body) 去重，保留最后一条
+	const deduped: HookObservation[] = [];
+	const seenKey = new Map<string, number>();
+	for (const o of list) {
+		const key = `${o.event}|${o.origin ?? ""}|${o.detail ?? o.summary}`;
+		const prevIdx = seenKey.get(key);
+		if (prevIdx !== undefined) {
+			deduped[prevIdx] = o;
+		} else {
+			seenKey.set(key, deduped.length);
+			deduped.push(o);
+		}
+	}
+	if (deduped.length === 1) {
+		const o = deduped[0];
+		return buildHookUiMessages(
 			"pi-hook",
-			i * 2,
+			slotIndex * 2,
 			{ hookEvent: o.event, message: formatObservationBody(o) },
 			o.timestamp,
 		);
+	}
+	// 汇总事件标题：如 `context ×2` 或 `context, tool_call`
+	const counts = new Map<string, number>();
+	for (const o of deduped) counts.set(o.event, (counts.get(o.event) ?? 0) + 1);
+	const hookEvent = [...counts.entries()].map(([ev, n]) => (n > 1 ? `${ev} ×${n}` : ev)).join(", ");
+	const message = deduped.map(formatObservationBody).join("\n\n---\n\n");
+	const ts = deduped[deduped.length - 1].timestamp;
+	return buildHookUiMessages("pi-hook", slotIndex * 2, { hookEvent, message }, ts);
+}
+
+/**
+ * 按触发时间戳把 hook 观测归位到对应轮次（跳过紧邻的 `toolResult` 避免拆散工具调用配对）。
+ * 落入同一插槽的多条 hook 自动去重并聚合为 1 张卡片，杜绝连续堆叠刷屏。
+ * 若基础消息无时间戳或 hook 晚于全部消息，则追加到末尾。
+ */
+function mergeHookObservationsIntoMessages(base: UiMessage[], observations: readonly HookObservation[]): UiMessage[] {
+	const buckets = new Map<number, HookObservation[]>();
+	const tail: HookObservation[] = [];
+	for (let i = 0; i < observations.length; i++) {
+		const o = observations[i];
 		// 找到第一条晚于该 hook 且不是 toolResult 的消息，插在其之前（自然归入同一轮 work 块）
 		let insertAt = -1;
 		for (let j = 0; j < base.length; j++) {
@@ -302,24 +330,27 @@ function mergeHookObservationsIntoMessages(base: UiMessage[], observations: read
 			}
 		}
 		if (insertAt === -1) {
-			tail.push(...pair);
+			tail.push(o);
 		} else {
 			let list = buckets.get(insertAt);
 			if (!list) {
 				list = [];
 				buckets.set(insertAt, list);
 			}
-			list.push(...pair);
+			list.push(o);
 		}
 	}
-	if (buckets.size === 0) return base.concat(tail);
+	if (buckets.size === 0) return tail.length > 0 ? base.concat(buildMergedSlotMessages(0, tail)) : base;
 	const merged: UiMessage[] = [];
+	let slotIdx = 0;
 	for (let j = 0; j < base.length; j++) {
 		const before = buckets.get(j);
-		if (before) merged.push(...before);
+		if (before && before.length > 0) {
+			merged.push(...buildMergedSlotMessages(slotIdx++, before));
+		}
 		merged.push(base[j]);
 	}
-	if (tail.length > 0) merged.push(...tail);
+	if (tail.length > 0) merged.push(...buildMergedSlotMessages(slotIdx++, tail));
 	return merged;
 }
 
@@ -332,38 +363,59 @@ export function isHookObservationEnabled(env: NodeJS.ProcessEnv = process.env): 
 	return !(raw === "0" || raw === "false" || raw === "off" || raw === "no");
 }
 
-/** 从单条 SDK 消息对象中提取纯文本，并去除 `<SYSTEM_MESSAGE>` 外壳标签 */
-function extractTextFromSdkMessage(msg: unknown): string {
+/** 从单条 SDK 消息对象中提取原始纯文本（保留 `<SYSTEM_MESSAGE>` 标签供上层判定） */
+function extractRawTextFromSdkMessage(msg: unknown): string {
 	if (!msg || typeof msg !== "object") return "";
 	const content = (msg as { content?: unknown }).content;
-	let raw = "";
-	if (typeof content === "string") {
-		raw = content;
-	} else if (Array.isArray(content)) {
-		raw = content
+	if (typeof content === "string") return content;
+	if (Array.isArray(content)) {
+		return content
 			.filter((b): b is { type?: unknown; text?: unknown } => Boolean(b && typeof b === "object"))
 			.filter((b) => b.type === "text" && typeof b.text === "string")
 			.map((b) => b.text as string)
 			.join("\n");
 	}
+	return "";
+}
+
+/** 去除 `<SYSTEM_MESSAGE>` 外壳标签 */
+function stripSystemMessageTag(raw: string): string {
 	return raw
 		.replace(/^\s*<SYSTEM_MESSAGE>\s*/i, "")
 		.replace(/\s*<\/SYSTEM_MESSAGE>\s*$/i, "")
 		.trim();
 }
 
+/** 从单条 SDK 消息对象中提取纯文本，并去除 `<SYSTEM_MESSAGE>` 外壳标签 */
+function extractTextFromSdkMessage(msg: unknown): string {
+	return stripSystemMessageTag(extractRawTextFromSdkMessage(msg));
+}
+
 /** 从 `context` 等返回 `{ messages }` 的 hook 结果中提取新增注入的文本 */
-function extractInjectedMessagesText(resultMessages: unknown[], args: readonly unknown[]): string | undefined {
+function extractInjectedMessagesText(
+	resultMessages: unknown[],
+	args: readonly unknown[],
+	requireSystemMessageTag = false,
+): string | undefined {
 	const firstArg = args[0];
 	const inputMessages =
 		firstArg && typeof firstArg === "object" && Array.isArray((firstArg as { messages?: unknown }).messages)
 			? ((firstArg as { messages: unknown[] }).messages as unknown[])
 			: undefined;
+	// 仅考察新增追加的消息；`context` 仅替换/裁剪历史消息（长度未增）不视为系统提醒注入
 	const added =
 		inputMessages && resultMessages.length > inputMessages.length
 			? resultMessages.slice(inputMessages.length)
-			: resultMessages.slice(-1);
-	const texts = added.map(extractTextFromSdkMessage).filter(Boolean);
+			: requireSystemMessageTag
+				? []
+				: resultMessages.slice(-1);
+	const texts = added
+		.map((m) => {
+			const raw = extractRawTextFromSdkMessage(m);
+			if (requireSystemMessageTag && !/<SYSTEM_MESSAGE>/i.test(raw)) return "";
+			return stripSystemMessageTag(raw);
+		})
+		.filter(Boolean);
 	if (texts.length === 0) return undefined;
 	return texts.join("\n\n");
 }
@@ -372,6 +424,7 @@ function extractInjectedMessagesText(resultMessages: unknown[], args: readonly u
 function summarizeHandlerResult(
 	result: unknown,
 	args: readonly unknown[] = [],
+	event?: string,
 ): { summary: string; detail?: string; mutated: boolean } {
 	if (result === undefined || result === null) return { summary: "", mutated: false };
 	if (typeof result === "object") {
@@ -385,6 +438,12 @@ function summarizeHandlerResult(
 			};
 		}
 		if (Array.isArray(r.messages)) {
+			// `context` 每次模型请求都触发：仅当新增注入 `<SYSTEM_MESSAGE>` 时上屏，纯上下文裁剪/替换不刷屏
+			if (event === "context") {
+				const injected = extractInjectedMessagesText(r.messages, args, true);
+				if (!injected) return { summary: "", mutated: false };
+				return { summary: injected.slice(0, 200), detail: injected, mutated: true };
+			}
 			const injected = extractInjectedMessagesText(r.messages, args);
 			return {
 				summary: injected ? injected.slice(0, 200) : `messages ×${r.messages.length}`,
@@ -453,7 +512,7 @@ export function observeExtensionHooks<T extends ObservableExtension>(
 							throw err;
 						}
 						try {
-							const { summary, detail, mutated } = summarizeHandlerResult(result, args);
+							const { summary, detail, mutated } = summarizeHandlerResult(result, args, event);
 							// 只记录真正生效（拦截 / 改写 / 注入）的 hook，避免无返回放行刷屏
 							if (mutated) {
 								const observation = createHookObservation({
