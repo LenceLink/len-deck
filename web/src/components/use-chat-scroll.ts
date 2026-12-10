@@ -61,6 +61,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		scheduleActiveFromScroll,
 		scheduleSweep,
 		userPromptNonce,
+		onUserScroll,
 	} = opts;
 
 	const internalScrollRef = useRef<HTMLDivElement | null>(null);
@@ -258,10 +259,12 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				if (innerScroll && innerScroll.scrollTop > 0) {
 					return;
 				}
+				onUserScroll?.();
 				userUpwardGestureTimeRef.current = Date.now();
 				disengageStick();
 				maybePreloadEarlier(true);
 			} else if (e.deltaY > 0) {
+				onUserScroll?.();
 				userUpwardGestureTimeRef.current = 0;
 				const el = scrollRef.current;
 				if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 96) {
@@ -278,7 +281,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				}
 			}
 		},
-		[disengageStick, maybePreloadEarlier, scrollRef, dispatchFsm, readFsm, canExemptCurrentReply],
+		[disengageStick, maybePreloadEarlier, scrollRef, dispatchFsm, readFsm, canExemptCurrentReply, onUserScroll],
 	);
 
 	const handleTouchStart = useCallback(
@@ -307,10 +310,12 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			lastUserScrollAtRef.current = Date.now();
 			if (direction === "up") {
 				if (touchInnerElRef.current && touchInnerElRef.current.scrollTop > 0) return; // 内层未到顶时手指下滑先交给内层回滚
+				onUserScroll?.();
 				touchMovedUpwardRef.current = true;
 				disengageStick();
 				maybePreloadEarlier(true);
 			} else {
+				onUserScroll?.();
 				touchMovedUpwardRef.current = false;
 				userUpwardGestureTimeRef.current = 0;
 				touchEndUpwardTimeRef.current = 0;
@@ -327,7 +332,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				}
 			}
 		},
-		[disengageStick, maybePreloadEarlier, scrollRef, dispatchFsm, readFsm],
+		[disengageStick, maybePreloadEarlier, scrollRef, dispatchFsm, readFsm, onUserScroll],
 	);
 
 	const handlePointerDown = useCallback(
@@ -375,6 +380,8 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		const programmatic = now < progUntilRef.current;
 		if (!programmatic && dSt !== 0) {
 			lastUserScrollAtRef.current = now;
+			// 内容折叠导致 dSh < 0 时浏览器会钳位减小 scrollTop，不算用户主动滚动
+			if (!(dSt < 0 && dSh < 0)) onUserScroll?.();
 		}
 
 		if (middleDownRef.current && dSt < 0) {
@@ -460,6 +467,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		readFsm,
 		dispatchFsm,
 		canExemptCurrentReply,
+		onUserScroll,
 	]);
 
 	const wasStreamingRef = useRef(!!isStreaming);

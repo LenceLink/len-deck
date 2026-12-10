@@ -215,4 +215,146 @@ describe("usePrependAnchor", () => {
 			expect(scrollEl!.scrollTop).toBe(120 + prependCount * itemHeight);
 		}
 	});
+
+	it("restores original anchor instead of locking at bottom when post-prepend shrink clamps scrollTop", () => {
+		const origRaf = globalThis.requestAnimationFrame;
+		const origCancelRaf = globalThis.cancelAnimationFrame;
+		const rafQueue: FrameRequestCallback[] = [];
+		globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+			rafQueue.push(cb);
+			return rafQueue.length;
+		}) as typeof requestAnimationFrame;
+		globalThis.cancelAnimationFrame = ((id: number) => {
+			if (id >= 1 && id <= rafQueue.length) rafQueue[id - 1] = () => {};
+		}) as typeof cancelAnimationFrame;
+
+		try {
+			let scrollEl: HTMLDivElement | null = null;
+			let prependedItemHeight = 300; // 前插首帧未折叠高度
+			const existingItemHeight = 400; // 原有长消息（总高 4 * 400 = 1600）
+			const prependCount = 10;
+			let triggerPrepend!: () => void;
+			let cancelByUser!: () => void;
+			let latestAnchorLock = false;
+
+			function Harness() {
+				const [messages, setMessages] = useState<UiMessage[]>(() =>
+					Array.from({ length: 4 }, (_, i) => makeMsg(`old-${i}`)),
+				);
+				const scrollRef = useRef<HTMLDivElement | null>(null);
+				const viewportRef = useRef<ScrollViewportState>(createScrollViewportState("conv-shrink"));
+				const progUntilRef = useRef(0);
+				const { capturePrependAnchor, cancelSettleByUser, anchorLock } = usePrependAnchor({
+					scrollRef,
+					messages,
+					visibleMessages: messages,
+					convResetKey: "conv-shrink",
+					viewportRef,
+					progUntilRef,
+				});
+				latestAnchorLock = anchorLock;
+				cancelByUser = cancelSettleByUser;
+
+				triggerPrepend = () => {
+					capturePrependAnchor();
+					setMessages((prev) => [...Array.from({ length: prependCount }, (_, i) => makeMsg(`pre-${i}`)), ...prev]);
+				};
+
+				const offsetOf = (idx: number) => {
+					let y = 0;
+					for (let i = 0; i < idx; i++) {
+						y += messages[i].id.startsWith("pre-") ? prependedItemHeight : existingItemHeight;
+					}
+					return y;
+				};
+				const totalHeight = () =>
+					messages.reduce((sum, m) => sum + (m.id.startsWith("pre-") ? prependedItemHeight : existingItemHeight), 0);
+
+				return createElement(
+					"div",
+					{
+						ref: (el: HTMLDivElement | null) => {
+							scrollRef.current = el;
+							scrollEl = el;
+							if (el) {
+								mockRect(el, 0, 400);
+								Object.defineProperty(el, "clientHeight", { configurable: true, get: () => 400 });
+								Object.defineProperty(el, "scrollHeight", { configurable: true, get: () => totalHeight() });
+							}
+						},
+					},
+					messages.map((m, idx) =>
+						createElement(
+							"div",
+							{
+								key: m.id,
+								"data-lazy-id": m.id,
+								ref: (el: HTMLDivElement | null) => {
+									if (!el) return;
+									const h = () => (m.id.startsWith("pre-") ? prependedItemHeight : existingItemHeight);
+									Object.defineProperty(el, "getBoundingClientRect", {
+										configurable: true,
+										value: () => {
+											const st = scrollRef.current?.scrollTop ?? 0;
+											const top = offsetOf(idx) - st;
+											return {
+												top,
+												bottom: top + h(),
+												left: 0,
+												right: 320,
+												width: 320,
+												height: h(),
+												x: 0,
+												y: top,
+												toJSON: () => ({}),
+											};
+										},
+									});
+								},
+							},
+							m.id,
+						),
+					),
+				);
+			}
+
+			act(() => {
+				root.render(createElement(Harness));
+			});
+			// 初始总高 1600，视口 400，停在 scrollTop = 600（距底 600，锚定 old-1 top=-200）
+			scrollEl!.scrollTop = 600;
+			act(() => {
+				triggerPrepend();
+			});
+			// 首帧按未折叠 300px * 10 = 3000px 补偿，scrollTop = 3600（总高 4600，距底 600）
+			expect(scrollEl!.scrollTop).toBe(3600);
+			expect(latestAnchorLock).toBe(true);
+
+			// 模拟同帧/次帧前插消息折叠（300px -> 200px，总高 4600 -> 3600，maxScrollTop = 3200），
+			// 浏览器因 overflow-anchor: none 直接把 scrollTop 从 3600 钳位到 3200（最底部！）
+			prependedItemHeight = 200;
+			scrollEl!.scrollTop = 3200;
+
+			// 跑下一帧 settlePrepend rAF：必须按原锚点 old-1 拉回 2600（距底 600），不得锁死在 3200
+			act(() => {
+				const cb = rafQueue.shift();
+				cb?.(16);
+			});
+			expect(scrollEl!.scrollTop).toBe(2600);
+
+			// 若此时用户主动滚动并触发 cancelSettleByUser，应立即中止后续 rAF 拉回并释放 anchorLock
+			act(() => {
+				scrollEl!.scrollTop = 2100;
+				cancelByUser();
+			});
+			expect(latestAnchorLock).toBe(false);
+			act(() => {
+				while (rafQueue.length > 0) rafQueue.shift()?.(32);
+			});
+			expect(scrollEl!.scrollTop).toBe(2100);
+		} finally {
+			globalThis.requestAnimationFrame = origRaf;
+			globalThis.cancelAnimationFrame = origCancelRaf;
+		}
+	});
 });

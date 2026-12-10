@@ -115,6 +115,8 @@ export interface UseChatScrollOptions {
 	canAutoPin?: () => boolean;
 	/** 主动执行 scrollToBottom 时通知外部视口状态机进入 PINNED_BOTTOM */
 	onScrollToBottom?: () => void;
+	/** 用户主动发起滚动（滚轮/触摸/非程序化滚动）时通知外部中止前插结算等自动锚定 */
+	onUserScroll?: () => void;
 }
 
 export interface UseChatScrollReturn {

@@ -58,6 +58,14 @@ export function usePrependAnchor(opts: {
 		settleBaseRef.current = null;
 	}, []);
 
+	/** 用户主动滚动（滚轮/触摸/非程序化滚动）时显式中止前插结算并交还视口控制权 */
+	const cancelSettleByUser = useCallback(() => {
+		if (!settleRafRef.current && !settleBaseRef.current) return;
+		cancelSettle();
+		if (anchorLockRef.current) setAnchorLockBoth(false);
+		viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "PREPEND_SETTLED" });
+	}, [cancelSettle, setAnchorLockBoth, viewportRef]);
+
 	const capturePrependAnchor = useCallback(
 		(override?: { firstId?: string; msgLen?: number }) => {
 			const el = scrollRef.current;
@@ -125,49 +133,40 @@ export function usePrependAnchor(opts: {
 				setAnchorLockBoth(false);
 				return;
 			}
-			if (Math.abs(root.scrollTop - base.st) > 2) {
+			// 不再靠 scrollTop 差值反推“用户滚动”：上方缩高触发浏览器钳位也会改变 scrollTop，
+			// 若因此覆写 settleBaseRef 会把视口永久锁死在底部；用户主动滚动改由 cancelSettleByUser 显式中止。
+			let drift = 0;
+			let found = false;
+			if (base.id) {
+				let node: HTMLElement | null = null;
+				try {
+					node = root.querySelector<HTMLElement>('[data-lazy-id="' + CSS.escape(base.id) + '"]');
+				} catch {
+					node = null;
+				}
+				if (node) {
+					const rect = getElementVisualRect(node);
+					if (rect.height > 0) {
+						found = true;
+						drift = rect.top - root.getBoundingClientRect().top - base.top;
+					}
+				}
+			}
+			if (!found) {
+				drift = root.scrollHeight - base.sh;
 				const fresh = findTopAnchor();
+				if (drift !== 0) writeProgrammaticScrollTop(root, progUntilRef, { delta: drift });
 				settleBaseRef.current = {
 					id: fresh?.id ?? null,
 					top: fresh?.top ?? 0,
 					sh: root.scrollHeight,
 					st: root.scrollTop,
 				};
-				still = 0;
 			} else {
-				let drift = 0;
-				let found = false;
-				if (base.id) {
-					let node: HTMLElement | null = null;
-					try {
-						node = root.querySelector<HTMLElement>('[data-lazy-id="' + CSS.escape(base.id) + '"]');
-					} catch {
-						node = null;
-					}
-					if (node) {
-						const rect = getElementVisualRect(node);
-						if (rect.height > 0) {
-							found = true;
-							drift = rect.top - root.getBoundingClientRect().top - base.top;
-						}
-					}
-				}
-				if (!found) {
-					drift = root.scrollHeight - base.sh;
-					const fresh = findTopAnchor();
-					if (drift !== 0) writeProgrammaticScrollTop(root, progUntilRef, { delta: drift });
-					settleBaseRef.current = {
-						id: fresh?.id ?? null,
-						top: fresh?.top ?? 0,
-						sh: root.scrollHeight,
-						st: root.scrollTop,
-					};
-				} else {
-					if (drift !== 0) writeProgrammaticScrollTop(root, progUntilRef, { delta: drift });
-					settleBaseRef.current = { ...base, sh: root.scrollHeight, st: root.scrollTop };
-				}
-				still = drift === 0 ? still + 1 : 0;
+				if (drift !== 0) writeProgrammaticScrollTop(root, progUntilRef, { delta: drift });
+				settleBaseRef.current = { ...base, sh: root.scrollHeight, st: root.scrollTop };
 			}
+			still = drift === 0 ? still + 1 : 0;
 			frames++;
 			if ((still >= 3 && frames >= 4) || frames >= 30) {
 				settleBaseRef.current = null;
@@ -233,6 +232,7 @@ export function usePrependAnchor(opts: {
 		setAnchorLockBoth,
 		findTopAnchor,
 		cancelSettle,
+		cancelSettleByUser,
 		capturePrependAnchor,
 		settlePrepend,
 		releaseStalePrependAnchor,

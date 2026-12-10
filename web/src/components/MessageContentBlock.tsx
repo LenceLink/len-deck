@@ -477,6 +477,8 @@ export function Block({
 		}
 	}, [role, rawText?.text]);
 	const isFolded = role === "user" && ucLong && !ucExp && !searchActive;
+	// 首帧未测出高度前先用 220px 限高，避免批量前插长用户消息先全展开再同帧折叠导致 scrollHeight 骤缩
+	const isClamped = role === "user" && !ucLong && !ucExp && !searchActive;
 	if (rawText) {
 		const cleanedText = role === "user" ? rawText.text : stripInlineMarkers(rawText.text, live);
 		if (!cleanedText.trim()) return null;
@@ -538,7 +540,7 @@ export function Block({
 		const contentBody =
 			role === "user" ? (
 				<>
-					<div ref={ucRef} className={`user-msg-fold-wrap${isFolded ? " is-folded" : ""}`}>
+					<div ref={ucRef} className={`user-msg-fold-wrap${isFolded ? " is-folded" : isClamped ? " is-clamped" : ""}`}>
 						{body}
 					</div>
 					{ucLong && !searchActive && (

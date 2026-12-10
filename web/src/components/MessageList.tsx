@@ -370,6 +370,7 @@ export function MessageList({
 		anchorLockRef,
 		setAnchorLockBoth,
 		cancelSettle,
+		cancelSettleByUser,
 		capturePrependAnchor,
 		releaseStalePrependAnchor,
 	} = usePrependAnchor({
@@ -889,6 +890,7 @@ export function MessageList({
 		onScrollToBottom: () => {
 			viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "PIN_TO_BOTTOM" });
 		},
+		onUserScroll: cancelSettleByUser,
 		scheduleActiveFromScroll,
 		scheduleSweep,
 		userPromptNonce,

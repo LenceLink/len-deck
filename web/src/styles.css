@@ -29063,6 +29063,10 @@
 .user-msg-fold-wrap {
 	clear: both;
 }
+.user-msg-fold-wrap.is-clamped {
+	max-height: 220px;
+	overflow: hidden;
+}
 .user-msg-fold-wrap.is-folded {
 	max-height: 170px;
 	overflow: hidden;
