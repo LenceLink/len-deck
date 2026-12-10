@@ -347,8 +347,23 @@ export function MessageList({
 	}, []);
 	const isPagingActive = !!reversePagination && !exportImage.open && !searchOpen;
 	const effectiveVisibleCount = isPagingActive ? Math.min(messages.length, visibleCount) : messages.length;
-	const visibleMessages =
-		isPagingActive && effectiveVisibleCount < messages.length ? messages.slice(-effectiveVisibleCount) : messages;
+	// 脱离底部查看历史时锁定当前已渲染的首条消息 ID，避免流式尾部新增消息把顶部历史裁掉导致画面跳动
+	const pinnedWindowStartRef = useRef<{ convKey: string; id: string | null }>({ convKey: "", id: null });
+	const defaultStartIdx =
+		isPagingActive && effectiveVisibleCount < messages.length ? messages.length - effectiveVisibleCount : 0;
+	let windowStartIdx = defaultStartIdx;
+	if (!isPagingActive || !escapedRef.current || pinnedWindowStartRef.current.convKey !== convKey) {
+		pinnedWindowStartRef.current = { convKey, id: null };
+	} else {
+		const lockedId = pinnedWindowStartRef.current.id;
+		const lockedIdx = lockedId ? messages.findIndex((m) => m.id === lockedId) : -1;
+		if (lockedIdx >= 0 && lockedIdx < defaultStartIdx) {
+			windowStartIdx = lockedIdx;
+		} else {
+			pinnedWindowStartRef.current.id = messages[defaultStartIdx]?.id ?? null;
+		}
+	}
+	const visibleMessages = windowStartIdx > 0 ? messages.slice(windowStartIdx) : messages;
 	const {
 		pendingAnchorRef,
 		anchorLock,
@@ -472,18 +487,27 @@ export function MessageList({
 			if (preview) return;
 			const page = count ?? earlierPageSize;
 			cancelSettle();
-			if (isPagingActive && messages.length - visibleCount >= page) {
+			if (isPagingActive && windowStartIdx >= page) {
 				capturePrependAnchor();
-				setVisibleCount((cur) => Math.min(messages.length, cur + page));
+				setVisibleCount((cur) => Math.min(messages.length, Math.max(cur, visibleMessages.length) + page));
 				return;
 			}
-			if (isPagingActive && messages.length > visibleCount) {
+			if (isPagingActive && windowStartIdx > 0) {
 				capturePrependAnchor();
 				setVisibleCount(messages.length);
 			}
 			if (historyStartRef.current > 0) requestServerPage({ count: page });
 		},
-		[isPagingActive, messages, visibleCount, requestServerPage, earlierPageSize, cancelSettle, capturePrependAnchor],
+		[
+			isPagingActive,
+			messages.length,
+			windowStartIdx,
+			visibleMessages.length,
+			requestServerPage,
+			earlierPageSize,
+			cancelSettle,
+			capturePrependAnchor,
+		],
 	);
 
 	const needsFullHistory = !preview && (searchOpen || exportImage.open);
