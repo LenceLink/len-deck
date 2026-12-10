@@ -364,7 +364,7 @@ describe("resolveClientMessageWindowConfig（移动端自适应收窄）", () =>
 		expect(resolveClientMessageWindowConfig(base, 390)).toEqual({
 			windowSize: MOBILE_HISTORY_WINDOW,
 			charBudget: MOBILE_HISTORY_CHARS,
-			pageSize: base.pageSize,
+			pageSize: MOBILE_HISTORY_WINDOW,
 		});
 		expect(resolveClientMessageWindowConfig(base, 1280)).toEqual(base);
 		expect(resolveClientMessageWindowConfig(base, undefined)).toEqual(base);

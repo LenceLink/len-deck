@@ -3,7 +3,7 @@ import type { ServerMessage, UiMessage } from "./protocol.js";
 
 export const DEFAULT_HISTORY_WINDOW = 300;
 export const DEFAULT_HISTORY_CHARS = 1_500_000;
-export const DEFAULT_HISTORY_PAGE = 200;
+export const DEFAULT_HISTORY_PAGE = DEFAULT_HISTORY_WINDOW;
 export const MOBILE_VIEWPORT_MAX_WIDTH = 768;
 export const MOBILE_HISTORY_WINDOW = 250;
 export const MOBILE_HISTORY_CHARS = 900_000;
@@ -56,7 +56,7 @@ export function resolveClientMessageWindowConfig(
 		return {
 			windowSize: Math.min(base.windowSize, MOBILE_HISTORY_WINDOW),
 			charBudget: base.charBudget > 0 ? Math.min(base.charBudget, MOBILE_HISTORY_CHARS) : MOBILE_HISTORY_CHARS,
-			pageSize: base.pageSize,
+			pageSize: Math.min(base.pageSize, MOBILE_HISTORY_WINDOW),
 		};
 	}
 	return base;
