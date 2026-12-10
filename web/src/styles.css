@@ -11674,7 +11674,8 @@
 	.msg-text th,
 	.msg-text td {
 		border: 1px solid var(--border);
-		padding: 4px 10px;
+		padding: 3px 8px;
+		line-height: 1.4;
 		overflow-wrap: break-word;
 		word-break: normal;
 		vertical-align: top;

@@ -392,16 +392,19 @@ function MdImage({ node: _node, src, alt, ...rest }: JSX.IntrinsicElements["img"
 	);
 }
 
-/** 统计表格首行的列数（用于窄屏按列数给表格设置最小宽度，避免自动布局把多列表格压得过窄） */
-function countTableColumns(children: ReactNode): number {
-	let count = 0;
+/**
+ * 读取表格首行的列数与最长表头文本长度：
+ * 列数用于窄屏最小宽度；长表头表（如多列对比表）在手机上需要更宽的列，避免长文本被挤成大量换行。
+ */
+function tableInfo(children: ReactNode): { count: number; maxLabelLength: number } {
+	let cells: ReactNode[] = [];
 	const visit = (nodes: ReactNode): boolean => {
 		for (const node of Children.toArray(nodes)) {
 			if (!isValidElement(node)) continue;
 			if (node.type === "tr") {
-				count = Children.toArray((node.props as { children?: ReactNode }).children).filter(
+				cells = Children.toArray((node.props as { children?: ReactNode }).children).filter(
 					(cell) => isValidElement(cell) && (cell.type === "th" || cell.type === "td"),
-				).length;
+				);
 				return true;
 			}
 			if (visit((node.props as { children?: ReactNode }).children)) return true;
@@ -409,7 +412,14 @@ function countTableColumns(children: ReactNode): number {
 		return false;
 	};
 	visit(children);
-	return count;
+	const labels = cells.map((cell) => {
+		if (!isValidElement(cell)) return "";
+		return childrenText((cell.props as { children?: ReactNode }).children).trim();
+	});
+	return {
+		count: cells.length,
+		maxLabelLength: labels.reduce((max, label) => Math.max(max, label.length), 0),
+	};
 }
 
 /**
@@ -418,11 +428,13 @@ function countTableColumns(children: ReactNode): number {
  * 表格可视宽度不断变宽；改为外层 div 承担横向滚动，table 保持 width:100% 的稳定宽度。
  */
 function MdTable({ node: _node, children, style, ...rest }: JSX.IntrinsicElements["table"] & { node?: unknown }) {
-	const columnCount = countTableColumns(children);
+	const { count: columnCount, maxLabelLength } = tableInfo(children);
 	const tableStyle = columnCount > 0 ? ({ ...style, "--md-table-cols": String(columnCount) } as CSSProperties) : style;
+	// 长表头通常意味着多列对比表；手机上给每列 200px 保底，避免内容列被挤成竖排
+	const className = maxLabelLength >= 18 ? [rest.className, "md-table-wide"].filter(Boolean).join(" ") : rest.className;
 	return (
 		<div className="md-table-wrap">
-			<table {...rest} style={tableStyle}>
+			<table {...rest} className={className} style={tableStyle}>
 				{children}
 			</table>
 		</div>
