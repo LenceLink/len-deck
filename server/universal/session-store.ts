@@ -7,7 +7,7 @@ import { syncAgyCliSessions } from "./agy-session-sync.js";
 import type { UniversalConversation } from "./universal-types.js";
 
 const FILE_CACHE_MAX_ENTRIES = 128;
-const FILE_CACHE_MAX_BYTES = 64 * 1024 * 1024;
+const FILE_CACHE_MAX_BYTES = 128 * 1024 * 1024;
 
 export class UniversalSessionStore {
 	private readonly storageEngine: string;
