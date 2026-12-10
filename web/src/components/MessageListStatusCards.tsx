@@ -32,7 +32,7 @@ interface TurnWorkClusterProps {
 
 /**
  * 首包到达前的等待占位块：复用与 TurnWorkCluster 一致的 `.work-cluster.is-working` 头部样式，
- * 每秒刷新已用时长（如 `Working for 5s`）并提示 `等待首字…`，首包到达后无缝衔接至工作聚类。
+ * 每秒刷新已用时长（如 `Working 5s`）并提示 `等待首字…`，首包到达后无缝衔接至工作聚类。
  */
 export const StreamingWaitLine = memo(function StreamingWaitLine({
 	startedAt,
@@ -61,9 +61,7 @@ export const StreamingWaitLine = memo(function StreamingWaitLine({
 			<div className="work-cluster-head">
 				<div className="work-cluster-toggle is-static">
 					<span className="work-cluster-pulse" aria-hidden="true" />
-					<span className="work-cluster-label">
-						{`Working for ${formatWorkDuration(Math.max(0, nowTick - startTs))}`}
-					</span>
+					<span className="work-cluster-label">{`Working ${formatWorkDuration(Math.max(0, nowTick - startTs))}`}</span>
 				</div>
 				<span className="work-cluster-speed">等待首字…</span>
 			</div>
@@ -73,7 +71,7 @@ export const StreamingWaitLine = memo(function StreamingWaitLine({
 
 /**
  * 同一轮中间思考/工具调用的折叠聚类组件：
- * 工作进行中展开并自动滚底，完成后自动收起为 `Worked for Xs` 头部，并在右侧展示 OTPS 与 TTFT。
+ * 工作进行中展开并自动滚底，完成后自动收起为 `Worked Xs` 头部，并在右侧展示 OTPS 与 TTFT。
  */
 export const TurnWorkCluster = memo(function TurnWorkCluster({
 	clusterId,

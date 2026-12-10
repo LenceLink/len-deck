@@ -100,7 +100,7 @@ export function useTurnWorkMetrics({
 	const durLabel = useMemo(() => {
 		if (isWorking) {
 			const startTs = validTurnTiming?.startedAt ?? prevUserTs ?? firstMsg?.timestamp ?? nowTick;
-			return `Working for ${formatWorkDuration(Math.max(0, nowTick - startTs))}`;
+			return `Working ${formatWorkDuration(Math.max(0, nowTick - startTs))}`;
 		}
 		let ms: number | null = null;
 		if (
@@ -135,7 +135,7 @@ export function useTurnWorkMetrics({
 				ms = wallMs ?? metricMs;
 			}
 		}
-		if (ms !== null) return `Worked for ${formatWorkDuration(ms)}`;
+		if (ms !== null) return `Worked ${formatWorkDuration(ms)}`;
 		return hasWork ? "Worked" : "";
 	}, [isWorking, validTurnTiming, prevUserTs, firstMsg, lastMsg, metricMsg, summedDurMs, nowTick, hasWork]);
 

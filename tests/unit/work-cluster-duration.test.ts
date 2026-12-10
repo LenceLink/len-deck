@@ -85,7 +85,7 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-it("非最新轮含长耗时工具调用时，Worked for 取墙钟时间差而非仅累加 assistant durationMs", () => {
+it("非最新轮含长耗时工具调用时，Worked 取墙钟时间差而非仅累加 assistant durationMs", () => {
 	const t0 = 1_796_404_095_200;
 	const messages = [
 		{
@@ -136,12 +136,12 @@ it("非最新轮含长耗时工具调用时，Worked for 取墙钟时间差而�
 	renderList(messages, { startedAt: t0 + 1_495_101, finishedAt: t0 + 1_505_101 });
 	const labels = Array.from(container.querySelectorAll(".work-cluster-label")).map((el) => el.textContent?.trim());
 	// 第一轮真实墙钟 1,468,289ms ≈ 24m 28s，不应退化成 assistant durationMs 之和 13m 17s
-	expect(labels[0]).toBe("Worked for 24m 28s");
+	expect(labels[0]).toBe("Worked 24m 28s");
 	// 第二轮仍走最新轮 turnTiming
-	expect(labels[1]).toBe("Worked for 10s");
+	expect(labels[1]).toBe("Worked 10s");
 });
 
-it("单步纯回复无工具调用时，Worked for 仍保留精确的 assistant durationMs", () => {
+it("单步纯回复无工具调用时，Worked 仍保留精确的 assistant durationMs", () => {
 	const t0 = 1_000_000;
 	const messages = [
 		{
@@ -161,7 +161,7 @@ it("单步纯回复无工具调用时，Worked for 仍保留精确的 assistant 
 
 	renderList(messages, null);
 	const label = container.querySelector(".work-cluster-label")?.textContent?.trim();
-	expect(label).toBe("Worked for 5s");
+	expect(label).toBe("Worked 5s");
 });
 
 it("插队切分的两个工作聚类分别展示各自消息上的 TTFT 与 tok/s", () => {

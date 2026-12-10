@@ -124,7 +124,7 @@ it("PI 引擎工具执行结束写入 toolResult 后且会话仍在流式进行�
 	expect(cluster?.classList.contains("is-working")).toBe(true);
 	expect(cluster?.classList.contains("is-open")).toBe(true);
 	expect(container.querySelector(".work-cluster-toggle")?.getAttribute("aria-expanded")).toBe("true");
-	expect(container.querySelector(".work-cluster-label")?.textContent).toMatch(/^Working for /);
+	expect(container.querySelector(".work-cluster-label")?.textContent).toMatch(/^Working /);
 
 	// 阶段 3：最终回答结束（isStreaming=false），此时允许自动收起
 	const assistantFinal = {

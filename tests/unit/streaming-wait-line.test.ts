@@ -73,6 +73,6 @@ describe("StreamingWaitLine visibility", () => {
 
 		const workingEl = container.querySelector(".work-cluster.is-working");
 		expect(workingEl).not.toBeNull();
-		expect(workingEl?.textContent).toContain("Working for");
+		expect(workingEl?.textContent).toContain("Working ");
 	});
 });
