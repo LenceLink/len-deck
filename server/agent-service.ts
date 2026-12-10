@@ -12743,7 +12743,7 @@ export class ClientSession {
 			const hitEntry = findQueuedEntry(entriesForKind, { id, text, index });
 			if (hitEntry && local.includes(hitEntry.text)) {
 				targetText = hitEntry.text;
-			} else if (typeof index === "number" && Number.isInteger(index) && index >= 0 && index < local.length) {
+			} else if (!text && typeof index === "number" && Number.isInteger(index) && index >= 0 && index < local.length) {
 				targetText = local[index]!;
 			} else {
 				const parsedTarget = splitQuotedPrompt(text).text.trim();
@@ -12924,7 +12924,7 @@ export class ClientSession {
 			const hitEntry = findQueuedEntry(entriesBefore, { id, text, index });
 			if (hitEntry && local.includes(hitEntry.text)) {
 				targetText = hitEntry.text;
-			} else if (typeof index === "number" && Number.isInteger(index) && index >= 0 && index < local.length) {
+			} else if (!text && typeof index === "number" && Number.isInteger(index) && index >= 0 && index < local.length) {
 				targetText = local[index]!;
 			} else {
 				const parsedTarget = splitQuotedPrompt(text).text.trim();
