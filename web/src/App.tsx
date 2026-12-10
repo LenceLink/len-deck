@@ -47,7 +47,6 @@ const WorktreeView = lazyWithChunkRecovery(() =>
 	import("./components/WorktreeBanner").then((m) => ({ default: m.WorktreeView })),
 );
 import { FiRefreshCw, FiFeather, FiChevronDown, FiChevronUp } from "react-icons/fi";
-import { useOverlayZIndex } from "./overlay-stack";
 import { registerQueueRemoveAck } from "./queue-remove-ack";
 import { useHasMessages } from "./messages-store";
 import { FooterBar } from "./components/FooterBar";
@@ -69,25 +68,16 @@ const DeviceCenter = lazy(() => import("./components/DeviceCenter").then((m) => 
 const CanvasStudio = lazy(() => import("./components/canvas/CanvasStudio").then((m) => ({ default: m.CanvasStudio })));
 import { PluginView } from "./components/PluginView";
 import { PluginViewFallback } from "./components/PluginViewFallback";
-import { triggerPluginUiAction } from "./plugin-host";
-import { useAppPluginEvents } from "./hooks/useAppPluginEvents";
-import { useAppPluginHost } from "./hooks/useAppPluginHost";
-import {
-	buildUiSlots,
-	withPluginViewItems,
-	HIDDEN_FROM_LAYOUT_ITEM_IDS,
-	type UiDiagnostic,
-	type UiSlotEntry,
-} from "./ui-slots";
+import { useAppPluginRuntime } from "./hooks/useAppPluginRuntime";
+import { useAppUiSlots } from "./hooks/useAppUiSlots";
+import { HIDDEN_FROM_LAYOUT_ITEM_IDS, type UiSlotEntry } from "./ui-slots";
 import { renderSlotToolbar } from "./slot-toolbar";
 import { ContextMenu } from "./components/ContextMenu";
 const IconEditor = lazy(() => import("./components/IconEditor").then((m) => ({ default: m.IconEditor })));
-import { ensurePluginViewLoaded } from "./plugin-loader";
 import { focusComposer } from "./composer-bridge";
 import { appendDraftAttachments } from "./composer-draft";
 import { splitQuotedPrompt } from "../../server/text-quote.js";
 const PluginPage = lazy(() => import("./components/PluginPage").then((m) => ({ default: m.PluginPage })));
-import { isMessageBeforeCompaction, openRollbackDialog } from "./rollback-state";
 
 const NativeCliCreateModal = lazy(() =>
 	import("./components/NativeCliCreateModal").then((m) => ({ default: m.NativeCliCreateModal })),
@@ -441,103 +431,33 @@ export function App() {
 			pendingWorktreeSwitch.current = null;
 		}
 	}, [chat.state?.cwd, chat.state?.worktree?.currentPath, view]);
-	const enabledPlugins = useMemo(
-		() => chat.plugins.filter((p) => !chat.settings?.disabledPlugins?.includes(p.id)),
-		[chat.plugins, chat.settings?.disabledPlugins],
-	);
-	const [uiSlots, uiDiagnostics] = useMemo(() => {
-		const diagnostics: UiDiagnostic[] = [];
-		const slots = buildUiSlots(withPluginViewItems(chat.plugins), {
-			locale,
-			t: (key: string) => t(key as Parameters<typeof t>[0]),
-			disabledPlugins: chat.settings?.disabledPlugins ?? [],
-			layout: chat.settings?.uiLayout,
-			diagnostics,
-		});
-		return [slots, diagnostics] as const;
-	}, [chat.plugins, chat.settings?.disabledPlugins, chat.settings?.uiLayout, locale, t]);
-
-	const lastUiDiagFingerprintRef = useRef("");
-	useEffect(() => {
-		const fp = uiDiagnostics.map((d) => `${d.level}:${d.pluginId ?? ""}:${d.entryId ?? ""}:${d.message}`).join("\n");
-		if (fp === lastUiDiagFingerprintRef.current) return;
-		lastUiDiagFingerprintRef.current = fp;
-		for (const d of uiDiagnostics) {
-			const prefix = `[ui-slot] ${d.pluginId ? `[${d.pluginId}] ` : ""}`;
-			if (d.level === "error") {
-				console.error(`${prefix}${d.message}`);
-			} else if (d.level === "warn") {
-				console.warn(`${prefix}${d.message}`);
-			} else {
-				console.debug(`${prefix}${d.message}`);
-			}
-		}
-	}, [uiDiagnostics]);
-	const uiPrimary = useMemo(() => uiSlots["topbar.primary"].filter((e) => !e.hidden), [uiSlots]);
-	const uiOverflow = useMemo(
-		() => [...uiSlots["topbar.primary"].filter((e) => e.hidden), ...uiSlots["topbar.overflow"]],
-		[uiSlots],
-	);
-	const uiLeftSessions = useMemo(() => uiSlots["leftpanel.sessions"].filter((e) => !e.hidden), [uiSlots]);
-	const uiLeftProjectsActions = useMemo(
-		() => uiSlots["leftpanel.projects.actions"].filter((e) => !e.hidden),
-		[uiSlots],
-	);
-	const uiLeftProject = useMemo(() => uiSlots["leftpanel.project"].filter((e) => !e.hidden), [uiSlots]);
-	const uiLeftSections = uiSlots["leftpanel.sections"];
-	const uiLeftRunning = useMemo(() => uiSlots["leftpanel.running"].filter((e) => !e.hidden), [uiSlots]);
-	const uiLeftHistory = useMemo(() => uiSlots["leftpanel.history"].filter((e) => !e.hidden), [uiSlots]);
-	const uiTerminalToolbar = useMemo(() => uiSlots["terminal.toolbar"].filter((e) => !e.hidden), [uiSlots]);
-	const uiScmToolbar = useMemo(() => uiSlots["scm.toolbar"].filter((e) => !e.hidden), [uiSlots]);
-	const uiGoalbarActions = useMemo(() => uiSlots["goalbar.actions"].filter((e) => !e.hidden), [uiSlots]);
-	const uiChatHeader = useMemo(() => uiSlots["chat.header"].filter((e) => !e.hidden), [uiSlots]);
-	const uiChatEmpty = useMemo(() => uiSlots["chat.empty"].filter((e) => !e.hidden), [uiSlots]);
-	const uiFilePreviewToolbar = useMemo(() => uiSlots["file.preview.toolbar"].filter((e) => !e.hidden), [uiSlots]);
+	// UI 槽位领域：槽位表 / 各区域投影 / 槽位点击统一由 useAppUiSlots 编排。
+	const {
+		uiSlots,
+		uiPrimary,
+		uiOverflow,
+		uiLeftSessions,
+		uiLeftProjectsActions,
+		uiLeftProject,
+		uiLeftSections,
+		uiLeftRunning,
+		uiLeftHistory,
+		uiTerminalToolbar,
+		uiScmToolbar,
+		uiGoalbarActions,
+		uiChatHeader,
+		uiChatEmpty,
+		uiFilePreviewToolbar,
+		uiNoticeActions,
+		uiSidebarLeft,
+		uiSidebarRight,
+		onUiAction,
+		onPluginRunningAction,
+	} = useAppUiSlots({ chat, locale, t, send, setView, pushNotice });
 	const presetNames = useMemo(
 		() => Object.fromEntries((chat.dshPresets?.presets ?? []).map((p) => [p.id, presetText(p, locale, t).name])),
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 		[chat.dshPresets, locale],
-	);
-	const uiNoticeActions = useMemo(() => uiSlots["notice.actions"].filter((e) => !e.hidden), [uiSlots]);
-	const uiSidebarLeft = useMemo(() => uiSlots["sidebar.left"] ?? [], [uiSlots]);
-	const uiSidebarRight = useMemo(() => uiSlots["sidebar.right"] ?? [], [uiSlots]);
-	const onUiAction = useCallback(
-		(item: UiSlotEntry, value?: string, target?: { id: string; kind?: string; label?: string }) => {
-			if (item.id === "host:msg-fork") {
-				if (target?.id) {
-					send({ type: "fork_session", messageId: target.id, position: "before" });
-				}
-				return;
-			}
-			if (item.id === "host:msg-rollback") {
-				if (target?.id) {
-					openRollbackDialog({
-						messageId: target.id,
-						beforeCompaction: isMessageBeforeCompaction(chatRefForPlugins.current.state?.messages, target.id),
-					});
-				}
-				return;
-			}
-			const action = (item.action ?? "").trim();
-			if (item.kind === "view" || ((!action || action === "view") && item.source !== "host")) {
-				setView((item.view ?? `plugin:${item.source.startsWith("plugin:") ? item.source.slice(7) : ""}`) as ViewName);
-				return;
-			}
-			if (!action) return;
-			const pluginId = item.source.startsWith("plugin:") ? item.source.slice(7) : "";
-			void triggerPluginUiAction(pluginId, action, item.id, {
-				...(value !== undefined ? { value } : {}),
-				...(target !== undefined ? { target } : {}),
-				loadBundle: async (pid) => {
-					const info = chatRefForPlugins.current.plugins.find((x) => x.id === pid);
-					if (!info) return false;
-					return ensurePluginViewLoaded(info, chatRefForPlugins.current.pluginsEpoch);
-				},
-			}).then((handled) => {
-				if (!handled) pushNotice("info", t("pluginUiNoHandler"));
-			});
-		},
-		[t, pushNotice],
 	);
 	const renderLeftPluginSectionBody = useCallback(
 		(entry: UiSlotEntry) => {
@@ -551,25 +471,6 @@ export function App() {
 		},
 		[chat.plugins, chat.pluginsEpoch, send],
 	);
-	const onPluginRunningAction = useCallback(
-		(group: { pluginId: string }, item: { id: string; title: string; action?: string }) => {
-			if (!item.action) return;
-			void triggerPluginUiAction(group.pluginId, item.action, item.id, {
-				target: { id: item.id, kind: "plugin-running", label: item.title },
-				loadBundle: async (pid) => {
-					const info = chatRefForPlugins.current.plugins.find((x) => x.id === pid);
-					if (!info) return false;
-					return ensurePluginViewLoaded(info, chatRefForPlugins.current.pluginsEpoch);
-				},
-			}).then((handled) => {
-				if (!handled) pushNotice("info", t("pluginUiNoHandler"));
-			});
-		},
-		[t, pushNotice],
-	);
-	// 插件宿主 API 之外（onUiAction / onPluginRunningAction）仍需同步读取最新 chat 快照
-	const chatRefForPlugins = useRef(chat);
-	chatRefForPlugins.current = chat;
 	const unreadConvKeys = useUnreadConversationKeys();
 	useEffect(() => {
 		if (!pageDeviceId()) return;
@@ -590,30 +491,10 @@ export function App() {
 				: null,
 		[transitionKind, transitionTarget, transitionProgress],
 	);
-	const [pluginPathConfirm, setPluginPathConfirm] = useState<{ path: string; resolve: (ok: boolean) => void } | null>(
-		null,
-	);
-	const pluginPathConfirmRef = useRef<typeof pluginPathConfirm>(null);
-	const [pluginDialog, setPluginDialog] = useState<{
-		kind: "select" | "confirm" | "input";
-		title: string;
-		options?: { label: string; description?: string }[];
-		multi?: boolean;
-		placeholder?: string;
-		initial?: string;
-		resolve: (v: any) => void;
-	} | null>(null);
-	const pluginDialogRef = useRef<typeof pluginDialog>(null);
-	const [pluginDialogSel, setPluginDialogSel] = useState<number[]>([]);
-	const [pluginDialogInput, setPluginDialogInput] = useState("");
-	const [pluginNotify, setPluginNotify] = useState<{
-		text: string;
-		actions: { id: string; label: string }[];
-		resolve: (v: string | null) => void;
-	} | null>(null);
-	const pluginNotifyRef = useRef<typeof pluginNotify>(null);
-	// 插件视图 / Host API / OCR 安装器等宿主副作用（状态由 hook 持有，挂起态 ref/setter 从这里注入）
+	// 插件运行态领域：视图 / 宿主 API / 弹窗 / 目录与模型选择器 / 路径与权限请求统一由 useAppPluginRuntime 编排。
+	const { themes, theme, switchTheme, reloadThemes } = useTheme();
 	const {
+		enabledPlugins,
 		pluginViews,
 		failedPluginViews,
 		setOpenModalId,
@@ -623,38 +504,35 @@ export function App() {
 		setPluginDirPicker,
 		pluginModelPicker,
 		setPluginModelPicker,
-	} = useAppPluginHost({
+		pluginPathConfirm,
+		setPluginPathConfirm,
+		pluginPathConfirmRef,
+		pluginDialog,
+		setPluginDialog,
+		pluginDialogRef,
+		pluginDialogSel,
+		setPluginDialogSel,
+		pluginDialogInput,
+		setPluginDialogInput,
+		pluginNotify,
+		setPluginNotify,
+		pluginNotifyRef,
+		answerPathRequest,
+		pendingPathRequest,
+		answerPermRequest,
+		pendingPermRequest,
+		permOverlayZIndex,
+	} = useAppPluginRuntime({
 		chat,
 		send,
 		t,
 		locale,
 		setView,
-		enabledPlugins,
 		uiSlots,
 		pushNotice,
-		pluginPathConfirmRef,
-		setPluginPathConfirm,
-		pluginDialogRef,
-		setPluginDialog,
-		setPluginDialogSel,
-		setPluginDialogInput,
-		pluginNotifyRef,
-		setPluginNotify,
+		theme,
+		view,
 	});
-	const [answeredPathRequests, setAnsweredPathRequests] = useState<Set<string>>(() => new Set());
-	const answerPathRequest = (id: string, ok: boolean) => {
-		send({ type: "plugin_path_response", id, ok });
-		setAnsweredPathRequests((prev) => new Set(prev).add(id));
-	};
-	const pendingPathRequest = chat.pathRequests.find((r) => !answeredPathRequests.has(r.id)) ?? null;
-	const [answeredPermRequests, setAnsweredPermRequests] = useState<Set<string>>(() => new Set());
-	const answerPermRequest = (id: string, ok: boolean, remember = false) => {
-		send({ type: "plugin_permission_response", id, ok, ...(remember ? { remember: true } : {}) });
-		setAnsweredPermRequests((prev) => new Set(prev).add(id));
-	};
-	const pendingPermRequest = chat.permRequests.find((r) => !answeredPermRequests.has(r.id)) ?? null;
-	// 插件授权/路径请求是打断式浮层：层级跟着叠栈走，才能盖住已打开的预览/详情
-	const permOverlayZIndex = useOverlayZIndex(!!(pendingPermRequest || pendingPathRequest || pluginPathConfirm));
 	const wide = useWideChat();
 	const hideModelRow = useHideModelRow();
 	const hasMessages = useHasMessages(
@@ -678,21 +556,7 @@ export function App() {
 	// Ctrl+K / Cmd+K opens global search (also reachable via the topbar button).
 	const [sound, setSound] = useState<SoundSettings>(loadSoundSettings);
 	const [tts, setTts] = useState<TtsSettings>(loadTtsSettings);
-	const { themes, theme, switchTheme, reloadThemes } = useTheme();
 	useWallpaperEffect();
-	useAppPluginEvents({
-		theme,
-		locale,
-		view,
-		modelProvider: chat.state?.model?.provider,
-		modelId: chat.state?.model?.id,
-		pluginDialog,
-		pluginDialogRef,
-		setPluginDialog,
-		pluginNotify,
-		pluginNotifyRef,
-		setPluginNotify,
-	});
 
 	useChatSideEffects({
 		isStreaming: chat.state?.isStreaming,
