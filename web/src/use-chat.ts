@@ -206,9 +206,12 @@ export function useChat() {
 	useEffect(() => {
 		if (!chat.transition) return;
 		if (chat.transition.phase === "done" || chat.transition.phase === "error") {
-			// 内存里切换会话几十毫秒就结束，按结束时刻立刻清除会让动画只闪一帧；
-			// 统一补足到最短可见时长，快慢只影响进度爬升的速度（见 transition-timing）。
+			// 极快切换（未到显示阈值）直接立即清除；已浮现则补足最短可见时长（见 transition-timing）。
 			const wait = transitionClearDelay(Date.now(), chat.transition.startedAt);
+			if (wait <= 0) {
+				dispatch({ type: "transition_clear" });
+				return;
+			}
 			const timer = setTimeout(() => dispatch({ type: "transition_clear" }), wait);
 			return () => clearTimeout(timer);
 		}
@@ -226,9 +229,12 @@ export function useChat() {
 					(normSid && (normSid.includes(normTarget) || normTarget.includes(normSid))) ||
 					(normFile && (normFile.includes(normTarget) || normTarget.includes(normFile))))
 			) {
-				// 内存里切换会话时快照先于 done 到达（目标 state 已就位），这里若立即清除，
-				// 动画同样会被抢掉；与 done 一致补足最短可见时长，随后的 done 再把进度推到 100%。
+				// 内存里切换会话时快照先于 done 到达：未到显示阈值直接立即清除，已浮现则补足最短可见时长。
 				const wait = transitionClearDelay(Date.now(), chat.transition.startedAt);
+				if (wait <= 0) {
+					dispatch({ type: "transition_clear" });
+					return;
+				}
 				const timer = setTimeout(() => dispatch({ type: "transition_clear" }), wait);
 				return () => clearTimeout(timer);
 			}

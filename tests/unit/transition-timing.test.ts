@@ -1,35 +1,41 @@
 import { describe, expect, it } from "vitest";
+import {
+	MIN_TRANSITION_VISIBLE_MS,
+	TRANSITION_SHOW_DELAY_MS,
+	TRANSITION_TAIL_MS,
+	transitionClearDelay,
+} from "../../web/src/transition-timing";
 
-import { MIN_TRANSITION_VISIBLE_MS, TRANSITION_TAIL_MS, transitionClearDelay } from "../../web/src/transition-timing";
-
-describe("过渡浮层最短可见时长", () => {
-	it("内存里秒回 done：补足到最短可见时长，动画不会一闪而过", () => {
-		const startedAt = 1_000_000;
-		// 服务端复用已打开的对话，30ms 就回了 done
-		const wait = transitionClearDelay(startedAt + 30, startedAt);
-		expect(wait).toBe(MIN_TRANSITION_VISIBLE_MS - 30);
-		// 总可见时长恰好是最短可见时长
-		expect(30 + wait).toBe(MIN_TRANSITION_VISIBLE_MS);
+describe("transitionClearDelay", () => {
+	it("未达到显示延迟阈值时直接返回 0（快切零闪屏、零拖尾）", () => {
+		const startedAt = 1_000;
+		expect(transitionClearDelay(startedAt, startedAt)).toBe(0);
+		expect(transitionClearDelay(startedAt + 30, startedAt)).toBe(0);
+		expect(transitionClearDelay(startedAt + TRANSITION_SHOW_DELAY_MS - 1, startedAt)).toBe(0);
 	});
 
-	it("已经停留足够久的磁盘读取：只留收尾停留，不额外拖延", () => {
-		const startedAt = 1_000_000;
-		const wait = transitionClearDelay(startedAt + 3_000, startedAt);
-		expect(wait).toBe(TRANSITION_TAIL_MS);
+	it("浮层刚浮现就结束时补足最短可见时长", () => {
+		const startedAt = 1_000;
+		const elapsed = TRANSITION_SHOW_DELAY_MS + 10;
+		const wait = transitionClearDelay(startedAt + elapsed, startedAt);
+		expect(wait).toBe(MIN_TRANSITION_VISIBLE_MS - 10);
+		expect(elapsed + wait).toBe(TRANSITION_SHOW_DELAY_MS + MIN_TRANSITION_VISIBLE_MS);
 	});
 
-	it("恰好用满最短可见时长时只留收尾停留", () => {
-		const startedAt = 1_000_000;
-		expect(transitionClearDelay(startedAt + MIN_TRANSITION_VISIBLE_MS, startedAt)).toBe(TRANSITION_TAIL_MS);
+	it("已经展示足够久时只保留收尾停留", () => {
+		const startedAt = 1_000;
+		expect(transitionClearDelay(startedAt + 1_000, startedAt)).toBe(TRANSITION_TAIL_MS);
+		expect(transitionClearDelay(startedAt + TRANSITION_SHOW_DELAY_MS + MIN_TRANSITION_VISIBLE_MS, startedAt)).toBe(
+			TRANSITION_TAIL_MS,
+		);
 	});
 
-	it("缺少 startedAt 时按已停留足够久处理，不会卡住浮层", () => {
+	it("缺少 startedAt 时只保留收尾停留", () => {
 		expect(transitionClearDelay(5_000, undefined)).toBe(TRANSITION_TAIL_MS);
 	});
 
-	it("时钟回拨（now 早于 startedAt）不会算出超长等待", () => {
-		const startedAt = 1_000_000;
-		const wait = transitionClearDelay(startedAt - 500, startedAt);
-		expect(wait).toBe(MIN_TRANSITION_VISIBLE_MS);
+	it("时钟倒拨时不返回负数，按未达到显示阈值处理返回 0", () => {
+		const startedAt = 5_000;
+		expect(transitionClearDelay(4_500, startedAt)).toBe(0);
 	});
 });
