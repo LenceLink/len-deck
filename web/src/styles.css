@@ -10870,6 +10870,34 @@
 		margin-left: auto;
 	}
 
+	.msg-time-btn {
+		background: transparent;
+		border: none;
+		padding: 0;
+		font-family: inherit;
+		line-height: inherit;
+		cursor: pointer;
+		border-radius: 4px;
+	}
+
+	.msg-time-btn:hover {
+		color: var(--text-muted);
+	}
+
+	.msg-time-popover {
+		position: fixed;
+		padding: 6px 10px;
+		border-radius: 8px;
+		background: var(--bg-elevated, var(--surface));
+		border: 1px solid var(--border);
+		box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+		color: var(--text);
+		font-size: calc(12px * var(--ui-font-scale, 1));
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+		user-select: text;
+	}
+
 	.main.hide-model-row .msg-model {
 		display: none;
 	}

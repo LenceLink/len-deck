@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { FiArchive, FiBookOpen, FiCheckCircle, FiChevronDown, FiChevronRight, FiCopy } from "react-icons/fi";
 import type {
 	ToolStatus,
@@ -22,6 +23,7 @@ import type { SkillBlock } from "../skill-block";
 import { openImageLightbox } from "../image-lightbox-bridge";
 import { useCopyFeedback } from "../use-copy-feedback";
 import type { UiSlotEntry } from "../ui-slots";
+import { useOverlayZIndex } from "../overlay-stack";
 
 const INLINE_MARKER_TOKEN_RE = /\[\[\s*([A-Za-z][A-Za-z0-9_-]*)\s*:\s*([A-Za-z][A-Za-z0-9_-]*)\s*:(.*?)\s*\]\]/g;
 const BUILTIN_INLINE_MARKER_TOOLS: ReadonlySet<string> = new Set([
@@ -171,6 +173,95 @@ export function formatTime(ts: number): string {
 	const mm = String(d.getMinutes()).padStart(2, "0");
 	const ss = String(d.getSeconds()).padStart(2, "0");
 	return `${hh}:${mm}:${ss}`;
+}
+
+const WEEKDAYS_ZH = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"] as const;
+
+/** 完整日期时间（含年月日、星期几、时分秒），供点击消息时间弹窗展示 */
+export function formatFullDateTime(ts: number): string {
+	const d = new Date(ts);
+	const y = d.getFullYear();
+	const m = String(d.getMonth() + 1).padStart(2, "0");
+	const day = String(d.getDate()).padStart(2, "0");
+	const w = WEEKDAYS_ZH[d.getDay()];
+	return `${y}-${m}-${day} ${w} ${formatTime(ts)}`;
+}
+
+/** 可点击的消息头时间：点击弹出完整年月日、星期几与时间 */
+export function MessageTime({ timestamp }: { timestamp: number }) {
+	const [open, setOpen] = useState(false);
+	const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+	const btnRef = useRef<HTMLButtonElement | null>(null);
+	const popRef = useRef<HTMLDivElement | null>(null);
+	const zIndex = useOverlayZIndex(open);
+	const fullText = useMemo(() => formatFullDateTime(timestamp), [timestamp]);
+
+	const updatePos = useCallback(() => {
+		const rect = btnRef.current?.getBoundingClientRect();
+		if (!rect) return;
+		const popW = popRef.current?.offsetWidth ?? 210;
+		const left = Math.max(8, Math.min(rect.right - popW, window.innerWidth - popW - 8));
+		const top = rect.bottom + 6 + 34 > window.innerHeight ? Math.max(8, rect.top - 36) : rect.bottom + 6;
+		setPos({ top, left });
+	}, []);
+
+	useLayoutEffect(() => {
+		if (!open) return;
+		updatePos();
+	}, [open, updatePos]);
+
+	useEffect(() => {
+		if (!open) return;
+		const onDown = (e: PointerEvent) => {
+			const target = e.target as Node | null;
+			if (btnRef.current?.contains(target) || popRef.current?.contains(target)) return;
+			setOpen(false);
+		};
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key === "Escape") setOpen(false);
+		};
+		document.addEventListener("pointerdown", onDown, true);
+		document.addEventListener("keydown", onKey);
+		window.addEventListener("resize", updatePos);
+		window.addEventListener("scroll", updatePos, true);
+		return () => {
+			document.removeEventListener("pointerdown", onDown, true);
+			document.removeEventListener("keydown", onKey);
+			window.removeEventListener("resize", updatePos);
+			window.removeEventListener("scroll", updatePos, true);
+		};
+	}, [open, updatePos]);
+
+	return (
+		<>
+			<button
+				ref={btnRef}
+				type="button"
+				className="msg-time msg-time-btn"
+				title={fullText}
+				aria-expanded={open}
+				onClick={(e) => {
+					e.stopPropagation();
+					setOpen((v) => !v);
+				}}
+			>
+				{formatTime(timestamp)}
+			</button>
+			{open &&
+				createPortal(
+					<div
+						ref={popRef}
+						role="dialog"
+						className="msg-time-popover"
+						style={{ top: pos?.top ?? -9999, left: pos?.left ?? -9999, zIndex }}
+						onClick={(e) => e.stopPropagation()}
+					>
+						{fullText}
+					</div>,
+					document.body,
+				)}
+		</>
+	);
 }
 
 /** 压缩历史流中单条消息的渲染入口：由 Message.tsx 注入，避免子模块反向引用入口组件 */

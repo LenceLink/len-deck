@@ -52,6 +52,7 @@ import {
 	asText,
 	parseCollabMessage,
 	formatTime,
+	MessageTime,
 	Block,
 	SkillCard,
 	type CompactedHistoryMessageRenderer,
@@ -1098,7 +1099,7 @@ export const Message = memo(function Message({
 				{(message.model || (streaming && message.role === "assistant" ? fallbackModel : null)) && (
 					<span className="msg-model">{message.model || fallbackModel}</span>
 				)}
-				{message.timestamp && <span className="msg-time">{formatTime(message.timestamp)}</span>}
+				{message.timestamp && <MessageTime timestamp={message.timestamp} />}
 				{qnIndex !== undefined && onJump && (
 					<button
 						type="button"
@@ -1564,6 +1565,7 @@ export {
 	asBash,
 	parseCollabMessage,
 	formatTime,
+	MessageTime,
 } from "./MessageContentBlock";
 export type { CollabMeta } from "./MessageContentBlock";
 

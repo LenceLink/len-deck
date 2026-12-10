@@ -24,6 +24,7 @@ import { appSend } from "../app-globals";
 import {
 	asText,
 	formatTime,
+	MessageTime,
 	CompactedHistoryStream,
 	type CompactedHistoryMessageRenderer,
 } from "./MessageContentBlock";
@@ -477,7 +478,7 @@ export function CompactionCard({
 		<div className="msg msg-compactionSummary" data-role={message.role} data-msg-id={message.id}>
 			<div className="msg-meta">
 				<span className="msg-role">{t("role.compaction")}</span>
-				{message.timestamp && <span className="msg-time">{formatTime(message.timestamp)}</span>}
+				{message.timestamp && <MessageTime timestamp={message.timestamp} />}
 			</div>
 			<div className={`compaction-card${expanded ? " expanded" : ""}`}>
 				<CollapsibleHead
