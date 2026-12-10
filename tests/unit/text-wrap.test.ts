@@ -149,8 +149,9 @@ describe("长 token 断行口径（窄屏横向溢出体检）", () => {
 
 		const table = bodyOf(".msg-text .md-table-wrap > table");
 		expect(table, ".msg-text .md-table-wrap > table 缺稳定布局声明").not.toBe("");
-		expect(/table-layout\s*:\s*fixed/.test(table), "表格必须固定列宽，避免流式内容导致列宽/表宽跳动").toBe(true);
+		expect(/display\s*:\s*block/.test(table), "表格不能再使用 display:block，否则内部匿名表格会按内容收缩").toBe(false);
 		expect(/width\s*:\s*100%/.test(table), "表格需占满容器宽度，避免流式过程中宽度增长").toBe(true);
+		expect(/min-width\s*:/.test(table), "表格缺窄屏最小宽度保护").toBe(true);
 	});
 
 	it("行内 pre 文本（工具参数/工具输出/终端输出/裸 pre）自己横向滚动，不外溢", () => {

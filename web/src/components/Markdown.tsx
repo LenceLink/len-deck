@@ -392,7 +392,7 @@ function MdImage({ node: _node, src, alt, ...rest }: JSX.IntrinsicElements["img"
 	);
 }
 
-/** 统计表格首行的列数（用于窄屏按列数给表格设置最小宽度，避免固定布局把列压得过窄） */
+/** 统计表格首行的列数（用于窄屏按列数给表格设置最小宽度，避免自动布局把多列表格压得过窄） */
 function countTableColumns(children: ReactNode): number {
 	let count = 0;
 	const visit = (nodes: ReactNode): boolean => {
