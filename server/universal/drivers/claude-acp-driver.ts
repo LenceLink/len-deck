@@ -454,7 +454,7 @@ export class ClaudeAcpDriver extends AcpAgentDriver {
 			inclusive?: boolean;
 		},
 	): Promise<{ ok: boolean; reason?: string }> {
-		const res = revertClaudeSessionJsonl(sessionId, this.cwd, {
+		const res = await revertClaudeSessionJsonl(sessionId, this.cwd, {
 			userTurnIndex: options.userTurnIndex,
 			messageText: options.messageText,
 			inclusive: options.inclusive,

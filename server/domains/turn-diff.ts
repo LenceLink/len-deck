@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { readdir, stat, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -74,10 +75,57 @@ async function gitExec(cwd: string, args: string[], envExtra?: Record<string, st
 	return stdout;
 }
 
+const TURN_IDX_PREFIX = "pi-web-turn-idx-";
+const TURN_IDX_STALE_MS = 60 * 60 * 1000;
+let staleIndexCleaned = false;
+
+function isPidDead(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return false;
+	} catch (err) {
+		return (err as NodeJS.ErrnoException)?.code === "ESRCH";
+	}
+}
+
+/**
+ * 异步清理异常终止遗留在临时目录中的 pi-web-turn-idx-* 临时 git index 文件。
+ * 仅清理非当前进程且对应 PID 已退出或 mtime 超过 maxAgeMs 的文件。
+ */
+export async function cleanupStaleTurnDiffIndexes(dir = tmpdir(), maxAgeMs = TURN_IDX_STALE_MS): Promise<number> {
+	let removed = 0;
+	let entries: string[];
+	try {
+		entries = await readdir(dir);
+	} catch {
+		return 0;
+	}
+	const now = Date.now();
+	for (const name of entries) {
+		if (!name.startsWith(TURN_IDX_PREFIX)) continue;
+		const pidMatch = /^pi-web-turn-idx-(\d+)-/.exec(name);
+		const pid = pidMatch ? Number(pidMatch[1]) : NaN;
+		if (pid === process.pid) continue;
+		const fullPath = join(dir, name);
+		try {
+			const shouldRemove =
+				(Number.isInteger(pid) && pid > 0 && isPidDead(pid)) || now - (await stat(fullPath)).mtimeMs > maxAgeMs;
+			if (!shouldRemove) continue;
+			await unlink(fullPath);
+			removed++;
+		} catch {}
+	}
+	return removed;
+}
+
 async function captureGitTree(gitRoot: string): Promise<string | null> {
+	if (!staleIndexCleaned) {
+		staleIndexCleaned = true;
+		void cleanupStaleTurnDiffIndexes().catch(() => {});
+	}
 	const tmpIndex = join(
 		tmpdir(),
-		`pi-web-turn-idx-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+		`${TURN_IDX_PREFIX}${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 	);
 	try {
 		const env = { GIT_INDEX_FILE: tmpIndex };

@@ -33,10 +33,22 @@ describe("claude-session-jsonl", () => {
 			{ type: "user", isMeta: true, message: { role: "user", content: "meta init" } },
 			{ type: "user", uuid: "u0", message: { role: "user", content: [{ type: "text", text: "第一轮问题" }] } },
 			{ type: "assistant", uuid: "a0", message: { role: "assistant", content: [{ type: "tool_use", id: "t1" }] } },
-			{ type: "user", uuid: "tr0", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] } },
-			{ type: "assistant", uuid: "a0-end", message: { role: "assistant", content: [{ type: "text", text: "第一轮回答" }] } },
+			{
+				type: "user",
+				uuid: "tr0",
+				message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] },
+			},
+			{
+				type: "assistant",
+				uuid: "a0-end",
+				message: { role: "assistant", content: [{ type: "text", text: "第一轮回答" }] },
+			},
 			{ type: "user", uuid: "u1", message: { role: "user", content: [{ type: "text", text: "第二轮问题" }] } },
-			{ type: "assistant", uuid: "a1", message: { role: "assistant", content: [{ type: "text", text: "第二轮回答" }] } },
+			{
+				type: "assistant",
+				uuid: "a1",
+				message: { role: "assistant", content: [{ type: "text", text: "第二轮回答" }] },
+			},
 			{ type: "last-prompt", lastPrompt: "第二轮问题" },
 		];
 		fs.writeFileSync(filePath, records.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
@@ -49,9 +61,9 @@ describe("claude-session-jsonl", () => {
 		expect(findClaudeSessionJsonlPath(sessionId, cwd, projectsDir)).toBe(fallbackPath);
 	});
 
-	it("truncates before target user turn when inclusive is false (ignoring meta and tool_result)", () => {
+	it("truncates before target user turn when inclusive is false (ignoring meta and tool_result)", async () => {
 		const filePath = writeSampleSession();
-		const res = revertClaudeSessionJsonl(sessionId, cwd, {
+		const res = await revertClaudeSessionJsonl(sessionId, cwd, {
 			userTurnIndex: 1,
 			messageText: "第二轮问题",
 			inclusive: false,
@@ -61,13 +73,17 @@ describe("claude-session-jsonl", () => {
 		expect(res.keptLines).toBe(6);
 		expect(res.removedLines).toBe(3);
 
-		const lines = fs.readFileSync(filePath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+		const lines = fs
+			.readFileSync(filePath, "utf8")
+			.trim()
+			.split("\n")
+			.map((l) => JSON.parse(l));
 		expect(lines.map((l) => l.uuid)).toEqual([undefined, undefined, "u0", "a0", "tr0", "a0-end"]);
 	});
 
-	it("keeps target user turn and drops subsequent assistant turns when inclusive is true", () => {
+	it("keeps target user turn and drops subsequent assistant turns when inclusive is true", async () => {
 		const filePath = writeSampleSession();
-		const res = revertClaudeSessionJsonl(sessionId, cwd, {
+		const res = await revertClaudeSessionJsonl(sessionId, cwd, {
 			userTurnIndex: 1,
 			messageText: "第二轮问题",
 			inclusive: true,
@@ -76,21 +92,25 @@ describe("claude-session-jsonl", () => {
 		expect(res.ok).toBe(true);
 		expect(res.keptLines).toBe(7);
 
-		const lines = fs.readFileSync(filePath, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+		const lines = fs
+			.readFileSync(filePath, "utf8")
+			.trim()
+			.split("\n")
+			.map((l) => JSON.parse(l));
 		expect(lines[lines.length - 1]?.uuid).toBe("u1");
 	});
 
-	it("fails gracefully on out-of-range turn or missing session file", () => {
+	it("fails gracefully on out-of-range turn or missing session file", async () => {
 		const filePath = writeSampleSession();
 		const before = fs.readFileSync(filePath, "utf8");
-		const badTurn = revertClaudeSessionJsonl(sessionId, cwd, {
+		const badTurn = await revertClaudeSessionJsonl(sessionId, cwd, {
 			userTurnIndex: 5,
 			projectsDir,
 		});
 		expect(badTurn.ok).toBe(false);
 		expect(fs.readFileSync(filePath, "utf8")).toBe(before);
 
-		const missing = revertClaudeSessionJsonl("non-existent-sid", cwd, {
+		const missing = await revertClaudeSessionJsonl("non-existent-sid", cwd, {
 			userTurnIndex: 0,
 			projectsDir,
 		});

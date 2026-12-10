@@ -42,17 +42,11 @@ const ALLOWED: Record<string, number> = {
 
 	// 会话列表水合发生在同步读里（listConversations 仍是同步 API）：
 	// 迁移会让「升级后第一次列表」读不到，需先把列表链改成 async。
-	"server/universal/session-store.ts": 3,
+	"server/universal/session-store.ts": 2,
 
 	// 图片投影链是同步的（serializeMessage 被同步快照构造调用）：
 	// 改成 async 要动整条投影链，属于独立改造。
 	"server/attachment-store.ts": 1,
-
-	// 轮次 diff 是可重建缓存，保存 API 为同步 setter，文件很小；统一走 atomic-file 的同步原子写。
-	"server/domains/turn-diff-store.ts": 1,
-
-	// Claude 会话回滚是同步 API（驱动层 await 外层调用），裁剪后需要原子写回。
-	"server/universal/drivers/claude-session-jsonl.ts": 1,
 };
 
 function walk(dir: string, out: string[] = []): string[] {

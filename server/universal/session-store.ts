@@ -9,6 +9,9 @@ import type { UniversalConversation } from "./universal-types.js";
 const FILE_CACHE_MAX_ENTRIES = 128;
 const FILE_CACHE_MAX_BYTES = 128 * 1024 * 1024;
 
+/** 同进程内已异步触发写入的 legacy 导入标记，避免同 tick 新建 store 实例重复导入。 */
+const legacyImportedMarkers = new Set<string>();
+
 export class UniversalSessionStore {
 	private readonly storageEngine: string;
 	private readonly baseDir: string;
@@ -299,10 +302,14 @@ export class UniversalSessionStore {
 				const dest = this.convPath(cwd, conv.id);
 				if (!conv.engine) {
 					const marker = `${dest}.legacy-imported`;
-					if (existsSync(marker)) continue;
+					if (legacyImportedMarkers.has(marker) || existsSync(marker)) continue;
 					const imported = { ...conv, driverSessionId: undefined };
 					if (!existsSync(dest)) this.saveConversationSync(cwd, imported);
-					if (existsSync(dest)) writeJsonAtomicSync(marker, { imported: true });
+					// marker 仅作存在性标记且当前进程已由 legacyCheckedHashes + legacyImportedMarkers 去重；异步写入不阻塞事件循环，即使写入前崩溃下次重启也可幂等补写。
+					if (existsSync(dest)) {
+						legacyImportedMarkers.add(marker);
+						void writeJsonAtomic(marker, { imported: true }).catch(() => {});
+					}
 					continue;
 				}
 				if (!existsSync(dest)) this.saveConversationSync(cwd, conv);

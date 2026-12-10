@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { writeAtomicSync } from "../../atomic-file.js";
+import { writeAtomic } from "../../atomic-file.js";
 
 export interface ClaudeRevertOptions {
 	userTurnIndex: number;
@@ -106,11 +106,11 @@ function isRealUserTurnRecord(record: Record<string, unknown>): boolean {
  * - inclusive=false: 截断到第 userTurnIndex 条真实用户消息之前（不含该条）。
  * - inclusive=true:  保留第 userTurnIndex 条真实用户消息（含该条），截断其后的助手回复与工具记录。
  */
-export function revertClaudeSessionJsonl(
+export async function revertClaudeSessionJsonl(
 	sessionId: string,
 	cwd: string,
 	options: ClaudeRevertOptions,
-): ClaudeRevertResult {
+): Promise<ClaudeRevertResult> {
 	if (!sessionId) {
 		return { ok: false, reason: "缺少 Claude sessionId" };
 	}
@@ -163,9 +163,10 @@ export function revertClaudeSessionJsonl(
 	const removedLines = lines.length - keptLines.length;
 
 	// 原子写回，避免截断过程中断电或并发导致会话损坏；统一走 atomic-file 的重试与临时文件清理。
+	// 异步写入：会话文件是真值存储，必须等真正落盘才回报成功，但退避等待不能停事件循环（issue #966）。
 	try {
 		const output = keptLines.length > 0 ? `${keptLines.join("\n")}\n` : "";
-		writeAtomicSync(filePath, output);
+		await writeAtomic(filePath, output);
 	} catch (err) {
 		return { ok: false, reason: `写入 Claude 会话文件失败: ${err instanceof Error ? err.message : String(err)}` };
 	}

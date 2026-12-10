@@ -1,9 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+	cleanupStaleTurnDiffIndexes,
 	finalizeTurnDiff,
 	isPotentialFileMutatingTool,
 	recordToolPreEdit,
@@ -12,7 +13,7 @@ import {
 	snapshotTurnDiff,
 	startTurnDiffCapture,
 } from "../../server/domains/turn-diff.js";
-import { loadTurnDiffs, saveTurnDiffs, upsertTurnDiff } from "../../server/domains/turn-diff-store.js";
+import { flushTurnDiffs, loadTurnDiffs, saveTurnDiffs, upsertTurnDiff } from "../../server/domains/turn-diff-store.js";
 import type { UiTurnDiff } from "../../server/protocol.js";
 
 const tempDirs: string[] = [];
@@ -119,7 +120,7 @@ describe("domains/turn-diff 跨引擎实时汇总与撤回", () => {
 		expect(readFileSync(filePath, "utf8")).toBe("line1\n");
 	});
 
-	it("turn-diff-store 支持原子持久化与空列表清理", () => {
+	it("turn-diff-store 支持原子持久化与空列表清理", async () => {
 		const dataDir = makeTempDir("pi-turn-diff-store-");
 		const sample: UiTurnDiff = {
 			turnId: "td-1",
@@ -138,10 +139,18 @@ describe("domains/turn-diff 跨引擎实时汇总与撤回", () => {
 			],
 		};
 		saveTurnDiffs(dataDir, "pi:sess-1", [sample]);
+		await flushTurnDiffs();
 		expect(loadTurnDiffs(dataDir, "pi:sess-1")).toHaveLength(1);
 
 		saveTurnDiffs(dataDir, "pi:sess-1", []);
+		await flushTurnDiffs();
 		expect(loadTurnDiffs(dataDir, "pi:sess-1")).toEqual([]);
+
+		// 写入还在队列里（尚未落盘）时立刻清空：删除必须排在写入之后，旧快照不得把文件重建
+		saveTurnDiffs(dataDir, "pi:sess-1", [sample]);
+		saveTurnDiffs(dataDir, "pi:sess-1", []);
+		await flushTurnDiffs();
+		expect(readdirSync(join(dataDir, "turn-diffs"))).toEqual([]);
 	});
 
 	it("外部 CLI 在 tool_call 到达前已抢先落盘（非 Git 目录）时仍能正确识别新建与编辑并支持撤回", async () => {
@@ -258,5 +267,21 @@ describe("domains/turn-diff 跨引擎实时汇总与撤回", () => {
 		expect(readFileSync(join(repo, "a.txt"), "utf8")).toBe("hello\n");
 		expect(readFileSync(customMd, "utf8")).toBe("# old\n");
 		expect(existsSync(notesMd)).toBe(false);
+	});
+
+	it("cleanupStaleTurnDiffIndexes 仅清理已退出进程的临时 git index，保留本进程与无关文件", async () => {
+		const dir = makeTempDir("pi-turn-idx-clean-");
+		const deadFile = join(dir, "pi-web-turn-idx-999999999-1-abc");
+		const selfFile = join(dir, `pi-web-turn-idx-${process.pid}-1-def`);
+		const otherFile = join(dir, "other-temp-file");
+		writeFileSync(deadFile, "dead", "utf8");
+		writeFileSync(selfFile, "self", "utf8");
+		writeFileSync(otherFile, "other", "utf8");
+
+		const removed = await cleanupStaleTurnDiffIndexes(dir, 60 * 60 * 1000);
+		expect(removed).toBe(1);
+		expect(existsSync(deadFile)).toBe(false);
+		expect(existsSync(selfFile)).toBe(true);
+		expect(existsSync(otherFile)).toBe(true);
 	});
 });

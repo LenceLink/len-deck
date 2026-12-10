@@ -1428,7 +1428,7 @@ export class UniversalSession implements DispatchSession {
 					this.sessionDrafts.delete(targetConv.id);
 					const entry = createQueuedEntry(text, { attachments });
 					this.pushFollowUpQueue(targetConv.id, entry);
-					this.flushSnapshot();
+					this.flushSnapshot(true);
 					this.emitNotice(
 						"info",
 						"已加入排队，将在当前回复生成完成后自动发送",
@@ -2874,7 +2874,7 @@ export class UniversalSession implements DispatchSession {
 			if (isFg) this.streamingMessage = null;
 		}
 
-		if (turn.pendingToolResults.length > 0) {
+		if (turn.pendingToolResults && turn.pendingToolResults.length > 0) {
 			conv.messages.push(...turn.pendingToolResults);
 			turn.pendingToolResults = [];
 			if (isFg) this.pendingToolResults = [];
@@ -3409,7 +3409,7 @@ export class UniversalSession implements DispatchSession {
 				streamMsg.tokensPerSec = Math.round((segOut / (genMs / 1000)) * 10) / 10;
 			}
 			conv.messages.push(streamMsg);
-			if (turn.pendingToolResults.length > 0) {
+			if (turn.pendingToolResults && turn.pendingToolResults.length > 0) {
 				conv.messages.push(...turn.pendingToolResults);
 				turn.pendingToolResults = [];
 			}
@@ -3712,6 +3712,7 @@ export class UniversalSession implements DispatchSession {
 		this.abortPromise = Promise.resolve().then(async () => {
 			this.finalizeTurn(undefined, undefined, { aborted: true, stopReason: "aborted" });
 			await this.driver.abort();
+			await this.store.flush();
 			this.emitNotice("info", "已停止生成", "Generation stopped");
 		});
 		try {

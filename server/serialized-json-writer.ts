@@ -1,3 +1,4 @@
+import { rm } from "node:fs/promises";
 import { writeAtomic } from "./atomic-file.js";
 
 /**
@@ -18,6 +19,11 @@ export interface SerializedJsonWriter {
 	write(data: unknown): void;
 	/** 排队写入并等待它落盘；失败会抛出（真值存储用）。 */
 	writeNow(data: unknown): Promise<void>;
+	/**
+	 * 排队删除文件：与写入共用同一条链，保证「先写的旧快照不会在删除之后复活」。
+	 * 返回即代表已登记，不等待真正 unlink。
+	 */
+	remove(): void;
 	/** 等待队列里所有未完成的写入。 */
 	flush(): Promise<void>;
 	/** 最近一次写入失败的原因；成功后清空。 */
@@ -59,6 +65,22 @@ export function createSerializedJsonWriter(
 		async writeNow(data: unknown): Promise<void> {
 			const snapshot = JSON.stringify(data, null, options.indent ?? 2) + "\n";
 			await enqueue(snapshot);
+		},
+		remove(): void {
+			// 删除同样要排在已登记的写入之后：否则队列里那笔旧快照会把刚删掉的文件重建出来。
+			const run = chain.then(async () => {
+				try {
+					await rm(file, { force: true });
+					lastError = undefined;
+				} catch (error) {
+					lastError = error;
+					throw error;
+				}
+			});
+			chain = run.catch(() => undefined);
+			void run.catch((error: unknown) => {
+				console.error(`[storage] ${label} 删除失败（已排队，后续操作继续尝试）：`, error);
+			});
 		},
 		async flush(): Promise<void> {
 			await chain;

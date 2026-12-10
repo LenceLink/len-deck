@@ -1,10 +1,27 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { writeJsonAtomicSync } from "../atomic-file.js";
+import { createSerializedJsonWriter, type SerializedJsonWriter } from "../serialized-json-writer.js";
 import type { UiTurnDiff } from "../protocol.js";
 
 const MAX_STORED_TURNS = 40;
+
+/**
+ * 每个会话文件一个串行落盘器：同一文件的写入/删除按提交顺序排队，不在调用线程上退避。
+ *
+ * 轮次 diff 是可重建缓存（真值在磁盘文件本身与 git 工作树里），所以用 `write()` 排队即可；
+ * 同步原子写会在 Windows 杀毒占用时阻塞整个事件循环最坏 630ms（issue #966）。
+ */
+const writers = new Map<string, SerializedJsonWriter>();
+
+function writerFor(filePath: string): SerializedJsonWriter {
+	let writer = writers.get(filePath);
+	if (!writer) {
+		writer = createSerializedJsonWriter(filePath, { label: `turn-diffs:${filePath}` });
+		writers.set(filePath, writer);
+	}
+	return writer;
+}
 
 function resolveStorePath(dataDir: string, sessionKey: string): string {
 	const hash = createHash("sha1").update(sessionKey).digest("hex").slice(0, 20);
@@ -35,24 +52,31 @@ export function loadTurnDiffs(dataDir: string, sessionKey: string): UiTurnDiff[]
 }
 
 /**
- * 原子写入指定会话的轮次文件变更列表（仅保留最近 40 轮，空列表则清理磁盘文件）
+ * 原子写入指定会话的轮次文件变更列表（仅保留最近 40 轮，空列表则清理磁盘文件）。
+ *
+ * 落盘排队进行，调用返回不代表已写盘；需要强一致（测试 / 关停前）时 `await flushTurnDiffs()`。
  */
 export function saveTurnDiffs(dataDir: string, sessionKey: string, diffs: UiTurnDiff[]): void {
 	if (!dataDir || !sessionKey) return;
 	const filePath = resolveStorePath(dataDir, sessionKey);
-	try {
-		if (diffs.length === 0) {
-			if (existsSync(filePath)) unlinkSync(filePath);
-			return;
-		}
-		const dir = join(dataDir, "turn-diffs");
-		mkdirSync(dir, { recursive: true });
-		const trimmed = diffs.length > MAX_STORED_TURNS ? diffs.slice(-MAX_STORED_TURNS) : diffs;
-		// 轮次 diff 是可重建缓存，数据量小；保存接口保持同步，统一走 atomic-file 的原子写。
-		writeJsonAtomicSync(filePath, trimmed);
-	} catch {
-		// 持久化失败不影响主对话运行
+	if (diffs.length === 0) {
+		// 已存在排队写入时也要登记删除（文件此时可能还没落盘，只看 existsSync 会漏）
+		const pending = writers.get(filePath);
+		if (pending) pending.remove();
+		else if (existsSync(filePath)) writerFor(filePath).remove();
+		return;
 	}
+	const trimmed = diffs.length > MAX_STORED_TURNS ? diffs.slice(-MAX_STORED_TURNS) : diffs;
+	try {
+		writerFor(filePath).write(trimmed);
+	} catch {
+		// 持久化失败不影响主对话运行（序列化失败也只丢这一笔缓存）
+	}
+}
+
+/** 等待所有轮次 diff 的排队写入/删除落盘（测试与关停路径用）。 */
+export async function flushTurnDiffs(): Promise<void> {
+	await Promise.all([...writers.values()].map((writer) => writer.flush()));
 }
 
 /**

@@ -56,6 +56,7 @@ import {
 } from "./domains/billion-context-proxy.js";
 import { ClientStateStore } from "./client-state.js";
 import { scheduleBackgroundRestartResume } from "./domains/restart-resume.js";
+import { flushTurnDiffs } from "./domains/turn-diff-store.js";
 import { GlobalRunningRegistry } from "./domains/running-registry.js";
 import { UnifiedSessionIndex } from "./unified-sessions.js";
 import { bootstrapUnifiedSessionIndex } from "./unified-sessions-bootstrap.js";
@@ -2169,6 +2170,8 @@ async function shutdown(signal: "SIGINT" | "SIGTERM" = "SIGINT"): Promise<void> 
 		await mcpProjects.dispose();
 		await globalLspPool.shutdownAll();
 		await service.disposeAll();
+		// 轮次 diff 是排队落盘的：进程退出前等它们落地，否则最后几轮的改动卡片会丢（退出后无法重建）
+		await flushTurnDiffs();
 		await stopBillionContextProxy();
 		await mobilePush.dispose();
 		for (const ws of wss.clients) {
