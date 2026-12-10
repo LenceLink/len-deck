@@ -25,6 +25,7 @@ import { attachIntentCwd, noteSent, type PendingCwd } from "./pending-workspace"
 import { recordUserPrompt } from "./conversation-order";
 
 import { initialProviderOAuthState } from "./provider-oauth-state";
+import { transitionClearDelay } from "./transition-timing";
 
 function readUiLocale(): string {
 	return currentUiLocale();
@@ -205,7 +206,10 @@ export function useChat() {
 	useEffect(() => {
 		if (!chat.transition) return;
 		if (chat.transition.phase === "done" || chat.transition.phase === "error") {
-			const timer = setTimeout(() => dispatch({ type: "transition_clear" }), 180);
+			// 内存里切换会话几十毫秒就结束，按结束时刻立刻清除会让动画只闪一帧；
+			// 统一补足到最短可见时长，快慢只影响进度爬升的速度（见 transition-timing）。
+			const wait = transitionClearDelay(Date.now(), chat.transition.startedAt);
+			const timer = setTimeout(() => dispatch({ type: "transition_clear" }), wait);
 			return () => clearTimeout(timer);
 		}
 		const cur = chat.state;
@@ -222,8 +226,11 @@ export function useChat() {
 					(normSid && (normSid.includes(normTarget) || normTarget.includes(normSid))) ||
 					(normFile && (normFile.includes(normTarget) || normTarget.includes(normFile))))
 			) {
-				dispatch({ type: "transition_clear" });
-				return;
+				// 内存里切换会话时快照先于 done 到达（目标 state 已就位），这里若立即清除，
+				// 动画同样会被抢掉；与 done 一致补足最短可见时长，随后的 done 再把进度推到 100%。
+				const wait = transitionClearDelay(Date.now(), chat.transition.startedAt);
+				const timer = setTimeout(() => dispatch({ type: "transition_clear" }), wait);
+				return () => clearTimeout(timer);
 			}
 		}
 		const iv = setInterval(() => {

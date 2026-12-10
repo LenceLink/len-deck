@@ -1,16 +1,29 @@
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
+import { transformSync } from "esbuild";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { notifySessionSwitch, registerSessionSwitchSink, resetComposerSinks } from "../../web/src/composer-bridge";
+
+/**
+ * 从 `use-chat.ts` 切出来的片段仍是 TypeScript（`(s?: string)`、`let x: string | undefined`），
+ * 直接丢给 `vm` 会抛 `Unexpected token ':'`。这里用项目已依赖的 esbuild 剥类型，
+ * 不再逐个正则打补丁（每新增一个注解就会再坏一次）；包一层函数让片段里的 `return` 也合法。
+ */
+function toRunnableSnippet(snippet: string): string {
+	return transformSync(`function __snippet() {\n${snippet}\n}\n__snippet();\n`, {
+		loader: "ts",
+		target: "node22",
+	}).code;
+}
 
 const source = readFileSync(new URL("../../web/src/use-chat.ts", import.meta.url), "utf8");
 const begin = source.search(/if\s*\(\s*msg\.type === "new_chat" \|\|/);
 const end = source.indexOf('\t\tif (msg.type === "set_cwd" && msg.path)', begin);
-const navigation = source.slice(begin, end);
+const navigation = toRunnableSnippet(source.slice(begin, end));
 
 const transitionBegin = source.indexOf('\t\tif (msg.type === "set_cwd" && msg.path)');
 const transitionEnd = source.indexOf("\t\tif (isWsOpen(ws)) {", transitionBegin);
-const transitionLogic = source.slice(transitionBegin, transitionEnd).replace(/\(s\?:\s*string\)/g, "(s)");
+const transitionLogic = toRunnableSnippet(source.slice(transitionBegin, transitionEnd));
 
 afterEach(resetComposerSinks);
 
