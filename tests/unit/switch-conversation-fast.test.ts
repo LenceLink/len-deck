@@ -52,15 +52,17 @@ describe("switchConversation 性能与快速切换优化 (#switch-conv-perf)", (
 		expect(switchConvBody).toContain("this.files.unwatchGit()");
 	});
 
-	it("refreshSessionsOnSwitch 使用 SESSION_INFO_CACHE_TTL (30s) 而不是粗暴的 2 秒", () => {
+	it("refreshSessionsOnSwitch 复用统一 refreshSessions，不再用粗暴的 2 秒节流", () => {
 		const src = readFileSync(join(__dirname, "../../server/agent-service.ts"), "utf-8");
 		const refreshStart = src.indexOf("private refreshSessionsOnSwitch(): void {");
 		expect(refreshStart).toBeGreaterThan(0);
 		const refreshEnd = src.indexOf("private async pushSessions(): Promise<void> {", refreshStart);
 		const refreshBody = src.slice(refreshStart, refreshEnd);
 
-		expect(refreshBody).toContain("ClientSession.SESSION_INFO_CACHE_TTL");
+		// 缓存/TTL 已下沉到 piSessionCatalog（loadInfos 自管），切会话只负责在客户端订阅过时触发统一刷新。
+		expect(refreshBody).toContain("if (this.sessionsRequested) void this.refreshSessions();");
 		expect(refreshBody).not.toContain("2_000");
+		expect(refreshBody).not.toContain("setTimeout");
 	});
 
 	it("switchSession 在跨项目打开历史会话时也会调用 unwatchGit", () => {

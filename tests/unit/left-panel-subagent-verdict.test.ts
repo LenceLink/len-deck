@@ -39,6 +39,9 @@ function stubZhStorage() {
 	});
 	localStorage.setItem("pi-web-ui:lang", "zh");
 	localStorage.setItem("pi-web-ui:lp-expanded-projects", JSON.stringify([CWD]));
+	// 子代理行默认不占行（左栏「显示子代理」开关按项目持久化，键见 left-panel-utils 的 LS_SHOW_SUBAGENTS），
+	// 不打开开关就根本不会渲染这些行，角标断言会空转。
+	localStorage.setItem("pi-web-ui:lp-show-subagents", JSON.stringify([CWD]));
 }
 
 function mount(conversation: Record<string, unknown>) {

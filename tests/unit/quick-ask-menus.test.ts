@@ -187,8 +187,11 @@ describe("file quick ask reference menus", () => {
 		const row = container.querySelector(`[data-path="${path}"]`)!;
 		expect(row).not.toBeNull();
 		rightClick(row);
-		const sendCount = vi.mocked(props.panelSend).mock.calls.length;
 		act(() => setAppGlobals({ cwd: "/next-workspace" }));
+		// 切 cwd 会让文件面板自己补发一次 list_files 刷新（RightPanel 的 cwd 变更副作用），
+		// 它是无关的既有行为；这里只守「选引用本身一条消息也不发」，所以基准取在刷新之后。
+		expect(vi.mocked(props.panelSend).mock.calls.at(-1)![0]).toMatchObject({ type: "list_files" });
+		const sendCount = vi.mocked(props.panelSend).mock.calls.length;
 		selectReference("host:file-quick-ask");
 		expect(opened).toEqual([{ reference: { kind, path: `/workspace/${path}`, cwd: "/workspace" } }]);
 		expect(props.onAttach).not.toHaveBeenCalled();

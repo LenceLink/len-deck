@@ -43,6 +43,17 @@ function click(label: string) {
 	expect(button, label).toBeTruthy();
 	act(() => button!.click());
 }
+/**
+ * 需要信任确认的动作：`appConfirm` 在未挂载弹窗宿主时走 `window.confirm` 兜底，
+ * 但返回的仍是 Promise，发消息发生在微任务里，必须用异步 act 冲掉微任务再断言。
+ */
+async function clickConfirm(label: string) {
+	const button = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(label));
+	expect(button, label).toBeTruthy();
+	await act(async () => {
+		button!.click();
+	});
+}
 function input(selector: string, value: string) {
 	const el = host.querySelector(selector) as HTMLInputElement;
 	act(() => {
@@ -154,7 +165,7 @@ describe("preset share modal", () => {
 		expect(host.textContent).toContain("presetImportApplyFailed");
 		expect(host.textContent).not.toContain("presetImportApplied");
 	});
-	it("installs missing plugins once, shows failure and retries without updating installed dependencies", () => {
+	it("installs missing plugins once, shows failure and retries without updating installed dependencies", async () => {
 		vi.spyOn(window, "confirm").mockReturnValue(true);
 		const render = setup({
 			initialTab: "import",
@@ -172,7 +183,7 @@ describe("preset share modal", () => {
 		});
 		expect(host.textContent).toContain("presetPluginsDisabled");
 		expect(host.textContent).toContain("presetPluginsVersion");
-		click("presetPluginsInstall");
+		await clickConfirm("presetPluginsInstall");
 		const message = send.mock.calls.at(-1)![0];
 		expect(message).toMatchObject({ type: "plugin_job", action: "install", id: "missing", source: "team/repo" });
 		expect(send.mock.calls.filter((c) => c[0].type === "plugin_job")).toHaveLength(1);
@@ -189,24 +200,25 @@ describe("preset share modal", () => {
 			},
 		});
 		expect(host.textContent).toContain("network");
-		click("presetPluginsRetry");
+		await clickConfirm("presetPluginsRetry");
 		expect(send.mock.calls.filter((c) => c[0].type === "plugin_job")).toHaveLength(2);
 		const retry = send.mock.calls.at(-1)![0];
 		render({
 			pluginJobs: { [retry.jobId]: { jobId: retry.jobId, pluginId: "missing", phase: "done", ok: true, lines: [] } },
 		});
 		expect(host.textContent).toContain("presetPluginsInstalledCode");
-		click("presetPluginsInstall");
+		// 已装成功的插件不再重复安装：按钮此时已 disabled，点击不产生第三条 plugin_job
+		await clickConfirm("presetPluginsInstall");
 		expect(send.mock.calls.filter((c) => c[0].type === "plugin_job")).toHaveLength(2);
 	});
-	it("does not install when trust confirmation is declined", () => {
+	it("does not install when trust confirmation is declined", async () => {
 		vi.spyOn(window, "confirm").mockReturnValue(false);
 		const render = setup({ initialTab: "import" });
 		input("textarea", "{}");
 		click("preview");
 		const requestId = send.mock.calls.at(-1)![0].requestId;
 		render({ presetImport: preview(requestId, [{ id: "missing", source: "team/repo" }]) });
-		click("presetPluginsInstall");
+		await clickConfirm("presetPluginsInstall");
 		expect(send.mock.calls.filter((c) => c[0].type === "plugin_job")).toHaveLength(0);
 	});
 });
