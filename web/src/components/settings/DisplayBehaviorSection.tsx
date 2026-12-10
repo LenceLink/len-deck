@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { FiPlus, FiX } from "react-icons/fi";
-import { isZhLocale, useLocale, useT } from "../../i18n";
+import { useT } from "../../i18n";
 import type { UiSettingsState } from "../../types";
 import { usePresentAutoOpen, savePresentAutoOpen } from "../../present-settings";
 import { useSingleTildeStrikethrough, saveSingleTildeStrikethrough } from "../../markdown-settings";
@@ -20,7 +20,6 @@ interface DisplayBehaviorSectionProps {
 
 export function DisplayBehaviorSection({ settings, qaModels, setPartial }: DisplayBehaviorSectionProps) {
 	const t = useT();
-	const locale = useLocale();
 	const presentAutoOpen = usePresentAutoOpen();
 	const singleTildeStrikethrough = useSingleTildeStrikethrough();
 	const projectClickSwitch = useProjectClickSwitch();
@@ -49,10 +48,6 @@ export function DisplayBehaviorSection({ settings, qaModels, setPartial }: Displ
 	}, [settings?.softCapTokens]);
 	const [newCapModel, setNewCapModel] = useState<string>("");
 	const [newCapTokens, setNewCapTokens] = useState<string>("");
-
-	const zh = isZhLocale(locale);
-	const tm = settings.thinkingTranslateModel ?? "";
-	const translateOpts = qaModels ?? settings.subagentModels ?? [];
 
 	return (
 		<>
@@ -233,24 +228,14 @@ export function DisplayBehaviorSection({ settings, qaModels, setPartial }: Displ
 			/>
 			{/* 流式折叠工具：开启时工具执行中展开、结束后自动收起，同时接管 toolsWrap */}
 			<ToggleRow
-				title={zh ? "流式折叠工具" : "Streaming Tool Collapse"}
-				tip={
-					zh
-						? "开启：执行工具时默认展开，结束后自动收起；关闭：按「完整显示工具」设置决定"
-						: "On: auto-expand running tool calls and collapse when finished; Off: follow Show full tools"
-				}
+				title={t("toolAutoCollapseTitle")}
+				tip={t("toolAutoCollapseDesc")}
 				enabled={settings.toolAutoCollapse ?? true}
 				onToggle={() => setPartial({ toolAutoCollapse: !(settings.toolAutoCollapse ?? true) })}
 			/>
 			<ToggleRow
 				title={t("toolsWrap")}
-				subtitle={
-					(settings.toolAutoCollapse ?? true)
-						? zh
-							? "已开启流式折叠工具，此项暂被覆盖"
-							: "Overridden while Streaming Tool Collapse is enabled"
-						: undefined
-				}
+				subtitle={(settings.toolAutoCollapse ?? true) ? t("toolsWrapOverridden") : undefined}
 				tip={t("toolsWrapDesc")}
 				enabled={settings.toolsWrap ?? true}
 				disabled={settings.toolAutoCollapse ?? true}
@@ -258,79 +243,31 @@ export function DisplayBehaviorSection({ settings, qaModels, setPartial }: Displ
 			/>
 			{/* 合并折叠工作过程：单轮思考链与工具调用收拢为 Working / Worked 状态栏 */}
 			<ToggleRow
-				title={zh ? "合并折叠工作过程" : "Work Process Folding"}
-				tip={
-					zh
-						? "开启：将单轮思考链与工具调用收拢为 Working / Worked 状态栏（展开后限高滚动）；关闭：按传统卡片平铺展开"
-						: "On: collapse thinking & tool calls into a Working / Worked drawer with scrollable max height; Off: show expanded turn messages inline"
-				}
+				title={t("mergeWorkClusterTitle")}
+				tip={t("mergeWorkClusterDesc")}
 				enabled={settings.mergeWorkCluster ?? true}
 				onToggle={() => setPartial({ mergeWorkCluster: !(settings.mergeWorkCluster ?? true) })}
 			/>
-			<FieldRow
-				label={zh ? "翻译模型" : "Translation Model"}
-				tip={
-					zh
-						? "指定思考过程翻译与划词翻译使用的模型；未指定时跟随随手问模型，其次当前会话模型"
-						: "Model for thinking and selection translation; empty follows Quick Ask or active model"
-				}
-				htmlFor="thinking-translate-model"
-			>
-				<select
-					id="thinking-translate-model"
-					className="set-select"
-					value={tm}
-					onChange={(e) => setPartial({ thinkingTranslateModel: e.target.value || null })}
-				>
-					<option value="">{zh ? "跟随随手问模型" : "Follow Quick Ask Model"}</option>
-					{tm && !translateOpts.some((m) => `${m.provider}/${m.id}` === tm) && <option value={tm}>{tm}</option>}
-					{translateOpts.map((m) => (
-						<option key={`${m.provider}/${m.id}`} value={`${m.provider}/${m.id}`}>
-							{m.label}
-						</option>
-					))}
-				</select>
-			</FieldRow>
 			<ToggleRow
-				title={zh ? "上下文压缩代理 (billion-context)" : "Context Compression Proxy (billion-context)"}
-				tip={
-					zh
-						? "开启：将 agy 与 pi 引擎的模型请求转发至本地 billion-context 代理进行上下文压缩与缓存优化；关闭：直连上游（默认关闭）"
-						: "On: route agy and pi model requests through local billion-context proxy for context compression and cache optimization; Off: connect directly (default off)"
-				}
+				title={t("billionContextTitle")}
+				tip={t("billionContextDesc")}
 				enabled={settings.billionContextEnabled ?? false}
 				onToggle={() => setPartial({ billionContextEnabled: !(settings.billionContextEnabled ?? false) })}
 			/>
 			<ToggleRow
-				title={zh ? "生成中发送自动插队（agy Steer）" : "Steer on Send While Streaming (agy)"}
-				tip={
-					zh
-						? "开启后在 agy 生成中发送消息默认走插队注入（延迟期内可撤回，不中断当前生成）；关闭则走普通排队（默认关闭）"
-						: "Inject messages mid-turn via agy steer by default while streaming (undoable during delay, no abort); queue for next turn when off (off by default)"
-				}
+				title={t("agySteerOnSendTitle")}
+				tip={t("agySteerOnSendDesc")}
 				enabled={settings.agySteerOnSend ?? true}
 				onToggle={() => setPartial({ agySteerOnSend: !(settings.agySteerOnSend ?? true) })}
 			/>
 			<ToggleRow
-				title={zh ? "启用 Pi 多端「另一处」同步" : "Enable Pi Multi-Window 'Elsewhere' Sync"}
-				tip={
-					zh
-						? "开启后在不同窗口/设备间显示「另一处/离线」状态并独占会话文件；关闭后可像 agy 一样在多端同时显示并直接打开（默认关闭）"
-						: "When on, show 'Elsewhere/Offline' status across windows/devices and lock session files; when off, show and open Pi sessions simultaneously like agy (off by default)"
-				}
+				title={t("piElsewhereTitle")}
+				tip={t("piElsewhereDesc")}
 				enabled={settings.piElsewhereEnabled ?? false}
 				onToggle={() => setPartial({ piElsewhereEnabled: !(settings.piElsewhereEnabled ?? false) })}
 			/>
 			{(settings.agySteerOnSend ?? true) && (
-				<FieldRow
-					label={zh ? "Steer 延迟发送时间（秒）" : "Steer Send Delay (seconds)"}
-					tip={
-						zh
-							? "开启后，发送的 Steer 消息将在等待该秒数后再注入底层引擎（0–60 秒，默认 1.5 秒；0 为立即发送）"
-							: "Wait time in seconds before injecting a steer message into the engine (0–60s, default 1.5s; 0 sends immediately)"
-					}
-					htmlFor="agy-steer-delay-sec"
-				>
+				<FieldRow label={t("agySteerDelayLabel")} tip={t("agySteerDelayDesc")} htmlFor="agy-steer-delay-sec">
 					<input
 						id="agy-steer-delay-sec"
 						className="set-input"

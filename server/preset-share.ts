@@ -289,7 +289,6 @@ const PRESET_FIELD_KINDS = {
 	toolAutoCollapse: "bool",
 	toolsWrap: "bool",
 	mergeWorkCluster: "bool",
-	thinkingTranslateModel: "nullableString",
 	billionContextEnabled: "bool",
 	agyNativeRollback: "bool",
 	agySteerOnSend: "bool",

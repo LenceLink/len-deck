@@ -9,6 +9,7 @@ export const PRESET_EXCLUDED_KEYS = [
 	"quickAskSystemPrompt",
 	"quickAskExplainPrompt",
 	"quickAskTranslateModel",
+	"quickAskTranslateThinking",
 	"quickAskTranslateEnabled",
 	"quickAskTranslateTarget",
 	"quickAskTranslateStyle",
@@ -99,7 +100,6 @@ export const PRESET_FIELD_GROUPS = {
 		"toolAutoCollapse",
 		"toolsWrap",
 		"mergeWorkCluster",
-		"thinkingTranslateModel",
 		"billionContextEnabled",
 		"agyNativeRollback",
 		"agySteerOnSend",
@@ -568,12 +568,6 @@ export const PRESET_FIELD_META = {
 		labelEn: "Work Process Folding",
 		hintZh: "将单轮思考链与工具调用折叠为 Working / Worked 限高滚动栏",
 		hintEn: "Group thinking & tools into a scrollable Working / Worked drawer",
-	},
-	thinkingTranslateModel: {
-		labelZh: "思考过程翻译模型",
-		labelEn: "Thinking Translation Model",
-		hintZh: "指定思考块「译」按钮使用的模型；未指定时跟随随手问模型，其次当前会话模型",
-		hintEn: "Model used for thinking-block translation; empty follows Quick Ask or active model",
 	},
 	billionContextEnabled: {
 		labelZh: "Antigravity 上下文压缩 (billion-context)",

@@ -415,13 +415,13 @@ export interface UiSettingsState {
 	scmCommitMsgPrompt: string;
 	quickAskEnabled: boolean;
 	quickAskModel: string | null;
-	thinkingTranslateModel?: string | null;
 	quickAskThinking: ThinkingLevel;
 	botDraftModel: string | null;
 	botDraftThinking: ThinkingLevel;
 	quickAskSystemPrompt: string;
 	quickAskExplainPrompt: string;
 	quickAskTranslateModel: string | null;
+	quickAskTranslateThinking: ThinkingLevel;
 	quickAskTranslateEnabled: boolean;
 	quickAskTranslateTarget: QuickAskTranslateTarget;
 	quickAskTranslateStyle: QuickAskTranslateStyle;

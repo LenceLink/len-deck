@@ -376,15 +376,14 @@ export function registerQuickAskRoutes(app: Express, deps: Dependencies): void {
 			deps,
 			async (signal) => {
 				const settings = normalizeQuickAskSettings(deps.getSettings());
-				const effectiveModel =
-					settings.thinkingTranslateModel ?? settings.quickAskTranslateModel ?? settings.quickAskModel;
+				const effectiveModel = settings.quickAskTranslateModel ?? settings.quickAskModel;
 				if (!effectiveModel && rawFallback !== undefined && !validFallback) {
 					throw new QuickAskError(400, "fallbackModel must be provider/id");
 				}
 				const effectiveSettings: QuickAskSettings = {
 					...settings,
 					quickAskModel: effectiveModel,
-					quickAskThinking: "off",
+					quickAskThinking: settings.quickAskTranslateThinking,
 					quickAskSystemPrompt:
 						"你是准确的技术翻译器。请将用户给出的模型思考摘要翻译为自然、简洁的简体中文。保留文件路径、代码标识符、命令、URL 和报错原文不变，只输出译文，不要附加解释。",
 				};
@@ -415,8 +414,8 @@ export function registerQuickAskRoutes(app: Express, deps: Dependencies): void {
 					request.action === "translate"
 						? {
 								...settings,
-								quickAskModel:
-									settings.thinkingTranslateModel ?? settings.quickAskTranslateModel ?? settings.quickAskModel,
+								quickAskModel: settings.quickAskTranslateModel ?? settings.quickAskModel,
+								quickAskThinking: settings.quickAskTranslateThinking,
 							}
 						: settings;
 				const result = await complete(request, effectiveSettings, await deps.getRuntime(signal), signal, emit, deps);

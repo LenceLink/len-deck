@@ -757,13 +757,13 @@ export class SettingsService {
 		scmCommitMsgPrompt?: string;
 		quickAskEnabled?: QuickAskSettings["quickAskEnabled"];
 		quickAskModel?: QuickAskSettings["quickAskModel"];
-		thinkingTranslateModel?: QuickAskSettings["thinkingTranslateModel"];
 		quickAskThinking?: QuickAskSettings["quickAskThinking"];
 		botDraftModel?: BotDraftSettings["botDraftModel"];
 		botDraftThinking?: BotDraftSettings["botDraftThinking"];
 		quickAskSystemPrompt?: QuickAskSettings["quickAskSystemPrompt"];
 		quickAskExplainPrompt?: QuickAskSettings["quickAskExplainPrompt"];
 		quickAskTranslateModel?: QuickAskSettings["quickAskTranslateModel"];
+		quickAskTranslateThinking?: QuickAskSettings["quickAskTranslateThinking"];
 		quickAskTranslateEnabled?: QuickAskSettings["quickAskTranslateEnabled"];
 		quickAskTranslateTarget?: QuickAskSettings["quickAskTranslateTarget"];
 		quickAskTranslateStyle?: QuickAskSettings["quickAskTranslateStyle"];

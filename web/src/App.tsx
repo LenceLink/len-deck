@@ -1335,7 +1335,7 @@ export function App() {
 														streamFoldTools={chat.settings?.toolAutoCollapse ?? true}
 														mergeWorkCluster={chat.settings?.mergeWorkCluster ?? true}
 														thinkingTranslateModel={
-															chat.settings?.thinkingTranslateModel ?? chat.settings?.quickAskModel ?? null
+															chat.settings?.quickAskTranslateModel ?? chat.settings?.quickAskModel ?? null
 														}
 														fallbackModel={
 															chat.state?.model

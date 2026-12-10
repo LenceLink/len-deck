@@ -435,7 +435,6 @@ export interface ClientSettings {
 	scmCommitMsgPrompt: string;
 	quickAskEnabled: boolean;
 	quickAskModel: string | null;
-	thinkingTranslateModel: string | null;
 	billionContextEnabled?: boolean;
 	piElsewhereEnabled?: boolean;
 	agyNativeRollback?: boolean;
@@ -447,6 +446,7 @@ export interface ClientSettings {
 	quickAskSystemPrompt: string;
 	quickAskExplainPrompt: string;
 	quickAskTranslateModel: QuickAskSettings["quickAskTranslateModel"];
+	quickAskTranslateThinking: QuickAskSettings["quickAskTranslateThinking"];
 	quickAskTranslateEnabled: QuickAskSettings["quickAskTranslateEnabled"];
 	quickAskTranslateTarget: QuickAskSettings["quickAskTranslateTarget"];
 	quickAskTranslateStyle: QuickAskSettings["quickAskTranslateStyle"];
@@ -714,7 +714,6 @@ export const DEFAULT_DARK_MINIMAL_SETTINGS: ClientSettings = Object.freeze({
 	scmCommitMsgPrompt: "",
 	quickAskEnabled: true,
 	quickAskModel: null,
-	thinkingTranslateModel: null,
 	billionContextEnabled: false,
 	piElsewhereEnabled: false,
 	agyNativeRollback: true,
@@ -726,6 +725,7 @@ export const DEFAULT_DARK_MINIMAL_SETTINGS: ClientSettings = Object.freeze({
 	quickAskSystemPrompt: "",
 	quickAskExplainPrompt: "解释下: {{input}}",
 	quickAskTranslateModel: null,
+	quickAskTranslateThinking: "off",
 	quickAskTranslateEnabled: true,
 	quickAskTranslateTarget: "auto",
 	quickAskTranslateStyle: "natural",

@@ -85,13 +85,13 @@ export type ClientExtendedMessage =
 			scmCommitMsgPrompt?: string;
 			quickAskEnabled?: boolean;
 			quickAskModel?: string | null;
-			thinkingTranslateModel?: string | null;
 			billionContextEnabled?: boolean;
 			piElsewhereEnabled?: boolean;
 			agyNativeRollback?: boolean;
 			agySteerOnSend?: boolean;
 			agySteerDelaySec?: number;
 			quickAskTranslateModel?: string | null;
+			quickAskTranslateThinking?: ThinkingLevel;
 			quickAskThinking?: ThinkingLevel;
 			botDraftModel?: string | null;
 			botDraftThinking?: ThinkingLevel;

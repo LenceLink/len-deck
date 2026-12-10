@@ -13,6 +13,7 @@ export type QuickAskPatch = Partial<
 		| "quickAskSystemPrompt"
 		| "quickAskExplainPrompt"
 		| "quickAskTranslateModel"
+		| "quickAskTranslateThinking"
 		| "quickAskEnabled"
 		| "quickAskTranslateEnabled"
 		| "quickAskTranslateTarget"
@@ -260,6 +261,24 @@ export function QuickAskSettings({
 							{models.map((m) => (
 								<option key={m.provider + "/" + m.id} value={m.provider + "/" + m.id}>
 									{m.label}
+								</option>
+							))}
+						</select>
+					</label>
+					<label className="quick-ask-settings-field" htmlFor={id + "-translate-thinking"}>
+						<span>{t("quickAskThinking")}</span>
+						<select
+							id={id + "-translate-thinking"}
+							aria-label={t("quickAskThinking")}
+							className="quick-ask-settings-select"
+							value={settings.quickAskTranslateThinking ?? "off"}
+							onChange={(e) =>
+								onChange({ quickAskTranslateThinking: e.target.value as UiSettingsState["quickAskTranslateThinking"] })
+							}
+						>
+							{THINKING_VALUES.map((value) => (
+								<option key={value} value={value}>
+									{t(`thinking.${value}`)}
 								</option>
 							))}
 						</select>

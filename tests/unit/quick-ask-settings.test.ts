@@ -50,6 +50,7 @@ const defaults = {
 	quickAskSystemPrompt: "",
 	quickAskExplainPrompt: "解释下: {{input}}",
 	quickAskTranslateModel: null,
+	quickAskTranslateThinking: "off",
 	quickAskTranslateEnabled: true,
 	quickAskTranslateTarget: "auto",
 	quickAskTranslateStyle: "natural",

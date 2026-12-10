@@ -9966,6 +9966,7 @@ export class ClientSession {
 		quickAskSystemPrompt?: string;
 		quickAskExplainPrompt?: string;
 		quickAskTranslateModel?: import("./quick-ask-settings.js").QuickAskSettings["quickAskTranslateModel"];
+		quickAskTranslateThinking?: import("./quick-ask-settings.js").QuickAskSettings["quickAskTranslateThinking"];
 		quickAskTranslateEnabled?: import("./quick-ask-settings.js").QuickAskSettings["quickAskTranslateEnabled"];
 		quickAskTranslateTarget?: import("./quick-ask-settings.js").QuickAskSettings["quickAskTranslateTarget"];
 		quickAskTranslateStyle?: import("./quick-ask-settings.js").QuickAskSettings["quickAskTranslateStyle"];
