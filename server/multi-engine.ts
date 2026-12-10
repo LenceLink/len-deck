@@ -637,8 +637,19 @@ export class MultiEngineBroker {
 					await cs.setCwd(opts.newChatCwd).catch(() => {});
 					if (this.disposed || seq !== this.switchSeq) return null;
 				}
-				await cs.newChat();
-				if (this.disposed || seq !== this.switchSeq) return null;
+				// 目标引擎当前活跃会话若已是同目录的空草稿（无消息、非流式），直接复用，省去重建 newChat() 与队列等待
+				const activeId = cs.activeConversationId?.();
+				const activeMsgs = activeId ? cs.getMessagesOfConversation?.(activeId) : undefined;
+				const activeSummary = activeId
+					? this.conversationsByEngine.get(targetEngine)?.conversations.find((c) => c.id === activeId)
+					: undefined;
+				const alreadyBlank =
+					Boolean(activeId && Array.isArray(activeMsgs) && activeMsgs.length === 0) &&
+					(!activeSummary || isBlankNewChatConv(activeSummary));
+				if (!alreadyBlank) {
+					await cs.newChat();
+					if (this.disposed || seq !== this.switchSeq) return null;
+				}
 			} else if (!handoffSource && !opts?.skipRestoreLastSession && !opts?.skipSnapshot) {
 				// 从非新建会话页面切换引擎：切到目标引擎上一次的非空会话（不包含新建会话）
 				await this.restoreLastNonEmptySession(targetEngine, cs);
