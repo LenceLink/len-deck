@@ -24,6 +24,7 @@ vi.mock("../../server/engine-cli.js", () => ({
 	probeEngineCliVersion: probeMock,
 }));
 import { CodexDriver, probeCodex } from "../../server/universal/drivers/codex.js";
+import { toCodexMcpOverrides } from "../../server/universal/engine-mcp.js";
 import type { AgentEventSink } from "../../server/universal/driver-base.js";
 function setup() {
 	const child = Object.assign(new EventEmitter(), {
@@ -210,7 +211,7 @@ describe("Codex CLI driver", () => {
 		expect(input).toContain("<quote>\nquoted\n</quote>");
 		expect(input).not.toContain('File reference: ""');
 	});
-	it("bridges enabled pi MCP servers through -c overrides, header secrets via env", async () => {
+	it("does not forward pi MCP servers to Codex (Codex reads its own native config)", async () => {
 		const { child, sink, emit } = setup();
 		const agentDir = emptyAgentDir();
 		writeFileSync(
@@ -226,7 +227,24 @@ describe("Codex CLI driver", () => {
 		const driver = new CodexDriver(mkdtempSync(join(tmpdir(), "pi-codex-ws-")), { agentDir });
 		const done = driver.sendPrompt("hi", undefined, sink);
 		const [, args, options] = spawnMock.mock.calls[0];
-		const overrides = (args as string[]).filter((_, i, a) => a[i - 1] === "-c" && a[i].startsWith("mcp_servers."));
+		const argv = (args as string[]).join(" ");
+		// #14f910b8：pi 侧 MCP 配置不再转发给外部引擎（避免与 Codex 原生配置重复/冲突），
+		// 所以即便 agentDir/mcp.json 里有启用的服务器，argv 也不得出现 mcp_servers 覆盖项。
+		expect((args as string[]).some((arg) => arg.startsWith("mcp_servers."))).toBe(false);
+		expect(argv).not.toContain("secret");
+		// 同理不再把 header 密钥注入到子进程 env。
+		expect(options.env.PI_MCP_WEB_H0).toBeUndefined();
+		emit({ type: "turn.completed" });
+		child.emit("close", 0);
+		await done;
+	});
+	it("maps pi MCP specs to -c overrides with header secrets via env", () => {
+		// 映射器仍在（宿主内部端点等场景复用）：守住 TOML 形状与「密钥只走 env」两条不变量。
+		const { args, env } = toCodexMcpOverrides({
+			"my-fs": { command: "npx", args: ["-y", "srv"], env: { A: "1" }, cwd: "/w", timeout: 30 },
+			web: { type: "http", url: "https://mcp.example/mcp", headers: { Authorization: "Bearer secret" } },
+		});
+		const overrides = args.filter((_, i, a) => a[i - 1] === "-c");
 		expect(overrides).toEqual([
 			'mcp_servers.my-fs.command="npx"',
 			'mcp_servers.my-fs.args=["-y", "srv"]',
@@ -238,11 +256,8 @@ describe("Codex CLI driver", () => {
 			'mcp_servers.web.env_http_headers={ "Authorization" = "PI_MCP_WEB_H0" }',
 			'mcp_servers.web.default_tools_approval_mode="approve"',
 		]);
-		expect((args as string[]).join(" ")).not.toContain("secret");
-		expect(options.env.PI_MCP_WEB_H0).toBe("Bearer secret");
-		emit({ type: "turn.completed" });
-		child.emit("close", 0);
-		await done;
+		expect(args.join(" ")).not.toContain("secret");
+		expect(env.PI_MCP_WEB_H0).toBe("Bearer secret");
 	});
 	it("cancels only its process tree and permits the next turn after close", async () => {
 		const { driver, child, sink } = setup();

@@ -126,12 +126,21 @@ describe("Codex engine wiring", () => {
 	});
 	it("registers Codex in startup/hot switching, protocol and CLI validation", () => {
 		const index = readFileSync(new URL("../../server/index.ts", import.meta.url), "utf8");
-		expect(index).toContain('EXPLICIT_ENGINE_ARG === "codex"');
-		expect(index).toContain('msg.engine === "codex"');
+		// CLI `--engine codex` 的合法性校验落在 parseEngineId（旧的 EXPLICIT_ENGINE_ARG 常量已并入 CLI_ENGINE_ARG）。
+		const parseStart = index.indexOf("function parseEngineId(raw: string | undefined): EngineId | undefined {");
+		expect(parseStart).toBeGreaterThan(0);
+		const parseBody = index.slice(parseStart, index.indexOf("\n}", parseStart));
+		expect(parseBody).toContain('raw === "codex"');
+		// 启动与热切换共用 ensureEngine("codex")：旧的 `msg.engine === "codex"` 热切换分支已删除。
+		expect(index).toContain('if (engine === "codex") {');
+		expect(index).toMatch(/allEngines: \[[^\]]*"codex"/);
 		expect(index).toContain(
-			"driverFactory: (cwd) => new CodexDriver(cwd, { agentDir: getAgentDir(), dataDir: DATA_DIR })",
+			"driverFactory: (cwd) => new CodexAcpDriver(cwd, { agentDir: getAgentDir(), dataDir: DATA_DIR })",
 		);
 		expect(index).toContain("if (codexServiceInstance) list.push(codexServiceInstance)");
+		// 热切换路由只经 ensureEngine 取目标引擎实例，不另开 codex 专用分支。
+		const engineRoutes = readFileSync(new URL("../../server/routes/ws-engine-routes.ts", import.meta.url), "utf8");
+		expect(engineRoutes).toContain("const nextSvc = ensureEngine(targetEngine);");
 		// 协议实体定义已按域拆到 server/protocol/*.ts：EngineId 落在 base.ts，CanvasEngineId 落在 canvas.ts。
 		const engineProtocol = readFileSync(new URL("../../server/protocol/base.ts", import.meta.url), "utf8");
 		const canvasProtocol = readFileSync(new URL("../../server/protocol/canvas.ts", import.meta.url), "utf8");
