@@ -1209,7 +1209,7 @@ export const LeftPanel = memo(function LeftPanel({
 			for (const p of effectiveProjects) {
 				const pNorm = normalizeSessionPathKey(p.path);
 				if (pNorm === curNorm) continue;
-				if (expandedProjects.has(pNorm)) {
+				if (expandedProjects.has(pNorm) && (opts?.force || initialRequestedRef.current.has(pNorm))) {
 					if (opts?.force) conversationOrder.refreshScope(conversationOrderScope("all", p.path));
 					const limit = serverListLimit(p.path);
 					if (
