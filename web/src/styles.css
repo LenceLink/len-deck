@@ -10689,7 +10689,8 @@
 
 	/* 触屏设备：快速惯性滚动时 180px 估算高度与真实高度的差会引起跳动，改为始终参与布局 */
 	@media (pointer: coarse) {
-		.msg:not(.msg-streaming):not(:nth-last-child(-n + 16)) {
+		.msg:not(.msg-streaming):not(:nth-last-child(-n + 16)),
+		.msg-collapsed {
 			content-visibility: visible;
 		}
 	}
@@ -11658,13 +11659,18 @@
 		-webkit-user-select: contain;
 		user-select: contain;
 	}
-	.msg-text table {
-		border-collapse: collapse;
-		margin: 8px 0;
-
-		display: block;
+	.msg-text .md-table-wrap {
 		max-width: 100%;
 		overflow-x: auto;
+		margin: 8px 0;
+	}
+	.msg-text .md-table-wrap > table {
+		border-collapse: collapse;
+		width: 100%;
+		table-layout: fixed;
+		/* 窄屏多列表格保底每列 100px，放不下时由外层容器横向滚动，避免固定布局把列压成一字一行 */
+		min-width: calc(var(--md-table-cols, 1) * 100px);
+		margin: 0;
 	}
 	.msg-text th,
 	.msg-text td {
@@ -11672,6 +11678,11 @@
 		padding: 4px 10px;
 		overflow-wrap: break-word;
 		word-break: normal;
+	}
+	/* 流式表格行刚出现时单元格为空，用不可见占位撑满行高，避免首字到达时整行突然长高 */
+	.msg-text th:empty::after,
+	.msg-text td:empty::after {
+		content: "\00a0";
 	}
 	.msg-text a {
 		color: var(--link);
@@ -25194,9 +25205,9 @@
 		}
 
 		.msg-text > .md > .codeblock:first-child,
-		.msg-text > .md > table:first-child,
+		.msg-text > .md > .md-table-wrap:first-child,
 		.msg-text > .msg-text-main > .md > .codeblock:first-child,
-		.msg-text > .msg-text-main > .md > table:first-child {
+		.msg-text > .msg-text-main > .md > .md-table-wrap:first-child {
 			clear: both;
 		}
 	}

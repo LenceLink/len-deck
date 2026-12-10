@@ -5130,7 +5130,6 @@ export class UniversalSession implements DispatchSession {
 			if (!conv.isEphemeral) {
 				this.store.saveConversation(this.cwd, conv);
 			}
-			this.flushSnapshot(true);
 			void this.refreshSessions();
 			if (discardedCompaction) {
 				this.emitNotice(
@@ -5154,7 +5153,6 @@ export class UniversalSession implements DispatchSession {
 		if (!conv.isEphemeral) {
 			await this.store.saveConversation(this.cwd, conv);
 		}
-		this.flushSnapshot(true);
 		void this.refreshSessions();
 		if (discardedCompaction) {
 			this.emitNotice(

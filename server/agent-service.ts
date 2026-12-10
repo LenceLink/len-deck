@@ -7378,7 +7378,7 @@ export class ClientSession {
 				});
 			}
 			const costInfo = computeConversationCostBreakdown(
-				{ lastModel: model?.id, messages: pricingMessages, stats: { tokens: s.tokens } },
+				{ lastModel: model?.id, messages: pricingMessages, stats: { cost: s.cost, tokens: s.tokens } },
 				model?.id,
 				model?.provider,
 			);
@@ -7578,8 +7578,11 @@ export class ClientSession {
 		}
 	}
 
+	// 原子操作（如 editMessage 截断→重载→重问）期间抑制中间截断空帧，避免前端列表闪烁
+	private snapshotSuppressed = 0;
+
 	private emitSnapshotNow(forceFull = false): void {
-		if (this.disposed) return;
+		if (this.disposed || this.snapshotSuppressed > 0) return;
 		for (const viewers of this.conversationViewers?.values() ?? []) for (const push of viewers) push();
 		if (this.convs.size === 0) {
 			void this.newChat()
@@ -16795,93 +16798,108 @@ export class ClientSession {
 		try {
 			const prevModel = target.session.agent.state.model ?? null;
 			const prevThinking = target.session.thinkingLevel ?? null;
-			session.clearQueue();
-			target.queueSteering = [];
-			target.queueFollowUp = [];
-			target.queuedSteeringEntries = [];
-			target.queuedFollowUpEntries = [];
-			if (session.isStreaming) await session.abort();
-			if (!current()) return;
-			const manager = session.sessionManager;
-			const baseEntryId = findTurnBaseEntryId(manager, entryId);
-			const branchBeforeEdit = typeof manager.getBranch === "function" ? manager.getBranch() : [];
-			const editBaseIndex = baseEntryId ? branchBeforeEdit.findIndex((entry) => entry.id === baseEntryId) : -1;
-			const discardedCompaction = branchBeforeEdit
-				.slice(editBaseIndex + 1)
-				.some((entry) => entry.type === "compaction");
-			const commitReask = () => {
-				const previousLeaf = manager.getLeafId();
-				try {
-					if (baseEntryId) manager.branch(baseEntryId);
-					else manager.resetLeaf();
-					manager.appendCustomEntry("pi-web-ui:reask", { version: 1 });
-				} catch (err) {
-					if (sessionFile) manager.setSessionFile(sessionFile);
-					if (previousLeaf) manager.branch(previousLeaf);
-					else manager.resetLeaf();
-					clearFullHistoryCache(manager);
-					throw err;
-				}
-			};
-			if (this.schedulerStore && sessionFile) {
-				const discardedCalls = new Set<string>();
-				const branch = manager.getBranch();
-				const baseIndex = baseEntryId ? branch.findIndex((entry) => entry.id === baseEntryId) : -1;
-				if (baseEntryId && baseIndex < 0) throw new Error("Reask base is no longer on the current branch");
-				for (const entry of branch.slice(baseIndex + 1)) {
-					if (entry.type !== "message" || entry.message.role !== "assistant") continue;
-					for (const block of entry.message.content) {
-						if (block.type === "toolCall" && block.name === "schedule") discardedCalls.add(block.id);
+			let suppressed = true;
+			this.snapshotSuppressed++;
+			try {
+				session.clearQueue();
+				target.queueSteering = [];
+				target.queueFollowUp = [];
+				target.queuedSteeringEntries = [];
+				target.queuedFollowUpEntries = [];
+				if (session.isStreaming) await session.abort();
+				if (!current()) return;
+				const manager = session.sessionManager;
+				const baseEntryId = findTurnBaseEntryId(manager, entryId);
+				const branchBeforeEdit = typeof manager.getBranch === "function" ? manager.getBranch() : [];
+				const editBaseIndex = baseEntryId ? branchBeforeEdit.findIndex((entry) => entry.id === baseEntryId) : -1;
+				const discardedCompaction = branchBeforeEdit
+					.slice(editBaseIndex + 1)
+					.some((entry) => entry.type === "compaction");
+				const commitReask = () => {
+					const previousLeaf = manager.getLeafId();
+					try {
+						if (baseEntryId) manager.branch(baseEntryId);
+						else manager.resetLeaf();
+						manager.appendCustomEntry("pi-web-ui:reask", { version: 1 });
+					} catch (err) {
+						if (sessionFile) manager.setSessionFile(sessionFile);
+						if (previousLeaf) manager.branch(previousLeaf);
+						else manager.resetLeaf();
+						clearFullHistoryCache(manager);
+						throw err;
 					}
+				};
+				if (this.schedulerStore && sessionFile) {
+					const discardedCalls = new Set<string>();
+					const branch = manager.getBranch();
+					const baseIndex = baseEntryId ? branch.findIndex((entry) => entry.id === baseEntryId) : -1;
+					if (baseEntryId && baseIndex < 0) throw new Error("Reask base is no longer on the current branch");
+					for (const entry of branch.slice(baseIndex + 1)) {
+						if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+						for (const block of entry.message.content) {
+							if (block.type === "toolCall" && block.name === "schedule") discardedCalls.add(block.id);
+						}
+					}
+					// 取消定时任务必须先落盘成功再继续替跑；失败要连同转录一起回滚（issue #966 后落盘是异步的）。
+					await this.schedulerStore.cancelUnstartedFromCalls(sessionFile, discardedCalls, commitReask);
+				} else {
+					commitReask();
 				}
-				// 取消定时任务必须先落盘成功再继续替跑；失败要连同转录一起回滚（issue #966 后落盘是异步的）。
-				await this.schedulerStore.cancelUnstartedFromCalls(sessionFile, discardedCalls, commitReask);
-			} else {
-				commitReask();
+				clearFullHistoryCache(manager);
+				session.agent.state.messages = manager.buildSessionContext().messages;
+				await session.reload();
+				clearFullHistoryCache(manager);
+				if (!current()) return;
+				this.applySessionOverrides(target);
+				this.invalidateSessionInfos();
+				this.scheduleSessionsRefresh();
+				// 保留 msgIds / nextMsgId，避免编辑回退后前置保留消息的 ID 重排导致前端整屏重挂载或旧压缩卡误跳
+				target.uiMessageCache.clear();
+				target.userSeqByTs.clear();
+				target.lastMessagesSig = "";
+				target.lastMessagesArray = [];
+				target.queueSteering = [];
+				target.queueFollowUp = [];
+				target.queuedSteeringEntries = [];
+				target.queuedFollowUpEntries = [];
+				if (prevModel && this.sharedModelRuntime) {
+					try {
+						const pm = prevModel as unknown as { provider: string; id: string };
+						await this.restoreKeyForModel(`${pm.provider}/${pm.id}`, target.cwd);
+						if (!current()) return;
+						await this.applySessionModel(session, prevModel);
+					} catch {}
+				}
+				if (!current()) return;
+				if (prevThinking) {
+					try {
+						target.session.setThinkingLevel(prevThinking as Parameters<AgentSession["setThinkingLevel"]>[0]);
+					} catch {}
+				}
+				// 释放快照抑制后再进入 prompt()，确保前端直接收到含新提问的衔接快照
+				if (suppressed) {
+					suppressed = false;
+					this.snapshotSuppressed = Math.max(0, this.snapshotSuppressed - 1);
+				}
+				await this.prompt(trimmed, attachments, false, target);
+				if (!current()) return;
+				this.emit({
+					type: "notice",
+					level: "info",
+					text: discardedCompaction
+						? "已在当前对话重新提问，之后的压缩记录与后续历史已移除"
+						: "已在当前对话重新提问，后续历史已移除",
+					textEn: discardedCompaction
+						? "Re-asked in the same conversation; later compactions and history removed"
+						: "Re-asked in the same conversation; later history removed",
+				});
+			} finally {
+				// 若在进入 prompt() 前提前 return 或抛错，兜底复位本次抑制计数
+				if (suppressed) {
+					suppressed = false;
+					this.snapshotSuppressed = Math.max(0, this.snapshotSuppressed - 1);
+				}
 			}
-			clearFullHistoryCache(manager);
-			session.agent.state.messages = manager.buildSessionContext().messages;
-			await session.reload();
-			clearFullHistoryCache(manager);
-			if (!current()) return;
-			this.applySessionOverrides(target);
-			this.invalidateSessionInfos();
-			this.scheduleSessionsRefresh();
-			// 保留 msgIds / nextMsgId，避免编辑回退后前置保留消息的 ID 重排导致前端整屏重挂载或旧压缩卡误跳
-			target.uiMessageCache.clear();
-			target.userSeqByTs.clear();
-			target.lastMessagesSig = "";
-			target.lastMessagesArray = [];
-			target.queueSteering = [];
-			target.queueFollowUp = [];
-			target.queuedSteeringEntries = [];
-			target.queuedFollowUpEntries = [];
-			if (prevModel && this.sharedModelRuntime) {
-				try {
-					const pm = prevModel as unknown as { provider: string; id: string };
-					await this.restoreKeyForModel(`${pm.provider}/${pm.id}`, target.cwd);
-					if (!current()) return;
-					await this.applySessionModel(session, prevModel);
-				} catch {}
-			}
-			if (!current()) return;
-			if (prevThinking) {
-				try {
-					target.session.setThinkingLevel(prevThinking as Parameters<AgentSession["setThinkingLevel"]>[0]);
-				} catch {}
-			}
-			await this.prompt(trimmed, attachments, false, target);
-			if (!current()) return;
-			this.emit({
-				type: "notice",
-				level: "info",
-				text: discardedCompaction
-					? "已在当前对话重新提问，之后的压缩记录与后续历史已移除"
-					: "已在当前对话重新提问，后续历史已移除",
-				textEn: discardedCompaction
-					? "Re-asked in the same conversation; later compactions and history removed"
-					: "Re-asked in the same conversation; later history removed",
-			});
 		} catch (err) {
 			this.emit({
 				type: "notice",

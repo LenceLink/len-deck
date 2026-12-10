@@ -286,6 +286,25 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				state: res.state,
 			};
 		}
+		case "optimistic_truncate_from_message": {
+			if (!state.state) return state;
+			const idx = state.state.messages.findIndex((m) => m.id === action.messageId);
+			if (idx < 0) return state;
+			// 与服务端 findTurnBaseEntryId / cutIdx 一致：回退时一并移除紧邻目标提问前的附件消息
+			let cutIdx = idx;
+			while (cutIdx > 0 && state.state.messages[cutIdx - 1]?.role === "custom") {
+				cutIdx--;
+			}
+			return {
+				...state,
+				state: {
+					...state.state,
+					messages: state.state.messages.slice(0, cutIdx),
+					streamingMessage: null,
+					isStreaming: false,
+				},
+			};
+		}
 		case "prompt_queued": {
 			// 服务端确认这条消息已进队列（压缩期间）：回显气泡不再按 TTL 回收。
 			const tracker = markOptimisticPromptEchoQueued(state.optimisticQueue, action.conversationId, action.text);

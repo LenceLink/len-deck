@@ -407,6 +407,14 @@ export function useChat() {
 					textKey: "transitionSwitchConversation",
 				});
 			}
+		} else if (msg.type === "fork_session" && msg.messageId) {
+			dispatch({
+				type: "transition_start",
+				kind: "session",
+				target: msg.messageId,
+				progress: 22,
+				textKey: "transitionSwitchConversation",
+			});
 		}
 		let outboundMsg = msg;
 		let promptClientTurnId: string | undefined;
@@ -469,6 +477,23 @@ export function useChat() {
 					} else if (curState && targetId === curState.conversationId) {
 						recordUserPrompt({ ...curState, engine: currentChat.engine }, currentChat.conversations);
 					}
+				}
+			} else if (msg.type === "edit_message") {
+				dispatch({
+					type: "optimistic_truncate_from_message",
+					messageId: msg.messageId,
+				});
+				dispatch({
+					type: "optimistic_prompt_echo",
+					text: msg.text,
+					attachments: msg.attachments,
+				});
+			} else if (msg.type === "rollback_session") {
+				if (!msg.conversationId || msg.conversationId === curState?.conversationId) {
+					dispatch({
+						type: "optimistic_truncate_from_message",
+						messageId: msg.messageId,
+					});
 				}
 			} else if (msg.type === "queue_remove") {
 				dispatch({

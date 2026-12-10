@@ -376,6 +376,7 @@ export type Action =
 	| { type: "sandbox_diff"; diff: SandboxDiffView | null }
 	| { type: "optimistic_queue_add"; text: string; attachments?: PromptAttachment[]; queue?: boolean }
 	| { type: "optimistic_prompt_echo"; text: string; attachments?: PromptAttachment[]; clientTurnId?: string }
+	| { type: "optimistic_truncate_from_message"; messageId: string }
 	| { type: "prompt_queued"; conversationId: string; text: string }
 	| { type: "optimistic_queue_remove"; kind: "steer" | "followUp"; text: string; index?: number }
 	| { type: "optimistic_queue_remove_rejected"; kind?: "steer" | "followUp" };
