@@ -10,7 +10,6 @@ import {
 } from "../../server/universal/agy-session-sync.js";
 import { UniversalSession } from "../../server/universal/universal-session.js";
 import { flushPendingAgyHookEvents, AgyAcpDriver } from "../../server/universal/drivers/agy-acp.js";
-import { createServer } from "node:http";
 import { startTurnTiming } from "../../server/turn-timing.js";
 import { appendFileSync, statSync } from "node:fs";
 
@@ -610,47 +609,54 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 		expect(conv.turnTiming).toEqual({ startedAt: 3000 });
 	});
 
-	it("steerTurn 支持附带内联图片（含纯图片无文字），通过 media 字段发送给 SendUserCascadeMessage", async () => {
-		let capturedBody: Record<string, unknown> | null = null;
-		const srv = createServer((req, res) => {
-			const chunks: Buffer[] = [];
-			req.on("data", (c) => chunks.push(Buffer.from(c)));
-			req.on("end", () => {
-				capturedBody = JSON.parse(Buffer.concat(chunks).toString("utf-8")) as Record<string, unknown>;
-				res.writeHead(200, { "Content-Type": "application/json" });
-				res.end("{}");
-			});
-		});
-		await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", () => resolve()));
-		const port = (srv.address() as { port: number }).port;
-		try {
-			const fakeDriver = {
-				cwd: "/tmp",
-				loadedSessions: new Map(),
-				// steerTurn 前置检查 activeProcess 是否存活（exitCode===null）
-				activeProcess: { exitCode: null },
-				activeTurns: new Map(),
-				ensureAcpReady: async () => ({ pid: 12345 }),
-				discoverConnectRpcPort: async () => port,
-			};
-			const res = await AgyAcpDriver.prototype.steerTurn.call(fakeDriver as unknown as AgyAcpDriver, "sess-img-1", "", [
-				{
-					path: "clipboard.png",
-					name: "clipboard.png",
-					mimeType: "image/png",
-					imageData: "data:image/png;base64,iVBORw0KGgo=",
+	it("steerTurn 支持附带内联图片（含纯图片无文字），以 ACP image 块随 session/prompt 下发", async () => {
+		const driver = new AgyAcpDriver(tempHome);
+		// 捕获 sendRpc 写给 ACP 子进程 stdin 的 JSON-RPC 报文
+		const written: Array<Record<string, any>> = [];
+		(driver as any).activeProcess = {
+			exitCode: null,
+			stdin: {
+				writable: true,
+				write: (chunk: string) => {
+					written.push(JSON.parse(chunk));
+					return true;
 				},
-			]);
-			expect(res).toEqual({ ok: true });
-			expect(capturedBody).toEqual({
-				cascadeId: "sess-img-1",
-				items: [{ text: "" }],
-				deliveryStrategy: "MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION",
-				media: [{ mimeType: "image/png", inlineData: "iVBORw0KGgo=" }],
-			});
-		} finally {
-			await new Promise<void>((resolve) => srv.close(() => resolve()));
-		}
+			},
+		};
+		// steerTurn 前置检查目标会话是否存在运行中的轮次
+		const sessionId = "sess-img-1";
+		(driver as any).activeTurns.set(sessionId, {
+			sessionId,
+			sink: null,
+			aborted: false,
+			completed: false,
+			hadText: false,
+			currentTextBuf: "",
+			seenToolStarts: new Set<string>(),
+			seenToolEnds: new Set<string>(),
+			pendingToolOutputs: new Map<string, string>(),
+		});
+
+		const res = await driver.steerTurn(sessionId, "", [
+			{
+				path: "clipboard.png",
+				name: "clipboard.png",
+				mimeType: "image/png",
+				imageData: "data:image/png;base64,iVBORw0KGgo=",
+			},
+		]);
+
+		expect(res).toEqual({ ok: true });
+		const rpc = written.find((msg) => msg.method === "session/prompt");
+		expect(rpc).toBeDefined();
+		// 纯图片无文字时正文块为空文本，图片必须以 ACP image 块（base64 data）随同一请求下发
+		expect(rpc?.params).toEqual({
+			sessionId,
+			prompt: [
+				{ type: "text", text: "" },
+				{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
+			],
+		});
 	});
 
 	it("dispatchSessionUpdate 在工具转后台中间输出后、首片正文前捕获 PreInvocation，且不在正文流式输出中途插队劈裂文本", () => {
