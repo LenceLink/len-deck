@@ -11,7 +11,6 @@ import { useHideQuestionNav } from "../chat-width-settings";
 import { useLiveMessages, useLiveStreamingMessage } from "../messages-store";
 
 import { parseSkillBlock } from "../skill-block";
-import { computeEarlierCount } from "../history-window";
 import { CollapsedMessage } from "./CollapsedMessage";
 import { reviewFoldKind } from "../goal-review-fold";
 import { useFlowStreamMode } from "../flow-mode";
@@ -20,7 +19,6 @@ import { useQuietMode } from "../quiet-mode";
 import { LazyMount } from "./LazyMount";
 import { useLiveOutputs, useToolStatuses } from "../live-tool-store";
 import {
-	computeInitialHiddenSet,
 	contentFingerprint,
 	estimateMessageHeight,
 	getPlaceholderHeight,
@@ -150,7 +148,6 @@ export function MessageList({
 	fallbackModel,
 	toolImages,
 	keepRecent,
-	reversePagination = false,
 	minimalNewChat = false,
 	jumpTarget,
 	onJumpDone,
@@ -181,7 +178,6 @@ export function MessageList({
 		() => deriveMessageWindowConfig({ keepRecent, flowStream, isMobile: isMobileViewport }),
 		[keepRecent, flowStream, isMobileViewport],
 	);
-	const virtualMin = windowConfig.virtualMin;
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const stickRef = useRef(true);
 	const escapedRef = useRef(false);
@@ -304,21 +300,11 @@ export function MessageList({
 	const heightMetaRef = useRef(new Map<string, HeightEntry>());
 	const elsRef = useRef(new Map<string, HTMLDivElement>());
 
-	const defaultPageSize = windowConfig.initialWindow;
 	const earlierPageSize = windowConfig.preloadStep;
-	const [visibleCount, setVisibleCount] = useState<number>(() => defaultPageSize);
 	const convKey = `${state.conversationId ?? ""}:${state.sessionFile ?? ""}`;
-	const viewportRef = useRef<ScrollViewportState>(createScrollViewportState(convKey));
-	const [lastPreview, setLastPreview] = useState(preview);
-	const previewHandoff = lastPreview && !preview;
-	// 预览回落瞬间（lastPreview=true → preview=false）已挂载的 id，避免已见内容首帧闪成占位
-	const mountedNowRef = useRef<ReadonlySet<string> | null>(null);
-	if (lastPreview !== preview) {
-		setLastPreview(preview);
-		mountedNowRef.current = previewHandoff ? new Set(elsRef.current.keys()) : null;
-	}
-	const prevPagingConvKeyRef = useRef(convKey);
-	const prevMsgLenRef = useRef(messages.length);
+	const convResetKey = `${convKey}:${preview ? "1" : "0"}`;
+	const viewportRef = useRef<ScrollViewportState>(createScrollViewportState(convResetKey));
+	const prevConvResetKeyRef = useRef(convResetKey);
 	const prevFirstMsgIdRef = useRef(messages[0]?.id);
 	const pagePendingRef = useRef(false);
 	const pagePendingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -331,65 +317,31 @@ export function MessageList({
 			pagePendingTimerRef.current = null;
 		}
 	}, []);
-	const isPagingActive = !!reversePagination && !exportImage.open && !searchOpen;
-	const effectiveVisibleCount = isPagingActive ? Math.min(messages.length, visibleCount) : messages.length;
-	// 脱离底部查看历史时锁定当前已渲染的首条消息 ID，避免流式尾部新增消息把顶部历史裁掉导致画面跳动
-	const pinnedWindowStartRef = useRef<{ convKey: string; id: string | null }>({ convKey: "", id: null });
-	const defaultStartIdx =
-		isPagingActive && effectiveVisibleCount < messages.length ? messages.length - effectiveVisibleCount : 0;
-	let windowStartIdx = defaultStartIdx;
-	if (!isPagingActive || !escapedRef.current || pinnedWindowStartRef.current.convKey !== convKey) {
-		pinnedWindowStartRef.current = { convKey, id: null };
-	} else {
-		const lockedId = pinnedWindowStartRef.current.id;
-		const lockedIdx = lockedId ? messages.findIndex((m) => m.id === lockedId) : -1;
-		if (lockedIdx >= 0 && lockedIdx < defaultStartIdx) {
-			windowStartIdx = lockedIdx;
-		} else {
-			pinnedWindowStartRef.current.id = messages[defaultStartIdx]?.id ?? null;
-		}
-	}
-	const visibleMessages = windowStartIdx > 0 ? messages.slice(windowStartIdx) : messages;
+	// 单源服务端分页：服务端已控制首屏窗口（250~300 条），前端拿到多少渲染多少，不再做本地二次截断
+	const visibleMessages = messages;
 	const { pendingAnchorRef, capturePrependAnchor, releaseStalePrependAnchor } = usePrependAnchor({
 		scrollRef,
 		messages,
 		visibleMessages,
-		convResetKey: `${convKey}:${preview ? "1" : "0"}`,
+		convResetKey,
 		viewportRef,
 		progUntilRef,
 	});
 
-	if (prevPagingConvKeyRef.current !== convKey || previewHandoff) {
-		prevPagingConvKeyRef.current = convKey;
-		viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "CONV_SWITCH", convKey });
-		setVisibleCount(
-			previewHandoff ? Math.max(defaultPageSize, Math.min(visibleCount, prevMsgLenRef.current)) : defaultPageSize,
-		);
-		prevMsgLenRef.current = messages.length;
+	if (prevConvResetKeyRef.current !== convResetKey) {
+		prevConvResetKeyRef.current = convResetKey;
+		viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "CONV_SWITCH", convKey: convResetKey });
 		prevFirstMsgIdRef.current = messages[0]?.id;
 		pendingAnchorRef.current = null;
 		setPagePending(false);
 	}
 
 	useLayoutEffect(() => {
-		const prevLen = prevMsgLenRef.current;
-		const delta = messages.length - prevLen;
-		prevMsgLenRef.current = messages.length;
 		const firstId = messages[0]?.id;
 		const isPrepend = firstId !== prevFirstMsgIdRef.current;
 		prevFirstMsgIdRef.current = firstId;
-
-		if (delta <= 0) return;
-		if (prevLen === 0) {
-			// 首次载入 snapshot：保持在 defaultPageSize 与当前消息数之间，避免 visibleCount 虚高导致后续前插提前泄漏到首帧
-			setVisibleCount((cur) => Math.min(messages.length, Math.max(cur, defaultPageSize)));
-			return;
-		}
-		setVisibleCount((cur) => Math.min(messages.length, cur + delta));
-		if (!isPrepend) return;
-		setPagePending(false);
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [messages.length]);
+		if (isPrepend) setPagePending(false);
+	}, [messages.length, setPagePending]);
 
 	useEffect(() => {
 		setPagePending(false);
@@ -406,12 +358,7 @@ export function MessageList({
 	const historyStart = Math.max(0, state.historyStart ?? 0);
 	const historyStartRef = useRef(historyStart);
 	historyStartRef.current = historyStart;
-	const earlierCount = computeEarlierCount({
-		isPagingActive,
-		totalMessages: messages.length,
-		visibleCount,
-		historyStart,
-	});
+	const earlierCount = historyStart;
 	const hasEarlier = !preview && !exportImage.open && !searchOpen && earlierCount > 0;
 
 	const requestServerPage = useCallback(
@@ -451,27 +398,9 @@ export function MessageList({
 	const loadEarlier = useCallback(
 		(count?: number) => {
 			if (preview) return;
-			const page = count ?? earlierPageSize;
-			if (isPagingActive && windowStartIdx >= page) {
-				capturePrependAnchor();
-				setVisibleCount((cur) => Math.min(messages.length, Math.max(cur, visibleMessages.length) + page));
-				return;
-			}
-			if (isPagingActive && windowStartIdx > 0) {
-				capturePrependAnchor();
-				setVisibleCount(messages.length);
-			}
-			if (historyStartRef.current > 0) requestServerPage({ count: page });
+			if (historyStartRef.current > 0) requestServerPage({ count: count ?? earlierPageSize });
 		},
-		[
-			isPagingActive,
-			messages.length,
-			windowStartIdx,
-			visibleMessages.length,
-			requestServerPage,
-			earlierPageSize,
-			capturePrependAnchor,
-		],
+		[preview, requestServerPage, earlierPageSize],
 	);
 
 	const needsFullHistory = !preview && (searchOpen || exportImage.open);
@@ -557,34 +486,15 @@ export function MessageList({
 		}
 		return m;
 	}, [virtualOn, liveMessages, clusteredItems]);
-	// 渲染期只做纯计算；隐藏集合的提交与失效节点清理在下方 useLayoutEffect 中同步执行
-	const prevLazyConvKeyRef = useRef(convKey);
-	const lazyReset = prevLazyConvKeyRef.current !== convKey || previewHandoff;
-	if (lazyReset) prevLazyConvKeyRef.current = convKey;
-	const lazyWindowOn = !reversePagination && liveMessages.length > virtualMin;
-	const initHidden = useMemo(
-		() =>
-			computeInitialHiddenSet(
-				[
-					...liveMessages.map((m) => ({ id: m.id, always: baseAlways.has(m.id) })),
-					...clusterMessages(liveMessages, clusterOptions).flatMap((it) =>
-						it.type === "tool_cluster" && it.messages.every((m) => !baseAlways.has(m.id))
-							? [{ id: it.id, always: false }]
-							: [],
-					),
-				],
-				mountedNowRef.current,
-			),
-		[liveMessages, baseAlways, clusterOptions, previewHandoff],
-	);
-	if (lazyReset) mountedNowRef.current = null;
-	const effectiveHidden = lazyReset ? (lazyWindowOn ? initHidden : new Set<string>()) : hidden;
-	// 供 sweep 在非渲染阶段读取最新隐藏集合
+	// 会话或预览态切换时清理失效的节点与高度缓存
+	const prevLazyConvKeyRef = useRef(convResetKey);
+	const lazyReset = prevLazyConvKeyRef.current !== convResetKey;
+	if (lazyReset) prevLazyConvKeyRef.current = convResetKey;
+	const effectiveHidden = hidden;
 	const hiddenRef = useRef(effectiveHidden);
 
 	useLayoutEffect(() => {
 		if (!lazyReset) return;
-		// 与 setHidden 同一提交周期清理已不属于当前会话的节点/高度缓存
 		const keep = new Set(liveMessages.map((m) => m.id));
 		for (const it of clusterMessages(liveMessages, clusterOptions)) if (it.type === "tool_cluster") keep.add(it.id);
 		for (const id of elsRef.current.keys()) {
@@ -592,9 +502,9 @@ export function MessageList({
 			elsRef.current.delete(id);
 			heightsRef.current.delete(id);
 		}
-		hiddenRef.current = lazyWindowOn ? initHidden : new Set();
+		hiddenRef.current = new Set();
 		setHidden(hiddenRef.current);
-	}, [lazyReset, lazyWindowOn, initHidden, liveMessages, clusterOptions]);
+	}, [lazyReset, liveMessages, clusterOptions]);
 	// 渲染期以纯计算结果覆盖读值（仅写 ref，不触发重渲染）
 	hiddenRef.current = effectiveHidden;
 
@@ -708,17 +618,9 @@ export function MessageList({
 	// 跳转目标先记录、由 useLayoutEffect 在目标节点挂载后同步定位，避免在 React 生命周期内 flushSync
 	const pendingJumpIdRef = useRef<string | null>(null);
 	const [jumpNonce, setJumpNonce] = useState(0);
-	// 分页展开判断在事件回调里读取，用 ref 跟踪以保持 jumpTo 引用稳定
-	const pagingJumpRef = useRef({ isPagingActive, messages, visibleCount });
-	pagingJumpRef.current = { isPagingActive, messages, visibleCount };
 	const jumpTo = useCallback(
 		(id: string) => {
 			pendingJumpIdRef.current = id;
-			const { isPagingActive: paging, messages: msgs, visibleCount: vc } = pagingJumpRef.current;
-			if (paging) {
-				const targetIdx = msgs.findIndex((m) => m.id === id);
-				if (targetIdx !== -1 && targetIdx < msgs.length - vc) setVisibleCount(msgs.length - targetIdx + 5);
-			}
 			expand(id);
 			setPinned((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
 			const qIdx = questionsRef.current.findIndex((q) => q.id === id);
@@ -734,7 +636,7 @@ export function MessageList({
 		if (!id || !scrollRef.current?.querySelector(`[data-msg-id="${id}"]`)) return;
 		pendingJumpIdRef.current = null;
 		if (jumpToMessageElement(scrollRef.current, contentRef.current, id, progUntilRef)) escapedRef.current = true;
-	}, [jumpNonce, visibleCount, pinned, expanded, scrollRef]);
+	}, [jumpNonce, pinned, expanded, scrollRef]);
 
 	const rollbackEdit = useCallback(
 		(messageId: string) => {
@@ -806,7 +708,6 @@ export function MessageList({
 		handlePointerDown,
 		onScroll: rawOnScroll,
 		isRecentUserScroll,
-		pullEarlierReady,
 	} = useChatScroll({
 		scrollRef,
 		contentRef,
@@ -824,6 +725,7 @@ export function MessageList({
 		jumpTarget,
 		urlJumpMessageId,
 		hasEarlier,
+		preview,
 		loadEarlier: () => {
 			if (canTriggerPreload(viewportRef.current)) loadEarlier();
 		},
@@ -872,7 +774,7 @@ export function MessageList({
 			const rafId = requestAnimationFrame(() => pinToBottom());
 			return () => cancelAnimationFrame(rafId);
 		}
-	}, [convKey, messages.length, state.sessionFile, jumpTarget, urlJumpMessageId, pinToBottom]);
+	}, [convResetKey, messages.length, state.sessionFile, jumpTarget, urlJumpMessageId, pinToBottom]);
 
 	const hideQuestionNav = useHideQuestionNav();
 	const hasQuestions = questions.length > 0 && !hideQuestionNav;
@@ -1020,9 +922,7 @@ export function MessageList({
 								</span>
 							) : hasEarlier ? (
 								<button type="button" className="messages-top-btn" onClick={() => loadEarlier()}>
-									{pullEarlierReady
-										? `松手加载更早消息（还有 ${earlierCount} 条）`
-										: `下拉或点击加载更早消息（还有 ${earlierCount} 条）`}
+									{`加载更早消息（还有 ${earlierCount} 条）`}
 								</button>
 							) : (
 								<span className="messages-top-reached">已到顶部</span>

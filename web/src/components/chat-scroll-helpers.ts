@@ -16,10 +16,10 @@ export const PROGRAMMATIC_SCROLL_GRACE_MS = 250;
 export const DISCLOSURE_PIN_HOLD_MS = 900;
 
 export const PRELOAD_EARLIER_THRESHOLD_PX = 400;
-/** 移动端贴顶下拉触发加载更早消息的位移阈值（px） */
-export const PULL_EARLIER_THRESHOLD_PX = 40;
-/** 桌面端贴顶后再次向上滚轮触发加载的防误触冷却（ms） */
-export const WHEEL_TOP_ARM_DELAY_MS = 180;
+/** 到顶自动加载更早消息的距顶阈值（px） */
+export const AUTO_LOAD_EARLIER_TOP_PX = 40;
+/** 到顶后等待用户停止滚动的防抖时长（ms），避免滑动中途抢跑前插 */
+export const AUTO_LOAD_EARLIER_SETTLE_MS = 150;
 
 /** 高度变化 >=1px 且变化前距底 <=60px 才补偿 scrollTop，用户在上方翻历史时保持位置不动 */
 export function shouldCompensateComposerGrowth(grew: number, list: HTMLElement, stBefore: number): boolean {
@@ -119,6 +119,8 @@ export interface UseChatScrollOptions {
 	canAutoPin?: () => boolean;
 	/** 主动执行 scrollToBottom 时通知外部视口状态机进入 PINNED_BOTTOM */
 	onScrollToBottom?: () => void;
+	/** 是否处于静态预览态（不触发自动加载，切换到正式态时按全新首屏贴底） */
+	preview?: boolean;
 	/** 用户主动发起滚动（滚轮/触摸/非程序化滚动）时通知外部中止前插结算等自动锚定 */
 	onUserScroll?: () => void;
 }
@@ -144,8 +146,6 @@ export interface UseChatScrollReturn {
 	isRecentUserScroll: (ms?: number) => boolean;
 	/** 当前是否正处于用户触摸中 */
 	isTouchingRef: React.MutableRefObject<boolean>;
-	/** 移动端在顶部下拉达到阈值、松手即可触发加载更早消息 */
-	pullEarlierReady: boolean;
 }
 
 /** attachGlobalScrollGuards 需要的 live ref 与回调（由 useChatScroll 传入，ref 身份全程不变） */

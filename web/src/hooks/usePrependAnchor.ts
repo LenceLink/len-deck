@@ -11,7 +11,7 @@ import type { UiMessage } from "../types";
 
 /**
  * 顶部前插更早消息时的单次同步视口对齐 Hook：
- * 1. 发起前插（顶部下拉松手 / 桌面到顶再滚轮 / 点击按钮）时采样视口顶部前 3 个候选锚点；
+ * 1. 发起前插（到顶停稳自动触发 / 点击顶部按钮）时采样视口顶部前 3 个候选锚点；
  * 2. 前插 DOM commit 后在 useLayoutEffect 里按首个仍可见的候选锚点做 1 次同步 scrollTop += drift 对齐；
  * 3. 不再运行多帧 rAF 追踪循环，也不锁定 overflow-anchor，彻底避免与用户手势拉锯。
  */
