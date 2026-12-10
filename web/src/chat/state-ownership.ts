@@ -14,6 +14,7 @@ export const CHAT_STATE_OWNERSHIP: Record<keyof ChatState, StateOwnershipScope> 
 	// ── Host 级（跨引擎/跨会话持久） ──
 	status: "host",
 	ready: "host",
+	connectionEpoch: "host",
 	hostMetrics: "host",
 	latencyMs: "host",
 	notices: "host",

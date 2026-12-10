@@ -91,6 +91,8 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 		case "ready": {
 			return {
 				...state,
+				// 每次握手 +1：重连后侧栏识别为新连接并重新拉取展开项目的历史会话（#1041）。
+				connectionEpoch: (state.connectionEpoch ?? 0) + 1,
 				serverVersion: action.serverVersion,
 				engine: action.engine,
 				appVersion: action.appVersion,

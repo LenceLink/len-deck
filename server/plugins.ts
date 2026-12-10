@@ -2700,7 +2700,7 @@ export class PluginManager {
 		});
 	}
 
-	private releaseEntry(p: LoadedPlugin): void {
+	private releaseEntry(p: LoadedPlugin, opts?: { quiet?: boolean }): void {
 		const failed = p.effects?.release() ?? [];
 		if (failed.length > 0)
 			console.warn(`[plugin:${p.info.id}] ${failed.length} effect(s) failed to clean up: ${failed.join(", ")}`);
@@ -2710,7 +2710,8 @@ export class PluginManager {
 		for (const [name, hit] of this.pluginServices) {
 			if (hit.pluginId === p.info.id) {
 				this.pluginServices.delete(name);
-				const listeners = this.serviceListeners.get(name);
+				// quiet（全量收摊）保持历史语义：不向监听者广播「服务消失」，监听者本身也随宿主一起清掉。
+				const listeners = opts?.quiet ? undefined : this.serviceListeners.get(name);
 				if (listeners) {
 					for (const fn of listeners) {
 						try {
@@ -2745,9 +2746,13 @@ export class PluginManager {
 		return this.deactivating > 0;
 	}
 
-	private deactivateEntry(id: string, p: LoadedPlugin): void {
+	/**
+	 * 拆掉一个插件的唯一路径：插件自己的 `deactivate` → 副作用栈（`releaseEntry`）→ 宿主记账。
+	 * `dispose()` 也复用此路径，避免两份回收清单漂移导致卸载残留。
+	 */
+	private deactivateEntry(id: string, p: LoadedPlugin, opts?: { quiet?: boolean }): void {
 		this.runDeactivate(id, p.deactivate);
-		this.releaseEntry(p);
+		this.releaseEntry(p, opts);
 		this.loaded.delete(id);
 		this.messageHandlers.delete(id);
 		this.attempted.delete(id);
@@ -2756,8 +2761,11 @@ export class PluginManager {
 		this.manifestDiags.delete(id);
 		this.runtimeDiags.delete(id);
 		this.pluginLogs.delete(id);
-		this.epochCounter += 1;
-		console.log(`[plugin:${id}] removed`);
+		// quiet（来自 dispose 的全量收摊）不动 epoch：`reload()` 自己会加一次。
+		if (!opts?.quiet) {
+			this.epochCounter += 1;
+			console.log(`[plugin:${id}] removed`);
+		}
 	}
 
 	async dispose(): Promise<void> {
@@ -2767,31 +2775,33 @@ export class PluginManager {
 		await Promise.all([...this.ledgers.values()].map((entry) => entry.delivery.dispose()));
 		this.ledgers.clear();
 		this.inboxes.clear();
-		this.attempted.clear();
 		this.activatingGates.clear();
 		for (const effects of this.activatingEffects) effects.release();
 		this.activatingEffects.clear();
-		const pluginIds = new Set<string>();
-		for (const [id, p] of this.loaded) {
-			pluginIds.add(id);
-			this.runDeactivate(id, p.deactivate);
-		}
-		for (const [id, p] of this.loaded) {
-			p.effects?.release();
-			this.loaded.delete(id);
-		}
-		for (const id of pluginIds) {
+		// 单插件拆解只走 `deactivateEntry`；常驻后台任务先停一遍，避免进程资源依赖插件清理钩子。
+		for (const [id, p] of [...this.loaded]) {
 			for (const t of this.pluginBgTasks.get(id)?.values() ?? []) {
 				try {
 					t.stop?.();
 				} catch {}
 			}
+			this.deactivateEntry(id, p, { quiet: true });
 		}
-		for (const prefix of this.proxyRoutes.keys()) {
-			if (pluginIds.has(this.proxyRoutes.get(prefix)!.pluginId)) this.proxyRoutes.delete(prefix);
-		}
+		// 兜底（不承担正确性）：只兜「激活到一半就失败」的残片——那种插件从没进过 `loaded`。
 		this.pluginServices.clear();
 		this.serviceListeners.clear();
+		this.agentTools.clear();
+		this.pluginMarkers.clear();
+		this.pluginCommands.clear();
+		this.uiRuntime.clear();
+		this.uiBase.clear();
+		this.proxyRoutes.clear();
+		this.pluginBgTasks.clear();
+		this.messageHandlers.clear();
+		this.attempted.clear();
+		this.manifestDiags.clear();
+		this.runtimeDiags.clear();
+		this.pluginLogs.clear();
 		if (this.panelPushTimer) {
 			clearTimeout(this.panelPushTimer);
 			this.panelPushTimer = null;
@@ -2800,18 +2810,6 @@ export class PluginManager {
 			clearInterval(this.panelSweepTimer);
 			this.panelSweepTimer = null;
 		}
-		this.agentTools.clear();
-		this.pluginMarkers.clear();
-		this.pluginCommands.clear();
-		this.uiRuntime.clear();
-		this.uiBase.clear();
-		this.proxyRoutes.clear();
-		this.pluginBgTasks.clear();
-		this.loaded.clear();
-		this.messageHandlers.clear();
-		this.manifestDiags.clear();
-		this.runtimeDiags.clear();
-		this.pluginLogs.clear();
 		// 清理全部做完后再等落盘：dispose() 的同步部分必须保持「立即释放」，否则卸载期间的宿主调用会被拖住。
 		await this.flushPersistence();
 	}

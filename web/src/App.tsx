@@ -1776,6 +1776,7 @@ export function App() {
 								projectSessions={chat.projectSessions}
 								projectSessionsHasMore={chat.projectSessionsHasMore}
 								engine={chat.engine}
+								connectionEpoch={chat.connectionEpoch}
 								pathCompletions={chat.pathCompletions}
 								activeConversationId={activeGroupId ? "" : chat.activeConversationId}
 								sharedConversationOwner={chat.state?.sharedConversation?.owner}

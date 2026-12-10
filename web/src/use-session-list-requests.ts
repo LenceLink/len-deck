@@ -8,6 +8,8 @@ export function useSessionListRequests({
 	ready,
 	status,
 	engine,
+	/** 每次成功握手 +1（重连 / 服务重启）：在飞表随之重置，避免旧请求占位（#1041）。 */
+	connectionEpoch,
 	cwd,
 	sessions,
 	projectSessions,
@@ -16,6 +18,7 @@ export function useSessionListRequests({
 	ready: boolean;
 	status: string;
 	engine?: string;
+	connectionEpoch?: number;
 	cwd: string;
 	sessions: SessionSummary[];
 	projectSessions?: Record<string, SessionSummary[]>;
@@ -26,7 +29,7 @@ export function useSessionListRequests({
 			{ baseline?: SessionSummary[]; timer: ReturnType<typeof setTimeout>; deadline: number; timedOut?: boolean }
 		>(),
 	);
-	const scope = `${ready}:${status}:${engine ?? ""}`;
+	const scope = `${ready}:${status}:${engine ?? ""}:${connectionEpoch ?? 0}`;
 	const previousScope = useRef(scope);
 	const [pending, setPending] = useState<Set<string>>(() => new Set());
 	const [failed, setFailed] = useState<Set<string>>(() => new Set());

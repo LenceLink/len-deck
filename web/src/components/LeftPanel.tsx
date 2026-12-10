@@ -77,6 +77,8 @@ interface LeftPanelProps {
 	projectSessions?: Record<string, SessionSummary[]>;
 	projectSessionsHasMore?: Record<string, boolean>;
 	engine?: string;
+	/** 每次成功握手 +1：重连后侧栏重新拉历史（#1041）。 */
+	connectionEpoch?: number;
 	unreadConvKeys?: ReadonlySet<string>;
 	archivedSessions?: string[];
 	panelSend: (
@@ -175,6 +177,7 @@ export const LeftPanel = memo(function LeftPanel({
 	projectSessions: rawProjectSessions,
 	projectSessionsHasMore,
 	engine,
+	connectionEpoch,
 	unreadConvKeys,
 	archivedSessions = [],
 	panelSend,
@@ -666,6 +669,7 @@ export const LeftPanel = memo(function LeftPanel({
 		ready,
 		status,
 		engine,
+		connectionEpoch,
 		cwd: currentCwd,
 		sessions,
 		projectSessions,
@@ -693,10 +697,16 @@ export const LeftPanel = memo(function LeftPanel({
 
 	const initialRequestedRef = useRef<Set<string>>(new Set());
 	const requestedEngine = useRef(engine);
+	const requestedEpoch = useRef(connectionEpoch ?? 0);
 	useEffect(() => {
 		if (requestedEngine.current !== engine) initialRequestedRef.current.clear();
 		requestedEngine.current = engine;
-	}, [engine]);
+		// 重连（服务重启 / 掉线）后清空已请求记忆，展开中的项目自动重发 list_sessions（#1041）。
+		if (requestedEpoch.current !== (connectionEpoch ?? 0)) {
+			requestedEpoch.current = connectionEpoch ?? 0;
+			initialRequestedRef.current.clear();
+		}
+	}, [engine, connectionEpoch]);
 	const [hasUserToggledExpand, setHasUserToggledExpand] = useState(false);
 	const toggleProjectExpand = useCallback(
 		(projectPath: string) => {
