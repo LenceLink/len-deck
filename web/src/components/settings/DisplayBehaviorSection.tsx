@@ -393,7 +393,7 @@ export function DisplayBehaviorSection({ settings, qaModels, setPartial }: Displ
 						type="range"
 						min={10}
 						max={28}
-						step={1}
+						step={0.5}
 						value={chatFontSize}
 						style={{ flex: 1, accentColor: "var(--accent)" }}
 						onChange={(e) => {
