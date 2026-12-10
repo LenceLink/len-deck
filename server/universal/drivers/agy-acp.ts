@@ -1205,12 +1205,32 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		}
 
 		let settled = false;
+		let syntheticEmitted = false;
 		let earlyRejected = false;
 		let settleTimer: ReturnType<typeof setTimeout> | null = null;
 		let resolveAck!: (result: { ok: boolean; reason?: string }) => void;
 		const ackPromise = new Promise<{ ok: boolean; reason?: string }>((resolve) => {
 			resolveAck = resolve;
 		});
+
+		const emitSyntheticSteer = () => {
+			if (syntheticEmitted || turn.aborted || turn.completed) return;
+			syntheticEmitted = true;
+			if (prevPromptRpcId !== undefined) {
+				turn.steerAcceptCallbacks?.delete(prevPromptRpcId);
+			}
+			turn.steerReplayBase = "";
+			turn.steerReplayCursor = 0;
+			turn.currentTextBuf = "";
+			// 官方 ACP 并发 session/prompt 不会回推 user_message_chunk，主动合成以消费前端插队气泡并插入正式 user 消息；
+			// 纯图片插话（无文本与非图片附件）使用占位文本触发上层按已提交 steer 匹配，正式气泡正文仍沿用原空文本并保留图片附件卡片
+			const syntheticText = text.trim() ? text : effectiveText || (hasImage ? "[图片]" : "");
+			if (syntheticText && turn.sink?.onUserMessageChunk) {
+				turn.pendingSynthesizedSteers ??= [];
+				turn.pendingSynthesizedSteers.push(syntheticText.trim());
+				turn.sink.onUserMessageChunk(syntheticText);
+			}
+		};
 
 		const finishAck = (result: { ok: boolean; reason?: string }) => {
 			if (settled) return;
@@ -1219,31 +1239,28 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				clearTimeout(settleTimer);
 				settleTimer = null;
 			}
-			if (prevPromptRpcId !== undefined) {
-				turn.steerAcceptCallbacks?.delete(prevPromptRpcId);
-			}
-			turn.steerReplayBase = "";
-			turn.steerReplayCursor = 0;
-			if (result.ok) {
-				turn.currentTextBuf = "";
-				// 官方 ACP 并发 session/prompt 不会回推 user_message_chunk，主动合成以消费前端插队气泡并插入正式 user 消息；
-				// 纯图片插话（无文本与非图片附件）使用占位文本触发上层按已提交 steer 匹配，正式气泡正文仍沿用原空文本并保留图片附件卡片
-				const syntheticText = text.trim() ? text : effectiveText || (hasImage ? "[图片]" : "");
-				if (syntheticText && turn.sink?.onUserMessageChunk) {
-					turn.pendingSynthesizedSteers ??= [];
-					turn.pendingSynthesizedSteers.push(syntheticText.trim());
-					turn.sink.onUserMessageChunk(syntheticText);
+			if (!result.ok) {
+				if (prevPromptRpcId !== undefined) {
+					turn.steerAcceptCallbacks?.delete(prevPromptRpcId);
 				}
+				turn.steerReplayBase = "";
+				turn.steerReplayCursor = 0;
+			} else if (prevPromptRpcId === undefined) {
+				emitSyntheticSteer();
 			}
 			resolveAck(result);
 		};
 
 		if (prevPromptRpcId !== undefined) {
 			turn.steerAcceptCallbacks ??= new Map();
-			turn.steerAcceptCallbacks.set(prevPromptRpcId, () => finishAck({ ok: true }));
+			// 等上一轮 RPC 真正返回（吐完尾帧或被 Lease.Steer 接管）后再封口落位用户气泡，避免 150ms 提前劈开正在输出的回复
+			turn.steerAcceptCallbacks.set(prevPromptRpcId, () => {
+				finishAck({ ok: true });
+				emitSyntheticSteer();
+			});
 		}
 
-		// 若服务端在短确认窗内既未报错也未提前返回旧 RPC，视为已受理并发 session/prompt
+		// 若服务端在短确认窗内既未报错也未提前返回旧 RPC，仅确认已受理（不提前合成 user_message_chunk）
 		settleTimer = setTimeout(() => finishAck({ ok: true }), 150);
 		settleTimer.unref?.();
 
@@ -1259,8 +1276,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 
 		steerPromise.then(
 			() => {
-				// 若 steer 回合在 150ms 内就极速结束，先确保 user 气泡已合成再由 bindPromptRpc 完成收尾
+				// 若 steer 回合结束时旧 RPC 回调仍未触发，兜底确保 user 气泡已合成再由 bindPromptRpc 完成收尾
 				finishAck({ ok: true });
+				emitSyntheticSteer();
 			},
 			(err) => {
 				if (!settled) {
