@@ -303,11 +303,11 @@ describe("useChatScroll — 触摸步进方向 / 吸底距离 / 长惯性续期"
 		expect(loadEarlier).not.toHaveBeenCalled();
 	});
 
-	it("滑动中途距顶 > 40px 时不抢跑触发 loadEarlier", () => {
+	it("滑动中途距顶 > 600px 时不抢跑触发 loadEarlier", () => {
 		vi.useFakeTimers();
 		const loadEarlier = vi.fn();
 		const h = mountHarness({ hasEarlier: true, loadEarlier });
-		h.setScrollTop(120);
+		h.setScrollTop(720);
 		act(() => {
 			h.api.handleTouchStart(touch(300));
 			h.api.handleTouchMove(touch(380));
@@ -318,40 +318,22 @@ describe("useChatScroll — 触摸步进方向 / 吸底距离 / 长惯性续期"
 		expect(loadEarlier).not.toHaveBeenCalled();
 	});
 
-	it("到顶（scrollTop <= 40）后未触摸且滚动停稳 150ms 自动触发 loadEarlier；持续滚动会推迟计时", () => {
-		vi.useFakeTimers();
+	it("桌面端滚轮距顶 <= 600px 时 0ms 立即自动触发 loadEarlier", () => {
 		const loadEarlier = vi.fn();
 		const h = mountHarness({ hasEarlier: true, loadEarlier });
-		// 先模拟用户向上滚动脱离吸底
+		h.setScrollTop(500);
 		act(() => {
 			h.api.handleWheel({ deltaY: -80, target: document.createElement("div") } as any);
 		});
-
-		h.setScrollTop(30);
-		act(() => {
-			h.api.onScroll();
-		});
-		// 100ms 时还在继续滑，重置 150ms 防抖
-		vi.advanceTimersByTime(100);
-		expect(loadEarlier).not.toHaveBeenCalled();
-		h.setScrollTop(10);
-		act(() => {
-			h.api.onScroll();
-		});
-		vi.advanceTimersByTime(100);
-		expect(loadEarlier).not.toHaveBeenCalled();
-
-		// 彻底停稳满 150ms 后自动触发一次
-		vi.advanceTimersByTime(60);
 		expect(loadEarlier).toHaveBeenCalledTimes(1);
 	});
 
-	it("手指按住屏幕停在顶部时不触发 loadEarlier，松手停稳 150ms 后自动触发", () => {
+	it("触屏按住停在距顶 <= 600px 时不触发 loadEarlier，松手后持续惯性滚动推迟计时，停稳 50ms 触发", () => {
 		vi.useFakeTimers();
 		const loadEarlier = vi.fn();
 		const h = mountHarness({ hasEarlier: true, loadEarlier });
 
-		h.setScrollTop(0);
+		h.setScrollTop(400);
 		act(() => {
 			h.api.handleTouchStart(touch(200));
 			h.api.handleTouchMove(touch(260));
@@ -361,12 +343,20 @@ describe("useChatScroll — 触摸步进方向 / 吸底距离 / 长惯性续期"
 		vi.advanceTimersByTime(300);
 		expect(loadEarlier).not.toHaveBeenCalled();
 
-		// 松手后等待 150ms 停稳自动触发
+		// 松手后 30ms 内仍在惯性滑行，重置 50ms 防抖
 		act(() => {
 			h.api.handleTouchEnd();
 		});
-		vi.advanceTimersByTime(149);
+		vi.advanceTimersByTime(30);
 		expect(loadEarlier).not.toHaveBeenCalled();
+		h.setScrollTop(200);
+		act(() => {
+			h.api.onScroll();
+		});
+		vi.advanceTimersByTime(49);
+		expect(loadEarlier).not.toHaveBeenCalled();
+
+		// 彻底停稳满 50ms 后自动触发一次
 		vi.advanceTimersByTime(2);
 		expect(loadEarlier).toHaveBeenCalledTimes(1);
 	});

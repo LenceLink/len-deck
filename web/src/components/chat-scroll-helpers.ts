@@ -17,9 +17,9 @@ export const DISCLOSURE_PIN_HOLD_MS = 900;
 
 export const PRELOAD_EARLIER_THRESHOLD_PX = 400;
 /** 到顶自动加载更早消息的距顶阈值（px） */
-export const AUTO_LOAD_EARLIER_TOP_PX = 40;
-/** 到顶后等待用户停止滚动的防抖时长（ms），避免滑动中途抢跑前插 */
-export const AUTO_LOAD_EARLIER_SETTLE_MS = 150;
+export const AUTO_LOAD_EARLIER_TOP_PX = 600;
+/** 触屏松手后等待惯性停止的防抖时长（ms）；桌面端非触摸 0ms 立即触发 */
+export const AUTO_LOAD_EARLIER_SETTLE_MS = 50;
 
 /** 高度变化 >=1px 且变化前距底 <=60px 才补偿 scrollTop，用户在上方翻历史时保持位置不动 */
 export function shouldCompensateComposerGrowth(grew: number, list: HTMLElement, stBefore: number): boolean {

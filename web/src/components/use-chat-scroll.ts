@@ -235,18 +235,23 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	const loadEarlierRef = useRef(loadEarlier);
 	loadEarlierRef.current = loadEarlier;
 	const autoLoadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const lastInputWasTouchRef = useRef(false);
 	const clearAutoLoadTimer = useCallback(() => {
 		if (autoLoadTimerRef.current) {
 			clearTimeout(autoLoadTimerRef.current);
 			autoLoadTimerRef.current = null;
 		}
 	}, []);
-	/** 到顶（scrollTop <= 40）且未触摸时，等待滚动停稳 150ms 后再自动加载更早消息 */
+	/** 距顶 <= 600px 且未触摸时自动加载更早消息：桌面端 0ms 立即触发，触屏端停稳 50ms 后触发 */
 	const scheduleAutoLoadEarlier = useCallback(() => {
 		clearAutoLoadTimer();
 		const el = scrollRef.current;
 		if (!el || !hasEarlierRef.current || isTouchingRef.current) return;
 		if (el.scrollTop > AUTO_LOAD_EARLIER_TOP_PX) return;
+		if (!lastInputWasTouchRef.current) {
+			loadEarlierRef.current();
+			return;
+		}
 		autoLoadTimerRef.current = setTimeout(() => {
 			autoLoadTimerRef.current = null;
 			const cur = scrollRef.current;
@@ -262,6 +267,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 
 	const handleWheel = useCallback(
 		(e: React.WheelEvent<HTMLDivElement>) => {
+			lastInputWasTouchRef.current = false;
 			clearAutoLoadTimer();
 			if (e.deltaY < 0) {
 				const innerScroll = isScrollableInnerTarget(e.target);
@@ -269,7 +275,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				onUserScroll?.();
 				userUpwardGestureTimeRef.current = Date.now();
 				disengageStick();
-				// 已在顶部继续向上滚轮时（可能不触发 scroll 事件），同样走停稳 150ms 后自动加载
+				// 已在顶部继续向上滚轮时（可能不触发 scroll 事件），同样触发距顶自动加载
 				scheduleAutoLoadEarlier();
 			} else if (e.deltaY > 0) {
 				onUserScroll?.();
@@ -306,6 +312,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			clearScrollTimers();
 			clearAutoLoadTimer();
 			isTouchingRef.current = true;
+			lastInputWasTouchRef.current = true;
 			touchMovedUpwardRef.current = false;
 			const startY = e.touches[0].clientY;
 			touchStartYRef.current = startY;
@@ -358,6 +365,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 
 	const handlePointerDown = useCallback(
 		(e: React.PointerEvent<HTMLDivElement>) => {
+			if (e.pointerType !== "touch") lastInputWasTouchRef.current = false;
 			if (e.target instanceof Element && e.target.closest("[data-disclosure]")) suppressAutoPin();
 			if (e.button === 1) {
 				userUpwardGestureTimeRef.current = Date.now();
@@ -473,8 +481,8 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				disengageStick();
 			}
 		}
-		// 滑动过程中持续重置防抖计时；仅当停稳在顶部（<= 40px）且未触摸满 150ms 后才自动加载
-		if (!programmatic) scheduleAutoLoadEarlier();
+		// 距顶 <= 600px 自动加载：排除程序化写入与内容折叠缩高钳位（dSt < 0 && dSh < 0）
+		if (!programmatic && !(dSt < 0 && dSh < 0)) scheduleAutoLoadEarlier();
 		scheduleActiveFromScroll();
 		scheduleSweep();
 	}, [
