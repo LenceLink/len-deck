@@ -6,7 +6,13 @@ import type { AgentEngineCapabilities, EngineId } from "../protocol.js";
 import { mergeQuickAskSettings, normalizeQuickAskSettings, type QuickAskSettings } from "../quick-ask-settings.js";
 import { normalizeBotDraftSettings } from "../bot-draft-settings.js";
 import { resolveQuickAskConversation } from "../domains/quick-ask.js";
-import { dshSessionRoot, resumeDshSdkSession, normalizeToolResult, DSH_CONTEXT_WINDOW } from "./dsh-session-helpers.js";
+import {
+	dshSessionRoot,
+	resumeDshSdkSession,
+	estimateCost,
+	normalizeToolResult,
+	DSH_CONTEXT_WINDOW,
+} from "./dsh-session-helpers.js";
 // 对外导出保持兼容：既有单测仍从本模块导入 resumeDshSdkSession。
 export { resumeDshSdkSession };
 import { buildDshEngineChrome } from "../domains/engine-chrome.js";
@@ -1631,6 +1637,8 @@ export class DshClientSession {
 				lastModel: this.model,
 				messages: pricingMessages,
 				stats: {
+					// 无价格表规则时回退到 DSH 内置价，避免金额归零
+					cost: estimateCost(tokens),
 					tokens: {
 						input: tokens.input,
 						output: tokens.output,
