@@ -3,6 +3,8 @@
 @import "./styles/agy-usage.css";
 @import "./styles/app-dialog.css";
 @import "./styles/msg-select.css";
+@import "./styles/message-time.css";
+@import "./styles/work-cluster.css";
 
 @layer guard, base, theme, drawer;
 
@@ -3071,14 +3073,6 @@
 		opacity: 0;
 		/* 超过 150ms 才平滑浮现（与 TRANSITION_SHOW_DELAY_MS 对齐），快切时零闪屏 */
 		animation: workspace-bar-reveal 120ms cubic-bezier(0.22, 1, 0.36, 1) 150ms forwards;
-	}
-	@keyframes workspace-bar-reveal {
-		from {
-			opacity: 0;
-		}
-		to {
-			opacity: 1;
-		}
 	}
 	.workspace-transition-track {
 		width: 100%;
@@ -7477,9 +7471,7 @@
 		-webkit-app-region: drag;
 	}
 
-	/* 整条 topbar-flow 自身可拖窗：窄分栏（手机视图）会把 .tb-spacer 收成 display: contents，
-	   没有盒子=没有拖拽区，靠 spacer 供拖拽会让整个头部拖不动窗。
-	   交互条目由下面的 no-drag 规则逐条挖洞。 */
+	/* 整条 topbar-flow 自身可拖窗，交互条目由下面的 no-drag 规则逐条挖洞。 */
 	body.is-desktop .topbar-flow {
 		-webkit-app-region: drag;
 	}
@@ -10863,41 +10855,6 @@
 		font-size: calc(11px * var(--ui-font-scale, 1));
 		color: var(--amber);
 	}
-
-	.msg-time {
-		font-size: calc(11px * var(--ui-font-scale, 1));
-		color: var(--text-faint);
-		margin-left: auto;
-	}
-
-	.msg-time-btn {
-		background: transparent;
-		border: none;
-		padding: 0;
-		font-family: inherit;
-		line-height: inherit;
-		cursor: pointer;
-		border-radius: 4px;
-	}
-
-	.msg-time-btn:hover {
-		color: var(--text-muted);
-	}
-
-	.msg-time-popover {
-		position: fixed;
-		padding: 6px 10px;
-		border-radius: 8px;
-		background: var(--bg-elev, var(--bg));
-		border: 1px solid var(--border);
-		box-shadow: 0 8px 24px rgb(0 0 0 / 28%);
-		color: var(--text);
-		font-size: calc(12px * var(--ui-font-scale, 1));
-		font-variant-numeric: tabular-nums;
-		white-space: nowrap;
-		user-select: text;
-	}
-
 	.main.hide-model-row .msg-model {
 		display: none;
 	}
@@ -29151,13 +29108,6 @@
 	justify-content: space-between;
 	gap: 8px;
 }
-.work-cluster-speed {
-	font-size: calc(11px * var(--ui-font-scale, 1));
-	color: var(--text-dim);
-	font-variant-numeric: tabular-nums;
-	white-space: nowrap;
-	margin-left: auto;
-}
 .work-cluster-cache-btn {
 	appearance: none;
 	border: none;
@@ -29453,40 +29403,6 @@
 	flex: 1 1 0;
 	height: 1px;
 	background: color-mix(in srgb, var(--border) 80%, transparent);
-}
-.work-cluster-toggle {
-	display: inline-flex;
-	align-items: center;
-	gap: 6px;
-	align-self: flex-start;
-	padding: 2px 2px;
-	background: transparent;
-	border: none;
-	color: var(--text-dim);
-	font-size: calc(13px * var(--ui-font-scale, 1));
-	font-weight: 500;
-	cursor: pointer;
-	border-radius: 6px;
-	transition: color 0.14s;
-}
-.work-cluster-toggle:hover {
-	color: var(--text);
-}
-.work-cluster-toggle.is-static {
-	cursor: default;
-}
-.work-cluster-toggle.is-static:hover {
-	color: var(--text-dim);
-}
-/* 窄屏收紧头部字号：时长文案（如 Working 3m 52s）与右侧指标共用一行时容易挤压折行，
-   各降 1px 可把单行所需宽度从 294px 降到 271px，尽量保住单行 */
-@media (max-width: 480px) {
-	.work-cluster-toggle {
-		font-size: calc(12px * var(--ui-font-scale, 1));
-	}
-	.work-cluster-speed {
-		font-size: calc(10px * var(--ui-font-scale, 1));
-	}
 }
 .work-cluster-pulse {
 	width: 7px;

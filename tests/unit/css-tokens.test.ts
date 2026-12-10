@@ -20,6 +20,8 @@ const RUNTIME_TOKENS = new Map<string, string>([
 	],
 	["--pi-boot-bg", "web/index.html、mobile/index.html（首屏内联脚本按主题缓存写入，避免首帧闪色）"],
 	["--vv-offset-top", "web/src/hooks/useAppHostBridges.ts（style.setProperty，移动端可视视口偏移）"],
+	["--kbd-dismiss-pad", "web/src/hooks/useAppHostBridges.ts（style.setProperty，移动端软键盘收起过渡占位）"],
+	["--md-table-cols", "web/src/components/Markdown.tsx（inline style，多列宽表列数）"],
 ]);
 
 const GUEST_FALLBACK_TOKENS = new Set([
