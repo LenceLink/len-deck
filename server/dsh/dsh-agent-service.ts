@@ -28,7 +28,7 @@ import {
 import { loadTurnDiffs, saveTurnDiffs, upsertTurnDiff } from "../domains/turn-diff-store.js";
 import type { UiTurnDiff } from "../protocol.js";
 import { resolveEngineProjectList } from "../domains/project-registry.js";
-import { computeConversationCostBreakdown } from "../universal/model-pricing.js";
+import { computeConversationCostBreakdown } from "../domains/model-pricing.js";
 import {
 	applyWorkspaceSandboxToSource,
 	createWorkspaceSandbox,

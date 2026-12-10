@@ -1,0 +1,147 @@
+/* 全局 appConfirm/appPrompt/appAlert 弹窗：语义图标 + 卡片化正文 + 清晰的操作层级 */
+.modal.app-dialog-modal {
+	width: min(430px, calc(100vw - 32px));
+	max-width: 430px;
+	gap: 0;
+	padding: 0;
+	overflow: hidden;
+	border-radius: 16px;
+	box-shadow:
+		0 24px 80px rgba(0, 0, 0, 0.5),
+		0 2px 8px rgba(0, 0, 0, 0.2);
+}
+.app-dialog-modal > .modal-close {
+	position: absolute;
+	top: 14px;
+	right: 14px;
+	z-index: 2;
+	width: 30px;
+	height: 30px;
+	margin: 0;
+	padding: 0;
+	border: 1px solid transparent;
+	border-radius: 9px;
+	background: transparent;
+	color: var(--text-faint);
+	font-size: calc(14px * var(--ui-font-scale, 1));
+}
+.app-dialog-modal > .modal-close:hover {
+	background: var(--bg-elev);
+	color: var(--text);
+}
+.app-dialog-modal .modal-head {
+	align-items: flex-start;
+	gap: 12px;
+	padding: 22px 56px 0 20px;
+	border: 0;
+}
+.app-dialog-modal .modal-head-icon {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	width: 40px;
+	height: 40px;
+	border-radius: 12px;
+	background: var(--accent-soft);
+	color: var(--accent);
+	font-size: calc(19px * var(--ui-font-scale, 1));
+	box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 16%, transparent);
+}
+.app-dialog-modal.is-danger .modal-head-icon {
+	background: var(--red-soft);
+	color: var(--red);
+}
+.app-dialog-modal .modal-head-title {
+	padding-top: 8px;
+	font-size: calc(16.5px * var(--ui-font-scale, 1));
+	font-weight: 650;
+	line-height: 1.35;
+	letter-spacing: 0.01em;
+	color: var(--text);
+}
+.app-dialog-body {
+	display: flex;
+	flex-direction: column;
+	gap: 18px;
+	max-height: calc(84vh - 120px);
+	padding: 16px 20px 20px;
+	overflow-y: auto;
+}
+.app-dialog-message {
+	margin: 0;
+	padding: 12px 14px;
+	border: 1px solid var(--border-soft);
+	border-radius: 10px;
+	background: var(--bg-elev);
+	font-size: calc(13.5px * var(--ui-font-scale, 1));
+	line-height: 1.7;
+	color: var(--text);
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+.app-dialog-modal.is-danger .app-dialog-message {
+	border-color: color-mix(in srgb, var(--red) 24%, var(--border-soft));
+	background: color-mix(in srgb, var(--red) 6%, var(--bg-elev));
+}
+.app-dialog-input {
+	width: 100%;
+	box-sizing: border-box;
+	height: 40px;
+	padding: 0 12px;
+	border-radius: 10px;
+	border: 1px solid var(--border);
+	background: var(--bg);
+	color: var(--text);
+	font-size: calc(13.5px * var(--ui-font-scale, 1));
+	outline: none;
+}
+.app-dialog-input:focus {
+	border-color: var(--accent, #58a6ff);
+	box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.app-dialog-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 10px;
+	margin-top: 0;
+}
+.app-dialog-actions .btn {
+	min-width: 86px;
+	height: 38px;
+	padding: 0 18px;
+	border-radius: 10px;
+	font-weight: 600;
+}
+.app-dialog-actions .btn:not(.primary):not(.danger) {
+	background: transparent;
+	color: var(--text-dim);
+}
+.app-dialog-actions .btn:not(.primary):not(.danger):hover:not(:disabled) {
+	background: var(--bg-elev);
+	color: var(--text);
+}
+.app-dialog-modal.is-danger .app-dialog-actions .btn.danger {
+	background: var(--red);
+	border-color: var(--red);
+	color: var(--on-red, #fff);
+	box-shadow: 0 6px 18px color-mix(in srgb, var(--red) 28%, transparent);
+}
+.app-dialog-modal.is-danger .app-dialog-actions .btn.danger:hover:not(:disabled) {
+	filter: brightness(1.08);
+}
+@media (max-width: 480px) {
+	.modal.app-dialog-modal {
+		width: calc(100vw - 24px);
+	}
+	.app-dialog-modal .modal-head {
+		padding: 18px 52px 0 16px;
+	}
+	.app-dialog-body {
+		padding: 14px 16px 16px;
+		gap: 16px;
+	}
+	.app-dialog-actions .btn {
+		flex: 1 1 0;
+	}
+}

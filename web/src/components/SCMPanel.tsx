@@ -24,7 +24,7 @@ import {
 	FiX,
 	FiZap,
 } from "react-icons/fi";
-import type { ChatState, TerminalMeta } from "../use-chat";
+import type { ChatState, TerminalMeta } from "../chat/chat-types";
 import type { ClientMessage, CommandDef, ServerMessage } from "../types";
 import { randomUuid } from "../uuid";
 import { quotePath } from "../scm-quote";

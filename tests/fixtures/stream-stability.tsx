@@ -2,7 +2,7 @@ import { createRoot } from "react-dom/client";
 import { MessageList } from "../../web/src/components/MessageList";
 import { LanguageProvider } from "../../web/src/i18n";
 import { TemplateProvider } from "../../web/src/components/PromptTemplates";
-import { _chatReducerForTest } from "../../web/src/use-chat";
+import { reducer as _chatReducerForTest } from "../../web/src/chat/chat-reducer";
 import "../../web/src/styles.css";
 
 const root = createRoot(document.getElementById("root")!);

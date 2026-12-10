@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FiCopy, FiRefreshCw } from "react-icons/fi";
-import type { ChatState, useChat } from "../use-chat";
+import type { ChatState } from "../chat/chat-types";
+import type { AppSend } from "../app-globals";
+import type { TerminalOwnerKind, TerminalWriter } from "../terminal-bridge";
 import type { NativeCliConversation, NativeCliStatus } from "../types";
 import { registerComposerTarget, type ComposerPayload } from "../composer-bridge";
 import { planNativeCliReferences } from "../native-cli-reference";
@@ -13,8 +15,10 @@ import { TermXterm, type TermXtermHandle } from "./TermXterm";
 
 export interface NativeCliPanelProps {
 	chat: ChatState;
-	terminal: Pick<ReturnType<typeof useChat>["terminal"], "register">;
-	send: ReturnType<typeof useChat>["send"];
+	terminal: {
+		register: (conversationId: string, id: string, writer: TerminalWriter, ownerKind?: TerminalOwnerKind) => () => void;
+	};
+	send: AppSend;
 	conversationId: string;
 	nativeCli: NativeCliConversation;
 	cwd: string;

@@ -5,7 +5,7 @@ import { LocalBots } from "./LocalBots";
 import { FiUsers, FiPlus, FiMessageSquare, FiMonitor, FiSearch } from "react-icons/fi";
 import type { DeviceGroupNavigation } from "../device-group-navigation";
 import { searchGroupRoomsAndTasks, GroupNotificationManager, type SearchableGroupTask } from "../group-view-state";
-import { requestJson } from "../api-client";
+import { createDeviceCenterRequester } from "../device-center-client";
 import { useT } from "../i18n";
 import type { GroupRouterConfig } from "./GroupRouterSettings";
 
@@ -35,13 +35,10 @@ class RequestError extends Error {
 		super(message);
 	}
 }
-async function request<T>(path: string, signal: AbortSignal, body?: object): Promise<T> {
-	return requestJson<T>(`/api/device-center/${path}`, {
-		body,
-		signal,
-		errorFor: (failure) => new RequestError(failure.status, failure.code, failure.error),
-	});
-}
+const request = createDeviceCenterRequester({
+	timeoutMs: 0,
+	errorFor: (failure) => new RequestError(failure.status, failure.code, failure.error),
+});
 function openChat(roomId: string) {
 	window.dispatchEvent(new CustomEvent("pi-web-ui:device-group-open", { detail: { roomId } }));
 }
@@ -161,10 +158,10 @@ export function DeviceGroups({
 			controller = current;
 			try {
 				const [deviceData, roomData, next] = await Promise.all([
-					request<{ bots: Device[] }>("bots", current.signal),
-					request<{ rooms: Room[] }>("rooms", current.signal),
+					request<{ bots: Device[] }>("bots", { signal: current.signal }),
+					request<{ rooms: Room[] }>("rooms", { signal: current.signal }),
 					managing && roomId
-						? request<unknown>(`rooms/${encodeURIComponent(roomId)}`, current.signal).then((data) =>
+						? request<unknown>(`rooms/${encodeURIComponent(roomId)}`, { signal: current.signal }).then((data) =>
 								parseDetail(data, roomId),
 							)
 						: Promise.resolve(null),
@@ -231,10 +228,9 @@ export function DeviceGroups({
 		const isCreate = creating;
 		const id = detail?.room.id;
 		try {
-			const data = await request<unknown>(
-				isCreate ? "rooms" : `rooms/${encodeURIComponent(id!)}/members`,
-				controller.signal,
-				{
+			const data = await request<unknown>(isCreate ? "rooms" : `rooms/${encodeURIComponent(id!)}/members`, {
+				signal: controller.signal,
+				body: {
 					...(isCreate ? { name: name.trim() } : {}),
 					botIds: selected,
 					...(primaryBotId && selected.includes(primaryBotId)
@@ -243,7 +239,7 @@ export function DeviceGroups({
 							? { primaryBotId: null }
 							: {}),
 				},
-			);
+			});
 			if (controller.signal.aborted || mutation.current !== controller) return;
 			const { room } = parseDetail(data, isCreate ? undefined : id);
 			if ((room.primaryBotId ?? "") !== expectedPrimary) {

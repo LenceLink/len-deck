@@ -1,4 +1,4 @@
-import type { TerminalMeta } from "../use-chat";
+import type { TerminalMeta } from "../chat/chat-types";
 
 /** `scm_status` 的兜底等待上限：服务端不回包时不能让刷新按钮一直转（issue #980）。 */
 export const SCM_BUSY_TIMEOUT_MS = 8_000;

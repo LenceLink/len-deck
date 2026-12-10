@@ -9,7 +9,7 @@ import { act } from "react-dom/test-utils";
 import { TopBar } from "../../web/src/components/TopBar.js";
 import { ProjectPickerHost } from "../../web/src/components/ProjectPickerHost.js";
 import { LanguageProvider } from "../../web/src/i18n.js";
-import type { ChatState } from "../../web/src/use-chat.js";
+import type { ChatState } from "../../web/src/chat/chat-types.js";
 import { setAppSend, setAppGlobals, resetAppGlobals } from "../../web/src/app-globals.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");

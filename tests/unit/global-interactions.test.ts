@@ -2,7 +2,8 @@
 import { afterEach, expect, it } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { _chatReducerForTest as reducer, type ChatState } from "../../web/src/use-chat";
+import { _chatReducerForTest as reducer } from "../../web/src/use-chat";
+import type { ChatState } from "../../web/src/chat/chat-types";
 import { createOptimisticQueueTracker } from "../../web/src/optimistic-queue";
 import { resolveQuestionQueue, mergeOwnedPending } from "../../web/src/question-queue";
 import { QuestionQueue } from "../../web/src/components/QuestionQueue";

@@ -10,7 +10,7 @@ import { BROWSER_TEST_TIMEOUT_MS, CHROME_PATH } from "../lib/chrome.mjs";
 import { resetAppGlobals, setAppGlobals } from "../../web/src/app-globals.js";
 import { FooterBar } from "../../web/src/components/FooterBar.js";
 import { LanguageProvider } from "../../web/src/i18n.js";
-import type { ChatState } from "../../web/src/use-chat.js";
+import type { ChatState } from "../../web/src/chat/chat-types.js";
 import type { UiSlotEntry } from "../../web/src/ui-slots.js";
 
 /**

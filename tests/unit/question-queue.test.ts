@@ -12,7 +12,8 @@ import {
 	type QueueQuestion,
 } from "../../web/src/question-queue";
 import { QuestionQueue } from "../../web/src/components/QuestionQueue";
-import { _chatReducerForTest as reducer, type ChatState } from "../../web/src/use-chat";
+import { _chatReducerForTest as reducer } from "../../web/src/use-chat";
+import type { ChatState } from "../../web/src/chat/chat-types";
 import { QuestionDialog } from "../../web/src/components/QuestionDialog";
 import { setAppSend } from "../../web/src/app-globals";
 import { clearQuestionDraft, loadQuestionDraft, saveQuestionDraft } from "../../web/src/question-draft";

@@ -7,7 +7,7 @@ import { BarItem } from "../../web/src/components/BarItem.js";
 import { LanguageProvider } from "../../web/src/i18n.js";
 import { getContextMenu, resetContextMenu } from "../../web/src/context-menu-state.js";
 import type { UiSlotEntry } from "../../web/src/ui-slots.js";
-import type { ChatState } from "../../web/src/use-chat.js";
+import type { ChatState } from "../../web/src/chat/chat-types.js";
 
 const chatStub = {
 	status: "open",

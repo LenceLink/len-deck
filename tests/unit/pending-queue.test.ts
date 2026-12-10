@@ -4,7 +4,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { createOptimisticQueueTracker } from "../../web/src/optimistic-queue";
 import { ToolApprovalDialog } from "../../web/src/components/ToolApprovalDialog";
-import { _chatReducerForTest as reducer, type ChatState } from "../../web/src/use-chat";
+import { _chatReducerForTest as reducer } from "../../web/src/use-chat";
+import type { ChatState } from "../../web/src/chat/chat-types";
 import { setAppSend } from "../../web/src/app-globals";
 import type { UiToolApproval } from "../../server/protocol";
 

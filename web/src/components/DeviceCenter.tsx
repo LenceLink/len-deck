@@ -13,7 +13,7 @@ import {
 	FiRefreshCw,
 	FiShield,
 } from "react-icons/fi";
-import { requestJson } from "../api-client";
+import { requestDeviceCenter } from "../device-center-client";
 import { appUrl } from "../base-url";
 import { waitForHubUpgrade, type HubUpgradeStatus } from "../hub-upgrade";
 import { withToken } from "../auth-token";
@@ -262,9 +262,10 @@ export function DeviceCenter({
 		const controller = new AbortController();
 		controllers.current.add(controller);
 		try {
-			return await requestJson<T>(`/api/device-center/${path}`, {
+			return await requestDeviceCenter<T>(path, {
 				body,
 				signal: controller.signal,
+				timeoutMs: 0,
 				errorFor: (failure) =>
 					new DeviceRequestError(
 						failure.status,

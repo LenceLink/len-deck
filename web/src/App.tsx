@@ -126,7 +126,7 @@ import {
 	FiX,
 } from "react-icons/fi";
 import { LuFlaskConical } from "./components/extra-icons";
-import type { Notice } from "./use-chat";
+import type { Notice } from "./chat/chat-types";
 import { fileToProcessedImage, isRasterImage, type ProcessedImage } from "./image-paste";
 import { randomUuid } from "./uuid";
 import { recordModelUsage } from "./model-usage";

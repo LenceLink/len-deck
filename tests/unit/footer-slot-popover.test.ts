@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { FooterBar } from "../../web/src/components/FooterBar.js";
 import { LanguageProvider } from "../../web/src/i18n.js";
 import { setFooterStatus, clearFooterStatus, resetFooterStatuses } from "../../web/src/footer-status.js";
-import type { ChatState } from "../../web/src/use-chat.js";
+import type { ChatState } from "../../web/src/chat/chat-types.js";
 import { resetAppGlobals, setAppGlobals } from "../../web/src/app-globals.js";
 import type { UiSlotEntry } from "../../web/src/ui-slots.js";
 

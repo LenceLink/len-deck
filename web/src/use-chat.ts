@@ -36,43 +36,7 @@ const WS_CLOSED = typeof WebSocket !== "undefined" && WebSocket.CLOSED !== undef
 
 const isWsOpen = (ws?: WebSocket | null): ws is WebSocket => Boolean(ws && ws.readyState === WS_OPEN);
 
-export type {
-	Action,
-	CatalogSyncState,
-	ChatState,
-	ConnStatus,
-	DshEngineState,
-	Notice,
-	PluginInstallInspectState,
-	PluginJobState,
-	PresetCatalogState,
-	PresetExportState,
-	PresetImportState,
-	PresetShareState,
-	TerminalMeta,
-	UpdateAllItem,
-	WorkspaceTransitionState,
-} from "./chat/chat-types";
 export { reducer } from "./chat/chat-reducer";
-export {
-	_resetClientIdCacheForTest,
-	adoptClientId,
-	clearCachedProject,
-	clearCachedSession,
-	clearLastCwdIfMatches,
-	getClientId,
-	isSessionMatchingProject,
-	logUnknownServerMessage,
-	normalizeSessionPathKey,
-	readCachedProjects,
-	readCachedSessions,
-	readLastCwd,
-	sessionsStorageKey,
-	writeCachedProjects,
-	writeCachedSessions,
-	writeLastCwd,
-	wsUrl,
-} from "./chat/chat-storage";
 import { DEFAULT_GOAL, reducer, writeLocalUiLayout } from "./chat/chat-reducer";
 import {
 	getClientId,

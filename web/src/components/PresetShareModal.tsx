@@ -36,7 +36,7 @@ import type {
 	PresetExportState,
 	PresetImportState,
 	PresetShareState,
-} from "../use-chat";
+} from "../chat/chat-types";
 
 interface PresetShareModalProps {
 	presets: UiSettingsPreset[];
@@ -298,7 +298,9 @@ export function PresetShareModal({
 		)
 			return;
 		if (
-			!(await appConfirm(t("presetPluginsConfirm", { name: dependency.name || dependency.id, source: dependency.source })))
+			!(await appConfirm(
+				t("presetPluginsConfirm", { name: dependency.name || dependency.id, source: dependency.source }),
+			))
 		)
 			return;
 		installLocks.current.add(dependency.id);

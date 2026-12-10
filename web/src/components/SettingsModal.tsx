@@ -102,7 +102,7 @@ import type {
 	PresetExportState,
 	PresetImportState,
 	PresetShareState,
-} from "../use-chat";
+} from "../chat/chat-types";
 import { PresetShareModal, type PresetShareTab } from "./PresetShareModal";
 import { appSend, useAppGlobals, useEngineStatuses } from "../app-globals";
 import { reconcileOverrideDraft, releaseConfirmedDrafts, useSettingsSync } from "../settings-sync";

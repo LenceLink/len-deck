@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { artifactRefsMatch, deliveryReviewMatches } from "../../../server/device-center/delivery-subject";
-import { requestJson } from "../api-client";
+import { createDeviceCenterRequester } from "../device-center-client";
 import { isZhLocale, useI18n, useT } from "../i18n";
 import { randomUuid } from "../uuid";
 import { groupAttention, groupAttentionKey } from "../group-attention";
@@ -8,12 +8,7 @@ import type { GroupBotConversation, GroupDevice } from "../device-group-messages
 import type { DeviceDelivery, DeviceIntegration, DeviceReview, DeviceReviewRequest } from "../types";
 import { GroupIntegration } from "./GroupIntegration";
 
-async function request<T>(path: string, signal: AbortSignal, body?: object): Promise<T> {
-	return requestJson<T>(`/api/device-center/${path}`, {
-		body,
-		signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
-	});
-}
+const request = createDeviceCenterRequester();
 
 export function GroupDeliveries({
 	roomId,
@@ -118,7 +113,9 @@ function ConversationDelivery({
 		controller.current = pending;
 		setLoading(true);
 		try {
-			const data = await request<{ deliveries: DeviceDelivery[]; reviews: DeviceReview[] }>(base, pending.signal);
+			const data = await request<{ deliveries: DeviceDelivery[]; reviews: DeviceReview[] }>(base, {
+				signal: pending.signal,
+			});
 			if (pending.signal.aborted) return;
 			loaded.current = true;
 			setHistory(data);
@@ -162,8 +159,7 @@ function ConversationDelivery({
 							try {
 								await request(
 									`rooms/${encodeURIComponent(roomId)}/conversations/${encodeURIComponent(conversation.id)}/stop`,
-									AbortSignal.timeout(15000),
-									{},
+									{ signal: AbortSignal.timeout(15000), body: {} },
 								);
 								onRefresh?.();
 							} catch (cause) {
@@ -191,8 +187,7 @@ function ConversationDelivery({
 							try {
 								await request(
 									`rooms/${encodeURIComponent(roomId)}/conversations/${encodeURIComponent(conversation.id)}/delete`,
-									AbortSignal.timeout(15000),
-									{},
+									{ signal: AbortSignal.timeout(15000), body: {} },
 								);
 								onRefresh?.();
 							} catch (cause) {
@@ -297,11 +292,13 @@ function HumanAnswer({
 		try {
 			await request(
 				`rooms/${encodeURIComponent(roomId)}/conversations/${encodeURIComponent(conversation.id)}/messages`,
-				pending.signal,
 				{
-					text: retry.current.text,
-					attentionId: conversation.attention.id,
-					idempotencyKey: retry.current.key,
+					signal: pending.signal,
+					body: {
+						text: retry.current.text,
+						attentionId: conversation.attention.id,
+						idempotencyKey: retry.current.key,
+					},
 				},
 			);
 			if (!pending.signal.aborted) {
@@ -425,12 +422,15 @@ function DeliveryCard({
 		setPending(true);
 		setError("");
 		try {
-			const data = await request<{ review: DeviceReview }>(`${base}/reviews`, current.signal, {
-				deliveryId: delivery.id,
-				...evidence,
-				verdict,
-				summary: summary.trim(),
-				idempotencyKey: retry.current.key,
+			const data = await request<{ review: DeviceReview }>(`${base}/reviews`, {
+				signal: current.signal,
+				body: {
+					deliveryId: delivery.id,
+					...evidence,
+					verdict,
+					summary: summary.trim(),
+					idempotencyKey: retry.current.key,
+				},
 			});
 			if (current.signal.aborted) return;
 			setSaved(data.review);

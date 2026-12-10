@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { stripTypeScriptTypes } from "node:module";
 import { describe, expect, it, vi } from "vitest";
-import { _chatReducerForTest as reduce, type ChatState, type TerminalMeta } from "../../web/src/use-chat";
+import { _chatReducerForTest as reduce } from "../../web/src/use-chat";
+import type { ChatState, TerminalMeta } from "../../web/src/chat/chat-types";
 import { makeTerminalBridge } from "../../web/src/terminal-bridge";
 
 const source = (path: string) => readFileSync(new URL(`../../web/src/${path}`, import.meta.url), "utf8");

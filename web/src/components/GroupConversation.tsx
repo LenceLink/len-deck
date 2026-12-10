@@ -13,7 +13,7 @@ import { GroupDrawer, type GroupDrawerTab } from "./GroupDrawer";
 import "./group-share.css";
 import type { GroupRouterConfig } from "./GroupRouterSettings";
 import { GroupSteerModal } from "./GroupSteerModal";
-import { requestJson } from "../api-client";
+import { createDeviceCenterRequester } from "../device-center-client";
 import { appUrl } from "../base-url";
 import { openGroupEventStream, taskProgressMatches, acceptTaskProgress } from "../group-event-stream";
 import { randomUuid } from "../uuid";
@@ -42,13 +42,9 @@ class GroupRequestError extends Error {
 		super(message);
 	}
 }
-async function request<T>(path: string, signal: AbortSignal, body?: object): Promise<T> {
-	return requestJson<T>(`/api/device-center/${path}`, {
-		body,
-		signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
-		errorFor: (failure) => new GroupRequestError(failure.status, failure.error, failure.code),
-	});
-}
+const request = createDeviceCenterRequester({
+	errorFor: (failure) => new GroupRequestError(failure.status, failure.error, failure.code),
+});
 const emptyMap = new Map();
 const noop = () => {};
 export function GroupConversation({
@@ -116,7 +112,7 @@ function GroupRoom({
 		setShareNotice("");
 		shareKey.current = `share:${roomId}:${Date.now().toString(36)}`;
 		const controller = new AbortController();
-		void request<{ rooms: { id: string; name: string; botIds: string[] }[] }>("rooms", controller.signal)
+		void request<{ rooms: { id: string; name: string; botIds: string[] }[] }>("rooms", { signal: controller.signal })
 			.then((data) => {
 				const groups = (data.rooms ?? []).filter((room) => room.id !== roomId);
 				setShareGroups(groups);
@@ -170,8 +166,8 @@ function GroupRoom({
 			try {
 				const base = `rooms/${encodeURIComponent(roomId)}`;
 				const [room, list] = await Promise.allSettled([
-					request<RouterGroupDetail>(base, signal),
-					request<{ conversations: PersistentConversation[] }>(`${base}/conversations`, signal),
+					request<RouterGroupDetail>(base, { signal }),
+					request<{ conversations: PersistentConversation[] }>(`${base}/conversations`, { signal }),
 				]);
 				if (generation.current !== token || signal.aborted) return;
 				if (list.status === "fulfilled" && Array.isArray(list.value.conversations)) {
@@ -324,11 +320,10 @@ function GroupRoom({
 				task.conversationId || conversations.find((c) => c.botId === task.botId && c.status !== "closed")?.id;
 			if (!convId) return;
 			try {
-				await request(
-					`rooms/${encodeURIComponent(roomId)}/conversations/${encodeURIComponent(convId)}/stop`,
-					new AbortController().signal,
-					{},
-				);
+				await request(`rooms/${encodeURIComponent(roomId)}/conversations/${encodeURIComponent(convId)}/stop`, {
+					signal: new AbortController().signal,
+					body: {},
+				});
 				setRefresh((n) => n + 1);
 			} catch (err: any) {
 				setError(err?.message || t("groupConversationStopFailed"));
@@ -407,22 +402,24 @@ function GroupRoom({
 			const base = `rooms/${encodeURIComponent(roomId)}`;
 			await request(
 				destination ? `${base}/conversations/${encodeURIComponent(destination)}/messages` : `${base}/messages`,
-				controller.signal,
-				destination
-					? {
-							text,
-							kind: "message",
-							idempotencyKey: retry.current.key,
-							...(planOnly ? { planOnly: true } : {}),
-							...(isPipeline ? { pipeline: true } : {}),
-						}
-					: {
-							text,
-							targetBotIds: targets,
-							idempotencyKey: retry.current.key,
-							...(planOnly ? { planOnly: true } : {}),
-							...(isPipeline ? { pipeline: true } : {}),
-						},
+				{
+					signal: controller.signal,
+					body: destination
+						? {
+								text,
+								kind: "message",
+								idempotencyKey: retry.current.key,
+								...(planOnly ? { planOnly: true } : {}),
+								...(isPipeline ? { pipeline: true } : {}),
+							}
+						: {
+								text,
+								targetBotIds: targets,
+								idempotencyKey: retry.current.key,
+								...(planOnly ? { planOnly: true } : {}),
+								...(isPipeline ? { pipeline: true } : {}),
+							},
+				},
 			);
 			if (controller.signal.aborted || generation.current !== token) return false;
 			retry.current = null;
@@ -758,8 +755,7 @@ function GroupRoom({
 								? async (taskId) => {
 										await request(
 											`rooms/${encodeURIComponent(roomId)}/tasks/${encodeURIComponent(taskId)}/approve-plan`,
-											new AbortController().signal,
-											{},
+											{ signal: new AbortController().signal, body: {} },
 										);
 										setRefresh((n) => n + 1);
 									}
@@ -845,13 +841,16 @@ function GroupRoom({
 													return;
 												}
 												setShareBusy(true);
-												void request(`bots/${encodeURIComponent(directBot.id)}/share`, new AbortController().signal, {
-													sourceRoomId: roomId,
-													targetRoomId: shareTarget,
-													mode: shareMode === "as_bot" && canAsBot ? "as_bot" : "as_forward",
-													messageIds: [picked.id],
-													...(shareNote.trim() ? { note: shareNote.trim() } : {}),
-													idempotencyKey: shareKey.current,
+												void request(`bots/${encodeURIComponent(directBot.id)}/share`, {
+													signal: new AbortController().signal,
+													body: {
+														sourceRoomId: roomId,
+														targetRoomId: shareTarget,
+														mode: shareMode === "as_bot" && canAsBot ? "as_bot" : "as_forward",
+														messageIds: [picked.id],
+														...(shareNote.trim() ? { note: shareNote.trim() } : {}),
+														idempotencyKey: shareKey.current,
+													},
 												})
 													.then(() => {
 														setShareOpen(false);
@@ -882,11 +881,10 @@ function GroupRoom({
 					deviceName={devices.find((d) => d.id === steerTask.botId)?.deviceName || steerTask.deviceId}
 					onClose={() => setSteerTask(null)}
 					onSubmit={async (text) => {
-						await request(
-							`rooms/${encodeURIComponent(roomId)}/tasks/${encodeURIComponent(steerTask.id)}/steer`,
-							new AbortController().signal,
-							{ text: text.trim() },
-						);
+						await request(`rooms/${encodeURIComponent(roomId)}/tasks/${encodeURIComponent(steerTask.id)}/steer`, {
+							signal: new AbortController().signal,
+							body: { text: text.trim() },
+						});
 						setRefresh((n) => n + 1);
 					}}
 				/>

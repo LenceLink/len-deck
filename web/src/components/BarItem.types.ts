@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { UiSlotEntry } from "../ui-slots";
-import type { ChatState } from "../use-chat";
+import type { ChatState } from "../chat/chat-types";
 
 export type ViewName =
 	"chat" | "native-cli" | "terminal" | "git" | "canvas" | "devices" | "worktrees" | `plugin:${string}`;

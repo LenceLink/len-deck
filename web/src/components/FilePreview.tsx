@@ -25,7 +25,7 @@ import { useOverlayZIndex } from "../overlay-stack";
 import { Markdown } from "./Markdown";
 import { renderMergedToolbar } from "../slot-toolbar";
 import { useT } from "../i18n";
-import { getClientId } from "../use-chat";
+import { getClientId } from "../chat/chat-storage";
 import { withToken } from "../auth-token";
 import { appUrl } from "../base-url";
 import { appSend } from "../app-globals";

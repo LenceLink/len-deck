@@ -69,14 +69,13 @@ const LEGACY_FRONTEND_LINE_BASELINE: Record<string, number> = {
 	"web/src/components/canvas/CanvasStudio.tsx": 1479,
 	"web/src/components/canvas/CanvasTypes.ts": 1067,
 	"web/src/file-diff.ts": 735,
-	"web/src/optimistic-queue.ts": 632,
 	"web/src/plugin-host.ts": 1166,
 	"web/src/ui-slots.ts": 913,
-	"web/src/use-chat.ts": 938,
+	"web/src/use-chat.ts": 860,
 };
 
-/** 单文件全局样式表行数冻结基线（只降不升；新增样式应落到按域拆分的 css 文件） */
-const STYLES_CSS_LINE_BASELINE = 30247;
+/** 单文件全局样式表行数冻结基线（精确零缓冲，只降不升；新增样式一律落到 web/src/styles/<domain>.css） */
+const STYLES_CSS_LINE_BASELINE = 30170;
 
 /** 尚未拆完的存量超标后端核心文件行数基线（只降不升，每完成一个 4.x 子步同步下调） */
 const LEGACY_SERVER_LINE_BASELINE: Record<string, number> = {
@@ -477,21 +476,33 @@ describe("architecture boundaries", () => {
 		expect(violations).toEqual([]);
 	});
 
-	it("web/src/styles.css 行数不超过冻结基线缓冲（STYLES_CSS_LINE_BASELINE）", () => {
+	it("web/src/styles.css 行数不超过冻结基线（STYLES_CSS_LINE_BASELINE 零缓冲）", () => {
 		const rel = "web/src/styles.css";
 		const fileAbs = join(root, rel);
 		expect(existsSync(fileAbs), `${rel} 必须存在`).toBe(true);
 		const lineCount = readFileSync(fileAbs, "utf8").split("\n").length;
-		const hardLimit = legacyHardLimit(STYLES_CSS_LINE_BASELINE);
-		if (lineCount > STYLES_CSS_LINE_BASELINE && lineCount <= hardLimit) {
-			console.warn(
-				`[arch-boundaries] ${rel}: ${lineCount} 行（基线 ${STYLES_CSS_LINE_BASELINE}，缓冲上限 ${hardLimit}）`,
-			);
-		}
 		expect(
 			lineCount,
-			`${rel}: ${lineCount} 行超过冻结基线硬上限 ${hardLimit} 行（基线 ${STYLES_CSS_LINE_BASELINE}）`,
-		).toBeLessThanOrEqual(hardLimit);
+			`${rel}: ${lineCount} 行超过冻结基线 ${STYLES_CSS_LINE_BASELINE} 行（零缓冲；新增样式请落 web/src/styles/<domain>.css）`,
+		).toBeLessThanOrEqual(STYLES_CSS_LINE_BASELINE);
+	});
+
+	it("web/src/use-chat.ts 禁止作为 barrel 被除 App.tsx 外的业务模块导入", () => {
+		const allWebFiles = walkSourceFiles(webSrcDir, [".ts", ".tsx"]);
+		const allowed = new Set(["web/src/App.tsx", "web/src/use-chat.ts"]);
+		const violations: string[] = [];
+		for (const fileAbs of allWebFiles) {
+			const rel = relative(root, fileAbs).replace(/\\/g, "/");
+			if (allowed.has(rel)) continue;
+			const src = readFileSync(fileAbs, "utf8");
+			for (const imp of extractImports(src)) {
+				const resolved = resolveRepoImport(fileAbs, imp.specifier);
+				if (resolved === "web/src/use-chat.ts") {
+					violations.push(`${rel} -> ${resolved}（类型请走 chat/chat-types，存储请走 chat/chat-storage）`);
+				}
+			}
+		}
+		expect(violations).toEqual([]);
 	});
 
 	it("存量后端巨型文件不超过行数基线缓冲（LEGACY_SERVER_LINE_BASELINE）", () => {

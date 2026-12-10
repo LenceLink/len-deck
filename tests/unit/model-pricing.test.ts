@@ -9,7 +9,7 @@ import {
 	getModelPricingFilePath,
 	loadModelPricingConfig,
 	resolveModelPrice,
-} from "../../server/universal/model-pricing.js";
+} from "../../server/domains/model-pricing.js";
 
 const PRICING = {
 	overrideDriverCost: true,

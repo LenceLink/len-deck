@@ -9,7 +9,7 @@ import { SideDock } from "../../web/src/components/SideDock.js";
 import type { BarHostProps } from "../../web/src/components/BarItem.js";
 import { LanguageProvider } from "../../web/src/i18n.js";
 import type { UiSlotEntry } from "../../web/src/ui-slots.js";
-import type { ChatState } from "../../web/src/use-chat.js";
+import type { ChatState } from "../../web/src/chat/chat-types.js";
 
 const APP_TSX = fs.readFileSync(path.join(__dirname, "../../web/src/App.tsx"), "utf8");
 const DOCK_TSX = fs.readFileSync(path.join(__dirname, "../../web/src/components/SideDock.tsx"), "utf8");

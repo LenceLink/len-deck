@@ -95,7 +95,16 @@ import {
 	prefetchBiliCacheSamples,
 	rebuildAgyConversationFromTranscript,
 } from "./agy-session-sync.js";
-import { computeConversationCostBreakdown, subscribeModelPricingChanges } from "./model-pricing.js";
+import { computeConversationCostBreakdown, subscribeModelPricingChanges } from "../domains/model-pricing.js";
+import {
+	applyContextUsageUpdate as applyContextUsageUpdatePure,
+	normalizeModelForDriver,
+	recalculateStatsFromMessages as recalculateStatsFromMessagesPure,
+	resolveConversationModelId as resolveConversationModelIdPure,
+	resolveCurrentModelContextWindow as resolveCurrentModelContextWindowPure,
+	resolveModelInfoById as resolveModelInfoByIdPure,
+	type UniversalModelInfo,
+} from "./universal-model-stats.js";
 import { isBillionContextEnabled, syncBillionContextProxyState } from "./billion-context-proxy.js";
 import type { UniversalSessionStore } from "./session-store.js";
 import type { UniversalConversation } from "./universal-types.js";
@@ -113,7 +122,6 @@ import {
 	assertProviderEnabled,
 	filterEnabledModels,
 	getDisabledProviderIds,
-	readModelsJson,
 	getModelThinkingLevelFromSettings,
 	saveModelThinkingLevelToSettings,
 } from "../model-resolver.js";
@@ -884,49 +892,12 @@ export class UniversalSession implements DispatchSession {
 
 	/** 提取指定会话最后一次使用的模型 ID（优先 conv.lastModel，缺省时回溯最后一条 assistant 消息） */
 	private resolveConversationModelId(conv: UniversalConversation | null | undefined): string {
-		if (!conv) return "";
-		if (typeof conv.lastModel === "string" && conv.lastModel.trim()) {
-			return conv.lastModel.trim();
-		}
-		if (Array.isArray(conv.messages)) {
-			for (let i = conv.messages.length - 1; i >= 0; i--) {
-				const m = conv.messages[i];
-				if (m && m.role === "assistant" && typeof m.model === "string" && m.model.trim()) {
-					return m.model.trim();
-				}
-			}
-		}
-		return "";
+		return resolveConversationModelIdPure(conv);
 	}
 
-	/**
-	 * 将模型 ID 归一化为当前 driver 的规范标识：
-	 * - claude-code 做退役版本归一化；
-	 * - agy / agy-acp / agy-quick 同族跨模式共用会话时，将 agy/xxx、agy-acp/xxx、agy-quick/xxx 或裸名统一映射到当前 driver.id 前缀。
-	 */
+	/** 将模型 ID 归一化为当前 driver 的规范标识（实现见 universal-model-stats） */
 	private normalizeModelForCurrentDriver(rawModel: string): string {
-		let targetModel = (rawModel ?? "").trim();
-		if (!targetModel) return "";
-		if (this.driver.id === "claude-code") {
-			return normalizeClaudeModelId(targetModel);
-		}
-		const isAgyDriver = this.driver.id === "agy" || this.driver.id === "agy-acp";
-		if (!isAgyDriver) return targetModel;
-
-		const slash = targetModel.indexOf("/");
-		const prefix = slash >= 0 ? targetModel.slice(0, slash) : "";
-		const bareId = slash >= 0 ? targetModel.slice(slash + 1) : targetModel;
-		if (!bareId) return targetModel;
-
-		const isAgyPrefix = prefix === "" || prefix === "agy" || prefix === "agy-acp" || prefix === "agy-quick";
-		if (!isAgyPrefix) return targetModel;
-
-		const canonical = `${this.driver.id}/${bareId}`;
-		if (this.modelsMap.has(canonical)) return canonical;
-		if (this.modelsMap.has(targetModel)) return targetModel;
-		if (this.modelsMap.has(bareId)) return canonical;
-		// listModels 尚未完成时，同族前缀统一归一化到当前 driver.id，避免跨 agy/agy-acp 切回后 UI 匹配不到模型项
-		return prefix ? canonical : bareId;
+		return normalizeModelForDriver(rawModel, this.driver.id, this.modelsMap, normalizeClaudeModelId);
 	}
 
 	/** 获取当前项目/引擎的默认模型（用于空白新对话回退，避免沿用上一个浏览过的旧会话模型） */
@@ -950,44 +921,16 @@ export class UniversalSession implements DispatchSession {
 		return this.resolveProjectDefaultModel();
 	}
 
-	private resolveModelInfoById(modelId: string): {
-		id: string;
-		name: string;
-		provider: string;
-		vision: boolean;
-		contextWindow?: number;
-	} {
-		const normalized = this.normalizeModelForCurrentDriver(modelId) || modelId;
-		const found = this.modelsMap.get(normalized) ?? this.modelsMap.get(modelId);
-		if (found) return found;
-
-		if (normalized.includes("/")) {
-			const slash = normalized.indexOf("/");
-			const provider = normalized.slice(0, slash);
-			const bareId = normalized.slice(slash + 1);
-			return {
-				id: bareId,
-				name: bareId,
-				provider,
-				vision: true,
-			};
-		}
-
-		return {
-			id: normalized,
-			name: normalized === "deepseek-v4-flash" ? "DeepSeek V4 Flash" : normalized,
-			provider: this.driver.id === "dsh" ? "deepseek" : this.driver.id,
-			vision: true,
-		};
+	private resolveModelInfoById(modelId: string): UniversalModelInfo {
+		return resolveModelInfoByIdPure(
+			modelId,
+			(rawModel) => this.normalizeModelForCurrentDriver(rawModel),
+			this.modelsMap,
+			this.driver.id,
+		);
 	}
 
-	private resolveCurrentModelInfo(): {
-		id: string;
-		name: string;
-		provider: string;
-		vision: boolean;
-		contextWindow?: number;
-	} {
+	private resolveCurrentModelInfo(): UniversalModelInfo {
 		return this.resolveModelInfoById(this.currentModel);
 	}
 
@@ -999,114 +942,18 @@ export class UniversalSession implements DispatchSession {
 		usage: { contextTokens?: number; contextWindow?: number },
 		fallbackWin?: number,
 	): void {
-		const nextWin =
-			typeof usage.contextWindow === "number" && usage.contextWindow > 0
-				? usage.contextWindow
-				: conv.stats?.contextUsage?.contextWindow || fallbackWin || this.resolveCurrentModelContextWindow();
-		if (!conv.stats) {
-			conv.stats = {
-				tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-				cost: 0,
-				contextUsage: { tokens: null, contextWindow: nextWin, percent: null },
-			};
-		}
-		const nextTokens =
-			typeof usage.contextTokens === "number" && usage.contextTokens > 0
-				? usage.contextTokens
-				: (conv.stats.contextUsage?.tokens ?? null);
-		conv.stats.contextUsage = {
-			tokens: nextTokens,
-			contextWindow: nextWin,
-			percent: nextTokens !== null && nextWin > 0 ? Math.min(100, Math.round((nextTokens / nextWin) * 100)) : null,
-		};
+		applyContextUsageUpdatePure(conv, usage, fallbackWin, () => this.resolveCurrentModelContextWindow());
 	}
 
 	/**
 	 * 截断、回滚或分叉消息列表后，按剩余消息重算会话累计 token、费用与上下文占用，防止残留已回退轮次的旧统计
 	 */
 	private recalculateStatsFromMessages(conv: UniversalConversation): void {
-		const win = conv.stats?.contextUsage?.contextWindow || this.resolveCurrentModelContextWindow();
-		let input = 0;
-		let output = 0;
-		let cacheRead = 0;
-		let cacheWrite = 0;
-		let cost = 0;
-		let lastCtxTokens: number | null = null;
-
-		for (const m of conv.messages) {
-			if (m.role !== "assistant") continue;
-			const u = m.usage;
-			if (u) {
-				input += u.inputTokens ?? 0;
-				output += u.outputTokens ?? 0;
-				cacheRead += u.cacheReadTokens ?? 0;
-				cacheWrite += u.cacheWriteTokens ?? 0;
-				cost += u.costUSD ?? 0;
-			}
-			// 多步工具调用以最后一步的请求上下文为准，避免把同轮多步输入重复叠加为上下文窗口大小
-			const lastStep =
-				Array.isArray(m.stepUsages) && m.stepUsages.length > 0 ? m.stepUsages[m.stepUsages.length - 1] : undefined;
-			const ctxSource = lastStep ?? u;
-			if (ctxSource) {
-				const stepTotal =
-					(ctxSource.inputTokens ?? 0) +
-					(ctxSource.cacheReadTokens ?? 0) +
-					(ctxSource.cacheWriteTokens ?? 0) +
-					(ctxSource.outputTokens ?? 0);
-				if (stepTotal > 0) {
-					lastCtxTokens = stepTotal;
-				}
-			}
-		}
-
-		conv.stats = {
-			tokens: {
-				input,
-				output,
-				cacheRead,
-				cacheWrite,
-				total: input + output + cacheRead + cacheWrite,
-			},
-			cost,
-			contextUsage: {
-				tokens: lastCtxTokens,
-				contextWindow: win,
-				percent: lastCtxTokens !== null && win > 0 ? Math.min(100, Math.round((lastCtxTokens / win) * 100)) : null,
-			},
-		};
+		recalculateStatsFromMessagesPure(conv, this.resolveCurrentModelContextWindow());
 	}
 
 	private resolveCurrentModelContextWindow(): number {
-		const { providers } = readModelsJson(this.agentDir);
-		for (const p of Object.values(providers)) {
-			if (Array.isArray(p.models)) {
-				for (const m of p.models) {
-					const row = m as Record<string, unknown>;
-					if (
-						typeof row.id === "string" &&
-						(row.id === this.currentModel || this.currentModel.endsWith(`/${row.id}`))
-					) {
-						if (typeof row.contextWindow === "number" && row.contextWindow > 0) {
-							return row.contextWindow;
-						}
-					}
-				}
-			}
-		}
-		const driverWin = typeof this.driver.getContextWindow === "function" ? this.driver.getContextWindow() : undefined;
-		if (typeof driverWin === "number" && driverWin > 0) {
-			return driverWin;
-		}
-		if (this.driver.id === "agy" || this.driver.id === "agy-acp") {
-			const bare = this.currentModel.includes("/")
-				? this.currentModel.slice(this.currentModel.indexOf("/") + 1)
-				: this.currentModel;
-			if (/^(?:claude-|gpt-oss-)/i.test(bare)) {
-				return 200_000;
-			}
-			return 1_048_576;
-		}
-		return 200_000;
+		return resolveCurrentModelContextWindowPure(this.agentDir, this.currentModel, this.driver);
 	}
 
 	private get activeConv(): UniversalConversation {

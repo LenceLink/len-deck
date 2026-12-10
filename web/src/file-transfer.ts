@@ -1,6 +1,6 @@
 import { appUrl } from "./base-url";
 import { withToken } from "./auth-token";
-import { getClientId } from "./use-chat";
+import { getClientId } from "./chat/chat-storage";
 import { saveDownloadBlob } from "./download";
 
 export const isExtractableArchive = (name: string): boolean => /\.(zip|tar|tar\.gz|tgz|gz)$/i.test(name);

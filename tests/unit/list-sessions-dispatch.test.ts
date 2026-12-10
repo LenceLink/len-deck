@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { handleSessionLifecycleMessage } from "../../server/dispatch-domain-handlers.js";
 import type { DispatchSession } from "../../server/engine-service.js";
-import { isSessionMatchingProject } from "../../web/src/use-chat.js";
+import { isSessionMatchingProject } from "../../web/src/chat/chat-storage.js";
 
 describe("list_sessions dispatch and matching", () => {
 	it("routes list_sessions with current cwd to refreshSessions", () => {

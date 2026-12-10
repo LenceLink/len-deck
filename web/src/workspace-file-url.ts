@@ -1,7 +1,7 @@
 import { defaultUrlTransform } from "react-markdown";
 import { appUrl } from "./base-url";
 import { withToken } from "./auth-token";
-import { getClientId } from "./use-chat";
+import { getClientId } from "./chat/chat-storage";
 
 export function isLoopbackAccess(
 	host: string = typeof window !== "undefined" ? window.location.hostname : "",

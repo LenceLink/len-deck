@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { reducer, type ChatState } from "../../web/src/use-chat.js";
+import { reducer } from "../../web/src/use-chat.js";
+import type { ChatState } from "../../web/src/chat/chat-types.js";
 import type { SessionSummary } from "../../web/src/types.js";
 
 describe("工作区稳定性与多项目会话隔离", () => {

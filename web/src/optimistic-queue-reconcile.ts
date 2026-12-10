@@ -1,0 +1,349 @@
+/** 乐观队列的纯函数对账层：把权威快照与本地乐观墓碑/回显对齐（无副作用、无 store 依赖）。 */
+import type { PromptAttachment, UiMessage, UiState } from "./types";
+import { formatQueuedPromptDisplay } from "../../server/text-quote";
+import { removeQueuedByIndexOrText } from "../../server/queue-utils";
+import {
+	buildEchoAttachmentMessages,
+	buildEchoMessages,
+	countMatchingInQueue,
+	countMatchingUserMessages,
+	echoesOf,
+	echoExpired,
+	isSameQueuedPrompt,
+	matchesEchoIdSet,
+	normalizeQueuedPromptKey,
+} from "./optimistic-queue-core";
+import {
+	OPTIMISTIC_ADD_TTL_MS,
+	OPTIMISTIC_ECHO_ATTACHMENT_WAIT_MS,
+	OPTIMISTIC_REMOVE_TTL_MS,
+	isEchoMessageId,
+	type OptimisticQueueTracker,
+	type PendingPromptEcho,
+	type PendingQueueAdd,
+	type PendingQueueRemove,
+} from "./optimistic-queue-types";
+
+export function reconcileOptimisticQueue(
+	tracker: OptimisticQueueTracker,
+	incomingState: UiState,
+	now = Date.now(),
+): { tracker: OptimisticQueueTracker; state: UiState } {
+	if (tracker.adds.length === 0 && tracker.removes.length === 0) {
+		return { tracker, state: incomingState };
+	}
+
+	const convId = incomingState.conversationId;
+	if (!incomingState.isStreaming) {
+		const keptAdds = tracker.adds.filter(
+			(a) => a.conversationId !== convId && now - a.createdAt < OPTIMISTIC_ADD_TTL_MS,
+		);
+		const keptRemoves = tracker.removes.filter(
+			(r) => r.conversationId !== convId && now - r.createdAt < OPTIMISTIC_REMOVE_TTL_MS,
+		);
+		if (keptAdds.length === tracker.adds.length && keptRemoves.length === tracker.removes.length) {
+			return { tracker, state: incomingState };
+		}
+		return {
+			tracker: { ...tracker, adds: keptAdds, removes: keptRemoves },
+			state: incomingState,
+		};
+	}
+
+	let steering = [...incomingState.queue.steering];
+	let followUp = [...incomingState.queue.followUp];
+	const hasEntries = Boolean(incomingState.queue.entries);
+	let steeringEntries = incomingState.queue.entries ? [...incomingState.queue.entries.steering] : null;
+	let followUpEntries = incomingState.queue.entries ? [...incomingState.queue.entries.followUp] : null;
+	let queueMutated = false;
+
+	const removeEntryAt = <T extends { text: string; attachments?: PromptAttachment[] }>(
+		entries: T[],
+		text: string,
+		index?: number,
+	): T[] => {
+		if (typeof index === "number" && index >= 0 && index < entries.length) {
+			return [...entries.slice(0, index), ...entries.slice(index + 1)];
+		}
+		const matchIdx = entries.findIndex(
+			(item) =>
+				isSameQueuedPrompt(item.text, text) ||
+				isSameQueuedPrompt(formatQueuedPromptDisplay(item.text, item.attachments), text),
+		);
+		if (matchIdx < 0) return entries;
+		return [...entries.slice(0, matchIdx), ...entries.slice(matchIdx + 1)];
+	};
+
+	const nextRemoves: PendingQueueRemove[] = [];
+	for (const rem of tracker.removes) {
+		if (now - rem.createdAt >= OPTIMISTIC_REMOVE_TTL_MS) continue;
+		if (rem.conversationId !== convId) {
+			nextRemoves.push(rem);
+			continue;
+		}
+		const targetList = rem.kind === "steer" ? steering : followUp;
+		const serverMatches = countMatchingInQueue(targetList, rem.text);
+		if (serverMatches > rem.expectedRemainingMatches) {
+			let stripped = removeQueuedByIndexOrText(targetList, rem.text, rem.index);
+			if (stripped.length === targetList.length) {
+				const fallbackIdx = targetList.findIndex((item) => isSameQueuedPrompt(item, rem.text));
+				if (fallbackIdx >= 0) {
+					stripped = [...targetList.slice(0, fallbackIdx), ...targetList.slice(fallbackIdx + 1)];
+				}
+			}
+			if (rem.kind === "steer") {
+				steering = stripped;
+				if (steeringEntries) steeringEntries = removeEntryAt(steeringEntries, rem.text, rem.index);
+			} else {
+				followUp = stripped;
+				if (followUpEntries) followUpEntries = removeEntryAt(followUpEntries, rem.text, rem.index);
+			}
+			queueMutated = true;
+			nextRemoves.push(rem);
+		}
+	}
+
+	const nextAdds: PendingQueueAdd[] = [];
+	const claimedServerExtras = new Map<string, number>();
+
+	for (const add of tracker.adds) {
+		if (now - add.createdAt >= OPTIMISTIC_ADD_TTL_MS) continue;
+		if (add.conversationId !== convId) {
+			nextAdds.push(add);
+			continue;
+		}
+		const targetList = add.kind === "steer" ? steering : followUp;
+		const key = `${add.kind}:${normalizeQueuedPromptKey(add.formattedText)}`;
+		const claimed = claimedServerExtras.get(key) ?? 0;
+
+		const serverQueueMatches = countMatchingInQueue(targetList, add.formattedText);
+		const serverUserMsgMatches = countMatchingUserMessages(incomingState.messages, add.rawText);
+
+		const confirmedInQueue = serverQueueMatches > add.baselineQueueMatches + claimed;
+		const confirmedInMessages = serverUserMsgMatches > add.baselineUserMsgMatches;
+
+		if (confirmedInQueue) {
+			claimedServerExtras.set(key, claimed + 1);
+			continue;
+		}
+		if (confirmedInMessages) {
+			continue;
+		}
+
+		const optEntry = {
+			id: `opt-${add.createdAt}-${claimed}`,
+			text: add.formattedText,
+			...(add.attachments ? { attachments: add.attachments } : {}),
+		};
+		if (add.kind === "steer") {
+			steering.push(add.formattedText);
+			steeringEntries?.push(optEntry);
+		} else {
+			followUp.push(add.formattedText);
+			followUpEntries?.push(optEntry);
+		}
+		claimedServerExtras.set(key, claimed + 1);
+		queueMutated = true;
+		nextAdds.push(add);
+	}
+
+	const nextTracker =
+		nextAdds.length === tracker.adds.length && nextRemoves.length === tracker.removes.length
+			? tracker
+			: { ...tracker, adds: nextAdds, removes: nextRemoves };
+
+	if (!queueMutated) {
+		return { tracker: nextTracker, state: incomingState };
+	}
+
+	return {
+		tracker: nextTracker,
+		state: {
+			...incomingState,
+			queue: {
+				steering,
+				followUp,
+				...(hasEntries && steeringEntries && followUpEntries
+					? { entries: { steering: steeringEntries, followUp: followUpEntries } }
+					: {}),
+			},
+		},
+	};
+}
+
+export function rollbackUnconfirmedOptimisticAdds(
+	tracker: OptimisticQueueTracker,
+	state: UiState | null,
+): { tracker: OptimisticQueueTracker; state: UiState | null } {
+	if (!state) return { tracker, state };
+	const convId = state.conversationId;
+	const toRollback = tracker.adds.filter((a) => a.conversationId === convId);
+	const echoesToRollback = echoesOf(tracker).filter((e) => e.conversationId === convId);
+	if (toRollback.length === 0 && echoesToRollback.length === 0) return { tracker, state };
+
+	let steering = [...state.queue.steering];
+	let followUp = [...state.queue.followUp];
+	const hasEntries = Boolean(state.queue.entries);
+	let steeringEntries = state.queue.entries ? [...state.queue.entries.steering] : null;
+	let followUpEntries = state.queue.entries ? [...state.queue.entries.followUp] : null;
+	const stripOneEntry = <T extends { text: string; attachments?: PromptAttachment[] }>(
+		entries: T[],
+		formattedText: string,
+	): T[] => {
+		const idx = entries.findIndex(
+			(e) =>
+				isSameQueuedPrompt(e.text, formattedText) ||
+				isSameQueuedPrompt(formatQueuedPromptDisplay(e.text, e.attachments), formattedText),
+		);
+		if (idx < 0) return entries;
+		return [...entries.slice(0, idx), ...entries.slice(idx + 1)];
+	};
+	for (const item of toRollback) {
+		if (item.kind === "steer") {
+			steering = removeQueuedByIndexOrText(steering, item.formattedText);
+			if (steeringEntries) steeringEntries = stripOneEntry(steeringEntries, item.formattedText);
+		} else {
+			followUp = removeQueuedByIndexOrText(followUp, item.formattedText);
+			if (followUpEntries) followUpEntries = stripOneEntry(followUpEntries, item.formattedText);
+		}
+	}
+
+	const echoIds = new Set(echoesToRollback.map((e) => e.messageId));
+	const nextMessages =
+		echoIds.size > 0 ? state.messages.filter((m) => !matchesEchoIdSet(m.id, echoIds)) : state.messages;
+
+	return {
+		tracker: {
+			adds: tracker.adds.filter((a) => a.conversationId !== convId),
+			removes: tracker.removes,
+			echoes: echoesOf(tracker).filter((e) => e.conversationId !== convId),
+		},
+		state: {
+			...state,
+			queue: {
+				steering,
+				followUp,
+				...(hasEntries && steeringEntries && followUpEntries
+					? { entries: { steering: steeringEntries, followUp: followUpEntries } }
+					: {}),
+			},
+			messages: nextMessages,
+		},
+	};
+}
+
+export function reconcileOptimisticPromptEchoes(
+	tracker: OptimisticQueueTracker,
+	incomingState: UiState,
+	now = Date.now(),
+): { tracker: OptimisticQueueTracker; state: UiState } {
+	if (echoesOf(tracker).length === 0) return { tracker, state: incomingState };
+
+	const convId = incomingState.conversationId;
+	const keptEchoes: PendingPromptEcho[] = [];
+	const stripIds = new Set<string>();
+	const appendEchoes: UiMessage[] = [];
+	const pendingAttachmentBridges: Array<{ anchorMsgId: string; cards: UiMessage[] }> = [];
+
+	// 先过滤出不含回显的真实消息视图，用于精确核对 user 与附件卡片落账状态
+	const realMessages = incomingState.messages.filter((m) => !isEchoMessageId(m.id));
+
+	// 带 clientTurnId 时按 ID 与附件序号精确对账：若真实 user 已落账但同批附件未齐，
+	// 仅保留尚未落账的那几张附件卡片紧跟真实 user（及其已落账附件）之后，零猜测、零闪跳。
+	const tryBridgeByTurnId = (echo: PendingPromptEcho): "bridged" | "landed" | "unmatched" => {
+		if (!echo.clientTurnId) return "unmatched";
+		const userIdx = realMessages.findIndex((m) => m.role === "user" && m.clientTurnId === echo.clientTurnId);
+		if (userIdx < 0) return "unmatched";
+
+		const expectedCards = buildEchoAttachmentMessages(echo, echo.displayTimestamp ?? echo.createdAt);
+		if (expectedCards.length === 0 || now - echo.createdAt >= OPTIMISTIC_ECHO_ATTACHMENT_WAIT_MS) {
+			return "landed";
+		}
+
+		const landedIndexes = new Set<number>();
+		let anchorIdx = userIdx;
+		for (let i = userIdx + 1; i < realMessages.length; i++) {
+			const m = realMessages[i]!;
+			if (m.role === "assistant") return "landed";
+			if (m.role === "custom" && m.clientTurnId === echo.clientTurnId) {
+				if (typeof m.clientAttachmentIndex === "number") landedIndexes.add(m.clientAttachmentIndex);
+				anchorIdx = i;
+			}
+		}
+
+		const missingCards = expectedCards.filter((card, idx) => !landedIndexes.has(card.clientAttachmentIndex ?? idx));
+		if (missingCards.length === 0) return "landed";
+
+		stripIds.add(echo.messageId);
+		pendingAttachmentBridges.push({
+			anchorMsgId: realMessages[anchorIdx]!.id,
+			cards: missingCards,
+		});
+		keptEchoes.push(echo);
+		return "bridged";
+	};
+
+	for (const echo of echoesOf(tracker)) {
+		if (echoExpired(echo, now)) {
+			if (echo.conversationId === convId) stripIds.add(echo.messageId);
+			continue;
+		}
+		if (echo.conversationId !== convId) {
+			keptEchoes.push(echo);
+			continue;
+		}
+
+		const byId = tryBridgeByTurnId(echo);
+		if (byId === "bridged") continue;
+		if (byId === "landed") {
+			stripIds.add(echo.messageId);
+			continue;
+		}
+
+		// 兼容旧服务端/无 clientTurnId 场景：流式启动直接剥离防幽灵，空闲态按文本基线计数对账
+		if (incomingState.isStreaming) {
+			stripIds.add(echo.messageId);
+			continue;
+		}
+		const serverMatches = countMatchingUserMessages(realMessages, echo.rawText);
+		if (serverMatches > echo.baselineUserMsgMatches) {
+			stripIds.add(echo.messageId);
+			continue;
+		}
+		keptEchoes.push(echo);
+		if (!incomingState.messages.some((m) => m.id === echo.messageId)) {
+			appendEchoes.push(...buildEchoMessages(echo, echo.displayTimestamp ?? echo.createdAt));
+		}
+	}
+
+	const nextTracker =
+		keptEchoes.length === echoesOf(tracker).length
+			? tracker
+			: { adds: tracker.adds, removes: tracker.removes, echoes: keptEchoes };
+	if (stripIds.size === 0 && appendEchoes.length === 0 && pendingAttachmentBridges.length === 0) {
+		return { tracker: nextTracker, state: incomingState };
+	}
+
+	let messages =
+		stripIds.size > 0
+			? incomingState.messages.filter((m) => !matchesEchoIdSet(m.id, stripIds))
+			: [...incomingState.messages];
+
+	for (const bridge of pendingAttachmentBridges) {
+		const anchorIdx = messages.findIndex((m) => m.id === bridge.anchorMsgId);
+		if (anchorIdx >= 0) {
+			messages = [...messages.slice(0, anchorIdx + 1), ...bridge.cards, ...messages.slice(anchorIdx + 1)];
+		} else {
+			messages = [...messages, ...bridge.cards];
+		}
+	}
+
+	if (appendEchoes.length > 0) {
+		messages = [...messages, ...appendEchoes];
+	}
+
+	return {
+		tracker: nextTracker,
+		state: { ...incomingState, messages },
+	};
+}

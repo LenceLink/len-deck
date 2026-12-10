@@ -6,7 +6,7 @@ import { withToken } from "../auth-token";
 import { appUrl } from "../base-url";
 import { isFilePreviewOpen, openFilePreview } from "../file-preview-bridge";
 import { useI18n } from "../i18n";
-import { getClientId } from "../use-chat";
+import { getClientId } from "../chat/chat-storage";
 import { appConfirm } from "./AppDialog";
 import { extractFirstChangedLineRange, parseUnifiedPatch, splitDirAndBase } from "./turn-review-diff";
 import { dispatchOpenTurnReview, OPEN_TURN_REVIEW_EVENT, TurnDiffSummaryCard } from "./TurnDiffSummaryCard";

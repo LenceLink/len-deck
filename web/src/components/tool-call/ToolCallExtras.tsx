@@ -7,7 +7,10 @@ import { parsePresentArgs, presentCardItems, primaryPreviewItem } from "../../pr
 import type { DelegateField } from "../../tool-args";
 import type { ToolCallStatusClass } from "../../tool-call-state";
 import { getToolInspectorState, updateToolInspectorLive } from "../../tool-inspector-state";
+import { formatDuration } from "../../tool-time";
 import type { ToolStatus, UiImageBlock, UiMessage } from "../../types";
+
+export { formatDuration };
 
 export interface ToolView {
 	result?: UiMessage;
@@ -175,16 +178,6 @@ interface CodemodeCallItem {
 	durationMs?: number;
 	error?: string;
 	cost?: number;
-}
-
-export function formatDuration(ms?: number): string {
-	if (ms === undefined || ms < 0 || !Number.isFinite(ms)) return "";
-	if (ms < 1000) return `${Math.round(ms)}ms`;
-	const totalSec = ms / 1000;
-	if (totalSec < 60) return `${totalSec.toFixed(1)}s`;
-	const m = Math.floor(totalSec / 60);
-	const s = Math.round(totalSec % 60);
-	return `${m}m ${String(s).padStart(2, "0")}s`;
 }
 
 export function CodemodeCard({

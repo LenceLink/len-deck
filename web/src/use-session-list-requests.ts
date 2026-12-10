@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SessionSummary } from "./types";
-import { normalizeSessionPathKey } from "./use-chat";
+import { normalizeSessionPathKey } from "./chat/chat-storage";
 
 type Request = { type: "list_sessions"; path: string; limit?: number; force?: boolean };
 export function useSessionListRequests({

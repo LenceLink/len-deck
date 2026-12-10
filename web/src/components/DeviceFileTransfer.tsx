@@ -1,6 +1,7 @@
 import "../styles/device-center.css";
 import { useState, useEffect, useRef } from "react";
-import { requestJson } from "../api-client";
+import { createDeviceCenterRequester } from "../device-center-client";
+import { formatBytesIec } from "../format-bytes";
 import { useT } from "../i18n";
 import type { GroupDevice } from "../device-group-messages";
 
@@ -49,24 +50,7 @@ export interface TransferItem {
 	revision?: string;
 }
 
-function formatBytes(bytes: number): string {
-	if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-	const units = ["B", "KiB", "MiB", "GiB"];
-	let i = 0;
-	let val = bytes;
-	while (val >= 1024 && i < units.length - 1) {
-		val /= 1024;
-		i++;
-	}
-	return `${val.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
-}
-
-async function request<T>(path: string, signal?: AbortSignal, body?: object): Promise<T> {
-	return requestJson<T>(`/api/device-center/${path}`, {
-		body,
-		signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
-	});
-}
+const request = createDeviceCenterRequester();
 
 export function DeviceFileTransfer({
 	roomId,
@@ -147,10 +131,9 @@ export function DeviceFileTransfer({
 			}
 			activeController = new AbortController();
 			try {
-				const res = await request<{ transfers: TransferItem[] }>(
-					`rooms/${encodeURIComponent(roomId)}/transfers`,
-					activeController.signal,
-				);
+				const res = await request<{ transfers: TransferItem[] }>(`rooms/${encodeURIComponent(roomId)}/transfers`, {
+					signal: activeController.signal,
+				});
 				if (!disposed && gen === generationRef.current && roomRef.current === roomId && Array.isArray(res?.transfers)) {
 					setTransfers(res.transfers);
 				}
@@ -209,12 +192,15 @@ export function DeviceFileTransfer({
 			const fingerprint = JSON.stringify([roomId, sourceBotId, targetBotId, paths, recursive]);
 			if (startKeyRef.current?.fingerprint !== fingerprint)
 				startKeyRef.current = { fingerprint, key: crypto.randomUUID() };
-			const result = await request<TransferItem>(`rooms/${encodeURIComponent(roomId)}/transfers/start`, ctrl.signal, {
-				idempotencyKey: startKeyRef.current.key,
-				sourceBotId,
-				targetBotId,
-				paths,
-				recursive,
+			const result = await request<TransferItem>(`rooms/${encodeURIComponent(roomId)}/transfers/start`, {
+				signal: ctrl.signal,
+				body: {
+					idempotencyKey: startKeyRef.current.key,
+					sourceBotId,
+					targetBotId,
+					paths,
+					recursive,
+				},
 			});
 
 			if (gen !== generationRef.current || targetRoom !== roomRef.current) return;
@@ -224,10 +210,9 @@ export function DeviceFileTransfer({
 			setTransferPaths("");
 			startKeyRef.current = null;
 
-			const latest = await request<{ transfers: TransferItem[] }>(
-				`rooms/${encodeURIComponent(roomId)}/transfers`,
-				ctrl.signal,
-			);
+			const latest = await request<{ transfers: TransferItem[] }>(`rooms/${encodeURIComponent(roomId)}/transfers`, {
+				signal: ctrl.signal,
+			});
 			if (gen === generationRef.current && targetRoom === roomRef.current && Array.isArray(latest?.transfers)) {
 				setTransfers(latest.transfers);
 			}
@@ -261,10 +246,12 @@ export function DeviceFileTransfer({
 			const overwrites = Array.from(selectedOverwrites[item.transferId] || []);
 			const result = await request<any>(
 				`rooms/${encodeURIComponent(roomId)}/transfers/${encodeURIComponent(item.transferId)}/apply`,
-				ctrl.signal,
 				{
-					revision: preview.revision,
-					overwritePaths: overwrites,
+					signal: ctrl.signal,
+					body: {
+						revision: preview.revision,
+						overwritePaths: overwrites,
+					},
 				},
 			);
 
@@ -295,11 +282,10 @@ export function DeviceFileTransfer({
 		const ctrl = operationController();
 
 		try {
-			await request<any>(
-				`rooms/${encodeURIComponent(roomId)}/transfers/${encodeURIComponent(item.transferId)}/abort`,
-				ctrl.signal,
-				{},
-			);
+			await request<any>(`rooms/${encodeURIComponent(roomId)}/transfers/${encodeURIComponent(item.transferId)}/abort`, {
+				signal: ctrl.signal,
+				body: {},
+			});
 			if (gen !== generationRef.current || targetRoom !== roomRef.current) return;
 
 			setTransfers((prev) => prev.map((t) => (t.transferId === item.transferId ? { ...t, status: "cancelled" } : t)));
@@ -320,11 +306,13 @@ export function DeviceFileTransfer({
 		try {
 			const result = await request<TransferItem>(
 				`rooms/${encodeURIComponent(targetRoom)}/transfers/${encodeURIComponent(item.transferId)}/resume`,
-				ctrl.signal,
 				{
-					manifestHash: item.manifestHash,
-					sourceBotRevision: item.sourceBotRevision,
-					targetBotRevision: item.targetBotRevision,
+					signal: ctrl.signal,
+					body: {
+						manifestHash: item.manifestHash,
+						sourceBotRevision: item.sourceBotRevision,
+						targetBotRevision: item.targetBotRevision,
+					},
 				},
 			);
 			if (gen === generationRef.current && targetRoom === roomRef.current)
@@ -491,7 +479,7 @@ export function DeviceFileTransfer({
 										</span>
 										<span>
 											{t("deviceFileTransferMetricSize")}
-											<strong>{item.totalBytes != null ? formatBytes(item.totalBytes) : "-"}</strong>
+											<strong>{item.totalBytes != null ? formatBytesIec(item.totalBytes) : "-"}</strong>
 										</span>
 										<span>
 											{t("deviceFileTransferMetricChunks")}
@@ -539,7 +527,7 @@ export function DeviceFileTransfer({
 														<span className="dft-file-path" title={file.path}>
 															{file.path}
 														</span>
-														<span className="dft-file-size">{formatBytes(file.size)}</span>
+														<span className="dft-file-size">{formatBytesIec(file.size)}</span>
 														{file.status === "conflict" && (
 															<label className="dft-overwrite-toggle">
 																<input

@@ -6,7 +6,7 @@ import {
 	presetPluginStatus,
 } from "../../web/src/preset-plugins";
 import type { UiPluginCatalogEntry, UiPluginInfo } from "../../web/src/types";
-import type { PluginJobState } from "../../web/src/use-chat";
+import type { PluginJobState } from "../../web/src/chat/chat-types";
 
 describe("preset plugin dependencies", () => {
 	it("projects metadata without secrets and normalizes portable sources", () => {

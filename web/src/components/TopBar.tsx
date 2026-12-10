@@ -30,7 +30,7 @@ import {
 	LuMonitorSmartphone,
 	LuWorkflow,
 } from "./extra-icons";
-import type { ChatState } from "../use-chat";
+import type { ChatState } from "../chat/chat-types";
 import type { CommandDef } from "../types";
 import { Dropdown, DropdownItem } from "./Dropdown";
 import type { ViewName } from "./BarItem";

@@ -7,7 +7,7 @@ import { loadFileHandler, type FileHandlerPlugin, type FileHandlerDeclaration } 
 import { makePluginContext, type PluginFile, type PluginFileHandlerContext } from "../plugin-loader";
 import { appUrl } from "../base-url";
 import { withToken } from "../auth-token";
-import { getClientId } from "../use-chat";
+import { getClientId } from "../chat/chat-storage";
 
 interface PluginFilePreviewProps {
 	file: PluginFile;

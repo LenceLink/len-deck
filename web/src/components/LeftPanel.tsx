@@ -60,8 +60,8 @@ import {
 	isSessionMatchingProject,
 	normalizeSessionPathKey,
 	readCachedSessions,
-	type WorkspaceTransitionState,
-} from "../use-chat";
+} from "../chat/chat-storage";
+import type { WorkspaceTransitionState } from "../chat/chat-types";
 
 interface LeftPanelProps {
 	sessionFile: string | null;

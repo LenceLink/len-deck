@@ -16,6 +16,7 @@ import {
 	FiRotateCcw,
 } from "react-icons/fi";
 import { requestJson } from "../api-client";
+import { formatBytesIec } from "../format-bytes";
 import { useT } from "../i18n";
 import type {
 	DeviceExecutionSettings as SettingsType,
@@ -54,18 +55,6 @@ function clampNumber(val: unknown, min: number, max: number, fallback: number): 
 		return Math.max(min, Math.min(max, Math.round(val)));
 	}
 	return fallback;
-}
-
-function formatBytes(bytes: number): string {
-	if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
-	const units = ["B", "KiB", "MiB", "GiB"];
-	let i = 0;
-	let val = bytes;
-	while (val >= 1024 && i < units.length - 1) {
-		val /= 1024;
-		i++;
-	}
-	return `${Number.isInteger(val) ? val : val.toFixed(1)} ${units[i]}`;
 }
 
 function formatDuration(ms: number): string {
@@ -638,7 +627,7 @@ export function DeviceExecutionSettings({ hubUrl, deviceId, onNotice }: Props) {
 									onChange={(e) => updateNumberField("groupContextBytes", parseInt(e.target.value, 10) || 4096)}
 									required
 								/>
-								<span className="des-input-badge">{formatBytes(draft.groupContextBytes)}</span>
+								<span className="des-input-badge">{formatBytesIec(draft.groupContextBytes)}</span>
 							</div>
 							<span className="des-hint">{t("deviceExecContextBytesHint")}</span>
 						</div>
@@ -685,7 +674,7 @@ export function DeviceExecutionSettings({ hubUrl, deviceId, onNotice }: Props) {
 									onChange={(e) => updateNumberField("fileSyncMaxBytes", parseInt(e.target.value, 10) || 1048576)}
 									required
 								/>
-								<span className="des-input-badge">{formatBytes(draft.fileSyncMaxBytes)}</span>
+								<span className="des-input-badge">{formatBytesIec(draft.fileSyncMaxBytes)}</span>
 							</div>
 							<span className="des-hint">{t("deviceExecFileSyncBytesHint")}</span>
 						</div>
@@ -724,7 +713,7 @@ export function DeviceExecutionSettings({ hubUrl, deviceId, onNotice }: Props) {
 									onChange={(e) => updateNumberField("fileSyncStagedBytes", parseInt(e.target.value, 10) || 4194304)}
 									required
 								/>
-								<span className="des-input-badge">{formatBytes(draft.fileSyncStagedBytes)}</span>
+								<span className="des-input-badge">{formatBytesIec(draft.fileSyncStagedBytes)}</span>
 							</div>
 							<span className="des-hint">{t("deviceExecFileSyncStagedBytesHint")}</span>
 						</div>
@@ -774,7 +763,7 @@ export function DeviceExecutionSettings({ hubUrl, deviceId, onNotice }: Props) {
 									onChange={(e) => updateNumberField("blackboardMaxBytes", parseInt(e.target.value, 10) || 4096)}
 									required
 								/>
-								<span className="des-input-badge">{formatBytes(draft.blackboardMaxBytes)}</span>
+								<span className="des-input-badge">{formatBytesIec(draft.blackboardMaxBytes)}</span>
 							</div>
 							<span className="des-hint">{t("deviceExecBlackboardBytesHint")}</span>
 						</div>

@@ -1,5 +1,5 @@
 import { Fragment, useState, type ReactNode } from "react";
-import type { ChatState } from "../use-chat";
+import type { ChatState } from "../chat/chat-types";
 import { appSend, useAppField } from "../app-globals";
 import type { UiSlotEntry } from "../ui-slots";
 import { ProjectPicker } from "./ProjectPicker.js";

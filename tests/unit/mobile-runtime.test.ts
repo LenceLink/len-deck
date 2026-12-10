@@ -101,7 +101,7 @@ describe("mobile service URLs and authentication", () => {
 		const fetchService = vi.mocked(globalThis.fetch);
 		await mobile();
 		vi.stubGlobal("window", { location: globalThis.location });
-		vi.doMock("../../web/src/use-chat", () => ({ getClientId: () => "client&injected=value" }));
+		vi.doMock("../../web/src/chat/chat-storage", () => ({ getClientId: () => "client&injected=value" }));
 		try {
 			const { archiveAction } = await import("../../web/src/file-transfer");
 			await archiveAction("extract", "/project/archive.zip", { destination: "/project/out", policy: "skip" });
@@ -118,7 +118,7 @@ describe("mobile service URLs and authentication", () => {
 				policy: "skip",
 			});
 		} finally {
-			vi.doUnmock("../../web/src/use-chat");
+			vi.doUnmock("../../web/src/chat/chat-storage");
 		}
 	});
 

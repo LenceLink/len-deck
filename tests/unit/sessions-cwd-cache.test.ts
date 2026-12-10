@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, beforeEach } from "vitest";
-import { readCachedSessions, sessionsStorageKey, clearCachedSession } from "../../web/src/use-chat.js";
+import { readCachedSessions, sessionsStorageKey, clearCachedSession } from "../../web/src/chat/chat-storage.js";
 
 describe("sessionsStorageKey and readCachedSessions (#439)", () => {
 	beforeEach(() => {

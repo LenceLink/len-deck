@@ -12,7 +12,7 @@ import {
 } from "../../web/src/cost-format.js";
 import { LanguageProvider } from "../../web/src/i18n.js";
 import type { UiSlotEntry } from "../../web/src/ui-slots.js";
-import type { ChatState } from "../../web/src/use-chat.js";
+import type { ChatState } from "../../web/src/chat/chat-types.js";
 
 const costEntry: UiSlotEntry = {
 	id: "host:cost",

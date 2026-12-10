@@ -9,6 +9,7 @@ import {
 	type DesktopSystemIntegrationSnapshot,
 } from "../desktop";
 import { appSend } from "../app-globals";
+import { apiFetch } from "../api-client";
 import type { MessageKey } from "../i18n/catalog";
 import { useT } from "../i18n";
 import { KernelStatusCard } from "./KernelStatusCard";
@@ -292,7 +293,7 @@ function PiEngineSection() {
 	useEffect(() => {
 		if (!inShell) return;
 		let stopped = false;
-		void fetch("/api/engine/status", { cache: "no-store" })
+		void apiFetch("/api/engine/status", { cache: "no-store" })
 			.then((res) => (res.ok ? res.json() : Promise.reject(new Error(`http ${res.status}`))))
 			.then((body: PiEngineStatus) => {
 				if (stopped) return;
@@ -321,7 +322,7 @@ function PiEngineSection() {
 		setUpdating(true);
 		setUpdateError(null);
 		setUpdatedVersion(null);
-		void fetch("/api/engine/update", { method: "POST" })
+		void apiFetch("/api/engine/update", { method: "POST" })
 			.then((res) => res.json())
 			.then((body: { ok: boolean; version?: unknown; error?: unknown }) => {
 				if (body?.ok) {

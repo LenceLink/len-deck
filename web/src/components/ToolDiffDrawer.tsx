@@ -5,7 +5,7 @@ import { appUrl } from "../base-url";
 import type { DiffWordToken, FileDiffData } from "../file-diff";
 import { isFilePreviewOpen, openFilePreview } from "../file-preview-bridge";
 import { useI18n } from "../i18n";
-import { getClientId } from "../use-chat";
+import { getClientId } from "../chat/chat-storage";
 import { dispatchOpenToolDiff, OPEN_TOOL_DIFF_EVENT } from "./tool-diff-events";
 
 // 事件桥已拆到 tool-diff-events.ts；此处 re-export 保持既有导入路径兼容。

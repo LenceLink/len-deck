@@ -25,7 +25,7 @@ import {
 	FiTrash2,
 	FiX,
 } from "react-icons/fi";
-import type { ChatState, TerminalMeta } from "../use-chat";
+import type { ChatState, TerminalMeta } from "../chat/chat-types";
 import type { CommandDef } from "../types";
 import { TermXterm, type TermContextRequest } from "./TermXterm";
 import { TerminalContextMenu, type TerminalMenuEntry } from "./TerminalContextMenu";

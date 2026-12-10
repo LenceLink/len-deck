@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from "vitest";
-import { getClientId, _resetClientIdCacheForTest } from "../../web/src/use-chat";
+import { getClientId, _resetClientIdCacheForTest } from "../../web/src/chat/chat-storage";
 
 describe("getClientId 跨刷新持久化守护", () => {
 	beforeEach(() => {

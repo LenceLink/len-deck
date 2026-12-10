@@ -4,7 +4,7 @@ import {
 	INTEGRATION_UI_TIMEOUT_MS,
 	VERIFICATION_UI_TIMEOUT_MS,
 } from "../../../server/device-center/verification-limits";
-import { requestJson } from "../api-client";
+import { createDeviceCenterRequester } from "../device-center-client";
 import { useT } from "../i18n";
 import type { GroupDevice } from "../device-group-messages";
 import type { DeviceDelivery, DeviceIntegration, DeviceIntegrationListResponse, DeviceReview } from "../types";
@@ -17,12 +17,7 @@ function publicationPending(integration: DeviceIntegration | null | undefined): 
 	);
 }
 
-async function request<T>(path: string, signal: AbortSignal, body?: object, timeoutMs = 30000): Promise<T> {
-	return requestJson<T>(`/api/device-center/${path}`, {
-		body,
-		signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
-	});
-}
+const request = createDeviceCenterRequester({ timeoutMs: 30_000 });
 
 export interface GroupIntegrationProps {
 	roomId: string;
@@ -101,7 +96,7 @@ export function GroupIntegration({
 
 		async function load() {
 			try {
-				const res = await request<DeviceIntegrationListResponse>(basePath, ctrl.signal, undefined, 15000);
+				const res = await request<DeviceIntegrationListResponse>(basePath, { signal: ctrl.signal, timeoutMs: 15_000 });
 				if (ctrl.signal.aborted || generation !== generationRef.current) return;
 				setCanResumePublication(res.canResumePublication === true);
 				const list = res.integrations || [];
@@ -165,18 +160,18 @@ export function GroupIntegration({
 				if (pendingPublication) {
 					const res = await request<{ integration: DeviceIntegration }>(
 						`${basePath}/${encodeURIComponent(integrationId)}/reconcile`,
-						ctrl.signal,
-						{},
-						Math.min(INTEGRATION_UI_TIMEOUT_MS, deadline - Date.now()),
+						{
+							signal: ctrl.signal,
+							body: {},
+							timeoutMs: Math.min(INTEGRATION_UI_TIMEOUT_MS, deadline - Date.now()),
+						},
 					);
 					integration = res.integration;
 				} else {
-					const res = await request<DeviceIntegrationListResponse>(
-						basePath,
-						ctrl.signal,
-						undefined,
-						Math.min(15000, deadline - Date.now()),
-					);
+					const res = await request<DeviceIntegrationListResponse>(basePath, {
+						signal: ctrl.signal,
+						timeoutMs: Math.min(15000, deadline - Date.now()),
+					});
 					if (!current()) return;
 					setCanResumePublication(res.canResumePublication === true);
 					integration = res.integrations.find((item) => item.id === integrationId && item.deliveryId === delivery.id);
@@ -226,16 +221,15 @@ export function GroupIntegration({
 		setBusy(true);
 		setError("");
 		try {
-			const res = await request<{ integration: DeviceIntegration }>(
-				basePath,
-				ctrl.signal,
-				{
+			const res = await request<{ integration: DeviceIntegration }>(basePath, {
+				signal: ctrl.signal,
+				body: {
 					deliveryId: delivery.id,
 					targetBotId,
 					targetBranch: targetBranch.trim() || "main",
 				},
-				INTEGRATION_UI_TIMEOUT_MS,
-			);
+				timeoutMs: INTEGRATION_UI_TIMEOUT_MS,
+			});
 			if (ctrl.signal.aborted || generation !== generationRef.current) return;
 			setActiveIntegration(res.integration);
 			setIntegrations((prev) => [res.integration, ...prev.filter((it) => it.id !== res.integration.id)]);
@@ -277,9 +271,11 @@ export function GroupIntegration({
 		try {
 			const res = await request<{ integration: DeviceIntegration }>(
 				`${basePath}/${encodeURIComponent(activeIntegration.id)}/verify`,
-				ctrl.signal,
-				{ commands: commandsToRun },
-				VERIFICATION_UI_TIMEOUT_MS,
+				{
+					signal: ctrl.signal,
+					body: { commands: commandsToRun },
+					timeoutMs: VERIFICATION_UI_TIMEOUT_MS,
+				},
 			);
 			if (ctrl.signal.aborted || generation !== generationRef.current) return;
 			setActiveIntegration(res.integration);
@@ -288,12 +284,10 @@ export function GroupIntegration({
 			if (!ctrl.signal.aborted && generation === generationRef.current) {
 				setError(err instanceof Error ? err.message : String(err));
 				try {
-					const refreshed = await request<{ integrations: DeviceIntegration[] }>(
-						basePath,
-						ctrl.signal,
-						undefined,
-						15000,
-					);
+					const refreshed = await request<{ integrations: DeviceIntegration[] }>(basePath, {
+						signal: ctrl.signal,
+						timeoutMs: 15_000,
+					});
 					if (!ctrl.signal.aborted && generation === generationRef.current) {
 						const current = refreshed.integrations.find((item) => item.id === activeIntegration.id);
 						if (current) setActiveIntegration(current);
@@ -325,9 +319,11 @@ export function GroupIntegration({
 		try {
 			const res = await request<{ integration: DeviceIntegration }>(
 				`${basePath}/${encodeURIComponent(activeIntegration.id)}/apply`,
-				ctrl.signal,
-				{ expectedTargetSha: activeIntegration.expectedTargetSha },
-				INTEGRATION_UI_TIMEOUT_MS,
+				{
+					signal: ctrl.signal,
+					body: { expectedTargetSha: activeIntegration.expectedTargetSha },
+					timeoutMs: INTEGRATION_UI_TIMEOUT_MS,
+				},
 			);
 			if (ctrl.signal.aborted || generation !== generationRef.current) return;
 			setActiveIntegration(res.integration);
@@ -344,7 +340,7 @@ export function GroupIntegration({
 
 	async function refreshAfterPublicationError(id: string, ctrl: AbortController, generation: number) {
 		try {
-			const res = await request<DeviceIntegrationListResponse>(basePath, ctrl.signal, undefined, 15000);
+			const res = await request<DeviceIntegrationListResponse>(basePath, { signal: ctrl.signal, timeoutMs: 15_000 });
 			if (ctrl.signal.aborted || generation !== generationRef.current) return;
 			setCanResumePublication(res.canResumePublication === true);
 			const current = res.integrations.find((item) => item.id === id && item.deliveryId === delivery.id);
@@ -369,11 +365,14 @@ export function GroupIntegration({
 		try {
 			const res = await request<{ integration: DeviceIntegration }>(
 				`${basePath}/${encodeURIComponent(integration.id)}/${action}`,
-				ctrl.signal,
-				action === "resume"
-					? { intentId: intent.id, intentDigest: intent.digest, candidateSha: intent.candidateSha }
-					: {},
-				INTEGRATION_UI_TIMEOUT_MS,
+				{
+					signal: ctrl.signal,
+					body:
+						action === "resume"
+							? { intentId: intent.id, intentDigest: intent.digest, candidateSha: intent.candidateSha }
+							: {},
+					timeoutMs: INTEGRATION_UI_TIMEOUT_MS,
+				},
 			);
 			if (ctrl.signal.aborted || generation !== generationRef.current) return;
 			setActiveIntegration(res.integration);
@@ -400,9 +399,11 @@ export function GroupIntegration({
 		try {
 			const res = await request<{ integration: DeviceIntegration }>(
 				`${basePath}/${encodeURIComponent(activeIntegration.id)}/cancel`,
-				ctrl.signal,
-				{},
-				INTEGRATION_UI_TIMEOUT_MS,
+				{
+					signal: ctrl.signal,
+					body: {},
+					timeoutMs: INTEGRATION_UI_TIMEOUT_MS,
+				},
 			);
 			if (ctrl.signal.aborted || generation !== generationRef.current) return;
 			setActiveIntegration(res.integration);

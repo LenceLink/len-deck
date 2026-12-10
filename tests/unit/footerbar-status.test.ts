@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { readThemeCss } from "../../server/themes.js";
 import { FooterBar } from "../../web/src/components/FooterBar.js";
 import { LanguageProvider } from "../../web/src/i18n.js";
-import type { ChatState } from "../../web/src/use-chat.js";
+import type { ChatState } from "../../web/src/chat/chat-types.js";
 import { resetAppGlobals, setAppGlobals } from "../../web/src/app-globals.js";
 
 let root: Root | null = null;

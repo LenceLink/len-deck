@@ -43,7 +43,7 @@ import {
 import { loadTurnDiffs, saveTurnDiffs, upsertTurnDiff } from "./domains/turn-diff-store.js";
 import type { McpEngineId, UiTurnDiff } from "./protocol.js";
 import { assertProviderEnabled, filterEnabledModels, isProviderDisabled, readModelsJson } from "./model-resolver.js";
-import { computeConversationCostBreakdown } from "./universal/model-pricing.js";
+import { computeConversationCostBreakdown } from "./domains/model-pricing.js";
 
 import {
 	clampThinkingLevelToAvailable,

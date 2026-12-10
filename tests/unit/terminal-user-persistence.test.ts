@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { _chatReducerForTest, type ChatState } from "../../web/src/use-chat.js";
+import { _chatReducerForTest } from "../../web/src/use-chat.js";
+import type { ChatState } from "../../web/src/chat/chat-types.js";
 import { handleTerminalMessage } from "../../server/dispatch-domain-handlers.js";
 import type { DispatchSession, TerminalManagerLike } from "../../server/engine-service.js";
 import { ClientSession } from "../../server/agent-service.js";

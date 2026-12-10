@@ -1,4 +1,4 @@
-import { getClientId } from "./use-chat";
+import { getClientId } from "./chat/chat-storage";
 import { withToken } from "./auth-token";
 import { appUrl } from "./base-url";
 
