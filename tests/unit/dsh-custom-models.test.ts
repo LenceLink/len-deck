@@ -97,21 +97,25 @@ describe("DSH 引擎自定义端点模型接入", () => {
 		const mockRestart = vi.fn(async () => {});
 		const mockFlushSnapshot = vi.fn();
 		const mockSaveProjectModel = vi.fn();
+		const mockSaveNewChatModel = vi.fn();
+		// setModel 会读当前活动会话的消息（判断是否仍为空草稿，以决定是否同步「新建会话模型」）。
+		const conv = { id: "c-1", messages: [] as Array<{ id: string }> };
 
 		const session = Object.assign(Object.create(DshClientSession.prototype), {
 			agentDir: testAgentDir,
 			dataDir: testDataDir,
 			clientId: "test-client",
 			cwd: "E:/test-cwd",
+			activeId: "c-1",
 			model: "deepseek-v4-flash",
 			modelProvider: "deepseek",
 			modelDisplayName: "DeepSeek V4 Flash",
 			modelVision: false,
 			dynamicModels: new Set<string>(),
 			customModelsMap: new Map(),
-			convs: new Map(),
+			convs: new Map([["c-1", conv]]),
 			runtime: { restart: mockRestart },
-			stateStore: { saveProjectModel: mockSaveProjectModel },
+			stateStore: { saveProjectModel: mockSaveProjectModel, saveNewChatModel: mockSaveNewChatModel },
 			emit: (msg: ServerMessage) => emitted.push(msg),
 			flushSnapshot: mockFlushSnapshot,
 		});
@@ -132,6 +136,8 @@ describe("DSH 引擎自定义端点模型接入", () => {
 
 		expect(mockRestart).toHaveBeenCalledWith("gemini-3.8-flash", "antigravity-openai");
 		expect(mockFlushSnapshot).toHaveBeenCalledWith(true);
+		// 空草稿对话跟着换「新建会话模型」，避免下次新建又回到旧模型。
+		expect(mockSaveNewChatModel).toHaveBeenCalledWith("antigravity-openai/gemini-3.8-flash", "dsh");
 
 		const notice = emitted.find(
 			(m): m is Extract<ServerMessage, { type: "notice" }> => m.type === "notice" && m.level === "info",
@@ -142,20 +148,23 @@ describe("DSH 引擎自定义端点模型接入", () => {
 	it("setModel 支持切换回 DSH 官方模型（包括 bare ID 与 canonical ID）", async () => {
 		const mockRestart = vi.fn(async () => {});
 		const mockSaveProjectModel = vi.fn();
+		const mockSaveNewChatModel = vi.fn();
+		const conv = { id: "c-1", messages: [] as Array<{ id: string }> };
 		const session = Object.assign(Object.create(DshClientSession.prototype), {
 			agentDir: testAgentDir,
 			dataDir: testDataDir,
 			clientId: "test-client",
 			cwd: "E:/test-cwd",
+			activeId: "c-1",
 			model: "gemini-3.8-flash",
 			modelProvider: "antigravity-openai",
 			modelDisplayName: "Gemini 3.8 Flash",
 			modelVision: false,
 			dynamicModels: new Set<string>(),
 			customModelsMap: new Map(),
-			convs: new Map(),
+			convs: new Map([["c-1", conv]]),
 			runtime: { restart: mockRestart },
-			stateStore: { saveProjectModel: mockSaveProjectModel },
+			stateStore: { saveProjectModel: mockSaveProjectModel, saveNewChatModel: mockSaveNewChatModel },
 			emit: vi.fn(),
 			flushSnapshot: vi.fn(),
 		});
