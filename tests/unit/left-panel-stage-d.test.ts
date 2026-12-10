@@ -106,6 +106,7 @@ describe("项目排序", () => {
 				{ path: "/w/mid", lastUsed: 2000 },
 			],
 		});
+		act(() => saveProjectOrderManual(false));
 		expect(projectOrder()).toEqual(["/w/new", "/w/mid", "/w/old"]);
 
 		// 真聊过天：/w/old 被顶到最新，/w/added 是新项目（lastUsed 最高）也置顶

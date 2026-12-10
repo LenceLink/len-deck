@@ -55,8 +55,8 @@ function writeOrderState(next: PersistedOrder): void {
 }
 
 /**
- * true = 项目顺序全靠手动（拖拽 + 添加顺序，新项目置顶）。
- * false = 按最近真实对话时间自动排序（默认）。
+ * true = 项目顺序全靠手动（默认：拖拽 + 添加顺序，新项目置顶，聊天不重排）。
+ * false = 按最近真实对话时间自动排序。
  */
 export function useProjectOrderManual(): boolean {
 	return useSyncExternalStore(subscribe, loadProjectOrderManual);
@@ -64,9 +64,10 @@ export function useProjectOrderManual(): boolean {
 
 export function loadProjectOrderManual(): boolean {
 	try {
-		return localStorage.getItem(MANUAL_KEY) === "1";
+		// 未显式关闭（"0"）时默认开启手动排序，避免运行中/新消息把项目文件夹顶到顶部
+		return localStorage.getItem(MANUAL_KEY) !== "0";
 	} catch {
-		return false;
+		return true;
 	}
 }
 
