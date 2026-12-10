@@ -2153,6 +2153,12 @@ async function shutdown(signal: "SIGINT" | "SIGTERM" = "SIGINT"): Promise<void> 
 	forceExitTimer.unref();
 	let code = 0;
 	try {
+		// 在释放外围子系统（MCP/插件/LSP 等）之前第一时间落盘正在运行的会话，避免关机超时或子系统先断开导致漏记
+		try {
+			service.recordInterruptedRuns();
+		} catch (err) {
+			console.warn("[restart-resume] shutdown 预记录运行中会话失败:", err);
+		}
 		clearInterval(heartbeatTimer);
 		await deviceCenter.close();
 		await deviceDesktop.close();

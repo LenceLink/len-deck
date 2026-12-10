@@ -8,6 +8,7 @@ import {
 	runEngineInterruptedResume,
 	scheduleBackgroundRestartResume,
 } from "../../server/domains/restart-resume.js";
+import { resumeDshInterruptedRuns } from "../../server/dsh/dsh-restart-resume.js";
 
 const tempDirs: string[] = [];
 
@@ -158,5 +159,35 @@ describe("restart-resume multi-engine persistence & background resume", () => {
 		expect(restore).not.toHaveBeenCalled();
 		expect(store.listInterrupted("client-c", "dsh")).toHaveLength(0);
 		expect(notices.some((t) => t.includes("已关闭"))).toBe(true);
+	});
+
+	it("surfaces a warning notice when DSH auto-resume prompt fails instead of swallowing the error", async () => {
+		const store = makeStore();
+		store.saveInterrupted("client-d", [{ title: "Broken", cwd: "/proj", at: Date.now(), sessionId: "s-err" }], "dsh");
+
+		const notices: Array<{ level: string; text: string }> = [];
+		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			await resumeDshInterruptedRuns({
+				clientId: "client-d",
+				stateStore: store,
+				isQuiesced: () => false,
+				client: {
+					cwd: "/proj",
+					setCwd: vi.fn(async () => {}),
+					switchSession: vi.fn(async () => {}),
+					prompt: vi.fn(async () => {
+						throw new Error("driver unavailable");
+					}),
+					emitNotice: (level, text) => notices.push({ level, text }),
+					streamingSummariesForRestart: () => [],
+				},
+			});
+			await Promise.resolve();
+			expect(notices.some((n) => n.level === "warning" && n.text.includes("driver unavailable"))).toBe(true);
+			expect(warnSpy).toHaveBeenCalled();
+		} finally {
+			warnSpy.mockRestore();
+		}
 	});
 });

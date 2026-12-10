@@ -56,7 +56,15 @@ export async function resumeDshInterruptedRuns(options: {
 				await client.setCwd(entry.cwd);
 			}
 			await client.switchSession(entry.sessionFile ?? "", entry.sessionId);
-			void client.prompt(RESTART_RESUME_PROMPT).catch(() => {});
+			void client.prompt(RESTART_RESUME_PROMPT).catch((err) => {
+				const msg = err instanceof Error ? err.message : String(err);
+				console.warn(`[resume:dsh] 自动续跑发送失败「${entry.title}」:`, msg);
+				client.emitNotice(
+					"warning",
+					`重启后自动续跑「${entry.title}」失败（${msg}），请手动发送消息继续。`,
+					`Failed to automatically continue "${entry.title}" after restart (${msg}). Send a message to continue manually.`,
+				);
+			});
 		},
 	});
 }
