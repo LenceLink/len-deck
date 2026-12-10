@@ -8,10 +8,32 @@ import {
 	MockAgentDriver,
 	type UniversalConversation,
 } from "../../server/universal/index.js";
-import type { ServerMessage, SessionSearchResult, UiMessage } from "../../server/protocol.js";
+import type { ServerMessage, SessionSearchResult, UiMessage, UiState } from "../../server/protocol.js";
 
-type SnapshotMsg = Extract<ServerMessage, { type: "snapshot" }>;
 type SearchResultsMsg = Extract<ServerMessage, { type: "session_search_results" }>;
+
+/**
+ * 折叠本端收到的 snapshot / snapshot_delta 帧，还原最新完整 UiState。
+ * 服务端在「消息只追加」时走增量快照（snapshot_delta，不带 messages），
+ * 只有全量重建时才发 snapshot，因此不能只取最后一条 snapshot。
+ */
+function latestState(frames: ServerMessage[]): UiState | undefined {
+	let state: UiState | undefined;
+	for (const frame of frames) {
+		if (frame.type === "snapshot") {
+			state = frame.state;
+		} else if (frame.type === "snapshot_delta") {
+			// baseRev 对不上说明中间漏了帧，保持上一份状态，等下一次全量快照重算
+			if (!state || state.conversationId !== frame.conversationId || state.rev !== frame.baseRev) continue;
+			state = {
+				...state,
+				...frame.state,
+				messages: frame.appended.length > 0 ? [...state.messages, ...frame.appended] : state.messages,
+			};
+		}
+	}
+	return state;
+}
 
 describe("Universal Agent 底座核心优化单测", () => {
 	let tempDir: string;
@@ -30,7 +52,7 @@ describe("Universal Agent 底座核心优化单测", () => {
 
 	describe("1. 临时会话（Ephemeral Chat）与一键转正（Persist Conversation）", () => {
 		it("创建临时会话并验证内存常驻与快照 isEphemeral 标记，不写入磁盘 store", async () => {
-			const store = new UniversalSessionStore(tempDir);
+			const store = new UniversalSessionStore(tempDir, "mock");
 			const sentMessages: ServerMessage[] = [];
 			const driver = new MockAgentDriver(tempDir);
 
@@ -44,11 +66,11 @@ describe("Universal Agent 底座核心优化单测", () => {
 
 			await session.newChat(undefined, true);
 
-			const latestSnapshot = sentMessages.filter((m): m is SnapshotMsg => m.type === "snapshot").pop();
+			const latestSnapshot = latestState(sentMessages);
 			expect(latestSnapshot).toBeDefined();
-			expect(latestSnapshot?.state.isEphemeral).toBe(true);
+			expect(latestSnapshot?.isEphemeral).toBe(true);
 
-			const ephemeralConvId = latestSnapshot!.state.conversationId;
+			const ephemeralConvId = latestSnapshot!.conversationId;
 
 			expect(store.loadConversation(tempDir, ephemeralConvId)).toBeNull();
 
@@ -56,14 +78,14 @@ describe("Universal Agent 底座核心优化单测", () => {
 			expect(store.loadConversation(tempDir, ephemeralConvId)).toBeNull();
 
 			session.flushSnapshot();
-			const afterPromptSnapshot = sentMessages.filter((m): m is SnapshotMsg => m.type === "snapshot").pop();
-			expect(afterPromptSnapshot?.state.isEphemeral).toBe(true);
+			const afterPromptSnapshot = latestState(sentMessages);
+			expect(afterPromptSnapshot?.isEphemeral).toBe(true);
 
 			session.dispose();
 		});
 
 		it("支持一键转正 persistConversation，落盘并清除 isEphemeral 标记", async () => {
-			const store = new UniversalSessionStore(tempDir);
+			const store = new UniversalSessionStore(tempDir, "mock");
 			const sentMessages: ServerMessage[] = [];
 			const driver = new MockAgentDriver(tempDir);
 
@@ -76,8 +98,8 @@ describe("Universal Agent 底座核心优化单测", () => {
 			});
 
 			await session.newChat(undefined, true);
-			const ephemeralSnapshot = sentMessages.filter((m): m is SnapshotMsg => m.type === "snapshot").pop();
-			const convId = ephemeralSnapshot!.state.conversationId;
+			const ephemeralSnapshot = latestState(sentMessages);
+			const convId = ephemeralSnapshot!.conversationId;
 
 			await session.prompt("临时对话要保存的内容");
 			expect(store.loadConversation(tempDir, convId)).toBeNull();
@@ -89,8 +111,8 @@ describe("Universal Agent 底座核心优化单测", () => {
 			expect(loadedFromDisk?.isEphemeral).toBe(false);
 			expect(loadedFromDisk?.messages.length).toBeGreaterThan(0);
 
-			const persistedSnapshot = sentMessages.filter((m): m is SnapshotMsg => m.type === "snapshot").pop();
-			expect(persistedSnapshot?.state.isEphemeral).toBe(false);
+			const persistedSnapshot = latestState(sentMessages);
+			expect(persistedSnapshot?.isEphemeral).toBe(false);
 
 			await session.persistConversation(convId);
 			const noticeMsg = sentMessages.filter((m) => m.type === "notice").pop();
@@ -102,7 +124,7 @@ describe("Universal Agent 底座核心优化单测", () => {
 
 	describe("2. 会话历史全文检索（Session Search）", () => {
 		it("能够通过标题与消息内容全文检索命中会话并返回锚点信息", async () => {
-			const store = new UniversalSessionStore(tempDir);
+			const store = new UniversalSessionStore(tempDir, "mock");
 			const sentMessages: ServerMessage[] = [];
 			const driver = new MockAgentDriver(tempDir);
 
@@ -177,7 +199,7 @@ describe("Universal Agent 底座核心优化单测", () => {
 
 	describe("3. 历史消息编辑重试与会话分叉（Edit Message & Fork Session）", () => {
 		it("forkSession 从指定节点分叉并保留截断之前的上下文", async () => {
-			const store = new UniversalSessionStore(tempDir);
+			const store = new UniversalSessionStore(tempDir, "mock");
 			const sentMessages: ServerMessage[] = [];
 			const driver = new MockAgentDriver(tempDir);
 
@@ -193,8 +215,8 @@ describe("Universal Agent 底座核心优化单测", () => {
 			await session.prompt("第二轮问题");
 
 			session.flushSnapshot();
-			const baseSnapshot = sentMessages.filter((m): m is SnapshotMsg => m.type === "snapshot").pop();
-			const originalMessages: UiMessage[] = baseSnapshot!.state.messages;
+			const baseSnapshot = latestState(sentMessages);
+			const originalMessages: UiMessage[] = baseSnapshot!.messages;
 			expect(originalMessages.length).toBeGreaterThanOrEqual(2);
 
 			const secondUserMsg = originalMessages.filter((m: UiMessage) => m.role === "user")[1];
@@ -202,11 +224,11 @@ describe("Universal Agent 底座核心优化单测", () => {
 
 			await session.forkSession(secondUserMsg.id, "before");
 
-			const forkedSnapshot = sentMessages.filter((m): m is SnapshotMsg => m.type === "snapshot").pop();
+			const forkedSnapshot = latestState(sentMessages);
 			expect(forkedSnapshot).toBeDefined();
-			expect(forkedSnapshot!.state.conversationId).not.toBe(baseSnapshot!.state.conversationId);
+			expect(forkedSnapshot!.conversationId).not.toBe(baseSnapshot!.conversationId);
 
-			const forkedMessages: UiMessage[] = forkedSnapshot!.state.messages;
+			const forkedMessages: UiMessage[] = forkedSnapshot!.messages;
 			expect(forkedMessages.some((m: UiMessage) => m.id === secondUserMsg.id)).toBe(false);
 
 			const firstUserMsg = originalMessages.filter((m: UiMessage) => m.role === "user")[0];
@@ -216,7 +238,7 @@ describe("Universal Agent 底座核心优化单测", () => {
 		});
 
 		it("editMessage 截断历史并在同一对话投递编辑后的提示词", async () => {
-			const store = new UniversalSessionStore(tempDir);
+			const store = new UniversalSessionStore(tempDir, "mock");
 			const sentMessages: ServerMessage[] = [];
 			const driver = new MockAgentDriver(tempDir);
 
@@ -232,8 +254,8 @@ describe("Universal Agent 底座核心优化单测", () => {
 			await session.prompt("历史提问 2");
 
 			session.flushSnapshot();
-			const origSnapshot = sentMessages.filter((m): m is SnapshotMsg => m.type === "snapshot").pop();
-			const userMsgs = origSnapshot!.state.messages.filter((m: UiMessage) => m.role === "user");
+			const origSnapshot = latestState(sentMessages);
+			const userMsgs = origSnapshot!.messages.filter((m: UiMessage) => m.role === "user");
 			const targetMsg = userMsgs[1];
 
 			const fork = vi.spyOn(driver, "forkSession");
@@ -248,11 +270,11 @@ describe("Universal Agent 底座核心优化单测", () => {
 			expect(send.mock.calls[0][0]).not.toContain("历史提问 2");
 
 			session.flushSnapshot();
-			const editedSnapshot = sentMessages.filter((m): m is SnapshotMsg => m.type === "snapshot").pop();
+			const editedSnapshot = latestState(sentMessages);
 			expect(editedSnapshot).toBeDefined();
-			expect(editedSnapshot!.state.conversationId).toBe(origSnapshot!.state.conversationId);
+			expect(editedSnapshot!.conversationId).toBe(origSnapshot!.conversationId);
 
-			const newMsgs: UiMessage[] = editedSnapshot!.state.messages;
+			const newMsgs: UiMessage[] = editedSnapshot!.messages;
 			const newUsers = newMsgs.filter((m: UiMessage) => m.role === "user");
 			expect(newUsers.length).toBe(2);
 			expect(newUsers[0].content).toEqual([{ type: "text", text: "历史提问 1" }]);
@@ -264,7 +286,7 @@ describe("Universal Agent 底座核心优化单测", () => {
 
 	describe("4. 输入框草稿跨会话持久化记忆（Composer Draft Update）", () => {
 		it("能够保存草稿并在切换会话时恢复对应草稿，发送后自动清除", async () => {
-			const store = new UniversalSessionStore(tempDir);
+			const store = new UniversalSessionStore(tempDir, "mock");
 			const sentMessages: ServerMessage[] = [];
 			const driver = new MockAgentDriver(tempDir);
 
@@ -276,29 +298,34 @@ describe("Universal Agent 底座核心优化单测", () => {
 				driver,
 			});
 
+			// 先在会话 A 里真实发言：空白草稿在切换/新建时会被 pruneUnstartedDrafts 剪枝，无法再切回去
+			await session.prompt("会话 A 的首轮提问");
+
 			session.flushSnapshot();
-			const initSnap = sentMessages.filter((m): m is SnapshotMsg => m.type === "snapshot").pop();
-			const convAId = initSnap!.state.conversationId;
+			const initSnap = latestState(sentMessages);
+			const convAId = initSnap!.conversationId;
 
 			session.saveDraft(convAId, "未发送的草稿 A", 123456);
 
 			session.flushSnapshot();
-			const snapWithDraftA = sentMessages.filter((m): m is SnapshotMsg => m.type === "snapshot").pop();
-			expect(snapWithDraftA?.state.draft).toEqual({ text: "未发送的草稿 A", ts: 123456 });
+			const snapWithDraftA = latestState(sentMessages);
+			expect(snapWithDraftA?.draft).toEqual({ text: "未发送的草稿 A", ts: 123456 });
 
 			await session.newChat();
-			const snapConvB = sentMessages.filter((m): m is SnapshotMsg => m.type === "snapshot").pop();
-			const convBId = snapConvB!.state.conversationId;
-			expect(snapConvB?.state.draft).toBeNull();
+			const snapConvB = latestState(sentMessages);
+			const convBId = snapConvB!.conversationId;
+			expect(convBId).not.toBe(convAId);
+			expect(snapConvB?.draft).toBeNull();
 
 			await session.switchConversation(convAId);
-			const snapBackToA = sentMessages.filter((m): m is SnapshotMsg => m.type === "snapshot").pop();
-			expect(snapBackToA?.state.draft).toEqual({ text: "未发送的草稿 A", ts: 123456 });
+			const snapBackToA = latestState(sentMessages);
+			expect(snapBackToA?.conversationId).toBe(convAId);
+			expect(snapBackToA?.draft).toEqual({ text: "未发送的草稿 A", ts: 123456 });
 
 			await session.prompt("直接发送");
 			session.flushSnapshot();
-			const snapAfterSend = sentMessages.filter((m): m is SnapshotMsg => m.type === "snapshot").pop();
-			expect(snapAfterSend?.state.draft).toBeNull();
+			const snapAfterSend = latestState(sentMessages);
+			expect(snapAfterSend?.draft).toBeNull();
 
 			session.dispose();
 		});

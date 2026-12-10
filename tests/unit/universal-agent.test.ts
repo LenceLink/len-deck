@@ -11,7 +11,30 @@ import {
 	type UniversalConversation,
 } from "../../server/universal/index.js";
 import "../../server/markers/index.js";
-import type { ServerMessage } from "../../server/protocol.js";
+import type { ServerMessage, UiState } from "../../server/protocol.js";
+
+/**
+ * 折叠本端收到的 snapshot / snapshot_delta 帧，还原最新完整 UiState。
+ * 服务端在「消息只追加」时走增量快照（snapshot_delta，不带 messages），
+ * 只有全量重建时才发 snapshot，因此不能只取最后一条 snapshot。
+ */
+function latestState(frames: ServerMessage[]): UiState | undefined {
+	let state: UiState | undefined;
+	for (const frame of frames) {
+		if (frame.type === "snapshot") {
+			state = frame.state;
+		} else if (frame.type === "snapshot_delta") {
+			// baseRev 对不上说明中间漏了帧，保持上一份状态，等下一次全量快照重算
+			if (!state || state.conversationId !== frame.conversationId || state.rev !== frame.baseRev) continue;
+			state = {
+				...state,
+				...frame.state,
+				messages: frame.appended.length > 0 ? [...state.messages, ...frame.appended] : state.messages,
+			};
+		}
+	}
+	return state;
+}
 
 describe("Universal Agent 底座体系单测", () => {
 	let tempDir: string;
@@ -212,7 +235,7 @@ describe("Universal Agent 底座体系单测", () => {
 
 	describe("4. UniversalSession 核心会话与协议汇聚", () => {
 		it("执行 Prompt 并正确生成标准的 UiMessage 与流式快照", async () => {
-			const store = new UniversalSessionStore(tempDir);
+			const store = new UniversalSessionStore(tempDir, "mock");
 			const sentMessages: ServerMessage[] = [];
 			const driver = new MockAgentDriver(tempDir);
 
@@ -233,10 +256,10 @@ describe("Universal Agent 底座体系单测", () => {
 			expect(deltas.length).toBeGreaterThan(0);
 
 			session.flushSnapshot();
-			const finalSnapshot = sentMessages.filter((m) => m.type === "snapshot").pop();
+			const finalSnapshot = latestState(sentMessages);
 			expect(finalSnapshot).toBeDefined();
-			if (finalSnapshot && finalSnapshot.type === "snapshot") {
-				const msgs = finalSnapshot.state.messages;
+			if (finalSnapshot) {
+				const msgs = finalSnapshot.messages;
 				expect(msgs.length).toBeGreaterThanOrEqual(3);
 
 				const userMsg = msgs.find((m) => m.role === "user");
@@ -278,7 +301,7 @@ describe("Universal Agent 底座体系单测", () => {
 		});
 
 		it("支持会话管理 (newChat, switchConversation, renameConversation)", async () => {
-			const store = new UniversalSessionStore(tempDir);
+			const store = new UniversalSessionStore(tempDir, "mock");
 			const sentMessages: ServerMessage[] = [];
 			const driver = new MockAgentDriver(tempDir);
 
@@ -291,13 +314,22 @@ describe("Universal Agent 底座体系单测", () => {
 			});
 
 			await session.newChat();
+			// 空白新建会话不落盘也不进会话目录（首次发言后才出现），先真实发言再校验会话列表
+			await session.prompt("会话管理测试");
+			const convId = session.activeConversationId();
+			await session.renameConversation(convId, "改名后的会话");
+			await session.newChat();
 			await session.refreshSessions();
 
-			const convMsg = sentMessages.find((m) => m.type === "conversations");
+			const convMsg = sentMessages.filter((m) => m.type === "conversations").pop();
 			expect(convMsg).toBeDefined();
 			if (convMsg && convMsg.type === "conversations") {
 				expect(convMsg.conversations.length).toBeGreaterThanOrEqual(1);
+				expect(convMsg.conversations.some((c) => c.title === "改名后的会话")).toBe(true);
 			}
+
+			await session.switchConversation(convId);
+			expect(latestState(sentMessages)?.conversationId).toBe(convId);
 
 			session.dispose();
 		});

@@ -377,9 +377,9 @@ describe("通用底座与多引擎 / 和 @ 命令体系测试", () => {
 			});
 
 			const p1 = session.prompt("首个问题");
-			await new Promise((r) => setTimeout(r, 10));
+			// prompt() 投递驱动前要做技能扫描与首轮落盘，固定 10ms 会赶在 sendPrompt 之前，改为等真实投递
+			await vi.waitFor(() => expect(executedPrompts).toEqual(["首个问题"]));
 			expect(session.isStreaming).toBe(true);
-			expect(executedPrompts).toEqual(["首个问题"]);
 
 			await session.prompt("排队的问题", undefined, true);
 			expect(executedPrompts).toEqual(["首个问题"]);
@@ -393,9 +393,8 @@ describe("通用底座与多引擎 / 和 @ 命令体系测试", () => {
 			if (turnResolve) turnResolve();
 			await p1;
 
-			await new Promise((r) => setTimeout(r, 15));
-
-			expect(executedPrompts).toEqual(["首个问题", "排队的问题"]);
+			// 排队项在 finalizeTurn 之后异步再投递，等它真的执行而不是猜一个延时
+			await vi.waitFor(() => expect(executedPrompts).toEqual(["首个问题", "排队的问题"]));
 			session.dispose();
 		});
 
@@ -430,7 +429,8 @@ describe("通用底座与多引擎 / 和 @ 命令体系测试", () => {
 			});
 
 			const p1 = session.prompt("长耗时问题");
-			await new Promise((r) => setTimeout(r, 10));
+			// 必须等首轮真的投递到驱动：否则 abort 打断的是「尚未开始」的轮次，第二轮永远不会走到 sendPrompt
+			await vi.waitFor(() => expect(callCount).toBe(1));
 			expect(session.isStreaming).toBe(true);
 
 			await session.prompt("紧急插队问题", undefined, false);
@@ -461,6 +461,10 @@ describe("通用底座与多引擎 / 和 @ 命令体系测试", () => {
 				},
 				getProjectModel: () => undefined,
 				getDefaultModel: () => undefined,
+				// 构造器会读「上次新建会话模型」与历史会话标题，缺了会在 new UniversalSession 里抛 TypeError
+				getNewChatModel: () => undefined,
+				getSessionTitle: () => undefined,
+				saveSessionTitle: () => {},
 				getQuickPhrasesSeeded: () => true,
 				getMarkerSettings: () => ({ disabledMarkers: [] }),
 				saveMarkerSettings: () => {},
@@ -620,6 +624,10 @@ describe("通用底座与多引擎 / 和 @ 命令体系测试", () => {
 				},
 				getProjectModel: () => undefined,
 				getDefaultModel: () => undefined,
+				// 同上：构造器需要 getNewChatModel / getSessionTitle 才能走到预设分享逻辑
+				getNewChatModel: () => undefined,
+				getSessionTitle: () => undefined,
+				saveSessionTitle: () => {},
 				getQuickPhrasesSeeded: () => true,
 				getMarkerSettings: () => ({ disabledMarkers: [] }),
 				saveMarkerSettings: () => {},

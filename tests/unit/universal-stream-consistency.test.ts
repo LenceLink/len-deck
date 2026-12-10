@@ -23,7 +23,8 @@ describe("Universal multi-step stream / snapshot consistency (#801)", () => {
 
 	beforeEach(async () => {
 		dir = mkdtempSync(join(tmpdir(), "universal-stream-"));
-		store = new UniversalSessionStore(dir);
+		// 引擎名必须与 MockAgentDriver.id 一致，否则 store 的引擎过滤会把落盘会话读成 null
+		store = new UniversalSessionStore(dir, "mock");
 		driver = new MockAgentDriver(dir);
 		frames = [];
 		mismatches = [];
@@ -206,7 +207,10 @@ describe("Universal multi-step stream / snapshot consistency (#801)", () => {
 			expect(ui).toEqual(expect.objectContaining({ messages: beforeBackground.messages, streamingMessage: null }));
 			await session.switchConversation(owner);
 			expect(ui.messages.some((m) => m.toolCallId === "owned")).toBe(true);
-			await session.switchConversation(other);
+			// 空白新会话在切走时会被 pruneUnstartedDrafts 剪枝，无法再切回；
+			// 这里用再次新建空白会话的方式回到「不在 owner 会话视图」的状态。
+			await session.newChat();
+			expect(session.activeConversationId()).not.toBe(owner);
 			if (ending === "cancel") await session.abort();
 			else if (ending === "error") sink.onError("provider failed");
 			else sink.onTurnComplete();
@@ -215,9 +219,17 @@ describe("Universal multi-step stream / snapshot consistency (#801)", () => {
 			expect(ui.messages.some((m) => m.role === "assistant" || m.role === "toolResult")).toBe(false);
 			await store.flush();
 			const saved = store.loadConversation(dir, owner)!;
-			expect(saved.messages.filter((m) => m.role === "toolResult").map((m) => m.toolCallId)).toEqual(["owned"]);
+			// owned 是本轮真实回执；background 是本轮发起但未收到 onToolEnd 的工具调用，
+			// 收尾时由 reconcileHangingToolCallsOnTurnEnd 补一条合成回执；late 属于收尾后的事件，必须被丢弃。
+			expect(saved.messages.filter((m) => m.role === "toolResult").map((m) => m.toolCallId)).toEqual([
+				"owned",
+				"background",
+			]);
 			await session.switchConversation(owner);
-			expect(ui.messages.filter((m) => m.role === "toolResult").map((m) => m.toolCallId)).toEqual(["owned"]);
+			expect(ui.messages.filter((m) => m.role === "toolResult").map((m) => m.toolCallId)).toEqual([
+				"owned",
+				"background",
+			]);
 			expect(JSON.stringify(ui.messages)).not.toContain("late thinking");
 		},
 	);
