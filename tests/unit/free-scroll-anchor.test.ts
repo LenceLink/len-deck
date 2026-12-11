@@ -215,6 +215,28 @@ describe("useFreeScrollAnchor", () => {
 		expect(scrollEl!.scrollTop).toBe(250);
 	});
 
+	it("浏览器滚动锚定已先补偿（scrollTop 同帧变化）时不再二次补偿", () => {
+		render({});
+		scrollEl!.scrollTop = 250;
+		render({});
+		// 上方塌陷 80px：浏览器滚动锚定（anchor-live）已把 scrollTop 从 250 调到 170
+		scrollEl!.scrollTop = 170;
+		render({ heights: collapsed });
+		// 若再按内容坐标差写一次会变成 90（双重补偿），实际应保持浏览器补偿后的 170
+		expect(scrollEl!.scrollTop).toBe(170);
+	});
+
+	it("scrollHeight 不变但锚点内容坐标变化（此消彼长）时仍按差值补偿", () => {
+		render({});
+		scrollEl!.scrollTop = 250;
+		render({});
+		const before = scrollEl!.scrollHeight;
+		// 首条 100→20（-80）、末条 100→180（+80）：总高度不变，但锚点（第 5 条）上移 80
+		render({ heights: [20, 100, 100, 100, 180] });
+		expect(scrollEl!.scrollHeight).toBe(before);
+		expect(scrollEl!.scrollTop).toBe(170);
+	});
+
 	it("锚点节点被重建时按文本签名回退定位，仍能补偿", () => {
 		render({});
 		scrollEl!.scrollTop = 250;

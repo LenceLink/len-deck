@@ -8,14 +8,16 @@ import { writeProgrammaticScrollTop } from "../components/scroll-viewport-contro
  * 流式收尾/工具卡自动折叠/工作区收起等都会让视口上方的内容高度骤减，
  * 而 user-free 态按设计绝不自动写 scrollTop，于是整屏内容被抬走（实测 320~354px 上跳）。
  * 本 Hook 在每次 commit 的 useLayoutEffect 里做**一次**同步补偿：
- * 记录视口顶边处最小稳定块的位置，下次 commit 若该块内容坐标发生变化，
+ * 记录视口中心处最小稳定块的位置，下次 commit 若该块内容坐标发生变化，
  * 就把 scrollTop 加回同样差值，使阅读位置在绘制前保持不动。
  *
- * 三条硬约束：
+ * 四条硬约束：
  * 1. 只在 user-free 生效，跟随链路（stick-bottom / pinned-reply-top）一律不碰；
  * 2. 差值用「内容坐标」计算 `(top2 - top1) + (st2 - st1)`，用户自身滚动会被恒等式自然抵消，
  *    不会与手势拉锯（纯滚动时差值为 0）；
- * 3. 与上拉前插补偿共享代数（prependNonce）：同一帧已由 usePrependAnchor 补偿过则跳过，避免双重补偿。
+ * 3. 与上拉前插补偿共享代数（prependNonce）：同一帧已由 usePrependAnchor 补偿过则跳过，避免双重补偿；
+ * 4. 只有 scrollTop 未变时才补偿：scrollTop 变化说明本帧位移已由用户滚动或浏览器滚动锚定
+ *    （`.messages.anchor-live`）处理过，再按内容坐标差写一次会双重补偿（实测位移放大到 2 倍）。
  */
 
 /** 阅读锚点快照 */
@@ -30,8 +32,6 @@ interface ReadingAnchorSnapshot {
 	top: number;
 	/** 采样时的 scrollTop */
 	st: number;
-	/** 采样时的 scrollHeight：零变化快速路径，避免每帧做 DOM 下钻 */
-	sh: number;
 	/** 采样时的上拉前插补偿代数 */
 	prependNonce: number;
 }
@@ -153,18 +153,18 @@ export function useFreeScrollAnchor(opts: {
 		}
 		const prev = snapRef.current;
 		const prependNonce = opts.prependNonceRef?.current ?? 0;
-		// 零变化快速路径：内容高度与滚动位置都没变，沿用上次锚点
-		if (prev && prev.sh === el.scrollHeight && prev.st === el.scrollTop && prev.prependNonce === prependNonce) {
-			return;
-		}
 		const cTop = el.getBoundingClientRect().top;
 		const touching = opts.touchingRef?.current ?? false;
+		// 不能用 scrollHeight 是否变化当作「无需补偿」的快速路径：上下两块此消彼长时总高度不变，
+		// 但锚点的内容坐标已经移动，只有实测锚点位置才能判定。
 		if (prev && prev.prependNonce === prependNonce && !touching) {
 			const node =
 				prev.node && prev.node.isConnected ? prev.node : findAnchorBySignature(el, prev.msgId, prev.signature);
 			if (node) {
 				const r = node.getBoundingClientRect();
-				if (r.height > 0) {
+				// scrollTop 已变：本帧位移来自用户自身滚动，或浏览器滚动锚定已先补偿过（anchor-live），
+				// 此时再按内容坐标差写一次就是双重补偿；跳过并重新采样，交给真正处理它的那一方。
+				if (r.height > 0 && Math.abs(el.scrollTop - prev.st) < 1) {
 					// 内容坐标变化量：用户自身滚动被 (st2 - st1) 抵消，只补偿内容塌陷/增长
 					const delta = r.top - cTop - prev.top + (el.scrollTop - prev.st);
 					if (Math.abs(delta) >= 1) writeProgrammaticScrollTop(el, opts.progUntilRef, { delta });
@@ -183,7 +183,6 @@ export function useFreeScrollAnchor(opts: {
 			signature: signatureOf(picked.node),
 			top: r.top - cTop,
 			st: el.scrollTop,
-			sh: el.scrollHeight,
 			prependNonce,
 		};
 	});
