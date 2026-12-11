@@ -126,8 +126,10 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 	const split = useMemo(() => splitTurnWork(msgs), [msgs]);
 	// 流式期间的划分快照：收尾重分类会把正文从 final 区挪进工作小窗（实测整屏位移 227px）。
 	// 用户正在上方阅读时冻结该划分，回到跟随态（贴底）后再重分类，此时浏览器钳位不会抬走阅读位置。
+	// 仅在「流式结束且用户尚未回底」窗口内使用快照：一旦回底就用当前划分刷新，
+	// 否则用户下次上滑会拿到过期划分（最终回答被藏进折叠区，且切换瞬间高度突变）。
 	const streamingSplitRef = useRef(split);
-	if (isWorking) streamingSplitRef.current = split;
+	if (isWorking || !readAway) streamingSplitRef.current = split;
 	const effectiveSplit = !isWorking && readAway ? streamingSplitRef.current : split;
 	const hasWork = effectiveSplit.work.length > 0;
 	const expanded = Boolean(

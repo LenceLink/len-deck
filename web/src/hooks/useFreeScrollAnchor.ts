@@ -11,13 +11,15 @@ import { writeProgrammaticScrollTop } from "../components/scroll-viewport-contro
  * 记录视口中心处最小稳定块的位置，下次 commit 若该块内容坐标发生变化，
  * 就把 scrollTop 加回同样差值，使阅读位置在绘制前保持不动。
  *
- * 四条硬约束：
+ * 五条硬约束：
  * 1. 只在 user-free 生效，跟随链路（stick-bottom / pinned-reply-top）一律不碰；
  * 2. 差值用「内容坐标」计算 `(top2 - top1) + (st2 - st1)`，用户自身滚动会被恒等式自然抵消，
  *    不会与手势拉锯（纯滚动时差值为 0）；
  * 3. 与上拉前插补偿共享代数（prependNonce）：同一帧已由 usePrependAnchor 补偿过则跳过，避免双重补偿；
  * 4. 只有 scrollTop 未变时才补偿：scrollTop 变化说明本帧位移已由用户滚动或浏览器滚动锚定
- *    （`.messages.anchor-live`）处理过，再按内容坐标差写一次会双重补偿（实测位移放大到 2 倍）。
+ *    （`.messages.anchor-live`）处理过，再按内容坐标差写一次会双重补偿（实测位移放大到 2 倍）；
+ * 5. 锚点下钻遇到内部滚动容器（overflow-y 非 visible）即停在容器盒子上：内层滚动只移动内容、
+ *    不移动盒子，若锚进内层内容就会把内层滚动误补偿到外层（单测实测多写 20px）。
  */
 
 /** 阅读锚点快照 */
@@ -38,6 +40,16 @@ interface ReadingAnchorSnapshot {
 
 /** 下钻终止的块级元素：锚点精度到一个块即可，避免锚在会被文本更新重建的行内节点上 */
 const LEAF_BLOCK_SELECTOR = "p,pre,h1,h2,h3,h4,h5,h6,figcaption,td,th,li,dt,dd,summary";
+
+/**
+ * 内层滚动容器判定：这类元素自身滚动只会移动内容，不会移动自身盒子。
+ * 锚点必须停在容器盒子上，否则内层滚动（如工作小窗自动滚底）会被误判成外层内容位移，
+ * 从而把内层滚动量错误补偿到外层 scrollTop（单测实测多写 20px）。
+ */
+function isInnerScrollContainer(el: HTMLElement): boolean {
+	const overflowY = getComputedStyle(el).overflowY;
+	return overflowY !== "visible";
+}
 
 /** 归一化文本签名（仅用于锚点节点失联后的回退定位） */
 function signatureOf(node: HTMLElement): string {
@@ -93,6 +105,8 @@ function pickReadingAnchor(el: HTMLDivElement): { node: HTMLElement; msgId: stri
 		const pick = spanning ?? next;
 		if (!pick) break;
 		node = pick;
+		// 进入内层滚动容器即停：容器自身滚动只移动内容，锚在盒子上才能区分「内层滚动」与「外层塌陷」
+		if (isInnerScrollContainer(pick)) break;
 	}
 	return { node, msgId: host.dataset.msgId ?? null };
 }

@@ -315,3 +315,64 @@ it("用户已上滑脱离跟随（自由浏览）时流式结束不收起工作�
 	expect(collapsed, "收起后小窗滚动区不应被卸载").toBe(workScroll);
 	expect(collapsed!.classList.contains("is-collapsed"), "回到跟随态后应收起").toBe(true);
 });
+
+it("回到底部后刷新划分快照：再次上滑不会把最终回答从工作小窗里挪出来", () => {
+	const userMsg = {
+		id: "u6",
+		role: "user",
+		content: [{ type: "text", text: "看下工作区状态" }],
+		timestamp: 1000,
+	} as unknown as UiMessage;
+	const workMsg = {
+		id: "a6-work",
+		role: "assistant",
+		content: [
+			{ type: "thinking", thinking: "先跑 git status" },
+			{ type: "toolCall", id: "tc6", name: "bash", arguments: { command: "git status" } },
+		],
+		timestamp: 1100,
+	} as unknown as UiMessage;
+	const finalText = {
+		id: "a6-final",
+		role: "assistant",
+		content: [{ type: "text", text: "结论：工作区干净。" }],
+		timestamp: 1200,
+	} as unknown as UiMessage;
+	// 收尾追加的尾部工具消息：末条非正文 → 重分类把上面的正文挪进工作小窗
+	const trailingTool = {
+		id: "a6-tail",
+		role: "assistant",
+		content: [{ type: "toolCall", id: "tc6b", name: "bash", arguments: { command: "git log -1" } }],
+		timestamp: 1300,
+	} as unknown as UiMessage;
+
+	// 流式中：末条是正文，划分出 final 区
+	renderList([userMsg, workMsg, finalText], true);
+	expect(container.querySelector(".work-cluster-final")?.textContent ?? "").toContain("工作区干净");
+
+	const messagesEl = container.querySelector<HTMLElement>(".messages");
+	expect(messagesEl).not.toBeNull();
+	defineScrollMetrics(messagesEl!, 2000, 600, 900);
+	// 上滑进入自由浏览态
+	act(() => {
+		messagesEl!.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true, cancelable: true }));
+	});
+
+	// 收尾重分类：自由浏览态冻结划分，正文不得被挪走（否则整屏位移）
+	renderList([userMsg, workMsg, finalText, trailingTool], false);
+	expect(container.querySelector(".work-cluster-final")?.textContent ?? "").toContain("工作区干净");
+
+	// 回到底部：跟随态按当前划分渲染，正文进入工作小窗
+	messagesEl!.scrollTop = 1400;
+	act(() => {
+		messagesEl!.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, bubbles: true, cancelable: true }));
+	});
+	expect(container.querySelector(".work-cluster-final")).toBeNull();
+
+	// 再次上滑：必须沿用当前划分，不能拿过期的流式快照把正文又挪回 final 区
+	messagesEl!.scrollTop = 900;
+	act(() => {
+		messagesEl!.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true, cancelable: true }));
+	});
+	expect(container.querySelector(".work-cluster-final")).toBeNull();
+});

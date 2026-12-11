@@ -246,3 +246,129 @@ describe("useFreeScrollAnchor", () => {
 		expect(scrollEl!.scrollTop).toBe(170);
 	});
 });
+
+/**
+ * 内层滚动容器夹具：第 3 条消息内放一个 overflow-y:auto 的盒子，
+ * 盒内段落的 top 随 innerOffset 变化，盒子自身 rect 不变（模拟用户/自动滚动内层）。
+ */
+interface NestedHarnessProps {
+	innerOffset: number;
+	onScrollEl: (el: HTMLDivElement | null) => void;
+}
+
+function NestedHarness(props: NestedHarnessProps) {
+	const scrollRef = useRef<HTMLDivElement | null>(null);
+	const escapedRef = useRef(true);
+	const progUntilRef = useRef(0);
+
+	useFreeScrollAnchor({ scrollRef, escapedRef, progUntilRef, resetKey: "conv-nested" });
+
+	const boxTop = 200;
+	const boxH = 300;
+	const pTop = boxTop + props.innerOffset;
+	const pRect = () => {
+		const height = 60;
+		return {
+			top: pTop,
+			bottom: pTop + height,
+			left: 0,
+			right: ITEM_WIDTH,
+			width: ITEM_WIDTH,
+			height,
+			x: 0,
+			y: pTop,
+			toJSON: () => ({}),
+		};
+	};
+
+	return createElement(
+		"div",
+		{
+			ref: (el: HTMLDivElement | null) => {
+				scrollRef.current = el;
+				props.onScrollEl(el);
+				if (!el) return;
+				mockRect(el, 0, 400);
+				Object.defineProperty(el, "clientHeight", { configurable: true, get: () => 400 });
+				Object.defineProperty(el, "scrollHeight", { configurable: true, get: () => 800 });
+			},
+		},
+		createElement(
+			"div",
+			{ key: "m-0", "data-msg-id": "m-0", ref: (el: HTMLDivElement | null) => el && mockRect(el, 0, 100) },
+			"msg-0",
+		),
+		createElement(
+			"div",
+			{ key: "m-1", "data-msg-id": "m-1", ref: (el: HTMLDivElement | null) => el && mockRect(el, 100, 100) },
+			"msg-1",
+		),
+		createElement(
+			"div",
+			{ key: "m-2", "data-msg-id": "m-2", ref: (el: HTMLDivElement | null) => el && mockRect(el, 200, 300) },
+			createElement(
+				"div",
+				{
+					key: "scroll-box",
+					ref: (el: HTMLDivElement | null) => {
+						if (!el) return;
+						mockRect(el, boxTop, boxH);
+						// 内层滚动容器：其自身滚动只移动内容，不移动盒子
+						el.style.overflowY = "auto";
+					},
+				},
+				createElement(
+					"p",
+					{
+						key: "p",
+						ref: (el: HTMLParagraphElement | null) => {
+							if (!el) return;
+							Object.defineProperty(el, "getBoundingClientRect", { configurable: true, value: pRect });
+						},
+					},
+					"阅读中的段落",
+				),
+			),
+		),
+	);
+}
+
+describe("useFreeScrollAnchor - 内层滚动容器", () => {
+	let container: HTMLDivElement;
+	let root: Root;
+	let scrollEl: HTMLDivElement | null = null;
+
+	const render = (props: Partial<NestedHarnessProps>) => {
+		act(() =>
+			root.render(
+				createElement(NestedHarness, {
+					innerOffset: 30,
+					onScrollEl: (el) => {
+						scrollEl = el;
+					},
+					...props,
+				}),
+			),
+		);
+	};
+
+	beforeEach(() => {
+		container = document.createElement("div");
+		document.body.appendChild(container);
+		root = createRoot(container);
+		scrollEl = null;
+	});
+
+	afterEach(() => {
+		act(() => root.unmount());
+		container.remove();
+	});
+
+	it("锚点位于内层滚动容器内时，内层自身滚动不得补偿外层", () => {
+		render({ innerOffset: 30 });
+		expect(scrollEl!.scrollTop).toBe(0);
+		// 内层滚动 20px（段落随之下移 20px），外层 scrollTop 未变：这不是外层内容位移，不能补偿
+		render({ innerOffset: 50 });
+		expect(scrollEl!.scrollTop).toBe(0);
+	});
+});
