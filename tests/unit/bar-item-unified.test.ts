@@ -132,7 +132,7 @@ describe("上下左右四栏通用 BarItem 渲染测试", () => {
 		try {
 			const button = top.container.querySelector<HTMLButtonElement>('[data-bar-item="host:new-chat"]')!;
 			expect(button.querySelector(".bar-item-text")?.textContent).toBe("新对话");
-			// CLI 入口已独立成可拖动浮层（NativeCliLauncher），顶栏不再占位
+			// 顶栏的 CLI 入口是独立条目 host:new-cli-chat，不在「新对话」上挂展开区
 			expect(top.container.querySelector(".native-cli-create-entry")).toBeNull();
 			expect(top.container.querySelector(".native-cli-create-hover")).toBeNull();
 		} finally {

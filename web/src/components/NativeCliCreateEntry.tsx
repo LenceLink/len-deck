@@ -6,7 +6,7 @@ import { useAppField } from "../app-globals";
 /**
  * 「新建 CLI」展开式入口（左栏项目行、侧栏、底栏等窄空间共用）：
  * CLI 按钮在悬停/聚焦时从触发按钮左侧滑出，不额外占宽。
- * 顶栏已不再内联 CLI chip——那里改用独立的可拖动浮层 NativeCliLauncher。
+ * 顶栏改用独立栏位条目 host:new-cli-chat，不再内联本组件的展开入口。
  * 弹窗本体仍由 App 懒加载，本组件只依赖轻量入口。
  */
 export function NativeCliCreateEntry({

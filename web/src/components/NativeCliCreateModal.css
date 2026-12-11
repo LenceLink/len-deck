@@ -311,4 +311,4 @@
 	box-shadow: none;
 }
 
-/* inline（顶栏）的独立 chip 已改为可拖动浮层 NativeCliLauncher，这里不再保留内联变体样式。 */
+/* 顶栏改用独立栏位条目 host:new-cli-chat，这里不再保留 inline 变体样式。 */

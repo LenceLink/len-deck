@@ -109,6 +109,17 @@ export const BUILTIN_UI_ITEMS_CHROME: BuiltinUiItem[] = [
 		align: "end",
 	},
 	{
+		// 「新建 CLI 对话」：和其它顶栏条目一样可在图标编辑面板里拖动 / 隐藏
+		id: "host:new-cli-chat",
+		slot: "topbar.primary",
+		labelKey: "nativeCliCreate",
+		icon: "command",
+		kind: "action",
+		order: 96.7,
+		group: "primary",
+		align: "end",
+	},
+	{
 		id: "host:chat",
 		slot: "topbar.primary",
 		labelKey: "chat",

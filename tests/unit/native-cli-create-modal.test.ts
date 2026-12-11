@@ -9,8 +9,8 @@ import {
 	NativeCliCreateModal,
 	type NativeCliCreateModalProps,
 } from "../../web/src/components/NativeCliCreateModal";
-import { NativeCliLauncher } from "../../web/src/components/NativeCliLauncher";
-import { BUILTIN_UI_ITEMS } from "../../web/src/ui-slots";
+import { BUILTIN_UI_ITEMS, type UiSlotEntry } from "../../web/src/ui-slots";
+import { HOST_ICON_NAMES } from "../../web/src/host-icon";
 import { resetAppGlobals, setAppGlobals } from "../../web/src/app-globals";
 
 let root: Root;
@@ -456,27 +456,44 @@ describe("native CLI hover creation entry", () => {
 	});
 });
 
-describe("native CLI 浮动入口（可拖动，不占顶栏空间）", () => {
-	it("挂在 body 上的独立按钮，点击用当前 cwd 新建 CLI 对话", () => {
-		const onCreateCli = vi.fn();
-		mount(createElement(NativeCliLauncher, { cwd: "/project/selected", onCreateCli }));
-		const launcher = document.querySelector<HTMLButtonElement>(".native-cli-launcher")!;
-		expect(launcher).not.toBeNull();
-		// 走 portal 直接挂到 body：不参与顶栏等任何栏位布局
-		expect(launcher.parentElement).toBe(document.body);
-		expect(launcher.textContent).toBe("CLI");
-		expect(launcher.getAttribute("aria-label")).toBe("New CLI conversation");
-		click(launcher);
-		expect(onCreateCli).toHaveBeenCalledExactlyOnceWith("/project/selected");
+describe("native CLI 栏位条目（可拖动、可隐藏）", () => {
+	const cliEntry = (): UiSlotEntry => ({
+		id: "host:new-cli-chat",
+		slot: "topbar.primary",
+		source: "host",
+		label: "New CLI conversation",
+		kind: "action",
+		order: 96.7,
+		align: "end",
+		hidden: false,
+		userOverrides: [],
+		arrangedBy: [],
 	});
 
-	it("同样遵守 terminal 功能开关与回调可用性", () => {
-		setAppGlobals({ tabs: ["chat", "git"] });
-		mount(createElement(NativeCliLauncher, { onCreateCli: vi.fn() }));
-		expect(document.querySelector(".native-cli-launcher")).toBeNull();
-		resetAppGlobals();
-		mount(createElement(NativeCliLauncher, null));
-		expect(document.querySelector(".native-cli-launcher")).toBeNull();
+	it("内置定义挂在 topbar.primary，可在图标编辑面板里拖动", () => {
+		const builtin = BUILTIN_UI_ITEMS.find((entry) => entry.id === "host:new-cli-chat");
+		expect(builtin).toBeDefined();
+		expect(builtin?.slot).toBe("topbar.primary");
+		expect(builtin?.labelKey).toBe("nativeCliCreate");
+		expect(builtin?.icon).toBe("command");
+		// 图标必须在 host-icon 登记表里，否则编辑面板会渲染成空白
+		expect(HOST_ICON_NAMES).toContain("command");
+	});
+
+	it("点击顶栏条目用当前 cwd 新建 CLI 对话", () => {
+		const onCreateCli = vi.fn();
+		mount(createElement(BarItem, { entry: cliEntry(), bar: "top", chat: {} as never, onCreateCli }));
+		const button = container.querySelector<HTMLButtonElement>('[data-bar-item="host:new-cli-chat"]')!;
+		expect(button).not.toBeNull();
+		expect(button.textContent).toBe("CLI");
+		expect(button.getAttribute("aria-label")).toBe("CLI");
+		click(button);
+		expect(onCreateCli).toHaveBeenCalledTimes(1);
+	});
+
+	it("回调缺失时不渲染，避免死按钮", () => {
+		mount(createElement(BarItem, { entry: cliEntry(), bar: "top", chat: {} as never }));
+		expect(container.querySelector('[data-bar-item="host:new-cli-chat"]')).toBeNull();
 	});
 });
 

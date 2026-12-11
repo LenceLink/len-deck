@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { BrandDeviceMenu } from "./BrandDeviceMenu";
 import {
 	FiBox,
+	FiCommand,
 	FiDownload,
 	FiEdit2,
 	FiFeather,
@@ -122,6 +123,8 @@ interface TopBarProps {
 	zenMode?: boolean;
 	onToggleZenMode?: () => void;
 	onOpenSandboxModal?: () => void;
+	/** 打开「新建 CLI 对话」弹窗（cwd 可选，默认当前工作目录）。 */
+	onCreateCli?: (cwd?: string) => void;
 	/** 打开项目选择器：由 App 持有单实例，顶栏 / 停靠栏 / cwd chip 共用。 */
 	onOpenProjectPicker: () => void;
 	isProjectPickerOpen?: boolean;
@@ -152,6 +155,7 @@ export function TopBar({
 	zenMode,
 	onToggleZenMode,
 	onOpenSandboxModal,
+	onCreateCli,
 	onOpenProjectPicker,
 	isProjectPickerOpen = false,
 }: TopBarProps) {
@@ -221,6 +225,7 @@ export function TopBar({
 		"host:new-chat",
 		"host:new-ephemeral-chat",
 		"host:new-sandbox",
+		"host:new-cli-chat",
 		"host:files",
 	];
 	const topEntries: { id: string; entry: UiSlotEntry | null }[] =
@@ -266,6 +271,9 @@ export function TopBar({
 				return true;
 			case "host:new-sandbox":
 				onOpenSandboxModal?.();
+				return true;
+			case "host:new-cli-chat":
+				onCreateCli?.();
 				return true;
 			case "host:open-project":
 				onOpenProjectPicker();
@@ -472,7 +480,7 @@ export function TopBar({
 					<span>{t("openFiles")}</span>
 				</button>
 			) : null,
-		// CLI 入口不再内联在顶栏（改由可拖动的 NativeCliLauncher 浮层承担），这里只留「新对话」。
+		// 顶栏的 CLI 入口是独立条目 host:new-cli-chat，这里只留「新对话」。
 		"host:new-chat": tabOn("new-chat") ? (
 			<button
 				type="button"
@@ -515,6 +523,19 @@ export function TopBar({
 				<span>{t("newSandbox")}</span>
 			</button>
 		),
+		// 独立栏位条目：可在图标编辑面板里拖到其它栏或隐藏
+		"host:new-cli-chat": onCreateCli ? (
+			<button
+				type="button"
+				className="chip new-cli-chat"
+				data-tip={t("nativeCliCreate")}
+				aria-label={t("nativeCliCreate")}
+				onClick={() => onCreateCli()}
+			>
+				<FiCommand />
+				<span>{t("nativeCli")}</span>
+			</button>
+		) : null,
 		"host:chat": chatTabVisible ? (
 			<button
 				type="button"
@@ -955,6 +976,7 @@ export function TopBar({
 					zenMode={zenMode}
 					onToggleZenMode={onToggleZenMode}
 					onOpenSandboxModal={onOpenSandboxModal}
+					onCreateCli={onCreateCli}
 					dropdownProps={{
 						theme,
 						themes,

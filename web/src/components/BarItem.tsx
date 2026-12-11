@@ -12,6 +12,7 @@ import { isEchoMessageId } from "../optimistic-queue";
 import {
 	FiActivity,
 	FiBox,
+	FiCommand,
 	FiCpu,
 	FiDatabase,
 	FiDownload,
@@ -1037,6 +1038,14 @@ export function BarItem({
 			extraClasses = "chip newchat sandbox-chip";
 			onClick = () => onOpenSandboxModal?.();
 			break;
+		case "host:new-cli-chat":
+			// 没有 onCreateCli（如只读共享页）时直接不渲染，避免出现死按钮
+			if (!onCreateCli) return null;
+			iconNode = <FiCommand className="bar-item-icon" />;
+			labelText = named(t("nativeCli"));
+			extraClasses = "chip new-cli-chat";
+			onClick = () => onCreateCli();
+			break;
 		case "host:history":
 			if (view && view !== "chat" && view !== "terminal" && view !== "git") return null;
 			iconNode = <FiMenu className="bar-item-icon" />;
@@ -1216,8 +1225,8 @@ export function BarItem({
 			{badgeNode}
 		</button>
 	);
-	// 顶栏的 CLI 入口已独立成可拖动浮层（NativeCliLauncher），顶栏只留「新对话」；
-	// 其余栏（左栏项目行 / 侧栏 / 底栏）沿用展开式 CLI 快捷区。
+	// 顶栏的 CLI 入口是独立条目 host:new-cli-chat；
+	// 其余栏（左栏项目行 / 侧栏 / 底栏）的「新对话」沿用展开式 CLI 快捷区。
 	return id === "host:new-chat" && bar !== "top" ? (
 		<NativeCliCreateEntry onCreateCli={onCreateCli}>{button}</NativeCliCreateEntry>
 	) : (
