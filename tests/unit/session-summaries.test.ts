@@ -50,6 +50,8 @@ describe("listConversationSummaries", () => {
 		for (const c of list) expect(c.messages).toEqual([]);
 		expect(list.find((c) => c.id === "c1")?.messageCount).toBe(3);
 		expect(list.find((c) => c.id === "c2")?.messageCount).toBe(5);
+		// 左栏显示名靠首条用户消息文本，摘要必须把它带上
+		expect(list.find((c) => c.id === "c1")?.firstUserText).toBe("hello 0");
 	});
 
 	it("listConversations 仍返回完整 messages（不受快路径影响）", async () => {

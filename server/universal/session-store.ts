@@ -48,6 +48,22 @@ function getSharedCache(baseDir: string): SharedStoreCache {
 /** 同进程内已异步触发写入的 legacy 导入标记，避免同 tick 新建 store 实例重复导入。 */
 const legacyImportedMarkers = new Set<string>();
 
+/**
+ * 从会话消息里取首条用户消息的文本（左栏显示名/预览用）。
+ * 列表快路径的摘要对象不保留 messages，所以解析时就把这段文本存下来。
+ */
+function firstUserTextOf(messages: UniversalConversation["messages"]): string | undefined {
+	for (const m of messages) {
+		if (m.role !== "user") continue;
+		for (const b of m.content) {
+			if (b.type !== "text") continue;
+			const text = (b as { text?: unknown }).text;
+			if (typeof text === "string" && text.trim()) return text.trim();
+		}
+	}
+	return undefined;
+}
+
 export class UniversalSessionStore {
 	private readonly storageEngine: string;
 	private readonly baseDir: string;
@@ -245,7 +261,13 @@ export class UniversalSessionStore {
 				this.sharedCache.summaryCache.delete(full);
 				return null;
 			}
-			const summary: UniversalConversation = { ...data, messages: [], messageCount: data.messages.length };
+			const summary: UniversalConversation = {
+				...data,
+				messages: [],
+				messageCount: data.messages.length,
+				// 列表显示名需要首条用户消息文本（摘要不带 messages）
+				firstUserText: firstUserTextOf(data.messages),
+			};
 			if (this.sharedCache.summaryCache.size >= SUMMARY_CACHE_MAX_ENTRIES) {
 				const oldest = this.sharedCache.summaryCache.keys().next().value;
 				if (oldest !== undefined) this.sharedCache.summaryCache.delete(oldest);

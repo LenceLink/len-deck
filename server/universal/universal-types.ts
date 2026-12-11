@@ -65,6 +65,8 @@ export interface UniversalConversation {
 	 * 真实条数放在这里。消费方取条数请用 `messageCount ?? messages.length`。
 	 */
 	messageCount?: number;
+	/** 列表快路径携带的首条用户消息文本（摘要对象 messages 为空，显示名仍需要它） */
+	firstUserText?: string;
 	driverSessionId?: string;
 	/** 回滚或降级分叉后标记：下一轮将从本地历史消息重建上下文并开启新的引擎会话 */
 	pendingContextRebuild?: boolean;

@@ -5599,9 +5599,10 @@ export class UniversalSession implements DispatchSession {
 				const firstUser = c.messages.find((m) => m.role === "user");
 				const firstText = firstUser?.content.find((b) => b.type === "text");
 				const firstMsg =
-					firstText && "text" in firstText && typeof (firstText as UiTextBlock).text === "string"
+					c.firstUserText ??
+					(firstText && "text" in firstText && typeof (firstText as UiTextBlock).text === "string"
 						? (firstText as UiTextBlock).text
-						: c.title;
+						: c.title);
 				const displayName = this.resolveSessionDisplayName(c, firstMsg);
 				const kids = subagentsByParent.get(c.id);
 				return {
