@@ -24,7 +24,7 @@ import {
 	registerBillionContextDriver,
 	resolveAgyProxyEnv,
 } from "../../domains/billion-context-proxy.js";
-import { resolveAgyGeminiRoute } from "../../domains/agy-magpie-route.js";
+import { isMagpieGatewayModelId, resolveAgyGeminiRoute } from "../../domains/agy-magpie-route.js";
 import { extractHookSystemMessage } from "../../domains/hook-observer.js";
 import { inferHookPhase } from "../hook-stream-anchor.js";
 import { findLatestToolOutput, findLatestUnclosedGenericOutput, getAgyTranscriptPath } from "../agy-session-sync.js";
@@ -49,6 +49,33 @@ const execFileAsync = promisify(execFile);
 
 // 支持传给 ACP thought_level 的推理深度集合（max 映射为 xhigh）
 const ACP_EFFORT_LEVELS = new Set(["low", "medium", "high", "xhigh", "max"]);
+
+/**
+ * 统一解析发往 agy ACP 的模型 ID 与 thought_level：
+ * - 官方直连模型：保持 bareModel，并通过 session/set_config_option(thought_level) 传递档位；
+ * - Magpie 网关模型（ID 含 `/`）：agy 在 OpenAI 协议下不透传 thought_level，但 Magpie 原生支持
+ *   `provider/model:level` 后缀（自动剥后缀并注入 reasoning_effort），因此直接拼成 `${bareModel}:${effort}`。
+ */
+export function resolveAgyAcpModelAndEffort(
+	bareModel: string,
+	thinkingLevel: string | undefined,
+): { modelId: string; effort: string } {
+	if (!bareModel || bareModel === "default") {
+		return { modelId: bareModel, effort: "" };
+	}
+	const modelHasEffortSuffix = /[-:](low|medium|high|xhigh|max)$/i.test(bareModel);
+	if (modelHasEffortSuffix || !thinkingLevel || thinkingLevel === "off") {
+		return { modelId: bareModel, effort: "" };
+	}
+	const mapped = thinkingLevel === "minimal" ? "low" : thinkingLevel === "max" ? "xhigh" : thinkingLevel;
+	if (!ACP_EFFORT_LEVELS.has(mapped)) {
+		return { modelId: bareModel, effort: "" };
+	}
+	if (isMagpieGatewayModelId(bareModel)) {
+		return { modelId: `${bareModel}:${mapped}`, effort: "" };
+	}
+	return { modelId: bareModel, effort: mapped };
+}
 const RPC_TIMEOUT_MS = 30 * 1000;
 
 /**
@@ -2359,15 +2386,19 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			this.loadedSessions.set(sid, entry);
 		}
 
-		// 同步模型与推理深度：只剥本引擎的命名空间，网关目录的 "provider/model:level" 要原样给 agy
+		// 同步模型与推理深度：只剥本引擎的命名空间，Magpie 网关模型将思考强度拼为 `provider/model:level`
 		const bareModel = stripAgyEnginePrefix(this.currentModel);
-		if (bareModel && bareModel !== "default" && bareModel !== entry.modelId) {
+		const { modelId: targetModelId, effort: targetEffort } = resolveAgyAcpModelAndEffort(
+			bareModel,
+			this.currentThinkingLevel,
+		);
+		if (targetModelId && targetModelId !== "default" && targetModelId !== entry.modelId) {
 			try {
 				await this.sendRpc(activeProc, "session/set_model", {
 					sessionId: sid,
-					modelId: bareModel,
+					modelId: targetModelId,
 				});
-				entry.modelId = bareModel;
+				entry.modelId = targetModelId;
 				// 切换具体后缀模型后，重设已应用思考深度缓存
 				entry.effort = "";
 			} catch {}
@@ -2375,19 +2406,15 @@ export class AgyAcpDriver extends BaseAgentDriver {
 
 		// 档位已写在模型名里（"...:high" 或 "...-high"）时不再发 thought_level，
 		// 否则 agy 会拿到两个档位
-		const modelHasEffortSuffix = /[-:](low|medium|high|xhigh|max)$/i.test(bareModel);
-		if (!modelHasEffortSuffix && ACP_EFFORT_LEVELS.has(this.currentThinkingLevel)) {
-			const effort = this.currentThinkingLevel === "max" ? "xhigh" : this.currentThinkingLevel;
-			if (effort !== entry.effort) {
-				try {
-					await this.sendRpc(activeProc, "session/set_config_option", {
-						sessionId: sid,
-						configId: "thought_level",
-						value: effort,
-					});
-					entry.effort = effort;
-				} catch {}
-			}
+		if (targetEffort && targetEffort !== entry.effort) {
+			try {
+				await this.sendRpc(activeProc, "session/set_config_option", {
+					sessionId: sid,
+					configId: "thought_level",
+					value: targetEffort,
+				});
+				entry.effort = targetEffort;
+			} catch {}
 		}
 
 		await this.applyEnginePermissionMode(activeProc, sid);
@@ -2807,23 +2834,20 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			throw new Error("ACP 随手问创建临时会话失败");
 		}
 
-		if (resolvedModel && resolvedModel !== "default") {
+		const { modelId: qaModelId, effort: qaEffort } = resolveAgyAcpModelAndEffort(resolvedModel, thinkingLevel);
+		if (qaModelId && qaModelId !== "default") {
 			await this.sendRpc(proc, "session/set_model", {
 				sessionId: sid,
-				modelId: resolvedModel,
+				modelId: qaModelId,
 			}).catch(() => {});
 		}
 
-		const modelHasEffortSuffix = /[-:](low|medium|high|xhigh|max)$/i.test(resolvedModel || "");
-		if (!modelHasEffortSuffix && thinkingLevel && thinkingLevel !== "off") {
-			const mapped = thinkingLevel === "minimal" ? "low" : thinkingLevel === "max" ? "xhigh" : thinkingLevel;
-			if (ACP_EFFORT_LEVELS.has(mapped)) {
-				await this.sendRpc(proc, "session/set_config_option", {
-					sessionId: sid,
-					configId: "thought_level",
-					value: mapped,
-				}).catch(() => {});
-			}
+		if (qaEffort) {
+			await this.sendRpc(proc, "session/set_config_option", {
+				sessionId: sid,
+				configId: "thought_level",
+				value: qaEffort,
+			}).catch(() => {});
 		}
 
 		// 构造单次 prompt 内容块（systemPrompt 已通过官方 _meta.antigravity.systemPrompt.append 注入，这里仅拼历史和附件/图片）
