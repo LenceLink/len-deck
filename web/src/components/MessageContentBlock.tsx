@@ -228,6 +228,8 @@ function MetaPopoverText({
 	const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
 	const btnRef = useRef<HTMLButtonElement | null>(null);
 	const popRef = useRef<HTMLDivElement | null>(null);
+	// 记录当前展开是否由鼠标悬停触发：悬停展开后点击应保持展开，避免“点一下就消失”
+	const hoverOpenedRef = useRef(false);
 	const zIndex = useOverlayZIndex(open);
 
 	const updatePos = useCallback(() => {
@@ -276,13 +278,24 @@ function MetaPopoverText({
 				aria-label={text}
 				aria-expanded={open}
 				onPointerEnter={(e) => {
-					if (e.pointerType === "mouse") setOpen(true);
+					if (e.pointerType === "mouse") {
+						hoverOpenedRef.current = true;
+						setOpen(true);
+					}
 				}}
 				onPointerLeave={(e) => {
-					if (e.pointerType === "mouse") setOpen(false);
+					if (e.pointerType === "mouse") {
+						hoverOpenedRef.current = false;
+						setOpen(false);
+					}
 				}}
 				onClick={(e) => {
 					e.stopPropagation();
+					if (hoverOpenedRef.current) {
+						hoverOpenedRef.current = false;
+						setOpen(true);
+						return;
+					}
 					setOpen((v) => !v);
 				}}
 			>

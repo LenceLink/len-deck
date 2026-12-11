@@ -78,6 +78,20 @@ describe("消息头模型名：点击查看完整名称", () => {
 		expect(document.body.querySelector(".msg-model-popover")).toBeNull();
 	});
 
+	it("鼠标悬停展开后点击不再收起（避免“点一下就消失”）", () => {
+		const container = mount(baseMessage);
+		const btn = container.querySelector<HTMLButtonElement>("button.msg-model.msg-model-btn")!;
+		const enter = new MouseEvent("pointerover", { bubbles: true });
+		Object.defineProperty(enter, "pointerType", { value: "mouse" });
+		act(() => {
+			btn.dispatchEvent(enter);
+		});
+		expect(btn.getAttribute("aria-expanded")).toBe("true");
+		act(() => btn.click());
+		expect(btn.getAttribute("aria-expanded")).toBe("true");
+		expect(document.body.querySelector(".msg-model-popover")?.textContent).toBe(LONG_MODEL);
+	});
+
 	it("样式：按钮复位并允许浮层内长名称换行", () => {
 		expect(MODEL_CSS).toMatch(/\.msg-model\.msg-model-btn\s*\{[^}]*cursor:\s*pointer/s);
 		expect(MODEL_CSS).toMatch(/\.msg-model\.msg-model-btn\s*\{[^}]*background:\s*transparent/s);
