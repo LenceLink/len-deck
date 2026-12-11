@@ -6574,6 +6574,8 @@ export class UniversalSession implements DispatchSession {
 			bgAutoCleanupMin: s?.bgAutoCleanupMin ?? 0,
 			engineIdleTimeoutMin: s?.engineIdleTimeoutMin ?? 120,
 			engineKeepCount: s?.engineKeepCount ?? 0,
+			agyMagpieDualRoute: s?.agyMagpieDualRoute === true,
+			agyMagpieGatewayUrl: s?.agyMagpieGatewayUrl ?? "http://127.0.0.1:3425",
 			toolLazyLoading: false,
 			codemodeMode: "on",
 			codemodeInlineBudget: 3000,

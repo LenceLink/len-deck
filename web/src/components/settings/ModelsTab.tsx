@@ -45,6 +45,17 @@ export function ModelsTab({
 	useEffect(() => {
 		setEngineKeepCountDraft(String(settings?.engineKeepCount ?? 0));
 	}, [settings?.engineKeepCount]);
+	const [agyMagpieUrlDraft, setAgyMagpieUrlDraft] = useState<string>(
+		settings?.agyMagpieGatewayUrl || "http://127.0.0.1:3425",
+	);
+	useEffect(() => {
+		setAgyMagpieUrlDraft(settings?.agyMagpieGatewayUrl || "http://127.0.0.1:3425");
+	}, [settings?.agyMagpieGatewayUrl]);
+	const refreshModelsSoon = () => {
+		window.setTimeout(() => {
+			appSend({ type: "list_models" });
+		}, 150);
+	};
 
 	const hiddenEngineList = settings.hiddenEngines ?? [];
 	const hiddenEngineSet = new Set(hiddenEngineList);
@@ -180,7 +191,13 @@ export function ModelsTab({
 						>
 							<div
 								className="set-mode-title"
-								style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}
+								style={{
+									display: "flex",
+									alignItems: "center",
+									justifyContent: "space-between",
+									flexWrap: "wrap",
+									gap: 6,
+								}}
 							>
 								<div style={{ display: "inline-flex", alignItems: "center", flexWrap: "wrap", gap: 6, minWidth: 0 }}>
 									{t(item.titleKey) !== item.badge ? (
@@ -210,7 +227,9 @@ export function ModelsTab({
 										</span>
 									)}
 								</div>
-								<div style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0, marginLeft: "auto" }}>
+								<div
+									style={{ display: "inline-flex", alignItems: "center", gap: 6, flexShrink: 0, marginLeft: "auto" }}
+								>
 									{!isInstalled && item.installCommand && (
 										<button
 											type="button"
@@ -323,11 +342,7 @@ export function ModelsTab({
 						onBlur={() => {
 							const raw = engineIdleTimeoutDraft.trim();
 							const n = raw === "" ? 120 : Number(raw);
-							const min = Number.isFinite(n)
-								? n <= 0
-									? 0
-									: Math.max(1, Math.min(10080, Math.round(n)))
-								: 120;
+							const min = Number.isFinite(n) ? (n <= 0 ? 0 : Math.max(1, Math.min(10080, Math.round(n)))) : 120;
 							setEngineIdleTimeoutDraft(String(min));
 							if (min !== (settings.engineIdleTimeoutMin ?? 120)) {
 								setPartial({ engineIdleTimeoutMin: min });
@@ -338,11 +353,7 @@ export function ModelsTab({
 						}}
 					/>
 				</FieldRow>
-				<FieldRow
-					label={t("engineKeepCountLabel")}
-					tip={t("engineKeepCountDesc")}
-					htmlFor="engine-keep-count"
-				>
+				<FieldRow label={t("engineKeepCountLabel")} tip={t("engineKeepCountDesc")} htmlFor="engine-keep-count">
 					<input
 						id="engine-keep-count"
 						data-testid="settings-engine-keep-count"
@@ -356,14 +367,45 @@ export function ModelsTab({
 						onBlur={() => {
 							const raw = engineKeepCountDraft.trim();
 							const n = raw === "" ? 0 : Number(raw);
-							const count = Number.isFinite(n)
-								? n <= 0
-									? 0
-									: Math.max(1, Math.min(64, Math.round(n)))
-								: 0;
+							const count = Number.isFinite(n) ? (n <= 0 ? 0 : Math.max(1, Math.min(64, Math.round(n)))) : 0;
 							setEngineKeepCountDraft(String(count));
 							if (count !== (settings.engineKeepCount ?? 0)) {
 								setPartial({ engineKeepCount: count });
+							}
+						}}
+						onKeyDown={(e) => {
+							if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+						}}
+					/>
+				</FieldRow>
+				<ToggleRow
+					title={t("agyMagpieDualRouteLabel")}
+					tip={t("agyMagpieDualRouteDesc")}
+					enabled={Boolean(settings.agyMagpieDualRoute)}
+					onToggle={() => {
+						setPartial({ agyMagpieDualRoute: !settings.agyMagpieDualRoute });
+						refreshModelsSoon();
+					}}
+				/>
+				<FieldRow
+					label={t("agyMagpieGatewayUrlLabel")}
+					tip={t("agyMagpieGatewayUrlDesc")}
+					htmlFor="agy-magpie-gateway-url"
+				>
+					<input
+						id="agy-magpie-gateway-url"
+						data-testid="settings-agy-magpie-gateway-url"
+						className="set-input"
+						type="url"
+						placeholder="http://127.0.0.1:3425"
+						value={agyMagpieUrlDraft}
+						onChange={(e) => setAgyMagpieUrlDraft(e.target.value)}
+						onBlur={() => {
+							const normalized = agyMagpieUrlDraft.trim().replace(/\/+$/, "") || "http://127.0.0.1:3425";
+							setAgyMagpieUrlDraft(normalized);
+							if (normalized !== (settings.agyMagpieGatewayUrl || "http://127.0.0.1:3425")) {
+								setPartial({ agyMagpieGatewayUrl: normalized });
+								if (settings.agyMagpieDualRoute) refreshModelsSoon();
 							}
 						}}
 						onKeyDown={(e) => {

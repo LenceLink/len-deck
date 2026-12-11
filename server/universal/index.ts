@@ -19,11 +19,14 @@ export {
 	type AcpInitializeOptions,
 	type AcpInitializeResult,
 } from "./acp/index.js";
-export { AgyDriver, probeAgy } from "./drivers/agy.js";
-export { AgyAcpDriver, probeAgyAcp, ensureAgyQuickAskDir, getQuickAskAcpDriver } from "./drivers/agy-acp.js";
 export {
-	CodebuddyAcpDriver,
-	probeCodebuddyAcp,
-	extractCodebuddyCachedReadTokens,
-} from "./drivers/codebuddy-acp.js";
+	AgyDriver,
+	namespacedAgyModelId,
+	parseAgyModelsOutput,
+	probeAgy,
+	resolveAgyModelAndEffort,
+	stripAgyEnginePrefix,
+} from "./drivers/agy.js";
+export { AgyAcpDriver, probeAgyAcp, ensureAgyQuickAskDir, getQuickAskAcpDriver } from "./drivers/agy-acp.js";
+export { CodebuddyAcpDriver, probeCodebuddyAcp, extractCodebuddyCachedReadTokens } from "./drivers/codebuddy-acp.js";
 export type { UniversalConversation, ActiveTurnState } from "./universal-types.js";

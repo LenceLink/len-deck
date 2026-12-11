@@ -41,6 +41,8 @@ export type ClientExtendedMessage =
 			bgAutoCleanupMin?: number;
 			engineIdleTimeoutMin?: number;
 			engineKeepCount?: number;
+			agyMagpieDualRoute?: boolean;
+			agyMagpieGatewayUrl?: string;
 			toolLazyLoading?: boolean;
 			codemodeMode?: "on" | "only";
 			codemodeInlineBudget?: number;

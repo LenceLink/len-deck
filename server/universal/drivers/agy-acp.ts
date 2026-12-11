@@ -24,6 +24,7 @@ import {
 	registerBillionContextDriver,
 	resolveAgyProxyEnv,
 } from "../../domains/billion-context-proxy.js";
+import { resolveAgyGeminiRoute } from "../../domains/agy-magpie-route.js";
 import { extractHookSystemMessage } from "../../domains/hook-observer.js";
 import { inferHookPhase } from "../hook-stream-anchor.js";
 import { findLatestToolOutput, findLatestUnclosedGenericOutput, getAgyTranscriptPath } from "../agy-session-sync.js";
@@ -32,6 +33,7 @@ import {
 	AgyDriver,
 	cleanAgyToolOutput,
 	probeAgy,
+	stripAgyEnginePrefix,
 	type AgyCompactResult,
 	type AgyDriverOptions,
 	type AgySlashCommandContext,
@@ -550,6 +552,7 @@ export function buildAgyAcpSpawnArgs(
 		skipPermissions?: boolean;
 		extraArgs?: ReadonlyArray<string>;
 		quickAskDir?: string;
+		geminiDir?: string | null;
 	},
 ): string[] {
 	const extraArgs = options.extraArgs ?? [];
@@ -564,11 +567,19 @@ export function buildAgyAcpSpawnArgs(
 	const hasLocalQuickAskAgent = existsSync(join(cwd, ".agents", "agents", AGY_QUICK_ASK_AGENT_NAME, "agent.md"));
 	const preloadArgs =
 		resolve(cwd) !== resolvedQuickAsk && !hasExplicitAddDir && !hasLocalQuickAskAgent ? ["--add-dir", quickAskDir] : [];
+	const hasExplicitGeminiDir = extraArgs.some(
+		(arg) =>
+			arg === "--gemini-dir" ||
+			arg === "--gemini_dir" ||
+			arg.startsWith("--gemini-dir=") ||
+			arg.startsWith("--gemini_dir="),
+	);
+	const geminiDirArgs = options.geminiDir && !hasExplicitGeminiDir ? ["--gemini-dir", options.geminiDir] : [];
 	if (options.skipPermissions === false) {
 		// 非 bypassPermissions 模式下不传 --dangerously-skip-permissions，完全读取 agy 原生配置中的 toolPermission
-		return ["acp", "--stdio", ...preloadArgs, ...extraArgs];
+		return ["acp", "--stdio", ...geminiDirArgs, ...preloadArgs, ...extraArgs];
 	}
-	return ["acp", "--stdio", "--dangerously-skip-permissions", ...preloadArgs, ...extraArgs];
+	return ["acp", "--stdio", "--dangerously-skip-permissions", ...geminiDirArgs, ...preloadArgs, ...extraArgs];
 }
 
 /**
@@ -624,6 +635,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	private systemPromptAppendix = "";
 	activeProxyKey = "";
 	activeSkipPermissions = true;
+	activeGeminiRouteKey = "";
 	unregisterProxyDriver: (() => void) | null = null;
 	// 缓存当前常驻 agy acp 进程的 ConnectRPC 明文 HTTP 端口，避免每次回滚重复探测
 	private connectRpcPid: number | null = null;
@@ -1444,6 +1456,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		this.initPromise = null;
 		this.activeProxyKey = "";
 		this.activeSkipPermissions = true;
+		this.activeGeminiRouteKey = "";
 		this.loadedSessions.clear();
 		this.mainTurnSessionId = null;
 		this.connectRpcPid = null;
@@ -1565,9 +1578,10 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	/**
 	 * 确保常驻 ACP 子进程已启动并完成 initialize 握手
 	 */
-	async ensureAcpReady(): Promise<ChildProcess> {
+	async ensureAcpReady(targetModel?: string): Promise<ChildProcess> {
 		const proxyCfg = await resolveAgyProxyEnv();
 		const skipPermissions = agyUsesSkipPermissions(this.permissionMode);
+		const geminiRoute = resolveAgyGeminiRoute(stripAgyEnginePrefix(targetModel ?? this.currentModel));
 		const existing = this.activeProcess;
 		const canReuseWhileBusy = this.hasActiveTurn();
 		if (
@@ -1578,7 +1592,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			this.initPromise &&
 			this.activeSpawnCwd === this.cwd &&
 			this.activeProxyKey === proxyCfg.proxyKey &&
-			(canReuseWhileBusy || this.activeSkipPermissions === skipPermissions)
+			(canReuseWhileBusy || this.activeSkipPermissions === skipPermissions) &&
+			(canReuseWhileBusy || this.activeGeminiRouteKey === geminiRoute.routeKey)
 		) {
 			await this.initPromise;
 			if (
@@ -1586,7 +1601,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				existing.exitCode === null &&
 				this.activeSpawnCwd === this.cwd &&
 				this.activeProxyKey === proxyCfg.proxyKey &&
-				(this.hasActiveTurn() || this.activeSkipPermissions === skipPermissions)
+				(this.hasActiveTurn() || this.activeSkipPermissions === skipPermissions) &&
+				(this.hasActiveTurn() || this.activeGeminiRouteKey === geminiRoute.routeKey)
 			) {
 				return existing;
 			}
@@ -1595,11 +1611,12 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			this.stopPersistentProcess();
 		}
 
-		// 直接使用 agy 原生配置目录，不再创建临时隔离目录
+		// 按所选模型分流：官方模型走默认 `.gemini`，开启双路且选 magpie 模型时切 `--gemini-dir .gemini-magpie`
 		const args = buildAgyAcpSpawnArgs(this.cwd, {
 			skipPermissions,
 			extraArgs: this.extraArgs,
 			quickAskDir: this.quickAskDir,
+			geminiDir: geminiRoute.geminiDir,
 		});
 		const launch = resolveEngineCliLaunch("agy", {
 			executablePath: this.executablePath,
@@ -1617,6 +1634,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		this.activeSpawnCwd = this.cwd;
 		this.activeProxyKey = proxyCfg.proxyKey;
 		this.activeSkipPermissions = skipPermissions;
+		this.activeGeminiRouteKey = geminiRoute.routeKey;
 		this.activeStderr = "";
 
 		if (proc.stdin) {
@@ -2331,10 +2349,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			this.loadedSessions.set(sid, entry);
 		}
 
-		// 同步模型与推理深度
-		const bareModel = this.currentModel.includes("/")
-			? this.currentModel.slice(this.currentModel.indexOf("/") + 1)
-			: this.currentModel;
+		// 同步模型与推理深度：只剥本引擎的命名空间，网关目录的 "provider/model:level" 要原样给 agy
+		const bareModel = stripAgyEnginePrefix(this.currentModel);
 		if (bareModel && bareModel !== "default" && bareModel !== entry.modelId) {
 			try {
 				await this.sendRpc(activeProc, "session/set_model", {
@@ -2347,7 +2363,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			} catch {}
 		}
 
-		const modelHasEffortSuffix = /-(low|medium|high|xhigh|max)$/i.test(bareModel);
+		// 档位已写在模型名里（"...:high" 或 "...-high"）时不再发 thought_level，
+		// 否则 agy 会拿到两个档位
+		const modelHasEffortSuffix = /[-:](low|medium|high|xhigh|max)$/i.test(bareModel);
 		if (!modelHasEffortSuffix && ACP_EFFORT_LEVELS.has(this.currentThinkingLevel)) {
 			const effort = this.currentThinkingLevel === "max" ? "xhigh" : this.currentThinkingLevel;
 			if (effort !== entry.effort) {
@@ -2758,7 +2776,11 @@ export class AgyAcpDriver extends BaseAgentDriver {
 
 		const qaCwd = ensureAgyQuickAskDir();
 
-		const proc = await this.ensureAcpReady();
+		// 随手问传入的模型可能带引擎前缀，也可能是网关目录的 "provider/model:level"
+		const askedModel = stripAgyEnginePrefix(model);
+		const resolvedModel = askedModel && askedModel !== "default" ? askedModel : stripAgyEnginePrefix(this.currentModel);
+
+		const proc = await this.ensureAcpReady(resolvedModel);
 		signal?.throwIfAborted?.();
 
 		const ephemeralMeta = this.buildSystemPromptMeta(systemPrompt);
@@ -2775,15 +2797,6 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			throw new Error("ACP 随手问创建临时会话失败");
 		}
 
-		const bareModel =
-			typeof model === "string" && model.includes("/") ? model.slice(model.indexOf("/") + 1) : model || "default";
-		const resolvedModel =
-			bareModel && bareModel !== "default"
-				? bareModel
-				: this.currentModel.includes("/")
-					? this.currentModel.slice(this.currentModel.indexOf("/") + 1)
-					: this.currentModel;
-
 		if (resolvedModel && resolvedModel !== "default") {
 			await this.sendRpc(proc, "session/set_model", {
 				sessionId: sid,
@@ -2791,7 +2804,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			}).catch(() => {});
 		}
 
-		const modelHasEffortSuffix = /-(low|medium|high|xhigh|max)$/i.test(resolvedModel || "");
+		const modelHasEffortSuffix = /[-:](low|medium|high|xhigh|max)$/i.test(resolvedModel || "");
 		if (!modelHasEffortSuffix && thinkingLevel && thinkingLevel !== "off") {
 			const mapped = thinkingLevel === "minimal" ? "low" : thinkingLevel === "max" ? "xhigh" : thinkingLevel;
 			if (ACP_EFFORT_LEVELS.has(mapped)) {

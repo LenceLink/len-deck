@@ -6,6 +6,7 @@
 
 - [Windows PTY 与输入法定位](#windows-pty-与输入法定位)
 - [原生 CLI 工作台](#原生-cli-工作台)
+  - [agy 接 magpie 网关：选择器里直接选 magpie 的 API 模型](#agy-接-magpie-网关选择器里直接选-magpie-的-api-模型)
 - [原生 bash 生命周期](#原生-bash-生命周期)
 - [终端管理](#终端管理)
 - [terminal_key 按键编码](#terminalkey-按键编码)
@@ -55,6 +56,13 @@
 - 活跃远程 shell、CLI 与 exec 持有连接租约，阻止原 30 分钟空闲回收误关运行中的通道；完成、取消、断线均释放租约。未启用保活时，显式关闭只关闭所属通道；启用保活后先确认所属 tmux 实例停止。两者均保留共享连接上的其他会话，不会把 `exit` 当作 CLI 输入。断线后保留输出和退出状态，用户显式重开；原生菜单、工具权限和登录由 CLI 自己处理。
 - 远程引用使用真实 POSIX 路径，默认验证同主机、工作区及 realpath/symlink 边界；工作区外绝对路径只能由服务端显式授权。本机 `uploadPath` 使用解析后的实例 `dataDir`（包含 `--data-dir` 覆盖）校验 per-client 归属，与物化引用的保存位置保持同源；图片、上传与页面/对话/画布物化文件经 SFTP 写入随机 `/tmp/pi-native-cli-<UUID>` 目录（0700），再粘贴远端路径；首期不递归上传目录。成功粘贴将暂存清理绑定到捕获的进程实例；保活会话同时持久化目录所有权，仅在确认进程退出或停止后清理。失败、取消与迟到 mkdir 也清理；离线清理失败保留路径并在服务运行期间后台退避重试。
 - 左栏运行中的 CLI 对话单击关闭即发送 `dismiss_conversation`，确认进程停止后释放运行时并保留历史；停止失败保留对话供重试。历史记录删除仍需二次确认，`delete_session` 先确认所属进程停止并移出运行对话，再删除记录，适用于前台及后台 CLI。会话自带的 CLI 终端参与切换保活（`countBlockingLive`），但不计入阻止移出的用户终端（`countUserBlockingLive`）；用户另开的交互式终端和独立 CLI 标签仍保护现场。删除成功后推送记录所属项目的最新历史列表，跨项目及 SSH 历史无需刷新页面；删除前启动的旧列表扫描失效后重读，不能回灌已删记录。
+
+### agy 接 magpie 网关：选择器里直接选 magpie 的 API 模型
+
+- 机制在 agy 一侧，pi-web-ui 只负责解析与命名空间。magpie 的 Antigravity 行把网关块写进 `~/.gemini/config/config.json`（`gateway.{enabled,url,apiKey,wireProtocol}` + `models.listSource` 指向网关的 `/v1/models?format=antigravity`）；agy 读同一个文件，于是 `agy models`、ACP `session/new` 的 `models.availableModels` 与 `session/set_model` 都改成 magpie 的目录，id 是 `provider/model`，有多个思考档位的模型每档再列一条 `provider/model:level`。一次性接线 `magpie antigravity <provider/model>`，撤销 `magpie antigravity default`；代价是 agy 在网关上不用 Google 登录，自带的 Gemini/Claude 条目从选择器里消失，`--remote-control` 也不可用。
+- 实测 agy 1.5.29：ACP 下 `--model` 与 `--settings` 里的 `model` 都被忽略，`session/set_config_option {configId:"model"}` 只认内置家族（`gemini-4-neon` 这类），带 `/` 的目录 id 必须走 `session/set_model`，且必须是 `availableModels` 里的原样字符串（含 `:level`）；`agy -p`/stream-json 反而认 `--model provider/model:level`。
+- 事实源与三处必须配套的解析：`server/universal/drivers/agy.ts` 的 `parseAgyModelsOutput`（清单按 tab 分隔，id 可含 `/` 与 `:`；旧的「字母数字开头」正则会整行丢掉目录模型，选择器只剩内置条目，表头 `Fetching available models...` 走 stderr）、`namespacedAgyModelId`（给目录 id 加 `<engine>/` 前缀，否则 `universal-session.listModels` 把 `gemini-web` 当 provider，driver 再按第一个 `/` 剥前缀时会把 provider 段切掉）、`stripAgyEnginePrefix`（只剥 `agy/` 与 `agy-acp/`）、`resolveAgyModelAndEffort`（档位已在模型名里以 `:level`/`-level` 结尾时不再叠 `--effort`）。`agy-acp.ts` 的轮次模型同步与随手问临时会话都改用 `stripAgyEnginePrefix`，并对 `:level` 跳过 `thought_level`。
+- 守卫：`tests/unit/agy-magpie-models.test.ts`（目录清单解析、命名空间、档位后缀）。接网关后 `agy models` 的输出形如 `gemini-web/gemini-3.1-pro:low\tGemini 3.1 Pro Preview · gemini-web (Low)`。
 
 ## 原生 bash 生命周期
 

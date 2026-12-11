@@ -1,0 +1,197 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+	DEFAULT_AGY_MAGPIE_GATEWAY_URL,
+	isMagpieGatewayModelId,
+	normalizeAgyMagpieGatewayUrl,
+	parseMagpieAntigravityModels,
+	resolveAgyGeminiRoute,
+	setAgyMagpieDualRoute,
+	setAgyMagpieGatewayUrl,
+} from "../../server/domains/agy-magpie-route.js";
+import { buildAgyAcpSpawnArgs } from "../../server/universal/drivers/agy-acp.js";
+import {
+	namespacedAgyModelId,
+	parseAgyModelsOutput,
+	resolveAgyModelAndEffort,
+	stripAgyEnginePrefix,
+} from "../../server/universal/index.js";
+
+// agy 接上网关（magpie 的 ~/.gemini/config/config.json gateway 块）后，
+// `agy models` 列的是 magpie 的目录：id 是 "provider/model:level"，名字里带
+// "· provider (Level)"。以前按「字母数字开头的 id」切，这些行会被整行丢掉，
+// 模型选择器里只剩内置的 Gemini/Claude 条目。
+const GATEWAY_OUTPUT = [
+	"gemini-web/gemini-video\tgemini-video · gemini-web",
+	"gemini-web/gemini-3.1-pro:low\tGemini 3.1 Pro Preview · gemini-web (Low)",
+	"gemini-web/gemini-3.1-pro:medium\tGemini 3.1 Pro Preview · gemini-web (Medium)",
+	"deepseek/deepseek-chat\tDeepSeek Chat",
+].join("\n");
+
+const BUILTIN_OUTPUT = ["gemini-4-neon-high\tGemini 4 Neon (High)", "claude-opus-5-5-low\tClaude Opus 5.5 (Low)"].join(
+	"\n",
+);
+
+describe("agy 模型清单解析（magpie 网关目录）", () => {
+	it("保留带 / 与 : 的目录 id", () => {
+		expect(parseAgyModelsOutput(GATEWAY_OUTPUT)).toEqual([
+			{ id: "gemini-web/gemini-video", name: "gemini-video · gemini-web" },
+			{ id: "gemini-web/gemini-3.1-pro:low", name: "Gemini 3.1 Pro Preview · gemini-web (Low)" },
+			{ id: "gemini-web/gemini-3.1-pro:medium", name: "Gemini 3.1 Pro Preview · gemini-web (Medium)" },
+			{ id: "deepseek/deepseek-chat", name: "DeepSeek Chat" },
+		]);
+	});
+
+	it("内置清单照旧解析，容忍 CRLF 与 ANSI", () => {
+		expect(parseAgyModelsOutput(`\u001b[2K${BUILTIN_OUTPUT.replace(/\n/g, "\r\n")}\r\n`)).toEqual([
+			{ id: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" },
+			{ id: "claude-opus-5-5-low", name: "Claude Opus 5.5 (Low)" },
+		]);
+	});
+
+	it("不把表头当成模型", () => {
+		expect(parseAgyModelsOutput("Fetching available models...")).toEqual([]);
+		expect(parseAgyModelsOutput("")).toEqual([]);
+	});
+});
+
+describe("agy 模型 id 的引擎命名空间", () => {
+	it("给目录 id 加引擎前缀，内置 id 原样", () => {
+		expect(namespacedAgyModelId("agy-acp", "gemini-web/gemini-3.1-pro:high")).toBe(
+			"agy-acp/gemini-web/gemini-3.1-pro:high",
+		);
+		expect(namespacedAgyModelId("agy-acp", "gemini-4-neon-high")).toBe("gemini-4-neon-high");
+		expect(namespacedAgyModelId("agy-acp", "agy-acp/gemini-web/x")).toBe("agy-acp/gemini-web/x");
+	});
+
+	it("只剥引擎前缀，不切 provider 段", () => {
+		expect(stripAgyEnginePrefix("agy-acp/gemini-web/gemini-3.1-pro:high")).toBe("gemini-web/gemini-3.1-pro:high");
+		expect(stripAgyEnginePrefix("agy/gemini-4-neon-high")).toBe("gemini-4-neon-high");
+		expect(stripAgyEnginePrefix("gemini-web/gemini-3.1-pro:high")).toBe("gemini-web/gemini-3.1-pro:high");
+		expect(stripAgyEnginePrefix(undefined)).toBe("");
+	});
+});
+
+describe("agy 模型与思考档位", () => {
+	it("目录模型的 provider 段不被切掉", () => {
+		expect(resolveAgyModelAndEffort("agy-acp/gemini-web/gemini-3.1-pro", "high", "agy-acp")).toEqual({
+			bareModel: "gemini-web/gemini-3.1-pro",
+			effort: "high",
+		});
+	});
+
+	it("档位已写在模型名里（:level 或 -level）就不再叠 --effort", () => {
+		expect(resolveAgyModelAndEffort("agy-acp/gemini-web/gemini-3.1-pro:high", "high", "agy-acp")).toEqual({
+			bareModel: "gemini-web/gemini-3.1-pro:high",
+			effort: "",
+		});
+		expect(resolveAgyModelAndEffort("agy/gemini-4-neon-high", "medium", "agy")).toEqual({
+			bareModel: "gemini-4-neon-high",
+			effort: "",
+		});
+	});
+
+	it("内置模型仍按选中档位传 --effort", () => {
+		expect(resolveAgyModelAndEffort("agy/gemini-4-neon", "max", "agy")).toEqual({
+			bareModel: "gemini-4-neon",
+			effort: "max",
+		});
+	});
+});
+
+describe("agy-acp Magpie 双路模型路由（方案 B+）", () => {
+	afterEach(() => {
+		setAgyMagpieDualRoute(false);
+		setAgyMagpieGatewayUrl(DEFAULT_AGY_MAGPIE_GATEWAY_URL);
+	});
+
+	it("网关地址规范化：去末尾斜杠，非法协议回退默认值", () => {
+		expect(normalizeAgyMagpieGatewayUrl("http://127.0.0.1:3425///")).toBe("http://127.0.0.1:3425");
+		expect(normalizeAgyMagpieGatewayUrl("https://magpie.lence.top/")).toBe("https://magpie.lence.top");
+		expect(normalizeAgyMagpieGatewayUrl("ftp://bad")).toBe(DEFAULT_AGY_MAGPIE_GATEWAY_URL);
+		expect(normalizeAgyMagpieGatewayUrl("")).toBe(DEFAULT_AGY_MAGPIE_GATEWAY_URL);
+	});
+
+	it("识别网关目录模型 ID 与官方扁平模型 ID", () => {
+		expect(isMagpieGatewayModelId("wb2api/deepseek-v4.1-flash-merge")).toBe(true);
+		expect(isMagpieGatewayModelId("gemini-web/gemini-3.1-pro:high")).toBe(true);
+		expect(isMagpieGatewayModelId("gemini-4-neon-high")).toBe(false);
+		expect(isMagpieGatewayModelId("claude-opus-5-5-high")).toBe(false);
+		expect(isMagpieGatewayModelId("default")).toBe(false);
+	});
+
+	it("开关关闭时完全还原官方行为，不走 --gemini-dir", () => {
+		const fakeHome = mkdtempSync(join(tmpdir(), "agy-magpie-off-"));
+		try {
+			setAgyMagpieDualRoute(false);
+			expect(resolveAgyGeminiRoute("wb2api/deepseek-v4.1-flash-merge", fakeHome)).toEqual({
+				geminiDir: null,
+				routeKey: "",
+			});
+		} finally {
+			rmSync(fakeHome, { recursive: true, force: true });
+		}
+	});
+
+	it("开关开启时仅对网关模型分流，并自动同步 config.json", () => {
+		const fakeHome = mkdtempSync(join(tmpdir(), "agy-magpie-on-"));
+		try {
+			setAgyMagpieGatewayUrl("http://127.0.0.1:4567/");
+			setAgyMagpieDualRoute(true);
+			// 官方模型仍走默认 .gemini
+			expect(resolveAgyGeminiRoute("gemini-4-neon-high", fakeHome)).toEqual({
+				geminiDir: null,
+				routeKey: "",
+			});
+			// magpie 模型分流至 .gemini-magpie 并写入自定义网关地址
+			const route = resolveAgyGeminiRoute("wb2api/deepseek-v4.1-flash-merge", fakeHome);
+			expect(route).toEqual({
+				geminiDir: ".gemini-magpie",
+				routeKey: ".gemini-magpie@http://127.0.0.1:4567",
+			});
+			const cfg = JSON.parse(readFileSync(join(fakeHome, ".gemini-magpie", "config", "config.json"), "utf8"));
+			expect(cfg).toEqual({
+				gateway: {
+					enabled: true,
+					url: "http://127.0.0.1:4567",
+					wireProtocol: "openai",
+				},
+			});
+		} finally {
+			rmSync(fakeHome, { recursive: true, force: true });
+		}
+	});
+
+	it("解析 /v1/models?format=antigravity 列表并去重", () => {
+		expect(
+			parseMagpieAntigravityModels({
+				list: [
+					{ modelId: "wb2api/deepseek-v4.1-flash-merge", displayName: "Deepseek-V4.1-Flash · wb2api" },
+					{ modelId: "wb2api/deepseek-v4.1-flash-merge", displayName: "Duplicate" },
+					{ modelId: "wb2api/glm-5.4" },
+				],
+			}),
+		).toEqual([
+			{ id: "wb2api/deepseek-v4.1-flash-merge", name: "Deepseek-V4.1-Flash · wb2api" },
+			{ id: "wb2api/glm-5.4", name: "wb2api/glm-5.4" },
+		]);
+	});
+
+	it("buildAgyAcpSpawnArgs 按需追加 --gemini-dir，且不覆盖用户显式参数", () => {
+		const withDir = buildAgyAcpSpawnArgs("/tmp", { geminiDir: ".gemini-magpie", quickAskDir: "/tmp" });
+		expect(withDir).toContain("--gemini-dir");
+		expect(withDir[withDir.indexOf("--gemini-dir") + 1]).toBe(".gemini-magpie");
+
+		const withoutDir = buildAgyAcpSpawnArgs("/tmp", { geminiDir: null, quickAskDir: "/tmp" });
+		expect(withoutDir).not.toContain("--gemini-dir");
+
+		const explicit = buildAgyAcpSpawnArgs("/tmp", {
+			geminiDir: ".gemini-magpie",
+			extraArgs: ["--gemini-dir", ".custom"],
+			quickAskDir: "/tmp",
+		});
+		expect(explicit.filter((x) => x === "--gemini-dir")).toHaveLength(1);
+	});
+});

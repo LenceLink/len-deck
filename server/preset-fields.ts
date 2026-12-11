@@ -26,6 +26,8 @@ export const PRESET_EXCLUDED_KEYS = [
 	"defaultEngine",
 	"engineIdleTimeoutMin",
 	"engineKeepCount",
+	"agyMagpieDualRoute",
+	"agyMagpieGatewayUrl",
 	"piElsewhereEnabled",
 ] as const;
 export type PresetExcludedKey = (typeof PRESET_EXCLUDED_KEYS)[number];

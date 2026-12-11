@@ -5,6 +5,12 @@ import {
 	setEngineIdleTimeoutMin,
 	setEngineKeepCount,
 } from "./domains/engine-idle-timeout.js";
+import {
+	normalizeAgyMagpieDualRoute,
+	normalizeAgyMagpieGatewayUrl,
+	setAgyMagpieDualRoute,
+	setAgyMagpieGatewayUrl,
+} from "./domains/agy-magpie-route.js";
 import { discoverAgySkills, getAgySkillsDir, toAgyUiSkills } from "./domains/engine-skill-config.js";
 import { normalizeNativeCliInheritModel, type NativeCliInheritModel } from "./engine-catalog.js";
 import { normalizeStoredEngineId } from "./client-state.js";
@@ -548,6 +554,8 @@ export class SettingsService {
 				bgAutoCleanupMin: normalizeBgCleanupMinutes(this.settings.bgAutoCleanupMin),
 				engineIdleTimeoutMin: normalizeEngineIdleTimeoutMin(this.settings.engineIdleTimeoutMin),
 				engineKeepCount: normalizeEngineKeepCount(this.settings.engineKeepCount),
+				agyMagpieDualRoute: normalizeAgyMagpieDualRoute(this.settings.agyMagpieDualRoute),
+				agyMagpieGatewayUrl: normalizeAgyMagpieGatewayUrl(this.settings.agyMagpieGatewayUrl),
 				toolLazyLoading: this.settings.toolLazyLoading === true,
 				codemodeMode: this.settings.codemodeMode ?? "on",
 				codemodeInlineBudget: this.settings.codemodeInlineBudget ?? 3000,
@@ -710,6 +718,8 @@ export class SettingsService {
 		bgAutoCleanupMin?: number;
 		engineIdleTimeoutMin?: number;
 		engineKeepCount?: number;
+		agyMagpieDualRoute?: boolean;
+		agyMagpieGatewayUrl?: string;
 		toolLazyLoading?: boolean;
 		codemodeMode?: "on" | "only";
 		codemodeInlineBudget?: number;
@@ -898,6 +908,12 @@ export class SettingsService {
 		}
 		if (partial.engineKeepCount !== undefined) {
 			next.engineKeepCount = setEngineKeepCount(partial.engineKeepCount);
+		}
+		if (partial.agyMagpieGatewayUrl !== undefined) {
+			next.agyMagpieGatewayUrl = setAgyMagpieGatewayUrl(partial.agyMagpieGatewayUrl);
+		}
+		if (partial.agyMagpieDualRoute !== undefined) {
+			next.agyMagpieDualRoute = setAgyMagpieDualRoute(partial.agyMagpieDualRoute);
 		}
 		if (partial.toolLazyLoading !== undefined) {
 			next.toolLazyLoading = partial.toolLazyLoading === true;

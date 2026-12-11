@@ -9934,6 +9934,8 @@ export class ClientSession {
 		bgAutoCleanupMin?: number;
 		engineIdleTimeoutMin?: number;
 		engineKeepCount?: number;
+		agyMagpieDualRoute?: boolean;
+		agyMagpieGatewayUrl?: string;
 		questionnaireEnabled?: boolean;
 		questionPresentation?: "queue" | "all" | "manual";
 		toolApprovalPresentation?: "queue" | "all" | "manual";

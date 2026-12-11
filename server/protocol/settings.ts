@@ -365,6 +365,10 @@ export interface UiSettingsState {
 	bgAutoCleanupMin: number;
 	engineIdleTimeoutMin?: number;
 	engineKeepCount?: number;
+	/** 是否启用 Antigravity (ACP) Magpie 双路模型路由（官方直连 + magpie 网关共存） */
+	agyMagpieDualRoute?: boolean;
+	/** Antigravity (ACP) 双路路由使用的 Magpie 网关地址 */
+	agyMagpieGatewayUrl?: string;
 	toolLazyLoading: boolean;
 	codemodeMode: "on" | "only";
 	codemodeInlineBudget: number;

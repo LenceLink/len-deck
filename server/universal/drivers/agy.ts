@@ -18,10 +18,60 @@ import {
 	type AgyProxyEnvResult,
 } from "../../domains/billion-context-proxy.js";
 import { describeCliAttachment } from "../../domains/attachments.js";
+import {
+	fetchAgyMagpieModels,
+	getAgyMagpieDualRoute,
+	getAgyMagpieGatewayUrl,
+	onAgyMagpieRouteChange,
+} from "../../domains/agy-magpie-route.js";
 
 export interface AgyModelOption {
 	id: string;
 	name: string;
+}
+
+/**
+ * 解析 `agy models` 的输出：每行 `<id>\t<name>`。
+ *
+ * 接上网关（magpie）后 id 是目录引用 `provider/model:level`，自带 `/` 与 `:`，
+ * 不能再按「字母数字开头」的 id 规则切（旧规则会把这类行整行丢掉，模型选择器里
+ * 就只剩内置的 Gemini/Claude 条目）。表头 `Fetching available models...` 走
+ * stderr，不进这里。
+ */
+export function parseAgyModelsOutput(stdout: string): AgyModelOption[] {
+	const parsed: AgyModelOption[] = [];
+	for (const rawLine of stdout.split(/\r?\n/)) {
+		const line = rawLine
+			.replace(/\r/g, "")
+			.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "")
+			.trim();
+		if (!line) continue;
+		// 正常是 tab 分隔（id\tname），网关目录的 name 里还带 "· provider (Level)"
+		const tab = line.indexOf("\t");
+		if (tab > 0) {
+			const id = line.slice(0, tab).trim();
+			const name = line.slice(tab + 1).trim();
+			if (id && name) parsed.push({ id, name });
+			continue;
+		}
+		// 兜底兼容空白分隔的旧输出：id 必须带数字，否则表头 "Fetching available models..."
+		// 会被当成一个叫 Fetching 的模型
+		const match = /^([a-z0-9][a-z0-9._:/-]*[0-9][a-z0-9._:/-]*)\s+(.+)$/i.exec(line);
+		if (match) parsed.push({ id: match[1], name: match[2].trim() });
+	}
+	return parsed;
+}
+
+/**
+ * 给带 `/` 的模型 id 加引擎命名空间（`agy-acp/gemini-web/gemini-3.1-pro:high`）。
+ *
+ * 上层（universal-session）把 `<provider>/<id>` 的第一段当 provider、并把整串存成
+ * 规范 id 回传给 driver；不加前缀的话，`gemini-web/...` 会被当成 provider，driver
+ * 再按第一个 `/` 剥前缀时就把 provider 段切掉了。
+ */
+export function namespacedAgyModelId(engineId: string, id: string): string {
+	if (!id.includes("/")) return id;
+	return id.startsWith(`${engineId}/`) ? id : `${engineId}/${id}`;
 }
 
 export const AGY_DEFAULT_MODELS: AgyModelOption[] = [
@@ -157,15 +207,37 @@ interface AgyTranscriptEntry {
 }
 
 /**
- * 解析当前选中的模型名（去除 provider 前缀）及需要传给 agy CLI 的思考档位
+ * 去掉 agy / agy-acp 的引擎命名空间前缀。模型 id 本身可以含 `/`（网关目录的
+ * `provider/model:level`），所以不能按第一个 `/` 硬切。
+ */
+export function stripAgyEnginePrefix(model: string | null | undefined): string {
+	const raw = typeof model === "string" ? model : "";
+	for (const prefix of ["agy-acp/", "agy/"]) {
+		if (raw.startsWith(prefix) && raw.length > prefix.length) return raw.slice(prefix.length);
+	}
+	return raw;
+}
+
+/**
+ * 解析当前选中的模型名（只去掉本引擎的命名空间前缀）及需要传给 agy CLI 的思考档位。
+ *
+ * 网关模式（magpie）下模型 id 是目录引用 `provider/model`，magpie 还为一个模型的
+ * 每个思考档位各列一条 `provider/model:level`：按第一个 `/` 硬切会把 provider 段一起
+ * 切掉，所以先只剥 `<engineId>/`，不是本引擎前缀时才退回旧行为。档位已经写在模型名
+ * 里时不再叠 `--effort`，否则 agy 会拿到两个档位。
  */
 export function resolveAgyModelAndEffort(
 	currentModel: string | undefined,
 	currentThinkingLevel: string,
+	engineId = "agy",
 ): { bareModel: string; effort: string } {
 	const rawModel = typeof currentModel === "string" ? currentModel : "";
-	const bareModel = rawModel.includes("/") ? rawModel.slice(rawModel.indexOf("/") + 1) : rawModel;
-	const modelHasEffortSuffix = /-(low|medium|high|xhigh|max)$/i.test(bareModel);
+	const bareModel = rawModel.startsWith(`${engineId}/`)
+		? rawModel.slice(engineId.length + 1)
+		: rawModel.includes("/")
+			? rawModel.slice(rawModel.indexOf("/") + 1)
+			: rawModel;
+	const modelHasEffortSuffix = /[-:](low|medium|high|xhigh|max)$/i.test(bareModel);
 	const effort = !modelHasEffortSuffix && AGY_EFFORT_LEVELS.has(currentThinkingLevel) ? currentThinkingLevel : "";
 	return { bareModel, effort };
 }
@@ -183,6 +255,10 @@ const agyProbeCache = new Map<
 const inFlightAgyProbes = new Map<string, Promise<{ installed: boolean; version?: string; error?: string }>>();
 const agyModelsCache = new Map<string, { value: AgyModelOption[]; at: number }>();
 const inFlightAgyModels = new Map<string, Promise<AgyModelOption[]>>();
+
+onAgyMagpieRouteChange(() => {
+	agyModelsCache.clear();
+});
 
 export async function probeAgy(
 	executablePath?: string,
@@ -421,17 +497,22 @@ export class AgyDriver extends BaseAgentDriver {
 	}
 
 	override async listModels(): Promise<Array<{ id: string; name: string }>> {
-		const key = this.executablePath ?? "";
+		const routeTag = getAgyMagpieDualRoute() ? `magpie:${getAgyMagpieGatewayUrl()}` : "off";
+		const key = `${this.executablePath ?? ""}|${routeTag}`;
+		// 缓存里存 agy 原样的 id；引擎命名空间只在返回时加，两个驱动（agy / agy-acp）
+		// 共用同一个可执行文件缓存
+		const namespaced = (list: AgyModelOption[]) => list.map((m) => ({ ...m, id: namespacedAgyModelId(this.id, m.id) }));
 		const cached = agyModelsCache.get(key);
 		if (cached && Date.now() - cached.at < AGY_SHARED_CACHE_TTL_MS) {
-			return cached.value.map((m) => ({ ...m }));
+			return namespaced(cached.value);
 		}
 		const existing = inFlightAgyModels.get(key);
 		if (existing) {
-			const list = await existing;
-			return list.map((m) => ({ ...m }));
+			return namespaced(await existing);
 		}
 		const task = (async (): Promise<AgyModelOption[]> => {
+			const magpiePromise = fetchAgyMagpieModels();
+			let official: AgyModelOption[] = [];
 			try {
 				const launch = resolveEngineCliLaunch("agy", {
 					executablePath: this.executablePath,
@@ -446,30 +527,26 @@ export class AgyDriver extends BaseAgentDriver {
 				if (res.spawnError || res.timedOut || res.code !== 0) {
 					throw new Error(res.spawnError || res.stderr || `agy models exited with ${res.code}`);
 				}
-				const stdout = res.stdout;
-				const parsed: AgyModelOption[] = [];
-				for (const rawLine of stdout.split(/\r?\n/)) {
-					const line = rawLine
-						.replace(/\r/g, "")
-						.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "")
-						.trim();
-					const match = /^([a-z0-9][a-z0-9._-]+)\s+(.+)$/i.exec(line);
-					if (match) {
-						parsed.push({ id: match[1], name: match[2].trim() });
-					}
-				}
-				if (parsed.length > 0) {
-					const full = [AGY_DEFAULT_MODELS[0], ...parsed];
-					agyModelsCache.set(key, { value: full, at: Date.now() });
-					return full;
-				}
+				official = parseAgyModelsOutput(res.stdout);
 			} catch {}
+
+			const magpieModels = await magpiePromise;
+			if (official.length > 0 || magpieModels.length > 0) {
+				const merged: AgyModelOption[] = [AGY_DEFAULT_MODELS[0]];
+				const seen = new Set<string>([AGY_DEFAULT_MODELS[0].id]);
+				for (const item of [...official, ...magpieModels]) {
+					if (!item.id || seen.has(item.id)) continue;
+					seen.add(item.id);
+					merged.push(item);
+				}
+				agyModelsCache.set(key, { value: merged, at: Date.now() });
+				return merged;
+			}
 			return [...AGY_DEFAULT_MODELS];
 		})();
 		inFlightAgyModels.set(key, task);
 		try {
-			const list = await task;
-			return list.map((m) => ({ ...m }));
+			return namespaced(await task);
 		} finally {
 			if (inFlightAgyModels.get(key) === task) {
 				inFlightAgyModels.delete(key);
@@ -578,7 +655,7 @@ export class AgyDriver extends BaseAgentDriver {
 	}
 
 	computeProcConfig(proxyKey = ""): { bareModel: string; effort: string; key: string } {
-		const { bareModel, effort } = resolveAgyModelAndEffort(this.currentModel, this.currentThinkingLevel);
+		const { bareModel, effort } = resolveAgyModelAndEffort(this.currentModel, this.currentThinkingLevel, this.id);
 		const key = JSON.stringify({ cwd: this.cwd, bareModel, effort, extraArgs: this.extraArgs, proxyKey });
 		return { bareModel, effort, key };
 	}
@@ -910,7 +987,7 @@ export class AgyDriver extends BaseAgentDriver {
 				cwd: this.cwd,
 			});
 			const cmdText = instructions?.trim() ? `/compact ${instructions.trim()}` : "/compact";
-			const { bareModel, effort } = resolveAgyModelAndEffort(this.currentModel, this.currentThinkingLevel);
+			const { bareModel, effort } = resolveAgyModelAndEffort(this.currentModel, this.currentThinkingLevel, this.id);
 			const agyArgs = [...launch.args, "--conversation", sessionId, "--dangerously-skip-permissions"];
 			// 同步当前选中的模型与思考档位，避免 /compact 回退到 agy CLI 本地默认模型
 			if (bareModel && bareModel !== "default") {

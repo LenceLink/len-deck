@@ -245,6 +245,8 @@ export interface SettingsPatch extends QuickAskPatch, BotDraftPatch {
 	toolImagesEnabled?: boolean;
 	engineIdleTimeoutMin?: number;
 	engineKeepCount?: number;
+	agyMagpieDualRoute?: boolean;
+	agyMagpieGatewayUrl?: string;
 	keepRecentMessages?: number;
 	reversePagination?: boolean;
 	showForkedParentSessions?: boolean;

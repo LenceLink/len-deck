@@ -5,6 +5,12 @@ import {
 	setEngineIdleTimeoutMin,
 	setEngineKeepCount,
 } from "./domains/engine-idle-timeout.js";
+import {
+	DEFAULT_AGY_MAGPIE_DUAL_ROUTE,
+	DEFAULT_AGY_MAGPIE_GATEWAY_URL,
+	setAgyMagpieDualRoute,
+	setAgyMagpieGatewayUrl,
+} from "./domains/agy-magpie-route.js";
 import { normalizeNativeCliInheritModel, type NativeCliInheritModel } from "./engine-catalog.js";
 import { normalizeUploadMaxMb } from "./payload-limits.js";
 import * as fsPromises from "node:fs/promises";
@@ -408,6 +414,8 @@ export interface ClientSettings {
 	bgAutoCleanupMin: number;
 	engineIdleTimeoutMin: number;
 	engineKeepCount: number;
+	agyMagpieDualRoute?: boolean;
+	agyMagpieGatewayUrl?: string;
 	toolLazyLoading: boolean;
 	codemodeMode: "on" | "only";
 	codemodeInlineBudget: number;
@@ -674,6 +682,8 @@ export const DEFAULT_DARK_MINIMAL_SETTINGS: ClientSettings = Object.freeze({
 	bgAutoCleanupMin: 0,
 	engineIdleTimeoutMin: DEFAULT_ENGINE_IDLE_TIMEOUT_MIN,
 	engineKeepCount: DEFAULT_ENGINE_KEEP_COUNT,
+	agyMagpieDualRoute: DEFAULT_AGY_MAGPIE_DUAL_ROUTE,
+	agyMagpieGatewayUrl: DEFAULT_AGY_MAGPIE_GATEWAY_URL,
 	toolLazyLoading: DEFAULT_TOOL_LAZY_LOADING,
 	codemodeMode: "on",
 	codemodeInlineBudget: 3000,
@@ -1539,6 +1549,8 @@ export class ClientStateStore {
 			),
 			engineIdleTimeoutMin: setEngineIdleTimeoutMin(stored?.engineIdleTimeoutMin ?? DEFAULT_ENGINE_IDLE_TIMEOUT_MIN),
 			engineKeepCount: setEngineKeepCount(stored?.engineKeepCount ?? DEFAULT_ENGINE_KEEP_COUNT),
+			agyMagpieGatewayUrl: setAgyMagpieGatewayUrl(stored?.agyMagpieGatewayUrl ?? DEFAULT_AGY_MAGPIE_GATEWAY_URL),
+			agyMagpieDualRoute: setAgyMagpieDualRoute(stored?.agyMagpieDualRoute ?? DEFAULT_AGY_MAGPIE_DUAL_ROUTE),
 			toolLazyLoading: stored?.toolLazyLoading ?? DEFAULT_TOOL_LAZY_LOADING,
 			codemodeMode: normalizeCodemodeMode(stored?.codemodeMode),
 			codemodeInlineBudget: normalizeCodemodeInlineBudget(stored?.codemodeInlineBudget),
@@ -1681,6 +1693,8 @@ export class ClientStateStore {
 			bgAutoCleanupMin: normalizeBgCleanupMinutes(settings.bgAutoCleanupMin ?? cur.bgAutoCleanupMin),
 			engineIdleTimeoutMin: setEngineIdleTimeoutMin(settings.engineIdleTimeoutMin ?? cur.engineIdleTimeoutMin),
 			engineKeepCount: setEngineKeepCount(settings.engineKeepCount ?? cur.engineKeepCount),
+			agyMagpieGatewayUrl: setAgyMagpieGatewayUrl(settings.agyMagpieGatewayUrl ?? cur.agyMagpieGatewayUrl),
+			agyMagpieDualRoute: setAgyMagpieDualRoute(settings.agyMagpieDualRoute ?? cur.agyMagpieDualRoute),
 			toolLazyLoading: settings.toolLazyLoading ?? cur.toolLazyLoading ?? DEFAULT_TOOL_LAZY_LOADING,
 			codemodeMode: normalizeCodemodeMode(settings.codemodeMode ?? cur.codemodeMode ?? DEFAULT_CODEMODE_MODE),
 			codemodeInlineBudget: normalizeCodemodeInlineBudget(

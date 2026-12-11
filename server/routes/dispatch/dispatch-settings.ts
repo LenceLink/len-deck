@@ -129,6 +129,8 @@ export function handleSettingsMessage(
 				bgAutoCleanupMin: (msg as { bgAutoCleanupMin?: number }).bgAutoCleanupMin,
 				engineIdleTimeoutMin: (msg as { engineIdleTimeoutMin?: number }).engineIdleTimeoutMin,
 				engineKeepCount: (msg as { engineKeepCount?: number }).engineKeepCount,
+				agyMagpieDualRoute: (msg as { agyMagpieDualRoute?: boolean }).agyMagpieDualRoute,
+				agyMagpieGatewayUrl: (msg as { agyMagpieGatewayUrl?: string }).agyMagpieGatewayUrl,
 				toolLazyLoading: (msg as { toolLazyLoading?: boolean }).toolLazyLoading,
 				toolApprovalEnabled: (msg as { toolApprovalEnabled?: boolean }).toolApprovalEnabled,
 				questionnaireEnabled: (msg as { questionnaireEnabled?: boolean }).questionnaireEnabled,

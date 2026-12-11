@@ -253,6 +253,8 @@ interface DshSettings {
 	bgAutoCleanupMin: number;
 	engineIdleTimeoutMin?: number;
 	engineKeepCount?: number;
+	agyMagpieDualRoute?: boolean;
+	agyMagpieGatewayUrl?: string;
 	questionnaireEnabled: boolean;
 	toolApprovalEnabled: boolean;
 	parallelReminderEnabled: boolean;
@@ -3869,6 +3871,8 @@ export class DshClientSession {
 			bgAutoCleanupMin: Number(this.settings.bgAutoCleanupMin ?? 0),
 			engineIdleTimeoutMin: Number(this.settings.engineIdleTimeoutMin ?? 120),
 			engineKeepCount: Number(this.settings.engineKeepCount ?? 0),
+			agyMagpieDualRoute: this.settings.agyMagpieDualRoute === true,
+			agyMagpieGatewayUrl: this.settings.agyMagpieGatewayUrl ?? "http://127.0.0.1:3425",
 			toolLazyLoading: false,
 			codemodeMode: "on",
 			codemodeInlineBudget: 3000,
@@ -3984,6 +3988,8 @@ export class DshClientSession {
 		bgAutoCleanupMin?: number;
 		engineIdleTimeoutMin?: number;
 		engineKeepCount?: number;
+		agyMagpieDualRoute?: boolean;
+		agyMagpieGatewayUrl?: string;
 		questionnaireEnabled?: boolean;
 		toolApprovalEnabled?: boolean;
 		goalModeEnabled?: boolean;
@@ -4041,6 +4047,8 @@ export class DshClientSession {
 		if (partial.engineIdleTimeoutMin !== undefined)
 			this.settings.engineIdleTimeoutMin = Number(partial.engineIdleTimeoutMin);
 		if (partial.engineKeepCount !== undefined) this.settings.engineKeepCount = Number(partial.engineKeepCount);
+		if (partial.agyMagpieGatewayUrl !== undefined) this.settings.agyMagpieGatewayUrl = partial.agyMagpieGatewayUrl;
+		if (partial.agyMagpieDualRoute !== undefined) this.settings.agyMagpieDualRoute = partial.agyMagpieDualRoute;
 		if (partial.questionnaireEnabled !== undefined) this.settings.questionnaireEnabled = partial.questionnaireEnabled;
 		if (partial.toolApprovalEnabled !== undefined) this.settings.toolApprovalEnabled = partial.toolApprovalEnabled;
 		if (partial.goalModeEnabled !== undefined) this.settings.goalModeEnabled = partial.goalModeEnabled;
