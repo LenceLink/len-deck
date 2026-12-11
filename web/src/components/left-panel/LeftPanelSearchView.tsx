@@ -38,8 +38,6 @@ export interface ProjectTreeModelItem {
 	activeIdleCount: number;
 	/** 该项目理论上可展开的历史行总数（= 服务端总数 − 运行中占用 − 已归档）；未知时为 undefined */
 	totalHistory?: number;
-	/** 还能再展开多少条历史行（totalHistory − 当前展示配额）；未知时为 undefined */
-	remainingTotal?: number;
 	orderedBlocks: ProjectOrderedBlock[];
 	maxVisible: number;
 	hasMore: boolean;

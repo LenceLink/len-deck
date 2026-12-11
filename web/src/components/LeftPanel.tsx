@@ -1080,14 +1080,18 @@ export const LeftPanel = memo(function LeftPanel({
 			const serverHasMore = Boolean(projectSessionsHasMore?.[pNorm]);
 			const activeIdleCount = idleSessions.filter((s) => !isHistArch(s)).length;
 			// 服务端总数只在它把该项目全部会话文件枚举+解析成功时才有（否则缺值）。
-			// 它包含“运行中对话占用的会话”和“已归档会话”，这两类不会出现在历史行里，必须减掉；
-			// 用户隐藏了某个引擎时，服务端总数与本端可见集合对不上，同样退回本地估算。
-			const serverTotal = hiddenEngineSet.size === 0 ? projectSessionsTotal?.[pNorm] : undefined;
+			// 它包含“运行中对话占用的会话”和“已归档会话”，这两类不会出现在历史行里，必须减掉。
+			// total 来自 pi 的会话目录（agy 系列共用同一批文件），所以只有隐藏了 pi 本身才不能用它；
+			// 其他引擎（claude/codex/dsh）的会话本来就不在那个目录里，隐藏它们不影响总数。
+			// 被隐藏引擎已下发的会话仍要减掉，否则数字会偏大。
+			const hiddenInProject = (rawProjectSessions?.[pNorm] ?? []).filter(
+				(s) => s.engine && hiddenEngineSet.has(s.engine),
+			).length;
+			const serverTotal = hiddenEngineSet.has("pi") ? undefined : projectSessionsTotal?.[pNorm];
 			const totalHistory =
 				typeof serverTotal === "number"
-					? Math.max(0, serverTotal - claimedByRunning - (idleSessions.length - activeIdleCount))
+					? Math.max(0, serverTotal - claimedByRunning - (idleSessions.length - activeIdleCount) - hiddenInProject)
 					: undefined;
-			const remainingTotal = typeof totalHistory === "number" ? Math.max(0, totalHistory - maxVisible) : undefined;
 			return {
 				serverHasMore,
 				p,
@@ -1099,7 +1103,6 @@ export const LeftPanel = memo(function LeftPanel({
 				idleSessions,
 				activeIdleCount,
 				totalHistory,
-				remainingTotal,
 				orderedBlocks,
 				maxVisible,
 				// 总数只影响数字，不影响按钮是否出现：total 可能只覆盖 pi 目录（不含 claude/codex 的会话），
@@ -1115,6 +1118,7 @@ export const LeftPanel = memo(function LeftPanel({
 		runningAll,
 		expandedProjects,
 		projectSessions,
+		rawProjectSessions,
 		sessions,
 		engine,
 		loadingProjects,
@@ -1251,16 +1255,29 @@ export const LeftPanel = memo(function LeftPanel({
 		[ready, status, panelSend, currentCwd, cwd, serverListLimit, effectiveProjects, expandedProjects, requestSessions],
 	);
 
+	// 自动刷新冷却：避免移动端反复左滑打开抽屉时每次都全量重拉 list_sessions
+	const lastAutoRefreshRef = useRef<{ cwd: string; send: unknown; at: number } | null>(null);
+	const AUTO_REFRESH_COOLDOWN_MS = 15_000;
+
 	const refreshExpandedProjectsRef = useRef(refreshExpandedProjects);
 	refreshExpandedProjectsRef.current = refreshExpandedProjects;
 
 	useEffect(() => {
 		if (!active || !ready || status !== "open") return;
 		if (!cwd) return;
-		refreshExpandedProjectsRef.current();
+		const runAutoRefresh = () => {
+			const now = Date.now();
+			const prev = lastAutoRefreshRef.current;
+			if (prev && prev.cwd === cwd && prev.send === panelSend && now - prev.at < AUTO_REFRESH_COOLDOWN_MS) {
+				return;
+			}
+			lastAutoRefreshRef.current = { cwd, send: panelSend, at: now };
+			refreshExpandedProjectsRef.current();
+		};
+		runAutoRefresh();
 		if (typeof document === "undefined") return;
 		const onVisible = () => {
-			if (document.visibilityState === "visible") refreshExpandedProjectsRef.current();
+			if (document.visibilityState === "visible") runAutoRefresh();
 		};
 		document.addEventListener("visibilitychange", onVisible);
 		return () => document.removeEventListener("visibilitychange", onVisible);
@@ -1660,7 +1677,6 @@ export const LeftPanel = memo(function LeftPanel({
 								idleSessions,
 								activeIdleCount,
 								totalHistory,
-								remainingTotal,
 								orderedBlocks,
 								maxVisible,
 								hasMore,
@@ -2074,18 +2090,7 @@ export const LeftPanel = memo(function LeftPanel({
 																		}
 																	}}
 																>
-																	<span>
-																		{loadingMore.has(pNorm)
-																			? t("loadingSessions")
-																			: t("lpShowMore", {
-																					n:
-																						typeof remainingTotal === "number" && remainingTotal > 0
-																							? String(remainingTotal)
-																							: activeIdleCount > maxVisible
-																								? `${activeIdleCount - maxVisible}${serverHasMore ? "+" : ""}`
-																								: "…",
-																				})}
-																	</span>
+																	<span>{loadingMore.has(pNorm) ? t("loadingSessions") : t("lpShowMore")}</span>
 																</button>
 															)}
 															{maxVisible > SESSION_ROWS_DEFAULT && (

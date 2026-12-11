@@ -942,7 +942,8 @@ export class MultiEngineBroker {
 			const targetCwd = msg.path || activeCs.cwd;
 			const refreshOpts = msg.force ? { force: true } : undefined;
 			if (!msg.force && targetCwd) {
-				const indexed = this.sessionIndex.listSessions(targetCwd, msg.limit);
+				// 与 emitMergedSessions 保持一致，不按 msg.limit 截断缓存快推，避免先缩后涨的列表跳动
+				const indexed = this.sessionIndex.listSessions(targetCwd);
 				if (indexed.sessions.length > 0) {
 					this.options.send({
 						type: "sessions",
