@@ -148,50 +148,20 @@ Environment=PI_WEB_TOKEN=s3cret
 
 ## 本机双目录合并部署（update → src）
 
-本机有两个同仓库副本，职责不同：
+| 目录                         | 分支                            | 角色                                                |
+| ---------------------------- | ------------------------------- | --------------------------------------------------- |
+| `/projects/pi-web-ui-update` | `refactor/arch`                 | 开发工作区                                          |
+| `/projects/pi-web-ui-src`    | `custom`（跟踪 `local/custom`） | **运行目录**：systemd 的 `ExecStart` 指向其 `dist/` |
 
-| 目录                         | 分支                            | 角色                                                                 |
-| ---------------------------- | ------------------------------- | -------------------------------------------------------------------- |
-| `/projects/pi-web-ui-update` | `refactor/arch`                 | 开发工作区（改代码、跑测试）                                         |
-| `/projects/pi-web-ui-src`    | `custom`（跟踪 `local/custom`） | **运行目录**：systemd 的 `ExecStart` 指向它的 `dist/server/index.js` |
+部署只走 git，**禁把源码 `cp` 进运行目录**（会让运行目录变脏、线上跑未提交代码、下次 `git pull` 冲突）：
 
-部署只能走 git，**禁止把源码复制进运行目录**：
+1. 开发目录提交；多任务并行时按 hunk 剥离：`git add <独占文件>` → 混合文件 `git diff > p.patch` 按特征词筛 hunk → `git apply --cached p.patch` → 提交前 `git diff --cached` 核对不含他人特征（混合文件在 `git status` 里应为 `MM`）。
+2. `git push local HEAD:custom`
+3. 运行目录 `git pull local custom`；若脏文件是他人的，改用 `git fetch` + `git merge --ff-only`，不要 `checkout -- .`
+4. `npm run build`；运行目录有他人未提交源码时，先确认是否要打进产物
+5. `systemctl restart pi-web-ui`
 
-1. 开发目录提交（多任务并行时按 hunk 剥离，见下条）；
-2. `git push local HEAD:custom`（远程 `local` = `git.lence.top/lence/pi-web-ui-src.git`）；
-3. 运行目录 `git checkout -- .` 清掉本地脏改动后 `git pull local custom`（或 `git reset --hard local/custom`）；
-4. 运行目录 `npm run build`；
-5. `systemctl restart pi-web-ui`（会中断当前连接，**也会 SIGTERM 掉跑在该服务内的 agent 会话**）。
-
-直接 `cp` 源码到运行目录再就地 build 是错的：运行目录工作区变脏、线上跑的是未提交代码、下次 `git pull` 会冲突，而且事后无法追溯线上到底跑的是哪个版本。
-
-### 多任务并行时提交必须按 hunk 剥离
-
-同一工作区可能同时有多个任务在改文件，`git status` 里混着别人的改动，甚至同一个文件里交织着双方的 hunk（例：`server/agent-service.ts` 里本任务的 `total` 与另一任务的 provider 拦截）。`git add <文件>` 是文件级的，一提交就会把别人的半成品带进版本库。做法：
-
-```bash
-# 1) 整文件提交：只 add 本任务独占的文件
-git add <本任务独占的文件…>
-
-# 2) 混合文件：按特征词筛出本任务的 hunk，只写进索引
-git diff -- <混合文件…> > /tmp/mixed.patch
-#    用脚本按 hunk 内的特征词过滤，生成 /tmp/mine.patch
-git apply --cached --check /tmp/mine.patch && git apply --cached /tmp/mine.patch
-
-# 3) 提交前核对：暂存区不得含他人特征，工作区仍保留他人改动
-git diff --cached | grep -cE '<他人改动特征>'   # 应为 0
-git status --porcelain                          # 混合文件应显示 "MM"
-```
-
-### 默认授权范围
-
-用户说「部署」（或「部署上线」「部署重启」）时，默认授权就是本文五步全部自动执行，**包括最后的 `systemctl restart pi-web-ui`**，不需要逐步追问。只有用户显式限定范围（「只构建」「先别重启」）时才停在对应步骤。
-
-重启会 SIGTERM 掉跑在该服务内的 agent 会话（当前回合中断、会话可恢复），这是已知代价，不得据此自行降级为「只构建」，更不得用 `cp` 源码代替上述任何一步。
-
-### 构建与重启可以分开（但需用户显式限定）
-
-`npm run build` 与 `systemctl restart pi-web-ui` 是两件事：用户明确说「只构建」「不要重启」时，构建完即停，并在汇报里写清「已构建未重启，需 `systemctl restart pi-web-ui` 生效」。
+**默认授权**：说「部署」即默认执行以上五步（含重启）。重启会 SIGTERM 掉跑在该服务内的 agent 会话，这不是降级为「只构建」或 `cp` 的理由；只有显式说「只构建」「别重启」才停在第 4 步。
 
 ## 子路径反代（nginx 挂在 /pi/ 等路径下）
 

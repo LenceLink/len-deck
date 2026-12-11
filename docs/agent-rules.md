@@ -116,8 +116,7 @@
 
 - **环境变量必须登记单源清单 `server/env-registry.ts`**：代码里出现的每个 `PI_*` 都要在 `ENV_SPECS` 归入 `public` / `internal` / `plugin` / `build` / `test` / `deprecated` 之一——「变量到底有多少、哪些是配置」由这张表回答，不再靠 grep 数数。规则：①`public` 必须同时写进 `docs/env-vars.md`（Hub 用 `doc: docs/device-center.md`）；②`env-vars.md` 是唯一表（文档只有中文单版本）；③`deprecated` 不许留在主表（不宣传待删开关，如鉴权三兄弟 `PI_WEB_REQUIRE_AUTH` / `PI_WEB_INSECURE_NO_AUTH` / `PI_WEB_ALLOW_INSECURE_NO_AUTH`）；④`docOnly`（文档承诺、代码未实现）由守卫**反向**盯住，实现后必须摘标记。新增读取点而不登记 = 红（守卫：`tests/unit/env-registry.test.ts`）。
 
-- **部署只能走 git，禁止把源码复制进运行目录**：`/projects/pi-web-ui-src` 是 systemd 的运行目录（`ExecStart` 指向它的 `dist`），`/projects/pi-web-ui-update` 才是开发工作区。部署 = 开发目录提交 → `git push local HEAD:custom` → 运行目录 `git pull` → `npm run build` → 重启；直接 `cp` 会让运行目录变脏、线上跑未提交代码、下次 `git pull` 冲突。多任务并行时提交必须按 hunk 剥离（`git apply --cached` + 提交前 `git diff --cached` 核对），文件级 `git add` 会带上别人的半成品（文档：[`deployment.md`](deployment.md#本机双目录合并部署update--src)）。
-- **「部署」默认等于完整 git 流程，且默认授权自动执行到重启**：用户说「部署」「部署上线」「部署重启」时，默认授权链是 ①按 hunk 剥离提交 → ②`git push local HEAD:custom` → ③运行目录 `git pull` → ④`npm run build` → ⑤`systemctl restart pi-web-ui`，不需要逐步追问；只有用户显式限定范围（「只构建」「先别重启」）时才停在对应步骤。重启会 SIGTERM 掉跑在该服务内的 agent 会话（当前回合中断、会话可恢复），这是已知代价，**不得据此自行降级为「只构建」或「只复制文件」**。执行前提：typecheck 与相关单测通过、提交前已核对暂存区不含他人改动；**不得用 `cp` 源码代替上述任何一步**。
+- **部署只走 git，且默认执行到重启**：`/projects/pi-web-ui-src` 是 systemd 运行目录、`update` 才是工作区；部署 = 提交（多任务并行时按 hunk 剥离）→ `push local HEAD:custom` → 运行目录 `git pull` → `npm run build` → `systemctl restart`。说「部署」即默认授权这五步（重启会中断本会话不算降级理由），只有显式「只构建」「别重启」才停；**禁 `cp` 源码代替任何一步**（文档：[`deployment.md`](deployment.md#本机双目录合并部署update--src)）。
 
 ## 五、其余边界（只在别处维护，见链接）
 
