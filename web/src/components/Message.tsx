@@ -53,6 +53,7 @@ import {
 	parseCollabMessage,
 	formatTime,
 	MessageTime,
+	MessageModel,
 	Block,
 	SkillCard,
 	type CompactedHistoryMessageRenderer,
@@ -1026,6 +1027,7 @@ export const Message = memo(function Message({
 	const exportForceTools = exportSelected && exportImage.includeTools;
 
 	const showMessageActions = !editing && (message.role === "user" || canCopyWhole);
+	const shownModel = message.model || (streaming && message.role === "assistant" ? fallbackModel : null);
 
 	const anchorIndex = useMemo(() => {
 		if (message.role !== "assistant") return -1;
@@ -1101,9 +1103,7 @@ export const Message = memo(function Message({
 						{messageLabel}
 					</span>
 				)}
-				{(message.model || (streaming && message.role === "assistant" ? fallbackModel : null)) && (
-					<span className="msg-model">{message.model || fallbackModel}</span>
-				)}
+				{shownModel && <MessageModel model={shownModel} />}
 				{message.timestamp && <MessageTime timestamp={message.timestamp} />}
 				{qnIndex !== undefined && onJump && (
 					<button
@@ -1571,6 +1571,7 @@ export {
 	parseCollabMessage,
 	formatTime,
 	MessageTime,
+	MessageModel,
 } from "./MessageContentBlock";
 export type { CollabMeta } from "./MessageContentBlock";
 

@@ -209,21 +209,34 @@ export function formatFullDateTime(ts: number): string {
 	return `${y}-${m}-${day} ${w} ${formatTime(ts)}`;
 }
 
-/** 可点击的消息头时间：点击弹出完整年月日、星期几与时间 */
-export function MessageTime({ timestamp }: { timestamp: number }) {
+/**
+ * 消息头元信息（时间 / 模型名）共用的可点击文本：
+ * 鼠标悬停或点击展开浮层显示完整文本，点浮层外或按 Esc 收起。
+ */
+function MetaPopoverText({
+	triggerClassName,
+	popoverClassName,
+	text,
+	children,
+}: {
+	triggerClassName: string;
+	popoverClassName: string;
+	text: string;
+	children: ReactNode;
+}) {
 	const [open, setOpen] = useState(false);
 	const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
 	const btnRef = useRef<HTMLButtonElement | null>(null);
 	const popRef = useRef<HTMLDivElement | null>(null);
 	const zIndex = useOverlayZIndex(open);
-	const fullText = useMemo(() => formatFullDateTime(timestamp), [timestamp]);
 
 	const updatePos = useCallback(() => {
 		const rect = btnRef.current?.getBoundingClientRect();
 		if (!rect) return;
 		const popW = popRef.current?.offsetWidth ?? 210;
+		const popH = popRef.current?.offsetHeight ?? 34;
 		const left = Math.max(8, Math.min(rect.right - popW, window.innerWidth - popW - 8));
-		const top = rect.bottom + 6 + 34 > window.innerHeight ? Math.max(8, rect.top - 36) : rect.bottom + 6;
+		const top = rect.bottom + 6 + popH > window.innerHeight ? Math.max(8, rect.top - popH - 6) : rect.bottom + 6;
 		setPos({ top, left });
 	}, []);
 
@@ -259,8 +272,8 @@ export function MessageTime({ timestamp }: { timestamp: number }) {
 			<button
 				ref={btnRef}
 				type="button"
-				className="msg-time msg-time-btn"
-				aria-label={fullText}
+				className={triggerClassName}
+				aria-label={text}
 				aria-expanded={open}
 				onPointerEnter={(e) => {
 					if (e.pointerType === "mouse") setOpen(true);
@@ -273,22 +286,45 @@ export function MessageTime({ timestamp }: { timestamp: number }) {
 					setOpen((v) => !v);
 				}}
 			>
-				{formatTime(timestamp)}
+				{children}
 			</button>
 			{open &&
 				createPortal(
 					<div
 						ref={popRef}
 						role="dialog"
-						className="msg-time-popover"
+						className={popoverClassName}
 						style={{ top: pos?.top ?? -9999, left: pos?.left ?? -9999, zIndex }}
 						onClick={(e) => e.stopPropagation()}
 					>
-						{fullText}
+						{text}
 					</div>,
 					document.body,
 				)}
 		</>
+	);
+}
+
+/** 可点击的消息头时间：点击弹出完整年月日、星期几与时间 */
+export function MessageTime({ timestamp }: { timestamp: number }) {
+	const fullText = useMemo(() => formatFullDateTime(timestamp), [timestamp]);
+	return (
+		<MetaPopoverText triggerClassName="msg-time msg-time-btn" popoverClassName="msg-time-popover" text={fullText}>
+			{formatTime(timestamp)}
+		</MetaPopoverText>
+	);
+}
+
+/** 可点击的消息头模型名：窄屏省略后点击/悬停即可查看完整名称 */
+export function MessageModel({ model }: { model: string }) {
+	return (
+		<MetaPopoverText
+			triggerClassName="msg-model msg-model-btn"
+			popoverClassName="msg-time-popover msg-model-popover"
+			text={model}
+		>
+			{model}
+		</MetaPopoverText>
 	);
 }
 

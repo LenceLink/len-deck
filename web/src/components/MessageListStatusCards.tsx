@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import type { CSSProperties } from "react";
 import { FiChevronDown, FiChevronRight, FiX } from "react-icons/fi";
 import type { UiMessage, UiState } from "../types";
-import { formatTime, MessageTime, roleLabel } from "./Message";
+import { formatTime, MessageModel, MessageTime, roleLabel } from "./Message";
 import { splitTurnWork } from "./message-cluster";
 import { formatTokens } from "../format-tokens";
 import { useFloatingPanel } from "../use-floating-panel";
@@ -55,7 +55,7 @@ export const StreamingWaitLine = memo(function StreamingWaitLine({
 		<div className="work-cluster is-working" role="status">
 			<div className="msg-meta work-cluster-meta">
 				<span className="msg-role">{roleLabel("assistant", t)}</span>
-				{model && <span className="msg-model">{model}</span>}
+				{model && <MessageModel model={model} />}
 				<MessageTime timestamp={startTs} />
 			</div>
 			<div className="work-cluster-head">
@@ -319,7 +319,7 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 		<div className={`work-cluster${expanded ? " is-open" : ""}${isWorking ? " is-working" : ""}`}>
 			<div className="msg-meta work-cluster-meta">
 				<span className="msg-role">{roleLabel(firstMsg?.role ?? "assistant", t)}</span>
-				{headModel && <span className="msg-model">{headModel}</span>}
+				{headModel && <MessageModel model={headModel} />}
 				{typeof headTs === "number" && <MessageTime timestamp={headTs} />}
 			</div>
 			{(durLabel || hasSpeedBar) && (

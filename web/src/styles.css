@@ -4,6 +4,7 @@
 @import "./styles/app-dialog.css";
 @import "./styles/msg-select.css";
 @import "./styles/message-time.css";
+@import "./styles/message-model.css";
 @import "./styles/work-cluster.css";
 
 @layer guard, base, theme, drawer;
