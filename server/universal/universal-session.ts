@@ -5498,6 +5498,7 @@ export class UniversalSession implements DispatchSession {
 					source: "web" as const,
 					pinned: Boolean(c.pinned),
 					...(c.parentSessionPath ? { parentSessionPath: c.parentSessionPath } : {}),
+					...(kids && kids.length > 0 ? { subagents: kids } : {}),
 				};
 			});
 		const limit = this.setSessionListLimit(targetCwd);
