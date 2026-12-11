@@ -348,4 +348,4 @@ function NativeCliCreateForm({ cwd, onClose, onCreate, disabled = false }: Nativ
 }
 
 // 新建入口已拆到 NativeCliCreateEntry.tsx；此处 re-export 保持既有导入路径兼容。
-export { NativeCliCreateEntry, type NativeCliEntryVariant } from "./NativeCliCreateEntry";
+export { NativeCliCreateEntry } from "./NativeCliCreateEntry";

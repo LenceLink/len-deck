@@ -25,6 +25,7 @@ import {
 	type PointerEvent as ReactPointerEvent,
 	type ReactNode,
 } from "react";
+import { NativeCliLauncher } from "./components/NativeCliLauncher";
 import { TopBar } from "./components/TopBar";
 const RemoteDesktopWindow = lazy(() =>
 	import("./components/RemoteDesktopWindow").then((m) => ({ default: m.RemoteDesktopWindow })),
@@ -927,7 +928,6 @@ export function App() {
 				uiPrimary={uiPrimary}
 				uiOverflow={uiOverflow}
 				uiContextTopbar={uiSlots["contextmenu.topbar"]}
-				onCreateCli={openNativeCliCreate}
 				onUiAction={onUiAction}
 				zenMode={zenMode}
 				onToggleZenMode={toggleZenMode}
@@ -946,6 +946,8 @@ export function App() {
 				onThemeChange={switchTheme}
 				reloadThemes={reloadThemes}
 			/>
+			{/* 「新建 CLI 对话」独立浮层：不占顶栏空间，可自由拖动 */}
+			<NativeCliLauncher onCreateCli={openNativeCliCreate} />
 			<Suspense fallback={null}>
 				{nativeCliCreateCwd !== null && (
 					<NativeCliCreateModal

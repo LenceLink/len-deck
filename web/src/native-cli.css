@@ -119,3 +119,57 @@
 	align-items: center;
 	gap: 8px;
 }
+
+/* 「新建 CLI 对话」浮动入口：脱离顶栏占位，可自由拖动（层级与「随手问」启动器同级，仍在弹窗之下）。 */
+.native-cli-launcher {
+	position: fixed;
+	right: 20px;
+	bottom: 200px;
+	z-index: 100;
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	height: 38px;
+	padding: 0 12px;
+	border: 1px solid var(--border);
+	border-radius: 999px;
+	background: var(--bg-elev2);
+	color: var(--text);
+	box-shadow: 0 3px 14px #0002;
+	font: inherit;
+	font-size: 12px;
+	font-weight: 600;
+	line-height: 1;
+	cursor: grab;
+	/* 触屏拖动必须关掉浏览器默认手势，否则 pointermove 会被滚动抢走 */
+	touch-action: none;
+	user-select: none;
+	-webkit-user-select: none;
+}
+
+.native-cli-launcher:hover {
+	border-color: var(--accent);
+	color: var(--accent);
+}
+
+.native-cli-launcher.is-dragging {
+	cursor: grabbing;
+}
+
+.native-cli-launcher-label {
+	white-space: nowrap;
+}
+
+/* 窄屏只留图标，避免遮挡聊天内容 */
+@media (max-width: 640px) {
+	.native-cli-launcher {
+		width: 40px;
+		height: 40px;
+		padding: 0;
+		justify-content: center;
+	}
+
+	.native-cli-launcher-label {
+		display: none;
+	}
+}

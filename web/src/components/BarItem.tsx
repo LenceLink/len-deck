@@ -1216,11 +1216,10 @@ export function BarItem({
 			{badgeNode}
 		</button>
 	);
-	// 顶栏的「新对话」带文字，CLI 是它右侧的独立 chip；其余栏沿用展开式 CLI 快捷区。
-	return id === "host:new-chat" ? (
-		<NativeCliCreateEntry variant={bar === "top" ? "inline" : "hover"} onCreateCli={onCreateCli}>
-			{button}
-		</NativeCliCreateEntry>
+	// 顶栏的 CLI 入口已独立成可拖动浮层（NativeCliLauncher），顶栏只留「新对话」；
+	// 其余栏（左栏项目行 / 侧栏 / 底栏）沿用展开式 CLI 快捷区。
+	return id === "host:new-chat" && bar !== "top" ? (
+		<NativeCliCreateEntry onCreateCli={onCreateCli}>{button}</NativeCliCreateEntry>
 	) : (
 		button
 	);

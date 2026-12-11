@@ -60,7 +60,6 @@ import { isDesktopShell } from "../desktop";
 import { BarItem } from "./BarItem";
 import { EnginePicker } from "./EnginePicker";
 import { WindowControls } from "./WindowControls";
-import { NativeCliCreateEntry } from "./NativeCliCreateEntry";
 import { useTopbarUpdate } from "./topbar/use-topbar-update";
 import { useTopbarDrag } from "./topbar/use-topbar-drag";
 
@@ -126,7 +125,6 @@ interface TopBarProps {
 	/** 打开项目选择器：由 App 持有单实例，顶栏 / 停靠栏 / cwd chip 共用。 */
 	onOpenProjectPicker: () => void;
 	isProjectPickerOpen?: boolean;
-	onCreateCli?: (cwd?: string) => void;
 }
 
 export function TopBar({
@@ -156,7 +154,6 @@ export function TopBar({
 	onOpenSandboxModal,
 	onOpenProjectPicker,
 	isProjectPickerOpen = false,
-	onCreateCli,
 }: TopBarProps) {
 	const { locale, setLocale, t, packs } = useI18n();
 	const [topbarMenuOpen, setTopbarMenuOpen] = useState(false);
@@ -475,22 +472,21 @@ export function TopBar({
 					<span>{t("openFiles")}</span>
 				</button>
 			) : null,
+		// CLI 入口不再内联在顶栏（改由可拖动的 NativeCliLauncher 浮层承担），这里只留「新对话」。
 		"host:new-chat": tabOn("new-chat") ? (
-			<NativeCliCreateEntry variant="inline" onCreateCli={onCreateCli}>
-				<button
-					type="button"
-					className="chip newchat"
-					data-tip={t("newChatTip")}
-					onClick={() => {
-						onViewChange("chat");
-						appSend({ type: "new_chat" });
-						focusComposer();
-					}}
-				>
-					<FiPlus />
-					<span>{t("newChat")}</span>
-				</button>
-			</NativeCliCreateEntry>
+			<button
+				type="button"
+				className="chip newchat"
+				data-tip={t("newChatTip")}
+				onClick={() => {
+					onViewChange("chat");
+					appSend({ type: "new_chat" });
+					focusComposer();
+				}}
+			>
+				<FiPlus />
+				<span>{t("newChat")}</span>
+			</button>
 		) : null,
 		"host:new-ephemeral-chat": !supportsEphemeral ? null : (
 			<button
@@ -959,7 +955,6 @@ export function TopBar({
 					zenMode={zenMode}
 					onToggleZenMode={onToggleZenMode}
 					onOpenSandboxModal={onOpenSandboxModal}
-					onCreateCli={onCreateCli}
 					dropdownProps={{
 						theme,
 						themes,

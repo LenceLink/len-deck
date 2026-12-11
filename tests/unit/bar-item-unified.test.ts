@@ -114,7 +114,7 @@ describe("上下左右四栏通用 BarItem 渲染测试", () => {
 			state.worktree = original;
 		}
 	});
-	it("顶栏「新对话」保文字，CLI 是它右侧的独立 chip；其他栏仍用展开式 CLI 快捷区", () => {
+	it("顶栏「新对话」保文字且不再内联 CLI；其他栏仍用展开式 CLI 快捷区", () => {
 		const onCreateCli = vi.fn();
 		const entry: UiSlotEntry = {
 			id: "host:new-chat",
@@ -132,12 +132,9 @@ describe("上下左右四栏通用 BarItem 渲染测试", () => {
 		try {
 			const button = top.container.querySelector<HTMLButtonElement>('[data-bar-item="host:new-chat"]')!;
 			expect(button.querySelector(".bar-item-text")?.textContent).toBe("新对话");
-			const cli = top.container.querySelector<HTMLButtonElement>(".native-cli-inline-button")!;
-			expect(cli.textContent).toBe("CLI");
-			expect(cli.closest(".native-cli-create-entry")?.getAttribute("data-cli-variant")).toBe("inline");
+			// CLI 入口已独立成可拖动浮层（NativeCliLauncher），顶栏不再占位
+			expect(top.container.querySelector(".native-cli-create-entry")).toBeNull();
 			expect(top.container.querySelector(".native-cli-create-hover")).toBeNull();
-			act(() => cli.click());
-			expect(onCreateCli).toHaveBeenCalledOnce();
 		} finally {
 			act(() => top.root.unmount());
 			top.container.remove();

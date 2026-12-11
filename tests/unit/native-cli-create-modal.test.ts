@@ -9,6 +9,7 @@ import {
 	NativeCliCreateModal,
 	type NativeCliCreateModalProps,
 } from "../../web/src/components/NativeCliCreateModal";
+import { NativeCliLauncher } from "../../web/src/components/NativeCliLauncher";
 import { BUILTIN_UI_ITEMS } from "../../web/src/ui-slots";
 import { resetAppGlobals, setAppGlobals } from "../../web/src/app-globals";
 
@@ -455,58 +456,27 @@ describe("native CLI hover creation entry", () => {
 	});
 });
 
-describe("native CLI entry 的 inline 变体（顶栏独立 chip）", () => {
-	it("把 CLI 做成常驻独立按钮，与新建对话各管各的点击", () => {
+describe("native CLI 浮动入口（可拖动，不占顶栏空间）", () => {
+	it("挂在 body 上的独立按钮，点击用当前 cwd 新建 CLI 对话", () => {
 		const onCreateCli = vi.fn();
-		const onNewChat = vi.fn();
-		mount(
-			createElement(
-				NativeCliCreateEntry,
-				{ variant: "inline", cwd: "/project/selected", onCreateCli },
-				createElement("button", { onClick: onNewChat }, "+"),
-			),
-		);
-		const plus = container.querySelector("button")!;
-		const entry = plus.parentElement!;
-		expect(entry.getAttribute("data-cli-variant")).toBe("inline");
-		expect(entry.querySelector(".native-cli-create-hover")).toBeNull();
-		const cli = container.querySelector<HTMLButtonElement>(".native-cli-inline-button")!;
-		expect(cli.textContent).toBe("CLI");
-		expect(cli.getAttribute("aria-label")).toBe("New CLI conversation");
-		click(plus);
-		expect(onNewChat).toHaveBeenCalledOnce();
-		expect(onCreateCli).not.toHaveBeenCalled();
-		click(cli);
+		mount(createElement(NativeCliLauncher, { cwd: "/project/selected", onCreateCli }));
+		const launcher = document.querySelector<HTMLButtonElement>(".native-cli-launcher")!;
+		expect(launcher).not.toBeNull();
+		// 走 portal 直接挂到 body：不参与顶栏等任何栏位布局
+		expect(launcher.parentElement).toBe(document.body);
+		expect(launcher.textContent).toBe("CLI");
+		expect(launcher.getAttribute("aria-label")).toBe("New CLI conversation");
+		click(launcher);
 		expect(onCreateCli).toHaveBeenCalledExactlyOnceWith("/project/selected");
-		expect(entry.hasAttribute("data-cli-expanded")).toBe(false);
-	});
-
-	it("不靠悬停展开，鼠标移入也不会位移或占位", () => {
-		mount(
-			createElement(
-				NativeCliCreateEntry,
-				{ variant: "inline", onCreateCli: vi.fn() },
-				createElement("button", null, "+"),
-			),
-		);
-		const plus = container.querySelector("button")!;
-		const entry = plus.parentElement!;
-		act(() => plus.dispatchEvent(new MouseEvent("mouseover", { bubbles: true })));
-		expect(entry.hasAttribute("data-cli-expanded")).toBe(false);
-		expect(container.querySelector(".native-cli-inline-button")).not.toBeNull();
 	});
 
 	it("同样遵守 terminal 功能开关与回调可用性", () => {
 		setAppGlobals({ tabs: ["chat", "git"] });
-		mount(
-			createElement(
-				NativeCliCreateEntry,
-				{ variant: "inline", onCreateCli: vi.fn() },
-				createElement("button", null, "+"),
-			),
-		);
-		expect(container.querySelector(".native-cli-create-entry")).toBeNull();
-		expect(container.querySelector(".native-cli-inline-button")).toBeNull();
+		mount(createElement(NativeCliLauncher, { onCreateCli: vi.fn() }));
+		expect(document.querySelector(".native-cli-launcher")).toBeNull();
+		resetAppGlobals();
+		mount(createElement(NativeCliLauncher, null));
+		expect(document.querySelector(".native-cli-launcher")).toBeNull();
 	});
 });
 

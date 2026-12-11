@@ -91,18 +91,22 @@ export function useDraggablePopover<T extends HTMLElement = HTMLDivElement>(
 			timers.push(window.setTimeout(sync, 100), window.setTimeout(sync, 300));
 		};
 		sync();
-		const observer = new ResizeObserver(() => {
-			if (positionRef.current) place(positionRef.current, false);
-		});
+		// jsdom / 旧环境没有 ResizeObserver：跳过尺寸监听，拖动仍由 pointer 事件驱动
+		const observer =
+			typeof ResizeObserver === "undefined"
+				? null
+				: new ResizeObserver(() => {
+						if (positionRef.current) place(positionRef.current, false);
+					});
 		const vv = window.visualViewport;
-		observer.observe(panel);
+		observer?.observe(panel);
 		window.addEventListener("resize", sync);
 		vv?.addEventListener("resize", sync);
 		vv?.addEventListener("scroll", sync);
 		panel.addEventListener("focusin", onFocus);
 		panel.addEventListener("focusout", onFocus);
 		return () => {
-			observer.disconnect();
+			observer?.disconnect();
 			window.removeEventListener("resize", sync);
 			vv?.removeEventListener("resize", sync);
 			vv?.removeEventListener("scroll", sync);
