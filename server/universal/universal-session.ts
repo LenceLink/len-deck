@@ -19,7 +19,12 @@ import { normalizeBotDraftSettings } from "../bot-draft-settings.js";
 import { resolveQuickAskConversation, runQuickAskStatelessPrompt } from "../domains/quick-ask.js";
 import { executeSessionMcpMutation, listAllEnginesMcpServers } from "../domains/engine-mcp-config.js";
 import { buildEngineChromeSnapshot } from "../domains/engine-chrome.js";
-import { applyUserPermissionMode, restoreConversationPermissionMode } from "./permission-mode-state.js";
+import {
+	applyUserPermissionMode,
+	ENGINE_PLAN_MODE,
+	restoreConversationPermissionMode,
+	toggleEnginePlanMode,
+} from "./permission-mode-state.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
 import { homedir } from "node:os";
@@ -435,6 +440,9 @@ export class UniversalSession implements DispatchSession {
 	private subagentHandoffs: SubagentHandoffRecord[] = [];
 	/** 按会话隔离保存 update_steps 同步过来的 PlanState，供现有 PlanBoard 展示 */
 	private convPlans = new Map<string, PlanState>();
+	/** 引擎官方 plan 模式：按会话记住进入前的权限模式，供 `/plan off` 还原 */
+	private planModePrevByConv = new Map<string, string>();
+
 	/** 按会话隔离管理“全部 done 后延迟清空看板”的定时器，防止旧定时器误删新计划 */
 	private convPlanClearTimers = new Map<string, NodeJS.Timeout>();
 	/** 追踪 agy 运行中的后台任务，通过 BgServerTracker 暴露给现有 BgTasksModal */
@@ -593,6 +601,8 @@ export class UniversalSession implements DispatchSession {
 			setModel: (id) => this.setModel(id),
 			setCwd: (path) => this.setCwd(path),
 			setThinking: (level) => this.setThinking(level),
+			getPlanMode: () => this.enginePlanMode(),
+			setPlanMode: (enabled) => this.setEnginePlanMode(enabled),
 			renameSession: async (name) => {
 				await this.renameConversation(this.activeConvId, name);
 				this.emitNotice("info", `已重命名当前会话为「${name}」`, `Renamed current session to "${name}"`);
@@ -3617,6 +3627,55 @@ export class UniversalSession implements DispatchSession {
 		return { engine: this.engine, clientId: this.clientId, driver, stateStore: this.stateStore };
 	}
 
+	private enginePlanMode(): boolean {
+		return this.driver.currentPermissionMode?.() === ENGINE_PLAN_MODE;
+	}
+
+	/**
+	 * `/plan` → 引擎官方 plan 模式（ACP `session/set_mode`），而不是 pi-web-ui 应用层的只读工具闸门。
+	 * 应用层闸门只在 pi 引擎存在；在这里必须落到引擎侧，否则 `/plan` 会静默空转（用户以为切了）。
+	 */
+	async setEnginePlanMode(enabled: boolean): Promise<void> {
+		const conv = this.activeConv;
+		const res = toggleEnginePlanMode(
+			this.permModeCtx(),
+			enabled,
+			conv,
+			Boolean(conv && this.isConvStreaming(conv.id)),
+			this.planModePrevByConv,
+		);
+		if (res.reason === "unsupported") {
+			return this.emitNotice(
+				"warning",
+				`${this.driver.name} 引擎没有计划模式（权限模式清单里没有 plan），/plan 未生效`,
+				`${this.driver.name} has no plan mode (no "plan" permission mode); /plan had no effect`,
+			);
+		}
+		if (res.reason === "already-on") return this.emitNotice("info", "当前已在计划模式", "Already in plan mode");
+		if (res.reason === "already-off") return this.emitNotice("info", "当前不在计划模式", "Not in plan mode");
+		if (!res.ok || !res.mode)
+			return this.emitNotice(
+				"warning",
+				"计划模式切换失败，权限模式未改",
+				"Plan mode toggle failed; permission mode unchanged",
+			);
+		if (res.persistConv && conv) this.store.queueWrite(this.cwd, conv);
+		this.pushClaudePermission();
+		if (res.mode === ENGINE_PLAN_MODE) {
+			this.emitNotice(
+				"info",
+				"📋 已进入计划模式：由引擎按只读规划执行，实施前需你放行",
+				"📋 Plan mode on: the engine plans read-only until you approve",
+			);
+			return;
+		}
+		this.emitNotice(
+			"info",
+			`已退出计划模式，权限模式恢复为「${res.mode}」`,
+			`Plan mode off; permission mode restored to "${res.mode}"`,
+		);
+	}
+
 	/** UI setting: engine permission mode (blank new chat updates per-engine default; history conv only updates itself). */
 	async setClaudePermissionMode(mode: string): Promise<void> {
 		if (!this.driver.permissionModeOptions?.()?.length) return;
@@ -4710,6 +4769,7 @@ export class UniversalSession implements DispatchSession {
 		const targetId = path.trim() || this.activeConvId;
 		const targetCwd = await this.resolveConversationCwd(targetId);
 		await this.store.deleteConversation(targetCwd, targetId);
+		this.planModePrevByConv.delete(targetId);
 		this.stateStore?.deleteSessionTitle(targetCwd, targetId);
 		if (this.conversations.has(targetId)) {
 			await this.dismissConversation(targetId, true, true);

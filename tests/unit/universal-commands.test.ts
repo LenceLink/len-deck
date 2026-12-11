@@ -257,6 +257,38 @@ describe("通用底座与多引擎 / 和 @ 命令体系测试", () => {
 
 			session.dispose();
 		});
+
+		it("/plan 在 universal 会话里落到引擎官方权限模式，而不是静默空转", async () => {
+			const store = new UniversalSessionStore(tempDir);
+			const driver = new MockAgentDriver(workspaceDir);
+			let mode = "bypassPermissions";
+			driver.permissionModeOptions = () => ["default", "acceptEdits", "plan", "bypassPermissions", "autoPick"];
+			driver.currentPermissionMode = () => mode;
+			driver.setPermissionMode = (next: string) => {
+				mode = next;
+			};
+			const messages: ServerMessage[] = [];
+			const session = new UniversalSession({
+				clientId: "test-client-plan",
+				cwd: workspaceDir,
+				agentDir,
+				send: (msg) => messages.push(msg),
+				store,
+				driver,
+			});
+
+			await session.prompt("/plan on");
+			expect(mode).toBe("plan");
+			const perm = messages
+				.filter((m): m is Extract<ServerMessage, { type: "claude_permission" }> => m.type === "claude_permission")
+				.pop();
+			expect(perm?.current).toBe("plan");
+
+			await session.prompt("/plan off");
+			expect(mode).toBe("bypassPermissions");
+
+			session.dispose();
+		});
 	});
 
 	describe("4. Claude Code 原生命令透传", () => {

@@ -289,6 +289,8 @@ pi-web-ui 覆盖了 SDK 内置 `bash` / `read` / `write` / `edit`。SDK 的注�
 
 状态随会话转录落盘（`plan/mode` 自定义条目，回放见 `readPlanModeFromSession`，与 `permission/preset` 同口径），切会话/重载恢复；快照字段 `UiState.planMode` 恒给布尔（用 `undefined` 会在 `snapshot_delta` 里丢键，前端 spread 合并会残留上一对话的 `true`）。已知边界：插件 / MCP 自带工具不经这三处挂载点，只受软约束约束。回归：`tests/plan-mode-test.mjs`（零 token：开关快照 / 写类被拒 / bash 读写分流 / 关闭后恢复 / 转录落盘）。
 
+**非 pi 引擎（universal 会话）的 `/plan`**：上面那套闸门只挂在 pi 的 `customTools` 注册面上，agy-acp / claude-acp 等引擎没有挂载点，所以 `/plan` 在那里改为切**引擎官方 plan 模式**（ACP `session/set_mode {modeId:"plan"}`，由引擎自己执行只读规划）。`server/universal/permission-mode-state.ts:toggleEnginePlanMode` 负责三件事：进入前**按会话记住原权限模式**，`/plan off` 优先还原（否则会把用户的 `bypassPermissions` 悄悄降成 `default`，下次跑命令才发现权限被收紧）；驱动自报的 `permissionModeOptions()` 里没有 `plan`（如 codex-acp）时**明确回 notice** 而不是静默空转；空白新会话按现有权限模式口径写入该引擎的新会话默认值。回归：`tests/unit/plan-mode-engine.test.ts` + `tests/unit/universal-commands.test.ts` 的 `/plan` 用例。
+
 ### 模型操作浏览器页面（`browser_page` 工具）
 
 让模型直接读/操作你在浏览器里打开的页面（详见 `plugins/page-picker/README.md` 的「AI 操作页面」）。
