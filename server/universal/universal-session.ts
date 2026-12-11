@@ -4457,7 +4457,7 @@ export class UniversalSession implements DispatchSession {
 					if (!ws || ws === this.cwd || !existsSync(ws)) continue;
 					let found = this.store.loadConversation(ws, id);
 					if (!found) {
-						this.store.listConversations(ws);
+						this.store.listConversationSummaries(ws);
 						found = this.store.loadConversation(ws, id);
 					}
 					if (found) {
@@ -4471,7 +4471,7 @@ export class UniversalSession implements DispatchSession {
 			// 兜底：若目标会话尚未从外部 CLI 落盘到磁盘，再回退逐项目触发列表同步
 			if (!conv) {
 				for (const p of candidateProjects) {
-					this.store.listConversations(p);
+					this.store.listConversationSummaries(p);
 					const found = this.store.loadConversation(p, id);
 					if (found) {
 						await this.setCwd(p, { targetConv: found, deferSnapshot: true });
@@ -4488,7 +4488,7 @@ export class UniversalSession implements DispatchSession {
 				if (!ws || ws === this.cwd || !existsSync(ws)) continue;
 				let found = this.store.loadConversation(ws, id);
 				if (!found) {
-					this.store.listConversations(ws);
+					this.store.listConversationSummaries(ws);
 					found = this.store.loadConversation(ws, id);
 				}
 				if (found) {
@@ -5260,7 +5260,7 @@ export class UniversalSession implements DispatchSession {
 	private sessionConversations(targetCwd: string): { list: UniversalConversation[]; activeConvUpdated: boolean } {
 		const isCurrentCwd = normalizePathKey(targetCwd) === normalizePathKey(this.cwd);
 		const memoryConvs = isCurrentCwd ? Array.from(this.conversations.values()) : [];
-		const diskConvs = this.store.listConversations(targetCwd);
+		const diskConvs = this.store.listConversationSummaries(targetCwd);
 		const convMap = new Map<string, UniversalConversation>();
 		for (const c of diskConvs) {
 			convMap.set(c.id, c);
@@ -5273,13 +5273,15 @@ export class UniversalSession implements DispatchSession {
 			}
 			const disk = convMap.get(c.id);
 			if (!c.isEphemeral && disk && disk.updatedAt > c.updatedAt && !this.isConvStreamingLocal(c.id)) {
-				if (c.turnTiming && !disk.turnTiming && disk.messages.length === c.messages.length) {
-					disk.turnTiming = c.turnTiming;
+				// 摘要列表里没有 messages：真要替换内存态时按 id 读回完整会话，避免把已打开会话的消息抹掉
+				const full = this.store.loadConversation(targetCwd, c.id) ?? disk;
+				if (c.turnTiming && !full.turnTiming && full.messages.length === c.messages.length) {
+					full.turnTiming = c.turnTiming;
 				}
-				if (disk.driverSessionId) {
-					this.driver.invalidateSession?.(disk.driverSessionId);
+				if (full.driverSessionId) {
+					this.driver.invalidateSession?.(full.driverSessionId);
 				}
-				this.conversations.set(c.id, disk);
+				this.conversations.set(c.id, full);
 				if (c.id === this.activeConvId) activeConvUpdated = true;
 				continue;
 			}
@@ -5331,7 +5333,7 @@ export class UniversalSession implements DispatchSession {
 				id: c.id,
 				title: c.title,
 				cwd: this.cwd,
-				messageCount: c.messages.length,
+				messageCount: c.messageCount ?? c.messages.length,
 				isStreaming: Boolean(this.isConvStreaming(c.id) || c.subagentStreaming),
 				isSubagent: Boolean(c.isSubagent),
 				pinned: Boolean(c.pinned),
@@ -5368,7 +5370,7 @@ export class UniversalSession implements DispatchSession {
 			if (cached) return cached;
 			let list: UniversalConversation[] = [];
 			try {
-				list = this.store.listConversations(cwd);
+				list = this.store.listConversationSummaries(cwd);
 			} catch {
 				list = [];
 			}
@@ -5610,7 +5612,7 @@ export class UniversalSession implements DispatchSession {
 					name: c.title,
 					displayName,
 					firstMessage: firstMsg,
-					messageCount: c.messages.length,
+					messageCount: c.messageCount ?? c.messages.length,
 					modified: c.updatedAt,
 					source: "web" as const,
 					pinned: Boolean(c.pinned),

@@ -8,11 +8,20 @@ import type { UniversalConversation } from "./universal-types.js";
 
 const FILE_CACHE_MAX_ENTRIES = 32;
 const FILE_CACHE_MAX_BYTES = 64 * 1024 * 1024;
+/** 元信息缓存条目上限：每条约几百字节（不含 messages），够覆盖多个工作区全部会话 */
+const SUMMARY_CACHE_MAX_ENTRIES = 2000;
 
 interface SharedStoreCache {
 	fileCache: Map<string, { mtimeMs: number; size: number; conv: UniversalConversation }>;
 	fileCacheBytes: number;
 	driverSessionIdCache: Map<string, { mtimeMs: number; size: number; driverSessionId: string | null }>;
+	/**
+	 * 列表专用元信息缓存（messages 已置空 + messageCount），按 (mtimeMs, size) 校验。
+	 * 背景：`refreshSessions` 在会话刷新/流式期间会被高频调用，而目录里单个工作区就有几十个
+	 * 会话文件（含内联 base64 图片，实测 83 个 / 89MB）。之前每次都要把整目录 JSON.parse 一遇，
+	 * 占主线程 80% 以上 CPU；这里只缓存元信息，扫描退化为 stat + 对象浅拷贝。
+	 */
+	summaryCache: Map<string, { mtimeMs: number; size: number; conv: UniversalConversation }>;
 }
 
 /**
@@ -29,6 +38,7 @@ function getSharedCache(baseDir: string): SharedStoreCache {
 			fileCache: new Map(),
 			fileCacheBytes: 0,
 			driverSessionIdCache: new Map(),
+			summaryCache: new Map(),
 		};
 		sharedCachesByBaseDir.set(baseDir, cache);
 	}
@@ -97,6 +107,7 @@ export class UniversalSessionStore {
 
 	private cacheDelete(file: string): void {
 		this.sharedCache.driverSessionIdCache.delete(file);
+		this.sharedCache.summaryCache.delete(file);
 		const existing = this.sharedCache.fileCache.get(file);
 		if (!existing) return;
 		this.sharedCache.fileCache.delete(file);
@@ -182,6 +193,70 @@ export class UniversalSessionStore {
 			if (changed) list = readAll();
 		}
 		return list.sort((a, b) => b.updatedAt - a.updatedAt);
+	}
+
+	/**
+	 * 列表专用快路径：只返回会话元信息（`messages` 置空、`messageCount` 为真实条数）。
+	 * 仅供「左栏会话列表 / 父会话 id 解析 / 同步预热」使用；需要真实 messages 的调用方
+	 * （启动水合、会话搜索、按 id 加载）必须继续用 `listConversations` / `loadConversation`。
+	 */
+	listConversationSummaries(cwd: string): UniversalConversation[] {
+		this.importLegacy(cwd);
+		const dir = this.cwdDir(cwd);
+		if (!existsSync(dir)) return [];
+		const readAll = (): UniversalConversation[] => {
+			const items: UniversalConversation[] = [];
+			for (const file of readdirSync(dir)) {
+				if (!file.endsWith(".json")) continue;
+				const conv = this.readConversationSummary(join(dir, file));
+				if (conv) items.push(conv);
+			}
+			return items;
+		};
+		let list = readAll();
+		// 与 listConversations 一致：agy 底座先从原生 CLI 历史同步一次（自带 5s 节流）
+		if (this.storageEngine === "agy") {
+			const changed = syncAgyCliSessions(cwd, this, list, this.storageEngine);
+			if (changed) list = readAll();
+		}
+		return list.sort((a, b) => b.updatedAt - a.updatedAt);
+	}
+
+	/**
+	 * 带 (mtimeMs, size) 指纹的元信息读取：命中时只做 stat + 浅拷贝，未命中才全量解析一次。
+	 * 解析结果缓存时就把 messages 丢掉，避免大体积会话（含内联 base64 图片）常驻堆内存。
+	 */
+	private readConversationSummary(full: string): UniversalConversation | null {
+		let st: ReturnType<typeof statSync>;
+		try {
+			st = statSync(full);
+		} catch {
+			this.sharedCache.summaryCache.delete(full);
+			return null;
+		}
+		const cached = this.sharedCache.summaryCache.get(full);
+		if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+			if (!this.matchesEngine(cached.conv.engine, cached.conv.id)) return null;
+			return { ...cached.conv, messages: [] };
+		}
+		try {
+			const data = JSON.parse(readFileSync(full, "utf-8")) as UniversalConversation;
+			if (!data || !data.id || !Array.isArray(data.messages)) {
+				this.sharedCache.summaryCache.delete(full);
+				return null;
+			}
+			const summary: UniversalConversation = { ...data, messages: [], messageCount: data.messages.length };
+			if (this.sharedCache.summaryCache.size >= SUMMARY_CACHE_MAX_ENTRIES) {
+				const oldest = this.sharedCache.summaryCache.keys().next().value;
+				if (oldest !== undefined) this.sharedCache.summaryCache.delete(oldest);
+			}
+			this.sharedCache.summaryCache.set(full, { mtimeMs: st.mtimeMs, size: st.size, conv: summary });
+			if (!this.matchesEngine(summary.engine, summary.id)) return null;
+			return { ...summary, messages: [] };
+		} catch {
+			this.sharedCache.summaryCache.delete(full);
+			return null;
+		}
 	}
 
 	/**

@@ -60,6 +60,11 @@ export interface UniversalConversation {
 	cwd?: string;
 	id: string;
 	title: string;
+	/**
+	 * 列表快路径（listConversationSummaries）返回的元信息对象：messages 为空数组，
+	 * 真实条数放在这里。消费方取条数请用 `messageCount ?? messages.length`。
+	 */
+	messageCount?: number;
 	driverSessionId?: string;
 	/** 回滚或降级分叉后标记：下一轮将从本地历史消息重建上下文并开启新的引擎会话 */
 	pendingContextRebuild?: boolean;
