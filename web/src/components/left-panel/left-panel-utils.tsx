@@ -97,30 +97,6 @@ export const LS_COLLAPSE_PROJECTS = "pi-web-ui:lp-collapse-projects";
 export const LS_COLLAPSE_CONVS = "pi-web-ui:lp-collapse-convs";
 export const LS_COLLAPSE_SESSIONS = "pi-web-ui:lp-collapse-sessions";
 const LS_COLLAPSE_SUBAGENTS = "pi-web-ui:lp-collapse-subagents";
-const LS_SHOW_SUBAGENTS = "pi-web-ui:lp-show-subagents";
-
-export function useShowSubagentsProjects(): [Set<string>, (projectPath: string) => void] {
-	const [enabled, setEnabled] = useState<Set<string>>(() => {
-		try {
-			const raw = localStorage.getItem(LS_SHOW_SUBAGENTS);
-			if (raw) return new Set(JSON.parse(raw));
-		} catch {}
-		return new Set();
-	});
-	const toggle = useCallback((projectPath: string) => {
-		const norm = normalizeSessionPathKey(projectPath);
-		setEnabled((prev) => {
-			const next = new Set(prev);
-			if (next.has(norm)) next.delete(norm);
-			else next.add(norm);
-			try {
-				localStorage.setItem(LS_SHOW_SUBAGENTS, JSON.stringify([...next]));
-			} catch {}
-			return next;
-		});
-	}, []);
-	return [enabled, toggle];
-}
 
 export function useCollapsedSubagents(): [Set<string>, (id: string) => void] {
 	const [collapsed, setCollapsed] = useState<Set<string>>(() => {

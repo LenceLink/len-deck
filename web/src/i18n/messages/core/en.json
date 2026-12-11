@@ -389,6 +389,7 @@
 	"collapseSubagents": "Collapse subagents",
 	"expandSubagents": "Expand subagents",
 	"showSubagents": "Show subagent sessions",
+	"showSubagentsDesc": "When enabled, show subagent rows under their parent sessions in the left sidebar. Off by default.",
 	"hideSubagents": "Hide subagent sessions",
 	"subagentTitle": "Subagent · {title}",
 	"historySessions": "History",

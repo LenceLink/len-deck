@@ -4,6 +4,7 @@ import { useT } from "../../i18n";
 import type { UiSettingsState } from "../../types";
 import { usePresentAutoOpen, savePresentAutoOpen } from "../../present-settings";
 import { useSingleTildeStrikethrough, saveSingleTildeStrikethrough } from "../../markdown-settings";
+import { useShowSubagents, saveShowSubagents } from "../../subagent-visibility";
 import { useProjectClickSwitch, saveProjectClickSwitch } from "../../project-click-settings";
 import { useProjectOrderManual, saveProjectOrderManual } from "../../project-order-settings";
 import { type SendKey, saveSendKeyPref, useEffectiveSendKey } from "../../composer-keys";
@@ -22,6 +23,7 @@ export function DisplayBehaviorSection({ settings, qaModels, setPartial }: Displ
 	const t = useT();
 	const presentAutoOpen = usePresentAutoOpen();
 	const singleTildeStrikethrough = useSingleTildeStrikethrough();
+	const showSubagents = useShowSubagents();
 	const projectClickSwitch = useProjectClickSwitch();
 	const projectOrderManual = useProjectOrderManual();
 	const effectiveSendKey = useEffectiveSendKey();
@@ -306,6 +308,12 @@ export function DisplayBehaviorSection({ settings, qaModels, setPartial }: Displ
 				tip={t("singleTildeStrikethroughDesc")}
 				enabled={singleTildeStrikethrough}
 				onToggle={() => saveSingleTildeStrikethrough(!singleTildeStrikethrough)}
+			/>
+			<ToggleRow
+				title={t("showSubagents")}
+				tip={t("showSubagentsDesc")}
+				enabled={showSubagents}
+				onToggle={() => saveShowSubagents(!showSubagents)}
 			/>
 			<DisplayFontScaleSection />
 			<ToggleRow

@@ -139,6 +139,7 @@ interface LeftPanelProps {
 	onCreateCli?: (cwd?: string) => void;
 }
 
+import { useShowSubagents } from "../subagent-visibility";
 import {
 	formatModified,
 	isPinnedRowVisible,
@@ -146,7 +147,6 @@ import {
 	LS_COLLAPSE_PROJECTS,
 	LS_COLLAPSE_CONVS,
 	LS_COLLAPSE_SESSIONS,
-	useShowSubagentsProjects,
 	useCollapsedSubagents,
 	usePluginSectionCollapse,
 	SESSION_ROWS_DEFAULT,
@@ -384,7 +384,7 @@ export const LeftPanel = memo(function LeftPanel({
 	const [pluginCollapsed, togglePluginCollapsed] = usePluginSectionCollapse();
 	const [collapseGroups, setCollapseGroups] = useState(false);
 	const [collapsedSubagents, toggleSubagents] = useCollapsedSubagents();
-	const [showSubagentsProjects, toggleShowSubagents] = useShowSubagentsProjects();
+	const showSubagents = useShowSubagents();
 	const [convTab, setConvTab] = useState<ConvTabMode>(() => loadConvTab());
 	useEffect(() => {
 		try {
@@ -997,7 +997,6 @@ export const LeftPanel = memo(function LeftPanel({
 				if (engineOwnsRows) return c.rowKind !== "history";
 				return legacyOwnsRow(c);
 			};
-			const showSubagents = showSubagentsProjects.has(pNorm);
 			// 行归属（ownsRow）定完后再收敛一次：父行被历史行接管时提上来，父行缺失的子代理行直接丢，
 			// 否则跨目录/跨端来的子代理会退化成根行平铺在项目顶部。
 			const openRowConvs = selectRowConvs(orderedConvs, ownsRow, showSubagents);
@@ -1126,7 +1125,7 @@ export const LeftPanel = memo(function LeftPanel({
 		loadingProjects,
 		activeConversationId,
 		collapsedSubagents,
-		showSubagentsProjects,
+		showSubagents,
 		checkUnread,
 		projectVisibleCounts,
 		projectSessionsHasMore,
@@ -1384,12 +1383,6 @@ export const LeftPanel = memo(function LeftPanel({
 					label: isExpanded ? t("collapseSection") : t("expandSection"),
 					order: 20,
 				}),
-				createHostSlotEntry({
-					id: "host:project-toggle-subagents",
-					slot: "contextmenu.project",
-					label: showSubagentsProjects.has(pNorm) ? t("hideSubagents") : t("showSubagents"),
-					order: 22,
-				}),
 				...(canMoveUp
 					? [
 							createHostSlotEntry({
@@ -1451,10 +1444,6 @@ export const LeftPanel = memo(function LeftPanel({
 						toggleProjectExpand(project.path);
 						return;
 					}
-					if (entry.id === "host:project-toggle-subagents") {
-						toggleShowSubagents(project.path);
-						return;
-					}
 					if (entry.id === "host:project-move-up" && projIdx > 0) {
 						moveProject(project.path, stableProjects[projIdx - 1].path, false);
 						return;
@@ -1478,18 +1467,7 @@ export const LeftPanel = memo(function LeftPanel({
 				},
 			});
 		},
-		[
-			cwd,
-			expandedProjects,
-			moveProject,
-			panelSend,
-			showSubagentsProjects,
-			stableProjects,
-			t,
-			toggleProjectExpand,
-			toggleShowSubagents,
-			uiContextProject,
-		],
+		[cwd, expandedProjects, moveProject, panelSend, stableProjects, t, toggleProjectExpand, uiContextProject],
 	);
 
 	const openProjectMenu = useCallback(
