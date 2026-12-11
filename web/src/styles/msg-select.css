@@ -1,15 +1,30 @@
-/* 全屏「自由选择文本」浮层：无底部输入框遮挡，移动端原生拖选与边缘滚动畅通 */
-.msg-select-overlay {
+/* 全屏「自由选择文本」浮层：走浏览器主文档流原生滚动，避开移动端局部滚动容器拖选丢选区 */
+html.msg-select-open,
+html.msg-select-open body {
+	height: auto;
+	min-height: 100%;
+	overflow: visible;
+	overflow-y: auto;
+}
+html.msg-select-open #root {
 	position: fixed;
 	inset: 0;
+	visibility: hidden;
+	pointer-events: none;
+}
+.msg-select-overlay {
+	position: relative;
 	z-index: 10000;
 	display: flex;
 	flex-direction: column;
+	min-height: 100dvh;
 	background: var(--bg);
 	color: var(--text);
-	overscroll-behavior: contain;
 }
 .msg-select-header {
+	position: sticky;
+	top: 0;
+	z-index: 2;
 	display: flex;
 	align-items: center;
 	justify-content: space-between;
@@ -77,9 +92,6 @@
 }
 .msg-select-body {
 	flex: 1;
-	min-height: 0;
-	overflow-y: auto;
-	-webkit-overflow-scrolling: touch;
 	display: flex;
 	flex-direction: column;
 }

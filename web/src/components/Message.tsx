@@ -506,11 +506,18 @@ export const Message = memo(function Message({
 
 	useEffect(() => {
 		if (!selectTextOpen) return;
+		// 切换为主文档流滚动，避开 Android Chrome 在 fixed 局部滚动容器内拖选丢失选区的问题
+		document.documentElement.classList.add("msg-select-open");
+		window.scrollTo(0, 0);
 		const onKeyDown = (e: KeyboardEvent) => {
 			if (e.key === "Escape") setSelectTextOpen(false);
 		};
 		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
+		return () => {
+			window.removeEventListener("keydown", onKeyDown);
+			document.documentElement.classList.remove("msg-select-open");
+			window.scrollTo(0, 0);
+		};
 	}, [selectTextOpen]);
 
 	const copyPanel = useFloatingPanel({
