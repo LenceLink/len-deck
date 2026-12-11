@@ -325,9 +325,10 @@ export function useTopbarUpdate(
 					type="button"
 					className="dd-refresh"
 					style={updatable.length > 0 ? { flex: 1 } : undefined}
+					disabled={chat.checkingUpdatesAll}
 					onClick={() => appSend({ type: "check_updates_all", force: true })}
 				>
-					{t("updatesAllRefresh")}
+					{chat.checkingUpdatesAll ? t("checkingUpdate") : t("updatesAllRefresh")}
 				</button>
 			</div>
 		</div>

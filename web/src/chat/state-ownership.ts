@@ -42,6 +42,7 @@ export const CHAT_STATE_OWNERSHIP: Record<keyof ChatState, StateOwnershipScope> 
 	pathCompletions: "host",
 	update: "host",
 	updatesAll: "host",
+	checkingUpdatesAll: "host",
 	updatesSdk: "host",
 	globalQuestions: "host",
 	globalApprovals: "host",

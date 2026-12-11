@@ -216,6 +216,8 @@ export interface ChatState {
 		error?: string;
 	} | null;
 	updatesAll: UpdateAllItem[] | null;
+	/** 全量更新检查是否正在进行：用于禁用「重新检查全部」并给出「检查中…」回执 */
+	checkingUpdatesAll: boolean;
 	updatesSdk: { running: string; bundledInUse: boolean; newerInstalled: string | null } | null;
 	widgets: { key: string; lines: string[] }[];
 	statuses: { key: string; text: string | undefined }[];

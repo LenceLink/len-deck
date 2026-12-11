@@ -97,9 +97,9 @@ export function reduceDomainAction(state: ChatState, action: Action): ChatState 
 		case "update_status":
 			return { ...state, update: action.status };
 		case "update_status_all":
-			return { ...state, updatesAll: action.items, updatesSdk: action.piSdk ?? null };
+			return { ...state, updatesAll: action.items, updatesSdk: action.piSdk ?? null, checkingUpdatesAll: false };
 		case "updates_check_started":
-			return { ...state, updatesAll: null };
+			return { ...state, updatesAll: null, checkingUpdatesAll: true };
 		case "widgets":
 			return { ...state, widgets: action.widgets };
 		case "statuses":

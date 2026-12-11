@@ -88,6 +88,7 @@ export function useChat() {
 		pathCompletions: [],
 		update: null,
 		updatesAll: null,
+		checkingUpdatesAll: false,
 		updatesSdk: null,
 		widgets: [],
 		statuses: [],

@@ -55,6 +55,7 @@ function makeChatState(overrides: Partial<ChatState> = {}): ChatState {
 		pathCompletions: [],
 		update: null,
 		updatesAll: null,
+		checkingUpdatesAll: false,
 		updatesSdk: null,
 		widgets: [],
 		statuses: [],

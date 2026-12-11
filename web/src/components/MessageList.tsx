@@ -918,14 +918,14 @@ export function MessageList({
 							{loadingEarlier ? (
 								<span className="messages-top-pill">
 									<span className="messages-top-spinner" aria-hidden="true" />
-									<span>正在加载更早消息…</span>
+									<span>{t("messagesTopLoading")}</span>
 								</span>
 							) : hasEarlier ? (
 								<button type="button" className="messages-top-btn" onClick={() => loadEarlier()}>
-									{`加载更早消息（还有 ${earlierCount} 条）`}
+									{t("messagesTopLoadEarlier", { count: earlierCount })}
 								</button>
 							) : (
-								<span className="messages-top-reached">已到顶部</span>
+								<span className="messages-top-reached">{t("messagesTopReached")}</span>
 							)}
 						</div>
 					)}

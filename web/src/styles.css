@@ -9699,8 +9699,14 @@
 		border: 1px solid var(--border);
 		border-radius: 6px;
 		background: var(--bg-elev);
+		/* 次要按钮用次级文字色：--text-faint 过淡，视觉上像禁用 */
+		color: var(--text-dim);
 
 		white-space: nowrap;
+	}
+	/* 覆盖基类 :hover（同特异性时后者胜出，所以显式重写）；禁用态不高亮 */
+	.dd-actions .dd-refresh:hover:not(:disabled) {
+		color: var(--accent);
 	}
 	.dd-actions .dd-refresh:disabled {
 		opacity: 0.6;
