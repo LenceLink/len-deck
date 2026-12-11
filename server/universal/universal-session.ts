@@ -291,6 +291,11 @@ export class UniversalSession implements DispatchSession {
 		invocationAnchors: InvocationStreamAnchor[];
 		/** 当前是否正等待下一轮 invocation 的首块到达 */
 		awaitingInvocationAnchor: boolean;
+		/**
+		 * agy 正文块已在流中时，新插入到该正文块之前的那块思考。
+		 * 同一段思考的后续 delta 续写进它，避免每个 delta 各插一块把思考切碎；正文开始吐字即失效。
+		 */
+		pendingThinkingBlock: UiContentBlock | null;
 	} | null = null;
 	/** 跨项目切换时暂存的后台运行中轮次（key = normalizePathKey(cwd)），切回原项目时可无缝续上实时流 */
 	// 后台运行中的会话轮次表（按 conv.id 索引），支持同项目多会话及跨项目切换时保活不中断
@@ -1626,6 +1631,7 @@ export class UniversalSession implements DispatchSession {
 			planTouched: false,
 			invocationAnchors: [] as InvocationStreamAnchor[],
 			awaitingInvocationAnchor: true,
+			pendingThinkingBlock: null as UiContentBlock | null,
 		};
 		if (isBgStart) {
 			this.bgTurns.set(conv.id, turn);
@@ -1788,15 +1794,25 @@ export class UniversalSession implements DispatchSession {
 					if (lastBlock?.type === "thinking") {
 						lastBlock.thinking += delta;
 					} else if ((turnDriver.id === "agy" || turnDriver.id === "agy-acp") && lastBlock?.type === "text") {
-						const thinkingBlock: UiContentBlock = {
-							type: "thinking",
-							thinking: delta,
-						};
-						sm.content.splice(sm.content.length - 1, 0, thinkingBlock);
-						// 若当前步锚点正好指在刚到达的 text 块上，将锚点前移至新插在前面的 thinking 块
-						const latestAnchor = turn.invocationAnchors[turn.invocationAnchors.length - 1];
-						if (latestAnchor && latestAnchor.anchorBlock === lastBlock) {
-							latestAnchor.anchorBlock = thinkingBlock;
+						// 正文块已占住末尾时，思考要插在它前面；同一段思考的后续 delta 必须续写进刚插入的那块，
+						// 否则每个 delta 各插一块，一段思考被切成碎片（卡片标题只剩半个单词）。
+						// 指针仅在仍紧贴末尾正文块时生效：换了流式消息、中间插了工具/hook 块或已开始吐正文都会校验不过，
+						// 退化成原来的「新建一块」，不会把两段不同步骤的思考错并。
+						const pendingThinking = turn.pendingThinkingBlock;
+						if (pendingThinking?.type === "thinking" && sm.content.at(sm.content.length - 2) === pendingThinking) {
+							pendingThinking.thinking += delta;
+						} else {
+							const thinkingBlock: UiContentBlock = {
+								type: "thinking",
+								thinking: delta,
+							};
+							sm.content.splice(sm.content.length - 1, 0, thinkingBlock);
+							turn.pendingThinkingBlock = thinkingBlock;
+							// 若当前步锚点正好指在刚到达的 text 块上，将锚点前移至新插在前面的 thinking 块
+							const latestAnchor = turn.invocationAnchors[turn.invocationAnchors.length - 1];
+							if (latestAnchor && latestAnchor.anchorBlock === lastBlock) {
+								latestAnchor.anchorBlock = thinkingBlock;
+							}
 						}
 						if (isForeground()) {
 							this.streamingThinking = turn.streamingThinking;
@@ -1822,6 +1838,8 @@ export class UniversalSession implements DispatchSession {
 					const sm = turn.streamingMessage;
 					if (!sm) return;
 					this.recordStreamDeltaTiming(turn, conv, delta);
+					// 正文开始吐字说明上一段思考已结束：之后到达的思考必须新起一块，不能续写进它前面那块
+					turn.pendingThinkingBlock = null;
 					const lastBlock = sm.content[sm.content.length - 1];
 					if (lastBlock && lastBlock.type === "text" && !lastBlock.truncated) {
 						(lastBlock as UiTextBlock).text += delta;
