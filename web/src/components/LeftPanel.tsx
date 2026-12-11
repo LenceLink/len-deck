@@ -37,7 +37,7 @@ import { useAppField, useEngineCapabilities } from "../app-globals";
 import { useUnreadConversationKeys } from "../unread-conversations";
 import { applySashDrag } from "../panel-sash";
 import { type LpSectionKey, planLeftSections, sashPairs, withDeviceGroupSection } from "../left-sections";
-import { buildConversationRows, groupConversations, type ConvRowItem } from "../conv-groups";
+import { buildConversationRows, groupConversations, selectRowConvs, type ConvRowItem } from "../conv-groups";
 import { conversationOrder, conversationOrderScope, useConversationOrderVersion } from "../conversation-order";
 import { ProjectPicker } from "./ProjectPicker.js";
 import { createHostSlotEntry, type UiSlotEntry } from "../ui-slots";
@@ -998,7 +998,9 @@ export const LeftPanel = memo(function LeftPanel({
 				return legacyOwnsRow(c);
 			};
 			const showSubagents = showSubagentsProjects.has(pNorm);
-			const openRowConvs = orderedConvs.filter((c) => ownsRow(c) && (showSubagents || !c.isSubagent));
+			// 行归属（ownsRow）定完后再收敛一次：父行被历史行接管时提上来，父行缺失的子代理行直接丢，
+			// 否则跨目录/跨端来的子代理会退化成根行平铺在项目顶部。
+			const openRowConvs = selectRowConvs(orderedConvs, ownsRow, showSubagents);
 
 			const pRunningRows = buildConversationRows(openRowConvs, collapsedSubagents);
 

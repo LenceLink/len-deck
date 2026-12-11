@@ -62,6 +62,36 @@ export function groupConversations(
 	return groups;
 }
 
+/**
+ * 挑出「运行中对话」要渲染的行（在 buildConversationRows 之前做一次收敛）：
+ * - 子代理的父会话必须同批出行：父行被历史行接管时把它提上来，否则 buildConversationRows 认不到父，
+ *   子代理会退化成根行平铺（切到别的项目后就不折叠了）；
+ * - 父会话确实不在这批行里时，子代理行直接丢掉，不留飘在项目顶部的孤儿行；
+ * - 未开启「显示子代理」的项目照旧不渲染任何子代理行。
+ */
+export function selectRowConvs(
+	convs: ConversationSummary[],
+	ownsRow: (c: ConversationSummary) => boolean,
+	showSubagents: boolean,
+): ConversationSummary[] {
+	const parentIds = new Set<string>(
+		showSubagents ? convs.filter((c) => c.isSubagent && c.parentId).map((c) => c.parentId as string) : [],
+	);
+	// 父行被历史行接管时提上来（只提一层还不够：多级子代理要迭代到不动点，
+	// 否则中间那层父被剔除后，孙代理会重新变成孤儿根行）
+	let kept = convs.filter((c) => ownsRow(c) || parentIds.has(c.id));
+	for (;;) {
+		const ids = new Set(kept.map((c) => c.id));
+		const next = kept.filter((c) => {
+			if (!c.isSubagent) return true;
+			if (!showSubagents || !c.parentId) return false;
+			return ids.has(c.parentId);
+		});
+		if (next.length === kept.length) return next;
+		kept = next;
+	}
+}
+
 export interface ConvRowItem {
 	c: ConversationSummary;
 	depth: number;

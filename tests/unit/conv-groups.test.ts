@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildConversationRows, groupConversations } from "../../web/src/conv-groups.js";
+import { buildConversationRows, groupConversations, selectRowConvs } from "../../web/src/conv-groups.js";
 import type { ConversationSummary } from "../../web/src/types.js";
 
 const conv = (id: string, cwd: string, extra: Partial<ConversationSummary> = {}): ConversationSummary => ({
@@ -196,5 +196,54 @@ describe("buildConversationRows (issue #564 子代理树展开与折叠)", () =>
 		expect(rows).toHaveLength(2);
 		expect(rows.map((r) => r.c.id)).toEqual(["orphan1", "normal1"]);
 		expect(rows.every((r) => r.depth === 0)).toBe(true);
+	});
+});
+
+describe("selectRowConvs (子代理行必须挂在父行下)", () => {
+	const ownsAll = () => true;
+
+	it("父行被历史行接管时把它提上来，子代理仍缩进在父行下", () => {
+		const parent = conv("p", A);
+		const child = conv("s", A, { isSubagent: true, parentId: "p" });
+		// 父行不占运行中行（rowKind=history），只有子代理占
+		const rows = selectRowConvs([parent, child], (c) => c.id !== "p", true);
+		expect(rows.map((c) => c.id)).toEqual(["p", "s"]);
+
+		const tree = buildConversationRows(rows);
+		expect(tree.map((r) => [r.c.id, r.depth])).toEqual([
+			["p", 0],
+			["s", 1],
+		]);
+		expect(tree[0].hasKids).toBe(true);
+	});
+
+	it("父行完全缺失时丢掉子代理，不留孤儿根行", () => {
+		const child = conv("s", A, { isSubagent: true, parentId: "gone" });
+		const normal = conv("n", A);
+		const rows = selectRowConvs([child, normal], ownsAll, true);
+		expect(rows.map((c) => c.id)).toEqual(["n"]);
+		expect(buildConversationRows(rows).every((r) => r.depth === 0)).toBe(true);
+	});
+
+	it("没开启「显示子代理」时不渲染任何子代理行", () => {
+		const parent = conv("p", A);
+		const child = conv("s", A, { isSubagent: true, parentId: "p" });
+		const rows = selectRowConvs([parent, child], ownsAll, false);
+		expect(rows.map((c) => c.id)).toEqual(["p"]);
+	});
+
+	it("子代理没有 parentId 时不单独出行", () => {
+		const child = conv("s", A, { isSubagent: true });
+		expect(selectRowConvs([child], ownsAll, true)).toHaveLength(0);
+	});
+
+	it("多级子代理里中间父被剔除时，孙代理也一起丢掉（不留孤儿根行）", () => {
+		// 孙代理挂在子代理下，子代理的父会话已不存在
+		const sub = conv("sub", A, { isSubagent: true, parentId: "gone" });
+		const grand = conv("grand", A, { isSubagent: true, parentId: "sub" });
+		const normal = conv("n", A);
+		const rows = selectRowConvs([sub, grand, normal], ownsAll, true);
+		expect(rows.map((c) => c.id)).toEqual(["n"]);
+		expect(buildConversationRows(rows).every((r) => r.depth === 0)).toBe(true);
 	});
 });

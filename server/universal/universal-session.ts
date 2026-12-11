@@ -5242,10 +5242,90 @@ export class UniversalSession implements DispatchSession {
 		const curCwdKey = normalizePathKey(this.cwd);
 		const includedIds = new Set(convs.map((c) => c.id));
 		const externalRunning = [...this.listLocalStreamingTurns(), ...(this.listPeerStreamingTurns?.() ?? [])];
+		// 跨目录子代理必须连父会话一起下发：只带 isSubagent 不带 parentId 时，
+		// 客户端拿不到父行，只能把它当根行平铺到项目最上面（切目录后就不折叠了）。
+		const crossCwdLists = new Map<string, UniversalConversation[]>();
+		const listConvsOfCwd = (cwd: string): UniversalConversation[] => {
+			const key = normalizePathKey(cwd);
+			const cached = crossCwdLists.get(key);
+			if (cached) return cached;
+			let list: UniversalConversation[] = [];
+			try {
+				list = this.store.listConversations(cwd);
+			} catch {
+				list = [];
+			}
+			crossCwdLists.set(key, list);
+			return list;
+		};
+		/**
+		 * 按 id / driverSessionId 在指定目录里找会话：先 O(1) 直读文件，未命中再退回整目录列表。
+		 * 父 id 可能是 `agy-<uuid>`，此时真实父会话是 `uconv-*`（driverSessionId 对应），需要两条都试。
+		 */
+		const findConvInCwd = (cwd: string, rawId: string): UniversalConversation | undefined => {
+			const direct = this.store.loadConversation(cwd, rawId);
+			if (direct) return direct;
+			const driverId = rawId.startsWith("agy-") ? rawId.slice(4) : rawId;
+			return listConvsOfCwd(cwd).find(
+				(c) => c.id === rawId || (Boolean(c.driverSessionId) && c.driverSessionId === driverId),
+			);
+		};
+		/** 父会话可能不在子代理自己的 cwd（子代理允许指定 cwd）：再试当前 cwd，最后按 agy 索引反查工作区 */
+		const findParentConv = (
+			subCwd: string,
+			rawParentId: string,
+		): { conv: UniversalConversation; cwd: string } | undefined => {
+			const direct = findConvInCwd(subCwd, rawParentId);
+			if (direct) return { conv: direct, cwd: subCwd };
+			if (normalizePathKey(subCwd) !== curCwdKey) {
+				const here = findConvInCwd(this.cwd, rawParentId);
+				if (here) return { conv: here, cwd: this.cwd };
+			}
+			if (!rawParentId.startsWith("agy-")) return undefined;
+			for (const ws of findAgyConversationWorkspaces(rawParentId.slice(4))) {
+				if (!ws || !existsSync(ws) || normalizePathKey(ws) === normalizePathKey(subCwd)) continue;
+				const found = findConvInCwd(ws, rawParentId);
+				if (found) return { conv: found, cwd: ws };
+			}
+			return undefined;
+		};
+		const pushCrossCwdConv = (conv: UniversalConversation, cwd: string, streaming: boolean): void => {
+			const savedTitle = this.stateStore?.getSessionTitle(cwd, conv.id);
+			const title = savedTitle && !UniversalSession.isDefaultTitle(savedTitle) ? savedTitle : conv.title;
+			convs.push({
+				id: conv.id,
+				title,
+				cwd,
+				messageCount: conv.messages.length,
+				isStreaming: streaming,
+				isSubagent: Boolean(conv.isSubagent),
+				pinned: Boolean(conv.pinned),
+				sessionId: conv.id,
+				modified: conv.updatedAt,
+				// 与同 cwd 分支一致：父节点因为有子代理而强制自占一行（forceOpen）
+				rowKind: conversationRowKind({ forceOpen: true }),
+				...(conv.isEphemeral ? { isEphemeral: true as const } : {}),
+				...(conv.subagentType ? { agentPreset: conv.subagentType } : {}),
+				...(conv.subagentError ? { error: conv.subagentError } : {}),
+			});
+		};
 		for (const item of externalRunning) {
 			if (!item?.conv?.id || !item.cwd) continue;
 			if (normalizePathKey(item.cwd) === curCwdKey) continue;
 			if (includedIds.has(item.conv.id)) continue;
+			let parentId: string | undefined;
+			if (item.conv.isSubagent) {
+				const rawParentId = (item.conv.subagentParentId ?? "").trim();
+				// 父会话定位不到（父文件被删/索引失效）→ 宁可不出这一行，也不留一条飘在项目顶部的孤儿行
+				const parent = rawParentId ? findParentConv(item.cwd, rawParentId) : undefined;
+				if (!parent) continue;
+				if (!includedIds.has(parent.conv.id)) {
+					includedIds.add(parent.conv.id);
+					// 父会话行按它自己的 cwd 下发：客户端按父会话的项目分组，子代理会跟着挂过去
+					pushCrossCwdConv(parent.conv, parent.cwd, this.isConvStreamingLocal(parent.conv.id));
+				}
+				parentId = parent.conv.id;
+			}
 			includedIds.add(item.conv.id);
 			const savedTitle = this.stateStore?.getSessionTitle(item.cwd, item.conv.id);
 			const title = savedTitle && !UniversalSession.isDefaultTitle(savedTitle) ? savedTitle : item.conv.title;
@@ -5260,6 +5340,7 @@ export class UniversalSession implements DispatchSession {
 				sessionId: item.conv.id,
 				modified: item.conv.updatedAt,
 				rowKind: "open",
+				...(parentId ? { parentId } : {}),
 				...(item.conv.isEphemeral ? { isEphemeral: true as const } : {}),
 				...(item.conv.subagentType ? { agentPreset: item.conv.subagentType } : {}),
 				...(item.conv.subagentError ? { error: item.conv.subagentError } : {}),

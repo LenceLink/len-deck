@@ -105,4 +105,93 @@ describe("universal engine session list identity", () => {
 		expect(open?.sessionId).toBe(row.sessionId);
 		session.dispose();
 	});
+
+	/**
+	 * 跨目录子代理必须连父会话一起下发：只带 isSubagent 不带 parentId 时，
+	 * 客户端拿不到父行，只能把它当根行平铺在项目顶部（切目录后就不折叠了）。
+	 */
+	it("跨目录子代理下发时带上父会话行与 parentId（agy-<uuid> 父 id 也能映射）", async () => {
+		const cwd = join(dir, "current");
+		const other = join(dir, "other");
+		mkdirSync(cwd);
+		mkdirSync(other);
+		const store = new UniversalSessionStore(join(dir, "data"));
+		// 父会话在别的目录里，落盘后靠 driverSessionId 与 agy 的 uuid 对上
+		await store.saveConversation(other, {
+			id: "uconv-parent",
+			title: "父会话",
+			createdAt: 1,
+			updatedAt: 2,
+			messages: [],
+			driverSessionId: "uuid-parent",
+		});
+		await store.saveConversation(other, {
+			id: "subconv-child",
+			title: "子代理",
+			createdAt: 3,
+			updatedAt: 4,
+			messages: [],
+			isSubagent: true,
+			subagentType: "research",
+			subagentParentId: "agy-uuid-parent",
+		});
+		const childConv = store.loadConversation(other, "subconv-child")!;
+		const sent: ServerMessage[] = [];
+		const session = new UniversalSession({
+			clientId: "cross-cwd",
+			cwd,
+			agentDir: join(dir, "agent"),
+			send: (m) => sent.push(m),
+			store,
+			driver: new MockAgentDriver(cwd),
+			// 模拟「同引擎另一个连接在别的目录里跑子代理」
+			listPeerStreamingTurns: () => [{ cwd: other, conv: childConv }],
+		});
+		try {
+			await session.refreshSessions();
+			const push = sent.find((m): m is Extract<ServerMessage, { type: "conversations" }> => m.type === "conversations");
+			expect(push).toBeTruthy();
+			const parent = push!.conversations.find((c) => c.id === "uconv-parent");
+			const child = push!.conversations.find((c) => c.id === "subconv-child");
+			expect(parent).toMatchObject({ cwd: other, rowKind: "open", isSubagent: false });
+			expect(child).toMatchObject({ cwd: other, isSubagent: true, parentId: "uconv-parent" });
+		} finally {
+			session.dispose();
+		}
+	});
+
+	it("父会话找不到时不单独下发子代理行，避免孤儿根行", async () => {
+		const cwd = join(dir, "current");
+		const other = join(dir, "other");
+		mkdirSync(cwd);
+		mkdirSync(other);
+		const store = new UniversalSessionStore(join(dir, "data"));
+		await store.saveConversation(other, {
+			id: "subconv-orphan",
+			title: "孤儿",
+			createdAt: 1,
+			updatedAt: 2,
+			messages: [],
+			isSubagent: true,
+			subagentParentId: "uconv-gone",
+		});
+		const orphanConv = store.loadConversation(other, "subconv-orphan")!;
+		const sent: ServerMessage[] = [];
+		const session = new UniversalSession({
+			clientId: "cross-cwd-orphan",
+			cwd,
+			agentDir: join(dir, "agent"),
+			send: (m) => sent.push(m),
+			store,
+			driver: new MockAgentDriver(cwd),
+			listPeerStreamingTurns: () => [{ cwd: other, conv: orphanConv }],
+		});
+		try {
+			await session.refreshSessions();
+			const push = sent.find((m): m is Extract<ServerMessage, { type: "conversations" }> => m.type === "conversations");
+			expect(push!.conversations.some((c) => c.id === "subconv-orphan")).toBe(false);
+		} finally {
+			session.dispose();
+		}
+	});
 });
