@@ -37,6 +37,29 @@ function entryKey(engine: EngineId, pathOrId: string): string {
 	return `${engine}:${normalizeSessionKey(pathOrId) || pathOrId}`;
 }
 
+/**
+ * 按会话身份折叠跨引擎重复条目。
+ *
+ * agy / agy-acp / agy-quick 共用同一份会话目录（storageEngine 都是 `agy`），每个引擎的 store
+ * 都会把同一批 `agy-*` 原生会话列一遍，索引里因此存在多条同 id、不同 engine 的条目。
+ * 折叠时优先保留 `preferEngine`（调用方当前活动引擎）那条，其余保持先入顺序。
+ */
+function collapseBySessionIdentity(entries: UnifiedSessionEntry[], preferEngine: EngineId): UnifiedSessionEntry[] {
+	const out: UnifiedSessionEntry[] = [];
+	const indexByKey = new Map<string, number>();
+	for (const entry of entries) {
+		const key = normalizeSessionKey(entry.sessionId || entry.path) || entry.path;
+		const hit = indexByKey.get(key);
+		if (hit === undefined) {
+			indexByKey.set(key, out.length);
+			out.push(entry);
+			continue;
+		}
+		if (entry.engine === preferEngine && out[hit].engine !== preferEngine) out[hit] = entry;
+	}
+	return out;
+}
+
 /** 条目 → 会话身份实体（`path` 可能本身就是会话 id，匹配时与 sessionId 同等对待）。 */
 function entryIdentity(entry: UnifiedSessionEntry): SessionIdentityEntity {
 	return { sessionId: entry.sessionId, path: entry.path };
@@ -277,13 +300,25 @@ export class UnifiedSessionIndex {
 		else if (changed) this.schedulePersist();
 	}
 
-	listSessions(cwd: string, limit?: number): { sessions: SessionSummary[]; hasMore: boolean; total?: number } {
+	/**
+	 * 列出某项目的会话。
+	 *
+	 * `preferEngine` 用于折叠「同一物理会话被多个共用会话目录的引擎重复索引」的条目：
+	 * 不折叠时客户端按会话身份去重会保留先入条目，行上的 `engine` 可能落在兄弟引擎上，
+	 * 导致「当前」徽标判定（`s.engine === 当前引擎`）永远不成立，点击还会多触发一次跨引擎切换。
+	 */
+	listSessions(
+		cwd: string,
+		limit?: number,
+		preferEngine?: EngineId,
+	): { sessions: SessionSummary[]; hasMore: boolean; total?: number } {
 		const cwdKey = normalizePathKey(cwd);
 		if (!cwdKey) return { sessions: [], hasMore: false };
-		const matched: UnifiedSessionEntry[] = [];
+		const all: UnifiedSessionEntry[] = [];
 		for (const entry of this.entries.values()) {
-			if (entry.cwdKey === cwdKey) matched.push(entry);
+			if (entry.cwdKey === cwdKey) all.push(entry);
 		}
+		const matched = preferEngine ? collapseBySessionIdentity(all, preferEngine) : all;
 		matched.sort((a, b) => {
 			if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
 			return (b.modified ?? 0) - (a.modified ?? 0);
@@ -298,7 +333,8 @@ export class UnifiedSessionIndex {
 		// 总数只从“拥有会话目录”的引擎取：pi 读的就是磁盘会话目录，agy/agy-acp/agy-quick 共用同一批
 		// 文件（各自的 total 只是自己的子集），claude/codex/dsh 是各自格式的额外会话。
 		// 多引擎项目里没有任何引擎能给出跨引擎总数，所以：有 pi 就用 pi，单引擎就用它自己，否则不给。
-		const enginesHere = new Set(matched.map((entry) => entry.engine));
+		// 总数只看折叠前的全量条目：折叠会按活动引擎收敛 engine 标签，用它算会把兄弟引擎的 total 丢掉。
+		const enginesHere = new Set(all.map((entry) => entry.engine));
 		const piTotal = this.totalByEngineCwd.get(`pi:${cwdKey}`);
 		const onlyEngine = enginesHere.size === 1 ? [...enginesHere][0] : undefined;
 		const total =

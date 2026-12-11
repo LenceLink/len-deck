@@ -991,4 +991,40 @@ describe("UnifiedSessionIndex", () => {
 		registry.reportClientEngine("client-1", "pi", [stopped]);
 		expect(idx.listUnreadKeys()).toEqual(["/pi/bg.jsonl", "sid-bg"]);
 	});
+
+	it("同一原生 agy 会话被多个引擎重复索引时，对外只保留一条且优先活动引擎", () => {
+		const idx = new UnifiedSessionIndex(dir);
+		// agy / agy-acp / agy-quick 共用同一会话目录，三者都会列出同一份 `agy-*` 原生会话
+		const native = {
+			path: "agy-dup-1",
+			sessionId: "agy-dup-1",
+			cwd: "/proj/native",
+			firstMessage: "native agy",
+			modified: 100,
+			messageCount: 578,
+		};
+		idx.syncEngineSessions("agy", "/proj/native", [native]);
+		idx.syncEngineSessions("agy-acp", "/proj/native", [native]);
+		idx.syncEngineSessions("agy-quick", "/proj/native", [native]);
+
+		// 不传活动引擎：保持旧行为（各引擎条目原样返回，由调用方自行决定）
+		expect(idx.listSessions("/proj/native").sessions.map((s) => s.engine)).toEqual(["agy", "agy-acp", "agy-quick"]);
+
+		// 传活动引擎：折叠成一条，且 engine 落在活动引擎上（否则客户端「当前」徽标永远不亮）
+		const preferred = idx.listSessions("/proj/native", undefined, "agy-acp");
+		expect(preferred.sessions).toHaveLength(1);
+		expect(preferred.sessions[0].engine).toBe("agy-acp");
+
+		// 活动引擎自己没有该条目时，保留先入条目，不能把会话弄丢
+		const fallback = idx.listSessions("/proj/native", undefined, "pi");
+		expect(fallback.sessions).toHaveLength(1);
+		expect(fallback.sessions[0].engine).toBe("agy");
+
+		// 不同会话（不同身份）不会被误折叠
+		idx.syncEngineSessions("agy-acp", "/proj/native", [
+			native,
+			{ ...native, path: "agy-dup-2", sessionId: "agy-dup-2" },
+		]);
+		expect(idx.listSessions("/proj/native", undefined, "agy-acp").sessions).toHaveLength(2);
+	});
 });

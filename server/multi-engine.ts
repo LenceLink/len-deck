@@ -546,7 +546,11 @@ export class MultiEngineBroker {
 
 	private emitMergedSessions(cwdKey: string, cwd?: string): void {
 		const target = cwd ?? cwdKey;
-		const indexed = target ? this.sessionIndex.listSessions(target) : { sessions: [], hasMore: false };
+		// 折叠跨引擎重复条目并优先当前活动引擎：行上的 engine 必须与客户端引擎一致，
+		// 否则「当前」徽标永远不亮，点击还会触发一次不必要的跨引擎切换。
+		const indexed = target
+			? this.sessionIndex.listSessions(target, undefined, this.activeEngine)
+			: { sessions: [], hasMore: false };
 		for (const s of indexed.sessions) {
 			if (!s.engine) continue;
 			const pathKey = normalizePathKey(s.path);
@@ -943,7 +947,7 @@ export class MultiEngineBroker {
 			const refreshOpts = msg.force ? { force: true } : undefined;
 			if (!msg.force && targetCwd) {
 				// 与 emitMergedSessions 保持一致，不按 msg.limit 截断缓存快推，避免先缩后涨的列表跳动
-				const indexed = this.sessionIndex.listSessions(targetCwd);
+				const indexed = this.sessionIndex.listSessions(targetCwd, undefined, this.activeEngine);
 				if (indexed.sessions.length > 0) {
 					this.options.send({
 						type: "sessions",
