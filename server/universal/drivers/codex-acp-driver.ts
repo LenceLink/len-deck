@@ -14,6 +14,7 @@ import {
 	resolveModelProtocol,
 	resolveProviderCredential,
 } from "../../model-resolver.js";
+import { assertModelProviderEnabled } from "../../model-provider-guard.js";
 import { startModelRewriteProxy, type ModelRewriteProxy } from "../acp/model-rewrite-proxy.js";
 import { CodexDriver, type CodexDriverOptions } from "./codex.js";
 
@@ -131,6 +132,8 @@ export class CodexAcpDriver extends AcpAgentDriver {
 		const providerId = this.model.slice(0, slash);
 		const targetModel = this.model.slice(slash + 1);
 		if (!providerId || providerId === "codex") return null;
+		// 已关闭服务商的模型一律不许连出去：Codex ACP 靠这里的凭据启动。
+		assertModelProviderEnabled(providerId, this.options.agentDir);
 		const cred = this.options.agentDir ? resolveProviderCredential(this.options.agentDir, providerId) : { providerId };
 		const providerRow = this.options.agentDir ? readModelsJson(this.options.agentDir).providers[providerId] : undefined;
 		const api = typeof providerRow?.api === "string" ? providerRow.api : undefined;

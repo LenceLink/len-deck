@@ -6,6 +6,7 @@ import type { QuickAskMessage, QuickAskStreamEvent } from "./protocol.js";
 import { isQuickAskModel, normalizeQuickAskSettings, type QuickAskSettings } from "./quick-ask-settings.js";
 import { modelSessionId } from "./model-session.js";
 import { filterEnabledModels, isProviderDisabled } from "./model-resolver.js";
+import { wrapModelRuntimeWithProviderGuard } from "./model-provider-guard.js";
 import {
 	MAX_QUICK_ASK_ATTACHMENTS,
 	MAX_QUICK_ASK_TOTAL_IMAGE_BYTES,
@@ -428,10 +429,13 @@ export function registerQuickAskRoutes(app: Express, deps: Dependencies): void {
 	});
 }
 
-export function createQuickAskRuntime(agentDir: string, signal?: AbortSignal): Promise<ModelRuntime> {
-	return ModelRuntime.create({
+export async function createQuickAskRuntime(agentDir: string, signal?: AbortSignal): Promise<ModelRuntime> {
+	const runtime = await ModelRuntime.create({
 		authPath: join(agentDir, "auth.json"),
 		modelsPath: join(agentDir, "models.json"),
 		signal,
 	});
+	// 已关闭服务商的模型一律不许连出去（随手问也走真实请求）。
+	wrapModelRuntimeWithProviderGuard(runtime, agentDir);
+	return runtime;
 }

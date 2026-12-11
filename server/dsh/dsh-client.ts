@@ -5,7 +5,12 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bilingual } from "../i18n.js";
-import { resolveProviderCredential, listCustomModelsFromConfig, isModelProtocolSupportedByEngine } from "../model-resolver.js";
+import {
+	resolveProviderCredential,
+	listCustomModelsFromConfig,
+	isModelProtocolSupportedByEngine,
+} from "../model-resolver.js";
+import { assertModelProviderEnabled } from "../model-provider-guard.js";
 import { sleep } from "../async-utils.js";
 import { spawnChildPiped, type SpawnedChild } from "../spawn-child.js";
 
@@ -226,6 +231,9 @@ export class DshRuntime {
 		if (!activeProvider) {
 			activeProvider = "deepseek";
 		}
+
+		// 已关闭服务商的模型一律不许连出去：DSH 运行时靠这里的凭据启动。
+		assertModelProviderEnabled(activeProvider, this.agentDir);
 
 		const cred = resolveProviderCredential(this.agentDir, activeProvider);
 		const deepseekKey = loadDeepSeekKey(this.agentDir);

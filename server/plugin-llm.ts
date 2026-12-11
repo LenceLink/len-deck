@@ -6,6 +6,7 @@ import {
 	SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import { parseModelSpec } from "./attachments.js";
+import { wrapModelRuntimeWithProviderGuard } from "./model-provider-guard.js";
 import { runTurn } from "./session-turns.js";
 
 export interface PluginLlmRequest {
@@ -133,6 +134,8 @@ export async function completeWithIsolatedSession(env: PluginLlmEnv, req: Plugin
 				authPath: join(env.agentDir, "auth.json"),
 				modelsPath: join(env.agentDir, "models.json"),
 			});
+			// 已关闭服务商的模型一律不许连出去（插件 llm.complete 也是真实请求）。
+			wrapModelRuntimeWithProviderGuard(modelRuntime, env.agentDir);
 			if (stopped) return stopped;
 			const services = await createAgentSessionServices({
 				cwd: env.cwd,

@@ -15,6 +15,7 @@ import {
 	anthropicBaseUrlFromOpenAi,
 	resolveModelProtocol,
 } from "../../model-resolver.js";
+import { assertModelProviderEnabled } from "../../model-provider-guard.js";
 import { discoverDiskSkills } from "../../skill-discovery.js";
 import { decodeInlineImage, describeCliAttachment } from "../../domains/attachments.js";
 import { collectEnabledMcpServers, toClaudeMcpConfig } from "../engine-mcp.js";
@@ -758,6 +759,8 @@ export class ClaudeCodeDriver extends BaseAgentDriver {
 		};
 
 		if (!isOfficial && targetProvider) {
+			// 已关闭服务商的模型一律不许连出去：这里就是 Claude Code 的启动凭据出口。
+			assertModelProviderEnabled(targetProvider, this.agentDir);
 			const cred = this.agentDir
 				? resolveProviderCredential(this.agentDir, targetProvider)
 				: { providerId: targetProvider };

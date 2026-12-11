@@ -11,6 +11,7 @@ import {
 	resolveModelProtocol,
 } from "../model-resolver.js";
 import { loadDurablePeerModule } from "./durable-loader.js";
+import { wrapModelRuntimeWithProviderGuard } from "../model-provider-guard.js";
 import { calculateSupportedThinkingLevels } from "../domains/thinking-levels.js";
 export { calculateSupportedThinkingLevels };
 
@@ -307,6 +308,8 @@ export async function setupDurableModels(agentDir?: string): Promise<any> {
 		}
 	} catch {}
 
+	// 已关闭服务商的模型一律不许连出去：pi-durable 直接用这个 models 容器发请求。
+	wrapModelRuntimeWithProviderGuard(models, agentDir);
 	return models;
 }
 

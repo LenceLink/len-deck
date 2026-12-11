@@ -10,6 +10,7 @@ import {
 	type AgentSession,
 } from "@earendil-works/pi-coding-agent";
 import type { GoalHistoryEntry, GoalStatus, PlanState, PlanStep, ServerMessage } from "./protocol.js";
+import { wrapModelRuntimeWithProviderGuard } from "./model-provider-guard.js";
 import { promptSession } from "./session-turns.js";
 import type { ClientStateStore } from "./client-state.js";
 import { getServerString, pick, type ServerLang } from "./i18n.js";
@@ -871,16 +872,19 @@ export class GoalService {
 		let srvSession: AgentSession | undefined;
 		try {
 			const wmSpec = opts?.wizardModel ? parseModelSpec(opts.wizardModel) : null;
+			const wizardRuntime = await ModelRuntime.create({
+				authPath: join(this.host.agentDir, "auth.json"),
+				modelsPath: join(this.host.agentDir, "models.json"),
+			});
+			// 已关闭服务商的模型一律不许连出去（目标问卷同样走真实请求）。
+			wrapModelRuntimeWithProviderGuard(wizardRuntime, this.host.agentDir);
 			const services = await createAgentSessionServices({
 				cwd: wizardConversation.cwd,
 				agentDir: this.host.agentDir,
 				resourceLoaderOptions: {
 					skillsOverride: (res) => ({ ...res, skills: [] }),
 				},
-				modelRuntime: await ModelRuntime.create({
-					authPath: join(this.host.agentDir, "auth.json"),
-					modelsPath: join(this.host.agentDir, "models.json"),
-				}),
+				modelRuntime: wizardRuntime,
 			});
 
 			let model;

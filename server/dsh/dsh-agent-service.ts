@@ -121,11 +121,13 @@ import { launchOrigin, toServiceInfo } from "../launch-origin.js";
 import { DshRuntime, loadDeepSeekKey, type DshAgentPreset } from "./dsh-client.js";
 import {
 	filterEnabledModels,
+	isProviderDisabled,
 	resolveProviderCredential,
 	listCustomModelsFromConfig,
 	isModelProtocolSupportedByEngine,
 } from "../model-resolver.js";
 import { loadDshMarketData } from "./dsh-market-service.js";
+import { ProviderDisabledError } from "../model-provider-guard.js";
 import { formatTextQuote, readTextQuote, messageTextWithQuotes } from "../text-quote.js";
 import { writeAtomic } from "../atomic-file.js";
 import { zstdCompressSync } from "node:zlib";
@@ -621,6 +623,11 @@ export class DshClientSession {
 		void cs.startWithRetry().catch((err) => {
 			console.error(`[dsh] runtime.start 失败 (client=${clientId}): ${(err as Error).message}`);
 			const errMsg = (err as Error).message || "";
+			// 已关闭的服务商：原文就是给人看的双语说明，不要再加「检查 API key」这种误导提示。
+			if (err instanceof ProviderDisabledError) {
+				cs.pendingNotices.push({ type: "notice", level: "error", text: errMsg, textEn: errMsg });
+				return;
+			}
 			const isDepOrRuntimeIssue =
 				/找不到 DSH 运行时树|版本族不匹配|version mismatch|dsh-base|typert|codec|launcher|spawn|node_modules|not found|exit.*code/i.test(
 					errMsg,
@@ -657,6 +664,8 @@ export class DshClientSession {
 				return;
 			} catch (err) {
 				lastErr = err;
+				// 已关闭的服务商重试多少次都不会通：直接上报，不让用户白等 13s。
+				if (err instanceof ProviderDisabledError) throw err;
 				if (i === delays.length) break;
 				await sleep(delays[i]!);
 			}
@@ -3685,6 +3694,17 @@ export class DshClientSession {
 		}
 
 		if (bareModelId === this.model && targetProvider === this.modelProvider) return;
+
+		// 已关闭服务商不许切过去：这里提前报错，不等启动运行时才炸。
+		if (isProviderDisabled(targetProvider, this.agentDir)) {
+			this.emit({
+				type: "notice",
+				level: "error",
+				text: `服务商「${targetProvider}」已在模型设置中关闭，无法切换到它的模型。请先重新启用该服务商。`,
+				textEn: `Provider "${targetProvider}" is disabled in Model Settings, so its models cannot be selected. Re-enable it first.`,
+			});
+			return;
+		}
 
 		const cred = resolveProviderCredential(this.agentDir, targetProvider);
 		if (targetProvider !== "deepseek" && !cred.apiKey && !process.env.DEEPSEEK_API_KEY) {

@@ -43,6 +43,7 @@ import {
 import { loadTurnDiffs, saveTurnDiffs, upsertTurnDiff } from "./domains/turn-diff-store.js";
 import type { McpEngineId, UiTurnDiff } from "./protocol.js";
 import { assertProviderEnabled, filterEnabledModels, isProviderDisabled, readModelsJson } from "./model-resolver.js";
+import { wrapModelRuntimeWithProviderGuard } from "./model-provider-guard.js";
 import { computeConversationCostBreakdown } from "./domains/model-pricing.js";
 
 import {
@@ -4523,6 +4524,9 @@ export class ClientSession {
 		if (opened.repair) {
 			for (const n of cs.transcriptRepairNotices(opened.repair)) cs.pendingNotices.push(n);
 		}
+		// 已关闭服务商的模型一律不许连出去（含旧会话沿用下来的模型）：
+		// SDK 与引擎 CLI 都不认 models.json 的 enabled，只有这里能拦住真实请求。
+		wrapModelRuntimeWithProviderGuard(runtime.services.modelRuntime, agentDir);
 		cs.sharedModelRuntime = runtime.services.modelRuntime;
 		const conv = cs.makeConversation(runtime, conversationId, terminals);
 		conv.cwd = cwd;
@@ -5060,6 +5064,7 @@ export class ClientSession {
 
 				await botExecution?.assertWorkspace(effectiveCwd);
 				wrapPiModelRuntimeWithBili(services.modelRuntime);
+				wrapModelRuntimeWithProviderGuard(services.modelRuntime, this.agentDir);
 				const created = await createAgentSessionFromServices({
 					services,
 					sessionManager,

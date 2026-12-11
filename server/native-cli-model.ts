@@ -5,6 +5,7 @@ import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { writeAtomicSync } from "./atomic-file.js";
 import type { NativeCliConfig } from "./protocol.js";
 import { anthropicBaseUrlFromOpenAi, isLoopbackGatewayUrl, isProtocolSupportedByEngine } from "./model-resolver.js";
+import { agentDirOfModelRuntime, assertModelProviderEnabled } from "./model-provider-guard.js";
 
 export interface NativeCliModelConnection {
 	baseUrl: string;
@@ -38,6 +39,8 @@ export async function resolveNativeCliModelConnection(
 	runtime: ModelRuntime | undefined,
 ): Promise<NativeCliModelConnection | undefined> {
 	if (!runtime || !config.model || (config.preset !== "claude" && config.preset !== "codex")) return undefined;
+	// 已关闭服务商的模型一律不许连出去：继承给 CLI 的模型也算一次真实连接。
+	assertModelProviderEnabled(config.model.provider, agentDirOfModelRuntime(runtime));
 	const model = runtime.getModel(config.model.provider, config.model.id);
 	if (!model) throw new Error(`Inherited CLI model is unavailable: ${config.model.provider}/${config.model.id}`);
 	const usingOAuth = runtime.isUsingOAuth(model.provider);

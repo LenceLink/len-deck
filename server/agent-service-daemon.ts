@@ -17,6 +17,7 @@ import { getMaxOpenConversations } from "./agent-formatters.js";
 import { collectSubagentDescendantIds } from "./subagents.js";
 import { conversationIdentity } from "./conversation-identity.js";
 import { filterEnabledModels } from "./model-resolver.js";
+import { wrapModelRuntimeWithProviderGuard } from "./model-provider-guard.js";
 import type { ToolGuardHook } from "./tool-guards.js";
 import type {
 	ServerMessage,
@@ -343,10 +344,16 @@ export class AgentService implements EngineService {
 			this.groupRouterModelRuntime = ModelRuntime.create({
 				authPath: join(agentDir, "auth.json"),
 				modelsPath: join(agentDir, "models.json"),
-			}).catch((error) => {
-				this.groupRouterModelRuntime = undefined;
-				throw error;
-			});
+			})
+				.then((runtime) => {
+					// 已关闭服务商的模型一律不许连出去（群组路由也是真实请求）。
+					wrapModelRuntimeWithProviderGuard(runtime, agentDir);
+					return runtime;
+				})
+				.catch((error) => {
+					this.groupRouterModelRuntime = undefined;
+					throw error;
+				});
 		}
 		const runtime = await this.groupRouterModelRuntime;
 		signal.throwIfAborted();
