@@ -227,3 +227,41 @@ it("工作小窗翻看后流式结束时保持同一 DOM 节点不卸载重挂�
 	expect(workScrollAfter, "小窗 DOM 节点不应在流式结束瞬间经历卸载重挂").toBe(workScrollBefore);
 	expect(workScrollAfter!.scrollTop, "小窗内部滚动位置不应因重挂而归零").toBe(180);
 });
+
+it("未翻看小窗时流式结束收起也不卸载 DOM，只加折叠类让高度过渡塌陷", () => {
+	const userMsg = {
+		id: "u4",
+		role: "user",
+		content: [{ type: "text", text: "检查更新" }],
+		timestamp: 1000,
+	} as unknown as UiMessage;
+	const assistantToolCall = {
+		id: "a4-work",
+		role: "assistant",
+		content: [
+			{ type: "thinking", thinking: "分析历史提交" },
+			{ type: "toolCall", id: "tc4", name: "bash", arguments: { command: "git log -n 5" } },
+		],
+		timestamp: 1100,
+	} as unknown as UiMessage;
+	const assistantFinal = {
+		id: "a4-final",
+		role: "assistant",
+		content: [{ type: "text", text: "结论：本次无需更新。" }],
+		timestamp: 1200,
+	} as unknown as UiMessage;
+
+	renderList([userMsg, assistantToolCall, assistantFinal], true);
+	const workScrollBefore = container.querySelector<HTMLElement>(".work-cluster-scroll");
+	expect(workScrollBefore).not.toBeNull();
+	expect(workScrollBefore!.classList.contains("is-collapsed")).toBe(false);
+
+	// 用户只滚动外层正文、没在小窗内翻看：流式结束应收起，但保留同一 DOM 节点走高度过渡，
+	// 否则 320px 工作区瞬间塌陷会让外层滚动锚定把小窗头部拽进视野后立刻消失
+	renderList([userMsg, assistantToolCall, assistantFinal], false);
+
+	const workScrollAfter = container.querySelector<HTMLElement>(".work-cluster-scroll");
+	expect(workScrollAfter, "收起后小窗滚动区不应被卸载").toBe(workScrollBefore);
+	expect(workScrollAfter!.classList.contains("is-collapsed"), "收起后应加折叠类触发高度过渡").toBe(true);
+	expect(workScrollAfter!.getAttribute("aria-hidden")).toBe("true");
+});

@@ -29438,6 +29438,30 @@
 	flex-direction: column;
 	gap: 4px;
 	min-width: 0;
+	/* 展开/收起走高度过渡：流式结束时若直接卸载，320px 工作区瞬间塌陷会让外层滚动锚定
+	   把小窗头部拽进视野后立刻消失（观感是"小窗突然出现又瞬间消失"） */
+	transition:
+		max-height 0.18s ease,
+		opacity 0.18s ease,
+		padding-block 0.18s ease,
+		border-block-width 0.18s ease,
+		visibility 0s linear;
+}
+/* 折叠态：保留 DOM（内层滚动位置不丢），高度收成 0，等过渡结束再隐藏 */
+.work-cluster-scroll.is-collapsed {
+	max-height: 0;
+	opacity: 0;
+	padding-block: 0;
+	border-block-width: 0;
+	overflow: hidden;
+	visibility: hidden;
+	pointer-events: none;
+	transition:
+		max-height 0.18s ease,
+		opacity 0.18s ease,
+		padding-block 0.18s ease,
+		border-block-width 0.18s ease,
+		visibility 0s linear 0.18s;
 }
 .work-cluster-scroll .msg {
 	padding: 0;

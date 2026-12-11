@@ -117,6 +117,11 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 	const hasWork = split.work.length > 0;
 	const expanded = Boolean(effectiveManualOpen !== null ? effectiveManualOpen : isWorking || forceOpen || searchActive);
 
+	// 展开过的轮次在收起后仍保留 DOM：直接卸载会让 320px 工作区瞬间塌陷，
+	// 外层滚动锚定把小窗头部拽进视野后又立刻消失（流式结束时的"闪现"）
+	const mountedOnceRef = useRef(expanded);
+	if (expanded) mountedOnceRef.current = true;
+
 	const workScrollRef = useRef<HTMLDivElement>(null);
 	const stickWorkBottomRef = useRef(true);
 	const workAwayRef = useRef(false);
@@ -526,10 +531,12 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 					})(),
 					document.body,
 				)}
-			{hasWork && expanded && (
+			{hasWork && mountedOnceRef.current && (
 				<div
-					className="work-cluster-scroll"
+					className={`work-cluster-scroll${expanded ? "" : " is-collapsed"}`}
 					ref={workScrollRef}
+					aria-hidden={!expanded}
+					inert={!expanded}
 					onScroll={handleWorkScroll}
 					onTouchStart={handleWorkTouchStart}
 					onTouchMove={handleWorkTouchMove}
