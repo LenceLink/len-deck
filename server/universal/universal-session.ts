@@ -398,6 +398,12 @@ export class UniversalSession implements DispatchSession {
 	private agyBgPollTicks = 0;
 	private agyBgPollLastCount = 0;
 	private agyBgPollSeenActive = false;
+	/**
+	 * 是否需要扫描 transcript 发现新的 agy 后台任务。
+	 * 初始为 true（启动后首次扫描恢复重启前仍在跑的任务行）；每个工具事件重新置位，扫描完成后清除，
+	 * 避免纯文本流式吐字期间每次 bg.push() 都重扫整份 transcript（单份 1MB 约 12ms 同步阻塞）。
+	 */
+	private agyBgScanWanted = true;
 	private emittedMessages: UiMessage[] | null = null;
 	private emittedRev = 0;
 	private emittedConvId: string | null = null;
@@ -1952,6 +1958,8 @@ export class UniversalSession implements DispatchSession {
 					}
 				},
 				onToolStart: (callId: string, toolName: string, args: Record<string, unknown>) => {
+					// 任何工具事件都可能产生后台任务行，标记需要重扫 transcript
+					this.agyBgScanWanted = true;
 					const sm = turn.streamingMessage;
 					if (!sm) return;
 					recordToolPreEdit(turn.turnDiffCapture, toolName, args);
@@ -2128,6 +2136,8 @@ export class UniversalSession implements DispatchSession {
 					this.broadcastPeerDelta?.(turn.cwd, conv.id, deltaMsg);
 				},
 				onToolEnd: (callId: string, result: { output?: string; error?: string }) => {
+					// 工具结果里可能携带后台任务 id / 结束标记，标记需要重扫 transcript
+					this.agyBgScanWanted = true;
 					turn.inToolWait = false;
 					if (conv.turnTiming) {
 						conv.turnTiming.inToolWait = false;
@@ -5973,13 +5983,19 @@ export class UniversalSession implements DispatchSession {
 		}
 
 		// 扫描当前会话及本客户端内仍在流式运行的所有会话 transcript，防止切走后漏报
+		// 增量发现守卫：没有已知后台任务、且本轮没有任何工具事件时跳过 transcript 扫描。
+		// agyBgScanWanted 初始为 true（启动后首次扫描恢复仍在跑的任务行），每个工具事件重新置位，
+		// 纯文本流式吐字期间不再反复重扫整份 transcript。
 		const targetConvs = new Map<string, UniversalConversation>();
-		if (conv && sid) targetConvs.set(sid, conv);
-		for (const c of this.conversations.values()) {
-			if (!c.driverSessionId) continue;
-			if (c.id === this.activeConvId || this.isConvStreamingLocal(c.id)) {
-				targetConvs.set(c.driverSessionId, c);
+		if (this.agyBgTasks.size > 0 || this.agyBgScanWanted) {
+			if (conv && sid) targetConvs.set(sid, conv);
+			for (const c of this.conversations.values()) {
+				if (!c.driverSessionId) continue;
+				if (c.id === this.activeConvId || this.isConvStreamingLocal(c.id)) {
+					targetConvs.set(c.driverSessionId, c);
+				}
 			}
+			this.agyBgScanWanted = false;
 		}
 
 		for (const [targetSid, targetConv] of targetConvs.entries()) {
