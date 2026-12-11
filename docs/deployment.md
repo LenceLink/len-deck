@@ -183,9 +183,15 @@ git diff --cached | grep -cE '<他人改动特征>'   # 应为 0
 git status --porcelain                          # 混合文件应显示 "MM"
 ```
 
-### 构建与重启分开授权
+### 默认授权范围
 
-`npm run build` 与 `systemctl restart pi-web-ui` 是两件事：用户只要求构建时不得重启。重启前必须确认——agent 会话就跑在 `pi-web-ui.service` 里，`restart` 会 SIGTERM 掉当前 run（会话能恢复，但当前回合会中断）。
+用户说「部署」（或「部署上线」「部署重启」）时，默认授权就是本文五步全部自动执行，**包括最后的 `systemctl restart pi-web-ui`**，不需要逐步追问。只有用户显式限定范围（「只构建」「先别重启」）时才停在对应步骤。
+
+重启会 SIGTERM 掉跑在该服务内的 agent 会话（当前回合中断、会话可恢复），这是已知代价，不得据此自行降级为「只构建」，更不得用 `cp` 源码代替上述任何一步。
+
+### 构建与重启可以分开（但需用户显式限定）
+
+`npm run build` 与 `systemctl restart pi-web-ui` 是两件事：用户明确说「只构建」「不要重启」时，构建完即停，并在汇报里写清「已构建未重启，需 `systemctl restart pi-web-ui` 生效」。
 
 ## 子路径反代（nginx 挂在 /pi/ 等路径下）
 
