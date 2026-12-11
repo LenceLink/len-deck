@@ -731,7 +731,7 @@ import {
 } from "./session-search.js";
 export { piSessionsRoot, isInsideSessionsDir };
 
-import { findMostRecentSessionFileFast, parentSessionOfManager } from "./session-parser.js";
+import { filterForkedParentSessions, findMostRecentSessionFileFast, parentSessionOfManager } from "./session-parser.js";
 import { conversationRowKind } from "./conversation-rows.js";
 
 import { pickAdoptableOrphan, sameCwd, type OrphanCandidate } from "./orphan-manager.js";
@@ -15179,7 +15179,7 @@ export class ClientSession {
 	private async sessionListPayload(
 		targetCwd: string,
 		opts?: { force?: boolean },
-	): Promise<{ sessions: SessionSummary[]; hasMore: boolean }> {
+	): Promise<{ sessions: SessionSummary[]; hasMore: boolean; total?: number }> {
 		const limit = this.setSessionListLimit(targetCwd);
 		const { infos, truncated } = await this.loadSessionInfosResult(targetCwd, {
 			listOnly: true,
@@ -15189,7 +15189,20 @@ export class ClientSession {
 		// 多取一条只是为了判 hasMore：索引命中后 infos 可能是项目全量（上千条），没必要全建摘要。
 		const page = this.buildSessionSummaries(targetCwd, infos, limit + 1);
 		const hasMore = page.length > limit || truncated;
-		return { sessions: page.slice(0, limit), hasMore };
+		// 总数需要“全部文件都枚举+解析过”才可靠。首屏 limit=20 时 parseNeed 只有 80，会截断；
+		// 这里单独补一次全量读取来数总数（索引覆盖后几乎零成本，冷态一次性多花一次扫描）。
+		let total: number | undefined;
+		const full = truncated
+			? await this.loadSessionInfosResult(targetCwd, {
+					listOnly: true,
+					listLimit: ClientSession.SESSION_LIST_MAX,
+					force: opts?.force,
+				})
+			: { infos, truncated };
+		if (!full.truncated) {
+			total = filterForkedParentSessions(full.infos, this.settingsSvc.current.showForkedParentSessions === true).length;
+		}
+		return { sessions: page.slice(0, limit), hasMore, ...(total === undefined ? {} : { total }) };
 	}
 
 	private buildSessionSummaries(
@@ -15212,8 +15225,14 @@ export class ClientSession {
 		if (!this.sessionsRequested) return;
 		const cwd = this.cwd;
 		try {
-			const { sessions, hasMore } = await this.sessionListPayload(cwd, opts);
-			this.emit({ type: "sessions", sessions, cwd, ...(hasMore ? { hasMore: true } : {}) });
+			const { sessions, hasMore, total } = await this.sessionListPayload(cwd, opts);
+			this.emit({
+				type: "sessions",
+				sessions,
+				cwd,
+				...(hasMore ? { hasMore: true } : {}),
+				...(total === undefined ? {} : { total }),
+			});
 		} catch {
 			this.emit({ type: "sessions", sessions: [], cwd });
 		}
@@ -15222,8 +15241,14 @@ export class ClientSession {
 	async pushSessionsForCwd(targetCwd: string, opts?: { force?: boolean }): Promise<void> {
 		if (this.disposed) return;
 		try {
-			const { sessions, hasMore } = await this.sessionListPayload(targetCwd, opts);
-			this.emit({ type: "sessions", sessions, cwd: targetCwd, ...(hasMore ? { hasMore: true } : {}) });
+			const { sessions, hasMore, total } = await this.sessionListPayload(targetCwd, opts);
+			this.emit({
+				type: "sessions",
+				sessions,
+				cwd: targetCwd,
+				...(hasMore ? { hasMore: true } : {}),
+				...(total === undefined ? {} : { total }),
+			});
 		} catch {
 			this.emit({ type: "sessions", sessions: [], cwd: targetCwd });
 		}

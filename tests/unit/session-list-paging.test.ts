@@ -90,6 +90,38 @@ describe("sessionListPayload", () => {
 	});
 });
 
+describe("sessionListPayload.total", () => {
+	it("截断时会补一次全量读取，所以每次都给真值；与 limit 无关", async () => {
+		const s = svc();
+		// parseNeed = 6 + (limit − 5)：limit=5 → 6，远小于 20 个文件 → 第一页必然截断
+		const page1 = await s.sessionListPayload(dir);
+		expect(page1.hasMore).toBe(true);
+		expect(page1.total).toBe(20);
+
+		// 小 limit 依然给出同一个总数（不随分页漂移）
+		s.setSessionListLimit(dir, 12);
+		const page2 = await s.sessionListPayload(dir);
+		expect(page2.total).toBe(20);
+
+		s.setSessionListLimit(dir, 40);
+		const all = await s.sessionListPayload(dir);
+		expect(all.sessions).toHaveLength(20);
+		expect(all.total).toBe(20);
+	});
+});
+
+describe("reducer: sessions.total", () => {
+	it("按项目记录 total；缺值时清除，避免旧总数继续冒充真值", () => {
+		const base = { state: { cwd: "/p/a" }, sessions: [], projectSessions: {}, engine: undefined } as any;
+		const s1 = _chatReducerForTest(base, { type: "sessions", sessions: [], cwd: "/p/a", total: 40 } as any);
+		expect(s1.projectSessionsTotal).toEqual({ "/p/a": 40 });
+		const s2 = _chatReducerForTest(s1, { type: "sessions", sessions: [], cwd: "/p/b", total: 7 } as any);
+		expect(s2.projectSessionsTotal).toEqual({ "/p/a": 40, "/p/b": 7 });
+		const s3 = _chatReducerForTest(s2, { type: "sessions", sessions: [], cwd: "/p/a" } as any);
+		expect(s3.projectSessionsTotal).toEqual({ "/p/b": 7 });
+	});
+});
+
 describe("reducer: sessions.hasMore", () => {
 	it("按项目记录 / 清除 hasMore", () => {
 		const base = { state: { cwd: "/p/a" }, sessions: [], projectSessions: {}, engine: undefined } as any;

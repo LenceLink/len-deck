@@ -187,7 +187,7 @@ export const sessionWsHandlers: Record<string, WsMessageHandler> = {
 
 	sessions: (raw, ctx) => {
 		const msg = raw as MsgOf<"sessions">;
-		ctx.dispatch({ type: "sessions", sessions: msg.sessions, cwd: msg.cwd, hasMore: msg.hasMore });
+		ctx.dispatch({ type: "sessions", sessions: msg.sessions, cwd: msg.cwd, hasMore: msg.hasMore, total: msg.total });
 	},
 
 	unread_state: (raw) => {

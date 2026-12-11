@@ -76,6 +76,8 @@ interface LeftPanelProps {
 	activeBotId?: string | null;
 	projectSessions?: Record<string, SessionSummary[]>;
 	projectSessionsHasMore?: Record<string, boolean>;
+	/** 各项目历史会话总数（服务端全量枚举成功时才下发；缺值表示未知，退回旧估算） */
+	projectSessionsTotal?: Record<string, number>;
 	engine?: string;
 	/** 每次成功握手 +1：重连后侧栏重新拉历史（#1041）。 */
 	connectionEpoch?: number;
@@ -176,6 +178,7 @@ export const LeftPanel = memo(function LeftPanel({
 	activeBotId,
 	projectSessions: rawProjectSessions,
 	projectSessionsHasMore,
+	projectSessionsTotal,
 	engine,
 	connectionEpoch,
 	unreadConvKeys,
@@ -1004,6 +1007,9 @@ export const LeftPanel = memo(function LeftPanel({
 				if (c.isSubagent) claimed.add(c, true);
 			}
 
+			// 运行中对话行已占用的会话数（必须在 idleSessions 之前数：那个 filter 会把每条历史行也补进 claimed）
+			const claimedByRunning = pRawSessions.filter((s) => claimed.has(s)).length;
+
 			const idleSessions = conversationOrder.sort(
 				orderScope,
 				pRawSessions.filter((s) => {
@@ -1059,22 +1065,29 @@ export const LeftPanel = memo(function LeftPanel({
 					key: conversationOrder.key(orderScope, block.target),
 				}))
 				.sort((a, b) => {
-					// 正在跑的会话置顶：先按会话创建时间倒序，其次按更新时间倒序，同时间按稳定 key；
-					// 非置顶会话保持原样（按更新时间倒序）。
+					// 置顶（正在跑）按创建时间倒序；非置顶只按更新时间倒序，无第二次序（仅 key 兜底保证稳定）。
 					const aRun = isBlockRunning(a);
 					const bRun = isBlockRunning(b);
 					const runDiff = Number(bRun) - Number(aRun);
 					if (runDiff !== 0) return runDiff;
-					if (aRun && bRun) {
+					if (aRun) {
 						const aCreated = a.kind === "conversation" ? (a.target.createdAt ?? 0) : 0;
 						const bCreated = b.kind === "conversation" ? (b.target.createdAt ?? 0) : 0;
-						const createdDiff = bCreated - aCreated;
-						if (createdDiff !== 0) return createdDiff;
+						return bCreated - aCreated || a.key - b.key;
 					}
 					return (b.target.modified ?? 0) - (a.target.modified ?? 0) || a.key - b.key;
 				});
 			const serverHasMore = Boolean(projectSessionsHasMore?.[pNorm]);
 			const activeIdleCount = idleSessions.filter((s) => !isHistArch(s)).length;
+			// 服务端总数只在它把该项目全部会话文件枚举+解析成功时才有（否则缺值）。
+			// 它包含“运行中对话占用的会话”和“已归档会话”，这两类不会出现在历史行里，必须减掉；
+			// 用户隐藏了某个引擎时，服务端总数与本端可见集合对不上，同样退回本地估算。
+			const serverTotal = hiddenEngineSet.size === 0 ? projectSessionsTotal?.[pNorm] : undefined;
+			const totalHistory =
+				typeof serverTotal === "number"
+					? Math.max(0, serverTotal - claimedByRunning - (idleSessions.length - activeIdleCount))
+					: undefined;
+			const remainingTotal = typeof totalHistory === "number" ? Math.max(0, totalHistory - maxVisible) : undefined;
 			return {
 				serverHasMore,
 				p,
@@ -1085,8 +1098,12 @@ export const LeftPanel = memo(function LeftPanel({
 				pRunningRows,
 				idleSessions,
 				activeIdleCount,
+				totalHistory,
+				remainingTotal,
 				orderedBlocks,
 				maxVisible,
+				// 总数只影响数字，不影响按钮是否出现：total 可能只覆盖 pi 目录（不含 claude/codex 的会话），
+				// 拿它判“还能不能再展开”会让按钮提前消失、剩下的行永远看不到。
 				hasMore: !isCollapsed && (activeIdleCount > maxVisible || serverHasMore),
 				actuallyRunningCount,
 				unreadCount: unreadRunningCount + unreadHistoryCount,
@@ -1107,6 +1124,8 @@ export const LeftPanel = memo(function LeftPanel({
 		checkUnread,
 		projectVisibleCounts,
 		projectSessionsHasMore,
+		projectSessionsTotal,
+		hiddenEngineSet,
 		conversationOrderVersion,
 		isHistArch,
 		ready,
@@ -1640,6 +1659,8 @@ export const LeftPanel = memo(function LeftPanel({
 								pRunningRows,
 								idleSessions,
 								activeIdleCount,
+								totalHistory,
+								remainingTotal,
 								orderedBlocks,
 								maxVisible,
 								hasMore,
@@ -2043,7 +2064,7 @@ export const LeftPanel = memo(function LeftPanel({
 																			...prev,
 																			[pNorm]: nextVisible,
 																		}));
-																		if (serverHasMore && nextVisible >= activeIdleCount) {
+																		if (serverHasMore && nextVisible >= (totalHistory ?? activeIdleCount)) {
 																			// 多要一页当本地余量；服务端按这个数决定解析多少个文件
 																			const limit = Math.max(
 																				SESSION_LIST_FIRST_PAGE,
@@ -2058,9 +2079,11 @@ export const LeftPanel = memo(function LeftPanel({
 																			? t("loadingSessions")
 																			: t("lpShowMore", {
 																					n:
-																						activeIdleCount > maxVisible
-																							? `${activeIdleCount - maxVisible}${serverHasMore ? "+" : ""}`
-																							: "…",
+																						typeof remainingTotal === "number" && remainingTotal > 0
+																							? String(remainingTotal)
+																							: activeIdleCount > maxVisible
+																								? `${activeIdleCount - maxVisible}${serverHasMore ? "+" : ""}`
+																								: "…",
 																				})}
 																	</span>
 																</button>

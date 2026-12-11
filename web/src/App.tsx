@@ -1087,6 +1087,7 @@ export function App() {
 								projects={chat.projects}
 								projectSessions={chat.projectSessions}
 								projectSessionsHasMore={chat.projectSessionsHasMore}
+								projectSessionsTotal={chat.projectSessionsTotal}
 								engine={chat.engine}
 								connectionEpoch={chat.connectionEpoch}
 								pathCompletions={chat.pathCompletions}

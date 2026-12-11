@@ -2759,7 +2759,7 @@ export class DshClientSession {
 					});
 				} catch {}
 			}
-			this.emit({ type: "sessions", sessions: summaries, cwd: this.cwd });
+			this.emit({ type: "sessions", sessions: summaries, cwd: this.cwd, total: summaries.length });
 		} catch {
 			this.emit({ type: "sessions", sessions: [], cwd: this.cwd });
 		}

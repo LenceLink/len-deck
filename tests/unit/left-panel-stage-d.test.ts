@@ -386,4 +386,25 @@ describe("B5：显示更多向服务端翻页", () => {
 		expect(sent).not.toContainEqual({ type: "list_sessions", path: "/w/a", limit: 600 });
 		expect(container.querySelectorAll(".lp-tree-session-item").length).toBe(5);
 	});
+
+	it("服务端给了总数时按 total − 配额算，不再随本地已加载条数漂移", () => {
+		setAppGlobals({ cwd: "/w/a", ready: true, status: "open", workspaceRoots: [] });
+		const label = () => container.querySelector<HTMLButtonElement>(".lp-show-more-row")!.textContent!.trim();
+		// 本地只下发了 8 条，但服务端说共有 40 条：数字应该看 40，而不是看 8
+		mount({
+			projects: [{ path: "/w/a", lastUsed: 2 }],
+			sessions: mk(8),
+			projectSessionsHasMore: { "/w/a": true },
+			projectSessionsTotal: { "/w/a": 40 },
+		});
+		expect(label()).toContain("35");
+		act(() => container.querySelector<HTMLButtonElement>(".lp-show-more-row")!.click());
+		expect(label()).toContain("25");
+	});
+
+	it("没有总数时退回旧估算，仍带 + 后缀", () => {
+		setAppGlobals({ cwd: "/w/a", ready: true, status: "open", workspaceRoots: [] });
+		mount({ projects: [{ path: "/w/a", lastUsed: 2 }], sessions: mk(8), projectSessionsHasMore: { "/w/a": true } });
+		expect(container.querySelector<HTMLButtonElement>(".lp-show-more-row")!.textContent!.trim()).toContain("3+");
+	});
 });

@@ -5267,6 +5267,8 @@ export class UniversalSession implements DispatchSession {
 			sessions: sessionSummaries.slice(0, limit),
 			cwd: targetCwd,
 			hasMore: sessionSummaries.length > limit,
+			// 这里已经是全量列表，总数无需额外扫描
+			total: sessionSummaries.length,
 		});
 	}
 

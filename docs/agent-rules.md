@@ -116,6 +116,8 @@
 
 - **环境变量必须登记单源清单 `server/env-registry.ts`**：代码里出现的每个 `PI_*` 都要在 `ENV_SPECS` 归入 `public` / `internal` / `plugin` / `build` / `test` / `deprecated` 之一——「变量到底有多少、哪些是配置」由这张表回答，不再靠 grep 数数。规则：①`public` 必须同时写进 `docs/env-vars.md`（Hub 用 `doc: docs/device-center.md`）；②`env-vars.md` 是唯一表（文档只有中文单版本）；③`deprecated` 不许留在主表（不宣传待删开关，如鉴权三兄弟 `PI_WEB_REQUIRE_AUTH` / `PI_WEB_INSECURE_NO_AUTH` / `PI_WEB_ALLOW_INSECURE_NO_AUTH`）；④`docOnly`（文档承诺、代码未实现）由守卫**反向**盯住，实现后必须摘标记。新增读取点而不登记 = 红（守卫：`tests/unit/env-registry.test.ts`）。
 
+- **部署只能走 git，禁止把源码复制进运行目录**：`/projects/pi-web-ui-src` 是 systemd 的运行目录（`ExecStart` 指向它的 `dist`），`/projects/pi-web-ui-update` 才是开发工作区。部署 = 开发目录提交 → `git push local HEAD:custom` → 运行目录 `git pull` → `npm run build` → 重启；直接 `cp` 会让运行目录变脏、线上跑未提交代码、下次 `git pull` 冲突。多任务并行时提交必须按 hunk 剥离（`git apply --cached` + 提交前 `git diff --cached` 核对），文件级 `git add` 会带上别人的半成品；`npm run build` 与 `systemctl restart` 分开授权，重启会 SIGTERM 掉跑在该服务内的 agent 会话（文档：[`deployment.md`](deployment.md#本机双目录合并部署update--src)）。
+
 ## 五、其余边界（只在别处维护，见链接）
 
 这些条目已在专门文档里详细维护，`AGENTS.md` 只保留一行指针，新增内容请写进对应文档：

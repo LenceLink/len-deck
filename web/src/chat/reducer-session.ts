@@ -392,6 +392,18 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				else delete next[key];
 				return next;
 			};
+			// 总数只在服务端全量枚举成功时下发；缺省即“未知”，必须清掉旧值，否则会拿旧总数骗人。
+			const withTotal = (key: string) => {
+				const prev = state.projectSessionsTotal ?? {};
+				if (typeof action.total !== "number") {
+					if (!(key in prev)) return state.projectSessionsTotal;
+					const next = { ...prev };
+					delete next[key];
+					return next;
+				}
+				if (prev[key] === action.total) return state.projectSessionsTotal;
+				return { ...prev, [key]: action.total };
+			};
 			writeCachedSessions(isCurrent ? state.state?.cwd : targetCwd, action.sessions, state.engine);
 			const nextProjectSessions = normTarget
 				? {
@@ -404,6 +416,7 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				...(isCurrent ? { sessions: action.sessions } : {}),
 				projectSessions: nextProjectSessions,
 				projectSessionsHasMore: normTarget ? withHasMore(normTarget) : state.projectSessionsHasMore,
+				projectSessionsTotal: normTarget ? withTotal(normTarget) : state.projectSessionsTotal,
 			};
 		}
 		case "conversations":

@@ -299,7 +299,7 @@ export class MultiEngineBroker {
 				return;
 			}
 			const tagged: SessionSummary[] = msg.sessions.map((s) => ({ ...s, engine }));
-			this.sessionIndex.syncEngineSessions(engine, rawCwd, tagged, msg.hasMore);
+			this.sessionIndex.syncEngineSessions(engine, rawCwd, tagged, msg.hasMore, msg.total);
 			for (const s of tagged) {
 				const pathKey = normalizePathKey(s.path);
 				if (pathKey) this.sessionEngineMap.set(pathKey, engine);
@@ -558,6 +558,7 @@ export class MultiEngineBroker {
 			sessions: indexed.sessions,
 			...(cwd ? { cwd } : {}),
 			...(indexed.hasMore ? { hasMore: true } : {}),
+			...(typeof indexed.total === "number" ? { total: indexed.total } : {}),
 		});
 	}
 
@@ -948,6 +949,7 @@ export class MultiEngineBroker {
 						sessions: indexed.sessions,
 						cwd: targetCwd,
 						...(indexed.hasMore ? { hasMore: true } : {}),
+						...(typeof indexed.total === "number" ? { total: indexed.total } : {}),
 					});
 				}
 			}

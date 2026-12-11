@@ -146,6 +146,47 @@ Environment=PI_WEB_TOKEN=s3cret
 注意：launchd/systemd 运行环境极简（无 PATH/无 locale），全局 `dsh` 若装在用户目录
 （如 `~/.local`），请用 `PI_WEB_DSH_RUNTIME` 显式指定，否则解析不到。
 
+## 本机双目录合并部署（update → src）
+
+本机有两个同仓库副本，职责不同：
+
+| 目录                         | 分支                            | 角色                                                                 |
+| ---------------------------- | ------------------------------- | -------------------------------------------------------------------- |
+| `/projects/pi-web-ui-update` | `refactor/arch`                 | 开发工作区（改代码、跑测试）                                         |
+| `/projects/pi-web-ui-src`    | `custom`（跟踪 `local/custom`） | **运行目录**：systemd 的 `ExecStart` 指向它的 `dist/server/index.js` |
+
+部署只能走 git，**禁止把源码复制进运行目录**：
+
+1. 开发目录提交（多任务并行时按 hunk 剥离，见下条）；
+2. `git push local HEAD:custom`（远程 `local` = `git.lence.top/lence/pi-web-ui-src.git`）；
+3. 运行目录 `git checkout -- .` 清掉本地脏改动后 `git pull local custom`（或 `git reset --hard local/custom`）；
+4. 运行目录 `npm run build`；
+5. `systemctl restart pi-web-ui`（会中断当前连接，**也会 SIGTERM 掉跑在该服务内的 agent 会话**）。
+
+直接 `cp` 源码到运行目录再就地 build 是错的：运行目录工作区变脏、线上跑的是未提交代码、下次 `git pull` 会冲突，而且事后无法追溯线上到底跑的是哪个版本。
+
+### 多任务并行时提交必须按 hunk 剥离
+
+同一工作区可能同时有多个任务在改文件，`git status` 里混着别人的改动，甚至同一个文件里交织着双方的 hunk（例：`server/agent-service.ts` 里本任务的 `total` 与另一任务的 provider 拦截）。`git add <文件>` 是文件级的，一提交就会把别人的半成品带进版本库。做法：
+
+```bash
+# 1) 整文件提交：只 add 本任务独占的文件
+git add <本任务独占的文件…>
+
+# 2) 混合文件：按特征词筛出本任务的 hunk，只写进索引
+git diff -- <混合文件…> > /tmp/mixed.patch
+#    用脚本按 hunk 内的特征词过滤，生成 /tmp/mine.patch
+git apply --cached --check /tmp/mine.patch && git apply --cached /tmp/mine.patch
+
+# 3) 提交前核对：暂存区不得含他人特征，工作区仍保留他人改动
+git diff --cached | grep -cE '<他人改动特征>'   # 应为 0
+git status --porcelain                          # 混合文件应显示 "MM"
+```
+
+### 构建与重启分开授权
+
+`npm run build` 与 `systemctl restart pi-web-ui` 是两件事：用户只要求构建时不得重启。重启前必须确认——agent 会话就跑在 `pi-web-ui.service` 里，`restart` 会 SIGTERM 掉当前 run（会话能恢复，但当前回合会中断）。
+
 ## 子路径反代（nginx 挂在 /pi/ 等路径下）
 
 页面挂在 `https://example.com/pi/` 而非根路径时，nginx 需要**剥离前缀**转发。

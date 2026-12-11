@@ -29,6 +29,7 @@ export const CHAT_STATE_OWNERSHIP: Record<keyof ChatState, StateOwnershipScope> 
 	projects: "host",
 	projectSessions: "host",
 	projectSessionsHasMore: "host",
+	projectSessionsTotal: "host",
 	files: "host",
 	fileContent: "host",
 	fileChanged: "host",

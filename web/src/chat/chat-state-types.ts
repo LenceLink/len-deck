@@ -192,6 +192,8 @@ export interface ChatState {
 	projects: ProjectSummary[];
 	projectSessions?: Record<string, SessionSummary[]>;
 	projectSessionsHasMore?: Record<string, boolean>;
+	/** 各项目的历史会话总数（服务端全量枚举成功时才下发，缺省表示未知） */
+	projectSessionsTotal?: Record<string, number>;
 	files: FileListing | null;
 	fileContent: FileContent | null;
 

@@ -270,7 +270,15 @@ export type ServerCoreMessage =
 	| { type: "scm_changed" }
 	| { type: "extension_inventory_changed" }
 	| { type: "heartbeat"; hostMetrics?: UiHostMetrics; latencyMs?: number; serverNow?: number }
-	| { type: "sessions"; sessions: SessionSummary[]; cwd?: string; hasMore?: boolean }
+	| {
+			type: "sessions";
+			sessions: SessionSummary[];
+			cwd?: string;
+			hasMore?: boolean;
+			/** 该项目的历史会话总数（含已归档与运行中占用的会话）；仅在全量枚举+解析成功时下发，
+			 * 截断（服务端只扫了一部分文件）时缺省，客户端据此决定是否显示具体条数。 */
+			total?: number;
+	  }
 	/** Filename matches for the global search panel (reqId echo). Always sent
 	 *  in reply to a search_files request — ok:false means the walk failed. */
 	| {

@@ -58,6 +58,8 @@ export class UnifiedSessionIndex {
 	/** 尚未在 `entries` 中建档的未读会话待挂起集合（持久化，同步到历史条目后自动迁移并清除） */
 	private readonly pendingUnread: PendingUnreadEntry[] = [];
 	private readonly hasMoreByEngineCwd = new Map<string, boolean>();
+	/** 各引擎+项目上报的历史会话总数；缺键即“该引擎没报/没扫全”，不能拿来求和。 */
+	private readonly totalByEngineCwd = new Map<string, number>();
 	/** 各在线客户端当前正在查看的会话 key，防止 A 端正在看某会话时 B 端后台误标为未读 */
 	private readonly activeKeysByClient = new Map<string, Set<string>>();
 	private unreadBroadcaster: ((unreadKeys: string[]) => void) | null = null;
@@ -209,13 +211,24 @@ export class UnifiedSessionIndex {
 	}
 
 	/** 同步某个引擎在指定项目下的历史列表（替换该引擎+项目原有的索引条目）。 */
-	syncEngineSessions(engine: EngineId, cwd: string | undefined, sessions: SessionSummary[], hasMore?: boolean): void {
+	syncEngineSessions(
+		engine: EngineId,
+		cwd: string | undefined,
+		sessions: SessionSummary[],
+		hasMore?: boolean,
+		total?: number,
+	): void {
 		if (!cwd) return;
 		const cwdKey = normalizePathKey(cwd);
 		if (!cwdKey) return;
 		const hmKey = `${engine}:${cwdKey}`;
 		if (hasMore) this.hasMoreByEngineCwd.set(hmKey, true);
 		else this.hasMoreByEngineCwd.delete(hmKey);
+		if (typeof total === "number" && Number.isFinite(total) && total >= 0) {
+			this.totalByEngineCwd.set(hmKey, Math.floor(total));
+		} else {
+			this.totalByEngineCwd.delete(hmKey);
+		}
 		let changed = false;
 		let unreadChanged = false;
 		const nextKeys = new Set<string>();
@@ -263,7 +276,7 @@ export class UnifiedSessionIndex {
 		else if (changed) this.schedulePersist();
 	}
 
-	listSessions(cwd: string, limit?: number): { sessions: SessionSummary[]; hasMore: boolean } {
+	listSessions(cwd: string, limit?: number): { sessions: SessionSummary[]; hasMore: boolean; total?: number } {
 		const cwdKey = normalizePathKey(cwd);
 		if (!cwdKey) return { sessions: [], hasMore: false };
 		const matched: UnifiedSessionEntry[] = [];
@@ -281,10 +294,23 @@ export class UnifiedSessionIndex {
 				break;
 			}
 		}
+		// 总数只从“拥有会话目录”的引擎取：pi 读的就是磁盘会话目录，agy/agy-acp/agy-quick 共用同一批
+		// 文件（各自的 total 只是自己的子集），claude/codex/dsh 是各自格式的额外会话。
+		// 多引擎项目里没有任何引擎能给出跨引擎总数，所以：有 pi 就用 pi，单引擎就用它自己，否则不给。
+		const enginesHere = new Set(matched.map((entry) => entry.engine));
+		const piTotal = this.totalByEngineCwd.get(`pi:${cwdKey}`);
+		const onlyEngine = enginesHere.size === 1 ? [...enginesHere][0] : undefined;
+		const total =
+			typeof piTotal === "number"
+				? piTotal
+				: onlyEngine === undefined
+					? undefined
+					: this.totalByEngineCwd.get(`${onlyEngine}:${cwdKey}`);
+		const totalField = total === undefined ? {} : { total };
 		if (typeof limit === "number" && Number.isFinite(limit) && limit > 0 && matched.length > limit) {
-			return { sessions: matched.slice(0, limit), hasMore: true };
+			return { sessions: matched.slice(0, limit), hasMore: true, ...totalField };
 		}
-		return { sessions: matched, hasMore: engineHasMore };
+		return { sessions: matched, hasMore: engineHasMore, ...totalField };
 	}
 
 	/** 返回指定引擎最近一次有内容的历史会话（排除明确为空的新建会话，按 modified 降序）。 */

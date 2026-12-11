@@ -92,7 +92,7 @@ export type Action =
 			engines?: EngineStatus[];
 	  }
 	| { type: "engines_status"; engines: EngineStatus[] }
-	| { type: "sessions"; sessions: SessionSummary[]; cwd?: string; hasMore?: boolean }
+	| { type: "sessions"; sessions: SessionSummary[]; cwd?: string; hasMore?: boolean; total?: number }
 	| {
 			type: "conversations";
 			conversations: ConversationSummary[];
