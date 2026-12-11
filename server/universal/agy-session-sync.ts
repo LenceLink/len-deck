@@ -1033,7 +1033,12 @@ export function preserveAgyAttachmentCards(messages: AgyUiMessage[], existingMes
 export function syncAgyCliSessions(
 	cwd: string,
 	store: AgySessionSyncStore,
-	existingConvs: ReadonlyArray<{ id: string; driverSessionId?: string }> = [],
+	existingConvs: ReadonlyArray<{
+		id: string;
+		driverSessionId?: string;
+		isSubagent?: boolean;
+		subagentParentId?: string;
+	}> = [],
 	engine = "agy",
 ): boolean {
 	const normCwd = normalizePathKey(cwd);
@@ -1062,6 +1067,8 @@ export function syncAgyCliSessions(
 		}
 	}
 
+	const deletedIds = typeof store?.getDeletedAgyIds === "function" ? store.getDeletedAgyIds(cwd) : new Set<string>();
+
 	let rows: ConversationSummaryRow[] = [];
 	let db: DatabaseSync | undefined;
 	try {
@@ -1077,6 +1084,37 @@ export function syncAgyCliSessions(
 			)
 			.all() as ConversationSummaryRow[];
 		rows = [...rootRows, ...subRows];
+
+		// 上面两条 SQL 都按时间做全库截断，老会话的父行很可能被 LIMIT 挤出结果集，
+		// 导致子代理挂不回父行（左栏无折叠箭头）。这里定向补齐：收集已知子代理指向的父 id，
+		// 剔除已同步/已删除的，再按主键批量回查，只补真正缺失的那几条。
+		const missingParentIds = new Set<string>();
+		const collectParentId = (raw: unknown) => {
+			const id = typeof raw === "string" ? raw.trim().replace(/^agy-/, "") : "";
+			if (!id || existingDriverIds.has(id) || deletedIds.has(`agy-${id}`)) return;
+			missingParentIds.add(id);
+		};
+		for (const c of existingConvs) {
+			if (c.isSubagent) collectParentId(c.subagentParentId);
+		}
+		for (const row of rows) {
+			if (Number(row.nesting_depth ?? 0) > 0) collectParentId(row.parent_conversation_id);
+		}
+		if (missingParentIds.size > 0) {
+			const parentIds = [...missingParentIds];
+			const placeholders = parentIds.map(() => "?").join(",");
+			const parentRows = db
+				.prepare(
+					`SELECT conversation_id, title, preview, last_modified_time, workspace_uris, parent_conversation_id, nesting_depth, agent_name FROM conversation_summaries WHERE conversation_id IN (${placeholders})`,
+				)
+				.all(...parentIds) as ConversationSummaryRow[];
+			const seenConvIds = new Set(rows.map((r) => r.conversation_id));
+			for (const r of parentRows) {
+				if (!r.conversation_id || seenConvIds.has(r.conversation_id)) continue;
+				rows.push(r);
+				seenConvIds.add(r.conversation_id);
+			}
+		}
 	} catch {
 		return false;
 	} finally {
@@ -1085,7 +1123,6 @@ export function syncAgyCliSessions(
 		} catch {}
 	}
 
-	const deletedIds = typeof store?.getDeletedAgyIds === "function" ? store.getDeletedAgyIds(cwd) : new Set<string>();
 	let changed = false;
 
 	for (const row of rows) {
