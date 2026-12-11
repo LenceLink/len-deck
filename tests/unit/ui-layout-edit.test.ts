@@ -166,6 +166,14 @@ describe("applyIconHide", () => {
 		expect(applyIconHide({ hidden: ["a"] }, "a").hidden).toEqual(["a"]);
 	});
 
+	it("固定入口（设置 / 历史 / 文件）拒绝隐藏：原样返回，不写 hidden", () => {
+		const layout: UiLayoutPrefs = { hidden: ["x"] };
+		for (const id of ["host:settings", "host:history", "host:files"]) {
+			expect(applyIconHide(layout, id)).toBe(layout);
+		}
+		expect(applyIconHide(undefined, "host:settings")).toEqual({});
+	});
+
 	it("托盘落点常量与真 slot 不会撞（组件靠它分流）", () => {
 		expect(ICON_EDIT_TRAY.startsWith("__")).toBe(true);
 	});

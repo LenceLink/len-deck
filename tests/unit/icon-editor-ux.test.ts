@@ -31,9 +31,9 @@ describe("图标编辑：一键隐藏", () => {
 		expect(EDITOR_SRC).toContain("onPointerDown={(e) => e.stopPropagation()}");
 	});
 
-	it("固定入口（历史 / 文件）不给 ×；设置入口可隐藏", () => {
+	it("固定入口（设置 / 历史 / 文件）不给 ×：隐藏写了也不生效，别给假按钮", () => {
 		expect(EDITOR_SRC).toMatch(/const hideable = !inTray && !REQUIRED_TOPBAR_ITEM_IDS\.has\(entry\.id\)/);
-		expect(REQUIRED_TOPBAR_ITEM_IDS.has("host:settings")).toBe(false);
+		expect(REQUIRED_TOPBAR_ITEM_IDS.has("host:settings")).toBe(true);
 		expect(REQUIRED_TOPBAR_ITEM_IDS.has("host:history")).toBe(true);
 		expect(REQUIRED_TOPBAR_ITEM_IDS.has("host:files")).toBe(true);
 	});

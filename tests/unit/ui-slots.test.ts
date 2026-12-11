@@ -486,16 +486,14 @@ describe("buildUiSlots / 第 3 层：插件 arrange", () => {
 		expect(slots["topbar.primary"].find((e) => e.id === "host:terminal")?.arrangedBy).toEqual([]);
 	});
 
-	it("设置入口可以被插件移走或隐藏", () => {
+	it("设置入口不能被插件移走或隐藏", () => {
 		const p = plugin("p", {
 			items: [],
 			arrange: [{ id: "host:settings", slot: "topbar.overflow", hide: true }],
 		});
-		const slots = build([p]);
-		const settings = slots["topbar.overflow"].find((e) => e.id === "host:settings");
-		expect(settings?.hidden).toBe(true);
-		expect(settings?.slot).toBe("topbar.overflow");
-		expect(settings?.movedFrom).toBe("topbar.primary");
+		const settings = build([p])["topbar.primary"].find((e) => e.id === "host:settings");
+		expect(settings?.hidden).toBe(false);
+		expect(settings?.slot).toBe("topbar.primary");
 	});
 
 	it("手机端抽屉入口（host:history / host:files）不能被插件或偏好移走或隐藏", () => {

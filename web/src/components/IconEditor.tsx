@@ -99,7 +99,7 @@ export function IconEditor({ slots, layout, exclude, onClose }: IconEditorProps)
 		setDrop(null);
 		if (!id || !target) return;
 		const base = pendingRef.current ?? layoutRef.current;
-		setLayout(
+		const next =
 			target.slot === ICON_EDIT_TRAY
 				? applyIconHide(base, id)
 				: applyIconDrop(base, bucketsRef.current, {
@@ -107,8 +107,10 @@ export function IconEditor({ slots, layout, exclude, onClose }: IconEditorProps)
 						slot: target.slot as UiSlotId,
 						...(target.align !== undefined ? { align: target.align } : {}),
 						index: target.index,
-					}),
-		);
+					});
+		// 固定项拖进隐藏区时 applyIconHide 原样返回，不再发无意义的设置写入。
+		if (next === base) return;
+		setLayout(next);
 	};
 
 	/** 右上角 × 一键隐藏，不必再拖到最下面的隐藏区。 */
@@ -152,7 +154,7 @@ export function IconEditor({ slots, layout, exclude, onClose }: IconEditorProps)
 	};
 
 	const renderChip = (entry: UiSlotEntry, inTray: boolean): ReactNode => {
-		// 固定入口（历史 / 文件）服务端强制可见，给 × 只会让人以为点了没反应；设置入口可隐藏。
+		// 固定入口（设置 / 历史 / 文件）服务端强制可见，给 × 只会让人以为点了没反应。
 		const hideable = !inTray && !REQUIRED_TOPBAR_ITEM_IDS.has(entry.id);
 		return (
 			<span key={entry.id} className={`icon-editor-chip-wrap${dragId === entry.id ? " dragging" : ""}`}>

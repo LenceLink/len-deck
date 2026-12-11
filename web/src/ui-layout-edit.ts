@@ -1,5 +1,5 @@
 import type { UiAlign, UiLayoutPrefs, UiSlotId } from "./types";
-import type { UiSlotEntry } from "./ui-slots";
+import { REQUIRED_TOPBAR_ITEM_IDS, type UiSlotEntry } from "./ui-slots";
 
 interface IconEditZone {
 	slot: UiSlotId;
@@ -132,6 +132,9 @@ export function applyIconDrop(
 
 export function applyIconHide(layout: UiLayoutPrefs | undefined, id: string): UiLayoutPrefs {
 	const src = layout ?? {};
+	// 固定入口（设置 / 历史 / 文件）服务端强制可见：写隐藏只会被回滚，这里直接原样返回，
+	// 使 × 与「拖进隐藏区」两条路径都不生效。
+	if (REQUIRED_TOPBAR_ITEM_IDS.has(id)) return src;
 	return {
 		...src,
 		hidden: uniq([...(src.hidden ?? []), id]),

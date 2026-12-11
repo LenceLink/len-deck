@@ -152,7 +152,11 @@ export const BUILTIN_UI_ITEMS: BuiltinUiItem[] = [
 
 export const PLUGIN_VIEW_ITEM_ID = "__view";
 
-export const REQUIRED_TOPBAR_ITEM_IDS: ReadonlySet<string> = new Set(["host:history", "host:files"]);
+/**
+ * 宿主必须常驻顶栏的入口：不能被插件 arrange、用户布局偏好隐藏，也不会因宽度不足被挤进「更多」。
+ * 「设置」是改布局的唯一入口，被挤走后用户无法再调整，故必须锁定。
+ */
+export const REQUIRED_TOPBAR_ITEM_IDS: ReadonlySet<string> = new Set(["host:settings", "host:history", "host:files"]);
 
 export const HIDDEN_FROM_LAYOUT_ITEM_IDS: ReadonlySet<string> = new Set([
 	"host:history",
