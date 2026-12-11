@@ -1,4 +1,16 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	lstatSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	readlinkSync,
+	rmdirSync,
+	statSync,
+	symlinkSync,
+	unlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -94,32 +106,108 @@ export function setAgyMagpieGatewayUrl(raw: unknown): string {
 }
 
 /**
- * 确保 `<home>/<geminiDir>` 目录、Enterprise Gateway 配置与 `antigravity-cli` 软链已就绪。
+ * 将源目录中除 `skipNames` 外的所有条目同步为目标目录的符号链接。
+ * 若目标已存在且为 0 字节占位文件或空目录（例如 agy 首次启动时自动初始化的空 mcp_config.json / projects），
+ * 则安全替换为指向源条目的符号链接；非空真实文件/目录保持不动。
+ */
+function syncDirSymlinks(sourceDir: string, targetDir: string, skipNames: ReadonlySet<string>): void {
+	if (!existsSync(sourceDir)) return;
+	let entries: string[];
+	try {
+		entries = readdirSync(sourceDir);
+	} catch {
+		return;
+	}
+	for (const name of entries) {
+		if (skipNames.has(name)) continue;
+		const srcPath = join(sourceDir, name);
+		const dstPath = join(targetDir, name);
+
+		// 判定源条目真实类型（跟随软链），以兼容 Windows 下 dir=junction / file=file
+		let isDir = false;
+		try {
+			isDir = statSync(srcPath).isDirectory();
+		} catch {
+			// 悬空软链：按文件类型创建或跳过
+			try {
+				if (!lstatSync(srcPath).isSymbolicLink()) continue;
+			} catch {
+				continue;
+			}
+		}
+
+		let shouldCreate = true;
+		try {
+			const dstStat = lstatSync(dstPath);
+			if (dstStat.isSymbolicLink()) {
+				if (readlinkSync(dstPath) === srcPath) {
+					shouldCreate = false;
+				} else {
+					unlinkSync(dstPath);
+				}
+			} else if (dstStat.isFile() && dstStat.size === 0) {
+				unlinkSync(dstPath);
+			} else if (dstStat.isDirectory() && readdirSync(dstPath).length === 0) {
+				rmdirSync(dstPath);
+			} else {
+				// 目标是非空真实文件或目录，不覆盖用户数据
+				shouldCreate = false;
+			}
+		} catch {
+			// 目标不存在，直接创建
+		}
+
+		if (shouldCreate) {
+			try {
+				const linkType = process.platform === "win32" ? (isDir ? "junction" : "file") : isDir ? "dir" : "file";
+				symlinkSync(srcPath, dstPath, linkType);
+			} catch {
+				// 单个条目软链失败不阻断其余条目同步
+			}
+		}
+	}
+}
+
+/** 读取源 `~/.gemini/config/config.json` 的非 gateway 配置作为合并底板。 */
+function readBaseGeminiConfig(sourceConfigFile: string): Record<string, unknown> {
+	if (!existsSync(sourceConfigFile)) return {};
+	try {
+		const parsed = JSON.parse(readFileSync(sourceConfigFile, "utf8"));
+		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+			return parsed as Record<string, unknown>;
+		}
+	} catch {}
+	return {};
+}
+
+/**
+ * 确保 `<home>/<geminiDir>` 目录、Enterprise Gateway 配置与共享软链已就绪：
+ * - 除 `config/config.json` 外，自动将 `~/.gemini` 顶层（如 `GEMINI.md`、`antigravity-cli`、`antigravity`）
+ *   以及 `~/.gemini/config` 下全部条目（如 `hooks.json`、`rules`、`skills`、`mcp_config.json`、`plugins`、`projects`）
+ *   软链至隔离目录，保证双路切换时 hooks / rules / skills / MCP / 会话历史完全一致；
+ * - `config/config.json` 以 `~/.gemini/config/config.json` 为底板合并，保留 `plugins`/`userSettings` 等字段并覆写 `gateway`。
  * 仅在双路开关开启时调用；失败时静默降级不抛异常阻断主流程。
  */
 export function ensureAgyMagpieGeminiDir(gatewayUrl = currentAgyMagpieGatewayUrl, homeDir = homedir()): string | null {
 	try {
 		const dirName = getAgyMagpieGeminiDirName();
+		const sourceRoot = join(homeDir, ".gemini");
+		const sourceConfigDir = join(sourceRoot, "config");
 		const targetDir = join(homeDir, dirName);
 		const configDir = join(targetDir, "config");
 		mkdirSync(configDir, { recursive: true });
 
-		// 将 antigravity-cli 软链到默认 ~/.gemini/antigravity-cli，确保跨路 session/resume 读写同一份会话历史
-		const realCliDir = join(homeDir, ".gemini", "antigravity-cli");
-		const linkCliDir = join(targetDir, "antigravity-cli");
-		let linkExists = false;
-		try {
-			lstatSync(linkCliDir);
-			linkExists = true;
-		} catch {}
-		if (!linkExists && existsSync(realCliDir)) {
-			symlinkSync(realCliDir, linkCliDir, process.platform === "win32" ? "junction" : "dir");
-		}
+		// 1. 顶层除 config 外全量软链（涵盖 GEMINI.md、antigravity-cli、antigravity 等）
+		syncDirSymlinks(sourceRoot, targetDir, new Set(["config"]));
+		// 2. config/ 下除 config.json 外全量软链（涵盖 hooks.json、rules、skills、mcp_config.json、plugins、projects 等）
+		syncDirSymlinks(sourceConfigDir, configDir, new Set(["config.json"]));
 
-		// 仅在内容变化时落盘，避免重复写文件
+		// 3. 以源 config.json 为底板合并写入 gateway 块，仅在内容变化时落盘
+		const baseConfig = readBaseGeminiConfig(join(sourceConfigDir, "config.json"));
 		const configFile = join(configDir, "config.json");
 		const desired = `${JSON.stringify(
 			{
+				...baseConfig,
 				gateway: {
 					enabled: true,
 					url: normalizeAgyMagpieGatewayUrl(gatewayUrl),
@@ -134,7 +222,7 @@ export function ensureAgyMagpieGeminiDir(gatewayUrl = currentAgyMagpieGatewayUrl
 			prev = readFileSync(configFile, "utf8");
 		} catch {}
 		if (prev !== desired) {
-			writeFileSync(configFile, desired, "utf8");
+			writeFileSync(configFile, desired, { encoding: "utf8", mode: 0o600 });
 		}
 		return dirName;
 	} catch {

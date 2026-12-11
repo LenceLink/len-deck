@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -159,6 +159,66 @@ describe("agy-acp Magpie 双路模型路由（方案 B+）", () => {
 					wireProtocol: "openai",
 				},
 			});
+		} finally {
+			rmSync(fakeHome, { recursive: true, force: true });
+		}
+	});
+
+	it("同步全量软链（hooks/rules/skills/MCP/GEMINI.md）并合并源 config.json 其他字段", () => {
+		const fakeHome = mkdtempSync(join(tmpdir(), "agy-magpie-sync-"));
+		try {
+			const srcGemini = join(fakeHome, ".gemini");
+			const srcConfig = join(srcGemini, "config");
+			mkdirSync(join(srcGemini, "antigravity-cli"), { recursive: true });
+			mkdirSync(join(srcConfig, "rules"), { recursive: true });
+			mkdirSync(join(srcConfig, "skills"), { recursive: true });
+			mkdirSync(join(srcConfig, "projects"), { recursive: true });
+			writeFileSync(join(srcGemini, "GEMINI.md"), "# global rules\n", "utf8");
+			writeFileSync(join(srcConfig, "hooks.json"), '{"hooks":[]}\n', "utf8");
+			writeFileSync(join(srcConfig, "mcp_config.json"), '{"mcpServers":{}}\n', "utf8");
+			writeFileSync(
+				join(srcConfig, "config.json"),
+				JSON.stringify({
+					plugins: { swarm: { enabled: true } },
+					userSettings: { themeMode: "THEME_MODE_INHERIT" },
+				}),
+				"utf8",
+			);
+
+			// 模拟 agy 之前在隔离目录中生成的 0 字节 mcp_config.json 和空 projects 目录
+			const dstConfig = join(fakeHome, ".gemini-magpie", "config");
+			mkdirSync(join(dstConfig, "projects"), { recursive: true });
+			writeFileSync(join(dstConfig, "mcp_config.json"), "", "utf8");
+
+			setAgyMagpieGatewayUrl("http://127.0.0.1:3425");
+			setAgyMagpieDualRoute(true);
+			resolveAgyGeminiRoute("wb2api/deepseek-v4.1-flash-merge", fakeHome);
+
+			// 1. 顶层与 config/ 除 config.json 外均软链到源目录
+			expect(lstatSync(join(fakeHome, ".gemini-magpie", "GEMINI.md")).isSymbolicLink()).toBe(true);
+			expect(readlinkSync(join(fakeHome, ".gemini-magpie", "GEMINI.md"))).toBe(join(srcGemini, "GEMINI.md"));
+			expect(lstatSync(join(dstConfig, "hooks.json")).isSymbolicLink()).toBe(true);
+			expect(readlinkSync(join(dstConfig, "hooks.json"))).toBe(join(srcConfig, "hooks.json"));
+			expect(lstatSync(join(dstConfig, "rules")).isSymbolicLink()).toBe(true);
+			expect(lstatSync(join(dstConfig, "skills")).isSymbolicLink()).toBe(true);
+			// 0 字节占位文件与空目录被安全替换为软链
+			expect(lstatSync(join(dstConfig, "mcp_config.json")).isSymbolicLink()).toBe(true);
+			expect(lstatSync(join(dstConfig, "projects")).isSymbolicLink()).toBe(true);
+
+			// 2. config.json 保留源字段并写入 gateway
+			const cfg = JSON.parse(readFileSync(join(dstConfig, "config.json"), "utf8"));
+			expect(cfg).toEqual({
+				plugins: { swarm: { enabled: true } },
+				userSettings: { themeMode: "THEME_MODE_INHERIT" },
+				gateway: {
+					enabled: true,
+					url: "http://127.0.0.1:3425",
+					wireProtocol: "openai",
+				},
+			});
+			// 源 config.json 未被污染
+			const srcCfg = JSON.parse(readFileSync(join(srcConfig, "config.json"), "utf8"));
+			expect(srcCfg.gateway).toBeUndefined();
 		} finally {
 			rmSync(fakeHome, { recursive: true, force: true });
 		}
