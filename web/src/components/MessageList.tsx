@@ -26,6 +26,7 @@ import {
 	type HeightEntry,
 } from "../lazy-window";
 import { usePrependAnchor } from "../hooks/usePrependAnchor";
+import { useFreeScrollAnchor } from "../hooks/useFreeScrollAnchor";
 import { SearchBar } from "./SearchBar";
 import { useChatScroll } from "./use-chat-scroll";
 import {
@@ -320,7 +321,7 @@ export function MessageList({
 	}, []);
 	// 单源服务端分页：服务端已控制首屏窗口（250~300 条），前端拿到多少渲染多少，不再做本地二次截断
 	const visibleMessages = messages;
-	const { pendingAnchorRef, capturePrependAnchor, releaseStalePrependAnchor } = usePrependAnchor({
+	const { pendingAnchorRef, capturePrependAnchor, releaseStalePrependAnchor, settleNonceRef } = usePrependAnchor({
 		scrollRef,
 		messages,
 		visibleMessages,
@@ -708,6 +709,7 @@ export function MessageList({
 		handlePointerDown,
 		onScroll: rawOnScroll,
 		isRecentUserScroll,
+		isTouchingRef,
 	} = useChatScroll({
 		scrollRef,
 		contentRef,
@@ -736,6 +738,18 @@ export function MessageList({
 		scheduleActiveFromScroll,
 		scheduleSweep,
 		userPromptNonce,
+	});
+	// 用户已脱离跟随（自由浏览）：此时收尾塌陷会把阅读位置整屏抬走，故推迟工作区收起
+	const readAway = escapedRef.current;
+	// 自由浏览态阅读位置保护：内容塌陷（工具卡自动折叠 / 工作区收起 / 正文重排）时同步补偿 scrollTop。
+	// 声明在 usePrependAnchor 之后：同帧前插补偿会推进 settleNonce，本 Hook 据此跳过，避免双重补偿。
+	useFreeScrollAnchor({
+		scrollRef,
+		escapedRef,
+		progUntilRef,
+		touchingRef: isTouchingRef,
+		resetKey: convResetKey,
+		prependNonceRef: settleNonceRef,
 	});
 	const [scrollBottomNonce, setScrollBottomNonce] = useState(0);
 	// 工作小窗内部滚动脱离底部的聚类 ID 集合：任一存在时都要显示外层「回到底部」浮标
@@ -1036,6 +1050,7 @@ export function MessageList({
 												fallbackModel={fallbackModelDisplay}
 												forceOpen={isClusterPinned}
 												searchActive={searchOpen}
+												readAway={readAway}
 												scrollBottomNonce={scrollBottomNonce}
 												onWorkAwayChange={handleWorkAwayChange}
 												renderCard={renderMessageCard}

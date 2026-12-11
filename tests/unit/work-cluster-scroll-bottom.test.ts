@@ -265,3 +265,53 @@ it("未翻看小窗时流式结束收起也不卸载 DOM，只加折叠类让高
 	expect(workScrollAfter!.classList.contains("is-collapsed"), "收起后应加折叠类触发高度过渡").toBe(true);
 	expect(workScrollAfter!.getAttribute("aria-hidden")).toBe("true");
 });
+
+it("用户已上滑脱离跟随（自由浏览）时流式结束不收起工作小窗，回到底部后才收起", () => {
+	const userMsg = {
+		id: "u5",
+		role: "user",
+		content: [{ type: "text", text: "检查更新" }],
+		timestamp: 1000,
+	} as unknown as UiMessage;
+	const assistantToolCall = {
+		id: "a5-work",
+		role: "assistant",
+		content: [
+			{ type: "thinking", thinking: "分析历史提交" },
+			{ type: "toolCall", id: "tc5", name: "bash", arguments: { command: "git log -n 5" } },
+		],
+		timestamp: 1100,
+	} as unknown as UiMessage;
+	const assistantFinal = {
+		id: "a5-final",
+		role: "assistant",
+		content: [{ type: "text", text: "结论：本次无需更新。" }],
+		timestamp: 1200,
+	} as unknown as UiMessage;
+	const msgs = [userMsg, assistantToolCall, assistantFinal];
+
+	renderList(msgs, true);
+	const messagesEl = container.querySelector<HTMLElement>(".messages");
+	expect(messagesEl).not.toBeNull();
+	// 视口高 600、内容高 2000，当前 scrollTop=900（距底 500px，非贴底）
+	defineScrollMetrics(messagesEl!, 2000, 600, 900);
+	// 向上滚轮：状态机切入 user-free（自由浏览），此时外层绝不再自动写 scrollTop
+	act(() => {
+		messagesEl!.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true, cancelable: true }));
+	});
+
+	// 流式结束：用户正在上方阅读，工作小窗必须保持展开，否则 320px 塌陷会把阅读位置整屏抬走
+	renderList(msgs, false);
+	const workScroll = container.querySelector<HTMLElement>(".work-cluster-scroll");
+	expect(workScroll).not.toBeNull();
+	expect(workScroll!.classList.contains("is-collapsed"), "自由浏览态收尾不应收起工作小窗").toBe(false);
+
+	// 用户向下滚回底部：进入跟随态后才收起（此时 scrollTop 贴底，浏览器钳位不会抬走阅读位置）
+	messagesEl!.scrollTop = 1400;
+	act(() => {
+		messagesEl!.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, bubbles: true, cancelable: true }));
+	});
+	const collapsed = container.querySelector<HTMLElement>(".work-cluster-scroll");
+	expect(collapsed, "收起后小窗滚动区不应被卸载").toBe(workScroll);
+	expect(collapsed!.classList.contains("is-collapsed"), "回到跟随态后应收起").toBe(true);
+});

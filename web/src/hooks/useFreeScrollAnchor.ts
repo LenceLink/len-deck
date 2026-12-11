@@ -1,0 +1,190 @@
+import { useLayoutEffect, useRef } from "react";
+import type React from "react";
+import { writeProgrammaticScrollTop } from "../components/scroll-viewport-controller";
+
+/**
+ * 用户自由浏览态（user-free）下的「阅读位置保护」：
+ *
+ * 流式收尾/工具卡自动折叠/工作区收起等都会让视口上方的内容高度骤减，
+ * 而 user-free 态按设计绝不自动写 scrollTop，于是整屏内容被抬走（实测 320~354px 上跳）。
+ * 本 Hook 在每次 commit 的 useLayoutEffect 里做**一次**同步补偿：
+ * 记录视口顶边处最小稳定块的位置，下次 commit 若该块内容坐标发生变化，
+ * 就把 scrollTop 加回同样差值，使阅读位置在绘制前保持不动。
+ *
+ * 三条硬约束：
+ * 1. 只在 user-free 生效，跟随链路（stick-bottom / pinned-reply-top）一律不碰；
+ * 2. 差值用「内容坐标」计算 `(top2 - top1) + (st2 - st1)`，用户自身滚动会被恒等式自然抵消，
+ *    不会与手势拉锯（纯滚动时差值为 0）；
+ * 3. 与上拉前插补偿共享代数（prependNonce）：同一帧已由 usePrependAnchor 补偿过则跳过，避免双重补偿。
+ */
+
+/** 阅读锚点快照 */
+interface ReadingAnchorSnapshot {
+	/** 锚点元素；被 React 重建后置空，改走文本签名回退 */
+	node: HTMLElement | null;
+	/** 所属消息 ID，用于失联回退时限定查找范围 */
+	msgId: string | null;
+	/** 文本签名，用于节点被重建后重新定位同一段落 */
+	signature: string;
+	/** 锚点顶边相对滚动容器顶边的偏移（px） */
+	top: number;
+	/** 采样时的 scrollTop */
+	st: number;
+	/** 采样时的 scrollHeight：零变化快速路径，避免每帧做 DOM 下钻 */
+	sh: number;
+	/** 采样时的上拉前插补偿代数 */
+	prependNonce: number;
+}
+
+/** 下钻终止的块级元素：锚点精度到一个块即可，避免锚在会被文本更新重建的行内节点上 */
+const LEAF_BLOCK_SELECTOR = "p,pre,h1,h2,h3,h4,h5,h6,figcaption,td,th,li,dt,dd,summary";
+
+/** 归一化文本签名（仅用于锚点节点失联后的回退定位） */
+function signatureOf(node: HTMLElement): string {
+	return (node.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
+}
+
+/**
+ * 挑选阅读锚点：视口中心（真实阅读焦点）所在的最小稳定块。
+ * 用中心而非顶边：塌陷发生在视口内部时顶边块不会移动，补偿量会恒为 0，
+ * 只有锚在阅读焦点上才能把用户正在看的那一行钉住。
+ * 先用二分在 `[data-msg-id]` 序列（DOM 顺序即视觉顺序）里定位焦点命中的消息，
+ * 再自该消息向下逐层进入跨越焦点的子节点，直到命中块级元素。
+ */
+function pickReadingAnchor(el: HTMLDivElement): { node: HTMLElement; msgId: string | null } | null {
+	const box = el.getBoundingClientRect();
+	// 阅读焦点：视口纵向中心
+	const focusY = box.top + box.height / 2;
+	const msgNodes = el.querySelectorAll<HTMLElement>("[data-msg-id]");
+	// 二分查找首个底边越过阅读焦点的消息，避免长会话里逐条读取 rect
+	let lo = 0;
+	let hi = msgNodes.length - 1;
+	let hit = -1;
+	while (lo <= hi) {
+		const mid = (lo + hi) >> 1;
+		const r = msgNodes[mid].getBoundingClientRect();
+		if (r.height <= 0 || r.bottom <= focusY + 1) lo = mid + 1;
+		else {
+			hit = mid;
+			hi = mid - 1;
+		}
+	}
+	if (hit < 0) return null;
+	const host = msgNodes[hit];
+	let node: HTMLElement = host;
+	for (let depth = 0; depth < 12 && !node.matches(LEAF_BLOCK_SELECTOR); depth++) {
+		let spanning: HTMLElement | null = null;
+		let next: HTMLElement | null = null;
+		for (let i = 0; i < node.children.length; i++) {
+			const child = node.children[i];
+			if (!(child instanceof HTMLElement)) continue;
+			const r = child.getBoundingClientRect();
+			if (r.height <= 0) continue;
+			if (r.top <= focusY + 0.5 && r.bottom > focusY + 0.5) {
+				spanning = child;
+				break;
+			}
+			if (r.top > focusY + 0.5) {
+				next = child;
+				break;
+			}
+		}
+		// 焦点落在间隙里时退化为「间隙之后第一个有高度的子节点」
+		const pick = spanning ?? next;
+		if (!pick) break;
+		node = pick;
+	}
+	return { node, msgId: host.dataset.msgId ?? null };
+}
+
+/** 锚点节点被 React 重建时，按文本签名在其所属消息范围内找回同一段落（要求签名完全相等，避免错锚引发跳变） */
+function findAnchorBySignature(el: HTMLDivElement, msgId: string | null, signature: string): HTMLElement | null {
+	if (!signature) return null;
+	let scope: HTMLElement = el;
+	if (msgId) {
+		try {
+			scope = el.querySelector<HTMLElement>(`[data-msg-id="${CSS.escape(msgId)}"]`) ?? el;
+		} catch {
+			scope = el;
+		}
+	}
+	const candidates: HTMLElement[] = scope.matches(LEAF_BLOCK_SELECTOR) ? [scope] : [];
+	const nodes = scope.querySelectorAll<HTMLElement>(LEAF_BLOCK_SELECTOR);
+	for (let i = 0; i < nodes.length; i++) candidates.push(nodes[i]);
+	for (const node of candidates) {
+		if (node.getBoundingClientRect().height <= 0) continue;
+		if (signatureOf(node) === signature) return node;
+	}
+	return null;
+}
+
+export function useFreeScrollAnchor(opts: {
+	scrollRef: React.RefObject<HTMLDivElement | null>;
+	/** 是否处于用户自由浏览态；仅此态做补偿 */
+	escapedRef: React.MutableRefObject<boolean>;
+	/** 与 useChatScroll 共享的程序化滚动宽限 ref */
+	progUntilRef?: React.MutableRefObject<number>;
+	/** 用户触摸中不做补偿：等手势结束后由下一次 commit 一次性对齐 */
+	touchingRef?: React.MutableRefObject<boolean>;
+	/** 会话/预览切换键：变化时丢弃旧锚点，避免跨会话误补偿 */
+	resetKey?: string;
+	/** 上拉前插补偿代数：变化说明同帧已由 usePrependAnchor 补偿，本次跳过 */
+	prependNonceRef?: React.MutableRefObject<number>;
+}): void {
+	const snapRef = useRef<ReadingAnchorSnapshot | null>(null);
+	const resetKeyRef = useRef(opts.resetKey ?? "");
+
+	// 无依赖数组：每次 commit 都在绘制前跑一次
+	useLayoutEffect(() => {
+		const el = opts.scrollRef.current;
+		if (!el) {
+			snapRef.current = null;
+			return;
+		}
+		const resetKey = opts.resetKey ?? "";
+		if (resetKey !== resetKeyRef.current) {
+			resetKeyRef.current = resetKey;
+			snapRef.current = null;
+		}
+		// 仅在用户自由浏览态采样与补偿；回到跟随后丢弃快照，避免把跟随期间的高度变化算进补偿
+		if (!opts.escapedRef.current) {
+			snapRef.current = null;
+			return;
+		}
+		const prev = snapRef.current;
+		const prependNonce = opts.prependNonceRef?.current ?? 0;
+		// 零变化快速路径：内容高度与滚动位置都没变，沿用上次锚点
+		if (prev && prev.sh === el.scrollHeight && prev.st === el.scrollTop && prev.prependNonce === prependNonce) {
+			return;
+		}
+		const cTop = el.getBoundingClientRect().top;
+		const touching = opts.touchingRef?.current ?? false;
+		if (prev && prev.prependNonce === prependNonce && !touching) {
+			const node =
+				prev.node && prev.node.isConnected ? prev.node : findAnchorBySignature(el, prev.msgId, prev.signature);
+			if (node) {
+				const r = node.getBoundingClientRect();
+				if (r.height > 0) {
+					// 内容坐标变化量：用户自身滚动被 (st2 - st1) 抵消，只补偿内容塌陷/增长
+					const delta = r.top - cTop - prev.top + (el.scrollTop - prev.st);
+					if (Math.abs(delta) >= 1) writeProgrammaticScrollTop(el, opts.progUntilRef, { delta });
+				}
+			}
+		}
+		const picked = pickReadingAnchor(el);
+		if (!picked) {
+			snapRef.current = null;
+			return;
+		}
+		const r = picked.node.getBoundingClientRect();
+		snapRef.current = {
+			node: picked.node,
+			msgId: picked.msgId,
+			signature: signatureOf(picked.node),
+			top: r.top - cTop,
+			st: el.scrollTop,
+			sh: el.scrollHeight,
+			prependNonce,
+		};
+	});
+}

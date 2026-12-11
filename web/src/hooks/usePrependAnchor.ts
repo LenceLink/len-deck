@@ -37,6 +37,8 @@ export function usePrependAnchor(opts: {
 	const prevRenderedLenRef = useRef<number>(visibleMessages.length);
 	const pendingAnchorRef = useRef<PrependAnchorSnapshot | null>(null);
 	const pendingAnchorsRef = useRef<Array<{ id: string; top: number }>>([]);
+	// 前插补偿代数：每次真正执行补偿后自增，供 useFreeScrollAnchor 判断「本帧已有别处补偿」而跳过，避免双重补偿
+	const settleNonceRef = useRef(0);
 
 	/** 采样视口内前 maxCount 个有正高度的锚点候选，防止首个节点被工具簇合并后失锚 */
 	const findTopAnchors = useCallback(
@@ -118,6 +120,7 @@ export function usePrependAnchor(opts: {
 		const pend = pendingAnchorRef.current;
 		if (!pend) return;
 		restorePrependAnchor(pend);
+		settleNonceRef.current += 1;
 		viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "PREPEND_SETTLED" });
 	}, [restorePrependAnchor, viewportRef]);
 
@@ -173,6 +176,7 @@ export function usePrependAnchor(opts: {
 
 	return {
 		pendingAnchorRef,
+		settleNonceRef,
 		findTopAnchor,
 		capturePrependAnchor,
 		settlePrepend,

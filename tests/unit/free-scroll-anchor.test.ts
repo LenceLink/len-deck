@@ -1,0 +1,226 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { act, createElement, useRef } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { useFreeScrollAnchor } from "../../web/src/hooks/useFreeScrollAnchor";
+
+/**
+ * 假几何：容器顶边固定在 0，每条消息按 heights 顺序堆叠，
+ * 元素 top = 前面所有消息高度之和 - scrollTop；塌陷只需改 heights。
+ */
+interface HarnessProps {
+	escaped: boolean;
+	heights: number[];
+	prependNonce: number;
+	/** 变化时重建锚点消息（模拟 React 换 key 重挂载） */
+	remountTick?: number;
+	onScrollEl: (el: HTMLDivElement | null) => void;
+}
+
+const ITEM_WIDTH = 320;
+
+function mockRect(el: Element, top: number, height: number) {
+	Object.defineProperty(el, "getBoundingClientRect", {
+		configurable: true,
+		value: () => ({
+			top,
+			bottom: top + height,
+			left: 0,
+			right: ITEM_WIDTH,
+			width: ITEM_WIDTH,
+			height,
+			x: 0,
+			y: top,
+			toJSON: () => ({}),
+		}),
+	});
+}
+
+function Harness(props: HarnessProps) {
+	const scrollRef = useRef<HTMLDivElement | null>(null);
+	const escapedRef = useRef(props.escaped);
+	escapedRef.current = props.escaped;
+	const progUntilRef = useRef(0);
+	const nonceRef = useRef(props.prependNonce);
+	nonceRef.current = props.prependNonce;
+
+	useFreeScrollAnchor({
+		scrollRef,
+		escapedRef,
+		progUntilRef,
+		resetKey: "conv-anchor",
+		prependNonceRef: nonceRef,
+	});
+
+	const heights = props.heights;
+	const offsetOf = (idx: number) => {
+		let sum = 0;
+		for (let i = 0; i < idx; i++) sum += heights[i] ?? 0;
+		return sum;
+	};
+
+	return createElement(
+		"div",
+		{
+			ref: (el: HTMLDivElement | null) => {
+				scrollRef.current = el;
+				props.onScrollEl(el);
+				if (!el) return;
+				mockRect(el, 0, 400);
+				Object.defineProperty(el, "clientHeight", { configurable: true, get: () => 400 });
+				Object.defineProperty(el, "scrollHeight", {
+					configurable: true,
+					get: () => heights.reduce((a, b) => a + b, 0),
+				});
+			},
+		},
+		heights.map((_, idx) => {
+			const remounted = idx === 2 && props.remountTick ? `-${props.remountTick}` : "";
+			const rect = () => {
+				const st = scrollRef.current?.scrollTop ?? 0;
+				const top = offsetOf(idx) - st;
+				return { top, height: heights[idx] ?? 0 };
+			};
+			return createElement(
+				"div",
+				{
+					key: `m-${idx}${remounted}`,
+					"data-msg-id": `m-${idx}`,
+					ref: (el: HTMLDivElement | null) => {
+						if (!el) return;
+						Object.defineProperty(el, "getBoundingClientRect", {
+							configurable: true,
+							value: () => {
+								const r = rect();
+								return {
+									top: r.top,
+									bottom: r.top + r.height,
+									left: 0,
+									right: ITEM_WIDTH,
+									width: ITEM_WIDTH,
+									height: r.height,
+									x: 0,
+									y: r.top,
+									toJSON: () => ({}),
+								};
+							},
+						});
+					},
+				},
+				createElement(
+					"p",
+					{
+						ref: (el: HTMLParagraphElement | null) => {
+							if (!el) return;
+							Object.defineProperty(el, "getBoundingClientRect", {
+								configurable: true,
+								value: () => {
+									const r = rect();
+									return {
+										top: r.top,
+										bottom: r.top + r.height,
+										left: 0,
+										right: ITEM_WIDTH,
+										width: ITEM_WIDTH,
+										height: r.height,
+										x: 0,
+										y: r.top,
+										toJSON: () => ({}),
+									};
+								},
+							});
+						},
+					},
+					`msg-${idx}`,
+				),
+			);
+		}),
+	);
+}
+
+describe("useFreeScrollAnchor", () => {
+	let container: HTMLDivElement;
+	let root: Root;
+	let scrollEl: HTMLDivElement | null = null;
+	const flat = [100, 100, 100, 100, 100];
+	const collapsed = [20, 100, 100, 100, 100];
+
+	const render = (props: Partial<HarnessProps>) => {
+		act(() =>
+			root.render(
+				createElement(Harness, {
+					escaped: true,
+					heights: flat,
+					prependNonce: 0,
+					onScrollEl: (el) => {
+						scrollEl = el;
+					},
+					...props,
+				}),
+			),
+		);
+	};
+
+	beforeEach(() => {
+		container = document.createElement("div");
+		document.body.appendChild(container);
+		root = createRoot(container);
+		scrollEl = null;
+	});
+
+	afterEach(() => {
+		act(() => root.unmount());
+		container.remove();
+	});
+
+	it("自由浏览态下视口上方内容塌陷时，按内容坐标差值同步补偿 scrollTop", () => {
+		render({});
+		expect(scrollEl).not.toBeNull();
+		scrollEl!.scrollTop = 250;
+		// 再提交一次，让锚点落在 scrollTop=250 的实际阅读位置
+		render({});
+		expect(scrollEl!.scrollTop).toBe(250);
+		// 第 0 条 100 → 20，视口上方塌陷 80px
+		render({ heights: collapsed });
+		expect(scrollEl!.scrollTop).toBe(170);
+		// 锚点（第 2 条）相对视口顶边的位置保持不变
+		const anchor = scrollEl!.querySelector<HTMLElement>('[data-msg-id="m-2"] p')!;
+		expect(anchor.getBoundingClientRect().top).toBe(-50);
+	});
+
+	it("跟随态（非 user-free）绝不写 scrollTop", () => {
+		render({ escaped: false });
+		scrollEl!.scrollTop = 250;
+		render({ escaped: false });
+		render({ escaped: false, heights: collapsed });
+		expect(scrollEl!.scrollTop).toBe(250);
+	});
+
+	it("用户自身滚动被内容坐标恒等式抵消，不会被补偿拉回", () => {
+		render({});
+		scrollEl!.scrollTop = 250;
+		render({});
+		// 仅用户滚动 50px，内容未变
+		scrollEl!.scrollTop = 300;
+		render({});
+		expect(scrollEl!.scrollTop).toBe(300);
+	});
+
+	it("同帧已由前插锚点补偿（代数变化）时跳过，避免双重补偿", () => {
+		render({});
+		scrollEl!.scrollTop = 250;
+		render({});
+		// 塌陷与前插补偿同帧发生：代数 0 -> 1
+		render({ heights: collapsed, prependNonce: 1 });
+		expect(scrollEl!.scrollTop).toBe(250);
+	});
+
+	it("锚点节点被重建时按文本签名回退定位，仍能补偿", () => {
+		render({});
+		scrollEl!.scrollTop = 250;
+		render({});
+		// 锚点消息换 key 重挂载 + 上方塌陷 80px
+		render({ heights: collapsed, remountTick: 1 });
+		expect(scrollEl!.scrollTop).toBe(170);
+	});
+});

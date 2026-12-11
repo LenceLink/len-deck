@@ -23,6 +23,8 @@ interface TurnWorkClusterProps {
 	fallbackModel?: string | null;
 	forceOpen?: boolean;
 	searchActive?: boolean;
+	/** 用户已脱离底部跟随（自由浏览）：本轮结束时推迟收起，避免塌陷抬走阅读位置 */
+	readAway?: boolean;
 	/** 外层点击「回到底部」时递增，用于通知已展开的工作小窗同步滚到底并恢复吸底 */
 	scrollBottomNonce?: number;
 	/** 小窗内部是否脱离底部：外层据此显示「回到底部」浮标 */
@@ -83,12 +85,15 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 	fallbackModel,
 	forceOpen = false,
 	searchActive = false,
+	readAway = false,
 	scrollBottomNonce = 0,
 	onWorkAwayChange,
 	renderCard,
 }: TurnWorkClusterProps) {
 	const t = useT();
 	const [manualOpen, setManualOpen] = useState<boolean | null>(null);
+	// 用户不在底部阅读时推迟本轮结束的收起：瞬时塌陷会把整屏内容抬走（实测 320px 上跳）
+	const [holdOpen, setHoldOpen] = useState(false);
 	// 记录用户是否在工作区内部主动展开/翻看过条目，用于保留展开状态与滚动位置
 	const userInspectedRef = useRef(false);
 	// 渲染期同步处理 isWorking: true -> false 的展开态收敛，避免先在首轮渲染卸载 .work-cluster-scroll
@@ -98,12 +103,17 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 	if (prevWorking !== isWorking) {
 		setPrevWorking(isWorking);
 		if (prevWorking && !isWorking) {
-			effectiveManualOpen = userInspectedRef.current ? (manualOpen === null ? true : manualOpen) : null;
-			if (effectiveManualOpen !== manualOpen) {
-				setManualOpen(effectiveManualOpen);
+			if (userInspectedRef.current) {
+				effectiveManualOpen = manualOpen === null ? true : manualOpen;
+				if (effectiveManualOpen !== manualOpen) setManualOpen(effectiveManualOpen);
+			} else if (readAway && manualOpen === null) {
+				// 用户正在上方阅读：本轮结束先不收起，等回到跟随态再收敛
+				setHoldOpen(true);
 			}
 		}
 	}
+	// 回到跟随态（用户回到底部/主动回底）后再收起：此时 scrollTop 贴底，塌陷只会被浏览器钳位，不会抬走阅读位置
+	if (!readAway && holdOpen) setHoldOpen(false);
 
 	const [nowTick, setNowTick] = useState(() => getServerNow());
 	useEffect(() => {
@@ -114,8 +124,15 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 	}, [isWorking]);
 
 	const split = useMemo(() => splitTurnWork(msgs), [msgs]);
-	const hasWork = split.work.length > 0;
-	const expanded = Boolean(effectiveManualOpen !== null ? effectiveManualOpen : isWorking || forceOpen || searchActive);
+	// 流式期间的划分快照：收尾重分类会把正文从 final 区挪进工作小窗（实测整屏位移 227px）。
+	// 用户正在上方阅读时冻结该划分，回到跟随态（贴底）后再重分类，此时浏览器钳位不会抬走阅读位置。
+	const streamingSplitRef = useRef(split);
+	if (isWorking) streamingSplitRef.current = split;
+	const effectiveSplit = !isWorking && readAway ? streamingSplitRef.current : split;
+	const hasWork = effectiveSplit.work.length > 0;
+	const expanded = Boolean(
+		effectiveManualOpen !== null ? effectiveManualOpen : holdOpen || isWorking || forceOpen || searchActive,
+	);
 
 	// 展开过的轮次在收起后仍保留 DOM：直接卸载会让 320px 工作区瞬间塌陷，
 	// 外层滚动锚定把小窗头部拽进视野后又立刻消失（流式结束时的"闪现"）
@@ -309,7 +326,7 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 		if (cachePopOpen && !isMobileCacheSheet) cachePanelMeasure();
 	});
 
-	const isDenseWork = split.work.length >= 4;
+	const isDenseWork = effectiveSplit.work.length >= 4;
 	const hasSpeedBar = Boolean(speedMeta.prefix || speedMeta.cacheText || speedMeta.waiting);
 	const canShowCachePop = Boolean(
 		stepUsages.length > 0 || validTurnTiming?.lastRequestUsage || validTurnTiming?.turnUsage,
@@ -545,10 +562,10 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 					onWheel={handleWorkWheel}
 					onClickCapture={handleWorkClickCapture}
 				>
-					{split.work.map((m) => renderCard(m, isDenseWork))}
+					{effectiveSplit.work.map((m) => renderCard(m, isDenseWork))}
 				</div>
 			)}
-			{split.fin && <div className="work-cluster-final">{renderCard(split.fin, false)}</div>}
+			{effectiveSplit.fin && <div className="work-cluster-final">{renderCard(effectiveSplit.fin, false)}</div>}
 		</div>
 	);
 });
