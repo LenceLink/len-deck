@@ -257,7 +257,8 @@ export class UnifiedSessionIndex {
 				prev.name !== next.name ||
 				prev.messageCount !== next.messageCount ||
 				prev.parentSessionPath !== next.parentSessionPath ||
-				prev.source !== next.source
+				prev.source !== next.source ||
+				JSON.stringify(prev.subagents ?? null) !== JSON.stringify(next.subagents ?? null)
 			) {
 				this.setEntry(next);
 				changed = true;
