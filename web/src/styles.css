@@ -29438,8 +29438,8 @@
 	flex-direction: column;
 	gap: 4px;
 	min-width: 0;
-	/* 展开/收起走高度过渡：流式结束时若直接卸载，320px 工作区瞬间塌陷会让外层滚动锚定
-	   把小窗头部拽进视野后立刻消失（观感是"小窗突然出现又瞬间消失"） */
+	/* 仅展开方向走高度过渡（用户主动点开时的平滑观感）；收起必须瞬时，见 .is-collapsed。
+	   保留 DOM 是为了不丢内层滚动位置（直接卸载会让内部 scrollTop 归零）。 */
 	transition:
 		max-height 0.18s ease,
 		opacity 0.18s ease,
@@ -29447,7 +29447,11 @@
 		border-block-width 0.18s ease,
 		visibility 0s linear;
 }
-/* 折叠态：保留 DOM（内层滚动位置不丢），高度收成 0，等过渡结束再隐藏 */
+/* 折叠态：保留 DOM（内层滚动位置不丢），高度一次收成 0。
+   收起绝不能加高度/内边距/边框过渡：这些属性逐帧改变滚动容器内容高度，而外层滚动补偿
+   （pinToBottom 由 ResizeObserver 在布局后触发）天然滞后一帧。手机帧率低、单帧塌陷可达
+   80~120px，滞后一帧就表现为流式收尾时画面跳一下（回复顶部停靠态实测抖动 66~84px）。
+   瞬时收起让布局只变一次，外层 pin / 浏览器锚定可在同一帧一次补偿到位（实测 0.0px）。 */
 .work-cluster-scroll.is-collapsed {
 	max-height: 0;
 	opacity: 0;
@@ -29456,12 +29460,7 @@
 	overflow: hidden;
 	visibility: hidden;
 	pointer-events: none;
-	transition:
-		max-height 0.18s ease,
-		opacity 0.18s ease,
-		padding-block 0.18s ease,
-		border-block-width 0.18s ease,
-		visibility 0s linear 0.18s;
+	transition: none;
 }
 .work-cluster-scroll .msg {
 	padding: 0;

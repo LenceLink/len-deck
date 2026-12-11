@@ -129,3 +129,39 @@ describe("消息流卡片展开态迁移守卫（禁 useEffect 事后补救）",
 		expect(findStreamEffectViolations(goodSample)).toEqual([]);
 	});
 });
+
+/**
+ * 守卫：工作小窗收起（is-collapsed）禁止使用布局高度过渡。
+ * 原因：max-height / padding / border 过渡会逐帧改变滚动容器内容高度，而外层滚动补偿
+ * （pinToBottom 由 ResizeObserver 在布局之后触发）天然滞后一帧；手机单帧塌陷可达 80~120px，
+ * 滞后一帧即表现为流式收尾瞬间画面跳动（回复顶部停靠态实测 66~84px）。收起必须瞬时完成，
+ * 让布局只变一次，同帧补偿一次到位（实测 0.0px）；展开方向保留过渡不影响收尾。
+ */
+function cssRuleBody(css: string, selector: string): string | null {
+	const start = css.indexOf(selector + " {");
+	if (start < 0) return null;
+	const open = css.indexOf("{", start);
+	let depth = 0;
+	for (let i = open; i < css.length; i++) {
+		if (css[i] === "{") depth++;
+		else if (css[i] === "}") {
+			depth--;
+			if (depth === 0) return css.slice(open + 1, i);
+		}
+	}
+	return null;
+}
+
+describe("工作小窗收起动画守卫（禁布局高度过渡）", () => {
+	const css = readFileSync(join(ROOT, "web/src/styles.css"), "utf8");
+	const body = cssRuleBody(css, ".work-cluster-scroll.is-collapsed");
+
+	it("折叠态必须显式 transition: none，且不声明任何布局属性过渡", () => {
+		expect(body, "styles.css 缺少 .work-cluster-scroll.is-collapsed 规则").not.toBeNull();
+		const transition = /transition\s*:\s*([^;]+);/.exec(body!)?.[1]?.trim() ?? "";
+		expect(transition, "折叠态必须写 transition: none").toBe("none");
+		expect(body!, "折叠态不得声明 max-height/height/padding/border 过渡").not.toMatch(
+			/transition[^;]*\b(?:max-height|height|padding|border)\b/,
+		);
+	});
+});
