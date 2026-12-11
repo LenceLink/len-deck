@@ -26,7 +26,18 @@ import {
 	toggleEnginePlanMode,
 } from "./permission-mode-state.js";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, watch, writeFileSync, type FSWatcher } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	openSync,
+	readSync,
+	closeSync,
+	rmSync,
+	statSync,
+	watch,
+	writeFileSync,
+	type FSWatcher,
+} from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { DispatchSession, TerminalManagerLike } from "../engine-service.js";
@@ -226,6 +237,65 @@ import {
 
 const SNAPSHOT_INTERVAL_MS = 60;
 
+/**
+ * transcript 尾部窗口缓存：轮询后台任务状态时只读文件末尾若干 KB，并按 (mtime, size, 窗口大小) 命中缓存。
+ * 背景：此前每次轮询都对每个会话整份 readFileSync（单份可达 1MB），多个会话叠加直接把主线程 CPU 打满，
+ * 事件循环被阻塞导致切会话要等数秒。文件未变更时这里只做一次 stat，零读盘。
+ */
+const TRANSCRIPT_TAIL_CACHE_MAX = 8;
+const transcriptTailCache = new Map<string, { mtimeMs: number; size: number; maxBytes: number; tail: string }>();
+
+export function readTranscriptTailCached(path: string, maxBytes: number): string {
+	let st: ReturnType<typeof statSync>;
+	try {
+		st = statSync(path);
+	} catch {
+		transcriptTailCache.delete(path);
+		return "";
+	}
+	const hit = transcriptTailCache.get(path);
+	if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size && hit.maxBytes === maxBytes) return hit.tail;
+	const readLen = Math.min(st.size, maxBytes);
+	const start = st.size - readLen;
+	// 多读 1 字节：用于判断窗口起点是否正好落在行首（是则保留首行，否则丢弃残缺行）
+	const readStart = start > 0 ? start - 1 : 0;
+	const toRead = st.size - readStart;
+	let text = "";
+	if (toRead > 0) {
+		let fd: number | null = null;
+		try {
+			fd = openSync(path, "r");
+			const buf = Buffer.allocUnsafe(toRead);
+			let filled = 0;
+			while (filled < toRead) {
+				const n = readSync(fd, buf, filled, toRead - filled, readStart + filled);
+				if (n <= 0) break;
+				filled += n;
+			}
+			text = buf.subarray(0, filled).toString("utf8");
+		} catch {
+			text = "";
+		} finally {
+			if (fd !== null) {
+				try {
+					closeSync(fd);
+				} catch {}
+			}
+		}
+		// 起点在行中：丢弃残缺首行；起点正好在行首：只丢弃用于判定的那个换行符
+		if (start > 0) {
+			const nl = text.indexOf("\n");
+			text = nl >= 0 ? text.slice(nl + 1) : "";
+		}
+	}
+	if (transcriptTailCache.size >= TRANSCRIPT_TAIL_CACHE_MAX) {
+		const oldest = transcriptTailCache.keys().next().value;
+		if (oldest !== undefined) transcriptTailCache.delete(oldest);
+	}
+	transcriptTailCache.set(path, { mtimeMs: st.mtimeMs, size: st.size, maxBytes, tail: text });
+	return text;
+}
+
 interface SteeringQueueItem {
 	id: string;
 	text: string;
@@ -323,6 +393,11 @@ export class UniversalSession implements DispatchSession {
 	private streamingText = "";
 	private deltaSeq = 0;
 	private snapshotTimer: NodeJS.Timeout | null = null;
+	/** agy 后台任务轮询器（每会话唯一，2.5s；禁止每次 run_command 各起一个） */
+	private agyBgPollTimer: NodeJS.Timeout | null = null;
+	private agyBgPollTicks = 0;
+	private agyBgPollLastCount = 0;
+	private agyBgPollSeenActive = false;
 	private emittedMessages: UiMessage[] | null = null;
 	private emittedRev = 0;
 	private emittedConvId: string | null = null;
@@ -1901,27 +1976,9 @@ export class UniversalSession implements DispatchSession {
 						toolName === "run_command" &&
 						(turnDriver.id === "agy" || turnDriver.id === "agy-acp" || turnDriver.id === "agy-quick")
 					) {
-						let lastCount = this.collectAgyBgTasks().length;
-						let seenActive = lastCount > 0;
-						let ticks = 0;
-						const poll = setInterval(() => {
-							ticks++;
-							if (this.disposed || ticks > 120) {
-								clearInterval(poll);
-								return;
-							}
-							const curCount = this.collectAgyBgTasks().length;
-							if (curCount > 0) seenActive = true;
-							if (curCount !== lastCount) {
-								lastCount = curCount;
-								this.bg.push();
-							}
-							// 任务曾经出现且现已全部结束，或启动 15s 后仍无后台任务（说明是同步命令），停止轮询
-							if ((seenActive && curCount === 0) || (!seenActive && ticks >= 6)) {
-								clearInterval(poll);
-							}
-						}, 2500);
-						poll.unref?.();
+						// 每个会话只保留一个后台任务轮询：以前每次 run_command 各起一个 2.5s 定时器，
+						// 长会话里会累积成几十个并行轮询（各自全量读所有会话 transcript），直接把主线程 CPU 吃满。
+						this.ensureAgyBgPoll();
 					}
 					// 将 agy 的 update_steps 或 Claude 的 TodoWrite 同步到现有 PlanBoard（保留原工具调用行）
 					if (toolName === "update_steps" && Array.isArray(args.steps)) {
@@ -5799,6 +5856,51 @@ export class UniversalSession implements DispatchSession {
 	}
 
 	/**
+	 * 保证每个会话只有一个 agy 后台任务轮询器（2.5s）。
+	 * 以前每次 run_command 都新起一个 setInterval，长会话里几十个轮询并行、各自全量读 transcript，
+	 * 会把主线程 CPU 吃满并阻塞事件循环；现在重复调用只续期已有轮询。
+	 */
+	private ensureAgyBgPoll(): void {
+		if (this.disposed) return;
+		if (this.agyBgPollTimer) {
+			// 已有轮询：重置计数，避免新一轮任务被上一轮「无后台任务」判定提前停掉
+			this.agyBgPollTicks = 0;
+			return;
+		}
+		const initialCount = this.collectAgyBgTasks().length;
+		this.agyBgPollLastCount = initialCount;
+		this.agyBgPollSeenActive = initialCount > 0;
+		this.agyBgPollTicks = 0;
+		const timer = setInterval(() => {
+			this.agyBgPollTicks++;
+			if (this.disposed || this.agyBgPollTicks > 120) {
+				this.stopAgyBgPoll();
+				return;
+			}
+			const curCount = this.collectAgyBgTasks().length;
+			if (curCount > 0) this.agyBgPollSeenActive = true;
+			if (curCount !== this.agyBgPollLastCount) {
+				this.agyBgPollLastCount = curCount;
+				this.bg.push();
+			}
+			// 任务曾经出现且现已全部结束，或启动 15s 后仍无后台任务（说明是同步命令），停止轮询
+			if ((this.agyBgPollSeenActive && curCount === 0) || (!this.agyBgPollSeenActive && this.agyBgPollTicks >= 6)) {
+				this.stopAgyBgPoll();
+			}
+		}, 2500);
+		timer.unref?.();
+		this.agyBgPollTimer = timer;
+	}
+
+	private stopAgyBgPoll(): void {
+		if (this.agyBgPollTimer) clearInterval(this.agyBgPollTimer);
+		this.agyBgPollTimer = null;
+		this.agyBgPollTicks = 0;
+		this.agyBgPollSeenActive = false;
+		this.agyBgPollLastCount = 0;
+	}
+
+	/**
 	 * 汇总本 UniversalSession 内的 agy 后台任务（内存实时态 + 活跃/当前会话 transcript 兜底）
 	 */
 	public collectLocalAgyBgTasks(): BgServer[] {
@@ -5821,16 +5923,10 @@ export class UniversalSession implements DispatchSession {
 			const otherTranscript = join(transcriptBase, taskSid, ".system_generated", "logs", "transcript.jsonl");
 			let tail = otherTailCache.get(taskSid);
 			if (tail === undefined) {
-				if (existsSync(otherTranscript)) {
-					try {
-						const raw = readFileSync(otherTranscript, "utf8");
-						tail = raw.length > 128 * 1024 ? raw.slice(raw.length - 128 * 1024) : raw;
-					} catch {
-						tail = "";
-					}
-				} else {
-					tail = "";
-				}
+				// 只读尾部窗口 + 指纹缓存，避免每个轮询 tick 把其他会话的整份 transcript 重读一遍。
+				// 窗口按字节给到 512KB：旧实现是 128K 字符，中文/emoji 密集时字节数可达 4 倍，
+				// 保持同等级覆盖，避免把较早的后台任务起始行挤出窗口导致底栏漏报。
+				tail = readTranscriptTailCached(otherTranscript, 512 * 1024);
 				otherTailCache.set(taskSid, tail);
 			}
 			let isDone = false;
@@ -5893,8 +5989,8 @@ export class UniversalSession implements DispatchSession {
 			const transcriptPath = join(transcriptBase, targetSid, ".system_generated", "logs", "transcript.jsonl");
 			if (!existsSync(transcriptPath)) continue;
 			try {
-				const raw = readFileSync(transcriptPath, "utf8");
-				const tail = raw.length > 256 * 1024 ? raw.slice(raw.length - 256 * 1024) : raw;
+				// 窗口按字节给到 1MB（旧实现 256K 字符，UTF-8 下最大约 4 倍字节）
+				const tail = readTranscriptTailCached(transcriptPath, 1024 * 1024);
 				const started = new Map<string, BgServer>();
 				const finished = new Set<string>();
 				let lastRunCmd: { command?: string; summary?: string } | null = null;
@@ -8466,6 +8562,7 @@ export class UniversalSession implements DispatchSession {
 		this.disposed = true;
 		this.unsubModelPricing?.();
 		this.stopAllAgyWatchers();
+		this.stopAgyBgPoll();
 		this.clearTurnSteeringTimers(this.turn);
 		this.finalizeTurn(undefined, undefined, { aborted: true, stopReason: "aborted" });
 		this.projectGeneration++;
