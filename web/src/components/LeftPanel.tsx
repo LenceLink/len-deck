@@ -1547,6 +1547,9 @@ export const LeftPanel = memo(function LeftPanel({
 			historyRowEntries={historyRowEntries}
 			onUiAction={onUiAction}
 			currentCwd={currentCwd}
+			showSubagents={showSubagents}
+			collapsedSubagents={collapsedSubagents}
+			toggleSubagents={toggleSubagents}
 			t={t}
 		/>
 	);

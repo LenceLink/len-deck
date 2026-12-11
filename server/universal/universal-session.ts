@@ -5442,6 +5442,38 @@ export class UniversalSession implements DispatchSession {
 	}
 
 	private sendSessionList(targetCwd: string, allList: UniversalConversation[]) {
+		// 将子代理按父会话 id 分组（兼容 subagentParentId 为 agy-<uuid> 而父会话为 uconv-* 的映射），
+		// 仅挂载到当前页父会话的 subagents 字段，不占 sessions 分页名额与 total 计数。
+		const driverToConvId = new Map<string, string>();
+		for (const c of allList) {
+			if (c.driverSessionId && !c.isSubagent) {
+				driverToConvId.set(c.driverSessionId, c.id);
+			}
+		}
+		const resolveParentId = (rawParentId?: string): string | undefined => {
+			if (!rawParentId) return undefined;
+			const stripped = rawParentId.startsWith("agy-") ? rawParentId.slice(4) : rawParentId;
+			return driverToConvId.get(stripped) ?? rawParentId;
+		};
+		const subagentsByParent = new Map<
+			string,
+			Array<{ id: string; title: string; modified: number; agentPreset?: string; error?: string }>
+		>();
+		for (const c of allList) {
+			if (!c.isSubagent) continue;
+			const parentId = resolveParentId(c.subagentParentId);
+			if (!parentId) continue;
+			const arr = subagentsByParent.get(parentId) ?? [];
+			arr.push({
+				id: c.id,
+				title: c.title,
+				modified: c.updatedAt,
+				...(c.subagentType ? { agentPreset: c.subagentType } : {}),
+				...(c.subagentError ? { error: c.subagentError } : {}),
+			});
+			subagentsByParent.set(parentId, arr);
+		}
+
 		const sessionSummaries: SessionSummary[] = allList
 			.filter((c) => !c.isSubagent)
 			.map((c) => {
@@ -5452,6 +5484,7 @@ export class UniversalSession implements DispatchSession {
 						? (firstText as UiTextBlock).text
 						: c.title;
 				const displayName = this.resolveSessionDisplayName(c, firstMsg);
+				const kids = subagentsByParent.get(c.id);
 				return {
 					path: c.id,
 					sessionId: c.id,

@@ -1,6 +1,14 @@
 /** 工作区协议域：会话检索、沙盒与工作树、调度器、文件树/SCM、设备执行设置与文件传输。 */
 import type { EngineId, NativeCliConfig, SandboxInfo } from "./base.js";
 
+export interface SessionSubagentSummary {
+	id: string;
+	title: string;
+	modified: number;
+	agentPreset?: string;
+	error?: string;
+}
+
 export interface SessionSummary {
 	engine?: EngineId;
 	nativeCli?: NativeCliConfig;
@@ -16,6 +24,8 @@ export interface SessionSummary {
 	pinned?: boolean;
 	unread?: boolean;
 	parentSessionPath?: string;
+	/** 仅在非当前项目历史列表按需附带：归属该父会话的子代理摘要（不计入 sessions 分页与 total） */
+	subagents?: SessionSubagentSummary[];
 }
 
 export interface MessageAnchor {
