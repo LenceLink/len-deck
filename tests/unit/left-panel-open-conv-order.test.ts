@@ -246,7 +246,7 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 		expect(sessionRows[1].querySelector(".conv-time")).toBeTruthy();
 	});
 
-	it("运行中的置顶会话先按创建时间倒序，其次更新时间倒序；非置顶不改", () => {
+	it("运行中的置顶会话只按创建时间倒序；非置顶只按更新时间倒序", () => {
 		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
 		const now = Date.now();
 		const conversations = [
@@ -269,16 +269,6 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 				isSubagent: false,
 				createdAt: now - 100_000,
 				modified: now - 50_000,
-			},
-			{
-				id: "run-same-created-new-mod",
-				cwd: "/test",
-				title: "运行中-同创建新更新",
-				messageCount: 3,
-				isStreaming: true,
-				isSubagent: false,
-				createdAt: now - 100_000,
-				modified: now - 10_000,
 			},
 			{
 				id: "idle-new-created-old-mod",
@@ -311,7 +301,6 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 		const sessionRows = container.querySelectorAll(".lp-project-tree-children .lp-row");
 		const titles = Array.from(sessionRows).map((r) => r.querySelector(".conv-title-text")?.textContent?.trim());
 		expect(titles).toEqual([
-			"运行中-同创建新更新",
 			"运行中-新创建旧更新",
 			"运行中-旧创建新更新",
 			"非置顶-旧创建新更新",
@@ -663,7 +652,15 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 		setAppGlobals({ cwd: "/first", ready: true, status: "open", workspaceRoots: [] });
 		const conversations = [
 			{ id: "first", cwd: "/first", title: "第一个项目的对话", messageCount: 1, modified: 2000 },
-			{ id: "older", cwd: "/second", title: "较旧的对话", messageCount: 1, isStreaming: true, modified: 1000 },
+			{
+				id: "older",
+				cwd: "/second",
+				title: "较旧的对话",
+				messageCount: 1,
+				isStreaming: true,
+				createdAt: 1000,
+				modified: 1000,
+			},
 			{ id: "pinned", cwd: "/second", title: "置顶的对话", messageCount: 1, pinned: true, modified: 500 },
 		];
 		const { container, rerender } = mountLeftPanel({
@@ -690,7 +687,15 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 			],
 			conversations: [
 				...conversations,
-				{ id: "new", cwd: "/second", title: "新对话", messageCount: 1, isStreaming: true, modified: 3000 },
+				{
+					id: "new",
+					cwd: "/second",
+					title: "新对话",
+					messageCount: 1,
+					isStreaming: true,
+					createdAt: 3000,
+					modified: 3000,
+				},
 			],
 			activeConversationId: "new",
 		});
