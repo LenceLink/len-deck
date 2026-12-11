@@ -11,6 +11,8 @@ import {
 	setAgyMagpieDualRoute,
 	setAgyMagpieGatewayUrl,
 } from "../../server/domains/agy-magpie-route.js";
+import { setEngineKeepCount } from "../../server/domains/engine-idle-timeout.js";
+import { BaseAgentDriver, type AgentEventSink } from "../../server/universal/driver-base.js";
 import { buildAgyAcpSpawnArgs } from "../../server/universal/drivers/agy-acp.js";
 import {
 	namespacedAgyModelId,
@@ -18,6 +20,8 @@ import {
 	resolveAgyModelAndEffort,
 	stripAgyEnginePrefix,
 } from "../../server/universal/index.js";
+import { UniversalSessionStore } from "../../server/universal/session-store.js";
+import { UniversalSession } from "../../server/universal/universal-session.js";
 
 // agy 接上网关（magpie 的 ~/.gemini/config/config.json gateway 块）后，
 // `agy models` 列的是 magpie 的目录：id 是 "provider/model:level"，名字里带
@@ -253,5 +257,151 @@ describe("agy-acp Magpie 双路模型路由（方案 B+）", () => {
 			quickAskDir: "/tmp",
 		});
 		expect(explicit.filter((x) => x === "--gemini-dir")).toHaveLength(1);
+	});
+});
+
+class FakePooledDriver extends BaseAgentDriver {
+	readonly id = "agy-acp";
+	readonly name = "FakeAgyAcp";
+	readonly capabilities = {} as any;
+	alive = false;
+	disposed = false;
+	invalidatedSids: string[] = [];
+	prompts: string[] = [];
+
+	constructor(cwd: string) {
+		super(cwd);
+	}
+
+	async createSession(): Promise<string> {
+		return "shared-sid-1";
+	}
+
+	async resumeSession(_sessionId: string): Promise<void> {}
+
+	override hasLiveProcess(): boolean {
+		return this.alive && !this.disposed;
+	}
+
+	override invalidateSession(sessionId: string): void {
+		this.invalidatedSids.push(sessionId);
+	}
+
+	async sendPrompt(prompt: string, _attachments: unknown, sink: AgentEventSink): Promise<void> {
+		this.alive = true;
+		this.prompts.push(prompt);
+		sink.onTurnComplete({ sessionId: "shared-sid-1" });
+	}
+
+	async abort(): Promise<void> {}
+
+	dispose(): void {
+		this.alive = false;
+		this.disposed = true;
+	}
+}
+
+describe("UniversalSession 同标签页多槽常驻 driver 复用", () => {
+	afterEach(() => {
+		setAgyMagpieDualRoute(false);
+		setAgyMagpieGatewayUrl(DEFAULT_AGY_MAGPIE_GATEWAY_URL);
+		setEngineKeepCount(0);
+	});
+
+	it("同目录官方 ↔ API 路线切换保留各自活 driver，切回复用并刷新会话缓存", async () => {
+		const dataDir = mkdtempSync(join(tmpdir(), "agy-slot-data-"));
+		const dirA = mkdtempSync(join(tmpdir(), "agy-slot-a-"));
+		const created: FakePooledDriver[] = [];
+		try {
+			setAgyMagpieDualRoute(true);
+			setEngineKeepCount(2);
+			const store = new UniversalSessionStore(dataDir);
+			const first = new FakePooledDriver(dirA);
+			created.push(first);
+			const session = new UniversalSession({
+				clientId: "test-client",
+				cwd: dirA,
+				dataDir,
+				send: () => {},
+				store,
+				driver: first,
+				driverFactory: (cwd) => {
+					const d = new FakePooledDriver(cwd);
+					created.push(d);
+					return d;
+				},
+				engine: "agy-acp",
+			});
+
+			// 1. 官方模型跑一轮 → first 进入活状态
+			await session.setModel("agy-acp/gemini-4-neon-high");
+			await session.prompt("hello official");
+			expect(created).toHaveLength(1);
+			expect(first.alive).toBe(true);
+			expect(first.disposed).toBe(false);
+
+			// 2. 切到 Magpie API 模型发消息 → 新建 second，first 不被杀
+			await session.setModel("agy-acp/wb2api/deepseek-v4.1-flash-merge");
+			await session.prompt("hello api");
+			expect(created).toHaveLength(2);
+			const second = created[1]!;
+			expect(first.disposed).toBe(false);
+			expect(second.alive).toBe(true);
+
+			// 3. 切回官方模型发消息 → 直接复用 first（不新建第 3 个），且 invalidateSession 刷新上下文
+			await session.setModel("agy-acp/gemini-4-neon-high");
+			await session.prompt("back to official");
+			expect(created).toHaveLength(2);
+			expect(first.prompts).toEqual(["hello official", "back to official"]);
+			expect(first.invalidatedSids).toContain("shared-sid-1");
+
+			session.dispose();
+			expect(first.disposed).toBe(true);
+			expect(second.disposed).toBe(true);
+		} finally {
+			rmSync(dataDir, { recursive: true, force: true });
+			rmSync(dirA, { recursive: true, force: true });
+		}
+	});
+
+	it("engineKeepCount === 1 时切路线直接释放旧空闲 driver，不重叠保活", async () => {
+		const dataDir = mkdtempSync(join(tmpdir(), "agy-slot1-data-"));
+		const dirA = mkdtempSync(join(tmpdir(), "agy-slot1-a-"));
+		const created: FakePooledDriver[] = [];
+		try {
+			setAgyMagpieDualRoute(true);
+			setEngineKeepCount(1);
+			const store = new UniversalSessionStore(dataDir);
+			const first = new FakePooledDriver(dirA);
+			created.push(first);
+			const session = new UniversalSession({
+				clientId: "test-client-1",
+				cwd: dirA,
+				dataDir,
+				send: () => {},
+				store,
+				driver: first,
+				driverFactory: (cwd) => {
+					const d = new FakePooledDriver(cwd);
+					created.push(d);
+					return d;
+				},
+				engine: "agy-acp",
+			});
+
+			await session.setModel("agy-acp/gemini-4-neon-high");
+			await session.prompt("turn 1");
+			expect(first.alive).toBe(true);
+
+			await session.setModel("agy-acp/wb2api/deepseek-v4.1-flash-merge");
+			await session.prompt("turn 2");
+			expect(first.disposed).toBe(true);
+			expect(created).toHaveLength(2);
+
+			session.dispose();
+		} finally {
+			rmSync(dataDir, { recursive: true, force: true });
+			rmSync(dirA, { recursive: true, force: true });
+		}
 	});
 });

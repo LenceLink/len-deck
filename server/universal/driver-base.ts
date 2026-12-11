@@ -258,6 +258,14 @@ export abstract class BaseAgentDriver {
 
 	abstract dispose(): Promise<void> | void;
 
+	/** 返回当前驱动绑定的工作目录。 */
+	getCwd(): string {
+		return this.cwd;
+	}
+
+	/** 是否持有存活中的常驻后台子进程（供会话层多槽保活判断复用与清理死壳）。 */
+	hasLiveProcess?(): boolean;
+
 	async getSlashCommands?(): Promise<SlashCommandInfo[]> {
 		return [];
 	}

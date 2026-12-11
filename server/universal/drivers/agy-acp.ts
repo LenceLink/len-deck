@@ -1420,6 +1420,10 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		return [{ type: "text", text: effectivePrompt }, ...imageBlocks];
 	}
 
+	hasLiveProcess(): boolean {
+		return Boolean(this.activeProcess && this.activeProcess.exitCode === null && !this.activeProcess.killed);
+	}
+
 	clearIdleTimer(): void {
 		if (this.idleTimer) {
 			clearTimeout(this.idleTimer);
@@ -1636,6 +1640,12 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		this.activeSkipPermissions = skipPermissions;
 		this.activeGeminiRouteKey = geminiRoute.routeKey;
 		this.activeStderr = "";
+
+		// 新进程拉起即注册进全局常驻池，按 engineKeepCount 立即淘汰超出的最老闲置进程
+		touchPersistentEngine(this, {
+			isBusy: () => this.activeTurns.size > 0,
+			stop: () => this.stopPersistentProcess(),
+		});
 
 		if (proc.stdin) {
 			proc.stdin.on("error", () => {});
