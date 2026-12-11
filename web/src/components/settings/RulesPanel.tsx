@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from "react";
 import { FiEdit2, FiFileText, FiPlus, FiRefreshCw, FiSearch, FiTrash2 } from "react-icons/fi";
 import type { AgyRuleTrigger, EngineRuleScope, RuleEngineId, UiEngineRuleInfo, UiEngineRulesState } from "../../types";
 import { useI18n } from "../../i18n";
+import { Modal } from "../Modal";
+import "./rules-panel.css";
 
 export interface EngineRuleContentState {
 	ok: boolean;
@@ -162,12 +164,35 @@ export function RulesPanel({ engineId, rulesState, ruleContent, onList, onRead, 
 
 	const primary = rulesState?.primaryFile;
 
+	const scopeLabel = (sc: FilterScope) =>
+		sc === "all"
+			? isZh
+				? t("rulesFilterAll")
+				: "All"
+			: sc === "project"
+				? isZh
+					? t("rulesFilterProject")
+					: "Project"
+				: isZh
+					? t("rulesFilterGlobal")
+					: "Global";
+
+	const editorTitle = draft
+		? draft.mode === "create"
+			? isZh
+				? t("rulesNew")
+				: "New Rule"
+			: isZh
+				? t("rulesEditTitle", { name: draft.name })
+				: `Edit ${draft.name}`
+		: "";
+
 	return (
-		<div className="settings-section">
-			<div className="settings-section-header">
-				<div>
+		<div className="rules-panel">
+			<div className="rules-head">
+				<div className="rules-head-main">
 					<h3>{isZh ? t("rulesTitle", { engine: engineId === "agy" ? "agy" : "pi" }) : `Rules (${engineId})`}</h3>
-					<p className="settings-hint">
+					<p className="rules-desc">
 						{engineId === "agy"
 							? isZh
 								? t("rulesAgyDesc")
@@ -177,7 +202,7 @@ export function RulesPanel({ engineId, rulesState, ruleContent, onList, onRead, 
 								: "View and edit pi global instructions and workspace rule files."}
 					</p>
 				</div>
-				<div style={{ display: "flex", gap: 8 }}>
+				<div className="rules-head-actions">
 					<button type="button" className="btn btn-secondary btn-sm" onClick={onList}>
 						<FiRefreshCw />
 						<span>{t("commonRefresh")}</span>
@@ -190,31 +215,29 @@ export function RulesPanel({ engineId, rulesState, ruleContent, onList, onRead, 
 			</div>
 
 			{/* 全局主指令卡片（GEMINI.md / AGENTS.md） */}
-			<div className="mcp-card" style={{ marginBottom: 14 }}>
-				<div className="mcp-card-header">
-					<div className="mcp-card-title" style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+			<div className="rules-primary">
+				<div className="rules-primary-main">
+					<div className="rules-primary-title">
 						<FiFileText />
 						<strong>{primary?.name ?? (engineId === "agy" ? "GEMINI.md" : "AGENTS.md")}</strong>
-						<span className="mcp-badge mcp-badge-on">{t("rulesGlobalPrimary")}</span>
+						<span className="rules-badge rules-badge-accent">{t("rulesGlobalPrimary")}</span>
 					</div>
-					<button type="button" className="btn btn-secondary btn-sm" onClick={openEditPrimary}>
-						<FiEdit2 />
-						<span>{primary?.exists ? t("commonEdit") : t("commonCreate")}</span>
-					</button>
-				</div>
-				<div className="mcp-card-meta">
-					<span className="settings-mono-path">{primary?.path ?? "—"}</span>
+					<span className="rules-path">{primary?.path ?? "—"}</span>
 					{primary?.resolvedPath ? (
-						<span className="settings-hint">
-							{isZh ? t("rulesSymlinkTo", { path: primary.resolvedPath }) : ` → symlink to ${primary.resolvedPath}`}
+						<span className="rules-path">
+							{isZh ? t("rulesSymlinkTo", { path: primary.resolvedPath }) : `→ symlink to ${primary.resolvedPath}`}
 						</span>
 					) : null}
 				</div>
+				<button type="button" className="btn btn-secondary btn-sm" onClick={openEditPrimary}>
+					<FiEdit2 />
+					<span>{primary?.exists ? t("commonEdit") : t("commonCreate")}</span>
+				</button>
 			</div>
 
 			{/* 筛选与搜索栏 */}
-			<div className="skills-toolbar" style={{ display: "flex", gap: 8, marginBottom: 12, flexWrap: "wrap" }}>
-				<div style={{ display: "flex", gap: 4 }}>
+			<div className="rules-toolbar">
+				<div className="rules-filters">
 					{(["all", "project", "global"] as const).map((sc) => (
 						<button
 							key={sc}
@@ -222,52 +245,38 @@ export function RulesPanel({ engineId, rulesState, ruleContent, onList, onRead, 
 							className={`btn btn-sm ${filterScope === sc ? "btn-primary" : "btn-secondary"}`}
 							onClick={() => setFilterScope(sc)}
 						>
-							{sc === "all"
-								? isZh
-									? t("rulesFilterAll")
-									: "All"
-								: sc === "project"
-									? isZh
-										? t("rulesFilterProject")
-										: "Project"
-									: isZh
-										? t("rulesFilterGlobal")
-										: "Global"}
+							{scopeLabel(sc)}
 						</button>
 					))}
 				</div>
-				<div style={{ position: "relative", flex: 1, minWidth: 180 }}>
-					<FiSearch style={{ position: "absolute", left: 10, top: 9, opacity: 0.6 }} />
+				<label className="rules-search">
+					<FiSearch />
 					<input
 						type="text"
-						className="field-input"
-						style={{ paddingLeft: 30, width: "100%" }}
+						className="rules-input"
 						value={query}
 						onChange={(e) => setQuery(e.target.value)}
 						placeholder={t("rulesSearchPlaceholder")}
 					/>
-				</div>
+				</label>
 			</div>
 
 			{/* 规则列表 */}
 			{visibleRules.length === 0 ? (
-				<div className="settings-empty">{t("rulesEmpty")}</div>
+				<div className="rules-empty">{t("rulesEmpty")}</div>
 			) : (
-				<div className="mcp-list">
+				<div className="rules-list">
 					{visibleRules.map((rule) => (
-						<div key={`${rule.scope}:${rule.filePath}`} className="mcp-card">
-							<div className="mcp-card-header">
-								<div
-									className="mcp-card-title"
-									style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}
-								>
+						<div key={`${rule.scope}:${rule.filePath}`} className="rules-card">
+							<div className="rules-card-head">
+								<div className="rules-card-title">
 									<strong>{rule.fileName}</strong>
-									<span className="mcp-badge">
+									<span className="rules-badge">
 										{rule.scope === "project" ? t("rulesFilterProject") : t("rulesFilterGlobal")}
 									</span>
-									{engineId === "agy" ? <span className="mcp-badge">{triggerLabel(rule.trigger)}</span> : null}
+									{engineId === "agy" ? <span className="rules-badge">{triggerLabel(rule.trigger)}</span> : null}
 								</div>
-								<div style={{ display: "flex", gap: 6 }}>
+								<div className="rules-card-actions">
 									<button type="button" className="btn btn-secondary btn-sm" onClick={() => openEditRule(rule)}>
 										<FiEdit2 />
 										<span>{t("commonEdit")}</span>
@@ -284,160 +293,132 @@ export function RulesPanel({ engineId, rulesState, ruleContent, onList, onRead, 
 									) : null}
 								</div>
 							</div>
-							{rule.description ? <div className="mcp-card-desc">{rule.description}</div> : null}
-							<div className="mcp-card-meta">
-								<span className="settings-mono-path">{rule.filePath}</span>
-								{rule.globs ? <span className="settings-hint"> · globs: {rule.globs}</span> : null}
+							{rule.description ? <div className="rules-card-desc">{rule.description}</div> : null}
+							<div className="rules-card-meta">
+								<span className="rules-path">{rule.filePath}</span>
+								{rule.globs ? <span className="rules-path"> · globs: {rule.globs}</span> : null}
 							</div>
 						</div>
 					))}
 				</div>
 			)}
 
-			{/* 编辑 / 新建弹窗 */}
+			{/* 编辑 / 新建弹窗：统一 Modal（portal 到 body，避开设置面板 transform 造成的 fixed 错位） */}
 			{draft ? (
-				<div className="modal-backdrop" onClick={() => setDraft(null)}>
-					<div
-						className="modal-card"
-						style={{ maxWidth: 760, width: "92vw", maxHeight: "88vh", display: "flex", flexDirection: "column" }}
-						onClick={(e) => e.stopPropagation()}
-					>
-						<div className="modal-header">
-							<h3>
-								{draft.mode === "create"
-									? isZh
-										? t("rulesNew")
-										: "New Rule"
-									: isZh
-										? t("rulesEditTitle", { name: draft.name })
-										: `Edit ${draft.name}`}
-							</h3>
-							<button type="button" className="btn btn-secondary btn-sm" onClick={() => setDraft(null)}>
-								{t("commonClose")}
-							</button>
-						</div>
+				<Modal className="rules-editor" title={editorTitle} onClose={() => setDraft(null)}>
+					<div className="rules-editor-body">
+						{draft.filePath ? (
+							<span className="rules-path">
+								{draft.filePath}
+								{draft.resolvedPath ? ` → ${draft.resolvedPath}` : ""}
+							</span>
+						) : null}
 
-						<div
-							className="modal-body"
-							style={{ overflowY: "auto", display: "flex", flexDirection: "column", gap: 10 }}
-						>
-							{draft.filePath ? (
-								<div className="settings-hint settings-mono-path">
-									{draft.filePath}
-									{draft.resolvedPath ? ` → ${draft.resolvedPath}` : ""}
-								</div>
-							) : null}
-
-							{draft.scope !== "primary" ? (
-								<div style={{ display: "grid", gridTemplateColumns: "1fr 140px", gap: 8 }}>
-									<label className="field-label">
-										<span>{t("rulesFileName")}</span>
-										<input
-											type="text"
-											className="field-input"
-											value={draft.name}
-											disabled={
-												draft.mode === "edit" &&
-												(draft.name === "AGENTS" || draft.name === "APPEND_SYSTEM" || draft.name === "SYSTEM")
-											}
-											onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-											placeholder="my-rule"
-										/>
-									</label>
-									<label className="field-label">
-										<span>{t("rulesScope")}</span>
-										<select
-											className="field-input"
-											value={draft.scope}
-											disabled={draft.mode === "edit"}
-											onChange={(e) => setDraft({ ...draft, scope: e.target.value as "global" | "project" })}
-										>
-											<option value="global">{t("rulesFilterGlobal")}</option>
-											<option value="project">{t("rulesFilterProject")}</option>
-										</select>
-									</label>
-								</div>
-							) : null}
-
-							{!draft.rawMode ? (
-								<>
-									<div style={{ display: "grid", gridTemplateColumns: "180px 1fr", gap: 8 }}>
-										<label className="field-label">
-											<span>{t("rulesTrigger")}</span>
-											<select
-												className="field-input"
-												value={draft.trigger}
-												onChange={(e) => setDraft({ ...draft, trigger: e.target.value as AgyRuleTrigger })}
-											>
-												<option value="always_on">{triggerLabel("always_on")}</option>
-												<option value="model_decision">{triggerLabel("model_decision")}</option>
-												<option value="glob">{triggerLabel("glob")}</option>
-												<option value="manual">{triggerLabel("manual")}</option>
-											</select>
-										</label>
-										<label className="field-label">
-											<span>{t("rulesDescription")}</span>
-											<input
-												type="text"
-												className="field-input"
-												value={draft.description}
-												onChange={(e) => setDraft({ ...draft, description: e.target.value })}
-												placeholder={t("rulesDescriptionPlaceholder")}
-											/>
-										</label>
-									</div>
-									{draft.trigger === "glob" ? (
-										<label className="field-label">
-											<span>{t("rulesGlobs")}</span>
-											<input
-												type="text"
-												className="field-input"
-												value={draft.globs}
-												onChange={(e) => setDraft({ ...draft, globs: e.target.value })}
-												placeholder="*.ts, src/**/*.tsx"
-											/>
-										</label>
-									) : null}
-									<label className="field-label">
-										<span>{t("rulesContent")}</span>
-										<textarea
-											className="field-input"
-											rows={14}
-											style={{ fontFamily: "var(--font-mono)", resize: "vertical" }}
-											value={draft.body}
-											onChange={(e) => setDraft({ ...draft, body: e.target.value })}
-										/>
-									</label>
-								</>
-							) : (
-								<label className="field-label">
-									<span>{t("rulesFileContent")}</span>
-									<textarea
-										className="field-input"
-										rows={18}
-										style={{ fontFamily: "var(--font-mono)", resize: "vertical" }}
-										value={draft.rawContent}
-										onChange={(e) => setDraft({ ...draft, rawContent: e.target.value })}
+						{draft.scope !== "primary" ? (
+							<div className="rules-grid">
+								<label className="rules-field">
+									<span>{t("rulesFileName")}</span>
+									<input
+										type="text"
+										className="rules-input"
+										value={draft.name}
+										disabled={
+											draft.mode === "edit" &&
+											(draft.name === "AGENTS" || draft.name === "APPEND_SYSTEM" || draft.name === "SYSTEM")
+										}
+										onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+										placeholder="my-rule"
 									/>
 								</label>
-							)}
-						</div>
+								<label className="rules-field">
+									<span>{t("rulesScope")}</span>
+									<select
+										className="rules-input"
+										value={draft.scope}
+										disabled={draft.mode === "edit"}
+										onChange={(e) => setDraft({ ...draft, scope: e.target.value as "global" | "project" })}
+									>
+										<option value="global">{t("rulesFilterGlobal")}</option>
+										<option value="project">{t("rulesFilterProject")}</option>
+									</select>
+								</label>
+							</div>
+						) : null}
 
-						<div className="modal-footer" style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}>
-							<button type="button" className="btn btn-secondary" onClick={() => setDraft(null)}>
-								{t("cancel")}
-							</button>
-							<button
-								type="button"
-								className="btn btn-primary"
-								disabled={draft.scope !== "primary" && !draft.name.trim()}
-								onClick={handleSave}
-							>
-								{t("save")}
-							</button>
-						</div>
+						{!draft.rawMode ? (
+							<>
+								<div className="rules-grid">
+									<label className="rules-field">
+										<span>{t("rulesTrigger")}</span>
+										<select
+											className="rules-input"
+											value={draft.trigger}
+											onChange={(e) => setDraft({ ...draft, trigger: e.target.value as AgyRuleTrigger })}
+										>
+											<option value="always_on">{triggerLabel("always_on")}</option>
+											<option value="model_decision">{triggerLabel("model_decision")}</option>
+											<option value="glob">{triggerLabel("glob")}</option>
+											<option value="manual">{triggerLabel("manual")}</option>
+										</select>
+									</label>
+									<label className="rules-field">
+										<span>{t("rulesDescription")}</span>
+										<input
+											type="text"
+											className="rules-input"
+											value={draft.description}
+											onChange={(e) => setDraft({ ...draft, description: e.target.value })}
+											placeholder={t("rulesDescriptionPlaceholder")}
+										/>
+									</label>
+								</div>
+								{draft.trigger === "glob" ? (
+									<label className="rules-field">
+										<span>{t("rulesGlobs")}</span>
+										<input
+											type="text"
+											className="rules-input"
+											value={draft.globs}
+											onChange={(e) => setDraft({ ...draft, globs: e.target.value })}
+											placeholder="*.ts, src/**/*.tsx"
+										/>
+									</label>
+								) : null}
+								<label className="rules-field">
+									<span>{t("rulesContent")}</span>
+									<textarea
+										className="rules-input rules-textarea"
+										value={draft.body}
+										onChange={(e) => setDraft({ ...draft, body: e.target.value })}
+									/>
+								</label>
+							</>
+						) : (
+							<label className="rules-field">
+								<span>{t("rulesFileContent")}</span>
+								<textarea
+									className="rules-input rules-textarea rules-textarea-lg"
+									value={draft.rawContent}
+									onChange={(e) => setDraft({ ...draft, rawContent: e.target.value })}
+								/>
+							</label>
+						)}
 					</div>
-				</div>
+
+					<div className="rules-editor-actions">
+						<button type="button" className="btn btn-secondary" onClick={() => setDraft(null)}>
+							{t("cancel")}
+						</button>
+						<button
+							type="button"
+							className="btn btn-primary"
+							disabled={draft.scope !== "primary" && !draft.name.trim()}
+							onClick={handleSave}
+						>
+							{t("save")}
+						</button>
+					</div>
+				</Modal>
 			) : null}
 		</div>
 	);
