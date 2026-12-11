@@ -25,6 +25,8 @@ export interface AppUiSlotsResult {
 	uiSlots: Record<UiSlotId, UiSlotEntry[]>;
 	uiPrimary: UiSlotEntry[];
 	uiOverflow: UiSlotEntry[];
+	/** 顶栏「更多」菜单排序用的布局序号（含隐藏条目的真实位置）。 */
+	uiTopbarRank: ReadonlyMap<string, number>;
 	uiLeftSessions: UiSlotEntry[];
 	uiLeftProjectsActions: UiSlotEntry[];
 	uiLeftProject: UiSlotEntry[];
@@ -86,6 +88,15 @@ export function useAppUiSlots({ chat, locale, t, send, setView, pushNotice }: Ap
 		() => [...uiSlots["topbar.primary"].filter((e) => e.hidden), ...uiSlots["topbar.overflow"]],
 		[uiSlots],
 	);
+	// 「更多」菜单的排序序号：直接取未过滤的槽位顺序（隐藏条目仍在它原本的布局位置），
+	// 这样隐藏项不会因为被拼到 uiOverflow 末尾而沉底，也不会被顶到最前面。
+	const uiTopbarRank = useMemo(() => {
+		const rank = new Map<string, number>();
+		[...uiSlots["topbar.primary"], ...uiSlots["topbar.overflow"]].forEach((e, i) => {
+			if (!rank.has(e.id)) rank.set(e.id, i);
+		});
+		return rank;
+	}, [uiSlots]);
 	const uiLeftSessions = useMemo(() => uiSlots["leftpanel.sessions"].filter((e) => !e.hidden), [uiSlots]);
 	const uiLeftProjectsActions = useMemo(
 		() => uiSlots["leftpanel.projects.actions"].filter((e) => !e.hidden),
@@ -167,6 +178,7 @@ export function useAppUiSlots({ chat, locale, t, send, setView, pushNotice }: Ap
 		uiSlots,
 		uiPrimary,
 		uiOverflow,
+		uiTopbarRank,
 		uiLeftSessions,
 		uiLeftProjectsActions,
 		uiLeftProject,

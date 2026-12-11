@@ -436,6 +436,7 @@ export function App() {
 		uiSlots,
 		uiPrimary,
 		uiOverflow,
+		uiTopbarRank,
 		uiLeftSessions,
 		uiLeftProjectsActions,
 		uiLeftProject,
@@ -926,6 +927,7 @@ export function App() {
 				plugins={enabledPlugins}
 				uiPrimary={uiPrimary}
 				uiOverflow={uiOverflow}
+				uiTopbarRank={uiTopbarRank}
 				uiContextTopbar={uiSlots["contextmenu.topbar"]}
 				onUiAction={onUiAction}
 				zenMode={zenMode}

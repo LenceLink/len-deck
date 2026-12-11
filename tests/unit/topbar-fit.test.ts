@@ -113,36 +113,54 @@ describe("sortOverflowMenuItems", () => {
 	const rank = new Map(menu.map((m, i) => [m.id, i]));
 	const rankOf = (id: string) => rank.get(id) ?? 999999;
 
-	it("左→中→右分区，左边在前", () => {
+	it("统一按布局序号排序，align 不再分区", () => {
 		expect(sortOverflowMenuItems(menu, rankOf).map((m) => m.id)).toEqual([
-			"chat",
-			"history",
-			"terminal",
 			"sound",
+			"chat",
+			"terminal",
 			"files",
+			"history",
 		]);
 	});
 
-	it("同段内按 slot 顺序（布局页 ↑↓），不是拼接顺序", () => {
+	it("只认布局序号，与传入（拼接）顺序无关", () => {
 		const shuffled = [menu[3]!, menu[1]!, menu[0]!, menu[4]!, menu[2]!];
 		expect(sortOverflowMenuItems(shuffled, rankOf).map((m) => m.id)).toEqual([
-			"chat",
-			"history",
-			"terminal",
 			"sound",
+			"chat",
+			"terminal",
 			"files",
+			"history",
 		]);
 	});
 
-	it("未知 align 回落 start，未知 id 沉到段尾", () => {
+	it("隐藏项不再因 align=start 置顶，按真实布局序号排", () => {
+		const items = [
+			{ id: "browser", align: "start" },
+			{ id: "tasks", align: "end" },
+			{ id: "search", align: "end" },
+		];
+		const r = new Map([
+			["tasks", 0],
+			["search", 1],
+			["browser", 2],
+		]);
+		expect(sortOverflowMenuItems(items, (id) => r.get(id) ?? 999999).map((m) => m.id)).toEqual([
+			"tasks",
+			"search",
+			"browser",
+		]);
+	});
+
+	it("未知 id 沉到末尾，且保持传入顺序", () => {
 		const items = [{ id: "x" }, { id: "y", align: "end" }, ...(menu as { id: string; align?: string }[])];
 		expect(sortOverflowMenuItems(items, rankOf).map((m) => m.id)).toEqual([
+			"sound",
 			"chat",
+			"terminal",
+			"files",
 			"history",
 			"x",
-			"terminal",
-			"sound",
-			"files",
 			"y",
 		]);
 	});

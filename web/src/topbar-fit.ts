@@ -6,12 +6,16 @@ interface TopbarFitItem {
 
 export const MOBILE_ASIDE_TOPBAR_IDS: ReadonlySet<string> = new Set(["host:files"]);
 
-export function sortOverflowMenuItems<T extends { id: string; align?: string }>(
+/**
+ * 「更多」菜单排序：统一按布局序号（条目在槽位里的真实位置），不再按 align 分区。
+ * 隐藏项同样参与这个序号，避免被隐藏的条目反而排到菜单最前面（或沉到最末尾）。
+ * 序号取不到时由调用方给大值，落在菜单尾部；同序号保持传入顺序（sort 稳定）。
+ */
+export function sortOverflowMenuItems<T extends { id: string }>(
 	items: readonly T[],
 	rankOf: (id: string) => number,
 ): T[] {
-	const zone = (align?: string): number => (align === "center" ? 1 : align === "end" ? 2 : 0);
-	return [...items].sort((a, b) => zone(a.align) - zone(b.align) || rankOf(a.id) - rankOf(b.id));
+	return [...items].sort((a, b) => rankOf(a.id) - rankOf(b.id));
 }
 
 /**

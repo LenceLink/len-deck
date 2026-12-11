@@ -100,6 +100,8 @@ interface TopBarProps {
 	}[];
 	uiPrimary?: UiSlotEntry[];
 	uiOverflow?: UiSlotEntry[];
+	/** 「更多」菜单排序用的布局序号（含隐藏条目的真实位置）；不传则退回可见项拼接序号。 */
+	uiTopbarRank?: ReadonlyMap<string, number>;
 	onUiAction?: (item: UiSlotEntry, value?: string) => void;
 	uiContextTopbar?: UiSlotEntry[];
 	onOpenPanel: (side: "left" | "right") => void;
@@ -139,6 +141,7 @@ export function TopBar({
 	plugins,
 	uiPrimary,
 	uiOverflow,
+	uiTopbarRank,
 	uiContextTopbar,
 	onUiAction,
 	onViewChange,
@@ -1108,10 +1111,8 @@ export function TopBar({
 	const segCenter = flowKeptItems.filter((it) => zoneOf(it) === "center");
 	const segEnd = flowKeptItems.filter((it) => zoneOf(it) === "end");
 	const droppedEntries = flowItems.filter((it) => droppedIds.has(it.id) && it.entry).map((it) => it.entry!);
-	const slotRank = new Map<string, number>();
-	[...(uiPrimary ?? []), ...(uiOverflow ?? [])].forEach((e, i) => {
-		if (!slotRank.has(e.id)) slotRank.set(e.id, i);
-	});
+	const slotRank: ReadonlyMap<string, number> =
+		uiTopbarRank ?? new Map([...(uiPrimary ?? []), ...(uiOverflow ?? [])].map((e, i) => [e.id, i] as const));
 	const overflowMenuItems = sortOverflowMenuItems(
 		[...pinnedOverflowItems, ...droppedEntries],
 		(id) => slotRank.get(id) ?? 999999,
