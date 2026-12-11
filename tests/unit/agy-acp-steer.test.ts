@@ -60,6 +60,7 @@ function setupActiveTurn(driver: AgyAcpDriver, sid = "sid-steer-1") {
 		completed: false,
 		hadText: false,
 		inTextBlock: false,
+		segmentHasOutput: true,
 		contextTokens: 0,
 		contextWindow: 0,
 		promptRpcId: 9,
@@ -162,6 +163,7 @@ describe("AgyAcpDriver.steerTurn (官方 ACP 并发 session/prompt)", () => {
 		expect(await s1).toEqual({ ok: true });
 		expect(turn.promptRpcId).toBe(10);
 
+		turn.segmentHasOutput = true;
 		const s2 = driver.steerTurn(sid, "第二次插话");
 		rpc2.resolve({ stopReason: "end_turn", usage: { inputTokens: 200, outputTokens: 20, cachedReadTokens: 100 } });
 		expect(await s2).toEqual({ ok: true });
@@ -180,6 +182,55 @@ describe("AgyAcpDriver.steerTurn (官方 ACP 并发 session/prompt)", () => {
 			}),
 		);
 		expect(resolveTurn).toHaveBeenCalledTimes(1);
+	});
+
+	it("旧 RPC 返回时尚无输出时延后落位，待旧正文吐完、新轮开始思考前再插入用户气泡", async () => {
+		const driver = new AgyAcpDriver(process.cwd());
+		const { d, sid, turn, rpc1 } = setupActiveTurn(driver);
+		turn.segmentHasOutput = false;
+
+		const events: string[] = [];
+		const sink = turn.sink as {
+			onThinkingDelta: (t: string) => void;
+			onTextDelta: (t: string) => void;
+			onUserMessageChunk: (t: string) => void;
+		};
+		sink.onThinkingDelta = (t: string) => events.push(`thinking:${t}`);
+		sink.onTextDelta = (t: string) => events.push(`text:${t}`);
+		sink.onUserMessageChunk = (t: string) => events.push(`user:${t}`);
+
+		const rpc2 = createDeferred<Record<string, unknown>>();
+		vi.spyOn(d, "sendRpc").mockImplementation(() => {
+			d.nextRpcId += 1;
+			return rpc2.promise;
+		});
+
+		const steerPromise = driver.steerTurn(sid, "记到规则里面");
+		// 旧 RPC 立即返回，但此时上一轮尚未输出任何内容：不应提前把插话插到旧回复前面
+		rpc1.resolve({ stopReason: "end_turn" });
+		expect(await steerPromise).toEqual({ ok: true });
+		expect(events).toEqual([]);
+
+		// 上一轮迟到的思考与正文到达
+		d.dispatchSessionUpdate({ sessionUpdate: "agent_thought_chunk", content: { text: "旧思考" } }, turn);
+		d.dispatchSessionUpdate({ sessionUpdate: "agent_message_chunk", content: { text: "旧回复正文" } }, turn);
+		// 新一轮开始思考：应先落位插话用户气泡，再投递新思考与新正文
+		d.dispatchSessionUpdate({ sessionUpdate: "agent_thought_chunk", content: { text: "新思考" } }, turn);
+		d.dispatchSessionUpdate({ sessionUpdate: "agent_message_chunk", content: { text: "新回复正文" } }, turn);
+
+		expect(events).toEqual([
+			"thinking:旧思考",
+			"text:旧回复正文",
+			"user:记到规则里面",
+			"thinking:新思考",
+			"text:新回复正文",
+		]);
+
+		rpc2.resolve({ stopReason: "end_turn" });
+		await Promise.resolve();
+		await Promise.resolve();
+		// 收尾时不再重复插入
+		expect(events.filter((e) => e.startsWith("user:"))).toEqual(["user:记到规则里面"]);
 	});
 
 	it("并发 session/prompt 在确认窗内被拒绝时回滚 promptRpcId 并返回失败，不破坏原轮次", async () => {
@@ -258,8 +309,16 @@ describe("AgyAcpDriver 官方 ACP compactSession 与 systemPrompt.append", () =>
 			activeTurns: Map<string, Record<string, unknown>>;
 			lastContextTokens: number;
 			ensureAcpReady: () => Promise<Record<string, unknown>>;
-			prepareSession: (proc: Record<string, unknown>, sink: unknown) => Promise<{ sid: string; proc: Record<string, unknown> }>;
-			sendRpc: (proc: unknown, method: string, params: Record<string, unknown>, timeoutMs?: number) => Promise<Record<string, unknown>>;
+			prepareSession: (
+				proc: Record<string, unknown>,
+				sink: unknown,
+			) => Promise<{ sid: string; proc: Record<string, unknown> }>;
+			sendRpc: (
+				proc: unknown,
+				method: string,
+				params: Record<string, unknown>,
+				timeoutMs?: number,
+			) => Promise<Record<string, unknown>>;
 			dispatchSessionUpdate: (update: Record<string, unknown>, turn: Record<string, unknown>) => void;
 		};
 
@@ -304,8 +363,16 @@ describe("AgyAcpDriver 官方 ACP compactSession 与 systemPrompt.append", () =>
 		const d = driver as unknown as {
 			activeProcess: Record<string, unknown> | null;
 			ensureAcpReady: () => Promise<Record<string, unknown>>;
-			sendRpc: (proc: unknown, method: string, params: Record<string, unknown>, timeoutMs?: number) => Promise<Record<string, unknown>>;
-			prepareSession: (proc: Record<string, unknown>, sink: unknown) => Promise<{ sid: string; proc: Record<string, unknown> }>;
+			sendRpc: (
+				proc: unknown,
+				method: string,
+				params: Record<string, unknown>,
+				timeoutMs?: number,
+			) => Promise<Record<string, unknown>>;
+			prepareSession: (
+				proc: Record<string, unknown>,
+				sink: unknown,
+			) => Promise<{ sid: string; proc: Record<string, unknown> }>;
 			dispatchSessionUpdate: (update: Record<string, unknown>, turn: Record<string, unknown>) => void;
 			activeTurns: Map<string, Record<string, unknown>>;
 		};

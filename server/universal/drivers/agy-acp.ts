@@ -269,6 +269,10 @@ interface AcpActiveTurn {
 	};
 	/** steer 成功后主动合成的用户消息队列，用于防重忽略引擎可能重复下发的 user_message_chunk */
 	pendingSynthesizedSteers?: string[];
+	/** 当前助手段是否已有实质输出（思考/正文/工具），用于避免上一轮尚无输出时提前落位插话气泡 */
+	segmentHasOutput?: boolean;
+	/** 旧 RPC 返回时尚无输出而被延后落位的插话回调队列（FIFO） */
+	deferredSteers?: Array<() => void>;
 	/** 当前文本段已输出的流式正文，用于 steer 期间过滤底层重放的重复 agent_message_chunk */
 	currentTextBuf?: string;
 	/** steer 发出时快照的已输出正文基线（非空表示正在过滤旧 RPC 结束前可能重放的正文） */
@@ -1224,6 +1228,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			turn.steerReplayBase = "";
 			turn.steerReplayCursor = 0;
 			turn.currentTextBuf = "";
+			turn.segmentHasOutput = false;
+			turn.inTextBlock = false;
 			// 官方 ACP 并发 session/prompt 不会回推 user_message_chunk，主动合成以消费前端插队气泡并插入正式 user 消息；
 			// 纯图片插话（无文本与非图片附件）使用占位文本触发上层按已提交 steer 匹配，正式气泡正文仍沿用原空文本并保留图片附件卡片
 			const syntheticText = text.trim() ? text : effectiveText || (hasImage ? "[图片]" : "");
@@ -1255,10 +1261,16 @@ export class AgyAcpDriver extends BaseAgentDriver {
 
 		if (prevPromptRpcId !== undefined) {
 			turn.steerAcceptCallbacks ??= new Map();
-			// 等上一轮 RPC 真正返回（吐完尾帧或被 Lease.Steer 接管）后再封口落位用户气泡，避免 150ms 提前劈开正在输出的回复
+			// 等上一轮 RPC 真正返回（吐完尾帧或被 Lease.Steer 接管）后再封口落位用户气泡，避免 150ms 提前劈开正在输出的回复；
+			// 若旧 RPC 返回时当前段尚未有任何输出，先延后到旧正文吐完/新段切换时再落位，避免插话气泡跑到旧回复前面
 			turn.steerAcceptCallbacks.set(prevPromptRpcId, () => {
 				finishAck({ ok: true });
-				emitSyntheticSteer();
+				if (turn.segmentHasOutput) {
+					emitSyntheticSteer();
+				} else {
+					turn.deferredSteers ??= [];
+					turn.deferredSteers.push(emitSyntheticSteer);
+				}
 			});
 		}
 
@@ -2073,9 +2085,15 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		}
 
 		if (kind === "agent_thought_chunk") {
+			// 若存在因上一轮尚无输出而延后落位的插话，且上一轮已吐出正文，说明旧正文已结束、新轮开始思考：先落位插话气泡
+			if (turn.inTextBlock && turn.deferredSteers && turn.deferredSteers.length > 0) {
+				const pending = turn.deferredSteers.splice(0);
+				for (const fn of pending) fn();
+			}
 			turn.inTextBlock = false;
 			const text = !Array.isArray(update.content) ? update.content?.text : undefined;
 			if (typeof text === "string" && text.length > 0) {
+				turn.segmentHasOutput = true;
 				sink.onThinkingDelta(text);
 			}
 			return;
@@ -2100,6 +2118,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				turn.currentTextBuf = (turn.currentTextBuf ?? "") + text;
 				turn.hadText = true;
 				turn.inTextBlock = true;
+				turn.segmentHasOutput = true;
 				sink.onTextDelta(text);
 			}
 			return;
@@ -2122,6 +2141,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				turn.currentTextBuf = "";
 				turn.steerReplayBase = "";
 				turn.steerReplayCursor = 0;
+				turn.segmentHasOutput = false;
+				turn.inTextBlock = false;
 				sink.onUserMessageChunk?.(text);
 			}
 			return;
@@ -2129,6 +2150,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 
 		if (kind === "tool_call") {
 			turn.inTextBlock = false;
+			turn.segmentHasOutput = true;
 			turn.currentTextBuf = "";
 			turn.steerReplayBase = "";
 			turn.steerReplayCursor = 0;
