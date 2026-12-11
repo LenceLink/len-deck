@@ -26,6 +26,7 @@ export default defineConfig({
 		// 子进程池：用例卡死时 worker 能被回收，不连坐整轮（vitest 5 已移除 poolOptions，只能写 pool）
 		pool: "forks",
 		maxWorkers: FAST_MAX_WORKERS,
+		globalSetup: ["tests/unit/global-setup-agent-dir.ts"],
 		setupFiles: ["tests/unit/setup-chrome-i18n.ts"],
 		silent: true,
 		onConsoleLog: () => false,

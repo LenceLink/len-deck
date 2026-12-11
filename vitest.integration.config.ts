@@ -24,6 +24,7 @@ export default defineConfig({
 		environment: "node",
 		pool: "forks",
 		maxWorkers: HEAVY_MAX_WORKERS,
+		globalSetup: ["tests/unit/global-setup-agent-dir.ts"],
 		setupFiles: ["tests/unit/setup-chrome-i18n.ts"],
 		silent: true,
 		onConsoleLog: () => false,
