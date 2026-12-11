@@ -6,8 +6,34 @@ import { normalizePathKey } from "../client-state.js";
 import { syncAgyCliSessions } from "./agy-session-sync.js";
 import type { UniversalConversation } from "./universal-types.js";
 
-const FILE_CACHE_MAX_ENTRIES = 128;
-const FILE_CACHE_MAX_BYTES = 128 * 1024 * 1024;
+const FILE_CACHE_MAX_ENTRIES = 32;
+const FILE_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+
+interface SharedStoreCache {
+	fileCache: Map<string, { mtimeMs: number; size: number; conv: UniversalConversation }>;
+	fileCacheBytes: number;
+	driverSessionIdCache: Map<string, { mtimeMs: number; size: number; driverSessionId: string | null }>;
+}
+
+/**
+ * 按底层存储目录（baseDir）进程内共享缓存：
+ * agy / agy-acp / agy-quick 共用同一个 universal-sessions/agy 目录，共享缓存可避免多引擎实例重复持有
+ * 同一批大体积会话 JSON（含内联 base64 图片），防止 V8 堆内存翻倍。
+ */
+const sharedCachesByBaseDir = new Map<string, SharedStoreCache>();
+
+function getSharedCache(baseDir: string): SharedStoreCache {
+	let cache = sharedCachesByBaseDir.get(baseDir);
+	if (!cache) {
+		cache = {
+			fileCache: new Map(),
+			fileCacheBytes: 0,
+			driverSessionIdCache: new Map(),
+		};
+		sharedCachesByBaseDir.set(baseDir, cache);
+	}
+	return cache;
+}
 
 /** 同进程内已异步触发写入的 legacy 导入标记，避免同 tick 新建 store 实例重复导入。 */
 const legacyImportedMarkers = new Set<string>();
@@ -22,17 +48,10 @@ export class UniversalSessionStore {
 	 */
 	private readonly writeChains = new Map<string, Promise<void>>();
 	/**
-	 * 按文件路径缓存已解析的会话 JSON（校验 mtimeMs + size），避免每次列目录或切会话时
-	 * 同步反复 JSON.parse 数十 MB 的历史文件阻塞主线程；读取返回浅拷贝防止外部原地修改污染缓存。
-	 * 采用条数 + 原始文件字节数双阈值 LRU 淘汰，防止长期运行内存无限增长。
+	 * 按底层 baseDir 共享的文件缓存引用（校验 mtimeMs + size），避免多引擎重复缓存与主线程反复 JSON.parse；
+	 * 读取返回浅拷贝防止外部原地修改污染缓存，采用条数 + 原始文件字节数双阈值 LRU 淘汰。
 	 */
-	private readonly fileCache = new Map<string, { mtimeMs: number; size: number; conv: UniversalConversation }>();
-	private fileCacheBytes = 0;
-	/** 轻量元数据缓存：仅存 mtimeMs + size + driverSessionId，供 getGlobalDriverSessionIds 避免重复解析数百 MB 会话且不占堆内存 */
-	private readonly driverSessionIdCache = new Map<
-		string,
-		{ mtimeMs: number; size: number; driverSessionId: string | null }
-	>();
+	private readonly sharedCache: SharedStoreCache;
 	/** 已检查过遗留目录的工作区 hash，避免每次 loadConversation / listConversations 重复扫盘 */
 	private readonly legacyCheckedHashes = new Set<string>();
 
@@ -44,6 +63,7 @@ export class UniversalSessionStore {
 		// agy / agy-acp / agy-quick 共用同一个底层 Antigravity 会话存储目录，切换模式时历史与 uconv 会话完全互通
 		this.storageEngine = engine === "agy-acp" || engine === "agy-quick" ? "agy" : engine;
 		this.baseDir = join(dataDir, "universal-sessions", this.storageEngine);
+		this.sharedCache = getSharedCache(this.baseDir);
 		try {
 			mkdirSync(this.baseDir, { recursive: true });
 		} catch {}
@@ -76,22 +96,23 @@ export class UniversalSessionStore {
 	}
 
 	private cacheDelete(file: string): void {
-		this.driverSessionIdCache.delete(file);
-		const existing = this.fileCache.get(file);
+		this.sharedCache.driverSessionIdCache.delete(file);
+		const existing = this.sharedCache.fileCache.get(file);
 		if (!existing) return;
-		this.fileCache.delete(file);
-		this.fileCacheBytes = Math.max(0, this.fileCacheBytes - existing.size);
+		this.sharedCache.fileCache.delete(file);
+		this.sharedCache.fileCacheBytes = Math.max(0, this.sharedCache.fileCacheBytes - existing.size);
 	}
 
 	private cachePut(file: string, entry: { mtimeMs: number; size: number; conv: UniversalConversation }): void {
 		this.cacheDelete(file);
-		this.fileCache.set(file, entry);
-		this.fileCacheBytes += entry.size;
+		this.sharedCache.fileCache.set(file, entry);
+		this.sharedCache.fileCacheBytes += entry.size;
 		while (
-			this.fileCache.size > 1 &&
-			(this.fileCache.size > FILE_CACHE_MAX_ENTRIES || this.fileCacheBytes > FILE_CACHE_MAX_BYTES)
+			this.sharedCache.fileCache.size > 1 &&
+			(this.sharedCache.fileCache.size > FILE_CACHE_MAX_ENTRIES ||
+				this.sharedCache.fileCacheBytes > FILE_CACHE_MAX_BYTES)
 		) {
-			const oldestKey = this.fileCache.keys().next().value;
+			const oldestKey = this.sharedCache.fileCache.keys().next().value;
 			if (!oldestKey) break;
 			this.cacheDelete(oldestKey);
 		}
@@ -111,11 +132,11 @@ export class UniversalSessionStore {
 			this.cacheDelete(full);
 			return null;
 		}
-		const cached = this.fileCache.get(full);
+		const cached = this.sharedCache.fileCache.get(full);
 		if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
 			// 命中时刷新 LRU 顺序
-			this.fileCache.delete(full);
-			this.fileCache.set(full, cached);
+			this.sharedCache.fileCache.delete(full);
+			this.sharedCache.fileCache.set(full, cached);
 			if (!opts?.ignoreEngineFilter && !this.matchesEngine(cached.conv.engine, cached.conv.id)) {
 				return null;
 			}
@@ -148,7 +169,8 @@ export class UniversalSessionStore {
 			const items: UniversalConversation[] = [];
 			for (const file of readdirSync(dir)) {
 				if (!file.endsWith(".json")) continue;
-				const conv = this.readConversationFile(join(dir, file));
+				// 列目录时不把冷门历史会话（可能含大量内联 base64 图片）写进常驻 fileCache；已命中缓存的活跃会话仍直接复用
+				const conv = this.readConversationFile(join(dir, file), { skipCacheWrite: true });
 				if (conv) items.push(conv);
 			}
 			return items;
@@ -180,18 +202,22 @@ export class UniversalSessionStore {
 					try {
 						st = statSync(full);
 					} catch {
-						this.driverSessionIdCache.delete(full);
+						this.sharedCache.driverSessionIdCache.delete(full);
 						continue;
 					}
-					const meta = this.driverSessionIdCache.get(full);
+					const meta = this.sharedCache.driverSessionIdCache.get(full);
 					if (meta && meta.mtimeMs === st.mtimeMs && meta.size === st.size) {
 						if (meta.driverSessionId) ids.add(meta.driverSessionId);
 						continue;
 					}
-					const cached = this.fileCache.get(full);
+					const cached = this.sharedCache.fileCache.get(full);
 					if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
 						const dsid = cached.conv.driverSessionId ?? null;
-						this.driverSessionIdCache.set(full, { mtimeMs: st.mtimeMs, size: st.size, driverSessionId: dsid });
+						this.sharedCache.driverSessionIdCache.set(full, {
+							mtimeMs: st.mtimeMs,
+							size: st.size,
+							driverSessionId: dsid,
+						});
 						if (dsid) ids.add(dsid);
 						continue;
 					}
@@ -199,10 +225,14 @@ export class UniversalSessionStore {
 						const data = JSON.parse(readFileSync(full, "utf-8")) as { driverSessionId?: string };
 						const dsid =
 							typeof data?.driverSessionId === "string" && data.driverSessionId ? data.driverSessionId : null;
-						this.driverSessionIdCache.set(full, { mtimeMs: st.mtimeMs, size: st.size, driverSessionId: dsid });
+						this.sharedCache.driverSessionIdCache.set(full, {
+							mtimeMs: st.mtimeMs,
+							size: st.size,
+							driverSessionId: dsid,
+						});
 						if (dsid) ids.add(dsid);
 					} catch {
-						this.driverSessionIdCache.delete(full);
+						this.sharedCache.driverSessionIdCache.delete(full);
 					}
 				}
 			}
