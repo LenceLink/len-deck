@@ -6,8 +6,8 @@ import { normalizePathKey } from "../client-state.js";
 import { syncAgyCliSessions } from "./agy-session-sync.js";
 import type { UniversalConversation } from "./universal-types.js";
 
-const FILE_CACHE_MAX_ENTRIES = 32;
-const FILE_CACHE_MAX_BYTES = 32 * 1024 * 1024;
+const FILE_CACHE_MAX_ENTRIES = 64;
+const FILE_CACHE_MAX_BYTES = 64 * 1024 * 1024;
 
 interface SharedStoreCache {
 	fileCache: Map<string, { mtimeMs: number; size: number; conv: UniversalConversation }>;
