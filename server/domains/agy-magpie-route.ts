@@ -202,16 +202,25 @@ export function ensureAgyMagpieGeminiDir(gatewayUrl = currentAgyMagpieGatewayUrl
 		// 2. config/ 下除 config.json 外全量软链（涵盖 hooks.json、rules、skills、mcp_config.json、plugins、projects 等）
 		syncDirSymlinks(sourceConfigDir, configDir, new Set(["config.json"]));
 
-		// 3. 以源 config.json 为底板合并写入 gateway 块，仅在内容变化时落盘
+		// 3. 以源 config.json 为底板合并写入 gateway 与 models.listSource，仅在内容变化时落盘
 		const baseConfig = readBaseGeminiConfig(join(sourceConfigDir, "config.json"));
+		const normalizedUrl = normalizeAgyMagpieGatewayUrl(gatewayUrl);
+		const baseModels =
+			baseConfig.models && typeof baseConfig.models === "object" && !Array.isArray(baseConfig.models)
+				? (baseConfig.models as Record<string, unknown>)
+				: {};
 		const configFile = join(configDir, "config.json");
 		const desired = `${JSON.stringify(
 			{
 				...baseConfig,
 				gateway: {
 					enabled: true,
-					url: normalizeAgyMagpieGatewayUrl(gatewayUrl),
+					url: normalizedUrl,
 					wireProtocol: "openai",
+				},
+				models: {
+					...baseModels,
+					listSource: `${normalizedUrl}/v1/models?format=antigravity`,
 				},
 			},
 			null,

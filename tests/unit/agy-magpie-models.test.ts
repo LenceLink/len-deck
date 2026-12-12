@@ -162,6 +162,9 @@ describe("agy-acp Magpie 双路模型路由（方案 B+）", () => {
 					url: "http://127.0.0.1:4567",
 					wireProtocol: "openai",
 				},
+				models: {
+					listSource: "http://127.0.0.1:4567/v1/models?format=antigravity",
+				},
 			});
 		} finally {
 			rmSync(fakeHome, { recursive: true, force: true });
@@ -218,6 +221,9 @@ describe("agy-acp Magpie 双路模型路由（方案 B+）", () => {
 					enabled: true,
 					url: "http://127.0.0.1:3425",
 					wireProtocol: "openai",
+				},
+				models: {
+					listSource: "http://127.0.0.1:3425/v1/models?format=antigravity",
 				},
 			});
 			// 源 config.json 未被污染
