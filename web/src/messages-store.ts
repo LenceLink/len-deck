@@ -59,8 +59,16 @@ export function syncMessagesFromState(state: UiState | null): void {
 	const stateStreaming = state.streamingMessage ?? null;
 	const stateTokens = state.stats?.tokens ?? null;
 	const sameConv = snapshot.conversationId === state.conversationId && lastSyncedConvId === state.conversationId;
-	// 同一会话内若主状态中的 streamingMessage/tokens 引用未变，说明只是本地 UI 字段变更（如乐观排队），保留局部流式进度
-	const nextStreaming = sameConv && stateStreaming === lastSyncedStreaming ? snapshot.streamingMessage : stateStreaming;
+	// 同一会话内若主状态中的 streamingMessage/tokens 引用未变，说明只是本地 UI 字段变更（如乐观排队），保留局部流式进度；
+	// 但若回合已结束（!state.isStreaming）或局部残留的 streamingMessage 已落盘到 state.messages，则必须清空，防止正文重复渲染。
+	const localStreamingSettled =
+		!stateStreaming &&
+		Boolean(snapshot.streamingMessage) &&
+		(!state.isStreaming || state.messages.some((m) => m.id === snapshot.streamingMessage?.id));
+	const nextStreaming =
+		sameConv && stateStreaming === lastSyncedStreaming && !localStreamingSettled
+			? snapshot.streamingMessage
+			: stateStreaming;
 	const nextTokens = sameConv && stateTokens === lastSyncedTokens ? snapshot.tokens : stateTokens;
 	lastSyncedConvId = state.conversationId;
 	lastSyncedStreaming = stateStreaming;
@@ -88,6 +96,10 @@ export function syncMessagesFromState(state: UiState | null): void {
  */
 export function pushMessageDelta(msg: MessageDeltaMsg): void {
 	if (!snapshot.conversationId || msg.conversationId !== snapshot.conversationId) {
+		return;
+	}
+	// 迟到的 message_delta 不得为已落盘的消息重新创建 streamingMessage，避免与 messages 末尾重复展示
+	if (snapshot.messages.some((m) => m.id === msg.messageId)) {
 		return;
 	}
 	const prevStreaming = snapshot.streamingMessage;

@@ -116,4 +116,46 @@ describe("messages-store", () => {
 		expect(snap.streamingMessage?.content).toEqual([{ type: "text", text: "hello world" }]);
 		expect(snap.tokens).toEqual({ input: 10, output: 8, cacheRead: 0, cacheWrite: 0, total: 18 });
 	});
+
+	it("clears local streamingMessage on turn end even when state.streamingMessage stayed null, and ignores late deltas", () => {
+		const userMsg = { id: "m1", role: "user" as const, content: [{ type: "text" as const, text: "hi" }] };
+		const stStart = makeState({ isStreaming: true, streamingMessage: null, messages: [userMsg] });
+		syncMessagesFromState(stStart);
+
+		pushMessageDelta({
+			type: "message_delta",
+			conversationId: "conv-1",
+			seq: 1,
+			messageId: "a1",
+			usage: null,
+			assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "hello" },
+		});
+		expect(getLiveMessagesSnapshot().streamingMessage?.id).toBe("a1");
+
+		// 流式进行中若本地 UI 字段变化触发 sync，应继续保留局部 streamingMessage
+		syncMessagesFromState({ ...stStart, queue: { steering: ["next"], followUp: [] } });
+		expect(getLiveMessagesSnapshot().streamingMessage?.id).toBe("a1");
+
+		// 回合结束：a1 已落盘进 messages 且 streamingMessage 仍为 null，局部 streamingMessage 必须清空
+		const assistantMsg = { id: "a1", role: "assistant" as const, content: [{ type: "text" as const, text: "hello" }] };
+		syncMessagesFromState(
+			makeState({
+				isStreaming: false,
+				streamingMessage: null,
+				messages: [userMsg, assistantMsg],
+			}),
+		);
+		expect(getLiveMessagesSnapshot().streamingMessage).toBeNull();
+
+		// 迟到的同 ID message_delta 不得重建 streamingMessage
+		pushMessageDelta({
+			type: "message_delta",
+			conversationId: "conv-1",
+			seq: 2,
+			messageId: "a1",
+			usage: null,
+			assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: " late" },
+		});
+		expect(getLiveMessagesSnapshot().streamingMessage).toBeNull();
+	});
 });

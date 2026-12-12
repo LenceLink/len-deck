@@ -198,10 +198,12 @@ export function MessageList({
 			!!liveStreamingMessage.errorMessage)
 			? liveStreamingMessage
 			: null;
-	const messages = useMemo(
-		() => (visibleStreamingMessage ? [...liveMessages, visibleStreamingMessage] : liveMessages),
-		[liveMessages, visibleStreamingMessage],
-	);
+	const messages = useMemo(() => {
+		if (!visibleStreamingMessage) return liveMessages;
+		// 防止极端时序下 streamingMessage 与已落盘的同 ID 消息同时渲染
+		if (liveMessages.some((m) => m.id === visibleStreamingMessage.id)) return liveMessages;
+		return [...liveMessages, visibleStreamingMessage];
+	}, [liveMessages, visibleStreamingMessage]);
 	const lastMessage = messages[messages.length - 1];
 	// 空闲态刚发送普通消息时，前端会立即插入 echo- 乐观用户气泡；
 	// 此时同步提前渲染 StreamingWaitLine，避免服务端 isStreaming 到达后突然插入工作块导致消息列表向上跳动。
