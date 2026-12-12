@@ -80,6 +80,7 @@ it.each([false, true])("rebuilds the same DSH session and recovers the runtime (
 			false,
 			"",
 			expect.stringMatching(/^u-pending-\d+-\d+$/),
+			undefined,
 		);
 		expect(conv.messages.map((m) => m.id)).toEqual(["u-old", "answer", expect.stringMatching(/^u-pending-\d+-\d+$/)]);
 		expect(conv.queue).toEqual({ steering: [], followUp: [] });

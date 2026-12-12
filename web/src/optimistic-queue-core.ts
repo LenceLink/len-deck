@@ -53,6 +53,28 @@ export function echoesOf(tracker: OptimisticQueueTracker): PendingPromptEcho[] {
 	return tracker.echoes ?? [];
 }
 
+/** 乐观排队条目的稳定 ID 序号：同一毫秒内多条不同正文也必须唯一（React key 依赖它）。 */
+let optimisticEntrySeq = 0;
+
+export function nextOptimisticEntryId(createdAt: number): string {
+	optimisticEntrySeq += 1;
+	return `opt-${createdAt}-${optimisticEntrySeq}`;
+}
+
+/**
+ * 消息尾部是否是一条尚未落账的乐观回显。
+ * 带附件时 echo 用户气泡后面紧跟 `custom` 附件卡片，必须跳过它们再判断，
+ * 否则附件发送不会提前显示等待条（服务端 isStreaming 到达时才突然插入，列表会跳）。
+ */
+export function isEchoTailMessage(messages: readonly UiMessage[]): boolean {
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const m = messages[i]!;
+		if (m.role === "custom") continue;
+		return m.role === "user" && isEchoMessageId(m.id);
+	}
+	return false;
+}
+
 /** 回显气泡该不该回收：已入队的从入队时刻起算更长的上限，其余仍是 15 秒 TTL。 */
 export function echoExpired(echo: PendingPromptEcho, now: number): boolean {
 	if (echo.queuedAt === undefined) return now - echo.createdAt >= OPTIMISTIC_ECHO_TTL_MS;

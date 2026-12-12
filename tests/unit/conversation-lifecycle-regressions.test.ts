@@ -133,7 +133,7 @@ describe("editMessage ownership across abort/reload awaits", () => {
 		abort.resolve();
 		reload.resolve();
 		await editing;
-		expect(cs.prompt).toHaveBeenCalledExactlyOnceWith("revised", undefined, false, a);
+		expect(cs.prompt).toHaveBeenCalledExactlyOnceWith("revised", undefined, false, a, undefined, undefined);
 		expect(b.queueSteering).toEqual(["old steering"]);
 		expect(cs.activeId).toBe(b.id);
 	});
@@ -150,7 +150,7 @@ describe("editMessage ownership across abort/reload awaits", () => {
 		expect(a.session.sessionManager.branch).toHaveBeenCalledWith("base");
 		reload.resolve();
 		await editing;
-		expect(cs.prompt).toHaveBeenCalledExactlyOnceWith("revised", attachments, false, a);
+		expect(cs.prompt).toHaveBeenCalledExactlyOnceWith("revised", attachments, false, a, undefined, undefined);
 		expect(a.runtime.fork).not.toHaveBeenCalled();
 		expect(a.uiMessageCache.size).toBe(0);
 		expect(a.queueSteering).toEqual([]);

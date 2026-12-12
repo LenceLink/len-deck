@@ -5392,9 +5392,32 @@ export class DshClientSession {
 
 	resolveDialog(_id: number, _value: string | boolean | null): void {}
 
-	async editMessage(messageId: string, text: string, attachments?: PromptAttachment[]): Promise<void> {
-		if (this.quiesceBlocked() || this.switchingWorkspace || this.disposed) return;
-		if (!text.trim() && !attachments?.length) return;
+	async editMessage(
+		messageId: string,
+		text: string,
+		attachments?: PromptAttachment[],
+		clientTurnId?: string,
+	): Promise<void> {
+		if (this.quiesceBlocked() || this.switchingWorkspace || this.disposed) {
+			if (clientTurnId)
+				this.emit({
+					type: "prompt_rejected",
+					conversationId: this.conv.id,
+					clientTurnId,
+					text: text.trim(),
+				});
+			return;
+		}
+		if (!text.trim() && !attachments?.length) {
+			if (clientTurnId)
+				this.emit({
+					type: "prompt_rejected",
+					conversationId: this.conv.id,
+					clientTurnId,
+					text: text.trim(),
+				});
+			return;
+		}
 		let recoverRuntime: (() => Promise<void>) | undefined;
 		try {
 			const conv = this.conv;
@@ -5406,9 +5429,25 @@ export class DshClientSession {
 					text: "找不到要编辑的消息",
 					textEn: "Message to edit not found",
 				});
+				if (clientTurnId)
+					this.emit({
+						type: "prompt_rejected",
+						conversationId: conv.id,
+						clientTurnId,
+						text: text.trim(),
+					});
 				return;
 			}
-			if (conv.messages[idx]?.role !== "user") return;
+			if (conv.messages[idx]?.role !== "user") {
+				if (clientTurnId)
+					this.emit({
+						type: "prompt_rejected",
+						conversationId: conv.id,
+						clientTurnId,
+						text: text.trim(),
+					});
+				return;
+			}
 			if ([...this.convs.values()].some((c) => c.isStreaming)) {
 				throw new Error("Wait for running conversations to finish before editing DSH history");
 			}
@@ -5464,7 +5503,7 @@ export class DshClientSession {
 			conv.queue.steering.length = 0;
 			conv.queue.followUp.length = 0;
 			// 截断后立即插入乐观用户消息并进入 working 状态，避免等待 runtime 重启与恢复期间界面空白或无运行反馈
-			const optimistic = this.createOptimisticUserMessage(conv, text, attachments);
+			const optimistic = this.createOptimisticUserMessage(conv, text, attachments, clientTurnId);
 			let pendingOptimisticId: string | undefined = optimistic.id;
 			this.appendMessage(conv, optimistic);
 			conv.isStreaming = true;
@@ -5491,7 +5530,7 @@ export class DshClientSession {
 				conv.fromDisk = false;
 				const handedOverId = pendingOptimisticId;
 				pendingOptimisticId = undefined;
-				await this.promptConv(conv, text, attachments, false, "", handedOverId);
+				await this.promptConv(conv, text, attachments, false, "", handedOverId, clientTurnId);
 			} catch (err) {
 				if (pendingOptimisticId) {
 					conv.isStreaming = false;
@@ -5504,6 +5543,13 @@ export class DshClientSession {
 			this.emitConversations();
 			this.flushSnapshot(true);
 		} catch (err) {
+			if (clientTurnId)
+				this.emit({
+					type: "prompt_rejected",
+					conversationId: this.conv.id,
+					clientTurnId,
+					text: text.trim(),
+				});
 			this.emit({
 				type: "notice",
 				level: "error",

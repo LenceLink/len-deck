@@ -31,6 +31,10 @@ export interface PendingQueueAdd {
 	rawText: string;
 	formattedText: string;
 	attachments?: PromptAttachment[];
+	/** 稳定的乐观条目 ID：同一毫秒发多条不同正文时也不会撞 React key。 */
+	id: string;
+	/** 客户端本轮发送追踪 ID：服务端拒绝时按它精确回滚。 */
+	clientTurnId?: string;
 	baselineQueueMatches: number;
 	baselineUserMsgMatches: number;
 	createdAt: number;

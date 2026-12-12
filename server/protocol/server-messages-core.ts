@@ -265,6 +265,9 @@ export type ServerCoreMessage =
 	/** 压缩期间用户发的文本已进投递队列（issues/929）：客户端据此让乐观回显气泡不再
 	 *  按 TTL 过期，而是等真正的 user 消息进快照时才对账收掉。 */
 	| { type: "prompt_queued"; conversationId: string; text: string }
+	/** 交互式 prompt 被服务端拒绝（压缩、退役、被占用、门禁等）：客户端据此立即收回对应的乐观气泡，
+	 *  不再依赖「error notice + 排队项计数」的宽泛回滚，也不依赖下一条快照。 */
+	| { type: "prompt_rejected"; conversationId: string; clientTurnId: string; text: string }
 	/** `queue_remove` 的服务端确认回执：前端撤回（↩︎）仅在 ok=true 时才回填输入框，避免消息已发出却误以为撤回。 */
 	| { type: "queue_remove_result"; reqId: string; ok: boolean; kind: "steer" | "followUp" }
 	| { type: "scm_changed" }

@@ -460,7 +460,9 @@ export function dispatchSharedConversationMessage(
 		case "delete_message":
 			return run(() => owner.deleteMessage(message.messageId, conv.id));
 		case "edit_message":
-			return run(() => owner.editMessage(message.messageId, message.text, message.attachments, conv));
+			return run(() =>
+				owner.editMessage(message.messageId, message.text, message.attachments, conv, message.clientTurnId),
+			);
 		case "retry_last":
 			return run(() => owner.retryLast(conv));
 		case "queue_remove":

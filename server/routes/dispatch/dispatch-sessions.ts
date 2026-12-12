@@ -96,7 +96,7 @@ export function handleSessionLifecycleMessage(
 				});
 			return true;
 		case "edit_message":
-			void cs.editMessage(msg.messageId, msg.text, msg.attachments);
+			void cs.editMessage(msg.messageId, msg.text, msg.attachments, msg.clientTurnId);
 			return true;
 		case "fork_session":
 			if (cs.forkSession)

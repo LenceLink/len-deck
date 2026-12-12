@@ -58,6 +58,7 @@ function fakeSession(opts: { convs: Record<string, any>; lang?: "zh" | "en" }) {
 		pendingBotChat: new Map(),
 		botOf: proto.botOf,
 		prompt: proto.prompt,
+		emitPromptRejected: proto.emitPromptRejected,
 		parkGatedPrompt: proto.parkGatedPrompt,
 		resolveExecution: (id: string) => {
 			const conv = cs.convs.get(id);
@@ -357,6 +358,24 @@ describe("issues/929 · 压缩期间用户自己发的文本改成排队（不�
 		expect(cs.emit).toHaveBeenCalledWith(
 			expect.objectContaining({ type: "notice", level: "info", text: expect.stringContaining("已排队") }),
 		);
+	});
+
+	it("压缩中带附件被拒时回一条 prompt_rejected（前端据此立即收回乐观气泡）", async () => {
+		const { parent, cs } = gatedPrompt();
+
+		await cs.prompt(
+			"带图的消息",
+			[{ path: "/tmp/a.png", name: "a.png", imageData: "AAAA", mimeType: "image/png", size: 3 }],
+			false,
+			"ct-rejected-1",
+		);
+
+		expect(cs.emit).toHaveBeenCalledWith({
+			type: "prompt_rejected",
+			conversationId: parent.id,
+			clientTurnId: "ct-rejected-1",
+			text: "带图的消息",
+		});
 	});
 
 	it("压缩结束（门开）后 drain 只开一轮、正文一致，并在这一刻落「用户开口了」", async () => {

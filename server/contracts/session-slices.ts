@@ -334,7 +334,7 @@ export interface CollaborationSession {
 	/** 打开某个 Bot 的私聊：默认回到同一个对话，`fresh` 才新开一条（见 device-center/bot-chat.ts）。 */
 	openBotChat?(botId: string, opts?: { fresh?: boolean }): Promise<boolean>;
 	deleteMessage?(messageId: string, conversationId?: string): Promise<void>;
-	editMessage(messageId: string, text: string, attachments?: PromptAttachment[]): Promise<void>;
+	editMessage(messageId: string, text: string, attachments?: PromptAttachment[], clientTurnId?: string): Promise<void>;
 	forkSession?(messageId: string, position?: "before" | "at", targetConvId?: string): Promise<void>;
 	refreshSessions(opts?: { force?: boolean }): Promise<void>;
 	pushSessionsForCwd?(targetCwd: string, opts?: { force?: boolean }): Promise<void>;

@@ -5214,11 +5214,23 @@ export class UniversalSession implements DispatchSession {
 		}
 	}
 
-	async editMessage(messageId: string, text: string, attachments?: PromptAttachment[]): Promise<void> {
+	async editMessage(
+		messageId: string,
+		text: string,
+		attachments?: PromptAttachment[],
+		clientTurnId?: string,
+	): Promise<void> {
 		const trimmed = text.trim();
 		const hasAttachments = Boolean(attachments && attachments.length > 0);
 		if (!trimmed && !hasAttachments) {
 			this.emitNotice("warning", "编辑内容为空，已取消", "Edited content is empty — cancelled");
+			if (clientTurnId)
+				this.send({
+					type: "prompt_rejected",
+					conversationId: this.activeConv.id,
+					clientTurnId,
+					text: trimmed,
+				});
 			this.flushSnapshot(true);
 			return;
 		}
@@ -5232,6 +5244,13 @@ export class UniversalSession implements DispatchSession {
 		const idx = conv.messages.findIndex((m) => m.id === messageId);
 		if (idx < 0) {
 			this.emitNotice("warning", "找不到要编辑的消息", "Message to edit not found");
+			if (clientTurnId)
+				this.send({
+					type: "prompt_rejected",
+					conversationId: conv.id,
+					clientTurnId,
+					text: trimmed,
+				});
 			this.flushSnapshot(true);
 			return;
 		}
@@ -5249,7 +5268,16 @@ export class UniversalSession implements DispatchSession {
 		}
 		if (nativeRollbackEnabled && userTurnIndex > 0) {
 			const ok = await this.applyNativeRollbackBeforeCut(conv, idx, cutIdx);
-			if (!ok) return;
+			if (!ok) {
+				if (clientTurnId)
+					this.send({
+						type: "prompt_rejected",
+						conversationId: conv.id,
+						clientTurnId,
+						text: trimmed,
+					});
+				return;
+			}
 			conv.messages.splice(cutIdx);
 			this.recalculateStatsFromMessages(conv);
 			delete conv.turnTiming;
@@ -5266,7 +5294,7 @@ export class UniversalSession implements DispatchSession {
 					"Re-asked from this message; later compactions and history removed",
 				);
 			}
-			await this.prompt(text, attachments, undefined, conv, "");
+			await this.prompt(text, attachments, undefined, conv, "", { clientTurnId });
 			return;
 		}
 
@@ -5292,7 +5320,7 @@ export class UniversalSession implements DispatchSession {
 
 		const header =
 			"[Previous conversation context (background continuity only — do NOT reply acknowledging context sync; answer the Current User Message below directly)]";
-		await this.prompt(text, attachments, undefined, conv, context ? `${header}\n${context}` : "");
+		await this.prompt(text, attachments, undefined, conv, context ? `${header}\n${context}` : "", { clientTurnId });
 	}
 
 	private sessionConversations(targetCwd: string): { list: UniversalConversation[]; activeConvUpdated: boolean } {

@@ -56,7 +56,7 @@ import { SelectionQuoteButton } from "./SelectionQuoteButton";
 import { CompactionBanner, LazyToolCluster, QueuedMessage } from "./MessageListWidgets";
 import { appSend } from "../app-globals";
 import { resolveMessageIdForJump } from "../session-url";
-import { isEchoMessageId } from "../optimistic-queue";
+import { isEchoTailMessage } from "../optimistic-queue";
 import { TurnDiffSummaryCard } from "./TurnDiffSummaryCard";
 
 const EMPTY_LIVE = new Map<string, { toolName: string; text: string }>();
@@ -205,14 +205,10 @@ export function MessageList({
 		return [...liveMessages, visibleStreamingMessage];
 	}, [liveMessages, visibleStreamingMessage]);
 	const lastMessage = messages[messages.length - 1];
-	// 空闲态刚发送普通消息时，前端会立即插入 echo- 乐观用户气泡；
+	// 空闲态刚发送普通消息时，前端会立即插入 echo- 乐观用户气泡；带附件时尾部是 custom 卡片，需跳过它们再判断。
 	// 此时同步提前渲染 StreamingWaitLine，避免服务端 isStreaming 到达后突然插入工作块导致消息列表向上跳动。
 	const hasOptimisticPendingTurn =
-		!state.isStreaming &&
-		!state.compaction &&
-		!visibleStreamingMessage &&
-		lastMessage?.role === "user" &&
-		isEchoMessageId(lastMessage.id);
+		!state.isStreaming && !state.compaction && !visibleStreamingMessage && isEchoTailMessage(messages);
 	const fallbackModelDisplay = fallbackModel ?? state.model?.id ?? null;
 	const showStreamingWaitLine =
 		hasOptimisticPendingTurn ||

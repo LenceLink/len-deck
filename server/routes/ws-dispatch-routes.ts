@@ -72,6 +72,14 @@ export function dispatchInlineMessage(ctx: WsDispatchRoutesContext, deps: WsDisp
 			void cs.prompt(msg.text, msg.attachments, msg.queue, clientTurnId).catch((err: unknown) => {
 				// `prompt()` 的前置门禁是直接抛的：不接住就只剩一条 Unhandled Rejection，
 				// 用户那边看起来就是「点了发送什么都没发生」。
+				if (clientTurnId) {
+					send({
+						type: "prompt_rejected",
+						conversationId: cs.activeConversationId?.() ?? "",
+						clientTurnId,
+						text: (msg.text ?? "").trim(),
+					});
+				}
 				send({
 					type: "notice",
 					level: "error",

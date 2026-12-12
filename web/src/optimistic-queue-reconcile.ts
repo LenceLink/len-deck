@@ -131,7 +131,7 @@ export function reconcileOptimisticQueue(
 		}
 
 		const optEntry = {
-			id: `opt-${add.createdAt}-${claimed}`,
+			id: add.id,
 			text: add.formattedText,
 			...(add.attachments ? { attachments: add.attachments } : {}),
 		};
@@ -229,6 +229,77 @@ export function rollbackUnconfirmedOptimisticAdds(
 			},
 			messages: nextMessages,
 		},
+	};
+}
+
+/**
+ * 服务端明确拒绝一条交互式 prompt（`prompt_rejected`）时，按 clientTurnId 精确收回对应的
+ * 乐观回显与排队项。只影响命中条目：旧服务端不发回执、或回执与本地追踪对不上时原样返回。
+ */
+export function rejectOptimisticPrompt(
+	tracker: OptimisticQueueTracker,
+	state: UiState | null,
+	opts: { conversationId?: string; clientTurnId: string; text?: string },
+): { tracker: OptimisticQueueTracker; state: UiState | null } {
+	if (!state) return { tracker, state };
+	const targetId = opts.clientTurnId;
+	const convId = opts.conversationId;
+	const targetText = (opts.text ?? "").trim();
+	const echoes = echoesOf(tracker);
+	const echo =
+		echoes.find((e) => e.clientTurnId === targetId) ??
+		(convId ? echoes.find((e) => e.conversationId === convId && e.rawText === targetText) : undefined);
+	const add =
+		tracker.adds.find((a) => a.clientTurnId === targetId) ??
+		(convId
+			? tracker.adds.find((a) => a.conversationId === convId && isSameQueuedPrompt(a.formattedText, targetText))
+			: undefined);
+	if (!echo && !add) return { tracker, state };
+
+	const echoIds = new Set<string>(echo ? [echo.messageId] : []);
+	const sameConv = (echo?.conversationId ?? add?.conversationId) === state.conversationId;
+	let nextState = state;
+	if (sameConv) {
+		let steering = [...state.queue.steering];
+		let followUp = [...state.queue.followUp];
+		let steeringEntries = state.queue.entries ? [...state.queue.entries.steering] : null;
+		let followUpEntries = state.queue.entries ? [...state.queue.entries.followUp] : null;
+		if (add) {
+			const stripEntry = <T extends { id?: string; text: string }>(entries: T[]): T[] => {
+				const byId = add.id ? entries.findIndex((e) => e.id === add.id) : -1;
+				const idx = byId >= 0 ? byId : entries.findIndex((e) => isSameQueuedPrompt(e.text, add.formattedText));
+				if (idx < 0) return entries;
+				return [...entries.slice(0, idx), ...entries.slice(idx + 1)];
+			};
+			if (add.kind === "steer") {
+				steering = removeQueuedByIndexOrText(steering, add.formattedText);
+				if (steeringEntries) steeringEntries = stripEntry(steeringEntries);
+			} else {
+				followUp = removeQueuedByIndexOrText(followUp, add.formattedText);
+				if (followUpEntries) followUpEntries = stripEntry(followUpEntries);
+			}
+		}
+		const messages = echoIds.size > 0 ? state.messages.filter((m) => !matchesEchoIdSet(m.id, echoIds)) : state.messages;
+		nextState = {
+			...state,
+			queue: {
+				steering,
+				followUp,
+				...(state.queue.entries && steeringEntries && followUpEntries
+					? { entries: { steering: steeringEntries, followUp: followUpEntries } }
+					: {}),
+			},
+			messages,
+		};
+	}
+
+	return {
+		tracker: {
+			adds: add ? tracker.adds.filter((a) => a !== add) : tracker.adds,
+			removes: tracker.removes,
+			echoes: echo ? echoes.filter((e) => e !== echo) : echoes,
+		},
+		state: nextState,
 	};
 }
 

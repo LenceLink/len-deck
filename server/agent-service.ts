@@ -11930,14 +11930,30 @@ export class ClientSession {
 		this.emit(msg);
 	}
 
+	/**
+	 * 交互式 prompt 被拒时回一条精确回执：前端据此立即收回对应的乐观气泡/排队项，
+	 * 不再依赖「error notice + 排队项计数」的宽泛回滚，也不依赖下一条快照。
+	 */
+	private emitPromptRejected(conv: Conversation, clientTurnId: string | undefined, text: string): void {
+		if (!clientTurnId) return;
+		this.emit({
+			type: "prompt_rejected",
+			conversationId: conv.id,
+			clientTurnId,
+			text: (text ?? "").trim(),
+		});
+	}
+
 	async prompt(
 		text: string,
 		attachments?: PromptAttachment[],
 		queue = false,
 		targetConversationOrTurnId?: Conversation | string,
 		samplingOverrides?: import("./protocol.js").SamplingOverrides,
+		clientTurnIdOverride?: string,
 	): Promise<void> {
-		const clientTurnId = typeof targetConversationOrTurnId === "string" ? targetConversationOrTurnId : undefined;
+		const clientTurnId =
+			clientTurnIdOverride ?? (typeof targetConversationOrTurnId === "string" ? targetConversationOrTurnId : undefined);
 		const targetConversation = typeof targetConversationOrTurnId === "string" ? undefined : targetConversationOrTurnId;
 		// 私聊会话的能力挂在会话上（`conv.bot`）；无头设备任务才有客户端级能力。
 		(this.botOf(targetConversation?.id) ?? this.botExecution)?.assertActive();
@@ -11955,6 +11971,7 @@ export class ClientSession {
 					text: "这个智能体已停用或删除：这条私聊只能查看历史，不能再发言。",
 					textEn: "This agent is disabled or deleted: this chat is read-only history and cannot continue.",
 				});
+				this.emitPromptRejected(conv, clientTurnId, text);
 				return;
 			}
 		}
@@ -11976,6 +11993,7 @@ export class ClientSession {
 				text: "CLI 对话请通过终端发送输入",
 				textEn: "Send CLI conversation input through its terminal",
 			});
+			this.emitPromptRejected(conv, clientTurnId, text);
 			return;
 		}
 		if (botCapability) {
@@ -12005,6 +12023,7 @@ export class ClientSession {
 					text: "对话正在重置：这条消息没有送出，等它恢复后再发一次。",
 					textEn: "This conversation is being reset, so the message was not sent. Send it again once it is ready.",
 				});
+				this.emitPromptRejected(conv, clientTurnId, text);
 				return;
 			}
 			// 压缩期间 pi 的 prompt() 会直接抛英文异常。这里提前用一句话说清楚，
@@ -12016,6 +12035,7 @@ export class ClientSession {
 			// 压缩只是「等一会儿就能投」的门：文本进意图队列，compaction_end 排空时自动开一轮。
 			// 带附件/引用/图片、斜杠命令、派活路由不能在排空时重放，仍然如实拒绝。
 			if (compacting && this.parkGatedPrompt(conv, text, attachments)) return;
+			this.emitPromptRejected(conv, clientTurnId, text);
 			const needsLiveContext = Boolean(attachments && attachments.length > 0) || (text ?? "").trim().startsWith("/");
 			this.emit({
 				type: "notice",
@@ -12062,6 +12082,7 @@ export class ClientSession {
 				text: "发送已忽略：提示词为空且未附带文件或上下文引用。",
 				textEn: "Prompt ignored: text is empty and no attachments were provided.",
 			});
+			this.emitPromptRejected(conv, clientTurnId, text);
 			this.flushSnapshot();
 			return;
 		}
@@ -12081,10 +12102,12 @@ export class ClientSession {
 			this.applyToolGating(conv.session);
 		}
 		if (conv.delegateMode === true && (await this.dispatchToDelegate(conv, text))) {
+			this.emitPromptRejected(conv, clientTurnId, text);
 			conv.presetLocked = true;
 			return;
 		}
 		if (await this.dispatchToGoalExecutor(conv, text, queue)) {
+			this.emitPromptRejected(conv, clientTurnId, text);
 			conv.presetLocked = true;
 			return;
 		}
@@ -12098,6 +12121,8 @@ export class ClientSession {
 		) {
 			const gc = conv as unknown as GoalConversation;
 			(gc.deferredPrompts ??= []).push(text);
+			// 审查结束前不会落账：先把回显标成「已入队」，否则 15 秒 TTL 会让气泡先消失再冒出来。
+			this.emit({ type: "prompt_queued", conversationId: conv.id, text: (text ?? "").trim() });
 			this.emit({
 				type: "notice",
 				level: "info",
@@ -12156,7 +12181,10 @@ export class ClientSession {
 				this.flushSnapshot();
 				return;
 			}
-			if (this.quiesceBlocked()) return;
+			if (this.quiesceBlocked()) {
+				this.emitPromptRejected(conv, clientTurnId, text);
+				return;
+			}
 
 			conv.presetLocked = true;
 			if (conv.transcriptBlocked && !s.isStreaming) {
@@ -12166,6 +12194,7 @@ export class ClientSession {
 					text: `发送已拒绝：该对话的记录尾是一个没有结果的工具调用（上次运行被强制终止），且自动修复失败。请从历史记录重新打开该对话，或新建对话后重试。`,
 					textEn: `Prompt refused: this transcript ends with a tool call that never got a result (last run was force-terminated) and auto-repair failed. Reopen it from history or start a new conversation.`,
 				});
+				this.emitPromptRejected(conv, clientTurnId, text);
 				this.flushSnapshot();
 				return;
 			}
@@ -12218,6 +12247,7 @@ export class ClientSession {
 								text: `发送已拒绝：该对话的记录尾是一个没有结果的工具调用（上次运行被强制终止），且自动修复失败。请从历史记录重新打开该对话，或新建对话后重试。`,
 								textEn: `Prompt refused: this transcript ends with a tool call that never got a result (last run was force-terminated) and auto-repair failed. Reopen it from history or start a new conversation.`,
 							});
+							this.emitPromptRejected(conv, clientTurnId, text);
 							this.flushSnapshot();
 							return;
 						}
@@ -12236,6 +12266,7 @@ export class ClientSession {
 						text: `发送已拦截：该对话正在另一处运行中（「${owner.title}」）。请等它结束后再发，或回到原窗口继续 —— 否则两个 agent 会同时写同一份记录，其中一支事后不可见。`,
 						textEn: `Prompt blocked: this conversation is running in another window ("${owner.title}"). Wait for it to finish or continue there — two writers on one transcript would leave one run permanently invisible.`,
 					});
+					this.emitPromptRejected(conv, clientTurnId, text);
 					this.flushSnapshot();
 					return;
 				}
@@ -16791,9 +16822,19 @@ export class ClientSession {
 		messageId: string,
 		text: string,
 		attachments?: Parameters<ClientSession["prompt"]>[1],
-		targetConversation?: Conversation,
+		targetConversationOrClientTurnId?: Conversation | string,
+		clientTurnIdOverride?: string,
 	): Promise<void> {
-		if (this.quiesceBlocked()) return;
+		// 与 prompt() 同一口径：第 4 参传字符串即本轮追踪 ID，传 Conversation 才是目标会话。
+		const clientTurnId =
+			clientTurnIdOverride ??
+			(typeof targetConversationOrClientTurnId === "string" ? targetConversationOrClientTurnId : undefined);
+		const targetConversation =
+			typeof targetConversationOrClientTurnId === "string" ? undefined : targetConversationOrClientTurnId;
+		if (this.quiesceBlocked()) {
+			this.emitPromptRejected(targetConversation ?? this.conv, clientTurnId, text);
+			return;
+		}
 		const trimmed = text.trim();
 		const hasAttachments = Boolean(attachments && attachments.length > 0);
 		if (!trimmed && !hasAttachments) {
@@ -16803,6 +16844,7 @@ export class ClientSession {
 				text: "编辑内容为空，已取消",
 				textEn: "Edited content is empty — cancelled",
 			});
+			this.emitPromptRejected(targetConversation ?? this.conv, clientTurnId, text);
 			this.flushSnapshot();
 			return;
 		}
@@ -16818,6 +16860,7 @@ export class ClientSession {
 				text: "找不到要编辑的消息（可能已被压缩或不在当前分支）",
 				textEn: "Message to edit not found (may have been compacted or is on another branch)",
 			});
+			this.emitPromptRejected(targetConversation ?? this.conv, clientTurnId, text);
 			this.flushSnapshot();
 			return;
 		}
@@ -16917,7 +16960,7 @@ export class ClientSession {
 					suppressed = false;
 					this.snapshotSuppressed = Math.max(0, this.snapshotSuppressed - 1);
 				}
-				await this.prompt(trimmed, attachments, false, target);
+				await this.prompt(trimmed, attachments, false, target, undefined, clientTurnId);
 				if (!current()) return;
 				this.emit({
 					type: "notice",
@@ -16937,6 +16980,7 @@ export class ClientSession {
 				}
 			}
 		} catch (err) {
+			this.emitPromptRejected(target, clientTurnId, text);
 			this.emit({
 				type: "notice",
 				level: "error",

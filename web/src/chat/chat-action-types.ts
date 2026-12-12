@@ -374,9 +374,17 @@ export type Action =
 	| { type: "sync_cached_sessions"; sessions: SessionSummary[] }
 	| { type: "host_metrics"; metrics?: UiHostMetrics; latencyMs?: number | null }
 	| { type: "sandbox_diff"; diff: SandboxDiffView | null }
-	| { type: "optimistic_queue_add"; text: string; attachments?: PromptAttachment[]; queue?: boolean }
+	| {
+			type: "optimistic_queue_add";
+			text: string;
+			attachments?: PromptAttachment[];
+			queue?: boolean;
+			clientTurnId?: string;
+	  }
 	| { type: "optimistic_prompt_echo"; text: string; attachments?: PromptAttachment[]; clientTurnId?: string }
 	| { type: "optimistic_truncate_from_message"; messageId: string }
 	| { type: "prompt_queued"; conversationId: string; text: string }
+	/** 服务端明确拒绝这条 prompt：按 clientTurnId 精确收回对应的乐观气泡/排队项。 */
+	| { type: "prompt_rejected"; conversationId?: string; clientTurnId: string; text: string }
 	| { type: "optimistic_queue_remove"; kind: "steer" | "followUp"; text: string; index?: number }
 	| { type: "optimistic_queue_remove_rejected"; kind?: "steer" | "followUp" };

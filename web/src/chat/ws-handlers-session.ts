@@ -168,6 +168,16 @@ export const sessionWsHandlers: Record<string, WsMessageHandler> = {
 		ctx.dispatch({ type: "prompt_queued", conversationId: msg.conversationId, text: msg.text });
 	},
 
+	prompt_rejected: (raw, ctx) => {
+		const msg = raw as MsgOf<"prompt_rejected">;
+		ctx.dispatch({
+			type: "prompt_rejected",
+			conversationId: msg.conversationId || undefined,
+			clientTurnId: msg.clientTurnId,
+			text: msg.text,
+		});
+	},
+
 	transition_progress: (raw, ctx) => {
 		const msg = raw as MsgOf<"transition_progress">;
 		ctx.pendingCwdRef.current = settleIntent(ctx.pendingCwdRef.current, {

@@ -21,6 +21,7 @@ import {
 	isSameQueuedPrompt,
 	makeEchoId,
 	nextEchoSeq,
+	nextOptimisticEntryId,
 } from "./optimistic-queue-core";
 import {
 	type OptimisticQueueTracker,
@@ -33,7 +34,9 @@ export * from "./optimistic-queue-types";
 export {
 	countMatchingInQueue,
 	countMatchingUserMessages,
+	echoesOf,
 	formatOptimisticQueuedPrompt,
+	isEchoTailMessage,
 	isSameQueuedPrompt,
 	normalizeQueuedPromptKey,
 } from "./optimistic-queue-core";
@@ -151,6 +154,7 @@ export function recordOptimisticQueueAdd(
 		engine?: string;
 		agySteerOnSend?: boolean;
 		goalReviewing?: boolean;
+		clientTurnId?: string;
 		now?: number;
 	},
 ): { tracker: OptimisticQueueTracker; state: UiState | null } {
@@ -195,6 +199,8 @@ export function recordOptimisticQueueAdd(
 		rawText,
 		formattedText,
 		...(clonedAttachments ? { attachments: clonedAttachments } : {}),
+		id: nextOptimisticEntryId(now),
+		...(opts.clientTurnId ? { clientTurnId: opts.clientTurnId } : {}),
 		baselineQueueMatches,
 		baselineUserMsgMatches,
 		createdAt: now,
@@ -202,7 +208,7 @@ export function recordOptimisticQueueAdd(
 
 	const prevEntries = state.queue.entries;
 	const optEntry = {
-		id: `opt-${now}-${unconfirmedSameCount}`,
+		id: addEntry.id,
 		text: formattedText,
 		...(clonedAttachments ? { attachments: clonedAttachments } : {}),
 	};

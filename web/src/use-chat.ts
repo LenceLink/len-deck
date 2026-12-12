@@ -396,7 +396,8 @@ export function useChat() {
 		}
 		let outboundMsg = msg;
 		let promptClientTurnId: string | undefined;
-		if (msg.type === "prompt") {
+		// prompt 与 edit_message 都带客户端本轮追踪 ID：服务端拒绝回执与落账投影都按它精确对账。
+		if (msg.type === "prompt" || msg.type === "edit_message") {
 			promptClientTurnId =
 				msg.clientTurnId ?? `ct-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 			outboundMsg = { ...msg, clientTurnId: promptClientTurnId };
@@ -434,6 +435,7 @@ export function useChat() {
 					text: msg.text,
 					attachments: msg.attachments,
 					queue: msg.queue,
+					clientTurnId: promptClientTurnId,
 				});
 				dispatch({
 					type: "optimistic_prompt_echo",
@@ -465,6 +467,7 @@ export function useChat() {
 					type: "optimistic_prompt_echo",
 					text: msg.text,
 					attachments: msg.attachments,
+					clientTurnId: promptClientTurnId,
 				});
 			} else if (msg.type === "rollback_session") {
 				if (!msg.conversationId || msg.conversationId === curState?.conversationId) {

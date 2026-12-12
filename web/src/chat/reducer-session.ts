@@ -8,7 +8,9 @@ import {
 	recordOptimisticPromptEcho,
 	recordOptimisticQueueAdd,
 	clearPendingQueueRemoves,
+	echoesOf,
 	recordOptimisticQueueRemove,
+	rejectOptimisticPrompt,
 	rollbackUnconfirmedOptimisticAdds,
 } from "../optimistic-queue";
 import { updateApprovalQueue } from "../pending-queue";
@@ -244,6 +246,7 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				engine: state.engine,
 				agySteerOnSend: state.settings?.agySteerOnSend,
 				goalReviewing,
+				clientTurnId: action.clientTurnId,
 			});
 			if (res.tracker === state.optimisticQueue && res.state === state.state) return state;
 			return {
@@ -295,11 +298,22 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 			while (cutIdx > 0 && state.state.messages[cutIdx - 1]?.role === "custom") {
 				cutIdx--;
 			}
+			const keptMessages = state.state.messages.slice(0, cutIdx);
+			const keptIds = new Set(keptMessages.map((m) => m.id));
+			const convId = state.state.conversationId;
+			// 截断会重写服务端历史：在途回显/乐观排队项都失去了对账基准，必须一并清掉，
+			// 否则下一条快照会把已被编辑掉的回显重新追加到末尾（幽灵复活）。
+			const nextTracker = {
+				adds: state.optimisticQueue.adds.filter((a) => a.conversationId !== convId),
+				removes: state.optimisticQueue.removes.filter((r) => r.conversationId !== convId),
+				echoes: echoesOf(state.optimisticQueue).filter((e) => e.conversationId !== convId || keptIds.has(e.messageId)),
+			};
 			return {
 				...state,
+				optimisticQueue: nextTracker,
 				state: {
 					...state.state,
-					messages: state.state.messages.slice(0, cutIdx),
+					messages: keptMessages,
 					streamingMessage: null,
 					isStreaming: false,
 				},
@@ -310,6 +324,16 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 			const tracker = markOptimisticPromptEchoQueued(state.optimisticQueue, action.conversationId, action.text);
 			if (tracker === state.optimisticQueue) return state;
 			return { ...state, optimisticQueue: tracker };
+		}
+		case "prompt_rejected": {
+			// 服务端明确拒绝这条 prompt：按 clientTurnId 精确收回对应气泡，不等快照也不误伤同会话其他在途消息。
+			const res = rejectOptimisticPrompt(state.optimisticQueue, state.state, {
+				conversationId: action.conversationId,
+				clientTurnId: action.clientTurnId,
+				text: action.text,
+			});
+			if (res.tracker === state.optimisticQueue && res.state === state.state) return state;
+			return { ...state, optimisticQueue: res.tracker, state: res.state };
 		}
 		case "tool_approval":
 			return {

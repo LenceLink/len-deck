@@ -230,7 +230,14 @@ describe("showForkedParentSessions 设置持久化与联动（#621）", () => {
 			await ClientSession.prototype.editMessage.call(session, "msg-1", "修改后的问题");
 			expect(conv.runtime.fork).not.toHaveBeenCalled();
 			expect(conv.runtime.newSession).not.toHaveBeenCalled();
-			expect(session.prompt).toHaveBeenCalledExactlyOnceWith("修改后的问题", undefined, false, conv);
+			expect(session.prompt).toHaveBeenCalledExactlyOnceWith(
+				"修改后的问题",
+				undefined,
+				false,
+				conv,
+				undefined,
+				undefined,
+			);
 			expect(conv.session.sessionFile).toBe("/sessions/parent.jsonl");
 			expect(session.convs.size).toBe(1);
 			expect(session.invalidateSessionInfos).toHaveBeenCalledTimes(1);

@@ -200,6 +200,8 @@ export type ClientCoreMessage =
 			messageId: string;
 			text: string;
 			attachments?: PromptAttachment[];
+			/** 客户端本轮发送追踪 ID：服务端把它落到重问的 user 消息与同批附件上，供前端精确对账。 */
+			clientTurnId?: string;
 	  }
 	| {
 			type: "fork_session";
