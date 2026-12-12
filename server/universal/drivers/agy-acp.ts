@@ -24,7 +24,7 @@ import {
 	registerBillionContextDriver,
 	resolveAgyProxyEnv,
 } from "../../domains/billion-context-proxy.js";
-import { resolveAgyGeminiRoute } from "../../domains/agy-magpie-route.js";
+import { isMagpieGatewayModelId, resolveAgyGeminiRoute } from "../../domains/agy-magpie-route.js";
 import { extractHookSystemMessage } from "../../domains/hook-observer.js";
 import { inferHookPhase } from "../hook-stream-anchor.js";
 import { findLatestToolOutput, findLatestUnclosedGenericOutput, getAgyTranscriptPath } from "../agy-session-sync.js";
@@ -2310,7 +2310,11 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	/**
 	 * 确保当前 ACP 进程已经加载或创建好对应的 session，并应用模型与思考深度配置
 	 */
-	async prepareSession(proc: ChildProcess, sink: AgentEventSink): Promise<{ sid: string; proc: ChildProcess }> {
+	async prepareSession(
+		proc: ChildProcess,
+		sink: AgentEventSink,
+		allowModelRefreshRetry = true,
+	): Promise<{ sid: string; proc: ChildProcess }> {
 		let activeProc = proc;
 		let sid = this.activeSessionId;
 		let entry = sid ? this.loadedSessions.get(sid) : undefined;
@@ -2370,7 +2374,17 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				entry.modelId = bareModel;
 				// 切换具体后缀模型后，重设已应用思考深度缓存
 				entry.effort = "";
-			} catch {}
+			} catch (err) {
+				// 网关目录模型（如 magpie）可能已在外部增删勾选，常驻 agy 进程仍缓存旧目录；
+				// 无活跃轮次时重启一次常驻进程刷新目录后重试，禁止静默吞掉切模型失败（否则会沿用旧默认模型发请求）。
+				if (allowModelRefreshRetry && !this.hasActiveTurn() && isMagpieGatewayModelId(bareModel)) {
+					this.stopPersistentProcess();
+					const refreshedProc = await this.ensureAcpReady(bareModel);
+					return await this.prepareSession(refreshedProc, sink, false);
+				}
+				const reason = err instanceof Error ? err.message : String(err);
+				throw new Error(`切换模型失败（${bareModel}）：${reason}`);
+			}
 		}
 
 		// 档位已写在模型名里（"...:high" 或 "...-high"）时不再发 thought_level，
@@ -2790,7 +2804,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		const askedModel = stripAgyEnginePrefix(model);
 		const resolvedModel = askedModel && askedModel !== "default" ? askedModel : stripAgyEnginePrefix(this.currentModel);
 
-		const proc = await this.ensureAcpReady(resolvedModel);
+		let proc = await this.ensureAcpReady(resolvedModel);
 		signal?.throwIfAborted?.();
 
 		const ephemeralMeta = this.buildSystemPromptMeta(systemPrompt);
@@ -2802,16 +2816,41 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			ephemeralNewPayload._meta = ephemeralMeta;
 		}
 		const created = await this.sendRpc<{ sessionId?: string }>(proc, "session/new", ephemeralNewPayload);
-		const sid = created?.sessionId;
+		let sid = created?.sessionId;
 		if (!sid) {
 			throw new Error("ACP 随手问创建临时会话失败");
 		}
 
 		if (resolvedModel && resolvedModel !== "default") {
-			await this.sendRpc(proc, "session/set_model", {
-				sessionId: sid,
-				modelId: resolvedModel,
-			}).catch(() => {});
+			try {
+				await this.sendRpc(proc, "session/set_model", {
+					sessionId: sid,
+					modelId: resolvedModel,
+				});
+			} catch (err) {
+				if (!this.hasActiveTurn() && isMagpieGatewayModelId(resolvedModel)) {
+					this.stopPersistentProcess();
+					proc = await this.ensureAcpReady(resolvedModel);
+					signal?.throwIfAborted?.();
+					const retryCreated = await this.sendRpc<{ sessionId?: string }>(proc, "session/new", ephemeralNewPayload);
+					sid = retryCreated?.sessionId;
+					if (!sid) {
+						throw new Error("ACP 随手问创建临时会话失败");
+					}
+					try {
+						await this.sendRpc(proc, "session/set_model", {
+							sessionId: sid,
+							modelId: resolvedModel,
+						});
+					} catch (retryErr) {
+						const reason = retryErr instanceof Error ? retryErr.message : String(retryErr);
+						throw new Error(`切换模型失败（${resolvedModel}）：${reason}`);
+					}
+				} else {
+					const reason = err instanceof Error ? err.message : String(err);
+					throw new Error(`切换模型失败（${resolvedModel}）：${reason}`);
+				}
+			}
 		}
 
 		const modelHasEffortSuffix = /[-:](low|medium|high|xhigh|max)$/i.test(resolvedModel || "");
