@@ -1731,6 +1731,9 @@ export class UniversalSession implements DispatchSession {
 		};
 		if (isBgStart) {
 			this.bgTurns.set(conv.id, turn);
+			// 后台续跑轮开始也要推列表：客户端切走后只能靠 conversations 帧判断运行态，
+			// 缺了开始帧，结束帧就没有可配对的边沿（完成铃声 / 未读都不会触发）。
+			void this.refreshSessions();
 		} else {
 			this.turn = turn;
 			this.turnConvId = conv.id;
@@ -5329,19 +5332,25 @@ export class UniversalSession implements DispatchSession {
 		);
 		const convs: ConversationSummary[] = allList.map((c) => {
 			const resolvedParentId = resolveParentId(c.subagentParentId);
+			const streaming = Boolean(this.isConvStreaming(c.id) || c.subagentStreaming);
+			// 排队续跑（followUp）还没开跑时也必须算「未完成」：否则客户端会把上一轮结束当成
+			// 真正完成（提前响铃 / 标未读），而续跑轮结束时又没有任何状态边沿。
+			const completionPending = this.getFollowUpQueue(c.id).length > 0;
 			return {
 				id: c.id,
 				title: c.title,
 				cwd: this.cwd,
 				messageCount: c.messageCount ?? c.messages.length,
-				isStreaming: Boolean(this.isConvStreaming(c.id) || c.subagentStreaming),
+				isStreaming: streaming,
+				completionPending,
 				isSubagent: Boolean(c.isSubagent),
 				pinned: Boolean(c.pinned),
 				sessionId: c.id,
 				createdAt: c.createdAt,
 				modified: c.updatedAt,
 				rowKind: conversationRowKind({
-					isStreaming: Boolean(this.isConvStreaming(c.id) || c.subagentStreaming),
+					isStreaming: streaming,
+					completionPending,
 					isSubagent: c.isSubagent,
 					parentId: resolvedParentId,
 					pinned: c.pinned,
@@ -5417,6 +5426,7 @@ export class UniversalSession implements DispatchSession {
 				cwd,
 				messageCount: conv.messages.length,
 				isStreaming: streaming,
+				completionPending: this.getFollowUpQueue(conv.id).length > 0,
 				isSubagent: Boolean(conv.isSubagent),
 				pinned: Boolean(conv.pinned),
 				sessionId: conv.id,
