@@ -8,6 +8,42 @@ export const DEFAULT_INTERRUPTED_RESUME_TTL_MS = 12 * 60 * 60 * 1000;
 export const RESTART_RESUME_PROMPT =
 	"The service restarted and interrupted this run. Continue the unfinished task from the saved conversation context.";
 
+/**
+ * 判断 Universal 会话消息列表的最后一轮是否已经正常完成：
+ * - 用于重启续跑前兜底校验（例如 agy-acp 并发 steer 挂死导致停机被误记为中断，但重启后同步 transcript 发现底层早已完成）。
+ * - 严格保守：仅当末尾为非异常/非中止的 assistant 消息、无 toolCall 且含非空 text 回复时返回 true。
+ */
+export function isUniversalMessagesLastTurnCompleted(
+	messages: ReadonlyArray<{
+		role?: string;
+		stopReason?: string;
+		content?: string | ReadonlyArray<{ type?: string; text?: string }>;
+	}>,
+): boolean {
+	if (!Array.isArray(messages) || messages.length === 0) return false;
+	const last = messages[messages.length - 1];
+	if (!last || last.role !== "assistant") return false;
+	const stopReason = typeof last.stopReason === "string" ? last.stopReason.trim().toLowerCase() : "";
+	if (stopReason === "aborted" || stopReason === "error" || stopReason === "cancelled") {
+		return false;
+	}
+	if (typeof last.content === "string") {
+		return last.content.trim().length > 0;
+	}
+	if (!Array.isArray(last.content) || last.content.length === 0) {
+		return false;
+	}
+	let hasNonEmptyText = false;
+	for (const block of last.content) {
+		if (!block) continue;
+		if (block.type === "toolCall") return false;
+		if (block.type === "text" && typeof block.text === "string" && block.text.trim().length > 0) {
+			hasNonEmptyText = true;
+		}
+	}
+	return hasNonEmptyText;
+}
+
 /** 归一化引擎 ID：历史数据缺少 engineId 时归属 pi */
 export function normalizeInterruptedEngineId(engineId?: string): string {
 	const trimmed = typeof engineId === "string" ? engineId.trim() : "";

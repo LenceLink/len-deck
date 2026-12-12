@@ -1,4 +1,5 @@
 import { startTurnTiming, finishTurnTiming } from "../turn-timing.js";
+import { isUniversalMessagesLastTurnCompleted } from "../domains/restart-resume.js";
 import { getQuickAskAcpDriver } from "./drivers/agy-acp.js";
 import { getEngineKeepCount } from "../domains/engine-idle-timeout.js";
 import { resolveAgyGeminiRoute } from "../domains/agy-magpie-route.js";
@@ -2724,6 +2725,14 @@ export class UniversalSession implements DispatchSession {
 			out.push({ cwd: bgTurn.cwd, conv: bgTurn.conv });
 		}
 		return out;
+	}
+
+	/** 判断指定会话（默认当前活动会话）的最后一轮是否已正常完成，用于重启续跑前防误激活 */
+	public isConversationLastTurnCompleted(convId?: string): boolean {
+		const id = convId || this.activeConvId;
+		const conv = (id ? this.conversations.get(id) : null) ?? (this.activeConv?.id === id ? this.activeConv : null);
+		if (!conv) return false;
+		return isUniversalMessagesLastTurnCompleted(conv.messages);
 	}
 
 	/** 判断指定会话是否正在本端或同工作区其他客户端流式生成 */

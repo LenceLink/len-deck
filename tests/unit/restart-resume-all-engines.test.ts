@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ClientStateStore } from "../../server/client-state.js";
 import {
 	DEFAULT_INTERRUPTED_RESUME_TTL_MS,
+	isUniversalMessagesLastTurnCompleted,
 	runEngineInterruptedResume,
 	scheduleBackgroundRestartResume,
 } from "../../server/domains/restart-resume.js";
@@ -189,5 +190,52 @@ describe("restart-resume multi-engine persistence & background resume", () => {
 		} finally {
 			warnSpy.mockRestore();
 		}
+	});
+
+	it("detects completed last turn in Universal messages to avoid re-activating finished sessions", () => {
+		expect(isUniversalMessagesLastTurnCompleted([])).toBe(false);
+		expect(isUniversalMessagesLastTurnCompleted([{ role: "user", content: [{ type: "text", text: "hi" }] }])).toBe(
+			false,
+		);
+		expect(
+			isUniversalMessagesLastTurnCompleted([{ role: "toolResult", content: [{ type: "text", text: "ok" }] }]),
+		).toBe(false);
+		expect(
+			isUniversalMessagesLastTurnCompleted([
+				{ role: "assistant", stopReason: "aborted", content: [{ type: "text", text: "partial" }] },
+			]),
+		).toBe(false);
+		expect(
+			isUniversalMessagesLastTurnCompleted([
+				{ role: "assistant", stopReason: "error", content: [{ type: "text", text: "failed" }] },
+			]),
+		).toBe(false);
+		expect(
+			isUniversalMessagesLastTurnCompleted([
+				{
+					role: "assistant",
+					content: [
+						{ type: "text", text: "checking..." },
+						{ type: "toolCall", text: "" },
+					],
+				},
+			]),
+		).toBe(false);
+		expect(
+			isUniversalMessagesLastTurnCompleted([{ role: "assistant", content: [{ type: "thinking", text: "hmm" }] }]),
+		).toBe(false);
+		expect(
+			isUniversalMessagesLastTurnCompleted([
+				{ role: "user", content: [{ type: "text", text: "先只排查原因" }] },
+				{
+					role: "assistant",
+					content: [
+						{ type: "thinking", text: "done" },
+						{ type: "text", text: "需要修复时再说，我只做了只读排查。" },
+					],
+				},
+			]),
+		).toBe(true);
+		expect(isUniversalMessagesLastTurnCompleted([{ role: "assistant", content: "已完成" }])).toBe(true);
 	});
 });

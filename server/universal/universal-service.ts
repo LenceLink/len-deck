@@ -129,6 +129,12 @@ export class UniversalAgentService implements EngineService {
 					await session.setCwd(entry.cwd);
 				}
 				await session.switchSession("", entry.sessionId);
+				if (session.isConversationLastTurnCompleted(entry.sessionId)) {
+					console.log(
+						`[resume:${this.engine}] 会话「${entry.title}」(${entry.sessionId ?? ""}) 最新轮次已在底层完成，跳过重启续跑`,
+					);
+					return;
+				}
 				void session.prompt(RESTART_RESUME_PROMPT).catch((err) => {
 					const msg = err instanceof Error ? err.message : String(err);
 					console.warn(`[resume:${this.engine}] 自动续跑发送失败「${entry.title}」:`, msg);
