@@ -11,6 +11,7 @@ import { TextQuoteCard } from "./TextQuoteCard";
 import { readTextQuote, splitQuotedPrompt, type TextQuote } from "../../../server/text-quote.js";
 import { useT } from "../i18n";
 import { useAppField } from "../app-globals";
+import { useUserMessageFold } from "../hooks/useUserMessageFold";
 
 export function QueuedMessage({
 	kind,
@@ -90,6 +91,8 @@ export function QueuedMessage({
 		seenQuoteKeys.add(key);
 		displayQuotes.push(q);
 	}
+	// 正文长消息折叠：与正式消息共用同一判定；引用卡 / 附件 / 图片不参与折叠
+	const fold = useUserMessageFold(parsed.text || undefined);
 	return (
 		<div className="msg msg-user msg-queued" data-role="user">
 			<div className="msg-meta">
@@ -254,7 +257,21 @@ export function QueuedMessage({
 							))}
 						</div>
 					)}
-					{parsed.text ? <Markdown text={parsed.text} hardBreaks /> : null}
+					{parsed.text ? (
+						<>
+							<div
+								ref={fold.ref}
+								className={`user-msg-fold-wrap${fold.folded ? " is-folded" : fold.clamped ? " is-clamped" : ""}`}
+							>
+								<Markdown text={parsed.text} hardBreaks />
+							</div>
+							{fold.long && (
+								<button type="button" className="user-msg-fold-btn" onClick={fold.toggle}>
+									{fold.expanded ? t("collapseMsg") : `${t("expandMsg")} (${parsed.text.length})`}
+								</button>
+							)}
+						</>
+					) : null}
 				</div>
 			</div>
 		</div>

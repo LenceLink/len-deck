@@ -24,6 +24,7 @@ import { openImageLightbox } from "../image-lightbox-bridge";
 import { useCopyFeedback } from "../use-copy-feedback";
 import type { UiSlotEntry } from "../ui-slots";
 import { useOverlayZIndex } from "../overlay-stack";
+import { useUserMessageFold } from "../hooks/useUserMessageFold";
 
 const INLINE_MARKER_TOKEN_RE = /\[\[\s*([A-Za-z][A-Za-z0-9_-]*)\s*:\s*([A-Za-z][A-Za-z0-9_-]*)\s*:(.*?)\s*\]\]/g;
 const BUILTIN_INLINE_MARKER_TOOLS: ReadonlySet<string> = new Set([
@@ -524,20 +525,13 @@ export function Block({
 	const handleStreamSettled = useCallback(() => {
 		if (!liveRef.current) setDraining(false);
 	}, []);
-	// 用户长消息折叠状态：高度超过 220px 时默认折叠，搜索激活时自动展开
-	const [ucExp, setUcExp] = useState(false);
-	const ucRef = useRef<HTMLDivElement | null>(null);
-	const [ucLong, setUcLong] = useState(false);
-	useLayoutEffect(() => {
-		if (role === "user" && rawText && ucRef.current) {
-			setUcLong(ucRef.current.scrollHeight > 220);
-		} else {
-			setUcLong(false);
-		}
-	}, [role, rawText?.text]);
-	const isFolded = role === "user" && ucLong && !ucExp && !searchActive;
-	// 首帧未测出高度前先用 220px 限高，避免批量前插长用户消息先全展开再同帧折叠导致 scrollHeight 骤缩
-	const isClamped = role === "user" && !ucLong && !ucExp && !searchActive;
+	// 用户长消息折叠：正式消息与排队气泡共用同一份判定（见 useUserMessageFold）
+	const userFold = useUserMessageFold(role === "user" ? rawText?.text : undefined, { searchActive });
+	const ucLong = userFold.long;
+	const ucExp = userFold.expanded;
+	const isFolded = role === "user" && userFold.folded;
+	// 首帧未测出高度前先限高，避免批量前插长用户消息先全展开再同帧折叠导致 scrollHeight 骤缩
+	const isClamped = role === "user" && userFold.clamped;
 	if (rawText) {
 		const cleanedText = cleanedRawText!;
 		if (!cleanedText.trim()) return null;
@@ -599,11 +593,14 @@ export function Block({
 		const contentBody =
 			role === "user" ? (
 				<>
-					<div ref={ucRef} className={`user-msg-fold-wrap${isFolded ? " is-folded" : isClamped ? " is-clamped" : ""}`}>
+					<div
+						ref={userFold.ref}
+						className={`user-msg-fold-wrap${isFolded ? " is-folded" : isClamped ? " is-clamped" : ""}`}
+					>
 						{body}
 					</div>
 					{ucLong && !searchActive && (
-						<button type="button" className="user-msg-fold-btn" onClick={() => setUcExp((prev) => !prev)}>
+						<button type="button" className="user-msg-fold-btn" onClick={userFold.toggle}>
 							{ucExp ? t("collapseMsg") : `${t("expandMsg")} (${text.text.length})`}
 						</button>
 					)}
