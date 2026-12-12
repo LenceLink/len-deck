@@ -449,3 +449,64 @@ it("流式吐字撑高工作小窗内部高度时 ResizeObserver 同步吸底，
 	expect(scrollTop).toBe(80);
 	expect(container.querySelector(".scroll-bottom")).not.toBeNull();
 });
+
+it("移动端小窗在顶/底边界继续滑动时拦截 touchmove，中间位置与横向滑动放行", () => {
+	const userMsg = {
+		id: "u-touch-lock",
+		role: "user",
+		content: [{ type: "text", text: "查看过程" }],
+		timestamp: 1000,
+	} as unknown as UiMessage;
+	const thinkingMsg = {
+		id: "a-touch-lock",
+		role: "assistant",
+		content: [{ type: "thinking", thinking: "过程内容" }],
+		timestamp: 1100,
+	} as unknown as UiMessage;
+
+	renderList([userMsg, thinkingMsg], true);
+	const workScroll = container.querySelector<HTMLElement>(".work-cluster-scroll")!;
+	expect(workScroll).not.toBeNull();
+
+	let scrollTop = 0;
+	Object.defineProperty(workScroll, "scrollHeight", { value: 600, configurable: true });
+	Object.defineProperty(workScroll, "clientHeight", { value: 300, configurable: true });
+	Object.defineProperty(workScroll, "scrollTop", {
+		get: () => scrollTop,
+		set: (v: number) => {
+			scrollTop = v;
+		},
+		configurable: true,
+	});
+
+	const dispatchTouch = (type: "touchstart" | "touchmove", clientX: number, clientY: number) => {
+		const ev = new Event(type, { bubbles: true, cancelable: true });
+		Object.defineProperty(ev, "touches", { value: [{ clientX, clientY }], configurable: true });
+		workScroll.dispatchEvent(ev);
+		return ev;
+	};
+
+	// 1. 到顶（scrollTop=0）时继续下拉（dy > 0）：拦截
+	scrollTop = 0;
+	dispatchTouch("touchstart", 100, 200);
+	expect(dispatchTouch("touchmove", 100, 230).defaultPrevented).toBe(true);
+
+	// 2. 到顶时向上划（dy < 0）：放行（小窗本身可向下滚）
+	dispatchTouch("touchstart", 100, 200);
+	expect(dispatchTouch("touchmove", 100, 170).defaultPrevented).toBe(false);
+
+	// 3. 到底（scrollTop=300）时继续上拉（dy < 0）：拦截
+	scrollTop = 300;
+	dispatchTouch("touchstart", 100, 200);
+	expect(dispatchTouch("touchmove", 100, 170).defaultPrevented).toBe(true);
+
+	// 4. 中间位置（scrollTop=120）垂直滑动：放行
+	scrollTop = 120;
+	dispatchTouch("touchstart", 100, 200);
+	expect(dispatchTouch("touchmove", 100, 230).defaultPrevented).toBe(false);
+
+	// 5. 到顶时横向滑动（|dx| > |dy|）：放行
+	scrollTop = 0;
+	dispatchTouch("touchstart", 100, 200);
+	expect(dispatchTouch("touchmove", 150, 205).defaultPrevented).toBe(false);
+});

@@ -267,6 +267,64 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 		workTouchLastYRef.current = null;
 	};
 
+	// 移动端小窗已到顶/底后再次起手滑动时，浏览器会跳过 overscroll-behavior: contain
+	// 直接把新手势路由给外层消息列表；用非 passive touchmove 在边界处主动拦截，锁死外层不漂移
+	const workMounted = hasWork && mountedOnceRef.current;
+	useEffect(() => {
+		if (!workMounted) return;
+		const el = workScrollRef.current;
+		if (!el) return;
+		let lastX = 0;
+		let lastY = 0;
+		// 检查触摸目标到小窗之间是否存在在当前方向仍可滚动的内层子容器（如展开的代码块）
+		const hasScrollableChild = (target: EventTarget | null, dy: number): boolean => {
+			let node = target instanceof HTMLElement ? target : null;
+			while (node && node !== el) {
+				const max = node.scrollHeight - node.clientHeight;
+				if (max > 1) {
+					const overflowY = window.getComputedStyle(node).overflowY;
+					if (overflowY === "auto" || overflowY === "scroll") {
+						if ((dy > 0 && node.scrollTop > 0) || (dy < 0 && node.scrollTop < max - 1)) {
+							return true;
+						}
+					}
+				}
+				node = node.parentElement;
+			}
+			return false;
+		};
+		const onTouchStart = (e: TouchEvent) => {
+			if (e.touches.length !== 1) return;
+			lastX = e.touches[0].clientX;
+			lastY = e.touches[0].clientY;
+		};
+		const onTouchMove = (e: TouchEvent) => {
+			if (e.touches.length !== 1 || !e.cancelable) return;
+			const curX = e.touches[0].clientX;
+			const curY = e.touches[0].clientY;
+			const dx = curX - lastX;
+			const dy = curY - lastY;
+			lastX = curX;
+			lastY = curY;
+			// 水平滑动放行给内部横向滚动区域
+			if (Math.abs(dx) > Math.abs(dy)) return;
+			if (dy === 0) return;
+			if (hasScrollableChild(e.target, dy)) return;
+			const maxScroll = el.scrollHeight - el.clientHeight;
+			const atTop = el.scrollTop <= 0;
+			const atBottom = el.scrollTop >= maxScroll - 1;
+			if (maxScroll <= 1 || (dy > 0 && atTop) || (dy < 0 && atBottom)) {
+				e.preventDefault();
+			}
+		};
+		el.addEventListener("touchstart", onTouchStart, { passive: true });
+		el.addEventListener("touchmove", onTouchMove, { passive: false });
+		return () => {
+			el.removeEventListener("touchstart", onTouchStart);
+			el.removeEventListener("touchmove", onTouchMove);
+		};
+	}, [workMounted]);
+
 	const handleWorkWheel = (e: React.WheelEvent<HTMLDivElement>) => {
 		if (e.deltaY < 0) {
 			setWorkStick(false);
