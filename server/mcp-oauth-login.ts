@@ -54,8 +54,8 @@ export async function startMcpOAuthLogin(
 			return;
 		}
 		void finishMcpOAuthLogin({ id, redirectUrl: new URL(req.url, attempt.redirectUrl).href }).then(
-			() => res.end("MCP sign-in complete. You can close this tab and return to pi-web-ui."),
-			() => res.writeHead(400).end("MCP sign-in failed. Return to pi-web-ui and try again."),
+			() => res.end("MCP sign-in complete. You can close this tab and return to LenDeck."),
+			() => res.writeHead(400).end("MCP sign-in failed. Return to LenDeck and try again."),
 		);
 	});
 	await new Promise<void>((resolve, reject) => {
@@ -76,7 +76,7 @@ export async function startMcpOAuthLogin(
 		serverUrl: options.serverUrl,
 		redirectUrl,
 		clientMetadata: {
-			client_name: "pi-web-ui",
+			client_name: "LenDeck",
 			grant_types: ["authorization_code", "refresh_token"],
 			response_types: ["code"],
 			token_endpoint_auth_method: "none",

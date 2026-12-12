@@ -201,7 +201,7 @@ describe("MCP OAuth login with local discovery, DCR and PKCE", () => {
 		]);
 		expect(registrations).toEqual([
 			expect.objectContaining({
-				client_name: "pi-web-ui",
+				client_name: "LenDeck",
 				application_type: "native",
 				redirect_uris: [login.redirectUrl],
 				grant_types: ["authorization_code", "refresh_token"],
