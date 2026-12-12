@@ -15,7 +15,7 @@ import {
 import type { BgServer, UiPluginInfo } from "../types";
 import { useI18n, useT } from "../i18n";
 import { requestJson } from "../api-client";
-import { appSend } from "../app-globals";
+import { appSend, useEngineCapabilities } from "../app-globals";
 import { buildUiSlots, withPluginViewItems, type UiSlotEntry } from "../ui-slots";
 import { Modal } from "./Modal";
 import { lazyWithChunkRecovery as lazy } from "../chunk-recovery";
@@ -74,6 +74,10 @@ export function BgTasksModal({
 }: BgTasksModalProps) {
 	const t = useT();
 	const { locale } = useI18n();
+	const caps = useEngineCapabilities();
+	// 能力位缺省视为支持，保持老引擎行为不变
+	const supportsStopAll = caps.bgTaskStopAll !== false;
+	const supportsAutoCleanup = caps.bgTaskAutoCleanup !== false;
 	const [nowTick, setNowTick] = useState(() => Date.now());
 	const [expandedCmds, setExpandedCmds] = useState<Set<string>>(() => new Set());
 	const [copiedKey, setCopiedKey] = useState<string | null>(null);
@@ -151,6 +155,16 @@ export function BgTasksModal({
 	}, [fetchTaskLog, openLogs, servers]);
 
 	const jobs = useMemo(() => servers.filter((s) => (s.kind ?? (s.taskId ? "plugin" : "port")) === "job"), [servers]);
+	// 「全部关闭」只覆盖端口行与非只读 job 行（agy 只读任务与插件任务不在此列）
+	const hasStoppableRows = useMemo(
+		() =>
+			servers.some((s) => {
+				const kind = s.kind ?? (s.taskId ? "plugin" : "port");
+				return kind === "port" || (kind === "job" && s.status !== "agy-readonly");
+			}),
+		[servers],
+	);
+	const showStopAll = supportsStopAll && hasStoppableRows;
 	const runningScripts = useMemo(() => {
 		const set = new Set<string>();
 		for (const j of jobs) {
@@ -477,33 +491,38 @@ export function BgTasksModal({
 				})}
 			</div>
 
-			<div className="bg-task-foot">
-				<label className="bg-task-cleanup" title={t("bgTaskCleanupHint")}>
-					<span>{t("bgTaskCleanup")}</span>
-					<select
-						className="bg-task-select"
-						value={String(autoCleanupMin)}
-						onChange={(e) => appSend({ type: "set_settings", bgAutoCleanupMin: Number(e.target.value) })}
-					>
-						<option value="0">{t("bgTaskCleanupOff")}</option>
-						{[15, 30, 60, 120].map((m) => (
-							<option key={m} value={String(m)}>
-								{t("bgTaskCleanupMinutes", { n: m })}
-							</option>
-						))}
-					</select>
-				</label>
-				<span className="sp" />
-				<button
-					type="button"
-					className="btn bg-task-btn ghost danger sm"
-					disabled={servers.length === 0}
-					title={t("bgTaskStopAll")}
-					onClick={() => appSend({ type: "kill_background_servers" })}
-				>
-					<FiSquare aria-hidden /> {t("bgTaskStopAll")}
-				</button>
-			</div>
+			{supportsAutoCleanup || showStopAll ? (
+				<div className="bg-task-foot">
+					{supportsAutoCleanup ? (
+						<label className="bg-task-cleanup" title={t("bgTaskCleanupHint")}>
+							<span>{t("bgTaskCleanup")}</span>
+							<select
+								className="bg-task-select"
+								value={String(autoCleanupMin)}
+								onChange={(e) => appSend({ type: "set_settings", bgAutoCleanupMin: Number(e.target.value) })}
+							>
+								<option value="0">{t("bgTaskCleanupOff")}</option>
+								{[15, 30, 60, 120].map((m) => (
+									<option key={m} value={String(m)}>
+										{t("bgTaskCleanupMinutes", { n: m })}
+									</option>
+								))}
+							</select>
+						</label>
+					) : null}
+					<span className="sp" />
+					{showStopAll ? (
+						<button
+							type="button"
+							className="btn bg-task-btn ghost danger sm"
+							title={t("bgTaskStopAll")}
+							onClick={() => appSend({ type: "kill_background_servers" })}
+						>
+							<FiSquare aria-hidden /> {t("bgTaskStopAll")}
+						</button>
+					) : null}
+				</div>
+			) : null}
 		</Modal>
 	);
 }

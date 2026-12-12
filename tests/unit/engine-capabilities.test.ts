@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
 	DEFAULT_DSH_CAPABILITIES,
+	DEFAULT_DURABLE_CAPABILITIES,
 	DEFAULT_PI_CAPABILITIES,
+	DEFAULT_UNIVERSAL_CAPABILITIES,
 	resolveEngineCapabilities,
 } from "../../server/engine-capabilities.js";
 import { BaseAgentDriver, type AgentCapabilities, type AgentEventSink } from "../../server/universal/driver-base.js";
@@ -43,6 +45,18 @@ describe("engine-capabilities", () => {
 		expect(DEFAULT_DSH_CAPABILITIES.lazyTools).toBe(false);
 	});
 
+	it("后台任务面板能力按引擎区分", () => {
+		expect(DEFAULT_PI_CAPABILITIES.bgTaskStopAll).toBe(true);
+		expect(DEFAULT_PI_CAPABILITIES.bgTaskAutoCleanup).toBe(true);
+		expect(DEFAULT_DSH_CAPABILITIES.bgTaskStopAll).toBe(true);
+		expect(DEFAULT_DSH_CAPABILITIES.bgTaskAutoCleanup).toBe(true);
+		// universal 家族（agy/agy-acp/agy-quick/codex/claude/codebuddy-acp）与 durable 都是只读观测
+		expect(DEFAULT_UNIVERSAL_CAPABILITIES.bgTaskStopAll).toBe(false);
+		expect(DEFAULT_UNIVERSAL_CAPABILITIES.bgTaskAutoCleanup).toBe(false);
+		expect(DEFAULT_DURABLE_CAPABILITIES.bgTaskStopAll).toBe(false);
+		expect(DEFAULT_DURABLE_CAPABILITIES.bgTaskAutoCleanup).toBe(false);
+	});
+
 	it("resolveEngineCapabilities 能够正确合并 patch", () => {
 		const custom = resolveEngineCapabilities({ remoteSsh: true, planMode: true });
 		expect(custom.remoteSsh).toBe(true);
@@ -57,5 +71,8 @@ describe("engine-capabilities", () => {
 		expect(caps.messageEdit).toBe(false);
 		expect(caps.remoteSsh).toBe(false);
 		expect(caps.conversationRef).toBe(false);
+		// 驱动映射从 DEFAULT_UNIVERSAL_CAPABILITIES 继承后台任务只读能力
+		expect(caps.bgTaskStopAll).toBe(false);
+		expect(caps.bgTaskAutoCleanup).toBe(false);
 	});
 });

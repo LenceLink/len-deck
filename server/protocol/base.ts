@@ -165,6 +165,11 @@ export interface AgentEngineCapabilities {
 	lazyTools: boolean;
 	softCap: boolean;
 
+	/** 后台任务面板：「全部关闭」是否覆盖本引擎任务（缺省 true）。 */
+	bgTaskStopAll?: boolean;
+	/** 后台任务面板：「自动清理」是否适用本引擎（缺省 true）。 */
+	bgTaskAutoCleanup?: boolean;
+
 	treeFork: boolean;
 	messageEdit: boolean;
 	steer?: boolean;
