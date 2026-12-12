@@ -180,12 +180,12 @@ export function writeProgrammaticScrollTop(
 
 /**
  * 计算节点在视口中的视觉边界：
- * 对 `display: contents` 元素（如 LazyToolCluster variant="contents"），其自身
- * getBoundingClientRect() 恒为 0x0，需回退聚合其非空子元素的包围盒。
+ * 对 `display: contents` 元素（如 LazyToolCluster variant="contents"、flow 主题下的 .msg / .msg-body），
+ * 其自身 getBoundingClientRect() 恒为 0x0，需递归穿透并聚合其非空子孙元素的包围盒。
  */
-export function getElementVisualRect(el: HTMLElement): { top: number; bottom: number; height: number } {
+export function getElementVisualRect(el: HTMLElement, maxDepth = 6): { top: number; bottom: number; height: number } {
 	const r = el.getBoundingClientRect();
-	if (r.width > 0 || r.height > 0 || el.children.length === 0) {
+	if (r.width > 0 || r.height > 0 || el.children.length === 0 || maxDepth <= 0) {
 		return { top: r.top, bottom: r.bottom, height: r.bottom - r.top };
 	}
 	let minTop = Infinity;
@@ -193,8 +193,8 @@ export function getElementVisualRect(el: HTMLElement): { top: number; bottom: nu
 	for (let i = 0; i < el.children.length; i++) {
 		const child = el.children[i];
 		if (!(child instanceof HTMLElement)) continue;
-		const cr = child.getBoundingClientRect();
-		if (cr.width === 0 && cr.height === 0) continue;
+		const cr = getElementVisualRect(child, maxDepth - 1);
+		if (cr.height <= 0 && cr.top === 0 && cr.bottom === 0) continue;
 		if (cr.top < minTop) minTop = cr.top;
 		if (cr.bottom > maxBottom) maxBottom = cr.bottom;
 	}
@@ -216,10 +216,7 @@ export function jumpToMessageElement(
 	const el = scroller.querySelector<HTMLElement>(`[data-msg-id="${msgId}"]`);
 	if (!el) return false;
 	scroller.querySelectorAll(".msg-flash").forEach((n) => n.classList.remove("msg-flash"));
-	const nextTop = Math.max(
-		0,
-		scroller.scrollTop + el.getBoundingClientRect().top - scroller.getBoundingClientRect().top,
-	);
+	const nextTop = Math.max(0, scroller.scrollTop + getElementVisualRect(el).top - scroller.getBoundingClientRect().top);
 	writeProgrammaticScrollTop(scroller, progUntilRef, nextTop, graceMs);
 	void el.offsetWidth;
 	el.classList.add("msg-flash");

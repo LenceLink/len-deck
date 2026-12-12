@@ -43,21 +43,25 @@ describe("classifyScroll — layout-shift discriminator decision table", () => {
 		expect(growing.flipEscape).toBe(true);
 	});
 
-	it("dSt < -500 (large jump = native clamp after layout collapse) → escape preserved: no flip, no reassert", () => {
+	it("dSt <= -500 且 dSh < 0（布局塌陷导致浏览器原生钳位）→ 忽略；dSh >= 0（如点击滚动条轨道大跳）→ flipEscape=true", () => {
 		const collapse = run({ dSt: -800, dSh: -600 });
 		expect(collapse.flipEscape).toBe(false);
 		expect(collapse.reassert).toBe(false);
 
 		const largeUser = run({ dSt: -800, dSh: 0 });
-		expect(largeUser.flipEscape).toBe(false);
+		expect(largeUser.flipEscape).toBe(true);
+		expect(largeUser.reassert).toBe(false);
 	});
 
-	it("dSt >= -4 → no-op", () => {
+	it("dSt >= -4 无向上意图时为 no-op；存在明确向上意图且 -4 <= dSt < 0、dSh >= 0 时允许脱离", () => {
 		for (const dSt of [0, 5, -4]) {
 			const d = run({ dSt, dSh: 0 });
 			expect(d.flipEscape).toBe(false);
 			expect(d.reassert).toBe(false);
 		}
+		const slowDrag = run({ dSt: -2, dSh: 0, hasUserUpwardIntent: true });
+		expect(slowDrag.flipEscape).toBe(true);
+		expect(slowDrag.reassert).toBe(false);
 	});
 
 	it("graceActive=true + negative dSt → no flip, no reassert (programmatic jumps are never user intent)", () => {

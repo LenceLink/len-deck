@@ -3,6 +3,7 @@
 import type React from "react";
 import type { ToolStatus, UiMessage, UiState } from "../types";
 import { splitTurnWork } from "./message-cluster";
+import { getElementVisualRect } from "./scroll-viewport-controller";
 
 type BoolRef = React.MutableRefObject<boolean>;
 type NumRef = React.MutableRefObject<number>;
@@ -77,7 +78,7 @@ export function computeFinalReplyPinTop(scrollEl: HTMLElement, msgId: string | n
 		}
 	}
 	if (!msgEl) return null;
-	const msgTop = msgEl.getBoundingClientRect().top - scrollEl.getBoundingClientRect().top + scrollEl.scrollTop;
+	const msgTop = getElementVisualRect(msgEl).top - scrollEl.getBoundingClientRect().top + scrollEl.scrollTop;
 	const anchorTop = Math.max(0, Math.floor(msgTop - topInsetPx));
 	const bottomTop = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
 	return bottomTop > anchorTop ? anchorTop : null;
@@ -195,7 +196,7 @@ export function attachGlobalScrollGuards(args: GlobalScrollGuardArgs): () => voi
 			suppressAutoPin();
 			return;
 		}
-		if (e.key === "PageUp" || e.key === "ArrowUp" || e.key === "Home") {
+		if (e.key === "PageUp" || e.key === "ArrowUp" || e.key === "Home" || (e.key === " " && e.shiftKey)) {
 			disengageStick();
 		} else if (e.key === "End") {
 			userUpwardGestureTimeRef.current = 0;

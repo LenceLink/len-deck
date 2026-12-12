@@ -5,6 +5,7 @@ import {
 	canTriggerPreload,
 	createScrollViewportState,
 	deriveMessageWindowConfig,
+	getElementVisualRect,
 	reduceScrollViewport,
 	writeProgrammaticScrollTop,
 } from "../../web/src/components/scroll-viewport-controller";
@@ -107,5 +108,35 @@ describe("scroll-viewport-controller (4.6)", () => {
 		expect(writeProgrammaticScrollTop(el, progUntilRef, { delta: -70 }, 250)).toBe(350);
 		expect(el.scrollTop).toBe(350);
 		expect(progUntilRef.current).toBe(later);
+	});
+
+	it("getElementVisualRect 递归穿透多层 display:contents（如 flow 主题 .msg > .msg-body > p）聚合视觉包围盒", () => {
+		const prevHtmlElement = (globalThis as any).HTMLElement;
+		class FakeEl {
+			children: FakeEl[];
+			private rect: { top: number; bottom: number; width: number; height: number };
+			constructor(rect: { top: number; bottom: number; width: number; height: number }, children: FakeEl[] = []) {
+				this.rect = rect;
+				this.children = children;
+			}
+			getBoundingClientRect() {
+				return this.rect;
+			}
+		}
+		(globalThis as any).HTMLElement = FakeEl;
+		try {
+			const zero = { top: 0, bottom: 0, width: 0, height: 0 };
+			const p1 = new FakeEl({ top: 120, bottom: 160, width: 400, height: 40 });
+			const p2 = new FakeEl({ top: 170, bottom: 260, width: 400, height: 90 });
+			// 模拟 .msg-body (display: contents)
+			const msgBody = new FakeEl(zero, [p1, p2]);
+			// 模拟 .msg (display: contents)
+			const msg = new FakeEl(zero, [msgBody]);
+
+			const vr = getElementVisualRect(msg as unknown as HTMLElement);
+			expect(vr).toEqual({ top: 120, bottom: 260, height: 140 });
+		} finally {
+			(globalThis as any).HTMLElement = prevHtmlElement;
+		}
 	});
 });

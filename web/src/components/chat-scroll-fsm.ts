@@ -85,6 +85,8 @@ export function reduceChatScrollFsm(state: ChatScrollFsmState, event: ChatScroll
 		}
 
 		case "SCROLL_TO_BOTTOM": {
+			// 非用户主动触发的系统滚底（如后台队列入队）不得打断用户自由浏览态
+			if (!event.userInitiated && state.mode === "user-free") return state;
 			const nextExempt = event.userInitiated && (event.canExempt ?? true) ? event.finalReplyId : state.exemptReplyId;
 			if (state.mode === "stick-bottom" && nextExempt === state.exemptReplyId) return state;
 			return {

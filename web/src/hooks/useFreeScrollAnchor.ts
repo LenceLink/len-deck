@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import type React from "react";
-import { writeProgrammaticScrollTop } from "../components/scroll-viewport-controller";
+import { getElementVisualRect, writeProgrammaticScrollTop } from "../components/scroll-viewport-controller";
 
 /**
  * 用户自由浏览态（user-free）下的「阅读位置保护」：
@@ -74,7 +74,7 @@ function pickReadingAnchor(el: HTMLDivElement): { node: HTMLElement; msgId: stri
 	let hit = -1;
 	while (lo <= hi) {
 		const mid = (lo + hi) >> 1;
-		const r = msgNodes[mid].getBoundingClientRect();
+		const r = getElementVisualRect(msgNodes[mid]);
 		if (r.height <= 0 || r.bottom <= focusY + 1) lo = mid + 1;
 		else {
 			hit = mid;
@@ -90,7 +90,7 @@ function pickReadingAnchor(el: HTMLDivElement): { node: HTMLElement; msgId: stri
 		for (let i = 0; i < node.children.length; i++) {
 			const child = node.children[i];
 			if (!(child instanceof HTMLElement)) continue;
-			const r = child.getBoundingClientRect();
+			const r = getElementVisualRect(child);
 			if (r.height <= 0) continue;
 			if (r.top <= focusY + 0.5 && r.bottom > focusY + 0.5) {
 				spanning = child;

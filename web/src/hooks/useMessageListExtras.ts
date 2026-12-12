@@ -14,6 +14,7 @@ import type { UiMessage, UiState } from "../types";
 import { cacheMetrics } from "../cache-stats";
 import { isExportableMessage, setExportMessageCatalog, useExportImage } from "../export-image-state";
 import { en, interpolate, isZhLocale, zh } from "../i18n";
+import { getElementVisualRect } from "../components/scroll-viewport-controller";
 
 /**
  * 纯函数（不拿 hook）里的文案走本模块 `tr`：按 `document.documentElement.lang`（i18n 自己写的那个）
@@ -434,7 +435,7 @@ export function useQuestionNavActive({ questions, scrollRef, elsRef, stickRef, e
 		for (let i = 0; i < qs.length; i++) {
 			const node = elsRef.current.get(qs[i].id) ?? el.querySelector<HTMLElement>(`[data-msg-id="${qs[i].id}"]`);
 			if (!node) continue;
-			if (node.getBoundingClientRect().top <= containerTop + margin) best = i;
+			if (getElementVisualRect(node).top <= containerTop + margin) best = i;
 			else break;
 		}
 		if (best !== activeIdxRef.current) {

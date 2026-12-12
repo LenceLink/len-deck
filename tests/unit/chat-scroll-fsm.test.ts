@@ -91,9 +91,20 @@ describe("chat-scroll-fsm — 聊天滚动单一互斥有限状态机", () => {
 		expect(reduceChatScrollFsm(free, { type: "PIN_SETTLED", atReplyStop: true })).toBe(free);
 	});
 
-	it("SCROLL_TO_BOTTOM 区分 userInitiated（豁免当前回复）与系统自动滚底（保留原豁免）", () => {
+	it("SCROLL_TO_BOTTOM：user-free 态下系统滚底不打断自由浏览；pinned-reply-top 下系统滚底保留原豁免；用户主动滚底恢复并豁免当前回复", () => {
 		const free = reduceChatScrollFsm(createChatScrollFsmState("a0"), { type: "USER_ESCAPE" });
-		const autoBack = reduceChatScrollFsm(free, {
+		const autoIgnored = reduceChatScrollFsm(free, {
+			type: "SCROLL_TO_BOTTOM",
+			userInitiated: false,
+			finalReplyId: "a1",
+		});
+		expect(autoIgnored).toBe(free);
+
+		const pinned = reduceChatScrollFsm(createChatScrollFsmState("a0"), {
+			type: "PIN_SETTLED",
+			atReplyStop: true,
+		});
+		const autoBack = reduceChatScrollFsm(pinned, {
 			type: "SCROLL_TO_BOTTOM",
 			userInitiated: false,
 			finalReplyId: "a1",

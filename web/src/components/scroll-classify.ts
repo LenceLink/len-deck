@@ -4,11 +4,16 @@ export function classifyScroll(args: {
 	escaped: boolean;
 	graceActive: boolean;
 	stuck: boolean;
+	/** 是否存在明确的用户向上意图（如按住滚动条慢拖）：存在时放行 -4 <= dSt < 0 的小位移脱离 */
+	hasUserUpwardIntent?: boolean;
 }): { flipEscape: boolean; reassert: boolean } {
-	const { dSt, dSh, escaped, graceActive, stuck } = args;
+	const { dSt, dSh, escaped, graceActive, stuck, hasUserUpwardIntent } = args;
 	if (graceActive) return { flipEscape: false, reassert: false };
-	if (dSt >= -4 || dSt <= -500) return { flipEscape: false, reassert: false };
+	if (dSt >= 0) return { flipEscape: false, reassert: false };
+	if (dSt >= -4 && !hasUserUpwardIntent) return { flipEscape: false, reassert: false };
 	if (dSh < 0) {
+		// 仅在内容塌陷导致浏览器原生钳位（dSh < 0 且大跳 <= -500）时忽略，避免把点击滚动条轨道大跳误判为钳位
+		if (dSt <= -500) return { flipEscape: false, reassert: false };
 		return { flipEscape: false, reassert: stuck && !escaped };
 	}
 	return { flipEscape: true, reassert: false };

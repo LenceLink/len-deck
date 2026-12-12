@@ -446,6 +446,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			escaped: isFsmEscaped(fsm),
 			graceActive: programmatic,
 			stuck: isFsmAutoFollowing(fsm),
+			hasUserUpwardIntent,
 		});
 		if (decision.reassert && !hasUserUpwardIntent) {
 			pinToBottom();
