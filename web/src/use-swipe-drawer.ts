@@ -36,12 +36,26 @@ function hasHorizontalScroller(target: EventTarget | null, root: HTMLElement): b
 }
 
 function suppressNextClick(): void {
+	let timer: ReturnType<typeof setTimeout> | null = null;
+	const cleanup = () => {
+		window.removeEventListener("click", swallow, { capture: true });
+		window.removeEventListener("touchstart", cleanup, { capture: true });
+		window.removeEventListener("pointerdown", cleanup, { capture: true });
+		if (timer !== null) {
+			clearTimeout(timer);
+			timer = null;
+		}
+	};
 	const swallow = (ev: MouseEvent) => {
 		ev.stopPropagation();
 		ev.preventDefault();
+		cleanup();
 	};
-	window.addEventListener("click", swallow, { capture: true, once: true });
-	setTimeout(() => window.removeEventListener("click", swallow, { capture: true }), 400);
+	// 仅拦截本次滑动松手残留的 ghost click；一旦收到新的 touchstart/pointerdown（用户主动开始下一次点击），立即解除拦截，避免在 400ms 内吞掉侧栏首次点击
+	window.addEventListener("click", swallow, { capture: true });
+	window.addEventListener("touchstart", cleanup, { capture: true });
+	window.addEventListener("pointerdown", cleanup, { capture: true });
+	timer = setTimeout(cleanup, 400);
 }
 
 /** 判断目标或其祖先是否为可编辑元素（输入框 / contenteditable） */

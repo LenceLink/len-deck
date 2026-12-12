@@ -85,4 +85,43 @@ describe("useSwipeDrawer editable focus protection", () => {
 		textarea.focus();
 		expect(document.activeElement).toBe(textarea);
 	});
+
+	it("still swallows ghost click right after swipe when no new touch started", () => {
+		const onOpenChange = vi.fn();
+		const { layout, messages } = mountHarness(null, onOpenChange);
+		const onClick = vi.fn();
+		messages.addEventListener("click", onClick);
+
+		layout.dispatchEvent(makeTouchEvent("touchstart", messages, 40, 300));
+		layout.dispatchEvent(makeTouchEvent("touchmove", messages, 220, 302));
+		layout.dispatchEvent(makeTouchEvent("touchend", messages, 220, 302));
+
+		expect(onOpenChange).toHaveBeenCalledWith("left");
+
+		// 松手后无新触摸直接产生的合成 ghost click 仍应被吞掉
+		messages.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+		expect(onClick).not.toHaveBeenCalled();
+	});
+
+	it("does not swallow a fresh tap click inside the drawer within 400ms after swipe open", () => {
+		const onOpenChange = vi.fn();
+		const { layout, messages } = mountHarness(null, onOpenChange);
+		const drawerBtn = document.createElement("button");
+		layout.querySelector(".drawer-left")!.appendChild(drawerBtn);
+		const onDrawerClick = vi.fn();
+		drawerBtn.addEventListener("click", onDrawerClick);
+
+		layout.dispatchEvent(makeTouchEvent("touchstart", messages, 40, 300));
+		layout.dispatchEvent(makeTouchEvent("touchmove", messages, 220, 302));
+		layout.dispatchEvent(makeTouchEvent("touchend", messages, 220, 302));
+		expect(onOpenChange).toHaveBeenCalledWith("left");
+
+		// 200ms 内用户发起全新点击（touchstart -> touchend -> click），不应被上次滑动的 suppressNextClick 吞掉
+		vi.advanceTimersByTime(200);
+		drawerBtn.dispatchEvent(makeTouchEvent("touchstart", drawerBtn, 120, 180));
+		drawerBtn.dispatchEvent(makeTouchEvent("touchend", drawerBtn, 120, 180));
+		drawerBtn.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+
+		expect(onDrawerClick).toHaveBeenCalledTimes(1);
+	});
 });
