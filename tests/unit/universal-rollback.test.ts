@@ -282,6 +282,68 @@ describe("UniversalSession.rollbackSession 原生回滚同步", () => {
 		expect(conv.stats?.contextUsage.tokens).toBeNull();
 	});
 
+	it("editMessage 在流式生成中触发时先 abort 再执行回滚与重发", async () => {
+		const revertToTurn = vi.fn().mockResolvedValue({ ok: true });
+		const { session, testAgentDir, testDataDir, notices } = createTestSession({
+			agyNativeRollback: true,
+			revertToTurn,
+		});
+		cleanups.push({ session, dirs: [testAgentDir, testDataDir] });
+
+		const conv = (
+			session as unknown as {
+				activeConv: { driverSessionId?: string; messages: Array<Record<string, unknown>> };
+			}
+		).activeConv;
+		conv.driverSessionId = "driver-sid-stream";
+		conv.messages = [
+			{ id: "u-1", role: "user", content: [{ type: "text", text: "第一句" }], timestamp: 1000 },
+			{ id: "a-1", role: "assistant", content: [{ type: "text", text: "答1" }], timestamp: 1001 },
+			{ id: "u-2", role: "user", content: [{ type: "text", text: "第二句" }], timestamp: 2000 },
+		];
+
+		session.isStreaming = true;
+		const abortSpy = vi.spyOn(session, "abort").mockImplementation(async () => {
+			session.isStreaming = false;
+		});
+		const promptSpy = vi.spyOn(session as unknown as { prompt: () => Promise<void> }, "prompt").mockResolvedValue();
+
+		await session.editMessage("u-2", "修改后的第二句");
+
+		expect(abortSpy).toHaveBeenCalledTimes(1);
+		expect(revertToTurn).toHaveBeenCalledTimes(1);
+		expect(conv.messages).toHaveLength(2);
+		expect(promptSpy).toHaveBeenCalledTimes(1);
+		expect(notices().some((n) => n.message.includes("当前轮次正在生成中"))).toBe(false);
+	});
+
+	it("editMessage 原生回滚失败时强制回推全量 snapshot 以恢复前端乐观截断", async () => {
+		const revertToTurn = vi.fn().mockResolvedValue({ ok: false, reason: "step not found" });
+		const { session, testAgentDir, testDataDir } = createTestSession({
+			agyNativeRollback: true,
+			revertToTurn,
+		});
+		cleanups.push({ session, dirs: [testAgentDir, testDataDir] });
+
+		const conv = (
+			session as unknown as {
+				activeConv: { driverSessionId?: string; messages: Array<Record<string, unknown>> };
+			}
+		).activeConv;
+		conv.driverSessionId = "driver-sid-fail";
+		conv.messages = [
+			{ id: "u-1", role: "user", content: [{ type: "text", text: "第一句" }], timestamp: 1000 },
+			{ id: "a-1", role: "assistant", content: [{ type: "text", text: "答1" }], timestamp: 1001 },
+			{ id: "u-2", role: "user", content: [{ type: "text", text: "第二句" }], timestamp: 2000 },
+		];
+
+		const flushSpy = vi.spyOn(session, "flushSnapshot");
+		await session.editMessage("u-2", "修改后的第二句");
+
+		expect(conv.messages).toHaveLength(3);
+		expect(flushSpy).toHaveBeenCalledWith(true);
+	});
+
 	it("forkSession 分叉消息时按保留消息重算新会话 stats", async () => {
 		const { session, testAgentDir, testDataDir } = createTestSession({ agyNativeRollback: false });
 		cleanups.push({ session, dirs: [testAgentDir, testDataDir] });

@@ -4983,7 +4983,7 @@ export class UniversalSession implements DispatchSession {
 				"原生回滚失败：当前驱动不支持原生回滚",
 				"Native rollback failed: current driver does not support native rollback",
 			);
-			this.flushSnapshot();
+			this.flushSnapshot(true);
 			return false;
 		}
 		if (!conv.driverSessionId) {
@@ -4992,7 +4992,7 @@ export class UniversalSession implements DispatchSession {
 				"原生回滚失败：当前会话缺少底层 sessionId",
 				"Native rollback failed: missing driver sessionId",
 			);
-			this.flushSnapshot();
+			this.flushSnapshot(true);
 			return false;
 		}
 
@@ -5015,7 +5015,7 @@ export class UniversalSession implements DispatchSession {
 		if (!reverted.ok) {
 			const reason = reverted.reason || "未知错误";
 			this.emitNotice("error", `原生回滚失败：${reason}`, `Native rollback failed: ${reason}`);
-			this.flushSnapshot();
+			this.flushSnapshot(true);
 			return false;
 		}
 		// 回滚成功后重置 transcript 水位，避免后续同步被旧的高水位遮蔽
@@ -5039,7 +5039,7 @@ export class UniversalSession implements DispatchSession {
 		const idx = targetConv.messages.findIndex((m) => m.id === messageId);
 		if (idx < 0) {
 			this.emitNotice("error", "找不到指定的回滚目标消息", "Rollback target message not found");
-			this.flushSnapshot();
+			this.flushSnapshot(true);
 			return;
 		}
 
@@ -5185,28 +5185,24 @@ export class UniversalSession implements DispatchSession {
 	}
 
 	async editMessage(messageId: string, text: string, attachments?: PromptAttachment[]): Promise<void> {
-		if (this.isStreaming) {
-			this.emitNotice(
-				"warning",
-				"当前轮次正在生成中，请等待完成或点击停止",
-				"Generation in progress, please wait or abort",
-			);
-			return;
-		}
-
 		const trimmed = text.trim();
 		const hasAttachments = Boolean(attachments && attachments.length > 0);
 		if (!trimmed && !hasAttachments) {
 			this.emitNotice("warning", "编辑内容为空，已取消", "Edited content is empty — cancelled");
-			this.flushSnapshot();
+			this.flushSnapshot(true);
 			return;
+		}
+
+		// 与 rollbackSession / pi 引擎对齐：当前正在流式生成时先中止当前轮次再回滚编辑，避免拒收并导致前端乐观态假死
+		if (this.isStreaming || this.streamingMessage) {
+			await this.abort();
 		}
 
 		const conv = this.activeConv;
 		const idx = conv.messages.findIndex((m) => m.id === messageId);
 		if (idx < 0) {
 			this.emitNotice("warning", "找不到要编辑的消息", "Message to edit not found");
-			this.flushSnapshot();
+			this.flushSnapshot(true);
 			return;
 		}
 
