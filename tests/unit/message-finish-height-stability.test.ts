@@ -5,6 +5,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import { Message, stripInlineMarkers } from "../../web/src/components/Message.js";
 import { syncStreamRenderKeys, type StreamKeyTracker } from "../../web/src/components/MessageList.js";
+import { StreamMarkdown, hasSmoothHandoff } from "../../web/src/components/StreamMarkdown.js";
+import { stepSmoothStream } from "../../web/src/stream-markdown.js";
 import { LanguageProvider } from "../../web/src/i18n.js";
 import type { UiMessage } from "../../web/src/types.js";
 import { stripMarkers } from "../../server/markers/index.js";
@@ -185,6 +187,85 @@ describe("防止对话结束前后高度跳动与结构稳定性", () => {
 		);
 		expect(tracker.pending).toBe(null);
 		expect(tracker.finalizedMap.size).toBe(0);
+	});
+
+	it("会话回滚截断导致消息数小于 pending.index 时清空 pending，避免后续误绑", () => {
+		const tracker: StreamKeyTracker = { convKey: "conv-1:session-1", pending: null, finalizedMap: new Map() };
+		syncStreamRenderKeys(
+			tracker,
+			"conv-1:session-1",
+			[
+				{ id: "u-900-1", role: "user" },
+				{ id: "a-900-2", role: "assistant" },
+				{ id: "u-1000-1", role: "user" },
+			],
+			{ id: "stream-5000", role: "assistant" },
+		);
+		expect(tracker.pending?.index).toBe(3);
+		// 回滚截断到仅剩 1 条消息且流式已停
+		syncStreamRenderKeys(tracker, "conv-1:session-1", [{ id: "u-900-1", role: "user" }], null);
+		expect(tracker.pending).toBe(null);
+	});
+
+	it("收尾排空单帧步长封顶 40 字，避免积压过大时一帧跳高", () => {
+		const longText = "一二三四五六七八九十".repeat(100);
+		expect(stepSmoothStream(longText, 100, true) - 100).toBe(40);
+		expect(stepSmoothStream(longText, 995, true)).toBe(997);
+	});
+
+	it("StreamMarkdown 跨挂载交接消费后清空单槽，且仅靠 resumedRef 也能排空至全文", () => {
+		let rafSeq = 0;
+		const rafMap = new Map<number, FrameRequestCallback>();
+		const origRaf = globalThis.requestAnimationFrame;
+		const origCancel = globalThis.cancelAnimationFrame;
+		globalThis.requestAnimationFrame = (cb: FrameRequestCallback) => {
+			const id = ++rafSeq;
+			rafMap.set(id, cb);
+			return id;
+		};
+		globalThis.cancelAnimationFrame = (id: number) => {
+			rafMap.delete(id);
+		};
+		const flushFrame = (ts: number) => {
+			const batch = [...rafMap.values()];
+			rafMap.clear();
+			for (const cb of batch) cb(ts);
+		};
+		const text = "这是一段用于测试跨挂载平滑交接的较长正文内容。".repeat(10);
+		const container = document.createElement("div");
+		document.body.appendChild(container);
+		root = createRoot(container);
+		try {
+			// 实例 1：流式推进一帧，登记 smoothHandoff 后卸载
+			act(() => {
+				root!.render(createElement(StreamMarkdown, { text, active: true, finishing: false }));
+			});
+			act(() => {
+				flushFrame(100);
+			});
+			expect(hasSmoothHandoff(text)).toBe(true);
+
+			// 实例 2：重挂载接替（即使 finishing=false，resumedRef 也要驱动排空并清空单槽）
+			const onSettled = vi.fn();
+			act(() => {
+				root!.render(
+					createElement(StreamMarkdown, { key: "remounted", text, active: false, finishing: false, onSettled }),
+				);
+			});
+			expect(hasSmoothHandoff(text)).toBe(false);
+			// 推进多帧直至排空完成
+			for (let t = 200; t <= 1000 && rafMap.size > 0; t += 20) {
+				act(() => {
+					flushFrame(t);
+				});
+			}
+			expect(onSettled).toHaveBeenCalled();
+			expect(container.textContent).toBe(text);
+			expect(hasSmoothHandoff(text)).toBe(false);
+		} finally {
+			globalThis.requestAnimationFrame = origRaf;
+			globalThis.cancelAnimationFrame = origCancel;
+		}
 	});
 
 	it("前后端同构剥离内联标记（含流式末尾半截标记与 DSH 序列化），且保留原始文本供 MarkerService 执行", () => {

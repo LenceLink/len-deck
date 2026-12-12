@@ -24,18 +24,23 @@ export function syncStreamRenderKeys(
 	}
 	if (tracker.pending && streamingMessage?.id !== tracker.pending.streamKey) {
 		const { index, streamKey } = tracker.pending;
-		for (let i = Math.max(0, index); i < persistedMessages.length; i++) {
-			const candidate = persistedMessages[i];
-			// 新一轮 user 消息先于助手回复到达：本次流式已中断，放弃映射（避免误绑到下一轮）
-			if (candidate.role === "user") {
-				tracker.pending = null;
-				break;
-			}
-			if (candidate.role === "assistant" && !tracker.finalizedMap.has(candidate.id)) {
-				tracker.finalizedMap.set(candidate.id, streamKey);
-				onTransferred?.(streamKey, candidate.id);
-				tracker.pending = null;
-				break;
+		// 会话回滚或消息列表截断时，旧 pending 已失效，立即清理避免后续误绑
+		if (persistedMessages.length < index) {
+			tracker.pending = null;
+		} else {
+			for (let i = Math.max(0, index); i < persistedMessages.length; i++) {
+				const candidate = persistedMessages[i];
+				// 新一轮 user 消息先于助手回复到达：本次流式已中断，放弃映射（避免误绑到下一轮）
+				if (candidate.role === "user") {
+					tracker.pending = null;
+					break;
+				}
+				if (candidate.role === "assistant" && !tracker.finalizedMap.has(candidate.id)) {
+					tracker.finalizedMap.set(candidate.id, streamKey);
+					onTransferred?.(streamKey, candidate.id);
+					tracker.pending = null;
+					break;
+				}
 			}
 		}
 		// 未找到候选（流式消息先消失、持久消息下一帧才进快照）时保留 pending：

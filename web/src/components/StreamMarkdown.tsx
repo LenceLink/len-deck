@@ -44,7 +44,11 @@ export function hasSmoothHandoff(text: string | null | undefined): boolean {
 
 function takeSmoothHandoff(text: string, active: boolean): { len: number; resumed: boolean } {
 	const len = active || !smoothHandoff ? -1 : handoffLen(text);
-	if (len > 0) return { len, resumed: true };
+	if (len > 0) {
+		// 消费后立即清空单槽，避免切会话或同前缀块在 TTL 内二次误命中
+		smoothHandoff = null;
+		return { len, resumed: true };
+	}
 	return { len: -1, resumed: false };
 }
 
@@ -78,26 +82,15 @@ export function useSmoothStreamText(text: string, active = true, finishing = fal
 	useEffect(() => {
 		if (typeof document === "undefined") return;
 		const handleVisibility = () => {
-			if (document.hidden) {
-				if (rafIdRef.current) {
-					cancelAnimationFrame(rafIdRef.current);
-					rafIdRef.current = 0;
-				}
-				lenRef.current = targetRef.current.length;
-				setDisplayedLen(targetRef.current.length);
-				if (finishingRef.current || !activeRef.current) {
-					onSettledRef.current?.();
-				}
-			} else {
-				if (rafIdRef.current) {
-					cancelAnimationFrame(rafIdRef.current);
-					rafIdRef.current = 0;
-				}
-				lenRef.current = targetRef.current.length;
-				setDisplayedLen(targetRef.current.length);
-				if (finishingRef.current || !activeRef.current) {
-					onSettledRef.current?.();
-				}
+			if (rafIdRef.current) {
+				cancelAnimationFrame(rafIdRef.current);
+				rafIdRef.current = 0;
+			}
+			resumedRef.current = false;
+			lenRef.current = targetRef.current.length;
+			setDisplayedLen(targetRef.current.length);
+			if (finishingRef.current || !activeRef.current) {
+				onSettledRef.current?.();
 			}
 		};
 		document.addEventListener("visibilitychange", handleVisibility);
@@ -151,24 +144,25 @@ export function useSmoothStreamText(text: string, active = true, finishing = fal
 
 		const tick = (now: number) => {
 			rafIdRef.current = 0;
-			if (!activeRef.current && !finishingRef.current) return;
-			const paceMs = finishingRef.current ? FINISHING_PACE_MS : SMOOTH_PACE_MS;
+			if (!activeRef.current && !finishingRef.current && !resumedRef.current) return;
+			const paceMs = finishingRef.current || resumedRef.current ? FINISHING_PACE_MS : SMOOTH_PACE_MS;
 			if (lastTickTimeRef.current > 0 && now - lastTickTimeRef.current < paceMs) {
 				rafIdRef.current = requestAnimationFrame(tick);
 				return;
 			}
 			lastTickTimeRef.current = now;
 			const target = targetRef.current;
-			const next = stepSmoothStream(target, lenRef.current, finishingRef.current);
+			const next = stepSmoothStream(target, lenRef.current, finishingRef.current || resumedRef.current);
 			if (next !== lenRef.current) {
 				lenRef.current = next;
 				setDisplayedLen(next);
 			}
-			// 持续登记当前显示进度：若本实例被重挂载，新实例可从同一位置续接
-			smoothHandoff = { text: target, shown: next, at: Date.now() };
 			if (next < targetRef.current.length) {
+				// 仅在仍有未排空积压时登记进度：若本实例被重挂载，新实例可从同一位置续接
+				smoothHandoff = { text: target, shown: next, at: Date.now() };
 				rafIdRef.current = requestAnimationFrame(tick);
 			} else {
+				smoothHandoff = null;
 				resumedRef.current = false;
 				onSettledRef.current?.();
 			}

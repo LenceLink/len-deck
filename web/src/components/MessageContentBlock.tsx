@@ -491,15 +491,24 @@ export function Block({
 	const isTrailing = isTrailingBlock ?? true;
 	const rawText = asText(block);
 	const live = !!(rawText && streaming && isLast && isTrailing);
+	const cleanedRawText = rawText
+		? role === "user"
+			? rawText.text
+			: stripInlineMarkers(rawText.text, live)
+		: undefined;
+	// 仅助手最后一块允许承接平滑交接，避免切换会话或历史块误命中全局交接槽；
+	// 且用剥离内联标记后的文本比对，与 StreamMarkdown 内部登记的文本保持一致。
+	const canHandoff = !live && role === "assistant" && isLast && isTrailing && hasSmoothHandoff(cleanedRawText);
 	// 挂载时即为静态历史块的消息，即使后续状态竞态短暂误标 streaming 也不切到 StreamMarkdown 从头重放；
 	// 但存在平滑交接（流式消息落盘后重挂载接替）时仍需继续用 StreamMarkdown 排空。
-	const mountedStaticRef = useRef(!live && !hasSmoothHandoff(rawText?.text));
+	const mountedStaticRef = useRef(!live && !canHandoff);
 	const liveRef = useRef(live);
 	liveRef.current = live;
-	const wasLiveRef = useRef(live);
+	// 承接交接挂载的实例也视为经历过流式态，排空结束后继续留在 StreamMarkdown，避免二次卸载重挂成 Markdown
+	const wasLiveRef = useRef(live || canHandoff);
 	if (live) wasLiveRef.current = true;
 	const isHidden = () => typeof document !== "undefined" && document.hidden;
-	const [draining, setDraining] = useState(() => (live || hasSmoothHandoff(rawText?.text)) && !isHidden());
+	const [draining, setDraining] = useState(() => (live || canHandoff) && !isHidden());
 	useEffect(() => {
 		if (live && !isHidden()) setDraining(true);
 		else if (!live && isHidden()) setDraining(false);
@@ -530,7 +539,7 @@ export function Block({
 	// 首帧未测出高度前先用 220px 限高，避免批量前插长用户消息先全展开再同帧折叠导致 scrollHeight 骤缩
 	const isClamped = role === "user" && !ucLong && !ucExp && !searchActive;
 	if (rawText) {
-		const cleanedText = role === "user" ? rawText.text : stripInlineMarkers(rawText.text, live);
+		const cleanedText = cleanedRawText!;
 		if (!cleanedText.trim()) return null;
 		const text = cleanedText === rawText.text ? rawText : { ...rawText, text: cleanedText };
 		const collab = role === "user" ? parseCollabMessage(rawText.text) : null;
