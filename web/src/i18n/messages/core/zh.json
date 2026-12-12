@@ -64,7 +64,7 @@
 	"presetImportApplyFailed": "预设已保存，但应用失败：{error}",
 	"presetShareManualSubmission": "请手动复制预设 JSON，然后打开提交页面完成分享。",
 	"presetShareCreated": "分享已创建，可点击链接查看。",
-	"docTitle": "pi-web-ui — pi 编码智能体",
+	"docTitle": "LenDeck — AI 编码工作台",
 	"cancel": "取消",
 	"ok": "确定",
 	"save": "保存",

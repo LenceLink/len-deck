@@ -349,7 +349,7 @@ export function BarItem({
 	}
 
 	if (id === "host:brand") {
-		return <BrandDeviceMenu label={named("pi-web-ui")} barItem onContextMenu={handleContextMenu} />;
+		return <BrandDeviceMenu label={named("LenDeck")} barItem onContextMenu={handleContextMenu} />;
 	}
 
 	if (id === "host:conn") {

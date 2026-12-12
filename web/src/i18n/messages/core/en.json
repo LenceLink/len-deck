@@ -64,7 +64,7 @@
 	"presetImportApplyFailed": "Preset saved, but applying failed: {error}",
 	"presetShareManualSubmission": "Copy the preset JSON, then open the submission page to finish sharing.",
 	"presetShareCreated": "Share created. Open the link to view it.",
-	"docTitle": "pi-web-ui — pi coding agent",
+	"docTitle": "LenDeck — AI coding workspace",
 	"cancel": "Cancel",
 	"ok": "OK",
 	"save": "Save",

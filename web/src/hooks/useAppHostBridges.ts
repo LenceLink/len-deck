@@ -283,7 +283,7 @@ export function useAppHostBridges({
 	}, []);
 	useEffect(() => {
 		const name = projectTitle ? projectNameFromCwd(cwd) : "";
-		const base = name ? `${name} — pi-web-ui` : t("docTitle");
+		const base = name ? `${name} — LenDeck` : t("docTitle");
 		document.title = instanceName ? `[${instanceName}] ${base}` : base;
 	}, [cwd, projectTitle, instanceName, t]);
 	const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
