@@ -123,6 +123,12 @@ export function maskIncompleteMarkdownTail(text: string): string {
 	return lines.join("\n");
 }
 
+/**
+ * 收尾排空单帧最大步长（字符）：与流式稳态步长（backlog/18）同量级。
+ * 不封顶时 backlog/8 会在积压很大时一帧补上几十上百字，视觉上就是整块正文上跳。
+ */
+const FINISH_MAX_STEP = 40;
+
 export function stepSmoothStream(targetText: string, displayedLen: number, finishing = false): number {
 	const targetLen = targetText.length;
 	if (displayedLen >= targetLen) return targetLen;
@@ -131,7 +137,7 @@ export function stepSmoothStream(targetText: string, displayedLen: number, finis
 	const backlog = targetLen - displayedLen;
 	let step: number;
 	if (finishing) {
-		step = backlog <= 16 ? Math.max(2, Math.ceil(backlog / 6)) : Math.ceil(backlog / 8);
+		step = backlog <= 16 ? Math.max(2, Math.ceil(backlog / 6)) : Math.min(FINISH_MAX_STEP, Math.ceil(backlog / 8));
 	} else if (backlog <= 32) {
 		step = 1;
 	} else if (backlog <= 90) {

@@ -144,6 +144,49 @@ describe("防止对话结束前后高度跳动与结构稳定性", () => {
 		expect(mapReset.size).toBe(0);
 	});
 
+	it("流式消失与持久消息到达分属两帧时仍保持 renderKey，不丢映射", () => {
+		const tracker: StreamKeyTracker = { convKey: "conv-1:session-1", pending: null, finalizedMap: new Map() };
+		syncStreamRenderKeys(tracker, "conv-1:session-1", [{ id: "u-900-1", role: "user" }], {
+			id: "stream-1000",
+			role: "assistant",
+		});
+		// 第一帧：流式消息已消失，持久消息尚未进快照 —— pending 必须保留
+		const mapGap = syncStreamRenderKeys(tracker, "conv-1:session-1", [{ id: "u-900-1", role: "user" }], null);
+		expect(mapGap.size).toBe(0);
+		expect(tracker.pending?.streamKey).toBe("stream-1000");
+		// 第二帧：持久消息到达，仍能映射回同一个 key
+		const mapAfter = syncStreamRenderKeys(
+			tracker,
+			"conv-1:session-1",
+			[
+				{ id: "u-900-1", role: "user" },
+				{ id: "a-1000-2", role: "assistant" },
+			],
+			null,
+		);
+		expect(mapAfter.get("a-1000-2")).toBe("stream-1000");
+		expect(tracker.pending).toBe(null);
+	});
+
+	it("流式中断后新一轮 user 消息先到时放弃映射，不误绑", () => {
+		const tracker: StreamKeyTracker = { convKey: "conv-1:session-1", pending: null, finalizedMap: new Map() };
+		syncStreamRenderKeys(tracker, "conv-1:session-1", [{ id: "u-900-1", role: "user" }], {
+			id: "stream-3000",
+			role: "assistant",
+		});
+		syncStreamRenderKeys(
+			tracker,
+			"conv-1:session-1",
+			[
+				{ id: "u-900-1", role: "user" },
+				{ id: "u-4000-1", role: "user" },
+			],
+			null,
+		);
+		expect(tracker.pending).toBe(null);
+		expect(tracker.finalizedMap.size).toBe(0);
+	});
+
 	it("前后端同构剥离内联标记（含流式末尾半截标记与 DSH 序列化），且保留原始文本供 MarkerService 执行", () => {
 		const raw =
 			"[[conv:rename:检查 Issue #621 处理状态]]是的，代码已在本地工作区完成。\n\n[[action:suggest:立即修复,prompt=请修复]]";

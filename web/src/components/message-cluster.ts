@@ -26,13 +26,20 @@ export function syncStreamRenderKeys(
 		const { index, streamKey } = tracker.pending;
 		for (let i = Math.max(0, index); i < persistedMessages.length; i++) {
 			const candidate = persistedMessages[i];
+			// 新一轮 user 消息先于助手回复到达：本次流式已中断，放弃映射（避免误绑到下一轮）
+			if (candidate.role === "user") {
+				tracker.pending = null;
+				break;
+			}
 			if (candidate.role === "assistant" && !tracker.finalizedMap.has(candidate.id)) {
 				tracker.finalizedMap.set(candidate.id, streamKey);
 				onTransferred?.(streamKey, candidate.id);
+				tracker.pending = null;
 				break;
 			}
 		}
-		tracker.pending = null;
+		// 未找到候选（流式消息先消失、持久消息下一帧才进快照）时保留 pending：
+		// 否则下一帧持久消息会拿到新 id 作为 key，导致整条消息卸载重挂、平滑输出与展开态全部丢失。
 	}
 	if (streamingMessage && tracker.pending?.streamKey !== streamingMessage.id) {
 		tracker.pending = { index: persistedMessages.length, streamKey: streamingMessage.id };

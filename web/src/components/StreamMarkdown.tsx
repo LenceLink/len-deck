@@ -7,10 +7,61 @@ const FINISHING_PACE_MS = 14;
 
 const isDocumentHidden = () => typeof document !== "undefined" && document.hidden;
 
+/**
+ * 平滑输出的跨挂载交接：流式尾部消息在落盘瞬间会从 stream-* 换成持久 id，
+ * React 视作新节点而重挂载，hook 内的 displayedLen 会丢失。
+ * 新实例从上一实例已显示的字符数续接，避免一帧补全全文导致正文整块上跳。
+ */
+type SmoothHandoff = { text: string; shown: number; at: number };
+let smoothHandoff: SmoothHandoff | null = null;
+const HANDOFF_TTL_MS = 2000;
+
+/**
+ * 计算可续接的显示长度：只要开头一段公共前缀能确认是同一条消息，就按已显示长度续接。
+ * 实测流式累加文本与落盘文本可能在中途出现差异（例如流式多出一段重复分片），
+ * 此时若按差异点截断会让文字变少；按已显示长度续接可保证视觉高度连续。
+ * 无可续接时返回 -1。
+ */
+function handoffLen(text: string): number {
+	const h = smoothHandoff;
+	if (!h || Date.now() - h.at >= HANDOFF_TTL_MS) return -1;
+	const shown = Math.min(h.shown, text.length);
+	if (shown <= 0) return -1;
+	const probeLen = Math.min(shown, 24);
+	if (!text.startsWith(h.text.slice(0, probeLen))) return -1;
+	if (text.length <= shown) return -1;
+	return shown;
+}
+
+function hasHandoff(text: string): boolean {
+	return handoffLen(text) > 0;
+}
+
+/** 当前文本是否存在可续接的平滑进度（供消息组件决定是否继续用 StreamMarkdown 渲染） */
+export function hasSmoothHandoff(text: string | null | undefined): boolean {
+	return !!text && hasHandoff(text);
+}
+
+function takeSmoothHandoff(text: string, active: boolean): { len: number; resumed: boolean } {
+	const len = active || !smoothHandoff ? -1 : handoffLen(text);
+	if (len > 0) return { len, resumed: true };
+	return { len: -1, resumed: false };
+}
+
 export function useSmoothStreamText(text: string, active = true, finishing = false, onSettled?: () => void): string {
-	const [displayedLen, setDisplayedLen] = useState<number>(() =>
-		!active || isDocumentHidden() || text.length > 1500 ? text.length : 0,
-	);
+	const [initial] = useState(() => {
+		const handoff = takeSmoothHandoff(text, active);
+		if (handoff.resumed) return handoff;
+		return {
+			len: !active || isDocumentHidden() || text.length > 1500 ? text.length : 0,
+			resumed: false,
+		};
+	});
+	const resumedRef = useRef(initial.resumed);
+	// 流式落盘瞬间 active 会先变 false（streamingMessage 被清空），但积压的平滑 backlog 尚未排空。
+	// 此时 finishing（或跨挂载续接）仍应继续逐帧追赶；否则一帧补全全文会让整块正文突然增高、视口上跳。
+	const animating = active || finishing || resumedRef.current;
+	const [displayedLen, setDisplayedLen] = useState<number>(initial.len);
 	const targetRef = useRef(text);
 	targetRef.current = text;
 	const lenRef = useRef(displayedLen);
@@ -54,7 +105,7 @@ export function useSmoothStreamText(text: string, active = true, finishing = fal
 	}, []);
 
 	useEffect(() => {
-		if (!active) {
+		if (!animating) {
 			if (rafIdRef.current) {
 				cancelAnimationFrame(rafIdRef.current);
 				rafIdRef.current = 0;
@@ -100,7 +151,7 @@ export function useSmoothStreamText(text: string, active = true, finishing = fal
 
 		const tick = (now: number) => {
 			rafIdRef.current = 0;
-			if (!activeRef.current) return;
+			if (!activeRef.current && !finishingRef.current) return;
 			const paceMs = finishingRef.current ? FINISHING_PACE_MS : SMOOTH_PACE_MS;
 			if (lastTickTimeRef.current > 0 && now - lastTickTimeRef.current < paceMs) {
 				rafIdRef.current = requestAnimationFrame(tick);
@@ -113,9 +164,12 @@ export function useSmoothStreamText(text: string, active = true, finishing = fal
 				lenRef.current = next;
 				setDisplayedLen(next);
 			}
+			// 持续登记当前显示进度：若本实例被重挂载，新实例可从同一位置续接
+			smoothHandoff = { text: target, shown: next, at: Date.now() };
 			if (next < targetRef.current.length) {
 				rafIdRef.current = requestAnimationFrame(tick);
 			} else {
+				resumedRef.current = false;
 				onSettledRef.current?.();
 			}
 		};
@@ -131,7 +185,7 @@ export function useSmoothStreamText(text: string, active = true, finishing = fal
 		};
 	}, []);
 
-	if (!active || displayedLen >= text.length) return text;
+	if (!animating || displayedLen >= text.length) return text;
 	return text.slice(0, displayedLen);
 }
 
@@ -179,13 +233,15 @@ export const StreamMarkdown = memo(function StreamMarkdown({
 	onSettled?: () => void;
 }) {
 	const smoothed = useSmoothStreamText(text, active, finishing, onSettled);
-	// 流式已结束（active=false）时同步定格全文，避免与工作块折叠叠加出现半截闪帧
-	const resolved = active ? smoothed : text;
+	// 平滑输出在 active=false 时自行定格全文；finishing 期间继续逐帧排空 backlog，不再一帧补全
+	const resolved = smoothed;
 	const { frozen, active: activeSeg, inFence } = useMemo(() => segmentStream(resolved), [resolved]);
 	// 代码围栏内是纯文本，不能做 Markdown 尾段保护（否则会吞掉代码里的 # 或 -）。
+	// 收尾排空期间仍可能停在半截 Markdown 上，因此 active 与 finishing 都要保护。
+	const animating = active || finishing;
 	const activeText = useMemo(
-		() => (inFence ? activeSeg : active ? maskIncompleteMarkdownTail(activeSeg) : activeSeg),
-		[activeSeg, inFence, active],
+		() => (inFence ? activeSeg : animating ? maskIncompleteMarkdownTail(activeSeg) : activeSeg),
+		[activeSeg, inFence, animating],
 	);
 	return (
 		<div className="md">

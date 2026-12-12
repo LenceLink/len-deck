@@ -13,7 +13,7 @@ import type {
 } from "../types";
 import { renderHighlightedCommand } from "../bash-danger.js";
 import { Markdown } from "./Markdown";
-import { StreamMarkdown } from "./StreamMarkdown";
+import { StreamMarkdown, hasSmoothHandoff } from "./StreamMarkdown";
 import { CollapsibleHead } from "./CollapsibleHead";
 import { appResourceCrossOrigin, appResourceUrl } from "../base-url";
 import { ThinkingBlock } from "./ThinkingBlock";
@@ -491,14 +491,15 @@ export function Block({
 	const isTrailing = isTrailingBlock ?? true;
 	const rawText = asText(block);
 	const live = !!(rawText && streaming && isLast && isTrailing);
-	// 挂载时即为静态历史块的消息，即使后续状态竞态短暂误标 streaming 也不切到 StreamMarkdown 从头重放
-	const mountedStaticRef = useRef(!live);
+	// 挂载时即为静态历史块的消息，即使后续状态竞态短暂误标 streaming 也不切到 StreamMarkdown 从头重放；
+	// 但存在平滑交接（流式消息落盘后重挂载接替）时仍需继续用 StreamMarkdown 排空。
+	const mountedStaticRef = useRef(!live && !hasSmoothHandoff(rawText?.text));
 	const liveRef = useRef(live);
 	liveRef.current = live;
 	const wasLiveRef = useRef(live);
 	if (live) wasLiveRef.current = true;
 	const isHidden = () => typeof document !== "undefined" && document.hidden;
-	const [draining, setDraining] = useState(() => live && !isHidden());
+	const [draining, setDraining] = useState(() => (live || hasSmoothHandoff(rawText?.text)) && !isHidden());
 	useEffect(() => {
 		if (live && !isHidden()) setDraining(true);
 		else if (!live && isHidden()) setDraining(false);
