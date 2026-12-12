@@ -1026,5 +1026,93 @@ describe("UnifiedSessionIndex", () => {
 			{ ...native, path: "agy-dup-2", sessionId: "agy-dup-2" },
 		]);
 		expect(idx.listSessions("/proj/native", undefined, "agy-acp").sessions).toHaveLength(2);
+
+		// 全局搜索同样按身份折叠，并优先活动引擎（否则同一会话在搜索结果里显示 2~3 次）
+		expect(idx.searchSessions("native").map((r) => r.engine)).toEqual(["agy", "agy-acp", "agy-quick", "agy-acp"]);
+		const searched = idx.searchSessions("native", undefined, "agy-acp");
+		expect(searched.map((r) => r.sessionId)).toEqual(["agy-dup-1", "agy-dup-2"]);
+		expect(searched.map((r) => r.engine)).toEqual(["agy-acp", "agy-acp"]);
+	});
+
+	it("全局搜索合并时按会话身份去重，并优先活动引擎的归属", async () => {
+		const idx = new UnifiedSessionIndex(dir);
+		const native = {
+			path: "agy-dup-1",
+			sessionId: "agy-dup-1",
+			cwd: "/proj/native",
+			firstMessage: "native agy",
+			modified: 100,
+			messageCount: 578,
+		};
+		// 索引里已经有三个引擎重复写入的同一份原生会话
+		idx.syncEngineSessions("agy", "/proj/native", [native]);
+		idx.syncEngineSessions("agy-acp", "/proj/native", [native]);
+		idx.syncEngineSessions("agy-quick", "/proj/native", [native]);
+
+		let acpSink: ((m: ServerMessage) => void) | undefined;
+		let quickSink: ((m: ServerMessage) => void) | undefined;
+		const makeSvc = (engine: EngineId, anchors: { role: string; timestamp: number }[]) => {
+			const cs = {
+				cwd: "/proj/native",
+				refreshSessions: vi.fn().mockResolvedValue(undefined),
+				pushSessionsForCwd: vi.fn().mockResolvedValue(undefined),
+				pushProjects: vi.fn().mockResolvedValue(undefined),
+				flushSnapshot: vi.fn(),
+				searchSessions: vi.fn(async (_q: string, reqId: number) => {
+					const sink = engine === "agy-acp" ? acpSink : quickSink;
+					sink?.({
+						type: "session_search_results",
+						reqId,
+						query: "native",
+						ok: true,
+						results: [{ ...native, anchors }],
+					});
+				}),
+			} as unknown as DispatchSession;
+			const service = {
+				attach: vi.fn(async (_cid: string, send: (m: ServerMessage) => void) => {
+					if (engine === "agy-acp") acpSink = send;
+					else quickSink = send;
+					return cs;
+				}),
+				detach: vi.fn(),
+			} as unknown as EngineService;
+			return { cs, service };
+		};
+
+		const acp = makeSvc("agy-acp", []);
+		const quick = makeSvc("agy-quick", [{ role: "user", timestamp: 100 }]);
+		const sent: ServerMessage[] = [];
+		const broker = new MultiEngineBroker({
+			clientId: "c1",
+			initialEngine: "agy-acp",
+			allEngines: ["agy-acp", "agy-quick"],
+			ensureEngine: (e) => (e === "agy-quick" ? quick.service : acp.service),
+			probeEngine: async () => ({ installed: true }),
+			send: (m) => void sent.push(m),
+			sendShared: () => {},
+			buildReady: (engine) => ({ type: "ready", clientId: "c1", serverVersion: "1.0.0", engine }) as ServerMessage,
+			onEngineChanged: () => {},
+			sessionIndex: idx,
+		});
+
+		await broker.attachInitial();
+		await vi.waitFor(() => expect(quick.service.attach).toHaveBeenCalled());
+
+		await broker.routeMessage({ type: "search_sessions", reqId: 11, query: "native" });
+		const frame = sent.find(
+			(m): m is Extract<ServerMessage, { type: "session_search_results" }> =>
+				m.type === "session_search_results" && m.reqId === 11,
+		);
+		expect(frame).toBeDefined();
+		// 同一会话只出现一条，归属活动引擎，锚点从兄弟引擎那份合并过来
+		expect(frame!.results).toHaveLength(1);
+		expect(frame!.results[0].engine).toBe("agy-acp");
+		expect(frame!.results[0].anchors).toHaveLength(1);
+		expect(broker.resolveSessionEngine("agy-dup-1")).toBe("agy-acp");
+
+		// 兄弟引擎随后同步会话列表也不能把归属改回自己
+		quickSink?.({ type: "sessions", cwd: "/proj/native", sessions: [native] } as ServerMessage);
+		expect(broker.resolveSessionEngine("agy-dup-1")).toBe("agy-acp");
 	});
 });

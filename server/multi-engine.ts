@@ -2,6 +2,7 @@ import { isNativeCliEngineId } from "./engine-catalog.js";
 import { buildEngineHandoffPrompt, extractHandoffSource } from "./engine-handoff.js";
 import { isConcurrentHostCommand } from "./domains/command-routing.js";
 import { buildRemovedProjectKeys, mergeProjectLists, normalizePathKey } from "./domains/project-registry.js";
+import { normalizeSessionKey } from "./domains/session-identity.js";
 import type { DispatchSession, EngineService } from "./engine-service.js";
 import type { GlobalRunningRegistry } from "./domains/running-registry.js";
 import { deleteSessionWithLifecycle } from "./session-lifecycle.js";
@@ -302,8 +303,8 @@ export class MultiEngineBroker {
 			this.sessionIndex.syncEngineSessions(engine, rawCwd, tagged, msg.hasMore, msg.total);
 			for (const s of tagged) {
 				const pathKey = normalizePathKey(s.path);
-				if (pathKey) this.sessionEngineMap.set(pathKey, engine);
-				if (s.sessionId) this.sessionEngineMap.set(s.sessionId, engine);
+				this.rememberSessionEngine(pathKey, engine);
+				this.rememberSessionEngine(s.sessionId, engine);
 				if (engine === "pi") {
 					if (s.nativeCli) {
 						if (pathKey) this.nativeCliSessionKeys.add(pathKey);
@@ -513,27 +514,40 @@ export class MultiEngineBroker {
 		this.pendingSearches.delete(reqId);
 		clearTimeout(pending.timer);
 
+		// 去重键只认会话身份（不带 engine）：agy / agy-acp / agy-quick 共用同一会话目录，
+		// 同一原生会话会被多个引擎各回一份，键里带 engine 就永远去不掉重。
 		const deduped = new Map<string, SessionSearchResult>();
 		const pushResult = (item: SessionSearchResult) => {
 			const eng = item.engine ?? this.activeEngine;
-			const key = `${eng}:${normalizePathKey(item.path) || item.sessionId || item.path}`;
+			const key = normalizeSessionKey(item.sessionId || item.path) || item.path;
 			const prev = deduped.get(key);
-			if (!prev || (item.anchors.length > 0 && prev.anchors.length === 0)) {
+			if (!prev) {
 				deduped.set(key, { ...item, engine: eng });
+				return;
 			}
+			const prevEng = prev.engine ?? this.activeEngine;
+			const prevRich = prev.anchors.length > 0;
+			const itemRich = item.anchors.length > 0;
+			if (eng === this.activeEngine && prevEng !== this.activeEngine) {
+				// 活动引擎的副本优先（点击只带 path 的入口才不会解析到兄弟引擎）；
+				// 但命中锚点不能丢，活动引擎那份没有时沿用已收集到的锚点。
+				deduped.set(key, { ...item, engine: eng, anchors: itemRich ? item.anchors : prev.anchors });
+				return;
+			}
+			// 非活动引擎的副本只在活动引擎那份没有命中锚点时补上锚点，不改归属
+			if (!prevRich && itemRich) deduped.set(key, { ...prev, anchors: item.anchors });
 		};
 		for (const r of pending.results) pushResult(r);
 		if (this.options.sessionIndex) {
-			for (const r of this.options.sessionIndex.searchSessions(pending.query)) {
+			for (const r of this.options.sessionIndex.searchSessions(pending.query, undefined, this.activeEngine)) {
 				pushResult(r);
 			}
 		}
 		const merged = Array.from(deduped.values()).sort((a, b) => (b.modified ?? 0) - (a.modified ?? 0));
 		for (const item of merged) {
 			if (!item.engine) continue;
-			const pathKey = normalizePathKey(item.path);
-			if (pathKey) this.sessionEngineMap.set(pathKey, item.engine);
-			if (item.sessionId) this.sessionEngineMap.set(item.sessionId, item.engine);
+			this.rememberSessionEngine(normalizePathKey(item.path), item.engine);
+			this.rememberSessionEngine(item.sessionId, item.engine);
 		}
 		this.options.send({
 			type: "session_search_results",
@@ -553,9 +567,8 @@ export class MultiEngineBroker {
 			: { sessions: [], hasMore: false };
 		for (const s of indexed.sessions) {
 			if (!s.engine) continue;
-			const pathKey = normalizePathKey(s.path);
-			if (pathKey && !this.sessionEngineMap.has(pathKey)) this.sessionEngineMap.set(pathKey, s.engine);
-			if (s.sessionId && !this.sessionEngineMap.has(s.sessionId)) this.sessionEngineMap.set(s.sessionId, s.engine);
+			this.rememberSessionEngine(normalizePathKey(s.path), s.engine);
+			this.rememberSessionEngine(s.sessionId, s.engine);
 		}
 		this.options.send({
 			type: "sessions",
@@ -738,6 +751,19 @@ export class MultiEngineBroker {
 		if (latestHistory) {
 			await cs.switchSession(latestHistory.path, latestHistory.sessionId).catch(() => {});
 		}
+	}
+
+	/**
+	 * 记录会话身份 → 引擎归属，冲突时以当前活动引擎为准。
+	 *
+	 * agy / agy-acp / agy-quick 共用同一会话目录，同一身份会被多个引擎上报；
+	 * 归属落到兄弟引擎时，点击只带 path 的入口（如全局搜索）会解析成跨引擎切换。
+	 */
+	private rememberSessionEngine(key: string | undefined, engine: EngineId): void {
+		if (!key) return;
+		const prev = this.sessionEngineMap.get(key);
+		if (prev && prev !== engine && engine !== this.activeEngine) return;
+		this.sessionEngineMap.set(key, engine);
 	}
 
 	resolveSessionEngine(path: string, sessionId?: string, explicit?: unknown): EngineId | undefined {
@@ -985,7 +1011,7 @@ export class MultiEngineBroker {
 			await this.ensureAttached(this.activeEngine);
 			const searchable = Array.from(this.attached.values()).filter((entry) => entry.cs?.searchSessions);
 			if (searchable.length === 0) {
-				const fallback = this.options.sessionIndex?.searchSessions(msg.query) ?? [];
+				const fallback = this.options.sessionIndex?.searchSessions(msg.query, undefined, this.activeEngine) ?? [];
 				this.options.send({
 					type: "session_search_results",
 					reqId: msg.reqId,

@@ -44,8 +44,11 @@ function entryKey(engine: EngineId, pathOrId: string): string {
  * 都会把同一批 `agy-*` 原生会话列一遍，索引里因此存在多条同 id、不同 engine 的条目。
  * 折叠时优先保留 `preferEngine`（调用方当前活动引擎）那条，其余保持先入顺序。
  */
-function collapseBySessionIdentity(entries: UnifiedSessionEntry[], preferEngine: EngineId): UnifiedSessionEntry[] {
-	const out: UnifiedSessionEntry[] = [];
+function collapseBySessionIdentity<T extends { engine?: EngineId; path: string; sessionId?: string }>(
+	entries: T[],
+	preferEngine: EngineId,
+): T[] {
+	const out: T[] = [];
 	const indexByKey = new Map<string, number>();
 	for (const entry of entries) {
 		const key = normalizeSessionKey(entry.sessionId || entry.path) || entry.path;
@@ -480,7 +483,14 @@ export class UnifiedSessionIndex {
 		return Array.from(byKey.values());
 	}
 
-	searchSessions(query: string, limit = 50): SessionSearchResult[] {
+	/**
+	 * 全局搜索会话。
+	 *
+	 * `preferEngine` 与 `listSessions` 同义：同一物理会话被多个共用会话目录的引擎重复索引时，
+	 * 折叠成一条并优先活动引擎那条；否则搜索结果会把同一原生 agy 会话显示 2~3 次，
+	 * 且归属引擎可能落在兄弟引擎上，点击时多触发一次跨引擎切换。
+	 */
+	searchSessions(query: string, limit = 50, preferEngine?: EngineId): SessionSearchResult[] {
 		const q = query.trim().toLowerCase();
 		if (!q) return [];
 		const matches: SessionSearchResult[] = [];
@@ -492,8 +502,10 @@ export class UnifiedSessionIndex {
 				anchors: [],
 			});
 		}
-		matches.sort((a, b) => (b.modified ?? 0) - (a.modified ?? 0));
-		return matches.slice(0, limit);
+		// 先折叠再截断，保证 limit 数的是唯一会话而不是重复副本
+		const collapsed = preferEngine ? collapseBySessionIdentity(matches, preferEngine) : matches;
+		collapsed.sort((a, b) => (b.modified ?? 0) - (a.modified ?? 0));
+		return collapsed.slice(0, limit);
 	}
 
 	setUnreadBroadcaster(cb: ((unreadKeys: string[]) => void) | null): void {
