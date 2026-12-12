@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
-import { join, relative, sep } from "node:path";
+import { basename, isAbsolute, join, relative, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { writeJsonAtomic, writeJsonAtomicSync } from "../atomic-file.js";
 import { normalizePathKey } from "../client-state.js";
@@ -52,7 +52,7 @@ const sharedCachesByBaseDir = new Map<string, SharedStoreCache>();
 
 function toRelPosixKey(baseDir: string, fullPath: string): string | null {
 	const rel = relative(baseDir, fullPath);
-	if (!rel || rel.startsWith("..") || rel.startsWith(sep)) return null;
+	if (!rel || rel.startsWith("..") || isAbsolute(rel)) return null;
 	return rel.split(sep).join("/");
 }
 
@@ -64,10 +64,10 @@ function fromRelPosixKey(baseDir: string, relKey: string): string | null {
 }
 
 /**
- * 将完整会话对象裁剪为轻量摘要（剥离 messages 与 turnDiffs，保留全部元信息与跨端同步字段）。
+ * 将完整会话对象裁剪为轻量摘要（剥离 messages、turnDiffs 与 turnTiming，保留全部元信息与跨端同步字段）。
  */
 function toConversationSummary(data: UniversalConversation): UniversalConversation {
-	const { turnDiffs: _turnDiffs, ...meta } = data;
+	const { turnDiffs: _turnDiffs, turnTiming: _turnTiming, ...meta } = data;
 	const hasMessages = Array.isArray(data.messages) && data.messages.length > 0;
 	const messageCount = hasMessages
 		? data.messages.length
@@ -181,7 +181,7 @@ function putSummaryCache(cache: SharedStoreCache, full: string, entry: SummaryCa
 		if (oldest !== undefined) cache.summaryCache.delete(oldest);
 	}
 	cache.summaryCache.set(full, entry);
-	const baseName = full.slice(full.lastIndexOf(sep) + 1);
+	const baseName = basename(full);
 	if (!baseName.startsWith("agy-")) {
 		const dsid =
 			typeof entry.conv.driverSessionId === "string" && entry.conv.driverSessionId ? entry.conv.driverSessionId : null;
@@ -477,6 +477,8 @@ export class UniversalSessionStore {
 	 */
 	async scanAllSummariesForBootstrap(): Promise<Array<{ dirName: string; conv: UniversalConversation }>> {
 		const results: Array<{ dirName: string; conv: UniversalConversation }> = [];
+		// 仅对扫描开始前已存在的缓存键做死键清理，避免误删扫描期间并发新建的会话缓存
+		const preExistingKeys = new Set(this.sharedCache.summaryCache.keys());
 		let projEntries: import("node:fs").Dirent[];
 		try {
 			projEntries = await readdir(this.baseDir, { withFileTypes: true });
@@ -520,8 +522,8 @@ export class UniversalSessionStore {
 			}
 		}
 		// 清理磁盘上已删除的残留摘要条目，避免 .summary-index.json 无限膨胀
-		for (const cachedFull of [...this.sharedCache.summaryCache.keys()]) {
-			if (!liveFiles.has(cachedFull)) {
+		for (const cachedFull of preExistingKeys) {
+			if (!liveFiles.has(cachedFull) && !existsSync(cachedFull)) {
 				deleteSummaryCache(this.sharedCache, cachedFull);
 			}
 		}

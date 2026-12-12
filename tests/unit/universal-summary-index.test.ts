@@ -49,6 +49,11 @@ describe("UniversalSessionStore 持久化摘要索引 (.summary-index.json)", ()
 			turnDiffs: {
 				m1: { files: [{ path: "a.ts", patch: "HUGE_PATCH_DATA" }] },
 			} as any,
+			turnTiming: {
+				startedAt: now,
+				finishedAt: now + 5,
+				stepUsages: [{ stepIndex: 0, inputTokens: 1234, marker: "HUGE_TIMING_DATA" }],
+			} as any,
 		} as any);
 		await store.flush();
 
@@ -56,6 +61,7 @@ describe("UniversalSessionStore 持久化摘要索引 (.summary-index.json)", ()
 		expect(existsSync(indexFile)).toBe(true);
 		const persistedRaw = readFileSync(indexFile, "utf-8");
 		expect(persistedRaw).not.toContain("HUGE_PATCH_DATA");
+		expect(persistedRaw).not.toContain("HUGE_TIMING_DATA");
 		expect(persistedRaw).not.toContain("很大一段回复");
 		expect(persistedRaw).toContain("drv-uuid-1234");
 		expect(persistedRaw).toContain("fp-abc");
@@ -94,6 +100,7 @@ describe("UniversalSessionStore 持久化摘要索引 (.summary-index.json)", ()
 			messages: [],
 		});
 		expect((summaries[0] as any).turnDiffs).toBeUndefined();
+		expect((summaries[0] as any).turnTiming).toBeUndefined();
 
 		// getGlobalDriverSessionIds 也应直接命中缓存而不解析大文件
 		expect(coldStore.getGlobalDriverSessionIds().has("drv-uuid-1234")).toBe(true);
