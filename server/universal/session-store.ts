@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync } from "node:fs";
-import { join } from "node:path";
+import { readdir, readFile, stat } from "node:fs/promises";
+import { join, relative, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { writeJsonAtomic, writeJsonAtomicSync } from "../atomic-file.js";
 import { normalizePathKey } from "../client-state.js";
@@ -10,18 +11,36 @@ const FILE_CACHE_MAX_ENTRIES = 32;
 const FILE_CACHE_MAX_BYTES = 64 * 1024 * 1024;
 /** 元信息缓存条目上限：每条约几百字节（不含 messages），够覆盖多个工作区全部会话 */
 const SUMMARY_CACHE_MAX_ENTRIES = 2000;
+/** 磁盘摘要索引文件名（存放于 universal-sessions/<storageEngine>/ 根下，点开头不混入工作区 hash 目录） */
+const SUMMARY_INDEX_FILENAME = ".summary-index.json";
+const SUMMARY_INDEX_FORMAT = "pi-universal-summary-v1";
+const SUMMARY_INDEX_FLUSH_DEBOUNCE_MS = 500;
+
+interface SummaryCacheEntry {
+	mtimeMs: number;
+	size: number;
+	conv: UniversalConversation;
+}
+
+interface PersistedSummaryIndex {
+	format: typeof SUMMARY_INDEX_FORMAT;
+	entries: Record<string, SummaryCacheEntry>;
+}
 
 interface SharedStoreCache {
+	baseDir: string;
 	fileCache: Map<string, { mtimeMs: number; size: number; conv: UniversalConversation }>;
 	fileCacheBytes: number;
 	driverSessionIdCache: Map<string, { mtimeMs: number; size: number; driverSessionId: string | null }>;
 	/**
-	 * 列表专用元信息缓存（messages 已置空 + messageCount），按 (mtimeMs, size) 校验。
-	 * 背景：`refreshSessions` 在会话刷新/流式期间会被高频调用，而目录里单个工作区就有几十个
-	 * 会话文件（含内联 base64 图片，实测 83 个 / 89MB）。之前每次都要把整目录 JSON.parse 一遇，
-	 * 占主线程 80% 以上 CPU；这里只缓存元信息，扫描退化为 stat + 对象浅拷贝。
+	 * 列表专用元信息缓存（messages 与 turnDiffs 已剥离 + messageCount），按 (mtimeMs, size) 校验。
+	 * 背景：`refreshSessions` 在会话刷新/流式期间会被高频调用，重启冷启动与启动引导也会扫描整目录大文件。
+	 * 同步持久化到 `<baseDir>/.summary-index.json`，重启直接预热，避免全量 JSON.parse 撑开常驻堆内存。
 	 */
-	summaryCache: Map<string, { mtimeMs: number; size: number; conv: UniversalConversation }>;
+	summaryCache: Map<string, SummaryCacheEntry>;
+	summaryIndexDirty: boolean;
+	summaryFlushTimer: ReturnType<typeof setTimeout> | null;
+	summaryWriteChain: Promise<void>;
 }
 
 /**
@@ -31,18 +50,183 @@ interface SharedStoreCache {
  */
 const sharedCachesByBaseDir = new Map<string, SharedStoreCache>();
 
+function toRelPosixKey(baseDir: string, fullPath: string): string | null {
+	const rel = relative(baseDir, fullPath);
+	if (!rel || rel.startsWith("..") || rel.startsWith(sep)) return null;
+	return rel.split(sep).join("/");
+}
+
+function fromRelPosixKey(baseDir: string, relKey: string): string | null {
+	if (!relKey || relKey.startsWith("/") || relKey.includes("..")) return null;
+	const parts = relKey.split("/").filter(Boolean);
+	if (parts.length < 2) return null;
+	return join(baseDir, ...parts);
+}
+
+/**
+ * 将完整会话对象裁剪为轻量摘要（剥离 messages 与 turnDiffs，保留全部元信息与跨端同步字段）。
+ */
+function toConversationSummary(data: UniversalConversation): UniversalConversation {
+	const { turnDiffs: _turnDiffs, ...meta } = data;
+	const hasMessages = Array.isArray(data.messages) && data.messages.length > 0;
+	const messageCount = hasMessages
+		? data.messages.length
+		: typeof data.messageCount === "number"
+			? data.messageCount
+			: 0;
+	const firstUserText = hasMessages ? (firstUserTextOf(data.messages) ?? data.firstUserText) : data.firstUserText;
+	return {
+		...meta,
+		messages: [],
+		messageCount,
+		...(firstUserText !== undefined ? { firstUserText } : {}),
+	};
+}
+
+/**
+ * 从磁盘预热 `<baseDir>/.summary-index.json` 到共享内存缓存。
+ * 该文件属于纯衍生缓存：不存在、格式不匹配或损坏时静默忽略，后续按单文件指纹校验按需重建。
+ */
+function hydrateSummaryCacheFromDisk(cache: SharedStoreCache): void {
+	const indexFile = join(cache.baseDir, SUMMARY_INDEX_FILENAME);
+	if (!existsSync(indexFile)) return;
+	try {
+		const raw = JSON.parse(readFileSync(indexFile, "utf-8")) as Partial<PersistedSummaryIndex>;
+		if (!raw || raw.format !== SUMMARY_INDEX_FORMAT || !raw.entries || typeof raw.entries !== "object") return;
+		let loaded = 0;
+		for (const [relKey, item] of Object.entries(raw.entries)) {
+			if (loaded >= SUMMARY_CACHE_MAX_ENTRIES) break;
+			if (
+				!item ||
+				typeof item !== "object" ||
+				typeof item.mtimeMs !== "number" ||
+				typeof item.size !== "number" ||
+				!item.conv ||
+				typeof item.conv !== "object" ||
+				typeof item.conv.id !== "string"
+			) {
+				continue;
+			}
+			const full = fromRelPosixKey(cache.baseDir, relKey);
+			if (!full) continue;
+			const summary = toConversationSummary(item.conv);
+			cache.summaryCache.set(full, { mtimeMs: item.mtimeMs, size: item.size, conv: summary });
+			const baseName = relKey.slice(relKey.lastIndexOf("/") + 1);
+			if (!baseName.startsWith("agy-")) {
+				const dsid =
+					typeof summary.driverSessionId === "string" && summary.driverSessionId ? summary.driverSessionId : null;
+				cache.driverSessionIdCache.set(full, { mtimeMs: item.mtimeMs, size: item.size, driverSessionId: dsid });
+			}
+			loaded += 1;
+		}
+	} catch {
+		// 衍生缓存损坏时忽略，不阻塞启动，按需重新解析并覆写
+	}
+}
+
+function buildPersistedSummaryPayload(cache: SharedStoreCache): PersistedSummaryIndex {
+	const entries: Record<string, SummaryCacheEntry> = {};
+	for (const [full, item] of cache.summaryCache) {
+		const relKey = toRelPosixKey(cache.baseDir, full);
+		if (!relKey) continue;
+		entries[relKey] = item;
+	}
+	return { format: SUMMARY_INDEX_FORMAT, entries };
+}
+
+function writeSummaryIndexNow(cache: SharedStoreCache): Promise<void> {
+	if (cache.summaryFlushTimer) {
+		clearTimeout(cache.summaryFlushTimer);
+		cache.summaryFlushTimer = null;
+	}
+	if (!cache.summaryIndexDirty) return cache.summaryWriteChain;
+	cache.summaryIndexDirty = false;
+	const payload = buildPersistedSummaryPayload(cache);
+	const indexFile = join(cache.baseDir, SUMMARY_INDEX_FILENAME);
+	const next = cache.summaryWriteChain
+		.catch(() => {})
+		.then(async () => {
+			if (!existsSync(cache.baseDir)) return;
+			await writeJsonAtomic(indexFile, payload);
+		})
+		.catch(() => {
+			// 衍生缓存落盘失败不影响主链路，下次变更会重新落盘
+		});
+	cache.summaryWriteChain = next;
+	return next;
+}
+
+function scheduleSummaryIndexFlush(cache: SharedStoreCache): void {
+	cache.summaryIndexDirty = true;
+	if (cache.summaryFlushTimer) return;
+	cache.summaryFlushTimer = setTimeout(() => {
+		cache.summaryFlushTimer = null;
+		void writeSummaryIndexNow(cache);
+	}, SUMMARY_INDEX_FLUSH_DEBOUNCE_MS);
+	cache.summaryFlushTimer.unref?.();
+}
+
+function putSummaryCache(cache: SharedStoreCache, full: string, entry: SummaryCacheEntry): void {
+	const existing = cache.summaryCache.get(full);
+	if (
+		existing &&
+		existing.mtimeMs === entry.mtimeMs &&
+		existing.size === entry.size &&
+		existing.conv.updatedAt === entry.conv.updatedAt
+	) {
+		return;
+	}
+	if (!existing && cache.summaryCache.size >= SUMMARY_CACHE_MAX_ENTRIES) {
+		const oldest = cache.summaryCache.keys().next().value;
+		if (oldest !== undefined) cache.summaryCache.delete(oldest);
+	}
+	cache.summaryCache.set(full, entry);
+	const baseName = full.slice(full.lastIndexOf(sep) + 1);
+	if (!baseName.startsWith("agy-")) {
+		const dsid =
+			typeof entry.conv.driverSessionId === "string" && entry.conv.driverSessionId ? entry.conv.driverSessionId : null;
+		cache.driverSessionIdCache.set(full, { mtimeMs: entry.mtimeMs, size: entry.size, driverSessionId: dsid });
+	}
+	scheduleSummaryIndexFlush(cache);
+}
+
+function deleteSummaryCache(cache: SharedStoreCache, full: string): void {
+	if (cache.summaryCache.delete(full)) {
+		scheduleSummaryIndexFlush(cache);
+	}
+}
+
 function getSharedCache(baseDir: string): SharedStoreCache {
 	let cache = sharedCachesByBaseDir.get(baseDir);
 	if (!cache) {
 		cache = {
+			baseDir,
 			fileCache: new Map(),
 			fileCacheBytes: 0,
 			driverSessionIdCache: new Map(),
 			summaryCache: new Map(),
+			summaryIndexDirty: false,
+			summaryFlushTimer: null,
+			summaryWriteChain: Promise.resolve(),
 		};
+		hydrateSummaryCacheFromDisk(cache);
 		sharedCachesByBaseDir.set(baseDir, cache);
 	}
 	return cache;
+}
+
+/** 仅供测试模拟冷重启：清除指定 baseDir（或全部）的进程内共享缓存。 */
+export function resetUniversalStoreCacheForTests(baseDir?: string): void {
+	if (baseDir) {
+		const c = sharedCachesByBaseDir.get(baseDir);
+		if (c?.summaryFlushTimer) clearTimeout(c.summaryFlushTimer);
+		sharedCachesByBaseDir.delete(baseDir);
+		return;
+	}
+	for (const c of sharedCachesByBaseDir.values()) {
+		if (c.summaryFlushTimer) clearTimeout(c.summaryFlushTimer);
+	}
+	sharedCachesByBaseDir.clear();
 }
 
 /** 同进程内已异步触发写入的 legacy 导入标记，避免同 tick 新建 store 实例重复导入。 */
@@ -123,7 +307,7 @@ export class UniversalSessionStore {
 
 	private cacheDelete(file: string): void {
 		this.sharedCache.driverSessionIdCache.delete(file);
-		this.sharedCache.summaryCache.delete(file);
+		deleteSummaryCache(this.sharedCache, file);
 		const existing = this.sharedCache.fileCache.get(file);
 		if (!existing) return;
 		this.sharedCache.fileCache.delete(file);
@@ -131,9 +315,20 @@ export class UniversalSessionStore {
 	}
 
 	private cachePut(file: string, entry: { mtimeMs: number; size: number; conv: UniversalConversation }): void {
-		this.cacheDelete(file);
+		this.sharedCache.driverSessionIdCache.delete(file);
+		const existing = this.sharedCache.fileCache.get(file);
+		if (existing) {
+			this.sharedCache.fileCache.delete(file);
+			this.sharedCache.fileCacheBytes = Math.max(0, this.sharedCache.fileCacheBytes - existing.size);
+		}
 		this.sharedCache.fileCache.set(file, entry);
 		this.sharedCache.fileCacheBytes += entry.size;
+		// 写入完整文件缓存时同步刷新轻量摘要与持久化索引，避免紧随其后的列目录或重启冷启动重新解析
+		putSummaryCache(this.sharedCache, file, {
+			mtimeMs: entry.mtimeMs,
+			size: entry.size,
+			conv: toConversationSummary(entry.conv),
+		});
 		while (
 			this.sharedCache.fileCache.size > 1 &&
 			(this.sharedCache.fileCache.size > FILE_CACHE_MAX_ENTRIES ||
@@ -141,7 +336,11 @@ export class UniversalSessionStore {
 		) {
 			const oldestKey = this.sharedCache.fileCache.keys().next().value;
 			if (!oldestKey) break;
-			this.cacheDelete(oldestKey);
+			const evicted = this.sharedCache.fileCache.get(oldestKey);
+			this.sharedCache.fileCache.delete(oldestKey);
+			if (evicted) {
+				this.sharedCache.fileCacheBytes = Math.max(0, this.sharedCache.fileCacheBytes - evicted.size);
+			}
 		}
 	}
 
@@ -243,45 +442,91 @@ export class UniversalSessionStore {
 	 * 解析结果缓存时就把 messages 与 turnDiffs 丢掉，避免大体积会话（含内联 base64 图片、每轮完整 patch）常驻堆内存。
 	 * 摘要只供列表/父会话解析等元信息场景使用，需要 turnDiffs 的快照路径一律走 `loadConversation` 读完整会话。
 	 */
-	private readConversationSummary(full: string): UniversalConversation | null {
+	private readConversationSummary(full: string, opts?: { ignoreEngineFilter?: boolean }): UniversalConversation | null {
 		let st: ReturnType<typeof statSync>;
 		try {
 			st = statSync(full);
 		} catch {
-			this.sharedCache.summaryCache.delete(full);
+			deleteSummaryCache(this.sharedCache, full);
 			return null;
 		}
 		const cached = this.sharedCache.summaryCache.get(full);
 		if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
-			if (!this.matchesEngine(cached.conv.engine, cached.conv.id)) return null;
+			if (!opts?.ignoreEngineFilter && !this.matchesEngine(cached.conv.engine, cached.conv.id)) return null;
 			return { ...cached.conv, messages: [] };
 		}
 		try {
 			const data = JSON.parse(readFileSync(full, "utf-8")) as UniversalConversation;
 			if (!data || !data.id || !Array.isArray(data.messages)) {
-				this.sharedCache.summaryCache.delete(full);
+				deleteSummaryCache(this.sharedCache, full);
 				return null;
 			}
-			// turnDiffs 含每轮所有改动文件的完整 patch，按会话数线性增长且摘要消费方从不读取，缓存前剥离
-			const { turnDiffs: _turnDiffs, ...meta } = data;
-			const summary: UniversalConversation = {
-				...meta,
-				messages: [],
-				messageCount: data.messages.length,
-				// 列表显示名需要首条用户消息文本（摘要不带 messages）
-				firstUserText: firstUserTextOf(data.messages),
-			};
-			if (this.sharedCache.summaryCache.size >= SUMMARY_CACHE_MAX_ENTRIES) {
-				const oldest = this.sharedCache.summaryCache.keys().next().value;
-				if (oldest !== undefined) this.sharedCache.summaryCache.delete(oldest);
-			}
-			this.sharedCache.summaryCache.set(full, { mtimeMs: st.mtimeMs, size: st.size, conv: summary });
-			if (!this.matchesEngine(summary.engine, summary.id)) return null;
+			const summary = toConversationSummary(data);
+			putSummaryCache(this.sharedCache, full, { mtimeMs: st.mtimeMs, size: st.size, conv: summary });
+			if (!opts?.ignoreEngineFilter && !this.matchesEngine(summary.engine, summary.id)) return null;
 			return { ...summary, messages: [] };
 		} catch {
-			this.sharedCache.summaryCache.delete(full);
+			deleteSummaryCache(this.sharedCache, full);
 			return null;
 		}
+	}
+
+	/**
+	 * 启动引导专用异步扫描：复用共享 `summaryCache` 与磁盘 `.summary-index.json`，
+	 * 对 `(mtimeMs, size)` 命中的会话零读取零解析，并自动清理已从磁盘删除的过期缓存条目。
+	 */
+	async scanAllSummariesForBootstrap(): Promise<Array<{ dirName: string; conv: UniversalConversation }>> {
+		const results: Array<{ dirName: string; conv: UniversalConversation }> = [];
+		let projEntries: import("node:fs").Dirent[];
+		try {
+			projEntries = await readdir(this.baseDir, { withFileTypes: true });
+		} catch {
+			return results;
+		}
+		const liveFiles = new Set<string>();
+		for (const projEntry of projEntries) {
+			if (!projEntry.isDirectory()) continue;
+			const dirName = projEntry.name;
+			const dirPath = join(this.baseDir, dirName);
+			let files: string[];
+			try {
+				files = await readdir(dirPath);
+			} catch {
+				continue;
+			}
+			for (const file of files) {
+				if (!file.endsWith(".json")) continue;
+				const full = join(dirPath, file);
+				liveFiles.add(full);
+				try {
+					const st = await stat(full);
+					const cached = this.sharedCache.summaryCache.get(full);
+					if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+						results.push({ dirName, conv: { ...cached.conv, messages: [] } });
+						continue;
+					}
+					const raw = await readFile(full, "utf-8");
+					const data = JSON.parse(raw) as UniversalConversation;
+					if (!data || !data.id || !Array.isArray(data.messages)) {
+						deleteSummaryCache(this.sharedCache, full);
+						continue;
+					}
+					const summary = toConversationSummary(data);
+					putSummaryCache(this.sharedCache, full, { mtimeMs: st.mtimeMs, size: st.size, conv: summary });
+					results.push({ dirName, conv: { ...summary, messages: [] } });
+				} catch {
+					deleteSummaryCache(this.sharedCache, full);
+				}
+			}
+		}
+		// 清理磁盘上已删除的残留摘要条目，避免 .summary-index.json 无限膨胀
+		for (const cachedFull of [...this.sharedCache.summaryCache.keys()]) {
+			if (!liveFiles.has(cachedFull)) {
+				deleteSummaryCache(this.sharedCache, cachedFull);
+			}
+		}
+		await writeSummaryIndexNow(this.sharedCache);
+		return results;
 	}
 
 	/**
@@ -308,6 +553,17 @@ export class UniversalSessionStore {
 					const meta = this.sharedCache.driverSessionIdCache.get(full);
 					if (meta && meta.mtimeMs === st.mtimeMs && meta.size === st.size) {
 						if (meta.driverSessionId) ids.add(meta.driverSessionId);
+						continue;
+					}
+					const summaryCached = this.sharedCache.summaryCache.get(full);
+					if (summaryCached && summaryCached.mtimeMs === st.mtimeMs && summaryCached.size === st.size) {
+						const dsid = summaryCached.conv.driverSessionId ?? null;
+						this.sharedCache.driverSessionIdCache.set(full, {
+							mtimeMs: st.mtimeMs,
+							size: st.size,
+							driverSessionId: dsid,
+						});
+						if (dsid) ids.add(dsid);
 						continue;
 					}
 					const cached = this.sharedCache.fileCache.get(full);
@@ -415,6 +671,7 @@ export class UniversalSessionStore {
 	async flush(): Promise<void> {
 		for (let tails = [...this.writeChains.values()]; tails.length > 0; tails = [...this.writeChains.values()])
 			await Promise.all(tails);
+		await writeSummaryIndexNow(this.sharedCache);
 	}
 
 	private importLegacy(cwd: string): void {

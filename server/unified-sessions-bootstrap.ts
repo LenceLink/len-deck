@@ -1,23 +1,12 @@
 import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { normalizePathKey } from "./client-state.js";
 import { piSessionsRoot, readCwdFromSessionHeader } from "./session-search.js";
+import { UniversalSessionStore } from "./universal/session-store.js";
 import type { EngineId, SessionSummary } from "./protocol.js";
 import type { UnifiedSessionIndex } from "./unified-sessions.js";
-
-/** 统一会话索引引导阶段读取 universal-sessions JSON 时所需的最小字段视图 */
-interface UniversalSessionRecord {
-	id?: string;
-	cwd?: string;
-	engine?: string;
-	isEphemeral?: boolean;
-	pinned?: boolean;
-	title?: string;
-	createdAt?: number;
-	updatedAt?: number;
-	messages?: Array<{ role?: string; content?: Array<{ type?: string; text?: string }> }>;
-}
 
 export interface UnifiedBootstrapOptions {
 	dataDir: string;
@@ -46,54 +35,37 @@ async function scanUniversalDir(
 	hashToCwd: Map<string, string>,
 ): Promise<void> {
 	const base = join(dataDir, "universal-sessions", engine);
-	let projDirs: string[];
-	try {
-		projDirs = await readdir(base);
-	} catch {
-		return;
-	}
+	// 目录不存在时直接跳过，避免构造 UniversalSessionStore 为未启用引擎创建空目录
+	if (!existsSync(base)) return;
+	const store = new UniversalSessionStore(dataDir, engine);
+	const summaries = await store.scanAllSummariesForBootstrap();
 	const byCwd = new Map<string, SessionSummary[]>();
-	for (const dirName of projDirs) {
-		const dirPath = join(base, dirName);
-		let files: string[];
-		try {
-			files = await readdir(dirPath);
-		} catch {
+	for (const { dirName, conv } of summaries) {
+		const fallbackCwd = hashToCwd.get(dirName);
+		const convCwd = conv.cwd || fallbackCwd;
+		const convEngine = (conv.engine as EngineId | undefined) || engine;
+		if (!conv.id || !convCwd) continue;
+		if (convEngine !== engine && !(engine === "agy" && (convEngine === "agy-acp" || convEngine === "agy-quick"))) {
 			continue;
 		}
-		const fallbackCwd = hashToCwd.get(dirName);
-		for (const file of files) {
-			if (!file.endsWith(".json")) continue;
-			try {
-				const raw = await readFile(join(dirPath, file), "utf-8");
-				const conv = JSON.parse(raw) as UniversalSessionRecord;
-				const convCwd = conv.cwd || fallbackCwd;
-				const convEngine = (conv.engine as EngineId | undefined) || engine;
-				if (!conv || !conv.id || !Array.isArray(conv.messages) || !convCwd) continue;
-				if (convEngine !== engine && !(engine === "agy" && (convEngine === "agy-acp" || convEngine === "agy-quick"))) {
-					continue;
-				}
-				if (conv.isEphemeral) continue;
-				if (conv.messages.length === 0 && !conv.pinned) continue;
-				const firstUser = conv.messages.find((m) => m.role === "user");
-				const textBlock = firstUser?.content?.find((b) => b.type === "text") as { text?: string } | undefined;
-				const firstMsg = textBlock?.text ?? conv.title ?? "";
-				const list = byCwd.get(convCwd) ?? [];
-				list.push({
-					engine: convEngine,
-					path: conv.id,
-					sessionId: conv.id,
-					cwd: convCwd,
-					name: conv.title,
-					displayName: conv.title,
-					firstMessage: firstMsg,
-					messageCount: conv.messages.length,
-					modified: conv.updatedAt ?? conv.createdAt ?? 0,
-					pinned: Boolean(conv.pinned),
-				});
-				byCwd.set(convCwd, list);
-			} catch {}
-		}
+		if (conv.isEphemeral) continue;
+		const msgCount = typeof conv.messageCount === "number" ? conv.messageCount : conv.messages.length;
+		if (msgCount === 0 && !conv.pinned) continue;
+		const firstMsg = conv.firstUserText ?? conv.title ?? "";
+		const list = byCwd.get(convCwd) ?? [];
+		list.push({
+			engine: convEngine,
+			path: conv.id,
+			sessionId: conv.id,
+			cwd: convCwd,
+			name: conv.title,
+			displayName: conv.title,
+			firstMessage: firstMsg,
+			messageCount: msgCount,
+			modified: conv.updatedAt ?? conv.createdAt ?? 0,
+			pinned: Boolean(conv.pinned),
+		});
+		byCwd.set(convCwd, list);
 	}
 	for (const [cwd, list] of byCwd) {
 		// 按条目的真实 engine（例如 agy / agy-acp / agy-quick）分组写入统一索引
