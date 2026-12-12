@@ -11016,6 +11016,13 @@
 		-webkit-touch-callout: none;
 	}
 
+	.msg-actions-time {
+		margin-right: auto;
+		display: inline-flex;
+		align-items: center;
+		min-width: 0;
+	}
+
 	.chead-copy.copied,
 	.msg-text-copy.copied {
 		color: var(--green);

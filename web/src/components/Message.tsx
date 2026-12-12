@@ -1004,8 +1004,20 @@ export const Message = memo(function Message({
 
 	const renderMessageActions = () => {
 		const children = renderActionsChildren();
-		if (!children) return null;
-		return <div className={`msg-actions${copyDropdownOpen ? " has-open-dropdown" : ""}`}>{children}</div>;
+		// 仅会话最后一条消息在操作栏左侧展示时间块，复用 MessageTime 保持点击弹窗交互一致
+		const footerTimestamp =
+			isLast && typeof message.timestamp === "number" && message.timestamp > 0 ? message.timestamp : null;
+		if (!children && footerTimestamp === null) return null;
+		return (
+			<div className={`msg-actions${copyDropdownOpen ? " has-open-dropdown" : ""}`}>
+				{footerTimestamp !== null && (
+					<span className="msg-actions-time">
+						<MessageTime timestamp={footerTimestamp} />
+					</span>
+				)}
+				{children}
+			</div>
+		);
 	};
 
 	const isGoalReview =
