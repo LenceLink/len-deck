@@ -1677,6 +1677,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 
 		proc.on("error", (err) => {
 			if (this.activeProcess !== proc) return;
+			console.warn(
+				`[agy-acp] process error pid=${proc.pid ?? "?"} activeTurns=${this.activeTurns.size}: ${err.message}`,
+			);
 			for (const turn of this.activeTurns.values()) {
 				if (!turn.aborted) {
 					turn.sink?.onError(`Antigravity ACP 启动失败: ${err.message}`);
@@ -1685,9 +1688,13 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			this.stopPersistentProcess();
 		});
 
-		proc.on("close", (code) => {
+		proc.on("close", (code, signal) => {
 			if (this.activeProcess !== proc) return;
 			const stderrHint = this.activeStderr.trim();
+			const activeSids = Array.from(this.activeTurns.keys());
+			console.warn(
+				`[agy-acp] process close pid=${proc.pid ?? "?"} code=${code ?? "null"} signal=${signal ?? "none"} activeTurns=${activeSids.length}${activeSids.length ? ` sids=${activeSids.join(",")}` : ""}${stderrHint ? ` stderr=${stderrHint.slice(-300)}` : ""}`,
+			);
 			if (code !== 0 && code !== null) {
 				for (const turn of this.activeTurns.values()) {
 					if (!turn.aborted && !turn.completed) {
@@ -2482,6 +2489,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			// session/prompt 可能运行较长时间（含多步工具调用），不设短 RPC 超时（timeoutMs = 0）
 			const promptRpcId = this.nextRpcId;
 			turn.promptRpcId = promptRpcId;
+			console.info(`[agy-acp] prompt start sid=${sid} rpcId=${promptRpcId} pid=${proc.pid ?? "?"}`);
 			const promptPromise = this.sendRpc<AcpPromptResponse>(
 				proc,
 				"session/prompt",
@@ -2509,13 +2517,21 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		const sid = turn.sessionId;
 		const mySeq = turn.seq;
 		const sink = turn.sink;
+		const startedAt = Date.now();
 		rpcPromise
 			.then((res) => {
+				const elapsedMs = Date.now() - startedAt;
 				if (turn.aborted || (mySeq !== undefined && mySeq !== this.turnSeq)) {
+					console.info(
+						`[agy-acp] prompt done(ignored) sid=${sid} rpcId=${promptRpcId} elapsedMs=${elapsedMs} aborted=${Boolean(turn.aborted)}`,
+					);
 					turn.resolve?.();
 					return;
 				}
 				if (turn.promptRpcId !== promptRpcId) {
+					console.info(
+						`[agy-acp] prompt done(steered) sid=${sid} rpcId=${promptRpcId} activeRpcId=${turn.promptRpcId ?? "?"} elapsedMs=${elapsedMs}`,
+					);
 					// 被更新的 steer session/prompt 接管提前返回：累加前段用量并通知 steer 已受理，不结束当前 turn
 					if (res?.usage) {
 						const acc = (turn.accumulatedUsage ??= { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 });
@@ -2572,10 +2588,18 @@ export class AgyAcpDriver extends BaseAgentDriver {
 					sessionId: sid,
 					stopReason: typeof res?.stopReason === "string" && res.stopReason ? res.stopReason : undefined,
 				};
+				console.info(
+					`[agy-acp] prompt done sid=${sid} rpcId=${promptRpcId} elapsedMs=${elapsedMs} stopReason=${turnMeta.stopReason ?? "none"}`,
+				);
 				sink?.onTurnComplete(turnMeta);
 				turn.resolve?.();
 			})
 			.catch((err) => {
+				const elapsedMs = Date.now() - startedAt;
+				const errMsg = err instanceof Error ? err.message : String(err);
+				console.warn(
+					`[agy-acp] prompt error sid=${sid} rpcId=${promptRpcId} elapsedMs=${elapsedMs} aborted=${Boolean(turn.aborted)}: ${errMsg}`,
+				);
 				if (isEarlyRejected?.()) {
 					return;
 				}
