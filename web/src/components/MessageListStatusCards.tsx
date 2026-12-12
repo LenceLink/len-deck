@@ -142,11 +142,13 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 	if (expanded) mountedOnceRef.current = true;
 
 	const workScrollRef = useRef<HTMLDivElement>(null);
+	const workContentRef = useRef<HTMLDivElement>(null);
 	const stickWorkBottomRef = useRef(true);
 	const workAwayRef = useRef(false);
 	const workTouchingRef = useRef(false);
 	const workTouchLastYRef = useRef<number | null>(null);
 	const workProgUntilRef = useRef(0);
+	const lastWorkScrollTopRef = useRef(0);
 	const reportWorkAway = useCallback(
 		(away: boolean) => {
 			if (workAwayRef.current === away) return;
@@ -170,15 +172,45 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 	}, [clusterId, onWorkAwayChange]);
 	// 小窗收起后内部滚动区不再存在，恢复贴底并撤销上报
 	useEffect(() => {
-		if (!expanded) setWorkStick(true);
+		if (!expanded) {
+			setWorkStick(true);
+			lastWorkScrollTopRef.current = 0;
+		}
 	}, [expanded, setWorkStick]);
-	useLayoutEffect(() => {
-		if (!expanded || !isWorking || !stickWorkBottomRef.current || workTouchingRef.current) return;
+	const syncWorkScrollBottom = useCallback(() => {
+		if (!stickWorkBottomRef.current || workTouchingRef.current) return;
 		const el = workScrollRef.current;
 		if (!el) return;
+		// 用户通过拖动滚动条滑块或键盘翻页把 scrollTop 往回拉时，立即让权脱离吸底
+		if (el.scrollTop < lastWorkScrollTopRef.current - 4) {
+			setWorkStick(false);
+			userInspectedRef.current = true;
+			return;
+		}
+		const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
+		if (maxTop - el.scrollTop <= 1) {
+			lastWorkScrollTopRef.current = el.scrollTop;
+			return;
+		}
 		workProgUntilRef.current = performance.now() + 80;
 		el.scrollTop = el.scrollHeight;
-	}, [expanded, isWorking, msgs]);
+		lastWorkScrollTopRef.current = el.scrollTop;
+	}, [setWorkStick]);
+	useLayoutEffect(() => {
+		if (!expanded || !isWorking) return;
+		syncWorkScrollBottom();
+	}, [expanded, isWorking, msgs, syncWorkScrollBottom]);
+	// 流式思考在 msgs 到达后仍会按帧平滑吐字撑高 DOM；监听内部包裹层高度变化同步吸底，避免底部被顶出边界
+	useEffect(() => {
+		if (!expanded || !isWorking) return;
+		const contentEl = workContentRef.current;
+		if (!contentEl || typeof ResizeObserver === "undefined") return;
+		const ro = new ResizeObserver(() => {
+			syncWorkScrollBottom();
+		});
+		ro.observe(contentEl);
+		return () => ro.disconnect();
+	}, [expanded, isWorking, syncWorkScrollBottom]);
 
 	const prevScrollBottomNonceRef = useRef(scrollBottomNonce);
 	useLayoutEffect(() => {
@@ -193,6 +225,7 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 		if (!el) return;
 		workProgUntilRef.current = performance.now() + 80;
 		el.scrollTop = el.scrollHeight;
+		lastWorkScrollTopRef.current = el.scrollTop;
 	}, [scrollBottomNonce, expanded, setWorkStick]);
 
 	const handleWorkScroll = () => {
@@ -564,7 +597,9 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 					onWheel={handleWorkWheel}
 					onClickCapture={handleWorkClickCapture}
 				>
-					{effectiveSplit.work.map((m) => renderCard(m, isDenseWork))}
+					<div className="work-cluster-scroll-inner" ref={workContentRef}>
+						{effectiveSplit.work.map((m) => renderCard(m, isDenseWork))}
+					</div>
 				</div>
 			)}
 			{effectiveSplit.fin && <div className="work-cluster-final">{renderCard(effectiveSplit.fin, false)}</div>}

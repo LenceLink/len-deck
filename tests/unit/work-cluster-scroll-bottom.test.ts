@@ -376,3 +376,76 @@ it("回到底部后刷新划分快照：再次上滑不会把最终回答从工�
 	});
 	expect(container.querySelector(".work-cluster-final")).toBeNull();
 });
+
+it("流式吐字撑高工作小窗内部高度时 ResizeObserver 同步吸底，用户往回拉后立即让权", () => {
+	const roCallbacks = new Map<Element, ResizeObserverCallback>();
+	vi.stubGlobal(
+		"ResizeObserver",
+		class {
+			private cb: ResizeObserverCallback;
+			constructor(cb: ResizeObserverCallback) {
+				this.cb = cb;
+			}
+			observe(target: Element) {
+				roCallbacks.set(target, this.cb);
+			}
+			unobserve(target: Element) {
+				roCallbacks.delete(target);
+			}
+			disconnect() {
+				roCallbacks.clear();
+			}
+		},
+	);
+
+	const userMsg = {
+		id: "u-ro",
+		role: "user",
+		content: [{ type: "text", text: "分析代码" }],
+		timestamp: 1000,
+	} as unknown as UiMessage;
+	const thinkingMsg = {
+		id: "a-ro",
+		role: "assistant",
+		content: [{ type: "thinking", thinking: "正在逐步分析..." }],
+		timestamp: 1100,
+	} as unknown as UiMessage;
+
+	renderList([userMsg, thinkingMsg], true);
+	const workScroll = container.querySelector<HTMLElement>(".work-cluster-scroll");
+	const workInner = container.querySelector<HTMLElement>(".work-cluster-scroll-inner");
+	expect(workScroll).not.toBeNull();
+	expect(workInner).not.toBeNull();
+
+	const roCb = roCallbacks.get(workInner!);
+	expect(roCb).toBeDefined();
+
+	// 初始已贴底：scrollHeight=400, clientHeight=300, scrollTop=100
+	let scrollHeight = 400;
+	let scrollTop = 100;
+	Object.defineProperty(workScroll!, "scrollHeight", { get: () => scrollHeight, configurable: true });
+	Object.defineProperty(workScroll!, "clientHeight", { value: 300, configurable: true });
+	Object.defineProperty(workScroll!, "scrollTop", {
+		get: () => scrollTop,
+		set: (v: number) => {
+			scrollTop = Math.min(v, Math.max(0, scrollHeight - 300));
+		},
+		configurable: true,
+	});
+
+	// 模拟平滑吐字撑高 DOM（msgs 未变），RO 触发后应自动同步贴底
+	scrollHeight = 520;
+	act(() => {
+		roCb!([], {} as ResizeObserver);
+	});
+	expect(scrollTop).toBe(220);
+
+	// 模拟用户拖动滚动条滑块把 scrollTop 往回拉到 80，再触发 RO 撑高时应让权脱离吸底
+	scrollTop = 80;
+	scrollHeight = 600;
+	act(() => {
+		roCb!([], {} as ResizeObserver);
+	});
+	expect(scrollTop).toBe(80);
+	expect(container.querySelector(".scroll-bottom")).not.toBeNull();
+});

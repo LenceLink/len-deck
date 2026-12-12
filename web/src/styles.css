@@ -29476,6 +29476,12 @@
 	pointer-events: none;
 	transition: none;
 }
+.work-cluster-scroll-inner {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	min-width: 0;
+}
 .work-cluster-scroll .msg {
 	padding: 0;
 	margin: 0;
