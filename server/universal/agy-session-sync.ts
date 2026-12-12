@@ -86,6 +86,7 @@ interface AgyTranscriptToolCall {
 interface AgyTranscriptStep {
 	step_index?: number;
 	type?: string;
+	status?: string;
 	content?: unknown;
 	thinking?: unknown;
 	model?: unknown;
@@ -96,6 +97,18 @@ interface AgyTranscriptStep {
 	output_tokens?: number;
 	cache_read_tokens?: number;
 	cache_write_tokens?: number;
+}
+
+/**
+ * 从 agy transcript 的 PLANNER_RESPONSE step.status 推导 stopReason：
+ * - agy 在流式输出中途被重启或取消打断时，会把半截输出落盘为 status="CANCELED"；
+ * - 显式映射为 stopReason，避免重启续跑检查将其误判为已正常完成的最终回复。
+ */
+function extractAgyStepStopReason(step: Pick<AgyTranscriptStep, "status">): string | undefined {
+	const status = typeof step.status === "string" ? step.status.trim().toUpperCase() : "";
+	if (status === "CANCELED" || status === "CANCELLED" || status === "ABORTED") return "cancelled";
+	if (status === "ERROR" || status === "FAILED") return "error";
+	return undefined;
 }
 
 interface ConversationSummaryRow {
@@ -329,6 +342,7 @@ function parseTranscriptWithWatermark(convId: string): { messages: AgyUiMessage[
 			const stepUsage = extractAgyStepUsage(step);
 			if (blocks.length > 0) {
 				const stepModel = typeof step.model === "string" && step.model.trim() ? step.model.trim() : undefined;
+				const stepStopReason = extractAgyStepStopReason(step);
 				let stepUsages: AgyTurnStepUsage[] | undefined;
 				if (pendingEmptyUsageSteps.length > 0) {
 					const toolNames = Array.isArray(step.tool_calls)
@@ -353,6 +367,7 @@ function parseTranscriptWithWatermark(convId: string): { messages: AgyUiMessage[
 					content: blocks,
 					timestamp: ts,
 					...(stepModel ? { model: stepModel } : {}),
+					...(stepStopReason ? { stopReason: stepStopReason } : {}),
 					...(stepUsage ? { usage: stepUsage } : {}),
 					...(stepUsages && stepUsages.length > 0 ? { stepUsages } : {}),
 				});
@@ -758,12 +773,14 @@ export function collectAgyWakeupMessages(
 			if (blocks.length > 0) {
 				const stepUsage = extractAgyStepUsage(step);
 				const stepModel = typeof step.model === "string" && step.model.trim() ? step.model.trim() : model;
+				const stepStopReason = extractAgyStepStopReason(step);
 				messages.push({
 					id: `agy-wakeup-a-${stepIdx}`,
 					role: "assistant",
 					content: blocks,
 					timestamp: ts,
 					...(stepModel ? { model: stepModel } : {}),
+					...(stepStopReason ? { stopReason: stepStopReason } : {}),
 					...(stepUsage ? { usage: stepUsage } : {}),
 				});
 			}

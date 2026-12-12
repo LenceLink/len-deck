@@ -9,6 +9,7 @@ import {
 	rebuildAgyConversationFromTranscript,
 } from "../../server/universal/agy-session-sync.js";
 import { UniversalSession } from "../../server/universal/universal-session.js";
+import { isUniversalMessagesLastTurnCompleted } from "../../server/domains/restart-resume.js";
 import { flushPendingAgyHookEvents, AgyAcpDriver } from "../../server/universal/drivers/agy-acp.js";
 import { startTurnTiming } from "../../server/turn-timing.js";
 import { appendFileSync, statSync } from "node:fs";
@@ -770,5 +771,48 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 			"toolEnd:agy-hook-tc-215",
 			"toolStart:run_command:cmd-2",
 		]);
+	});
+
+	it("PLANNER_RESPONSE 为 CANCELED/ERROR 时同步保留 stopReason，重启续跑不会误判为已完成", () => {
+		const convId = "conv-canceled-stop-reason";
+		writeTranscript(tempHome, convId, [
+			{
+				step_index: 1,
+				type: "USER_INPUT",
+				content: "<USER_REQUEST>\n继续排查\n</USER_REQUEST>",
+				created_at: "2026-12-12T19:24:00Z",
+			},
+			{
+				step_index: 2,
+				type: "PLANNER_RESPONSE",
+				status: "ERROR",
+				content: "中间报错输出",
+				created_at: "2026-12-12T19:24:10Z",
+			},
+			{
+				step_index: 3,
+				type: "PLANNER_RESPONSE",
+				status: "CANCELED",
+				thinking: "正在定位原因",
+				content: "- 已完成：确认产物已更新\n- 问题",
+				created_at: "2026-12-12T19:24:44Z",
+			},
+		]);
+
+		const wakeup = collectAgyWakeupMessages(convId, 0);
+		expect(wakeup.messages[1]?.stopReason).toBe("error");
+		expect(wakeup.messages[2]?.stopReason).toBe("cancelled");
+		expect(isUniversalMessagesLastTurnCompleted(wakeup.messages)).toBe(false);
+
+		const rebuilt = rebuildAgyConversationFromTranscript(convId, {
+			id: `agy-${convId}`,
+			title: "test",
+			createdAt: 1,
+			updatedAt: 1,
+			messages: [],
+		});
+		expect(rebuilt?.messages[1]?.stopReason).toBe("error");
+		expect(rebuilt?.messages[2]?.stopReason).toBe("cancelled");
+		expect(isUniversalMessagesLastTurnCompleted(rebuilt?.messages ?? [])).toBe(false);
 	});
 });
