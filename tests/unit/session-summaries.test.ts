@@ -62,6 +62,22 @@ describe("listConversationSummaries", () => {
 		expect(full[0]?.messageCount).toBeUndefined();
 	});
 
+	it("摘要剥离 turnDiffs（完整 patch 不常驻缓存），loadConversation 仍读回完整 turnDiffs", async () => {
+		const cwd = "/tmp/pi-sum-ws4";
+		const { store, dir } = await makeStore(cwd, []);
+		const turnDiffs = [{ turnId: "t1", files: [{ path: "a.ts", patch: "x".repeat(4096) }] }];
+		await writeFile(
+			join(dir, "c1.json"),
+			JSON.stringify({ id: "c1", title: "t", engine: "claude", createdAt: 1, updatedAt: 2, messages: [], turnDiffs }),
+		);
+		const summary = store.listConversationSummaries(cwd)[0];
+		expect(summary?.id).toBe("c1");
+		expect(summary?.turnDiffs).toBeUndefined();
+		// 命中缓存的第二次读取同样不带 turnDiffs
+		expect(store.listConversationSummaries(cwd)[0]?.turnDiffs).toBeUndefined();
+		expect(store.loadConversation(cwd, "c1")?.turnDiffs).toEqual(turnDiffs);
+	});
+
 	it("文件改写后摘要失效并重新读取", async () => {
 		const cwd = "/tmp/pi-sum-ws3";
 		const { store, dir } = await makeStore(cwd, [{ id: "c1", title: "旧标题", messages: 1 }]);

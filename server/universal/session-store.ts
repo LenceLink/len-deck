@@ -240,7 +240,8 @@ export class UniversalSessionStore {
 
 	/**
 	 * 带 (mtimeMs, size) 指纹的元信息读取：命中时只做 stat + 浅拷贝，未命中才全量解析一次。
-	 * 解析结果缓存时就把 messages 丢掉，避免大体积会话（含内联 base64 图片）常驻堆内存。
+	 * 解析结果缓存时就把 messages 与 turnDiffs 丢掉，避免大体积会话（含内联 base64 图片、每轮完整 patch）常驻堆内存。
+	 * 摘要只供列表/父会话解析等元信息场景使用，需要 turnDiffs 的快照路径一律走 `loadConversation` 读完整会话。
 	 */
 	private readConversationSummary(full: string): UniversalConversation | null {
 		let st: ReturnType<typeof statSync>;
@@ -261,8 +262,10 @@ export class UniversalSessionStore {
 				this.sharedCache.summaryCache.delete(full);
 				return null;
 			}
+			// turnDiffs 含每轮所有改动文件的完整 patch，按会话数线性增长且摘要消费方从不读取，缓存前剥离
+			const { turnDiffs: _turnDiffs, ...meta } = data;
 			const summary: UniversalConversation = {
-				...data,
+				...meta,
 				messages: [],
 				messageCount: data.messages.length,
 				// 列表显示名需要首条用户消息文本（摘要不带 messages）
