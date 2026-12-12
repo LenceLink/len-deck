@@ -1,6 +1,7 @@
 import { startTurnTiming, finishTurnTiming } from "../turn-timing.js";
 import { isUniversalMessagesLastTurnCompleted } from "../domains/restart-resume.js";
 import { getQuickAskAcpDriver } from "./drivers/agy-acp.js";
+import { buildIdleDriverPoolKey, checkoutIdleDriver, parkIdleDriver } from "./driver-pool.js";
 import { getEngineKeepCount } from "../domains/engine-idle-timeout.js";
 import { resolveAgyGeminiRoute } from "../domains/agy-magpie-route.js";
 import { stripAgyEnginePrefix } from "./index.js";
@@ -2790,19 +2791,41 @@ export class UniversalSession implements DispatchSession {
 		}
 		this.pruneDeadDriverSlots();
 		const nextKey = this.resolveDriverSlotKey(targetCwd, targetModel);
+		const poolKey = buildIdleDriverPoolKey(this.engine, nextKey);
+		const prevDriver = this.driver;
+		const prevAlive = typeof prevDriver.hasLiveProcess === "function" ? prevDriver.hasLiveProcess() : false;
+		const prevInUse =
+			this.turn?.driver === prevDriver || Array.from(this.bgTurns.values()).some((t) => t.driver === prevDriver);
+
 		if (
 			this.activeDriverSlotKey === nextKey &&
 			normalizePathKey(this.driver.getCwd()) === normalizePathKey(targetCwd)
 		) {
+			// 新建会话/刷新重连后的首次发消息：当前 driver 只是尚未拉起进程的空壳，优先从全局闲置池借出同槽位存活进程
+			if (!prevAlive && !prevInUse) {
+				const pooled = checkoutIdleDriver(poolKey);
+				if (pooled && pooled !== prevDriver) {
+					try {
+						void prevDriver.dispose();
+					} catch {}
+					this.driver = pooled;
+					const conv = targetConv ?? this.activeConv;
+					restoreConversationPermissionMode(this.permModeCtx(pooled), conv);
+					const syncModel = targetModel || this.currentModel;
+					if (syncModel) {
+						void Promise.resolve(pooled.setModel?.(syncModel)).catch(() => {});
+					}
+					if (typeof pooled.setThinkingLevel === "function") {
+						pooled.setThinkingLevel(this.thinkingLevel);
+					}
+					this.driverSlots.set(nextKey, pooled);
+				}
+			}
 			return;
 		}
 
-		const prevDriver = this.driver;
 		const prevKey = this.activeDriverSlotKey || this.resolveDriverSlotKey(prevDriver.getCwd(), this.currentModel);
-		const prevInUse =
-			this.turn?.driver === prevDriver || Array.from(this.bgTurns.values()).some((t) => t.driver === prevDriver);
 		const keepMultiple = getEngineKeepCount() !== 1;
-		const prevAlive = typeof prevDriver.hasLiveProcess === "function" ? prevDriver.hasLiveProcess() : false;
 
 		if (keepMultiple && prevAlive) {
 			this.driverSlots.set(prevKey, prevDriver);
@@ -2822,21 +2845,28 @@ export class UniversalSession implements DispatchSession {
 			Boolean(cached) &&
 			cached !== prevDriver &&
 			(typeof cached!.hasLiveProcess !== "function" || cached!.hasLiveProcess());
+		const pooled = !canReuseCached ? checkoutIdleDriver(poolKey) : null;
+		const reused = canReuseCached && cached ? cached : pooled && pooled !== prevDriver ? pooled : null;
 
-		if (canReuseCached && cached) {
-			this.driver = cached;
+		if (reused) {
+			if (!prevAlive && !prevInUse && prevDriver !== reused) {
+				try {
+					void prevDriver.dispose();
+				} catch {}
+			}
+			this.driver = reused;
 			const conv = targetConv ?? this.activeConv;
-			restoreConversationPermissionMode(this.permModeCtx(cached), conv);
+			restoreConversationPermissionMode(this.permModeCtx(reused), conv);
 			const syncModel = targetModel || this.currentModel;
 			if (syncModel) {
-				void Promise.resolve(cached.setModel?.(syncModel)).catch(() => {});
+				void Promise.resolve(reused.setModel?.(syncModel)).catch(() => {});
 			}
-			if (typeof cached.setThinkingLevel === "function") {
-				cached.setThinkingLevel(this.thinkingLevel);
+			if (typeof reused.setThinkingLevel === "function") {
+				reused.setThinkingLevel(this.thinkingLevel);
 			}
-			// 跨路线或跨目录切回已保活进程时，令当前会话重走 session/resume 同步磁盘最新历史
-			if (conv?.driverSessionId) {
-				cached.invalidateSession?.(conv.driverSessionId);
+			// 同标签页跨路线或跨目录切回已保活进程时，令当前会话重走 session/resume 同步磁盘最新历史
+			if (canReuseCached && conv?.driverSessionId) {
+				reused.invalidateSession?.(conv.driverSessionId);
 			}
 		} else if (!prevAlive && !prevInUse && normalizePathKey(prevDriver.getCwd()) === normalizePathKey(targetCwd)) {
 			// 当前 driver 尚未拉起子进程且目录一致，直接就地绑定到目标槽位，避免无谓重建
@@ -8611,14 +8641,22 @@ export class UniversalSession implements DispatchSession {
 		this.modelAdmin.dispose();
 		this.webUi.dispose();
 		this.terminals.killAll({ shutdown: true });
-		for (const drv of this.driverSlots.values()) {
-			if (drv !== this.driver) {
+		// 标签页销毁（刷新/断连重连/切引擎）时，将空闲且存活的常驻 driver 归还全局闲置池，
+		// 避免误杀 `agy-acp` 进程导致下次发消息冷启动重启与上下文回退。
+		for (const [slotKey, drv] of this.driverSlots) {
+			if (drv === this.driver) continue;
+			const parked = parkIdleDriver(buildIdleDriverPoolKey(this.engine, slotKey), drv);
+			if (!parked) {
 				try {
 					void drv.dispose();
 				} catch {}
 			}
 		}
 		this.driverSlots.clear();
-		this.driver.dispose();
+		const activeSlotKey =
+			this.activeDriverSlotKey || this.resolveDriverSlotKey(this.driver.getCwd(), this.currentModel);
+		if (!parkIdleDriver(buildIdleDriverPoolKey(this.engine, activeSlotKey), this.driver)) {
+			this.driver.dispose();
+		}
 	}
 }
