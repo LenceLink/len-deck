@@ -114,6 +114,8 @@ interface MessageProps {
 	toolStatuses: ReadonlyMap<string, ToolStatus>;
 	streaming: boolean;
 	isLast: boolean;
+	/** 会话最新一轮的回复结束时间戳（毫秒），仅末尾消息传入，用于操作栏左侧优先展示结束时间 */
+	turnFinishedAt?: number;
 	onEdit?: (messageId: string, text: string, attachments?: PromptAttachment[]) => void;
 	questionAttachments?: PromptAttachment[];
 	messageLabel?: string;
@@ -153,6 +155,7 @@ export const Message = memo(function Message({
 	toolStatuses,
 	streaming,
 	isLast,
+	turnFinishedAt,
 	onEdit,
 	onKillBash,
 	onRetry,
@@ -1004,9 +1007,29 @@ export const Message = memo(function Message({
 
 	const renderMessageActions = () => {
 		const children = renderActionsChildren();
-		// 仅会话最后一条消息在操作栏左侧展示时间块，复用 MessageTime 保持点击弹窗交互一致
-		const footerTimestamp =
-			isLast && typeof message.timestamp === "number" && message.timestamp > 0 ? message.timestamp : null;
+		// 仅会话最后一条消息在操作栏左侧展示时间块：优先用 turnTiming.finishedAt，拿不到则用创建时间+耗时兜底
+		let footerTimestamp: number | null = null;
+		if (isLast) {
+			const baseTs = typeof message.timestamp === "number" && message.timestamp > 0 ? message.timestamp : null;
+			if (
+				message.role === "assistant" &&
+				typeof turnFinishedAt === "number" &&
+				Number.isFinite(turnFinishedAt) &&
+				turnFinishedAt > 0 &&
+				(baseTs === null || turnFinishedAt >= baseTs)
+			) {
+				footerTimestamp = turnFinishedAt;
+			} else if (baseTs !== null) {
+				const dur =
+					message.role === "assistant" &&
+					typeof message.durationMs === "number" &&
+					Number.isFinite(message.durationMs) &&
+					message.durationMs > 0
+						? message.durationMs
+						: 0;
+				footerTimestamp = baseTs + dur;
+			}
+		}
 		if (!children && footerTimestamp === null) return null;
 		return (
 			<div className={`msg-actions${copyDropdownOpen ? " has-open-dropdown" : ""}`}>

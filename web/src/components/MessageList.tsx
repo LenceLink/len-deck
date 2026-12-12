@@ -855,6 +855,7 @@ export function MessageList({
 				thinkingTranslateModel={thinkingTranslateModel}
 				fallbackModel={fallbackModelDisplay}
 				isLast={m.id === lastId}
+				turnFinishedAt={m.id === lastId ? state.turnTiming?.finishedAt : undefined}
 				onEdit={readOnly ? undefined : onEdit}
 				readOnly={readOnly}
 				messageLabel={messageLabels?.get(m.id)}
@@ -1126,6 +1127,7 @@ export function MessageList({
 										thinkingTranslateModel={thinkingTranslateModel}
 										fallbackModel={fallbackModelDisplay}
 										isLast={m.id === lastId}
+										turnFinishedAt={m.id === lastId ? state.turnTiming?.finishedAt : undefined}
 										onEdit={readOnly ? undefined : onEdit}
 										readOnly={readOnly}
 										messageLabel={messageLabels?.get(m.id)}
