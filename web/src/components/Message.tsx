@@ -1007,12 +1007,12 @@ export const Message = memo(function Message({
 
 	const renderMessageActions = () => {
 		const children = renderActionsChildren();
-		// 仅会话最后一条消息在操作栏左侧展示时间块：优先用 turnTiming.finishedAt，拿不到则用创建时间+耗时兜底
+		// 每条 assistant 消息在操作栏左侧展示结束时间：末尾消息优先用 turnTiming.finishedAt，其余用创建时间+耗时兜底
 		let footerTimestamp: number | null = null;
-		if (isLast) {
+		if (message.role === "assistant") {
 			const baseTs = typeof message.timestamp === "number" && message.timestamp > 0 ? message.timestamp : null;
 			if (
-				message.role === "assistant" &&
+				isLast &&
 				typeof turnFinishedAt === "number" &&
 				Number.isFinite(turnFinishedAt) &&
 				turnFinishedAt > 0 &&
@@ -1021,10 +1021,7 @@ export const Message = memo(function Message({
 				footerTimestamp = turnFinishedAt;
 			} else if (baseTs !== null) {
 				const dur =
-					message.role === "assistant" &&
-					typeof message.durationMs === "number" &&
-					Number.isFinite(message.durationMs) &&
-					message.durationMs > 0
+					typeof message.durationMs === "number" && Number.isFinite(message.durationMs) && message.durationMs > 0
 						? message.durationMs
 						: 0;
 				footerTimestamp = baseTs + dur;
