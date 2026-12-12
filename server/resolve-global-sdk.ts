@@ -35,8 +35,22 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { compareVersions, sdkCopies, type SdkCopy } from "./sdk-origin.js";
 
 const PKG = "@earendil-works/pi-coding-agent";
+const PKG_SCOPE = "@earendil-works/";
+const SHARED_SDK_PEER_PACKAGES = new Set(["typebox"]);
 
 const BUNDLED_MODES = new Set(["bundled", "0", "off", "false", "no"]);
+
+/**
+ * 判断模块说明符是否属于 pi SDK 同族包或其共享契约依赖（如 typebox）。
+ * 启用全局更新版 SDK 时，宿主侧对这些包的 import 优先从全局 SDK 目录解析，
+ * 避免与全局 SDK 内部依赖分裂加载两份实例（如 pi-tui / pi-mcp / typebox）。
+ */
+export function isGlobalSdkFamilySpecifier(specifier: string): boolean {
+	if (specifier.startsWith(PKG_SCOPE)) return true;
+	const slash = specifier.indexOf("/");
+	const pkgName = slash === -1 ? specifier : specifier.slice(0, slash);
+	return SHARED_SDK_PEER_PACKAGES.has(pkgName);
+}
 
 export function findBundledCopy(copies: SdkCopy[], fromFile: string = import.meta.url): SdkCopy | null {
 	const filePath = fromFile.startsWith("file:") ? fileURLToPath(fromFile) : fromFile;
@@ -153,24 +167,19 @@ export function registerGlobalSdkPreference(mode = process.env.PI_WEB_SDK, fromF
 		const bundled = findBundledCopy(copies, fromFile);
 		const chosen = pickGlobalSdk(copies, mode, bundled);
 		if (!chosen) return null;
+		const chosenParentURL = pathToFileURL(chosen.path).href;
+		const chosenDirURL = pathToFileURL(dirname(chosen.path)).href.replace(/\/?$/, "/");
 		registerHooks({
 			resolve(specifier, context, nextResolve) {
-				if (specifier === PKG) {
-					try {
-						return nextResolve(specifier, { ...context, parentURL: pathToFileURL(chosen.path).href });
-					} catch {
+				if (isGlobalSdkFamilySpecifier(specifier)) {
+					// 已在全局 SDK 目录树内发起的解析直接放行，避免干扰其内部嵌套依赖解析顺序
+					if (context.parentURL?.startsWith(chosenDirURL)) {
 						return nextResolve(specifier, context);
 					}
-				}
-				if (specifier === "typebox") {
 					try {
-						return nextResolve(specifier, context);
+						return nextResolve(specifier, { ...context, parentURL: chosenParentURL });
 					} catch {
-						try {
-							return nextResolve(specifier, { ...context, parentURL: pathToFileURL(chosen.path).href });
-						} catch {
-							return nextResolve(specifier, context);
-						}
+						return nextResolve(specifier, context);
 					}
 				}
 				return nextResolve(specifier, context);

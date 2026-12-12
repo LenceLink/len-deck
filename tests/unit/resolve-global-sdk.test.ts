@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isSdkCopyUsable, pickGlobalSdk } from "../../server/resolve-global-sdk.js";
+import { isGlobalSdkFamilySpecifier, isSdkCopyUsable, pickGlobalSdk } from "../../server/resolve-global-sdk.js";
 import type { SdkCopy } from "../../server/sdk-origin.js";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -121,5 +121,23 @@ describe("pickGlobalSdk：损坏/截断副本健全性防护", () => {
 		} finally {
 			rmSync(testDir, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("isGlobalSdkFamilySpecifier：全局 SDK 同族包与共享契约依赖统一跟随", () => {
+	it("匹配 @earendil-works/* 全族包及子路径", () => {
+		expect(isGlobalSdkFamilySpecifier("@earendil-works/pi-coding-agent")).toBe(true);
+		expect(isGlobalSdkFamilySpecifier("@earendil-works/pi-tui")).toBe(true);
+		expect(isGlobalSdkFamilySpecifier("@earendil-works/pi-mcp")).toBe(true);
+		expect(isGlobalSdkFamilySpecifier("@earendil-works/pi-ai/models")).toBe(true);
+	});
+
+	it("匹配共享契约依赖 typebox 及其子路径，不误匹配无关包", () => {
+		expect(isGlobalSdkFamilySpecifier("typebox")).toBe(true);
+		expect(isGlobalSdkFamilySpecifier("typebox/value")).toBe(true);
+		expect(isGlobalSdkFamilySpecifier("typebox-extra")).toBe(false);
+		expect(isGlobalSdkFamilySpecifier("express")).toBe(false);
+		expect(isGlobalSdkFamilySpecifier("undici")).toBe(false);
+		expect(isGlobalSdkFamilySpecifier("./local.js")).toBe(false);
 	});
 });
