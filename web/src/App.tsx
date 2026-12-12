@@ -542,6 +542,8 @@ export function App() {
 	);
 	const isMinimalEmpty = !isNativeCliConversation && !!chat.settings?.minimalNewChat && !hasMessages;
 	const [bgJobsExpanded, setBgJobsExpanded] = useState(false);
+	// 后台任务条关闭记忆：保存关闭时的任务签名，任务集合变化（新任务出现）后自动重新显示
+	const [bgJobsDismissedSig, setBgJobsDismissedSig] = useState<string | null>(null);
 	// 路由 / 通知位置同步（搜索跳转、URL hash 跳转、移动端通知深链、会话 hash 回写）
 	const activeSessionId = chat.state?.sessionId ?? "";
 	const { searchJump, setSearchJump, urlJump, setUrlJump } = useAppLocationSync({
@@ -1578,6 +1580,12 @@ export function App() {
 											{(() => {
 												const runningJobs = (chat.bgServers ?? []).filter((s) => s.kind === "job");
 												if (runningJobs.length === 0) return null;
+												// 任务签名按 taskId 排序拼接：关闭后同一批任务保持隐藏，任务增删时重新显示
+												const bgJobsSig = runningJobs
+													.map((s) => s.taskId || `${s.name ?? ""}:${s.port ?? ""}`)
+													.sort()
+													.join("|");
+												if (bgJobsDismissedSig === bgJobsSig) return null;
 												const first = runningJobs[0];
 												return (
 													<div className={`plan-board ${bgJobsExpanded ? "" : "plan-board-collapsed"}`.trim()}>
@@ -1608,6 +1616,18 @@ export function App() {
 																	style={{ width: "auto", padding: "0 7px", fontSize: 11, fontWeight: 600 }}
 																>
 																	详情
+																</button>
+																<button
+																	type="button"
+																	className="plan-board-iconbtn"
+																	title={t("close")}
+																	aria-label={t("close")}
+																	onClick={(e) => {
+																		e.stopPropagation();
+																		setBgJobsDismissedSig(bgJobsSig);
+																	}}
+																>
+																	<FiX />
 																</button>
 																<button
 																	type="button"
