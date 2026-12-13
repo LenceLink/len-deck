@@ -9,6 +9,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, statSync } from "node:fs";
 import { basename, isAbsolute, relative, resolve, sep } from "node:path";
 import { buildAttachmentUiMessage } from "../../shared/attachment-ui.js";
+import { maskMarkdownCodeSpans } from "../markers/marker.js";
 import type { PromptAttachment, UiMessage } from "../protocol.js";
 import { readSkillInstruction, type DiscoveredSkill } from "../skill-discovery.js";
 import { isRemoteWorkspaceUri } from "../remote-ssh-service.js";
@@ -98,12 +99,17 @@ export function scanAtMentions(
 ): ScanResult {
 	const detectedAttachments: PromptAttachment[] = [];
 	const detectedSkills: DiscoveredSkill[] = [];
+	if (!text.includes("@")) {
+		return { detectedAttachments, detectedSkills };
+	}
 	const existingPaths = new Set(existingAttachments.map((a) => a.path).filter(Boolean));
+	// 跳过 Markdown 行内代码与围栏代码块，避免把正文示例代码中的 @路径 / @skill 误判为真实引用
+	const scannableText = text.includes("`") || text.includes("~") ? maskMarkdownCodeSpans(text) : text;
 
 	const skillRegex = /@skill:([A-Za-z0-9_-]+)/g;
 	let sm: RegExpExecArray | null;
 	const matchedSkillNames = new Set<string>();
-	while ((sm = skillRegex.exec(text)) !== null) {
+	while ((sm = skillRegex.exec(scannableText)) !== null) {
 		matchedSkillNames.add(sm[1].toLowerCase());
 	}
 
@@ -122,7 +128,7 @@ export function scanAtMentions(
 	let pm: RegExpExecArray | null;
 	const root = resolve(cwd);
 
-	let pathText = text;
+	let pathText = scannableText;
 	for (const att of existingAttachments) {
 		if (att.mode !== "canvas" || !att.name) continue;
 		const escaped = att.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

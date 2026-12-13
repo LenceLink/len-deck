@@ -120,3 +120,32 @@ describe("canvas attachments in other engines", () => {
 		});
 	});
 });
+
+describe("scanAtMentions ignores markdown code spans and fences", () => {
+	it("skips @file and @skill inside inline code and fenced code blocks while keeping plain mentions", () => {
+		const cwd = fs.mkdtempSync(join(tmpdir(), "pi-mention-code-"));
+		dirs.push(cwd);
+		fs.writeFileSync(join(cwd, "README.md"), "# readme");
+		fs.writeFileSync(join(cwd, "real.txt"), "real");
+		const skills = [
+			{ name: "skill:demo", description: "demo", filePath: join(cwd, "SKILL.md"), dirPath: cwd },
+			{ name: "skill:active", description: "active", filePath: join(cwd, "ACTIVE.md"), dirPath: cwd },
+		];
+
+		const text = [
+			"- `看 @README.md 与 @skill:demo`",
+			"``嵌套 `@README.md` 文本``",
+			"```md",
+			"示例 @README.md 和 @skill:demo",
+			"```",
+			"~~~txt",
+			"另一个 @README.md",
+			"~~~",
+			"真正引用 @real.txt 与 @skill:active",
+		].join("\n");
+
+		const result = scanAtMentions(text, cwd, skills, []);
+		expect(result.detectedAttachments).toEqual([{ path: "real.txt", name: "real.txt", mode: "reference" }]);
+		expect(result.detectedSkills.map((s) => s.name)).toEqual(["skill:active"]);
+	});
+});

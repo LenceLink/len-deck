@@ -107,9 +107,9 @@ export function getKnownMarkerTools(): Set<string> {
 
 /**
  * 将 Markdown 围栏代码块（```/~~~）与行内反引号代码（`...`）替换为等长空格，
- * 保持字符索引与原文完全对齐，避免把正文示例中的 [[tool:op:...]] 误识别为可执行标记。
+ * 保持字符索引与原文完全对齐，避免把正文示例中的标记或 `@` 引用误识别为可执行指令/附件。
  */
-function maskMarkdownCodeSpans(text: string): string {
+export function maskMarkdownCodeSpans(text: string): string {
 	const chars = text.split("");
 	const len = text.length;
 	let i = 0;
