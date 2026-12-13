@@ -435,14 +435,16 @@ describe("上下左右四栏通用 BarItem 渲染测试", () => {
 		expect(css).toMatch(/\.topbar\.no-labels[\s\S]*?border-radius:\s*50%/);
 	});
 
-	it("styles.css 中锁定带角标/额外内容的顶栏按钮在 no-labels 模式下悬浮与常态均为 7px 圆角矩形，防止畸变为椭圆", () => {
+	it("styles.css 中锁定 no-labels 模式下多图标按钮保持 7px 圆角矩形，角标改为右上角悬浮不撑宽按钮", () => {
 		const fs = require("node:fs");
 		const path = require("node:path");
 		const css = fs.readFileSync(path.join(__dirname, "../../web/src/styles.css"), "utf8").replace(/^\t/gm, "");
+		expect(css).toMatch(/\.topbar\.no-labels\s+\.chip:not\(:has\(svg ~ svg\)\):hover/);
+		expect(css).toMatch(/\.topbar\.no-labels\s+\.chip:has\(svg ~ svg\)\s*\{[^}]*border-radius:\s*7px;/);
 		expect(css).toMatch(
-			/\.topbar\.no-labels\s+\.chip:not\(:has\(svg ~ svg\)\):not\(:has\(\.bg-task-badge\)\):not\(:has\(\.update-badge\)\):not\(:has\(\.update-dot\)\):hover/,
+			/\.topbar\.no-labels\s+\.bar-item\s*>\s*\.bg-task-badge[\s\S]*?\.topbar\.no-labels\s+\.chip\s*>\s*\.update-badge\s*\{[^}]*position:\s*absolute;/,
 		);
-		expect(css).toMatch(/\.topbar\.no-labels\s+\.chip:has\(\.bg-task-badge\)[\s\S]*?border-radius:\s*7px;/);
+		expect(css).toMatch(/\.topbar\.no-labels\s+\.bar-item\s*>\s*\.update-dot[\s\S]*?position:\s*absolute;/);
 	});
 
 	it("styles.css 中锁定侧边栏隐藏文字，且有文字时是小圆角（7px），默认不显示边框", () => {

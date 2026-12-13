@@ -7417,12 +7417,8 @@
 	.topbar.no-labels .tb-tab,
 	.topbar.no-labels .plugin-topbar-item,
 	.topbar.no-labels .panel-toggle,
-	.topbar.no-labels
-		.bar-item:not(.brand):not(.bar-item-brand):not(:has(.bg-task-badge)):not(:has(.update-badge)):not(
-			:has(.update-dot)
-		),
-	.topbar.no-labels
-		.chip:not(:has(svg ~ svg)):not(:has(.bg-task-badge)):not(:has(.update-badge)):not(:has(.update-dot)) {
+	.topbar.no-labels .bar-item:not(.brand):not(.bar-item-brand),
+	.topbar.no-labels .chip:not(:has(svg ~ svg)) {
 		width: var(--topbar-ctl-h);
 		height: var(--topbar-ctl-h);
 		padding: 0;
@@ -7433,26 +7429,13 @@
 	.topbar.no-labels .tb-tab:hover,
 	.topbar.no-labels .plugin-topbar-item:hover,
 	.topbar.no-labels .panel-toggle:hover,
-	.topbar.no-labels
-		.bar-item:not(.brand):not(.bar-item-brand):not(:has(.bg-task-badge)):not(:has(.update-badge)):not(
-			:has(.update-dot)
-		):hover,
-	.topbar.no-labels
-		.chip:not(:has(svg ~ svg)):not(:has(.bg-task-badge)):not(:has(.update-badge)):not(:has(.update-dot)):hover,
+	.topbar.no-labels .bar-item:not(.brand):not(.bar-item-brand):hover,
+	.topbar.no-labels .chip:not(:has(svg ~ svg)):hover,
 	.topbar.no-labels .tb-tab.active,
-	.topbar.no-labels
-		.bar-item:not(.brand):not(.bar-item-brand):not(:has(.bg-task-badge)):not(:has(.update-badge)):not(
-			:has(.update-dot)
-		).active {
+	.topbar.no-labels .bar-item:not(.brand):not(.bar-item-brand).active {
 		border-radius: 50%;
 	}
 
-	.topbar.no-labels .bar-item:has(.bg-task-badge),
-	.topbar.no-labels .bar-item:has(.update-badge),
-	.topbar.no-labels .bar-item:has(.update-dot),
-	.topbar.no-labels .chip:has(.bg-task-badge),
-	.topbar.no-labels .chip:has(.update-badge),
-	.topbar.no-labels .chip:has(.update-dot),
 	.topbar.no-labels .chip:has(svg ~ svg) {
 		border-radius: 7px;
 	}
@@ -24408,8 +24391,7 @@
 		.topbar.no-labels .tb-tab,
 		.topbar.no-labels .plugin-topbar-item,
 		.topbar.no-labels .panel-toggle,
-		.topbar.no-labels
-			.chip:not(:has(svg ~ svg)):not(:has(.bg-task-badge)):not(:has(.update-badge)):not(:has(.update-dot)) {
+		.topbar.no-labels .chip:not(:has(svg ~ svg)) {
 			width: var(--topbar-ctl-h, 30px);
 			padding: 0;
 		}
@@ -26099,15 +26081,47 @@
 		display: none;
 	}
 
-	.topbar.no-labels
-		.bar-item:not(.brand):not(.bar-item-brand):not(:has(.bg-task-badge)):not(:has(.update-badge)):not(
-			:has(.update-dot)
-		) {
+	.topbar.no-labels .bar-item:not(.brand):not(.bar-item-brand) {
 		width: var(--topbar-ctl-h, 28px);
 		height: var(--topbar-ctl-h, 28px);
 		padding: 0;
 		justify-content: center;
 		border-radius: 50%;
+	}
+
+	/* 纯图标顶栏下，角标改为按钮内右上角悬浮（零占位，避免撑宽按钮把后续图标挤进溢出菜单） */
+	.topbar.no-labels .bar-item:has(.bg-task-badge, .update-badge, .update-dot),
+	.topbar.no-labels .chip:has(.bg-task-badge, .update-badge, .update-dot) {
+		position: relative;
+	}
+
+	.topbar.no-labels .bar-item > .bg-task-badge,
+	.topbar.no-labels .chip > .bg-task-badge,
+	.topbar.no-labels .bar-item > .update-badge,
+	.topbar.no-labels .chip > .update-badge {
+		position: absolute;
+		top: 0;
+		right: 0;
+		z-index: 1;
+		min-width: 14px;
+		height: 14px;
+		padding: 0 3px;
+		margin-left: 0;
+		border-radius: 999px;
+		font-size: calc(9.5px * var(--ui-font-scale, 1));
+		font-weight: 700;
+		line-height: 1;
+		justify-content: center;
+		box-shadow: 0 0 0 1.5px var(--topbar-bg, var(--bg-elev));
+		pointer-events: none;
+	}
+
+	.topbar.no-labels .bar-item > .update-dot,
+	.topbar.no-labels .chip > .update-dot {
+		position: absolute;
+		top: 3px;
+		right: 3px;
+		pointer-events: none;
 	}
 
 	.topbar.no-labels .bar-item.brand,
