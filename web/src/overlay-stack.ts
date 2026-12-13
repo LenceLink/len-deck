@@ -60,6 +60,15 @@ export function acquireOverlaySlot(token: object): () => void {
 	};
 }
 
+/** 将已入栈的浮层移至栈顶，用于多浮动窗口点击聚焦置顶。 */
+export function bringOverlaySlotToFront(token: object): void {
+	const index = order.indexOf(token);
+	if (index < 0 || index === order.length - 1) return;
+	order.splice(index, 1);
+	order.push(token);
+	notify();
+}
+
 /** 当前叠栈层数（含正在打开的这一层），用于测试与诊断。 */
 export function overlayStackSize(): number {
 	return order.length;
@@ -72,10 +81,10 @@ export function resetOverlayStack(): void {
 }
 
 /**
- * 取一个叠栈层号。`active=false` 时不占层（浮层没显示，不该把别的浮层顶上去）。
+ * 取一个叠栈层号及置顶句柄。`active=false` 时不占层（浮层没显示，不该把别的浮层顶上去）。
  * 返回值直接塞进浮层的 `style.zIndex`（内联样式压过主题里的写死值）。
  */
-export function useOverlayZIndex(active = true): number {
+export function useOverlayZIndexHandle(active = true): { zIndex: number; bringToFront: () => void } {
 	const token = useRef<object>({});
 	const [zIndex, setZIndex] = useState(() => overlayZIndexAt(order.length));
 
@@ -92,5 +101,17 @@ export function useOverlayZIndex(active = true): number {
 		};
 	}, [active]);
 
-	return zIndex;
+	const bringToFront = useRef(() => {
+		bringOverlaySlotToFront(token.current);
+	}).current;
+
+	return { zIndex, bringToFront };
+}
+
+/**
+ * 取一个叠栈层号。`active=false` 时不占层（浮层没显示，不该把别的浮层顶上去）。
+ * 返回值直接塞进浮层的 `style.zIndex`（内联样式压过主题里的写死值）。
+ */
+export function useOverlayZIndex(active = true): number {
+	return useOverlayZIndexHandle(active).zIndex;
 }

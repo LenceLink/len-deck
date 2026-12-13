@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties, ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { appConfirm } from "./AppDialog";
 import {
 	FiCheck,
@@ -22,7 +22,7 @@ import {
 import type { FileContent } from "../types";
 import type { UiSlotEntry } from "../ui-slots";
 import { TOC_FALLBACK_LABEL_KEY, assignHeadingIds, shouldShowToc, type TocHeading } from "../preview-toc";
-import { useOverlayZIndex } from "../overlay-stack";
+import { useOverlayZIndexHandle } from "../overlay-stack";
 import { Markdown } from "./Markdown";
 import { renderMergedToolbar } from "../slot-toolbar";
 import { useT } from "../i18n";
@@ -64,6 +64,10 @@ interface FilePreviewProps {
 	onAttach: (path: string, name: string, mode: "reference") => void;
 	onRevealInFiles?: (path: string) => void;
 	onClose: () => void;
+	focused?: boolean;
+	cascadeOffset?: number;
+	focusSignal?: number;
+	onFocus?: () => void;
 	uiFilePreviewToolbar?: UiSlotEntry[];
 	onUiAction?: (item: UiSlotEntry, value?: string) => void;
 }
@@ -84,11 +88,25 @@ export function FilePreview({
 	onAttach,
 	onRevealInFiles,
 	onClose,
+	focused = true,
+	cascadeOffset = 0,
+	focusSignal = 0,
+	onFocus,
 	uiFilePreviewToolbar,
 	onUiAction,
 }: FilePreviewProps) {
 	const t = useT();
-	const overlayZIndex = useOverlayZIndex();
+	const { zIndex: overlayZIndex, bringToFront } = useOverlayZIndexHandle();
+	const panelRef = useRef<HTMLDivElement | null>(null);
+	const [windowPos, setWindowPos] = useState<{ x: number; y: number } | null>(null);
+	const [windowDragging, setWindowDragging] = useState(false);
+	const windowDragRef = useRef<{
+		pointerId: number;
+		startX: number;
+		startY: number;
+		originX: number;
+		originY: number;
+	} | null>(null);
 	const [loaded, setLoaded] = useState<FileContent | null>(null);
 	const [loading, setLoading] = useState(false);
 	const [sel, setSel] = useState<Range | null>(null);
@@ -161,6 +179,72 @@ export function FilePreview({
 	}, [content, editing, file.path]);
 
 	useEffect(() => {
+		if (focusSignal > 0) bringToFront();
+	}, [focusSignal, bringToFront]);
+
+	// 桌面端首次挂载时计算居中初始坐标（叠加多窗错位偏移），后续拖拽直接沿用该坐标系
+	useLayoutEffect(() => {
+		if (windowPos !== null || fullscreen) return;
+		if (typeof window === "undefined" || window.innerWidth <= 640) return;
+		const el = panelRef.current;
+		if (!el) return;
+		const rect = el.getBoundingClientRect();
+		const offset = (cascadeOffset % 6) * 24;
+		const baseX = Math.round((window.innerWidth - rect.width) / 2) + offset;
+		const baseY = Math.round((window.innerHeight - rect.height) / 2) + offset;
+		const x = Math.max(12, Math.min(baseX, Math.max(12, window.innerWidth - rect.width - 12)));
+		const y = Math.max(12, Math.min(baseY, Math.max(12, window.innerHeight - 48)));
+		setWindowPos({ x, y });
+	}, [windowPos, fullscreen, cascadeOffset]);
+
+	const handleHeadPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+		if (fullscreen || e.button !== 0) return;
+		if (typeof window !== "undefined" && window.innerWidth <= 640) return;
+		const target = e.target as HTMLElement | null;
+		if (target && target.closest("button, a, input, [role='tab']")) return;
+		const el = panelRef.current;
+		if (!el) return;
+		const rect = el.getBoundingClientRect();
+		const originX = windowPos ? windowPos.x : rect.left;
+		const originY = windowPos ? windowPos.y : rect.top;
+		windowDragRef.current = {
+			pointerId: e.pointerId,
+			startX: e.clientX,
+			startY: e.clientY,
+			originX,
+			originY,
+		};
+		setWindowDragging(true);
+		e.currentTarget.setPointerCapture(e.pointerId);
+	};
+
+	const handleHeadPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+		const drag = windowDragRef.current;
+		if (!drag || drag.pointerId !== e.pointerId) return;
+		const el = panelRef.current;
+		const rect = el ? el.getBoundingClientRect() : { width: 640, height: 480 };
+		// 允许窗口左右及下方拖出视口边缘，仅保留最小可抓回区域与顶部标题栏不越出上界
+		const minX = -rect.width + 120;
+		const maxX = window.innerWidth - 120;
+		const minY = 0;
+		const maxY = Math.max(0, window.innerHeight - 44);
+		const nx = Math.round(Math.max(minX, Math.min(drag.originX + (e.clientX - drag.startX), maxX)));
+		const ny = Math.round(Math.max(minY, Math.min(drag.originY + (e.clientY - drag.startY), maxY)));
+		setWindowPos({ x: nx, y: ny });
+	};
+
+	const handleHeadPointerEnd = (e: ReactPointerEvent<HTMLDivElement>) => {
+		const drag = windowDragRef.current;
+		if (!drag || drag.pointerId !== e.pointerId) return;
+		windowDragRef.current = null;
+		setWindowDragging(false);
+		if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+			e.currentTarget.releasePointerCapture(e.pointerId);
+		}
+	};
+
+	useEffect(() => {
+		if (!focused) return;
 		const onKey = (e: KeyboardEvent) => {
 			if (e.key === "Escape") {
 				// 标一记 preventDefault：手机壳的返回键靠 defaultPrevented 判断“这层已经关掉”。
@@ -191,7 +275,7 @@ export function FilePreview({
 		document.addEventListener("keydown", onKey);
 		return () => document.removeEventListener("keydown", onKey);
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [onClose, loaded, editing, draft]);
+	}, [focused, onClose, loaded, editing, draft]);
 
 	useEffect(() => {
 		const up = () => {
@@ -616,15 +700,38 @@ export function FilePreview({
 			className={`fp-overlay ${fullscreen ? "fullscreen" : ""}`}
 			style={{ zIndex: overlayZIndex }}
 			onMouseDown={(e) => {
-				if (e.target === e.currentTarget) handleClose();
+				if (fullscreen && e.target === e.currentTarget) handleClose();
 			}}
 		>
 			<div
-				className={`fp ${fullscreen ? "fullscreen" : ""} ${isOffice ? "is-ppt" : ""}`}
-				style={{ "--fp-zoom": zoom / 100 } as CSSProperties}
+				ref={panelRef}
+				className={`fp ${fullscreen ? "fullscreen" : ""} ${isOffice ? "is-ppt" : ""} ${focused ? "is-focused" : "is-unfocused"} ${windowDragging ? "is-window-dragging" : ""}`}
+				style={
+					{
+						"--fp-zoom": zoom / 100,
+						...(windowPos && !fullscreen
+							? {
+									position: "fixed",
+									left: 0,
+									top: 0,
+									margin: 0,
+									transform: `translate3d(${windowPos.x}px, ${windowPos.y}px, 0)`,
+								}
+							: {}),
+					} as CSSProperties
+				}
+				onPointerDownCapture={() => {
+					bringToFront();
+					onFocus?.();
+				}}
 			>
 				<div
 					className="fp-head"
+					onPointerDown={handleHeadPointerDown}
+					onPointerMove={handleHeadPointerMove}
+					onPointerUp={handleHeadPointerEnd}
+					onPointerCancel={handleHeadPointerEnd}
+					onLostPointerCapture={handleHeadPointerEnd}
 					onDoubleClick={(e) => {
 						const target = e.target as HTMLElement | null;
 						if (target && !target.closest("button, a, input")) {

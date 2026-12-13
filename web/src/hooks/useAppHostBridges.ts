@@ -21,6 +21,7 @@ import { browserReferenceAttachments } from "../browser-tab-reference";
 import { resolveInstanceName, syncServerFaviconConfig, useFaviconSettings } from "../favicon-settings";
 import { openDeviceGroup } from "../device-group-navigation";
 import type { PreviewFile } from "../components/FilePreview";
+import { samePreviewPath } from "../file-preview-path";
 import { appModalActions } from "./useAppModalState";
 import { randomUuid } from "../uuid";
 import { detectTouchFirstDevice } from "../touch-device";
@@ -80,6 +81,14 @@ export interface AppHostBridgesParams {
 	setTermDrawerOpen: Dispatch<SetStateAction<boolean>>;
 }
 
+export interface PreviewWindow {
+	id: string;
+	files: PreviewFile[];
+	activeIndex: number;
+	cascade: number;
+	focusSignal: number;
+}
+
 export interface AppHostBridgesResult {
 	attachments: PendingAttachment[];
 	setAttachments: Dispatch<SetStateAction<PendingAttachment[]>>;
@@ -88,6 +97,11 @@ export interface AppHostBridgesResult {
 	previewIndex: number;
 	setPreviewIndex: Dispatch<SetStateAction<number>>;
 	previewFile: PreviewFile | null;
+	previewWindows: PreviewWindow[];
+	focusedPreviewId: string | null;
+	focusPreviewWindow: (id: string) => void;
+	selectPreviewWindowFile: (id: string, index: number) => void;
+	closePreviewWindow: (id: string) => void;
 	pluginFile: PluginFileTarget | null;
 	setPluginFile: Dispatch<SetStateAction<PluginFileTarget | null>>;
 	openFile: (path: string, name: string, startLine?: number, endLine?: number) => void;
@@ -291,46 +305,145 @@ export function useAppHostBridges({
 		registerAttachmentSink((items) => setAttachments((prev) => appendDraftAttachments(prev, items)));
 		return () => registerAttachmentSink(null);
 	}, []);
-	const [previewFiles, setPreviewFiles] = useState<PreviewFile[] | null>(null);
-	const [previewIndex, setPreviewIndex] = useState(0);
+	const [previewWindows, setPreviewWindows] = useState<PreviewWindow[]>([]);
+	const [focusedPreviewId, setFocusedPreviewId] = useState<string | null>(null);
+	const nextPreviewSeqRef = useRef(1);
+	const focusSeqRef = useRef(1);
+	const activeWindow =
+		(focusedPreviewId ? previewWindows.find((w) => w.id === focusedPreviewId) : undefined) ??
+		previewWindows[previewWindows.length - 1] ??
+		null;
+	const previewFiles = activeWindow ? activeWindow.files : null;
+	const previewIndex = activeWindow ? activeWindow.activeIndex : 0;
 	const previewFile = previewFiles ? (previewFiles[previewIndex] ?? previewFiles[0] ?? null) : null;
+	const setPreviewFiles = useCallback<Dispatch<SetStateAction<PreviewFile[] | null>>>((next) => {
+		setPreviewWindows((prev) => {
+			const current = prev[prev.length - 1]?.files ?? null;
+			const resolved = typeof next === "function" ? next(current) : next;
+			if (!resolved || resolved.length === 0) {
+				setFocusedPreviewId(null);
+				return [];
+			}
+			const id = `fp-${nextPreviewSeqRef.current++}`;
+			const focusSignal = focusSeqRef.current++;
+			setFocusedPreviewId(id);
+			return [...prev, { id, files: resolved, activeIndex: 0, cascade: prev.length % 6, focusSignal }];
+		});
+	}, []);
+	const setPreviewIndex = useCallback<Dispatch<SetStateAction<number>>>(
+		(next) => {
+			setPreviewWindows((prev) => {
+				if (prev.length === 0) return prev;
+				const targetId =
+					focusedPreviewId && prev.some((w) => w.id === focusedPreviewId) ? focusedPreviewId : prev[prev.length - 1].id;
+				return prev.map((w) => {
+					if (w.id !== targetId) return w;
+					const resolved = typeof next === "function" ? next(w.activeIndex) : next;
+					return { ...w, activeIndex: resolved };
+				});
+			});
+		},
+		[focusedPreviewId],
+	);
+	const focusPreviewWindow = useCallback((id: string) => {
+		setFocusedPreviewId(id);
+		setPreviewWindows((prev) => prev.map((w) => (w.id === id ? { ...w, focusSignal: focusSeqRef.current++ } : w)));
+	}, []);
+	const selectPreviewWindowFile = useCallback((id: string, index: number) => {
+		setPreviewWindows((prev) => prev.map((w) => (w.id === id ? { ...w, activeIndex: index } : w)));
+	}, []);
+	const closePreviewWindow = useCallback((id: string) => {
+		setPreviewWindows((prev) => {
+			const next = prev.filter((w) => w.id !== id);
+			setFocusedPreviewId((cur) => (cur === id ? (next[next.length - 1]?.id ?? null) : cur));
+			return next;
+		});
+	}, []);
 	const [pluginFile, setPluginFile] = useState<PluginFileTarget | null>(null);
 	const previewOpenRef = useRef(false);
 	const pluginFileOpenRef = useRef<PluginFileTarget | null>(null);
 	useEffect(() => {
-		previewOpenRef.current = previewFiles !== null;
+		previewOpenRef.current = previewWindows.length > 0;
 		pluginFileOpenRef.current = pluginFile;
-	}, [previewFiles, pluginFile]);
-	const openFile = useCallback((path: string, name: string, startLine?: number, endLine?: number) => {
-		const entry = findFileHandler(name);
-		if (entry && !startLine) {
-			setPreviewFiles(null);
-			setPluginFile({ file: { path, name }, plugin: entry.plugin, declaration: entry.declaration });
-			return;
-		}
+	}, [previewWindows.length, pluginFile]);
+	// 点击文件窗外部（如界面的输入框）时使所有文件窗失焦，不阻断主界面交互
+	useEffect(() => {
+		if (previewWindows.length === 0) return;
+		const onPointerDown = (e: PointerEvent) => {
+			const target = e.target;
+			if (target instanceof Element && target.closest(".fp")) return;
+			setFocusedPreviewId(null);
+		};
+		document.addEventListener("pointerdown", onPointerDown, true);
+		return () => document.removeEventListener("pointerdown", onPointerDown, true);
+	}, [previewWindows.length]);
+	const openSingleOrReuse = useCallback((target: PreviewFile) => {
 		setPluginFile(null);
-		setPreviewFiles([{ path, name, startLine, endLine }]);
-		setPreviewIndex(0);
+		setPreviewWindows((prev) => {
+			const existing = prev.find((w) => w.files.length === 1 && samePreviewPath(w.files[0].path, target.path));
+			if (existing) {
+				const focusSignal = focusSeqRef.current++;
+				setFocusedPreviewId(existing.id);
+				return prev.map((w) => (w.id === existing.id ? { ...w, files: [target], focusSignal } : w));
+			}
+			const id = `fp-${nextPreviewSeqRef.current++}`;
+			const focusSignal = focusSeqRef.current++;
+			setFocusedPreviewId(id);
+			return [...prev, { id, files: [target], activeIndex: 0, cascade: prev.length % 6, focusSignal }];
+		});
 	}, []);
-	const openFileList = useCallback((files: PreviewFile[], initialIndex = 0) => {
-		const list = (Array.isArray(files) ? files : []).filter((f) => f && typeof f.path === "string" && f.path);
-		if (list.length === 0) return;
-		const clamped = Math.min(Math.max(0, initialIndex | 0), list.length - 1);
-		const first = list[clamped] ?? list[0];
-		const entry = first && !first.startLine ? findFileHandler(first.name) : null;
-		if (entry && first) {
-			setPreviewFiles(null);
-			setPluginFile({
-				file: { path: first.path, name: first.name },
-				plugin: entry.plugin,
-				declaration: entry.declaration,
-			});
-			return;
-		}
-		setPluginFile(null);
-		setPreviewFiles(list.map((f) => ({ path: f.path, name: f.name, startLine: f.startLine, endLine: f.endLine })));
-		setPreviewIndex(clamped);
-	}, []);
+	const openFile = useCallback(
+		(path: string, name: string, startLine?: number, endLine?: number) => {
+			const entry = findFileHandler(name);
+			if (entry && !startLine) {
+				setPluginFile({ file: { path, name }, plugin: entry.plugin, declaration: entry.declaration });
+				return;
+			}
+			openSingleOrReuse({ path, name, startLine, endLine });
+		},
+		[openSingleOrReuse],
+	);
+	const openFileList = useCallback(
+		(files: PreviewFile[], initialIndex = 0) => {
+			const list = (Array.isArray(files) ? files : []).filter((f) => f && typeof f.path === "string" && f.path);
+			if (list.length === 0) return;
+			const clamped = Math.min(Math.max(0, initialIndex | 0), list.length - 1);
+			const first = list[clamped] ?? list[0];
+			const entry = first && !first.startLine ? findFileHandler(first.name) : null;
+			if (entry && first) {
+				setPluginFile({
+					file: { path: first.path, name: first.name },
+					plugin: entry.plugin,
+					declaration: entry.declaration,
+				});
+				return;
+			}
+			if (list.length === 1) {
+				openSingleOrReuse({
+					path: list[0].path,
+					name: list[0].name,
+					startLine: list[0].startLine,
+					endLine: list[0].endLine,
+				});
+				return;
+			}
+			setPluginFile(null);
+			const id = `fp-${nextPreviewSeqRef.current++}`;
+			const focusSignal = focusSeqRef.current++;
+			setFocusedPreviewId(id);
+			setPreviewWindows((prev) => [
+				...prev,
+				{
+					id,
+					files: list.map((f) => ({ path: f.path, name: f.name, startLine: f.startLine, endLine: f.endLine })),
+					activeIndex: clamped,
+					cascade: prev.length % 6,
+					focusSignal,
+				},
+			]);
+		},
+		[openSingleOrReuse],
+	);
 	useEffect(() => {
 		registerFilePreviewHost({
 			open: (f) => openFile(f.path, f.name, f.startLine, f.endLine),
@@ -434,6 +547,11 @@ export function useAppHostBridges({
 		previewIndex,
 		setPreviewIndex,
 		previewFile,
+		previewWindows,
+		focusedPreviewId,
+		focusPreviewWindow,
+		selectPreviewWindowFile,
+		closePreviewWindow,
 		pluginFile,
 		setPluginFile,
 		openFile,

@@ -161,7 +161,7 @@ describe("浮层层级的样式契约", () => {
 			},
 			{
 				file: join(SRC_DIR, "components", "FilePreview.tsx"),
-				pattern: /useOverlayZIndex\(\)/,
+				pattern: /useOverlayZIndex(?:Handle)?\(/,
 				why: "文件预览会从工具详情里打开",
 			},
 			{

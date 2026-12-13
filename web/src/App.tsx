@@ -338,6 +338,11 @@ export function App() {
 		previewIndex,
 		setPreviewIndex,
 		previewFile,
+		previewWindows,
+		focusedPreviewId,
+		focusPreviewWindow,
+		selectPreviewWindowFile,
+		closePreviewWindow,
 		pluginFile,
 		setPluginFile,
 		openFile,
@@ -2000,22 +2005,33 @@ export function App() {
 				onOpenGlobalSearch={() => appModalActions.setGlobalSearchOpen(true)}
 				onOpenBgTasks={() => appModalActions.setBgTasksOpen(true)}
 			/>
-			{previewFile && previewFiles && (
+			{previewWindows.length > 0 && (
 				<Suspense fallback={null}>
-					<FilePreview
-						file={previewFile}
-						files={previewFiles}
-						activeIndex={previewIndex}
-						onSelectFile={setPreviewIndex}
-						composerSessionId={chat.state?.sessionId}
-						content={chat.fileContent}
-						onAddLines={(path, name, start, end) => attach(path, name, "lines", false, { start, end })}
-						onAttach={(path, name, mode) => attach(path, name, mode)}
-						onRevealInFiles={handleRevealInFiles}
-						onClose={() => setPreviewFiles(null)}
-						uiFilePreviewToolbar={uiFilePreviewToolbar}
-						onUiAction={onUiAction}
-					/>
+					{previewWindows.map((win) => {
+						const winFile = win.files[win.activeIndex] ?? win.files[0];
+						if (!winFile) return null;
+						return (
+							<FilePreview
+								key={win.id}
+								file={winFile}
+								files={win.files}
+								activeIndex={win.activeIndex}
+								onSelectFile={(idx) => selectPreviewWindowFile(win.id, idx)}
+								focused={focusedPreviewId === win.id}
+								cascadeOffset={win.cascade}
+								focusSignal={win.focusSignal}
+								onFocus={() => focusPreviewWindow(win.id)}
+								composerSessionId={chat.state?.sessionId}
+								content={chat.fileContent}
+								onAddLines={(path, name, start, end) => attach(path, name, "lines", false, { start, end })}
+								onAttach={(path, name, mode) => attach(path, name, mode)}
+								onRevealInFiles={handleRevealInFiles}
+								onClose={() => closePreviewWindow(win.id)}
+								uiFilePreviewToolbar={uiFilePreviewToolbar}
+								onUiAction={onUiAction}
+							/>
+						);
+					})}
 				</Suspense>
 			)}
 			<Suspense fallback={null}>
