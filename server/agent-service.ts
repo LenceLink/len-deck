@@ -17951,13 +17951,20 @@ export class ClientSession {
 		// jobs 是后台任务 WIP 特性新增的字段：测试替身（fakeClientSession）可能没初始化它，
 		// 释放路径必须容忍缺失，别让 dispose 本身炸掉。
 		(this.jobs as unknown as { dispose?: () => void } | undefined)?.dispose?.();
+		const runtimeDisposes: Promise<unknown>[] = [];
 		for (const conv of this.convs.values()) {
 			this.clearConversationToolStates(conv);
 			disposeEvalSession(conv.id);
 			conv.unsubscribe?.();
-			try {
-				await conv.runtime.dispose();
-			} catch {}
+			runtimeDisposes.push(
+				Promise.resolve()
+					.then(() => conv.runtime.dispose())
+					.catch(() => {}),
+			);
+		}
+		// 多对话并发释放 runtime，避免单个慢 runtime 串行拖慢整个关闭/重启（P3-17）。
+		if (runtimeDisposes.length > 0) {
+			await Promise.allSettled(runtimeDisposes);
 		}
 		disposeAllEvalKernels();
 		// dispose 是终态（`disposed = true` 已置位）：此前只遍历不清理，整张 convs 表连同 runtime 引用
