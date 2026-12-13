@@ -24241,6 +24241,15 @@
 	.fp-line.sel .fp-code-text {
 		color: var(--text);
 	}
+	/* 覆盖 github-dark.css 自带的 .hljs 背景色与内边距，避免遮挡行选中高亮 */
+	.fp-code-text.hljs {
+		background: transparent;
+		color: var(--text-dim);
+		padding: 0;
+	}
+	.fp-line.sel .fp-code-text.hljs {
+		color: var(--text);
+	}
 
 	.fp-lines-note {
 		padding: 8px 16px 6px;
@@ -30063,6 +30072,11 @@ td .path-pill {
 	padding: 0 10px 0 2px;
 	font-family: inherit;
 	background: transparent;
+}
+.turn-review-code.hljs {
+	background: transparent;
+	padding: 0 10px 0 2px;
+	color: inherit;
 }
 .turn-review-word-add {
 	background: rgba(63, 185, 80, 0.36);

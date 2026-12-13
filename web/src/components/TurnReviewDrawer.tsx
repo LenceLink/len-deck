@@ -11,6 +11,12 @@ import { getClientId } from "../chat/chat-storage";
 import { appConfirm } from "./AppDialog";
 import { extractFirstChangedLineRange, parseUnifiedPatch, splitDirAndBase } from "./turn-review-diff";
 import {
+	highlightDiffHunkLines,
+	highlightTextToLines,
+	renderHighlightedDiffLine,
+	useCodeHighlighter,
+} from "../code-highlight";
+import {
 	CLOSE_TURN_REVIEW_EVENT,
 	dispatchCloseTurnReview,
 	dispatchOpenTurnReview,
@@ -39,6 +45,7 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 	const [expandedGaps, setExpandedGaps] = useState<Record<string, boolean>>({});
 	const [loadingGaps, setLoadingGaps] = useState<Record<string, boolean>>({});
 	const [fileLinesCache, setFileLinesCache] = useState<Record<string, string[] | null>>({});
+	const hljs = useCodeHighlighter("", open && (turnDiffs?.length ?? 0) > 0);
 
 	const handleToggleGap = async (gapKey: string, filePath: string) => {
 		if (expandedGaps[gapKey]) {
@@ -101,6 +108,10 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 				: count !== null
 					? t("turnReviewExpandUnchanged", { n: count })
 					: t("turnReviewExpandFollowing");
+		const gapHighlighted =
+			isGapExpanded && slice && slice.length > 0 && hljs
+				? highlightTextToLines(hljs, slice.join("\n"), filePath, slice.length)
+				: null;
 		return (
 			<>
 				<button
@@ -118,7 +129,9 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 								<span className="turn-review-ln">{oldStart + idx}</span>
 								<span className="turn-review-ln">{newStart + idx}</span>
 								<span className="turn-review-sign"> </span>
-								<code className="turn-review-code">{text}</code>
+								<code className={gapHighlighted ? "turn-review-code hljs" : "turn-review-code"}>
+									{gapHighlighted ? gapHighlighted[idx] : text}
+								</code>
 							</div>
 						))
 					) : (
@@ -386,6 +399,7 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 												<>
 													{hunks.map((hunk, hi) => {
 														const gapCount = typeof hunk.gapBefore === "number" ? hunk.gapBefore : 0;
+														const highlighted = hljs ? highlightDiffHunkLines(hljs, file.path, hunk.lines) : null;
 														return (
 															<div key={hi} className="turn-review-hunk">
 																{gapCount > 0 &&
@@ -403,18 +417,16 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 																		<span className="turn-review-sign">
 																			{ln.type === "add" ? "+" : ln.type === "del" ? "-" : " "}
 																		</span>
-																		<code className="turn-review-code">
-																			{ln.inlineParts
-																				? ln.inlineParts.map((part, pi) =>
-																						part.changed ? (
-																							<mark key={pi} className={`turn-review-word-${ln.type}`}>
-																								{part.text}
-																							</mark>
-																						) : (
-																							<span key={pi}>{part.text}</span>
-																						),
-																					)
-																				: ln.text}
+																		<code className={highlighted ? "turn-review-code hljs" : "turn-review-code"}>
+																			{renderHighlightedDiffLine(
+																				highlighted?.[li],
+																				ln.text,
+																				ln.inlineParts?.map((part) => ({
+																					text: part.text,
+																					changed: part.changed,
+																					markClassName: `turn-review-word-${ln.type}`,
+																				})),
+																			)}
 																		</code>
 																	</div>
 																))}

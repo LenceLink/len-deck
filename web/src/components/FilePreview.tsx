@@ -35,6 +35,13 @@ import { downloadUrl } from "../download";
 import { useCopyFeedback } from "../use-copy-feedback";
 import { ImageLightbox } from "./ImageLightbox";
 import { samePreviewPath, toPreviewWirePath } from "../file-preview-path";
+import {
+	canHighlightText,
+	getCachedHighlighter,
+	highlightTextToLines,
+	inferHighlightLanguage,
+	loadHighlighter,
+} from "../code-highlight";
 
 const MAX_PREVIEW_LINES = 10000;
 const LS_PREVIEW_TOC = "pi-web-ui:preview-toc";
@@ -96,6 +103,7 @@ export function FilePreview({
 	const [wrap, setWrap] = useState(true);
 	const [fullscreen, setFullscreen] = useState(false);
 	const [zoom, setZoom] = useState(100);
+	const [highlighterReady, setHighlighterReady] = useState(() => Boolean(getCachedHighlighter()));
 	const anchorRef = useRef(0);
 	const draggingRef = useRef(false);
 	const codeContainerRef = useRef<HTMLDivElement | null>(null);
@@ -203,6 +211,28 @@ export function FilePreview({
 
 	const lineCount = loaded?.lines ?? 0;
 	const truncatedLines = lineCount > MAX_PREVIEW_LINES;
+
+	// 按需异步加载 highlight.js/lib/common，仅对受支持且未超阈值的文本文件触发
+	useEffect(() => {
+		if (highlighterReady || !loaded || loaded.binary || lines.length === 0) return;
+		if (!inferHighlightLanguage(file.name) || !canHighlightText(loaded.text, lines.length)) return;
+		let cancelled = false;
+		loadHighlighter()
+			.then(() => {
+				if (!cancelled) setHighlighterReady(true);
+			})
+			.catch(() => {});
+		return () => {
+			cancelled = true;
+		};
+	}, [highlighterReady, loaded, lines.length, file.name]);
+
+	const highlightedLines = useMemo(() => {
+		if (!loaded || loaded.binary || lines.length === 0 || !highlighterReady) return null;
+		const hljs = getCachedHighlighter();
+		if (!hljs) return null;
+		return highlightTextToLines(hljs, loaded.text, file.name, lines.length);
+	}, [loaded, lines.length, highlighterReady, file.name]);
 
 	// 当外部携带 startLine / endLine 打开预览时，自动高亮并滚动到对应读取位置
 	useEffect(() => {
@@ -784,7 +814,9 @@ export function FilePreview({
 									}}
 								>
 									<span className="fp-num">{n}</span>
-									<span className="fp-code-text">{text}</span>
+									<span className={highlightedLines ? "fp-code-text hljs" : "fp-code-text"}>
+										{highlightedLines ? highlightedLines[i] : text}
+									</span>
 								</div>
 							);
 						})}

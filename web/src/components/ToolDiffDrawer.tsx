@@ -7,6 +7,7 @@ import { isFilePreviewOpen, openFilePreview } from "../file-preview-bridge";
 import { useI18n } from "../i18n";
 import { useOverlayZIndex } from "../overlay-stack";
 import { getClientId } from "../chat/chat-storage";
+import { highlightDiffHunkLines, renderHighlightedDiffLine, useCodeHighlighter } from "../code-highlight";
 import {
 	CLOSE_TOOL_DIFF_EVENT,
 	dispatchCloseToolDiff,
@@ -130,6 +131,7 @@ export function ToolDiffDrawer() {
 	const [data, setData] = useState<FileDiffData | null>(null);
 	const drawerZIndex = useOverlayZIndex(data !== null);
 	const [resolvedStartLine, setResolvedStartLine] = useState<number | null>(null);
+	const hljs = useCodeHighlighter(data?.filePath || "", Boolean(data));
 
 	useEffect(() => {
 		const onOpen = (ev: Event) => {
@@ -143,6 +145,7 @@ export function ToolDiffDrawer() {
 		};
 		window.addEventListener(OPEN_TOOL_DIFF_EVENT, onOpen);
 		window.addEventListener(CLOSE_TOOL_DIFF_EVENT, onClose);
+
 		return () => {
 			window.removeEventListener(OPEN_TOOL_DIFF_EVENT, onOpen);
 			window.removeEventListener(CLOSE_TOOL_DIFF_EVENT, onClose);
@@ -158,6 +161,7 @@ export function ToolDiffDrawer() {
 			}
 		};
 		window.addEventListener("keydown", onKey);
+
 		return () => window.removeEventListener("keydown", onKey);
 	}, [data]);
 
@@ -184,6 +188,7 @@ export function ToolDiffDrawer() {
 				if (start != null) setResolvedStartLine(start);
 			})
 			.catch(() => {});
+
 		return () => {
 			cancelled = true;
 		};
@@ -276,32 +281,33 @@ export function ToolDiffDrawer() {
 							{hunks.length === 0 ? (
 								<div className="turn-review-diff-raw">{t("toolDiffNoTextDiff")}</div>
 							) : (
-								hunks.map((hunk, hi) => (
-									<div key={hi} className="turn-review-hunk">
-										{hunk.lines.map((ln, li) => (
-											<div key={li} className={`turn-review-line line-${ln.type}`}>
-												<span className="turn-review-ln">{ln.oldNum ?? ""}</span>
-												<span className="turn-review-ln">{ln.newNum ?? ""}</span>
-												<span className="turn-review-sign">
-													{ln.type === "add" ? "+" : ln.type === "del" ? "-" : " "}
-												</span>
-												<code className="turn-review-code">
-													{ln.tokens && ln.tokens.length > 0
-														? ln.tokens.map((part, pi) =>
-																part.type !== "same" ? (
-																	<mark key={pi} className={`turn-review-word-${part.type}`}>
-																		{part.text}
-																	</mark>
-																) : (
-																	<span key={pi}>{part.text}</span>
-																),
-															)
-														: ln.text}
-												</code>
-											</div>
-										))}
-									</div>
-								))
+								hunks.map((hunk, hi) => {
+									const highlighted = hljs ? highlightDiffHunkLines(hljs, filePath, hunk.lines) : null;
+									return (
+										<div key={hi} className="turn-review-hunk">
+											{hunk.lines.map((ln, li) => (
+												<div key={li} className={`turn-review-line line-${ln.type}`}>
+													<span className="turn-review-ln">{ln.oldNum ?? ""}</span>
+													<span className="turn-review-ln">{ln.newNum ?? ""}</span>
+													<span className="turn-review-sign">
+														{ln.type === "add" ? "+" : ln.type === "del" ? "-" : " "}
+													</span>
+													<code className={highlighted ? "turn-review-code hljs" : "turn-review-code"}>
+														{renderHighlightedDiffLine(
+															highlighted?.[li],
+															ln.text,
+															ln.tokens?.map((part) => ({
+																text: part.text,
+																changed: part.type !== "same",
+																markClassName: `turn-review-word-${part.type}`,
+															})),
+														)}
+													</code>
+												</div>
+											))}
+										</div>
+									);
+								})
 							)}
 						</div>
 					</div>
