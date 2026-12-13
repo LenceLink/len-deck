@@ -382,6 +382,18 @@ export function App() {
 		},
 		[setDrawer, attach],
 	);
+	const [revealFileRequest, setRevealFileRequest] = useState<{ path: string; seq: number } | null>(null);
+	const handleRevealInFiles = useCallback(
+		(path: string) => {
+			if (!path) return;
+			setPreviewFiles(null);
+			setView("chat");
+			if (isMobile) setDrawer("right");
+			else setRightCollapsed(false);
+			setRevealFileRequest((prev) => ({ path, seq: (prev?.seq ?? 0) + 1 }));
+		},
+		[isMobile, setDrawer, setPreviewFiles, setRightCollapsed, setView],
+	);
 	const [cachedNativeClis, setCachedNativeClis] = useState<
 		Record<string, { nativeCli: NativeCliConversation; cwd: string }>
 	>({});
@@ -1882,6 +1894,7 @@ export function App() {
 									widgets={chat.widgets}
 									onAttach={handleRightPanelAttach}
 									onPreview={openFile}
+									revealRequest={revealFileRequest}
 									onNotice={pushNotice}
 									uiRightPanelTabs={uiSlots["rightpanel.tabs"]}
 									uiContextFile={uiSlots["contextmenu.file"]}
@@ -1993,6 +2006,7 @@ export function App() {
 						content={chat.fileContent}
 						onAddLines={(path, name, start, end) => attach(path, name, "lines", false, { start, end })}
 						onAttach={(path, name, mode) => attach(path, name, mode)}
+						onRevealInFiles={handleRevealInFiles}
 						onClose={() => setPreviewFiles(null)}
 						uiFilePreviewToolbar={uiFilePreviewToolbar}
 						onUiAction={onUiAction}

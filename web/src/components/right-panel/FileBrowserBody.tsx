@@ -34,6 +34,7 @@ export function FileBrowserBody({
 	setRenamingPath,
 	submitRename,
 	copiedKey,
+	highlightedPath,
 	openDir,
 	onPreview,
 	openFileMenu,
@@ -72,6 +73,7 @@ export function FileBrowserBody({
 	setRenamingPath: Dispatch<SetStateAction<string | null>>;
 	submitRename: () => void;
 	copiedKey: string | null;
+	highlightedPath?: string | null;
 	openDir: (path: string) => void;
 	onPreview: (path: string, name: string) => void;
 	openFileMenu: (e: MouseEvent, target: FileMenuCtx["target"]) => void;
@@ -196,7 +198,9 @@ export function FileBrowserBody({
 							e.type === "dir" ? (
 								<div
 									key={e.path}
-									className={`file-item dir${clipboard?.cut && clipboard.src === e.path ? " cut" : ""}`}
+									className={`file-item dir${clipboard?.cut && clipboard.src === e.path ? " cut" : ""}${
+										highlightedPath === e.path ? " reveal-highlight" : ""
+									}`}
 									data-type="dir"
 									data-path={e.path}
 									onClick={(ev) => {
@@ -261,7 +265,9 @@ export function FileBrowserBody({
 							) : (
 								<div
 									key={e.path}
-									className={`file-item file${clipboard?.cut && clipboard.src === e.path ? " cut" : ""}`}
+									className={`file-item file${clipboard?.cut && clipboard.src === e.path ? " cut" : ""}${
+										highlightedPath === e.path ? " reveal-highlight" : ""
+									}`}
 									data-type="file"
 									data-path={e.path}
 									onClick={(ev) => {

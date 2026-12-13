@@ -39,6 +39,7 @@ import {
 } from "./right-panel/right-panel-utils";
 import { FilesToolbar } from "./right-panel/FilesToolbar";
 import { FileBrowserBody } from "./right-panel/FileBrowserBody";
+import { findRevealEntryPath, resolveRevealTarget, type RevealTarget } from "./right-panel/file-reveal";
 
 interface RightPanelProps {
 	desktopVisible?: boolean;
@@ -51,6 +52,8 @@ interface RightPanelProps {
 	fileSearch?: { reqId: number; ok: boolean; results: FileSearchResult[]; truncated?: boolean } | null;
 	onAttach: (path: string, name: string, mode: AttachMode, isDir?: boolean) => void;
 	onPreview: (path: string, name: string) => void;
+	/** 从文件预览跳转并在右侧文件列表中定位高亮目标文件 */
+	revealRequest?: { path: string; seq: number } | null;
 	onNotice: (level: "info" | "warning" | "error", text: string) => void;
 	collapsible?: boolean;
 	onToggleCollapse?: () => void;
@@ -77,6 +80,7 @@ export const RightPanel = memo(function RightPanel({
 	panelSend,
 	onAttach,
 	onPreview,
+	revealRequest,
 	onNotice,
 	collapsible,
 	onToggleCollapse,
@@ -881,6 +885,96 @@ export const RightPanel = memo(function RightPanel({
 		request("", { silent: isInitialMount });
 	}, [cwd, request]);
 
+	const [highlightedPath, setHighlightedPath] = useState<string | null>(null);
+	const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const highlightRafRef = useRef<number | null>(null);
+	const lastRevealSeqRef = useRef<number>(0);
+	const pendingRevealRef = useRef<(RevealTarget & { seq: number }) | null>(null);
+
+	useEffect(() => {
+		return () => {
+			if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+			if (highlightRafRef.current != null) cancelAnimationFrame(highlightRafRef.current);
+		};
+	}, []);
+
+	/** 将目标条目滚动到文件列表可视区域中部并触发短暂高亮 */
+	const highlightAndScrollTo = useCallback((entryPath: string) => {
+		if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+		if (highlightRafRef.current != null) cancelAnimationFrame(highlightRafRef.current);
+		// 先清空再在下一帧赋值，确保连续定位同一文件时能重新播放高亮动画
+		setHighlightedPath(null);
+		highlightRafRef.current = requestAnimationFrame(() => {
+			highlightRafRef.current = null;
+			setHighlightedPath(entryPath);
+			const container = bodyRef.current;
+			const row = container?.querySelector<HTMLElement>(`.file-item[data-path="${CSS.escape(entryPath)}"]`);
+			if (container && row) {
+				const containerRect = container.getBoundingClientRect();
+				const rowRect = row.getBoundingClientRect();
+				const nextTop = Math.max(
+					0,
+					container.scrollTop + rowRect.top - containerRect.top - (container.clientHeight - rowRect.height) / 2,
+				);
+				container.scrollTop = nextTop;
+				bodyScrollRef.current = nextTop;
+			}
+			highlightTimerRef.current = setTimeout(() => {
+				highlightTimerRef.current = null;
+				setHighlightedPath(null);
+			}, 2200);
+		});
+	}, []);
+
+	// 响应预览窗「在文件列表中定位」请求（写在 cwd effect 之后，确保首次挂载时不被初始 request("") 覆盖）
+	useEffect(() => {
+		if (!revealRequest || revealRequest.seq === lastRevealSeqRef.current) return;
+		lastRevealSeqRef.current = revealRequest.seq;
+		const target = resolveRevealTarget(revealRequest.path, cwd);
+		if (!target) return;
+		window.dispatchEvent(new CustomEvent("pi:select-slot-tab", { detail: { group: "rightpanel", id: FILES_TAB_ID } }));
+		setFileFilter("");
+		setPathSearching(false);
+		if (target.isHidden) setShowHiddenFiles(true);
+		pendingRevealRef.current = { ...target, seq: revealRequest.seq };
+		if (files && files.path === target.dirPath && currentPath === target.dirPath && !loading) {
+			const visible = visibleTreeEntries(files.entries, target.isHidden ? true : showHiddenFiles);
+			const matched = findRevealEntryPath(visible, target);
+			pendingRevealRef.current = null;
+			if (matched) {
+				highlightAndScrollTo(matched);
+			} else {
+				onNotice(
+					"info",
+					files.truncated
+						? t("revealFileTruncated", { name: target.baseName })
+						: t("revealFileNotFound", { name: target.baseName }),
+				);
+			}
+			return;
+		}
+		request(target.dirPath);
+	}, [revealRequest, cwd, files, currentPath, loading, showHiddenFiles, highlightAndScrollTo, onNotice, request, t]);
+
+	// 目标目录列表返回后完成滚动定位与高亮
+	useEffect(() => {
+		const pending = pendingRevealRef.current;
+		if (!pending || loading || !files || files.path !== pending.dirPath || currentPath !== pending.dirPath) return;
+		pendingRevealRef.current = null;
+		const visible = visibleTreeEntries(files.entries, pending.isHidden ? true : showHiddenFiles);
+		const matched = findRevealEntryPath(visible, pending);
+		if (matched) {
+			highlightAndScrollTo(matched);
+		} else {
+			onNotice(
+				"info",
+				files.truncated
+					? t("revealFileTruncated", { name: pending.baseName })
+					: t("revealFileNotFound", { name: pending.baseName }),
+			);
+		}
+	}, [files, loading, currentPath, showHiddenFiles, highlightAndScrollTo, onNotice, t]);
+
 	// 自动轮询：定时器只装一次，最新的 `request` / `currentPath` 从 ref 读，
 	// 无关状态（流式快照、搜索、选中行…）变化不再重置 10s 周期、也不再顺带多打一次请求。
 	const pollRef = useRef({ request, path: currentPath });
@@ -1085,6 +1179,7 @@ export const RightPanel = memo(function RightPanel({
 														setRenamingPath={setRenamingPath}
 														submitRename={submitRename}
 														copiedKey={copiedKey}
+														highlightedPath={highlightedPath}
 														openDir={openDir}
 														onPreview={onPreview}
 														openFileMenu={openFileMenu}

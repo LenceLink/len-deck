@@ -5,6 +5,7 @@ import {
 	FiCheck,
 	FiCode,
 	FiCornerDownLeft,
+	FiCrosshair,
 	FiDownload,
 	FiEdit3,
 	FiExternalLink,
@@ -54,6 +55,7 @@ interface FilePreviewProps {
 	content: FileContent | null;
 	onAddLines: (path: string, name: string, start: number, end: number) => void;
 	onAttach: (path: string, name: string, mode: "reference") => void;
+	onRevealInFiles?: (path: string) => void;
 	onClose: () => void;
 	uiFilePreviewToolbar?: UiSlotEntry[];
 	onUiAction?: (item: UiSlotEntry, value?: string) => void;
@@ -73,6 +75,7 @@ export function FilePreview({
 	content,
 	onAddLines,
 	onAttach,
+	onRevealInFiles,
 	onClose,
 	uiFilePreviewToolbar,
 	onUiAction,
@@ -312,6 +315,14 @@ export function FilePreview({
 		onClose();
 	};
 
+	const handleRevealInFiles = async () => {
+		if (!onRevealInFiles) return;
+		if (editing && draft !== (loaded?.text ?? "") && !(await appConfirm(t("discardFileChanges"), { danger: true }))) {
+			return;
+		}
+		onRevealInFiles(file.path);
+	};
+
 	const setZoomLevel = (next: number) => {
 		setZoom(Math.min(200, Math.max(50, next)));
 	};
@@ -501,6 +512,17 @@ export function FilePreview({
 				<FiDownload />
 			</a>
 		),
+		"host:fp-reveal": onRevealInFiles ? (
+			<button
+				type="button"
+				className="fp-attach reveal"
+				data-tip={t("revealInFiles")}
+				aria-label={t("revealInFiles")}
+				onClick={() => void handleRevealInFiles()}
+			>
+				<FiCrosshair />
+			</button>
+		) : null,
 		"host:fp-ref": (
 			<button
 				type="button"
@@ -534,6 +556,7 @@ export function FilePreview({
 					"host:fp-wrap",
 					"host:fp-zoom",
 					"host:fp-download",
+					"host:fp-reveal",
 					"host:fp-ref",
 					"host:fp-full",
 				].map((id) => ({ id, source: "host" }) as UiSlotEntry)

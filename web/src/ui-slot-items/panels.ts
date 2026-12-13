@@ -199,6 +199,14 @@ export const BUILTIN_UI_ITEMS_PANELS: BuiltinUiItem[] = [
 		order: 60,
 	},
 	{
+		id: "host:fp-reveal",
+		slot: "file.preview.toolbar",
+		labelKey: "revealInFiles",
+		icon: "target",
+		kind: "action",
+		order: 65,
+	},
+	{
 		id: "host:fp-ref",
 		slot: "file.preview.toolbar",
 		labelKey: "referenceTip",
