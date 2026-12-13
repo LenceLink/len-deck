@@ -118,7 +118,7 @@ export function ModelCandidatePickerModal({
 										type="checkbox"
 										className="candidate-checkbox"
 										checked={isSelected}
-										onChange={() => {}}
+										onChange={() => toggleSelect(c.id)}
 										onClick={(e) => e.stopPropagation()}
 									/>
 									<div className="candidate-id-info">

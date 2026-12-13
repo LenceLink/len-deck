@@ -115,9 +115,7 @@ export function PlanBoard({ plan, hidePlanModeActions = false }: PlanBoardProps)
 	const saveEdit = (stepId: string) => {
 		const trimmedTitle = editTitle.trim();
 		if (!trimmedTitle) return;
-		const patch: Partial<PlanStep> = { title: trimmedTitle };
-		if (editDesc.trim()) patch.description = editDesc.trim();
-		else patch.description = undefined;
+		const patch: Partial<PlanStep> = { title: trimmedTitle, description: editDesc.trim() };
 		appSend({ type: "plan_step_update", stepId, patch });
 		setEditingId(null);
 	};

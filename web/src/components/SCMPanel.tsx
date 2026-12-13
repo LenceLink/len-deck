@@ -394,6 +394,12 @@ export function ScmPanel({
 		[sendScm],
 	);
 
+	// 断线或切换工作目录时清理悬挂的 diff/commit loading，避免永久转圈
+	useEffect(() => {
+		setDiffLoading(false);
+		setCommitLoading(false);
+	}, [chat.state?.cwd, chat.status]);
+
 	const runGitCommand = useCallback(
 		(title: string, command: string) => {
 			if (!chat.ready) return;

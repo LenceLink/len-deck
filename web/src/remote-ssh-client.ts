@@ -75,10 +75,27 @@ export function requestRemoteProbe(
 }> {
 	const reqId = `probe_${Date.now()}_${nextReqId++}`;
 	return new Promise((resolve) => {
+		let settled = false;
+		const finish = (result: {
+			ok: boolean;
+			connectionId?: string;
+			error?: string;
+			system?: RemoteSshSystemInfo;
+			tools?: RemoteSshToolsInfo;
+			packageManager?: string;
+			suggestedInstall?: string[];
+			hostTrust?: RemoteSshHostTrustOffer;
+			profileSaveError?: string;
+		}) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			cleanup();
+			resolve(result);
+		};
 		const cleanup = subscribeRemoteSsh((msg) => {
 			if (msg.type === "remote_ssh_probe_result" && msg.reqId === reqId) {
-				cleanup();
-				resolve({
+				finish({
 					ok: msg.ok,
 					connectionId: msg.connectionId,
 					error: msg.error,
@@ -91,6 +108,9 @@ export function requestRemoteProbe(
 				});
 			}
 		});
+		const timer = setTimeout(() => {
+			finish({ ok: false, error: t("remoteSshSocketDownRetry") });
+		}, 30_000);
 
 		const sent = appSend({
 			type: "remote_ssh_probe",
@@ -99,8 +119,7 @@ export function requestRemoteProbe(
 		});
 
 		if (!sent) {
-			cleanup();
-			resolve({ ok: false, error: t("remoteSshSocketDownRetry") });
+			finish({ ok: false, error: t("remoteSshSocketDownRetry") });
 		}
 	});
 }

@@ -1215,11 +1215,13 @@ export const LeftPanel = memo(function LeftPanel({
 			const onUp = () => {
 				window.removeEventListener("pointermove", onMove);
 				window.removeEventListener("pointerup", onUp);
+				window.removeEventListener("pointercancel", onUp);
 				target.classList.remove("dragging");
 				document.body.classList.remove("lp-resizing");
 			};
 			window.addEventListener("pointermove", onMove);
 			window.addEventListener("pointerup", onUp);
+			window.addEventListener("pointercancel", onUp);
 		},
 		[weights, flexKeys, collapsedOf],
 	);

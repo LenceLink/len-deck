@@ -240,14 +240,20 @@ export function PresetShareModal({
 		requestLocks.current.add("import");
 		setImporting(true);
 		setPending({ source: src, json });
-		appSend({ type: "preset_import", json, dryRun: true, requestId: request("import", reqId(src)) });
+		if (!appSend({ type: "preset_import", json, dryRun: true, requestId: request("import", reqId(src)) })) {
+			requestLocks.current.delete("import");
+			setImporting(false);
+		}
 	};
 	const previewUrl = (target: string, src: ImportSource = "url") => {
 		if (!target.trim() || requestLocks.current.has("import")) return;
 		requestLocks.current.add("import");
 		setImporting(true);
 		setPending({ source: src, url: target });
-		appSend({ type: "preset_import_url", url: target, dryRun: true, requestId: request("import", reqId(src)) });
+		if (!appSend({ type: "preset_import_url", url: target, dryRun: true, requestId: request("import", reqId(src)) })) {
+			requestLocks.current.delete("import");
+			setImporting(false);
+		}
 	};
 
 	const confirmImport = () => {
@@ -261,8 +267,15 @@ export function PresetShareModal({
 			fields: [...chosen],
 			requestId: request("import", reqId(pending.source)),
 		};
-		if (pending.url) appSend({ type: "preset_import_url", url: pending.url, ...base });
-		else if (pending.json) appSend({ type: "preset_import", json: pending.json, ...base });
+		const sent = pending.url
+			? appSend({ type: "preset_import_url", url: pending.url, ...base })
+			: pending.json
+				? appSend({ type: "preset_import", json: pending.json, ...base })
+				: false;
+		if (!sent) {
+			requestLocks.current.delete("import");
+			setImporting(false);
+		}
 	};
 
 	const pickFile = (file: File | undefined) => {

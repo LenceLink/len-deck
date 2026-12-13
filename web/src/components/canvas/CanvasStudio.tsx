@@ -432,7 +432,11 @@ export function CanvasStudio({
 		const dirty = draftState.current.dirty(current);
 		unsavedRef.current = dirty;
 		setHasUnsavedChanges(dirty);
-		if (dirty && !draftState.current.retain(current)) setSaveNotice(draftState.current.error);
+		if (!dirty) return;
+		const timer = setTimeout(() => {
+			if (!draftState.current.retain(current)) setSaveNotice(draftState.current.error);
+		}, 300);
+		return () => clearTimeout(timer);
 	}, [graph, viewport]);
 	useEffect(() => {
 		if (

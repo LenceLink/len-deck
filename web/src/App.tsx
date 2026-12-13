@@ -195,6 +195,7 @@ function ResizeHandle({ side, width, onResize }: { side: PanelSide; width: numbe
 			const up = () => {
 				window.removeEventListener("pointermove", move);
 				window.removeEventListener("pointerup", up);
+				window.removeEventListener("pointercancel", up);
 				document.body.classList.remove("panel-resizing");
 				try {
 					localStorage.setItem(panelWidthKey(side), String(last));
@@ -202,6 +203,7 @@ function ResizeHandle({ side, width, onResize }: { side: PanelSide; width: numbe
 			};
 			window.addEventListener("pointermove", move);
 			window.addEventListener("pointerup", up);
+			window.addEventListener("pointercancel", up);
 			document.body.classList.add("panel-resizing");
 		},
 		[side, width, onResize],

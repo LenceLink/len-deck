@@ -364,6 +364,10 @@ export function TermXterm({
 		return () => {
 			onReadyRef.current?.(null);
 			stopMomentum();
+			if (longPressTimer) {
+				clearTimeout(longPressTimer);
+				longPressTimer = null;
+			}
 			cancelAnimationFrame(raf);
 			onData.dispose();
 			termEl?.removeEventListener("touchstart", onTouchStart);
