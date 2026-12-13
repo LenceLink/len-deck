@@ -17177,6 +17177,7 @@
 
 		padding: var(--composer-pad-top) var(--chat-inset) 14px;
 		position: relative;
+		background: var(--bg);
 	}
 
 	.queue-hint {
