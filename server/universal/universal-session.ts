@@ -5489,44 +5489,73 @@ export class UniversalSession implements DispatchSession {
 		// ConversationSummary 是单源协议；会话身份（sessionId=会话 id）必须带上，
 		// 否则客户端无法把「运行中对话」和「历史会话」认成同一条，左栏会重复一遍。
 		// rowKind：universal 底座的会话全部已落盘（sessions 里都有一条），所以只有需要自占一行的
-		// （流式 / 子代理 / 固定 / 临时 / 有子代理的父节点）标 open，其余交给历史行代表。
+		// （流式 / 活跃子代理 / 固定 / 临时 / 有活跃子代理的父节点）标 open，其余交给历史行代表。
+		// 已结束的历史子代理已通过 sendSessionList 挂载到父历史行的 subagents 字段，不再强行把父节点拖成 open。
+		const isSubagentOpen = (c: UniversalConversation): boolean => {
+			if (!c.isSubagent) return false;
+			if (this.isConvStreaming(c.id) || c.subagentStreaming) return true;
+			if (this.getFollowUpQueue(c.id).length > 0) return true;
+			if (c.pinned || c.isEphemeral || c.id === this.activeConvId) return true;
+			return false;
+		};
 		const subagentParentIds = new Set(
-			allList.map((c) => resolveParentId(c.subagentParentId)).filter((id): id is string => Boolean(id)),
+			allList
+				.filter((c) => isSubagentOpen(c))
+				.map((c) => resolveParentId(c.subagentParentId))
+				.filter((id): id is string => Boolean(id)),
 		);
-		const convs: ConversationSummary[] = allList.map((c) => {
-			const resolvedParentId = resolveParentId(c.subagentParentId);
+		const openParentIds = new Set<string>();
+		for (const c of allList) {
+			if (c.isSubagent) continue;
 			const streaming = Boolean(this.isConvStreaming(c.id) || c.subagentStreaming);
-			// 排队续跑（followUp）还没开跑时也必须算「未完成」：否则客户端会把上一轮结束当成
-			// 真正完成（提前响铃 / 标未读），而续跑轮结束时又没有任何状态边沿。
 			const completionPending = this.getFollowUpQueue(c.id).length > 0;
-			return {
-				id: c.id,
-				title: c.title,
-				cwd: this.cwd,
-				messageCount: c.messageCount ?? c.messages.length,
-				isStreaming: streaming,
-				completionPending,
-				isSubagent: Boolean(c.isSubagent),
-				pinned: Boolean(c.pinned),
-				sessionId: c.id,
-				createdAt: c.createdAt,
-				modified: c.updatedAt,
-				rowKind: conversationRowKind({
+			if (streaming || completionPending || c.pinned || c.isEphemeral || subagentParentIds.has(c.id)) {
+				openParentIds.add(c.id);
+			}
+		}
+		const convs: ConversationSummary[] = allList
+			.filter((c) => {
+				if (!c.isSubagent) return true;
+				if (isSubagentOpen(c)) return true;
+				// 父会话本身仍处于 open（如流式/固定/有其他活跃子代理）时，保留其已结束子代理以便同树展示；
+				// 父会话已退回历史行时，整棵子树交由 sessions.subagents 展示。
+				const pid = resolveParentId(c.subagentParentId);
+				return Boolean(pid && openParentIds.has(pid));
+			})
+			.map((c) => {
+				const resolvedParentId = resolveParentId(c.subagentParentId);
+				const streaming = Boolean(this.isConvStreaming(c.id) || c.subagentStreaming);
+				// 排队续跑（followUp）还没开跑时也必须算「未完成」：否则客户端会把上一轮结束当成
+				// 真正完成（提前响铃 / 标未读），而续跑轮结束时又没有任何状态边沿。
+				const completionPending = this.getFollowUpQueue(c.id).length > 0;
+				return {
+					id: c.id,
+					title: c.title,
+					cwd: this.cwd,
+					messageCount: c.messageCount ?? c.messages.length,
 					isStreaming: streaming,
 					completionPending,
-					isSubagent: c.isSubagent,
-					parentId: resolvedParentId,
-					pinned: c.pinned,
-					isEphemeral: c.isEphemeral,
-					hasHistoryRow: true,
-					forceOpen: subagentParentIds.has(c.id),
-				}),
-				...(c.isEphemeral ? { isEphemeral: true as const } : {}),
-				...(resolvedParentId ? { parentId: resolvedParentId } : {}),
-				...(c.subagentType ? { agentPreset: c.subagentType } : {}),
-				...(c.subagentError ? { error: c.subagentError } : {}),
-			};
-		});
+					isSubagent: Boolean(c.isSubagent),
+					pinned: Boolean(c.pinned),
+					sessionId: c.id,
+					createdAt: c.createdAt,
+					modified: c.updatedAt,
+					rowKind: conversationRowKind({
+						isStreaming: streaming,
+						completionPending,
+						isSubagent: c.isSubagent,
+						parentId: resolvedParentId,
+						pinned: c.pinned,
+						isEphemeral: c.isEphemeral,
+						hasHistoryRow: true,
+						forceOpen: subagentParentIds.has(c.id),
+					}),
+					...(c.isEphemeral ? { isEphemeral: true as const } : {}),
+					...(resolvedParentId ? { parentId: resolvedParentId } : {}),
+					...(c.subagentType ? { agentPreset: c.subagentType } : {}),
+					...(c.subagentError ? { error: c.subagentError } : {}),
+				};
+			});
 
 		// 补充其他目录正在后台运行的任务（本连接 bgTurns + 同引擎其他连接运行中任务），
 		// 切到别的目录后左栏仍能在原项目下显示运行中徽章和旋转图标。

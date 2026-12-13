@@ -255,4 +255,47 @@ describe("通用底座（Universal Base）子代理（Subagent）体系单测", 
 		expect(targetSummary.parentId).toBe(parentId);
 		expect(targetSummary.sessionId).toBe(convId);
 	});
+
+	it("13. 已结束历史子代理不强行将父会话标为 open，而是退回历史会话并挂载到 sessions.subagents", async () => {
+		const parentConv: UniversalConversation = {
+			id: "uconv-history-parent",
+			title: "已结束的父会话",
+			createdAt: 1000,
+			updatedAt: 2000,
+			messages: [{ id: "m-1", role: "user", content: [{ type: "text", text: "你能启用子代理吗" }] }],
+		};
+		const finishedChild: UniversalConversation = {
+			id: "subconv-finished-child",
+			title: "已结束子代理",
+			createdAt: 1100,
+			updatedAt: 1900,
+			isSubagent: true,
+			subagentParentId: parentConv.id,
+			subagentType: "explore",
+			subagentStreaming: false,
+			messages: [{ id: "m-2", role: "user", content: [{ type: "text", text: "子代理任务" }] }],
+		};
+		store.queueWrite(tempDir, parentConv);
+		store.queueWrite(tempDir, finishedChild);
+		await store.flush();
+
+		outbox.length = 0;
+		await session.refreshSessions();
+
+		const convMsg = outbox.find((m) => m.type === "conversations") as any;
+		const sessionsMsg = outbox.find((m) => m.type === "sessions") as any;
+		expect(convMsg).toBeDefined();
+		expect(sessionsMsg).toBeDefined();
+
+		const parentSummary = convMsg.conversations.find((c: ConversationSummary) => c.id === parentConv.id);
+		const childSummary = convMsg.conversations.find((c: ConversationSummary) => c.id === finishedChild.id);
+		expect(parentSummary).toBeDefined();
+		expect(parentSummary.rowKind).toBe("history");
+		expect(childSummary).toBeUndefined();
+
+		const historyRow = sessionsMsg.sessions.find((s: any) => s.id === parentConv.id || s.sessionId === parentConv.id);
+		expect(historyRow).toBeDefined();
+		expect(historyRow.subagents).toHaveLength(1);
+		expect(historyRow.subagents[0].id).toBe(finishedChild.id);
+	});
 });
