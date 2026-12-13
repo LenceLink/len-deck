@@ -10726,6 +10726,11 @@
 		color: var(--text-faint);
 	}
 
+	.msg-assistant .msg-role,
+	.work-cluster-meta .msg-role {
+		text-transform: none;
+	}
+
 	.msg-model {
 		font-size: calc(11px * var(--ui-font-scale, 1));
 		color: var(--accent);

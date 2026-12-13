@@ -1007,7 +1007,7 @@
 	"fileNotExpanded": "Large file ({size}) — content not expanded, the agent will read it as needed",
 	"fileRefNotExpanded": "Reference only — content not expanded, the agent will read it as needed",
 	"role.user": "You",
-	"role.assistant": "pi",
+	"role.assistant": "Len",
 	"role.tool": "Tool",
 	"role.bash": "Terminal",
 	"role.page": "Web page",

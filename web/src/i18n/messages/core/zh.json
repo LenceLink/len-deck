@@ -1007,7 +1007,7 @@
 	"fileNotExpanded": "文件较大（{size}），未展开内容 —— 智能体会按需读取",
 	"fileRefNotExpanded": "仅引用路径，未展开内容 —— 智能体会按需读取",
 	"role.user": "你",
-	"role.assistant": "pi",
+	"role.assistant": "Len",
 	"role.tool": "工具",
 	"role.bash": "终端",
 	"role.page": "网页",
