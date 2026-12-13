@@ -5,6 +5,7 @@ import { appUrl } from "../base-url";
 import type { DiffWordToken, FileDiffData } from "../file-diff";
 import { isFilePreviewOpen, openFilePreview } from "../file-preview-bridge";
 import { useI18n } from "../i18n";
+import { useOverlayZIndex } from "../overlay-stack";
 import { getClientId } from "../chat/chat-storage";
 import { dispatchOpenToolDiff, OPEN_TOOL_DIFF_EVENT } from "./tool-diff-events";
 
@@ -122,6 +123,7 @@ export function ToolDiffDrawer() {
 	const { locale, t } = useI18n();
 	const zh = locale.startsWith("zh");
 	const [data, setData] = useState<FileDiffData | null>(null);
+	const drawerZIndex = useOverlayZIndex(data !== null);
 	const [resolvedStartLine, setResolvedStartLine] = useState<number | null>(null);
 
 	useEffect(() => {
@@ -216,7 +218,7 @@ export function ToolDiffDrawer() {
 	};
 
 	return (
-		<div className="turn-review-backdrop" onClick={() => setData(null)}>
+		<div className="turn-review-backdrop" style={{ zIndex: drawerZIndex }} onClick={() => setData(null)}>
 			<aside className="turn-review-drawer" onClick={(e) => e.stopPropagation()} aria-label={t("toolDiffFileDiff")}>
 				<header className="turn-review-header">
 					<div className="turn-review-title-wrap">
