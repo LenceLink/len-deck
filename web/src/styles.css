@@ -10620,6 +10620,9 @@
 	.main:not(:has(.quick-row)) .messages-wrap {
 		margin-bottom: 0;
 	}
+	.main:not(:has(.quick-row)) .inputbar {
+		padding-top: 0;
+	}
 	.main:not(:has(.quick-row)) .messages {
 		padding-block-end: 26px;
 	}
