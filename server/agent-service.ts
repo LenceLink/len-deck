@@ -765,7 +765,8 @@ let ephemeralCleanupScheduled = false;
 import { resolveCwdTarget } from "./process-utils.js";
 export { processTreeKillPlan, resolveCwdTarget } from "./process-utils.js";
 
-export class ClientSession {
+import type { DispatchSession } from "./engine-service.js";
+export class ClientSession implements DispatchSession {
 	static mcpProjects: McpProjectRuntimeRegistry | null = null;
 	clientId: string;
 

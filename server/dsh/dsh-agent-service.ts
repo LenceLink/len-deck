@@ -81,7 +81,7 @@ import { discoverDiskSkills, readSkillInstruction } from "../skill-discovery.js"
 import { scanAtMentions, formatPromptWithSkills, formatUnavailableCanvasReference } from "../domains/attachments.js";
 import { SessionDraftCache, emitSessionSearchResults, persistSessionTitles } from "../domains/session-meta.js";
 import type { ProjectRunnerInfo, SessionOwnerInfo } from "../contracts/agent-contracts.js";
-import type { EngineService } from "../engine-service.js";
+import type { DispatchSession, EngineService } from "../engine-service.js";
 import { bilingual, pick, resolveServerLang, type ServerLang } from "../i18n.js";
 import { ModelAdminService } from "../model-admin.js";
 import { normalizeToolInfo, unsupportedToolInfo } from "../tool-info.js";
@@ -335,7 +335,7 @@ const DEFAULT_SETTINGS: DshSettings = {
 	promptDisabled: [],
 };
 
-export class DshClientSession {
+export class DshClientSession implements DispatchSession {
 	readonly clientId: string;
 	cwd: string;
 	private roots: string[] = [];
