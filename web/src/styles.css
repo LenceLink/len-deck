@@ -19,10 +19,10 @@
 	html {
 		-webkit-tap-highlight-color: transparent;
 	}
-	/* 触屏设备低优先级通用按压反馈，确保未单独写 :active 的按钮仍有清晰点击态且严格受 DOM 层级约束 */
+	/* 触屏设备低优先级通用按压反馈：用内阴影叠色，既保留实底按钮原色，又能让透明/浅色按钮在深浅主题下都有清晰按压态且不穿透上层弹窗 */
 	@media (pointer: coarse) {
 		:where(button, a, [role="button"]):active:not(:disabled) {
-			opacity: 0.72;
+			box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--text) 15%, transparent);
 		}
 	}
 	.desktop-preview {
