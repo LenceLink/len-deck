@@ -10616,27 +10616,27 @@
 		bottom: 10px;
 	}
 
-	/* 无快捷短语时不往输入框下方叠加负边距，避免消息卡在输入框圆角/上边框外沿 */
-	.main:not(:has(.quick-row)) .messages-wrap {
-		margin-bottom: 0;
+	/* 无快捷短语且无中间栏时，移除输入框上方留白并固定向下铺过 18px 圆角区（底部留白与浮标同步补偿） */
+	.main:not(:has(.quick-row)):not(:has(.goalbar)):not(:has(.plan-board)):not(:has(.dialog-inline)) .messages-wrap {
+		margin-bottom: -18px;
 	}
-	.main:not(:has(.quick-row)) .inputbar {
+	.main:not(:has(.quick-row)):not(:has(.goalbar)):not(:has(.plan-board)):not(:has(.dialog-inline)) .inputbar {
 		padding-top: 0;
 	}
-	.main:not(:has(.quick-row)) .messages {
-		padding-block-end: 26px;
+	.main:not(:has(.quick-row)):not(:has(.goalbar)):not(:has(.plan-board)):not(:has(.dialog-inline)) .messages {
+		padding-block-end: 44px;
 	}
-	.main:not(:has(.quick-row)) .scroll-bottom {
-		bottom: 4px;
+	.main:not(:has(.quick-row)):not(:has(.goalbar)):not(:has(.plan-board)):not(:has(.dialog-inline)) .scroll-bottom {
+		bottom: 22px;
 	}
-	.main:not(:has(.quick-row)) .qn-rail {
-		bottom: 10px;
+	.main:not(:has(.quick-row)):not(:has(.goalbar)):not(:has(.plan-board)):not(:has(.dialog-inline)) .qn-rail {
+		bottom: 28px;
 	}
 	.main:has(.goalbar-collapsed):not(:has(.quick-row)):not(:has(.plan-board)):not(:has(.dialog-inline)) .messages {
-		padding-block-end: 54px;
+		padding-block-end: 72px;
 	}
 	.main:has(.goalbar-collapsed):not(:has(.quick-row)):not(:has(.plan-board)):not(:has(.dialog-inline)) .scroll-bottom {
-		bottom: 32px;
+		bottom: 50px;
 	}
 
 	body.has-wallpaper::before {
