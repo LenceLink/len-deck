@@ -236,6 +236,8 @@ export interface KernelBridge {
 	restart: () => Promise<{ ok: boolean; message: string }>;
 }
 
+export type DesktopIpcTrustKind = "window" | "controller" | "internal" | "local-privileged";
+
 export class DesktopBrowserHost {
 	readonly browser: BrowserManager;
 	private agent: WebContentsView | null = null;
@@ -390,6 +392,50 @@ export class DesktopBrowserHost {
 		return false;
 	}
 
+	/** 授予某本机路径一次性或会话级打开/读取白名单（如双击打开或文件选择器选中，P1-16）。 */
+	grantFileAccess(targetPath: string): void {
+		if (!targetPath) return;
+		this.fileGrants.add(targetPath);
+		void realpath(targetPath)
+			.then((actual) => this.fileGrants.add(actual))
+			.catch(() => {});
+	}
+
+	/** 校验目标本机路径是否位于已授权的 fileGrants 白名单内（P1-16）。 */
+	async hasFileGrant(targetPath: string): Promise<boolean> {
+		if (!targetPath) return false;
+		if (this.fileGrants.has(targetPath)) return true;
+		try {
+			const actual = await realpath(targetPath);
+			return this.fileGrants.has(actual);
+		} catch {
+			return false;
+		}
+	}
+
+	/** 桌面进程 IPC 信任判定唯一单源：统一先检主帧，再按 kind 分发（P3-16）。 */
+	checkTrusted(event: IpcMainInvokeEvent, kind: DesktopIpcTrustKind): boolean {
+		if (event.senderFrame !== event.sender.mainFrame) return false;
+		switch (kind) {
+			case "window":
+				return this.isTrustedContents(event.sender, "window");
+			case "controller":
+				return this.isTrustedContents(event.sender, "controller");
+			case "internal":
+				return this.internal(event);
+			case "local-privileged":
+				return this.isLocalPrivilegedContents(event.sender);
+		}
+	}
+
+	/** 桌面进程 IPC 信任断言唯一单源（P3-16）。 */
+	assertTrusted(event: IpcMainInvokeEvent, kind: DesktopIpcTrustKind): void {
+		if (this.checkTrusted(event, kind)) return;
+		if (kind === "local-privileged") throw new Error("Privileged desktop request requires local kernel");
+		if (kind === "internal") throw new Error("Untrusted browser shell request");
+		throw new Error("Untrusted desktop request");
+	}
+
 	private internal(event: IpcMainInvokeEvent): boolean {
 		return (
 			event.senderFrame === event.sender.mainFrame &&
@@ -413,7 +459,7 @@ export class DesktopBrowserHost {
 			controller: this.controller(event),
 		}));
 		ipcMain.handle("pi-browser:shell", (event, action: unknown, args: unknown) => {
-			if (!this.internal(event)) throw new Error("Untrusted browser shell request");
+			this.assertTrusted(event, "internal");
 			return this.call(text(action), object(args), event.sender);
 		});
 		// Agent 页订阅「引用到输入框」后自己报一声：只有这时壳才敢说「已引用」
@@ -445,7 +491,7 @@ export class DesktopBrowserHost {
 			})(req as BrowserPageRequest, event.sender.id);
 		});
 		ipcMain.handle("pi-desktop:browser-set-mode", (event, mode: unknown) => {
-			if (!this.isTrustedContents(event.sender, "window")) throw new Error("Untrusted request");
+			this.assertTrusted(event, "window");
 			if (mode === "browser" || mode === "agent" || mode === "split") {
 				this.setMode(mode);
 				return true;
@@ -453,7 +499,7 @@ export class DesktopBrowserHost {
 			return false;
 		});
 		ipcMain.handle("pi-desktop:browser-set-split-ratio", (event, ratio: unknown) => {
-			if (!this.isTrustedContents(event.sender, "window")) throw new Error("Untrusted request");
+			this.assertTrusted(event, "window");
 			const num = Number(ratio);
 			if (Number.isFinite(num)) {
 				this.splitRatio = Math.max(MIN_SPLIT_RATIO, Math.min(MAX_SPLIT_RATIO, num));
@@ -464,22 +510,22 @@ export class DesktopBrowserHost {
 			return false;
 		});
 		ipcMain.handle("pi-desktop:browser-get-state", (event) => {
-			if (!this.isTrustedContents(event.sender, "window")) throw new Error("Untrusted request");
+			this.assertTrusted(event, "window");
 			return this.getState();
 		});
 		// 启动模式：浏览器面板与应用设置页共用同一份设置（BrowserSettings.defaultMode）
 		ipcMain.handle("pi-desktop:browser-get-startup-mode", (event) => {
-			if (!this.isTrustedContents(event.sender, "window")) throw new Error("Untrusted request");
+			this.assertTrusted(event, "window");
 			return this.browser.getSettings().defaultMode;
 		});
 		ipcMain.handle("pi-desktop:browser-set-startup-mode", (event, mode: unknown) => {
-			if (!this.isTrustedContents(event.sender, "window")) throw new Error("Untrusted request");
+			this.assertTrusted(event, "window");
 			if (mode !== "browser" && mode !== "agent" && mode !== "split") return false;
 			this.browser.saveSettings({ ...this.browser.getSettings(), defaultMode: mode });
 			return true;
 		});
 		ipcMain.handle("pi-desktop:browser-create-tab", (event, url: unknown) => {
-			if (!this.isTrustedContents(event.sender, "window")) throw new Error("Untrusted request");
+			this.assertTrusted(event, "window");
 			const tabId = this.browser.createTab(typeof url === "string" ? url : undefined);
 			if (this.mode === "agent") this.setMode("split");
 			return tabId;

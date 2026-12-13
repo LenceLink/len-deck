@@ -394,6 +394,7 @@ function queueOpenTargets(targets: OpenTargets): void {
 		files: [...new Set([...pendingOpenTargets.files, ...targets.files])],
 		urls: [...new Set([...pendingOpenTargets.urls, ...targets.urls])],
 	};
+	for (const file of targets.files) browserHost?.grantFileAccess(file);
 	flushOpenTargets();
 }
 
@@ -405,6 +406,7 @@ function flushOpenTargets(): void {
 	if (!browserHost || !mainWin || mainWin.isDestroyed()) return;
 	let { files, urls } = pendingOpenTargets;
 	if (!files.length && !urls.length) return;
+	for (const file of files) browserHost.grantFileAccess(file);
 	if (mainWin.isMinimized()) mainWin.restore();
 
 	// 1) 链接：内置浏览器直接开，不等 Agent 页
@@ -515,6 +517,11 @@ function wireSystemIntegration(): void {
 	ipcMain.handle("pi-desktop:open-with-system", async (event, target: unknown) => {
 		assertLocalPrivilegedDesktopRequest(event);
 		if (typeof target !== "string" || !existsSync(target)) return false;
+		// 仅允许打开经文件选择器或 OS 双击显式授权的路径，防止任意本机可执行文件被 shell.openPath 拉起（P1-16）。
+		if (!(await browserHost?.hasFileGrant(target))) {
+			console.warn("[desktop] blocked open-with-system for ungranted path:", target);
+			return false;
+		}
 		return (await shell.openPath(target)) === "";
 	});
 }
@@ -1372,14 +1379,14 @@ app.on("will-quit", () => {
 });
 
 function assertTrustedDesktopRequest(event: IpcMainInvokeEvent): void {
-	if (event.senderFrame !== event.sender.mainFrame || !browserHost?.isTrustedContents(event.sender))
-		throw new Error("Untrusted desktop request");
+	if (!browserHost) throw new Error("Untrusted desktop request");
+	browserHost.assertTrusted(event, "window");
 }
 
 /** 宿主级特权 IPC（写注册表、用系统打开本机路径）仅限外壳窗口或本地回环内核，禁止远程 agentUrl 调用。 */
 function assertLocalPrivilegedDesktopRequest(event: IpcMainInvokeEvent): void {
-	if (event.senderFrame !== event.sender.mainFrame || !browserHost?.isLocalPrivilegedContents(event.sender))
-		throw new Error("Privileged desktop request requires local kernel");
+	if (!browserHost) throw new Error("Privileged desktop request requires local kernel");
+	browserHost.assertTrusted(event, "local-privileged");
 }
 
 function broadcastDesktop(channel: string, value: unknown): void {
