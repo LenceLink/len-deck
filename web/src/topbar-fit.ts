@@ -32,11 +32,11 @@ export function fitTopbar(
 ): Set<string> {
 	const drop = new Set<string>();
 	if (!Number.isFinite(available) || available <= 0) return drop;
-	const keptWidth = items
-		.filter((it) => keepIds.has(it.id) && it.width > 0)
-		.reduce((sum, it) => sum + it.width + gap, 0);
+	const keptVisible = items.filter((it) => keepIds.has(it.id) && it.width > 0);
+	const keptWidth = keptVisible.reduce((sum, it) => sum + it.width, 0) + Math.max(0, keptVisible.length - 1) * gap;
 	const budget = Math.max(0, available - Math.max(0, reserve) - keptWidth);
 	let acc = 0;
+	let placedCount = keptVisible.length;
 	let overflowing = false;
 	for (const it of items) {
 		// 固定项即使当前被 CSS 隐藏（宽度 0）也保留；宽度 < 0 表示尚未测量，
@@ -47,13 +47,14 @@ export function fitTopbar(
 			drop.add(it.id);
 			continue;
 		}
-		const need = it.width + gap;
+		const need = it.width + (placedCount > 0 ? gap : 0);
 		if (overflowing || acc + need > budget) {
 			overflowing = true;
 			drop.add(it.id);
 			continue;
 		}
 		acc += need;
+		placedCount += 1;
 	}
 	return drop;
 }

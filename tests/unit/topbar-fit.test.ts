@@ -16,6 +16,8 @@ describe("fitTopbar", () => {
 	it("全都放得下时不丢任何条目", () => {
 		expect(fitTopbar(five, 1000, gap, 48).size).toBe(0);
 		expect(fitTopbar(five, 388, gap, 48).size).toBe(0);
+		// 5 个 60px 条目 + 4 个 8px 间距 = 332px，末项不多算一个 gap
+		expect(fitTopbar(five, 332, gap, 0).size).toBe(0);
 	});
 
 	it("放不下时从尾部丢，剩下的保持原相对顺序", () => {
