@@ -277,6 +277,12 @@ export class UniversalAgentService implements EngineService {
 			session.dispose();
 		}
 		this.sessions.clear();
+		// 等待 dispose -> finalizeTurn 排队的异步会话写入全部原子落盘，防止优雅重启/停机掐断进行中轮次的工作记录
+		try {
+			await this.store.flush();
+		} catch (err) {
+			console.warn("[universal] disposeAll flush 失败:", err);
+		}
 	}
 
 	recordInterruptedRuns(): void {

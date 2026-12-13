@@ -8467,10 +8467,19 @@ export class UniversalSession implements DispatchSession {
 			void this.refreshSessions();
 			return true;
 		}
+		const hasUnansweredLastUser = (() => {
+			for (let i = liveConv.messages.length - 1; i >= 0; i--) {
+				const role = liveConv.messages[i]?.role;
+				if (role === "assistant" || role === "toolResult") return false;
+				if (role === "user") return true;
+			}
+			return false;
+		})();
 		if (typeof liveConv.agySyncedStep !== "number" || liveConv.agySyncedStep < 0) {
 			liveConv.agySyncedStep = findAgyTurnWatermark(liveConv.driverSessionId, {
 				lastAssistantText: this.extractLastAssistantText(liveConv),
 				existingMessageIds: liveConv.messages.map((m) => m.id),
+				unansweredLastUser: hasUnansweredLastUser,
 			});
 		}
 		let {
@@ -8487,6 +8496,7 @@ export class UniversalSession implements DispatchSession {
 			liveConv.agySyncedStep = findAgyTurnWatermark(liveConv.driverSessionId, {
 				lastAssistantText: this.extractLastAssistantText(liveConv),
 				existingMessageIds: liveConv.messages.map((m) => m.id),
+				unansweredLastUser: hasUnansweredLastUser,
 			});
 			({ maxStepIndex, messages: wakeupMsgs } = collectAgyWakeupMessages(
 				liveConv.driverSessionId,

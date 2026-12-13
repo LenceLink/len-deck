@@ -585,6 +585,8 @@ export interface FindAgyTurnWatermarkOptions {
 	minStepIndex?: number;
 	lastAssistantText?: string;
 	existingMessageIds?: string[];
+	/** 本地会话最后一条 user 消息之后尚无已落盘助手/工具输出（如首轮中断后重启恢复），水位线应停在最后一条 USER_INPUT 以便补回当轮工作记录 */
+	unansweredLastUser?: boolean;
 }
 
 /**
@@ -619,6 +621,13 @@ export function findAgyTurnWatermark(convId: string, opts: FindAgyTurnWatermarkO
 			lastUserPos = i;
 			break;
 		}
+	}
+	// 若本地会话最后一条 user 之后尚无任何已落盘的助手/工具输出，水位线只推进到该 USER_INPUT，避免快进吞掉当轮 transcript 中的工作记录
+	if (opts.unansweredLastUser) {
+		if (lastUserPos < 0) return minStep;
+		const userStepIdx =
+			typeof steps[lastUserPos]?.step_index === "number" ? steps[lastUserPos]!.step_index! : lastUserPos;
+		return Math.max(minStep, userStepIdx);
 	}
 	const startPos = Math.max(0, lastUserPos);
 	// 若给出了本轮最终文本，优先在最后一轮内匹配，未命中则向前全局倒序搜索，防止外部已追加多轮时跳过中间对话

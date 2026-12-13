@@ -10,6 +10,7 @@ import {
 	scheduleBackgroundRestartResume,
 } from "../../server/domains/restart-resume.js";
 import { resumeDshInterruptedRuns } from "../../server/dsh/dsh-restart-resume.js";
+import { UniversalAgentService } from "../../server/universal/universal-service.js";
 
 const tempDirs: string[] = [];
 
@@ -237,5 +238,58 @@ describe("restart-resume multi-engine persistence & background resume", () => {
 			]),
 		).toBe(true);
 		expect(isUniversalMessagesLastTurnCompleted([{ role: "assistant", content: "已完成" }])).toBe(true);
+	});
+
+	it("awaits store.flush() during UniversalAgentService.disposeAll() so aborted turn work persists before exit", async () => {
+		const dataDir = mkdtempSync(join(tmpdir(), "pi-universal-dispose-flush-"));
+		tempDirs.push(dataDir);
+		const svc = new UniversalAgentService({
+			cwd: dataDir,
+			dataDir,
+			engine: "agy-acp",
+		});
+		let flushed = false;
+		const store = (
+			svc as unknown as { store: { queueWrite: (cwd: string, conv: any) => void; flush: () => Promise<void> } }
+		).store;
+		const origFlush = store.flush.bind(store);
+		vi.spyOn(store, "flush").mockImplementation(async () => {
+			await origFlush();
+			flushed = true;
+		});
+
+		const conv = {
+			id: "uconv-dispose-test",
+			title: "dispose flush test",
+			engine: "agy-acp",
+			createdAt: Date.now(),
+			updatedAt: Date.now(),
+			messages: [
+				{ id: "u-1", role: "user", content: [{ type: "text", text: "hi" }], timestamp: Date.now() },
+				{
+					id: "a-1",
+					role: "assistant",
+					stopReason: "aborted",
+					content: [{ type: "thinking", thinking: "working before restart" }],
+					timestamp: Date.now(),
+				},
+			],
+		};
+		// 模拟 session.dispose -> finalizeTurn 排队的异步写入
+		svc.sessions.set("c1", {
+			isDisposed: false,
+			listLocalStreamingTurns: () => [],
+			dispose: () => {
+				store.queueWrite(dataDir, conv);
+			},
+		} as any);
+
+		await svc.disposeAll();
+		expect(flushed).toBe(true);
+		const loaded = (
+			svc as unknown as { store: { loadConversation: (cwd: string, id: string) => any } }
+		).store.loadConversation(dataDir, conv.id);
+		expect(loaded?.messages).toHaveLength(2);
+		expect(loaded?.messages[1]?.stopReason).toBe("aborted");
 	});
 });

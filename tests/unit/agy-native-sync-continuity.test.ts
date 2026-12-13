@@ -815,4 +815,53 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 		expect(rebuilt?.messages[2]?.stopReason).toBe("cancelled");
 		expect(isUniversalMessagesLastTurnCompleted(rebuilt?.messages ?? [])).toBe(false);
 	});
+
+	it("首轮中断未落盘助手消息时，unansweredLastUser 使水位线停在 USER_INPUT 从而完整补回当轮工作记录", () => {
+		const convId = "conv-first-turn-interrupted";
+		writeTranscript(tempHome, convId, [
+			{
+				step_index: 0,
+				type: "USER_INPUT",
+				content: "<USER_REQUEST>\n检查滚动停留逻辑\n</USER_REQUEST>",
+				created_at: "2026-12-13T07:21:34Z",
+			},
+			{
+				step_index: 1,
+				type: "PLANNER_RESPONSE",
+				status: "DONE",
+				thinking: "先搜索相关文件",
+				tool_calls: [{ name: "read_file", arguments_json: JSON.stringify({ Path: "/tmp/a.ts" }) }],
+				created_at: "2026-12-13T07:21:35Z",
+			},
+			{
+				step_index: 2,
+				type: "GENERIC",
+				status: "DONE",
+				content: "file content",
+				created_at: "2026-12-13T07:21:37Z",
+			},
+			{
+				step_index: 3,
+				type: "PLANNER_RESPONSE",
+				status: "DONE",
+				thinking: "继续检查下一处",
+				tool_calls: [{ name: "read_file", arguments_json: JSON.stringify({ Path: "/tmp/b.ts" }) }],
+				created_at: "2026-12-13T07:21:38Z",
+			},
+		]);
+
+		// 不传 unansweredLastUser 时兜底会扫到末尾 3；传入后必须停在 USER_INPUT 的 step 0
+		const wm = findAgyTurnWatermark(convId, {
+			lastAssistantText: "",
+			existingMessageIds: ["u-1797146491760-6d3cb7"],
+			unansweredLastUser: true,
+		});
+		expect(wm).toBe(0);
+
+		// 紧接着增量同步能完整补回 step 1..3 的助手与工具记录，且不重复插入 step 0 的用户消息
+		const wakeup = collectAgyWakeupMessages(convId, wm);
+		expect(wakeup.maxStepIndex).toBe(3);
+		expect(wakeup.messages.some((m) => m.role === "user")).toBe(false);
+		expect(wakeup.messages.map((m) => m.role)).toEqual(["assistant", "toolResult", "assistant"]);
+	});
 });
