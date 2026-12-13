@@ -25,6 +25,42 @@ export interface SearchJump {
 	timestamp: number;
 }
 
+/** 正在等待由 URL hash 触发的 switch_session 落地状态 */
+export interface AwaitingHashSession {
+	/** hash 指定要切换的目标会话 ID */
+	target: string;
+	/** 发出 switch_session 时当前活跃会话 ID，用来识别用户是否在等待期间切到了其他/新会话 */
+	fromSessionId: string;
+}
+
+/** 两个会话 ID 是否指向同一会话（兼容前缀/子串形式） */
+export function isSameSessionId(a: string, b: string): boolean {
+	if (!a || !b) return false;
+	return a === b || a.includes(b) || b.includes(a);
+}
+
+/**
+ * 核对「正在等待 hash 触发的 switch_session 落地」状态：
+ * - 命中目标会话：等待完成，放行 hash 同步；
+ * - 活跃会话已变更为除原会话外的其他会话（如用户主动新建或切换了会话）：取消过期等待并放行新会话回写 hash；
+ * - 仍停留在发起跳转时的原会话：继续等待，避免提前把目标 hash 覆写回旧会话。
+ */
+export function reconcileAwaitingHashSession(
+	awaiting: AwaitingHashSession | null,
+	activeSessionId: string,
+): { nextAwaiting: AwaitingHashSession | null; shouldHoldHash: boolean; cancelled: boolean } {
+	if (!awaiting) {
+		return { nextAwaiting: null, shouldHoldHash: false, cancelled: false };
+	}
+	if (isSameSessionId(activeSessionId, awaiting.target)) {
+		return { nextAwaiting: null, shouldHoldHash: false, cancelled: false };
+	}
+	if (activeSessionId && awaiting.fromSessionId && !isSameSessionId(activeSessionId, awaiting.fromSessionId)) {
+		return { nextAwaiting: null, shouldHoldHash: false, cancelled: true };
+	}
+	return { nextAwaiting: awaiting, shouldHoldHash: true, cancelled: false };
+}
+
 /** URL hash 跳转目标（#session=…&message=… 解析而来） */
 export interface UrlJump {
 	sessionId: string;
@@ -74,7 +110,7 @@ export function useAppLocationSync({
 
 	const [urlJump, setUrlJump] = useState<UrlJump | null>(null);
 	const pendingHashSessionRef = useRef<string | null>(null);
-	const awaitingHashSessionRef = useRef<string | null>(null);
+	const awaitingHashSessionRef = useRef<AwaitingHashSession | null>(null);
 	// 事件回调里读 ref 拿最新值，避免闭包捕获旧 state
 	const activeSessionIdRef = useRef(activeSessionId);
 	activeSessionIdRef.current = activeSessionId;
@@ -94,14 +130,12 @@ export function useAppLocationSync({
 			if (!readyRef.current || !activeSessionIdRef.current) {
 				pendingHashSessionRef.current = parsed.sessionId;
 			} else {
-				const isAlreadyActive =
-					activeSessionIdRef.current === parsed.sessionId ||
-					(activeSessionIdRef.current &&
-						parsed.sessionId &&
-						(activeSessionIdRef.current.includes(parsed.sessionId) ||
-							parsed.sessionId.includes(activeSessionIdRef.current)));
+				const isAlreadyActive = isSameSessionId(activeSessionIdRef.current, parsed.sessionId);
 				if (!isAlreadyActive) {
-					awaitingHashSessionRef.current = parsed.sessionId;
+					awaitingHashSessionRef.current = {
+						target: parsed.sessionId,
+						fromSessionId: activeSessionIdRef.current,
+					};
 					setView("chat");
 					send({ type: "switch_session", path: "", sessionId: parsed.sessionId });
 				}
@@ -157,7 +191,7 @@ export function useAppLocationSync({
 	useEffect(() => {
 		const awaiting = awaitingHashSessionRef.current;
 		if (!awaiting) return;
-		const notFound = notices.some((n) => n.text.includes(awaiting) && SESSION_NOT_FOUND_RE.test(n.text));
+		const notFound = notices.some((n) => n.text.includes(awaiting.target) && SESSION_NOT_FOUND_RE.test(n.text));
 		if (notFound) {
 			awaitingHashSessionRef.current = null;
 			setUrlJump(null);
@@ -175,29 +209,22 @@ export function useAppLocationSync({
 		if (pendingHashSessionRef.current) {
 			const wantSid = pendingHashSessionRef.current;
 			pendingHashSessionRef.current = null;
-			const isAlreadyActive =
-				wantSid === activeSessionId ||
-				(wantSid && activeSessionId && (wantSid.includes(activeSessionId) || activeSessionId.includes(wantSid)));
+			const isAlreadyActive = isSameSessionId(wantSid, activeSessionId);
 			setActiveGroupId(null);
 			setView("chat");
 			if (!isAlreadyActive) {
-				awaitingHashSessionRef.current = wantSid;
+				awaitingHashSessionRef.current = { target: wantSid, fromSessionId: activeSessionId };
 				send({ type: "switch_session", path: "", sessionId: wantSid });
 				return;
 			}
 		}
-		if (awaitingHashSessionRef.current) {
-			const matchesAwaiting =
-				activeSessionId === awaitingHashSessionRef.current ||
-				(activeSessionId &&
-					awaitingHashSessionRef.current &&
-					(activeSessionId.includes(awaitingHashSessionRef.current) ||
-						awaitingHashSessionRef.current.includes(activeSessionId)));
-			if (matchesAwaiting) {
-				awaitingHashSessionRef.current = null;
-			} else {
-				return;
-			}
+		const reconciled = reconcileAwaitingHashSession(awaitingHashSessionRef.current, activeSessionId);
+		awaitingHashSessionRef.current = reconciled.nextAwaiting;
+		if (reconciled.cancelled) {
+			setUrlJump(null);
+		}
+		if (reconciled.shouldHoldHash) {
+			return;
 		}
 		const currentParsed = parseSessionHash(window.location.hash);
 		const keepMsgId = currentParsed?.sessionId === activeSessionId ? currentParsed.messageId : undefined;

@@ -108,6 +108,8 @@ function truncateText(text: string, max: number): string {
 }
 
 interface MessageProps {
+	/** 当前消息所属会话 ID（复制消息深链时的事实源，避免受地址栏 hash 延迟或残留影响） */
+	sessionId?: string;
 	message: UiMessage;
 	toolResults: ReadonlyMap<string, UiMessage>;
 	liveOutputs: ReadonlyMap<string, { toolName: string; text: string }>;
@@ -149,6 +151,7 @@ interface MessageProps {
 }
 
 export const Message = memo(function Message({
+	sessionId,
 	message,
 	toolResults,
 	liveOutputs,
@@ -582,7 +585,8 @@ export const Message = memo(function Message({
 				case "host:msg-ctx-copy-image":
 					return canCopyWhole ? entry : { ...entry, hidden: true };
 				case "host:msg-ctx-copy-link": {
-					const sid = parseSessionHash(window.location.hash)?.sessionId;
+					// 优先以消息所属会话的真实 sessionId 为事实源，避免地址栏 hash 未同步或卡死时拼出跨会话错配链接
+					const sid = sessionId !== undefined ? sessionId.trim() : parseSessionHash(window.location.hash)?.sessionId;
 					return !readOnly && !streaming && Boolean(sid && message.id) ? entry : { ...entry, hidden: true };
 				}
 				case "host:msg-ctx-copy-id":
@@ -625,7 +629,7 @@ export const Message = memo(function Message({
 						void doWholeCopy("host:msg-copy-image");
 						return undefined;
 					case "host:msg-ctx-copy-link": {
-						const sid = parseSessionHash(window.location.hash)?.sessionId;
+						const sid = sessionId !== undefined ? sessionId.trim() : parseSessionHash(window.location.hash)?.sessionId;
 						if (sid && message.id) {
 							const url = buildSessionDeepLink(window.location.href, {
 								sessionId: sid,

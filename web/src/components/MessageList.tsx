@@ -832,6 +832,7 @@ export function MessageList({
 		const effectiveToolsWrap = isDenseCluster ? (isStreamingThis ? toolsWrap : false) : toolsWrap;
 		return (
 			<Message
+				sessionId={state.sessionId}
 				uiMessageActions={uiMessageActions}
 				uiContextMessage={uiContextMessage}
 				uiContextToolCall={uiContextToolCall}
@@ -1101,6 +1102,7 @@ export function MessageList({
 									lazyRef={attachEl}
 								>
 									<Message
+										sessionId={state.sessionId}
 										uiMessageActions={uiMessageActions}
 										uiContextMessage={uiContextMessage}
 										uiContextToolCall={uiContextToolCall}

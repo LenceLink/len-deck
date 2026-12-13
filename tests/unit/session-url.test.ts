@@ -6,6 +6,7 @@ import {
 	parseSessionHash,
 	resolveMessageIdForJump,
 } from "../../web/src/session-url.js";
+import { isSameSessionId, reconcileAwaitingHashSession } from "../../web/src/hooks/useAppLocationSync.js";
 
 describe("parseSessionHash & formatSessionHash (issue #587)", () => {
 	it("解析 #s=<sessionId> 与可选的 &m=<messageId>", () => {
@@ -57,7 +58,9 @@ describe("extractSessionIdFromPath (issue #587)", () => {
 		).toBe("01961f3a-1234");
 		expect(extractSessionIdFromPath("/data/sessions/dsh-sid-01/session.jsonl")).toBe("dsh-sid-01");
 		expect(
-			extractSessionIdFromPath("/root/.pi-web/dsh-sessions/--root-lbrain-mode-quick--/chat-67832424-155/session.v4.jsonl.zstd"),
+			extractSessionIdFromPath(
+				"/root/.pi-web/dsh-sessions/--root-lbrain-mode-quick--/chat-67832424-155/session.v4.jsonl.zstd",
+			),
 		).toBe("chat-67832424-155");
 		expect(extractSessionIdFromPath("")).toBeNull();
 		expect(extractSessionIdFromPath(null)).toBeNull();
@@ -79,5 +82,43 @@ describe("resolveMessageIdForJump (issue #587)", () => {
 	it("消息不存在（如分支后已不在当前链上）时返回 null（保持在会话末尾）", () => {
 		expect(resolveMessageIdForJump(messages, "a-9999999999999-1")).toBeNull();
 		expect(resolveMessageIdForJump([], "u-1700000001000-1")).toBeNull();
+	});
+});
+
+describe("reconcileAwaitingHashSession (防 hash 等待卡死)", () => {
+	it("无等待状态时直接放行 hash 同步", () => {
+		expect(reconcileAwaitingHashSession(null, "sid-a")).toEqual({
+			nextAwaiting: null,
+			shouldHoldHash: false,
+			cancelled: false,
+		});
+	});
+
+	it("仍停留在发起跳转时的原会话时保持等待，不提前覆写目标 hash", () => {
+		const awaiting = { target: "sid-target", fromSessionId: "sid-old" };
+		expect(reconcileAwaitingHashSession(awaiting, "sid-old")).toEqual({
+			nextAwaiting: awaiting,
+			shouldHoldHash: true,
+			cancelled: false,
+		});
+	});
+
+	it("成功切到目标会话（含子串匹配）后释放等待并放行 hash 同步", () => {
+		const awaiting = { target: "sid-target", fromSessionId: "sid-old" };
+		expect(reconcileAwaitingHashSession(awaiting, "uconv-sid-target")).toEqual({
+			nextAwaiting: null,
+			shouldHoldHash: false,
+			cancelled: false,
+		});
+		expect(isSameSessionId("uconv-sid-target", "sid-target")).toBe(true);
+	});
+
+	it("等待期间用户主动新建或切换到第三会话时立即取消等待，避免地址栏永久卡死在旧 hash", () => {
+		const awaiting = { target: "sid-target", fromSessionId: "sid-old" };
+		expect(reconcileAwaitingHashSession(awaiting, "sid-new")).toEqual({
+			nextAwaiting: null,
+			shouldHoldHash: false,
+			cancelled: true,
+		});
 	});
 });
