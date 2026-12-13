@@ -705,8 +705,12 @@ export function App() {
 		setUserPromptNonce((n) => n + 1);
 	}, [clearAttachments]);
 	const handleAbort = useCallback(() => {
-		const queuedSteer = chat.state?.queue?.steering ?? [];
-		const queuedFollow = chat.state?.queue?.followUp ?? [];
+		// 优先使用结构化 queue.entries.steering 并过滤掉已提交给底层引擎的 committed 项（服务端停止时会把它们落盘进历史，避免重复回填输入框）
+		const steeringEntries = chat.state?.queue?.entries?.steering;
+		const queuedSteer = steeringEntries
+			? steeringEntries.filter((q) => !q.committed)
+			: (chat.state?.queue?.steering ?? []);
+		const queuedFollow = chat.state?.queue?.entries?.followUp ?? chat.state?.queue?.followUp ?? [];
 		const allQueued = [...queuedSteer, ...queuedFollow];
 		for (const q of allQueued) {
 			recallSeqRef.current += 1;
@@ -749,7 +753,14 @@ export function App() {
 			setRecallDrafts((prev) => [...prev.slice(-9), { text: parsed.text, seq: recallSeqRef.current }]);
 		}
 		send({ type: "abort" });
-	}, [chat.state?.queue?.steering, chat.state?.queue?.followUp, send, restoreQueuedAttachments]);
+	}, [
+		chat.state?.queue?.entries?.steering,
+		chat.state?.queue?.entries?.followUp,
+		chat.state?.queue?.steering,
+		chat.state?.queue?.followUp,
+		send,
+		restoreQueuedAttachments,
+	]);
 	const searchFilesCb = useCallback(
 		(reqId: number, query: string) => send({ type: "search_files", reqId, query }),
 		[send],

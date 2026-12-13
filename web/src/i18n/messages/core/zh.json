@@ -4211,7 +4211,7 @@
 	"billionContextTitle": "上下文压缩代理 (billion-context)",
 	"billionContextDesc": "开启：将 agy 与 pi 引擎的模型请求转发至本地 billion-context 代理进行上下文压缩与缓存优化；关闭：直连上游（默认关闭）",
 	"agySteerOnSendTitle": "生成中发送自动插队（agy Steer）",
-	"agySteerOnSendDesc": "开启后在 agy 生成中发送消息默认走插队注入（延迟期内可撤回，不中断当前生成）；关闭则走普通排队（默认关闭）",
+	"agySteerOnSendDesc": "开启后在 agy 生成中发送消息默认走插队注入（延迟期内可撤回，不中断当前生成）；关闭则走普通排队（默认开启）",
 	"piElsewhereTitle": "启用 Pi 多端「另一处」同步",
 	"piElsewhereDesc": "开启后在不同窗口/设备间显示「另一处/离线」状态并独占会话文件；关闭后可像 agy 一样在多端同时显示并直接打开（默认关闭）",
 	"agySteerDelayLabel": "Steer 延迟发送时间（秒）",

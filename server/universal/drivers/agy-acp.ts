@@ -1252,8 +1252,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			turn.segmentHasOutput = false;
 			turn.inTextBlock = false;
 			// 官方 ACP 并发 session/prompt 不会回推 user_message_chunk，主动合成以消费前端插队气泡并插入正式 user 消息；
-			// 纯图片插话（无文本与非图片附件）使用占位文本触发上层按已提交 steer 匹配，正式气泡正文仍沿用原空文本并保留图片附件卡片
-			const syntheticText = text.trim() ? text : effectiveText || (hasImage ? "[图片]" : "");
+			// 无正文仅带附件（图片或文件引用）时使用统一占位文本触发上层按已提交 steer 匹配，正式气泡仍沿用原空文本并保留附件卡片
+			const hasAttachments = (attachments?.length ?? 0) > 0;
+			const syntheticText = text.trim() ? text : hasImage ? "[图片]" : hasAttachments ? "[附件]" : effectiveText;
 			if (syntheticText && turn.sink?.onUserMessageChunk) {
 				turn.pendingSynthesizedSteers ??= [];
 				turn.pendingSynthesizedSteers.push(syntheticText.trim());
@@ -1319,10 +1320,16 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			},
 			(err) => {
 				const msg = err instanceof Error ? err.message : String(err);
-				// 只要旧 RPC 尚未交棒（含 150ms 确认窗内或迟到拒绝），只撤销本次 steer 并回滚 promptRpcId，禁止误杀整轮
-				if (!settled || !prevRpcResolved) {
+				// 1) 旧 RPC 尚未交棒（含 150ms 确认窗内或迟到拒绝）：撤销本次 steer 并回滚 promptRpcId，不杀整轮；
+				// 2) 旧 RPC 已交棒，但新 steer 尚未产出任何实质输出就被拒绝：按迟到拒绝降级，通知上层重排队并正常收尾前段，避免把已完成的前段标成整轮失败
+				const noNewSegmentOutput = !syntheticEmitted || !turn.segmentHasOutput;
+				if (!settled || !prevRpcResolved || (prevRpcResolved && noNewSegmentOutput)) {
 					steerRejected = true;
-					if (turn.promptRpcId === nextPromptRpcId) {
+					if (prevRpcResolved && !syntheticEmitted && turn.deferredSteers?.length) {
+						const idx = turn.deferredSteers.indexOf(emitSyntheticSteer);
+						if (idx >= 0) turn.deferredSteers.splice(idx, 1);
+					}
+					if (!prevRpcResolved && turn.promptRpcId === nextPromptRpcId) {
 						turn.promptRpcId = prevPromptRpcId;
 					}
 					if (prevPromptRpcId !== undefined) {
@@ -1334,8 +1341,26 @@ export class AgyAcpDriver extends BaseAgentDriver {
 					if (!settled) {
 						finishAck({ ok: false, reason: msg });
 					} else {
-						// 150ms 确认窗已过但旧 RPC 未交棒，明确通知上层插话被迟到拒绝，避免静默丢失
 						turn.sink?.onSteerRejected?.(text, msg);
+						// 旧 RPC 已交棒且无更新的 steer 接管时，旧 RPC 不会再触发收尾，此处按前段已累加用量正常结束本轮
+						if (prevRpcResolved && turn.promptRpcId === nextPromptRpcId && !turn.aborted && !turn.completed) {
+							turn.completed = true;
+							const acc = turn.accumulatedUsage;
+							turn.sink?.onTurnComplete({
+								usage: acc
+									? {
+											inputTokens: acc.inputTokens,
+											outputTokens: acc.outputTokens,
+											cacheReadTokens: acc.cacheReadTokens,
+										}
+									: undefined,
+								contextTokens: (turn.contextTokens ?? 0) > 0 ? turn.contextTokens : undefined,
+								contextWindow: (turn.contextWindow ?? 0) > 0 ? turn.contextWindow : undefined,
+								model: turn.model,
+								stopReason: "end_turn",
+							});
+							turn.resolve?.();
+						}
 					}
 				}
 			},
@@ -2602,6 +2627,20 @@ export class AgyAcpDriver extends BaseAgentDriver {
 						cb();
 					}
 					return;
+				}
+				// 并发 steer 乱序完成时，先排空尚未触发的 steerAcceptCallbacks 与 deferredSteers，确保已受理的用户气泡在 turn.completed 置位前全部落位
+				if (turn.steerAcceptCallbacks && turn.steerAcceptCallbacks.size > 0) {
+					const pendingCbs = [...turn.steerAcceptCallbacks.values()];
+					turn.steerAcceptCallbacks.clear();
+					for (const cb of pendingCbs) {
+						cb();
+					}
+				}
+				if (turn.deferredSteers && turn.deferredSteers.length > 0) {
+					const pendingDeferred = turn.deferredSteers.splice(0);
+					for (const emit of pendingDeferred) {
+						emit();
+					}
 				}
 				turn.completed = true;
 				// 若底层 ACP 在轮次结束时仍未发出某个工具的 completed/failed 更新，补发结束事件并尽量携带中间或后台提示输出

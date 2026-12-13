@@ -131,6 +131,124 @@ describe("UniversalSession background followUp queue drain", () => {
 			viewer.dispose();
 		}
 	});
+
+	it("回合末尾落位插话后立即结束，不误报“本轮未收到模型任何输出”且不落盘空 error 助手消息", async () => {
+		const notices: Array<{ level: string; message: string }> = [];
+		const drv = new MockAgentDriver(dir);
+		drv.sendPrompt = async (text, _attachments, sink) => {
+			sentPrompts.push({ text, cwd: dir, sink });
+		};
+		drv.steerTurn = async (_sid, text) => {
+			sentPrompts[0]?.sink.onUserMessageChunk?.(text);
+			return { ok: true };
+		};
+
+		const localSession = new UniversalSession({
+			clientId: "tail-steer-test",
+			cwd: dir,
+			dataDir: dir,
+			agentDir: dir,
+			store: new UniversalSessionStore(dir, "mock"),
+			driver: drv,
+			send: (wire: ServerMessage) => {
+				if (wire.type === "snapshot") ui = wire.state;
+				if (wire.type === "notice") notices.push({ level: wire.level, message: wire.text });
+			},
+		});
+
+		try {
+			const p1 = localSession.prompt("首轮问题");
+			await viWait(() => sentPrompts.length === 1);
+			sentPrompts[0].sink.onTextDelta("首轮实质回复");
+			// 回合末尾落位用户插话，随后驱动直接结束本轮
+			sentPrompts[0].sink.onUserMessageChunk?.("末尾插话");
+			sentPrompts[0].sink.onTurnComplete({ stopReason: "end_turn" });
+			await p1;
+
+			expect(notices.some((n) => n.level === "error" && n.message.includes("未收到模型任何输出"))).toBe(false);
+			const msgs = ui?.messages ?? [];
+			expect(msgs.some((m) => m.role === "assistant" && m.stopReason === "error")).toBe(false);
+			expect(msgs.some((m) => m.role === "user" && JSON.stringify(m.content).includes("末尾插话"))).toBe(true);
+		} finally {
+			localSession.dispose();
+		}
+	});
+
+	it("流式期间排队 followUp 后 abort，排队消息保留在队列中不被静默吞掉", async () => {
+		const p1 = session.prompt("running task");
+		await viWait(() => sentPrompts.length === 1);
+
+		await session.prompt("queued after abort", undefined, true);
+		expect(ui?.queue.followUp).toEqual(["queued after abort"]);
+
+		await session.abort();
+		await p1;
+		await new Promise((r) => setTimeout(r, 30));
+
+		// 不应启动第二轮，且排队消息仍保留在 followUp 队列中
+		expect(sentPrompts.length).toBe(1);
+		expect(ui?.queue.followUp).toEqual(["queued after abort"]);
+	});
+
+	it("steer 迟到拒绝或 steerTurn 抛异常时自动降级回 followUp 队列，不丢失消息", async () => {
+		const drv = new MockAgentDriver(dir);
+		let steerCalls = 0;
+		drv.sendPrompt = async (text, _attachments, sink) => {
+			sentPrompts.push({ text, cwd: dir, sink });
+		};
+		drv.steerTurn = async () => {
+			steerCalls += 1;
+			if (steerCalls === 1) {
+				throw new Error("rpc socket closed");
+			}
+			return { ok: true };
+		};
+
+		const localSession = new UniversalSession({
+			clientId: "steer-fallback-test",
+			cwd: dir,
+			dataDir: dir,
+			agentDir: dir,
+			store: new UniversalSessionStore(dir, "mock"),
+			driver: drv,
+			send: (wire: ServerMessage) => {
+				if (wire.type === "snapshot") ui = wire.state;
+			},
+		});
+
+		try {
+			// 先将延迟置 0 以便立即触发 commitSteerItem
+			const s = localSession as unknown as {
+				turn: { driverSessionId: string | null } | null;
+				commitSteerItem: (turn: unknown, id: string) => Promise<void>;
+			};
+			const p1 = localSession.prompt("task 1");
+			await viWait(() => sentPrompts.length === 1);
+			if (s.turn) s.turn.driverSessionId = "sid-mock-1";
+
+			// 1) steerTurn 抛异常 -> 捕获并自动降级为 followUp
+			await localSession.prompt("steer throws");
+			const steerId1 = ui?.queue.entries?.steering?.[0]?.id;
+			expect(steerId1).toBeTruthy();
+			await s.commitSteerItem(s.turn, steerId1!);
+			expect(ui?.queue.followUp).toContain("steer throws");
+
+			// 2) steerTurn 已被确认但随后迟到拒绝 -> 通过 onSteerRejected 降级回 followUp
+			await localSession.prompt("steer late reject");
+			const steerId2 = ui?.queue.entries?.steering?.[0]?.id;
+			expect(steerId2).toBeTruthy();
+			await s.commitSteerItem(s.turn, steerId2!);
+			sentPrompts[0].sink.onSteerRejected?.("steer late reject", "late busy");
+			expect(ui?.queue.followUp).toEqual(["steer throws", "steer late reject"]);
+
+			// 结束本轮，清理
+			sentPrompts[0].sink.onTextDelta("done");
+			sentPrompts[0].sink.onTurnComplete();
+			await p1;
+		} finally {
+			localSession.dispose();
+		}
+	});
 });
 
 async function viWait(pred: () => boolean, timeoutMs = 2000): Promise<void> {

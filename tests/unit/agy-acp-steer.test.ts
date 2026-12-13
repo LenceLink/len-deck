@@ -600,4 +600,109 @@ describe("AgyAcpDriver 官方 ACP compactSession 与 systemPrompt.append", () =>
 		expect(promptText).not.toContain("[System Instructions]");
 		expect(promptText).toContain("生成提交信息");
 	});
+
+	it("并发 steer 乱序完成（后发 RPC 先结束）时，前一条用户气泡在 turn.completed 前完整落位不丢失", async () => {
+		const driver = new AgyAcpDriver(process.cwd());
+		const { d, sid, onUserMessageChunk, onTurnComplete, onError } = setupActiveTurn(driver);
+
+		const rpc2 = createDeferred<Record<string, unknown>>();
+		const rpc3 = createDeferred<Record<string, unknown>>();
+		let callCount = 0;
+		vi.spyOn(d, "sendRpc").mockImplementation(() => {
+			callCount += 1;
+			d.nextRpcId += 1;
+			return callCount === 1 ? rpc2.promise : rpc3.promise;
+		});
+
+		const s1 = driver.steerTurn(sid, "第一条插话");
+		const s2 = driver.steerTurn(sid, "第二条插话");
+
+		// 后发的 rpc3 先结束，rpc2 之后才返回
+		rpc3.resolve({ stopReason: "end_turn" });
+		await Promise.resolve();
+		await Promise.resolve();
+		rpc2.resolve({ stopReason: "end_turn" });
+		await Promise.all([s1, s2]);
+
+		expect(onError).not.toHaveBeenCalled();
+		expect(onTurnComplete).toHaveBeenCalledTimes(1);
+		expect(onUserMessageChunk).toHaveBeenCalledWith("第一条插话");
+		expect(onUserMessageChunk).toHaveBeenCalledWith("第二条插话");
+	});
+
+	it("旧 RPC 交棒后 steer RPC 在未产生新输出前迟到拒绝，降级为 onSteerRejected 并正常收尾而非误报失败", async () => {
+		const driver = new AgyAcpDriver(process.cwd());
+		const { d, sid, turn, rpc1, onTurnComplete, onError, resolveTurn } = setupActiveTurn(driver);
+		const onSteerRejected = vi.fn();
+		(turn.sink as Record<string, unknown>).onSteerRejected = onSteerRejected;
+
+		const rpc2 = createDeferred<Record<string, unknown>>();
+		vi.spyOn(d, "sendRpc").mockImplementation(() => {
+			d.nextRpcId += 1;
+			return rpc2.promise;
+		});
+
+		const steerPromise = driver.steerTurn(sid, "迟到被拒的插话");
+		rpc1.resolve({ stopReason: "end_turn", usage: { inputTokens: 120, outputTokens: 30, cachedReadTokens: 40 } });
+		expect(await steerPromise).toEqual({ ok: true });
+
+		// 新段尚未产生任何输出时 steer RPC 迟到拒绝
+		rpc2.reject(new Error("steer rejected after handoff"));
+		await Promise.resolve();
+		await Promise.resolve();
+
+		expect(onError).not.toHaveBeenCalled();
+		expect(onSteerRejected).toHaveBeenCalledWith("迟到被拒的插话", "steer rejected after handoff");
+		expect(onTurnComplete).toHaveBeenCalledTimes(1);
+		expect(onTurnComplete).toHaveBeenCalledWith(
+			expect.objectContaining({
+				usage: { inputTokens: 120, outputTokens: 30, cacheReadTokens: 40 },
+				stopReason: "end_turn",
+			}),
+		);
+		expect(resolveTurn).toHaveBeenCalledTimes(1);
+	});
+
+	it("旧 RPC 交棒后新 steer 已产出内容再报错，仍正常触发 onError 不吞真实失败", async () => {
+		const driver = new AgyAcpDriver(process.cwd());
+		const { d, sid, turn, rpc1, onTurnComplete, onError } = setupActiveTurn(driver);
+		const onSteerRejected = vi.fn();
+		(turn.sink as Record<string, unknown>).onSteerRejected = onSteerRejected;
+
+		const rpc2 = createDeferred<Record<string, unknown>>();
+		vi.spyOn(d, "sendRpc").mockImplementation(() => {
+			d.nextRpcId += 1;
+			return rpc2.promise;
+		});
+
+		const steerPromise = driver.steerTurn(sid, "新段中途失败");
+		rpc1.resolve({ stopReason: "end_turn" });
+		expect(await steerPromise).toEqual({ ok: true });
+
+		// 新段已经开始输出正文
+		d.dispatchSessionUpdate({ sessionUpdate: "agent_message_chunk", content: { text: "新段部分输出" } }, turn);
+		rpc2.reject(new Error("upstream stream broken"));
+		await Promise.resolve();
+		await Promise.resolve();
+
+		expect(onSteerRejected).not.toHaveBeenCalled();
+		expect(onTurnComplete).not.toHaveBeenCalled();
+		expect(onError).toHaveBeenCalledWith(expect.stringContaining("upstream stream broken"));
+	});
+
+	it("无正文仅带非图片附件的 steer 合成 [附件] 占位文本以匹配已提交队列项", async () => {
+		const driver = new AgyAcpDriver(process.cwd());
+		const { d, sid, rpc1, onUserMessageChunk } = setupActiveTurn(driver);
+
+		const rpc2 = createDeferred<Record<string, unknown>>();
+		vi.spyOn(d, "sendRpc").mockImplementation(() => {
+			d.nextRpcId += 1;
+			return rpc2.promise;
+		});
+
+		const steerPromise = driver.steerTurn(sid, "", [{ path: "/tmp/demo.ts", name: "demo.ts", mode: "reference" }]);
+		rpc1.resolve({ stopReason: "end_turn" });
+		expect(await steerPromise).toEqual({ ok: true });
+		expect(onUserMessageChunk).toHaveBeenCalledWith("[附件]");
+	});
 });

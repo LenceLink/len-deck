@@ -589,9 +589,9 @@ export const PRESET_FIELD_META = {
 		labelZh: "生成中发送自动插队（agy Steer）",
 		labelEn: "Steer on Send While Streaming (agy)",
 		hintZh:
-			"开启后在 agy 生成中发送消息默认走插队注入（缓冲延迟内可撤回，不中断当前生成）；关闭则走普通排队（默认关闭）",
+			"开启后在 agy 生成中发送消息默认走插队注入（缓冲延迟内可撤回，不中断当前生成）；关闭则走普通排队（默认开启）",
 		hintEn:
-			"Inject messages mid-turn via agy steer by default while streaming (undoable during buffer delay, no abort); queue for next turn when off (off by default)",
+			"Inject messages mid-turn via agy steer by default while streaming (undoable during buffer delay, no abort); queue for next turn when off (on by default)",
 	},
 	agySteerDelaySec: {
 		labelZh: "Steer 延迟发送时间（秒）",

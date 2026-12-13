@@ -360,6 +360,8 @@ export class UniversalSession implements DispatchSession {
 		streamingText: string;
 		pendingToolResults: UiMessage[];
 		steeringQueue: SteeringQueueItem[];
+		/** 本轮前段（steer 落位之前）是否已产出并封口过实质助手内容，避免末尾落位空占位误报零输出 */
+		hadPriorSegmentOutput?: boolean;
 		lastUsageCheckAt?: number;
 		turnDiffCapture?: TurnDiffCaptureState | null;
 		userMessageId?: string;
@@ -1464,14 +1466,32 @@ export class UniversalSession implements DispatchSession {
 		_queue?: boolean,
 		targetConvOrTurnId: UniversalConversation | string = this.activeConv,
 		rebuiltContext = "",
-		opts?: { background?: boolean; cwd?: string; clientTurnId?: string },
+		opts?: {
+			background?: boolean;
+			cwd?: string;
+			clientTurnId?: string;
+			requeueEntry?: ReturnType<typeof createQueuedEntry>;
+		},
 	): Promise<void> {
 		const clientTurnId = typeof targetConvOrTurnId === "string" ? targetConvOrTurnId : opts?.clientTurnId;
 		const targetConv = typeof targetConvOrTurnId === "string" ? this.activeConv : targetConvOrTurnId;
 		const effectiveCwd = opts?.cwd || this.cwd;
 		const isBgStart = Boolean(opts?.background && this.driverFactory);
+		const requeueIfSkipped = () => {
+			if (!opts?.requeueEntry || this.disposed) return;
+			this.unshiftFollowUpQueue(targetConv.id, [opts.requeueEntry]);
+			if (this.activeConvId === targetConv.id) {
+				this.flushSnapshot(true);
+			} else {
+				this.notifyPeerViewers?.(effectiveCwd, targetConv.id);
+			}
+		};
 		assertEngineWorkspaceSupported(this.sandboxes, effectiveCwd, this.engine);
-		if (this.disposed || (!isBgStart && (this.switchingProject || this.abortPromise))) return;
+		if (this.disposed) return;
+		if (!isBgStart && (this.switchingProject || this.abortPromise)) {
+			requeueIfSkipped();
+			return;
+		}
 		const generation = this.projectGeneration;
 		// 纯只读本地查询斜杠命令不修改对话流，流式生成期间也直接执行而不中断正在输出的回合
 		const preSlash = parseSlash(text);
@@ -1482,6 +1502,67 @@ export class UniversalSession implements DispatchSession {
 		) {
 			const handled = await this.slash.exec(preSlash.name, preSlash.args);
 			if (handled) return;
+		}
+		// 流式期间也先展开本地 skill: 指令，避免原始 /skill:xxx 文本被直接当作 steer 注入底层引擎
+		if (preSlash && preSlash.name.startsWith("skill:")) {
+			const skillName = preSlash.name.slice(6);
+			const skills = await this.collectUniversalSkills();
+			if (this.disposed) return;
+			const found = skills.find(
+				(s) =>
+					s.name.toLowerCase() === skillName.toLowerCase() ||
+					`skill:${s.name}`.toLowerCase() === preSlash.name.toLowerCase(),
+			);
+			if (found) {
+				const instruction = readSkillInstruction(found.filePath);
+				text = instruction
+					? `[Skill: ${found.name}]\n${instruction}\n\n[User Prompt]\n${preSlash.args || "执行此技能"}`
+					: preSlash.args || text;
+			}
+		}
+		// /subagent 派发独立子代理会话，流式期间也直接执行而不误走 steer 注入
+		if (preSlash && (preSlash.name === "subagent" || preSlash.name.startsWith("subagent:"))) {
+			const type = preSlash.name.startsWith("subagent:") ? preSlash.name.slice(9) : "general";
+			const subPrompt = preSlash.args.trim();
+			if (!subPrompt) {
+				this.emitNotice(
+					"warning",
+					"请提供子代理的任务指令，如 /subagent 探索当前代码库",
+					"Please provide a prompt for the subagent, e.g. /subagent explore code repository",
+				);
+				return;
+			}
+			try {
+				const { convId } = await this.spawnSubagent(subPrompt, type, this.cwd);
+				const dispatchNow = Date.now();
+				const dispatchConv = targetConv;
+				if (dispatchConv) {
+					dispatchConv.messages.push({
+						id: `u-${dispatchNow}-${randomUUID().slice(0, 6)}`,
+						role: "user",
+						content: [{ type: "text", text }],
+						timestamp: dispatchNow,
+					});
+					dispatchConv.updatedAt = dispatchNow;
+					const wasUnpersisted = this.unpersistedConvIds.delete(dispatchConv.id);
+					if (!dispatchConv.isEphemeral) {
+						await this.store.saveConversation(this.cwd, dispatchConv);
+					}
+					if (wasUnpersisted) {
+						void this.refreshSessions();
+					}
+					this.flushSnapshot();
+				}
+				this.emitNotice(
+					"info",
+					`已派发子代理（ID: ${convId.slice(0, 8)}），可在左侧对话列表查看其流式进展`,
+					`Spawned subagent (${convId.slice(0, 8)}). Track its progress in the left conversation list`,
+				);
+			} catch (err: unknown) {
+				const msg = err instanceof Error ? err.message : String(err);
+				this.emitNotice("error", `派发子代理失败: ${msg}`, `Failed to spawn subagent: ${msg}`);
+			}
+			return;
 		}
 		if (!this.isConvStreamingLocal(targetConv.id)) {
 			const peerOwner = this.findStreamingPeer?.(this.cwd, targetConv.id);
@@ -1577,68 +1658,6 @@ export class UniversalSession implements DispatchSession {
 
 		const slash = parseSlash(text);
 		if (slash) {
-			if (slash.name === "subagent" || slash.name.startsWith("subagent:")) {
-				const type = slash.name.startsWith("subagent:") ? slash.name.slice(9) : "general";
-				const subPrompt = slash.args.trim();
-				if (!subPrompt) {
-					this.emitNotice(
-						"warning",
-						"请提供子代理的任务指令，如 /subagent 探索当前代码库",
-						"Please provide a prompt for the subagent, e.g. /subagent explore code repository",
-					);
-					return;
-				}
-				try {
-					const { convId } = await this.spawnSubagent(subPrompt, type, this.cwd);
-					// Record the dispatch itself: `/subagent …` is a task instruction, not a pure
-					// settings command, so without it the transcript shows a subagent appearing
-					// out of nowhere (and the notice above is transient).
-					const dispatchNow = Date.now();
-					const dispatchConv = targetConv;
-					if (dispatchConv) {
-						dispatchConv.messages.push({
-							id: `u-${dispatchNow}-${randomUUID().slice(0, 6)}`,
-							role: "user",
-							content: [{ type: "text", text }],
-							timestamp: dispatchNow,
-						});
-						dispatchConv.updatedAt = dispatchNow;
-						const wasUnpersisted = this.unpersistedConvIds.delete(dispatchConv.id);
-						if (!dispatchConv.isEphemeral) {
-							await this.store.saveConversation(this.cwd, dispatchConv);
-						}
-						if (wasUnpersisted) {
-							void this.refreshSessions();
-						}
-						this.flushSnapshot();
-					}
-					this.emitNotice(
-						"info",
-						`已派发子代理（ID: ${convId.slice(0, 8)}），可在左侧对话列表查看其流式进展`,
-						`Spawned subagent (${convId.slice(0, 8)}). Track its progress in the left conversation list`,
-					);
-				} catch (err: unknown) {
-					const msg = err instanceof Error ? err.message : String(err);
-					this.emitNotice("error", `派发子代理失败: ${msg}`, `Failed to spawn subagent: ${msg}`);
-				}
-				return;
-			}
-			if (slash.name.startsWith("skill:")) {
-				const skillName = slash.name.slice(6);
-				const skills = await this.collectUniversalSkills();
-				const found = skills.find(
-					(s) =>
-						s.name.toLowerCase() === skillName.toLowerCase() ||
-						`skill:${s.name}`.toLowerCase() === slash.name.toLowerCase(),
-				);
-				if (found) {
-					const instruction = readSkillInstruction(found.filePath);
-					const skillPrompt = instruction
-						? `[Skill: ${found.name}]\n${instruction}\n\n[User Prompt]\n${slash.args || "执行此技能"}`
-						: slash.args || text;
-					return this.prompt(skillPrompt, attachments, _queue, targetConv, rebuiltContext);
-				}
-			}
 			// Native CLI commands (e.g. Claude Code's /compact, /init, skills) go to the engine verbatim.
 			if (!this.driver.handlesNativeSlashCommand?.(slash.name)) {
 				const handled = await this.slash.exec(slash.name, slash.args);
@@ -1648,8 +1667,14 @@ export class UniversalSession implements DispatchSession {
 
 		if (this.disposed) return;
 		if (!isBgStart) {
-			if (this.switchingProject || this.abortPromise || generation !== this.projectGeneration) return;
-			if (this.activeConv !== targetConv) return;
+			if (this.switchingProject || this.abortPromise || generation !== this.projectGeneration) {
+				requeueIfSkipped();
+				return;
+			}
+			if (this.activeConv !== targetConv) {
+				requeueIfSkipped();
+				return;
+			}
 			if (this.pendingModelRestoreConvId === targetConv.id) {
 				this.pendingModelRestoreConvId = null;
 				await this.restoreConversationModel(targetConv);
@@ -1660,6 +1685,7 @@ export class UniversalSession implements DispatchSession {
 					generation !== this.projectGeneration ||
 					this.activeConv !== targetConv
 				) {
+					requeueIfSkipped();
 					return;
 				}
 			}
@@ -2364,7 +2390,16 @@ export class UniversalSession implements DispatchSession {
 					}
 					this.finalizeTurn(undefined, turn, { errorMessage: `执行出错: ${errText}`, stopReason: "error" });
 				},
-				onSteerRejected: (_text, reason) => {
+				onSteerRejected: (rejectedText, reason) => {
+					// 迟到拒绝时若已提交条目仍在 steeringQueue 中，降级回 followUp 队列避免消息丢失
+					const trimmed = rejectedText.trim();
+					const matched =
+						turn.steeringQueue.find((q) => q.committed && (q.text === rejectedText || q.text.trim() === trimmed)) ??
+						turn.steeringQueue.find((q) => q.committed);
+					if (matched) {
+						this.fallbackSteerToFollowUp(turn, matched.id, `插话未被引擎受理（${reason}），已自动降级为排队发送`);
+						return;
+					}
 					if (isForeground()) {
 						this.emitNotice(
 							"warning",
@@ -2994,8 +3029,7 @@ export class UniversalSession implements DispatchSession {
 				this.bgTurns.delete(turn.conv.id);
 			}
 		}
-		const pendingUncommittedSteers =
-			!opts?.aborted && !opts?.errorMessage ? turn.steeringQueue.filter((item) => !item.committed) : [];
+		const pendingUncommittedSteers = !opts?.aborted ? turn.steeringQueue.filter((item) => !item.committed) : [];
 		// 停止或异常结束时，保留已提交但尚未收到 user_message_chunk 落气泡的插话，避免静默丢失
 		const orphanCommittedSteers =
 			opts?.aborted || opts?.errorMessage ? turn.steeringQueue.filter((item) => item.committed) : [];
@@ -3111,13 +3145,15 @@ export class UniversalSession implements DispatchSession {
 					}
 				}
 			}
+			let skipEmptyPlaceholder = false;
 			if (opts?.aborted) {
 				streamMsg.stopReason = opts.stopReason ?? "aborted";
 			} else if (opts?.errorMessage) {
 				streamMsg.stopReason = opts.stopReason ?? "error";
 				streamMsg.errorMessage = opts.errorMessage;
 			} else {
-				// 兜底检测“0 实质内容异常结束”（例如上游首字节超时断连但底层驱动未抛错），持久化可见错误提示与重试入口
+				// 兜底检测“0 实质内容异常结束”（例如上游首字节超时断连但底层驱动未抛错），持久化可见错误提示与重试入口；
+				// 若本轮前段（steer 落位前）已有实质回复，只是末尾落位用户插话后正常结束，则跳过空占位不误报零输出
 				const hasSubstantive =
 					turn.pendingToolResults.length > 0 ||
 					streamMsg.content.some((b) => {
@@ -3127,26 +3163,32 @@ export class UniversalSession implements DispatchSession {
 						return true;
 					});
 				if (!hasSubstantive) {
-					const durSec = Math.max(1, Math.round((streamMsg.durationMs ?? 0) / 1000));
-					const reason = meta?.stopReason && meta.stopReason !== "end_turn" ? meta.stopReason : "";
-					const errZh = reason
-						? `本轮异常结束（${reason}，耗时 ${durSec}s），未收到模型任何输出，请点击重试或切换模型`
-						: `本轮未收到模型任何输出（可能因上游超时、连接中断或空响应，耗时 ${durSec}s），请点击重试或切换模型`;
-					const errEn = reason
-						? `Turn ended abnormally (${reason}, ${durSec}s) with no model output. Please retry or switch models.`
-						: `No model output received (upstream timeout, dropped connection, or empty response after ${durSec}s). Please retry or switch models.`;
-					streamMsg.stopReason = "error";
-					streamMsg.errorMessage = errZh;
-					if (isFg) {
-						this.emitNotice("error", errZh, errEn);
+					if (turn.hadPriorSegmentOutput) {
+						skipEmptyPlaceholder = true;
+					} else {
+						const durSec = Math.max(1, Math.round((streamMsg.durationMs ?? 0) / 1000));
+						const reason = meta?.stopReason && meta.stopReason !== "end_turn" ? meta.stopReason : "";
+						const errZh = reason
+							? `本轮异常结束（${reason}，耗时 ${durSec}s），未收到模型任何输出，请点击重试或切换模型`
+							: `本轮未收到模型任何输出（可能因上游超时、连接中断或空响应，耗时 ${durSec}s），请点击重试或切换模型`;
+						const errEn = reason
+							? `Turn ended abnormally (${reason}, ${durSec}s) with no model output. Please retry or switch models.`
+							: `No model output received (upstream timeout, dropped connection, or empty response after ${durSec}s). Please retry or switch models.`;
+						streamMsg.stopReason = "error";
+						streamMsg.errorMessage = errZh;
+						if (isFg) {
+							this.emitNotice("error", errZh, errEn);
+						}
 					}
 				}
 			}
-			reconcileHangingToolCallsOnTurnEnd(streamMsg, turn.pendingToolResults, {
-				aborted: opts?.aborted,
-				errorMessage: opts?.errorMessage,
-			});
-			conv.messages.push(streamMsg);
+			if (!skipEmptyPlaceholder) {
+				reconcileHangingToolCallsOnTurnEnd(streamMsg, turn.pendingToolResults, {
+					aborted: opts?.aborted,
+					errorMessage: opts?.errorMessage,
+				});
+				conv.messages.push(streamMsg);
+			}
 			turn.streamingMessage = null;
 			if (isFg) this.streamingMessage = null;
 		}
@@ -3556,7 +3598,7 @@ export class UniversalSession implements DispatchSession {
 			this.notifyPeerViewers?.(turn.cwd, conv.id, { conv, refreshSessions: true });
 		}
 
-		if (!this.disposed) {
+		if (!this.disposed && !opts?.aborted && !this.switchingProject && !this.abortPromise) {
 			const next = this.shiftFollowUpQueue(conv.id);
 			if (next) {
 				const shouldRunBg = this.activeConvId !== conv.id || normalizePathKey(turn.cwd) !== normalizePathKey(this.cwd);
@@ -3568,6 +3610,7 @@ export class UniversalSession implements DispatchSession {
 				void this.prompt(next.text, next.attachments, undefined, conv, "", {
 					background: shouldRunBg,
 					cwd: turn.cwd,
+					requeueEntry: next,
 				});
 			}
 		}
@@ -3608,7 +3651,14 @@ export class UniversalSession implements DispatchSession {
 			this.fallbackSteerToFollowUp(turn, item.id, "当前会话不支持中途插队，已转为排队发送");
 			return;
 		}
-		const res = await turn.driver.steerTurn(sessionId, item.text, item.attachments);
+		let res: { ok: boolean; reason?: string };
+		try {
+			res = await turn.driver.steerTurn(sessionId, item.text, item.attachments);
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err);
+			this.fallbackSteerToFollowUp(turn, item.id, `插队发送异常（${msg}），已自动降级为排队发送`);
+			return;
+		}
 		if (!res.ok) {
 			this.fallbackSteerToFollowUp(turn, item.id, `插队发送失败（${res.reason || "未知原因"}），已自动降级为排队发送`);
 		}
@@ -3654,8 +3704,16 @@ export class UniversalSession implements DispatchSession {
 			steerIdx = turn.steeringQueue.findIndex((q) => {
 				if (!q.committed) return false;
 				const qTrim = q.text.trim();
-				if (trimmedChunk === "[图片]" && !qTrim && (q.attachments?.length ?? 0) > 0) return true;
-				return qTrim.length > 0 && (trimmedChunk.includes(qTrim) || qTrim.startsWith(trimmedChunk));
+				if ((trimmedChunk === "[图片]" || trimmedChunk === "[附件]") && !qTrim && (q.attachments?.length ?? 0) > 0) {
+					return true;
+				}
+				if (qTrim.length === 0) return false;
+				if (trimmedChunk.includes(qTrim)) return true;
+				// 前缀匹配增加长度门槛，防止无关短 chunk 误消费已提交插话
+				return (
+					(trimmedChunk.length >= 6 || trimmedChunk.length >= Math.ceil(qTrim.length * 0.6)) &&
+					qTrim.startsWith(trimmedChunk)
+				);
 			});
 		}
 		const matchedSteer = steerIdx >= 0 ? turn.steeringQueue.splice(steerIdx, 1)[0] : undefined;
@@ -3716,6 +3774,7 @@ export class UniversalSession implements DispatchSession {
 				streamMsg.tokensPerSec = Math.round((segOut / (genMs / 1000)) * 10) / 10;
 			}
 			conv.messages.push(streamMsg);
+			turn.hadPriorSegmentOutput = true;
 			if (turn.pendingToolResults && turn.pendingToolResults.length > 0) {
 				conv.messages.push(...turn.pendingToolResults);
 				turn.pendingToolResults = [];
@@ -4076,55 +4135,6 @@ export class UniversalSession implements DispatchSession {
 		} finally {
 			this.abortPromise = null;
 		}
-	}
-
-	/** 接收协同查看端对正在运行的 convId 发起的插话（steer）或排队（followUp）请求 */
-	public async enqueueFromPeer(
-		convId: string,
-		text: string,
-		attachments: PromptAttachment[] | undefined,
-		forceQueue: boolean | undefined,
-		peerSteerSettingOn: boolean,
-		peerSteerDelaySec?: number,
-	): Promise<"steer" | "followUp" | null> {
-		const activeTurn =
-			this.isStreaming && this.turn && this.turnConvId === convId ? this.turn : (this.bgTurns.get(convId) ?? null);
-		if (!activeTurn) return null;
-		const forceFollowUp =
-			forceQueue === true || ((this.engine === "agy-acp" || this.engine === "agy-quick") && !peerSteerSettingOn);
-		if (forceFollowUp || typeof activeTurn.driver.steerTurn !== "function") {
-			const entry = createQueuedEntry(text, { attachments });
-			this.pushFollowUpQueue(convId, entry);
-			this.flushSnapshot();
-			this.notifyPeerViewers?.(activeTurn.cwd, convId);
-			return "followUp";
-		}
-		const base = createQueuedEntry(text, { attachments });
-		const delayMs = Math.round(
-			normalizeAgySteerDelaySec(
-				peerSteerDelaySec ?? this.stateStore?.getSettingsSnapshot(this.clientId)?.agySteerDelaySec,
-			) * 1000,
-		);
-		const item: SteeringQueueItem = {
-			id: base.id,
-			text: base.text,
-			attachments: base.attachments,
-			createdAt: base.createdAt ?? Date.now(),
-			committed: false,
-			timer: null,
-		};
-		activeTurn.steeringQueue.push(item);
-		if (delayMs <= 0) {
-			await this.commitSteerItem(activeTurn, item.id);
-		} else {
-			item.timer = setTimeout(() => {
-				void this.commitSteerItem(activeTurn, item.id);
-			}, delayMs);
-			item.timer.unref?.();
-			this.flushSnapshot(true);
-		}
-		this.notifyPeerViewers?.(activeTurn.cwd, convId);
-		return "steer";
 	}
 
 	/** 接收协同查看端对正在运行的 convId 发起的发送/插话请求，按宿主当前策略入队或插队，不切换宿主前台焦点 */

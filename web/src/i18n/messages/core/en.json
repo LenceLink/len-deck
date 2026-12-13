@@ -4211,7 +4211,7 @@
 	"billionContextTitle": "Context compression proxy (billion-context)",
 	"billionContextDesc": "On: route agy and pi model requests through the local billion-context proxy for context compression and cache optimization; Off: connect straight upstream (off by default)",
 	"agySteerOnSendTitle": "Steer on send while streaming (agy)",
-	"agySteerOnSendDesc": "When on, messages sent while agy is streaming are injected via steer by default (undoable during the delay, no abort); when off they queue for the next turn (off by default)",
+	"agySteerOnSendDesc": "When on, messages sent while agy is streaming are injected via steer by default (undoable during the delay, no abort); when off they queue for the next turn (on by default)",
 	"piElsewhereTitle": "Enable Pi 'Elsewhere' sync across windows",
 	"piElsewhereDesc": "When on, show 'Elsewhere/Offline' status across windows and devices and lock session files; when off, sessions display and open on multiple devices at once like agy (off by default)",
 	"agySteerDelayLabel": "Steer send delay (seconds)",
