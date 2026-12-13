@@ -795,34 +795,36 @@ export function FilePreview({
 							if (e.button === 0) e.preventDefault();
 						}}
 					>
-						{lines.map((text, i) => {
-							const n = i + 1;
-							const active = sel !== null && n >= sel.start && n <= sel.end;
-							return (
-								<div
-									key={n}
-									data-line={n}
-									className={`fp-line ${active ? "sel" : ""}`}
-									onMouseDown={(e) => {
-										if (e.button !== 0) return;
-										selectLine(n, e.shiftKey);
-										draggingRef.current = true;
-										setDragging(true);
-									}}
-									onMouseEnter={() => {
-										if (draggingRef.current) selectLine(n, true);
-									}}
-								>
-									<span className="fp-num">{n}</span>
-									<span className={highlightedLines ? "fp-code-text hljs" : "fp-code-text"}>
-										{highlightedLines ? highlightedLines[i] : text}
-									</span>
-								</div>
-							);
-						})}
-						{truncatedLines && (
-							<div className="fp-lines-note">{t("previewLinesTruncated", { n: MAX_PREVIEW_LINES })}</div>
-						)}
+						<div className="fp-code-inner">
+							{lines.map((text, i) => {
+								const n = i + 1;
+								const active = sel !== null && n >= sel.start && n <= sel.end;
+								return (
+									<div
+										key={n}
+										data-line={n}
+										className={`fp-line ${active ? "sel" : ""}`}
+										onMouseDown={(e) => {
+											if (e.button !== 0) return;
+											selectLine(n, e.shiftKey);
+											draggingRef.current = true;
+											setDragging(true);
+										}}
+										onMouseEnter={() => {
+											if (draggingRef.current) selectLine(n, true);
+										}}
+									>
+										<span className="fp-num">{n}</span>
+										<span className={highlightedLines ? "fp-code-text hljs" : "fp-code-text"}>
+											{highlightedLines ? highlightedLines[i] : text}
+										</span>
+									</div>
+								);
+							})}
+							{truncatedLines && (
+								<div className="fp-lines-note">{t("previewLinesTruncated", { n: MAX_PREVIEW_LINES })}</div>
+							)}
+						</div>
 					</div>
 				)}
 

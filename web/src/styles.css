@@ -23735,6 +23735,13 @@
 		user-select: none;
 		-webkit-user-select: none;
 	}
+	/* 不换行时用内部容器统一撑开到最大行宽，使所有选中/悬停行高亮铺满横向滚动区 */
+	.fp-code-inner {
+		min-width: 100%;
+	}
+	.fp-code.no-wrap .fp-code-inner {
+		width: max-content;
+	}
 
 	.fp-markdown {
 		flex: 1;
