@@ -714,6 +714,7 @@ export function MessageList({
 		stickRef,
 		escapedRef,
 		progUntilRef,
+		stableKeyMap,
 		messages,
 		isStreaming: state.isStreaming,
 		liveOutputs,

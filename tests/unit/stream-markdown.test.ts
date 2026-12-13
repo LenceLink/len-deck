@@ -107,6 +107,36 @@ describe("segmentStream", () => {
 		expect(s.frozen[0]).toContain('echo "```"');
 		expect(s.inFence).toBe(false);
 	});
+
+	it("尾随空行与半截列表/缩进前缀不提前冻结，避免后续撤回合并导致 key 错位", () => {
+		const s1 = segmentStream("- 第一项\n\n");
+		expect(s1.frozen).toEqual([]);
+		expect(s1.active).toBe("- 第一项\n\n");
+
+		const s2 = segmentStream("- 第一项\n\n-");
+		expect(s2.frozen).toEqual([]);
+		expect(s2.active).toBe("- 第一项\n\n-");
+
+		const s3 = segmentStream("- 第一项\n\n- 第二项");
+		expect(s3.frozen).toEqual([]);
+		expect(s3.active).toBe("- 第一项\n\n- 第二项");
+
+		const s4 = segmentStream("1. 第一项\n\n2.");
+		expect(s4.frozen).toEqual([]);
+		expect(s4.active).toBe("1. 第一项\n\n2.");
+
+		const s5 = segmentStream("    code1\n\n ");
+		expect(s5.frozen).toEqual([]);
+		expect(s5.active).toBe("    code1\n\n ");
+	});
+
+	it("单行三反引号行内代码不会误触发未闭合代码围栏", () => {
+		const text = "```inline```\n\n后续普通段落";
+		const s = segmentStream(text);
+		expect(s.inFence).toBe(false);
+		expect(s.frozen).toEqual(["```inline```"]);
+		expect(s.active).toBe("后续普通段落");
+	});
 });
 
 describe("maskIncompleteMarkdownTail — 流式半成品语法保护", () => {
@@ -141,6 +171,17 @@ describe("maskIncompleteMarkdownTail — 流式半成品语法保护", () => {
 	it("CRLF 换行同样拦截纯标题标记与末尾 setext 前缀", () => {
 		expect(maskIncompleteMarkdownTail("前文\r\n##\r\n")).toBe("前文\r");
 		expect(maskIncompleteMarkdownTail("结论如下：\r\n-")).toBe("结论如下：\r\n\\-");
+	});
+
+	it("未闭合 Markdown 链接与图片遮蔽 URL，闭合后与行内代码内保持原样", () => {
+		expect(maskIncompleteMarkdownTail("请查看 [详细文档](https://example.com/very/long/path")).toBe("请查看 详细文档");
+		expect(maskIncompleteMarkdownTail("配图：![架构图](https://example.com/img.png")).toBe("配图：");
+		expect(maskIncompleteMarkdownTail("请查看 [详细文档](https://example.com/ok)")).toBe(
+			"请查看 [详细文档](https://example.com/ok)",
+		);
+		expect(maskIncompleteMarkdownTail("行内代码 `[foo](https://bar` 保持原样")).toBe(
+			"行内代码 `[foo](https://bar` 保持原样",
+		);
 	});
 });
 

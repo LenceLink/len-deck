@@ -117,6 +117,8 @@ export interface UseChatScrollOptions {
 	escapedRef?: React.MutableRefObject<boolean>;
 	/** 可选外部共享的程序化滚动宽限 ref，与旁路写 scrollTop 方共用，避免误判为用户滚动 */
 	progUntilRef?: React.MutableRefObject<number>;
+	/** 持久消息 ID -> 流式临时键映射：用于流式落盘换 ID 时保持回复豁免身份连续，避免从底部猛跳回回复开头 */
+	stableKeyMap?: ReadonlyMap<string, string>;
 	/** 可选自动贴底总闸（如 ScrollViewportController.canAutoPinToBottom） */
 	canAutoPin?: () => boolean;
 	/** 主动执行 scrollToBottom 时通知外部视口状态机进入 PINNED_BOTTOM */
@@ -160,6 +162,8 @@ export interface GlobalScrollGuardArgs {
 	touchMovedUpwardRef: BoolRef;
 	disengageStick: () => void;
 	suppressAutoPin: () => void;
+	/** 当处于超长回复顶部停靠（pinned-reply-top）且用户按向下翻页键时脱离停靠 */
+	onReplyStopDownwardKey?: () => void;
 }
 
 /**
@@ -176,6 +180,7 @@ export function attachGlobalScrollGuards(args: GlobalScrollGuardArgs): () => voi
 		touchMovedUpwardRef,
 		disengageStick,
 		suppressAutoPin,
+		onReplyStopDownwardKey,
 	} = args;
 	const onPointerUp = (e?: MouseEvent | PointerEvent) => {
 		isPointerDownRef.current = false;
@@ -199,6 +204,8 @@ export function attachGlobalScrollGuards(args: GlobalScrollGuardArgs): () => voi
 		}
 		if (e.key === "PageUp" || e.key === "ArrowUp" || e.key === "Home" || (e.key === " " && e.shiftKey)) {
 			disengageStick();
+		} else if (e.key === "PageDown" || e.key === "ArrowDown" || (e.key === " " && !e.shiftKey)) {
+			onReplyStopDownwardKey?.();
 		} else if (e.key === "End") {
 			userUpwardGestureTimeRef.current = 0;
 		}

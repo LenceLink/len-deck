@@ -162,12 +162,14 @@ export const MarkdownBody = memo(function MarkdownBody({
 	useEffect(() => {
 		if (mathCandidate && !mathRenderer) void loadMathRenderer();
 	}, [mathCandidate, mathRenderer]);
-	const highlightPlugins: PluggableList = highlight ? [[highlight, { detect: false, ignoreMissing: true }]] : [];
-	const baseRehype: PluggableList =
-		!disableMath && mathRenderer
-			? [[mathRenderer, { strict: false, throwOnError: false }], ...highlightPlugins]
-			: highlightPlugins;
-	const rh: PluggableList = rawHtml ? [rehypeRaw, [rehypeSanitize, rawHtmlSanitizeSchema], ...baseRehype] : baseRehype;
+	const rh = useMemo<PluggableList>(() => {
+		const highlightPlugins: PluggableList = highlight ? [[highlight, { detect: false, ignoreMissing: true }]] : [];
+		const baseRehype: PluggableList =
+			!disableMath && mathRenderer
+				? [[mathRenderer, { strict: false, throwOnError: false }], ...highlightPlugins]
+				: highlightPlugins;
+		return rawHtml ? [rehypeRaw, [rehypeSanitize, rawHtmlSanitizeSchema], ...baseRehype] : baseRehype;
+	}, [highlight, disableMath, mathRenderer, rawHtml]);
 	const processedText = useMemo(() => escapeNonMathDollars(linkifyFileMentions(text)), [text]);
 	const singleTilde = useSingleTildeStrikethrough();
 	const activeRemarks = singleTilde
@@ -191,13 +193,15 @@ export const MarkdownBody = memo(function MarkdownBody({
 			remarkPlugins={activeRemarks}
 			rehypePlugins={rh}
 			urlTransform={markdownFileUrlTransform}
-			components={{ pre: PreWithCopy, code: MdCode, a: MdLink, img: MdImage, table: MdTable }}
+			components={MARKDOWN_COMPONENTS}
 		>
 			{processedText}
 		</ReactMarkdown>
 	);
 	return resolvedBaseDir ? <MdBaseDirContext.Provider value={resolvedBaseDir}>{body}</MdBaseDirContext.Provider> : body;
 });
+
+const MARKDOWN_COMPONENTS = { pre: PreWithCopy, code: MdCode, a: MdLink, img: MdImage, table: MdTable };
 
 export const Markdown = memo(function Markdown({
 	text,

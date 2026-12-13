@@ -24,7 +24,12 @@ describe("useChatScroll — 用户发送后的强制贴底", () => {
 		container = null;
 	});
 
-	function mountHarness(opts: { messages: UiMessage[]; isStreaming?: boolean; nonce?: number }) {
+	function mountHarness(opts: {
+		messages: UiMessage[];
+		isStreaming?: boolean;
+		nonce?: number;
+		stableKeyMap?: ReadonlyMap<string, string>;
+	}) {
 		const scrollEl = document.createElement("div");
 		let st = 0;
 		Object.defineProperty(scrollEl, "scrollHeight", { value: 2000, configurable: true });
@@ -49,12 +54,18 @@ describe("useChatScroll — 用户发送后的强制贴底", () => {
 		scrollEl.appendChild(msgEl);
 
 		let latest: UseChatScrollReturn | null = null;
-		function Harness(props: { messages: UiMessage[]; isStreaming?: boolean; nonce?: number }) {
+		function Harness(props: {
+			messages: UiMessage[];
+			isStreaming?: boolean;
+			nonce?: number;
+			stableKeyMap?: ReadonlyMap<string, string>;
+		}) {
 			const scrollRef = useRef<HTMLDivElement | null>(scrollEl);
 			latest = useChatScroll({
 				scrollRef,
 				messages: props.messages,
 				isStreaming: props.isStreaming,
+				stableKeyMap: props.stableKeyMap,
 				questions: [],
 				hasEarlier: false,
 				loadEarlier: () => {},
@@ -68,7 +79,12 @@ describe("useChatScroll — 用户发送后的强制贴底", () => {
 		container = document.createElement("div");
 		document.body.appendChild(container);
 		root = createRoot(container);
-		const render = (props: { messages: UiMessage[]; isStreaming?: boolean; nonce?: number }) => {
+		const render = (props: {
+			messages: UiMessage[];
+			isStreaming?: boolean;
+			nonce?: number;
+			stableKeyMap?: ReadonlyMap<string, string>;
+		}) => {
 			act(() => {
 				root?.render(createElement(Harness, props));
 			});
@@ -245,5 +261,64 @@ describe("useChatScroll — 用户发送后的强制贴底", () => {
 		expect(h.getScrollTop()).toBe(3400);
 		expect(h.api.escapedRef.current).toBe(false);
 		expect(h.api.stickRef.current).toBe(true);
+	});
+
+	it("流式落盘换 ID 时通过 stableKeyMap 延续豁免身份，不从底部回跳回回复顶部", () => {
+		const streamMsgs: UiMessage[] = [
+			{ id: "u1", role: "user", content: [{ type: "text", text: "q1" }] } as unknown as UiMessage,
+			{
+				id: "stream-1",
+				role: "assistant",
+				content: [{ type: "text", text: "streaming long..." }],
+			} as unknown as UiMessage,
+		];
+		const h = mountHarness({ messages: streamMsgs, isStreaming: true });
+		// 为 stream-1 挂载对应 DOM 节点（与 a1 同位置 1200px）
+		const streamEl = document.createElement("div");
+		streamEl.setAttribute("data-msg-id", "stream-1");
+		streamEl.getBoundingClientRect = () => {
+			const top = 1200 - h.getScrollTop();
+			return { top, left: 0, right: 0, bottom: top + 180, width: 0, height: 180, x: 0, y: top } as DOMRect;
+		};
+		h.scrollEl.appendChild(streamEl);
+
+		// 1. 流式超屏停靠在回复顶部 1197
+		act(() => {
+			h.api.pinToBottom();
+		});
+		expect(h.getScrollTop()).toBe(1197);
+
+		// 2. 用户主动点击回到底部，豁免 stream-1 并贴底跟随
+		act(() => {
+			h.api.scrollToBottom();
+		});
+		expect(h.getScrollTop()).toBe(2000);
+		expect(h.api.stickBottom).toBe(true);
+
+		// 3. 流式落盘换 ID：stream-1 -> a1，stableKeyMap 记录 a1 => stream-1
+		const stableKeyMap = new Map<string, string>([["a1", "stream-1"]]);
+		h.render({ messages, isStreaming: false, stableKeyMap });
+		// 豁免必须继续有效，严禁回跳到 1197
+		expect(h.getScrollTop()).toBe(2000);
+		expect(h.api.stickBottom).toBe(true);
+	});
+
+	it("停靠在回复顶部时按 PageDown 立即脱离停靠，后续 pinToBottom 不再拉回顶部", () => {
+		const h = mountHarness({ messages, isStreaming: true });
+		act(() => {
+			h.api.pinToBottom();
+		});
+		expect(h.getScrollTop()).toBe(1197);
+
+		act(() => {
+			window.dispatchEvent(new KeyboardEvent("keydown", { key: "PageDown" }));
+		});
+		expect(h.api.escapedRef.current).toBe(true);
+
+		h.scrollEl.scrollTop = 1450;
+		act(() => {
+			h.api.pinToBottom();
+		});
+		expect(h.getScrollTop()).toBe(1450);
 	});
 });

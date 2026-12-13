@@ -1,3 +1,5 @@
+import { parseFenceOpen } from "./markdown-helpers";
+
 interface StreamSegments {
 	frozen: string[];
 	active: string;
@@ -6,7 +8,11 @@ interface StreamSegments {
 
 const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 const LIST_RE = /^\s{0,3}(?:[-*+]|\d{1,9}[.)])\s/;
+/** 流式末行尚未吐出空格的列表前缀（如 `-`、`*`、`1`、`1.`），避免提前冻结前段后又撤回合并 */
+const PARTIAL_LIST_PREFIX_RE = /^\s{0,3}(?:[-*+]|\d{1,9}[.)]?)$/;
 const INDENTED_LINE = /^(?:[ \t]{2,}|\t)/;
+/** 刚吐出单个前导空格的缩进续行前缀 */
+const PARTIAL_INDENT_RE = /^ $/;
 const QUOTE_LINE = /^[ \t]*>/;
 
 function isBlank(line: string): boolean {
@@ -14,8 +20,8 @@ function isBlank(line: string): boolean {
 }
 
 function fenceMarker(line: string): string | null {
-	const m = FENCE_LINE.exec(line);
-	return m ? m[1] : null;
+	const open = parseFenceOpen(line);
+	return open ? open.char.repeat(open.len) : null;
 }
 
 /** 闭围栏必须与开围栏同字符、长度足够，且标记后只能有空白（` ```python ` 是代码内容，不是闭围栏） */
@@ -63,9 +69,15 @@ export function segmentStream(text: string): StreamSegments {
 		if (isBlank(line)) {
 			let j = i;
 			while (j < lines.length && isBlank(lines[j])) j++;
-			const next = j < lines.length ? lines[j] : "";
-			const nextIsList = LIST_RE.test(next);
-			const nextIsIndented = INDENTED_LINE.test(next);
+			// 空行直达文末时尚不知后续是否为列表/缩进/引用续写，暂不提前冻结，避免后续撤回合并导致 key 错位与高度回缩
+			if (j >= lines.length) {
+				current.push(line);
+				continue;
+			}
+			const next = lines[j];
+			const isPendingTailLine = j === lines.length - 1;
+			const nextIsList = LIST_RE.test(next) || (isPendingTailLine && PARTIAL_LIST_PREFIX_RE.test(next));
+			const nextIsIndented = INDENTED_LINE.test(next) || (isPendingTailLine && PARTIAL_INDENT_RE.test(next));
 			const currentIsQuote = QUOTE_LINE.test(current[0] ?? "");
 			const nextIsQuote = QUOTE_LINE.test(next);
 			// 列表/缩进代码/同一引用块的续写保持在同一段，避免空行把结构切碎
@@ -90,11 +102,60 @@ const ATX_MARKER_ONLY_RE = /^ {0,3}#{1,6}[ \t]*\r?$/;
 const SETEXT_UNDERLINE_RE = /^(\s*)([-=]+)([ \t]*\r?)$/;
 
 /**
+ * 遮蔽行尾尚未闭合的 Markdown 链接/图片目标（`[label](https://...` 或 `![alt](https://...`）：
+ * 闭合 `)` 到达前长 URL 会以纯文本多行折行占位，闭合瞬间收进 href 导致高度骤缩与滚动回跳。
+ * 仅在行内代码之外生效，未闭合链接保留 `label` 纯文本，未闭合图片暂隐整段。
+ */
+function maskTrailingIncompleteLink(line: string): string {
+	const openIdx = line.lastIndexOf("](");
+	if (openIdx < 0) return line;
+	// 已有闭合括号则属于完整链接，不处理
+	if (line.indexOf(")", openIdx + 2) >= 0) return line;
+	// 扫描到 openIdx 确认不在反引号行内代码内，同时寻找与 `]` 匹配的 `[`
+	let inCodeTicks = 0;
+	const bracketStack: number[] = [];
+	for (let i = 0; i < openIdx; i++) {
+		const ch = line[i];
+		if (ch === "\\" && inCodeTicks === 0 && i + 1 < openIdx) {
+			i++;
+			continue;
+		}
+		if (ch === "`") {
+			let len = 1;
+			while (i + len < openIdx && line[i + len] === "`") len++;
+			if (inCodeTicks === 0) {
+				inCodeTicks = len;
+			} else if (inCodeTicks === len) {
+				inCodeTicks = 0;
+			}
+			i += len - 1;
+			continue;
+		}
+		if (inCodeTicks > 0) continue;
+		if (ch === "[") {
+			bracketStack.push(i);
+		} else if (ch === "]") {
+			bracketStack.pop();
+		}
+	}
+	if (inCodeTicks > 0 || bracketStack.length === 0) return line;
+	const startBracket = bracketStack[bracketStack.length - 1];
+	const isImage =
+		startBracket > 0 && line[startBracket - 1] === "!" && (startBracket < 2 || line[startBracket - 2] !== "\\");
+	if (isImage) {
+		return line.slice(0, startBracket - 1);
+	}
+	const label = line.slice(startBracket + 1, openIdx);
+	return line.slice(0, startBracket) + label;
+}
+
+/**
  * 流式活动尾段的不完整 Markdown 保护（纯函数）：
  * - 仅剩 `#`~`######` 的标题标记时先隐藏，避免 ReactMarkdown 把它解析成空 <h1>，
  *   在正文 14px 环境中闪出 2em 字号和上下大 margin；
  * - 末尾一行为纯 `-`/`=` 且尚未收到换行时转义为普通文本，避免被当作上一行的
- *   setext 下划线而把整段临时解析成 <h1>/<h2>；收到后续字符（如 `- ` 列表）后恢复原解析。
+ *   setext 下划线而把整段临时解析成 <h1>/<h2>；收到后续字符（如 `- ` 列表）后恢复原解析；
+ * - 末尾存在未闭合的 `[label](url...` / `![alt](url...` 时暂隐未闭合 URL，避免折行后闭合骤缩回跳。
  */
 export function maskIncompleteMarkdownTail(text: string): string {
 	if (!text) return text;
@@ -118,6 +179,10 @@ export function maskIncompleteMarkdownTail(text: string): string {
 		if (match && prev.trim() !== "") {
 			lines[lines.length - 1] = `${match[1]}\\${match[2]}${match[3]}`;
 		}
+	}
+
+	if (!hasTrailingNewline) {
+		lines[lines.length - 1] = maskTrailingIncompleteLink(lines[lines.length - 1] ?? "");
 	}
 
 	return lines.join("\n");

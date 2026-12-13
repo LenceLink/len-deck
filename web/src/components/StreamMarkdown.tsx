@@ -254,9 +254,10 @@ export const StreamMarkdown = memo(function StreamMarkdown({
 		() => (inFence ? activeSeg : animating ? maskIncompleteMarkdownTail(activeSeg) : activeSeg),
 		[activeSeg, inFence, animating],
 	);
+	const segments = activeText.length > 0 || activeSeg.length > 0 ? [...frozen, activeText] : frozen;
 	return (
 		<div className="md">
-			{[...frozen, ...(activeText.length > 0 ? [activeText] : [])].map((seg, i) => (
+			{segments.map((seg, i) => (
 				<Segment key={i} text={seg} active={i === frozen.length} inFence={i === frozen.length && inFence} />
 			))}
 		</div>

@@ -91,20 +91,27 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	const touchStartYRef = useRef(0);
 	const touchLastYRef = useRef(0); // 上一次 touchmove 的 clientY：步进增量判向，避免累积起点偏移导致方向横跳
 	const touchInnerElRef = useRef<HTMLElement | null>(null); // 起点命中的可滚动内层容器：仅当内层 scrollTop > 0 时不脱离外层吸底
-	const finalReplyIdRef = useRef<string | null>(findFinalReplyMessageId(messages));
-	finalReplyIdRef.current = findFinalReplyMessageId(messages);
+	const rawFinalReplyId = findFinalReplyMessageId(messages);
+	const rawFinalReplyIdRef = useRef<string | null>(rawFinalReplyId);
+	rawFinalReplyIdRef.current = rawFinalReplyId;
+	const stableKeyMapRef = useRef<ReadonlyMap<string, string> | undefined>(opts.stableKeyMap);
+	stableKeyMapRef.current = opts.stableKeyMap;
+	const resolveReplyKey = (id: string | null): string | null => (id ? (stableKeyMapRef.current?.get(id) ?? id) : null);
+	// 稳定回复身份键：流式消息落盘换 ID（stream-xxx -> 持久 ID）时保持与豁免记录一致
+	const finalReplyKeyRef = useRef<string | null>(resolveReplyKey(rawFinalReplyId));
+	finalReplyKeyRef.current = resolveReplyKey(rawFinalReplyId);
 	const isStreamingRef = useRef<boolean>(Boolean(isStreaming));
 	isStreamingRef.current = Boolean(isStreaming);
 	// 流式未结束时，仅当最终回复已超出一屏（computeFinalReplyPinTop !== null）才允许用户主动豁免停靠；
 	// 未满一屏时滑到底/点回底不提前豁免，待后续长满一屏时仍可停靠在回复开头。
 	const canExemptCurrentReply = useCallback((el: HTMLElement | null): boolean => {
 		if (!isStreamingRef.current) return true;
-		const finalId = finalReplyIdRef.current;
-		if (!el || !finalId) return false;
-		return computeFinalReplyPinTop(el, finalId) !== null;
+		const domFinalId = rawFinalReplyIdRef.current;
+		if (!el || !domFinalId) return false;
+		return computeFinalReplyPinTop(el, domFinalId) !== null;
 	}, []);
 	// 单一互斥滚动状态机（stick-bottom / pinned-reply-top / user-free + exemptReplyId）
-	const fsmRef = useRef<ChatScrollFsmState>(createChatScrollFsmState(finalReplyIdRef.current, Boolean(isStreaming)));
+	const fsmRef = useRef<ChatScrollFsmState>(createChatScrollFsmState(finalReplyKeyRef.current, Boolean(isStreaming)));
 	// 读取状态机前同步外部旁路对 escapedRef 的直接写入（如 jumpToMessageElement）
 	const readFsm = useCallback((): ChatScrollFsmState => {
 		if (escapedRef.current && !isFsmEscaped(fsmRef.current)) {
@@ -182,12 +189,15 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			) {
 				return;
 			}
-			const finalId = finalReplyIdRef.current;
+			const domFinalId = rawFinalReplyIdRef.current;
+			const finalKey = finalReplyKeyRef.current;
 			const isPendingOldReply =
-				pendingPromptRef.current && finalId !== null && prePromptReplyIdsRef.current.has(finalId);
+				pendingPromptRef.current &&
+				((domFinalId !== null && prePromptReplyIdsRef.current.has(domFinalId)) ||
+					(finalKey !== null && prePromptReplyIdsRef.current.has(finalKey)));
 			const stopTop =
-				!force && !isPendingOldReply && !isReplyExemptFromStop(fsm, finalId)
-					? computeFinalReplyPinTop(el, finalId)
+				!force && !isPendingOldReply && !isReplyExemptFromStop(fsm, finalKey)
+					? computeFinalReplyPinTop(el, domFinalId)
 					: null;
 			const targetTop = stopTop ?? Math.max(0, el.scrollHeight - el.clientHeight);
 			if (Math.abs(el.scrollTop - targetTop) >= 1) {
@@ -214,7 +224,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			dispatchFsm({
 				type: "SCROLL_TO_BOTTOM",
 				userInitiated,
-				finalReplyId: finalReplyIdRef.current,
+				finalReplyId: finalReplyKeyRef.current,
 				canExempt: allowExempt,
 			});
 			opts.onScrollToBottom?.();
@@ -286,7 +296,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 96) {
 					dispatchFsm({
 						type: "USER_REACH_BOTTOM",
-						finalReplyId: finalReplyIdRef.current,
+						finalReplyId: finalReplyKeyRef.current,
 						explicitDownward: true,
 						canExempt: canExemptCurrentReply(el),
 					});
@@ -348,7 +358,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				if (el && shouldTouchRepin(el.scrollHeight - el.scrollTop - el.clientHeight)) {
 					dispatchFsm({
 						type: "USER_REACH_BOTTOM",
-						finalReplyId: finalReplyIdRef.current,
+						finalReplyId: finalReplyKeyRef.current,
 						explicitDownward: true,
 						canExempt: canExemptCurrentReply(el),
 					});
@@ -396,8 +406,11 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				touchMovedUpwardRef,
 				disengageStick,
 				suppressAutoPin,
+				onReplyStopDownwardKey: () => {
+					if (isFsmAtReplyStop(readFsm())) disengageStick();
+				},
 			}),
-		[disengageStick, suppressAutoPin],
+		[disengageStick, suppressAutoPin, readFsm],
 	);
 
 	const onScroll = useCallback(() => {
@@ -467,14 +480,14 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			pinToBottom();
 		}
 
-		if (!programmatic && !hasUserUpwardIntent) {
+		if ((!programmatic || isPointerDownRef.current) && !hasUserUpwardIntent) {
 			const curFsm = readFsm();
 			if (dSt < 0) {
 			} else if (nearBottom && (dSt > 0 || !isFsmEscaped(curFsm))) {
 				// 用户脱离粘底/停靠后主动向下滚到底（含手机触摸惯性滑到底、滚轮、拖动滚动条），由状态机按条件豁免当前最终回复
 				dispatchFsm({
 					type: "USER_REACH_BOTTOM",
-					finalReplyId: finalReplyIdRef.current,
+					finalReplyId: finalReplyKeyRef.current,
 					explicitDownward: dSt > 0,
 					viaPointerScrollbar: isPointerDownRef.current,
 					canExempt: canExemptCurrentReply(el),
@@ -563,7 +576,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			dispatchFsm({
 				type: "CONV_CHANGE",
 				hasJumpTarget: Boolean(jumpTarget || urlJumpMessageId),
-				finalReplyId: finalReplyIdRef.current,
+				finalReplyId: finalReplyKeyRef.current,
 				isStreaming: isStreamingRef.current,
 			});
 			pendingConvBottomRef.current = !jumpTarget && !urlJumpMessageId && messages.length === 0;
@@ -606,7 +619,11 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			// 新产生的回复（含非流式秒回）到达后可立即正常启用顶部停靠。
 			const preIds = new Set<string>();
 			for (const m of latestMessagesRef.current) {
-				if (m.role === "assistant" && m.id) preIds.add(m.id);
+				if (m.role === "assistant" && m.id) {
+					preIds.add(m.id);
+					const stableKey = stableKeyMapRef.current?.get(m.id);
+					if (stableKey) preIds.add(stableKey);
+				}
 			}
 			prePromptReplyIdsRef.current = preIds;
 			pendingPromptRef.current = true;
@@ -742,7 +759,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				if (el.scrollHeight - el.scrollTop - el.clientHeight < 96) {
 					dispatchFsm({
 						type: "USER_REACH_BOTTOM",
-						finalReplyId: finalReplyIdRef.current,
+						finalReplyId: finalReplyKeyRef.current,
 						explicitDownward: true,
 						canExempt: canExemptCurrentReply(el),
 					});
