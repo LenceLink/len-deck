@@ -113,6 +113,9 @@ export interface AgentEventSink {
 	/** 引擎消费了中途插队（steer）的用户消息并推送回流文本时触发 */
 	onUserMessageChunk?(text: string): void;
 
+	/** 中途插队（steer）在确认窗后被引擎迟到拒绝时触发，用于提示用户避免静默丢消息 */
+	onSteerRejected?(text: string, reason: string): void;
+
 	onToolStart(callId: string, toolName: string, args: Record<string, unknown>): void;
 
 	onToolArgsUpdate?(callId: string, args: Record<string, unknown>, toolName?: string): void;

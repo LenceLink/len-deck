@@ -2360,6 +2360,15 @@ export class UniversalSession implements DispatchSession {
 					}
 					this.finalizeTurn(undefined, turn, { errorMessage: `执行出错: ${errText}`, stopReason: "error" });
 				},
+				onSteerRejected: (_text, reason) => {
+					if (isForeground()) {
+						this.emitNotice(
+							"warning",
+							`插话未被引擎受理，请稍后重发：${reason}`,
+							`Steer message rejected by engine: ${reason}`,
+						);
+					}
+				},
 				// Engine permission request (Claude Code `can_use_tool`) -> reuse the same
 				// tool_approval_* messages the pi engine already drives the approval dialog with.
 				// NOTE: 挂起的审批现在会写进 snapshot.pendingApproval/pendingApprovals，

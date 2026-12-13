@@ -773,7 +773,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	}
 
 	/** 若目标引擎模式与会话缓存不一致，下发 session/set_mode 并同步缓存 */
-	private async applyEnginePermissionMode(proc: ChildProcess, sid: string): Promise<void> {
+	private async applyEnginePermissionMode(proc: ChildProcess, sid: string, throwOnError = false): Promise<void> {
 		const engineMode = agyEngineModeFor(this.permissionMode);
 		const entry = this.loadedSessions.get(sid);
 		if (entry && entry.mode === engineMode) return;
@@ -785,7 +785,13 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			if (agyEngineModeFor(this.permissionMode) === engineMode && entry) {
 				entry.mode = engineMode;
 			}
-		} catch {}
+		} catch (err) {
+			const reason = err instanceof Error ? err.message : String(err);
+			console.warn(`[agy-acp] session/set_mode(${engineMode}) failed:`, reason);
+			if (throwOnError && (engineMode === "plan" || engineMode === "default")) {
+				throw new Error(`切换权限模式失败（${engineMode}）：${reason}`);
+			}
+		}
 	}
 
 	/** 回合全部结束后，若期间跨过 bypassPermissions 边界则静默清理旧进程，下一轮按新参数拉起 */
@@ -1326,6 +1332,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 					console.warn("[agy-acp] steerTurn session/prompt rejected:", msg);
 					if (!settled) {
 						finishAck({ ok: false, reason: msg });
+					} else {
+						// 150ms 确认窗已过但旧 RPC 未交棒，明确通知上层插话被迟到拒绝，避免静默丢失
+						turn.sink?.onSteerRejected?.(text, msg);
 					}
 				}
 			},
@@ -2448,7 +2457,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			}
 		}
 
-		await this.applyEnginePermissionMode(activeProc, sid);
+		await this.applyEnginePermissionMode(activeProc, sid, true);
 
 		return { sid, proc: activeProc };
 	}
