@@ -288,7 +288,8 @@ body:has(.settings-modal.is-mobile) .quick-ask-launcher {
 }
 .sm-row:active,
 .sm-row.is-pressed {
-	background: color-mix(in srgb, var(--accent) 14%, transparent);
+	background: color-mix(in srgb, var(--accent) 8%, transparent);
+	box-shadow: none;
 }
 .sm-row:focus-visible {
 	outline: 2px solid var(--accent);
