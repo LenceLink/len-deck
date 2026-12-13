@@ -1535,7 +1535,11 @@ export class UniversalSession implements DispatchSession {
 					);
 					return;
 				}
-				if (this.turn && typeof this.driver.steerTurn === "function") {
+				const steerCrossRoute =
+					this.turn &&
+					this.resolveDriverSlotKey(this.turn.cwd, this.turn.model) !==
+						this.resolveDriverSlotKey(effectiveCwd, targetConv.lastModel || this.currentModel);
+				if (this.turn && typeof this.driver.steerTurn === "function" && !steerCrossRoute) {
 					this.sessionDrafts.delete(targetConv.id);
 					const activeTurn = this.turn;
 					const base = createQueuedEntry(text, { attachments });
@@ -2935,6 +2939,20 @@ export class UniversalSession implements DispatchSession {
 		this.driver = bgTurn.driver;
 		// 同步当前前台 driver 的路线槽位键，防止切回后台 Magpie/官方轮次后 activeDriverSlotKey 仍停留在旧路线
 		const bgSlotKey = this.resolveDriverSlotKey(bgTurn.cwd, bgTurn.model);
+		const displaced = this.driverSlots.get(bgSlotKey);
+		if (
+			displaced &&
+			displaced !== bgTurn.driver &&
+			this.turn?.driver !== displaced &&
+			!Array.from(this.bgTurns.values()).some((t) => t.driver === displaced)
+		) {
+			const parked = parkIdleDriver(buildIdleDriverPoolKey(this.engine, bgSlotKey), displaced);
+			if (!parked) {
+				try {
+					void displaced.dispose();
+				} catch {}
+			}
+		}
 		this.activeDriverSlotKey = bgSlotKey;
 		this.driverSlots.set(bgSlotKey, bgTurn.driver);
 		this.turn = bgTurn;
