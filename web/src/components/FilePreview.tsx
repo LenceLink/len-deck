@@ -335,7 +335,7 @@ export function FilePreview({
 	const selCount = sel ? sel.end - sel.start + 1 : 0;
 	const isBinary = loaded?.binary ?? false;
 	const truncated = loaded?.truncated ?? false;
-	const kind = loaded?.kind ?? "text";
+	const kind = loaded?.kind ?? inferPreviewKind(file.name);
 	const isMarkdown = isMarkdownFile(file.name) || isOfficeFile(file.name);
 	const isHtml = isHtmlFile(file.name);
 	const isOffice = isOfficeFile(file.name);
@@ -853,6 +853,35 @@ export function FilePreview({
 			</div>
 		</div>
 	);
+}
+
+const PREVIEW_IMAGE_EXTS = new Set([
+	"png",
+	"jpg",
+	"jpeg",
+	"gif",
+	"webp",
+	"svg",
+	"bmp",
+	"ico",
+	"avif",
+	"jfif",
+	"tif",
+	"tiff",
+]);
+const PREVIEW_VIDEO_EXTS = new Set(["mp4", "webm", "mov", "mkv", "avi", "m4v", "ogv", "mpg", "mpeg", "wmv", "flv"]);
+const PREVIEW_AUDIO_EXTS = new Set(["mp3", "wav", "wave", "ogg", "oga", "opus", "m4a", "aac", "flac", "weba"]);
+const PREVIEW_NON_TEXT_EXTS = new Set(["pdf", "zip", "tar", "gz", "tgz", "7z", "rar", "exe", "dmg", "apk", "wasm"]);
+
+/** 在文件内容返回前按扩展名预判预览类型，避免媒体/二进制文件首帧误渲染文本按钮导致工具栏跳动 */
+function inferPreviewKind(name: string): NonNullable<FileContent["kind"]> {
+	const dot = name.lastIndexOf(".");
+	const ext = dot > 0 ? name.slice(dot + 1).toLowerCase() : "";
+	if (PREVIEW_IMAGE_EXTS.has(ext)) return "image";
+	if (PREVIEW_VIDEO_EXTS.has(ext)) return "video";
+	if (PREVIEW_AUDIO_EXTS.has(ext)) return "audio";
+	if (PREVIEW_NON_TEXT_EXTS.has(ext)) return "none";
+	return "text";
 }
 
 function isMarkdownFile(name: string): boolean {

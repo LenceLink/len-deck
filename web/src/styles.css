@@ -15,6 +15,16 @@
 		--border-subtle: var(--border);
 		--muted: var(--text-dim);
 	}
+	/* 全站关闭移动端原生 tap-highlight 叠加层，避免系统蓝色块穿透到新弹出的上层弹窗 */
+	html {
+		-webkit-tap-highlight-color: transparent;
+	}
+	/* 触屏设备低优先级通用按压反馈，确保未单独写 :active 的按钮仍有清晰点击态且严格受 DOM 层级约束 */
+	@media (pointer: coarse) {
+		:where(button, a, [role="button"]):active:not(:disabled) {
+			opacity: 0.72;
+		}
+	}
 	.desktop-preview {
 		flex: none;
 		min-width: 0;
