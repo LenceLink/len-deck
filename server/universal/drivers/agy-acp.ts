@@ -1125,6 +1125,15 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			);
 			if (res.status !== 200) {
 				const errBody = await res.text().catch(() => "");
+				// 底层 cascade 已截断时（如回滚后未发新消息覆盖 transcript.jsonl 旧尾部），
+				// RevertToCascadeStep 会返回 step_index out of bounds；静默刷新游标后按成功处理
+				if (errBody.includes("step_index out of bounds")) {
+					console.warn(
+						`[agy-acp] RevertToCascadeStep step_index=${revertStepIndex} out of bounds for ${sessionId}, syncing cursor via session/load`,
+					);
+					await this.reloadSessionCursorSilently(proc, sessionId);
+					return { ok: true };
+				}
 				console.warn(`[agy-acp] RevertToCascadeStep returned HTTP ${res.status}: ${errBody}`);
 				return {
 					ok: false,
@@ -1133,24 +1142,31 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			}
 
 			// 关键：回滚 200 后必须紧接着向当前 ACP 子进程发送 session/load 刷新游标，并静默抑制历史重放通知
-			this.suppressReplaySessionIds.add(sessionId);
-			try {
-				await this.sendRpc(proc, "session/load", {
-					sessionId,
-					cwd: this.cwd,
-					mcpServers: this.getMcpServers(),
-				});
-			} finally {
-				this.suppressReplaySessionIds.delete(sessionId);
-			}
-			this.activeSessionId = sessionId;
-			this.loadedSessions.set(sessionId, { cwd: this.cwd, modelId: "", effort: "" });
+			await this.reloadSessionCursorSilently(proc, sessionId);
 			return { ok: true };
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);
 			console.warn("[agy-acp] revertToTurn failed:", msg);
 			return { ok: false, reason: msg };
 		}
+	}
+
+	/**
+	 * 静默重载会话游标并抑制历史重放通知（供回滚成功或底层已截断越界后对齐状态使用）
+	 */
+	private async reloadSessionCursorSilently(proc: ChildProcess, sessionId: string): Promise<void> {
+		this.suppressReplaySessionIds.add(sessionId);
+		try {
+			await this.sendRpc(proc, "session/load", {
+				sessionId,
+				cwd: this.cwd,
+				mcpServers: this.getMcpServers(),
+			});
+		} finally {
+			this.suppressReplaySessionIds.delete(sessionId);
+		}
+		this.activeSessionId = sessionId;
+		this.loadedSessions.set(sessionId, { cwd: this.cwd, modelId: "", effort: "" });
 	}
 
 	/**
