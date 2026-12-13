@@ -17177,7 +17177,6 @@
 
 		padding: var(--composer-pad-top) var(--chat-inset) 14px;
 		position: relative;
-		z-index: 2;
 		background: var(--bg);
 	}
 
