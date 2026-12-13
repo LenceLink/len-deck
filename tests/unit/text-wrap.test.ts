@@ -336,4 +336,11 @@ describe("工具调用检查器视口滚动能力（Tool Inspector Modal Viewpor
 			expect(/min-height\s*:\s*0/.test(body), `${sel} 必须允许收缩以滚动长内容`).toBe(true);
 		}
 	});
+
+	it("聊天 Markdown 与工具检查器图片 (.image-preview-trigger img) 声明 max-width: 100% 防宽图撑出横向滚动条", () => {
+		const body = bodyOf(".image-preview-trigger img");
+		expect(body, ".image-preview-trigger img 在 styles.css 里没有声明").not.toBe("");
+		expect(/max-width\s*:\s*100%/.test(body), ".image-preview-trigger img 缺少 max-width: 100%").toBe(true);
+		expect(/height\s*:\s*auto/.test(body), ".image-preview-trigger img 缺少 height: auto").toBe(true);
+	});
 });
