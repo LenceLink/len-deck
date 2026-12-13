@@ -824,7 +824,15 @@ export default {
 				tbl.addEventListener("click", (ev) => {
 					const btn = ev.target.closest("button[data-op]");
 					if (!btn) return;
-					void confirmDeleteRow(btn.closest("tr"));
+					const tr = btn.closest("tr");
+					if (!tr) return;
+					// 区分 MongoDB 文档编辑按钮与删除按钮，避免点击编辑误触发删除
+					if (btn.dataset.op === "docedit") {
+						const idx = [...tr.parentNode.children].indexOf(tr);
+						openDocModal("edit", idx);
+						return;
+					}
+					void confirmDeleteRow(tr);
 				});
 			}
 			host.appendChild(tbl);

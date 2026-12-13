@@ -223,6 +223,13 @@ describe("脚本匹配", () => {
 		expect(match([], "about:blank")).toBe(false);
 	});
 
+	it("省略 matches 生成的默认 origin 可精确匹配同源页面，且不误匹配前缀相似域", () => {
+		expect(match(["https://example.com"], "https://example.com/")).toBe(true);
+		expect(match(["https://example.com"], "https://example.com/a/b?x=1")).toBe(true);
+		expect(match(["https://example.com"], "https://example.com.evil.com/")).toBe(false);
+		expect(match(["https://example.com"], "http://example.com/")).toBe(false);
+	});
+
 	it("host / 子域 / 路径 glob", () => {
 		expect(match(["example.com"], "https://example.com/a")).toBe(true);
 		expect(match(["example.com"], "https://example.com.evil.test/a")).toBe(false);

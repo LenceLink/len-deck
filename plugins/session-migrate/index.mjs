@@ -865,6 +865,11 @@ export function parsePiSessionText(text) {
 	if (header?.type !== "session" || typeof header.id !== "string" || !header.id.trim()) {
 		return { ok: false, error: '第一行不是 pi 会话头（需要 type:"session" 与 id）' };
 	}
+	const trimmedId = header.id.trim();
+	// 禁止路径分隔符与目录穿越段，防止拼接会话文件名时越界写入会话库之外
+	if (!/^[A-Za-z0-9._-]+$/.test(trimmedId) || trimmedId === "." || trimmedId === ".." || trimmedId.includes("..")) {
+		return { ok: false, error: "会话头 id 包含非法路径字符" };
+	}
 	let bad = 0;
 	let messages = 0;
 	for (let i = 1; i < lines.length; i++) {
@@ -906,6 +911,10 @@ export function importSessionText({ text, targetCwd, mode, root = PI_DIR } = {})
 
 	// 覆盖已有同 id 文件时就地写回原路径（不另造文件名，不产生平行会话）
 	const dest = wantOverwrite && existing.length > 0 ? existing[0] : join(root, escapeCwd(cwd), sessionFileName(id));
+	const relToRoot = relative(resolve(root), resolve(dest));
+	if (!relToRoot || relToRoot.startsWith("..") || isAbsolute(relToRoot)) {
+		return { ok: false, error: "目标路径越出允许的会话目录" };
+	}
 	try {
 		mkdirSync(dirname(dest), { recursive: true });
 		writeFileSync(dest, `${out.join("\n")}\n`, "utf8");

@@ -123,4 +123,11 @@ describe("session jsonl 校验与导入（#887）", () => {
 		expect(parsed.ok).toBe(true);
 		expect(parsed.bad).toBe(1);
 	});
+
+	it("拒绝含路径穿越字符的恶意 header.id，防止写出目标会话目录", () => {
+		for (const badId of ["../escaped", "a/b", "a\\b", ".."]) {
+			const res = importSessionText({ text: sessionText(badId, "/proj"), root });
+			expect(res.ok).toBe(false);
+		}
+	});
 });

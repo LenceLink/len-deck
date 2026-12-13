@@ -164,7 +164,7 @@ export function matchPageScript(script: Pick<PageScript, "matches">, url: string
 	}
 	const patterns = script.matches.map((item) => item.trim()).filter(Boolean);
 	if (!patterns.length) return true;
-	const candidates = [parsed.href, parsed.host, parsed.hostname, `${parsed.host}${parsed.pathname}`];
+	const candidates = [parsed.href, parsed.origin, parsed.host, parsed.hostname, `${parsed.host}${parsed.pathname}`];
 	return patterns.some((pattern) => {
 		if (pattern === "*" || pattern === "<all_urls>") return true;
 		if (pattern.startsWith("re:")) {

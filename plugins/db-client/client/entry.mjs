@@ -764,7 +764,14 @@ var client_default = {
         tbl.addEventListener("click", (ev) => {
           const btn = ev.target.closest("button[data-op]");
           if (!btn) return;
-          void confirmDeleteRow(btn.closest("tr"));
+          const tr = btn.closest("tr");
+          if (!tr) return;
+          if (btn.dataset.op === "docedit") {
+            const idx = [...tr.parentNode.children].indexOf(tr);
+            openDocModal("edit", idx);
+            return;
+          }
+          void confirmDeleteRow(tr);
         });
       }
       host.appendChild(tbl);

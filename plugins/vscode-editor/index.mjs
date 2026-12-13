@@ -1053,7 +1053,10 @@ export default {
 			if (r.code === 0 && r.stdout.length) return { buf: r.stdout, name: `${base}.zip`, fallback: null };
 			const errLower = `${r.stderr}`.toLowerCase();
 			if (r.code === 127 || errLower.includes("not found")) {
-				const t = await sshExecCapture(`cd ${shQuote(common)} && tar -czf - ${rels.map((x) => shQuote(x)).join(" ")}`);
+				const t = await sshExecCapture(
+					c,
+					`cd ${shQuote(common)} && tar -czf - ${rels.map((x) => shQuote(x)).join(" ")}`,
+				);
 				if (t.code !== 0 || !t.stdout.length) throw new Error(SL("remoteNoZipTar"));
 				return { buf: t.stdout, name: `${base}.tar.gz`, fallback: "tar.gz" };
 			}
@@ -1526,11 +1529,13 @@ export default {
 		}
 
 		async function connectSshHost(cfg, clientId, reqId) {
+			let connId = null;
+			let c = null;
 			try {
 				const mod = await ensureSshMod();
 				if (!mod?.Client) throw new Error(SL("ssh2NotReady"));
-				const connId = `c${nextSshConn++}`;
-				const c = {
+				connId = `c${nextSshConn++}`;
+				c = {
 					connId,
 					client: new mod.Client(),
 					ownerId: clientId,
@@ -1563,9 +1568,9 @@ export default {
 					.on("close", () => dropSshConn(c, "连接已关闭"));
 				c.client.connect(opts);
 			} catch (err) {
-				sshConns.delete(connId);
+				if (connId) sshConns.delete(connId);
 				try {
-					c.client?.end();
+					c?.client?.end();
 				} catch {}
 				broadcastSshState();
 				host.sendTo(clientId, { res: true, reqId, ok: false, action: "connect", error: err?.message ?? String(err) });
@@ -1573,6 +1578,8 @@ export default {
 		}
 
 		async function connectConfigAlias(alias, clientId, reqId, action = "config_connect") {
+			let connId = null;
+			let c = null;
 			try {
 				const mod = await ensureSshMod();
 				if (!mod?.Client) throw new Error(SL("ssh2NotReady"));
@@ -1581,8 +1588,8 @@ export default {
 				if (!keys.length && !agentSock) {
 					throw new Error(SL("noAuthForAlias", { alias }));
 				}
-				const connId = `c${nextSshConn++}`;
-				const c = {
+				connId = `c${nextSshConn++}`;
+				c = {
 					connId,
 					client: new mod.Client(),
 					ownerId: clientId,
@@ -1645,19 +1652,19 @@ export default {
 					.on("close", () => dropSshConn(c, "连接已关闭"));
 				c.client.connect(opts);
 			} catch (err) {
-				sshConns.delete(connId);
-				for (const j of c.jumps) {
+				if (connId) sshConns.delete(connId);
+				for (const j of c?.jumps ?? []) {
 					try {
 						j.end();
 					} catch {}
 				}
-				for (const p of c.procs) {
+				for (const p of c?.procs ?? []) {
 					try {
 						p.kill();
 					} catch {}
 				}
 				try {
-					c.client?.end();
+					c?.client?.end();
 				} catch {}
 				broadcastSshState();
 				host.sendTo(clientId, { res: true, reqId, ok: false, action, error: err?.message ?? String(err) });

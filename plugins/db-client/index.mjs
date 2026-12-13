@@ -56,7 +56,7 @@ function winQuote(s) {
 function cellVal(v) {
 	if (v === null || v === undefined) return null;
 	if (typeof v === "number" || typeof v === "boolean") return v;
-	if (typeof v === "bigint") return Number(v);
+	if (typeof v === "bigint") return v.toString();
 	if (v instanceof Date) return v.toISOString();
 	if (Buffer.isBuffer(v)) return `<binary ${v.length} bytes>`;
 	if (typeof v === "object") {
@@ -66,7 +66,7 @@ function cellVal(v) {
 				if (x && typeof x === "object" && x._bsontype) {
 					if (typeof x.toString === "function" && x.toString !== Object.prototype.toString) return x.toString();
 				}
-				if (typeof x === "bigint") return Number(x);
+				if (typeof x === "bigint") return x.toString();
 				return x;
 			});
 		} catch {
@@ -737,7 +737,7 @@ async function mongoAdapter(cfg) {
 				if (v && typeof v === "object" && v._bsontype) {
 					if (typeof v.toString === "function" && v.toString !== Object.prototype.toString) return v.toString();
 				}
-				if (typeof v === "bigint") return Number(v);
+				if (typeof v === "bigint") return v.toString();
 				return v;
 			};
 			const docs = JSON.parse(JSON.stringify(docsRaw, replacer));
