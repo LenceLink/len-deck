@@ -92,4 +92,24 @@ describe("wave4 · 主题 4B CDP 调试器 refcount 与 detach 复位（B-01）"
 		expect(await mgr.ensurePasskeyAuthenticator("tab-2", wc)).toBe("auth-1");
 		expect(dbg.attach).toHaveBeenCalledTimes(2);
 	});
+
+	it("ensurePasskeyAuthenticator 初始化失败时撤销新申请的 passkey 持有，避免 refcount 泄漏", async () => {
+		const mgr = Object.create(BrowserManager.prototype) as any;
+		mgr.cdpOwners = new WeakMap();
+		mgr.cdpDetachWatched = new WeakSet();
+		mgr.tabs = new Map();
+		mgr.passkeySessions = new Map();
+		mgr.scriptRuns = new Map();
+
+		const { wc, dbg } = makeFakeWebContents();
+		dbg.sendCommand.mockRejectedValueOnce(new Error("WebAuthn.enable failed"));
+		mgr.tabs.set("tab-3", { view: { webContents: wc } });
+		mgr.passkeySessions.set("tab-3", { enabled: false, gateInjected: false, authenticatorId: null });
+		mgr.scriptRuns.set("tab-3", { debuggerAttached: false, cdp: new Map() });
+
+		expect(await mgr.ensurePasskeyAuthenticator("tab-3", wc)).toBeNull();
+		expect(dbg.attach).toHaveBeenCalledTimes(1);
+		expect(dbg.detach).toHaveBeenCalledTimes(1);
+		expect(mgr.cdpOwners.has(wc)).toBe(false);
+	});
 });

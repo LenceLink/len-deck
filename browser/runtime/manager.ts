@@ -388,6 +388,11 @@ export class BrowserManager {
 		if (!record || this.disposed) return;
 		const keys = [...this.tabs.keys()];
 		const index = keys.indexOf(id);
+		const wc = record.view.webContents;
+		if (!wc.isDestroyed()) {
+			this.releaseDebugger(wc, "scripts");
+			this.releaseDebugger(wc, "passkey");
+		}
 		this.tabs.delete(id);
 		this.scriptRuns.delete(id);
 		this.themeKeys.delete(id);
@@ -1029,10 +1034,13 @@ export class BrowserManager {
 	private async ensurePasskeyAuthenticator(tabId: string, wc: WebContents): Promise<string | null> {
 		const session = this.passkeySessions.get(tabId);
 		if (!session || wc.isDestroyed()) return null;
+		const hadOwner = this.cdpOwners.get(wc)?.has("passkey") ?? false;
+		let acquired = false;
 		let dbg: Electron.Debugger | null = null;
 		try {
 			dbg = this.acquireDebugger(wc, "passkey");
 			if (!dbg) return null;
+			acquired = !hadOwner;
 			if (!session.enabled) {
 				await dbg.sendCommand("WebAuthn.enable", { enableUI: false });
 				session.enabled = true;
@@ -1052,11 +1060,16 @@ export class BrowserManager {
 				const added = (await dbg.sendCommand("WebAuthn.addVirtualAuthenticator", {
 					options: PASSKEY_AUTHENTICATOR,
 				})) as { authenticatorId?: string };
-				if (!added?.authenticatorId) return null;
+				if (!added?.authenticatorId) {
+					if (acquired) this.releaseDebugger(wc, "passkey");
+					return null;
+				}
 				session.authenticatorId = added.authenticatorId;
 			}
 			return session.authenticatorId;
 		} catch {
+			// 初始化失败时撤销本次新申请的 passkey 持有，避免 refcount 永久泄漏
+			if (acquired) this.releaseDebugger(wc, "passkey");
 			return null;
 		}
 	}
@@ -1112,10 +1125,14 @@ export class BrowserManager {
 
 	dispose(): void {
 		if (this.disposed) return;
-		for (const [tabId, state] of this.scriptRuns) {
-			const wc = this.tabs.get(tabId)?.view.webContents;
-			const dbg = wc && !wc.isDestroyed() ? (wc as unknown as { debugger?: Electron.Debugger }).debugger : undefined;
-			if (dbg && state.debuggerAttached && dbg.isAttached()) {
+		for (const [tabId, record] of this.tabs) {
+			const wc = record.view.webContents;
+			if (wc.isDestroyed()) continue;
+			const state = this.scriptRuns.get(tabId);
+			const owners = this.cdpOwners.get(wc);
+			this.cdpOwners.delete(wc);
+			const dbg = (wc as unknown as { debugger?: Electron.Debugger }).debugger;
+			if (dbg && (state?.debuggerAttached || (owners && owners.size > 0)) && dbg.isAttached()) {
 				try {
 					dbg.detach();
 				} catch {}

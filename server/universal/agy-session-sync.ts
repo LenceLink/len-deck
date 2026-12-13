@@ -496,12 +496,14 @@ interface TranscriptStepsCacheEntry {
 	logHeadSig: string;
 	logTailSig: string;
 	logCarry: string;
+	logCarryBuf: Buffer;
 	fullOffset: number;
 	fullIno: number;
 	fullMtimeMs: number;
 	fullHeadSig: string;
 	fullTailSig: string;
 	fullCarry: string;
+	fullCarryBuf: Buffer;
 	lastNumericStep: number;
 	pendingTruncated: Set<number>;
 	seenStepMap: Map<number | string, AgyTranscriptStep>;
@@ -530,7 +532,7 @@ export function readJsonlIncremental(
 	prevOffset: number,
 	prevIno: number,
 	prevCarry: string,
-	prevMeta?: { mtimeMs?: number; headSig?: string; tailSig?: string },
+	prevMeta?: { mtimeMs?: number; headSig?: string; tailSig?: string; carryBuf?: Buffer },
 ): {
 	reset: boolean;
 	offset: number;
@@ -539,6 +541,7 @@ export function readJsonlIncremental(
 	headSig: string;
 	tailSig: string;
 	carry: string;
+	carryBuf: Buffer;
 	lines: string[];
 } | null {
 	let fd: number | null = null;
@@ -563,13 +566,29 @@ export function readJsonlIncremental(
 			}
 		}
 		const startOffset = reset ? 0 : prevOffset;
-		const baseCarry = reset ? "" : prevCarry;
+		const baseCarryBuf = reset
+			? Buffer.alloc(0)
+			: prevMeta?.carryBuf && prevMeta.carryBuf.length > 0
+				? prevMeta.carryBuf
+				: prevCarry
+					? Buffer.from(prevCarry, "utf-8")
+					: Buffer.alloc(0);
 		const deltaLen = size - startOffset;
 		if (deltaLen <= 0) {
 			const headLen = Math.min(INCREMENTAL_SIG_BYTES, size);
 			const headSig = readSliceHex(fd, 0, headLen);
 			const tailSig = readSliceHex(fd, Math.max(0, size - headLen), headLen);
-			return { reset, offset: size, ino, mtimeMs, headSig, tailSig, carry: baseCarry, lines: [] };
+			return {
+				reset,
+				offset: size,
+				ino,
+				mtimeMs,
+				headSig,
+				tailSig,
+				carry: baseCarryBuf.length > 0 ? baseCarryBuf.toString("utf-8") : "",
+				carryBuf: baseCarryBuf,
+				lines: [],
+			};
 		}
 		const buf = Buffer.allocUnsafe(deltaLen);
 		let totalRead = 0;
@@ -582,24 +601,35 @@ export function readJsonlIncremental(
 		const sigLen = Math.min(INCREMENTAL_SIG_BYTES, finalOffset);
 		const headSig = readSliceHex(fd, 0, sigLen);
 		const tailSig = readSliceHex(fd, Math.max(0, finalOffset - sigLen), sigLen);
-		const chunk = baseCarry + buf.subarray(0, totalRead).toString("utf-8");
-		const endsWithNewline = chunk.endsWith("\n");
-		const parts = chunk.split(/\r?\n/);
-		let nextCarry = "";
-		if (!endsWithNewline) {
-			const tail = parts.pop() ?? "";
-			const trimmedTail = tail.trim();
-			if (trimmedTail.startsWith("{")) {
+
+		// 按原始字节切分换行后再解码 UTF-8，避免多字节字符跨块切分时被破坏为 U+FFFD
+		const combined =
+			baseCarryBuf.length > 0 ? Buffer.concat([baseCarryBuf, buf.subarray(0, totalRead)]) : buf.subarray(0, totalRead);
+		const parts: string[] = [];
+		let lineStart = 0;
+		for (let i = 0; i < combined.length; i++) {
+			if (combined[i] === 0x0a) {
+				const lineEnd = i > lineStart && combined[i - 1] === 0x0d ? i - 1 : i;
+				parts.push(combined.subarray(lineStart, lineEnd).toString("utf-8"));
+				lineStart = i + 1;
+			}
+		}
+		let nextCarryBuf: Buffer = Buffer.alloc(0);
+		if (lineStart < combined.length) {
+			const tailBuf = Buffer.from(combined.subarray(lineStart));
+			const tailText = tailBuf.toString("utf-8");
+			const trimmedTail = tailText.trim();
+			if (trimmedTail.startsWith("{") && !trimmedTail.includes("\uFFFD")) {
 				try {
 					JSON.parse(trimmedTail);
 					// 尾部虽无尾随换行但已是完整 JSON 行，直接消费
 					parts.push(trimmedTail);
 				} catch {
-					// 半行尚未写完，留到下次增量拼接
-					nextCarry = tail;
+					// 半行尚未写完，保留原始字节到下次增量拼接
+					nextCarryBuf = tailBuf;
 				}
 			} else if (trimmedTail.length > 0) {
-				nextCarry = tail;
+				nextCarryBuf = tailBuf;
 			}
 		}
 		return {
@@ -609,7 +639,8 @@ export function readJsonlIncremental(
 			mtimeMs,
 			headSig,
 			tailSig,
-			carry: nextCarry,
+			carry: nextCarryBuf.length > 0 ? nextCarryBuf.toString("utf-8") : "",
+			carryBuf: nextCarryBuf,
 			lines: parts,
 		};
 	} catch {
@@ -681,7 +712,14 @@ function readAgyTranscriptSteps(convId: string): AgyTranscriptStep[] {
 		cached ? cached.logOffset : -1,
 		cached ? cached.logIno : 0,
 		cached ? cached.logCarry : "",
-		cached ? { mtimeMs: cached.logMtimeMs, headSig: cached.logHeadSig, tailSig: cached.logTailSig } : undefined,
+		cached
+			? {
+					mtimeMs: cached.logMtimeMs,
+					headSig: cached.logHeadSig,
+					tailSig: cached.logTailSig,
+					carryBuf: cached.logCarryBuf,
+				}
+			: undefined,
 	);
 	if (!delta) {
 		transcriptStepsCache.delete(logPath);
@@ -696,19 +734,42 @@ function readAgyTranscriptSteps(convId: string): AgyTranscriptStep[] {
 	let fullHeadSig = !delta.reset && cached ? cached.fullHeadSig : "";
 	let fullTailSig = !delta.reset && cached ? cached.fullTailSig : "";
 	let fullCarry = !delta.reset && cached ? cached.fullCarry : "";
+	let fullCarryBuf: Buffer = !delta.reset && cached ? cached.fullCarryBuf : Buffer.alloc(0);
 
 	if (delta.lines.length > 0) {
 		lastNumericStep = applyTranscriptLines(delta.lines, seenStepMap, pendingTruncated, lastNumericStep);
 	}
 
+	const applyFullLines = (lines: string[]): void => {
+		for (const line of lines) {
+			const trimmed = line.trim();
+			if (!trimmed || !trimmed.startsWith("{")) continue;
+			let fullStep: AgyTranscriptStep;
+			try {
+				fullStep = JSON.parse(trimmed) as AgyTranscriptStep;
+			} catch {
+				continue;
+			}
+			if (typeof fullStep.step_index === "number" && pendingTruncated.has(fullStep.step_index)) {
+				const existing = seenStepMap.get(fullStep.step_index);
+				if (existing && (!existing.created_at || !fullStep.created_at || existing.created_at === fullStep.created_at)) {
+					seenStepMap.set(fullStep.step_index, fullStep);
+					pendingTruncated.delete(fullStep.step_index);
+				}
+			}
+		}
+	};
+
 	// 仅在存在尚未补全的 truncated_fields 步骤时才增量读取 transcript_full.jsonl
 	if (pendingTruncated.size > 0) {
 		const fullPath = join(agyHomeDir(), "brain", convId, ".system_generated", "logs", "transcript_full.jsonl");
 		if (existsSync(fullPath)) {
+			const prevFullOffset = fullOffset;
 			const fullDelta = readJsonlIncremental(fullPath, fullOffset, fullIno, fullCarry, {
 				mtimeMs: fullMtimeMs,
 				headSig: fullHeadSig,
 				tailSig: fullTailSig,
+				carryBuf: fullCarryBuf,
 			});
 			if (fullDelta) {
 				fullOffset = fullDelta.offset;
@@ -717,24 +778,21 @@ function readAgyTranscriptSteps(convId: string): AgyTranscriptStep[] {
 				fullHeadSig = fullDelta.headSig;
 				fullTailSig = fullDelta.tailSig;
 				fullCarry = fullDelta.carry;
-				for (const line of fullDelta.lines) {
-					const trimmed = line.trim();
-					if (!trimmed || !trimmed.startsWith("{")) continue;
-					let fullStep: AgyTranscriptStep;
-					try {
-						fullStep = JSON.parse(trimmed) as AgyTranscriptStep;
-					} catch {
-						continue;
-					}
-					if (typeof fullStep.step_index === "number" && pendingTruncated.has(fullStep.step_index)) {
-						const existing = seenStepMap.get(fullStep.step_index);
-						if (
-							existing &&
-							(!existing.created_at || !fullStep.created_at || existing.created_at === fullStep.created_at)
-						) {
-							seenStepMap.set(fullStep.step_index, fullStep);
-							pendingTruncated.delete(fullStep.step_index);
-						}
+				fullCarryBuf = fullDelta.carryBuf;
+				applyFullLines(fullDelta.lines);
+				// 若 transcript_full.jsonl 先于 transcript.jsonl 落盘导致上次偏移已越过目标步骤，
+				// 回卷全量补扫一次，防止该步骤永久保持截断态
+				if (pendingTruncated.size > 0 && prevFullOffset > 0 && !fullDelta.reset) {
+					const rewind = readJsonlIncremental(fullPath, -1, 0, "");
+					if (rewind) {
+						fullOffset = rewind.offset;
+						fullIno = rewind.ino;
+						fullMtimeMs = rewind.mtimeMs;
+						fullHeadSig = rewind.headSig;
+						fullTailSig = rewind.tailSig;
+						fullCarry = rewind.carry;
+						fullCarryBuf = rewind.carryBuf;
+						applyFullLines(rewind.lines);
 					}
 				}
 			}
@@ -750,12 +808,14 @@ function readAgyTranscriptSteps(convId: string): AgyTranscriptStep[] {
 		logHeadSig: delta.headSig,
 		logTailSig: delta.tailSig,
 		logCarry: delta.carry,
+		logCarryBuf: delta.carryBuf,
 		fullOffset,
 		fullIno,
 		fullMtimeMs,
 		fullHeadSig,
 		fullTailSig,
 		fullCarry,
+		fullCarryBuf,
 		lastNumericStep,
 		pendingTruncated,
 		seenStepMap,

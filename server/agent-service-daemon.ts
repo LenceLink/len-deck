@@ -18,6 +18,7 @@ import { collectSubagentDescendantIds } from "./subagents.js";
 import { conversationIdentity } from "./conversation-identity.js";
 import { filterEnabledModels } from "./model-resolver.js";
 import { wrapModelRuntimeWithProviderGuard } from "./model-provider-guard.js";
+import { armDelay } from "./plugin-schedule.js";
 import type { ToolGuardHook } from "./tool-guards.js";
 import type {
 	ServerMessage,
@@ -664,16 +665,23 @@ export class AgentService implements EngineService {
 	}
 
 	/** 离线空闲会话 TTL 回收（C-02）：sinkCount===0 且无活跃后台工作超过 TTL 后自动 dispose 释放内存与定时器。 */
-	private armOfflineSessionEviction(clientId: string, cs: ClientSession): void {
+	private armOfflineSessionEviction(clientId: string, cs: ClientSession, deadlineMs?: number): void {
 		const ttl = this.offlineEvictTtlMs;
 		if (ttl <= 0) return;
 		const prev = this.offlineEvictTimers.get(clientId);
 		if (prev) clearTimeout(prev);
+		const targetAt = deadlineMs ?? Date.now() + ttl;
+		// 使用 armDelay 分片，避免 PI_WEB_OFFLINE_SESSION_TTL_MS 超过 6h / 32 位上限时触发定时器溢出
+		const chunkMs = armDelay(targetAt, Date.now());
 		const timer = setTimeout(() => {
 			this.offlineEvictTimers.delete(clientId);
 			if (this.clients.get(clientId) !== cs) return;
 			if (AgentService.isPseudoClientId(clientId) || isBotExecutionRegistered(clientId)) return;
 			if (cs.sinkCount() > 0) return;
+			if (Date.now() + 50 < targetAt) {
+				this.armOfflineSessionEviction(clientId, cs, targetAt);
+				return;
+			}
 			let busy = false;
 			try {
 				busy =
@@ -697,7 +705,7 @@ export class AgentService implements EngineService {
 			}
 			void cs.dispose().catch(() => {});
 			this.notifyExternalRunning(clientId);
-		}, ttl);
+		}, chunkMs);
 		timer.unref?.();
 		this.offlineEvictTimers.set(clientId, timer);
 	}

@@ -28,7 +28,7 @@ const PATH_RULE_TESTS = [
 	{ match: /^server\/conversation-delivery\.ts$/, tests: ["tests/unit/delivery-gate-single-source.test.ts"] },
 	{ match: /^server\/workspace-queue\.ts$/, tests: ["tests/unit/workspace-queue.test.ts"] },
 	{ match: /^web\/src\/api-client\.ts$/, tests: ["tests/unit/api-client-single-source.test.ts"] },
-	{ match: /^desktop\/(main|browser-host|browser-policy)\.ts$/, tests: ["tests/unit/wave2-desktop-ipc-trust.test.ts"] },
+	{ match: /^desktop\/(main|browser-host|browser-policy)\.ts$/, tests: ["tests/unit/wave2-desktop-trust.test.ts"] },
 ];
 
 function parseArgs(argv) {

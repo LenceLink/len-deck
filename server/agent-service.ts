@@ -2562,10 +2562,12 @@ export class ClientSession implements DispatchSession {
 	private cancelParkedUserPrompt(conv: Conversation, text: string, index?: number): boolean {
 		const needle = (text ?? "").trim();
 		const delivery = conv.delivery;
+		let parkedDeliveryCount = 0;
 		if (delivery) {
 			const parked = delivery.pending.filter(
 				(intent) => intent.kind === "user-prompt" && typeof intent.text === "string",
 			);
+			parkedDeliveryCount = parked.length;
 			const match =
 				(needle ? parked.find((intent) => intent.text === text || intent.text?.trim() === needle) : undefined) ??
 				(typeof index === "number" && index >= 0 && index < parked.length ? parked[index] : undefined);
@@ -2577,8 +2579,10 @@ export class ClientSession implements DispatchSession {
 		const gc = conv as unknown as GoalConversation;
 		if (Array.isArray(gc.deferredPrompts) && gc.deferredPrompts.length > 0) {
 			let idx = needle ? gc.deferredPrompts.findIndex((item) => item === text || item.trim() === needle) : -1;
-			if (idx < 0 && typeof index === "number" && index >= 0 && index < gc.deferredPrompts.length) {
-				idx = index;
+			// 投影侧把 delivery 停泊项拼在 deferredPrompts 前面，落到后者时必须扣除前置偏移
+			const deferredIndex = typeof index === "number" ? index - parkedDeliveryCount : -1;
+			if (idx < 0 && deferredIndex >= 0 && deferredIndex < gc.deferredPrompts.length) {
+				idx = deferredIndex;
 			}
 			if (idx >= 0) {
 				gc.deferredPrompts.splice(idx, 1);
@@ -7196,7 +7200,7 @@ export class ClientSession implements DispatchSession {
 					messageId: `stream-${m?.timestamp ?? 0}`,
 					usage: (() => {
 						try {
-							const t = this.sessionStats().tokens;
+							const t = this.sessionStats(conv.session).tokens;
 							return t ? { input: t.input, output: t.output, total: t.total } : null;
 						} catch {
 							return null;

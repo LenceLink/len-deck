@@ -256,6 +256,21 @@ describe("extractAcpToolOutputText", () => {
 		);
 	});
 
+	it("preferRawOutput: true + rawOutputMode: lenient（codebuddy 原语义）时宽松 rawOutput 优先，取不到回落 content", () => {
+		expect(
+			extractAcpToolOutputText(
+				{ rawOutput: { type: "text", text: "Stdout: hi" }, content: [{ content: { text: "short" } }] },
+				{ preferRawOutput: true, rawOutputMode: "lenient" },
+			),
+		).toBe("Stdout: hi");
+		expect(
+			extractAcpToolOutputText(
+				{ rawOutput: {}, content: [{ content: { text: "fallback content" } }] },
+				{ preferRawOutput: true, rawOutputMode: "lenient" },
+			),
+		).toBe("fallback content");
+	});
+
 	it("缺省按 rawOutput 优先，空 update 返回空串", () => {
 		expect(
 			extractAcpToolOutputText({

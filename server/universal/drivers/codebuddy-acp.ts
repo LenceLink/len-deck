@@ -279,11 +279,11 @@ export function extractCodebuddyStepUsage(update: AcpSessionUpdate | undefined):
 /**
  * 从 CodeBuddy ACP tool_call_update 中提取可读的工具输出文本。
  *
- * CodeBuddy 的输出主通道是 content[].content.text（而非 rawOutput），
- * 因此传入 preferRawOutput: false，让 content 优先、rawOutput 作为兼容兜底。
+ * 与重构前保持一致：优先按宽松形态解析 rawOutput（兼容字符串/数组/text/嵌套 content），
+ * 取不到再回落到 content[].content.text，最后兜底 JSON 序列化。
  */
 function extractCodebuddyToolOutput(update: AcpSessionUpdate | undefined): string {
-	return extractAcpToolOutputText(update, { preferRawOutput: false });
+	return extractAcpToolOutputText(update, { preferRawOutput: true, rawOutputMode: "lenient" });
 }
 
 /** 探测 CodeBuddy CLI 是否安装（复用统一的 CLI 版本探测）。 */

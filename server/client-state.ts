@@ -1203,33 +1203,44 @@ export class ClientStateStore {
 		}
 	}
 
+	private lastPersistError: unknown = null;
+	private lastFailedRaw: string | null = null;
+
 	private async drainAsyncPersist(): Promise<void> {
 		while (this.pendingRaw !== null) {
 			const raw = this.pendingRaw;
 			this.pendingRaw = null;
 			try {
 				await writeAtomic(this.filePath, raw);
+				this.lastPersistError = null;
+				this.lastFailedRaw = null;
 			} catch (error) {
+				this.lastPersistError = error;
+				if (this.pendingRaw === null) this.lastFailedRaw = raw;
 				console.error(`[client-state] 异步写盘失败（${this.filePath}）:`, error);
 			}
 		}
 		this.persistScheduled = false;
-		// 防止 await writeAtomic 刚结束、置位 false 之前有新快照写入漏排
-		if (this.pendingRaw !== null) {
-			this.persistScheduled = true;
-			await this.drainAsyncPersist();
-		}
 	}
 
 	/** 等待所有在飞与排队的异步状态落盘完成（用于进程关停与测试验收，X-01）。 */
 	async flush(): Promise<void> {
 		if (!this.asyncPersist) return;
+		if (this.pendingRaw === null && this.lastFailedRaw !== null) {
+			this.pendingRaw = this.lastFailedRaw;
+			this.lastFailedRaw = null;
+		}
 		while (this.persistScheduled || this.pendingRaw !== null) {
 			if (!this.persistScheduled && this.pendingRaw !== null) {
 				this.persistScheduled = true;
 				this.persistChain = this.persistChain.then(() => this.drainAsyncPersist());
 			}
 			await this.persistChain;
+		}
+		if (this.lastPersistError !== null) {
+			const err = this.lastPersistError;
+			this.lastPersistError = null;
+			throw err;
 		}
 	}
 

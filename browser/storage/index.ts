@@ -272,6 +272,8 @@ export class BrowserStorage {
 		}
 		const baseValue = this.read("history");
 		const baseEntries = baseValue === undefined ? [] : history(baseValue);
+		// 记录基础快照中已存在的 (url, visitedAt, title)，防止压实写完 history.json 后删除 journal 前崩溃导致重复回放
+		const seenBase = new Set<string>(baseEntries.map((item) => `${item.url}\0${item.visitedAt}\0${item.title}`));
 		let journalLines = 0;
 		const merged = baseEntries.slice();
 		if (journalSig !== null) {
@@ -292,6 +294,7 @@ export class BrowserStorage {
 						typeof parsed.visitedAt === "number" && Number.isFinite(parsed.visitedAt) ? parsed.visitedAt : NaN;
 					if (!Number.isFinite(visitedAt)) continue;
 					const title = typeof parsed.title === "string" ? parsed.title : "";
+					if (seenBase.has(`${parsed.url}\0${visitedAt}\0${title}`)) continue;
 					if (merged[0]?.url === parsed.url) merged.shift();
 					merged.unshift({ url: parsed.url, title, visitedAt });
 				}
@@ -497,8 +500,11 @@ export class BrowserStorage {
 				const value: unknown = JSON.parse(fs.readFileSync(source, "utf8"));
 				if (name === "bookmarks") this.saveBookmarks(value);
 				else if (name === "settings") this.saveSettings(value);
-				else if (name === "history") this.write(name, history(value));
-				else this.savePasswords(this.decodePasswords(value));
+				else if (name === "history") {
+					this.write(name, history(value));
+					fs.rmSync(this.historyJournalPath(), { force: true });
+					this.historyCache = null;
+				} else this.savePasswords(this.decodePasswords(value));
 				result.imported.push(name);
 			} catch {
 				result.errors.push(name);

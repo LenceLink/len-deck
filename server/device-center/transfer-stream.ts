@@ -745,7 +745,8 @@ export function createChunkedTransferReceiver(config: { root: string; dataDir: s
 								typeof rec.h === "string" &&
 								typeof rec.b === "number" &&
 								Number.isSafeInteger(rec.b) &&
-								rec.b >= 0
+								rec.b >= 0 &&
+								rec.b <= manifest.chunkSize
 							) {
 								if (!session.receivedChunks.has(rec.i)) {
 									session.receivedChunks.add(rec.i);

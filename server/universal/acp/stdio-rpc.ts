@@ -107,30 +107,34 @@ function extractContentText(content: unknown): string {
 /**
  * 统一提取 ACP `tool_call` / `tool_call_update` 的文本输出。
  *
- * 两个驱动的字段优先级不同，通过 `preferRawOutput` 显式声明：
- * - `preferRawOutput: true`（agy-acp）：rawOutput 是输出主通道，按严格形态优先解析，
+ * 通过 `preferRawOutput` 与 `rawOutputMode` 显式声明提取策略：
+ * - `preferRawOutput: true, rawOutputMode: "strict"`（默认，agy-acp）：按严格形态优先解析 rawOutput，
  *   取不到再回落到 content 数组，最后兜底 JSON 序列化；
- * - `preferRawOutput: false`（codebuddy-acp）：content 数组是输出主通道，先取 content，
- *   再按宽松形态解析 rawOutput（含数组 / text / 嵌套 content），最后兜底 JSON 序列化。
+ * - `preferRawOutput: true, rawOutputMode: "lenient"`（codebuddy-acp）：按宽松形态优先解析 rawOutput
+ *   （含数组 / text / 嵌套 content），取不到再回落到 content 数组，最后兜底 JSON 序列化；
+ * - `preferRawOutput: false`：先取 content 数组，再按指定 rawOutputMode（默认 lenient）解析 rawOutput。
  *
  * 无论哪种模式，content 只从数组形态读取；非数组的 content 不参与提取。
  */
 export function extractAcpToolOutputText(
 	update: { content?: unknown; rawOutput?: unknown } | null | undefined,
-	options: { preferRawOutput?: boolean } = {},
+	options: { preferRawOutput?: boolean; rawOutputMode?: "strict" | "lenient" } = {},
 ): string {
 	const preferRawOutput = options.preferRawOutput ?? true;
+	const rawOutputMode = options.rawOutputMode ?? (preferRawOutput ? "strict" : "lenient");
+	const extractRaw = (raw: unknown) =>
+		rawOutputMode === "lenient" ? extractLenientRawOutput(raw) : extractStrictRawOutput(raw);
 	const contentText = () => extractContentText(update?.content);
 
 	if (preferRawOutput) {
-		const fromRaw = extractStrictRawOutput(update?.rawOutput);
+		const fromRaw = extractRaw(update?.rawOutput);
 		if (fromRaw !== undefined) return fromRaw;
 		const fromContent = contentText();
 		if (fromContent) return fromContent;
 	} else {
 		const fromContent = contentText();
 		if (fromContent) return fromContent;
-		const fromRaw = extractLenientRawOutput(update?.rawOutput);
+		const fromRaw = extractRaw(update?.rawOutput);
 		if (fromRaw !== undefined) return fromRaw;
 	}
 

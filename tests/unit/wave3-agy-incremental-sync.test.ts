@@ -37,4 +37,33 @@ describe("wave3 · 主题 3A agy transcript 增量读与截断/半行回退（E-
 			rmSync(dir, { recursive: true, force: true });
 		}
 	});
+
+	it("E-05: 多字节 UTF-8 字符跨增量块切分时通过 carryBuf 无损还原（不产生 U+FFFD）", () => {
+		const dir = mkdtempSync(join(tmpdir(), "len-agy-utf8-"));
+		const file = join(dir, "transcript.jsonl");
+		try {
+			const fullLine = Buffer.from('{"step_index":0,"text":"中文多字节测试"}\n', "utf-8");
+			// 在某个中文字符（3 字节）的中间截断写入
+			const splitAt = fullLine.indexOf(Buffer.from("中", "utf-8")) + 1;
+			writeFileSync(file, fullLine.subarray(0, splitAt));
+			const r1 = readJsonlIncremental(file, -1, 0, "");
+			expect(r1).not.toBeNull();
+			expect(r1!.lines).toEqual([]);
+			expect(r1!.carryBuf.length).toBe(splitAt);
+
+			appendFileSync(file, fullLine.subarray(splitAt));
+			const r2 = readJsonlIncremental(file, r1!.offset, r1!.ino, r1!.carry, {
+				mtimeMs: r1!.mtimeMs,
+				headSig: r1!.headSig,
+				tailSig: r1!.tailSig,
+				carryBuf: r1!.carryBuf,
+			});
+			expect(r2).not.toBeNull();
+			expect(r2!.reset).toBe(false);
+			expect(r2!.lines).toEqual(['{"step_index":0,"text":"中文多字节测试"}']);
+			expect(r2!.carryBuf.length).toBe(0);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
 });
