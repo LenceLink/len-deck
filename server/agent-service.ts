@@ -11840,6 +11840,21 @@ export class ClientSession {
 		return n;
 	}
 
+	/**
+	 * 离线会话回收门禁（C-02）：判断当前 ClientSession 是否仍有活跃流式/排队/压缩/后台任务。
+	 * 只要有任一活跃工作就返回 true，防止离线 TTL 回收误杀后台运行中的对话或子代理。
+	 */
+	hasActiveBackgroundWork(): boolean {
+		if (this.activeConversations() > 0 || this.pendingMessages() > 0) return true;
+		for (const c of this.convs.values()) {
+			if ((c.delivery?.size ?? 0) > 0 || this.parkedUserPrompts(c).length > 0) return true;
+			try {
+				if (hasRunningBackgroundTask({ cwd: c.cwd, sessionFile: c.session.sessionFile })) return true;
+			} catch {}
+		}
+		return false;
+	}
+
 	sinkCount(): number {
 		return this.sinks.size;
 	}

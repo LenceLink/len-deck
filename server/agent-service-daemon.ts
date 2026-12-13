@@ -288,6 +288,14 @@ export class AgentService implements EngineService {
 
 	private offlineSince = new Map<string, number>();
 	private offlineTimers = new Map<string, ReturnType<typeof setTimeout>>();
+	private offlineEvictTimers = new Map<string, ReturnType<typeof setTimeout>>();
+	/** 离线空闲会话自动回收 TTL（默认 30 分钟，可用 PI_WEB_OFFLINE_SESSION_TTL_MS 调整，0 禁用，C-02）。 */
+	private offlineEvictTtlMs = (() => {
+		const raw = process.env.PI_WEB_OFFLINE_SESSION_TTL_MS;
+		if (raw === undefined) return 30 * 60_000;
+		const parsed = Number(raw);
+		return Number.isFinite(parsed) && parsed >= 0 ? parsed : 30 * 60_000;
+	})();
 	onToolEvent: ((ev: PluginToolEvent) => void) | undefined = undefined;
 	toolGuard: ToolGuardHook | undefined = undefined;
 	onRunEvent: ((ev: PluginRunEvent) => void) | undefined = undefined;
@@ -655,12 +663,56 @@ export class AgentService implements EngineService {
 		this.offlineTimers.set(clientId, timer);
 	}
 
+	/** 离线空闲会话 TTL 回收（C-02）：sinkCount===0 且无活跃后台工作超过 TTL 后自动 dispose 释放内存与定时器。 */
+	private armOfflineSessionEviction(clientId: string, cs: ClientSession): void {
+		const ttl = this.offlineEvictTtlMs;
+		if (ttl <= 0) return;
+		const prev = this.offlineEvictTimers.get(clientId);
+		if (prev) clearTimeout(prev);
+		const timer = setTimeout(() => {
+			this.offlineEvictTimers.delete(clientId);
+			if (this.clients.get(clientId) !== cs) return;
+			if (AgentService.isPseudoClientId(clientId) || isBotExecutionRegistered(clientId)) return;
+			if (cs.sinkCount() > 0) return;
+			let busy = false;
+			try {
+				busy =
+					typeof cs.hasActiveBackgroundWork === "function"
+						? cs.hasActiveBackgroundWork()
+						: cs.activeConversations() > 0;
+			} catch {
+				busy = true;
+			}
+			if (busy) {
+				// 仍有后台流式/压缩/子代理任务在运行：绝不误杀，延迟下一轮复查
+				this.armOfflineSessionEviction(clientId, cs);
+				return;
+			}
+			this.clients.delete(clientId);
+			this.offlineSince.delete(clientId);
+			const rowTimer = this.offlineTimers.get(clientId);
+			if (rowTimer) {
+				clearTimeout(rowTimer);
+				this.offlineTimers.delete(clientId);
+			}
+			void cs.dispose().catch(() => {});
+			this.notifyExternalRunning(clientId);
+		}, ttl);
+		timer.unref?.();
+		this.offlineEvictTimers.set(clientId, timer);
+	}
+
 	private clearOfflineRows(clientId: string): void {
 		const had = this.offlineSince.delete(clientId);
 		const timer = this.offlineTimers.get(clientId);
 		if (timer) {
 			clearTimeout(timer);
 			this.offlineTimers.delete(clientId);
+		}
+		const evictTimer = this.offlineEvictTimers.get(clientId);
+		if (evictTimer) {
+			clearTimeout(evictTimer);
+			this.offlineEvictTimers.delete(clientId);
 		}
 		if (had) this.pokeExternalRunning(clientId);
 	}
@@ -1356,6 +1408,7 @@ export class AgentService implements EngineService {
 					this.offlineSince.set(clientId, Date.now());
 					this.pokeExternalRunning(clientId);
 					this.armOfflineRowExpiry(clientId, cs);
+					this.armOfflineSessionEviction(clientId, cs);
 				}
 			}
 		} else if (this.pending.has(clientId)) {
@@ -1400,6 +1453,11 @@ export class AgentService implements EngineService {
 
 	async disposeAll(): Promise<void> {
 		this.recordInterruptedRuns();
+		for (const timer of this.offlineTimers.values()) clearTimeout(timer);
+		this.offlineTimers.clear();
+		for (const timer of this.offlineEvictTimers.values()) clearTimeout(timer);
+		this.offlineEvictTimers.clear();
+		this.offlineSince.clear();
 		const all = [...this.clients.values()];
 		this.clients.clear();
 		await Promise.all(all.map((cs) => cs.dispose()));
