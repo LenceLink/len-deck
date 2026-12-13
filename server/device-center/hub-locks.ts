@@ -76,6 +76,8 @@ export class HubLockManager {
 	private readonly isAlive?: (taskId: string) => boolean;
 	private readonly writer?: SerializedJsonWriter;
 	private timer?: NodeJS.Timeout;
+	/** 所有跨 await 的锁状态读-改-写统一串行，防止并发抢锁互相覆盖内存与落盘。 */
+	private mutationQueue: Promise<void> = Promise.resolve();
 
 	constructor(options: HubLockManagerOptions = {}) {
 		this.defaultTtlMs = options.defaultTtlMs ?? DEFAULT_RESOURCE_LOCK_TTL_MS;
@@ -171,129 +173,144 @@ export class HubLockManager {
 		};
 	}
 
+	private enqueue<T>(fn: () => Promise<T>): Promise<T> {
+		const next = this.mutationQueue.then(fn, fn);
+		this.mutationQueue = next.then(
+			() => {},
+			() => {},
+		);
+		return next;
+	}
+
 	async acquireLocks(options: AcquireLocksOptions): Promise<AcquireLocksResult> {
-		const now = options.now ?? Date.now();
-		const ttlMs = options.ttlMs ?? this.defaultTtlMs;
-		const locks = validateResourceLocks(options.resourceLocks);
-		if (locks.length === 0) {
-			return { success: true, conflictingLocks: [], holderTaskIds: [] };
-		}
-
-		await this.cleanupExpiredLocks(options.roomId, now);
-		const roomState = this.cloneRoomState(this.rooms.get(options.roomId));
-
-		const conflictingLocks: string[] = [];
-		const holderTaskIds = new Set<string>();
-
-		for (const key of locks) {
-			const held = roomState.activeLocks.get(key);
-			if (held && held.expiresAt > now && held.taskId !== options.taskId) {
-				conflictingLocks.push(key);
-				holderTaskIds.add(held.taskId);
+		return this.enqueue(async () => {
+			const now = options.now ?? Date.now();
+			const ttlMs = options.ttlMs ?? this.defaultTtlMs;
+			const locks = validateResourceLocks(options.resourceLocks);
+			if (locks.length === 0) {
+				return { success: true, conflictingLocks: [], holderTaskIds: [] };
 			}
-		}
 
-		if (conflictingLocks.length > 0) {
-			const existingIndex = roomState.waitingQueue.findIndex((w) => w.taskId === options.taskId);
-			if (existingIndex >= 0) {
-				roomState.waitingQueue[existingIndex].lockKeys = locks;
-				roomState.waitingQueue[existingIndex].botId = options.botId;
-			} else {
-				roomState.waitingQueue.push({
-					taskId: options.taskId,
+			await this.cleanupExpiredLocksUnlocked(options.roomId, now);
+			const roomState = this.cloneRoomState(this.rooms.get(options.roomId));
+
+			const conflictingLocks: string[] = [];
+			const holderTaskIds = new Set<string>();
+
+			for (const key of locks) {
+				const held = roomState.activeLocks.get(key);
+				if (held && held.expiresAt > now && held.taskId !== options.taskId) {
+					conflictingLocks.push(key);
+					holderTaskIds.add(held.taskId);
+				}
+			}
+
+			if (conflictingLocks.length > 0) {
+				const existingIndex = roomState.waitingQueue.findIndex((w) => w.taskId === options.taskId);
+				if (existingIndex >= 0) {
+					roomState.waitingQueue[existingIndex].lockKeys = locks;
+					roomState.waitingQueue[existingIndex].botId = options.botId;
+				} else {
+					roomState.waitingQueue.push({
+						taskId: options.taskId,
+						roomId: options.roomId,
+						botId: options.botId,
+						lockKeys: locks,
+						queuedAt: now,
+					});
+				}
+				await this.persist(new Map([[options.roomId, roomState]]));
+				this.rooms.set(options.roomId, roomState);
+				return {
+					success: false,
+					conflictingLocks,
+					holderTaskIds: Array.from(holderTaskIds),
+				};
+			}
+
+			const waiterIndex = roomState.waitingQueue.findIndex((w) => w.taskId === options.taskId);
+			if (waiterIndex >= 0) {
+				roomState.waitingQueue.splice(waiterIndex, 1);
+			}
+
+			let taskHeld = roomState.taskLocks.get(options.taskId);
+			if (!taskHeld) {
+				taskHeld = new Set<string>();
+				roomState.taskLocks.set(options.taskId, taskHeld);
+			}
+
+			for (const key of locks) {
+				const activeLock: RoomActiveLock = {
+					lockKey: key,
 					roomId: options.roomId,
+					taskId: options.taskId,
 					botId: options.botId,
-					lockKeys: locks,
-					queuedAt: now,
-				});
+					...(options.deviceId ? { deviceId: options.deviceId } : {}),
+					acquiredAt: now,
+					expiresAt: now + ttlMs,
+				};
+				roomState.activeLocks.set(key, activeLock);
+				taskHeld.add(key);
 			}
+
 			await this.persist(new Map([[options.roomId, roomState]]));
 			this.rooms.set(options.roomId, roomState);
-			return {
-				success: false,
-				conflictingLocks,
-				holderTaskIds: Array.from(holderTaskIds),
-			};
-		}
-
-		const waiterIndex = roomState.waitingQueue.findIndex((w) => w.taskId === options.taskId);
-		if (waiterIndex >= 0) {
-			roomState.waitingQueue.splice(waiterIndex, 1);
-		}
-
-		let taskHeld = roomState.taskLocks.get(options.taskId);
-		if (!taskHeld) {
-			taskHeld = new Set<string>();
-			roomState.taskLocks.set(options.taskId, taskHeld);
-		}
-
-		for (const key of locks) {
-			const activeLock: RoomActiveLock = {
-				lockKey: key,
-				roomId: options.roomId,
-				taskId: options.taskId,
-				botId: options.botId,
-				...(options.deviceId ? { deviceId: options.deviceId } : {}),
-				acquiredAt: now,
-				expiresAt: now + ttlMs,
-			};
-			roomState.activeLocks.set(key, activeLock);
-			taskHeld.add(key);
-		}
-
-		await this.persist(new Map([[options.roomId, roomState]]));
-		this.rooms.set(options.roomId, roomState);
-		return { success: true, conflictingLocks: [], holderTaskIds: [] };
+			return { success: true, conflictingLocks: [], holderTaskIds: [] };
+		});
 	}
 
 	async releaseLocks(roomId: string, taskId: string, now = Date.now()): Promise<string[]> {
-		const stored = this.rooms.get(roomId);
-		if (!stored) return [];
-		const roomState = this.cloneRoomState(stored);
+		return this.enqueue(async () => {
+			const stored = this.rooms.get(roomId);
+			if (!stored) return [];
+			const roomState = this.cloneRoomState(stored);
 
-		const heldKeys = roomState.taskLocks.get(taskId);
-		if (heldKeys) {
-			for (const key of heldKeys) {
-				const current = roomState.activeLocks.get(key);
-				if (current?.taskId === taskId) {
-					roomState.activeLocks.delete(key);
+			const heldKeys = roomState.taskLocks.get(taskId);
+			if (heldKeys) {
+				for (const key of heldKeys) {
+					const current = roomState.activeLocks.get(key);
+					if (current?.taskId === taskId) {
+						roomState.activeLocks.delete(key);
+					}
 				}
+				roomState.taskLocks.delete(taskId);
 			}
-			roomState.taskLocks.delete(taskId);
-		}
 
-		const waiterIndex = roomState.waitingQueue.findIndex((w) => w.taskId === taskId);
-		if (waiterIndex >= 0) {
-			roomState.waitingQueue.splice(waiterIndex, 1);
-		}
+			const waiterIndex = roomState.waitingQueue.findIndex((w) => w.taskId === taskId);
+			if (waiterIndex >= 0) {
+				roomState.waitingQueue.splice(waiterIndex, 1);
+			}
 
-		const promoted = this.promoteWaitingTasks(roomState, roomId, now);
-		await this.persist(new Map([[roomId, roomState]]));
-		this.rooms.set(roomId, roomState);
-		return promoted;
+			const promoted = this.promoteWaitingTasks(roomState, roomId, now);
+			await this.persist(new Map([[roomId, roomState]]));
+			this.rooms.set(roomId, roomState);
+			return promoted;
+		});
 	}
 
 	/** 心跳续期：运行中任务的锁到期前延长，避免长任务被静默摘锁。 */
 	async renewLocks(roomId: string, taskId: string, now = Date.now(), ttlMs?: number): Promise<string[]> {
-		const stored = this.rooms.get(roomId);
-		if (!stored) return [];
-		const held = stored.taskLocks.get(taskId);
-		if (!held || held.size === 0) return [];
-		const roomState = this.cloneRoomState(stored);
-		const ttl = ttlMs ?? this.defaultTtlMs;
-		const renewed: string[] = [];
-		for (const key of held) {
-			const current = roomState.activeLocks.get(key);
-			if (current?.taskId === taskId) {
-				current.expiresAt = now + ttl;
-				renewed.push(key);
+		return this.enqueue(async () => {
+			const stored = this.rooms.get(roomId);
+			if (!stored) return [];
+			const held = stored.taskLocks.get(taskId);
+			if (!held || held.size === 0) return [];
+			const roomState = this.cloneRoomState(stored);
+			const ttl = ttlMs ?? this.defaultTtlMs;
+			const renewed: string[] = [];
+			for (const key of held) {
+				const current = roomState.activeLocks.get(key);
+				if (current?.taskId === taskId) {
+					current.expiresAt = now + ttl;
+					renewed.push(key);
+				}
 			}
-		}
-		if (renewed.length > 0) {
-			await this.persist(new Map([[roomId, roomState]]));
-			this.rooms.set(roomId, roomState);
-		}
-		return renewed;
+			if (renewed.length > 0) {
+				await this.persist(new Map([[roomId, roomState]]));
+				this.rooms.set(roomId, roomState);
+			}
+			return renewed;
+		});
 	}
 
 	removeWaiter(roomId: string, taskId: string): boolean {
@@ -308,6 +325,14 @@ export class HubLockManager {
 	}
 
 	async cleanupExpiredLocks(
+		roomId?: string,
+		now = Date.now(),
+		isAlive?: (taskId: string) => boolean,
+	): Promise<string[]> {
+		return this.enqueue(() => this.cleanupExpiredLocksUnlocked(roomId, now, isAlive));
+	}
+
+	private async cleanupExpiredLocksUnlocked(
 		roomId?: string,
 		now = Date.now(),
 		isAlive?: (taskId: string) => boolean,
@@ -406,19 +431,23 @@ export class HubLockManager {
 	}
 
 	async clearRoom(roomId: string): Promise<void> {
-		// 空草稿 = 从落盘快照里剔除该房间，写成功后内存才跟着删。
-		await this.persist(new Map([[roomId, this.cloneRoomState()]]));
-		this.rooms.delete(roomId);
+		return this.enqueue(async () => {
+			// 空草稿 = 从落盘快照里剔除该房间，写成功后内存才跟着删。
+			await this.persist(new Map([[roomId, this.cloneRoomState()]]));
+			this.rooms.delete(roomId);
+		});
 	}
 
 	async getRoomLockInfo(roomId: string, now = Date.now()): Promise<RoomLockInfo> {
-		await this.cleanupExpiredLocks(roomId, now);
-		const roomState = this.rooms.get(roomId);
-		return {
-			roomId,
-			activeLocks: roomState ? Array.from(roomState.activeLocks.values()) : [],
-			waitingQueue: roomState ? [...roomState.waitingQueue] : [],
-		};
+		return this.enqueue(async () => {
+			await this.cleanupExpiredLocksUnlocked(roomId, now);
+			const roomState = this.rooms.get(roomId);
+			return {
+				roomId,
+				activeLocks: roomState ? Array.from(roomState.activeLocks.values()) : [],
+				waitingQueue: roomState ? [...roomState.waitingQueue] : [],
+			};
+		});
 	}
 
 	close(): void {

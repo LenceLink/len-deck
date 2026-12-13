@@ -105,15 +105,18 @@ describe("local Bot registry", () => {
 		await expect(readFile(local, "utf8")).rejects.toThrow();
 	});
 
-	it("rejects scope changes while leases are held and preserves the current scope on invalid or corrupt loads", async () => {
+	it("rejects concurrent acquire and scope changes while leases are held and preserves the current scope on invalid or corrupt loads", async () => {
 		const f = await fixture();
 		const bot = await f.registry.upsert(f.input);
 		const first = await f.registry.acquire(bot.id);
-		const second = await f.registry.acquire(bot.id);
+		// 同一 Bot 不可并发：重复 acquire 必须拒绝 BOT_BUSY
+		await expect(f.registry.acquire(bot.id)).rejects.toMatchObject({ code: "BOT_BUSY" });
 		await f.registry.setScope(LOCAL_BOT_SCOPE);
 		await expect(f.registry.setScope("other")).rejects.toMatchObject({ code: "BOT_BUSY" });
 		first.release();
 		first.release();
+		// 释放后可再次获取，且持有期间仍阻止切换 scope
+		const second = await f.registry.acquire(bot.id);
 		await expect(f.registry.setScope("other")).rejects.toMatchObject({ code: "BOT_BUSY" });
 		second.release();
 		for (const scope of ["", "x".repeat(4097)]) {
@@ -157,7 +160,7 @@ describe("local Bot registry", () => {
 			const f = await fixture();
 			const bot = await f.registry.upsert(f.input);
 			const one = await f.registry.acquire(bot.id);
-			const two = await f.registry.acquire(bot.id);
+			await expect(f.registry.acquire(bot.id)).rejects.toMatchObject({ code: "BOT_BUSY" });
 			expect(one).toMatchObject({ bot, root: bot.cwd, revision: `${bot.id}:1` });
 			one.bot.tools.push("write");
 			expect(f.registry.get(bot.id)!.tools).toEqual(["read"]);
@@ -176,10 +179,8 @@ describe("local Bot registry", () => {
 			await expect(f.registry.remove(bot.id, bot.revision)).rejects.toMatchObject({ code: "BOT_BUSY" });
 			one.release();
 			one.release();
-			await expect(f.registry.remove(bot.id, bot.revision)).rejects.toMatchObject({ code: "BOT_BUSY" });
 			expect(f.registry.get(bot.id)).toEqual(bot);
 			expect(JSON.parse(await readFile(f.file, "utf8"))).toEqual([bot]);
-			two.release();
 			await f.registry.remove(bot.id, bot.revision);
 		},
 	);

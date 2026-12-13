@@ -279,6 +279,8 @@ export async function createLocalBotRegistry(dataDir: string): Promise<LocalBotR
 			enqueue(async () => {
 				const bot = bots.get(id);
 				if (!bot || !bot.enabled) fail(409, "BOT_UNAVAILABLE", "Bot is missing or disabled");
+				// 同一 Bot 不可并发执行：已有租约持有时拒绝 BOT_BUSY，由上游（如 bot-lease-wait）有界等待
+				if (leases.has(id)) fail(409, "BOT_BUSY", "Bot is busy; wait for the active execution to finish");
 				const root = await validateDeviceProject(bot.cwd, dataDir);
 				leases.set(id, (leases.get(id) ?? 0) + 1);
 				let released = false;

@@ -392,10 +392,15 @@ class EvalKernel {
 			};
 			item.timer = setTimeout(() => {
 				if (item.done) return;
+				item.done = true;
 				if (this.current === item) {
 					this.current = null;
 					void this.killProc();
 					this.pump();
+				} else {
+					// 仍在队列中就超时：立即剔除，避免出队后在无超时保护下继续执行
+					const idx = this.queue.indexOf(item);
+					if (idx >= 0) this.queue.splice(idx, 1);
 				}
 				item.reject(new Error(`Execution timed out after ${Math.round(item.timeoutMs / 1000)}s`));
 			}, timeoutMs);
@@ -433,7 +438,10 @@ class EvalKernel {
 			}
 			return;
 		}
-		const item = this.queue.shift();
+		let item: PendingRequest | undefined;
+		while ((item = this.queue.shift())) {
+			if (!item.done) break;
+		}
 		if (!item) return;
 		this.current = item;
 		try {

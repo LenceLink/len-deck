@@ -288,9 +288,11 @@ export function createTaskJournalManager(baseDir: string) {
 		const tail = taskLocks.get(taskId) ?? Promise.resolve();
 		const next = tail.then(fn, fn);
 		taskLocks.set(taskId, next);
-		next.finally(() => {
+		const cleanup = () => {
 			if (taskLocks.get(taskId) === next) taskLocks.delete(taskId);
-		});
+		};
+		// 使用 then(cleanup, cleanup) 而非 next.finally(...)，避免 fn 拒绝时派生未处理的 rejected promise
+		void next.then(cleanup, cleanup);
 		return next;
 	}
 

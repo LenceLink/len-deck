@@ -77,6 +77,9 @@ export function createBrowserExecutor(
 			// 页面脚本是主进程侧注入（CSS / executeJavaScript / CDP），不进页面操作函数表
 			if (op.startsWith("script.")) {
 				if (!options.scripts) throw new Error("Page scripts are unavailable in this browser build");
+				// 关闭「允许 AI 控制浏览器」总闸时同步拦截脚本注入，防止旁路
+				if (options.aiControl === false)
+					throw new Error("Browser AI control is disabled in the native browser settings");
 				if (options.allowScripts === false)
 					throw new Error("Browser page scripts are disabled in the native browser settings");
 				const scriptArgs = (req.args ?? {}) as Record<string, unknown>;

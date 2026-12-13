@@ -152,4 +152,39 @@ describe("market 缓存 key 路径穿越防护（0.103 审计）", () => {
 			rmSync(dir, { recursive: true, force: true });
 		}
 	});
+
+	it("GitHub Token 仅发往 api.github.com，绝不泄露给 Smithery 或伪造域", async () => {
+		const dir = makeTempDir("market-token-");
+		const originalFetch = globalThis.fetch;
+		const prevToken = process.env.GITHUB_TOKEN;
+		process.env.GITHUB_TOKEN = "ghp_secret_should_not_leak";
+		const seen: Array<{ url: string; auth?: string }> = [];
+		try {
+			vi.stubGlobal(
+				"fetch",
+				vi.fn(async (input: unknown, init?: RequestInit) => {
+					const url = String(input);
+					const headers = (init?.headers ?? {}) as Record<string, string>;
+					seen.push({ url, auth: headers.Authorization });
+					if (url.startsWith("https://api.github.com/")) {
+						return { ok: true, status: 200, json: async () => [] } as Response;
+					}
+					return { ok: true, status: 200, json: async () => ({ servers: [] }) } as Response;
+				}) as typeof fetch,
+			);
+			await fetchRemoteMcpMarket({ source: "smithery", dataDir: dir, refresh: true });
+			await fetchRemoteMcpMarket({ source: "github", dataDir: dir, refresh: true });
+			const smitheryReq = seen.find((s) => s.url.startsWith("https://api.smithery.ai/"));
+			const githubReq = seen.find((s) => s.url.startsWith("https://api.github.com/"));
+			expect(smitheryReq).toBeDefined();
+			expect(smitheryReq?.auth).toBeUndefined();
+			expect(githubReq?.auth).toBe("Bearer ghp_secret_should_not_leak");
+		} finally {
+			if (prevToken === undefined) delete process.env.GITHUB_TOKEN;
+			else process.env.GITHUB_TOKEN = prevToken;
+			vi.unstubAllGlobals();
+			globalThis.fetch = originalFetch;
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
 });

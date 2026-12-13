@@ -15,17 +15,29 @@ function getGitHubToken(): string | undefined {
 	);
 }
 
-function fetchHeaders(customHeaders?: Record<string, string>): Record<string, string> {
+function fetchHeaders(customHeaders?: Record<string, string>, opts?: { githubAuth?: boolean }): Record<string, string> {
 	const headers: Record<string, string> = {
 		"User-Agent": "pi-web-ui-market/1.0",
 		Accept: "application/json",
 		...customHeaders,
 	};
-	const token = getGitHubToken();
-	if (token && !headers.Authorization) {
-		headers.Authorization = `Bearer ${token}`;
+	// 仅显式发往 GitHub API 时附带 GitHub Token，避免泄露给第三方或自定义市场源
+	if (opts?.githubAuth) {
+		const token = getGitHubToken();
+		if (token && !headers.Authorization) {
+			headers.Authorization = `Bearer ${token}`;
+		}
 	}
 	return headers;
+}
+
+function isSmitherySource(source: string): boolean {
+	if (source === "smithery") return true;
+	try {
+		return new URL(source).origin === "https://api.smithery.ai";
+	} catch {
+		return false;
+	}
 }
 
 export interface FetchMcpMarketOptions {
@@ -83,7 +95,7 @@ export async function fetchRemoteMcpMarket(opts: FetchMcpMarketOptions): Promise
 	}
 
 	try {
-		if (source === "smithery" || source.startsWith("https://api.smithery.ai")) {
+		if (isSmitherySource(source)) {
 			const baseUrl = source === "smithery" ? "https://api.smithery.ai/servers" : source;
 			const url = new URL(baseUrl);
 			url.searchParams.set("pageSize", "50");
@@ -129,7 +141,7 @@ export async function fetchRemoteMcpMarket(opts: FetchMcpMarketOptions): Promise
 		if (source === "github" || source.includes("github.com/modelcontextprotocol/servers")) {
 			const apiUrl = "https://api.github.com/repos/modelcontextprotocol/servers/contents/src";
 			const res = await fetch(apiUrl, {
-				headers: fetchHeaders(),
+				headers: fetchHeaders(undefined, { githubAuth: true }),
 				signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
 			});
 			if (!res.ok) {
@@ -215,7 +227,7 @@ export async function fetchRemoteSkillMarket(opts: FetchSkillMarketOptions): Pro
 		let apiUrl = `https://api.github.com/repos/${repo}/contents/skills`;
 		let skillPrefix = "skills";
 		let res = await fetch(apiUrl, {
-			headers: fetchHeaders(),
+			headers: fetchHeaders(undefined, { githubAuth: true }),
 			signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
 		});
 
@@ -223,7 +235,7 @@ export async function fetchRemoteSkillMarket(opts: FetchSkillMarketOptions): Pro
 			apiUrl = `https://api.github.com/repos/${repo}/contents`;
 			skillPrefix = "";
 			res = await fetch(apiUrl, {
-				headers: fetchHeaders(),
+				headers: fetchHeaders(undefined, { githubAuth: true }),
 				signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
 			});
 		}

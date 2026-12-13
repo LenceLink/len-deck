@@ -85,6 +85,7 @@ import {
 	initialBrowserMode,
 	isBrowserAssetUrl,
 	isCustomCredentialAction,
+	isCustomPrivilegedAction,
 	isTrustedAgentUrl,
 	normalizeAgentUrl,
 	panelLayerBounds,
@@ -1282,20 +1283,25 @@ export class DesktopBrowserHost {
 		this.publish();
 	}
 
+	private isCustomNewTabSender(sender: WebContents): boolean {
+		try {
+			return this.browser.customization.isNewTabFile(sender.getURL());
+		} catch {
+			// 获取 URL 失败时 fail-closed，按非内置页处理
+			return true;
+		}
+	}
+
 	private async call(action: string, args: Record<string, unknown>, sender: WebContents): Promise<unknown> {
 		// 自定义新标签页与内置页不再同权：它是持久化的用户与 Agent 可写 HTML，
-		// 一旦被提示注入写入恶意 JS，就能经桥批量取明文密码并外传。
-		// 内置 vault 与 panel 页保留完整桥；自定义页拒绝凭据类高危动作。
-		if (isCustomCredentialAction(action)) {
-			try {
-				const url = sender.getURL();
-				if (this.browser.customization.isNewTabFile(url)) {
-					throw new Error("Custom newtab pages cannot access credentials");
-				}
-			} catch (e) {
-				if (e instanceof Error && e.message === "Custom newtab pages cannot access credentials") throw e;
-				throw new Error("Custom newtab pages cannot access credentials");
-			}
+		// 一旦被提示注入写入恶意 JS，就能经桥批量取明文密码或劫持 agentUrl 提权到桌面桥。
+		// 内置 vault 与 panel 页保留完整桥；自定义页拒绝凭据类与宿主特权动作。
+		const customNewTab = this.isCustomNewTabSender(sender);
+		if (customNewTab && isCustomCredentialAction(action)) {
+			throw new Error("Custom newtab pages cannot access credentials");
+		}
+		if (customNewTab && isCustomPrivilegedAction(action)) {
+			throw new Error("Custom newtab pages cannot invoke privileged host actions");
 		}
 		switch (action) {
 			case "state":
@@ -1449,7 +1455,15 @@ export class DesktopBrowserHost {
 			case "settings.get":
 				return this.browser.getSettings();
 			case "settings.save": {
-				const settings = { ...this.browser.getSettings(), ...object(args.settings) };
+				const incoming = object(args.settings);
+				// 自定义新标签页禁止改写 agentUrl 或安全总闸，防止持久化劫持桌面桥视图
+				if (customNewTab && ("agentUrl" in incoming || "aiControl" in incoming || "allowScripts" in incoming)) {
+					throw new Error("Custom newtab pages cannot modify protected browser settings");
+				}
+				if ("agentUrl" in incoming && incoming.agentUrl !== undefined && incoming.agentUrl !== "") {
+					incoming.agentUrl = normalizeAgentUrl(incoming.agentUrl);
+				}
+				const settings = { ...this.browser.getSettings(), ...incoming };
 				this.browser.saveSettings(settings);
 				this.publish();
 				return true;

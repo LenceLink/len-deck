@@ -775,6 +775,16 @@ export class BrowserManager {
 		state.skipped.clear();
 		state.errors.clear();
 		state.cssKeys.clear();
+		// 导航切换前移除已注册的 CDP document-start 脚本，避免清空 state.cdp 后旧脚本跨站残留
+		if (state.cdp.size > 0) {
+			const wc = this.tabs.get(tabId)?.view.webContents;
+			const dbg = wc && !wc.isDestroyed() ? (wc as unknown as { debugger?: Electron.Debugger }).debugger : undefined;
+			if (dbg) {
+				for (const identifier of state.cdp.values()) {
+					void this.removeCdpScript(dbg, identifier);
+				}
+			}
+		}
 		state.cdp.clear();
 	}
 

@@ -90,6 +90,16 @@ export function isCustomCredentialAction(action: unknown): boolean {
 }
 
 /**
+ * 自定义新标签页禁用的桌面宿主特权动作：
+ * - `agent.connect` 可将带 `agentPreload` 桌面桥的视图指向任意远程站点；
+ * - `kernel.*` 可触发内核安装/重启/环境改动。
+ */
+export function isCustomPrivilegedAction(action: unknown): boolean {
+	if (typeof action !== "string" || action.length === 0) return false;
+	return action === "agent.connect" || action.startsWith("kernel.");
+}
+
+/**
  * 面板浮层视图的默认尺寸：首帧还没量出面板自己要多大时先按这个摆。
  * 扩展面板是贴内容的小浮层，其余面板是接近满高的对话框。
  */
