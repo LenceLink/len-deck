@@ -6,6 +6,7 @@ import type { ServerLang } from "./i18n.js";
 import { sniffImageMime } from "./text-sniff.js";
 import { resolveDataDir, saveUpload, uploadsRoot } from "./uploads.js";
 import { isSafeGraphId, loadCanvasGraph } from "./canvas/canvas-store.js";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { isAbsoluteWirePath, wireToAbs } from "./files-service.js";
@@ -242,12 +243,27 @@ export async function buildAttachmentMessages(
 				});
 			} else {
 				const vLang = ctx.getLang?.() ?? "en";
-				const batchHash =
-					bridgedImages.map((b) => `${b.att.name ?? "img"}:${b.raw.slice(0, 48)}`).join("|") +
-					"::" +
-					buildVisionBridgePrompt(ctx.settings.visionBridgePromptMode, ctx.settings.visionBridgePrompt, vLang) +
-					"::" +
-					vLang;
+				const systemPrompt = buildVisionBridgePrompt(
+					ctx.settings.visionBridgePromptMode,
+					ctx.settings.visionBridgePrompt,
+					vLang,
+				);
+				// 对完整图片数据、MIME、模型与提示词做 SHA-256 哈希，避免仅取前 48 字节造成 PNG 头碰撞串图
+				const batchHash = createHash("sha256")
+					.update(chosen.provider)
+					.update("\0")
+					.update(chosen.id)
+					.update("\0")
+					.update(vLang)
+					.update("\0")
+					.update(systemPrompt)
+					.update("\0")
+					.update(
+						bridgedImages
+							.map((b) => `${b.att.name ?? "img"}:${b.mimeType}:${createHash("sha256").update(b.raw).digest("hex")}`)
+							.join("|"),
+					)
+					.digest("hex");
 				let transcript = visionBridgeCache.get(batchHash);
 				if (transcript === undefined) {
 					ctx.emit({
@@ -267,15 +283,11 @@ export async function buildAttachmentMessages(
 							})),
 							{
 								model: chosenModel ?? undefined,
-								systemPrompt: buildVisionBridgePrompt(
-									ctx.settings.visionBridgePromptMode,
-									ctx.settings.visionBridgePrompt,
-									vLang,
-								),
+								systemPrompt,
 								lang: vLang,
 							},
 						);
-						cacheVisionTranscript(batchHash, transcript);
+						if (transcript.trim().length > 0) cacheVisionTranscript(batchHash, transcript);
 						ctx.emit({
 							type: "notice",
 							level: "info",

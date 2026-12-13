@@ -6491,7 +6491,16 @@ export class UniversalSession implements DispatchSession {
 			this.driver.setThinkingLevel(next);
 		}
 		if (this.currentModel) {
-			saveModelThinkingLevelToSettings(this.currentModel, next, this.agentDir);
+			try {
+				saveModelThinkingLevelToSettings(this.currentModel, next, this.agentDir);
+			} catch (err) {
+				const msg = err instanceof Error ? err.message : String(err);
+				this.emitNotice(
+					"warning",
+					`思考档位已生效，但写入 settings.json 失败：${msg}`,
+					`Thinking level applied, but saving settings.json failed: ${msg}`,
+				);
+			}
 		}
 		// 手动改档位就是这条会话的新基线：不写回去的话，切走再切回会被旧的 lastThinking 盖掉
 		const conv = this.activeConv;

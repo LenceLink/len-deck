@@ -20,6 +20,11 @@ export interface SerializedJsonWriter {
 	/** 排队写入并等待它落盘；失败会抛出（真值存储用）。 */
 	writeNow(data: unknown): Promise<void>;
 	/**
+	 * 在同一文件的串行链内执行读-改-写临界区，避免并发修改互相覆盖。
+	 * 回调内传入的 `writeNow` 直接落盘（不再二次入队，避免死锁）。
+	 */
+	update<T = void>(mutate: (writeNow: (data: unknown) => Promise<void>) => T | Promise<T>): Promise<T>;
+	/**
 	 * 排队删除文件：与写入共用同一条链，保证「先写的旧快照不会在删除之后复活」。
 	 * 返回即代表已登记，不等待真正 unlink。
 	 */
@@ -65,6 +70,21 @@ export function createSerializedJsonWriter(
 		async writeNow(data: unknown): Promise<void> {
 			const snapshot = JSON.stringify(data, null, options.indent ?? 2) + "\n";
 			await enqueue(snapshot);
+		},
+		update<T = void>(mutate: (writeNow: (data: unknown) => Promise<void>) => T | Promise<T>): Promise<T> {
+			const directWrite = async (data: unknown): Promise<void> => {
+				const snapshot = JSON.stringify(data, null, options.indent ?? 2) + "\n";
+				try {
+					await writeAtomic(file, snapshot, { mode: options.mode, fsync: options.fsync });
+					lastError = undefined;
+				} catch (error) {
+					lastError = error;
+					throw error;
+				}
+			};
+			const run = chain.then(() => mutate(directWrite));
+			chain = run.catch(() => undefined);
+			return run;
 		},
 		remove(): void {
 			// 删除同样要排在已登记的写入之后：否则队列里那笔旧快照会把刚删掉的文件重建出来。

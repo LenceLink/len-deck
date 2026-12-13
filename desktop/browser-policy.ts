@@ -58,6 +58,18 @@ export function isTrustedAgentUrl(value: string, agentUrl: string): boolean {
 	}
 }
 
+/** 仅本地回环内核地址才允许触发宿主级特权 IPC（如系统集成注册表写入、本机文件打开）。 */
+export function isLoopbackAgentUrl(value: string): boolean {
+	try {
+		const url = new URL(value);
+		if (!["http:", "https:"].includes(url.protocol)) return false;
+		const host = url.hostname.toLowerCase();
+		return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+	} catch {
+		return false;
+	}
+}
+
 /**
  * 内部页信任边界：构建产物里的固定几页，外加用户自己的自定义新标签页（`dataDir/custom/newtab.html`）。
  * 自定义页能拿 `piBrowserShell` 桥（同样只会是本地文件），但与内置页不再同权：
@@ -81,12 +93,34 @@ export function isBrowserAssetUrl(value: string, assetsDir: string, extraPages: 
 }
 
 /**
- * 自定义新标签页禁用的凭据类高危动作：passwords 系列与 totp 系列。
+ * 自定义新标签页禁用的凭据类高危动作：passwords / totp / passkeys 全系列。
  * 只读子集不受影响，起始模板的用法保持可用。
  */
 export function isCustomCredentialAction(action: unknown): boolean {
 	if (typeof action !== "string" || action.length === 0) return false;
-	return action === "passwords.list" || action.startsWith("passwords.") || action.startsWith("totp.");
+	return (
+		action === "passwords.list" ||
+		action.startsWith("passwords.") ||
+		action.startsWith("totp.") ||
+		action.startsWith("passkeys.")
+	);
+}
+
+/** 自定义新标签页允许修改的纯 UI 偏好键白名单（禁止修改安全/权限/agentUrl 等受保护配置）。 */
+const CUSTOM_NEWTAB_ALLOWED_SETTINGS_KEYS = new Set([
+	"searchEngine",
+	"theme",
+	"newTabOpenMode",
+	"translateEngine",
+	"translateTarget",
+	"translateAutoPrompt",
+	"customScrollbar",
+	"defaultMode",
+	"splitRatio",
+]);
+
+export function isCustomNewTabSettingKeyAllowed(key: string): boolean {
+	return CUSTOM_NEWTAB_ALLOWED_SETTINGS_KEYS.has(key);
 }
 
 /**

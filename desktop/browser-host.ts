@@ -85,7 +85,9 @@ import {
 	initialBrowserMode,
 	isBrowserAssetUrl,
 	isCustomCredentialAction,
+	isCustomNewTabSettingKeyAllowed,
 	isCustomPrivilegedAction,
+	isLoopbackAgentUrl,
 	isTrustedAgentUrl,
 	normalizeAgentUrl,
 	panelLayerBounds,
@@ -375,6 +377,17 @@ export class DesktopBrowserHost {
 						isTrustedAgentUrl(contents.getURL(), this.agentUrl),
 				)
 		);
+	}
+
+	/** 仅桌面外壳主窗口或运行在本地回环内核上的 Agent 视图才享有宿主级特权 IPC。 */
+	isLocalPrivilegedContents(contents: WebContents): boolean {
+		if (contents.isDestroyed() || this.disposed) return false;
+		if (contents === this.window.webContents) return isBrowserAssetUrl(contents.getURL(), this.options.assetsDir);
+		if (contents === this.agent?.webContents) {
+			const url = contents.getURL();
+			return isTrustedAgentUrl(url, this.agentUrl) && isLoopbackAgentUrl(url);
+		}
+		return false;
 	}
 
 	private internal(event: IpcMainInvokeEvent): boolean {
@@ -1456,8 +1469,8 @@ export class DesktopBrowserHost {
 				return this.browser.getSettings();
 			case "settings.save": {
 				const incoming = object(args.settings);
-				// 自定义新标签页禁止改写 agentUrl 或安全总闸，防止持久化劫持桌面桥视图
-				if (customNewTab && ("agentUrl" in incoming || "aiControl" in incoming || "allowScripts" in incoming)) {
+				// 自定义新标签页仅允许改写纯 UI 偏好白名单，禁止触碰 agentUrl / allowEval / sitePermissions 等安全配置
+				if (customNewTab && Object.keys(incoming).some((key) => !isCustomNewTabSettingKeyAllowed(key))) {
 					throw new Error("Custom newtab pages cannot modify protected browser settings");
 				}
 				if ("agentUrl" in incoming && incoming.agentUrl !== undefined && incoming.agentUrl !== "") {

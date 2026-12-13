@@ -560,6 +560,7 @@ export function createChunkedTransferReceiver(config: { root: string; dataDir: s
 			receivedBytes: session.receivedBytes,
 			filesCompleted: Array.from(session.filesCompleted),
 			preview: session.preview,
+			baselines: session.baselines ?? null,
 			error: session.error,
 		});
 		const handle = await open(tempPath, "wx", 0o600);
@@ -590,10 +591,44 @@ export function createChunkedTransferReceiver(config: { root: string; dataDir: s
 		}
 	}
 
+	/** 标记确定性的暂存目录损坏，仅此类错误才允许在恢复期清理目录，避免瞬时 IO 错误误删有效暂存。 */
+	class CorruptTransferError extends Error {}
+
+	function parsePersistedBaselines(raw: unknown, expectedCount: number): FileSnapshot[] | undefined {
+		if (!Array.isArray(raw) || raw.length !== expectedCount) return undefined;
+		const parsed: FileSnapshot[] = [];
+		for (const item of raw) {
+			if (item === null) {
+				parsed.push(null);
+			} else if (
+				item &&
+				typeof item === "object" &&
+				typeof (item as { hash?: unknown }).hash === "string" &&
+				typeof (item as { identity?: unknown }).identity === "string"
+			) {
+				parsed.push({
+					hash: (item as { hash: string }).hash,
+					identity: (item as { identity: string }).identity,
+				});
+			} else {
+				return undefined;
+			}
+		}
+		return parsed;
+	}
+
+	let initError: unknown = null;
+
 	const initializedPromise = (async () => {
 		try {
 			await checkChain(storage, true);
-			const entries = await readdir(storage).catch(() => []);
+			let entries: string[];
+			try {
+				entries = await readdir(storage);
+			} catch (err) {
+				if (missing(err)) return;
+				throw err;
+			}
 			for (const name of entries) {
 				if (!name.startsWith("transfer-")) continue;
 				const dir = join(storage, name);
@@ -601,32 +636,37 @@ export function createChunkedTransferReceiver(config: { root: string; dataDir: s
 					await checkChain(dir, false);
 					const dirStat = await lstat(dir);
 					if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) {
-						throw new Error("Invalid transfer directory link");
+						throw new CorruptTransferError("Invalid transfer directory link");
 					}
 
 					const manifestStr = await readNoFollow(join(dir, "manifest.json"));
 					const parsedManifest = JSON.parse(manifestStr);
-					const manifest = validateChunkedManifest(parsedManifest);
+					let manifest: ChunkedTransferManifest;
+					try {
+						manifest = validateChunkedManifest(parsedManifest);
+					} catch (err) {
+						throw new CorruptTransferError(err instanceof Error ? err.message : String(err));
+					}
 
 					if (name !== `transfer-${manifest.transferId}`) {
-						throw new Error("Directory name mismatch for transferId");
+						throw new CorruptTransferError("Directory name mismatch for transferId");
 					}
 
 					if (sessions.has(manifest.transferId)) {
-						throw new Error("Duplicate transferId directory detected");
+						throw new CorruptTransferError("Duplicate transferId directory detected");
 					}
 
 					const stateStr = await readNoFollow(join(dir, "state.json"));
 					const state = JSON.parse(stateStr);
-					if (!state || typeof state !== "object") throw new Error("Invalid state.json");
+					if (!state || typeof state !== "object") throw new CorruptTransferError("Invalid state.json");
 					if (state.binding?.canonicalRoot && state.binding.canonicalRoot !== resolve(config.root)) {
-						throw new Error("Staged session canonical root mismatch: old bundle on new root denied");
+						throw new CorruptTransferError("Staged session canonical root mismatch: old bundle on new root denied");
 					}
 
 					const receivedChunksArr = Array.isArray(state.receivedChunks) ? state.receivedChunks : [];
 					for (const idx of receivedChunksArr) {
 						if (!Number.isSafeInteger(idx) || idx < 0 || idx >= manifest.totalChunks) {
-							throw new Error("Corrupt receivedChunk index in state");
+							throw new CorruptTransferError("Corrupt receivedChunk index in state");
 						}
 					}
 
@@ -643,7 +683,7 @@ export function createChunkedTransferReceiver(config: { root: string; dataDir: s
 						await checkChain(filesDir, false);
 						const filesStat = await lstat(filesDir);
 						if (filesStat.isSymbolicLink() || !filesStat.isDirectory()) {
-							throw new Error("Invalid staged files directory");
+							throw new CorruptTransferError("Invalid staged files directory");
 						}
 					} catch (e) {
 						if (!missing(e)) throw e;
@@ -661,6 +701,7 @@ export function createChunkedTransferReceiver(config: { root: string; dataDir: s
 						reservedBytes: manifest.totalBytes,
 						filesCompleted: new Set(Array.isArray(state.filesCompleted) ? state.filesCompleted : []),
 						preview: state.preview,
+						baselines: parsePersistedBaselines(state.baselines, manifest.files.length),
 						error: typeof state.error === "string" ? state.error : undefined,
 					};
 
@@ -675,12 +716,25 @@ export function createChunkedTransferReceiver(config: { root: string; dataDir: s
 					}
 
 					sessions.set(manifest.transferId, session);
-				} catch {
-					await rm(dir, { recursive: true, force: true }).catch(() => {});
+				} catch (err) {
+					// 仅确定性格式/结构损坏才清理目录；EACCES/EMFILE/EIO 等瞬时或权限异常保留现场不误删
+					if (err instanceof CorruptTransferError || err instanceof SyntaxError) {
+						await rm(dir, { recursive: true, force: true }).catch(() => {});
+					} else {
+						console.error(`[transfer-stream] 恢复暂存目录失败（已保留现场）${dir}:`, err);
+					}
 				}
 			}
-		} catch {}
+		} catch (err) {
+			initError = err;
+			console.error(`[transfer-stream] 初始化暂存存储失败 ${storage}:`, err);
+		}
 	})();
+
+	async function ensureInitialized(): Promise<void> {
+		await initializedPromise;
+		if (initError) throw initError;
+	}
 
 	return {
 		initTransfer(
@@ -688,7 +742,7 @@ export function createChunkedTransferReceiver(config: { root: string; dataDir: s
 			{ signal }: { signal?: AbortSignal } = {},
 		): Promise<TransferProgressState> {
 			return serialized(async () => {
-				await initializedPromise;
+				await ensureInitialized();
 				active(signal);
 				if (!allowReceive) throw new Error("Receiving files is disabled");
 
@@ -776,7 +830,7 @@ export function createChunkedTransferReceiver(config: { root: string; dataDir: s
 
 		writeChunk(chunk: TransferChunkPayload, { signal }: { signal?: AbortSignal } = {}): Promise<TransferProgressState> {
 			return serialized(async () => {
-				await initializedPromise;
+				await ensureInitialized();
 				active(signal);
 				if (!chunk || typeof chunk !== "object") throw new Error("Invalid chunk payload");
 				if (!isUuid(chunk.transferId)) throw new Error("Invalid transferId in chunk");
@@ -943,7 +997,7 @@ export function createChunkedTransferReceiver(config: { root: string; dataDir: s
 
 		getStatus(transferId: string): Promise<TransferProgressState> {
 			return serialized(async () => {
-				await initializedPromise;
+				await ensureInitialized();
 				const session = sessions.get(transferId);
 				if (!session) throw new Error("Transfer session not found");
 				return {
@@ -977,7 +1031,7 @@ export function createChunkedTransferReceiver(config: { root: string; dataDir: s
 			truncated: boolean;
 		}> {
 			return serialized(async () => {
-				await initializedPromise;
+				await ensureInitialized();
 				const session = sessions.get(transferId);
 				if (!session) throw new Error("Transfer session not found");
 				const totalFiles = session.manifest.totalFiles;
@@ -998,7 +1052,7 @@ export function createChunkedTransferReceiver(config: { root: string; dataDir: s
 
 		abortTransfer(transferId: string): Promise<{ ok: boolean }> {
 			return serialized(async () => {
-				await initializedPromise;
+				await ensureInitialized();
 				const session = sessions.get(transferId);
 				if (!session) return { ok: true };
 
@@ -1026,16 +1080,17 @@ export function createChunkedTransferReceiver(config: { root: string; dataDir: s
 
 		preview(transferId: string, { signal }: { signal?: AbortSignal } = {}): Promise<DeviceFilePreview> {
 			return serialized(async () => {
-				await initializedPromise;
+				await ensureInitialized();
 				active(signal);
 				const session = sessions.get(transferId);
 				if (!session) throw new Error("Transfer session not found");
 				if (session.status !== "staged" && session.status !== "staging")
 					throw new Error(`Cannot preview in ${session.status} state`);
-				if (!session.preview) {
+				if (!session.preview || !session.baselines) {
 					const { preview, baselines } = await makePreview(session.manifest, signal);
 					session.preview = preview;
 					session.baselines = baselines;
+					await persistState(session);
 				}
 				return structuredClone(session.preview);
 			});
@@ -1053,7 +1108,7 @@ export function createChunkedTransferReceiver(config: { root: string; dataDir: s
 			signal?: AbortSignal;
 		}): Promise<DeviceFileApplyReport> {
 			return serialized(async () => {
-				await initializedPromise;
+				await ensureInitialized();
 				active(signal);
 				if (!allowReceive) throw new Error("Receiving files is disabled");
 				const session = sessions.get(transferId);
@@ -1116,6 +1171,14 @@ export function createChunkedTransferReceiver(config: { root: string; dataDir: s
 							}
 							report.applied.push(fileEntry.path);
 						} else {
+							// 目标文件已存在时必须持有有效基线，防止重启丢失 baselines 或并发新建文件绕过冲突校验
+							if (!baseline) {
+								report.rejected.push({
+									path: fileEntry.path,
+									reason: "Missing baseline for existing file; re-preview required",
+								});
+								continue;
+							}
 							const full = await target(fileEntry.path, signal);
 							await saveBytesPreservingMetadata({
 								path: full,

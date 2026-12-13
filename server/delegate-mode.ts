@@ -102,7 +102,7 @@ export function delegationDenial(toolName: string, params: unknown): DelegationD
 			reasonEn: `Reviewer mode: only read-only commands are allowed; rejected: \`${cmd.slice(0, 200)}\`. The executor conversation makes the changes — your job is to inspect the result and judge whether it meets the goal.`,
 		};
 	}
-	if (BLOCKED_TOOLS.has(name)) {
+	if (BLOCKED_TOOLS.has(name) || !readOnlyToolCallAllowed(name, params)) {
 		return {
 			kind: "write-tool",
 			reason: `审查者模式：本对话不施工，${name} 被拒。需求已由服务端转给执行对话；请改为审阅它交回来的结果（读 diff/测试输出）并提出下一轮要求。`,

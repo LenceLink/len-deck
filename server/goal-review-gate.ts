@@ -207,7 +207,7 @@ export function goalReviewDenial(toolName: string, params: unknown): GoalReviewD
 			reasonEn: `Goal review round: only read-only commands are allowed; rejected: \`${cmd.slice(0, 200)}\`. To change the workspace, verdict fail with concrete items and let the executor do it next round.`,
 		};
 	}
-	if (WRITE_TOOLS.has(name)) {
+	if (WRITE_TOOLS.has(name) || !readOnlyToolCallAllowed(name, params)) {
 		return {
 			kind: "write-tool",
 			reason: `目标审查回合：只读核实，${name} 被拒。工作区的改动由执行对话做；你的职责是看实际状态、只回 verdict JSON。`,

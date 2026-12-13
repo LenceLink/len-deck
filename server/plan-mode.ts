@@ -385,10 +385,13 @@ export function readOnlyToolCallAllowed(name: string, params: unknown): boolean 
 			"read",
 			"grep",
 			"find",
+			"glob",
 			"ls",
 			"obs_recall",
 			"present_files",
 			"conversation_read",
+			"subagent_get_result",
+			"subagent_list",
 			"terminal_read",
 			"terminal_list",
 			"terminal_wait",
@@ -396,7 +399,8 @@ export function readOnlyToolCallAllowed(name: string, params: unknown): boolean 
 			"tool_search",
 			"compact_context",
 			"ask_user_question",
-		].includes(name) || isQuestionnaireToolName(name)
+		].includes(name) ||
+		isQuestionnaireToolName(name)
 	)
 		return true;
 	// 搜索已并入 browser_use(action="search")；只读搜索在计划模式下仍然放行

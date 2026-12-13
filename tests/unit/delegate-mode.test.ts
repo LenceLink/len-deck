@@ -25,17 +25,27 @@ describe("delegationDenial", () => {
 		}
 	});
 
-	it("幽灵名不再误报", () => {
-		for (const ghost of [
+	it("非只读白名单工具一律按 fail-closed 拦截（含幽灵名、插件/MCP 写工具）", () => {
+		for (const nonReadOnly of [
 			"spawn",
 			"subagent_spawn",
 			"spawn_subagent",
 			"set_goal",
 			"start_goal_wizard",
 			"set_plan_mode",
+			"browser_script",
+			"remote_term",
+			"mcp_exec",
 		]) {
-			expect(delegationDenial(ghost, {}), ghost).toBeUndefined();
+			const d = delegationDenial(nonReadOnly, {});
+			expect(d, nonReadOnly).toBeDefined();
+			expect(d!.kind).toBe("write-tool");
 		}
+		// 带只读参数的复合工具仍放行，写参数被拒
+		expect(delegationDenial("notes", { op: "list" })).toBeUndefined();
+		expect(delegationDenial("notes", { op: "write" })?.kind).toBe("write-tool");
+		expect(delegationDenial("browser_script", { action: "list" })).toBeUndefined();
+		expect(delegationDenial("browser_script", { action: "inject" })?.kind).toBe("write-tool");
 	});
 
 	it("bash：只读放行、非常规拒", () => {

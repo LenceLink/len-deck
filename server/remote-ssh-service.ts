@@ -441,6 +441,15 @@ export class RemoteSshService {
 		}
 	}
 
+	/** 串行化主机档案的读-改-写临界区，避免并发保存/删除互相覆盖。 */
+	private profilesChain: Promise<unknown> = Promise.resolve();
+
+	private serializeProfiles<T>(fn: () => Promise<T>): Promise<T> {
+		const run = this.profilesChain.then(fn);
+		this.profilesChain = run.catch(() => undefined);
+		return run;
+	}
+
 	private get profilesFilePath(): string {
 		return path.join(this.dataDir, "global-hosts.json");
 	}
@@ -568,11 +577,13 @@ export class RemoteSshService {
 	}
 
 	async deleteProfile(name: string): Promise<void> {
-		const data = await this.loadProfilesData();
-		if (data.profiles[name]) {
-			delete data.profiles[name];
-			await this.saveProfilesData(data);
-		}
+		await this.serializeProfiles(async () => {
+			const data = await this.loadProfilesData();
+			if (data.profiles[name]) {
+				delete data.profiles[name];
+				await this.saveProfilesData(data);
+			}
+		});
 	}
 
 	async saveProfile(
@@ -580,37 +591,39 @@ export class RemoteSshService {
 		params: RemoteSshProbeParams,
 		meta?: { remotePath?: string; description?: string },
 	): Promise<void> {
-		const data = await this.loadProfilesData();
-		const existing = data.profiles[name];
-		const auth = params.auth;
-		const stored: StoredProfile = {
-			name,
-			host: params.host,
-			port: params.port ?? 22,
-			username: params.username,
-			authType: auth.type,
-			privateKeyPath: auth.type === "key" ? auth.privateKeyPath : undefined,
-			lastConnected: Date.now(),
-			remotePath: meta?.remotePath ?? existing?.remotePath,
-			description: meta?.description ?? existing?.description,
-		};
+		await this.serializeProfiles(async () => {
+			const data = await this.loadProfilesData();
+			const existing = data.profiles[name];
+			const auth = params.auth;
+			const stored: StoredProfile = {
+				name,
+				host: params.host,
+				port: params.port ?? 22,
+				username: params.username,
+				authType: auth.type,
+				privateKeyPath: auth.type === "key" ? auth.privateKeyPath : undefined,
+				lastConnected: Date.now(),
+				remotePath: meta?.remotePath ?? existing?.remotePath,
+				description: meta?.description ?? existing?.description,
+			};
 
-		if (auth.type === "password") {
-			if (auth.password) {
-				stored.encryptedPassword = await this.seal(auth.password);
-			} else if (existing?.encryptedPassword) {
-				stored.encryptedPassword = existing.encryptedPassword;
+			if (auth.type === "password") {
+				if (auth.password) {
+					stored.encryptedPassword = await this.seal(auth.password);
+				} else if (existing?.encryptedPassword) {
+					stored.encryptedPassword = existing.encryptedPassword;
+				}
+			} else if (auth.type === "key") {
+				if (auth.passphrase) {
+					stored.encryptedPassphrase = await this.seal(auth.passphrase);
+				} else if (existing?.encryptedPassphrase) {
+					stored.encryptedPassphrase = existing.encryptedPassphrase;
+				}
 			}
-		} else if (auth.type === "key") {
-			if (auth.passphrase) {
-				stored.encryptedPassphrase = await this.seal(auth.passphrase);
-			} else if (existing?.encryptedPassphrase) {
-				stored.encryptedPassphrase = existing.encryptedPassphrase;
-			}
-		}
 
-		data.profiles[name] = stored;
-		await this.saveProfilesData(data);
+			data.profiles[name] = stored;
+			await this.saveProfilesData(data);
+		});
 	}
 
 	private async hydrateAuthParams(params: RemoteSshProbeParams): Promise<RemoteSshProbeParams> {

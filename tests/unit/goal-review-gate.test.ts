@@ -71,8 +71,8 @@ describe("目标审查闸门 goalReviewDenial", () => {
 		}
 	});
 
-	it("幽灵名不再误报", () => {
-		for (const ghost of [
+	it("非只读白名单工具一律按 fail-closed 拦截（含未知工具、插件/MCP 写工具）", () => {
+		for (const nonReadOnly of [
 			"spawn",
 			"spawn_agent",
 			"subagent_spawn",
@@ -87,9 +87,14 @@ describe("目标审查闸门 goalReviewDenial", () => {
 			"set_goal",
 			"start_goal_wizard",
 			"set_plan_mode",
+			"browser_script",
+			"remote_term",
+			"mcp_exec",
 		]) {
-			expect(goalReviewDenial(ghost, {}), ghost).toBeUndefined();
+			expect(goalReviewDenial(nonReadOnly, {})?.kind, nonReadOnly).toBe("write-tool");
 		}
+		expect(goalReviewDenial("notes", { op: "list" })).toBeUndefined();
+		expect(goalReviewDenial("notes", { op: "write" })?.kind).toBe("write-tool");
 	});
 
 	it("向用户提问拒绝（弹窗无人应答，会把 verdict 拖超时）", () => {
@@ -107,8 +112,8 @@ describe("目标审查闸门 goalReviewDenial", () => {
 		expect(shouldDeferPromptForReview({ ...base, text: "   " })).toBe(true);
 	});
 
-	it("空名/未知工具放行（白名单制：只拦名单里的）", () => {
+	it("空名放行，未知工具默认按 fail-closed 拒绝", () => {
 		expect(goalReviewDenial("", {})).toBeUndefined();
-		expect(goalReviewDenial("some_future_tool", {})).toBeUndefined();
+		expect(goalReviewDenial("some_future_tool", {})?.kind).toBe("write-tool");
 	});
 });

@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync, renameSync } from "node:fs";
 import { chmod as chmodAsync } from "node:fs/promises";
 import { join } from "node:path";
 import { writeAtomic } from "./atomic-file.js";
@@ -108,13 +108,27 @@ function unseal(key: Buffer, blob: SealedBlob): string {
  */
 function loadOrCreateKey(dataDir: string): SecretKey {
 	const keyFile = join(dataDir, "secrets.key");
+	let raw: string | null = null;
 	try {
-		if (existsSync(keyFile)) {
-			const loaded = Buffer.from(readFileSync(keyFile, "utf8").trim(), "hex");
-			if (loaded.length === 32) return { key: loaded, persist: Promise.resolve() };
-			console.warn(`[secrets] ${keyFile} 长度异常（${loaded.length} 字节），重新生成密钥（旧机密将不可读）`);
+		raw = readFileSync(keyFile, "utf8");
+	} catch (err) {
+		const code = (err as NodeJS.ErrnoException | undefined)?.code;
+		// 仅文件明确不存在时生成新密钥；权限/IO 异常绝不静默覆盖旧密钥，否则既有密文永久不可解
+		if (code !== "ENOENT") throw err;
+	}
+	if (raw !== null) {
+		const loaded = Buffer.from(raw.trim(), "hex");
+		if (loaded.length === 32) return { key: loaded, persist: Promise.resolve() };
+		const backupFile = `${keyFile}.corrupt-${Date.now()}`;
+		try {
+			renameSync(keyFile, backupFile);
+		} catch (backupErr) {
+			console.error(`[secrets] 备份损坏密钥文件 ${keyFile} 失败：`, backupErr);
 		}
-	} catch {}
+		console.warn(
+			`[secrets] ${keyFile} 长度异常（${loaded.length} 字节），已尝试备份至 ${backupFile} 并重新生成密钥（旧机密将不可读）`,
+		);
+	}
 	const key = randomBytes(32);
 	const persist = (async (): Promise<void> => {
 		await writeAtomic(keyFile, `${key.toString("hex")}\n`, { mode: 0o600 });

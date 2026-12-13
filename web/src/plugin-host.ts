@@ -8,7 +8,6 @@ export { getPluginTtsProvider, listPluginTtsProviders, onTtsProvidersChange } fr
 /// <reference lib="dom" />
 import { registerImageOcrProvider, listImageOcrProviders, type ImageOcrProvider } from "./image-ocr-providers";
 import { openImageLightbox, type ImageLightboxTarget } from "./image-lightbox-bridge";
-
 import type { BrowserHostBridge } from "../../browser/contracts";
 import type { AppSend } from "./app-globals";
 import { getCostCurrencySymbol, registerCostFormatter, setCostCurrencySymbol, type CostFormatter } from "./cost-format";
@@ -16,7 +15,6 @@ import { composeToComposer, isComposerReady, type ComposerPayload } from "./comp
 import { isDesktopShell } from "./desktop";
 import type { UiPluginCatalogEntry } from "./types";
 import { randomUuid } from "./uuid";
-
 import { requestNewChat } from "./new-chat-request";
 
 const PLUGIN_HOST_GLOBAL = "__piWebUiHost";
@@ -838,15 +836,20 @@ export function installPluginHostApi(api: PluginHostApi | null): void {
 const topbarHandlers = new Map<string, Set<PluginTopbarActionHandler>>();
 
 let pluginScope: string | null = null;
-
-export async function withPluginScopeAsync<T>(pluginId: string | null, fn: () => Promise<T>): Promise<T> {
-	const prev = pluginScope;
-	pluginScope = pluginId;
-	try {
-		return await fn();
-	} finally {
-		pluginScope = prev;
-	}
+let pluginScopeChain: Promise<unknown> = Promise.resolve();
+/** 串行化插件作用域切换，防止并发 import/挂载互相覆盖全局 pluginScope。 */
+export function withPluginScopeAsync<T>(pluginId: string | null, fn: () => Promise<T>): Promise<T> {
+	const run = pluginScopeChain.then(async () => {
+		const prev = pluginScope;
+		pluginScope = pluginId;
+		try {
+			return await fn();
+		} finally {
+			pluginScope = prev;
+		}
+	});
+	pluginScopeChain = run.catch(() => undefined);
+	return run;
 }
 
 let pluginApiCaller: string | undefined = undefined;

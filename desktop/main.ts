@@ -481,7 +481,7 @@ function wireSystemIntegration(): void {
 	});
 
 	ipcMain.handle("pi-desktop:system-integration-apply", async (event, payload: unknown) => {
-		assertTrustedDesktopRequest(event);
+		assertLocalPrivilegedDesktopRequest(event);
 		// dev 下 process.execPath 是 electron.exe：写进去就会把 Electron 插件成默认浏览器
 		if (!app.isPackaged) throw new Error("开发模式不写系统注册表：请先打包");
 		const raw = asRecord(payload);
@@ -505,7 +505,7 @@ function wireSystemIntegration(): void {
 	});
 
 	ipcMain.handle("pi-desktop:system-integration-open-defaults", async (event) => {
-		assertTrustedDesktopRequest(event);
+		assertLocalPrivilegedDesktopRequest(event);
 		if (process.platform !== "win32") return false;
 		// Win10/11 不允许程序自己设默认应用：只能把用户送到设置页自己确认
 		await shell.openExternal("ms-settings:defaultapps");
@@ -513,7 +513,7 @@ function wireSystemIntegration(): void {
 	});
 
 	ipcMain.handle("pi-desktop:open-with-system", async (event, target: unknown) => {
-		assertTrustedDesktopRequest(event);
+		assertLocalPrivilegedDesktopRequest(event);
 		if (typeof target !== "string" || !existsSync(target)) return false;
 		return (await shell.openPath(target)) === "";
 	});
@@ -1374,6 +1374,12 @@ app.on("will-quit", () => {
 function assertTrustedDesktopRequest(event: IpcMainInvokeEvent): void {
 	if (event.senderFrame !== event.sender.mainFrame || !browserHost?.isTrustedContents(event.sender))
 		throw new Error("Untrusted desktop request");
+}
+
+/** 宿主级特权 IPC（写注册表、用系统打开本机路径）仅限外壳窗口或本地回环内核，禁止远程 agentUrl 调用。 */
+function assertLocalPrivilegedDesktopRequest(event: IpcMainInvokeEvent): void {
+	if (event.senderFrame !== event.sender.mainFrame || !browserHost?.isLocalPrivilegedContents(event.sender))
+		throw new Error("Privileged desktop request requires local kernel");
 }
 
 function broadcastDesktop(channel: string, value: unknown): void {

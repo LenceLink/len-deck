@@ -1,6 +1,7 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { writeJsonAtomicSync } from "./atomic-file.js";
 
 function defaultAgentDir(agentDir?: string): string {
 	return agentDir && agentDir.trim()
@@ -410,23 +411,30 @@ export function saveModelThinkingLevelToSettings(modelId: string, level: string,
 	if (!modelId || !level) return;
 	const dir = defaultAgentDir(agentDir);
 	const filePath = join(dir, "settings.json");
+	let current: Record<string, unknown> = {};
 	try {
-		let current: Record<string, unknown> = {};
-		if (existsSync(filePath)) {
-			try {
-				current = JSON.parse(stripJsonComments(readFileSync(filePath, "utf8")));
-			} catch {}
+		const raw = readFileSync(filePath, "utf8");
+		const parsed = JSON.parse(stripJsonComments(raw));
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+			throw new Error("settings.json 根节点不是有效 JSON 对象");
 		}
-		const existingLevels = (
-			current.modelThinkingLevels && typeof current.modelThinkingLevels === "object"
-				? { ...(current.modelThinkingLevels as Record<string, string>) }
-				: {}
-		) as Record<string, string>;
-		existingLevels[modelId] = level;
-		current.modelThinkingLevels = existingLevels;
-		const formatted = JSON.stringify(current, null, 2);
-		writeFileSync(filePath, formatted, "utf8");
-	} catch {}
+		current = parsed as Record<string, unknown>;
+	} catch (err) {
+		const code = (err as NodeJS.ErrnoException | undefined)?.code;
+		// 仅文件不存在时按空对象初始化；文件损坏或不可读时拒绝覆盖，防止清空 providers/defaultModel 等配置
+		if (code !== "ENOENT") {
+			const msg = err instanceof Error ? err.message : String(err);
+			throw new Error(`无法读取或解析 ${filePath}，已拒绝覆盖：${msg}`);
+		}
+	}
+	const existingLevels = (
+		current.modelThinkingLevels && typeof current.modelThinkingLevels === "object"
+			? { ...(current.modelThinkingLevels as Record<string, string>) }
+			: {}
+	) as Record<string, string>;
+	existingLevels[modelId] = level;
+	current.modelThinkingLevels = existingLevels;
+	writeJsonAtomicSync(filePath, current);
 }
 
 export function isModelProtocolSupportedByEngine(

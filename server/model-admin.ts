@@ -107,6 +107,40 @@ async function atomicWriteCredentialJson(path: string, data: unknown): Promise<v
 	} catch {}
 }
 
+/** 在同一凭据文件的串行临界区内执行读-改-写，避免并发保存静默丢数据。 */
+async function updateCredentialJson<T>(
+	path: string,
+	mutate: (writeNow: (data: unknown) => Promise<void>) => T | Promise<T>,
+): Promise<T> {
+	let wrote = false;
+	const result = await credentialWriter(path).update(async (rawWrite) =>
+		mutate(async (data) => {
+			await rawWrite(data);
+			wrote = true;
+		}),
+	);
+	if (wrote) {
+		try {
+			chmodSync(path, CREDENTIAL_FILE_MODE);
+		} catch {}
+	}
+	return result;
+}
+
+/** 读取 auth.json：仅 ENOENT 视为未初始化空对象，损坏 JSON 或 IO 异常直接抛出防止覆盖。 */
+function readAuthJsonStrict(authPath: string): Record<string, unknown> {
+	try {
+		const parsed = JSON.parse(readFileSync(authPath, "utf8")) as unknown;
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+			throw new Error("auth.json 根节点不是有效 JSON 对象");
+		}
+		return parsed as Record<string, unknown>;
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return {};
+		throw err;
+	}
+}
+
 /** 可重建的播种投影（provider-keys.json 缺失时从 auth.json 重建）：排队写即可，不阻塞事件循环。 */
 function queueCredentialJson(path: string, data: unknown): void {
 	void atomicWriteCredentialJson(path, data).catch((error: unknown) => {
@@ -870,22 +904,21 @@ export class ModelAdminService {
 
 	private async applyActiveKey(pid: string, apiKey: string): Promise<void> {
 		const authPath = join(this.host.agentDir, "auth.json");
-		let data: Record<string, unknown> = {};
-		try {
-			data = JSON.parse(readFileSync(authPath, "utf8")) as Record<string, unknown>;
-		} catch {}
-		if (pid === "llama.cpp") {
-			const prevLlama = (data[pid] ?? {}) as { env?: { LLAMA_BASE_URL?: string } };
-			const baseUrl = prevLlama.env?.LLAMA_BASE_URL || process.env.LLAMA_BASE_URL || "http://127.0.0.1:8080";
-			data[pid] = {
-				type: "api_key",
-				key: apiKey || "local",
-				env: { LLAMA_BASE_URL: baseUrl },
-			};
-		} else {
-			data[pid] = { type: "api_key", key: apiKey };
-		}
-		await atomicWriteCredentialJson(authPath, data);
+		await updateCredentialJson(authPath, async (writeNow) => {
+			const data = readAuthJsonStrict(authPath);
+			if (pid === "llama.cpp") {
+				const prevLlama = (data[pid] ?? {}) as { env?: { LLAMA_BASE_URL?: string } };
+				const baseUrl = prevLlama.env?.LLAMA_BASE_URL || process.env.LLAMA_BASE_URL || "http://127.0.0.1:8080";
+				data[pid] = {
+					type: "api_key",
+					key: apiKey || "local",
+					env: { LLAMA_BASE_URL: baseUrl },
+				};
+			} else {
+				data[pid] = { type: "api_key", key: apiKey };
+			}
+			await writeNow(data);
+		});
 		try {
 			chmodSync(this.providerKeysPath(), CREDENTIAL_FILE_MODE);
 		} catch {}
@@ -909,21 +942,24 @@ export class ModelAdminService {
 			return;
 		}
 		try {
-			const data = this.readProviderKeys();
-			if (!data[pid]) this.seedProviderKeysFromAuth(pid, data);
-			let entry = data[pid];
-			if (!entry) entry = data[pid] = { activeKeyName: null, keys: [] };
-			const existing = entry.keys.find((k) => k.apiKey === key);
-			let name: string;
-			if (existing) {
-				entry.activeKeyName = existing.name;
-				name = existing.name;
-			} else {
-				name = this.uniqueKeyName(entry, undefined);
-				entry.keys.push({ name, apiKey: key });
-				entry.activeKeyName = name;
-			}
-			await this.writeProviderKeys(data);
+			const name = await updateCredentialJson(this.providerKeysPath(), async (writeNow) => {
+				const data = this.readProviderKeys();
+				if (!data[pid]) this.seedProviderKeysFromAuth(pid, data);
+				let entry = data[pid];
+				if (!entry) entry = data[pid] = { activeKeyName: null, keys: [] };
+				const existing = entry.keys.find((k) => k.apiKey === key);
+				let keyName: string;
+				if (existing) {
+					entry.activeKeyName = existing.name;
+					keyName = existing.name;
+				} else {
+					keyName = this.uniqueKeyName(entry, undefined);
+					entry.keys.push({ name: keyName, apiKey: key });
+					entry.activeKeyName = keyName;
+				}
+				await writeNow(data);
+				return keyName;
+			});
 			await this.applyActiveKey(pid, key);
 			this.host.emit({
 				type: "notice",
@@ -957,12 +993,20 @@ export class ModelAdminService {
 			return;
 		}
 		try {
-			const data = this.readProviderKeys();
-			if (!data[pid]) this.seedProviderKeysFromAuth(pid, data);
-			let entry = data[pid];
-			if (!entry) entry = data[pid] = { activeKeyName: null, keys: [] };
-			const dup = entry.keys.find((k) => k.apiKey === key);
-			if (dup) {
+			const outcome = await updateCredentialJson(this.providerKeysPath(), async (writeNow) => {
+				const data = this.readProviderKeys();
+				if (!data[pid]) this.seedProviderKeysFromAuth(pid, data);
+				let entry = data[pid];
+				if (!entry) entry = data[pid] = { activeKeyName: null, keys: [] };
+				const dup = entry.keys.find((k) => k.apiKey === key);
+				if (dup) return { dup: true as const };
+				const keyName = this.uniqueKeyName(entry, name);
+				entry.keys.push({ name: keyName, apiKey: key });
+				if (!entry.activeKeyName) entry.activeKeyName = keyName;
+				await writeNow(data);
+				return { dup: false as const, keyName, isActive: entry.activeKeyName === keyName };
+			});
+			if (outcome.dup) {
 				this.host.emit({
 					type: "notice",
 					level: "info",
@@ -971,11 +1015,7 @@ export class ModelAdminService {
 				});
 				return;
 			}
-			const keyName = this.uniqueKeyName(entry, name);
-			entry.keys.push({ name: keyName, apiKey: key });
-			if (!entry.activeKeyName) entry.activeKeyName = keyName;
-			await this.writeProviderKeys(data);
-			const isActive = entry.activeKeyName === keyName;
+			const { keyName, isActive } = outcome;
 			if (isActive) {
 				await this.applyActiveKey(pid, key);
 				this.host.emit({
@@ -1014,10 +1054,17 @@ export class ModelAdminService {
 			if (!silent) this.host.emit(msg);
 		};
 		try {
-			const data = this.readProviderKeys();
-			const entry = data[pid];
-			const target = entry?.keys.find((k) => k.name === targetName);
-			if (!target) {
+			const outcome = await updateCredentialJson(this.providerKeysPath(), async (writeNow) => {
+				const data = this.readProviderKeys();
+				const entry = data[pid];
+				const target = entry?.keys.find((k) => k.name === targetName);
+				if (!target) return { kind: "missing" as const };
+				if (entry.activeKeyName === targetName) return { kind: "already" as const };
+				entry.activeKeyName = targetName;
+				await writeNow(data);
+				return { kind: "switched" as const, apiKey: target.apiKey };
+			});
+			if (outcome.kind === "missing") {
 				notice({
 					type: "notice",
 					level: "error",
@@ -1026,7 +1073,7 @@ export class ModelAdminService {
 				});
 				return false;
 			}
-			if (entry.activeKeyName === targetName) {
+			if (outcome.kind === "already") {
 				notice({
 					type: "notice",
 					level: "info",
@@ -1035,9 +1082,7 @@ export class ModelAdminService {
 				});
 				return true;
 			}
-			entry.activeKeyName = targetName;
-			await this.writeProviderKeys(data);
-			await this.applyActiveKey(pid, target.apiKey);
+			await this.applyActiveKey(pid, outcome.apiKey);
 			notice({
 				type: "notice",
 				level: "info",
@@ -1065,9 +1110,31 @@ export class ModelAdminService {
 		const pid = provider.trim();
 		const targetName = keyName.trim();
 		try {
-			const data = this.readProviderKeys();
-			const entry = data[pid];
-			if (!entry || !entry.keys.some((k) => k.name === targetName)) {
+			const outcome = await updateCredentialJson(this.providerKeysPath(), async (writeNow) => {
+				const data = this.readProviderKeys();
+				const entry = data[pid];
+				if (!entry || !entry.keys.some((k) => k.name === targetName)) {
+					return { kind: "missing" as const };
+				}
+				const wasActive = entry.activeKeyName === targetName;
+				entry.keys = entry.keys.filter((k) => k.name !== targetName);
+				if (entry.keys.length === 0) {
+					delete data[pid];
+					await writeNow(data);
+					return { kind: "empty" as const };
+				}
+				if (wasActive) {
+					entry.activeKeyName = entry.keys[0].name;
+				}
+				await writeNow(data);
+				return {
+					kind: "remaining" as const,
+					wasActive,
+					nextName: entry.keys[0].name,
+					nextApiKey: entry.keys[0].apiKey,
+				};
+			});
+			if (outcome.kind === "missing") {
 				this.host.emit({
 					type: "notice",
 					level: "error",
@@ -1076,18 +1143,13 @@ export class ModelAdminService {
 				});
 				return;
 			}
-			const wasActive = entry.activeKeyName === targetName;
-			entry.keys = entry.keys.filter((k) => k.name !== targetName);
-			if (entry.keys.length === 0) {
-				delete data[pid];
-				await this.writeProviderKeys(data);
+			if (outcome.kind === "empty") {
 				const authPath = join(this.host.agentDir, "auth.json");
-				let auth: Record<string, unknown> = {};
-				try {
-					auth = JSON.parse(readFileSync(authPath, "utf8")) as Record<string, unknown>;
-				} catch {}
-				delete auth[pid];
-				await atomicWriteCredentialJson(authPath, auth);
+				await updateCredentialJson(authPath, async (writeNow) => {
+					const auth = readAuthJsonStrict(authPath);
+					delete auth[pid];
+					await writeNow(auth);
+				});
 				const mr = this.host.modelRuntime?.();
 				if (mr) {
 					await mr.removeRuntimeApiKey(pid);
@@ -1101,21 +1163,17 @@ export class ModelAdminService {
 					textEn: `🗑  Removed key "${targetName}" for ${pid}; provider is now unconfigured`,
 				});
 			} else {
-				if (wasActive) {
-					entry.activeKeyName = entry.keys[0].name;
-					await this.writeProviderKeys(data);
-					await this.applyActiveKey(pid, entry.keys[0].apiKey);
-				} else {
-					await this.writeProviderKeys(data);
+				if (outcome.wasActive) {
+					await this.applyActiveKey(pid, outcome.nextApiKey);
 				}
 				this.host.emit({
 					type: "notice",
 					level: "info",
-					text: wasActive
-						? `🗑  已移除「${targetName}」，已切换到 ${entry.keys[0].name}`
+					text: outcome.wasActive
+						? `🗑  已移除「${targetName}」，已切换到 ${outcome.nextName}`
 						: `🗑  已移除 ${pid} 的密钥「${targetName}」`,
-					textEn: wasActive
-						? `🗑  Removed "${targetName}", switched to ${entry.keys[0].name}`
+					textEn: outcome.wasActive
+						? `🗑  Removed "${targetName}", switched to ${outcome.nextName}`
 						: `🗑  Removed key "${targetName}" for ${pid}`,
 				});
 			}
@@ -1151,13 +1209,22 @@ export class ModelAdminService {
 		}
 		try {
 			const authPath = join(this.host.agentDir, "auth.json");
-			let data: Record<string, unknown> = {};
-			try {
-				data = JSON.parse(readFileSync(authPath, "utf8")) as Record<string, unknown>;
-			} catch {}
-			const keyData = this.readProviderKeys();
-			const hasStoredKeys = (keyData[pid]?.keys.length ?? 0) > 0;
-			if (!(pid in data) && !hasStoredKeys) {
+			const hadAuth = await updateCredentialJson(authPath, async (writeNow) => {
+				const data = readAuthJsonStrict(authPath);
+				if (!(pid in data)) return false;
+				delete data[pid];
+				await writeNow(data);
+				return true;
+			});
+			const hadStoredKeys = await updateCredentialJson(this.providerKeysPath(), async (writeNow) => {
+				const keyData = this.readProviderKeys();
+				const has = (keyData[pid]?.keys.length ?? 0) > 0;
+				if (!has && !(pid in keyData)) return false;
+				delete keyData[pid];
+				await writeNow(keyData);
+				return has;
+			});
+			if (!hadAuth && !hadStoredKeys) {
 				this.host.emit({
 					type: "notice",
 					level: "info",
@@ -1166,10 +1233,6 @@ export class ModelAdminService {
 				});
 				return;
 			}
-			delete data[pid];
-			await atomicWriteCredentialJson(authPath, data);
-			delete keyData[pid];
-			await this.writeProviderKeys(keyData);
 			const mr = this.host.modelRuntime?.();
 			if (mr) {
 				await mr.removeRuntimeApiKey(pid);
