@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { parseFenceOpen } from "../markdown-helpers";
 import { maskIncompleteMarkdownTail, segmentStream, stepSmoothStream } from "../stream-markdown";
 import { CodeBlockFoldContext, MarkdownBody, StreamingCodeBlock } from "./Markdown";
 
@@ -221,12 +222,13 @@ const Segment = memo(function Segment({ text, active, inFence }: { text: string;
 		};
 	}, [text, isLong]);
 
-	const content =
-		active && inFence ? (
-			<StreamingCodeBlock text={isLong ? rendered : text} />
-		) : (
-			<MarkdownBody text={isLong ? rendered : text} />
-		);
+	const displayText = isLong ? rendered : text;
+	const newline = displayText.indexOf("\n");
+	const firstLine = newline >= 0 ? displayText.slice(0, newline) : displayText;
+	// 仅当活动段首行本身就是开围栏时才交由 StreamingCodeBlock（会剥离首行）；
+	// 若前面紧跟正文或列表项（如 `看这个：\n```py`），交由 MarkdownBody 渲染，避免吞掉正文或把围栏行当代码。
+	const useStreamingFence = active && inFence && parseFenceOpen(firstLine) !== null;
+	const content = useStreamingFence ? <StreamingCodeBlock text={displayText} /> : <MarkdownBody text={displayText} />;
 	return <CodeBlockFoldContext.Provider value={foldCtx}>{content}</CodeBlockFoldContext.Provider>;
 });
 

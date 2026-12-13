@@ -35,7 +35,7 @@ export { isOpenablePathText, linkifyFileMentions, escapeNonMathDollars } from ".
 import { getHighlightPlugin, loadHighlightPlugin, subscribeHighlightPlugin } from "../markdown-highlight-loader";
 import { getMathRenderer, loadMathRenderer, subscribeMathRenderer } from "../markdown-math-loader";
 import rehypeRaw from "rehype-raw";
-import rehypeSanitize from "rehype-sanitize";
+import rehypeSanitize, { defaultSchema } from "rehype-sanitize";
 import { FiChevronDown, FiChevronRight } from "react-icons/fi";
 import { CopyButton } from "./copy-button";
 import { RunInTerminalButton } from "./terminal-run-button";
@@ -77,6 +77,18 @@ interface MarkdownProps {
 
 /** 当前 Markdown 渲染上下文的基础目录（用于 FilePreview 解析相对链接/图片） */
 const MdBaseDirContext = createContext("");
+
+/** 标记当前节点是否已处于 <a> 内部，防止行内代码路径再包一层 <a> 造成嵌套非法 HTML */
+const MdInLinkContext = createContext(false);
+
+/** rawHtml 下的安全清洗白名单：保留默认安全规则，仅额外放行内部文件/路径链接协议 */
+const rawHtmlSanitizeSchema = {
+	...defaultSchema,
+	protocols: {
+		...defaultSchema.protocols,
+		href: [...(defaultSchema.protocols?.href ?? []), "pi-path", "pi-file"],
+	},
+};
 
 /** 流式代码块折叠态上下文：供 StreamMarkdown 在未闭合围栏与正式渲染切换时保留折叠态 */
 export const CodeBlockFoldContext = createContext<{
@@ -154,7 +166,7 @@ export const MarkdownBody = memo(function MarkdownBody({
 		!disableMath && mathRenderer
 			? [[mathRenderer, { strict: false, throwOnError: false }], ...highlightPlugins]
 			: highlightPlugins;
-	const rh: PluggableList = rawHtml ? [rehypeRaw, rehypeSanitize, ...baseRehype] : baseRehype;
+	const rh: PluggableList = rawHtml ? [rehypeRaw, [rehypeSanitize, rawHtmlSanitizeSchema], ...baseRehype] : baseRehype;
 	const processedText = useMemo(() => escapeNonMathDollars(linkifyFileMentions(text)), [text]);
 	const singleTilde = useSingleTildeStrikethrough();
 	const activeRemarks = singleTilde
@@ -227,7 +239,8 @@ export const Markdown = memo(function Markdown({
 /** 行内代码识别可打开路径（支持含空格的文件/目录路径） */
 function MdCode({ node: _node, className, children, ...rest }: JSX.IntrinsicElements["code"] & { node?: unknown }) {
 	const t = useT();
-	if (!className) {
+	const inLink = useContext(MdInLinkContext);
+	if (!className && !inLink) {
 		const raw =
 			typeof children === "string"
 				? children
@@ -266,6 +279,7 @@ function MdLink({ node: _node, href, children, ...rest }: JSX.IntrinsicElements[
 	const t = useT();
 	const cwd = useAppField("cwd");
 	const baseDir = useContext(MdBaseDirContext);
+	const wrappedChildren = <MdInLinkContext.Provider value={true}>{children}</MdInLinkContext.Provider>;
 	if (target.startsWith("pi-path://")) {
 		const rawPath = target.slice("pi-path://".length);
 		let path = rawPath;
@@ -285,7 +299,7 @@ function MdLink({ node: _node, href, children, ...rest }: JSX.IntrinsicElements[
 					appSend({ type: "open_path", path });
 				}}
 			>
-				{children}
+				{wrappedChildren}
 			</a>
 		);
 	}
@@ -339,20 +353,20 @@ function MdLink({ node: _node, href, children, ...rest }: JSX.IntrinsicElements[
 				rel="noreferrer noopener"
 				title={t("markdownPreviewTip", { path: cleanPath })}
 			>
-				{children}
+				{wrappedChildren}
 			</a>
 		);
 	}
 	if (!/^(https?:|mailto:|tel:)/i.test(target)) {
 		return (
 			<a href={href} {...rest}>
-				{children}
+				{wrappedChildren}
 			</a>
 		);
 	}
 	return (
 		<a {...rest} href={href} target="_blank" rel="noreferrer noopener">
-			{children}
+			{wrappedChildren}
 		</a>
 	);
 }

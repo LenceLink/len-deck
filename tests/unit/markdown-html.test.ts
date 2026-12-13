@@ -154,4 +154,39 @@ describe("MarkdownBody rawHtml — sanitize 白名单", () => {
 		expect(html).toContain("<b>b</b>");
 		expect(html).toContain("<code>code</code>");
 	});
+
+	it("rawHtml=true：@file 与裸路径链接保留 pi-file/pi-path 协议不被 sanitize 剥离", () => {
+		const html = render("看 @README.md 与 /tmp/a.ts");
+		expect(html).toContain('class="file-pill"');
+		expect(html).toContain("@README.md");
+		expect(html).toContain('class="path-pill"');
+		expect(html).toContain('href="pi-path://%2Ftmp%2Fa.ts"');
+	});
+
+	it("rawHtml=true：HTML <a> 属性内的路径不被 linkify 破坏", () => {
+		const html = render('<a href="/tmp/b.ts">链接</a>');
+		expect(html).not.toContain("pi-path://");
+		expect(html).toContain("path=%2Ftmp%2Fb.ts");
+	});
+
+	it("链接内嵌路径行内代码不产生嵌套 <a>", () => {
+		const html = render("[`/tmp/a.ts`](/tmp/b.ts)", false);
+		expect(html).not.toContain("path-pill-code");
+		expect(html.match(/<a\b/g)?.length).toBe(1);
+		expect(html).toContain("<code>/tmp/a.ts</code>");
+	});
+
+	it("~~~ 围栏、4 反引号嵌套与未闭合围栏渲染后代码文本保持原样", () => {
+		const tilde = render("~~~\nsee /tmp/a.ts and $1 and $2\n~~~", false);
+		expect(tilde).not.toContain("pi-path://");
+		expect(tilde).not.toContain("\\$1");
+		expect(tilde).toContain("see /tmp/a.ts and $1 and $2");
+
+		const nested = render("````md\n```ts\n/tmp/a.ts\n```\n````", false);
+		expect(nested).not.toContain("pi-path://");
+
+		const unclosed = render("```sh\necho /tmp/a.ts $1 $2", false);
+		expect(unclosed).not.toContain("pi-path://");
+		expect(unclosed).not.toContain("\\$1");
+	});
 });

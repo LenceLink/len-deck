@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isOpenablePathText, linkifyFileMentions } from "../../web/src/components/Markdown";
+import { escapeNonMathDollars, isOpenablePathText, linkifyFileMentions } from "../../web/src/components/Markdown";
 
 describe("linkifyFileMentions", () => {
 	it("converts simple file mentions to pi-file links", () => {
@@ -139,5 +139,59 @@ describe("误触发防护（review 派生用例）", () => {
 		expect(linkifyFileMentions("分数 3/4 与 1/2")).toBe("分数 3/4 与 1/2");
 		expect(linkifyFileMentions("见 //comment 说明")).toBe("见 //comment 说明");
 		expect(linkifyFileMentions("见 …/a.md 省略号")).toBe("见 …/a.md 省略号");
+	});
+});
+
+describe("代码、HTML 与嵌套链接保护区间", () => {
+	it("~~~ 围栏内路径与 $ 不被改写", () => {
+		const input = "~~~bash\nsee /tmp/a.ts and $1 and $2\n~~~\n见 /tmp/b.ts";
+		expect(linkifyFileMentions(input)).toBe(
+			"~~~bash\nsee /tmp/a.ts and $1 and $2\n~~~\n见 [/tmp/b.ts](pi-path://%2Ftmp%2Fb.ts)",
+		);
+		expect(escapeNonMathDollars(input)).toBe(input);
+	});
+
+	it("4 反引号围栏内嵌 3 反引号时内层代码不被提前闭合改写", () => {
+		const input = "````md\n```ts\nconst p = '/tmp/a.ts';\n```\n````\n外部 /tmp/b.ts";
+		expect(linkifyFileMentions(input)).toBe(
+			"````md\n```ts\nconst p = '/tmp/a.ts';\n```\n````\n外部 [/tmp/b.ts](pi-path://%2Ftmp%2Fb.ts)",
+		);
+	});
+
+	it("未闭合围栏延伸到文末不被改写", () => {
+		const input = "前文 /tmp/a.ts\n```sh\necho /tmp/b.ts $1 $2";
+		expect(linkifyFileMentions(input)).toBe("前文 [/tmp/a.ts](pi-path://%2Ftmp%2Fa.ts)\n```sh\necho /tmp/b.ts $1 $2");
+		expect(escapeNonMathDollars(input)).toBe(input);
+	});
+
+	it("4 空格缩进代码块不被改写，但列表续行 4 空格仍正常链接化", () => {
+		const indentedBlock = "说明：\n\n    echo /tmp/a.ts $1 $2\n\n后文 /tmp/b.ts";
+		expect(linkifyFileMentions(indentedBlock)).toBe(
+			"说明：\n\n    echo /tmp/a.ts $1 $2\n\n后文 [/tmp/b.ts](pi-path://%2Ftmp%2Fb.ts)",
+		);
+		expect(escapeNonMathDollars(indentedBlock)).toBe(indentedBlock);
+
+		const listContinuation = "- 第一项\n    续行见 /tmp/c.ts";
+		expect(linkifyFileMentions(listContinuation)).toBe("- 第一项\n    续行见 [/tmp/c.ts](pi-path://%2Ftmp%2Fc.ts)");
+	});
+
+	it("多反引号行内代码不被改写", () => {
+		const input = "行内 ``/tmp/a.ts`` 与外部 /tmp/b.ts";
+		expect(linkifyFileMentions(input)).toBe("行内 ``/tmp/a.ts`` 与外部 [/tmp/b.ts](pi-path://%2Ftmp%2Fb.ts)");
+	});
+
+	it("HTML 标签属性不被改写，且普通比较表达式不误吞正文", () => {
+		expect(linkifyFileMentions('<a href="/tmp/b.ts">链接</a> 与 /tmp/c.ts')).toBe(
+			'<a href="/tmp/b.ts">链接</a> 与 [/tmp/c.ts](pi-path://%2Ftmp%2Fc.ts)',
+		);
+		expect(escapeNonMathDollars('<span title="$5 和 $10">价</span>')).toBe('<span title="$5 和 $10">价</span>');
+		expect(linkifyFileMentions("当 a < b 时见 /tmp/a.ts 且 c > d")).toBe(
+			"当 a < b 时见 [/tmp/a.ts](pi-path://%2Ftmp%2Fa.ts) 且 c > d",
+		);
+	});
+
+	it("链接内嵌图片时外链目标不被拆坏", () => {
+		const input = "[![alt](/tmp/a.png)](/tmp/b.ts) 和 /tmp/c.ts";
+		expect(linkifyFileMentions(input)).toBe("[![alt](/tmp/a.png)](/tmp/b.ts) 和 [/tmp/c.ts](pi-path://%2Ftmp%2Fc.ts)");
 	});
 });

@@ -48,4 +48,26 @@ describe("StreamMarkdown 代码块折叠态保持", () => {
 		expect(codeblock!.classList.contains("is-collapsed")).toBe(true);
 		expect(container.querySelector("pre")).toBeNull();
 	});
+
+	it("活动段首行非围栏时（正文紧接未闭合围栏）不吞正文、不把围栏行当代码", () => {
+		const sample = `看这个：\n\`\`\`python\ndef foo():\n    return 1\n${"# pad\n".repeat(260)}`;
+		act(() => {
+			root.render(createElement(StreamMarkdown, { text: sample, active: true }));
+		});
+		expect(container.textContent).toContain("看这个：");
+		const codeLines = Array.from(container.querySelectorAll(".code-line-body")).map((el) => el.textContent);
+		expect(codeLines[0]).toBe("def foo():");
+		expect(codeLines.some((line) => line?.includes("```python"))).toBe(false);
+	});
+
+	it("活动段为列表内缩进未闭合围栏时不吞列表项且不保留多余缩进", () => {
+		const sample = `- item\n\n  \`\`\`js\n  const x = 1;\n${"  // pad\n".repeat(220)}`;
+		act(() => {
+			root.render(createElement(StreamMarkdown, { text: sample, active: true }));
+		});
+		expect(container.querySelector("li")?.textContent).toContain("item");
+		const codeLines = Array.from(container.querySelectorAll(".code-line-body")).map((el) => el.textContent);
+		expect(codeLines[0]).toBe("const x = 1;");
+		expect(codeLines.some((line) => line?.includes("```js"))).toBe(false);
+	});
 });
