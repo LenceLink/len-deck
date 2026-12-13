@@ -333,6 +333,99 @@ describe("AgyAcpDriver.steerTurn (官方 ACP 并发 session/prompt)", () => {
 		expect(events.filter((e) => e.startsWith("user:"))).toEqual(["user:先查一下日志"]);
 	});
 
+	it("旧回复正在流式输出正文中途旧 RPC 提前返回时，延后至旧正文吐完、新轮 tool_call 前落位，不劈开旧正文", async () => {
+		const driver = new AgyAcpDriver(process.cwd());
+		const { d, sid, turn, rpc1 } = setupActiveTurn(driver);
+		turn.segmentHasOutput = false;
+
+		const events: string[] = [];
+		const sink = turn.sink as {
+			onTextDelta: (t: string) => void;
+			onToolStart: (id: string, name: string) => void;
+			onUserMessageChunk: (t: string) => void;
+		};
+		sink.onTextDelta = (t: string) => events.push(`text:${t}`);
+		sink.onToolStart = (_id: string, name: string) => events.push(`tool:${name}`);
+		sink.onUserMessageChunk = (t: string) => events.push(`user:${t}`);
+
+		const rpc2 = createDeferred<Record<string, unknown>>();
+		vi.spyOn(d, "sendRpc").mockImplementation(() => {
+			d.nextRpcId += 1;
+			return rpc2.promise;
+		});
+
+		// 旧回复已经开始流式吐出前半段正文（此时 segmentHasOutput=true 且 inTextBlock=true）
+		d.dispatchSessionUpdate({ sessionUpdate: "agent_message_chunk", content: { text: "前半段 commitFiles" } }, turn);
+
+		const steerPromise = driver.steerTurn(sid, "这里打开后没有关闭按钮");
+		// Antigravity ACP Lease.Steer 接管后立刻 resolve 旧 RPC，但旧正文尚未吐完
+		rpc1.resolve({ stopReason: "end_turn" });
+		expect(await steerPromise).toEqual({ ok: true });
+		// 旧正文仍在流式中，此时不能提前插入 user 气泡把回复劈开
+		expect(events).toEqual(["text:前半段 commitFiles"]);
+
+		// 旧回复继续吐完后半段正文
+		d.dispatchSessionUpdate({ sessionUpdate: "agent_message_chunk", content: { text: "Loading 后半段" } }, turn);
+		// 新轮以 tool_call 开场：此时在 tool_call 之前落位插话气泡
+		d.dispatchSessionUpdate({ sessionUpdate: "tool_call", toolCallId: "tc-new-1", title: "read_file" }, turn);
+
+		expect(events).toEqual([
+			"text:前半段 commitFiles",
+			"text:Loading 后半段",
+			"user:这里打开后没有关闭按钮",
+			"tool:read_file",
+		]);
+
+		rpc2.resolve({ stopReason: "end_turn" });
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(events.filter((e) => e.startsWith("user:"))).toEqual(["user:这里打开后没有关闭按钮"]);
+	});
+
+	it("旧回复正在流式输出正文中途旧 RPC 提前返回、新轮以思考开场时，同样不劈开旧正文", async () => {
+		const driver = new AgyAcpDriver(process.cwd());
+		const { d, sid, turn, rpc1 } = setupActiveTurn(driver);
+		turn.segmentHasOutput = false;
+
+		const events: string[] = [];
+		const sink = turn.sink as {
+			onThinkingDelta: (t: string) => void;
+			onTextDelta: (t: string) => void;
+			onUserMessageChunk: (t: string) => void;
+		};
+		sink.onThinkingDelta = (t: string) => events.push(`thinking:${t}`);
+		sink.onTextDelta = (t: string) => events.push(`text:${t}`);
+		sink.onUserMessageChunk = (t: string) => events.push(`user:${t}`);
+
+		const rpc2 = createDeferred<Record<string, unknown>>();
+		vi.spyOn(d, "sendRpc").mockImplementation(() => {
+			d.nextRpcId += 1;
+			return rpc2.promise;
+		});
+
+		d.dispatchSessionUpdate({ sessionUpdate: "agent_message_chunk", content: { text: "表格前半段" } }, turn);
+		const steerPromise = driver.steerTurn(sid, "顺便看下另一个问题");
+		rpc1.resolve({ stopReason: "end_turn" });
+		expect(await steerPromise).toEqual({ ok: true });
+
+		d.dispatchSessionUpdate({ sessionUpdate: "agent_message_chunk", content: { text: "表格后半段" } }, turn);
+		d.dispatchSessionUpdate({ sessionUpdate: "agent_thought_chunk", content: { text: "新轮思考" } }, turn);
+		d.dispatchSessionUpdate({ sessionUpdate: "agent_message_chunk", content: { text: "新轮正文" } }, turn);
+
+		expect(events).toEqual([
+			"text:表格前半段",
+			"text:表格后半段",
+			"user:顺便看下另一个问题",
+			"thinking:新轮思考",
+			"text:新轮正文",
+		]);
+
+		rpc2.resolve({ stopReason: "end_turn" });
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(events.filter((e) => e.startsWith("user:"))).toEqual(["user:顺便看下另一个问题"]);
+	});
+
 	it("无活跃轮次或空消息时直接返回失败", async () => {
 		const driver = new AgyAcpDriver(process.cwd());
 		expect((await driver.steerTurn("nonexistent", "hello")).ok).toBe(false);

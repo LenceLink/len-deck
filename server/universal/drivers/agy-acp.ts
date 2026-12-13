@@ -1283,11 +1283,12 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		if (prevPromptRpcId !== undefined) {
 			turn.steerAcceptCallbacks ??= new Map();
 			// 等上一轮 RPC 真正返回（吐完尾帧或被 Lease.Steer 接管）后再封口落位用户气泡，避免 150ms 提前劈开正在输出的回复；
-			// 若旧 RPC 返回时当前段尚未有任何输出，先延后到旧正文吐完/新段切换时再落位，避免插话气泡跑到旧回复前面
+			// 若旧 RPC 返回时当前段尚未有任何输出，或仍处于流式正文块内（底层 Lease.Steer 可能在旧正文吐完前先 resolve 旧 RPC），
+			// 先延后到旧正文吐完、新段（思考/工具调用）切换或新 RPC 结束兜底时再落位，避免插话气泡跑到旧回复前面或从中间劈开旧正文
 			turn.steerAcceptCallbacks.set(prevPromptRpcId, () => {
 				prevRpcResolved = true;
 				finishAck({ ok: true });
-				if (turn.segmentHasOutput) {
+				if (turn.segmentHasOutput && !turn.inTextBlock) {
 					emitSyntheticSteer();
 				} else {
 					turn.deferredSteers ??= [];
@@ -2155,12 +2156,16 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			}
 		}
 
-		if (kind === "agent_thought_chunk") {
-			// 若存在因上一轮尚无输出而延后落位的插话，且上一轮已吐出正文，说明旧正文已结束、新轮开始思考：先落位插话气泡
+		/** 旧正文块结束后切入新思考/新工具调用时，统一落位延后的插话气泡 */
+		const flushDeferredSteersAfterText = () => {
 			if (turn.inTextBlock && turn.deferredSteers && turn.deferredSteers.length > 0) {
 				const pending = turn.deferredSteers.splice(0);
 				for (const fn of pending) fn();
 			}
+		};
+
+		if (kind === "agent_thought_chunk") {
+			flushDeferredSteersAfterText();
 			turn.inTextBlock = false;
 			const text = !Array.isArray(update.content) ? update.content?.text : undefined;
 			if (typeof text === "string" && text.length > 0) {
@@ -2221,10 +2226,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 
 		if (kind === "tool_call") {
 			// 若旧正文已吐完、新轮以工具调用开场，先落位延后的插话气泡，避免被 inTextBlock=false 吞掉后推迟到回合末尾
-			if (turn.inTextBlock && turn.deferredSteers && turn.deferredSteers.length > 0) {
-				const pending = turn.deferredSteers.splice(0);
-				for (const fn of pending) fn();
-			}
+			flushDeferredSteersAfterText();
 			turn.inTextBlock = false;
 			turn.segmentHasOutput = true;
 			turn.currentTextBuf = "";
@@ -2236,6 +2238,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			if (!turn.toolCallMeta) turn.toolCallMeta = new Map();
 			turn.toolCallMeta.set(callId, { name: toolName, args });
 			if (!turn.seenToolStarts.has(callId)) {
+				flushDeferredSteersAfterText();
+				turn.inTextBlock = false;
 				turn.seenToolStarts.add(callId);
 				sink.onToolStart(callId, toolName, args);
 			}
@@ -2248,6 +2252,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			const status = String(update.status ?? "");
 			if (status !== "completed" && status !== "failed") {
 				if (!turn.seenToolStarts.has(callId)) {
+					flushDeferredSteersAfterText();
+					turn.inTextBlock = false;
 					turn.seenToolStarts.add(callId);
 					const toolName = String(update.name ?? update.title ?? "tool");
 					const args = update.args ?? update.rawInput ?? {};
@@ -2271,6 +2277,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				return;
 			}
 			if (!turn.seenToolStarts.has(callId)) {
+				flushDeferredSteersAfterText();
+				turn.inTextBlock = false;
 				turn.seenToolStarts.add(callId);
 				const toolName = String(update.name ?? update.title ?? "tool");
 				const args = (update.args ?? update.rawInput ?? {}) as Record<string, unknown>;
