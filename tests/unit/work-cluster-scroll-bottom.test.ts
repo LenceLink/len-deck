@@ -509,4 +509,26 @@ it("移动端小窗在顶/底边界继续滑动时拦截 touchmove，中间位�
 	scrollTop = 0;
 	dispatchTouch("touchstart", 100, 200);
 	expect(dispatchTouch("touchmove", 150, 205).defaultPrevented).toBe(false);
+
+	// 6. 高分屏浮点 scrollTop（0.4px）到顶与首帧微斜抖动（dx=2, dy=1）也必须拦截
+	scrollTop = 0.4;
+	dispatchTouch("touchstart", 100, 200);
+	expect(dispatchTouch("touchmove", 102, 201).defaultPrevented).toBe(true);
+
+	// 7. 触摸小窗期间若外层 .messages 被穿透触发 scroll，应立即钉回起始 scrollTop
+	const outer = container.querySelector<HTMLElement>(".messages")!;
+	let outerTop = 240;
+	Object.defineProperty(outer, "scrollTop", {
+		get: () => outerTop,
+		set: (v: number) => {
+			outerTop = v;
+		},
+		configurable: true,
+	});
+	scrollTop = 120;
+	dispatchTouch("touchstart", 100, 200);
+	outerTop = 190;
+	outer.dispatchEvent(new Event("scroll"));
+	expect(outerTop).toBe(240);
+	workScroll.dispatchEvent(new Event("touchend", { bubbles: true }));
 });

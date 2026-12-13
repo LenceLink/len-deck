@@ -246,11 +246,19 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 	};
 
 	const handleWorkTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
+		const el = workScrollRef.current;
+		if (el && el.scrollHeight - el.clientHeight > 1) {
+			e.stopPropagation();
+		}
 		workTouchingRef.current = true;
 		workTouchLastYRef.current = e.touches[0]?.clientY ?? null;
 	};
 
 	const handleWorkTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
+		const el = workScrollRef.current;
+		if (el && el.scrollHeight - el.clientHeight > 1) {
+			e.stopPropagation();
+		}
 		const y = e.touches[0]?.clientY;
 		if (y === undefined) return;
 		const prevY = workTouchLastYRef.current;
@@ -262,20 +270,45 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 		}
 	};
 
-	const handleWorkTouchEnd = () => {
+	const handleWorkTouchEnd = (e: React.TouchEvent<HTMLDivElement>) => {
+		const el = workScrollRef.current;
+		if (el && el.scrollHeight - el.clientHeight > 1) {
+			e.stopPropagation();
+		}
 		workTouchingRef.current = false;
 		workTouchLastYRef.current = null;
 	};
 
-	// 移动端小窗已到顶/底后再次起手滑动时，浏览器会跳过 overscroll-behavior: contain
-	// 直接把新手势路由给外层消息列表；用非 passive touchmove 在边界处主动拦截，锁死外层不漂移
+	// 移动端小窗已到顶/底后再次起手滑动、或同一手势内滑过边界时，浏览器会跳过 overscroll-behavior: contain
+	// 把手势/惯性路由给外层消息列表；用非 passive touchmove（含手势方向锁与高分屏容差）+ 外层 scrollTop 锁定双保险
 	const workMounted = hasWork && mountedOnceRef.current;
 	useEffect(() => {
 		if (!workMounted) return;
 		const el = workScrollRef.current;
 		if (!el) return;
-		let lastX = 0;
+		let startX = 0;
+		let startY = 0;
 		let lastY = 0;
+		let lockedAxis: "x" | "y" | null = null;
+		let hasHorizChild = false;
+		let outerEl: HTMLElement | null = null;
+		let outerLockedTop = 0;
+		let outerLockActive = false;
+		let outerUnlockTimer: number | null = null;
+
+		// 检查触摸目标到小窗之间是否存在可横向滚动的子容器（如长代码行）
+		const detectHorizontalChild = (target: EventTarget | null): boolean => {
+			let node = target instanceof HTMLElement ? target : null;
+			while (node && node !== el) {
+				if (node.scrollWidth - node.clientWidth > 1) {
+					const overflowX = window.getComputedStyle(node).overflowX;
+					if (overflowX === "auto" || overflowX === "scroll") return true;
+				}
+				node = node.parentElement;
+			}
+			return false;
+		};
+
 		// 检查触摸目标到小窗之间是否存在在当前方向仍可滚动的内层子容器（如展开的代码块）
 		const hasScrollableChild = (target: EventTarget | null, dy: number): boolean => {
 			let node = target instanceof HTMLElement ? target : null;
@@ -284,7 +317,7 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 				if (max > 1) {
 					const overflowY = window.getComputedStyle(node).overflowY;
 					if (overflowY === "auto" || overflowY === "scroll") {
-						if ((dy > 0 && node.scrollTop > 0) || (dy < 0 && node.scrollTop < max - 1)) {
+						if ((dy > 0 && node.scrollTop > 1) || (dy < 0 && node.scrollTop < max - 1)) {
 							return true;
 						}
 					}
@@ -293,35 +326,100 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 			}
 			return false;
 		};
-		const onTouchStart = (e: TouchEvent) => {
-			if (e.touches.length !== 1) return;
-			lastX = e.touches[0].clientX;
-			lastY = e.touches[0].clientY;
-		};
-		const onTouchMove = (e: TouchEvent) => {
-			if (e.touches.length !== 1 || !e.cancelable) return;
-			const curX = e.touches[0].clientX;
-			const curY = e.touches[0].clientY;
-			const dx = curX - lastX;
-			const dy = curY - lastY;
-			lastX = curX;
-			lastY = curY;
-			// 水平滑动放行给内部横向滚动区域
-			if (Math.abs(dx) > Math.abs(dy)) return;
-			if (dy === 0) return;
-			if (hasScrollableChild(e.target, dy)) return;
-			const maxScroll = el.scrollHeight - el.clientHeight;
-			const atTop = el.scrollTop <= 0;
-			const atBottom = el.scrollTop >= maxScroll - 1;
-			if (maxScroll <= 1 || (dy > 0 && atTop) || (dy < 0 && atBottom)) {
-				e.preventDefault();
+
+		const onOuterScroll = () => {
+			if (!outerLockActive || !outerEl || lockedAxis === "x") return;
+			if (Math.abs(outerEl.scrollTop - outerLockedTop) > 0.5) {
+				outerEl.scrollTop = outerLockedTop;
 			}
 		};
+
+		const releaseOuterLock = () => {
+			if (outerUnlockTimer !== null) {
+				window.clearTimeout(outerUnlockTimer);
+				outerUnlockTimer = null;
+			}
+			if (outerEl) {
+				outerEl.removeEventListener("scroll", onOuterScroll);
+				outerEl = null;
+			}
+			outerLockActive = false;
+		};
+
+		const onTouchStart = (e: TouchEvent) => {
+			if (e.touches.length !== 1) return;
+			releaseOuterLock();
+			startX = e.touches[0].clientX;
+			startY = e.touches[0].clientY;
+			lastY = startY;
+			lockedAxis = null;
+			hasHorizChild = detectHorizontalChild(e.target);
+
+			const maxScroll = el.scrollHeight - el.clientHeight;
+			if (maxScroll > 1) {
+				const outer = el.closest<HTMLElement>(".messages");
+				if (outer) {
+					outerEl = outer;
+					outerLockedTop = outer.scrollTop;
+					outerLockActive = true;
+					outer.addEventListener("scroll", onOuterScroll, { passive: true });
+				}
+			}
+		};
+
+		const onTouchMove = (e: TouchEvent) => {
+			if (e.touches.length !== 1) return;
+			const curX = e.touches[0].clientX;
+			const curY = e.touches[0].clientY;
+			const totalDx = curX - startX;
+			const totalDy = curY - startY;
+			const dy = curY - lastY;
+			lastY = curY;
+
+			if (lockedAxis === null) {
+				if (Math.abs(totalDx) >= 6 && Math.abs(totalDx) > Math.abs(totalDy) * 1.2) {
+					lockedAxis = "x";
+					outerLockActive = false;
+				} else if (Math.abs(totalDy) >= 6 && Math.abs(totalDy) >= Math.abs(totalDx)) {
+					lockedAxis = "y";
+				} else if (hasHorizChild && Math.abs(totalDx) > Math.abs(totalDy)) {
+					// 内部确有可横向滚动容器时，slop 期内水平趋势暂不拦截，避免误杀横向滚动
+					return;
+				}
+			}
+			if (lockedAxis === "x") return;
+
+			const effDy = dy !== 0 ? dy : totalDy;
+			if (effDy === 0) return;
+
+			const maxScroll = el.scrollHeight - el.clientHeight;
+			// 小窗自身不可滚动且内部无竖向可滚子容器时，放行给外层消息流
+			if (maxScroll <= 1 && !hasScrollableChild(e.target, effDy)) return;
+			if (hasScrollableChild(e.target, effDy)) return;
+
+			const atTop = el.scrollTop <= 1;
+			const atBottom = el.scrollTop >= maxScroll - 1;
+			if ((effDy > 0 && atTop) || (effDy < 0 && atBottom)) {
+				if (e.cancelable) e.preventDefault();
+			}
+		};
+
+		const onTouchEnd = () => {
+			if (!outerLockActive) return;
+			// 短暂覆盖松手瞬间浏览器可能补发的惯性尾部 scroll，随后立即释放
+			outerUnlockTimer = window.setTimeout(releaseOuterLock, 120);
+		};
+
 		el.addEventListener("touchstart", onTouchStart, { passive: true });
 		el.addEventListener("touchmove", onTouchMove, { passive: false });
+		el.addEventListener("touchend", onTouchEnd, { passive: true });
+		el.addEventListener("touchcancel", onTouchEnd, { passive: true });
 		return () => {
+			releaseOuterLock();
 			el.removeEventListener("touchstart", onTouchStart);
 			el.removeEventListener("touchmove", onTouchMove);
+			el.removeEventListener("touchend", onTouchEnd);
+			el.removeEventListener("touchcancel", onTouchEnd);
 		};
 	}, [workMounted]);
 
