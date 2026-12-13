@@ -44,12 +44,10 @@ import {
 	touchPersistentEngine,
 	unregisterPersistentEngine,
 } from "../../domains/engine-idle-timeout.js";
+import { ACP_EFFORT_LEVELS, AcpStdioRpc, extractAcpToolOutputText } from "../acp/index.js";
+import type { AcpPendingRpcEntry } from "../acp/index.js";
 
 const execFileAsync = promisify(execFile);
-
-// 支持传给 ACP thought_level 的推理深度集合（max 映射为 xhigh）
-const ACP_EFFORT_LEVELS = new Set(["low", "medium", "high", "xhigh", "max"]);
-const RPC_TIMEOUT_MS = 30 * 1000;
 
 /**
  * AGY ACP 权限模式：官方 3 项（default / acceptEdits->accept-edits / plan）
@@ -125,12 +123,6 @@ const DEFAULT_ACP_SLASH_COMMANDS: ReadonlyArray<readonly [string, string, string
 		"Extract transcript/subtitles from video URLs or local media files.",
 	],
 ];
-
-interface PendingRpcEntry {
-	resolve: (result: unknown) => void;
-	reject: (err: Error) => void;
-	timer: ReturnType<typeof setTimeout> | null;
-}
 
 interface AcpPermissionOption {
 	kind?: string;
@@ -467,35 +459,13 @@ export async function probeAgyAcp(
 }
 
 /**
- * 从 ACP tool_call_update 事件中提取可读的工具输出文本
+ * 从 ACP tool_call_update 事件中提取可读的工具输出文本。
+ *
+ * agy 的输出主通道是 rawOutput（严格形态），故传入 preferRawOutput: true；
+ * 解包后仍套用 agy 原有的 Created/Completed 时间戳清洗。
  */
 function extractAcpToolOutput(update: AcpSessionUpdate | null | undefined): string {
-	if (update?.rawOutput !== undefined) {
-		if (typeof update.rawOutput === "string") return cleanAgyToolOutput(update.rawOutput);
-		if (update.rawOutput && typeof update.rawOutput === "object") {
-			const obj = update.rawOutput as AcpToolOutputObject;
-			if (typeof obj.output === "string") return cleanAgyToolOutput(obj.output);
-			if (typeof obj.error === "string") return cleanAgyToolOutput(obj.error);
-		}
-	}
-	if (Array.isArray(update?.content)) {
-		const parts: string[] = [];
-		for (const item of update.content) {
-			const text = item?.content?.text ?? item?.text;
-			if (typeof text === "string" && text.length > 0) {
-				parts.push(text);
-			}
-		}
-		if (parts.length > 0) {
-			return cleanAgyToolOutput(parts.join("\n"));
-		}
-	}
-	if (update?.rawOutput !== undefined) {
-		try {
-			return JSON.stringify(update.rawOutput);
-		} catch {}
-	}
-	return "";
+	return cleanAgyToolOutput(extractAcpToolOutputText(update, { preferRawOutput: true }));
 }
 
 const AGY_QUICK_ASK_AGENT_NAME = "quick-ask";
@@ -611,8 +581,24 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	activeProcess: ChildProcess | null = null;
 	activeSpawnCwd: string | null = null;
 	initPromise: Promise<unknown> | null = null;
-	nextRpcId = 1;
-	pendingRpcs = new Map<number | string, PendingRpcEntry>();
+
+	/** ACP stdio JSON-RPC 传输底座（报文拼装 / pending 生命周期单源） */
+	private readonly rpc = new AcpStdioRpc({ label: "agy-acp" });
+
+	/** 下一个 JSON-RPC 请求 id：薄委托到 rpc，存量单测直接读写本属性 */
+	get nextRpcId(): number {
+		return this.rpc.nextRpcId;
+	}
+
+	set nextRpcId(v: number) {
+		this.rpc.nextRpcId = v;
+	}
+
+	/** 挂起中的 RPC 表：薄委托到 rpc，存量单测直接读写本属性 */
+	get pendingRpcs(): Map<number | string, AcpPendingRpcEntry> {
+		return this.rpc.pendingRpcs;
+	}
+
 	idleTimer: ReturnType<typeof setTimeout> | null = null;
 	compactingPromise: Promise<AgyCompactResult> | null = null;
 	activeStderr = "";
@@ -1517,11 +1503,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		this.completedElicitationOutputs.clear();
 		this.pendingPermissions.clear();
 
-		for (const [, entry] of this.pendingRpcs) {
-			if (entry.timer) clearTimeout(entry.timer);
-			entry.reject(new Error("Antigravity ACP 进程已停止"));
-		}
-		this.pendingRpcs.clear();
+		// 未完成的 RPC 统一由传输底座批量拒绝，避免回合永久挂起
+		this.rpc.rejectAllPending("Antigravity ACP 进程已停止");
 
 		for (const turn of this.activeTurns.values()) {
 			turn.resolve?.();
@@ -1580,49 +1563,19 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	 * 向常驻 ACP 进程发送 JSON-RPC 通知（无须等待响应）
 	 */
 	sendNotification(proc: ChildProcess | null, method: string, params?: Record<string, unknown>): void {
-		if (!proc?.stdin?.writable) return;
-		try {
-			proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n");
-		} catch {}
+		this.rpc.sendNotification(proc, method, params);
 	}
 
 	/**
-	 * 向常驻 ACP 进程发送 JSON-RPC 请求并等待响应
+	 * 向常驻 ACP 进程发送 JSON-RPC 请求并等待响应（超时/清理语义见 AcpStdioRpc.sendRpc）
 	 */
 	sendRpc<T = unknown>(
 		proc: ChildProcess | null,
 		method: string,
 		params?: Record<string, unknown>,
-		timeoutMs: number = RPC_TIMEOUT_MS,
+		timeoutMs?: number,
 	): Promise<T> {
-		if (!proc?.stdin?.writable) {
-			return Promise.reject(new Error("Antigravity ACP stdin 不可写"));
-		}
-		const stdin = proc.stdin;
-		const id = this.nextRpcId++;
-		return new Promise<T>((resolve, reject) => {
-			const timer =
-				timeoutMs > 0
-					? setTimeout(() => {
-							if (this.pendingRpcs.delete(id)) {
-								reject(new Error(`ACP 请求超时 (${method})`));
-							}
-						}, timeoutMs)
-					: null;
-			timer?.unref?.();
-			this.pendingRpcs.set(id, {
-				resolve: (val) => resolve(val as T),
-				reject,
-				timer,
-			});
-			try {
-				stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
-			} catch (err) {
-				if (timer) clearTimeout(timer);
-				this.pendingRpcs.delete(id);
-				reject(err instanceof Error ? err : new Error(String(err)));
-			}
-		});
+		return this.rpc.sendRpc<T>(proc, method, params, timeoutMs);
 	}
 
 	/**
@@ -1780,16 +1733,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	handleAcpMessage(proc: ChildProcess, msg: AcpJsonRpcMessage): void {
 		// 1. JSON-RPC 响应（匹配待处理请求）
 		if (msg.id !== undefined && msg.method === undefined) {
-			const entry = this.pendingRpcs.get(msg.id);
-			if (!entry) return;
-			this.pendingRpcs.delete(msg.id);
-			if (entry.timer) clearTimeout(entry.timer);
-			if (msg.error) {
-				const errMsg = msg.error.message || JSON.stringify(msg.error);
-				entry.reject(new Error(errMsg));
-			} else {
-				entry.resolve(msg.result);
-			}
+			this.rpc.handleResponse(msg);
 			return;
 		}
 
@@ -1804,17 +1748,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				return;
 			}
 			// 未知的 server->client 请求必须回写 JSON-RPC -32601，防止引擎永久等待
-			if (proc.stdin?.writable) {
-				try {
-					proc.stdin.write(
-						JSON.stringify({
-							jsonrpc: "2.0",
-							id: msg.id,
-							error: { code: -32601, message: `Method not supported: ${msg.method}` },
-						}) + "\n",
-					);
-				} catch {}
-			}
+			this.rpc.sendErrorResponse(proc, msg.id, -32601, `Method not supported: ${msg.method}`);
 			return;
 		}
 
@@ -1855,10 +1789,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	): void {
 		const options = Array.isArray(params?.options) ? params.options : [];
 		const writeOutcome = (outcome: Record<string, unknown>) => {
-			if (!proc.stdin?.writable) return;
-			try {
-				proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: rpcId, result: { outcome } }) + "\n");
-			} catch {}
+			this.rpc.sendResponse(proc, rpcId, { outcome });
 		};
 
 		if (this.permissionMode === "autoPick") {
@@ -1933,12 +1864,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		if (decision !== "deny" && !picked?.optionId) {
 			console.warn("[agy-acp] respondApproval missing allow option:", JSON.stringify(entry.options));
 		}
-		try {
-			entry.proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: entry.rpcId, result }) + "\n");
-			return true;
-		} catch {
-			return false;
-		}
+		// stdin 可写性已在入口校验；写入异常由传输底座静默兜底，这里只需回执已回写
+		this.rpc.sendResponse(entry.proc, entry.rpcId, result);
+		return true;
 	}
 
 	private handleElicitationCreate(
@@ -1947,16 +1875,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		params: AcpJsonRpcMessage["params"],
 	): void {
 		const fallbackError = (message: string) => {
-			if (!proc.stdin?.writable) return;
-			try {
-				proc.stdin.write(
-					JSON.stringify({
-						jsonrpc: "2.0",
-						id: rpcId,
-						error: { code: -32601, message },
-					}) + "\n",
-				);
-			} catch {}
+			this.rpc.sendErrorResponse(proc, rpcId, -32601, message);
 		};
 
 		const sid = params?.sessionId;
@@ -2056,18 +1975,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 					isError: true,
 				});
 			}
-			try {
-				entry.proc.stdin.write(
-					JSON.stringify({
-						jsonrpc: "2.0",
-						id: entry.rpcId,
-						result: { action: "cancel" },
-					}) + "\n",
-				);
-				return true;
-			} catch {
-				return false;
-			}
+			this.rpc.sendResponse(entry.proc, entry.rpcId, { action: "cancel" });
+			return true;
 		}
 
 		const content: Record<string, unknown> = {};
@@ -2110,18 +2019,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			});
 		}
 
-		try {
-			entry.proc.stdin.write(
-				JSON.stringify({
-					jsonrpc: "2.0",
-					id: entry.rpcId,
-					result: { action: "accept", content },
-				}) + "\n",
-			);
-			return true;
-		} catch {
-			return false;
-		}
+		this.rpc.sendResponse(entry.proc, entry.rpcId, { action: "accept", content });
+		return true;
 	}
 
 	/**

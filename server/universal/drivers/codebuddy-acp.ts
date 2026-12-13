@@ -36,17 +36,15 @@ import {
 	touchPersistentEngine,
 	unregisterPersistentEngine,
 } from "../../domains/engine-idle-timeout.js";
+import { ACP_EFFORT_LEVELS, AcpStdioRpc, extractAcpToolOutputText } from "../acp/index.js";
+import type { AcpPendingRpcEntry } from "../acp/index.js";
 
-const RPC_TIMEOUT_MS = 30 * 1000;
 const PROMPT_STARTUP_CHECK_MS = 20 * 1000;
 const PROMPT_ACTIVITY_CHECK_MS = 1000;
 const PROMPT_RECONCILE_IDLE_MS = 5 * 1000;
 const PROMPT_RECONCILE_INTERVAL_MS = 5 * 1000;
 const PROMPT_ACTIVITY_TIMEOUT_MS = 90 * 1000;
 const HISTORY_PARSE_CACHE_MAX = 64;
-
-// 支持传给 ACP thought_level 的推理深度集合（max 映射为 xhigh，off 不下发）
-const ACP_EFFORT_LEVELS = new Set(["low", "medium", "high", "xhigh", "max"]);
 
 /**
  * CodeBuddy ACP `session/new` 实测返回的 modes.availableModes（7 个，顺序固定）。
@@ -75,12 +73,6 @@ let codebuddyPermissionMode: string = "autoPick";
 /** 把 UI 模式翻译成引擎真实模式：autoPick 走 default 以触发权限请求，再由驱动自动勾选。 */
 function engineModeFor(uiMode: string): string {
 	return uiMode === AUTOPICK_MODE ? "default" : uiMode;
-}
-
-interface PendingRpcEntry {
-	resolve: (result: unknown) => void;
-	reject: (err: Error) => void;
-	timer: ReturnType<typeof setTimeout> | null;
 }
 
 interface AcpPermissionOption {
@@ -284,45 +276,14 @@ export function extractCodebuddyStepUsage(update: AcpSessionUpdate | undefined):
 	};
 }
 
-/** 从 CodeBuddy ACP tool_call_update 的 rawOutput / content 中提取可读的工具输出文本。 */
+/**
+ * 从 CodeBuddy ACP tool_call_update 中提取可读的工具输出文本。
+ *
+ * CodeBuddy 的输出主通道是 content[].content.text（而非 rawOutput），
+ * 因此传入 preferRawOutput: false，让 content 优先、rawOutput 作为兼容兜底。
+ */
 function extractCodebuddyToolOutput(update: AcpSessionUpdate | undefined): string {
-	const extractFromRaw = (raw: unknown): string | undefined => {
-		if (typeof raw === "string") return raw;
-		if (Array.isArray(raw)) {
-			const parts = raw.map((item) => extractFromRaw(item)).filter((v): v is string => Boolean(v && v.length > 0));
-			return parts.length > 0 ? parts.join("\n") : undefined;
-		}
-		if (raw && typeof raw === "object") {
-			const obj = raw as { output?: unknown; error?: unknown; text?: unknown; content?: unknown };
-			if (typeof obj.output === "string") return obj.output;
-			if (typeof obj.error === "string") return obj.error;
-			if (typeof obj.text === "string") return obj.text;
-			if (obj.content !== undefined) {
-				const nested = extractFromRaw(obj.content);
-				if (nested) return nested;
-			}
-		}
-		return undefined;
-	};
-
-	if (update?.rawOutput !== undefined) {
-		const extracted = extractFromRaw(update.rawOutput);
-		if (extracted !== undefined) return extracted;
-	}
-	if (Array.isArray(update?.content)) {
-		const parts: string[] = [];
-		for (const item of update.content) {
-			const text = item?.content?.text ?? item?.text;
-			if (typeof text === "string" && text.length > 0) parts.push(text);
-		}
-		if (parts.length > 0) return parts.join("\n");
-	}
-	if (update?.rawOutput !== undefined) {
-		try {
-			return JSON.stringify(update.rawOutput);
-		} catch {}
-	}
-	return "";
+	return extractAcpToolOutputText(update, { preferRawOutput: false });
 }
 
 /** 探测 CodeBuddy CLI 是否安装（复用统一的 CLI 版本探测）。 */
@@ -359,8 +320,24 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 	private activeProcess: ChildProcess | null = null;
 	private activeSpawnCwd: string | null = null;
 	private initPromise: Promise<unknown> | null = null;
-	private nextRpcId = 1;
-	private pendingRpcs = new Map<number | string, PendingRpcEntry>();
+
+	/** ACP stdio JSON-RPC 传输底座（报文拼装 / pending 生命周期单源） */
+	private readonly rpc = new AcpStdioRpc({ label: "codebuddy-acp" });
+
+	/** 下一个 JSON-RPC 请求 id：薄委托到 rpc，保留存量单测的读写入口 */
+	private get nextRpcId(): number {
+		return this.rpc.nextRpcId;
+	}
+
+	private set nextRpcId(v: number) {
+		this.rpc.nextRpcId = v;
+	}
+
+	/** 挂起中的 RPC 表：薄委托到 rpc，保留存量单测的读写入口 */
+	private get pendingRpcs(): Map<number | string, AcpPendingRpcEntry> {
+		return this.rpc.pendingRpcs;
+	}
+
 	private idleTimer: ReturnType<typeof setTimeout> | null = null;
 	private activeStderr = "";
 	private loadedSessions = new Map<string, { cwd: string; modelId: string; effort: string; mode: string }>();
@@ -500,12 +477,9 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		const result = picked?.optionId
 			? { outcome: { outcome: "selected", optionId: picked.optionId } }
 			: { outcome: { outcome: decision === "deny" ? "cancelled" : "selected" } };
-		try {
-			entry.proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: entry.rpcId, result }) + "\n");
-			return true;
-		} catch {
-			return false;
-		}
+		// stdin 可写性已在入口校验；写入异常由传输底座静默兜底，这里只需回执已回写
+		this.rpc.sendResponse(entry.proc, entry.rpcId, result);
+		return true;
 	}
 
 	currentPermissionMode(): string {
@@ -610,11 +584,8 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		this.pendingElicitations.clear();
 		this.pendingAskUserPermissions.clear();
 
-		for (const [, entry] of this.pendingRpcs) {
-			if (entry.timer) clearTimeout(entry.timer);
-			entry.reject(new Error("CodeBuddy ACP 进程已停止"));
-		}
-		this.pendingRpcs.clear();
+		// 未完成的 RPC 统一由传输底座批量拒绝，避免回合永久挂起
+		this.rpc.rejectAllPending("CodeBuddy ACP 进程已停止");
 
 		for (const turn of this.activeTurns.values()) {
 			if (turn.activityTimer) clearInterval(turn.activityTimer);
@@ -649,47 +620,17 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 
 	/** 发送 JSON-RPC 通知（无须等待响应）。 */
 	private sendNotification(proc: ChildProcess | null, method: string, params?: Record<string, unknown>): void {
-		if (!proc?.stdin?.writable) return;
-		try {
-			proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", method, params }) + "\n");
-		} catch {}
+		this.rpc.sendNotification(proc, method, params);
 	}
 
-	/** 发送 JSON-RPC 请求并等待响应。 */
+	/** 发送 JSON-RPC 请求并等待响应（超时/清理语义见 AcpStdioRpc.sendRpc）。 */
 	private sendRpc<T = unknown>(
 		proc: ChildProcess | null,
 		method: string,
 		params?: Record<string, unknown>,
-		timeoutMs: number = RPC_TIMEOUT_MS,
+		timeoutMs?: number,
 	): Promise<T> {
-		if (!proc?.stdin?.writable) {
-			return Promise.reject(new Error("CodeBuddy ACP stdin 不可写"));
-		}
-		const stdin = proc.stdin;
-		const id = this.nextRpcId++;
-		return new Promise<T>((resolve, reject) => {
-			const timer =
-				timeoutMs > 0
-					? setTimeout(() => {
-							if (this.pendingRpcs.delete(id)) {
-								reject(new Error(`ACP 请求超时 (${method})`));
-							}
-						}, timeoutMs)
-					: null;
-			timer?.unref?.();
-			this.pendingRpcs.set(id, {
-				resolve: (val) => resolve(val as T),
-				reject,
-				timer,
-			});
-			try {
-				stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
-			} catch (err) {
-				if (timer) clearTimeout(timer);
-				this.pendingRpcs.delete(id);
-				reject(err instanceof Error ? err : new Error(String(err)));
-			}
-		});
+		return this.rpc.sendRpc<T>(proc, method, params, timeoutMs);
 	}
 
 	/**
@@ -809,12 +750,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 	private handleAcpMessage(proc: ChildProcess, msg: AcpJsonRpcMessage): void {
 		// 1. JSON-RPC 响应
 		if (msg.id !== undefined && msg.method === undefined) {
-			const entry = this.pendingRpcs.get(msg.id);
-			if (!entry) return;
-			this.pendingRpcs.delete(msg.id);
-			if (entry.timer) clearTimeout(entry.timer);
-			if (msg.error) entry.reject(new Error(msg.error.message || JSON.stringify(msg.error)));
-			else entry.resolve(msg.result);
+			this.rpc.handleResponse(msg);
 			return;
 		}
 
@@ -842,15 +778,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 				}
 				// autoPick：驱动直接替用户勾选「一次性允许」（allow_once / allow，不选 allow_always），不发前端。
 				if (codebuddyPermissionMode === AUTOPICK_MODE && proc.stdin?.writable && allowOpt?.optionId) {
-					try {
-						proc.stdin.write(
-							JSON.stringify({
-								jsonrpc: "2.0",
-								id: msg.id,
-								result: { outcome: { outcome: "selected", optionId: allowOpt.optionId } },
-							}) + "\n",
-						);
-					} catch {}
+					this.rpc.sendResponse(proc, msg.id, { outcome: { outcome: "selected", optionId: allowOpt.optionId } });
 					return;
 				}
 				// 非 autoPick 模式（含 bypassPermissions）：不再静默放行兜底，只要连到前端审批通道就弹审批卡；
@@ -879,17 +807,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 					});
 					return;
 				}
-				if (proc.stdin?.writable) {
-					try {
-						proc.stdin.write(
-							JSON.stringify({
-								jsonrpc: "2.0",
-								id: msg.id,
-								result: { outcome: { outcome: "cancelled" } },
-							}) + "\n",
-						);
-					} catch {}
-				}
+				this.rpc.sendResponse(proc, msg.id, { outcome: { outcome: "cancelled" } });
 				return;
 			}
 			if (msg.method === "elicitation/create") {
@@ -933,10 +851,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		const rawQuestions = (toolCall?.rawInput as { questions?: unknown } | undefined)?.questions;
 		const rawList = Array.isArray(rawQuestions) ? rawQuestions : [];
 		const replyPermission = (result: unknown) => {
-			if (!proc.stdin?.writable) return;
-			try {
-				proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: rpcId, result }) + "\n");
-			} catch {}
+			this.rpc.sendResponse(proc, rpcId, result);
 		};
 
 		if (
@@ -990,10 +905,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		params: AcpJsonRpcMessage["params"],
 	): void {
 		const fallbackError = (message: string) => {
-			if (!proc.stdin?.writable) return;
-			try {
-				proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: rpcId, error: { code: -32601, message } }) + "\n");
-			} catch {}
+			this.rpc.sendErrorResponse(proc, rpcId, -32601, message);
 		};
 
 		const sid = params?.sessionId;
@@ -1086,12 +998,8 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 			this.pendingAskUserPermissions.delete(requestId);
 			const writePermission = (result: unknown): boolean => {
 				if (!permEntry.proc.stdin?.writable) return false;
-				try {
-					permEntry.proc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: permEntry.rpcId, result }) + "\n");
-					return true;
-				} catch {
-					return false;
-				}
+				this.rpc.sendResponse(permEntry.proc, permEntry.rpcId, result);
+				return true;
 			};
 			if (cancelled) {
 				return writePermission({ outcome: { outcome: "cancelled" } });
@@ -1128,14 +1036,8 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		if (!entry.proc.stdin?.writable) return false;
 
 		if (cancelled) {
-			try {
-				entry.proc.stdin.write(
-					JSON.stringify({ jsonrpc: "2.0", id: entry.rpcId, result: { action: "cancel" } }) + "\n",
-				);
-				return true;
-			} catch {
-				return false;
-			}
+			this.rpc.sendResponse(entry.proc, entry.rpcId, { action: "cancel" });
+			return true;
 		}
 
 		const content: Record<string, unknown> = {};
@@ -1162,14 +1064,8 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 			}
 		}
 
-		try {
-			entry.proc.stdin.write(
-				JSON.stringify({ jsonrpc: "2.0", id: entry.rpcId, result: { action: "accept", content } }) + "\n",
-			);
-			return true;
-		} catch {
-			return false;
-		}
+		this.rpc.sendResponse(entry.proc, entry.rpcId, { action: "accept", content });
+		return true;
 	}
 
 	/** 构建发送给 session/prompt 的内容块（内联图片 + 其余附件说明）。 */
@@ -2068,45 +1964,15 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		this.clearIdleTimer();
 		// 中断时把未答复的权限请求与交互问卷显式取消，避免引擎一直等待答复。
 		for (const [requestId, entry] of this.pendingPermissions) {
-			if (entry.proc.stdin?.writable) {
-				try {
-					entry.proc.stdin.write(
-						JSON.stringify({
-							jsonrpc: "2.0",
-							id: entry.rpcId,
-							result: { outcome: { outcome: "cancelled" } },
-						}) + "\n",
-					);
-				} catch {}
-			}
+			this.rpc.sendResponse(entry.proc, entry.rpcId, { outcome: { outcome: "cancelled" } });
 			this.pendingPermissions.delete(requestId);
 		}
 		for (const [requestId, entry] of this.pendingAskUserPermissions) {
-			if (entry.proc.stdin?.writable) {
-				try {
-					entry.proc.stdin.write(
-						JSON.stringify({
-							jsonrpc: "2.0",
-							id: entry.rpcId,
-							result: { outcome: { outcome: "cancelled" } },
-						}) + "\n",
-					);
-				} catch {}
-			}
+			this.rpc.sendResponse(entry.proc, entry.rpcId, { outcome: { outcome: "cancelled" } });
 			this.pendingAskUserPermissions.delete(requestId);
 		}
 		for (const [requestId, entry] of this.pendingElicitations) {
-			if (entry.proc.stdin?.writable) {
-				try {
-					entry.proc.stdin.write(
-						JSON.stringify({
-							jsonrpc: "2.0",
-							id: entry.rpcId,
-							result: { action: "cancel" },
-						}) + "\n",
-					);
-				} catch {}
-			}
+			this.rpc.sendResponse(entry.proc, entry.rpcId, { action: "cancel" });
 			this.pendingElicitations.delete(requestId);
 		}
 		const sid = this.mainTurnSessionId;

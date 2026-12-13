@@ -1,5 +1,14 @@
 export { AcpConnection, AcpRpcError } from "./connection.js";
 export {
+	ACP_EFFORT_LEVELS,
+	AcpStdioRpc,
+	DEFAULT_ACP_RPC_TIMEOUT_MS,
+	extractAcpToolOutputText,
+	type AcpJsonRpcInboundResponse,
+	type AcpPendingRpcEntry,
+	type AcpStdioRpcOptions,
+} from "./stdio-rpc.js";
+export {
 	ensureAcpAdapterLaunch,
 	hasAcpAdapterAvailable,
 	resolveAcpAdapterLaunch,
