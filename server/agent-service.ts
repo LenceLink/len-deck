@@ -61,7 +61,6 @@ import {
 	HOME_WIRE,
 	pinnedPathsOwnedBy,
 	settledApprovalRequests,
-	SNAPSHOT_INTERVAL_MS,
 	SPAWN_TOOLS_BARRED,
 	STATS_CACHE_MS,
 	STALL_NOTIFY_MS,
@@ -72,6 +71,13 @@ import {
 	UI_MESSAGE_CACHE_CAP,
 	WIDGET_REFRESH_MS,
 } from "./pi-session-helpers.js";
+import {
+	capEntries,
+	deletePrefixedEntries,
+	MAX_NOTIFIED_QUESTIONS,
+	MAX_TURN_DIFF_CACHE,
+	SNAPSHOT_INTERVAL_MS,
+} from "./domains/session-common.js";
 import type {
 	ElsewhereClientRow,
 	PreviewIdSeed,
@@ -5889,6 +5895,8 @@ export class ClientSession {
 		const key = `${sessionId}:${request.id}`;
 		if (this.notifiedQuestions.has(key)) return;
 		this.notifiedQuestions.add(key);
+		// 只增不减会在长跑进程里逐轮累积：超限按插入序汰最老（去重只用于去重提示，丢掉旧 key 无副作用）
+		capEntries(this.notifiedQuestions, MAX_NOTIFIED_QUESTIONS);
 		this.notifyMobile(conv, "question", request.id, conv.session.sessionId, request.createdAt);
 	}
 
@@ -7521,12 +7529,15 @@ export class ClientSession {
 		if (cached) return cached;
 		const loaded = loadTurnDiffs(this.turnDiffDataDir(), key);
 		this.turnDiffsBySession.set(key, loaded);
+		capEntries(this.turnDiffsBySession, MAX_TURN_DIFF_CACHE);
 		return loaded;
 	}
 
 	private setTurnDiffs(conv: Conversation, list: UiTurnDiff[], persist: boolean): void {
 		const key = this.turnDiffKey(conv);
 		this.turnDiffsBySession.set(key, list);
+		// 缓存只是读盘结果的内存副本：超限汰最老条目，命中缺失时会重新 loadTurnDiffs
+		capEntries(this.turnDiffsBySession, MAX_TURN_DIFF_CACHE);
 		if (persist && !conv.isEphemeral) {
 			saveTurnDiffs(this.turnDiffDataDir(), key, list);
 		}
@@ -14533,6 +14544,9 @@ export class ClientSession {
 		}
 		this.memoryQuotas.delete(id);
 		this.extensionErrorCounts.delete(id);
+		// 会话关掉后回收它专属的只增不减容器：turn diff 缓存按会话 key，提问去重按 `sessionId:` 前缀记账
+		this.turnDiffsBySession.delete(this.turnDiffKey(conv));
+		deletePrefixedEntries(this.notifiedQuestions, `${conv.session?.sessionId ?? ""}:`);
 		piHookObserver.drop(id);
 		if (conv.nativeCli) conv.nativeCliClosed = true;
 		this.settlePendingsForConv(id);
@@ -17946,6 +17960,11 @@ export class ClientSession {
 			} catch {}
 		}
 		disposeAllEvalKernels();
+		// dispose 是终态（`disposed = true` 已置位）：此前只遍历不清理，整张 convs 表连同 runtime 引用
+		// 被服务实例继续吊着；只增不减的去重容器同理（C-06 / C-09）。必须放在所有遍历之后。
+		this.convs.clear();
+		this.notifiedQuestions.clear();
+		this.turnDiffsBySession.clear();
 	}
 }
 

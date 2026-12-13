@@ -1710,12 +1710,31 @@ export class DesktopBrowserHost {
 
 	/** 已装扩展清单：Electron 的 loadExtension 不随重启保留，重启后靠这份清单恢复（旧版本存纯字符串数组）。 */
 	private async readInstalled(): Promise<InstalledExtension[]> {
+		const file = join(this.extensionRoot(), "installed.json");
+		let raw: string;
 		try {
-			const file = join(this.extensionRoot(), "installed.json");
-			return parseInstalledExtensions(JSON.parse(await readFile(file, "utf8")));
-		} catch {
-			return [];
+			raw = await readFile(file, "utf8");
+		} catch (err) {
+			// 只有「文件不存在」= 首次安装；其余（权限/IO）都是真故障，不能伪装成空清单
+			if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return [];
+			throw err;
 		}
+		try {
+			return parseInstalledExtensions(JSON.parse(raw));
+		} catch (err) {
+			// 解析失败同样抛错（B-04）：若返回 []，下一次 rememberExtension/forgetExtension 会拿空列表写回，
+			// 把已装扩展清单整份抹掉。抛错只阻断写回，不影响外壳启动（读列表路径见 readInstalledSafe）。
+			const detail = err instanceof Error ? err.message : String(err);
+			throw new Error(`已装扩展清单 ${file} 无法解析，已阻断写回以免丢失已装列表：${detail}`);
+		}
+	}
+
+	/** 只读消费方（扩展列表 / 启动恢复）用的宽松读取：清单坏了降级成空列表并告警，绝不回写。 */
+	private async readInstalledSafe(): Promise<InstalledExtension[]> {
+		return await this.readInstalled().catch((err: Error) => {
+			console.warn(`[desktop] [extensions] 已装扩展清单不可用，本次按空清单展示：${err.message}`);
+			return [] as InstalledExtension[];
+		});
 	}
 
 	private async writeInstalled(list: InstalledExtension[]): Promise<void> {
@@ -1725,7 +1744,11 @@ export class DesktopBrowserHost {
 			return;
 		}
 		await mkdir(this.extensionRoot(), { recursive: true });
-		await writeFile(file, JSON.stringify(list, null, 1), "utf8");
+		// 原子写：先落临时文件再 rename（同目录 rename 在同一文件系统上是原子的），
+		// 避免写到一半崩溃/断电留下半截 JSON 把整份清单毁掉。
+		const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+		await writeFile(tmp, JSON.stringify(list, null, 1), "utf8");
+		await rename(tmp, file);
 	}
 
 	private async rememberExtension(dir: string, enabled: boolean): Promise<void> {
@@ -1756,7 +1779,7 @@ export class DesktopBrowserHost {
 			popup: extensionPopupPath(manifest),
 			options: extensionOptionsPath(manifest),
 		}));
-		const entries = mergeExtensionList(await this.readInstalled(), loaded);
+		const entries = mergeExtensionList(await this.readInstalledSafe(), loaded);
 		for (const entry of entries) {
 			if (entry.name) continue;
 			const manifest = await readCrxManifest(entry.path).catch(() => undefined);
@@ -2151,7 +2174,7 @@ export class DesktopBrowserHost {
 	private async restoreExtensions(): Promise<void> {
 		await this.extensionBridgeReady;
 		const root = this.extensionRoot();
-		for (const record of await this.readInstalled()) {
+		for (const record of await this.readInstalledSafe()) {
 			if (this.disposed) return;
 			if (!record.enabled) continue;
 			// 老版本装的 crx 目录可能还是没带兼容层的，开机时自愈（只限我们自己的目录，不碰用户选的解压目录）

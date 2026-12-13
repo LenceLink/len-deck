@@ -864,6 +864,45 @@ function withPluginApiCaller<T>(pluginId: string, fn: () => T): T {
 	}
 }
 
+/** 插件注册台账（key = 插件 id）：记该插件每个注册项的反注册函数，重载/卸载时一次清空，防旧实例残留。 */
+const pluginRegistrations = new Map<string, Set<() => void>>();
+
+/**
+ * 把一次注册挂到归属插件名下；返回的释放函数会同步摘掉台账记录，避免台账本身只增不减。
+ * 归属插件：bundle import 期间是 pluginScope，插件动作回调期间是 pluginApiCaller。
+ */
+function trackPluginRegistration(dispose: () => void): () => void {
+	const owner = pluginScope ?? pluginApiCaller ?? null;
+	if (!owner) return dispose;
+	const bucket = pluginRegistrations.get(owner) ?? new Set<() => void>();
+	pluginRegistrations.set(owner, bucket);
+	const entry: () => void = () => {
+		bucket.delete(entry);
+		if (bucket.size === 0) pluginRegistrations.delete(owner);
+		dispose();
+	};
+	bucket.add(entry);
+	return entry;
+}
+
+/** 清掉某插件已注册的全部东西（顶栏动作/菜单、快捷键、搜索与输入框提供方、主题/语言/视图/模型钩子）。
+ * 热重载时旧 bundle 的注册项不会自己消失（模块实例换了，注册表是模块级的）。返回清掉的条数。 */
+export function clearPluginRegistrations(pluginId: string): number {
+	const id = String(pluginId ?? "");
+	const bucket = pluginRegistrations.get(id);
+	if (!bucket) return 0;
+	pluginRegistrations.delete(id);
+	const entries = [...bucket];
+	for (const entry of entries) {
+		try {
+			entry();
+		} catch (err) {
+			console.error(`[plugin:${id}] 反注册失败:`, err);
+		}
+	}
+	return entries.length;
+}
+
 function registerPluginTopbarAction(
 	pluginId: string | null,
 	name: string,
@@ -878,10 +917,10 @@ function registerPluginTopbarAction(
 	}
 	const bucket = set;
 	bucket.add(handler);
-	return () => {
+	return trackPluginRegistration(() => {
 		bucket.delete(handler);
 		if (bucket.size === 0) topbarHandlers.delete(key);
-	};
+	});
 }
 
 export async function triggerPluginUiAction(
@@ -1017,11 +1056,11 @@ function registerPluginShortcut(shortcut: string, handler: PluginHostShortcutHan
 	const bucket = set;
 	bucket.add(handler);
 	ensureShortcutListener();
-	return () => {
+	return trackPluginRegistration(() => {
 		bucket.delete(handler);
 		if (bucket.size === 0) shortcutHandlers.delete(parsed.combo);
 		maybeDropShortcutListener();
-	};
+	});
 }
 
 const searchProviderRegistry = new Map<string, PluginHostSearchProvider>();
@@ -1031,9 +1070,9 @@ function registerPluginSearchProvider(provider: PluginHostSearchProvider): () =>
 	if (!id || typeof provider?.search !== "function") return () => {};
 	const stored: PluginHostSearchProvider = { id, label: String(provider.label ?? id), search: provider.search };
 	searchProviderRegistry.set(id, stored);
-	return () => {
+	return trackPluginRegistration(() => {
 		if (searchProviderRegistry.get(id) === stored) searchProviderRegistry.delete(id);
-	};
+	});
 }
 
 export function listPluginSearchProviders(): PluginHostSearchProviderInfo[] {
@@ -1047,9 +1086,9 @@ function registerPluginComposerProvider(provider: PluginHostComposerProvider): (
 	if (!id || typeof provider?.search !== "function") return () => {};
 	const stored: PluginHostComposerProvider = { id, label: String(provider.label ?? id), search: provider.search };
 	composerProviderRegistry.set(id, stored);
-	return () => {
+	return trackPluginRegistration(() => {
 		if (composerProviderRegistry.get(id) === stored) composerProviderRegistry.delete(id);
-	};
+	});
 }
 
 export function listPluginComposerProviders(): PluginHostComposerProviderInfo[] {
@@ -1071,9 +1110,9 @@ const modelListeners = new Set<(modelId: string | null) => void>();
 
 function onModelChange(handler: (modelId: string | null) => void): () => void {
 	modelListeners.add(handler);
-	return () => {
+	return trackPluginRegistration(() => {
 		modelListeners.delete(handler);
-	};
+	});
 }
 
 export function emitPluginHostModel(modelId: string | null): void {
@@ -1089,25 +1128,25 @@ export function emitPluginHostModel(modelId: string | null): void {
 function subscribePluginHostTheme(handler: PluginHostThemeHandler): () => void {
 	if (typeof handler !== "function") return () => {};
 	themeListeners.add(handler);
-	return () => {
+	return trackPluginRegistration(() => {
 		themeListeners.delete(handler);
-	};
+	});
 }
 
 function subscribePluginHostLocale(handler: PluginHostLocaleHandler): () => void {
 	if (typeof handler !== "function") return () => {};
 	localeListeners.add(handler);
-	return () => {
+	return trackPluginRegistration(() => {
 		localeListeners.delete(handler);
-	};
+	});
 }
 
 function subscribePluginHostView(handler: PluginHostViewHandler): () => void {
 	if (typeof handler !== "function") return () => {};
 	viewListeners.add(handler);
-	return () => {
+	return trackPluginRegistration(() => {
 		viewListeners.delete(handler);
-	};
+	});
 }
 
 export function emitPluginHostTheme(name: string): void {

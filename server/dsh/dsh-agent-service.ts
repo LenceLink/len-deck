@@ -7,6 +7,7 @@ import { buildPresetFromSettings } from "../preset-fields.js";
 import { mergeQuickAskSettings, normalizeQuickAskSettings, type QuickAskSettings } from "../quick-ask-settings.js";
 import { normalizeBotDraftSettings } from "../bot-draft-settings.js";
 import { resolveQuickAskConversation } from "../domains/quick-ask.js";
+import { isDefaultTitle, SNAPSHOT_INTERVAL_MS } from "../domains/session-common.js";
 import {
 	dshSessionRoot,
 	resumeDshSdkSession,
@@ -176,7 +177,6 @@ import {
 } from "./dsh-restart-resume.js";
 import type { PluginChatRequest, PluginConversationQuery, PluginConversationSnapshot } from "../plugins.js";
 
-const SNAPSHOT_INTERVAL_MS = 60;
 const HOME_WIRE = homedir().replace(/\\/g, "/");
 const DESKTOP_WIRE = desktopDirWire(HOME_WIRE);
 const PERMISSION_DEFAULT_PRESET = "workspace-write-never";
@@ -1109,10 +1109,6 @@ export class DshClientSession {
 		return pick(this.getLang(), DEFAULT_CONV_TITLE, DEFAULT_CONV_TITLE_EN, "dsh.conv.default.title");
 	}
 
-	private static isDefaultTitle(title: string): boolean {
-		return title === DEFAULT_CONV_TITLE || title === DEFAULT_CONV_TITLE_EN;
-	}
-
 	private addConversation(
 		sessionId: string,
 		cwd: string,
@@ -1289,7 +1285,7 @@ export class DshClientSession {
 				if (imgRefs.length > 0) {
 					void this.hydrateImageBlocks(conv, msg, imgRefs);
 				}
-				if (DshClientSession.isDefaultTitle(conv.title)) {
+				if (isDefaultTitle(conv.title)) {
 					const t = conv.messages
 						.find((m) => m.role === "user")
 						?.content?.map((c) => ("text" in c ? c.text : ""))
@@ -1540,7 +1536,7 @@ export class DshClientSession {
 	}
 
 	private refreshConversationTitle(conv: DshConversation): void {
-		if (!DshClientSession.isDefaultTitle(conv.title)) return;
+		if (!isDefaultTitle(conv.title)) return;
 		const t = conv.messages
 			.find((m) => m.role === "user")
 			?.content?.map((c) => ("text" in c ? c.text : ""))
@@ -2182,7 +2178,7 @@ export class DshClientSession {
 				return;
 			conv.fromDisk = false;
 		}
-		if (DshClientSession.isDefaultTitle(conv.title) && text.trim()) {
+		if (isDefaultTitle(conv.title) && text.trim()) {
 			const trimmed = text.trim().replace(/\s+/g, " ");
 			conv.title = trimmed.length > 30 ? `${trimmed.slice(0, 30)}…` : trimmed;
 			this.emitConversations();
@@ -2752,8 +2748,7 @@ export class DshClientSession {
 					const explicitTitle =
 						storedTitle ??
 						sessionLogTitle(events) ??
-						[...this.convs.values()].find((c) => c.sessionId === sessionId && !DshClientSession.isDefaultTitle(c.title))
-							?.title;
+						[...this.convs.values()].find((c) => c.sessionId === sessionId && !isDefaultTitle(c.title))?.title;
 					const firstMsg = firstUserText(events, this.getLang());
 					const displayName = this.resolveSessionDisplayName(sessionId, explicitTitle, firstMsg);
 
@@ -2779,13 +2774,13 @@ export class DshClientSession {
 
 	resolveSessionDisplayName(sessionId: string, explicitTitle?: string, firstMsg?: string): string {
 		const storedTitle = this.stateStore?.getSessionTitle(this.cwd, sessionId);
-		if (storedTitle && !DshClientSession.isDefaultTitle(storedTitle)) {
+		if (storedTitle && !isDefaultTitle(storedTitle)) {
 			return storedTitle;
 		}
-		if (explicitTitle && !DshClientSession.isDefaultTitle(explicitTitle)) {
+		if (explicitTitle && !isDefaultTitle(explicitTitle)) {
 			return explicitTitle;
 		}
-		if (firstMsg && !DshClientSession.isDefaultTitle(firstMsg)) {
+		if (firstMsg && !isDefaultTitle(firstMsg)) {
 			return firstMsg;
 		}
 		return this.defaultTitle();
@@ -3410,9 +3405,7 @@ export class DshClientSession {
 						const explicitTitle =
 							storedTitle ??
 							sessionLogTitle(events) ??
-							[...this.convs.values()].find(
-								(c) => c.sessionId === sessionId && !DshClientSession.isDefaultTitle(c.title),
-							)?.title;
+							[...this.convs.values()].find((c) => c.sessionId === sessionId && !isDefaultTitle(c.title))?.title;
 						const displayName = this.resolveSessionDisplayName(sessionId, explicitTitle, firstMsg);
 						results.push({
 							path: file,

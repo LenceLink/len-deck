@@ -1,5 +1,6 @@
 import { startTurnTiming, finishTurnTiming } from "../turn-timing.js";
 import { isUniversalMessagesLastTurnCompleted } from "../domains/restart-resume.js";
+import { capEntries, isDefaultTitle, MAX_MARKER_ORIGINS, SNAPSHOT_INTERVAL_MS } from "../domains/session-common.js";
 import { getQuickAskAcpDriver } from "./drivers/agy-acp.js";
 import { buildIdleDriverPoolKey, checkoutIdleDriver, parkIdleDriver } from "./driver-pool.js";
 import { getEngineKeepCount } from "../domains/engine-idle-timeout.js";
@@ -237,8 +238,6 @@ import {
 	sanitizePresetSettings,
 	type PresetSharePort,
 } from "../preset-share.js";
-
-const SNAPSHOT_INTERVAL_MS = 60;
 
 /**
  * transcript 尾部窗口缓存：轮询后台任务状态时只读文件末尾若干 KB，并按 (mtime, size, 窗口大小) 命中缓存。
@@ -1452,11 +1451,6 @@ export class UniversalSession implements DispatchSession {
 		}, SNAPSHOT_INTERVAL_MS);
 	}
 
-	private static isDefaultTitle(title?: string): boolean {
-		const t = (title ?? "").trim();
-		return !t || t === "新对话" || t === "New chat" || t === "New Chat" || t === "对话" || t === "Chat";
-	}
-
 	activeConversationId(): string {
 		return this.activeConvId;
 	}
@@ -1789,7 +1783,7 @@ export class UniversalSession implements DispatchSession {
 
 			const hasNoUserMessages = !conv.messages.some((m) => m.role === "user");
 			let becamePersisted = false;
-			if (UniversalSession.isDefaultTitle(conv.title) && hasNoUserMessages && text.trim()) {
+			if (isDefaultTitle(conv.title) && hasNoUserMessages && text.trim()) {
 				const trimmed = text.trim().replace(/\s+/g, " ");
 				const cleanTitle = trimmed.length > 30 ? `${trimmed.slice(0, 30)}…` : trimmed;
 				conv.title = cleanTitle;
@@ -2475,7 +2469,20 @@ export class UniversalSession implements DispatchSession {
 			try {
 				// 发请求前唯一强对齐门禁：无论前台复用还是 isBgStart 独立 driver，均确保底层模型与思考强度与本轮一致
 				if (turn.model && turnDriver.setModel) {
-					await turnDriver.setModel(turn.model).catch(() => {});
+					// 失败不能静默吞掉：驱动会继续用旧模型跑完本轮，用户必须知道模型没切过去（E-01）
+					try {
+						await turnDriver.setModel(turn.model);
+					} catch (err: unknown) {
+						const msg = err instanceof Error ? err.message : String(err);
+						console.warn(`[universal-session] setModel(${turn.model}) 失败，本轮沿用驱动当前模型：${msg}`);
+						if (isForeground()) {
+							this.emitNotice(
+								"warning",
+								`模型切换失败（${turn.model}），本轮沿用当前模型：${msg}`,
+								`Failed to switch model (${turn.model}); this turn keeps the current model: ${msg}`,
+							);
+						}
+					}
 				}
 				if (turn.thinking && typeof turnDriver.setThinkingLevel === "function") {
 					turnDriver.setThinkingLevel(turn.thinking);
@@ -3535,6 +3542,8 @@ export class UniversalSession implements DispatchSession {
 			}
 			if (finalText && finalText.includes("[[")) {
 				this.markerOrigins.set(conv.id, turn);
+				// 只增不减会逐会话累积并吊住整份 conv/turn 对象：超限按插入序汰最老
+				capEntries(this.markerOrigins, MAX_MARKER_ORIGINS);
 				void this.markerSvc.handleAssistantText(conv.id, finalText);
 			}
 			// 若流式期间用户曾切走并在浏览其他会话，后台完成后静默把底层 driver/model 同步到当前查看会话
@@ -4985,6 +4994,7 @@ export class UniversalSession implements DispatchSession {
 		this.stopAgyWatcher(id);
 		this.conversations.delete(id);
 		this.sessionDrafts.delete(id);
+		this.markerOrigins.delete(id);
 
 		if (this.activeConvId === id) {
 			const nonSubagents = Array.from(this.conversations.values()).filter((c) => !c.isSubagent);
@@ -5446,7 +5456,7 @@ export class UniversalSession implements DispatchSession {
 		}
 		for (const c of convMap.values()) {
 			const savedTitle = this.stateStore?.getSessionTitle(targetCwd, c.id);
-			if (savedTitle && !UniversalSession.isDefaultTitle(savedTitle)) {
+			if (savedTitle && !isDefaultTitle(savedTitle)) {
 				c.title = savedTitle;
 			}
 		}
@@ -5566,7 +5576,7 @@ export class UniversalSession implements DispatchSession {
 		};
 		const pushCrossCwdConv = (conv: UniversalConversation, cwd: string, streaming: boolean): void => {
 			const savedTitle = this.stateStore?.getSessionTitle(cwd, conv.id);
-			const title = savedTitle && !UniversalSession.isDefaultTitle(savedTitle) ? savedTitle : conv.title;
+			const title = savedTitle && !isDefaultTitle(savedTitle) ? savedTitle : conv.title;
 			convs.push({
 				id: conv.id,
 				title,
@@ -5604,7 +5614,7 @@ export class UniversalSession implements DispatchSession {
 			}
 			includedIds.add(item.conv.id);
 			const savedTitle = this.stateStore?.getSessionTitle(item.cwd, item.conv.id);
-			const title = savedTitle && !UniversalSession.isDefaultTitle(savedTitle) ? savedTitle : item.conv.title;
+			const title = savedTitle && !isDefaultTitle(savedTitle) ? savedTitle : item.conv.title;
 			convs.push({
 				id: item.conv.id,
 				title,
@@ -5790,10 +5800,10 @@ export class UniversalSession implements DispatchSession {
 	}
 
 	resolveSessionDisplayName(conv: UniversalConversation, firstMsg: string): string {
-		if (conv.title && !UniversalSession.isDefaultTitle(conv.title)) {
+		if (conv.title && !isDefaultTitle(conv.title)) {
 			return conv.title;
 		}
-		if (firstMsg && !UniversalSession.isDefaultTitle(firstMsg)) {
+		if (firstMsg && !isDefaultTitle(firstMsg)) {
 			const t = firstMsg.trim().replace(/\s+/g, " ");
 			return t.length > 30 ? `${t.slice(0, 30)}…` : t;
 		}
@@ -5825,6 +5835,7 @@ export class UniversalSession implements DispatchSession {
 			this.stopAgyWatcher(id);
 			this.conversations.delete(id);
 			this.sessionDrafts.delete(id);
+			this.markerOrigins.delete(id);
 			removedAnyConv = true;
 		}
 		if (removedAnyConv) {
@@ -8764,6 +8775,7 @@ export class UniversalSession implements DispatchSession {
 			} catch {}
 		}
 		this.bgTurns.clear();
+		this.markerOrigins.clear();
 		for (const driver of this.subagentDrivers.values()) {
 			try {
 				void driver.abort();

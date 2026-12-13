@@ -727,10 +727,16 @@ export class AgyDriver extends BaseAgentDriver {
 				if (this.activeProcess !== proc) return;
 				const trimmed = line.trim();
 				if (!trimmed || !trimmed.startsWith("{")) return;
+				let eventType = "unknown";
 				try {
 					const event = JSON.parse(trimmed) as AgyStreamEvent;
+					eventType = String((event as { type?: unknown })?.type ?? "unknown");
 					this.handleAgyEvent(event, this.activeSink);
-				} catch {}
+				} catch (err: unknown) {
+					// 不能空 catch 静默吞掉（E-02）：事件丢一条就可能让整轮卡在等工具结果上，必须留可追的痕
+					const msg = err instanceof Error ? err.message : String(err);
+					console.warn(`[agy] 流事件处理失败（type=${eventType}）：${msg}`);
+				}
 			});
 		}
 
