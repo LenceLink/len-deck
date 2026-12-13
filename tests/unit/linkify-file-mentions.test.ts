@@ -194,4 +194,26 @@ describe("代码、HTML 与嵌套链接保护区间", () => {
 		const input = "[![alt](/tmp/a.png)](/tmp/b.ts) 和 /tmp/c.ts";
 		expect(linkifyFileMentions(input)).toBe("[![alt](/tmp/a.png)](/tmp/b.ts) 和 [/tmp/c.ts](pi-path://%2Ftmp%2Fc.ts)");
 	});
+
+	it("吸收 file:// 与本地文件链接括号外的行号后缀以支持跳转", () => {
+		const javaInput =
+			"[ClusterAbstractTask.java](file:///E:/Project/Java/meituan/qnh/reco_store_saas_product_biz/reco_store_saas_task-framework/src/main/java/com/sankuai/meituan/shangou/empower/task/template/ClusterAbstractTask.java):508-516";
+		expect(linkifyFileMentions(javaInput)).toBe(
+			"[ClusterAbstractTask.java:508-516](file:///E:/Project/Java/meituan/qnh/reco_store_saas_product_biz/reco_store_saas_task-framework/src/main/java/com/sankuai/meituan/shangou/empower/task/template/ClusterAbstractTask.java#L508-L516)",
+		);
+		expect(linkifyFileMentions("见 [a.ts](file:///root/a.ts):42 说明")).toBe(
+			"见 [a.ts:42](file:///root/a.ts#L42) 说明",
+		);
+		expect(linkifyFileMentions("见 [a.ts](a.ts):12:5 和 [b.ts](./b.ts)#L10-L20")).toBe(
+			"见 [a.ts:12:5](a.ts#L12) 和 [b.ts#L10-L20](./b.ts#L10-L20)",
+		);
+		expect(linkifyFileMentions("[`code.ts`](file:///tmp/code.ts):18-25")).toBe(
+			"[`code.ts`:18-25](file:///tmp/code.ts#L18-L25)",
+		);
+		// 外部链接、图片、已有行号后缀与行号为 0 的情况不改写
+		expect(linkifyFileMentions("[site](https://example.com):8080")).toBe("[site](https://example.com):8080");
+		expect(linkifyFileMentions("![img](file:///tmp/a.png):12")).toBe("![img](file:///tmp/a.png):12");
+		expect(linkifyFileMentions("[a.ts](file:///tmp/a.ts#L1):20")).toBe("[a.ts](file:///tmp/a.ts#L1):20");
+		expect(linkifyFileMentions("[a.ts](file:///tmp/a.ts):0")).toBe("[a.ts](file:///tmp/a.ts):0");
+	});
 });

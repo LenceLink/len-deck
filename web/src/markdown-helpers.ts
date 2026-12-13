@@ -3,6 +3,7 @@ import remarkBreaks from "remark-breaks";
 import remarkMath from "remark-math";
 import remarkBackslashMath from "./remark-backslash-math";
 import type { PluggableList } from "unified";
+import { isExternalOrProtocolLink, splitPathLineAnchor } from "./workspace-file-url";
 
 /** remark-gfm 关闭单 `~` 删除线（双 `~~` 仍生效），供 StreamMarkdown 与 Markdown 共用同一套管线 */
 export const remarkGfmNoSingleTilde: PluggableList[number] = [remarkGfm, { singleTilde: false }];
@@ -112,6 +113,83 @@ function isFenceClose(line: string, fence: { char: "`" | "~"; len: number }): bo
 	return !!m && m[1][0] === fence.char && m[1].length >= fence.len && m[2].trim() === "";
 }
 
+/**
+ * 从 `[` 下标起解析合法的单行 Markdown `[label](target)` 括号边界，
+ * 供保护区间切分与链接尾部行号合并复用。
+ */
+function findMarkdownLinkBounds(
+	text: string,
+	openBracket: number,
+): { closeBracket: number; closeParen: number } | null {
+	let j = openBracket + 1;
+	let depth = 1;
+	let closeBracket = -1;
+	while (j < text.length) {
+		const c = text[j];
+		if (c === "\r" || c === "\n") break;
+		if (c === "\\" && j + 1 < text.length) {
+			j += 2;
+			continue;
+		}
+		// 标签内的行内代码按反引号串跳过，避免内部 `]` 误闭合
+		if (c === "`") {
+			let tickLen = 1;
+			while (j + tickLen < text.length && text[j + tickLen] === "`") tickLen++;
+			let k = j + tickLen;
+			let found = -1;
+			while (k < text.length && text[k] !== "\r" && text[k] !== "\n") {
+				if (text[k] === "`") {
+					let cl = 1;
+					while (k + cl < text.length && text[k + cl] === "`") cl++;
+					if (cl === tickLen) {
+						found = k + cl;
+						break;
+					}
+					k += cl;
+					continue;
+				}
+				k++;
+			}
+			j = found > 0 ? found : j + tickLen;
+			continue;
+		}
+		if (c === "[") {
+			depth++;
+		} else if (c === "]") {
+			depth--;
+			if (depth === 0) {
+				closeBracket = j;
+				break;
+			}
+		}
+		j++;
+	}
+	if (closeBracket <= openBracket || text[closeBracket + 1] !== "(") return null;
+	let p = closeBracket + 2;
+	let pDepth = 1;
+	let closeParen = -1;
+	while (p < text.length) {
+		const c = text[p];
+		if (c === "\r" || c === "\n") break;
+		if (c === "\\" && p + 1 < text.length) {
+			p += 2;
+			continue;
+		}
+		if (c === "(") {
+			pDepth++;
+		} else if (c === ")") {
+			pDepth--;
+			if (pDepth === 0) {
+				closeParen = p;
+				break;
+			}
+		}
+		p++;
+	}
+	if (closeParen <= closeBracket + 2) return null;
+	return { closeBracket, closeParen };
+}
+
 /** 扫描普通正文块内的行内保护区间（多反引号行内代码、HTML 注释/标签、支持一层嵌套图片的 Markdown 链接） */
 function splitInlineProtected(text: string): MarkdownSegment[] {
 	const out: MarkdownSegment[] = [];
@@ -190,75 +268,10 @@ function splitInlineProtected(text: string): MarkdownSegment[] {
 		// 3. Markdown 链接与图片（支持嵌套图片链接 `[![alt](img)](href)`）
 		if (ch === "[" || (ch === "!" && text[i + 1] === "[")) {
 			const openBracket = ch === "!" ? i + 1 : i;
-			let j = openBracket + 1;
-			let depth = 1;
-			let closeBracket = -1;
-			while (j < text.length) {
-				const c = text[j];
-				if (c === "\r" || c === "\n") break;
-				if (c === "\\" && j + 1 < text.length) {
-					j += 2;
-					continue;
-				}
-				// 标签内的行内代码按反引号串跳过，避免内部 `]` 误闭合
-				if (c === "`") {
-					let tickLen = 1;
-					while (j + tickLen < text.length && text[j + tickLen] === "`") tickLen++;
-					let k = j + tickLen;
-					let found = -1;
-					while (k < text.length && text[k] !== "\r" && text[k] !== "\n") {
-						if (text[k] === "`") {
-							let cl = 1;
-							while (k + cl < text.length && text[k + cl] === "`") cl++;
-							if (cl === tickLen) {
-								found = k + cl;
-								break;
-							}
-							k += cl;
-							continue;
-						}
-						k++;
-					}
-					j = found > 0 ? found : j + tickLen;
-					continue;
-				}
-				if (c === "[") {
-					depth++;
-				} else if (c === "]") {
-					depth--;
-					if (depth === 0) {
-						closeBracket = j;
-						break;
-					}
-				}
-				j++;
-			}
-			if (closeBracket > 0 && text[closeBracket + 1] === "(") {
-				let p = closeBracket + 2;
-				let pDepth = 1;
-				let closeParen = -1;
-				while (p < text.length) {
-					const c = text[p];
-					if (c === "\r" || c === "\n") break;
-					if (c === "\\" && p + 1 < text.length) {
-						p += 2;
-						continue;
-					}
-					if (c === "(") {
-						pDepth++;
-					} else if (c === ")") {
-						pDepth--;
-						if (pDepth === 0) {
-							closeParen = p;
-							break;
-						}
-					}
-					p++;
-				}
-				if (closeParen > closeBracket + 2) {
-					pushProtected(i, closeParen + 1);
-					continue;
-				}
+			const bounds = findMarkdownLinkBounds(text, openBracket);
+			if (bounds) {
+				pushProtected(i, bounds.closeParen + 1);
+				continue;
 			}
 			i++;
 			continue;
@@ -354,14 +367,62 @@ export function splitMarkdownProtectedSegments(text: string): MarkdownSegment[] 
 	return result;
 }
 
+/** 紧跟在文件链接括号外的行号后缀（如 `:508-516`、`:12`、`:12:5`、`#L12-L34`） */
+const TRAILING_LINK_LINE_RE = /^(:(\d+)(?:-(\d+))?(?::\d+)?|#L(\d+)(?:-L?(\d+))?)(?![A-Za-z0-9_/-])/i;
+
+/** 将紧跟在本地/file:// 文件链接括号外的行号后缀吸收进链接文本与目标锚点 */
+function absorbLinkTrailingLineAnchors(segments: MarkdownSegment[]): void {
+	for (let idx = 0; idx < segments.length - 1; idx++) {
+		const seg = segments[idx];
+		const next = segments[idx + 1];
+		if (!seg.protected || next.protected || !seg.text.startsWith("[")) continue;
+		const bounds = findMarkdownLinkBounds(seg.text, 0);
+		if (!bounds || bounds.closeParen !== seg.text.length - 1) continue;
+
+		const label = seg.text.slice(1, bounds.closeBracket);
+		const rawTarget = seg.text.slice(bounds.closeBracket + 2, bounds.closeParen).trim();
+		const wrappedAngle = rawTarget.startsWith("<") && rawTarget.endsWith(">") && rawTarget.length > 2;
+		const href = wrappedAngle ? rawTarget.slice(1, -1).trim() : rawTarget;
+		// 跳过带链接标题（空白分隔）或空目标
+		if (!href || (!wrappedAngle && /\s/.test(href))) continue;
+
+		const isPiLink = href.startsWith("pi-file://") || href.startsWith("pi-path://");
+		if (!isPiLink && isExternalOrProtocolLink(href)) continue;
+
+		let decodedForCheck = href;
+		if (isPiLink) {
+			try {
+				decodedForCheck = decodeURIComponent(href);
+			} catch {
+				decodedForCheck = href;
+			}
+		}
+		// 链接目标自身已带行号时不重复覆盖
+		if (splitPathLineAnchor(decodedForCheck).lineAnchor) continue;
+
+		const match = TRAILING_LINK_LINE_RE.exec(next.text);
+		if (!match) continue;
+		const suffix = match[1];
+		const { lineAnchor } = splitPathLineAnchor(`a${suffix}`);
+		if (!lineAnchor) continue;
+
+		const nextHref = isPiLink ? href + encodeURIComponent(lineAnchor) : href + lineAnchor;
+		const formattedTarget = wrappedAngle ? `<${nextHref}>` : nextHref;
+		seg.text = `[${label}${suffix}](${formattedTarget})`;
+		next.text = next.text.slice(suffix.length);
+	}
+}
+
 export function linkifyFileMentions(text: string): string {
 	if (!text) return text;
 	const hasAt = text.includes("@");
-	// 早退判据需同时覆盖 `/` 与 `\`（Windows 盘符路径如 `E:\Project\a.md` 只含反斜杠）
+	// 早退判据需同时覆盖 `/` 与 `\`（Windows 盘符路径如 `E:\Project\a.md` 只含反斜杠）以及链接外行号后缀
 	const hasPathSep = text.includes("/") || text.includes("\\");
-	if (!hasAt && !hasPathSep) return text;
+	const hasLinkLineSuffix = text.includes("):") || text.includes(")#");
+	if (!hasAt && !hasPathSep && !hasLinkLineSuffix) return text;
 	// 跳过代码块、行内代码、HTML 标签与已有的 Markdown 链接，避免破坏已有语法
 	const segments = splitMarkdownProtectedSegments(text);
+	absorbLinkTrailingLineAnchors(segments);
 	const fileRegex =
 		/(^|[\s(（“"'[])@((?:[\w.-]+\/)*[\w.-]+\.(?:[a-zA-Z0-9]{1,10}))(?=[()（）\s\],.;:!?，。！？；：、’”"']|$)/g;
 	// 匹配裸文本路径：支持隐藏目录（如 .lbrain）、Windows 盘符、行号后缀，以及含空格且带扩展名的文件/目录路径
