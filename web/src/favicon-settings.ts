@@ -23,7 +23,7 @@ export const PRESET_FAVICON_COLORS: readonly FaviconPresetColor[] = [
 	{ id: "slate", hex: "#64748b", nameKey: "colorSlate" },
 ] as const;
 
-export const DEFAULT_FAVICON_COLOR = "#8b5cf6";
+export const DEFAULT_FAVICON_COLOR = "#3178f6";
 
 export interface FaviconSettings {
 	color: string;
@@ -94,9 +94,14 @@ export function isLightColor(hex: string): boolean {
 	return luma > 180;
 }
 
+/** 生成与 web/public/favicon.svg 同源的 Len 矢量 favicon；默认色沿用清透蓝渐变，自定义色用纯色底 */
 export function generateFaviconSvg(bgFill: string): string {
-	const symbolFill = isLightColor(bgFill) ? "#1e1e2e" : "#ffffff";
-	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="${bgFill}"/><rect x="14" y="17" width="36" height="6.5" rx="3.25" fill="${symbolFill}"/><rect x="17.5" y="23.5" width="6.5" height="25" rx="3.25" fill="${symbolFill}"/><rect x="40" y="23.5" width="6.5" height="25" rx="3.25" fill="${symbolFill}"/></svg>`;
+	const symbolStroke = isLightColor(bgFill) ? "#1e1e2e" : "#ffffff";
+	const useDefaultGradient = bgFill.trim().toLowerCase() === DEFAULT_FAVICON_COLOR;
+	const bgPart = useDefaultGradient
+		? `<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#53a4ff"/><stop offset="55%" stop-color="#3178f6"/><stop offset="100%" stop-color="#1f54d8"/></linearGradient><radialGradient id="glow" cx="30%" cy="15%" r="75%"><stop offset="0%" stop-color="#ffffff" stop-opacity="0.18"/><stop offset="100%" stop-color="#ffffff" stop-opacity="0"/></radialGradient></defs><rect width="64" height="64" rx="15" fill="url(#bg)"/><rect width="64" height="64" rx="15" fill="url(#glow)"/>`
+		: `<rect width="64" height="64" rx="15" fill="${bgFill}"/>`;
+	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">${bgPart}<g fill="none" stroke="${symbolStroke}" stroke-width="4.0" stroke-linecap="round" stroke-linejoin="round"><path d="M 13.0 22.0 L 13.0 38.8 C 13.0 40.7 14.3 42.0 16.2 42.0 L 21.3 42.0"/><path d="M 26.6 35.0 L 37.3 35.0 C 37.4 31.2 35.1 28.6 31.9 28.6 C 28.6 28.6 26.4 31.3 26.4 35.2 C 26.4 39.3 29.0 42.0 32.5 42.0 C 34.5 42.0 36.1 41.2 37.0 40.1"/><path d="M 43.2 29.3 L 43.2 42.0"/><path d="M 43.2 33.4 C 43.4 30.2 45.4 28.6 47.9 28.6 C 50.4 28.6 51.9 30.4 51.9 33.5 L 51.9 42.0"/></g></svg>`;
 }
 
 interface ServerConfig {

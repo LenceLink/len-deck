@@ -100,20 +100,26 @@ describe("favicon-settings", () => {
 	});
 
 	describe("generateFaviconSvg", () => {
-		it("包含背景矩形与正确的 fill 属性", () => {
+		it("包含背景矩形与正确的颜色属性", () => {
 			const svg = generateFaviconSvg("#3b82f6");
-			expect(svg).toContain('<rect width="64" height="64" rx="14" fill="#3b82f6"/>');
-			expect(svg).toContain('fill="#ffffff"');
+			expect(svg).toContain('<rect width="64" height="64" rx="15" fill="#3b82f6"/>');
+			expect(svg).toContain('stroke="#ffffff"');
+		});
+
+		it("默认色使用清透蓝渐变与柔光", () => {
+			const svg = generateFaviconSvg(DEFAULT_FAVICON_COLOR);
+			expect(svg).toContain('fill="url(#bg)"');
+			expect(svg).toContain('stroke="#ffffff"');
 		});
 
 		it("浅色背景下文字自动转深色保持对比度", () => {
 			const svg = generateFaviconSvg("#ffffff");
-			expect(svg).toContain('fill="#1e1e2e"');
+			expect(svg).toContain('stroke="#1e1e2e"');
 		});
 	});
 
 	describe("resolveFaviconColor", () => {
-		it("默认态返回默认紫色", () => {
+		it("默认态返回默认蓝色", () => {
 			expect(resolveFaviconColor({ color: "default" })).toBe(DEFAULT_FAVICON_COLOR);
 		});
 
