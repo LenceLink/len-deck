@@ -15,7 +15,7 @@ import { normalizeNativeCliInheritModel, isEngineId, type NativeCliInheritModel 
 import { normalizeUploadMaxMb } from "./payload-limits.js";
 import * as fsPromises from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
-import { readFileSyncRetry, writeJsonAtomicSync } from "./atomic-file.js";
+import { readFileSyncRetry, writeAtomic, writeJsonAtomicSync } from "./atomic-file.js";
 import { normalizeAutoCompactionInstructions, normalizeSoftCapByModel, normalizeSoftCapTokens } from "./soft-cap.js";
 import {
 	deriveLegacy,
@@ -1037,8 +1037,17 @@ export class ClientStateStore {
 	}
 
 	private lastSweepAt = 0;
+	private readonly asyncPersist: boolean;
+	private pendingRaw: string | null = null;
+	private persistChain: Promise<void> = Promise.resolve();
+	private persistScheduled = false;
 
-	constructor(private filePath: string) {}
+	constructor(
+		private filePath: string,
+		options?: { asyncPersist?: boolean },
+	) {
+		this.asyncPersist = options?.asyncPersist === true;
+	}
 
 	private static readonly GLOBAL_SETTINGS_KEY = "__settings__";
 
@@ -1176,11 +1185,51 @@ export class ClientStateStore {
 		if (this.writeBlocked) {
 			throw new Error(`配置文件读取失败，本次运行不写盘以避免覆盖：${this.filePath}`);
 		}
-		try {
-			writeJsonAtomicSync(this.filePath, this.cache);
-		} catch (error) {
-			this.cache = null;
-			throw error;
+		if (!this.asyncPersist) {
+			try {
+				writeJsonAtomicSync(this.filePath, this.cache);
+			} catch (error) {
+				this.cache = null;
+				throw error;
+			}
+			return;
+		}
+		// 异步串行合并落盘（X-01）：内存状态先行生效，连续写自动合并为最新快照，
+		// 消除请求路径上的同步 fsync / Windows EBUSY 退避阻塞。
+		this.pendingRaw = JSON.stringify(this.cache, null, 2);
+		if (!this.persistScheduled) {
+			this.persistScheduled = true;
+			this.persistChain = this.persistChain.then(() => this.drainAsyncPersist());
+		}
+	}
+
+	private async drainAsyncPersist(): Promise<void> {
+		while (this.pendingRaw !== null) {
+			const raw = this.pendingRaw;
+			this.pendingRaw = null;
+			try {
+				await writeAtomic(this.filePath, raw);
+			} catch (error) {
+				console.error(`[client-state] 异步写盘失败（${this.filePath}）:`, error);
+			}
+		}
+		this.persistScheduled = false;
+		// 防止 await writeAtomic 刚结束、置位 false 之前有新快照写入漏排
+		if (this.pendingRaw !== null) {
+			this.persistScheduled = true;
+			await this.drainAsyncPersist();
+		}
+	}
+
+	/** 等待所有在飞与排队的异步状态落盘完成（用于进程关停与测试验收，X-01）。 */
+	async flush(): Promise<void> {
+		if (!this.asyncPersist) return;
+		while (this.persistScheduled || this.pendingRaw !== null) {
+			if (!this.persistScheduled && this.pendingRaw !== null) {
+				this.persistScheduled = true;
+				this.persistChain = this.persistChain.then(() => this.drainAsyncPersist());
+			}
+			await this.persistChain;
 		}
 	}
 

@@ -336,7 +336,7 @@ const pkgRoot = getPkgRoot();
 	appVersion,
 }));
 
-const sharedStateStore = new ClientStateStore(join(DATA_DIR, "client-state.json"));
+const sharedStateStore = new ClientStateStore(join(DATA_DIR, "client-state.json"), { asyncPersist: true });
 const unifiedSessionIndex = new UnifiedSessionIndex(DATA_DIR);
 const globalRunningRegistry = new GlobalRunningRegistry();
 unifiedSessionIndex.setUnreadBroadcaster((unreadKeys) => {
@@ -2149,6 +2149,7 @@ async function shutdown(signal: "SIGINT" | "SIGTERM" = "SIGINT"): Promise<void> 
 		// 在释放外围子系统（MCP/插件/LSP 等）之前第一时间落盘正在运行的会话，避免关机超时或子系统先断开导致漏记
 		try {
 			service.recordInterruptedRuns();
+			await sharedStateStore.flush();
 		} catch (err) {
 			console.warn("[restart-resume] shutdown 预记录运行中会话失败:", err);
 		}
@@ -2164,6 +2165,7 @@ async function shutdown(signal: "SIGINT" | "SIGTERM" = "SIGINT"): Promise<void> 
 		await service.disposeAll();
 		// 轮次 diff 是排队落盘的：进程退出前等它们落地，否则最后几轮的改动卡片会丢（退出后无法重建）
 		await flushTurnDiffs();
+		await sharedStateStore.flush();
 		await stopBillionContextProxy();
 		await mobilePush.dispose();
 		for (const ws of wss.clients) {
