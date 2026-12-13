@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type MouseEventHandler } from "react";
 import { createPortal } from "react-dom";
-import { appBase, appUrl } from "../base-url";
-import { withToken } from "../auth-token";
+import { appBase } from "../base-url";
+import { apiFetch } from "../api-client";
 import { useT } from "../i18n";
 import { useOverlayZIndex } from "../overlay-stack";
 import { useEscapeKey } from "../shortcut-stack";
@@ -49,8 +49,7 @@ export function BrandDeviceMenu({
 		async function refresh() {
 			controller = new AbortController();
 			try {
-				const response = await fetch(withToken(appUrl("/api/device-center/chat-status")), {
-					credentials: "same-origin",
+				const response = await apiFetch("/api/device-center/chat-status", {
 					signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
 				});
 				if (!response.ok) return;

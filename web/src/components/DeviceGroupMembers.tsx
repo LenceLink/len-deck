@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
 import { FiAtSign, FiExternalLink, FiMonitor } from "react-icons/fi";
 import { referenceGroupMember } from "../group-member-reference";
-import { appUrl } from "../base-url";
-import { withToken } from "../auth-token";
+import { apiFetch } from "../api-client";
 import { openDeviceAccess } from "../device-access";
 import { useT } from "../i18n";
 
@@ -20,8 +19,7 @@ export function DeviceGroupMembers({ botIds, roomId }: { botIds: string[]; roomI
 			controller = new AbortController();
 			try {
 				const read = async (path: string) => {
-					const response = await fetch(withToken(appUrl(`/api/device-center/${path}`)), {
-						credentials: "same-origin",
+					const response = await apiFetch(`/api/device-center/${path}`, {
 						signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
 					});
 					if (!response.ok) throw new Error(t("deviceGroupMembers.loadFailed"));

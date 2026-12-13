@@ -1,8 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { FiEdit2, FiPlus, FiRotateCcw, FiSend, FiTrash2, FiX } from "react-icons/fi";
+import { apiFetch } from "../api-client";
 import { useT, type Translate } from "../i18n";
 import { randomUuid } from "../uuid";
-import { appUrl } from "../base-url";
 import {
 	COMMON_TEMPLATE_VARIABLES,
 	normalizeTemplateCommand,
@@ -172,10 +172,9 @@ export function TemplateProvider({ children, currentModelId }: { children: React
 		pendingWrite.current = true;
 		storageGeneration.current++;
 		try {
-			const response = await fetch(appUrl("/api/prompt-templates"), {
+			const response = await apiFetch("/api/prompt-templates", {
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify(body),
+				body,
 			});
 			const data = await response.json();
 			if (!response.ok) throw new Error(data.error || response.statusText);
@@ -203,7 +202,7 @@ export function TemplateProvider({ children, currentModelId }: { children: React
 			if (pendingWrite.current) return;
 			const generation = ++storageGeneration.current;
 			try {
-				const response = await fetch(appUrl("/api/prompt-templates"));
+				const response = await apiFetch("/api/prompt-templates");
 				const data = await response.json();
 				if (!response.ok) throw new Error(data.error || response.statusText);
 				if (!Array.isArray(data.templates)) throw new Error("Invalid prompt templates response");

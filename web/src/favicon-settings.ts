@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 
 import { useSyncExternalStore } from "react";
-import { appUrl } from "./base-url";
+import { apiFetch } from "./api-client";
 
 const FAVICON_SETTINGS_KEY = "pi-web-ui:favicon-settings";
 
@@ -124,7 +124,7 @@ export function getServerFaviconConfig(): ServerConfig {
 export async function syncServerFaviconConfig(): Promise<void> {
 	if (typeof window === "undefined" || typeof fetch === "undefined") return;
 	try {
-		const res = await fetch(appUrl("/api/health"));
+		const res = await apiFetch("/api/health");
 		if (!res.ok) return;
 		const data = (await res.json()) as { instanceName?: string; faviconColor?: string };
 		if (data && (data.instanceName || data.faviconColor)) {

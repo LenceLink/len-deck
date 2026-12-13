@@ -1,16 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import type { LocalBot } from "../../../server/device-center/bots";
 import type { GroupDevice } from "../device-group-messages";
-import { appUrl } from "../base-url";
-import { withToken } from "../auth-token";
+import { apiFetch } from "../api-client";
 import { useT } from "../i18n";
 
 async function localRequest(path: string, signal: AbortSignal, body?: object) {
-	const response = await fetch(withToken(appUrl(`/api/device-center/${path}`)), {
+	const response = await apiFetch(`/api/device-center/${path}`, {
 		method: body ? "POST" : "GET",
 		signal,
-		headers: body ? { "Content-Type": "application/json" } : undefined,
-		body: body ? JSON.stringify(body) : undefined,
+		...(body ? { body } : {}),
 	});
 	const data = await response.json();
 	if (!response.ok) throw new Error(data.error ?? `HTTP ${response.status}`);

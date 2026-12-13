@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FiScissors } from "react-icons/fi";
-import { appUrl } from "../base-url";
+import { apiFetch } from "../api-client";
 import { isZhLocale, useI18n, useT } from "../i18n";
 import { openImageLightbox } from "../image-lightbox-bridge";
 import { useFloatingPanel } from "../use-floating-panel";
@@ -33,7 +33,7 @@ export function SystemScreenshotButton({
 
 	useEffect(() => {
 		const controller = new AbortController();
-		void fetch(appUrl("/api/system-screenshot"), { signal: controller.signal })
+		void apiFetch("/api/system-screenshot", { signal: controller.signal })
 			.then(async (response) => {
 				if (response.ok) {
 					const result = (await response.json()) as { available?: boolean };
@@ -77,10 +77,9 @@ export function SystemScreenshotButton({
 		const title = document.title;
 		if (hideWindow) document.title = `${title} [${token}]`;
 		try {
-			const response = await fetch(appUrl("/api/system-screenshot"), {
+			const response = await apiFetch("/api/system-screenshot", {
 				method: "POST",
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ token, locale: isZhLocale(locale) ? "zh" : "en", hideWindow }),
+				body: { token, locale: isZhLocale(locale) ? "zh" : "en", hideWindow },
 			});
 			const result = (await response.json()) as { cancelled?: boolean; dataUrl?: string; error?: string };
 			if (!response.ok) {

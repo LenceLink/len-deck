@@ -91,7 +91,7 @@ import type { UiExtensionInventoryEntry } from "../types";
 import { findMatchingSettingItem, getTabSearchItems } from "../settings-search-index";
 
 import { isZhLocale, useT, useI18n } from "../i18n";
-import { appUrl } from "../base-url";
+import { apiFetch } from "../api-client";
 import { useEscapeKey } from "../shortcut-stack";
 import { buildUiSlots, withPluginViewItems, type UiDiagnostic } from "../ui-slots";
 import type {
@@ -369,10 +369,7 @@ function LoadedSettingsModal({
 		const controller = new AbortController();
 		(async () => {
 			try {
-				const res = await fetch(appUrl("/api/quick-ask/models"), {
-					signal: controller.signal,
-					credentials: "same-origin",
-				});
+				const res = await apiFetch("/api/quick-ask/models", { signal: controller.signal });
 				const data = (await res.json()) as { models?: Array<{ provider: string; id: string; label: string }> };
 				if (res.ok && Array.isArray(data.models) && !controller.signal.aborted) {
 					setQaModels(data.models);

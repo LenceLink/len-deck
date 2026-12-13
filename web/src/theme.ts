@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useAppField } from "./app-globals";
-import { withToken } from "./auth-token";
-import { appResourceCrossOrigin, appResourceUrl, appUrl } from "./base-url";
+import { apiFetch } from "./api-client";
+import { appResourceCrossOrigin, appResourceUrl } from "./base-url";
 
 export interface ThemeInfo {
 	id: string;
@@ -261,7 +261,7 @@ export function applyThemeAndWait(id: string | null, timeoutMs = 400): Promise<v
 
 async function fetchThemes(): Promise<ThemeInfo[]> {
 	try {
-		const res = await fetch(withToken(appUrl("/api/themes")));
+		const res = await apiFetch("/api/themes");
 		if (!res.ok) return [];
 		const data = (await res.json()) as { themes?: ThemeInfo[] };
 		return Array.isArray(data.themes) ? data.themes : [];

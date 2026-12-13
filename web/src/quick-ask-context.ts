@@ -1,4 +1,4 @@
-import { appUrl } from "./base-url";
+import { apiFetch } from "./api-client";
 import type { QuickAskAttachment, QuickAskMessage } from "./quick-ask";
 import type { QuickAskContextRequest, QuickAskContextSource } from "./types";
 export type { QuickAskContextSource } from "./types";
@@ -42,10 +42,9 @@ export async function loadQuickAskReference(
 	else options.signal.addEventListener("abort", abort, { once: true });
 	const timer = setTimeout(() => controller.abort(new Error("Loading reference timed out")), 45_000);
 	try {
-		const response = await fetch(appUrl("/api/quick-ask/context"), {
+		const response = await apiFetch("/api/quick-ask/context", {
 			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({ source, scope: options.scope, clientId: options.clientId }),
+			body: { source, scope: options.scope, clientId: options.clientId },
 			signal: controller.signal,
 		});
 		const result = (await response.json()) as { attachment?: QuickAskAttachment; error?: string };

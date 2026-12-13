@@ -11,7 +11,7 @@ import {
 	FiX,
 	FiZap,
 } from "react-icons/fi";
-import { appUrl } from "../base-url";
+import { apiFetch } from "../api-client";
 import { useI18n, useT } from "../i18n";
 import { useEscapeKey } from "../shortcut-stack";
 import type { UiSettingsState } from "../types";
@@ -253,10 +253,10 @@ export function QuickAskPopover({
 		};
 		flushRef.current = flush;
 		try {
-			const response = await fetch(appUrl("/api/quick-ask"), {
+			const response = await apiFetch("/api/quick-ask", {
 				method: "POST",
-				headers: { "Content-Type": "application/json", Accept: "application/x-ndjson" },
-				body: JSON.stringify({ messages: next, fallbackModel, ...(action ? { action } : {}) }),
+				headers: { Accept: "application/x-ndjson" },
+				body: { messages: next, fallbackModel, ...(action ? { action } : {}) },
 				signal: controller.signal,
 			});
 			await readQuickAskResponse(response, (event) => {

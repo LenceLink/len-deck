@@ -14,9 +14,8 @@ import {
 	FiShield,
 } from "react-icons/fi";
 import { requestDeviceCenter } from "../device-center-client";
-import { appUrl } from "../base-url";
+import { apiFetch } from "../api-client";
 import { waitForHubUpgrade, type HubUpgradeStatus } from "../hub-upgrade";
-import { withToken } from "../auth-token";
 import { useT } from "../i18n";
 import type { UiPluginInfo } from "../types";
 import { DeviceChannels } from "./DeviceChannels";
@@ -81,11 +80,10 @@ function LocalDesktopSettings() {
 		setBusy(true);
 		setError(false);
 		try {
-			const response = await fetch(withToken(appUrl(`/api/device-desktop/local/${path}`)), {
+			const response = await apiFetch(`/api/device-desktop/local/${path}`, {
 				method: body ? "POST" : "GET",
-				credentials: "same-origin",
 				signal: pending.signal,
-				...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+				...(body ? { body } : {}),
 			});
 			if (generation.current !== token || pending.signal.aborted) return;
 			if (response.status === 403) {

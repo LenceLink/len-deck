@@ -1,6 +1,5 @@
 import { useEffect, useState, useRef } from "react";
-import { appUrl } from "../base-url";
-import { withToken } from "../auth-token";
+import { apiFetch } from "../api-client";
 import { useT } from "../i18n";
 import type { DeviceTaskInteraction, DeviceTaskInteractionAnswer, QuestionAnswer } from "../types";
 
@@ -26,7 +25,7 @@ export function GroupNativeInteractions({
 		},
 		[roomId, disabled],
 	);
-	const url = withToken(appUrl(`/api/device-center/rooms/${encodeURIComponent(roomId)}/interactions`));
+	const path = `/api/device-center/rooms/${encodeURIComponent(roomId)}/interactions`;
 	useEffect(() => {
 		setError("");
 		if (disabled) {
@@ -39,7 +38,7 @@ export function GroupNativeInteractions({
 			if (busy || document.visibilityState === "hidden") return;
 			busy = true;
 			try {
-				const res = await fetch(url, { credentials: "same-origin", signal: controller.signal });
+				const res = await apiFetch(path, { signal: controller.signal });
 				const data = await res.json();
 				if (!res.ok) throw new Error(data.error || String(res.status));
 				if (!controller.signal.aborted) {
@@ -73,7 +72,7 @@ export function GroupNativeInteractions({
 			clearInterval(timer);
 			document.removeEventListener("visibilitychange", visible);
 		};
-	}, [url, disabled, refresh, refreshKey, connected]);
+	}, [path, disabled, refresh, refreshKey, connected]);
 	useEffect(() => {
 		setItems([]);
 	}, [roomId]);
@@ -82,12 +81,10 @@ export function GroupNativeInteractions({
 		const controller = new AbortController();
 		mutation.current = controller;
 		try {
-			const res = await fetch(url, {
+			const res = await apiFetch(path, {
 				method: "POST",
-				credentials: "same-origin",
 				signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ taskId: item.taskId, attemptId: item.attemptId, interactionId: item.id, ...value }),
+				body: { taskId: item.taskId, attemptId: item.attemptId, interactionId: item.id, ...value },
 			});
 			const data = await res.json();
 			if (!res.ok) throw new Error(data.error || String(res.status));

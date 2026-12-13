@@ -46,10 +46,33 @@ export class ApiError extends Error {
 }
 
 export interface ApiRequestInit extends Omit<RequestInit, "body"> {
-	/** JSON 请求体：传了即 `POST`（`method` 可覆盖），并自动补 `Content-Type`。 */
+	/**
+	 * 请求体。普通对象/数组按 JSON 发：传了即 `POST`（`method` 可覆盖），并自动补 `Content-Type`。
+	 * 已经是线上格式的 `BodyInit`（`string` / `FormData` / `Blob` / `ArrayBuffer` / 视图 /
+	 * `URLSearchParams` / `ReadableStream`）原样透传，不再 `JSON.stringify`、也不改写 `headers`——
+	 * 否则 `FormData` 会变成 `"{}"`、字符串会被加引号。
+	 */
 	body?: unknown;
 	/** 把失败回执映射成领域错误；不传则抛 `ApiError`。 */
 	errorFor?: (failure: ApiFailure) => Error;
+}
+
+/**
+ * 已经是线上格式的请求体：不能再 `JSON.stringify`。
+ *
+ * 判断用「内建类型 + 全局可用」双保险：SSR / 测试环境里 `FormData`、`ReadableStream` 可能不存在，
+ * 直接 `instanceof` 会抛 `ReferenceError`。
+ */
+function isRawBody(body: unknown): body is BodyInit {
+	if (typeof body === "string") return true;
+	if (typeof FormData !== "undefined" && body instanceof FormData) return true;
+	if (typeof Blob !== "undefined" && body instanceof Blob) return true;
+	if (typeof ArrayBuffer !== "undefined") {
+		if (body instanceof ArrayBuffer) return true;
+		if (ArrayBuffer.isView(body)) return true;
+	}
+	if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) return true;
+	return typeof ReadableStream !== "undefined" && body instanceof ReadableStream;
 }
 
 /** 带口令的应用内绝对 URL（同源相对根）。 */
@@ -64,8 +87,11 @@ export function apiFetch(path: string, init: ApiRequestInit = {}): Promise<Respo
 	if (headers) options.headers = headers;
 	if (body !== undefined) {
 		options.method = rest.method ?? "POST";
-		options.headers = { "Content-Type": "application/json", ...headers };
-		options.body = JSON.stringify(body);
+		if (isRawBody(body)) options.body = body;
+		else {
+			options.headers = { "Content-Type": "application/json", ...headers };
+			options.body = JSON.stringify(body);
+		}
 	}
 	// 没任何 option 时就发裸 URL：浏览器默认的 credentials 已经是同源。
 	if (Object.keys(options).length === 0) return fetch(apiUrl(path));

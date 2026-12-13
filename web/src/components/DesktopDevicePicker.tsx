@@ -1,8 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { FiCheck, FiMonitor } from "react-icons/fi";
-import { appUrl } from "../base-url";
-import { withToken } from "../auth-token";
+import { apiFetch } from "../api-client";
 import { openDeviceAccess, pageDeviceId, type DesktopAccess } from "../device-access";
 import { useT } from "../i18n";
 import { useFloatingPanel } from "../use-floating-panel";
@@ -40,10 +39,7 @@ export function DesktopDevicePicker({ access, visible }: { access: DesktopAccess
 			try {
 				const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]);
 				const request = () =>
-					fetch(withToken(appUrl(pageDeviceId() ? "/__desktop_devices" : "/api/device-center/devices")), {
-						credentials: "same-origin",
-						signal,
-					});
+					apiFetch(pageDeviceId() ? "/__desktop_devices" : "/api/device-center/devices", { signal });
 				let response = await request();
 				for (let retry = 0; retry < 2 && [502, 503, 504].includes(response.status); retry++) {
 					await response.body?.cancel();

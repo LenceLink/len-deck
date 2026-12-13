@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { CanvasClient } from "./canvas/canvas-client";
-import { appUrl } from "../base-url";
-import { withToken } from "../auth-token";
+import { apiFetch } from "../api-client";
 import { useAppField } from "../app-globals";
 import { useT } from "../i18n";
 import type { ServerMessage } from "../types";
@@ -38,7 +37,7 @@ export function GroupCanvasBinding({
 		const controller = new AbortController();
 		operation.current = controller;
 		setBusy(false);
-		void fetch(withToken(appUrl("/api/device-center/chat-status")), { signal: controller.signal })
+		void apiFetch("/api/device-center/chat-status", { signal: controller.signal })
 			.then(async (res) => {
 				const data = await res.json();
 				if (!res.ok || !data.deviceId) throw new Error(data.error ?? "Local device identity unavailable");
@@ -78,11 +77,10 @@ export function GroupCanvasBinding({
 		try {
 			const graph = graphs.find((item) => item.id === graphId);
 			if (!clear && (!graph || !cwd.trim() || !deviceId)) throw new Error("Select a local graph and workspace");
-			const response = await fetch(withToken(appUrl(`/api/device-center/rooms/${encodeURIComponent(roomId)}/canvas`)), {
+			const response = await apiFetch(`/api/device-center/rooms/${encodeURIComponent(roomId)}/canvas`, {
 				method: "POST",
 				signal: controller.signal,
-				headers: { "Content-Type": "application/json" },
-				body: JSON.stringify({ binding: clear ? null : { deviceId, graphId, cwd: cwd.trim(), title: graph!.name } }),
+				body: { binding: clear ? null : { deviceId, graphId, cwd: cwd.trim(), title: graph!.name } },
 			});
 			const data = await response.json();
 			if (!response.ok) throw new Error(data.error ?? "Canvas binding failed");

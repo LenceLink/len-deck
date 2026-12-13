@@ -146,9 +146,11 @@ describe("native CLI creation", () => {
 		renderModal();
 		await flush();
 		const engines = Object.values(ENGINE_CATALOG).filter((engine) => engine.cliCommand);
-		expect(fetch).toHaveBeenCalledExactlyOnceWith("/api/native-cli/discovery?cwd=%2Fproject", {
-			signal: expect.any(AbortSignal),
-		});
+		expect(fetch).toHaveBeenCalledExactlyOnceWith(
+			"/api/native-cli/discovery?cwd=%2Fproject",
+			// `apiFetch` 统一补 `credentials: "same-origin"`（与浏览器默认值等价），断言只钉「URL + 可中断」。
+			expect.objectContaining({ signal: expect.any(AbortSignal) }),
+		);
 		expect(document.querySelectorAll(".native-cli-create-option")).toHaveLength(engines.length + 1);
 		expect(
 			Array.from(document.querySelectorAll(".native-cli-create-option strong"))
@@ -216,9 +218,10 @@ describe("native CLI creation", () => {
 		expect(fetch).not.toHaveBeenCalled();
 		renderModal({ cwd: remoteCwd });
 		expect(option(ENGINE_CATALOG.claude.name).disabled).toBe(true);
-		expect(fetch).toHaveBeenCalledExactlyOnceWith(`/api/native-cli/discovery?cwd=${encodeURIComponent(remoteCwd)}`, {
-			signal: expect.any(AbortSignal),
-		});
+		expect(fetch).toHaveBeenCalledExactlyOnceWith(
+			`/api/native-cli/discovery?cwd=${encodeURIComponent(remoteCwd)}`,
+			expect.objectContaining({ signal: expect.any(AbortSignal) }),
+		);
 		await flush();
 		const location = document.querySelector(".native-cli-create-cwd")!;
 		expect(location.getAttribute("title")).toBe(remoteCwd);

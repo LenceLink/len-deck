@@ -1,4 +1,5 @@
 import { deviceLabel } from "../../server/device-center/device-label";
+import { apiFetch } from "./api-client";
 import { appBase, appUrl } from "./base-url";
 import { withToken } from "./auth-token";
 import type { Translate } from "./i18n";
@@ -48,8 +49,7 @@ export async function openPageDesktop(t: Translate, name: string, signal?: Abort
 	if (!id) return;
 	const initialRevision = revision;
 	if (desktopAccess) return;
-	const response = await fetch(withToken(appUrl("/api/device-center/chat-status")), {
-		credentials: "same-origin",
+	const response = await apiFetch("/api/device-center/chat-status", {
 		signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
 	});
 	if (!response.ok) throw new Error("Device status unavailable");
@@ -122,11 +122,9 @@ export async function requestDeviceAccessUrl(
 		url.searchParams.set("preview", preview ? "1" : "0");
 		return { url: url.href, transport: "hub" as const, fallbackOrigin: undefined };
 	}
-	const response = await fetch(withToken(appUrl(`/api/device-center/devices/${encodeURIComponent(id)}/open`)), {
+	const response = await apiFetch(`/api/device-center/devices/${encodeURIComponent(id)}/open`, {
 		method: "POST",
-		headers: { "Content-Type": "application/json" },
-		body: JSON.stringify({ preferLan: true, desktop, basePath: new URL(appUrl("/"), window.location.href).pathname }),
-		credentials: "same-origin",
+		body: { preferLan: true, desktop, basePath: new URL(appUrl("/"), window.location.href).pathname },
 		signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(30000)]) : AbortSignal.timeout(30000),
 	});
 	if (!response.ok) throw new Error(t("deviceAccessOpenFailed"));

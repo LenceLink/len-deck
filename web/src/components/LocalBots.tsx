@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { appConfirm } from "./AppDialog";
-import { appUrl } from "../base-url";
-import { withToken } from "../auth-token";
+import { apiFetch } from "../api-client";
 import { useT } from "../i18n";
 import { openBotChat } from "../bot-chat";
 import { importBotBundle } from "../bot-import";
@@ -52,11 +51,10 @@ const blank = (cwd = ""): Omit<Bot, "id" | "revision"> => ({
 });
 // 与左栏「智能体」区对称：设备中心是管理入口，Bot 行上的「私聊」只负责跳回对话入口。
 async function request(path: string, signal: AbortSignal, body?: object) {
-	const response = await fetch(withToken(appUrl(`/api/device-center/${path}`)), {
+	const response = await apiFetch(`/api/device-center/${path}`, {
 		method: body ? "POST" : "GET",
-		credentials: "same-origin",
 		signal,
-		...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+		...(body ? { body } : {}),
 	});
 	const data = await response.json();
 	if (!response.ok) throw new Error(data.error || String(response.status));

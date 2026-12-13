@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { FiChevronRight, FiDownload, FiTerminal } from "react-icons/fi";
 import { ENGINE_CATALOG } from "../../../server/engine-catalog";
 import type { NativeCliConfig, NativeCliDiscoveryResult } from "../types";
-import { appUrl } from "../base-url";
+import { apiFetch } from "../api-client";
 import { parseRemoteWorkspaceUri } from "../remote-ssh-client";
 import { useT } from "../i18n";
 import { isNativeCliRemoteCwd, nativeCliArgumentLines } from "../native-cli";
@@ -59,7 +59,7 @@ function NativeCliCreateForm({ cwd, onClose, onCreate, disabled = false }: Nativ
 		discoveryController.current = controller;
 		void (async () => {
 			try {
-				const response = await fetch(appUrl(`/api/native-cli/discovery?cwd=${encodeURIComponent(cwd)}`), {
+				const response = await apiFetch(`/api/native-cli/discovery?cwd=${encodeURIComponent(cwd)}`, {
 					signal: controller.signal,
 				});
 				const result = await response.json();

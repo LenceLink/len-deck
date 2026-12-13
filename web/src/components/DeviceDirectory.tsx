@@ -1,9 +1,7 @@
 import { useEffect, useState } from "react";
 import { FiCheck, FiEdit2, FiExternalLink, FiMonitor, FiRefreshCw, FiX } from "react-icons/fi";
-import { requestJson } from "../api-client";
-import { appUrl } from "../base-url";
+import { apiFetch, requestJson } from "../api-client";
 import { openDeviceAccess } from "../device-access";
-import { withToken } from "../auth-token";
 import { useT } from "../i18n";
 import { DevicePanel } from "./DevicePanel";
 
@@ -52,9 +50,8 @@ export function DeviceDirectory({
 		async function load() {
 			controller = new AbortController();
 			try {
-				const response = await fetch(withToken(appUrl("/api/device-center/devices")), {
+				const response = await apiFetch("/api/device-center/devices", {
 					signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
-					credentials: "same-origin",
 				});
 				if (!response.ok)
 					throw new Error(response.status === 409 ? t("deviceDirectory.pairAgain") : t("deviceDirectory.loadFailed"));

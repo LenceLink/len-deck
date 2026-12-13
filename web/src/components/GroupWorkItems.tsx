@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { appUrl } from "../base-url";
-import { withToken } from "../auth-token";
+import { apiFetch } from "../api-client";
 import { useT } from "../i18n";
 import type { MessageKey } from "../i18n/catalog";
 import type { GroupTask } from "../device-group-messages";
@@ -68,11 +67,10 @@ async function workRequest<T>(
 	body?: object,
 	method: "PATCH" | "POST" = "PATCH",
 ): Promise<T> {
-	const response = await fetch(withToken(appUrl(`/api/device-center/${path}`)), {
+	const response = await apiFetch(`/api/device-center/${path}`, {
 		method: body ? method : "GET",
 		signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
-		credentials: "same-origin",
-		...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
+		...(body ? { body } : {}),
 	});
 	const data = await response.json();
 	if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);

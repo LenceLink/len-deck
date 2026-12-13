@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { FiMonitor } from "react-icons/fi";
-import { appUrl } from "../base-url";
-import { withToken } from "../auth-token";
+import { apiFetch } from "../api-client";
 import {
 	closeDesktopAccess,
 	getDesktopAccess,
@@ -45,8 +44,7 @@ export function GroupDesktopPreview({ group, visible }: { group: ActiveGroupStat
 		async function poll() {
 			try {
 				const read = async (path: string) => {
-					const response = await fetch(withToken(appUrl(`/api/device-center/${path}`)), {
-						credentials: "same-origin",
+					const response = await apiFetch(`/api/device-center/${path}`, {
 						signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
 					});
 					if (!response.ok) throw new Error("Group desktop directory unavailable");

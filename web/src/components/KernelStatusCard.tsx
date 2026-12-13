@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { appUrl } from "../base-url";
+import { apiFetch } from "../api-client";
 import { useT } from "../i18n";
 import { parseKernelStatus, splitKernelUptime, type KernelStatusModel } from "../kernel-status";
 
@@ -15,7 +15,7 @@ export function KernelStatusCard() {
 
 	useEffect(() => {
 		let alive = true;
-		void fetch(appUrl("/api/health"))
+		void apiFetch("/api/health")
 			.then((response) => (response.ok ? response.json() : null))
 			.then((body: unknown) => {
 				if (alive) setModel(parseKernelStatus(body));
