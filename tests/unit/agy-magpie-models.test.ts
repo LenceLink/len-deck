@@ -274,9 +274,16 @@ class FakePooledDriver extends BaseAgentDriver {
 	disposed = false;
 	invalidatedSids: string[] = [];
 	prompts: string[] = [];
+	holdTurn = false;
+	private pendingDone: (() => void) | null = null;
+	private startedResolve: (() => void) | null = null;
+	readonly startedPromise: Promise<void>;
 
 	constructor(cwd: string) {
 		super(cwd);
+		this.startedPromise = new Promise<void>((resolve) => {
+			this.startedResolve = resolve;
+		});
 	}
 
 	async createSession(): Promise<string> {
@@ -296,7 +303,24 @@ class FakePooledDriver extends BaseAgentDriver {
 	async sendPrompt(prompt: string, _attachments: unknown, sink: AgentEventSink): Promise<void> {
 		this.alive = true;
 		this.prompts.push(prompt);
+		this.startedResolve?.();
+		this.startedResolve = null;
+		if (this.holdTurn) {
+			await new Promise<void>((resolve) => {
+				this.pendingDone = () => {
+					sink.onTurnComplete({ sessionId: "shared-sid-1" });
+					resolve();
+				};
+			});
+			return;
+		}
 		sink.onTurnComplete({ sessionId: "shared-sid-1" });
+	}
+
+	finishHeldTurn(): void {
+		const done = this.pendingDone;
+		this.pendingDone = null;
+		done?.();
 	}
 
 	async abort(): Promise<void> {}
@@ -404,6 +428,57 @@ describe("UniversalSession 同标签页多槽常驻 driver 复用", () => {
 			expect(first.disposed).toBe(true);
 			expect(created).toHaveLength(2);
 
+			session.dispose();
+		} finally {
+			rmSync(dataDir, { recursive: true, force: true });
+			rmSync(dirA, { recursive: true, force: true });
+		}
+	});
+
+	it("后台 Magpie 轮次运行中，切新会话用官方模型发消息绝不复用忙碌的 Magpie driver", async () => {
+		const dataDir = mkdtempSync(join(tmpdir(), "agy-slot-bg-data-"));
+		const dirA = mkdtempSync(join(tmpdir(), "agy-slot-bg-a-"));
+		const created: FakePooledDriver[] = [];
+		try {
+			setAgyMagpieDualRoute(true);
+			setEngineKeepCount(2);
+			const store = new UniversalSessionStore(dataDir);
+			const first = new FakePooledDriver(dirA);
+			first.holdTurn = true;
+			created.push(first);
+			const session = new UniversalSession({
+				clientId: "test-client-bg",
+				cwd: dirA,
+				dataDir,
+				send: () => {},
+				store,
+				driver: first,
+				driverFactory: (cwd) => {
+					const d = new FakePooledDriver(cwd);
+					created.push(d);
+					return d;
+				},
+				engine: "agy-acp",
+			});
+
+			// 1. 会话 1 启动 Magpie 路线轮次并保持流式进行中
+			await session.setModel("agy-acp/wb2api/deepseek-v4.1-flash-merge");
+			const magpieTurn = session.prompt("running magpie");
+			await first.startedPromise;
+			expect(first.prompts).toEqual(["running magpie"]);
+
+			// 2. 新开会话 2 并切换官方模型发消息 → 应使用独立官方 driver，不复用忙碌的 first
+			await session.newChat();
+			await session.setModel("agy-acp/gemini-4-neon-medium");
+			await session.prompt("official while magpie busy");
+
+			expect(first.prompts).toEqual(["running magpie"]);
+			expect(first.disposed).toBe(false);
+			const officialDriver = created.find((d) => d !== first && d.prompts.includes("official while magpie busy"));
+			expect(officialDriver).toBeDefined();
+
+			first.finishHeldTurn();
+			await magpieTurn;
 			session.dispose();
 		} finally {
 			rmSync(dataDir, { recursive: true, force: true });

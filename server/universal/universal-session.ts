@@ -2810,6 +2810,7 @@ export class UniversalSession implements DispatchSession {
 
 		if (
 			this.activeDriverSlotKey === nextKey &&
+			!prevInUse &&
 			normalizePathKey(this.driver.getCwd()) === normalizePathKey(targetCwd)
 		) {
 			// 新建会话/刷新重连后的首次发消息：当前 driver 只是尚未拉起进程的空壳，优先从全局闲置池借出同槽位存活进程
@@ -2852,9 +2853,13 @@ export class UniversalSession implements DispatchSession {
 		}
 
 		const cached = this.driverSlots.get(nextKey);
+		const cachedInUse =
+			Boolean(cached) &&
+			(this.turn?.driver === cached || Array.from(this.bgTurns.values()).some((t) => t.driver === cached));
 		const canReuseCached =
 			Boolean(cached) &&
 			cached !== prevDriver &&
+			!cachedInUse &&
 			(typeof cached!.hasLiveProcess !== "function" || cached!.hasLiveProcess());
 		const pooled = !canReuseCached ? checkoutIdleDriver(poolKey) : null;
 		const reused = canReuseCached && cached ? cached : pooled && pooled !== prevDriver ? pooled : null;
@@ -2907,6 +2912,8 @@ export class UniversalSession implements DispatchSession {
 		this.pendingToolResults = [];
 		if (createNextDriver) {
 			this.driver = this.createPreparedDriver(nextCwd);
+			// 新建空壳 driver 尚未绑定具体路线槽位，清空 activeDriverSlotKey，确保下次发消息按目标路线重新分槽/复用
+			this.activeDriverSlotKey = "";
 		}
 		return true;
 	}
@@ -2926,6 +2933,10 @@ export class UniversalSession implements DispatchSession {
 			} catch {}
 		}
 		this.driver = bgTurn.driver;
+		// 同步当前前台 driver 的路线槽位键，防止切回后台 Magpie/官方轮次后 activeDriverSlotKey 仍停留在旧路线
+		const bgSlotKey = this.resolveDriverSlotKey(bgTurn.cwd, bgTurn.model);
+		this.activeDriverSlotKey = bgSlotKey;
+		this.driverSlots.set(bgSlotKey, bgTurn.driver);
 		this.turn = bgTurn;
 		this.turnConvId = bgTurn.conv.id;
 		this.isStreaming = true;
