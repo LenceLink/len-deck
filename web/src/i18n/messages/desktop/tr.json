@@ -40,5 +40,5 @@
 	"desktop.clipboardBoth": "Çift yönlü",
 	"desktop.clipboardReady": "Metin, resim, dosya · eşitlemek için kopyalayın",
 	"desktop.clipboardHint": "Etkinleştirdikten sonraki kopyaları eşitler. En fazla 32 dosya ve 32 MB.",
-	"desktop.clipboardLocal": "Otomatik eşitleme kendi localhost adresinizde pi-web-ui gerektirir."
+	"desktop.clipboardLocal": "Otomatik eşitleme kendi localhost adresinizde LenDeck gerektirir."
 }

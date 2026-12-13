@@ -40,5 +40,5 @@
 	"desktop.clipboardBoth": "双方向",
 	"desktop.clipboardReady": "テキスト・画像・ファイル · コピーで同期",
 	"desktop.clipboardHint": "有効にした後のコピーを同期。1 回につき最大 32 ファイル、合計 32 MB。",
-	"desktop.clipboardLocal": "自動同期には手元の localhost の pi-web-ui から開く必要があります。"
+	"desktop.clipboardLocal": "自動同期には手元の localhost の LenDeck から開く必要があります。"
 }

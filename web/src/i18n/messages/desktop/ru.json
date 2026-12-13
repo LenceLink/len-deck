@@ -40,5 +40,5 @@
 	"desktop.clipboardBoth": "В обе стороны",
 	"desktop.clipboardReady": "Текст, изображения, файлы · скопируйте для синхронизации",
 	"desktop.clipboardHint": "Синхронизирует новые копии. До 32 файлов и 32 МБ за раз.",
-	"desktop.clipboardLocal": "Автосинхронизация требует pi-web-ui на вашем localhost."
+	"desktop.clipboardLocal": "Автосинхронизация требует LenDeck на вашем localhost."
 }
