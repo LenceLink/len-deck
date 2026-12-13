@@ -314,7 +314,8 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 			let node = target instanceof HTMLElement ? target : null;
 			while (node && node !== el) {
 				const max = node.scrollHeight - node.clientHeight;
-				if (max > 1) {
+				// 忽略 1~4px 的亚像素/行高舍入误差，避免误判为可滚动子容器而放行
+				if (max > 4) {
 					const overflowY = window.getComputedStyle(node).overflowY;
 					if (overflowY === "auto" || overflowY === "scroll") {
 						if ((dy > 0 && node.scrollTop > 1) || (dy < 0 && node.scrollTop < max - 1)) {
@@ -328,10 +329,16 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 		};
 
 		const onOuterScroll = () => {
-			if (!outerLockActive || !outerEl || lockedAxis === "x") return;
+			if (!outerLockActive || !outerEl || (hasHorizChild && lockedAxis === "x")) return;
 			if (Math.abs(outerEl.scrollTop - outerLockedTop) > 0.5) {
 				outerEl.scrollTop = outerLockedTop;
 			}
+		};
+
+		// 用户在小窗外（外层消息流）发起新触摸或滚轮时，立即解除小窗残留的惯性锁定
+		const onOuterNewGesture = (ev: Event) => {
+			if (ev.target instanceof Node && el.contains(ev.target)) return;
+			releaseOuterLock();
 		};
 
 		const releaseOuterLock = () => {
@@ -341,6 +348,8 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 			}
 			if (outerEl) {
 				outerEl.removeEventListener("scroll", onOuterScroll);
+				outerEl.removeEventListener("touchstart", onOuterNewGesture, true);
+				outerEl.removeEventListener("wheel", onOuterNewGesture, true);
 				outerEl = null;
 			}
 			outerLockActive = false;
@@ -363,6 +372,8 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 					outerLockedTop = outer.scrollTop;
 					outerLockActive = true;
 					outer.addEventListener("scroll", onOuterScroll, { passive: true });
+					outer.addEventListener("touchstart", onOuterNewGesture, { capture: true, passive: true });
+					outer.addEventListener("wheel", onOuterNewGesture, { capture: true, passive: true });
 				}
 			}
 		};
@@ -377,9 +388,11 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 			lastY = curY;
 
 			if (lockedAxis === null) {
-				if (Math.abs(totalDx) >= 6 && Math.abs(totalDx) > Math.abs(totalDy) * 1.2) {
+				if (hasHorizChild && Math.abs(totalDx) >= 6 && Math.abs(totalDx) > Math.abs(totalDy) * 1.2) {
 					lockedAxis = "x";
 					outerLockActive = false;
+				} else if (!hasHorizChild && Math.abs(totalDx) >= 12 && Math.abs(totalDx) > Math.abs(totalDy) * 2.5) {
+					lockedAxis = "x";
 				} else if (Math.abs(totalDy) >= 6 && Math.abs(totalDy) >= Math.abs(totalDx)) {
 					lockedAxis = "y";
 				} else if (hasHorizChild && Math.abs(totalDx) > Math.abs(totalDy)) {
@@ -406,8 +419,8 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 
 		const onTouchEnd = () => {
 			if (!outerLockActive) return;
-			// 短暂覆盖松手瞬间浏览器可能补发的惯性尾部 scroll，随后立即释放
-			outerUnlockTimer = window.setTimeout(releaseOuterLock, 120);
+			// 覆盖松手后惯性滚动尾部穿透，若用户在此期间触摸小窗外部则由 onOuterNewGesture 立即释放
+			outerUnlockTimer = window.setTimeout(releaseOuterLock, 400);
 		};
 
 		el.addEventListener("touchstart", onTouchStart, { passive: true });

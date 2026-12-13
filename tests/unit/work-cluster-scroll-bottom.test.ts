@@ -515,7 +515,7 @@ it("移动端小窗在顶/底边界继续滑动时拦截 touchmove，中间位�
 	dispatchTouch("touchstart", 100, 200);
 	expect(dispatchTouch("touchmove", 102, 201).defaultPrevented).toBe(true);
 
-	// 7. 触摸小窗期间若外层 .messages 被穿透触发 scroll，应立即钉回起始 scrollTop
+	// 7. 触摸小窗期间（含斜向手势无横向子容器与松手惯性窗口）若外层 .messages 被穿透触发 scroll，应立即钉回起始 scrollTop；外部新触摸应立即释放
 	const outer = container.querySelector<HTMLElement>(".messages")!;
 	let outerTop = 240;
 	Object.defineProperty(outer, "scrollTop", {
@@ -527,8 +527,20 @@ it("移动端小窗在顶/底边界继续滑动时拦截 touchmove，中间位�
 	});
 	scrollTop = 120;
 	dispatchTouch("touchstart", 100, 200);
+	dispatchTouch("touchmove", 112, 193); // 无横向子容器时的斜向滑动，不应释放外层锁
 	outerTop = 190;
 	outer.dispatchEvent(new Event("scroll"));
 	expect(outerTop).toBe(240);
 	workScroll.dispatchEvent(new Event("touchend", { bubbles: true }));
+	// 惯性窗口内仍锁定
+	outerTop = 210;
+	outer.dispatchEvent(new Event("scroll"));
+	expect(outerTop).toBe(240);
+	// 用户在外层发起新触摸后立即释放锁定
+	const outerTouch = new Event("touchstart", { bubbles: true, cancelable: true });
+	Object.defineProperty(outerTouch, "touches", { value: [{ clientX: 100, clientY: 500 }], configurable: true });
+	outer.dispatchEvent(outerTouch);
+	outerTop = 180;
+	outer.dispatchEvent(new Event("scroll"));
+	expect(outerTop).toBe(180);
 });
