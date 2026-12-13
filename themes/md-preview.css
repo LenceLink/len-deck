@@ -11,6 +11,7 @@
 	--switch-bg-on: #8b5cf6;
 	--switch-border-on: #8b5cf6;
 	--switch-knob-on: #ffffff;
+	--inputbox-bg: var(--bg-elev2);
 }
 
 /* ---- ambient gradient（镜像 .fp-markdown 预览底色，覆盖整个窗口）---- */
