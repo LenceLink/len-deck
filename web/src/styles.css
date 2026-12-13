@@ -23384,6 +23384,35 @@
 		cursor: default;
 	}
 
+	@keyframes fp-overlay-in {
+		from {
+			opacity: 0;
+		}
+		to {
+			opacity: 1;
+		}
+	}
+	@keyframes fp-modal-in {
+		from {
+			opacity: 0;
+			transform: scale(0.985);
+		}
+		to {
+			opacity: 1;
+			transform: scale(1);
+		}
+	}
+	@keyframes fp-sheet-in {
+		from {
+			opacity: 0;
+			transform: translateY(18px);
+		}
+		to {
+			opacity: 1;
+			transform: translateY(0);
+		}
+	}
+
 	.fp-overlay {
 		position: fixed;
 		inset: 0;
@@ -23395,6 +23424,7 @@
 		background: rgba(4, 5, 8, 0.72);
 		padding: 28px;
 		overscroll-behavior: contain;
+		animation: fp-overlay-in 0.16s ease-out;
 	}
 
 	.fp-overlay.fullscreen {
@@ -23413,7 +23443,7 @@
 		box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
 		overflow: hidden;
 		overscroll-behavior: contain;
-		transform: translateZ(0);
+		animation: fp-modal-in 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 	}
 
 	.fp.fullscreen {
@@ -24751,6 +24781,7 @@
 			display: flex;
 			flex-direction: column;
 			overflow: hidden;
+			animation: fp-sheet-in 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 		}
 		.fp-markdown {
 			padding: 16px 16px calc(24px + env(safe-area-inset-bottom, 0px));

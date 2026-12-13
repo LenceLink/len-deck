@@ -458,7 +458,7 @@ export function FilePreview({
 				</a>
 			) : null,
 		"host:fp-edit":
-			kind === "text" && !isBinary && loaded ? (
+			kind === "text" && !isBinary && !isOffice ? (
 				<button
 					type="button"
 					className={`fp-attach edit ${editing ? "on" : ""}`}
