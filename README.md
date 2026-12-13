@@ -10,7 +10,9 @@
 
 <p align="center">Conversations, tools, and collaboration in one browser or desktop workspace.</p>
 
-**English** · [简体中文](./README.zh-CN.md) · [繁體中文](./README.zh-TW.md) · [Docs](./docs/README.md) · [Releases](https://git.lence.top/lence/len-deck/releases)
+**English** · [简体中文](./README.zh-CN.md) · [繁體中文](./README.zh-TW.md) · [Docs](./docs/README.md) · [Releases](https://github.com/LenceLink/len-deck/releases)
+
+> Forked from [xing-shuyin/pi-web-ui](https://github.com/xing-shuyin/pi-web-ui), released under the [MIT License](./LICENSE).
 
 ![The LenDeck workspace in action](./assets/readme/workspace.gif)
 
@@ -38,7 +40,7 @@ len .
 Open `http://127.0.0.1:8787` if the browser does not open automatically.
 In workspace settings, configure a model provider and its credentials, select a model, and send your first task.
 
-Prefer a packaged app? Choose an [Electron desktop build or Windows portable package](https://git.lence.top/lence/len-deck/releases).
+Prefer a packaged app? Choose an [Electron desktop build or Windows portable package](https://github.com/LenceLink/len-deck/releases).
 
 [Deployment & installation guide](./docs/deployment.md) · [Workspace documentation](./docs/README.md)
 
@@ -97,7 +99,7 @@ For remote access, use the deployment guide to configure authentication and your
 To run from source:
 
 ```bash
-git clone https://git.lence.top/lence/len-deck.git
+git clone https://github.com/LenceLink/len-deck.git
 cd len-deck
 npm ci
 npm run dev
@@ -108,9 +110,9 @@ See the [development guide](./docs/development.md) for checks, builds, and contr
 
 ## Repository & Releases
 
-- **Repository:** [len-deck](https://git.lence.top/lence/len-deck)
-- **Issues:** [Issues](https://git.lence.top/lence/len-deck/issues)
-- **Releases:** [Downloads and release notes](https://git.lence.top/lence/len-deck/releases)
+- **Repository:** [len-deck](https://github.com/LenceLink/len-deck)
+- **Issues:** [Issues](https://github.com/LenceLink/len-deck/issues)
+- **Releases:** [Downloads and release notes](https://github.com/LenceLink/len-deck/releases)
 
 Thanks to [pi](https://github.com/badlogic/pi-mono) and its contributors for the upstream coding-agent foundation.
 

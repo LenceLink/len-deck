@@ -113,7 +113,7 @@ describe("agy-acp Magpie 双路模型路由（方案 B+）", () => {
 
 	it("网关地址规范化：去末尾斜杠，非法协议回退默认值", () => {
 		expect(normalizeAgyMagpieGatewayUrl("http://127.0.0.1:3425///")).toBe("http://127.0.0.1:3425");
-		expect(normalizeAgyMagpieGatewayUrl("https://magpie.lence.top/")).toBe("https://magpie.lence.top");
+		expect(normalizeAgyMagpieGatewayUrl("https://magpie.example.com/")).toBe("https://magpie.example.com");
 		expect(normalizeAgyMagpieGatewayUrl("ftp://bad")).toBe(DEFAULT_AGY_MAGPIE_GATEWAY_URL);
 		expect(normalizeAgyMagpieGatewayUrl("")).toBe(DEFAULT_AGY_MAGPIE_GATEWAY_URL);
 	});

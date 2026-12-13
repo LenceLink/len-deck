@@ -10,7 +10,9 @@
 
 <p align="center">在浏览器或桌面里，串起对话、工具与协作。</p>
 
-[English](./README.md) · **简体中文** · [繁體中文](./README.zh-TW.md) · [使用文档](./docs/README.md) · [下载](https://git.lence.top/lence/len-deck/releases)
+[English](./README.md) · **简体中文** · [繁體中文](./README.zh-TW.md) · [使用文档](./docs/README.md) · [下载](https://github.com/LenceLink/len-deck/releases)
+
+> 本项目 Fork 自 [xing-shuyin/pi-web-ui](https://github.com/xing-shuyin/pi-web-ui)，基于 [MIT 许可证](./LICENSE)发布。
 
 ![LenDeck 工作区实录](./assets/readme/workspace.gif)
 
@@ -38,7 +40,7 @@ len .
 默认打开浏览器，地址为 `http://127.0.0.1:8787`。
 首次使用，在设置中配置模型提供商、凭据与模型，即可开始对话。
 
-偏好安装包？可以选择 [Electron 桌面版或 Windows 便携包](https://git.lence.top/lence/len-deck/releases)。
+偏好安装包？可以选择 [Electron 桌面版或 Windows 便携包](https://github.com/LenceLink/len-deck/releases)。
 
 [部署与安装指南](./docs/deployment.md) · [工作台文档](./docs/README.md)
 
@@ -97,7 +99,7 @@ Bot 群组把设备上的代理带入共享对话，用于协调与任务派发�
 从源码运行：
 
 ```bash
-git clone https://git.lence.top/lence/len-deck.git
+git clone https://github.com/LenceLink/len-deck.git
 cd len-deck
 npm ci
 npm run dev
@@ -108,9 +110,9 @@ npm run dev
 
 ## 仓库与发布
 
-- **代码仓库：**[len-deck](https://git.lence.top/lence/len-deck)
-- **问题反馈：**[Issues](https://git.lence.top/lence/len-deck/issues)
-- **版本更新：**[下载与发布说明](https://git.lence.top/lence/len-deck/releases)
+- **代码仓库：**[len-deck](https://github.com/LenceLink/len-deck)
+- **问题反馈：**[Issues](https://github.com/LenceLink/len-deck/issues)
+- **版本更新：**[下载与发布说明](https://github.com/LenceLink/len-deck/releases)
 
 感谢上游 [pi](https://github.com/badlogic/pi-mono) 及其贡献者提供编码智能体基础。
 

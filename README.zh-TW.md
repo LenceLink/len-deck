@@ -2,11 +2,13 @@
 
 [English](./README.md) · [简体中文](./README.zh-CN.md) · **繁體中文**
 
+> 本專案 Fork 自 [xing-shuyin/pi-web-ui](https://github.com/xing-shuyin/pi-web-ui)，依 [MIT 授權](./LICENSE)發佈。
+
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 LenDeck 是面向 AI 程式開發代理的 Web 工作台，將對話、檔案、終端機與 Git 放在同一個介面。它基於 [pi coding agent](https://github.com/badlogic/pi-mono)，支援在瀏覽器中使用，也提供 Electron 桌面版與 Windows 可攜版。
 
-**[文件中心](docs/README.md)** · [下載發行版](https://git.lence.top/lence/len-deck/releases) · [更新紀錄](CHANGELOG.md)
+**[文件中心](docs/README.md)** · [下載發行版](https://github.com/LenceLink/len-deck/releases) · [更新紀錄](CHANGELOG.md)
 
 ## 快速開始
 
@@ -44,7 +46,7 @@ npx --allow-scripts=node-pty,@google/genai,protobufjs len-deck@latest
 | ----------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | npm 全域安裝      | 經常使用 CLI、管理背景服務 | `npm install -g len-deck@latest`                                                                            |
 | npx               | 快速試用、按需啟動         | `npx len-deck@latest`；仍會使用 npm 快取與應用程式資料目錄                                                  |
-| Electron 桌面版   | 獨立桌面視窗               | [Releases](https://git.lence.top/lence/len-deck/releases)：按系統與架構選安裝包；啟動應用程式無需另裝 Node  |
+| Electron 桌面版   | 獨立桌面視窗               | [Releases](https://github.com/LenceLink/len-deck/releases)：按系統與架構選安裝包；啟動應用程式無需另裝 Node |
 | Windows 可攜版    | 解壓縮後使用、攜帶設定     | 同一 Releases 頁選擇 portable zip；解壓縮後執行 `启动Pi.bat` / `PiPortable.bat`，設定與工作區放在可攜目錄中 |
 | Docker 原始碼建置 | 容器部署                   | 使用儲存庫的 `docker-compose.yml`，見下方步驟                                                               |
 | 原始碼執行        | 開發或自行建置             | `npm ci` → `npm run build` → `npm start`                                                                    |
@@ -136,7 +138,7 @@ ssh -N -L 18787:127.0.0.1:8787 user@your-server
 ## 使用儲存庫 Compose 建置 Docker
 
 ```bash
-git clone https://git.lence.top/lence/len-deck.git
+git clone https://github.com/LenceLink/len-deck.git
 cd len-deck
 # 先編輯 docker-compose.yml，替換預設存取通行碼並按需設定掛載
 docker compose up -d --build
@@ -198,7 +200,7 @@ len-deck server restart  # 已安裝服務時執行；前景程序自行重新�
 ## 開發與貢獻
 
 ```bash
-git clone https://git.lence.top/lence/len-deck.git
+git clone https://github.com/LenceLink/len-deck.git
 cd len-deck
 npm ci
 npm run dev
@@ -213,13 +215,13 @@ npm start
 
 原始碼執行預設連接埠為 `8787`，`npm start` 不自動開啟瀏覽器。開發規範、測試與架構入口見 [AGENTS.md](AGENTS.md) 和[開發指南](docs/development.md)；桌面開發見 [desktop/README.md](desktop/README.md)。
 
-歡迎透過 [Issues](https://git.lence.top/lence/len-deck/issues) 回報問題或提出需求，透過 Pull Request 提交改進。回報問題時請附版本、系統、安裝方式、重現步驟與移除敏感資訊的日誌。
+歡迎透過 [Issues](https://github.com/LenceLink/len-deck/issues) 回報問題或提出需求，透過 Pull Request 提交改進。回報問題時請附版本、系統、安裝方式、重現步驟與移除敏感資訊的日誌。
 
 ## 儲存庫與聯絡
 
-- [len-deck 儲存庫](https://git.lence.top/lence/len-deck)
-- [Issues](https://git.lence.top/lence/len-deck/issues)：問題回報與需求建議
-- [Releases](https://git.lence.top/lence/len-deck/releases)：發行版與更新說明
+- [len-deck 儲存庫](https://github.com/LenceLink/len-deck)
+- [Issues](https://github.com/LenceLink/len-deck/issues)：問題回報與需求建議
+- [Releases](https://github.com/LenceLink/len-deck/releases)：發行版與更新說明
 
 ## 授權條款
 
