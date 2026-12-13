@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/hero-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="./assets/readme/hero.svg" />
-    <img src="./assets/readme/hero.svg" alt="pi-web-ui — Make room for better work." width="1200" />
+    <img src="./assets/readme/hero.svg" alt="LenDeck — Make room for better work." width="1200" />
   </picture>
 </p>
 
@@ -10,9 +10,9 @@
 
 <p align="center">Conversations, tools, and collaboration in one browser or desktop workspace.</p>
 
-**English** · [简体中文](./README.zh-CN.md) · [繁體中文](./README.zh-TW.md) · [Website](https://xing-shuyin.github.io/pi-web-ui-site/) · [Docs](https://xing-shuyin.github.io/pi-web-ui-site/docs.html) · [Downloads](https://github.com/xing-shuyin/pi-web-ui/releases)
+**English** · [简体中文](./README.zh-CN.md) · [繁體中文](./README.zh-TW.md) · [Docs](./docs/README.md) · [Releases](https://git.lence.top/lence/len-deck/releases)
 
-![The pi-web-ui workspace in action](./assets/readme/workspace.gif)
+![The LenDeck workspace in action](./assets/readme/workspace.gif)
 
 [Watch the walkthrough · MP4](./assets/readme/showcase.mp4)
 
@@ -29,18 +29,18 @@
 Requires **Node.js 22.19.0 or later**. Run these commands from your project directory.
 
 ```bash
-npm install -g pi-web-ui@latest
-pwu .
+npm install -g len-deck@latest
+len .
 ```
 
-`pwu`, `piwebui`, and `pi-web-ui` are equivalent commands; all subcommands and options work with each. Use `pwu [directory]` to start in a project directory.
+`len` and `len-deck` are equivalent commands; all subcommands and options work with each. Use `len [directory]` to start in a project directory.
 
 Open `http://127.0.0.1:8787` if the browser does not open automatically.
 In workspace settings, configure a model provider and its credentials, select a model, and send your first task.
 
-Prefer a packaged app? Choose an [Electron desktop build or Windows portable package](https://github.com/xing-shuyin/pi-web-ui/releases).
+Prefer a packaged app? Choose an [Electron desktop build or Windows portable package](https://git.lence.top/lence/len-deck/releases).
 
-[Installation guide](https://xing-shuyin.github.io/pi-web-ui-site/docs.html#installation) · [Workspace documentation](https://xing-shuyin.github.io/pi-web-ui-site/docs.html)
+[Deployment & installation guide](./docs/deployment.md) · [Workspace documentation](./docs/README.md)
 
 ## More than one way to work
 
@@ -54,7 +54,7 @@ Session formats, configuration, tools, and available controls vary by engine.
 In a pi-hosted workspace, native CLI conversations can also run local pi, Claude Code, Codex, or a configured DSH terminal profile.
 These are interactive terminal sessions that use each CLI's own installation, login, and permissions; they do not inherit every chat feature.
 
-[Execution modes](https://xing-shuyin.github.io/pi-web-ui-site/docs.html#modes-guide) · [Native CLI details](./docs/architecture-terminal.md#原生-cli-工作台)
+[Execution modes](./docs/goal-conversation-design.md) · [Native CLI details](./docs/architecture-terminal.md#原生-cli-工作台)
 
 ## Give the work a canvas
 
@@ -74,9 +74,9 @@ Use the device center to work with connected machines and their supported remote
 Bot groups bring device-backed agents into a shared conversation for coordination and task dispatch.
 
 Extend the workspace with **Skills, MCP, and plugins**: add tools, reusable instructions, or your own interface contributions.
-Browse the [community plugin directory](https://github.com/xing-shuyin/pi-web-ui-plugins), or start with the [plugin SDK](./plugin-sdk/README.md).
+Browse the [plugin catalog](./plugins/catalog.json), or start with the [plugin SDK](./plugin-sdk/README.md).
 
-[Device center](./docs/device-center.md) · [Bot groups and collaboration](./docs/device-collaboration.md) · [MCP and browser tools](https://xing-shuyin.github.io/pi-web-ui-site/docs.html#mcp-and-browser)
+[Device center](./docs/device-center.md) · [Bot groups and collaboration](./docs/device-collaboration.md) · [MCP and browser tools](./docs/architecture-browser.md)
 
 ## Pick your place to work
 
@@ -90,15 +90,15 @@ Browse the [community plugin directory](https://github.com/xing-shuyin/pi-web-ui
 Model credentials are configured separately from the app installation.
 For remote access, use the deployment guide to configure authentication and your network entry point.
 
-[Background service](https://xing-shuyin.github.io/pi-web-ui-site/docs.html#daemon-service) · [Docker installation](https://xing-shuyin.github.io/pi-web-ui-site/docs.html#docker-source-install) · [Deployment guide](./docs/deployment.md) · [CLI and environment](https://xing-shuyin.github.io/pi-web-ui-site/docs.html#cli-and-env)
+[Deployment guide](./docs/deployment.md) · [CLI and environment](./docs/env-vars.md)
 
 ## Build with us
 
 To run from source:
 
 ```bash
-git clone https://github.com/xing-shuyin/pi-web-ui.git
-cd pi-web-ui
+git clone https://git.lence.top/lence/len-deck.git
+cd len-deck
 npm ci
 npm run dev
 ```
@@ -106,12 +106,11 @@ npm run dev
 The default development frontend is `http://localhost:5173`.
 See the [development guide](./docs/development.md) for checks, builds, and contribution conventions, or explore the [documentation index](./docs/README.md).
 
-## Community
+## Repository & Releases
 
-- **QQ group:** 1126050727
-- **Bugs and feature requests:** [GitHub Issues](https://github.com/xing-shuyin/pi-web-ui/issues)
-- **Questions and ideas:** [GitHub Discussions](https://github.com/xing-shuyin/pi-web-ui/discussions)
-- **Releases:** [Downloads and release notes](https://github.com/xing-shuyin/pi-web-ui/releases)
+- **Repository:** [len-deck](https://git.lence.top/lence/len-deck)
+- **Issues:** [Issues](https://git.lence.top/lence/len-deck/issues)
+- **Releases:** [Downloads and release notes](https://git.lence.top/lence/len-deck/releases)
 
 Thanks to [pi](https://github.com/badlogic/pi-mono) and its contributors for the upstream coding-agent foundation.
 
