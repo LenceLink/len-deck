@@ -3,7 +3,7 @@ import { saveFilePreservingMetadata } from "./file-save.js";
 import { isUploadDataTooLong, uploadLimitBytes } from "./payload-limits.js";
 import { writeUploadExclusiveSync, writeRemoteUploadExclusive } from "./uploads.js";
 import { homedir } from "node:os";
-import { join, parse, resolve, relative, sep, isAbsolute, posix } from "node:path";
+import { parse, resolve, relative, sep, isAbsolute, posix } from "node:path";
 import type { ServerMessage, FileEntry, FileSearchResult } from "./protocol.js";
 import { pick, type ServerLang } from "./i18n.js";
 import { previewKind, looksLikeText, decodeText, hexDump, countLines } from "./text-sniff.js";
@@ -17,6 +17,7 @@ import {
 } from "./remote-ssh-service.js";
 import { launchShell, openArgv, revealArgv, type ShellName } from "./shell-activate.js";
 import { isInsideRoots } from "./path-boundary.js";
+import { resolveDataDir } from "./data-dir.js";
 
 export const IS_WIN32 = process.platform === "win32";
 
@@ -105,7 +106,7 @@ export function protectedRootKind(abs: string, opts: ProtectedRootOptions = {}):
 	if (key === pathCompareKey(parse(resolve(abs)).root)) return "root";
 	const home = opts.home ?? homedir();
 	if (home && key === pathCompareKey(home)) return "home";
-	const dataDir = opts.dataDir ?? resolve(process.env.PI_WEB_DATA_DIR ?? join(homedir(), ".pi-web"));
+	const dataDir = resolveDataDir(opts.dataDir);
 	if (dataDir && key === pathCompareKey(dataDir)) return "data";
 	return null;
 }
@@ -236,7 +237,7 @@ export interface FilesHost {
 	getActiveCwd: () => string;
 	getLang?: () => ServerLang;
 	getUploadMaxBytes?: () => number;
-	/** 高危根判定的注入点（单测用）；生产缺省走 homedir() / PI_WEB_DATA_DIR。 */
+	/** 高危根判定的注入点（单测用）；生产缺省走 homedir() / server/data-dir.ts 单源。 */
 	protectedRoots?: ProtectedRootOptions;
 }
 

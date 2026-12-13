@@ -44,6 +44,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { resolveDataDir } from "../data-dir.js";
 import type { DispatchSession, TerminalManagerLike } from "../engine-service.js";
 import type {
 	BgServer,
@@ -593,10 +594,7 @@ export class UniversalSession implements DispatchSession {
 		this.lang = opts.lang ?? "zh";
 		this.webUi = new WebUIContext((msg) => this.send(msg));
 
-		const templatesPath = join(
-			this.dataDir || process.env.PI_WEB_DATA_DIR || join(homedir(), ".pi-web"),
-			"subagent-templates.json",
-		);
+		const templatesPath = join(resolveDataDir(this.dataDir), "subagent-templates.json");
 		this.subagentTemplates = new SubagentTemplatesStore(templatesPath);
 
 		this.subagentHost = {
@@ -1824,7 +1822,7 @@ export class UniversalSession implements DispatchSession {
 				}
 			}
 			const turnDiffId = `td-${now}-${randomUUID().slice(0, 6)}`;
-			const turnDiffBackupRoot = join(this.dataDir || join(homedir(), ".pi-web"), "turn-backups");
+			const turnDiffBackupRoot = join(resolveDataDir(this.dataDir), "turn-backups");
 			turn.turnDiffCapture = startTurnDiffCapture(turn.cwd, conv.id, turnDiffId, turnDiffBackupRoot);
 			turn.userMessageId = userMsg.id;
 			turn.turnDiffAnchorUserMessageId = userMsg.id;

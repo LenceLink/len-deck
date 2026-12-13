@@ -3,12 +3,8 @@ import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { publishFileExclusiveSync } from "./atomic-file.js";
 import { shellQuotePosix, type RemoteSshService } from "./remote-ssh-service.js";
-import { homedir } from "node:os";
-import { join, resolve, posix } from "node:path";
-
-export function resolveDataDir(): string {
-	return resolve(process.env.PI_WEB_DATA_DIR ?? join(homedir(), ".pi-web"));
-}
+import { resolveDataDir } from "./data-dir.js";
+import { join, posix } from "node:path";
 
 export function uploadsRoot(dataDir = resolveDataDir()): string {
 	return join(dataDir, "uploads");

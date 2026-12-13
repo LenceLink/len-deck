@@ -99,6 +99,7 @@ export type {
 import { existsSync, readFileSync, readdirSync, rmSync, mkdirSync, statSync, watch, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { resolveDataDir } from "./data-dir.js";
 import {
 	createAgentSessionFromServices,
 	createAgentSessionRuntime,
@@ -930,8 +931,7 @@ export class ClientSession implements DispatchSession {
 		getUploadMaxBytes: () => (this.settingsSvc.current.workspaceUploadMaxMb ?? 100) * 1024 * 1024,
 	});
 	private readonly jobs = new JobRegistry({
-		logDir: () =>
-			join(this.stateStore?.dataDir ?? resolve(process.env.PI_WEB_DATA_DIR ?? join(homedir(), ".pi-web")), "jobs"),
+		logDir: () => join(resolveDataDir(this.stateStore?.dataDir), "jobs"),
 		onChange: () => this.bg.push(),
 		onExit: (job) => this.notifyBackgroundJobDone(job),
 	});
@@ -1136,7 +1136,7 @@ export class ClientSession implements DispatchSession {
 					{ key: binding.key, nativeId: binding.nativeId },
 					{
 						cwd,
-						dataDir: this.stateStore?.dataDir ?? resolve(process.env.PI_WEB_DATA_DIR ?? join(homedir(), ".pi-web")),
+						dataDir: resolveDataDir(this.stateStore?.dataDir),
 						...(isRemoteWorkspaceUri(cwd) ? { service: getGlobalRemoteSshService() ?? void 0 } : {}),
 						signal,
 						lastEventId: binding.lastEventId,
@@ -7594,7 +7594,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private turnDiffDataDir(): string {
-		return this.stateStore?.dataDir ?? resolve(process.env.PI_WEB_DATA_DIR ?? join(homedir(), ".pi-web"));
+		return resolveDataDir(this.stateStore?.dataDir);
 	}
 
 	private turnDiffKey(conv: Conversation): string {

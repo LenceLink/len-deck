@@ -28,6 +28,7 @@ import { resolveRemoteNativeCliLaunch } from "./remote-native-cli.js";
 import { BASH_DESCRIPTION, BASH_PARAMETERS, BASH_PROMPT_GUIDELINES, BASH_PROMPT_SNIPPET } from "./tool-prompts.js";
 import { withDefaultBashTimeout } from "./bash-timeout.js";
 import { splitConptyDa1, stripTerminalQueryRequests, isTerminalQueryResponse } from "./terminal-query.js";
+import { resolveDataDir } from "./data-dir.js";
 import { pick, type ServerLang } from "./i18n.js";
 import { armDelay } from "./plugin-schedule.js";
 import { isInsideRoots } from "./path-boundary.js";
@@ -44,10 +45,10 @@ export interface CommandsFile {
 
 /**
  * 全局命令文件路径：所有工作区、引擎、客户端（手机/电脑）共用同一份快捷命令列表。
- * 数据目录与服务端其它持久化数据一致（PI_WEB_DATA_DIR，缺省 ~/.pi-web）。
+ * 数据目录与服务端其它持久化数据一致（单源 server/data-dir.ts，缺省 ~/.pi-web）。
  */
 export function globalCommandsFilePath(): string {
-	const dataDir = process.env.PI_WEB_DATA_DIR || join(homedir(), ".pi-web");
+	const dataDir = resolveDataDir();
 	return join(dataDir, "commands.json");
 }
 
@@ -57,7 +58,7 @@ export function globalCommandsFilePath(): string {
  */
 function legacyCommandsFilePath(workspaceRoot: string): string {
 	if (isRemoteWorkspaceUri(workspaceRoot)) {
-		const dataDir = process.env.PI_WEB_DATA_DIR || join(homedir(), ".pi-web");
+		const dataDir = resolveDataDir();
 		return join(resolveWorkspaceSessionDir(dataDir, workspaceRoot), ".pi", "commands.json");
 	}
 	return join(workspaceRoot, ".pi", "commands.json");
@@ -620,7 +621,7 @@ function resolveShell(): { shell: string; args: string[] } {
 		]) {
 			if (cand && existsSync(cand)) return { shell: cand, args: ["-i"] };
 		}
-		const busybox = join(homedir(), ".pi-web", "bin", "bash.exe");
+		const busybox = join(resolveDataDir(), "bin", "bash.exe");
 		if (existsSync(busybox)) return { shell: busybox, args: ["-i"] };
 		return { shell: process.env.COMSPEC || "powershell.exe", args: [] };
 	}
@@ -641,7 +642,7 @@ function resolveBashShell(): { shell: string; args: string[] } {
 		]) {
 			if (cand && existsSync(cand)) return { shell: cand, args: ["-i"] };
 		}
-		const busybox = join(homedir(), ".pi-web", "bin", "bash.exe");
+		const busybox = join(resolveDataDir(), "bin", "bash.exe");
 		if (existsSync(busybox)) return { shell: busybox, args: ["-i"] };
 	}
 	const she = process.env.SHELL;

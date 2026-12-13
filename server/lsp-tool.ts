@@ -10,6 +10,7 @@ import { pick, type ServerLang } from "./i18n.js";
 import { runProcess } from "./run-process.js";
 import { spawnChildPiped, type SpawnedChild } from "./spawn-child.js";
 import { sleep } from "./async-utils.js";
+import { resolveDataDir } from "./data-dir.js";
 
 export const LSP_TOOL_NAME = "lsp";
 /** 单个文档同步给 LSP 的最大字节上限（10MB），避免超大文件异步读取和 JSON-RPC 序列化撑爆内存（I-04）。 */
@@ -233,7 +234,7 @@ function resolveBinaryUncached(cmd: string, cwd: string): string | null {
 	const home = homedir();
 	const sharedDirs = [
 		join(home, ".pi-lens", "tools", "node_modules", ".bin"),
-		join(home, ".pi-web", "lsp-servers", "node_modules", ".bin"),
+		join(resolveDataDir(), "lsp-servers", "node_modules", ".bin"),
 		join(home, ".pi", "agent", "tools", "node_modules", ".bin"),
 	];
 	for (const sharedDir of sharedDirs) {
@@ -270,7 +271,7 @@ export async function autoInstallLanguageServer(pkg: string): Promise<boolean> {
 
 	const task = (async () => {
 		try {
-			const userLspDir = join(homedir(), ".pi-web", "lsp-servers");
+			const userLspDir = join(resolveDataDir(), "lsp-servers");
 			console.warn(`[LSP] Installing language server [${pkg}] into ${userLspDir} (user-space, no sudo)…`);
 			mkdirSync(userLspDir, { recursive: true });
 			const pkgJson = join(userLspDir, "package.json");

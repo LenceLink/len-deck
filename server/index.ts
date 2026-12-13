@@ -40,6 +40,7 @@ import { createServer, type IncomingMessage } from "node:http";
 import { createConnection } from "node:net";
 import { delimiter, join, resolve } from "node:path";
 import { homedir } from "node:os";
+import { resolveDataDir, setConfiguredDataDir } from "./data-dir.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import express from "express";
 import { createMobilePushService } from "./mobile-push.js";
@@ -166,7 +167,11 @@ function cliFlag(name: string): string | undefined {
 }
 
 const CWD = resolve(cliFlag("--cwd") ?? process.env.PI_WEB_CWD ?? process.cwd());
-const DATA_DIR = resolve(cliFlag("--data-dir") ?? process.env.PI_WEB_DATA_DIR ?? join(homedir(), ".pi-web"));
+// `--data-dir` 只是把覆盖值登记进单源（server/data-dir.ts），
+// 其余子系统一律 resolveDataDir() 取同一份，避免 CLI 覆盖只对部分模块生效。
+const cliDataDir = cliFlag("--data-dir");
+if (cliDataDir?.trim()) setConfiguredDataDir(cliDataDir);
+const DATA_DIR = resolveDataDir();
 try {
 	mkdirSync(DATA_DIR, { recursive: true });
 } catch (err) {
