@@ -1073,6 +1073,15 @@ export function TopBar({
 			0,
 			new Set(REQUIRED_TOPBAR_ITEM_IDS),
 		);
+		// 兜底：若真实内容仍超出主栏可用宽度（如字体延迟加载或子项宽度突变），从可视顺序尾部继续收起非固定项
+		if (flow.clientWidth > 0 && flow.scrollWidth > flow.clientWidth + 1) {
+			for (let i = kept.length - 1; i >= 0; i--) {
+				const cand = kept[i];
+				if (!cand || REQUIRED_TOPBAR_ITEM_IDS.has(cand.id) || next.has(cand.id)) continue;
+				next.add(cand.id);
+				break;
+			}
+		}
 		setDroppedIds((prev) => (prev.size === next.size && [...next].every((id) => prev.has(id)) ? prev : next));
 	};
 	const hideTopbarText = chat.settings?.uiLayout?.topbarText === false;
@@ -1087,7 +1096,7 @@ export function TopBar({
 			setDroppedIds((prev) => (prev.size === 0 ? prev : new Set<string>()));
 		}
 	}, [layoutScaleKey]);
-	const measureKey = `${keptItems.map((it) => `${it.id}:${it.entry?.label ?? ""}`).join("|")}|${view}|${(
+	const measureKey = `${keptVisual.map((it) => `${it.id}:${it.entry?.label ?? ""}:${zoneOf(it)}`).join("|")}|${view}|${(
 		chat.tabs ?? []
 	).join(",")}|${layoutScaleKey}`;
 
@@ -1105,6 +1114,10 @@ export function TopBar({
 		if (!flow || typeof ResizeObserver === "undefined") return;
 		const ro = new ResizeObserver(() => measure());
 		ro.observe(flow);
+		// 同步监听各子项尺寸变化（如后台任务角标出现导致按钮变宽），容器宽度不变时也能及时重测溢出
+		for (const child of Array.from(flow.children)) {
+			if (!child.classList.contains("tb-spacer")) ro.observe(child);
+		}
 		return () => ro.disconnect();
 	}, [measureKey]); // eslint-disable-line react-hooks/exhaustive-deps
 	const segStart = flowKeptItems.filter((it) => zoneOf(it) === "start");

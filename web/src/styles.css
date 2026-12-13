@@ -24383,6 +24383,7 @@
 		/* 移动端保留 .tb-spacer 的弹性占位，确保顶栏「靠左 / 居中 / 靠右」对齐生效 */
 		.topbar-flow {
 			flex-wrap: nowrap;
+			overflow: hidden;
 		}
 
 		.tb-tab {
@@ -26451,6 +26452,31 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+
+	@media (max-width: 768px) {
+		.icon-editor-head {
+			flex-wrap: wrap;
+			row-gap: 4px;
+		}
+
+		.icon-editor-title {
+			order: 1;
+		}
+
+		.icon-editor-close {
+			order: 2;
+			margin-left: auto;
+		}
+
+		.icon-editor-hint {
+			order: 3;
+			flex: 1 0 100%;
+			white-space: normal;
+			overflow: visible;
+			text-overflow: clip;
+			line-height: 1.4;
+		}
 	}
 
 	.icon-editor-close {
