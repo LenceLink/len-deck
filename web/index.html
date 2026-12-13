@@ -4,7 +4,10 @@
 		<meta charset="UTF-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
 		<meta name="color-scheme" content="light dark" />
-		<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+		<!-- favicon 只声明位图：Chrome 会把 SVG 图标光栅化成约 16px 的位图缓存，HiDPI 下再放大会发糊 -->
+		<link rel="icon" type="image/png" sizes="16x16" href="/icons/icon-16.png" />
+		<link rel="icon" type="image/png" sizes="32x32" href="/icons/icon-32.png" />
+		<link rel="icon" type="image/png" sizes="48x48" href="/icons/icon-48.png" />
 		<!-- PWA manifest: relative so nginx sub-path deployments (/pi/) resolve correctly -->
 		<link rel="manifest" href="./manifest.webmanifest" crossorigin="use-credentials" />
 		<meta name="theme-color" media="(prefers-color-scheme: light)" content="#1e1e2e" />

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	BRAND_GLYPH_PATHS,
 	DEFAULT_FAVICON_COLOR,
 	DEFAULT_FAVICON_SETTINGS,
 	PRESET_FAVICON_COLORS,
@@ -7,6 +8,7 @@ import {
 	hashStringToColor,
 	isLightColor,
 	normalizeFaviconSettings,
+	renderFaviconPngDataUrl,
 	resolveFaviconColor,
 	resolveInstanceName,
 	sanitizeHexColor,
@@ -115,6 +117,19 @@ describe("favicon-settings", () => {
 		it("浅色背景下文字自动转深色保持对比度", () => {
 			const svg = generateFaviconSvg("#ffffff");
 			expect(svg).toContain('stroke="#1e1e2e"');
+		});
+
+		it("SVG 与 canvas 共用同一份字形几何（防两条渲染路径漂移）", () => {
+			const svg = generateFaviconSvg(DEFAULT_FAVICON_COLOR);
+			for (const d of BRAND_GLYPH_PATHS) {
+				expect(svg).toContain(`<path d="${d}"/>`);
+			}
+		});
+	});
+
+	describe("renderFaviconPngDataUrl", () => {
+		it("无 DOM 环境返回 null，由调用方回退到 SVG", () => {
+			expect(renderFaviconPngDataUrl(DEFAULT_FAVICON_COLOR, 64)).toBeNull();
 		});
 	});
 
