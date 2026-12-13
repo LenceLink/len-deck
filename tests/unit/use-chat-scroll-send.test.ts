@@ -184,6 +184,27 @@ describe("useChatScroll — 用户发送后的强制贴底", () => {
 		expect(h.api.stickBottom).toBe(true);
 	});
 
+	it("流式未超屏时触摸滑回底部不提前豁免当前回复，超屏后仍正常停靠到顶部", () => {
+		const h = mountHarness({ messages: messages.slice(0, 1), isStreaming: true });
+		Object.defineProperty(h.scrollEl, "scrollHeight", { value: 1600, configurable: true });
+		h.render({ messages, isStreaming: true });
+		// 先轻微上滑脱离，再下滑到底部（此时回复尚未超屏，scrollHeight=1600, clientHeight=600, msgTop=1200）
+		h.scrollEl.scrollTop = 980;
+		act(() => {
+			h.api.handleTouchStart({ touches: [{ clientY: 300 }], target: h.scrollEl } as any);
+			h.api.handleTouchMove({ touches: [{ clientY: 340 }], target: h.scrollEl } as any);
+			h.api.handleTouchMove({ touches: [{ clientY: 300 }], target: h.scrollEl } as any);
+			h.api.handleTouchEnd();
+		});
+		// 后续增长超屏后，仍应停靠在回复顶部 1197，不能因未超屏时的触摸回底被提前豁免
+		Object.defineProperty(h.scrollEl, "scrollHeight", { value: 2200, configurable: true });
+		act(() => {
+			h.api.pinToBottom();
+		});
+		expect(h.getScrollTop()).toBe(1197);
+		expect(h.api.stickBottom).toBe(false);
+	});
+
 	it("多轮对话重发截断露出上一轮长回复（isStreaming=false 中间快照）时不触发停靠，后续流式继续吸底", () => {
 		const multiTurn: UiMessage[] = [
 			{ id: "u1", role: "user", content: [{ type: "text", text: "q1" }] } as unknown as UiMessage,

@@ -1,6 +1,7 @@
 import {
 	memo,
 	useEffect,
+	useLayoutEffect,
 	useMemo,
 	useRef,
 	useState,
@@ -137,7 +138,8 @@ export const ToolCallCard = memo(function ToolCallCard({
 		return rawOutput.replace(/…\[LIVE_OMIT:(\d+)\]…\n/, (_, n) => t("liveOutputOmitted", { n }));
 	}, [shown, rawOutput, t]);
 
-	useEffect(() => {
+	// 绘制前同步吸底，避免工具输出展开或流式更新时先画首行再跳到底
+	useLayoutEffect(() => {
 		if (shown && isActive && outputStickRef.current && outputPreRef.current) {
 			outputPreRef.current.scrollTop = outputPreRef.current.scrollHeight;
 		}

@@ -19,10 +19,12 @@ describe("MarkdownBody rawHtml", () => {
 		expect(html).toContain("<li>");
 	});
 
-	it("代码块同时包含终端执行按钮与复制按钮", () => {
+	it("代码块同时包含终端执行按钮与复制按钮，且不向 pre 透传 node 属性", () => {
 		const html = renderToStaticMarkup(createElement(MarkdownBody, { text: "```bash\necho hello\n```" }));
 		expect(html).toContain("codeblock-actions");
 		expect(html).toContain("term-run-btn");
 		expect(html).toContain("copy-btn");
+		expect(html).toContain('data-disclosure=""');
+		expect(html).not.toContain('node="[object Object]"');
 	});
 });

@@ -278,6 +278,8 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				// 已在顶部继续向上滚轮时（可能不触发 scroll 事件），同样触发距顶自动加载
 				scheduleAutoLoadEarlier();
 			} else if (e.deltaY > 0) {
+				const innerScroll = isScrollableInnerTarget(e.target);
+				if (innerScroll && innerScroll.scrollTop + innerScroll.clientHeight < innerScroll.scrollHeight - 1) return;
 				onUserScroll?.();
 				userUpwardGestureTimeRef.current = 0;
 				const el = scrollRef.current;
@@ -348,6 +350,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 						type: "USER_REACH_BOTTOM",
 						finalReplyId: finalReplyIdRef.current,
 						explicitDownward: true,
+						canExempt: canExemptCurrentReply(el),
 					});
 					opts.onScrollToBottom?.();
 				} else if (isFsmAtReplyStop(readFsm())) {
@@ -355,7 +358,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				}
 			}
 		},
-		[clearAutoLoadTimer, disengageStick, scrollRef, dispatchFsm, readFsm, onUserScroll],
+		[clearAutoLoadTimer, disengageStick, scrollRef, dispatchFsm, readFsm, canExemptCurrentReply, onUserScroll],
 	);
 
 	const handleTouchEnd = useCallback(() => {

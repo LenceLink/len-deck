@@ -8,8 +8,9 @@ import { getElementVisualRect } from "./scroll-viewport-controller";
 type BoolRef = React.MutableRefObject<boolean>;
 type NumRef = React.MutableRefObject<number>;
 
-/** 内层可滚动容器选择器（工具输出/代码块/压缩摘要）：命中且自身可滚动时不脱离外层吸底 */
-export const INNER_SCROLL_SELECTOR = ".toolcall-output pre, .toolcall-args pre, .codemode-code, .compaction-summary";
+/** 内层可滚动容器选择器（工作小窗/工具输出/代码块/压缩摘要）：命中且自身可滚动时不脱离外层吸底 */
+export const INNER_SCROLL_SELECTOR =
+	".work-cluster-scroll, .toolcall-output pre, .toolcall-args pre, .codemode-code, .compaction-summary";
 
 export const PROGRAMMATIC_SCROLL_GRACE_MS = 250;
 

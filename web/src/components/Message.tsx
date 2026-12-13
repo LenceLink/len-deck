@@ -1082,7 +1082,7 @@ export const Message = memo(function Message({
 	return (
 		<div
 			ref={cardRef}
-			className={`msg msg-${message.role}${collabMeta ? (collabMeta.isNotice ? " msg-collab-notice" : " msg-collaboration") : ""}${isGoalReview ? " msg-goal-review" : ""}${
+			className={`msg msg-${message.role}${streaming ? " msg-streaming" : ""}${collabMeta ? (collabMeta.isNotice ? " msg-collab-notice" : " msg-collaboration") : ""}${isGoalReview ? " msg-goal-review" : ""}${
 				exportSelected ? " msg-export-selected" : ""
 			}${readOnly ? " msg-readonly" : ""}${messageLabel && message.id.startsWith("group-") ? " msg-group" : ""}`}
 			data-role={message.role}

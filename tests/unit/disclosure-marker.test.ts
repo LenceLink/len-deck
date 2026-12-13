@@ -19,8 +19,14 @@ describe("disclosure marker contract", () => {
 	});
 
 	it("the compacted-history toggle is marked too (it grows again when history loads)", () => {
-		const source = read("web/src/components/Message.tsx");
+		const source = read("web/src/components/MessageAuxCards.tsx");
 		const block = /className="compacted-history-toggle-btn"([\s\S]{0,120})/.exec(source)?.[1] ?? "";
+		expect(block).toContain('data-disclosure=""');
+	});
+
+	it("code block fold button is marked so folding does not trigger outer auto-pin", () => {
+		const source = read("web/src/components/Markdown.tsx");
+		const block = /className="codeblock-fold-btn"([\s\S]{0,120})/.exec(source)?.[1] ?? "";
 		expect(block).toContain('data-disclosure=""');
 	});
 

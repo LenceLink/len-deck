@@ -77,6 +77,12 @@ interface MarkdownProps {
 /** 当前 Markdown 渲染上下文的基础目录（用于 FilePreview 解析相对链接/图片） */
 const MdBaseDirContext = createContext("");
 
+/** 流式代码块折叠态上下文：供 StreamMarkdown 在未闭合围栏与正式渲染切换时保留折叠态 */
+export const CodeBlockFoldContext = createContext<{
+	collapsed: boolean;
+	setCollapsed: (next: boolean) => void;
+} | null>(null);
+
 /** 将相对路径基于 baseDir 拼接并规范化（处理 `.` 和 `..`） */
 function joinRelativePath(baseDir: string, rel: string): string {
 	const raw = rel.split(/[?#]/)[0];
@@ -438,7 +444,7 @@ function MdTable({ node: _node, children, style, ...rest }: JSX.IntrinsicElement
 	);
 }
 
-function PreWithCopy({ children, ...props }: JSX.IntrinsicElements["pre"]) {
+function PreWithCopy({ node: _node, children, ...props }: JSX.IntrinsicElements["pre"] & { node?: unknown }) {
 	useSyncExternalStore(subscribeFenceRegistry, getFenceRegistryVersion, getFenceRegistryVersion);
 	const lang = fenceLanguage(children);
 	if (lang && hasFenceRenderer(lang)) {
@@ -447,8 +453,11 @@ function PreWithCopy({ children, ...props }: JSX.IntrinsicElements["pre"]) {
 	return <PlainCodeBlock children={children} {...props} />;
 }
 
-function PlainCodeBlock({ children, ...props }: JSX.IntrinsicElements["pre"]) {
-	const [collapsed, setCollapsed] = useState(false);
+function PlainCodeBlock({ node: _node, children, ...props }: JSX.IntrinsicElements["pre"] & { node?: unknown }) {
+	const sharedFold = useContext(CodeBlockFoldContext);
+	const [localCollapsed, setLocalCollapsed] = useState(false);
+	const collapsed = sharedFold ? sharedFold.collapsed : localCollapsed;
+	const toggleCollapsed = () => (sharedFold ? sharedFold.setCollapsed(!collapsed) : setLocalCollapsed((v) => !v));
 	const t = useT();
 	const inner =
 		children && typeof children === "object" && "props" in children
@@ -468,9 +477,10 @@ function PlainCodeBlock({ children, ...props }: JSX.IntrinsicElements["pre"]) {
 				<button
 					type="button"
 					className="codeblock-fold-btn"
+					data-disclosure=""
 					aria-expanded={!collapsed}
 					title={toggleTitle}
-					onClick={() => setCollapsed((v) => !v)}
+					onClick={toggleCollapsed}
 				>
 					{collapsed ? <FiChevronRight size={14} aria-hidden="true" /> : <FiChevronDown size={14} aria-hidden="true" />}
 					<span className="codeblock-fold-meta">{metaText}</span>

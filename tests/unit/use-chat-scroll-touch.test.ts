@@ -360,4 +360,32 @@ describe("useChatScroll — 触摸步进方向 / 吸底距离 / 长惯性续期"
 		vi.advanceTimersByTime(2);
 		expect(loadEarlier).toHaveBeenCalledTimes(1);
 	});
+
+	it("[修复] 工作小窗 .work-cluster-scroll 内滚轮向上/向下且内层仍可滚时，不脱离外层吸底也不触发 loadEarlier", () => {
+		const loadEarlier = vi.fn();
+		const h = mountHarness({ hasEarlier: true, loadEarlier });
+		h.setScrollTop(100);
+		const workScroll = document.createElement("div");
+		workScroll.className = "work-cluster-scroll";
+		const inner = document.createElement("div");
+		workScroll.appendChild(inner);
+		Object.defineProperty(workScroll, "scrollHeight", { value: 600, configurable: true });
+		Object.defineProperty(workScroll, "clientHeight", { value: 200, configurable: true });
+		Object.defineProperty(workScroll, "scrollTop", { value: 150, writable: true, configurable: true });
+
+		// 向上滚轮：内层 scrollTop=150 > 0，应由内层消费，不脱离外层吸底也不触发 loadEarlier
+		act(() => {
+			h.api.handleWheel({ deltaY: -60, target: inner } as any);
+		});
+		expect(h.api.escapedRef.current).toBe(false);
+		expect(h.api.stickRef.current).toBe(true);
+		expect(loadEarlier).not.toHaveBeenCalled();
+
+		// 向下滚轮：内层距离底部仍有 250px，同样由内层消费，不误改外层状态
+		act(() => {
+			h.api.handleWheel({ deltaY: 60, target: inner } as any);
+		});
+		expect(h.api.escapedRef.current).toBe(false);
+		expect(h.api.stickRef.current).toBe(true);
+	});
 });

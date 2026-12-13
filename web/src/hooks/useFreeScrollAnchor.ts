@@ -51,6 +51,21 @@ function isInnerScrollContainer(el: HTMLElement): boolean {
 	return overflowY !== "visible";
 }
 
+/**
+ * 向上查找位于 root 内部的最外层内层滚动容器：
+ * 当消息本身被包在内层滚动容器（如 .work-cluster-scroll）中时，锚点必须提升到该容器盒子上，
+ * 避免内层自动吸底导致内部消息上移被误判为外层内容塌陷。
+ */
+function findOutermostInnerScrollAncestor(node: HTMLElement, root: HTMLElement): HTMLElement | null {
+	let outermost: HTMLElement | null = null;
+	let cur = node.parentElement;
+	while (cur && cur !== root) {
+		if (isInnerScrollContainer(cur)) outermost = cur;
+		cur = cur.parentElement;
+	}
+	return outermost;
+}
+
 /** 归一化文本签名（仅用于锚点节点失联后的回退定位） */
 function signatureOf(node: HTMLElement): string {
 	return (node.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 80);
@@ -67,14 +82,26 @@ function pickReadingAnchor(el: HTMLDivElement): { node: HTMLElement; msgId: stri
 	const box = el.getBoundingClientRect();
 	// 阅读焦点：视口纵向中心
 	const focusY = box.top + box.height / 2;
-	const msgNodes = el.querySelectorAll<HTMLElement>("[data-msg-id]");
-	// 二分查找首个底边越过阅读焦点的消息，避免长会话里逐条读取 rect
+	const rawMsgNodes = el.querySelectorAll<HTMLElement>("[data-msg-id]");
+	// 将位于内层滚动容器（如 .work-cluster-scroll）内的消息折叠归并到最外层内层滚动容器盒子上，
+	// 既避免锚进内层内容，又保证二分候选序列的垂直坐标单调递增。
+	const candidates: HTMLElement[] = [];
+	let lastCandidate: HTMLElement | null = null;
+	for (let i = 0; i < rawMsgNodes.length; i++) {
+		const msg = rawMsgNodes[i];
+		const host = findOutermostInnerScrollAncestor(msg, el) ?? msg;
+		if (host !== lastCandidate) {
+			candidates.push(host);
+			lastCandidate = host;
+		}
+	}
+	// 二分查找首个底边越过阅读焦点的候选节点，避免长会话里逐条读取 rect
 	let lo = 0;
-	let hi = msgNodes.length - 1;
+	let hi = candidates.length - 1;
 	let hit = -1;
 	while (lo <= hi) {
 		const mid = (lo + hi) >> 1;
-		const r = getElementVisualRect(msgNodes[mid]);
+		const r = getElementVisualRect(candidates[mid]);
 		if (r.height <= 0 || r.bottom <= focusY + 1) lo = mid + 1;
 		else {
 			hit = mid;
@@ -82,31 +109,34 @@ function pickReadingAnchor(el: HTMLDivElement): { node: HTMLElement; msgId: stri
 		}
 	}
 	if (hit < 0) return null;
-	const host = msgNodes[hit];
+	const host = candidates[hit];
 	let node: HTMLElement = host;
-	for (let depth = 0; depth < 12 && !node.matches(LEAF_BLOCK_SELECTOR); depth++) {
-		let spanning: HTMLElement | null = null;
-		let next: HTMLElement | null = null;
-		for (let i = 0; i < node.children.length; i++) {
-			const child = node.children[i];
-			if (!(child instanceof HTMLElement)) continue;
-			const r = getElementVisualRect(child);
-			if (r.height <= 0) continue;
-			if (r.top <= focusY + 0.5 && r.bottom > focusY + 0.5) {
-				spanning = child;
-				break;
+	// 宿主本身已是内层滚动容器时直接停在容器盒子上，禁止向下钻入内层内容
+	if (!isInnerScrollContainer(node)) {
+		for (let depth = 0; depth < 12 && !node.matches(LEAF_BLOCK_SELECTOR); depth++) {
+			let spanning: HTMLElement | null = null;
+			let next: HTMLElement | null = null;
+			for (let i = 0; i < node.children.length; i++) {
+				const child = node.children[i];
+				if (!(child instanceof HTMLElement)) continue;
+				const r = getElementVisualRect(child);
+				if (r.height <= 0) continue;
+				if (r.top <= focusY + 0.5 && r.bottom > focusY + 0.5) {
+					spanning = child;
+					break;
+				}
+				if (r.top > focusY + 0.5) {
+					next = child;
+					break;
+				}
 			}
-			if (r.top > focusY + 0.5) {
-				next = child;
-				break;
-			}
+			// 焦点落在间隙里时退化为「间隙之后第一个有高度的子节点」
+			const pick = spanning ?? next;
+			if (!pick) break;
+			node = pick;
+			// 进入内层滚动容器即停：容器自身滚动只移动内容，锚在盒子上才能区分「内层滚动」与「外层塌陷」
+			if (isInnerScrollContainer(pick)) break;
 		}
-		// 焦点落在间隙里时退化为「间隙之后第一个有高度的子节点」
-		const pick = spanning ?? next;
-		if (!pick) break;
-		node = pick;
-		// 进入内层滚动容器即停：容器自身滚动只移动内容，锚在盒子上才能区分「内层滚动」与「外层塌陷」
-		if (isInnerScrollContainer(pick)) break;
 	}
 	return { node, msgId: host.dataset.msgId ?? null };
 }
@@ -126,6 +156,7 @@ function findAnchorBySignature(el: HTMLDivElement, msgId: string | null, signatu
 	const nodes = scope.querySelectorAll<HTMLElement>(LEAF_BLOCK_SELECTOR);
 	for (let i = 0; i < nodes.length; i++) candidates.push(nodes[i]);
 	for (const node of candidates) {
+		if (findOutermostInnerScrollAncestor(node, el)) continue;
 		if (node.getBoundingClientRect().height <= 0) continue;
 		if (signatureOf(node) === signature) return node;
 	}

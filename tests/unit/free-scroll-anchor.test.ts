@@ -371,4 +371,62 @@ describe("useFreeScrollAnchor - 内层滚动容器", () => {
 		render({ innerOffset: 50 });
 		expect(scrollEl!.scrollTop).toBe(0);
 	});
+
+	it("消息节点自身被包在祖先内层滚动容器（如 .work-cluster-scroll）内时，内层滚动不得补偿外层", () => {
+		function AncestorScrollHarness(props: { innerOffset: number; onEl: (el: HTMLDivElement | null) => void }) {
+			const scrollRef = useRef<HTMLDivElement | null>(null);
+			const escapedRef = useRef(true);
+			const progUntilRef = useRef(0);
+			useFreeScrollAnchor({ scrollRef, escapedRef, progUntilRef, resetKey: "conv-ancestor" });
+			const boxTop = 100;
+			const boxH = 260;
+			const msgTop = boxTop + props.innerOffset;
+			return createElement(
+				"div",
+				{
+					ref: (el: HTMLDivElement | null) => {
+						scrollRef.current = el;
+						props.onEl(el);
+						if (!el) return;
+						mockRect(el, 0, 400);
+						Object.defineProperty(el, "clientHeight", { configurable: true, get: () => 400 });
+						Object.defineProperty(el, "scrollHeight", { configurable: true, get: () => 900 });
+					},
+				},
+				createElement(
+					"div",
+					{
+						key: "work-cluster-scroll",
+						className: "work-cluster-scroll",
+						ref: (el: HTMLDivElement | null) => {
+							if (!el) return;
+							mockRect(el, boxTop, boxH);
+							el.style.overflowY = "auto";
+						},
+					},
+					createElement(
+						"div",
+						{
+							key: "w-1",
+							"data-msg-id": "w-1",
+							ref: (el: HTMLDivElement | null) => el && mockRect(el, msgTop, 120),
+						},
+						createElement(
+							"p",
+							{ ref: (el: HTMLParagraphElement | null) => el && mockRect(el, msgTop, 120) },
+							"工作流消息",
+						),
+					),
+				),
+			);
+		}
+		let outer: HTMLDivElement | null = null;
+		act(() => root.render(createElement(AncestorScrollHarness, { innerOffset: 60, onEl: (el) => (outer = el) })));
+		outer!.scrollTop = 120;
+		act(() => root.render(createElement(AncestorScrollHarness, { innerOffset: 60, onEl: (el) => (outer = el) })));
+		expect(outer!.scrollTop).toBe(120);
+		// 内层工作小窗自动吸底使内部消息上移 30px，外层 scrollTop 必须保持 120 不被误减
+		act(() => root.render(createElement(AncestorScrollHarness, { innerOffset: 30, onEl: (el) => (outer = el) })));
+		expect(outer!.scrollTop).toBe(120);
+	});
 });

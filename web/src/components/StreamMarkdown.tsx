@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { maskIncompleteMarkdownTail, segmentStream, stepSmoothStream } from "../stream-markdown";
-import { MarkdownBody, StreamingCodeBlock } from "./Markdown";
+import { CodeBlockFoldContext, MarkdownBody, StreamingCodeBlock } from "./Markdown";
 
 const SMOOTH_PACE_MS = 22;
 const FINISHING_PACE_MS = 14;
@@ -189,8 +189,10 @@ const LONG_TAIL_INTERVAL_MS = 32;
 const Segment = memo(function Segment({ text, active, inFence }: { text: string; active: boolean; inFence: boolean }) {
 	const isLong = active && text.length >= LONG_TAIL_THRESHOLD;
 	const [rendered, setRendered] = useState(text);
+	const [fenceCollapsed, setFenceCollapsed] = useState(false);
 	const lastRef = useRef(0);
 	const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const foldCtx = useMemo(() => ({ collapsed: fenceCollapsed, setCollapsed: setFenceCollapsed }), [fenceCollapsed]);
 
 	useEffect(() => {
 		if (!isLong) return;
@@ -209,10 +211,13 @@ const Segment = memo(function Segment({ text, active, inFence }: { text: string;
 		};
 	}, [text, isLong]);
 
-	if (active && inFence) {
-		return <StreamingCodeBlock text={isLong ? rendered : text} />;
-	}
-	return <MarkdownBody text={isLong ? rendered : text} />;
+	const content =
+		active && inFence ? (
+			<StreamingCodeBlock text={isLong ? rendered : text} />
+		) : (
+			<MarkdownBody text={isLong ? rendered : text} />
+		);
+	return <CodeBlockFoldContext.Provider value={foldCtx}>{content}</CodeBlockFoldContext.Provider>;
 });
 
 export const StreamMarkdown = memo(function StreamMarkdown({

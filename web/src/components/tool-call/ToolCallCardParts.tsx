@@ -1,4 +1,4 @@
-import type { ComponentType, RefObject } from "react";
+import { useRef, type ComponentType, type RefObject } from "react";
 import { FiArrowRight, FiCheckCircle, FiClock, FiCopy, FiFileText, FiImage, FiSquare } from "react-icons/fi";
 import { appResourceCrossOrigin, appResourceUrl } from "../../base-url";
 import type { FileDiffData } from "../../file-diff";
@@ -66,6 +66,7 @@ export function ToolCallOutput({
 	stickRef: RefObject<boolean>;
 }) {
 	const t = useT();
+	const touchLastYRef = useRef<number | null>(null);
 	return (
 		<div className="toolcall-output">
 			<div className="toolcall-output-label">
@@ -96,6 +97,38 @@ export function ToolCallOutput({
 						if (el.scrollHeight - el.scrollTop - el.clientHeight < 32) {
 							stickRef.current = true;
 						}
+					}
+				}}
+				onTouchStart={(e) => {
+					touchLastYRef.current = e.touches.length > 0 ? e.touches[0].clientY : null;
+				}}
+				onTouchMove={(e) => {
+					if (e.touches.length === 0 || touchLastYRef.current === null) return;
+					const curY = e.touches[0].clientY;
+					const dy = curY - touchLastYRef.current;
+					if (dy > 4) {
+						// 手指向下划（内容向上翻看历史）：关闭内层自动吸底
+						stickRef.current = false;
+						touchLastYRef.current = curY;
+					} else if (dy < -4 && preRef.current) {
+						const el = preRef.current;
+						if (el.scrollHeight - el.scrollTop - el.clientHeight < 32) {
+							stickRef.current = true;
+						}
+						touchLastYRef.current = curY;
+					}
+				}}
+				onTouchEnd={() => {
+					touchLastYRef.current = null;
+				}}
+				onTouchCancel={() => {
+					touchLastYRef.current = null;
+				}}
+				onKeyDown={(e) => {
+					if (e.key === "PageUp" || e.key === "ArrowUp" || e.key === "Home" || (e.key === " " && e.shiftKey)) {
+						stickRef.current = false;
+					} else if (e.key === "End") {
+						stickRef.current = true;
 					}
 				}}
 				onScroll={(e) => {
