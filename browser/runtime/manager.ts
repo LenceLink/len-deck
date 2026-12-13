@@ -131,6 +131,7 @@ export class BrowserManager {
 	private readonly downloads = new Map<string, { state: BrowserDownload; item?: DownloadItem; finishedAt?: number }>();
 	/** 下载目标路径索引，替代 O(n) 全表扫描判重（P3-15）。 */
 	private readonly downloadPaths = new Set<string>();
+	private lastHistoryWarnAt = 0;
 	private activeTabId: string | null = null;
 	private readonly sessionScripts = new Map<string, PageScript>();
 	private readonly scriptRuns = new Map<string, TabScriptRun>();
@@ -332,7 +333,15 @@ export class BrowserManager {
 				if (isWebUrl(current)) {
 					try {
 						this.storage.addHistory(current, wc.getTitle());
-					} catch {}
+					} catch (error) {
+						const now = Date.now();
+						if (now - this.lastHistoryWarnAt >= 30_000) {
+							this.lastHistoryWarnAt = now;
+							console.warn(
+								`[browser] failed to persist history for ${current}: ${error instanceof Error ? error.message : String(error)}`,
+							);
+						}
+					}
 				}
 				const isLocalFile = current.startsWith("file:");
 				if (!isLocalFile && !this.isInternalPage(current)) {

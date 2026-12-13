@@ -188,15 +188,28 @@ export class BrowserStorage {
 	 * 每次只付一次 `statSync`，文件没变就不再重复读盘 + 反序列化。
 	 */
 	private readonly jsonCache = new Map<string, JsonCacheEntry>();
-	/** 文件指纹（mtimeNs + size + ino）；文件不存在返回 null */
-	private fileSignature(name: string): string | null {
+	/** 历史记录单文件/追加日志双态缓存（B-03）：避免每次导航全量重写 5000 条 history.json */
+	private historyCache: {
+		entries: HistoryEntry[];
+		jsonSig: string | null;
+		journalSig: string | null;
+		journalLines: number;
+	} | null = null;
+	private historyJournalPath(): string {
+		return path.join(this.dataDir, "history.jsonl");
+	}
+	private fileSignatureAt(filePath: string): string | null {
 		try {
-			const stat = fs.statSync(this.filename(name), { bigint: true });
+			const stat = fs.statSync(filePath, { bigint: true });
 			return `${stat.mtimeNs}:${stat.size}:${stat.ino}`;
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
 			throw error;
 		}
+	}
+	/** 文件指纹（mtimeNs + size + ino）；文件不存在返回 null */
+	private fileSignature(name: string): string | null {
+		return this.fileSignatureAt(this.filename(name));
 	}
 	private read(name: string): unknown {
 		const signature = this.fileSignature(name);
@@ -245,16 +258,82 @@ export class BrowserStorage {
 		this.write("scripts", scripts);
 		return scripts;
 	}
-	listHistory(): HistoryEntry[] {
-		const value = this.read("history");
-		return value === undefined ? [] : history(value);
+	private loadHistoryState(): {
+		entries: HistoryEntry[];
+		jsonSig: string | null;
+		journalSig: string | null;
+		journalLines: number;
+	} {
+		const jsonSig = this.fileSignature("history");
+		const journalPath = this.historyJournalPath();
+		const journalSig = this.fileSignatureAt(journalPath);
+		if (this.historyCache && this.historyCache.jsonSig === jsonSig && this.historyCache.journalSig === journalSig) {
+			return this.historyCache;
+		}
+		const baseValue = this.read("history");
+		const baseEntries = baseValue === undefined ? [] : history(baseValue);
+		let journalLines = 0;
+		const merged = baseEntries.slice();
+		if (journalSig !== null) {
+			try {
+				const raw = fs.readFileSync(journalPath, "utf8");
+				for (const line of raw.split("\n")) {
+					const trimmed = line.trim();
+					if (!trimmed) continue;
+					journalLines += 1;
+					let parsed: unknown;
+					try {
+						parsed = JSON.parse(trimmed);
+					} catch {
+						continue;
+					}
+					if (!object(parsed) || typeof parsed.url !== "string" || !isWebUrl(parsed.url)) continue;
+					const visitedAt =
+						typeof parsed.visitedAt === "number" && Number.isFinite(parsed.visitedAt) ? parsed.visitedAt : NaN;
+					if (!Number.isFinite(visitedAt)) continue;
+					const title = typeof parsed.title === "string" ? parsed.title : "";
+					if (merged[0]?.url === parsed.url) merged.shift();
+					merged.unshift({ url: parsed.url, title, visitedAt });
+				}
+			} catch (error) {
+				if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+			}
+		}
+		const entries = merged.slice(0, 5000);
+		this.historyCache = { entries, jsonSig, journalSig, journalLines };
+		return this.historyCache;
 	}
-	addHistory(url: string, title: string): void {
+	/** 将 history.jsonl 与 history.json 压实合并为最多 5000 条并清理 journal（B-03）。 */
+	compactHistory(): void {
+		const state = this.loadHistoryState();
+		const compacted = state.entries.slice(0, 5000);
+		this.write("history", compacted);
+		fs.rmSync(this.historyJournalPath(), { force: true });
+		this.historyCache = {
+			entries: compacted,
+			jsonSig: this.fileSignature("history"),
+			journalSig: null,
+			journalLines: 0,
+		};
+	}
+	listHistory(): HistoryEntry[] {
+		return this.loadHistoryState().entries.slice();
+	}
+	addHistory(url: string, title: string, compactThreshold = 6000): void {
 		if (!isWebUrl(url)) return;
-		const list = this.listHistory();
-		if (list[0]?.url === url) list.shift();
-		list.unshift({ url, title, visitedAt: Date.now() });
-		this.write("history", list.slice(0, 5000));
+		const state = this.loadHistoryState();
+		const entry: HistoryEntry = { url, title, visitedAt: Date.now() };
+		// 仅追加单行到 history.jsonl，避免每次导航全量重写 5000 条 history.json（B-03）
+		const journalPath = this.historyJournalPath();
+		fs.appendFileSync(journalPath, `${JSON.stringify(entry)}\n`, { encoding: "utf8", mode: 0o600 });
+		if (state.entries[0]?.url === url) state.entries.shift();
+		state.entries.unshift(entry);
+		if (state.entries.length > 5000) state.entries.length = 5000;
+		state.journalLines += 1;
+		state.journalSig = this.fileSignatureAt(journalPath);
+		if (state.journalLines >= compactThreshold) {
+			this.compactHistory();
+		}
 	}
 	getSettings(): BrowserSettings {
 		return settings(this.read("settings") ?? {});
