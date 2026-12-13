@@ -6,9 +6,14 @@ import { appConfirm } from "./AppDialog";
 import { splitDirAndBase } from "./turn-review-diff";
 
 export const OPEN_TURN_REVIEW_EVENT = "pi:open-turn-review";
+export const CLOSE_TURN_REVIEW_EVENT = "pi:close-turn-review";
 
 export function dispatchOpenTurnReview(turnId?: string, filePath?: string) {
 	window.dispatchEvent(new CustomEvent(OPEN_TURN_REVIEW_EVENT, { detail: { turnId, filePath } }));
+}
+
+export function dispatchCloseTurnReview() {
+	window.dispatchEvent(new Event(CLOSE_TURN_REVIEW_EVENT));
 }
 
 /**

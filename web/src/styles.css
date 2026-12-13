@@ -19,9 +19,10 @@
 	html {
 		-webkit-tap-highlight-color: transparent;
 	}
-	/* 触屏设备低优先级通用按压反馈：用主题强调色内阴影叠色 + 轻微压暗，深浅主题与实底按钮都清晰可见且不穿透上层弹窗 */
+	/* 触屏设备低优先级通用按压反馈：用主题强调色内阴影叠色 + 轻微压暗，深浅主题与实底按钮都清晰可见且不穿透上层弹窗；
+	   排除正有内部子按钮处于 :active 的外层容器（如带 role="button" 的整行卡片），避免点子按钮时整行跟着亮一条 */
 	@media (pointer: coarse) {
-		:where(button, a, [role="button"]):active:not(:disabled) {
+		:where(button, a, [role="button"]):active:not(:disabled):not(:has(:where(button, a, [role="button"]):active)) {
 			box-shadow: inset 0 0 0 999px color-mix(in srgb, var(--accent) 26%, transparent);
 			filter: brightness(0.92);
 		}

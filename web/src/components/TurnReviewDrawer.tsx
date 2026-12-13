@@ -10,10 +10,22 @@ import { useI18n } from "../i18n";
 import { getClientId } from "../chat/chat-storage";
 import { appConfirm } from "./AppDialog";
 import { extractFirstChangedLineRange, parseUnifiedPatch, splitDirAndBase } from "./turn-review-diff";
-import { dispatchOpenTurnReview, OPEN_TURN_REVIEW_EVENT, TurnDiffSummaryCard } from "./TurnDiffSummaryCard";
+import {
+	CLOSE_TURN_REVIEW_EVENT,
+	dispatchCloseTurnReview,
+	dispatchOpenTurnReview,
+	OPEN_TURN_REVIEW_EVENT,
+	TurnDiffSummaryCard,
+} from "./TurnDiffSummaryCard";
 
 // 事件与摘要卡片已拆到 TurnDiffSummaryCard.tsx；此处 re-export 保持既有导入路径兼容。
-export { OPEN_TURN_REVIEW_EVENT, dispatchOpenTurnReview, TurnDiffSummaryCard };
+export {
+	CLOSE_TURN_REVIEW_EVENT,
+	OPEN_TURN_REVIEW_EVENT,
+	dispatchCloseTurnReview,
+	dispatchOpenTurnReview,
+	TurnDiffSummaryCard,
+};
 
 export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTurnDiff[]; isStreaming?: boolean }) {
 	const { locale, t } = useI18n();
@@ -129,8 +141,15 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 			setFocusFilePath(detail.filePath ?? null);
 			setOpen(true);
 		};
+		const onClose = () => {
+			setOpen(false);
+		};
 		window.addEventListener(OPEN_TURN_REVIEW_EVENT, onOpen);
-		return () => window.removeEventListener(OPEN_TURN_REVIEW_EVENT, onOpen);
+		window.addEventListener(CLOSE_TURN_REVIEW_EVENT, onClose);
+		return () => {
+			window.removeEventListener(OPEN_TURN_REVIEW_EVENT, onOpen);
+			window.removeEventListener(CLOSE_TURN_REVIEW_EVENT, onClose);
+		};
 	}, [list]);
 
 	useEffect(() => {

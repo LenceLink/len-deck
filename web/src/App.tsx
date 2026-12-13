@@ -38,6 +38,8 @@ import { MessageList } from "./components/MessageList";
 import { ChatInput } from "./components/ChatInput";
 import { GoalBar } from "./components/GoalBar";
 import { appConfirm } from "./components/AppDialog";
+import { dispatchCloseTurnReview } from "./components/TurnDiffSummaryCard";
+import { dispatchCloseToolDiff } from "./components/tool-diff-events";
 const ProjectPickerHost = lazy(() =>
 	import("./components/ProjectPickerHost").then((m) => ({ default: m.ProjectPickerHost })),
 );
@@ -387,6 +389,9 @@ export function App() {
 		(path: string) => {
 			if (!path) return;
 			setPreviewFiles(null);
+			// 关闭可能遮挡右侧文件抽屉的审查 / Diff 叠栈抽屉
+			dispatchCloseTurnReview();
+			dispatchCloseToolDiff();
 			setView("chat");
 			if (isMobile) setDrawer("right");
 			else setRightCollapsed(false);

@@ -7,10 +7,15 @@ import { isFilePreviewOpen, openFilePreview } from "../file-preview-bridge";
 import { useI18n } from "../i18n";
 import { useOverlayZIndex } from "../overlay-stack";
 import { getClientId } from "../chat/chat-storage";
-import { dispatchOpenToolDiff, OPEN_TOOL_DIFF_EVENT } from "./tool-diff-events";
+import {
+	CLOSE_TOOL_DIFF_EVENT,
+	dispatchCloseToolDiff,
+	dispatchOpenToolDiff,
+	OPEN_TOOL_DIFF_EVENT,
+} from "./tool-diff-events";
 
 // 事件桥已拆到 tool-diff-events.ts；此处 re-export 保持既有导入路径兼容。
-export { OPEN_TOOL_DIFF_EVENT, dispatchOpenToolDiff };
+export { CLOSE_TOOL_DIFF_EVENT, OPEN_TOOL_DIFF_EVENT, dispatchCloseToolDiff, dispatchOpenToolDiff };
 
 interface ReviewLine {
 	type: "ctx" | "add" | "del";
@@ -133,8 +138,15 @@ export function ToolDiffDrawer() {
 			setData(detail);
 			setResolvedStartLine(null);
 		};
+		const onClose = () => {
+			setData(null);
+		};
 		window.addEventListener(OPEN_TOOL_DIFF_EVENT, onOpen);
-		return () => window.removeEventListener(OPEN_TOOL_DIFF_EVENT, onOpen);
+		window.addEventListener(CLOSE_TOOL_DIFF_EVENT, onClose);
+		return () => {
+			window.removeEventListener(OPEN_TOOL_DIFF_EVENT, onOpen);
+			window.removeEventListener(CLOSE_TOOL_DIFF_EVENT, onClose);
+		};
 	}, []);
 
 	useEffect(() => {
