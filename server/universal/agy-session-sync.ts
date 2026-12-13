@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { closeSync, existsSync, fstatSync, openSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -487,34 +487,150 @@ export function getAgyTranscriptFingerprint(convId: string): AgyTranscriptFinger
 }
 
 const TRANSCRIPT_STEPS_CACHE_MAX = 12;
-const transcriptStepsCache = new Map<string, { fingerprint: string; steps: AgyTranscriptStep[] }>();
+
+interface TranscriptStepsCacheEntry {
+	fingerprint: string;
+	logOffset: number;
+	logIno: number;
+	logMtimeMs: number;
+	logHeadSig: string;
+	logTailSig: string;
+	logCarry: string;
+	fullOffset: number;
+	fullIno: number;
+	fullMtimeMs: number;
+	fullHeadSig: string;
+	fullTailSig: string;
+	fullCarry: string;
+	lastNumericStep: number;
+	pendingTruncated: Set<number>;
+	seenStepMap: Map<number | string, AgyTranscriptStep>;
+	steps: AgyTranscriptStep[];
+}
+
+const transcriptStepsCache = new Map<string, TranscriptStepsCacheEntry>();
+
+const INCREMENTAL_SIG_BYTES = 128;
+
+function readSliceHex(fd: number, offset: number, length: number): string {
+	if (length <= 0) return "";
+	const buf = Buffer.allocUnsafe(length);
+	const n = readSync(fd, buf, 0, length, offset);
+	return n > 0 ? buf.subarray(0, n).toString("hex") : "";
+}
 
 /**
- * 读取并按 step_index 去重排序的 transcript 步骤列表；若存在被截断字段则按需从 transcript_full.jsonl 补全。
- * 按 logPath + 文件指纹（mtimeMs + size）做小容量 LRU 缓存，避免同一次同步内多次重复全量读盘与解析。
+ * 增量读取 JSONL 文件新增字节（E-05）：
+ * - 若文件发生轮转（ino 变化）、截断（size < prevOffset）、等长改写（size === prevOffset 且 mtimeMs 变化）
+ *   或原地覆写中间内容（头/旧尾签名不匹配），自动回退从偏移 0 全量重读；
+ * - 未以换行符结束的尾部半行仅在无法 JSON.parse 时暂存 carry，待下次追加拼回，避免半行丢步骤。
  */
-function readAgyTranscriptSteps(convId: string): AgyTranscriptStep[] {
-	const fp = getAgyTranscriptFingerprint(convId);
-	if (!fp) return [];
-	const cached = transcriptStepsCache.get(fp.logPath);
-	if (cached && cached.fingerprint === fp.fingerprint) {
-		// 命中时刷新 LRU 顺序，并返回浅拷贝数组防止调用方原地修改污染缓存
-		transcriptStepsCache.delete(fp.logPath);
-		transcriptStepsCache.set(fp.logPath, cached);
-		return cached.steps.slice();
-	}
-	const logPath = fp.logPath;
-	let raw = "";
+export function readJsonlIncremental(
+	filePath: string,
+	prevOffset: number,
+	prevIno: number,
+	prevCarry: string,
+	prevMeta?: { mtimeMs?: number; headSig?: string; tailSig?: string },
+): {
+	reset: boolean;
+	offset: number;
+	ino: number;
+	mtimeMs: number;
+	headSig: string;
+	tailSig: string;
+	carry: string;
+	lines: string[];
+} | null {
+	let fd: number | null = null;
 	try {
-		raw = readFileSync(logPath, "utf-8");
+		fd = openSync(filePath, "r");
+		const st = fstatSync(fd);
+		const ino = Number(st.ino ?? 0);
+		const size = st.size;
+		const mtimeMs = st.mtimeMs;
+		let reset =
+			prevOffset < 0 ||
+			size < prevOffset ||
+			(prevIno > 0 && ino > 0 && ino !== prevIno) ||
+			(size === prevOffset && prevMeta?.mtimeMs !== undefined && mtimeMs !== prevMeta.mtimeMs);
+		if (!reset && prevOffset > 0 && prevMeta?.headSig && prevMeta?.tailSig) {
+			const headLen = Math.min(INCREMENTAL_SIG_BYTES, prevOffset);
+			const curHead = readSliceHex(fd, 0, headLen);
+			const tailLen = Math.min(INCREMENTAL_SIG_BYTES, prevOffset);
+			const curTail = readSliceHex(fd, prevOffset - tailLen, tailLen);
+			if (curHead !== prevMeta.headSig || curTail !== prevMeta.tailSig) {
+				reset = true;
+			}
+		}
+		const startOffset = reset ? 0 : prevOffset;
+		const baseCarry = reset ? "" : prevCarry;
+		const deltaLen = size - startOffset;
+		if (deltaLen <= 0) {
+			const headLen = Math.min(INCREMENTAL_SIG_BYTES, size);
+			const headSig = readSliceHex(fd, 0, headLen);
+			const tailSig = readSliceHex(fd, Math.max(0, size - headLen), headLen);
+			return { reset, offset: size, ino, mtimeMs, headSig, tailSig, carry: baseCarry, lines: [] };
+		}
+		const buf = Buffer.allocUnsafe(deltaLen);
+		let totalRead = 0;
+		while (totalRead < deltaLen) {
+			const n = readSync(fd, buf, totalRead, deltaLen - totalRead, startOffset + totalRead);
+			if (n <= 0) break;
+			totalRead += n;
+		}
+		const finalOffset = startOffset + totalRead;
+		const sigLen = Math.min(INCREMENTAL_SIG_BYTES, finalOffset);
+		const headSig = readSliceHex(fd, 0, sigLen);
+		const tailSig = readSliceHex(fd, Math.max(0, finalOffset - sigLen), sigLen);
+		const chunk = baseCarry + buf.subarray(0, totalRead).toString("utf-8");
+		const endsWithNewline = chunk.endsWith("\n");
+		const parts = chunk.split(/\r?\n/);
+		let nextCarry = "";
+		if (!endsWithNewline) {
+			const tail = parts.pop() ?? "";
+			const trimmedTail = tail.trim();
+			if (trimmedTail.startsWith("{")) {
+				try {
+					JSON.parse(trimmedTail);
+					// 尾部虽无尾随换行但已是完整 JSON 行，直接消费
+					parts.push(trimmedTail);
+				} catch {
+					// 半行尚未写完，留到下次增量拼接
+					nextCarry = tail;
+				}
+			} else if (trimmedTail.length > 0) {
+				nextCarry = tail;
+			}
+		}
+		return {
+			reset,
+			offset: finalOffset,
+			ino,
+			mtimeMs,
+			headSig,
+			tailSig,
+			carry: nextCarry,
+			lines: parts,
+		};
 	} catch {
-		transcriptStepsCache.delete(logPath);
-		return [];
+		return null;
+	} finally {
+		if (fd !== null) {
+			try {
+				closeSync(fd);
+			} catch {}
+		}
 	}
-	const seenStepMap = new Map<number | string, AgyTranscriptStep>();
-	let hasTruncated = false;
-	let lastNumericStep = -1;
-	for (const line of raw.split(/\r?\n/)) {
+}
+
+function applyTranscriptLines(
+	lines: string[],
+	seenStepMap: Map<number | string, AgyTranscriptStep>,
+	pendingTruncated: Set<number>,
+	lastNumericStep: number,
+): number {
+	let lastStep = lastNumericStep;
+	for (const line of lines) {
 		const trimmed = line.trim();
 		if (!trimmed || !trimmed.startsWith("{")) continue;
 		let step: AgyTranscriptStep;
@@ -523,31 +639,85 @@ function readAgyTranscriptSteps(convId: string): AgyTranscriptStep[] {
 		} catch {
 			continue;
 		}
-		if (Array.isArray(step.truncated_fields) && step.truncated_fields.length > 0) {
-			hasTruncated = true;
-		}
+		const truncated = Array.isArray(step.truncated_fields) && step.truncated_fields.length > 0;
 		if (typeof step.step_index === "number") {
-			if (step.step_index <= lastNumericStep) {
+			if (step.step_index <= lastStep) {
 				// 发生回滚或分支重写（step_index 回退）时，清除旧分支中 >= 当前步号的残留步骤，防止幽灵步骤混入新轮次
 				for (const k of [...seenStepMap.keys()]) {
 					if (typeof k === "number" && k >= step.step_index) {
 						seenStepMap.delete(k);
+						pendingTruncated.delete(k);
 					}
 				}
 			}
-			lastNumericStep = step.step_index;
+			lastStep = step.step_index;
 			seenStepMap.set(step.step_index, step);
+			if (truncated) pendingTruncated.add(step.step_index);
+			else pendingTruncated.delete(step.step_index);
 		} else {
 			seenStepMap.set(`_anon_${seenStepMap.size}`, step);
 		}
 	}
-	// 仅在 compact transcript 出现 truncated_fields 时才读取完整日志按 step_index 补全
-	if (hasTruncated) {
+	return lastStep;
+}
+
+/**
+ * 读取并按 step_index 去重排序的 transcript 步骤列表；若存在被截断字段则按需从 transcript_full.jsonl 补全。
+ * 按 logPath 维护字节偏移增量缓存（E-05），追加行只读增量部分；文件轮转/截断时自动回退全量重读。
+ */
+function readAgyTranscriptSteps(convId: string): AgyTranscriptStep[] {
+	const fp = getAgyTranscriptFingerprint(convId);
+	if (!fp) return [];
+	const logPath = fp.logPath;
+	const cached = transcriptStepsCache.get(logPath);
+	if (cached && cached.fingerprint === fp.fingerprint) {
+		// 命中时刷新 LRU 顺序，并返回浅拷贝数组防止调用方原地修改污染缓存
+		transcriptStepsCache.delete(logPath);
+		transcriptStepsCache.set(logPath, cached);
+		return cached.steps.slice();
+	}
+	const delta = readJsonlIncremental(
+		logPath,
+		cached ? cached.logOffset : -1,
+		cached ? cached.logIno : 0,
+		cached ? cached.logCarry : "",
+		cached ? { mtimeMs: cached.logMtimeMs, headSig: cached.logHeadSig, tailSig: cached.logTailSig } : undefined,
+	);
+	if (!delta) {
+		transcriptStepsCache.delete(logPath);
+		return [];
+	}
+	const seenStepMap = !delta.reset && cached ? cached.seenStepMap : new Map<number | string, AgyTranscriptStep>();
+	const pendingTruncated = !delta.reset && cached ? cached.pendingTruncated : new Set<number>();
+	let lastNumericStep = !delta.reset && cached ? cached.lastNumericStep : -1;
+	let fullOffset = !delta.reset && cached ? cached.fullOffset : -1;
+	let fullIno = !delta.reset && cached ? cached.fullIno : 0;
+	let fullMtimeMs = !delta.reset && cached ? cached.fullMtimeMs : 0;
+	let fullHeadSig = !delta.reset && cached ? cached.fullHeadSig : "";
+	let fullTailSig = !delta.reset && cached ? cached.fullTailSig : "";
+	let fullCarry = !delta.reset && cached ? cached.fullCarry : "";
+
+	if (delta.lines.length > 0) {
+		lastNumericStep = applyTranscriptLines(delta.lines, seenStepMap, pendingTruncated, lastNumericStep);
+	}
+
+	// 仅在存在尚未补全的 truncated_fields 步骤时才增量读取 transcript_full.jsonl
+	if (pendingTruncated.size > 0) {
 		const fullPath = join(agyHomeDir(), "brain", convId, ".system_generated", "logs", "transcript_full.jsonl");
 		if (existsSync(fullPath)) {
-			try {
-				const fullRaw = readFileSync(fullPath, "utf-8");
-				for (const line of fullRaw.split(/\r?\n/)) {
+			const fullDelta = readJsonlIncremental(fullPath, fullOffset, fullIno, fullCarry, {
+				mtimeMs: fullMtimeMs,
+				headSig: fullHeadSig,
+				tailSig: fullTailSig,
+			});
+			if (fullDelta) {
+				fullOffset = fullDelta.offset;
+				fullIno = fullDelta.ino;
+				fullMtimeMs = fullDelta.mtimeMs;
+				fullHeadSig = fullDelta.headSig;
+				fullTailSig = fullDelta.tailSig;
+				fullCarry = fullDelta.carry;
+				for (const line of fullDelta.lines) {
 					const trimmed = line.trim();
 					if (!trimmed || !trimmed.startsWith("{")) continue;
 					let fullStep: AgyTranscriptStep;
@@ -556,24 +726,43 @@ function readAgyTranscriptSteps(convId: string): AgyTranscriptStep[] {
 					} catch {
 						continue;
 					}
-					if (typeof fullStep.step_index === "number") {
+					if (typeof fullStep.step_index === "number" && pendingTruncated.has(fullStep.step_index)) {
 						const existing = seenStepMap.get(fullStep.step_index);
 						if (
 							existing &&
-							Array.isArray(existing.truncated_fields) &&
-							existing.truncated_fields.length > 0 &&
 							(!existing.created_at || !fullStep.created_at || existing.created_at === fullStep.created_at)
 						) {
 							seenStepMap.set(fullStep.step_index, fullStep);
+							pendingTruncated.delete(fullStep.step_index);
 						}
 					}
 				}
-			} catch {}
+			}
 		}
 	}
+
 	const steps = [...seenStepMap.values()].sort((a, b) => (a.step_index ?? 0) - (b.step_index ?? 0));
+	const nextEntry: TranscriptStepsCacheEntry = {
+		fingerprint: fp.fingerprint,
+		logOffset: delta.offset,
+		logIno: delta.ino,
+		logMtimeMs: delta.mtimeMs,
+		logHeadSig: delta.headSig,
+		logTailSig: delta.tailSig,
+		logCarry: delta.carry,
+		fullOffset,
+		fullIno,
+		fullMtimeMs,
+		fullHeadSig,
+		fullTailSig,
+		fullCarry,
+		lastNumericStep,
+		pendingTruncated,
+		seenStepMap,
+		steps,
+	};
 	transcriptStepsCache.delete(logPath);
-	transcriptStepsCache.set(logPath, { fingerprint: fp.fingerprint, steps });
+	transcriptStepsCache.set(logPath, nextEntry);
 	if (transcriptStepsCache.size > TRANSCRIPT_STEPS_CACHE_MAX) {
 		const oldestKey = transcriptStepsCache.keys().next().value;
 		if (oldestKey !== undefined) transcriptStepsCache.delete(oldestKey);
