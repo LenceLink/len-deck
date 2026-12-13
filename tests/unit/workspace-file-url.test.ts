@@ -4,6 +4,7 @@ import {
 	isExternalOrProtocolLink,
 	markdownFileUrlTransform,
 	normalizeTargetFilePath,
+	splitPathLineAnchor,
 	isHtmlDocumentPath,
 	resolveWorkspaceFileUrl,
 } from "../../web/src/workspace-file-url";
@@ -49,10 +50,63 @@ describe("workspace-file-url", () => {
 
 	describe("markdownFileUrlTransform", () => {
 		it("preserves local and sandbox file URLs while delegating other protocols", () => {
-			expect(markdownFileUrlTransform("sandbox:/tmp/verification_qr.png", "href")).toBe("sandbox:/tmp/verification_qr.png");
+			expect(markdownFileUrlTransform("sandbox:/tmp/verification_qr.png", "href")).toBe(
+				"sandbox:/tmp/verification_qr.png",
+			);
 			expect(markdownFileUrlTransform("sandbox:///tmp/qr.png", "src")).toBe("sandbox:///tmp/qr.png");
 			expect(markdownFileUrlTransform("https://example.com/a.png", "href")).toBe("https://example.com/a.png");
 			expect(markdownFileUrlTransform("javascript:alert(1)", "href")).toBe("");
+		});
+	});
+
+	describe("splitPathLineAnchor", () => {
+		it("splits trailing line suffixes into #L anchors", () => {
+			expect(splitPathLineAnchor("/root/a/b.py:1822")).toEqual({
+				path: "/root/a/b.py",
+				lineAnchor: "#L1822",
+				startLine: 1822,
+				endLine: undefined,
+			});
+			expect(splitPathLineAnchor("/root/a/b.py:12-34")).toEqual({
+				path: "/root/a/b.py",
+				lineAnchor: "#L12-L34",
+				startLine: 12,
+				endLine: 34,
+			});
+			// 行:列 只保留行号
+			expect(splitPathLineAnchor("/root/a/b.py:12:5")).toEqual({
+				path: "/root/a/b.py",
+				lineAnchor: "#L12",
+				startLine: 12,
+				endLine: undefined,
+			});
+			expect(splitPathLineAnchor("/root/a/b.py#L12-L34")).toEqual({
+				path: "/root/a/b.py",
+				lineAnchor: "#L12-L34",
+				startLine: 12,
+				endLine: 34,
+			});
+			expect(splitPathLineAnchor("C:\\a\\b.py:8")).toEqual({
+				path: "C:\\a\\b.py",
+				lineAnchor: "#L8",
+				startLine: 8,
+				endLine: undefined,
+			});
+		});
+
+		it("keeps plain paths unchanged", () => {
+			expect(splitPathLineAnchor("/root/a/b.py")).toEqual({
+				path: "/root/a/b.py",
+				lineAnchor: "",
+				startLine: undefined,
+				endLine: undefined,
+			});
+			expect(splitPathLineAnchor("http://localhost:8787/a")).toEqual({
+				path: "http://localhost:8787/a",
+				lineAnchor: "",
+				startLine: undefined,
+				endLine: undefined,
+			});
 		});
 	});
 

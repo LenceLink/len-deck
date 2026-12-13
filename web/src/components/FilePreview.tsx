@@ -217,8 +217,13 @@ export function FilePreview({
 		anchorRef.current = start;
 		setSel({ start, end });
 		requestAnimationFrame(() => {
-			const lineEl = codeContainerRef.current?.querySelector<HTMLElement>(`[data-line="${start}"]`);
-			lineEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+			const container = codeContainerRef.current;
+			const lineEl = container?.querySelector<HTMLElement>(`[data-line="${start}"]`);
+			if (!container || !lineEl) return;
+			// 直接设 scrollTop：长文件上 smooth 要滚数秒，且部分 WebView 会忽略嵌套容器的平滑滚动
+			const containerRect = container.getBoundingClientRect();
+			const lineRect = lineEl.getBoundingClientRect();
+			container.scrollTop += lineRect.top - containerRect.top - (container.clientHeight - lineRect.height) / 2;
 		});
 	}, [loaded, file.path, file.startLine, file.endLine, lines.length]);
 

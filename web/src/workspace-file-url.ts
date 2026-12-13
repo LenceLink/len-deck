@@ -36,6 +36,58 @@ export function markdownFileUrlTransform(url: string, key: string): string {
 	return defaultUrlTransform(url);
 }
 
+/** 路径尾部的行号后缀（支持 `#L12` / `#L12-L34` / `:12` / `:12-34` / `:12:34`） */
+export interface PathLineAnchor {
+	/** 去掉行号后缀的纯路径 */
+	path: string;
+	/** 统一成服务端 open_path 认识的 `#L` 锚点；没有行号时为空串 */
+	lineAnchor: string;
+	startLine?: number;
+	endLine?: number;
+}
+
+/** 把行号统一成 `#L` 锚点（服务端 openPath 与前端 FilePreview 共用这一种格式） */
+function formatLineAnchor(start: number, end?: number): string {
+	if (!Number.isFinite(start) || start <= 0) return "";
+	if (end && Number.isFinite(end) && end >= start) {
+		return end === start ? `#L${start}` : `#L${start}-L${end}`;
+	}
+	return `#L${start}`;
+}
+
+/**
+ * 拆分路径尾部的行号后缀。
+ * 行内代码、Markdown 链接与工具卡片共用：行号必须在调用 open_path 前保留，
+ * 否则服务端拿不到 `#L` 锚点，预览只能停在文件顶部。
+ */
+export function splitPathLineAnchor(raw: string): PathLineAnchor {
+	const text = String(raw ?? "");
+	const hash = /#L(\d+)(?:-L?(\d+))?$/i.exec(text);
+	if (hash) {
+		const startLine = Number(hash[1]);
+		const endLine = hash[2] ? Number(hash[2]) : undefined;
+		return {
+			path: text.slice(0, hash.index),
+			lineAnchor: formatLineAnchor(startLine, endLine),
+			startLine,
+			endLine,
+		};
+	}
+	// 冒号后缀只认结尾的 `:行[:列]` 或 `:行-行`；外部协议链接在调用前已排除
+	const colon = /:(\d+)(?:-(\d+))?(?::\d+)?$/.exec(text);
+	if (colon) {
+		const startLine = Number(colon[1]);
+		const endLine = colon[2] ? Number(colon[2]) : undefined;
+		return {
+			path: text.slice(0, colon.index),
+			lineAnchor: formatLineAnchor(startLine, endLine),
+			startLine,
+			endLine,
+		};
+	}
+	return { path: text, lineAnchor: "" };
+}
+
 export function normalizeTargetFilePath(raw: string, currentCwd?: string): string {
 	let p = raw.trim();
 	p = p.replace(/^(?:file:\/\/(?:localhost(?=\/))?|sandbox:(?:\/\/(?:localhost(?=\/))?)?)/i, "");

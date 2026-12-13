@@ -79,7 +79,10 @@ export function ReadInspectorDialog({
 		e.stopPropagation();
 		if (!targetPath) return;
 		const fileName = targetPath.split("/").pop() || targetPath;
-		openFilePreview({ path: targetPath, name: fileName });
+		// 预览按读取位置定位：startLine 为 1 时无需跳转，避免把 Markdown/HTML 强制切到源码视图
+		const startLineHint = startLine > 1 ? startLine : undefined;
+		const endLineHint = startLineHint ? startLineHint + Math.max(0, lines - 1) : undefined;
+		openFilePreview({ path: targetPath, name: fileName, startLine: startLineHint, endLine: endLineHint });
 	};
 
 	return (

@@ -63,6 +63,7 @@ import {
 	resolveWorkspaceFileUrl,
 	normalizeTargetFilePath,
 	markdownFileUrlTransform,
+	splitPathLineAnchor,
 } from "../workspace-file-url";
 
 interface MarkdownProps {
@@ -248,7 +249,8 @@ function MdCode({ node: _node, className, children, ...rest }: JSX.IntrinsicElem
 					? children.join("")
 					: "";
 		if (raw && !raw.includes("\n")) {
-			const clean = raw.replace(/:(\d+)(?::\d+)?$/, "");
+			// 保留 `:行号` / `#L行号`，否则点击后预览只能停在文件顶部
+			const { path: clean, lineAnchor } = splitPathLineAnchor(raw);
 			if (isOpenablePathText(clean)) {
 				return (
 					<a
@@ -258,7 +260,7 @@ function MdCode({ node: _node, className, children, ...rest }: JSX.IntrinsicElem
 						onClick={(e) => {
 							e.preventDefault();
 							e.stopPropagation();
-							appSend({ type: "open_path", path: clean });
+							appSend({ type: "open_path", path: clean + lineAnchor });
 						}}
 					>
 						<code {...rest}>{children}</code>
@@ -282,12 +284,13 @@ function MdLink({ node: _node, href, children, ...rest }: JSX.IntrinsicElements[
 	const wrappedChildren = <MdInLinkContext.Provider value={true}>{children}</MdInLinkContext.Provider>;
 	if (target.startsWith("pi-path://")) {
 		const rawPath = target.slice("pi-path://".length);
-		let path = rawPath;
+		let decoded = rawPath;
 		try {
-			path = decodeURIComponent(rawPath);
+			decoded = decodeURIComponent(rawPath);
 		} catch {
-			path = rawPath;
+			decoded = rawPath;
 		}
+		const { path, lineAnchor } = splitPathLineAnchor(decoded);
 		return (
 			<a
 				href={`pi-path://${encodeURIComponent(path)}`}
@@ -296,7 +299,7 @@ function MdLink({ node: _node, href, children, ...rest }: JSX.IntrinsicElements[
 				onClick={(e) => {
 					e.preventDefault();
 					e.stopPropagation();
-					appSend({ type: "open_path", path });
+					appSend({ type: "open_path", path: path + lineAnchor });
 				}}
 			>
 				{wrappedChildren}
@@ -305,12 +308,13 @@ function MdLink({ node: _node, href, children, ...rest }: JSX.IntrinsicElements[
 	}
 	if (target.startsWith("pi-file://")) {
 		const rawPath = target.slice("pi-file://".length);
-		let filePath = rawPath;
+		let decoded = rawPath;
 		try {
-			filePath = decodeURIComponent(rawPath);
+			decoded = decodeURIComponent(rawPath);
 		} catch {
-			filePath = rawPath;
+			decoded = rawPath;
 		}
+		const { path: filePath, startLine, endLine } = splitPathLineAnchor(decoded);
 		const fileName =
 			typeof children === "string" && children.trim() ? children.trim() : (filePath.split("/").pop() ?? filePath);
 		return (
@@ -321,7 +325,7 @@ function MdLink({ node: _node, href, children, ...rest }: JSX.IntrinsicElements[
 				onClick={(e) => {
 					e.preventDefault();
 					e.stopPropagation();
-					openFilePreview({ path: filePath, name: fileName.replace(/^@/, "") });
+					openFilePreview({ path: filePath, name: fileName.replace(/^@/, ""), startLine, endLine });
 				}}
 			>
 				<span className="file-pill-icon" aria-hidden="true">
@@ -332,7 +336,9 @@ function MdLink({ node: _node, href, children, ...rest }: JSX.IntrinsicElements[
 		);
 	}
 	if (!isExternalOrProtocolLink(target)) {
-		const effectiveTarget = baseDir ? joinRelativePath(baseDir, target) : target;
+		// 先拆行号再拼 baseDir / 归一化，避免行号被 normalizeTargetFilePath 当成路径尾部剥掉
+		const { path: linkPath, lineAnchor, startLine, endLine } = splitPathLineAnchor(target);
+		const effectiveTarget = baseDir ? joinRelativePath(baseDir, linkPath) : linkPath;
 		const cleanPath = normalizeTargetFilePath(effectiveTarget, cwd);
 		const fileName = cleanPath.split("/").pop() || cleanPath;
 		const webUrl = resolveWorkspaceFileUrl(effectiveTarget, cwd);
@@ -344,8 +350,8 @@ function MdLink({ node: _node, href, children, ...rest }: JSX.IntrinsicElements[
 					if (e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
 						e.preventDefault();
 						e.stopPropagation();
-						if (!appSend({ type: "open_path", path: cleanPath })) {
-							openFilePreview({ path: cleanPath, name: fileName });
+						if (!appSend({ type: "open_path", path: cleanPath + lineAnchor })) {
+							openFilePreview({ path: cleanPath, name: fileName, startLine, endLine });
 						}
 					}
 				}}
