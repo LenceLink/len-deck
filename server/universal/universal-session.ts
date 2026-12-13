@@ -2956,6 +2956,9 @@ export class UniversalSession implements DispatchSession {
 		}
 		const pendingUncommittedSteers =
 			!opts?.aborted && !opts?.errorMessage ? turn.steeringQueue.filter((item) => !item.committed) : [];
+		// 停止或异常结束时，保留已提交但尚未收到 user_message_chunk 落气泡的插话，避免静默丢失
+		const orphanCommittedSteers =
+			opts?.aborted || opts?.errorMessage ? turn.steeringQueue.filter((item) => item.committed) : [];
 		this.clearTurnSteeringTimers(turn);
 		turn.steeringQueue = [];
 		const conv = turn.conv;
@@ -3470,6 +3473,31 @@ export class UniversalSession implements DispatchSession {
 				}
 			}
 		}
+		if (orphanCommittedSteers.length > 0) {
+			const fallbackTs = Date.now();
+			for (const item of orphanCommittedSteers) {
+				const content: UiMessage["content"] = [];
+				if (item.text) {
+					content.push({ type: "text", text: item.text });
+				}
+				if (Array.isArray(item.attachments)) {
+					for (const att of item.attachments) {
+						if (att.imageData) {
+							content.push({ type: "image", data: att.imageData, mimeType: att.mimeType || "image/png" });
+						}
+					}
+				}
+				if (content.length === 0) {
+					content.push({ type: "text", text: "" });
+				}
+				conv.messages.push({
+					id: `u-${fallbackTs}-${randomUUID().slice(0, 6)}`,
+					role: "user",
+					content,
+					timestamp: item.createdAt || fallbackTs,
+				});
+			}
+		}
 		if (pendingUncommittedSteers.length > 0 && !this.disposed) {
 			const converted = pendingUncommittedSteers.map((item) =>
 				createQueuedEntry(item.text, { id: item.id, attachments: item.attachments, createdAt: item.createdAt }),
@@ -3577,13 +3605,18 @@ export class UniversalSession implements DispatchSession {
 		const conv = turn.conv;
 		const now = Date.now();
 
-		// 匹配并消费一条已提交（或最早）的 steer 条目
+		// 匹配并消费一条已提交的 steer 条目（精确匹配优先；其次兼容纯图片占位或包含原文本的附件回流，不再盲目顶替无关 chunk）
 		const trimmedChunk = chunkText.trim();
 		let steerIdx = turn.steeringQueue.findIndex(
 			(q) => q.committed && (q.text === chunkText || q.text.trim() === trimmedChunk),
 		);
 		if (steerIdx < 0) {
-			steerIdx = turn.steeringQueue.findIndex((q) => q.committed);
+			steerIdx = turn.steeringQueue.findIndex((q) => {
+				if (!q.committed) return false;
+				const qTrim = q.text.trim();
+				if (trimmedChunk === "[图片]" && !qTrim && (q.attachments?.length ?? 0) > 0) return true;
+				return qTrim.length > 0 && (trimmedChunk.includes(qTrim) || qTrim.startsWith(trimmedChunk));
+			});
 		}
 		const matchedSteer = steerIdx >= 0 ? turn.steeringQueue.splice(steerIdx, 1)[0] : undefined;
 		if (matchedSteer?.timer) {

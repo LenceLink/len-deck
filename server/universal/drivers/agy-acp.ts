@@ -1224,7 +1224,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 
 		let settled = false;
 		let syntheticEmitted = false;
-		let earlyRejected = false;
+		let prevRpcResolved = prevPromptRpcId === undefined;
+		let steerRejected = false;
 		let settleTimer: ReturnType<typeof setTimeout> | null = null;
 		let resolveAck!: (result: { ok: boolean; reason?: string }) => void;
 		const ackPromise = new Promise<{ ok: boolean; reason?: string }>((resolve) => {
@@ -1276,6 +1277,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			// 等上一轮 RPC 真正返回（吐完尾帧或被 Lease.Steer 接管）后再封口落位用户气泡，避免 150ms 提前劈开正在输出的回复；
 			// 若旧 RPC 返回时当前段尚未有任何输出，先延后到旧正文吐完/新段切换时再落位，避免插话气泡跑到旧回复前面
 			turn.steerAcceptCallbacks.set(prevPromptRpcId, () => {
+				prevRpcResolved = true;
 				finishAck({ ok: true });
 				if (turn.segmentHasOutput) {
 					emitSyntheticSteer();
@@ -1307,20 +1309,27 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				emitSyntheticSteer();
 			},
 			(err) => {
-				if (!settled) {
-					earlyRejected = true;
-					// 短确认窗内立刻报错（如旧版 agy acp 拒绝并发 session/prompt），回滚 promptRpcId 并交给上层降级排队
+				const msg = err instanceof Error ? err.message : String(err);
+				// 只要旧 RPC 尚未交棒（含 150ms 确认窗内或迟到拒绝），只撤销本次 steer 并回滚 promptRpcId，禁止误杀整轮
+				if (!settled || !prevRpcResolved) {
+					steerRejected = true;
 					if (turn.promptRpcId === nextPromptRpcId) {
 						turn.promptRpcId = prevPromptRpcId;
 					}
-					const msg = err instanceof Error ? err.message : String(err);
+					if (prevPromptRpcId !== undefined) {
+						turn.steerAcceptCallbacks?.delete(prevPromptRpcId);
+					}
+					turn.steerReplayBase = "";
+					turn.steerReplayCursor = 0;
 					console.warn("[agy-acp] steerTurn session/prompt rejected:", msg);
-					finishAck({ ok: false, reason: msg });
+					if (!settled) {
+						finishAck({ ok: false, reason: msg });
+					}
 				}
 			},
 		);
 
-		this.bindPromptRpc(turn, nextPromptRpcId, steerPromise, () => earlyRejected);
+		this.bindPromptRpc(turn, nextPromptRpcId, steerPromise, () => steerRejected);
 		return ackPromise;
 	}
 
@@ -2184,6 +2193,11 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		}
 
 		if (kind === "tool_call") {
+			// 若旧正文已吐完、新轮以工具调用开场，先落位延后的插话气泡，避免被 inTextBlock=false 吞掉后推迟到回合末尾
+			if (turn.inTextBlock && turn.deferredSteers && turn.deferredSteers.length > 0) {
+				const pending = turn.deferredSteers.splice(0);
+				for (const fn of pending) fn();
+			}
 			turn.inTextBlock = false;
 			turn.segmentHasOutput = true;
 			turn.currentTextBuf = "";

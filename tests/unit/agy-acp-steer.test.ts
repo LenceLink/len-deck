@@ -259,6 +259,80 @@ describe("AgyAcpDriver.steerTurn (官方 ACP 并发 session/prompt)", () => {
 		expect(resolveTurn).toHaveBeenCalledTimes(1);
 	});
 
+	it("并发 session/prompt 在 150ms 后迟到拒绝时只撤销本次 steer 并回滚 promptRpcId，不杀整轮且不补发悬空气泡", async () => {
+		vi.useFakeTimers();
+		const driver = new AgyAcpDriver(process.cwd());
+		const { d, sid, turn, rpc1, onUserMessageChunk, onTurnComplete, onError, resolveTurn } = setupActiveTurn(driver);
+
+		const rpc2 = createDeferred<Record<string, unknown>>();
+		vi.spyOn(d, "sendRpc").mockImplementation(() => {
+			d.nextRpcId += 1;
+			return rpc2.promise;
+		});
+
+		const steerPromise = driver.steerTurn(sid, "迟到被拒的插话");
+		// 超过 150ms 确认窗，settled 置为 true
+		await vi.advanceTimersByTimeAsync(200);
+		expect(await steerPromise).toEqual({ ok: true });
+		expect(turn.promptRpcId).toBe(10);
+
+		// 旧 RPC 尚未返回时，新 RPC 迟到报错：应仅撤销本次 steer，不调用 onError 杀整轮
+		rpc2.reject(new Error("late concurrent prompt rejected"));
+		await Promise.resolve();
+		await Promise.resolve();
+
+		expect(turn.promptRpcId).toBe(9);
+		expect(onError).not.toHaveBeenCalled();
+		expect(onUserMessageChunk).not.toHaveBeenCalled();
+		expect(onTurnComplete).not.toHaveBeenCalled();
+
+		// 旧 RPC 后续正常完成，不补发悬空 user 气泡，正常收尾
+		rpc1.resolve({ stopReason: "end_turn", usage: { inputTokens: 400, outputTokens: 30, cachedReadTokens: 200 } });
+		await Promise.resolve();
+		await Promise.resolve();
+
+		expect(onUserMessageChunk).not.toHaveBeenCalled();
+		expect(onError).not.toHaveBeenCalled();
+		expect(onTurnComplete).toHaveBeenCalledTimes(1);
+		expect(resolveTurn).toHaveBeenCalledTimes(1);
+	});
+
+	it("旧 RPC 返回时尚无输出、旧正文吐完后新轮以 tool_call 开场时，在工具调用前落位插话气泡", async () => {
+		const driver = new AgyAcpDriver(process.cwd());
+		const { d, sid, turn, rpc1 } = setupActiveTurn(driver);
+		turn.segmentHasOutput = false;
+
+		const events: string[] = [];
+		const sink = turn.sink as {
+			onTextDelta: (t: string) => void;
+			onToolStart: (id: string, name: string) => void;
+			onUserMessageChunk: (t: string) => void;
+		};
+		sink.onTextDelta = (t: string) => events.push(`text:${t}`);
+		sink.onToolStart = (_id: string, name: string) => events.push(`tool:${name}`);
+		sink.onUserMessageChunk = (t: string) => events.push(`user:${t}`);
+
+		const rpc2 = createDeferred<Record<string, unknown>>();
+		vi.spyOn(d, "sendRpc").mockImplementation(() => {
+			d.nextRpcId += 1;
+			return rpc2.promise;
+		});
+
+		const steerPromise = driver.steerTurn(sid, "先查一下日志");
+		rpc1.resolve({ stopReason: "end_turn" });
+		expect(await steerPromise).toEqual({ ok: true });
+
+		d.dispatchSessionUpdate({ sessionUpdate: "agent_message_chunk", content: { text: "旧回复正文" } }, turn);
+		d.dispatchSessionUpdate({ sessionUpdate: "tool_call", toolCallId: "tc-1", title: "run_command" }, turn);
+
+		expect(events).toEqual(["text:旧回复正文", "user:先查一下日志", "tool:run_command"]);
+
+		rpc2.resolve({ stopReason: "end_turn" });
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(events.filter((e) => e.startsWith("user:"))).toEqual(["user:先查一下日志"]);
+	});
+
 	it("无活跃轮次或空消息时直接返回失败", async () => {
 		const driver = new AgyAcpDriver(process.cwd());
 		expect((await driver.steerTurn("nonexistent", "hello")).ok).toBe(false);
