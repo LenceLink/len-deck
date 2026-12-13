@@ -309,6 +309,14 @@ export async function autoInstallLanguageServer(pkg: string): Promise<boolean> {
 	return task;
 }
 
+/**
+ * stdio 读缓冲上限：单条 LSP 消息（如 documentSymbol / hover）正常远小于此值，
+ * 超限只可能是异常语言服务器输出，继续缓存会把服务端进程内存吃满。
+ */
+const MAX_LSP_MESSAGE_BYTES = 32 * 1024 * 1024;
+/** 允许一条满额消息 + 它的头部还待在缓冲里 */
+const MAX_LSP_BUFFER_BYTES = MAX_LSP_MESSAGE_BYTES + 64 * 1024;
+
 export class LspClient {
 	private proc: ChildProcessWithoutNullStreams | null = null;
 	private stopProc: SpawnedChild["stop"] | null = null;
@@ -336,6 +344,7 @@ export class LspClient {
 
 	async start(): Promise<void> {
 		this.touch();
+		this.buffer = Buffer.alloc(0);
 		const isWin = process.platform === "win32";
 		// `.cmd` / `.bat` 包装器交给单源经 `cmd.exe /d /s /c` 起（windowsShell），其余直启。
 		const spawned = spawnChildPiped({
@@ -427,6 +436,10 @@ export class LspClient {
 
 	private handleData(chunk: Buffer): void {
 		this.buffer = Buffer.concat([this.buffer, chunk]);
+		if (this.buffer.length > MAX_LSP_BUFFER_BYTES) {
+			this.dropOversizedOutput(`unterminated message exceeded ${MAX_LSP_BUFFER_BYTES} bytes`);
+			return;
+		}
 		while (true) {
 			const headerEnd = this.buffer.indexOf("\r\n\r\n");
 			if (headerEnd === -1) break;
@@ -439,6 +452,10 @@ export class LspClient {
 			}
 
 			const length = parseInt(lenMatch[1], 10);
+			if (!Number.isSafeInteger(length) || length > MAX_LSP_MESSAGE_BYTES) {
+				this.dropOversizedOutput(`Content-Length ${lenMatch[1]} exceeds ${MAX_LSP_MESSAGE_BYTES} bytes`);
+				return;
+			}
 			const bodyStart = headerEnd + 4;
 			if (this.buffer.length < bodyStart + length) break;
 
@@ -450,6 +467,18 @@ export class LspClient {
 				this.handleMessage(msg);
 			} catch {}
 		}
+	}
+
+	/**
+	 * 输出超限保护：告警 + 清空缓冲 + 拒绝在途请求 + 断开语言服务器（下次用时由连接池重建）。
+	 */
+	private dropOversizedOutput(reason: string): void {
+		console.warn(`[LSP] Dropping language server ${this.binPath}: ${reason}`);
+		this.buffer = Buffer.alloc(0);
+		this.rejectAllPending(new Error(`Language server output exceeded the buffer limit (${reason})`));
+		this.stopLanguageServer();
+		this.proc = null;
+		this.onEvict();
 	}
 
 	private handleMessage(msg: any): void {

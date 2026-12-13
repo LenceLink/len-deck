@@ -5,6 +5,14 @@ import path from "node:path";
 const DEFAULT_PRICING_FILE = path.join(os.homedir(), ".pi", "agent", "model-pricing.json");
 const TOKEN_DIVISOR = 1_000_000;
 
+/**
+ * 计价配置查盘 TTL：`flushSnapshot` 等热路径每帧都会调用 `loadModelPricingConfig()`，
+ * 不能每次都同步 `statSync`；环境变量/路径变化仍会立即失效（不走 TTL）。
+ */
+const PRICING_RELOAD_TTL_MS = 5_000;
+/** 强制重读哨兵：watcher 通知或手动清缓存时写入 mtimeMs，跳过 TTL 直接查盘 */
+const FORCE_RELOAD_MTIME = -2;
+
 export interface ModelPriceEntry {
 	input: number;
 	output: number;
@@ -67,6 +75,10 @@ interface CachedPricingState {
 	mtimeMs: number;
 	config: ModelPricingConfig;
 	lastErrorKey: string;
+	/** 上次查盘时间戳（ms），用于 TTL 命中判定 */
+	checkedAt: number;
+	/** 配置对象版本号：每次换成新配置自增，供费用记忆化缓存失效 */
+	version: number;
 }
 
 interface WatcherEntry {
@@ -79,10 +91,12 @@ let cachedState: CachedPricingState = {
 	envFile: undefined,
 	envJson: undefined,
 	filePath: DEFAULT_PRICING_FILE,
-	mtimeMs: -2,
+	mtimeMs: FORCE_RELOAD_MTIME,
 	// 默认按 API 价格表计费，不采用驱动/上游上报的费用
 	config: { overrideDriverCost: true, rules: [] },
 	lastErrorKey: "",
+	checkedAt: 0,
+	version: 0,
 };
 
 const activeWatchers = new Map<string, WatcherEntry>();
@@ -179,6 +193,15 @@ export function loadModelPricingConfig(): ModelPricingConfig {
 	const envFile = process.env.PI_WEB_MODEL_PRICING_FILE;
 	const envJson = process.env.PI_WEB_MODEL_PRICING_JSON;
 	const filePath = getModelPricingFilePath();
+	const envUnchanged =
+		cachedState.envFile === envFile && cachedState.envJson === envJson && cachedState.filePath === filePath;
+
+	// 短 TTL 命中：env/路径未变且刚查过盘，直接返回内存配置，省掉热路径上的同步 statSync。
+	// env 一变（单测里动态改 env、运行时换配置文件）立即失效，不进 TTL 分支。
+	if (envUnchanged && cachedState.mtimeMs !== FORCE_RELOAD_MTIME) {
+		const age = Date.now() - cachedState.checkedAt;
+		if (age >= 0 && age < PRICING_RELOAD_TTL_MS) return cachedState.config;
+	}
 
 	let mtimeMs = -1;
 	try {
@@ -186,13 +209,10 @@ export function loadModelPricingConfig(): ModelPricingConfig {
 	} catch {
 		mtimeMs = -1;
 	}
+	const checkedAt = Date.now();
 
-	if (
-		cachedState.envFile === envFile &&
-		cachedState.envJson === envJson &&
-		cachedState.filePath === filePath &&
-		cachedState.mtimeMs === mtimeMs
-	) {
+	if (envUnchanged && cachedState.mtimeMs === mtimeMs) {
+		cachedState.checkedAt = checkedAt;
 		return cachedState.config;
 	}
 
@@ -230,6 +250,7 @@ export function loadModelPricingConfig(): ModelPricingConfig {
 				envJson,
 				filePath,
 				mtimeMs,
+				checkedAt,
 			};
 			return cachedState.config;
 		}
@@ -243,8 +264,22 @@ export function loadModelPricingConfig(): ModelPricingConfig {
 		mtimeMs,
 		config: combined,
 		lastErrorKey: "",
+		checkedAt,
+		version: cachedState.version + 1,
 	};
 	return combined;
+}
+
+/**
+ * 清空计价配置内存缓存（含 TTL 时间戳与版本号）：下一次 `loadModelPricingConfig()` 立即查盘重读。
+ */
+export function clearModelPricingCache(): void {
+	cachedState = {
+		...cachedState,
+		mtimeMs: FORCE_RELOAD_MTIME,
+		checkedAt: 0,
+		version: cachedState.version + 1,
+	};
 }
 
 /**
@@ -327,13 +362,52 @@ function addBreakdownUsageCost(acc: CostBreakdown, usage: UsageLike, price: Mode
 	acc.total += inputCost + outputCost + cacheReadCost + cacheWriteCost;
 }
 
-function accumulateConversationCost(
-	conv: PricingConversationLike | null | undefined,
-	fallbackModel?: string | null,
-	driverId?: string | null,
+interface CostMemoEntry {
+	key: string;
+	value: { total: number; breakdown: CostBreakdown | null };
+}
+
+/**
+ * 费用记忆化缓存（按会话对象弱引用）：
+ * 同一份 conv 引用 + 同一份统计快照（messages.length / stats.tokens / stats.cost）
+ * + 同一模型/驱动/计价配置版本时直接复用上次结果；任一变化都会重新汇总。
+ */
+const costMemo = new WeakMap<PricingConversationLike, CostMemoEntry>();
+
+function costMemoKey(
+	conv: PricingConversationLike,
+	fallbackModel: string | null | undefined,
+	driverId: string | null | undefined,
+	pricingVersion: number,
+): string {
+	const tokens = conv.stats?.tokens;
+	const input = toNonNegNumber(tokens?.input);
+	const output = toNonNegNumber(tokens?.output);
+	const cacheRead = toNonNegNumber(tokens?.cacheRead);
+	const cacheWrite = toNonNegNumber(tokens?.cacheWrite);
+	const messageCount = Array.isArray(conv.messages) ? conv.messages.length : 0;
+	return [
+		messageCount,
+		input,
+		output,
+		cacheRead,
+		cacheWrite,
+		// tokens.total：四类 token 之和（也写入单个字段，防止相互抵消时键不变）
+		input + output + cacheRead + cacheWrite,
+		toNonNegNumber(conv.stats?.cost),
+		conv.lastModel ?? "",
+		fallbackModel ?? "",
+		driverId ?? "",
+		pricingVersion,
+	].join("|");
+}
+
+function computeConversationCostUncached(
+	conv: PricingConversationLike,
+	fallbackModel: string | null | undefined,
+	driverId: string | null | undefined,
+	config: ModelPricingConfig,
 ): { total: number; breakdown: CostBreakdown | null } {
-	if (!conv) return { total: 0, breakdown: null };
-	const config = loadModelPricingConfig();
 	const hasCustomRules = config.rules.length > 0;
 	const rawStoredCost = toNonNegNumber(conv.stats?.cost);
 
@@ -407,6 +481,33 @@ function accumulateConversationCost(
 }
 
 /**
+ * 累计费用（带记忆化）：同一条热路径（每个 flushSnapshot）对同一会话重复调用只算一次。
+ */
+function accumulateConversationCost(
+	conv: PricingConversationLike | null | undefined,
+	fallbackModel?: string | null,
+	driverId?: string | null,
+): { total: number; breakdown: CostBreakdown | null } {
+	if (!conv || typeof conv !== "object") return { total: 0, breakdown: null };
+	// 先走一次（命中 TTL 的）配置加载，拿到本次实际使用的计价版本
+	const config = loadModelPricingConfig();
+	const key = costMemoKey(conv, fallbackModel, driverId, cachedState.version);
+	const hit = costMemo.get(conv);
+	if (hit && hit.key === key) return cloneCostResult(hit.value);
+	const value = computeConversationCostUncached(conv, fallbackModel, driverId, config);
+	costMemo.set(conv, { key, value });
+	// 缓存与出参分离：调用方改写 breakdown 分项不会污染已记忆化的结果
+	return cloneCostResult(value);
+}
+
+function cloneCostResult(value: { total: number; breakdown: CostBreakdown | null }): {
+	total: number;
+	breakdown: CostBreakdown | null;
+} {
+	return { total: value.total, breakdown: value.breakdown ? { ...value.breakdown } : null };
+}
+
+/**
  * 实时计算会话累计费用（优先按每条 assistant 消息的 usage/model 汇总；老消息缺 usage 时按剩余 tokens 兜底）
  */
 export function computeConversationCost(
@@ -446,7 +547,7 @@ export function subscribeModelPricingChanges(onChange: () => void): () => void {
 			if (created.timer) clearTimeout(created.timer);
 			created.timer = setTimeout(() => {
 				created.timer = null;
-				cachedState.mtimeMs = -2;
+				clearModelPricingCache();
 				for (const fn of created.listeners) {
 					try {
 						fn();

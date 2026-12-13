@@ -251,6 +251,8 @@ export class TaskRecoveryManager {
 	private loadError: boolean = false;
 	private quarantine: QuarantinedTaskOutcome[] = [];
 	private readonly writer?: SerializedJsonWriter;
+	/** 串行化所有“读当前内存态 → 构造落盘快照 → writeStateToDisk → 更新内存态”的变更，避免并发写互相覆盖旧快照。 */
+	private mutationChain: Promise<void> = Promise.resolve();
 	/** 构造期的迁移 / 孤儿结算也是一次真实落盘，后来的写入必须排在它后面。 */
 	private bootstrap: Promise<void> = Promise.resolve();
 	private bootstrapError: unknown;
@@ -329,9 +331,19 @@ export class TaskRecoveryManager {
 		await this.persistState(state);
 	}
 
+	private serializeMutation<T>(fn: () => Promise<T>): Promise<T> {
+		const run = this.mutationChain.then(fn, fn);
+		this.mutationChain = run.then(
+			() => undefined,
+			() => undefined,
+		);
+		return run;
+	}
+
 	/** 等所有已登记的写入落定（测试 / 关停用）。 */
 	async flush(): Promise<void> {
 		await this.bootstrap;
+		await this.mutationChain;
 		await this.writer?.flush();
 	}
 
@@ -573,96 +585,70 @@ export class TaskRecoveryManager {
 	async recordTaskStart(
 		lease: Omit<ActiveTaskLease, "startedAt" | "lastActivityAt" | "lastRenewedActivityAt"> & { startedAt?: number },
 	): Promise<ActiveTaskLease> {
-		if (
-			!lease ||
-			typeof lease !== "object" ||
-			typeof lease.taskId !== "string" ||
-			!lease.taskId ||
-			lease.taskId.length > 128 ||
-			typeof lease.attemptId !== "string" ||
-			!lease.attemptId ||
-			lease.attemptId.length > 128 ||
-			typeof lease.botId !== "string" ||
-			!lease.botId ||
-			lease.botId.length > 128 ||
-			typeof lease.roomId !== "string" ||
-			!lease.roomId ||
-			lease.roomId.length > 128 ||
-			typeof lease.leaseToken !== "string" ||
-			!lease.leaseToken ||
-			lease.leaseToken.length > 128 ||
-			(lease.leaseGeneration !== undefined && !Number.isSafeInteger(lease.leaseGeneration)) ||
-			(lease.deviceId && lease.deviceId !== this.deviceId)
-		) {
-			throw new Error("Invalid task lease parameters for recordTaskStart");
-		}
+		return this.serializeMutation(async () => {
+			if (
+				!lease ||
+				typeof lease !== "object" ||
+				typeof lease.taskId !== "string" ||
+				!lease.taskId ||
+				lease.taskId.length > 128 ||
+				typeof lease.attemptId !== "string" ||
+				!lease.attemptId ||
+				lease.attemptId.length > 128 ||
+				typeof lease.botId !== "string" ||
+				!lease.botId ||
+				lease.botId.length > 128 ||
+				typeof lease.roomId !== "string" ||
+				!lease.roomId ||
+				lease.roomId.length > 128 ||
+				typeof lease.leaseToken !== "string" ||
+				!lease.leaseToken ||
+				lease.leaseToken.length > 128 ||
+				(lease.leaseGeneration !== undefined && !Number.isSafeInteger(lease.leaseGeneration)) ||
+				(lease.deviceId && lease.deviceId !== this.deviceId)
+			) {
+				throw new Error("Invalid task lease parameters for recordTaskStart");
+			}
 
-		const key = this.leaseKey(lease.taskId, lease.attemptId);
+			const key = this.leaseKey(lease.taskId, lease.attemptId);
 
-		if (
-			this.outbox.has(key) ||
-			this.quarantine.some((item) => this.matchesHub(item.outcome.hubUrl) && item.outcome.id === key)
-		) {
-			throw new Error(
-				`Cannot start task: outcome for task ${lease.taskId} attempt ${lease.attemptId} already finalized in outbox`,
-			);
-		}
-
-		for (const [existingKey, existingLease] of this.activeLeases) {
-			if (existingLease.taskId === lease.taskId) {
-				if (existingKey === key) {
-					throw new Error(`Task lease already active for task ${lease.taskId} attempt ${lease.attemptId}`);
-				}
+			if (
+				this.outbox.has(key) ||
+				this.quarantine.some((item) => this.matchesHub(item.outcome.hubUrl) && item.outcome.id === key)
+			) {
 				throw new Error(
-					`Conflicting attempt active for task ${lease.taskId}: existing=${existingLease.attemptId}, new=${lease.attemptId}`,
+					`Cannot start task: outcome for task ${lease.taskId} attempt ${lease.attemptId} already finalized in outbox`,
 				);
 			}
-		}
 
-		if (lease.hubUrl !== undefined && lease.hubUrl !== this.hubUrl) throw new Error("Task lease Hub identity mismatch");
-		const capacity = this.hasOutboxCapacity();
-		if (!capacity.available) throw new Error(capacity.reason);
+			for (const [existingKey, existingLease] of this.activeLeases) {
+				if (existingLease.taskId === lease.taskId) {
+					if (existingKey === key) {
+						throw new Error(`Task lease already active for task ${lease.taskId} attempt ${lease.attemptId}`);
+					}
+					throw new Error(
+						`Conflicting attempt active for task ${lease.taskId}: existing=${existingLease.attemptId}, new=${lease.attemptId}`,
+					);
+				}
+			}
 
-		const now = Date.now();
-		const record: ActiveTaskLease = {
-			...lease,
-			deviceId: this.deviceId,
-			hubUrl: lease.hubUrl ?? this.hubUrl,
-			activitySequence: lease.activitySequence ?? 0,
-			startedAt: lease.startedAt ?? now,
-			lastActivityAt: now,
-			lastRenewedActivityAt: now,
-		};
+			if (lease.hubUrl !== undefined && lease.hubUrl !== this.hubUrl)
+				throw new Error("Task lease Hub identity mismatch");
+			const capacity = this.hasOutboxCapacity();
+			if (!capacity.available) throw new Error(capacity.reason);
 
-		const nextLeases = [...Array.from(this.activeLeases.values()), record];
-		const allOutbox = [...this.otherHubOutbox, ...Array.from(this.outbox.values())];
-		const allLeases = [...this.otherHubLeases, ...nextLeases];
-		const state: DeviceTaskRecoveryStateFile = {
-			version: 1,
-			deviceId: this.deviceId,
-			hubUrl: this.hubUrl,
-			outbox: allOutbox,
-			activeLeases: allLeases,
-		};
-		await this.writeStateToDisk(state);
+			const now = Date.now();
+			const record: ActiveTaskLease = {
+				...lease,
+				deviceId: this.deviceId,
+				hubUrl: lease.hubUrl ?? this.hubUrl,
+				activitySequence: lease.activitySequence ?? 0,
+				startedAt: lease.startedAt ?? now,
+				lastActivityAt: now,
+				lastRenewedActivityAt: now,
+			};
 
-		this.activeLeases.set(key, record);
-		return structuredClone(record);
-	}
-
-	recordActivity(taskId: string, attemptId: string): boolean {
-		const record = this.activeLeases.get(this.leaseKey(taskId, attemptId));
-		if (!record) return false;
-		record.lastActivityAt = Date.now();
-		return true;
-	}
-
-	async removeActiveLease(taskId: string, attemptId: string): Promise<void> {
-		const key = this.leaseKey(taskId, attemptId);
-		if (this.activeLeases.has(key)) {
-			const nextLeases = Array.from(this.activeLeases.values()).filter(
-				(l) => this.leaseKey(l.taskId, l.attemptId) !== key,
-			);
+			const nextLeases = [...Array.from(this.activeLeases.values()), record];
 			const allOutbox = [...this.otherHubOutbox, ...Array.from(this.outbox.values())];
 			const allLeases = [...this.otherHubLeases, ...nextLeases];
 			const state: DeviceTaskRecoveryStateFile = {
@@ -673,8 +659,39 @@ export class TaskRecoveryManager {
 				activeLeases: allLeases,
 			};
 			await this.writeStateToDisk(state);
-			this.activeLeases.delete(key);
-		}
+
+			this.activeLeases.set(key, record);
+			return structuredClone(record);
+		});
+	}
+
+	recordActivity(taskId: string, attemptId: string): boolean {
+		const record = this.activeLeases.get(this.leaseKey(taskId, attemptId));
+		if (!record) return false;
+		record.lastActivityAt = Date.now();
+		return true;
+	}
+
+	async removeActiveLease(taskId: string, attemptId: string): Promise<void> {
+		return this.serializeMutation(async () => {
+			const key = this.leaseKey(taskId, attemptId);
+			if (this.activeLeases.has(key)) {
+				const nextLeases = Array.from(this.activeLeases.values()).filter(
+					(l) => this.leaseKey(l.taskId, l.attemptId) !== key,
+				);
+				const allOutbox = [...this.otherHubOutbox, ...Array.from(this.outbox.values())];
+				const allLeases = [...this.otherHubLeases, ...nextLeases];
+				const state: DeviceTaskRecoveryStateFile = {
+					version: 1,
+					deviceId: this.deviceId,
+					hubUrl: this.hubUrl,
+					outbox: allOutbox,
+					activeLeases: allLeases,
+				};
+				await this.writeStateToDisk(state);
+				this.activeLeases.delete(key);
+			}
+		});
 	}
 
 	getActiveLease(taskId: string, attemptId: string): ActiveTaskLease | undefined {
@@ -794,132 +811,135 @@ export class TaskRecoveryManager {
 			artifactProduced?: boolean;
 		},
 	): Promise<TaskOutboxEntry> {
-		if (
-			!task ||
-			typeof task !== "object" ||
-			typeof task.id !== "string" ||
-			!task.id ||
-			task.id.length > 128 ||
-			typeof task.attemptId !== "string" ||
-			!task.attemptId ||
-			task.attemptId.length > 128 ||
-			typeof task.botId !== "string" ||
-			!task.botId ||
-			task.botId.length > 128
-		) {
-			throw new Error("Invalid task parameters for recordTaskFinish");
-		}
-
-		if (task.hubUrl !== undefined && task.hubUrl !== this.hubUrl) throw new Error("Task outcome Hub identity mismatch");
-		const now = Date.now();
-		const normalized = normalizeTaskOutcome(task.id, task.attemptId, outcome);
-
-		const key = this.leaseKey(task.id, task.attemptId);
-		const activeLease = this.activeLeases.get(key);
-		const leaseToken = task.leaseToken ?? activeLease?.leaseToken;
-		const leaseGeneration = task.leaseGeneration ?? activeLease?.leaseGeneration;
-		const hubUrl = task.hubUrl ?? activeLease?.hubUrl ?? this.hubUrl;
-		const contractDigest = task.contractDigest ?? activeLease?.contractDigest;
-		const manifestDigest = task.manifestDigest ?? activeLease?.manifestDigest;
-
-		const existing =
-			this.outbox.get(key) ??
-			this.quarantine.find((item) => this.matchesHub(item.outcome.hubUrl) && item.outcome.id === key)?.outcome;
-		if (existing) {
-			const targetDeviceId = task.deviceId || this.deviceId;
-			const leaseTokenMatches = leaseToken === undefined || existing.leaseToken === leaseToken;
-			const leaseGenMatches = leaseGeneration === undefined || existing.leaseGeneration === leaseGeneration;
-			const artifactMatches = existing.artifact?.digest === normalized.artifact?.digest;
-			const proofMatches =
-				existing.executionCompleted === normalized.executionCompleted &&
-				existing.artifactProduced === normalized.artifactProduced;
-
+		return this.serializeMutation(async () => {
 			if (
-				existing.report === normalized.report &&
-				existing.error === normalized.error &&
-				existing.status === normalized.status &&
-				existing.botId === task.botId &&
-				existing.deviceId === targetDeviceId &&
-				(task.roomId === undefined || existing.roomId === task.roomId) &&
-				JSON.stringify(existing.reportMetadata) === JSON.stringify(normalized.reportMetadata) &&
-				leaseTokenMatches &&
-				leaseGenMatches &&
-				artifactMatches &&
-				proofMatches
+				!task ||
+				typeof task !== "object" ||
+				typeof task.id !== "string" ||
+				!task.id ||
+				task.id.length > 128 ||
+				typeof task.attemptId !== "string" ||
+				!task.attemptId ||
+				task.attemptId.length > 128 ||
+				typeof task.botId !== "string" ||
+				!task.botId ||
+				task.botId.length > 128
 			) {
-				if (this.activeLeases.has(key)) {
-					await this.removeActiveLease(task.id, task.attemptId);
-				}
-				return structuredClone(existing);
+				throw new Error("Invalid task parameters for recordTaskFinish");
 			}
 
-			throw new Error(
-				`Task outcome conflict: outcome for task ${task.id} attempt ${task.attemptId} already finalized with status=${existing.status}, fingerprint=${existing.fingerprint} (attempted status=${normalized.status}, fingerprint=${normalized.fingerprint})`,
+			if (task.hubUrl !== undefined && task.hubUrl !== this.hubUrl)
+				throw new Error("Task outcome Hub identity mismatch");
+			const now = Date.now();
+			const normalized = normalizeTaskOutcome(task.id, task.attemptId, outcome);
+
+			const key = this.leaseKey(task.id, task.attemptId);
+			const activeLease = this.activeLeases.get(key);
+			const leaseToken = task.leaseToken ?? activeLease?.leaseToken;
+			const leaseGeneration = task.leaseGeneration ?? activeLease?.leaseGeneration;
+			const hubUrl = task.hubUrl ?? activeLease?.hubUrl ?? this.hubUrl;
+			const contractDigest = task.contractDigest ?? activeLease?.contractDigest;
+			const manifestDigest = task.manifestDigest ?? activeLease?.manifestDigest;
+
+			const existing =
+				this.outbox.get(key) ??
+				this.quarantine.find((item) => this.matchesHub(item.outcome.hubUrl) && item.outcome.id === key)?.outcome;
+			if (existing) {
+				const targetDeviceId = task.deviceId || this.deviceId;
+				const leaseTokenMatches = leaseToken === undefined || existing.leaseToken === leaseToken;
+				const leaseGenMatches = leaseGeneration === undefined || existing.leaseGeneration === leaseGeneration;
+				const artifactMatches = existing.artifact?.digest === normalized.artifact?.digest;
+				const proofMatches =
+					existing.executionCompleted === normalized.executionCompleted &&
+					existing.artifactProduced === normalized.artifactProduced;
+
+				if (
+					existing.report === normalized.report &&
+					existing.error === normalized.error &&
+					existing.status === normalized.status &&
+					existing.botId === task.botId &&
+					existing.deviceId === targetDeviceId &&
+					(task.roomId === undefined || existing.roomId === task.roomId) &&
+					JSON.stringify(existing.reportMetadata) === JSON.stringify(normalized.reportMetadata) &&
+					leaseTokenMatches &&
+					leaseGenMatches &&
+					artifactMatches &&
+					proofMatches
+				) {
+					if (this.activeLeases.has(key)) {
+						await this.removeActiveLease(task.id, task.attemptId);
+					}
+					return structuredClone(existing);
+				}
+
+				throw new Error(
+					`Task outcome conflict: outcome for task ${task.id} attempt ${task.attemptId} already finalized with status=${existing.status}, fingerprint=${existing.fingerprint} (attempted status=${normalized.status}, fingerprint=${normalized.fingerprint})`,
+				);
+			}
+
+			const entry: TaskOutboxEntry = {
+				id: key,
+				taskId: task.id,
+				attemptId: task.attemptId,
+				botId: task.botId,
+				deviceId: task.deviceId || this.deviceId,
+				hubUrl,
+				roomId: task.roomId,
+				status: normalized.status,
+				reportMetadata: normalized.reportMetadata,
+				report: normalized.report,
+				error: normalized.error,
+				fingerprint: normalized.fingerprint,
+				artifact: normalized.artifact,
+				executionCompleted: normalized.executionCompleted,
+				artifactProduced: normalized.artifactProduced,
+				contractDigest,
+				manifestDigest,
+				createdAt: now,
+				updatedAt: now,
+				attempts: 0,
+				leaseToken,
+				leaseGeneration,
+			};
+
+			validateOutboxItem(entry, this.deviceId);
+			if (
+				activeLease &&
+				(activeLease.botId !== entry.botId ||
+					(task.roomId !== undefined && activeLease.roomId !== task.roomId) ||
+					activeLease.leaseToken !== leaseToken ||
+					activeLease.leaseGeneration !== leaseGeneration)
+			)
+				throw new Error("Task outcome lease identity mismatch");
+
+			const nextOutbox = [...Array.from(this.outbox.values()), entry];
+			const allPending = [...this.otherHubOutbox, ...nextOutbox];
+			if (
+				allPending.length > TASK_OUTBOX_LIMITS.maxEntries ||
+				allPending.reduce((bytes, pending) => bytes + Buffer.byteLength(JSON.stringify(pending)), 0) >
+					TASK_OUTBOX_LIMITS.maxTotalBytes
+			)
+				throw new Error("Recovery outbox capacity exceeded; outcome lease retained");
+			const nextLeases = Array.from(this.activeLeases.values()).filter(
+				(l) => this.leaseKey(l.taskId, l.attemptId) !== key,
 			);
-		}
 
-		const entry: TaskOutboxEntry = {
-			id: key,
-			taskId: task.id,
-			attemptId: task.attemptId,
-			botId: task.botId,
-			deviceId: task.deviceId || this.deviceId,
-			hubUrl,
-			roomId: task.roomId,
-			status: normalized.status,
-			reportMetadata: normalized.reportMetadata,
-			report: normalized.report,
-			error: normalized.error,
-			fingerprint: normalized.fingerprint,
-			artifact: normalized.artifact,
-			executionCompleted: normalized.executionCompleted,
-			artifactProduced: normalized.artifactProduced,
-			contractDigest,
-			manifestDigest,
-			createdAt: now,
-			updatedAt: now,
-			attempts: 0,
-			leaseToken,
-			leaseGeneration,
-		};
+			const allOutbox = [...this.otherHubOutbox, ...nextOutbox];
+			const allLeases = [...this.otherHubLeases, ...nextLeases];
+			const state: DeviceTaskRecoveryStateFile = {
+				version: 1,
+				deviceId: this.deviceId,
+				hubUrl: this.hubUrl,
+				outbox: allOutbox,
+				activeLeases: allLeases,
+			};
+			await this.writeStateToDisk(state);
 
-		validateOutboxItem(entry, this.deviceId);
-		if (
-			activeLease &&
-			(activeLease.botId !== entry.botId ||
-				(task.roomId !== undefined && activeLease.roomId !== task.roomId) ||
-				activeLease.leaseToken !== leaseToken ||
-				activeLease.leaseGeneration !== leaseGeneration)
-		)
-			throw new Error("Task outcome lease identity mismatch");
+			this.outbox.set(entry.id, entry);
+			this.activeLeases.delete(key);
 
-		const nextOutbox = [...Array.from(this.outbox.values()), entry];
-		const allPending = [...this.otherHubOutbox, ...nextOutbox];
-		if (
-			allPending.length > TASK_OUTBOX_LIMITS.maxEntries ||
-			allPending.reduce((bytes, pending) => bytes + Buffer.byteLength(JSON.stringify(pending)), 0) >
-				TASK_OUTBOX_LIMITS.maxTotalBytes
-		)
-			throw new Error("Recovery outbox capacity exceeded; outcome lease retained");
-		const nextLeases = Array.from(this.activeLeases.values()).filter(
-			(l) => this.leaseKey(l.taskId, l.attemptId) !== key,
-		);
-
-		const allOutbox = [...this.otherHubOutbox, ...nextOutbox];
-		const allLeases = [...this.otherHubLeases, ...nextLeases];
-		const state: DeviceTaskRecoveryStateFile = {
-			version: 1,
-			deviceId: this.deviceId,
-			hubUrl: this.hubUrl,
-			outbox: allOutbox,
-			activeLeases: allLeases,
-		};
-		await this.writeStateToDisk(state);
-
-		this.outbox.set(entry.id, entry);
-		this.activeLeases.delete(key);
-
-		return structuredClone(entry);
+			return structuredClone(entry);
+		});
 	}
 
 	getPendingOutbox(): TaskOutboxEntry[] {
@@ -932,22 +952,24 @@ export class TaskRecoveryManager {
 	}
 
 	async markOutboxAttempt(id: string): Promise<void> {
-		const entry = this.outbox.get(id);
-		if (entry) {
-			const updated = { ...entry, attempts: entry.attempts + 1, updatedAt: Date.now() };
-			const nextOutbox = Array.from(this.outbox.values()).map((e) => (e.id === id ? updated : e));
-			const allOutbox = [...this.otherHubOutbox, ...nextOutbox];
-			const allLeases = [...this.otherHubLeases, ...Array.from(this.activeLeases.values())];
-			const state: DeviceTaskRecoveryStateFile = {
-				version: 1,
-				deviceId: this.deviceId,
-				hubUrl: this.hubUrl,
-				outbox: allOutbox,
-				activeLeases: allLeases,
-			};
-			await this.writeStateToDisk(state);
-			this.outbox.set(id, updated);
-		}
+		return this.serializeMutation(async () => {
+			const entry = this.outbox.get(id);
+			if (entry) {
+				const updated = { ...entry, attempts: entry.attempts + 1, updatedAt: Date.now() };
+				const nextOutbox = Array.from(this.outbox.values()).map((e) => (e.id === id ? updated : e));
+				const allOutbox = [...this.otherHubOutbox, ...nextOutbox];
+				const allLeases = [...this.otherHubLeases, ...Array.from(this.activeLeases.values())];
+				const state: DeviceTaskRecoveryStateFile = {
+					version: 1,
+					deviceId: this.deviceId,
+					hubUrl: this.hubUrl,
+					outbox: allOutbox,
+					activeLeases: allLeases,
+				};
+				await this.writeStateToDisk(state);
+				this.outbox.set(id, updated);
+			}
+		});
 	}
 
 	getQuarantinedOutcomes(): QuarantinedTaskOutcome[] {
@@ -962,46 +984,48 @@ export class TaskRecoveryManager {
 		status: unknown,
 		artifactDigest?: unknown,
 	): Promise<boolean> {
-		if (
-			this.loadError ||
-			typeof reasonCode !== "string" ||
-			!["terminal_conflict", "attempt_expired", "legacy_lease_missing"].includes(reasonCode)
-		)
-			return false;
-		const key = this.leaseKey(taskId, attemptId);
-		const outcome = this.outbox.get(key);
-		if (
-			!outcome ||
-			typeof fingerprint !== "string" ||
-			fingerprint !== outcome.fingerprint ||
-			status !== outcome.status ||
-			artifactDigest !== outcome.artifact?.digest
-		)
-			return false;
-		const next = [
-			...this.quarantine,
-			{
-				outcome: structuredClone(outcome),
-				reasonCode: reasonCode as DeviceTaskResultRejectReasonCode,
-				quarantinedAt: Date.now(),
-			},
-		];
-		if (
-			next.length > TASK_QUARANTINE_LIMITS.maxEntries ||
-			Buffer.byteLength(JSON.stringify(next)) > TASK_QUARANTINE_LIMITS.maxTotalBytes
-		)
-			return false;
-		await this.writeStateToDisk({
-			version: 2,
-			deviceId: this.deviceId,
-			hubUrl: this.hubUrl,
-			outbox: [...this.otherHubOutbox, ...Array.from(this.outbox.values()).filter((e) => e.id !== key)],
-			activeLeases: [...this.otherHubLeases, ...Array.from(this.activeLeases.values())],
-			quarantine: next,
+		return this.serializeMutation(async () => {
+			if (
+				this.loadError ||
+				typeof reasonCode !== "string" ||
+				!["terminal_conflict", "attempt_expired", "legacy_lease_missing"].includes(reasonCode)
+			)
+				return false;
+			const key = this.leaseKey(taskId, attemptId);
+			const outcome = this.outbox.get(key);
+			if (
+				!outcome ||
+				typeof fingerprint !== "string" ||
+				fingerprint !== outcome.fingerprint ||
+				status !== outcome.status ||
+				artifactDigest !== outcome.artifact?.digest
+			)
+				return false;
+			const next = [
+				...this.quarantine,
+				{
+					outcome: structuredClone(outcome),
+					reasonCode: reasonCode as DeviceTaskResultRejectReasonCode,
+					quarantinedAt: Date.now(),
+				},
+			];
+			if (
+				next.length > TASK_QUARANTINE_LIMITS.maxEntries ||
+				Buffer.byteLength(JSON.stringify(next)) > TASK_QUARANTINE_LIMITS.maxTotalBytes
+			)
+				return false;
+			await this.writeStateToDisk({
+				version: 2,
+				deviceId: this.deviceId,
+				hubUrl: this.hubUrl,
+				outbox: [...this.otherHubOutbox, ...Array.from(this.outbox.values()).filter((e) => e.id !== key)],
+				activeLeases: [...this.otherHubLeases, ...Array.from(this.activeLeases.values())],
+				quarantine: next,
+			});
+			this.quarantine = next;
+			this.outbox.delete(key);
+			return true;
 		});
-		this.quarantine = next;
-		this.outbox.delete(key);
-		return true;
 	}
 
 	async ackOutbox(
@@ -1015,41 +1039,43 @@ export class TaskRecoveryManager {
 			manifestDigest?: string;
 		},
 	): Promise<boolean> {
-		const key = this.leaseKey(taskId, attemptId);
-		const entry = this.outbox.get(key);
-		if (!entry) return false;
+		return this.serializeMutation(async () => {
+			const key = this.leaseKey(taskId, attemptId);
+			const entry = this.outbox.get(key);
+			if (!entry) return false;
 
-		if (entry.fingerprint) {
-			if (!fingerprint || entry.fingerprint !== fingerprint) {
+			if (entry.fingerprint) {
+				if (!fingerprint || entry.fingerprint !== fingerprint) {
+					return false;
+				}
+			} else if (fingerprint) {
 				return false;
 			}
-		} else if (fingerprint) {
-			return false;
-		}
 
-		if (extra?.status !== undefined && entry.status !== extra.status) return false;
-		if (extra?.artifactDigest !== undefined && entry.artifact?.digest !== extra.artifactDigest) {
-			return false;
-		}
-		if (extra?.contractDigest !== undefined && entry.contractDigest !== extra.contractDigest) {
-			return false;
-		}
-		if (extra?.manifestDigest !== undefined && entry.manifestDigest !== extra.manifestDigest) {
-			return false;
-		}
+			if (extra?.status !== undefined && entry.status !== extra.status) return false;
+			if (extra?.artifactDigest !== undefined && entry.artifact?.digest !== extra.artifactDigest) {
+				return false;
+			}
+			if (extra?.contractDigest !== undefined && entry.contractDigest !== extra.contractDigest) {
+				return false;
+			}
+			if (extra?.manifestDigest !== undefined && entry.manifestDigest !== extra.manifestDigest) {
+				return false;
+			}
 
-		const nextOutbox = Array.from(this.outbox.values()).filter((e) => e.id !== key);
-		const allOutbox = [...this.otherHubOutbox, ...nextOutbox];
-		const allLeases = [...this.otherHubLeases, ...Array.from(this.activeLeases.values())];
-		const state: DeviceTaskRecoveryStateFile = {
-			version: 1,
-			deviceId: this.deviceId,
-			hubUrl: this.hubUrl,
-			outbox: allOutbox,
-			activeLeases: allLeases,
-		};
-		await this.writeStateToDisk(state);
-		this.outbox.delete(key);
-		return true;
+			const nextOutbox = Array.from(this.outbox.values()).filter((e) => e.id !== key);
+			const allOutbox = [...this.otherHubOutbox, ...nextOutbox];
+			const allLeases = [...this.otherHubLeases, ...Array.from(this.activeLeases.values())];
+			const state: DeviceTaskRecoveryStateFile = {
+				version: 1,
+				deviceId: this.deviceId,
+				hubUrl: this.hubUrl,
+				outbox: allOutbox,
+				activeLeases: allLeases,
+			};
+			await this.writeStateToDisk(state);
+			this.outbox.delete(key);
+			return true;
+		});
 	}
 }

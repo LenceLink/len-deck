@@ -167,6 +167,12 @@ function history(value: unknown): HistoryEntry[] {
 		.slice(0, 5000);
 }
 
+/** 单文件 JSON 读取缓存：文件指纹（mtime/大小/inode）变化即失效，写入时主动失效 */
+interface JsonCacheEntry {
+	signature: string;
+	value: unknown;
+}
+
 export class BrowserStorage {
 	constructor(
 		readonly dataDir: string,
@@ -177,10 +183,36 @@ export class BrowserStorage {
 	private filename(name: string): string {
 		return path.join(this.dataDir, `${name}.json`);
 	}
-	private read(name: string): unknown {
+	/**
+	 * 高频读的 JSON 文件（设置 / 密码 / 权限等）按文件指纹缓存解析结果：
+	 * 每次只付一次 `statSync`，文件没变就不再重复读盘 + 反序列化。
+	 */
+	private readonly jsonCache = new Map<string, JsonCacheEntry>();
+	/** 文件指纹（mtimeNs + size + ino）；文件不存在返回 null */
+	private fileSignature(name: string): string | null {
 		try {
-			return JSON.parse(fs.readFileSync(this.filename(name), "utf8"));
+			const stat = fs.statSync(this.filename(name), { bigint: true });
+			return `${stat.mtimeNs}:${stat.size}:${stat.ino}`;
 		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+			throw error;
+		}
+	}
+	private read(name: string): unknown {
+		const signature = this.fileSignature(name);
+		if (signature === null) {
+			this.jsonCache.delete(name);
+			return undefined;
+		}
+		const cached = this.jsonCache.get(name);
+		// 缓存的是「已解析的原始 JSON」：调用方只读不改，派生结构由各自 normalize 函数新建
+		if (cached && cached.signature === signature) return cached.value;
+		try {
+			const value: unknown = JSON.parse(fs.readFileSync(this.filename(name), "utf8"));
+			this.jsonCache.set(name, { signature, value });
+			return value;
+		} catch (error) {
+			this.jsonCache.delete(name);
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
 			throw error;
 		}
@@ -190,6 +222,8 @@ export class BrowserStorage {
 		try {
 			fs.writeFileSync(temp, `${JSON.stringify(value, null, 2)}\n`, { encoding: "utf8", mode: 0o600, flag: "wx" });
 			fs.renameSync(temp, this.filename(name));
+			// 写入后立即失效：下一次 read 重新读盘，不会命中旧指纹下的旧值
+			this.jsonCache.delete(name);
 		} finally {
 			fs.rmSync(temp, { force: true });
 		}

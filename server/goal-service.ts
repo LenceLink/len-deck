@@ -115,28 +115,26 @@ export interface GoalHost {
 
 function allBalancedJsonObjects(raw: string): string[] {
 	const src = raw.length > 32768 ? raw.slice(-32768) : raw;
+	// 单趟 O(n) 栈扫描：记录所有括号配平的 JSON 对象片段，避免最坏 O(n²) 嵌套扫描
 	const out: string[] = [];
-	for (let start = src.indexOf("{", 0); start >= 0; start = src.indexOf("{", start + 1)) {
-		let depth = 0;
-		let inString = false;
-		let escaped = false;
-		for (let i = start; i < src.length; i++) {
-			const ch = src[i];
-			if (inString) {
-				if (escaped) escaped = false;
-				else if (ch === "\\") escaped = true;
-				else if (ch === '"') inString = false;
-				continue;
-			}
-			if (ch === '"') inString = true;
-			else if (ch === "{") depth++;
-			else if (ch === "}") {
-				depth--;
-				if (depth === 0) {
-					out.push(src.slice(start, i + 1));
-					break;
-				}
-			}
+	const stack: number[] = [];
+	let inString = false;
+	let escaped = false;
+	for (let i = 0; i < src.length; i++) {
+		const ch = src[i];
+		if (inString) {
+			if (escaped) escaped = false;
+			else if (ch === "\\") escaped = true;
+			else if (ch === '"') inString = false;
+			continue;
+		}
+		if (ch === '"') {
+			inString = true;
+		} else if (ch === "{") {
+			stack.push(i);
+		} else if (ch === "}" && stack.length > 0) {
+			const start = stack.pop()!;
+			out.push(src.slice(start, i + 1));
 		}
 	}
 	return out;
@@ -771,106 +769,110 @@ export class GoalService {
 		this.wizardAbort = new AbortController();
 		this.wizardSession = null;
 		const wgoal = wizardConversation.goal;
-		// 材料在**提炼阶段**就参与（wizard 是普通会话，能看到图 / 文档）：
-		// 先落到规格里，让向导与后续执行用同一份清单（R1：只存路径）。
-		wgoal.materials = await this.applyMaterialBlobs(
-			wizardConversation,
-			goalMaterialRefs(opts?.materials),
-			opts?.materialBlobs,
-		);
-		wgoal.wizard.active = true;
-		wgoal.wizard.draft = draft;
-		wgoal.wizard.model = opts?.wizardModel ?? null;
-		// Remember the model choice (and persist rounds/lock) — global memory.
-		if (opts?.wizardModel !== undefined && opts.wizardModel !== null) wgoal.reviewModel = opts.wizardModel || null;
-		if (typeof opts?.maxRounds === "number") {
-			const mr = Math.round(opts.maxRounds);
-			wgoal.maxRounds = mr >= 1 ? Math.min(mr, 50) : 0;
-		}
-		if (opts?.locked !== undefined) wgoal.locked = opts.locked;
-		this.prefs = {
-			reviewModel: wgoal.reviewModel,
-			maxRounds: wgoal.maxRounds,
-			locked: wgoal.locked,
-			execModel: wgoal.execModel ?? null,
-		};
-		this.host.stateStore.saveGoalPrefs(this.host.clientId, {
-			reviewModel: wgoal.reviewModel,
-			maxRounds: wgoal.maxRounds,
-			locked: wgoal.locked,
-			execModel: wgoal.execModel ?? null,
-		});
-		wgoal.wizard.step = 0;
-		wgoal.wizard.maxSteps = maxSteps;
-		wgoal.wizard.status = "调研中…";
-		wgoal.wizard.statusEn = "Scoping…";
-		wgoal.status = "目标调研中…";
-		wgoal.statusEn = "Scoping the goal…";
-		this.emitGoalStatus();
 		const ac = this.wizardAbort;
 		let idleTimer: ReturnType<typeof setTimeout> | null = null;
-		const armIdle = () => {
-			if (idleTimer) clearTimeout(idleTimer);
-			idleTimer = setTimeout(() => {
-				if (!ac.signal.aborted) {
-					this.wizardCancelled = true;
-					ac.abort(
-						new Error(
-							pick(
-								this.lang(),
-								"目标调研超时（等待回答过久）",
-								"Goal survey timed out (waited too long for an answer)",
-								"goal.wizard.idle.timeout",
-							),
-						),
-					);
-				}
-			}, GoalService.WIZARD_IDLE_TIMEOUT_MS);
-			idleTimer.unref?.();
-		};
 		const clearIdle = () => {
 			if (idleTimer) {
 				clearTimeout(idleTimer);
 				idleTimer = null;
 			}
 		};
-		const totalTimer = setTimeout(() => {
-			if (!ac.signal.aborted) {
-				this.wizardCancelled = true;
-				ac.abort(
-					new Error(
-						pick(
-							this.lang(),
-							"目标调研超过总时长上限",
-							"Goal survey exceeded the total time limit",
-							"goal.wizard.total.timeout",
-						),
-					),
-				);
-			}
-		}, GoalService.WIZARD_MAX_TOTAL_MS);
-		totalTimer.unref?.();
-		this.host.emit({
-			type: "notice",
-			level: "info",
-			text: `🔍 正在围绕需求展开调研：${draft.slice(0, 60)}${draft.length > 60 ? "…" : ""}`,
-			textEn: `🔍 Surveying the requirement: ${draft.slice(0, 60)}${draft.length > 60 ? "…" : ""}`,
-		});
-
-		const mainSession = wizardConversation.session;
-		await this.pushWizardCard(
-			mainSession,
-			pick(this.lang(), `🎯 原始目标草案：${draft}`, `🎯 Initial goal draft: ${draft}`, "goal.wizard.draft.card", {
-				draft,
-			}),
-			{ draft },
-		);
-
+		let totalTimer: ReturnType<typeof setTimeout> | null = null;
 		let refinedGoal = "";
 		let parsedSteps: PlanStep[] = [];
 		let goalEphemeralDir: string | undefined;
 		let srvSession: AgentSession | undefined;
 		try {
+			// 材料在**提炼阶段**就参与（wizard 是普通会话，能看到图 / 文档）：
+			// 先落到规格里，让向导与后续执行用同一份清单（R1：只存路径）。
+			wgoal.materials = await this.applyMaterialBlobs(
+				wizardConversation,
+				goalMaterialRefs(opts?.materials),
+				opts?.materialBlobs,
+			);
+			if (this.wizardCancelled || ac.signal.aborted || this.host.getConv(wizardConversationId) !== wizardConversation) {
+				return;
+			}
+			wgoal.wizard.active = true;
+			wgoal.wizard.draft = draft;
+			wgoal.wizard.model = opts?.wizardModel ?? null;
+			// Remember the model choice (and persist rounds/lock) — global memory.
+			if (opts?.wizardModel !== undefined && opts.wizardModel !== null) wgoal.reviewModel = opts.wizardModel || null;
+			if (typeof opts?.maxRounds === "number") {
+				const mr = Math.round(opts.maxRounds);
+				wgoal.maxRounds = mr >= 1 ? Math.min(mr, 50) : 0;
+			}
+			if (opts?.locked !== undefined) wgoal.locked = opts.locked;
+			this.prefs = {
+				reviewModel: wgoal.reviewModel,
+				maxRounds: wgoal.maxRounds,
+				locked: wgoal.locked,
+				execModel: wgoal.execModel ?? null,
+			};
+			this.host.stateStore.saveGoalPrefs(this.host.clientId, {
+				reviewModel: wgoal.reviewModel,
+				maxRounds: wgoal.maxRounds,
+				locked: wgoal.locked,
+				execModel: wgoal.execModel ?? null,
+			});
+			wgoal.wizard.step = 0;
+			wgoal.wizard.maxSteps = maxSteps;
+			wgoal.wizard.status = "调研中…";
+			wgoal.wizard.statusEn = "Scoping…";
+			wgoal.status = "目标调研中…";
+			wgoal.statusEn = "Scoping the goal…";
+			this.emitGoalStatus();
+			const armIdle = () => {
+				if (idleTimer) clearTimeout(idleTimer);
+				idleTimer = setTimeout(() => {
+					if (!ac.signal.aborted) {
+						this.wizardCancelled = true;
+						ac.abort(
+							new Error(
+								pick(
+									this.lang(),
+									"目标调研超时（等待回答过久）",
+									"Goal survey timed out (waited too long for an answer)",
+									"goal.wizard.idle.timeout",
+								),
+							),
+						);
+					}
+				}, GoalService.WIZARD_IDLE_TIMEOUT_MS);
+				idleTimer.unref?.();
+			};
+			totalTimer = setTimeout(() => {
+				if (!ac.signal.aborted) {
+					this.wizardCancelled = true;
+					ac.abort(
+						new Error(
+							pick(
+								this.lang(),
+								"目标调研超过总时长上限",
+								"Goal survey exceeded the total time limit",
+								"goal.wizard.total.timeout",
+							),
+						),
+					);
+				}
+			}, GoalService.WIZARD_MAX_TOTAL_MS);
+			totalTimer.unref?.();
+			this.host.emit({
+				type: "notice",
+				level: "info",
+				text: `🔍 正在围绕需求展开调研：${draft.slice(0, 60)}${draft.length > 60 ? "…" : ""}`,
+				textEn: `🔍 Surveying the requirement: ${draft.slice(0, 60)}${draft.length > 60 ? "…" : ""}`,
+			});
+
+			const mainSession = wizardConversation.session;
+			await this.pushWizardCard(
+				mainSession,
+				pick(this.lang(), `🎯 原始目标草案：${draft}`, `🎯 Initial goal draft: ${draft}`, "goal.wizard.draft.card", {
+					draft,
+				}),
+				{ draft },
+			);
+
 			const wmSpec = opts?.wizardModel ? parseModelSpec(opts.wizardModel) : null;
 			const wizardRuntime = await ModelRuntime.create({
 				authPath: join(this.host.agentDir, "auth.json"),
@@ -1161,7 +1163,7 @@ export class GoalService {
 			});
 		} finally {
 			clearIdle();
-			clearTimeout(totalTimer);
+			if (totalTimer) clearTimeout(totalTimer);
 			wizardConversation.wizardRunning = false;
 			if (this.wizardOwnerId === wizardConversationId) this.wizardOwnerId = null;
 			wgoal.wizard.active = false;
@@ -2174,11 +2176,9 @@ export class GoalService {
 		const roundsEn = budget > 0 ? `Round ${round}/${budget}` : `Round ${round} (unlimited)`;
 		g.reviewing = false;
 		const execId = this.detachRoleExec(conv);
-		if (execId) {
-			await this.host.stopRoleAgent?.(execId).catch(() => {});
-			await this.host.dismissRoleAgent?.(execId).catch(() => {});
-		}
 
+		// 先同步落终态，再异步停/解散角色子代理，并在 await 后复核代次，避免异步窗口内新目标被旧终态覆盖
+		let blockedReason = "";
 		if (kind === "pass") {
 			g.verdict = "pass";
 			g.feedback = feedback;
@@ -2191,23 +2191,7 @@ export class GoalService {
 			g.materials = undefined;
 			this.host.emit({ type: "notice", level: "info", text: "✅ 目标已通过审查", textEn: "✅ Goal passed review" });
 			this.emitGoalStatus();
-			try {
-				const passText = pick(
-					this.lang(),
-					`✅ 目标已达成并通过审查（第 ${round} 轮）。\n\n目标：${goalText}\n\n${feedback}\n\n（目标模式已解除，接下来按你的普通指令响应。）`,
-					`✅ Goal achieved and passed review (round ${round}).\n\nGoal: ${goalText}\n\n${feedback}\n\n(Goal mode is off — respond to further instructions normally.)`,
-					"goal.review.pass",
-					{ round: round, goalText: goalText, feedback: feedback },
-				);
-				await promptSession(conv.session, passText, {
-					deliverAs: conv.session.isStreaming ? "steer" : "followUp",
-				});
-			} catch {}
-			this.host.flushSnapshot();
-			return;
-		}
-
-		if (kind === "exhausted") {
+		} else if (kind === "exhausted") {
 			g.verdict = "fail";
 			g.feedback = feedback;
 			g.phase = "idle";
@@ -2224,6 +2208,47 @@ export class GoalService {
 				text: "目标未通过审查（已达最大轮数）",
 				textEn: "Goal failed review (max rounds reached)",
 			});
+			this.emitGoalStatus();
+		} else {
+			blockedReason =
+				feedback.trim() !== ""
+					? feedback.trim()
+					: (conv.sameErrorRounds ?? 0) >= 2
+						? `连续 ${conv.sameErrorRounds} 轮出现相同错误：${conv.lastErrorSnippet ?? ""}`
+						: `连续 ${conv.stagnantRounds} 轮未检测到有效文件修改或实质进展`;
+			g.verdict = "blocked";
+			g.feedback = blockedReason;
+			g.phase = "blocked";
+			g.status = "⚠️ 目标受阻（委托执行已暂停）";
+			g.statusEn = "⚠️ Goal blocked (delegated execution paused)";
+			this.emitGoalStatus();
+		}
+
+		if (execId) {
+			await this.host.stopRoleAgent?.(execId).catch(() => {});
+			await this.host.dismissRoleAgent?.(execId).catch(() => {});
+		}
+		if (!this.isCurrentGoalRequest(conv, goalGeneration)) return;
+
+		if (kind === "pass") {
+			try {
+				const passText = pick(
+					this.lang(),
+					`✅ 目标已达成并通过审查（第 ${round} 轮）。\n\n目标：${goalText}\n\n${feedback}\n\n（目标模式已解除，接下来按你的普通指令响应。）`,
+					`✅ Goal achieved and passed review (round ${round}).\n\nGoal: ${goalText}\n\n${feedback}\n\n(Goal mode is off — respond to further instructions normally.)`,
+					"goal.review.pass",
+					{ round: round, goalText: goalText, feedback: feedback },
+				);
+				await promptSession(conv.session, passText, {
+					deliverAs: conv.session.isStreaming ? "steer" : "followUp",
+				});
+			} catch {}
+			if (!this.isCurrentGoalRequest(conv, goalGeneration)) return;
+			this.host.flushSnapshot();
+			return;
+		}
+
+		if (kind === "exhausted") {
 			try {
 				const capped = budget > 0 ? budget : "不限";
 				const cappedEn = budget > 0 ? budget : "unlimited";
@@ -2239,23 +2264,14 @@ export class GoalService {
 					{ deliverAs: conv.session.isStreaming ? "steer" : "followUp" },
 				);
 			} catch {}
+			if (!this.isCurrentGoalRequest(conv, goalGeneration)) return;
 			g.reviewing = false;
 			this.emitGoalStatus();
 			this.host.flushSnapshot();
 			return;
 		}
 
-		const reason =
-			feedback.trim() !== ""
-				? feedback.trim()
-				: (conv.sameErrorRounds ?? 0) >= 2
-					? `连续 ${conv.sameErrorRounds} 轮出现相同错误：${conv.lastErrorSnippet ?? ""}`
-					: `连续 ${conv.stagnantRounds} 轮未检测到有效文件修改或实质进展`;
-		g.verdict = "blocked";
-		g.feedback = reason;
-		g.phase = "blocked";
-		g.status = "⚠️ 目标受阻（委托执行已暂停）";
-		g.statusEn = "⚠️ Goal blocked (delegated execution paused)";
+		const reason = blockedReason;
 		this.host.emit({
 			type: "notice",
 			level: "warning",

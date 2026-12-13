@@ -5922,7 +5922,13 @@ export class ClientSession {
 	private emit(msg: ServerMessage): void {
 		if (this.disposed) return;
 		// eslint-disable-next-line unicorn/no-useless-spread -- snapshot: handlers may unsubscribe mid-emit
-		for (const sink of [...this.sinks]) sink(msg);
+		for (const sink of [...this.sinks]) {
+			try {
+				sink(msg);
+			} catch (err) {
+				console.warn("[ClientSession] emit sink error:", err instanceof Error ? err.message : String(err));
+			}
+		}
 	}
 
 	private makeExtensionErrorReporter(
@@ -8750,6 +8756,7 @@ export class ClientSession {
 
 		await this.newChat();
 		const targetConv = this.conv;
+		if (!targetConv || targetConv === sourceConv) return;
 		const plan = this.planManager.setPlan(targetConv.id, steps, undefined, targetConv?.session?.sessionId);
 		this.writePlan(targetConv, plan);
 		if (sourceGoal) {
@@ -10595,10 +10602,13 @@ export class ClientSession {
 	}
 
 	private async reloadSessionDirect(): Promise<void> {
-		if (this.session && !this.session.isStreaming) {
+		const conv = this.conv;
+		const session = conv?.session;
+		if (session && !session.isStreaming) {
 			try {
-				await this.session.reload();
-				this.applySessionOverrides(this.conv);
+				await session.reload();
+				if (this.disposed || this.convs.get(conv.id) !== conv || conv.session !== session) return;
+				this.applySessionOverrides(conv);
 				await this.pushSlashCommands();
 			} catch {}
 		}
@@ -12012,622 +12022,656 @@ export class ClientSession {
 		if (targetConversation && this.convs.get(conv.id) !== conv) {
 			throw new Error("Prompt conversation is no longer available");
 		}
-		if (this.deliveryModeOf(conv) === "gated") {
-			// 退役窗口（#958）：旧 session 已 dispose、新的还没绑上（force reset / reload 的换会话接缝）。
-			// 此刻撞 SDK 只会换来一句英文 `SessionRetiredError`。这里**不**排队：这个窗口可能
-			// 以 reset 失败告终（那时没有任何排空点），排了就成了一句看不见的承诺；如实说「正在重置」。
-			if (isRetiredSession(conv.session)) {
-				this.emit({
-					type: "notice",
-					level: "warning",
-					text: "对话正在重置：这条消息没有送出，等它恢复后再发一次。",
-					textEn: "This conversation is being reset, so the message was not sent. Send it again once it is ready.",
-				});
-				this.emitPromptRejected(conv, clientTurnId, text);
+		// 串行化非流式 prompt() 的前置异步准备阶段，避免并发进入两条 prompt 时同时越过门禁并互相覆盖 activePromptAc/runGeneration
+		while (!conv.session.isStreaming && conv.promptStartGate) {
+			await conv.promptStartGate;
+			if (this.disposed || this.convs.get(conv.id) !== conv) {
 				return;
 			}
-			// 压缩期间 pi 的 prompt() 会直接抛英文异常。这里提前用一句话说清楚，
-			// 不让用户看到 pi 抛出的那句英文异常。
-			let compacting = !!conv.compaction;
-			try {
-				compacting = compacting || conv.session.isCompacting === true;
-			} catch {}
-			// 压缩只是「等一会儿就能投」的门：文本进意图队列，compaction_end 排空时自动开一轮。
-			// 带附件/引用/图片、斜杠命令、派活路由不能在排空时重放，仍然如实拒绝。
-			if (compacting && this.parkGatedPrompt(conv, text, attachments)) return;
-			this.emitPromptRejected(conv, clientTurnId, text);
-			const needsLiveContext = Boolean(attachments && attachments.length > 0) || (text ?? "").trim().startsWith("/");
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: compacting
-					? needsLiveContext
-						? "上下文压缩进行中：带附件、引用或斜杠命令的消息无法排队，请等压缩结束后再发。"
-						: "上下文压缩进行中，这条消息没有送出；等压缩结束后再发一次。"
-					: "这个对话正在等回话或过户，暂时不能接收新消息；稍后再发。",
-				textEn: compacting
-					? needsLiveContext
-						? "Context compaction is in progress: messages with attachments, quotes or slash commands cannot be queued — please resend them once compaction finishes."
-						: "Context compaction is in progress, so this message was not sent. Send it again once compaction finishes."
-					: "This conversation is waiting on a reply or being transferred and cannot accept new messages right now; try again shortly.",
-			});
-			return;
 		}
-		conv.autonomousTurnsWithoutUser = 0;
-		conv.consecutiveIdleWakeTurns = 0;
-		conv.recentWakeSubagentIds = [];
-		conv.wakeReason = "user";
-		conv.wakeTurnHadAction = undefined;
-
-		const drainer = this.drainSuspendedSubagents ?? (ClientSession.prototype as any).drainSuspendedSubagents;
-		const bufferedSubagents = drainer ? drainer.call(this, conv) : [];
-		const rawTrimmed = (text ?? "").trim();
-		const hasAttachments = Boolean(attachments && attachments.length > 0);
-		if (bufferedSubagents.length > 0) {
-			const bufferedNotice = formatSubagentsCompletionNotice(bufferedSubagents, this.getLang());
-			if (!rawTrimmed && !hasAttachments) {
-				text = bufferedNotice;
-			} else {
-				const prefixZh = `[在自动唤醒挂起期间已完成的子代理通知]：\n\n${bufferedNotice}\n\n---\n[用户最新指令]：\n`;
-				const prefixEn = `[Buffered subagent completion notice(s) during suspended auto-wake]:\n\n${bufferedNotice}\n\n---\n[User instruction]:\n`;
-				text = `${this.getLang() === "zh" ? prefixZh : prefixEn}${text}`;
+		let releaseStartGate: (() => void) | undefined;
+		let startGate: Promise<void> | undefined;
+		const finishStartGate = () => {
+			if (startGate && conv.promptStartGate === startGate) {
+				conv.promptStartGate = undefined;
 			}
-		}
-
-		const trimmedText = (text ?? "").trim();
-		if (!trimmedText && !hasAttachments) {
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: "发送已忽略：提示词为空且未附带文件或上下文引用。",
-				textEn: "Prompt ignored: text is empty and no attachments were provided.",
+			const rel = releaseStartGate;
+			releaseStartGate = undefined;
+			rel?.();
+		};
+		if (!conv.session.isStreaming) {
+			startGate = new Promise<void>((resolve) => {
+				releaseStartGate = resolve;
 			});
-			this.emitPromptRejected(conv, clientTurnId, text);
-			this.flushSnapshot();
-			return;
-		}
-
-		this.markProjectConversationActivity(conv.cwd);
-
-		const promptAc = new AbortController();
-		conv.activePromptAc = promptAc;
-		// 轮次身份（issue #983）：本函数跨多次 await，收尾前必须能证明「这一轮还是我的」。
-		// 只有真正提交轮次时才自增代次（早退的斜杠命令等不碰它，否则会把在跑的轮次误判成陈旧）。
-		const turnRuntime = conv.runtime;
-		let turnGeneration = -1;
-		const isCurrentTurn = (): boolean =>
-			turnGeneration >= 0 && !this.disposed && conv.runtime === turnRuntime && conv.runGeneration === turnGeneration;
-		this.markerSvc.clearActions(conv.id);
-		if (conv.planMode === true) {
-			this.applyToolGating(conv.session);
-		}
-		if (conv.delegateMode === true && (await this.dispatchToDelegate(conv, text))) {
-			this.emitPromptRejected(conv, clientTurnId, text);
-			conv.presetLocked = true;
-			return;
-		}
-		if (await this.dispatchToGoalExecutor(conv, text, queue)) {
-			this.emitPromptRejected(conv, clientTurnId, text);
-			conv.presetLocked = true;
-			return;
-		}
-		if (
-			shouldDeferPromptForReview({
-				queue,
-				text,
-				hasAttachments: !!attachments && attachments.length > 0,
-				awaitingVerdict: (conv as unknown as GoalConversation | undefined)?.awaitingVerdict != null,
-			})
-		) {
-			const gc = conv as unknown as GoalConversation;
-			(gc.deferredPrompts ??= []).push(text);
-			// 审查结束前不会落账：先把回显标成「已入队」，否则 15 秒 TTL 会让气泡先消失再冒出来。
-			this.emit({ type: "prompt_queued", conversationId: conv.id, text: (text ?? "").trim() });
-			this.emit({
-				type: "notice",
-				level: "info",
-				text: "审查回合进行中，你的消息已排队（审查结束后自动发送，不会打断审查）。",
-				textEn:
-					"A review round is running; your message is queued and will be sent automatically when it ends (without interrupting the review).",
-			});
-			this.flushSnapshot();
-			return;
-		}
-		if (
-			!queue &&
-			!text.trim().startsWith("/") &&
-			!!attachments &&
-			attachments.length > 0 &&
-			(conv as unknown as GoalConversation | undefined)?.awaitingVerdict != null
-		) {
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: "审查回合进行中：带附件/图片的消息请等审查结束后再发（文本草稿已保留）。",
-				textEn:
-					"A review round is running; please resend messages with attachments/images after it ends (your draft is kept).",
-			});
-			this.flushSnapshot();
-			return;
+			conv.promptStartGate = startGate;
 		}
 		try {
-			this.drafts.clear(conv.session.sessionId);
-		} catch {
-			this.emitNotice(
-				"warning",
-				"消息将继续发送，但已发送草稿未能从磁盘清理。",
-				"The message will still be sent, but its saved draft could not be cleared.",
-			);
-		}
-		const s = conv.session;
-		let botTurnLease: { release(): void } | undefined;
-		try {
-			// 私聊回合与群任务共用同一把 Bot 租约：同一 Bot 不并发。
-			// 群任务侧遇 BOT_BUSY 会有界等待（runtime 最多 2 分钟），所以这里不必排队。
-			if (conv.bot && !s.isStreaming) {
-				try {
-					botTurnLease = await acquireBotChatLease(conv.bot.bot.id);
-				} catch (error) {
-					const busy = (error as { code?: string } | undefined)?.code === "BOT_BUSY";
-					throw new Error(
-						busy
-							? "这个智能体正在执行任务：等它结束后再发。 / This agent is executing a task; send again after it finishes."
-							: (error as Error).message,
-					);
-				}
-			}
-			const slash = parseSlash(text);
-			if (slash && (await this.slash.exec(slash.name, slash.args))) {
-				this.flushSnapshot();
-				return;
-			}
-			if (this.quiesceBlocked()) {
-				this.emitPromptRejected(conv, clientTurnId, text);
-				return;
-			}
-
-			conv.presetLocked = true;
-			if (conv.transcriptBlocked && !s.isStreaming) {
-				this.emit({
-					type: "notice",
-					level: "error",
-					text: `发送已拒绝：该对话的记录尾是一个没有结果的工具调用（上次运行被强制终止），且自动修复失败。请从历史记录重新打开该对话，或新建对话后重试。`,
-					textEn: `Prompt refused: this transcript ends with a tool call that never got a result (last run was force-terminated) and auto-repair failed. Reopen it from history or start a new conversation.`,
-				});
-				this.emitPromptRejected(conv, clientTurnId, text);
-				this.flushSnapshot();
-				return;
-			}
-			if (!s.isStreaming) {
-				try {
-					const live = s.agent.state.messages as unknown[];
-					const dangling = Array.isArray(live) ? findDanglingToolCalls(live) : [];
-					if (dangling.length > 0) {
-						let healed = 0;
-						try {
-							const sm = s.sessionManager as unknown as {
-								appendMessage?: (m: unknown) => void;
-							};
-							if (typeof sm?.appendMessage === "function") {
-								for (const d of dangling) {
-									sm.appendMessage({
-										role: "toolResult",
-										toolCallId: d.toolCallId,
-										toolName: d.toolName,
-										content: [
-											{
-												type: "text",
-												text: danglingToolResultText(this.danglingCauseFor(s.sessionFile)),
-											},
-										],
-										isError: true,
-										timestamp: Date.now(),
-									});
-									healed += 1;
-								}
-							}
-						} catch {}
-						if (healed === dangling.length && healed > 0) {
-							conv.transcriptBlocked = false;
-							try {
-								await s.reload();
-								this.applySessionOverrides(conv);
-							} catch {}
-							this.emit({
-								type: "notice",
-								level: "warning",
-								text: `检测到上次运行残留的 ${dangling.length} 个无结果工具调用，已自动填入合成结果后继续。如任务未完成请重新执行该工具。`,
-								textEn: `Found ${dangling.length} tool call(s) without results from the last run; synthetic results were inserted automatically before continuing. Re-run the tool if the task is incomplete.`,
-							});
-						} else {
-							conv.transcriptBlocked = true;
-							this.emit({
-								type: "notice",
-								level: "error",
-								text: `发送已拒绝：该对话的记录尾是一个没有结果的工具调用（上次运行被强制终止），且自动修复失败。请从历史记录重新打开该对话，或新建对话后重试。`,
-								textEn: `Prompt refused: this transcript ends with a tool call that never got a result (last run was force-terminated) and auto-repair failed. Reopen it from history or start a new conversation.`,
-							});
-							this.emitPromptRejected(conv, clientTurnId, text);
-							this.flushSnapshot();
-							return;
-						}
-					} else {
-						conv.transcriptBlocked = false;
-					}
-				} catch {}
-			}
-			const activeFile = this.activeSessionFileResolved();
-			if (activeFile) {
-				const owner = this.findSessionOwner?.(activeFile);
-				if (owner && owner.isStreaming) {
+			if (this.deliveryModeOf(conv) === "gated") {
+				// 退役窗口（#958）：旧 session 已 dispose、新的还没绑上（force reset / reload 的换会话接缝）。
+				// 此刻撞 SDK 只会换来一句英文 `SessionRetiredError`。这里**不**排队：这个窗口可能
+				// 以 reset 失败告终（那时没有任何排空点），排了就成了一句看不见的承诺；如实说「正在重置」。
+				if (isRetiredSession(conv.session)) {
 					this.emit({
 						type: "notice",
 						level: "warning",
-						text: `发送已拦截：该对话正在另一处运行中（「${owner.title}」）。请等它结束后再发，或回到原窗口继续 —— 否则两个 agent 会同时写同一份记录，其中一支事后不可见。`,
-						textEn: `Prompt blocked: this conversation is running in another window ("${owner.title}"). Wait for it to finish or continue there — two writers on one transcript would leave one run permanently invisible.`,
+						text: "对话正在重置：这条消息没有送出，等它恢复后再发一次。",
+						textEn: "This conversation is being reset, so the message was not sent. Send it again once it is ready.",
+					});
+					this.emitPromptRejected(conv, clientTurnId, text);
+					return;
+				}
+				// 压缩期间 pi 的 prompt() 会直接抛英文异常。这里提前用一句话说清楚，
+				// 不让用户看到 pi 抛出的那句英文异常。
+				let compacting = !!conv.compaction;
+				try {
+					compacting = compacting || conv.session.isCompacting === true;
+				} catch {}
+				// 压缩只是「等一会儿就能投」的门：文本进意图队列，compaction_end 排空时自动开一轮。
+				// 带附件/引用/图片、斜杠命令、派活路由不能在排空时重放，仍然如实拒绝。
+				if (compacting && this.parkGatedPrompt(conv, text, attachments)) return;
+				this.emitPromptRejected(conv, clientTurnId, text);
+				const needsLiveContext = Boolean(attachments && attachments.length > 0) || (text ?? "").trim().startsWith("/");
+				this.emit({
+					type: "notice",
+					level: "warning",
+					text: compacting
+						? needsLiveContext
+							? "上下文压缩进行中：带附件、引用或斜杠命令的消息无法排队，请等压缩结束后再发。"
+							: "上下文压缩进行中，这条消息没有送出；等压缩结束后再发一次。"
+						: "这个对话正在等回话或过户，暂时不能接收新消息；稍后再发。",
+					textEn: compacting
+						? needsLiveContext
+							? "Context compaction is in progress: messages with attachments, quotes or slash commands cannot be queued — please resend them once compaction finishes."
+							: "Context compaction is in progress, so this message was not sent. Send it again once compaction finishes."
+						: "This conversation is waiting on a reply or being transferred and cannot accept new messages right now; try again shortly.",
+				});
+				return;
+			}
+			conv.autonomousTurnsWithoutUser = 0;
+			conv.consecutiveIdleWakeTurns = 0;
+			conv.recentWakeSubagentIds = [];
+			conv.wakeReason = "user";
+			conv.wakeTurnHadAction = undefined;
+
+			const drainer = this.drainSuspendedSubagents ?? (ClientSession.prototype as any).drainSuspendedSubagents;
+			const bufferedSubagents = drainer ? drainer.call(this, conv) : [];
+			const rawTrimmed = (text ?? "").trim();
+			const hasAttachments = Boolean(attachments && attachments.length > 0);
+			if (bufferedSubagents.length > 0) {
+				const bufferedNotice = formatSubagentsCompletionNotice(bufferedSubagents, this.getLang());
+				if (!rawTrimmed && !hasAttachments) {
+					text = bufferedNotice;
+				} else {
+					const prefixZh = `[在自动唤醒挂起期间已完成的子代理通知]：\n\n${bufferedNotice}\n\n---\n[用户最新指令]：\n`;
+					const prefixEn = `[Buffered subagent completion notice(s) during suspended auto-wake]:\n\n${bufferedNotice}\n\n---\n[User instruction]:\n`;
+					text = `${this.getLang() === "zh" ? prefixZh : prefixEn}${text}`;
+				}
+			}
+
+			const trimmedText = (text ?? "").trim();
+			if (!trimmedText && !hasAttachments) {
+				this.emit({
+					type: "notice",
+					level: "warning",
+					text: "发送已忽略：提示词为空且未附带文件或上下文引用。",
+					textEn: "Prompt ignored: text is empty and no attachments were provided.",
+				});
+				this.emitPromptRejected(conv, clientTurnId, text);
+				this.flushSnapshot();
+				return;
+			}
+
+			this.markProjectConversationActivity(conv.cwd);
+
+			const promptAc = new AbortController();
+			conv.activePromptAc = promptAc;
+			// 轮次身份（issue #983）：本函数跨多次 await，收尾前必须能证明「这一轮还是我的」。
+			// 只有真正提交轮次时才自增代次（早退的斜杠命令等不碰它，否则会把在跑的轮次误判成陈旧）。
+			const turnRuntime = conv.runtime;
+			let turnGeneration = -1;
+			const isCurrentTurn = (): boolean =>
+				turnGeneration >= 0 && !this.disposed && conv.runtime === turnRuntime && conv.runGeneration === turnGeneration;
+			this.markerSvc.clearActions(conv.id);
+			if (conv.planMode === true) {
+				this.applyToolGating(conv.session);
+			}
+			if (conv.delegateMode === true && (await this.dispatchToDelegate(conv, text))) {
+				this.emitPromptRejected(conv, clientTurnId, text);
+				conv.presetLocked = true;
+				return;
+			}
+			if (await this.dispatchToGoalExecutor(conv, text, queue)) {
+				this.emitPromptRejected(conv, clientTurnId, text);
+				conv.presetLocked = true;
+				return;
+			}
+			if (
+				shouldDeferPromptForReview({
+					queue,
+					text,
+					hasAttachments: !!attachments && attachments.length > 0,
+					awaitingVerdict: (conv as unknown as GoalConversation | undefined)?.awaitingVerdict != null,
+				})
+			) {
+				const gc = conv as unknown as GoalConversation;
+				(gc.deferredPrompts ??= []).push(text);
+				// 审查结束前不会落账：先把回显标成「已入队」，否则 15 秒 TTL 会让气泡先消失再冒出来。
+				this.emit({ type: "prompt_queued", conversationId: conv.id, text: (text ?? "").trim() });
+				this.emit({
+					type: "notice",
+					level: "info",
+					text: "审查回合进行中，你的消息已排队（审查结束后自动发送，不会打断审查）。",
+					textEn:
+						"A review round is running; your message is queued and will be sent automatically when it ends (without interrupting the review).",
+				});
+				this.flushSnapshot();
+				return;
+			}
+			if (
+				!queue &&
+				!text.trim().startsWith("/") &&
+				!!attachments &&
+				attachments.length > 0 &&
+				(conv as unknown as GoalConversation | undefined)?.awaitingVerdict != null
+			) {
+				this.emit({
+					type: "notice",
+					level: "warning",
+					text: "审查回合进行中：带附件/图片的消息请等审查结束后再发（文本草稿已保留）。",
+					textEn:
+						"A review round is running; please resend messages with attachments/images after it ends (your draft is kept).",
+				});
+				this.flushSnapshot();
+				return;
+			}
+			try {
+				this.drafts.clear(conv.session.sessionId);
+			} catch {
+				this.emitNotice(
+					"warning",
+					"消息将继续发送，但已发送草稿未能从磁盘清理。",
+					"The message will still be sent, but its saved draft could not be cleared.",
+				);
+			}
+			const s = conv.session;
+			let botTurnLease: { release(): void } | undefined;
+			try {
+				// 私聊回合与群任务共用同一把 Bot 租约：同一 Bot 不并发。
+				// 群任务侧遇 BOT_BUSY 会有界等待（runtime 最多 2 分钟），所以这里不必排队。
+				if (conv.bot && !s.isStreaming) {
+					try {
+						botTurnLease = await acquireBotChatLease(conv.bot.bot.id);
+					} catch (error) {
+						const busy = (error as { code?: string } | undefined)?.code === "BOT_BUSY";
+						throw new Error(
+							busy
+								? "这个智能体正在执行任务：等它结束后再发。 / This agent is executing a task; send again after it finishes."
+								: (error as Error).message,
+						);
+					}
+				}
+				const slash = parseSlash(text);
+				if (slash && (await this.slash.exec(slash.name, slash.args))) {
+					this.flushSnapshot();
+					return;
+				}
+				if (this.quiesceBlocked()) {
+					this.emitPromptRejected(conv, clientTurnId, text);
+					return;
+				}
+
+				conv.presetLocked = true;
+				if (conv.transcriptBlocked && !s.isStreaming) {
+					this.emit({
+						type: "notice",
+						level: "error",
+						text: `发送已拒绝：该对话的记录尾是一个没有结果的工具调用（上次运行被强制终止），且自动修复失败。请从历史记录重新打开该对话，或新建对话后重试。`,
+						textEn: `Prompt refused: this transcript ends with a tool call that never got a result (last run was force-terminated) and auto-repair failed. Reopen it from history or start a new conversation.`,
 					});
 					this.emitPromptRejected(conv, clientTurnId, text);
 					this.flushSnapshot();
 					return;
 				}
-			}
-			if (!conv.isSubagent && !s.isStreaming && this.settingsSvc.current.parallelReminderEnabled !== false) {
-				try {
-					void this.getClaimStore?.().touch(conv.id);
-				} catch {}
-				let projectClaims: { path: string; ownerConvId: string; ownerTitle: string; note?: string }[] = [];
-				try {
-					projectClaims = this.getClaimStore?.().list(conv.cwd) ?? [];
-				} catch {
-					projectClaims = [];
-				}
-				const localRunners = [...this.convs.values()]
-					.filter((c) => c.id !== conv.id && c.cwd === conv.cwd && this.conversationStreaming(c))
-					.map((c) => {
-						let label: string;
-						if (c.isSubagent) {
-							const parent = this.parentExecution(c)?.conv;
-							label = parent ? `本窗口「${parent.title}」的子代理「${c.title}」` : `本窗口子代理「${c.title}」`;
+				if (!s.isStreaming) {
+					try {
+						const live = s.agent.state.messages as unknown[];
+						const dangling = Array.isArray(live) ? findDanglingToolCalls(live) : [];
+						if (dangling.length > 0) {
+							let healed = 0;
+							try {
+								const sm = s.sessionManager as unknown as {
+									appendMessage?: (m: unknown) => void;
+								};
+								if (typeof sm?.appendMessage === "function") {
+									for (const d of dangling) {
+										sm.appendMessage({
+											role: "toolResult",
+											toolCallId: d.toolCallId,
+											toolName: d.toolName,
+											content: [
+												{
+													type: "text",
+													text: danglingToolResultText(this.danglingCauseFor(s.sessionFile)),
+												},
+											],
+											isError: true,
+											timestamp: Date.now(),
+										});
+										healed += 1;
+									}
+								}
+							} catch {}
+							if (healed === dangling.length && healed > 0) {
+								conv.transcriptBlocked = false;
+								try {
+									await s.reload();
+									this.applySessionOverrides(conv);
+								} catch {}
+								this.emit({
+									type: "notice",
+									level: "warning",
+									text: `检测到上次运行残留的 ${dangling.length} 个无结果工具调用，已自动填入合成结果后继续。如任务未完成请重新执行该工具。`,
+									textEn: `Found ${dangling.length} tool call(s) without results from the last run; synthetic results were inserted automatically before continuing. Re-run the tool if the task is incomplete.`,
+								});
+							} else {
+								conv.transcriptBlocked = true;
+								this.emit({
+									type: "notice",
+									level: "error",
+									text: `发送已拒绝：该对话的记录尾是一个没有结果的工具调用（上次运行被强制终止），且自动修复失败。请从历史记录重新打开该对话，或新建对话后重试。`,
+									textEn: `Prompt refused: this transcript ends with a tool call that never got a result (last run was force-terminated) and auto-repair failed. Reopen it from history or start a new conversation.`,
+								});
+								this.emitPromptRejected(conv, clientTurnId, text);
+								this.flushSnapshot();
+								return;
+							}
 						} else {
-							label = `本窗口「${c.title}」`;
+							conv.transcriptBlocked = false;
 						}
-						return { label, touches: extractTouches(this.convTranscript(c)) };
+					} catch {}
+				}
+				const activeFile = this.activeSessionFileResolved();
+				if (activeFile) {
+					const owner = this.findSessionOwner?.(activeFile);
+					if (owner && owner.isStreaming) {
+						this.emit({
+							type: "notice",
+							level: "warning",
+							text: `发送已拦截：该对话正在另一处运行中（「${owner.title}」）。请等它结束后再发，或回到原窗口继续 —— 否则两个 agent 会同时写同一份记录，其中一支事后不可见。`,
+							textEn: `Prompt blocked: this conversation is running in another window ("${owner.title}"). Wait for it to finish or continue there — two writers on one transcript would leave one run permanently invisible.`,
+						});
+						this.emitPromptRejected(conv, clientTurnId, text);
+						this.flushSnapshot();
+						return;
+					}
+				}
+				if (!conv.isSubagent && !s.isStreaming && this.settingsSvc.current.parallelReminderEnabled !== false) {
+					try {
+						void this.getClaimStore?.().touch(conv.id);
+					} catch {}
+					let projectClaims: { path: string; ownerConvId: string; ownerTitle: string; note?: string }[] = [];
+					try {
+						projectClaims = this.getClaimStore?.().list(conv.cwd) ?? [];
+					} catch {
+						projectClaims = [];
+					}
+					const localRunners = [...this.convs.values()]
+						.filter((c) => c.id !== conv.id && c.cwd === conv.cwd && this.conversationStreaming(c))
+						.map((c) => {
+							let label: string;
+							if (c.isSubagent) {
+								const parent = this.parentExecution(c)?.conv;
+								label = parent ? `本窗口「${parent.title}」的子代理「${c.title}」` : `本窗口子代理「${c.title}」`;
+							} else {
+								label = `本窗口「${c.title}」`;
+							}
+							return { label, touches: extractTouches(this.convTranscript(c)) };
+						});
+					const externalRunners = (this.listProjectRunners?.(conv.cwd) ?? []).filter(
+						(r) => r.sessionFile === undefined || (activeFile !== undefined && resolve(r.sessionFile) !== activeFile),
+					);
+					const capItem = (st: string): string => (st.length <= 60 ? st : `${st.slice(0, 59)}…`);
+					const noticeTitles = [
+						...localRunners.map((r) => r.label),
+						...externalRunners.map((r) => `另一处「${r.title}」`),
+					].map(capItem);
+					const aiItems = [
+						...localRunners.map((r) => `${r.label}·${r.touches.length} files`),
+						...externalRunners.map((r) => `另一处「${r.title}」·touches unknown`),
+					].map(capItem);
+					if (noticeTitles.length > 0) {
+						const shown = noticeTitles.slice(0, 3).join("、");
+						const more = noticeTitles.length > 3 ? `等 ${noticeTitles.length} 处` : "";
+						this.emit({
+							type: "notice",
+							level: "info",
+							text: `同项目并行提醒：${shown}${more}正在同一项目运行。你可以继续（适合改不同文件），改动同一文件前请先确认；拿不准就等它跑完。`,
+							textEn: `Parallel-work notice: ${shown}${more ? " and more" : ""} running in the same project. You may continue (fine for different files); confirm before touching the same files, or wait for it to finish when unsure.`,
+						});
+						const mine = extractTouches(this.convTranscript(conv));
+						const othersClaims = projectClaims.filter((c) => c.ownerConvId !== conv.id);
+						const myClaimed = matchClaims(
+							mine,
+							othersClaims.map((c) => ({
+								path: c.path,
+								ownerConvId: c.ownerConvId,
+								ownerTitle: c.ownerTitle,
+								claimedAt: 0,
+								expiresAt: 0,
+							})),
+							conv.cwd,
+						);
+						const claimHitEn = myClaimed
+							.slice(0, 3)
+							.map((h) => `${h.touch.path} (claimed by ${h.claim.ownerTitle})`)
+							.join("; ");
+						const claimHitZh = myClaimed
+							.slice(0, 3)
+							.map((h) => `${h.touch.path}（${h.claim.ownerTitle}已认领）`)
+							.join("、");
+						const claimMore = myClaimed.length > 3 ? ` (+${myClaimed.length - 3})` : "";
+						const claimsSummaryEn =
+							othersClaims.length > 0
+								? ` Claimed by others (steer clear): ${othersClaims
+										.slice(0, 3)
+										.map((c) => `${c.path} ("${c.ownerTitle}")`)
+										.join("; ")}${othersClaims.length > 3 ? ` (+${othersClaims.length - 3})` : ""}.`
+								: "";
+						const claimsSummaryZh =
+							othersClaims.length > 0
+								? ` 对方认领（绕行）：${othersClaims
+										.slice(0, 3)
+										.map((c) => `${c.path}（「${c.ownerTitle}」）`)
+										.join("、")}${othersClaims.length > 3 ? `（等 ${othersClaims.length - 3} 处）` : ""}。`
+								: "";
+						const clashes = localRunners
+							.map((r) => ({ label: r.label, hits: intersectTouches(r.touches, mine) }))
+							.filter((r) => r.hits.length > 0);
+						const extNoteEn = externalRunners.length > 0 ? ` Touched files of external run(s) are unknown.` : "";
+						const extNoteZh = externalRunners.length > 0 ? `外部运行的文件触碰未知。` : "";
+						const canAsk = presetHasQuestionnaire(
+							conv.agentPreset ?? this.settingsSvc.current.defaultAgentPreset ?? "standard",
+						);
+						const askClauseEn = canAsk
+							? "use ask_user_question when unsure "
+							: "ask the user in your reply text when unsure ";
+						const askClauseZh = canAsk
+							? "拿不准就用 ask_user_question 让用户选择："
+							: "拿不准就在回复正文里直接问用户：";
+						let aiReminder: string;
+						if (clashes.length === 0 && myClaimed.length === 0) {
+							aiReminder =
+								`(System reminder: ${aiItems.length} other run(s) [${aiItems.join("; ")}] ` +
+								`are currently running in the same project directory. No file written by both you and them was detected, ` +
+								`so working on different files in parallel is fine; before writing the same files or running project-wide ` +
+								`commands, assess the conflict risk first, and ${askClauseEn}` +
+								`(continue in parallel / wait / watch read-only).${extNoteEn}${claimsSummaryEn})\n` +
+								`（系统提醒：同一项目另有 ${aiItems.length} 处运行（${shown}${more}）。未发现双方都写过的文件，` +
+								`改不同文件可并行；动同一文件或跑全局命令前先评估冲突，${askClauseZh}` +
+								`并行 / 等它跑完 / 只读围观。${extNoteZh}${claimsSummaryZh}）`;
+						} else {
+							const clashPartsEn = clashes.map((h) => `${h.label} — you both wrote: ${formatTouchesCompact(h.hits)}`);
+							if (myClaimed.length > 0) {
+								clashPartsEn.push(
+									`⚠ you touched and others claimed: ${claimHitEn}${claimMore} — ask the user before touching these again`,
+								);
+							}
+							const clashEn = clashPartsEn.join("; ");
+							const clashPartsZh = clashes.map((h) => `⚠ ${h.label}双方都动过：${formatTouchesCompact(h.hits)}`);
+							if (myClaimed.length > 0) {
+								clashPartsZh.push(`⚠ 你动过、对方已认领：${claimHitZh}${claimMore} —— 动之前先问用户`);
+							}
+							const clashZh = clashPartsZh.join("；");
+							aiReminder =
+								`(System reminder: ${aiItems.length} other run(s) [${aiItems.join("; ")}] ` +
+								`are currently running in the same project directory. ⚠ ${clashEn} — re-read these files before ` +
+								`touching them again, and ${askClauseEn}` +
+								`(continue in parallel / wait / watch read-only).${extNoteEn})\n` +
+								`（系统提醒：同一项目另有 ${aiItems.length} 处运行（${shown}${more}）。` +
+								`${clashZh} —— 再动这些文件前先读最新内容，${askClauseZh}` +
+								`并行 / 等它跑完 / 只读围观。${extNoteZh}）`;
+						}
+						try {
+							await s.sendCustomMessage(
+								{
+									customType: "parallel-work-reminder",
+									content: [{ type: "text", text: aiReminder }],
+									display: false,
+								},
+								{ deliverAs: "nextTurn" },
+							);
+						} catch {}
+						if (externalRunners.length > 0) {
+							this.notifyExternalClients?.({
+								type: "notice",
+								level: "info",
+								text: `同项目并行提醒：另一处在「${conv.cwd}」开始了对话（「${conv.title}」），可能与你正在跑的任务并行改动同一项目。`,
+								textEn: `Parallel-work notice: another window started a conversation ("${conv.title}") in "${conv.cwd}", possibly editing the same project in parallel with your running task.`,
+							});
+						}
+					}
+				}
+				conv.pendingTask = text.trim() ? truncRun(text.trim(), RUN_TASK_CAP) : undefined;
+				if (conv.title === DEFAULT_CONV_TITLE && text.trim() && !conv.session.sessionName?.trim()) {
+					const trimmed = text.trim().replace(/\s+/g, " ");
+					conv.title = trimmed.length > 30 ? `${trimmed.slice(0, 30)}…` : trimmed;
+					this.emitConversations();
+				}
+				startTurnTiming(conv);
+				conv.promptInFlight = true;
+				conv.runGeneration = (conv.runGeneration ?? 0) + 1;
+				turnGeneration = conv.runGeneration;
+				this.notificationTurn(conv);
+				conv.viewOnly = false;
+				this.flushSnapshot();
+				const scan = scanAtMentions(trimmedText, conv.cwd, [], attachments ?? []);
+				const effectiveAttachments =
+					scan.detectedAttachments.length > 0 ? [...(attachments ?? []), ...scan.detectedAttachments] : attachments;
+				const streamingQuotes = s.isStreaming
+					? (effectiveAttachments ?? [])
+							.filter((a) => a.mode === "quote")
+							.map((a) => readTextQuote(a.quote))
+							.filter((q) => q !== null)
+					: [];
+				const nonQuoteAttachments = streamingQuotes.length
+					? effectiveAttachments?.filter((a) => a.mode !== "quote")
+					: effectiveAttachments;
+				const asides =
+					nonQuoteAttachments && nonQuoteAttachments.length > 0
+						? await buildAttachmentMessages(
+								{
+									cwd: conv.cwd,
+									clientId: this.clientId,
+									emit: (msg) => this.emit(msg),
+									settings: this.settingsSvc.current,
+									session: s,
+									getLang: () => this.getLang(),
+									resolveTerminal: (terminalId) =>
+										this.findTerminalManager(terminalId)
+											?.list()
+											.find((item) => item.id === terminalId),
+								},
+								nonQuoteAttachments,
+							)
+						: [];
+				if (promptAc.signal.aborted) {
+					conv.activePromptAc = undefined;
+					this.emit({
+						type: "notice",
+						level: "warning",
+						text: `消息未送达：该对话已被关闭或运行已被停止`,
+						textEn: `Message not delivered: the conversation was closed or the run was stopped`,
 					});
-				const externalRunners = (this.listProjectRunners?.(conv.cwd) ?? []).filter(
-					(r) => r.sessionFile === undefined || (activeFile !== undefined && resolve(r.sessionFile) !== activeFile),
-				);
-				const capItem = (st: string): string => (st.length <= 60 ? st : `${st.slice(0, 59)}…`);
-				const noticeTitles = [
-					...localRunners.map((r) => r.label),
-					...externalRunners.map((r) => `另一处「${r.title}」`),
-				].map(capItem);
-				const aiItems = [
-					...localRunners.map((r) => `${r.label}·${r.touches.length} files`),
-					...externalRunners.map((r) => `另一处「${r.title}」·touches unknown`),
-				].map(capItem);
-				if (noticeTitles.length > 0) {
-					const shown = noticeTitles.slice(0, 3).join("、");
-					const more = noticeTitles.length > 3 ? `等 ${noticeTitles.length} 处` : "";
+					return;
+				}
+
+				if (asides.some((aside) => (aside.message.details as { mode?: string } | undefined)?.mode === "canvas")) {
+					this.prepareCanvasReference(s, conv);
+				}
+
+				if (!s.isStreaming) {
+					await this.triggerSoftCapCompactionIfExceeded(conv);
+				}
+
+				if (promptAc.signal.aborted) {
+					conv.activePromptAc = undefined;
+					if (Array.isArray((s as unknown as { _pendingNextTurnMessages?: unknown[] })._pendingNextTurnMessages)) {
+						(s as unknown as { _pendingNextTurnMessages: unknown[] })._pendingNextTurnMessages = [];
+					}
+					this.emit({
+						type: "notice",
+						level: "warning",
+						text: `消息未送达：该对话已被关闭或运行已被停止`,
+						textEn: `Message not delivered: the conversation was closed or the run was stopped`,
+					});
+					return;
+				}
+				conv.activePromptAc = undefined;
+				if (conv.id !== this.activeId) {
 					this.emit({
 						type: "notice",
 						level: "info",
-						text: `同项目并行提醒：${shown}${more}正在同一项目运行。你可以继续（适合改不同文件），改动同一文件前请先确认；拿不准就等它跑完。`,
-						textEn: `Parallel-work notice: ${shown}${more ? " and more" : ""} running in the same project. You may continue (fine for different files); confirm before touching the same files, or wait for it to finish when unsure.`,
+						text: `消息已投递到「${conv.title}」——你刚切换了对话，它不在当前对话里`,
+						textEn: `Message delivered to "${conv.title}" — you switched conversations before it landed`,
 					});
-					const mine = extractTouches(this.convTranscript(conv));
-					const othersClaims = projectClaims.filter((c) => c.ownerConvId !== conv.id);
-					const myClaimed = matchClaims(
-						mine,
-						othersClaims.map((c) => ({
-							path: c.path,
-							ownerConvId: c.ownerConvId,
-							ownerTitle: c.ownerTitle,
-							claimedAt: 0,
-							expiresAt: 0,
-						})),
-						conv.cwd,
+				}
+
+				const mainSupportsVision = s.model?.input?.includes("image") ?? false;
+				const modelLabel = s.model?.name ?? s.model?.id ?? "unknown";
+
+				const deliverStreamingPrompt = async () => {
+					if (Array.isArray((s as unknown as { _pendingNextTurnMessages?: unknown[] })._pendingNextTurnMessages)) {
+						(s as unknown as { _pendingNextTurnMessages: unknown[] })._pendingNextTurnMessages = [];
+					}
+
+					const { promptImages, textAsides, imageNames, quotes } = extractStreamingPayload(
+						asides,
+						streamingQuotes,
+						mainSupportsVision,
+						modelLabel,
 					);
-					const claimHitEn = myClaimed
-						.slice(0, 3)
-						.map((h) => `${h.touch.path} (claimed by ${h.claim.ownerTitle})`)
-						.join("; ");
-					const claimHitZh = myClaimed
-						.slice(0, 3)
-						.map((h) => `${h.touch.path}（${h.claim.ownerTitle}已认领）`)
-						.join("、");
-					const claimMore = myClaimed.length > 3 ? ` (+${myClaimed.length - 3})` : "";
-					const claimsSummaryEn =
-						othersClaims.length > 0
-							? ` Claimed by others (steer clear): ${othersClaims
-									.slice(0, 3)
-									.map((c) => `${c.path} ("${c.ownerTitle}")`)
-									.join("; ")}${othersClaims.length > 3 ? ` (+${othersClaims.length - 3})` : ""}.`
-							: "";
-					const claimsSummaryZh =
-						othersClaims.length > 0
-							? ` 对方认领（绕行）：${othersClaims
-									.slice(0, 3)
-									.map((c) => `${c.path}（「${c.ownerTitle}」）`)
-									.join("、")}${othersClaims.length > 3 ? `（等 ${othersClaims.length - 3} 处）` : ""}。`
-							: "";
-					const clashes = localRunners
-						.map((r) => ({ label: r.label, hits: intersectTouches(r.touches, mine) }))
-						.filter((r) => r.hits.length > 0);
-					const extNoteEn = externalRunners.length > 0 ? ` Touched files of external run(s) are unknown.` : "";
-					const extNoteZh = externalRunners.length > 0 ? `外部运行的文件触碰未知。` : "";
-					const canAsk = presetHasQuestionnaire(
-						conv.agentPreset ?? this.settingsSvc.current.defaultAgentPreset ?? "standard",
-					);
-					const askClauseEn = canAsk
-						? "use ask_user_question when unsure "
-						: "ask the user in your reply text when unsure ";
-					const askClauseZh = canAsk ? "拿不准就用 ask_user_question 让用户选择：" : "拿不准就在回复正文里直接问用户：";
-					let aiReminder: string;
-					if (clashes.length === 0 && myClaimed.length === 0) {
-						aiReminder =
-							`(System reminder: ${aiItems.length} other run(s) [${aiItems.join("; ")}] ` +
-							`are currently running in the same project directory. No file written by both you and them was detected, ` +
-							`so working on different files in parallel is fine; before writing the same files or running project-wide ` +
-							`commands, assess the conflict risk first, and ${askClauseEn}` +
-							`(continue in parallel / wait / watch read-only).${extNoteEn}${claimsSummaryEn})\n` +
-							`（系统提醒：同一项目另有 ${aiItems.length} 处运行（${shown}${more}）。未发现双方都写过的文件，` +
-							`改不同文件可并行；动同一文件或跑全局命令前先评估冲突，${askClauseZh}` +
-							`并行 / 等它跑完 / 只读围观。${extNoteZh}${claimsSummaryZh}）`;
+
+					const kind = queue ? "followUp" : "steer";
+					const fullPromptText = formatStreamingPrompt(text, textAsides, quotes, imageNames);
+					if (this.consumeCancelledInFlightQueue(conv, kind, text, fullPromptText)) {
+						this.flushSnapshot();
+						return;
+					}
+					const entry = createQueuedEntry(fullPromptText, {
+						images: promptImages.length > 0 ? promptImages : undefined,
+						attachments: effectiveAttachments,
+					});
+					if (kind === "steer") {
+						(conv.queuedSteeringEntries ??= []).push(entry);
 					} else {
-						const clashPartsEn = clashes.map((h) => `${h.label} — you both wrote: ${formatTouchesCompact(h.hits)}`);
-						if (myClaimed.length > 0) {
-							clashPartsEn.push(
-								`⚠ you touched and others claimed: ${claimHitEn}${claimMore} — ask the user before touching these again`,
-							);
-						}
-						const clashEn = clashPartsEn.join("; ");
-						const clashPartsZh = clashes.map((h) => `⚠ ${h.label}双方都动过：${formatTouchesCompact(h.hits)}`);
-						if (myClaimed.length > 0) {
-							clashPartsZh.push(`⚠ 你动过、对方已认领：${claimHitZh}${claimMore} —— 动之前先问用户`);
-						}
-						const clashZh = clashPartsZh.join("；");
-						aiReminder =
-							`(System reminder: ${aiItems.length} other run(s) [${aiItems.join("; ")}] ` +
-							`are currently running in the same project directory. ⚠ ${clashEn} — re-read these files before ` +
-							`touching them again, and ${askClauseEn}` +
-							`(continue in parallel / wait / watch read-only).${extNoteEn})\n` +
-							`（系统提醒：同一项目另有 ${aiItems.length} 处运行（${shown}${more}）。` +
-							`${clashZh} —— 再动这些文件前先读最新内容，${askClauseZh}` +
-							`并行 / 等它跑完 / 只读围观。${extNoteZh}）`;
+						(conv.queuedFollowUpEntries ??= []).push(entry);
 					}
 					try {
-						await s.sendCustomMessage(
-							{
-								customType: "parallel-work-reminder",
-								content: [{ type: "text", text: aiReminder }],
-								display: false,
-							},
-							{ deliverAs: "nextTurn" },
-						);
-					} catch {}
-					if (externalRunners.length > 0) {
-						this.notifyExternalClients?.({
-							type: "notice",
-							level: "info",
-							text: `同项目并行提醒：另一处在「${conv.cwd}」开始了对话（「${conv.title}」），可能与你正在跑的任务并行改动同一项目。`,
-							textEn: `Parallel-work notice: another window started a conversation ("${conv.title}") in "${conv.cwd}", possibly editing the same project in parallel with your running task.`,
+						this.assertSubagentWorktreeAdmission(conv);
+						await runTurn(s, fullPromptText, {
+							streamingBehavior: kind,
+							images: promptImages.length > 0 ? promptImages : undefined,
 						});
+					} catch (err) {
+						if (kind === "steer") {
+							conv.queuedSteeringEntries = rollbackQueuedEntry(conv.queuedSteeringEntries ?? [], fullPromptText);
+						} else {
+							conv.queuedFollowUpEntries = rollbackQueuedEntry(conv.queuedFollowUpEntries ?? [], fullPromptText);
+						}
+						throw err;
 					}
-				}
-			}
-			conv.pendingTask = text.trim() ? truncRun(text.trim(), RUN_TASK_CAP) : undefined;
-			if (conv.title === DEFAULT_CONV_TITLE && text.trim() && !conv.session.sessionName?.trim()) {
-				const trimmed = text.trim().replace(/\s+/g, " ");
-				conv.title = trimmed.length > 30 ? `${trimmed.slice(0, 30)}…` : trimmed;
-				this.emitConversations();
-			}
-			startTurnTiming(conv);
-			conv.promptInFlight = true;
-			conv.runGeneration = (conv.runGeneration ?? 0) + 1;
-			turnGeneration = conv.runGeneration;
-			this.notificationTurn(conv);
-			conv.viewOnly = false;
-			this.flushSnapshot();
-			const scan = scanAtMentions(trimmedText, conv.cwd, [], attachments ?? []);
-			const effectiveAttachments =
-				scan.detectedAttachments.length > 0 ? [...(attachments ?? []), ...scan.detectedAttachments] : attachments;
-			const streamingQuotes = s.isStreaming
-				? (effectiveAttachments ?? [])
-						.filter((a) => a.mode === "quote")
-						.map((a) => readTextQuote(a.quote))
-						.filter((q) => q !== null)
-				: [];
-			const nonQuoteAttachments = streamingQuotes.length
-				? effectiveAttachments?.filter((a) => a.mode !== "quote")
-				: effectiveAttachments;
-			const asides =
-				nonQuoteAttachments && nonQuoteAttachments.length > 0
-					? await buildAttachmentMessages(
-							{
-								cwd: conv.cwd,
-								clientId: this.clientId,
-								emit: (msg) => this.emit(msg),
-								settings: this.settingsSvc.current,
-								session: s,
-								getLang: () => this.getLang(),
-								resolveTerminal: (terminalId) =>
-									this.findTerminalManager(terminalId)
-										?.list()
-										.find((item) => item.id === terminalId),
-							},
-							nonQuoteAttachments,
-						)
-					: [];
-			if (promptAc.signal.aborted) {
-				conv.activePromptAc = undefined;
-				this.emit({
-					type: "notice",
-					level: "warning",
-					text: `消息未送达：该对话已被关闭或运行已被停止`,
-					textEn: `Message not delivered: the conversation was closed or the run was stopped`,
-				});
-				return;
-			}
-
-			if (asides.some((aside) => (aside.message.details as { mode?: string } | undefined)?.mode === "canvas")) {
-				this.prepareCanvasReference(s, conv);
-			}
-
-			if (!s.isStreaming) {
-				await this.triggerSoftCapCompactionIfExceeded(conv);
-			}
-
-			if (promptAc.signal.aborted) {
-				conv.activePromptAc = undefined;
-				if (Array.isArray((s as unknown as { _pendingNextTurnMessages?: unknown[] })._pendingNextTurnMessages)) {
-					(s as unknown as { _pendingNextTurnMessages: unknown[] })._pendingNextTurnMessages = [];
-				}
-				this.emit({
-					type: "notice",
-					level: "warning",
-					text: `消息未送达：该对话已被关闭或运行已被停止`,
-					textEn: `Message not delivered: the conversation was closed or the run was stopped`,
-				});
-				return;
-			}
-			conv.activePromptAc = undefined;
-			if (conv.id !== this.activeId) {
-				this.emit({
-					type: "notice",
-					level: "info",
-					text: `消息已投递到「${conv.title}」——你刚切换了对话，它不在当前对话里`,
-					textEn: `Message delivered to "${conv.title}" — you switched conversations before it landed`,
-				});
-			}
-
-			const mainSupportsVision = s.model?.input?.includes("image") ?? false;
-			const modelLabel = s.model?.name ?? s.model?.id ?? "unknown";
-
-			const deliverStreamingPrompt = async () => {
-				if (Array.isArray((s as unknown as { _pendingNextTurnMessages?: unknown[] })._pendingNextTurnMessages)) {
-					(s as unknown as { _pendingNextTurnMessages: unknown[] })._pendingNextTurnMessages = [];
-				}
-
-				const { promptImages, textAsides, imageNames, quotes } = extractStreamingPayload(
-					asides,
-					streamingQuotes,
-					mainSupportsVision,
-					modelLabel,
-				);
-
-				const kind = queue ? "followUp" : "steer";
-				const fullPromptText = formatStreamingPrompt(text, textAsides, quotes, imageNames);
-				if (this.consumeCancelledInFlightQueue(conv, kind, text, fullPromptText)) {
-					this.flushSnapshot();
-					return;
-				}
-				const entry = createQueuedEntry(fullPromptText, {
-					images: promptImages.length > 0 ? promptImages : undefined,
-					attachments: effectiveAttachments,
-				});
-				if (kind === "steer") {
-					(conv.queuedSteeringEntries ??= []).push(entry);
-				} else {
-					(conv.queuedFollowUpEntries ??= []).push(entry);
-				}
-				try {
-					this.assertSubagentWorktreeAdmission(conv);
-					await runTurn(s, fullPromptText, {
-						streamingBehavior: kind,
-						images: promptImages.length > 0 ? promptImages : undefined,
-					});
-				} catch (err) {
-					if (kind === "steer") {
-						conv.queuedSteeringEntries = rollbackQueuedEntry(conv.queuedSteeringEntries ?? [], fullPromptText);
-					} else {
-						conv.queuedFollowUpEntries = rollbackQueuedEntry(conv.queuedFollowUpEntries ?? [], fullPromptText);
-					}
-					throw err;
-				}
-			};
-
-			if (s.isStreaming) {
-				await deliverStreamingPrompt();
-			} else {
-				let attIdx = 0;
-				for (const aside of asides) {
-					let message = aside.message;
-					if (clientTurnId && message.customType === "file") {
-						const baseDetails =
-							typeof message.details === "object" && message.details !== null
-								? (message.details as Record<string, unknown>)
-								: {};
-						message = {
-							...message,
-							details: { ...baseDetails, clientTurnId, clientAttachmentIndex: attIdx++ },
-						};
-					}
-					await s.sendCustomMessage(message, { deliverAs: "nextTurn" });
-				}
+				};
 
 				if (s.isStreaming) {
 					await deliverStreamingPrompt();
-					return;
-				}
+				} else {
+					let attIdx = 0;
+					for (const aside of asides) {
+						let message = aside.message;
+						if (clientTurnId && message.customType === "file") {
+							const baseDetails =
+								typeof message.details === "object" && message.details !== null
+									? (message.details as Record<string, unknown>)
+									: {};
+							message = {
+								...message,
+								details: { ...baseDetails, clientTurnId, clientAttachmentIndex: attIdx++ },
+							};
+						}
+						await s.sendCustomMessage(message, { deliverAs: "nextTurn" });
+					}
 
-				const snapshotPromise = this.startWorkspaceSnapshot(conv);
-				conv.activeClientTurnId = clientTurnId;
-				try {
-					this.assertSubagentWorktreeAdmission(conv);
-					await runTurn(s, formatQuotedPrompt(text, streamingQuotes));
-				} finally {
-					if (conv.activeClientTurnId === clientTurnId) {
-						conv.activeClientTurnId = undefined;
+					if (s.isStreaming) {
+						await deliverStreamingPrompt();
+						return;
 					}
-					if (conv.pendingWorkspaceSnapshot === snapshotPromise) {
-						conv.pendingWorkspaceSnapshot = undefined;
+
+					const snapshotPromise = this.startWorkspaceSnapshot(conv);
+					conv.activeClientTurnId = clientTurnId;
+					// 即将进入真实 runTurn，释放前置启动门禁，允许流式期间的 steer/followUp 正常进入
+					finishStartGate();
+					try {
+						this.assertSubagentWorktreeAdmission(conv);
+						await runTurn(s, formatQuotedPrompt(text, streamingQuotes));
+					} finally {
+						if (conv.activeClientTurnId === clientTurnId) {
+							conv.activeClientTurnId = undefined;
+						}
+						if (conv.pendingWorkspaceSnapshot === snapshotPromise) {
+							conv.pendingWorkspaceSnapshot = undefined;
+						}
 					}
 				}
-			}
-		} catch (err) {
-			if (isCurrentTurn()) {
-				Object.assign(conv.notificationTurn ?? this.notificationTurn(conv), {
-					settled: true,
-					error: !conv.activePromptAc?.signal.aborted,
-					aborted: !!conv.activePromptAc?.signal.aborted,
+			} catch (err) {
+				if (isCurrentTurn()) {
+					Object.assign(conv.notificationTurn ?? this.notificationTurn(conv), {
+						settled: true,
+						error: !conv.activePromptAc?.signal.aborted,
+						aborted: !!conv.activePromptAc?.signal.aborted,
+					});
+					conv.activePromptAc = undefined;
+					if (!conv.session.isStreaming) finishTurnTiming(conv);
+					if (
+						Array.isArray(
+							(conv.session as unknown as { _pendingNextTurnMessages?: unknown[] })?._pendingNextTurnMessages,
+						)
+					) {
+						(conv.session as unknown as { _pendingNextTurnMessages: unknown[] })._pendingNextTurnMessages = [];
+					}
+				}
+				this.emit({
+					type: "notice",
+					level: "error",
+					text: `提示发送失败：${(err as Error).message}`,
+					textEn: `Failed to send prompt: ${(err as Error).message}`,
 				});
-				conv.activePromptAc = undefined;
-				if (!conv.session.isStreaming) finishTurnTiming(conv);
-				if (
-					Array.isArray((conv.session as unknown as { _pendingNextTurnMessages?: unknown[] })?._pendingNextTurnMessages)
-				) {
-					(conv.session as unknown as { _pendingNextTurnMessages: unknown[] })._pendingNextTurnMessages = [];
+			} finally {
+				finishStartGate();
+				try {
+					botTurnLease?.release();
+				} catch {}
+				// 陈旧续体不得改新轮的状态（issue #983）：只清自己的刹车，不碰 promptInFlight / 计时 / 认领。
+				if (isCurrentTurn()) {
+					conv.promptInFlight = false;
+					if (!conv.session.isStreaming && !conv.retryState) {
+						finishTurnTiming(conv);
+						if (conv.session.isIdle) this.releaseConversationClaims(conv);
+					}
 				}
+				const notificationOwner = this.findConversationHome?.(s)?.session ?? this;
+				if (notificationOwner !== this) notificationOwner.emitConversations();
+				this.emitConversations();
+				if (this.conv === conv) this.flushSnapshot();
 			}
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `提示发送失败：${(err as Error).message}`,
-				textEn: `Failed to send prompt: ${(err as Error).message}`,
-			});
+			conv.promptedSinceActive = true;
+			conv.viewOnly = false;
+			conv.lastActiveAt = Date.now();
+			conv.lastSdkEventAt = Date.now();
+			conv.stallNoticed = false;
+			this.flushSnapshot();
 		} finally {
-			try {
-				botTurnLease?.release();
-			} catch {}
-			// 陈旧续体不得改新轮的状态（issue #983）：只清自己的刹车，不碰 promptInFlight / 计时 / 认领。
-			if (isCurrentTurn()) {
-				conv.promptInFlight = false;
-				if (!conv.session.isStreaming && !conv.retryState) {
-					finishTurnTiming(conv);
-					if (conv.session.isIdle) this.releaseConversationClaims(conv);
-				}
-			}
-			const notificationOwner = this.findConversationHome?.(s)?.session ?? this;
-			if (notificationOwner !== this) notificationOwner.emitConversations();
-			this.emitConversations();
-			if (this.conv === conv) this.flushSnapshot();
+			finishStartGate();
 		}
-		conv.promptedSinceActive = true;
-		conv.viewOnly = false;
-		conv.lastActiveAt = Date.now();
-		conv.lastSdkEventAt = Date.now();
-		conv.stallNoticed = false;
-		this.flushSnapshot();
 	}
 
 	/**

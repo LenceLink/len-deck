@@ -115,6 +115,8 @@ export interface Conversation {
 	wakeTurnHadAction?: boolean;
 	recentWakeSubagentIds?: string[];
 	transferring?: boolean;
+	/** 非流式 prompt() 前置异步准备阶段的并发门禁，防止两条 prompt 同时越过检查覆盖 runGeneration */
+	promptStartGate?: Promise<void>;
 	bashKills?: Set<AbortController>;
 	runtime: AgentSessionRuntime;
 	/**

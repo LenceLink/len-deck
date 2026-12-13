@@ -2,6 +2,7 @@ import type { ChildProcess } from "node:child_process";
 import { killPidTree } from "../../process-utils.js";
 import { spawnChild } from "../../spawn-child.js";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -39,7 +40,10 @@ import {
 const RPC_TIMEOUT_MS = 30 * 1000;
 const PROMPT_STARTUP_CHECK_MS = 20 * 1000;
 const PROMPT_ACTIVITY_CHECK_MS = 1000;
+const PROMPT_RECONCILE_IDLE_MS = 5 * 1000;
+const PROMPT_RECONCILE_INTERVAL_MS = 5 * 1000;
 const PROMPT_ACTIVITY_TIMEOUT_MS = 90 * 1000;
+const HISTORY_PARSE_CACHE_MAX = 64;
 
 // 支持传给 ACP thought_level 的推理深度集合（max 映射为 xhigh，off 不下发）
 const ACP_EFFORT_LEVELS = new Set(["low", "medium", "high", "xhigh", "max"]);
@@ -1533,15 +1537,26 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		turn.startupNotified = true;
 	}
 
-	/** 每秒对账本地完成记录，启动卡顿只提示，绝不自动重发。 */
+	/** 仅在空闲超阈值后按节流间隔异步对账本地完成记录，避免每秒同步读盘阻塞事件循环。 */
+	private readonly historyParseCache = new Map<
+		string,
+		{ mtimeMs: number; size: number; messages: Array<Record<string, unknown>> }
+	>();
+
 	private startTurnWatchdog(turn: AcpActiveTurn, turnModel: string): void {
+		let lastReconcileAt = 0;
 		turn.activityTimer = setInterval(() => {
 			if (turn.completed || turn.aborted || this.activeTurns.get(turn.sessionId) !== turn) return;
-			const idleMs = Date.now() - turn.lastActivityAt;
-			if (!turn.startupNotified && Date.now() - turn.startedAt >= PROMPT_STARTUP_CHECK_MS) {
+			const now = Date.now();
+			const idleMs = now - turn.lastActivityAt;
+			if (!turn.startupNotified && now - turn.startedAt >= PROMPT_STARTUP_CHECK_MS) {
 				turn.startupNotified = true;
 				turn.sink?.onTurnStatus?.("warning", "CodeBuddy 尚未返回事件，正在核对执行状态；不会自动重发，以免重复执行。");
 			}
+			const shouldReconcile =
+				idleMs >= PROMPT_RECONCILE_IDLE_MS && now - lastReconcileAt >= PROMPT_RECONCILE_INTERVAL_MS;
+			if (!shouldReconcile && idleMs < PROMPT_ACTIVITY_TIMEOUT_MS) return;
+			lastReconcileAt = now;
 			void this.reconcileCompletedTurn(turn, turnModel).then(() => {
 				if (turn.completed || turn.aborted) return;
 				const waitingForTool = turn.seenToolStarts.size !== turn.seenToolEnds.size;
@@ -1549,7 +1564,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 					this.pendingPermissions.size > 0 ||
 					this.pendingElicitations.size > 0 ||
 					this.pendingAskUserPermissions.size > 0;
-				if (!waitingForTool && !waitingForUser && idleMs >= PROMPT_ACTIVITY_TIMEOUT_MS) {
+				if (!waitingForTool && !waitingForUser && Date.now() - turn.lastActivityAt >= PROMPT_ACTIVITY_TIMEOUT_MS) {
 					this.sendNotification(this.activeProcess, "session/cancel", { sessionId: turn.sessionId });
 					turn.sink?.onError("CodeBuddy ACP 连续 90 秒无活动且未找到完成记录，已取消本轮；请手动重试。");
 					turn.aborted = true;
@@ -1567,11 +1582,17 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 	 * 再按「本轮原文 + 时间窗口」跨会话查找；有多个候选时不猜测，继续等待真实回包或超时兜底。
 	 * @returns 需补发的文本增量；null 表示未找到明确完成记录，"" 表示已完成但文本已全部流式送出。
 	 */
-	private readCompletedRecovery(turn: AcpActiveTurn): string | null {
+	private async readCompletedRecovery(turn: AcpActiveTurn): Promise<string | null> {
 		type Msg = Record<string, unknown>;
-		const readMessages = (path: string): Msg[] => {
+		const readMessages = async (path: string): Promise<Msg[]> => {
 			try {
-				return readFileSync(path, "utf8")
+				const st = await stat(path);
+				const cached = this.historyParseCache.get(path);
+				if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+					return cached.messages;
+				}
+				const content = await readFile(path, "utf8");
+				const messages = content
 					.split(/\r?\n/)
 					.filter((line) => line.trim())
 					.flatMap((line) => {
@@ -1581,6 +1602,12 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 							return [];
 						}
 					});
+				if (this.historyParseCache.size >= HISTORY_PARSE_CACHE_MAX) {
+					const oldest = this.historyParseCache.keys().next().value;
+					if (oldest) this.historyParseCache.delete(oldest);
+				}
+				this.historyParseCache.set(path, { mtimeMs: st.mtimeMs, size: st.size, messages });
+				return messages;
 			} catch {
 				return [];
 			}
@@ -1598,10 +1625,12 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		const finalDelta = (messages: Msg[], userMsg: Msg): string | null => {
 			const requestId = (userMsg.providerData as { conversationRequestId?: unknown } | undefined)
 				?.conversationRequestId;
+			// 缺少 requestId 时无法区分同一文件内哪条 assistant 属于本轮，禁止误捞旧回合回复
+			if (typeof requestId !== "string" || !requestId) return null;
 			const answers = messages.filter((msg) => {
 				if (msg.type !== "message" || msg.role !== "assistant" || msg.status !== "completed") return false;
 				const data = (msg.providerData as { conversationRequestId?: unknown } | undefined)?.conversationRequestId;
-				return requestId ? data === requestId : true;
+				return data === requestId;
 			});
 			const last = answers.at(-1);
 			if (!last) return null;
@@ -1633,7 +1662,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		// 1. 本会话文件：最近一条用户消息必须是本轮原文，再按同一 requestId 找回最终回复。
 		//    同时记录本轮 user 消息的 conversationRequestId，作为跨会话兜底的归属标识。
 		const ownPath = this.findSessionJsonlPath(turn.sessionId);
-		const ownMessages = ownPath ? readMessages(ownPath) : [];
+		const ownMessages = ownPath ? await readMessages(ownPath) : [];
 		let ownTurnUser: Msg | null = null;
 		for (let i = ownMessages.length - 1; i >= 0; i--) {
 			const msg = ownMessages[i]!;
@@ -1657,19 +1686,19 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		const windowEnd = turn.startedAt + PROMPT_ACTIVITY_TIMEOUT_MS;
 		const candidates: Array<{ delta: string; ts: number }> = [];
 		try {
-			for (const entry of readdirSync(this.historyBaseDir, { withFileTypes: true })) {
+			for (const entry of await readdir(this.historyBaseDir, { withFileTypes: true })) {
 				if (!entry.isDirectory()) continue;
 				const dir = join(this.historyBaseDir, entry.name);
-				for (const file of readdirSync(dir)) {
+				for (const file of await readdir(dir)) {
 					if (!file.endsWith(".jsonl")) continue;
 					const path = join(dir, file);
 					if (path === ownPath) continue;
 					try {
-						if (statSync(path).mtimeMs < windowStart) continue;
+						if ((await stat(path)).mtimeMs < windowStart) continue;
 					} catch {
 						continue;
 					}
-					const messages = readMessages(path);
+					const messages = await readMessages(path);
 					for (const msg of messages) {
 						if (msg.type !== "message" || msg.role !== "user") continue;
 						if (userTextOf(msg) !== turn.promptText.trim()) continue;
@@ -1698,7 +1727,7 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		if (turn.recoveryInFlight || turn.completed || turn.aborted) return;
 		turn.recoveryInFlight = true;
 		try {
-			const text = this.readCompletedRecovery(turn);
+			const text = await this.readCompletedRecovery(turn);
 			if (text === null || this.activeTurns.get(turn.sessionId) !== turn || turn.completed || turn.aborted) return;
 			if (text) turn.sink?.onTextDelta(text);
 			this.completeTurn(turn, turnModel, { stopReason: "end_turn" });

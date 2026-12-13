@@ -16,6 +16,12 @@ import { spawnChildPiped, type SpawnedChild } from "../spawn-child.js";
 
 const require = createRequire(import.meta.url);
 
+/**
+ * stdout 行缓冲上限（字符数）：单条 JSON-RPC 消息正常远小于此值，
+ * 超过只可能是异常子进程在刷非换行输出（会把字符串无限拼接直到 OOM）。
+ */
+const MAX_STDOUT_BUFFER_CHARS = 32 * 1024 * 1024;
+
 export class DshRpcError extends Error {
 	readonly code?: number;
 	readonly data?: unknown;
@@ -361,6 +367,23 @@ export class DshRuntime {
 
 	private _onData(chunk: string): void {
 		this.buffer += chunk;
+		if (this.buffer.length > MAX_STDOUT_BUFFER_CHARS) {
+			// 超限：清空缓冲、拒绝所有在途请求并断开，避免异常子进程把进程内存吃满
+			console.warn(
+				`[dsh:client] stdout buffer exceeded ${MAX_STDOUT_BUFFER_CHARS} chars without a complete line; dropping runtime`,
+			);
+			this.buffer = "";
+			this.failPending(
+				new DshTransportError(
+					bilingual(
+						`DSH runtime stdout exceeded ${MAX_STDOUT_BUFFER_CHARS} chars without a complete line`,
+						`DSH 运行时 stdout 超过 ${MAX_STDOUT_BUFFER_CHARS} 字符仍未输出完整行`,
+					),
+				),
+			);
+			void this.kill();
+			return;
+		}
 		let idx: number;
 		while ((idx = this.buffer.indexOf("\n")) !== -1) {
 			const line = this.buffer.slice(0, idx).trim();

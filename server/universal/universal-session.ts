@@ -6962,24 +6962,30 @@ export class UniversalSession implements DispatchSession {
 	}
 
 	async compactActiveConversation(instructions?: string): Promise<void> {
-		// 在异步压缩开始前锁定目标会话与工作区，避免用户中途切换会话后将摘要写入新会话
+		// 在异步压缩开始前锁定目标会话、驱动实例与工作区，避免中途切换会话/驱动后将摘要写入错位会话
 		const targetConv = this.activeConv;
 		const targetCwd = this.cwd;
+		const driver = this.driver;
 		if (!targetConv) return;
-		if (typeof this.driver.compactSession === "function") {
-			if (!targetConv.driverSessionId) {
+		if (typeof driver.compactSession === "function") {
+			const targetDriverSessionId = targetConv.driverSessionId;
+			if (!targetDriverSessionId) {
 				this.emitNotice("info", "当前是空白新对话，无需压缩", "Current conversation is empty, no compaction needed");
 				return;
 			}
-			if (
-				this.driver.getSessionId?.() !== targetConv.driverSessionId &&
-				typeof this.driver.resumeSession === "function"
-			) {
-				await this.driver.resumeSession(targetConv.driverSessionId).catch(() => {});
+			const isTargetStillBound = () =>
+				!this.disposed &&
+				this.driver === driver &&
+				this.conversations.get(targetConv.id) === targetConv &&
+				targetConv.driverSessionId === targetDriverSessionId;
+			if (driver.getSessionId?.() !== targetDriverSessionId && typeof driver.resumeSession === "function") {
+				await driver.resumeSession(targetDriverSessionId).catch(() => {});
+				if (!isTargetStillBound()) return;
 			}
 			this.emitNotice("info", "正在压缩上下文，请稍候…", "Compacting conversation context...");
 			try {
-				const res = await this.driver.compactSession(instructions);
+				const res = await driver.compactSession(instructions);
+				if (!isTargetStillBound()) return;
 				if (res?.ok) {
 					const summaryBody = res.checkpointSummary || res.summary || "已完成上下文压缩";
 					targetConv.messages.push({

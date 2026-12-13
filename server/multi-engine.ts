@@ -210,16 +210,25 @@ export class MultiEngineBroker {
 			engine,
 			service,
 			sink,
-			readyPromise: service.attach(this.options.clientId, sink, this.options.sendShared).then((cs) => {
-				if (this.disposed) {
-					try {
-						service.detach(this.options.clientId, sink);
-					} catch {}
+			readyPromise: service
+				.attach(this.options.clientId, sink, this.options.sendShared)
+				.then((cs) => {
+					if (this.disposed) {
+						try {
+							service.detach(this.options.clientId, sink);
+						} catch {}
+						return cs;
+					}
+					entry.cs = cs;
 					return cs;
-				}
-				entry.cs = cs;
-				return cs;
-			}),
+				})
+				.catch((err) => {
+					// attach 失败时清除缓存条目，允许后续重试而非永久卡死在 rejected Promise 上
+					if (this.attached.get(engine) === entry) {
+						this.attached.delete(engine);
+					}
+					throw err;
+				}),
 		};
 		this.attached.set(engine, entry);
 		return entry.readyPromise;

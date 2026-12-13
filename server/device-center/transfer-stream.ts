@@ -155,10 +155,19 @@ export function validateChunkedManifest(manifest: unknown): ChunkedTransferManif
 		computedTotalChunks += f.chunkCount;
 	}
 
+	// O(n) 祖先冲突检测：先把每条路径的所有祖先目录前缀收进 Set，
+	// 再查一遍「某条路径本身是另一条路径的祖先目录」，语义与旧的双重循环完全一致。
+	// （重复路径已在上面的循环里拒绝，所以不会出现「自己跟自己比」的假阳性。）
+	const ancestorDirs = new Set<string>();
 	for (const key of seenPaths) {
-		for (const other of seenPaths) {
-			if (other.startsWith(`${key}/`)) throw new Error("Bundle file/ancestor collision");
+		let slash = key.indexOf("/");
+		while (slash !== -1) {
+			ancestorDirs.add(key.slice(0, slash));
+			slash = key.indexOf("/", slash + 1);
 		}
+	}
+	for (const key of seenPaths) {
+		if (ancestorDirs.has(key)) throw new Error("Bundle file/ancestor collision");
 	}
 
 	if (m.totalBytes !== computedTotalBytes || m.totalBytes > CHUNKED_TRANSFER_LIMITS.maxTransferBytes)

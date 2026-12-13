@@ -3642,15 +3642,24 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 		const busy = activeTaskForBot(state.tasks, task.botId, deliveredTasks, task.id);
 		if (busy) return botQueue.queueBehindBusyBot(task, busy);
 
+		// 在 await acquireLocks 之前同步占位，避免并发投递窗口内同一任务重复派发
+		deliveredTasks.add(task.id);
 		if (task.resourceLocks && task.resourceLocks.length > 0) {
-			const acquired = await lockManager.acquireLocks({
-				roomId: task.roomId,
-				taskId: task.id,
-				botId: task.botId,
-				deviceId: task.deviceId,
-				resourceLocks: task.resourceLocks,
-			});
+			let acquired: { success: boolean; conflictingLocks: string[] };
+			try {
+				acquired = await lockManager.acquireLocks({
+					roomId: task.roomId,
+					taskId: task.id,
+					botId: task.botId,
+					deviceId: task.deviceId,
+					resourceLocks: task.resourceLocks,
+				});
+			} catch (err) {
+				deliveredTasks.delete(task.id);
+				throw err;
+			}
 			if (!acquired.success) {
+				deliveredTasks.delete(task.id);
 				await store.transact((draft) => {
 					const current = draft.tasks.find((entry) => entry.id === task.id && entry.attemptId === task.attemptId);
 					if (current && !isTerminal(current.status)) {
@@ -3664,7 +3673,6 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 			}
 		}
 
-		deliveredTasks.add(task.id);
 		const deliver = localFor(task.deviceId)?.onTask ?? options.onTask ?? options.relay?.onTask;
 		try {
 			const latest = store.snapshot();
@@ -4128,7 +4136,12 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 			// 运行中任务续租即续锁：长任务（>10min TTL）不因锁到期被静默摘锁、互斥不中断。
 			try {
 				await lockManager.renewLocks((result as { roomId: string }).roomId, renew.taskId);
-			} catch {}
+			} catch (err) {
+				console.warn(
+					`[device-center] renewLocks failed for task=${renew.taskId} room=${(result as { roomId: string }).roomId}:`,
+					err instanceof Error ? err.message : String(err),
+				);
+			}
 		}
 		// transact 返回含内部 roomId，协议只允许 taskId/attemptId/accepted/reason，剥离后再返回。
 		const { roomId: _omit, ...publicResult } = result as unknown as Record<string, unknown>;
