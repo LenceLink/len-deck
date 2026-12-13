@@ -163,6 +163,7 @@ export class DshRuntime {
 	private startPromise: Promise<void> | null = null;
 	private buffer = "";
 	private nextId = 1;
+	private writeChain: Promise<void> = Promise.resolve();
 	private pending = new Map<number, PendingRequest>();
 	private notificationHandler: ((method: string, params: unknown) => void) | null = null;
 	private stderrTail = "";
@@ -437,19 +438,56 @@ export class DshRuntime {
 					reject(e);
 				},
 			});
-			this._write({ jsonrpc: "2.0", id, method, params });
+			void this._write({ jsonrpc: "2.0", id, method, params }).catch((err) => {
+				const pending = this.pending.get(id);
+				if (!pending) return;
+				this.pending.delete(id);
+				clearTimeout(timer);
+				reject(err);
+			});
 		});
 	}
 
-	private _write(msg: unknown): void {
-		const proc = this.proc;
-		if (!proc || proc.stdin.destroyed) {
-			throw new DshTransportError(bilingual("runtime not started", "runtime 未启动"));
-		}
-		const ok = proc.stdin.write(JSON.stringify(msg) + "\n");
-		if (!ok) {
-			this.debug("stdin buffer full, backpressure triggered");
-		}
+	/**
+	 * 写侧背压控制（E-04）：串行写入 stdin，当 write() 返回 false 时等待 drain（或 close/error 退出），
+	 * 防止子进程消费慢时 Node 内存写缓冲无界膨胀。
+	 */
+	private _write(msg: unknown): Promise<void> {
+		const payload = JSON.stringify(msg) + "\n";
+		const task = this.writeChain.then(async () => {
+			const proc = this.proc;
+			if (!proc || proc.stdin.destroyed || !proc.stdin.writable) {
+				throw new DshTransportError(bilingual("runtime not started", "runtime 未启动"));
+			}
+			const ok = proc.stdin.write(payload);
+			if (ok) return;
+			this.debug("stdin buffer full, awaiting drain");
+			await new Promise<void>((resolveDrain, rejectDrain) => {
+				const stdin = proc.stdin;
+				const cleanup = () => {
+					stdin.off("drain", onDrain);
+					stdin.off("close", onClose);
+					stdin.off("error", onError);
+				};
+				const onDrain = () => {
+					cleanup();
+					resolveDrain();
+				};
+				const onClose = () => {
+					cleanup();
+					rejectDrain(new DshTransportError(bilingual("runtime stdin closed", "runtime 标准输入已关闭")));
+				};
+				const onError = (err: Error) => {
+					cleanup();
+					rejectDrain(err);
+				};
+				stdin.once("drain", onDrain);
+				stdin.once("close", onClose);
+				stdin.once("error", onError);
+			});
+		});
+		this.writeChain = task.catch(() => {});
+		return task;
 	}
 
 	async prompt(sessionId: string, contentBlocks: unknown[]): Promise<string> {
