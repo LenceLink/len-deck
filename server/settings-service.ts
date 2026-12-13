@@ -56,7 +56,7 @@ import {
 	type PromptMode,
 } from "./client-state.js";
 import { normalizeAutoCompactionInstructions, normalizeSoftCapByModel, normalizeSoftCapTokens } from "./soft-cap.js";
-import { narrowPresetToGroups } from "./preset-fields.js";
+import { buildPresetFromSettings } from "./preset-fields.js";
 import { findVisionModels, SYSTEM_PROMPT } from "./vision-bridge.js";
 import { getDisabledProviderIds } from "./model-resolver.js";
 import { COMMITMSG_SYSTEM_PROMPT } from "./scm-commitmsg.js";
@@ -1159,17 +1159,12 @@ export class SettingsService {
 			return;
 		}
 		this.presets = this.host.stateStore.getPresets(this.host.clientId);
-		const preset = narrowPresetToGroups(this.snapshotPreset(n), groups) as unknown as SettingsPreset;
+		const preset = buildPresetFromSettings<SettingsPreset>(n, this.current, groups);
 		const existing = this.presets.findIndex((p) => p.name === n);
 		if (existing >= 0) this.presets[existing] = preset;
 		else this.presets.push(preset);
 		this.host.stateStore.savePresets(this.host.clientId, this.presets);
 		this.push();
-	}
-
-	private snapshotPreset(name: string): SettingsPreset {
-		const s = structuredClone(this.current) as ClientSettings;
-		return { ...s, name };
 	}
 
 	async applyPreset(name: string, runtimeTarget?: SettingsRuntimeTarget): Promise<void> {
@@ -1244,7 +1239,8 @@ export class SettingsService {
 			appVersion: () => packageVersion(),
 			presets: () => this.host.stateStore.getPresets(this.host.clientId),
 			currentSettings: () => {
-				const { name: _drop, ...rest } = this.snapshotPreset("") as SettingsPreset & Record<string, unknown>;
+				const { name: _drop, ...rest } = buildPresetFromSettings("", this.current) as SettingsPreset &
+					Record<string, unknown>;
 				return { ...rest };
 			},
 			upsertPreset: (preset) => {

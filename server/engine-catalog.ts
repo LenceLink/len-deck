@@ -1,3 +1,5 @@
+import type { EngineId } from "./protocol.js";
+
 export const ENGINE_CATALOG = {
 	pi: {
 		id: "pi",
@@ -100,6 +102,13 @@ export const ENGINE_CATALOG = {
 	},
 } as const;
 
+/**
+ * 全部引擎 id 的只读单源（顺序即 `ENGINE_CATALOG` 的声明顺序）。
+ * 协议层 `EngineId` 就是这张表的 key 并集；任何「引擎白名单」都从 `isEngineId` / `ENGINE_IDS` 取，
+ * 不要再在路由 / 状态归一 / 探测里手写 `raw === "pi" || raw === "dsh" || ...`。
+ */
+export const ENGINE_IDS: readonly EngineId[] = Object.freeze(Object.keys(ENGINE_CATALOG) as EngineId[]);
+
 export type NativeCliEngineId = keyof typeof ENGINE_CATALOG;
 export type BuiltinEngineId = {
 	[Id in NativeCliEngineId]: (typeof ENGINE_CATALOG)[Id]["packageName"] extends string ? Id : never;
@@ -120,6 +129,15 @@ export function normalizeNativeCliInheritModel(value: unknown): NativeCliInherit
 }
 
 export function isNativeCliEngineId(value: unknown): value is NativeCliEngineId {
+	return typeof value === "string" && Object.hasOwn(ENGINE_CATALOG, value);
+}
+
+/**
+ * 引擎 id 白名单单源（P3-07）。收窄类型就是协议层的 `EngineId`：
+ * `EngineId` = `BuiltinEngineId | "agy" | "agy-acp" | "agy-quick" | "codebuddy-acp"`，
+ * 正好是 `ENGINE_CATALOG` 的 9 个 key（`NativeCliEngineId` 与它同构，见 tests/unit/phase2-backend.test.ts）。
+ */
+export function isEngineId(value: unknown): value is EngineId {
 	return typeof value === "string" && Object.hasOwn(ENGINE_CATALOG, value);
 }
 

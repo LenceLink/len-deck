@@ -3,7 +3,7 @@ import { saveFilePreservingMetadata } from "./file-save.js";
 import { isUploadDataTooLong, uploadLimitBytes } from "./payload-limits.js";
 import { writeUploadExclusiveSync, writeRemoteUploadExclusive } from "./uploads.js";
 import { homedir } from "node:os";
-import { resolve, relative, sep, isAbsolute, posix } from "node:path";
+import { join, parse, resolve, relative, sep, isAbsolute, posix } from "node:path";
 import type { ServerMessage, FileEntry, FileSearchResult } from "./protocol.js";
 import { pick, type ServerLang } from "./i18n.js";
 import { previewKind, looksLikeText, decodeText, hexDump, countLines } from "./text-sniff.js";
@@ -70,6 +70,51 @@ export function absoluteParent(wire: string): string | null {
 	if (i === 0) return "/";
 	return s.slice(0, i);
 }
+
+/** 高危根的类别（命中即拒删）：系统根 / 用户主目录 / 服务数据目录。 */
+export type ProtectedRootKind = "root" | "home" | "data";
+
+export interface ProtectedRootOptions {
+	/** 覆盖 homedir()（单测用）。 */
+	home?: string;
+	/** 覆盖服务数据目录（缺省与 index.ts 的 DATA_DIR 同源）。 */
+	dataDir?: string;
+}
+
+/** 比较键：去尾分隔符（根本身除外）+ Windows 大小写折叠。 */
+function pathCompareKey(abs: string): string {
+	const full = resolve(abs);
+	const { root } = parse(full);
+	const trimmed = full.length > root.length ? full.replace(/[\\/]+$/, "") : root;
+	return IS_WIN32 ? trimmed.toLowerCase() : trimmed;
+}
+
+/**
+ * 本机文件管理（`@root` 浏览）是已认证用户的能力，但「删除 / 移动」是不可逆的：
+ * 系统根（`/`、盘符根）、当前用户主目录、服务数据目录这三类目标一旦误点就是灾难，一律拒（I-05）。
+ * 只影响高危根本身，不影响它们内部的任何路径（保留本机管理的正常能力）。
+ */
+export function protectedRootKind(abs: string, opts: ProtectedRootOptions = {}): ProtectedRootKind | null {
+	if (typeof abs !== "string" || abs.trim() === "") return null;
+	let key: string;
+	try {
+		key = pathCompareKey(abs);
+	} catch {
+		return null;
+	}
+	if (key === pathCompareKey(parse(resolve(abs)).root)) return "root";
+	const home = opts.home ?? homedir();
+	if (home && key === pathCompareKey(home)) return "home";
+	const dataDir = opts.dataDir ?? resolve(process.env.PI_WEB_DATA_DIR ?? join(homedir(), ".pi-web"));
+	if (dataDir && key === pathCompareKey(dataDir)) return "data";
+	return null;
+}
+
+const PROTECTED_ROOT_LABEL: Record<ProtectedRootKind, [string, string]> = {
+	root: ["系统根目录", "system root"],
+	home: ["用户主目录", "home directory"],
+	data: ["服务数据目录", "service data directory"],
+};
 export const MAX_PREVIEW_BYTES = 1024 * 1024;
 
 export {
@@ -191,6 +236,8 @@ export interface FilesHost {
 	getActiveCwd: () => string;
 	getLang?: () => ServerLang;
 	getUploadMaxBytes?: () => number;
+	/** 高危根判定的注入点（单测用）；生产缺省走 homedir() / PI_WEB_DATA_DIR。 */
+	protectedRoots?: ProtectedRootOptions;
 }
 
 /** 委派给哪个外壳就怎么说（`xdg-open` 只能打开目录，没有「选中文件」的语义）。 */
@@ -1292,6 +1339,13 @@ export class FilesService {
 				err(`此处不可删除：${path}`, `Cannot delete here: ${path}`);
 				return;
 			}
+			// 本机管理保留，但高危根本身（/、盘符根、homedir、数据目录）拒删。
+			const risk = protectedRootKind(t.abs, this.host.protectedRoots);
+			if (risk) {
+				const label = PROTECTED_ROOT_LABEL[risk];
+				err(`拒绝删除${label[0]}：${t.abs}`, `Refusing to delete ${label[1]}: ${t.abs}`);
+				return;
+			}
 			await fsp.rm(t.abs, { recursive: true, force: true });
 			this.host.emit({
 				type: "notice",
@@ -1331,6 +1385,15 @@ export class FilesService {
 				return;
 			}
 			const base = basename(s.abs);
+			// 移动会删源（rename / EXDEV 后 rm）：源是高危根时同样拒绝。
+			if (move) {
+				const risk = protectedRootKind(s.abs, this.host.protectedRoots);
+				if (risk) {
+					const label = PROTECTED_ROOT_LABEL[risk];
+					err(`拒绝移动${label[0]}：${s.abs}`, `Refusing to move ${label[1]}: ${s.abs}`);
+					return;
+				}
+			}
 			let dest = join(target.abs, base);
 			if (!move) dest = await this.dedupeCopyDest(dest);
 			else if (await fsp.stat(dest).catch(() => null)) {

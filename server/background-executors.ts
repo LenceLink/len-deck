@@ -145,7 +145,9 @@ export class BackgroundExecutorRegistry {
 			entry.health = health;
 			entry.healthCheckedAt = at;
 			if (entry.executor.restart !== "on-failure") continue;
-			const unhealthy = health ? !health.ok : entry.state === "failed";
+			// 启动失败（state=failed）本身就是 unhealthy，不能被 `health().ok` 掩盖：
+			// 旧写法 `health ? !health.ok : state === "failed"` 在「start() 抛错但 health() 返回 ok:true」时永不重启（X-03）。
+			const unhealthy = entry.state === "failed" || (health ? !health.ok : false);
 			if (!unhealthy) continue;
 			if (entry.restarts >= this.maxRestarts) continue;
 			// 冷却以「上次成功启动的时间」为基准：刚拉起的执行者不因首次探针抖动被立刻重启。

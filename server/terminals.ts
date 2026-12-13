@@ -5,7 +5,7 @@ import { chmodSync, existsSync, readdirSync, realpathSync, statSync } from "node
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, posix, resolve } from "node:path";
 import "./patch-node-pty.js";
 import { spawn, type IPty } from "node-pty";
 import { defineTool, type ToolDefinition } from "@earendil-works/pi-coding-agent";
@@ -30,6 +30,7 @@ import { withDefaultBashTimeout } from "./bash-timeout.js";
 import { splitConptyDa1, stripTerminalQueryRequests, isTerminalQueryResponse } from "./terminal-query.js";
 import { pick, type ServerLang } from "./i18n.js";
 import { armDelay } from "./plugin-schedule.js";
+import { isInsideRoots } from "./path-boundary.js";
 import {
 	getGlobalRemoteSshService,
 	isRemoteWorkspaceUri,
@@ -1138,7 +1139,7 @@ export class TerminalManager {
 						this.terms.delete(id);
 						entry.exited = true;
 						entry.exitCode = state.exitCode ?? null;
-						this.history.set(id, entry);
+						this.rememberHistory(entry);
 						this.cleanupNativeCli(entry);
 						try {
 							entry.pty.kill();
@@ -1193,7 +1194,7 @@ export class TerminalManager {
 		this.terms.delete(id);
 		entry.exited = true;
 		entry.exitCode = null;
-		this.history.set(id, entry);
+		this.rememberHistory(entry);
 		try {
 			entry.pty.kill();
 		} catch {}
@@ -1244,7 +1245,7 @@ export class TerminalManager {
 			this.terms.delete(id);
 			entry.exited = true;
 			entry.exitCode = null;
-			this.history.set(id, entry);
+			this.rememberHistory(entry);
 			this.cleanupNativeCli(entry);
 		}
 		if (run) this.releaseNativeCliRun(id, run);
@@ -1722,14 +1723,15 @@ export class TerminalManager {
 			return `ssh://${root.username}@${root.host}:${root.port}${joined}`;
 		}
 		try {
-			const root = realpathSync(resolve(this.workspaceRoot));
-			const candidate = realpathSync(isAbsolute(raw) ? resolve(raw) : resolve(root, raw));
-			const rel = relative(root, candidate);
-			if (rel === "" || (!rel.startsWith(".." + sep) && rel !== ".." && !isAbsolute(rel))) {
-				return candidate;
-			}
-		} catch {}
-		return null;
+			const root = resolve(this.workspaceRoot);
+			const candidate = isAbsolute(raw) ? resolve(raw) : resolve(root, raw);
+			// 越界判定单源：path-boundary 按 OS 顺序逐段跟随链接（词法 relative 会被「区内链接指向区外」骗过）。
+			if (!isInsideRoots(candidate, [root])) return null;
+			// 返回值与旧实现保持一致：已 realpath 展开的真实路径（不存在则抛错 → null，PTY 的 cwd 必须真实存在）。
+			return realpathSync(candidate);
+		} catch {
+			return null;
+		}
 	}
 
 	private info(entry: TermEntry): TerminalInfo {
@@ -2012,6 +2014,21 @@ export class TerminalManager {
 		this.emit({ type: "terminal_exit", terminalId: id, exitCode: null });
 	}
 
+	/**
+	 * 写 history 的唯一出口（历史上限单源）：退出 / 远端探活失败 / detach / stop 四条路径都走这里。
+	 * 之前只有 `exit()` 自己做了 `MAX_TERMINAL_HISTORY` 淘汰，其余三条可以无限堆积已退出终端。
+	 */
+	private rememberHistory(entry: TermEntry): void {
+		while (!this.history.has(entry.id) && this.history.size >= MAX_TERMINAL_HISTORY) {
+			const oldest = this.history.keys().next().value;
+			if (typeof oldest !== "string") break;
+			const oldEntry = this.history.get(oldest);
+			if (oldEntry) this.killNative(oldEntry);
+			this.history.delete(oldest);
+		}
+		this.history.set(entry.id, entry);
+	}
+
 	private exit(id: string, exitCode: number): void {
 		const entry = this.terms.get(id);
 		if (!entry || entry.exited) return;
@@ -2028,14 +2045,7 @@ export class TerminalManager {
 		for (const w of pendingWatches) w.cb(null);
 		this.terms.delete(id);
 		this.killNative(entry);
-		while (this.history.size >= MAX_TERMINAL_HISTORY) {
-			const oldest = this.history.keys().next().value;
-			if (typeof oldest !== "string") break;
-			const oldEntry = this.history.get(oldest);
-			if (oldEntry) this.killNative(oldEntry);
-			this.history.delete(oldest);
-		}
-		this.history.set(id, entry);
+		this.rememberHistory(entry);
 		this.nativeCliRuntime?.onStatus(id, { phase: "exited", exitCode, updatedAt: Date.now() });
 		const run = entry.nativeCliRun;
 		if (run)

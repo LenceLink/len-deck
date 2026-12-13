@@ -264,6 +264,12 @@ export interface PluginLogEntry {
 export const PLUGIN_LOG_CAP = 200;
 export const PLUGIN_LOG_TEXT_MAX = 500;
 
+/**
+ * 插件事件总线单条载荷的序列化上限（字符数）。超过就**拒收**而不是 slice：
+ * 截断后的半截 JSON 字符串不是合法 JSON，订阅方 `JSON.parse` 必炸（I-06）。
+ */
+export const MAX_BUS_PAYLOAD_CHARS = 4096;
+
 const PLUGIN_LOG_LEVELS: ReadonlySet<string> = new Set(["debug", "info", "warn", "error"]);
 
 export function normalizePluginLogLevel(first: unknown): PluginLogLevel {
@@ -4734,15 +4740,28 @@ export class PluginManager {
 					const t = String(topic ?? "");
 					if (!t) return;
 					let p: unknown;
+					let serialized: string | undefined;
 					try {
-						const s = JSON.stringify(payload);
-						p = s.length > 4096 ? s.slice(0, 4096) : JSON.parse(s);
+						serialized = JSON.stringify(payload);
 					} catch {
+						serialized = undefined;
+					}
+					if (typeof serialized !== "string") {
+						// 不可序列化（函数 / symbol / 循环引用）：退化为字符串摘要。
 						try {
-							p = String(payload).slice(0, 4096);
+							p = String(payload).slice(0, MAX_BUS_PAYLOAD_CHARS);
 						} catch {
 							p = undefined;
 						}
+					} else if (serialized.length > MAX_BUS_PAYLOAD_CHARS) {
+						// 超长载荷不能 slice：半截 JSON 字符串既不是合法 JSON 也不是原文，订阅方 JSON.parse 必炸。
+						// 显式拒收 + 告警，让插件作者看到边界而不是静默拿到残片。
+						console.warn(
+							`[plugin:${info.id}] bus payload on "${t}" rejected: ${serialized.length} chars > ${MAX_BUS_PAYLOAD_CHARS} limit`,
+						);
+						return;
+					} else {
+						p = JSON.parse(serialized);
 					}
 					const ev: PluginBusEvent = { topic: t, from: info.id, payload: p };
 					const handlers = self.busHandlers.get(t);

@@ -425,10 +425,19 @@ export class McpClient {
 		}
 	}
 
-	private send(msg: unknown): void {
+	/**
+	 * 写一行 JSON-RPC。返回 `false` 表示没发出去（stdio 不可写：子进程已退出 / 管道已销毁）。
+	 * 调用方**必须**处理 `false`：旧实现直接 `return` 静默丢弃，请求会挂到超时（甚至永久占住 pending）。
+	 */
+	private send(msg: unknown): boolean {
 		const stdin = this.child?.stdin;
-		if (!stdin || !stdin.writable) return;
-		stdin.write(JSON.stringify(msg) + "\n");
+		if (!stdin || stdin.destroyed || !stdin.writable) return false;
+		try {
+			stdin.write(JSON.stringify(msg) + "\n");
+			return true;
+		} catch {
+			return false;
+		}
 	}
 
 	private request(
@@ -488,7 +497,13 @@ export class McpClient {
 				method,
 				progressToken: outId,
 			});
-			this.send({ jsonrpc: "2.0", id: id, method, params });
+			if (!this.send({ jsonrpc: "2.0", id: id, method, params })) {
+				// 发不出去就立刻失败：留在 pending 里只会等满超时（且 map 会一直涨）。
+				this.pending.delete(outId);
+				clearTimeout(timer);
+				signal?.removeEventListener("abort", onAbort);
+				reject(new Error(`[mcp:${this.name}] ${method} 未发送：stdio 不可写（服务器进程可能已退出）`));
+			}
 		});
 	}
 
@@ -819,16 +834,18 @@ export class McpClient {
 		} else if (this.pending.size === 1) {
 			target = this.pending.values().next().value;
 		}
-		if (target) {
-			clearTimeout(target.timer);
-			target.timer = setTimeout(() => {
-				this.pending.delete(token ?? "");
-				target!.reject(new Error(`[mcp:${this.name}] ${target!.method} 超时 (${target!.timeoutMs}ms)`));
-			}, target.timeoutMs);
-			this.log(
-				`[mcp:${this.name}] progress received (${params.progress ?? "?"}/${params.total ?? "?"}), timeout reset (${target.timeoutMs}ms)`,
-			);
-		}
+		if (!target) return;
+		clearTimeout(target.timer);
+		// 兜底分支（pending 只有一个）里 `token` 并不属于这个请求：删它等于没删，pending 会永远留着。
+		// 统一按目标请求自己的 progressToken 回收。
+		const key = target.progressToken;
+		target.timer = setTimeout(() => {
+			if (key && this.pending.get(key) === target) this.pending.delete(key);
+			target!.reject(new Error(`[mcp:${this.name}] ${target!.method} 超时 (${target!.timeoutMs}ms)`));
+		}, target.timeoutMs);
+		this.log(
+			`[mcp:${this.name}] progress received (${params.progress ?? "?"}/${params.total ?? "?"}), timeout reset (${target.timeoutMs}ms)`,
+		);
 	}
 
 	private handleMessage(msg: RpcIncoming): void {

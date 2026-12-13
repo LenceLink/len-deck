@@ -16,6 +16,7 @@ import {
 	type TurnDiffCaptureState,
 } from "../domains/turn-diff.js";
 import { upsertTurnDiff } from "../domains/turn-diff-store.js";
+import { buildPresetFromSettings } from "../preset-fields.js";
 import { normalizeQuickAskSettings } from "../quick-ask-settings.js";
 import { normalizeBotDraftSettings } from "../bot-draft-settings.js";
 import { resolveQuickAskConversation, runQuickAskStatelessPrompt } from "../domains/quick-ask.js";
@@ -7428,30 +7429,20 @@ export class UniversalSession implements DispatchSession {
 		return Promise.resolve();
 	}
 
-	async savePreset(name: string): Promise<void> {
+	async savePreset(name: string, groups?: readonly string[]): Promise<void> {
 		if (!this.stateStore) return;
+		const n = name.trim();
+		if (!n) {
+			this.emitNotice("error", "预设名称不能为空", "Preset name cannot be empty");
+			return;
+		}
 		const s = this.stateStore.getSettings(this.clientId);
 		const currentPresets = this.stateStore.getPresets(this.clientId);
-		const filtered = currentPresets.filter((p) => p.name !== name);
-		filtered.push({
-			name,
-			promptMode: s.promptMode,
-			customSystemPrompt: s.customSystemPrompt,
-			promptTemplate: s.promptTemplate,
-			promptOverrides: s.promptOverrides ? { ...s.promptOverrides } : {},
-			promptDisabled: [...(s.promptDisabled ?? [])],
-			disabledSkills: [...(s?.disabledSkills ?? [])],
-			disabledExtensions: [...(s?.disabledExtensions ?? [])],
-			reviewPrompt: s.reviewPrompt ?? "",
-			reviewDisabledSkills: [...(s?.reviewDisabledSkills ?? [])],
-			retryMaxAttempts: s.retryMaxAttempts,
-			softCapTokens: s.softCapTokens,
-			softCapByModel: s.softCapByModel,
-			autoCompactionInstructions: s.autoCompactionInstructions ?? "",
-		});
+		const filtered = currentPresets.filter((p) => p.name !== n);
+		filtered.push(buildPresetFromSettings(n, s, groups));
 		this.stateStore.savePresets(this.clientId, filtered);
 		this.pushSettings();
-		this.emitNotice("info", `已保存设置预设「${name}」`, `Settings preset "${name}" saved`);
+		this.emitNotice("info", `已保存设置预设「${n}」`, `Settings preset "${n}" saved`);
 	}
 
 	async applyPreset(name: string): Promise<void> {

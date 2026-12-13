@@ -3,6 +3,7 @@ import { sleep } from "../async-utils.js";
 import { DEFAULT_DSH_CAPABILITIES } from "../engine-capabilities.js";
 import { conversationRowKind } from "../conversation-rows.js";
 import type { AgentEngineCapabilities, EngineId } from "../protocol.js";
+import { buildPresetFromSettings } from "../preset-fields.js";
 import { mergeQuickAskSettings, normalizeQuickAskSettings, type QuickAskSettings } from "../quick-ask-settings.js";
 import { normalizeBotDraftSettings } from "../bot-draft-settings.js";
 import { resolveQuickAskConversation } from "../domains/quick-ask.js";
@@ -4458,43 +4459,31 @@ export class DshClientSession {
 		this.flushSnapshot();
 	}
 
-	async savePreset(name: string): Promise<void> {
+	async savePreset(name: string, groups?: readonly string[]): Promise<void> {
+		const n = name.trim();
+		if (!n) {
+			this.emit({
+				type: "notice",
+				level: "error",
+				text: "预设名称不能为空",
+				textEn: "Preset name cannot be empty",
+			});
+			return;
+		}
 		const presets = this.stateStore.getPresets(this.clientId);
-		const existing = presets.find((p) => p.name === name);
-		const preset = {
-			name,
-			promptMode: this.settings.promptMode,
-			customSystemPrompt: this.settings.customSystemPrompt,
-			promptTemplate: "",
-			promptOverrides: {},
-			promptDisabled: [],
-			disabledSkills: this.settings.disabledSkills,
-			disabledExtensions: this.settings.disabledExtensions,
-			disabledAgentTools: [],
-			toolOnDemandTools: [],
-			terminalToolsEnabled: this.settings.terminalToolsEnabled,
-			terminalBash: this.settings.terminalBash,
-			terminalBashIdleMs: this.settings.terminalBashIdleMs,
-			terminalBashMaxForegroundMs: this.settings.terminalBashMaxForegroundMs,
-			skillsFullText: [],
-			retryMaxAttempts: DEFAULT_RETRY_MAX_ATTEMPTS,
-			softCapTokens: 0,
-			softCapByModel: {},
-			autoCompactionInstructions: "",
-			visionBridgePromptMode: "append" as const,
-			visionBridgePrompt: "",
-			reviewPrompt: this.settings.reviewPrompt,
-			reviewDisabledSkills: [],
-		};
+		const existing = presets.find((p) => p.name === n);
+		// 从持久化设置与当前内存设置合并构建完整预设，避免丢失 DSH 之外的设置字段
+		const persisted = this.stateStore.getSettings(this.clientId);
+		const preset = buildPresetFromSettings<(typeof presets)[number]>(n, { ...persisted, ...this.settings }, groups);
 		this.stateStore.savePresets(
 			this.clientId,
-			existing ? presets.map((p) => (p.name === name ? preset : p)) : [...presets, preset],
+			existing ? presets.map((p) => (p.name === n ? preset : p)) : [...presets, preset],
 		);
 		this.emit({
 			type: "notice",
 			level: "info",
-			text: `预设「${name}」已保存`,
-			textEn: `Preset "${name}" saved`,
+			text: `预设「${n}」已保存`,
+			textEn: `Preset "${n}" saved`,
 		});
 		this.pushSettings();
 	}

@@ -872,20 +872,27 @@ export const RightPanel = memo(function RightPanel({
 		}
 	}, [isPanelOpen, loading, files, cwd, currentPath, request]);
 
+	// 工作目录变了：立即拉一次新目录的文件列表（避免只清空 currentPath 导致空白列表）。
+	// 只依赖 `cwd`：以前这个分支和 10s 轮询挤在同一个 effect 里，任何 `currentPath` 变化都会重置定时器，
+	// 而且 cwd 变化那一轮 `return` 掉，轮询要等到下一次无关变更才重新装上。
 	useEffect(() => {
-		if (cwd !== lastCwd.current) {
-			const isInitialMount = lastCwd.current === undefined;
-			lastCwd.current = cwd;
-			// 切换工作目录时立即请求新目录文件列表，避免只清空 currentPath 导致空白列表
-			request("", { silent: isInitialMount });
-			return;
-		}
+		const isInitialMount = lastCwd.current === undefined;
+		lastCwd.current = cwd;
+		request("", { silent: isInitialMount });
+	}, [cwd, request]);
+
+	// 自动轮询：定时器只装一次，最新的 `request` / `currentPath` 从 ref 读，
+	// 无关状态（流式快照、搜索、选中行…）变化不再重置 10s 周期、也不再顺带多打一次请求。
+	const pollRef = useRef({ request, path: currentPath });
+	pollRef.current = { request, path: currentPath };
+	useEffect(() => {
 		const timer = setInterval(() => {
 			if (document.visibilityState === "hidden") return;
-			request(currentPath, { silent: true });
+			const { request: poll, path } = pollRef.current;
+			poll(path, { silent: true });
 		}, AUTO_REFRESH_MS);
 		return () => clearInterval(timer);
-	}, [cwd, currentPath, request]);
+	}, []);
 	useEffect(() => {
 		if (fileChanged && fileChanged.path === currentPath) request(currentPath, { silent: true });
 	}, [fileChanged, currentPath, request]);

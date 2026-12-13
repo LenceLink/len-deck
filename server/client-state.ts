@@ -11,7 +11,7 @@ import {
 	setAgyMagpieDualRoute,
 	setAgyMagpieGatewayUrl,
 } from "./domains/agy-magpie-route.js";
-import { normalizeNativeCliInheritModel, type NativeCliInheritModel } from "./engine-catalog.js";
+import { normalizeNativeCliInheritModel, isEngineId, type NativeCliInheritModel } from "./engine-catalog.js";
 import { normalizeUploadMaxMb } from "./payload-limits.js";
 import * as fsPromises from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
@@ -957,17 +957,7 @@ export interface ClientState {
 }
 
 export function normalizeStoredEngineId(raw: unknown): EngineId | undefined {
-	return raw === "dsh" ||
-		raw === "pi" ||
-		raw === "codex" ||
-		raw === "claude" ||
-		raw === "agy" ||
-		raw === "agy-acp" ||
-		raw === "agy-quick" ||
-		raw === "durable" ||
-		raw === "codebuddy-acp"
-		? raw
-		: undefined;
+	return isEngineId(raw) ? raw : undefined;
 }
 
 export function normalizePathKey(p: string): string {

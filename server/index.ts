@@ -73,6 +73,7 @@ import {
 import { registerWebDistRoutes } from "./routes/assets-plugins-routes.js";
 import { registerHttpCoreRoutes, readDevNoCacheSetting, createBuildId } from "./routes/http-core-routes.js";
 import { createPluginBridge } from "./routes/plugin-bridge-routes.js";
+import { ENGINE_IDS, isEngineId } from "./engine-catalog.js";
 import { createWsEngineRoutes } from "./routes/ws-engine-routes.js";
 import { dispatchInlineMessage } from "./routes/ws-dispatch-routes.js";
 import { startControlServer } from "./control-socket.js";
@@ -447,17 +448,7 @@ registerQuickAskRoutes(app, {
 
 const CLI_ENGINE_ARG = cliFlag("--engine");
 function parseEngineId(raw: string | undefined): EngineId | undefined {
-	return raw === "codex" ||
-		raw === "agy-quick" ||
-		raw === "agy-acp" ||
-		raw === "agy" ||
-		raw === "codebuddy-acp" ||
-		raw === "durable" ||
-		raw === "claude" ||
-		raw === "dsh" ||
-		raw === "pi"
-		? raw
-		: undefined;
+	return isEngineId(raw) ? raw : undefined;
 }
 // 仅命令行 --engine 显式覆盖持久化偏好；设置中的默认引擎优先于环境变量 PI_WEB_ENGINE
 function getEffectiveDefaultEngine(): EngineId {
@@ -1872,7 +1863,7 @@ wss.on("connection", (ws) => {
 				broker = new MultiEngineBroker({
 					clientId: cid,
 					initialEngine: resolveClientEngine(cid),
-					allEngines: ["pi", "dsh", "claude", "codex", "agy", "agy-acp", "agy-quick", "durable", "codebuddy-acp"],
+					allEngines: ENGINE_IDS,
 					ensureEngine,
 					probeEngine: (engine, force) => probeEngine(engine, force),
 					getHiddenEngines: () => sharedStateStore.getSettingsSnapshot(cid).hiddenEngines ?? [],

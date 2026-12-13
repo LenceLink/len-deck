@@ -1141,17 +1141,21 @@ export function App() {
 								return (
 									<Suspense key={id} fallback={null}>
 										<div className={`native-cli-main ${isCurrent ? "" : "hidden"}`}>
-											<NativeCliPanel
-												chat={chat}
-												terminal={terminal}
-												send={send}
-												conversationId={id}
-												nativeCli={isCurrent && chat.state?.nativeCli ? chat.state.nativeCli : info.nativeCli}
-												active={active}
-												cwd={info.cwd}
-												onAddFiles={addNativeCliFiles}
-												pushNotice={pushNotice}
-											/>
+											{/* 只挂当前实例：访问过的 CLI 会话会一直留在 cachedNativeClis 里，
+											    若每个都常驻，每次快照推送都要重渲一遍所有已开过的终端面板（cwd/nativeCli 已缓存，切回即重建）。 */}
+											{isCurrent && (
+												<NativeCliPanel
+													chat={chat}
+													terminal={terminal}
+													send={send}
+													conversationId={id}
+													nativeCli={isCurrent && chat.state?.nativeCli ? chat.state.nativeCli : info.nativeCli}
+													active={active}
+													cwd={info.cwd}
+													onAddFiles={addNativeCliFiles}
+													pushNotice={pushNotice}
+												/>
+											)}
 										</div>
 									</Suspense>
 								);
@@ -1936,9 +1940,13 @@ export function App() {
 					</div>
 					{pluginViews.map((entry) => {
 						const name = `plugin:${entry.info.id}` as ViewName;
+						const active = view === name;
 						return (
-							<div key={entry.info.id} className={`view-pane ${view === name ? "" : "hidden"}`}>
-								<PluginView entry={entry} />
+							<div key={entry.info.id} className={`view-pane ${active ? "" : "hidden"}`}>
+								{/* 与 canvas / devices 面板一致：首次激活前不挂载，避免每个已装插件的视图都在后台跟着快照重渲 */}
+								<DeferredMount active={active}>
+									<PluginView entry={entry} />
+								</DeferredMount>
 							</div>
 						);
 					})}

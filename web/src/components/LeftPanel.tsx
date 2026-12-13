@@ -406,116 +406,6 @@ export const LeftPanel = memo(function LeftPanel({
 	const projectScrollRef = useRef<HTMLDivElement | null>(null);
 	const everExpandedRef = useRef<Set<string>>(new Set());
 
-	useLayoutEffect(() => {
-		const container = projectScrollRef.current;
-		if (!container) return;
-
-		const rows = container.querySelectorAll<HTMLElement>(".lp-row[data-session-key]");
-		const currentPositions = new Map<string, { top: number; isRunning: boolean; el: HTMLElement }>();
-		const prevPositions = sessionPositionsRef.current;
-
-		rows.forEach((row) => {
-			const key = row.getAttribute("data-session-key");
-			if (!key) return;
-			const isRunning = !row.closest(".lp-history-collapsible");
-			const rect = row.getBoundingClientRect();
-			currentPositions.set(key, { top: rect.top, isRunning, el: row });
-		});
-
-		let promotedKey: string | null = null;
-		let promotedDeltaY = 0;
-
-		for (const [key, curr] of currentPositions.entries()) {
-			const prev = prevPositions.get(key);
-			if (prev && !prev.isRunning && curr.isRunning) {
-				const deltaY = prev.top - curr.top;
-				if (deltaY > 4) {
-					promotedKey = key;
-					promotedDeltaY = deltaY;
-					break;
-				}
-			}
-		}
-
-		if (promotedKey) {
-			const target = currentPositions.get(promotedKey);
-			if (target) {
-				const el = target.el;
-				el.style.transform = `translateY(${promotedDeltaY}px)`;
-				el.style.transition = "none";
-				el.style.zIndex = "10";
-				el.style.willChange = "transform";
-				el.classList.add("session-row-promoting");
-
-				void el.offsetHeight;
-
-				requestAnimationFrame(() => {
-					el.style.transition = "transform 0.38s cubic-bezier(0.16, 1, 0.3, 1)";
-					el.style.transform = "translateY(0)";
-
-					const onEnd = () => {
-						el.style.transform = "";
-						el.style.transition = "";
-						el.style.zIndex = "";
-						el.style.willChange = "";
-						el.classList.remove("session-row-promoting");
-						el.removeEventListener("transitionend", onEnd);
-					};
-					el.addEventListener("transitionend", onEnd, { once: true });
-					setTimeout(onEnd, 420);
-				});
-			}
-
-			for (const [key, curr] of currentPositions.entries()) {
-				if (key === promotedKey) continue;
-				const prev = prevPositions.get(key);
-				if (prev && !prev.isRunning && !curr.isRunning) {
-					const deltaY = prev.top - curr.top;
-					if (deltaY > 4 && deltaY < 80) {
-						const el = curr.el;
-						el.style.transform = `translateY(${deltaY}px)`;
-						el.style.transition = "none";
-						void el.offsetHeight;
-						requestAnimationFrame(() => {
-							el.style.transition = "transform 0.32s cubic-bezier(0.16, 1, 0.3, 1)";
-							el.style.transform = "translateY(0)";
-							const onEnd = () => {
-								el.style.transform = "";
-								el.style.transition = "";
-							};
-							el.addEventListener("transitionend", onEnd, { once: true });
-							setTimeout(onEnd, 360);
-						});
-					}
-				} else if (prev && prev.isRunning && curr.isRunning) {
-					const deltaY = prev.top - curr.top;
-					if (Math.abs(deltaY) > 4 && Math.abs(deltaY) < 120) {
-						const el = curr.el;
-						el.style.transform = `translateY(${deltaY}px)`;
-						el.style.transition = "none";
-						void el.offsetHeight;
-						requestAnimationFrame(() => {
-							el.style.transition = "transform 0.32s cubic-bezier(0.16, 1, 0.3, 1)";
-							el.style.transform = "translateY(0)";
-							const onEnd = () => {
-								el.style.transform = "";
-								el.style.transition = "";
-							};
-							el.addEventListener("transitionend", onEnd, { once: true });
-							setTimeout(onEnd, 360);
-						});
-					}
-				}
-			}
-		}
-
-		const nextMap = new Map<string, { top: number; isRunning: boolean }>();
-		for (const [key, val] of currentPositions.entries()) {
-			nextMap.set(key, { top: val.top, isRunning: val.isRunning });
-		}
-		sessionPositionsRef.current = nextMap;
-	});
-
 	// 记录本会话中用户显式移出的项目归一化键，防止 conversations/elsewhere 在后端未清理完前将其回填回项目列表
 	const [dismissedProjectKeys, setDismissedProjectKeys] = useState<Set<string>>(() => new Set());
 	const markProjectDismissed = useCallback((projectPath: string) => {
@@ -1111,6 +1001,20 @@ export const LeftPanel = memo(function LeftPanel({
 				hasMore: !isCollapsed && (activeIdleCount > maxVisible || serverHasMore),
 				actuallyRunningCount,
 				unreadCount: unreadRunningCount + unreadHistoryCount,
+				// 行序签名：只由「行身份 + 顺序 + 运行态 + 折叠/展开配额」决定。
+				// 左栏布局测量 effect 靠它判「要不要重新量」，而不是拿整个 model 对象当依赖——
+				// 流式期间每帧快照推送都会换掉 model 引用，等于把所有行的 rect 重量一遍。
+				layoutKey: [
+					isCollapsed ? "c" : "e",
+					maxVisible,
+					...orderedBlocks.map((block) =>
+						block.kind === "conversation"
+							? `${block.key}:${isBlockRunning(block) ? "r" : "i"}:${block.rows
+									.map((row) => (isRowRunning(row) ? "R" : "I"))
+									.join("")}`
+							: `${block.key}:s`,
+					),
+				].join(","),
 			};
 		});
 	}, [
@@ -1135,6 +1039,127 @@ export const LeftPanel = memo(function LeftPanel({
 		isHistArch,
 		ready,
 	]);
+	/**
+	 * 布局测量用的轻量签名：行序 / 行数 / 运行态 / 折叠展开配额。
+	 * 为什么不能直接用 `projectTreeModel` 对象：流式期间每帧快照推送都会换掉它的引用，
+	 * 于是每次 commit 都把全部行 `getBoundingClientRect()` 量一遍，命中重排测量却没任何行真的动过。
+	 */
+	const leftLayoutSignature = useMemo(
+		() => `${filterText}\u0000${projectTreeModel.map((m) => `${m.pNorm}=${m.layoutKey}`).join("|")}`,
+		[projectTreeModel, filterText],
+	);
+
+	useLayoutEffect(() => {
+		const container = projectScrollRef.current;
+		if (!container) return;
+
+		const rows = container.querySelectorAll<HTMLElement>(".lp-row[data-session-key]");
+		const currentPositions = new Map<string, { top: number; isRunning: boolean; el: HTMLElement }>();
+		const prevPositions = sessionPositionsRef.current;
+
+		rows.forEach((row) => {
+			const key = row.getAttribute("data-session-key");
+			if (!key) return;
+			const isRunning = !row.closest(".lp-history-collapsible");
+			const rect = row.getBoundingClientRect();
+			currentPositions.set(key, { top: rect.top, isRunning, el: row });
+		});
+
+		let promotedKey: string | null = null;
+		let promotedDeltaY = 0;
+
+		for (const [key, curr] of currentPositions.entries()) {
+			const prev = prevPositions.get(key);
+			if (prev && !prev.isRunning && curr.isRunning) {
+				const deltaY = prev.top - curr.top;
+				if (deltaY > 4) {
+					promotedKey = key;
+					promotedDeltaY = deltaY;
+					break;
+				}
+			}
+		}
+
+		if (promotedKey) {
+			const target = currentPositions.get(promotedKey);
+			if (target) {
+				const el = target.el;
+				el.style.transform = `translateY(${promotedDeltaY}px)`;
+				el.style.transition = "none";
+				el.style.zIndex = "10";
+				el.style.willChange = "transform";
+				el.classList.add("session-row-promoting");
+
+				void el.offsetHeight;
+
+				requestAnimationFrame(() => {
+					el.style.transition = "transform 0.38s cubic-bezier(0.16, 1, 0.3, 1)";
+					el.style.transform = "translateY(0)";
+
+					const onEnd = () => {
+						el.style.transform = "";
+						el.style.transition = "";
+						el.style.zIndex = "";
+						el.style.willChange = "";
+						el.classList.remove("session-row-promoting");
+						el.removeEventListener("transitionend", onEnd);
+					};
+					el.addEventListener("transitionend", onEnd, { once: true });
+					setTimeout(onEnd, 420);
+				});
+			}
+
+			for (const [key, curr] of currentPositions.entries()) {
+				if (key === promotedKey) continue;
+				const prev = prevPositions.get(key);
+				if (prev && !prev.isRunning && !curr.isRunning) {
+					const deltaY = prev.top - curr.top;
+					if (deltaY > 4 && deltaY < 80) {
+						const el = curr.el;
+						el.style.transform = `translateY(${deltaY}px)`;
+						el.style.transition = "none";
+						void el.offsetHeight;
+						requestAnimationFrame(() => {
+							el.style.transition = "transform 0.32s cubic-bezier(0.16, 1, 0.3, 1)";
+							el.style.transform = "translateY(0)";
+							const onEnd = () => {
+								el.style.transform = "";
+								el.style.transition = "";
+							};
+							el.addEventListener("transitionend", onEnd, { once: true });
+							setTimeout(onEnd, 360);
+						});
+					}
+				} else if (prev && prev.isRunning && curr.isRunning) {
+					const deltaY = prev.top - curr.top;
+					if (Math.abs(deltaY) > 4 && Math.abs(deltaY) < 120) {
+						const el = curr.el;
+						el.style.transform = `translateY(${deltaY}px)`;
+						el.style.transition = "none";
+						void el.offsetHeight;
+						requestAnimationFrame(() => {
+							el.style.transition = "transform 0.32s cubic-bezier(0.16, 1, 0.3, 1)";
+							el.style.transform = "translateY(0)";
+							const onEnd = () => {
+								el.style.transform = "";
+								el.style.transition = "";
+							};
+							el.addEventListener("transitionend", onEnd, { once: true });
+							setTimeout(onEnd, 360);
+						});
+					}
+				}
+			}
+		}
+
+		const nextMap = new Map<string, { top: number; isRunning: boolean }>();
+		for (const [key, val] of currentPositions.entries()) {
+			nextMap.set(key, { top: val.top, isRunning: val.isRunning });
+		}
+		sessionPositionsRef.current = nextMap;
+		// 只由行序签名驱动：快照高频推送但行没动时不再重复测量
+	}, [leftLayoutSignature]);
+
 	const sectionPlan = withDeviceGroupSection(planLeftSections(uiSections));
 	const shownPlan = sectionPlan.filter((p) => p.shown);
 	const hasGroupsSection = shownPlan.some((p) => p.key === "groups");

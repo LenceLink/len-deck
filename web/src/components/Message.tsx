@@ -421,13 +421,17 @@ export const Message = memo(function Message({
 		setEditAttachments(questionAttachments ?? []);
 		setEditing(true);
 	};
+	// 编辑态请求：`startEdit` / `onEditRequestConsumed` 每次渲染都是新引用，直接进依赖会让 effect 每帧重跑
+	// （消费回调 → 父级 setState → 新 `startEdit` → 再跑，把已输入的编辑草稿反复重置）。
+	// 所以值型依赖只留 `editRequest` / `canEdit`，回调从 ref 读最新引用。
+	const editHandlersRef = useRef({ startEdit, onEditRequestConsumed });
+	editHandlersRef.current = { startEdit, onEditRequestConsumed };
 	useEffect(() => {
-		if (editRequest && canEdit) {
-			startEdit();
-			// 消费编辑请求，防止取消编辑后虚拟列表重挂时再次自动进入编辑态
-			onEditRequestConsumed?.();
-		}
-	}, [editRequest]);
+		if (!editRequest || !canEdit) return;
+		editHandlersRef.current.startEdit();
+		// 消费编辑请求，防止取消编辑后虚拟列表重挂时再次自动进入编辑态
+		editHandlersRef.current.onEditRequestConsumed?.();
+	}, [editRequest, canEdit]);
 	const rollbackEdit = () => {
 		if (canEdit) startEdit();
 		else onRollbackEdit?.(message.id);

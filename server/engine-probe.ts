@@ -12,7 +12,7 @@ import {
 	type LocalPackage,
 } from "./update-check.js";
 import { probeGlobalPackage } from "./global-loader.js";
-import { ENGINE_CATALOG, type BuiltinEngineId } from "./engine-catalog.js";
+import { ENGINE_CATALOG, ENGINE_IDS, type BuiltinEngineId } from "./engine-catalog.js";
 import { probeEngineCliVersion } from "./engine-cli.js";
 import { sdkCopies, type SdkCopy } from "./sdk-origin.js";
 
@@ -349,11 +349,7 @@ export async function probeAllEngines(force = false): Promise<EngineStatus[]> {
 	if (!force && allFresh && entries.length > 0) {
 		return entries.map(toPublicStatus);
 	}
-	await Promise.all(
-		[...Object.keys(ENGINE_PACKAGES), "agy", "agy-acp", "agy-quick", "codebuddy-acp"].map((id) =>
-			probeEngine(id, force),
-		),
-	);
+	await Promise.all(ENGINE_IDS.map((id) => probeEngine(id, force)));
 	return Array.from(engineRegistry.values()).map(toPublicStatus);
 }
 

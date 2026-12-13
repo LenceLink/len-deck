@@ -9,7 +9,7 @@ import { UniversalSession } from "../../server/universal/universal-session.js";
 import { UniversalSessionStore } from "../../server/universal/session-store.js";
 import { MockAgentDriver } from "../../server/universal/drivers/mock-driver.js";
 import type { AgentEventSink } from "../../server/universal/driver-base.js";
-import { isBuiltinEngineId } from "../../server/engine-catalog.js";
+import { ENGINE_IDS, isBuiltinEngineId, isEngineId } from "../../server/engine-catalog.js";
 import type { CanvasEngineId, EngineId } from "../../server/protocol.js";
 
 const roots: string[] = [];
@@ -126,14 +126,16 @@ describe("Codex engine wiring", () => {
 	});
 	it("registers Codex in startup/hot switching, protocol and CLI validation", () => {
 		const index = readFileSync(new URL("../../server/index.ts", import.meta.url), "utf8");
-		// CLI `--engine codex` 的合法性校验落在 parseEngineId（旧的 EXPLICIT_ENGINE_ARG 常量已并入 CLI_ENGINE_ARG）。
+		// CLI `--engine codex` 的合法性校验走单源 isEngineId / ENGINE_IDS。
 		const parseStart = index.indexOf("function parseEngineId(raw: string | undefined): EngineId | undefined {");
 		expect(parseStart).toBeGreaterThan(0);
 		const parseBody = index.slice(parseStart, index.indexOf("\n}", parseStart));
-		expect(parseBody).toContain('raw === "codex"');
+		expect(parseBody).toContain("isEngineId(raw)");
+		expect(isEngineId("codex")).toBe(true);
+		expect(ENGINE_IDS).toContain("codex");
 		// 启动与热切换共用 ensureEngine("codex")：旧的 `msg.engine === "codex"` 热切换分支已删除。
 		expect(index).toContain('if (engine === "codex") {');
-		expect(index).toMatch(/allEngines: \[[^\]]*"codex"/);
+		expect(index).toContain("allEngines: ENGINE_IDS");
 		expect(index).toContain(
 			"driverFactory: (cwd) => new CodexAcpDriver(cwd, { agentDir: getAgentDir(), dataDir: DATA_DIR })",
 		);

@@ -6,6 +6,7 @@
  * 访问器转接，避免抽离后变成副本语义。
  */
 import type { ClientMessage, EngineId, EngineStatus, ServerMessage } from "../protocol.js";
+import { ENGINE_IDS, isEngineId } from "../engine-catalog.js";
 import type { EngineService } from "../engine-service.js";
 import {
 	ENGINE_PACKAGES,
@@ -73,32 +74,13 @@ export interface WsEngineRoutes {
 export function createWsEngineRoutes(deps: WsEngineRoutesDeps): WsEngineRoutes {
 	const { send, sendShared, ensureEngine, resolveClientEngine, setClientEngine } = deps;
 	const handleSwitchEngine = async (msg: Extract<ClientMessage, { type: "switch_engine" }>): Promise<void> => {
-		const targetEngine: EngineId | null =
-			msg.engine === "codex"
-				? "codex"
-				: msg.engine === "agy-quick"
-					? "agy-quick"
-					: msg.engine === "agy-acp"
-						? "agy-acp"
-						: msg.engine === "agy"
-							? "agy"
-							: msg.engine === "codebuddy-acp"
-								? "codebuddy-acp"
-								: msg.engine === "durable"
-									? "durable"
-									: msg.engine === "claude"
-										? "claude"
-										: msg.engine === "dsh"
-											? "dsh"
-											: msg.engine === "pi"
-												? "pi"
-												: null;
+		const targetEngine: EngineId | null = isEngineId(msg.engine) ? msg.engine : null;
 		if (!targetEngine) {
 			send({
 				type: "notice",
 				level: "error",
-				text: `无效的引擎类型：${String(msg.engine)}（仅支持 pi / dsh / codex / claude / agy / agy-acp / agy-quick / durable / codebuddy-acp）`,
-				textEn: `Invalid engine "${String(msg.engine)}" (supported: pi, dsh, codex, claude, agy, agy-acp, agy-quick, durable, codebuddy-acp)`,
+				text: `无效的引擎类型：${String(msg.engine)}（仅支持 ${ENGINE_IDS.join(" / ")}）`,
+				textEn: `Invalid engine "${String(msg.engine)}" (supported: ${ENGINE_IDS.join(", ")})`,
 			});
 			return;
 		}

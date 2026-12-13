@@ -88,7 +88,20 @@ export async function readApiFailure(response: Response): Promise<ApiFailure> {
 	};
 }
 
-/** `2xx` 的 JSON 回执；空 body 视为 `{}`。失败抛 `ApiError` 或 `errorFor` 映射的错误。 */
+/** 回执摘要：把任意文本压成一行、限长，供「2xx 但正文不是 JSON」的报错带上一段可读上下文。 */
+function summarizeBody(text: string, max = 120): string {
+	const flat = text.replace(/\s+/g, " ").trim();
+	return flat.length > max ? `${flat.slice(0, max)}…` : flat;
+}
+
+/**
+ * `2xx` 的 JSON 回执；空 body（204/205 或 `trimmed === ""`）视为 `{}`。
+ * 失败抛 `ApiError` 或 `errorFor` 映射的错误。
+ *
+ * 非空正文解析不出 JSON 时**不再静默返回 `{}`**：那会把网关/反代的 HTML 错误页
+ * （`<html>502 Bad Gateway</html>`）伪装成「成功的空结果」，调用方只能拿着一个空对象继续跑，
+ * 真正的故障被吞掉。这里统一抛 `ApiError`，文案里带状态码与正文摘要。
+ */
 export async function requestJson<T = unknown>(path: string, init: ApiRequestInit = {}): Promise<T> {
 	const response = await apiFetch(path, init);
 	if (!response.ok) {
@@ -96,5 +109,18 @@ export async function requestJson<T = unknown>(path: string, init: ApiRequestIni
 		if (init.errorFor) throw init.errorFor(failure);
 		throw new ApiError(failure.status, failure.error, failure.code, failure.detail, failure.body);
 	}
-	return (await response.json().catch(() => ({}))) as T;
+	if (response.status === 204 || response.status === 205) return {} as T;
+	const raw = await response.text();
+	if (raw.trim() === "") return {} as T;
+	try {
+		return JSON.parse(raw) as T;
+	} catch {
+		throw new ApiError(
+			response.status,
+			`HTTP ${response.status}: 回执不是合法 JSON（${summarizeBody(raw) || "空"}）`,
+			"INVALID_JSON",
+			summarizeBody(raw, 500),
+			raw,
+		);
+	}
 }

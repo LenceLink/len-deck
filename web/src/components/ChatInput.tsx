@@ -60,6 +60,8 @@ const IS_TOUCH = detectTouchFirstDevice();
 const COMPOSER_MIN_H = 40;
 const COMPOSER_MAX_H = 320;
 const COMPOSER_H_KEY = "pi-web-ui:composer-height";
+/** @ 提及文件搜索的防抖窗口：输入每变一次都打一轮服务端全库搜索太浪费。 */
+const AT_FILE_SEARCH_DEBOUNCE_MS = 200;
 
 function getComposerSafeMaxH(): number {
 	if (typeof window === "undefined") return COMPOSER_MAX_H;
@@ -166,6 +168,8 @@ export const ChatInput = memo(function ChatInput({
 	const [menuIndex, setMenuIndex] = useState(0);
 	const atReqRef = useRef(0);
 	const fileWaiters = useRef(new Map<number, (v: unknown) => void>());
+	const fileSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const fileSearchAbortRef = useRef<AbortController | null>(null);
 	const menuTextRef = useRef("");
 	const [showHelp, setShowHelp] = useState(false);
 	const [helpWidth, setHelpWidth] = useState<number | undefined>(undefined);
@@ -255,10 +259,7 @@ export const ChatInput = memo(function ChatInput({
 			groupReferences.current = updateGroupMemberReferences(textRef.current, next.text, groupReferences.current);
 			groupReferences.current.push({ start: next.cursor - member.name.length - 2, end: next.cursor - 1, member });
 			groupReferenceText.current = next.text;
-			textMirrorRef.current = next.text;
-			textRef.current = next.text;
-			menuTextRef.current = next.text;
-			setText(next.text);
+			applyComposerText(next.text);
 			requestAnimationFrame(() => {
 				if (!IS_TOUCH) taRef.current?.focus();
 				taRef.current?.setSelectionRange(next.cursor, next.cursor);
@@ -297,11 +298,23 @@ export const ChatInput = memo(function ChatInput({
 		}
 	};
 
+	/**
+	 * 输入框文本的唯一写入口：`text` state 与镜像 ref（`textRef` / `textMirrorRef` / `menuTextRef`）必须同步，
+	 * 否则草稿落盘与 @ 菜单快照会读到上一帧的文本（回填 / 补全 / 清空后互相覆盖）。
+	 * `persist` 为真时走 `noteComposerEdit`：打编辑时间戳、置 touched、排草稿落盘。
+	 */
+	const applyComposerText = (next: string, opts?: { persist?: boolean }) => {
+		textRef.current = next;
+		textMirrorRef.current = next;
+		menuTextRef.current = next;
+		setText(next);
+		if (opts?.persist) noteComposerEdit(next);
+	};
+
 	const handleTextChange = (value: string, cursor: number | null) => {
 		historyIndexRef.current = -1;
-		setText(value);
+		applyComposerText(value, { persist: true });
 		refreshMenus(value, cursor);
-		noteComposerEdit(value);
 	};
 
 	const SOURCE_LABEL: Record<SlashCommandInfo["source"], string> = {
@@ -312,8 +325,41 @@ export const ChatInput = memo(function ChatInput({
 		plugin: t("slashPlugin"),
 	};
 
+	/**
+	 * 取消上一轮未完成的 @ 文件搜索：清定时器 + abort。
+	 * `onSearchFiles` 是 WS 单向下发（服务端没有取消通道），signal 在这里的职责是「作废前一次等待」：
+	 * 中止即按空结果收尾，服务端迟到的回执找不到 waiter 就被丢弃，不会再往新菜单里塞旧结果。
+	 */
+	const cancelPendingFileSearch = () => {
+		if (fileSearchTimerRef.current) {
+			clearTimeout(fileSearchTimerRef.current);
+			fileSearchTimerRef.current = null;
+		}
+		fileSearchAbortRef.current?.abort();
+		fileSearchAbortRef.current = null;
+	};
+
+	const debouncedFileSearch = (query: string): Promise<unknown> => {
+		cancelPendingFileSearch();
+		const controller = new AbortController();
+		fileSearchAbortRef.current = controller;
+		const { signal } = controller;
+		return new Promise((resolve) => {
+			fileSearchTimerRef.current = setTimeout(() => {
+				fileSearchTimerRef.current = null;
+				if (signal.aborted) {
+					resolve([]);
+					return;
+				}
+				void searchBuiltinFiles(query, signal).then(resolve);
+			}, AT_FILE_SEARCH_DEBOUNCE_MS);
+		});
+	};
+
 	const refreshMenus = (value: string, cursor: number | null) => {
 		menuTextRef.current = value;
+		// 菜单重算即意味着输入已变：上一轮文件搜索的结果对新菜单已无用，先作废再排新的
+		cancelPendingFileSearch();
 		const m = value.match(/^\/([^\s]*)$/);
 		if (m && ready && !groupDevices) {
 			const prefix = m[1].toLowerCase();
@@ -369,7 +415,7 @@ export const ChatInput = memo(function ChatInput({
 				mapCanvasHits(await searchCanvasMentions(() => appSend({ type: "canvas_list" })), query, t("canvasTab")),
 		});
 		if (query && typeof onSearchFiles === "function") {
-			jobs.push({ id: "host:files", label: t("openFiles"), run: () => searchBuiltinFiles(query) });
+			jobs.push({ id: "host:files", label: t("openFiles"), run: () => debouncedFileSearch(query) });
 		}
 		let immediatePages: AtHit[] = [];
 		if (capabilities.pageRef) {
@@ -425,11 +471,18 @@ export const ChatInput = memo(function ChatInput({
 		});
 	};
 
-	const searchBuiltinFiles = (query: string): Promise<unknown> => {
-		if (typeof onSearchFiles !== "function") return Promise.resolve([]);
+	const searchBuiltinFiles = (query: string, signal?: AbortSignal): Promise<unknown> => {
+		if (typeof onSearchFiles !== "function" || signal?.aborted) return Promise.resolve([]);
 		const reqId = nextSearchReqId();
 		return new Promise((resolve) => {
-			fileWaiters.current.set(reqId, resolve);
+			// 收尾必须只生效一次：回执 / 中止 / 超时三者谁先到谁结算，后来的直接忽略
+			const finish = (value: unknown) => {
+				if (fileWaiters.current.get(reqId) !== finish) return;
+				fileWaiters.current.delete(reqId);
+				resolve(value);
+			};
+			fileWaiters.current.set(reqId, finish);
+			signal?.addEventListener("abort", () => finish([]), { once: true });
 			try {
 				onSearchFiles(reqId, query);
 			} catch {
@@ -437,14 +490,12 @@ export const ChatInput = memo(function ChatInput({
 				resolve([]);
 				return;
 			}
-			setTimeout(() => {
-				if (fileWaiters.current.get(reqId) === resolve) {
-					fileWaiters.current.delete(reqId);
-					resolve([]);
-				}
-			}, 3000);
+			setTimeout(() => finish([]), 3000);
 		});
 	};
+
+	// 卸载时收尾：定时器与未完成的搜索等待一并作废，避免 setState 落在已卸挂的组件上
+	useEffect(() => () => cancelPendingFileSearch(), []);
 
 	// 跨会话草稿同步 / 恢复与目标撰写态自动退出：必须放在 refreshMenus 之后（hook 入参直接引用它）
 	// 且在外部槽位 hook 之后调用，保持「回填 → 草稿恢复」的副作用顺序
@@ -500,9 +551,7 @@ export const ChatInput = memo(function ChatInput({
 		const m = text.match(/^\/([^\s]*)([\s\S]*)$/);
 		const rest = m ? m[2] : "";
 		const next = `/${pick.name} ${rest}`;
-		menuTextRef.current = next;
-		setText(next);
-		noteComposerEdit(next);
+		applyComposerText(next, { persist: true });
 		setMenu(null);
 		taRef.current?.focus();
 	};
@@ -532,9 +581,7 @@ export const ChatInput = memo(function ChatInput({
 			selectedGroupDevices.current.add(pick.hint);
 		const insert = atts.length > 0 && !rawText.startsWith("@") ? `@${rawText} ` : `${rawText} `;
 		const next = `${text.slice(0, at)}${insert}${text.slice(replaceEnd)}`;
-		menuTextRef.current = next;
-		setText(next);
-		noteComposerEdit(next);
+		applyComposerText(next, { persist: true });
 		if (groupMember)
 			groupReferences.current.push({
 				start: at,
@@ -663,8 +710,7 @@ export const ChatInput = memo(function ChatInput({
 		const next = applyTemplateFill(lastTextRef.current, incoming, choice);
 		if (next !== null) {
 			setMenu(null);
-			menuTextRef.current = next;
-			setText(next);
+			applyComposerText(next);
 		}
 		if (!IS_TOUCH) requestAnimationFrame(() => taRef.current?.focus());
 	};
@@ -886,7 +932,7 @@ export const ChatInput = memo(function ChatInput({
 			)
 				.then((ok) => {
 					if (ok && textMirrorRef.current.trim() === trimmed) {
-						setText("");
+						applyComposerText("");
 						selectedGroupDevices.current.clear();
 						groupReferences.current = [];
 						groupReferenceText.current = "";
@@ -948,7 +994,7 @@ export const ChatInput = memo(function ChatInput({
 				if (trimmed) pushPromptHistory(trimmed);
 				historyIndexRef.current = -1;
 				draftRef.current = "";
-				setText("");
+				applyComposerText("");
 				clearDraftAfterConsume();
 				setGoalCompose(false);
 				onSent();
@@ -962,13 +1008,13 @@ export const ChatInput = memo(function ChatInput({
 			const box = taRef.current?.closest(".inputbox")?.getBoundingClientRect();
 			setHelpWidth(box?.width);
 			setShowHelp(true);
-			setText("");
+			applyComposerText("");
 			clearDraftAfterConsume();
 			finishSubmitFocus();
 			return;
 		}
 		if (trimmed === "/copy") {
-			setText("");
+			applyComposerText("");
 			clearDraftAfterConsume();
 			finishSubmitFocus();
 			void copyLastAssistant();
@@ -985,7 +1031,7 @@ export const ChatInput = memo(function ChatInput({
 			if (trimmed) pushPromptHistory(trimmed);
 			historyIndexRef.current = -1;
 			draftRef.current = "";
-			setText("");
+			applyComposerText("");
 			clearDraftAfterConsume();
 			onSent();
 			const m = modelState?.model;

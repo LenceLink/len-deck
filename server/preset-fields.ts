@@ -174,6 +174,19 @@ export function narrowPresetToGroups(preset: { name: string }, groups?: readonly
 }
 
 /**
+ * 从当前设置快照单源构建预设对象（深拷贝避免共享引用，可选按字段组裁剪）。
+ * pi / universal / dsh 三套引擎共用此入口，防止新增设置字段在非 pi 引擎保存预设时丢失。
+ */
+export function buildPresetFromSettings<T = Record<string, unknown>>(
+	name: string,
+	settings: object,
+	groups?: readonly string[],
+): T {
+	const cloned = structuredClone(settings) as Record<string, unknown>;
+	return narrowPresetToGroups({ ...cloned, name }, groups) as unknown as T;
+}
+
+/**
  * 预设是否只含 prompt 字段组（设置面板「提示词模板」库的判定依据）。
  * 全量快照的预设必然携带其它组字段 → false；未知字段也按非模板处理。
  */
