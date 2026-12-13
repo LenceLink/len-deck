@@ -590,8 +590,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	readonly id = "agy-acp";
 	readonly name = "Antigravity (ACP)";
 	readonly capabilities: AgentCapabilities = {
-		supportsTreeFork: false,
-		supportsHistoryEdit: false,
+		supportsTreeFork: true,
+		supportsHistoryEdit: true,
 		supportsToolPromptOverride: false,
 		supportsModelSwitch: true,
 		supportsThinkingLevels: true,
@@ -648,10 +648,12 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	private pendingElicitations = new Map<string, PendingAcpElicitation>();
 	// 用户作答后缓存的格式化结果（toolCallId -> 工具输出），用于补全 agy tool_call_update 的空 rawOutput
 	private completedElicitationOutputs = new Map<string, { output: string; isError: boolean }>();
-	private elicitSeq = 0;
+	private static globalElicitSeq = 0;
 	// 待用户应答的 ACP session/request_permission 请求（requestId -> 挂起上下文）
 	private pendingPermissions = new Map<string, PendingAcpPermission>();
-	private permissionSeq = 0;
+	private static globalPermissionSeq = 0;
+	// 正在执行 ensureAcpReady/prepareSession 的未登记轮次数，防止 dispose 期间被误判为空闲入池
+	private pendingPromptPrepares = 0;
 	// 实例级权限模式：按 driver 独立隔离，避免跨会话/多客户端互相覆盖
 	private permissionMode: string = AGY_DEFAULT_PERMISSION_MODE;
 
@@ -678,7 +680,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	}
 
 	hasActiveTurn(): boolean {
-		return this.activeTurns.size > 0;
+		return this.activeTurns.size > 0 || this.pendingPromptPrepares > 0;
 	}
 
 	getActiveProxyKey(): string {
@@ -1672,7 +1674,11 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				} catch {
 					return;
 				}
-				this.handleAcpMessage(proc, msg);
+				try {
+					this.handleAcpMessage(proc, msg);
+				} catch (err) {
+					console.warn("[agy-acp] handleAcpMessage failed:", err instanceof Error ? err.message : String(err));
+				}
 			});
 		}
 
@@ -1762,6 +1768,18 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				this.handleElicitationCreate(proc, msg.id, msg.params);
 				return;
 			}
+			// 未知的 server->client 请求必须回写 JSON-RPC -32601，防止引擎永久等待
+			if (proc.stdin?.writable) {
+				try {
+					proc.stdin.write(
+						JSON.stringify({
+							jsonrpc: "2.0",
+							id: msg.id,
+							error: { code: -32601, message: `Method not supported: ${msg.method}` },
+						}) + "\n",
+					);
+				} catch {}
+			}
 			return;
 		}
 
@@ -1837,7 +1855,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				"tool";
 			const raw = toolCall?.rawInput ?? toolCall?.input ?? toolCall?.args ?? cachedMeta?.args;
 			const paramsObj = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
-			const requestId = `agyperm:${++this.permissionSeq}`;
+			const requestId = `agyperm:${++AgyAcpDriver.globalPermissionSeq}`;
 			this.pendingPermissions.set(requestId, { proc, rpcId, options, toolName });
 			sink.onApprovalRequest(requestId, toolName, paramsObj, {
 				suggestions: options,
@@ -1967,7 +1985,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			return;
 		}
 
-		const requestId = `elicit-${++this.elicitSeq}-${String(rpcId)}`;
+		const requestId = `elicit-${++AgyAcpDriver.globalElicitSeq}-${String(rpcId)}`;
 		this.pendingElicitations.set(requestId, {
 			proc,
 			rpcId,
@@ -2253,7 +2271,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			}
 			if (!turn.seenToolEnds.has(callId)) {
 				turn.seenToolEnds.add(callId);
-				let content = extractAcpToolOutput(update);
+				let content = extractAcpToolOutput(update) || turn.pendingToolOutputs.get(callId) || "";
 				let elicitError = false;
 				const cachedElicit = this.completedElicitationOutputs.get(callId);
 				if (cachedElicit) {
@@ -2273,13 +2291,13 @@ export class AgyAcpDriver extends BaseAgentDriver {
 						: {};
 				const toolArgs = Object.keys(rawUpdateArgs).length > 0 ? rawUpdateArgs : (cachedMeta?.args ?? {});
 				if (!content && status === "completed" && turn.sessionId) {
-					const backfill = findLatestToolOutput(turn.sessionId, toolName, toolArgs);
+					const backfill = findLatestToolOutput(turn.sessionId, toolName, toolArgs, { requireAllSettled: true });
 					content = backfill.output;
 					if (!backfill.found) {
 						const scheduleBackfill = (delayMs: number, attempt: number) => {
 							const timer = setTimeout(() => {
 								if (turn.aborted) return;
-								const res = findLatestToolOutput(turn.sessionId, toolName, toolArgs);
+								const res = findLatestToolOutput(turn.sessionId, toolName, toolArgs, { requireAllSettled: true });
 								if (res.output) {
 									sink.onToolEnd(callId, { output: res.output });
 								} else if (!res.found && attempt < 3) {
@@ -2296,9 +2314,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 						? (update.rawOutput as AcpToolOutputObject)
 						: undefined;
 				const isError =
-					elicitError ||
-					status === "failed" ||
-					(typeof rawObj?.exit_code === "number" && rawObj.exit_code !== 0 && Boolean(rawObj?.error));
+					elicitError || status === "failed" || (typeof rawObj?.exit_code === "number" && rawObj.exit_code !== 0);
 				sink.onToolEnd(callId, isError ? { error: content } : { output: content });
 				// 工具结束后标记待检 Hook（如 PreInvocation），在下一次思考/正文/工具调用前扫描并按需异步补扫
 				clearAgyHookRetryTimers(turn);
@@ -2386,7 +2402,14 @@ export class AgyAcpDriver extends BaseAgentDriver {
 
 		// 同步模型与推理深度：只剥本引擎的命名空间，网关目录的 "provider/model:level" 要原样给 agy
 		const bareModel = stripAgyEnginePrefix(this.currentModel);
-		if (bareModel && bareModel !== "default" && bareModel !== entry.modelId) {
+		if ((!bareModel || bareModel === "default") && entry.modelId) {
+			// 已选过非默认模型后切回 default：重启常驻进程刷新会话以复位回引擎默认模型
+			if (allowModelRefreshRetry && !this.hasActiveTurn()) {
+				this.stopPersistentProcess();
+				const refreshedProc = await this.ensureAcpReady("");
+				return await this.prepareSession(refreshedProc, sink, false);
+			}
+		} else if (bareModel && bareModel !== "default" && bareModel !== entry.modelId) {
 			try {
 				await this.sendRpc(activeProc, "session/set_model", {
 					sessionId: sid,
@@ -2441,6 +2464,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		const promptBlocks = this.buildPromptBlocks(prompt, attachments);
 		let proc: ChildProcess;
 		let sid: string;
+		this.pendingPromptPrepares++;
 		try {
 			proc = await this.ensureAcpReady();
 			if (mySeq !== this.turnSeq) return;
@@ -2451,6 +2475,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			const msg = err instanceof Error ? err.message : String(err);
 			sink.onError(`无法启动 Antigravity ACP: ${msg}。请确保已安装 agy 并完成登录。`);
 			return;
+		} finally {
+			this.pendingPromptPrepares = Math.max(0, this.pendingPromptPrepares - 1);
 		}
 
 		return new Promise<void>((resolve) => {
@@ -2569,7 +2595,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 						if (!fallbackOut && sid) {
 							const meta = turn.toolCallMeta?.get(callId);
 							if (meta?.name) {
-								fallbackOut = findLatestToolOutput(sid, meta.name, meta.args).output;
+								fallbackOut = findLatestToolOutput(sid, meta.name, meta.args, { requireAllSettled: true }).output;
 							}
 							if (!fallbackOut) {
 								fallbackOut = findLatestUnclosedGenericOutput(sid);
@@ -2859,121 +2885,138 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			throw new Error("ACP 随手问创建临时会话失败");
 		}
 
-		if (resolvedModel && resolvedModel !== "default") {
-			try {
-				await this.sendRpc(proc, "session/set_model", {
-					sessionId: sid,
-					modelId: resolvedModel,
-				});
-			} catch (err) {
-				if (!this.hasActiveTurn() && isMagpieGatewayModelId(resolvedModel)) {
-					this.stopPersistentProcess();
-					proc = await this.ensureAcpReady(resolvedModel);
-					signal?.throwIfAborted?.();
-					const retryCreated = await this.sendRpc<{ sessionId?: string }>(proc, "session/new", ephemeralNewPayload);
-					sid = retryCreated?.sessionId;
-					if (!sid) {
-						throw new Error("ACP 随手问创建临时会话失败");
-					}
-					try {
-						await this.sendRpc(proc, "session/set_model", {
-							sessionId: sid,
-							modelId: resolvedModel,
-						});
-					} catch (retryErr) {
-						const reason = retryErr instanceof Error ? retryErr.message : String(retryErr);
+		let onAbort: (() => void) | undefined;
+		let abortHardTimer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			if (resolvedModel && resolvedModel !== "default") {
+				try {
+					await this.sendRpc(proc, "session/set_model", {
+						sessionId: sid,
+						modelId: resolvedModel,
+					});
+				} catch (err) {
+					if (!this.hasActiveTurn() && isMagpieGatewayModelId(resolvedModel)) {
+						this.stopPersistentProcess();
+						proc = await this.ensureAcpReady(resolvedModel);
+						signal?.throwIfAborted?.();
+						const retryCreated = await this.sendRpc<{ sessionId?: string }>(proc, "session/new", ephemeralNewPayload);
+						sid = retryCreated?.sessionId;
+						if (!sid) {
+							throw new Error("ACP 随手问创建临时会话失败");
+						}
+						try {
+							await this.sendRpc(proc, "session/set_model", {
+								sessionId: sid,
+								modelId: resolvedModel,
+							});
+						} catch (retryErr) {
+							const reason = retryErr instanceof Error ? retryErr.message : String(retryErr);
+							throw new Error(`切换模型失败（${resolvedModel}）：${reason}`);
+						}
+					} else {
+						const reason = err instanceof Error ? err.message : String(err);
 						throw new Error(`切换模型失败（${resolvedModel}）：${reason}`);
 					}
+				}
+			}
+
+			const modelHasEffortSuffix = /[-:](low|medium|high|xhigh|max)$/i.test(resolvedModel || "");
+			if (!modelHasEffortSuffix && thinkingLevel && thinkingLevel !== "off") {
+				const mapped = thinkingLevel === "minimal" ? "low" : thinkingLevel === "max" ? "xhigh" : thinkingLevel;
+				if (ACP_EFFORT_LEVELS.has(mapped)) {
+					await this.sendRpc(proc, "session/set_config_option", {
+						sessionId: sid,
+						configId: "thought_level",
+						value: mapped,
+					}).catch(() => {});
+				}
+			}
+
+			// 构造单次 prompt 内容块（systemPrompt 已通过官方 _meta.antigravity.systemPrompt.append 注入，这里仅拼历史和附件/图片）
+			const promptBlocks: AcpContentBlock[] = [];
+			const textParts: string[] = [];
+			if (messages.length > 1) {
+				const historyLines: string[] = [];
+				for (const m of messages.slice(0, -1)) {
+					const roleLabel = m.role === "user" ? "User" : "Assistant";
+					const attTexts = (m.attachments ?? []).map((a) => quickAskAttachmentText(a)).join("\n");
+					historyLines.push(`${roleLabel}: ${m.content}${attTexts ? `\n${attTexts}` : ""}`);
+				}
+				textParts.push(`[Previous Quick Ask Turns]\n${historyLines.join("\n\n")}`);
+			}
+			const latest = messages.at(-1);
+			const latestAttText = (latest?.attachments ?? []).map((a) => quickAskAttachmentText(a)).join("\n");
+			textParts.push(`${latest?.content ?? ""}${latestAttText ? `\n\n${latestAttText}` : ""}`);
+			promptBlocks.push({ type: "text", text: textParts.join("\n\n") });
+
+			for (const m of messages) {
+				for (const att of m.attachments ?? []) {
+					if (att?.image?.data && att?.image?.mimeType) {
+						promptBlocks.push({
+							type: "image",
+							data: att.image.data,
+							mimeType: att.image.mimeType,
+						});
+					}
+				}
+			}
+
+			let collectedText = "";
+			const errState: { error: Error | null } = { error: null };
+			const turn: AcpActiveTurn = {
+				sessionId: sid,
+				aborted: false,
+				completed: false,
+				hadText: false,
+				seenToolStarts: new Set(),
+				seenToolEnds: new Set(),
+				pendingToolOutputs: new Map(),
+				sink: {
+					onThinkingDelta: () => {},
+					onTextDelta: (delta) => {
+						collectedText += delta;
+						onDelta?.(delta);
+					},
+					onToolStart: () => {},
+					onToolEnd: () => {},
+					onTurnComplete: () => {},
+					onError: (err) => {
+						errState.error = new Error(typeof err === "string" ? err : err?.message || "ACP error");
+					},
+				},
+			};
+			this.activeTurns.set(sid, turn);
+
+			const abortRacePromise = new Promise<never>((_resolve, reject) => {
+				onAbort = () => {
+					turn.aborted = true;
+					this.sendNotification(proc, "session/cancel", { sessionId: sid });
+					abortHardTimer = setTimeout(() => {
+						reject(new Error("ACP 随手问已取消（等待引擎中止超时）"));
+					}, 3000);
+					abortHardTimer.unref?.();
+				};
+				if (signal?.aborted) {
+					onAbort();
 				} else {
-					const reason = err instanceof Error ? err.message : String(err);
-					throw new Error(`切换模型失败（${resolvedModel}）：${reason}`);
+					signal?.addEventListener?.("abort", onAbort, { once: true });
 				}
-			}
-		}
+			});
+			// 防止 abortRacePromise 在主 RPC 先结束时产生未处理拒绝
+			abortRacePromise.catch(() => {});
 
-		const modelHasEffortSuffix = /[-:](low|medium|high|xhigh|max)$/i.test(resolvedModel || "");
-		if (!modelHasEffortSuffix && thinkingLevel && thinkingLevel !== "off") {
-			const mapped = thinkingLevel === "minimal" ? "low" : thinkingLevel === "max" ? "xhigh" : thinkingLevel;
-			if (ACP_EFFORT_LEVELS.has(mapped)) {
-				await this.sendRpc(proc, "session/set_config_option", {
-					sessionId: sid,
-					configId: "thought_level",
-					value: mapped,
-				}).catch(() => {});
-			}
-		}
-
-		// 构造单次 prompt 内容块（systemPrompt 已通过官方 _meta.antigravity.systemPrompt.append 注入，这里仅拼历史和附件/图片）
-		const promptBlocks: AcpContentBlock[] = [];
-		const textParts: string[] = [];
-		if (messages.length > 1) {
-			const historyLines: string[] = [];
-			for (const m of messages.slice(0, -1)) {
-				const roleLabel = m.role === "user" ? "User" : "Assistant";
-				const attTexts = (m.attachments ?? []).map((a) => quickAskAttachmentText(a)).join("\n");
-				historyLines.push(`${roleLabel}: ${m.content}${attTexts ? `\n${attTexts}` : ""}`);
-			}
-			textParts.push(`[Previous Quick Ask Turns]\n${historyLines.join("\n\n")}`);
-		}
-		const latest = messages.at(-1);
-		const latestAttText = (latest?.attachments ?? []).map((a) => quickAskAttachmentText(a)).join("\n");
-		textParts.push(`${latest?.content ?? ""}${latestAttText ? `\n\n${latestAttText}` : ""}`);
-		promptBlocks.push({ type: "text", text: textParts.join("\n\n") });
-
-		for (const m of messages) {
-			for (const att of m.attachments ?? []) {
-				if (att?.image?.data && att?.image?.mimeType) {
-					promptBlocks.push({
-						type: "image",
-						data: att.image.data,
-						mimeType: att.image.mimeType,
-					});
-				}
-			}
-		}
-
-		let collectedText = "";
-		const errState: { error: Error | null } = { error: null };
-		const turn: AcpActiveTurn = {
-			sessionId: sid,
-			aborted: false,
-			completed: false,
-			hadText: false,
-			seenToolStarts: new Set(),
-			seenToolEnds: new Set(),
-			pendingToolOutputs: new Map(),
-			sink: {
-				onThinkingDelta: () => {},
-				onTextDelta: (delta) => {
-					collectedText += delta;
-					onDelta?.(delta);
-				},
-				onToolStart: () => {},
-				onToolEnd: () => {},
-				onTurnComplete: () => {},
-				onError: (err) => {
-					errState.error = new Error(typeof err === "string" ? err : err?.message || "ACP error");
-				},
-			},
-		};
-		this.activeTurns.set(sid, turn);
-
-		const onAbort = () => {
-			turn.aborted = true;
-			this.sendNotification(proc, "session/cancel", { sessionId: sid });
-		};
-		signal?.addEventListener?.("abort", onAbort, { once: true });
-
-		try {
-			await this.sendRpc(
-				proc,
-				"session/prompt",
-				{
-					sessionId: sid,
-					prompt: promptBlocks,
-				},
-				0,
-			);
+			await Promise.race([
+				this.sendRpc(
+					proc,
+					"session/prompt",
+					{
+						sessionId: sid,
+						prompt: promptBlocks,
+					},
+					0,
+				),
+				abortRacePromise,
+			]);
 			signal?.throwIfAborted?.();
 			if (errState.error) {
 				throw errState.error;
@@ -2987,9 +3030,12 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				model: resolvedModel && resolvedModel !== "default" ? `agy-acp/${resolvedModel}` : "agy-acp/default",
 			};
 		} finally {
-			signal?.removeEventListener?.("abort", onAbort);
-			this.activeTurns.delete(sid);
-			void this.sendRpc(proc, "session/close", { sessionId: sid }, 5000).catch(() => {});
+			if (abortHardTimer) clearTimeout(abortHardTimer);
+			if (onAbort) signal?.removeEventListener?.("abort", onAbort);
+			if (sid) {
+				this.activeTurns.delete(sid);
+				void this.sendRpc(proc, "session/close", { sessionId: sid }, 5000).catch(() => {});
+			}
 			if (this.activeTurns.size === 0 && this.activeProcess && this.activeProcess.exitCode === null) {
 				this.scheduleIdleTimer();
 			}

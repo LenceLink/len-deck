@@ -2026,7 +2026,7 @@ export class UniversalSession implements DispatchSession {
 					}
 					this.markFirstToken(turn, conv, Date.now(), false);
 					this.pauseStreamGenTiming(turn, conv);
-					const usageUpdated = this.refreshLiveRequestUsage(turn, conv, true);
+					const usageUpdated = this.refreshLiveRequestUsage(turn, conv, false);
 					if (!usageUpdated && (turnDriver.id === "agy" || turnDriver.id === "agy-acp")) {
 						// agy 可能在发出 tool_call 事件后才异步落盘 PLANNER_RESPONSE，延迟补查两次以免首轮缓存率与 t/s 滞后
 						for (const delayMs of [150, 450]) {
@@ -2137,7 +2137,7 @@ export class UniversalSession implements DispatchSession {
 					if (conv.turnTiming) {
 						conv.turnTiming.inToolWait = false;
 					}
-					this.refreshLiveRequestUsage(turn, conv, true);
+					this.refreshLiveRequestUsage(turn, conv, false);
 					const text = result.output ?? result.error ?? "";
 					const isError = Boolean(result.error);
 					// 识别 agy 转后台任务与 manage_task kill，同步到现有 BgTasksModal
@@ -2323,10 +2323,10 @@ export class UniversalSession implements DispatchSession {
 						if (usage.stepUsages) conv.turnTiming.stepUsages = usage.stepUsages;
 						// codebuddy-acp 的 usage_update 会用同 requestId 覆盖前步，优先用 bili 样本保持实时分步与真实速度
 						if ((conv.engine || this.engine || this.driver.id) === "codebuddy-acp") {
-							this.refreshLiveRequestUsage(turn, conv, true);
+							this.refreshLiveRequestUsage(turn, conv, false);
 						}
 					} else {
-						this.refreshLiveRequestUsage(turn, conv, true);
+						this.refreshLiveRequestUsage(turn, conv, false);
 					}
 					if (isForeground()) this.scheduleThrottledSnapshot();
 					else this.notifyPeerViewers?.(turn.cwd, conv.id);
@@ -2370,6 +2370,8 @@ export class UniversalSession implements DispatchSession {
 				onApprovalRequest: (requestId, toolName, params, options) => {
 					this.requestApproval(requestId, toolName, params, turnDriver, {
 						idPrefix: "ua-",
+						conversationId: conv.id,
+						conversationTitle: conv.title,
 						suggestions: options?.suggestions,
 						disableEdit: options?.disableEdit,
 					});
@@ -3910,8 +3912,8 @@ export class UniversalSession implements DispatchSession {
 	}
 
 	/** Deny every outstanding approval (turn aborted/ended) so the engine never hangs. */
-	private denyPendingApprovals(reason: string): void {
-		this.approvalCoordinator.denyAll(reason);
+	private denyPendingApprovals(reason: string, convId?: string): void {
+		this.approvalCoordinator.denyAll(reason, convId);
 	}
 
 	/** 当前会话挂起的首个审批（快照恢复用：前端 approvals 会在每次 snapshot 时被覆盖） */
@@ -4002,7 +4004,7 @@ export class UniversalSession implements DispatchSession {
 	}
 
 	async abort(): Promise<void> {
-		this.denyPendingApprovals("aborted");
+		this.denyPendingApprovals("aborted", this.activeConvId);
 		this.cancelPendingQuestions("aborted", this.activeConvId);
 		if (this.abortPromise) return this.abortPromise;
 		if (!this.isStreaming || this.turnConvId !== this.activeConvId) {
@@ -6908,9 +6910,12 @@ export class UniversalSession implements DispatchSession {
 		const targetCwd = this.cwd;
 		if (!targetConv) return;
 		if (typeof this.driver.compactSession === "function") {
+			if (!targetConv.driverSessionId) {
+				this.emitNotice("info", "当前是空白新对话，无需压缩", "Current conversation is empty, no compaction needed");
+				return;
+			}
 			if (
-				targetConv.driverSessionId &&
-				!this.driver.getSessionId?.() &&
+				this.driver.getSessionId?.() !== targetConv.driverSessionId &&
 				typeof this.driver.resumeSession === "function"
 			) {
 				await this.driver.resumeSession(targetConv.driverSessionId).catch(() => {});
@@ -8673,7 +8678,13 @@ export class UniversalSession implements DispatchSession {
 		this.stopAllAgyWatchers();
 		this.stopAgyBgPoll();
 		this.clearTurnSteeringTimers(this.turn);
+		const hadForegroundTurn = Boolean(this.turn || this.isStreaming);
 		this.finalizeTurn(undefined, undefined, { aborted: true, stopReason: "aborted" });
+		if (hadForegroundTurn) {
+			try {
+				void this.driver.abort();
+			} catch {}
+		}
 		this.projectGeneration++;
 		this.clearSnapshotTimer();
 		for (const timer of this.convPlanClearTimers.values()) {

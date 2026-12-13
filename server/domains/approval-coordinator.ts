@@ -140,16 +140,23 @@ export class ApprovalCoordinator<TMeta = unknown> {
 		return true;
 	}
 
-	denyAll(reason: string): void {
+	denyAll(reason: string, convId?: string): void {
 		if (this.pending.size === 0) return;
 		const entries = [...this.pending.entries()];
-		this.pending.clear();
+		let changed = false;
 		for (const [id, entry] of entries) {
+			if (convId && entry.approval.conversationId && entry.approval.conversationId !== convId) {
+				continue;
+			}
+			this.pending.delete(id);
 			this.clearTimer(id);
 			entry.onRespond("deny", undefined, reason);
 			this.hooks.send({ type: "tool_approval_resolved", id });
+			changed = true;
 		}
-		this.hooks.flushSnapshot();
+		if (changed) {
+			this.hooks.flushSnapshot();
+		}
 	}
 
 	getFirstForConv(convId: string): UiToolApproval | null {
