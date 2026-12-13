@@ -842,6 +842,9 @@ export async function installDeviceTransfers(options: Options) {
 				}
 				const initial = (await rpc(row, "transfer_init", { manifest }, signal)) as { receivedChunks?: number[] };
 				const received = new Set(initial.receivedChunks ?? []);
+				// 进度写盘节流（D-01）：避免每 32KB 分片全量重写 transfers.json + fsync，内存立即可见、每 2s/64 片或状态跃迁落盘
+				let lastProgressPersistAt = Date.now();
+				let chunksSincePersist = 0;
 				for (const file of manifest.files) {
 					for (let i = 0; i < file.chunkCount; i++) {
 						const chunkIndex = file.firstChunkIndex + i;
@@ -882,9 +885,19 @@ export async function installDeviceTransfers(options: Options) {
 							},
 							signal,
 						);
-						row = await updateJob(row.id, (j) => {
-							j.summary = { ...j.summary, ...transferSummary(progress) };
-						});
+						const nextSummary = { ...row.job?.summary, ...transferSummary(progress) };
+						const liveRow = receipts.find((r) => r.id === row.id);
+						if (liveRow?.job) liveRow.job.summary = nextSummary;
+						if (row.job) row.job.summary = nextSummary;
+						chunksSincePersist += 1;
+						const now = Date.now();
+						if (chunksSincePersist >= 64 || now - lastProgressPersistAt >= 2000) {
+							lastProgressPersistAt = now;
+							chunksSincePersist = 0;
+							row = await updateJob(row.id, (j) => {
+								j.summary = { ...j.summary, ...nextSummary };
+							});
+						}
 						signal.throwIfAborted();
 						authorize(row);
 					}

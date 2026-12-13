@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { lstat, mkdir, open, opendir, readdir, realpath, rename, rm } from "node:fs/promises";
+import { appendFile, lstat, mkdir, open, opendir, readdir, realpath, rename, rm, unlink } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { DeviceFileExclusion, DeviceFilePreview, DeviceFileApplyReport } from "./file-sync.js";
 import {
@@ -580,6 +580,17 @@ export function createChunkedTransferReceiver(config: { root: string; dataDir: s
 			await handle.close();
 		}
 		await rename(tempPath, statePath);
+		// 全量状态已落盘：压实并删除旧的增量 chunk journal（D-02）
+		await unlink(join(session.dir, "chunks.journal")).catch(() => {});
+	}
+
+	/** 追加单条分片接收记录到 chunks.journal，避免每 32KB 分片全量重写 state.json（D-02）。 */
+	async function appendChunkJournal(
+		dir: string,
+		entry: { i: number; h: string; b: number; f?: string },
+	): Promise<void> {
+		const journalPath = join(dir, "chunks.journal");
+		await appendFile(journalPath, `${JSON.stringify(entry)}\n`, { encoding: "utf8", mode: 0o600 });
 	}
 
 	async function readNoFollow(filePath: string): Promise<string> {
@@ -713,6 +724,42 @@ export function createChunkedTransferReceiver(config: { root: string; dataDir: s
 						baselines: parsePersistedBaselines(state.baselines, manifest.files.length),
 						error: typeof state.error === "string" ? state.error : undefined,
 					};
+
+					// 向下兼容旧 state.json：若存在增量 chunks.journal 则逐行回放合并（尾部断电半行自动忽略，D-02）
+					try {
+						const journalStr = await readNoFollow(join(dir, "chunks.journal"));
+						for (const line of journalStr.split("\n")) {
+							const trimmed = line.trim();
+							if (!trimmed) continue;
+							let rec: { i?: unknown; h?: unknown; b?: unknown; f?: unknown };
+							try {
+								rec = JSON.parse(trimmed) as { i?: unknown; h?: unknown; b?: unknown; f?: unknown };
+							} catch {
+								continue;
+							}
+							if (
+								typeof rec.i === "number" &&
+								Number.isSafeInteger(rec.i) &&
+								rec.i >= 0 &&
+								rec.i < manifest.totalChunks &&
+								typeof rec.h === "string" &&
+								typeof rec.b === "number" &&
+								Number.isSafeInteger(rec.b) &&
+								rec.b >= 0
+							) {
+								if (!session.receivedChunks.has(rec.i)) {
+									session.receivedChunks.add(rec.i);
+									session.chunkHashes.set(rec.i, rec.h);
+									session.receivedBytes += rec.b;
+								}
+								if (typeof rec.f === "string" && rec.f) {
+									session.filesCompleted.add(rec.f);
+								}
+							}
+						}
+					} catch (journalErr) {
+						if (!missing(journalErr)) throw journalErr;
+					}
 
 					if (
 						sessions.size >= CHUNKED_TRANSFER_LIMITS.maxStagedTransfers ||
@@ -973,8 +1020,18 @@ export function createChunkedTransferReceiver(config: { root: string; dataDir: s
 					filesCompleted: nextFilesCompleted,
 					status: nextStatus,
 					preview: nextPreview,
+					baselines: nextBaselines,
 				};
-				await persistState(tempSession);
+				if (nextStatus !== session.status) {
+					await persistState(tempSession);
+				} else {
+					await appendChunkJournal(session.dir, {
+						i: chunk.chunkIndex,
+						h: chunk.sha256,
+						b: dataBytes.length,
+						...(fileFinished ? { f: fileEntry.path } : {}),
+					});
+				}
 
 				session.receivedChunks = nextReceivedChunks;
 				session.chunkHashes = nextChunkHashes;
