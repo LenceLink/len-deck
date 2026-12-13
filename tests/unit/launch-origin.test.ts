@@ -16,9 +16,9 @@ function fakeFs(files: Record<string, string>) {
 	};
 }
 
-const WIN_DIR = "C:\\Users\\t\\AppData\\Roaming\\pi-web-ui";
-const PID_FILE = `${WIN_DIR}\\pi-web-ui.pid`;
-const PS1_FILE = `${WIN_DIR}\\pi-web-ui.ps1`;
+const WIN_DIR = "C:\\Users\\t\\AppData\\Roaming\\len-deck";
+const PID_FILE = `${WIN_DIR}\\len-deck.pid`;
+const PS1_FILE = `${WIN_DIR}\\len-deck.ps1`;
 const WATCHDOG = "try {\r\n  while ($true) {\r\n    & node server.js\r\n    Start-Sleep 10\r\n  }";
 const FOREGROUND_PS1 = "$PID | Out-File $pidFile\r\n& node server.js";
 
@@ -41,14 +41,14 @@ describe("detectLaunchOrigin", () => {
 	it("PI_WEB_LAUNCHED_BY=service 没带服务名时用默认名", () => {
 		expect(detectLaunchOrigin({ env: { PI_WEB_LAUNCHED_BY: "service" }, platform: "linux" })).toEqual({
 			supervisor: "systemd",
-			name: "pi-web-ui",
+			name: "len-deck",
 		});
 	});
 
 	it("macOS：launchd 设的 XPC_SERVICE_NAME 认出我们生成的 label", () => {
-		expect(detectLaunchOrigin({ env: { XPC_SERVICE_NAME: "com.xingshuyin.pi-web-ui" }, platform: "darwin" })).toEqual({
+		expect(detectLaunchOrigin({ env: { XPC_SERVICE_NAME: "com.lence.len-deck" }, platform: "darwin" })).toEqual({
 			supervisor: "launchd",
-			name: "pi-web-ui",
+			name: "len-deck",
 		});
 		expect(detectLaunchOrigin({ env: { XPC_SERVICE_NAME: "com.team.server" }, platform: "darwin" })).toEqual({
 			supervisor: "launchd",
@@ -63,13 +63,13 @@ describe("detectLaunchOrigin", () => {
 	});
 
 	it("Linux：systemd 的 INVOCATION_ID + cgroup 里的 unit 名", () => {
-		expect(detectLinux({ INVOCATION_ID: "abc" }, "0::/system.slice/pi-web-ui.service")).toEqual({
+		expect(detectLinux({ INVOCATION_ID: "abc" }, "0::/system.slice/len-deck.service")).toEqual({
 			supervisor: "systemd",
-			name: "pi-web-ui",
+			name: "len-deck",
 		});
-		expect(detectLinux({ INVOCATION_ID: "abc" }, "0::/system.slice/pi-web-ui-work.service")).toEqual({
+		expect(detectLinux({ INVOCATION_ID: "abc" }, "0::/system.slice/len-deck-work.service")).toEqual({
 			supervisor: "systemd",
-			name: "pi-web-ui-work",
+			name: "len-deck-work",
 		});
 	});
 
@@ -77,7 +77,7 @@ describe("detectLaunchOrigin", () => {
 		expect(detectLinux({}, "0::/user.slice/session-1.scope")).toEqual({ supervisor: null });
 		expect(detectLinux({ INVOCATION_ID: "abc" }, "0::/user.slice/session-1.scope")).toEqual({
 			supervisor: "systemd",
-			name: "pi-web-ui",
+			name: "len-deck",
 		});
 	});
 
@@ -85,7 +85,7 @@ describe("detectLaunchOrigin", () => {
 		const fs = fakeFs({ [PID_FILE]: "777\r\n", [PS1_FILE]: WATCHDOG });
 		expect(detectLaunchOrigin({ env: {}, platform: "win32", ppid: 777, winServiceDir: WIN_DIR, ...fs })).toEqual({
 			supervisor: "windows-watchdog",
-			name: "pi-web-ui",
+			name: "len-deck",
 		});
 	});
 
@@ -113,13 +113,13 @@ describe("detectLaunchOrigin", () => {
 
 	it("winServiceDir 走 %APPDATA%（CLI 的 winServiceDir 同源）", () => {
 		expect(winServiceDir({ APPDATA: "C:\\Users\\t\\AppData\\Roaming" }).replace(/\\/g, "/")).toBe(
-			"C:/Users/t/AppData/Roaming/pi-web-ui",
+			"C:/Users/t/AppData/Roaming/len-deck",
 		);
 	});
 
 	it("toServiceInfo：无 supervisor 时 null，有则带默认名", () => {
 		expect(toServiceInfo({ supervisor: null })).toBeNull();
-		expect(toServiceInfo({ supervisor: "systemd" })).toEqual({ supervisor: "systemd", name: "pi-web-ui" });
+		expect(toServiceInfo({ supervisor: "systemd" })).toEqual({ supervisor: "systemd", name: "len-deck" });
 		expect(toServiceInfo({ supervisor: "launchd", name: "team" })).toEqual({ supervisor: "launchd", name: "team" });
 	});
 });

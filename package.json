@@ -1,5 +1,5 @@
 {
-	"name": "pi-web-ui",
+	"name": "len-deck",
 	"version": "0.122.0",
 	"description": "Just open your browser to get all your work done — browser cockpit for AI coding agents (chat, code, files, terminal, Git in one tab)",
 	"license": "MIT",
@@ -13,9 +13,8 @@
 		"registry": "https://registry.npmjs.org/"
 	},
 	"bin": {
-		"pi-web-ui": "bin/pi-web-ui.mjs",
-		"piwebui": "bin/pi-web-ui.mjs",
-		"pwu": "bin/pi-web-ui.mjs"
+		"len-deck": "bin/pi-web-ui.mjs",
+		"len": "bin/pi-web-ui.mjs"
 	},
 	"main": "bin/pi-web-ui.mjs",
 	"files": [

@@ -3437,22 +3437,22 @@ export class PluginManager {
 			}
 			if (refused) return;
 		}
-		const enginesReq = info.engines?.["pi-web-ui"];
+		const enginesReq = info.engines?.["len-deck"] ?? info.engines?.["pi-web-ui"];
 		if (typeof enginesReq === "string" && enginesReq.trim()) {
 			const hostVer = readHostVersion();
 			const verdict = hostVer ? satisfiesEnginesConstraint(enginesReq, hostVer) : null;
 			if (verdict === false) {
 				const msg = pick(
 					l,
-					`插件要求 pi-web-ui ${enginesReq}，当前宿主版本 ${hostVer} —— 请升级 pi-web-ui`,
-					`Plugin requires pi-web-ui ${enginesReq} but the host is ${hostVer} — please upgrade pi-web-ui`,
+					`插件要求 len-deck ${enginesReq}，当前宿主版本 ${hostVer} —— 请升级 len-deck`,
+					`Plugin requires len-deck ${enginesReq} but the host is ${hostVer} — please upgrade len-deck`,
 					"plugins.host.engines.mismatch",
 					{ enginesReq, hostVer },
 				);
 				console.error(`[plugin:${info.id}] ${msg}`);
 				this.pushRuntimeDiag(
 					info.id,
-					`requires pi-web-ui ${enginesReq} but host is ${hostVer} — please upgrade pi-web-ui`,
+					`requires len-deck ${enginesReq} but host is ${hostVer} — please upgrade len-deck`,
 				);
 				this.loaded.set(info.id, {
 					info: { ...info, error: msg, diagnostics: this.diagnosticsOf(info.id) },

@@ -3,9 +3,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ServiceSupervisor, UiServiceInfo } from "./protocol.js";
 
-export const DEFAULT_SERVICE_NAME = "pi-web-ui";
-const LAUNCHD_LABEL_DEFAULT = "com.xingshuyin.pi-web-ui";
-const WIN_SERVICE_DIR_NAME = "pi-web-ui";
+export const DEFAULT_SERVICE_NAME = "len-deck";
+const LAUNCHD_LABEL_DEFAULT = "com.lence.len-deck";
+const WIN_SERVICE_DIR_NAME = "len-deck";
 
 export interface LaunchOrigin {
 	supervisor: ServiceSupervisor | null;

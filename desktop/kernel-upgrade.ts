@@ -25,7 +25,7 @@ export function parsePackageVersion(raw: string | null): string | null {
 	if (!raw) return null;
 	try {
 		const parsed = JSON.parse(raw) as { name?: unknown; version?: unknown };
-		if (parsed?.name !== "pi-web-ui") return null;
+		if (parsed?.name !== "len-deck" && parsed?.name !== "pi-web-ui") return null;
 		return typeof parsed.version === "string" && parsed.version.trim() ? parsed.version.trim() : null;
 	} catch {
 		return null;

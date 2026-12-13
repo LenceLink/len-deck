@@ -61,7 +61,7 @@ export function findBundledCopy(copies: SdkCopy[], fromFile: string = import.met
 		if (existsSync(pj)) {
 			try {
 				const info = JSON.parse(readFileSync(pj, "utf8"));
-				if (info?.name === "pi-web-ui") {
+				if (info?.name === "len-deck" || info?.name === "pi-web-ui") {
 					pkgRoot = cur;
 					break;
 				}

@@ -17,7 +17,7 @@ export function getPkgRoot(fromUrl: string = import.meta.url): string {
 		if (existsSync(pkgPath)) {
 			try {
 				const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { name?: string };
-				if (pkg.name === "pi-web-ui") {
+				if (pkg.name === "len-deck" || pkg.name === "pi-web-ui") {
 					cachedPkgRoot = dir;
 					return dir;
 				}

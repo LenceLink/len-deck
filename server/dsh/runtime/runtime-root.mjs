@@ -34,7 +34,7 @@ export function findLocalPackageRoot(startDir = HERE) {
 		if (existsSync(pkgPath)) {
 			try {
 				const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
-				if (pkg.name === "pi-web-ui") return cur;
+				if (pkg.name === "len-deck" || pkg.name === "pi-web-ui") return cur;
 			} catch {}
 		}
 		const parent = dirname(cur);
@@ -171,6 +171,14 @@ export function findCandidatesFromPath() {
 					"dsh.ps1",
 					"dsh.exe",
 					"dsh",
+					"len-deck.cmd",
+					"len-deck.ps1",
+					"len-deck.exe",
+					"len-deck",
+					"len.cmd",
+					"len.ps1",
+					"len.exe",
+					"len",
 					"pi-web-ui.cmd",
 					"pi-web-ui.ps1",
 					"pi-web-ui.exe",
@@ -180,7 +188,7 @@ export function findCandidatesFromPath() {
 					"npm.exe",
 					"npm",
 				]
-			: ["dsh", "pi-web-ui", "npm"];
+			: ["dsh", "len-deck", "len", "pi-web-ui", "npm"];
 
 	const dirs = rawPath.split(delimiter).filter(Boolean);
 	for (const dir of dirs) {
