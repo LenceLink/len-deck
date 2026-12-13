@@ -1,5 +1,6 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFile as readFileAsync, stat as statAsync } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
@@ -11,6 +12,8 @@ import { spawnChildPiped, type SpawnedChild } from "./spawn-child.js";
 import { sleep } from "./async-utils.js";
 
 export const LSP_TOOL_NAME = "lsp";
+/** 单个文档同步给 LSP 的最大字节上限（10MB），避免超大文件异步读取和 JSON-RPC 序列化撑爆内存（I-04）。 */
+export const LSP_SYNC_MAX_BYTES = 10 * 1024 * 1024;
 
 export type LspAction =
 	| "definition"
@@ -549,8 +552,20 @@ export class LspClient {
 
 	async syncDocument(absPath: string): Promise<string> {
 		const uri = pathToFileURL(absPath).toString();
-		if (!existsSync(absPath)) return uri;
-		const content = readFileSync(absPath, "utf8");
+		let info;
+		try {
+			info = await statAsync(absPath);
+		} catch {
+			return uri;
+		}
+		if (!info.isFile()) return uri;
+		if (info.size > LSP_SYNC_MAX_BYTES) {
+			console.warn(
+				`[lsp:${this.languageId}] skip syncDocument for oversized file (${info.size} > ${LSP_SYNC_MAX_BYTES} bytes): ${absPath}`,
+			);
+			return uri;
+		}
+		const content = await readFileAsync(absPath, "utf8");
 
 		if (!this.openFiles.has(uri)) {
 			this.docVersions.set(uri, 1);
