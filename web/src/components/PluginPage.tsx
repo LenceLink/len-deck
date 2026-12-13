@@ -7,7 +7,7 @@ import {
 	preparePluginMountContainer,
 	type PluginViewModule,
 } from "../plugin-loader";
-import { withPluginScopeAsync } from "../plugin-host";
+import { withPluginScopeAsync, withPluginScopeSync } from "../plugin-host";
 import { useI18n, useT, type Translate } from "../i18n";
 import type { UiPluginInfo } from "../types";
 import { pluginDisplayName } from "../plugin-name";
@@ -84,9 +84,12 @@ export function PluginPage({ plugin, epoch, send, pageId, className }: PluginPag
 				mounting = true;
 				const isIsolated = Boolean(plugin.isolated || m.isolated || m.shadow);
 				const { container } = preparePluginMountContainer(el, { isolated: isIsolated });
-				cleanup = m.mount(
-					container,
-					makePluginContext(plugin.id, (msg) => sendRef.current(msg), pageId ? { page: pageId } : undefined),
+				// 将 mount() 纳入插件归属作用域，防止挂载期注册的 onUiAction / OCR 落到无前缀裸键（P1-15）。
+				cleanup = withPluginScopeSync(plugin.id, () =>
+					m.mount(
+						container,
+						makePluginContext(plugin.id, (msg) => sendRef.current(msg), pageId ? { page: pageId } : undefined),
+					),
 				);
 			} catch (err) {
 				if (disposed) return;

@@ -1,7 +1,7 @@
 import type { UiPluginInfo } from "./types";
 import { appUrl } from "./base-url";
 import { isMobileRuntime } from "./mobile-runtime";
-import { withPluginScopeAsync } from "./plugin-host";
+import { clearAllPluginRegistrations, clearPluginRegistrations, withPluginScopeAsync } from "./plugin-host";
 import { clearFooterStatusesOf } from "./footer-status";
 import { clearImageOcrProviders, syncImageOcrProviderOwners } from "./image-ocr-providers";
 
@@ -261,12 +261,14 @@ async function loadOne(p: UiPluginInfo, epoch: number): Promise<boolean> {
 			return true;
 		}
 		clearImageOcrProviders(p.id);
+		clearPluginRegistrations(p.id);
 		failed.add(p.id);
 		notifyFailed();
 		console.error(`[plugin:${p.id}] entry.mjs 缺少 default.mount`);
 		return false;
 	} catch (err) {
 		clearImageOcrProviders(p.id);
+		clearPluginRegistrations(p.id);
 		failed.add(p.id);
 		notifyFailed();
 		console.error(`[plugin:${p.id}] 客户端加载失败:`, err);
@@ -297,6 +299,7 @@ export async function syncPluginViews(plugins: UiPluginInfo[], epoch: number): P
 	if (epoch !== lastEpoch) {
 		lastEpoch = epoch;
 		clearImageOcrProviders();
+		clearAllPluginRegistrations();
 		loaded.clear();
 		// eslint-disable-next-line unicorn/no-useless-spread -- snapshot: cleanup may change the registry
 		for (const id of [...preloaded.keys()]) disposePreloaded(id);
@@ -309,6 +312,7 @@ export async function syncPluginViews(plugins: UiPluginInfo[], epoch: number): P
 	for (const id of [...loaded.keys()]) {
 		if (!active.has(id) || plugins.find((p) => p.id === id)?.error) {
 			clearImageOcrProviders(id);
+			clearPluginRegistrations(id);
 			loaded.delete(id);
 			retrySalt.set(id, (retrySalt.get(id) ?? 0) + 1);
 		}
@@ -317,6 +321,7 @@ export async function syncPluginViews(plugins: UiPluginInfo[], epoch: number): P
 	for (const id of [...preloaded.keys()]) {
 		if (!active.has(id) || plugins.find((p) => p.id === id)?.error) {
 			clearImageOcrProviders(id);
+			clearPluginRegistrations(id);
 			disposePreloaded(id);
 			retrySalt.set(id, (retrySalt.get(id) ?? 0) + 1);
 		}

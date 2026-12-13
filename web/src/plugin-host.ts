@@ -384,7 +384,8 @@ async function waitForPageBridge(timeoutMs = 3000): Promise<PageBridgeLike | nul
 let startChatGate: Promise<void> = Promise.resolve();
 let startChatPending = 0;
 
-export function createPluginHostApi(deps: PluginHostDeps): PluginHostApi {
+export function createPluginHostApi(deps: PluginHostDeps, boundPluginId?: string): PluginHostApi {
+	const resolvedOwner = (): string | null => boundPluginId ?? pluginScope ?? null;
 	const pollMs = Math.max(1, Number(deps.pollMs ?? 100));
 	const timeoutMs = Math.max(pollMs, Number(deps.timeoutMs ?? 8000));
 
@@ -639,10 +640,10 @@ export function createPluginHostApi(deps: PluginHostDeps): PluginHostApi {
 			});
 		},
 		onUiAction(name, handler) {
-			return registerPluginTopbarAction(pluginScope, String(name ?? "").trim(), handler);
+			return registerPluginTopbarAction(resolvedOwner(), String(name ?? "").trim(), handler);
 		},
 		onTopbarAction(name, handler) {
-			return registerPluginTopbarAction(pluginScope, String(name ?? "").trim(), handler);
+			return registerPluginTopbarAction(resolvedOwner(), String(name ?? "").trim(), handler);
 		},
 		async pageCall(opts) {
 			const op = String(opts?.op ?? "").trim();
@@ -804,7 +805,7 @@ export function createPluginHostApi(deps: PluginHostDeps): PluginHostApi {
 		},
 		openImagePreview: openImageLightbox,
 		imageOcrProviders: {
-			register: (provider) => registerImageOcrProvider(provider, pluginScope),
+			register: (provider) => registerImageOcrProvider(provider, resolvedOwner()),
 			list: () => listImageOcrProviders().map(({ id, label, labelEn }) => ({ id, label, labelEn })),
 		},
 		onTheme: (handler) => subscribePluginHostTheme(handler),
@@ -837,6 +838,17 @@ const topbarHandlers = new Map<string, Set<PluginTopbarActionHandler>>();
 
 let pluginScope: string | null = null;
 let pluginScopeChain: Promise<unknown> = Promise.resolve();
+/** 同步插件作用域（供 PluginPage.mount 等同步挂载期绑定归属插件，P1-15）。 */
+export function withPluginScopeSync<T>(pluginId: string | null, fn: () => T): T {
+	const prev = pluginScope;
+	pluginScope = pluginId;
+	try {
+		return fn();
+	} finally {
+		pluginScope = prev;
+	}
+}
+
 /** 串行化插件作用域切换，防止并发 import/挂载互相覆盖全局 pluginScope。 */
 export function withPluginScopeAsync<T>(pluginId: string | null, fn: () => Promise<T>): Promise<T> {
 	const run = pluginScopeChain.then(async () => {
@@ -871,8 +883,8 @@ const pluginRegistrations = new Map<string, Set<() => void>>();
  * 把一次注册挂到归属插件名下；返回的释放函数会同步摘掉台账记录，避免台账本身只增不减。
  * 归属插件：bundle import 期间是 pluginScope，插件动作回调期间是 pluginApiCaller。
  */
-function trackPluginRegistration(dispose: () => void): () => void {
-	const owner = pluginScope ?? pluginApiCaller ?? null;
+function trackPluginRegistration(dispose: () => void, explicitOwner?: string | null): () => void {
+	const owner = explicitOwner ?? pluginScope ?? pluginApiCaller ?? null;
 	if (!owner) return dispose;
 	const bucket = pluginRegistrations.get(owner) ?? new Set<() => void>();
 	pluginRegistrations.set(owner, bucket);
@@ -903,6 +915,15 @@ export function clearPluginRegistrations(pluginId: string): number {
 	return entries.length;
 }
 
+/** epoch 变更全量重载时清空全部插件的注册项（P3-02）。 */
+export function clearAllPluginRegistrations(): number {
+	let count = 0;
+	for (const id of [...pluginRegistrations.keys()]) {
+		count += clearPluginRegistrations(id);
+	}
+	return count;
+}
+
 function registerPluginTopbarAction(
 	pluginId: string | null,
 	name: string,
@@ -920,7 +941,7 @@ function registerPluginTopbarAction(
 	return trackPluginRegistration(() => {
 		bucket.delete(handler);
 		if (bucket.size === 0) topbarHandlers.delete(key);
-	});
+	}, pluginId);
 }
 
 export async function triggerPluginUiAction(
