@@ -253,7 +253,7 @@ async function main() {
 	console.log(`✔ 便携版制作完成: ${portableDir}`);
 
 	if (createZip) {
-		const zipName = `pi-web-ui-desktop-${version}-portable.zip`;
+		const zipName = `len-deck-desktop-${version}-portable.zip`;
 		const zipTarget = join(releaseDir, zipName);
 		console.log(`[make-portable] 正在压缩便携包到 ${zipTarget}...`);
 		try {

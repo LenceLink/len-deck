@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 把本地构建产物装进 macOS 的 `/Applications/pi-web-ui-desktop.app`（只给开发者用）。
+ * 把本地构建产物装进 macOS 的 `/Applications/len-deck-desktop.app`（只给开发者用）。
  *
  *   node scripts/update-local-app.mjs --dry-run     # 只体检：产物在不在、已装的是不是同一份
  *   node scripts/update-local-app.mjs               # 退出 app → 备份 → 替换 → 重新打开
@@ -33,11 +33,11 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 
-const DEFAULT_TARGET = "/Applications/pi-web-ui-desktop.app";
-const BACKUP = "/tmp/pi-web-ui-desktop.app.bak";
+const DEFAULT_TARGET = "/Applications/len-deck-desktop.app";
+const BACKUP = "/tmp/len-deck-desktop.app.bak";
 const LOCK = "/tmp/pi-app-update.lock";
 const LOG = "/tmp/pi-app-update.log";
-const APP_PROCESS = "pi-web-ui-desktop.app/Contents/MacOS/pi-web-ui-desktop";
+const APP_PROCESS = "len-deck-desktop.app/Contents/MacOS/len-deck-desktop";
 
 const args = process.argv.slice(2);
 const has = (name) => args.includes(`--${name}`);
@@ -52,7 +52,7 @@ const delay = Math.max(0, Number(value("delay", "0")) || 0);
 const target = value("target", DEFAULT_TARGET);
 const source = value(
 	"source",
-	join("release", process.arch === "arm64" ? "mac-arm64" : "mac", "pi-web-ui-desktop.app"),
+	join("release", process.arch === "arm64" ? "mac-arm64" : "mac", "len-deck-desktop.app"),
 );
 
 /** 追加式日志：截断过一次就再也看不出跑过几轮了。 */
@@ -202,7 +202,7 @@ async function main() {
 		const pids = await appPids();
 		if (pids.length) {
 			log(`退出 app（pid ${pids.join(",")}）`);
-			await run("/usr/bin/osascript", ["-e", 'tell application "pi-web-ui-desktop" to quit']);
+			await run("/usr/bin/osascript", ["-e", 'tell application "len-deck-desktop" to quit']);
 			let quit = await waitUntilQuit(20_000);
 			if (!quit) {
 				// 拿不到自动化授权时 osascript 会静默失败：退化成 TERM（Electron 收到即正常退出）

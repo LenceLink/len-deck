@@ -130,7 +130,7 @@ if (!skipDesktop) {
 			"never",
 		]);
 		// 相对路径：Git Bash 的 GNU tar 会把 "E:..." 当成远程主机名。
-		const zipName = `pi-web-ui-desktop-${version}-win-x64-portable.zip`;
+		const zipName = `len-deck-desktop-${version}-win-x64-portable.zip`;
 		await run("tar", ["-a", "-c", "-f", `release/${zipName}`, "-C", "release/win-unpacked", "."]);
 		console.log(`  → release/${zipName}`);
 	} else {

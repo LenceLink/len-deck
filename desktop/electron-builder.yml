@@ -1,5 +1,5 @@
-appId: com.xingshuyin.pi-web-ui-desktop
-productName: pi-web-ui-desktop
+appId: com.lence.len-deck-desktop
+productName: len-deck-desktop
 directories:
   output: release
 files:
@@ -71,5 +71,5 @@ nsis:
 # 所以本地 Windows 也能出——NSIS 那步本地要执行刚生成的 setup.exe 去生成卸载器，会被系统拦掉。
 # warningsAsErrors 必须关：msi target 默认带 WiX 的 -wx（警告当错误），一个 ICE 警告就整包失败。
 msi:
-  artifactName: pi-web-ui-desktop-${version}-win-${arch}.${ext}
+  artifactName: len-deck-desktop-${version}-win-${arch}.${ext}
   warningsAsErrors: false

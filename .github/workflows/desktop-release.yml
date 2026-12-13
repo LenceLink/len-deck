@@ -106,7 +106,7 @@ jobs:
       - name: Upload installer as workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: pi-web-ui-desktop-windows
+          name: len-deck-desktop-windows
           path: |
             release/*.exe
             release/*.exe.blockmap
@@ -180,7 +180,7 @@ jobs:
             exit 0
           fi
           case "$(uname -m)" in arm64|aarch64) ARCH=arm64 ;; *) ARCH=x64 ;; esac
-          APP=$(ls -d release/mac*/pi-web-ui-desktop.app/Contents/Resources/app | head -n1)
+          APP=$(ls -d release/mac*/len-deck-desktop.app/Contents/Resources/app | head -n1)
           BASE="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}"
           node scripts/build-desktop-runtime.mjs --platform darwin --arch "$ARCH" --from "$APP" --out release/runtime --base-url "$BASE"
           node scripts/verify-desktop-runtime.mjs             --manifest "release/runtime/runtime-darwin-$ARCH.json"             --signature "release/runtime/runtime-darwin-$ARCH.sig"             --public-key "release/runtime/runtime-darwin-$ARCH.pub.pem"             --archive "release/runtime/core-*-darwin-$ARCH.tar.zst"
@@ -188,7 +188,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: pi-web-ui-desktop-macos
+          name: len-deck-desktop-macos
           path: |
             release/*.dmg
             release/*.zip
@@ -265,7 +265,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: pi-web-ui-desktop-linux
+          name: len-deck-desktop-linux
           path: |
             release/*.AppImage
             release/*.blockmap
