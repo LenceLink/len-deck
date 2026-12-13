@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { capEntries, deletePrefixedEntries } from "../domains/session-common.js";
 import { legacyHubHosts } from "./hub-origins.js";
 import express from "express";
 import { validInteractionAnswer, validInteractionProjection } from "./human-interaction.js";
@@ -3552,6 +3553,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 			const task = state.tasks.find((entry) => entry.id === item.taskId);
 			if (!task) continue;
 			deliveredTasks.delete(task.id);
+			deletePrefixedEntries(toolLifecycleSeqs, `${task.id}:`);
 			await releaseLocksAndWake(task.roomId, task.id);
 			void taskJournalManager
 				.append(
@@ -3756,6 +3758,7 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 		} finally {
 			if (isTerminal(store.snapshot().tasks.find((entry) => entry.id === task.id)?.status ?? "interrupted")) {
 				deliveredTasks.delete(task.id);
+				deletePrefixedEntries(toolLifecycleSeqs, `${task.id}:`);
 				await releaseLocksAndWake(task.roomId, task.id);
 				await drainConversation(task.conversationId);
 			}
@@ -4148,6 +4151,8 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 		return publicResult as unknown as DeviceTaskLeaseResult;
 	}
 
+	/** 工具生命周期序号防重放表上限（避免 Hub 长驻无限膨胀，D-04）。 */
+	const MAX_TOOL_LIFECYCLE_SEQS = 4096;
 	const toolLifecycleSeqs = new Map<string, number>();
 
 	async function acceptTaskToolLifecycle(
@@ -4172,7 +4177,10 @@ export async function createDeviceHub(options: DeviceHubOptions) {
 			const seqKey = `${task.id}:${task.attemptId}`;
 			const prevSeq = toolLifecycleSeqs.get(seqKey);
 			if (prevSeq !== undefined && frame.sequence <= prevSeq) return;
+			// 刷新插入序并施加容量上限，避免活跃任务被误淘汰的同时限制长期驻留内存（D-04）。
+			if (prevSeq !== undefined) toolLifecycleSeqs.delete(seqKey);
 			toolLifecycleSeqs.set(seqKey, frame.sequence);
+			capEntries(toolLifecycleSeqs, MAX_TOOL_LIFECYCLE_SEQS);
 		}
 
 		const typeMapping = {

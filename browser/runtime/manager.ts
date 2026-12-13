@@ -126,7 +126,11 @@ export class BrowserManager {
 	private readonly tabs = new Map<string, TabRecord>();
 	/** 每个标签当前注入的主题覆盖 CSS 的 key：换样式时先撤旧的，不叠层 */
 	private readonly themeKeys = new Map<string, string>();
+	/** 下载历史保留上限（仅淘汰已结束记录，进行中的下载不驱逐，P3-15）。 */
+	private static readonly MAX_DOWNLOADS = 200;
 	private readonly downloads = new Map<string, { state: BrowserDownload; item?: DownloadItem; finishedAt?: number }>();
+	/** 下载目标路径索引，替代 O(n) 全表扫描判重（P3-15）。 */
+	private readonly downloadPaths = new Set<string>();
 	private activeTabId: string | null = null;
 	private readonly sessionScripts = new Map<string, PageScript>();
 	private readonly scriptRuns = new Map<string, TabScriptRun>();
@@ -1054,6 +1058,8 @@ export class BrowserManager {
 		this.options.window.removeListener("closed", this.onWindowClosed);
 		this.session.removeListener("will-download", this.onDownload);
 		for (const { item } of this.downloads.values()) item?.cancel();
+		this.downloads.clear();
+		this.downloadPaths.clear();
 		for (const record of this.tabs.values()) this.release(record.view);
 		this.tabs.clear();
 		this.activeTabId = null;
@@ -1120,6 +1126,16 @@ export class BrowserManager {
 		this.persist();
 		this.options.onChange?.();
 	}
+	/** 按插入序裁剪超限的已结束下载记录，保留仍在进行中的下载项（P3-15）。 */
+	private pruneDownloads(): void {
+		if (this.downloads.size <= BrowserManager.MAX_DOWNLOADS) return;
+		for (const [id, entry] of this.downloads) {
+			if (this.downloads.size <= BrowserManager.MAX_DOWNLOADS) break;
+			if (entry.item) continue;
+			this.downloads.delete(id);
+			this.downloadPaths.delete(entry.state.path);
+		}
+	}
 	private readonly onWindowClosed = () => this.dispose();
 	private readonly onDownload = (event: Electron.Event, item: DownloadItem, wc: WebContents) => {
 		if (this.disposed || ![...this.tabs.keys()].some((id) => this.getWebContents(id) === wc)) return;
@@ -1136,7 +1152,7 @@ export class BrowserManager {
 			const ext = path.extname(filename);
 			destination = path.join(directory, filename);
 			let suffix = 1;
-			while (fs.existsSync(destination) || [...this.downloads.values()].some(({ state }) => state.path === destination))
+			while (fs.existsSync(destination) || this.downloadPaths.has(destination))
 				destination = path.join(directory, `${path.basename(filename, ext)} (${suffix++})${ext}`);
 			item.setSavePath(destination);
 		} catch {
@@ -1154,6 +1170,8 @@ export class BrowserManager {
 		};
 		const record = { state, item: item as DownloadItem | undefined, finishedAt: 0 };
 		this.downloads.set(state.id, record);
+		this.downloadPaths.add(destination);
+		this.pruneDownloads();
 		const onUpdate = (_event: Electron.Event, status: "progressing" | "interrupted") => {
 			state.state = status;
 			state.receivedBytes = item.getReceivedBytes();
@@ -1169,6 +1187,7 @@ export class BrowserManager {
 			state.receivedBytes = item.getReceivedBytes();
 			state.totalBytes = item.getTotalBytes();
 			record.finishedAt = Date.now();
+			this.pruneDownloads();
 			this.changed();
 		});
 		this.changed();
