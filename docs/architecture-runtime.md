@@ -341,6 +341,11 @@ page-picker 扩展 ── content script → service worker → chrome.scripting
 pointer-events:none、2.2s 淡出），避免用户以为页面自己在动。回归：`tests/unit/browser-page-tool.test.ts`、
 `tests/unit/page-picker-ai-ops.test.ts`、`tests/page-picker-bridge-test.mjs`、`tests/page-picker-edge-ext-test.mjs`。
 
+### 长驻引擎进程的读写边界
+
+- **agy transcript 增量读（E-05）**：`server/universal/agy-session-sync.ts` 按 `logPath` 维护字节偏移缓存，追加行只读新增区间；用 `mtime` + 首/尾签名识别文件轮转或截断，命中即回退全量重读。未以换行结束的尾部半行只在无法 `JSON.parse` 时暂存 `carryBuf`，下次追加拼回，避免把写了一半的步骤丢掉。回归：`tests/unit/wave3-agy-incremental-sync.test.ts`。
+- **DSH stdin 背压（E-04）**：`server/dsh/dsh-client.ts` 串行写入子进程 stdin；`write()` 返回 false 时等待 `drain`（或 `close` / `error` 退出）再写下一条，避免大 payload 在内存里无限排队。回归：`tests/unit/wave4-dsh-backpressure.test.ts`。
+
 ### 扩展 UI 桥
 
 扩展的 `setWidget/setStatus/notify/select/confirm/input` → `widgets/statuses/notice/dialog` 消息；对话框经 `dialog_response` 回传，Esc 视为取消。`Dialog.tsx`（扩展对话框）与 `QuestionDialog.tsx`（共用模型问卷）的正文/选项/详情/预览都走 `Markdown(rawHtml)` 富渲染（markdown + 原始 HTML 混排，模型自选、信任模型；默认 `rawHtml=false` 的聊天正文渲染不受影响），可选项 `preview` 展示「选项预览」框。

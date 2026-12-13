@@ -72,6 +72,8 @@ shared/
 server/
 ├── index.ts                # 入口装配：express 静态 + /ws 端点、连接生命周期、发送漏斗（MessageWindowTap）、dispatch 分发、心跳、优雅停机；具体 HTTP/WS 路由已抽到 routes/
 ├── routes/                 # HTTP/WS 路由挂载（从 index.ts 抽离）：http-core / setup-auth / assets-plugins / file-preview / plugin-bridge / ws-upgrade / ws-engine / ws-dispatch
+├── routes/dispatch/        # 宿主命令域处理器（文件/终端/会话/设置/模型/沙盒/远程 SSH/定时计划）+ host-command-bus（HostCommandContext 适配，按注册顺序命中即停）
+├── contracts/              # 跨模块纯类型契约：HostCommandContext / 会话能力切片（域处理器不再依赖胖 DispatchSession）
 ├── protocol.ts             # ★ 唯一出口：wire 协议类型的纯类型 re-export（实体定义按协议域落在 protocol/）
 ├── protocol/               # 协议类型实体：17 个按域拆分的纯类型模块（base / client-messages(-core/-extended) / server-messages(-core/-extended) / settings / workspace / device-center/-delivery/-remote/-tasks / canvas / plugins / extensions / interaction）
 ├── protocol-version.ts     # wire 协议版本（新旧端互斥时顶掉旧 tab）
@@ -84,7 +86,7 @@ server/
 ├── dispatch-domain-handlers.ts # 会话级域消息处理（文件/工作区/定时任务/远程 CLI 等 dispatchToSession 域分支）
 ├── dispatch-plugin-handlers.ts # 插件消息处理（安装/目录同步/审批/宿主 provider 接线）
 ├── serialize.ts            # SDK 消息 → UiMessage 序列化
-├── message-window.ts       # 历史消息服务端按需加载：尾部窗口（条数 + 字符预算）+ load_earlier_messages 往前翻页；挂在每连接 send 漏斗上，四引擎通吃
+├── message-window.ts       # 历史消息服务端按需加载：尾部窗口（条数 + 字符预算）+ load_earlier_messages 往前翻页；挂在每连接 send 漏斗上，所有引擎通吃
 ├── text-sniff.ts           # 文件预览纯函数（previewKind/looksLikeText/decodeText/sniffImageMime/hexDump/countLines）
 ├── queue-utils.ts          # 排队消息纯函数（removeFirstOccurrence：只移除第一条匹配，重复文本不连带删除）
 ├── process-utils.ts        # 进程工具：snapshotListeningPorts/killPidTree/lookupProcessName
@@ -93,7 +95,8 @@ server/
 ├── git-run.ts              # ★ git 调用单源：runGit/runGitText + gitEnv/stripGitEnv（quotepath=false、禁提示环境、16MB、失败取 stderr 首行）
 ├── shell-quote.ts          # ★ shell / PowerShell 引号单源（CLI 侧镜像件 bin/lib/shell-quote.mjs）
 ├── async-utils.ts          # sleep（定时器不 unref，避免收尾路径被提前退出截断）
-├── client-state.ts         # ClientStateStore：<dataDir>/client-state.json 持久化
+├── client-state.ts         # ClientStateStore：<dataDir>/client-state.json 持久化（异步合并落盘 + 关停 flush）
+├── data-dir.ts             # ★ 数据目录单源：显式入参 > --data-dir 覆盖 > PI_WEB_DATA_DIR > ~/.pi-web；禁其它模块直读环境变量或自拼默认值
 ├── uploads.ts              # 文件对话上传 + 保留期清理
 ├── bg-servers.ts           # 后台任务跟踪（bash 前后端口快照 diff + 存活刷新 + 闲置超阈值自动清理/📌钉住）
 ├── settings-service.ts     # 设置面板状态机
@@ -212,7 +215,21 @@ server/
 │   ├── terminal-host.ts    # 终端宿主协调：per-client TerminalManager 创建 + 终端快照下发
 │   ├── thinking-levels.ts  # 可用思考档位计算（模型元数据 + thinkingLevelMap，多引擎共享）
 │   ├── turn-normalizer.ts  # ★ 单轮/累计 usage 归一（NormalizedTurnUsage / normalizeTurnUsage），独立于具体驱动 SDK
-│   └── workspace-sandbox.ts # 工作区沙盒：创建/重置/持久化/提升/差异（宿主能力由 WorkspaceSandboxHost 注入）
+│   ├── workspace-sandbox.ts # 工作区沙盒：创建/重置/持久化/提升/差异（宿主能力由 WorkspaceSandboxHost 注入）
+│   ├── running-registry.ts # ★ 跨客户端运行态注册表（纯内存）：按 clientId/engine 差分 started/finished，listPeerRunning 供左栏跨端转圈
+│   ├── session-identity.ts # ★ 服务端会话身份键单源：对话 id / 引擎会话 id / 转录路径的形态判定与归一化，禁各调用点自行 path.resolve
+│   ├── session-core/       # ★ 三引擎共用会话 Host（Strangler 模式）：snapshot-scheduler-host（快照节流）+ settings-preset-host（设置预设）
+│   ├── turn-diff.ts        # ★ 轮次文件变更采集与回滚（Git 幽灵树 / 非 Git 备份 / 工具改前快照 / 实时采样）
+│   ├── turn-diff-store.ts  # 轮次 diff 持久化：<dataDir>/turn-diffs/<sha1>.json，最近 40 轮，串行写队列
+│   ├── restart-resume.ts   # 重启续跑：中断状态判定 / 有效期 / 统一续跑提示词
+│   ├── engine-mcp-config.ts / engine-rules-config.ts / engine-skill-config.ts # 多引擎 MCP / 规则 / Skill 配置域（pi 与 agy 原生目录口径）
+│   ├── agy-magpie-route.ts # agy 路由与 magpie 集成辅助
+├── universal/              # Universal 引擎（agy / claude / codex / codebuddy 等驱动）
+│   ├── acp/stdio-rpc.ts    # ★ ACP stdio JSON-RPC 公共传输：信封拼装 / pending 表 / 超时清理 / 停进程批量 reject
+│   ├── driver-pool.ts      # 闲置常驻 Driver 池（checkout/release，避免页面刷新误杀空闲 agy-acp 子进程）
+│   ├── hook-stream-anchor.ts # 滞后 Hook 的流式锚点归位（按 invocation 首块引用 splice 回原位）
+│   ├── universal-model-stats.ts # 模型 ID 归一 / 模型信息解析 / 上下文用量与 token 费用纯计算
+│   └── drivers/            # agy / agy-acp / claude / codex / codebuddy 驱动实现
 ├── dsh/                    # DSH 引擎（详见 docs/dsh-engine.md）：dsh-agent-service / dsh-client / dsh-serialize /
 │                           #   dsh-sessions / dsh-usage（底栏统计纯映射）/ preset-clones（file: 克隆）/ probe-*.mjs /
 │                           #   runtime/{launcher.mjs, goal-rpc.mjs（问卷 answerer + 技能钩子挂 agent scope）, custom-prompt.mjs, cordis.yml, override.patch.yml, runtime-root.mjs}
@@ -242,6 +259,9 @@ web/src/
 ├── download.ts         # 下载（fetch→blob，绕开 Chrome Safe Browsing）
 ├── base-url.ts         # appUrl()：服务端 URL 包应用根前缀（子路径部署必需）
 ├── auth-token.ts       # PI_WEB_TOKEN 口令注入
+├── api-client.ts       # ★ 前端 HTTP 单源：requestJson / apiFetch（URL + 口令 + 失败回执解读）
+├── workspace-file-url.ts # 工作区文件链接：markdown 路径 → 预览 / 下载 URL（保留行号）
+├── file-preview-path.ts # 预览路径归一化匹配键（反斜杠 / 冗余段 / Windows 盘符）
 ├── ui-slots.ts         # ★ 宿主 UI 扩展点引擎：BUILTIN_UI_ITEMS + buildUiSlots（宿主默认→插件贡献→插件 arrange→用户偏好 四层合并）+ splitOverflow/restoreUiItem
 ├── slot-toolbar.tsx    # 各组件 *HostNodes + renderMergedToolbar
 ├── topbar-fit.ts       # ★ 顶栏「放不下的自动进 ⋯」纯函数（fitTopbar）：按实测宽度从尾部丢，宽度 0 的条目不占位也不进菜单，测不到宽度全保留，有单测
@@ -293,6 +313,13 @@ web/src/
 ├── cache-stats.ts      # 缓存统计（底栏）
 ├── chat-width-settings.ts # 聊天列宽设置
 ├── code-lines.ts       # 代码行号辅助
+├── code-highlight.ts   # ★ 文件预览语法高亮：按文件名推断语言 + 异步加载 highlight.js/lib/common + 大文件阈值 + 逐行 ReactNode
+├── session-identity.ts # ★ 左栏会话身份单源（运行中对话 ↔ 历史会话去重）
+├── conversation-order.ts # 左栏会话排序（用户发送置顶 / 历史时间）
+├── quiet-mode.ts       # 安静模式偏好单源（localStorage；fold / zero）
+├── quiet-fold.ts       # 安静模式折叠判定纯函数
+├── settings-sync.ts    # ★ 设置保存 pending overlay + 服务端回执
+├── overlay-stack.ts    # ★ 浮层叠栈（useOverlayZIndex，禁写死 z-index）
 ├── desktop.ts / desktop-updater.ts # 桌面壳前端侧（更新检查/重启）
 ├── model-usage.ts      # 模型用量统计
 ├── panel-sash.ts       # 面板分隔条（拖拽调宽）
@@ -333,7 +360,9 @@ web/src/
 | `scm/`                                                                                    | 源代码管理子模块（从 SCMPanel.tsx 拆出）：ScmDiffPanel / ScmHistoryView / ScmChangesList / ScmCommandPalette / scm-text-parsers                                                                                                                      |
 | `settings/`                                                                               | 设置面板子模块（从 SettingsModal.tsx 拆出）：各 Tab（Models/Tools/Plugins/Presets/QuickReplies/SubagentTemplates/Prompt*/Review-Vision/DshPresets/Layout/Display…）+ SettingsShared                                                                  |
 | `settings-mobile/`                                                                        | 手机端设置主页与窄屏布局（SettingsMobileHome / mobile-ia / use-narrow-layout / settings-mobile.css）                                                                                                                                                 |
-| `FilePreview.tsx`                                                                         | 文件预览弹窗：行号、点选/拖拽/Shift 选区、添加到对话；Markdown 预览可切换原文；可编辑保存                                                                                                                                                            |
+| `FilePreview.tsx`                                                                         | 文件预览弹窗：行号、点选/拖拽/Shift 选区、添加到对话；Markdown 预览可切换原文；可编辑保存；代码文件按需语法高亮                                                                                                                                      |
+| `TurnDiffSummaryCard.tsx` / `TurnReviewDrawer.tsx`                                        | 轮次文件变更摘要卡与懒加载审查抽屉（按轮筛选 / 逐文件 patch / 单文件或整轮回滚）；diff 解析在 `turn-review-diff.ts`                                                                                                                                  |
+| `ToolDiffDrawer.tsx` / `tool-diff-events.ts`                                              | 工具级 diff 抽屉（工具卡右键打开）与 window 事件桥                                                                                                                                                                                                   |
 | `PluginFilePreview.tsx`                                                                   | 插件提供的文件预览器宿主                                                                                                                                                                                                                             |
 | `PresentedFiles.tsx`                                                                      | `present_files` 工具卡片正文：图片/视频/音频内联显示/播放，文本开头摘录 + 「预览」按钮；每行「预览/本地打开/在文件夹中显示/下载/复制路径」；`focus` 条目按偏好自动弹预览窗（三道闸）                                                                 |
 | `scroll-viewport-controller.ts`                                                           | MessageList 单一滚动/视口状态机（纯函数决策器，零 DOM/React 依赖）：SWITCHING / PINNED_BOTTOM / ANCHORED_PREPEND / FREE_SCROLL 四态互斥，`reduceScrollViewport` 消费 CONV_SWITCH / REACHED_BOTTOM / PREPEND_START 等事件                             |

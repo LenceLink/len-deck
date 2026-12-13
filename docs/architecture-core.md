@@ -53,7 +53,7 @@
 
 前端「向上分页」只做到**不渲染**，数据仍是全量到手：实测一份 287 条 / 17MB 的转录序列化后快照 4MB，打开对话要等整份传完 + parse。所以再把窗口挪到服务端：
 
-- **挂载点**：每连接唯一的发送漏斗（`server/index.ts` 的 `send` 外包一层 `MessageWindowTap`）。五个引擎（pi / DSH / claude / codex / durable）都经这条漏斗，引擎侧**零改动**、口径统一；将来新引擎自动继承。
+- **挂载点**：每连接唯一的发送漏斗（`server/index.ts` 的 `send` 外包一层 `MessageWindowTap`）。所有引擎（pi / universal 的 claude、codex、agy、codebuddy 等驱动 / DSH / durable）都经这条漏斗，引擎侧**零改动**、口径统一；将来新引擎自动继承。
 - **裁剪**：`snapshot` 的 `state.messages` 裁成尾部窗口并回填 `historyStart`（窗口首条在全量里的下标）/ `historyTotal`；条数上限 `PI_WEB_HISTORY_WINDOW`（默认 300）+ **字符预算** 150 万字符（截图/tool 输出会把窗口压更短，实测同一份会话 4.00MB → 1.28MB）。`snapshot_delta` 只把新追加的并入缓存并回填两个计数。
 - **翻页**：`load_earlier_messages {count|all}` → 服务端回 `earlier_messages`（新增的更早一段，客户端**前插**）。窗口起点**单调不增**：客户端翻过的页不会被后续全量快照（重连 / `get_state`）推回去。
 - **不碰 `rev`/`baseRev`**：各引擎增量语义不同，改写版本号会破坏它们的自愈链；翻页只是补齐更早内容，与 rev 无关。
@@ -76,6 +76,7 @@
 - 设置状态推送、资源发现与运行时重载分离：`SettingsService.push()` 只读取已保存配置和当前会话内存目录，新建/切换对话不扫描磁盘、不清理配置、不触发 reload；打开设置的 `get_settings` 经 `refreshSettings()` → `refreshResources()` 显式扫描技能并清理失效偏好，只更新目录，不自动应用到运行时。设置修改和 `reloadExtensions()` 才走 `applyRuntime()`，流式期间延后；重载完成后刷新资源目录。外部安装/删除技能在重新打开设置后反映，运行态通过显式重载更新；目录缓存按项目 cwd 隔离。
 - 原子写只允许同目录临时文件替换；重命名失败有限重试后报错，禁止回退截断原文件。设置/草稿保存失败必须反馈，内存与磁盘不得假装同时成功。
 - 历史窗口携带 historyGeneration；历史重写或缓存重建使旧分页请求失效，锚点不存在/错位返回 resyncRequired，客户端请求全量同步。重复全量快照保留字符预算确定的窗口，只有翻页向前扩展。旧 socket 回调必须先验证身份，才可清理共享终端桥。
+- **数据目录只有一个答案（`server/data-dir.ts`）**：解析顺序固定为显式入参 > 进程级 `--data-dir` 覆盖 > `PI_WEB_DATA_DIR` > `~/.pi-web`，结果统一 `resolve()`。其它模块禁止直读 `PI_WEB_DATA_DIR` 或自行拼 `homedir()/.pi-web`——否则 `--data-dir` 只对一部分子系统生效，会话、终端、上传会散落到两个目录。守卫：`tests/unit/data-dir-single-source.test.ts`。
 
 ## 命令、搜索与恢复状态
 
@@ -189,7 +190,9 @@
 
 ## 多对话并发
 
-- **引擎契约单源 `server/engine-service.ts`**：`EngineService`（谁能接客户端）与 `DispatchSession`（一个会话能干什么）、`TerminalManagerLike` 只在这里声明。五个引擎（pi / dsh / claude / codex / durable）都显式 `implements EngineService`，服务模块不得再从 `server/index.ts` 取这些类型（入口是装配代码，被当类型库 import 就是一条「服务 → 入口」的回边）。守卫：`tests/unit/engine-service-single-source.test.ts`。
+- **引擎契约单源 `server/engine-service.ts`**：`EngineService`（谁能接客户端）与 `DispatchSession`（一个会话能干什么）、`TerminalManagerLike` 只在这里声明。pi / universal（含 claude、codex、agy、codebuddy 等驱动）/ dsh / durable 的服务类都显式 `implements EngineService`，服务模块不得再从 `server/index.ts` 取这些类型（入口是装配代码，被当类型库 import 就是一条「服务 → 入口」的回边）。守卫：`tests/unit/engine-service-single-source.test.ts`。
+- **跨端运行态与身份各有一个单源**：`server/domains/running-registry.ts`（`GlobalRunningRegistry`，纯内存）按 `clientId + engine` 保存上次上报的运行中快照，差分出 `started` / `finished` 供各引擎会话索引消费，`listPeerRunning()` 给左栏补其他端的转圈标记；断线只触发重绘、不伪造 `finished`。`server/domains/session-identity.ts` 负责对话 id / 引擎会话 id / 转录路径三种形态的判定与归一化（UUID 不能被 `path.resolve` 拼成假绝对路径），跨端匹配统一走它。
+- **三引擎共用的会话 Host 收在 `server/domains/session-core/`**（Strangler 模式）：快照节流（`snapshot-scheduler-host`）与设置预设（`settings-preset-host`）先下沉，引擎保留同名方法做一行委托；域内不得 import 具体引擎实现，新共性按同一方式迁移。
 - 每客户端 `convs: Map<convId, Conversation>`，**每个对话一个独立 `AgentSessionRuntime`**：`new_chat` 新建 runtime + 新 session 文件（旧对话继续在后台跑，不中断）；`switch_conversation` 只换 `activeId`（不碰其他 runtime）；`runtime`/`session` 访问器指向当前活动对话。**对话按项目归属**：`conv.cwd` 即所属项目，每个项目各自的活动对话互不干扰。
 - **`set_cwd` 不再重建当前对话**——改为切到目标项目自己的对话（该项目最近活动的那个；没有则新建一个并恢复该项目最近的持久会话）。
 - **工作区命令必须串行（#872）**：`cs.cwd`、活动对话、runtime 绑定是同一组可变状态，而改它们的命令（`set_cwd` / `new_chat` / `new_cli_chat` / `switch_session` / `switch_conversation` / `fork_session` / `rollback_session` / `make_dir(setAsCwd)` / 沙盒切换）都是异步重活（stat、恢复最近会话、挂载 runtime、复制沙盒）。ws 消息逐条派发，上一条还在 await，下一条已经在跑 —— 「先切项目再新建对话」抢跑时 `newChat()` 读到的还是旧 cwd，新对话就落进上一个项目（左栏里像「消失」了）。

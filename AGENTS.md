@@ -15,8 +15,8 @@ pi 编码智能体（`@earendil-works/pi-coding-agent` SDK）的 Web 聊天界�
 | 功能 | 事实源文件（★=唯一单源） | 文档 |
 | --- | --- | --- |
 | **文档总索引**（主题 / 权重 / 按场景阅读路线） | — | [`docs/README.md`](docs/README.md) |
-| 快照驱动 / 协议单源 / 多对话并发 | `server/protocol.ts`★ · `server/engine-service.ts`★（引擎契约：EngineService / DispatchSession） · `server/agent-service.ts` · `web/src/app-globals.ts` · `web/src/types.ts`（shim） | [`architecture-core.md`](docs/architecture-core.md) |
-| 侧栏会话排序 / 用户发送置顶 / 对话↔历史行归属与身份 | `web/src/conversation-order.ts`★ · `server/conversation-rows.ts`★ · `web/src/session-identity.ts`★ · `web/src/components/LeftPanel.tsx` · `web/src/use-chat.ts` | [`architecture-ui.md`](docs/architecture-ui.md#侧栏历史会话加载) |
+| 快照驱动 / 协议单源 / 多对话并发 | `server/protocol.ts`★ · `server/engine-service.ts`★（引擎契约） · `server/agent-service.ts` · `web/src/app-globals.ts` · `web/src/types.ts`（shim） | [`architecture-core.md`](docs/architecture-core.md) |
+| 侧栏会话排序 / 发送置顶 / 对话↔历史行归属与身份 | `web/src/conversation-order.ts`★ · `server/conversation-rows.ts`★ · `web/src/session-identity.ts`★ · `web/src/components/LeftPanel.tsx` · `web/src/use-chat.ts` | [`architecture-ui.md`](docs/architecture-ui.md#侧栏历史会话加载) |
 | 安全边界（loopback/Origin/Cookie/appUrl/口令落盘与限速） | `server/index.ts` · `server/auth-cookie.ts` · `server/server-config.ts` · `server/auth-throttle.ts`★ | [`architecture-core.md`](docs/architecture-core.md) · [`agent-rules.md`](docs/agent-rules.md#一通信协议与数据安全) |
 | 内核与客户端（单实例 / 权威链 / 系统服务） | `desktop/kernel-authority.ts`★ · `desktop/kernel-mode.ts`★ · `server/kernel-identity.ts`★ · `shared/instance-lock.ts` | [`architecture-kernel.md`](docs/architecture-kernel.md) |
 | 单源判定（路径/回包/投影/错误） | `server/path-boundary.ts`★ · `server/ws-refusal.ts`★ · `server/session-projection.ts`★ · `server/model-error.ts`★ | [`agent-rules.md`](docs/agent-rules.md#四架构与运行态约束) |
@@ -29,7 +29,7 @@ pi 编码智能体（`@earendil-works/pi-coding-agent` SDK）的 Web 聊天界�
 | **存储完整性 / 版本化文档单源** | `server/versioned-doc.ts`★ | [`agent-rules.md`](docs/agent-rules.md#四架构与运行态约束) |
 | **会话退役 / 唯一喂轮出口** | `server/session-turns.ts`★ · `server/patch-extension-runner.ts`★ · `server/extension-guards.ts`★ · `server/agent-service.ts`（按会话去重计数） | [`architecture-core.md`](docs/architecture-core.md#会话退役与扩展运行态958) |
 | **压缩期入站投递** | `server/conversation-delivery.ts`★ · `server/agent-service.ts` | [`architecture-runtime.md`](docs/architecture-runtime.md#压缩期的入站投递一个门一个队列一个排空点issues929) |
-| 工具审批门禁与规则库 | `server/tool-approval.ts` | [`architecture-runtime.md`](docs/architecture-runtime.md#审批队列与共享展示) |
+| 工具审批 / 轮次变更 | `server/tool-approval.ts` · `server/domains/turn-diff.ts`★ | [`architecture-runtime.md`](docs/architecture-runtime.md#审批队列与共享展示) · [`architecture-ui.md`](docs/architecture-ui.md#轮次文件变更审查turn-diff) |
 | 桌面应用内更新（状态机 / 失败分类 / 发布说明） | `desktop/updater.ts`★ · `desktop/main.ts` · `desktop/preload.cts` · `web/src/desktop-updater.ts` · `web/src/components/DesktopUpdatePanel.tsx` | [`architecture-desktop-update.md`](docs/architecture-desktop-update.md) |
 | 桌面更新演进（壳/运行时双层 · 自有密钥 · 回滚） | 设计稿（P0 未落地），现有落点 `desktop/updater.ts` · `desktop/main.ts` | [`architecture-desktop-runtime.md`](docs/architecture-desktop-runtime.md) |
 | Windows 系统集成（默认浏览器 / 文件关联 / 双击打开） | `desktop/system-integration.ts`★ · `desktop/main.ts`（argv/单实例分发） · `desktop/preload.cts` · `web/src/components/DesktopAppSettings.tsx` · `plugins/office/index.mjs`（工作区外/远程文档） | [`architecture-system-integration.md`](docs/architecture-system-integration.md) |

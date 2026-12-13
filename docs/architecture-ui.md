@@ -13,6 +13,7 @@
 - [工作树入口](#工作树入口)
 - [对话协作工具兼容](#对话协作工具兼容)
 - [消息操作](#消息操作)
+- [轮次文件变更审查（turn diff）](#轮次文件变更审查turn-diff)
 - [安静模式（issue #956）](#安静模式issue-956)
 - [HTTP 请求（`web/src/api-client.ts` 单源）](#http-请求websrcapi-clientts-单源)
 - [随手问独立小窗](#随手问独立小窗)
@@ -108,6 +109,17 @@ Git 工作树通过顶栏 `host:worktrees` 项目入口显示数量与未提交�
 消息操作栏的提示应悬浮即显，使用简短动作名。复制主键复制 Markdown，下拉选择其他格式。重新提问通过 `edit_message` 在当前会话移除原问题及后续内容，原样重发问题和附件；编辑后重问先打开编辑框，提交时执行同一路径。分叉通过 `fork_session { position: "at" }` 保留所选消息及之前的上下文，建立新对话且不自动发送。回退按钮打开当前问题（助手消息则定位到对应用户问题）的编辑框，提交后在当前会话重问；取消编辑不改变历史。消息回退编辑与可选工作区文件还原是独立操作。
 
 pi 的 `schedule` 创建任务时单独持久化创建来源（稳定 SDK 会话文件 + tool call ID），不随投递目标重绑变化。`edit_message` 只撤销当前分支被舍弃后缀中创建、尚未启动的任务（包括周期和画布任务）；先原子写入调度存储，再同步提交重问分支标记。调度写失败保留原历史并停止重问；分支提交失败恢复原 leaf 和任务，恢复也失败则明确报错。开始执行前持久化 `startedAt`，只用于阻止重问撤销已尝试的外部操作，不提供跨进程恰好一次语义。普通分叉、旁支、其他会话、已启动任务和无来源旧任务均保留；未接入内置 schedule 的引擎及直接 checkpoint rollback 不在此清理路径。
+
+## 轮次文件变更审查（turn diff）
+
+**事实源**：采集与回滚 `server/domains/turn-diff.ts`，持久化 `server/domains/turn-diff-store.ts`，摘要卡 `web/src/components/TurnDiffSummaryCard.tsx`，审查抽屉 `TurnReviewDrawer.tsx`（按需 chunk），diff 解析 `turn-review-diff.ts`。pi / universal / dsh 三套引擎共用。
+
+- **轮前快照**：轮次开始前 `startTurnDiffCapture()` 异步捕获工作区基线。Git 仓库用临时 index `write-tree` 得到幽灵树哈希（不碰用户分支、HEAD 与暂存区）；非 Git 目录把文件备份到 `<dataDir>/turn-backups/<convId>/<turnId>/`。编辑类工具在真正落盘前再同步捕获被改文件的旧内容（纯内存 / stat，不写盘），命令类工具只标脏、等轮末对比。
+- **轮中实时汇总**：每次工具结束后 `scheduleLiveTurnDiff()` 串行采样，并行工具合并为一次最新采样（`liveInFlight` / `liveDirty`），只更新内存快照、不清理备份；轮次结束 `finalizeTurnDiff()` 做最终对比，无改动返回 `null`，不产生空卡片。
+- **Git 与非 Git 的边界**：`.gitignore` 忽略但未跟踪的文件同样纳入变更（轮前备份兜底）；外部 CLI 先落盘、工具事件后到的场景保留 `lateCaptured` 条目，避免漏报。单文件补丁上限 120,000 字符、每轮最多 60 个文件，超出标记 `truncated`。
+- **协议**：快照 `UiState.turnDiffs?: UiTurnDiff[]`。每轮含 `turnId` / `userMessageId` / `anchorUserMessageId`（中途插话时更新到最新用户消息，统计卡跟随本轮末尾）/ `createdAt` / `gitRoot?` / `preTreeHash?` / `files[]`；文件项含 `path`、`displayPath`、`status`（modified / added / deleted）、`additions` / `deletions`、`patch`、`truncated?`、`isGit?`、`existedBefore?`、`backupPath?`、`reverted?`。回滚发 `revert_turn_files { turnId, paths?, conversationId? }`（`paths` 省略 = 整轮），经 `workspace-queue` 串行执行，按轮前树 / 备份只恢复工作树内容，不覆盖用户已 `git add` 的暂存区改动。
+- **持久化**：按会话键落到 `<dataDir>/turn-diffs/<sha1(sessionKey).slice(0,20)>.json`，只保留最近 40 轮；写入走 `serialized-json-writer` 串行队列（可重建缓存，失败不影响主对话），测试 / 关停用 `flushTurnDiffs()` 等待落盘。
+- **交互**：消息流内嵌可折叠摘要卡（前 6 个文件 + 总数、增删行、整轮撤回确认），点击经 window 事件打开懒加载审查抽屉；抽屉支持按轮次筛选、逐文件展开 patch、按需拉取文件内容补齐省略行、单文件 / 整轮回滚，流式期间禁用撤回。回归：`tests/unit/turn-diff.test.ts`、`tests/unit/turn-diff-utils.test.ts`。
 
 ## 安静模式（issue #956）
 

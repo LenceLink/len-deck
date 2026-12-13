@@ -390,4 +390,6 @@ totalExcluded?: number;
 
 异步遍历与文件读取全程检查取消与服务关闭，目录句柄在每个出口都关闭。每个走过的路径仍做既有工程边界、敏感名、符号链接/junction 与身份校验；这些校验不提供针对敌对本地账号并发操作文件系统的操作系统级隔离。
 
+接收暂存使用增量 chunk journal（D-01/D-02）：每个分片追加一行到 `chunks.journal`，不再每片全量重写 `state.json`；全量状态落盘后压实并删除 journal。恢复时先读 `state.json`，再逐行回放 journal 合并（尾部断电半行忽略）。传输进度写盘同样节流：内存立即可见，每 2 秒 / 64 片或状态跃迁才重写 `transfers.json`，避免每 32KB 分片都 fsync。回归：`tests/unit/wave3-transfer-journal.test.ts`。
+
 回归覆盖：`tests/unit/device-center-file-sync.test.ts`（确定性 Unicode 路径、排除与有界摘要、显式拒绝、Windows junction/POSIX 符号链接拒绝、重复/重叠处理、扫描/文件/字节预算与异步取消）。

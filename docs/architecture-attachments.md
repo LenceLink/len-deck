@@ -115,6 +115,13 @@
 - **HTML 渲染走目录映射的 HTTP**：`/api/preview/<工作区相对路径>`（机器浏览的绝对路径加 `__abs__/` 前缀，各段 URI 编码），iframe 文档 URL 自带文件所在目录，页面里的相对引用（`<link href="../web/src/styles.css">`、`./app.js`、图片…）按浏览器正常语义解析加载，无需改写 HTML；HTML 文档带沙箱 CSP（`sandbox`，`?allowJs=1` 时 `sandbox allow-scripts`，永不加 `allow-same-origin`），其余子资源按真实 content-type 直送；预览弹窗**始终**以 `allowJs=1` 请求并在 iframe 上给 `allow-scripts`（脚本直接运行，没有开关），顶栏统一工具栏的 `host:fp-external` 提供“在新标签页打开”；`..` 越界由 `workspacePath()` 拒绝（路由层归一化兜底则落进 SPA 404，不会泄露文件）。
 - 行号语义：**尾随换行不产生空行**（`countLines` 已修正），前后端 split 逻辑必须一致。
 
+### 代码语法高亮（文件预览）
+
+- 文本预览按文件名推断语言后**按需异步加载** `highlight.js/lib/common`（`web/src/code-highlight.ts` 的 `loadHighlighter()` 复用同一个 pending Promise）；未命中语言、二进制或空文本不加载，高亮包因此不进首屏。
+- 大文件直接跳过：文本 > 250,000 字符、行数 > 4,000，或存在单行 > 8,000 字符（压缩代码）时 `canHighlightText()` 返回 false，避免同步词法分析卡住主线程。
+- 整段文本高亮一次，再按行拆成 `ReactNode[][]`（`splitCodeLines`）；**行数必须与预览行数严格一致**，否则回退纯文本，保证行号与内容不错位。
+- 渲染层给 `span.fp-code-text` 追加 `hljs` 类；`styles.css` 覆盖 `github-dark.css` 自带的 `.hljs` 背景与内边距，行选中高亮不被遮挡。同一模块还给工具 diff 抽屉提供 `useCodeHighlighter` / `highlightDiffHunkLines` / `renderHighlightedDiffLine`。回归：`tests/unit/code-highlight.test.ts`。
+
 ### 文件管理右键：压缩、解压与文件夹上传
 
 - `contextmenu.file` 新增压缩、解压、上传文件夹、压缩并下载；复用统一菜单，在 `FileTransferDialog` 确认并显示错误/上传进度。

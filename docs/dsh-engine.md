@@ -248,7 +248,7 @@ E:/pi-web-ui/server/dsh/
 
 ### 3.2 引擎分发 + 前端徽标
 
-- `server/index.ts`：`ENGINE = PI_WEB_ENGINE === "dsh" ? "dsh" : "pi"`；`new DshAgentService(CWD, stateFile, DATA_DIR, getAgentDir())` vs `new AgentService(...)`。契约（`DispatchSession` / `EngineService` / `TerminalManagerLike`）住在 `server/engine-service.ts`，五个引擎都 `implements EngineService`，pi/dsh 两引擎结构兼容。**agentDir 贯通**：auth.json 读写与 DshRuntime 的 key 读取都尊重 PI_CODING_AGENT_DIR（smoke 测试的临时 agent 目录才能隔离）。
+- `server/index.ts`：`ENGINE = PI_WEB_ENGINE === "dsh" ? "dsh" : "pi"`；`new DshAgentService(CWD, stateFile, DATA_DIR, getAgentDir())` vs `new AgentService(...)`。契约（`DispatchSession` / `EngineService` / `TerminalManagerLike`）住在 `server/engine-service.ts`，pi / universal / dsh / durable 的服务类都 `implements EngineService`，pi/dsh 两引擎结构兼容。**agentDir 贯通**：auth.json 读写与 DshRuntime 的 key 读取都尊重 PI_CODING_AGENT_DIR（smoke 测试的临时 agent 目录才能隔离）。
 - `/api/health` 返回 `engine` 字段；`ready` 消息带 `engine`。
 - `server/control-socket.ts`：startControlServer 的 service 类型放宽为 `ControlService`（Pick serviceStatus/quiesce/unquiesce）。
 - `server/protocol.ts`：ready 加 `engine?: string`；`dsh_patches_list`/`dsh_patches_rescan`（客户端）+ `dsh_patches`（服务端）协议消息；types.ts shim 自动同步（check:protocol ✓）。
