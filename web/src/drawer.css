@@ -41,10 +41,11 @@
 		height: 32px;
 	}
 
-	/* 折叠时只收起输出区（和命令栏），保留 tab 条：一眼能看到谁还在跑，也还能再展开 */
+	/* 折叠时只收起输出区（和命令栏），保留 tab 条：一眼能看到谁还在跑，也还能再展开；
+	 * 仅多标签（存在 .bd-head）时才整块隐藏 .bd-panes，单标签时 .td-head 位于 .bd-panes 内不可隐藏 */
 	.term-drawer.collapsed .term-cmd-rail,
 	.term-drawer.collapsed .term-body,
-	.term-drawer.collapsed .bd-panes {
+	.term-drawer.collapsed .bd-head + .bd-panes {
 		display: none;
 	}
 
