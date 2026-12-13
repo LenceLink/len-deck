@@ -37,8 +37,8 @@ asarUnpack:
 npmRebuild: false
 publish:
   provider: github
-  owner: xing-shuyin
-  repo: pi-web-ui
+  owner: LenceLink
+  repo: len-deck
 win:
   # 只留 nsis + dir：CI 的 windows job 直接跑 `--win`（.github/workflows/desktop-release.yml），
   # 把 msi 加进来会让 CI 多打一个包、却不被 upload / attach 名单收（白等几分钟）。

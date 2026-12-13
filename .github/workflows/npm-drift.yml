@@ -5,9 +5,8 @@ name: npm drift
 # 唯独 npm 落后时全绿，没人发现，用户 `npm i -g pi-web-ui` 拿到的是几周前的包。
 # 这里每天核一次 registry 版本，漂移就当失败暴露出来（红叉 + GitHub 通知），
 # 人工发完包后自然转绿。
+# 暂不启用每日定时校验（避免尚未发布 npm 前产生日常红叉邮件），保留手动触发。
 on:
-  schedule:
-    - cron: "17 3 * * *"
   workflow_dispatch:
 
 permissions:

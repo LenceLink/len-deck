@@ -29,7 +29,7 @@ app.whenReady().then(async () => {
   updater.autoInstallOnAppQuit = false;
   updater.disableDifferentialDownload = true;
   const config = path.join(${JSON.stringify(directory)}, 'app-update.yml');
-  fs.writeFileSync(config, 'provider: github\\nowner: xing-shuyin\\nrepo: pi-web-ui\\nupdaterCacheDirName: pi-desktop-update-probe\\n');
+  fs.writeFileSync(config, 'provider: github\\nowner: LenceLink\\nrepo: len-deck\\nupdaterCacheDirName: pi-desktop-update-probe\\n');
   updater.updateConfigPath = config;
   updater.app = new Proxy(updater.app, { get(target, key) {
     if (key === 'baseCachePath') return ${JSON.stringify(directory)};

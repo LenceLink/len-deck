@@ -136,7 +136,7 @@ async function main() {
 	// 否则会把 devDependencies（electron / vite …）一起打进运行时，白白多几百 MB。
 	const fromDir = resolve(repoRoot, args.from ?? ".");
 	const baseUrl = (
-		args.baseUrl ?? `https://github.com/xing-shuyin/pi-web-ui/releases/download/runtime-${version}`
+		args.baseUrl ?? `https://github.com/LenceLink/len-deck/releases/download/runtime-${version}`
 	).replace(/\/+$/, "");
 
 	for (const item of args.include) {

@@ -4,8 +4,8 @@
 	"description": "Just open your browser to get all your work done — browser cockpit for AI coding agents (chat, code, files, terminal, Git in one tab)",
 	"license": "MIT",
 	"author": {
-		"name": "xingshuyin",
-		"email": "xingshuyin@users.noreply.github.com"
+		"name": "LenceLink",
+		"url": "https://github.com/LenceLink"
 	},
 	"type": "module",
 	"publishConfig": {
@@ -57,13 +57,13 @@
 	],
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/xing-shuyin/pi-web-ui.git"
+		"url": "git+https://github.com/LenceLink/len-deck.git"
 	},
 	"pi": {
 		"extensions": [
 			"./extensions"
 		],
-		"image": "https://raw.githubusercontent.com/xing-shuyin/pi-web-ui/main/assets/chat-prompts.jpeg"
+		"image": "https://raw.githubusercontent.com/LenceLink/len-deck/main/assets/chat-prompts.jpeg"
 	},
 	"engines": {
 		"node": ">=22.19.0"
