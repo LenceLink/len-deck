@@ -1,6 +1,7 @@
 import { startTurnTiming, finishTurnTiming } from "../turn-timing.js";
 import { isUniversalMessagesLastTurnCompleted } from "../domains/restart-resume.js";
 import { capEntries, isDefaultTitle, MAX_MARKER_ORIGINS, SNAPSHOT_INTERVAL_MS } from "../domains/session-common.js";
+import { SettingsPresetHost, SnapshotSchedulerHost } from "../domains/session-core/index.js";
 import { getQuickAskAcpDriver } from "./drivers/agy-acp.js";
 import { buildIdleDriverPoolKey, checkoutIdleDriver, parkIdleDriver } from "./driver-pool.js";
 import { getEngineKeepCount } from "../domains/engine-idle-timeout.js";
@@ -17,7 +18,6 @@ import {
 	type TurnDiffCaptureState,
 } from "../domains/turn-diff.js";
 import { upsertTurnDiff } from "../domains/turn-diff-store.js";
-import { buildPresetFromSettings } from "../preset-fields.js";
 import { normalizeQuickAskSettings } from "../quick-ask-settings.js";
 import { normalizeBotDraftSettings } from "../bot-draft-settings.js";
 import { resolveQuickAskConversation, runQuickAskStatelessPrompt } from "../domains/quick-ask.js";
@@ -236,7 +236,6 @@ import {
 	importPresetFromUrlVia,
 	pushPresetCatalogVia,
 	sharePresetVia,
-	sanitizePresetSettings,
 	type PresetSharePort,
 } from "../preset-share.js";
 
@@ -397,7 +396,20 @@ export class UniversalSession implements DispatchSession {
 	private streamingThinking = "";
 	private streamingText = "";
 	private deltaSeq = 0;
-	private snapshotTimer: NodeJS.Timeout | null = null;
+	private snapshotSchedulerCache: SnapshotSchedulerHost | null = null;
+	/**
+	 * 快照节流调度器（ARCH-02 域 Host）：替代原先手写的 snapshotTimer 管理。
+	 * universal 原本就在 flush 入口判 disposed，因此保持 `checkDisposedOnFlush: true`。
+	 * 用 getter 惰性创建：测试假体（`Object.create(原型)`）不跑构造器，字段初始化不会执行。
+	 */
+	private get snapshotScheduler(): SnapshotSchedulerHost {
+		return (this.snapshotSchedulerCache ??= new SnapshotSchedulerHost({
+			emitNow: (forceFull) => this.emitSnapshotNow(forceFull),
+			isDisposed: () => this.disposed,
+			getIntervalMs: () => SNAPSHOT_INTERVAL_MS,
+			checkDisposedOnFlush: true,
+		}));
+	}
 	/** agy 后台任务轮询器（每会话唯一，2.5s；禁止每次 run_command 各起一个） */
 	private agyBgPollTimer: NodeJS.Timeout | null = null;
 	private agyBgPollTicks = 0;
@@ -1237,15 +1249,15 @@ export class UniversalSession implements DispatchSession {
 	}
 
 	private clearSnapshotTimer(): void {
-		if (this.snapshotTimer) {
-			clearTimeout(this.snapshotTimer);
-			this.snapshotTimer = null;
-		}
+		this.snapshotScheduler.cancel();
 	}
 
 	flushSnapshot(forceFull = false): void {
-		if (this.disposed) return;
-		this.clearSnapshotTimer();
+		this.snapshotScheduler.flush(forceFull);
+	}
+
+	/** 真正产出一次快照（销毁拦截与定时器撤销由 SnapshotSchedulerHost 负责）。 */
+	private emitSnapshotNow(forceFull = false): void {
 		const baseRev = this.emittedRev;
 		const rev = ++this.rev;
 		this.version++;
@@ -1442,11 +1454,7 @@ export class UniversalSession implements DispatchSession {
 	}
 
 	private scheduleThrottledSnapshot(): void {
-		if (this.snapshotTimer) return;
-		this.snapshotTimer = setTimeout(() => {
-			this.snapshotTimer = null;
-			this.flushSnapshot();
-		}, SNAPSHOT_INTERVAL_MS);
+		this.snapshotScheduler.schedule();
 	}
 
 	activeConversationId(): string {
@@ -7438,43 +7446,35 @@ export class UniversalSession implements DispatchSession {
 		return Promise.resolve();
 	}
 
+	private presetHostCache: SettingsPresetHost | null = null;
+	/**
+	 * 预设读写全走 session-core 的 SettingsPresetHost（ARCH-02 域 Host），这里只保留 stateStore 可选性。
+	 * 用 getter 惰性创建：测试假体（`Object.create(原型)`）不跑构造器，字段初始化不会执行。
+	 */
+	private get presetHost(): SettingsPresetHost {
+		return (this.presetHostCache ??= new SettingsPresetHost({
+			getSettings: () => this.stateStore?.getSettings(this.clientId) ?? {},
+			saveSettings: (patch) => this.stateStore?.saveSettings(this.clientId, patch),
+			getPresets: () => this.stateStore?.getPresets(this.clientId) ?? [],
+			savePresets: (presets) => this.stateStore?.savePresets(this.clientId, presets),
+			pushSettings: () => this.pushSettings(),
+			emitNotice: (level, text, textEn) => this.emitNotice(level, text, textEn),
+		}));
+	}
+
 	async savePreset(name: string, groups?: readonly string[]): Promise<void> {
 		if (!this.stateStore) return;
-		const n = name.trim();
-		if (!n) {
-			this.emitNotice("error", "预设名称不能为空", "Preset name cannot be empty");
-			return;
-		}
-		const s = this.stateStore.getSettings(this.clientId);
-		const currentPresets = this.stateStore.getPresets(this.clientId);
-		const filtered = currentPresets.filter((p) => p.name !== n);
-		filtered.push(buildPresetFromSettings(n, s, groups));
-		this.stateStore.savePresets(this.clientId, filtered);
-		this.pushSettings();
-		this.emitNotice("info", `已保存设置预设「${n}」`, `Settings preset "${n}" saved`);
+		await this.presetHost.savePreset(name, groups);
 	}
 
 	async applyPreset(name: string): Promise<void> {
 		if (!this.stateStore) return;
-		const currentPresets = this.stateStore.getPresets(this.clientId);
-		const found = currentPresets.find((p) => p.name === name);
-		if (!found) {
-			this.emitNotice("error", `未找到名为「${name}」的设置预设`, `Settings preset "${name}" not found`);
-			return;
-		}
-		const { settings } = sanitizePresetSettings(found);
-		this.stateStore.saveSettings(this.clientId, settings);
-		this.pushSettings();
-		this.emitNotice("info", `已应用设置预设「${name}」`, `Settings preset "${name}" applied`);
+		await this.presetHost.applyPreset(name);
 	}
 
 	async deletePreset(name: string): Promise<void> {
 		if (!this.stateStore) return;
-		const currentPresets = this.stateStore.getPresets(this.clientId);
-		const filtered = currentPresets.filter((p) => p.name !== name);
-		this.stateStore.savePresets(this.clientId, filtered);
-		this.pushSettings();
-		this.emitNotice("info", `已删除设置预设「${name}」`, `Settings preset "${name}" deleted`);
+		await this.presetHost.deletePreset(name);
 	}
 
 	async scmGenCommitMessage(reqId: number): Promise<void> {

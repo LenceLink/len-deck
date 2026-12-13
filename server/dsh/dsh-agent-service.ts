@@ -3,11 +3,11 @@ import { sleep } from "../async-utils.js";
 import { DEFAULT_DSH_CAPABILITIES } from "../engine-capabilities.js";
 import { conversationRowKind } from "../conversation-rows.js";
 import type { AgentEngineCapabilities, EngineId } from "../protocol.js";
-import { buildPresetFromSettings } from "../preset-fields.js";
 import { mergeQuickAskSettings, normalizeQuickAskSettings, type QuickAskSettings } from "../quick-ask-settings.js";
 import { normalizeBotDraftSettings } from "../bot-draft-settings.js";
 import { resolveQuickAskConversation } from "../domains/quick-ask.js";
 import { isDefaultTitle, SNAPSHOT_INTERVAL_MS } from "../domains/session-common.js";
+import { SettingsPresetHost, SnapshotSchedulerHost } from "../domains/session-core/index.js";
 import {
 	dshSessionRoot,
 	resumeDshSdkSession,
@@ -161,7 +161,6 @@ import {
 	packageVersion,
 	pushPresetCatalogVia,
 	sharePresetVia,
-	sanitizePresetSettings,
 	type PresetSharePort,
 } from "../preset-share.js";
 import { getAppVersion } from "../pkg-info.js";
@@ -361,7 +360,20 @@ export class DshClientSession implements DispatchSession {
 	private sinks = new Set<(msg: ServerMessage) => void>();
 	private pendingNotices: ServerMessage[] = [];
 	private readonly sessionDrafts = new SessionDraftCache();
-	private snapshotTimer: ReturnType<typeof setTimeout> | null = null;
+	private snapshotSchedulerCache: SnapshotSchedulerHost | null = null;
+	/**
+	 * 快照节流调度器（ARCH-02 域 Host）：替代原先手写的 snapshotTimer 管理。
+	 * dsh 原本就在 flush 与定时器回调两处判 disposed，因此保持 `checkDisposedOnFlush: true`。
+	 * 用 getter 惰性创建：测试假体（`Object.create(原型)`）不跑构造器，字段初始化不会执行。
+	 */
+	private get snapshotScheduler(): SnapshotSchedulerHost {
+		return (this.snapshotSchedulerCache ??= new SnapshotSchedulerHost({
+			emitNow: (forceFull) => this.emitSnapshotNow(forceFull),
+			isDisposed: () => this.disposed,
+			getIntervalMs: () => SNAPSHOT_INTERVAL_MS,
+			checkDisposedOnFlush: true,
+		}));
+	}
 	private snapRev = 0;
 	private version = 0;
 	private emittedMessages: UiMessage[] | null = null;
@@ -1549,20 +1561,11 @@ export class DshClientSession implements DispatchSession {
 	}
 
 	flushSnapshot(forceFull = false): void {
-		if (this.disposed) return;
-		if (this.snapshotTimer) {
-			clearTimeout(this.snapshotTimer);
-			this.snapshotTimer = null;
-		}
-		this.emitSnapshotNow(forceFull);
+		this.snapshotScheduler.flush(forceFull);
 	}
 
 	private scheduleSnapshot(): void {
-		if (this.snapshotTimer || this.disposed) return;
-		this.snapshotTimer = setTimeout(() => {
-			this.snapshotTimer = null;
-			if (!this.disposed) this.emitSnapshotNow();
-		}, SNAPSHOT_INTERVAL_MS);
+		this.snapshotScheduler.schedule();
 	}
 
 	private emitSnapshotNow(forceFull = false): void {
@@ -4452,61 +4455,40 @@ export class DshClientSession implements DispatchSession {
 		this.flushSnapshot();
 	}
 
+	private presetHostCache: SettingsPresetHost | null = null;
+	/**
+	 * 预设读写全走 session-core 的 SettingsPresetHost（ARCH-02 域 Host）。
+	 * `getSettings` 合并「持久化设置 + 内存设置」，避免丢失 DSH 之外的设置字段；
+	 * `onApplied` 同步内存并重启 persona，`afterPush` 补一次快照。
+	 * 用 getter 惰性创建：测试假体（`Object.create(原型)`）不跑构造器，字段初始化不会执行。
+	 */
+	private get presetHost(): SettingsPresetHost {
+		return (this.presetHostCache ??= new SettingsPresetHost({
+			getSettings: () => ({ ...this.stateStore.getSettings(this.clientId), ...this.settings }),
+			saveSettings: (patch) => this.stateStore.saveSettings(this.clientId, patch),
+			getPresets: () => this.stateStore.getPresets(this.clientId),
+			savePresets: (presets) => this.stateStore.savePresets(this.clientId, presets),
+			pushSettings: () => this.pushSettings(),
+			emitNotice: (level, text, textEn) => this.emitNotice(level, text, textEn),
+			onApplied: async (patch) => {
+				Object.assign(this.settings, patch);
+				await this.applyPersona();
+			},
+			afterPush: () => this.flushSnapshot(),
+			notices: "minimal",
+		}));
+	}
+
 	async savePreset(name: string, groups?: readonly string[]): Promise<void> {
-		const n = name.trim();
-		if (!n) {
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: "预设名称不能为空",
-				textEn: "Preset name cannot be empty",
-			});
-			return;
-		}
-		const presets = this.stateStore.getPresets(this.clientId);
-		const existing = presets.find((p) => p.name === n);
-		// 从持久化设置与当前内存设置合并构建完整预设，避免丢失 DSH 之外的设置字段
-		const persisted = this.stateStore.getSettings(this.clientId);
-		const preset = buildPresetFromSettings<(typeof presets)[number]>(n, { ...persisted, ...this.settings }, groups);
-		this.stateStore.savePresets(
-			this.clientId,
-			existing ? presets.map((p) => (p.name === n ? preset : p)) : [...presets, preset],
-		);
-		this.emit({
-			type: "notice",
-			level: "info",
-			text: `预设「${n}」已保存`,
-			textEn: `Preset "${n}" saved`,
-		});
-		this.pushSettings();
+		await this.presetHost.savePreset(name, groups);
 	}
 
 	async applyPreset(name: string): Promise<void> {
-		const preset = this.stateStore.getPresets(this.clientId).find((p) => p.name === name);
-		if (!preset) {
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: `预设「${name}」不存在`,
-				textEn: `Preset "${name}" does not exist`,
-			});
-			return;
-		}
-		const { settings } = sanitizePresetSettings(preset);
-		this.stateStore.saveSettings(this.clientId, settings);
-		Object.assign(this.settings, settings);
-		await this.applyPersona();
-		this.pushSettings();
-		this.flushSnapshot();
+		await this.presetHost.applyPreset(name);
 	}
 
 	async deletePreset(name: string): Promise<void> {
-		const presets = this.stateStore.getPresets(this.clientId);
-		this.stateStore.savePresets(
-			this.clientId,
-			presets.filter((p) => p.name !== name),
-		);
-		this.pushSettings();
+		await this.presetHost.deletePreset(name);
 	}
 
 	private sharePort(): PresetSharePort {
@@ -5723,7 +5705,7 @@ export class DshClientSession implements DispatchSession {
 		if (this.disposed) return;
 		this.disposed = true;
 		this.cancelBridgedTools();
-		if (this.snapshotTimer) clearTimeout(this.snapshotTimer);
+		this.snapshotScheduler.dispose();
 		if (this.sessionsTimer) clearTimeout(this.sessionsTimer);
 		if (this.reclaimTimer) {
 			clearInterval(this.reclaimTimer);

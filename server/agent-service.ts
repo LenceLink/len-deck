@@ -78,6 +78,7 @@ import {
 	MAX_TURN_DIFF_CACHE,
 	SNAPSHOT_INTERVAL_MS,
 } from "./domains/session-common.js";
+import { SnapshotSchedulerHost } from "./domains/session-core/index.js";
 import type {
 	ElsewhereClientRow,
 	PreviewIdSeed,
@@ -4115,7 +4116,20 @@ export class ClientSession implements DispatchSession {
 
 	private sinks = new Set<(msg: ServerMessage) => void>();
 	private pendingNotices: ServerMessage[] = [];
-	private snapshotTimer: ReturnType<typeof setTimeout> | null = null;
+	private snapshotSchedulerCache: SnapshotSchedulerHost | null = null;
+	/**
+	 * 快照节流调度器（ARCH-02 域 Host）：替代原先手写的 snapshotTimer 管理。
+	 * 动态间隔沿用既有规则——最近一次 delta 落在 DELTA_ACTIVE_WINDOW_MS 内就用流式间隔，否则用常规间隔。
+	 * 用 getter 惰性创建：测试假体（`Object.create(原型)`）不跑构造器，字段初始化不会执行。
+	 */
+	private get snapshotScheduler(): SnapshotSchedulerHost {
+		return (this.snapshotSchedulerCache ??= new SnapshotSchedulerHost({
+			emitNow: (forceFull) => this.emitSnapshotNow(forceFull),
+			isDisposed: () => this.disposed,
+			getIntervalMs: () =>
+				Date.now() - this.lastDeltaAt < DELTA_ACTIVE_WINDOW_MS ? STREAMING_SNAPSHOT_INTERVAL_MS : SNAPSHOT_INTERVAL_MS,
+		}));
+	}
 	private lastDeltaAt = 0;
 	private sessionStatsCache: {
 		at: number;
@@ -9434,11 +9448,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	flushSnapshot(forceFull = false): void {
-		if (this.snapshotTimer) {
-			clearTimeout(this.snapshotTimer);
-			this.snapshotTimer = null;
-		}
-		this.emitSnapshotNow(forceFull);
+		this.snapshotScheduler.flush(forceFull);
 	}
 
 	private sessionStats(session = this.session): ReturnType<AgentSession["getSessionStats"]> {
@@ -9451,13 +9461,7 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private scheduleSnapshot(): void {
-		if (this.snapshotTimer || this.disposed) return;
-		const interval =
-			Date.now() - this.lastDeltaAt < DELTA_ACTIVE_WINDOW_MS ? STREAMING_SNAPSHOT_INTERVAL_MS : SNAPSHOT_INTERVAL_MS;
-		this.snapshotTimer = setTimeout(() => {
-			this.snapshotTimer = null;
-			this.emitSnapshotNow();
-		}, interval);
+		this.snapshotScheduler.schedule();
 	}
 
 	private readonly slash = new SlashCommandsService({
@@ -17985,10 +17989,7 @@ export class ClientSession implements DispatchSession {
 		this.modelAdmin.dispose();
 		for (const conv of this.convs.values()) conv.terminals.killAll({ shutdown: true });
 		this.userTerminals?.killAll({ shutdown: true });
-		if (this.snapshotTimer) {
-			clearTimeout(this.snapshotTimer);
-			this.snapshotTimer = null;
-		}
+		this.snapshotScheduler.dispose();
 		if (this.sessionsTimer) {
 			clearTimeout(this.sessionsTimer);
 			this.sessionsTimer = null;
