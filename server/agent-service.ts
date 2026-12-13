@@ -982,7 +982,16 @@ export class ClientSession {
 	pluginStopBgTask: ((taskId: string) => boolean) | undefined = undefined;
 	private appliedPluginToolNames = new WeakMap<AgentSession, Set<string>>();
 
-	private get conv(): Conversation {
+	/**
+	 * 纯只读读取当前激活会话：绝不修改 `activeId`（C-01）。
+	 * 所有后台事件、只读比较、`finally` 收尾与只读查询必须用此方法，避免后台子代理事件触发“幽灵切会话”。
+	 */
+	private peekActive(): Conversation | undefined {
+		return this.convs.get(this.activeId);
+	}
+
+	/** 显式确保存在激活会话：当 `activeId` 已失效时才回落并更新 `activeId`（C-01）。 */
+	private ensureActive(): Conversation {
 		let conv = this.convs.get(this.activeId);
 		if (!conv) {
 			const fallback = [...this.convs.values()].find((c) => !c.isSubagent) ?? [...this.convs.values()][0];
@@ -993,6 +1002,10 @@ export class ClientSession {
 		}
 		if (!conv) throw new Error("no active conversation");
 		return conv;
+	}
+
+	private get conv(): Conversation {
+		return this.ensureActive();
 	}
 	activeConversationId(): string {
 		return this.activeId;
@@ -1029,7 +1042,7 @@ export class ClientSession {
 			conversationId,
 			ownerKind,
 			userTerminals: this.userTerminals,
-			activeConvTerminals: this.conv?.terminals,
+			activeConvTerminals: this.peekActive()?.terminals,
 			getConvTerminals: (cid) => this.getTerminalManager(cid),
 			listConvTerminals: () => {
 				const out: TerminalManager[] = [];
@@ -3283,7 +3296,7 @@ export class ClientSession {
 
 	private sessionOfOwner(ownerId: string | undefined): AgentSession | undefined {
 		try {
-			return (ownerId ? this.convs.get(ownerId)?.session : undefined) ?? this.conv?.session ?? this.session;
+			return (ownerId ? this.convs.get(ownerId)?.session : undefined) ?? this.peekActive()?.session;
 		} catch {
 			return undefined;
 		}
@@ -3291,7 +3304,7 @@ export class ClientSession {
 
 	private convOfOwner(ownerId: string | undefined): Conversation | undefined {
 		try {
-			return (ownerId ? this.convs.get(ownerId) : undefined) ?? this.conv ?? undefined;
+			return (ownerId ? this.convs.get(ownerId) : undefined) ?? this.peekActive();
 		} catch {
 			return undefined;
 		}
@@ -4171,7 +4184,7 @@ export class ClientSession {
 				cwd: () => this.cwd,
 				agentDir: () => this.agentDir,
 				filterDiskSkills: (skills) => this.botExecution?.filterSkills(skills) ?? skills,
-				isStreaming: () => this.session.isStreaming || Boolean(this.conv?.promptInFlight),
+				isStreaming: () => Boolean(this.peekActive()?.session.isStreaming || this.peekActive()?.promptInFlight),
 				reloadSession: async () => {
 					if (this.disposed) return;
 					const conv = this.conv;
@@ -4182,7 +4195,7 @@ export class ClientSession {
 					await conv.session.reload();
 					if (this.disposed || this.convs.get(conv.id) !== conv) return;
 					this.applySessionOverrides(conv);
-					if (this.conv === conv) await this.pushSlashCommands();
+					if (this.peekActive() === conv) await this.pushSlashCommands();
 				},
 				applyRetryOverrides: () => this.applyRetryOverrides(),
 				applyCompactionOverrides: () => this.applyCompactionOverrides(),
@@ -6554,7 +6567,7 @@ export class ClientSession {
 								const next = upsertTurnDiff(prev, liveDiff, liveTurnId);
 								if (next === prev) return;
 								this.setTurnDiffs(conv, next, false);
-								if (conv === this.conv) this.flushSnapshot();
+								if (conv === this.peekActive()) this.flushSnapshot();
 							},
 						);
 					}
@@ -6636,7 +6649,7 @@ export class ClientSession {
 				conv.compaction = runningCompaction(event.reason, conv.compaction?.startedAt ?? Date.now());
 				conv.lastCompactionTokens = null;
 				void this.markCompactionPending(conv);
-				if (conv.id === this.conv.id) this.flushSnapshot();
+				if (conv.id === this.peekActive()?.id) this.flushSnapshot();
 				break;
 			}
 			case "compaction_end": {
@@ -6750,7 +6763,7 @@ export class ClientSession {
 								const next = upsertTurnDiff(prev, finalDiff, finalEntry.capture.turnId);
 								if (next === prev && !finalDiff) return;
 								this.setTurnDiffs(conv, next, true);
-								if (conv === this.conv) this.flushSnapshot();
+								if (conv === this.peekActive()) this.flushSnapshot();
 							})
 							.catch(() => {});
 					}
@@ -6929,7 +6942,7 @@ export class ClientSession {
 							ttftMs: Math.max(1, now - conv.turnTiming.startedAt),
 						};
 						// 首次锁定 TTFT 时立即推一次状态快照，前端无需等到本步结束即可实时显示 TTFT
-						if (conv.id === this.conv.id || this.conversationViewers?.has(conv)) {
+						if (conv.id === this.peekActive()?.id || this.conversationViewers?.has(conv)) {
 							this.flushSnapshot();
 						}
 					}
@@ -7095,7 +7108,7 @@ export class ClientSession {
 							inToolWait: false,
 						};
 						// 首次锁定 TTFT 时立即推一次状态快照，前端无需等到本步结束即可实时显示 TTFT
-						if (conv.id === this.conv.id || this.conversationViewers?.has(conv)) {
+						if (conv.id === this.peekActive()?.id || this.conversationViewers?.has(conv)) {
 							this.flushSnapshot();
 						}
 					}
@@ -7104,7 +7117,7 @@ export class ClientSession {
 						...(durationMs !== undefined ? { durationMs } : {}),
 					});
 				}
-				if (conv.id !== this.conv.id && !this.conversationViewers?.has(conv)) break;
+				if (conv.id !== this.peekActive()?.id && !this.conversationViewers?.has(conv)) break;
 				const ame = event.assistantMessageEvent;
 				const m = event.message as { timestamp?: number };
 				this.lastDeltaAt = Date.now();
@@ -7143,7 +7156,7 @@ export class ClientSession {
 			conv.activeClientTurnId = undefined;
 		}
 		for (const push of this.conversationViewers?.get(conv) ?? []) push();
-		if (conv.id !== this.conv.id) return;
+		if (conv.id !== this.peekActive()?.id) return;
 		if (
 			event.type === "agent_end" ||
 			event.type === "tool_execution_end" ||
@@ -7588,7 +7601,7 @@ export class ClientSession {
 		if (revertedCount > 0) {
 			const next = [...diffs];
 			this.setTurnDiffs(conv, next, true);
-			if (conv === this.conv) this.flushSnapshot();
+			if (conv === this.peekActive()) this.flushSnapshot();
 		}
 		if (errors.length > 0) {
 			this.emit({
@@ -9418,7 +9431,7 @@ export class ClientSession {
 		},
 		refreshSessions: () => this.refreshSessions(),
 		setPlanMode: (enabled) => this.setPlanMode(enabled),
-		getPlanMode: () => this.conv?.planMode === true,
+		getPlanMode: () => this.peekActive()?.planMode === true,
 		afterReload: () => {
 			this.applySessionOverrides(this.conv);
 		},
@@ -12672,7 +12685,7 @@ export class ClientSession {
 				const notificationOwner = this.findConversationHome?.(s)?.session ?? this;
 				if (notificationOwner !== this) notificationOwner.emitConversations();
 				this.emitConversations();
-				if (this.conv === conv) this.flushSnapshot();
+				if (this.peekActive() === conv) this.flushSnapshot();
 			}
 			conv.promptedSinceActive = true;
 			conv.viewOnly = false;
@@ -13713,7 +13726,7 @@ export class ClientSession {
 			} catch {}
 		}
 		try {
-			const model = this.conv?.session?.agent?.state?.model as { provider?: string; id?: string } | undefined;
+			const model = this.peekActive()?.session?.agent?.state?.model as { provider?: string; id?: string } | undefined;
 			if (model?.provider && model.id) return `${model.provider}/${model.id}`;
 		} catch {}
 		return undefined;
@@ -14501,7 +14514,7 @@ export class ClientSession {
 	): boolean {
 		const max = getMaxOpenConversations();
 		if (this.countProjectSlots(cwd) + needed <= max) return true;
-		const active = this.convs.size > 0 ? this.conv : null;
+		const active = this.peekActive() ?? null;
 		const freed = typeof activeWillBeFreed === "function" ? activeWillBeFreed() : activeWillBeFreed;
 		const activeCredit =
 			freed && active && active.cwd === cwd && !active.isSubagent && !active.isEphemeral && !active.pinned ? 1 : 0;
@@ -17719,7 +17732,7 @@ export class ClientSession {
 			await this.restoreKeyForModel(modelId, conv.cwd);
 			if (this.convs.get(conv.id) !== conv) return;
 			await this.applySessionModel(conv.session, model);
-			if (conv === this.conv) {
+			if (conv === this.peekActive()) {
 				this.rememberProjectModel(modelId);
 				try {
 					if (!this.botExecution && !conv.botId && conv.session.getSessionStats().totalMessages === 0) {
@@ -17727,7 +17740,7 @@ export class ClientSession {
 					}
 				} catch {}
 			}
-			if (conv === this.conv) this.notifyPluginModelChange();
+			if (conv === this.peekActive()) this.notifyPluginModelChange();
 		} catch (err) {
 			this.emit({
 				type: "notice",
