@@ -5,6 +5,7 @@ import { makeT } from "./i18n.mjs";
 const t = makeT();
 
 const ACTION = "voice-input:toggle";
+const CAM_ACTION = "voice-input:camera";
 const MAX_RECORD_MS = 5 * 60 * 1000;
 const MAX_SR_RESTARTS = 2;
 
@@ -1294,7 +1295,7 @@ async function toggle() {
 	startByEngine(cfg);
 }
 
-const CAMERA_ACTION = "voice-input:camera";
+const CAMERA_ACTION = CAM_ACTION;
 const CAMERA_MAX_DIM = 1568;
 const CAMERA_MAX_BYTES = 2 * 1024 * 1024;
 let camFacing = "environment";

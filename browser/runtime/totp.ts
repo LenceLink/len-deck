@@ -162,7 +162,14 @@ export function parseOtpauth(value: unknown): OtpauthDraft {
 	const type = url.hostname.toLowerCase();
 	if (type !== "totp") throw new Error("Only time-based (totp) codes are supported");
 	const secret = normalizeSecret(url.searchParams.get("secret") ?? "");
-	const label = decodeURIComponent(url.pathname.replace(/^\/+/, "")).trim();
+	const rawPath = url.pathname.replace(/^\/+/, "");
+	let decodedPath = rawPath;
+	try {
+		decodedPath = decodeURIComponent(rawPath);
+	} catch {
+		// 畸形百分号编码保留原文，避免抛出未捕获 URIError
+	}
+	const label = decodedPath.trim();
 	// 标签形如 `Issuer:account`；冒号可能被编码成 %3A，也可能整段只有 account
 	const split = label.indexOf(":");
 	const labelIssuer = split > 0 ? label.slice(0, split).trim() : "";

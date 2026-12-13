@@ -703,7 +703,7 @@ function createBackgroundLayer() {
 	}
 
 	function destroy() {
-		cleanupCurrent();
+		cleanupAll();
 		container?.remove();
 		document.getElementById("pi-we-glass-theme")?.remove();
 	}

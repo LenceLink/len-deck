@@ -1,5 +1,5 @@
 import { readFile, stat } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Session } from "electron";
 
 /**
@@ -358,8 +358,11 @@ export async function collectExtensionRules(extensions: Electron.Extension[]): P
 			const resource = object(entry) as RuleResource;
 			if (resource.enabled === false) continue;
 			if (typeof resource.path !== "string" || !resource.path) continue;
-			const file = resolve(join(extension.path, resource.path));
-			if (!file.startsWith(resolve(extension.path))) continue;
+			// 严格校验规则文件位于扩展根目录内，防止 ../ 兄弟目录前缀绕过
+			const extRoot = resolve(extension.path);
+			const file = resolve(extRoot, resource.path);
+			const rel = relative(extRoot, file);
+			if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || rel.startsWith("../") || isAbsolute(rel)) continue;
 			let raw: unknown;
 			try {
 				const info = await stat(file);

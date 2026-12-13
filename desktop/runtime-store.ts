@@ -58,6 +58,8 @@ export interface RuntimePointer {
 	/** 运行时声明的协议版本；壳只接受与自带运行时相等的值。 */
 	protocol: number | null;
 	lastGoodVersion: string | null;
+	lastGoodNativesVersion?: string | null;
+	lastGoodProtocol?: number | null;
 	consecutiveFailures: number;
 	installedAt: string | null;
 }
@@ -131,6 +133,14 @@ export function parseRuntimePointer(raw: unknown): RuntimePointer | null {
 		nativesVersion: isSafeRuntimeVersion(value.nativesVersion) ? value.nativesVersion : null,
 		protocol,
 		lastGoodVersion,
+		...(isSafeRuntimeVersion(value.lastGoodNativesVersion)
+			? { lastGoodNativesVersion: value.lastGoodNativesVersion }
+			: {}),
+		...(typeof value.lastGoodProtocol === "number" &&
+		Number.isInteger(value.lastGoodProtocol) &&
+		value.lastGoodProtocol > 0
+			? { lastGoodProtocol: value.lastGoodProtocol }
+			: {}),
 		consecutiveFailures,
 		installedAt: typeof value.installedAt === "string" ? value.installedAt : null,
 	};
@@ -397,16 +407,30 @@ export function buildSwitchedPointer(
 	next: { version: string; protocol: number | null; nativesVersion?: string | null },
 	now: string = new Date().toISOString(),
 ): RuntimePointer {
-	const lastGood =
-		previous && previous.version !== next.version && isSafeRuntimeVersion(previous.version)
-			? previous.version
-			: (previous?.lastGoodVersion ?? null);
+	const promotePrevious = Boolean(
+		previous && previous.version !== next.version && isSafeRuntimeVersion(previous.version),
+	);
+	const lastGood = promotePrevious ? previous!.version : (previous?.lastGoodVersion ?? null);
+	const effectiveLastGood = lastGood === next.version ? null : lastGood;
+	// 同步保存 lastGood 自身的协议与原生版本，避免回滚时误继承失败版本的元数据
+	const lastGoodNativesVersion = effectiveLastGood
+		? promotePrevious
+			? previous!.nativesVersion
+			: (previous?.lastGoodNativesVersion ?? null)
+		: null;
+	const lastGoodProtocol = effectiveLastGood
+		? promotePrevious
+			? previous!.protocol
+			: (previous?.lastGoodProtocol ?? null)
+		: null;
 	return {
 		schemaVersion: RUNTIME_POINTER_SCHEMA_VERSION,
 		version: next.version,
 		nativesVersion: next.nativesVersion ?? previous?.nativesVersion ?? null,
 		protocol: next.protocol ?? previous?.protocol ?? null,
-		lastGoodVersion: lastGood === next.version ? null : lastGood,
+		lastGoodVersion: effectiveLastGood,
+		...(lastGoodNativesVersion !== null ? { lastGoodNativesVersion } : {}),
+		...(lastGoodProtocol !== null ? { lastGoodProtocol } : {}),
 		consecutiveFailures: 0,
 		installedAt: now,
 	};
@@ -421,8 +445,8 @@ export function buildRollbackPointer(
 	return {
 		schemaVersion: RUNTIME_POINTER_SCHEMA_VERSION,
 		version: pointer.lastGoodVersion,
-		nativesVersion: pointer.nativesVersion,
-		protocol: pointer.protocol,
+		nativesVersion: pointer.lastGoodNativesVersion ?? null,
+		protocol: pointer.lastGoodProtocol ?? null,
 		lastGoodVersion: null,
 		consecutiveFailures: 0,
 		installedAt: now,

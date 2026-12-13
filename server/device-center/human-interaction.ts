@@ -161,7 +161,6 @@ export function createHumanInteractionBridge(
 		if (message.conversationId !== options.conversationId || message.global || message.owner) return;
 		const kind = message.type === "question_pending" ? "question" : "approval";
 		if (consumed.has(`${kind}:${message.id}`)) return;
-		if (consumed.size >= 256) return;
 		if ([...pending.values()].some((v) => v.nativeId === message.id && v.item.kind === kind)) return;
 		const item: TaskInteraction = {
 			...binding,
@@ -252,6 +251,11 @@ export function createHumanInteractionBridge(
 				};
 			}
 			consumed.add(`${v.item.kind}:${v.nativeId}`);
+			// 有界 FIFO 淘汰，避免长任务超过 256 次交互后新待审批/问卷被静默丢弃
+			if (consumed.size > 256) {
+				const oldest = consumed.values().next().value;
+				if (oldest !== undefined) consumed.delete(oldest);
+			}
 			pending.delete(value.interactionId);
 			options.send(frame);
 			publish();

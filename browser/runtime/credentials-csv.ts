@@ -137,7 +137,8 @@ export function parseCredentialCsv(text: string): CsvParseResult {
 	const header = headerIndex(table[0]);
 	const body = header ? table.slice(1) : table;
 	const rows: ImportedCredential[] = [];
-	let skipped = 0;
+	// 超出上限被截断的行计入 skipped，避免导入回执静默丢失行数
+	let skipped = Math.max(0, body.length - CSV_MAX_ROWS);
 	for (const cells of body.slice(0, CSV_MAX_ROWS)) {
 		const value = (key: ColumnKey): string => {
 			const index = header ? header[key] : POSITIONS[key];

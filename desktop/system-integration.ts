@@ -395,6 +395,10 @@ export interface ApplyRegistryResult {
 	error?: string;
 }
 
+function isMissingRegistryError(stderr: string): boolean {
+	return /unable to find|not found|系统找不到|找不到指定的/i.test(stderr);
+}
+
 export async function applyRegistryActions(
 	actions: readonly RegistryAction[],
 	runner: RegistryRunner,
@@ -403,9 +407,9 @@ export async function applyRegistryActions(
 	let error: string | undefined;
 	for (const action of actions) {
 		const result = await runner(registryArgs(action));
-		// 删不存在的键/值 = 已经是目标状态，不算失败（reg 返回 1 并念叨一句）
+		// 仅忽略「键/值本就不存在」这一种删除失败，权限/IO 错误仍须上报
 		const deleting = action.op !== "set";
-		if (result.ok || deleting) continue;
+		if (result.ok || (deleting && isMissingRegistryError(result.stderr))) continue;
 		failed.push(action);
 		error = error ?? result.stderr.trim();
 	}

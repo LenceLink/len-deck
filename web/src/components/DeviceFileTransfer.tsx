@@ -122,6 +122,7 @@ export function DeviceFileTransfer({
 		let timeoutId: NodeJS.Timeout;
 		let activeController: AbortController | null = null;
 		let disposed = false;
+		let consecutiveFailures = 0;
 
 		async function fetchTransfers() {
 			if (disposed || gen !== generationRef.current) return;
@@ -138,14 +139,28 @@ export function DeviceFileTransfer({
 				if (!disposed && gen === generationRef.current && roomRef.current === roomId && Array.isArray(res?.transfers)) {
 					latestTransfers = res.transfers;
 					setTransfers(res.transfers);
+					if (consecutiveFailures > 0) {
+						consecutiveFailures = 0;
+						setError("");
+					}
 				}
-			} catch {
+			} catch (err) {
+				if (!disposed && gen === generationRef.current && !activeController.signal.aborted) {
+					consecutiveFailures += 1;
+					setError(err instanceof Error ? err.message : String(err));
+				}
 			} finally {
 				if (!disposed && gen === generationRef.current) {
 					const hasActive = (latestTransfers ?? []).some((t) =>
 						["queued", "staging", "cancelling", "applying"].includes(t.status),
 					);
-					timeoutId = setTimeout(fetchTransfers, hasActive ? 1500 : 4000);
+					const delay =
+						consecutiveFailures > 0
+							? Math.min(30000, 4000 * 2 ** Math.min(consecutiveFailures - 1, 3))
+							: hasActive
+								? 1500
+								: 4000;
+					timeoutId = setTimeout(fetchTransfers, delay);
 				}
 			}
 		}

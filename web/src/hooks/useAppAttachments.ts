@@ -323,11 +323,12 @@ export function useAppAttachments({
 			let removedName = "";
 			setAttachments((prev) =>
 				prev.filter((a) => {
+					const compositeKey = `${a.path}|${a.mode}|${a.lines ? `${a.lines.start}-${a.lines.end}` : ""}`;
 					const isHit = a.key
 						? a.key === pathOrKey
 						: a.mode === "conversation"
 							? `conv|${a.conversationId ?? ""}|${a.sessionPath ?? ""}` === pathOrKey
-							: !a.key && a.path === pathOrKey && !removedName;
+							: compositeKey === pathOrKey || (!a.key && a.path === pathOrKey && !removedName);
 					if (isHit && !removedName)
 						removedName = a.mode === "page" || a.mode === "conversation" || a.mode === "canvas" ? a.name : a.path;
 					return !isHit;

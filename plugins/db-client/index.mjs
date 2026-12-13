@@ -210,7 +210,15 @@ async function mysqlAdapter(cfg) {
 			const [result] = await conn.query(sql);
 			if (Array.isArray(result)) {
 				const fields = result.length ? Object.keys(result[0]) : [];
-				return { total: result.length, affected: 0, elapsedMs: Date.now() - started, ...rowsToGrid(fields, result) };
+				const truncated = result.length > MAX_QUERY_ROWS;
+				const capped = truncated ? result.slice(0, MAX_QUERY_ROWS) : result;
+				return {
+					total: result.length,
+					truncated,
+					affected: 0,
+					elapsedMs: Date.now() - started,
+					...rowsToGrid(fields, capped),
+				};
 			}
 			return { total: 0, affected: result?.affectedRows ?? 0, elapsedMs: Date.now() - started, columns: [], rows: [] };
 		},
@@ -358,11 +366,15 @@ async function postgresAdapter(cfg) {
 			const started = Date.now();
 			const r = await c.query(sql);
 			const columns = r.fields?.map((f) => f.name) ?? [];
+			const allRows = r.rows ?? [];
+			const truncated = allRows.length > MAX_QUERY_ROWS;
+			const capped = truncated ? allRows.slice(0, MAX_QUERY_ROWS) : allRows;
 			return {
-				total: r.rows?.length ?? 0,
+				total: allRows.length,
+				truncated,
 				affected: r.rowCount != null && !columns.length ? r.rowCount : 0,
 				elapsedMs: Date.now() - started,
-				...rowsToGrid(columns, r.rows ?? []),
+				...rowsToGrid(columns, capped),
 			};
 		},
 		async updateRow(db, t, pkCol, pkVal, changes) {
@@ -640,11 +652,15 @@ async function mssqlAdapter(cfg) {
 			const started = Date.now();
 			const r = await pool.request().query(sql);
 			const columns = r.recordset?.columns ? Object.keys(r.recordset.columns) : [];
+			const allRows = r.recordset ?? [];
+			const truncated = allRows.length > MAX_QUERY_ROWS;
+			const capped = truncated ? allRows.slice(0, MAX_QUERY_ROWS) : allRows;
 			return {
-				total: r.recordset?.length ?? 0,
+				total: allRows.length,
+				truncated,
 				affected: r.rowsAffected?.reduce((a, b) => a + b, 0) ?? 0,
 				elapsedMs: Date.now() - started,
-				...rowsToGrid(columns, r.recordset ?? []),
+				...rowsToGrid(columns, capped),
 			};
 		},
 		async updateRow(db, t, pkCol, pkVal, changes) {

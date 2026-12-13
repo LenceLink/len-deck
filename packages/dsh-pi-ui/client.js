@@ -247,7 +247,8 @@ window.__ModuleLoader__.load({
 						{ id: "1", text: "欢迎使用 PI-UI 增强套件！随手捕捉灵感与备忘", done: false },
 						{ id: "2", text: "点击右侧按钮可直接将笔记填入输入框", done: false },
 					];
-				return JSON.parse(raw);
+				const parsed = JSON.parse(raw);
+				return Array.isArray(parsed) ? parsed : [];
 			} catch {
 				return [];
 			}

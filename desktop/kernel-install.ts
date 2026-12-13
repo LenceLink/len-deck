@@ -99,6 +99,7 @@ export function runKernelCli(
 			stdio: ["ignore", "pipe", "pipe"],
 			env: { ...process.env, ELECTRON_RUN_AS_NODE: "1", PI_WEB_LAUNCHED_BY: "desktop" },
 			windowsHide: true,
+			detached: process.platform !== "win32",
 		});
 		let stdout = "";
 		let stderr = "";
@@ -112,6 +113,19 @@ export function runKernelCli(
 		};
 		const timer = setTimeout(() => {
 			timedOut = true;
+			// 终止整棵子进程树，避免安装脚本派生的孙子进程残留为孤儿
+			const pid = child.pid;
+			if (pid && pid > 0) {
+				if (process.platform === "win32") {
+					try {
+						spawn("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
+					} catch {}
+				} else {
+					try {
+						process.kill(-pid, "SIGKILL");
+					} catch {}
+				}
+			}
 			try {
 				child.kill("SIGKILL");
 			} catch {}

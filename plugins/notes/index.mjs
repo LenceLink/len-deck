@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import * as S from "./client/store.mjs";
 import { isSupportedEvery, MAX_EVERY_MINUTES, MIN_EVERY_MINUTES, parseCron } from "./client/cron.mjs";
 
@@ -604,10 +604,22 @@ export default {
 					}
 				}
 				let removed = 0;
+				const resolvedDir = resolve(dir);
 				for (const name of previous) {
 					if (wanted.has(name)) continue;
+					// 防止被篡改的索引文件名通过 ../ 或路径分隔符越界删除目录外文件
+					if (!name || name === "." || name === ".." || name.includes("/") || name.includes("\\")) {
+						host.log("warn", `跳过非法镜像索引文件名：${name}`);
+						continue;
+					}
+					const targetPath = resolve(resolvedDir, name);
+					const rel = relative(resolvedDir, targetPath);
+					if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || rel.startsWith("../") || isAbsolute(rel)) {
+						host.log("warn", `跳过越界镜像索引文件名：${name}`);
+						continue;
+					}
 					try {
-						await host.fs.removePath(join(dir, name));
+						await host.fs.removePath(targetPath);
 						removed++;
 					} catch {}
 				}

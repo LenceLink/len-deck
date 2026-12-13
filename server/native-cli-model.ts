@@ -213,8 +213,8 @@ export function withClaudeSettingsEnv(
 		writeAtomicSync(file, overlay.document, { mode: 0o600 });
 		return pointClaudeSettingsAt(overlay, file);
 	} catch {
-		// A read-only temp directory must not block the launch; the inline overlay still carries the same values.
-		return pointClaudeSettingsAt(overlay, overlay.document);
+		// 严禁把含 API Key 的 overlay 文档内联进进程 argv（会暴露在 ps 中）；写入失败时保持原 args，依赖子进程环境变量传递凭据
+		return [...args];
 	}
 }
 

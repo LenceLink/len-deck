@@ -347,11 +347,9 @@ export async function proxyFetch(req) {
 		if (HOP_BY_HOP.test(k)) delete headers[k];
 	}
 
-	let jarHost = "";
+	let initialUrl;
 	try {
-		jarHost = new URL(target).host;
-		const saved = jar.get(jarHost);
-		if (saved && !headers.Cookie && !headers.cookie) headers.Cookie = saved;
+		initialUrl = new URL(target);
 	} catch {
 		throw new Error(`非法的目标地址：${target}`);
 	}
@@ -363,20 +361,29 @@ export async function proxyFetch(req) {
 
 	const MAX_REDIRECTS = 5;
 	let currentUrl = target;
+	let currentOrigin = initialUrl.origin;
+	let currentHost = initialUrl.host;
 	let resp;
 	for (let hop = 0; ; hop++) {
-		let hostname;
+		let parsedHop;
 		try {
-			hostname = new URL(currentUrl).hostname;
+			parsedHop = new URL(currentUrl);
 		} catch {
 			throw new Error(`非法的目标地址：${currentUrl}`);
 		}
-		if (await resolveTargetPrivate(hostname)) {
-			throw new Error(`拒绝抓取内网/回环地址：${hostname}（如为本机自建书源站，可用 LEGADO_ALLOW_PRIVATE_HOSTS 放行）`);
+		currentHost = parsedHop.host;
+		if (await resolveTargetPrivate(parsedHop.hostname)) {
+			throw new Error(
+				`拒绝抓取内网/回环地址：${parsedHop.hostname}（如为本机自建书源站，可用 LEGADO_ALLOW_PRIVATE_HOSTS 放行）`,
+			);
 		}
+		// 每一跳按当前 host 注入对应 Cookie，避免源站 Cookie 随跨域重定向泄露给第三方
+		const hopHeaders = { ...headers };
+		const saved = jar.get(currentHost);
+		if (saved && !hopHeaders.Cookie && !hopHeaders.cookie) hopHeaders.Cookie = saved;
 		resp = await fetch(currentUrl, {
 			method: String(req?.method ?? "GET").toUpperCase(),
-			headers,
+			headers: hopHeaders,
 			body: hop === 0 ? body : undefined,
 			signal: AbortSignal.timeout(Number(req?.timeoutMs ?? DEFAULT_TIMEOUT_MS)),
 			redirect: "manual",
@@ -392,17 +399,24 @@ export async function proxyFetch(req) {
 		}
 		if (!/^https?:$/i.test(next.protocol)) throw new Error(`重定向到不支持的协议：${next.protocol}`);
 		if (hop >= MAX_REDIRECTS) throw new Error(`重定向超过 ${MAX_REDIRECTS} 跳，已中止`);
+		// 跨源重定向时剥离敏感认证头与 Cookie，防止凭据透传
+		if (next.origin !== currentOrigin) {
+			for (const k of Object.keys(headers)) {
+				if (/^(cookie|authorization)$/i.test(k)) delete headers[k];
+			}
+			currentOrigin = next.origin;
+		}
 		currentUrl = next.href;
 	}
 	const buf = Buffer.from(await resp.arrayBuffer());
 
 	try {
 		const setCookies = typeof resp.headers.getSetCookie === "function" ? resp.headers.getSetCookie() : [];
-		if (jarHost && setCookies.length) {
+		if (currentHost && setCookies.length) {
 			const pairs = setCookies.map((c) => String(c).split(";")[0]).filter(Boolean);
 			if (pairs.length) {
-				const prev = jar.get(jarHost);
-				jar.set(jarHost, prev ? `${prev}; ${pairs.join("; ")}` : pairs.join("; "));
+				const prev = jar.get(currentHost);
+				jar.set(currentHost, prev ? `${prev}; ${pairs.join("; ")}` : pairs.join("; "));
 			}
 		}
 	} catch {}

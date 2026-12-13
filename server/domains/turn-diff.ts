@@ -571,7 +571,15 @@ export async function revertTurnFiles(
 					existedInPreTree = false;
 				}
 				if (existedInPreTree) {
-					await gitExec(turnDiff.gitRoot, ["checkout", turnDiff.preTreeHash, "--", file.relPath]);
+					// 仅恢复工作树内容，避免覆盖用户已 git add 到暂存区的同路径改动
+					await gitExec(turnDiff.gitRoot, [
+						"restore",
+						"--source",
+						turnDiff.preTreeHash,
+						"--worktree",
+						"--",
+						file.relPath,
+					]);
 				} else if (existsSync(file.path)) {
 					unlinkSync(file.path);
 				}

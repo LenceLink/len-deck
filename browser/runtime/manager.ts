@@ -377,6 +377,7 @@ export class BrowserManager {
 		this.tabs.delete(id);
 		this.scriptRuns.delete(id);
 		this.themeKeys.delete(id);
+		this.passkeySessions.delete(id);
 		this.release(record.view);
 		if (this.activeTabId === id) this.activeTabId = keys[index + 1] ?? keys[index - 1] ?? null;
 		if (!this.tabs.size) {
