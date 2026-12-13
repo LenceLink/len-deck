@@ -17219,7 +17219,7 @@
 		gap: 8px;
 		background: var(--inputbox-bg, var(--bg-elev2));
 		border: 1px solid var(--border);
-		border-radius: 16px;
+		border-radius: 10px;
 		padding: 10px;
 		transition:
 			border-color 0.2s ease,

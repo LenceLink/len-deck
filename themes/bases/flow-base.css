@@ -602,7 +602,7 @@
 .inputbox {
 	background: var(--card-bg, var(--bg-elev));
 	border: 1px solid var(--border);
-	border-radius: 18px;
+	border-radius: 10px;
 	box-shadow: var(--inputbox-shadow);
 	backdrop-filter: none;
 	-webkit-backdrop-filter: none;
