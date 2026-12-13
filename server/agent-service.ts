@@ -2530,8 +2530,61 @@ export class ClientSession {
 				? "Context compaction is in progress: this message is already queued and will be sent once when compaction finishes."
 				: "Context compaction is in progress: your message is queued and will be sent automatically once compaction finishes.",
 		});
+		this.flushSnapshot();
 		void this.drainDeliveries(conv);
 		return true;
+	}
+
+	/**
+	 * 尚未进入 SDK 队列的用户待发消息统一视图（C-04/C-10）：
+	 * 汇总压缩期停泊在 `ConversationDelivery` 的 `user-prompt` 与审查期暂存的 `deferredPrompts`，
+	 * 供快照投影、撤回与停止清理共用单源，避免多队列漂移。
+	 */
+	private parkedUserPrompts(conv: Conversation): string[] {
+		const out: string[] = [];
+		for (const intent of conv.delivery?.pending ?? []) {
+			if (intent.kind === "user-prompt" && typeof intent.text === "string" && intent.text.length > 0) {
+				out.push(intent.text);
+			}
+		}
+		const deferred = (conv as unknown as GoalConversation).deferredPrompts;
+		if (Array.isArray(deferred) && deferred.length > 0) {
+			for (const t of deferred) {
+				if (typeof t === "string" && t.length > 0) out.push(t);
+			}
+		}
+		return out;
+	}
+
+	/** 从停泊的用户待发消息（`delivery` 或 `deferredPrompts`）中按文本/索引撤回单条（C-04/C-10）。 */
+	private cancelParkedUserPrompt(conv: Conversation, text: string, index?: number): boolean {
+		const needle = (text ?? "").trim();
+		const delivery = conv.delivery;
+		if (delivery) {
+			const parked = delivery.pending.filter(
+				(intent) => intent.kind === "user-prompt" && typeof intent.text === "string",
+			);
+			const match =
+				(needle ? parked.find((intent) => intent.text === text || intent.text?.trim() === needle) : undefined) ??
+				(typeof index === "number" && index >= 0 && index < parked.length ? parked[index] : undefined);
+			if (match) {
+				const removed = delivery.removeKind("user-prompt", (intent) => intent === match);
+				if (removed.length > 0) return true;
+			}
+		}
+		const gc = conv as unknown as GoalConversation;
+		if (Array.isArray(gc.deferredPrompts) && gc.deferredPrompts.length > 0) {
+			let idx = needle ? gc.deferredPrompts.findIndex((item) => item === text || item.trim() === needle) : -1;
+			if (idx < 0 && typeof index === "number" && index >= 0 && index < gc.deferredPrompts.length) {
+				idx = index;
+			}
+			if (idx >= 0) {
+				gc.deferredPrompts.splice(idx, 1);
+				if (gc.deferredPrompts.length === 0) gc.deferredPrompts = undefined;
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private async drainDeliveries(conv: Conversation): Promise<void> {
@@ -7479,14 +7532,25 @@ export class ClientSession {
 				: null,
 			thinkingLevel: state.thinkingLevel,
 			availableThinkingLevels: this.getAvailableThinkingLevels(conv.session),
-			queue: {
-				steering: conv.queueSteering,
-				followUp: conv.queueFollowUp,
-				entries: {
-					steering: toQueuedPromptItems(conv.queuedSteeringEntries ?? []),
-					followUp: toQueuedPromptItems(conv.queuedFollowUpEntries ?? []),
-				},
-			},
+			queue: (() => {
+				const parked = this.parkedUserPrompts(conv);
+				const followUp = parked.length > 0 ? [...conv.queueFollowUp, ...parked] : conv.queueFollowUp;
+				const followUpEntries =
+					parked.length > 0
+						? [
+								...toQueuedPromptItems(conv.queuedFollowUpEntries ?? []),
+								...parked.map((text, idx) => ({ id: `parked:${idx}:${text.slice(0, 24)}`, text })),
+							]
+						: toQueuedPromptItems(conv.queuedFollowUpEntries ?? []);
+				return {
+					steering: conv.queueSteering,
+					followUp,
+					entries: {
+						steering: toQueuedPromptItems(conv.queuedSteeringEntries ?? []),
+						followUp: followUpEntries,
+					},
+				};
+			})(),
 			errorMessage: state.errorMessage,
 			retry: conv.retryState ?? null,
 			compaction: compactionBanner(conv.compaction),
@@ -12729,6 +12793,8 @@ export class ClientSession {
 		this.conv.queueFollowUp = [];
 		this.conv.queuedSteeringEntries = [];
 		this.conv.queuedFollowUpEntries = [];
+		this.conv.delivery?.removeKind("user-prompt");
+		(this.conv as unknown as GoalConversation).deferredPrompts = undefined;
 		this.conv.queuedSteeringRequestIds?.clear();
 		// 「已提交未 streaming」也算在跑（issue #983）：prompt 的 preflight 窗口里 session 仍是 idle，
 		// 旧判据会直接 return，停止按钮就静默失效。
@@ -12860,6 +12926,11 @@ export class ClientSession {
 				if (fallback !== undefined) {
 					targetText = fallback;
 				} else {
+					const parkedIndex = kind === "followUp" && typeof index === "number" ? index - local.length : undefined;
+					if (this.cancelParkedUserPrompt(conv, text, parkedIndex)) {
+						this.flushSnapshot();
+						return true;
+					}
 					if (conv.promptInFlight) {
 						(conv.cancelledInFlightQueue ??= []).push({ kind, text });
 						this.flushSnapshot();
