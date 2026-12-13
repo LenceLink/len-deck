@@ -130,17 +130,21 @@ export function DeviceFileTransfer({
 				return;
 			}
 			activeController = new AbortController();
+			let latestTransfers: TransferItem[] | null = null;
 			try {
 				const res = await request<{ transfers: TransferItem[] }>(`rooms/${encodeURIComponent(roomId)}/transfers`, {
 					signal: activeController.signal,
 				});
 				if (!disposed && gen === generationRef.current && roomRef.current === roomId && Array.isArray(res?.transfers)) {
+					latestTransfers = res.transfers;
 					setTransfers(res.transfers);
 				}
 			} catch {
 			} finally {
 				if (!disposed && gen === generationRef.current) {
-					const hasActive = transfers.some((t) => ["queued", "staging", "cancelling", "applying"].includes(t.status));
+					const hasActive = (latestTransfers ?? []).some((t) =>
+						["queued", "staging", "cancelling", "applying"].includes(t.status),
+					);
 					timeoutId = setTimeout(fetchTransfers, hasActive ? 1500 : 4000);
 				}
 			}
@@ -153,7 +157,7 @@ export function DeviceFileTransfer({
 			clearTimeout(timeoutId);
 			activeController?.abort();
 		};
-	}, [roomId, transfers.length]);
+	}, [roomId]);
 
 	const toggleOverwrite = (transferId: string, path: string) => {
 		setSelectedOverwrites((prev) => {

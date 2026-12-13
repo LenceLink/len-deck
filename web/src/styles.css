@@ -10,6 +10,11 @@
 @layer guard, base, theme, drawer;
 
 @layer base {
+	:root {
+		--text-muted: var(--text-dim);
+		--border-subtle: var(--border);
+		--muted: var(--text-dim);
+	}
 	.desktop-preview {
 		flex: none;
 		min-width: 0;
@@ -21786,7 +21791,7 @@
 	}
 	.smart-tab-pill.active {
 		background: var(--bg-elev);
-		color: #fff;
+		color: var(--text);
 		font-weight: 600;
 		box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
 	}

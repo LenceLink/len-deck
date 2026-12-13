@@ -16,7 +16,8 @@ function loadCustomThinkingPresets(): CustomThinkingPreset[] {
 	if (typeof localStorage === "undefined") return [];
 	try {
 		const raw = localStorage.getItem(CUSTOM_THINKING_PRESETS_KEY);
-		return raw ? JSON.parse(raw) : [];
+		const parsed = raw ? JSON.parse(raw) : [];
+		return Array.isArray(parsed) ? parsed : [];
 	} catch {
 		return [];
 	}

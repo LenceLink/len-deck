@@ -174,17 +174,13 @@ export function BottomDock({
 					</div>
 				</div>
 			)}
-			{multi ? (
-				<div className="bd-panes">
-					{tabs.map((tab) => (
-						<div key={tab.id} className={`bd-pane${tab.id === active?.id ? "" : " hidden"}`}>
-							{tab.element}
-						</div>
-					))}
-				</div>
-			) : (
-				active.element
-			)}
+			<div className="bd-panes">
+				{tabs.map((tab) => (
+					<div key={tab.id} className={`bd-pane${tab.id === active?.id ? "" : " hidden"}`}>
+						{tab.element}
+					</div>
+				))}
+			</div>
 		</section>
 	);
 }

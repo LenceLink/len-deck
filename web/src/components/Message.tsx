@@ -1370,9 +1370,12 @@ export const Message = memo(function Message({
 									if (att.url) {
 										previewImgSrc = att.url.startsWith("/") ? appResourceUrl(att.url) : att.url;
 									} else if (att.type === "image" || att.type === "vision-bridge") {
-										const match = questionAttachments?.find(
-											(qa) => qa.name === att.name || qa.imageData || (qa as EditPromptAttachment).imageUrl,
-										) as EditPromptAttachment | undefined;
+										const exactMatch = questionAttachments?.find((qa) => qa.name === att.name) as
+											EditPromptAttachment | undefined;
+										const imageQas = questionAttachments?.filter(
+											(qa) => qa.imageData || (qa as EditPromptAttachment).imageUrl,
+										) as EditPromptAttachment[] | undefined;
+										const match = exactMatch ?? imageQas?.[i] ?? imageQas?.[0];
 										if (match?.imageUrl) previewImgSrc = appResourceUrl(match.imageUrl);
 										else if (match?.imageData)
 											previewImgSrc = `data:${match.mimeType ?? "image/png"};base64,${match.imageData}`;

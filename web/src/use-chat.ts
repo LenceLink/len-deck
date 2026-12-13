@@ -56,8 +56,8 @@ import { dispatchServerMessage } from "./chat/ws-dispatch";
 
 export function useChat() {
 	const t = useT();
-	const [chat, dispatch] = useReducer(reducer, {
-		status: "connecting",
+	const [chat, dispatch] = useReducer(reducer, undefined, () => ({
+		status: "connecting" as const,
 		ready: false,
 		state: null,
 		hostMetrics: null,
@@ -159,7 +159,7 @@ export function useChat() {
 		transition: null,
 		sandboxDiff: null,
 		optimisticQueue: createOptimisticQueueTracker(),
-	});
+	}));
 	const wsRef = useRef<WebSocket | null>(null);
 	const bridgeRef = useRef(makeTerminalBridge());
 	const retryRef = useRef(0);

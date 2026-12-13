@@ -90,12 +90,13 @@ export function parseUnifiedPatch(patch: string): DiffHunk[] {
 
 	for (const raw of rawLines) {
 		if (
-			raw.startsWith("diff --git ") ||
-			raw.startsWith("index ") ||
-			raw.startsWith("--- ") ||
-			raw.startsWith("+++ ") ||
-			raw.startsWith("new file mode") ||
-			raw.startsWith("deleted file mode")
+			!cur &&
+			(raw.startsWith("diff --git ") ||
+				raw.startsWith("index ") ||
+				raw.startsWith("--- ") ||
+				raw.startsWith("+++ ") ||
+				raw.startsWith("new file mode") ||
+				raw.startsWith("deleted file mode"))
 		) {
 			continue;
 		}

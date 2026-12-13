@@ -9,7 +9,7 @@
 	padding: 6px 10px;
 	border-radius: 8px;
 	font-size: 12px;
-	color: var(--accent-contrast, #0b0d12);
+	color: var(--text);
 	background: var(--accent-soft, rgba(120, 160, 255, 0.18));
 	border: 1px solid var(--accent, transparent);
 	overflow-wrap: anywhere;

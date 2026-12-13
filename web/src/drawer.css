@@ -1191,7 +1191,8 @@
 	/* ============================ 手机端：全屏 sheet ============================ */
 	@media (max-width: 768px) {
 		.term-drawer {
-			/* 使用 --td-h 变量，未拖动时回落到 64dvh，拖动把手时可实时调整高度 */
+			/* 覆盖桌面默认 318px，未拖动时回落到 64dvh，拖动把手时由内联 --td-h 实时覆盖 */
+			--td-h: 64dvh;
 			height: var(--td-h, 64dvh);
 			max-height: calc(100% - 56px);
 			border-radius: 16px 16px 0 0;

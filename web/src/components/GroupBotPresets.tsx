@@ -45,6 +45,7 @@ export function GroupBotPresets({
 		operation.current = controller;
 		setBusy(false);
 		setBot(null);
+		setPreset("");
 		setStatus("");
 		void (async () => {
 			const identity = await localRequest("chat-status", controller.signal);

@@ -327,7 +327,7 @@ export function useAppAttachments({
 						? a.key === pathOrKey
 						: a.mode === "conversation"
 							? `conv|${a.conversationId ?? ""}|${a.sessionPath ?? ""}` === pathOrKey
-							: a.path === pathOrKey;
+							: !a.key && a.path === pathOrKey && !removedName;
 					if (isHit && !removedName)
 						removedName = a.mode === "page" || a.mode === "conversation" || a.mode === "canvas" ? a.name : a.path;
 					return !isHit;

@@ -63,7 +63,14 @@ export function reconcileOptimisticQueue(
 		index?: number,
 	): T[] => {
 		if (typeof index === "number" && index >= 0 && index < entries.length) {
-			return [...entries.slice(0, index), ...entries.slice(index + 1)];
+			const candidate = entries[index];
+			if (
+				candidate &&
+				(isSameQueuedPrompt(candidate.text, text) ||
+					isSameQueuedPrompt(formatQueuedPromptDisplay(candidate.text, candidate.attachments), text))
+			) {
+				return [...entries.slice(0, index), ...entries.slice(index + 1)];
+			}
 		}
 		const matchIdx = entries.findIndex(
 			(item) =>

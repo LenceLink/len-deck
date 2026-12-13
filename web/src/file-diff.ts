@@ -268,7 +268,10 @@ export function parseUnifiedDiffText(diffText: string): { hunks: DiffHunk[]; sta
 	};
 
 	for (const raw of rawLines) {
-		if (raw.startsWith("---") || raw.startsWith("+++") || raw.startsWith("===") || raw.startsWith("Index:")) {
+		if (
+			!currentHunk &&
+			(raw.startsWith("---") || raw.startsWith("+++") || raw.startsWith("===") || raw.startsWith("Index:"))
+		) {
 			continue;
 		}
 
@@ -386,7 +389,10 @@ export function parseUnifiedDiffText(diffText: string): { hunks: DiffHunk[]; sta
 }
 
 /** 对单组 oldLines/newLines 做行级 LCS diff，还原真实上下文行与增删统计 */
-function diffLinesLcs(oldLines: string[], newLines: string[]): { lines: DiffLine[]; additions: number; deletions: number } {
+function diffLinesLcs(
+	oldLines: string[],
+	newLines: string[],
+): { lines: DiffLine[]; additions: number; deletions: number } {
 	let prefix = 0;
 	while (prefix < oldLines.length && prefix < newLines.length && oldLines[prefix] === newLines[prefix]) {
 		prefix++;
@@ -554,9 +560,8 @@ export function parseFileMutationArgs(
 			}
 		} catch {
 			isStreamingPartial = true;
-			const match = /"(?:path|file_path|filePath|Path|TargetFile|AbsolutePath)"\s*:\s*"((?:[^"\\\n]|\\.){0,2000})"/.exec(
-				argsText,
-			);
+			const match =
+				/"(?:path|file_path|filePath|Path|TargetFile|AbsolutePath)"\s*:\s*"((?:[^"\\\n]|\\.){0,2000})"/.exec(argsText);
 			if (match) {
 				try {
 					path = JSON.parse(`"${match[1]}"`) as string;

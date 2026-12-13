@@ -1108,6 +1108,9 @@ function LoadedSettingsModal({
 	};
 
 	const handleClose = () => {
+		if (document.activeElement instanceof HTMLElement) {
+			document.activeElement.blur();
+		}
 		flushAllDrafts();
 		onClose();
 	};
@@ -1122,7 +1125,7 @@ function LoadedSettingsModal({
 		if (narrow) setMobileHome(false);
 	};
 
-	useEscapeKey(handleClose, !tplDraft && !editingToolPrompt && !presetShareFor && !inspectingSkill);
+	useEscapeKey(handleClose, !tplDraft && !editingToolPrompt && !presetShareFor && !inspectingSkill && !tabSearchQuery);
 	useEscapeKey(() => setInspectingSkill(null), Boolean(inspectingSkill));
 
 	useEffect(() => {

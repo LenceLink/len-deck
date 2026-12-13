@@ -104,15 +104,16 @@ export function GroupWebhooks({ roomId, disabled = false }: GroupWebhooksProps) 
 
 	const effectiveHubBase = customRelayUrl || hubStatusUrl || window.location.origin;
 
-	const handleSaveHubRelay = async () => {
+	const handleSaveHubRelay = async (overrideValue?: string) => {
+		const nextVal = (typeof overrideValue === "string" ? overrideValue : relayConfigInput).trim();
 		setSavingRelay(true);
 		setError("");
 		try {
 			await requestJson(`/api/device-center/rooms/${encodeURIComponent(roomId)}/hub-relay`, {
-				body: { hubRelayBaseUrl: relayConfigInput.trim() || null },
+				body: { hubRelayBaseUrl: nextVal || null },
 				errorFor: (failure) => new Error(failure.serverError || t("groupWebhooksRelayUpdateFailed")),
 			});
-			setCustomRelayUrl(relayConfigInput.trim());
+			setCustomRelayUrl(nextVal);
 			setShowRelayConfig(false);
 		} catch (err: any) {
 			setError(err?.message || t("groupWebhooksRelaySaveFailed"));
@@ -271,7 +272,12 @@ export function GroupWebhooks({ roomId, disabled = false }: GroupWebhooksProps) 
 								value={relayConfigInput}
 								onChange={(e) => setRelayConfigInput(e.target.value)}
 							/>
-							<button type="button" className="btn primary sm" disabled={savingRelay} onClick={handleSaveHubRelay}>
+							<button
+								type="button"
+								className="btn primary sm"
+								disabled={savingRelay}
+								onClick={() => void handleSaveHubRelay()}
+							>
 								{savingRelay ? t("groupWebhooksSaving") : t("groupWebhooksSaveRelay")}
 							</button>
 							{customRelayUrl && (
@@ -281,7 +287,7 @@ export function GroupWebhooks({ roomId, disabled = false }: GroupWebhooksProps) 
 									disabled={savingRelay}
 									onClick={() => {
 										setRelayConfigInput("");
-										void handleSaveHubRelay();
+										void handleSaveHubRelay("");
 									}}
 								>
 									{t("groupWebhooksReset")}
