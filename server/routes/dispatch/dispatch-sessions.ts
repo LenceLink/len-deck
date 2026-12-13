@@ -83,7 +83,16 @@ export function handleSessionLifecycleMessage(
 		}
 		// 私聊入口：可能切会话/工作区，同样入队列（顺序与 new_chat 一致）。
 		case "open_bot_chat":
-			void runWorkspaceCommand(cs, () => cs.openBotChat?.(msg.botId, { fresh: msg.fresh }));
+			void runWorkspaceCommand(cs, () => cs.openBotChat?.(msg.botId, { fresh: msg.fresh }), {
+				label: "open_bot_chat",
+			}).catch((err) => {
+				send?.({
+					type: "notice",
+					level: "error",
+					text: `打开 Bot 对话失败：${(err as Error).message}`,
+					textEn: `Failed to open bot chat: ${(err as Error).message}`,
+				});
+			});
 			return true;
 		case "delete_message":
 			if (cs.deleteMessage) void cs.deleteMessage(msg.messageId, msg.conversationId);
@@ -100,7 +109,16 @@ export function handleSessionLifecycleMessage(
 			return true;
 		case "fork_session":
 			if (cs.forkSession)
-				void runWorkspaceCommand(cs, () => cs.forkSession!(msg.messageId, msg.position, msg.conversationId));
+				void runWorkspaceCommand(cs, () => cs.forkSession!(msg.messageId, msg.position, msg.conversationId), {
+					label: "fork_session",
+				}).catch((err) => {
+					send?.({
+						type: "notice",
+						level: "error",
+						text: `分叉会话失败：${(err as Error).message}`,
+						textEn: `Failed to fork session: ${(err as Error).message}`,
+					});
+				});
 			else
 				send?.({
 					type: "notice",
@@ -111,9 +129,18 @@ export function handleSessionLifecycleMessage(
 			return true;
 		case "rollback_session":
 			if (cs.rollbackSession)
-				void runWorkspaceCommand(cs, () =>
-					cs.rollbackSession!(msg.messageId, msg.conversationId, msg.restoreWorkspace),
-				);
+				void runWorkspaceCommand(
+					cs,
+					() => cs.rollbackSession!(msg.messageId, msg.conversationId, msg.restoreWorkspace),
+					{ label: "rollback_session" },
+				).catch((err) => {
+					send?.({
+						type: "notice",
+						level: "error",
+						text: `回滚会话失败：${(err as Error).message}`,
+						textEn: `Failed to rollback session: ${(err as Error).message}`,
+					});
+				});
 			else
 				send?.({
 					type: "notice",
@@ -123,7 +150,16 @@ export function handleSessionLifecycleMessage(
 				});
 			return true;
 		case "revert_turn_files":
-			void runWorkspaceCommand(cs, () => cs.revertTurnFiles?.(msg.turnId, msg.paths, msg.conversationId));
+			void runWorkspaceCommand(cs, () => cs.revertTurnFiles?.(msg.turnId, msg.paths, msg.conversationId), {
+				label: "revert_turn_files",
+			}).catch((err) => {
+				send?.({
+					type: "notice",
+					level: "error",
+					text: `回滚文件失败：${(err as Error).message}`,
+					textEn: `Failed to revert turn files: ${(err as Error).message}`,
+				});
+			});
 			return true;
 		case "list_sessions": {
 			const targetPath = msg.path || cs.cwd;
@@ -181,7 +217,16 @@ export function handleSessionLifecycleMessage(
 			) {
 				return true;
 			}
-			void runWorkspaceCommand(cs, () => cs.switchSession(msg.path, msg.sessionId, msg.independent));
+			void runWorkspaceCommand(cs, () => cs.switchSession(msg.path, msg.sessionId, msg.independent), {
+				label: "switch_session",
+			}).catch((err) => {
+				send?.({
+					type: "notice",
+					level: "error",
+					text: `切换会话失败：${(err as Error).message}`,
+					textEn: `Failed to switch session: ${(err as Error).message}`,
+				});
+			});
 			return true;
 		}
 		case "switch_conversation": {
@@ -189,7 +234,16 @@ export function handleSessionLifecycleMessage(
 			if (clientId && sharedSend && msg.id && daemon?.tryAttachStreamingSession?.(clientId, "", sharedSend, msg.id)) {
 				return true;
 			}
-			void runWorkspaceCommand(cs, () => cs.switchConversation(msg.id));
+			void runWorkspaceCommand(cs, () => cs.switchConversation(msg.id), {
+				label: "switch_conversation",
+			}).catch((err) => {
+				send?.({
+					type: "notice",
+					level: "error",
+					text: `切换对话失败：${(err as Error).message}`,
+					textEn: `Failed to switch conversation: ${(err as Error).message}`,
+				});
+			});
 			return true;
 		}
 		case "search_sessions":

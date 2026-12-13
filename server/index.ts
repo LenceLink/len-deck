@@ -2082,11 +2082,12 @@ httpServer.listen(PORT, HOST, () => {
 		console.warn("  ─────────────────────────────────────────────────────────────────────────────");
 	}
 	console.log("");
-	// 无客户端连接也能跑的后台执行者（常驻插件 / 定时任务）：永不抛错、不阻断监听。
+	// 无客户端连接也能跑的后台执行者（常驻插件 / 定时任务）：永不抛错、不阻断监听；
+	// 周期性探针独立启动，不被单个慢 boot 执行者拖停（P3-10）。
+	backgroundExecutors.startProbing();
 	void backgroundExecutors
 		.startAll()
 		.then(() => backgroundExecutors.probe())
-		.then(() => backgroundExecutors.startProbing())
 		.catch((err) => console.warn(`[background] start failed: ${(err as Error).message}`));
 	// 服务启动后自动在后台继续重启前正在运行中的全引擎会话（按原 clientId 挂载，原客户端重连无缝接回）。
 	void scheduleBackgroundRestartResume({

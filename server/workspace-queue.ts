@@ -17,13 +17,52 @@
  */
 const tails = new WeakMap<object, Promise<unknown>>();
 
+/** 单条工作区命令默认超时（60s），避免单条 hang 住永久饿死后续队列（P3-09）。 */
+export const DEFAULT_WORKSPACE_COMMAND_TIMEOUT_MS = 60_000;
+
+export interface WorkspaceCommandOptions {
+	/** 单条命令超时时间（毫秒）；<= 0 表示不设超时。 */
+	timeoutMs?: number;
+	/** 命令超时或异常时的诊断标签。 */
+	label?: string;
+}
+
 /**
  * 入队执行一条工作区命令；返回本次执行结果（与 `run` 的返回值一致）。
- * 前一条失败不会卡住后一条——各命令自己负责 emit 错误。
+ * 前一条失败或超时都不会卡住后一条——各命令自己负责 emit 错误。
  */
-export function runWorkspaceCommand<T>(session: object, run: () => Promise<T> | T): Promise<T> {
+export function runWorkspaceCommand<T>(
+	session: object,
+	run: (signal: AbortSignal) => Promise<T> | T,
+	options?: WorkspaceCommandOptions,
+): Promise<T> {
 	const prev = tails.get(session) ?? Promise.resolve();
-	const next = prev.then(run, run);
+	const timeoutMs = options?.timeoutMs ?? DEFAULT_WORKSPACE_COMMAND_TIMEOUT_MS;
+	const execute = async (): Promise<T> => {
+		const controller = new AbortController();
+		if (timeoutMs <= 0) {
+			return await run(controller.signal);
+		}
+		let timer: ReturnType<typeof setTimeout> | null = null;
+		const runPromise = Promise.resolve().then(() => run(controller.signal));
+		// 超时后若原命令最终才 reject，静默消费避免 unhandledRejection。
+		runPromise.catch(() => {});
+		const timeoutPromise = new Promise<never>((_resolve, reject) => {
+			timer = setTimeout(() => {
+				const tag = options?.label ? ` (${options.label})` : "";
+				const err = new Error(`Workspace command timed out after ${timeoutMs}ms${tag}`);
+				controller.abort(err);
+				reject(err);
+			}, timeoutMs);
+			timer.unref?.();
+		});
+		try {
+			return await Promise.race([runPromise, timeoutPromise]);
+		} finally {
+			if (timer) clearTimeout(timer);
+		}
+	};
+	const next = prev.then(execute, execute);
 	const tail = next.then(
 		() => undefined,
 		() => undefined,

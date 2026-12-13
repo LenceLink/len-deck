@@ -59,6 +59,8 @@ export interface BackgroundExecutorRegistryOptions {
 	restartCooldownMs?: number;
 	/** 单个执行者自动重启次数上限；超过后只报告不再拉。 */
 	maxRestarts?: number;
+	/** boot 阶段单个执行者启动超时上限；超时后标记 failed 并继续拉起其余执行者（P3-10）。 */
+	startTimeoutMs?: number;
 	/** probe 里单次自动重启允许占用的时间上限；超时后本轮继续检查其余执行者。 */
 	restartTimeoutMs?: number;
 }
@@ -77,6 +79,7 @@ interface Entry {
 const DEFAULT_PROBE_MS = 60_000;
 const DEFAULT_RESTART_COOLDOWN_MS = 5 * 60_000;
 const DEFAULT_MAX_RESTARTS = 3;
+const DEFAULT_START_TIMEOUT_MS = 30_000;
 const DEFAULT_RESTART_TIMEOUT_MS = 30_000;
 
 export class BackgroundExecutorRegistry {
@@ -85,6 +88,7 @@ export class BackgroundExecutorRegistry {
 	private readonly log: NonNullable<BackgroundExecutorRegistryOptions["log"]>;
 	private readonly restartCooldownMs: number;
 	private readonly maxRestarts: number;
+	private readonly startTimeoutMs: number;
 	private readonly restartTimeoutMs: number;
 	private timer: ReturnType<typeof setInterval> | null = null;
 	private booted = false;
@@ -94,6 +98,7 @@ export class BackgroundExecutorRegistry {
 		this.log = opts.log ?? (() => {});
 		this.restartCooldownMs = opts.restartCooldownMs ?? DEFAULT_RESTART_COOLDOWN_MS;
 		this.maxRestarts = opts.maxRestarts ?? DEFAULT_MAX_RESTARTS;
+		this.startTimeoutMs = Math.max(50, opts.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS);
 		this.restartTimeoutMs = Math.max(1_000, opts.restartTimeoutMs ?? DEFAULT_RESTART_TIMEOUT_MS);
 	}
 
@@ -126,8 +131,26 @@ export class BackgroundExecutorRegistry {
 		const failed: string[] = [];
 		for (const entry of this.entries.values()) {
 			if (entry.executor.kind !== "boot") continue;
-			const ok = await this.runStart(entry, "boot");
-			if (ok) started.push(entry.executor.id);
+			// boot 阶段同样施加单执行者启动超时，防止单个挂起的执行者拖停后续执行者与探针（P3-10）。
+			let timer: ReturnType<typeof setTimeout> | null = null;
+			const outcome = await Promise.race([
+				this.runStart(entry, "boot").then((ok) => ({ timedOut: false as const, ok })),
+				new Promise<{ timedOut: true; ok: false }>((resolve) => {
+					timer = setTimeout(() => resolve({ timedOut: true, ok: false }), this.startTimeoutMs);
+					timer.unref?.();
+				}),
+			]);
+			if (timer) clearTimeout(timer);
+			if (outcome.timedOut) {
+				// 失效旧 runId，防止超时后迟到完成的 start() 覆盖已标记的失败态。
+				entry.runId = randomUUID();
+				entry.state = "failed";
+				entry.lastError = `boot start timed out after ${this.startTimeoutMs}ms`;
+				this.log("error", `background executor "${entry.executor.id}" boot timed out after ${this.startTimeoutMs}ms`);
+				failed.push(entry.executor.id);
+				continue;
+			}
+			if (outcome.ok) started.push(entry.executor.id);
 			else failed.push(entry.executor.id);
 		}
 		if (failed.length > 0) {

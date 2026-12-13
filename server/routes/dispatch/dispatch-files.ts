@@ -57,45 +57,51 @@ export function handleFileMessage(msg: ClientMessage, cs: DispatchSession): bool
 		case "make_dir":
 			// 新建目录并设为工作区 = 一次工作区绑定，入队保持与后续建会话/切会话的先后顺序。
 			if (msg.setAsCwd === true) {
-				void runWorkspaceCommand(cs, async () => {
-					try {
+				void runWorkspaceCommand(
+					cs,
+					async () => {
 						await cs.makeDir(msg.path, true);
-					} catch (err) {
-						cs.emitNotice(
-							"error",
-							`创建目录失败：${(err as Error).message}`,
-							`Failed to create directory: ${(err as Error).message}`,
-						);
-					}
+					},
+					{ label: "make_dir" },
+				).catch((err) => {
+					cs.emitNotice(
+						"error",
+						`创建目录失败：${(err as Error).message}`,
+						`Failed to create directory: ${(err as Error).message}`,
+					);
 				});
 			} else void cs.makeDir(msg.path, false);
 			return true;
 		case "set_cwd":
 			// 入队（见 workspace-queue）：后续工作区命令（建会话 / 切会话）会等它落定，不会拿旧 cwd 开工。
-			void runWorkspaceCommand(cs, async () => {
-				try {
+			void runWorkspaceCommand(
+				cs,
+				async () => {
 					await cs.setCwd(msg.path);
-				} catch (err) {
-					cs.emitNotice(
-						"error",
-						`切换工作目录失败：${(err as Error).message}`,
-						`Failed to switch workspace: ${(err as Error).message}`,
-					);
-				}
+				},
+				{ label: "set_cwd" },
+			).catch((err) => {
+				cs.emitNotice(
+					"error",
+					`切换工作目录失败：${(err as Error).message}`,
+					`Failed to switch workspace: ${(err as Error).message}`,
+				);
 			});
 			return true;
 		case "set_workspace_roots":
 			// 纳入工作区命令队列，确保在 set_cwd 落定后再针对目标工作目录保存额外根目录
-			void runWorkspaceCommand(cs, async () => {
-				try {
+			void runWorkspaceCommand(
+				cs,
+				async () => {
 					await cs.setWorkspaceRoots(msg.roots);
-				} catch (err) {
-					cs.emitNotice(
-						"error",
-						`设置额外工作区根失败：${(err as Error).message}`,
-						`Failed to set workspace roots: ${(err as Error).message}`,
-					);
-				}
+				},
+				{ label: "set_workspace_roots" },
+			).catch((err) => {
+				cs.emitNotice(
+					"error",
+					`设置额外工作区根失败：${(err as Error).message}`,
+					`Failed to set workspace roots: ${(err as Error).message}`,
+				);
 			});
 			return true;
 		default:
