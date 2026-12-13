@@ -896,56 +896,21 @@ export function makeSubagentTool(
 					const single = prepared[0]!;
 					const templateName = single.templateName;
 					const isolationMode = single.isolationMode;
-					let convId: string;
 					const subagentType = single.type;
-					const matchedTemplate = templateName ? host.listTemplates().find((t) => t.name === templateName) : undefined;
-					const securityMode = resolveSecurityMode(subagentType, matchedTemplate);
-					const extra: SubagentSpawnExtra | undefined = securityMode !== "normal" ? { securityMode } : undefined;
-
-					try {
-						const spawnArgs: [
-							string,
-							string,
-							string,
-							string?,
-							string?,
-							string?,
-							boolean?,
-							string?,
-							(boolean | "manual")?,
-							string?,
-							SubagentSpawnExtra?,
-							AbortSignal?,
-						] = [
-							single.prompt,
-							subagentType,
-							p.cwd ?? ctx.cwd,
-							templateName,
-							single.model,
-							undefined,
-							single.persist,
-							single.thinking,
-							single.notifyOnDone,
-						];
-						if (isolationMode === "worktree" || extra !== undefined || signal !== undefined) {
-							spawnArgs.push(isolationMode === "worktree" ? "worktree" : undefined);
-						}
-						if (extra !== undefined || signal !== undefined) {
-							spawnArgs.push(extra);
-						}
-						if (signal !== undefined) spawnArgs.push(signal);
-						signal?.throwIfAborted();
-						convId = await host.spawnSubagent(...spawnArgs);
-					} catch (err) {
-						const msg = err instanceof Error ? err.message : String(err);
+					// 单条 spawn 复用到统一的 spawnSpec 单源，消除与批量扇出分叉（P3-11）。
+					const spawned = await spawnSpec(single, p.cwd ?? ctx.cwd, signal);
+					if (!spawned.ok) {
 						return text(
-							pick(getLang(), `子代理启动失败：${msg}`, `Failed to start subagent: ${msg}`, "subagents.spawn.failed", {
-								error: msg,
-							}),
+							pick(
+								getLang(),
+								`子代理启动失败：${spawned.error}`,
+								`Failed to start subagent: ${spawned.error}`,
+								"subagents.spawn.failed",
+								{ error: spawned.error },
+							),
 						);
 					}
-					rememberRunKey(single.key, convId);
-					const executionId = host.getSubagent(convId)?.executionId;
+					const { convId, executionId } = spawned;
 					const keyLineZh = single.key ? `\nkey：${single.key}` : "";
 					const keyLineEn = single.key ? `\nkey: ${single.key}` : "";
 					const addressLine = executionId ? `\nrunId: ${executionId}` : "";
