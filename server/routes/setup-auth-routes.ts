@@ -96,7 +96,11 @@ export function registerSetupAndAuthRoutes(app: Express, deps: SetupAuthRouteDep
 		// 口令失败计数的唯一接入点（issue #969）：cookie / `?token=` / header / Bearer / WS 升级全部经过这里
 		const address = req.socket?.remoteAddress;
 		if (authBlocked(address)) return false;
-		if (requestTokens(req).some(sameSecret)) {
+		const candidates = requestTokens(req);
+		// 未携带任何口令的请求（登录页 HTML、静态资源、轮询探针）不是「猜错口令」，不计失败次数。
+		// 否则打开/刷新一次登录页就会累加多次，8 次即锁死该来源 60 秒，期间输对口令也登不上。
+		if (candidates.length === 0) return false;
+		if (candidates.some(sameSecret)) {
 			resetAuth(address);
 			return true;
 		}
