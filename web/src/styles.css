@@ -25189,7 +25189,7 @@
 
 	@media (max-width: 640px) {
 		.msg-model {
-			flex: 1 1 auto;
+			flex: 0 1 auto;
 			min-width: 0;
 			max-width: none;
 			overflow: hidden;
