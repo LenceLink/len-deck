@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { FiChevronRight, FiSearch, FiSmartphone, FiX } from "react-icons/fi";
 import { useT } from "../../i18n";
 import type { SettingsSaveStatus } from "../../settings-sync";
@@ -53,6 +53,29 @@ export function SettingsMobileHome({
 	const t = useT();
 	const searching = query.trim().length > 0;
 	const visibleGroups = groups.filter((group) => group.tabs.length > 0);
+	// 滚动区内快速轻点（<100ms）会被浏览器延迟跳过 :active，切页前短暂点亮当前行确保有按压反馈
+	const [pressedKey, setPressedKey] = useState<string | null>(null);
+	const pressTimerRef = useRef<number | null>(null);
+	useEffect(() => {
+		return () => {
+			if (pressTimerRef.current !== null) window.clearTimeout(pressTimerRef.current);
+		};
+	}, []);
+	const triggerRowOpen = useCallback((key: string, action: () => void) => {
+		if (pressTimerRef.current !== null) window.clearTimeout(pressTimerRef.current);
+		setPressedKey(key);
+		pressTimerRef.current = window.setTimeout(() => {
+			pressTimerRef.current = null;
+			setPressedKey(null);
+			action();
+		}, 60);
+	}, []);
+	const handleOpenTab = useCallback(
+		(id: string) => {
+			triggerRowOpen(`tab:${id}`, () => onOpen(id));
+		},
+		[onOpen, triggerRowOpen],
+	);
 	const saveText =
 		saveStatus === "saving"
 			? t("settingsSaveSaving")
@@ -110,7 +133,11 @@ export function SettingsMobileHome({
 							{t("settingsGroupMobile")}
 						</h2>
 						<div className="sm-card">
-							<button type="button" className="sm-row" onClick={onOpenNativeSettings}>
+							<button
+								type="button"
+								className={`sm-row${pressedKey === "native" ? " is-pressed" : ""}`}
+								onClick={() => triggerRowOpen("native", onOpenNativeSettings)}
+							>
 								<span className="sm-row-icon" aria-hidden="true">
 									<FiSmartphone />
 								</span>
@@ -127,7 +154,13 @@ export function SettingsMobileHome({
 					results.length > 0 ? (
 						<div className="sm-card">
 							{results.map((tab) => (
-								<MobileRow key={tab.id} tab={tab} group={tab.group} onOpen={onOpen} />
+								<MobileRow
+									key={tab.id}
+									tab={tab}
+									group={tab.group}
+									pressed={pressedKey === `tab:${tab.id}`}
+									onOpen={handleOpenTab}
+								/>
 							))}
 						</div>
 					) : (
@@ -146,7 +179,7 @@ export function SettingsMobileHome({
 							</h2>
 							<div className="sm-card">
 								{group.tabs.map((tab) => (
-									<MobileRow key={tab.id} tab={tab} onOpen={onOpen} />
+									<MobileRow key={tab.id} tab={tab} pressed={pressedKey === `tab:${tab.id}`} onOpen={handleOpenTab} />
 								))}
 							</div>
 						</section>
@@ -157,9 +190,19 @@ export function SettingsMobileHome({
 	);
 }
 
-function MobileRow({ tab, group, onOpen }: { tab: MobileSettingsTab; group?: string; onOpen: (id: string) => void }) {
+function MobileRow({
+	tab,
+	group,
+	pressed,
+	onOpen,
+}: {
+	tab: MobileSettingsTab;
+	group?: string;
+	pressed?: boolean;
+	onOpen: (id: string) => void;
+}) {
 	return (
-		<button type="button" className="sm-row" onClick={() => onOpen(tab.id)}>
+		<button type="button" className={`sm-row${pressed ? " is-pressed" : ""}`} onClick={() => onOpen(tab.id)}>
 			<span className="sm-row-icon" aria-hidden="true">
 				{tab.icon}
 			</span>

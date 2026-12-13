@@ -276,7 +276,6 @@ body:has(.settings-modal.is-mobile) .quick-ask-launcher {
 	text-align: left;
 	cursor: pointer;
 	-webkit-tap-highlight-color: transparent;
-	transition: background 0.12s ease;
 }
 .sm-row + .sm-row::before {
 	content: "";
@@ -287,8 +286,9 @@ body:has(.settings-modal.is-mobile) .quick-ask-launcher {
 	height: 1px;
 	background: var(--border-soft);
 }
-.sm-row:active {
-	background: var(--fill-press, rgba(127, 127, 127, 0.16));
+.sm-row:active,
+.sm-row.is-pressed {
+	background: color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .sm-row:focus-visible {
 	outline: 2px solid var(--accent);
