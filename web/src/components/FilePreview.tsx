@@ -389,7 +389,8 @@ export function FilePreview({
 			.join("/");
 		const abs = /^[A-Za-z]:(\/|$)/.test(wire) || wire.startsWith("/");
 		const base = abs ? `/api/preview/__abs__/${segs}` : `/api/preview/${segs}`;
-		return withToken(appUrl(`${base}?clientId=${encodeURIComponent(getClientId())}&allowJs=1`));
+		// HTML 预览在 sandbox="allow-scripts" iframe 内运行，禁止把 PI_WEB_TOKEN 拼进 URL，改靠 HttpOnly cookie 鉴权
+		return appUrl(`${base}?clientId=${encodeURIComponent(getClientId())}&allowJs=1`);
 	};
 	const fpHostNodes: Record<string, ReactNode> = {
 		"host:fp-md":

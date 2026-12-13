@@ -1146,6 +1146,7 @@
 	"approvalRuleValuePlaceholder": "匹配表达式或关键字…",
 	"approvalRuleReasonPlaceholder": "例如：检测到删除镜像或容器操作",
 	"approvalRuleLabelRequired": "请填写规则名称",
+	"approvalRuleValueRequired": "请填写匹配值",
 	"approvalRuleRegexInvalid": "正则表达式非法：{msg}",
 	"searchGlobal": "搜索",
 	"searchGlobalTip": "全局搜索：对话 / 项目 / 文件（Ctrl+K）",

@@ -72,7 +72,8 @@ export function resolveWorkspaceFileUrl(filePath: string, currentCwd?: string): 
 			.map((s) => encodeURIComponent(s))
 			.join("/");
 		const base = isAbs ? `/api/preview/__abs__/${segs}` : `/api/preview/${segs}`;
-		return withToken(appUrl(`${base}?clientId=${encodeURIComponent(cid)}&allowJs=1`));
+		// HTML 预览依赖 HttpOnly cookie 鉴权，避免把主口令暴露在 iframe/新窗口的 location.search 中
+		return appUrl(`${base}?clientId=${encodeURIComponent(cid)}&allowJs=1`);
 	}
 
 	const qs = new URLSearchParams({

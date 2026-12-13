@@ -337,7 +337,7 @@ export function useAppHostBridges({
 			openList: (files, initialIndex) => openFileList(files, initialIndex ?? 0),
 			isOpen: () => previewOpenRef.current || pluginFileOpenRef.current !== null,
 			openFolder: (path) => {
-				setPreviewFiles([]);
+				setPreviewFiles(null);
 				setPluginFile(null);
 				window.dispatchEvent(new CustomEvent("pi-open-dir", { detail: { path } }));
 				window.setTimeout(() => {

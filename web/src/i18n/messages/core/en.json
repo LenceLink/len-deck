@@ -1146,6 +1146,7 @@
 	"approvalRuleValuePlaceholder": "Pattern or keyword…",
 	"approvalRuleReasonPlaceholder": "e.g. Detected image or container removal",
 	"approvalRuleLabelRequired": "Please enter a rule name",
+	"approvalRuleValueRequired": "Please enter a match pattern",
 	"approvalRuleRegexInvalid": "Invalid regular expression: {msg}",
 	"searchGlobal": "Search",
 	"searchGlobalTip": "Global search: sessions / projects / files (Ctrl+K)",

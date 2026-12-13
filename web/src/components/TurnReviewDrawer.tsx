@@ -5,6 +5,7 @@ import { appSend } from "../app-globals";
 import { withToken } from "../auth-token";
 import { appUrl } from "../base-url";
 import { isFilePreviewOpen, openFilePreview } from "../file-preview-bridge";
+import { useOverlayZIndex } from "../overlay-stack";
 import { useI18n } from "../i18n";
 import { getClientId } from "../chat/chat-storage";
 import { appConfirm } from "./AppDialog";
@@ -18,6 +19,7 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 	const { locale, t } = useI18n();
 	const zh = locale.startsWith("zh");
 	const [open, setOpen] = useState(false);
+	const drawerZIndex = useOverlayZIndex(open);
 	const [selectedTurnId, setSelectedTurnId] = useState<string>("all");
 	const [focusFilePath, setFocusFilePath] = useState<string | null>(null);
 	const [expandedFiles, setExpandedFiles] = useState<Set<string>>(() => new Set());
@@ -232,7 +234,7 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 	};
 
 	return (
-		<div className="turn-review-backdrop" onClick={() => setOpen(false)}>
+		<div className="turn-review-backdrop" style={{ zIndex: drawerZIndex }} onClick={() => setOpen(false)}>
 			<aside
 				className="turn-review-drawer"
 				onClick={(e) => e.stopPropagation()}

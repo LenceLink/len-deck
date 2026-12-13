@@ -42,16 +42,18 @@ export function closeRollbackDialog(): void {
 	emitChange();
 }
 
-export function confirmRollback(restoreWorkspace: boolean): void {
-	if (!currentRequest) return;
-	appSend({
+export function confirmRollback(restoreWorkspace: boolean): boolean {
+	if (!currentRequest) return false;
+	const sent = appSend({
 		type: "rollback_session",
 		messageId: currentRequest.messageId,
 		conversationId: currentRequest.conversationId,
 		restoreWorkspace,
 	});
+	if (!sent) return false;
 	currentRequest = null;
 	emitChange();
+	return true;
 }
 
 export function useRollbackState(): RollbackRequest | null {

@@ -252,7 +252,7 @@ export function Dialog({ dialog }: DialogProps) {
 	useEffect(() => {
 		const onKeyDown = (e: KeyboardEvent) => {
 			const tag = (e.target as HTMLElement)?.tagName;
-			if (tag === "INPUT" || tag === "TEXTAREA") return;
+			if (tag === "INPUT" || tag === "TEXTAREA" || tag === "BUTTON" || tag === "A" || tag === "SELECT") return;
 
 			if (dialog.kind === "select") {
 				if (options.length === 0) return;

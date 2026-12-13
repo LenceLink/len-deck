@@ -27,7 +27,10 @@ export function registerFilePreviewRoutes(app: Express, deps: FilePreviewRouteDe
 	const { defaultCwd, getClientRoot, getRemoteSshService, resolveWorkspacePath } = deps;
 
 	app.use(["/api/file", "/api/attachment/:hash", "/api/preview"], (req, res, next) => {
-		res.setHeader("Content-Security-Policy", req.query.allowJs === "1" ? "sandbox allow-scripts" : "sandbox");
+		res.setHeader(
+			"Content-Security-Policy",
+			req.query.allowJs === "1" ? "sandbox allow-scripts; connect-src 'none'; form-action 'none'" : "sandbox",
+		);
 		res.setHeader("X-Content-Type-Options", "nosniff");
 		next();
 	});

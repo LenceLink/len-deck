@@ -222,6 +222,7 @@ export function matchApprovalRuleDetail(
 			break;
 		}
 		case "contains": {
+			if (!rule.value) return null;
 			const idx = fieldValue.toLowerCase().indexOf(rule.value.toLowerCase());
 			if (idx >= 0) {
 				matched = {
@@ -233,6 +234,7 @@ export function matchApprovalRuleDetail(
 			break;
 		}
 		case "prefix": {
+			if (!rule.value) return null;
 			if (fieldValue.toLowerCase().startsWith(rule.value.toLowerCase())) {
 				matched = {
 					index: 0,
@@ -370,6 +372,9 @@ export function normalizeApprovalRule(raw: unknown): ApprovalRule | null {
 						: "regex";
 
 	const value = typeof o.value === "string" ? o.value : "";
+	if (match !== "outside_workspace" && !value.trim()) {
+		return null;
+	}
 	if (match === "regex") {
 		try {
 			new RegExp(value);

@@ -478,6 +478,35 @@ export function SplitDiffView({
 	const rightColRef = useRef<HTMLDivElement>(null);
 	const syncingDirection = useRef<"left" | "right" | null>(null);
 
+	const parsedHunks = useMemo(() => {
+		return hunks.map((hunk) => {
+			const pairs: Array<{ left?: DiffLine; right?: DiffLine }> = [];
+			let i = 0;
+			while (i < hunk.lines.length) {
+				const cur = hunk.lines[i];
+				if (cur.type === "context") {
+					pairs.push({ left: cur, right: cur });
+					i++;
+				} else if (cur.type === "del") {
+					const next = hunk.lines[i + 1];
+					if (next && next.type === "add") {
+						pairs.push({ left: cur, right: next });
+						i += 2;
+					} else {
+						pairs.push({ left: cur, right: undefined });
+						i++;
+					}
+				} else if (cur.type === "add") {
+					pairs.push({ left: undefined, right: cur });
+					i++;
+				} else {
+					i++;
+				}
+			}
+			return { header: hunk.header, pairs };
+		});
+	}, [hunks]);
+
 	if (hunks.length === 0) {
 		if (isStreaming) {
 			return <div className="diff-empty-tip">⚡ {t("diffStreaming")}</div>;
@@ -509,35 +538,6 @@ export function SplitDiffView({
 			syncingDirection.current = null;
 		});
 	};
-
-	const parsedHunks = useMemo(() => {
-		return hunks.map((hunk) => {
-			const pairs: Array<{ left?: DiffLine; right?: DiffLine }> = [];
-			let i = 0;
-			while (i < hunk.lines.length) {
-				const cur = hunk.lines[i];
-				if (cur.type === "context") {
-					pairs.push({ left: cur, right: cur });
-					i++;
-				} else if (cur.type === "del") {
-					const next = hunk.lines[i + 1];
-					if (next && next.type === "add") {
-						pairs.push({ left: cur, right: next });
-						i += 2;
-					} else {
-						pairs.push({ left: cur, right: undefined });
-						i++;
-					}
-				} else if (cur.type === "add") {
-					pairs.push({ left: undefined, right: cur });
-					i++;
-				} else {
-					i++;
-				}
-			}
-			return { header: hunk.header, pairs };
-		});
-	}, [hunks]);
 
 	return (
 		<div className="diff-split-container">

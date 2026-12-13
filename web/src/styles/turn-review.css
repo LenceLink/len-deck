@@ -169,7 +169,6 @@
 .turn-review-backdrop {
 	position: fixed;
 	inset: 0;
-	z-index: 1200;
 	background: rgba(0, 0, 0, 0.45);
 	display: flex;
 	justify-content: flex-end;
@@ -335,7 +334,9 @@
 	border-right: 0;
 	cursor: pointer;
 	font-family: inherit;
-	transition: background 0.15s ease, color 0.15s ease;
+	transition:
+		background 0.15s ease,
+		color 0.15s ease;
 }
 .turn-review-gap-btn:hover:not(:disabled) {
 	background: rgba(88, 166, 255, 0.14);

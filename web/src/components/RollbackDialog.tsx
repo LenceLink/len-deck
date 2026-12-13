@@ -25,7 +25,9 @@ export function RollbackDialog() {
 		if (!req) return;
 		const onKeyDown = (e: KeyboardEvent) => {
 			if (e.key !== "Enter" || e.shiftKey || e.ctrlKey || e.metaKey) return;
-			const target = e.target as Node | null;
+			const target = e.target as HTMLElement | null;
+			const tag = target?.tagName;
+			if (tag === "BUTTON" || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "A") return;
 			const inDialog = !target || target === document.body || dialogRef.current?.contains(target);
 			if (!inDialog) return;
 			e.preventDefault();

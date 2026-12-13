@@ -66,11 +66,11 @@ export function syncFenceRenderers(plugins: UiPluginInfo[], epoch: number): void
 		}
 	}
 	if (!changed) return;
-	for (const lang of cache.keys()) {
-		if (!next.has(lang)) cache.delete(lang);
+	for (const [lang, entry] of cache.entries()) {
+		if (next.get(lang) !== entry.pluginId) cache.delete(lang);
 	}
 	for (const lang of failed) {
-		if (!next.has(lang)) failed.delete(lang);
+		if (!next.has(lang) || registry.get(lang) !== next.get(lang)) failed.delete(lang);
 	}
 	registry = next;
 	notifyRegistry();

@@ -509,9 +509,12 @@ export function ScmPanel({
 			const entry = branches.find((x) => x.name === name);
 			if (entry?.remote && typeof entry.remote === "string") {
 				const localName = name.slice(entry.remote.length + 1);
-				runGitCommand("git checkout", `git checkout -b ${localName} ${name} || git checkout ${name}`);
+				runGitCommand(
+					"git checkout",
+					`git checkout -b ${quotePath(localName)} ${quotePath(name)} || git checkout ${quotePath(name)}`,
+				);
 			} else {
-				runGitCommand("git checkout", `git checkout ${name}`);
+				runGitCommand("git checkout", `git checkout ${quotePath(name)}`);
 			}
 		},
 		[branches, notRepo, runGitCommand, status],
@@ -535,7 +538,7 @@ export function ScmPanel({
 				return;
 			if (force && !(await appConfirm(t("scmBranchForceDeleteConfirm2", { name }), { danger: true }))) return;
 			setBranchMenuOpen(false);
-			runGitCommand("git branch", `git branch ${force ? "-D" : "-d"} ${name}`);
+			runGitCommand("git branch", `git branch ${force ? "-D" : "-d"} ${quotePath(name)}`);
 		},
 		[notRepo, status, runGitCommand, t],
 	);
