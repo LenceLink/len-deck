@@ -1649,7 +1649,16 @@ export function App() {
 																		style={{ width: "100%", height: "100%", background: "var(--accent, #38bdf8)" }}
 																	/>
 																</div>
-																<div style={{ display: "flex", flexDirection: "column", gap: 6, padding: "8px 10px" }}>
+																<div
+																	style={{
+																		display: "flex",
+																		flexDirection: "column",
+																		gap: 6,
+																		padding: "8px 10px",
+																		maxHeight: "min(40vh, 280px)",
+																		overflowY: "auto",
+																	}}
+																>
 																	{runningJobs.map((job, idx) => (
 																		<div
 																			key={job.taskId || idx}
