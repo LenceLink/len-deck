@@ -1,5 +1,6 @@
 import {
 	Children,
+	cloneElement,
 	createContext,
 	isValidElement,
 	memo,
@@ -497,7 +498,11 @@ function PlainCodeBlock({ node: _node, children, ...props }: JSX.IntrinsicElemen
 									{i + 1}
 								</span>
 							)}
-							<code className="code-line-body">{nodes}</code>
+							<code className="code-line-body">
+								{nodes.map((node, j) =>
+									isValidElement(node) && node.key == null ? cloneElement(node, { key: j }) : node,
+								)}
+							</code>
 						</div>
 					))}
 				</pre>

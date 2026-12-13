@@ -754,7 +754,7 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 				)}
 			{hasWork && mountedOnceRef.current && (
 				<div
-					className={`work-cluster-scroll${expanded ? "" : " is-collapsed"}`}
+					className={`work-cluster-scroll${expanded ? (effectiveManualOpen === true ? " is-manual-open" : "") : " is-collapsed"}`}
 					ref={workScrollRef}
 					aria-hidden={!expanded}
 					inert={!expanded}

@@ -116,4 +116,36 @@ describe("stream segment identity", () => {
 		expect(container.querySelector("pre code")).toBe(highlighted);
 		expect(container.querySelector("p")).toBe(paragraph);
 	});
+
+	it("does not collapse back to initial short text when crossing the 600-char long-tail threshold", () => {
+		vi.useFakeTimers();
+		vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
+		render("A");
+		const nearLimit = `A${"b".repeat(594)}`;
+		render(nearLimit);
+		expect(container.textContent?.length).toBe(595);
+
+		const seenLengths: number[] = [];
+		const observer = new MutationObserver(() => {
+			seenLengths.push(container.textContent?.length ?? 0);
+		});
+		observer.observe(container, { subtree: true, childList: true, characterData: true });
+		try {
+			const crossed = `A${"b".repeat(600)}`;
+			render(crossed);
+			observer.takeRecords().forEach(() => seenLengths.push(container.textContent?.length ?? 0));
+			expect(container.textContent?.length).toBe(601);
+			// 跨过阈值当帧不得回退到挂载时的 1 字节短文本
+			expect(Math.min(...(seenLengths.length ? seenLengths : [601]))).toBeGreaterThanOrEqual(595);
+
+			// 刚进入长尾后 10ms 内再增长，仍走节流且不回退到旧短文本
+			vi.advanceTimersByTime(10);
+			render(`${crossed}12345`);
+			expect(container.textContent?.length).toBe(601);
+			act(() => vi.advanceTimersByTime(32));
+			expect(container.textContent?.length).toBe(606);
+		} finally {
+			observer.disconnect();
+		}
+	});
 });

@@ -9,6 +9,7 @@ export function PluginFenceBlock({ lang, code }: { lang: string; code: string })
 	const elRef = useRef<HTMLElement | null>(null);
 	const themeVersionRef = useRef(0);
 	const renderedThemeVersionRef = useRef(new WeakMap<HTMLElement, number>());
+	const renderedLangRef = useRef(lang);
 	const [el, setEl] = useState<HTMLElement | null>(null);
 
 	useEffect(() => {
@@ -26,9 +27,14 @@ export function PluginFenceBlock({ lang, code }: { lang: string; code: string })
 	useEffect(() => {
 		let cancelled = false;
 		const requestedThemeVersion = themeVersionRef.current;
-		setEl(null);
+		// 仅语言变化时立即清空旧视图；同语言内容更新保留旧节点直到新结果就绪，避免闪回原始代码块
+		if (renderedLangRef.current !== lang) {
+			renderedLangRef.current = lang;
+			setEl(null);
+		}
 		renderFence(lang, code).then((result) => {
 			if (cancelled) return;
+			renderedLangRef.current = lang;
 			if (result) renderedThemeVersionRef.current.set(result, requestedThemeVersion);
 			setEl(result);
 		});

@@ -189,10 +189,20 @@ const LONG_TAIL_INTERVAL_MS = 32;
 const Segment = memo(function Segment({ text, active, inFence }: { text: string; active: boolean; inFence: boolean }) {
 	const isLong = active && text.length >= LONG_TAIL_THRESHOLD;
 	const [rendered, setRendered] = useState(text);
+	const [prevLong, setPrevLong] = useState(isLong);
 	const [fenceCollapsed, setFenceCollapsed] = useState(false);
 	const lastRef = useRef(0);
 	const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const foldCtx = useMemo(() => ({ collapsed: fenceCollapsed, setCollapsed: setFenceCollapsed }), [fenceCollapsed]);
+
+	// 短文本首次跨过长尾阈值时同步追平 rendered，避免当帧回退到挂载时的旧短文本造成塌陷闪烁
+	if (isLong !== prevLong) {
+		setPrevLong(isLong);
+		if (isLong) {
+			setRendered(text);
+			lastRef.current = Date.now();
+		}
+	}
 
 	useEffect(() => {
 		if (!isLong) return;

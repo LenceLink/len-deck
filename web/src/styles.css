@@ -29488,8 +29488,11 @@
 	flex-direction: column;
 	gap: 4px;
 	min-width: 0;
-	/* 仅展开方向走高度过渡（用户主动点开时的平滑观感）；收起必须瞬时，见 .is-collapsed。
-	   保留 DOM 是为了不丢内层滚动位置（直接卸载会让内部 scrollTop 归零）。 */
+	/* 流式自动展开必须瞬时呈现，避免小窗首次出现或撑高时叠加 0.18s 高度动画；
+	   仅用户主动点开（.is-manual-open）走展开过渡；收起必须瞬时，见 .is-collapsed。 */
+	transition: none;
+}
+.work-cluster-scroll.is-manual-open {
 	transition:
 		max-height 0.18s ease,
 		opacity 0.18s ease,
