@@ -770,6 +770,23 @@ export const ChatInput = memo(function ChatInput({
 		};
 	}, [attachments.length, quickPhrasesEnabled, quickPhrases.length]);
 
+	// 实时测量悬浮 .inputbar 总高度写入 --composer-h，供滚动区底部留白与浮标定位补偿
+	useEffect(() => {
+		const el = composerRef.current;
+		const root = document.documentElement;
+		if (!el || typeof ResizeObserver === "undefined") return;
+		const syncHeight = () => {
+			root.style.setProperty("--composer-h", `${el.offsetHeight}px`);
+		};
+		syncHeight();
+		const ro = new ResizeObserver(syncHeight);
+		ro.observe(el);
+		return () => {
+			ro.disconnect();
+			root.style.removeProperty("--composer-h");
+		};
+	}, []);
+
 	const buildPromptAttachments = () =>
 		attachments.map((a) => {
 			if (a.mode === "quote") return { path: "", mode: "quote" as const, quote: a.quote };
