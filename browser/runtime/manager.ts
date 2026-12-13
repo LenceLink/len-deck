@@ -137,8 +137,9 @@ export class BrowserManager {
 	private readonly scriptRuns = new Map<string, TabScriptRun>();
 	/** 每个标签的 passkey 会话（CDP 虚拟认证器）；换文档不需要重建。 */
 	private readonly passkeySessions = new Map<string, PasskeySession>();
-	/** 这些 WebContents 的调试器是 passkey 挂上的：document-start 逻辑不能把它拆了。 */
-	private readonly passkeyDebuggable = new WeakSet<WebContents>();
+	/** 统一管理同一 WebContents 的 CDP debugger 引用归属（scripts / passkey），防互相误拆与 detach 状态漂移（B-01）。 */
+	private readonly cdpOwners = new WeakMap<WebContents, Set<"scripts" | "passkey">>();
+	private readonly cdpDetachWatched = new WeakSet<WebContents>();
 	private visible = true;
 	private bounds: Bounds = { x: 0, y: 0, width: 0, height: 0 };
 	private disposed = false;
@@ -863,6 +864,74 @@ export class BrowserManager {
 		}
 	}
 
+	/**
+	 * 申请持有目标 WebContents 的 CDP 调试器（B-01）：
+	 * - 按 owner（"scripts" | "passkey"）记引用计数，避免一方释放时误拆另一方的 CDP 会话；
+	 * - 监听 dbg "detach" 事件，外部/意外断开时立即复位 passkey 与 scripts 缓存状态，下次调用自动重建。
+	 */
+	private acquireDebugger(wc: WebContents, owner: "scripts" | "passkey"): Electron.Debugger | null {
+		const dbg = (wc as unknown as { debugger?: Electron.Debugger }).debugger;
+		if (!dbg || typeof dbg.sendCommand !== "function" || wc.isDestroyed()) return null;
+		if (!this.cdpDetachWatched.has(wc)) {
+			this.cdpDetachWatched.add(wc);
+			if (typeof dbg.on === "function") {
+				dbg.on("detach", () => {
+					this.handleDebuggerDetached(wc);
+				});
+			}
+		}
+		let owners = this.cdpOwners.get(wc);
+		if (!owners) {
+			owners = new Set();
+			this.cdpOwners.set(wc, owners);
+		}
+		const alreadyOwned = owners.has(owner);
+		owners.add(owner);
+		if (!dbg.isAttached()) {
+			try {
+				dbg.attach("1.3");
+			} catch (error) {
+				if (!alreadyOwned) owners.delete(owner);
+				throw error;
+			}
+		}
+		return dbg;
+	}
+
+	/** 释放 owner 对 CDP 调试器的引用；仅当最后一个 owner 退出时才真正 detach（B-01）。 */
+	private releaseDebugger(wc: WebContents, owner: "scripts" | "passkey"): void {
+		const owners = this.cdpOwners.get(wc);
+		if (!owners) return;
+		owners.delete(owner);
+		if (owners.size > 0) return;
+		this.cdpOwners.delete(wc);
+		const dbg = (wc as unknown as { debugger?: Electron.Debugger }).debugger;
+		if (dbg && typeof dbg.isAttached === "function" && dbg.isAttached()) {
+			try {
+				dbg.detach();
+			} catch {}
+		}
+	}
+
+	/** CDP 调试器断开时统一复位该 WebContents 关联的 passkey 认证器与 document-start 脚本状态（B-01）。 */
+	private handleDebuggerDetached(wc: WebContents): void {
+		this.cdpOwners.delete(wc);
+		for (const [tabId, record] of this.tabs) {
+			if (record.view.webContents !== wc) continue;
+			const passkey = this.passkeySessions.get(tabId);
+			if (passkey) {
+				passkey.enabled = false;
+				passkey.gateInjected = false;
+				passkey.authenticatorId = null;
+			}
+			const run = this.scriptRuns.get(tabId);
+			if (run) {
+				run.debuggerAttached = false;
+				run.cdp.clear();
+			}
+		}
+	}
+
 	/** document-start 只能靠 CDP 在「新文档首行」注入；失败就降级成 dom-ready 并记错误。 */
 	private async syncDocumentStartScripts(state: TabScriptRun, wc: WebContents, url: string): Promise<void> {
 		const dbg = (wc as unknown as { debugger?: Electron.Debugger }).debugger;
@@ -877,25 +946,20 @@ export class BrowserManager {
 			await this.removeCdpScript(dbg, identifier);
 		}
 		if (!wanted.length) {
-			// passkey 还要用同一个调试器（虚拟认证器绑在 CDP 会话上），不能因为它没脚本就拆掉
-			if (this.passkeyDebuggable.has(wc)) {
-				state.debuggerAttached = false;
-				return;
-			}
-			if (state.debuggerAttached && dbg.isAttached()) {
-				try {
-					dbg.detach();
-				} catch {}
+			if (state.debuggerAttached) {
+				this.releaseDebugger(wc, "scripts");
 			}
 			state.debuggerAttached = false;
 			return;
 		}
 		try {
-			if (!dbg.isAttached()) dbg.attach("1.3");
+			const attachedDbg = this.acquireDebugger(wc, "scripts");
+			if (!attachedDbg) return;
 			state.debuggerAttached = true;
-			await dbg.sendCommand("Page.enable");
+			await attachedDbg.sendCommand("Page.enable");
 		} catch (error) {
 			state.debuggerAttached = false;
+			this.releaseDebugger(wc, "scripts");
 			for (const script of wanted) state.errors.set(script.id, `document-start unavailable: ${messageOf(error)}`);
 			return;
 		}
@@ -961,16 +1025,14 @@ export class BrowserManager {
 			});
 	}
 
-	/** 确保本标签的虚拟认证器已就位（可能要在先 attach 调试器），返回它的 id。 */
+	/** 确保本标签的虚拟认证器已就位（通过统一 CDP refcount 申请调试器），返回它的 id。 */
 	private async ensurePasskeyAuthenticator(tabId: string, wc: WebContents): Promise<string | null> {
 		const session = this.passkeySessions.get(tabId);
-		const dbg = (wc as unknown as { debugger?: Electron.Debugger }).debugger;
-		if (!session || !dbg || typeof dbg.sendCommand !== "function" || wc.isDestroyed()) return null;
+		if (!session || wc.isDestroyed()) return null;
+		let dbg: Electron.Debugger | null = null;
 		try {
-			if (!dbg.isAttached()) {
-				dbg.attach("1.3");
-				this.passkeyDebuggable.add(wc);
-			}
+			dbg = this.acquireDebugger(wc, "passkey");
+			if (!dbg) return null;
 			if (!session.enabled) {
 				await dbg.sendCommand("WebAuthn.enable", { enableUI: false });
 				session.enabled = true;
