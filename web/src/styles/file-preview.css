@@ -7,7 +7,7 @@
 	min-height: 0;
 	width: 100%;
 	overflow: hidden;
-	background: rgba(0, 0, 0, 0.22);
+	background: var(--bg, var(--bg-elev));
 }
 
 .fp-edit-wrap .fp-editor,
