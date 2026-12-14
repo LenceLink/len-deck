@@ -26,10 +26,11 @@ export interface ChatScrollFsmState {
 }
 
 export type ChatScrollFsmEvent =
-	/** 切换会话：传入 convKey 时切入 switching 首帧保护态；未传 convKey 时保持直接重置语义 */
+	/** 切换会话：空会话等待异步首屏时进入 switching 保护态；已有消息或带跳转时直接落定 */
 	| {
 			type: "CONV_CHANGE";
 			convKey?: string;
+			awaitingInitialMessages?: boolean;
 			hasJumpTarget: boolean;
 			finalReplyId: string | null;
 			isStreaming?: boolean;
@@ -92,29 +93,25 @@ export function reduceChatScrollFsm(state: ChatScrollFsmState, event: ChatScroll
 	switch (event.type) {
 		case "CONV_CHANGE": {
 			const nextExempt = event.isStreaming ? null : event.finalReplyId;
-			if (event.convKey !== undefined) {
-				const nextConvKey = event.convKey;
-				const nextMode: ChatScrollMode = "switching";
-				if (
-					state.mode === nextMode &&
-					state.convKey === nextConvKey &&
-					state.exemptReplyId === nextExempt &&
-					state.anchor === null
-				) {
-					return state;
-				}
-				return {
-					mode: nextMode,
-					convKey: nextConvKey,
-					exemptReplyId: nextExempt,
-					anchor: null,
-				};
+			const nextConvKey = event.convKey !== undefined ? event.convKey : state.convKey;
+			// 切到空会话（等待异步历史首屏）时进入 switching 保护态，冻结预加载且不闪烁回底浮标；
+			// 已有消息或带跳转目标时直接落定 stick-bottom / user-free，避免首帧被 switching 挡住。
+			const nextMode: ChatScrollMode = event.hasJumpTarget
+				? "user-free"
+				: event.convKey !== undefined && event.awaitingInitialMessages
+					? "switching"
+					: "stick-bottom";
+			if (
+				state.mode === nextMode &&
+				state.convKey === nextConvKey &&
+				state.exemptReplyId === nextExempt &&
+				state.anchor === null
+			) {
+				return state;
 			}
-			const nextMode: ChatScrollMode = event.hasJumpTarget ? state.mode : "stick-bottom";
-			if (state.mode === nextMode && state.exemptReplyId === nextExempt && state.anchor === null) return state;
 			return {
-				...state,
 				mode: nextMode,
+				convKey: nextConvKey,
 				exemptReplyId: nextExempt,
 				anchor: null,
 			};

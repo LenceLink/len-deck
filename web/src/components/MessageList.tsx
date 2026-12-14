@@ -21,7 +21,12 @@ import { usePrependAnchor } from "../hooks/usePrependAnchor";
 import { useFreeScrollAnchor } from "../hooks/useFreeScrollAnchor";
 import { SearchBar } from "./SearchBar";
 import { useChatScroll } from "./use-chat-scroll";
-import { createChatScrollFsmState, reduceChatScrollFsm, type ChatScrollFsmState } from "./chat-scroll-fsm";
+import {
+	createChatScrollFsmState,
+	reduceChatScrollFsm,
+	type ChatScrollFsmEvent,
+	type ChatScrollFsmState,
+} from "./chat-scroll-fsm";
 import { deriveMessageWindowConfig, jumpToMessageElement } from "./scroll-viewport-controller";
 import { EmptyTemplateCards } from "./PromptTemplates";
 import { renderSlotToolbar } from "../slot-toolbar";
@@ -280,10 +285,17 @@ export function MessageList({
 	const earlierPageSize = windowConfig.preloadStep;
 	const convKey = `${state.conversationId ?? ""}:${state.sessionFile ?? ""}`;
 	const convResetKey = `${convKey}:${preview ? "1" : "0"}`;
-	// 唯一统一滚动状态机（与 useChatScroll / usePrependAnchor 共享，彻底消除双状态机同步胶水）
+	// 唯一统一滚动状态机（与 useChatScroll / usePrependAnchor 共享，所有迁移统一经由 dispatchFsm）
 	const scrollFsmRef = useRef<ChatScrollFsmState>(
 		createChatScrollFsmState(null, Boolean(state.isStreaming), convResetKey),
 	);
+	const dispatchFsmRef = useRef<((event: ChatScrollFsmEvent) => ChatScrollFsmState) | null>(null);
+	const dispatchScrollFsm = useCallback((event: ChatScrollFsmEvent): ChatScrollFsmState => {
+		if (dispatchFsmRef.current) return dispatchFsmRef.current(event);
+		const next = reduceChatScrollFsm(scrollFsmRef.current, event);
+		scrollFsmRef.current = next;
+		return next;
+	}, []);
 	const prevConvResetKeyRef = useRef(convResetKey);
 	const prevFirstMsgIdRef = useRef(messages[0]?.id);
 	const pagePendingRef = useRef(false);
@@ -305,22 +317,24 @@ export function MessageList({
 		visibleMessages,
 		convResetKey,
 		fsmRef: scrollFsmRef,
+		dispatchFsm: dispatchScrollFsm,
 		progUntilRef,
 	});
 
 	if (prevConvResetKeyRef.current !== convResetKey) {
 		prevConvResetKeyRef.current = convResetKey;
-		scrollFsmRef.current = reduceChatScrollFsm(scrollFsmRef.current, {
-			type: "CONV_CHANGE",
-			convKey: convResetKey,
-			hasJumpTarget: Boolean(jumpTarget || urlJumpMessageId),
-			finalReplyId: null,
-			isStreaming: state.isStreaming,
-		});
 		prevFirstMsgIdRef.current = messages[0]?.id;
 		pendingAnchorRef.current = null;
-		setPagePending(false);
+		pagePendingRef.current = false;
+		if (pagePendingTimerRef.current) {
+			clearTimeout(pagePendingTimerRef.current);
+			pagePendingTimerRef.current = null;
+		}
 	}
+
+	useLayoutEffect(() => {
+		setPagePending(false);
+	}, [convResetKey, setPagePending]);
 
 	useLayoutEffect(() => {
 		const firstId = messages[0]?.id;
@@ -377,7 +391,16 @@ export function MessageList({
 				releaseStalePrependAnchor();
 			}, 3000);
 		},
-		[preview, readOnly, messages, earlierPageSize, capturePrependAnchor, state.conversationId, setPagePending],
+		[
+			preview,
+			readOnly,
+			messages,
+			earlierPageSize,
+			capturePrependAnchor,
+			releaseStalePrependAnchor,
+			state.conversationId,
+			setPagePending,
+		],
 	);
 
 	const loadEarlier = useCallback(
@@ -534,8 +557,10 @@ export function MessageList({
 		const id = pendingJumpIdRef.current;
 		if (!id || !scrollRef.current?.querySelector(`[data-msg-id="${id}"]`)) return;
 		pendingJumpIdRef.current = null;
-		if (jumpToMessageElement(scrollRef.current, contentRef.current, id, progUntilRef)) escapedRef.current = true;
-	}, [jumpNonce, pinned, expanded, scrollRef]);
+		if (jumpToMessageElement(scrollRef.current, contentRef.current, id, progUntilRef)) {
+			dispatchScrollFsm({ type: "JUMP_TO_MESSAGE" });
+		}
+	}, [jumpNonce, pinned, expanded, scrollRef, dispatchScrollFsm]);
 
 	const rollbackEdit = useCallback(
 		(messageId: string) => {
@@ -560,12 +585,12 @@ export function MessageList({
 	useEffect(() => {
 		if (freshCompactionId && jumpedCompactionRef.current !== freshCompactionId) {
 			jumpedCompactionRef.current = freshCompactionId;
-			scrollFsmRef.current = reduceChatScrollFsm(scrollFsmRef.current, { type: "JUMP_TO_MESSAGE" });
+			dispatchScrollFsm({ type: "JUMP_TO_MESSAGE" });
 			jumpTo(freshCompactionId);
 		}
 		if (jumpTarget) {
 			if (jumpMsgId) {
-				scrollFsmRef.current = reduceChatScrollFsm(scrollFsmRef.current, { type: "JUMP_TO_MESSAGE" });
+				dispatchScrollFsm({ type: "JUMP_TO_MESSAGE" });
 				jumpTo(jumpMsgId);
 				onJumpDone?.();
 			} else if (state.sessionFile === jumpTarget.path && liveMessages.length > 0) {
@@ -575,7 +600,7 @@ export function MessageList({
 		if (urlJumpMessageId) {
 			const resolved = resolveMessageIdForJump(liveMessages, urlJumpMessageId);
 			if (resolved) {
-				scrollFsmRef.current = reduceChatScrollFsm(scrollFsmRef.current, { type: "JUMP_TO_MESSAGE" });
+				dispatchScrollFsm({ type: "JUMP_TO_MESSAGE" });
 				jumpTo(resolved);
 				onUrlJumpDone?.();
 			} else if (liveMessages.length > 0) {
@@ -592,11 +617,13 @@ export function MessageList({
 		liveMessages,
 		jumpTo,
 		onUrlJumpDone,
+		dispatchScrollFsm,
 	]);
 
 	const {
 		railRef,
 		stickBottom,
+		dispatchFsm,
 		scrollToBottom: rawScrollToBottom,
 		pinToBottom,
 		pauseForSelection,
@@ -632,6 +659,7 @@ export function MessageList({
 		scheduleActiveFromScroll,
 		userPromptNonce,
 	});
+	dispatchFsmRef.current = dispatchFsm;
 	// 用户已脱离跟随（自由浏览）：此时收尾塌陷会把阅读位置整屏抬走，故推迟工作区收起
 	const readAway = escapedRef.current;
 	// 自由浏览态阅读位置保护：内容塌陷（工具卡自动折叠 / 工作区收起 / 正文重排）时同步补偿 scrollTop。
@@ -662,16 +690,6 @@ export function MessageList({
 		setScrollBottomNonce((n) => n + 1);
 		rawScrollToBottom();
 	}, [rawScrollToBottom]);
-	useLayoutEffect(() => {
-		if (scrollFsmRef.current.mode !== "switching" || (messages.length === 0 && !state.sessionFile)) return;
-		const jumpToMessage = Boolean(jumpTarget || urlJumpMessageId);
-		scrollFsmRef.current = reduceChatScrollFsm(scrollFsmRef.current, { type: "SWITCH_SETTLED", jumpToMessage });
-		if (!jumpToMessage && stickRef.current && !escapedRef.current) {
-			pinToBottom();
-			const rafId = requestAnimationFrame(() => pinToBottom());
-			return () => cancelAnimationFrame(rafId);
-		}
-	}, [convResetKey, messages.length, state.sessionFile, jumpTarget, urlJumpMessageId, pinToBottom]);
 
 	const hideQuestionNav = useHideQuestionNav();
 	const hasQuestions = questions.length > 0 && !hideQuestionNav;

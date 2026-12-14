@@ -2,7 +2,7 @@
 // 本文件不得持有任何 ref / 状态，滚动状态机仍只住在 use-chat-scroll.ts。
 import type React from "react";
 import type { ToolStatus, UiMessage, UiState } from "../types";
-import type { ChatScrollFsmState } from "./chat-scroll-fsm";
+import type { ChatScrollFsmEvent, ChatScrollFsmState } from "./chat-scroll-fsm";
 import { splitTurnWork } from "./message-cluster";
 import { getElementVisualRect } from "./scroll-viewport-controller";
 
@@ -133,6 +133,8 @@ export interface UseChatScrollReturn {
 	stickBottom: boolean;
 	escapedRef: React.MutableRefObject<boolean>;
 	stickRef: React.MutableRefObject<boolean>;
+	/** 唯一状态机迁移派发器（同步更新 fsmRef / stickRef / escapedRef / stickBottom） */
+	dispatchFsm: (event: ChatScrollFsmEvent) => ChatScrollFsmState;
 	scrollToBottom: () => void;
 	pinToBottom: () => void;
 	disengageStick: () => void;

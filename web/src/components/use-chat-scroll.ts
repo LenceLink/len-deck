@@ -536,6 +536,9 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				hasJumpTarget: Boolean(jumpTarget || urlJumpMessageId),
 			})
 		) {
+			if (fsm.mode === "switching") {
+				dispatchFsm({ type: "SWITCH_SETTLED", jumpToMessage: false });
+			}
 			scrollToBottomInternal(false);
 			return;
 		}
@@ -581,15 +584,21 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				clearTimeout(pendingPromptTimerRef.current);
 				pendingPromptTimerRef.current = null;
 			}
+			const hasJump = Boolean(jumpTarget || urlJumpMessageId);
 			dispatchFsm({
 				type: "CONV_CHANGE",
-				hasJumpTarget: Boolean(jumpTarget || urlJumpMessageId),
+				convKey,
+				awaitingInitialMessages: !hasJump && messages.length === 0,
+				hasJumpTarget: hasJump,
 				finalReplyId: finalReplyKeyRef.current,
 				isStreaming: isStreamingRef.current,
 			});
-			pendingConvBottomRef.current = !jumpTarget && !urlJumpMessageId && messages.length === 0;
+			pendingConvBottomRef.current = !hasJump && messages.length === 0;
 		}
 		if (shouldScroll || isNewOptimisticEcho) {
+			if (readFsm().mode === "switching") {
+				dispatchFsm({ type: "SWITCH_SETTLED", jumpToMessage: false });
+			}
 			scrollToBottomInternal(convChanged && !isStreamingRef.current);
 		}
 	}, [
@@ -606,18 +615,25 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	]);
 
 	useLayoutEffect(() => {
+		const fsm = readFsm();
 		if (
 			pendingConvBottomRef.current &&
 			messages.length > 0 &&
 			!jumpTarget &&
 			!urlJumpMessageId &&
-			isFsmAutoFollowing(readFsm())
+			(fsm.mode === "switching" || isFsmAutoFollowing(fsm))
 		) {
 			pendingConvBottomRef.current = false;
+			if (fsm.mode === "switching") {
+				dispatchFsm({ type: "SWITCH_SETTLED", jumpToMessage: false });
+			}
 			// 与同步切换保持一致：非流式历史会话异步补齐首屏时豁免末尾旧回复，直接滚到最底
 			scrollToBottomInternal(!isStreamingRef.current);
+		} else if (fsm.mode === "switching" && (jumpTarget || urlJumpMessageId)) {
+			pendingConvBottomRef.current = false;
+			dispatchFsm({ type: "SWITCH_SETTLED", jumpToMessage: true });
 		}
-	}, [messages.length, jumpTarget, urlJumpMessageId, scrollToBottomInternal, readFsm]);
+	}, [messages.length, jumpTarget, urlJumpMessageId, scrollToBottomInternal, readFsm, dispatchFsm]);
 
 	const prevUserPromptNonceRef = useRef(userPromptNonce ?? 0);
 	useLayoutEffect(() => {
@@ -638,6 +654,9 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			pendingPromptRef.current = true;
 			// 用户已在当前空会话主动发送消息，取消切会话异步补齐首屏的旧豁免标记，避免首条非流式秒回被误豁免
 			pendingConvBottomRef.current = false;
+			if (readFsm().mode === "switching") {
+				dispatchFsm({ type: "SWITCH_SETTLED", jumpToMessage: false });
+			}
 			if (pendingPromptTimerRef.current) clearTimeout(pendingPromptTimerRef.current);
 			pendingPromptTimerRef.current = setTimeout(() => {
 				pendingPromptRef.current = false;
@@ -646,7 +665,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			}, 10_000);
 			scrollToBottom();
 		}
-	}, [userPromptNonce, scrollToBottom]);
+	}, [userPromptNonce, scrollToBottom, readFsm, dispatchFsm]);
 
 	useLayoutEffect(() => {
 		const el = scrollRef.current;
@@ -804,6 +823,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		stickBottom,
 		escapedRef,
 		stickRef,
+		dispatchFsm,
 		scrollToBottom,
 		pinToBottom,
 		disengageStick,

@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { act, createElement, useRef } from "react";
 import { createRoot } from "react-dom/client";
+import { createChatScrollFsmState, type ChatScrollFsmState } from "../../web/src/components/chat-scroll-fsm";
 import { useChatScroll, type UseChatScrollReturn } from "../../web/src/components/use-chat-scroll";
 import { computeFinalReplyPinTop } from "../../web/src/components/chat-scroll-helpers";
 import type { UiMessage } from "../../web/src/types";
@@ -29,6 +30,7 @@ describe("useChatScroll — 用户发送后的强制贴底", () => {
 		isStreaming?: boolean;
 		nonce?: number;
 		stableKeyMap?: ReadonlyMap<string, string>;
+		fsmRef?: { current: ChatScrollFsmState };
 	}) {
 		const scrollEl = document.createElement("div");
 		let st = 0;
@@ -63,6 +65,7 @@ describe("useChatScroll — 用户发送后的强制贴底", () => {
 			const scrollRef = useRef<HTMLDivElement | null>(scrollEl);
 			latest = useChatScroll({
 				scrollRef,
+				fsmRef: opts.fsmRef,
 				messages: props.messages,
 				isStreaming: props.isStreaming,
 				stableKeyMap: props.stableKeyMap,
@@ -319,5 +322,25 @@ describe("useChatScroll — 用户发送后的强制贴底", () => {
 			h.api.pinToBottom();
 		});
 		expect(h.getScrollTop()).toBe(1450);
+	});
+
+	it("外部共享 fsmRef 初始处于 switching 时，历史会话首屏直接滚到底部而不误停在旧长回复顶部", () => {
+		const fsmRef = { current: createChatScrollFsmState(null, false, "conv-hist:sess-1:0") };
+		expect(fsmRef.current.mode).toBe("switching");
+		const h = mountHarness({ messages, isStreaming: false, fsmRef });
+		expect(fsmRef.current.mode).toBe("stick-bottom");
+		expect(h.getScrollTop()).toBe(2000);
+		expect(h.api.stickBottom).toBe(true);
+	});
+
+	it("外部共享 fsmRef 处于 switching 的空会话直接开始流式输出时，自动退出 switching 并正常跟随/停靠", () => {
+		const fsmRef = { current: createChatScrollFsmState(null, false, "conv-empty::0") };
+		expect(fsmRef.current.mode).toBe("switching");
+		const h = mountHarness({ messages: [], isStreaming: false, fsmRef });
+		expect(fsmRef.current.mode).toBe("switching");
+
+		h.render({ messages, isStreaming: true });
+		expect(fsmRef.current.mode).toBe("pinned-reply-top");
+		expect(h.getScrollTop()).toBe(1197);
 	});
 });

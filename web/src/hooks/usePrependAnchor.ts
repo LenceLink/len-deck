@@ -23,10 +23,22 @@ export function usePrependAnchor(opts: {
 	convResetKey?: string;
 	/** 统一聊天滚动状态机引用 */
 	fsmRef: React.MutableRefObject<ChatScrollFsmState>;
+	/** 可选：统一状态迁移派发器（传入时经由它同步 stickRef / escapedRef / stickBottom，避免投影失步） */
+	dispatchFsm?: (event: import("../components/chat-scroll-fsm").ChatScrollFsmEvent) => ChatScrollFsmState;
 	/** 与 useChatScroll 共享的程序化滚动宽限 ref；补偿 scrollTop 前推进，避免被误判为用户主动滚动 */
 	progUntilRef?: React.MutableRefObject<number>;
 }) {
-	const { scrollRef, messages, fsmRef, progUntilRef } = opts;
+	const { scrollRef, messages, fsmRef, dispatchFsm, progUntilRef } = opts;
+	const dispatch = useCallback(
+		(event: import("../components/chat-scroll-fsm").ChatScrollFsmEvent) => {
+			if (dispatchFsm) {
+				dispatchFsm(event);
+			} else {
+				fsmRef.current = reduceChatScrollFsm(fsmRef.current, event);
+			}
+		},
+		[dispatchFsm, fsmRef],
+	);
 	const visibleMessages = opts.visibleMessages ?? messages;
 	const visibleFirstId = visibleMessages[0]?.id;
 	const visibleLastId = visibleMessages[visibleMessages.length - 1]?.id;
@@ -80,9 +92,9 @@ export function usePrependAnchor(opts: {
 			};
 			pendingAnchorsRef.current = anchors;
 			pendingAnchorRef.current = anchor;
-			fsmRef.current = reduceChatScrollFsm(fsmRef.current, { type: "PREPEND_START", anchor });
+			dispatch({ type: "PREPEND_START", anchor });
 		},
-		[findTopAnchors, messages, scrollRef, fsmRef],
+		[findTopAnchors, messages, scrollRef, dispatch],
 	);
 
 	/** 按候选锚点链执行单次同步 scrollTop 补偿；全失锚时不盲推 scrollHeight 差值 */
@@ -121,16 +133,16 @@ export function usePrependAnchor(opts: {
 		if (!pend) return;
 		restorePrependAnchor(pend);
 		settleNonceRef.current += 1;
-		fsmRef.current = reduceChatScrollFsm(fsmRef.current, { type: "PREPEND_SETTLED" });
-	}, [restorePrependAnchor, fsmRef]);
+		dispatch({ type: "PREPEND_SETTLED" });
+	}, [restorePrependAnchor, dispatch]);
 
 	const releaseStalePrependAnchor = useCallback(() => {
 		if (fsmRef.current.mode === "anchored-prepend") {
 			pendingAnchorRef.current = null;
 			pendingAnchorsRef.current = [];
-			fsmRef.current = reduceChatScrollFsm(fsmRef.current, { type: "PREPEND_SETTLED" });
+			dispatch({ type: "PREPEND_SETTLED" });
 		}
-	}, [fsmRef]);
+	}, [fsmRef, dispatch]);
 
 	if (prevResetKeyRef.current !== convResetKey) {
 		prevResetKeyRef.current = convResetKey;
