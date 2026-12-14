@@ -1092,8 +1092,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			}
 
 			let port = await this.discoverConnectRpcPort(pid);
-			if (!port) {
-				// 服务刚重启后 agy acp 尚未加载任何会话，ConnectRPC 端口尚未监听；先 session/resume 唤醒后再探测
+			const ensureSessionResumed = async () => {
+				// 抑制恢复期间可能推送的历史重放通知，仅加载底层 run state
+				this.suppressReplaySessionIds.add(sessionId);
 				try {
 					await this.sendRpc(proc, "session/resume", {
 						sessionId,
@@ -1103,16 +1104,23 @@ export class AgyAcpDriver extends BaseAgentDriver {
 					this.loadedSessions.set(sessionId, { cwd: this.cwd, modelId: "", effort: "" });
 				} catch (resumeErr) {
 					console.warn("[agy-acp] revertToTurn pre-resume failed:", resumeErr);
+				} finally {
+					this.suppressReplaySessionIds.delete(sessionId);
 				}
-				port = await this.discoverConnectRpcPort(pid);
+			};
+			if (!port || !this.loadedSessions.has(sessionId)) {
+				// 服务重启或当前进程仅加载过其他会话时，ConnectRPC 端口可能已存在，仍需确保目标会话已恢复 run state
+				await ensureSessionResumed();
+				if (!port) {
+					port = await this.discoverConnectRpcPort(pid);
+				}
 			}
 			if (!port) {
 				return { ok: false, reason: `未探测到进程 PID=${pid} 的明文 ConnectRPC 端口` };
 			}
 
-			const res = await fetch(
-				`http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/RevertToCascadeStep`,
-				{
+			const callRevert = () =>
+				fetch(`http://127.0.0.1:${port}/exa.language_server_pb.LanguageServerService/RevertToCascadeStep`, {
 					method: "POST",
 					headers: { "Content-Type": "application/json" },
 					body: JSON.stringify({
@@ -1121,10 +1129,17 @@ export class AgyAcpDriver extends BaseAgentDriver {
 						conversationOnly: true,
 					}),
 					signal: AbortSignal.timeout(5000),
-				},
-			);
+				});
+
+			let res = await callRevert();
+			let errBody = res.status !== 200 ? await res.text().catch(() => "") : "";
+			// 若底层仍提示 run state not found（如记录已存在但底层状态已清理），尝试重新 resume 后重试一次
+			if (res.status !== 200 && errBody.includes("run state not found")) {
+				await ensureSessionResumed();
+				res = await callRevert();
+				errBody = res.status !== 200 ? await res.text().catch(() => "") : "";
+			}
 			if (res.status !== 200) {
-				const errBody = await res.text().catch(() => "");
 				// 底层 cascade 已截断时（如回滚后未发新消息覆盖 transcript.jsonl 旧尾部），
 				// RevertToCascadeStep 会返回 step_index out of bounds；静默刷新游标后按成功处理
 				if (errBody.includes("step_index out of bounds")) {

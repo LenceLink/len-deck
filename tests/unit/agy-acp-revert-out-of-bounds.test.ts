@@ -63,6 +63,7 @@ describe("agy-acp revertToTurn step_index out of bounds 兜底", () => {
 			.fn()
 			.mockResolvedValue(new Response('{"code":"internal","message":"database locked"}', { status: 500 }));
 		const { driver, sendRpc } = createDriverStub(fetchMock as unknown as typeof fetch);
+		driver.loadedSessions.set("sid-err-1", { cwd: "/tmp/agy-revert-test", modelId: "", effort: "" });
 		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
 		const res = await driver.revertToTurn("sid-err-1", {
@@ -75,6 +76,58 @@ describe("agy-acp revertToTurn step_index out of bounds 兜底", () => {
 		expect(res.reason).toContain("database locked");
 		expect(sendRpc).not.toHaveBeenCalled();
 		warn.mockRestore();
+	});
+
+	it("端口已存在但会话未加载时先 session/resume 再调用 RevertToCascadeStep", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
+		const { driver, fakeProc, sendRpc } = createDriverStub(fetchMock as unknown as typeof fetch);
+
+		const res = await driver.revertToTurn("sid-cold-1", {
+			messageId: "u-1",
+			userTurnIndex: 2,
+		});
+
+		expect(res).toEqual({ ok: true });
+		expect(sendRpc).toHaveBeenNthCalledWith(1, fakeProc, "session/resume", {
+			sessionId: "sid-cold-1",
+			cwd: "/tmp/agy-revert-test",
+			mcpServers: [],
+		});
+		expect(sendRpc).toHaveBeenNthCalledWith(2, fakeProc, "session/load", {
+			sessionId: "sid-cold-1",
+			cwd: "/tmp/agy-revert-test",
+			mcpServers: [],
+		});
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+
+	it("RevertToCascadeStep 返回 run state not found 时重新 resume 并重试一次", async () => {
+		const fetchMock = vi
+			.fn()
+			.mockResolvedValueOnce(
+				new Response('{"code":"unknown","message":"run state not found (error ID: abc)"}', { status: 500 }),
+			)
+			.mockResolvedValueOnce(new Response("{}", { status: 200 }));
+		const { driver, fakeProc, sendRpc } = createDriverStub(fetchMock as unknown as typeof fetch);
+		driver.loadedSessions.set("sid-stale-1", { cwd: "/tmp/agy-revert-test", modelId: "", effort: "" });
+
+		const res = await driver.revertToTurn("sid-stale-1", {
+			messageId: "u-1",
+			userTurnIndex: 2,
+		});
+
+		expect(res).toEqual({ ok: true });
+		expect(fetchMock).toHaveBeenCalledTimes(2);
+		expect(sendRpc).toHaveBeenNthCalledWith(1, fakeProc, "session/resume", {
+			sessionId: "sid-stale-1",
+			cwd: "/tmp/agy-revert-test",
+			mcpServers: [],
+		});
+		expect(sendRpc).toHaveBeenNthCalledWith(2, fakeProc, "session/load", {
+			sessionId: "sid-stale-1",
+			cwd: "/tmp/agy-revert-test",
+			mcpServers: [],
+		});
 	});
 
 	it("越界后 session/load 刷新游标失败时返回失败", async () => {
