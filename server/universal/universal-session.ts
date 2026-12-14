@@ -7601,7 +7601,7 @@ export class UniversalSession implements DispatchSession {
 				systemPrompt,
 				userPrompt: input,
 				signal: ac.signal,
-				maxTokens: 400,
+				maxTokens: 4096,
 				runEphemeral: async ({ isAgySpec, specModelId, thinkingLevel }) => {
 					const targetDriver = isAgySpec ? getQuickAskAcpDriver() : ephemeralDriver;
 					if (typeof targetDriver.runEphemeralPrompt === "function") {

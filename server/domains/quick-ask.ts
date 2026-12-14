@@ -72,11 +72,7 @@ export interface QuickAskStatelessPromptOptions {
 	signal: AbortSignal;
 	maxTokens?: number;
 	/** 当模型属于 agy/agy-acp 或无可用 API 模型时，交给宿主提供的临时无历史通道执行 */
-	runEphemeral?: (params: {
-		isAgySpec: boolean;
-		specModelId: string;
-		thinkingLevel: string;
-	}) => Promise<string | null>;
+	runEphemeral?: (params: { isAgySpec: boolean; specModelId: string; thinkingLevel: string }) => Promise<string | null>;
 }
 
 /**
@@ -110,8 +106,10 @@ export async function runQuickAskStatelessPrompt(options: QuickAskStatelessPromp
 				},
 				{
 					signal: options.signal,
-					maxTokens: options.maxTokens ?? 400,
+					maxTokens: options.maxTokens ?? 4096,
 					sessionId: modelSessionId(),
+					// 与随手问主链路对齐：开启思考档位时向 SDK 透传 reasoning
+					...(qaSettings.quickAskThinking !== "off" ? { reasoning: qaSettings.quickAskThinking } : {}),
 				},
 			);
 			if (msg.stopReason === "error" || msg.stopReason === "aborted") {
@@ -121,7 +119,11 @@ export async function runQuickAskStatelessPrompt(options: QuickAskStatelessPromp
 				.filter((b) => b.type === "text")
 				.map((b) => (b as { text?: string }).text ?? "")
 				.join("\n");
-			if (text) return text;
+			if (!text.trim()) {
+				// 命中了独立 API 模型但正文为空（例如思考阶段耗尽预算），禁止再误回退到 agy-acp
+				throw new Error(`Model ${specProvider}/${specModelId} returned an empty response`);
+			}
+			return text;
 		} else if (qaSettings.quickAskModel) {
 			throw new Error(`Model not found: ${qaSettings.quickAskModel}`);
 		}
