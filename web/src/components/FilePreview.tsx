@@ -165,10 +165,10 @@ export function FilePreview({
 	const editMeasureRef = useRef<HTMLDivElement | null>(null);
 	const editHighlightRef = useRef<HTMLDivElement | null>(null);
 	const editHighlightInnerRef = useRef<HTMLDivElement | null>(null);
-	/** 进入编辑态后待定位的起始行及是否保留上方 2 行上下文（来自预览态当前浏览位置） */
-	const pendingEditLineRef = useRef<{ line: number; keepContext: boolean } | null>(null);
-	/** 退出编辑回到预览后待恢复的视口顶部可见行（避免跳回文件开头） */
-	const pendingPreviewLineRef = useRef<number | null>(null);
+	/** 进入编辑态后待定位的起始行与预览滚动位置（保持视口一致，避免点击编辑时跳动） */
+	const pendingEditLineRef = useRef<{ line: number; scrollTop: number } | null>(null);
+	/** 退出编辑回到预览后待恢复的精确滚动位置（避免跳回文件开头或行顶对齐跳动） */
+	const pendingPreviewScrollRef = useRef<number | null>(null);
 	const initialScrollKeyRef = useRef<string>("");
 	const pendingWrapAnchorRef = useRef<{ line: number; offsetTop: number } | null>(null);
 	const addedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -185,30 +185,6 @@ export function FilePreview({
 	);
 
 	const hasTabFiles = Array.isArray(files) && files.length > 1;
-	/** 计算编辑区当前视口顶部第一行可见行（退出编辑回到预览时用于恢复滚动位置） */
-	const resolveEditVisibleLine = (): number => {
-		const gutter = editGutterRef.current;
-		if (!gutter) return 1;
-		const nums = gutter.children;
-		if (nums.length === 0) return 1;
-		const gutterRect = gutter.getBoundingClientRect();
-		// 行号栏与编辑区同步滚动，按文档顺序垂直单调递增，二分查找视口顶部第一行可见行
-		let lo = 0;
-		let hi = nums.length - 1;
-		let ans = 0;
-		while (lo <= hi) {
-			const mid = (lo + hi) >> 1;
-			const rect = (nums[mid] as HTMLElement).getBoundingClientRect();
-			// 1px 容差：贴顶上一行可能因亚像素残留露出不到 1px，避免误判为可见行导致进出编辑漂移
-			if (rect.bottom > gutterRect.top + 1) {
-				ans = mid;
-				hi = mid - 1;
-			} else {
-				lo = mid + 1;
-			}
-		}
-		return ans + 1;
-	};
 
 	useEffect(() => {
 		setLoaded(null);
@@ -221,7 +197,7 @@ export function FilePreview({
 		setWrap(shouldDefaultWrap(file.name || file.path));
 		initialScrollKeyRef.current = "";
 		pendingEditLineRef.current = null;
-		pendingPreviewLineRef.current = null;
+		pendingPreviewScrollRef.current = null;
 		editViewRef.current = false;
 		savingRef.current = false;
 		setSaving(false);
@@ -246,8 +222,8 @@ export function FilePreview({
 				if (saveTimer.current) clearTimeout(saveTimer.current);
 				setSaving(false);
 				setSaveUnknown(false);
-				// 保存成功后退出编辑态，记录当前编辑区浏览行供预览恢复滚动位置
-				pendingPreviewLineRef.current = resolveEditVisibleLine();
+				// 保存成功后退出编辑态，记录编辑区当前精确滚动位置供预览原位恢复
+				pendingPreviewScrollRef.current = editTextareaRef.current?.scrollTop ?? null;
 				setEditing(false);
 				setDraft(content.text);
 				if (editViewRef.current) {
@@ -547,7 +523,7 @@ export function FilePreview({
 		const ta = editTextareaRef.current;
 		const gutter = editGutterRef.current;
 		if (!ta || !gutter) return;
-		// 进入编辑态时按预览当前浏览行定位光标与滚动条（仅执行一次）
+		// 进入编辑态时定位光标到当前浏览/选中行，并沿用预览态精确滚动位置（仅执行一次）
 		const target = pendingEditLineRef.current;
 		if (target !== null) {
 			pendingEditLineRef.current = null;
@@ -561,14 +537,9 @@ export function FilePreview({
 				ta.focus({ preventScroll: true });
 				ta.setSelectionRange(offset, offset);
 				ta.scrollLeft = 0;
-				if (target.keepContext) {
-					// 选中行定位：目标行顶部留 2 行上下文
-					ta.scrollTop = Math.max(0, lineEl.offsetTop - lineEl.offsetHeight * 2);
-				} else {
-					// 视口顶部行定位：该行贴顶（首行保留顶部内边距）
-					ta.scrollTop = line <= 1 ? 0 : lineEl.offsetTop;
-				}
 			}
+			// 预览与编辑区字体/行高/内边距/折行宽度一致，直接恢复原 scrollTop 可保持逐像素对齐，避免吸附到行顶跳动
+			ta.scrollTop = target.scrollTop;
 		}
 		syncEditScroll();
 	}, [editing, draft, wrap, zoom, loaded, syncEditLineHeights, syncEditScroll, editLineCount, editLines]);
@@ -652,21 +623,16 @@ export function FilePreview({
 		};
 	}, [loaded, file.path, file.startLine, file.endLine, lines.length]);
 
-	// 退出编辑态回到源码预览时，将编辑区当前浏览行对齐到预览视口顶部，避免跳回文件开头
+	// 退出编辑态回到源码预览时，沿用编辑区精确滚动位置，避免跳回文件开头或行顶对齐跳动
 	useLayoutEffect(() => {
 		if (editing || !loaded || !samePreviewPath(loaded.path, file.path)) return;
-		const target = pendingPreviewLineRef.current;
+		const target = pendingPreviewScrollRef.current;
 		if (target === null) return;
-		pendingPreviewLineRef.current = null;
+		pendingPreviewScrollRef.current = null;
 		const container = codeContainerRef.current;
-		if (!container || lines.length === 0) return;
-		const line = Math.min(Math.max(1, target), lines.length);
-		const lineEl = container.querySelector<HTMLElement>(`[data-line="${line}"]`);
-		if (!lineEl) return;
-		const containerRect = container.getBoundingClientRect();
-		const lineRect = lineEl.getBoundingClientRect();
-		container.scrollTop = line <= 1 ? 0 : Math.max(0, container.scrollTop + lineRect.top - containerRect.top);
-	}, [editing, loaded, file.path, lines.length]);
+		if (!container) return;
+		container.scrollTop = target;
+	}, [editing, loaded, file.path]);
 
 	// 切换换行/非换行时，保持当前选定行在视口中的相对位置不变，避免折行高度突变造成跳偏
 	useLayoutEffect(() => {
@@ -736,18 +702,19 @@ export function FilePreview({
 	const canEdit =
 		loaded !== null && loaded.kind === "text" && !loaded.binary && !loaded.truncated && !isOfficeFile(file.name);
 
-	/** 计算点击编辑时应定位的起始行：优先视口内选中的起始行，否则取视口顶部第一行可见行 */
-	const resolveCurrentBrowseLine = (): { line: number; keepContext: boolean } => {
+	/** 计算点击编辑时应定位的起始行，并记录预览区当前精确 scrollTop（保持视口位置不跳动） */
+	const resolveCurrentBrowseLine = (): { line: number; scrollTop: number } => {
 		const container = codeContainerRef.current;
-		if (!container) return { line: 1, keepContext: false };
+		if (!container) return { line: 1, scrollTop: 0 };
+		const scrollTop = container.scrollTop;
 		const lineEls = container.querySelectorAll<HTMLElement>(".fp-line");
-		if (lineEls.length === 0) return { line: 1, keepContext: false };
+		if (lineEls.length === 0) return { line: 1, scrollTop };
 		const containerRect = container.getBoundingClientRect();
 		if (sel) {
 			const idx = Math.min(Math.max(1, sel.start), lineEls.length) - 1;
 			const selRect = lineEls[idx].getBoundingClientRect();
 			if (selRect.bottom > containerRect.top && selRect.top < containerRect.bottom) {
-				return { line: idx + 1, keepContext: true };
+				return { line: idx + 1, scrollTop };
 			}
 		}
 		// 行按文档顺序垂直单调递增，二分查找视口顶部第一行可见行
@@ -764,12 +731,18 @@ export function FilePreview({
 				lo = mid + 1;
 			}
 		}
-		return { line: ans + 1, keepContext: false };
+		// 顶部行被视口裁切时改定位到第一条完整可见行，避免光标落在视口外导致输入瞬间浏览器滚动跳动
+		const topLineRect = lineEls[ans].getBoundingClientRect();
+		if (topLineRect.top < containerRect.top - 0.5 && ans + 1 < lineEls.length) {
+			const nextLineRect = lineEls[ans + 1].getBoundingClientRect();
+			if (nextLineRect.top < containerRect.bottom) ans += 1;
+		}
+		return { line: ans + 1, scrollTop };
 	};
 
 	const cancelEditing = () => {
-		// 退出编辑前记录当前浏览行，切回预览后恢复滚动位置
-		if (editing) pendingPreviewLineRef.current = resolveEditVisibleLine();
+		// 退出编辑前记录精确滚动位置，切回预览后原位恢复
+		if (editing) pendingPreviewScrollRef.current = editTextareaRef.current?.scrollTop ?? null;
 		pendingEditLineRef.current = null;
 		savingRef.current = false;
 		if (saveTimer.current) clearTimeout(saveTimer.current);
@@ -793,7 +766,7 @@ export function FilePreview({
 		}
 		if (!canEdit || !loaded) return;
 		pendingEditLineRef.current = resolveCurrentBrowseLine();
-		pendingPreviewLineRef.current = null;
+		pendingPreviewScrollRef.current = null;
 		editViewRef.current = (isMarkdownFile(file.name) && markdownPreview) || (isHtmlFile(file.name) && htmlPreview);
 		if (isMarkdownFile(file.name)) setMarkdownPreview(false);
 		if (isHtmlFile(file.name)) setHtmlPreview(false);
@@ -1356,7 +1329,7 @@ export function FilePreview({
 				{!loading && !showMarkdown && !showHtml && !editing && kind === "text" && !isBinary && lines.length > 0 && (
 					<div
 						ref={codeContainerRef}
-						className={`fp-code ${dragging ? "dragging" : ""} ${wrap ? "" : "no-wrap"}`}
+						className={`fp-code ${dragging ? "dragging" : ""} ${wrap ? "" : "no-wrap"} ${loaded?.text.endsWith("\n") ? "has-trailing-newline" : ""}`}
 						onMouseDown={(e) => {
 							if (e.button === 0) e.preventDefault();
 						}}

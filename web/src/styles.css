@@ -23848,7 +23848,7 @@
 		font-family: var(--mono);
 		font-size: calc(12px * var(--fp-zoom, 1));
 		line-height: 1.6;
-		padding: 6px 0;
+		padding: 12px 0;
 		user-select: none;
 		-webkit-user-select: none;
 	}
@@ -23858,6 +23858,10 @@
 	}
 	.fp-code.no-wrap .fp-code-inner {
 		width: max-content;
+	}
+	/* 预览去掉文件末尾换行产生的空行，补一行底部留白与编辑区（textarea 保留末尾空行）滚动高度对齐 */
+	.fp-code.has-trailing-newline {
+		padding-bottom: calc(12px + 1.6em);
 	}
 
 	.fp-markdown {
@@ -24377,7 +24381,7 @@
 	.fp-line {
 		display: flex;
 		gap: 0;
-		padding-right: 16px;
+		padding-right: 14px;
 		cursor: pointer;
 	}
 	.fp-line:hover {
