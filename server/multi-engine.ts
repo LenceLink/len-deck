@@ -954,6 +954,7 @@ export class MultiEngineBroker {
 					const cs = await this.ensureAttached(targetEngine);
 					await deleteSessionWithLifecycle({
 						path: msg.path,
+						cwd: msg.cwd,
 						engine: targetEngine,
 						force: true,
 						cs,

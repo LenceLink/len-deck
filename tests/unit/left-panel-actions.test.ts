@@ -820,6 +820,47 @@ describe("LeftPanel 会话行删除确认与重命名按钮互斥", () => {
 		expect(sent.some((message: any) => message.type === "dismiss_conversation")).toBe(false);
 	});
 
+	it("跨项目历史会话行确认删除时携带目标 cwd 与 engine", () => {
+		setAppGlobals({ cwd: "/test/current", ready: true, status: "open", workspaceRoots: [] });
+		const { container, sent } = mountLeftPanel({
+			projects: [
+				{ path: "/test/current", lastUsed: Date.now() },
+				{ path: "/test/other", lastUsed: Date.now() - 1000 },
+			],
+			conversations: [],
+			sessions: [],
+			projectSessions: {
+				"/test/other": [
+					{
+						path: "uconv-other-1",
+						sessionId: "uconv-other-1",
+						cwd: "/test/other",
+						name: "Other Chat",
+						firstMessage: "hi",
+						modified: Date.now(),
+						messageCount: 1,
+						engine: "agy",
+					},
+				],
+			},
+		});
+		const projectNodes = container.querySelectorAll<HTMLElement>(".lp-project-node");
+		const otherNode = projectNodes[1]!;
+		const chevron = otherNode.querySelector<HTMLElement>(".lp-project-chevron");
+		expect(chevron).toBeTruthy();
+		act(() => chevron!.click());
+		const row = otherNode.querySelector<HTMLElement>(".lp-project-tree-children .lp-row");
+		const delBtn = row?.querySelector<HTMLButtonElement>(".lp-del:not(.lp-rename)");
+		expect(delBtn).toBeTruthy();
+		act(() => delBtn!.click());
+		const confirm = row!.querySelector<HTMLButtonElement>(".lp-del.confirm");
+		expect(confirm).toBeTruthy();
+		act(() => confirm!.click());
+		expect(sent.filter((message: any) => message.type === "delete_session")).toEqual([
+			{ type: "delete_session", path: "uconv-other-1", cwd: "/test/other", engine: "agy" },
+		]);
+	});
+
 	it("历史会话行进入删除确认态时，重命名按钮卸载", () => {
 		setAppGlobals({ cwd: "/test/p1", ready: true, status: "open", workspaceRoots: [] });
 		const { container } = mountLeftPanel({

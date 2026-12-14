@@ -4,6 +4,7 @@ import type { UnifiedSessionIndex } from "./unified-sessions.js";
 
 export interface LifecycleDeleteOptions {
 	path: string;
+	cwd?: string;
 	engine?: EngineId;
 	force?: boolean;
 	cs: DispatchSession;
@@ -17,7 +18,7 @@ export interface LifecycleDeleteOptions {
  *   再落盘删除并清理统一索引，实现「停止并删除」一步到位。
  */
 export async function deleteSessionWithLifecycle(opts: LifecycleDeleteOptions): Promise<void> {
-	const { path, engine, force, cs, sessionIndex } = opts;
+	const { path, cwd, engine, force, cs, sessionIndex } = opts;
 	const running = sessionIndex?.findRunningConversation(path, engine);
 	if (force && running?.conv.isStreaming) {
 		try {
@@ -25,5 +26,5 @@ export async function deleteSessionWithLifecycle(opts: LifecycleDeleteOptions): 
 		} catch {}
 	}
 	sessionIndex?.removeSession(path, engine);
-	await cs.deleteSession(path);
+	await (cwd !== undefined ? cs.deleteSession(path, cwd) : cs.deleteSession(path));
 }

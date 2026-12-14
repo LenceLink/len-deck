@@ -4948,7 +4948,7 @@ export class UniversalSession implements DispatchSession {
 			void this.refreshSessions();
 			return;
 		}
-		const saveCwd = await this.resolveConversationCwd(id);
+		const saveCwd = (await this.resolveConversationCwd(id)) ?? this.cwd;
 		this.store.renameConversation(saveCwd, id, trimmed);
 		if (this.stateStore) {
 			this.stateStore.saveSessionTitle(saveCwd, id, trimmed);
@@ -4957,8 +4957,12 @@ export class UniversalSession implements DispatchSession {
 		void this.refreshSessions();
 	}
 
-	/** 查找指定会话 ID 所属的工作目录（优先当前 cwd，其次遍历最近项目） */
-	private async resolveConversationCwd(id: string): Promise<string> {
+	/** 查找指定会话 ID 所属的工作目录（优先前端提示目录与当前 cwd，其次遍历最近项目及 agy 全局工作区索引） */
+	private async resolveConversationCwd(id: string, cwdHint?: string): Promise<string | null> {
+		const trimmedHint = cwdHint?.trim();
+		if (trimmedHint && this.store.loadConversation(trimmedHint, id)) {
+			return trimmedHint;
+		}
 		if (this.store.loadConversation(this.cwd, id)) return this.cwd;
 		if (typeof this.stateStore?.getRecentProjects === "function") {
 			const projects = await this.stateStore.getRecentProjects(this.clientId);
@@ -4968,12 +4972,35 @@ export class UniversalSession implements DispatchSession {
 				}
 			}
 		}
-		return this.cwd;
+		// 原生 agy-* 会话可能尚未在本地 universal-sessions 落盘，从全局索引反查所属工作区
+		if (id.startsWith("agy-")) {
+			const workspaces = findAgyConversationWorkspaces(id.slice(4));
+			for (const ws of workspaces) {
+				if (!ws || !existsSync(ws)) continue;
+				if (this.store.loadConversation(ws, id)) return ws;
+				this.store.listConversationSummaries(ws);
+				if (this.store.loadConversation(ws, id)) return ws;
+				return ws;
+			}
+		}
+		// 若调用方明确传入了有效目录（例如跨项目列表项自带的 cwd，或尚未落盘的原生会话），直接以该目录为准
+		if (trimmedHint && existsSync(trimmedHint)) {
+			return trimmedHint;
+		}
+		return null;
 	}
 
-	async deleteSession(path: string): Promise<void> {
+	async deleteSession(path: string, cwdHint?: string): Promise<void> {
 		const targetId = path.trim() || this.activeConvId;
-		const targetCwd = await this.resolveConversationCwd(targetId);
+		const targetCwd = await this.resolveConversationCwd(targetId, cwdHint);
+		if (!targetCwd) {
+			this.emitNotice(
+				"warning",
+				"未找到该对话所属的项目目录，无法删除",
+				"Could not locate the project directory for this conversation; delete aborted",
+			);
+			return;
+		}
 		await this.store.deleteConversation(targetCwd, targetId);
 		this.planModePrevByConv.delete(targetId);
 		this.stateStore?.deleteSessionTitle(targetCwd, targetId);
@@ -4981,7 +5008,7 @@ export class UniversalSession implements DispatchSession {
 			await this.dismissConversation(targetId, true, true);
 		} else {
 			void this.refreshSessions();
-			if (targetCwd !== this.cwd) {
+			if (normalizePathKey(targetCwd) !== normalizePathKey(this.cwd)) {
 				this.sendSessionList(targetCwd, this.sessionConversations(targetCwd).list);
 			}
 			this.flushSnapshot();

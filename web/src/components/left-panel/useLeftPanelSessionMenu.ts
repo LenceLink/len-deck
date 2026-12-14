@@ -21,7 +21,7 @@ export type LeftPanelSessionMenuSend = (
 		| { type: "pin_conversation"; id: string; pinned: boolean }
 		| { type: "pin_session"; path: string; pinned: boolean }
 		| { type: "set_settings"; archivedSessions?: string[] }
-		| { type: "delete_session"; path: string; engine?: EngineId },
+		| { type: "delete_session"; path: string; cwd?: string; engine?: EngineId },
 ) => boolean;
 
 export interface UseLeftPanelSessionMenuOptions {
@@ -31,6 +31,8 @@ export interface UseLeftPanelSessionMenuOptions {
 	quickAskReferenceMenus: boolean;
 	conversations: ConversationSummary[];
 	sessions: SessionSummary[];
+	/** 各项目缓存的历史会话（跨项目右键菜单查 engine / cwd 时使用） */
+	projectSessions?: Record<string, SessionSummary[]>;
 	elsewhere: ElsewhereRunning[];
 	/** 已完成子代理计数（用于「清理已完成子代理」文案） */
 	finishedSubagentCount: (list: ConversationSummary[], scopeId?: string) => number;
@@ -68,6 +70,7 @@ export function useLeftPanelSessionMenu(options: UseLeftPanelSessionMenuOptions)
 		quickAskReferenceMenus,
 		conversations,
 		sessions,
+		projectSessions,
 		elsewhere,
 		finishedSubagentCount,
 		conversationRefCapable,
@@ -416,18 +419,41 @@ export function useLeftPanelSessionMenu(options: UseLeftPanelSessionMenuOptions)
 					return true;
 				}
 				deleteArmedRef.current = null;
-				clearCachedSession(delPath, currentCwd);
-				const delEngine =
+				const matchedSession =
 					target.kind === "history"
-						? sessions.find((s) => s.path === target.id)?.engine
-						: scopeId
-							? conversations.find((item) => item.id === scopeId)?.engine
-							: undefined;
-				panelSend({ type: "delete_session", path: delPath, ...(delEngine ? { engine: delEngine } : {}) });
+						? (sessions.find((s) => s.path === target.id) ??
+							Object.values(projectSessions ?? {})
+								.flat()
+								.find((s) => s.path === target.id))
+						: undefined;
+				const matchedConv = scopeId ? conversations.find((item) => item.id === scopeId) : undefined;
+				const delEngine = matchedSession?.engine ?? matchedConv?.engine;
+				const delCwd = matchedSession?.cwd ?? matchedConv?.cwd;
+				clearCachedSession(delPath, delCwd ?? currentCwd, delEngine);
+				if (delCwd && delCwd !== currentCwd) {
+					clearCachedSession(delPath, currentCwd, delEngine);
+				}
+				panelSend({
+					type: "delete_session",
+					path: delPath,
+					...(delCwd ? { cwd: delCwd } : {}),
+					...(delEngine ? { engine: delEngine } : {}),
+				});
 				return;
 			}
 		},
-		[panelSend, showSessionMenu, conversations, sessions, toggleArch, t, currentCwd, setRenamingState, clearConfirmDel],
+		[
+			panelSend,
+			showSessionMenu,
+			conversations,
+			sessions,
+			projectSessions,
+			toggleArch,
+			t,
+			currentCwd,
+			setRenamingState,
+			clearConfirmDel,
+		],
 	);
 	hostActionRef.current = dispatchHostSessionEntry;
 

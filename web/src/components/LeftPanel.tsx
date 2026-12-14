@@ -93,7 +93,7 @@ interface LeftPanelProps {
 			| { type: "set_cwd"; path: string }
 			| { type: "remove_project"; path: string }
 			| { type: "destroy_sandbox"; path: string }
-			| { type: "delete_session"; path: string; engine?: EngineId }
+			| { type: "delete_session"; path: string; cwd?: string; engine?: EngineId }
 			| { type: "rename_session"; path: string; name: string }
 			| { type: "rename_conversation"; id: string; name: string }
 			| {
@@ -672,6 +672,7 @@ export const LeftPanel = memo(function LeftPanel({
 		quickAskReferenceMenus,
 		conversations,
 		sessions,
+		projectSessions,
 		elsewhere,
 		finishedSubagentCount,
 		conversationRefCapable: capabilities.conversationRef,

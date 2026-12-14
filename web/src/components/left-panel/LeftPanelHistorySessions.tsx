@@ -25,7 +25,7 @@ export type HistoryRowSend = (
 		| { type: "switch_conversation"; id: string; engine?: EngineId }
 		| { type: "switch_session"; path: string; engine?: EngineId }
 		| { type: "mark_session_read"; keys: string[] }
-		| { type: "delete_session"; path: string; engine?: EngineId }
+		| { type: "delete_session"; path: string; cwd?: string; engine?: EngineId }
 		| { type: "rename_session"; path: string; name: string },
 ) => boolean;
 
@@ -340,8 +340,16 @@ export function LeftPanelHistoryRow(props: LeftPanelHistoryRowProps) {
 				)}
 				{!isStreaming &&
 					delButton(`sess:${s.path}`, t("deleteSession"), t("deleteSessionConfirm"), () => {
-						clearCachedSession(s.path, currentCwd);
-						panelSend({ type: "delete_session", path: s.path, ...(s.engine ? { engine: s.engine } : {}) });
+						clearCachedSession(s.path, s.cwd ?? currentCwd, s.engine);
+						if (s.cwd && s.cwd !== currentCwd) {
+							clearCachedSession(s.path, currentCwd, s.engine);
+						}
+						panelSend({
+							type: "delete_session",
+							path: s.path,
+							...(s.cwd ? { cwd: s.cwd } : {}),
+							...(s.engine ? { engine: s.engine } : {}),
+						});
 					})}
 				<LeftPanelInlineFileTree rows={historyRowEntries} wrapClass="lp-slot-sessions" onUiAction={onUiAction} />
 				<button

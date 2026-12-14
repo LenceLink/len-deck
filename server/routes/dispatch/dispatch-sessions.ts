@@ -189,7 +189,7 @@ export function handleSessionLifecycleMessage(
 			void cs.removeProject(msg.path);
 			return true;
 		case "delete_session":
-			void cs.deleteSession(msg.path);
+			void (msg.cwd !== undefined ? cs.deleteSession(msg.path, msg.cwd) : cs.deleteSession(msg.path));
 			return true;
 		case "rename_session":
 			void cs.renameSession(msg.path, msg.name);

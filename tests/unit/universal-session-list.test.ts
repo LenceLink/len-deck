@@ -194,4 +194,48 @@ describe("universal engine session list identity", () => {
 			session.dispose();
 		}
 	});
+
+	it("deletes a session in another directory using cwdHint without switching active cwd", async () => {
+		const cwd = join(dir, "current");
+		const other = join(dir, "other-project");
+		mkdirSync(cwd);
+		mkdirSync(other);
+		const store = new UniversalSessionStore(join(dir, "data"), "agy");
+		await store.saveConversation(other, {
+			id: "uconv-other-1",
+			title: "Other Project Chat",
+			createdAt: 1,
+			updatedAt: 2,
+			messages: [],
+		});
+		const sent: ServerMessage[] = [];
+		const session = new UniversalSession({
+			clientId: "cross-cwd-delete",
+			cwd,
+			dataDir: join(dir, "data"),
+			agentDir: join(dir, "agent"),
+			engine: "agy",
+			send: (m) => sent.push(m),
+			store,
+			driver: new MockAgentDriver(cwd),
+		});
+		try {
+			await session.prompt("stay in current");
+			sent.length = 0;
+
+			// 未传 cwdHint 且 other 不在 recentProjects 时，不误删且提示定位失败
+			await session.deleteSession("uconv-other-1");
+			expect(store.loadConversation(other, "uconv-other-1")).not.toBeNull();
+			expect(sent.some((m) => m.type === "notice")).toBe(true);
+
+			// 传入 cwdHint 时，正确删除 other 目录会话并刷新 other 目录列表，同时保留当前 cwd
+			sent.length = 0;
+			await session.deleteSession("uconv-other-1", other);
+			expect(store.loadConversation(other, "uconv-other-1")).toBeNull();
+			expect(session.cwd).toBe(cwd);
+			expect(sent).toContainEqual(expect.objectContaining({ type: "sessions", cwd: other, sessions: [] }));
+		} finally {
+			session.dispose();
+		}
+	});
 });

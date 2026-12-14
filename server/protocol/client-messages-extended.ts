@@ -359,7 +359,7 @@ export type ClientExtendedMessage =
 	| { type: "refresh_worktrees" }
 	| { type: "switch_worktree"; path: string }
 	| { type: "remove_worktree"; path: string; force?: boolean }
-	| { type: "delete_session"; path: string; engine?: EngineId; force?: boolean }
+	| { type: "delete_session"; path: string; cwd?: string; engine?: EngineId; force?: boolean }
 	| { type: "rename_session"; path: string; name: string }
 	| { type: "rename_conversation"; id: string; name: string }
 	| {

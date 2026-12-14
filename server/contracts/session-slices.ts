@@ -339,7 +339,7 @@ export interface CollaborationSession {
 	refreshSessions(opts?: { force?: boolean }): Promise<void>;
 	pushSessionsForCwd?(targetCwd: string, opts?: { force?: boolean }): Promise<void>;
 	setSessionListLimit?(cwd: string, limit?: number): number;
-	deleteSession(path: string): Promise<void>;
+	deleteSession(path: string, cwd?: string): Promise<void>;
 	renameSession(path: string, name: string): Promise<void>;
 	renameConversation(id: string, name: string): Promise<void>;
 	dismissConversation(id: string, withFinishedSubagents?: boolean, force?: boolean): Promise<void>;

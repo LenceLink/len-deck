@@ -6,6 +6,7 @@ import {
 	registerFilePreviewHost,
 	resetFilePreviewHost,
 } from "../../web/src/file-preview-bridge.js";
+import { shouldDefaultWrap } from "../../web/src/file-preview-path.js";
 
 beforeEach(() => {
 	resetFilePreviewHost();
@@ -54,5 +55,18 @@ describe("file-preview-bridge", () => {
 		openFilePreview({ path: "a.png", name: "a.png" });
 		expect(first).not.toHaveBeenCalled();
 		expect(second).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe("shouldDefaultWrap", () => {
+	it("仅 md、txt 等纯文本默认开启换行，代码与配置文件默认不换行", () => {
+		expect(shouldDefaultWrap("README.md")).toBe(true);
+		expect(shouldDefaultWrap("notes.TXT")).toBe(true);
+		expect(shouldDefaultWrap("docs/guide.markdown")).toBe(true);
+		expect(shouldDefaultWrap("app.log")).toBe(true);
+		expect(shouldDefaultWrap("useLeftPanelSessionMenu.ts")).toBe(false);
+		expect(shouldDefaultWrap("package.json")).toBe(false);
+		expect(shouldDefaultWrap("styles.css")).toBe(false);
+		expect(shouldDefaultWrap("Makefile")).toBe(false);
 	});
 });

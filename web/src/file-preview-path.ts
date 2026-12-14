@@ -62,3 +62,21 @@ export function samePreviewPath(a: string, b: string): boolean {
 export function toPreviewWirePath(rawPath: string): string {
 	return String(rawPath ?? "").replace(/\\/g, "/");
 }
+
+const DEFAULT_WRAP_EXTS = new Set(["md", "markdown", "mdx", "txt", "text", "log", "rst", "adoc"]);
+
+/**
+ * 判断文件预览是否默认开启自动换行：
+ * 仅 md / txt 等纯文本及文档类文件默认开启，代码与配置文件默认关闭。
+ */
+export function shouldDefaultWrap(fileName: string): boolean {
+	const base =
+		String(fileName ?? "")
+			.trim()
+			.split(/[\\/]/)
+			.pop() ?? "";
+	const dotIdx = base.lastIndexOf(".");
+	if (dotIdx <= 0 || dotIdx === base.length - 1) return false;
+	const ext = base.slice(dotIdx + 1).toLowerCase();
+	return DEFAULT_WRAP_EXTS.has(ext);
+}

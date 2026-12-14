@@ -34,7 +34,7 @@ import { formatSize } from "../format-bytes";
 import { downloadUrl } from "../download";
 import { useCopyFeedback } from "../use-copy-feedback";
 import { ImageLightbox } from "./ImageLightbox";
-import { samePreviewPath, toPreviewWirePath } from "../file-preview-path";
+import { samePreviewPath, shouldDefaultWrap, toPreviewWirePath } from "../file-preview-path";
 import {
 	canHighlightText,
 	getCachedHighlighter,
@@ -118,7 +118,7 @@ export function FilePreview({
 	const [markdownPreview, setMarkdownPreview] = useState(true);
 	const [htmlPreview, setHtmlPreview] = useState(true);
 	const editViewRef = useRef(false);
-	const [wrap, setWrap] = useState(true);
+	const [wrap, setWrap] = useState(() => shouldDefaultWrap(file.name || file.path));
 	const [fullscreen, setFullscreen] = useState(false);
 	const [zoom, setZoom] = useState(100);
 	const [highlighterReady, setHighlighterReady] = useState(() => Boolean(getCachedHighlighter()));
@@ -148,6 +148,7 @@ export function FilePreview({
 		const hasLineJump = typeof file.startLine === "number" && file.startLine > 0;
 		setMarkdownPreview(!hasLineJump);
 		setHtmlPreview(!hasLineJump);
+		setWrap(shouldDefaultWrap(file.name || file.path));
 		initialScrollKeyRef.current = "";
 		editViewRef.current = false;
 		savingRef.current = false;
