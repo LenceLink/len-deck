@@ -42,7 +42,7 @@ export function clampModalGeometry(geo: ModalGeometry, viewportWidth: number, vi
 	return { x, y, width, height };
 }
 
-function loadStoredGeometry(storageKey: string): ModalGeometry | null {
+export function loadStoredGeometry(storageKey: string): ModalGeometry | null {
 	if (typeof window === "undefined") return null;
 	try {
 		const raw = window.localStorage.getItem(`${STORAGE_PREFIX}${storageKey}`);
@@ -71,7 +71,7 @@ function loadStoredGeometry(storageKey: string): ModalGeometry | null {
 	}
 }
 
-function saveStoredGeometry(storageKey: string, geo: ModalGeometry): void {
+export function saveStoredGeometry(storageKey: string, geo: ModalGeometry): void {
 	if (typeof window === "undefined") return;
 	try {
 		window.localStorage.setItem(`${STORAGE_PREFIX}${storageKey}`, JSON.stringify(geo));

@@ -33,6 +33,12 @@ import { appSend } from "../app-globals";
 import { formatSize } from "../format-bytes";
 import { downloadUrl } from "../download";
 import { useCopyFeedback } from "../use-copy-feedback";
+import {
+	clampModalGeometry,
+	loadStoredGeometry,
+	saveStoredGeometry,
+	type ResizeDirection,
+} from "../use-modal-geometry";
 import { ImageLightbox } from "./ImageLightbox";
 import { samePreviewPath, shouldDefaultWrap, toPreviewWirePath } from "../file-preview-path";
 import {
@@ -98,7 +104,25 @@ export function FilePreview({
 	const t = useT();
 	const { zIndex: overlayZIndex, bringToFront } = useOverlayZIndexHandle();
 	const panelRef = useRef<HTMLDivElement | null>(null);
-	const [windowPos, setWindowPos] = useState<{ x: number; y: number } | null>(null);
+	const [initialGeo] = useState(() => {
+		if (typeof window === "undefined" || window.innerWidth <= 640) return null;
+		const stored = loadStoredGeometry("file-preview");
+		if (!stored) return null;
+		const offset = (cascadeOffset % 6) * 24;
+		return offset > 0
+			? clampModalGeometry(
+					{ ...stored, x: stored.x + offset, y: stored.y + offset },
+					window.innerWidth,
+					window.innerHeight,
+				)
+			: stored;
+	});
+	const [windowPos, setWindowPos] = useState<{ x: number; y: number } | null>(() =>
+		initialGeo ? { x: initialGeo.x, y: initialGeo.y } : null,
+	);
+	const [windowSize, setWindowSize] = useState<{ width: number; height: number } | null>(() =>
+		initialGeo ? { width: initialGeo.width, height: initialGeo.height } : null,
+	);
 	const [windowDragging, setWindowDragging] = useState(false);
 	const windowDragRef = useRef<{
 		pointerId: number;
@@ -106,6 +130,7 @@ export function FilePreview({
 		startY: number;
 		originX: number;
 		originY: number;
+		moved: boolean;
 	} | null>(null);
 	const [loaded, setLoaded] = useState<FileContent | null>(null);
 	const [loading, setLoading] = useState(false);
@@ -221,6 +246,7 @@ export function FilePreview({
 			startY: e.clientY,
 			originX,
 			originY,
+			moved: false,
 		};
 		setWindowDragging(true);
 		e.currentTarget.setPointerCapture(e.pointerId);
@@ -229,6 +255,11 @@ export function FilePreview({
 	const handleHeadPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
 		const drag = windowDragRef.current;
 		if (!drag || drag.pointerId !== e.pointerId) return;
+		const dx = e.clientX - drag.startX;
+		const dy = e.clientY - drag.startY;
+		if (!drag.moved && (Math.abs(dx) >= 2 || Math.abs(dy) >= 2)) {
+			drag.moved = true;
+		}
 		const el = panelRef.current;
 		const rect = el ? el.getBoundingClientRect() : { width: 640, height: 480 };
 		// 允许窗口左右及下方拖出视口边缘，仅保留最小可抓回区域与顶部标题栏不越出上界
@@ -236,8 +267,8 @@ export function FilePreview({
 		const maxX = window.innerWidth - 120;
 		const minY = 0;
 		const maxY = Math.max(0, window.innerHeight - 44);
-		const nx = Math.round(Math.max(minX, Math.min(drag.originX + (e.clientX - drag.startX), maxX)));
-		const ny = Math.round(Math.max(minY, Math.min(drag.originY + (e.clientY - drag.startY), maxY)));
+		const nx = Math.round(Math.max(minX, Math.min(drag.originX + dx, maxX)));
+		const ny = Math.round(Math.max(minY, Math.min(drag.originY + dy, maxY)));
 		setWindowPos({ x: nx, y: ny });
 	};
 
@@ -249,6 +280,94 @@ export function FilePreview({
 		if (e.currentTarget.hasPointerCapture(e.pointerId)) {
 			e.currentTarget.releasePointerCapture(e.pointerId);
 		}
+		if (drag.moved && panelRef.current) {
+			const rect = panelRef.current.getBoundingClientRect();
+			const clamped = clampModalGeometry(
+				{
+					x: windowPos?.x ?? rect.left,
+					y: windowPos?.y ?? rect.top,
+					width: windowSize?.width ?? rect.width,
+					height: windowSize?.height ?? rect.height,
+				},
+				window.innerWidth,
+				window.innerHeight,
+			);
+			saveStoredGeometry("file-preview", clamped);
+		}
+	};
+
+	const handleResizePointerDown = (dir: ResizeDirection, e: ReactPointerEvent<HTMLDivElement>) => {
+		if (fullscreen || e.button !== 0) return;
+		if (typeof window !== "undefined" && window.innerWidth <= 640) return;
+		const el = panelRef.current;
+		if (!el) return;
+		e.preventDefault();
+		e.stopPropagation();
+		const rect = el.getBoundingClientRect();
+		const base = {
+			x: windowPos ? windowPos.x : Math.round(rect.left),
+			y: windowPos ? windowPos.y : Math.round(rect.top),
+			width: windowSize ? windowSize.width : Math.round(rect.width),
+			height: windowSize ? windowSize.height : Math.round(rect.height),
+		};
+		const startX = e.clientX;
+		const startY = e.clientY;
+		const vw = window.innerWidth;
+		const vh = window.innerHeight;
+		const minW = Math.min(480, Math.max(280, vw - 16));
+		const minH = Math.min(320, Math.max(220, vh - 16));
+		let latest = base;
+		const prevUserSelect = document.body.style.userSelect;
+		document.body.style.userSelect = "none";
+
+		const onMove = (ev: PointerEvent) => {
+			const dx = ev.clientX - startX;
+			const dy = ev.clientY - startY;
+			let nextX = base.x;
+			let nextY = base.y;
+			let nextW = base.width;
+			let nextH = base.height;
+
+			if (dir.includes("e")) {
+				nextW = Math.min(vw - 8 - base.x, Math.max(minW, base.width + dx));
+			}
+			if (dir.includes("s")) {
+				nextH = Math.min(vh - 8 - base.y, Math.max(minH, base.height + dy));
+			}
+			if (dir.includes("w")) {
+				const right = base.x + base.width;
+				const left = Math.max(8, Math.min(right - minW, base.x + dx));
+				nextX = left;
+				nextW = right - left;
+			}
+			if (dir.includes("n")) {
+				const bottom = base.y + base.height;
+				const top = Math.max(8, Math.min(bottom - minH, base.y + dy));
+				nextY = top;
+				nextH = bottom - top;
+			}
+
+			latest = {
+				x: Math.round(nextX),
+				y: Math.round(nextY),
+				width: Math.round(nextW),
+				height: Math.round(nextH),
+			};
+			setWindowPos({ x: latest.x, y: latest.y });
+			setWindowSize({ width: latest.width, height: latest.height });
+		};
+
+		const onEnd = () => {
+			window.removeEventListener("pointermove", onMove);
+			window.removeEventListener("pointerup", onEnd);
+			window.removeEventListener("pointercancel", onEnd);
+			document.body.style.userSelect = prevUserSelect;
+			saveStoredGeometry("file-preview", latest);
+		};
+
+		window.addEventListener("pointermove", onMove);
+		window.addEventListener("pointerup", onEnd);
+		window.addEventListener("pointercancel", onEnd);
 	};
 
 	useEffect(() => {
@@ -760,6 +879,14 @@ export function FilePreview({
 									top: 0,
 									margin: 0,
 									transform: `translate3d(${windowPos.x}px, ${windowPos.y}px, 0)`,
+									...(windowSize
+										? {
+												width: `${windowSize.width}px`,
+												height: `${windowSize.height}px`,
+												maxWidth: "none",
+												maxHeight: "none",
+											}
+										: {}),
 								}
 							: {}),
 					} as CSSProperties
@@ -769,6 +896,26 @@ export function FilePreview({
 					onFocus?.();
 				}}
 			>
+				{!fullscreen &&
+					(["n", "s", "e", "w", "ne", "nw", "se", "sw"] as const).map((dir) => (
+						<div
+							key={dir}
+							className={`modal-resize-handle modal-resize-${dir}`}
+							aria-hidden
+							onPointerDown={(e) => handleResizePointerDown(dir, e)}
+						>
+							{dir === "se" ? (
+								<svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+									<path
+										d="M10.5 4.5L4.5 10.5M10.5 8L8 10.5"
+										stroke="currentColor"
+										strokeWidth="1.5"
+										strokeLinecap="round"
+									/>
+								</svg>
+							) : null}
+						</div>
+					))}
 				<div
 					className="fp-head"
 					onPointerDown={handleHeadPointerDown}

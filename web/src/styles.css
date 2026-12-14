@@ -23496,6 +23496,7 @@
 	}
 
 	.fp {
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		width: min(920px, calc(100vw - 56px));
