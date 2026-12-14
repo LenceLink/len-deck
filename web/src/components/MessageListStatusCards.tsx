@@ -129,8 +129,14 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 	// 仅在「流式结束且用户尚未回底」窗口内使用快照：一旦回底就用当前划分刷新，
 	// 否则用户下次上滑会拿到过期划分（最终回答被藏进折叠区，且切换瞬间高度突变）。
 	const streamingSplitRef = useRef(split);
-	if (isWorking || !readAway) streamingSplitRef.current = split;
-	const effectiveSplit = !isWorking && readAway ? streamingSplitRef.current : split;
+	const prevSplit = streamingSplitRef.current;
+	// 仅当“旧快照已有最终正文，且新划分把该正文挪进折叠区或移走”时才冻结，防止整屏位移；
+	// 若收尾只是新增最终正文或补齐同一条最终正文的尾字/错误信息，必须放行最新划分。
+	const movedFinIntoWork = Boolean(prevSplit.fin && (!split.fin || split.fin.id !== prevSplit.fin.id));
+	if (isWorking || !readAway || !movedFinIntoWork) {
+		streamingSplitRef.current = split;
+	}
+	const effectiveSplit = !isWorking && readAway && movedFinIntoWork ? streamingSplitRef.current : split;
 	const hasWork = effectiveSplit.work.length > 0;
 	const expanded = Boolean(
 		effectiveManualOpen !== null ? effectiveManualOpen : holdOpen || isWorking || forceOpen || searchActive,

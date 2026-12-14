@@ -584,14 +584,18 @@ export function QuickAskPopover({
 							</div>
 						)}
 						{messages.map((message, index) => {
-							const isStreamingMsg = loading && index === messages.length - 1;
-							const Body = isStreamingMsg ? StreamMarkdown : Markdown;
+							const isLastMsg = index === messages.length - 1;
+							const isStreamingMsg = loading && isLastMsg;
 							return (
 								<div key={index} className={`quick-ask-message quick-ask-${message.role}`}>
 									{message.role === "assistant" ? (
 										<>
 											<div className={`quick-ask-answer${isStreamingMsg ? " is-streaming" : ""}`}>
-												<Body text={message.content} />
+												{isLastMsg ? (
+													<StreamMarkdown text={message.content} active={isStreamingMsg} />
+												) : (
+													<Markdown text={message.content} />
+												)}
 											</div>
 											{!isStreamingMsg && <CopyButton text={message.content} />}
 										</>

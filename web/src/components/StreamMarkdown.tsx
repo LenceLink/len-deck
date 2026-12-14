@@ -14,8 +14,59 @@ const isDocumentHidden = () => typeof document !== "undefined" && document.hidde
  * 新实例从上一实例已显示的字符数续接，避免一帧补全全文导致正文整块上跳。
  */
 type SmoothHandoff = { text: string; shown: number; at: number };
-let smoothHandoff: SmoothHandoff | null = null;
+const MAX_HANDOFF_SLOTS = 8;
+let smoothHandoffPool: SmoothHandoff[] = [];
 const HANDOFF_TTL_MS = 2000;
+
+function pruneHandoffPool(now: number): void {
+	if (smoothHandoffPool.length === 0) return;
+	smoothHandoffPool = smoothHandoffPool.filter((h) => now - h.at < HANDOFF_TTL_MS && h.shown > 0);
+}
+
+function sameStreamPrefix(a: string, b: string): boolean {
+	const probeLen = Math.min(a.length, b.length, 24);
+	return probeLen > 0 && a.slice(0, probeLen) === b.slice(0, probeLen);
+}
+
+function recordHandoff(text: string, shown: number): void {
+	if (shown <= 0 || !text) return;
+	const now = Date.now();
+	pruneHandoffPool(now);
+	const entry: SmoothHandoff = { text, shown, at: now };
+	const idx = smoothHandoffPool.findIndex((h) => sameStreamPrefix(h.text, text));
+	if (idx >= 0) {
+		smoothHandoffPool[idx] = entry;
+	} else {
+		smoothHandoffPool.push(entry);
+		if (smoothHandoffPool.length > MAX_HANDOFF_SLOTS) {
+			smoothHandoffPool.splice(0, smoothHandoffPool.length - MAX_HANDOFF_SLOTS);
+		}
+	}
+}
+
+function clearMatchingHandoff(text: string): void {
+	if (smoothHandoffPool.length === 0 || !text) return;
+	smoothHandoffPool = smoothHandoffPool.filter((h) => !sameStreamPrefix(h.text, text));
+}
+
+function findMatchingHandoff(text: string): { idx: number; shown: number } {
+	const now = Date.now();
+	pruneHandoffPool(now);
+	let bestIdx = -1;
+	let bestShown = -1;
+	for (let i = 0; i < smoothHandoffPool.length; i++) {
+		const h = smoothHandoffPool[i];
+		const shown = Math.min(h.shown, text.length);
+		if (shown <= 0 || text.length <= shown) continue;
+		const probeLen = Math.min(shown, 24);
+		if (!text.startsWith(h.text.slice(0, probeLen))) continue;
+		if (shown > bestShown) {
+			bestIdx = i;
+			bestShown = shown;
+		}
+	}
+	return { idx: bestIdx, shown: bestShown };
+}
 
 /**
  * 计算可续接的显示长度：只要开头一段公共前缀能确认是同一条消息，就按已显示长度续接。
@@ -24,14 +75,7 @@ const HANDOFF_TTL_MS = 2000;
  * 无可续接时返回 -1。
  */
 function handoffLen(text: string): number {
-	const h = smoothHandoff;
-	if (!h || Date.now() - h.at >= HANDOFF_TTL_MS) return -1;
-	const shown = Math.min(h.shown, text.length);
-	if (shown <= 0) return -1;
-	const probeLen = Math.min(shown, 24);
-	if (!text.startsWith(h.text.slice(0, probeLen))) return -1;
-	if (text.length <= shown) return -1;
-	return shown;
+	return findMatchingHandoff(text).shown;
 }
 
 function hasHandoff(text: string): boolean {
@@ -44,11 +88,12 @@ export function hasSmoothHandoff(text: string | null | undefined): boolean {
 }
 
 function takeSmoothHandoff(text: string, active: boolean): { len: number; resumed: boolean } {
-	const len = active || !smoothHandoff ? -1 : handoffLen(text);
-	if (len > 0) {
-		// 消费后立即清空单槽，避免切会话或同前缀块在 TTL 内二次误命中
-		smoothHandoff = null;
-		return { len, resumed: true };
+	if (active) return { len: -1, resumed: false };
+	const { idx, shown } = findMatchingHandoff(text);
+	if (idx >= 0 && shown > 0) {
+		// 消费后立即移除该槽，避免切会话或同前缀块在 TTL 内二次误命中，同时不影响其他并发流式块
+		smoothHandoffPool.splice(idx, 1);
+		return { len: shown, resumed: true };
 	}
 	return { len: -1, resumed: false };
 }
@@ -141,6 +186,10 @@ export function useSmoothStreamText(text: string, active = true, finishing = fal
 			return;
 		}
 
+		if (active && lenRef.current > 0 && lenRef.current < text.length) {
+			// 在下一帧 rAF 尚未触发前先登记交接进度，防止活跃流式收到新文本后立即落盘重挂载时丢进度
+			recordHandoff(text, lenRef.current);
+		}
 		if (rafIdRef.current) return;
 
 		const tick = (now: number) => {
@@ -160,10 +209,10 @@ export function useSmoothStreamText(text: string, active = true, finishing = fal
 			}
 			if (next < targetRef.current.length) {
 				// 仅在仍有未排空积压时登记进度：若本实例被重挂载，新实例可从同一位置续接
-				smoothHandoff = { text: target, shown: next, at: Date.now() };
+				recordHandoff(target, next);
 				rafIdRef.current = requestAnimationFrame(tick);
 			} else {
-				smoothHandoff = null;
+				clearMatchingHandoff(target);
 				resumedRef.current = false;
 				onSettledRef.current?.();
 			}

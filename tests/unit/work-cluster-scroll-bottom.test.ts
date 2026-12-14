@@ -377,6 +377,46 @@ it("回到底部后刷新划分快照：再次上滑不会把最终回答从工�
 	expect(container.querySelector(".work-cluster-final")).toBeNull();
 });
 
+it("自由浏览态下流式收尾新增最终正文或补齐尾字时不得被旧划分吞掉", () => {
+	const userMsg = {
+		id: "u-fin-keep",
+		role: "user",
+		content: [{ type: "text", text: "给我总结" }],
+		timestamp: 1000,
+	} as unknown as UiMessage;
+	const workMsg = {
+		id: "a-fin-work",
+		role: "assistant",
+		content: [
+			{ type: "thinking", thinking: "先检查文件" },
+			{ type: "toolCall", id: "tc-fin", name: "read", arguments: {} },
+		],
+		timestamp: 1100,
+	} as unknown as UiMessage;
+	const finalText = {
+		id: "a-fin-text",
+		role: "assistant",
+		content: [{ type: "text", text: "这是收尾同帧到达的最终回答正文。" }],
+		timestamp: 1200,
+	} as unknown as UiMessage;
+
+	renderList([userMsg, workMsg], true);
+	expect(container.querySelector(".work-cluster-final")).toBeNull();
+
+	const messagesEl = container.querySelector<HTMLElement>(".messages");
+	expect(messagesEl).not.toBeNull();
+	defineScrollMetrics(messagesEl!, 2000, 600, 900);
+	act(() => {
+		messagesEl!.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true, cancelable: true }));
+	});
+
+	// 流式结束同帧新增最终正文：自由浏览态下不能被旧的 fin=null 快照吞掉
+	renderList([userMsg, workMsg, finalText], false);
+	expect(container.querySelector(".work-cluster-final")?.textContent ?? "").toContain(
+		"这是收尾同帧到达的最终回答正文。",
+	);
+});
+
 it("流式吐字撑高工作小窗内部高度时 ResizeObserver 同步吸底，用户往回拉后立即让权", () => {
 	const roCallbacks = new Map<Element, ResizeObserverCallback>();
 	vi.stubGlobal(

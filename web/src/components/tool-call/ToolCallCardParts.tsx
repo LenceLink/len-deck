@@ -67,6 +67,7 @@ export function ToolCallOutput({
 }) {
 	const t = useT();
 	const touchLastYRef = useRef<number | null>(null);
+	const lastScrollTopRef = useRef(0);
 	return (
 		<div className="toolcall-output">
 			<div className="toolcall-output-label">
@@ -133,8 +134,14 @@ export function ToolCallOutput({
 				}}
 				onScroll={(e) => {
 					const el = e.currentTarget;
-					if (el.scrollHeight - el.scrollTop - el.clientHeight < 24) {
+					const prevTop = lastScrollTopRef.current;
+					lastScrollTopRef.current = el.scrollTop;
+					const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+					if (gap < 24) {
 						stickRef.current = true;
+					} else if (el.scrollTop < prevTop - 2) {
+						// 用户拖动滚动条滑块向上翻看时脱离自动吸底
+						stickRef.current = false;
 					}
 				}}
 			>

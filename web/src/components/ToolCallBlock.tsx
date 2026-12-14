@@ -1,5 +1,6 @@
 import { memo, useRef } from "react";
 import { FiCheck, FiMinus, FiX } from "react-icons/fi";
+import { useFlowStreamMode } from "../flow-mode";
 import { isFlowMode } from "../tool-inspector-state";
 import { toolIcon, toolIconClass } from "../tool-visual";
 import type { UiToolCallBlock } from "../types";
@@ -64,7 +65,8 @@ function ToolStatusBadge({
 
 export const ToolCallBlock = memo(function ToolCallBlock(props: ToolCallBlockProps) {
 	const rootRef = useRef<HTMLDivElement>(null);
-	const isFlow = isFlowMode(rootRef.current);
+	const flowStreamMode = useFlowStreamMode();
+	const isFlow = flowStreamMode || isFlowMode(rootRef.current);
 
 	if (isFlow) {
 		return (

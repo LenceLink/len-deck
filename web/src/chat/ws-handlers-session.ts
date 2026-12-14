@@ -117,6 +117,9 @@ export const sessionWsHandlers: Record<string, WsMessageHandler> = {
 			return;
 		}
 		ctx.dispatch({ type: "snapshot_delta", msg });
+		if (msg.appended.length > 0) {
+			pruneLiveTools({ messages: msg.appended });
+		}
 		ctx.syncPendingQuestion(msg.state.pendingQuestion, activeId || msg.conversationId);
 	},
 
@@ -133,6 +136,10 @@ export const sessionWsHandlers: Record<string, WsMessageHandler> = {
 
 	tool_delta: (raw, ctx) => {
 		const msg = raw as MsgOf<"tool_delta">;
+		const activeId = ctx.chatApi.current.chat.activeConversationId || ctx.chatApi.current.chat.state?.conversationId;
+		if (activeId && msg.conversationId && msg.conversationId !== activeId) {
+			return;
+		}
 		ctx.noteDeltaSeq(msg.conversationId, msg.seq);
 		pushToolDelta(msg.toolCallId, msg.toolName, msg.delta, msg.mode);
 	},

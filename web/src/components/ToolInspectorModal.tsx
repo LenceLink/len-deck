@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { FiCheck, FiCopy, FiCpu, FiMaximize2, FiMinimize2, FiX } from "react-icons/fi";
 import { useCopyFeedback } from "../use-copy-feedback";
@@ -12,6 +12,7 @@ import { Markdown } from "./Markdown";
 import {
 	InspectorTimeText,
 	resolveInspectorStatus as resolveInspectorStatusImpl,
+	useInspectorAutoScroll,
 } from "./tool-inspector/inspector-shared";
 import { BashInspectorDialog } from "./tool-inspector/BashInspectorDialog";
 import { ReadInspectorDialog } from "./tool-inspector/ReadInspectorDialog";
@@ -113,18 +114,12 @@ function ThinkingInspectorDialog({
 	const text = state.thinking || state.output || "";
 	const chars = text.length;
 	const lines = text ? text.split("\n").length : 0;
-	// 流式时自动跟随到底部；用户手动上翻后不再强行拉回
-	const bodyRef = useRef<HTMLDivElement>(null);
-	const stickRef = useRef(true);
-	useEffect(() => {
-		stickRef.current = true;
-	}, [state.toolCallId]);
-	useLayoutEffect(() => {
-		if (!state.streaming) return;
-		const el = bodyRef.current;
-		if (!el || !stickRef.current) return;
-		el.scrollTop = el.scrollHeight;
-	}, [text, state.streaming]);
+	// 流式时自动跟随到底部；用户通过滚轮、触摸或拖动滚动条上翻后不再强行拉回
+	const bodyScrollProps = useInspectorAutoScroll<HTMLDivElement>({
+		active: Boolean(state.streaming),
+		content: text,
+		resetKey: state.toolCallId,
+	});
 
 	return (
 		<div
@@ -185,21 +180,7 @@ function ThinkingInspectorDialog({
 					</div>
 				</div>
 
-				<div
-					className="file-diff-inspector-body"
-					ref={bodyRef}
-					onWheel={(e) => {
-						if (e.deltaY < 0) stickRef.current = false;
-						else if (e.deltaY > 0 && bodyRef.current) {
-							const el = bodyRef.current;
-							if (el.scrollHeight - el.scrollTop - el.clientHeight < 32) stickRef.current = true;
-						}
-					}}
-					onScroll={(e) => {
-						const el = e.currentTarget;
-						if (el.scrollHeight - el.scrollTop - el.clientHeight < 24) stickRef.current = true;
-					}}
-				>
+				<div className="file-diff-inspector-body" {...bodyScrollProps}>
 					<div className="thinking-inspector-content">
 						{text ? (
 							<div className="markdown thinking-markdown">

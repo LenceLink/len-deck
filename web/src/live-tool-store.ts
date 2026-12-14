@@ -26,12 +26,7 @@ function emitStatuses(): void {
 }
 
 /** 增量写入流式工具输出，仅通知订阅了实时输出的列表组件（避免触发 App 顶层重渲染） */
-export function pushToolDelta(
-	toolCallId: string,
-	toolName: string,
-	delta: string,
-	mode?: "append" | "replace",
-): void {
+export function pushToolDelta(toolCallId: string, toolName: string, delta: string, mode?: "append" | "replace"): void {
 	const prev = liveOutputsMap.get(toolCallId);
 	const prevText = prev?.text ?? "";
 	let text: string;
@@ -60,8 +55,8 @@ export function pushToolStatus(status: ToolStatus): void {
 	emitStatuses();
 }
 
-/** 快照落地后清理已完成的工具流式缓存 */
-export function pruneLiveTools(state: UiState): void {
+/** 快照或增量消息落地后清理已完成的工具流式缓存 */
+export function pruneLiveTools(state: Pick<UiState, "messages">): void {
 	if (liveOutputsMap.size > 0) {
 		const completed = new Set<string>();
 		for (const m of state.messages) {

@@ -18,7 +18,7 @@ import { PresentedFiles } from "../PresentedFiles";
 import { QuestionnaireCard } from "../QuestionnaireCard";
 import { CodemodeCard, DelegateBrief } from "../ToolCallBlock";
 import { SubagentInspectorView } from "../SubagentInspectorView";
-import { InspectorTimeText, resolveInspectorStatus } from "./inspector-shared";
+import { InspectorTimeText, resolveInspectorStatus, useInspectorAutoScroll } from "./inspector-shared";
 export function GenericInspectorDialog({
 	state,
 	isMaximized,
@@ -49,6 +49,11 @@ export function GenericInspectorDialog({
 	}, [details]);
 
 	const statusMeta = resolveInspectorStatus(state, t);
+	const bodyScrollProps = useInspectorAutoScroll<HTMLDivElement>({
+		active: statusMeta.isRunning && viewMode === "preview",
+		content: output,
+		resetKey: state.toolCallId,
+	});
 	const detailsKeysCount =
 		details && typeof details === "object" ? Object.keys(details as Record<string, unknown>).length : 0;
 
@@ -164,7 +169,7 @@ export function GenericInspectorDialog({
 					</div>
 				</div>
 
-				<div className="file-diff-inspector-body">
+				<div className="file-diff-inspector-body" {...bodyScrollProps}>
 					{viewMode === "raw" ? (
 						<div className="file-diff-raw-body">
 							<div className="file-diff-raw-section">

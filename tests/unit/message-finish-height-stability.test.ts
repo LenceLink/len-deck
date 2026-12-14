@@ -268,6 +268,51 @@ describe("防止对话结束前后高度跳动与结构稳定性", () => {
 		}
 	});
 
+	it("多槽平滑交接池：并发两个不同前缀的 StreamMarkdown 互不覆盖彼此的交接进度", () => {
+		const origRaf = globalThis.requestAnimationFrame;
+		const origCancel = globalThis.cancelAnimationFrame;
+		const rafMap = new Map<number, FrameRequestCallback>();
+		let nextId = 1;
+		globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+			const id = nextId++;
+			rafMap.set(id, cb);
+			return id;
+		}) as typeof requestAnimationFrame;
+		globalThis.cancelAnimationFrame = ((id: number) => {
+			rafMap.delete(id);
+		}) as typeof cancelAnimationFrame;
+		const flushFrame = (ts: number) => {
+			const batch = [...rafMap.values()];
+			rafMap.clear();
+			for (const cb of batch) cb(ts);
+		};
+		const textA = "正文流式输出内容 A，用于验证独立槽位不会互相覆盖。".repeat(8);
+		const textB = "思考流式输出内容 B，与正文同时推进并独立保留交接槽。".repeat(8);
+		const container = document.createElement("div");
+		document.body.appendChild(container);
+		root = createRoot(container);
+		try {
+			act(() => {
+				root!.render(
+					createElement(
+						"div",
+						null,
+						createElement(StreamMarkdown, { key: "a", text: textA, active: true }),
+						createElement(StreamMarkdown, { key: "b", text: textB, active: true }),
+					),
+				);
+			});
+			act(() => {
+				flushFrame(100);
+			});
+			expect(hasSmoothHandoff(textA)).toBe(true);
+			expect(hasSmoothHandoff(textB)).toBe(true);
+		} finally {
+			globalThis.requestAnimationFrame = origRaf;
+			globalThis.cancelAnimationFrame = origCancel;
+		}
+	});
+
 	it("前后端同构剥离内联标记（含流式末尾半截标记与 DSH 序列化），且保留原始文本供 MarkerService 执行", () => {
 		const raw =
 			"[[conv:rename:检查 Issue #621 处理状态]]是的，代码已在本地工作区完成。\n\n[[action:suggest:立即修复,prompt=请修复]]";

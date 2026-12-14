@@ -1,6 +1,7 @@
 import {
 	memo,
 	useMemo,
+	useRef,
 	type ComponentType,
 	type KeyboardEvent as ReactKeyboardEvent,
 	type MouseEvent as ReactMouseEvent,
@@ -52,7 +53,10 @@ export const ToolCallCapsule = memo(function ToolCallCapsule({
 	const isPresent = block.name === PRESENT_FILES_TOOL_NAME || resolveToolSemanticKind(block.name) === "present";
 	const isBash = isBashToolName(block.name);
 
-	const toolState = deriveToolCallState(view);
+	// 记忆最近一次已知耗时，防止流式结束瞬间耗时短闪消失（与 ToolCallCard 对齐）
+	const durationMsRef = useRef<number | undefined>(undefined);
+	const toolState = deriveToolCallState(view, durationMsRef.current);
+	if (toolState.durationMs !== undefined) durationMsRef.current = toolState.durationMs;
 	const isBashRunning = isBash && toolState.isRunning;
 	const { statusClass, durationMs, duration, timeRange, exitHint, isError, isDone: done, isActive } = toolState;
 	const statusLabel = formatToolCallStatusLabel(toolState, t);
@@ -63,6 +67,9 @@ export const ToolCallCapsule = memo(function ToolCallCapsule({
 	useToolInspectorLiveSync({
 		blockId: block.id,
 		view,
+		title: inspectorTitle,
+		args: block.argumentsText,
+		hints,
 		statusClass,
 		statusLabel,
 		duration,

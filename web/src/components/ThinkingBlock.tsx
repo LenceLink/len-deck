@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { FiCheck, FiCheckCircle, FiClock, FiCopy, FiCpu } from "react-icons/fi";
 import { useT } from "../i18n";
+import { useFlowStreamMode } from "../flow-mode";
 import { useCopyFeedback } from "../use-copy-feedback";
 import { apiFetch, readApiFailure } from "../api-client";
 import {
@@ -247,7 +248,8 @@ export function ThinkingBlock({
 	const headTitle = shown ? t("collapseMsg") : preview ? `${t("expandMsg")} · ${preview}` : t("expandMsg");
 
 	const rootRef = useRef<HTMLDivElement>(null);
-	const isFlow = isFlowMode(rootRef.current);
+	const flowStreamMode = useFlowStreamMode();
+	const isFlow = flowStreamMode || isFlowMode(rootRef.current);
 
 	const timeRange = resolveThinkingTimeRange(
 		startTimestamp,
@@ -306,7 +308,7 @@ export function ThinkingBlock({
 		if (!popupId) return;
 		if (popupId !== thinkingId) {
 			const shown = formatThinkingBody(cur.thinking || cur.output || "");
-			const mine = bodyText || thinking;
+			const mine = formatThinkingBody(thinking) || bodyText;
 			const continues = !!shown && mine.startsWith(shown);
 			if (!thinkingIdsRef.current.has(popupId) && !continues) return;
 			retargetToolInspector(popupId, thinkingId);

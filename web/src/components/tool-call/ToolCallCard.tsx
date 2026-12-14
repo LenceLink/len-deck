@@ -232,6 +232,9 @@ export const ToolCallCard = memo(function ToolCallCard({
 	useToolInspectorLiveSync({
 		blockId: block.id,
 		view,
+		title: inspectorTitle,
+		args: block.argumentsText,
+		hints,
 		statusClass,
 		statusLabel,
 		duration,

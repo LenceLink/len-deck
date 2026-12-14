@@ -8,7 +8,7 @@ import { openToolInfo } from "../../tool-info-state";
 import { createHostSlotEntry, type UiSlotEntry } from "../../ui-slots";
 import { toolArgHints } from "../../tool-args";
 import { TerminalCommand } from "../ToolCallBlock";
-import { InspectorTimeText, resolveInspectorStatus } from "./inspector-shared";
+import { InspectorTimeText, resolveInspectorStatus, useInspectorAutoScroll } from "./inspector-shared";
 export function BashInspectorDialog({
 	state,
 	isMaximized,
@@ -37,6 +37,11 @@ export function BashInspectorDialog({
 	}, [details]);
 
 	const statusMeta = resolveInspectorStatus(state, t);
+	const bodyScrollProps = useInspectorAutoScroll<HTMLDivElement>({
+		active: statusMeta.isRunning && viewMode === "preview",
+		content: output,
+		resetKey: state.toolCallId,
+	});
 
 	const lines = output ? output.split("\n").length : 0;
 	const detailsKeysCount =
@@ -240,7 +245,7 @@ export function BashInspectorDialog({
 					</div>
 				</div>
 
-				<div className="file-diff-inspector-body">
+				<div className="file-diff-inspector-body" {...bodyScrollProps}>
 					{viewMode === "raw" ? (
 						<div className="file-diff-raw-body">
 							<div className="file-diff-raw-section">

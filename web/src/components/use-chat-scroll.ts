@@ -351,6 +351,13 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				touchMovedUpwardRef.current = true;
 				disengageStick();
 			} else {
+				if (
+					touchInnerElRef.current &&
+					touchInnerElRef.current.scrollTop + touchInnerElRef.current.clientHeight <
+						touchInnerElRef.current.scrollHeight - 1
+				) {
+					return;
+				}
 				onUserScroll?.();
 				touchMovedUpwardRef.current = false;
 				userUpwardGestureTimeRef.current = 0;
@@ -387,7 +394,10 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			}
 			if (e.button !== 0) return;
 			const el = e.currentTarget;
-			if (e.target === el && e.clientX >= el.getBoundingClientRect().left + el.clientWidth) {
+			const rect = el.getBoundingClientRect();
+			const scrollbarWidth = el.offsetWidth - el.clientWidth - el.clientLeft;
+			const scrollbarLeft = scrollbarWidth > 0 ? rect.left + el.clientLeft + el.clientWidth : rect.right - 16;
+			if (e.target === el && e.clientX >= scrollbarLeft) {
 				isPointerDownRef.current = true;
 			}
 		},
@@ -606,7 +616,8 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			isFsmAutoFollowing(readFsm())
 		) {
 			pendingConvBottomRef.current = false;
-			scrollToBottomInternal(false);
+			// 与同步切换保持一致：非流式历史会话异步补齐首屏时豁免末尾旧回复，直接滚到最底
+			scrollToBottomInternal(!isStreamingRef.current);
 		}
 	}, [messages.length, jumpTarget, urlJumpMessageId, scrollToBottomInternal, readFsm]);
 

@@ -29,10 +29,13 @@ export function tryOpenPresentPreview(argumentsText: string | undefined, details
 	return openFilePreview({ path: target.target, name: target.name });
 }
 
-/** 当工具检查器正打开同一工具调用时，把最新输出/状态实时同步过去。 */
+/** 当工具检查器正打开同一工具调用时，把最新参数/标题/输出/状态实时同步过去。 */
 export function useToolInspectorLiveSync({
 	blockId,
 	view,
+	title,
+	args,
+	hints,
 	statusClass,
 	statusLabel,
 	duration,
@@ -47,6 +50,9 @@ export function useToolInspectorLiveSync({
 }: {
 	blockId: string;
 	view: ToolView;
+	title?: string;
+	args?: string;
+	hints?: ReturnType<typeof import("../../tool-args").toolArgHints>;
 	statusClass: ToolCallStatusClass;
 	statusLabel: string;
 	duration: string;
@@ -82,6 +88,9 @@ export function useToolInspectorLiveSync({
 			.map((b) => b.dataUrl as string);
 
 		updateToolInspectorLive(cur.toolCallId!, {
+			...(title !== undefined ? { title } : {}),
+			...(args !== undefined ? { args } : {}),
+			...(hints !== undefined ? { hints } : {}),
 			status: statusLabel,
 			statusClass,
 			duration,
@@ -99,6 +108,9 @@ export function useToolInspectorLiveSync({
 		});
 	}, [
 		blockId,
+		title,
+		args,
+		hints,
 		view.liveOutput,
 		view.result,
 		view.status,
