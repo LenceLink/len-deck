@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import type React from "react";
 import { isEchoMessageId } from "../optimistic-queue";
 import {
@@ -71,7 +71,25 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	const scrollRef = opts.scrollRef ?? internalScrollRef;
 	const { contentRef } = opts;
 	const railRef = useRef<HTMLDivElement | null>(null);
-	const [stickBottom, setStickBottom] = useState(true);
+	const internalFsmRef = useRef<ChatScrollFsmState>(createChatScrollFsmState(null, Boolean(isStreaming)));
+	const fsmRef = opts.fsmRef ?? internalFsmRef;
+	const stickListenersRef = useRef(new Set<() => void>());
+	const lastNotifiedStickRef = useRef<boolean>(isFsmStickBottomUi(fsmRef.current));
+	const subscribeStick = useCallback((listener: () => void) => {
+		stickListenersRef.current.add(listener);
+		return () => {
+			stickListenersRef.current.delete(listener);
+		};
+	}, []);
+	const getStickSnapshot = useCallback(() => isFsmStickBottomUi(fsmRef.current), [fsmRef]);
+	// 仅在 stickBottom UI 投影实际变化时通知外部订阅者
+	const syncStickUi = useCallback(() => {
+		const nextStickUi = isFsmStickBottomUi(fsmRef.current);
+		if (nextStickUi === lastNotifiedStickRef.current) return;
+		lastNotifiedStickRef.current = nextStickUi;
+		for (const listener of stickListenersRef.current) listener();
+	}, [fsmRef]);
+	const stickBottom = useSyncExternalStore(subscribeStick, getStickSnapshot, getStickSnapshot);
 	const internalStickRef = useRef(true);
 	const stickRef = opts.stickRef ?? internalStickRef;
 	const internalEscapedRef = useRef(false);
@@ -112,19 +130,16 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		return computeFinalReplyPinTop(el, domFinalId) !== null;
 	}, []);
 	// 统一互斥 5 态滚动状态机（优先复用外部传入的 fsmRef，与 usePrependAnchor / MessageList 共享单源）
-	const internalFsmRef = useRef<ChatScrollFsmState>(
-		createChatScrollFsmState(finalReplyKeyRef.current, Boolean(isStreaming)),
-	);
-	const fsmRef = opts.fsmRef ?? internalFsmRef;
+	// （fsmRef 初始化已提前至 stickBottom 订阅处）
 	// 读取状态机前同步外部旁路对 escapedRef 的直接写入（如 jumpToMessageElement）
 	const readFsm = useCallback((): ChatScrollFsmState => {
 		if (escapedRef.current && !isFsmEscaped(fsmRef.current)) {
 			fsmRef.current = reduceChatScrollFsm(fsmRef.current, { type: "USER_ESCAPE" });
 			stickRef.current = false;
-			setStickBottom((prev) => (prev ? false : prev));
+			syncStickUi();
 		}
 		return fsmRef.current;
-	}, [escapedRef, stickRef]);
+	}, [escapedRef, fsmRef, stickRef, syncStickUi]);
 	// 唯一状态迁移出口：同步投影到外部兼容 ref（stickRef / escapedRef）与 UI stickBottom
 	const dispatchFsm = useCallback(
 		(event: ChatScrollFsmEvent): ChatScrollFsmState => {
@@ -133,11 +148,10 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			fsmRef.current = next;
 			stickRef.current = isFsmAutoFollowing(next);
 			escapedRef.current = isFsmEscaped(next);
-			const nextStickUi = isFsmStickBottomUi(next);
-			setStickBottom((prev) => (prev !== nextStickUi ? nextStickUi : prev));
+			syncStickUi();
 			return next;
 		},
-		[readFsm, escapedRef, stickRef],
+		[readFsm, fsmRef, escapedRef, stickRef, syncStickUi],
 	);
 	// 用户主动发送/重新提问/编辑重发后、新流式尚未开始前的等待保护标记：
 	// 记录发送前已存在的 assistant 回复 ID，防止服务端截断或重载历史时先下发中间快照，误把上一轮旧回复当成新回复触发停靠。
