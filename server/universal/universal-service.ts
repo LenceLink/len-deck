@@ -1,6 +1,12 @@
 import { existsSync } from "node:fs";
 import type { EngineService, DispatchSession } from "../engine-service.js";
-import type { ServerMessage, UiServiceInfo, AgentEngineCapabilities, BgServer } from "../protocol.js";
+import type {
+	ServerMessage,
+	UiServiceInfo,
+	AgentEngineCapabilities,
+	BgServer,
+	ConversationSummary,
+} from "../protocol.js";
 import { normalizePathKey, type ClientStateStore } from "../client-state.js";
 import { RESTART_RESUME_PROMPT, runEngineInterruptedResume } from "../domains/restart-resume.js";
 import type { PluginCommandDef } from "../plugins.js";
@@ -31,6 +37,8 @@ export class UniversalAgentService implements EngineService {
 
 	pluginCommandsProvider?: () => PluginCommandDef[];
 	onQuit?: () => boolean;
+	onEngineConversations?: ((clientId: string, conversations: ConversationSummary[]) => void) | undefined;
+	onEngineClientDisposed?: ((clientId: string) => void) | undefined;
 
 	constructor(opts: {
 		cwd: string;
@@ -95,6 +103,8 @@ export class UniversalAgentService implements EngineService {
 						notifyPeerViewers: (cwd, convId, opts) => this.notifyPeerViewers(clientId, cwd, convId, opts),
 						broadcastPeerDelta: (cwd, convId, msg) => this.broadcastPeerDelta(clientId, cwd, convId, msg),
 						listPeerBgTasks: () => this.listPeerBgTasks(clientId),
+						onLocalConversations: (conversations) => this.onEngineConversations?.(clientId, conversations),
+						onDisposed: () => this.onEngineClientDisposed?.(clientId),
 					});
 					this.sessions.set(clientId, created);
 					return created;

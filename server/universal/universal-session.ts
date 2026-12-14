@@ -533,6 +533,8 @@ export class UniversalSession implements DispatchSession {
 	) => void;
 	private readonly broadcastPeerDelta?: (cwd: string, convId: string, msg: ServerMessage) => void;
 	private readonly listPeerBgTasks?: () => BgServer[];
+	private readonly onLocalConversations?: (conversations: ConversationSummary[]) => void;
+	private readonly onDisposed?: () => void;
 	private notifyingPeers = false;
 	private readonly subagentDrivers = new Map<string, BaseAgentDriver>();
 	private subagentHandoffs: SubagentHandoffRecord[] = [];
@@ -587,6 +589,8 @@ export class UniversalSession implements DispatchSession {
 		) => void;
 		broadcastPeerDelta?: (cwd: string, convId: string, msg: ServerMessage) => void;
 		listPeerBgTasks?: () => BgServer[];
+		onLocalConversations?: (conversations: ConversationSummary[]) => void;
+		onDisposed?: () => void;
 	}) {
 		this.clientId = opts.clientId;
 		this.cwd = opts.cwd;
@@ -604,6 +608,8 @@ export class UniversalSession implements DispatchSession {
 		this.notifyPeerViewers = opts.notifyPeerViewers;
 		this.broadcastPeerDelta = opts.broadcastPeerDelta;
 		this.listPeerBgTasks = opts.listPeerBgTasks;
+		this.onLocalConversations = opts.onLocalConversations;
+		this.onDisposed = opts.onDisposed;
 		this.pluginCommandsProvider = opts.pluginCommandsProvider;
 		this.onQuit = opts.onQuit;
 		this.sandboxes = new SandboxManager(this.dataDir);
@@ -3542,6 +3548,9 @@ export class UniversalSession implements DispatchSession {
 				if (this.activeConvId === conv.id) {
 					this.flushSnapshot(true);
 				}
+			}
+			// 跨工作区后台轮次结束时也必须刷新会话列表与引擎运行态上报，避免漏报 finished
+			if (!this.disposed) {
 				void this.refreshSessions();
 			}
 			this.notifyPeerViewers?.(turn.cwd, conv.id, { conv, refreshSessions: true });
@@ -5637,7 +5646,8 @@ export class UniversalSession implements DispatchSession {
 		// 切到别的目录后左栏仍能在原项目下显示运行中徽章和旋转图标。
 		const curCwdKey = normalizePathKey(this.cwd);
 		const includedIds = new Set(convs.map((c) => c.id));
-		const externalRunning = [...this.listLocalStreamingTurns(), ...(this.listPeerStreamingTurns?.() ?? [])];
+		const localExternalRunning = this.listLocalStreamingTurns();
+		const peerExternalRunning = this.listPeerStreamingTurns?.() ?? [];
 		// 跨目录子代理必须连父会话一起下发：只带 isSubagent 不带 parentId 时，
 		// 客户端拿不到父行，只能把它当根行平铺到项目最上面（切目录后就不折叠了）。
 		const crossCwdLists = new Map<string, UniversalConversation[]>();
@@ -5706,43 +5716,49 @@ export class UniversalSession implements DispatchSession {
 				...(conv.subagentError ? { error: conv.subagentError } : {}),
 			});
 		};
-		for (const item of externalRunning) {
-			if (!item?.conv?.id || !item.cwd) continue;
-			if (normalizePathKey(item.cwd) === curCwdKey) continue;
-			if (includedIds.has(item.conv.id)) continue;
-			let parentId: string | undefined;
-			if (item.conv.isSubagent) {
-				const rawParentId = (item.conv.subagentParentId ?? "").trim();
-				// 父会话定位不到（父文件被删/索引失效）→ 宁可不出这一行，也不留一条飘在项目顶部的孤儿行
-				const parent = rawParentId ? findParentConv(item.cwd, rawParentId) : undefined;
-				if (!parent) continue;
-				if (!includedIds.has(parent.conv.id)) {
-					includedIds.add(parent.conv.id);
-					// 父会话行按它自己的 cwd 下发：客户端按父会话的项目分组，子代理会跟着挂过去
-					pushCrossCwdConv(parent.conv, parent.cwd, this.isConvStreamingLocal(parent.conv.id));
+		const pushExternalRunning = (items: Array<{ cwd: string; conv: UniversalConversation }>): void => {
+			for (const item of items) {
+				if (!item?.conv?.id || !item.cwd) continue;
+				if (normalizePathKey(item.cwd) === curCwdKey) continue;
+				if (includedIds.has(item.conv.id)) continue;
+				let parentId: string | undefined;
+				if (item.conv.isSubagent) {
+					const rawParentId = (item.conv.subagentParentId ?? "").trim();
+					// 父会话定位不到（父文件被删/索引失效）→ 宁可不出这一行，也不留一条飘在项目顶部的孤儿行
+					const parent = rawParentId ? findParentConv(item.cwd, rawParentId) : undefined;
+					if (!parent) continue;
+					if (!includedIds.has(parent.conv.id)) {
+						includedIds.add(parent.conv.id);
+						// 父会话行按它自己的 cwd 下发：客户端按父会话的项目分组，子代理会跟着挂过去
+						pushCrossCwdConv(parent.conv, parent.cwd, this.isConvStreamingLocal(parent.conv.id));
+					}
+					parentId = parent.conv.id;
 				}
-				parentId = parent.conv.id;
+				includedIds.add(item.conv.id);
+				const savedTitle = this.stateStore?.getSessionTitle(item.cwd, item.conv.id);
+				const title = savedTitle && !isDefaultTitle(savedTitle) ? savedTitle : item.conv.title;
+				convs.push({
+					id: item.conv.id,
+					title,
+					cwd: item.cwd,
+					messageCount: item.conv.messages.length,
+					isStreaming: true,
+					isSubagent: Boolean(item.conv.isSubagent),
+					pinned: Boolean(item.conv.pinned),
+					sessionId: item.conv.id,
+					modified: item.conv.updatedAt,
+					rowKind: "open",
+					...(parentId ? { parentId } : {}),
+					...(item.conv.isEphemeral ? { isEphemeral: true as const } : {}),
+					...(item.conv.subagentType ? { agentPreset: item.conv.subagentType } : {}),
+					...(item.conv.subagentError ? { error: item.conv.subagentError } : {}),
+				});
 			}
-			includedIds.add(item.conv.id);
-			const savedTitle = this.stateStore?.getSessionTitle(item.cwd, item.conv.id);
-			const title = savedTitle && !isDefaultTitle(savedTitle) ? savedTitle : item.conv.title;
-			convs.push({
-				id: item.conv.id,
-				title,
-				cwd: item.cwd,
-				messageCount: item.conv.messages.length,
-				isStreaming: true,
-				isSubagent: Boolean(item.conv.isSubagent),
-				pinned: Boolean(item.conv.pinned),
-				sessionId: item.conv.id,
-				modified: item.conv.updatedAt,
-				rowKind: "open",
-				...(parentId ? { parentId } : {}),
-				...(item.conv.isEphemeral ? { isEphemeral: true as const } : {}),
-				...(item.conv.subagentType ? { agentPreset: item.conv.subagentType } : {}),
-				...(item.conv.subagentError ? { error: item.conv.subagentError } : {}),
-			});
-		}
+		};
+		pushExternalRunning(localExternalRunning);
+		// 直报纯本地会话列表（含本会话跨工作区 bgTurn，不含对端聚合），供服务端全局运行态注册表使用
+		this.onLocalConversations?.(convs.slice());
+		pushExternalRunning(peerExternalRunning);
 
 		this.send({ type: "conversations", conversations: convs, activeId: this.activeConvId });
 
@@ -8912,6 +8928,7 @@ export class UniversalSession implements DispatchSession {
 				} catch {}
 			}
 		}
+		this.onDisposed?.();
 		this.driverSlots.clear();
 		const activeSlotKey =
 			this.activeDriverSlotKey || this.resolveDriverSlotKey(this.driver.getCwd(), this.currentModel);

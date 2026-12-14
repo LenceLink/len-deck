@@ -268,10 +268,8 @@ export class MultiEngineBroker {
 				isForeground,
 				this.options.clientId,
 			);
-			// 上报顺序很关键：先让 sessionIndex 写入最新查看态，再由注册表发 started/finished 事件，
-			// 否则「刚切到某会话且该会话同时结束」时 finished 的 isViewedByAnyClient 会误判为未读。
-			// 所有引擎（含 durable）在汇聚点统一上报运行态，跨端共享同一份事实源。
-			this.options.runningRegistry?.reportClientEngine(this.options.clientId, engine, tagged);
+			// 运行态（started/finished）由各引擎直接向 GlobalRunningRegistry 上报，不经过 WS 帧，
+			// 避免客户端断线后引擎继续跑完回合时漏报 finished 或误报对端。
 			for (const [id, owner] of this.convEngineMap.entries()) {
 				if (owner === engine) this.convEngineMap.delete(id);
 			}
@@ -1082,8 +1080,8 @@ export class MultiEngineBroker {
 	dispose(): void {
 		this.disposed = true;
 		this.unsubscribeRunningPeer?.();
-		// 断线只清注册表记录，不补发 finished（回合可能仍在其他端继续跑）
-		this.options.runningRegistry?.removeClient(this.options.clientId);
+		// WS 断线只清理本连接的查看态；运行态快照保留到引擎会话真正销毁时再清理，
+		// 确保客户端掉线后后台仍在跑的回合完成时能正常触发 finished 与服务端未读标记。
 		this.options.sessionIndex?.clearClientActiveKeys(this.options.clientId);
 		for (const entry of this.attached.values()) {
 			try {

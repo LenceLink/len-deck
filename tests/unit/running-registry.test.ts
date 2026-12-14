@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { GlobalRunningRegistry, type RunningSessionEvent } from "../../server/domains/running-registry.js";
 import { MultiEngineBroker } from "../../server/multi-engine.js";
+import { UnifiedSessionIndex } from "../../server/unified-sessions.js";
 import type { DispatchSession, EngineService } from "../../server/engine-service.js";
 import type { ConversationSummary, ElsewhereRunning, EngineId, ServerMessage } from "../../server/protocol.js";
 
@@ -17,16 +18,10 @@ function makeConv(id: string, opts: Partial<ConversationSummary> = {}): Conversa
 	};
 }
 
-/** 最小假引擎：attach 时保存 sink 并推一次 conversations 帧，供测试手动驱动引擎侧变更 */
+/** 最小假引擎：attach 时保存 sink 并直报本地会话列表，供测试手动驱动引擎侧变更 */
 function createFakeEngine(initialConvs: ConversationSummary[], initialActiveId: string) {
 	let sink: ((msg: ServerMessage) => void) | null = null;
-	const emitConversations = (
-		conversations: ConversationSummary[],
-		activeId: string,
-		elsewhere?: ElsewhereRunning[],
-	): void => {
-		sink?.({ type: "conversations", conversations, activeId, ...(elsewhere ? { elsewhere } : {}) } as ServerMessage);
-	};
+	let attachedClientId = "";
 	const cs = {
 		cwd: "/work/default",
 		setCwd: vi.fn(async () => {}),
@@ -41,15 +36,31 @@ function createFakeEngine(initialConvs: ConversationSummary[], initialActiveId: 
 		refreshSessions: vi.fn(async () => {}),
 	} as unknown as DispatchSession;
 	const service = {
-		attach: vi.fn(async (_clientId: string, nextSink: (msg: ServerMessage) => void) => {
+		attach: vi.fn(async (clientId: string, nextSink: (msg: ServerMessage) => void) => {
+			attachedClientId = clientId;
 			sink = nextSink;
 			emitConversations(initialConvs, initialActiveId);
 			return cs;
 		}),
-		detach: vi.fn(),
+		detach: vi.fn((_clientId: string, targetSink: (msg: ServerMessage) => void) => {
+			if (sink === targetSink) sink = null;
+		}),
 		get: vi.fn(() => cs),
 	} as unknown as EngineService;
-	return { service, emitConversations };
+	const emitConversations = (
+		conversations: ConversationSummary[],
+		activeId: string,
+		elsewhere?: ElsewhereRunning[],
+	): void => {
+		if (attachedClientId) {
+			service.onEngineConversations?.(attachedClientId, conversations);
+		}
+		sink?.({ type: "conversations", conversations, activeId, ...(elsewhere ? { elsewhere } : {}) } as ServerMessage);
+	};
+	const disposeClient = (clientId: string): void => {
+		service.onEngineClientDisposed?.(clientId);
+	};
+	return { service, emitConversations, disposeClient };
 }
 
 type FakeEngine = ReturnType<typeof createFakeEngine>;
@@ -59,8 +70,23 @@ function createBroker(opts: {
 	engines: Map<EngineId, FakeEngine>;
 	sent: ServerMessage[];
 	runningRegistry?: GlobalRunningRegistry;
+	sessionIndex?: UnifiedSessionIndex;
 	isPiElsewhereEnabled?: () => boolean;
 }): MultiEngineBroker {
+	if (opts.runningRegistry) {
+		for (const [engineId, eng] of opts.engines.entries()) {
+			eng.service.onEngineConversations = (cid, conversations) => {
+				opts.runningRegistry?.reportClientEngine(
+					cid,
+					engineId,
+					conversations.map((c) => ({ ...c, engine: engineId })),
+				);
+			};
+			eng.service.onEngineClientDisposed = (cid) => {
+				opts.runningRegistry?.removeClient(cid, engineId);
+			};
+		}
+	}
 	return new MultiEngineBroker({
 		clientId: opts.clientId,
 		initialEngine: "pi",
@@ -76,6 +102,7 @@ function createBroker(opts: {
 		// 禁用后台预挂载：测试手动 attach，避免异步挂载打乱断言时序
 		getHiddenEngines: () => ["durable", "dsh", "claude", "codex"],
 		runningRegistry: opts.runningRegistry,
+		sessionIndex: opts.sessionIndex,
 		isPiElsewhereEnabled: opts.isPiElsewhereEnabled,
 	});
 }
@@ -403,13 +430,18 @@ describe("MultiEngineBroker 跨客户端运行态接入", () => {
 		ctx.brokerB.dispose();
 	});
 
-	it("dispose 退订并清掉本连接在注册表里的运行中记录", async () => {
+	it("WS dispose 退订对端推送但保留引擎运行态，引擎会话销毁才清注册表；断线后引擎完结可标服务端未读", async () => {
 		const ctx = setup();
 		await ctx.brokerB.attachInitial();
 		await ctx.brokerA.ensureAttached("durable");
 		expect(ctx.registry.listPeerRunning("client-a").map((c) => c.id)).toEqual(["peer:client-b:b-1"]);
 
+		// WS 断线（brokerB.dispose）：退订 onPeerChange，但不清除引擎运行态快照
 		ctx.brokerB.dispose();
+		expect(ctx.registry.listPeerRunning("client-a").map((c) => c.id)).toEqual(["peer:client-b:b-1"]);
+
+		// 引擎侧真正销毁 client-b 的会话实例时，才清除其运行态快照
+		ctx.piB.disposeClient("client-b");
 		expect(ctx.registry.listPeerRunning("client-a")).toEqual([]);
 
 		// 已退订：其他客户端继续上报也不会再触发已销毁 broker 的推送
@@ -420,6 +452,43 @@ describe("MultiEngineBroker 跨客户端运行态接入", () => {
 		expect(ctx.sentA.length).toBeGreaterThan(before);
 
 		ctx.brokerA.dispose();
+	});
+
+	it("客户端 WS 掉线后引擎继续跑完回合，服务端仍触发 finished 并标记未读", async () => {
+		const registry = new GlobalRunningRegistry();
+		const sessionIndex = new UnifiedSessionIndex();
+		sessionIndex.attachRunningRegistry(registry);
+
+		const durableA = createFakeEngine([], "");
+		const piA = createFakeEngine([], "");
+		const brokerA = createBroker({
+			clientId: "client-a",
+			engines: new Map<EngineId, FakeEngine>([
+				["pi", piA],
+				["durable", durableA],
+			]),
+			sent: [],
+			runningRegistry: registry,
+			sessionIndex,
+		});
+		await brokerA.attachInitial();
+		await brokerA.ensureAttached("durable");
+
+		const running = makeConv("c1", {
+			isStreaming: true,
+			title: "后台继续跑",
+			cwd: "/work/a",
+			sessionId: "a-sid-offline",
+		});
+		durableA.emitConversations([running], "c1");
+		expect(sessionIndex.listUnreadKeys()).toEqual([]);
+
+		// 客户端 WS 断线：清除 activeKeys，但引擎继续运行
+		brokerA.dispose();
+
+		// 引擎在无 WS sink 状态下完成回合，直报 isStreaming: false
+		durableA.emitConversations([{ ...running, isStreaming: false }], "c1");
+		expect(sessionIndex.listUnreadKeys().length).toBeGreaterThan(0);
 	});
 
 	it("本端已打开但空闲的同会话条目被对端运行态就地翻为 isStreaming，且不产生重复行", async () => {

@@ -790,6 +790,19 @@ function activeEngines(): EngineService[] {
 	return list;
 }
 
+function wireRunningRegistryHooks(svc: EngineService, engine: EngineId): void {
+	svc.onEngineConversations = (clientId, conversations) => {
+		globalRunningRegistry.reportClientEngine(
+			clientId,
+			engine,
+			conversations.map((c) => ({ ...c, engine })),
+		);
+	};
+	svc.onEngineClientDisposed = (clientId) => {
+		globalRunningRegistry.removeClient(clientId, engine);
+	};
+}
+
 function ensureEngine(engine: EngineId): EngineService {
 	if (engine === "codex") {
 		if (!codexServiceInstance) {
@@ -804,6 +817,7 @@ function ensureEngine(engine: EngineId): EngineService {
 			for (let i = 0; i < sharedSocketCount; i++) codexServiceInstance.noteSocketOpen();
 			if (sharedQuiesced) codexServiceInstance.quiesce();
 			wireEngineHooks?.(codexServiceInstance);
+			wireRunningRegistryHooks(codexServiceInstance, "codex");
 		}
 		return codexServiceInstance;
 	}
@@ -820,6 +834,7 @@ function ensureEngine(engine: EngineId): EngineService {
 			for (let i = 0; i < sharedSocketCount; i++) agyServiceInstance.noteSocketOpen();
 			if (sharedQuiesced) agyServiceInstance.quiesce();
 			wireEngineHooks?.(agyServiceInstance);
+			wireRunningRegistryHooks(agyServiceInstance, "agy");
 		}
 		return agyServiceInstance;
 	}
@@ -836,6 +851,7 @@ function ensureEngine(engine: EngineId): EngineService {
 			for (let i = 0; i < sharedSocketCount; i++) agyAcpServiceInstance.noteSocketOpen();
 			if (sharedQuiesced) agyAcpServiceInstance.quiesce();
 			wireEngineHooks?.(agyAcpServiceInstance);
+			wireRunningRegistryHooks(agyAcpServiceInstance, "agy-acp");
 		}
 		return agyAcpServiceInstance;
 	}
@@ -852,6 +868,7 @@ function ensureEngine(engine: EngineId): EngineService {
 			for (let i = 0; i < sharedSocketCount; i++) codebuddyAcpServiceInstance.noteSocketOpen();
 			if (sharedQuiesced) codebuddyAcpServiceInstance.quiesce();
 			wireEngineHooks?.(codebuddyAcpServiceInstance);
+			wireRunningRegistryHooks(codebuddyAcpServiceInstance, "codebuddy-acp");
 		}
 		return codebuddyAcpServiceInstance;
 	}
@@ -886,6 +903,7 @@ function ensureEngine(engine: EngineId): EngineService {
 			for (let i = 0; i < sharedSocketCount; i++) agyQuickServiceInstance.noteSocketOpen();
 			if (sharedQuiesced) agyQuickServiceInstance.quiesce();
 			wireEngineHooks?.(agyQuickServiceInstance);
+			wireRunningRegistryHooks(agyQuickServiceInstance, "agy-quick");
 		}
 		return agyQuickServiceInstance;
 	}
@@ -900,6 +918,7 @@ function ensureEngine(engine: EngineId): EngineService {
 			for (let i = 0; i < sharedSocketCount; i++) durableServiceInstance.noteSocketOpen();
 			if (sharedQuiesced) durableServiceInstance.quiesce();
 			wireEngineHooks?.(durableServiceInstance);
+			wireRunningRegistryHooks(durableServiceInstance, "durable");
 		}
 		return durableServiceInstance;
 	}
@@ -915,6 +934,7 @@ function ensureEngine(engine: EngineId): EngineService {
 			for (let i = 0; i < sharedSocketCount; i++) claudeServiceInstance.noteSocketOpen();
 			if (sharedQuiesced) claudeServiceInstance.quiesce();
 			wireEngineHooks?.(claudeServiceInstance);
+			wireRunningRegistryHooks(claudeServiceInstance, "claude");
 		}
 		return claudeServiceInstance;
 	}
@@ -924,6 +944,7 @@ function ensureEngine(engine: EngineId): EngineService {
 			for (let i = 0; i < sharedSocketCount; i++) dshServiceInstance.noteSocketOpen();
 			if (sharedQuiesced) dshServiceInstance.quiesce();
 			wireEngineHooks?.(dshServiceInstance);
+			wireRunningRegistryHooks(dshServiceInstance, "dsh");
 		}
 		return dshServiceInstance;
 	}
@@ -932,6 +953,7 @@ function ensureEngine(engine: EngineId): EngineService {
 		for (let i = 0; i < sharedSocketCount; i++) piServiceInstance.noteSocketOpen();
 		if (sharedQuiesced) piServiceInstance.quiesce();
 		wireEngineHooks?.(piServiceInstance);
+		wireRunningRegistryHooks(piServiceInstance, "pi");
 	}
 	return piServiceInstance;
 }

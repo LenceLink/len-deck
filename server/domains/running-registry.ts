@@ -155,15 +155,23 @@ export class GlobalRunningRegistry {
 	}
 
 	/**
-	 * 客户端断开时清理其全部引擎记录。
+	 * 客户端或引擎会话实例销毁时清理其运行态记录（可按单引擎清理）。
 	 * 断线不等于回合完成：只触发列表重绘，**不发 finished**（避免把仍在跑的会话误标成已完成）。
 	 */
-	removeClient(clientId: string): void {
+	removeClient(clientId: string, engine?: EngineId): void {
 		const byEngine = this.snapshots.get(clientId);
 		if (!byEngine) return;
-		this.snapshots.delete(clientId);
-		for (const [engine, entries] of byEngine) {
+		if (engine) {
+			const entries = byEngine.get(engine);
+			if (!entries) return;
+			byEngine.delete(engine);
+			if (byEngine.size === 0) this.snapshots.delete(clientId);
 			if (entries.size > 0) this.emitPeerChange(clientId, engine);
+			return;
+		}
+		this.snapshots.delete(clientId);
+		for (const [eng, entries] of byEngine) {
+			if (entries.size > 0) this.emitPeerChange(clientId, eng);
 		}
 	}
 

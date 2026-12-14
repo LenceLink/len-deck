@@ -251,6 +251,11 @@ export interface PluginEngineService {
 		  }
 		| undefined;
 	onRunEvent?: ((ev: PluginRunEvent) => void) | undefined;
+	/** 引擎直报纯本地会话列表（含 isStreaming/completionPending），不经过 WS sink 且不含对端聚合。 */
+	onEngineConversations?:
+		((clientId: string, conversations: import("./protocol.js").ConversationSummary[]) => void) | undefined;
+	/** 引擎内某 clientId 会话实例被销毁/驱逐时触发（用于清理该 clientId 在该引擎的运行态快照）。 */
+	onEngineClientDisposed?: ((clientId: string) => void) | undefined;
 	onConversationChanged?: (() => void) | undefined;
 	readConversationForPlugins?: ((options?: PluginConversationQuery) => PluginConversationSnapshot | null) | undefined;
 	onClientModelChanged?: ((snap: PluginConversationSnapshot) => void) | undefined;

@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import type { EngineService, DispatchSession } from "../engine-service.js";
-import type { ServerMessage, UiServiceInfo } from "../protocol.js";
+import type { ServerMessage, UiServiceInfo, ConversationSummary } from "../protocol.js";
 import type { ClientStateStore } from "../client-state.js";
 import type { PluginCommandDef } from "../plugins.js";
 import { UniversalSessionStore } from "../universal/session-store.js";
@@ -22,6 +22,8 @@ export class DurableAgentService implements EngineService {
 
 	pluginCommandsProvider?: () => PluginCommandDef[];
 	onQuit?: () => boolean;
+	onEngineConversations?: ((clientId: string, conversations: ConversationSummary[]) => void) | undefined;
+	onEngineClientDisposed?: ((clientId: string) => void) | undefined;
 
 	constructor(opts: { cwd: string; dataDir: string; agentDir?: string; stateStore?: ClientStateStore }) {
 		this.cwd = opts.cwd;
@@ -62,6 +64,8 @@ export class DurableAgentService implements EngineService {
 				engine: "durable",
 				pluginCommandsProvider: () => this.pluginCommandsProvider?.() ?? [],
 				onQuit: () => this.onQuit?.() ?? false,
+				onLocalConversations: (conversations) => this.onEngineConversations?.(clientId, conversations),
+				onDisposed: () => this.onEngineClientDisposed?.(clientId),
 			});
 			this.sessions.set(clientId, session);
 			session.attachSink(send);

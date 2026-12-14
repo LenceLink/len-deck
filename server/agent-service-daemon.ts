@@ -23,6 +23,7 @@ import type { ToolGuardHook } from "./tool-guards.js";
 import type {
 	ServerMessage,
 	ClientMessage,
+	ConversationSummary,
 	UiServiceInfo,
 	QuestionAnswer,
 	ElsewhereRunning,
@@ -300,6 +301,8 @@ export class AgentService implements EngineService {
 	onToolEvent: ((ev: PluginToolEvent) => void) | undefined = undefined;
 	toolGuard: ToolGuardHook | undefined = undefined;
 	onRunEvent: ((ev: PluginRunEvent) => void) | undefined = undefined;
+	onEngineConversations: ((clientId: string, conversations: ConversationSummary[]) => void) | undefined = undefined;
+	onEngineClientDisposed: ((clientId: string) => void) | undefined = undefined;
 	onNotificationEvent: MobileNotificationCallback | undefined = undefined;
 	onConversationChanged: (() => void) | undefined = undefined;
 	onClientModelChanged: ((snap: PluginConversationSnapshot) => void) | undefined = undefined;
@@ -704,6 +707,7 @@ export class AgentService implements EngineService {
 				this.offlineTimers.delete(clientId);
 			}
 			void cs.dispose().catch(() => {});
+			this.onEngineClientDisposed?.(clientId);
 			this.notifyExternalRunning(clientId);
 		}, chunkMs);
 		timer.unref?.();
@@ -924,6 +928,7 @@ export class AgentService implements EngineService {
 		cs.listPeerStreamingConversations = () => this.listPeerStreamingConversations(clientId);
 		cs.notifyExternalClients = (msg) => this.notifyClientsExcept(clientId, msg);
 		cs.onRunningChanged = () => this.pokeExternalRunning(clientId);
+		cs.onLocalConversations = (conversations) => this.onEngineConversations?.(clientId, conversations);
 		cs.steerConversationElsewhere = (id, text) => this.steerElsewhere(clientId, id, text);
 		cs.releaseSchedulerConversation = (ownerId, convId) => this.releaseScheduledConversation(ownerId, convId);
 		cs.schedulerStore = this.schedulerStore;
@@ -1313,6 +1318,7 @@ export class AgentService implements EngineService {
 			if (clientId.startsWith("device-task-") && !isBotExecutionRegistered(clientId) && cs.sinkCount() === 0) {
 				this.clients.delete(clientId);
 				await cs.dispose();
+				this.onEngineClientDisposed?.(clientId);
 				this.pokeExternalRunning(clientId);
 				return cs;
 			}
@@ -1409,6 +1415,7 @@ export class AgentService implements EngineService {
 				) {
 					this.clients.delete(clientId);
 					void cs.dispose().catch(() => {});
+					this.onEngineClientDisposed?.(clientId);
 					this.pokeExternalRunning(clientId);
 					return;
 				}

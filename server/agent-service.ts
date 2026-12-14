@@ -9186,6 +9186,7 @@ export class ClientSession implements DispatchSession {
 		| ((msg: { type: "notice"; level: "info" | "warning" | "error"; text: string; textEn?: string }) => void)
 		| undefined = undefined;
 	onRunningChanged: (() => void) | undefined = undefined;
+	onLocalConversations: ((conversations: ConversationSummary[]) => void) | undefined = undefined;
 
 	async checkUpdate(): Promise<void> {
 		const current = ClientSession.currentAppVersion();
@@ -15276,6 +15277,8 @@ export class ClientSession implements DispatchSession {
 				...(conv.botName ? { botName: conv.botName } : {}),
 			});
 		}
+		// 直报纯本地会话列表（不含对端流式会话），供服务端全局运行态注册表使用
+		this.onLocalConversations?.(conversations.slice());
 		// 补充其他客户端正在流式运行的普通 Pi 会话（piElsewhereEnabled 关闭时启用，不与本端已有条目重复）
 		for (const p of peerStreaming) {
 			const normFile = p.sessionFile

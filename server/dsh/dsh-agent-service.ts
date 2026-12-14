@@ -450,6 +450,7 @@ export class DshClientSession implements DispatchSession {
 		| ((msg: { type: "notice"; level: "info" | "warning" | "error"; text: string; textEn?: string }) => void)
 		| undefined = undefined;
 	onRunningChanged: (() => void) | undefined = undefined;
+	onLocalConversations: ((conversations: ConversationSummary[]) => void) | undefined = undefined;
 	private lastRunningSig = "";
 
 	private constructor(clientId: string, cwd: string, stateStore: ClientStateStore, dataDir: string, agentDir: string) {
@@ -1980,6 +1981,8 @@ export class DshClientSession implements DispatchSession {
 			this.lastRunningSig = sig;
 			this.onRunningChanged?.();
 		}
+		// 直报纯本地会话列表，供服务端全局运行态注册表使用
+		this.onLocalConversations?.(list.slice());
 		const elsewhere = this.listExternalRunning?.() ?? [];
 		this.emit({
 			type: "conversations",
@@ -5908,6 +5911,8 @@ export class DshAgentService implements EngineService {
 
 	onQuit: (() => boolean) | undefined;
 	onClientCwdChanged: ((cwd: string) => void) | undefined;
+	onEngineConversations: ((clientId: string, conversations: ConversationSummary[]) => void) | undefined;
+	onEngineClientDisposed: ((clientId: string) => void) | undefined;
 	onToolEvent:
 		| ((ev: {
 				phase: string;
@@ -6074,6 +6079,7 @@ export class DshAgentService implements EngineService {
 		cs.listExternalRunning = () => this.listExternalRunning(clientId);
 		cs.notifyExternalClients = (msg) => this.notifyClientsExcept(clientId, msg);
 		cs.onRunningChanged = () => this.pokeExternalRunning(clientId);
+		cs.onLocalConversations = (conversations) => this.onEngineConversations?.(clientId, conversations);
 		cs.onCwdChanged = (abs) => this.onClientCwdChanged?.(abs);
 		this.onClientCwdChanged?.(cs.cwd);
 		void resumeDshInterruptedRuns({
