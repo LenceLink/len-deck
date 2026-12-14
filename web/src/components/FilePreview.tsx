@@ -344,10 +344,10 @@ export function FilePreview({
 			const container = codeContainerRef.current;
 			const lineEl = container?.querySelector<HTMLElement>(`[data-line="${start}"]`);
 			if (!container || !lineEl) return;
-			// 直接设 scrollTop：长文件上 smooth 要滚数秒，且部分 WebView 会忽略嵌套容器的平滑滚动
+			// 直接设 scrollTop：长文件上 smooth 要滚数秒，且部分 WebView 会忽略嵌套容器的平滑滚动；顶部留 2 行上下文
 			const containerRect = container.getBoundingClientRect();
 			const lineRect = lineEl.getBoundingClientRect();
-			container.scrollTop += lineRect.top - containerRect.top - (container.clientHeight - lineRect.height) / 2;
+			container.scrollTop += lineRect.top - containerRect.top - lineRect.height * 2;
 		};
 		// 双 rAF 确保非换行横向滚动条与首帧布局稳定后再对齐选定行
 		raf1 = requestAnimationFrame(() => {
