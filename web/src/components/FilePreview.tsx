@@ -42,6 +42,15 @@ import {
 import { ImageLightbox } from "./ImageLightbox";
 import { samePreviewPath, shouldDefaultWrap, toPreviewWirePath } from "../file-preview-path";
 import {
+	clampPreviewZoom,
+	loadStoredPreviewZoom,
+	PREVIEW_ZOOM_DEFAULT,
+	PREVIEW_ZOOM_MAX,
+	PREVIEW_ZOOM_MIN,
+	PREVIEW_ZOOM_STEP,
+	saveStoredPreviewZoom,
+} from "../file-preview-zoom";
+import {
 	canHighlightText,
 	getCachedHighlighter,
 	highlightTextToLines,
@@ -145,7 +154,7 @@ export function FilePreview({
 	const editViewRef = useRef(false);
 	const [wrap, setWrap] = useState(() => shouldDefaultWrap(file.name || file.path));
 	const [fullscreen, setFullscreen] = useState(false);
-	const [zoom, setZoom] = useState(100);
+	const [zoom, setZoom] = useState(loadStoredPreviewZoom);
 	const [highlighterReady, setHighlighterReady] = useState(() => Boolean(getCachedHighlighter()));
 	const anchorRef = useRef(0);
 	const draggingRef = useRef(false);
@@ -606,7 +615,9 @@ export function FilePreview({
 	};
 
 	const setZoomLevel = (next: number) => {
-		setZoom(Math.min(200, Math.max(50, next)));
+		const clamped = clampPreviewZoom(next);
+		setZoom(clamped);
+		saveStoredPreviewZoom(clamped);
 	};
 
 	const selCount = sel ? sel.end - sel.start + 1 : 0;
@@ -764,20 +775,25 @@ export function FilePreview({
 						type="button"
 						className="fp-attach zoom-out"
 						data-tip={t("zoomOut")}
-						disabled={zoom <= 50}
-						onClick={() => setZoomLevel(zoom - 10)}
+						disabled={zoom <= PREVIEW_ZOOM_MIN}
+						onClick={() => setZoomLevel(zoom - PREVIEW_ZOOM_STEP)}
 					>
 						<FiZoomOut />
 					</button>
-					<button type="button" className="fp-zoom-val" title={t("resetZoom")} onClick={() => setZoom(100)}>
+					<button
+						type="button"
+						className="fp-zoom-val"
+						title={t("resetZoom")}
+						onClick={() => setZoomLevel(PREVIEW_ZOOM_DEFAULT)}
+					>
 						{zoom}%
 					</button>
 					<button
 						type="button"
 						className="fp-attach zoom-in"
 						data-tip={t("zoomIn")}
-						disabled={zoom >= 200}
-						onClick={() => setZoomLevel(zoom + 10)}
+						disabled={zoom >= PREVIEW_ZOOM_MAX}
+						onClick={() => setZoomLevel(zoom + PREVIEW_ZOOM_STEP)}
 					>
 						<FiZoomIn />
 					</button>
