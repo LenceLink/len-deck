@@ -186,4 +186,22 @@ describe("浮层层级的样式契约", () => {
 		expect(rule, ".img-lightbox 规则缺失").not.toBeNull();
 		expect(rule![0]).toMatch(/z-index:\s*var\(--z-overlay-stack\)/);
 	});
+
+	it(".app 不得自建 stacking context（否则内部叠栈会被压到 1，被 body 下的静态浮层穿透）", () => {
+		const css = readText(STYLES_CSS).replace(/\/\*[\s\S]*?\*\//g, "");
+		const rule = css.match(/\.app\s*\{[^}]*\}/);
+		expect(rule, ".app 规则缺失").not.toBeNull();
+		expect(rule![0], ".app 不能设 z-index，否则会把内部 useOverlayZIndex() 的叠栈层困在低层级").not.toMatch(
+			/z-index\s*:/,
+		);
+	});
+
+	it("壁纸伪元素沉在根层叠上下文负层，不依赖 .app 提层", () => {
+		const css = readText(STYLES_CSS).replace(/\/\*[\s\S]*?\*\//g, "");
+		for (const pseudo of ["::before", "::after"]) {
+			const rule = css.match(new RegExp(`body\\.has-wallpaper${pseudo}\\s*\\{[^}]*\\}`));
+			expect(rule, `body.has-wallpaper${pseudo} 规则缺失`).not.toBeNull();
+			expect(rule![0]).toMatch(/z-index:\s*-1\s*;/);
+		}
+	});
 });

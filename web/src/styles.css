@@ -1354,7 +1354,8 @@
 		padding-bottom: var(--kbd-dismiss-pad, 0px);
 
 		position: relative;
-		z-index: 1;
+		/* 不设 z-index：否则 .app 会创建 stacking context，把内部 useOverlayZIndex() 的 100000+ 叠栈层
+		   压到 1，被 body 下的选区浮条等静态浮层穿透。壁纸层已改为 z-index: -1 沉底。 */
 	}
 
 	html.kbd-dismiss-anim .app {
@@ -10637,7 +10638,8 @@
 		content: "";
 		position: fixed;
 		inset: 0;
-		z-index: 0;
+		/* 沉到根层叠上下文负层，普通内容自然盖在壁纸之上，不依赖 .app 自建 stacking context */
+		z-index: -1;
 		background-image: var(--bg-image, none);
 		background-size: cover;
 		background-position: center;
@@ -10650,7 +10652,7 @@
 		content: "";
 		position: fixed;
 		inset: 0;
-		z-index: 0;
+		z-index: -1;
 		background: var(--bg);
 		opacity: var(--bg-image-dim, 0.78);
 		pointer-events: none;
@@ -30382,6 +30384,11 @@ td .path-pill {
 		color: var(--text);
 		user-select: text;
 	}
+}
+
+/* 壁纸沉到负层后，body 不能有背景色/背景图遮挡（未分层声明优先于主题层与 index.html 兜底底色） */
+body.has-wallpaper {
+	background: transparent;
 }
 
 /* 浅色主题代码高亮兜底（权重与 github-dark.css 同级且排在其后，同时可被后续加载的主题样式表覆盖） */
