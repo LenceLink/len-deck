@@ -278,40 +278,6 @@ export function BgTasksModal({
 										<div className="bg-task-run-main">
 											<div className="bg-task-run-name">{label}</div>
 											<div className="bg-task-run-sub">{meta}</div>
-											{s.command && (
-												<div className="bg-task-run-cmd-row">
-													<code
-														className={`bg-task-run-cmd ${cmdExpanded ? "expanded" : ""}`}
-														onClick={() =>
-															setExpandedCmds((prev) => {
-																const next = new Set(prev);
-																if (next.has(key)) next.delete(key);
-																else next.add(key);
-																return next;
-															})
-														}
-														title={t("bgTaskCommandToggleTip")}
-													>
-														{s.command}
-													</code>
-													<button
-														type="button"
-														className="bg-task-mini-btn"
-														title={t("bgTaskCopyCommand")}
-														onClick={() => {
-															navigator.clipboard
-																?.writeText(s.command || "")
-																.then(() => {
-																	setCopiedKey(key);
-																	setTimeout(() => setCopiedKey((c) => (c === key ? null : c)), 1500);
-																})
-																.catch(() => {});
-														}}
-													>
-														{copiedKey === key ? <FiCheck /> : <FiCopy />}
-													</button>
-												</div>
-											)}
 										</div>
 										<div className="bg-task-run-actions">
 											{s.origin && onSwitchConversation && (
@@ -392,6 +358,40 @@ export function BgTasksModal({
 											)}
 										</div>
 									</div>
+									{s.command && (
+										<div className="bg-task-run-cmd-row">
+											<code
+												className={`bg-task-run-cmd ${cmdExpanded ? "expanded" : ""}`}
+												onClick={() =>
+													setExpandedCmds((prev) => {
+														const next = new Set(prev);
+														if (next.has(key)) next.delete(key);
+														else next.add(key);
+														return next;
+													})
+												}
+												title={t("bgTaskCommandToggleTip")}
+											>
+												{s.command}
+											</code>
+											<button
+												type="button"
+												className="bg-task-mini-btn"
+												title={t("bgTaskCopyCommand")}
+												onClick={() => {
+													navigator.clipboard
+														?.writeText(s.command || "")
+														.then(() => {
+															setCopiedKey(key);
+															setTimeout(() => setCopiedKey((c) => (c === key ? null : c)), 1500);
+														})
+														.catch(() => {});
+												}}
+											>
+												{copiedKey === key ? <FiCheck /> : <FiCopy />}
+											</button>
+										</div>
+									)}
 									{logExpanded && (
 										<div className="bg-task-log-panel">
 											<div className="bg-task-log-head">

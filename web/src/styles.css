@@ -7866,7 +7866,7 @@
 		display: flex;
 		align-items: flex-start;
 		gap: 6px;
-		margin-top: 6px;
+		padding: 0 12px 11px;
 	}
 	.bg-task-run-cmd {
 		flex: 1;
