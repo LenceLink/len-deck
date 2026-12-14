@@ -584,3 +584,82 @@ it("移动端小窗在顶/底边界继续滑动时拦截 touchmove，中间位�
 	outer.dispatchEvent(new Event("scroll"));
 	expect(outerTop).toBe(180);
 });
+
+it("流式期间触摸可滚动工作小窗后，外层脱离自动贴底不再与防穿透锁拉锯闪烁，点击回底后放行并恢复跟随", () => {
+	const userMsg = {
+		id: "u-lock-1",
+		role: "user",
+		content: [{ type: "text", text: "分析缓存前缀" }],
+		timestamp: 1000,
+	} as unknown as UiMessage;
+	const assistantWorkAndText = (text: string) =>
+		({
+			id: "a-lock-1",
+			role: "assistant",
+			content: [
+				{ type: "thinking", thinking: "对比压缩前后抓包..." },
+				{ type: "toolCall", id: "tc-lock-1", name: "bash", arguments: { command: "python3 probe.py" } },
+				{ type: "text", text },
+			],
+			timestamp: 1100,
+		}) as unknown as UiMessage;
+
+	renderList([userMsg, assistantWorkAndText("前缀确实变了")], true);
+
+	const outer = container.querySelector<HTMLElement>(".messages")!;
+	const workScroll = container.querySelector<HTMLElement>(".work-cluster-scroll")!;
+	expect(outer).not.toBeNull();
+	expect(workScroll).not.toBeNull();
+
+	defineScrollMetrics(workScroll, 600, 300, 300);
+
+	// 追踪外层 scrollTop 写入历史，验证不会在「底部」和「锁定位置」之间往返覆盖
+	let outerScrollHeight = 1200;
+	let outerTop = 600;
+	const outerWrites: number[] = [];
+	Object.defineProperty(outer, "scrollHeight", {
+		get: () => outerScrollHeight,
+		configurable: true,
+	});
+	Object.defineProperty(outer, "clientHeight", { value: 600, configurable: true });
+	Object.defineProperty(outer, "scrollTop", {
+		get: () => outerTop,
+		set: (v: number) => {
+			outerWrites.push(v);
+			outerTop = v;
+		},
+		configurable: true,
+	});
+
+	// 1. 触摸可滚动工作小窗：激活防穿透锁的同时，外层应立即脱离自动贴底
+	const ts = new Event("touchstart", { bubbles: true, cancelable: true });
+	Object.defineProperty(ts, "touches", { value: [{ clientX: 100, clientY: 200 }], configurable: true });
+	act(() => {
+		workScroll.dispatchEvent(ts);
+	});
+	outerWrites.length = 0;
+
+	// 2. 流式正文持续吐字撑高外层内容：外层不得再执行 pinToBottom() 写到底部，也不会与 onOuterScroll 互搏
+	outerScrollHeight = 1500;
+	renderList([userMsg, assistantWorkAndText("前缀确实变了\n\n我直接对比了探针会话压缩前后的两个抓包")], true);
+	outerScrollHeight = 1800;
+	renderList([userMsg, assistantWorkAndText("前缀确实变了\n\n表格第 1 行\n表格第 2 行\n表格第 3 行")], true);
+
+	expect(outerWrites, "触摸工作小窗后流式正文增高不应触发外层自动滚底").toEqual([]);
+	expect(outerTop).toBe(600);
+
+	// 3. 松手后仍在 400ms 防穿透锁窗口内点击「回到底部」：外层程序化滚底应被放行并同步更新锁定基线，不得拉回 600
+	act(() => {
+		workScroll.dispatchEvent(new Event("touchend", { bubbles: true }));
+	});
+	const backBtn = container.querySelector<HTMLButtonElement>(".scroll-bottom");
+	expect(backBtn, "脱离跟随后应显示回到底部浮标").not.toBeNull();
+	act(() => {
+		backBtn!.click();
+	});
+	// 触发 scroll 事件模拟浏览器派发：因处于程序化宽限期内，onOuterScroll 不得将其拉回旧 outerLockedTop(600)
+	act(() => {
+		outer.dispatchEvent(new Event("scroll"));
+	});
+	expect(outerTop).toBe(1800);
+});

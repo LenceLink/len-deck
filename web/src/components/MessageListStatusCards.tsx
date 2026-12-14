@@ -29,6 +29,10 @@ interface TurnWorkClusterProps {
 	scrollBottomNonce?: number;
 	/** 小窗内部是否脱离底部：外层据此显示「回到底部」浮标 */
 	onWorkAwayChange?: (clusterId: string, away: boolean) => void;
+	/** 触摸可滚动工作小窗并锁定外层滚动时回调：通知外层脱离自动贴底，避免流式吐字与防穿透锁拉锯闪烁 */
+	onWorkTouchLock?: () => void;
+	/** 与外层滚动控制器共享的程序化滚动宽限截止时间：放行外层合法程序化滚动补偿，避免互搏 */
+	outerProgUntilRef?: { current: number };
 	renderCard: (m: UiMessage, isDenseCluster?: boolean) => ReactNode;
 }
 
@@ -88,6 +92,8 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 	readAway = false,
 	scrollBottomNonce = 0,
 	onWorkAwayChange,
+	onWorkTouchLock,
+	outerProgUntilRef,
 	renderCard,
 }: TurnWorkClusterProps) {
 	const t = useT();
@@ -287,6 +293,10 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 
 	// 移动端小窗已到顶/底后再次起手滑动、或同一手势内滑过边界时，浏览器会跳过 overscroll-behavior: contain
 	// 把手势/惯性路由给外层消息列表；用非 passive touchmove（含手势方向锁与高分屏容差）+ 外层 scrollTop 锁定双保险
+	const onWorkTouchLockRef = useRef(onWorkTouchLock);
+	onWorkTouchLockRef.current = onWorkTouchLock;
+	const outerProgUntilRefHolder = useRef(outerProgUntilRef);
+	outerProgUntilRefHolder.current = outerProgUntilRef;
 	const workMounted = hasWork && mountedOnceRef.current;
 	useEffect(() => {
 		if (!workMounted) return;
@@ -336,6 +346,12 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 
 		const onOuterScroll = () => {
 			if (!outerLockActive || !outerEl || (hasHorizChild && lockedAxis === "x")) return;
+			// 放行外层合法的程序化滚动（阅读锚点补偿/前插补偿/显式回底等），同步推进锁定基线，杜绝双向覆盖闪烁
+			const progUntil = outerProgUntilRefHolder.current?.current ?? 0;
+			if (progUntil > 0 && Date.now() < progUntil) {
+				outerLockedTop = outerEl.scrollTop;
+				return;
+			}
 			if (Math.abs(outerEl.scrollTop - outerLockedTop) > 0.5) {
 				outerEl.scrollTop = outerLockedTop;
 			}
@@ -374,6 +390,8 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 			if (maxScroll > 1) {
 				const outer = el.closest<HTMLElement>(".messages");
 				if (outer) {
+					// 触摸可滚动工作小窗时立即通知外层脱离自动贴底，避免流式正文撑高与防穿透锁互相拉锯
+					onWorkTouchLockRef.current?.();
 					outerEl = outer;
 					outerLockedTop = outer.scrollTop;
 					outerLockActive = true;

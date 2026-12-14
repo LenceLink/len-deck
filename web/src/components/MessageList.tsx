@@ -626,6 +626,7 @@ export function MessageList({
 		dispatchFsm,
 		scrollToBottom: rawScrollToBottom,
 		pinToBottom,
+		disengageStick,
 		pauseForSelection,
 		handleWheel,
 		handleTouchStart,
@@ -675,16 +676,21 @@ export function MessageList({
 	const [scrollBottomNonce, setScrollBottomNonce] = useState(0);
 	// 工作小窗内部滚动脱离底部的聚类 ID 集合：任一存在时都要显示外层「回到底部」浮标
 	const [workAwayClusterIds, setWorkAwayClusterIds] = useState<ReadonlySet<string>>(() => new Set());
-	const handleWorkAwayChange = useCallback((clusterId: string, away: boolean) => {
-		setWorkAwayClusterIds((prev) => {
-			const has = prev.has(clusterId);
-			if (away === has) return prev;
-			const next = new Set(prev);
-			if (away) next.add(clusterId);
-			else next.delete(clusterId);
-			return next;
-		});
-	}, []);
+	const handleWorkAwayChange = useCallback(
+		(clusterId: string, away: boolean) => {
+			// 用户在工作小窗内主动上翻查看历史过程时，外层同步脱离自动贴底，避免下方正文吐字把小窗拖走
+			if (away) disengageStick();
+			setWorkAwayClusterIds((prev) => {
+				const has = prev.has(clusterId);
+				if (away === has) return prev;
+				const next = new Set(prev);
+				if (away) next.add(clusterId);
+				else next.delete(clusterId);
+				return next;
+			});
+		},
+		[disengageStick],
+	);
 	const scrollToBottom = useCallback(() => {
 		setWorkAwayClusterIds((prev) => (prev.size > 0 ? new Set() : prev));
 		setScrollBottomNonce((n) => n + 1);
@@ -944,6 +950,8 @@ export function MessageList({
 												readAway={readAway}
 												scrollBottomNonce={scrollBottomNonce}
 												onWorkAwayChange={handleWorkAwayChange}
+												onWorkTouchLock={disengageStick}
+												outerProgUntilRef={progUntilRef}
 												renderCard={renderMessageCard}
 											/>
 										) : (
