@@ -63,6 +63,27 @@ export function parseAgyModelsOutput(stdout: string): AgyModelOption[] {
 }
 
 /**
+ * 合并官方 `agy models` 输出与 Magpie 网关模型列表：
+ * - 始终保留 `default`；
+ * - 若 `official` 为空（如 CLI 失败或超时），回退使用 `AGY_DEFAULT_MODELS` 原生模型兜底，
+ *   避免开启 Magpie 双路后原生模型整体从列表中消失。
+ */
+export function mergeAgyModels(
+	official: readonly AgyModelOption[],
+	magpieModels: readonly AgyModelOption[],
+): AgyModelOption[] {
+	const nativeModels = official.length > 0 ? official : AGY_DEFAULT_MODELS.slice(1);
+	const merged: AgyModelOption[] = [AGY_DEFAULT_MODELS[0]];
+	const seen = new Set<string>([AGY_DEFAULT_MODELS[0].id]);
+	for (const item of [...nativeModels, ...magpieModels]) {
+		if (!item.id || seen.has(item.id)) continue;
+		seen.add(item.id);
+		merged.push(item);
+	}
+	return merged;
+}
+
+/**
  * 给带 `/` 的模型 id 加引擎命名空间（`agy-acp/gemini-web/gemini-3.1-pro:high`）。
  *
  * 上层（universal-session）把 `<provider>/<id>` 的第一段当 provider、并把整串存成
@@ -518,9 +539,16 @@ export class AgyDriver extends BaseAgentDriver {
 					executablePath: this.executablePath,
 					args: ["models"],
 				});
+				// systemd 等无头服务环境缺少 SSH_CONNECTION / DISPLAY 时，agy CLI 会报未登录；
+				// 显式补齐 SSH_CONNECTION 以走无头凭证存储读取本地 OAuth 登录态。
+				const headlessEnv =
+					process.platform !== "win32" && !process.env.SSH_CONNECTION && !process.env.DISPLAY
+						? { SSH_CONNECTION: "1" }
+						: undefined;
 				const res = await runProcess({
 					cmd: launch.file,
 					args: launch.args,
+					env: headlessEnv,
 					timeoutMs: 8000,
 					maxBytes: 64 * 1024,
 				});
@@ -531,18 +559,12 @@ export class AgyDriver extends BaseAgentDriver {
 			} catch {}
 
 			const magpieModels = await magpiePromise;
-			if (official.length > 0 || magpieModels.length > 0) {
-				const merged: AgyModelOption[] = [AGY_DEFAULT_MODELS[0]];
-				const seen = new Set<string>([AGY_DEFAULT_MODELS[0].id]);
-				for (const item of [...official, ...magpieModels]) {
-					if (!item.id || seen.has(item.id)) continue;
-					seen.add(item.id);
-					merged.push(item);
-				}
+			const merged = mergeAgyModels(official, magpieModels);
+			// 仅当真正拉取到官方模型时写入缓存，避免 CLI 偶发失败把兜底列表锁死 60 秒
+			if (official.length > 0) {
 				agyModelsCache.set(key, { value: merged, at: Date.now() });
-				return merged;
 			}
-			return [...AGY_DEFAULT_MODELS];
+			return merged;
 		})();
 		inFlightAgyModels.set(key, task);
 		try {

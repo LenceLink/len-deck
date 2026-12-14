@@ -14,6 +14,7 @@ import {
 import { setEngineKeepCount } from "../../server/domains/engine-idle-timeout.js";
 import { BaseAgentDriver, type AgentEventSink } from "../../server/universal/driver-base.js";
 import { buildAgyAcpSpawnArgs } from "../../server/universal/drivers/agy-acp.js";
+import { AGY_DEFAULT_MODELS, mergeAgyModels } from "../../server/universal/drivers/agy.js";
 import {
 	namespacedAgyModelId,
 	parseAgyModelsOutput,
@@ -484,5 +485,32 @@ describe("UniversalSession 同标签页多槽常驻 driver 复用", () => {
 			rmSync(dataDir, { recursive: true, force: true });
 			rmSync(dirA, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("mergeAgyModels 原生与 Magpie 模型合并兜底", () => {
+	it("official 为空且开启 magpie 时仍保留 AGY_DEFAULT_MODELS 原生模型兜底", () => {
+		const magpie = [{ id: "wb2api/deepseek-v4.1-flash:high", name: "DeepSeek V4.1 Flash · wb2api (High)" }];
+		const merged = mergeAgyModels([], magpie);
+		expect(merged[0]).toEqual(AGY_DEFAULT_MODELS[0]);
+		expect(merged.some((m) => m.id === "gemini-4-neon-high")).toBe(true);
+		expect(merged.some((m) => m.id === "claude-opus-5-5-high")).toBe(true);
+		expect(merged.some((m) => m.id === "wb2api/deepseek-v4.1-flash:high")).toBe(true);
+	});
+
+	it("official 与 magpie 均非空时合并去重且不混入多余静态项", () => {
+		const official = [
+			{ id: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" },
+			{ id: "default", name: "Ignored duplicate default" },
+		];
+		const magpie = [
+			{ id: "wb2api/hy4flash-free", name: "Hy4 flash · wb2api" },
+			{ id: "gemini-4-neon-high", name: "Duplicate" },
+		];
+		expect(mergeAgyModels(official, magpie)).toEqual([
+			AGY_DEFAULT_MODELS[0],
+			{ id: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" },
+			{ id: "wb2api/hy4flash-free", name: "Hy4 flash · wb2api" },
+		]);
 	});
 });
