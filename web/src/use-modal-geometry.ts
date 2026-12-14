@@ -137,6 +137,8 @@ export function useModalGeometry(options: { storageKey?: string; open: boolean; 
 			if (target && target.closest("button, a, input, textarea, select")) return;
 			const base = readBaseGeometry();
 			if (!base) return;
+			// 阻止标题栏文本触发浏览器原生拖放或选区，避免中断 pointermove 导致位置未保存
+			e.preventDefault();
 
 			const startX = e.clientX;
 			const startY = e.clientY;
