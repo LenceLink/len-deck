@@ -116,6 +116,7 @@ import {
 	findCodebuddyTurnUsage,
 	getAgyTranscriptFingerprint,
 	getAgyTranscriptPath,
+	isAgyConversationWorking,
 	prefetchBiliCacheSamples,
 	rebuildAgyConversationFromTranscript,
 } from "./agy-session-sync.js";
@@ -4813,6 +4814,11 @@ export class UniversalSession implements DispatchSession {
 					await this.driver.resumeSession(fresh.driverSessionId).catch(() => {});
 					if ((this.driver.id === "agy" || this.driver.id === "agy-acp") && !fresh.isEphemeral && !this.disposed) {
 						this.watchAgyTranscript(fresh, this.cwd);
+						// 同族引擎接管外部原生 agy-* 会话时，下一事件循环立即校准工作中状态，避免首帧不展开工作小窗
+						setImmediate(() => {
+							if (this.disposed || this.activeConvId !== fresh.id) return;
+							this.syncAgyWakeupForConv(fresh, this.cwd, false);
+						});
 					}
 				}
 				await this.restoreConversationModel(fresh, { silent: true }).catch(() => {});
@@ -8581,24 +8587,34 @@ export class UniversalSession implements DispatchSession {
 		const fp = getAgyTranscriptFingerprint(liveConv.driverSessionId);
 		if (!fp) return false;
 		const watcherEntry = this.agyWatchers?.get(liveConv.id);
-		// 若当前标记为外部运行中但已超活跃窗口，放行一次重算以自愈收起
-		const staleWorking = Boolean(liveConv.externalWorking) && Date.now() - Math.floor(fp.mtimeMs) > 5 * 60 * 1000;
-		if (
+		const isAgyMirror = liveConv.id.startsWith("agy-");
+		const fingerprintMatched =
 			!force &&
-			!staleWorking &&
 			typeof liveConv.agyTranscriptFingerprint === "string" &&
-			liveConv.agyTranscriptFingerprint === fp.fingerprint
-		) {
+			liveConv.agyTranscriptFingerprint === fp.fingerprint;
+		if (fingerprintMatched) {
 			if (watcherEntry) {
 				watcherEntry.conv = liveConv;
 				watcherEntry.lastMtimeMs = fp.mtimeMs;
 				watcherEntry.lastSize = fp.size;
 			}
+			// 外部原生 agy-* 会话：即使指纹未变（如刚由 syncAgyCliSessions 落盘最新指纹后首次打开，
+			// 或模型思考期间 transcript 未追加新步骤），也必须按最新步骤重算工作中状态并刷新快照。
+			if (isAgyMirror) {
+				const working = isAgyConversationWorking(liveConv.driverSessionId);
+				if (Boolean(liveConv.externalWorking) !== working) {
+					liveConv.externalWorking = working ? true : undefined;
+					if (this.activeConvId === liveConv.id) {
+						this.flushSnapshot(true);
+					}
+					return true;
+				}
+			}
 			return false;
 		}
 		if (
 			!force &&
-			!staleWorking &&
+			!isAgyMirror &&
 			watcherEntry &&
 			watcherEntry.conv === liveConv &&
 			watcherEntry.lastMtimeMs === fp.mtimeMs &&
@@ -8610,7 +8626,7 @@ export class UniversalSession implements DispatchSession {
 			watcherEntry.conv = liveConv;
 		}
 		// 外部原生 agy-* 会话：直接全量重建并保留已有指标，杜绝水位线缺失/跨多轮导致的中间消息丢失
-		if (liveConv.id.startsWith("agy-")) {
+		if (isAgyMirror) {
 			const rebuilt = rebuildAgyConversationFromTranscript(
 				liveConv.driverSessionId,
 				liveConv as unknown as AgySyncedConversation,

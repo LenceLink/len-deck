@@ -197,7 +197,7 @@ export function MessageList({
 	const fallbackModelDisplay = fallbackModel ?? state.model?.id ?? null;
 	const showStreamingWaitLine =
 		hasOptimisticPendingTurn ||
-		(state.isStreaming &&
+		((state.isStreaming || Boolean(state.externalWorking)) &&
 			(messages.length === 0 ||
 				((lastMessage?.role === "user" || lastMessage?.role === "custom") &&
 					visibleStreamingMessage?.role !== "assistant")));

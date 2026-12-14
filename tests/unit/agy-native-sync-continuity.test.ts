@@ -9,6 +9,7 @@ import {
 	rebuildAgyConversationFromTranscript,
 } from "../../server/universal/agy-session-sync.js";
 import { UniversalSession } from "../../server/universal/universal-session.js";
+import type { UniversalConversation } from "../../server/universal/universal-types.js";
 import { isUniversalMessagesLastTurnCompleted } from "../../server/domains/restart-resume.js";
 import { flushPendingAgyHookEvents, AgyAcpDriver } from "../../server/universal/drivers/agy-acp.js";
 import { startTurnTiming } from "../../server/turn-timing.js";
@@ -239,6 +240,7 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 		const fakeSession = {
 			conversations: new Map([[conv.id, conv]]),
 			agyWatchers: new Map(),
+			agyRollbackSyncSuppressed: new Set(),
 			disposed: false,
 			currentModel: "gemini-4-neon-medium",
 			// syncAgyWakeupForConv 现在会经 store.loadConversation 取最新会话（真实 UniversalSessionStore 的方法）
@@ -307,6 +309,100 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 		// 3) 再次调用（已更新指纹）：立刻跳过
 		expect(syncFn.call(fakeSession, conv, "/tmp", false)).toBe(false);
 		expect(flushed).toBe(1);
+	});
+
+	it("syncAgyWakeupForConv 在指纹命中时仍刷新外部原生会话 externalWorking，打开时自动展开、结束后收起", () => {
+		const convId = "conv-external-working-1";
+		const now = Date.now();
+		writeTranscript(tempHome, convId, [
+			{
+				step_index: 1,
+				type: "USER_INPUT",
+				content: "<USER_REQUEST>\n继续排查\n</USER_REQUEST>",
+				created_at: new Date(now - 20000).toISOString(),
+			},
+			{
+				step_index: 2,
+				source: "SYSTEM_SDK",
+				type: "SYSTEM_MESSAGE",
+				content:
+					"The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\nThe following system message was injected by a PreInvocation hook:\n【强提醒】继续执行。\n</SYSTEM_MESSAGE>",
+				created_at: new Date(now - 5000).toISOString(),
+			},
+		]);
+		const initialFp = getAgyTranscriptFingerprint(convId)!;
+		const rebuiltInitial = rebuildAgyConversationFromTranscript(convId)!;
+		const conv: UniversalConversation = {
+			id: `agy-${convId}`,
+			title: "external-working",
+			engine: "agy",
+			driverSessionId: convId,
+			agySyncedStep: rebuiltInitial.maxStepIndex,
+			agyTranscriptFingerprint: initialFp.fingerprint,
+			createdAt: 1,
+			updatedAt: 1,
+			messages: rebuiltInitial.messages,
+		};
+
+		const flushes: Array<boolean | undefined> = [];
+		let queued = 0;
+		const fakeSession = {
+			conversations: new Map([[conv.id, conv]]),
+			activeConvId: conv.id,
+			agyWatchers: new Map(),
+			agyRollbackSyncSuppressed: new Set(),
+			disposed: false,
+			currentModel: "gemini-4-neon-medium",
+			store: {
+				queueWrite: () => {
+					queued++;
+				},
+				loadConversation: () => conv,
+			},
+			isConvStreaming: () => false,
+			isConvStreamingLocal: () => false,
+			flushSnapshot: (forceFull?: boolean) => {
+				flushes.push(forceFull);
+			},
+			refreshSessions: async () => {},
+			hasAgyMessagesChanged: (UniversalSession.prototype as unknown as Record<string, unknown>).hasAgyMessagesChanged,
+			reconcileAgyStatsFromMessages: (UniversalSession.prototype as unknown as Record<string, unknown>)
+				.reconcileAgyStatsFromMessages,
+		};
+		const syncFn = (
+			UniversalSession.prototype as unknown as {
+				syncAgyWakeupForConv: (this: unknown, c: unknown, cwd: string, force?: boolean) => boolean;
+			}
+		).syncAgyWakeupForConv;
+
+		// 1) 打开会话时磁盘指纹已是最新，但末步为 hook SYSTEM_MESSAGE：仍须判定工作中并全量刷新快照
+		expect(syncFn.call(fakeSession, conv, "/tmp", false)).toBe(true);
+		expect(conv.externalWorking).toBe(true);
+		expect(flushes).toEqual([true]);
+		expect(queued).toBe(0);
+
+		// 2) 重复轮询且状态未变：不重复刷新
+		expect(syncFn.call(fakeSession, conv, "/tmp", false)).toBe(false);
+		expect(flushes).toEqual([true]);
+
+		// 3) 原生会话结束：磁盘指纹已由 syncAgyCliSessions 落盘为最新，内存仍残留 externalWorking=true
+		appendFileSync(
+			join(tempHome, ".gemini", "antigravity-cli", "brain", convId, ".system_generated", "logs", "transcript.jsonl"),
+			JSON.stringify({
+				step_index: 3,
+				type: "PLANNER_RESPONSE",
+				status: "DONE",
+				content: "已处理完成",
+				model: "gemini-4-neon-medium",
+				created_at: new Date(now).toISOString(),
+			}) + "\n",
+			"utf-8",
+		);
+		conv.agyTranscriptFingerprint = getAgyTranscriptFingerprint(convId)!.fingerprint;
+		expect(syncFn.call(fakeSession, conv, "/tmp", false)).toBe(true);
+		expect(conv.externalWorking).toBeUndefined();
+		expect(flushes).toEqual([true, true]);
+		expect(queued).toBe(0);
 	});
 
 	it("PreInvocation 等 Hook 注入的 SYSTEM_MESSAGE 在全量重建与增量同步中均展示为 hook 折叠卡片", () => {
@@ -571,6 +667,7 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 		const fakeSession = {
 			conversations: new Map([[conv.id, conv]]),
 			agyWatchers: new Map(),
+			agyRollbackSyncSuppressed: new Set(),
 			disposed: false,
 			currentModel: "gemini-4-neon-medium",
 			store: { queueWrite: () => {}, loadConversation: () => conv },

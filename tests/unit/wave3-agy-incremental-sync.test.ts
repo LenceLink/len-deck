@@ -1,8 +1,12 @@
-import { describe, expect, it } from "vitest";
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, it } from "vitest";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { isAgyTranscriptWorking, readJsonlIncremental } from "../../server/universal/agy-session-sync.js";
+import {
+	isAgyConversationWorking,
+	isAgyTranscriptWorking,
+	readJsonlIncremental,
+} from "../../server/universal/agy-session-sync.js";
 
 describe("wave3 · 主题 3A agy transcript 增量读与截断/半行回退（E-05）", () => {
 	it("E-05: 追加写入只读增量行，未落盘完的半行暂存 carry 并在下次补全", () => {
@@ -101,5 +105,114 @@ describe("isAgyTranscriptWorking 外部原生 agy 工作中状态判定", () => 
 		expect(isAgyTranscriptWorking([{ type: "PLANNER_RESPONSE", status: "RUNNING", created_at: stale }], 0, now)).toBe(
 			false,
 		);
+	});
+
+	it("SYSTEM_MESSAGE（PreInvocation hook）与 CHECKPOINT 在活跃窗口内视为工作中，超时或终态仍为 false", () => {
+		expect(isAgyTranscriptWorking([{ type: "SYSTEM_MESSAGE", status: "DONE", created_at: recent }], 0, now)).toBe(true);
+		expect(isAgyTranscriptWorking([{ type: "CHECKPOINT", status: "DONE", created_at: recent }], 0, now)).toBe(true);
+		expect(isAgyTranscriptWorking([{ type: "SYSTEM_MESSAGE", status: "DONE", created_at: stale }], 0, now)).toBe(false);
+		expect(isAgyTranscriptWorking([{ type: "SYSTEM_MESSAGE", status: "ERROR", created_at: recent }], 0, now)).toBe(
+			false,
+		);
+	});
+});
+
+describe("isAgyConversationWorking 基于 transcript 判定外部原生会话工作中状态", () => {
+	const originalHome = process.env.HOME;
+	let tempHome: string;
+
+	afterEach(() => {
+		if (originalHome === undefined) delete process.env.HOME;
+		else process.env.HOME = originalHome;
+		if (tempHome) rmSync(tempHome, { recursive: true, force: true });
+	});
+
+	function transcriptPath(convId: string): string {
+		return join(
+			tempHome,
+			".gemini",
+			"antigravity-cli",
+			"brain",
+			convId,
+			".system_generated",
+			"logs",
+			"transcript.jsonl",
+		);
+	}
+
+	function writeTranscript(convId: string, steps: Array<Record<string, unknown>>): void {
+		mkdirSync(join(tempHome, ".gemini", "antigravity-cli", "brain", convId, ".system_generated", "logs"), {
+			recursive: true,
+		});
+		writeFileSync(transcriptPath(convId), steps.map((s) => JSON.stringify(s)).join("\n") + "\n", "utf-8");
+	}
+
+	it("pending 工具调用在 10 分钟活跃窗口内保持 true，工具结果闭环后按 5 分钟空闲窗口判定", () => {
+		tempHome = mkdtempSync(join(tmpdir(), "len-agy-working-"));
+		process.env.HOME = tempHome;
+		const now = Date.now();
+		const t7 = new Date(now - 7 * 60 * 1000).toISOString();
+		const t6 = new Date(now - 6 * 60 * 1000).toISOString();
+		const convId = "conv-working-pending";
+		writeTranscript(convId, [
+			{ step_index: 1, type: "USER_INPUT", content: "<USER_REQUEST>\nhi\n</USER_REQUEST>", created_at: t7 },
+			{
+				step_index: 2,
+				type: "PLANNER_RESPONSE",
+				status: "DONE",
+				content: "",
+				tool_calls: [
+					{ name: "run_command", args: { command: "ls" } },
+					{ name: "read_file", args: { path: "a" } },
+				],
+				created_at: t6,
+			},
+			{ step_index: 3, type: "GENERIC", content: "tool output 1", created_at: t6 },
+		]);
+		expect(isAgyConversationWorking(convId, now)).toBe(true);
+
+		appendFileSync(
+			transcriptPath(convId),
+			JSON.stringify({ step_index: 4, type: "GENERIC", content: "tool output 2", created_at: t6 }) + "\n",
+			"utf-8",
+		);
+		expect(isAgyConversationWorking(convId, now)).toBe(false);
+	});
+
+	it("末步为近期 SYSTEM_MESSAGE hook 时返回 true，追加最终 PLANNER_RESPONSE 后返回 false", () => {
+		tempHome = mkdtempSync(join(tmpdir(), "len-agy-working-hook-"));
+		process.env.HOME = tempHome;
+		const now = Date.now();
+		const convId = "conv-working-hook";
+		writeTranscript(convId, [
+			{
+				step_index: 1,
+				type: "USER_INPUT",
+				content: "<USER_REQUEST>\nhi\n</USER_REQUEST>",
+				created_at: new Date(now - 10000).toISOString(),
+			},
+			{
+				step_index: 2,
+				source: "SYSTEM_SDK",
+				type: "SYSTEM_MESSAGE",
+				content:
+					"The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\nThe following system message was injected by a PreInvocation hook:\n【强提醒】继续执行。\n</SYSTEM_MESSAGE>",
+				created_at: new Date(now - 5000).toISOString(),
+			},
+		]);
+		expect(isAgyConversationWorking(convId, now)).toBe(true);
+
+		appendFileSync(
+			transcriptPath(convId),
+			JSON.stringify({
+				step_index: 3,
+				type: "PLANNER_RESPONSE",
+				status: "DONE",
+				content: "已完成",
+				created_at: new Date(now).toISOString(),
+			}) + "\n",
+			"utf-8",
+		);
+		expect(isAgyConversationWorking(convId, now)).toBe(false);
 	});
 });

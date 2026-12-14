@@ -64,10 +64,20 @@ function fromRelPosixKey(baseDir: string, relKey: string): string | null {
 }
 
 /**
+ * externalWorking 是仅内存态展示字段（外部原生 agy 会话正在运行），不得落盘或从旧文件回读，
+ * 否则进程重启/重新加载会话后会残留“外部工作中”假象。
+ */
+function withoutExternalWorking(conv: UniversalConversation): UniversalConversation {
+	if (!("externalWorking" in conv)) return conv;
+	const { externalWorking: _externalWorking, ...rest } = conv;
+	return rest;
+}
+
+/**
  * 将完整会话对象裁剪为轻量摘要（剥离 messages、turnDiffs 与 turnTiming，保留全部元信息与跨端同步字段）。
  */
 function toConversationSummary(data: UniversalConversation): UniversalConversation {
-	const { turnDiffs: _turnDiffs, turnTiming: _turnTiming, ...meta } = data;
+	const { turnDiffs: _turnDiffs, turnTiming: _turnTiming, externalWorking: _externalWorking, ...meta } = data;
 	const hasMessages = Array.isArray(data.messages) && data.messages.length > 0;
 	const messageCount = hasMessages
 		? data.messages.length
@@ -366,14 +376,15 @@ export class UniversalSessionStore {
 			if (!opts?.ignoreEngineFilter && !this.matchesEngine(cached.conv.engine, cached.conv.id)) {
 				return null;
 			}
-			return { ...cached.conv, messages: cached.conv.messages.slice() };
+			return { ...withoutExternalWorking(cached.conv), messages: cached.conv.messages.slice() };
 		}
 		try {
-			const data = JSON.parse(readFileSync(full, "utf-8")) as UniversalConversation;
-			if (!data || !data.id || !Array.isArray(data.messages)) {
+			const raw = JSON.parse(readFileSync(full, "utf-8")) as UniversalConversation;
+			if (!raw || !raw.id || !Array.isArray(raw.messages)) {
 				this.cacheDelete(full);
 				return null;
 			}
+			const data = withoutExternalWorking(raw);
 			if (!opts?.skipCacheWrite) {
 				this.cachePut(full, { mtimeMs: st.mtimeMs, size: st.size, conv: data });
 			}
@@ -453,7 +464,7 @@ export class UniversalSessionStore {
 		const cached = this.sharedCache.summaryCache.get(full);
 		if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
 			if (!opts?.ignoreEngineFilter && !this.matchesEngine(cached.conv.engine, cached.conv.id)) return null;
-			return { ...cached.conv, messages: [] };
+			return { ...withoutExternalWorking(cached.conv), messages: [] };
 		}
 		try {
 			const data = JSON.parse(readFileSync(full, "utf-8")) as UniversalConversation;
@@ -636,8 +647,9 @@ export class UniversalSessionStore {
 	}
 
 	private enqueueWrite(file: string, data: UniversalConversation): Promise<void> {
-		// 入队瞬间冻结 messages 浅拷贝，避免异步落盘期间外部原地 push 污染写后缓存
-		const snapshot: UniversalConversation = { ...data, messages: data.messages.slice() };
+		// 入队瞬间冻结 messages 浅拷贝，避免异步落盘期间外部原地 push 污染写后缓存；同时剥离仅内存态字段
+		const clean = withoutExternalWorking(data);
+		const snapshot: UniversalConversation = { ...clean, messages: clean.messages.slice() };
 		this.cacheDelete(file);
 		const previous = this.writeChains.get(file) ?? Promise.resolve();
 		// 前一笔失败不阻断后一笔：一次 EPERM 不能让这份会话从此再也写不进去。
@@ -741,7 +753,7 @@ export class UniversalSessionStore {
 	private saveConversationSync(cwd: string, conv: UniversalConversation): void {
 		const p = this.convPath(cwd, conv.id);
 		this.cacheDelete(p);
-		writeJsonAtomicSync(p, { ...conv, engine: conv.engine || this.engine });
+		writeJsonAtomicSync(p, withoutExternalWorking({ ...conv, engine: conv.engine || this.engine }));
 	}
 
 	async deleteConversation(cwd: string, convId: string): Promise<void> {

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
@@ -128,5 +128,46 @@ describe("UniversalSessionStore agy 族引擎会话隔离", () => {
 
 		const listed = index.listSessions(cwd).sessions.filter((s) => s.path === "uconv-quick-only");
 		expect(listed.map((s) => s.engine)).toEqual(["agy-quick"]);
+	});
+});
+
+describe("UniversalSessionStore externalWorking 仅内存态不落盘", () => {
+	it("保存与旧文件回读均剥离 externalWorking，避免重启后残留外部工作中状态", async () => {
+		const dataDir = createTempDir();
+		const cwd = "/tmp/test-workspace-memory-only";
+		const store = new UniversalSessionStore(dataDir, "agy-acp");
+		const now = Date.now();
+		await store.saveConversation(cwd, {
+			id: "agy-mem-only-1",
+			title: "外部会话",
+			engine: "agy",
+			driverSessionId: "native-mem-1",
+			externalWorking: true,
+			createdAt: now,
+			updatedAt: now,
+			messages: [{ id: "m1", role: "user", content: [{ type: "text", text: "hi" }], timestamp: now }],
+		});
+		const cwdHash = createHash("sha256").update(normalizePathKey(cwd)).digest("hex").slice(0, 16);
+		const savedRaw = JSON.parse(
+			readFileSync(join(dataDir, "universal-sessions", "agy", cwdHash, "agy-mem-only-1.json"), "utf-8"),
+		) as Record<string, unknown>;
+		expect("externalWorking" in savedRaw).toBe(false);
+		expect(store.loadConversation(cwd, "agy-mem-only-1")?.externalWorking).toBeUndefined();
+
+		// 兼容历史版本已落盘的 externalWorking 字段：回读时必须剥离
+		writeFileSync(
+			join(dataDir, "universal-sessions", "agy", cwdHash, "agy-mem-only-legacy.json"),
+			JSON.stringify({
+				id: "agy-mem-only-legacy",
+				title: "历史外部会话",
+				engine: "agy",
+				driverSessionId: "native-mem-2",
+				externalWorking: true,
+				createdAt: now,
+				updatedAt: now,
+				messages: [{ id: "m2", role: "user", content: [{ type: "text", text: "legacy" }], timestamp: now }],
+			}),
+		);
+		expect(store.loadConversation(cwd, "agy-mem-only-legacy")?.externalWorking).toBeUndefined();
 	});
 });

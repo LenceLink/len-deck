@@ -310,7 +310,14 @@ export function isAgyTranscriptWorking(
 	}
 	if (ageMs > AGY_WORKING_IDLE_WINDOW_MS) return false;
 
-	if (lastStep.type === "USER_INPUT" || lastStep.type === "GENERIC") {
+	// SYSTEM_MESSAGE（如 PreInvocation hook）与 CHECKPOINT（压缩检查点）都是回合中间步骤：
+	// 原生 agy 在 hook 注入后到模型响应落盘前，最后一步往往正是 SYSTEM_MESSAGE，仍应视为工作中。
+	if (
+		lastStep.type === "USER_INPUT" ||
+		lastStep.type === "GENERIC" ||
+		lastStep.type === "SYSTEM_MESSAGE" ||
+		lastStep.type === "CHECKPOINT"
+	) {
 		return true;
 	}
 	if (lastStep.type === "PLANNER_RESPONSE") {
@@ -321,6 +328,37 @@ export function isAgyTranscriptWorking(
 		return true;
 	}
 	return false;
+}
+
+/**
+ * 统计 transcript 中尚未闭环的工具调用数（与 parseTranscriptWithWatermark 的 pendingToolCallIds 规则一致）。
+ */
+function countPendingAgyToolCalls(steps: ReadonlyArray<AgyTranscriptStep>): number {
+	let pending = 0;
+	for (const step of steps) {
+		if (step.type === "USER_INPUT") {
+			pending = 0;
+		} else if (step.type === "CHECKPOINT" && typeof step.content === "string" && step.content.trim()) {
+			pending = 0;
+		} else if (step.type === "PLANNER_RESPONSE" && Array.isArray(step.tool_calls)) {
+			for (const tc of step.tool_calls) {
+				if (tc && tc.name) pending += 1;
+			}
+		} else if (step.type === "GENERIC" && pending > 0) {
+			pending -= 1;
+		}
+	}
+	return pending;
+}
+
+/**
+ * 轻量判定指定原生 agy 会话当前是否仍在工作中：复用 transcript 步骤缓存，不重建消息列表。
+ * 供会话打开/轮询在文件指纹未变时仍能刷新 externalWorking 展示态。
+ */
+export function isAgyConversationWorking(convId: string, nowMs = Date.now()): boolean {
+	const steps = readAgyTranscriptSteps(convId);
+	if (steps.length === 0) return false;
+	return isAgyTranscriptWorking(steps, countPendingAgyToolCalls(steps), nowMs);
 }
 
 function parseTranscriptWithWatermark(convId: string): {
