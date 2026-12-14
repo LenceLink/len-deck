@@ -762,6 +762,16 @@ export const LeftPanel = memo(function LeftPanel({
 		return [...conversations, ...keptElsewhere];
 	}, [conversations, elsewhere]);
 
+	// 仅当左侧栏实际渲染了对应的「别处运行」行时，才屏蔽本地同 ID 行的「当前」高亮；
+	// 通用引擎跨端同会话观战不会生成 elsewhere 行，此时本地行应正常显示「当前」。
+	const effectiveSharedOwner = useMemo(() => {
+		if (!sharedConversationOwner || !activeConversationId) return undefined;
+		const hasSharedRow = runningAll.some(
+			(c) => c.elsewhere && c.owner === sharedConversationOwner && c.convId === activeConversationId,
+		);
+		return hasSharedRow ? sharedConversationOwner : undefined;
+	}, [runningAll, sharedConversationOwner, activeConversationId]);
+
 	// HistoryRunningInfo 定义见 ./left-panel/left-panel-types
 
 	const runningInfoBySession = useMemo(() => {
@@ -1553,7 +1563,7 @@ export const LeftPanel = memo(function LeftPanel({
 			currentFile={currentFile}
 			engine={engine}
 			activeConversationId={activeConversationId}
-			sharedConversationOwner={sharedConversationOwner}
+			sharedConversationOwner={effectiveSharedOwner}
 			transition={transition}
 			getHistoryRunningInfo={getHistoryRunningInfo}
 			checkUnread={checkUnread}
@@ -1586,7 +1596,7 @@ export const LeftPanel = memo(function LeftPanel({
 	const runningRowProps: Omit<LeftPanelRunningRowProps, "row" | "projectPath"> = {
 		engine,
 		activeConversationId,
-		sharedConversationOwner,
+		sharedConversationOwner: effectiveSharedOwner,
 		checkUnread,
 		confirmTakeover,
 		setConfirmTakeover,
@@ -1967,9 +1977,9 @@ export const LeftPanel = memo(function LeftPanel({
 												if (c.elsewhere) {
 													const elseOwner = c.owner;
 													const elseConvId = c.convId;
-													if (sharedConversationOwner === elseOwner && activeConversationId === elseConvId) return true;
+													if (effectiveSharedOwner === elseOwner && activeConversationId === elseConvId) return true;
 												} else if (
-													!sharedConversationOwner &&
+													!effectiveSharedOwner &&
 													activeConversationId === c.id &&
 													(!c.engine || !engine || c.engine === engine)
 												) {
