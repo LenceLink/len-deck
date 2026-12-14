@@ -139,8 +139,8 @@ export function FilePreview({
 		[],
 	);
 
+	const hasTabFiles = Array.isArray(files) && files.length > 1;
 	useEffect(() => {
-		setLoading(true);
 		setLoaded(null);
 		setSel(null);
 		setEditing(false);
@@ -154,8 +154,14 @@ export function FilePreview({
 		setSaving(false);
 		setSaveUnknown(false);
 		if (saveTimer.current) clearTimeout(saveTimer.current);
+		// 单文件图片预览直接走 ImageLightbox 的 <img> 拉取媒体接口，无需先走 read_file 导致首帧先弹出大号 FilePreview 加载框再缩回小卡
+		if (!hasTabFiles && inferPreviewKind(file.name) === "image") {
+			setLoading(false);
+			return;
+		}
+		setLoading(true);
 		appSend({ type: "read_file", path: file.path });
-	}, [file.path, file.startLine, file.endLine]);
+	}, [file.path, file.name, file.startLine, file.endLine, hasTabFiles]);
 
 	useEffect(() => {
 		if (content && samePreviewPath(content.path, file.path)) {
@@ -684,7 +690,7 @@ export function FilePreview({
 	const tabFiles = Array.isArray(files) && files.length > 1 ? files : null;
 	const tabActive = typeof activeIndex === "number" ? activeIndex : 0;
 
-	if (!tabFiles && kind === "image" && !loading) {
+	if (!tabFiles && kind === "image") {
 		return (
 			<ImageLightbox
 				src={mediaUrl(file.path)}
