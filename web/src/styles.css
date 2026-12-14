@@ -19786,6 +19786,73 @@
 		user-select: none;
 		cursor: default;
 	}
+	.modal .modal-head.draggable {
+		cursor: grab;
+	}
+	.modal .modal-head.draggable:active {
+		cursor: grabbing;
+	}
+	.modal-resize-handle {
+		position: absolute;
+		z-index: 3;
+		touch-action: none;
+	}
+	.modal-resize-n {
+		top: 0;
+		left: 10px;
+		right: 10px;
+		height: 6px;
+		cursor: ns-resize;
+	}
+	.modal-resize-s {
+		bottom: 0;
+		left: 10px;
+		right: 10px;
+		height: 6px;
+		cursor: ns-resize;
+	}
+	.modal-resize-e {
+		top: 10px;
+		bottom: 10px;
+		right: 0;
+		width: 6px;
+		cursor: ew-resize;
+	}
+	.modal-resize-w {
+		top: 10px;
+		bottom: 10px;
+		left: 0;
+		width: 6px;
+		cursor: ew-resize;
+	}
+	.modal-resize-nw {
+		top: 0;
+		left: 0;
+		width: 12px;
+		height: 12px;
+		cursor: nwse-resize;
+	}
+	.modal-resize-ne {
+		top: 0;
+		right: 0;
+		width: 12px;
+		height: 12px;
+		cursor: nesw-resize;
+	}
+	.modal-resize-sw {
+		bottom: 0;
+		left: 0;
+		width: 12px;
+		height: 12px;
+		cursor: nesw-resize;
+	}
+	.modal-resize-se {
+		bottom: 0;
+		right: 0;
+		width: 12px;
+		height: 12px;
+		cursor: nwse-resize;
+	}
 	.modal.plugin-file-preview .modal-head-title {
 		flex: 1 1 auto;
 		min-width: 0;

@@ -97,7 +97,14 @@ export function PluginFilePreview({
 	);
 
 	return (
-		<Modal className="plugin-file-preview" title={headContent} icon={plugin.icon} allowFullscreen onClose={onClose}>
+		<Modal
+			className="plugin-file-preview"
+			title={headContent}
+			icon={plugin.icon}
+			allowFullscreen
+			geometryStorageKey="plugin-file-preview"
+			onClose={onClose}
+		>
 			<div className="modal-body plugin-file-preview-body">
 				{error ? <div className="plugin-file-preview-error">{error}</div> : null}
 				{!error && !mounted ? <div className="plugin-file-preview-loading">{t("loading")}</div> : null}
