@@ -568,6 +568,11 @@ export function App() {
 	const [bgJobsExpanded, setBgJobsExpanded] = useState(false);
 	// 后台任务条关闭记忆：保存关闭时的任务签名，任务集合变化（新任务出现）后自动重新显示
 	const [bgJobsDismissedSig, setBgJobsDismissedSig] = useState<string | null>(null);
+	const hasRunningBgJobs = useMemo(() => (chat.bgServers ?? []).some((s) => s.kind === "job"), [chat.bgServers]);
+	useEffect(() => {
+		// 任务全部结束后重置展开态，保证下次触发新后台任务时默认收起
+		if (!hasRunningBgJobs) setBgJobsExpanded(false);
+	}, [hasRunningBgJobs]);
 	// 路由 / 通知位置同步（搜索跳转、URL hash 跳转、移动端通知深链、会话 hash 回写）
 	const activeSessionId = chat.state?.sessionId ?? "";
 	const { searchJump, setSearchJump, urlJump, setUrlJump } = useAppLocationSync({
@@ -1664,6 +1669,7 @@ export function App() {
 																	onClick={(e) => {
 																		e.stopPropagation();
 																		setBgJobsDismissedSig(bgJobsSig);
+																		setBgJobsExpanded(false);
 																	}}
 																>
 																	<FiX />
