@@ -29727,6 +29727,10 @@
 .work-cluster-final > .msg > .msg-meta {
 	display: none;
 }
+/* 最终回复只保留底部消息操作栏复制入口，隐藏正文右上角浮动复制按钮；工作小窗内继续显示 */
+.work-cluster-final .msg-text-copy {
+	display: none;
+}
 
 /* 底栏输出速率悬浮弹窗（fixed 定位避免被 statusbar overflow 裁剪） */
 .bar-item-working {
