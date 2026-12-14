@@ -16,28 +16,13 @@ import { reviewFoldKind } from "../goal-review-fold";
 import { useFlowStreamMode } from "../flow-mode";
 import { foldQuietItems, summarizeQuietFold } from "../quiet-fold";
 import { useQuietMode } from "../quiet-mode";
-import { LazyMount } from "./LazyMount";
 import { useLiveOutputs, useToolStatuses } from "../live-tool-store";
-import {
-	contentFingerprint,
-	estimateMessageHeight,
-	getPlaceholderHeight,
-	pickAlways,
-	type HeightEntry,
-} from "../lazy-window";
 import { usePrependAnchor } from "../hooks/usePrependAnchor";
 import { useFreeScrollAnchor } from "../hooks/useFreeScrollAnchor";
 import { SearchBar } from "./SearchBar";
 import { useChatScroll } from "./use-chat-scroll";
-import {
-	canAutoPinToBottom,
-	canTriggerPreload,
-	createScrollViewportState,
-	deriveMessageWindowConfig,
-	reduceScrollViewport,
-	jumpToMessageElement,
-	type ScrollViewportState,
-} from "./scroll-viewport-controller";
+import { createChatScrollFsmState, reduceChatScrollFsm, type ChatScrollFsmState } from "./chat-scroll-fsm";
+import { deriveMessageWindowConfig, jumpToMessageElement } from "./scroll-viewport-controller";
 import { EmptyTemplateCards } from "./PromptTemplates";
 import { renderSlotToolbar } from "../slot-toolbar";
 import { useT } from "../i18n";
@@ -60,10 +45,6 @@ import { isEchoTailMessage } from "../optimistic-queue";
 import { TurnDiffSummaryCard } from "./TurnDiffSummaryCard";
 
 const EMPTY_LIVE = new Map<string, { toolName: string; text: string }>();
-const EMPTY_ID_SET: ReadonlySet<string> = new Set();
-const EMPTY_FP: ReadonlyMap<string, number> = new Map();
-
-const ALWAYS_BUDGET = 1600;
 
 function hasToolCall(m: UiMessage): boolean {
 	return m.content.some((b) => b.type === "toolCall");
@@ -80,7 +61,6 @@ export {
 export type { ClusterOptions, MessageClusterItem, StreamKeyTracker } from "./message-cluster";
 import {
 	clusterMessages,
-	estimateClusterHeight,
 	isPureToolMessage,
 	syncStreamRenderKeys,
 	type ClusterOptions,
@@ -183,7 +163,7 @@ export function MessageList({
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const stickRef = useRef(true);
 	const escapedRef = useRef(false);
-	// useChatScroll / usePrependAnchor / useLazyWindowSweep 共用的程序化滚动宽限截止时间
+	// useChatScroll / usePrependAnchor / useFreeScrollAnchor 共用的程序化滚动宽限截止时间
 	const progUntilRef = useRef(0);
 	const contentRef = useRef<HTMLDivElement | null>(null);
 
@@ -293,17 +273,17 @@ export function MessageList({
 		});
 	}, []);
 	const clusterOptions = useMemo<ClusterOptions>(() => ({ mergeTurns: true }), []);
-	// 已改用浏览器原生 CSS content-visibility: auto（触屏端 visible），不再由 JS 卸载成占位块
-	const [hidden, setHidden] = useState<Set<string>>(() => new Set());
+	// 跳转目标消息时临时固定展开所在工作簇（TurnWorkCluster.forceOpen）
 	const [pinned, setPinned] = useState<Set<string>>(() => new Set());
-	const heightsRef = useRef(new Map<string, number>());
-	const heightMetaRef = useRef(new Map<string, HeightEntry>());
 	const elsRef = useRef(new Map<string, HTMLDivElement>());
 
 	const earlierPageSize = windowConfig.preloadStep;
 	const convKey = `${state.conversationId ?? ""}:${state.sessionFile ?? ""}`;
 	const convResetKey = `${convKey}:${preview ? "1" : "0"}`;
-	const viewportRef = useRef<ScrollViewportState>(createScrollViewportState(convResetKey));
+	// 唯一统一滚动状态机（与 useChatScroll / usePrependAnchor 共享，彻底消除双状态机同步胶水）
+	const scrollFsmRef = useRef<ChatScrollFsmState>(
+		createChatScrollFsmState(null, Boolean(state.isStreaming), convResetKey),
+	);
 	const prevConvResetKeyRef = useRef(convResetKey);
 	const prevFirstMsgIdRef = useRef(messages[0]?.id);
 	const pagePendingRef = useRef(false);
@@ -324,13 +304,19 @@ export function MessageList({
 		messages,
 		visibleMessages,
 		convResetKey,
-		viewportRef,
+		fsmRef: scrollFsmRef,
 		progUntilRef,
 	});
 
 	if (prevConvResetKeyRef.current !== convResetKey) {
 		prevConvResetKeyRef.current = convResetKey;
-		viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "CONV_SWITCH", convKey: convResetKey });
+		scrollFsmRef.current = reduceChatScrollFsm(scrollFsmRef.current, {
+			type: "CONV_CHANGE",
+			convKey: convResetKey,
+			hasJumpTarget: Boolean(jumpTarget || urlJumpMessageId),
+			finalReplyId: null,
+			isStreaming: state.isStreaming,
+		});
 		prevFirstMsgIdRef.current = messages[0]?.id;
 		pendingAnchorRef.current = null;
 		setPagePending(false);
@@ -447,101 +433,26 @@ export function MessageList({
 		});
 	}, [visibleMessages, clusterOptions, quietActive, quietStreamingId, quietStreaming, lastId]);
 
-	// 停用 JS 懒窗口占位卸载与 useLazyWindowSweep 的 drift 补偿，统一交由 CSS content-visibility 处理，
-	// 消除上滑中途占位估算高度与真实高度差值导致的视口突跳。
-	const virtualOn = false;
-	const virtualOnRef = useRef(virtualOn);
-	virtualOnRef.current = virtualOn;
-
-	const baseAlways = useMemo(
-		() =>
-			virtualOn
-				? pickAlways(messages, heightsRef.current, Math.max(ALWAYS_BUDGET, keepRecentCount * 120))
-				: EMPTY_ID_SET,
-		[virtualOn, messages, keepRecentCount],
-	);
-	const alwaysSet = useMemo(() => {
-		const set = new Set(baseAlways);
-		for (const it of clusteredItems) {
-			if (it.type === "tool_cluster" && it.messages.some((m) => baseAlways.has(m.id))) {
-				set.add(it.id);
-			}
-		}
-		return set;
-	}, [baseAlways, clusteredItems]);
-	const alwaysRef = useRef(alwaysSet);
-	alwaysRef.current = alwaysSet;
-
-	const fingerprints = useMemo(() => {
-		if (!virtualOn) return EMPTY_FP;
-		const m = new Map<string, number>();
-		for (const msg of liveMessages) m.set(msg.id, contentFingerprint(msg));
-		for (const it of clusteredItems) {
-			if (it.type === "tool_cluster") {
-				let sum = 0;
-				for (const msg of it.messages) sum += m.get(msg.id) ?? 0;
-				m.set(it.id, sum);
-			}
-		}
-		return m;
-	}, [virtualOn, liveMessages, clusteredItems]);
-	// 会话或预览态切换时清理失效的节点与高度缓存
-	const prevLazyConvKeyRef = useRef(convResetKey);
-	const lazyReset = prevLazyConvKeyRef.current !== convResetKey;
-	if (lazyReset) prevLazyConvKeyRef.current = convResetKey;
-	const effectiveHidden = hidden;
-	const hiddenRef = useRef(effectiveHidden);
+	// 会话或预览态切换时清理失效的节点引用
+	const prevElsConvKeyRef = useRef(convResetKey);
+	const elsReset = prevElsConvKeyRef.current !== convResetKey;
+	if (elsReset) prevElsConvKeyRef.current = convResetKey;
 
 	useLayoutEffect(() => {
-		if (!lazyReset) return;
+		if (!elsReset) return;
 		const keep = new Set(liveMessages.map((m) => m.id));
 		for (const it of clusterMessages(liveMessages, clusterOptions)) if (it.type === "tool_cluster") keep.add(it.id);
 		for (const id of elsRef.current.keys()) {
-			if (keep.has(id)) continue;
-			elsRef.current.delete(id);
-			heightsRef.current.delete(id);
+			if (!keep.has(id)) elsRef.current.delete(id);
 		}
-		hiddenRef.current = new Set();
-		setHidden(hiddenRef.current);
-	}, [lazyReset, liveMessages, clusterOptions]);
-	// 渲染期以纯计算结果覆盖读值（仅写 ref，不触发重渲染）
-	hiddenRef.current = effectiveHidden;
-
-	const fpRef = useRef(fingerprints);
-	fpRef.current = fingerprints;
+	}, [elsReset, liveMessages, clusterOptions]);
 
 	const streamKeyTrackerRef = useRef<StreamKeyTracker>({
 		convKey,
 		pending: null,
 		finalizedMap: new Map(),
 	});
-	const stableKeyMap = syncStreamRenderKeys(
-		streamKeyTrackerRef.current,
-		convKey,
-		liveMessages,
-		liveStreamingMessage,
-		(fromStreamKey, toMessageId) => {
-			const h = heightsRef.current.get(fromStreamKey);
-			if (h !== undefined && !heightsRef.current.has(toMessageId)) {
-				heightsRef.current.set(toMessageId, h);
-			}
-		},
-	);
-
-	const recordMeasured = useCallback((id: string, h: number, fp?: number) => {
-		if (fp === undefined) return;
-		heightMetaRef.current.set(id, { h, len: fp });
-		heightsRef.current.set(id, h);
-	}, []);
-
-	const storeHeight = useCallback(
-		(id: string, h: number) => {
-			recordMeasured(id, h, fpRef.current.get(id));
-		},
-		[recordMeasured],
-	);
-
-	const scheduleSweep = useCallback(() => {}, []);
+	const stableKeyMap = syncStreamRenderKeys(streamKeyTrackerRef.current, convKey, liveMessages, liveStreamingMessage);
 
 	const attachEl = useCallback((el: HTMLDivElement | null) => {
 		if (el) elsRef.current.set(el.dataset.lazyId ?? "", el);
@@ -553,19 +464,8 @@ export function MessageList({
 			if (it.type === "tool_cluster") ids.add(it.id);
 		}
 		for (const id of elsRef.current.keys()) {
-			if (ids.has(id)) continue;
-			elsRef.current.delete(id);
-			heightsRef.current.delete(id);
-			heightMetaRef.current.delete(id);
+			if (!ids.has(id)) elsRef.current.delete(id);
 		}
-		setHidden((prev) => {
-			let changed = false;
-			const next = new Set<string>();
-			for (const id of prev)
-				if (ids.has(id)) next.add(id);
-				else changed = true;
-			return changed ? next : prev;
-		});
 	}, [liveMessages, clusteredItems, expanded]);
 
 	const questions = useMemo(() => {
@@ -660,12 +560,12 @@ export function MessageList({
 	useEffect(() => {
 		if (freshCompactionId && jumpedCompactionRef.current !== freshCompactionId) {
 			jumpedCompactionRef.current = freshCompactionId;
-			viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "JUMP_TO_MESSAGE" });
+			scrollFsmRef.current = reduceChatScrollFsm(scrollFsmRef.current, { type: "JUMP_TO_MESSAGE" });
 			jumpTo(freshCompactionId);
 		}
 		if (jumpTarget) {
 			if (jumpMsgId) {
-				viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "JUMP_TO_MESSAGE" });
+				scrollFsmRef.current = reduceChatScrollFsm(scrollFsmRef.current, { type: "JUMP_TO_MESSAGE" });
 				jumpTo(jumpMsgId);
 				onJumpDone?.();
 			} else if (state.sessionFile === jumpTarget.path && liveMessages.length > 0) {
@@ -675,7 +575,7 @@ export function MessageList({
 		if (urlJumpMessageId) {
 			const resolved = resolveMessageIdForJump(liveMessages, urlJumpMessageId);
 			if (resolved) {
-				viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "JUMP_TO_MESSAGE" });
+				scrollFsmRef.current = reduceChatScrollFsm(scrollFsmRef.current, { type: "JUMP_TO_MESSAGE" });
 				jumpTo(resolved);
 				onUrlJumpDone?.();
 			} else if (liveMessages.length > 0) {
@@ -705,7 +605,7 @@ export function MessageList({
 		handleTouchMove,
 		handleTouchEnd,
 		handlePointerDown,
-		onScroll: rawOnScroll,
+		onScroll,
 		isRecentUserScroll,
 		isTouchingRef,
 	} = useChatScroll({
@@ -713,6 +613,7 @@ export function MessageList({
 		contentRef,
 		stickRef,
 		escapedRef,
+		fsmRef: scrollFsmRef,
 		progUntilRef,
 		stableKeyMap,
 		messages,
@@ -727,15 +628,8 @@ export function MessageList({
 		urlJumpMessageId,
 		hasEarlier,
 		preview,
-		loadEarlier: () => {
-			if (canTriggerPreload(viewportRef.current)) loadEarlier();
-		},
-		canAutoPin: () => canAutoPinToBottom(viewportRef.current),
-		onScrollToBottom: () => {
-			viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "PIN_TO_BOTTOM" });
-		},
+		loadEarlier,
 		scheduleActiveFromScroll,
-		scheduleSweep,
 		userPromptNonce,
 	});
 	// 用户已脱离跟随（自由浏览）：此时收尾塌陷会把阅读位置整屏抬走，故推迟工作区收起
@@ -764,24 +658,14 @@ export function MessageList({
 		});
 	}, []);
 	const scrollToBottom = useCallback(() => {
-		viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "PIN_TO_BOTTOM" });
 		setWorkAwayClusterIds((prev) => (prev.size > 0 ? new Set() : prev));
 		setScrollBottomNonce((n) => n + 1);
 		rawScrollToBottom();
 	}, [rawScrollToBottom]);
-	const onScroll = useCallback(() => {
-		rawOnScroll();
-		if (viewportRef.current.mode === "SWITCHING") return;
-		if (!stickRef.current || escapedRef.current) {
-			viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "USER_SCROLL_UP" });
-		} else {
-			viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "REACHED_BOTTOM" });
-		}
-	}, [rawOnScroll]);
 	useLayoutEffect(() => {
-		if (viewportRef.current.mode !== "SWITCHING" || (messages.length === 0 && !state.sessionFile)) return;
+		if (scrollFsmRef.current.mode !== "switching" || (messages.length === 0 && !state.sessionFile)) return;
 		const jumpToMessage = Boolean(jumpTarget || urlJumpMessageId);
-		viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "SWITCH_SETTLED", jumpToMessage });
+		scrollFsmRef.current = reduceChatScrollFsm(scrollFsmRef.current, { type: "SWITCH_SETTLED", jumpToMessage });
 		if (!jumpToMessage && stickRef.current && !escapedRef.current) {
 			pinToBottom();
 			const rafId = requestAnimationFrame(() => pinToBottom());
@@ -1013,11 +897,7 @@ export function MessageList({
 									(streamingId ? item.messages.some((m) => m.id === streamingId) : false) ||
 									(state.isStreaming && item.messages.some((m) => m.id === lastId));
 								const isClusterPinned = item.messages.some((m) => pinned.has(m.id));
-								const isClusterAlways = item.messages.some((m) => alwaysSet.has(m.id));
-								const isClusterHidden = effectiveHidden.has(item.id);
 								const transparent = !flowStream && !item.messages.every(isPureToolMessage);
-								const showCluster =
-									!virtualOn || isStreamingCluster || isClusterPinned || isClusterAlways || !isClusterHidden;
 								const isDenseCluster = item.messages.filter(isPureToolMessage).length >= 4;
 
 								const isLatestTurn = lastId !== null && item.messages.some((m) => m.id === lastId);
@@ -1029,15 +909,7 @@ export function MessageList({
 									<LazyToolCluster
 										key={`cluster-${stableKeyMap.get(item.messages[0].id) ?? item.messages[0].id}`}
 										id={item.id}
-										show={showCluster}
-										placeholderHeight={getPlaceholderHeight(
-											item.id,
-											fingerprints.get(item.id) ?? -1,
-											heightMetaRef.current,
-											estimateClusterHeight(item.messages, flowStream),
-										)}
 										attachEl={attachEl}
-										onMeasured={storeHeight}
 										variant={flowStream ? "flow" : useWorkCluster || transparent ? "contents" : "trail"}
 									>
 										{useWorkCluster ? (
@@ -1082,26 +954,12 @@ export function MessageList({
 								);
 							}
 							const qIdx = m.role === "user" ? qnIndex.get(m.id) : undefined;
-							const show = !virtualOn || alwaysSet.has(m.id) || pinned.has(m.id) || !effectiveHidden.has(m.id);
 							const isStreamingThis =
 								Boolean(liveStreamingMessage && m.id === liveStreamingMessage.id) &&
 								(m.role === "assistant" || !m.role);
 							const renderKey = stableMessageRenderKey(m);
 							return (
-								<LazyMount
-									key={renderKey}
-									id={m.id}
-									show={show}
-									height={getPlaceholderHeight(
-										m.id,
-										fingerprints.get(m.id) ?? -1,
-										heightMetaRef.current,
-										estimateMessageHeight(m.role, m.customType),
-									)}
-									containerRef={scrollRef}
-									onMeasured={storeHeight}
-									lazyRef={attachEl}
-								>
+								<div key={renderKey} ref={attachEl} data-lazy-id={m.id}>
 									<Message
 										sessionId={state.sessionId}
 										uiMessageActions={uiMessageActions}
@@ -1145,7 +1003,7 @@ export function MessageList({
 										searchActive={searchOpen}
 										autoExpand={false}
 									/>
-								</LazyMount>
+								</div>
 							);
 						};
 						const itemWrapKey =

@@ -2,6 +2,7 @@
 // 本文件不得持有任何 ref / 状态，滚动状态机仍只住在 use-chat-scroll.ts。
 import type React from "react";
 import type { ToolStatus, UiMessage, UiState } from "../types";
+import type { ChatScrollFsmState } from "./chat-scroll-fsm";
 import { splitTurnWork } from "./message-cluster";
 import { getElementVisualRect } from "./scroll-viewport-controller";
 
@@ -108,21 +109,18 @@ export interface UseChatScrollOptions {
 	hasEarlier: boolean;
 	loadEarlier: () => void;
 	scheduleActiveFromScroll: () => void;
-	scheduleSweep: () => void;
 	userPromptNonce?: number;
 	scrollRef?: React.RefObject<HTMLDivElement | null>;
 	/** 可选内容包装器 ref：存在时用单一 ResizeObserver 监听内容高度变化，替代整棵子树 MutationObserver */
 	contentRef?: React.RefObject<HTMLDivElement | null>;
 	stickRef?: React.MutableRefObject<boolean>;
 	escapedRef?: React.MutableRefObject<boolean>;
+	/** 可选外部共享的统一滚动状态机 ref（与 usePrependAnchor / MessageList 共享同一份状态源） */
+	fsmRef?: React.MutableRefObject<ChatScrollFsmState>;
 	/** 可选外部共享的程序化滚动宽限 ref，与旁路写 scrollTop 方共用，避免误判为用户滚动 */
 	progUntilRef?: React.MutableRefObject<number>;
 	/** 持久消息 ID -> 流式临时键映射：用于流式落盘换 ID 时保持回复豁免身份连续，避免从底部猛跳回回复开头 */
 	stableKeyMap?: ReadonlyMap<string, string>;
-	/** 可选自动贴底总闸（如 ScrollViewportController.canAutoPinToBottom） */
-	canAutoPin?: () => boolean;
-	/** 主动执行 scrollToBottom 时通知外部视口状态机进入 PINNED_BOTTOM */
-	onScrollToBottom?: () => void;
 	/** 是否处于静态预览态（不触发自动加载，切换到正式态时按全新首屏贴底） */
 	preview?: boolean;
 	/** 用户主动发起滚动（滚轮/触摸/非程序化滚动）时通知外部中止前插结算等自动锚定 */

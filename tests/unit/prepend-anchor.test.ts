@@ -2,11 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { act, createElement, useLayoutEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import {
-	createScrollViewportState,
-	getElementVisualRect,
-	type ScrollViewportState,
-} from "../../web/src/components/scroll-viewport-controller";
+import { createChatScrollFsmState, type ChatScrollFsmState } from "../../web/src/components/chat-scroll-fsm";
+import { getElementVisualRect } from "../../web/src/components/scroll-viewport-controller";
 import { usePrependAnchor } from "../../web/src/hooks/usePrependAnchor";
 import type { UiMessage } from "../../web/src/types";
 
@@ -85,7 +82,7 @@ describe("usePrependAnchor", () => {
 			);
 			const [visibleCount, setVisibleCount] = useState(10);
 			const scrollRef = useRef<HTMLDivElement | null>(null);
-			const viewportRef = useRef<ScrollViewportState>(createScrollViewportState("conv-1"));
+			const fsmRef = useRef<ChatScrollFsmState>(createChatScrollFsmState(null, false, "conv-1"));
 			const progUntilRef = useRef(0);
 
 			const visibleMessages =
@@ -97,7 +94,7 @@ describe("usePrependAnchor", () => {
 				messages,
 				visibleMessages,
 				convResetKey: "conv-1",
-				viewportRef,
+				fsmRef,
 				progUntilRef,
 			});
 
@@ -236,17 +233,17 @@ describe("usePrependAnchor", () => {
 					Array.from({ length: 4 }, (_, i) => makeMsg(`old-${i}`)),
 				);
 				const scrollRef = useRef<HTMLDivElement | null>(null);
-				const viewportRef = useRef<ScrollViewportState>(createScrollViewportState("conv-sync"));
+				const fsmRef = useRef<ChatScrollFsmState>(createChatScrollFsmState(null, false, "conv-sync"));
 				const progUntilRef = useRef(0);
 				const { capturePrependAnchor } = usePrependAnchor({
 					scrollRef,
 					messages,
 					visibleMessages: messages,
 					convResetKey: "conv-sync",
-					viewportRef,
+					fsmRef,
 					progUntilRef,
 				});
-				viewportMode = viewportRef.current.mode;
+				viewportMode = fsmRef.current.mode;
 
 				triggerPrepend = () => {
 					capturePrependAnchor();
@@ -312,7 +309,7 @@ describe("usePrependAnchor", () => {
 			});
 			expect(scrollEl!.scrollTop).toBe(10 + prependCount * itemHeight);
 			expect(rafCalls).toBe(0);
-			expect(viewportMode).not.toBe("ANCHORED_PREPEND");
+			expect(viewportMode).not.toBe("anchored-prepend");
 		} finally {
 			globalThis.requestAnimationFrame = origRaf;
 		}
@@ -327,14 +324,14 @@ describe("usePrependAnchor", () => {
 				Array.from({ length: 3 }, (_, i) => makeMsg(`m-${97 + i}`)),
 			);
 			const scrollRef = useRef<HTMLDivElement | null>(null);
-			const viewportRef = useRef<ScrollViewportState>(createScrollViewportState("conv-fill"));
+			const fsmRef = useRef<ChatScrollFsmState>(createChatScrollFsmState(null, false, "conv-fill"));
 			const progUntilRef = useRef(0);
 			usePrependAnchor({
 				scrollRef,
 				messages,
 				visibleMessages: messages,
 				convResetKey: "conv-fill",
-				viewportRef,
+				fsmRef,
 				progUntilRef,
 			});
 			applySnapshot = () => {
@@ -409,14 +406,14 @@ describe("usePrependAnchor", () => {
 			);
 			const [zeroHeightOld, setZeroHeightOld] = useState(false);
 			const scrollRef = useRef<HTMLDivElement | null>(null);
-			const viewportRef = useRef<ScrollViewportState>(createScrollViewportState("conv-missing"));
+			const fsmRef = useRef<ChatScrollFsmState>(createChatScrollFsmState(null, false, "conv-missing"));
 			const progUntilRef = useRef(0);
 			const { capturePrependAnchor } = usePrependAnchor({
 				scrollRef,
 				messages,
 				visibleMessages: messages,
 				convResetKey: "conv-missing",
-				viewportRef,
+				fsmRef,
 				progUntilRef,
 			});
 			triggerPrepend = (dropOldAnchors: boolean) => {

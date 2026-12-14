@@ -70,7 +70,6 @@ describe("useChatScroll — 用户发送后的强制贴底", () => {
 				hasEarlier: false,
 				loadEarlier: () => {},
 				scheduleActiveFromScroll: () => {},
-				scheduleSweep: () => {},
 				userPromptNonce: props.nonce ?? 0,
 			});
 			return createElement("div");

@@ -1,6 +1,6 @@
 // MessageList 的独立无状态展示子块：排队消息、压缩横幅、懒加载工具簇。
 // 仅从 MessageList.tsx 原样搬运，不含滚动判定/状态机逻辑；hooks 调用链留在 MessageList。
-import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useState, type ReactNode } from "react";
 import { FiCornerUpLeft, FiSend, FiX } from "react-icons/fi";
 import type { PromptAttachment, UiState } from "../types";
 import { Markdown } from "./Markdown";
@@ -305,56 +305,20 @@ export function CompactionBanner({ compaction }: { compaction: NonNullable<UiSta
 
 export interface LazyToolClusterProps {
 	id: string;
-	show: boolean;
-	placeholderHeight: number;
 	attachEl: (el: HTMLDivElement | null) => void;
-	onMeasured?: (id: string, h: number) => void;
 	variant?: "trail" | "flow" | "contents";
 	children: ReactNode;
 }
 
 export const LazyToolCluster = memo(function LazyToolCluster({
 	id,
-	show,
-	placeholderHeight,
 	attachEl,
-	onMeasured,
 	variant = "trail",
 	children,
 }: LazyToolClusterProps) {
-	const trailRef = useRef<HTMLDivElement>(null);
-
-	useLayoutEffect(() => {
-		if (!show) return;
-		const el = trailRef.current;
-		if (!el) return;
-		const boxes = Array.from(el.children, (child) => child.getBoundingClientRect());
-		const h =
-			variant === "contents" && boxes.length
-				? Math.max(...boxes.map((box) => box.bottom)) - Math.min(...boxes.map((box) => box.top))
-				: el.offsetHeight;
-		if (h > 0) onMeasured?.(id, h);
-	}, [show, id, onMeasured, variant]);
-
-	if (!show) {
-		return (
-			<div
-				ref={attachEl}
-				className="msg-lazy-ph msg-lazy-ph-cluster"
-				data-cluster-id={id}
-				data-lazy-id={id}
-				style={{ height: placeholderHeight }}
-				aria-hidden="true"
-			/>
-		);
-	}
-
 	return (
 		<div
-			ref={(el) => {
-				trailRef.current = el;
-				attachEl(el);
-			}}
+			ref={attachEl}
 			className={variant === "flow" ? "flow-turn" : variant === "trail" ? "turn-tools-trail" : undefined}
 			style={variant === "contents" ? { display: "contents" } : undefined}
 			data-cluster-id={id}

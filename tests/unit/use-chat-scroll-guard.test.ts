@@ -41,7 +41,6 @@ describe("useChatScroll — 误触保护与触摸惯性窗口", () => {
 				hasEarlier: false,
 				loadEarlier: () => {},
 				scheduleActiveFromScroll: () => {},
-				scheduleSweep: () => {},
 			});
 			latest = ret;
 			return createElement("div");

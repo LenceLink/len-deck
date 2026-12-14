@@ -212,6 +212,7 @@ export type ServerCoreMessage =
 	  }
 	| {
 			type: "tool_status";
+			conversationId?: string;
 			toolCallId: string;
 			toolName: string;
 			isError: boolean;

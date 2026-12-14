@@ -13,6 +13,8 @@ import {
 } from "./scroll-classify";
 import { writeProgrammaticScrollTop } from "./scroll-viewport-controller";
 import {
+	canFsmAutoPin,
+	canFsmTriggerPreload,
 	createChatScrollFsmState,
 	isFsmAtReplyStop,
 	isFsmAutoFollowing,
@@ -60,7 +62,6 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		hasEarlier,
 		loadEarlier,
 		scheduleActiveFromScroll,
-		scheduleSweep,
 		userPromptNonce,
 		preview = false,
 		onUserScroll,
@@ -110,8 +111,11 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		if (!el || !domFinalId) return false;
 		return computeFinalReplyPinTop(el, domFinalId) !== null;
 	}, []);
-	// 单一互斥滚动状态机（stick-bottom / pinned-reply-top / user-free + exemptReplyId）
-	const fsmRef = useRef<ChatScrollFsmState>(createChatScrollFsmState(finalReplyKeyRef.current, Boolean(isStreaming)));
+	// 统一互斥 5 态滚动状态机（优先复用外部传入的 fsmRef，与 usePrependAnchor / MessageList 共享单源）
+	const internalFsmRef = useRef<ChatScrollFsmState>(
+		createChatScrollFsmState(finalReplyKeyRef.current, Boolean(isStreaming)),
+	);
+	const fsmRef = opts.fsmRef ?? internalFsmRef;
 	// 读取状态机前同步外部旁路对 escapedRef 的直接写入（如 jumpToMessageElement）
 	const readFsm = useCallback((): ChatScrollFsmState => {
 		if (escapedRef.current && !isFsmEscaped(fsmRef.current)) {
@@ -180,9 +184,9 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		(force = false) => {
 			const el = scrollRef.current;
 			if (!el) return;
-			if (!force && opts.canAutoPin && !opts.canAutoPin()) return;
 			const fsm = readFsm();
 			if (
+				(!force && !canFsmAutoPin(fsm)) ||
 				!isFsmAutoFollowing(fsm) ||
 				Date.now() - userUpwardGestureTimeRef.current < 500 ||
 				(!force && isTouchingRef.current)
@@ -227,7 +231,6 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				finalReplyId: finalReplyKeyRef.current,
 				canExempt: allowExempt,
 			});
-			opts.onScrollToBottom?.();
 			const runPin = () => pinToBottom(allowExempt);
 			runPin();
 			requestAnimationFrame(() => requestAnimationFrame(runPin));
@@ -300,7 +303,6 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 						explicitDownward: true,
 						canExempt: canExemptCurrentReply(el),
 					});
-					opts.onScrollToBottom?.();
 				} else if (isFsmAtReplyStop(readFsm())) {
 					disengageStick();
 				}
@@ -369,7 +371,6 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 						explicitDownward: true,
 						canExempt: canExemptCurrentReply(el),
 					});
-					opts.onScrollToBottom?.();
 				} else if (isFsmAtReplyStop(readFsm())) {
 					disengageStick();
 				}
@@ -502,19 +503,16 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 					viaPointerScrollbar: isPointerDownRef.current,
 					canExempt: canExemptCurrentReply(el),
 				});
-				opts.onScrollToBottom?.();
 			} else if (dSt > 0 && isFsmAtReplyStop(curFsm)) {
 				// 停靠在开头时用户通过滚动条/键盘向下查看中间区域，脱离停靠钳制
 				disengageStick();
 			}
 		}
-		// 距顶 <= 600px 自动加载：排除程序化写入与内容折叠缩高钳位（dSt < 0 && dSh < 0）
-		if (!programmatic && !(dSt < 0 && dSh < 0)) scheduleAutoLoadEarlier();
+		// 距顶 <= 600px 自动加载：排除程序化写入与内容折叠缩高钳位（dSt < 0 && dSh < 0），且仅 user-free 态允许
+		if (!programmatic && !(dSt < 0 && dSh < 0) && canFsmTriggerPreload(readFsm())) scheduleAutoLoadEarlier();
 		scheduleActiveFromScroll();
-		scheduleSweep();
 	}, [
 		scheduleActiveFromScroll,
-		scheduleSweep,
 		pinToBottom,
 		disengageStick,
 		scrollRef,
@@ -638,6 +636,8 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			}
 			prePromptReplyIdsRef.current = preIds;
 			pendingPromptRef.current = true;
+			// 用户已在当前空会话主动发送消息，取消切会话异步补齐首屏的旧豁免标记，避免首条非流式秒回被误豁免
+			pendingConvBottomRef.current = false;
 			if (pendingPromptTimerRef.current) clearTimeout(pendingPromptTimerRef.current);
 			pendingPromptTimerRef.current = setTimeout(() => {
 				pendingPromptRef.current = false;
@@ -774,7 +774,6 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 						explicitDownward: true,
 						canExempt: canExemptCurrentReply(el),
 					});
-					opts.onScrollToBottom?.();
 				} else if (isFsmAtReplyStop(readFsm())) {
 					disengageStick();
 				}

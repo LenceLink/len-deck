@@ -1,11 +1,10 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
 import type React from "react";
+import { reduceChatScrollFsm, type ChatScrollFsmState } from "../components/chat-scroll-fsm";
 import {
 	getElementVisualRect,
-	reduceScrollViewport,
 	writeProgrammaticScrollTop,
 	type PrependAnchorSnapshot,
-	type ScrollViewportState,
 } from "../components/scroll-viewport-controller";
 import type { UiMessage } from "../types";
 
@@ -22,11 +21,12 @@ export function usePrependAnchor(opts: {
 	visibleMessages?: UiMessage[];
 	/** 会话/预览切换重置键；变化时不把首条变化视为前插 */
 	convResetKey?: string;
-	viewportRef: React.MutableRefObject<ScrollViewportState>;
+	/** 统一聊天滚动状态机引用 */
+	fsmRef: React.MutableRefObject<ChatScrollFsmState>;
 	/** 与 useChatScroll 共享的程序化滚动宽限 ref；补偿 scrollTop 前推进，避免被误判为用户主动滚动 */
 	progUntilRef?: React.MutableRefObject<number>;
 }) {
-	const { scrollRef, messages, viewportRef, progUntilRef } = opts;
+	const { scrollRef, messages, fsmRef, progUntilRef } = opts;
 	const visibleMessages = opts.visibleMessages ?? messages;
 	const visibleFirstId = visibleMessages[0]?.id;
 	const visibleLastId = visibleMessages[visibleMessages.length - 1]?.id;
@@ -80,9 +80,9 @@ export function usePrependAnchor(opts: {
 			};
 			pendingAnchorsRef.current = anchors;
 			pendingAnchorRef.current = anchor;
-			viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "PREPEND_START", anchor });
+			fsmRef.current = reduceChatScrollFsm(fsmRef.current, { type: "PREPEND_START", anchor });
 		},
-		[findTopAnchors, messages, scrollRef, viewportRef],
+		[findTopAnchors, messages, scrollRef, fsmRef],
 	);
 
 	/** 按候选锚点链执行单次同步 scrollTop 补偿；全失锚时不盲推 scrollHeight 差值 */
@@ -121,16 +121,16 @@ export function usePrependAnchor(opts: {
 		if (!pend) return;
 		restorePrependAnchor(pend);
 		settleNonceRef.current += 1;
-		viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "PREPEND_SETTLED" });
-	}, [restorePrependAnchor, viewportRef]);
+		fsmRef.current = reduceChatScrollFsm(fsmRef.current, { type: "PREPEND_SETTLED" });
+	}, [restorePrependAnchor, fsmRef]);
 
 	const releaseStalePrependAnchor = useCallback(() => {
-		if (viewportRef.current.mode === "ANCHORED_PREPEND") {
+		if (fsmRef.current.mode === "anchored-prepend") {
 			pendingAnchorRef.current = null;
 			pendingAnchorsRef.current = [];
-			viewportRef.current = reduceScrollViewport(viewportRef.current, { type: "PREPEND_SETTLED" });
+			fsmRef.current = reduceChatScrollFsm(fsmRef.current, { type: "PREPEND_SETTLED" });
 		}
-	}, [viewportRef]);
+	}, [fsmRef]);
 
 	if (prevResetKeyRef.current !== convResetKey) {
 		prevResetKeyRef.current = convResetKey;

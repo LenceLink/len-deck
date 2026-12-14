@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+	canFsmAutoPin,
+	canFsmTriggerPreload,
 	createChatScrollFsmState,
 	isFsmAtReplyStop,
 	isFsmAutoFollowing,
@@ -149,7 +151,62 @@ describe("chat-scroll-fsm — 聊天滚动单一互斥有限状态机", () => {
 			finalReplyId: "stream-2",
 			isStreaming: true,
 		});
-		expect(switchedStreaming).toEqual({ mode: "stick-bottom", exemptReplyId: null });
+		expect(switchedStreaming).toMatchObject({ mode: "stick-bottom", exemptReplyId: null });
+	});
+
+	it("switching 切会话首帧期冻结自动贴底与预加载，SWITCH_SETTLED 后按是否跳转进入 stick-bottom / user-free", () => {
+		let s = createChatScrollFsmState(null, false, "c1:s1");
+		expect(s.mode).toBe("switching");
+		expect(canFsmAutoPin(s)).toBe(false);
+		expect(canFsmTriggerPreload(s)).toBe(false);
+		expect(isFsmStickBottomUi(s)).toBe(true);
+
+		// switching 期间忽略 PREPEND_START
+		s = reduceChatScrollFsm(s, {
+			type: "PREPEND_START",
+			anchor: { id: "m1", top: 0, sh: 100, st: 0, msgLen: 10, firstId: "m1" },
+		});
+		expect(s.mode).toBe("switching");
+
+		// 无跳转 settle → stick-bottom
+		s = reduceChatScrollFsm(s, { type: "SWITCH_SETTLED" });
+		expect(s.mode).toBe("stick-bottom");
+		expect(canFsmAutoPin(s)).toBe(true);
+		expect(canFsmTriggerPreload(s)).toBe(false);
+
+		// 带跳转 settle → user-free
+		let sJump = createChatScrollFsmState(null, false, "c2:s2");
+		sJump = reduceChatScrollFsm(sJump, { type: "SWITCH_SETTLED", jumpToMessage: true });
+		expect(sJump.mode).toBe("user-free");
+		expect(canFsmAutoPin(sJump)).toBe(false);
+		expect(canFsmTriggerPreload(sJump)).toBe(true);
+	});
+
+	it("anchored-prepend 锁锚期间屏蔽粘底抢占与预加载重入，PREPEND_SETTLED 后回归 user-free", () => {
+		let s = createChatScrollFsmState(null, false, "c1:s1");
+		s = reduceChatScrollFsm(s, { type: "SWITCH_SETTLED" });
+		s = reduceChatScrollFsm(s, { type: "USER_ESCAPE" });
+		expect(s.mode).toBe("user-free");
+		expect(canFsmTriggerPreload(s)).toBe(true);
+
+		s = reduceChatScrollFsm(s, {
+			type: "PREPEND_START",
+			anchor: { id: "m50", top: 12, sh: 2400, st: 120, msgLen: 50, firstId: "m50" },
+		});
+		expect(s.mode).toBe("anchored-prepend");
+		expect(canFsmAutoPin(s)).toBe(false);
+		expect(canFsmTriggerPreload(s)).toBe(false);
+
+		// 锁锚期间收到 USER_REACH_BOTTOM / SCROLL_TO_BOTTOM 均不得抢占
+		s = reduceChatScrollFsm(s, { type: "USER_REACH_BOTTOM", finalReplyId: "a1", explicitDownward: true });
+		expect(s.mode).toBe("anchored-prepend");
+		s = reduceChatScrollFsm(s, { type: "SCROLL_TO_BOTTOM", userInitiated: true, finalReplyId: "a1" });
+		expect(s.mode).toBe("anchored-prepend");
+
+		s = reduceChatScrollFsm(s, { type: "PREPEND_SETTLED" });
+		expect(s.mode).toBe("user-free");
+		expect(s.anchor).toBeNull();
+		expect(canFsmTriggerPreload(s)).toBe(true);
 	});
 
 	it("流式未超屏（canExempt=false）时滑到底/点回底不提前豁免，超屏后（canExempt=true）才允许豁免", () => {

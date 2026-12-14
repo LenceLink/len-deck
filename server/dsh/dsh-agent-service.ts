@@ -1363,6 +1363,7 @@ export class DshClientSession implements DispatchSession {
 				if (msg) {
 					this.emit({
 						type: "tool_status",
+						conversationId: conv.id,
 						toolCallId: msg.toolCallId ?? "",
 						toolName: toolName ?? "tool",
 						isError: msg.isError === true,

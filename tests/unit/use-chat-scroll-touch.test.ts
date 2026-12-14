@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, createElement, useRef } from "react";
 import { createRoot } from "react-dom/client";
+import { createChatScrollFsmState, type ChatScrollFsmState } from "../../web/src/components/chat-scroll-fsm";
 import { useChatScroll, type UseChatScrollReturn } from "../../web/src/components/use-chat-scroll";
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -22,7 +23,11 @@ describe("useChatScroll — 触摸步进方向 / 吸底距离 / 长惯性续期"
 		vi.useRealTimers();
 	});
 
-	function mountHarness(overrides?: { hasEarlier?: boolean; loadEarlier?: () => void; onScrollToBottom?: () => void }) {
+	function mountHarness(overrides?: {
+		hasEarlier?: boolean;
+		loadEarlier?: () => void;
+		fsmRef?: { current: ChatScrollFsmState };
+	}) {
 		let latest: UseChatScrollReturn | null = null;
 		const scrollEl = document.createElement("div");
 		let st = 500;
@@ -45,9 +50,8 @@ describe("useChatScroll — 触摸步进方向 / 吸底距离 / 长惯性续期"
 				questions: [],
 				hasEarlier: overrides?.hasEarlier ?? false,
 				loadEarlier: overrides?.loadEarlier ?? (() => {}),
-				onScrollToBottom: overrides?.onScrollToBottom,
+				fsmRef: overrides?.fsmRef,
 				scheduleActiveFromScroll: () => {},
-				scheduleSweep: () => {},
 			});
 			return createElement("div");
 		}
@@ -266,22 +270,22 @@ describe("useChatScroll — 触摸步进方向 / 吸底距离 / 长惯性续期"
 		expect(h.api.stickRef.current).toBe(false);
 	});
 
-	it("[修复] 手势滑回距底 < 36px 重新吸底时，同步触发 onScrollToBottom 防止 viewportRef 停留在 FREE_SCROLL", () => {
-		const onScrollToBottom = vi.fn();
-		const h = mountHarness({ onScrollToBottom });
+	it("[修复] 手势滑回距底 < 36px 重新吸底时，统一状态机同步回归 stick-bottom", () => {
+		const fsmRef = { current: createChatScrollFsmState() };
+		const h = mountHarness({ fsmRef });
 		act(() => {
 			h.api.handleTouchStart(touch(300));
 			h.api.handleTouchMove(touch(340)); // 脱离吸底
 		});
 		expect(h.api.stickRef.current).toBe(false);
-		onScrollToBottom.mockClear();
+		expect(fsmRef.current.mode).toBe("user-free");
 
 		h.setScrollTop(1380); // 距底 20px < 36px
 		act(() => {
 			h.api.handleTouchMove(touch(320)); // 回推向下
 		});
 		expect(h.api.stickRef.current).toBe(true);
-		expect(onScrollToBottom).toHaveBeenCalledTimes(1);
+		expect(fsmRef.current.mode).toBe("stick-bottom");
 	});
 
 	it("[修复] 内容折叠导致 scrollHeight 回缩（dSh < 0）触发浏览器钳位 dSt < 0 时，不误触发 loadEarlier", () => {

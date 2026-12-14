@@ -6561,6 +6561,7 @@ export class ClientSession implements DispatchSession {
 				// 立即通知前端进入 running 态：已开始的工具不能继续显示为「—（排队）」
 				this.emit({
 					type: "tool_status",
+					conversationId: conv.id,
 					toolCallId: event.toolCallId,
 					toolName: event.toolName,
 					isError: false,
@@ -6685,6 +6686,7 @@ export class ClientSession implements DispatchSession {
 				}
 				this.emit({
 					type: "tool_status",
+					conversationId: conv.id,
 					toolCallId: event.toolCallId,
 					toolName: event.toolName,
 					isError: event.isError,

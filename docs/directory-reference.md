@@ -274,7 +274,6 @@ web/src/
 ├── caret-visual-line.ts # ★ 输入框光标的首/末视觉行判定（镜像 div 量 offsetTop），供 ↑/↓ 翻输入历史用，有单测 + 真浏览器回归
 ├── prompt-history.ts   # 输入历史（↑/↓）存储
 ├── message-delta.ts    # message_delta 增量 patch 纯函数，有单测
-├── lazy-window.ts      # 消息列表惰性窗口化纯函数，有单测
 ├── search-folded.ts    # 折叠区搜索辅助
 ├── present-items.ts    # ★ present_files 卡片纯函数（参数解析/与 details 合并/能力判定/自动打开闸门），有单测
 ├── present-settings.ts # 卡片偏好：自动打开预览弹窗（localStorage，默认关）+ 已开过的 toolCallId 去重表
@@ -413,7 +412,7 @@ web/src/
 | `SlotErrorBoundary.tsx`                                                                   | slot 内容错误边界                                                                                                                                                                                                                                    |
 | `ContextMenu.tsx`                                                                         | 通用右键菜单渲染层（`contextmenu.*` 槽位）：portal + fixed + 先渲染再实测尺寸钳制；只渲染，点条目交回宿主 `onAction`                                                                                                                                 |
 | `PluginPage.tsx`                                                                          | 插件页宿主（`settings.pages` 声明页 / 通用插件页）：按 `pageId` 挂载/卸载，把 `ctx.page` 传给插件（声明里的 itemId；通用页为 undefined）；容器子节点只由插件写                                                                                       |
-| `CollapsedMessage.tsx` / `LazyMount.tsx`                                                  | 消息折叠摘要行 / 消息级惰性挂载包装                                                                                                                                                                                                                  |
+| `CollapsedMessage.tsx`                                                                    | 消息折叠摘要行                                                                                                                                                                                                                                       |
 | `SearchBar.tsx`                                                                           | 会话内搜索栏（Ctrl+F，CSS Custom Highlight API 高亮）                                                                                                                                                                                                |
 | `HoverDetail.tsx`                                                                         | 悬浮详情（? 提示内容体，配 HintTip 定位）                                                                                                                                                                                                            |
 | `RollbackDialog.tsx`                                                                      | 工作区回滚确认（配 workspace-snapshot.ts）                                                                                                                                                                                                           |

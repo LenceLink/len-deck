@@ -144,8 +144,12 @@ export const sessionWsHandlers: Record<string, WsMessageHandler> = {
 		pushToolDelta(msg.toolCallId, msg.toolName, msg.delta, msg.mode);
 	},
 
-	tool_status: (raw) => {
+	tool_status: (raw, ctx) => {
 		const msg = raw as MsgOf<"tool_status">;
+		const activeId = ctx.chatApi.current.chat.activeConversationId || ctx.chatApi.current.chat.state?.conversationId;
+		if (activeId && msg.conversationId && msg.conversationId !== activeId) {
+			return;
+		}
 		pushToolStatus(msg);
 	},
 
