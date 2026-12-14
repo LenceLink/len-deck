@@ -193,36 +193,53 @@ export class DurableAgentDriver extends BaseAgentDriver {
 	override async forkSession(sessionId: string, atEntryId?: number): Promise<string> {
 		await this.ensureInitialized();
 		if (!this.harness || typeof this.harness.conversation !== "function") {
-			return `durable-${Date.now()}`;
+			return "";
 		}
 		const numericId = Number(sessionId);
 		if (!Number.isSafeInteger(numericId) || numericId <= 0) {
-			return `durable-${Date.now()}`;
+			return "";
 		}
 		try {
 			const parentConv = await this.harness.conversation(numericId, this.backgroundContext);
-			if (parentConv && typeof parentConv.fork === "function") {
-				const modelChoice = resolveDurableModelChoice(this.currentModelId, this.cachedModels, this.agentDir);
-				const agentOpts = {
-					agent: {
-						...(modelChoice ? { model: modelChoice } : {}),
-						thinkingLevel: this.currentThinkingLevel,
-					},
-				};
-				const forked = await parentConv.fork(
-					atEntryId,
-					{
-						ownership: { kind: "ownerless" },
-						...agentOpts,
-					},
-					this.backgroundContext,
-				);
-				const forkedId = String(forked?.id ?? `durable-${Date.now()}`);
-				this.currentConversationId = forkedId;
-				return forkedId;
+			if (!parentConv || typeof parentConv.fork !== "function") {
+				return "";
 			}
-		} catch {}
-		return `durable-${Date.now()}`;
+			const modelChoice = resolveDurableModelChoice(this.currentModelId, this.cachedModels, this.agentDir);
+			const agentOpts = {
+				agent: {
+					...(modelChoice ? { model: modelChoice } : {}),
+					thinkingLevel: this.currentThinkingLevel,
+				},
+			};
+			const forked = await parentConv.fork(
+				atEntryId,
+				{
+					ownership: { kind: "ownerless" },
+					...agentOpts,
+				},
+				this.backgroundContext,
+			);
+			// 分叉失败时必须返回空串：返回自造的 durable-<ts> 会让上层绑定一个不存在的会话，下一轮直接报错
+			const forkedId = this.normalizeForkedId(forked?.id);
+			if (!forkedId) {
+				return "";
+			}
+			this.currentConversationId = forkedId;
+			return forkedId;
+		} catch (err) {
+			console.warn("[durable] forkSession failed:", err instanceof Error ? err.message : err);
+			return "";
+		}
+	}
+
+	/** 归一化 fork 返回的会话 id：缺失/占位值/非正数一律视为失败（返回空串）。 */
+	private normalizeForkedId(raw: unknown): string {
+		if (typeof raw !== "number" && typeof raw !== "string") return "";
+		const id = String(raw).trim();
+		if (!id || id === "undefined" || id === "null" || id === "NaN") return "";
+		const numeric = Number(id);
+		if (Number.isFinite(numeric) && numeric <= 0) return "";
+		return id;
 	}
 
 	async sendPrompt(prompt: string, _attachments: PromptAttachment[] | undefined, sink: AgentEventSink): Promise<void> {

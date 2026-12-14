@@ -504,6 +504,12 @@ export class UniversalSession implements DispatchSession {
 			watcher: FSWatcher | null;
 		}
 	>();
+	/**
+	 * 回滚后的一次性 transcript 同步抑制集合（仅内存态）。
+	 * 回滚刚结束时 transcript.jsonl 的旧尾部仍在磁盘上，此时任何后台同步都会把刚回退的消息重新拉回来；
+	 * 抑制持续到该会话下一轮收尾（新回合已用新尾部覆盖 transcript）为止。
+	 */
+	private readonly agyRollbackSyncSuppressed = new Set<string>();
 
 	get isDisposed(): boolean {
 		return this.disposed;
@@ -3516,6 +3522,8 @@ export class UniversalSession implements DispatchSession {
 				minStepIndex: typeof conv.agySyncedStep === "number" ? conv.agySyncedStep : -1,
 			});
 		}
+		// 新回合已用新尾部覆盖 transcript：解除回滚期的一次性同步抑制，恢复正常后台同步
+		this.agyRollbackSyncSuppressed.delete(conv.id);
 		if (!conv.isEphemeral) {
 			// 收尾是同步契约（sink 的 onTurnComplete 不 await）：排队落盘，顺序由 store 写链保证。
 			this.store.queueWrite(turn.cwd, conv);
@@ -4998,6 +5006,7 @@ export class UniversalSession implements DispatchSession {
 		}
 
 		this.stopAgyWatcher(id);
+		this.agyRollbackSyncSuppressed.delete(id);
 		this.conversations.delete(id);
 		this.sessionDrafts.delete(id);
 		this.markerOrigins.delete(id);
@@ -5135,21 +5144,45 @@ export class UniversalSession implements DispatchSession {
 				.join("\n")
 				.trim();
 		}
-		const reverted = await this.driver.revertToTurn(conv.driverSessionId, {
-			messageId: revertTarget?.id || "",
-			userTurnIndex,
-			messageTimestamp: typeof revertTarget?.timestamp === "number" ? revertTarget.timestamp : undefined,
-			messageText: targetMsgText || undefined,
-			inclusive,
-		});
+		const reverted = await this.driver
+			.revertToTurn(conv.driverSessionId, {
+				messageId: revertTarget?.id || "",
+				userTurnIndex,
+				messageTimestamp: typeof revertTarget?.timestamp === "number" ? revertTarget.timestamp : undefined,
+				messageText: targetMsgText || undefined,
+				inclusive,
+			})
+			.catch((err: unknown): { ok: boolean; reason?: string; mutated?: boolean } => ({
+				ok: false,
+				reason: err instanceof Error ? err.message : String(err),
+			}));
 		if (!reverted.ok) {
 			const reason = reverted.reason || "未知错误";
+			// mutated=true：底层持久化历史已经回滚/裁剪，只是游标刷新或进程重置失败。
+			// 此时必须解绑旧会话并继续截断本地消息，否则界面与底层状态会彻底分裂。
+			if (reverted.mutated) {
+				this.setDriverSessionId(conv, undefined);
+				conv.agySyncedStep = -1;
+				this.emitNotice(
+					"warning",
+					`底层历史已回退，但会话状态刷新失败（${reason}），下一轮将自动重建上下文`,
+					`Underlying history was reverted, but session cursor refresh failed (${reason}); context will be rebuilt on the next turn`,
+				);
+				return true;
+			}
 			this.emitNotice("error", `原生回滚失败：${reason}`, `Native rollback failed: ${reason}`);
 			this.flushSnapshot(true);
 			return false;
 		}
 		// 回滚成功后重置 transcript 水位，避免后续同步被旧的高水位遮蔽
 		conv.agySyncedStep = -1;
+		// 底层 transcript 已裁剪：同步刷新指纹，并在该会话下一轮收尾前抑制后台同步，
+		// 避免回滚后、新回合覆盖 transcript 前把旧尾部重新拉回（P2-3）
+		if ((this.driver.id === "agy" || this.driver.id === "agy-acp") && conv.driverSessionId) {
+			const fp = getAgyTranscriptFingerprint(conv.driverSessionId);
+			if (fp) conv.agyTranscriptFingerprint = fp.fingerprint;
+			this.agyRollbackSyncSuppressed.add(conv.id);
+		}
 		return true;
 	}
 
@@ -5179,19 +5212,17 @@ export class UniversalSession implements DispatchSession {
 		const cutIdx = this.computeCutIndexForMessage(targetConv, idx);
 		const discardedCompaction = targetConv.messages.slice(cutIdx).some((m) => m.role === "compactionSummary");
 		const nativeRollbackEnabled = typeof this.driver.revertToTurn === "function";
-		let resetDriverSession = false;
 		if (nativeRollbackEnabled && targetConv.driverSessionId) {
 			const ok = await this.applyNativeRollbackBeforeCut(targetConv, idx, cutIdx);
 			if (!ok) return;
 		} else if (targetConv.driverSessionId) {
 			// 未开启原生回滚时解绑旧底层会话，防止已回退的上下文继续残留给下一轮
 			this.setDriverSessionId(targetConv, undefined);
-			resetDriverSession = true;
 		}
 
 		targetConv.messages = targetConv.messages.slice(0, cutIdx);
-		// 非原生回滚解绑旧底层会话后，若仍有保留的历史消息，下一轮需重建上下文再发送
-		if (resetDriverSession && targetConv.messages.length > 0) {
+		// 截断后若已无底层会话绑定（非原生回滚解绑、mutated 解绑等），且仍有保留历史，下一轮需重建上下文再发送
+		if (!targetConv.driverSessionId && targetConv.messages.length > 0) {
 			targetConv.pendingContextRebuild = true;
 		}
 		this.recalculateStatsFromMessages(targetConv);
@@ -5256,6 +5287,10 @@ export class UniversalSession implements DispatchSession {
 		const forkedConv = this.createEmptyConversation(`${targetConv.title} (分支)`, Boolean(targetConv.isEphemeral));
 		forkedConv.parentSessionPath = targetConv.id;
 		forkedConv.messages = forkedMessages;
+		// 继承分叉点会话的模型/思考档位/权限模式，避免新分支回落到全局默认而行为突变（P3-5）
+		if (targetConv.lastModel) forkedConv.lastModel = targetConv.lastModel;
+		if (targetConv.lastThinking) forkedConv.lastThinking = targetConv.lastThinking;
+		if (targetConv.lastPermissionMode) forkedConv.lastPermissionMode = targetConv.lastPermissionMode;
 		this.recalculateStatsFromMessages(forkedConv);
 		if (forkedMessages.length > 0) {
 			forkedConv.updatedAt = Date.now();
@@ -5389,8 +5424,13 @@ export class UniversalSession implements DispatchSession {
 			delete conv.turnTiming;
 			conv.updatedAt = Date.now();
 			this.clearFollowUpQueue(conv.id);
+			// mutated 解绑（或回退到第 0 条）后已无底层会话：紧随其后的 prompt 必须重建历史上下文
+			if (!conv.driverSessionId && conv.messages.length > 0) {
+				conv.pendingContextRebuild = true;
+			}
 			if (!conv.isEphemeral) {
-				this.store.saveConversation(this.cwd, conv);
+				// 会话文件是真值存储：等真正落盘再发新消息，避免 prompt 与回滚写入竞争
+				await this.store.saveConversation(this.cwd, conv);
 			}
 			void this.refreshSessions();
 			if (discardedCompaction) {
@@ -8482,6 +8522,8 @@ export class UniversalSession implements DispatchSession {
 	private syncAgyWakeupForConv(conv: UniversalConversation | null | undefined, cwd: string, force = false): boolean {
 		const liveConv = conv ? (this.conversations.get(conv.id) ?? conv) : null;
 		if (!liveConv?.driverSessionId || liveConv.isEphemeral || this.disposed) return false;
+		// 回滚后、新回合覆盖 transcript 前禁止同步：否则磁盘上的旧尾部会被重新拉回界面（一次性抑制，回合收尾时解除）
+		if (!force && this.agyRollbackSyncSuppressed.has(liveConv.id)) return false;
 		// 若 agy-* 会话已被删除（磁盘已无对应文件），立即停止监听并清理内存态，防止残留 watcher/跨标签页将其写回复活
 		if (liveConv.id.startsWith("agy-") && !this.store.loadConversation(cwd, liveConv.id)) {
 			this.stopAgyWatcher(liveConv.id);
@@ -8784,6 +8826,7 @@ export class UniversalSession implements DispatchSession {
 		this.disposed = true;
 		this.unsubModelPricing?.();
 		this.stopAllAgyWatchers();
+		this.agyRollbackSyncSuppressed.clear();
 		this.stopAgyBgPoll();
 		this.clearTurnSteeringTimers(this.turn);
 		const hadForegroundTurn = Boolean(this.turn || this.isStreaming);

@@ -162,7 +162,7 @@ describe("agy-acp revertToTurn step_index out of bounds 兜底", () => {
 		});
 	});
 
-	it("越界后 session/load 刷新游标失败时返回失败", async () => {
+	it("越界后 session/load 刷新游标失败时返回 mutated=true 供上层继续截断并解绑", async () => {
 		const fetchMock = vi
 			.fn()
 			.mockResolvedValue(new Response('{"code":"unknown","message":"step_index out of bounds: 74"}', { status: 500 }));
@@ -175,7 +175,32 @@ describe("agy-acp revertToTurn step_index out of bounds 兜底", () => {
 			userTurnIndex: 2,
 		});
 
-		expect(res).toEqual({ ok: false, reason: "session load failed" });
+		// 底层 cascade 已被裁剪，只是游标没刷新成功：必须标 mutated，让上层截断本地并重建上下文
+		expect(res).toEqual({ ok: false, reason: "session load failed", mutated: true });
+		warn.mockRestore();
+	});
+
+	it("RevertToCascadeStep 返回 HTTP 200 后 session/load 失败时返回 mutated=true", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
+		const { driver, fakeProc, sendRpc } = createDriverStub(fetchMock as unknown as typeof fetch);
+		// 预先登记已加载，跳过 pre-resume，让唯一的 sendRpc 调用就是回滚后的 session/load
+		driver.loadedSessions.set("sid-200-load-fail", { cwd: "/tmp/agy-revert-test", modelId: "", effort: "" });
+		sendRpc.mockRejectedValue(new Error("session load failed"));
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+		const res = await driver.revertToTurn("sid-200-load-fail", {
+			messageId: "u-1",
+			userTurnIndex: 2,
+		});
+
+		expect(res).toEqual({ ok: false, reason: "session load failed", mutated: true });
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+		expect(sendRpc).toHaveBeenCalledTimes(1);
+		expect(sendRpc).toHaveBeenCalledWith(fakeProc, "session/load", {
+			sessionId: "sid-200-load-fail",
+			cwd: "/tmp/agy-revert-test",
+			mcpServers: [],
+		});
 		warn.mockRestore();
 	});
 });

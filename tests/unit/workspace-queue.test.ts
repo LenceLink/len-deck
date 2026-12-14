@@ -9,11 +9,12 @@ const delay = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
  * 会话假体照着生产时序走：`setCwd` 慢（stat + 恢复最近会话 + 挂载 runtime），`this.cwd` 到末尾才更新；
  * `newChat` / `switchConversation` 全程读 `this.cwd`。这正是「切项目开工太早」的现场。
  */
-function makeClient(initialCwd: string, opts: { delayMs?: number; fail?: boolean } = {}) {
+function makeClient(initialCwd: string, opts: { delayMs?: number; fail?: boolean; failEdit?: boolean } = {}) {
 	const createdIn: string[] = [];
 	const cliCreatedIn: string[] = [];
 	const switchedIn: string[] = [];
 	const mkdirIn: string[] = [];
+	const editedIn: string[] = [];
 	const sent: ServerMessage[] = [];
 	const state = {
 		cwd: initialCwd,
@@ -34,13 +35,27 @@ function makeClient(initialCwd: string, opts: { delayMs?: number; fail?: boolean
 			await delay(opts.delayMs ?? 15);
 			switchedIn.push(`${id}@${state.cwd}`);
 		},
+		async editMessage(messageId: string) {
+			await delay(opts.delayMs ?? 15);
+			if (opts.failEdit) throw new Error("编辑回滚失败");
+			editedIn.push(`${messageId}@${state.cwd}`);
+		},
 		async makeDir(path: string, setAsCwd?: boolean) {
 			mkdirIn.push(`${path}@${state.cwd}`);
 			if (setAsCwd) state.cwd = path;
 		},
 		emitNotice: vi.fn(),
 	};
-	return { cs: state as unknown as DispatchSession, createdIn, cliCreatedIn, switchedIn, mkdirIn, sent, state };
+	return {
+		cs: state as unknown as DispatchSession,
+		createdIn,
+		cliCreatedIn,
+		switchedIn,
+		mkdirIn,
+		editedIn,
+		sent,
+		state,
+	};
 }
 
 describe("工作区命令队列：切项目与建会话的顺序", () => {
@@ -101,6 +116,25 @@ describe("工作区命令队列：切项目与建会话的顺序", () => {
 
 		await vi.waitFor(() => expect(cliCreatedIn).toEqual(["/work/cli"]));
 		expect(createdIn).toEqual([]);
+	});
+
+	it("edit_message 排在 set_cwd 之后：回滚重发读到的是新工作区", async () => {
+		const { cs, editedIn } = makeClient("/work/project-b", { delayMs: 10 });
+		handleFileMessage({ type: "set_cwd", path: "/work/project-a" }, cs);
+		handleSessionLifecycleMessage({ type: "edit_message", messageId: "m-1", text: "改过的内容" }, cs);
+
+		await vi.waitFor(() => expect(editedIn).toEqual(["m-1@/work/project-a"]));
+	});
+
+	it("edit_message 异常时回传 error notice，不静默丢错", async () => {
+		const { cs, sent } = makeClient("/work/a", { failEdit: true });
+		const send = (m: ServerMessage) => sent.push(m);
+		handleSessionLifecycleMessage({ type: "edit_message", messageId: "m-1", text: "改过的内容" }, cs, send);
+
+		await vi.waitFor(() => expect(sent.filter((m) => m.type === "notice" && m.level === "error")).toHaveLength(1));
+		const notice = sent.find((m): m is Extract<ServerMessage, { type: "notice" }> => m.type === "notice")!;
+		expect(notice.text).toContain("编辑消息失败");
+		expect(notice.text).toContain("编辑回滚失败");
 	});
 
 	it("队列按会话实例隔离：一个客户端切目录不拖住另一个客户端", async () => {

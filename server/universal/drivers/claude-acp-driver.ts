@@ -453,7 +453,7 @@ export class ClaudeAcpDriver extends AcpAgentDriver {
 			messageText?: string;
 			inclusive?: boolean;
 		},
-	): Promise<{ ok: boolean; reason?: string }> {
+	): Promise<{ ok: boolean; reason?: string; mutated?: boolean }> {
 		const res = await revertClaudeSessionJsonl(sessionId, this.cwd, {
 			userTurnIndex: options.userTurnIndex,
 			messageText: options.messageText,
@@ -463,7 +463,14 @@ export class ClaudeAcpDriver extends AcpAgentDriver {
 			return { ok: false, reason: res.reason };
 		}
 		// 磁盘 .jsonl 已裁剪，重置常驻 ACP 子进程，避免内存中保留旧上下文
-		await this.resetPersistent();
+		try {
+			await this.resetPersistent();
+		} catch (err) {
+			// 磁盘历史已裁剪，仅进程重置失败：标记 mutated 让上层继续截断本地并解绑重建上下文
+			const msg = err instanceof Error ? err.message : String(err);
+			console.warn(`[claude-acp] revertToTurn resetPersistent failed: ${msg}`);
+			return { ok: false, reason: `重置常驻进程失败: ${msg}`, mutated: true };
+		}
 		return { ok: true };
 	}
 

@@ -27,6 +27,8 @@ function createTestSession(opts: { agyNativeRollback: boolean; revertToTurn?: Ba
 		dispose: vi.fn(),
 		setModel: vi.fn(),
 		listModels: vi.fn().mockResolvedValue([]),
+		// dispose() 末尾会用 getCwd() 推导 driver 槽位键，假体必须提供
+		getCwd: () => testDataDir,
 	} as unknown as BaseAgentDriver;
 
 	const session = new UniversalSession({
@@ -292,7 +294,7 @@ describe("UniversalSession.rollbackSession 原生回滚同步", () => {
 
 		const conv = (
 			session as unknown as {
-				activeConv: { driverSessionId?: string; messages: Array<Record<string, unknown>> };
+				activeConv: { id: string; driverSessionId?: string; messages: Array<Record<string, unknown>> };
 			}
 		).activeConv;
 		conv.driverSessionId = "driver-sid-stream";
@@ -303,6 +305,8 @@ describe("UniversalSession.rollbackSession 原生回滚同步", () => {
 		];
 
 		session.isStreaming = true;
+		// isConvStreamingLocal() 同时看 isStreaming 与 turnConvId，两者都置上才算该会话在跑
+		(session as unknown as { turnConvId: string }).turnConvId = conv.id;
 		const abortSpy = vi.spyOn(session, "abort").mockImplementation(async () => {
 			session.isStreaming = false;
 		});
@@ -390,6 +394,203 @@ describe("UniversalSession.rollbackSession 原生回滚同步", () => {
 			total: 1410,
 		});
 		expect(internal.activeConv.stats?.contextUsage.tokens).toBe(1410);
+	});
+
+	it("revertToTurn 返回 mutated=true 时解绑底层会话、继续截断并标记重建上下文", async () => {
+		const revertToTurn = vi.fn().mockResolvedValue({ ok: false, reason: "session load failed", mutated: true });
+		const { session, testAgentDir, testDataDir, notices } = createTestSession({
+			agyNativeRollback: true,
+			revertToTurn,
+		});
+		cleanups.push({ session, dirs: [testAgentDir, testDataDir] });
+
+		const conv = (
+			session as unknown as {
+				activeConv: {
+					driverSessionId?: string;
+					agySyncedStep?: number;
+					pendingContextRebuild?: boolean;
+					messages: unknown[];
+				};
+			}
+		).activeConv;
+		conv.driverSessionId = "driver-sid-mutated";
+		conv.agySyncedStep = 9;
+		conv.messages = [
+			{ id: "u-1", role: "user", content: [{ type: "text", text: "第一句" }], timestamp: 1000 },
+			{ id: "a-1", role: "assistant", content: [{ type: "text", text: "答1" }], timestamp: 1001 },
+			{ id: "u-2", role: "user", content: [{ type: "text", text: "第二句" }], timestamp: 2000 },
+		];
+
+		await session.rollbackSession("u-2");
+
+		// 底层已回退，只是游标刷新失败：必须继续截断本地并解绑，避免界面与底层分裂
+		expect(conv.messages).toHaveLength(2);
+		expect(conv.driverSessionId).toBeUndefined();
+		expect(conv.agySyncedStep).toBe(-1);
+		expect(conv.pendingContextRebuild).toBe(true);
+		const warning = notices().find((n) => n.level === "warning");
+		expect(warning?.message).toContain("底层历史已回退");
+		expect(warning?.message).toContain("session load failed");
+	});
+
+	it("revertToTurn 抛异常时按失败处理（fail-closed，不截断本地消息）", async () => {
+		const revertToTurn = vi.fn().mockRejectedValue(new Error("rpc exploded"));
+		const { session, testAgentDir, testDataDir, notices } = createTestSession({
+			agyNativeRollback: true,
+			revertToTurn,
+		});
+		cleanups.push({ session, dirs: [testAgentDir, testDataDir] });
+
+		const conv = (session as unknown as { activeConv: { driverSessionId?: string; messages: unknown[] } }).activeConv;
+		conv.driverSessionId = "driver-sid-throw";
+		conv.messages = [
+			{ id: "u-1", role: "user", content: [{ type: "text", text: "第一句" }], timestamp: 1000 },
+			{ id: "a-1", role: "assistant", content: [{ type: "text", text: "答1" }], timestamp: 1001 },
+			{ id: "u-2", role: "user", content: [{ type: "text", text: "第二句" }], timestamp: 2000 },
+		];
+
+		await session.rollbackSession("u-2");
+
+		expect(conv.messages).toHaveLength(3);
+		expect(conv.driverSessionId).toBe("driver-sid-throw");
+		expect(notices().some((n) => n.level === "error" && n.message.includes("rpc exploded"))).toBe(true);
+	});
+
+	it("editMessage 在 mutated=true 时截断后标记 pendingContextRebuild 并继续重发", async () => {
+		const revertToTurn = vi.fn().mockResolvedValue({ ok: false, reason: "session load failed", mutated: true });
+		const { session, testAgentDir, testDataDir } = createTestSession({
+			agyNativeRollback: true,
+			revertToTurn,
+		});
+		cleanups.push({ session, dirs: [testAgentDir, testDataDir] });
+
+		const conv = (
+			session as unknown as {
+				activeConv: {
+					driverSessionId?: string;
+					pendingContextRebuild?: boolean;
+					messages: Array<Record<string, unknown>>;
+				};
+			}
+		).activeConv;
+		conv.driverSessionId = "driver-sid-edit-mutated";
+		conv.messages = [
+			{ id: "u-1", role: "user", content: [{ type: "text", text: "第一句" }], timestamp: 1000 },
+			{ id: "a-1", role: "assistant", content: [{ type: "text", text: "答1" }], timestamp: 1001 },
+			{ id: "u-2", role: "user", content: [{ type: "text", text: "第二句" }], timestamp: 2000 },
+		];
+
+		const promptSpy = vi.spyOn(session as unknown as { prompt: () => Promise<void> }, "prompt").mockResolvedValue();
+		await session.editMessage("u-2", "修改后的第二句");
+
+		expect(conv.messages).toHaveLength(2);
+		expect(conv.driverSessionId).toBeUndefined();
+		expect(conv.pendingContextRebuild).toBe(true);
+		expect(promptSpy).toHaveBeenCalledTimes(1);
+	});
+
+	it("forkSession 继承分叉点的模型/思考档位/权限模式", async () => {
+		const { session, testAgentDir, testDataDir } = createTestSession({ agyNativeRollback: false });
+		cleanups.push({ session, dirs: [testAgentDir, testDataDir] });
+
+		const internal = session as unknown as {
+			activeConv: {
+				lastModel?: string;
+				lastThinking?: string;
+				lastPermissionMode?: string;
+				messages: Array<Record<string, unknown>>;
+			};
+		};
+		internal.activeConv.messages = [
+			{ id: "u-1", role: "user", content: [{ type: "text", text: "Q1" }], timestamp: 1000 },
+			{ id: "a-1", role: "assistant", content: [{ type: "text", text: "A1" }], timestamp: 1001 },
+		];
+		internal.activeConv.lastModel = "claude-sonnet-4";
+		internal.activeConv.lastThinking = "xhigh";
+		internal.activeConv.lastPermissionMode = "acceptEdits";
+
+		await session.forkSession("u-1", "before");
+
+		expect(internal.activeConv.lastModel).toBe("claude-sonnet-4");
+		expect(internal.activeConv.lastThinking).toBe("xhigh");
+		expect(internal.activeConv.lastPermissionMode).toBe("acceptEdits");
+	});
+
+	it("driver.forkSession 返回空串时不设 driverSessionId 并标记 pendingContextRebuild", async () => {
+		const { session, testAgentDir, testDataDir } = createTestSession({ agyNativeRollback: false });
+		cleanups.push({ session, dirs: [testAgentDir, testDataDir] });
+		const forkSession = vi.fn().mockResolvedValue("");
+		(session as unknown as { driver: { forkSession: typeof forkSession } }).driver.forkSession = forkSession;
+
+		const internal = session as unknown as {
+			activeConv: {
+				driverSessionId?: string;
+				pendingContextRebuild?: boolean;
+				messages: Array<Record<string, unknown>>;
+			};
+		};
+		internal.activeConv.driverSessionId = "driver-sid-fork-src";
+		internal.activeConv.messages = [
+			{ id: "u-1", role: "user", content: [{ type: "text", text: "Q1" }], timestamp: 1000 },
+			{ id: "a-1", role: "assistant", content: [{ type: "text", text: "A1" }], timestamp: 1001 },
+		];
+
+		// 尾部分叉才会走驱动原生 fork
+		await session.forkSession("a-1", "at");
+
+		expect(forkSession).toHaveBeenCalledWith("driver-sid-fork-src");
+		expect(internal.activeConv.driverSessionId).toBeUndefined();
+		expect(internal.activeConv.pendingContextRebuild).toBe(true);
+	});
+
+	it("agy 原生回滚成功后刷新 transcript 指纹并抑制后台同步，避免旧尾部复活", async () => {
+		const sid = `test-rb-fingerprint-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+		const brainDir = join(homedir(), ".gemini", "antigravity-cli", "brain", sid);
+		const logsDir = join(brainDir, ".system_generated", "logs");
+		mkdirSync(logsDir, { recursive: true });
+		writeFileSync(join(logsDir, "transcript.jsonl"), '{"step_index":0}\n', "utf8");
+		try {
+			const revertToTurn = vi.fn().mockResolvedValue({ ok: true });
+			const { session, testAgentDir, testDataDir } = createTestSession({ agyNativeRollback: true, revertToTurn });
+			cleanups.push({ session, dirs: [testAgentDir, testDataDir] });
+
+			const conv = (
+				session as unknown as {
+					activeConv: {
+						id: string;
+						isEphemeral?: boolean;
+						driverSessionId?: string;
+						agySyncedStep?: number;
+						agyTranscriptFingerprint?: string;
+						messages: unknown[];
+					};
+				}
+			).activeConv;
+			conv.isEphemeral = false;
+			conv.driverSessionId = sid;
+			conv.agySyncedStep = 12;
+			conv.messages = [
+				{ id: "u-1", role: "user", content: [{ type: "text", text: "第一句" }], timestamp: 1000 },
+				{ id: "a-1", role: "assistant", content: [{ type: "text", text: "答1" }], timestamp: 1001 },
+				{ id: "u-2", role: "user", content: [{ type: "text", text: "第二句" }], timestamp: 2000 },
+			];
+
+			await session.rollbackSession("u-2");
+
+			expect(conv.agySyncedStep).toBe(-1);
+			expect(typeof conv.agyTranscriptFingerprint).toBe("string");
+			const internal = session as unknown as {
+				agyRollbackSyncSuppressed: Set<string>;
+				syncAgyWakeupForConv: (c: unknown, cwd: string, force?: boolean) => boolean;
+			};
+			expect(internal.agyRollbackSyncSuppressed.has(conv.id)).toBe(true);
+			// 抑制期内后台同步必须直接跳过，不能把磁盘上的旧尾部重新拉回界面
+			expect(internal.syncAgyWakeupForConv(conv, testDataDir)).toBe(false);
+			expect(conv.messages).toHaveLength(2);
+		} finally {
+			rmSync(brainDir, { recursive: true, force: true });
+		}
 	});
 
 	it("非原生回滚解绑旧 driverSessionId 后标记 pendingContextRebuild 以便下一轮重建历史上下文", async () => {

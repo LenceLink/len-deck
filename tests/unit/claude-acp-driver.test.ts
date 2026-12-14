@@ -23,7 +23,14 @@ vi.mock("../../server/universal/acp/launch.js", async (importOriginal) => ({
 	ensureAcpAdapterLaunch: vi.fn(async (opts: any) => resolveAcpLaunchMock(opts)),
 }));
 
+// .jsonl 裁剪是可注入的：单测不读写真实的 ~/.claude/projects，只验证驱动侧的失败收口
+vi.mock("../../server/universal/drivers/claude-session-jsonl.js", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("../../server/universal/drivers/claude-session-jsonl.js")>();
+	return { ...actual, revertClaudeSessionJsonl: vi.fn(actual.revertClaudeSessionJsonl) };
+});
+
 import { ClaudeAcpDriver } from "../../server/universal/drivers/claude-acp-driver.js";
+import { revertClaudeSessionJsonl } from "../../server/universal/drivers/claude-session-jsonl.js";
 import {
 	CodexAcpDriver,
 	CODEX_PERMISSION_MODE_OPTIONS,
@@ -690,5 +697,62 @@ describe("CodexAcpDriver 权限模式", () => {
 		expect(sink.onError).not.toHaveBeenCalled();
 		expect(sink.onTextDelta).toHaveBeenCalledWith("ok");
 		await driver.dispose();
+	});
+});
+
+describe("ClaudeAcpDriver.revertToTurn 磁盘裁剪与常驻进程重置", () => {
+	beforeEach(() => {
+		vi.mocked(revertClaudeSessionJsonl).mockReset();
+	});
+
+	it("resetPersistent 抛错时返回 mutated=true，让上层继续截断本地并重建上下文", async () => {
+		vi.mocked(revertClaudeSessionJsonl).mockResolvedValue({
+			ok: true,
+			filePath: "/tmp/sid-1.jsonl",
+			keptLines: 3,
+			removedLines: 2,
+		});
+		const driver = new ClaudeAcpDriver(process.cwd(), { acpExecutablePath: "claude-agent-acp" });
+		const resetSpy = vi
+			.spyOn(driver as unknown as { resetPersistent: () => Promise<void> }, "resetPersistent")
+			.mockRejectedValue(new Error("kill failed"));
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+		const res = await driver.revertToTurn("sid-1", { messageId: "u-1", userTurnIndex: 1 });
+
+		// 磁盘历史已经裁剪，只有进程重置失败：必须标 mutated，否则上层会保留本地旧消息导致状态分裂
+		expect(resetSpy).toHaveBeenCalledTimes(1);
+		expect(res).toEqual({ ok: false, reason: "重置常驻进程失败: kill failed", mutated: true });
+		expect(warn).toHaveBeenCalledWith("[claude-acp] revertToTurn resetPersistent failed: kill failed");
+		warn.mockRestore();
+	});
+
+	it("磁盘裁剪失败时不重置进程、不标 mutated（fail-closed）", async () => {
+		vi.mocked(revertClaudeSessionJsonl).mockResolvedValue({ ok: false, reason: "找不到 Claude 会话文件" });
+		const driver = new ClaudeAcpDriver(process.cwd(), { acpExecutablePath: "claude-agent-acp" });
+		const resetSpy = vi.spyOn(driver as unknown as { resetPersistent: () => Promise<void> }, "resetPersistent");
+
+		const res = await driver.revertToTurn("sid-2", { messageId: "u-1", userTurnIndex: 1 });
+
+		expect(resetSpy).not.toHaveBeenCalled();
+		expect(res).toEqual({ ok: false, reason: "找不到 Claude 会话文件" });
+	});
+
+	it("裁剪与进程重置都成功时返回 ok", async () => {
+		vi.mocked(revertClaudeSessionJsonl).mockResolvedValue({ ok: true, filePath: "/tmp/sid-3.jsonl", keptLines: 2 });
+		const driver = new ClaudeAcpDriver(process.cwd(), { acpExecutablePath: "claude-agent-acp" });
+		const resetSpy = vi
+			.spyOn(driver as unknown as { resetPersistent: () => Promise<void> }, "resetPersistent")
+			.mockResolvedValue();
+
+		const res = await driver.revertToTurn("sid-3", { messageId: "u-2", userTurnIndex: 2, inclusive: true });
+
+		expect(resetSpy).toHaveBeenCalledTimes(1);
+		expect(res).toEqual({ ok: true });
+		expect(vi.mocked(revertClaudeSessionJsonl)).toHaveBeenCalledWith("sid-3", process.cwd(), {
+			userTurnIndex: 2,
+			messageText: undefined,
+			inclusive: true,
+		});
 	});
 });

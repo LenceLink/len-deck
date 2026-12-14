@@ -1069,7 +1069,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			messageText?: string;
 			inclusive?: boolean;
 		},
-	): Promise<{ ok: boolean; reason?: string }> {
+	): Promise<{ ok: boolean; reason?: string; mutated?: boolean }> {
 		if (!sessionId) {
 			return { ok: false, reason: "缺少 sessionId" };
 		}
@@ -1154,7 +1154,14 @@ export class AgyAcpDriver extends BaseAgentDriver {
 					console.warn(
 						`[agy-acp] RevertToCascadeStep step_index=${revertStepIndex} out of bounds for ${sessionId}, syncing cursor via session/load`,
 					);
-					await this.reloadSessionCursorSilently(proc, sessionId);
+					try {
+						await this.reloadSessionCursorSilently(proc, sessionId);
+					} catch (loadErr) {
+						// 底层 cascade 已被裁剪，只是游标没刷新成功：标记 mutated 让上层继续截断本地并解绑重建上下文
+						const msg = loadErr instanceof Error ? loadErr.message : String(loadErr);
+						console.warn(`[agy-acp] revertToTurn session/load after out-of-bounds failed (sid=${sessionId}): ${msg}`);
+						return { ok: false, reason: msg, mutated: true };
+					}
 					return { ok: true };
 				}
 				console.warn(
@@ -1167,7 +1174,14 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			}
 
 			// 关键：回滚 200 后必须紧接着向当前 ACP 子进程发送 session/load 刷新游标，并静默抑制历史重放通知
-			await this.reloadSessionCursorSilently(proc, sessionId);
+			try {
+				await this.reloadSessionCursorSilently(proc, sessionId);
+			} catch (loadErr) {
+				// 底层历史已回滚成功，仅游标刷新失败：标记 mutated 让上层继续截断本地并解绑重建上下文
+				const msg = loadErr instanceof Error ? loadErr.message : String(loadErr);
+				console.warn(`[agy-acp] revertToTurn session/load failed (sid=${sessionId}): ${msg}`);
+				return { ok: false, reason: msg, mutated: true };
+			}
 			return { ok: true };
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);
@@ -1202,10 +1216,21 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		if (!sid) return "";
 		try {
 			const proc = await this.ensureAcpReady();
+			// MCP 服务列表与 resume/fork 共享同一份，避免重复读盘与两处不一致
+			const mcpServers = this.getMcpServers();
+			// 未加载过的会话先预 resume，确保 session/fork 时底层 run state 已就绪；预 resume 失败不阻断后续 fork
+			if (!this.loadedSessions.has(sid)) {
+				try {
+					await this.sendRpc(proc, "session/resume", { sessionId: sid, cwd: this.cwd, mcpServers });
+					this.loadedSessions.set(sid, { cwd: this.cwd, modelId: "", effort: "" });
+				} catch (resumeErr) {
+					console.warn("[agy-acp] forkSession pre-resume failed:", resumeErr);
+				}
+			}
 			const res = await this.sendRpc<{ sessionId?: string }>(proc, "session/fork", {
 				sessionId: sid,
 				cwd: this.cwd,
-				mcpServers: this.getMcpServers(),
+				mcpServers,
 			});
 			const newSid = typeof res?.sessionId === "string" ? res.sessionId.trim() : "";
 			if (!newSid) return "";

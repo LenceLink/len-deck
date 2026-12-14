@@ -105,7 +105,17 @@ export function handleSessionLifecycleMessage(
 				});
 			return true;
 		case "edit_message":
-			void cs.editMessage(msg.messageId, msg.text, msg.attachments, msg.clientTurnId);
+			// 编辑会回滚底层历史并重发一轮，与 fork/rollback 一样属于工作区命令：排队执行，异常回传 error notice
+			void runWorkspaceCommand(cs, () => cs.editMessage(msg.messageId, msg.text, msg.attachments, msg.clientTurnId), {
+				label: "edit_message",
+			}).catch((err) => {
+				send?.({
+					type: "notice",
+					level: "error",
+					text: `编辑消息失败：${(err as Error).message}`,
+					textEn: `Failed to edit message: ${(err as Error).message}`,
+				});
+			});
 			return true;
 		case "fork_session":
 			if (cs.forkSession)

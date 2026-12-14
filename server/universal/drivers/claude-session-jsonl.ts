@@ -19,6 +19,9 @@ export interface ClaudeRevertResult {
 	removedLines?: number;
 }
 
+/** 文本兜底匹配的邻近窗口：只允许在目标轮次索引 ±该值内找同名文本，避免跨很远的重复文本误删早期历史。 */
+const NEARBY_MATCH_WINDOW = 3;
+
 /**
  * 将工作目录编码为 Claude Code 本地项目目录名（非字母数字字符替换为 `-`）。
  */
@@ -149,12 +152,26 @@ export async function revertClaudeSessionJsonl(
 	}
 
 	let targetEntry = userLineIndices[options.userTurnIndex]!;
-	// 若文本不匹配，在邻近轮次兜底匹配一次（防止历史中存在系统注入 user 记录导致偏移）
+	// 文本不匹配时在邻近轮次兜底（防止历史中存在系统注入 user 记录导致偏移）。
+	// 只在目标索引附近的小窗口内按距离就近匹配，距离相同时取靠后的候选：
+	// 多轮出现同一句（如“继续”）时，全局最早匹配会把很久以前的真历史误删。
 	const expectedText = options.messageText?.trim();
 	if (expectedText && targetEntry.text !== expectedText) {
-		const matched = userLineIndices.find((entry) => entry.text === expectedText);
-		if (matched) {
-			targetEntry = matched;
+		let bestIdx = -1;
+		let bestDistance = Number.POSITIVE_INFINITY;
+		for (let i = 0; i < userLineIndices.length; i++) {
+			if (userLineIndices[i]!.text !== expectedText) continue;
+			const distance = Math.abs(i - options.userTurnIndex);
+			if (distance > NEARBY_MATCH_WINDOW) continue;
+			// `<=` 让后出现的等距候选覆盖前一个，即距离相同时优先取索引较大者
+			if (distance <= bestDistance) {
+				bestDistance = distance;
+				bestIdx = i;
+			}
+		}
+		// 窗口内无匹配时保留原 targetEntry（按轮次索引截断）
+		if (bestIdx >= 0) {
+			targetEntry = userLineIndices[bestIdx]!;
 		}
 	}
 
