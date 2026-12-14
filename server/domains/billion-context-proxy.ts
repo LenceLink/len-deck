@@ -301,10 +301,21 @@ export function hasAnyActiveTrackedAgyTurn(): boolean {
 }
 
 /**
+ * systemd 等无头服务环境缺少 SSH_CONNECTION / DISPLAY 时，agy CLI 无法读取无头 OAuth 凭证；
+ * 显式补齐 SSH_CONNECTION 以允许 agy / agy acp 在无头模式下正常鉴权。
+ */
+export function withAgyHeadlessAuthEnv(baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+	if (process.platform !== "win32" && !baseEnv.SSH_CONNECTION && !baseEnv.DISPLAY) {
+		return { ...baseEnv, SSH_CONNECTION: "1" };
+	}
+	return { ...baseEnv };
+}
+
+/**
  * 根据当前开关状态解析启动 agy 所需的环境变量与代理标识
  */
 export async function resolveAgyProxyEnv(): Promise<AgyProxyEnvResult> {
-	const baseEnv: NodeJS.ProcessEnv = { ...process.env, NO_COLOR: "1" };
+	const baseEnv: NodeJS.ProcessEnv = withAgyHeadlessAuthEnv({ ...process.env, NO_COLOR: "1" });
 	if (!isBillionContextEnabled()) {
 		// 开关关闭时强制移除父进程可能继承的 CLOUD_CODE_URL，确保 agy 直连上游不受外部环境污染
 		delete baseEnv.CLOUD_CODE_URL;

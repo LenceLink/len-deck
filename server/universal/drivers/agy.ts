@@ -15,6 +15,7 @@ import {
 	maybeCleanupAfterAgyTurn,
 	registerBillionContextDriver,
 	resolveAgyProxyEnv,
+	withAgyHeadlessAuthEnv,
 	type AgyProxyEnvResult,
 } from "../../domains/billion-context-proxy.js";
 import { describeCliAttachment } from "../../domains/attachments.js";
@@ -351,6 +352,7 @@ export async function fetchAgyUsage(executablePath?: string, cwd?: string): Prom
 			cmd: launch.file,
 			args: [...launch.args, "-p", "/usage", "--output-format", "json"],
 			cwd: cwd || process.cwd(),
+			inheritEnv: withAgyHeadlessAuthEnv(),
 			timeoutMs: 15000,
 			maxBytes: 512 * 1024,
 		});
@@ -539,16 +541,10 @@ export class AgyDriver extends BaseAgentDriver {
 					executablePath: this.executablePath,
 					args: ["models"],
 				});
-				// systemd 等无头服务环境缺少 SSH_CONNECTION / DISPLAY 时，agy CLI 会报未登录；
-				// 显式补齐 SSH_CONNECTION 以走无头凭证存储读取本地 OAuth 登录态。
-				const headlessEnv =
-					process.platform !== "win32" && !process.env.SSH_CONNECTION && !process.env.DISPLAY
-						? { SSH_CONNECTION: "1" }
-						: undefined;
 				const res = await runProcess({
 					cmd: launch.file,
 					args: launch.args,
-					env: headlessEnv,
+					inheritEnv: withAgyHeadlessAuthEnv(),
 					timeoutMs: 8000,
 					maxBytes: 64 * 1024,
 				});
