@@ -77,8 +77,9 @@ export function usePrependAnchor(opts: {
 		return list.length > 0 ? list[0] : null;
 	}, [findTopAnchors]);
 
-	const capturePrependAnchor = useCallback(
-		(override?: { firstId?: string; msgLen?: number }) => {
+	/** 采样当前视口顶部候选锚点并更新待对齐快照（不派发状态迁移，可供渲染期安全重采样） */
+	const samplePrependAnchor = useCallback(
+		(override?: { firstId?: string; msgLen?: number }): PrependAnchorSnapshot => {
 			const el = scrollRef.current;
 			const anchors = findTopAnchors(3);
 			const a = anchors[0] ?? null;
@@ -92,9 +93,17 @@ export function usePrependAnchor(opts: {
 			};
 			pendingAnchorsRef.current = anchors;
 			pendingAnchorRef.current = anchor;
+			return anchor;
+		},
+		[findTopAnchors, messages, scrollRef],
+	);
+
+	const capturePrependAnchor = useCallback(
+		(override?: { firstId?: string; msgLen?: number }) => {
+			const anchor = samplePrependAnchor(override);
 			dispatch({ type: "PREPEND_START", anchor });
 		},
-		[findTopAnchors, messages, scrollRef, dispatch],
+		[samplePrependAnchor, dispatch],
 	);
 
 	/** 按候选锚点链执行单次同步 scrollTop 补偿；全失锚时不盲推 scrollHeight 差值 */
@@ -163,7 +172,10 @@ export function usePrependAnchor(opts: {
 			visibleMessages.length > prevRenderedLenRef.current &&
 			visibleMessages.some((m) => m.id === prevDomFirstId);
 		if (isDomPrepend) {
-			capturePrependAnchor({ firstId: prevDomFirstId, msgLen: prevRenderedLenRef.current });
+			const anchor = samplePrependAnchor({ firstId: prevDomFirstId, msgLen: prevRenderedLenRef.current });
+			if (fsmRef.current.mode === "anchored-prepend") {
+				fsmRef.current = { ...fsmRef.current, anchor };
+			}
 		}
 	}
 

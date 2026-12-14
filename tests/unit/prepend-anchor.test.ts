@@ -2,7 +2,12 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { act, createElement, useLayoutEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { createChatScrollFsmState, type ChatScrollFsmState } from "../../web/src/components/chat-scroll-fsm";
+import {
+	createChatScrollFsmState,
+	reduceChatScrollFsm,
+	type ChatScrollFsmEvent,
+	type ChatScrollFsmState,
+} from "../../web/src/components/chat-scroll-fsm";
 import { getElementVisualRect } from "../../web/src/components/scroll-viewport-controller";
 import { usePrependAnchor } from "../../web/src/hooks/usePrependAnchor";
 import type { UiMessage } from "../../web/src/types";
@@ -477,5 +482,70 @@ describe("usePrependAnchor", () => {
 			triggerPrepend(true);
 		});
 		expect(scrollEl!.scrollTop).toBe(250);
+	});
+
+	it("does not trigger render-phase setState loop (React #301) when dispatchFsm updates React state on prepend", () => {
+		let triggerPrepend!: () => void;
+		let renderCount = 0;
+
+		function Harness() {
+			renderCount += 1;
+			const [messages, setMessages] = useState<UiMessage[]>(() =>
+				Array.from({ length: 4 }, (_, i) => makeMsg(`old-${i}`)),
+			);
+			const [, setStickBottom] = useState(true);
+			const scrollRef = useRef<HTMLDivElement | null>(null);
+			const fsmRef = useRef<ChatScrollFsmState>(createChatScrollFsmState(null, false, "conv-301"));
+			const progUntilRef = useRef(0);
+			const dispatchFsm = (event: ChatScrollFsmEvent) => {
+				fsmRef.current = reduceChatScrollFsm(fsmRef.current, event);
+				setStickBottom((prev) => (prev !== false ? false : prev));
+				return fsmRef.current;
+			};
+			const { capturePrependAnchor } = usePrependAnchor({
+				scrollRef,
+				messages,
+				visibleMessages: messages,
+				convResetKey: "conv-301",
+				fsmRef,
+				dispatchFsm,
+				progUntilRef,
+			});
+			triggerPrepend = () => {
+				capturePrependAnchor();
+				setMessages((prev) => [...Array.from({ length: 4 }, (_, i) => makeMsg(`pre-${i}`)), ...prev]);
+			};
+			return createElement(
+				"div",
+				{
+					ref: (el: HTMLDivElement | null) => {
+						scrollRef.current = el;
+						if (el) mockRect(el, 0, 400);
+					},
+				},
+				messages.map((m, idx) =>
+					createElement(
+						"div",
+						{
+							key: m.id,
+							"data-lazy-id": m.id,
+							ref: (el: HTMLDivElement | null) => {
+								if (el) mockRect(el, idx * 200, 200);
+							},
+						},
+						m.id,
+					),
+				),
+			);
+		}
+
+		act(() => {
+			root.render(createElement(Harness));
+		});
+		const beforeRenders = renderCount;
+		act(() => {
+			triggerPrepend();
+		});
+		expect(renderCount - beforeRenders).toBeLessThan(10);
 	});
 });
