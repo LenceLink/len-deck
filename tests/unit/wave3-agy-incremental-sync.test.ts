@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readJsonlIncremental } from "../../server/universal/agy-session-sync.js";
+import { isAgyTranscriptWorking, readJsonlIncremental } from "../../server/universal/agy-session-sync.js";
 
 describe("wave3 · 主题 3A agy transcript 增量读与截断/半行回退（E-05）", () => {
 	it("E-05: 追加写入只读增量行，未落盘完的半行暂存 carry 并在下次补全", () => {
@@ -65,5 +65,41 @@ describe("wave3 · 主题 3A agy transcript 增量读与截断/半行回退（E-
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}
+	});
+});
+
+describe("isAgyTranscriptWorking 外部原生 agy 工作中状态判定", () => {
+	const now = Date.parse("2026-12-15T00:00:00Z");
+	const recent = "2026-12-14T23:59:30Z";
+	const stale = "2026-12-14T23:40:00Z";
+
+	it("USER_INPUT / GENERIC / RUNNING / 未闭环工具调用在活跃窗口内返回 true", () => {
+		expect(isAgyTranscriptWorking([], 0, now)).toBe(false);
+		expect(isAgyTranscriptWorking([{ type: "USER_INPUT", status: "DONE", created_at: recent }], 0, now)).toBe(true);
+		expect(isAgyTranscriptWorking([{ type: "GENERIC", status: "DONE", created_at: recent }], 0, now)).toBe(true);
+		expect(isAgyTranscriptWorking([{ type: "PLANNER_RESPONSE", status: "RUNNING", created_at: recent }], 0, now)).toBe(
+			true,
+		);
+		expect(
+			isAgyTranscriptWorking([{ type: "PLANNER_RESPONSE", status: "DONE", content: "", created_at: recent }], 1, now),
+		).toBe(true);
+	});
+
+	it("PLANNER_RESPONSE 带最终文本、CANCELED/ERROR 或超出活跃窗口时返回 false", () => {
+		expect(
+			isAgyTranscriptWorking(
+				[{ type: "PLANNER_RESPONSE", status: "DONE", content: "已完成修改", created_at: recent }],
+				0,
+				now,
+			),
+		).toBe(false);
+		expect(isAgyTranscriptWorking([{ type: "PLANNER_RESPONSE", status: "CANCELED", created_at: recent }], 1, now)).toBe(
+			false,
+		);
+		expect(isAgyTranscriptWorking([{ type: "GENERIC", status: "ERROR", created_at: recent }], 0, now)).toBe(false);
+		expect(isAgyTranscriptWorking([{ type: "USER_INPUT", status: "DONE", created_at: stale }], 0, now)).toBe(false);
+		expect(isAgyTranscriptWorking([{ type: "PLANNER_RESPONSE", status: "RUNNING", created_at: stale }], 0, now)).toBe(
+			false,
+		);
 	});
 });

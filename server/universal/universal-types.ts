@@ -78,6 +78,8 @@ export interface UniversalConversation {
 	agySyncedStep?: number;
 	/** 上次同步时 transcript.jsonl + transcript_full.jsonl 的联合文件指纹（mtimeMs + size） */
 	agyTranscriptFingerprint?: string;
+	/** 外部原生会话（如 agy-*）当前仍在后台运行中（仅内存态展示用） */
+	externalWorking?: boolean;
 	createdAt: number;
 	turnTiming?: UniversalTurnTiming | null;
 	turnDiffs?: UiTurnDiff[];

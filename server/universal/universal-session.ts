@@ -1354,6 +1354,7 @@ export class UniversalSession implements DispatchSession {
 					? this.streamingMessage
 					: null,
 			isStreaming: Boolean(peerLive) || localStreaming,
+			...(conv.externalWorking ? { externalWorking: true } : {}),
 			turnTiming: peerLive ? peerLive.turnTiming : (conv.turnTiming ?? null),
 			turnDiffs: peerLive ? (peerLive.turnDiffs ?? []) : (conv.turnDiffs ?? []),
 			pendingQuestion: peerLive ? (peerLive.pendingQuestion ?? null) : this.getPendingQuestionForConv(conv.id),
@@ -8562,8 +8563,11 @@ export class UniversalSession implements DispatchSession {
 		const fp = getAgyTranscriptFingerprint(liveConv.driverSessionId);
 		if (!fp) return false;
 		const watcherEntry = this.agyWatchers?.get(liveConv.id);
+		// 若当前标记为外部运行中但已超活跃窗口，放行一次重算以自愈收起
+		const staleWorking = Boolean(liveConv.externalWorking) && Date.now() - Math.floor(fp.mtimeMs) > 5 * 60 * 1000;
 		if (
 			!force &&
+			!staleWorking &&
 			typeof liveConv.agyTranscriptFingerprint === "string" &&
 			liveConv.agyTranscriptFingerprint === fp.fingerprint
 		) {
@@ -8576,6 +8580,7 @@ export class UniversalSession implements DispatchSession {
 		}
 		if (
 			!force &&
+			!staleWorking &&
 			watcherEntry &&
 			watcherEntry.conv === liveConv &&
 			watcherEntry.lastMtimeMs === fp.mtimeMs &&
@@ -8601,13 +8606,15 @@ export class UniversalSession implements DispatchSession {
 			liveConv.agyTranscriptFingerprint = fp.fingerprint;
 			const stepChanged = rebuilt.maxStepIndex !== (liveConv.agySyncedStep ?? -1);
 			const contentChanged = this.hasAgyMessagesChanged(liveConv.messages, rebuilt.messages);
-			if (!stepChanged && !contentChanged) {
+			const workingChanged = Boolean(liveConv.externalWorking) !== rebuilt.isWorking;
+			if (!stepChanged && !contentChanged && !workingChanged) {
 				// 首次补写指纹时静默落盘，避免无实质变化也触发前端刷新
 				if (prevFingerprint !== fp.fingerprint) {
 					this.store.queueWrite(cwd, liveConv);
 				}
 				return false;
 			}
+			liveConv.externalWorking = rebuilt.isWorking ? true : undefined;
 			liveConv.messages = rebuilt.messages;
 			if (rebuilt.maxStepIndex >= 0) {
 				liveConv.agySyncedStep = rebuilt.maxStepIndex;

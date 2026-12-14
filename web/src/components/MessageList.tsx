@@ -919,7 +919,7 @@ export function MessageList({
 								const streamingId = liveStreamingMessage?.id;
 								const isStreamingCluster =
 									(streamingId ? item.messages.some((m) => m.id === streamingId) : false) ||
-									(state.isStreaming && item.messages.some((m) => m.id === lastId));
+									((state.isStreaming || Boolean(state.externalWorking)) && item.messages.some((m) => m.id === lastId));
 								const isClusterPinned = item.messages.some((m) => pinned.has(m.id));
 								const transparent = !flowStream && !item.messages.every(isPureToolMessage);
 								const isDenseCluster = item.messages.filter(isPureToolMessage).length >= 4;

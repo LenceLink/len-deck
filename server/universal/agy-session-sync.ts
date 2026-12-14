@@ -274,9 +274,62 @@ function normalizeToolArgs(rawArgs: unknown): Record<string, unknown> {
 	return out;
 }
 
-function parseTranscriptWithWatermark(convId: string): { messages: AgyUiMessage[]; maxStepIndex: number } {
+const AGY_WORKING_IDLE_WINDOW_MS = 5 * 60 * 1000;
+const AGY_WORKING_ACTIVE_WINDOW_MS = 10 * 60 * 1000;
+
+/**
+ * 根据 transcript.jsonl 的步骤尾部与未闭环工具调用，判断外部原生 agy 会话当前是否仍在执行中。
+ * 带时间新鲜度护栏，防止外部进程异常退出后永久停留在“工作中”。
+ */
+export function isAgyTranscriptWorking(
+	steps: ReadonlyArray<AgyTranscriptStep>,
+	pendingToolCallCount: number,
+	nowMs = Date.now(),
+): boolean {
+	if (!Array.isArray(steps) || steps.length === 0) return false;
+	const lastStep = steps[steps.length - 1];
+	const lastTs = lastStep?.created_at ? Date.parse(lastStep.created_at) : NaN;
+	if (!Number.isFinite(lastTs)) return false;
+	const ageMs = Math.max(0, nowMs - lastTs);
+
+	const rawStatus = typeof lastStep.status === "string" ? lastStep.status.trim().toUpperCase() : "";
+	if (
+		rawStatus === "CANCELED" ||
+		rawStatus === "CANCELLED" ||
+		rawStatus === "ABORTED" ||
+		rawStatus === "ERROR" ||
+		rawStatus === "FAILED"
+	) {
+		return false;
+	}
+	if (rawStatus === "RUNNING" || rawStatus === "PENDING" || rawStatus === "IN_PROGRESS") {
+		return ageMs <= AGY_WORKING_ACTIVE_WINDOW_MS;
+	}
+	if (pendingToolCallCount > 0) {
+		return ageMs <= AGY_WORKING_ACTIVE_WINDOW_MS;
+	}
+	if (ageMs > AGY_WORKING_IDLE_WINDOW_MS) return false;
+
+	if (lastStep.type === "USER_INPUT" || lastStep.type === "GENERIC") {
+		return true;
+	}
+	if (lastStep.type === "PLANNER_RESPONSE") {
+		if (typeof lastStep.content === "string" && lastStep.content.trim().length > 0) {
+			return false;
+		}
+		if (rawStatus === "DONE") return false;
+		return true;
+	}
+	return false;
+}
+
+function parseTranscriptWithWatermark(convId: string): {
+	messages: AgyUiMessage[];
+	maxStepIndex: number;
+	isWorking: boolean;
+} {
 	const steps = readAgyTranscriptSteps(convId);
-	if (steps.length === 0) return { messages: [], maxStepIndex: -1 };
+	if (steps.length === 0) return { messages: [], maxStepIndex: -1, isWorking: false };
 	const messages: AgyUiMessage[] = [];
 	const pendingToolCallIds: string[] = [];
 	// 暂存本轮内空输出报错但已产生 token 消耗的 PLANNER_RESPONSE，挂载到后续助手消息的 stepUsages 中避免用量蒸发
@@ -415,7 +468,8 @@ function parseTranscriptWithWatermark(convId: string): { messages: AgyUiMessage[
 	if (bgResults.size > 0) {
 		applyAgyBackgroundTaskResults(messages, bgResults);
 	}
-	return { messages, maxStepIndex };
+	const isWorking = isAgyTranscriptWorking(steps, pendingToolCallIds.length);
+	return { messages, maxStepIndex, isWorking };
 }
 
 /**
@@ -424,9 +478,15 @@ function parseTranscriptWithWatermark(convId: string): { messages: AgyUiMessage[
 export function rebuildAgyConversationFromTranscript(
 	convId: string,
 	existing?: AgySyncedConversation | null,
-): { messages: AgyUiMessage[]; maxStepIndex: number; lastModel?: string; stats: AgyConversationStats } | null {
+): {
+	messages: AgyUiMessage[];
+	maxStepIndex: number;
+	lastModel?: string;
+	stats: AgyConversationStats;
+	isWorking: boolean;
+} | null {
 	if (!convId) return null;
-	const { messages, maxStepIndex } = parseTranscriptWithWatermark(convId);
+	const { messages, maxStepIndex, isWorking } = parseTranscriptWithWatermark(convId);
 	if (messages.length === 0 && maxStepIndex < 0) return null;
 	if (existing?.messages?.length) {
 		preserveAgyMessageMetrics(messages, existing.messages);
@@ -437,7 +497,7 @@ export function rebuildAgyConversationFromTranscript(
 		applyBiliSamplesToAgyMessages(messages, cachedBiliSamples);
 	}
 	const { lastModel, stats } = buildAgyStatsFromMessages(messages, existing?.stats);
-	return { messages, maxStepIndex, lastModel, stats };
+	return { messages, maxStepIndex, lastModel, stats, isWorking };
 }
 
 /**

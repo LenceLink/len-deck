@@ -241,6 +241,8 @@ export interface UiState {
 	historyGeneration?: string;
 	streamingMessage: UiMessage | null;
 	isStreaming: boolean;
+	/** 外部原生会话（如 agy-*）当前仍在后台执行中：用于驱动工作区折叠小窗自动展开，不影响输入/停止态 */
+	externalWorking?: boolean;
 	completionPending?: boolean;
 	turnTiming?: {
 		startedAt: number;
