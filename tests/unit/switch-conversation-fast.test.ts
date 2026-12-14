@@ -75,4 +75,12 @@ describe("switchConversation 性能与快速切换优化 (#switch-conv-perf)", (
 		const sliceAroundTargetCwd = src.slice(targetCwdIdx, targetCwdIdx + 200);
 		expect(sliceAroundTargetCwd).toContain("this.files.unwatchGit();");
 	});
+
+	it("UniversalSessionService.switchConversation 在入口取消旧会话快照调度", () => {
+		const src = readFileSync(join(__dirname, "../../server/universal/universal-session.ts"), "utf-8");
+		const start = src.indexOf("async switchConversation(id: string): Promise<void> {");
+		expect(start).toBeGreaterThan(0);
+		const head = src.slice(start, start + 350);
+		expect(head).toContain("this.snapshotScheduler.cancel();");
+	});
 });

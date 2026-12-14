@@ -591,6 +591,29 @@ export function useChat() {
 			} catch {
 				return;
 			}
+			const activeTransition = chatApi.current.chat.transition;
+			const switchingToConvId =
+				activeTransition?.kind === "conversation" &&
+				activeTransition.phase !== "done" &&
+				activeTransition.phase !== "error" &&
+				activeTransition.target
+					? activeTransition.target
+					: "";
+			// 切换对话期间直接丢弃旧会话的在途快照与流式增量，避免继续占用主线程渲染
+			if (switchingToConvId) {
+				if (msg.type === "snapshot" && msg.state?.conversationId !== switchingToConvId) {
+					return;
+				}
+				if (
+					"conversationId" in msg &&
+					typeof msg.conversationId === "string" &&
+					SESSION_STREAM_MESSAGE_TYPES.has(msg.type) &&
+					!isClientTerminalStream(msg) &&
+					msg.conversationId !== switchingToConvId
+				) {
+					return;
+				}
+			}
 			if (
 				"conversationId" in msg &&
 				typeof msg.conversationId === "string" &&

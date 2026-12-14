@@ -4565,6 +4565,8 @@ export class UniversalSession implements DispatchSession {
 
 	async switchConversation(id: string): Promise<void> {
 		assertEngineWorkspaceSupported(this.sandboxes, this.cwd, this.engine);
+		// 切换会话前立即取消旧会话尚未发出的防抖快照，避免旧会话在途增量或全量包抢占通道
+		this.snapshotScheduler.cancel();
 		let conv = this.conversations.get(id);
 		if (!(this.turnConvId === id && this.isStreaming)) {
 			// 单会话切换直接按 id 加载，不再先全目录扫 listConversations；原生 agy-* 会在下方 syncAgyWakeupForConv 精准同步

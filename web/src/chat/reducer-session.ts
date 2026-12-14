@@ -380,12 +380,13 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 			// 仅服务端下发的 error notice 才回滚未确认的乐观排队项，避免本地/插件 warning 或无关提示误撤回队列
 			const shouldRollback =
 				action.fromServer === true && action.notice.level === "error" && state.optimisticQueue.adds.length > 0;
-			// 切引擎失败（如目标引擎未安装）只下发 warning/error notice，不发 snapshot，需立即清除 engine 过渡态避免卡住 20s
-			const shouldClearEngineTransition = isWarnOrError && state.transition?.kind === "engine";
+			// 切引擎或切对话失败（如目标引擎未安装/目标对话未找到）只下发 warning/error notice，不发目标 snapshot，需立即清除过渡态避免卡住 20s
+			const shouldClearTransition =
+				isWarnOrError && (state.transition?.kind === "engine" || state.transition?.kind === "conversation");
 			const rolled = shouldRollback
 				? rollbackUnconfirmedOptimisticAdds(state.optimisticQueue, state.state)
 				: { tracker: state.optimisticQueue, state: state.state };
-			if (nextNotices === state.notices && rolled.tracker === state.optimisticQueue && !shouldClearEngineTransition) {
+			if (nextNotices === state.notices && rolled.tracker === state.optimisticQueue && !shouldClearTransition) {
 				return state;
 			}
 			return {
@@ -393,7 +394,7 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				notices: nextNotices,
 				optimisticQueue: rolled.tracker,
 				state: rolled.state,
-				...(shouldClearEngineTransition ? { transition: null } : {}),
+				...(shouldClearTransition ? { transition: null } : {}),
 			};
 		}
 		case "dismiss_notice":

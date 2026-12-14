@@ -213,4 +213,35 @@ describe("workspace & session streaming transition", () => {
 		expect(doneProgress.target).toBe(targetSid);
 		expect(doneProgress.progress).toBe(100);
 	});
+
+	it("clears conversation transition immediately on warning/error notice", () => {
+		const prevState = {
+			ready: true,
+			state: { cwd: "/test", conversationId: "c1", messages: [] },
+			notices: [],
+			transition: {
+				kind: "conversation" as const,
+				target: "c2",
+				phase: "fs" as const,
+				progress: 56,
+				startedAt: Date.now(),
+			},
+			optimisticQueue: createOptimisticQueueTracker(),
+			sessions: [],
+			liveOutputs: new Map(),
+			toolStatuses: new Map(),
+		} as any;
+
+		const nextState = _chatReducerForTest(prevState, {
+			type: "notice",
+			fromServer: true,
+			notice: {
+				id: "n1",
+				level: "warning",
+				text: "未能找到目标会话，已保持在当前对话",
+			},
+		} as any);
+
+		expect(nextState.transition).toBeNull();
+	});
 });
