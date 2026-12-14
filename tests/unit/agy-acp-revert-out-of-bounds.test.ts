@@ -130,6 +130,38 @@ describe("agy-acp revertToTurn step_index out of bounds 兜底", () => {
 		});
 	});
 
+	it("RevertToCascadeStep 连续两次返回 run state not found 时退避重试直至成功", async () => {
+		const fetchMock = vi
+			.fn()
+			.mockResolvedValueOnce(
+				new Response('{"code":"unknown","message":"run state not found (error ID: abc1)"}', { status: 500 }),
+			)
+			.mockResolvedValueOnce(
+				new Response('{"code":"unknown","message":"run state not found (error ID: abc2)"}', { status: 500 }),
+			)
+			.mockResolvedValueOnce(new Response("{}", { status: 200 }));
+		const { driver, fakeProc, sendRpc } = createDriverStub(fetchMock as unknown as typeof fetch);
+		driver.loadedSessions.set("sid-stale-2", { cwd: "/tmp/agy-revert-test", modelId: "", effort: "" });
+
+		const res = await driver.revertToTurn("sid-stale-2", {
+			messageId: "u-1",
+			userTurnIndex: 2,
+		});
+
+		expect(res).toEqual({ ok: true });
+		expect(fetchMock).toHaveBeenCalledTimes(3);
+		expect(sendRpc).toHaveBeenNthCalledWith(1, fakeProc, "session/resume", {
+			sessionId: "sid-stale-2",
+			cwd: "/tmp/agy-revert-test",
+			mcpServers: [],
+		});
+		expect(sendRpc).toHaveBeenNthCalledWith(2, fakeProc, "session/load", {
+			sessionId: "sid-stale-2",
+			cwd: "/tmp/agy-revert-test",
+			mcpServers: [],
+		});
+	});
+
 	it("越界后 session/load 刷新游标失败时返回失败", async () => {
 		const fetchMock = vi
 			.fn()

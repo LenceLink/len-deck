@@ -1133,9 +1133,17 @@ export class AgyAcpDriver extends BaseAgentDriver {
 
 			let res = await callRevert();
 			let errBody = res.status !== 200 ? await res.text().catch(() => "") : "";
-			// 若底层仍提示 run state not found（如记录已存在但底层状态已清理），尝试重新 resume 后重试一次
-			if (res.status !== 200 && errBody.includes("run state not found")) {
-				await ensureSessionResumed();
+			// 若底层仍提示 run state not found（如大历史会话刚 resume 后异步注册尚未就绪），短暂退避并重试
+			const retryDelaysMs = [300, 600];
+			for (
+				let attempt = 0;
+				attempt < retryDelaysMs.length && res.status !== 200 && errBody.includes("run state not found");
+				attempt++
+			) {
+				if (attempt === 0) {
+					await ensureSessionResumed();
+				}
+				await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]));
 				res = await callRevert();
 				errBody = res.status !== 200 ? await res.text().catch(() => "") : "";
 			}
@@ -1149,7 +1157,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 					await this.reloadSessionCursorSilently(proc, sessionId);
 					return { ok: true };
 				}
-				console.warn(`[agy-acp] RevertToCascadeStep returned HTTP ${res.status}: ${errBody}`);
+				console.warn(
+					`[agy-acp] RevertToCascadeStep returned HTTP ${res.status} (sid=${sessionId}, step=${revertStepIndex}, pid=${pid}, port=${port}): ${errBody}`,
+				);
 				return {
 					ok: false,
 					reason: `RevertToCascadeStep 返回 HTTP ${res.status}${errBody ? `: ${errBody.slice(0, 160)}` : ""}`,

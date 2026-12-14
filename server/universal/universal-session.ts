@@ -4138,7 +4138,7 @@ export class UniversalSession implements DispatchSession {
 				this.flushSnapshot(true);
 				return;
 			}
-			if (!this.isStreaming) return;
+			if (!this.isStreaming || this.turnConvId !== this.activeConvId) return;
 		}
 		this.abortPromise = Promise.resolve().then(async () => {
 			this.finalizeTurn(undefined, undefined, { aborted: true, stopReason: "aborted" });
@@ -5161,7 +5161,10 @@ export class UniversalSession implements DispatchSession {
 			targetConv = this.activeConv;
 		}
 
-		if (targetConv.id === this.activeConvId && (this.isStreaming || this.streamingMessage)) {
+		if (
+			targetConv.id === this.activeConvId &&
+			(this.isConvStreamingLocal(targetConv.id) || Boolean(this.findStreamingPeer?.(this.cwd, targetConv.id)))
+		) {
 			await this.abort();
 			targetConv = this.activeConv;
 		}
@@ -5335,8 +5338,11 @@ export class UniversalSession implements DispatchSession {
 			return;
 		}
 
-		// 与 rollbackSession / pi 引擎对齐：当前正在流式生成时先中止当前轮次再回滚编辑，避免拒收并导致前端乐观态假死
-		if (this.isStreaming || this.streamingMessage) {
+		// 与 rollbackSession / pi 引擎对齐：仅当目标会话自身正在流式生成时先中止当前轮次再回滚编辑，不误杀其他后台/同工作区会话
+		if (
+			this.isConvStreamingLocal(this.activeConv.id) ||
+			Boolean(this.findStreamingPeer?.(this.cwd, this.activeConv.id))
+		) {
 			await this.abort();
 		}
 
