@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { appConfirm } from "./AppDialog";
 import {
@@ -159,6 +159,9 @@ export function FilePreview({
 	const anchorRef = useRef(0);
 	const draggingRef = useRef(false);
 	const codeContainerRef = useRef<HTMLDivElement | null>(null);
+	const editTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+	const editGutterRef = useRef<HTMLDivElement | null>(null);
+	const editMeasureRef = useRef<HTMLDivElement | null>(null);
 	const initialScrollKeyRef = useRef<string>("");
 	const pendingWrapAnchorRef = useRef<{ line: number; offsetTop: number } | null>(null);
 	const addedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -428,6 +431,80 @@ export function FilePreview({
 		if (parts.length > 0 && parts[parts.length - 1] === "") parts.pop();
 		return parts.slice(0, MAX_PREVIEW_LINES);
 	}, [loaded]);
+
+	// 编辑态按实际换行拆分（保留末尾空行，与 textarea 内显示的行一一对应）
+	const editLines = useMemo(() => (editing ? draft.split("\n") : []), [editing, draft]);
+	const editLineCount = editLines.length;
+	// 行号只随行数变化，缓存节点列表避免每次按键重建整列 DOM
+	const editGutterNodes = useMemo(
+		() =>
+			Array.from({ length: editLineCount }, (_, i) => (
+				<div className="fp-edit-ln" key={i}>
+					{i + 1}
+				</div>
+			)),
+		[editLineCount],
+	);
+
+	/**
+	 * 同步编辑态行号栏高度与隐藏镜像测量层：
+	 * - 自动换行时逐行读取镜像高度写入行号，保证长行折行后每个逻辑行行号仍对齐行首；
+	 * - 关闭换行时所有行等高，只测量单行高度并写入 CSS 变量，避免逐行读写布局。
+	 */
+	const syncEditLineHeights = useCallback(() => {
+		const ta = editTextareaRef.current;
+		const gutter = editGutterRef.current;
+		const measure = editMeasureRef.current;
+		if (!ta || !gutter || !measure) return;
+		const nums = gutter.children;
+		if (nums.length === 0) return;
+		// 镜像宽度取 textarea 的 clientWidth（不含垂直滚动条），保证内容盒宽度与编辑区完全一致
+		const nextWidth = `${ta.clientWidth}px`;
+		if (measure.style.width !== nextWidth) measure.style.width = nextWidth;
+		const rows = measure.children;
+		if (!wrap) {
+			const first = rows[0];
+			const h = first instanceof HTMLElement ? first.getBoundingClientRect().height : 0;
+			const nextLh = h > 0 ? `${h}px` : "";
+			if (nextLh && gutter.style.getPropertyValue("--fp-edit-lh") !== nextLh) {
+				gutter.style.setProperty("--fp-edit-lh", nextLh);
+			}
+			for (let i = 0; i < nums.length; i++) {
+				const el = nums[i] as HTMLElement;
+				if (el.style.height) el.style.height = "";
+			}
+			return;
+		}
+		const heights: number[] = new Array(nums.length);
+		for (let i = 0; i < nums.length; i++) {
+			const row = rows[i];
+			heights[i] = row instanceof HTMLElement ? row.getBoundingClientRect().height : 0;
+		}
+		for (let i = 0; i < nums.length; i++) {
+			const el = nums[i] as HTMLElement;
+			const nextH = `${heights[i]}px`;
+			if (el.style.height !== nextH) el.style.height = nextH;
+		}
+	}, [wrap]);
+
+	// 绘制前完成行号高度测量与滚动位置同步，避免行号错位或闪烁
+	useLayoutEffect(() => {
+		if (!editing) return;
+		syncEditLineHeights();
+		const ta = editTextareaRef.current;
+		const gutter = editGutterRef.current;
+		if (ta && gutter) gutter.scrollTop = ta.scrollTop;
+	}, [editing, draft, wrap, zoom, loaded, syncEditLineHeights]);
+
+	// 编辑区宽度变化（窗口缩放、拖拽尺寸、全屏切换）会改变软换行折行结果，需要重新对齐行号
+	useEffect(() => {
+		if (!editing) return;
+		const ta = editTextareaRef.current;
+		if (!ta || typeof ResizeObserver === "undefined") return;
+		const ro = new ResizeObserver(() => syncEditLineHeights());
+		ro.observe(ta);
+		return () => ro.disconnect();
+	}, [editing, syncEditLineHeights]);
 
 	const lineCount = loaded?.lines ?? 0;
 	const truncatedLines = lineCount > MAX_PREVIEW_LINES;
@@ -1076,14 +1153,36 @@ export function FilePreview({
 
 				{!loading && editing && kind === "text" && !isBinary && loaded && (
 					<>
-						<textarea
-							className={`fp-editor ${wrap ? "" : "no-wrap"}`}
-							value={draft}
-							onChange={(e) => setDraft(e.target.value)}
-							wrap={wrap ? "soft" : "off"}
-							spellCheck={false}
-							autoFocus
-						/>
+						<div className={`fp-edit-wrap ${wrap ? "" : "no-wrap"}`}>
+							<div className="fp-edit-gutter" ref={editGutterRef} aria-hidden="true">
+								{editGutterNodes}
+							</div>
+							<textarea
+								ref={editTextareaRef}
+								className={`fp-editor ${wrap ? "" : "no-wrap"}`}
+								value={draft}
+								onChange={(e) => setDraft(e.target.value)}
+								onScroll={(e) => {
+									const gutter = editGutterRef.current;
+									if (gutter) gutter.scrollTop = e.currentTarget.scrollTop;
+								}}
+								wrap={wrap ? "soft" : "off"}
+								spellCheck={false}
+								autoFocus
+							/>
+							{/* 隐藏镜像层：与编辑区同字体/同宽度/同换行规则，用于测量软换行后每行的真实高度 */}
+							<div ref={editMeasureRef} className={`fp-edit-measure ${wrap ? "" : "no-wrap"}`} aria-hidden="true">
+								{wrap ? (
+									editLines.map((line, i) => (
+										<div className="fp-edit-measure-line" key={i}>
+											{line || "\u200b"}
+										</div>
+									))
+								) : (
+									<div className="fp-edit-measure-line">{"\u200b"}</div>
+								)}
+							</div>
+						</div>
 						{saveUnknown && (
 							<div className="fp-notice" role="alert">
 								{t("saveResultUnknown")}
