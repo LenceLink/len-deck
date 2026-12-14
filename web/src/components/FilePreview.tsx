@@ -126,6 +126,7 @@ export function FilePreview({
 	const draggingRef = useRef(false);
 	const codeContainerRef = useRef<HTMLDivElement | null>(null);
 	const initialScrollKeyRef = useRef<string>("");
+	const pendingWrapAnchorRef = useRef<{ line: number; offsetTop: number } | null>(null);
 	const addedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const [saving, setSaving] = useState(false);
 	const [saveUnknown, setSaveUnknown] = useState(false);
@@ -337,7 +338,9 @@ export function FilePreview({
 		const end = Math.min(rawEnd, lines.length);
 		anchorRef.current = start;
 		setSel({ start, end });
-		requestAnimationFrame(() => {
+		let raf1 = 0;
+		let raf2 = 0;
+		const alignToStartLine = () => {
 			const container = codeContainerRef.current;
 			const lineEl = container?.querySelector<HTMLElement>(`[data-line="${start}"]`);
 			if (!container || !lineEl) return;
@@ -345,8 +348,42 @@ export function FilePreview({
 			const containerRect = container.getBoundingClientRect();
 			const lineRect = lineEl.getBoundingClientRect();
 			container.scrollTop += lineRect.top - containerRect.top - (container.clientHeight - lineRect.height) / 2;
+		};
+		// 双 rAF 确保非换行横向滚动条与首帧布局稳定后再对齐选定行
+		raf1 = requestAnimationFrame(() => {
+			raf2 = requestAnimationFrame(alignToStartLine);
 		});
+		return () => {
+			cancelAnimationFrame(raf1);
+			cancelAnimationFrame(raf2);
+		};
 	}, [loaded, file.path, file.startLine, file.endLine, lines.length]);
+
+	// 切换换行/非换行时，保持当前选定行在视口中的相对位置不变，避免折行高度突变造成跳偏
+	useLayoutEffect(() => {
+		const anchor = pendingWrapAnchorRef.current;
+		if (!anchor) return;
+		pendingWrapAnchorRef.current = null;
+		const container = codeContainerRef.current;
+		const lineEl = container?.querySelector<HTMLElement>(`[data-line="${anchor.line}"]`);
+		if (!container || !lineEl) return;
+		const nextOffset = lineEl.getBoundingClientRect().top - container.getBoundingClientRect().top;
+		container.scrollTop += nextOffset - anchor.offsetTop;
+	}, [wrap]);
+
+	const toggleWrap = () => {
+		const container = codeContainerRef.current;
+		if (container && sel) {
+			const lineEl = container.querySelector<HTMLElement>(`[data-line="${sel.start}"]`);
+			if (lineEl) {
+				const offsetTop = lineEl.getBoundingClientRect().top - container.getBoundingClientRect().top;
+				if (offsetTop >= -lineEl.offsetHeight && offsetTop <= container.clientHeight) {
+					pendingWrapAnchorRef.current = { line: sel.start, offsetTop };
+				}
+			}
+		}
+		setWrap((w) => !w);
+	};
 
 	const selectLine = (line: number, extend: boolean) => {
 		if (extend) {
@@ -596,7 +633,7 @@ export function FilePreview({
 					type="button"
 					className={`fp-attach wrap ${wrap ? "on" : ""}`}
 					data-tip={wrap ? t("disableWrap") : t("enableWrap")}
-					onClick={() => setWrap((w) => !w)}
+					onClick={toggleWrap}
 				>
 					<FiCornerDownLeft />
 				</button>
