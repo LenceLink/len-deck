@@ -1,0 +1,58 @@
+/* 文件预览编辑态：透明 textarea 叠加高亮渲染层，字体/行高/换行/内边距必须与编辑区严格一致 */
+.fp-edit-area {
+	position: relative;
+	display: flex;
+	flex: 1;
+	min-width: 0;
+	min-height: 0;
+	width: 100%;
+	overflow: hidden;
+	background: rgba(0, 0, 0, 0.22);
+}
+
+.fp-edit-wrap .fp-editor,
+.fp-edit-highlight-inner {
+	padding: 12px 14px;
+	font-family: var(--mono);
+	font-size: calc(12px * var(--fp-zoom, 1));
+	line-height: 1.6;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+
+.fp-edit-wrap .fp-editor {
+	position: relative;
+	background: transparent;
+	color: transparent;
+	-webkit-text-fill-color: transparent;
+	caret-color: var(--text);
+}
+
+.fp-edit-wrap .fp-editor::selection {
+	background: color-mix(in srgb, var(--accent) 35%, transparent);
+	color: transparent;
+	-webkit-text-fill-color: transparent;
+}
+
+.fp-edit-wrap .fp-editor.no-wrap,
+.fp-edit-highlight.no-wrap .fp-edit-highlight-inner {
+	white-space: pre;
+	overflow-wrap: normal;
+}
+
+.fp-edit-highlight {
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: 100%;
+	height: 100%;
+	overflow: hidden;
+	pointer-events: none;
+	user-select: none;
+	-webkit-user-select: none;
+	color: var(--text);
+}
+
+.fp-edit-highlight-inner {
+	width: 100%;
+}

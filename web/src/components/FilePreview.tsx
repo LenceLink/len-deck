@@ -57,6 +57,7 @@ import {
 	inferHighlightLanguage,
 	loadHighlighter,
 } from "../code-highlight";
+import "../styles/file-preview.css";
 
 const MAX_PREVIEW_LINES = 10000;
 const LS_PREVIEW_TOC = "pi-web-ui:preview-toc";
@@ -162,6 +163,10 @@ export function FilePreview({
 	const editTextareaRef = useRef<HTMLTextAreaElement | null>(null);
 	const editGutterRef = useRef<HTMLDivElement | null>(null);
 	const editMeasureRef = useRef<HTMLDivElement | null>(null);
+	const editHighlightRef = useRef<HTMLDivElement | null>(null);
+	const editHighlightInnerRef = useRef<HTMLDivElement | null>(null);
+	/** 进入编辑态后待定位的起始行（来自预览态当前浏览位置） */
+	const pendingEditLineRef = useRef<number | null>(null);
 	const initialScrollKeyRef = useRef<string>("");
 	const pendingWrapAnchorRef = useRef<{ line: number; offsetTop: number } | null>(null);
 	const addedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -188,6 +193,7 @@ export function FilePreview({
 		setHtmlPreview(!hasLineJump);
 		setWrap(shouldDefaultWrap(file.name || file.path));
 		initialScrollKeyRef.current = "";
+		pendingEditLineRef.current = null;
 		editViewRef.current = false;
 		savingRef.current = false;
 		setSaving(false);
@@ -435,6 +441,9 @@ export function FilePreview({
 	// 编辑态按实际换行拆分（保留末尾空行，与 textarea 内显示的行一一对应）
 	const editLines = useMemo(() => (editing ? draft.split("\n") : []), [editing, draft]);
 	const editLineCount = editLines.length;
+	// 预览高亮会丢弃末尾换行产生的空行，编辑态高亮按同一规则对齐行数，末尾空行渲染时补空
+	const editHighlightLineCount =
+		editLines.length > 1 && editLines[editLines.length - 1] === "" ? editLines.length - 1 : editLines.length;
 	// 行号只随行数变化，缓存节点列表避免每次按键重建整列 DOM
 	const editGutterNodes = useMemo(
 		() =>
@@ -458,9 +467,11 @@ export function FilePreview({
 		if (!ta || !gutter || !measure) return;
 		const nums = gutter.children;
 		if (nums.length === 0) return;
-		// 镜像宽度取 textarea 的 clientWidth（不含垂直滚动条），保证内容盒宽度与编辑区完全一致
+		// 镜像与高亮层宽度取 textarea 的 clientWidth（不含垂直滚动条），保证内容盒宽度与编辑区完全一致
 		const nextWidth = `${ta.clientWidth}px`;
 		if (measure.style.width !== nextWidth) measure.style.width = nextWidth;
+		const highlight = editHighlightRef.current;
+		if (highlight && highlight.style.width !== nextWidth) highlight.style.width = nextWidth;
 		const rows = measure.children;
 		if (!wrap) {
 			const first = rows[0];
@@ -487,24 +498,58 @@ export function FilePreview({
 		}
 	}, [wrap]);
 
+	/** 同步编辑区滚动：行号栏跟随纵向滚动，高亮层通过位移与 textarea 内容对齐 */
+	const syncEditScroll = useCallback(() => {
+		const ta = editTextareaRef.current;
+		if (!ta) return;
+		const gutter = editGutterRef.current;
+		if (gutter) gutter.scrollTop = ta.scrollTop;
+		const highlightInner = editHighlightInnerRef.current;
+		if (highlightInner) {
+			highlightInner.style.transform = `translate3d(${-ta.scrollLeft}px, ${-ta.scrollTop}px, 0)`;
+		}
+	}, []);
+
 	// 绘制前完成行号高度测量与滚动位置同步，避免行号错位或闪烁
 	useLayoutEffect(() => {
 		if (!editing) return;
 		syncEditLineHeights();
 		const ta = editTextareaRef.current;
 		const gutter = editGutterRef.current;
-		if (ta && gutter) gutter.scrollTop = ta.scrollTop;
-	}, [editing, draft, wrap, zoom, loaded, syncEditLineHeights]);
+		if (!ta || !gutter) return;
+		// 进入编辑态时按预览当前浏览行定位光标与滚动条（仅执行一次）
+		const targetLine = pendingEditLineRef.current;
+		if (targetLine !== null) {
+			pendingEditLineRef.current = null;
+			const line = Math.min(Math.max(1, targetLine), editLineCount);
+			const lineEl = gutter.children[line - 1] as HTMLElement | undefined;
+			if (lineEl) {
+				let offset = 0;
+				for (let i = 0; i < line - 1 && i < editLines.length; i++) {
+					offset += editLines[i].length + 1;
+				}
+				ta.focus({ preventScroll: true });
+				ta.setSelectionRange(offset, offset);
+				ta.scrollLeft = 0;
+				// 与预览定位保持一致：目标行顶部留 2 行上下文
+				ta.scrollTop = Math.max(0, lineEl.offsetTop - lineEl.offsetHeight * 2);
+			}
+		}
+		syncEditScroll();
+	}, [editing, draft, wrap, zoom, loaded, syncEditLineHeights, syncEditScroll, editLineCount, editLines]);
 
 	// 编辑区宽度变化（窗口缩放、拖拽尺寸、全屏切换）会改变软换行折行结果，需要重新对齐行号
 	useEffect(() => {
 		if (!editing) return;
 		const ta = editTextareaRef.current;
 		if (!ta || typeof ResizeObserver === "undefined") return;
-		const ro = new ResizeObserver(() => syncEditLineHeights());
+		const ro = new ResizeObserver(() => {
+			syncEditLineHeights();
+			syncEditScroll();
+		});
 		ro.observe(ta);
 		return () => ro.disconnect();
-	}, [editing, syncEditLineHeights]);
+	}, [editing, syncEditLineHeights, syncEditScroll]);
 
 	const lineCount = loaded?.lines ?? 0;
 	const truncatedLines = lineCount > MAX_PREVIEW_LINES;
@@ -530,6 +575,14 @@ export function FilePreview({
 		if (!hljs) return null;
 		return highlightTextToLines(hljs, loaded.text, file.name, lines.length);
 	}, [loaded, lines.length, highlighterReady, file.name]);
+
+	// 编辑态实时高亮：未加载高亮引擎或不支持的语言由渲染层回退纯文本
+	const highlightedEditLines = useMemo(() => {
+		if (!editing || !loaded || loaded.binary || !highlighterReady || editLines.length === 0) return null;
+		const hljs = getCachedHighlighter();
+		if (!hljs) return null;
+		return highlightTextToLines(hljs, draft, file.name, editHighlightLineCount);
+	}, [editing, loaded, highlighterReady, draft, file.name, editLines.length, editHighlightLineCount]);
 
 	// 当外部携带 startLine / endLine 打开预览时，自动高亮并滚动到对应读取位置
 	useEffect(() => {
@@ -632,7 +685,38 @@ export function FilePreview({
 	const canEdit =
 		loaded !== null && loaded.kind === "text" && !loaded.binary && !loaded.truncated && !isOfficeFile(file.name);
 
+	/** 计算点击编辑时应定位的起始行：优先视口内选中的起始行，否则取视口顶部第一行可见行 */
+	const resolveCurrentBrowseLine = (): number => {
+		const container = codeContainerRef.current;
+		if (!container) return 1;
+		const lineEls = container.querySelectorAll<HTMLElement>(".fp-line");
+		if (lineEls.length === 0) return 1;
+		const containerRect = container.getBoundingClientRect();
+		if (sel) {
+			const idx = Math.min(Math.max(1, sel.start), lineEls.length) - 1;
+			const selRect = lineEls[idx].getBoundingClientRect();
+			if (selRect.bottom > containerRect.top && selRect.top < containerRect.bottom) {
+				return idx + 1;
+			}
+		}
+		// 行按文档顺序垂直单调递增，二分查找视口顶部第一行可见行
+		let lo = 0;
+		let hi = lineEls.length - 1;
+		let ans = 0;
+		while (lo <= hi) {
+			const mid = (lo + hi) >> 1;
+			if (lineEls[mid].getBoundingClientRect().bottom > containerRect.top) {
+				ans = mid;
+				hi = mid - 1;
+			} else {
+				lo = mid + 1;
+			}
+		}
+		return ans + 1;
+	};
+
 	const cancelEditing = () => {
+		pendingEditLineRef.current = null;
 		savingRef.current = false;
 		if (saveTimer.current) clearTimeout(saveTimer.current);
 		setSaving(false);
@@ -654,6 +738,7 @@ export function FilePreview({
 			return;
 		}
 		if (!canEdit || !loaded) return;
+		pendingEditLineRef.current = resolveCurrentBrowseLine();
 		editViewRef.current = (isMarkdownFile(file.name) && markdownPreview) || (isHtmlFile(file.name) && htmlPreview);
 		if (isMarkdownFile(file.name)) setMarkdownPreview(false);
 		if (isHtmlFile(file.name)) setHtmlPreview(false);
@@ -1157,30 +1242,43 @@ export function FilePreview({
 							<div className="fp-edit-gutter" ref={editGutterRef} aria-hidden="true">
 								{editGutterNodes}
 							</div>
-							<textarea
-								ref={editTextareaRef}
-								className={`fp-editor ${wrap ? "" : "no-wrap"}`}
-								value={draft}
-								onChange={(e) => setDraft(e.target.value)}
-								onScroll={(e) => {
-									const gutter = editGutterRef.current;
-									if (gutter) gutter.scrollTop = e.currentTarget.scrollTop;
-								}}
-								wrap={wrap ? "soft" : "off"}
-								spellCheck={false}
-								autoFocus
-							/>
-							{/* 隐藏镜像层：与编辑区同字体/同宽度/同换行规则，用于测量软换行后每行的真实高度 */}
-							<div ref={editMeasureRef} className={`fp-edit-measure ${wrap ? "" : "no-wrap"}`} aria-hidden="true">
-								{wrap ? (
-									editLines.map((line, i) => (
-										<div className="fp-edit-measure-line" key={i}>
-											{line || "\u200b"}
-										</div>
-									))
-								) : (
-									<div className="fp-edit-measure-line">{"\u200b"}</div>
-								)}
+							<div className="fp-edit-area">
+								{/* 高亮渲染层：位于透明 textarea 下方，随编辑区滚动同步位移 */}
+								<div ref={editHighlightRef} className={`fp-edit-highlight ${wrap ? "" : "no-wrap"}`} aria-hidden="true">
+									<div ref={editHighlightInnerRef} className="fp-edit-highlight-inner">
+										{editLines.map((line, i) => (
+											<div className="fp-edit-hl-line" key={i}>
+												{highlightedEditLines
+													? highlightedEditLines[i]?.length
+														? highlightedEditLines[i]
+														: "\u200b"
+													: line || "\u200b"}
+											</div>
+										))}
+									</div>
+								</div>
+								<textarea
+									ref={editTextareaRef}
+									className={`fp-editor ${wrap ? "" : "no-wrap"}`}
+									value={draft}
+									onChange={(e) => setDraft(e.target.value)}
+									onScroll={syncEditScroll}
+									wrap={wrap ? "soft" : "off"}
+									spellCheck={false}
+									autoFocus
+								/>
+								{/* 隐藏镜像层：与编辑区同字体/同宽度/同换行规则，用于测量软换行后每行的真实高度 */}
+								<div ref={editMeasureRef} className={`fp-edit-measure ${wrap ? "" : "no-wrap"}`} aria-hidden="true">
+									{wrap ? (
+										editLines.map((line, i) => (
+											<div className="fp-edit-measure-line" key={i}>
+												{line || "\u200b"}
+											</div>
+										))
+									) : (
+										<div className="fp-edit-measure-line">{"\u200b"}</div>
+									)}
+								</div>
 							</div>
 						</div>
 						{saveUnknown && (
