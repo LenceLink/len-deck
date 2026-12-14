@@ -322,6 +322,11 @@
 	line-height: 1.5;
 	background: var(--bg);
 }
+.turn-review-diff-inner {
+	/* 让各行高亮背景按最长行铺满横向滚动宽度 */
+	width: max-content;
+	min-width: 100%;
+}
 .turn-review-diff-raw {
 	padding: 10px;
 	color: var(--text-muted);

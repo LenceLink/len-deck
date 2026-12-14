@@ -281,33 +281,35 @@ export function ToolDiffDrawer() {
 							{hunks.length === 0 ? (
 								<div className="turn-review-diff-raw">{t("toolDiffNoTextDiff")}</div>
 							) : (
-								hunks.map((hunk, hi) => {
-									const highlighted = hljs ? highlightDiffHunkLines(hljs, filePath, hunk.lines) : null;
-									return (
-										<div key={hi} className="turn-review-hunk">
-											{hunk.lines.map((ln, li) => (
-												<div key={li} className={`turn-review-line line-${ln.type}`}>
-													<span className="turn-review-ln">{ln.oldNum ?? ""}</span>
-													<span className="turn-review-ln">{ln.newNum ?? ""}</span>
-													<span className="turn-review-sign">
-														{ln.type === "add" ? "+" : ln.type === "del" ? "-" : " "}
-													</span>
-													<code className={highlighted ? "turn-review-code hljs" : "turn-review-code"}>
-														{renderHighlightedDiffLine(
-															highlighted?.[li],
-															ln.text,
-															ln.tokens?.map((part) => ({
-																text: part.text,
-																changed: part.type !== "same",
-																markClassName: `turn-review-word-${part.type}`,
-															})),
-														)}
-													</code>
-												</div>
-											))}
-										</div>
-									);
-								})
+								<div className="turn-review-diff-inner">
+									{hunks.map((hunk, hi) => {
+										const highlighted = hljs ? highlightDiffHunkLines(hljs, filePath, hunk.lines) : null;
+										return (
+											<div key={hi} className="turn-review-hunk">
+												{hunk.lines.map((ln, li) => (
+													<div key={li} className={`turn-review-line line-${ln.type}`}>
+														<span className="turn-review-ln">{ln.oldNum ?? ""}</span>
+														<span className="turn-review-ln">{ln.newNum ?? ""}</span>
+														<span className="turn-review-sign">
+															{ln.type === "add" ? "+" : ln.type === "del" ? "-" : " "}
+														</span>
+														<code className={highlighted ? "turn-review-code hljs" : "turn-review-code"}>
+															{renderHighlightedDiffLine(
+																highlighted?.[li],
+																ln.text,
+																ln.tokens?.map((part) => ({
+																	text: part.text,
+																	changed: part.type !== "same",
+																	markClassName: `turn-review-word-${part.type}`,
+																})),
+															)}
+														</code>
+													</div>
+												))}
+											</div>
+										);
+									})}
+								</div>
 							)}
 						</div>
 					</div>

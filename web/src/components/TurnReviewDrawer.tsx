@@ -396,7 +396,7 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 											{hunks.length === 0 ? (
 												<div className="turn-review-diff-raw">{file.patch || t("toolDiffNoTextDiff")}</div>
 											) : (
-												<>
+												<div className="turn-review-diff-inner">
 													{hunks.map((hunk, hi) => {
 														const gapCount = typeof hunk.gapBefore === "number" ? hunk.gapBefore : 0;
 														const highlighted = hljs ? highlightDiffHunkLines(hljs, file.path, hunk.lines) : null;
@@ -455,7 +455,7 @@ export function TurnReviewDrawer({ turnDiffs, isStreaming }: { turnDiffs?: UiTur
 																</div>
 															);
 														})()}
-												</>
+												</div>
 											)}
 											{file.truncated && <div className="turn-review-truncated">{t("turnReviewDiffTruncated")}</div>}
 										</div>
