@@ -60,6 +60,7 @@ describe("isOpenablePathText", () => {
 		expect(isOpenablePathText("/root/lbrain/doc/pi-vs-claude-hy4flash/sandboxes/pi-t1-bugfix/")).toBe(true);
 		expect(isOpenablePathText("/Users/foo/My Docs/a.md")).toBe(true);
 		expect(isOpenablePathText("./My Docs/a.md")).toBe(true);
+		expect(isOpenablePathText("C:\\Program Files\\My App\\a.md")).toBe(true);
 		expect(isOpenablePathText("web/src/components/Markdown.tsx")).toBe(true);
 		expect(isOpenablePathText("foo/bar/")).toBe(true);
 	});
@@ -70,6 +71,12 @@ describe("isOpenablePathText", () => {
 		expect(isOpenablePathText("tail -f /var/log/syslog")).toBe(false);
 		expect(isOpenablePathText("node scripts/build.mjs")).toBe(false);
 		expect(isOpenablePathText("/bin/sh -c echo")).toBe(false);
+		expect(
+			isOpenablePathText("/root/.local/share/ast-grep-mcp/bin/python /root/lbrain/cus-tools/ast-grep-mcp/server.py"),
+		).toBe(false);
+		expect(isOpenablePathText("/usr/bin/python ./server.py")).toBe(false);
+		expect(isOpenablePathText("/usr/bin/python ../server.py")).toBe(false);
+		expect(isOpenablePathText("C:/Program Files/python C:/tools/server.py")).toBe(false);
 	});
 });
 
@@ -132,6 +139,21 @@ describe("误触发防护（review 派生用例）", () => {
 
 	it("文件提及后紧跟全角括号仍可链接", () => {
 		expect(linkifyFileMentions("见 @a.md（说明）")).toBe("见 [@a.md](pi-file://a.md)（说明）");
+	});
+
+	it("空格分隔的两个路径不合并成单个链接", () => {
+		expect(linkifyFileMentions("/root/a.py /root/b.py")).toBe(
+			"[/root/a.py](pi-path://%2Froot%2Fa.py) [/root/b.py](pi-path://%2Froot%2Fb.py)",
+		);
+		expect(linkifyFileMentions("/root/bin ../b.md")).toBe(
+			"[/root/bin](pi-path://%2Froot%2Fbin) [../b.md](pi-path://..%2Fb.md)",
+		);
+		expect(linkifyFileMentions("/root/bin C:/b.md")).toBe(
+			"[/root/bin](pi-path://%2Froot%2Fbin) [C:/b.md](pi-path://C%3A%2Fb.md)",
+		);
+		expect(linkifyFileMentions("/Users/foo/My Docs/a.md")).toBe(
+			"[/Users/foo/My Docs/a.md](pi-path://%2FUsers%2Ffoo%2FMy%20Docs%2Fa.md)",
+		);
 	});
 
 	it("URL、分数与注释不被误判", () => {

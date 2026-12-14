@@ -34,6 +34,9 @@ export function isOpenablePathText(raw: string): boolean {
 	if (!trimmed || trimmed !== raw) return false;
 	// 排除包含命令行参数标志的片段（如 `ls -l /root/...` 或 `/bin/sh -c`）
 	if (/\s-[A-Za-z-]/.test(trimmed)) return false;
+	// 排除空格后紧跟另一个显式路径前缀的多路径/命令片段（如 `/usr/bin/python /path/server.py`），
+	// 避免两个路径被当成一个可打开路径；仍允许 `/Users/foo/My Docs/a.md` 这类含空格的单一路径
+	if (/\s(?:[A-Za-z]:[\\/]|~\/|\.{1,2}\/|\/)/.test(trimmed)) return false;
 	// 明确前缀：~/、/、./、../、Windows 盘符
 	if (
 		trimmed.startsWith("~/") ||
@@ -425,13 +428,15 @@ export function linkifyFileMentions(text: string): string {
 	absorbLinkTrailingLineAnchors(segments);
 	const fileRegex =
 		/(^|[\s(（“"'[])@((?:[\w.-]+\/)*[\w.-]+\.(?:[a-zA-Z0-9]{1,10}))(?=[()（）\s\],.;:!?，。！？；：、’”"']|$)/g;
+	// 空格后紧跟另一个显式路径前缀（绝对路径、家目录、相对路径或 Windows 盘符）时视为多路径边界
+	const spaceBoundaryGuard = `(?!(?:[A-Za-z]:[\\\\/]|~/|\\.{1,2}/|/)|[\\u4e00-\\u9fff])`;
 	// 匹配裸文本路径：支持隐藏目录（如 .lbrain）、Windows 盘符、行号后缀，以及含空格且带扩展名的文件/目录路径
 	// （不跨越独立路径、中文连接词或已结束的 .ext 边界）
 	const pathRegex = new RegExp(
 		`(^|[\\s(（“"'\\[：:])((?:[A-Za-z]:[\\\\/]|~/|\\.{1,2}/|/)(?:` +
 			`(?:${PATH_CHARS}+(?<!\\.[a-zA-Z0-9]{1,10}))` +
-			`(?: (?![~.]?/|[\\u4e00-\\u9fff])(?:${PATH_CHARS}+(?<!\\.[a-zA-Z0-9]{1,10})))* ` +
-			`(?![~.]?/|[\\u4e00-\\u9fff])${PATH_CHARS}+\\.[a-zA-Z0-9]{1,10}(?::\\d+(?:-\\d+)?)?|${PATH_CHARS}+))`,
+			`(?: ${spaceBoundaryGuard}(?:${PATH_CHARS}+(?<!\\.[a-zA-Z0-9]{1,10})))* ` +
+			`${spaceBoundaryGuard}${PATH_CHARS}+\\.[a-zA-Z0-9]{1,10}(?::\\d+(?:-\\d+)?)?|${PATH_CHARS}+))`,
 		"g",
 	);
 

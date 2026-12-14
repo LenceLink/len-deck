@@ -79,6 +79,25 @@ describe("Markdown 路径点击保留行号", () => {
 		expect(send).toHaveBeenCalledWith({ type: "open_path", path: "/root/a/b.py#L99" });
 	});
 
+	it("行内代码包含空格分隔的两个路径时不合并为单个路径链接", () => {
+		const el = mount(
+			"**ast-grep MCP 服务**：`/root/.local/share/ast-grep-mcp/bin/python /root/lbrain/cus-tools/ast-grep-mcp/server.py`",
+		);
+		expect(el.querySelector("a.path-pill-code")).toBeNull();
+		expect(el.querySelector("code")?.textContent).toBe(
+			"/root/.local/share/ast-grep-mcp/bin/python /root/lbrain/cus-tools/ast-grep-mcp/server.py",
+		);
+	});
+
+	it("裸文本中空格分隔的两个路径各自生成独立链接", () => {
+		const el = mount("/root/.local/share/ast-grep-mcp/bin/python /root/lbrain/cus-tools/ast-grep-mcp/server.py");
+		const links = Array.from(el.querySelectorAll("a.path-pill"));
+		expect(links.map((a) => a.textContent)).toEqual([
+			"/root/.local/share/ast-grep-mcp/bin/python",
+			"/root/lbrain/cus-tools/ast-grep-mcp/server.py",
+		]);
+	});
+
 	it("pi-file 链接把行号直接交给预览弹窗", () => {
 		const open = vi.fn();
 		registerFilePreviewHost({ open });
