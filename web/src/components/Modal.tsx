@@ -155,7 +155,18 @@ export function Modal({
 							className={`modal-resize-handle modal-resize-${dir}`}
 							aria-hidden
 							onPointerDown={(e) => startResize(dir, e)}
-						/>
+						>
+							{dir === "se" ? (
+								<svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+									<path
+										d="M10.5 4.5L4.5 10.5M10.5 8L8 10.5"
+										stroke="currentColor"
+										strokeWidth="1.5"
+										strokeLinecap="round"
+									/>
+								</svg>
+							) : null}
+						</div>
 					))}
 				{allowFullscreen && (
 					<button
