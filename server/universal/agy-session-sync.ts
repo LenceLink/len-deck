@@ -1618,6 +1618,30 @@ function extractBgTaskId(text: string): string {
 }
 
 /**
+ * 判断 agy 后台任务起始输出/JSONL 行是否属于一次性定时器（`Task Description: Timer:`）。
+ * 周期性 Cron 任务不带 `Timer:` 前缀，以此避免 Cron 每次唤醒时被误判为已结束。
+ */
+export function isAgyOneShotTimerText(text: string): boolean {
+	if (typeof text !== "string" || !text) return false;
+	return /(?:^|\\n|\r?\n)Task Description:\s*Timer:/i.test(text);
+}
+
+/**
+ * 从 agy `SYSTEM_MESSAGE`（或对应 JSONL 行）中提取 `sender=<sid>/task-xxx` 列表。
+ * 仅对已确认为一次性定时器的任务生效。
+ */
+export function extractAgyWakeupSenderIds(lineOrText: string): string[] {
+	if (typeof lineOrText !== "string" || !lineOrText.includes("sender=")) return [];
+	const ids: string[] = [];
+	const re = /sender=([^\s"\\]+\/task-[^\s"\\]+)\s+priority=/g;
+	let m: RegExpExecArray | null;
+	while ((m = re.exec(lineOrText)) !== null) {
+		if (m[1]) ids.push(m[1]);
+	}
+	return ids;
+}
+
+/**
  * 从已加载的 transcript 步骤中提取所有已完成的后台任务输出映射
  */
 function collectBackgroundResultsFromSteps(steps: AgyTranscriptStep[]): Map<string, string> {

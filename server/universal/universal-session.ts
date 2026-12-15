@@ -110,6 +110,7 @@ import {
 	buildAgyStatsFromMessages,
 	collectAgyBackgroundTaskResults,
 	collectAgyWakeupMessages,
+	extractAgyWakeupSenderIds,
 	findAgyTurnWatermark,
 	findAgyConversationWorkspaces,
 	findAgyTurnLiveUsage,
@@ -117,6 +118,7 @@ import {
 	getAgyTranscriptFingerprint,
 	getAgyTranscriptPath,
 	isAgyConversationWorking,
+	isAgyOneShotTimerText,
 	prefetchBiliCacheSamples,
 	rebuildAgyConversationFromTranscript,
 } from "./agy-session-sync.js";
@@ -559,6 +561,7 @@ export class UniversalSession implements DispatchSession {
 	private convPlanClearTimers = new Map<string, NodeJS.Timeout>();
 	/** 追踪 agy 运行中的后台任务，通过 BgServerTracker 暴露给现有 BgTasksModal */
 	private agyBgTasks = new Map<string, BgServer>();
+	private agyOneShotTimers = new Set<string>();
 	/** 临时记录进行中 toolCall 的元数据，供 onToolEnd 识别 agy / Claude 后台任务 */
 	private toolCallMeta = new Map<
 		string,
@@ -2077,9 +2080,9 @@ export class UniversalSession implements DispatchSession {
 						description: typeof args.description === "string" ? args.description : undefined,
 						taskStopId: typeof args.task_id === "string" ? args.task_id : undefined,
 					});
-					// agy 的 run_command 超时转后台后 ACP 可能不推文本，启动轻量轮询同步 transcript.jsonl 的后台任务状态（启动与结束均及时推送）
+					// agy 的 run_command 超时转后台或 schedule 定时器启动后 ACP 可能不推文本，启动轻量轮询同步 transcript.jsonl 的后台任务状态（启动与结束均及时推送）
 					if (
-						toolName === "run_command" &&
+						(toolName === "run_command" || toolName === "schedule") &&
 						(turnDriver.id === "agy" || turnDriver.id === "agy-acp" || turnDriver.id === "agy-quick")
 					) {
 						// 每个会话只保留一个后台任务轮询：以前每次 run_command 各起一个 2.5s 定时器，
@@ -2192,6 +2195,9 @@ export class UniversalSession implements DispatchSession {
 						turn.awaitingInvocationAnchor = true;
 						const taskId = bgUpdateMatch[1].replace(/[.,;]+$/, "");
 						if (!conv.driverSessionId || taskId.startsWith(`${conv.driverSessionId}/task-`)) {
+							if (isAgyOneShotTimerText(safeText)) {
+								this.agyOneShotTimers.add(taskId);
+							}
 							const meta = this.toolCallMeta.get(callId);
 							const logMatch = /Task logs are available at:\s*(?:file:\/\/)?([^\s\r\n"']+?\.log)/i.exec(safeText);
 							const existing = this.agyBgTasks.get(taskId);
@@ -2252,6 +2258,9 @@ export class UniversalSession implements DispatchSession {
 						if (bgMatch?.[1]) {
 							const taskId = bgMatch[1].replace(/[.,;]+$/, "");
 							if (!conv.driverSessionId || taskId.startsWith(`${conv.driverSessionId}/task-`)) {
+								if (isAgyOneShotTimerText(text)) {
+									this.agyOneShotTimers.add(taskId);
+								}
 								const logMatch = /Task logs are available at:\s*(?:file:\/\/)?([^\s\r\n"']+?\.log)/i.exec(text);
 								this.agyBgTasks.set(taskId, {
 									taskId,
@@ -2268,7 +2277,22 @@ export class UniversalSession implements DispatchSession {
 								this.bg.push();
 							}
 						} else if (meta.name === "manage_task" && meta.action === "kill" && meta.taskId) {
-							if (this.agyBgTasks.delete(meta.taskId)) {
+							let deleted = this.agyBgTasks.delete(meta.taskId);
+							if (deleted) this.agyOneShotTimers.delete(meta.taskId);
+							if (!deleted && !meta.taskId.includes("/")) {
+								const suffix = `/${meta.taskId}`;
+								for (const existingTid of [...this.agyBgTasks.keys()]) {
+									if (
+										existingTid.endsWith(suffix) &&
+										(!conv.driverSessionId || existingTid.startsWith(`${conv.driverSessionId}/`))
+									) {
+										this.agyBgTasks.delete(existingTid);
+										this.agyOneShotTimers.delete(existingTid);
+										deleted = true;
+									}
+								}
+							}
+							if (deleted) {
 								this.bg.push();
 							}
 						} else if (meta.name === "Bash" || meta.name === "bash") {
@@ -6356,8 +6380,13 @@ export class UniversalSession implements DispatchSession {
 			}
 			let isDone = false;
 			if (tail) {
+				let isOneShotTimer = this.agyOneShotTimers.has(tid);
 				for (const line of tail.split("\n")) {
 					if (!line || line.includes('"type":"PLANNER_RESPONSE"') || line.includes('"type":"USER_INPUT"')) continue;
+					if (line.includes(tid) && isAgyOneShotTimerText(line)) {
+						isOneShotTimer = true;
+						this.agyOneShotTimers.add(tid);
+					}
 					if (line.includes("stopped due to server restart")) {
 						const cm = /"created_at"\s*:\s*"([^"]+)"/.exec(line);
 						const restartAt = cm?.[1] ? Date.parse(cm[1]) || 0 : 0;
@@ -6365,6 +6394,10 @@ export class UniversalSession implements DispatchSession {
 							isDone = true;
 							break;
 						}
+					}
+					if (isOneShotTimer && line.includes("sender=") && extractAgyWakeupSenderIds(line).includes(tid)) {
+						isDone = true;
+						break;
 					}
 					doneRe.lastIndex = 0;
 					let fm: RegExpExecArray | null;
@@ -6393,6 +6426,7 @@ export class UniversalSession implements DispatchSession {
 			}
 			if (isDone) {
 				this.agyBgTasks.delete(tid);
+				this.agyOneShotTimers.delete(tid);
 				merged.delete(tid);
 			}
 		}
@@ -6418,6 +6452,7 @@ export class UniversalSession implements DispatchSession {
 				const tail = readTranscriptTailCached(transcriptPath, 1024 * 1024);
 				const started = new Map<string, BgServer>();
 				const finished = new Set<string>();
+				const oneShotTimers = new Set<string>(this.agyOneShotTimers);
 				let lastRunCmd: { command?: string; summary?: string } | null = null;
 				for (const line of tail.split("\n")) {
 					if (!line) continue;
@@ -6450,10 +6485,21 @@ export class UniversalSession implements DispatchSession {
 						const fid = fm[1] || fm[2];
 						if (fid && fid.startsWith(`${targetSid}/task-`)) finished.add(fid);
 					}
+					if (line.includes("sender=")) {
+						for (const senderTid of extractAgyWakeupSenderIds(line)) {
+							if (senderTid.startsWith(`${targetSid}/task-`) && oneShotTimers.has(senderTid)) {
+								finished.add(senderTid);
+							}
+						}
+					}
 					if (line.includes("Tool is running as a background task with task id:")) {
 						const sm = /Tool is running as a background task with task id:\s*([^\s\\r\\n"]+)/i.exec(line);
 						const tid = sm?.[1]?.replace(/[.,;\\]+$/, "");
 						if (tid && tid.startsWith(`${targetSid}/task-`)) {
+							if (isAgyOneShotTimerText(line)) {
+								oneShotTimers.add(tid);
+								this.agyOneShotTimers.add(tid);
+							}
 							const descM = /Task Description:\s*([^\\r\\n"]+)/i.exec(line);
 							const logM = /Task logs are available at:\s*(?:file:\/\/)?([^\s\\r\\n"]+)/i.exec(line);
 							const createdM = /"created_at"\s*:\s*"([^"]+)"/.exec(line);
@@ -6477,6 +6523,7 @@ export class UniversalSession implements DispatchSession {
 					started.delete(fid);
 					merged.delete(fid);
 					this.agyBgTasks.delete(fid);
+					this.agyOneShotTimers.delete(fid);
 				}
 				for (const [tid, item] of started) {
 					// 非流式运行中的历史会话：若任务日志不存在或超过 10 分钟无更新，视为已结束，同步清理内存态与返回列表
@@ -6487,11 +6534,13 @@ export class UniversalSession implements DispatchSession {
 							if (now - mtime > AGY_BG_STALE_MS) {
 								merged.delete(tid);
 								this.agyBgTasks.delete(tid);
+								this.agyOneShotTimers.delete(tid);
 								continue;
 							}
 						} catch {
 							merged.delete(tid);
 							this.agyBgTasks.delete(tid);
+							this.agyOneShotTimers.delete(tid);
 							continue;
 						}
 					}
