@@ -208,4 +208,26 @@ describe("ClientStateStore 最近项目删除全局持久化", () => {
 		expect(store.get("__settings__").projects.map((p) => p.path)).not.toContain(target);
 		expect(store.getRemovedProjects("clientA")).toContain(target);
 	});
+
+	it("removeProject 同步清理所有客户端指向该项目的 lastCwd 与 engineSessions 书签", () => {
+		const target = join(dir, "removed-proj");
+		const kept = join(dir, "kept-proj");
+		mkdirSync(target);
+		mkdirSync(kept);
+
+		store.remember("clientA", target);
+		store.saveEngineSession("clientA", "pi", { cwd: target, sessionRef: "sess-a" });
+		store.saveEngineSession("clientA", "codex", { cwd: kept, sessionRef: "sess-kept" });
+		store.remember("clientB", target);
+		store.saveEngineSession("clientB", "agy", { cwd: target, sessionRef: "sess-b" });
+
+		store.removeProject("clientA", target);
+
+		expect(store.get("clientA").lastCwd).toBeUndefined();
+		expect(store.get("clientB").lastCwd).toBeUndefined();
+		expect(store.getEngineSession("clientA", "pi")).toBeUndefined();
+		expect(store.getEngineSession("clientA", "codex")).toMatchObject({ cwd: kept, sessionRef: "sess-kept" });
+		expect(store.getEngineSession("clientB", "agy")).toBeUndefined();
+		expect(store.getRemovedProjects("clientA")).toContain(target);
+	});
 });

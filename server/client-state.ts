@@ -1314,6 +1314,20 @@ export class ClientStateStore {
 			if (cState.projects) {
 				cState.projects = cState.projects.filter((p) => normalizePathKey(p.path) !== targetKey);
 			}
+			// 同步清理所有客户端指向已移除项目的 lastCwd 与引擎书签，防止刷新重连时按书签自动恢复目录并清除墓碑
+			if (cState.lastCwd && normalizePathKey(cState.lastCwd) === targetKey) {
+				delete cState.lastCwd;
+			}
+			if (cState.engineSessions) {
+				for (const [eng, bookmark] of Object.entries(cState.engineSessions)) {
+					if (bookmark?.cwd && normalizePathKey(bookmark.cwd) === targetKey) {
+						delete cState.engineSessions[eng];
+					}
+				}
+				if (Object.keys(cState.engineSessions).length === 0) {
+					delete cState.engineSessions;
+				}
+			}
 		}
 		this.save();
 	}
