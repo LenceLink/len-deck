@@ -443,6 +443,16 @@ export class UniversalSession implements DispatchSession {
 	>();
 	private readonly sessionDrafts = new SessionDraftCache();
 	private followUpQueues = new Map<string, QueuedMessageEntry[]>();
+	/** 未满缓冲窗的 steer 在本轮提前结束转入 followUp 后，保留剩余撤回窗口的延迟发送定时器 */
+	private deferredFollowUpTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+	private clearDeferredFollowUpTimer(convId: string): void {
+		const timer = this.deferredFollowUpTimers.get(convId);
+		if (timer) {
+			clearTimeout(timer);
+			this.deferredFollowUpTimers.delete(convId);
+		}
+	}
 
 	private getFollowUpQueue(convId: string): QueuedMessageEntry[] {
 		return this.followUpQueues.get(convId) ?? [];
@@ -1503,6 +1513,7 @@ export class UniversalSession implements DispatchSession {
 		};
 		assertEngineWorkspaceSupported(this.sandboxes, effectiveCwd, this.engine);
 		if (this.disposed) return;
+		this.clearDeferredFollowUpTimer(targetConv.id);
 		if (!isBgStart && (this.switchingProject || this.abortPromise)) {
 			requeueIfSkipped();
 			return;
@@ -3640,8 +3651,10 @@ export class UniversalSession implements DispatchSession {
 		}
 
 		if (!this.disposed && !opts?.aborted && !this.switchingProject && !this.abortPromise) {
-			const next = this.shiftFollowUpQueue(conv.id);
-			if (next) {
+			const dispatchNextFollowUp = () => {
+				if (this.disposed || this.switchingProject || this.abortPromise || this.isConvStreaming(conv.id)) return;
+				const next = this.shiftFollowUpQueue(conv.id);
+				if (!next) return;
 				const shouldRunBg = this.activeConvId !== conv.id || normalizePathKey(turn.cwd) !== normalizePathKey(this.cwd);
 				if (!shouldRunBg) {
 					this.flushSnapshot(true);
@@ -3653,6 +3666,28 @@ export class UniversalSession implements DispatchSession {
 					cwd: turn.cwd,
 					requeueEntry: next,
 				});
+			};
+			// 若队首是刚发不久、尚未过缓冲窗的 !committed 插话，保留剩余缓冲时间供用户撤回/删除；
+			// 已 committed 的插话或原本就在 followUpQueue 中的排队消息仍立即续跑。
+			const firstPending = pendingUncommittedSteers[0];
+			const steerDelayMs = Math.round(
+				normalizeAgySteerDelaySec(this.stateStore?.getSettingsSnapshot(this.clientId)?.agySteerDelaySec) * 1000,
+			);
+			const remainingGraceMs =
+				firstPending && !firstPending.committed && steerDelayMs > 0
+					? Math.max(0, (firstPending.createdAt ?? Date.now()) + steerDelayMs - Date.now())
+					: 0;
+			if (remainingGraceMs > 0) {
+				if (isFg) this.flushSnapshot(true);
+				this.clearDeferredFollowUpTimer(conv.id);
+				const timer = setTimeout(() => {
+					this.deferredFollowUpTimers.delete(conv.id);
+					dispatchNextFollowUp();
+				}, remainingGraceMs);
+				timer.unref?.();
+				this.deferredFollowUpTimers.set(conv.id, timer);
+			} else {
+				dispatchNextFollowUp();
 			}
 		}
 	}
@@ -4350,6 +4385,7 @@ export class UniversalSession implements DispatchSession {
 			if (!target) return;
 			if (!turn) {
 				// 当前已不在流式输出：直接出队并作为新轮次发送
+				this.clearDeferredFollowUpTimer(convId);
 				list.splice(targetIdx, 1);
 				if (list.length === 0) this.followUpQueues.delete(convId);
 				this.flushSnapshot(true);
@@ -4489,9 +4525,13 @@ export class UniversalSession implements DispatchSession {
 			}
 			const next = removeQueuedEntry(list, { id, text, index });
 			if (next.length !== list.length) {
-				if (next.length === 0) this.followUpQueues.delete(convId);
-				else this.followUpQueues.set(convId, next);
-				this.flushSnapshot();
+				if (next.length === 0) {
+					this.followUpQueues.delete(convId);
+					this.clearDeferredFollowUpTimer(convId);
+				} else {
+					this.followUpQueues.set(convId, next);
+				}
+				this.flushSnapshot(true);
 				this.notifyPeerViewers?.(this.cwd, convId);
 				return true;
 			}
@@ -8933,6 +8973,10 @@ export class UniversalSession implements DispatchSession {
 		this.agyRollbackSyncSuppressed.clear();
 		this.stopAgyBgPoll();
 		this.clearTurnSteeringTimers(this.turn);
+		for (const timer of this.deferredFollowUpTimers.values()) {
+			clearTimeout(timer);
+		}
+		this.deferredFollowUpTimers.clear();
 		const hadForegroundTurn = Boolean(this.turn || this.isStreaming);
 		this.finalizeTurn(undefined, undefined, { aborted: true, stopReason: "aborted" });
 		if (hadForegroundTurn) {

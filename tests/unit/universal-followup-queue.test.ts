@@ -317,6 +317,50 @@ describe("UniversalSession background followUp queue drain", () => {
 			localSession.dispose();
 		}
 	});
+
+	it("未满缓冲窗的插话撞上本轮提前结束时，保留剩余缓冲时间允许撤回", async () => {
+		const drv = new MockAgentDriver(dir);
+		drv.sendPrompt = async (text, _attachments, sink) => {
+			sentPrompts.push({ text, cwd: dir, sink });
+		};
+		drv.steerTurn = async () => ({ ok: true });
+
+		const localSession = new UniversalSession({
+			clientId: "steer-grace-window-test",
+			cwd: dir,
+			dataDir: dir,
+			agentDir: dir,
+			store: new UniversalSessionStore(dir, "mock"),
+			driver: drv,
+			send: (wire: ServerMessage) => {
+				if (wire.type === "snapshot") ui = wire.state;
+			},
+		});
+		try {
+			const p1 = localSession.prompt("first");
+			await viWait(() => sentPrompts.length === 1);
+
+			// 回复生成中发一条插话（默认 1.5s 缓冲窗内，尚未 committed）
+			await localSession.prompt("cancel me");
+			const steerId = ui?.queue.entries?.steering?.[0]?.id;
+			expect(steerId).toBeTruthy();
+
+			// 本轮在 1.5s 内立刻正常结束：插话转入 followUp 但保留剩余缓冲，不应立即发出
+			sentPrompts[0].sink.onTextDelta("done quickly");
+			sentPrompts[0].sink.onTurnComplete();
+			await p1;
+
+			expect(sentPrompts.length).toBe(1);
+			expect(ui?.queue.followUp).toEqual(["cancel me"]);
+
+			// 在剩余缓冲时间内撤回/删除成功，后续不会再发出
+			const removed = localSession.removeQueued("followUp", "cancel me", 0, steerId);
+			expect(removed).toBe(true);
+			expect(ui?.queue.followUp).toEqual([]);
+		} finally {
+			localSession.dispose();
+		}
+	});
 });
 
 async function viWait(pred: () => boolean, timeoutMs = 2000): Promise<void> {
