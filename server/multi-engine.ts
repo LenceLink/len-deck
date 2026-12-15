@@ -1057,6 +1057,18 @@ export class MultiEngineBroker {
 			const activeCs = await this.ensureAttached(effectiveEngine);
 			return withService(effectiveEngine, activeCs);
 		}
+		if (msg.type === "list_projects") {
+			if (this.bgMountPromise) await this.bgMountPromise.catch(() => {});
+			this.projectsByEngine.clear();
+			this.lastMergedProjectsDigest = "";
+			const activeCs = await this.ensureAttached(this.activeEngine);
+			for (const entry of this.attached.values()) {
+				if (entry.engine !== this.activeEngine && entry.cs) {
+					void entry.cs.pushProjects().catch(() => {});
+				}
+			}
+			return { handled: false, targetCs: activeCs };
+		}
 		if (msg.type === "remove_project") {
 			if (this.bgMountPromise) await this.bgMountPromise.catch(() => {});
 			const targetKey = normalizePathKey(msg.path);
@@ -1066,6 +1078,8 @@ export class MultiEngineBroker {
 					list.filter((p) => normalizePathKey(p.path) !== targetKey),
 				);
 			}
+			this.lastMergedProjectsDigest = "";
+			this.emitMergedProjects();
 			const activeCs = await this.ensureAttached(this.activeEngine);
 			for (const entry of this.attached.values()) {
 				if (entry.engine !== this.activeEngine && entry.cs) {

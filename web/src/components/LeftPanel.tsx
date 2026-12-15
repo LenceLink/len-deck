@@ -408,6 +408,7 @@ export const LeftPanel = memo(function LeftPanel({
 
 	// 记录本会话中用户显式移出的项目归一化键，防止 conversations/elsewhere 在后端未清理完前将其回填回项目列表
 	const [dismissedProjectKeys, setDismissedProjectKeys] = useState<Set<string>>(() => new Set());
+	const prevServerProjectKeysRef = useRef<Set<string>>(new Set());
 	const markProjectDismissed = useCallback((projectPath: string) => {
 		const norm = normalizeSessionPathKey(projectPath);
 		if (!norm) return;
@@ -419,25 +420,33 @@ export const LeftPanel = memo(function LeftPanel({
 		});
 	}, []);
 	useEffect(() => {
-		if (dismissedProjectKeys.size === 0) return;
 		const serverKeys = new Set(projects.map((p) => normalizeSessionPathKey(p.path)));
-		const hasReopened = Array.from(dismissedProjectKeys).some((k) => serverKeys.has(k));
-		if (!hasReopened) return;
+		const prevKeys = prevServerProjectKeysRef.current;
+		prevServerProjectKeysRef.current = serverKeys;
+		// 仅当服务端新推回的列表里「重新出现」了之前已不在列表中的项目，才解除本地移出标记；
+		// 避免点击移出瞬间旧 projects 尚未刷新就把刚加上的 dismissedProjectKeys 立即清掉。
 		setDismissedProjectKeys((prev) => {
+			if (prev.size === 0) return prev;
+			let changed = false;
 			const next = new Set<string>();
 			for (const k of prev) {
-				if (!serverKeys.has(k)) next.add(k);
+				const reopened = serverKeys.has(k) && !prevKeys.has(k);
+				if (reopened) {
+					changed = true;
+				} else {
+					next.add(k);
+				}
 			}
-			return next;
+			return changed ? next : prev;
 		});
-	}, [projects, dismissedProjectKeys]);
+	}, [projects]);
 
 	const deduplicatedProjects = useMemo(() => {
 		const seen = new Set<string>();
 		const list: ProjectSummary[] = [];
 		for (const p of projects) {
 			const normP = normalizeSessionPathKey(p.path);
-			if (seen.has(normP)) continue;
+			if (seen.has(normP) || dismissedProjectKeys.has(normP)) continue;
 			seen.add(normP);
 			list.push(p);
 		}
