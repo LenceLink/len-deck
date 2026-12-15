@@ -89,6 +89,8 @@ export class UnifiedSessionIndex {
 	/** 各在线客户端当前正在查看的会话 key，防止 A 端正在看某会话时 B 端后台误标为未读 */
 	private readonly activeKeysByClient = new Map<string, Set<string>>();
 	private unreadBroadcaster: ((unreadKeys: string[]) => void) | null = null;
+	/** 历史会话索引变更订阅者（用于跨客户端按 cwd 防抖同步最新历史列表） */
+	private readonly sessionChangeListeners = new Set<(cwdKey: string, cwd: string, sourceClientId?: string) => void>();
 	/** 已挂接的运行态注册表退订函数：非空即表示未读已由显式 started/finished 事件单源裁决 */
 	private readonly runningUnsubscribers = new Set<() => void>();
 	private writeChain: Promise<void> = Promise.resolve();
@@ -182,7 +184,23 @@ export class UnifiedSessionIndex {
 		};
 	}
 
-	/** 显式运行态事件：started 清残留未读，finished 在无人查看时标未读（同步线程内即可完成） */
+	/** 订阅指定项目历史索引变更（由 syncEngineSessions 或回合结束补录触发）；返回幂等退订函数 */
+	onSessionsChanged(listener: (cwdKey: string, cwd: string, sourceClientId?: string) => void): () => void {
+		this.sessionChangeListeners.add(listener);
+		return () => {
+			this.sessionChangeListeners.delete(listener);
+		};
+	}
+
+	private emitSessionsChanged(cwdKey: string, cwd: string, sourceClientId?: string): void {
+		for (const listener of this.sessionChangeListeners) {
+			try {
+				listener(cwdKey, cwd, sourceClientId);
+			} catch {}
+		}
+	}
+
+	/** 显式运行态事件：started 清残留未读，finished 在无人查看时标未读并补录已落盘历史条目 */
 	private handleRunningEvent(event: RunningSessionEvent): void {
 		const keys = collectSessionEntityKeys({
 			id: event.conversation.id,
@@ -196,8 +214,79 @@ export class UnifiedSessionIndex {
 			return;
 		}
 		// 结束：任一客户端正在查看就不算未读（查看态由 syncEngineConversations 先行写入）
-		if (this.isViewedByAnyClient(keys)) return;
-		this.emitUnreadIfChanged(this.setUnreadForKeys(event.engine, keys, true));
+		if (!this.isViewedByAnyClient(keys)) {
+			this.emitUnreadIfChanged(this.setUnreadForKeys(event.engine, keys, true));
+		}
+		// 短命外部客户端（如 pi-delegate-*）回合结束即断开，可能来不及再发 refreshSessions；
+		// 直接按已落盘摘要补录/更新索引并通知同项目在线客户端防抖刷新列表。
+		this.upsertFinishedConversation(event);
+	}
+
+	/** 将回合结束且已落盘的普通会话补录/更新到统一索引，并通知订阅方 */
+	private upsertFinishedConversation(event: RunningSessionEvent): void {
+		const conv = event.conversation;
+		if (conv.isEphemeral || conv.isSubagent) return;
+		if (typeof conv.messageCount === "number" && conv.messageCount <= 0) return;
+		const cwd = conv.cwd?.trim();
+		if (!cwd) return;
+		const cwdKey = normalizePathKey(cwd);
+		if (!cwdKey) return;
+		// pi 引擎历史主键必须是转录文件绝对路径；其他引擎允许回退到 sessionId
+		const path = event.engine === "pi" ? conv.sessionFile?.trim() : conv.sessionFile?.trim() || conv.sessionId?.trim();
+		if (!path) return;
+		const k = entryKey(event.engine, path);
+		const prev = this.entries.get(k);
+		const nowModified = conv.modified ?? Date.now();
+		const title = conv.title?.trim() || undefined;
+		if (prev) {
+			const nextModified = Math.max(prev.modified ?? 0, nowModified);
+			const nextMsgCount = Math.max(prev.messageCount ?? 0, conv.messageCount ?? 0);
+			const nextFirst = prev.firstMessage || title || "";
+			const nextName = prev.name || (title && title !== prev.firstMessage ? title : prev.name);
+			const changed =
+				nextModified !== (prev.modified ?? 0) ||
+				nextMsgCount !== (prev.messageCount ?? 0) ||
+				nextFirst !== prev.firstMessage ||
+				nextName !== prev.name;
+			if (!changed) return;
+			this.setEntry({
+				...prev,
+				modified: nextModified,
+				messageCount: nextMsgCount,
+				firstMessage: nextFirst,
+				...(nextName ? { name: nextName } : {}),
+				...(conv.sessionId && !prev.sessionId ? { sessionId: conv.sessionId } : {}),
+			});
+			this.schedulePersist();
+			this.emitSessionsChanged(cwdKey, cwd, event.clientId);
+			return;
+		}
+		const next: UnifiedSessionEntry = {
+			path,
+			...(conv.sessionId ? { sessionId: conv.sessionId } : {}),
+			...(title ? { name: title } : {}),
+			firstMessage: title ?? "",
+			modified: nowModified,
+			messageCount: conv.messageCount ?? 1,
+			...(conv.pinned ? { pinned: true } : {}),
+			engine: event.engine,
+			cwd,
+			cwdKey,
+		};
+		let unreadChanged = false;
+		if (this.consumePendingUnreadForEntry(event.engine, next)) {
+			next.unread = true;
+			unreadChanged = true;
+		}
+		this.setEntry(next);
+		const hmKey = `${event.engine}:${cwdKey}`;
+		const prevTotal = this.totalByEngineCwd.get(hmKey);
+		if (typeof prevTotal === "number") {
+			this.totalByEngineCwd.set(hmKey, prevTotal + 1);
+		}
+		if (unreadChanged) this.emitUnreadIfChanged(true);
+		else this.schedulePersist();
+		this.emitSessionsChanged(cwdKey, cwd, event.clientId);
 	}
 
 	private schedulePersist(): void {
@@ -243,6 +332,7 @@ export class UnifiedSessionIndex {
 		sessions: SessionSummary[],
 		hasMore?: boolean,
 		total?: number,
+		sourceClientId?: string,
 	): void {
 		if (!cwd) return;
 		const cwdKey = normalizePathKey(cwd);
@@ -301,6 +391,7 @@ export class UnifiedSessionIndex {
 
 		if (unreadChanged) this.emitUnreadIfChanged(true);
 		else if (changed) this.schedulePersist();
+		if (changed) this.emitSessionsChanged(cwdKey, cwd, sourceClientId);
 	}
 
 	/**

@@ -1115,4 +1115,147 @@ describe("UnifiedSessionIndex", () => {
 		quickSink?.({ type: "sessions", cwd: "/proj/native", sessions: [native] } as ServerMessage);
 		expect(broker.resolveSessionEngine("agy-dup-1")).toBe("agy-acp");
 	});
+
+	it("外部 pi-delegate 回合结束后自动补录索引，并按 cwd 防抖推送给同项目在线前端", async () => {
+		vi.useFakeTimers();
+		try {
+			const idx = new UnifiedSessionIndex();
+			const registry = new GlobalRunningRegistry();
+			idx.attachRunningRegistry(registry);
+
+			const makePeerBroker = (clientId: string, cwd: string) => {
+				const sent: ServerMessage[] = [];
+				const cs = {
+					cwd,
+					refreshSessions: vi.fn().mockResolvedValue(undefined),
+					pushSessionsForCwd: vi.fn().mockResolvedValue(undefined),
+					pushProjects: vi.fn().mockResolvedValue(undefined),
+					flushSnapshot: vi.fn(),
+				} as unknown as DispatchSession;
+				const service = {
+					attach: vi.fn(async () => cs),
+					detach: vi.fn(),
+				} as unknown as EngineService;
+				const broker = new MultiEngineBroker({
+					clientId,
+					initialEngine: "agy-quick",
+					allEngines: ["agy-quick"],
+					ensureEngine: () => service,
+					probeEngine: async () => ({ installed: true }),
+					send: (m) => void sent.push(m),
+					sendShared: () => {},
+					buildReady: (engine) => ({ type: "ready", clientId, serverVersion: "1.0.0", engine }) as ServerMessage,
+					onEngineChanged: () => {},
+					sessionIndex: idx,
+					runningRegistry: registry,
+				});
+				return { broker, sent };
+			};
+
+			const sameCwdPeer = makePeerBroker("mobile-1", "/proj/lbrain");
+			const otherCwdPeer = makePeerBroker("desktop-2", "/proj/other");
+			await sameCwdPeer.broker.attachInitial();
+			await otherCwdPeer.broker.attachInitial();
+			await vi.advanceTimersByTimeAsync(10);
+			sameCwdPeer.sent.length = 0;
+			otherCwdPeer.sent.length = 0;
+
+			// 模拟两路并发 pi-delegate 短任务：开始流式 -> 先后结束
+			const conv1: ConversationSummary = {
+				id: "c1",
+				title: "任务一",
+				cwd: "/proj/lbrain",
+				messageCount: 2,
+				isStreaming: true,
+				isSubagent: false,
+				sessionId: "sid-pi-1",
+				sessionFile: "/pi/sessions/sid-pi-1.jsonl",
+				modified: 1000,
+			};
+			const conv2: ConversationSummary = {
+				id: "c2",
+				title: "任务二",
+				cwd: "/proj/lbrain",
+				messageCount: 2,
+				isStreaming: true,
+				isSubagent: false,
+				sessionId: "sid-pi-2",
+				sessionFile: "/pi/sessions/sid-pi-2.jsonl",
+				modified: 2000,
+			};
+			// 临时会话与子代理不应被补录进顶层历史
+			const ephemeralConv: ConversationSummary = {
+				id: "c3",
+				title: "随手问",
+				cwd: "/proj/lbrain",
+				messageCount: 2,
+				isStreaming: true,
+				isSubagent: false,
+				isEphemeral: true,
+				sessionId: "sid-ephemeral",
+				sessionFile: "/pi/sessions/sid-ephemeral.jsonl",
+				modified: 3000,
+			};
+			const subagentConv: ConversationSummary = {
+				id: "c4",
+				title: "子代理",
+				cwd: "/proj/lbrain",
+				messageCount: 2,
+				isStreaming: true,
+				isSubagent: true,
+				sessionId: "sid-sub",
+				sessionFile: "/pi/sessions/sid-sub.jsonl",
+				modified: 4000,
+			};
+
+			registry.reportClientEngine("pi-delegate-1", "pi", [conv1, ephemeralConv, subagentConv]);
+			registry.reportClientEngine("pi-delegate-2", "pi", [conv2]);
+
+			// 两路任务在防抖窗口内先后结束
+			registry.reportClientEngine("pi-delegate-1", "pi", [
+				{ ...conv1, isStreaming: false },
+				{ ...ephemeralConv, isStreaming: false },
+				{ ...subagentConv, isStreaming: false },
+			]);
+			await vi.advanceTimersByTimeAsync(100);
+			registry.reportClientEngine("pi-delegate-2", "pi", [{ ...conv2, isStreaming: false }]);
+
+			// 防抖尚未到期，不应提前发 sessions 帧
+			expect(sameCwdPeer.sent.filter((m) => m.type === "sessions")).toHaveLength(0);
+
+			// 推进防抖窗口到期：同项目在线端合并收到 1 帧 sessions，含两路正常会话，不含临时/子代理
+			await vi.advanceTimersByTimeAsync(360);
+			const sessionFrames = sameCwdPeer.sent.filter(
+				(m): m is Extract<ServerMessage, { type: "sessions" }> => m.type === "sessions",
+			);
+			expect(sessionFrames).toHaveLength(1);
+			expect(sessionFrames[0].cwd).toBe("/proj/lbrain");
+			expect(sessionFrames[0].sessions.map((s) => s.sessionId)).toEqual(["sid-pi-2", "sid-pi-1"]);
+			expect(sessionFrames[0].sessions.every((s) => s.engine === "pi")).toBe(true);
+
+			// 其他项目在线端不受打扰
+			expect(otherCwdPeer.sent.filter((m) => m.type === "sessions")).toHaveLength(0);
+
+			// dispose 取消尚未触发的防抖定时器
+			const conv3: ConversationSummary = {
+				id: "c5",
+				title: "断开后不推送",
+				cwd: "/proj/lbrain",
+				messageCount: 2,
+				isStreaming: true,
+				isSubagent: false,
+				sessionId: "sid-pi-3",
+				sessionFile: "/pi/sessions/sid-pi-3.jsonl",
+				modified: 5000,
+			};
+			registry.reportClientEngine("pi-delegate-3", "pi", [conv3]);
+			registry.reportClientEngine("pi-delegate-3", "pi", [{ ...conv3, isStreaming: false }]);
+			sameCwdPeer.broker.dispose();
+			otherCwdPeer.broker.dispose();
+			await vi.advanceTimersByTimeAsync(400);
+			expect(sameCwdPeer.sent.filter((m) => m.type === "sessions")).toHaveLength(1);
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });

@@ -113,6 +113,8 @@ export class MultiEngineBroker {
 	private lastMergedConversationsDigest: string | null = null;
 	private lastMergedProjectsDigest: string | null = null;
 	private readonly unsubscribeRunningPeer?: () => void;
+	private readonly unsubscribeSessionsChanged?: () => void;
+	private readonly peerSessionTimers = new Map<string, { cwd: string; timer: ReturnType<typeof setTimeout> }>();
 	private routeTail: Promise<void> = Promise.resolve();
 
 	constructor(private readonly options: MultiEngineBrokerOptions) {
@@ -122,6 +124,15 @@ export class MultiEngineBroker {
 		this.unsubscribeRunningPeer = options.runningRegistry?.onPeerChange((sourceClientId) => {
 			if (sourceClientId === options.clientId) return;
 			this.emitMergedConversations();
+		});
+		// 其他客户端或后台回合结束导致共享历史索引变更时，按项目防抖（350ms）推送合并历史列表
+		this.unsubscribeSessionsChanged = this.sessionIndex.onSessionsChanged((cwdKey, cwd, sourceClientId) => {
+			if (this.disposed) return;
+			if (sourceClientId && sourceClientId === options.clientId) return;
+			const activeCwd = this.getActiveSession()?.cwd;
+			const activeKey = activeCwd ? normalizePathKey(activeCwd) : "";
+			if (cwdKey !== activeKey && !this.requestedProjectPaths.has(cwdKey)) return;
+			this.schedulePeerSessionsEmit(cwdKey, cwd);
 		});
 	}
 
@@ -307,7 +318,7 @@ export class MultiEngineBroker {
 				return;
 			}
 			const tagged: SessionSummary[] = msg.sessions.map((s) => ({ ...s, engine }));
-			this.sessionIndex.syncEngineSessions(engine, rawCwd, tagged, msg.hasMore, msg.total);
+			this.sessionIndex.syncEngineSessions(engine, rawCwd, tagged, msg.hasMore, msg.total, this.options.clientId);
 			for (const s of tagged) {
 				const pathKey = normalizePathKey(s.path);
 				this.rememberSessionEngine(pathKey, engine);
@@ -563,6 +574,20 @@ export class MultiEngineBroker {
 			ok: pending.anyOk || merged.length > 0,
 			results: merged,
 		});
+	}
+
+	private schedulePeerSessionsEmit(cwdKey: string, cwd: string): void {
+		const existing = this.peerSessionTimers.get(cwdKey);
+		if (existing) clearTimeout(existing.timer);
+		const timer = setTimeout(() => {
+			this.peerSessionTimers.delete(cwdKey);
+			if (this.disposed) return;
+			const activeCwd = this.getActiveSession()?.cwd;
+			const activeKey = activeCwd ? normalizePathKey(activeCwd) : "";
+			if (cwdKey !== activeKey && !this.requestedProjectPaths.has(cwdKey)) return;
+			this.emitMergedSessions(cwdKey, cwd);
+		}, 350);
+		this.peerSessionTimers.set(cwdKey, { cwd, timer });
 	}
 
 	private emitMergedSessions(cwdKey: string, cwd?: string): void {
@@ -1094,6 +1119,11 @@ export class MultiEngineBroker {
 	dispose(): void {
 		this.disposed = true;
 		this.unsubscribeRunningPeer?.();
+		this.unsubscribeSessionsChanged?.();
+		for (const pending of this.peerSessionTimers.values()) {
+			clearTimeout(pending.timer);
+		}
+		this.peerSessionTimers.clear();
 		// WS 断线只清理本连接的查看态；运行态快照保留到引擎会话真正销毁时再清理，
 		// 确保客户端掉线后后台仍在跑的回合完成时能正常触发 finished 与服务端未读标记。
 		this.options.sessionIndex?.clearClientActiveKeys(this.options.clientId);
