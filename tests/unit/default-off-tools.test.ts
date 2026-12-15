@@ -65,8 +65,8 @@ describe("出厂默认关闭的工具", () => {
 		for (const name of DEFAULT_CLIENT_SETTINGS.toolOnDemandTools) expect(off.has(name), name).toBe(false);
 	});
 
-	it("延迟加载总闸出厂默认开", () => {
-		expect(DEFAULT_CLIENT_SETTINGS.toolLazyLoading).toBe(true);
+	it("延迟加载总闸出厂默认关", () => {
+		expect(DEFAULT_CLIENT_SETTINGS.toolLazyLoading).toBe(false);
 	});
 });
 
@@ -97,7 +97,7 @@ describe("全新用户的生效默认（getSettings 而非常量表）", () => {
 			"schedule",
 			"compact_context",
 		]);
-		expect(s.toolLazyLoading).toBe(true);
+		expect(s.toolLazyLoading).toBe(false);
 		expect(s.toolApprovalEnabled).toBe(true);
 		expect(s.toolWatchdogTimeoutMs).toBe(20 * 60_000);
 		expect(s.readDirEnabled).toBe(true);

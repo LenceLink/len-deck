@@ -117,6 +117,7 @@ const server = spawn("node", ["dist/server/index.js"], {
 		PI_WEB_CWD: WS_DIR,
 		PI_WEB_DATA_DIR: DATA_DIR,
 		PI_CODING_AGENT_DIR: AGENT_DIR,
+		PI_WEB_ENGINE: "pi",
 		PI_WEB_SDK: "bundled",
 		PI_WEB_PLUGIN_CATALOG_URL: "",
 	},
@@ -172,14 +173,12 @@ check("已切到 mock 模型", state?.model?.id === "lazy-tools-mock", `model=${
 ws.send(JSON.stringify({ type: "get_settings" }));
 for (let i = 0; i < 50 && typeof settings?.toolLazyLoading !== "boolean"; i++) await sleep(50);
 check(
-	"出厂默认：按需加载已开（load_tools 挂载、重量级工具不常驻）",
-	settings?.toolLazyLoading === true &&
+	"出厂默认：按需加载关闭（不挂载 load_tools，核心工具常驻）",
+	settings?.toolLazyLoading === false &&
 		Array.isArray(state?.tools) &&
-		state.tools.includes("load_tools") &&
+		!state.tools.includes("load_tools") &&
 		state.tools.includes("read") &&
-		state.tools.includes("bash") &&
-		!state.tools.includes("patch") &&
-		!state.tools.includes("terminal"),
+		state.tools.includes("bash"),
 	`lazy=${settings?.toolLazyLoading} tools=${state?.tools?.join(",")}`,
 );
 // 本测试用 patch 当「按需加载」的样例工具，而它出厂默认关闭 —— 先全开工具，再验按需加载语义
@@ -191,7 +190,7 @@ check(
 	`tools=${state?.tools?.join(",")}`,
 );
 
-ws.send(JSON.stringify({ type: "set_settings", toolLazyLoading: true }));
+ws.send(JSON.stringify({ type: "set_settings", toolLazyLoading: true, toolOnDemandTools: [] }));
 for (let i = 0; i < 50 && settings?.toolLazyLoading !== true; i++) await sleep(50);
 check("默认关：显式打开按需加载后设置生效", settings?.toolLazyLoading === true, `value=${settings?.toolLazyLoading}`);
 // 名单为空 = 没有工具可加载：等同关闭（不挂 load_tools、提示词不出按需段）。

@@ -370,13 +370,13 @@ export function normalizeSkillsCatalogBudget(v: unknown): number {
 }
 
 /**
- * 延迟加载总闸的出厂默认：**开**（2026-11 产品决定，按当前维护者的工具配置定稿）。
+ * 延迟加载总闸的出厂默认：**关**（2026-12 改回默认关：开启后工具集中途变化会改写 system/tools，打断前缀缓存）。
  * 部署级可用环境变量 `PI_WEB_TOOL_LAZY_LOADING` 覆盖（1/true/on/yes → 开，0/false/off/no → 关），
  * 只作默认值：用户已存盘的设置优先。名单为空时开与不开等价（没有任何工具可加载）。
  */
 export const DEFAULT_TOOL_LAZY_LOADING = (() => {
 	const v = (process.env.PI_WEB_TOOL_LAZY_LOADING ?? "").trim().toLowerCase();
-	if (!v) return true;
+	if (!v) return false;
 	return v === "1" || v === "true" || v === "on" || v === "yes";
 })();
 
