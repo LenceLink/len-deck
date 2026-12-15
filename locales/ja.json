@@ -1640,6 +1640,7 @@
 		"loadingSessions": "Loading sessions…",
 		"noSessionsYet": "No history sessions yet",
 		"lpShowMore": "さらに表示 · {n}",
+		"lpShowMorePlain": "Show more",
 		"lpShowLess": "Show less",
 		"lpCollapsedHistory": "+ 履歴 {n} 件を折りたたみ中",
 		"lpBadgeFork": "🌿分岐",

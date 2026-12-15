@@ -1640,6 +1640,7 @@
 		"loadingSessions": "Loading sessions…",
 		"noSessionsYet": "No history sessions yet",
 		"lpShowMore": "더 보기 · {n}",
+		"lpShowMorePlain": "Show more",
 		"lpShowLess": "Show less",
 		"lpCollapsedHistory": "+ 기록 {n}개 접힘",
 		"lpBadgeFork": "🌿분기",

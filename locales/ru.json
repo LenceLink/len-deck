@@ -1640,6 +1640,7 @@
 		"loadingSessions": "Загрузка сессий…",
 		"noSessionsYet": "Истории сессий пока нет",
 		"lpShowMore": "Показать ещё · {n}",
+		"lpShowMorePlain": "Show more",
 		"lpShowLess": "Show less",
 		"lpCollapsedHistory": "+ скрыто записей истории: {n}",
 		"lpBadgeFork": "🌿Ветка",

@@ -163,4 +163,23 @@ describe("restored project session loading", () => {
 		act(() => project!.querySelector<HTMLElement>(".lp-project-chevron")!.click());
 		expect(historyRequests()).toHaveLength(1);
 	});
+
+	it("renders plain '显示更多' without '· …' when serverHasMore is true but remaining count is unknown", () => {
+		connect();
+		props = {
+			...props,
+			projectSessions: { "/archive": [] },
+			projectSessionsHasMore: { "/archive": true },
+		};
+		render();
+		const btn = container.querySelector<HTMLButtonElement>(".lp-show-more-row");
+		expect(btn?.textContent?.trim()).toBe("显示更多");
+
+		props = {
+			...props,
+			projectSessionsTotal: { "/archive": 8 },
+		};
+		render();
+		expect(container.querySelector<HTMLButtonElement>(".lp-show-more-row")?.textContent?.trim()).toBe("显示更多 · 3+");
+	});
 });

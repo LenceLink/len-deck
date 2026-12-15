@@ -1640,6 +1640,7 @@
 		"loadingSessions": "Loading sessions…",
 		"noSessionsYet": "No history sessions yet",
 		"lpShowMore": "Afficher plus · {n}",
+		"lpShowMorePlain": "Show more",
 		"lpShowLess": "Show less",
 		"lpCollapsedHistory": "+ {n} éléments d'historique masqués",
 		"lpBadgeFork": "🌿Branche",
