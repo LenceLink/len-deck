@@ -6,7 +6,7 @@ import { createSerializedJsonWriter, type SerializedJsonWriter } from "../serial
 import type { DeviceArtifact, DeviceDeliveryArtifactRef, DeviceIntegrationVerificationPlan } from "../protocol.js";
 import { VerificationStopUnconfirmedError } from "./local-verification.js";
 import { canonicalPath, computeCanonicalRepositoryId, git, verifyRepoRoot } from "../workspace-handle.js";
-import type { LocalBotRegistry } from "./bots.js";
+import type { LocalBotLease, LocalBotRegistry } from "./bots.js";
 import { createDeviceCollabService } from "./collab-service.js";
 import { acquireWithBusyWait } from "./bot-lease-wait.js";
 import { botMemoryRoot, buildBotMemoryInjection, createBotMemory } from "./bot-memory.js";
@@ -65,7 +65,8 @@ type Executor = {
 	close(): void | Promise<void>;
 	steer?(text: string): boolean;
 };
-type Owner = DeviceCollabExecutionContext & { root: string };
+// 会话绑定同时挂上任务持有的 Bot 租约，供任务内的 collab 调用复用（避免嵌套 acquire 死锁）。
+type Owner = DeviceCollabExecutionContext & { root: string; lease?: LocalBotLease };
 type TaskOwner = {
 	controller: AbortController;
 	executor?: Executor;
@@ -76,6 +77,7 @@ type TaskOwner = {
 	attemptId: string;
 	answer?: (value: unknown) => boolean;
 	blocked?: unknown;
+	lease?: LocalBotLease;
 };
 type Transcript = { binding: string; path: string };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -238,6 +240,13 @@ export function createDeviceRuntime(options: {
 	}
 	async function acquire(botId: string, signal?: AbortSignal, cancellationId?: string) {
 		enabled(signal);
+		// 已有阻塞 owner 时不能先忙等租约：它正占着租约，等下去只会卡到超时。
+		const candidateBot = bots.get(botId);
+		if (
+			candidateBot &&
+			[...active].some((owner) => owner.blocked && conflicts(owner, { botId, root: executionRoot(candidateBot.cwd) }))
+		)
+			throw new DeviceTaskError("Task stop unconfirmed; workspace blocked until service restart");
 		await sweep();
 		const lease = await acquireWithBusyWait(() => bots.acquire(botId), { signal });
 		try {
@@ -314,22 +323,27 @@ export function createDeviceRuntime(options: {
 		getSourceBot: (context) => (context?.sessionId ? sessions.get(context.sessionId)?.botId : undefined),
 		async workspaceResolver({ roomId, sourceBotId, context, signal }) {
 			const boundSignal = AbortSignal.any([generation.signal, ...(signal ? [signal] : [])]);
-			const lease = await acquire(sourceBotId, boundSignal);
-			try {
-				const owner = context.sessionId ? sessions.get(context.sessionId) : undefined;
-				if (
-					!owner ||
-					resolve(context.cwd) !== resolve(lease.root) ||
-					(roomId && owner.roomId !== roomId) ||
-					owner.root !== lease.root ||
-					owner.botId !== sourceBotId
-				)
-					throw new Error("Task workspace ownership mismatch");
-				return { ...lease, botId: sourceBotId, files: roomFiles(roomId, sourceBotId, lease).files };
-			} catch (error) {
-				lease.release();
-				throw error;
-			}
+			boundSignal.throwIfAborted();
+			const owner = context.sessionId ? sessions.get(context.sessionId) : undefined;
+			// 任务执行期间已持有该 Bot 租约：这里必须复用而不是再次 acquire（会撞 BOT_BUSY 并无限忙等）。
+			const lease = owner?.lease;
+			if (
+				closed ||
+				!owner ||
+				!lease ||
+				resolve(context.cwd) !== resolve(lease.root) ||
+				(roomId && owner.roomId !== roomId) ||
+				owner.root !== lease.root ||
+				owner.botId !== sourceBotId
+			)
+				throw new Error("Task workspace ownership mismatch");
+			// release 由任务收尾统一负责，collab 调用只借用同一份租约。
+			return {
+				...lease,
+				botId: sourceBotId,
+				files: roomFiles(roomId, sourceBotId, lease).files,
+				release() {},
+			};
 		},
 	});
 	const collabService: typeof service = {
@@ -635,6 +649,7 @@ export function createDeviceRuntime(options: {
 					throw new DeviceTaskError("目标 Bot 不可用、配置已变更或正在忙碌。 / Target Bot unavailable or busy.");
 				}
 				executionCwd = lease.root;
+				owner.lease = lease;
 				if (isCode) {
 					if (contract?.baseline) {
 						const canonicalRepoId = await computeCanonicalRepositoryId(lease.root, taskSignal);
@@ -837,6 +852,7 @@ export function createDeviceRuntime(options: {
 								sourceConversationId: task.sourceConversationId,
 								requestId: task.requestId,
 								kind: task.kind,
+								...(lease ? { lease } : {}),
 							});
 					},
 				});
@@ -1060,11 +1076,32 @@ export function createDeviceRuntime(options: {
 			if (typeof command.roomId !== "string" && !action.startsWith("integration_")) throw new Error("Room required");
 			if (typeof command.targetBotId !== "string" || !command.targetBotId) throw new Error("Target Bot required");
 			if (action === "integration_cancel" && command.ownerCleanup === true) return ownerCleanup(command, commandSignal);
-			const lease = await acquire(
-				command.targetBotId,
-				commandSignal,
-				action === "integration_cancel" ? String(command.integrationId) : undefined,
-			);
+			// 集成命令与运行中 owner 冲突时不能忙等 Bot 租约：阻塞态直接报 stop unconfirmed，
+			// 同一集成的取消可借用既有租约，其余并发命令快速判 busy。
+			let reusedLease: LocalBotLease | undefined;
+			if (action.startsWith("integration_")) {
+				const target = bots.get(command.targetBotId);
+				const conflict = target
+					? [...active].find((owner) => conflicts(owner, { botId: target.id, root: executionRoot(target.cwd) }))
+					: undefined;
+				if (conflict?.blocked)
+					throw new DeviceTaskError("Task stop unconfirmed; workspace blocked until service restart");
+				if (conflict) {
+					const sameIntegration =
+						conflict.taskId === `integration:${String(command.integrationId)}` &&
+						conflict.botId === command.targetBotId;
+					if (action === "integration_cancel" && sameIntegration && conflict.lease)
+						reusedLease = { ...conflict.lease, release() {} };
+					else throw new Error("Target Bot or workspace is busy");
+				}
+			}
+			const lease =
+				reusedLease ??
+				(await acquire(
+					command.targetBotId,
+					commandSignal,
+					action === "integration_cancel" ? String(command.integrationId) : undefined,
+				));
 			let integrationOwner: TaskOwner | undefined;
 			let integrationItem: ReturnType<typeof scheduler.registerActive> | undefined;
 			try {
@@ -1104,6 +1141,7 @@ export function createDeviceRuntime(options: {
 						root: executionRoot(lease.root),
 						taskId: `integration:${String(command.integrationId)}`,
 						attemptId: randomUUID(),
+						lease,
 					};
 					integrationItem = scheduler.registerActive(
 						{
