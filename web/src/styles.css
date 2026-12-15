@@ -1774,7 +1774,7 @@
 		border-radius: 8px;
 		box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 		padding: 4px;
-		z-index: 100;
+		/* 层级由 useOverlayZIndex() 叠栈统一分配，避免移动端被 .panel-drawer (130) 遮挡 */
 		display: flex;
 		flex-direction: column;
 		gap: 2px;

@@ -17,6 +17,7 @@ import type { ConvRowItem } from "../../conv-groups";
 import type { ConnStatus, ConversationSummary, ProjectSummary, SessionSummary } from "../../types";
 import type { Translate } from "../../i18n";
 import type { UiSlotEntry } from "../../ui-slots";
+import { useOverlayZIndex } from "../../overlay-stack";
 import { LuFlaskConical } from "../extra-icons";
 import { LeftPanelInlineFileTree } from "./LeftPanelInlineFileTree";
 import { focusTreeItem } from "./tree-nav";
@@ -176,6 +177,8 @@ export function LeftPanelSearchView(props: LeftPanelSearchViewProps) {
 		children,
 		t,
 	} = props;
+	// 菜单经 createPortal 挂到 body，移动端左栏抽屉（z-index: 130）会遮挡写死的低层级，统一接入叠栈管理
+	const workspaceMenuZIndex = useOverlayZIndex(workspaceMenuOpen);
 
 	return (
 		<div
@@ -230,7 +233,7 @@ export function LeftPanelSearchView(props: LeftPanelSearchViewProps) {
 							<div
 								ref={workspaceMenu.panelRef}
 								className="lp-workspace-menu"
-								style={workspaceMenu.style}
+								style={{ ...workspaceMenu.style, zIndex: workspaceMenuZIndex }}
 								role="menu"
 								onClick={(e) => e.stopPropagation()}
 							>
