@@ -144,6 +144,23 @@ describe("durable full report upload", () => {
 		expect(createTaskReportOutbox(device, "device", "https://other/tenant").pending()).toHaveLength(0);
 		expect(createTaskReportOutbox(device, "other-device", "https://hub/tenant").pending()).toHaveLength(0);
 	});
+	it("serializes concurrent updates so captures and markMissing do not overwrite each other", async () => {
+		const device = dir();
+		const outbox = createTaskReportOutbox(device, "device", "https://hub");
+		const ids = Array.from({ length: 12 }, (_, i) => `concurrent-${i}`);
+		await Promise.all(
+			ids.map((id, i) => {
+				const binding = { ...task, id, attemptId: `attempt-${id}` };
+				return i % 2 === 0 ? outbox.capture(binding, `report-${id}`) : outbox.markMissing(binding);
+			}),
+		);
+		const restored = createTaskReportOutbox(device, "device", "https://hub");
+		for (const id of ids) {
+			const binding = { ...task, id, attemptId: `attempt-${id}` };
+			expect(outbox.get(binding)).toBeDefined();
+			expect(restored.get(binding)).toBeDefined();
+		}
+	});
 	it("bounds pending entries without evicting any report", async () => {
 		const outbox = createTaskReportOutbox(undefined, "device");
 		for (let i = 0; i < REPORT_OUTBOX_MAX_ENTRIES; i++) await outbox.capture({ ...task, id: `task-${i}` }, "original");

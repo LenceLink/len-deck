@@ -751,11 +751,11 @@ export function createDeviceRuntime(options: {
 						recovery.recordActivity(task.id, task.attemptId);
 						callbacks?.onInteractions?.(items);
 					},
-					onFullReport(taskId, attemptId, fullReport) {
+					onFullReport: async (taskId, attemptId, fullReport) => {
 						recovery.recordActivity(taskId, attemptId);
 						if (taskId !== task.id || attemptId !== task.attemptId) throw new Error("Report task binding mismatch");
-						reportOutbox.capture(task, fullReport);
-						return callbacks?.onFullReport?.(taskId, attemptId, fullReport);
+						await reportOutbox.capture(task, fullReport);
+						await callbacks?.onFullReport?.(taskId, attemptId, fullReport);
 					},
 					onPlanReady(taskId, plan) {
 						taskSignal.throwIfAborted();

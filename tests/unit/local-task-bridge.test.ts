@@ -218,6 +218,53 @@ describe("本机任务直调", () => {
 		bridge.close();
 	});
 
+	it("onFullReport 不重复 capture，缺少条目时 await 兜底 capture", async () => {
+		const { hub, events } = fakeHub();
+		let existing: unknown;
+		let captureDone = false;
+		const outbox = {
+			get: vi.fn(() => existing),
+			capture: vi.fn(async () => {
+				await Promise.resolve();
+				captureDone = true;
+				return existing;
+			}),
+			markMissing: vi.fn(async () => undefined),
+		};
+		const { runtime } = fakeRuntime(async (t, _signal, callbacks) => {
+			await callbacks?.onFullReport?.(t.id, t.attemptId, "full report");
+			return "done";
+		});
+		runtime.reportOutbox = outbox as never;
+		const bridge = createLocalTaskBridge({
+			deviceId: DEVICE,
+			hubUrl: "http://127.0.0.1:1",
+			credential: "c",
+			hub,
+			runtime,
+		});
+		await bridge.onTask(DEVICE, task());
+		await vi.waitFor(() => expect(events.some((e) => e.kind === "event:completed")).toBe(true));
+		expect(outbox.capture).toHaveBeenCalledTimes(1);
+		expect(captureDone).toBe(true);
+
+		existing = {
+			id: task().id,
+			attemptId: task().attemptId,
+			roomId: task().roomId,
+			botId: task().botId,
+			totalBytes: 0,
+			uploadPending: false,
+			missing: false,
+			rejected: false,
+		};
+		outbox.capture.mockClear();
+		await bridge.onTask(DEVICE, task({ id: "task-2", attemptId: "attempt-2" }));
+		await vi.waitFor(() => expect(events.filter((e) => e.kind === "event:completed")).toHaveLength(2));
+		expect(outbox.capture).not.toHaveBeenCalled();
+		bridge.close();
+	});
+
 	it("停止/转向/交互应答都落到运行时，外部设备一律不动", async () => {
 		const { hub } = fakeHub();
 		const { runtime, calls } = fakeRuntime(async () => "ok");

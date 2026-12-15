@@ -94,6 +94,7 @@ export function createTaskReportOutbox(
 	const store = scopedDir ? createTaskReportStore(scopedDir, "device") : undefined;
 	const file = scopedDir ? join(scopedDir, "outbox.json") : undefined;
 	let entries: TaskReportUploadEntry[] = [];
+	let writeQueue: Promise<void> = Promise.resolve();
 	const memory = new Map<string, string>();
 	const key = (task: ReportTaskBinding) => `${task.id}:${task.attemptId}`;
 	const bytes = (items: TaskReportUploadEntry[]) => items.reduce((sum, e) => sum + (e.rejected ? 0 : e.totalBytes), 0);
@@ -116,30 +117,37 @@ export function createTaskReportOutbox(
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 		}
 	}
-	async function update(entry: TaskReportUploadEntry): Promise<TaskReportUploadEntry> {
-		if (!validEntry(entry)) throw new Error("Invalid report outbox entry");
-		const next = entries.filter((e) => key(e) !== key(entry)).concat(entry);
-		const removable = next.filter((e) => !e.uploadPending && !e.missing && !e.rejected && key(e) !== key(entry));
-		const removed: TaskReportUploadEntry[] = [];
-		while (
-			removable.length &&
-			(next.length > REPORT_OUTBOX_MAX_ENTRIES ||
-				bytes(next) > REPORT_OUTBOX_MAX_BYTES ||
-				next.filter((e) => !e.uploadPending && !e.missing && !e.rejected).length > ACCEPTED_RETENTION)
-		) {
-			const old = removable.shift()!;
-			next.splice(next.indexOf(old), 1);
-			removed.push(old);
-		}
-		if (next.length > REPORT_OUTBOX_MAX_ENTRIES || bytes(next) > REPORT_OUTBOX_MAX_BYTES)
-			throw new Error("Report outbox capacity exceeded; pending reports retained");
-		for (const old of removed) {
-			store?.removeReport(old.id, old.attemptId, deviceId, old.roomId);
-			memory.delete(key(old));
-		}
-		if (file) await writeJsonAtomic(file, { version: 1, ...scope, entries: next });
-		entries = next;
-		return { ...entry };
+	function update(entry: TaskReportUploadEntry): Promise<TaskReportUploadEntry> {
+		const run = writeQueue.then(async () => {
+			if (!validEntry(entry)) throw new Error("Invalid report outbox entry");
+			const next = entries.filter((e) => key(e) !== key(entry)).concat(entry);
+			const removable = next.filter((e) => !e.uploadPending && !e.missing && !e.rejected && key(e) !== key(entry));
+			const removed: TaskReportUploadEntry[] = [];
+			while (
+				removable.length &&
+				(next.length > REPORT_OUTBOX_MAX_ENTRIES ||
+					bytes(next) > REPORT_OUTBOX_MAX_BYTES ||
+					next.filter((e) => !e.uploadPending && !e.missing && !e.rejected).length > ACCEPTED_RETENTION)
+			) {
+				const old = removable.shift()!;
+				next.splice(next.indexOf(old), 1);
+				removed.push(old);
+			}
+			if (next.length > REPORT_OUTBOX_MAX_ENTRIES || bytes(next) > REPORT_OUTBOX_MAX_BYTES)
+				throw new Error("Report outbox capacity exceeded; pending reports retained");
+			for (const old of removed) {
+				store?.removeReport(old.id, old.attemptId, deviceId, old.roomId);
+				memory.delete(key(old));
+			}
+			if (file) await writeJsonAtomic(file, { version: 1, ...scope, entries: next });
+			entries = next;
+			return { ...entry };
+		});
+		writeQueue = run.then(
+			() => undefined,
+			() => undefined,
+		);
+		return run;
 	}
 	return {
 		async capture(taskInput: ReportTaskBinding, text: string): Promise<TaskReportUploadEntry> {

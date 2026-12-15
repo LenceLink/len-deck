@@ -131,6 +131,15 @@ describe("host.schedule 持久版", () => {
 		writeFileSync(join(pdir, "manifest.json"), JSON.stringify({ name: id }));
 		writeFileSync(join(pdir, "index.mjs"), `export default { activate(h) { globalThis.__hosts["${id}"] = h; } };`);
 	}
+	function makeScheduledPlugin(id: string): void {
+		const pdir = join(dir, "plugins", id);
+		mkdirSync(pdir, { recursive: true });
+		writeFileSync(join(pdir, "manifest.json"), JSON.stringify({ name: id }));
+		writeFileSync(
+			join(pdir, "index.mjs"),
+			`export default { activate(h) { h.schedule("0 9 * * *", () => {}, { persistent: true, id: "daily", label: "日报" }); } };`,
+		);
+	}
 	async function hostOf(id: string): Promise<PluginHost> {
 		(globalThis as unknown as { __hosts?: Record<string, PluginHost> }).__hosts ??= {};
 		await mgr.ensureLoaded();
@@ -215,6 +224,26 @@ describe("host.schedule 持久版", () => {
 		expect(() => h.schedule("not a cron", () => {})).toThrow(/5 字段/);
 		expect(() => h.schedule("61 * * * *", () => {})).toThrow(/5 字段/);
 	});
+	it("插件卸载/重载清理后台任务条目但保留持久声明，重新加载后恢复", async () => {
+		makeScheduledPlugin("sched");
+		await mgr.ensureLoaded();
+		await mgr.flushPersistence();
+		const file = join(pluginStateDir(dir, "sched"), "schedules.json");
+		expect(mgr.bgTasks().filter((t) => t.taskId === "schedule:daily")).toHaveLength(1);
+		expect(JSON.parse(readFileSync(file, "utf8")).schedules.daily.spec).toBe("0 9 * * *");
+
+		rmSync(join(dir, "plugins", "sched"), { recursive: true, force: true });
+		await mgr.reload();
+		await mgr.flushPersistence();
+		expect(mgr.bgTasks().filter((t) => t.taskId === "schedule:daily")).toHaveLength(0);
+		expect(JSON.parse(readFileSync(file, "utf8")).schedules.daily.spec).toBe("0 9 * * *");
+
+		makeScheduledPlugin("sched");
+		await mgr.reload();
+		await mgr.flushPersistence();
+		expect(mgr.bgTasks().filter((t) => t.taskId === "schedule:daily")).toHaveLength(1);
+	});
+
 	it("毫秒间隔底线：内存 10s、持久 60s（静默钳制不断言 timer，只不断言落盘声明）", async () => {
 		makePlugin("s");
 		const h = await hostOf("s");

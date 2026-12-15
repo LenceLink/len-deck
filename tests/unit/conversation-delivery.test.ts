@@ -226,6 +226,122 @@ describe("ConversationDelivery（意图队列）", () => {
 		expect(deliver).toHaveBeenCalledTimes(1);
 	});
 
+	it("close() 发生在 await deliver() 期间：在飞意图成功投递只结算一次", async () => {
+		const queue = new ConversationDelivery();
+		queue.park(intent({ tag: "active" }));
+		queue.park(intent({ tag: "queued" }));
+		let release!: (result: "delivered" | "gated") => void;
+		const delivered: DeliveryIntent[] = [];
+		const dropped: { intent: DeliveryIntent; reason: string }[] = [];
+		const open: DeliveryHost = {
+			mode: () => "idle",
+			deliver: (current) =>
+				current.tag === "active"
+					? new Promise((resolve) => {
+							release = resolve;
+						})
+					: Promise.resolve("delivered"),
+			onDelivered: (i) => delivered.push(i),
+			onDropped: (i, reason) => dropped.push({ intent: i, reason }),
+			onRetryable: () => {},
+		};
+		const drain = queue.drain(open);
+		await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+		const droppedByClose = queue.close(open);
+		expect(droppedByClose.map((i) => i.tag)).toEqual(["queued"]);
+		expect(dropped.map((d) => `${d.intent.tag}:${d.reason}`)).toEqual(["queued:closed"]);
+		release("delivered");
+		await drain;
+		expect(delivered.map((i) => i.tag)).toEqual(["active"]);
+		expect(dropped.map((d) => `${d.intent.tag}:${d.reason}`)).toEqual(["queued:closed"]);
+		expect(queue.size).toBe(0);
+		expect(queue.park(intent({ tag: "late" }))).toBe(false);
+	});
+
+	it("close() 发生在 await deliver() 期间且返回 gated：只按 closed 结算一次", async () => {
+		const queue = new ConversationDelivery();
+		queue.park(intent({ tag: "active" }));
+		queue.park(intent({ tag: "queued" }));
+		let release!: (result: "delivered" | "gated") => void;
+		const delivered: DeliveryIntent[] = [];
+		const dropped: { intent: DeliveryIntent; reason: string }[] = [];
+		const open: DeliveryHost = {
+			mode: () => "idle",
+			deliver: (current) =>
+				current.tag === "active"
+					? new Promise((resolve) => {
+							release = resolve;
+						})
+					: Promise.resolve("delivered"),
+			onDelivered: (i) => delivered.push(i),
+			onDropped: (i, reason) => dropped.push({ intent: i, reason }),
+			onRetryable: () => {},
+		};
+		const drain = queue.drain(open);
+		await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+		queue.close(open);
+		release("gated");
+		await drain;
+		expect(delivered).toHaveLength(0);
+		expect(dropped.map((d) => `${d.intent.tag}:${d.reason}`)).toEqual(["queued:closed", "active:closed"]);
+		expect(queue.size).toBe(0);
+	});
+
+	it("close() 发生在 await deliver() 期间且抛错：在飞意图只按 closed 结算一次", async () => {
+		const queue = new ConversationDelivery();
+		queue.park(intent({ tag: "active" }));
+		let reject!: (error: unknown) => void;
+		const dropped: { intent: DeliveryIntent; reason: string }[] = [];
+		const open: DeliveryHost = {
+			mode: () => "idle",
+			deliver: () =>
+				new Promise((_resolve, fail) => {
+					reject = fail;
+				}),
+			onDelivered: () => {},
+			onDropped: (i, reason) => dropped.push({ intent: i, reason }),
+			onRetryable: () => {},
+		};
+		const drain = queue.drain(open);
+		await vi.waitFor(() => expect(reject).toBeTypeOf("function"));
+		queue.close(open);
+		reject(new Error("boom"));
+		await drain;
+		expect(dropped.map((d) => `${d.intent.tag}:${d.reason}`)).toEqual(["active:closed"]);
+		expect(queue.size).toBe(0);
+	});
+
+	it("close() 发生在 await prepare() 期间：不再 deliver，按 closed 结算一次", async () => {
+		const queue = new ConversationDelivery();
+		const dropped: { intent: DeliveryIntent; reason: string }[] = [];
+		const deliver = vi.fn(async () => "delivered" as const);
+		const open: DeliveryHost = {
+			mode: () => "idle",
+			deliver,
+			onDelivered: () => {},
+			onDropped: (i, reason) => dropped.push({ intent: i, reason }),
+			onRetryable: () => {},
+		};
+		let release!: (ready: boolean) => void;
+		queue.park(
+			intent({
+				tag: "active",
+				prepare: () =>
+					new Promise<boolean>((resolve) => {
+						release = resolve;
+					}),
+			}),
+		);
+		const drain = queue.drain(open);
+		await vi.waitFor(() => expect(release).toBeTypeOf("function"));
+		queue.close(open);
+		release(true);
+		await drain;
+		expect(deliver).not.toHaveBeenCalled();
+		expect(dropped.map((d) => `${d.intent.tag}:${d.reason}`)).toEqual(["active:closed"]);
+		expect(queue.size).toBe(0);
+	});
+
 	it("removeKind 只撤掉指定类别（父代理自己取走结果时用）", () => {
 		const queue = new ConversationDelivery();
 		queue.park(intent({ tag: "n1", kind: "subagent-notice" }));

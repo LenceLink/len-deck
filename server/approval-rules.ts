@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { readFileSync, renameSync, statSync } from "node:fs";
 import { writeJsonAtomic } from "./atomic-file.js";
 import { createSerializedJsonWriter, type SerializedJsonWriter } from "./serialized-json-writer.js";
 import { DEFAULT_APPROVAL_RULES } from "./approval-default-rules.js";
@@ -409,6 +409,7 @@ export function normalizeApprovalRule(raw: unknown): ApprovalRule | null {
 export class ApprovalRulesStore {
 	private rules: ApprovalRule[] | null = null;
 	private lastMtime = 0;
+	private blockedReason: string | null = null;
 	/** `.seeded.json` 的可重建标记：`load()` 是同步读，所以只能排队写，但同一文件必须只有一个队列。 */
 	private seededWriter: SerializedJsonWriter | null = null;
 
@@ -454,9 +455,7 @@ export class ApprovalRulesStore {
 	private load(): ApprovalRule[] {
 		let currentMtime = 0;
 		try {
-			if (existsSync(this.filePath)) {
-				currentMtime = statSync(this.filePath).mtimeMs;
-			}
+			currentMtime = statSync(this.filePath).mtimeMs;
 		} catch {
 			currentMtime = 0;
 		}
@@ -465,14 +464,49 @@ export class ApprovalRulesStore {
 			return this.rules;
 		}
 
-		let list: ApprovalRule[] = [];
+		let raw: string | undefined;
+		let corruptReason: string | undefined;
 		try {
-			const parsed = JSON.parse(readFileSync(this.filePath, "utf8")) as unknown;
-			if (Array.isArray(parsed)) {
-				list = parsed.map(normalizeApprovalRule).filter((r): r is ApprovalRule => r !== null);
+			raw = readFileSync(this.filePath, "utf8");
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
+				corruptReason = `读取失败：${(error as Error)?.message ?? String(error)}`;
 			}
-		} catch {
+		}
+
+		let list: ApprovalRule[] = [];
+		if (raw !== undefined) {
+			try {
+				const parsed = JSON.parse(raw) as unknown;
+				if (Array.isArray(parsed)) {
+					list = parsed.map(normalizeApprovalRule).filter((r): r is ApprovalRule => r !== null);
+				} else {
+					corruptReason = "顶层不是数组";
+				}
+			} catch (error) {
+				corruptReason = `不是合法 JSON：${(error as Error)?.message ?? String(error)}`;
+			}
+		}
+
+		if (corruptReason !== undefined) {
+			const backup = `${this.filePath}.corrupt-${Date.now()}`;
+			try {
+				renameSync(this.filePath, backup);
+				this.blockedReason = null;
+				console.warn(
+					`[approval-rules] ${this.filePath} 损坏（${corruptReason}），已改名留存到 ${backup}，本次按默认规则启动`,
+				);
+			} catch (backupError) {
+				this.blockedReason = `审批规则文件损坏且无法备份留存，已拒绝写回：${this.filePath}`;
+				console.error(
+					`[approval-rules] ${this.filePath} 损坏（${corruptReason}），且无法备份留存，本次禁止覆盖原文件：`,
+					backupError,
+				);
+			}
 			list = DEFAULT_APPROVAL_RULES.map((r) => ({ ...r, tools: [...r.tools] }));
+		} else {
+			this.blockedReason = null;
+			if (raw === undefined) list = DEFAULT_APPROVAL_RULES.map((r) => ({ ...r, tools: [...r.tools] }));
 		}
 
 		const seeded = this.loadSeeded();
@@ -488,7 +522,7 @@ export class ApprovalRulesStore {
 			seeded.add(def.id);
 		}
 
-		if (grown || seeded.size > 0) {
+		if ((grown || seeded.size > 0) && !this.blockedReason) {
 			this.saveSeeded(seeded);
 		}
 
@@ -497,13 +531,18 @@ export class ApprovalRulesStore {
 		return this.rules;
 	}
 
-	private async persist(): Promise<void> {
+	private async persist(): Promise<string | null> {
+		if (this.blockedReason) {
+			console.warn(`[approval-rules] ${this.blockedReason}`);
+			return this.blockedReason;
+		}
 		try {
 			await writeJsonAtomic(this.filePath, this.rules ?? []);
 			try {
 				this.lastMtime = statSync(this.filePath).mtimeMs;
 			} catch {}
 		} catch {}
+		return null;
 	}
 
 	list(): ApprovalRule[] {
@@ -515,6 +554,7 @@ export class ApprovalRulesStore {
 		if (!rule) return "规则格式非法（缺少名称、工具列表或正则格式错误）";
 
 		const list = this.load();
+		if (this.blockedReason) return this.blockedReason;
 		const idx = list.findIndex((r) => r.id === rule.id);
 		if (idx >= 0) {
 			if (list[idx].builtin) {
@@ -524,12 +564,13 @@ export class ApprovalRulesStore {
 		} else {
 			list.push(rule);
 		}
-		await this.persist();
-		return null;
+		return await this.persist();
 	}
 
 	async saveAll(inputs: unknown[]): Promise<string | null> {
 		if (!Array.isArray(inputs)) return "规则列表必须是数组";
+		this.load();
+		if (this.blockedReason) return this.blockedReason;
 		const normalized: ApprovalRule[] = [];
 		const ids = new Set<string>();
 
@@ -552,19 +593,18 @@ export class ApprovalRulesStore {
 		}
 
 		this.rules = normalized;
-		await this.persist();
-		return null;
+		return await this.persist();
 	}
 
 	async remove(id: string): Promise<boolean> {
 		const list = this.load();
+		if (this.blockedReason) return false;
 		const idx = list.findIndex((r) => r.id === id);
 		if (idx < 0) return false;
 		if (list[idx].builtin) return false;
 
 		list.splice(idx, 1);
-		await this.persist();
-		return true;
+		return (await this.persist()) === null;
 	}
 
 	async resetBuiltin(id: string): Promise<boolean> {
@@ -572,13 +612,13 @@ export class ApprovalRulesStore {
 		if (!def) return false;
 
 		const list = this.load();
+		if (this.blockedReason) return false;
 		const idx = list.findIndex((r) => r.id === id);
 		if (idx >= 0) {
 			list[idx] = { ...def, tools: [...def.tools] };
 		} else {
 			list.push({ ...def, tools: [...def.tools] });
 		}
-		await this.persist();
-		return true;
+		return (await this.persist()) === null;
 	}
 }

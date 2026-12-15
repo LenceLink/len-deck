@@ -282,9 +282,9 @@ export function createLocalTaskBridge(options: LocalTaskBridgeOptions): LocalTas
 							}),
 						).catch(() => false);
 					},
-					onFullReport(taskId, attemptId, fullReport) {
+					async onFullReport(taskId, attemptId, fullReport) {
 						if (taskId !== task.id || attemptId !== task.attemptId) throw new Error("Report task binding mismatch");
-						if (!runtime.reportOutbox?.get(task)) runtime.reportOutbox?.capture(task, fullReport);
+						if (!runtime.reportOutbox?.get(task)) await runtime.reportOutbox?.capture(task, fullReport);
 					},
 					onToolLifecycle(lifecycle) {
 						markActivity(task);

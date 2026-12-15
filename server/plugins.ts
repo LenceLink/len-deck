@@ -661,6 +661,8 @@ export interface PluginBgTask {
 	stop?: () => void;
 	status?: string;
 	since: number;
+	/** 持久 schedule：停机收摊不能调 stop（stop=off 会删 schedules.json 声明）。 */
+	persistent?: boolean;
 }
 
 const MESSAGE_TIMEOUT_MS = 30_000;
@@ -2759,6 +2761,18 @@ export class PluginManager {
 	private deactivateEntry(id: string, p: LoadedPlugin, opts?: { quiet?: boolean }): void {
 		this.runDeactivate(id, p.deactivate);
 		this.releaseEntry(p, opts);
+		const bgTasks = this.pluginBgTasks.get(id);
+		if (bgTasks) {
+			for (const task of bgTasks.values()) {
+				try {
+					task.stop?.();
+				} catch {}
+			}
+			this.pluginBgTasks.delete(id);
+			try {
+				this.onBgTasksChanged?.();
+			} catch {}
+		}
 		this.loaded.delete(id);
 		this.messageHandlers.delete(id);
 		this.attempted.delete(id);
@@ -2785,8 +2799,11 @@ export class PluginManager {
 		for (const effects of this.activatingEffects) effects.release();
 		this.activatingEffects.clear();
 		// 单插件拆解只走 `deactivateEntry`；常驻后台任务先停一遍，避免进程资源依赖插件清理钩子。
+		// 持久 schedule 的 stop=off() 会删 schedules.json 声明（那是插件主动取消），停机收摊改由
+		// effect 清理取消定时器并下线后台任务，保留声明供重启恢复。
 		for (const [id, p] of [...this.loaded]) {
 			for (const t of this.pluginBgTasks.get(id)?.values() ?? []) {
+				if (t.persistent) continue;
 				try {
 					t.stop?.();
 				} catch {}
@@ -4483,6 +4500,7 @@ export class PluginManager {
 						since: Date.now(),
 						status: statusText(),
 						stop: () => off(),
+						persistent: true,
 					};
 					bgTaskTable.set(taskId, entry);
 					self.pluginBgTasks.set(info.id, bgTaskTable);
@@ -4567,10 +4585,13 @@ export class PluginManager {
 					}
 					if (grace !== undefined) clearTimeout(grace);
 				};
-				const off = (): void => {
-					if (!isCurrent()) return;
+				const cleanup = (): void => {
 					cancelTimer();
 					bgUnreg?.();
+				};
+				const off = (): void => {
+					if (!isCurrent()) return;
+					cleanup();
 					if (persistent) {
 						const records = loadScheduleRecords(stateDir);
 						if (sid in records) {
@@ -4579,7 +4600,7 @@ export class PluginManager {
 						}
 					}
 				};
-				effects.add(`schedule:${sid}`, cancelTimer);
+				effects.add(`schedule:${sid}`, cleanup);
 				return off;
 			},
 			models: {

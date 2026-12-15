@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { CONPTY_DA1_REPLY, splitConptyDa1, stripTerminalQueryRequests } from "../../server/terminal-query.js";
 import { TerminalManager } from "../../server/terminals.js";
 import type { ServerMessage } from "../../server/protocol.js";
@@ -87,6 +87,86 @@ function putTerminal(mgr: TerminalManager, id: string, output: string): void {
 	};
 	(mgr as unknown as { terms: Map<string, unknown> }).terms.set(id, entry);
 }
+
+describe("ConPTY DA1 握手（registerPty）", () => {
+	function fakePty() {
+		let onData: ((data: string) => void) | undefined;
+		const writes: string[] = [];
+		const pty = {
+			write: vi.fn((data: string) => {
+				writes.push(data);
+			}),
+			onData: vi.fn((cb: (data: string) => void) => {
+				onData = cb;
+				return { dispose() {} };
+			}),
+			onExit: vi.fn(() => ({ dispose() {} })),
+		};
+		return { pty, writes, emit: (data: string) => onData?.(data) };
+	}
+	function register(mgr: TerminalManager, id: string, pty: unknown, conptyHandshake: boolean): any {
+		(mgr as any).registerPty(
+			id,
+			pty,
+			"/tmp",
+			80,
+			24,
+			id,
+			undefined,
+			false,
+			undefined,
+			undefined,
+			undefined,
+			conptyHandshake,
+		);
+		return (mgr as any).terms.get(id);
+	}
+
+	it("conptyHandshake=true：拦截 DA1 并只应答一次", () => {
+		vi.useFakeTimers();
+		try {
+			const { mgr } = makeManager();
+			const pty = fakePty();
+			const entry = register(mgr, "c1", pty.pty, true);
+			expect(entry.conptyHandshake).toBe(false);
+			pty.emit("\x1b[1t\x1b[c\x1b[?1004h");
+			expect(pty.writes).toEqual([CONPTY_DA1_REPLY]);
+			expect(entry.conptyHandshake).toBe(true);
+			expect(entry.output).toBe("\x1b[1t\x1b[?1004h");
+			pty.emit("hello\x1b[c");
+			expect(pty.writes).toEqual([CONPTY_DA1_REPLY]);
+			expect(entry.output).toBe("\x1b[1t\x1b[?1004hhello\x1b[c");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("conptyHandshake=true：3s 未收到 DA1 时兜底放行被扣住的前缀", () => {
+		vi.useFakeTimers();
+		try {
+			const { mgr, sent } = makeManager();
+			const pty = fakePty();
+			const entry = register(mgr, "c2", pty.pty, true);
+			pty.emit("\x1b[1t\x1b[");
+			expect(entry.output).toBe("\x1b[1t");
+			expect(entry.conptyHandshake).toBe(false);
+			vi.advanceTimersByTime(2_999);
+			expect(entry.output).toBe("\x1b[1t");
+			vi.advanceTimersByTime(1);
+			expect(entry.conptyHandshake).toBe(true);
+			expect(entry.output).toBe("\x1b[1t\x1b[");
+			expect(pty.writes).toEqual([]);
+			vi.advanceTimersByTime(16);
+			const streamed = sent
+				.filter((m) => m.type === "terminal_output")
+				.map((m) => (m as { data: string }).data)
+				.join("");
+			expect(streamed).toContain("\x1b[1t\x1b[");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+});
 
 describe("历史回放不再让终端回话", () => {
 	it("replay() 给出的是去掉查询请求的历史", () => {

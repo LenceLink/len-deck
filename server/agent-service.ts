@@ -16683,7 +16683,9 @@ export class ClientSession implements DispatchSession {
 		let pendingForkFile: string | undefined;
 		let pendingForkRuntime: AgentSessionRuntime | undefined;
 		let pendingForkTerminals: TerminalManager | undefined;
+		let forkedConversationId: string | undefined;
 		let forkPublished = false;
+		const prevActiveId = this.activeId;
 		try {
 			const currentSessionFile = targetConv.session.sessionFile;
 			const isPersisted =
@@ -16692,6 +16694,7 @@ export class ClientSession implements DispatchSession {
 			const prevModel = targetConv.session.agent.state.model ?? null;
 			const prevThinking = targetConv.session.thinkingLevel ?? null;
 			const conversationId = this.nextConversationId();
+			forkedConversationId = conversationId;
 			const terminals = this.makeTerminalManager(conversationId, targetConv.cwd);
 			pendingForkTerminals = terminals;
 
@@ -16775,10 +16778,10 @@ export class ClientSession implements DispatchSession {
 			}
 
 			this.convs.set(conversationId, newConv);
-			forkPublished = true;
 			this.activeId = conversationId;
-			if (displaced) this.removeConversation(displaced.id);
 			await this.bindSession();
+			forkPublished = true;
+			if (displaced) this.removeConversation(displaced.id);
 			this.invalidateSessionInfos();
 			this.scheduleSessionsRefresh();
 
@@ -16803,6 +16806,10 @@ export class ClientSession implements DispatchSession {
 			});
 		} catch (err) {
 			if (!forkPublished) {
+				if (forkedConversationId) {
+					this.convs.delete(forkedConversationId);
+					if (this.activeId === forkedConversationId) this.activeId = prevActiveId;
+				}
 				await pendingForkRuntime?.dispose().catch(() => {});
 				pendingForkTerminals?.killAll();
 				if (pendingForkFile) {

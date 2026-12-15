@@ -108,6 +108,62 @@ describe("Bot-only device runtime", () => {
 		}
 	});
 
+	it("awaits full report capture before recordTaskFinish records real report metadata", async () => {
+		const f = await fixture();
+		const fullReport = "完整报告🙂".repeat(2000);
+		let release!: () => void;
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		let started!: () => void;
+		const captureStarted = new Promise<void>((resolve) => {
+			started = resolve;
+		});
+		const runtime = createDeviceRuntime({
+			...f.options,
+			executorFactory(options) {
+				return {
+					async run(task) {
+						await options.onFullReport?.(task.id, task.attemptId, fullReport);
+						return "excerpt";
+					},
+					close() {},
+				};
+			},
+		});
+		cleanups.push(() => runtime.close());
+		const originalCapture = runtime.reportOutbox.capture.bind(runtime.reportOutbox);
+		const spy = vi.spyOn(runtime.reportOutbox, "capture").mockImplementation(async (taskInput, text) => {
+			started();
+			await gate;
+			return originalCapture(taskInput, text);
+		});
+		const pending = runtime.onTask(f.task("room0"));
+		await captureStarted;
+		let settled = false;
+		void pending.then(
+			() => {
+				settled = true;
+			},
+			() => {
+				settled = true;
+			},
+		);
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(settled).toBe(false);
+		release();
+		await expect(pending).resolves.toBe("excerpt");
+		spy.mockRestore();
+		const [entry] = runtime.recovery.getPendingOutbox();
+		expect(entry?.reportMetadata).toMatchObject({
+			missing: false,
+			rejected: false,
+			uploadPending: true,
+			totalBytes: Buffer.byteLength(fullReport),
+			publicError: "report_upload_pending",
+		});
+	});
+
 	it("keeps the dispatch lease identity in the durable outcome", async () => {
 		const f = await fixture();
 		const runtime = createDeviceRuntime({

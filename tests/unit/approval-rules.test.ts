@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -425,6 +425,72 @@ describe("ApprovalRulesStore 持久化库与播种机制", () => {
 		const item = store.list().find((r) => r.id === "builtin.bash.rm-rf");
 		expect(item?.builtin).toBe(true);
 		expect(await store.remove("builtin.bash.rm-rf")).toBe(false);
+	});
+
+	it("损坏 JSON：改名备份 .corrupt-*，按默认规则启动且后续可写", async () => {
+		const corrupt = '{"broken":';
+		writeFileSync(storePath, corrupt, "utf8");
+		const store = new ApprovalRulesStore(storePath);
+		expect(store.list().length).toBe(DEFAULT_APPROVAL_RULES.length);
+		const backups = readdirSync(tmpDir).filter((f) => f.startsWith("approval-rules.json.corrupt-"));
+		expect(backups).toHaveLength(1);
+		expect(readFileSync(join(tmpDir, backups[0]!), "utf8")).toBe(corrupt);
+		expect(existsSync(storePath)).toBe(false);
+		expect(
+			await store.upsert({
+				id: "custom.after-corrupt",
+				enabled: true,
+				tools: ["bash"],
+				field: "command",
+				match: "contains",
+				value: "danger",
+				action: "deny",
+				label: "损坏后可写",
+			}),
+		).toBeNull();
+		expect(existsSync(storePath)).toBe(true);
+	});
+
+	it("顶层非数组 JSON：同样备份并初始化默认规则", () => {
+		const corrupt = JSON.stringify({ id: "not-array", label: "x" });
+		writeFileSync(storePath, corrupt, "utf8");
+		const store = new ApprovalRulesStore(storePath);
+		expect(store.list().length).toBe(DEFAULT_APPROVAL_RULES.length);
+		const backups = readdirSync(tmpDir).filter((f) => f.startsWith("approval-rules.json.corrupt-"));
+		expect(backups).toHaveLength(1);
+		expect(readFileSync(join(tmpDir, backups[0]!), "utf8")).toBe(corrupt);
+	});
+
+	it("损坏且备份失败：拒绝写回，不覆盖原文件", async () => {
+		const now = 1_700_000_000_000;
+		const nowSpy = vi.spyOn(Date, "now").mockReturnValue(now);
+		try {
+			const occupied = `${storePath}.corrupt-${now}`;
+			mkdirSync(occupied);
+			writeFileSync(join(occupied, "keep"), "x");
+			const corrupt = "{not-json";
+			writeFileSync(storePath, corrupt, "utf8");
+			const store = new ApprovalRulesStore(storePath);
+			expect(store.list().length).toBe(DEFAULT_APPROVAL_RULES.length);
+			const err = await store.upsert({
+				id: "custom.blocked",
+				enabled: true,
+				tools: ["bash"],
+				field: "command",
+				match: "contains",
+				value: "danger",
+				action: "deny",
+				label: "不应写回",
+			});
+			expect(err).toMatch(/拒绝写回|无法备份/);
+			expect(readFileSync(storePath, "utf8")).toBe(corrupt);
+			expect(await store.saveAll([])).toMatch(/拒绝写回|无法备份/);
+			expect(readFileSync(storePath, "utf8")).toBe(corrupt);
+			expect(await store.remove("custom.blocked")).toBe(false);
+			expect(readFileSync(storePath, "utf8")).toBe(corrupt);
+		} finally {
+			nowSpy.mockRestore();
+		}
 	});
 });
 

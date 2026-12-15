@@ -140,6 +140,7 @@ export class ConversationDelivery {
 	private draining = false;
 	private drainRequested = false;
 	private closed = false;
+	private activeIntent: DeliveryIntent | null = null;
 
 	get size(): number {
 		return this.queue.length;
@@ -183,13 +184,19 @@ export class ConversationDelivery {
 		return removed;
 	}
 
-	/** 关掉队列：留在里面的意图全部丢弃并回报。 */
+	/** 关掉队列：尚未开始投递的意图全部丢弃并回报；在飞意图交给 drain 结算一次。 */
 	close(host: DeliveryHost): DeliveryIntent[] {
 		this.closed = true;
-		const rest = this.queue;
-		this.queue = [];
-		for (const intent of rest) host.onDropped(intent, "closed");
-		return rest;
+		const active = this.activeIntent;
+		const dropped: DeliveryIntent[] = [];
+		const remaining: DeliveryIntent[] = [];
+		for (const intent of this.queue) {
+			if (intent === active) remaining.push(intent);
+			else dropped.push(intent);
+		}
+		this.queue = remaining;
+		for (const intent of dropped) host.onDropped(intent, "closed");
+		return dropped;
 	}
 
 	/** 从队列中按引用精准移除指定意图（避免 await 期间被 removeKind 变动后 shift 错删下一条）。 */
@@ -228,39 +235,68 @@ export class ConversationDelivery {
 					if (mode === "gated") return;
 
 					const intent = this.queue[0];
-					if (intent.prepare) {
-						let ready = false;
+					this.activeIntent = intent;
+					try {
+						if (intent.prepare) {
+							let ready = false;
+							try {
+								ready = await intent.prepare();
+							} catch (error) {
+								this.removeIntent(intent);
+								if (this.closed) host.onDropped(intent, "closed");
+								else host.onDropped(intent, "failed", error);
+								continue;
+							}
+							if (this.closed) {
+								this.removeIntent(intent);
+								host.onDropped(intent, "closed");
+								continue;
+							}
+							if (!ready) {
+								this.removeIntent(intent);
+								host.onDropped(intent, "superseded");
+								continue;
+							}
+						}
+
+						let result: DeliveryResult;
 						try {
-							ready = await intent.prepare();
+							result = await host.deliver(intent);
 						} catch (error) {
+							if (this.closed) {
+								this.removeIntent(intent);
+								host.onDropped(intent, "closed");
+								continue;
+							}
+							if (isCompactionRejection(error)) return;
 							this.removeIntent(intent);
 							host.onDropped(intent, "failed", error);
 							continue;
 						}
-						if (!ready) {
+						if (this.closed) {
 							this.removeIntent(intent);
-							host.onDropped(intent, "superseded");
+							if (result === "delivered") {
+								try {
+									host.onDelivered(intent);
+								} catch (error) {
+									host.onRetryable(intent, error);
+								}
+							} else {
+								host.onDropped(intent, "closed");
+							}
 							continue;
 						}
-					}
+						if (result === "gated") return;
 
-					let result: DeliveryResult;
-					try {
-						result = await host.deliver(intent);
-					} catch (error) {
-						if (isCompactionRejection(error)) return;
 						this.removeIntent(intent);
-						host.onDropped(intent, "failed", error);
-						continue;
-					}
-					if (result === "gated") return;
-
-					this.removeIntent(intent);
-					try {
-						host.onDelivered(intent);
-					} catch (error) {
-						// 投递已成事实，提交点副作用出错不能回滚，也不能影响队列一致性。
-						host.onRetryable(intent, error);
+						try {
+							host.onDelivered(intent);
+						} catch (error) {
+							// 投递已成事实，提交点副作用出错不能回滚，也不能影响队列一致性。
+							host.onRetryable(intent, error);
+						}
+					} finally {
+						this.activeIntent = null;
 					}
 				}
 			} while (this.drainRequested && !this.closed && this.queue.length > 0 && host.mode() !== "gated");

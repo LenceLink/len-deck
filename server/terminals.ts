@@ -1560,7 +1560,7 @@ export class TerminalManager {
 			used: agentBash || command !== undefined || nativeCli !== undefined,
 			locale,
 			agentPendingLine: "",
-			conptyHandshake: conptyHandshake || undefined,
+			conptyHandshake: conptyHandshake ? false : undefined,
 		};
 		this.terms.set(id, entry);
 		pty.onData((data) => {
