@@ -36,6 +36,7 @@ import {
 	legacyToDisabled,
 	normalizeDisabledAgentTools,
 	normalizeLazyOnDemandList,
+	normalizeSessionAllowedTools,
 	normalizeToolOnDemandList,
 	filterToolsByPreset,
 	presetAllowsPluginTools,
@@ -402,5 +403,46 @@ describe("预设语义总表（见 tool-manager.ts 语义注释）", () => {
 		expect(presetHasQuestionnaire("reader")).toBe(true);
 		for (const p of ["minimal", "code", "ask"]) expect(presetHasQuestionnaire(p)).toBe(false);
 		expect(presetHasQuestionnaire("nope")).toBe(true);
+	});
+});
+
+describe("会话级工具白名单（sessionAllowedTools）", () => {
+	it("normalizeSessionAllowedTools：去空白去重，空输入返回 undefined", () => {
+		expect(normalizeSessionAllowedTools(undefined)).toBeUndefined();
+		expect(normalizeSessionAllowedTools(null)).toBeUndefined();
+		expect(normalizeSessionAllowedTools([])).toBeUndefined();
+		expect(normalizeSessionAllowedTools(["  ", ""])).toBeUndefined();
+		expect([...(normalizeSessionAllowedTools([" read ", "grep", "read", "find", "ls"]) ?? [])]).toEqual([
+			"read",
+			"grep",
+			"find",
+			"ls",
+		]);
+	});
+
+	it("applyAgentToolsGating：启用 allowedTools 时严格取交集，屏蔽宿主与 forceActive 工具且不提权", () => {
+		const s = fakeSet([
+			"read",
+			"grep",
+			"find",
+			"ls",
+			"bash",
+			"edit",
+			"write",
+			"load_tools",
+			"plan_update",
+			"conversation",
+		]);
+		// 即使传了 forceActive: ["load_tools"]，也不能绕过白名单；同时 grep 在全局 disabled 里，不能提权
+		applyAgentToolsGating(s, ["grep"], "standard", {
+			forceActive: ["load_tools"],
+			allowedTools: new Set(["read", "grep", "find", "ls", "nonexistent_tool"]),
+		});
+		expect(s.peek().sort()).toEqual(["find", "ls", "read"]);
+
+		// 清除 allowedTools 后恢复默认门控，不污染后续调用
+		applyAgentToolsGating(s, [], "standard");
+		expect(s.peek()).toContain("bash");
+		expect(s.peek()).toContain("edit");
 	});
 });

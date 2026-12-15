@@ -401,6 +401,7 @@ import {
 	lazyLoadingDisabledTools,
 	LOAD_TOOLS_TOOL_NAME,
 	normalizeLazyOnDemandList,
+	normalizeSessionAllowedTools,
 	partitionLazyTools,
 	CANVAS_TOOL_NAME,
 	localizedName,
@@ -11083,8 +11084,10 @@ export class ClientSession implements DispatchSession {
 				disabled.add(toolName);
 			}
 		}
+		const sessionAllowed =
+			conv?.sessionAllowedTools && conv.sessionAllowedTools.size > 0 ? conv.sessionAllowedTools : undefined;
 		let loadedNames: string[] = [];
-		const lazy = this.lazyEffectiveOn();
+		const lazy = !sessionAllowed && this.lazyEffectiveOn();
 		if (lazy) {
 			try {
 				const loaded = this.lazyLoadedFor(session, this.sessionHasTranscript(session));
@@ -11105,9 +11108,13 @@ export class ClientSession implements DispatchSession {
 		}
 		applyAgentToolsGating(session, [...disabled], targetPreset, {
 			forceActive: lazy && targetPreset !== "ask" ? [LOAD_TOOLS_TOOL_NAME, ...loadedNames] : [],
+			allowedTools: sessionAllowed,
 		});
 		const ownerId = conv?.id;
-		const subagentOff = disabled.has("conversation") || SPAWN_TOOLS_BARRED.has(session);
+		const subagentOff =
+			disabled.has("conversation") ||
+			SPAWN_TOOLS_BARRED.has(session) ||
+			(sessionAllowed ? !sessionAllowed.has("conversation") : false);
 		syncSubagentOverride(session as unknown as OverrideSessionLike, subagentOff, (name) =>
 			mergeConversationTools([
 				...(ownerId
@@ -13927,8 +13934,10 @@ export class ClientSession implements DispatchSession {
 		onReady?: (id: string) => void,
 		independent = true,
 		botId?: string,
+		allowedTools?: string[],
 	): Promise<boolean> {
 		if (this.quiesceBlocked()) return false;
+		const normalizedAllowedTools = normalizeSessionAllowedTools(allowedTools);
 		// 私聊 = 普通对话 + Bot 身份：先把常驻能力建好，建会话时按 Bot 的目录/模型/工具/prompt 走。
 		const botChat = botId ? await createBotChatCapability(botId) : undefined;
 		if (botId && !botChat) {
@@ -13968,8 +13977,11 @@ export class ClientSession implements DispatchSession {
 		const active = this.convs.get(this.activeId);
 		const reuseActive = botChat ? sameBotChat(active) : !active?.botId;
 		if (!ephemeral && active && !active.transferring && isBlank(active) && reuseActive) {
+			// 复用空白会话时按本次请求重置会话级工具白名单，避免与上一次会话串权
+			active.sessionAllowedTools = normalizedAllowedTools;
 			if (_preset) await this.selectAgentPreset(_preset);
 			else {
+				this.applyToolGating(active.session, active.agentPreset);
 				this.pushSettings();
 				this.flushSnapshot();
 			}
@@ -13982,9 +13994,13 @@ export class ClientSession implements DispatchSession {
 				if (conv.id === this.activeId || conv.transferring) continue;
 				if (botChat ? conv.botId !== botChat.bot.id : !!conv.botId) continue;
 				if (isBlank(conv)) {
+					conv.sessionAllowedTools = normalizedAllowedTools;
 					await this.switchConversation(conv.id);
 					if (_preset) await this.selectAgentPreset(_preset);
-					else this.flushSnapshot();
+					else {
+						this.applyToolGating(conv.session, conv.agentPreset);
+						this.flushSnapshot();
+					}
 					this.setConversationIndependent(conv.id, independent);
 					onReady?.(conv.id);
 					return true;
@@ -14081,6 +14097,7 @@ export class ClientSession implements DispatchSession {
 				const hit = PI_AGENT_PRESETS.find((p) => p.id === _preset);
 				if (hit) conv.agentPreset = hit.id;
 			}
+			conv.sessionAllowedTools = normalizedAllowedTools;
 			this.applyToolGating(conv.session, conv.agentPreset);
 			const prevActiveId = this.activeId;
 			this.convs.set(conv.id, conv);
@@ -16251,8 +16268,9 @@ export class ClientSession implements DispatchSession {
 		return null;
 	}
 
-	async switchSession(path: string, sessionId?: string, independent?: boolean): Promise<void> {
+	async switchSession(path: string, sessionId?: string, independent?: boolean, allowedTools?: string[]): Promise<void> {
 		if (this.quiesceBlocked()) return;
+		const normalizedAllowedTools = normalizeSessionAllowedTools(allowedTools);
 		const timing = startLoadTiming();
 		let outcome: "loaded" | "reused" | "stopped" | "error" = "stopped";
 		let openedRuntime: AgentSessionRuntime | null = null;
@@ -16283,6 +16301,8 @@ export class ClientSession implements DispatchSession {
 						sid = conv.session.sessionId;
 					} catch {}
 					if (sid === wantSid || conv.id === wantSid) {
+						conv.sessionAllowedTools = normalizedAllowedTools;
+						this.applyToolGating(conv.session, conv.agentPreset);
 						if (independent !== undefined) this.setConversationIndependent(conv.id, independent);
 						await this.switchConversation(conv.id);
 						outcome = "reused";
@@ -16330,6 +16350,8 @@ export class ClientSession implements DispatchSession {
 			for (const conv of this.convs.values()) {
 				const sessionFile = conv.session.sessionFile;
 				if (sessionFile && resolve(sessionFile) === targetPath) {
+					conv.sessionAllowedTools = normalizedAllowedTools;
+					this.applyToolGating(conv.session, conv.agentPreset);
 					if (independent !== undefined) this.setConversationIndependent(conv.id, independent);
 					await this.switchConversation(conv.id);
 					outcome = "reused";
@@ -16352,6 +16374,8 @@ export class ClientSession implements DispatchSession {
 				const ongoingId = await inflight.catch(() => undefined);
 				const ongoing = ongoingId ? this.convs.get(ongoingId) : undefined;
 				if (ongoing) {
+					ongoing.sessionAllowedTools = normalizedAllowedTools;
+					this.applyToolGating(ongoing.session, ongoing.agentPreset);
 					if (independent !== undefined) this.setConversationIndependent(ongoing.id, independent);
 					if (ongoing.id !== this.activeId) await this.switchConversation(ongoing.id);
 					outcome = "reused";
@@ -16514,6 +16538,8 @@ export class ClientSession implements DispatchSession {
 				conv.session.sessionManager.appendCustomEntry("webui/independent", { independent });
 				conv.independent = independent;
 			}
+			conv.sessionAllowedTools = normalizedAllowedTools;
+			this.applyToolGating(conv.session, conv.agentPreset);
 			conv.listed = true;
 			conv.promptedSinceActive = true;
 			conv.viewOnly = true;

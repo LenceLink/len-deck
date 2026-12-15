@@ -330,6 +330,7 @@ export interface CollaborationSession {
 		onReady?: (id: string) => void,
 		independent?: boolean,
 		botId?: string,
+		allowedTools?: string[],
 	): Promise<boolean | void>;
 	/** 打开某个 Bot 的私聊：默认回到同一个对话，`fresh` 才新开一条（见 device-center/bot-chat.ts）。 */
 	openBotChat?(botId: string, opts?: { fresh?: boolean }): Promise<boolean>;
@@ -347,7 +348,7 @@ export interface CollaborationSession {
 	persistConversation?(id: string): Promise<void>;
 	setConversationPinned?(id: string, pinned: boolean): Promise<void>;
 	pinSession?(path: string, pinned: boolean): Promise<void>;
-	switchSession(path: string, sessionId?: string, independent?: boolean): Promise<void>;
+	switchSession(path: string, sessionId?: string, independent?: boolean, allowedTools?: string[]): Promise<void>;
 	switchConversation(id: string): Promise<void>;
 	/** 同族引擎热切换时，从上一个引擎继承当前工作目录与激活会话（未落盘空白草稿则保持空白） */
 	adoptSiblingEngineContext?(

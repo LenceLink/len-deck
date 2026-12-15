@@ -504,18 +504,41 @@ export function setAgentToolsEnabled(session: ActiveToolSet, names: readonly str
 	}
 }
 
+/**
+ * 规范化会话级工具白名单：去空白、去重；未传或全为空时返回 undefined（表示不启用会话白名单）。
+ */
+export function normalizeSessionAllowedTools(raw?: readonly string[] | null): Set<string> | undefined {
+	if (!Array.isArray(raw)) return undefined;
+	const out = new Set<string>();
+	for (const item of raw) {
+		if (typeof item !== "string") continue;
+		const name = item.trim();
+		if (name) out.add(name);
+	}
+	return out.size > 0 ? out : undefined;
+}
+
 export function applyAgentToolsGating(
 	session: ActiveToolSet,
 	disabled: readonly string[],
 	preset?: string,
 	options?: {
 		forceActive?: readonly string[];
+		/** 会话级工具白名单：启用时最终激活集合严格收敛到 `getAllTools() ∩ allowedTools \ disabled`，防止宿主/延迟工具绕过。 */
+		allowedTools?: ReadonlySet<string>;
 	},
 ): void {
 	try {
 		const off = new Set(disabled);
 		const allNames = session.getAllTools().map((t) => t.name);
 		const initialActiveNames = new Set(session.getActiveToolNames());
+		const sessionAllowed = options?.allowedTools && options.allowedTools.size > 0 ? options.allowedTools : undefined;
+		if (sessionAllowed) {
+			// 只收紧、不提权：仅保留当前运行时已注册、在白名单内、且未被全局/模式禁用的工具
+			const restricted = allNames.filter((name) => sessionAllowed.has(name) && !off.has(name));
+			session.setActiveToolsByName(restricted);
+			return;
+		}
 
 		const names = new Set<string>();
 		for (const name of allNames) {

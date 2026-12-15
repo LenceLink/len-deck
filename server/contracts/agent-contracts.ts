@@ -109,6 +109,8 @@ export interface Conversation {
 	subagentWorktreePromise?: Promise<SubagentWorktreeContext | undefined>;
 	subagentSecurityMode?: SubagentSecurityMode;
 	subagentAllowedTools?: Set<string>;
+	/** 外部调用方通过 new_chat/switch_session 声明的会话级工具白名单（仅内存态，不写全局配置）。 */
+	sessionAllowedTools?: Set<string>;
 	suspendedSubagents?: Set<Conversation>;
 	consecutiveIdleWakeTurns?: number;
 	wakeReason?: "subagent_completion" | "user" | "other";

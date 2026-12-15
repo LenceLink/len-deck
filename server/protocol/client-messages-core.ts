@@ -166,6 +166,8 @@ export type ClientCoreMessage =
 			cwd?: string;
 			/** 私聊：把会话绑定到本机这个 Bot（普通对话 + Bot 身份；群聊仍走房间与 @ 路由）。 */
 			botId?: string;
+			/** 会话级工具白名单（仅对本次会话生效，只收紧不提权，不写入全局设置）。 */
+			allowedTools?: string[];
 	  }
 	| {
 			type: "new_cli_chat";
@@ -225,7 +227,15 @@ export type ClientCoreMessage =
 	| { type: "get_tool_info"; name: string }
 	| { type: "get_tool_prompt"; name: string }
 	| { type: "list_sessions"; path: string; limit?: number; force?: boolean }
-	| { type: "switch_session"; path: string; sessionId?: string; independent?: boolean; engine?: EngineId }
+	| {
+			type: "switch_session";
+			path: string;
+			sessionId?: string;
+			independent?: boolean;
+			engine?: EngineId;
+			/** 会话级工具白名单（仅对当前切换后的内存会话生效，未传则清除先前白名单）。 */
+			allowedTools?: string[];
+	  }
 	| { type: "switch_conversation"; id: string; engine?: EngineId }
 	| { type: "take_over_conversation"; owner: string; id: string }
 	| { type: "peek_elsewhere_question"; owner: string; id: string }

@@ -73,7 +73,7 @@ export function handleSessionLifecycleMessage(
 				const pending =
 					msg.type === "new_cli_chat"
 						? cs.newCliChat?.(msg.config, msg.cwd, acknowledge)
-						: cs.newChat(msg.preset, msg.ephemeral, acknowledge, msg.independent, msg.botId);
+						: cs.newChat(msg.preset, msg.ephemeral, acknowledge, msg.independent, msg.botId, msg.allowedTools);
 				await Promise.resolve(pending);
 			}).then(
 				() => acknowledge(),
@@ -227,7 +227,7 @@ export function handleSessionLifecycleMessage(
 			) {
 				return true;
 			}
-			void runWorkspaceCommand(cs, () => cs.switchSession(msg.path, msg.sessionId, msg.independent), {
+			void runWorkspaceCommand(cs, () => cs.switchSession(msg.path, msg.sessionId, msg.independent, msg.allowedTools), {
 				label: "switch_session",
 			}).catch((err) => {
 				send?.({
