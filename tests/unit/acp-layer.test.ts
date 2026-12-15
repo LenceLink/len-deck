@@ -453,11 +453,9 @@ describe("ACP protocol helpers", () => {
 			contextWindow: 64_000,
 		});
 		expect(
-			parseAcpUsage(
-				{ inputTokens: 84, cachedReadTokens: 14976, outputTokens: 10, totalTokens: 15070 },
-				200_000,
-				{ inputExcludesCached: true },
-			),
+			parseAcpUsage({ inputTokens: 84, cachedReadTokens: 14976, outputTokens: 10, totalTokens: 15070 }, 200_000, {
+				inputExcludesCached: true,
+			}),
 		).toEqual({
 			inputTokens: 84,
 			cacheReadTokens: 14976,

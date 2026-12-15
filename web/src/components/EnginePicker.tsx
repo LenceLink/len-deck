@@ -232,109 +232,109 @@ export function EnginePicker({ direction, align, className, label, caret = false
 						<div className="engine-picker-subtitle">{t("enginePickerDesc")}</div>
 
 						<div className="engine-picker-list" role="menu">
-					{SUPPORTED_ENGINES.filter((item) => !hiddenSet.has(item.id)).map((item) => {
-						const isSelected = item.id === engine;
-						const status = engines.find((e) => e.id === item.id);
-						const isInstalled = item.id === "pi" || (status ? status.installed : false);
-						const isUpdating = Boolean(status?.updating);
-						const isUninstalling = Boolean(status?.uninstalling);
-						const hasUpdate = Boolean(isInstalled && status?.hasUpdate && status?.latestVersion);
-						const pendingRestart = Boolean(isInstalled && status?.pendingRestart && !hasUpdate && !isUpdating);
+							{SUPPORTED_ENGINES.filter((item) => !hiddenSet.has(item.id)).map((item) => {
+								const isSelected = item.id === engine;
+								const status = engines.find((e) => e.id === item.id);
+								const isInstalled = item.id === "pi" || (status ? status.installed : false);
+								const isUpdating = Boolean(status?.updating);
+								const isUninstalling = Boolean(status?.uninstalling);
+								const hasUpdate = Boolean(isInstalled && status?.hasUpdate && status?.latestVersion);
+								const pendingRestart = Boolean(isInstalled && status?.pendingRestart && !hasUpdate && !isUpdating);
 
-						const handleInstall = (e: React.MouseEvent) => {
-							e.stopPropagation();
-							setOpen(false);
-							if (item.installCommand) {
-								window.dispatchEvent(
-									new CustomEvent("pi-web-ui:plugin-run-command", {
-										detail: {
-											title: t("installEngineTabTitle", { name: item.badge }),
-											command: item.installCommand,
-										},
-									}),
-								);
-							}
-						};
-
-						const handleSelect = () => {
-							if (!isInstalled) {
-								setOpen(false);
-								if (item.installCommand) {
-									window.dispatchEvent(
-										new CustomEvent("pi-web-ui:plugin-run-command", {
-											detail: {
-												title: t("installEngineTabTitle", { name: item.badge }),
-												command: item.installCommand,
-											},
-										}),
-									);
-								}
-								return;
-							}
-							setOpen(false);
-							if (!isSelected) {
-								appSend({ type: "switch_engine", engine: item.id as EngineId });
-							}
-						};
-
-						return (
-							<div
-								key={item.id}
-								role="menuitem"
-								tabIndex={0}
-								title={!isInstalled ? t("engineInstallTip") : t(item.descKey)}
-								className={`engine-picker-item ${item.colorClass}${isSelected ? " active" : ""}${!isInstalled ? " uninstalled" : ""}`}
-								onKeyDown={(e) => {
-									if (e.key === "Enter" || e.key === " ") {
-										e.preventDefault();
-										handleSelect();
+								const handleInstall = (e: React.MouseEvent) => {
+									e.stopPropagation();
+									setOpen(false);
+									if (item.installCommand) {
+										window.dispatchEvent(
+											new CustomEvent("pi-web-ui:plugin-run-command", {
+												detail: {
+													title: t("installEngineTabTitle", { name: item.badge }),
+													command: item.installCommand,
+												},
+											}),
+										);
 									}
-								}}
-								onClick={handleSelect}
-							>
-								<div className="engine-picker-item-head">
-									<EngineGlyph engine={item.id} className="engine-picker-item-icon" />
-									<span className={`engine-badge ${item.colorClass}`}>{item.badge}</span>
-									{t(item.titleKey) !== item.badge && (
-										<span className="engine-picker-item-name">{t(item.titleKey)}</span>
-									)}
-									{!isInstalled ? (
-										<>
-											<span className="engine-picker-item-tag uninstalled">{t("engineNotInstalled")}</span>
-											{item.installCommand && (
-												<button
-													type="button"
-													className="engine-picker-install-btn"
-													title={t("engineInstallTip")}
-													onClick={handleInstall}
-												>
-													<FiDownload className="engine-install-icon" />
-													<span>{t("engineInstall")}</span>
-												</button>
+								};
+
+								const handleSelect = () => {
+									if (!isInstalled) {
+										setOpen(false);
+										if (item.installCommand) {
+											window.dispatchEvent(
+												new CustomEvent("pi-web-ui:plugin-run-command", {
+													detail: {
+														title: t("installEngineTabTitle", { name: item.badge }),
+														command: item.installCommand,
+													},
+												}),
+											);
+										}
+										return;
+									}
+									setOpen(false);
+									if (!isSelected) {
+										appSend({ type: "switch_engine", engine: item.id as EngineId });
+									}
+								};
+
+								return (
+									<div
+										key={item.id}
+										role="menuitem"
+										tabIndex={0}
+										title={!isInstalled ? t("engineInstallTip") : t(item.descKey)}
+										className={`engine-picker-item ${item.colorClass}${isSelected ? " active" : ""}${!isInstalled ? " uninstalled" : ""}`}
+										onKeyDown={(e) => {
+											if (e.key === "Enter" || e.key === " ") {
+												e.preventDefault();
+												handleSelect();
+											}
+										}}
+										onClick={handleSelect}
+									>
+										<div className="engine-picker-item-head">
+											<EngineGlyph engine={item.id} className="engine-picker-item-icon" />
+											<span className={`engine-badge ${item.colorClass}`}>{item.badge}</span>
+											{t(item.titleKey) !== item.badge && (
+												<span className="engine-picker-item-name">{t(item.titleKey)}</span>
 											)}
-										</>
-									) : (
-										(isUninstalling || isUpdating || hasUpdate || pendingRestart) && (
-											<span
-												className={`engine-picker-item-tag${
-													isUninstalling ? " uninstalling" : " update-available"
-												}`}
-											>
-												{isUninstalling
-													? t("engineUninstalling")
-													: isUpdating
-														? t("engineUpdating")
-														: hasUpdate
-															? t("engineUpdateAvailable")
-															: t("enginePendingRestart")}
-											</span>
-										)
-									)}
-									{isSelected && <FiCheck className="engine-picker-check" />}
-								</div>
-							</div>
-						);
-					})}
+											{!isInstalled ? (
+												<>
+													<span className="engine-picker-item-tag uninstalled">{t("engineNotInstalled")}</span>
+													{item.installCommand && (
+														<button
+															type="button"
+															className="engine-picker-install-btn"
+															title={t("engineInstallTip")}
+															onClick={handleInstall}
+														>
+															<FiDownload className="engine-install-icon" />
+															<span>{t("engineInstall")}</span>
+														</button>
+													)}
+												</>
+											) : (
+												(isUninstalling || isUpdating || hasUpdate || pendingRestart) && (
+													<span
+														className={`engine-picker-item-tag${
+															isUninstalling ? " uninstalling" : " update-available"
+														}`}
+													>
+														{isUninstalling
+															? t("engineUninstalling")
+															: isUpdating
+																? t("engineUpdating")
+																: hasUpdate
+																	? t("engineUpdateAvailable")
+																	: t("enginePendingRestart")}
+													</span>
+												)
+											)}
+											{isSelected && <FiCheck className="engine-picker-check" />}
+										</div>
+									</div>
+								);
+							})}
 						</div>
 					</div>,
 					document.body,

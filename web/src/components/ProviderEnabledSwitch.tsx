@@ -14,12 +14,7 @@ interface ProviderEnabledSwitchProps {
  * - 已保存的服务商立即下发 `set_model_provider_enabled`（保留配置，仅从模型选择列表中屏蔽）
  * - 新建未保存草稿仅切换本地状态，随「保存」一并落盘
  */
-export function ProviderEnabledSwitch({
-	providerId,
-	enabled,
-	providers,
-	onChange,
-}: ProviderEnabledSwitchProps) {
+export function ProviderEnabledSwitch({ providerId, enabled, providers, onChange }: ProviderEnabledSwitchProps) {
 	const t = useT();
 	return (
 		<div className="studio-provider-switch">

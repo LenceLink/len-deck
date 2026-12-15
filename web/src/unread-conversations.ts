@@ -176,13 +176,11 @@ class UnreadStore {
 	}
 
 	public syncFromServer(unreadKeys: string[]): void {
-		const validKeys = (Array.isArray(unreadKeys) ? unreadKeys : [])
-			.filter((k): k is string => typeof k === "string" && k.trim().length > 0);
+		const validKeys = (Array.isArray(unreadKeys) ? unreadKeys : []).filter(
+			(k): k is string => typeof k === "string" && k.trim().length > 0,
+		);
 		const prevEntries = Array.from(this.entries.keys());
-		if (
-			prevEntries.length === validKeys.length &&
-			validKeys.every((k) => this.entries.has(k))
-		) {
+		if (prevEntries.length === validKeys.length && validKeys.every((k) => this.entries.has(k))) {
 			return;
 		}
 		this.entries.clear();

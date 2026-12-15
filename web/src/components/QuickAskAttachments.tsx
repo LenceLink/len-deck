@@ -95,7 +95,9 @@ export function QuickAskAttachButton({
 		if (open && menu.pos && !focused.current) {
 			focused.current = true;
 			if (!document.activeElement?.closest?.(".quick-ask-popover textarea")) {
-				menu.panelRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+				menu.panelRef.current
+					?.querySelector<HTMLButtonElement>("button:not(:disabled)")
+					?.focus({ preventScroll: true });
 			}
 		}
 	}, [open, menu.pos, menu.panelRef]);

@@ -1,14 +1,14 @@
 /* Auto-split from styles.css (terminal) */
 
 @layer base {
-.terminal-view {
+	.terminal-view {
 		flex: 1;
 		display: flex;
 		min-height: 0;
 		min-width: 0;
 	}
 
-.term-main {
+	.term-main {
 		flex: 1;
 		display: flex;
 		flex-direction: column;
@@ -19,22 +19,22 @@
 		padding: 10px 8px 8px;
 	}
 
-.term-xterm {
+	.term-xterm {
 		flex: 1;
 		min-height: 0;
 	}
 
-.term-xterm.hidden {
+	.term-xterm.hidden {
 		display: none;
 	}
 
-.term-xterm .xterm {
+	.term-xterm .xterm {
 		height: 100%;
 
 		touch-action: none;
 	}
 
-.term-empty {
+	.term-empty {
 		flex: 1;
 		display: flex;
 		flex-direction: column;
@@ -44,21 +44,21 @@
 		color: var(--text-faint);
 	}
 
-.term-empty-icon {
+	.term-empty-icon {
 		font-size: calc(34px * var(--ui-font-scale, 1));
 		opacity: 0.5;
 	}
 
-.term-empty-title {
+	.term-empty-title {
 		font-size: calc(15px * var(--ui-font-scale, 1));
 		color: var(--text-dim);
 	}
 
-.term-empty-sub {
+	.term-empty-sub {
 		font-size: calc(12px * var(--ui-font-scale, 1));
 	}
 
-.term-tab {
+	.term-tab {
 		display: flex;
 		align-items: center;
 		gap: 2px;
@@ -67,17 +67,17 @@
 		margin-bottom: 2px;
 	}
 
-.term-tab:hover {
+	.term-tab:hover {
 		background: var(--bg-elev2);
 	}
 
-.term-tab.active {
+	.term-tab.active {
 		background: var(--accent-soft);
 		border: 1px solid rgba(139, 92, 246, 0.3);
 		padding: 3px 5px;
 	}
 
-.term-tab-main {
+	.term-tab-main {
 		flex: 1;
 		min-width: 0;
 		display: flex;
@@ -91,31 +91,31 @@
 		padding: 2px 2px;
 	}
 
-.term-tab-main:hover {
+	.term-tab-main:hover {
 		color: var(--text);
 	}
 
-.term-tab.active .term-tab-main {
+	.term-tab.active .term-tab-main {
 		color: var(--text);
 	}
 
-.term-tab-dot {
+	.term-tab-dot {
 		flex-shrink: 0;
 		width: 7px;
 		height: 7px;
 		border-radius: 50%;
 	}
 
-.term-tab-dot.run {
+	.term-tab-dot.run {
 		background: var(--green);
 		box-shadow: 0 0 5px var(--green);
 	}
 
-.term-tab-dot.exit {
+	.term-tab-dot.exit {
 		background: var(--text-faint);
 	}
 
-.term-tab-title {
+	.term-tab-title {
 		flex: 1;
 		min-width: 0;
 		overflow: hidden;
@@ -124,12 +124,12 @@
 		font-size: calc(12.5px * var(--ui-font-scale, 1));
 	}
 
-.term-tab-exit {
+	.term-tab-exit {
 		color: var(--text-faint);
 		font-size: calc(11px * var(--ui-font-scale, 1));
 	}
 
-.term-tab-close {
+	.term-tab-close {
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
@@ -145,22 +145,22 @@
 		transition: opacity 0.1s;
 	}
 
-.term-tab:hover .term-tab-close,
+	.term-tab:hover .term-tab-close,
 	.term-tab.active .term-tab-close {
 		opacity: 1;
 	}
 
-.term-tab-close:hover {
+	.term-tab-close:hover {
 		color: var(--red);
 		background: var(--red-soft);
 	}
 
-.term-tab-rename:hover {
+	.term-tab-rename:hover {
 		color: var(--amber);
 		background: color-mix(in srgb, var(--amber) 12%, transparent);
 	}
 
-.term-tab-rename-input {
+	.term-tab-rename-input {
 		flex: 1;
 		min-width: 0;
 		background: var(--bg-input, transparent);
@@ -172,13 +172,13 @@
 		padding: 0 4px;
 	}
 
-.term-folder {
+	.term-folder {
 		margin-top: 6px;
 		border-top: 1px dashed var(--border, rgba(255, 255, 255, 0.08));
 		padding-top: 4px;
 	}
 
-.term-folder-header {
+	.term-folder-header {
 		width: 100%;
 		display: flex;
 		align-items: center;
@@ -194,18 +194,18 @@
 		font-weight: 600;
 	}
 
-.term-folder-header:hover {
+	.term-folder-header:hover {
 		background: var(--bg-elev2);
 		color: var(--text);
 	}
 
-.term-folder-caret {
+	.term-folder-caret {
 		flex-shrink: 0;
 		width: 12px;
 		color: var(--text-faint);
 	}
 
-.term-folder-title {
+	.term-folder-title {
 		flex: 1;
 		min-width: 0;
 		overflow: hidden;
@@ -213,19 +213,19 @@
 		white-space: nowrap;
 	}
 
-.term-folder-count {
+	.term-folder-count {
 		flex-shrink: 0;
 		font-size: calc(11px * var(--ui-font-scale, 1));
 		color: var(--text-faint);
 	}
 
-.term-folder-body {
+	.term-folder-body {
 		margin-left: 8px;
 		padding-left: 4px;
 		border-left: 1px solid var(--border, rgba(255, 255, 255, 0.08));
 	}
 
-.codeblock-actions .copy-btn,
+	.codeblock-actions .copy-btn,
 	.codeblock-actions .term-run-btn {
 		position: static;
 		top: auto;
@@ -234,7 +234,7 @@
 		opacity: 0.7;
 	}
 
-.codeblock-actions .copy-btn:hover,
+	.codeblock-actions .copy-btn:hover,
 	.codeblock-actions .copy-btn:focus-visible,
 	.codeblock-actions .term-run-btn:hover,
 	.codeblock-actions .term-run-btn:focus-visible {
@@ -243,7 +243,7 @@
 		background: var(--bg-elev3);
 	}
 
-.copy-btn,
+	.copy-btn,
 	.term-run-btn {
 		position: absolute;
 		top: 8px;
@@ -270,12 +270,12 @@
 			color 0.15s ease;
 	}
 
-.codeblock:hover .copy-btn,
+	.codeblock:hover .copy-btn,
 	.codeblock:hover .term-run-btn {
 		opacity: 0.55;
 	}
 
-.copy-btn:hover,
+	.copy-btn:hover,
 	.copy-btn:focus-visible,
 	.term-run-btn:hover,
 	.term-run-btn:focus-visible {

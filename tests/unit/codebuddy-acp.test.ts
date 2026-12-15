@@ -309,7 +309,11 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 				_meta: {
 					"codebuddy.ai/requestId": "req-real",
 					"codebuddy.ai/usageByCategory": { systemPrompt: 3390, conversation: 2, tools: 53372, skills: 413 },
-					"codebuddy.ai/usage": { prompt_tokens: 3342, completion_tokens: 18, prompt_tokens_details: { cached_tokens: 0 } },
+					"codebuddy.ai/usage": {
+						prompt_tokens: 3342,
+						completion_tokens: 18,
+						prompt_tokens_details: { cached_tokens: 0 },
+					},
 				},
 			},
 			turn,
@@ -323,7 +327,9 @@ describe("CodeBuddy ACP 事件解析（按实测字段）", () => {
 						contextWindow: 1000000,
 						lastRequestUsage: { inputTokens: 3342, outputTokens: 18, cacheReadTokens: 0, cacheWriteTokens: 0 },
 						turnUsage: { inputTokens: 3342, outputTokens: 18, cacheReadTokens: 0, cacheWriteTokens: 0 },
-						stepUsages: [{ label: "回复", inputTokens: 3342, outputTokens: 18, cacheReadTokens: 0, cacheWriteTokens: 0 }],
+						stepUsages: [
+							{ label: "回复", inputTokens: 3342, outputTokens: 18, cacheReadTokens: 0, cacheWriteTokens: 0 },
+						],
 					},
 				],
 			},
@@ -1268,7 +1274,9 @@ describe("CodeBuddy ACP 进程防串会话与防卡死保护", () => {
 
 			await driver.abort();
 
-			expect((driver as unknown as { pendingAskUserPermissions: Map<string, unknown> }).pendingAskUserPermissions.size).toBe(0);
+			expect(
+				(driver as unknown as { pendingAskUserPermissions: Map<string, unknown> }).pendingAskUserPermissions.size,
+			).toBe(0);
 			expect((driver as unknown as { pendingElicitations: Map<string, unknown> }).pendingElicitations.size).toBe(0);
 			const parsed = written.map((s) => JSON.parse(s));
 			expect(parsed).toContainEqual({ jsonrpc: "2.0", id: 11, result: { outcome: { outcome: "cancelled" } } });

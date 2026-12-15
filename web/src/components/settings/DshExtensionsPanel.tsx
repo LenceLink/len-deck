@@ -216,12 +216,7 @@ export function DshExtensionsPanel({ dshPatches, dshMarket, appSend }: DshExtens
 									<div className="dsh-market-card-top">
 										<div className="dsh-market-card-title-wrap">
 											{p.url ? (
-												<a
-													href={p.url}
-													target="_blank"
-													rel="noreferrer"
-													className="dsh-market-card-title"
-												>
+												<a href={p.url} target="_blank" rel="noreferrer" className="dsh-market-card-title">
 													{p.name}
 													<FiExternalLink className="dsh-market-ext-icon" />
 												</a>
@@ -271,12 +266,8 @@ export function DshExtensionsPanel({ dshPatches, dshMarket, appSend }: DshExtens
 											</span>
 										)}
 										{p.version && <span>· v{p.version}</span>}
-										{typeof p.downloads === "number" && p.downloads > 0 && (
-											<span>· ↓ {formatCount(p.downloads)}</span>
-										)}
-										{typeof p.stars === "number" && p.stars > 0 && (
-											<span>· ★ {formatCount(p.stars)}</span>
-										)}
+										{typeof p.downloads === "number" && p.downloads > 0 && <span>· ↓ {formatCount(p.downloads)}</span>}
+										{typeof p.stars === "number" && p.stars > 0 && <span>· ★ {formatCount(p.stars)}</span>}
 									</div>
 
 									<p className="dsh-market-card-desc" title={desc}>

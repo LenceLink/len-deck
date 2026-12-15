@@ -909,7 +909,7 @@ export function clearPluginRegistrations(pluginId: string): number {
 		try {
 			entry();
 		} catch (err) {
-			console.error(`[plugin:${id}] 反注册失败:`, err);
+			console.error(`[plugin:${id}] unregister failed:`, err);
 		}
 	}
 	return entries.length;

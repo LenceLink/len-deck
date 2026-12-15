@@ -98,7 +98,14 @@ describe("remote CLI resolution", () => {
 		const controller = new AbortController();
 		const result = await discoverRemoteNativeClis(service, uri, controller.signal);
 		expect(result.map((item) => item.preset)).toEqual([
-			"pi", "dsh", "claude", "codex", "agy", "agy-acp", "agy-quick", "codebuddy-acp",
+			"pi",
+			"dsh",
+			"claude",
+			"codex",
+			"agy",
+			"agy-acp",
+			"agy-quick",
+			"codebuddy-acp",
 		]);
 		expect(result[0]).toEqual({ preset: "pi", available: true, executable: "/remote/bin/pi" });
 		expect(result[1].available).toBe(false);

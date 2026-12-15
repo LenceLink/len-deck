@@ -35,9 +35,7 @@ export function DisplayTab({ settings, qaModels, setPartial }: DisplayTabProps) 
 					<select
 						className="set-input"
 						value={settings.toolApprovalPresentation ?? "all"}
-						onChange={(e) =>
-							setPartial({ toolApprovalPresentation: e.target.value as "queue" | "all" | "manual" })
-						}
+						onChange={(e) => setPartial({ toolApprovalPresentation: e.target.value as "queue" | "all" | "manual" })}
 					>
 						<option value="queue">{t("questionPresentationQueue")}</option>
 						<option value="all">{t("toolApprovalPresentationAll")}</option>

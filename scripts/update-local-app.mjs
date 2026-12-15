@@ -50,10 +50,7 @@ const dryRun = has("dry-run");
 const relaunch = !has("no-relaunch");
 const delay = Math.max(0, Number(value("delay", "0")) || 0);
 const target = value("target", DEFAULT_TARGET);
-const source = value(
-	"source",
-	join("release", process.arch === "arm64" ? "mac-arm64" : "mac", "len-deck-desktop.app"),
-);
+const source = value("source", join("release", process.arch === "arm64" ? "mac-arm64" : "mac", "len-deck-desktop.app"));
 
 /** 追加式日志：截断过一次就再也看不出跑过几轮了。 */
 function log(message) {

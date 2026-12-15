@@ -202,7 +202,9 @@ describe("引擎列表元数据与安装检测 (SUPPORTED_ENGINES & EnginePicker
 		});
 
 		const triggerBtn = document.body.querySelector(".engine-picker-btn") as HTMLElement;
-		act(() => { triggerBtn.click(); });
+		act(() => {
+			triggerBtn.click();
+		});
 
 		const dshItem = document.body.querySelector(".engine-picker-item.engine-dsh") as HTMLElement;
 		expect(dshItem).toBeTruthy();
@@ -214,7 +216,9 @@ describe("引擎列表元数据与安装检测 (SUPPORTED_ENGINES & EnginePicker
 		expect(dshItem.querySelector(".engine-picker-uninstall-btn")).toBeNull();
 
 		sentMessages = [];
-		act(() => { dshItem.click(); });
+		act(() => {
+			dshItem.click();
+		});
 		expect(sentMessages).toContainEqual({ type: "switch_engine", engine: "dsh" });
 		expect(runCommandEvents).toHaveLength(0);
 	});
@@ -242,7 +246,9 @@ describe("引擎列表元数据与安装检测 (SUPPORTED_ENGINES & EnginePicker
 		});
 
 		const triggerBtn = document.body.querySelector(".engine-picker-btn") as HTMLElement;
-		act(() => { triggerBtn.click(); });
+		act(() => {
+			triggerBtn.click();
+		});
 
 		const dshItem = document.body.querySelector(".engine-picker-item.engine-dsh") as HTMLElement;
 		expect(dshItem).toBeTruthy();
@@ -268,7 +274,9 @@ describe("引擎列表元数据与安装检测 (SUPPORTED_ENGINES & EnginePicker
 
 		const triggerBtn = document.body.querySelector(".engine-picker-btn") as HTMLElement;
 		expect(triggerBtn).toBeTruthy();
-		act(() => { triggerBtn.click(); });
+		act(() => {
+			triggerBtn.click();
+		});
 
 		const panelInBody = document.body.querySelector(".engine-picker-panel") as HTMLElement;
 		expect(panelInBody).toBeTruthy();
@@ -290,14 +298,18 @@ describe("引擎列表元数据与安装检测 (SUPPORTED_ENGINES & EnginePicker
 		});
 
 		const triggerBtn = document.body.querySelector(".engine-picker-btn") as HTMLElement;
-		act(() => { triggerBtn.click(); });
+		act(() => {
+			triggerBtn.click();
+		});
 
 		const dshItem = document.body.querySelector(".engine-picker-item.engine-dsh") as HTMLElement;
 		expect(dshItem).toBeTruthy();
 		expect(dshItem.querySelector(".engine-picker-uninstall-btn")).toBeNull();
 
 		sentMessages = [];
-		act(() => { dshItem.click(); });
+		act(() => {
+			dshItem.click();
+		});
 		expect(sentMessages).toContainEqual({ type: "switch_engine", engine: "dsh" });
 	});
 
@@ -340,7 +352,9 @@ describe("引擎列表元数据与安装检测 (SUPPORTED_ENGINES & EnginePicker
 		});
 
 		const triggerBtn = document.body.querySelector(".engine-picker-btn") as HTMLElement;
-		act(() => { triggerBtn.click(); });
+		act(() => {
+			triggerBtn.click();
+		});
 
 		const dshItem = document.body.querySelector(".engine-picker-item.engine-dsh") as HTMLElement;
 		expect(dshItem).toBeTruthy();
@@ -369,7 +383,9 @@ describe("引擎列表元数据与安装检测 (SUPPORTED_ENGINES & EnginePicker
 		});
 
 		const triggerBtn = document.body.querySelector(".engine-picker-btn") as HTMLElement;
-		act(() => { triggerBtn.click(); });
+		act(() => {
+			triggerBtn.click();
+		});
 
 		const dshItem = document.body.querySelector(".engine-picker-item.engine-dsh") as HTMLElement;
 		expect(dshItem).toBeTruthy();

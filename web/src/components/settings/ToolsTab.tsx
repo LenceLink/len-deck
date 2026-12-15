@@ -177,9 +177,7 @@ export function ToolsTab({
 								onClick={() =>
 									appSend({
 										type: "set_approval_policy",
-										categories: (approvalPolicy?.categories ?? [])
-											.filter((x) => x.id !== c.id)
-											.map((x) => x.id),
+										categories: (approvalPolicy?.categories ?? []).filter((x) => x.id !== c.id).map((x) => x.id),
 									})
 								}
 							>
@@ -189,11 +187,7 @@ export function ToolsTab({
 					))}
 				</div>
 			) : null}
-			<FieldRow
-				label={t("toolWatchdogTimeout")}
-				tip={t("toolWatchdogTimeoutDesc")}
-				htmlFor="tool-watchdog-timeout"
-			>
+			<FieldRow label={t("toolWatchdogTimeout")} tip={t("toolWatchdogTimeoutDesc")} htmlFor="tool-watchdog-timeout">
 				<input
 					id="tool-watchdog-timeout"
 					className="set-input"

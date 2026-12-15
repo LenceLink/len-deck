@@ -8,9 +8,7 @@ import { ClientStateStore } from "../../server/client-state.js";
 import type { AgentEventSink, BaseAgentDriver } from "../../server/universal/driver-base.js";
 import type { ServerMessage } from "../../server/protocol.js";
 
-function createScriptedDriver(
-	sendImpl: (prompt: string, sink: AgentEventSink) => Promise<void>,
-): BaseAgentDriver {
+function createScriptedDriver(sendImpl: (prompt: string, sink: AgentEventSink) => Promise<void>): BaseAgentDriver {
 	return {
 		id: "agy-acp",
 		name: "Antigravity ACP",

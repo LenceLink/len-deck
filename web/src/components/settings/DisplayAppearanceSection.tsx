@@ -228,13 +228,7 @@ export function DisplayAppearanceSection() {
 						>
 							<FiUpload /> {t("wallpaperUpload")}
 						</button>
-						<input
-							ref={wallpaperFileRef}
-							type="file"
-							accept="image/*"
-							hidden
-							onChange={onPickWallpaperFile}
-						/>
+						<input ref={wallpaperFileRef} type="file" accept="image/*" hidden onChange={onPickWallpaperFile} />
 					</div>
 					{wallpaperUploadError && <p className="set-hint">{t("wallpaperUploadFailed")}</p>}
 					<div className="wallpaper-sliders">

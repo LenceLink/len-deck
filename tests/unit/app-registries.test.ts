@@ -91,15 +91,24 @@ describe("app-modal-registry & app-command-registry (4.7)", () => {
 			closeDrawer,
 		};
 
-		const zenCmd = matchAndRunAppCommand({ key: "z", ctrlKey: false, metaKey: false, shiftKey: false, altKey: true }, ctx);
+		const zenCmd = matchAndRunAppCommand(
+			{ key: "z", ctrlKey: false, metaKey: false, shiftKey: false, altKey: true },
+			ctx,
+		);
 		expect(zenCmd?.id).toBe("toggle-zen-mode");
 		expect(toggleZenMode).toHaveBeenCalledTimes(1);
 
-		const termCmd = matchAndRunAppCommand({ key: "`", ctrlKey: true, metaKey: false, shiftKey: false, altKey: false }, ctx);
+		const termCmd = matchAndRunAppCommand(
+			{ key: "`", ctrlKey: true, metaKey: false, shiftKey: false, altKey: false },
+			ctx,
+		);
 		expect(termCmd?.id).toBe("toggle-terminal-drawer");
 		expect(openTerminalDrawer).toHaveBeenCalledTimes(1);
 
-		const gitCmd = matchAndRunAppCommand({ key: "G", ctrlKey: true, metaKey: false, shiftKey: true, altKey: false }, ctx);
+		const gitCmd = matchAndRunAppCommand(
+			{ key: "G", ctrlKey: true, metaKey: false, shiftKey: true, altKey: false },
+			ctx,
+		);
 		expect(gitCmd?.id).toBe("toggle-git-drawer");
 		expect(closeDrawer).toHaveBeenCalledWith("git");
 	});

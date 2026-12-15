@@ -4239,5 +4239,7 @@
 	"cmdToggleZenMode": "Toggle zen mode (Alt+Z / Ctrl+Shift+F)",
 	"cmdToggleTerminalDrawer": "Toggle terminal drawer (Ctrl/Cmd+`)",
 	"cmdToggleGitDrawer": "Toggle Git drawer (Ctrl/Cmd+Shift+G)",
-	"turnStepReply": "Reply"
+	"turnStepReply": "Reply",
+	"engineModelChangedNotice": "Switched to ${engine}, model changed to ${next} (was ${prev})",
+	"engineModelCurrentNotice": "Switched to ${engine}, current model: ${next}"
 }

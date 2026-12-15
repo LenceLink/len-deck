@@ -10,10 +10,7 @@ import {
 	sanitizeThinkingLevelMap,
 	type ModelAdminHost,
 } from "../../server/model-admin.js";
-import {
-	clampThinkingLevelToAvailable,
-	resolvePiAvailableThinkingLevels,
-} from "../../server/agent-service.js";
+import { clampThinkingLevelToAvailable, resolvePiAvailableThinkingLevels } from "../../server/agent-service.js";
 import type { ServerMessage, UiModelConfigEntry, UiProviderConfig } from "../../server/protocol.js";
 
 describe("buildThinkingLevelMapFromMeta", () => {

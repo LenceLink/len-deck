@@ -28,8 +28,7 @@ export function SelectionQuoteButton({
 		if (!root || !enabled) return;
 		let selecting = false;
 		let frame = 0;
-		const isCoarse = () =>
-			Boolean(window.matchMedia?.("(pointer: coarse)")?.matches || window.innerWidth <= 768);
+		const isCoarse = () => Boolean(window.matchMedia?.("(pointer: coarse)")?.matches || window.innerWidth <= 768);
 		const clear = () => {
 			cancelAnimationFrame(frame);
 			setPending(null);
@@ -114,7 +113,11 @@ export function SelectionQuoteButton({
 		<div
 			className={`quote-selection-toolbar${pending.docked ? " is-mobile-docked" : ""}`}
 			role="group"
-			style={pending.docked ? { left: "50%", top: pending.top, transform: "translateX(-50%)" } : { left: pending.left, top: pending.top }}
+			style={
+				pending.docked
+					? { left: "50%", top: pending.top, transform: "translateX(-50%)" }
+					: { left: pending.left, top: pending.top }
+			}
 			onMouseDown={(event) => event.preventDefault()}
 		>
 			<button

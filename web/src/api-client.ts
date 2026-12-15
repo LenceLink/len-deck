@@ -143,7 +143,7 @@ export async function requestJson<T = unknown>(path: string, init: ApiRequestIni
 	} catch {
 		throw new ApiError(
 			response.status,
-			`HTTP ${response.status}: 回执不是合法 JSON（${summarizeBody(raw) || "空"}）`,
+			`HTTP ${response.status}: invalid JSON response (${summarizeBody(raw) || "empty"})`,
 			"INVALID_JSON",
 			summarizeBody(raw, 500),
 			raw,

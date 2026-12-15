@@ -1,7 +1,7 @@
 /* Auto-split from styles.css (scm) */
 
 @layer base {
-.scm-view {
+	.scm-view {
 		flex: 1;
 		display: flex;
 		flex-direction: column;
@@ -10,7 +10,7 @@
 		background: var(--bg-elev);
 	}
 
-.scm-header {
+	.scm-header {
 		flex-shrink: 0;
 		display: flex;
 		flex-direction: column;
@@ -19,14 +19,14 @@
 		border-bottom: 1px solid var(--border-soft);
 	}
 
-.scm-title-row {
+	.scm-title-row {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
 		gap: 8px;
 	}
 
-.scm-title {
+	.scm-title {
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
@@ -37,11 +37,11 @@
 		color: var(--text-faint);
 	}
 
-.scm-title svg {
+	.scm-title svg {
 		color: var(--accent);
 	}
 
-.scm-view-tabs {
+	.scm-view-tabs {
 		display: inline-flex;
 		align-items: stretch;
 		gap: 2px;
@@ -52,7 +52,7 @@
 		background: var(--bg-elev2);
 	}
 
-.scm-view-tabs button {
+	.scm-view-tabs button {
 		border: none;
 		border-radius: 5px;
 		background: transparent;
@@ -62,30 +62,30 @@
 		cursor: pointer;
 	}
 
-.scm-view-tabs button:hover {
+	.scm-view-tabs button:hover {
 		color: var(--text);
 	}
 
-.scm-view-tabs button.active {
+	.scm-view-tabs button.active {
 		background: var(--accent-soft);
 		color: var(--accent);
 		font-weight: 600;
 	}
 
-.scm-row {
+	.scm-row {
 		display: flex;
 		align-items: center;
 		gap: 8px;
 		flex-wrap: wrap;
 	}
 
-.scm-row .btn,
+	.scm-row .btn,
 	.scm-row .scm-commit-input,
 	.scm-row .scm-branch-current {
 		height: 34px;
 	}
 
-.scm-branch-current {
+	.scm-branch-current {
 		display: inline-flex;
 		align-items: center;
 		gap: 6px;
@@ -100,18 +100,18 @@
 		overflow: hidden;
 	}
 
-.scm-branch-current svg {
+	.scm-branch-current svg {
 		color: var(--accent);
 		flex-shrink: 0;
 	}
 
-.scm-upstream {
+	.scm-upstream {
 		color: var(--text-faint);
 		font-size: calc(12px * var(--ui-font-scale, 1));
 		white-space: nowrap;
 	}
 
-.scm-commit-input {
+	.scm-commit-input {
 		flex: 1;
 		min-width: 140px;
 		border: 1px solid var(--border);
@@ -122,23 +122,23 @@
 		padding: 0 10px;
 	}
 
-.scm-commit-input:focus {
+	.scm-commit-input:focus {
 		outline: none;
 		border-color: var(--accent);
 	}
 
-.scm-commit-input::placeholder {
+	.scm-commit-input::placeholder {
 		color: var(--text-faint);
 	}
 
-.scm-body {
+	.scm-body {
 		flex: 1;
 		display: flex;
 		min-width: 0;
 		min-height: 0;
 	}
 
-.scm-files,
+	.scm-files,
 	.scm-history {
 		width: var(--scm-sidebar-w, 300px);
 		max-width: calc(100% - 220px);
@@ -149,7 +149,7 @@
 		border-right: 1px solid var(--border-soft);
 	}
 
-.scm-divider {
+	.scm-divider {
 		flex: 0 0 6px;
 		margin: 0 -3px;
 		position: relative;
@@ -158,7 +158,7 @@
 		touch-action: none;
 	}
 
-.scm-divider::after {
+	.scm-divider::after {
 		content: "";
 		position: absolute;
 		top: 0;
@@ -169,13 +169,13 @@
 		transition: background 0.15s ease;
 	}
 
-.scm-divider:hover::after,
+	.scm-divider:hover::after,
 	body.panel-resizing .scm-divider::after {
 		background: var(--accent);
 		opacity: 0.55;
 	}
 
-.scm-files-header {
+	.scm-files-header {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
@@ -187,7 +187,7 @@
 		border-bottom: 1px solid var(--border-soft);
 	}
 
-.scm-history-filter {
+	.scm-history-filter {
 		margin: 8px 10px 4px;
 		width: calc(100% - 20px);
 		height: 26px;
@@ -199,16 +199,16 @@
 		border-radius: 6px;
 	}
 
-.scm-history-filter:focus {
+	.scm-history-filter:focus {
 		outline: none;
 		border-color: var(--accent);
 	}
 
-.scm-history-filter::placeholder {
+	.scm-history-filter::placeholder {
 		color: var(--text-faint);
 	}
 
-.scm-files-count {
+	.scm-files-count {
 		font-family: var(--mono);
 		font-size: calc(11px * var(--ui-font-scale, 1));
 		color: var(--text-dim);
@@ -218,14 +218,14 @@
 		padding: 0 7px;
 	}
 
-.scm-files-list,
+	.scm-files-list,
 	.scm-history-list {
 		flex: 1;
 		overflow-y: auto;
 		min-height: 0;
 	}
 
-.scm-commit {
+	.scm-commit {
 		width: 100%;
 		display: flex;
 		align-items: flex-start;
@@ -239,13 +239,13 @@
 		cursor: pointer;
 	}
 
-.scm-commit:hover,
+	.scm-commit:hover,
 	.scm-commit.active {
 		background: var(--accent-soft);
 		border-left-color: var(--accent);
 	}
 
-.scm-commit-graph {
+	.scm-commit-graph {
 		min-width: 34px;
 		max-width: 48px;
 		overflow: hidden;
@@ -256,14 +256,14 @@
 		color: var(--accent);
 	}
 
-.scm-commit-info {
+	.scm-commit-info {
 		min-width: 0;
 		display: flex;
 		flex-direction: column;
 		gap: 2px;
 	}
 
-.scm-commit-subject {
+	.scm-commit-subject {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
@@ -271,7 +271,7 @@
 		color: var(--text);
 	}
 
-.scm-commit-meta,
+	.scm-commit-meta,
 	.scm-commit-refs {
 		overflow: hidden;
 		text-overflow: ellipsis;
@@ -281,11 +281,11 @@
 		color: var(--text-faint);
 	}
 
-.scm-commit-refs {
+	.scm-commit-refs {
 		color: var(--green);
 	}
 
-.scm-file {
+	.scm-file {
 		display: flex;
 		align-items: center;
 		gap: 6px;
@@ -295,26 +295,26 @@
 		border-left: 2px solid transparent;
 	}
 
-.scm-file:hover {
+	.scm-file:hover {
 		background: var(--accent-soft);
 	}
 
-.scm-file.active {
+	.scm-file.active {
 		background: var(--accent-soft);
 		border-left-color: var(--accent);
 	}
 
-.scm-file-actions {
+	.scm-file-actions {
 		display: none;
 		margin-left: auto;
 		gap: 2px;
 	}
 
-.scm-file:hover .scm-file-actions {
+	.scm-file:hover .scm-file-actions {
 		display: inline-flex;
 	}
 
-.scm-act {
+	.scm-act {
 		width: 18px;
 		height: 18px;
 		padding: 0;
@@ -330,13 +330,13 @@
 		cursor: pointer;
 	}
 
-.scm-act:hover {
+	.scm-act:hover {
 		background: var(--accent-soft);
 		color: var(--text);
 		border-color: var(--accent);
 	}
 
-.scm-file-path {
+	.scm-file-path {
 		flex: 1;
 		min-width: 0;
 		overflow: hidden;
@@ -347,28 +347,28 @@
 		color: var(--text);
 	}
 
-.scm-file-stat {
+	.scm-file-stat {
 		font-family: var(--mono);
 		font-size: calc(11px * var(--ui-font-scale, 1));
 		flex-shrink: 0;
 	}
 
-.scm-file-stat .add {
+	.scm-file-stat .add {
 		color: var(--green);
 	}
 
-.scm-file-stat .del {
+	.scm-file-stat .del {
 		color: var(--red);
 	}
 
-.scm-empty {
+	.scm-empty {
 		padding: 26px 16px;
 		text-align: center;
 		color: var(--text-faint);
 		font-size: calc(13px * var(--ui-font-scale, 1));
 	}
 
-.scm-diff {
+	.scm-diff {
 		flex: 1;
 		display: flex;
 		flex-direction: column;
@@ -377,7 +377,7 @@
 		background: var(--bg);
 	}
 
-.scm-diff-header {
+	.scm-diff-header {
 		display: flex;
 		align-items: center;
 		gap: 8px;
@@ -392,20 +392,20 @@
 		text-overflow: ellipsis;
 	}
 
-.scm-diff-loading {
+	.scm-diff-loading {
 		color: var(--text-faint);
 		font-size: calc(11px * var(--ui-font-scale, 1));
 		flex-shrink: 0;
 	}
 
-.scm-diff-body {
+	.scm-diff-body {
 		flex: 1;
 		overflow: auto;
 		min-height: 0;
 		padding: 6px 0 12px;
 	}
 
-.scm-diff-section {
+	.scm-diff-section {
 		padding: 8px 14px 4px;
 		font-size: calc(11px * var(--ui-font-scale, 1));
 		font-weight: 600;
@@ -414,40 +414,40 @@
 		color: var(--text-faint);
 	}
 
-.scm-diff-pre {
+	.scm-diff-pre {
 		margin: 0;
 		font-family: var(--mono);
 		font-size: calc(12.5px * var(--ui-font-scale, 1));
 		line-height: 1.55;
 	}
 
-.scm-diff-line {
+	.scm-diff-line {
 		padding: 0 14px;
 		white-space: pre-wrap;
 		word-break: break-word;
 		color: var(--text-dim);
 	}
 
-.scm-diff-line.hdr {
+	.scm-diff-line.hdr {
 		color: var(--text-faint);
 	}
 
-.scm-diff-line.hunk {
+	.scm-diff-line.hunk {
 		color: var(--accent);
 		background: var(--accent-soft);
 	}
 
-.scm-diff-line.add {
+	.scm-diff-line.add {
 		color: var(--green);
 		background: var(--green-soft);
 	}
 
-.scm-diff-line.del {
+	.scm-diff-line.del {
 		color: var(--red);
 		background: var(--red-soft);
 	}
 
-.scm-error {
+	.scm-error {
 		margin: 10px 14px;
 		padding: 8px 12px;
 		border: 1px solid var(--red-soft);
@@ -457,7 +457,7 @@
 		font-size: calc(12.5px * var(--ui-font-scale, 1));
 	}
 
-.scm-gen-error {
+	.scm-gen-error {
 		margin: 6px 0 0;
 		padding: 4px 10px;
 		border: 1px solid var(--red-soft);
@@ -469,7 +469,7 @@
 		overflow-wrap: anywhere;
 	}
 
-.scm-hint {
+	.scm-hint {
 		flex-shrink: 0;
 		display: flex;
 		align-items: center;
@@ -480,11 +480,11 @@
 		border-top: 1px solid var(--border-soft);
 	}
 
-.scm-hint svg {
+	.scm-hint svg {
 		flex-shrink: 0;
 	}
 
-.scm-goto-term {
+	.scm-goto-term {
 		display: inline-flex;
 		align-items: center;
 		gap: 5px;
@@ -498,16 +498,16 @@
 		cursor: pointer;
 	}
 
-.scm-goto-term:hover {
+	.scm-goto-term:hover {
 		color: var(--accent);
 		border-color: var(--accent);
 	}
 
-.scm-spin {
+	.scm-spin {
 		animation: spin 0.8s linear infinite;
 	}
 
-@media (max-width: 768px) {
+	@media (max-width: 768px) {
 		.scm-files,
 		.scm-history {
 			width: 200px;

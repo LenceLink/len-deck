@@ -313,8 +313,15 @@ if (args.includes("--background")) {
 				"--package-lock=false",
 				source,
 			]);
-		const root = join(candidatePrefix, "node_modules/pi-web-ui"),
-			baselineRoot = join(baselinePrefix, "node_modules/pi-web-ui");
+		const resolveInstalledPackageRoot = (prefix) => {
+			for (const pkgName of ["len-deck", "pi-web-ui"]) {
+				const dir = join(prefix, "node_modules", pkgName);
+				if (existsSync(join(dir, "package.json"))) return dir;
+			}
+			throw new Error(`Installed package not found under ${join(prefix, "node_modules")}`);
+		};
+		const root = resolveInstalledPackageRoot(candidatePrefix),
+			baselineRoot = resolveInstalledPackageRoot(baselinePrefix);
 		const candidateManifest = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
 		const baselineManifest = JSON.parse(await readFile(join(baselineRoot, "package.json"), "utf8"));
 		report.candidateVersion = candidateManifest.version;

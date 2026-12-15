@@ -112,10 +112,7 @@ export function resolveEngineCliLaunch(id: NativeCliEngineId, options: EngineCli
 	);
 }
 
-const inFlightCliVersionProbes = new Map<
-	string,
-	Promise<{ available: boolean; version?: string; error?: string }>
->();
+const inFlightCliVersionProbes = new Map<string, Promise<{ available: boolean; version?: string; error?: string }>>();
 
 export async function probeEngineCliVersion(
 	id: NativeCliEngineId,

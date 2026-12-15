@@ -4239,5 +4239,7 @@
 	"cmdToggleZenMode": "切换禅模式 (Alt+Z / Ctrl+Shift+F)",
 	"cmdToggleTerminalDrawer": "打开/关闭终端抽屉 (Ctrl/Cmd+`)",
 	"cmdToggleGitDrawer": "打开/关闭 Git 抽屉 (Ctrl/Cmd+Shift+G)",
-	"turnStepReply": "回复"
+	"turnStepReply": "回复",
+	"engineModelChangedNotice": "已切换至 ${engine}，模型变更为 ${next}（原 ${prev}）",
+	"engineModelCurrentNotice": "已切换至 ${engine}，当前模型：${next}"
 }

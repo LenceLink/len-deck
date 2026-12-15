@@ -71,12 +71,7 @@ describe("QuestionnaireCard extractAnswers", () => {
 				header: "演示重点",
 				question: "你想看我重点演示 AskUserQuestion 的哪一面？（这是演示调用，可多选）",
 				multiSelect: true,
-				options: [
-					{ label: "触发边界" },
-					{ label: "参数结构" },
-					{ label: "返回行为" },
-					{ label: "实际用例" },
-				],
+				options: [{ label: "触发边界" }, { label: "参数结构" }, { label: "返回行为" }, { label: "实际用例" }],
 			},
 		];
 		const output =

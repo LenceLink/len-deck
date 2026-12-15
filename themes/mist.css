@@ -90,14 +90,6 @@
 	--control-fg: #475569;
 	--control-bg: #dde5ec;
 	--control-border: #cbd5e1;
-	--wallpaper-panel-alpha: 100%;
-	--topbar-bg: #f8fafc;
-	--statusbar-bg: #f8fafc;
-	--panel-bg: #f8fafc;
-	--card-bg: #f8fafc;
-	--chip-bg: #dde5ec;
-	--msgs-bg: #e9eef4;
-	--inputbox-bg: #dde5ec;
 	--inputbox-shadow: 0 2px 10px rgba(0, 0, 0, 0.08);
 	--inputbox-shadow-focus: 0 4px 14px rgba(0, 0, 0, 0.1);
 }

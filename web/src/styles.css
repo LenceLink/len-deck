@@ -10,11 +10,6 @@
 @layer guard, base, theme, drawer;
 
 @layer base {
-	:root {
-		--text-muted: var(--text-dim);
-		--border-subtle: var(--border);
-		--muted: var(--text-dim);
-	}
 	/* 全站关闭移动端原生 tap-highlight 叠加层，避免系统蓝色块穿透到新弹出的上层弹窗 */
 	html {
 		-webkit-tap-highlight-color: transparent;
@@ -1139,6 +1134,9 @@
 	}
 
 	:root {
+		--text-muted: var(--text-dim);
+		--border-subtle: var(--border);
+		--muted: var(--text-dim);
 		--ui-font-scale: 1;
 		--chat-font-size: 16px;
 		--font-mono: var(--mono);

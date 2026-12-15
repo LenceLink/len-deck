@@ -329,4 +329,3 @@ export function clearCachedSession(path: string, cwd?: string | null, engine?: s
 export function wsUrl(): string {
 	return withToken(appWsUrl());
 }
-

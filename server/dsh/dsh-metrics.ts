@@ -17,7 +17,9 @@ export function extractDshStreamFirstTokenAt(stream: unknown): number | undefine
 			if (typeof rec.time0 === "number" && Number.isFinite(rec.time0)) ts = rec.time0;
 		} else if (
 			rec.type === "chunk" &&
-			(rec.chunk?.type === "text-delta" || rec.chunk?.type === "reasoning-delta" || rec.chunk?.type === "block-start") &&
+			(rec.chunk?.type === "text-delta" ||
+				rec.chunk?.type === "reasoning-delta" ||
+				rec.chunk?.type === "block-start") &&
 			typeof rec.time === "number" &&
 			Number.isFinite(rec.time)
 		) {

@@ -110,7 +110,8 @@ export function PromptTab({
 	const promptTemplates = useMemo(() => settings.presets.filter((p) => p.scope === "prompt"), [settings.presets]);
 
 	const templateActive = (p: (typeof settings.presets)[number]) => {
-		if (effectiveTemplate(p.promptTemplate ?? "") !== effectiveTemplate(serverSettings?.promptTemplate ?? "")) return false;
+		if (effectiveTemplate(p.promptTemplate ?? "") !== effectiveTemplate(serverSettings?.promptTemplate ?? ""))
+			return false;
 		const normOv = (m: Record<string, string> | undefined) =>
 			Object.entries(m ?? {})
 				.filter(([, v]) => v.trim())

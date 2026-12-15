@@ -448,8 +448,7 @@ export function ToolFlowGrid({
 									</div>
 									<div className="st">
 										<span className="st-text">
-											{m.enabled ? t("settingsMarkerStateOn") : t("settingsMarkerStateOff")} ·{" "}
-											{m.pluginId ?? m.name}
+											{m.enabled ? t("settingsMarkerStateOn") : t("settingsMarkerStateOff")} · {m.pluginId ?? m.name}
 										</span>
 										<TipButton
 											className="qbtn"

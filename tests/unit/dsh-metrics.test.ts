@@ -39,9 +39,7 @@ describe("DSH 轮次指标与历史重放对齐", () => {
 					message: {
 						id: "a1",
 						role: "assistant",
-						content: [
-							{ type: "tool-call", id: "call-1", name: "bash", arguments: '{"command":"git status"}' },
-						],
+						content: [{ type: "tool-call", id: "call-1", name: "bash", arguments: '{"command":"git status"}' }],
 					},
 					usage: { inputTokens: 1000, outputTokens: 100, cacheReadTokens: 9000, totalTokens: 10100 },
 					stream: [{ type: "reasoning-chunks", time0: 11_000, index: 0, texts: ["check"] }],
@@ -120,7 +118,12 @@ describe("DSH 轮次指标与历史重放对齐", () => {
 
 		expect(timing?.ttftMs).toBe(600);
 		expect(timing?.tokensPerSec).toBe(50); // 100 tokens / 2.0s
-		expect(timing?.turnUsage).toEqual({ inputTokens: 500, outputTokens: 100, cacheReadTokens: 4500, cacheWriteTokens: 0 });
+		expect(timing?.turnUsage).toEqual({
+			inputTokens: 500,
+			outputTokens: 100,
+			cacheReadTokens: 4500,
+			cacheWriteTokens: 0,
+		});
 		expect(timing?.stepUsages).toHaveLength(1);
 		expect(msg.model).toBe("deepseek-reasoner");
 		expect(msg.tokensPerSec).toBe(50);

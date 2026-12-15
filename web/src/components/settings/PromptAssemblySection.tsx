@@ -309,11 +309,7 @@ export function PromptAssemblySection({
 															{shownDef}
 														</pre>
 														{isLong && (
-															<button
-																type="button"
-																className="source-default-toggle"
-																onClick={() => toggleDefault(tk)}
-															>
+															<button type="button" className="source-default-toggle" onClick={() => toggleDefault(tk)}>
 																{defaultOpen[tk] ? t("promptSourceCollapse") : t("promptSourceExpand")}
 															</button>
 														)}
@@ -371,11 +367,7 @@ export function PromptAssemblySection({
 											/>
 											<div className="prompt-src-foot">
 												{def.trim() ? (
-													<button
-														type="button"
-														className="source-default-toggle"
-														onClick={() => toggleDefault(tk)}
-													>
+													<button type="button" className="source-default-toggle" onClick={() => toggleDefault(tk)}>
 														{defaultOpen[tk] ? t("promptSourceCollapse") : t("promptSecShowDefault")}
 													</button>
 												) : (
@@ -383,11 +375,7 @@ export function PromptAssemblySection({
 												)}
 												<span className="prompt-src-foot-spacer" />
 												{edited && (
-													<button
-														type="button"
-														className="set-btn-mini"
-														onClick={() => resetOverride(tk)}
-													>
+													<button type="button" className="set-btn-mini" onClick={() => resetOverride(tk)}>
 														{t("promptResetSource")}
 													</button>
 												)}

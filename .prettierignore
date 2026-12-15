@@ -8,3 +8,4 @@ plugins/legado-web/app
 plugins/legado-web/client/app
 plugins/legado-web/server
 plugins/*/storage
+server/dsh/runtime/override.patch.yml

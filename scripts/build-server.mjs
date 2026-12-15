@@ -38,9 +38,7 @@ async function findMissingOutputs(srcDir, outDir) {
 			}
 			if (entry.name.endsWith(".d.ts") || entry.name.endsWith(".d.mts")) continue;
 			if (!entry.name.endsWith(".ts") && !entry.name.endsWith(".mts")) continue;
-			const relPath = relative(srcDir, fullPath).replace(/\.(ts|mts)$/, (ext) =>
-				ext === ".mts" ? ".mjs" : ".js",
-			);
+			const relPath = relative(srcDir, fullPath).replace(/\.(ts|mts)$/, (ext) => (ext === ".mts" ? ".mjs" : ".js"));
 			if (!existsSync(join(outDir, relPath))) {
 				missing.push(relPath);
 			}
@@ -119,9 +117,7 @@ if (exitCode === 0) {
 		...(await findMissingOutputs(srcShared, distShared)),
 	];
 	if (remainingMissing.length > 0) {
-		console.error(
-			`[build-server] 编译完成但仍缺少 ${remainingMissing.length} 个产物（如 ${remainingMissing[0]}）`,
-		);
+		console.error(`[build-server] 编译完成但仍缺少 ${remainingMissing.length} 个产物（如 ${remainingMissing[0]}）`);
 		process.exitCode = 1;
 	} else {
 		process.exitCode = 0;

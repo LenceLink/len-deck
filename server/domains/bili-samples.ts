@@ -76,9 +76,8 @@ export function prefetchBiliCacheSamples(convId: string, force = false): Promise
 			}
 			const data = (await resp.json()) as { samples?: unknown };
 			if (Array.isArray(data?.samples)) {
-				entry.samples = data.samples.filter(
-					(s): s is BiliCacheSample =>
-						Boolean(s && typeof s === "object" && typeof (s as BiliCacheSample).input === "number"),
+				entry.samples = data.samples.filter((s): s is BiliCacheSample =>
+					Boolean(s && typeof s === "object" && typeof (s as BiliCacheSample).input === "number"),
 				);
 			}
 			entry.fetchedAt = Date.now();

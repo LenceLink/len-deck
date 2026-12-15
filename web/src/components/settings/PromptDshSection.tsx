@@ -236,11 +236,7 @@ export function PromptDshSection({
 										</div>
 									</div>
 									<div className="source-default">
-										<pre
-											className={`source-default-text${
-												isLong ? (isOpen ? " expanded" : " clamped") : ""
-											}`}
-										>
+										<pre className={`source-default-text${isLong ? (isOpen ? " expanded" : " clamped") : ""}`}>
 											{sec.text}
 										</pre>
 										{isLong && (

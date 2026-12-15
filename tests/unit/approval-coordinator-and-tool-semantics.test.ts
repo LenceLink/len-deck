@@ -116,7 +116,14 @@ describe("4.5b approval-coordinator & unified tool semantics", () => {
 			id: "ap-a",
 			requestId: "r-a",
 			toolName: "bash",
-			approval: { id: "ap-a", toolCallId: "tc-a", toolName: "bash", params: {}, reason: "", reasonEn: "" } as UiToolApproval,
+			approval: {
+				id: "ap-a",
+				toolCallId: "tc-a",
+				toolName: "bash",
+				params: {},
+				reason: "",
+				reasonEn: "",
+			} as UiToolApproval,
 			meta: undefined,
 			onRespond: (d) => responded.push(`a:${d}`),
 		});
@@ -124,7 +131,14 @@ describe("4.5b approval-coordinator & unified tool semantics", () => {
 			id: "ap-b",
 			requestId: "r-b",
 			toolName: "write",
-			approval: { id: "ap-b", toolCallId: "tc-b", toolName: "write", params: {}, reason: "", reasonEn: "" } as UiToolApproval,
+			approval: {
+				id: "ap-b",
+				toolCallId: "tc-b",
+				toolName: "write",
+				params: {},
+				reason: "",
+				reasonEn: "",
+			} as UiToolApproval,
 			meta: undefined,
 			onRespond: (d) => responded.push(`b:${d}`),
 		});

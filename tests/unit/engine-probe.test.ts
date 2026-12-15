@@ -185,9 +185,7 @@ describe("引擎探测与更新检测模块 (server/engine-probe.ts)", () => {
 
 		const same = probePi({
 			currentVersion: "1.8.0",
-			copies: [
-				{ path: "/usr/local/lib/node_modules/@earendil-works/pi-coding-agent/package.json", version: "1.8.0" },
-			],
+			copies: [{ path: "/usr/local/lib/node_modules/@earendil-works/pi-coding-agent/package.json", version: "1.8.0" }],
 		});
 		expect(same.pendingRestart).toBeUndefined();
 		expect(same.installedVersion).toBeUndefined();

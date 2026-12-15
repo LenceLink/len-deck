@@ -25,6 +25,8 @@ export interface PendingEngineModelSwitch {
 	staleState: EngineModelStateLike | null;
 }
 
+import { en, zh } from "./i18n/catalog";
+
 export interface EngineModelNoticeTracker {
 	prevEngine?: string;
 	lastModelKey: string | null;
@@ -115,15 +117,13 @@ export function stepEngineModelNotice(
 	return null;
 }
 
-/** 格式化顶部轻提示文案（不依赖额外 i18n key，按当前语言前缀切换中英文）。 */
+/** 格式化顶部轻提示文案（从 i18n catalog 读取中英文模板）。 */
 export function formatEngineModelChangeNotice(change: EngineModelChangeNotice, isEnglish: boolean): string {
 	const eng = change.engine.toUpperCase();
-	if (isEnglish) {
-		return change.prevModelLabel
-			? `Switched to ${eng}, model changed to ${change.nextModelLabel} (was ${change.prevModelLabel})`
-			: `Switched to ${eng}, current model: ${change.nextModelLabel}`;
-	}
-	return change.prevModelLabel
-		? `已切换至 ${eng}，模型变更为 ${change.nextModelLabel}（原 ${change.prevModelLabel}）`
-		: `已切换至 ${eng}，当前模型：${change.nextModelLabel}`;
+	const dict = isEnglish ? en : zh;
+	const template = change.prevModelLabel ? dict.engineModelChangedNotice : dict.engineModelCurrentNotice;
+	return template
+		.replace("${engine}", eng)
+		.replace("${next}", change.nextModelLabel)
+		.replace("${prev}", change.prevModelLabel ?? "");
 }

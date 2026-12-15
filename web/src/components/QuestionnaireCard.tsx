@@ -112,7 +112,11 @@ function parseClaudeAnsweredPairs(output: string): Array<{ key: string; value: s
 	return pairs.length > 0 ? pairs : null;
 }
 
-export function extractAnswers(details: unknown, output?: string, questions?: UiQuestion[]): Map<string, QuestionAnswer> {
+export function extractAnswers(
+	details: unknown,
+	output?: string,
+	questions?: UiQuestion[],
+): Map<string, QuestionAnswer> {
 	const map = new Map<string, QuestionAnswer>();
 	const rawAnswers = (details as { answers?: unknown })?.answers;
 	if (Array.isArray(rawAnswers)) {
@@ -187,7 +191,10 @@ export function extractAnswers(details: unknown, output?: string, questions?: Ui
 			// 兼容 codebuddy-acp AskUserQuestion 的 " · <question> → <answer>" 文本格式
 			const arrow = line.indexOf(" → ");
 			if (arrow !== -1) {
-				key = line.slice(0, arrow).replace(/^\s*·\s*/, "").trim();
+				key = line
+					.slice(0, arrow)
+					.replace(/^\s*·\s*/, "")
+					.trim();
 				val = line.slice(arrow + 3).trim();
 			} else {
 				const trimmedLine = line.trimStart();

@@ -9,16 +9,12 @@ describe("resumeDshSdkSession", () => {
 	});
 
 	it("SDK 报错 already open or opening 时幂等放行不抛错", async () => {
-		const _request = vi
-			.fn()
-			.mockRejectedValue(new Error("SDK session is already open or opening: chat-6b0fce12-779"));
+		const _request = vi.fn().mockRejectedValue(new Error("SDK session is already open or opening: chat-6b0fce12-779"));
 		await expect(resumeDshSdkSession({ _request }, "chat-6b0fce12-779")).resolves.toBeUndefined();
 	});
 
 	it("其他错误照常抛出", async () => {
 		const _request = vi.fn().mockRejectedValue(new Error("Persisted session not found"));
-		await expect(resumeDshSdkSession({ _request }, "chat-6b0fce12-779")).rejects.toThrow(
-			"Persisted session not found",
-		);
+		await expect(resumeDshSdkSession({ _request }, "chat-6b0fce12-779")).rejects.toThrow("Persisted session not found");
 	});
 });

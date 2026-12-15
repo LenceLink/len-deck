@@ -4,7 +4,21 @@ import type { WsMessageHandler } from "./ws-dispatch-types";
 type MsgOf<T extends ServerMessage["type"]> = Extract<ServerMessage, { type: T }>;
 
 const handleProviderOAuth: WsMessageHandler = (raw, ctx) => {
-	ctx.dispatch({ type: "provider_oauth", message: raw as Extract<ServerMessage, { type: "provider_oauth_started" | "provider_oauth_flows" | "provider_oauth_prompt" | "provider_oauth_event" | "provider_oauth_result" | "provider_oauth_logout_result" }> });
+	ctx.dispatch({
+		type: "provider_oauth",
+		message: raw as Extract<
+			ServerMessage,
+			{
+				type:
+					| "provider_oauth_started"
+					| "provider_oauth_flows"
+					| "provider_oauth_prompt"
+					| "provider_oauth_event"
+					| "provider_oauth_result"
+					| "provider_oauth_logout_result";
+			}
+		>,
+	});
 };
 
 export const modelWsHandlers: Record<string, WsMessageHandler> = {
