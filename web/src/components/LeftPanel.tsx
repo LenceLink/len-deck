@@ -1738,15 +1738,6 @@ export const LeftPanel = memo(function LeftPanel({
 								everExpandedRef.current.add(pNorm);
 							}
 							const hasPinnedHistory = idleSessions.some((s) => s.pinned);
-							// 算不出具体剩余条数时回退到无点号/省略号的纯文案（避免显示“显示更多 · …”）
-							const showMoreCount =
-								typeof totalHistory === "number"
-									? totalHistory > maxVisible
-										? `${totalHistory - maxVisible}${serverHasMore ? "+" : ""}`
-										: null
-									: idleSessions.length > maxVisible
-										? `${idleSessions.length - maxVisible}${serverHasMore ? "+" : ""}`
-										: null;
 							const shouldMountChildren =
 								!isCollapsed ||
 								pRunningRows.length > 0 ||
@@ -2149,13 +2140,7 @@ export const LeftPanel = memo(function LeftPanel({
 																		}
 																	}}
 																>
-																	<span>
-																		{loadingMore.has(pNorm)
-																			? t("loadingSessions")
-																			: showMoreCount
-																				? t("lpShowMore", { n: showMoreCount })
-																				: t("lpShowMorePlain")}
-																	</span>
+																	<span>{loadingMore.has(pNorm) ? t("loadingSessions") : t("lpShowMore")}</span>
 																</button>
 															)}
 															{maxVisible > SESSION_ROWS_DEFAULT && (

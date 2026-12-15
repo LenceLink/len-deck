@@ -212,10 +212,10 @@ fork 基准的旧算法针对预归一化单链重现原固定点传播，不包
 - 协议（均为可选、向后兼容；本批已 bump 到 v44）：`list_sessions` 加 `limit`（希望拿到的总条数），`sessions` 加 `hasMore`。
 - 服务端按项目记住 `limit`（`setSessionListLimit`，夹在 [`SESSION_LIST_MIN = 20`, `SESSION_LIST_MAX = 5000`]），之后每轮对话后的自动刷新沿用它，已展开的列表不会缩回。`loadSessionInfos` 的列表模式按 `SESSION_LIST_PARSE_LIMIT + (limit - SESSION_LIST_DEFAULT)` 提前停止解析：默认口径仍是 260 个文件，而首屏只要 20 条时只需扫 80 个。缓存记录这份列表是按多少条的需求解析的（`parsedFor`），需求更大时不复用。`hasMore` = 摘要多于 limit，或解析提前停止（还有未解析的旧文件）。
 - 客户端：reducer 按项目记录 `projectSessionsHasMore`。「显示更多」在本地余量用完、且服务端还有更多时，以下一页的 limit 请求，按钮显示加载态。每个项目默认只渲染 `SESSION_ROWS_DEFAULT = 5` 条历史会话，每点一次「显示更多」多 `SESSION_ROWS_STEP = 5` 条；展开条数只活在本页内存里（旧版的 `pi-web-ui:lp-visible-counts` 持久化已废弃并在加载时清除），刷新页面一律回到 5 条，不会把上次展开的几十上百条原样恢复。
-- **「显示更多 · N」的 N 从哪来**：`sessions` 消息另带可选 `total`（该项目历史会话总数，含已归档与运行中占用的会话）。服务端在解析被截断时（首屏 limit=20 → parseNeed 只有 80）会补一次全量读取来数总数，索引覆盖后几乎零成本；聚合层只从拥有会话目录的引擎取（优先 `pi`，否则单引擎项目取该引擎），因为 `agy`/`agy-acp`/`agy-quick` 共用同一批文件、求和会重复计数。前端按 `total − 运行中占用的会话数 − 已归档数 − maxVisible` 算 N，所以数字不再随「本地已加载条数」漂移；`total` 缺值（多引擎混合且无 pi、或用户隐藏了引擎）时退回旧的「已加载 − 配额 + `+`」估算。`total` 只影响数字，不影响按钮是否出现（否则总数偏小时会让「显示更多」提前消失）。
+- **「显示更多」按钮不显示数量**：按钮始终渲染纯文案（「显示更多」/「Show more」），不附带剩余条数。`sessions` 消息另带可选 `total`（该项目历史会话总数，含已归档与运行中占用的会话）。服务端在解析被截断时（首屏 limit=20 → parseNeed 只有 80）会补一次全量读取来数总数，索引覆盖后几乎零成本；聚合层只从拥有会话目录的引擎取（优先 `pi`，否则单引擎项目取该引擎），因为 `agy`/`agy-acp`/`agy-quick` 共用同一批文件、求和会重复计数。前端只用 `total − 运行中占用的会话数 − 已归档数` 得到的 `totalHistory` 判断本地余量是否用完、是否需要向服务端请求下一页（`nextVisible >= totalHistory`）；`total` 缺值（多引擎混合且无 pi、或用户隐藏了引擎）时退回用 `activeIdleCount` 判定。`total` 只影响是否翻页，不影响按钮是否出现（否则总数偏小时会让「显示更多」提前消失）。
 - 首屏请求就是 `SESSION_LIST_FIRST_PAGE = 20`（= 服务端下限），比渲染的 5 条多要一些当本地余量：下一次「显示更多」不必再跑一轮网络 + 磁盘扫描。已展开到很多条的项目重挂载时，请求量跟着当前展开数走（`visible + 5`），列表不会缩回去。
 
-测试：`tests/unit/session-open-async.test.ts`（与 `SessionManager.open` 逐项一致、预解析路径不回退、可继续追加写入、非法 / 空文件回退、开关、解析期间让出事件循环）；`tests/unit/session-list-paging.test.ts`（翻页、hasMore、limit 记忆与夹取（含下限）、reducer、`total` 与分页无关且截断时补全量）；`tests/unit/left-panel-stage-d.test.ts` 新增 B5 用例（向服务端翻页与加载态、本地余量不发请求、刷新不继承旧条数、有 `total` 时按 `total − 配额` 计数、无 `total` 时退回旧估算）。
+测试：`tests/unit/session-open-async.test.ts`（与 `SessionManager.open` 逐项一致、预解析路径不回退、可继续追加写入、非法 / 空文件回退、开关、解析期间让出事件循环）；`tests/unit/session-list-paging.test.ts`（翻页、hasMore、limit 记忆与夹取（含下限）、reducer、`total` 与分页无关且截断时补全量）；`tests/unit/left-panel-stage-d.test.ts` 新增 B5 用例（向服务端翻页与加载态、本地余量不发请求、刷新不继承旧条数、按钮始终为纯文案不显示数量）。
 
 ### 会话列表磁盘索引（`server/session-list-index.ts`）
 

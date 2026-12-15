@@ -164,7 +164,7 @@ describe("restored project session loading", () => {
 		expect(historyRequests()).toHaveLength(1);
 	});
 
-	it("renders plain '显示更多' without '· …' when serverHasMore is true but remaining count is unknown", () => {
+	it("always renders plain '显示更多' without remaining count", () => {
 		connect();
 		props = {
 			...props,
@@ -180,6 +180,6 @@ describe("restored project session loading", () => {
 			projectSessionsTotal: { "/archive": 8 },
 		};
 		render();
-		expect(container.querySelector<HTMLButtonElement>(".lp-show-more-row")?.textContent?.trim()).toBe("显示更多 · 3+");
+		expect(container.querySelector<HTMLButtonElement>(".lp-show-more-row")?.textContent?.trim()).toBe("显示更多");
 	});
 });
