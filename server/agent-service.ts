@@ -346,7 +346,7 @@ import {
 	type CommunicationHost,
 	formatCommunicationMessage,
 } from "./conversation-communication.js";
-import { requestContextExtension, enableRequestEvidence } from "./request-context.js";
+import { requestContextExtension } from "./request-context.js";
 import { staleSafe } from "./extension-guards.js";
 import {
 	isRetiredSession,
@@ -5440,15 +5440,15 @@ export class ClientSession implements DispatchSession {
 					created.session,
 					new Set((this.pluginToolsProvider?.(effectiveCwd) ?? []).map((tool) => tool.name)),
 				);
-				const evidenceHooksReady = installEvidenceToolHooks(created.session);
-				const compactionReady = installCompactionInstructions(created.session, {
+				installEvidenceToolHooks(created.session);
+				installCompactionInstructions(created.session, {
 					getEvidenceIndex: async () => {
 						const file = created.session.sessionManager.getSessionFile();
 						return file ? buildContextEvidenceIndex(file) : "";
 					},
 					takeProvidedSummary: () => this.providedCompactionSummaries.get(created.session),
 				});
-				if (evidenceHooksReady && compactionReady) enableRequestEvidence(created.session.sessionManager);
+				// 大工具结果外置会改写靠前历史消息、打断前缀缓存，暂不启用（只读结果去重仍保留）。
 				if (noSpawnTools) SPAWN_TOOLS_BARRED.add(created.session);
 				installToolOverrides(
 					created.session as unknown as OverrideSessionLike,
