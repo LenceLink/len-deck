@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 /**
- * 并发执行全部 6 个 tsconfig 的类型检查。
+ * 按 CPU 核数限流并发执行全部 6 个 tsconfig 的类型检查。
  * - 默认启用 --incremental 并将 .tsbuildinfo 落盘到 dist/.typecheck-cache/（已 gitignore）
+ * - 默认并发数取 CPU 可用核数（可通过 TYPECHECK_CONCURRENCY 覆盖），避免低核主机一次拉起 6 个 tsc 触发 OOM
  * - 传入 --clean 可忽略缓存全量校验
  * - 按固定顺序缓冲并输出报错，避免并发日志交错
  */
 import { spawn } from "node:child_process";
 import { mkdir, rm } from "node:fs/promises";
+import { availableParallelism, cpus } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -58,7 +60,31 @@ function runProject(proj) {
 	});
 }
 
-const results = await Promise.all(projects.map(runProject));
+/** 解析类型检查并发上限（默认按 CPU 核数，支持 TYPECHECK_CONCURRENCY 覆盖）。 */
+function resolveConcurrency(total) {
+	const envRaw = process.env.TYPECHECK_CONCURRENCY;
+	if (envRaw !== undefined && envRaw.trim() !== "") {
+		const parsed = Number.parseInt(envRaw, 10);
+		if (Number.isFinite(parsed) && parsed >= 1) {
+			return Math.min(total, parsed);
+		}
+	}
+	const cpuCount = typeof availableParallelism === "function" ? availableParallelism() : cpus().length;
+	return Math.max(1, Math.min(total, cpuCount || 1));
+}
+
+const concurrency = resolveConcurrency(projects.length);
+const results = new Array(projects.length);
+let nextIndex = 0;
+
+async function worker() {
+	while (nextIndex < projects.length) {
+		const current = nextIndex++;
+		results[current] = await runProject(projects[current]);
+	}
+}
+
+await Promise.all(Array.from({ length: concurrency }, worker));
 let failed = false;
 for (const r of results) {
 	if (r.code !== 0) {
