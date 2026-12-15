@@ -120,6 +120,30 @@ describe("pickWindowStart（条数 + 字符预算取更严者）", () => {
 		} as unknown as UiMessage;
 		expect(estimateMessageChars(m)).toBe(13);
 	});
+
+	it("起点落在 toolResult 上时向前微调带入配对的 assistant(toolCall)", () => {
+		const conv = [
+			msg("u0"),
+			{ id: "a1", role: "assistant", content: [{ type: "toolCall", id: "tc1", name: "bash" }] } as unknown as UiMessage,
+			{ id: "tr1", role: "toolResult", content: [{ type: "text", text: "ok1" }] } as unknown as UiMessage,
+			{ id: "tr2", role: "toolResult", content: [{ type: "text", text: "ok2" }] } as unknown as UiMessage,
+			msg("u1"),
+			msg("u2"),
+		];
+		// total=6, windowSize=3 -> 原起点 3 (tr2)，应回退到 1 (a1)
+		expect(pickWindowStart(conv, { windowSize: 3, charBudget: 0 })).toBe(1);
+	});
+
+	it("连续超长 toolResult 超过回退上限时保持原起点不无限突破预算", () => {
+		const results = Array.from({ length: 12 }, (_, i) => ({
+			id: `tr${i}`,
+			role: "toolResult",
+			content: [{ type: "text", text: "ok" }],
+		})) as unknown as UiMessage[];
+		const conv = [msg("u0"), ...results, msg("u1")];
+		// total=14, windowSize=2 -> 原起点 12 (tr11)，往前 10 条仍是 tr1，不强行回退
+		expect(pickWindowStart(conv, { windowSize: 2, charBudget: 0 })).toBe(12);
+	});
 });
 
 describe("computeWindowStart", () => {

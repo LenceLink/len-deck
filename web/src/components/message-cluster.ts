@@ -112,6 +112,71 @@ export function clusterMessages(list: readonly UiMessage[], opts?: ClusterOption
 	return out;
 }
 
+/**
+ * 在已落盘消息的聚类结果末尾增量追加单条流式消息，保持前面所有历史项及数组引用不变，
+ * 结果与对 `[...persisted, trailing]` 全量执行 `clusterMessages` 严格等价。
+ */
+export function appendClusterMessage(
+	base: readonly MessageClusterItem[],
+	trailing: UiMessage,
+	opts?: ClusterOptions,
+): MessageClusterItem[] {
+	const mergeTurns = !!opts?.mergeTurns;
+	let out: MessageClusterItem[] | null = null;
+	const ensureMutable = (): MessageClusterItem[] => {
+		if (!out) out = base.slice();
+		return out;
+	};
+
+	// 若 !mergeTurns 且原尾部簇末条是靠“列表末位”临时吸进簇的非纯工具消息，追加新消息后它不再处于末位，需还原为 single
+	if (!mergeTurns && base.length > 0) {
+		const lastItem = base[base.length - 1];
+		if (lastItem.type === "tool_cluster" && lastItem.messages.length >= 2) {
+			const tailMsg = lastItem.messages[lastItem.messages.length - 1];
+			if (!isPureToolMessage(tailMsg)) {
+				const arr = ensureMutable();
+				arr[arr.length - 1] = {
+					type: "tool_cluster",
+					id: lastItem.id,
+					messages: lastItem.messages.slice(0, -1),
+				};
+				arr.push({ type: "single", message: tailMsg });
+			}
+		}
+	}
+
+	if (trailing.role === "system" || trailing.role === "toolResult") {
+		return out ?? (base as MessageClusterItem[]);
+	}
+
+	const currentList = out ?? base;
+	const lastItem = currentList.length > 0 ? currentList[currentList.length - 1] : null;
+	const currentCluster = lastItem && lastItem.type === "tool_cluster" ? lastItem : null;
+
+	const fold = reviewFoldKind(trailing);
+	const isAssistantCandidate = isAssistantFlowMessage(trailing);
+	const pureTool = isPureToolMessage(trailing);
+	const isTrailingStreamCandidate =
+		!pureTool && !!currentCluster && isAssistantCandidate && !fold && !hasMeaningfulText(trailing);
+	const joinsCluster = fold ? false : mergeTurns ? isAssistantCandidate : pureTool || isTrailingStreamCandidate;
+
+	const arr = ensureMutable();
+	if (joinsCluster) {
+		if (!currentCluster) {
+			arr.push({ type: "tool_cluster", id: `cluster-${trailing.id}`, messages: [trailing] });
+		} else {
+			arr[arr.length - 1] = {
+				type: "tool_cluster",
+				id: currentCluster.id,
+				messages: [...currentCluster.messages, trailing],
+			};
+		}
+	} else {
+		arr.push({ type: "single", message: trailing });
+	}
+	return arr;
+}
+
 export function estimateClusterHeight(messages: readonly UiMessage[], merged = false): number {
 	if (merged) return Math.max(48, Math.ceil(messages.length / 4) * 30);
 	return Math.max(48, messages.length * 52);

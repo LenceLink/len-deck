@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clusterMessages, estimateClusterHeight } from "../../web/src/components/MessageList.js";
+import { appendClusterMessage, clusterMessages, estimateClusterHeight } from "../../web/src/components/MessageList.js";
 import type { UiMessage } from "../../web/src/types.js";
 
 describe("回合工具流聚类与隔离机制 (Turn Tool Trail)", () => {
@@ -276,5 +276,41 @@ describe("回合工具流聚类与隔离机制 (Turn Tool Trail)", () => {
 		];
 		const flow = clusterMessages(messages, { mergeTurns: true });
 		expect(flow.map((it) => it.type)).toEqual(["tool_cluster", "single"]);
+	});
+
+	it("appendClusterMessage 增量追加流式消息与全量 clusterMessages 等价且保持历史簇引用不变", () => {
+		const persisted: UiMessage[] = [
+			{ id: "u1", role: "user", content: [{ type: "text", text: "第一轮" }] } as unknown as UiMessage,
+			{ id: "a1", role: "assistant", content: [{ type: "toolCall", id: "tc1", name: "bash" }] } as unknown as UiMessage,
+			{ id: "u2", role: "user", content: [{ type: "text", text: "第二轮" }] } as unknown as UiMessage,
+			{ id: "a2", role: "assistant", content: [{ type: "toolCall", id: "tc2", name: "read" }] } as unknown as UiMessage,
+		];
+		const streaming: UiMessage = {
+			id: "stream-1",
+			role: "assistant",
+			content: [{ type: "text", text: "正在回复..." }],
+		} as unknown as UiMessage;
+
+		for (const opts of [{ mergeTurns: true }, { mergeTurns: false }]) {
+			const base = clusterMessages(persisted, opts);
+			const inc = appendClusterMessage(base, streaming, opts);
+			const full = clusterMessages([...persisted, streaming], opts);
+			expect(inc).toEqual(full);
+			// 前面的历史轮次（u1、a1 簇、u2）对象引用必须保持不变，避免击穿 TurnWorkCluster memo
+			expect(inc[0]).toBe(base[0]);
+			expect(inc[1]).toBe(base[1]);
+			expect(inc[2]).toBe(base[2]);
+		}
+
+		// !mergeTurns 边界：原末条是空文本助手消息（曾靠末位进簇），追加新流式消息后需与全量结果一致
+		const persistedWithEmptyTail: UiMessage[] = [
+			...persisted,
+			{ id: "a3", role: "assistant", content: [] } as unknown as UiMessage,
+		];
+		const baseEmpty = clusterMessages(persistedWithEmptyTail, { mergeTurns: false });
+		const incEmpty = appendClusterMessage(baseEmpty, streaming, { mergeTurns: false });
+		const fullEmpty = clusterMessages([...persistedWithEmptyTail, streaming], { mergeTurns: false });
+		expect(incEmpty).toEqual(fullEmpty);
+		expect(incEmpty[1]).toBe(baseEmpty[1]);
 	});
 });

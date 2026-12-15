@@ -20,6 +20,7 @@ import { useLiveOutputs, useToolStatuses } from "../live-tool-store";
 import { usePrependAnchor } from "../hooks/usePrependAnchor";
 import { useFreeScrollAnchor } from "../hooks/useFreeScrollAnchor";
 import { SearchBar } from "./SearchBar";
+import { foldedSearchText, type FoldedMessage, type FoldedResultMessage } from "../search-folded";
 import { useChatScroll } from "./use-chat-scroll";
 import {
 	createChatScrollFsmState,
@@ -50,13 +51,21 @@ import { isEchoTailMessage } from "../optimistic-queue";
 import { TurnDiffSummaryCard } from "./TurnDiffSummaryCard";
 
 const EMPTY_LIVE = new Map<string, { toolName: string; text: string }>();
+const EMPTY_TOOL_STATUSES: ReadonlyMap<string, ToolStatus> = new Map();
 
-function hasToolCall(m: UiMessage): boolean {
-	return m.content.some((b) => b.type === "toolCall");
+function messageHasAnyToolId(m: UiMessage, map: ReadonlyMap<string, unknown>): boolean {
+	if (map.size === 0 || !Array.isArray(m.content)) return false;
+	for (const b of m.content) {
+		if (b.type === "toolCall" && typeof (b as { id?: unknown }).id === "string" && map.has((b as { id: string }).id)) {
+			return true;
+		}
+	}
+	return false;
 }
 
 // 消息聚类 / 流式 key 同步 / 回合拆分纯逻辑已拆到 ./message-cluster，此处仅 re-export 保持既有导入路径
 export {
+	appendClusterMessage,
 	clusterMessages,
 	estimateClusterHeight,
 	isPureToolMessage,
@@ -65,6 +74,7 @@ export {
 } from "./message-cluster";
 export type { ClusterOptions, MessageClusterItem, StreamKeyTracker } from "./message-cluster";
 import {
+	appendClusterMessage,
 	clusterMessages,
 	isPureToolMessage,
 	syncStreamRenderKeys,
@@ -174,6 +184,8 @@ export function MessageList({
 
 	const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
 	const [searchOpen, setSearchOpen] = useState(false);
+	const [searchQuery, setSearchQuery] = useState("");
+	const hasSearchQuery = searchOpen && searchQuery.length > 0;
 	// 首包未到达前，部分引擎（如 universal-session）会提前下发 content 为空的 assistant 占位消息；
 	// 统一将其视为尚未开始输出内容，交由 StreamingWaitLine 渲染 `Working Xs`，保证全引擎等待体验一致。
 	const visibleStreamingMessage =
@@ -447,15 +459,54 @@ export function MessageList({
 
 	const quietStreamingId = liveStreamingMessage?.id ?? null;
 	const quietStreaming = state.isStreaming;
+	// 已落盘消息的聚类结果独立缓存，流式吐字期间仅尾部增量合并，避免前面历史 tool_cluster 引用变化击穿 memo
+	const persistedClusteredItems = useMemo(
+		() => clusterMessages(liveMessages, clusterOptions),
+		[liveMessages, clusterOptions],
+	);
 	const clusteredItems = useMemo(() => {
-		const items = clusterMessages(visibleMessages, clusterOptions);
+		const items =
+			visibleStreamingMessage && !liveMessages.some((m) => m.id === visibleStreamingMessage.id)
+				? appendClusterMessage(persistedClusteredItems, visibleStreamingMessage, clusterOptions)
+				: persistedClusteredItems;
 		if (!quietActive) return items;
 		// 流式输出中的那条消息永不折叠：有的引擎只给 isStreaming 不给 streamingMessage。
 		return foldQuietItems(items, {
 			streamingId: quietStreamingId,
 			keepIds: quietStreaming && lastId ? new Set([lastId]) : undefined,
 		});
-	}, [visibleMessages, clusterOptions, quietActive, quietStreamingId, quietStreaming, lastId]);
+	}, [
+		persistedClusteredItems,
+		liveMessages,
+		visibleStreamingMessage,
+		clusterOptions,
+		quietActive,
+		quietStreamingId,
+		quietStreaming,
+		lastId,
+	]);
+
+	// 页内搜索时仅在数据层预筛命中的 tool_cluster，避免打开搜索框就无条件展开全部历史工具簇导致卡顿
+	const searchMatchedClusterIds = useMemo(() => {
+		const matched = new Set<string>();
+		if (!searchOpen || !searchQuery) return matched;
+		const needle = searchQuery.toLowerCase();
+		const resMap = toolResults as ReadonlyMap<string, FoldedResultMessage>;
+		for (const it of clusteredItems) {
+			if (it.type !== "tool_cluster") continue;
+			for (const m of it.messages) {
+				if (
+					foldedSearchText(m as unknown as FoldedMessage, resMap)
+						.toLowerCase()
+						.includes(needle)
+				) {
+					matched.add(it.id);
+					break;
+				}
+			}
+		}
+		return matched;
+	}, [searchOpen, searchQuery, clusteredItems, toolResults]);
 
 	// 会话或预览态切换时清理失效的节点引用
 	const prevElsConvKeyRef = useRef(convResetKey);
@@ -746,62 +797,190 @@ export function MessageList({
 		return set;
 	}, [state.messages]);
 
-	const stableMessageRenderKey = (m: UiMessage): string => {
-		if (m.clientTurnId) {
-			if (m.role === "user") return `ct:${m.clientTurnId}:user`;
-			if (m.role === "custom" && typeof m.clientAttachmentIndex === "number") {
-				return `ct:${m.clientTurnId}:att:${m.clientAttachmentIndex}`;
-			}
-		}
-		// 剥离 splitTurnWork 追加的 :work 后缀，避免末尾出现正文时工作区卡片换 key 重挂导致内部展开状态丢失
-		const baseId = m.id.endsWith(":work") ? m.id.slice(0, -5) : m.id;
-		return stableKeyMap.get(baseId) ?? baseId;
-	};
-
-	const renderMessageCard = (m: UiMessage, isDenseCluster = false) => {
-		const isStreamingThis =
-			Boolean(liveStreamingMessage && m.id === liveStreamingMessage.id) && (m.role === "assistant" || !m.role);
-		const renderKey = stableMessageRenderKey(m);
-		const effectiveToolsWrap = isDenseCluster ? (isStreamingThis ? toolsWrap : false) : toolsWrap;
-		return (
-			<Message
-				sessionId={state.sessionId}
-				uiMessageActions={uiMessageActions}
-				uiContextMessage={uiContextMessage}
-				uiContextToolCall={uiContextToolCall}
-				uiToolCardFooter={uiToolCardFooter}
-				onUiAction={readOnly ? undefined : onUiAction}
-				key={renderKey}
-				message={m}
-				beforeCompaction={beforeCompactionIds.has(m.id)}
-				toolResults={toolResults}
-				liveOutputs={hasToolCall(m) ? liveOutputs : EMPTY_LIVE}
-				toolStatuses={toolStatuses}
-				streaming={isStreamingThis}
-				onKillBash={readOnly ? undefined : onKillBash}
-				onRetry={!readOnly && m.id === lastId ? onRetry : undefined}
-				toolsWrap={effectiveToolsWrap}
-				streamFoldTools={streamFoldTools}
-				toolImages={toolImages}
-				thinkingWrap={thinkingWrap}
-				thinkingTranslateModel={thinkingTranslateModel}
-				fallbackModel={fallbackModelDisplay}
-				isLast={m.id === lastId}
-				turnFinishedAt={m.id === lastId ? state.turnTiming?.finishedAt : undefined}
-				onEdit={readOnly ? undefined : onEdit}
-				readOnly={readOnly}
-				messageLabel={messageLabels?.get(m.id)}
-				onRollbackEdit={rollbackEdit}
-				canRollbackEdit={!readOnly && !!onEdit && precedingQuestions.has(m.id)}
-				questionAttachments={questionAttachments.get(m.id)}
-				editRequest={
-					editRequest && editRequest.session === state.sessionFile && editRequest.id === m.id ? editRequest : undefined
+	const stableMessageRenderKey = useCallback(
+		(m: UiMessage): string => {
+			if (m.clientTurnId) {
+				if (m.role === "user") return `ct:${m.clientTurnId}:user`;
+				if (m.role === "custom" && typeof m.clientAttachmentIndex === "number") {
+					return `ct:${m.clientTurnId}:att:${m.clientAttachmentIndex}`;
 				}
-				onEditRequestConsumed={clearEditRequest}
-				searchActive={searchOpen}
-			/>
-		);
-	};
+			}
+			// 剥离 splitTurnWork 追加的 :work 后缀，避免末尾出现正文时工作区卡片换 key 重挂导致内部展开状态丢失
+			const baseId = m.id.endsWith(":work") ? m.id.slice(0, -5) : m.id;
+			return stableKeyMap.get(baseId) ?? baseId;
+		},
+		[stableKeyMap],
+	);
+
+	// 无活跃实时工具输出/状态的历史轮次复用此稳定回调，避免 liveOutputs/toolStatuses 高频变化击穿历史 TurnWorkCluster 的 memo
+	const renderStaticMessageCard = useCallback(
+		(m: UiMessage, isDenseCluster = false) => {
+			const isStreamingThis =
+				Boolean(quietStreamingId && m.id === quietStreamingId) && (m.role === "assistant" || !m.role);
+			const renderKey = stableMessageRenderKey(m);
+			const effectiveToolsWrap = isDenseCluster ? (isStreamingThis ? toolsWrap : false) : toolsWrap;
+			return (
+				<Message
+					sessionId={state.sessionId}
+					uiMessageActions={uiMessageActions}
+					uiContextMessage={uiContextMessage}
+					uiContextToolCall={uiContextToolCall}
+					uiToolCardFooter={uiToolCardFooter}
+					onUiAction={readOnly ? undefined : onUiAction}
+					key={renderKey}
+					message={m}
+					beforeCompaction={beforeCompactionIds.has(m.id)}
+					toolResults={toolResults}
+					liveOutputs={EMPTY_LIVE}
+					toolStatuses={EMPTY_TOOL_STATUSES}
+					streaming={isStreamingThis}
+					onKillBash={readOnly ? undefined : onKillBash}
+					onRetry={!readOnly && m.id === lastId ? onRetry : undefined}
+					toolsWrap={effectiveToolsWrap}
+					streamFoldTools={streamFoldTools}
+					toolImages={toolImages}
+					thinkingWrap={thinkingWrap}
+					thinkingTranslateModel={thinkingTranslateModel}
+					fallbackModel={fallbackModelDisplay}
+					isLast={m.id === lastId}
+					turnFinishedAt={m.id === lastId ? state.turnTiming?.finishedAt : undefined}
+					onEdit={readOnly ? undefined : onEdit}
+					readOnly={readOnly}
+					messageLabel={messageLabels?.get(m.id)}
+					onRollbackEdit={rollbackEdit}
+					canRollbackEdit={!readOnly && !!onEdit && precedingQuestions.has(m.id)}
+					questionAttachments={questionAttachments.get(m.id)}
+					editRequest={
+						editRequest && editRequest.session === state.sessionFile && editRequest.id === m.id
+							? editRequest
+							: undefined
+					}
+					onEditRequestConsumed={clearEditRequest}
+					searchActive={hasSearchQuery}
+				/>
+			);
+		},
+		[
+			quietStreamingId,
+			stableMessageRenderKey,
+			toolsWrap,
+			state.sessionId,
+			state.sessionFile,
+			state.turnTiming?.finishedAt,
+			uiMessageActions,
+			uiContextMessage,
+			uiContextToolCall,
+			uiToolCardFooter,
+			readOnly,
+			onUiAction,
+			beforeCompactionIds,
+			toolResults,
+			onKillBash,
+			lastId,
+			onRetry,
+			streamFoldTools,
+			toolImages,
+			thinkingWrap,
+			thinkingTranslateModel,
+			fallbackModelDisplay,
+			onEdit,
+			messageLabels,
+			rollbackEdit,
+			precedingQuestions,
+			questionAttachments,
+			editRequest,
+			clearEditRequest,
+			hasSearchQuery,
+		],
+	);
+
+	// 仅在轮次内包含当前活跃工具时使用，按 toolCall.id 精准传入 liveOutputs/toolStatuses
+	const renderLiveMessageCard = useCallback(
+		(m: UiMessage, isDenseCluster = false) => {
+			const hasLiveOut = messageHasAnyToolId(m, liveOutputs);
+			const hasLiveStatus = messageHasAnyToolId(m, toolStatuses);
+			if (!hasLiveOut && !hasLiveStatus) return renderStaticMessageCard(m, isDenseCluster);
+			const isStreamingThis =
+				Boolean(quietStreamingId && m.id === quietStreamingId) && (m.role === "assistant" || !m.role);
+			const renderKey = stableMessageRenderKey(m);
+			const effectiveToolsWrap = isDenseCluster ? (isStreamingThis ? toolsWrap : false) : toolsWrap;
+			return (
+				<Message
+					sessionId={state.sessionId}
+					uiMessageActions={uiMessageActions}
+					uiContextMessage={uiContextMessage}
+					uiContextToolCall={uiContextToolCall}
+					uiToolCardFooter={uiToolCardFooter}
+					onUiAction={readOnly ? undefined : onUiAction}
+					key={renderKey}
+					message={m}
+					beforeCompaction={beforeCompactionIds.has(m.id)}
+					toolResults={toolResults}
+					liveOutputs={hasLiveOut ? liveOutputs : EMPTY_LIVE}
+					toolStatuses={hasLiveStatus ? toolStatuses : EMPTY_TOOL_STATUSES}
+					streaming={isStreamingThis}
+					onKillBash={readOnly ? undefined : onKillBash}
+					onRetry={!readOnly && m.id === lastId ? onRetry : undefined}
+					toolsWrap={effectiveToolsWrap}
+					streamFoldTools={streamFoldTools}
+					toolImages={toolImages}
+					thinkingWrap={thinkingWrap}
+					thinkingTranslateModel={thinkingTranslateModel}
+					fallbackModel={fallbackModelDisplay}
+					isLast={m.id === lastId}
+					turnFinishedAt={m.id === lastId ? state.turnTiming?.finishedAt : undefined}
+					onEdit={readOnly ? undefined : onEdit}
+					readOnly={readOnly}
+					messageLabel={messageLabels?.get(m.id)}
+					onRollbackEdit={rollbackEdit}
+					canRollbackEdit={!readOnly && !!onEdit && precedingQuestions.has(m.id)}
+					questionAttachments={questionAttachments.get(m.id)}
+					editRequest={
+						editRequest && editRequest.session === state.sessionFile && editRequest.id === m.id
+							? editRequest
+							: undefined
+					}
+					onEditRequestConsumed={clearEditRequest}
+					searchActive={hasSearchQuery}
+				/>
+			);
+		},
+		[
+			renderStaticMessageCard,
+			liveOutputs,
+			toolStatuses,
+			quietStreamingId,
+			stableMessageRenderKey,
+			toolsWrap,
+			state.sessionId,
+			state.sessionFile,
+			state.turnTiming?.finishedAt,
+			uiMessageActions,
+			uiContextMessage,
+			uiContextToolCall,
+			uiToolCardFooter,
+			readOnly,
+			onUiAction,
+			beforeCompactionIds,
+			toolResults,
+			onKillBash,
+			lastId,
+			onRetry,
+			streamFoldTools,
+			toolImages,
+			thinkingWrap,
+			thinkingTranslateModel,
+			fallbackModelDisplay,
+			onEdit,
+			messageLabels,
+			rollbackEdit,
+			precedingQuestions,
+			questionAttachments,
+			editRequest,
+			clearEditRequest,
+			hasSearchQuery,
+		],
+	);
 
 	const turnDiffAfterItemIndex = useMemo(() => {
 		const diffs = state.turnDiffs ?? [];
@@ -935,7 +1114,9 @@ export function MessageList({
 												<span className="msg-collapsed-action">{open ? t("collapseMsg") : t("expandMsg")}</span>
 											</div>
 										)}
-										{open && <div className="turn-tools-trail">{item.messages.map((m) => renderMessageCard(m))}</div>}
+										{open && (
+											<div className="turn-tools-trail">{item.messages.map((m) => renderLiveMessageCard(m))}</div>
+										)}
 									</Fragment>
 								);
 							}
@@ -952,6 +1133,12 @@ export function MessageList({
 								const firstMsgId = item.messages[0]?.id;
 								const prevUserTs = firstMsgId ? prevUserTsMap.get(firstMsgId) : undefined;
 								const useWorkCluster = mergeWorkCluster && !flowStream;
+								const clusterHasLiveTool =
+									(liveOutputs.size > 0 || toolStatuses.size > 0) &&
+									item.messages.some(
+										(m) => messageHasAnyToolId(m, liveOutputs) || messageHasAnyToolId(m, toolStatuses),
+									);
+								const clusterRenderCard = clusterHasLiveTool ? renderLiveMessageCard : renderStaticMessageCard;
 
 								return (
 									<LazyToolCluster
@@ -966,20 +1153,20 @@ export function MessageList({
 												msgs={item.messages}
 												isWorking={isStreamingCluster}
 												isLatestTurn={isLatestTurn}
-												turnTiming={state.turnTiming}
+												turnTiming={isLatestTurn ? state.turnTiming : undefined}
 												prevUserTs={prevUserTs}
 												fallbackModel={fallbackModelDisplay}
 												forceOpen={isClusterPinned}
-												searchActive={searchOpen}
+												searchActive={hasSearchQuery && searchMatchedClusterIds.has(item.id)}
 												readAway={readAway}
 												scrollBottomNonce={scrollBottomNonce}
 												onWorkAwayChange={handleWorkAwayChange}
 												onWorkTouchLock={disengageStick}
 												outerProgUntilRef={progUntilRef}
-												renderCard={renderMessageCard}
+												renderCard={clusterRenderCard}
 											/>
 										) : (
-											item.messages.map((m) => renderMessageCard(m, isDenseCluster))
+											item.messages.map((m) => clusterRenderCard(m, isDenseCluster))
 										)}
 									</LazyToolCluster>
 								);
@@ -1024,8 +1211,8 @@ export function MessageList({
 										qnActive={qIdx !== undefined ? qIdx === activeIdx : undefined}
 										onJump={jumpTo}
 										toolResults={toolResults}
-										liveOutputs={hasToolCall(m) ? liveOutputs : EMPTY_LIVE}
-										toolStatuses={toolStatuses}
+										liveOutputs={messageHasAnyToolId(m, liveOutputs) ? liveOutputs : EMPTY_LIVE}
+										toolStatuses={messageHasAnyToolId(m, toolStatuses) ? toolStatuses : EMPTY_TOOL_STATUSES}
 										streaming={isStreamingThis}
 										onKillBash={readOnly ? undefined : onKillBash}
 										onRetry={!readOnly && m.id === lastId ? onRetry : undefined}
@@ -1050,7 +1237,7 @@ export function MessageList({
 										onEditRequestConsumed={clearEditRequest}
 										questionAttachments={questionAttachments.get(m.id)}
 										onCollapse={fold ? collapse : undefined}
-										searchActive={searchOpen}
+										searchActive={hasSearchQuery}
 										autoExpand={false}
 									/>
 								</div>
@@ -1188,6 +1375,7 @@ export function MessageList({
 				}}
 				open={searchOpen}
 				onClose={() => setSearchOpen(false)}
+				onQueryChange={setSearchQuery}
 			/>
 			{questions.length > 0 && !hideQuestionNav && (
 				<div

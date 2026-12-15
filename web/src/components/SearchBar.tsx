@@ -20,6 +20,8 @@ interface SearchBarProps {
 	onProgrammaticScroll?: () => void;
 	open: boolean;
 	onClose: () => void;
+	/** 搜索词（防抖后）变化时通知父组件，用于按需展开命中的折叠工具簇 */
+	onQueryChange?: (query: string) => void;
 }
 
 function collectRanges(root: HTMLElement, query: string): Range[] {
@@ -153,6 +155,7 @@ export function SearchBar({
 	onProgrammaticScroll,
 	open,
 	onClose,
+	onQueryChange,
 }: SearchBarProps) {
 	const t = useT();
 	const inputRef = useRef<HTMLInputElement>(null);
@@ -162,6 +165,10 @@ export function SearchBar({
 	const [, setActiveIdx] = useState(0);
 	const deferredQuery = useDeferredValue(query);
 	const q = open ? deferredQuery.trim() : "";
+
+	useLayoutEffect(() => {
+		onQueryChange?.(q);
+	}, [q, onQueryChange]);
 
 	const activeKeyRef = useRef<HitKey | null>(null);
 	activeKeyRef.current = activeKey;

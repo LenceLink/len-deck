@@ -91,6 +91,8 @@ export function estimateMessageChars(m: UiMessage, maxMediaFieldChars = Number.P
 
 /** 窗口预算中单张图片 base64 的折算上限，避免单张高清截图打穿移动端 300KB 预算把首屏砍成只剩 1 条 */
 const MAX_WINDOW_MEDIA_FIELD_CHARS = 50_000;
+/** 窗口起点落在 toolResult 上时，最多向前微调的条数上限，用于带入配对的 assistant(toolCall) 而不突破预算太多 */
+const MAX_TOOL_PAIR_BACKTRACK = 10;
 
 export function pickWindowStart(
 	messages: readonly UiMessage[],
@@ -99,14 +101,30 @@ export function pickWindowStart(
 	const total = messages.length;
 	if (cfg.windowSize <= 0) return 0;
 	const byCount = Math.max(0, total - cfg.windowSize);
-	if (cfg.charBudget <= 0) return byCount;
-	let chars = 0;
-	let i = total - 1;
-	for (; i >= byCount; i--) {
-		chars += estimateMessageChars(messages[i], MAX_WINDOW_MEDIA_FIELD_CHARS);
-		if (chars > cfg.charBudget) return Math.min(total - 1, i + 1);
+	let start = byCount;
+	if (cfg.charBudget > 0) {
+		let chars = 0;
+		let i = total - 1;
+		for (; i >= byCount; i--) {
+			chars += estimateMessageChars(messages[i], MAX_WINDOW_MEDIA_FIELD_CHARS);
+			if (chars > cfg.charBudget) {
+				start = Math.min(total - 1, i + 1);
+				break;
+			}
+		}
 	}
-	return byCount;
+	// 若起点恰好落在 toolResult 上，向前微调带入配对的 assistant(toolCall)，避免首屏顶部露出无头工具结果
+	if (start > 0 && messages[start]?.role === "toolResult") {
+		let back = start;
+		const floor = Math.max(0, start - MAX_TOOL_PAIR_BACKTRACK);
+		while (back > floor && messages[back]?.role === "toolResult") {
+			back--;
+		}
+		if (messages[back]?.role !== "toolResult") {
+			start = back;
+		}
+	}
+	return start;
 }
 
 interface ConvWindow {
