@@ -3057,7 +3057,13 @@ export class UniversalSession implements DispatchSession {
 				this.bgTurns.delete(turn.conv.id);
 			}
 		}
-		const pendingUncommittedSteers = !opts?.aborted ? turn.steeringQueue.filter((item) => !item.committed) : [];
+		// 正常结束时，steeringQueue 中所有尚未收到 user_message_chunk 落气泡的条目（含已提交但刚好撞上本轮结束未被消费的插话）
+		// 一律按原序转入 followUp 队列自动续跑，避免静默丢失；停止或异常结束时，已提交条目落为孤儿 user 气泡，不自动重跑。
+		const pendingUncommittedSteers = !opts?.aborted
+			? opts?.errorMessage
+				? turn.steeringQueue.filter((item) => !item.committed)
+				: [...turn.steeringQueue]
+			: [];
 		// 停止或异常结束时，保留已提交但尚未收到 user_message_chunk 落气泡的插话，避免静默丢失
 		const orphanCommittedSteers =
 			opts?.aborted || opts?.errorMessage ? turn.steeringQueue.filter((item) => item.committed) : [];

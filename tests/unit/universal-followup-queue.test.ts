@@ -249,6 +249,74 @@ describe("UniversalSession background followUp queue drain", () => {
 			localSession.dispose();
 		}
 	});
+
+	it("连续插话两条且第二条已提交但刚好撞上会话正常结束时，自动转入 followUp 并依次运行（含后续排队消息）", async () => {
+		const drv = new MockAgentDriver(dir);
+		drv.sendPrompt = async (text, _attachments, sink) => {
+			sentPrompts.push({ text, cwd: dir, sink });
+		};
+		drv.steerTurn = async () => ({ ok: true });
+
+		const localSession = new UniversalSession({
+			clientId: "steer-end-race-test",
+			cwd: dir,
+			dataDir: dir,
+			agentDir: dir,
+			store: new UniversalSessionStore(dir, "mock"),
+			driver: drv,
+			send: (wire: ServerMessage) => {
+				if (wire.type === "snapshot") ui = wire.state;
+			},
+		});
+
+		try {
+			const s = localSession as unknown as {
+				turn: { driverSessionId: string | null } | null;
+				commitSteerItem: (turn: unknown, id: string) => Promise<void>;
+			};
+			const p1 = localSession.prompt("task 1");
+			await viWait(() => sentPrompts.length === 1);
+			if (s.turn) s.turn.driverSessionId = "sid-mock-race";
+
+			// 第一条插话：已提交且被引擎回流消费
+			await localSession.prompt("steer 1");
+			const steerId1 = ui?.queue.entries?.steering?.[0]?.id;
+			expect(steerId1).toBeTruthy();
+			await s.commitSteerItem(s.turn, steerId1!);
+			sentPrompts[0].sink.onTextDelta("part 1");
+			sentPrompts[0].sink.onUserMessageChunk?.("steer 1");
+
+			// 第二条插话：已提交但刚好撞上本轮结束，引擎未回流 user_message_chunk
+			await localSession.prompt("steer 2");
+			const steerId2 = ui?.queue.entries?.steering?.[0]?.id;
+			expect(steerId2).toBeTruthy();
+			await s.commitSteerItem(s.turn, steerId2!);
+
+			// 再追加一条显式排队消息，验证顺序为 steer 2 -> queued 3
+			await localSession.prompt("queued 3", undefined, true);
+			expect(ui?.queue.followUp).toEqual(["queued 3"]);
+
+			// 本轮正常结束：steer 2 应自动作为下一轮立即启动，queued 3 留在排队队列
+			sentPrompts[0].sink.onTextDelta("part 2");
+			sentPrompts[0].sink.onTurnComplete();
+			await p1;
+
+			await viWait(() => sentPrompts.length === 2);
+			expect(sentPrompts[1].text).toBe("steer 2");
+			expect(ui?.queue.followUp).toEqual(["queued 3"]);
+
+			// 第二轮结束后，queued 3 自动接力启动
+			sentPrompts[1].sink.onTextDelta("reply 2");
+			sentPrompts[1].sink.onTurnComplete();
+
+			await viWait(() => sentPrompts.length === 3);
+			expect(sentPrompts[2].text).toBe("queued 3");
+			sentPrompts[2].sink.onTextDelta("reply 3");
+			sentPrompts[2].sink.onTurnComplete();
+		} finally {
+			localSession.dispose();
+		}
+	});
 });
 
 async function viWait(pred: () => boolean, timeoutMs = 2000): Promise<void> {
