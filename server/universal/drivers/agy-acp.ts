@@ -251,6 +251,35 @@ interface AcpPromptResponse {
 	};
 }
 
+/** 旧正文块在旧 RPC 返回后若超过该静默期无新文本到达，判定尾帧已结束并立即排空延后的插话气泡 */
+const STEER_TAIL_SETTLE_MS = 400;
+
+function clearSteerTailTimer(turn: AcpActiveTurn): void {
+	if (turn.steerTailTimer) {
+		clearTimeout(turn.steerTailTimer);
+		turn.steerTailTimer = null;
+	}
+}
+
+function flushDeferredSteers(turn: AcpActiveTurn): void {
+	clearSteerTailTimer(turn);
+	if (turn.aborted || turn.completed || !turn.deferredSteers || turn.deferredSteers.length === 0) return;
+	const pending = turn.deferredSteers.splice(0);
+	for (const fn of pending) fn();
+}
+
+function armSteerTailTimer(turn: AcpActiveTurn): void {
+	clearSteerTailTimer(turn);
+	if (turn.aborted || turn.completed || !turn.deferredSteers || turn.deferredSteers.length === 0) return;
+	if (!turn.segmentHasOutput || !turn.inTextBlock) return;
+	const timer = setTimeout(() => {
+		turn.steerTailTimer = null;
+		flushDeferredSteers(turn);
+	}, STEER_TAIL_SETTLE_MS);
+	timer.unref?.();
+	turn.steerTailTimer = timer;
+}
+
 interface AcpActiveTurn {
 	seq?: number;
 	sessionId: string;
@@ -279,6 +308,10 @@ interface AcpActiveTurn {
 	lastEmittedSteerPendingOutput?: boolean;
 	/** 旧 RPC 返回时尚无输出而被延后落位的插话回调队列（FIFO） */
 	deferredSteers?: Array<() => void>;
+	/** 最近一次收到有效正文流式分片的时间戳（用于判定旧正文尾帧是否已静默结束） */
+	lastTextChunkAt?: number;
+	/** 旧正文尾帧静默期定时器，避免新回复直接输出纯文本时延后插话长期滞留 */
+	steerTailTimer?: ReturnType<typeof setTimeout> | null;
 	/** 当前文本段已输出的流式正文，用于 steer 期间过滤底层重放的重复 agent_message_chunk */
 	currentTextBuf?: string;
 	/** steer 发出时快照的已输出正文基线（非空表示正在过滤旧 RPC 结束前可能重放的正文） */
@@ -1315,6 +1348,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		const emitSyntheticSteer = () => {
 			if (syntheticEmitted || turn.aborted || turn.completed) return;
 			syntheticEmitted = true;
+			clearSteerTailTimer(turn);
 			if (prevPromptRpcId !== undefined) {
 				turn.steerAcceptCallbacks?.delete(prevPromptRpcId);
 			}
@@ -1362,14 +1396,21 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			turn.steerAcceptCallbacks.set(prevPromptRpcId, () => {
 				prevRpcResolved = true;
 				finishAck({ ok: true });
+				const textTailIdle =
+					Boolean(turn.segmentHasOutput && turn.inTextBlock) &&
+					Date.now() - (turn.lastTextChunkAt ?? 0) >= STEER_TAIL_SETTLE_MS;
 				if (
 					(turn.segmentHasOutput && !turn.inTextBlock) ||
-					(!turn.segmentHasOutput && turn.lastEmittedSteerPendingOutput)
+					(!turn.segmentHasOutput && turn.lastEmittedSteerPendingOutput) ||
+					textTailIdle
 				) {
 					emitSyntheticSteer();
 				} else {
 					turn.deferredSteers ??= [];
 					turn.deferredSteers.push(emitSyntheticSteer);
+					if (turn.segmentHasOutput && turn.inTextBlock) {
+						armSteerTailTimer(turn);
+					}
 				}
 			});
 		}
@@ -1404,6 +1445,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 					if (prevRpcResolved && !syntheticEmitted && turn.deferredSteers?.length) {
 						const idx = turn.deferredSteers.indexOf(emitSyntheticSteer);
 						if (idx >= 0) turn.deferredSteers.splice(idx, 1);
+						if (turn.deferredSteers.length === 0) clearSteerTailTimer(turn);
 					}
 					if (!prevRpcResolved && turn.promptRpcId === nextPromptRpcId) {
 						turn.promptRpcId = prevPromptRpcId;
@@ -2198,8 +2240,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		/** 旧正文块结束后切入新思考/新工具调用时，统一落位延后的插话气泡 */
 		const flushDeferredSteersAfterText = () => {
 			if (turn.inTextBlock && turn.deferredSteers && turn.deferredSteers.length > 0) {
-				const pending = turn.deferredSteers.splice(0);
-				for (const fn of pending) fn();
+				flushDeferredSteers(turn);
 			}
 		};
 
@@ -2236,6 +2277,10 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				turn.inTextBlock = true;
 				turn.segmentHasOutput = true;
 				turn.lastEmittedSteerPendingOutput = false;
+				turn.lastTextChunkAt = Date.now();
+				if (turn.deferredSteers && turn.deferredSteers.length > 0) {
+					armSteerTailTimer(turn);
+				}
 				sink.onTextDelta(text);
 			}
 			return;
@@ -2261,6 +2306,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				turn.segmentHasOutput = false;
 				turn.inTextBlock = false;
 				turn.lastEmittedSteerPendingOutput = true;
+				clearSteerTailTimer(turn);
 				sink.onUserMessageChunk?.(text);
 			}
 			return;
@@ -2655,10 +2701,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 					}
 				}
 				if (turn.deferredSteers && turn.deferredSteers.length > 0) {
-					const pendingDeferred = turn.deferredSteers.splice(0);
-					for (const emit of pendingDeferred) {
-						emit();
-					}
+					flushDeferredSteers(turn);
+				} else {
+					clearSteerTailTimer(turn);
 				}
 				turn.completed = true;
 				// 若底层 ACP 在轮次结束时仍未发出某个工具的 completed/failed 更新，补发结束事件并尽量携带中间或后台提示输出

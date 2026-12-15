@@ -750,4 +750,92 @@ describe("AgyAcpDriver 官方 ACP compactSession 与 systemPrompt.append", () =>
 
 		expect(events).toEqual(["user:你是谁", "user:当前时间", "text:我是助手，当前时间 20:08"]);
 	});
+
+	it("旧正文已静默结束后插队、新轮直接输出纯文本回复时，旧 RPC 返回即落位用户气泡不错位", async () => {
+		vi.useFakeTimers();
+		const driver = new AgyAcpDriver(process.cwd());
+		const { d, sid, turn, rpc1 } = setupActiveTurn(driver);
+		turn.segmentHasOutput = false;
+
+		const events: string[] = [];
+		const sink = turn.sink as {
+			onTextDelta: (t: string) => void;
+			onUserMessageChunk: (t: string) => void;
+		};
+		sink.onTextDelta = (t: string) => events.push(`text:${t}`);
+		sink.onUserMessageChunk = (t: string) => events.push(`user:${t}`);
+
+		const rpc2 = createDeferred<Record<string, unknown>>();
+		vi.spyOn(d, "sendRpc").mockImplementation(() => {
+			d.nextRpcId += 1;
+			return rpc2.promise;
+		});
+
+		// 旧回复输出完毕后静默超过 400ms（典型场景：长任务提示输出完，用户随后插队）
+		d.dispatchSessionUpdate({ sessionUpdate: "agent_message_chunk", content: { text: "全量测试运行中" } }, turn);
+		await vi.advanceTimersByTimeAsync(500);
+
+		const steerPromise = driver.steerTurn(sid, "剩余可改进的可再交给pi");
+		rpc1.resolve({ stopReason: "end_turn" });
+		expect(await steerPromise).toEqual({ ok: true });
+		// 旧正文早已静默，应立即落位插话气泡，而不是继续压在 deferredSteers 中
+		expect(events).toEqual(["text:全量测试运行中", "user:剩余可改进的可再交给pi"]);
+
+		// 新轮直接以纯正文开场（无思考、无工具调用）
+		d.dispatchSessionUpdate(
+			{ sessionUpdate: "agent_message_chunk", content: { text: "收到，跑完后交由 pi 修复。" } },
+			turn,
+		);
+		expect(events).toEqual(["text:全量测试运行中", "user:剩余可改进的可再交给pi", "text:收到，跑完后交由 pi 修复。"]);
+
+		rpc2.resolve({ stopReason: "end_turn" });
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(events.filter((e) => e.startsWith("user:"))).toEqual(["user:剩余可改进的可再交给pi"]);
+	});
+
+	it("旧正文刚输出中途旧 RPC 提前返回、尾帧静默后新轮直接纯文本回复时，自动排空插话气泡", async () => {
+		vi.useFakeTimers();
+		const driver = new AgyAcpDriver(process.cwd());
+		const { d, sid, turn, rpc1 } = setupActiveTurn(driver);
+		turn.segmentHasOutput = false;
+
+		const events: string[] = [];
+		const sink = turn.sink as {
+			onTextDelta: (t: string) => void;
+			onUserMessageChunk: (t: string) => void;
+		};
+		sink.onTextDelta = (t: string) => events.push(`text:${t}`);
+		sink.onUserMessageChunk = (t: string) => events.push(`user:${t}`);
+
+		const rpc2 = createDeferred<Record<string, unknown>>();
+		vi.spyOn(d, "sendRpc").mockImplementation(() => {
+			d.nextRpcId += 1;
+			return rpc2.promise;
+		});
+
+		d.dispatchSessionUpdate({ sessionUpdate: "agent_message_chunk", content: { text: "旧正文前半段" } }, turn);
+		const steerPromise = driver.steerTurn(sid, "插队消息");
+		rpc1.resolve({ stopReason: "end_turn" });
+		expect(await steerPromise).toEqual({ ok: true });
+		expect(events).toEqual(["text:旧正文前半段"]);
+
+		// 100ms 后旧正文尾帧到达，此时仍不劈开旧正文
+		await vi.advanceTimersByTimeAsync(100);
+		d.dispatchSessionUpdate({ sessionUpdate: "agent_message_chunk", content: { text: "旧正文后半段" } }, turn);
+		expect(events).toEqual(["text:旧正文前半段", "text:旧正文后半段"]);
+
+		// 尾帧静默满 400ms 后，自动排空 deferredSteers 落位用户气泡
+		await vi.advanceTimersByTimeAsync(400);
+		expect(events).toEqual(["text:旧正文前半段", "text:旧正文后半段", "user:插队消息"]);
+
+		// 新轮直接纯文本回复，紧跟在用户气泡之后
+		d.dispatchSessionUpdate({ sessionUpdate: "agent_message_chunk", content: { text: "新回复正文" } }, turn);
+		expect(events).toEqual(["text:旧正文前半段", "text:旧正文后半段", "user:插队消息", "text:新回复正文"]);
+
+		rpc2.resolve({ stopReason: "end_turn" });
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(events.filter((e) => e.startsWith("user:"))).toEqual(["user:插队消息"]);
+	});
 });
