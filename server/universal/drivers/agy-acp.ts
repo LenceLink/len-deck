@@ -275,6 +275,8 @@ interface AcpActiveTurn {
 	pendingSynthesizedSteers?: string[];
 	/** 当前助手段是否已有实质输出（思考/正文/工具），用于避免上一轮尚无输出时提前落位插话气泡 */
 	segmentHasOutput?: boolean;
+	/** 最近一次落位是否为 steer 用户气泡（且之后尚无助手输出），用于连续插话时立即紧邻落位 */
+	lastEmittedSteerPendingOutput?: boolean;
 	/** 旧 RPC 返回时尚无输出而被延后落位的插话回调队列（FIFO） */
 	deferredSteers?: Array<() => void>;
 	/** 当前文本段已输出的流式正文，用于 steer 期间过滤底层重放的重复 agent_message_chunk */
@@ -1313,6 +1315,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			turn.currentTextBuf = "";
 			turn.segmentHasOutput = false;
 			turn.inTextBlock = false;
+			turn.lastEmittedSteerPendingOutput = true;
 			// 官方 ACP 并发 session/prompt 不会回推 user_message_chunk，主动合成以消费前端插队气泡并插入正式 user 消息；
 			// 无正文仅带附件（图片或文件引用）时使用统一占位文本触发上层按已提交 steer 匹配，正式气泡仍沿用原空文本并保留附件卡片
 			const hasAttachments = (attachments?.length ?? 0) > 0;
@@ -1351,7 +1354,10 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			turn.steerAcceptCallbacks.set(prevPromptRpcId, () => {
 				prevRpcResolved = true;
 				finishAck({ ok: true });
-				if (turn.segmentHasOutput && !turn.inTextBlock) {
+				if (
+					(turn.segmentHasOutput && !turn.inTextBlock) ||
+					(!turn.segmentHasOutput && turn.lastEmittedSteerPendingOutput)
+				) {
 					emitSyntheticSteer();
 				} else {
 					turn.deferredSteers ??= [];
@@ -2195,6 +2201,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			const text = !Array.isArray(update.content) ? update.content?.text : undefined;
 			if (typeof text === "string" && text.length > 0) {
 				turn.segmentHasOutput = true;
+				turn.lastEmittedSteerPendingOutput = false;
 				sink.onThinkingDelta(text);
 			}
 			return;
@@ -2220,6 +2227,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				turn.hadText = true;
 				turn.inTextBlock = true;
 				turn.segmentHasOutput = true;
+				turn.lastEmittedSteerPendingOutput = false;
 				sink.onTextDelta(text);
 			}
 			return;
@@ -2244,6 +2252,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				turn.steerReplayCursor = 0;
 				turn.segmentHasOutput = false;
 				turn.inTextBlock = false;
+				turn.lastEmittedSteerPendingOutput = true;
 				sink.onUserMessageChunk?.(text);
 			}
 			return;
@@ -2254,6 +2263,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			flushDeferredSteersAfterText();
 			turn.inTextBlock = false;
 			turn.segmentHasOutput = true;
+			turn.lastEmittedSteerPendingOutput = false;
 			turn.currentTextBuf = "";
 			turn.steerReplayBase = "";
 			turn.steerReplayCursor = 0;

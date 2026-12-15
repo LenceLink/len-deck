@@ -705,4 +705,49 @@ describe("AgyAcpDriver 官方 ACP compactSession 与 systemPrompt.append", () =>
 		expect(await steerPromise).toEqual({ ok: true });
 		expect(onUserMessageChunk).toHaveBeenCalledWith("[附件]");
 	});
+
+	it("连续插话两条且第一条尚未产出回复时，第二条紧跟第一条落在合并回复之前，不滞后到回复末尾", async () => {
+		const driver = new AgyAcpDriver(process.cwd());
+		const { d, sid, turn, rpc1 } = setupActiveTurn(driver);
+
+		const events: string[] = [];
+		const sink = turn.sink as {
+			onTextDelta: (t: string) => void;
+			onUserMessageChunk: (t: string) => void;
+		};
+		sink.onTextDelta = (t: string) => events.push(`text:${t}`);
+		sink.onUserMessageChunk = (t: string) => events.push(`user:${t}`);
+
+		const rpc2 = createDeferred<Record<string, unknown>>();
+		const rpc3 = createDeferred<Record<string, unknown>>();
+		let rpcCall = 0;
+		vi.spyOn(d, "sendRpc").mockImplementation(() => {
+			d.nextRpcId += 1;
+			rpcCall += 1;
+			return rpcCall === 1 ? rpc2.promise : rpc3.promise;
+		});
+
+		// 第一条插话：旧 RPC 交棒后立刻落位（此时 segmentHasOutput=false 且 lastEmittedSteerPendingOutput=true）
+		const steer1 = driver.steerTurn(sid, "你是谁");
+		rpc1.resolve({ stopReason: "end_turn" });
+		expect(await steer1).toEqual({ ok: true });
+		expect(events).toEqual(["user:你是谁"]);
+
+		// 尚未产出回复时紧接着发第二条插话：rpc2 被 rpc3 接管后应立刻紧跟第一条落位，而非拖到纯正文回复结束
+		const steer2 = driver.steerTurn(sid, "当前时间");
+		rpc2.resolve({ stopReason: "end_turn" });
+		expect(await steer2).toEqual({ ok: true });
+		expect(events).toEqual(["user:你是谁", "user:当前时间"]);
+
+		// 底层合并两条插话给出单条纯正文回复
+		d.dispatchSessionUpdate(
+			{ sessionUpdate: "agent_message_chunk", content: { text: "我是助手，当前时间 20:08" } },
+			turn,
+		);
+		rpc3.resolve({ stopReason: "end_turn" });
+		await Promise.resolve();
+		await Promise.resolve();
+
+		expect(events).toEqual(["user:你是谁", "user:当前时间", "text:我是助手，当前时间 20:08"]);
+	});
 });
