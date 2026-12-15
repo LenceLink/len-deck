@@ -12,7 +12,7 @@
 		<link rel="icon" type="image/png" sizes="512x512" href="/icons/icon-512.png" />
 		<!-- PWA manifest: relative so nginx sub-path deployments (/pi/) resolve correctly -->
 		<link rel="manifest" href="./manifest.webmanifest" crossorigin="use-credentials" />
-		<meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
+		<meta name="theme-color" media="(prefers-color-scheme: light)" content="#1e1e2e" />
 		<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1e1e2e" />
 		<link rel="apple-touch-icon" href="./icons/icon-192.png" />
 		<meta name="mobile-web-app-capable" content="yes" />
@@ -24,11 +24,6 @@
 			body {
 				margin: 0;
 				background-color: var(--bg, var(--pi-boot-bg, #1e1e2e));
-			}
-			@media (prefers-color-scheme: light) {
-				:root {
-					--pi-boot-bg: #ffffff;
-				}
 			}
 		</style>
 		<!-- 插件公共依赖 Import Maps（支持子路径反代部署） -->
@@ -44,9 +39,13 @@
 			(() => {
 				try {
 					const saved = localStorage.getItem("pi-web-ui:theme");
-					if (saved === "none") return;
-					const id = saved && saved !== "dark" ? saved : "catppuccin";
 					const root = document.documentElement;
+					if (saved === "none") {
+						root.style.setProperty("--pi-boot-bg", "#1e1e2e");
+						root.style.backgroundColor = "#1e1e2e";
+						return;
+					}
+					const id = saved && saved !== "dark" ? saved : "catppuccin";
 					root.dataset.theme = id;
 					// 默认主题色先铺底（浅色系统/白色主题优先浅色兜底），主题缓存命中后覆盖
 					const prefersLight =
