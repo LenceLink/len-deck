@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { EventEmitter } from "node:events";
 import {
 	compareVersions,
@@ -137,6 +137,63 @@ describe("runCommand", () => {
 			}) as unknown as typeof import("node:child_process").spawn,
 		});
 		expect(result.timedOut).toBe(true);
+	});
+
+	it("超时按平台杀整棵进程树：POSIX 进程组 SIGKILL，Windows taskkill /T /F", async () => {
+		const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform")!;
+		try {
+			const killSpy = vi.spyOn(process, "kill").mockImplementation(() => true);
+			try {
+				let spawnOptions: Record<string, unknown> | undefined;
+				const child = new EventEmitter() as EventEmitter & {
+					stdout: EventEmitter;
+					stderr: EventEmitter;
+					pid: number;
+					kill: ReturnType<typeof vi.fn>;
+				};
+				child.stdout = new EventEmitter();
+				child.stderr = new EventEmitter();
+				child.pid = 424242;
+				child.kill = vi.fn();
+				const spawnImpl = vi.fn((_cmd: string, _args: string[], options: Record<string, unknown>) => {
+					spawnOptions = options;
+					return child;
+				}) as unknown as typeof import("node:child_process").spawn;
+				const result = await runCommand("npm", ["i"], { timeoutMs: 5, spawnImpl });
+				expect(result.timedOut).toBe(true);
+				expect(spawnOptions?.detached).toBe(true);
+				expect(killSpy).toHaveBeenCalledWith(-424242, "SIGKILL");
+				expect(child.kill).toHaveBeenCalledWith("SIGKILL");
+			} finally {
+				killSpy.mockRestore();
+			}
+
+			Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+			const calls: Array<{ cmd: string; args: string[]; options: Record<string, unknown> }> = [];
+			const child = new EventEmitter() as EventEmitter & {
+				stdout: EventEmitter;
+				stderr: EventEmitter;
+				pid: number;
+				kill: ReturnType<typeof vi.fn>;
+			};
+			child.stdout = new EventEmitter();
+			child.stderr = new EventEmitter();
+			child.pid = 515151;
+			child.kill = vi.fn();
+			const spawnImpl = vi.fn((cmd: string, args: string[], options: Record<string, unknown>) => {
+				calls.push({ cmd, args, options });
+				if (cmd === "taskkill") return new EventEmitter();
+				return child;
+			}) as unknown as typeof import("node:child_process").spawn;
+			const result = await runCommand("npm", ["i"], { timeoutMs: 5, spawnImpl });
+			expect(result.timedOut).toBe(true);
+			const mainCall = calls.find((call) => call.cmd !== "taskkill");
+			expect(mainCall?.options.detached).toBe(false);
+			const taskkillCall = calls.find((call) => call.cmd === "taskkill");
+			expect(taskkillCall?.args).toEqual(["/PID", "515151", "/T", "/F"]);
+		} finally {
+			Object.defineProperty(process, "platform", originalPlatform);
+		}
 	});
 });
 

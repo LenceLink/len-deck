@@ -504,4 +504,29 @@ describe("BrowserManager 页面脚本", () => {
 		).toBe(true);
 		expect(mock.isolated.length).toBeGreaterThan(0);
 	});
+
+	it("更新已有脚本时先 cleanup 旧注入再立即重新注入新代码", async () => {
+		const manager = setup();
+		await manager.navigate("https://example.com/page");
+		const wc = mock.views[0].webContents;
+		wc.emit("dom-ready");
+		await flush();
+		mock.executed.length = 0;
+
+		const script = manager.savePageScript({
+			...base,
+			name: "live-update",
+			code: "document.title = 'old'; // MARK",
+		});
+		await flush();
+		expect(mock.executed.some((code) => code.includes("'old'"))).toBe(true);
+
+		mock.executed.length = 0;
+		manager.savePageScript({ id: script.id, name: "live-update", code: "document.title = 'new'; // MARK" });
+		await flush();
+		const cleanupIdx = mock.executed.findIndex((code) => code.includes("entry.cleanup()"));
+		const injectIdx = mock.executed.findIndex((code) => code.includes("'new'"));
+		expect(cleanupIdx).toBeGreaterThanOrEqual(0);
+		expect(injectIdx).toBeGreaterThan(cleanupIdx);
+	});
 });

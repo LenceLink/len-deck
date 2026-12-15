@@ -243,14 +243,22 @@ export function MessageList({
 	const prevUserTsMap = useMemo(() => {
 		const map = new Map<string, number>();
 		let lastUserTs: number | undefined;
-		for (const message of messages) {
+		for (const message of liveMessages) {
 			if (message.role === "user" && typeof message.timestamp === "number") {
 				lastUserTs = message.timestamp;
 			}
 			if (lastUserTs !== undefined) map.set(message.id, lastUserTs);
 		}
 		return map;
-	}, [messages]);
+	}, [liveMessages]);
+	// 流式消息只追加在尾部：每个 message_delta 不要全量 O(N) 重建 Map，仅 O(1) 补齐它自己的条目。
+	if (visibleStreamingMessage && !prevUserTsMap.has(visibleStreamingMessage.id)) {
+		const streamTs =
+			visibleStreamingMessage.role === "user" && typeof visibleStreamingMessage.timestamp === "number"
+				? visibleStreamingMessage.timestamp
+				: prevUserTsMap.get(liveMessages[liveMessages.length - 1]?.id ?? "");
+		if (streamTs !== undefined) prevUserTsMap.set(visibleStreamingMessage.id, streamTs);
+	}
 	const [editRequest, setEditRequest] = useState<{ id: string; session: typeof state.sessionFile } | null>(null);
 	const clearEditRequest = useCallback(() => setEditRequest(null), []);
 	const lastId = useMemo(() => {

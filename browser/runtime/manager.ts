@@ -679,7 +679,14 @@ export class BrowserManager {
 			base,
 		);
 		this.storePageScript(script);
-		for (const tabId of this.tabs.keys()) void this.applyPageScripts(tabId, [script.id]).catch(() => {});
+		for (const tabId of this.tabs.keys()) {
+			// 更新已有脚本：先清掉旧注入（含 cleanup / CSS / CDP），再重新注入让改动立即生效。
+			if (base) {
+				const state = this.scriptRuns.get(tabId);
+				if (state) this.cleanupPageScript(tabId, state, [script.id]);
+			}
+			void this.applyPageScripts(tabId, [script.id]).catch(() => {});
+		}
 		return script;
 	}
 

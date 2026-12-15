@@ -73,6 +73,8 @@ export interface RuntimeUpdaterOptions {
 	publish: (event: RuntimeUpdaterEvent) => void;
 	fetchImpl?: typeof fetch;
 	extract?: typeof extractRuntimeArchive;
+	/** 拉取清单/签名等短文本请求的超时（毫秒），默认 15s；避免 feed 挂起永久锁死更新通道。 */
+	fetchTimeoutMs?: number;
 	log?: (message: string) => void;
 }
 
@@ -183,9 +185,16 @@ export function createRuntimeUpdater(options: RuntimeUpdaterOptions): RuntimeUpd
 	};
 
 	async function fetchText(url: string): Promise<string> {
-		const response = await fetchImpl(url, { redirect: "follow" });
-		if (!response.ok) throw new Error(`${url} 返回 HTTP ${response.status}`);
-		return await response.text();
+		const controller = new AbortController();
+		const timeoutMs = Math.max(1, options.fetchTimeoutMs ?? 15_000);
+		const timer = setTimeout(() => controller.abort(), timeoutMs);
+		try {
+			const response = await fetchImpl(url, { redirect: "follow", signal: controller.signal });
+			if (!response.ok) throw new Error(`${url} 返回 HTTP ${response.status}`);
+			return await response.text();
+		} finally {
+			clearTimeout(timer);
+		}
 	}
 
 	return {

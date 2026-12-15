@@ -4569,163 +4569,201 @@ export class ClientSession implements DispatchSession {
 		const agentDir = process.env.PI_CODING_AGENT_DIR ?? getAgentDir();
 
 		const cs = new ClientSession(clientId, cwd, agentDir, stateStore);
-		cs.onNotificationEvent = opts?.onNotificationEvent;
-		cs.botExecution = botExecution;
-		botExecution?.captureModel(stateStore.getDefaultModel("pi") ?? stateStore.getProjectModel(clientId, cwd, "pi"));
-		if (botExecution) opts = { blank: true };
-		if (!getGlobalRemoteSshService()) {
-			setGlobalRemoteSshService(new RemoteSshService(stateStore.dataDir));
-		}
-		const sessionBaseDir = resolveWorkspaceSessionDir(stateStore.dataDir, cwd);
-		const conversationId = cs.nextConversationId();
-		const terminals = cs.makeTerminalManager(conversationId, cwd);
-		const preferredFile =
-			!botExecution && !opts?.blank && opts?.preferredSessionFile?.trim()
-				? resolve(opts.preferredSessionFile.trim())
-				: undefined;
-		const hasPreferredFile = Boolean(preferredFile && existsSync(preferredFile));
-		const opened = await cs.openManagerAndRuntime(
-			() => {
-				if (botExecution) {
-					return SessionManager.create(sessionBaseDir, join(agentDir, "bot-sessions", clientId));
-				}
-				if (opts?.blank) {
-					return SessionManager.create(sessionBaseDir);
-				}
-				if (hasPreferredFile && preferredFile) {
-					try {
-						assertSupportedTranscriptVersion(preferredFile);
-						return SessionManager.open(preferredFile);
-					} catch {
-						// 上次记住的会话文件损坏或不可读时，回退至最近会话
-					}
-				}
-				return SessionManager.continueRecent(sessionBaseDir);
-			},
-			(m) =>
-				createAgentSessionRuntime(cs.makeRuntimeFactory(terminals, undefined, conversationId), {
-					cwd: sessionBaseDir,
-					agentDir,
-					sessionManager: m,
-				}),
-			() =>
-				hasPreferredFile && preferredFile
-					? Promise.resolve(preferredFile)
-					: findMostRecentSessionFileFast(sessionBaseDir, cwd),
-		);
-		const runtime = opened.runtime;
-		if (opened.repair) {
-			for (const n of cs.transcriptRepairNotices(opened.repair)) cs.pendingNotices.push(n);
-		}
-		// 已关闭服务商的模型一律不许连出去（含旧会话沿用下来的模型）：
-		// SDK 与引擎 CLI 都不认 models.json 的 enabled，只有这里能拦住真实请求。
-		wrapModelRuntimeWithProviderGuard(runtime.services.modelRuntime, agentDir);
-		cs.sharedModelRuntime = runtime.services.modelRuntime;
-		const conv = cs.makeConversation(runtime, conversationId, terminals);
-		conv.cwd = cwd;
-		cs.convs.set(conv.id, conv);
-		cs.activeId = conv.id;
-		cs.noticeInterruptedCompaction(conv);
-		for (const d of runtime.diagnostics) {
-			if (d.type !== "info") {
-				cs.pendingNotices.push({
-					type: "notice",
-					level: d.type,
-					text: d.message,
-					textEn: d.message,
-				});
+		// 构造后已启动 bg 定时器并创建终端管理器：后续任何一步抛错都要释放半初始化实例。
+		let tempTerminals: TerminalManager | undefined;
+		let mainRuntime: AgentSessionRuntime | undefined;
+		try {
+			cs.onNotificationEvent = opts?.onNotificationEvent;
+			cs.botExecution = botExecution;
+			botExecution?.captureModel(stateStore.getDefaultModel("pi") ?? stateStore.getProjectModel(clientId, cwd, "pi"));
+			if (botExecution) opts = { blank: true };
+			if (!getGlobalRemoteSshService()) {
+				setGlobalRemoteSshService(new RemoteSshService(stateStore.dataDir));
 			}
-		}
-		if (opts?.blank && opts?.blankTitle) {
-			cs.pendingNotices.push(
-				opts.idleHeld
-					? {
-							type: "notice",
-							level: "info",
-							text: `该项目最近的对话「${opts.blankTitle}」在另一处开着（当前空闲），为你停在了空白新对话 —— 可在左栏「运行的对话」里把它过户过来继续看，或从历史对话里打开（只留一处发送消息，否则历史分叉）。`,
-							textEn: `The most recent conversation ("${opts.blankTitle}") is still open in another window (currently idle), so you landed on a blank chat instead — take it over from Running chats (tagged "Elsewhere") or reopen it from History (send new messages from only one place, or the history will fork).`,
+			const sessionBaseDir = resolveWorkspaceSessionDir(stateStore.dataDir, cwd);
+			const conversationId = cs.nextConversationId();
+			const terminals = cs.makeTerminalManager(conversationId, cwd);
+			tempTerminals = terminals;
+			const preferredFile =
+				!botExecution && !opts?.blank && opts?.preferredSessionFile?.trim()
+					? resolve(opts.preferredSessionFile.trim())
+					: undefined;
+			const hasPreferredFile = Boolean(preferredFile && existsSync(preferredFile));
+			const opened = await cs.openManagerAndRuntime(
+				() => {
+					if (botExecution) {
+						return SessionManager.create(sessionBaseDir, join(agentDir, "bot-sessions", clientId));
+					}
+					if (opts?.blank) {
+						return SessionManager.create(sessionBaseDir);
+					}
+					if (hasPreferredFile && preferredFile) {
+						try {
+							assertSupportedTranscriptVersion(preferredFile);
+							return SessionManager.open(preferredFile);
+						} catch {
+							// 上次记住的会话文件损坏或不可读时，回退至最近会话
 						}
-					: {
-							type: "notice",
-							level: "info",
-							text: `该项目最近的对话「${opts.blankTitle}」正在另一处运行，为你停在了新对话 —— 直接打开会造出第二个写者。左栏「运行的对话」里能看到它（标着“另一处”），等它跑完再打开。`,
-							textEn: `The most recent conversation ("${opts.blankTitle}") is running in another window, so you landed on a new chat instead — opening it here would create a second writer. It is listed under Running chats (tagged "Elsewhere"); open it after it finishes.`,
-						},
-			);
-		}
-		await cs.bindSession();
-		void cs.recoverSubagentRuns().catch(() => {});
-		const globalDefault = stateStore.getDefaultModel();
-		if (globalDefault) {
-			const slash = globalDefault.indexOf("/");
-			if (slash > 0 && slash < globalDefault.length - 1) {
-				const p = globalDefault.slice(0, slash);
-				const id = globalDefault.slice(slash + 1);
-				try {
-					if (!cs.session.settingsManager.getDefaultModel()) {
-						cs.session.settingsManager.setDefaultModelAndProvider(p, id);
 					}
+					return SessionManager.continueRecent(sessionBaseDir);
+				},
+				(m) =>
+					createAgentSessionRuntime(cs.makeRuntimeFactory(terminals, undefined, conversationId), {
+						cwd: sessionBaseDir,
+						agentDir,
+						sessionManager: m,
+					}),
+				() =>
+					hasPreferredFile && preferredFile
+						? Promise.resolve(preferredFile)
+						: findMostRecentSessionFileFast(sessionBaseDir, cwd),
+			);
+			const runtime = opened.runtime;
+			mainRuntime = runtime;
+			if (opened.repair) {
+				for (const n of cs.transcriptRepairNotices(opened.repair)) cs.pendingNotices.push(n);
+			}
+			// 已关闭服务商的模型一律不许连出去（含旧会话沿用下来的模型）：
+			// SDK 与引擎 CLI 都不认 models.json 的 enabled，只有这里能拦住真实请求。
+			wrapModelRuntimeWithProviderGuard(runtime.services.modelRuntime, agentDir);
+			cs.sharedModelRuntime = runtime.services.modelRuntime;
+			const conv = cs.makeConversation(runtime, conversationId, terminals);
+			conv.cwd = cwd;
+			cs.convs.set(conv.id, conv);
+			cs.activeId = conv.id;
+			cs.noticeInterruptedCompaction(conv);
+			for (const d of runtime.diagnostics) {
+				if (d.type !== "info") {
+					cs.pendingNotices.push({
+						type: "notice",
+						level: d.type,
+						text: d.message,
+						textEn: d.message,
+					});
+				}
+			}
+			if (opts?.blank && opts?.blankTitle) {
+				cs.pendingNotices.push(
+					opts.idleHeld
+						? {
+								type: "notice",
+								level: "info",
+								text: `该项目最近的对话「${opts.blankTitle}」在另一处开着（当前空闲），为你停在了空白新对话 —— 可在左栏「运行的对话」里把它过户过来继续看，或从历史对话里打开（只留一处发送消息，否则历史分叉）。`,
+								textEn: `The most recent conversation ("${opts.blankTitle}") is still open in another window (currently idle), so you landed on a blank chat instead — take it over from Running chats (tagged "Elsewhere") or reopen it from History (send new messages from only one place, or the history will fork).`,
+							}
+						: {
+								type: "notice",
+								level: "info",
+								text: `该项目最近的对话「${opts.blankTitle}」正在另一处运行，为你停在了新对话 —— 直接打开会造出第二个写者。左栏「运行的对话」里能看到它（标着“另一处”），等它跑完再打开。`,
+								textEn: `The most recent conversation ("${opts.blankTitle}") is running in another window, so you landed on a new chat instead — opening it here would create a second writer. It is listed under Running chats (tagged "Elsewhere"); open it after it finishes.`,
+							},
+				);
+			}
+			await cs.bindSession();
+			void cs.recoverSubagentRuns().catch(() => {});
+			const globalDefault = stateStore.getDefaultModel();
+			if (globalDefault) {
+				const slash = globalDefault.indexOf("/");
+				if (slash > 0 && slash < globalDefault.length - 1) {
+					const p = globalDefault.slice(0, slash);
+					const id = globalDefault.slice(slash + 1);
+					try {
+						if (!cs.session.settingsManager.getDefaultModel()) {
+							cs.session.settingsManager.setDefaultModelAndProvider(p, id);
+						}
+					} catch {}
+				}
+			}
+			await cs.restoreProjectProviderKeysForCwd(cwd);
+			if (!botExecution) await cs.restoreProjectModelForCwd(cwd);
+
+			if (conv.session.sessionFile && cs.stateStore?.isSessionPinned(cwd, conv.session.sessionFile)) {
+				conv.pinned = true;
+				conv.listed = true;
+			}
+
+			const pinnedPaths = botExecution
+				? []
+				: await pinnedPathsOwnedBy(cs.stateStore?.getPinnedSessions(cwd) ?? [], cwd);
+			const maxOpenConversations = getMaxOpenConversations();
+			for (const p of pinnedPaths) {
+				if (cs.convs.size >= maxOpenConversations) break;
+				const normP = normalizePathKey(p);
+				const alreadyOpen = [...cs.convs.values()].some(
+					(c) => c.session.sessionFile && normalizePathKey(c.session.sessionFile) === normP,
+				);
+				if (alreadyOpen) continue;
+				let pinnedTerms: TerminalManager | undefined;
+				let pinnedRuntime: AgentSessionRuntime | undefined;
+				try {
+					const targetPath = resolve(p);
+					if (!existsSync(targetPath)) continue;
+					await cs.repairTranscriptFileBeforeOpen(targetPath);
+					assertSupportedTranscriptVersion(targetPath);
+					const sm = SessionManager.open(targetPath);
+					const convId = cs.nextConversationId();
+					const terms = cs.makeTerminalManager(convId, cwd);
+					pinnedTerms = terms;
+					const rt = await createAgentSessionRuntime(cs.makeRuntimeFactory(terms, undefined, convId), {
+						cwd,
+						agentDir,
+						sessionManager: sm,
+					});
+					pinnedRuntime = rt;
+					const pinnedConv = cs.makeConversation(rt, convId, terms);
+					pinnedConv.pinned = true;
+					pinnedConv.listed = true;
+					pinnedConv.promptedSinceActive = true;
+					cs.convs.set(pinnedConv.id, pinnedConv);
+					cs.noticeInterruptedCompaction(pinnedConv);
+					pinnedConv.unsubscribe = pinnedConv.session.subscribe((event) => cs.onEvent(pinnedConv, event));
+					try {
+						await pinnedConv.session.bindExtensions({
+							mode: "rpc",
+							uiContext: WebUIContext.headless(),
+							onError: cs.makeExtensionErrorReporter(
+								{
+									text: `会话 ${convId}：`,
+									textEn: `Conversation ${convId}: `,
+								},
+								convId,
+							),
+						});
+					} catch {}
+					cs.applyToolGating(pinnedConv.session, pinnedConv.agentPreset);
+				} catch {
+					// 钉住会话初始化失败：临时创建的终端/runtime 若未挂进 conv 就地清理。
+					if (pinnedTerms && ![...cs.convs.values()].some((c) => c.terminals === pinnedTerms)) {
+						try {
+							pinnedTerms.killAll({ shutdown: true });
+						} catch {}
+					}
+					if (pinnedRuntime && ![...cs.convs.values()].some((c) => c.runtime === pinnedRuntime)) {
+						void pinnedRuntime.dispose().catch(() => {});
+					}
+				}
+			}
+
+			cs.settingsSvc.subscribeSharedSettings();
+			cs.rememberEngineSession();
+			void cs.refreshWorktreeInfo();
+			return cs;
+		} catch (err) {
+			const terminalsAttached = tempTerminals
+				? [...cs.convs.values()].some((c) => c.terminals === tempTerminals)
+				: true;
+			const runtimeAttached = mainRuntime ? [...cs.convs.values()].some((c) => c.runtime === mainRuntime) : true;
+			await cs.dispose().catch(() => {});
+			if (tempTerminals && !terminalsAttached) {
+				try {
+					tempTerminals.killAll({ shutdown: true });
 				} catch {}
 			}
+			if (mainRuntime && !runtimeAttached) {
+				await mainRuntime.dispose().catch(() => {});
+			}
+			throw err;
 		}
-		await cs.restoreProjectProviderKeysForCwd(cwd);
-		if (!botExecution) await cs.restoreProjectModelForCwd(cwd);
-
-		if (conv.session.sessionFile && cs.stateStore?.isSessionPinned(cwd, conv.session.sessionFile)) {
-			conv.pinned = true;
-			conv.listed = true;
-		}
-
-		const pinnedPaths = botExecution ? [] : await pinnedPathsOwnedBy(cs.stateStore?.getPinnedSessions(cwd) ?? [], cwd);
-		const maxOpenConversations = getMaxOpenConversations();
-		for (const p of pinnedPaths) {
-			if (cs.convs.size >= maxOpenConversations) break;
-			const normP = normalizePathKey(p);
-			const alreadyOpen = [...cs.convs.values()].some(
-				(c) => c.session.sessionFile && normalizePathKey(c.session.sessionFile) === normP,
-			);
-			if (alreadyOpen) continue;
-			try {
-				const targetPath = resolve(p);
-				if (!existsSync(targetPath)) continue;
-				await cs.repairTranscriptFileBeforeOpen(targetPath);
-				assertSupportedTranscriptVersion(targetPath);
-				const sm = SessionManager.open(targetPath);
-				const convId = cs.nextConversationId();
-				const terms = cs.makeTerminalManager(convId, cwd);
-				const rt = await createAgentSessionRuntime(cs.makeRuntimeFactory(terms, undefined, convId), {
-					cwd,
-					agentDir,
-					sessionManager: sm,
-				});
-				const pinnedConv = cs.makeConversation(rt, convId, terms);
-				pinnedConv.pinned = true;
-				pinnedConv.listed = true;
-				pinnedConv.promptedSinceActive = true;
-				cs.convs.set(pinnedConv.id, pinnedConv);
-				cs.noticeInterruptedCompaction(pinnedConv);
-				pinnedConv.unsubscribe = pinnedConv.session.subscribe((event) => cs.onEvent(pinnedConv, event));
-				try {
-					await pinnedConv.session.bindExtensions({
-						mode: "rpc",
-						uiContext: WebUIContext.headless(),
-						onError: cs.makeExtensionErrorReporter(
-							{
-								text: `会话 ${convId}：`,
-								textEn: `Conversation ${convId}: `,
-							},
-							convId,
-						),
-					});
-				} catch {}
-				cs.applyToolGating(pinnedConv.session, pinnedConv.agentPreset);
-			} catch {}
-		}
-
-		cs.settingsSvc.subscribeSharedSettings();
-		cs.rememberEngineSession();
-		void cs.refreshWorktreeInfo();
-		return cs;
 	}
 
 	/**
@@ -9060,6 +9098,8 @@ export class ClientSession implements DispatchSession {
 					});
 				}
 			}, timeoutMs);
+			// 挂起等待不应阻止进程退出（与其它后台定时器一致）。
+			timer.unref?.();
 			this.pendingPhoneCalls.set(id, { resolve, timer, conversationId, timeoutMs });
 			this.emit({ type: "phone_request", id, op: req.op, args: req.args, timeoutMs });
 		});
@@ -9097,6 +9137,14 @@ export class ClientSession implements DispatchSession {
 			p.resolve({ ok: false, error: "会话已关闭，挂起中的页面调用被取消（conversation closed）。" });
 		}
 		this.pendingPageCalls.clear();
+	}
+
+	cancelPendingPhoneCalls(): void {
+		for (const [, p] of this.pendingPhoneCalls) {
+			clearTimeout(p.timer);
+			p.resolve({ ok: false, error: "会话已关闭，挂起中的手机操控被取消（conversation closed）。" });
+		}
+		this.pendingPhoneCalls.clear();
 	}
 
 	isPiConfigured(): boolean {
@@ -14882,7 +14930,8 @@ export class ClientSession implements DispatchSession {
 		for (const [id, conv] of this.convs) {
 			if (!moved.has(conv)) continue;
 			this.convs.delete(id);
-			forgetConversationHome(conv);
+			// 目标页 insert 时已把 home 改登记到它名下：只清仍归本页的映射，别把新持有方的 home 抹掉。
+			if (conversationHomeOf(conv) === this) forgetConversationHome(conv);
 		}
 		if (!this.convs.has(this.activeId)) {
 			const fallback = [...this.convs.values()].find((c) => !c.isSubagent) ?? [...this.convs.values()][0];
@@ -14896,6 +14945,63 @@ export class ClientSession implements DispatchSession {
 		const prepared = await this.prepareTakeoverConversations(ids);
 		if (prepared.ok) this.commitTakeoverRemoval(prepared.payload);
 		return prepared;
+	}
+
+	/**
+	 * 恢复随过户打包的挂起交互（问卷 / 页面调用 / 工具审批）并重新登记 home。
+	 * `insertTakeoverConvs` 与回滚的 `stillOwned` 分支共用：prepare 已把这些挂起项从来源页摘走，
+	 * 回滚时若不恢复，挂起的问卷/页面调用/审批会永久丢失，home 映射也会缺失。
+	 */
+	restoreTakeoverState(payload: TakeoverPayload, mainId: string, fix: (id: string) => string = (id) => id): void {
+		for (const conv of payload.convs) registerConversationHome(conv, this);
+		for (const q of payload.questions) {
+			q.conversationId = fix(q.conversationId);
+			this.registerQuestion(q);
+		}
+		for (const p of payload.pageCalls) {
+			const nid = `p-${++this.pageSeq}`;
+			const timer = this.armPageCallTimeout(nid, p.resolve, p.timeoutMs);
+			this.pendingPageCalls.set(nid, {
+				resolve: p.resolve,
+				timer,
+				conversationId: fix(p.conversationId),
+				req: p.req,
+				timeoutMs: p.timeoutMs,
+			});
+			this.emit({
+				type: "page_request",
+				id: nid,
+				op: p.req.op,
+				args: p.req.args,
+				target: p.req.target,
+				timeoutMs: p.timeoutMs,
+			});
+		}
+		for (const a of payload.approvals) {
+			if (settledApprovalRequests.has(a)) continue;
+			const nid = `appr-${randomUUID()}`;
+			const aConvId = fix(a.conversationId);
+			const targetConv = this.convs.get(aConvId);
+			if (!targetConv) continue;
+			const entry = Object.assign(a, { id: nid, conversationId: aConvId }) as PendingApprovalEntry;
+			this.ensurePendingApprovals(targetConv).set(nid, entry);
+			if (aConvId === mainId) {
+				this.emit({
+					type: "tool_approval_pending",
+					id: nid,
+					toolCallId: a.toolCallId,
+					toolName: a.toolName,
+					params: a.params as Record<string, unknown>,
+					reason: a.reason,
+					reasonEn: a.reasonEn,
+					...(a.category ? { category: a.category } : {}),
+					...(a.hits ? { hits: a.hits } : {}),
+					conversationId: aConvId,
+					...(a.conversationTitle ? { conversationTitle: a.conversationTitle } : {}),
+				});
+			}
+		}
+		if (payload.questions.length > 0) this.questionsChanged();
 	}
 
 	insertTakeoverConvs(payload: TakeoverPayload): string {
@@ -14974,59 +15080,10 @@ export class ClientSession implements DispatchSession {
 			}
 
 			this.convs.set(conv.id, conv);
-			registerConversationHome(conv, this);
 			indexConversationChild(conv);
 		}
 		if (!mainId) mainId = payload.convs[0]?.id ?? "";
-		for (const q of payload.questions) {
-			q.conversationId = fix(q.conversationId);
-			this.registerQuestion(q);
-		}
-		for (const p of payload.pageCalls) {
-			const nid = `p-${++this.pageSeq}`;
-			const timer = this.armPageCallTimeout(nid, p.resolve, p.timeoutMs);
-			this.pendingPageCalls.set(nid, {
-				resolve: p.resolve,
-				timer,
-				conversationId: fix(p.conversationId),
-				req: p.req,
-				timeoutMs: p.timeoutMs,
-			});
-			this.emit({
-				type: "page_request",
-				id: nid,
-				op: p.req.op,
-				args: p.req.args,
-				target: p.req.target,
-				timeoutMs: p.timeoutMs,
-			});
-		}
-		for (const a of payload.approvals) {
-			if (settledApprovalRequests.has(a)) continue;
-			const nid = `appr-${randomUUID()}`;
-			const aConvId = fix(a.conversationId);
-			const targetConv = this.convs.get(aConvId);
-			if (targetConv) {
-				const entry = Object.assign(a, { id: nid, conversationId: aConvId }) as PendingApprovalEntry;
-				this.ensurePendingApprovals(targetConv).set(nid, entry);
-				if (aConvId === mainId) {
-					this.emit({
-						type: "tool_approval_pending",
-						id: nid,
-						toolCallId: a.toolCallId,
-						toolName: a.toolName,
-						params: a.params as Record<string, unknown>,
-						reason: a.reason,
-						reasonEn: a.reasonEn,
-						...(a.category ? { category: a.category } : {}),
-						...(a.hits ? { hits: a.hits } : {}),
-						conversationId: aConvId,
-						...(a.conversationTitle ? { conversationTitle: a.conversationTitle } : {}),
-					});
-				}
-			}
-		}
-		if (payload.questions.length > 0) this.questionsChanged();
+		this.restoreTakeoverState(payload, mainId, fix);
 		return mainId;
 	}
 
@@ -15038,10 +15095,32 @@ export class ClientSession implements DispatchSession {
 				request.onSettled = undefined;
 			}
 		}
+		// 目标页可能已部分接管：拆掉它重建的页面调用定时器（不兑现 Promise——它要原样还给来源页重挂）。
+		if (payload.pageCalls.length > 0) {
+			const resolves = new Set(payload.pageCalls.map((p) => p.resolve));
+			for (const [id, pending] of this.pendingPageCalls) {
+				if (!resolves.has(pending.resolve)) continue;
+				this.pendingPageCalls.delete(id);
+				clearTimeout(pending.timer);
+			}
+		}
+		// 目标 conv 上挂的审批只摘除（不 resolve——由来源页恢复后继续等待），同时通知目标页收起弹窗。
+		if (payload.approvals.length > 0) {
+			const approvals = new Set<object>(payload.approvals);
+			for (const conv of this.convs.values()) {
+				if (!moved.has(conv) || !conv.pendingApprovals) continue;
+				for (const [aid, entry] of conv.pendingApprovals) {
+					if (!approvals.has(entry)) continue;
+					conv.pendingApprovals.delete(aid);
+					this.emit({ type: "tool_approval_resolved", id: aid });
+				}
+			}
+		}
 		for (const [id, conv] of this.convs) {
 			if (!moved.has(conv)) continue;
 			this.convs.delete(id);
-			forgetConversationHome(conv);
+			// 只在 home 确实指向本页时清除：insert 失败/未执行时 home 仍归来源页，绝不能误抹。
+			if (conversationHomeOf(conv) === this) forgetConversationHome(conv);
 		}
 		if (!this.convs.has(this.activeId)) {
 			const fallback = [...this.convs.values()].find((c) => !c.isSubagent) ?? [...this.convs.values()][0];
@@ -18080,6 +18159,7 @@ export class ClientSession implements DispatchSession {
 		}
 		this.cancelPendingQuestions();
 		this.cancelPendingPageCalls();
+		this.cancelPendingPhoneCalls();
 		this.cancelPendingApprovals();
 		for (const [, waiters] of this.turnEndWaiters) {
 			for (const fn of waiters) {

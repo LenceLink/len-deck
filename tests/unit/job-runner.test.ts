@@ -53,6 +53,39 @@ describe("JobRegistry（bash background 的进程内托管）", () => {
 		}
 	});
 
+	it("awaitFirstOutput 等待真实进程输出，不把日志头当成首屏输出", async () => {
+		const registry = makeRegistry();
+		const job = registry.start({
+			command: `${node} -e "setTimeout(()=>console.log('first-real'),250);setInterval(()=>{},1000)"`,
+			cwd: process.cwd(),
+			timeoutSec: 0,
+		});
+		try {
+			const started = Date.now();
+			const head = await registry.awaitFirstOutput(job.id, 2000);
+			expect(head).toContain("first-real");
+			expect(Date.now() - started).toBeGreaterThanOrEqual(150);
+		} finally {
+			registry.kill(job.id);
+			registry.dispose();
+		}
+	});
+
+	it("awaitFirstOutput 超时仍无进程输出时返回空串", async () => {
+		const registry = makeRegistry();
+		const job = registry.start({
+			command: `${node} -e "setInterval(()=>{},1000)"`,
+			cwd: process.cwd(),
+			timeoutSec: 0,
+		});
+		try {
+			expect(await registry.awaitFirstOutput(job.id, 120)).toBe("");
+		} finally {
+			registry.kill(job.id);
+			registry.dispose();
+		}
+	});
+
 	it("killAndWait 同步确认：进程真死才返回，顺手覆盖心跳/子进程链/重复杀/杀不存在", async () => {
 		const registry = makeRegistry();
 		// a) 心跳类持久任务

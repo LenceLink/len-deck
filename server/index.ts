@@ -1454,6 +1454,8 @@ wss.on("connection", (ws) => {
 	helloTimer.unref?.();
 	let lastSnapshotBytes = 0;
 	const pending = new PendingCommandQueue();
+	// 已经过 botExecutionMessageAllowed 校验的消息（避免入队重放时重复消费交互回执）
+	const botCheckedMessages = new WeakSet<ClientMessage>();
 	let attachDone = false;
 	let attachGen = 0;
 	let broker: MultiEngineBroker | null = null;
@@ -1579,6 +1581,21 @@ wss.on("connection", (ws) => {
 		if (!clientId) {
 			if (!pending.push(msg, wireBytes)) ws.close(1009, "Pending command budget exceeded");
 			return;
+		}
+		if (closed || ws.readyState !== WebSocket.OPEN) return;
+		// 握手前入队的消息在 hello 之后重放：此时 clientId 才确定，必须补做 Bot 能力校验，
+		// 不能因为没走 ws.on("message") 的握手前检查就绕过白名单。
+		if (!botCheckedMessages.has(msg)) {
+			try {
+				if (!botExecutionMessageAllowed(clientId, msg.type, msg)) {
+					ws.close(1008, "Bot control command denied");
+					return;
+				}
+			} catch {
+				ws.close(1008, "Invalid Bot execution capability");
+				return;
+			}
+			botCheckedMessages.add(msg);
 		}
 
 		if (msg.type === "switch_engine") {
@@ -1822,6 +1839,7 @@ wss.on("connection", (ws) => {
 				ws.close(1008, "Bot control command denied");
 				return;
 			}
+			if (botClientId) botCheckedMessages.add(msg);
 		} catch {
 			ws.close(1008, "Invalid Bot execution capability");
 			return;

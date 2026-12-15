@@ -101,6 +101,8 @@ export function registerBotExecution(
 		attemptId?: string;
 		memoryRoot?: string;
 		memoryBlock?: string;
+		/** 私聊等常驻能力：revoke 时同步从 bindings 注销，避免 Map 泄漏（设备任务仍由 release 注销）。 */
+		releaseOnRevoke?: boolean;
 	},
 ): {
 	clientId: string;
@@ -195,6 +197,7 @@ export function registerBotExecution(
 		? `\n\n[GROUP BLACKBOARD v${context.groupContext.blackboard.version}]${context.groupContext.blackboard.title ? ` ${context.groupContext.blackboard.title}` : ""}\n${context.groupContext.blackboard.content}`
 		: "";
 	let memoryBlock = context?.memoryBlock;
+	const releaseOnRevoke = context?.releaseOnRevoke === true;
 	// 私聊直接声明 `chat: true`；历史 `kind:"direct"` 房间按同一语义处理。
 	const directChat = context?.chat === true || context?.groupContext?.roomKind === "direct";
 	const capability: BotExecutionCapability = {
@@ -280,6 +283,7 @@ export function registerBotExecution(
 		revoke() {
 			active = false;
 			interactionReplies.delete(clientId);
+			if (releaseOnRevoke) bindings.delete(clientId);
 		},
 	};
 	const clientId = `device-task-${randomUUID()}`;

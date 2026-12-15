@@ -534,17 +534,44 @@ setSessionPartitionResolver((partition) =>
 		: session.fromPartition(partition),
 );
 
-function exitOnStartupFailure(code = 1): void {
+/**
+ * 统一终止 sidecar 进程树：
+ * - Windows 必须 taskkill /PID <pid> /T /F，否则 server 派生的 pty 子进程会留下占端口；
+ * - POSIX 走 SIGTERM（server 自己会清理子进程）。
+ * 退出路径没有 await 机会：taskkill 非阻塞发起，失败时退回 proc.kill() 兜底。
+ */
+function killServerProcessTree(proc: ChildProcess | null): void {
+	if (!proc) return;
 	try {
-		serverProc?.kill();
-	} catch {}
+		if (process.platform === "win32" && proc.pid) {
+			execFile("taskkill", ["/PID", String(proc.pid), "/T", "/F"], { windowsHide: true }, (error) => {
+				if (!error) return;
+				try {
+					proc.kill();
+				} catch {}
+			});
+		} else {
+			proc.kill("SIGTERM");
+		}
+	} catch {
+		try {
+			proc.kill();
+		} catch {}
+	}
+}
+
+function exitOnStartupFailure(code = 1): void {
+	const proc = serverProc;
 	serverProc = null;
+	killServerProcessTree(proc);
 	app.exit(code);
 }
 
 console.log("[desktop] main started, waiting for app ready…");
 
 async function startServerSidecar(): Promise<string> {
+	// 入口清理残留句柄：上一次启动/健康检查失败留下的进程不能覆盖后变成孤儿内核。
+	if (serverProc) await stopServerSidecarQuietly();
 	const override = process.env.PI_WEB_DESKTOP_URL;
 	if (override) {
 		if (!app.isPackaged) return override;
@@ -620,6 +647,8 @@ async function startServerSidecar(): Promise<string> {
 			shouldAbort: () => earlyExitError,
 		});
 	} catch (error) {
+		// 健康检查失败：先停掉刚 spawn 的 sidecar 再抛错，避免回退启动时覆盖 serverProc 留下孤儿内核。
+		await stopServerSidecarQuietly();
 		// 跑 userData 运行时起不来 → 记一次失败；P0 在连续两次后会直接跳过它。
 		await recordRuntimeBootFailure();
 		throw error;
@@ -654,26 +683,34 @@ async function stopServerSidecar(): Promise<void> {
 	const proc = serverProc;
 	serverProc = null;
 	if (!proc) return;
+	if (proc.pid === undefined || proc.exitCode !== null || proc.signalCode !== null) return;
 	await new Promise<void>((finish) => {
 		let settled = false;
+		let timer: ReturnType<typeof setTimeout> | null = null;
 		const done = () => {
 			if (settled) return;
 			settled = true;
+			if (timer) clearTimeout(timer);
 			finish();
 		};
 		proc.once("exit", done);
-		try {
-			if (process.platform === "win32" && proc.pid) {
-				// 只等真正的 exit 事件：taskkill 的 cb 早于子进程退出，提前返回会让下一次 bind 撞端口。
-				execFile("taskkill", ["/PID", String(proc.pid), "/T", "/F"], () => {});
-			} else {
-				proc.kill("SIGTERM");
-			}
-		} catch {
-			done();
-		}
-		setTimeout(done, 5000).unref?.();
+		timer = setTimeout(done, 5000);
+		timer.unref?.();
+		killServerProcessTree(proc);
+		// 只等真正的 exit 事件：taskkill 的 cb 早于子进程退出，提前返回会让下一次 bind 撞端口。
+		if (proc.pid === undefined || proc.exitCode !== null || proc.signalCode !== null) done();
 	});
+}
+
+/** 主动停服期间屏蔽「提前退出」误报（重启 / 装服务让位 / 启动失败清理共用）。 */
+async function stopServerSidecarQuietly(): Promise<void> {
+	const previous = stoppingServer;
+	stoppingServer = true;
+	try {
+		await stopServerSidecar();
+	} finally {
+		stoppingServer = previous;
+	}
 }
 
 async function readHealthVersion(url: string): Promise<string | null> {
@@ -700,12 +737,7 @@ async function syncAgentUrl(url: string): Promise<void> {
  */
 async function restartServerSidecar(expectedVersion?: string | null): Promise<string> {
 	return await enqueueServerStep(async () => {
-		stoppingServer = true;
-		try {
-			await stopServerSidecar();
-		} finally {
-			stoppingServer = false;
-		}
+		await stopServerSidecarQuietly();
 		const url = await startServerSidecar();
 		await syncAgentUrl(url);
 		if (expectedVersion) {
@@ -1005,6 +1037,11 @@ async function provisionKernelService(options: {
 			ok: false,
 			message: `本机 node 版本太低（v${node.version}，需 ≥22）：${nodeInstallGuide(process.platform).command}`,
 		};
+	if (options.stopEphemeral) {
+		// 本地 sidecar 正持着数据目录锁与端口：先停掉让出端口，再 resolvePort，
+		// 否则默认端口会被误判占用而换随机端口；不让位，服务启动也会被单实例锁拒掉。
+		await stopServerSidecarQuietly();
+	}
 	const port = await resolvePort(currentKernelPort() ?? lastServerPort ?? null);
 	const dataDir = currentKernelDataDir();
 	const cwd = currentKernelCwd();
@@ -1015,15 +1052,6 @@ async function provisionKernelService(options: {
 		mkdirSync(dataDir, { recursive: true });
 		mkdirSync(cwd, { recursive: true });
 	} catch {}
-	if (options.stopEphemeral) {
-		// 本地 sidecar 正持着数据目录锁与端口：不让位，服务启动会被单实例锁拒掉。
-		stoppingServer = true;
-		try {
-			await stopServerSidecar();
-		} finally {
-			stoppingServer = false;
-		}
-	}
 	const output: string[] = [];
 	const runStep = async (args: string[]): Promise<KernelCliResult> => {
 		// nodePath 必须是**系统 node**：CLI 会把 `process.execPath` 烘焙进看门狗脚本，
@@ -1374,8 +1402,9 @@ app.on("activate", () => {
 app.on("will-quit", () => {
 	updater?.dispose();
 	updater = null;
-	serverProc?.kill();
+	const proc = serverProc;
 	serverProc = null;
+	killServerProcessTree(proc);
 });
 
 function assertTrustedDesktopRequest(event: IpcMainInvokeEvent): void {

@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach, afterEach } from "vitest";
+import { describe, expect, it, beforeEach, afterEach, vi } from "vitest";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -164,6 +164,42 @@ describe("PluginManager", () => {
 		makePlugin("broken", THROW_PLUGIN);
 		const third = await mgr.ensureLoaded();
 		expect(third.find((p) => p.id === "broken")?.error).toContain("boom");
+	});
+
+	it("坏 manifest 的插件即使有 index.mjs 也不按 legacy 全权激活；activate 抛错写入 error 后直接返回", async () => {
+		const g = globalThis as { __legacyBadRan?: boolean; __activateBadRan?: boolean };
+		delete g.__legacyBadRan;
+		delete g.__activateBadRan;
+		const pdir = join(dir, "plugins", "legacybad");
+		mkdirSync(pdir, { recursive: true });
+		writeFileSync(join(pdir, "manifest.json"), "{oops");
+		writeFileSync(join(pdir, "index.mjs"), `globalThis.__legacyBadRan = true; export default { activate() {} };`);
+		const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const list = await mgr.ensureLoaded();
+			const bad = list.find((p) => p.id === "legacybad");
+			expect(bad?.error).toContain("manifest.json");
+			expect(bad?.active).toBe(false);
+			expect(g.__legacyBadRan).toBeUndefined();
+
+			const direct = join(dir, "plugins", "activate-bad");
+			mkdirSync(direct, { recursive: true });
+			writeFileSync(join(direct, "manifest.json"), "{broken");
+			writeFileSync(join(direct, "index.mjs"), `globalThis.__activateBadRan = true; export default { activate() {} };`);
+			await (mgr as unknown as { activate: (info: unknown, lang?: undefined) => Promise<void> }).activate(
+				{ id: "activate-bad", name: "activate-bad", hasClient: false, view: false },
+				undefined,
+			);
+			expect(g.__activateBadRan).toBeUndefined();
+			const entry = (mgr as unknown as { loaded: Map<string, { info: { error?: string } }> }).loaded.get(
+				"activate-bad",
+			);
+			expect(entry?.info.error).toContain("manifest.json");
+		} finally {
+			errSpy.mockRestore();
+			delete g.__legacyBadRan;
+			delete g.__activateBadRan;
+		}
 	});
 
 	it("scan 优雅跳过失效的死链/非目录，不误报 manifest 缺失", async () => {

@@ -142,6 +142,33 @@ apk
 		}
 	});
 
+	it("保存/删除档案会清理对应 hostKey 的凭据缓存", async () => {
+		const testDataDir = await makeTestTmpDir("remote-ssh-cred-cache");
+		try {
+			const svc = new RemoteSshService(testDataDir);
+			const params = {
+				host: "1.2.3.4",
+				port: 2222,
+				username: "developer",
+				auth: { type: "password" as const, password: "secret-one" },
+			};
+			const hostKey = "developer@1.2.3.4:2222";
+			await svc.saveProfile("test-server", params);
+			(svc as unknown as { credentialCache: Map<string, unknown> }).credentialCache.set(hostKey, params);
+			expect((svc as unknown as { credentialCache: Map<string, unknown> }).credentialCache.has(hostKey)).toBe(true);
+			await svc.saveProfile("test-server", {
+				...params,
+				auth: { type: "password" as const, password: "secret-two" },
+			});
+			expect((svc as unknown as { credentialCache: Map<string, unknown> }).credentialCache.has(hostKey)).toBe(false);
+			(svc as unknown as { credentialCache: Map<string, unknown> }).credentialCache.set(hostKey, params);
+			await svc.deleteProfile("test-server");
+			expect((svc as unknown as { credentialCache: Map<string, unknown> }).credentialCache.has(hostKey)).toBe(false);
+		} finally {
+			await fs.rm(testDataDir, { recursive: true, force: true }).catch(() => {});
+		}
+	});
+
 	it("旧 ssh-profiles.json 自动无损迁移至 global-hosts.json", async () => {
 		const testDataDir = path.join(
 			os.tmpdir(),

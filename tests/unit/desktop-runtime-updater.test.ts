@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { createZstdCompress } from "node:zlib";
 import * as tar from "tar";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	createRuntimeUpdater,
 	isAllowedDownloadUrl,
@@ -128,6 +128,8 @@ function makeUpdater(options: {
 	installedVersion?: string | null;
 	protocol?: number;
 	applySwitch?: (plan: RuntimePlan) => Promise<void>;
+	fetchImpl?: typeof fetch;
+	fetchTimeoutMs?: number;
 }) {
 	const events: RuntimeUpdaterEvent[] = [];
 	const updater = createRuntimeUpdater({
@@ -136,6 +138,8 @@ function makeUpdater(options: {
 		publicKeyPem: options.publicKeyPem,
 		shell: { protocol: options.protocol ?? 59, capability: 1, platform: "win32", arch: "x64" },
 		installedVersion: () => options.installedVersion ?? null,
+		...(options.fetchImpl ? { fetchImpl: options.fetchImpl } : {}),
+		...(options.fetchTimeoutMs !== undefined ? { fetchTimeoutMs: options.fetchTimeoutMs } : {}),
 		publish: (event) => events.push(event),
 		log: () => {},
 	});
@@ -258,6 +262,37 @@ describe("运行时更新通道（真 HTTP + 真 tar.zst）", () => {
 		const { updater, events } = makeUpdater({ runtimeRootDir: root, feedUrl: null, publicKeyPem: publicPem });
 		expect(await updater.check()).toBe(false);
 		expect(events.at(-1)).toMatchObject({ type: "error", code: "feed" });
+	});
+
+	it("清单请求超时会中止挂起的 fetch，不永久锁死更新通道", async () => {
+		const { publicPem } = keys();
+		const root = join(await tempDir(), "runtime");
+		let aborted = false;
+		const fetchImpl = ((_input: string | URL, init?: RequestInit) =>
+			new Promise<Response>((_resolve, reject) => {
+				init?.signal?.addEventListener("abort", () => {
+					aborted = true;
+					reject(Object.assign(new Error("This operation was aborted"), { name: "AbortError" }));
+				});
+			})) as unknown as typeof fetch;
+		vi.useFakeTimers();
+		try {
+			const { updater, events } = makeUpdater({
+				runtimeRootDir: root,
+				feedUrl: "https://feed.example",
+				publicKeyPem: publicPem,
+				fetchImpl,
+				fetchTimeoutMs: 25,
+			});
+			const pending = updater.check();
+			await vi.advanceTimersByTimeAsync(25);
+			expect(await pending).toBe(false);
+			expect(aborted).toBe(true);
+			expect(events.at(-1)).toMatchObject({ type: "error" });
+			expect(vi.getTimerCount()).toBe(0);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
 

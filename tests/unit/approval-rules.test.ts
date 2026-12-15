@@ -1,5 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	readdirSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -490,6 +499,56 @@ describe("ApprovalRulesStore 持久化库与播种机制", () => {
 			expect(readFileSync(storePath, "utf8")).toBe(corrupt);
 		} finally {
 			nowSpy.mockRestore();
+		}
+	});
+
+	it("无规则文件时命中缓存，且只在 seeded 实际新增时写 .seeded.json", async () => {
+		const store = new ApprovalRulesStore(storePath);
+		const first = store.list();
+		const rulesRef = (store as unknown as { rules: unknown }).rules;
+		const seededPath = join(tmpDir, "approval-rules.seeded.json");
+		await vi.waitFor(() => expect(existsSync(seededPath)).toBe(true));
+		const writer = (store as unknown as { seededWriter: { writeNow: (...args: unknown[]) => Promise<void> } })
+			.seededWriter;
+		expect(writer).toBeTruthy();
+		const writeSpy = vi.spyOn(writer, "writeNow");
+		for (let i = 0; i < 5; i++) store.list();
+		expect((store as unknown as { rules: unknown }).rules).toBe(rulesRef);
+		expect(store.list()).toEqual(first);
+		expect(writeSpy).not.toHaveBeenCalled();
+	});
+
+	it("写盘失败返回可读错误并回滚内存规则，保持内存与磁盘一致", async () => {
+		const store = new ApprovalRulesStore(storePath);
+		const initial = store.list();
+		const dirPath = join(tmpDir, "approval-rules-as-dir");
+		mkdirSync(dirPath);
+		const mutable = store as unknown as { filePath: string; lastMtime: number; rules: unknown };
+		mutable.filePath = dirPath;
+		mutable.lastMtime = statSync(dirPath).mtimeMs;
+		const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+		try {
+			const err = await store.upsert({
+				id: "custom.rollback",
+				enabled: true,
+				tools: ["bash"],
+				field: "command",
+				match: "contains",
+				value: "danger",
+				action: "deny",
+				label: "回滚测试",
+			});
+			expect(typeof err).toBe("string");
+			expect(err).toMatch(/写盘失败/);
+			expect(errSpy).toHaveBeenCalled();
+			expect(store.list().some((r) => r.id === "custom.rollback")).toBe(false);
+			expect(store.list()).toHaveLength(initial.length);
+			const beforeSaveAll = mutable.rules;
+			expect(await store.saveAll([])).toMatch(/写盘失败/);
+			expect(mutable.rules).toBe(beforeSaveAll);
+			expect(store.list()).toHaveLength(initial.length);
+		} finally {
+			errSpy.mockRestore();
 		}
 	});
 });

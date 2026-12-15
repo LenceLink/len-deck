@@ -54,6 +54,22 @@ describe("uploads for native CLI engines", () => {
 		expect(out[0].uploadPath).toBe(join(dataDir, "uploads", "c1", "1-a.txt"));
 		expect(out[1].uploadPath).toBeUndefined();
 	});
+
+	it("drops upload paths belonging to another client even inside the uploads root", () => {
+		const dataDir = fs.mkdtempSync(join(tmpdir(), "pi-univ-uploads-"));
+		dirs.push(dataDir);
+		const out = materializeUploads(
+			[
+				{ path: "", uploadPath: "c1/1-a.txt", name: "a.txt" },
+				{ path: "", uploadPath: "c2/1-b.txt", name: "b.txt" },
+				{ path: "", uploadPath: "c1-other/1-c.txt", name: "c.txt" },
+			],
+			{ clientId: "c1", dataDir },
+		);
+		expect(out[0].uploadPath).toBe(join(dataDir, "uploads", "c1", "1-a.txt"));
+		expect(out[1].uploadPath).toBeUndefined();
+		expect(out[2].uploadPath).toBeUndefined();
+	});
 });
 
 const dirs: string[] = [];

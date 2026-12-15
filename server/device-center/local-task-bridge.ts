@@ -316,7 +316,12 @@ export function createLocalTaskBridge(options: LocalTaskBridgeOptions): LocalTas
 				});
 			} catch (error) {
 				// 运行时同步抛错（例如准入校验失败）也要落成终态，别让 Hub 只看到"投递失败"。
-				void settle(task, "failed", deviceTaskFailure(error));
+				void settle(task, "failed", deviceTaskFailure(error)).catch((settleError: unknown) => {
+					console.warn(
+						`[LocalTaskBridge] 终态写回异常 task=${task.id}:`,
+						settleError instanceof Error ? settleError.message : settleError,
+					);
+				});
 				return true;
 			}
 			void started

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { BrowserHostBridge } from "../../browser/contracts";
 import type { DraftAttachment } from "./composer-draft";
@@ -60,6 +60,8 @@ export function getLastBrowserControlPages(): BrowserControlPage[] {
 
 export function pokeBrowserControl(t: Translate): void {
 	if (Date.now() - lastBrowserControlAt < 5000) return;
+	// 先记节流时间：未装扩展时 query 永远不会写 lastBrowserControlAt，否则每次调用都会重发请求。
+	lastBrowserControlAt = Date.now();
 	void queryBrowserControl(t).catch(() => {});
 }
 
@@ -134,31 +136,39 @@ export function useBrowserControl(pollMs = 45000): {
 } {
 	const t = useT();
 	const [status, setStatus] = useState<BrowserControlStatus | null>(null);
-	const alive = useRef(true);
-
-	const run = useCallback(
-		async (retryIfOffline: boolean) => {
-			const next = await queryBrowserControl(t);
-			if (!alive.current) return;
-			setStatus(next);
-			if (retryIfOffline && !next.available) {
-				setTimeout(() => {
-					if (alive.current) void run(false);
-				}, 1500);
-			}
-		},
-		[t],
-	);
+	const refreshRef = useRef<() => void>(() => {});
 
 	useEffect(() => {
-		alive.current = true;
+		// 每次 effect 独立的取消标志：旧一轮的异步结果/重试不会污染新一轮。
+		let cancelled = false;
+		let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+		const run = async (retryIfOffline: boolean) => {
+			const next = await queryBrowserControl(t);
+			if (cancelled) return;
+			setStatus(next);
+			if (retryIfOffline && !next.available) {
+				if (retryTimer !== null) clearTimeout(retryTimer);
+				retryTimer = setTimeout(() => {
+					retryTimer = null;
+					if (!cancelled) void run(false);
+				}, 1500);
+			}
+		};
+
+		refreshRef.current = () => void run(true);
 		void run(true);
 		const timer = setInterval(() => void run(false), Math.max(5000, pollMs));
 		return () => {
-			alive.current = false;
+			cancelled = true;
 			clearInterval(timer);
+			if (retryTimer !== null) {
+				clearTimeout(retryTimer);
+				retryTimer = null;
+			}
+			refreshRef.current = () => {};
 		};
-	}, [run, pollMs]);
+	}, [t, pollMs]);
 
-	return { status, refresh: () => void run(true) };
+	return { status, refresh: () => refreshRef.current() };
 }

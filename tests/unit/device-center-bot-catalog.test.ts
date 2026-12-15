@@ -108,6 +108,15 @@ describe("local Bot catalog", () => {
 			),
 		).rejects.toMatchObject({ name: "AbortError" });
 	});
+	it("accepts an explicit SSH workspace URI without local project validation", async () => {
+		const sources = await fixture();
+		const uri = "ssh://alice@example.test:2222/work/project";
+		const result = await getLocalBotOptions(sources, uri, new AbortController().signal);
+		expect(result.cwd).toBe(uri);
+		expect(result.skills).toEqual([]);
+		expect(result.projects).toEqual([{ path: uri }]);
+	});
+
 	it("uses skill names for exactly the same whitelist execution compares", async () => {
 		const sources = await fixture();
 		const path = join(sources.agentDir, "skills", "folder-name", "SKILL.md");

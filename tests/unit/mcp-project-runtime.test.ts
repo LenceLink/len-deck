@@ -218,6 +218,31 @@ describe("project-owned MCP runtimes", () => {
 		await vi.waitFor(() => expect(bridge.reload.mock.calls.length).toBeGreaterThanOrEqual(2));
 	});
 
+	it("still reloads after a failed initial load", async () => {
+		const { dir, a, agentDir } = setup();
+		const bridge = {
+			load: vi.fn(async () => {
+				throw new Error("initial load failed");
+			}),
+			reload: vi.fn(async () => summary),
+			dispose: vi.fn(),
+			getTools: () => [],
+		};
+		const registry = new McpProjectRuntimeRegistry({
+			dataDir: dir,
+			agentDir,
+			createBridge: () => bridge,
+			log: () => {},
+		});
+		cleanups.push(async () => {
+			await registry.dispose();
+			rmSync(dir, { recursive: true, force: true });
+		});
+		await expect(registry.prepare(a)).rejects.toThrow("initial load failed");
+		await expect(registry.reload(a)).resolves.toBeUndefined();
+		expect(bridge.reload).toHaveBeenCalledOnce();
+	});
+
 	it("shutdown waits for an in-flight reload and suppresses late publication", async () => {
 		const { dir, a, agentDir } = setup();
 		const gate = deferred();

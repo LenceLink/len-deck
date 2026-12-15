@@ -84,6 +84,8 @@ export function ScmPanel({
 	onClose,
 }: ScmPanelProps) {
 	const t = useT();
+	const tRef = useRef(t);
+	tRef.current = t;
 	const { locale } = useI18n();
 	const tabs = useAppField("tabs");
 	// `git` tab 未启用的实例（PI_WEB_TABS）上，服务端会拒 `scm_data` 系列请求；
@@ -154,6 +156,7 @@ export function ScmPanel({
 	const sidebarWidthRef = useRef(sidebarWidth);
 	sidebarWidthRef.current = sidebarWidth;
 	const bodyRef = useRef<HTMLDivElement | null>(null);
+	const dividerDragCleanupRef = useRef<(() => void) | null>(null);
 
 	const busyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const clearBusyWatchdog = useCallback(() => clearBusyTimer(busyTimerRef), []);
@@ -183,6 +186,7 @@ export function ScmPanel({
 	const onDividerPointerDown = useCallback(
 		(e: ReactPointerEvent<HTMLDivElement>) => {
 			e.preventDefault();
+			dividerDragCleanupRef.current?.();
 			const startX = e.clientX;
 			const startWidth = sidebarWidthRef.current;
 			const containerPx = bodyRef.current?.getBoundingClientRect().width ?? 0;
@@ -191,15 +195,25 @@ export function ScmPanel({
 				last = clampScmSidebarWidth(startWidth + (ev.clientX - startX), containerPx);
 				setSidebarWidth(last);
 			};
-			const up = () => {
+			function cleanup() {
 				window.removeEventListener("pointermove", move);
 				window.removeEventListener("pointerup", up);
+				window.removeEventListener("pointercancel", cancel);
 				document.body.classList.remove("panel-resizing");
+				if (dividerDragCleanupRef.current === cleanup) dividerDragCleanupRef.current = null;
+			}
+			function up() {
+				cleanup();
 				persistSidebarWidth(last);
-			};
+			}
+			function cancel() {
+				cleanup();
+			}
 			window.addEventListener("pointermove", move);
 			window.addEventListener("pointerup", up);
+			window.addEventListener("pointercancel", cancel);
 			document.body.classList.add("panel-resizing");
+			dividerDragCleanupRef.current = cleanup;
 		},
 		[persistSidebarWidth],
 	);
@@ -216,7 +230,7 @@ export function ScmPanel({
 			setBusy(false);
 			setError(null);
 			if (!data.ok) {
-				setError(data.error ?? t("scmQueryFailedShort"));
+				setError(data.error ?? tRef.current("scmQueryFailedShort"));
 				return;
 			}
 			if (data.notRepo) {
@@ -255,7 +269,7 @@ export function ScmPanel({
 			diffReqRef.current = -1;
 			setDiffLoading(false);
 			if (!data.ok) {
-				setError(data.error ?? t("scmQueryFailedShort"));
+				setError(data.error ?? tRef.current("scmQueryFailedShort"));
 				return;
 			}
 			const file = selectedFileRef.current;
@@ -271,7 +285,7 @@ export function ScmPanel({
 			historyReqRef.current = -1;
 			setHistoryLoading(false);
 			if (!data.ok) {
-				setError(data.error ?? t("scmQueryFailedShort"));
+				setError(data.error ?? tRef.current("scmQueryFailedShort"));
 				return;
 			}
 			setHistory((data.history ?? []).map((c) => ({ ...c })));
@@ -279,7 +293,7 @@ export function ScmPanel({
 			commitReqRef.current = -1;
 			setCommitLoading(false);
 			if (!data.ok) {
-				setError(data.error ?? t("scmQueryFailedShort"));
+				setError(data.error ?? tRef.current("scmQueryFailedShort"));
 				return;
 			}
 			setCommitDetail(data.text ?? "");
@@ -291,7 +305,7 @@ export function ScmPanel({
 			}
 			setGenLoading(false);
 			if (!data.ok) {
-				setGenError(data.error ?? t("scmGenMsgFail"));
+				setGenError(data.error ?? tRef.current("scmGenMsgFail"));
 				return;
 			}
 			setGenError(null);
@@ -849,6 +863,7 @@ export function ScmPanel({
 				window.clearTimeout(genTimerRef.current);
 				genTimerRef.current = null;
 			}
+			dividerDragCleanupRef.current?.();
 		};
 	}, []);
 

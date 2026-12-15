@@ -131,9 +131,32 @@ export function registerFileTransferRoutes(
 						res.setHeader("Content-Length", String(st.size));
 						const stream = await sshSvc.sftpCreateReadStream(cwd, remoteTmp);
 						await new Promise<void>((ok, fail) => {
-							stream.on("error", fail);
-							res.on("finish", ok);
-							res.on("close", ok);
+							let settled = false;
+							const cleanup = () => {
+								res.off("finish", onFinish);
+								res.off("close", onClose);
+							};
+							function onFinish(): void {
+								if (settled) return;
+								settled = true;
+								cleanup();
+								ok();
+							}
+							function onClose(): void {
+								if (!stream.destroyed && !stream.readableEnded) stream.destroy();
+								if (settled) return;
+								settled = true;
+								cleanup();
+								ok();
+							}
+							stream.on("error", (err) => {
+								if (settled) return;
+								settled = true;
+								cleanup();
+								fail(err);
+							});
+							res.on("finish", onFinish);
+							res.on("close", onClose);
 							stream.pipe(res);
 						});
 					} finally {

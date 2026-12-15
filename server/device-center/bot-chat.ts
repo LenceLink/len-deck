@@ -353,6 +353,8 @@ export async function createBotChatCapability(botId: string): Promise<
 	| {
 			bot: LocalBot;
 			capability: BotExecutionCapability;
+			/** 绑定的合成 clientId（供测试/诊断确认 revoke 后已从 bindings 注销）。 */
+			clientId: string;
 	  }
 	| undefined
 > {
@@ -381,6 +383,7 @@ export async function createBotChatCapability(botId: string): Promise<
 		executionMode: "chat",
 		memoryRoot,
 		memoryBlock,
+		releaseOnRevoke: true,
 	});
-	return { bot, capability: binding.capability };
+	return { bot, capability: binding.capability, clientId: binding.clientId };
 }

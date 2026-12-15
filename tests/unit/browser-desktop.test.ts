@@ -6,6 +6,7 @@ import {
 	initialBrowserMode,
 	isBrowserAssetUrl,
 	isCustomCredentialAction,
+	isCustomPrivilegedAction,
 	isTrustedAgentUrl,
 	normalizeAgentUrl,
 	panelLayerBounds,
@@ -134,5 +135,26 @@ describe("desktop browser composition", () => {
 		expect(isDesktopShell(embedded)).toBe(true);
 		expect(getDesktopWindowBridge(embedded)).toBeNull();
 		expect(getDesktopWindowBridge({ piDesktop: { isDesktop: true, window: windowControls } })).toBe(windowControls);
+	});
+
+	it("blocks downloads and extension management actions on custom newtab pages", () => {
+		for (const action of [
+			"agent.connect",
+			"kernel.upgrade",
+			"download.open",
+			"downloads.list",
+			"extensions.installCrx",
+			"extensions.toggle",
+			"extensions.remove",
+			"extensions.reload",
+			"extensions.openPopup",
+			"extensions.openOptions",
+		]) {
+			expect(isCustomPrivilegedAction(action)).toBe(true);
+		}
+		for (const action of ["tabs.create", "navigate", "settings.get", "bookmarks.list", "design.status", ""]) {
+			expect(isCustomPrivilegedAction(action)).toBe(false);
+		}
+		expect(isCustomPrivilegedAction(undefined)).toBe(false);
 	});
 });

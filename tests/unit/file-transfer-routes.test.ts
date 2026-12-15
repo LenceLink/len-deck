@@ -3,12 +3,14 @@ import { createServer, request, type Server } from "node:http";
 import { randomBytes } from "node:crypto";
 import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { tmpdir } from "node:os";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerFileTransferRoutes } from "../../server/file-transfer-routes.js";
+import { getGlobalRemoteSshService, setGlobalRemoteSshService } from "../../server/remote-ssh-service.js";
 
 const cleanup: { server: Server; root: string }[] = [];
-async function fixture(limit?: number) {
+async function fixture(limit?: number, cwd?: string) {
 	const root = await mkdtemp(join(tmpdir(), "pi-transfer-http-"));
 	const temporary = join(root, "temporary");
 	await mkdir(temporary);
@@ -17,7 +19,7 @@ async function fixture(limit?: number) {
 	app.use(express.json());
 	registerFileTransferRoutes(
 		app,
-		(id) => (id === "test-client" ? root : undefined),
+		(id) => (id === "test-client" ? (cwd ?? root) : undefined),
 		temporary,
 		limit === undefined
 			? undefined
@@ -267,6 +269,33 @@ describe("file transfer HTTP routes", () => {
 		await res.body?.cancel();
 		await expect.poll(() => readdir(f.temporary), { timeout: 5000 }).toEqual([]);
 	});
+	it("destroys the remote download stream when the response closes early", async () => {
+		const remoteCwd = "ssh://tester@example.test/work";
+		const f = await fixture(undefined, remoteCwd);
+		const stream = new PassThrough();
+		stream.write(Buffer.alloc(16, 1));
+		const destroySpy = vi.spyOn(stream, "destroy");
+		const ssh = {
+			execInWorkspace: vi.fn(async (..._args: unknown[]) => ({ stdout: "", stderr: "", exitCode: 0 })),
+			sftpStat: vi.fn(async () => ({ size: 1024, isFile: true, isDirectory: false, mtime: 0 })),
+			sftpCreateReadStream: vi.fn(async () => stream),
+		};
+		const previous = getGlobalRemoteSshService();
+		setGlobalRemoteSshService(ssh as never);
+		try {
+			const res = await f.archive("download");
+			expect(res.status).toBe(200);
+			await res.body?.cancel();
+			await vi.waitFor(() => expect(destroySpy).toHaveBeenCalled());
+			await vi.waitFor(() =>
+				expect(ssh.execInWorkspace.mock.calls.some(([, cmd]) => String(cmd).startsWith("rm -f"))).toBe(true),
+			);
+		} finally {
+			setGlobalRemoteSshService(previous);
+			stream.destroy();
+		}
+	});
+
 	it("cleans temporary archives on failure", async () => {
 		const f = await fixture();
 		expect((await f.archive("download", "missing")).status).toBe(400);

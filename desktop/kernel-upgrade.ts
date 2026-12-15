@@ -146,6 +146,8 @@ export function runCommand(
 			stdio: ["ignore", "pipe", "pipe"],
 			env: options.env ?? process.env,
 			windowsHide: true,
+			// POSIX 建进程组，超时才能 kill(-pid) 带走整棵子进程树；Windows 走 taskkill /T。
+			detached: process.platform !== "win32",
 			...launch.options,
 		});
 		let stdout = "";
@@ -160,6 +162,26 @@ export function runCommand(
 		};
 		const timer = setTimeout(() => {
 			timedOut = true;
+			const pid = child.pid;
+			if (pid && pid > 0) {
+				if (process.platform === "win32") {
+					try {
+						const killer = spawnImpl("taskkill", ["/PID", String(pid), "/T", "/F"], {
+							stdio: "ignore",
+							windowsHide: true,
+						});
+						killer.once("error", () => {});
+					} catch {}
+				} else {
+					try {
+						process.kill(-pid, "SIGKILL");
+					} catch {
+						try {
+							process.kill(pid, "SIGKILL");
+						} catch {}
+					}
+				}
+			}
 			try {
 				child.kill("SIGKILL");
 			} catch {}

@@ -8,6 +8,7 @@
  */
 import { describe, expect, it, afterEach } from "vitest";
 import type { LocalBot } from "../../server/device-center/bots.js";
+import { isBotExecutionRegistered } from "../../server/device-center/bot-execution.js";
 import {
 	BOT_CHAT_ENTRY,
 	BOT_EXECUTION_ENTRY,
@@ -146,5 +147,16 @@ describe("私聊能力解析", () => {
 		expect(made?.capability.allowsTool("read")).toBe(true);
 		// 私聊会话要一直能接着聊：register 的能力不能像设备任务那样一轮就 release。
 		expect(made?.capability.allowsTool("bash")).toBe(false);
+	});
+
+	it("私聊能力 revoke 后从 bindings 注销，不残留登记表泄漏", async () => {
+		const target = bot();
+		setBotChatHost({ resolve: (id) => (id === target.id ? target : undefined) });
+		const made = await createBotChatCapability(target.id);
+		expect(made).toBeDefined();
+		expect(isBotExecutionRegistered(made!.clientId)).toBe(true);
+		made!.capability.revoke();
+		expect(isBotExecutionRegistered(made!.clientId)).toBe(false);
+		expect(() => made!.capability.assertActive()).toThrow(/revoked/);
 	});
 });

@@ -70,6 +70,7 @@ export async function getLocalBotOptions(
 	// 没指定时用默认工作区，但主目录 / 卷根 / 数据目录内不能当项目——
 	// dev 从 home 启动是常态，直接报错会让「新建 Bot」永远卡住，所以退回最近项目。
 	const cwd = await (async () => {
+		if (sshCwd) return sshCwd;
 		if (typeof requestedCwd === "string") return validateDeviceProject(resolve(requestedCwd), sources.dataDir);
 		const candidates = [sources.defaultCwd, ...projectList.map((project) => project.path)];
 		for (const candidate of new Set(candidates)) {

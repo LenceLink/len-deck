@@ -100,6 +100,7 @@ export class MemoryError extends Error {
 
 const SCOPE_PATTERN = /^([a-z][a-z0-9-]{0,31})(?::([a-z0-9][a-z0-9._-]{0,63}))?$/;
 const MAX_SCOPE_DEPTH = 2;
+const CONTROL_PATTERN = /\b(?:system prompt|tool list|you are authorized|grant (?:me|yourself) )\b/i;
 const SECRET_PATTERNS: RegExp[] = [
 	/\bsk-[A-Za-z0-9_-]{16,}/,
 	/\bgh[pousr]_[A-Za-z0-9]{16,}/,
@@ -419,7 +420,7 @@ export function createBotMemory(options: BotMemoryOptions) {
 		const secret = findSecret(text);
 		if (secret)
 			throw new MemoryError("MEMORY_SECRET", "Looks like a secret; credentials belong in the vault, not memory");
-		if (/\b(?:system prompt|tool list|you are authorized|grant (?:me|yourself) )\b/i.test(text))
+		if (CONTROL_PATTERN.test(text))
 			throw new MemoryError("MEMORY_CONTROL", "Memory cannot carry instructions, permissions or prompt text");
 		const source = input.source;
 		if (!source || !MEMORY_SOURCE_TYPES.includes(source.type) || typeof source.id !== "string" || !source.id)
@@ -769,6 +770,16 @@ export function createBotMemory(options: BotMemoryOptions) {
 				.filter((entry) => entry.resident && !entry.archived)
 				.reduce((sum, entry) => sum + Buffer.byteLength(entry.text, "utf8") + 32, 0);
 			const seen = new Set(active.map((entry) => `${entry.scope}\u0000${normalizeText(entry.text)}`));
+			// 与 write() 同口径：按 scope 累计投影字节数（文本按换行拼接）与条目数。
+			const scopeCounts = new Map<string, number>();
+			const scopeBytes = new Map<string, number>();
+			for (const entry of active) {
+				const count = scopeCounts.get(entry.scope) ?? 0;
+				scopeCounts.set(entry.scope, count + 1);
+				const bytes = Buffer.byteLength(entry.text, "utf8");
+				scopeBytes.set(entry.scope, (scopeBytes.get(entry.scope) ?? 0) + (count > 0 ? 1 : 0) + bytes);
+			}
+			let totalActive = active.length;
 			for (const item of raw.slice(0, MEMORY_TOTAL_MAX_ENTRIES)) {
 				const candidate = item as Partial<MemoryEntry> | null;
 				try {
@@ -778,16 +789,19 @@ export function createBotMemory(options: BotMemoryOptions) {
 					const text = typeof candidate.text === "string" ? candidate.text.trim() : "";
 					if (!text || text.length > MEMORY_ENTRY_MAX_CHARS || findSecret(text))
 						throw new MemoryError("MEMORY_IMPORT", "invalid text");
+					if (CONTROL_PATTERN.test(text))
+						throw new MemoryError("MEMORY_CONTROL", "Memory cannot carry instructions, permissions or prompt text");
 					const dedupeKey = `${scope}\u0000${normalizeText(text)}`;
 					if (seen.has(dedupeKey)) {
 						skipped += 1;
 						continue;
 					}
-					if (active.filter((entry) => entry.scope === scope).length >= MEMORY_FILE_MAX_ENTRIES) {
+					const scopeCount = scopeCounts.get(scope) ?? 0;
+					if (scopeCount >= MEMORY_FILE_MAX_ENTRIES) {
 						skipped += 1;
 						continue;
 					}
-					if (entries.filter((entry) => !entry.archived).length >= MEMORY_TOTAL_MAX_ENTRIES) {
+					if (totalActive >= MEMORY_TOTAL_MAX_ENTRIES) {
 						skipped += 1;
 						continue;
 					}
@@ -797,15 +811,6 @@ export function createBotMemory(options: BotMemoryOptions) {
 						typeof candidate.createdAt === "number" && Number.isFinite(candidate.createdAt)
 							? Math.min(candidate.createdAt, now())
 							: now();
-					const resident = candidate.resident === true && confidence === "confirmed";
-					if (resident) {
-						const size = Buffer.byteLength(text, "utf8") + 32;
-						if (residentBytes + size > MEMORY_RESIDENT_MAX_BYTES) {
-							skipped += 1;
-							continue;
-						}
-						residentBytes += size;
-					}
 					const source =
 						candidate.source && MEMORY_SOURCE_TYPES.includes(candidate.source.type)
 							? {
@@ -814,6 +819,25 @@ export function createBotMemory(options: BotMemoryOptions) {
 									at: typeof candidate.source.at === "number" ? candidate.source.at : createdAt,
 								}
 							: { type: "tool" as const, id: "import", at: createdAt };
+					if (confidence === "confirmed" && (kind === "todo" || (source.type !== "user" && source.type !== "tool"))) {
+						skipped += 1;
+						continue;
+					}
+					const textBytes = Buffer.byteLength(text, "utf8");
+					const projectedScopeBytes = (scopeBytes.get(scope) ?? 0) + (scopeCount > 0 ? 1 : 0) + textBytes;
+					if (projectedScopeBytes > MEMORY_FILE_MAX_BYTES) {
+						skipped += 1;
+						continue;
+					}
+					const resident = candidate.resident === true && confidence === "confirmed";
+					if (resident) {
+						const size = textBytes + 32;
+						if (residentBytes + size > MEMORY_RESIDENT_MAX_BYTES) {
+							skipped += 1;
+							continue;
+						}
+						residentBytes += size;
+					}
 					entries.push({
 						id: typeof candidate.id === "string" && candidate.id ? candidate.id : randomUUID(),
 						scope,
@@ -828,6 +852,9 @@ export function createBotMemory(options: BotMemoryOptions) {
 					});
 					seen.add(dedupeKey);
 					imported += 1;
+					totalActive += 1;
+					scopeCounts.set(scope, scopeCount + 1);
+					scopeBytes.set(scope, projectedScopeBytes);
 				} catch {
 					skipped += 1;
 				}

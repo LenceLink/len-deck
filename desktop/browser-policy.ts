@@ -123,14 +123,28 @@ export function isCustomNewTabSettingKeyAllowed(key: string): boolean {
 	return CUSTOM_NEWTAB_ALLOWED_SETTINGS_KEYS.has(key);
 }
 
+/** 自定义新标签页禁用的桌面宿主特权动作（除 kernel.* 前缀外）。 */
+const CUSTOM_PRIVILEGED_ACTIONS = new Set([
+	"agent.connect",
+	"download.open",
+	"downloads.list",
+	"extensions.installCrx",
+	"extensions.toggle",
+	"extensions.remove",
+	"extensions.reload",
+	"extensions.openPopup",
+	"extensions.openOptions",
+]);
+
 /**
  * 自定义新标签页禁用的桌面宿主特权动作：
  * - `agent.connect` 可将带 `agentPreload` 桌面桥的视图指向任意远程站点；
- * - `kernel.*` 可触发内核安装/重启/环境改动。
+ * - `kernel.*` 可触发内核安装/重启/环境改动；
+ * - `download*` / `extensions.*` 可打开本地文件、安装/切换/操作扩展。
  */
 export function isCustomPrivilegedAction(action: unknown): boolean {
 	if (typeof action !== "string" || action.length === 0) return false;
-	return action === "agent.connect" || action.startsWith("kernel.");
+	return CUSTOM_PRIVILEGED_ACTIONS.has(action) || action.startsWith("kernel.");
 }
 
 /**

@@ -580,9 +580,11 @@ export class RemoteSshService {
 	async deleteProfile(name: string): Promise<void> {
 		await this.serializeProfiles(async () => {
 			const data = await this.loadProfilesData();
-			if (data.profiles[name]) {
+			const existing = data.profiles[name];
+			if (existing) {
 				delete data.profiles[name];
 				await this.saveProfilesData(data);
+				this.credentialCache.delete(`${existing.username}@${existing.host}:${existing.port || 22}`);
 			}
 		});
 	}
@@ -624,6 +626,7 @@ export class RemoteSshService {
 
 			data.profiles[name] = stored;
 			await this.saveProfilesData(data);
+			this.credentialCache.delete(`${stored.username}@${stored.host}:${stored.port || 22}`);
 		});
 	}
 

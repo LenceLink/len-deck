@@ -89,6 +89,8 @@ interface JobRecord {
 	reason?: JobExitReason;
 	killing: boolean;
 	readCursor: number;
+	/** 是否已收到进程的真实 stdout/stderr 输出（日志头不算首屏输出）。 */
+	hasOutput: boolean;
 }
 
 export interface JobRegistryOptions {
@@ -218,6 +220,7 @@ export class JobRegistry {
 			exitCode: null,
 			killing: false,
 			readCursor: 0,
+			hasOutput: false,
 		};
 		this.jobs.set(id, record);
 		// WriteStream 的 error 事件（磁盘满/权限回收等）没有默认处理会变成 uncaughtException；
@@ -231,6 +234,7 @@ export class JobRegistry {
 		const onData = (chunk: Buffer | string) => {
 			const text = String(chunk);
 			record.lastOutputAt = Date.now();
+			record.hasOutput = true;
 			this.writeToLog(record, text);
 		};
 		child.stdout?.on("data", onData);
@@ -343,11 +347,11 @@ export class JobRegistry {
 		if (!record) return "";
 		const deadline = Date.now() + Math.max(0, ms);
 		while (Date.now() < deadline) {
-			const text = readTail(record.logPath, TAIL_DEFAULT);
-			if (text) return text;
+			if (record.hasOutput) return readTail(record.logPath, TAIL_DEFAULT);
 			if (record.state === "exited") break;
 			await sleep(100);
 		}
+		if (!record.hasOutput && record.state !== "exited") return "";
 		return readTail(record.logPath, TAIL_DEFAULT);
 	}
 

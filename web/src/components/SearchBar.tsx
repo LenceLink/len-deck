@@ -2,6 +2,7 @@ import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useRef, useS
 import { FiChevronDown, FiChevronUp, FiX } from "react-icons/fi";
 import type { UiMessage } from "../types";
 import { useT } from "../i18n";
+import { useEscapeKey } from "../shortcut-stack";
 import { collectFoldedHits, type FoldedResultMessage } from "../search-folded";
 
 type SearchHit = { kind: "dom"; range: Range; msgId: string; k: number } | { kind: "folded"; msgId: string; k: number };
@@ -184,18 +185,7 @@ export function SearchBar({
 		requestAnimationFrame(() => inputRef.current?.select());
 	}, [open]);
 
-	useEffect(() => {
-		if (!open) return;
-		const onKey = (e: KeyboardEvent) => {
-			if (e.key === "Escape") {
-				e.preventDefault();
-				e.stopPropagation();
-				onClose();
-			}
-		};
-		window.addEventListener("keydown", onKey, true);
-		return () => window.removeEventListener("keydown", onKey, true);
-	}, [open, onClose]);
+	useEscapeKey(onClose, open);
 
 	useEffect(() => {
 		if (!open) {

@@ -163,6 +163,32 @@ describe("本机任务直调", () => {
 		expect(events.some((e) => e.kind === "plan")).toBe(true);
 	});
 
+	it("同步抛错后的终态写回异常也有告警兜底", async () => {
+		const { hub } = fakeHub();
+		const { runtime } = fakeRuntime(() => {
+			throw new Error("sync boom");
+		});
+		runtime.reportOutbox = {
+			get: () => {
+				throw new Error("outbox boom");
+			},
+		} as unknown as LocalTaskRuntime["reportOutbox"];
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			const bridge = createLocalTaskBridge({
+				deviceId: DEVICE,
+				hubUrl: "http://127.0.0.1:1",
+				credential: "c",
+				hub,
+				runtime,
+			});
+			expect(await bridge.onTask(DEVICE, task())).toBe(true);
+			await vi.waitFor(() => expect(warn).toHaveBeenCalledWith(expect.stringContaining("终态写回异常"), "outbox boom"));
+		} finally {
+			warn.mockRestore();
+		}
+	});
+
 	it("重复投递幂等：已接手就返回 true，不能让 Hub 把在飞任务判成投递失败", async () => {
 		const { hub, events } = fakeHub();
 		let release!: (value: string) => void;

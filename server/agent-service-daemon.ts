@@ -1103,10 +1103,16 @@ export class AgentService implements EngineService {
 		try {
 			// 回退时来源可能仍持有原始的这几个 conv 对象（insert 失败、commit 未跑）——
 			// 那就直接切回去，别再 insert 一次：insert 遇到同 id 会重编 id，反而多出一条重复对话。
+			// 但 prepare 已把挂起问卷/页面调用/审批摘进 payload，且 reclaim 可能清掉 home，
+			// 必须走与 insert 共用的恢复方法把挂起交互与 home 映射原样还回来源页。
 			const stillOwned = payload.convs.every((conv) => source.ownsConversation(conv));
-			const mainId = stillOwned
-				? ((payload.convs.find((c) => !c.isSubagent) ?? payload.convs[0])?.id ?? "")
-				: source.insertTakeoverConvs(payload);
+			let mainId: string;
+			if (stillOwned) {
+				mainId = (payload.convs.find((c) => !c.isSubagent) ?? payload.convs[0])?.id ?? "";
+				source.restoreTakeoverState(payload, mainId);
+			} else {
+				mainId = source.insertTakeoverConvs(payload);
+			}
 			await source.switchConversation(mainId);
 			await source.bindSession();
 			return "source";

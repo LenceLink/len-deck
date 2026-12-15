@@ -328,7 +328,7 @@ export function DevicePanel({
 											type="text"
 											maxLength={80}
 											value={draft}
-											disabled={saving}
+											readOnly={saving}
 											placeholder={t("devicePanel.remarkPlaceholder")}
 											onChange={(event) => setDraft(event.target.value)}
 											onKeyDown={(event) => {
@@ -341,7 +341,10 @@ export function DevicePanel({
 													setEditingId(null);
 												}
 											}}
-											onBlur={() => setEditingId(null)}
+											onBlur={() => {
+												// 保存期间失焦不退出编辑态：失败时保留草稿并可重新聚焦
+												if (!saving) setEditingId(null);
+											}}
 										/>
 									) : (
 										<span className="dp-sub" title={device.id}>

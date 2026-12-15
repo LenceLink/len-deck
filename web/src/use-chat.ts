@@ -56,6 +56,8 @@ import { dispatchServerMessage } from "./chat/ws-dispatch";
 
 export function useChat() {
 	const t = useT();
+	const tRef = useRef(t);
+	tRef.current = t;
 	const [chat, dispatch] = useReducer(reducer, undefined, () => ({
 		status: "connecting" as const,
 		ready: false,
@@ -552,6 +554,8 @@ export function useChat() {
 		}
 		wsRef.current = ws;
 		let helloSentAt = 0;
+		// 稳定包装：connect 依赖保持 []，语言切换只更新 tRef，不触发 WS 重连。
+		const liveT = (...args: Parameters<typeof t>) => tRef.current(...args);
 
 		ws.onopen = () => {
 			if (wsRef.current !== ws) return;
@@ -643,7 +647,7 @@ export function useChat() {
 				syncPendingQuestion,
 				scheduleResync,
 				noteDeltaSeq,
-				t,
+				t: liveT,
 			});
 		};
 

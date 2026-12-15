@@ -2351,8 +2351,13 @@ export class DesktopBrowserHost {
 		const content = text(args.content);
 		if (Buffer.byteLength(content) > MAX_FILE_BYTES) throw new Error("Document is too large");
 		const temp = `${path}.${randomUUID()}.tmp`;
-		await writeFile(temp, content, { encoding: "utf8", mode: 0o600 });
-		await rename(temp, path);
+		try {
+			await writeFile(temp, content, { encoding: "utf8", mode: 0o600 });
+			await rename(temp, path);
+		} finally {
+			// rename 失败（目标被占用/权限不足）时不能把 .tmp 残留到用户目录。
+			await rm(temp, { force: true }).catch(() => {});
+		}
 		this.fileGrants.add(await realpath(path));
 		return { ok: true, path, name: basename(path) };
 	}

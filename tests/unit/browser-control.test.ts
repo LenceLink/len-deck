@@ -215,3 +215,34 @@ describe("compactPage / pageCitation（顶栏单页紧凑态 + 网页引用 chip
 		expect(pageCitation({ origin: "https://a.example", title: "   " }).name).toBe("https://a.example");
 	});
 });
+
+describe("useBrowserControl 重试定时器", () => {
+	it("卸载时清理 1.5 秒重试定时器，不再继续查询", async () => {
+		vi.useFakeTimers();
+		(window as unknown as Record<string, unknown>).piDesktop = { isDesktop: true };
+		const globals = globalThis as unknown as Record<string, unknown>;
+		const previousAct = globals.IS_REACT_ACT_ENVIRONMENT;
+		globals.IS_REACT_ACT_ENVIRONMENT = true;
+		const container = document.createElement("div");
+		document.body.append(container);
+		const root = createRoot(container);
+		function Probe() {
+			useBrowserControl();
+			return null;
+		}
+		try {
+			await act(async () => {
+				root.render(createElement(Probe));
+			});
+			const pageCall = vi.fn(async () => ({ ok: true, result: { installed: true, pages: [] } }));
+			globals.__piBrowser = { version: 1, pageCall };
+			await act(async () => root.unmount());
+			await vi.advanceTimersByTimeAsync(1500);
+			expect(pageCall).not.toHaveBeenCalled();
+		} finally {
+			await act(async () => root.unmount());
+			container.remove();
+			globals.IS_REACT_ACT_ENVIRONMENT = previousAct;
+		}
+	});
+});

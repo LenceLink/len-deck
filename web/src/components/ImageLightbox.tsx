@@ -134,7 +134,12 @@ export function ImageLightbox({ src, alt, onClose, onSaveAnnotation, actions, co
 		};
 	}, [previewSrc, provider, resetCopy]);
 
-	useEffect(() => setEdited(null), [src]);
+	useEffect(() => {
+		setEdited(null);
+		// 只有切到另一张原图才重置查看状态；应用标注产生新 previewSrc 时保持当前全屏/缩放。
+		setZoom(null);
+		setFullscreen(false);
+	}, [src]);
 
 	useEffect(() => {
 		actionRequest.current?.abort();
@@ -143,8 +148,6 @@ export function ImageLightbox({ src, alt, onClose, onSaveAnnotation, actions, co
 		setActionError("");
 		setNotice("");
 		setAnnotating(false);
-		setZoom(null);
-		setFullscreen(false);
 		return () => {
 			actionRequest.current?.abort();
 			actionRequest.current = null;

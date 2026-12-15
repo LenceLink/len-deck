@@ -204,3 +204,45 @@ it("报错与空列表都有兜底文案，刷新按钮走 onRefresh", async () 
 		errored.remove();
 	}
 });
+
+it("桌面行内编辑保存期间用 readOnly，失焦不退出编辑态，保存失败保留草稿并可重新聚焦", async () => {
+	const { host, handlers, unmount } = await mount();
+	try {
+		let resolveRemark!: (ok: boolean) => void;
+		const pending = new Promise<boolean>((resolve) => {
+			resolveRemark = resolve;
+		});
+		handlers.onRemark.mockImplementationOnce(() => pending);
+
+		const menuButton = host.querySelectorAll<HTMLButtonElement>('.dp-row [aria-label="更多操作"]')[0];
+		await act(async () => menuButton.click());
+		await act(async () => document.body.querySelectorAll<HTMLButtonElement>(".dp-menu button")[0].click());
+		const input = host.querySelector<HTMLInputElement>(".dp-input")!;
+		await act(async () => typeInto(input, "主力机"));
+		await act(async () => {
+			input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+		});
+
+		expect(handlers.onRemark).toHaveBeenCalledWith(DEVICES[0].id, "主力机");
+		expect(input.readOnly).toBe(true);
+		expect(input.disabled).toBe(false);
+
+		// 保存期间失焦：仍处于编辑态，不丢草稿
+		await act(async () => {
+			input.focus();
+			input.blur();
+		});
+		expect(host.querySelector(".dp-input")).toBe(input);
+
+		// 保存失败：输入框仍在、草稿保留、重新聚焦以便重试
+		await act(async () => {
+			resolveRemark(false);
+			await pending;
+		});
+		expect(host.querySelector(".dp-input")).toBe(input);
+		expect(input.value).toBe("主力机");
+		expect(document.activeElement).toBe(input);
+	} finally {
+		unmount();
+	}
+});

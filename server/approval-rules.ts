@@ -410,6 +410,8 @@ export class ApprovalRulesStore {
 	private rules: ApprovalRule[] | null = null;
 	private lastMtime = 0;
 	private blockedReason: string | null = null;
+	/** 已持久化的默认规则播种标记集合（内存缓存，避免每次 load 都读盘/重写）。 */
+	private seededNames: Set<string> | null = null;
 	/** `.seeded.json` 的可重建标记：`load()` 是同步读，所以只能排队写，但同一文件必须只有一个队列。 */
 	private seededWriter: SerializedJsonWriter | null = null;
 
@@ -460,7 +462,7 @@ export class ApprovalRulesStore {
 			currentMtime = 0;
 		}
 
-		if (this.rules && currentMtime > 0 && currentMtime === this.lastMtime) {
+		if (this.rules !== null && currentMtime === this.lastMtime) {
 			return this.rules;
 		}
 
@@ -509,21 +511,26 @@ export class ApprovalRulesStore {
 			if (raw === undefined) list = DEFAULT_APPROVAL_RULES.map((r) => ({ ...r, tools: [...r.tools] }));
 		}
 
-		const seeded = this.loadSeeded();
+		const seeded = new Set(this.seededNames ?? this.loadSeeded());
 		const existingIds = new Set(list.map((r) => r.id));
-		let grown = false;
+		let seededChanged = false;
 
 		for (const def of DEFAULT_APPROVAL_RULES) {
 			if (!existingIds.has(def.id) && !seeded.has(def.id)) {
 				list.push({ ...def, tools: [...def.tools] });
 				existingIds.add(def.id);
-				grown = true;
 			}
-			seeded.add(def.id);
+			if (!seeded.has(def.id)) {
+				seeded.add(def.id);
+				seededChanged = true;
+			}
 		}
 
-		if ((grown || seeded.size > 0) && !this.blockedReason) {
+		if (seededChanged && !this.blockedReason) {
 			this.saveSeeded(seeded);
+			this.seededNames = seeded;
+		} else if (!this.seededNames) {
+			this.seededNames = seeded;
 		}
 
 		this.rules = list;
@@ -538,11 +545,38 @@ export class ApprovalRulesStore {
 		}
 		try {
 			await writeJsonAtomic(this.filePath, this.rules ?? []);
-			try {
-				this.lastMtime = statSync(this.filePath).mtimeMs;
-			} catch {}
-		} catch {}
+		} catch (error) {
+			const detail = error instanceof Error ? error.message : String(error);
+			const message = `审批规则写盘失败：${detail}`;
+			console.error(`[approval-rules] ${message}`, error);
+			return message;
+		}
+		try {
+			this.lastMtime = statSync(this.filePath).mtimeMs;
+		} catch (error) {
+			console.warn(
+				`[approval-rules] 写入后读取文件时间戳失败：${error instanceof Error ? error.message : String(error)}`,
+			);
+			this.lastMtime = 0;
+		}
 		return null;
+	}
+
+	private copyRules(list: ApprovalRule[]): ApprovalRule[] {
+		return list.map((r) => ({ ...r, tools: [...r.tools] }));
+	}
+
+	/** 提交内存规则到磁盘；失败时回滚内存与缓存时间戳，保证内存与磁盘一致。 */
+	private async commitRules(next: ApprovalRule[]): Promise<string | null> {
+		const previous = this.rules;
+		const previousMtime = this.lastMtime;
+		this.rules = next;
+		const error = await this.persist();
+		if (error) {
+			this.rules = previous;
+			this.lastMtime = previousMtime;
+		}
+		return error;
 	}
 
 	list(): ApprovalRule[] {
@@ -555,16 +589,17 @@ export class ApprovalRulesStore {
 
 		const list = this.load();
 		if (this.blockedReason) return this.blockedReason;
-		const idx = list.findIndex((r) => r.id === rule.id);
+		const next = this.copyRules(list);
+		const idx = next.findIndex((r) => r.id === rule.id);
 		if (idx >= 0) {
-			if (list[idx].builtin) {
+			if (next[idx].builtin) {
 				rule.builtin = true;
 			}
-			list[idx] = rule;
+			next[idx] = rule;
 		} else {
-			list.push(rule);
+			next.push(rule);
 		}
-		return await this.persist();
+		return await this.commitRules(next);
 	}
 
 	async saveAll(inputs: unknown[]): Promise<string | null> {
@@ -592,8 +627,7 @@ export class ApprovalRulesStore {
 			}
 		}
 
-		this.rules = normalized;
-		return await this.persist();
+		return await this.commitRules(normalized);
 	}
 
 	async remove(id: string): Promise<boolean> {
@@ -603,8 +637,9 @@ export class ApprovalRulesStore {
 		if (idx < 0) return false;
 		if (list[idx].builtin) return false;
 
-		list.splice(idx, 1);
-		return (await this.persist()) === null;
+		const next = this.copyRules(list);
+		next.splice(idx, 1);
+		return (await this.commitRules(next)) === null;
 	}
 
 	async resetBuiltin(id: string): Promise<boolean> {
@@ -613,12 +648,13 @@ export class ApprovalRulesStore {
 
 		const list = this.load();
 		if (this.blockedReason) return false;
-		const idx = list.findIndex((r) => r.id === id);
+		const next = this.copyRules(list);
+		const idx = next.findIndex((r) => r.id === id);
 		if (idx >= 0) {
-			list[idx] = { ...def, tools: [...def.tools] };
+			next[idx] = { ...def, tools: [...def.tools] };
 		} else {
-			list.push({ ...def, tools: [...def.tools] });
+			next.push({ ...def, tools: [...def.tools] });
 		}
-		return (await this.persist()) === null;
+		return (await this.commitRules(next)) === null;
 	}
 }

@@ -146,7 +146,8 @@ export class McpProjectRuntimeRegistry {
 				if (!current()) bridge.dispose();
 			}
 		});
-		entry.tail = entry.ready;
+		// 初始化失败不能把后续 reload 永久卡死：尾链吞掉 rejection，enqueue 用 then(run, run) 继续执行。
+		entry.tail = entry.ready.catch(() => {});
 		void entry.ready
 			.then(() => (current() ? watcher.apply() : undefined))
 			.catch((err) => this.options.log?.("[mcp] project initialization failed", projectCwd, err));
@@ -171,7 +172,7 @@ export class McpProjectRuntimeRegistry {
 
 	private enqueue(entry: ProjectRuntime): ReturnType<McpBridge["reload"]> {
 		entry.busy++;
-		const run = entry.tail.then(async () => {
+		const run = async () => {
 			if (this.closed || entry.closed) throw new Error("MCP project runtime is closed");
 			try {
 				const summary = await entry.bridge.reload();
@@ -180,11 +181,12 @@ export class McpProjectRuntimeRegistry {
 			} finally {
 				if (this.closed || entry.closed) entry.bridge.dispose();
 			}
-		});
-		const tracked = run.finally(() => {
+		};
+		const tracked = entry.tail.then(run, run);
+		const settled = tracked.finally(() => {
 			entry.busy--;
 		});
-		entry.tail = tracked.catch(() => {});
+		entry.tail = settled.catch(() => {});
 		return tracked;
 	}
 

@@ -30,6 +30,7 @@ import type { CommandDef } from "../types";
 import { TermXterm, type TermContextRequest } from "./TermXterm";
 import { TerminalContextMenu, type TerminalMenuEntry } from "./TerminalContextMenu";
 import { useT } from "../i18n";
+import { useOverlayZIndex } from "../overlay-stack";
 import { appSend } from "../app-globals";
 import type { TerminalOwnerKind } from "../terminal-bridge";
 import { buildTerminalQuote } from "../terminal-quote";
@@ -154,6 +155,7 @@ export function TerminalPanel({
 	const [kbPad, setKbPad] = useState(0);
 	const kbOpenRef = useRef(false);
 	const [copyModalText, setCopyModalText] = useState<string | null>(null);
+	const copyModalZIndex = useOverlayZIndex(copyModalText !== null);
 	const [copyDone, setCopyDone] = useState(false);
 	const copyTextRef = useRef<HTMLPreElement | null>(null);
 	const termBodyRef = useRef<HTMLDivElement | null>(null);
@@ -992,7 +994,7 @@ export function TerminalPanel({
 								style={{
 									position: "fixed",
 									inset: 0,
-									zIndex: 100020,
+									zIndex: copyModalZIndex,
 									background: "rgba(0, 0, 0, 0.55)",
 									display: "flex",
 									flexDirection: "column",
@@ -1035,7 +1037,7 @@ export function TerminalPanel({
 												whiteSpace: "nowrap",
 											}}
 										>
-											t("terminalLongPressHint")
+											{t("terminalLongPressHint")}
 										</span>
 										<div style={{ display: "flex", gap: "6px", flexShrink: 0 }}>
 											<button

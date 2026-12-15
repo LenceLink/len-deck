@@ -61,7 +61,8 @@ export function materializeUploads(
 		if (att.uploadPath) {
 			const abs = resolve(root, att.uploadPath);
 			const rel = relative(root, abs);
-			if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+			const inClientDir = rel === clientId || rel.startsWith(`${clientId}${sep}`);
+			if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel) || !inClientDir) {
 				const { uploadPath: _u, ...rest } = att;
 				return rest;
 			}

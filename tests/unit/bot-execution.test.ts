@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	botExecutionMessageAllowed,
 	getBotExecution,
+	isBotExecutionRegistered,
 	registerBotExecution,
 } from "../../server/device-center/bot-execution.js";
 import type { LocalBot } from "../../server/device-center/bots.js";
@@ -142,6 +143,22 @@ describe("Bot execution capabilities", () => {
 		expect(() => getBotExecution(binding.clientId)).toThrow("Unregistered");
 		expect(() => binding.capability.assertActive()).toThrow("revoked");
 		expect(botExecutionMessageAllowed("ordinary-ui", "set_model")).toBe(true);
+	});
+
+	it("unregisters releaseOnRevoke bindings on revoke while task bindings wait for release", () => {
+		const chat = registerBotExecution(bot(), undefined, { releaseOnRevoke: true });
+		expect(isBotExecutionRegistered(chat.clientId)).toBe(true);
+		chat.capability.revoke();
+		expect(isBotExecutionRegistered(chat.clientId)).toBe(false);
+
+		const task = registerBotExecution(bot());
+		try {
+			task.capability.revoke();
+			expect(isBotExecutionRegistered(task.clientId)).toBe(true);
+		} finally {
+			task.release();
+		}
+		expect(isBotExecutionRegistered(task.clientId)).toBe(false);
 	});
 
 	it("refuses transfer before touching source or destination runtime state", async () => {

@@ -2686,6 +2686,7 @@ export class PluginManager {
 		for (const id of order) {
 			const info = byId.get(id)!;
 			if (this.loaded.has(info.id) || this.attempted.has(info.id)) continue;
+			if (info.error) continue;
 			if (!existsSync(join(this.pluginsDir, info.id, "index.mjs"))) continue;
 			if (scope === "alwaysOn" && info.alwaysOn !== true) continue;
 			await this.activate(info, lang);
@@ -3309,7 +3310,29 @@ export class PluginManager {
 				});
 				return;
 			}
-		} catch {}
+		} catch (err) {
+			const detail = err instanceof Error ? err.message : String(err);
+			const msg = pick(
+				l,
+				`manifest.json 读取或解析失败：${detail} —— 修复后点“重新扫描”`,
+				`manifest.json could not be read or parsed: ${detail} — fix it, then hit Rescan`,
+				"plugins.manifest.broken",
+				{ name: info.id },
+			);
+			console.error(`[plugin:${info.id}] ${msg}`);
+			this.pushRuntimeDiag(info.id, `manifest.json unreadable: ${detail}`);
+			this.loaded.set(info.id, {
+				info: { ...info, error: msg, diagnostics: this.diagnosticsOf(info.id) },
+				toolHandlers: new Set(),
+				runHandlers: new Set(),
+				convChangeHandlers: new Set(),
+				attachHandlers: new Set(),
+				cwdHandlers: new Set(),
+				httpRoutes: new Map(),
+				settingsHandlers: new Set(),
+			});
+			return;
+		}
 		const handlers = new Set<(payload: unknown) => void>();
 		this.messageHandlers.set(info.id, handlers);
 		const toolHandlers = new Set<(ev: PluginToolEvent) => void>();
