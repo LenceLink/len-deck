@@ -69,6 +69,19 @@ export function normalizeModelForDriver(
 	return prefix ? canonical : bareId;
 }
 
+/**
+ * 格式化写入 assistant 消息的 model 字段：
+ * agy-quick 复用 AgyAcpDriver（driver.id="agy-acp"），消息落盘时将 agy-acp/ 前缀替换为 agy-quick/，
+ * 以便实时展示与跨引擎查看历史消息时准确区分实际使用的引擎与模型。
+ */
+export function formatMessageModelForEngine(model: string | undefined, engine: string): string | undefined {
+	if (!model) return model;
+	if (engine === "agy-quick" && model.startsWith("agy-acp/")) {
+		return `agy-quick/${model.slice("agy-acp/".length)}`;
+	}
+	return model;
+}
+
 /** 按归一化后的模型 ID 解析模型信息，未命中动态列表时按 provider/bare id 兜底 */
 export function resolveModelInfoById(
 	modelId: string,

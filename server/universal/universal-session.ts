@@ -127,6 +127,7 @@ import {
 	recalculateStatsFromMessages as recalculateStatsFromMessagesPure,
 	resolveConversationModelId as resolveConversationModelIdPure,
 	resolveCurrentModelContextWindow as resolveCurrentModelContextWindowPure,
+	formatMessageModelForEngine,
 	resolveModelInfoById as resolveModelInfoByIdPure,
 	type UniversalModelInfo,
 } from "./universal-model-stats.js";
@@ -1888,7 +1889,7 @@ export class UniversalSession implements DispatchSession {
 				role: "assistant",
 				content: [],
 				timestamp: now,
-				model: turn.model,
+				model: formatMessageModelForEngine(turn.model, this.engine),
 			};
 			turn.streamingThinking = "";
 			turn.streamingText = "";
@@ -3144,7 +3145,7 @@ export class UniversalSession implements DispatchSession {
 					else delete conv.turnTiming.tokensPerSec;
 				}
 				// 以本轮实际执行模型为准，避免 streamMsg.model 残留旧值而 conv.lastModel 被覆盖造成分裂
-				streamMsg.model = turnModel || streamMsg.model;
+				streamMsg.model = formatMessageModelForEngine(turnModel || streamMsg.model, this.engine);
 			} else if (conv.turnTiming) {
 				conv.turnTiming.inToolWait = false;
 				if (typeof streamMsg.ttftMs === "number") conv.turnTiming.ttftMs = streamMsg.ttftMs;
@@ -8288,7 +8289,10 @@ export class UniversalSession implements DispatchSession {
 							cacheWriteTokens: meta.usage.cacheWriteTokens ?? 0,
 							...(typeof meta.costUSD === "number" ? { costUSD: meta.costUSD } : {}),
 						};
-						lastAssistant.model = lastAssistant.model ?? conv.lastModel ?? this.currentModel;
+						lastAssistant.model = formatMessageModelForEngine(
+							lastAssistant.model ?? conv.lastModel ?? this.currentModel,
+							this.engine,
+						);
 					}
 				}
 				if (!conv.isEphemeral) {
