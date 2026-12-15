@@ -96,7 +96,7 @@ export function LeftPanelElsewhereRow(props: LeftPanelElsewhereRowProps) {
 	const isScheduler = Boolean(typeof elseOwner === "string" && elseOwner.startsWith("scheduler:"));
 	const isShared = c.independent === false;
 	const isSubagentRow = Boolean(c.isSubagent);
-	// 子代理对话不论持有方是谁都只能只读打开（服务端也只允许 readOnly 共享子代理）
+	// 子代理对话可直接共享打开（支持停止与输入），不再强制只读
 	const canOpenDirectly = Boolean(elseOwner && elseConvId) && (isShared || isScheduler || isSubagentRow);
 	const canTakeover = Boolean(elseOwner && elseConvId) && !isScheduler && !isShared && !isSubagentRow;
 	const canClick = canOpenDirectly || canTakeover;
@@ -177,8 +177,6 @@ export function LeftPanelElsewhereRow(props: LeftPanelElsewhereRowProps) {
 										type: "open_shared_conversation",
 										owner: elseOwner as string,
 										id: elseConvId as string,
-										// 子代理对话只能只看：服务端不允许接管/改写子代理
-										...(isSubagentRow ? { readOnly: true } : {}),
 									});
 									return;
 								}

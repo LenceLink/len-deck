@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ClientSession } from "../../server/agent-service.js";
 import { piSessionCatalog } from "../../server/domains/session-catalog.js";
-import { resetSessionListIndexCache } from "../../server/session-list-index.js";
+import { flushSessionListIndexes, resetSessionListIndexCache } from "../../server/session-list-index.js";
 import { fakeClientSession } from "../helpers/fake-session.js";
 
 const CS = ClientSession as unknown as Record<string, any>;
@@ -69,15 +69,12 @@ function indexFiles(): string[] {
 	}
 }
 
-/** 等去抖（500ms）后的落盘完成。 */
-async function waitForIndexFile(timeoutMs = 4000): Promise<string> {
-	const started = Date.now();
-	for (;;) {
-		const list = indexFiles();
-		if (list.length > 0) return join(dataDir, "cache", "session-list-index", list[0]!);
-		if (Date.now() - started > timeoutMs) throw new Error("session index 没有落盘");
-		await new Promise((r) => setTimeout(r, 50));
-	}
+/** 跳过去抖等待，直接落盘索引并返回文件路径。 */
+async function flushIndexFile(): Promise<string> {
+	await flushSessionListIndexes();
+	const list = indexFiles();
+	if (list.length === 0) throw new Error("session index 没有落盘");
+	return join(dataDir, "cache", "session-list-index", list[0]!);
 }
 
 /** 保持字节数与 mtime 不变，把内容换成无意义的 'x'（若被重扫必然解析不出会话）。 */
@@ -101,7 +98,7 @@ describe("会话列表磁盘索引", () => {
 			"id-0",
 		]);
 
-		const indexPath = await waitForIndexFile();
+		const indexPath = await flushIndexFile();
 		const body = JSON.parse(readFileSync(indexPath, "utf8")) as { v: number; entries: Record<string, unknown> };
 		expect(body.v).toBe(1);
 		expect(Object.keys(body.entries)).toHaveLength(6);
@@ -123,7 +120,7 @@ describe("会话列表磁盘索引", () => {
 	it("文件变了（mtime 不同）就重新解析，不吃旧索引", async () => {
 		const s = svc();
 		await s.sessionListPayload(dir);
-		await waitForIndexFile();
+		await flushIndexFile();
 
 		const target = files[0]!;
 		corruptKeepingStamp(target);
@@ -146,7 +143,7 @@ describe("会话列表磁盘索引", () => {
 		const s = svc();
 		const before = await s.sessionListPayload(dir);
 		expect(before.sessions.find((x: { sessionId: string }) => x.sessionId === "id-5")?.messageCount).toBe(1);
-		await waitForIndexFile();
+		await flushIndexFile();
 
 		const target = files[5]!;
 		writeFileSync(
@@ -166,15 +163,15 @@ describe("会话列表磁盘索引", () => {
 	it("文件被删掉后条目跟着从索引里消失（不会残留幻影会话）", async () => {
 		const s = svc();
 		await s.sessionListPayload(dir);
-		const indexPath = await waitForIndexFile();
+		const indexPath = await flushIndexFile();
 
 		rmSync(files[0]!, { force: true });
 		simRestart();
 		const after = await s.sessionListPayload(dir);
 		expect(after.sessions.map((x: { sessionId: string }) => x.sessionId)).not.toContain("id-0");
 
-		// 等新一轮的去抖落盘，索引里也不该再有它
-		await new Promise((r) => setTimeout(r, 800));
+		// 立即落盘新一轮索引，索引里也不该再有它
+		await flushSessionListIndexes();
 		const body = JSON.parse(readFileSync(indexPath, "utf8")) as { entries: Record<string, unknown> };
 		expect(Object.keys(body.entries).some((p) => p.endsWith("s0.jsonl"))).toBe(false);
 	});
@@ -187,7 +184,7 @@ describe("会话列表磁盘索引", () => {
 		s.sessionListLimits = new Map();
 		const payload = await s.sessionListPayload(dir);
 		expect(payload.sessions).toHaveLength(6);
-		await new Promise((r) => setTimeout(r, 700));
+		await flushSessionListIndexes();
 		expect(indexFiles()).toEqual([]);
 	});
 });

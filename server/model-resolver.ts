@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { writeJsonAtomic } from "./atomic-file.js";
+import { createSerializedJsonWriter, type SerializedJsonWriter } from "./serialized-json-writer.js";
 
 function defaultAgentDir(agentDir?: string): string {
 	return agentDir && agentDir.trim()
@@ -378,16 +378,66 @@ export interface GlobalAgentSettings {
 	[key: string]: unknown;
 }
 
+/**
+ * 全局思考档位记忆的进程内待落盘缓存与串行写入器（按 settings.json 路径隔离）。
+ *
+ * `saveModelThinkingLevelToSettings` 改为异步落盘后（#966），`setThinking()` 之后立刻 `newChat()`
+ * 会经 `getModelThinkingLevelFromSettings` 读磁盘，拿到落盘前的旧档位。这里同步登记内存值并叠加到
+ * 读取结果上，落盘成功后清除，既保证「读到自己刚写入的值」，也不会长期遮蔽外部进程的修改。
+ */
+const pendingThinkingLevels = new Map<string, Map<string, string>>();
+const settingsWriters = new Map<string, SerializedJsonWriter>();
+
+function settingsWriterFor(filePath: string): SerializedJsonWriter {
+	let writer = settingsWriters.get(filePath);
+	if (!writer) {
+		writer = createSerializedJsonWriter(filePath, { label: "settings.json" });
+		settingsWriters.set(filePath, writer);
+	}
+	return writer;
+}
+
+/** 同步读取并校验 settings.json：仅文件不存在时按空对象初始化，损坏/不可读直接抛错拒绝覆盖。 */
+function readSettingsForWrite(filePath: string): Record<string, unknown> {
+	try {
+		const raw = readFileSync(filePath, "utf8");
+		const parsed = JSON.parse(stripJsonComments(raw));
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+			throw new Error("settings.json 根节点不是有效 JSON 对象");
+		}
+		return parsed as Record<string, unknown>;
+	} catch (err) {
+		const code = (err as NodeJS.ErrnoException | undefined)?.code;
+		if (code === "ENOENT") return {};
+		const msg = err instanceof Error ? err.message : String(err);
+		throw new Error(`无法读取或解析 ${filePath}，已拒绝覆盖：${msg}`);
+	}
+}
+
 export function readGlobalSettings(agentDir?: string): GlobalAgentSettings {
 	const dir = defaultAgentDir(agentDir);
 	const filePath = join(dir, "settings.json");
-	if (!existsSync(filePath)) return {};
-	try {
-		const raw = readFileSync(filePath, "utf8");
-		return JSON.parse(stripJsonComments(raw)) as GlobalAgentSettings;
-	} catch {
-		return {};
+	let settings: GlobalAgentSettings = {};
+	if (existsSync(filePath)) {
+		try {
+			const raw = readFileSync(filePath, "utf8");
+			const parsed = JSON.parse(stripJsonComments(raw)) as unknown;
+			settings = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as GlobalAgentSettings) : {};
+		} catch {
+			settings = {};
+		}
 	}
+	const pending = pendingThinkingLevels.get(filePath);
+	if (pending && pending.size > 0) {
+		const diskLevels =
+			settings.modelThinkingLevels &&
+			typeof settings.modelThinkingLevels === "object" &&
+			!Array.isArray(settings.modelThinkingLevels)
+				? settings.modelThinkingLevels
+				: {};
+		settings = { ...settings, modelThinkingLevels: { ...diskLevels, ...Object.fromEntries(pending) } };
+	}
+	return settings;
 }
 
 export function getModelThinkingLevelFromSettings(modelId?: string, agentDir?: string): string | undefined {
@@ -409,36 +459,44 @@ export function getModelThinkingLevelFromSettings(modelId?: string, agentDir?: s
 
 /**
  * 写入全局思考档位记忆：读/校验仍同步（settings.json 损坏时必须同步抛错拒绝覆盖），
- * 落盘走非阻塞的 `writeJsonAtomic`（同步原子写会把最坏 630ms 退避阻塞在事件循环上，见 #966）。
+ * 落盘走串行写入器（非阻塞、同文件有序、并发读-改-写不互相覆盖，见 #966）。
+ * 同步登记 pending 内存值，保证异步落盘完成前读到的也是最新档位。
  */
 export function saveModelThinkingLevelToSettings(modelId: string, level: string, agentDir?: string): Promise<void> {
 	if (!modelId || !level) return Promise.resolve();
 	const dir = defaultAgentDir(agentDir);
 	const filePath = join(dir, "settings.json");
-	let current: Record<string, unknown> = {};
-	try {
-		const raw = readFileSync(filePath, "utf8");
-		const parsed = JSON.parse(stripJsonComments(raw));
-		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-			throw new Error("settings.json 根节点不是有效 JSON 对象");
-		}
-		current = parsed as Record<string, unknown>;
-	} catch (err) {
-		const code = (err as NodeJS.ErrnoException | undefined)?.code;
-		// 仅文件不存在时按空对象初始化；文件损坏或不可读时拒绝覆盖，防止清空 providers/defaultModel 等配置
-		if (code !== "ENOENT") {
-			const msg = err instanceof Error ? err.message : String(err);
-			throw new Error(`无法读取或解析 ${filePath}，已拒绝覆盖：${msg}`);
-		}
+	// 同步读/校验：文件损坏时立刻抛错拒绝覆盖，既不进异步队列也不污染内存待落盘缓存
+	readSettingsForWrite(filePath);
+	let pending = pendingThinkingLevels.get(filePath);
+	if (!pending) {
+		pending = new Map<string, string>();
+		pendingThinkingLevels.set(filePath, pending);
 	}
-	const existingLevels = (
-		current.modelThinkingLevels && typeof current.modelThinkingLevels === "object"
-			? { ...(current.modelThinkingLevels as Record<string, string>) }
-			: {}
-	) as Record<string, string>;
-	existingLevels[modelId] = level;
-	current.modelThinkingLevels = existingLevels;
-	return writeJsonAtomic(filePath, current);
+	pending.set(modelId, level);
+	return settingsWriterFor(filePath).update(async (writeNow) => {
+		// 串行链内重新读盘再合并全部待落盘档位：并发/连续保存不会互相覆盖，也不丢外部改动
+		const current = readSettingsForWrite(filePath);
+		const diskLevels = (
+			current.modelThinkingLevels &&
+			typeof current.modelThinkingLevels === "object" &&
+			!Array.isArray(current.modelThinkingLevels)
+				? { ...(current.modelThinkingLevels as Record<string, string>) }
+				: {}
+		) as Record<string, string>;
+		const merged: Record<string, string> = { ...diskLevels };
+		for (const [id, value] of pending) merged[id] = value;
+		await writeNow({ ...current, modelThinkingLevels: merged });
+		// 仅清理已落盘且期间未被新写入覆盖的键（更新的值留给下一笔排队写入）
+		for (const [id, value] of [...pending]) {
+			if (merged[id] === value) pending.delete(id);
+		}
+	});
+}
+
+/** 等所有思考档位落盘完成（关停与需要「已持久化」事实的测试用）。 */
+export async function flushModelThinkingLevelWrites(): Promise<void> {
+	await Promise.all([...settingsWriters.values()].map((writer) => writer.flush()));
 }
 
 export function isModelProtocolSupportedByEngine(

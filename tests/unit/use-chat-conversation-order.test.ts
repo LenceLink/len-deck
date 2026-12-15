@@ -111,7 +111,7 @@ describe("user submission ordering through useChat", () => {
 		});
 		expect(order()).toEqual(["older", "recent"]);
 		const wire = JSON.parse(socket.send.mock.calls.at(-1)![0]);
-		expect(wire).toEqual({ type: "prompt", text: "user message", clientTurnId: expect.any(String) });
+		expect(wire).toEqual({ type: "prompt", text: "user message", clientTurnId: expect.stringMatching(/^ct-/) });
 	});
 
 	it("does not promote disconnected, empty or explicitly programmatic prompts", () => {

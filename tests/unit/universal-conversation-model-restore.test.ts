@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { UniversalSession } from "../../server/universal/universal-session.js";
 import { UniversalSessionStore } from "../../server/universal/session-store.js";
 import { ClientStateStore } from "../../server/client-state.js";
-import { saveModelThinkingLevelToSettings } from "../../server/model-resolver.js";
+import { flushModelThinkingLevelWrites, saveModelThinkingLevelToSettings } from "../../server/model-resolver.js";
 import type { BaseAgentDriver } from "../../server/universal/driver-base.js";
 import type { ServerMessage, UiState } from "../../server/protocol.js";
 
@@ -63,8 +63,9 @@ describe("UniversalSession 会话模型自动恢复", () => {
 		stateStore = new ClientStateStore(join(testDataDir, "client-state.json"));
 	});
 
-	afterEach(() => {
+	afterEach(async () => {
 		try {
+			await flushModelThinkingLevelWrites();
 			rmSync(testAgentDir, { recursive: true, force: true });
 			rmSync(testDataDir, { recursive: true, force: true });
 		} catch {}
@@ -571,8 +572,7 @@ describe("UniversalSession 会话模型自动恢复", () => {
 		await session.switchConversation("uconv-thinking");
 		session.setThinking("medium");
 		expect((session as any).activeConv.lastThinking).toBe("medium");
-		// setThinking 异步原子落盘 settings.json，等待落盘后再新建会话读取全局记忆
-		await new Promise((r) => setTimeout(r, 30));
+		// setThinking 同步登记 pending 内存值，无需等待磁盘落盘，newChat 也必须立即读到新档位
 		await session.newChat();
 		expect((session as any).thinkingLevel).toBe("medium");
 

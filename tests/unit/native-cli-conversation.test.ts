@@ -785,7 +785,7 @@ describe("native CLI conversations", () => {
 
 		expect(existsSync(file)).toBe(false);
 		expect(cs.cwd).toBe(project);
-		expect(cs.emit).toHaveBeenCalledWith(expect.objectContaining({ type: "sessions", cwd: uri, sessions: [] }));
+		expect(cs.emit).toHaveBeenCalledWith({ type: "sessions", cwd: uri, sessions: [], total: 0 });
 	});
 
 	it("opens a fresh chat when deleting the only CLI conversation", async () => {

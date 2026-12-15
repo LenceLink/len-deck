@@ -4362,12 +4362,13 @@ export class UniversalSession implements DispatchSession {
 				return;
 			}
 			// 当进行中的 turn 归属非当前前台会话时，不能复用只认 activeConvId 的 abort()，需直接中止该 turn 并落盘
+			const activeTurn = this.turn;
 			this.denyPendingApprovals("aborted", convId);
 			this.cancelPendingQuestions("aborted", convId);
 			if (this.abortPromise) return this.abortPromise;
 			this.abortPromise = Promise.resolve().then(async () => {
 				this.finalizeTurn(undefined, undefined, { aborted: true, stopReason: "aborted" });
-				await this.driver.abort();
+				await activeTurn.driver.abort();
 				await this.store.flush();
 			});
 			try {

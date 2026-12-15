@@ -41,7 +41,7 @@ describe("shared conversation identity", () => {
 		const { service, owner, conversation, send } = fixture();
 		conversation.independent = true;
 		(conversation as any).isSubagent = true;
-		expect(service.openSharedConversation("viewer", "owner", "c1", send)).toBe(false);
+		expect(service.openSharedConversation("viewer", "owner", "c1", send)).toBe(true);
 		expect(service.openSharedConversation("viewer", "owner", "c1", send, { readOnly: true })).toBe(true);
 		expect(owner.activeId).toBe("other");
 		expect(owner.convs.get("c1")).toBe(conversation);

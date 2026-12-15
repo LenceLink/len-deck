@@ -265,6 +265,11 @@ export class SessionListDiskIndex {
 	}
 }
 
+/** 立即落盘所有进程内会话列表索引（测试与退出路径用）。 */
+export async function flushSessionListIndexes(): Promise<void> {
+	await Promise.all([...indexes.values()].map((index) => index.flush()));
+}
+
 /** 测试用：丢掉进程内实例，模拟服务端重启后从磁盘重建索引。 */
 export function resetSessionListIndexCache(): void {
 	indexes.clear();

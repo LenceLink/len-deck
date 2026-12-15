@@ -82,7 +82,11 @@ describe("PWA 动态 manifest 与首帧系统色", () => {
 
 	it("web/index.html 具备浅色系统首帧兜底与 none 暗色显式铺底", () => {
 		const html = readFileSync(join(process.cwd(), "web/index.html"), "utf8");
+		expect(html).toContain('<meta name="theme-color" media="(prefers-color-scheme: light)" content="#1e1e2e" />');
+		expect(html).not.toContain("@media (prefers-color-scheme: light)");
 		expect(html).toContain('if (saved === "none")');
+		expect(html).toContain('root.style.setProperty("--pi-boot-bg", "#1e1e2e")');
+		expect(html).toContain('root.style.backgroundColor = "#1e1e2e"');
 		expect(html).toContain('id === "white" || (!saved && prefersLight)');
 	});
 });

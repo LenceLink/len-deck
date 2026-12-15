@@ -122,6 +122,9 @@ async function scanUniversalDir(
 			try {
 				const data = JSON.parse(await readFile(fullPath, "utf-8")) as UniversalScanSummary["conv"] & {
 					messages?: unknown[];
+					turnDiffs?: unknown;
+					turnTiming?: unknown;
+					externalWorking?: unknown;
 				};
 				if (!data || typeof data.id !== "string" || !Array.isArray(data.messages)) continue;
 				const hasMessages = data.messages.length > 0;
@@ -131,9 +134,17 @@ async function scanUniversalDir(
 						? data.messageCount
 						: 0;
 				const firstUserText = hasMessages ? (firstUserTextOf(data.messages) ?? data.firstUserText) : data.firstUserText;
+				// 与 UniversalSessionStore.toConversationSummary 同口径：只保留摘要字段，剥离大字段避免启动期常驻内存膨胀
+				const {
+					messages: _messages,
+					turnDiffs: _turnDiffs,
+					turnTiming: _turnTiming,
+					externalWorking: _externalWorking,
+					...meta
+				} = data;
 				summaries.push({
 					dirName: projectDir.name,
-					conv: { ...data, messageCount, ...(firstUserText !== undefined ? { firstUserText } : {}) },
+					conv: { ...meta, messageCount, ...(firstUserText !== undefined ? { firstUserText } : {}) },
 				});
 			} catch {
 				// 损坏文件跳过，不阻塞启动预导入

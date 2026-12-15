@@ -85,7 +85,7 @@ describe("dispatchInlineMessage", () => {
 		);
 	});
 
-	it("open_shared_conversation 对 pi-delegate 强制只读", () => {
+	it("open_shared_conversation 对 pi-delegate 允许可写打开（除非显式只读）", () => {
 		const { deps, service, sendShared } = makeDeps();
 		const cs = makeCs();
 		dispatchInlineMessage(
@@ -93,7 +93,7 @@ describe("dispatchInlineMessage", () => {
 			deps,
 		);
 		expect(service.openSharedConversation).toHaveBeenCalledWith("c", "pi-delegate-1", "conv-1", sendShared, {
-			readOnly: true,
+			readOnly: false,
 		});
 	});
 

@@ -151,7 +151,7 @@ describe("Universal multi-step stream / snapshot consistency (#801)", () => {
 		childSink.onToolEnd("child-tool", { output: "child output" });
 		childSink.onThinkingDelta("child followup");
 		childSink.onTextDelta("child answer");
-		await new Promise((resolve) => setTimeout(resolve, 80));
+		session.flushSnapshot();
 		const assistant = ui.messages.find((m) => m.role === "assistant")!;
 		expect(assistant.content.map((b) => b.type)).toEqual(["thinking", "toolCall", "thinking", "text"]);
 		expect(ui.messages.some((m) => m.toolCallId === "child-tool")).toBe(true);

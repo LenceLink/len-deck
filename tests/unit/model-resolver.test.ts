@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -10,6 +10,9 @@ import {
 	resolveProviderCredential,
 	listCustomModelsFromConfig,
 	isProtocolSupportedByEngine,
+	saveModelThinkingLevelToSettings,
+	getModelThinkingLevelFromSettings,
+	flushModelThinkingLevelWrites,
 } from "../../server/model-resolver.js";
 import { ClaudeCodeDriver } from "../../server/universal/drivers/claude-code.js";
 import { ModelAdminService, resolveCatalogThinkingLevels } from "../../server/model-admin.js";
@@ -284,6 +287,56 @@ describe("model-resolver", () => {
 			expect(ant?.source).toBe("stored");
 
 			admin.dispose();
+		});
+	});
+
+	describe("思考档位异步落盘与 pending 内存缓存", () => {
+		it("保存后无需等待磁盘即可读到新档位，落盘后保留其他配置", async () => {
+			const file = join(testAgentDir, "settings.json");
+			writeFileSync(
+				file,
+				JSON.stringify({ defaultProvider: "keep", modelThinkingLevels: { "old/model": "low" } }),
+				"utf8",
+			);
+			const saving = saveModelThinkingLevelToSettings("new/model", "high", testAgentDir);
+			expect(getModelThinkingLevelFromSettings("new/model", testAgentDir)).toBe("high");
+			await saving;
+			const disk = JSON.parse(readFileSync(file, "utf8")) as {
+				defaultProvider?: string;
+				modelThinkingLevels?: Record<string, string>;
+			};
+			expect(disk.defaultProvider).toBe("keep");
+			expect(disk.modelThinkingLevels).toEqual({ "old/model": "low", "new/model": "high" });
+		});
+
+		it("并发/连续保存不同模型按串行链合并，不互相覆盖", async () => {
+			const file = join(testAgentDir, "settings.json");
+			const saves = [
+				saveModelThinkingLevelToSettings("m1", "low", testAgentDir),
+				saveModelThinkingLevelToSettings("m2", "high", testAgentDir),
+				saveModelThinkingLevelToSettings("m1", "medium", testAgentDir),
+			];
+			expect(getModelThinkingLevelFromSettings("m1", testAgentDir)).toBe("medium");
+			await Promise.all(saves);
+			const disk = JSON.parse(readFileSync(file, "utf8")) as { modelThinkingLevels?: Record<string, string> };
+			expect(disk.modelThinkingLevels).toEqual({ m1: "medium", m2: "high" });
+		});
+
+		it("settings.json 损坏时同步拒绝且不污染 pending 缓存", () => {
+			const file = join(testAgentDir, "settings.json");
+			const broken = "{ broken";
+			writeFileSync(file, broken, "utf8");
+			expect(() => saveModelThinkingLevelToSettings("m1", "low", testAgentDir)).toThrow(/拒绝覆盖/);
+			expect(getModelThinkingLevelFromSettings("m1", testAgentDir)).toBeUndefined();
+			expect(readFileSync(file, "utf8")).toBe(broken);
+		});
+
+		it("flushModelThinkingLevelWrites 等待所有排队写入落盘", async () => {
+			const file = join(testAgentDir, "settings.json");
+			void saveModelThinkingLevelToSettings("m1", "low", testAgentDir);
+			await flushModelThinkingLevelWrites();
+			const disk = JSON.parse(readFileSync(file, "utf8")) as { modelThinkingLevels?: Record<string, string> };
+			expect(disk.modelThinkingLevels).toEqual({ m1: "low" });
 		});
 	});
 

@@ -47,25 +47,27 @@ afterEach(() => {
 });
 
 function makeSession(sent: ServerMessage[]) {
-	return new UniversalSession({
+	const store = new UniversalSessionStore(dataDir, "claude");
+	const session = new UniversalSession({
 		clientId: "test-client",
 		cwd,
 		dataDir,
 		send: (msg: ServerMessage) => sent.push(msg),
-		store: new UniversalSessionStore(dataDir, "claude"),
+		store,
 		driver: new FakeDriver(cwd),
 		lang: "zh",
 	});
+	return { session, store };
 }
 
 describe("/subagent dispatch", () => {
 	it("records the dispatch instruction in the parent conversation", async () => {
 		const sent: ServerMessage[] = [];
-		const session = makeSession(sent);
+		const { session, store } = makeSession(sent);
 		const instruction = "/subagent 统计 /tmp 下有多少 txt 文件";
 
 		await session.prompt(instruction);
-		await new Promise((resolve) => setTimeout(resolve, 200));
+		await store.flush();
 
 		const conv = new UniversalSessionStore(dataDir, "claude").loadConversation(cwd, session.activeConversationId());
 		const userTexts = (conv?.messages ?? [])
@@ -79,10 +81,10 @@ describe("/subagent dispatch", () => {
 
 	it("does not record anything when the subagent prompt is empty", async () => {
 		const sent: ServerMessage[] = [];
-		const session = makeSession(sent);
+		const { session, store } = makeSession(sent);
 
 		await session.prompt("/subagent");
-		await new Promise((resolve) => setTimeout(resolve, 100));
+		await store.flush();
 
 		const conv = new UniversalSessionStore(dataDir, "claude").loadConversation(cwd, session.activeConversationId());
 		expect((conv?.messages ?? []).filter((m) => m.role === "user")).toHaveLength(0);

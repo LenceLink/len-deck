@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { detectReasoningCapability } from "../../server/model-admin.js";
+import { flushModelThinkingLevelWrites } from "../../server/model-resolver.js";
 import { ClaudeCodeDriver } from "../../server/universal/drivers/claude-code.js";
 import { UniversalSession } from "../../server/universal/universal-session.js";
 import { UniversalSessionStore } from "../../server/universal/session-store.js";
@@ -54,8 +55,9 @@ describe("Claude Code 引擎思考强度与 CLI 参数协商", () => {
 		testAgentDir = mkdtempSync(join(tmpdir(), "pi-claude-thinking-test-"));
 	});
 
-	afterEach(() => {
+	afterEach(async () => {
 		try {
+			await flushModelThinkingLevelWrites();
 			rmSync(testAgentDir, { recursive: true, force: true });
 		} catch {}
 	});

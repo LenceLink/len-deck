@@ -178,6 +178,16 @@ export class MarkerService {
 		return next;
 	}
 
+	/** 等指定会话（省略则全部）的标记处理链跑完（关停与需要「标记已解析」事实的测试用）。 */
+	async flush(conversationId?: string): Promise<void> {
+		if (conversationId) {
+			const pending = this.chains.get(conversationId);
+			if (pending) await pending;
+			return;
+		}
+		await Promise.all([...this.chains.values()]);
+	}
+
 	clearConversation(conversationId: string): void {
 		this.chains.delete(conversationId);
 	}

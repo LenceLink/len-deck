@@ -79,7 +79,7 @@ export function openSharedConversation<C extends SharedClient>(
 	const viewer = host.clients.get(viewerClientId);
 	const owner = host.clients.get(ownerClientId);
 	const conversation = owner?.getConversation(convId);
-	if (!viewer || !owner || !conversation || (!options.readOnly && conversation.isSubagent)) return false;
+	if (!viewer || !owner || !conversation) return false;
 	host.closeSharedConversation(viewerClientId);
 	const binding: SharedViewerBinding<C> = {
 		owner,
@@ -161,9 +161,8 @@ export function tryAttachStreamingSession<C extends SharedClient>(
 		);
 	}
 	if (!owner) return false;
-	const ownerConv = host.clients.get(owner.clientId)?.getConversation(owner.convId);
-	// 仅委派会话与子代理保持只读观战，普通跨端会话允许双方直接发送与停止
-	const readOnly = owner.clientId.startsWith("pi-delegate-") || Boolean(ownerConv?.isSubagent);
+	// 子代理与委派会话同样允许直接发送与停止，不再强制只读
+	const readOnly = false;
 	const ok = host.openSharedConversation(viewerClientId, owner.clientId, owner.convId, send, {
 		readOnly,
 		autoReleaseOnIdle: true,
@@ -295,8 +294,7 @@ export function sharedConversationTarget<C extends SharedClient>(
 	if (
 		binding &&
 		host.clients.get(binding.ownerClientId) === binding.owner &&
-		binding.owner.getConversation(binding.conversationId) === binding.conversation &&
-		(binding.readOnly || !binding.conversation.isSubagent)
+		binding.owner.getConversation(binding.conversationId) === binding.conversation
 	)
 		return binding;
 	if (binding) host.closeSharedConversation(viewerClientId);

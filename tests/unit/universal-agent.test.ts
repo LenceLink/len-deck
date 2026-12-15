@@ -348,8 +348,8 @@ describe("Universal Agent 底座体系单测", () => {
 			});
 
 			await session.prompt("please suggest [[action:suggest:QuickAction]]");
-			await new Promise((r) => setTimeout(r, 50));
 			const activeId = (session as any).activeConvId;
+			await (session as any).markerSvc.flush(activeId);
 			const suggestions = (session as any).markerSvc.getActionSuggestions(activeId);
 			expect(suggestions?.some((s: any) => s.label === "QuickAction")).toBe(true);
 

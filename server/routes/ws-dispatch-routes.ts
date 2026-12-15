@@ -138,10 +138,9 @@ export function dispatchInlineMessage(ctx: WsDispatchRoutesContext, deps: WsDisp
 			}
 			break;
 		case "open_shared_conversation":
-			// 委派子会话只允许只读实时旁观，避免误操作插话打断脚本状态机
 			if (
 				!service.openSharedConversation?.(clientId, msg.owner, msg.id, deps.sendShared, {
-					readOnly: msg.readOnly === true || String(msg.owner ?? "").startsWith("pi-delegate-"),
+					readOnly: msg.readOnly === true,
 				})
 			) {
 				send({
