@@ -465,11 +465,12 @@ export function MessageList({
 	useLayoutEffect(() => {
 		if (!elsReset) return;
 		const keep = new Set(liveMessages.map((m) => m.id));
-		for (const it of clusterMessages(liveMessages, clusterOptions)) if (it.type === "tool_cluster") keep.add(it.id);
+		// 复用已缓存的 clusteredItems，避免切会话时重复全量执行 clusterMessages
+		for (const it of clusteredItems) if (it.type === "tool_cluster") keep.add(it.id);
 		for (const id of elsRef.current.keys()) {
 			if (!keep.has(id)) elsRef.current.delete(id);
 		}
-	}, [elsReset, liveMessages, clusterOptions]);
+	}, [elsReset, liveMessages, clusteredItems]);
 
 	const streamKeyTrackerRef = useRef<StreamKeyTracker>({
 		convKey,
