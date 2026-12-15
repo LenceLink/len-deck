@@ -393,7 +393,8 @@ export function App() {
 	const handleRevealInFiles = useCallback(
 		(path: string) => {
 			if (!path) return;
-			setPreviewFiles(null);
+			// 仅移动端关闭文件预览弹窗（抽屉会覆盖全屏）；桌面端保留浮动预览窗，仅展开右侧文件栏定位
+			if (isMobile) setPreviewFiles(null);
 			// 关闭可能遮挡右侧文件抽屉的审查 / Diff 叠栈抽屉
 			dispatchCloseTurnReview();
 			dispatchCloseToolDiff();
@@ -2032,6 +2033,7 @@ export function App() {
 								onAddLines={(path, name, start, end) => attach(path, name, "lines", false, { start, end })}
 								onAttach={(path, name, mode) => attach(path, name, mode)}
 								onRevealInFiles={handleRevealInFiles}
+								isMobile={isMobile}
 								onClose={() => closePreviewWindow(win.id)}
 								uiFilePreviewToolbar={uiFilePreviewToolbar}
 								onUiAction={onUiAction}

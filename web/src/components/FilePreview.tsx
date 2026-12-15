@@ -80,6 +80,7 @@ interface FilePreviewProps {
 	onAddLines: (path: string, name: string, start: number, end: number) => void;
 	onAttach: (path: string, name: string, mode: "reference") => void;
 	onRevealInFiles?: (path: string) => void;
+	isMobile?: boolean;
 	onClose: () => void;
 	focused?: boolean;
 	cascadeOffset?: number;
@@ -104,6 +105,7 @@ export function FilePreview({
 	onAddLines,
 	onAttach,
 	onRevealInFiles,
+	isMobile = false,
 	onClose,
 	focused = true,
 	cascadeOffset = 0,
@@ -806,7 +808,12 @@ export function FilePreview({
 
 	const handleRevealInFiles = async () => {
 		if (!onRevealInFiles) return;
-		if (editing && draft !== (loaded?.text ?? "") && !(await appConfirm(t("discardFileChanges"), { danger: true }))) {
+		if (
+			isMobile &&
+			editing &&
+			draft !== (loaded?.text ?? "") &&
+			!(await appConfirm(t("discardFileChanges"), { danger: true }))
+		) {
 			return;
 		}
 		onRevealInFiles(file.path);
