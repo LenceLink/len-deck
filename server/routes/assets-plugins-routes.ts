@@ -1,4 +1,5 @@
 import { existsSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join, sep } from "node:path";
 import compression from "compression";
 import express, { type Express } from "express";
@@ -30,6 +31,45 @@ export interface WebDistRouteDeps {
 	webDist: string;
 	readDevNoCacheSetting: () => boolean | undefined;
 	isRestartChild: boolean;
+}
+
+const HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
+
+/** 从 Cookie 头中提取并校验前端写入的主题背景色，非法值一律忽略 */
+export function parseThemeBgCookie(cookieHeader: string | string[] | undefined): string | null {
+	const rawHeader = Array.isArray(cookieHeader) ? cookieHeader.join("; ") : cookieHeader;
+	if (!rawHeader) return null;
+	for (const part of rawHeader.split(";")) {
+		const eqIdx = part.indexOf("=");
+		if (eqIdx <= 0) continue;
+		const key = part.slice(0, eqIdx).trim();
+		if (key !== "pi_theme_bg") continue;
+		const rawVal = part.slice(eqIdx + 1).trim();
+		if (!rawVal) return null;
+		let decoded = rawVal;
+		try {
+			decoded = decodeURIComponent(rawVal);
+		} catch {
+			return null;
+		}
+		const trimmed = decoded.trim();
+		if (HEX_COLOR_RE.test(trimmed)) return trimmed;
+		return null;
+	}
+	return null;
+}
+
+/** 按当前主题色覆写 PWA manifest 的启动底色与标题栏色 */
+export function buildDynamicManifest(rawJson: string, themeBg: string | null): string {
+	if (!themeBg || !HEX_COLOR_RE.test(themeBg)) return rawJson;
+	try {
+		const parsed = JSON.parse(rawJson) as Record<string, unknown>;
+		parsed.background_color = themeBg;
+		parsed.theme_color = themeBg;
+		return JSON.stringify(parsed, null, "\t");
+	} catch {
+		return rawJson;
+	}
 }
 
 function splatParam(req: { params: unknown }): string {
@@ -209,7 +249,9 @@ export function registerWebDistRoutes(app: Express, deps: WebDistRouteDeps): voi
 			if (req.method !== "GET" && req.method !== "HEAD") return next();
 			const ae = req.headers["accept-encoding"];
 			const acceptBr =
-				typeof ae === "string" ? /\bbr\b/i.test(ae) : Array.isArray(ae) && (ae as string[]).some((v) => /\bbr\b/i.test(v));
+				typeof ae === "string"
+					? /\bbr\b/i.test(ae)
+					: Array.isArray(ae) && (ae as string[]).some((v) => /\bbr\b/i.test(v));
 			if (!acceptBr) return next();
 			const rel = req.path.replace(/^\/+/, "");
 			if (!rel || rel.includes("..") || (!rel.endsWith(".js") && !rel.endsWith(".css"))) return next();
@@ -223,6 +265,19 @@ export function registerWebDistRoutes(app: Express, deps: WebDistRouteDeps): voi
 			);
 			res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
 			return res.sendFile(brPath);
+		});
+		app.get("/manifest.webmanifest", async (req, res, next) => {
+			try {
+				const raw = await readFile(join(webDist, "manifest.webmanifest"), "utf8");
+				const themeBg = parseThemeBgCookie(req.headers.cookie);
+				const body = buildDynamicManifest(raw, themeBg);
+				res.setHeader("Content-Type", "application/manifest+json; charset=utf-8");
+				res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+				res.setHeader("Vary", "Cookie");
+				res.send(body);
+			} catch {
+				next();
+			}
 		});
 		app.use(compression());
 		app.use(
@@ -266,7 +321,8 @@ export function registerWebDistRoutes(app: Express, deps: WebDistRouteDeps): voi
 		});
 	} else if (isRestartChild) {
 		console.error(
-			"✖ 更新后的安装不完整（缺少 web/dist/index.html）。\n" + "  请手动执行 npm i -g pi-web-ui@latest 修复后重新启动。",
+			"✖ 更新后的安装不完整（缺少 web/dist/index.html）。\n" +
+				"  请手动执行 npm i -g pi-web-ui@latest 修复后重新启动。",
 		);
 		process.exit(1);
 	}

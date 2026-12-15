@@ -94,6 +94,20 @@ function inferColorSchemeFromBg(bg: string): "light" | "dark" | null {
 	return (0.299 * r + 0.587 * g + 0.114 * b) / 255 >= 0.55 ? "light" : "dark";
 }
 
+function syncThemeBgCookie(bg: string | null): void {
+	if (typeof document === "undefined") return;
+	try {
+		const secure = typeof location !== "undefined" && location.protocol === "https:" ? "; Secure" : "";
+		if (!bg) {
+			document.cookie = `pi_theme_bg=; Path=/; SameSite=Lax; Max-Age=0${secure}`;
+			return;
+		}
+		const trimmed = bg.trim();
+		if (!/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(trimmed)) return;
+		document.cookie = `pi_theme_bg=${encodeURIComponent(trimmed)}; Path=/; SameSite=Lax; Max-Age=31536000${secure}`;
+	} catch {}
+}
+
 function syncThemeMetaTags(colorScheme: string, bg: string): void {
 	if (typeof document === "undefined") return;
 	const resolvedScheme = colorScheme === "light" || colorScheme === "dark" ? colorScheme : inferColorSchemeFromBg(bg);
@@ -136,6 +150,7 @@ function cacheThemeVars(id: string): void {
 			sunkenBg: get("--sunken-bg"),
 		};
 		syncThemeMetaTags(colorScheme, bg);
+		syncThemeBgCookie(bg);
 		if (payload.bg || payload.text) {
 			localStorage.setItem(VARS_STORAGE_KEY, JSON.stringify(payload));
 		}
@@ -170,6 +185,7 @@ export function applyTheme(id: string | null, options: { reload?: boolean } = {}
 	}
 	if (!id) {
 		clearBootThemeVars();
+		syncThemeBgCookie(null);
 		try {
 			localStorage.removeItem(VARS_STORAGE_KEY);
 		} catch {}

@@ -36,6 +36,7 @@ function isCachable(request) {
 	const path = appPath(url.pathname);
 	if (
 		path === null ||
+		path === "/manifest.webmanifest" ||
 		path.startsWith("/ws") ||
 		path.startsWith("/api") ||
 		path.startsWith("/themes") ||
@@ -80,11 +81,7 @@ self.addEventListener("fetch", (event) => {
 	const path = appPath(requestUrl.pathname);
 	const isStatic =
 		path !== null &&
-		(path.startsWith("/assets/") ||
-			path.startsWith("/icons/") ||
-			path === "/favicon.svg" ||
-			path === "/icon.ico" ||
-			path === "/manifest.webmanifest");
+		(path.startsWith("/assets/") || path.startsWith("/icons/") || path === "/favicon.svg" || path === "/icon.ico");
 
 	if (isStatic) {
 		event.respondWith(
