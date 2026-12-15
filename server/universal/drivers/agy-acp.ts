@@ -1108,10 +1108,12 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				// 抑制恢复期间可能推送的历史重放通知，仅加载底层 run state
 				this.suppressReplaySessionIds.add(sessionId);
 				try {
+					const sessionMeta = this.buildSystemPromptMeta();
 					await this.sendRpc(proc, "session/resume", {
 						sessionId,
 						cwd: this.cwd,
 						mcpServers: this.getMcpServers(),
+						...(sessionMeta ? { _meta: sessionMeta } : {}),
 					});
 					this.loadedSessions.set(sessionId, { cwd: this.cwd, modelId: "", effort: "" });
 				} catch (resumeErr) {
@@ -1208,10 +1210,13 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	private async reloadSessionCursorSilently(proc: ChildProcess, sessionId: string): Promise<void> {
 		this.suppressReplaySessionIds.add(sessionId);
 		try {
+			// 透传系统提示词 _meta，防止 agy-quick 等极简模式回滚重载后丢失 OS/CWD/AGENTS.md 导致前缀缓存失效
+			const sessionMeta = this.buildSystemPromptMeta();
 			await this.sendRpc(proc, "session/load", {
 				sessionId,
 				cwd: this.cwd,
 				mcpServers: this.getMcpServers(),
+				...(sessionMeta ? { _meta: sessionMeta } : {}),
 			});
 		} finally {
 			this.suppressReplaySessionIds.delete(sessionId);
@@ -1228,12 +1233,14 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		if (!sid) return "";
 		try {
 			const proc = await this.ensureAcpReady();
-			// MCP 服务列表与 resume/fork 共享同一份，避免重复读盘与两处不一致
+			// MCP 服务列表与系统提示词 _meta 在 resume/fork 间共享，避免重复读盘与前缀漂移
 			const mcpServers = this.getMcpServers();
+			const sessionMeta = this.buildSystemPromptMeta();
+			const metaField = sessionMeta ? { _meta: sessionMeta } : {};
 			// 未加载过的会话先预 resume，确保 session/fork 时底层 run state 已就绪；预 resume 失败不阻断后续 fork
 			if (!this.loadedSessions.has(sid)) {
 				try {
-					await this.sendRpc(proc, "session/resume", { sessionId: sid, cwd: this.cwd, mcpServers });
+					await this.sendRpc(proc, "session/resume", { sessionId: sid, cwd: this.cwd, mcpServers, ...metaField });
 					this.loadedSessions.set(sid, { cwd: this.cwd, modelId: "", effort: "" });
 				} catch (resumeErr) {
 					console.warn("[agy-acp] forkSession pre-resume failed:", resumeErr);
@@ -1243,6 +1250,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				sessionId: sid,
 				cwd: this.cwd,
 				mcpServers,
+				...metaField,
 			});
 			const newSid = typeof res?.sessionId === "string" ? res.sessionId.trim() : "";
 			if (!newSid) return "";

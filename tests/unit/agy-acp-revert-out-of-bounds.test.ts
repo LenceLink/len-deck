@@ -203,4 +203,34 @@ describe("agy-acp revertToTurn step_index out of bounds 兜底", () => {
 		});
 		warn.mockRestore();
 	});
+
+	it("存在系统提示词追加时，revertToTurn 的 session/resume 与 session/load 均透传 _meta", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
+		const { driver, fakeProc, sendRpc } = createDriverStub(fetchMock as unknown as typeof fetch);
+		driver.setSystemPromptAppendix("keep-prefix-cache");
+
+		const res = await driver.revertToTurn("sid-meta-1", {
+			messageId: "u-1",
+			userTurnIndex: 2,
+		});
+
+		const expectedMeta = {
+			antigravity: {
+				systemPrompt: { append: "keep-prefix-cache" },
+			},
+		};
+		expect(res).toEqual({ ok: true });
+		expect(sendRpc).toHaveBeenNthCalledWith(1, fakeProc, "session/resume", {
+			sessionId: "sid-meta-1",
+			cwd: "/tmp/agy-revert-test",
+			mcpServers: [],
+			_meta: expectedMeta,
+		});
+		expect(sendRpc).toHaveBeenNthCalledWith(2, fakeProc, "session/load", {
+			sessionId: "sid-meta-1",
+			cwd: "/tmp/agy-revert-test",
+			mcpServers: [],
+			_meta: expectedMeta,
+		});
+	});
 });

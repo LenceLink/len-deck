@@ -134,4 +134,40 @@ describe("agy-acp 原生 session/fork", () => {
 		expect(warn).toHaveBeenCalledWith("[agy-acp] forkSession failed:", "session not found");
 		warn.mockRestore();
 	});
+
+	it("存在系统提示词追加时，预 session/resume 与 session/fork 均透传 _meta", async () => {
+		const driver = new AgyAcpDriver("/tmp/agy-fork-test");
+		driver.setSystemPromptAppendix("keep-fork-prefix");
+		const fakeProc = { pid: 12345 } as unknown as ReturnType<AgyAcpDriver["ensureAcpReady"]>;
+		vi.spyOn(driver as unknown as { ensureAcpReady: () => Promise<unknown> }, "ensureAcpReady").mockResolvedValue(
+			fakeProc,
+		);
+		vi.spyOn(driver as unknown as { getMcpServers: () => unknown[] }, "getMcpServers").mockReturnValue([]);
+		const sendRpc = vi
+			.spyOn(
+				driver as unknown as { sendRpc: (proc: unknown, method: string, params: unknown) => Promise<unknown> },
+				"sendRpc",
+			)
+			.mockResolvedValueOnce({})
+			.mockResolvedValueOnce({ sessionId: "forked-sid-meta" });
+
+		expect(await driver.forkSession("orig-sid-meta")).toBe("forked-sid-meta");
+		const expectedMeta = {
+			antigravity: {
+				systemPrompt: { append: "keep-fork-prefix" },
+			},
+		};
+		expect(sendRpc).toHaveBeenNthCalledWith(1, fakeProc, "session/resume", {
+			sessionId: "orig-sid-meta",
+			cwd: "/tmp/agy-fork-test",
+			mcpServers: [],
+			_meta: expectedMeta,
+		});
+		expect(sendRpc).toHaveBeenNthCalledWith(2, fakeProc, "session/fork", {
+			sessionId: "orig-sid-meta",
+			cwd: "/tmp/agy-fork-test",
+			mcpServers: [],
+			_meta: expectedMeta,
+		});
+	});
 });
