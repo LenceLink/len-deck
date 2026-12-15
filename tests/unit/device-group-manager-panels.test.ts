@@ -34,7 +34,8 @@ const workItem = (title: string) => ({
 	taskIds: [],
 	updatedAt: 1,
 });
-const response = (data: unknown, status = 200) => ({ ok: status < 400, status, json: async () => data }) as Response;
+const response = (data: unknown, status = 200) =>
+	({ ok: status < 400, status, json: async () => data, text: async () => JSON.stringify(data) }) as Response;
 function deferred() {
 	let resolve!: (value: Response) => void;
 	const promise = new Promise<Response>((done) => {

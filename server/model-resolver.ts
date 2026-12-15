@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { writeJsonAtomicSync } from "./atomic-file.js";
+import { writeJsonAtomic } from "./atomic-file.js";
 
 function defaultAgentDir(agentDir?: string): string {
 	return agentDir && agentDir.trim()
@@ -407,8 +407,12 @@ export function getModelThinkingLevelFromSettings(modelId?: string, agentDir?: s
 	return settings.defaultThinkingLevel;
 }
 
-export function saveModelThinkingLevelToSettings(modelId: string, level: string, agentDir?: string): void {
-	if (!modelId || !level) return;
+/**
+ * 写入全局思考档位记忆：读/校验仍同步（settings.json 损坏时必须同步抛错拒绝覆盖），
+ * 落盘走非阻塞的 `writeJsonAtomic`（同步原子写会把最坏 630ms 退避阻塞在事件循环上，见 #966）。
+ */
+export function saveModelThinkingLevelToSettings(modelId: string, level: string, agentDir?: string): Promise<void> {
+	if (!modelId || !level) return Promise.resolve();
 	const dir = defaultAgentDir(agentDir);
 	const filePath = join(dir, "settings.json");
 	let current: Record<string, unknown> = {};
@@ -434,7 +438,7 @@ export function saveModelThinkingLevelToSettings(modelId: string, level: string,
 	) as Record<string, string>;
 	existingLevels[modelId] = level;
 	current.modelThinkingLevels = existingLevels;
-	writeJsonAtomicSync(filePath, current);
+	return writeJsonAtomic(filePath, current);
 }
 
 export function isModelProtocolSupportedByEngine(

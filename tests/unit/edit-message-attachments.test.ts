@@ -6,6 +6,8 @@ describe("editMessage 纯附件提问支持（#443）", () => {
 	it("空文本且无附件：发出 warning notice 并提前返回", async () => {
 		const emitted: unknown[] = [];
 		const session = fakeClientSession() as any;
+		session.convs.set("c1", { id: "c1", session: {} });
+		session.activeId = "c1";
 		session.quiesceBlocked = () => false;
 		session.emit = (msg: unknown) => emitted.push(msg);
 		session.flushSnapshot = vi.fn();
@@ -23,6 +25,8 @@ describe("editMessage 纯附件提问支持（#443）", () => {
 	it("空文本但带附件：放行通过空检查并尝试 resolve 消息（不静默拦截）", async () => {
 		const emitted: unknown[] = [];
 		const session = fakeClientSession() as any;
+		session.convs.set("c1", { id: "c1", session: {} });
+		session.activeId = "c1";
 		session.quiesceBlocked = () => false;
 		session.emit = (msg: unknown) => emitted.push(msg);
 		session.flushSnapshot = vi.fn();

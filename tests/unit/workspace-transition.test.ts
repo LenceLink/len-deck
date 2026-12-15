@@ -192,7 +192,12 @@ describe("workspace & session streaming transition", () => {
 	});
 
 	it("switchSession emits done transition_progress when target session is already in convs", async () => {
-		const cs = fakeClientSession() as any;
+		const cs = fakeClientSession({
+			markerSvc: { getActionSuggestions: () => [] },
+			planManager: { getPlan: () => null },
+			settingsSvc: { current: {} },
+			subagentHandoffs: [],
+		}) as any;
 		const emitted: any[] = [];
 		cs.emit = (msg: any) => emitted.push(msg);
 		cs.quiesceBlocked = () => false;
@@ -200,7 +205,18 @@ describe("workspace & session streaming transition", () => {
 		const targetSid = "0191a07a-32d0-7208-b133-cf7870ab850e";
 		const conv = {
 			id: "c2",
-			session: { sessionId: targetSid, sessionFile: `/path/${targetSid}.jsonl` },
+			session: {
+				sessionId: targetSid,
+				sessionFile: `/path/${targetSid}.jsonl`,
+				agent: { state: { messages: [] } },
+				getAvailableThinkingLevels: () => [],
+			},
+			// flushSnapshot 会走消息投影：补上 Conversation 的标准缓存容器
+			uiMessageCache: new Map(),
+			msgIds: new Map(),
+			userSeqByTs: new Map(),
+			messageClientTurnIds: new Map(),
+			nextMsgId: 1,
 		};
 		cs.convs.set("c2", conv);
 

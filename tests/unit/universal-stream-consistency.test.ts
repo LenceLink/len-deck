@@ -211,7 +211,7 @@ describe("Universal multi-step stream / snapshot consistency (#801)", () => {
 			// 这里用再次新建空白会话的方式回到「不在 owner 会话视图」的状态。
 			await session.newChat();
 			expect(session.activeConversationId()).not.toBe(owner);
-			if (ending === "cancel") await session.abort();
+			if (ending === "cancel") await session.abortConversationFromPeer(owner);
 			else if (ending === "error") sink.onError("provider failed");
 			else sink.onTurnComplete();
 			sink.onToolEnd("late", { output: "late output" });

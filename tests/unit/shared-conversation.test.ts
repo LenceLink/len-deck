@@ -295,10 +295,29 @@ describe("shared conversation identity", () => {
 		expect(emitSharedInteraction).toHaveBeenCalledWith({ type: "global_interactions", questions: [], approvals: [] });
 	});
 	it("persists an explicit shared restore before reusing an already-open runtime", async () => {
-		const session = fakeClientSession() as any;
+		const session = fakeClientSession({
+			markerSvc: { getActionSuggestions: () => [] },
+			planManager: { getPlan: () => null },
+			settingsSvc: { current: {} },
+			subagentHandoffs: [],
+		}) as any;
 		const sessionFile = resolve(process.cwd(), "sessions", "restore.jsonl");
 		session.agentDir = process.cwd();
-		session.convs = new Map([["c1", { id: "c1", session: { sessionFile } }]]);
+		session.convs = new Map([
+			[
+				"c1",
+				{
+					id: "c1",
+					session: { sessionFile, agent: { state: { messages: [] } }, getAvailableThinkingLevels: () => [] },
+					// flushSnapshot 会走消息投影：补上 Conversation 的标准缓存容器
+					uiMessageCache: new Map(),
+					msgIds: new Map(),
+					userSeqByTs: new Map(),
+					messageClientTurnIds: new Map(),
+					nextMsgId: 1,
+				},
+			],
+		]);
 		session.quiesceBlocked = () => false;
 		session.setConversationIndependent = vi.fn();
 		session.switchConversation = vi.fn().mockResolvedValue(undefined);

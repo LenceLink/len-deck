@@ -9,12 +9,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import plugin from "../../plugins/live-preview/index.mjs";
 import { BROWSER_TEST_TIMEOUT_MS, CHROME_PATH } from "../lib/chrome.mjs";
 
-const source = readFileSync(new URL("../../server/index.ts", import.meta.url), "utf8");
+// 能力校验函数已从 server/index.ts 拆到 setup-auth-routes.ts，直接从新位置提取源码（断言不变）。
+const source = readFileSync(new URL("../../server/routes/setup-auth-routes.ts", import.meta.url), "utf8");
 function extract(from: string, until: string) {
 	const start = source.indexOf(from);
 	return source.slice(start, source.indexOf(until, start));
 }
-const code = stripTypeScriptTypes(extract("function livePreviewCapability(", "\napp.use("));
+const code = stripTypeScriptTypes(extract("const livePreviewCapability = (", '\n\tapp.get("/setup"'));
 const routes = new Map<string, { prefix: string; pluginId: string; host: string; port: number }>();
 const pluginMgr = {
 	findProxy(path: string) {
@@ -24,11 +25,11 @@ const pluginMgr = {
 	},
 };
 const { livePreviewCapability } = new Function(
-	"pluginMgr",
+	"findProxyHit",
 	"createHash",
 	"timingSafeEqual",
 	code + "\nreturn {livePreviewCapability};",
-)(pluginMgr, createHash, timingSafeEqual);
+)((path: string) => pluginMgr.findProxy(path), createHash, timingSafeEqual);
 const files = new Map([
 	[
 		"nested/index.html",

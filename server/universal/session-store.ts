@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
-import { basename, isAbsolute, join, relative, sep } from "node:path";
+import { basename, join, relative, sep } from "node:path";
 import { createHash } from "node:crypto";
 import { writeJsonAtomic, writeJsonAtomicSync } from "../atomic-file.js";
+import { isInsideRoots } from "../path-boundary.js";
 import { normalizePathKey } from "../client-state.js";
 import { syncAgyCliSessions } from "./agy-session-sync.js";
 import type { UniversalConversation } from "./universal-types.js";
@@ -50,9 +51,11 @@ interface SharedStoreCache {
  */
 const sharedCachesByBaseDir = new Map<string, SharedStoreCache>();
 
+/** 越界判定统一走 server/path-boundary.ts（本地路径用真实路径版 isInsideRoots）。 */
 function toRelPosixKey(baseDir: string, fullPath: string): string | null {
+	if (!isInsideRoots(fullPath, [baseDir])) return null;
 	const rel = relative(baseDir, fullPath);
-	if (!rel || rel.startsWith("..") || isAbsolute(rel)) return null;
+	if (!rel) return null;
 	return rel.split(sep).join("/");
 }
 
@@ -60,7 +63,8 @@ function fromRelPosixKey(baseDir: string, relKey: string): string | null {
 	if (!relKey || relKey.startsWith("/") || relKey.includes("..")) return null;
 	const parts = relKey.split("/").filter(Boolean);
 	if (parts.length < 2) return null;
-	return join(baseDir, ...parts);
+	const full = join(baseDir, ...parts);
+	return isInsideRoots(full, [baseDir]) ? full : null;
 }
 
 /**

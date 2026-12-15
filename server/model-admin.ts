@@ -1,5 +1,5 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { createSerializedJsonWriter, type SerializedJsonWriter } from "./serialized-json-writer.js";
 import { stripJsonComments } from "./json-utils.js";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
@@ -123,6 +123,13 @@ async function updateCredentialJson<T>(
 		try {
 			chmodSync(path, CREDENTIAL_FILE_MODE);
 		} catch {}
+		// provider-keys.json 与 auth.json 是一对凭据：只改前者时也要顺手收紧另一侧，
+		// 否则历史上遗留的 0644 auth.json 在这条写入路径上会一直留着可读窗口。
+		if (basename(path) === "provider-keys.json") {
+			try {
+				chmodSync(join(dirname(path), "auth.json"), CREDENTIAL_FILE_MODE);
+			} catch {}
+		}
 	}
 	return result;
 }

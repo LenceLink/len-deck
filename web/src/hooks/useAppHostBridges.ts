@@ -192,6 +192,9 @@ export function useAppHostBridges({
 			raf = 0;
 			const top = vv ? Math.max(0, Math.round(vv.offsetTop)) : 0;
 			rootStyle.setProperty("--vv-offset-top", `${top}px`);
+			// 软键盘弹起时 layout viewport 不缩、visualViewport.height 才缩：把可视高度写成 CSS 变量，
+			// 供 styles.css 里 calc(var(--vv-height, 100dvh) - …) 类的弹层高度限制使用。
+			rootStyle.setProperty("--vv-height", `${readViewportHeight()}px`);
 		};
 		const schedule = () => {
 			if (!raf) raf = window.requestAnimationFrame(syncOffset);
@@ -219,6 +222,7 @@ export function useAppHostBridges({
 			window.removeEventListener("focusin", onFocusIn, true);
 			window.removeEventListener("focusout", schedule, true);
 			rootStyle.removeProperty("--vv-offset-top");
+			rootStyle.removeProperty("--vv-height");
 		};
 	}, []);
 	// 插件通用 toast：plugin-host 会在无 notifyAction 依赖时 dispatch "pi-web-ui:toast"，接到全局 NoticeToast

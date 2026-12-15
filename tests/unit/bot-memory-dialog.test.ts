@@ -52,7 +52,7 @@ const entries = [
 ];
 
 const response = (data: unknown, status = 200) =>
-	({ ok: status < 400, status, json: async () => data }) as unknown as Response;
+	({ ok: status < 400, status, json: async () => data, text: async () => JSON.stringify(data) }) as unknown as Response;
 
 let root: Root | undefined;
 let host: HTMLDivElement;

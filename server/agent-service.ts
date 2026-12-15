@@ -2212,7 +2212,7 @@ export class ClientSession implements DispatchSession {
 		for (const owner of new Set([this, ...(this.allSubagentSessions?.() ?? [])])) {
 			if (owner.spawningSubagents > 0) return true;
 			for (const holder of owner.convs.values()) {
-				if (!isSameOrSubpath(holder.cwd, path)) continue;
+				if (!holder.cwd || !isSameOrSubpath(holder.cwd, path)) continue;
 				if (
 					holder.promptInFlight ||
 					owner.conversationStreaming(holder) ||
@@ -7463,17 +7463,16 @@ export class ClientSession implements DispatchSession {
 	 */
 	private displayMessagesOf(conv: Conversation): AgentMessage[] {
 		const manager = conv.session.sessionManager;
+		// 未绑定运行时（换会话/退役窗口）的会话没有 agent 状态：按空消息投影，不能在 catch 里二次抛错。
+		const agentMessages = (conv.session.agent?.state?.messages ?? []) as AgentMessage[];
 		let base: AgentMessage[];
 		try {
-			const branch = typeof manager.getBranch === "function" ? manager.getBranch() : [];
-			base =
-				branch.length > 0
-					? getFullHistoryMessages(manager)
-					: withHistoricalCompactions(conv.session.agent.state.messages, manager);
+			const branch = typeof manager?.getBranch === "function" ? manager.getBranch() : [];
+			base = branch.length > 0 ? getFullHistoryMessages(manager) : withHistoricalCompactions(agentMessages, manager);
 		} catch {
-			base = withHistoricalCompactions(conv.session.agent.state.messages, manager);
+			base = withHistoricalCompactions(agentMessages, manager);
 		}
-		return appendUnpersistedTail(base, conv.session.agent.state.messages);
+		return appendUnpersistedTail(base, agentMessages);
 	}
 
 	/** 当前叶链上未被 context_edit 删除的条目；旧消息的编辑 / 删除 / 分叉都靠它定位。 */

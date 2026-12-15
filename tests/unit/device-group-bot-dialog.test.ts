@@ -10,9 +10,8 @@ vi.mock("../../web/src/components/LocalBots", () => ({
 }));
 afterEach(() => vi.unstubAllGlobals());
 async function mount() {
-	const fetchMock = vi.fn(async (raw: unknown, options?: RequestInit) => ({
-		ok: true,
-		json: async () =>
+	const fetchMock = vi.fn(async (raw: unknown, options?: RequestInit) => {
+		const body =
 			options?.method === "POST"
 				? {}
 				: String(raw).endsWith("bots")
@@ -22,8 +21,9 @@ async function mount() {
 								{ id: "add", name: "Available", enabled: true },
 							],
 						}
-					: { room: { id: "room", botIds: ["old", "concurrent"] } },
-	}));
+					: { room: { id: "room", botIds: ["old", "concurrent"] } };
+		return { ok: true, json: async () => body, text: async () => JSON.stringify(body) };
+	});
 	vi.stubGlobal("fetch", fetchMock);
 	const close = vi.fn();
 	const host = document.createElement("div");

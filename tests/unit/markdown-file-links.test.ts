@@ -40,7 +40,10 @@ describe("Markdown file links through the real rendering pipeline", () => {
 		const click = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
 		act(() => link.dispatchEvent(click));
 		expect(click.defaultPrevented).toBe(true);
-		expect(open).toHaveBeenCalledWith({ path, name: path.split("/").pop() });
+		const called = open.mock.calls[0][0] as { path: string; name?: string; startLine?: number };
+		expect(called).toMatchObject({ path, name: path.split("/").pop() });
+		// 行号锚点（:42）现在会随预览请求一并带上
+		expect(called.startLine).toBe(href.endsWith(":42") ? 42 : undefined);
 	});
 	it("keeps dangerous schemes blocked", () => {
 		const container = render("[bad](javascript:alert%281%29) [bad](data:text/html,test) [bad](vbscript:msgbox)");

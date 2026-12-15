@@ -40,7 +40,7 @@ describe("CLI entry", () => {
 	it("publishes all command aliases through the same entry point", () => {
 		const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8"));
 		const lock = JSON.parse(readFileSync(new URL("../../package-lock.json", import.meta.url), "utf8"));
-		for (const alias of ["pwu", "piwebui", "pi-web-ui"]) {
+		for (const alias of ["len-deck", "len"]) {
 			expect(pkg.bin[alias]).toBe("bin/pi-web-ui.mjs");
 			expect(lock.packages[""].bin[alias]).toBe(pkg.bin[alias]);
 		}

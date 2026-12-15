@@ -36,7 +36,7 @@ async function mountGroups(detail: (id: string) => unknown = (id) => ({ room: ro
 		else if (path === "/api/device-center/rooms") body = { rooms };
 		else if (path.startsWith("/api/device-center/rooms/")) body = await detail(path.split("/").pop()!);
 		else throw new Error(`Unexpected request: ${path}`);
-		return { ok: true, json: async () => body };
+		return { ok: true, json: async () => body, text: async () => JSON.stringify(body) };
 	});
 	vi.stubGlobal("fetch", fetchMock);
 	const events = vi.fn();

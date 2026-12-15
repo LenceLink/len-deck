@@ -18,7 +18,7 @@ afterEach(() => {
 });
 
 function response(body: unknown, status = 200) {
-	return { ok: status < 400, status, json: async () => body } as Response;
+	return { ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) } as Response;
 }
 
 describe("device center overview and remark management", () => {

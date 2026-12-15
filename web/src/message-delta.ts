@@ -1,14 +1,19 @@
 interface DeltaTextBlock {
 	type: "text";
 	text?: string;
-	_contentIndex?: number;
 }
 interface DeltaThinkingBlock {
 	type: "thinking";
 	thinking?: string;
-	_contentIndex?: number;
 }
-type DeltaContentBlock = DeltaTextBlock | DeltaThinkingBlock | { type: string; _contentIndex?: number };
+type DeltaContentBlock = DeltaTextBlock | DeltaThinkingBlock | { type: string };
+
+/**
+ * 块 → 上游 contentIndex 的映射：`contentIndex` 跳号/乱序到达时靠它把增量归位到正确块。
+ * 用模块级 WeakMap 而不是在块对象上挂 `_contentIndex` 字段——后者会污染对外投影的 UiMessage 内容块
+ * （快照/导出都会带上内部簿记字段），块对象被替换时随旧块一起回收，不会泄漏。
+ */
+const blockContentIndex = new WeakMap<object, number>();
 
 export interface MessageDeltaUiState {
 	streamingMessage?: { id: string; role?: string; content: DeltaContentBlock[] } | null;
@@ -45,10 +50,12 @@ export function applyMessageDelta<S extends MessageDeltaUiState>(ui: S, msg: Mes
 	const buildBlock = (index?: number): DeltaContentBlock => {
 		const block: DeltaTextBlock | DeltaThinkingBlock =
 			blockType === "thinking" ? { type: "thinking", thinking: deltaText } : { type: "text", text: deltaText };
-		return typeof index === "number" ? { ...block, _contentIndex: index } : block;
+		if (typeof index === "number") blockContentIndex.set(block, index);
+		return block;
 	};
 	const appendDelta = (index: number) => {
 		const existing = content[index];
+		const prevIndex = blockContentIndex.get(existing as object);
 		if (blockType === "thinking") {
 			content[index] = {
 				...(existing as DeltaThinkingBlock),
@@ -62,13 +69,14 @@ export function applyMessageDelta<S extends MessageDeltaUiState>(ui: S, msg: Mes
 				text: ((existing as DeltaTextBlock).text ?? "") + deltaText,
 			};
 		}
+		if (prevIndex !== undefined) blockContentIndex.set(content[index] as object, prevIndex);
 	};
 	if (typeof ame.contentIndex === "number") {
 		const idx = ame.contentIndex;
-		let target = content.findIndex((b) => (b as { _contentIndex?: number })._contentIndex === idx);
+		let target = content.findIndex((b) => blockContentIndex.get(b as object) === idx);
 		if (target < 0 && idx >= 0 && idx < content.length) {
-			const legacy = content[idx] as { _contentIndex?: number };
-			if (typeof legacy._contentIndex !== "number") target = idx;
+			// 兼容旧快照里没有索引映射的块：同位置未被别的 contentIndex 占用时才按位置命中
+			if (blockContentIndex.get(content[idx] as object) === undefined) target = idx;
 		}
 		if (target >= 0) {
 			if (content[target].type === blockType) appendDelta(target);

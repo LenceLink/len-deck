@@ -342,7 +342,7 @@ describe("issues/929 · 压缩期间用户自己发的文本改成排队（不�
 		// 状态延到「真正投出去」的提交点：压缩期间不能当成用户已经开过口。
 		expect(parent.autonomousTurnsWithoutUser).toBe(3);
 		expect(parent.wakeReason).toBe("subagent_completion");
-		expect(cs.flushSnapshot).not.toHaveBeenCalled();
+		expect(cs.flushSnapshot).toHaveBeenCalled();
 	});
 
 	it("给客户端一条 prompt_queued 回执（乐观回显据此不再按 TTL 消失）", async () => {

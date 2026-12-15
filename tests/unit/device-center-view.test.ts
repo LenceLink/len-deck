@@ -17,7 +17,7 @@ afterEach(() => {
 	vi.unstubAllGlobals();
 });
 function response(body: unknown, status = 200) {
-	return { ok: status < 400, status, json: async () => body } as Response;
+	return { ok: status < 400, status, json: async () => body, text: async () => JSON.stringify(body) } as Response;
 }
 function mockApi(status: object, handler?: (path: string, init: RequestInit) => Response | undefined) {
 	return vi.fn(async (url: string, init: RequestInit = {}) => {

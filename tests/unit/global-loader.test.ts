@@ -230,6 +230,9 @@ describe("通用全局环境动态解析与穿透加载器（Universal Global Pa
 			try {
 				vi.stubEnv("HOME", home);
 				vi.stubEnv("npm_config_prefix", "");
+				// 隔离外部 npm 注入的 userconfig（否则会先读到宿主 ~/.npmrc 的 prefix）
+				vi.stubEnv("npm_config_userconfig", "");
+				vi.stubEnv("NPM_CONFIG_USERCONFIG", "");
 				if (process.platform !== "win32") vi.stubEnv("NPM_CONFIG_PREFIX", "");
 				getCandidateNodeModulesRoots({ refresh: true });
 				expect(getSystemNpmRootG()).toBe(resolve(target, "lib", "node_modules"));

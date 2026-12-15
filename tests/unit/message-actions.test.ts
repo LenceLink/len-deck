@@ -130,10 +130,19 @@ it("read-only messages keep copy/export and metadata while hiding local conversa
 	expect(edit).not.toHaveBeenCalled();
 	expect(send).not.toHaveBeenCalled();
 });
-it("fork includes the selected message", () => {
-	mount();
-	click('.msg-action[aria-label="fork"]');
-	expect(send).toHaveBeenCalledWith({ type: "fork_session", messageId: "u1", position: "at" });
+it("fork includes the selected message", async () => {
+	// fork 现在先弹应用内确认（无宿主时回退到 window.confirm），测试里直接确认通过
+	const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+	try {
+		mount();
+		await act(async () => {
+			container.querySelector<HTMLElement>('.msg-action[aria-label="fork"]')!.click();
+			await Promise.resolve();
+		});
+		expect(send).toHaveBeenCalledWith({ type: "fork_session", messageId: "u1", position: "at" });
+	} finally {
+		confirmSpy.mockRestore();
+	}
 });
 it("assistant rollback delegates to the list target resolver without workspace rollback", () => {
 	const rollback = vi.fn();

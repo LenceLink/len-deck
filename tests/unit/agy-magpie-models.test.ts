@@ -12,6 +12,7 @@ import {
 	setAgyMagpieGatewayUrl,
 } from "../../server/domains/agy-magpie-route.js";
 import { setEngineKeepCount } from "../../server/domains/engine-idle-timeout.js";
+import { disposeAllIdleDrivers } from "../../server/universal/driver-pool.js";
 import { BaseAgentDriver, type AgentEventSink } from "../../server/universal/driver-base.js";
 import { buildAgyAcpSpawnArgs } from "../../server/universal/drivers/agy-acp.js";
 import { AGY_DEFAULT_MODELS, mergeAgyModels } from "../../server/universal/drivers/agy.js";
@@ -337,6 +338,7 @@ describe("UniversalSession 同标签页多槽常驻 driver 复用", () => {
 		setAgyMagpieDualRoute(false);
 		setAgyMagpieGatewayUrl(DEFAULT_AGY_MAGPIE_GATEWAY_URL);
 		setEngineKeepCount(0);
+		disposeAllIdleDrivers();
 	});
 
 	it("同目录官方 ↔ API 路线切换保留各自活 driver，切回复用并刷新会话缓存", async () => {
@@ -387,6 +389,10 @@ describe("UniversalSession 同标签页多槽常驻 driver 复用", () => {
 			expect(first.invalidatedSids).toContain("shared-sid-1");
 
 			session.dispose();
+			// 标签页销毁时，空闲且存活的 agy-acp driver 会归还全局闲置池，由池统一释放
+			expect(first.disposed).toBe(false);
+			expect(second.disposed).toBe(false);
+			disposeAllIdleDrivers();
 			expect(first.disposed).toBe(true);
 			expect(second.disposed).toBe(true);
 		} finally {

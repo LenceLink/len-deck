@@ -89,11 +89,12 @@ export async function runProcess(opts: RunProcessOptions): Promise<RunProcessRes
 	const maxBytes = Math.max(1024, Number(opts.maxBytes ?? DEFAULT_MAX_BYTES) || DEFAULT_MAX_BYTES);
 	const stopGraceMs = Math.max(0, Number(opts.stopTimeoutMs ?? 0) || 0);
 	const killOnOverflow = opts.overflow === "kill";
-	const env: NodeJS.ProcessEnv = {
-		...(opts.inheritEnv ?? process.env),
-		...(opts.keepColor ? {} : { NO_COLOR: "1" }),
-		...opts.env,
-	};
+	const env: NodeJS.ProcessEnv = { ...(opts.inheritEnv ?? process.env) };
+	// keepColor 要的是「彩色输出」：父进程自带的 NO_COLOR 也必须摘掉，否则继承会把开关抵消；
+	// 显式传进 opts.env 的 NO_COLOR 仍以调用方为准（后面再合并）。
+	if (opts.keepColor) delete env.NO_COLOR;
+	else env.NO_COLOR = "1";
+	Object.assign(env, opts.env);
 
 	return await new Promise<RunProcessResult>((settle) => {
 		let child: ReturnType<typeof spawn>;

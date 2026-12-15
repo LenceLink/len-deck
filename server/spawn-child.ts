@@ -79,11 +79,12 @@ export function spawnChild(options: SpawnChildOptions): SpawnedChild {
 	const viaWindowsShell = options.windowsShell === true && process.platform === "win32";
 	const cmd = viaWindowsShell ? process.env.ComSpec || "cmd.exe" : options.cmd;
 	const args = viaWindowsShell ? ["/d", "/s", "/c", options.cmd, ...(options.args ?? [])] : [...(options.args ?? [])];
-	const env: NodeJS.ProcessEnv = {
-		...(options.inheritEnv ?? process.env),
-		...(options.keepColor ? {} : { NO_COLOR: "1" }),
-		...options.env,
-	};
+	const env: NodeJS.ProcessEnv = { ...(options.inheritEnv ?? process.env) };
+	// keepColor 要的是「彩色输出」：父进程自带的 NO_COLOR 也必须摘掉，否则继承会把开关抵消；
+	// 显式传进 options.env 的 NO_COLOR 仍以调用方为准（后面再合并）。
+	if (options.keepColor) delete env.NO_COLOR;
+	else env.NO_COLOR = "1";
+	Object.assign(env, options.env);
 	const child = spawn(cmd, args, {
 		...(options.cwd ? { cwd: options.cwd } : {}),
 		env,

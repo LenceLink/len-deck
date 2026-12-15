@@ -11,6 +11,7 @@ describe("empty prompt backend guard", () => {
 
 		const cs = {
 			emit: (msg: unknown) => emitted.push(msg),
+			emitPromptRejected: (ClientSession.prototype as any).emitPromptRejected,
 			flushSnapshot,
 			assertSubagentWorktreeAdmission: vi.fn(),
 			// 私聊/设备任务的能力解析：空白 prompt 在解析之前就该返回，取不到能力也无所谓。

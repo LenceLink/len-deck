@@ -39,7 +39,8 @@ const detail = (id = "one") => ({
 	messages: [{ id: "message", text: "Must stay in the main chat" }],
 	tasks: [{ id: "task", text: "Must also stay in the main chat" }],
 });
-const response = (data: unknown, status = 200) => ({ ok: status < 400, status, json: async () => data }) as Response;
+const response = (data: unknown, status = 200) =>
+	({ ok: status < 400, status, json: async () => data, text: async () => JSON.stringify(data) }) as Response;
 let root: Root | undefined;
 let host: HTMLDivElement;
 let fetcher: ReturnType<typeof vi.fn>;

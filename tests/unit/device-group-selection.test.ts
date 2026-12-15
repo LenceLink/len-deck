@@ -12,14 +12,14 @@ afterEach(() => {
 	closeContextMenu();
 });
 it("confirms clearing group messages and refreshes after success", async () => {
-	const fetchMock = vi.fn(async (_url: unknown, _options?: unknown) => ({
-		ok: true,
-		json: async () => ({
+	const fetchMock = vi.fn(async (_url: unknown, _options?: unknown) => {
+		const body = {
 			hubUrl: "https://hub.example.com",
 			deviceId: "local",
 			rooms: [{ id: "one", name: "Team", botIds: [] }],
-		}),
-	}));
+		};
+		return { ok: true, json: async () => body, text: async () => JSON.stringify(body) };
+	});
 	vi.stubGlobal("fetch", fetchMock);
 	const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
 	const changed = vi.fn();
@@ -56,17 +56,17 @@ it("confirms clearing group messages and refreshes after success", async () => {
 it("tracks the selected group from navigation and clears its highlight for ordinary chats", async () => {
 	vi.stubGlobal(
 		"fetch",
-		vi.fn(async () => ({
-			ok: true,
-			json: async () => ({
+		vi.fn(async () => {
+			const body = {
 				hubUrl: "https://hub.example.com",
 				deviceId: "local",
 				rooms: [
 					{ id: "one", name: "家", botIds: [] },
 					{ id: "two", name: "工作", botIds: [] },
 				],
-			}),
-		})),
+			};
+			return { ok: true, json: async () => body, text: async () => JSON.stringify(body) };
+		}),
 	);
 	const host = document.createElement("div");
 	document.body.append(host);

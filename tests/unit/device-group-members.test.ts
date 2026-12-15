@@ -9,15 +9,14 @@ import { LanguageProvider } from "../../web/src/i18n";
 it("expands members independently from opening the group chat", async () => {
 	vi.stubGlobal(
 		"fetch",
-		vi.fn(async (raw: unknown) => ({
-			ok: true,
-			json: async () =>
-				String(raw).endsWith("status")
-					? { hubUrl: "https://hub.example.com", deviceId: "win" }
-					: String(raw).endsWith("rooms")
-						? { rooms: [{ id: "room", name: "Team", botIds: ["bot"] }] }
-						: { bots: [{ id: "bot", deviceId: "mac", name: "Mac Bot" }] },
-		})),
+		vi.fn(async (raw: unknown) => {
+			const body = String(raw).endsWith("status")
+				? { hubUrl: "https://hub.example.com", deviceId: "win" }
+				: String(raw).endsWith("rooms")
+					? { rooms: [{ id: "room", name: "Team", botIds: ["bot"] }] }
+					: { bots: [{ id: "bot", deviceId: "mac", name: "Mac Bot" }] };
+			return { ok: true, json: async () => body, text: async () => JSON.stringify(body) };
+		}),
 	);
 	const navigate = vi.fn();
 	window.addEventListener("pi-web-ui:device-group-open", navigate);
@@ -50,9 +49,8 @@ it("expands members independently from opening the group chat", async () => {
 it("opens member devices by hosting device ID and selects the requested view", async () => {
 	const openHub = vi.fn(async (_url: string) => true);
 	vi.stubGlobal("piDesktop", { openHub });
-	const fetchMock = vi.fn(async (raw: unknown, options?: RequestInit) => ({
-		ok: true,
-		json: async () =>
+	const fetchMock = vi.fn(async (raw: unknown, options?: RequestInit) => {
+		const body =
 			options?.method === "POST"
 				? { url: "https://hub.example.com/device/mac/__open?ticket=one" }
 				: String(raw).endsWith("status")
@@ -62,8 +60,9 @@ it("opens member devices by hosting device ID and selects the requested view", a
 								{ id: "bot-a", deviceId: "mac", name: "Mac Bot", online: true },
 								{ id: "unrelated", deviceId: "win", name: "Other" },
 							],
-						},
-	}));
+						};
+		return { ok: true, json: async () => body, text: async () => JSON.stringify(body) };
+	});
 	vi.stubGlobal("fetch", fetchMock);
 	const host = document.createElement("div");
 	document.body.append(host);

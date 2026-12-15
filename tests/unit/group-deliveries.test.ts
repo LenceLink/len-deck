@@ -55,7 +55,8 @@ const conversation: GroupBotConversation = {
 	deliveryCount: 1,
 	reviewCount: 1,
 };
-const response = (data: unknown, status = 200) => ({ ok: status < 400, status, json: async () => data }) as Response;
+const response = (data: unknown, status = 200) =>
+	({ ok: status < 400, status, json: async () => data, text: async () => JSON.stringify(data) }) as Response;
 let host: HTMLDivElement;
 let root: Root;
 async function render(conversations = [conversation], roomId = "room", disabled = false) {

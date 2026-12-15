@@ -39,9 +39,9 @@ function stubZhStorage() {
 	});
 	localStorage.setItem("pi-web-ui:lang", "zh");
 	localStorage.setItem("pi-web-ui:lp-expanded-projects", JSON.stringify([CWD]));
-	// 子代理行默认不占行（左栏「显示子代理」开关按项目持久化，键见 left-panel-utils 的 LS_SHOW_SUBAGENTS），
+	// 子代理行默认不占行（现为设置页统一全局开关，键见 subagent-visibility.ts 的 SHOW_SUBAGENTS_KEY），
 	// 不打开开关就根本不会渲染这些行，角标断言会空转。
-	localStorage.setItem("pi-web-ui:lp-show-subagents", JSON.stringify([CWD]));
+	localStorage.setItem("pi-web-ui:show-subagents", "true");
 }
 
 function mount(conversation: Record<string, unknown>) {
@@ -59,7 +59,8 @@ function mount(conversation: Record<string, unknown>) {
 				createElement(LeftPanel as any, {
 					active: true,
 					sessionFile: null,
-					conversations: [conversation],
+					// 子代理行必须挂在同批出行的父会话下（孤儿行会被 selectRowConvs 裁掉）
+					conversations: [parentConv, conversation],
 					elsewhere: [],
 					sessions: [],
 					projects: [{ path: CWD, lastUsed: Date.now() }],
@@ -81,6 +82,15 @@ const subagentConv = {
 	isSubagent: true,
 	rowKind: "open",
 	parentId: "c1",
+};
+
+const parentConv = {
+	id: "c1",
+	title: "父会话",
+	cwd: CWD,
+	messageCount: 2,
+	isStreaming: false,
+	rowKind: "open",
 };
 
 const verdictBadges = (container: HTMLElement) =>

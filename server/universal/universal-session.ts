@@ -6,7 +6,8 @@ import { getQuickAskAcpDriver } from "./drivers/agy-acp.js";
 import { buildIdleDriverPoolKey, checkoutIdleDriver, parkIdleDriver } from "./driver-pool.js";
 import { getEngineKeepCount } from "../domains/engine-idle-timeout.js";
 import { resolveAgyGeminiRoute } from "../domains/agy-magpie-route.js";
-import { stripAgyEnginePrefix } from "./index.js";
+// 直接从实现模块导入，避免经 barrel 反向回流形成 universal 运行时循环依赖。
+import { stripAgyEnginePrefix } from "./drivers/agy.js";
 import { normalizeAgySteerDelaySec } from "../client-state.js";
 import {
 	startTurnDiffCapture,
@@ -4356,7 +4357,24 @@ export class UniversalSession implements DispatchSession {
 	/** 接收协同查看端对正在运行的 convId 发起的停止请求，由本宿主唯一执行 finalizeTurn 与落盘 */
 	public async abortConversationFromPeer(convId: string): Promise<void> {
 		if (this.isStreaming && this.turn && this.turnConvId === convId) {
-			await this.abort();
+			if (this.turnConvId === this.activeConvId) {
+				await this.abort();
+				return;
+			}
+			// 当进行中的 turn 归属非当前前台会话时，不能复用只认 activeConvId 的 abort()，需直接中止该 turn 并落盘
+			this.denyPendingApprovals("aborted", convId);
+			this.cancelPendingQuestions("aborted", convId);
+			if (this.abortPromise) return this.abortPromise;
+			this.abortPromise = Promise.resolve().then(async () => {
+				this.finalizeTurn(undefined, undefined, { aborted: true, stopReason: "aborted" });
+				await this.driver.abort();
+				await this.store.flush();
+			});
+			try {
+				await this.abortPromise;
+			} finally {
+				this.abortPromise = null;
+			}
 			return;
 		}
 		const bgTurn = this.bgTurns.get(convId);
@@ -6806,15 +6824,19 @@ export class UniversalSession implements DispatchSession {
 			this.driver.setThinkingLevel(next);
 		}
 		if (this.currentModel) {
-			try {
-				saveModelThinkingLevelToSettings(this.currentModel, next, this.agentDir);
-			} catch (err) {
+			const warnSaveFailed = (err: unknown) => {
 				const msg = err instanceof Error ? err.message : String(err);
 				this.emitNotice(
 					"warning",
 					`思考档位已生效，但写入 settings.json 失败：${msg}`,
 					`Thinking level applied, but saving settings.json failed: ${msg}`,
 				);
+			};
+			try {
+				void saveModelThinkingLevelToSettings(this.currentModel, next, this.agentDir).catch(warnSaveFailed);
+			} catch (err) {
+				// 同步校验失败（settings.json 损坏）：仍按旧行为只告警，不影响已生效的档位
+				warnSaveFailed(err);
 			}
 		}
 		// 手动改档位就是这条会话的新基线：不写回去的话，切走再切回会被旧的 lastThinking 盖掉

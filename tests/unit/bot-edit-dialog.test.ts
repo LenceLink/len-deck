@@ -42,7 +42,7 @@ const options = {
 	defaultTools: [],
 };
 const response = (data: unknown, ok = true, status = 200) =>
-	({ ok, status, json: async () => data }) as unknown as Response;
+	({ ok, status, json: async () => data, text: async () => JSON.stringify(data) }) as unknown as Response;
 
 let root: Root | undefined;
 let host: HTMLDivElement | undefined;

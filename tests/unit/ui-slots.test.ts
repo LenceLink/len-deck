@@ -153,6 +153,7 @@ describe("buildUiSlots / 第 1 层：宿主默认", () => {
 			"host:new-chat",
 			"host:new-ephemeral-chat",
 			"host:new-sandbox",
+			"host:new-cli-chat",
 			"host:brand",
 			"host:open-project",
 			"host:worktrees",
@@ -208,7 +209,7 @@ describe("buildUiSlots / 第 1 层：宿主默认", () => {
 		expect(slots["modal.dialog"]).toEqual([]);
 	});
 
-	it("缺省收进「⋯」的 5 条 + 常驻的 19 条", () => {
+	it("缺省收进「⋯」的 5 条 + 常驻的 20 条", () => {
 		const slots = build([]);
 		const top = slots["topbar.primary"];
 		expect(top.filter((e) => e.hidden).map((e) => e.id)).toEqual([
@@ -234,6 +235,7 @@ describe("buildUiSlots / 第 1 层：宿主默认", () => {
 			"host:new-chat",
 			"host:new-ephemeral-chat",
 			"host:new-sandbox",
+			"host:new-cli-chat",
 			"host:brand",
 			"host:open-project",
 			"host:worktrees",
@@ -990,6 +992,7 @@ describe("面板 chrome 宿主条目（file.preview / goalbar / scm / terminal /
 			"host:fp-wrap",
 			"host:fp-zoom",
 			"host:fp-download",
+			"host:fp-reveal",
 			"host:fp-ref",
 			"host:fp-full",
 			"host:fp-close",

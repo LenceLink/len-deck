@@ -21,14 +21,19 @@ interface ApprovalSink {
 	onApprovalRequest: (requestId: string, toolName: string, params: Record<string, unknown>) => void;
 }
 
-function makeDriver() {
+function makeDriver(initialCwd: string) {
 	let captured: ApprovalSink | null = null;
+	let driverCwd = initialCwd;
 	const driver = {
 		id: "mock-claude",
 		name: "Mock Claude",
 		createSession: async () => "sess-1",
 		resumeSession: async () => {},
 		getActiveSessionId: () => "sess-1",
+		setCwd: (next: string) => {
+			driverCwd = next;
+		},
+		getCwd: () => driverCwd,
 		sendPrompt: async (_prompt: string, _attachments: unknown, sink: ApprovalSink) => {
 			captured = sink;
 		},
@@ -66,7 +71,7 @@ describe("Claude 权限桥：宿主侧审批", () => {
 	});
 
 	function build(clientId: string) {
-		const { driver, sink } = makeDriver();
+		const { driver, sink } = makeDriver(cwd);
 		const sent: ServerMessage[] = [];
 		const send = (msg: ServerMessage) => sent.push(msg);
 		const store = new UniversalSessionStore(dataDir);

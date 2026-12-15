@@ -117,11 +117,15 @@ export function stepEngineModelNotice(
 	return null;
 }
 
+/** 文案 key 用字面量常量列出：i18n 死 key 守卫按「裸 key 词」统计引用，点号属性访问会被漏计。 */
+const ENGINE_MODEL_CHANGED_KEY = "engineModelChangedNotice";
+const ENGINE_MODEL_CURRENT_KEY = "engineModelCurrentNotice";
+
 /** 格式化顶部轻提示文案（从 i18n catalog 读取中英文模板）。 */
 export function formatEngineModelChangeNotice(change: EngineModelChangeNotice, isEnglish: boolean): string {
 	const eng = change.engine.toUpperCase();
 	const dict = isEnglish ? en : zh;
-	const template = change.prevModelLabel ? dict.engineModelChangedNotice : dict.engineModelCurrentNotice;
+	const template = change.prevModelLabel ? dict[ENGINE_MODEL_CHANGED_KEY] : dict[ENGINE_MODEL_CURRENT_KEY];
 	return template
 		.replace("${engine}", eng)
 		.replace("${next}", change.nextModelLabel)

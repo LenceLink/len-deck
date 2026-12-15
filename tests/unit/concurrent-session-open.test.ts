@@ -33,6 +33,7 @@ function setup() {
 	cs.openingSessions = new Map();
 	cs.emit = vi.fn();
 	cs.flushSnapshot = vi.fn();
+	cs.applyToolGating = vi.fn();
 	cs.switchConversation = vi.fn(async (id: string) => {
 		cs.activeId = id;
 	});

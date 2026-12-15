@@ -194,6 +194,7 @@ describe("Claude 引擎模型切换与状态联动", () => {
 				],
 				setModel: async (_m: string) => {},
 				setCwd: () => {},
+				getCwd: () => process.cwd(),
 				dispose: () => {},
 			} as any;
 
@@ -283,6 +284,7 @@ describe("Claude 引擎模型切换与状态联动", () => {
 					currentModelInDriver = _m;
 				},
 				setCwd: () => {},
+				getCwd: () => process.cwd(),
 				dispose: () => {},
 			} as any;
 

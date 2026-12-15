@@ -294,6 +294,14 @@ const WHITE = {
 	"--term-bright-magenta": "#9333ea",
 	"--term-bright-cyan": "#0e7490",
 	"--term-bright-white": "#000000",
+	"--wallpaper-panel-alpha": "100%",
+	"--topbar-bg": "#ffffff",
+	"--statusbar-bg": "#ffffff",
+	"--panel-bg": "#ffffff",
+	"--card-bg": "#ffffff",
+	"--chip-bg": "#f6f8fa",
+	"--msgs-bg": "#ffffff",
+	"--inputbox-bg": "#f6f8fa",
 	...LIGHT_DERIVED,
 };
 
@@ -534,6 +542,14 @@ const MIST = {
 	"--control-fg": "#475569",
 	"--control-bg": "#dde5ec",
 	"--control-border": "#cbd5e1",
+	"--wallpaper-panel-alpha": "100%",
+	"--topbar-bg": "#f8fafc",
+	"--statusbar-bg": "#f8fafc",
+	"--panel-bg": "#f8fafc",
+	"--card-bg": "#f8fafc",
+	"--chip-bg": "#dde5ec",
+	"--msgs-bg": "#e9eef4",
+	"--inputbox-bg": "#dde5ec",
 	"--bg-image": "none",
 	"--bg-image-dim": "0.78",
 	"--bg-image-blur": "0px",
@@ -697,6 +713,14 @@ const SAKURA = {
 	"--control-fg": "#7d5561",
 	"--control-bg": "#f8e2e8",
 	"--control-border": "#eccdd6",
+	"--wallpaper-panel-alpha": "100%",
+	"--topbar-bg": "#fffbfc",
+	"--statusbar-bg": "#fffbfc",
+	"--panel-bg": "#fffbfc",
+	"--card-bg": "#fffbfc",
+	"--chip-bg": "#f8e2e8",
+	"--msgs-bg": "#fdf2f5",
+	"--inputbox-bg": "#f8e2e8",
 	"--bg-image": "none",
 	"--bg-image-dim": "0.78",
 	"--bg-image-blur": "0px",
@@ -939,6 +963,14 @@ const CYBERPUNK = {
 	"--send-blue-hover": "#00b8d4",
 	"--plugin-purple": "#ff00ff",
 	"--info-blue": "#00d4ff",
+	"--wallpaper-panel-alpha": "100%",
+	"--topbar-bg": "#12121e",
+	"--statusbar-bg": "#0a0a0f",
+	"--panel-bg": "#12121e",
+	"--card-bg": "#12121e",
+	"--chip-bg": "#1a1a2e",
+	"--msgs-bg": "#0a0a0f",
+	"--inputbox-bg": "#1a1a2e",
 };
 
 const DAZZLE = {
@@ -984,6 +1016,14 @@ const DAZZLE = {
 	"--brand-grad-b": "#c084fc",
 	"--send-blue": "#818cf8",
 	"--send-blue-hover": "#6366f1",
+	"--wallpaper-panel-alpha": "100%",
+	"--topbar-bg": "#13131e",
+	"--statusbar-bg": "#0b0b14",
+	"--panel-bg": "#13131e",
+	"--card-bg": "#13131e",
+	"--chip-bg": "#1b1b2e",
+	"--msgs-bg": "#0b0b14",
+	"--inputbox-bg": "#1b1b2e",
 };
 
 const CATPPUCCIN = {
@@ -2340,7 +2380,14 @@ writeTheme("樱粉", "sakura.css", emitTheme("樱粉", SAKURA, hljsSakura, "Saku
 writeTheme(
 	"紫晕",
 	"md-preview.css",
-	emitTheme("紫晕", { "color-scheme": "dark" }, MD_PREVIEW_TAIL, "Purple Haze", "", "statusbar-flat-base"),
+	emitTheme(
+		"紫晕",
+		{ "color-scheme": "dark", "--inputbox-bg": "var(--bg-elev2)" },
+		MD_PREVIEW_TAIL,
+		"Purple Haze",
+		"",
+		"statusbar-flat-base",
+	),
 );
 writeTheme("赛博朋克", "cyberpunk.css", emitTheme("赛博朋克", CYBERPUNK, "", "Cyberpunk"));
 writeTheme("炫彩", "dazzle.css", emitTheme("炫彩", DAZZLE, "", "Dazzle"));

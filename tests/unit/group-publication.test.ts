@@ -32,7 +32,8 @@ const delivery: DeviceDelivery = {
 	limitations: [],
 	createdAt: 1,
 };
-const response = (value: unknown, status = 200) => ({ ok: status < 400, status, json: async () => value }) as Response;
+const response = (value: unknown, status = 200) =>
+	({ ok: status < 400, status, json: async () => value, text: async () => JSON.stringify(value) }) as Response;
 function pending(observation: Partial<DevicePublishObservation> = {}): DeviceIntegration {
 	return {
 		...verified,

@@ -31,7 +31,8 @@ const detail = {
 	messages: [{ id: "m", text: "old message", createdAt: 1, sender: { name: "Human" } }],
 	tasks: [],
 };
-const response = (data: unknown, status = 200) => ({ ok: status < 400, status, json: async () => data }) as Response;
+const response = (data: unknown, status = 200) =>
+	({ ok: status < 400, status, json: async () => data, text: async () => JSON.stringify(data) }) as Response;
 function mockApi(handler: (url: string, init: RequestInit) => Response | Promise<Response>) {
 	return vi.fn(async (url: string, init: RequestInit = {}) => {
 		const path = new URL(url, window.location.href).pathname;

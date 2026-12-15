@@ -9,10 +9,14 @@ import type { AgentEventSink, BaseAgentDriver } from "../../server/universal/dri
 import type { ServerMessage } from "../../server/protocol.js";
 
 function createScriptedDriver(sendImpl: (prompt: string, sink: AgentEventSink) => Promise<void>): BaseAgentDriver {
+	let driverCwd = process.cwd();
 	return {
 		id: "agy-acp",
 		name: "Antigravity ACP",
-		setCwd: () => {},
+		setCwd: (next: string) => {
+			driverCwd = next;
+		},
+		getCwd: () => driverCwd,
 		setModel: async () => {},
 		listModels: async () => [],
 		createSession: async () => "sess-1",

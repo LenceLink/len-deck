@@ -33,6 +33,8 @@ describe("通用 Agent 底座会话统计与底栏指标适配", () => {
 			createSession: async () => "sess-1",
 			resumeSession: async () => {},
 			getActiveSessionId: () => "sess-1",
+			setCwd: () => {},
+			getCwd: () => process.cwd(),
 			sendPrompt: async () => {},
 			abort: async () => {},
 			dispose: () => {},
@@ -79,6 +81,8 @@ describe("通用 Agent 底座会话统计与底栏指标适配", () => {
 			createSession: async () => "sess-1",
 			resumeSession: async () => {},
 			getActiveSessionId: () => "sess-1",
+			setCwd: () => {},
+			getCwd: () => process.cwd(),
 			sendPrompt: async (_prompt: string, _attach: any, sink: any) => {
 				capturedSink = sink;
 				sink.onTextDelta("回答");
@@ -219,6 +223,8 @@ describe("通用 Agent 底座会话统计与底栏指标适配", () => {
 			createSession: async () => `sess-${Date.now()}`,
 			resumeSession: async () => {},
 			getActiveSessionId: () => "sess-1",
+			setCwd: () => {},
+			getCwd: () => process.cwd(),
 			sendPrompt: async (_prompt: string, _attach: any, sink: any) => {
 				capturedSink = sink;
 			},

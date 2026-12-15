@@ -219,6 +219,10 @@ describe("McpClient.onData 缓冲上限（item 9）", () => {
 	function rawClient(name: string): { c: McpClient; onData: OnData; request: RequestFn; logs: string[] } {
 		const logs: string[] = [];
 		const c = new McpClient(name, { command: "node" }, (...a: unknown[]) => logs.push(a.map(String).join(" ")));
+		// request() 现在在 stdio 不可写时会立即失败；挂一根可写假 stdin，让请求留在 pending 等 onData 回包
+		(c as unknown as { child: unknown }).child = {
+			stdin: { destroyed: false, writable: true, write: () => true },
+		};
 		return {
 			c,
 			onData: (c as unknown as { onData: OnData }).onData.bind(c),

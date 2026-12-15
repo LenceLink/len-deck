@@ -221,6 +221,14 @@ function buildFake(proto: object, defaults: Record<string, unknown>, overrides: 
 		if (isPrototypeAccessor(proto, key)) continue;
 		defineOwn(target, key, value);
 	}
+	// 只覆写 `conv` 的假体：把同一会话挂到 `convs`/`activeId`，让只读的 `peekActive()` 也能看到它
+	// （生产代码按 C-01 用 peekActive 读当前会话，不会再走会改 activeId 的 `conv` getter）。
+	if ("conv" in overrides && overrides.conv && !("convs" in overrides) && !("activeId" in overrides)) {
+		const conv = overrides.conv as { id?: unknown };
+		const id = typeof conv.id === "string" && conv.id ? conv.id : "conv-active";
+		defineOwn(target, "convs", new Map([[id, conv]]));
+		defineOwn(target, "activeId", id);
+	}
 	for (const [key, value] of Object.entries(overrides)) defineOwn(target, key, value);
 	return target;
 }

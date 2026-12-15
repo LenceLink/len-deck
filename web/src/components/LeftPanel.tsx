@@ -2140,7 +2140,20 @@ export const LeftPanel = memo(function LeftPanel({
 																		}
 																	}}
 																>
-																	<span>{loadingMore.has(pNorm) ? t("loadingSessions") : t("lpShowMore")}</span>
+																	<span>
+																		{loadingMore.has(pNorm)
+																			? t("loadingSessions")
+																			: t("lpShowMore", {
+																					n:
+																						typeof totalHistory === "number"
+																							? totalHistory > maxVisible
+																								? `${totalHistory - maxVisible}${serverHasMore ? "+" : ""}`
+																								: "…"
+																							: idleSessions.length > maxVisible
+																								? `${idleSessions.length - maxVisible}${serverHasMore ? "+" : ""}`
+																								: "…",
+																				})}
+																	</span>
 																</button>
 															)}
 															{maxVisible > SESSION_ROWS_DEFAULT && (

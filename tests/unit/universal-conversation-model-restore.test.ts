@@ -21,10 +21,14 @@ function createMockAgyDriver(dynamicModels: { id: string; name: string }[]): {
 	const invalidatedSessionIds: string[] = [];
 	const resumedSessionIds: string[] = [];
 	const thinkingCalls: string[] = [];
+	let driverCwd = process.cwd();
 	const driver = {
 		id: "agy-acp",
 		name: "Antigravity ACP",
-		setCwd: () => {},
+		setCwd: (next: string) => {
+			driverCwd = next;
+		},
+		getCwd: () => driverCwd,
 		setModel: async (modelId: string) => {
 			setModelCalls.push(modelId);
 		},
@@ -522,7 +526,7 @@ describe("UniversalSession 会话模型自动恢复", () => {
 		const cwd = process.cwd();
 		const now = Date.now();
 		// 全局记忆：这个模型上次用过的档位是 low
-		saveModelThinkingLevelToSettings("agy-acp/gemini-4-neon-medium", "low", testAgentDir);
+		await saveModelThinkingLevelToSettings("agy-acp/gemini-4-neon-medium", "low", testAgentDir);
 		// 新建会话的全局模型记忆也指向同一个模型，避免 newChat 退到 driver 默认模型
 		stateStore.saveNewChatModel("agy-acp/gemini-4-neon-medium", "agy-acp");
 		await agyStore.saveConversation(cwd, {
@@ -567,6 +571,8 @@ describe("UniversalSession 会话模型自动恢复", () => {
 		await session.switchConversation("uconv-thinking");
 		session.setThinking("medium");
 		expect((session as any).activeConv.lastThinking).toBe("medium");
+		// setThinking 异步原子落盘 settings.json，等待落盘后再新建会话读取全局记忆
+		await new Promise((r) => setTimeout(r, 30));
 		await session.newChat();
 		expect((session as any).thinkingLevel).toBe("medium");
 
@@ -616,7 +622,7 @@ describe("UniversalSession 会话模型自动恢复", () => {
 		expect((session as any).activeConv.lastModel).toBe("agy-acp/gemini-4-neon-medium");
 
 		// 2) 用户手动切模型（带该模型的全局思考强度记忆）：立即同步更新并持久化 activeConv.lastModel 与 lastThinking
-		saveModelThinkingLevelToSettings("agy-acp/claude-sonnet-5-5-low", "high", testAgentDir);
+		await saveModelThinkingLevelToSettings("agy-acp/claude-sonnet-5-5-low", "high", testAgentDir);
 		await session.setModel("agy-acp/claude-sonnet-5-5-low");
 		await agyStore.flush();
 		const reloaded = await agyStore.loadConversation(cwd, "uconv-persisted");
@@ -668,6 +674,7 @@ describe("UniversalSession 会话模型自动恢复", () => {
 				id: "agy-acp",
 				name: "Antigravity ACP",
 				setCwd: () => {},
+				getCwd: () => process.cwd(),
 				setModel: async (modelId: string) => {
 					setModelSink.push(modelId);
 				},

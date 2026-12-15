@@ -174,7 +174,8 @@ const published: DeviceIntegration = {
 		retryable: false,
 	},
 };
-const response = (data: unknown, status = 200) => ({ ok: status < 400, status, json: async () => data }) as Response;
+const response = (data: unknown, status = 200) =>
+	({ ok: status < 400, status, json: async () => data, text: async () => JSON.stringify(data) }) as Response;
 let host: HTMLDivElement;
 let root: Root;
 async function press(text: string) {

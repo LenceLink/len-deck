@@ -4,7 +4,6 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { normalizePathKey } from "./client-state.js";
 import { piSessionsRoot, readCwdFromSessionHeader } from "./session-search.js";
-import { UniversalSessionStore } from "./universal/session-store.js";
 import type { EngineId, SessionSummary } from "./protocol.js";
 import type { UnifiedSessionIndex } from "./unified-sessions.js";
 
@@ -28,6 +27,39 @@ function buildCwdHashLookup(projectPaths?: string[]): Map<string, string> {
 	return map;
 }
 
+/** 启动预导入只需要会话文件的摘要字段：直接读盘，不反向依赖 universal 引擎实现。 */
+interface UniversalScanSummary {
+	dirName: string;
+	conv: {
+		id: string;
+		cwd?: string;
+		engine?: string;
+		title?: string;
+		messageCount?: number;
+		firstUserText?: string;
+		isEphemeral?: boolean;
+		pinned?: boolean;
+		updatedAt?: number;
+		createdAt?: number;
+	};
+}
+
+/** 取首条用户消息里的第一段文本（与 universal 摘要口径一致）。 */
+function firstUserTextOf(messages: unknown[]): string | undefined {
+	for (const m of messages) {
+		if (!m || typeof m !== "object") continue;
+		const msg = m as { role?: string; content?: unknown };
+		if (msg.role !== "user" || !Array.isArray(msg.content)) continue;
+		for (const block of msg.content) {
+			if (!block || typeof block !== "object") continue;
+			const b = block as { type?: string; text?: unknown };
+			if (b.type !== "text" || typeof b.text !== "string" || !b.text.trim()) continue;
+			return b.text.trim();
+		}
+	}
+	return undefined;
+}
+
 async function scanUniversalDir(
 	index: UnifiedSessionIndex,
 	dataDir: string,
@@ -35,10 +67,79 @@ async function scanUniversalDir(
 	hashToCwd: Map<string, string>,
 ): Promise<void> {
 	const base = join(dataDir, "universal-sessions", engine);
-	// 目录不存在时直接跳过，避免构造 UniversalSessionStore 为未启用引擎创建空目录
 	if (!existsSync(base)) return;
-	const store = new UniversalSessionStore(dataDir, engine);
-	const summaries = await store.scanAllSummariesForBootstrap();
+	let projectDirs: import("node:fs").Dirent[];
+	try {
+		projectDirs = await readdir(base, { withFileTypes: true });
+	} catch {
+		return;
+	}
+	const summaries: UniversalScanSummary[] = [];
+	// 复用 universal-sessions/<engine>/.summary-index.json 衍生缓存，命中 (mtimeMs, size) 时零解析
+	let cachedIndex: Record<string, { mtimeMs?: number; size?: number; conv?: UniversalScanSummary["conv"] }> | null =
+		null;
+	try {
+		const rawIdx = JSON.parse(await readFile(join(base, ".summary-index.json"), "utf-8")) as {
+			format?: string;
+			entries?: Record<string, { mtimeMs?: number; size?: number; conv?: UniversalScanSummary["conv"] }>;
+		};
+		if (rawIdx && rawIdx.format === "pi-universal-summary-v1" && rawIdx.entries && typeof rawIdx.entries === "object") {
+			cachedIndex = rawIdx.entries;
+		}
+	} catch {
+		// 索引不存在或损坏时忽略，按文件回退全量解析
+	}
+	for (const projectDir of projectDirs) {
+		if (!projectDir.isDirectory()) continue;
+		const dirPath = join(base, projectDir.name);
+		let files: string[];
+		try {
+			files = await readdir(dirPath);
+		} catch {
+			continue;
+		}
+		for (const file of files) {
+			if (!file.endsWith(".json") || file.startsWith(".")) continue;
+			const fullPath = join(dirPath, file);
+			const cached = cachedIndex?.[`${projectDir.name}/${file}`];
+			if (
+				cached &&
+				typeof cached.mtimeMs === "number" &&
+				typeof cached.size === "number" &&
+				cached.conv &&
+				typeof cached.conv.id === "string"
+			) {
+				try {
+					const st = await stat(fullPath);
+					if (st.mtimeMs === cached.mtimeMs && st.size === cached.size) {
+						summaries.push({ dirName: projectDir.name, conv: cached.conv });
+						continue;
+					}
+				} catch {
+					// stat 失败走下方兜底读取
+				}
+			}
+			try {
+				const data = JSON.parse(await readFile(fullPath, "utf-8")) as UniversalScanSummary["conv"] & {
+					messages?: unknown[];
+				};
+				if (!data || typeof data.id !== "string" || !Array.isArray(data.messages)) continue;
+				const hasMessages = data.messages.length > 0;
+				const messageCount = hasMessages
+					? data.messages.length
+					: typeof data.messageCount === "number"
+						? data.messageCount
+						: 0;
+				const firstUserText = hasMessages ? (firstUserTextOf(data.messages) ?? data.firstUserText) : data.firstUserText;
+				summaries.push({
+					dirName: projectDir.name,
+					conv: { ...data, messageCount, ...(firstUserText !== undefined ? { firstUserText } : {}) },
+				});
+			} catch {
+				// 损坏文件跳过，不阻塞启动预导入
+			}
+		}
+	}
 	const byCwd = new Map<string, SessionSummary[]>();
 	for (const { dirName, conv } of summaries) {
 		const fallbackCwd = hashToCwd.get(dirName);
@@ -49,7 +150,7 @@ async function scanUniversalDir(
 			continue;
 		}
 		if (conv.isEphemeral) continue;
-		const msgCount = typeof conv.messageCount === "number" ? conv.messageCount : conv.messages.length;
+		const msgCount = typeof conv.messageCount === "number" ? conv.messageCount : 0;
 		if (msgCount === 0 && !conv.pinned) continue;
 		const firstMsg = conv.firstUserText ?? conv.title ?? "";
 		const list = byCwd.get(convCwd) ?? [];

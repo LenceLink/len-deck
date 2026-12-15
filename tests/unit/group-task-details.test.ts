@@ -73,10 +73,10 @@ afterEach(() => {
 async function render(data = details) {
 	vi.stubGlobal(
 		"fetch",
-		vi.fn(async (url: string) => ({
-			ok: true,
-			json: async () => (url.includes("/journal?") ? { items: [], hasMore: false } : data),
-		})),
+		vi.fn(async (url: string) => {
+			const body = url.includes("/journal?") ? { items: [], hasMore: false } : data;
+			return { ok: true, json: async () => body, text: async () => JSON.stringify(body) };
+		}),
 	);
 	await act(async () =>
 		root.render(createElement(GroupTaskDetails, { roomId: "room", taskId: "source-task", onClose: vi.fn() })),
