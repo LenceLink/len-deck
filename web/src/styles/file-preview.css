@@ -1,4 +1,14 @@
 /* 文件预览编辑态：透明 textarea 叠加高亮渲染层，字体/行高/换行/内边距必须与编辑区严格一致 */
+.fp-edit-wrap,
+.fp-edit-gutter,
+.fp-edit-measure,
+.fp-edit-highlight,
+.fp-edit-highlight-inner,
+.fp-edit-wrap .fp-editor {
+	-webkit-text-size-adjust: 100%;
+	text-size-adjust: 100%;
+}
+
 .fp-edit-area {
 	position: relative;
 	display: flex;
@@ -11,12 +21,20 @@
 }
 
 .fp-edit-wrap .fp-editor,
-.fp-edit-highlight-inner {
+.fp-edit-highlight-inner,
+.fp-edit-measure {
+	box-sizing: border-box;
 	padding: 12px 14px;
 	font-family: var(--mono);
 	font-size: calc(12px * var(--fp-zoom, 1));
+	font-weight: 400;
+	font-style: normal;
+	font-variant-ligatures: none;
+	letter-spacing: 0;
 	line-height: 1.6;
+	tab-size: 4;
 	white-space: pre-wrap;
+	word-break: normal;
 	overflow-wrap: anywhere;
 }
 
@@ -26,16 +44,20 @@
 	color: transparent;
 	-webkit-text-fill-color: transparent;
 	caret-color: var(--text);
+	user-select: text;
+	-webkit-user-select: text;
+	touch-action: pan-x pan-y;
 }
 
 .fp-edit-wrap .fp-editor::selection {
-	background: color-mix(in srgb, var(--accent) 35%, transparent);
+	background: color-mix(in srgb, var(--accent) 32%, transparent);
 	color: transparent;
 	-webkit-text-fill-color: transparent;
 }
 
 .fp-edit-wrap .fp-editor.no-wrap,
-.fp-edit-highlight.no-wrap .fp-edit-highlight-inner {
+.fp-edit-highlight.no-wrap .fp-edit-highlight-inner,
+.fp-edit-measure.no-wrap {
 	white-space: pre;
 	overflow-wrap: normal;
 }
@@ -55,4 +77,10 @@
 
 .fp-edit-highlight-inner {
 	width: 100%;
+}
+
+/* 锁定高亮 token 字重与字形，避免粗体/斜体改变字符宽度导致与 textarea 折行错位 */
+.fp-edit-highlight-inner * {
+	font-weight: inherit !important;
+	font-style: inherit !important;
 }

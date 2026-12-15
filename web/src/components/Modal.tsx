@@ -10,6 +10,7 @@ import {
 import { createPortal } from "react-dom";
 import { FiMaximize, FiMinimize } from "react-icons/fi";
 import { useEscapeKey } from "../shortcut-stack";
+import { useOverlayZIndex } from "../overlay-stack";
 import { useT } from "../i18n";
 import { useModalGeometry, type ResizeDirection } from "../use-modal-geometry";
 
@@ -76,6 +77,7 @@ export function Modal({
 	lockScroll = true,
 }: ModalProps) {
 	const t = useT();
+	const overlayZIndex = useOverlayZIndex(open);
 	const onCloseRef = useRef(onClose);
 	useLayoutEffect(() => {
 		onCloseRef.current = onClose;
@@ -138,7 +140,12 @@ export function Modal({
 	const resizeDirs: ResizeDirection[] = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
 
 	return createPortal(
-		<div className={backdropClasses} onClick={handleBackdropClick} role="presentation">
+		<div
+			className={backdropClasses}
+			style={{ zIndex: overlayZIndex }}
+			onClick={handleBackdropClick}
+			role="presentation"
+		>
 			<div
 				ref={modalRef}
 				className={modalClasses}
