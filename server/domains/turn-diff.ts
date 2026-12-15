@@ -61,6 +61,8 @@ export interface TurnDiffCaptureState {
 	pendingIgnoreChecks?: Promise<void>[];
 	/** 本轮已派发过 .gitignore 检查的归一化路径，避免重复检查 */
 	checkedGitPaths?: Set<string>;
+	/** 在 preTreeHash 就绪前已被 recordToolPreEdit 同步捕获精确改前基线的路径 */
+	earlyCapturedPaths?: Set<string>;
 	readyPromise?: Promise<void>;
 	/** 运行中实时刷新并发控制（仅内存态） */
 	liveInFlight?: boolean;
@@ -69,7 +71,7 @@ export interface TurnDiffCaptureState {
 }
 
 async function gitExec(cwd: string, args: string[], envExtra?: Record<string, string>): Promise<string> {
-	const { stdout } = await execFileAsync("git", ["-C", cwd, ...args], {
+	const { stdout } = await execFileAsync("git", ["-c", "core.quotepath=false", "-C", cwd, ...args], {
 		timeout: GIT_TIMEOUT_MS,
 		maxBuffer: GIT_MAX_BUFFER,
 		env: envExtra ? { ...process.env, ...envExtra } : process.env,
@@ -346,6 +348,11 @@ export function recordToolPreEdit(
 	const snapshot = capturePreEditSnapshot(state, normName, absPath, args);
 	if (snapshot) {
 		commitExternalBackup(state, key, absPath, snapshot);
+		// 若此时 preTreeHash 尚未就绪且捕获到了精确改前基线，标记为早拍路径，
+		// 避免后续 preTreeHash 拍到已改文件后覆盖掉真正的轮前基线
+		if (!state.preTreeHash && !snapshot.lateCaptured && !snapshot.binary) {
+			(state.earlyCapturedPaths ?? (state.earlyCapturedPaths = new Set())).add(key);
+		}
 	}
 }
 
@@ -394,6 +401,8 @@ async function computeTurnDiff(
 					if (!relPath) continue;
 					const absPath = resolve(state.gitRoot, relPath);
 					const cmp = normalizeCmpPath(absPath);
+					// 若该文件在 preTreeHash 就绪前已被同步捕获了完整轮前基线，交由 externalFiles 精确计算，避免丢掉首次编辑
+					if (state.earlyCapturedPaths?.has(cmp) && state.externalFiles.has(cmp)) continue;
 					if (seen.has(cmp)) continue;
 					seen.add(cmp);
 
