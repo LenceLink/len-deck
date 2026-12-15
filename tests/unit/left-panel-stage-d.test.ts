@@ -356,12 +356,12 @@ describe("B5：显示更多向服务端翻页", () => {
 		expect(more()).not.toBeNull();
 		sent.length = 0;
 		act(() => more()!.click());
-		// 首屏 5 + 一页 10 = 15；再多要一页当本地余量 → 25
-		expect(sent).toContainEqual({ type: "list_sessions", path: "/w/a", limit: 25 });
+		// 首屏 5 + 一页 5 = 10；再多要一页当本地余量 → 15，但下限是首屏 20
+		expect(sent).toContainEqual({ type: "list_sessions", path: "/w/a", limit: 20 });
 		expect(more()!.disabled).toBe(true);
 		render({ sessions: mk(40), projectSessionsHasMore: {} });
 		expect(more()!.disabled).toBe(false);
-		expect(container.querySelectorAll(".lp-tree-session-item").length).toBe(15);
+		expect(container.querySelectorAll(".lp-tree-session-item").length).toBe(10);
 	});
 
 	it("本地还有余量时只在本地展开，不请求服务端", () => {
@@ -370,7 +370,7 @@ describe("B5：显示更多向服务端翻页", () => {
 		sent.length = 0;
 		act(() => container.querySelector<HTMLButtonElement>(".lp-show-more-row")!.click());
 		expect(sent.filter((m) => (m as { type: string }).type === "list_sessions")).toEqual([]);
-		expect(container.querySelectorAll(".lp-tree-session-item").length).toBe(15);
+		expect(container.querySelectorAll(".lp-tree-session-item").length).toBe(10);
 	});
 
 	it("刷新页面不继承上次展开的条数：默认只渲染 5 条，也不按旧条数要列表", () => {
@@ -399,7 +399,7 @@ describe("B5：显示更多向服务端翻页", () => {
 		});
 		expect(label()).toContain("35");
 		act(() => container.querySelector<HTMLButtonElement>(".lp-show-more-row")!.click());
-		expect(label()).toContain("25");
+		expect(label()).toContain("30");
 	});
 
 	it("没有总数时退回旧估算，仍带 + 后缀", () => {

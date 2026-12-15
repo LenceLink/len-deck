@@ -146,7 +146,7 @@ export function usePluginSectionCollapse(): [ReadonlySet<string>, (key: string) 
 }
 
 export const SESSION_ROWS_DEFAULT = 5;
-export const SESSION_ROWS_STEP = 10;
+export const SESSION_ROWS_STEP = 5;
 export const SESSION_LIST_FIRST_PAGE = 20;
 
 try {
