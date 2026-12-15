@@ -5485,7 +5485,21 @@ export class UniversalSession implements DispatchSession {
 					"Re-asked from this message; later compactions and history removed",
 				);
 			}
-			await this.prompt(text, attachments, undefined, conv, "", { clientTurnId });
+			// 回滚与落盘已完成：重发提问异步启动，不阻塞工作区命令队列（避免整轮生成超过 60s 触发 edit_message 超时）
+			void this.prompt(text, attachments, undefined, conv, "", { clientTurnId }).catch((err) => {
+				if (clientTurnId)
+					this.send({
+						type: "prompt_rejected",
+						conversationId: conv.id,
+						clientTurnId,
+						text: trimmed,
+					});
+				this.emitNotice(
+					"error",
+					`编辑重问失败：${(err as Error).message}`,
+					`Edit-and-reask failed: ${(err as Error).message}`,
+				);
+			});
 			return;
 		}
 
@@ -5511,7 +5525,23 @@ export class UniversalSession implements DispatchSession {
 
 		const header =
 			"[Previous conversation context (background continuity only — do NOT reply acknowledging context sync; answer the Current User Message below directly)]";
-		await this.prompt(text, attachments, undefined, conv, context ? `${header}\n${context}` : "", { clientTurnId });
+		// 回滚与落盘已完成：重发提问异步启动，不阻塞工作区命令队列（避免整轮生成超过 60s 触发 edit_message 超时）
+		void this.prompt(text, attachments, undefined, conv, context ? `${header}\n${context}` : "", {
+			clientTurnId,
+		}).catch((err) => {
+			if (clientTurnId)
+				this.send({
+					type: "prompt_rejected",
+					conversationId: conv.id,
+					clientTurnId,
+					text: trimmed,
+				});
+			this.emitNotice(
+				"error",
+				`编辑重问失败：${(err as Error).message}`,
+				`Edit-and-reask failed: ${(err as Error).message}`,
+			);
+		});
 	}
 
 	private sessionConversations(targetCwd: string): { list: UniversalConversation[]; activeConvUpdated: boolean } {

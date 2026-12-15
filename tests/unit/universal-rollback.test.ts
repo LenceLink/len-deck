@@ -321,6 +321,42 @@ describe("UniversalSession.rollbackSession 原生回滚同步", () => {
 		expect(notices().some((n) => n.message.includes("当前轮次正在生成中"))).toBe(false);
 	});
 
+	it("editMessage 回滚落盘后异步启动 prompt，不阻塞工作区命令队列导致 60s 超时", async () => {
+		const revertToTurn = vi.fn().mockResolvedValue({ ok: true });
+		const { session, testAgentDir, testDataDir } = createTestSession({
+			agyNativeRollback: true,
+			revertToTurn,
+		});
+		cleanups.push({ session, dirs: [testAgentDir, testDataDir] });
+
+		const conv = (
+			session as unknown as {
+				activeConv: { id: string; driverSessionId?: string; messages: Array<Record<string, unknown>> };
+			}
+		).activeConv;
+		conv.driverSessionId = "driver-sid-long-turn";
+		conv.messages = [
+			{ id: "u-1", role: "user", content: [{ type: "text", text: "第一句" }], timestamp: 1000 },
+			{ id: "a-1", role: "assistant", content: [{ type: "text", text: "答1" }], timestamp: 1001 },
+			{ id: "u-2", role: "user", content: [{ type: "text", text: "第二句" }], timestamp: 2000 },
+		];
+
+		let releasePrompt!: () => void;
+		const promptSpy = vi.spyOn(session as unknown as { prompt: () => Promise<void> }, "prompt").mockImplementation(
+			() =>
+				new Promise<void>((resolve) => {
+					releasePrompt = resolve;
+				}),
+		);
+
+		// 即使 prompt() 长期挂起模拟超过 60s 的长回合，editMessage 也应在回滚落盘后立即完成
+		await session.editMessage("u-2", "修改后的第二句");
+
+		expect(revertToTurn).toHaveBeenCalledTimes(1);
+		expect(promptSpy).toHaveBeenCalledTimes(1);
+		releasePrompt();
+	});
+
 	it("editMessage 原生回滚失败时强制回推全量 snapshot 以恢复前端乐观截断", async () => {
 		const revertToTurn = vi.fn().mockResolvedValue({ ok: false, reason: "step not found" });
 		const { session, testAgentDir, testDataDir } = createTestSession({

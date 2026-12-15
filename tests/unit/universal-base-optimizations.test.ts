@@ -263,6 +263,9 @@ describe("Universal Agent 底座核心优化单测", () => {
 			const create = vi.spyOn(driver, "createSession");
 			const send = vi.spyOn(driver, "sendPrompt");
 			await session.editMessage(targetMsg.id, "修改后的提问 2 内容");
+			await vi.waitFor(() => {
+				expect(send).toHaveBeenCalledOnce();
+			});
 			expect(fork).not.toHaveBeenCalled();
 			expect(resume).not.toHaveBeenCalled();
 			expect(create).toHaveBeenCalledOnce();
