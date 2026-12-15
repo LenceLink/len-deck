@@ -1,5 +1,10 @@
 import { useEffect, useRef } from "react";
 import { dismissBanner, dismissBannersWhere, showBanner } from "../banner-notice";
+import {
+	createEngineModelNoticeTracker,
+	formatEngineModelChangeNotice,
+	stepEngineModelNotice,
+} from "../engine-model-notice";
 import type { Translate } from "../i18n";
 import { getLiveMessagesSnapshot } from "../messages-store";
 import { currentPresence, notify, shouldSuppressNotify } from "../notify";
@@ -28,6 +33,8 @@ export interface UseAppNotificationEffectsOptions {
 	send: (msg: ClientMessage) => void;
 	/** 面板发送通道（横幅点击切换会话时使用） */
 	panelSend: (msg: ClientMessage) => void;
+	/** 顶部轻提示通道（用于切引擎导致模型变更等提示） */
+	pushNotice?: (level: "info" | "warning" | "error", text: string) => void;
 	t: Translate;
 }
 
@@ -51,8 +58,18 @@ export function useAppNotificationEffects({
 	tts,
 	send,
 	panelSend,
+	pushNotice,
 	t,
 }: UseAppNotificationEffectsOptions) {
+	const engineModelTrackerRef = useRef(createEngineModelNoticeTracker());
+
+	// 切换引擎（含新建会话页与跨引擎切历史会话）导致模型变更时，弹出顶部轻提示
+	useEffect(() => {
+		const change = stepEngineModelNotice(engineModelTrackerRef.current, engine, state);
+		if (!change || !pushNotice) return;
+		const isEnglish = typeof document !== "undefined" && /^en\b/i.test(document.documentElement.lang || "");
+		pushNotice("info", formatEngineModelChangeNotice(change, isEnglish));
+	}, [engine, state, pushNotice]);
 	// 流式提示基准：上一帧各会话的流式状态、上一帧活跃会话、上一帧引擎
 	const prevStreamingMapRef = useRef<Map<string, boolean> | null>(null);
 	const prevActiveIdRef = useRef<string | null>(null);

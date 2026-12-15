@@ -643,6 +643,7 @@ export function App() {
 		tts,
 		send,
 		panelSend,
+		pushNotice,
 		t,
 	});
 
