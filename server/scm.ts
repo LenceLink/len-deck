@@ -1,3 +1,5 @@
+import { lstat, readFile } from "node:fs/promises";
+import { resolve } from "node:path";
 import { GIT_DEFAULT_TIMEOUT_MS, runGit } from "./git-run.js";
 import { pick, type ServerLang } from "./i18n.js";
 import { getGlobalRemoteSshService, isRemoteWorkspaceUri, shellQuotePosix } from "./remote-ssh-service.js";
@@ -270,7 +272,43 @@ function parseNumStat(text: string): Record<string, [number, number]> {
 	return stats;
 }
 
-/** 未跟踪文件不在 `git diff --numstat` 里，逐个用 `--no-index` 取整文件新增统计。 */
+/** 本地统计未跟踪文件行数时的单文件体积上限（2MB），避免超大文件拖慢状态刷新。 */
+const MAX_LOCAL_UNTRACKED_STAT_BYTES = 2 * 1024 * 1024;
+/** 远程 SSH 工作区逐个统计未跟踪文件时的数量上限，避免触发大量 SSH 子进程。 */
+const MAX_REMOTE_UNTRACKED_STATS = 50;
+/** 二进制探测字节数（与 git buffer_is_binary 的 8000 字节规则一致）。 */
+const BINARY_SNIFF_BYTES = 8000;
+
+/** 统计本地单个未跟踪文件的新增行数（与 `git diff --no-index --numstat` 语义对齐，无需拉起 git 子进程）。 */
+async function statLocalUntrackedFile(fullPath: string): Promise<[number, number] | null> {
+	let st;
+	try {
+		st = await lstat(fullPath);
+	} catch {
+		return null;
+	}
+	if (st.isSymbolicLink()) return [1, 0];
+	if (!st.isFile()) return null;
+	if (st.size === 0) return [0, 0];
+	if (st.size > MAX_LOCAL_UNTRACKED_STAT_BYTES) return [0, 0];
+	let buf: Buffer;
+	try {
+		buf = await readFile(fullPath);
+	} catch {
+		return null;
+	}
+	if (buf.length === 0) return [0, 0];
+	const sniffLen = Math.min(buf.length, BINARY_SNIFF_BYTES);
+	if (buf.subarray(0, sniffLen).includes(0)) return [0, 0];
+	let lines = 0;
+	for (let i = 0; i < buf.length; i++) {
+		if (buf[i] === 0x0a) lines++;
+	}
+	if (buf[buf.length - 1] !== 0x0a) lines++;
+	return [lines, 0];
+}
+
+/** 未跟踪文件不在 `git diff --numstat` 里，本地直接读文件统计行数，远程受限走 `--no-index`。 */
 async function collectUntrackedStats(
 	cwd: string,
 	repoRoot: string | undefined,
@@ -278,14 +316,32 @@ async function collectUntrackedStats(
 ): Promise<Record<string, [number, number]>> {
 	const untracked = files.filter((f) => f.x === "?" && f.y === "?" && !f.path.endsWith("/"));
 	if (untracked.length === 0) return {};
-	const nullDevice = isRemoteWorkspaceUri(cwd) || process.platform !== "win32" ? "/dev/null" : "NUL";
 	const stats: Record<string, [number, number]> = {};
+
+	if (!isRemoteWorkspaceUri(cwd)) {
+		const baseDir = repoRoot || cwd;
+		let cursor = 0;
+		const worker = async () => {
+			for (;;) {
+				const index = cursor++;
+				if (index >= untracked.length) return;
+				const relPath = untracked[index].path;
+				const pair = await statLocalUntrackedFile(resolve(baseDir, relPath));
+				if (pair) stats[relPath] = pair;
+			}
+		};
+		await Promise.all(Array.from({ length: Math.min(16, untracked.length) }, () => worker()));
+		return stats;
+	}
+
+	// 远程工作区仍走 git diff --no-index，但限制数量避免大量 SSH 往返卡死。
+	const limited = untracked.slice(0, MAX_REMOTE_UNTRACKED_STATS);
 	let cursor = 0;
 	const worker = async () => {
 		for (;;) {
 			const index = cursor++;
-			if (index >= untracked.length) return;
-			const path = untracked[index].path;
+			if (index >= limited.length) return;
+			const path = limited[index].path;
 			const result = await gitRaw(cwd, [
 				"--literal-pathspecs",
 				...(repoRoot ? ["-C", repoRoot] : []),
@@ -295,7 +351,7 @@ async function collectUntrackedStats(
 				"--no-ext-diff",
 				"--numstat",
 				"--",
-				nullDevice,
+				"/dev/null",
 				path,
 			]);
 			// `diff --no-index` 有差异时退出码为 1；0 表示空文件或完全一致。
@@ -306,8 +362,7 @@ async function collectUntrackedStats(
 			stats[path] = [Number(add) || 0, Number(del) || 0];
 		}
 	};
-	// 未跟踪文件可能很多，限制并发，避免刷新时瞬间拉起大量 git 子进程。
-	await Promise.all(Array.from({ length: Math.min(8, untracked.length) }, () => worker()));
+	await Promise.all(Array.from({ length: Math.min(8, limited.length) }, () => worker()));
 	return stats;
 }
 

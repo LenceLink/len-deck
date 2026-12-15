@@ -65,6 +65,17 @@ describe.skipIf(!hasGit)("scmStatus：未跟踪目录展开", () => {
 		const status = await scmStatus(join(repo, "sub"));
 		expect(status.stats["sub/new.txt"]).toEqual([2, 0]);
 	});
+
+	it("未跟踪文件的空文件、无尾换行、二进制文件 stats 语义与 git numstat 一致", async () => {
+		const repo = tempRepo();
+		writeFileSync(join(repo, "empty.txt"), "");
+		writeFileSync(join(repo, "no-eof-nl.txt"), "a\nb");
+		writeFileSync(join(repo, "bin.dat"), Buffer.from([0, 1, 2, 0, 255]));
+		const status = await scmStatus(repo);
+		expect(status.stats["empty.txt"]).toEqual([0, 0]);
+		expect(status.stats["no-eof-nl.txt"]).toEqual([2, 0]);
+		expect(status.stats["bin.dat"]).toEqual([0, 0]);
+	});
 });
 
 describe.skipIf(!hasGit)("scmFileDiff：未跟踪文件按新增显示", () => {
