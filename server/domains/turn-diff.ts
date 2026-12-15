@@ -50,6 +50,8 @@ export interface TurnDiffCaptureState {
 	convId: string;
 	cwd: string;
 	backupDir: string;
+	/** 临时 git index 优先存放目录（与备份同盘，避免 /tmp 满盘导致 Git diff 静默失效） */
+	tempIndexDir?: string;
 	startedAt: number;
 	isGit: boolean;
 	gitRoot: string | null;
@@ -118,13 +120,23 @@ export async function cleanupStaleTurnDiffIndexes(dir = tmpdir(), maxAgeMs = TUR
 	return removed;
 }
 
-async function captureGitTree(gitRoot: string): Promise<string | null> {
+async function captureGitTree(gitRoot: string, preferredTempDir?: string): Promise<string | null> {
+	let indexDir = tmpdir();
+	if (preferredTempDir) {
+		try {
+			mkdirSync(preferredTempDir, { recursive: true });
+			indexDir = preferredTempDir;
+		} catch {}
+	}
 	if (!staleIndexCleaned) {
 		staleIndexCleaned = true;
-		void cleanupStaleTurnDiffIndexes().catch(() => {});
+		void cleanupStaleTurnDiffIndexes(indexDir).catch(() => {});
+		if (indexDir !== tmpdir()) {
+			void cleanupStaleTurnDiffIndexes(tmpdir()).catch(() => {});
+		}
 	}
 	const tmpIndex = join(
-		tmpdir(),
+		indexDir,
 		`${TURN_IDX_PREFIX}${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
 	);
 	try {
@@ -168,6 +180,7 @@ export function startTurnDiffCapture(
 		convId,
 		cwd,
 		backupDir: join(backupRootDir, convId, turnId),
+		tempIndexDir: backupRootDir,
 		startedAt: Date.now(),
 		isGit: false,
 		gitRoot: null,
@@ -180,7 +193,7 @@ export function startTurnDiffCapture(
 			if (!top) return;
 			state.isGit = true;
 			state.gitRoot = top;
-			state.preTreeHash = await captureGitTree(top);
+			state.preTreeHash = await captureGitTree(top, state.tempIndexDir);
 		} catch {
 			state.isGit = false;
 			state.gitRoot = null;
@@ -355,7 +368,7 @@ async function computeTurnDiff(
 
 	// 1. Git 仓库内精确 diff
 	if (state.isGit && state.gitRoot && state.preTreeHash) {
-		const postTreeHash = await captureGitTree(state.gitRoot);
+		const postTreeHash = await captureGitTree(state.gitRoot, state.tempIndexDir);
 		if (postTreeHash && postTreeHash !== state.preTreeHash) {
 			try {
 				const [numstatRaw, diffRaw, nameStatusRaw] = await Promise.all([
@@ -438,6 +451,21 @@ async function computeTurnDiff(
 				additions: 0,
 				deletions: 0,
 				patch: "(外部引擎已抢先写入，缺少改前备份，已省略逐行 Diff)",
+				truncated: true,
+				isGit: false,
+				existedBefore: ext.existedBefore,
+			});
+			continue;
+		}
+		// 轮前已存在但缺少可读备份时，绝不能用空字符串伪造全量新增（+全文件行数 -0）
+		if (ext.existedBefore && !(ext.backupPath && existsSync(ext.backupPath))) {
+			files.push({
+				path: ext.absPath,
+				displayPath,
+				status: !existsAfter ? "deleted" : "modified",
+				additions: 0,
+				deletions: 0,
+				patch: "(缺少改前备份，已省略逐行 Diff)",
 				truncated: true,
 				isGit: false,
 				existedBefore: ext.existedBefore,
