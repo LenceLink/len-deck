@@ -3053,7 +3053,9 @@
 		cursor: pointer;
 		border-radius: 5px;
 		user-select: none;
-		transition: all 0.15s ease;
+		transition:
+			color 0.15s ease,
+			background 0.15s ease;
 	}
 	.lp-show-more-row:hover {
 		color: var(--accent);

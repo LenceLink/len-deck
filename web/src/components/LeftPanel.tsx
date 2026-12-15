@@ -576,7 +576,21 @@ export const LeftPanel = memo(function LeftPanel({
 		sessions,
 		projectSessions,
 	});
-	const loadingMore = loadingProjects;
+	// 仅记录用户主动点击“显示更多”触发的分页请求，避免打开侧栏后台静默刷新时把按钮闪成“正在读取会话…”
+	const [loadingMoreProjects, setLoadingMoreProjects] = useState<Set<string>>(() => new Set());
+	useEffect(() => {
+		setLoadingMoreProjects((prev) => {
+			if (prev.size === 0) return prev;
+			let changed = false;
+			const next = new Set<string>();
+			for (const key of prev) {
+				if (loadingProjects.has(key)) next.add(key);
+				else changed = true;
+			}
+			return changed ? next : prev;
+		});
+	}, [loadingProjects]);
+	const loadingMore = loadingMoreProjects;
 
 	const expandedSeededRef = useRef(false);
 	useEffect(() => {
@@ -2116,6 +2130,12 @@ export const LeftPanel = memo(function LeftPanel({
 																				SESSION_LIST_FIRST_PAGE,
 																				nextVisible + SESSION_ROWS_STEP + archivedBlocks.length,
 																			);
+																			setLoadingMoreProjects((prev) => {
+																				if (prev.has(pNorm)) return prev;
+																				const next = new Set(prev);
+																				next.add(pNorm);
+																				return next;
+																			});
 																			requestSessions({ type: "list_sessions", path: p.path, limit });
 																		}
 																	}}
