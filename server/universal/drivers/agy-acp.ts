@@ -1433,7 +1433,13 @@ export class AgyAcpDriver extends BaseAgentDriver {
 
 	/** 构造官方 ACP `_meta.antigravity.systemPrompt.append` 载荷（无追加内容时返回 undefined） */
 	private buildSystemPromptMeta(overridePrompt?: string): Record<string, unknown> | undefined {
-		const append = (typeof overridePrompt === "string" ? overridePrompt : this.systemPromptAppendix).trim();
+		const isQuickAskMode = Boolean(this.quickAskDir || this.extraArgs.includes(AGY_QUICK_ASK_AGENT_NAME));
+		const base = (typeof overridePrompt === "string" ? overridePrompt : this.systemPromptAppendix).trim();
+		// 极简模式（quick-ask）会通过 excludeDefaultComponents 剔除默认 <user_information>，
+		// 仅追加当前工作目录，让模型无需调工具即可感知 cwd，且不引入大段默认提示词。
+		const cwdLine =
+			typeof overridePrompt !== "string" && isQuickAskMode && this.cwd ? `Current working directory: ${this.cwd}` : "";
+		const append = [cwdLine, base].filter(Boolean).join("\n\n");
 		if (!append) return undefined;
 		return {
 			antigravity: {
