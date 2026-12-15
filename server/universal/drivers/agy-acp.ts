@@ -1,7 +1,17 @@
 import { execFile, type ChildProcess } from "node:child_process";
 import { killPidTree } from "../../process-utils.js";
 import { spawnChild } from "../../spawn-child.js";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
+import {
+	closeSync,
+	existsSync,
+	mkdirSync,
+	openSync,
+	readdirSync,
+	readFileSync,
+	readSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
 import { readdir, readFile, readlink } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -1435,8 +1445,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	private buildSystemPromptMeta(overridePrompt?: string): Record<string, unknown> | undefined {
 		const isQuickAskMode = Boolean(this.quickAskDir || this.extraArgs.includes(AGY_QUICK_ASK_AGENT_NAME));
 		const base = (typeof overridePrompt === "string" ? overridePrompt : this.systemPromptAppendix).trim();
-		// 极简模式（quick-ask）会通过 excludeDefaultComponents 剔除默认 <user_information> 与项目 AGENTS.md，
-		// 仅追加 OS、当前工作目录与项目级 AGENTS.md，让模型无需调工具即可感知环境与项目规范，且不引入大段默认提示词。
+		// 极简模式（quick-ask）会通过 excludeDefaultComponents 剔除默认 <user_information>、项目 AGENTS.md 与 <mcp_servers>，
+		// 仅追加 OS、当前工作目录、项目级 AGENTS.md 与已启用的 <mcp_servers> 清单，让模型无需调工具即可感知环境、项目规范与可用 MCP 工具。
 		const quickParts: string[] = [];
 		if (typeof overridePrompt !== "string" && isQuickAskMode) {
 			const envLines = [`OS: ${process.platform}`];
@@ -1455,6 +1465,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 					// 读取项目 AGENTS.md 失败时不阻塞会话启动
 				}
 			}
+			const mcpBlock = buildQuickAskMcpServersBlock();
+			if (mcpBlock) quickParts.push(mcpBlock);
 		}
 		const append = [...quickParts, base].filter(Boolean).join("\n\n");
 		if (!append) return undefined;
@@ -3087,4 +3099,68 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			this.maybeCleanupAfterPermissionChange();
 		}
 	}
+}
+
+/**
+ * 为 agy-quick 极简模式动态构造 `<mcp_servers>` 清单：
+ * 读取本机 Antigravity 的 mcp_config.json 中未禁用的服务器，并扫描 `<appDataDir>/mcp/<serverName>/*.json` 列出工具名，
+ * 让模型在缺少默认 `<mcp_servers>` 组件时仍可正确通过 `call_mcp_tool` 调用延迟加载的 MCP 工具。
+ */
+function buildQuickAskMcpServersBlock(): string | undefined {
+	const home = homedir();
+	const configCandidates = [
+		join(home, ".gemini", "config", "mcp_config.json"),
+		join(home, ".gemini", "antigravity", "mcp_config.json"),
+		join(home, ".gemini", "antigravity-cli", "mcp_config.json"),
+	];
+	const enabledServers = new Set<string>();
+	for (const cfgPath of configCandidates) {
+		try {
+			if (!existsSync(cfgPath)) continue;
+			const parsed = JSON.parse(readFileSync(cfgPath, "utf8")) as {
+				mcpServers?: Record<string, { disabled?: boolean }>;
+			};
+			const servers = parsed?.mcpServers;
+			if (!servers || typeof servers !== "object") continue;
+			for (const [name, entry] of Object.entries(servers)) {
+				if (entry && entry.disabled === true) continue;
+				enabledServers.add(name);
+			}
+		} catch {
+			// 配置解析失败时跳过，不影响会话启动
+		}
+	}
+	if (enabledServers.size === 0) return undefined;
+
+	const appDataDir = join(home, ".gemini", "antigravity-cli");
+	const mcpRoot = join(appDataDir, "mcp");
+	const lines: string[] = [
+		"<mcp_servers>",
+		`Each MCP server has a directory \`${mcpRoot}/<serverName>\` containing tool schemas (\`<toolName>.json\`) and optionally an \`instructions.md\` file with best practices.`,
+		"Use `call_mcp_tool` to invoke lazy-loaded MCP tools after reading their schema when needed:",
+	];
+	let hasAny = false;
+	for (const serverName of Array.from(enabledServers).sort()) {
+		const serverDir = join(mcpRoot, serverName);
+		let toolNames: string[] = [];
+		try {
+			if (existsSync(serverDir)) {
+				toolNames = readdirSync(serverDir)
+					.filter((f) => f.endsWith(".json"))
+					.map((f) => f.slice(0, -5))
+					.sort();
+			}
+		} catch {
+			// 目录读取失败时退化为仅列出服务器名
+		}
+		lines.push(`# ${serverName}`);
+		if (toolNames.length > 0) {
+			lines.push("Tools:");
+			lines.push(...toolNames);
+		}
+		hasAny = true;
+	}
+	if (!hasAny) return undefined;
+	lines.push("</mcp_servers>");
+	return lines.join("\n");
 }
