@@ -458,6 +458,7 @@ import { makePresentFilesTool } from "./present-files-tool.js";
 import {
 	ConversationDelivery,
 	compactionBanner,
+	compactionStartReason,
 	deliveryMode,
 	isCompactionRejection,
 	runningCompaction,
@@ -6721,7 +6722,12 @@ export class ClientSession implements DispatchSession {
 				this.emitConversations();
 				break;
 			case "compaction_start": {
-				conv.compaction = runningCompaction(event.reason, conv.compaction?.startedAt ?? Date.now());
+				// 保留 LenDeck 自己开的门上的 reason：SDK 的 compact() 一律 emit "manual"，
+				// 不能拿它覆盖软上限等自动触发来源（compaction-done / 横幅都读这个值）。
+				conv.compaction = runningCompaction(
+					compactionStartReason(conv.compaction, event.reason),
+					conv.compaction?.startedAt ?? Date.now(),
+				);
 				conv.lastCompactionTokens = null;
 				void this.markCompactionPending(conv);
 				if (conv.id === this.peekActive()?.id) this.flushSnapshot();
@@ -9984,7 +9990,8 @@ export class ClientSession implements DispatchSession {
 			const instructions = this.settingsSvc.current.autoCompactionInstructions?.trim() || undefined;
 			// compact() 是先 await abort() 再发 compaction_start 的：中间这一小段里没有任何信号
 			// 说明「正在压缩」，只有我们自己把门先关上才拦得住抢在这时提交的投递。
-			conv.compaction = runningCompaction("overflow", Date.now());
+			// 软上限是阈值触发（不是 SDK 的上下文溢出恢复），reason 记 threshold 让横幅与 compaction-done 归因准确。
+			conv.compaction = runningCompaction("threshold", Date.now());
 			try {
 				await session.compact(instructions);
 			} finally {

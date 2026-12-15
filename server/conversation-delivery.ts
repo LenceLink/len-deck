@@ -87,6 +87,19 @@ export function runningCompaction(reason: string, startedAt: number, now = Date.
 	return { phase: "running", reason, startedAt: startedAt || now };
 }
 
+/**
+ * 压缩开始事件写回门上的 reason 归因。
+ *
+ * SDK 的 `compact()` 是唯一的手动入口，无论谁调用都一律 emit `reason: "manual"`；
+ * LenDeck 自己开的门（/compact、软上限、compact_context）在调它之前已经写好了更准的
+ * 触发来源。门已经 running 时保留门上的 reason，只有门为空（SDK 自动 threshold /
+ * overflow 触发）才采用事件里的 reason。
+ */
+export function compactionStartReason(gate: CompactionGate | null | undefined, sdkReason: string): string {
+	if (gate?.phase === "running" && gate.reason) return gate.reason;
+	return sdkReason;
+}
+
 /** UI 里那条「正在压缩」横幅的投影：只在真正压缩时显示，与旧 `compactionState` 等价。 */
 export function compactionBanner(
 	gate: CompactionGate | null | undefined,

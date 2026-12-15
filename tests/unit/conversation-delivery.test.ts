@@ -3,6 +3,7 @@ import {
 	ConversationDelivery,
 	MAX_DELIVERY_INTENTS,
 	compactionBanner,
+	compactionStartReason,
 	deliveryMode,
 	isCompactionRejection,
 	queuedCompaction,
@@ -98,6 +99,18 @@ describe("压缩门的纯函数", () => {
 		).toBe(true);
 		expect(isCompactionRejection(new Error("boom"))).toBe(false);
 		expect(isCompactionRejection(undefined)).toBe(false);
+	});
+
+	it("compactionStartReason 保留 LenDeck 自己开的门的 reason，不被 SDK 的 manual 覆盖", () => {
+		// 软上限 / SDK 阈值自动触发：门已是 running，SDK 的 compact() 一律 emit "manual"，不能覆盖
+		expect(compactionStartReason(runningCompaction("threshold", 1), "manual")).toBe("threshold");
+		expect(compactionStartReason(runningCompaction("overflow", 1), "manual")).toBe("overflow");
+		expect(compactionStartReason(runningCompaction("manual", 1), "manual")).toBe("manual");
+		// 门为空（SDK 自动 threshold / overflow 压缩）才采用 SDK 事件里的 reason
+		expect(compactionStartReason(null, "threshold")).toBe("threshold");
+		expect(compactionStartReason(undefined, "overflow")).toBe("overflow");
+		// queued 还没翻成 running 时不冒领（那是工具请求，不是本次开始的压缩）
+		expect(compactionStartReason(queuedCompaction({ focus: "", requestedAt: 1 }, 1), "threshold")).toBe("threshold");
 	});
 });
 
