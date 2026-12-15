@@ -24,13 +24,10 @@ export function useComposerKeyDown(params: {
 	acceptMenu: () => void;
 	groupDevices?: readonly GroupDevice[];
 	text: string;
-	textRef: RefObject<string>;
 	taRef: RefObject<HTMLTextAreaElement | null>;
-	menuTextRef: RefObject<string>;
 	groupReferences: RefObject<GroupMemberReference[]>;
 	attachments: ChatInputAttachment[];
-	noteComposerEdit: (value: string) => void;
-	setText: (value: string) => void;
+	applyComposerText: (next: string, opts?: { persist?: boolean }) => void;
 	onRemoveAttachment: (path: string) => void;
 	historyIndexRef: RefObject<number>;
 	draftRef: RefObject<string>;
@@ -47,13 +44,10 @@ export function useComposerKeyDown(params: {
 		acceptMenu,
 		groupDevices,
 		text,
-		textRef,
 		taRef,
-		menuTextRef,
 		groupReferences,
 		attachments,
-		noteComposerEdit,
-		setText,
+		applyComposerText,
 		onRemoveAttachment,
 		historyIndexRef,
 		draftRef,
@@ -95,9 +89,7 @@ export function useComposerKeyDown(params: {
 				if (range) {
 					e.preventDefault();
 					const next = text.slice(0, range.start) + text.slice(range.end);
-					noteComposerEdit(next);
-					setText(next);
-					textRef.current = next;
+					applyComposerText(next, { persist: true });
 					requestAnimationFrame(() => ta.setSelectionRange(range.start, range.start));
 					return;
 				}
@@ -113,8 +105,7 @@ export function useComposerKeyDown(params: {
 					e.preventDefault();
 					const tokenStart = res.tokenStart;
 					const nextText = text.slice(0, tokenStart) + text.slice(pos);
-					menuTextRef.current = nextText;
-					setText(nextText);
+					applyComposerText(nextText, { persist: true });
 					requestAnimationFrame(() => {
 						if (taRef.current) {
 							taRef.current.selectionStart = taRef.current.selectionEnd = tokenStart;
@@ -150,7 +141,7 @@ export function useComposerKeyDown(params: {
 					const idx = history.length - 1;
 					historyIndexRef.current = idx;
 					const next = history[idx];
-					setText(next);
+					applyComposerText(next, { persist: true });
 					updateCompletions(next);
 					requestAnimationFrame(() => {
 						const el = taRef.current;
@@ -160,7 +151,7 @@ export function useComposerKeyDown(params: {
 					const idx = historyIndexRef.current - 1;
 					historyIndexRef.current = idx;
 					const next = history[idx];
-					setText(next);
+					applyComposerText(next, { persist: true });
 					updateCompletions(next);
 					requestAnimationFrame(() => {
 						const el = taRef.current;
@@ -172,7 +163,7 @@ export function useComposerKeyDown(params: {
 				if (idx < history.length) {
 					historyIndexRef.current = idx;
 					const next = history[idx];
-					setText(next);
+					applyComposerText(next, { persist: true });
 					updateCompletions(next);
 					requestAnimationFrame(() => {
 						const el = taRef.current;
@@ -181,7 +172,7 @@ export function useComposerKeyDown(params: {
 				} else {
 					historyIndexRef.current = -1;
 					const draft = draftRef.current;
-					setText(draft);
+					applyComposerText(draft, { persist: true });
 					updateCompletions(draft);
 					requestAnimationFrame(() => {
 						const el = taRef.current;
@@ -195,7 +186,7 @@ export function useComposerKeyDown(params: {
 			e.preventDefault();
 			const draft = draftRef.current;
 			historyIndexRef.current = -1;
-			setText(draft);
+			applyComposerText(draft, { persist: true });
 			updateCompletions(draft);
 			requestAnimationFrame(() => {
 				const el = taRef.current;

@@ -361,9 +361,9 @@ export function MessageList({
 	const hasEarlier = !preview && !exportImage.open && !searchOpen && earlierCount > 0;
 
 	const requestServerPage = useCallback(
-		(opts: { count?: number; all?: boolean }) => {
-			if (preview || readOnly) return;
-			if (pagePendingRef.current) return;
+		(opts: { count?: number; all?: boolean }): boolean => {
+			if (preview || readOnly) return false;
+			if (pagePendingRef.current) return false;
 			setPagePending(true);
 			capturePrependAnchor();
 			const firstMsgId = messages[0]?.id;
@@ -390,6 +390,7 @@ export function MessageList({
 				setPagePending(false);
 				releaseStalePrependAnchor();
 			}, 3000);
+			return true;
 		},
 		[
 			preview,
@@ -581,6 +582,8 @@ export function MessageList({
 		if (!jumpTarget) return null;
 		return liveMessages.find((m) => m.role === jumpTarget.role && m.timestamp === jumpTarget.timestamp)?.id ?? null;
 	}, [liveMessages, jumpTarget]);
+	const jumpFullHistoryRequestedRef = useRef<string | null>(null);
+	const urlJumpFullHistoryRequestedRef = useRef<string | null>(null);
 
 	useEffect(() => {
 		if (freshCompactionId && jumpedCompactionRef.current !== freshCompactionId) {
@@ -588,22 +591,38 @@ export function MessageList({
 			dispatchScrollFsm({ type: "JUMP_TO_MESSAGE" });
 			jumpTo(freshCompactionId);
 		}
-		if (jumpTarget) {
-			if (jumpMsgId) {
-				dispatchScrollFsm({ type: "JUMP_TO_MESSAGE" });
-				jumpTo(jumpMsgId);
-				onJumpDone?.();
-			} else if (state.sessionFile === jumpTarget.path && liveMessages.length > 0) {
-				onJumpDone?.();
+		if (!jumpTarget) {
+			jumpFullHistoryRequestedRef.current = null;
+		} else if (jumpMsgId) {
+			jumpFullHistoryRequestedRef.current = null;
+			dispatchScrollFsm({ type: "JUMP_TO_MESSAGE" });
+			jumpTo(jumpMsgId);
+			onJumpDone?.();
+		} else if (historyStartRef.current > 0 && !preview && !readOnly) {
+			// 目标不在首屏窗口：先拉全量历史，不提前结束跳转
+			const key = `${jumpTarget.path}|${jumpTarget.role}|${jumpTarget.timestamp}`;
+			if (jumpFullHistoryRequestedRef.current !== key && requestServerPage({ all: true })) {
+				jumpFullHistoryRequestedRef.current = key;
 			}
+		} else if (state.sessionFile === jumpTarget.path && liveMessages.length > 0) {
+			jumpFullHistoryRequestedRef.current = null;
+			onJumpDone?.();
 		}
-		if (urlJumpMessageId) {
+		if (!urlJumpMessageId) {
+			urlJumpFullHistoryRequestedRef.current = null;
+		} else {
 			const resolved = resolveMessageIdForJump(liveMessages, urlJumpMessageId);
 			if (resolved) {
+				urlJumpFullHistoryRequestedRef.current = null;
 				dispatchScrollFsm({ type: "JUMP_TO_MESSAGE" });
 				jumpTo(resolved);
 				onUrlJumpDone?.();
+			} else if (historyStartRef.current > 0 && !preview && !readOnly) {
+				if (urlJumpFullHistoryRequestedRef.current !== urlJumpMessageId && requestServerPage({ all: true })) {
+					urlJumpFullHistoryRequestedRef.current = urlJumpMessageId;
+				}
 			} else if (liveMessages.length > 0) {
+				urlJumpFullHistoryRequestedRef.current = null;
 				onUrlJumpDone?.();
 			}
 		}
@@ -618,6 +637,10 @@ export function MessageList({
 		jumpTo,
 		onUrlJumpDone,
 		dispatchScrollFsm,
+		historyStart,
+		requestServerPage,
+		preview,
+		readOnly,
 	]);
 
 	const {

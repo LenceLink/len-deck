@@ -74,6 +74,75 @@ describe("applyMessageDelta", () => {
 		});
 	});
 
+	it("contentIndex 跳号时按 _contentIndex 归位，不插空占位块也不拆段", () => {
+		let ui = makeUi();
+		ui = applyMessageDelta(ui, delta({ assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "A" } }));
+		ui = applyMessageDelta(ui, delta({ assistantMessageEvent: { type: "text_delta", contentIndex: 2, delta: "C" } }));
+		expect(ui.streamingMessage?.content).toEqual([
+			{ type: "text", text: "A", _contentIndex: 0 },
+			{ type: "text", text: "C", _contentIndex: 2 },
+		]);
+
+		ui = applyMessageDelta(ui, delta({ assistantMessageEvent: { type: "text_delta", contentIndex: 2, delta: "C2" } }));
+		expect(ui.streamingMessage?.content).toEqual([
+			{ type: "text", text: "A", _contentIndex: 0 },
+			{ type: "text", text: "CC2", _contentIndex: 2 },
+		]);
+
+		ui = applyMessageDelta(ui, delta({ assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "A2" } }));
+		expect(ui.streamingMessage?.content).toEqual([
+			{ type: "text", text: "AA2", _contentIndex: 0 },
+			{ type: "text", text: "CC2", _contentIndex: 2 },
+		]);
+	});
+
+	it("乱序到达的 contentIndex 块仍按 _contentIndex 定位追加", () => {
+		let ui = makeUi();
+		ui = applyMessageDelta(ui, delta({ assistantMessageEvent: { type: "text_delta", contentIndex: 1, delta: "b" } }));
+		ui = applyMessageDelta(ui, delta({ assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "a" } }));
+		ui = applyMessageDelta(ui, delta({ assistantMessageEvent: { type: "text_delta", contentIndex: 1, delta: "+" } }));
+		expect(ui.streamingMessage?.content).toEqual([
+			{ type: "text", text: "b+", _contentIndex: 1 },
+			{ type: "text", text: "a", _contentIndex: 0 },
+		]);
+	});
+
+	it("兼容无 _contentIndex 的旧块：同类型追加、类型不同原地替换", () => {
+		const snap = makeUi({
+			id: "stream-100",
+			content: [
+				{ type: "thinking", thinking: "old" },
+				{ type: "text", text: "keep" },
+			],
+		});
+		const replaced = applyMessageDelta(
+			snap,
+			delta({ assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: "new" } }),
+		);
+		expect(replaced.streamingMessage?.content[0]).toEqual({
+			type: "text",
+			text: "new",
+			_contentIndex: 0,
+		});
+		expect(replaced.streamingMessage?.content[1]).toEqual({ type: "text", text: "keep" });
+
+		const appended = applyMessageDelta(
+			snap,
+			delta({ assistantMessageEvent: { type: "thinking_delta", contentIndex: 0, delta: "+2" } }),
+		);
+		expect(appended.streamingMessage?.content[0]).toEqual({ type: "thinking", thinking: "old+2" });
+	});
+
+	it("显式 contentIndex 命中已有 _contentIndex 但类型不同时原地替换", () => {
+		let ui = makeUi();
+		ui = applyMessageDelta(ui, delta({ assistantMessageEvent: { type: "text_delta", contentIndex: 2, delta: "x" } }));
+		ui = applyMessageDelta(
+			ui,
+			delta({ assistantMessageEvent: { type: "thinking_delta", contentIndex: 2, delta: "t" } }),
+		);
+		expect(ui.streamingMessage?.content).toEqual([{ type: "thinking", thinking: "t", _contentIndex: 2 }]);
+	});
+
 	it("patches onto the snapshot's streamingMessage with the same id and starts fresh on id change", () => {
 		const snap = makeUi({
 			id: "stream-100",

@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { FiCopy, FiImage, FiTerminal } from "react-icons/fi";
 import { renderHighlightedCommand } from "../../bash-danger";
 import { openFilePreview } from "../../file-preview-bridge";
@@ -65,6 +65,19 @@ export function useToolInspectorLiveSync({
 	onKillBash?: () => void;
 	t: ReturnType<typeof useT>;
 }) {
+	const latestRef = useRef({
+		blockId,
+		myToolCallId: view.result?.toolCallId ?? blockId,
+		isError,
+		statusLabel,
+	});
+	latestRef.current = {
+		blockId,
+		myToolCallId: view.result?.toolCallId ?? blockId,
+		isError,
+		statusLabel,
+	};
+
 	useEffect(() => {
 		const cur = getToolInspectorState();
 		const myToolCallId = view.result?.toolCallId ?? blockId;
@@ -126,6 +139,26 @@ export function useToolInspectorLiveSync({
 		onKillBash,
 		t,
 	]);
+
+	// 折叠 / 虚拟化 / 换壳把本实例卸载时，别让弹窗永远停在「运行中」
+	useEffect(() => {
+		return () => {
+			const cur = getToolInspectorState();
+			if (!cur || cur.isThinking || cur.statusClass !== "run") return;
+			const latest = latestRef.current;
+			if (!cur.toolCallId) return;
+			if (cur.toolCallId !== latest.blockId && cur.toolCallId !== latest.myToolCallId) return;
+			updateToolInspectorLive(
+				cur.toolCallId,
+				{
+					status: latest.statusLabel,
+					statusClass: latest.isError ? "err" : "ok",
+					isError: latest.isError,
+				},
+				"tool",
+			);
+		};
+	}, []);
 }
 
 export function TerminalCommand({ command }: { command: string }) {

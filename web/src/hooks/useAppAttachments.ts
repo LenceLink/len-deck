@@ -411,6 +411,27 @@ export function useAppAttachments({
 						.catch(() => {});
 					continue;
 				}
+				if (att.mode === "terminal" && att.terminalId) {
+					out.push({
+						path: att.path || "",
+						name: att.name || att.terminalId,
+						mode: "terminal",
+						terminalId: att.terminalId,
+						key: (att as PromptAttachment & { key?: string }).key || randomUuid(),
+					});
+					continue;
+				}
+				if (att.mode === "conversation" && (att.conversationId || att.sessionPath)) {
+					out.push({
+						path: att.path || "",
+						name: att.name || att.conversationId || att.sessionPath || "",
+						mode: "conversation",
+						...(att.conversationId ? { conversationId: att.conversationId } : {}),
+						...(att.sessionPath ? { sessionPath: att.sessionPath } : {}),
+						key: (att as PromptAttachment & { key?: string }).key || randomUuid(),
+					});
+					continue;
+				}
 				if (att.path || anyAtt.uploadPath) {
 					out.push({
 						path: att.path || anyAtt.uploadPath || "",

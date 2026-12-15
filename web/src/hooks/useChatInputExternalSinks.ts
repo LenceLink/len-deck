@@ -1,4 +1,4 @@
-import { useEffect, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useRef, type Dispatch, type SetStateAction } from "react";
 import { detectTouchFirstDevice } from "../touch-device";
 import { mergeRecalledDraft, shouldConfirmTemplateFill } from "../composer-draft";
 import {
@@ -20,7 +20,8 @@ type MenuState = null;
 export interface ChatInputExternalSinksParams {
 	groupDevices?: readonly GroupDevice[];
 	recallDrafts?: { text: string; seq: number }[];
-	setText: Dispatch<SetStateAction<string>>;
+	/** 输入框文本唯一写入口：同步 text state 与全部镜像 ref，persist=true 时排草稿落盘 */
+	applyComposerText: (next: string, opts?: { persist?: boolean }) => void;
 	setMenu: (value: MenuState) => void;
 	setPendingFill: Dispatch<SetStateAction<string | null>>;
 	setShowHelp: Dispatch<SetStateAction<boolean>>;
@@ -30,14 +31,10 @@ export interface ChatInputExternalSinksParams {
 	pendingFill: string | null;
 	taRef: { current: HTMLTextAreaElement | null };
 	textRef: { current: string };
-	textMirrorRef: { current: string };
-	menuTextRef: { current: string };
 	lastTextRef: { current: string };
 	draftRef: { current: string };
 	historyIndexRef: { current: number };
 	lastRecallSeqRef: { current: number };
-	touchedRef: { current: boolean };
-	lastEditTsRef: { current: number };
 	groupReferences: { current: GroupMemberReference[] };
 	groupReferenceText: { current: string };
 }
@@ -54,7 +51,7 @@ export function useChatInputExternalSinks(params: ChatInputExternalSinksParams):
 	const {
 		groupDevices,
 		recallDrafts,
-		setText,
+		applyComposerText,
 		setMenu,
 		setPendingFill,
 		setShowHelp,
@@ -62,17 +59,16 @@ export function useChatInputExternalSinks(params: ChatInputExternalSinksParams):
 		pendingFill,
 		taRef,
 		textRef,
-		textMirrorRef,
-		menuTextRef,
 		lastTextRef,
 		draftRef,
 		historyIndexRef,
 		lastRecallSeqRef,
-		touchedRef,
-		lastEditTsRef,
 		groupReferences,
 		groupReferenceText,
 	} = params;
+	// 写入口每次 render 重建，副作用里通过 ref 取最新闭包，避免把 hook 依赖改成每次重注册
+	const applyComposerTextRef = useRef(applyComposerText);
+	applyComposerTextRef.current = applyComposerText;
 
 	useEffect(() => {
 		if (!recallDrafts || recallDrafts.length === 0) return;
@@ -80,11 +76,8 @@ export function useChatInputExternalSinks(params: ChatInputExternalSinksParams):
 		if (pending.length === 0) return;
 		lastRecallSeqRef.current = pending[pending.length - 1].seq;
 		setMenu(null);
-		setText((prev) => {
-			const next = pending.reduce((acc, d) => mergeRecalledDraft(acc, d.text), prev);
-			menuTextRef.current = next;
-			return next;
-		});
+		const next = pending.reduce((acc, d) => mergeRecalledDraft(acc, d.text), textRef.current);
+		applyComposerTextRef.current(next, { persist: true });
 		historyIndexRef.current = -1;
 		draftRef.current = "";
 		requestAnimationFrame(() => {
@@ -100,11 +93,8 @@ export function useChatInputExternalSinks(params: ChatInputExternalSinksParams):
 		if (groupDevices) return;
 		registerDraftSink((incoming) => {
 			setMenu(null);
-			setText((prev) => {
-				const next = mergeRecalledDraft(prev, incoming);
-				menuTextRef.current = next;
-				return next;
-			});
+			const next = mergeRecalledDraft(textRef.current, incoming);
+			applyComposerTextRef.current(next, { persist: true });
 			historyIndexRef.current = -1;
 			draftRef.current = "";
 			requestAnimationFrame(() => {
@@ -135,18 +125,10 @@ export function useChatInputExternalSinks(params: ChatInputExternalSinksParams):
 			if (shouldSkipInsertion(textRef.current, textToInsert)) return;
 			const ta = taRef.current;
 			const current = textRef.current;
-			// 正文源只有 ref：插完必须把三份镜像一起写，否则「草稿恢复」看到 textMirrorRef 还是空的，
-			// 下一帧就拿持久化的旧草稿 setText 把它盖掉（引用块只闪几十毫秒就没了）
-			const commitInsertion = (next: string) => {
-				textRef.current = next;
-				textMirrorRef.current = next;
-				menuTextRef.current = next;
-				touchedRef.current = true;
-				lastEditTsRef.current = Date.now();
-				setText(next);
-			};
 			if (!ta) {
-				commitInsertion(current + (current && !current.endsWith(" ") ? " " : "") + textToInsert);
+				applyComposerTextRef.current(current + (current && !current.endsWith(" ") ? " " : "") + textToInsert, {
+					persist: true,
+				});
 				return;
 			}
 			const start = ta.selectionStart ?? current.length;
@@ -155,7 +137,8 @@ export function useChatInputExternalSinks(params: ChatInputExternalSinksParams):
 			const prefix = needsPrefixSpace ? " " : "";
 			const insert = prefix + textToInsert;
 			const next = current.slice(0, start) + insert + current.slice(end);
-			commitInsertion(next);
+			// 走统一写入口：同步全部镜像 ref 并排草稿落盘，避免草稿恢复拿旧 textMirrorRef 把引用盖掉
+			applyComposerTextRef.current(next, { persist: true });
 			const newCursor = start + insert.length;
 			const hasPreviewOverlay = typeof document !== "undefined" && Boolean(document.querySelector(".fp-overlay"));
 			requestAnimationFrame(() => {
@@ -172,33 +155,30 @@ export function useChatInputExternalSinks(params: ChatInputExternalSinksParams):
 	useEffect(() => {
 		if (groupDevices) return;
 		registerRemoveMentionSink((mention) => {
-			setText((prev) => {
-				const special = new Set([
-					".",
-					"*",
-					"+",
-					"?",
-					"^",
-					"$",
-					"{",
-					"}",
-					"(",
-					")",
-					"|",
-					"[",
-					"]",
-					String.fromCharCode(92),
-				]);
-				const escaped = mention
-					.split("")
-					.map((ch) => (special.has(ch) ? String.fromCharCode(92) + ch : ch))
-					.join("");
-				const regex = new RegExp("(^|\\s)" + escaped + "(?:\\s|$)", "g");
-				let next = prev.replace(regex, (m, p) => (p === " " ? " " : ""));
-				next = next.replace(/ {2,}/g, " ").trim();
-				menuTextRef.current = next;
-				return next;
-			});
+			const special = new Set([
+				".",
+				"*",
+				"+",
+				"?",
+				"^",
+				"$",
+				"{",
+				"}",
+				"(",
+				")",
+				"|",
+				"[",
+				"]",
+				String.fromCharCode(92),
+			]);
+			const escaped = mention
+				.split("")
+				.map((ch) => (special.has(ch) ? String.fromCharCode(92) + ch : ch))
+				.join("");
+			const regex = new RegExp("(^|\\s)" + escaped + "(?:\\s|$)", "g");
+			let next = textRef.current.replace(regex, (m, p) => (p === " " ? " " : ""));
+			next = next.replace(/ {2,}/g, " ").trim();
+			applyComposerTextRef.current(next, { persist: true });
 		});
 		return () => registerRemoveMentionSink(null);
 	}, []);
@@ -228,10 +208,7 @@ export function useChatInputExternalSinks(params: ChatInputExternalSinksParams):
 					];
 					groupReferenceText.current = resolved.text;
 				}
-				textMirrorRef.current = resolved.text;
-				textRef.current = resolved.text;
-				menuTextRef.current = resolved.text;
-				setText(resolved.text);
+				applyComposerTextRef.current(resolved.text, { persist: true });
 				requestAnimationFrame(() => {
 					if (!IS_TOUCH) taRef.current?.focus();
 					taRef.current?.setSelectionRange(resolved.cursor, resolved.cursor);
@@ -250,8 +227,7 @@ export function useChatInputExternalSinks(params: ChatInputExternalSinksParams):
 				return;
 			}
 			setMenu(null);
-			menuTextRef.current = detail;
-			setText(detail);
+			applyComposerTextRef.current(detail, { persist: true });
 			if (!IS_TOUCH) taRef.current?.focus();
 		};
 		window.addEventListener("pi-web:fill", onFill);

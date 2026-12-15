@@ -220,52 +220,6 @@ export const ChatInput = memo(function ChatInput({
 	const selectedGroupDevices = useRef(new Set<string>());
 	const groupReferences = useRef<GroupMemberReference[]>([]);
 	const groupReferenceText = useRef("");
-	// 外部槽位与事件桥接（recallDrafts 回填 / draft·focus·insert·removeMention sink / Bot 引用 / 快捷填词 / Esc）：
-	// 必须先于下面的草稿同步 hook 调用，否则草稿恢复会把回填内容盖掉
-	useChatInputExternalSinks({
-		groupDevices,
-		recallDrafts,
-		setText,
-		setMenu,
-		setPendingFill,
-		setShowHelp,
-		showHelp,
-		pendingFill,
-		taRef,
-		textRef,
-		textMirrorRef,
-		menuTextRef,
-		lastTextRef,
-		draftRef,
-		historyIndexRef,
-		lastRecallSeqRef,
-		touchedRef,
-		lastEditTsRef,
-		groupReferences,
-		groupReferenceText,
-	});
-	useEffect(() => {
-		groupReferences.current = [];
-		groupReferenceText.current = textRef.current;
-		if (!groupDevices || !sessionId?.startsWith("device-group:")) return;
-		return registerGroupMemberSink(sessionId.slice("device-group:".length), (member) => {
-			const existing = groupReferences.current.find((ref) => ref.member.id === member.id);
-			if (existing) {
-				if (!IS_TOUCH) taRef.current?.focus();
-				return;
-			}
-			const ta = taRef.current;
-			const next = insertGroupMember(textRef.current, ta?.selectionStart ?? textRef.current.length, member);
-			groupReferences.current = updateGroupMemberReferences(textRef.current, next.text, groupReferences.current);
-			groupReferences.current.push({ start: next.cursor - member.name.length - 2, end: next.cursor - 1, member });
-			groupReferenceText.current = next.text;
-			applyComposerText(next.text);
-			requestAnimationFrame(() => {
-				if (!IS_TOUCH) taRef.current?.focus();
-				taRef.current?.setSelectionRange(next.cursor, next.cursor);
-			});
-		});
-	}, [sessionId, Boolean(groupDevices)]);
 	const noteComposerEdit = (value: string) => {
 		if (groupDevices) {
 			groupReferences.current = updateGroupMemberReferences(groupReferenceText.current, value, groupReferences.current);
@@ -310,6 +264,49 @@ export const ChatInput = memo(function ChatInput({
 		setText(next);
 		if (opts?.persist) noteComposerEdit(next);
 	};
+
+	// 外部槽位与事件桥接（recallDrafts 回填 / draft·focus·insert·removeMention sink / Bot 引用 / 快捷填词 / Esc）：
+	// 必须先于下面的草稿同步 hook 调用，否则草稿恢复会把回填内容盖掉
+	useChatInputExternalSinks({
+		groupDevices,
+		recallDrafts,
+		applyComposerText,
+		setMenu,
+		setPendingFill,
+		setShowHelp,
+		showHelp,
+		pendingFill,
+		taRef,
+		textRef,
+		lastTextRef,
+		draftRef,
+		historyIndexRef,
+		lastRecallSeqRef,
+		groupReferences,
+		groupReferenceText,
+	});
+	useEffect(() => {
+		groupReferences.current = [];
+		groupReferenceText.current = textRef.current;
+		if (!groupDevices || !sessionId?.startsWith("device-group:")) return;
+		return registerGroupMemberSink(sessionId.slice("device-group:".length), (member) => {
+			const existing = groupReferences.current.find((ref) => ref.member.id === member.id);
+			if (existing) {
+				if (!IS_TOUCH) taRef.current?.focus();
+				return;
+			}
+			const ta = taRef.current;
+			const next = insertGroupMember(textRef.current, ta?.selectionStart ?? textRef.current.length, member);
+			groupReferences.current = updateGroupMemberReferences(textRef.current, next.text, groupReferences.current);
+			groupReferences.current.push({ start: next.cursor - member.name.length - 2, end: next.cursor - 1, member });
+			groupReferenceText.current = next.text;
+			applyComposerText(next.text);
+			requestAnimationFrame(() => {
+				if (!IS_TOUCH) taRef.current?.focus();
+				taRef.current?.setSelectionRange(next.cursor, next.cursor);
+			});
+		});
+	}, [sessionId, Boolean(groupDevices)]);
 
 	const handleTextChange = (value: string, cursor: number | null) => {
 		historyIndexRef.current = -1;
@@ -1092,13 +1089,10 @@ export const ChatInput = memo(function ChatInput({
 		acceptMenu,
 		groupDevices,
 		text,
-		textRef,
 		taRef,
-		menuTextRef,
 		groupReferences,
 		attachments,
-		noteComposerEdit,
-		setText,
+		applyComposerText,
 		onRemoveAttachment,
 		historyIndexRef,
 		draftRef,
