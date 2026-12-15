@@ -1435,11 +1435,28 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	private buildSystemPromptMeta(overridePrompt?: string): Record<string, unknown> | undefined {
 		const isQuickAskMode = Boolean(this.quickAskDir || this.extraArgs.includes(AGY_QUICK_ASK_AGENT_NAME));
 		const base = (typeof overridePrompt === "string" ? overridePrompt : this.systemPromptAppendix).trim();
-		// 极简模式（quick-ask）会通过 excludeDefaultComponents 剔除默认 <user_information>，
-		// 仅追加当前工作目录，让模型无需调工具即可感知 cwd，且不引入大段默认提示词。
-		const cwdLine =
-			typeof overridePrompt !== "string" && isQuickAskMode && this.cwd ? `Current working directory: ${this.cwd}` : "";
-		const append = [cwdLine, base].filter(Boolean).join("\n\n");
+		// 极简模式（quick-ask）会通过 excludeDefaultComponents 剔除默认 <user_information> 与项目 AGENTS.md，
+		// 仅追加 OS、当前工作目录与项目级 AGENTS.md，让模型无需调工具即可感知环境与项目规范，且不引入大段默认提示词。
+		const quickParts: string[] = [];
+		if (typeof overridePrompt !== "string" && isQuickAskMode) {
+			const envLines = [`OS: ${process.platform}`];
+			if (this.cwd) envLines.push(`Current working directory: ${this.cwd}`);
+			quickParts.push(envLines.join("\n"));
+			if (this.cwd) {
+				const agentsPath = join(this.cwd, "AGENTS.md");
+				try {
+					if (existsSync(agentsPath)) {
+						const agentsContent = readFileSync(agentsPath, "utf8").trim();
+						if (agentsContent) {
+							quickParts.push(`<RULE[${agentsPath}]>\n${agentsContent}\n</RULE[${agentsPath}]>`);
+						}
+					}
+				} catch {
+					// 读取项目 AGENTS.md 失败时不阻塞会话启动
+				}
+			}
+		}
+		const append = [...quickParts, base].filter(Boolean).join("\n\n");
 		if (!append) return undefined;
 		return {
 			antigravity: {
