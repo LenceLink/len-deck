@@ -50,4 +50,36 @@ describe("chat-reducer", () => {
 		writeLocalUiLayout({ topbar: { order: ["a"] } } as any);
 		expect(JSON.parse(localStorage.getItem("pi-web-ui:ui-layout")!)).toEqual({ topbar: { order: ["a"] } });
 	});
+
+	it("共享旁观态收到 conversations 推送时保留共享会话的 activeConversationId", () => {
+		const sharedState = {
+			...baseState(),
+			activeConversationId: "delegate-conv-1",
+			state: {
+				conversationId: "delegate-conv-1",
+				sharedConversation: { owner: "pi-delegate-1", conversationId: "delegate-conv-1", readOnly: true },
+			},
+		};
+		const next = reducer(sharedState, {
+			type: "conversations",
+			conversations: [{ id: "local-conv-1" }],
+			elsewhere: [{ owner: "pi-delegate-1", convId: "delegate-conv-1" }],
+			activeId: "local-conv-1",
+		} as any);
+		expect(next.activeConversationId).toBe("delegate-conv-1");
+
+		// 退出共享旁观后，正常使用服务端推送的本地 activeId
+		const localState = {
+			...baseState(),
+			activeConversationId: "local-conv-1",
+			state: { conversationId: "local-conv-1" },
+		};
+		const nextLocal = reducer(localState, {
+			type: "conversations",
+			conversations: [{ id: "local-conv-2" }],
+			elsewhere: [],
+			activeId: "local-conv-2",
+		} as any);
+		expect(nextLocal.activeConversationId).toBe("local-conv-2");
+	});
 });

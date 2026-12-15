@@ -444,13 +444,17 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				projectSessionsTotal: normTarget ? withTotal(normTarget) : state.projectSessionsTotal,
 			};
 		}
-		case "conversations":
+		case "conversations": {
+			// 共享旁观态下，action.activeId 是本客户端自己的本地活跃对话 ID，
+			// 不能覆盖正在旁观的共享会话 ID，否则左栏「当前」高亮会错挂到本地会话上。
+			const sharedConvId = state.state?.sharedConversation?.conversationId;
 			return {
 				...state,
 				conversations: action.conversations,
 				elsewhere: action.elsewhere ?? [],
-				activeConversationId: action.activeId,
+				activeConversationId: sharedConvId || action.activeId,
 			};
+		}
 		case "projects": {
 			let nextProjects = action.projects;
 			const curCwd = state.state?.cwd;
