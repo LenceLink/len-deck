@@ -2,13 +2,14 @@
 /**
  * 按 CPU 核数限流并发执行全部 6 个 tsconfig 的类型检查。
  * - 默认启用 --incremental 并将 .tsbuildinfo 落盘到 dist/.typecheck-cache/（已 gitignore）
- * - 默认并发数取 CPU 可用核数（可通过 TYPECHECK_CONCURRENCY 覆盖），避免低核主机一次拉起 6 个 tsc 触发 OOM
+ * - 默认并发数：高核主机取 CPU 可用核数，低核主机（<=2 核）默认 1 避免多 tsc 过载（均可通过 TYPECHECK_CONCURRENCY 覆盖）
+ * - 非 Windows 下对 tsc 子进程降权（nice=10），避免资源争抢时拖慢宿主机服务
  * - 传入 --clean 可忽略缓存全量校验
  * - 按固定顺序缓冲并输出报错，避免并发日志交错
  */
 import { spawn } from "node:child_process";
 import { mkdir, rm } from "node:fs/promises";
-import { availableParallelism, cpus } from "node:os";
+import { availableParallelism, cpus, setPriority } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -42,6 +43,11 @@ function runProject(proj) {
 			cwd: root,
 			stdio: ["ignore", "pipe", "pipe"],
 		});
+		if (process.platform !== "win32" && child.pid) {
+			try {
+				setPriority(child.pid, 10);
+			} catch {}
+		}
 		let out = "";
 		child.stdout.on("data", (chunk) => {
 			out += chunk.toString();
@@ -70,7 +76,9 @@ function resolveConcurrency(total) {
 		}
 	}
 	const cpuCount = typeof availableParallelism === "function" ? availableParallelism() : cpus().length;
-	return Math.max(1, Math.min(total, cpuCount || 1));
+	// 低核主机（<=2 核）并发多个 tsc 易引发内存与 CPU 过载，默认串行；高核主机保持按核并发
+	const defaultConcurrency = cpuCount > 0 && cpuCount <= 2 ? 1 : cpuCount || 1;
+	return Math.max(1, Math.min(total, defaultConcurrency));
 }
 
 const concurrency = resolveConcurrency(projects.length);
