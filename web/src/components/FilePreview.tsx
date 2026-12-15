@@ -23,6 +23,7 @@ import type { FileContent } from "../types";
 import type { UiSlotEntry } from "../ui-slots";
 import { TOC_FALLBACK_LABEL_KEY, assignHeadingIds, shouldShowToc, type TocHeading } from "../preview-toc";
 import { useOverlayZIndexHandle } from "../overlay-stack";
+import { useEscapeKey } from "../shortcut-stack";
 import { Markdown } from "./Markdown";
 import { renderMergedToolbar } from "../slot-toolbar";
 import { useT } from "../i18n";
@@ -217,7 +218,7 @@ export function FilePreview({
 			setLoaded(content);
 			if (!editing) setDraft(content.text);
 			setLoading(false);
-			if (savingRef.current) {
+			if (savingRef.current || (saveUnknown && editing && content.text === draft)) {
 				savingRef.current = false;
 				if (saveTimer.current) clearTimeout(saveTimer.current);
 				setSaving(false);
@@ -233,7 +234,7 @@ export function FilePreview({
 				setSel(null);
 			}
 		}
-	}, [content, editing, file.path]);
+	}, [content, editing, file.path, file.name, saveUnknown, draft]);
 
 	useEffect(() => {
 		if (focusSignal > 0) bringToFront();
@@ -394,15 +395,14 @@ export function FilePreview({
 		window.addEventListener("pointercancel", onEnd);
 	};
 
+	useEscapeKey(() => {
+		void handleClose();
+		return true;
+	}, focused);
+
 	useEffect(() => {
 		if (!focused) return;
 		const onKey = (e: KeyboardEvent) => {
-			if (e.key === "Escape") {
-				// 标一记 preventDefault：手机壳的返回键靠 defaultPrevented 判断“这层已经关掉”。
-				e.preventDefault();
-				handleClose();
-				return;
-			}
 			if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && editing) {
 				e.preventDefault();
 				saveEditing();
@@ -776,7 +776,7 @@ export function FilePreview({
 	};
 
 	const saveEditing = () => {
-		if (!editing || !loaded || !canEdit) return;
+		if (!editing || !loaded || !canEdit || savingRef.current || draft === loaded.text) return;
 		if (!appSend({ type: "write_file", path: file.path, text: draft })) return;
 		savingRef.current = true;
 		setSaveUnknown(false);
@@ -794,6 +794,14 @@ export function FilePreview({
 			return;
 		}
 		onClose();
+	};
+
+	const handleSelectTab = async (index: number) => {
+		if (index === tabActive) return;
+		if (editing && draft !== (loaded?.text ?? "") && !(await appConfirm(t("discardFileChanges"), { danger: true }))) {
+			return;
+		}
+		onSelectFile?.(index);
 	};
 
 	const handleRevealInFiles = async () => {
@@ -1163,7 +1171,7 @@ export function FilePreview({
 								aria-selected={i === tabActive}
 								className={`fp-tab${i === tabActive ? " on" : ""}`}
 								title={f.path}
-								onClick={() => onSelectFile?.(i)}
+								onClick={() => void handleSelectTab(i)}
 							>
 								<span className="fp-tab-name">{f.name}</span>
 								<span className="fp-tab-index">{i + 1}</span>
