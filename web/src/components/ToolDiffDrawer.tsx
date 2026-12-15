@@ -39,9 +39,16 @@ function splitDirAndBase(displayPath: string): { base: string; dir: string } {
 }
 
 /**
- * 将 FileDiffData（edit/write 解析结果）转换为与 TurnReviewDrawer 一致的 Hunk 结构
+ * 将 FileDiffData（edit/write 解析结果）转换为与 TurnReviewDrawer 一致的 Hunk 结构。
+ * lineOffsetOrStarts:
+ * - number：兼容旧调用，所有无显式行号 hunk 共用该 0-based 行偏移
+ * - ReadonlyArray<number | null>：逐 hunk 的 1-based 真实起始行号；为 null 时留空不显示伪造行号
+ * - null / undefined：未定位到真实行号时，无显式行号的 hunk 留空不显示
  */
-export function buildReviewHunks(data: FileDiffData, lineOffset = 0): ReviewHunk[] {
+export function buildReviewHunks(
+	data: FileDiffData,
+	lineOffsetOrStarts: number | ReadonlyArray<number | null> | null = null,
+): ReviewHunk[] {
 	// 新建/覆写文件且无 hunks 时，直接按 content 逐行渲染为新增行
 	if (data.isWrite && (!Array.isArray(data.hunks) || data.hunks.length === 0) && typeof data.content === "string") {
 		const rawLines = data.content.replace(/\r\n/g, "\n").split("\n");
@@ -60,37 +67,87 @@ export function buildReviewHunks(data: FileDiffData, lineOffset = 0): ReviewHunk
 	const sourceHunks = Array.isArray(data.hunks) ? data.hunks : [];
 	const hunks: ReviewHunk[] = [];
 
-	for (const hunk of sourceHunks) {
+	// 当传入逐 hunk 的新文件起始行号时，按新行号升序累计增删净差，推算每个 hunk 对应的旧文件起始行号
+	const oldStartByIndex = new Map<number, number>();
+	if (Array.isArray(lineOffsetOrStarts)) {
+		const located = sourceHunks
+			.map((hunk, idx) => {
+				const newStart = lineOffsetOrStarts[idx];
+				if (typeof newStart !== "number" || newStart < 1) return null;
+				const rawLines = Array.isArray(hunk.lines) ? hunk.lines : [];
+				let addCount = 0;
+				let delCount = 0;
+				for (const line of rawLines) {
+					if (line.type === "add") addCount++;
+					else if (line.type === "del") delCount++;
+				}
+				return { idx, newStart, delta: addCount - delCount };
+			})
+			.filter((item): item is { idx: number; newStart: number; delta: number } => item !== null)
+			.sort((a, b) => a.newStart - b.newStart || a.idx - b.idx);
+
+		let cumulativeDelta = 0;
+		for (const item of located) {
+			oldStartByIndex.set(item.idx, Math.max(1, item.newStart - cumulativeDelta));
+			cumulativeDelta += item.delta;
+		}
+	}
+
+	for (let hi = 0; hi < sourceHunks.length; hi++) {
+		const hunk = sourceHunks[hi];
 		const lines: ReviewLine[] = [];
 		const rawLines = Array.isArray(hunk.lines) ? hunk.lines : [];
-		let fallbackOld = 1;
-		let fallbackNew = 1;
+		const hasExplicitLine = rawLines.some(
+			(l) => l.type !== "header" && (l.newLineNum !== undefined || l.oldLineNum !== undefined),
+		);
+
+		let curOld: number | null = null;
+		let curNew: number | null = null;
+		const fixedOffset = typeof lineOffsetOrStarts === "number" ? lineOffsetOrStarts : 0;
+
+		if (hasExplicitLine) {
+			curOld = 1;
+			curNew = 1;
+		} else if (typeof lineOffsetOrStarts === "number") {
+			curOld = 1 + fixedOffset;
+			curNew = 1 + fixedOffset;
+		} else if (Array.isArray(lineOffsetOrStarts)) {
+			const resolvedNew = lineOffsetOrStarts[hi];
+			if (typeof resolvedNew === "number" && resolvedNew >= 1) {
+				curNew = resolvedNew;
+				curOld = oldStartByIndex.get(hi) ?? resolvedNew;
+			}
+		}
 
 		for (const line of rawLines) {
 			if (line.type === "header") continue;
 			if (line.type === "add") {
-				const baseNew = line.newLineNum ?? fallbackNew++;
+				const newNum =
+					line.newLineNum !== undefined ? line.newLineNum + fixedOffset : curNew !== null ? curNew++ : undefined;
 				lines.push({
 					type: "add",
-					newNum: baseNew + lineOffset,
+					newNum,
 					text: line.content,
 					tokens: line.tokens,
 				});
 			} else if (line.type === "del") {
-				const baseOld = line.oldLineNum ?? fallbackOld++;
+				const oldNum =
+					line.oldLineNum !== undefined ? line.oldLineNum + fixedOffset : curOld !== null ? curOld++ : undefined;
 				lines.push({
 					type: "del",
-					oldNum: baseOld + lineOffset,
+					oldNum,
 					text: line.content,
 					tokens: line.tokens,
 				});
 			} else {
-				const baseOld = line.oldLineNum ?? fallbackOld++;
-				const baseNew = line.newLineNum ?? fallbackNew++;
+				const oldNum =
+					line.oldLineNum !== undefined ? line.oldLineNum + fixedOffset : curOld !== null ? curOld++ : undefined;
+				const newNum =
+					line.newLineNum !== undefined ? line.newLineNum + fixedOffset : curNew !== null ? curNew++ : undefined;
 				lines.push({
 					type: "ctx",
-					oldNum: baseOld + lineOffset,
-					newNum: baseNew + lineOffset,
+					oldNum,
+					newNum,
 					text: line.content,
 				});
 			}
@@ -105,24 +162,63 @@ export function buildReviewHunks(data: FileDiffData, lineOffset = 0): ReviewHunk
 }
 
 /**
- * 尝试在当前磁盘文件中定位修改后的新文本所在行号（1-based），用于将局部 edit_file diff 映射到真实文件行号
+ * 在文件行数组中按整行精确匹配目标行序列，返回 1-based 起始行号；未命中返回 null
+ */
+function findLineBlock(fileLines: string[], targetLines: string[], startIndex = 0): number | null {
+	if (targetLines.length === 0 || targetLines.length > fileLines.length) return null;
+	if (!targetLines.some((line) => line.trim().length > 0)) return null;
+	const maxStart = fileLines.length - targetLines.length;
+	const search = (from: number, to: number): number | null => {
+		for (let i = from; i <= to; i++) {
+			let matched = true;
+			for (let j = 0; j < targetLines.length; j++) {
+				if (fileLines[i + j] !== targetLines[j]) {
+					matched = false;
+					break;
+				}
+			}
+			if (matched) return i + 1;
+		}
+		return null;
+	};
+	const clampedStart = Math.max(0, Math.min(startIndex, maxStart));
+	return search(clampedStart, maxStart) ?? (clampedStart > 0 ? search(0, clampedStart - 1) : null);
+}
+
+/**
+ * 逐个 hunk 在当前磁盘文件中定位修改后片段的真实起始行号（1-based），未命中项为 null
+ */
+export function findHunkStartLines(fileContent: string, data: FileDiffData): Array<number | null> {
+	if (data.isWrite) return [1];
+	const sourceHunks = Array.isArray(data.hunks) ? data.hunks : [];
+	if (sourceHunks.length === 0) return [];
+	const fileLines = fileContent.replace(/\r\n/g, "\n").split("\n");
+	const results: Array<number | null> = [];
+	let searchFrom = 0;
+
+	for (const hunk of sourceHunks) {
+		const rawLines = Array.isArray(hunk.lines) ? hunk.lines : [];
+		const newLines = rawLines.filter((l) => l.type === "add" || l.type === "context").map((l) => l.content);
+		let found = findLineBlock(fileLines, newLines, searchFrom);
+		if (found === null) {
+			// 纯删除或文件尚未写入/已回滚时，退化尝试匹配旧文本行
+			const oldLines = rawLines.filter((l) => l.type === "del" || l.type === "context").map((l) => l.content);
+			found = findLineBlock(fileLines, oldLines, searchFrom);
+		}
+		results.push(found);
+		if (found !== null) {
+			searchFrom = found - 1 + Math.max(1, newLines.length);
+		}
+	}
+
+	return results;
+}
+
+/**
+ * 尝试在当前磁盘文件中定位首个修改片段所在行号（1-based），用于将局部 edit_file diff 映射到真实文件行号
  */
 export function findSnippetStartLine(fileContent: string, data: FileDiffData): number | null {
-	if (data.isWrite) return 1;
-	const firstHunk = Array.isArray(data.hunks) ? data.hunks[0] : undefined;
-	if (!firstHunk || !Array.isArray(firstHunk.lines)) return null;
-	const newLines = firstHunk.lines.filter((l) => l.type === "add" || l.type === "context").map((l) => l.content);
-	if (newLines.length === 0) return null;
-	const normFile = fileContent.replace(/\r\n/g, "\n");
-	const needle = newLines.join("\n");
-	if (!needle.trim()) return null;
-	const idx = normFile.indexOf(needle);
-	if (idx < 0) return null;
-	let line = 1;
-	for (let i = 0; i < idx; i++) {
-		if (normFile.charCodeAt(i) === 10) line++;
-	}
-	return line;
+	return findHunkStartLines(fileContent, data)[0] ?? null;
 }
 
 export function ToolDiffDrawer() {
@@ -130,7 +226,7 @@ export function ToolDiffDrawer() {
 	const zh = locale.startsWith("zh");
 	const [data, setData] = useState<FileDiffData | null>(null);
 	const drawerZIndex = useOverlayZIndex(data !== null);
-	const [resolvedStartLine, setResolvedStartLine] = useState<number | null>(null);
+	const [resolvedHunkStarts, setResolvedHunkStarts] = useState<Array<number | null> | null>(null);
 	const hljs = useCodeHighlighter(data?.filePath || "", Boolean(data));
 
 	useEffect(() => {
@@ -138,7 +234,7 @@ export function ToolDiffDrawer() {
 			const detail = (ev as CustomEvent<FileDiffData>).detail;
 			if (!detail) return;
 			setData(detail);
-			setResolvedStartLine(null);
+			setResolvedHunkStarts(null);
 		};
 		const onClose = () => {
 			setData(null);
@@ -165,7 +261,7 @@ export function ToolDiffDrawer() {
 		return () => window.removeEventListener("keydown", onKey);
 	}, [data]);
 
-	// 尝试拉取当前文件内容，将无显式行号的局部 edit_file diff 映射到文件真实行号
+	// 尝试拉取当前文件内容，将无显式行号的局部 edit_file diff 逐 hunk 映射到文件真实行号
 	useEffect(() => {
 		if (!data?.filePath || data.isWrite) return;
 		const hasExplicitLine =
@@ -184,8 +280,8 @@ export function ToolDiffDrawer() {
 			.then((res) => (res.ok ? res.text() : null))
 			.then((text) => {
 				if (cancelled || text == null) return;
-				const start = findSnippetStartLine(text, data);
-				if (start != null) setResolvedStartLine(start);
+				const starts = findHunkStartLines(text, data);
+				if (starts.some((s) => s !== null)) setResolvedHunkStarts(starts);
 			})
 			.catch(() => {});
 
@@ -196,9 +292,8 @@ export function ToolDiffDrawer() {
 
 	const hunks = useMemo(() => {
 		if (!data) return [];
-		const offset = resolvedStartLine != null ? Math.max(0, resolvedStartLine - 1) : 0;
-		return buildReviewHunks(data, offset);
-	}, [data, resolvedStartLine]);
+		return buildReviewHunks(data, resolvedHunkStarts);
+	}, [data, resolvedHunkStarts]);
 
 	if (!data) return null;
 
@@ -211,7 +306,7 @@ export function ToolDiffDrawer() {
 				if (ln.type === "add" && ln.newNum != null) return ln.newNum;
 			}
 		}
-		return resolvedStartLine ?? undefined;
+		return resolvedHunkStarts?.find((s): s is number => s !== null) ?? undefined;
 	})();
 	const lastChangedLine = (() => {
 		let last: number | undefined;

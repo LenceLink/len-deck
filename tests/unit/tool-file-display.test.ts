@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { toolArgHints, resolveToolHeadline } from "../../web/src/tool-args";
 import { isFileMutationTool, isFileReadTool, parseFileMutationArgs } from "../../web/src/file-diff";
-import { buildReviewHunks, findSnippetStartLine } from "../../web/src/components/ToolDiffDrawer";
+import { buildReviewHunks, findHunkStartLines, findSnippetStartLine } from "../../web/src/components/ToolDiffDrawer";
 
 describe("跨引擎文件读取与编辑工具卡片解析", () => {
 	it("read_file 正确提取 Path 与 StartLine/EndLine 并生成带行号范围的标题", () => {
@@ -90,6 +90,55 @@ describe("跨引擎文件读取与编辑工具卡片解析", () => {
 		expect(hunks[0].lines.some((l) => l.type === "del" && l.text === "const b = 2;" && l.oldNum === 4)).toBe(true);
 		expect(hunks[0].lines.some((l) => l.type === "add" && l.text === "const b = 3;" && l.newNum === 4)).toBe(true);
 		expect(hunks[0].lines.some((l) => l.type === "add" && l.text === "const c = 4;" && l.newNum === 5)).toBe(true);
+	});
+
+	it("多段 Edits 逐 hunk 定位真实行号并正确计算旧行号偏移，未定位时留空不伪造 1", () => {
+		const args = JSON.stringify({
+			Path: "/root/lbrain/.lbrain/skills/demo/SKILL.md",
+			Edits: [
+				{
+					Target: "description: 旧描述",
+					Replacement: "description: 新描述\nextra: 补充行",
+				},
+				{
+					Target: "- **旧标题**",
+					Replacement: "- **新标题**",
+				},
+			],
+		});
+		const diff = parseFileMutationArgs("edit_file", args)!;
+		expect(diff.hunks.length).toBe(2);
+
+		// 定位失败（或未传文件内容）时不应伪造行号 1
+		const unresolved = buildReviewHunks(diff, null);
+		expect(unresolved[0].lines.every((l) => l.oldNum === undefined && l.newNum === undefined)).toBe(true);
+		expect(unresolved[1].lines.every((l) => l.oldNum === undefined && l.newNum === undefined)).toBe(true);
+
+		// 传入当前文件内容时，逐 hunk 定位到真实行号
+		const fullFile = [
+			"---",
+			"name: demo",
+			"description: 新描述",
+			"extra: 补充行",
+			"---",
+			"",
+			"正文第一段",
+			"- **新标题**",
+		].join("\n");
+		const starts = findHunkStartLines(fullFile, diff);
+		expect(starts).toEqual([3, 8]);
+
+		const resolved = buildReviewHunks(diff, starts);
+		expect(resolved[0].lines).toEqual([
+			expect.objectContaining({ type: "del", oldNum: 3, text: "description: 旧描述" }),
+			expect.objectContaining({ type: "add", newNum: 3, text: "description: 新描述" }),
+			expect.objectContaining({ type: "add", newNum: 4, text: "extra: 补充行" }),
+		]);
+		// 第 1 个 hunk 净增 1 行，第 2 个 hunk 新行号为 8，对应旧行号应为 7
+		expect(resolved[1].lines).toEqual([
+			expect.objectContaining({ type: "del", oldNum: 7, text: "- **旧标题**" }),
+			expect.objectContaining({ type: "add", newNum: 8, text: "- **新标题**" }),
+		]);
 	});
 });
 
