@@ -740,29 +740,44 @@ export class UniversalSession implements DispatchSession {
 				};
 				return [subagentCmd, ...driverCmds];
 			},
-			execExtraCommand: async (name, args) =>
-				this.driver.execSlashCommand
-					? await this.driver.execSlashCommand(name, args, {
-							emitNotice: (lvl, txt, txtEn) => this.emitNotice(lvl, txt, txtEn),
-							emitUsageCard: ({ text, usageData, fetchedAt }) => {
-								const conv = this.activeConv;
-								const ts = fetchedAt || Date.now();
-								conv.messages.push({
-									id: `agy-usage-${ts}`,
-									role: "custom",
-									customType: "agy-usage",
-									content: [{ type: "text", text }],
-									details: { usage: usageData, fetchedAt: ts },
-									timestamp: ts,
-								});
-								conv.updatedAt = Date.now();
-								if (!conv.isEphemeral) {
-									this.store.saveConversation(this.cwd, conv);
-								}
+			execExtraCommand: async (name, args) => {
+				if (!this.driver.execSlashCommand) return false;
+				// 在异步命令执行前锁定发起时的会话与目录，避免查询期间切换会话写错目标
+				const targetConvId = this.activeConvId;
+				const targetCwd = this.cwd;
+				return await this.driver.execSlashCommand(name, args, {
+					emitNotice: (lvl, txt, txtEn) => this.emitNotice(lvl, txt, txtEn),
+					emitUsageCard: ({ text, usageData, fetchedAt }) => {
+						const ts = fetchedAt || Date.now();
+						const usageMsg: UiMessage = {
+							id: `agy-usage-${ts}`,
+							role: "custom",
+							customType: "agy-usage",
+							content: [{ type: "text", text }],
+							details: { usage: usageData, fetchedAt: ts },
+							timestamp: ts,
+						};
+						// 若目标会话正由其他连接宿主端流式执行，必须委托宿主端写入内存，防止被 peerLive 快照屏蔽并在宿主落盘时覆写丢失
+						const peerOwner = !this.isConvStreamingLocal(targetConvId)
+							? this.findStreamingPeer?.(targetCwd, targetConvId)
+							: undefined;
+						if (peerOwner && peerOwner.appendCustomMessageFromPeer(targetConvId, usageMsg)) {
+							if (this.activeConvId === targetConvId) {
 								this.flushSnapshot(true);
-							},
-						})
-					: false,
+							}
+							return;
+						}
+						const conv =
+							this.activeConvId === targetConvId
+								? this.activeConv
+								: (this.bgTurns.get(targetConvId)?.conv ??
+									this.conversations.get(targetConvId) ??
+									this.store.loadConversation(targetCwd, targetConvId));
+						if (!conv) return;
+						this.appendCustomMessageToConv(conv, targetCwd, usageMsg);
+					},
+				});
+			},
 			compact: async (args) => {
 				await this.compactActiveConversation(args);
 			},
@@ -1237,6 +1252,35 @@ export class UniversalSession implements DispatchSession {
 				},
 			},
 		};
+	}
+
+	/** 将本地生成的自定义消息卡片（如 /usage）追加到目标会话；若正在流式产生工具结果则紧跟其后，并在宿主/查看端同步 */
+	private appendCustomMessageToConv(conv: UniversalConversation, targetCwd: string, msg: UiMessage): void {
+		const activeTurn =
+			this.isStreaming && this.turn && this.turnConvId === conv.id ? this.turn : (this.bgTurns.get(conv.id) ?? null);
+		if (activeTurn && activeTurn.pendingToolResults.length > 0) {
+			// 流式期间已有未落盘工具结果时追加至其尾部，确保卡片出现在工作流底部而非被压在数十条工具调用之前
+			activeTurn.pendingToolResults.push(msg);
+		} else {
+			conv.messages.push(msg);
+			if (!conv.isEphemeral) {
+				this.store.saveConversation(targetCwd, conv);
+			}
+		}
+		conv.updatedAt = Date.now();
+		if (this.activeConv === conv || this.activeConvId === conv.id) {
+			this.flushSnapshot(true);
+		}
+		this.notifyPeerViewers?.(targetCwd, conv.id, { conv });
+	}
+
+	/** 接收协同查看端委托的自定义卡片写入请求；仅当本端仍在流式持有该会话时接管 */
+	public appendCustomMessageFromPeer(convId: string, msg: UiMessage): boolean {
+		const activeTurn =
+			this.isStreaming && this.turn && this.turnConvId === convId ? this.turn : (this.bgTurns.get(convId) ?? null);
+		if (!activeTurn) return false;
+		this.appendCustomMessageToConv(activeTurn.conv, activeTurn.cwd, msg);
+		return true;
 	}
 
 	/** 接收正在运行同一会话的宿主端发来的实时状态或完成态内存同步 */

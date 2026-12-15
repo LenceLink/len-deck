@@ -700,4 +700,150 @@ describe("通用底座与多引擎 / 和 @ 命令体系测试", () => {
 			session.dispose();
 		});
 	});
+
+	describe("8. 流式与跨端协同下执行 /usage 卡片注入", () => {
+		function createUsageDriver(mockQuotaText = "Gemini Models: 95%") {
+			const driver = new MockAgentDriver(workspaceDir);
+			(driver as any).getSlashCommands = async () => [{ name: "usage", description: "查看配额", source: "builtin" }];
+			(driver as any).execSlashCommand = async (
+				name: string,
+				_args: string,
+				context?: { emitUsageCard?: (payload: { text: string; usageData: unknown; fetchedAt: number }) => void },
+			) => {
+				if (name !== "usage") return false;
+				context?.emitUsageCard?.({
+					text: mockQuotaText,
+					usageData: { groups: [{ name: "Gemini Models", buckets: [] }] },
+					fetchedAt: Date.now(),
+				});
+				return true;
+			};
+			return driver;
+		}
+
+		it("同端流式已有 pendingToolResults 时，/usage 卡片追加在工作流尾部并在回合结束后落盘", async () => {
+			const store = new UniversalSessionStore(tempDir, "mock");
+			const driver = createUsageDriver();
+			const snapshots: any[] = [];
+			let resolveTurn!: () => void;
+
+			vi.spyOn(driver, "sendPrompt").mockImplementation(async (_p, _atts, sink) => {
+				sink.onToolStart("call-1", "bash", { command: "echo hi" });
+				sink.onToolEnd("call-1", { output: "hi" });
+				await new Promise<void>((r) => {
+					resolveTurn = r;
+				});
+				sink.onTextDelta("done");
+				sink.onTurnComplete();
+			});
+
+			const session = new UniversalSession({
+				clientId: "usage-streaming-local",
+				cwd: workspaceDir,
+				send: (m) => {
+					if (m.type === "snapshot") snapshots.push(m.state);
+				},
+				store,
+				driver,
+			});
+
+			const promptPromise = session.prompt("修");
+			// 等待工具调用进入 pendingToolResults
+			await vi.waitFor(() => {
+				expect((session as any).pendingToolResults.length).toBeGreaterThan(0);
+			});
+
+			await session.prompt("/usage");
+
+			const latestSnap = snapshots.at(-1);
+			const msgs = latestSnap.messages as Array<{ role: string; customType?: string }>;
+			const lastToolIdx = msgs.map((m) => m.role).lastIndexOf("toolResult");
+			const usageIdx = msgs.findIndex((m) => m.customType === "agy-usage");
+			expect(lastToolIdx).toBeGreaterThan(-1);
+			expect(usageIdx).toBeGreaterThan(lastToolIdx);
+
+			resolveTurn();
+			await promptPromise;
+
+			const convId = session.activeConversationId();
+			await vi.waitFor(() => {
+				const saved = store.loadConversation(workspaceDir, convId, { allowSiblingEngines: true });
+				expect(saved?.messages.some((m) => m.customType === "agy-usage")).toBe(true);
+			});
+			session.dispose();
+		});
+
+		it("协同查看端（peerLive）在宿主长回合期间执行 /usage，卡片委托写入宿主且落盘不丢失", async () => {
+			const store = new UniversalSessionStore(tempDir, "mock");
+			const ownerDriver = createUsageDriver();
+			const viewerDriver = createUsageDriver("Gemini Models: 88%");
+			const viewerSnapshots: any[] = [];
+			let resolveOwnerTurn!: () => void;
+
+			vi.spyOn(ownerDriver, "sendPrompt").mockImplementation(async (_p, _atts, sink) => {
+				sink.onToolStart("call-owner-1", "bash", { command: "sleep 1" });
+				sink.onToolEnd("call-owner-1", { output: "ok" });
+				await new Promise<void>((r) => {
+					resolveOwnerTurn = r;
+				});
+				sink.onTextDelta("owner done");
+				sink.onTurnComplete();
+			});
+
+			let owner!: UniversalSession;
+			let viewer!: UniversalSession;
+
+			owner = new UniversalSession({
+				clientId: "owner-client",
+				cwd: workspaceDir,
+				send: () => {},
+				store,
+				driver: ownerDriver,
+				findStreamingPeer: (_cwd, convId) => (viewer?.isConvStreamingLocal(convId) ? viewer : undefined),
+				notifyPeerViewers: (cwd, convId, opts) => viewer?.acceptPeerConversationUpdate(cwd, convId, opts),
+			});
+
+			// 先建会话并启动 owner 的长回合
+			const ownerTurnPromise = owner.prompt("修");
+			await vi.waitFor(() => {
+				expect((owner as any).pendingToolResults.length).toBeGreaterThan(0);
+			});
+			const convId = owner.activeConversationId();
+			// 等待 owner 首条消息落盘，确保 viewer 初始化时能正确加载同一 convId
+			await vi.waitFor(() => {
+				expect(store.loadConversation(workspaceDir, convId, { allowSiblingEngines: true })).not.toBeNull();
+			});
+
+			viewer = new UniversalSession({
+				clientId: "viewer-client",
+				cwd: workspaceDir,
+				initialConvId: convId,
+				send: (m) => {
+					if (m.type === "snapshot") viewerSnapshots.push(m.state);
+				},
+				store,
+				driver: viewerDriver,
+				findStreamingPeer: (_cwd, id) => (owner.isConvStreamingLocal(id) ? owner : undefined),
+				notifyPeerViewers: (cwd, id, opts) => owner.acceptPeerConversationUpdate(cwd, id, opts),
+			});
+
+			// viewer 在 owner 流式期间发 /usage
+			await viewer.prompt("/usage");
+
+			const viewerLatest = viewerSnapshots.at(-1);
+			expect(viewerLatest.messages.some((m: any) => m.customType === "agy-usage")).toBe(true);
+
+			// owner 回合结束并写盘后，/usage 卡片不能被覆盖丢失
+			resolveOwnerTurn();
+			await ownerTurnPromise;
+
+			await vi.waitFor(() => {
+				const saved = store.loadConversation(workspaceDir, convId, { allowSiblingEngines: true });
+				expect(saved?.messages.some((m) => m.customType === "agy-usage")).toBe(true);
+			});
+
+			viewer.dispose();
+			owner.dispose();
+		});
+	});
 });
