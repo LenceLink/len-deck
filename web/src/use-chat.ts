@@ -37,6 +37,50 @@ const WS_CLOSED = typeof WebSocket !== "undefined" && WebSocket.CLOSED !== undef
 
 const isWsOpen = (ws?: WebSocket | null): ws is WebSocket => Boolean(ws && ws.readyState === WS_OPEN);
 
+const SESSION_STREAM_MESSAGE_TYPES = new Set(
+	"snapshot_delta message_delta tool_delta earlier_messages terminal_output terminal_exit terminal_list".split(" "),
+);
+type TransitionTargetState = { conversationId?: string; sessionId?: string; sessionFile?: string };
+const normTargetPath = (s?: string): string => (s ?? "").trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+function sessionStreamConversationId(msg: ServerMessage): string | null {
+	const cid = "conversationId" in msg && typeof msg.conversationId === "string" ? msg.conversationId : null;
+	return cid && SESSION_STREAM_MESSAGE_TYPES.has(msg.type) && !isClientTerminalStream(msg) ? cid : null;
+}
+function matchesSessionTarget(t: WorkspaceTransitionState, s?: TransitionTargetState | null): boolean {
+	if (!s) return false;
+	const [target, previewConv, previewFile] = [t.target, t.previewConversationId, t.previewSessionFile].map(
+		normTargetPath,
+	);
+	const [cid, sid, file] = [s.conversationId, s.sessionId, s.sessionFile].map(normTargetPath);
+	if ((previewConv && cid === previewConv) || (previewFile && file === previewFile)) return true;
+	if (!target) return false;
+	return (
+		[cid, sid, file].includes(target) ||
+		Boolean(sid && (sid.includes(target) || target.includes(sid))) ||
+		Boolean(file && (file.includes(target) || target.includes(file) || file.endsWith(`/${target}`)))
+	);
+}
+
+/** 切换过渡期丢弃旧会话在途帧；session 过渡 target 可能是路径/sessionId，按多标识匹配避免误丢目标首帧。 */
+export function shouldDropMessageDuringTransition(
+	t: WorkspaceTransitionState | null | undefined,
+	msg: ServerMessage,
+	currentState?: TransitionTargetState | null,
+): boolean {
+	if (!t || t.phase === "done" || t.phase === "error") return false;
+	const streamCid = sessionStreamConversationId(msg);
+	if (t.kind === "conversation") {
+		if (!t.target) return false;
+		if (msg.type === "snapshot") return msg.state?.conversationId !== t.target;
+		return streamCid !== null && streamCid !== t.target;
+	}
+	if (t.kind !== "session") return false;
+	if (msg.type === "snapshot") return !matchesSessionTarget(t, msg.state);
+	if (streamCid === null) return false;
+	if (streamCid === t.previewConversationId || streamCid === t.target) return false;
+	return !(currentState?.conversationId === streamCid && matchesSessionTarget(t, currentState));
+}
+
 export { reducer } from "./chat/chat-reducer";
 import { DEFAULT_GOAL, reducer, writeLocalUiLayout } from "./chat/chat-reducer";
 import {
@@ -51,7 +95,7 @@ import {
 	writeLastCwd,
 	wsUrl,
 } from "./chat/chat-storage";
-import type { Notice, TerminalMeta } from "./chat/chat-types";
+import type { Notice, TerminalMeta, WorkspaceTransitionState } from "./chat/chat-types";
 import { dispatchServerMessage } from "./chat/ws-dispatch";
 
 export function useChat() {
@@ -576,16 +620,6 @@ export function useChat() {
 			);
 		};
 
-		const SESSION_STREAM_MESSAGE_TYPES = new Set([
-			"snapshot_delta",
-			"message_delta",
-			"tool_delta",
-			"earlier_messages",
-			"terminal_output",
-			"terminal_exit",
-			"terminal_list",
-		]);
-
 		ws.onmessage = (ev) => {
 			if (wsRef.current !== ws) return;
 			lastBeatRef.current = Date.now();
@@ -596,39 +630,14 @@ export function useChat() {
 				return;
 			}
 			const activeTransition = chatApi.current.chat.transition;
-			const switchingToConvId =
-				activeTransition?.kind === "conversation" &&
-				activeTransition.phase !== "done" &&
-				activeTransition.phase !== "error" &&
-				activeTransition.target
-					? activeTransition.target
-					: "";
-			// 切换对话期间直接丢弃旧会话的在途快照与流式增量，避免继续占用主线程渲染
-			if (switchingToConvId) {
-				if (msg.type === "snapshot" && msg.state?.conversationId !== switchingToConvId) {
-					return;
-				}
-				if (
-					"conversationId" in msg &&
-					typeof msg.conversationId === "string" &&
-					SESSION_STREAM_MESSAGE_TYPES.has(msg.type) &&
-					!isClientTerminalStream(msg) &&
-					msg.conversationId !== switchingToConvId
-				) {
-					return;
-				}
+			const curState = chatApi.current.chat.state;
+			// 切换对话/会话期间直接丢弃旧会话的在途快照与流式增量，避免继续占用主线程渲染
+			if (shouldDropMessageDuringTransition(activeTransition, msg, curState)) {
+				return;
 			}
-			if (
-				"conversationId" in msg &&
-				typeof msg.conversationId === "string" &&
-				SESSION_STREAM_MESSAGE_TYPES.has(msg.type) &&
-				!isClientTerminalStream(msg)
-			) {
-				const activeId = chatApi.current.chat.activeConversationId || chatApi.current.chat.state?.conversationId;
-				if (activeId && msg.conversationId !== activeId) {
-					return;
-				}
-			}
+			const streamCid = sessionStreamConversationId(msg);
+			const activeId = chatApi.current.chat.activeConversationId || chatApi.current.chat.state?.conversationId;
+			if (streamCid && activeId && streamCid !== activeId) return;
 			dispatchServerMessage(msg, {
 				dispatch,
 				send,

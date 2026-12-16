@@ -1,6 +1,6 @@
 import { startTurnTiming, finishTurnTiming } from "../turn-timing.js";
 import { isUniversalMessagesLastTurnCompleted } from "../domains/restart-resume.js";
-import { capEntries, isDefaultTitle, MAX_MARKER_ORIGINS, SNAPSHOT_INTERVAL_MS } from "../domains/session-common.js";
+import { capEntries, isDefaultTitle, MAX_MARKER_ORIGINS } from "../domains/session-common.js";
 import { SettingsPresetHost, SnapshotSchedulerHost } from "../domains/session-core/index.js";
 import { getQuickAskAcpDriver } from "./drivers/agy-acp.js";
 import { buildIdleDriverPoolKey, checkoutIdleDriver, parkIdleDriver } from "./driver-pool.js";
@@ -252,6 +252,13 @@ import {
 const TRANSCRIPT_TAIL_CACHE_MAX = 8;
 const transcriptTailCache = new Map<string, { mtimeMs: number; size: number; maxBytes: number; tail: string }>();
 
+/**
+ * universal 内部快照节流间隔：降低流式期间高频回调触发全量快照的压力。
+ * 仅影响整包/增量快照调度，不改变 message_delta / tool_delta 的独立实时通道；
+ * 其他引擎共用的 SNAPSHOT_INTERVAL_MS 单源保持不变。
+ */
+const UNIVERSAL_SNAPSHOT_INTERVAL_MS = 350;
+
 export function readTranscriptTailCached(path: string, maxBytes: number): string {
 	let st: ReturnType<typeof statSync>;
 	try {
@@ -411,7 +418,7 @@ export class UniversalSession implements DispatchSession {
 		return (this.snapshotSchedulerCache ??= new SnapshotSchedulerHost({
 			emitNow: (forceFull) => this.emitSnapshotNow(forceFull),
 			isDisposed: () => this.disposed,
-			getIntervalMs: () => SNAPSHOT_INTERVAL_MS,
+			getIntervalMs: () => UNIVERSAL_SNAPSHOT_INTERVAL_MS,
 			checkDisposedOnFlush: true,
 		}));
 	}
@@ -1313,7 +1320,7 @@ export class UniversalSession implements DispatchSession {
 		}
 		if (this.sinks.size > 0) {
 			if (this.activeConvId === convId) {
-				this.flushSnapshot();
+				this.scheduleThrottledSnapshot();
 			}
 			if (opts?.refreshSessions) {
 				void this.refreshSessions();
@@ -1996,7 +2003,7 @@ export class UniversalSession implements DispatchSession {
 							turnDriver.setThinkingLevel(this.thinkingLevel);
 						}
 					}
-					if (isForeground()) this.flushSnapshot();
+					if (isForeground()) this.scheduleThrottledSnapshot();
 				},
 				onThinkingDelta: (delta: string) => {
 					turn.streamingThinking += delta;
@@ -2029,7 +2036,7 @@ export class UniversalSession implements DispatchSession {
 						}
 						if (isForeground()) {
 							this.streamingThinking = turn.streamingThinking;
-							this.flushSnapshot();
+							this.scheduleThrottledSnapshot();
 						} else {
 							this.notifyPeerViewers?.(turn.cwd, conv.id);
 						}
@@ -2146,7 +2153,7 @@ export class UniversalSession implements DispatchSession {
 								if (this.disposed || (this.turn !== turn && this.bgTurns.get(conv.id) !== turn)) return;
 								if (this.refreshLiveRequestUsage(turn, conv, true)) {
 									if (this.turn === turn && this.activeConvId === conv.id) {
-										this.flushSnapshot();
+										this.scheduleThrottledSnapshot();
 									} else {
 										this.notifyPeerViewers?.(turn.cwd, conv.id);
 									}
@@ -2164,7 +2171,7 @@ export class UniversalSession implements DispatchSession {
 						const tcBlock = sm.content.find((b) => b.type === "toolCall" && b.id === callId);
 						if (tcBlock) recordInvocationAnchor(tcBlock);
 					}
-					if (isForeground()) this.flushSnapshot();
+					if (isForeground()) this.scheduleThrottledSnapshot();
 					else this.notifyPeerViewers?.(turn.cwd, conv.id);
 				},
 				onToolArgsUpdate: (callId: string, args: Record<string, unknown>, toolName?: string) => {
@@ -2181,7 +2188,7 @@ export class UniversalSession implements DispatchSession {
 						const tcBlock = sm.content.find((b) => b.type === "toolCall" && b.id === callId);
 						if (tcBlock) recordInvocationAnchor(tcBlock);
 					}
-					if (isForeground()) this.flushSnapshot();
+					if (isForeground()) this.scheduleThrottledSnapshot();
 					else this.notifyPeerViewers?.(turn.cwd, conv.id);
 				},
 				onToolUpdate: (callId: string, outputDelta: string) => {
@@ -2347,7 +2354,7 @@ export class UniversalSession implements DispatchSession {
 							(liveDiff, liveTurnId) => {
 								if (this.disposed) return;
 								conv.turnDiffs = upsertTurnDiff(conv.turnDiffs, liveDiff, liveTurnId);
-								if (this.activeConvId === conv.id) this.flushSnapshot();
+								if (this.activeConvId === conv.id) this.scheduleThrottledSnapshot();
 								this.notifyPeerViewers?.(turn.cwd, conv.id, { conv });
 							},
 						);
@@ -9022,9 +9029,12 @@ export class UniversalSession implements DispatchSession {
 			this.store.queueWrite(cwd, liveConv);
 			return false;
 		}
+		let rewroteExistingMessages = patchedBg;
 		if (fresh.length > 0) {
 			liveConv.messages.push(...fresh);
-			applyAgyBackgroundTaskResults(liveConv.messages, bgResults);
+			if (applyAgyBackgroundTaskResults(liveConv.messages, bgResults)) {
+				rewroteExistingMessages = true;
+			}
 		}
 		this.reconcileAgyStatsFromMessages(liveConv);
 		liveConv.updatedAt = Date.now();
@@ -9033,7 +9043,10 @@ export class UniversalSession implements DispatchSession {
 			// 收到唤醒产出后顺延监听窗口，避免多段后台接力被提前关闭
 			watcherEntry.expiresAt = Date.now() + 24 * 60 * 60 * 1000;
 		}
-		this.flushSnapshot(true);
+		// 仅末尾追加新消息时走增量快照（命中 snapshot_delta 只下发新增消息）；
+		// 若回填/改写了已有消息，仍需全量重发确保前端与内存一致。
+		if (rewroteExistingMessages) this.flushSnapshot(true);
+		else this.flushSnapshot();
 		void this.refreshSessions();
 		return true;
 	}
