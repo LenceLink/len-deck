@@ -101,6 +101,19 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 		expect(CSS).not.toMatch(/\.lp-project-head-row\.active:hover\s*\{/);
 	});
 
+	it("项目分区标题的文件夹图标随折叠状态切换", () => {
+		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
+		const { container } = mountLeftPanel({ projects: [{ path: "/test", lastUsed: Date.now() }] });
+		const titleBtn = container.querySelector<HTMLButtonElement>(".panel-projects .lp-section-title")!;
+		const icon = () => container.querySelector(".panel-projects .lp-section-title-chip svg")?.innerHTML ?? "";
+		const expandedIcon = icon();
+		expect(expandedIcon).toContain("<path");
+		act(() => titleBtn.click());
+		const collapsedIcon = icon();
+		expect(collapsedIcon).toContain("<path");
+		expect(collapsedIcon).not.toBe(expandedIcon);
+	});
+
 	it("项目头操作按钮绝对定位，hover 时不引起行内按钮宽度缩进或边框抖动", () => {
 		const match = CSS.match(/\.lp-project-actions\s*\{([^}]*)\}/);
 		expect(match).toBeTruthy();

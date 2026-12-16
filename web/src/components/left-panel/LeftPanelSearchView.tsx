@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import {
 	FiChevronDown,
 	FiChevronUp,
-	FiFolder,
 	FiHardDrive,
 	FiMessageSquare,
 	FiPlus,
@@ -13,6 +12,7 @@ import {
 	FiTerminal,
 	FiX,
 } from "react-icons/fi";
+import { LuFolder, LuFolderOpen } from "react-icons/lu";
 import type { ConvRowItem } from "../../conv-groups";
 import type { ConnStatus, ConversationSummary, ProjectSummary, SessionSummary } from "../../types";
 import type { Translate } from "../../i18n";
@@ -193,7 +193,7 @@ export function LeftPanelSearchView(props: LeftPanelSearchViewProps) {
 					title={collapseProjects ? t("expandSection") : t("collapseSection")}
 				>
 					<span className="lp-section-title-text lp-section-title-chip">
-						<FiFolder aria-hidden="true" style={{ fontSize: "12.5px" }} />
+						{collapseProjects ? <LuFolder aria-hidden="true" /> : <LuFolderOpen aria-hidden="true" />}
 						<span>{t("tabProjects")}</span>
 						<span className="lp-section-count">({projectCount})</span>
 					</span>
