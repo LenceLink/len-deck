@@ -1,7 +1,22 @@
 import { describe, expect, it, vi } from "vitest";
+
+vi.mock("../../server/engine-probe.js", () => ({
+	ENGINE_PACKAGES: {},
+	getCachedEngineStatuses: () => [],
+	isEngineCachedInstalled: () => true,
+	isEngineUninstalling: () => false,
+	isEngineUpdating: () => false,
+	probeAllEngines: vi.fn(async () => []),
+	probeEngine: vi.fn(async () => ({ installed: true, version: "1.0.0" })),
+	uninstallEngineBackground: vi.fn(),
+	updateEngineBackground: vi.fn(),
+}));
+
 import { MultiEngineBroker } from "../../server/multi-engine.js";
 import type { DispatchSession, EngineService } from "../../server/engine-service.js";
-import type { ConversationSummary, EngineId, ServerMessage } from "../../server/protocol.js";
+import type { ClientMessage, ConversationSummary, EngineId, ServerMessage } from "../../server/protocol.js";
+import { createWsEngineRoutes, type WsEngineRoutesDeps } from "../../server/routes/ws-engine-routes.js";
+import { handleSessionLifecycleMessage } from "../../server/routes/dispatch/dispatch-sessions.js";
 import { UnifiedSessionIndex } from "../../server/unified-sessions.js";
 
 function makeConv(id: string, opts: Partial<ConversationSummary> = {}): ConversationSummary {
@@ -43,6 +58,7 @@ function createFakeEngine(initialCwd: string, initialConvs: ConversationSummary[
 		listModels: vi.fn(async () => {}),
 		pushProjects: vi.fn(async () => {}),
 		pushClaudePermission: vi.fn(() => {}),
+		emitNotice: vi.fn(() => {}),
 	};
 
 	const emitConversations = (conversations: ConversationSummary[], activeId: string) => {
@@ -308,6 +324,167 @@ describe("MultiEngineBroker 切换引擎行为", () => {
 		expect(snapshots.map((s) => s.state.conversationId)).toEqual(["agy-new"]);
 		expect(convFrames.some((c) => c.activeId === "agy-old")).toBe(false);
 		expect(convFrames.at(-1)?.activeId).toBe("agy-new");
+
+		broker.dispose();
+	});
+});
+
+describe("MultiEngineBroker 新建会话全局默认引擎绑定", () => {
+	it("new_chat 优先切到全局默认引擎，不跟随当前查看的历史会话引擎", async () => {
+		const pi = createFakeEngine("/work/pi-dir", [makeConv("pi-1", { messageCount: 2, cwd: "/work/pi-dir" })], "pi-1");
+		const agy = createFakeEngine(
+			"/work/agy-old",
+			[makeConv("agy-1", { messageCount: 3, cwd: "/work/agy-old" })],
+			"agy-1",
+		);
+		const engines = new Map<EngineId, ReturnType<typeof createFakeEngine>>([
+			["pi", pi],
+			["agy-acp", agy],
+		]);
+		const broker = new MultiEngineBroker({
+			clientId: "c1",
+			initialEngine: "agy-acp",
+			allEngines: ["pi", "agy-acp"],
+			ensureEngine: (e) => engines.get(e)!.service,
+			probeEngine: async () => ({ installed: true }),
+			send: () => {},
+			sendShared: () => {},
+			buildReady: (engine) => ({ type: "ready", engine, capabilities: {} }) as unknown as ServerMessage,
+			onEngineChanged: () => {},
+			getDefaultEngine: () => "pi",
+			sessionIndex: new UnifiedSessionIndex(),
+		});
+
+		await broker.attachInitial();
+		expect(broker.getActiveEngine()).toBe("agy-acp");
+
+		const msg = { type: "new_chat" } as ClientMessage;
+		const routed = await broker.routeMessage(msg);
+
+		expect(broker.getActiveEngine()).toBe("pi");
+		expect(routed.handled).toBe(false);
+		expect(routed.targetCs).toBe(pi.cs);
+		expect(routed.targetService).toBe(pi.service);
+		expect(agy.cs.newChat).not.toHaveBeenCalled();
+
+		handleSessionLifecycleMessage(msg, routed.targetCs!, () => {});
+		await vi.waitFor(() => expect(pi.cs.newChat).toHaveBeenCalledTimes(1));
+		expect(agy.cs.newChat).not.toHaveBeenCalled();
+
+		broker.dispose();
+	});
+
+	it("未设置全局默认引擎（返回 undefined）时，new_chat 兜底沿用当前 activeEngine", async () => {
+		const pi = createFakeEngine("/work/pi-dir", [makeConv("pi-1", { messageCount: 2 })], "pi-1");
+		const agy = createFakeEngine(
+			"/work/agy-old",
+			[makeConv("agy-1", { messageCount: 3, cwd: "/work/agy-old" })],
+			"agy-1",
+		);
+		const engines = new Map<EngineId, ReturnType<typeof createFakeEngine>>([
+			["pi", pi],
+			["agy-acp", agy],
+		]);
+		const broker = new MultiEngineBroker({
+			clientId: "c1",
+			initialEngine: "agy-acp",
+			allEngines: ["pi", "agy-acp"],
+			ensureEngine: (e) => engines.get(e)!.service,
+			probeEngine: async () => ({ installed: true }),
+			send: () => {},
+			sendShared: () => {},
+			buildReady: (engine) => ({ type: "ready", engine, capabilities: {} }) as unknown as ServerMessage,
+			onEngineChanged: () => {},
+			getDefaultEngine: () => undefined,
+			sessionIndex: new UnifiedSessionIndex(),
+		});
+
+		await broker.attachInitial();
+
+		const msg = { type: "new_chat" } as ClientMessage;
+		const routed = await broker.routeMessage(msg);
+
+		expect(broker.getActiveEngine()).toBe("agy-acp");
+		expect(routed.handled).toBe(false);
+		expect(routed.targetCs).toBe(agy.cs);
+
+		handleSessionLifecycleMessage(msg, routed.targetCs!, () => {});
+		await vi.waitFor(() => expect(agy.cs.newChat).toHaveBeenCalledTimes(1));
+		expect(pi.cs.newChat).not.toHaveBeenCalled();
+
+		broker.dispose();
+	});
+
+	it("空白新会话页 switch_engine(fromNewChat) 触发 onDefaultEngineSelected；历史会话切换不触发", async () => {
+		const pi = createFakeEngine(
+			"/work/pi-dir",
+			[makeConv("pi-blank", { messageCount: 0, cwd: "/work/pi-dir" })],
+			"pi-blank",
+		);
+		const agy = createFakeEngine(
+			"/work/agy-old",
+			[makeConv("agy-1", { messageCount: 3, cwd: "/work/agy-old" })],
+			"agy-1",
+		);
+		const engines = new Map<EngineId, ReturnType<typeof createFakeEngine>>([
+			["pi", pi],
+			["agy-acp", agy],
+		]);
+		const onDefaultEngineSelected = vi.fn();
+		const broker = new MultiEngineBroker({
+			clientId: "c1",
+			initialEngine: "pi",
+			allEngines: ["pi", "agy-acp"],
+			ensureEngine: (e) => engines.get(e)!.service,
+			probeEngine: async () => ({ installed: true }),
+			send: () => {},
+			sendShared: () => {},
+			buildReady: (engine) => ({ type: "ready", engine, capabilities: {} }) as unknown as ServerMessage,
+			onEngineChanged: () => {},
+			onDefaultEngineSelected,
+			sessionIndex: new UnifiedSessionIndex(),
+		});
+
+		await broker.attachInitial();
+
+		let attachGen = 1;
+		const routes = createWsEngineRoutes({
+			clientId: () => "c1",
+			isClosed: () => false,
+			broker: () => broker,
+			ensureEngine: (e) => engines.get(e)!.service,
+			resolveClientEngine: () => broker.getActiveEngine(),
+			setClientEngine: () => {},
+			send: () => {},
+			sendShared: () => {},
+			buildReady: () => ({ type: "ready" }) as unknown as ServerMessage,
+			nextAttachGen: () => ++attachGen,
+			getAttachGen: () => attachGen,
+			setAttachDone: () => {},
+			drainPending: () => [],
+			dispatch: () => {},
+			pluginMgr: () => ({ ensureLoaded: vi.fn(async () => []), epoch: 1, panelGroups: () => [] }) as any,
+			managed: () => false,
+			managedRefusal: () => null,
+			broadcastEngineStatuses: () => {},
+		} satisfies WsEngineRoutesDeps);
+
+		await routes.handleSwitchEngine({ type: "switch_engine", engine: "agy-acp", fromNewChat: true });
+		expect(broker.getActiveEngine()).toBe("agy-acp");
+		expect(onDefaultEngineSelected).toHaveBeenCalledTimes(1);
+		expect(onDefaultEngineSelected).toHaveBeenCalledWith("agy-acp");
+
+		// 带 handoff 的引擎切换不应改写全局默认引擎
+		await routes.handleSwitchEngine({ type: "switch_engine", engine: "pi", handoff: true, fromNewChat: true });
+		expect(broker.getActiveEngine()).toBe("pi");
+		expect(onDefaultEngineSelected).toHaveBeenCalledTimes(1);
+
+		// 历史会话 switch_conversation 切到 agy-acp 不触发全局默认引擎绑定
+		onDefaultEngineSelected.mockClear();
+		const routed = await broker.routeMessage({ type: "switch_conversation", id: "agy-1" } as ClientMessage);
+		expect(routed.handled).toBe(false);
+		expect(broker.getActiveEngine()).toBe("agy-acp");
+		expect(onDefaultEngineSelected).not.toHaveBeenCalled();
 
 		broker.dispose();
 	});

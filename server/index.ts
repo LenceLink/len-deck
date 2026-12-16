@@ -1914,6 +1914,7 @@ wss.on("connection", (ws) => {
 					ensureEngine,
 					probeEngine: (engine, force) => probeEngine(engine, force),
 					getHiddenEngines: () => sharedStateStore.getSettingsSnapshot(cid).hiddenEngines ?? ["agy"],
+					getDefaultEngine: () => sharedStateStore.getSettingsSnapshot(cid).defaultEngine,
 					getRemovedProjects: () => sharedStateStore.getRemovedProjects(cid),
 					send,
 					sendShared,
@@ -1926,6 +1927,10 @@ wss.on("connection", (ws) => {
 					},
 					onEngineChanged: (engine) => {
 						setClientEngine(cid, engine);
+					},
+					onDefaultEngineSelected: (engine) => {
+						sharedStateStore.saveSettings(cid, { defaultEngine: engine });
+						broker?.getActiveSession()?.pushSettings?.();
 					},
 					onAfterActiveAttach: (_engine, nextCs) => {
 						nextCs.flushSnapshot(true); // 随全量快照原子携带 engineChrome（goalMode/presets/permission）

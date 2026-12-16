@@ -77,6 +77,10 @@ export interface MultiEngineBrokerOptions {
 	runningRegistry?: GlobalRunningRegistry;
 	/** pi 是否走独占 elsewhere 模式（true 时不再额外补 pi 的跨端转圈条目，沿用原行为） */
 	isPiElsewhereEnabled?: () => boolean;
+	/** 返回用户设置的全局默认引擎；未设置（跟随系统）时返回 undefined */
+	getDefaultEngine?: () => EngineId | undefined;
+	/** 空白新会话页切换引擎成功后同步全局默认引擎绑定 */
+	onDefaultEngineSelected?: (engine: EngineId) => void;
 }
 
 function isBlankNewChatConv(c: ConversationSummary): boolean {
@@ -771,6 +775,7 @@ export class MultiEngineBroker {
 			void cs.listModels?.();
 		}
 		this.emitMergedConversations();
+		if (opts?.fromNewChat && !opts?.handoff) this.options.onDefaultEngineSelected?.(targetEngine);
 		return cs;
 	}
 
@@ -915,7 +920,9 @@ export class MultiEngineBroker {
 			this.pendingSessionTarget = null;
 		}
 		if (msg.type === "new_chat") {
-			const targetEngine = isNativeCliEngineId(msg.engine) ? msg.engine : this.activeEngine;
+			const targetEngine = isNativeCliEngineId(msg.engine)
+				? msg.engine
+				: (this.options.getDefaultEngine?.() ?? this.activeEngine);
 			const cs = await this.switchActiveEngine(targetEngine, { skipSnapshot: true });
 			return cs ? withService(targetEngine, cs) : { handled: true };
 		}
