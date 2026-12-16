@@ -1158,6 +1158,8 @@
 		--accent-soft: rgba(139, 92, 246, 0.14);
 		/* 当前查看会话行的选中背景：用强调色混合出足够明显的深色/着色底，替代旧「当前」徽标 */
 		--session-active-bg: color-mix(in srgb, var(--accent) 16%, transparent);
+		/* 会话行鼠标悬浮背景：基于文本前景色混合，确保浅色/深色主题下均有足够辨识度 */
+		--session-hover-bg: color-mix(in srgb, var(--text) 10%, transparent);
 		--green: #34d399;
 		--green-soft: rgba(52, 211, 153, 0.12);
 		--red: #f87171;
@@ -2124,7 +2126,7 @@
 		-webkit-touch-callout: none;
 	}
 	.session-item:hover {
-		background: var(--bg-elev2);
+		background: var(--session-hover-bg);
 		color: var(--text);
 	}
 	.session-item.active {
@@ -2140,7 +2142,7 @@
 		box-shadow: none;
 	}
 	.session-item.is-running:hover {
-		background: var(--bg-elev2, rgba(255, 255, 255, 0.05));
+		background: var(--session-hover-bg);
 	}
 	.session-item.active.is-running {
 		background: var(--session-active-bg);
@@ -2162,7 +2164,7 @@
 		cursor: default;
 	}
 	button.session-item.elsewhere-item:hover {
-		background: var(--bg-elev2);
+		background: var(--session-hover-bg);
 		color: var(--text);
 	}
 	button.session-item.elsewhere-item.elsewhere-static:hover {
@@ -2810,7 +2812,7 @@
 		transition: background 0.1s ease;
 	}
 	.lp-project-tree-children .session-item:hover {
-		background: var(--bg-elev2, rgba(255, 255, 255, 0.05));
+		background: var(--session-hover-bg);
 	}
 
 	.lp-project-tree-children .lp-row.lp-sub {
@@ -2827,7 +2829,7 @@
 
 	.lp-project-tree-children .session-item.active {
 		height: 28px;
-		background: var(--bg-elev2);
+		background: var(--session-active-bg);
 		font-weight: 600;
 		color: var(--text);
 		border: none;
@@ -28309,7 +28311,7 @@
 }
 .lp-project-tree-children .session-item.is-running:hover,
 .lp-tree-session-item.is-running:hover {
-	background: var(--bg-elev2, rgba(255, 255, 255, 0.05));
+	background: var(--session-hover-bg);
 }
 .lp-project-tree-children .session-item.active.is-running,
 .lp-tree-session-item.active.is-running {
