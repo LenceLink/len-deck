@@ -7567,7 +7567,7 @@ export class UniversalSession implements DispatchSession {
 			showForkedParentSessions: true,
 			retainFinishedConversations: false,
 			archivedSessions: Array.isArray(s?.archivedSessions) ? [...s.archivedSessions] : [],
-			hiddenEngines: Array.isArray(s?.hiddenEngines) ? [...s.hiddenEngines] : [],
+			hiddenEngines: Array.isArray(s?.hiddenEngines) ? [...s.hiddenEngines] : ["agy"],
 			defaultEngine: s?.defaultEngine,
 			openRecentSessionOnProjectSwitch: true,
 			skillsFullText: [],

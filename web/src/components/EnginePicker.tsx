@@ -135,7 +135,7 @@ interface EnginePickerProps {
 }
 
 export function EnginePicker({ direction, align, className, label, caret = false, bar }: EnginePickerProps) {
-	const { engine, hiddenEngines = [] } = useAppGlobals();
+	const { engine, hiddenEngines = ["agy"] } = useAppGlobals();
 	const engines = useEngineStatuses();
 	const hiddenSet = new Set(hiddenEngines);
 	const { t } = useI18n();

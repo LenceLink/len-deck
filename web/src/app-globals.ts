@@ -56,7 +56,7 @@ export const DEFAULT_APP_GLOBALS: AppGlobals = {
 	workspaceUploadMaxMb: 100,
 	folderUploadMaxMb: 32,
 	engineCapabilities: DEFAULT_ENGINE_CAPABILITIES,
-	hiddenEngines: [],
+	hiddenEngines: ["agy"],
 };
 
 let cached: AppGlobals = DEFAULT_APP_GLOBALS;

@@ -513,6 +513,46 @@ describe("UnifiedSessionIndex", () => {
 		expect(probeEngine).not.toHaveBeenCalledWith("agy-quick");
 	});
 
+	it("mounts agy-acp in background when agy is hidden and active engine is agy-quick", async () => {
+		const makeSvc = () => ({
+			service: {
+				attach: vi.fn(async () => ({
+					cwd: "/work",
+					refreshSessions: vi.fn().mockResolvedValue(undefined),
+					pushSessionsForCwd: vi.fn().mockResolvedValue(undefined),
+					pushProjects: vi.fn().mockResolvedValue(undefined),
+				})),
+				detach: vi.fn(),
+			} as unknown as EngineService,
+		});
+		const agy = makeSvc();
+		const agyAcp = makeSvc();
+		const agyQuick = makeSvc();
+		const probeEngine = vi.fn(async () => ({ installed: true }));
+
+		const broker = new MultiEngineBroker({
+			clientId: "c1",
+			initialEngine: "agy-quick",
+			allEngines: ["agy", "agy-acp", "agy-quick"],
+			ensureEngine: (e) => (e === "agy" ? agy.service : e === "agy-acp" ? agyAcp.service : agyQuick.service),
+			probeEngine,
+			getHiddenEngines: () => ["agy"],
+			send: () => {},
+			sendShared: () => {},
+			buildReady: (engine) => ({ type: "ready", clientId: "c1", serverVersion: "1.0.0", engine }) as ServerMessage,
+			onEngineChanged: () => {},
+		});
+
+		await broker.attachInitial();
+		await (broker as unknown as { bgMountPromise: Promise<void> | null }).bgMountPromise;
+
+		expect(agyQuick.service.attach).toHaveBeenCalledTimes(1);
+		expect(agyAcp.service.attach).toHaveBeenCalledTimes(1);
+		expect(agy.service.attach).not.toHaveBeenCalled();
+		expect(probeEngine).toHaveBeenCalledWith("agy-acp");
+		expect(probeEngine).not.toHaveBeenCalledWith("agy");
+	});
+
 	it("marks the target engine active conversation as read when switching engines", async () => {
 		const idx = new UnifiedSessionIndex();
 		const unreadHistory: string[][] = [];

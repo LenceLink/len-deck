@@ -211,7 +211,7 @@ export const LeftPanel = memo(function LeftPanel({
 	const storeUnreadKeys = useUnreadConversationKeys();
 	const effectiveUnreadKeys = unreadConvKeys ?? storeUnreadKeys;
 	const hiddenEngines = useAppField("hiddenEngines");
-	const hiddenEngineSet = useMemo(() => new Set(hiddenEngines ?? []), [hiddenEngines]);
+	const hiddenEngineSet = useMemo(() => new Set(hiddenEngines ?? ["agy"]), [hiddenEngines]);
 	const normSessionFileKey = useMemo(() => (sessionFile ? normalizeSessionPathKey(sessionFile) : ""), [sessionFile]);
 
 	const conversations = useMemo(() => {

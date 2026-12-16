@@ -57,7 +57,7 @@ export function ModelsTab({
 		}, 150);
 	};
 
-	const hiddenEngineList = settings.hiddenEngines ?? [];
+	const hiddenEngineList = settings.hiddenEngines ?? ["agy"];
 	const hiddenEngineSet = new Set(hiddenEngineList);
 	const hiddenCount = SUPPORTED_ENGINES.filter((item) => hiddenEngineSet.has(item.id)).length;
 	const visibleEngines = showHiddenEngines

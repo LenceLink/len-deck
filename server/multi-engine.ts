@@ -170,9 +170,10 @@ export class MultiEngineBroker {
 				if (e === this.activeEngine) return false;
 				// 跳过用户已隐藏的引擎，避免后台无谓探测与预挂载占用内存；切回时仍可按需挂载
 				if (hiddenSet.has(e)) return false;
-				// agy 与 agy-acp 共用同一会话目录；仅按当前活动分支挂载，避免后台重复扫描同一份历史与对话
+				// agy 与 agy-acp 共用同一会话目录；仅在同组另一分支也未隐藏时按当前活动分支挂载，避免重复扫描；
+				// 若 agy 被隐藏而 agy-acp 未隐藏，则保留 agy-acp 以继续扫描原生 agy-* 会话。
 				if (this.activeEngine === "agy-acp" && e === "agy") return false;
-				if (this.activeEngine !== "agy-acp" && e === "agy-acp") return false;
+				if (this.activeEngine !== "agy-acp" && e === "agy-acp" && !hiddenSet.has("agy")) return false;
 				return true;
 			})
 			// agy-quick 独立路径但非编码主路径，放队列末尾预挂载，优先保证主力引擎即时热切换

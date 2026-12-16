@@ -1913,7 +1913,7 @@ wss.on("connection", (ws) => {
 					allEngines: ENGINE_IDS,
 					ensureEngine,
 					probeEngine: (engine, force) => probeEngine(engine, force),
-					getHiddenEngines: () => sharedStateStore.getSettingsSnapshot(cid).hiddenEngines ?? [],
+					getHiddenEngines: () => sharedStateStore.getSettingsSnapshot(cid).hiddenEngines ?? ["agy"],
 					getRemovedProjects: () => sharedStateStore.getRemovedProjects(cid),
 					send,
 					sendShared,

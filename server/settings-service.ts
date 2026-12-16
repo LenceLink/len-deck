@@ -582,7 +582,7 @@ export class SettingsService {
 				showForkedParentSessions: this.settings.showForkedParentSessions ?? true,
 				retainFinishedConversations: this.settings.retainFinishedConversations ?? false,
 				archivedSessions: Array.isArray(this.settings.archivedSessions) ? [...this.settings.archivedSessions] : [],
-				hiddenEngines: Array.isArray(this.settings.hiddenEngines) ? [...this.settings.hiddenEngines] : [],
+				hiddenEngines: Array.isArray(this.settings.hiddenEngines) ? [...this.settings.hiddenEngines] : ["agy"],
 				defaultEngine: this.settings.defaultEngine,
 				openRecentSessionOnProjectSwitch: this.settings.openRecentSessionOnProjectSwitch ?? true,
 				chatUploadMaxMb: this.settings.chatUploadMaxMb ?? 20,

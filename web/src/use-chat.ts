@@ -790,7 +790,7 @@ export function useChat() {
 			chatUploadMaxMb: chat.settings?.chatUploadMaxMb ?? 20,
 			workspaceUploadMaxMb: chat.settings?.workspaceUploadMaxMb ?? 100,
 			folderUploadMaxMb: chat.settings?.folderUploadMaxMb ?? 32,
-			hiddenEngines: chat.settings?.hiddenEngines ?? [],
+			hiddenEngines: chat.settings?.hiddenEngines ?? ["agy"],
 			...(chat.state?.engineCapabilities ? { engineCapabilities: chat.state.engineCapabilities } : {}),
 		});
 	}, [
