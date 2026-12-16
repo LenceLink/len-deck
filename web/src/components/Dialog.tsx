@@ -228,6 +228,11 @@ export function Dialog({ dialog }: DialogProps) {
 	}, [dialog.id]);
 
 	useEscapeKey(() => respond(null));
+	// 拒绝附言展开时，Esc 先收起附言输入框，再按一次才取消整个请求
+	useEscapeKey(() => {
+		setShowRejectInput(false);
+		return true;
+	}, showRejectInput);
 
 	const options = Array.isArray(dialog.args[0]) ? (dialog.args[0] as string[]) : [];
 	const message = typeof dialog.args[0] === "string" ? (dialog.args[0] as string) : "";
@@ -386,8 +391,6 @@ export function Dialog({ dialog }: DialogProps) {
 											onKeyDown={(e) => {
 												if (e.key === "Enter" && !e.nativeEvent.isComposing) {
 													handleRejectWithNote();
-												} else if (e.key === "Escape") {
-													setShowRejectInput(false);
 												}
 											}}
 										/>

@@ -129,6 +129,7 @@ export function ChatInputAttachmentsBar({
 							type="button"
 							className="attach-remove"
 							title={t("removeAttachment")}
+							aria-label={t("removeAttachment")}
 							onClick={(e) => {
 								e.stopPropagation();
 								onRemoveAttachment(attachmentKey(a));

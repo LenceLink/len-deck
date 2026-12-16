@@ -1534,7 +1534,7 @@ function getLocalLanIpv4s() {
 }
 
 function printServiceUrls(port, host, token = "") {
-	const tokenSuffix = token ? `?token=${token}` : "";
+	const tokenSuffix = token ? `?token=${encodeURIComponent(token)}` : "";
 	const isLoopback = !host || isLocalLoopback(host);
 	console.log(
 		ZH

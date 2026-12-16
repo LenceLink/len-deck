@@ -220,7 +220,6 @@ export function useAppViewLayout({
 
 	/** 源码管理是右栏的一个标签：打开（必要时展开右栏）并选中它。 */
 	const openGitDrawer = useCallback(() => {
-		if (isMobile) setDrawer("right");
 		setRightTab(RIGHT_TAB_SCM);
 		setRightCollapsed(false);
 		savePanelCollapsed("right", false);
@@ -229,7 +228,7 @@ export function useAppViewLayout({
 		// 标签选中态住在 SlotTabs 里，靠既有的切换事件告诉它。
 		window.dispatchEvent(new CustomEvent("pi:select-slot-tab", { detail: { group: "rightpanel", id: RIGHT_TAB_SCM } }));
 		setView("git");
-		setDrawer(null);
+		setDrawer(isMobile ? "right" : null);
 	}, [isMobile, setView]);
 
 	/** 关掉一个抽屉；如果当前 view 正是它，交给另一个还开着的抽屉，否则回聊天。 */
@@ -240,6 +239,7 @@ export function useAppViewLayout({
 				// 源码管理不是独立抽屉：把它收起来 = 收起整个右栏（文件树一起下）。
 				setRightCollapsed(true);
 				savePanelCollapsed("right", true);
+				if (isMobile) setDrawer(null);
 			}
 			setView((prev) => {
 				if (which === "terminal" && prev === "terminal") return gitDrawerOpen ? "git" : "chat";
@@ -247,7 +247,7 @@ export function useAppViewLayout({
 				return prev;
 			});
 		},
-		[termDrawerOpen, gitDrawerOpen, setView],
+		[termDrawerOpen, gitDrawerOpen, setView, isMobile],
 	);
 
 	const handleViewChange = useCallback(

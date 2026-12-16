@@ -374,6 +374,7 @@ export function PlanBoard({ plan, hidePlanModeActions = false }: PlanBoardProps)
 										}}
 										autoFocus
 										onKeyDown={(e) => {
+											if (e.nativeEvent.isComposing || e.keyCode === 229) return;
 											if (e.key === "Enter" && !e.shiftKey) {
 												e.preventDefault();
 												saveEdit(step.id);
@@ -398,6 +399,7 @@ export function PlanBoard({ plan, hidePlanModeActions = false }: PlanBoardProps)
 											resize: "vertical",
 										}}
 										onKeyDown={(e) => {
+											if (e.nativeEvent.isComposing || e.keyCode === 229) return;
 											if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
 												e.preventDefault();
 												saveEdit(step.id);

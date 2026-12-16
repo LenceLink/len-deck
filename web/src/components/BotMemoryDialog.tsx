@@ -3,6 +3,7 @@ import { requestJson } from "../api-client";
 import { useT } from "../i18n";
 import { useEscapeKey } from "../shortcut-stack";
 import { useOverlayZIndex } from "../overlay-stack";
+import { saveDownloadBlob } from "../download";
 
 /**
  * 一个 Bot 的记忆查看/整理面板（人侧）。
@@ -121,16 +122,15 @@ export function BotMemoryDialog({ botId, botName, onClose }: { botId: string; bo
 		try {
 			const data = await call<{ bundle: unknown }>(`${encodeURIComponent(botId)}/home`);
 			const blob = new Blob([JSON.stringify(data.bundle, null, 2)], { type: "application/json;charset=utf-8" });
-			const url = URL.createObjectURL(blob);
-			const anchor = document.createElement("a");
-			anchor.href = url;
 			const slug = botName
 				.replace(/[^\w.-]+/g, "-")
 				.replace(/^-+|-+$/g, "")
 				.slice(0, 40);
-			anchor.download = `${slug || "bot"}-home.json`;
-			anchor.click();
-			URL.revokeObjectURL(url);
+			const result = await saveDownloadBlob(blob, `${slug || "bot"}-home.json`);
+			if (!result.ok) {
+				if (result.cancelled) return;
+				throw new Error(result.error);
+			}
 			setNotice(t("botMemory.exportedBundle"));
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : String(cause));
@@ -144,16 +144,15 @@ export function BotMemoryDialog({ botId, botName, onClose }: { botId: string; bo
 		try {
 			const data = await call<{ markdown: string }>(`${encodeURIComponent(botId)}/memory/export`);
 			const blob = new Blob([data.markdown], { type: "text/markdown;charset=utf-8" });
-			const url = URL.createObjectURL(blob);
-			const anchor = document.createElement("a");
-			anchor.href = url;
 			const slug = botName
 				.replace(/[^\w.-]+/g, "-")
 				.replace(/^-+|-+$/g, "")
 				.slice(0, 40);
-			anchor.download = `${slug || "bot"}-memory.md`;
-			anchor.click();
-			URL.revokeObjectURL(url);
+			const result = await saveDownloadBlob(blob, `${slug || "bot"}-memory.md`);
+			if (!result.ok) {
+				if (result.cancelled) return;
+				throw new Error(result.error);
+			}
 			setNotice(t("botMemory.exportedMarkdown"));
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : String(cause));

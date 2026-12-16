@@ -73,6 +73,8 @@ export function createBotQueueDispatcher(options: BotQueueDispatcherOptions): Bo
 			return;
 		}
 		drainRunning = true;
+		// 本轮已失败的 task 不在紧邻的下一趟重试，避免单个 bot 持续抛错导致死循环。
+		const failedKeys = new Set<string>();
 		try {
 			do {
 				drainAgain = false;
@@ -82,8 +84,17 @@ export function createBotQueueDispatcher(options: BotQueueDispatcherOptions): Bo
 					if (activeTaskForBot(state.tasks, botId, deliveredTasks)) continue;
 					const next = rankBotQueue(state.tasks, deliveredTasks, botId)[0];
 					if (!next) continue;
+					const key = `${next.id}:${next.attemptId}`;
+					if (failedKeys.has(key)) continue;
 					const room = state.rooms.find((entry) => entry.id === next.roomId);
-					await options.deliverTask(next, room ? options.taskContext(room, state) : undefined);
+					try {
+						await options.deliverTask(next, room ? options.taskContext(room, state) : undefined);
+					} catch (error) {
+						// 单个 bot 派发失败不阻断其余 bot，留给后续 drain 重试。
+						failedKeys.add(key);
+						drainAgain = true;
+						console.error(`[hub-task-queue] 派发任务失败 bot=${botId} task=${next.id}:`, error);
+					}
 				}
 			} while (drainAgain);
 		} finally {
@@ -95,7 +106,9 @@ export function createBotQueueDispatcher(options: BotQueueDispatcherOptions): Bo
 		if (drainTimer) return;
 		drainTimer = setTimeout(() => {
 			drainTimer = undefined;
-			void drain();
+			void drain().catch((error) => {
+				console.error("[hub-task-queue] 定时派发失败:", error);
+			});
 		}, 0);
 		drainTimer.unref?.();
 	}

@@ -24,6 +24,8 @@ export function TopbarOverflowMenu({
 		// 条目多时按锚点下方真实可用空间下发 max-height，超高改为滚动（不再写死 60vh + 压扁行）
 		fitSide: true,
 		onClose,
+		// 嵌套 portal（如 EnginePicker）里的点击不算「点击外部」，避免选引擎时把父菜单关掉
+		isInside: (target) => target instanceof Element && Boolean(target.closest(".engine-picker-panel")),
 	});
 
 	useLayoutEffect(() => {

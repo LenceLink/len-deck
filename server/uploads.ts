@@ -1,4 +1,4 @@
-import { readdir, rm, stat } from "node:fs/promises";
+import { readdir, rm, rmdir, stat } from "node:fs/promises";
 import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { publishFileExclusiveSync } from "./atomic-file.js";
@@ -137,8 +137,7 @@ export async function cleanupUploads(
 			} catch {}
 		}
 		try {
-			if ((await readdir(dir)).length === 0) {
-				await rmdirSafe(dir);
+			if ((await readdir(dir)).length === 0 && (await rmdirSafe(dir))) {
 				out.dirs++;
 			}
 		} catch {}
@@ -146,10 +145,13 @@ export async function cleanupUploads(
 	return out;
 }
 
-async function rmdirSafe(dir: string): Promise<void> {
+async function rmdirSafe(dir: string): Promise<boolean> {
 	try {
-		await rm(dir, { recursive: false });
-	} catch {}
+		await rmdir(dir);
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 export function scheduleUploadCleanup(intervalMs = 6 * 60 * 60 * 1000): void {

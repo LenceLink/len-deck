@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { appResourceCrossOrigin } from "../base-url";
+import { randomUuid } from "../uuid";
 import { createPortal } from "react-dom";
 import {
 	FiCheck,
@@ -263,7 +264,7 @@ export function ImageLightbox({ src, alt, onClose, onSaveAnnotation, actions, co
 							imageData: attachment.data,
 							mimeType: attachment.mimeType,
 							size: attachment.size,
-							key: crypto.randomUUID(),
+							key: randomUuid(),
 						},
 					],
 				});

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { appConfirm } from "./AppDialog";
+import { copyTextToClipboard } from "../use-copy-feedback";
 import {
 	FiPlus,
 	FiCopy,
@@ -123,9 +124,11 @@ export function GroupWebhooks({ roomId, disabled = false }: GroupWebhooksProps) 
 	};
 
 	const copyText = (text: string, key: string) => {
-		void navigator.clipboard.writeText(text);
-		setCopiedKey(key);
-		setTimeout(() => setCopiedKey(null), 2000);
+		void copyTextToClipboard(text).then((ok) => {
+			if (!ok) return;
+			setCopiedKey(key);
+			setTimeout(() => setCopiedKey(null), 2000);
+		});
 	};
 
 	const handleToggleEnabled = async (hook: GroupWebhook) => {

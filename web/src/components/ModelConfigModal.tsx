@@ -24,6 +24,7 @@ import type {
 } from "../types";
 import { useT } from "../i18n";
 import { appSend } from "../app-globals";
+import { useEscapeKey } from "../shortcut-stack";
 import { ProviderOAuthControls } from "./ProviderOAuthControls";
 import { ProviderEnabledSwitch } from "./ProviderEnabledSwitch";
 import { thinkingPresetStore, validateJsonString, type CustomThinkingPreset } from "./model-config-helpers";
@@ -123,6 +124,7 @@ export function ModelConfigModal({
 	onClose,
 }: ModelConfigModalProps) {
 	const t = useT();
+	useEscapeKey(onClose);
 
 	const [activeNav, setActiveNav] = useState<{ type: "builtin" | "custom"; id: string }>(() => {
 		if (providers.length > 0) return { type: "custom", id: providers[0].providerId };

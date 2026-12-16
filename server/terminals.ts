@@ -1814,9 +1814,11 @@ export class TerminalManager {
 	}
 
 	async waitForOutput(id: string, cursor: number, timeoutMs: number, signal?: AbortSignal): Promise<void> {
+		if (signal?.aborted) return;
 		const current = this.read(id, cursor, 1);
 		if (!current || current.cursor > cursor || !current.running) return;
 		await new Promise<void>((resolvePromise) => {
+			if (signal?.aborted) return resolvePromise();
 			const entry = this.find(id);
 			if (!entry) return resolvePromise();
 			let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1829,6 +1831,8 @@ export class TerminalManager {
 			entry.waiters.add(done);
 			timer = setTimeout(done, Math.max(0, Math.min(timeoutMs, 120_000)));
 			signal?.addEventListener("abort", done, { once: true });
+			// 注册监听期间信号可能已中止，补一次检查避免永久挂起。
+			if (signal?.aborted) done();
 		});
 	}
 

@@ -149,6 +149,7 @@ export function ScmPanel({
 	const historyReqRef = useRef(-1);
 	const genReqRef = useRef(-1);
 	const genTimerRef = useRef<number | null>(null);
+	const historyTimerRef = useRef<number | null>(null);
 	const lastCwdRef = useRef<string | undefined>(undefined);
 	const selectedFileRef = useRef<ScmFile | null>(null);
 	const prevTerminalsRef = useRef<TerminalMeta[]>([]);
@@ -283,6 +284,10 @@ export function ScmPanel({
 			});
 		} else if (data.reqId === historyReqRef.current) {
 			historyReqRef.current = -1;
+			if (historyTimerRef.current !== null) {
+				window.clearTimeout(historyTimerRef.current);
+				historyTimerRef.current = null;
+			}
 			setHistoryLoading(false);
 			if (!data.ok) {
 				setError(data.error ?? tRef.current("scmQueryFailedShort"));
@@ -358,6 +363,10 @@ export function ScmPanel({
 				setHistoryFilter("");
 				setHistoryLoading(false);
 				historyReqRef.current = -1;
+				if (historyTimerRef.current !== null) {
+					window.clearTimeout(historyTimerRef.current);
+					historyTimerRef.current = null;
+				}
 				setSelectedCommit(null);
 				setCommitDetail("");
 				setFileDiff(null);
@@ -456,15 +465,18 @@ export function ScmPanel({
 		[chat.ready, chat.state?.cwd, chat.terminals, onSwitchToTerminal, repoRoot, terminal],
 	);
 
+	const changeLists = useMemo(() => splitScmFiles(status?.files ?? []), [status]);
+	const stagedSummary = useMemo(() => sumScmStats(changeLists.staged, statMap), [changeLists, statMap]);
+
 	const handleCommit = useCallback(() => {
 		const msg = commitMsg.trim();
-		if (!msg || notRepo) return;
+		if (!msg || notRepo || stagedSummary.count === 0) return;
 		const escaped = msg.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/`/g, "\\`").replace(/\$/g, "\\$");
 		runGitCommand("git commit", `git commit -m "${escaped}"`);
 		setCommitHistory(rememberCommitMessage(msg));
 		setCommitMsg("");
 		recallRef.current = COMMIT_RECALL_INITIAL;
-	}, [commitMsg, notRepo, runGitCommand]);
+	}, [commitMsg, notRepo, runGitCommand, stagedSummary.count]);
 
 	const handleCommitAll = useCallback(() => {
 		const msg = commitMsg.trim();
@@ -863,14 +875,34 @@ export function ScmPanel({
 				window.clearTimeout(genTimerRef.current);
 				genTimerRef.current = null;
 			}
+			if (historyTimerRef.current !== null) {
+				window.clearTimeout(historyTimerRef.current);
+				historyTimerRef.current = null;
+			}
 			dividerDragCleanupRef.current?.();
 		};
 	}, []);
 
 	const loadHistory = useCallback(() => {
+		if (historyTimerRef.current !== null) {
+			window.clearTimeout(historyTimerRef.current);
+			historyTimerRef.current = null;
+		}
 		if (!sendScm({ type: "scm_history" }, historyReqRef)) {
 			historyReqRef.current = -1;
+			setHistoryLoading(false);
+			return;
 		}
+		setHistoryLoading(true);
+		const reqId = historyReqRef.current;
+		// 前端兜底超时，避免回包丢失时历史列表一直转圈
+		historyTimerRef.current = window.setTimeout(() => {
+			if (historyReqRef.current !== reqId) return;
+			historyReqRef.current = -1;
+			historyTimerRef.current = null;
+			setHistoryLoading(false);
+			setError(tRef.current("scmQueryFailedShort"));
+		}, 20_000);
 	}, [sendScm]);
 
 	useEffect(() => {
@@ -945,8 +977,6 @@ export function ScmPanel({
 		setBlameLoading(false);
 	}, [chat.state?.cwd]);
 
-	const changeLists = useMemo(() => splitScmFiles(status?.files ?? []), [status]);
-	const stagedSummary = useMemo(() => sumScmStats(changeLists.staged, statMap), [changeLists, statMap]);
 	const fileCount = status?.files.length ?? 0;
 	const commitTarget = status && !status.detached ? status.branch : "";
 

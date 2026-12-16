@@ -13,6 +13,7 @@ import {
 } from "react-icons/fi";
 import { presetShowsSkillCatalog } from "../../../../server/tool-manager.js";
 import { isZhLocale, useI18n, useT } from "../../i18n";
+import { copyTextToClipboard } from "../../use-copy-feedback";
 import { SKILL_MARKETS, type SkillMarketCategory } from "../../skill-catalog";
 import type { SkillEngineId, UiSettingsState, UiSkillInfo } from "../../types";
 import { CopyButton } from "../copy-button";
@@ -107,13 +108,11 @@ export function SkillsPanel({
 	};
 
 	const handleCopyMarketUrl = (id: string, url: string) => {
-		navigator.clipboard.writeText(url).then(
-			() => {
-				setCopiedMarketId(id);
-				setTimeout(() => setCopiedMarketId(null), 1500);
-			},
-			() => {},
-		);
+		void copyTextToClipboard(url).then((ok) => {
+			if (!ok) return;
+			setCopiedMarketId(id);
+			setTimeout(() => setCopiedMarketId(null), 1500);
+		});
 	};
 
 	const filteredSkillMarkets = useMemo(() => {

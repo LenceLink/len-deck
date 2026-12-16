@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { FiDownload, FiGlobe, FiRefreshCw, FiTrash2, FiX } from "react-icons/fi";
 import { unregisterLocale, useI18n, useT, type LocalePackStatus } from "../i18n";
 import { apiFetch } from "../api-client";
+import { useEscapeKey } from "../shortcut-stack";
 
 export function LocaleModal({ onClose }: { onClose: () => void }) {
 	const t = useT();
@@ -9,6 +10,7 @@ export function LocaleModal({ onClose }: { onClose: () => void }) {
 	const [packs, setPacks] = useState<LocalePackStatus[] | null>(null);
 	const [error, setError] = useState("");
 	const [busy, setBusy] = useState("");
+	useEscapeKey(onClose);
 
 	async function load() {
 		try {

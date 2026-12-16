@@ -314,6 +314,9 @@ export class DesktopBrowserHost {
 		"pi-browser:translate",
 		"pi-browser:translate-config",
 		"pi-browser:downloads-reveal",
+		"pi-browser:autofill-lookup",
+		"pi-browser:passkey-confirm",
+		"pi-browser:autofill-pick",
 	];
 
 	constructor(

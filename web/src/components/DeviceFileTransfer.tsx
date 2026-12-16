@@ -2,6 +2,7 @@ import "../styles/device-center.css";
 import { useState, useEffect, useRef } from "react";
 import { createDeviceCenterRequester } from "../device-center-client";
 import { formatBytesIec } from "../format-bytes";
+import { randomUuid } from "../uuid";
 import { useT } from "../i18n";
 import type { GroupDevice } from "../device-group-messages";
 
@@ -209,8 +210,7 @@ export function DeviceFileTransfer({
 				.filter(Boolean);
 
 			const fingerprint = JSON.stringify([roomId, sourceBotId, targetBotId, paths, recursive]);
-			if (startKeyRef.current?.fingerprint !== fingerprint)
-				startKeyRef.current = { fingerprint, key: crypto.randomUUID() };
+			if (startKeyRef.current?.fingerprint !== fingerprint) startKeyRef.current = { fingerprint, key: randomUuid() };
 			const result = await request<TransferItem>(`rooms/${encodeURIComponent(roomId)}/transfers/start`, {
 				signal: ctrl.signal,
 				body: {

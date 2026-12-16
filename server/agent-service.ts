@@ -5955,6 +5955,7 @@ export class ClientSession implements DispatchSession {
 		this.sinks.delete(send);
 		if (this.sinks.size === 0) {
 			this.files.unwatchDir();
+			this.files.unwatchGit();
 		}
 	}
 
@@ -9106,9 +9107,9 @@ export class ClientSession implements DispatchSession {
 
 	resolvePhoneCall(id: string, ok: boolean, result?: unknown, error?: string, conversationId?: string): void {
 		const pending = this.pendingPhoneCalls.get(id);
-		if (conversationId && pending?.conversationId !== conversationId)
-			throw new Error("Phone request does not belong to the shared conversation");
 		if (!pending) return;
+		if (conversationId && pending.conversationId !== conversationId)
+			throw new Error("Phone request does not belong to the shared conversation");
 		this.pendingPhoneCalls.delete(id);
 		clearTimeout(pending.timer);
 		pending.resolve(
@@ -9118,9 +9119,9 @@ export class ClientSession implements DispatchSession {
 
 	resolvePageCall(id: string, ok: boolean, result?: unknown, error?: string, conversationId?: string): void {
 		const pending = this.pendingPageCalls.get(id);
-		if (conversationId && pending?.conversationId !== conversationId)
-			throw new Error("Page request does not belong to the shared conversation");
 		if (!pending) return;
+		if (conversationId && pending.conversationId !== conversationId)
+			throw new Error("Page request does not belong to the shared conversation");
 		this.pendingPageCalls.delete(id);
 		clearTimeout(pending.timer);
 		pending.resolve(

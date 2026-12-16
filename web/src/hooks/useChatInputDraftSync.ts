@@ -25,6 +25,10 @@ export interface ChatInputDraftSyncParams {
 	setText: Dispatch<SetStateAction<string>>;
 	setMenu: (value: MenuState) => void;
 	refreshMenus: (value: string, cursor: number | null) => void;
+	/** 取消上一轮未完成的 @ 文件搜索（清定时器 + abort） */
+	cancelPendingFileSearch: () => void;
+	atReqRef: { current: number };
+	menuTextRef: { current: string };
 	/** 草稿落盘（群聊 / 跨会话保留时只存本地） */
 	persistComposerDraft: (sid: string, localKey: string, text: string, ts: number) => void;
 	taRef: { current: HTMLTextAreaElement | null };
@@ -61,6 +65,9 @@ export function useChatInputDraftSync(params: ChatInputDraftSyncParams): void {
 		setText,
 		setMenu,
 		refreshMenus,
+		cancelPendingFileSearch,
+		atReqRef,
+		menuTextRef,
 		persistComposerDraft,
 		taRef,
 		textMirrorRef,
@@ -110,12 +117,16 @@ export function useChatInputDraftSync(params: ChatInputDraftSyncParams): void {
 
 	useEffect(() => {
 		draftScopeRef.current = draftSessionKey;
+		// 切会话时作废上一会话仍在途的 @ 搜索，避免旧异步结果回灌到新会话输入框
+		cancelPendingFileSearch();
+		atReqRef.current += 1;
 		const carryInfo = pendingCarryOverRef.current;
 		pendingCarryOverRef.current = null;
 
 		if (preserveAcrossRef.current) {
 			// 全局共享草稿模式：切换对话保留当前输入框内容（含已清空状态），不恢复目标对话的旧草稿
 			touchedRef.current = Boolean(textMirrorRef.current.trim());
+			menuTextRef.current = textMirrorRef.current;
 			setMenu(null);
 			historyIndexRef.current = -1;
 			return;
@@ -154,6 +165,7 @@ export function useChatInputDraftSync(params: ChatInputDraftSyncParams): void {
 			lastEditTsRef.current = 0;
 			setText("");
 		}
+		menuTextRef.current = textMirrorRef.current;
 		setMenu(null);
 		historyIndexRef.current = -1;
 		// eslint-disable-next-line react-hooks/exhaustive-deps

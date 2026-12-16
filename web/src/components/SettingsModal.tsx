@@ -1,5 +1,6 @@
 import "../styles/settings.css";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { copyTextToClipboard } from "../use-copy-feedback";
 
 import {
 	FiBox,
@@ -1595,7 +1596,8 @@ function LoadedSettingsModal({
 										type="button"
 										className="btn small"
 										onClick={() => {
-											navigator.clipboard.writeText(inspectingSkill.content || "").then(() => {
+											void copyTextToClipboard(inspectingSkill.content || "").then((ok) => {
+												if (!ok) return;
 												setInspectCopied(true);
 												setTimeout(() => setInspectCopied(false), 1500);
 											});

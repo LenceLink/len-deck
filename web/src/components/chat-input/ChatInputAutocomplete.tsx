@@ -81,9 +81,9 @@ export function ChatInputAutocomplete({
 		>
 			<div className="slash-menu-hint">
 				<span>{menu.kind === "slash" ? t("slashMenuHint") : t("atMenuHint")}</span>
-				<span className="slash-menu-close" onClick={onClose}>
+				<button type="button" className="slash-menu-close" onClick={onClose}>
 					Esc
-				</span>
+				</button>
 			</div>
 			{menu.kind === "slash" ? renderSlashRows() : renderAtRows()}
 			{groupDevices && menu.kind === "at" && groupConversationError && (

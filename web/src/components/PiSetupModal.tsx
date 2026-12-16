@@ -4,6 +4,7 @@ import type { ProviderOAuthFlowState, ProviderStatus } from "../types";
 import { useT } from "../i18n";
 import { appSend, useIsManaged } from "../app-globals";
 import { isDesktopShell } from "../desktop";
+import { useEscapeKey } from "../shortcut-stack";
 import { ProviderOAuthControls, type ProviderOAuthResultView } from "./ProviderOAuthControls";
 
 interface PiSetupModalProps {
@@ -32,6 +33,7 @@ export function PiSetupModal({
 	const [provider, setProvider] = useState("");
 	const [apiKey, setApiKey] = useState("");
 	const [saving, setSaving] = useState(false);
+	useEscapeKey(onClose);
 
 	useEffect(() => {
 		appSend({ type: "list_providers" });
@@ -78,8 +80,8 @@ export function PiSetupModal({
 	const installFailed = installResult !== null && !installResult.ok;
 
 	return (
-		<div className="modal-backdrop">
-			<div className="modal setup-modal">
+		<div className="modal-backdrop" onClick={onClose}>
+			<div className="modal setup-modal" onClick={(e) => e.stopPropagation()}>
 				<button type="button" className="modal-close" aria-label={t("close")} onClick={onClose}>
 					<FiX />
 				</button>

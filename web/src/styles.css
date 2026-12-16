@@ -4036,6 +4036,18 @@
 		color: var(--red);
 	}
 
+	/* 触屏设备扩大删除按钮可点热区，避免手指误触或点不中 */
+	@media (pointer: coarse) {
+		.attach-remove {
+			min-width: 28px;
+			min-height: 28px;
+			display: inline-flex;
+			align-items: center;
+			justify-content: center;
+			padding: 0;
+		}
+	}
+
 	.attach-hint {
 		font-size: calc(11.5px * var(--ui-font-scale, 1));
 		color: var(--text-faint);
@@ -17705,6 +17717,11 @@
 		margin-bottom: 6px;
 	}
 	.slash-menu-close {
+		background: transparent;
+		border: none;
+		padding: 0;
+		font: inherit;
+		color: inherit;
 		cursor: pointer;
 		opacity: 0.7;
 	}

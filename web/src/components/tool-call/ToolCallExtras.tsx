@@ -3,6 +3,7 @@ import { FiCopy, FiImage, FiTerminal } from "react-icons/fi";
 import { renderHighlightedCommand } from "../../bash-danger";
 import { openFilePreview } from "../../file-preview-bridge";
 import { useT } from "../../i18n";
+import { copyTextToClipboard } from "../../use-copy-feedback";
 import { parsePresentArgs, presentCardItems, primaryPreviewItem } from "../../present-items";
 import type { DelegateField } from "../../tool-args";
 import type { ToolCallStatusClass } from "../../tool-call-state";
@@ -310,7 +311,7 @@ export function CodemodeCard({
 									title={t("copy")}
 									onClick={(e) => {
 										e.stopPropagation();
-										void navigator.clipboard.writeText(img.path);
+										void copyTextToClipboard(img.path);
 									}}
 								>
 									<FiCopy />

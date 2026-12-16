@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { FiCheck, FiExternalLink, FiGlobe, FiSearch, FiShare2, FiX } from "react-icons/fi";
 import { isZhLocale, useI18n, useT } from "../../i18n";
 import { MCP_MARKETS } from "../../mcp-catalog";
+import { copyTextToClipboard } from "../../use-copy-feedback";
 
 export type McpMarketCategoryFilter = "all" | "cn" | "marketplace" | "community" | "official";
 
@@ -13,13 +14,11 @@ export function McpMarketView() {
 	const [copiedMarketId, setCopiedMarketId] = useState<string | null>(null);
 
 	const handleCopyMarketUrl = (id: string, url: string) => {
-		navigator.clipboard.writeText(url).then(
-			() => {
-				setCopiedMarketId(id);
-				setTimeout(() => setCopiedMarketId(null), 1500);
-			},
-			() => {},
-		);
+		void copyTextToClipboard(url).then((ok) => {
+			if (!ok) return;
+			setCopiedMarketId(id);
+			setTimeout(() => setCopiedMarketId(null), 1500);
+		});
 	};
 
 	const filteredMcpMarkets = useMemo(() => {

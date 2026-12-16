@@ -14,6 +14,7 @@ import { contextMenuItems, openContextMenu } from "../context-menu-state";
 import { openQuickAsk, type QuickAskReferenceSource } from "../quick-ask";
 import { SlotTabs, type SlotTab } from "./SlotTabs";
 import { copyTextToClipboard } from "../use-copy-feedback";
+import { randomUuid } from "../uuid";
 import { isRemoteWorkspaceUri, parseRemoteWorkspaceUri } from "../remote-ssh-client";
 import { DesktopPreview } from "./desktop-preview";
 import {
@@ -224,11 +225,13 @@ export const RightPanel = memo(function RightPanel({
 			const onUp = () => {
 				window.removeEventListener("pointermove", onMove);
 				window.removeEventListener("pointerup", onUp);
+				window.removeEventListener("pointercancel", onUp);
 				target.classList.remove("dragging");
 				document.body.classList.remove("rp-resizing");
 			};
 			window.addEventListener("pointermove", onMove);
 			window.addEventListener("pointerup", onUp);
+			window.addEventListener("pointercancel", onUp);
 		},
 		[rpWeights.files, rpWeights.widgets],
 	);
@@ -346,7 +349,7 @@ export const RightPanel = memo(function RightPanel({
 					onNotice("warning", t("fileTooLarge", { name: f.name, size: WS_UPLOAD_MAX_BYTES / 1024 / 1024 }));
 					continue;
 				}
-				const id = crypto.randomUUID();
+				const id = randomUuid();
 				const update = (patch: Partial<FileUploadProgress>) =>
 					setFileUploads((rows) => rows.map((row) => (row.id === id ? { ...row, ...patch } : row)));
 				setFileUploads((rows) => [...rows, { id, name: f.name, dir, phase: "reading", percent: 0 }]);

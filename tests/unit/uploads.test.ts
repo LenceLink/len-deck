@@ -83,6 +83,8 @@ describe("cleanupUploads", () => {
 		expect(r.bytes).toBe(1);
 		expect(r.dirs).toBe(1);
 		expect(() => statSyncStrict(old)).toThrow();
+		// 空目录必须真的从文件系统移除，而不是只把计数加一
+		expect(existsSync(join(uploadsRoot(dataDir), "c-old"))).toBe(false);
 		expect(statSyncStrict(fresh).isFile()).toBe(true);
 
 		r = await cleanupUploads(dataDir, 0);

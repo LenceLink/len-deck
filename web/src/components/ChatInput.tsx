@@ -494,6 +494,20 @@ export const ChatInput = memo(function ChatInput({
 	// 卸载时收尾：定时器与未完成的搜索等待一并作废，避免 setState 落在已卸挂的组件上
 	useEffect(() => () => cancelPendingFileSearch(), []);
 
+	// 补全菜单打开时点击外部关闭；菜单内与输入框内不处理，保证候选项点击仍能正常插入
+	useEffect(() => {
+		if (!menu) return;
+		const onPointerDown = (e: PointerEvent) => {
+			const target = e.target;
+			if (!(target instanceof Node)) return;
+			if (menuRef.current?.contains(target)) return;
+			if (taRef.current?.contains(target)) return;
+			setMenu(null);
+		};
+		document.addEventListener("pointerdown", onPointerDown, true);
+		return () => document.removeEventListener("pointerdown", onPointerDown, true);
+	}, [menu]);
+
 	// 跨会话草稿同步 / 恢复与目标撰写态自动退出：必须放在 refreshMenus 之后（hook 入参直接引用它）
 	// 且在外部槽位 hook 之后调用，保持「回填 → 草稿恢复」的副作用顺序
 	useChatInputDraftSync({
@@ -509,6 +523,9 @@ export const ChatInput = memo(function ChatInput({
 		setText,
 		setMenu,
 		refreshMenus,
+		cancelPendingFileSearch,
+		atReqRef,
+		menuTextRef,
 		persistComposerDraft,
 		taRef,
 		textMirrorRef,

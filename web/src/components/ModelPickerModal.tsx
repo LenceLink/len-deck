@@ -1,9 +1,11 @@
-import { memo, useEffect } from "react";
+import { memo } from "react";
 import { FiX } from "react-icons/fi";
 import type { ModelInfo, ProviderKeyInfo, ProviderStatus } from "../types";
 import { useT } from "../i18n";
 import { appSend } from "../app-globals";
 import { UniversalModelPicker, matchesModelId } from "./UniversalModelPicker";
+import { useOverlayZIndex } from "../overlay-stack";
+import { useEscapeKey } from "../shortcut-stack";
 
 export interface ModelPickerModalProps {
 	open?: boolean;
@@ -33,25 +35,15 @@ export const ModelPickerModal = memo(function ModelPickerModal({
 	title,
 }: ModelPickerModalProps) {
 	const t = useT();
-
-	useEffect(() => {
-		if (!open) return;
-		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.key === "Escape") {
-				e.preventDefault();
-				onClose();
-			}
-		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [open, onClose]);
+	const zIndex = useOverlayZIndex(open);
+	useEscapeKey(onClose, open);
 
 	if (!open) return null;
 
 	return (
 		<div
 			className="modal-backdrop"
-			style={{ zIndex: 1200, display: "flex", alignItems: "center", justifyContent: "center" }}
+			style={{ zIndex, display: "flex", alignItems: "center", justifyContent: "center" }}
 			onClick={(e) => {
 				if (e.target === e.currentTarget) onClose();
 			}}

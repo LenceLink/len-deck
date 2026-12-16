@@ -204,7 +204,10 @@ export async function git(
 	}
 	const stdout = await execute(args, input, overrides);
 	checkSignal(signal);
-	if (repoQueryKey) REPO_QUERY_CACHE.set(repoQueryKey, stdout);
+	if (repoQueryKey) {
+		if (REPO_QUERY_CACHE.size >= 256) REPO_QUERY_CACHE.clear();
+		REPO_QUERY_CACHE.set(repoQueryKey, stdout);
+	}
 	return stdout;
 }
 

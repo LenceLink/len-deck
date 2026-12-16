@@ -323,6 +323,7 @@ export function LeftPanelSearchView(props: LeftPanelSearchViewProps) {
 							aria-label={t("lpFilterPlaceholder")}
 							onChange={(e) => setFilterText(e.target.value)}
 							onKeyDown={(e) => {
+								if (e.nativeEvent.isComposing || e.keyCode === 229) return;
 								if (e.key === "Escape" && filterText) {
 									e.stopPropagation();
 									setFilterText("");
