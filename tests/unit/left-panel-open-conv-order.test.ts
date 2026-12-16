@@ -474,7 +474,11 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 
 		const chevronMatch = CSS.match(/\.lp-project-header-item \.lp-project-chevron\s*\{([^}]*)\}/);
 		expect(chevronMatch).toBeTruthy();
-		expect(chevronMatch![1]).toMatch(/transition:[\s\S]*?transform/);
+		expect(chevronMatch![1]).toMatch(/width:\s*14px/);
+		expect(chevronMatch![1]).toMatch(/height:\s*14px/);
+		expect(chevronMatch![1]).toMatch(/margin-right:\s*8px/);
+		expect(chevronMatch![1]).not.toMatch(/transform/);
+		expect(CSS).not.toMatch(/\.lp-project-head-row\.is-(?:collapsed|expanded)\s+\.lp-project-chevron/);
 	});
 
 	it("打开新项目时不会自动折叠已展开的其他项目", () => {
@@ -539,12 +543,16 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 
 		const chevron = container.querySelector<HTMLElement>(".lp-project-chevron");
 		expect(chevron).toBeTruthy();
+		const expandedIcon = chevron!.innerHTML;
+		expect(expandedIcon).toContain("<svg");
 
 		const collapsible = container.querySelector(".lp-history-collapsible");
 		expect(collapsible).toBeTruthy();
 		expect(collapsible?.classList.contains("expanded")).toBe(true);
 
 		act(() => chevron!.click());
+		expect(chevron!.innerHTML).not.toBe(expandedIcon);
+		expect(chevron!.innerHTML).toContain("<svg");
 
 		const treeChildren = container.querySelector(".lp-project-tree-children");
 		expect(treeChildren).toBeTruthy();

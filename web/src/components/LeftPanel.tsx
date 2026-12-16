@@ -17,6 +17,7 @@ import { AgentBotsSection } from "./AgentBotsSection";
 
 import { NativeCliCreateEntry } from "./NativeCliCreateEntry";
 import { FiCheck, FiChevronLeft, FiPlus, FiTrash2 } from "react-icons/fi";
+import { LuFolder, LuFolderOpen } from "react-icons/lu";
 import { LuFlaskConical } from "./extra-icons";
 import type {
 	ConversationSummary,
@@ -1876,15 +1877,7 @@ export const LeftPanel = memo(function LeftPanel({
 												}}
 												title={isCollapsed ? t("expandSection") : t("collapseSection")}
 											>
-												<svg
-													width="11"
-													height="11"
-													viewBox="0 0 12 12"
-													fill="currentColor"
-													style={{ display: "block" }}
-												>
-													<path d="M2.5 4h7l-3.5 5z" />
-												</svg>
+												{isCollapsed ? <LuFolder size={14} /> : <LuFolderOpen size={14} />}
 											</span>
 											{sbx && <LuFlaskConical className="project-icon sandbox-icon" />}
 											<span className="lp-project-name" title={dispName}>
