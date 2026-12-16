@@ -1,11 +1,12 @@
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { UniversalSession, UniversalSessionStore, MockAgentDriver } from "../../server/universal/index.js";
 import type { AgentEventSink } from "../../server/universal/driver-base.js";
-import type { ServerMessage, UiState } from "../../server/protocol.js";
+import type { PromptAttachment, ServerMessage, UiState } from "../../server/protocol.js";
+import { uploadsRoot } from "../../server/uploads.js";
 
 describe("UniversalSession background followUp queue drain", () => {
 	let dir: string;
@@ -357,6 +358,73 @@ describe("UniversalSession background followUp queue drain", () => {
 			const removed = localSession.removeQueued("followUp", "cancel me", 0, steerId);
 			expect(removed).toBe(true);
 			expect(ui?.queue.followUp).toEqual([]);
+		} finally {
+			localSession.dispose();
+		}
+	});
+
+	it("插话携带本地文件附件时，提交前物化并让附件卡片带可预览 path", async () => {
+		const drv = new MockAgentDriver(dir);
+		let steerAttachments: PromptAttachment[] | undefined;
+		drv.sendPrompt = async (text, _attachments, sink) => {
+			sentPrompts.push({ text, cwd: dir, sink });
+		};
+		drv.steerTurn = async (_sid, text, attachments) => {
+			steerAttachments = attachments;
+			sentPrompts[0]?.sink.onUserMessageChunk?.(text);
+			return { ok: true };
+		};
+
+		const localSession = new UniversalSession({
+			clientId: "steer-attachment-test",
+			cwd: dir,
+			dataDir: dir,
+			agentDir: dir,
+			store: new UniversalSessionStore(dir, "mock"),
+			driver: drv,
+			send: (wire: ServerMessage) => {
+				if (wire.type === "snapshot") ui = wire.state;
+			},
+		});
+
+		try {
+			const s = localSession as unknown as {
+				turn: { driverSessionId: string | null } | null;
+				commitSteerItem: (turn: unknown, id: string) => Promise<void>;
+			};
+			const p1 = localSession.prompt("task 1");
+			await viWait(() => sentPrompts.length === 1);
+			if (s.turn) s.turn.driverSessionId = "sid-steer-attachment";
+
+			const payload = Buffer.from("fake-video-bytes");
+			await localSession.prompt("插话发视频", [
+				{
+					path: "",
+					name: "VID_demo.mp4",
+					fileData: payload.toString("base64"),
+					size: payload.length,
+					mimeType: "video/mp4",
+				},
+			]);
+			const steerId = ui?.queue.entries?.steering?.[0]?.id;
+			expect(steerId).toBeTruthy();
+			await s.commitSteerItem(s.turn, steerId!);
+
+			// 驱动收到已物化的附件：有 uploadPath、已剥离 base64，且文件真实落盘
+			const uploadPath = steerAttachments?.[0]?.uploadPath;
+			expect(uploadPath).toBeTruthy();
+			expect(uploadPath!.startsWith(uploadsRoot(dir))).toBe(true);
+			expect(steerAttachments?.[0]?.fileData).toBeUndefined();
+			expect(readFileSync(uploadPath!, "utf8")).toBe("fake-video-bytes");
+
+			// 会话里的附件卡片 details.path 指向落盘文件，前端可点击预览
+			await viWait(() => (ui?.messages ?? []).some((m) => m.role === "custom" && m.customType === "file"));
+			const card = (ui?.messages ?? []).find((m) => m.role === "custom" && m.customType === "file");
+			expect((card?.details as { path?: string } | undefined)?.path).toBe(uploadPath);
+
+			sentPrompts[0].sink.onTextDelta("done");
+			sentPrompts[0].sink.onTurnComplete();
+			await p1;
 		} finally {
 			localSession.dispose();
 		}

@@ -3844,6 +3844,15 @@ export class UniversalSession implements DispatchSession {
 		}
 		let res: { ok: boolean; reason?: string };
 		try {
+			// 插话附件在入队时尚未经过 prompt() 的物化流程：提交前补做一次，
+			// 让驱动拿到 uploadPath，同时后续 createAttachmentUiMessages 的卡片带 path 可点击预览。
+			if (item.attachments && item.attachments.length > 0) {
+				item.attachments = materializeUploads(item.attachments, {
+					clientId: this.clientId,
+					dataDir: this.dataDir,
+					maxInlineImageBytes: turn.driver.maxInlineImageBytes,
+				});
+			}
 			res = await turn.driver.steerTurn(sessionId, item.text, item.attachments);
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);
