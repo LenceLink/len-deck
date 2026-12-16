@@ -761,7 +761,7 @@ import {
 } from "./universal/index.js";
 import { DurableAgentService } from "./durable/index.js";
 import { probeAllEngines, probeEngine, getCachedEngineStatuses } from "./engine-probe.js";
-import type { EngineId } from "./protocol.js";
+import type { BgServer, EngineId } from "./protocol.js";
 
 import type { DispatchSession, EngineService } from "./engine-service.js";
 
@@ -805,6 +805,29 @@ function wireRunningRegistryHooks(svc: EngineService, engine: EngineId): void {
 	};
 }
 
+/** 同一底层 agy CLI 的引擎组（agy / agy-acp / agy-quick）互通后台任务列表，切换模式不丢失观测 */
+function wireAgySiblingBgHooks(svc: UniversalAgentService, engine: "agy" | "agy-acp" | "agy-quick"): void {
+	const siblingInstances = (): UniversalAgentService[] => {
+		const list: UniversalAgentService[] = [];
+		if (engine !== "agy" && agyServiceInstance) list.push(agyServiceInstance);
+		if (engine !== "agy-acp" && agyAcpServiceInstance) list.push(agyAcpServiceInstance);
+		if (engine !== "agy-quick" && agyQuickServiceInstance) list.push(agyQuickServiceInstance);
+		return list;
+	};
+	svc.siblingBgTasksProvider = () => {
+		const out: BgServer[] = [];
+		for (const sib of siblingInstances()) {
+			out.push(...sib.collectAllBgTasks());
+		}
+		return out;
+	};
+	svc.onBgTasksChanged = () => {
+		for (const sib of siblingInstances()) {
+			sib.refreshBgTasks();
+		}
+	};
+}
+
 function ensureEngine(engine: EngineId): EngineService {
 	if (engine === "codex") {
 		if (!codexServiceInstance) {
@@ -837,6 +860,7 @@ function ensureEngine(engine: EngineId): EngineService {
 			if (sharedQuiesced) agyServiceInstance.quiesce();
 			wireEngineHooks?.(agyServiceInstance);
 			wireRunningRegistryHooks(agyServiceInstance, "agy");
+			wireAgySiblingBgHooks(agyServiceInstance, "agy");
 		}
 		return agyServiceInstance;
 	}
@@ -854,6 +878,7 @@ function ensureEngine(engine: EngineId): EngineService {
 			if (sharedQuiesced) agyAcpServiceInstance.quiesce();
 			wireEngineHooks?.(agyAcpServiceInstance);
 			wireRunningRegistryHooks(agyAcpServiceInstance, "agy-acp");
+			wireAgySiblingBgHooks(agyAcpServiceInstance, "agy-acp");
 		}
 		return agyAcpServiceInstance;
 	}
@@ -906,6 +931,7 @@ function ensureEngine(engine: EngineId): EngineService {
 			if (sharedQuiesced) agyQuickServiceInstance.quiesce();
 			wireEngineHooks?.(agyQuickServiceInstance);
 			wireRunningRegistryHooks(agyQuickServiceInstance, "agy-quick");
+			wireAgySiblingBgHooks(agyQuickServiceInstance, "agy-quick");
 		}
 		return agyQuickServiceInstance;
 	}

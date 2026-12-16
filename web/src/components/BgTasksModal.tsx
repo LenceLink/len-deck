@@ -12,7 +12,7 @@ import {
 	FiTerminal,
 	FiX,
 } from "react-icons/fi";
-import type { BgServer, UiPluginInfo } from "../types";
+import type { BgServer, EngineId, UiPluginInfo } from "../types";
 import { useI18n, useT } from "../i18n";
 import { requestJson } from "../api-client";
 import { appSend, useEngineCapabilities } from "../app-globals";
@@ -32,7 +32,7 @@ interface BgTasksModalProps {
 	send?: (msg: { type: "plugin_message"; pluginId: string; payload: unknown }) => void;
 	onUiAction?: (item: UiSlotEntry) => void;
 	autoCleanupMin?: number;
-	onSwitchConversation?: (convId: string, cwd?: string) => void;
+	onSwitchConversation?: (convId: string, cwd?: string, engine?: EngineId) => void;
 }
 
 interface BgTaskLogState {
@@ -251,6 +251,7 @@ export function BgTasksModal({
 							const tidShort = shortTaskId(s.taskId);
 							const originLabel = s.originTitle || (s.origin ? s.origin.slice(-8) : null);
 							const meta = [
+								s.originEngine || null,
 								tidShort || null,
 								originLabel ? t("bgTaskSessionPrefix", { title: originLabel }) : null,
 								s.originCwd
@@ -294,7 +295,7 @@ export function BgTasksModal({
 																	: t("bgTaskSwitchToOrigin")
 													}
 													onClick={() => {
-														onSwitchConversation(s.origin!, s.originCwd);
+														onSwitchConversation(s.origin!, s.originCwd, s.originEngine);
 														onClose();
 													}}
 												>

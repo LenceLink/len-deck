@@ -39,6 +39,10 @@ export class UniversalAgentService implements EngineService {
 	onQuit?: () => boolean;
 	onEngineConversations?: ((clientId: string, conversations: ConversationSummary[]) => void) | undefined;
 	onEngineClientDisposed?: ((clientId: string) => void) | undefined;
+	/** 获取同底层 CLI 兄弟引擎实例上的活跃后台任务（如 agy / agy-acp / agy-quick 互查） */
+	siblingBgTasksProvider?: () => BgServer[];
+	/** 本实例内后台任务变化时触发，用于通知同族兄弟引擎同步刷新面板 */
+	onBgTasksChanged?: () => void;
 
 	constructor(opts: {
 		cwd: string;
@@ -103,6 +107,8 @@ export class UniversalAgentService implements EngineService {
 						notifyPeerViewers: (cwd, convId, opts) => this.notifyPeerViewers(clientId, cwd, convId, opts),
 						broadcastPeerDelta: (cwd, convId, msg) => this.broadcastPeerDelta(clientId, cwd, convId, msg),
 						listPeerBgTasks: () => this.listPeerBgTasks(clientId),
+						listSiblingEngineBgTasks: () => this.siblingBgTasksProvider?.() ?? [],
+						onBgTasksChanged: () => this.onBgTasksChanged?.(),
 						onLocalConversations: (conversations) => this.onEngineConversations?.(clientId, conversations),
 						onDisposed: () => this.onEngineClientDisposed?.(clientId),
 					});
@@ -422,5 +428,26 @@ export class UniversalAgentService implements EngineService {
 			}
 		}
 		return out;
+	}
+
+	/** 汇总本引擎服务实例内所有活跃会话的后台任务（供同族引擎实例聚合展示） */
+	collectAllBgTasks(): BgServer[] {
+		const combined = new Map<string, BgServer>();
+		for (const session of this.sessions.values()) {
+			if (session.isDisposed) continue;
+			for (const item of session.collectLocalAgyBgTasks()) {
+				const key = item.taskId || `${item.origin ?? ""}:${item.name ?? ""}:${item.since}`;
+				if (!combined.has(key)) combined.set(key, item);
+			}
+		}
+		return [...combined.values()];
+	}
+
+	/** 主动向本实例所有已连接客户端重推后台任务列表（由同族引擎任务变化触发） */
+	refreshBgTasks(): void {
+		for (const session of this.sessions.values()) {
+			if (session.isDisposed) continue;
+			session.refreshBgTasks();
+		}
 	}
 }

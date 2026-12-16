@@ -74,6 +74,8 @@ export interface BgServer {
 	originTitle?: string;
 	/** job 行：发起归属工作目录，便于跨目录一键跳转 */
 	originCwd?: string;
+	/** job 行：发起归属引擎（同族引擎聚合展示时区分来源与跨引擎跳转） */
+	originEngine?: EngineId;
 	/** job 行：日志文件路径（面板上可直接复制去 read） */
 	logPath?: string;
 }

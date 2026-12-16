@@ -52,6 +52,7 @@ import type {
 	ClientMessage,
 	CommandDef,
 	ConversationSummary,
+	EngineId,
 	McpEngineId,
 	McpScope,
 	ModelInfo,
@@ -76,6 +77,7 @@ import type {
 	WorktreeInfo,
 	SlashCommandInfo,
 } from "../protocol.js";
+import { isEngineId } from "../engine-catalog.js";
 import { FilesService } from "../files-service.js";
 import { uploadLimitBytes } from "../payload-limits.js";
 import { TerminalManager, loadCommands, makePersistentTerminalTools, saveCommandsFile } from "../terminals.js";
@@ -556,6 +558,8 @@ export class UniversalSession implements DispatchSession {
 	) => void;
 	private readonly broadcastPeerDelta?: (cwd: string, convId: string, msg: ServerMessage) => void;
 	private readonly listPeerBgTasks?: () => BgServer[];
+	private readonly listSiblingEngineBgTasks?: () => BgServer[];
+	private readonly onBgTasksChanged?: () => void;
 	private readonly onLocalConversations?: (conversations: ConversationSummary[]) => void;
 	private readonly onDisposed?: () => void;
 	private notifyingPeers = false;
@@ -613,6 +617,8 @@ export class UniversalSession implements DispatchSession {
 		) => void;
 		broadcastPeerDelta?: (cwd: string, convId: string, msg: ServerMessage) => void;
 		listPeerBgTasks?: () => BgServer[];
+		listSiblingEngineBgTasks?: () => BgServer[];
+		onBgTasksChanged?: () => void;
 		onLocalConversations?: (conversations: ConversationSummary[]) => void;
 		onDisposed?: () => void;
 	}) {
@@ -633,6 +639,8 @@ export class UniversalSession implements DispatchSession {
 		this.notifyPeerViewers = opts.notifyPeerViewers;
 		this.broadcastPeerDelta = opts.broadcastPeerDelta;
 		this.listPeerBgTasks = opts.listPeerBgTasks;
+		this.listSiblingEngineBgTasks = opts.listSiblingEngineBgTasks;
+		this.onBgTasksChanged = opts.onBgTasksChanged;
 		this.onLocalConversations = opts.onLocalConversations;
 		this.onDisposed = opts.onDisposed;
 		this.pluginCommandsProvider = opts.pluginCommandsProvider;
@@ -2232,7 +2240,7 @@ export class UniversalSession implements DispatchSession {
 									originCwd: this.cwd,
 									logPath: logMatch?.[1],
 								});
-								this.bg.push();
+								this.pushLocalBgTasksChanged();
 							} else if ((!existing.logPath && logMatch?.[1]) || (!existing.command && meta?.command)) {
 								this.agyBgTasks.set(taskId, {
 									...existing,
@@ -2240,7 +2248,7 @@ export class UniversalSession implements DispatchSession {
 									command: existing.command || meta?.command,
 									logPath: existing.logPath || logMatch?.[1],
 								});
-								this.bg.push();
+								this.pushLocalBgTasksChanged();
 							}
 						}
 					}
@@ -2292,7 +2300,7 @@ export class UniversalSession implements DispatchSession {
 									originCwd: this.cwd,
 									logPath: logMatch?.[1],
 								});
-								this.bg.push();
+								this.pushLocalBgTasksChanged();
 							}
 						} else if (meta.name === "manage_task" && meta.action === "kill" && meta.taskId) {
 							let deleted = this.agyBgTasks.delete(meta.taskId);
@@ -2311,7 +2319,7 @@ export class UniversalSession implements DispatchSession {
 								}
 							}
 							if (deleted) {
-								this.bg.push();
+								this.pushLocalBgTasksChanged();
 							}
 						} else if (meta.name === "Bash" || meta.name === "bash") {
 							const claudeBgMatch =
@@ -2332,16 +2340,16 @@ export class UniversalSession implements DispatchSession {
 									originCwd: this.cwd,
 									...(logPath ? { logPath } : {}),
 								});
-								this.bg.push();
+								this.pushLocalBgTasksChanged();
 							}
 						} else if ((meta.name === "TaskStop" || meta.name === "StopShell") && meta.taskStopId) {
 							if (this.agyBgTasks.delete(meta.taskStopId)) {
-								this.bg.push();
+								this.pushLocalBgTasksChanged();
 							}
 						} else if (meta.name === "TaskOutput" && meta.taskStopId) {
 							if (!/"status"\s*:\s*"running"/i.test(text) && !/Status:\s*running/i.test(text)) {
 								if (this.agyBgTasks.delete(meta.taskStopId)) {
-									this.bg.push();
+									this.pushLocalBgTasksChanged();
 								}
 							}
 						}
@@ -2444,7 +2452,7 @@ export class UniversalSession implements DispatchSession {
 							}
 						}
 					}
-					if (bgChanged) this.bg.push();
+					if (bgChanged) this.pushLocalBgTasksChanged();
 					this.handleUserMessageChunk(turn, chunkText);
 				},
 				onContextUsageUpdate: (usage) => {
@@ -6402,6 +6410,16 @@ export class UniversalSession implements DispatchSession {
 		await this.bg.listBgServers();
 	}
 
+	/** 仅向本客户端推送最新后台任务列表（不反向触发兄弟引擎，避免循环推送） */
+	refreshBgTasks(): void {
+		this.bg.push();
+	}
+
+	private pushLocalBgTasksChanged(): void {
+		this.bg.push();
+		this.onBgTasksChanged?.();
+	}
+
 	/**
 	 * 保证每个会话只有一个 agy 后台任务轮询器（2.5s）。
 	 * 以前每次 run_command 都新起一个 setInterval，长会话里几十个轮询并行、各自全量读 transcript，
@@ -6414,7 +6432,8 @@ export class UniversalSession implements DispatchSession {
 			this.agyBgPollTicks = 0;
 			return;
 		}
-		const initialCount = this.collectAgyBgTasks().length;
+		// 轮询仅统计本客户端本地任务，避免跨引擎/跨客户端的既有后台任务导致同步命令空转 5 分钟
+		const initialCount = this.collectLocalAgyBgTasks().length;
 		this.agyBgPollLastCount = initialCount;
 		this.agyBgPollSeenActive = initialCount > 0;
 		this.agyBgPollTicks = 0;
@@ -6424,11 +6443,11 @@ export class UniversalSession implements DispatchSession {
 				this.stopAgyBgPoll();
 				return;
 			}
-			const curCount = this.collectAgyBgTasks().length;
+			const curCount = this.collectLocalAgyBgTasks().length;
 			if (curCount > 0) this.agyBgPollSeenActive = true;
 			if (curCount !== this.agyBgPollLastCount) {
 				this.agyBgPollLastCount = curCount;
-				this.bg.push();
+				this.pushLocalBgTasksChanged();
 			}
 			// 任务曾经出现且现已全部结束，或启动 15s 后仍无后台任务（说明是同步命令），停止轮询
 			if ((this.agyBgPollSeenActive && curCount === 0) || (!this.agyBgPollSeenActive && this.agyBgPollTicks >= 6)) {
@@ -6648,18 +6667,20 @@ export class UniversalSession implements DispatchSession {
 				// 读取失败时忽略，回退内存态
 			}
 		}
+		const originEngine = isEngineId(this.engine) ? this.engine : undefined;
 		for (const [tid, item] of merged.entries()) {
 			const originConv = item.origin ? this.conversations.get(item.origin) : undefined;
 			merged.set(tid, {
 				...item,
 				originTitle: item.originTitle || originConv?.title || undefined,
 				originCwd: item.originCwd || this.cwd,
+				...(originEngine ? { originEngine: item.originEngine || originEngine } : {}),
 			});
 		}
 		return [...merged.values()];
 	}
 
-	/** 聚合本会话与同引擎其他客户端/Tab 的 agy 后台任务 */
+	/** 聚合本会话、同引擎其他客户端及同底层 CLI 引擎实例的 agy 后台任务 */
 	private collectAgyBgTasks(): BgServer[] {
 		const combined = new Map<string, BgServer>();
 		for (const item of this.collectLocalAgyBgTasks()) {
@@ -6667,6 +6688,10 @@ export class UniversalSession implements DispatchSession {
 			combined.set(key, item);
 		}
 		for (const item of this.listPeerBgTasks?.() ?? []) {
+			const key = item.taskId || `${item.origin ?? ""}:${item.name ?? ""}:${item.since}`;
+			if (!combined.has(key)) combined.set(key, item);
+		}
+		for (const item of this.listSiblingEngineBgTasks?.() ?? []) {
 			const key = item.taskId || `${item.origin ?? ""}:${item.name ?? ""}:${item.since}`;
 			if (!combined.has(key)) combined.set(key, item);
 		}

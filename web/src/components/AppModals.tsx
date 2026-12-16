@@ -196,7 +196,11 @@ export function AppModals({
 						send={send}
 						onUiAction={onUiAction}
 						autoCleanupMin={chat.settings?.bgAutoCleanupMin ?? 0}
-						onSwitchConversation={(convId, cwd) => {
+						onSwitchConversation={(convId, cwd, engine) => {
+							if (engine && engine !== chat.engine) {
+								void send({ type: "switch_conversation", id: convId, engine });
+								return;
+							}
 							if (cwd && cwd !== chat.state?.cwd) {
 								void send({ type: "set_cwd", path: cwd });
 							}
