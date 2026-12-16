@@ -52,9 +52,16 @@ export function diffStreamingCues(
 		}
 	}
 
+	const isSwitchingActive = Boolean(activeId && prevActiveId && prevActiveId !== activeId);
 	const finishedConvs: StreamingCueFinished[] = [];
 	for (const [id, wasStreaming] of prevMap.entries()) {
 		if (!wasStreaming) continue;
+		// 切换会话首拍时，刚切走的 prevActiveId 在 conversations 列表中可能滞后仍为 false，
+		// 暂保持其运行态并跳过本拍 finished 判定，避免从运行中会话切到空闲会话时误响完成提示音。
+		if (isSwitchingActive && id === prevActiveId && currentMap.has(id) && !currentMap.get(id)) {
+			currentMap.set(id, true);
+			continue;
+		}
 		if (currentMap.has(id) && !currentMap.get(id)) {
 			const c = conversations.find((item) => item.id === id);
 			finishedConvs.push({

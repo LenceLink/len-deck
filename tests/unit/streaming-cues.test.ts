@@ -242,4 +242,23 @@ describe("diffStreamingCues", () => {
 		const res = diffStreamingCues(prev, "c1", true, convs);
 		expect(res.startCue).toBe(true);
 	});
+
+	it("【核心回归】从运行中会话切到非运行中会话首拍 + conversations 列表滞后 → 绝不误响 done", () => {
+		const prev = new Map([
+			["c1", true],
+			["c2", false],
+		]);
+		const laggedConvs: StreamingCueConversation[] = [
+			{ id: "c1", title: "运行中会话", isStreaming: false },
+			{ id: "c2", title: "空闲会话", isStreaming: false },
+		];
+		const res = diffStreamingCues(prev, "c2", false, laggedConvs, "c1");
+		expect(res.startCue).toBe(false);
+		expect(res.finishedConvs).toEqual([]);
+		expect(res.nextMap.get("c1")).toBe(true);
+
+		// 下一拍（已在 c2 稳定）若后台 c1 确实结束，正常触发后台 finishedConvs
+		const nextRes = diffStreamingCues(res.nextMap, "c2", false, laggedConvs, "c2");
+		expect(nextRes.finishedConvs).toEqual([{ id: "c1", title: "运行中会话", isActive: false, isSubagent: false }]);
+	});
 });
