@@ -762,7 +762,7 @@ export const DEFAULT_DARK_MINIMAL_SETTINGS: ClientSettings = Object.freeze({
 	quickPhrases: ["继续", "上传发布", "上传github", "处理pr", "处理issue", "还有更好的方式吗", "关闭回复issue"],
 	quickPhrasesEnabled: true,
 	minimalNewChat: false,
-	preserveDraftAcrossConversations: false,
+	preserveDraftAcrossConversations: true,
 	reviewPrompt: "",
 	reviewDisabledSkills: ["reverse-engineer-anything"],
 	disabledPlugins: [
@@ -1701,7 +1701,7 @@ export class ClientStateStore {
 			quickPhrases: stored?.quickPhrases ?? [...DEFAULT_CLIENT_SETTINGS.quickPhrases],
 			quickPhrasesEnabled: stored?.quickPhrasesEnabled ?? true,
 			minimalNewChat: stored?.minimalNewChat ?? false,
-			preserveDraftAcrossConversations: stored?.preserveDraftAcrossConversations ?? false,
+			preserveDraftAcrossConversations: stored?.preserveDraftAcrossConversations ?? true,
 			reviewPrompt: stored?.reviewPrompt ?? "",
 			reviewDisabledSkills:
 				stored?.reviewDisabledSkills ?? (stored ? [] : [...DEFAULT_CLIENT_SETTINGS.reviewDisabledSkills]),
@@ -1879,7 +1879,7 @@ export class ClientStateStore {
 			quickPhrasesEnabled: settings.quickPhrasesEnabled ?? cur.quickPhrasesEnabled ?? true,
 			minimalNewChat: settings.minimalNewChat ?? cur.minimalNewChat ?? false,
 			preserveDraftAcrossConversations:
-				settings.preserveDraftAcrossConversations ?? cur.preserveDraftAcrossConversations ?? false,
+				settings.preserveDraftAcrossConversations ?? cur.preserveDraftAcrossConversations ?? true,
 			defaultAgentPreset: settings.defaultAgentPreset ?? cur.defaultAgentPreset ?? "standard",
 			defaultPermissionPreset:
 				settings.defaultPermissionPreset ?? cur.defaultPermissionPreset ?? "workspace-write-never",

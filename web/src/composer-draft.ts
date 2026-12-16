@@ -87,7 +87,7 @@ export function shouldPreserveDraftOnSwitch(
 	userEditedAfterSwitch: boolean,
 	targetMessageCount: number,
 	hasExistingDraftOnTarget: boolean,
-	preserveDraftAcrossConversations: boolean = false,
+	preserveDraftAcrossConversations: boolean = true,
 ): boolean {
 	if (!pendingCarry || !pendingCarry.trim()) return false;
 	if (userEditedAfterSwitch) return true;

@@ -110,7 +110,7 @@ export function useAppAttachments({
 	setAppDragOver,
 }: AppAttachmentsParams): AppAttachmentsResult {
 	const chatUploadMaxMb = useAppField("chatUploadMaxMb");
-	const preserveDraftAcrossConversations = chat.settings?.preserveDraftAcrossConversations ?? false;
+	const preserveDraftAcrossConversations = chat.settings?.preserveDraftAcrossConversations ?? true;
 	const preserveDraftAcrossRef = useRef(preserveDraftAcrossConversations);
 	preserveDraftAcrossRef.current = preserveDraftAcrossConversations;
 	const draftAttachmentsBySessionRef = useRef<Map<string, PendingAttachment[]>>(new Map());

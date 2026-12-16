@@ -397,10 +397,10 @@ export function DisplayBehaviorSection({ settings, qaModels, setPartial }: Displ
 			<ToggleRow
 				title={t("preserveDraftAcrossConversations")}
 				tip={t("preserveDraftAcrossConversationsDesc")}
-				enabled={settings.preserveDraftAcrossConversations ?? false}
+				enabled={settings.preserveDraftAcrossConversations ?? true}
 				onToggle={() =>
 					setPartial({
-						preserveDraftAcrossConversations: !(settings.preserveDraftAcrossConversations ?? false),
+						preserveDraftAcrossConversations: !(settings.preserveDraftAcrossConversations ?? true),
 					})
 				}
 			/>

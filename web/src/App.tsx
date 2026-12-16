@@ -1881,7 +1881,7 @@ export function App() {
 													conversationId={chat.activeConversationId || chat.state?.conversationId || ""}
 													sessionDraft={chat.state?.draft ?? null}
 													sessionId={chat.state?.sessionId ?? ""}
-													preserveDraftAcrossConversations={chat.settings?.preserveDraftAcrossConversations ?? false}
+													preserveDraftAcrossConversations={chat.settings?.preserveDraftAcrossConversations ?? true}
 													agySteerOnSend={chat.settings?.agySteerOnSend ?? true}
 													goal={chat.goal}
 													goalModeEnabled={chat.settings?.goalModeEnabled !== false}

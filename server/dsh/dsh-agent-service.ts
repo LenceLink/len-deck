@@ -328,7 +328,7 @@ const DEFAULT_SETTINGS: DshSettings = {
 	quickPhrases: [],
 	quickPhrasesEnabled: true,
 	minimalNewChat: false,
-	preserveDraftAcrossConversations: false,
+	preserveDraftAcrossConversations: true,
 	promptTemplate: "",
 	promptOverrides: {},
 	promptDisabled: [],
@@ -577,7 +577,7 @@ export class DshClientSession implements DispatchSession {
 				quickPhrases: savedSettings.quickPhrases ?? [],
 				quickPhrasesEnabled: savedSettings.quickPhrasesEnabled ?? true,
 				minimalNewChat: savedSettings.minimalNewChat ?? false,
-				preserveDraftAcrossConversations: savedSettings.preserveDraftAcrossConversations ?? false,
+				preserveDraftAcrossConversations: savedSettings.preserveDraftAcrossConversations ?? true,
 				promptTemplate: savedSettings.promptTemplate ?? "",
 				promptOverrides: savedSettings.promptOverrides ?? {},
 				promptDisabled: savedSettings.promptDisabled ?? [],
@@ -3950,7 +3950,7 @@ export class DshClientSession implements DispatchSession {
 			quickPhrases: [...this.settings.quickPhrases],
 			quickPhrasesEnabled: this.settings.quickPhrasesEnabled,
 			minimalNewChat: this.settings.minimalNewChat,
-			preserveDraftAcrossConversations: this.settings.preserveDraftAcrossConversations ?? false,
+			preserveDraftAcrossConversations: this.settings.preserveDraftAcrossConversations ?? true,
 			quickPhrasesSeeded: this.stateStore.getQuickPhrasesSeeded(),
 		};
 		this.emit({ type: "settings_state", settings });

@@ -650,7 +650,7 @@ export class SettingsService {
 				quickPhrases: [...this.settings.quickPhrases],
 				quickPhrasesEnabled: this.settings.quickPhrasesEnabled,
 				minimalNewChat: this.settings.minimalNewChat,
-				preserveDraftAcrossConversations: this.settings.preserveDraftAcrossConversations ?? false,
+				preserveDraftAcrossConversations: this.settings.preserveDraftAcrossConversations ?? true,
 				quickPhrasesSeeded: this.host.stateStore.getQuickPhrasesSeeded(),
 				mcpServers: mcp.servers,
 				mcpGlobalConfigPath: mcp.globalPath,

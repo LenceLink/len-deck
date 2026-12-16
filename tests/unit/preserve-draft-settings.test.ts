@@ -46,27 +46,27 @@ function makeHost(store: ClientStateStore): SettingsHost & { emitted: unknown[] 
 }
 
 describe("preserveDraftAcrossConversations 配置项", () => {
-	it("默认值为 false", () => {
+	it("默认值为 true", () => {
 		const store = tempStore();
 		const host = makeHost(store);
 		const svc = new SettingsService(host, templates);
 
-		expect(svc.current.preserveDraftAcrossConversations).toBe(false);
+		expect(svc.current.preserveDraftAcrossConversations).toBe(true);
 	});
 
-	it("SettingsService.set 可以将开关设为 true 并持久化", async () => {
+	it("SettingsService.set 可以将开关设为 false 并持久化", async () => {
 		const store = tempStore();
 		const host = makeHost(store);
 		const svc = new SettingsService(host, templates);
-
-		await svc.set({ preserveDraftAcrossConversations: true });
-		expect(svc.current.preserveDraftAcrossConversations).toBe(true);
-
-		const svc2 = new SettingsService(host, templates);
-		expect(svc2.current.preserveDraftAcrossConversations).toBe(true);
 
 		await svc.set({ preserveDraftAcrossConversations: false });
 		expect(svc.current.preserveDraftAcrossConversations).toBe(false);
+
+		const svc2 = new SettingsService(host, templates);
+		expect(svc2.current.preserveDraftAcrossConversations).toBe(false);
+
+		await svc.set({ preserveDraftAcrossConversations: true });
+		expect(svc.current.preserveDraftAcrossConversations).toBe(true);
 	});
 
 	it("预设字段名单收录了 preserveDraftAcrossConversations", () => {

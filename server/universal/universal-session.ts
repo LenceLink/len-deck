@@ -7620,7 +7620,7 @@ export class UniversalSession implements DispatchSession {
 			quickPhrases: s?.quickPhrases ?? [],
 			quickPhrasesEnabled: s?.quickPhrasesEnabled ?? true,
 			minimalNewChat: s?.minimalNewChat ?? false,
-			preserveDraftAcrossConversations: s?.preserveDraftAcrossConversations ?? false,
+			preserveDraftAcrossConversations: s?.preserveDraftAcrossConversations ?? true,
 			quickPhrasesSeeded: this.stateStore?.getQuickPhrasesSeeded() ?? true,
 			...(() => {
 				const mcp = listAllEnginesMcpServers({
