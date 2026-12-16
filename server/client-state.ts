@@ -28,7 +28,12 @@ import { UI_SLOTS } from "./plugin-ui-slots.js";
 import { BUILTIN_SOUL_TEXTS, DEFAULT_PROMPT_DISABLED, isPromptToken } from "./prompt-composer.js";
 import { isPromptOnlyPreset } from "./preset-fields.js";
 import type { EngineId, QueueMode, ThinkingLevel, UiAlign, UiLayoutPrefs, UiSlotId } from "./protocol.js";
-import { mergeQuickAskSettings, normalizeQuickAskSettings, type QuickAskSettings } from "./quick-ask-settings.js";
+import {
+	DEFAULT_QUICK_ASK_TRANSLATE_PROMPT,
+	mergeQuickAskSettings,
+	normalizeQuickAskSettings,
+	type QuickAskSettings,
+} from "./quick-ask-settings.js";
 import { mergeBotDraftSettings, normalizeBotDraftSettings, type BotDraftSettings } from "./bot-draft-settings.js";
 
 export type PromptMode = "append" | "replace";
@@ -739,7 +744,7 @@ export const DEFAULT_DARK_MINIMAL_SETTINGS: ClientSettings = Object.freeze({
 	quickAskTranslateEnabled: true,
 	quickAskTranslateTarget: "auto",
 	quickAskTranslateStyle: "natural",
-	quickAskTranslatePrompt: "将以下文字翻译成{{targetLanguage}}，只输出译文，保留代码与专有名词。\n{{input}}",
+	quickAskTranslatePrompt: DEFAULT_QUICK_ASK_TRANSLATE_PROMPT,
 	quickAskReferenceMenus: true,
 	quickAskConversationScope: "recent",
 	quickAskFolderScope: "listing",

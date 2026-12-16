@@ -62,24 +62,17 @@ export const QUICK_ASK_LANGUAGE_LABELS: Record<string, string> = {
 	tr: "Türkçe",
 };
 
-/** 默认翻译模板；待翻译内容会由 translateSelectionPrompt 用 <source_text> 标签包裹。 */
+/** 默认翻译模板：风格、边界说明与 <source_text> 标签都在模板内，函数只做占位符替换。 */
 export const DEFAULT_TRANSLATE_PROMPT =
-	"将以下 <source_text> 标签内的文字翻译成{{targetLanguage}}，只输出译文，保留代码与专有名词。\n{{input}}";
+	"翻译风格：{{style}}。只翻译 <source_text> 标签内的内容，只输出译文，不要翻译或输出标签和本说明。\n" +
+	"将以下 <source_text> 标签内的文字翻译成{{targetLanguage}}，只输出译文，保留代码与专有名词。\n" +
+	"<source_text>\n{{input}}\n</source_text>";
 
-/** 翻译风格文案（按界面语言选择，避免英文指令与英文正文混淆）。 */
+/** 翻译风格文案，供模板 {{style}} 占位符替换。 */
 const TRANSLATE_STYLE_HINTS = {
-	natural: {
-		zh: "自然流畅，同时保留原意",
-		en: "Use natural, fluent phrasing while preserving the original meaning.",
-	},
-	literal: {
-		zh: "忠实原文，贴近原文措辞",
-		en: "Translate faithfully and stay close to the original wording.",
-	},
-	technical: {
-		zh: "使用准确的技术术语，保留代码与标识符",
-		en: "Use precise technical terminology and preserve code and identifiers.",
-	},
+	natural: "自然流畅，同时保留原意",
+	literal: "忠实原文，贴近原文措辞",
+	technical: "使用准确的技术术语，保留代码与标识符",
 } as const;
 
 export function translateSelectionPrompt(
@@ -95,14 +88,10 @@ export function translateSelectionPrompt(
 	const language = LANGUAGE_NAMES[code] || LANGUAGE_NAMES[code.split("-")[0]] || "English";
 	const template = settings?.quickAskTranslatePrompt?.trim() || DEFAULT_TRANSLATE_PROMPT;
 	const style = TRANSLATE_STYLE_HINTS[settings?.quickAskTranslateStyle || "natural"] ?? TRANSLATE_STYLE_HINTS.natural;
-	// 指令与风格放在待译文本之前，并用 <source_text> 标签隔离正文，防止模型把指令/风格行也翻译出来。
-	const instruction = locale.toLowerCase().startsWith("zh")
-		? `翻译风格：${style.zh}。只翻译 <source_text> 标签内的内容，只输出译文，不要翻译或输出标签和本说明。`
-		: `Translation style: ${style.en} Only translate the text inside <source_text>...</source_text>; output the translation only, without the tags or this instruction.`;
-	const body = template.replace(/\{\{(input|targetLanguage)\}\}/g, (_, field: string) =>
-		field === "input" ? `<source_text>\n${input}\n</source_text>` : language,
+	// 模板自行组织指令、风格与 <source_text> 边界，函数只替换占位符，不在模板外追加内容。
+	return template.replace(/\{\{(input|targetLanguage|style)\}\}/g, (_, field: string) =>
+		field === "input" ? input : field === "style" ? style : language,
 	);
-	return `${instruction}\n${body}`;
 }
 
 export async function readQuickAskResponse(

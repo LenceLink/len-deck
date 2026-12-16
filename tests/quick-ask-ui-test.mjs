@@ -33,7 +33,8 @@ const modelServer = createServer(async (req, res) => {
 		);
 	const latest = requests.at(-1).messages.at(-1);
 	const incremental = JSON.stringify(latest).includes("流式验证");
-	const translated = JSON.stringify(latest).includes("<source_text>");
+	const serializedLatest = JSON.stringify(latest);
+	const translated = serializedLatest.includes("<source_text>") || serializedLatest.includes("译成");
 	const answer = translated
 		? JSON.stringify(latest).includes("Japanese")
 			? "文字コマンドでコンピューターを操作できます。"
@@ -604,7 +605,7 @@ try {
 		await quickSettings.getByRole("button", { name: /^选中文字解释模板/ }).click();
 		await quickSettings.getByLabel("选中文字解释模板", { exact: true }).fill("简明解释: {{input}}");
 		await quickSettings.getByRole("button", { name: /^翻译模板/ }).click();
-		await quickSettings.getByLabel("翻译模板", { exact: true }).fill("译成{{targetLanguage}}：{{input}}");
+		await quickSettings.getByLabel("翻译模板", { exact: true }).fill("译成{{targetLanguage}}（{{style}}）：{{input}}");
 		await quickSettings.getByLabel("目标语言", { exact: true }).selectOption("ja");
 		await quickSettings.getByLabel("翻译风格", { exact: true }).selectOption("technical");
 		await quickSettings.getByLabel("默认显示原文对照", { exact: true }).check();
@@ -634,7 +635,7 @@ try {
 		await quickSettings.getByRole("button", { name: /^翻译模板/ }).click();
 		assert.equal(
 			await quickSettings.getByLabel("翻译模板", { exact: true }).inputValue(),
-			"译成{{targetLanguage}}：{{input}}",
+			"译成{{targetLanguage}}（{{style}}）：{{input}}",
 		);
 		await quickSettings.getByRole("button", { name: /^引用范围/ }).click();
 		assert.equal(await quickSettings.getByLabel("对话引用", { exact: true }).inputValue(), "full");
@@ -668,7 +669,7 @@ try {
 		);
 		const translatedRequest = JSON.stringify(requests.at(-1).messages);
 		assert(translatedRequest.includes("译成Japanese"));
-		assert(translatedRequest.includes("precise technical terminology") || translatedRequest.includes("准确的技术术语"));
+		assert(translatedRequest.includes("使用准确的技术术语"));
 		assert(!translatedRequest.includes("生成测试内容"), "translation does not silently include the main conversation");
 		if (process.env.PI_QUICK_ASK_TRANSLATION_SCREENSHOT)
 			await page.screenshot({ path: process.env.PI_QUICK_ASK_TRANSLATION_SCREENSHOT });

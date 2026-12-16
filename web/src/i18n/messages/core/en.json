@@ -2205,7 +2205,7 @@
 	"quickAskPromptEmpty": "Not set",
 	"quickAskResetSystemPrompt": "Clear system prompt",
 	"quickAskTranslatePrompt": "Translation template",
-	"quickAskTranslatePromptHint": "Use {{input}} for the source and {{targetLanguage}} for the target language. Saves on blur; leave empty to restore the default.",
+	"quickAskTranslatePromptHint": "Use {{input}} for the source, {{targetLanguage}} for the target language, and {{style}} for the translation style. Saves on blur; leave empty to restore the default.",
 	"quickAskResetTranslatePrompt": "Restore default translation template",
 	"quickAskTranslate": "Translate",
 	"quickAskTranslation": "Translation",

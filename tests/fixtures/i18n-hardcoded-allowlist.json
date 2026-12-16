@@ -327,12 +327,6 @@
 		},
 		{
 			"file": "web/src/components/QuickAskSettings.tsx",
-			"text": "将以下文字翻译成{{targetLanguage}}，只输出译文，保留代码与专有名词。\\n{{input}}",
-			"count": 1,
-			"reason": "data"
-		},
-		{
-			"file": "web/src/components/QuickAskSettings.tsx",
 			"text": "日本語",
 			"count": 1,
 			"reason": "data"
@@ -1167,7 +1161,19 @@
 		},
 		{
 			"file": "web/src/quick-ask.ts",
-			"text": "将以下文字翻译成{{targetLanguage}}，只输出译文，保留代码与专有名词。\\n{{input}}",
+			"text": "使用准确的技术术语，保留代码与标识符",
+			"count": 1,
+			"reason": "data"
+		},
+		{
+			"file": "web/src/quick-ask.ts",
+			"text": "将以下 <source_text> 标签内的文字翻译成{{targetLanguage}}，只输出译文，保留代码与专有名词。\\n",
+			"count": 1,
+			"reason": "data"
+		},
+		{
+			"file": "web/src/quick-ask.ts",
+			"text": "忠实原文，贴近原文措辞",
 			"count": 1,
 			"reason": "data"
 		},
@@ -1186,6 +1192,18 @@
 		{
 			"file": "web/src/quick-ask.ts",
 			"text": "繁體中文",
+			"count": 1,
+			"reason": "data"
+		},
+		{
+			"file": "web/src/quick-ask.ts",
+			"text": "翻译风格：{{style}}。只翻译 <source_text> 标签内的内容，只输出译文，不要翻译或输出标签和本说明。\\n",
+			"count": 1,
+			"reason": "data"
+		},
+		{
+			"file": "web/src/quick-ask.ts",
+			"text": "自然流畅，同时保留原意",
 			"count": 1,
 			"reason": "data"
 		},

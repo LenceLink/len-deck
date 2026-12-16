@@ -2205,7 +2205,7 @@
 	"quickAskPromptEmpty": "未设置",
 	"quickAskResetSystemPrompt": "清空系统提示词",
 	"quickAskTranslatePrompt": "翻译模板",
-	"quickAskTranslatePromptHint": "用 {{input}} 表示原文，{{targetLanguage}} 表示目标语言。失焦自动保存，留空恢复默认。",
+	"quickAskTranslatePromptHint": "用 {{input}} 表示原文，{{targetLanguage}} 表示目标语言，{{style}} 表示翻译风格。失焦自动保存，留空恢复默认。",
 	"quickAskResetTranslatePrompt": "恢复默认翻译模板",
 	"quickAskTranslate": "翻译",
 	"quickAskTranslation": "翻译",

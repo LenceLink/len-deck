@@ -100,21 +100,18 @@ describe("quick ask explanation template", () => {
 });
 
 describe("quick ask translation requests", () => {
-	it("uses the interface language for automatic translation and preserves literal selection placeholders", () => {
-		const input = "price=$&; {{targetLanguage}}; {{input}}; $` $'";
+	it("substitutes template placeholders literally without adding anything outside the template", () => {
+		const input = "price=$&; {{targetLanguage}}; {{input}}; {{style}}; $` $'";
 		const prompt = translateSelectionPrompt(
 			{
-				quickAskTranslatePrompt: "Translate into {{targetLanguage}}: {{input}}",
+				quickAskTranslatePrompt: "Translate into {{targetLanguage}} [{{style}}]: {{input}}",
 				quickAskTranslateTarget: "auto",
 				quickAskTranslateStyle: "natural",
 			},
 			input,
 			"zh-TW",
 		);
-		expect(prompt).toContain(`Translate into Traditional Chinese: <source_text>\n${input}\n</source_text>`);
-		expect(prompt).toContain("自然流畅，同时保留原意");
-		expect(prompt.startsWith("翻译风格：")).toBe(true);
-		expect(prompt).not.toContain("Translation style:");
+		expect(prompt).toBe(`Translate into Traditional Chinese [自然流畅，同时保留原意]: ${input}`);
 	});
 	it("allows a result-card language override without changing saved preferences", () => {
 		const settings = {
@@ -122,12 +119,18 @@ describe("quick ask translation requests", () => {
 			quickAskTranslateTarget: "en" as const,
 			quickAskTranslateStyle: "technical" as const,
 		};
-		const prompt = translateSelectionPrompt(settings, "CLI", "zh", "ja");
-		expect(prompt).toContain("<source_text>\nCLI\n</source_text> → Japanese");
-		expect(prompt).toContain("使用准确的技术术语");
+		expect(translateSelectionPrompt(settings, "CLI", "zh", "ja")).toBe("CLI → Japanese");
 		expect(settings.quickAskTranslateTarget).toBe("en");
 	});
-	it("wraps the source text and puts style instructions before it for legacy templates", () => {
+	it("keeps the isolation instructions and source tags inside the default template", () => {
+		const prompt = translateSelectionPrompt(null, "Attachments", "zh");
+		expect(prompt).toContain("翻译风格：自然流畅，同时保留原意");
+		expect(prompt).toContain(
+			"将以下 <source_text> 标签内的文字翻译成Simplified Chinese，只输出译文，保留代码与专有名词。",
+		);
+		expect(prompt).toContain("<source_text>\nAttachments\n</source_text>");
+	});
+	it("does not wrap or prepend instructions for legacy templates", () => {
 		const prompt = translateSelectionPrompt(
 			{
 				quickAskTranslatePrompt: "将以下文字翻译成{{targetLanguage}}，只输出译文，保留代码与专有名词。\n{{input}}",
@@ -137,15 +140,7 @@ describe("quick ask translation requests", () => {
 			"Attachments",
 			"zh",
 		);
-		expect(prompt).toContain("<source_text>\nAttachments\n</source_text>");
-		expect(prompt.indexOf("翻译风格：")).toBeLessThan(prompt.indexOf("<source_text>"));
-		expect(prompt).not.toContain("Translation style:");
-		expect(prompt).toContain("将以下文字翻译成Simplified Chinese，只输出译文，保留代码与专有名词。");
-	});
-	it("uses English style instructions for non-Chinese interfaces", () => {
-		const prompt = translateSelectionPrompt(null, "Attachments", "en", "ja");
-		expect(prompt).toContain("Translation style: Use natural, fluent phrasing while preserving the original meaning.");
-		expect(prompt).toContain("<source_text>\nAttachments\n</source_text>");
+		expect(prompt).toBe("将以下文字翻译成Simplified Chinese，只输出译文，保留代码与专有名词。\nAttachments");
 	});
 });
 

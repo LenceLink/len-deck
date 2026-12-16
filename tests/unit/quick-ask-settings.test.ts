@@ -54,7 +54,8 @@ const defaults = {
 	quickAskTranslateEnabled: true,
 	quickAskTranslateTarget: "auto",
 	quickAskTranslateStyle: "natural",
-	quickAskTranslatePrompt: "将以下 <source_text> 标签内的文字翻译成{{targetLanguage}}，只输出译文，保留代码与专有名词。\n{{input}}",
+	quickAskTranslatePrompt:
+		"翻译风格：{{style}}。只翻译 <source_text> 标签内的内容，只输出译文，不要翻译或输出标签和本说明。\n将以下 <source_text> 标签内的文字翻译成{{targetLanguage}}，只输出译文，保留代码与专有名词。\n<source_text>\n{{input}}\n</source_text>",
 	quickAskReferenceMenus: true,
 	quickAskConversationScope: "recent",
 	quickAskFolderScope: "listing",

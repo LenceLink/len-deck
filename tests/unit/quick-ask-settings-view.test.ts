@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QuickAskSettings, type QuickAskPatch } from "../../web/src/components/QuickAskSettings.js";
+import { DEFAULT_TRANSLATE_PROMPT } from "../../web/src/quick-ask.js";
 import { useEscapeKey } from "../../web/src/shortcut-stack.js";
 import type { UiSettingsState } from "../../web/src/types.js";
 
@@ -87,12 +88,7 @@ describe("quick ask settings draft flush on close", () => {
 		["explain", "quickAskExplainPrompt", "Explain {{input}} briefly", "Explain {{input}} briefly"],
 		["explain", "quickAskExplainPrompt", "  ", "解释下: {{input}}"],
 		["translate", "quickAskTranslatePrompt", "Translate {{input}} literally", "Translate {{input}} literally"],
-		[
-			"translate",
-			"quickAskTranslatePrompt",
-			"  ",
-			"将以下文字翻译成{{targetLanguage}}，只输出译文，保留代码与专有名词。\n{{input}}",
-		],
+		["translate", "quickAskTranslatePrompt", "  ", DEFAULT_TRANSLATE_PROMPT],
 	])("saves the focused %s draft when Escape unmounts settings without blur (%j)", async (field, key, draft, saved) => {
 		const onChange = vi.fn();
 		await mount(onChange);
@@ -185,11 +181,7 @@ describe("quick ask settings draft flush on close", () => {
 	it.each([
 		["system", "quickAskSystemPrompt", ""],
 		["explain", "quickAskExplainPrompt", "解释下: {{input}}"],
-		[
-			"translate",
-			"quickAskTranslatePrompt",
-			"将以下文字翻译成{{targetLanguage}}，只输出译文，保留代码与专有名词。\n{{input}}",
-		],
+		["translate", "quickAskTranslatePrompt", DEFAULT_TRANSLATE_PROMPT],
 	])("resets only the %s prompt", async (field, key, fallback) => {
 		const onChange = vi.fn();
 		await mount(onChange);
