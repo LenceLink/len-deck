@@ -648,7 +648,7 @@
 		"editBeforeCompactionWarning": "该消息位于歷史压缩之前，重新发送将回退到此位置，并移除之后的压缩记录与所有后续對話。",
 		"rollbackBeforeCompactionWarning": "该消息位于歷史压缩之前，确认回滚将一并移除之后的压缩记录与所有后续對話。",
 		"editPlaceholder": "修改問題內容…",
-		"editAttachmentHint": "原附件已保留，可貼上/拖入新圖片或檔案 · ⌘/Ctrl+Enter 提交 · Esc 取消",
+		"editAttachmentHint": "原附件已保留，可貼上/拖入新圖片或檔案 · {key} 提交 · Esc 取消",
 		"expandMsg": "展開",
 		"collapseMsg": "收合",
 		"toolCalls": "工具呼叫",

@@ -648,7 +648,7 @@
 		"editBeforeCompactionWarning": "This message is before a compaction. Resending will roll back to here and discard later compactions and all subsequent messages.",
 		"rollbackBeforeCompactionWarning": "This message is before a compaction. Rolling back will also discard later compactions and all subsequent messages.",
 		"editPlaceholder": "Измените текст вопроса…",
-		"editAttachmentHint": "Исходные вложения сохранены, Вы можете вставить или перетащить новые изображения либо файлы · ⌘/Ctrl+Enter — отправить · Esc — отмена",
+		"editAttachmentHint": "Исходные вложения сохранены, Вы можете вставить или перетащить новые изображения либо файлы · {key} — отправить · Esc — отмена",
 		"expandMsg": "Развернуть",
 		"collapseMsg": "Свернуть",
 		"toolCalls": "вызовы инструментов",

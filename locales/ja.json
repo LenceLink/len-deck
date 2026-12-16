@@ -648,7 +648,7 @@
 		"editBeforeCompactionWarning": "This message is before a compaction. Resending will roll back to here and discard later compactions and all subsequent messages.",
 		"rollbackBeforeCompactionWarning": "This message is before a compaction. Rolling back will also discard later compactions and all subsequent messages.",
 		"editPlaceholder": "質問内容を修正します…",
-		"editAttachmentHint": "元の添付は保持されます。新しい画像やファイルを貼り付け/ドラッグできます ・ ⌘/Ctrl+Enter で送信 ・ Esc でキャンセルします",
+		"editAttachmentHint": "元の添付は保持されます。新しい画像やファイルを貼り付け/ドラッグできます ・ {key} で送信 ・ Esc でキャンセルします",
 		"expandMsg": "展開",
 		"collapseMsg": "折りたたむ",
 		"toolCalls": "ツール呼び出し",

@@ -24,10 +24,10 @@ describe("composer-keys resolveEffectiveSendKey", () => {
 		expect(resolveEffectiveSendKey("mod-enter", false)).toBe("mod-enter");
 	});
 
-	it("未设置时：触屏设备缺省为 mod-enter，桌面缺省为 enter", () => {
-		expect(resolveEffectiveSendKey(null, true)).toBe("mod-enter");
+	it("未设置时：无论是否触屏均默认 enter", () => {
+		expect(resolveEffectiveSendKey(null, true)).toBe("enter");
 		expect(resolveEffectiveSendKey(null, false)).toBe("enter");
-		expect(resolveEffectiveSendKey(undefined, true)).toBe("mod-enter");
+		expect(resolveEffectiveSendKey(undefined, true)).toBe("enter");
 		expect(resolveEffectiveSendKey(undefined, false)).toBe("enter");
 	});
 });
@@ -43,6 +43,7 @@ describe("composer-keys resolveEnterAction", () => {
 		it("普通 Enter 发送", () => {
 			expect(resolveEnterAction({ key: "Enter", pref: "enter" })).toBe("send");
 			expect(resolveEnterAction({ key: "Enter", isTouch: false })).toBe("send");
+			expect(resolveEnterAction({ key: "Enter", isTouch: true })).toBe("send");
 		});
 
 		it("Shift+Enter 换行", () => {
@@ -63,27 +64,29 @@ describe("composer-keys resolveEnterAction", () => {
 	describe("mod-enter 模式（Enter 换行，Ctrl/Cmd+Enter 发送）", () => {
 		it("普通 Enter 换行", () => {
 			expect(resolveEnterAction({ key: "Enter", pref: "mod-enter" })).toBe("newline");
-			expect(resolveEnterAction({ key: "Enter", isTouch: true })).toBe("newline");
+			expect(resolveEnterAction({ key: "Enter", pref: "mod-enter", isTouch: true })).toBe("newline");
 		});
 
 		it("Shift+Enter 换行", () => {
 			expect(resolveEnterAction({ key: "Enter", shiftKey: true, pref: "mod-enter" })).toBe("newline");
-			expect(resolveEnterAction({ key: "Enter", shiftKey: true, isTouch: true })).toBe("newline");
+			expect(resolveEnterAction({ key: "Enter", shiftKey: true, pref: "mod-enter", isTouch: true })).toBe("newline");
 		});
 
 		it("Ctrl+Enter 发送", () => {
 			expect(resolveEnterAction({ key: "Enter", ctrlKey: true, pref: "mod-enter" })).toBe("send");
-			expect(resolveEnterAction({ key: "Enter", ctrlKey: true, isTouch: true })).toBe("send");
+			expect(resolveEnterAction({ key: "Enter", ctrlKey: true, pref: "mod-enter", isTouch: true })).toBe("send");
 		});
 
 		it("Cmd/Meta+Enter 发送", () => {
 			expect(resolveEnterAction({ key: "Enter", metaKey: true, pref: "mod-enter" })).toBe("send");
-			expect(resolveEnterAction({ key: "Enter", metaKey: true, isTouch: true })).toBe("send");
+			expect(resolveEnterAction({ key: "Enter", metaKey: true, pref: "mod-enter", isTouch: true })).toBe("send");
 		});
 
 		it("带 Shift 组合时不发送（换行）", () => {
 			expect(resolveEnterAction({ key: "Enter", ctrlKey: true, shiftKey: true, pref: "mod-enter" })).toBe("newline");
-			expect(resolveEnterAction({ key: "Enter", metaKey: true, shiftKey: true, pref: "mod-enter" })).toBe("newline");
+			expect(
+				resolveEnterAction({ key: "Enter", metaKey: true, shiftKey: true, pref: "mod-enter", isTouch: true }),
+			).toBe("newline");
 		});
 	});
 });

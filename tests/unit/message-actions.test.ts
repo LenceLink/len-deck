@@ -6,6 +6,7 @@ import { Message } from "../../web/src/components/Message";
 import { LanguageProvider } from "../../web/src/i18n";
 import { setAppSend } from "../../web/src/app-globals";
 import { getContextMenu, resetContextMenu } from "../../web/src/context-menu-state";
+import { _resetSendKeyCacheForTest, saveSendKeyPref } from "../../web/src/composer-keys";
 import type { UiSlotEntry } from "../../web/src/ui-slots";
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -55,6 +56,7 @@ afterEach(() => {
 	document.body.replaceChildren();
 	setAppSend(null);
 	resetContextMenu();
+	_resetSendKeyCacheForTest();
 	vi.clearAllMocks();
 	vi.unstubAllGlobals();
 });
@@ -78,6 +80,51 @@ it("pencil and user rollback open the inline editor and submit the selected ques
 	click('.msg-action[aria-label="rollback"]');
 	expect(container.querySelector("textarea")).not.toBeNull();
 	expect(send).not.toHaveBeenCalled();
+});
+it("inline editor follows the composer send-key setting (default Enter sends, Shift+Enter newline, Esc cancels)", () => {
+	mount();
+	const openEditor = () =>
+		act(() =>
+			[...container.querySelectorAll<HTMLButtonElement>(".msg-action")]
+				.find((button) => button.textContent?.includes("edit-reask"))!
+				.click(),
+		);
+	const textarea = () => container.querySelector<HTMLTextAreaElement>(".msg-editor-input")!;
+	const press = (init: KeyboardEventInit) =>
+		act(() => textarea().dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, ...init })));
+
+	openEditor();
+	const defaultHint = container.querySelector(".msg-editor-hint")?.textContent ?? "";
+	expect(defaultHint).toContain("Enter");
+	expect(defaultHint).not.toContain("⌘/Ctrl+Enter");
+	press({ key: "Enter", shiftKey: true });
+	expect(edit).not.toHaveBeenCalled();
+	expect(container.querySelector(".msg-editor")).not.toBeNull();
+
+	press({ key: "Escape" });
+	expect(container.querySelector(".msg-editor")).toBeNull();
+	expect(edit).not.toHaveBeenCalled();
+
+	openEditor();
+	press({ key: "Enter" });
+	expect(edit).toHaveBeenCalledWith("u1", "Original question", undefined);
+	expect(container.querySelector(".msg-editor")).toBeNull();
+});
+it("inline editor respects the mod-enter preference (Enter newline, Ctrl+Enter sends)", () => {
+	saveSendKeyPref("mod-enter");
+	mount();
+	act(() =>
+		[...container.querySelectorAll<HTMLButtonElement>(".msg-action")]
+			.find((button) => button.textContent?.includes("edit-reask"))!
+			.click(),
+	);
+	const textarea = container.querySelector<HTMLTextAreaElement>(".msg-editor-input")!;
+	expect(container.querySelector(".msg-editor-hint")?.textContent).toContain("⌘/Ctrl+Enter");
+	act(() => textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+	expect(edit).not.toHaveBeenCalled();
+	expect(container.querySelector(".msg-editor")).not.toBeNull();
+	act(() => textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true })));
+	expect(edit).toHaveBeenCalledWith("u1", "Original question", undefined);
 });
 it.each(["edit", "reask"])("%s restores stored image bytes before submitting", async (action) => {
 	const imageUrl = `/api/attachment/${"a".repeat(64)}`;

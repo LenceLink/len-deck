@@ -648,7 +648,7 @@
 		"editBeforeCompactionWarning": "This message is before a compaction. Resending will roll back to here and discard later compactions and all subsequent messages.",
 		"rollbackBeforeCompactionWarning": "This message is before a compaction. Rolling back will also discard later compactions and all subsequent messages.",
 		"editPlaceholder": "Soruyu düzenle…",
-		"editAttachmentHint": "Özgün ekler korundu — yeni resim veya dosya yapıştır/sürükle bırak · ⌘/Ctrl+Enter gönderir · Esc iptal eder",
+		"editAttachmentHint": "Özgün ekler korundu — yeni resim veya dosya yapıştır/sürükle bırak · {key} gönderir · Esc iptal eder",
 		"expandMsg": "Genişlet",
 		"collapseMsg": "Daralt",
 		"toolCalls": "araç çağrısı",

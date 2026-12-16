@@ -47,6 +47,7 @@ import { createPortal } from "react-dom";
 import { useFloatingPanel } from "../use-floating-panel";
 import { BUILTIN_UI_ITEMS, type UiSlotEntry } from "../ui-slots";
 import { appSend, useAppField } from "../app-globals";
+import { resolveEnterAction, useEffectiveSendKey } from "../composer-keys";
 import { isAbortedTurn } from "../aborted-turn";
 import {
 	asText,
@@ -196,6 +197,8 @@ export const Message = memo(function Message({
 	const [editDragOver, setEditDragOver] = useState(false);
 	const chatUploadMaxMb = useAppField("chatUploadMaxMb");
 	const engine = useAppField("engine");
+	// 回滚编辑框复用输入框的发送键设置（默认 Enter 发送、Shift+Enter 换行）
+	const effectiveSendKey = useEffectiveSendKey();
 	const editReadId = useRef(0);
 	const [editReads, setEditReads] = useState<{ id: number; name: string; percent: number | null }[]>([]);
 	const finishEditRead = (id: number) => setEditReads((prev) => prev.filter((read) => read.id !== id));
@@ -1281,17 +1284,29 @@ export const Message = memo(function Message({
 							}}
 							onKeyDown={(e) => {
 								if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-								if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+								if (e.key === "Escape") {
+									setEditing(false);
+									return;
+								}
+								const action = resolveEnterAction({
+									key: e.key,
+									shiftKey: e.shiftKey,
+									ctrlKey: e.ctrlKey,
+									metaKey: e.metaKey,
+									pref: effectiveSendKey,
+								});
+								if (action === "send") {
 									e.preventDefault();
 									submitEdit();
-								} else if (e.key === "Escape") {
-									setEditing(false);
 								}
 							}}
 						/>
 						<div className="msg-editor-actions">
 							<span className="msg-editor-hint">
-								<FiImage /> {t("editAttachmentHint")}
+								<FiImage />{" "}
+								{t("editAttachmentHint", {
+									key: effectiveSendKey === "enter" ? "Enter" : "⌘/Ctrl+Enter",
+								})}
 							</span>
 							<button type="button" className="btn sm" onClick={() => setEditing(false)}>
 								{t("cancel")}

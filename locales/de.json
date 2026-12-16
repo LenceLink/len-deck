@@ -648,7 +648,7 @@
 		"editBeforeCompactionWarning": "This message is before a compaction. Resending will roll back to here and discard later compactions and all subsequent messages.",
 		"rollbackBeforeCompactionWarning": "This message is before a compaction. Rolling back will also discard later compactions and all subsequent messages.",
 		"editPlaceholder": "Frage bearbeiten…",
-		"editAttachmentHint": "Bisherige Anhänge bleiben erhalten, Sie können neue Bilder oder Dateien einfügen/ablegen · ⌘/Strg+Enter zum Senden · Esc zum Abbrechen",
+		"editAttachmentHint": "Bisherige Anhänge bleiben erhalten, Sie können neue Bilder oder Dateien einfügen/ablegen · {key} zum Senden · Esc zum Abbrechen",
 		"expandMsg": "Ausklappen",
 		"collapseMsg": "Einklappen",
 		"toolCalls": "Tool-Aufrufe",

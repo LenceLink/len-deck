@@ -648,7 +648,7 @@
 		"editBeforeCompactionWarning": "This message is before a compaction. Resending will roll back to here and discard later compactions and all subsequent messages.",
 		"rollbackBeforeCompactionWarning": "This message is before a compaction. Rolling back will also discard later compactions and all subsequent messages.",
 		"editPlaceholder": "질문 내용을 수정해 주세요…",
-		"editAttachmentHint": "기존 첨부파일은 유지돼요. 새 이미지나 파일을 붙여넣거나 끌어다 놓을 수 있어요 · ⌘/Ctrl+Enter로 전송 · Esc로 취소",
+		"editAttachmentHint": "기존 첨부파일은 유지돼요. 새 이미지나 파일을 붙여넣거나 끌어다 놓을 수 있어요 · {key}로 전송 · Esc로 취소",
 		"expandMsg": "펼치기",
 		"collapseMsg": "접기",
 		"toolCalls": "도구 호출",

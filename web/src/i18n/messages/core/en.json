@@ -644,7 +644,7 @@
 	"editBeforeCompactionWarning": "This message is before a compaction. Resending will roll back to here and discard later compactions and all subsequent messages.",
 	"rollbackBeforeCompactionWarning": "This message is before a compaction. Rolling back will also discard later compactions and all subsequent messages.",
 	"editPlaceholder": "Edit the question…",
-	"editAttachmentHint": "Original attachments kept — paste/drop images or files · ⌘/Ctrl+Enter to submit · Esc to cancel",
+	"editAttachmentHint": "Original attachments kept — paste/drop images or files · {key} to submit · Esc to cancel",
 	"expandMsg": "Expand",
 	"collapseMsg": "Collapse",
 	"toolCalls": "tool calls",
