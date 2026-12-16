@@ -204,6 +204,8 @@ describe("LeftPanel 标题栏操作与项目管理", () => {
 		expect(makeDirMsg).toBeTruthy();
 		expect(makeDirMsg.setAsCwd).toBe(true);
 		expect(makeDirMsg.path).toContain("my-new-project");
+		// 创建后弹窗保持打开
+		expect(document.querySelector(".project-picker")).toBeTruthy();
 	});
 
 	it("项目管理面板：选择现有目录发送 set_cwd", () => {

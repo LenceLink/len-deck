@@ -269,15 +269,17 @@ export function DirectoryBrowser({
 			}
 			const fullPath = joinProjectPath(browsePath, trimmed);
 			if (onCreateProject) {
+				// 创建项目后保持弹窗打开，并刷新当前目录列表让新文件夹可见
 				onCreateProject(fullPath);
 			} else {
 				appSend({ type: "make_dir", path: fullPath });
-				onSelectDirectory(fullPath);
 			}
+			setTimeout(() => {
+				appSend({ type: "complete_path", path: browseQuery(browsePath) });
+			}, 80);
 			setShowNew(false);
 			setNewName("");
 			setLocalError(null);
-			onClose();
 		} else {
 			appSend({ type: "make_dir", path: `${browseQuery(browsePath)}${trimmed}` });
 			setTimeout(() => {
@@ -476,16 +478,20 @@ export function DirectoryBrowser({
 		const abs = base === "/" ? `/${trimmed}` : `${base}/${trimmed}`;
 		const uri = formatRemoteWorkspaceUri(sshUser, sshHost, port, abs);
 		if (mode === "project") {
+			// 创建远端项目后保持弹窗打开，并刷新当前远端目录列表
 			if (onCreateProject) {
 				onCreateProject(uri);
 			} else {
 				appSend({ type: "make_dir", path: uri });
-				onSelectDirectory(uri);
 			}
 			setShowRemoteNew(false);
 			setRemoteNewName("");
 			setRemoteCreateError(null);
-			onClose();
+			const conn = connectionId;
+			const dir = remoteCwd;
+			setTimeout(() => {
+				void loadRemoteDir(conn, dir);
+			}, 300);
 		} else {
 			appSend({ type: "make_dir", path: uri });
 			setRemoteNewName("");

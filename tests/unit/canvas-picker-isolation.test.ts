@@ -127,7 +127,7 @@ describe("Canvas & Picker 事件隔离与关闭防护", () => {
 		expect(parentWheel).not.toHaveBeenCalled();
 	});
 
-	it("DirectoryBrowser mode=project: 点击'创建并打开'时，若未传 onCreateProject 应自动兜底 make_dir 并回调 onSelectDirectory", () => {
+	it("DirectoryBrowser mode=project: 点击'创建并打开'时，若未传 onCreateProject 应自动兜底 make_dir，且不关闭弹窗", () => {
 		const sentMessages: any[] = [];
 		setAppSend((msg) => {
 			sentMessages.push(msg);
@@ -186,8 +186,8 @@ describe("Canvas & Picker 事件隔离与关闭防护", () => {
 				path: "/workspace/my-app/new-child-project",
 			},
 		]);
-		expect(onSelectDirectory).toHaveBeenCalledWith("/workspace/my-app/new-child-project");
-		expect(onClose).toHaveBeenCalledTimes(1);
+		expect(onSelectDirectory).not.toHaveBeenCalled();
+		expect(onClose).not.toHaveBeenCalled();
 
 		setAppSend(null);
 	});
@@ -239,7 +239,7 @@ describe("Canvas & Picker 事件隔离与关闭防护", () => {
 		});
 
 		expect(onCreateProject).toHaveBeenCalledWith("E:/t/c");
-		expect(onClose).toHaveBeenCalledTimes(1);
+		expect(onClose).not.toHaveBeenCalled();
 	});
 
 	it("DirectoryBrowser: 在 MACHINE_ROOT 机器根下新建按钮应为 aria-disabled 且有原因提示", () => {

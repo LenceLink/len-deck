@@ -280,9 +280,8 @@ export function AppModals({
 							setPluginDirPicker(null);
 						}}
 						onCreateProject={(path) => {
+							// 创建后保持弹窗打开，由用户确认选择或手动关闭
 							void send({ type: "make_dir", path });
-							pluginDirPicker.resolve({ ok: true, path });
-							setPluginDirPicker(null);
 						}}
 						mode="project"
 						className="project-picker"

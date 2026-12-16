@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from "react";
+import { appSend } from "../app-globals";
 import type { ProjectSummary } from "../types";
 import { useT } from "../i18n";
 import { FiFolder, FiFolderPlus, FiChevronDown, FiClock } from "react-icons/fi";
@@ -212,14 +213,15 @@ export function UniversalPathPicker({
 						onSelectCwd(p);
 						closePicker();
 					}}
-					onCreateProject={
-						onCreateProject
-							? (p) => {
-									onCreateProject(p);
-									closePicker();
-								}
-							: undefined
-					}
+					onCreateProject={(p) => {
+						// 创建目录后保持弹窗打开，不主动关闭选择器
+						if (onCreateProject) {
+							onCreateProject(p);
+						} else {
+							appSend({ type: "make_dir", path: p });
+							onSelectCwd(p);
+						}
+					}}
 					mode={mode}
 				/>
 			)}
