@@ -76,6 +76,16 @@ describe("highlightTextToLines", () => {
 		expect(highlightTextToLines(hljs, "hello", "plain.unknown", 1)).toBeNull();
 		expect(highlightTextToLines(hljs, "int a = 1;\nint b = 2;", "Foo.java", 99)).toBeNull();
 	});
+
+	it("markdown 跨行 emphasis span 内的空行保持空行数组，不生成空 span", () => {
+		const code = ["trigger: always_on", "", "## 执行时机", "acp_status"].join("\n");
+		const lines = highlightTextToLines(hljs, code, "rules.md", 4);
+		expect(lines).not.toBeNull();
+		expect(lines).toHaveLength(4);
+		expect(flattenClasses(lines![0])).toContain("hljs-emphasis");
+		expect(lines![1]).toEqual([]);
+		expect(flattenClasses(lines![2])).toContain("hljs-emphasis");
+	});
 });
 
 describe("highlightDiffHunkLines & renderHighlightedDiffLine", () => {

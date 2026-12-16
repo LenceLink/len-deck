@@ -25,8 +25,10 @@ export function splitCodeLines(node: ReactNode): ReactNode[][] {
 			const kids = el.props?.children;
 			const rest = { ...el.props, children: undefined };
 			const sub = kids == null ? ([] as ReactNode[][]) : walk(kids);
-			if (sub.length === 0) return [[createElement(el.type as never, rest)]];
-			return sub.map((seg) => [createElement(el.type as never, rest, ...seg)]);
+			// 无 children 的空元素不产生节点，保持空行数组语义
+			if (sub.length === 0) return [[]];
+			// 跨行 token span 拆出的空行分段不能生成空元素，否则高亮层该行没有文本节点会高度塌缩
+			return sub.map((seg) => (seg.length === 0 ? [] : [createElement(el.type as never, rest, ...seg)]));
 		}
 		return [[n]];
 	};

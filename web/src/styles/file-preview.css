@@ -79,6 +79,11 @@
 	width: 100%;
 }
 
+/* 每个高亮行至少占一行高，避免空节点导致行高坍缩、与 textarea 选区纵向错位 */
+.fp-edit-hl-line {
+	min-height: 1.6em;
+}
+
 /* 锁定高亮 token 字重与字形，避免粗体/斜体改变字符宽度导致与 textarea 折行错位 */
 .fp-edit-highlight-inner * {
 	font-weight: inherit !important;

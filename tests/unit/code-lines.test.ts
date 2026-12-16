@@ -72,11 +72,18 @@ describe("splitCodeLines", () => {
 		expect(cloned.props.children).toBe("42");
 	});
 
-	it("空数组 / 无 children 的 span 兜底为单行", () => {
+	it("跨行 token span 内的空行保持空行数组，不生成空 span", () => {
+		const lines = splitCodeLines(span("hljs-emphasis", "a\n\nb"));
+		expect(lines).toHaveLength(3);
+		expect(lines[0]).toEqual([span("hljs-emphasis", "a")]);
+		expect(lines[1]).toEqual([]);
+		expect(lines[2]).toEqual([span("hljs-emphasis", "b")]);
+	});
+
+	it("空数组 / 无 children 的 span 返回空行，不生成空元素", () => {
 		expect(splitCodeLines([])).toEqual([]);
 		const empty = span("hljs-params", undefined);
-		const [line] = splitCodeLines(empty);
-		expect(line[0]).toBeTruthy();
+		expect(splitCodeLines(empty)).toEqual([[]]);
 	});
 	it("按 code 元素的内部 children 切分（PreWithCopy 的真实用法）", () => {
 		const codeEl = createElement("code", { className: "hljs language-ts" }, [
