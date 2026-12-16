@@ -111,8 +111,10 @@ describe("quick ask translation requests", () => {
 			input,
 			"zh-TW",
 		);
-		expect(prompt).toContain(`Translate into Traditional Chinese: ${input}`);
-		expect(prompt).toContain("natural, fluent");
+		expect(prompt).toContain(`Translate into Traditional Chinese: <source_text>\n${input}\n</source_text>`);
+		expect(prompt).toContain("自然流畅，同时保留原意");
+		expect(prompt.startsWith("翻译风格：")).toBe(true);
+		expect(prompt).not.toContain("Translation style:");
 	});
 	it("allows a result-card language override without changing saved preferences", () => {
 		const settings = {
@@ -120,9 +122,30 @@ describe("quick ask translation requests", () => {
 			quickAskTranslateTarget: "en" as const,
 			quickAskTranslateStyle: "technical" as const,
 		};
-		expect(translateSelectionPrompt(settings, "CLI", "zh", "ja")).toContain("CLI → Japanese");
-		expect(translateSelectionPrompt(settings, "CLI", "zh", "ja")).toContain("precise technical terminology");
+		const prompt = translateSelectionPrompt(settings, "CLI", "zh", "ja");
+		expect(prompt).toContain("<source_text>\nCLI\n</source_text> → Japanese");
+		expect(prompt).toContain("使用准确的技术术语");
 		expect(settings.quickAskTranslateTarget).toBe("en");
+	});
+	it("wraps the source text and puts style instructions before it for legacy templates", () => {
+		const prompt = translateSelectionPrompt(
+			{
+				quickAskTranslatePrompt: "将以下文字翻译成{{targetLanguage}}，只输出译文，保留代码与专有名词。\n{{input}}",
+				quickAskTranslateTarget: "auto",
+				quickAskTranslateStyle: "natural",
+			},
+			"Attachments",
+			"zh",
+		);
+		expect(prompt).toContain("<source_text>\nAttachments\n</source_text>");
+		expect(prompt.indexOf("翻译风格：")).toBeLessThan(prompt.indexOf("<source_text>"));
+		expect(prompt).not.toContain("Translation style:");
+		expect(prompt).toContain("将以下文字翻译成Simplified Chinese，只输出译文，保留代码与专有名词。");
+	});
+	it("uses English style instructions for non-Chinese interfaces", () => {
+		const prompt = translateSelectionPrompt(null, "Attachments", "en", "ja");
+		expect(prompt).toContain("Translation style: Use natural, fluent phrasing while preserving the original meaning.");
+		expect(prompt).toContain("<source_text>\nAttachments\n</source_text>");
 	});
 });
 

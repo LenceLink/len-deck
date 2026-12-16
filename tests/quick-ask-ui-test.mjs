@@ -33,7 +33,7 @@ const modelServer = createServer(async (req, res) => {
 		);
 	const latest = requests.at(-1).messages.at(-1);
 	const incremental = JSON.stringify(latest).includes("流式验证");
-	const translated = JSON.stringify(latest).includes("Translation style:");
+	const translated = JSON.stringify(latest).includes("<source_text>");
 	const answer = translated
 		? JSON.stringify(latest).includes("Japanese")
 			? "文字コマンドでコンピューターを操作できます。"
@@ -668,7 +668,7 @@ try {
 		);
 		const translatedRequest = JSON.stringify(requests.at(-1).messages);
 		assert(translatedRequest.includes("译成Japanese"));
-		assert(translatedRequest.includes("precise technical terminology"));
+		assert(translatedRequest.includes("precise technical terminology") || translatedRequest.includes("准确的技术术语"));
 		assert(!translatedRequest.includes("生成测试内容"), "translation does not silently include the main conversation");
 		if (process.env.PI_QUICK_ASK_TRANSLATION_SCREENSHOT)
 			await page.screenshot({ path: process.env.PI_QUICK_ASK_TRANSLATION_SCREENSHOT });
