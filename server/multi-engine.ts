@@ -591,6 +591,39 @@ export class MultiEngineBroker {
 		this.peerSessionTimers.set(cwdKey, { cwd, timer });
 	}
 
+	private isAgyDelegatedToAcp(): boolean {
+		if (this.activeEngine === "agy") return false;
+		const hidden = new Set(this.options.getHiddenEngines?.() ?? []);
+		return hidden.has("agy") && !hidden.has("agy-acp");
+	}
+
+	private normalizeVisibleSessions(sessions: SessionSummary[]): SessionSummary[] {
+		if (!this.isAgyDelegatedToAcp()) return sessions;
+		// agy 被隐藏而 agy-acp 可用时，原生 agy-* 历史统一由 agy-acp 承接展示与打开，避免切到 agy-quick 等引擎后被前端隐藏或路由到已隐藏引擎
+		const out: SessionSummary[] = [];
+		const seenKeys = new Set<string>();
+		// 先保留原本就是 agy-acp 的条目，再把剩余 agy 条目映射为 agy-acp（避免同一会话重复出现）
+		const ordered = [...sessions].sort((a, b) => {
+			const aScore = a.engine === "agy-acp" ? 0 : a.engine === "agy" ? 1 : 2;
+			const bScore = b.engine === "agy-acp" ? 0 : b.engine === "agy" ? 1 : 2;
+			return aScore - bScore;
+		});
+		for (const s of ordered) {
+			const effEngine = s.engine === "agy" ? ("agy-acp" as EngineId) : s.engine;
+			if (effEngine === "agy-acp") {
+				const k = normalizeSessionKey(s.sessionId || s.path) || s.path;
+				if (seenKeys.has(k)) continue;
+				seenKeys.add(k);
+			}
+			out.push(s.engine === "agy" ? { ...s, engine: "agy-acp" } : s);
+		}
+		out.sort((a, b) => {
+			if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+			return (b.modified ?? 0) - (a.modified ?? 0);
+		});
+		return out;
+	}
+
 	private emitMergedSessions(cwdKey: string, cwd?: string): void {
 		const target = cwd ?? cwdKey;
 		// 折叠跨引擎重复条目并优先当前活动引擎：行上的 engine 必须与客户端引擎一致，
@@ -598,14 +631,15 @@ export class MultiEngineBroker {
 		const indexed = target
 			? this.sessionIndex.listSessions(target, undefined, this.activeEngine)
 			: { sessions: [], hasMore: false };
-		for (const s of indexed.sessions) {
+		const visibleSessions = this.normalizeVisibleSessions(indexed.sessions);
+		for (const s of visibleSessions) {
 			if (!s.engine) continue;
 			this.rememberSessionEngine(normalizePathKey(s.path), s.engine);
 			this.rememberSessionEngine(s.sessionId, s.engine);
 		}
 		this.options.send({
 			type: "sessions",
-			sessions: indexed.sessions,
+			sessions: visibleSessions,
 			...(cwd ? { cwd } : {}),
 			...(indexed.hasMore ? { hasMore: true } : {}),
 			...(typeof indexed.total === "number" ? { total: indexed.total } : {}),
@@ -800,19 +834,23 @@ export class MultiEngineBroker {
 	}
 
 	resolveSessionEngine(path: string, sessionId?: string, explicit?: unknown): EngineId | undefined {
-		if (isNativeCliEngineId(explicit)) return explicit;
+		const mapAgy = (eng: EngineId | undefined): EngineId | undefined =>
+			eng === "agy" && this.isAgyDelegatedToAcp() ? "agy-acp" : eng;
+		if (isNativeCliEngineId(explicit)) return mapAgy(explicit);
 		const byPath = this.sessionEngineMap.get(normalizePathKey(path));
-		if (byPath) return byPath;
+		if (byPath) return mapAgy(byPath);
 		if (sessionId) {
 			const byId = this.sessionEngineMap.get(sessionId);
-			if (byId) return byId;
+			if (byId) return mapAgy(byId);
 		}
-		return this.options.sessionIndex?.resolveEngine(path, sessionId);
+		return mapAgy(this.options.sessionIndex?.resolveEngine(path, sessionId));
 	}
 
 	resolveConversationEngine(id: string, explicit?: unknown): EngineId | undefined {
-		if (isNativeCliEngineId(explicit)) return explicit;
-		return this.convEngineMap.get(id);
+		const mapAgy = (eng: EngineId | undefined): EngineId | undefined =>
+			eng === "agy" && this.isAgyDelegatedToAcp() ? "agy-acp" : eng;
+		if (isNativeCliEngineId(explicit)) return mapAgy(explicit);
+		return mapAgy(this.convEngineMap.get(id));
 	}
 
 	private enqueueRoute<T>(run: () => Promise<T>): Promise<T> {
@@ -1008,10 +1046,11 @@ export class MultiEngineBroker {
 			if (!msg.force && targetCwd) {
 				// 与 emitMergedSessions 保持一致，不按 msg.limit 截断缓存快推，避免先缩后涨的列表跳动
 				const indexed = this.sessionIndex.listSessions(targetCwd, undefined, this.activeEngine);
-				if (indexed.sessions.length > 0) {
+				const visibleSessions = this.normalizeVisibleSessions(indexed.sessions);
+				if (visibleSessions.length > 0) {
 					this.options.send({
 						type: "sessions",
-						sessions: indexed.sessions,
+						sessions: visibleSessions,
 						cwd: targetCwd,
 						...(indexed.hasMore ? { hasMore: true } : {}),
 						...(typeof indexed.total === "number" ? { total: indexed.total } : {}),

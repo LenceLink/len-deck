@@ -214,23 +214,26 @@ export const LeftPanel = memo(function LeftPanel({
 	const hiddenEngineSet = useMemo(() => new Set(hiddenEngines ?? ["agy"]), [hiddenEngines]);
 	const normSessionFileKey = useMemo(() => (sessionFile ? normalizeSessionPathKey(sessionFile) : ""), [sessionFile]);
 
+	const isEngineHidden = useCallback(
+		(eng?: string) => Boolean(eng && hiddenEngineSet.has(eng) && !(eng === "agy" && !hiddenEngineSet.has("agy-acp"))),
+		[hiddenEngineSet],
+	);
+
 	const conversations = useMemo(() => {
 		if (hiddenEngineSet.size === 0) return rawConversations;
-		return rawConversations.filter(
-			(c) => !c.engine || !hiddenEngineSet.has(c.engine) || c.isStreaming || c.id === activeConversationId,
-		);
-	}, [rawConversations, hiddenEngineSet, activeConversationId]);
+		return rawConversations.filter((c) => !isEngineHidden(c.engine) || c.isStreaming || c.id === activeConversationId);
+	}, [rawConversations, hiddenEngineSet, isEngineHidden, activeConversationId]);
 
 	const isSessionVisible = useCallback(
 		(s: SessionSummary) => {
-			if (hiddenEngineSet.size === 0 || !s.engine || !hiddenEngineSet.has(s.engine)) return true;
+			if (hiddenEngineSet.size === 0 || !isEngineHidden(s.engine)) return true;
 			return Boolean(
 				normSessionFileKey &&
 				normalizeSessionPathKey(s.path) === normSessionFileKey &&
 				(!engine || s.engine === engine),
 			);
 		},
-		[hiddenEngineSet, normSessionFileKey, engine],
+		[hiddenEngineSet, isEngineHidden, normSessionFileKey, engine],
 	);
 
 	const sessions = useMemo(() => {

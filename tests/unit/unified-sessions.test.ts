@@ -553,6 +553,61 @@ describe("UnifiedSessionIndex", () => {
 		expect(probeEngine).not.toHaveBeenCalledWith("agy");
 	});
 
+	it("delegates agy sessions to agy-acp when agy is hidden and active engine is agy-quick", async () => {
+		const idx = new UnifiedSessionIndex();
+		idx.syncEngineSessions("agy", "/work", [
+			{
+				path: "agy-1",
+				sessionId: "agy-1",
+				modified: 100,
+				messageCount: 2,
+				firstMessage: "OpenSpec Skill",
+			},
+		]);
+		const sent: ServerMessage[] = [];
+		const makeSvc = () => ({
+			service: {
+				attach: vi.fn(async () => ({
+					cwd: "/work",
+					refreshSessions: vi.fn().mockResolvedValue(undefined),
+					pushSessionsForCwd: vi.fn().mockResolvedValue(undefined),
+					pushProjects: vi.fn().mockResolvedValue(undefined),
+				})),
+				detach: vi.fn(),
+			} as unknown as EngineService,
+		});
+		const agy = makeSvc();
+		const agyAcp = makeSvc();
+		const agyQuick = makeSvc();
+
+		const broker = new MultiEngineBroker({
+			clientId: "c1",
+			initialEngine: "agy-quick",
+			allEngines: ["agy", "agy-acp", "agy-quick"],
+			ensureEngine: (e) => (e === "agy" ? agy.service : e === "agy-acp" ? agyAcp.service : agyQuick.service),
+			probeEngine: async () => ({ installed: true }),
+			getHiddenEngines: () => ["agy"],
+			sessionIndex: idx,
+			send: (m) => {
+				sent.push(m);
+			},
+			sendShared: () => {},
+			buildReady: (engine) => ({ type: "ready", clientId: "c1", serverVersion: "1.0.0", engine }) as ServerMessage,
+			onEngineChanged: () => {},
+		});
+
+		await broker.attachInitial();
+		await broker.routeMessage({ type: "list_sessions", path: "/work" });
+
+		const sessionsMsg = sent.find((m) => m.type === "sessions") as
+			Extract<ServerMessage, { type: "sessions" }> | undefined;
+		expect(sessionsMsg).toBeDefined();
+		expect(sessionsMsg!.sessions.map((s) => ({ id: s.sessionId, engine: s.engine }))).toEqual([
+			{ id: "agy-1", engine: "agy-acp" },
+		]);
+		expect(broker.resolveSessionEngine("agy-1", "agy-1")).toBe("agy-acp");
+	});
+
 	it("marks the target engine active conversation as read when switching engines", async () => {
 		const idx = new UnifiedSessionIndex();
 		const unreadHistory: string[][] = [];
