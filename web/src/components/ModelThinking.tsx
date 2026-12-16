@@ -139,12 +139,12 @@ export const ModelThinking = memo(function ModelThinking({
 		setReqLoading(false);
 	}, [models]);
 
-	// 打开模型列表时固定回到顶部，不自动滚动到当前模型（当前模型常在列表底部，一打开就跳底）
+	// 打开模型列表时定位到当前已选模型（居中显示）；模型异步加载完成后再定位一次
 	useEffect(() => {
 		if (!modelOpen) return;
-		const el = modelScrollRef.current;
-		if (el) el.scrollTop = 0;
-	}, [modelOpen]);
+		const el = modelScrollRef.current?.querySelector<HTMLElement>(".dd-item.active");
+		if (el && typeof el.scrollIntoView === "function") el.scrollIntoView({ block: "center" });
+	}, [modelOpen, currentModelId, models.length]);
 
 	const modelMenuContent = (
 		<UniversalModelPicker
