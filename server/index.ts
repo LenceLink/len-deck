@@ -1968,6 +1968,7 @@ wss.on("connection", (ws) => {
 						void nextCs.refreshPermission?.();
 						void nextCs.refreshPermissionOptions?.();
 						nextCs.pushClaudePermission?.();
+						void nextCs.listBgServers();
 					},
 				});
 			}
