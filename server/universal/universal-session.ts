@@ -617,6 +617,7 @@ export class UniversalSession implements DispatchSession {
 		this.store = opts.store;
 		this.stateStore = opts.stateStore;
 		this.driver = opts.driver;
+		this.bindDriverListeners(this.driver);
 		restoreConversationPermissionMode(this.permModeCtx());
 		this.driverFactory = opts.driverFactory;
 		this.findStreamingPeer = opts.findStreamingPeer;
@@ -2900,12 +2901,55 @@ export class UniversalSession implements DispatchSession {
 		return this.isConvStreamingLocal(convId) || Boolean(this.findStreamingPeer?.(this.cwd, convId));
 	}
 
+	/** 为 driver 实例绑定会话级事件监听（如 ACP session_info_update 异步标题回写） */
+	private bindDriverListeners(driver: BaseAgentDriver): void {
+		driver.onSessionTitleUpdate?.((sessionId, title) => {
+			this.handleDriverSessionTitleUpdate(sessionId, title);
+		});
+	}
+
+	/** 接收底层引擎异步推送的会话标题，回写未手动改名的 uconv-* 会话 */
+	private handleDriverSessionTitleUpdate(driverSessionId: string, rawTitle: string): void {
+		if (this.disposed) return;
+		const sid = driverSessionId.trim();
+		const title = rawTitle.trim();
+		if (!sid || !title) return;
+
+		let target: UniversalConversation | undefined;
+		if (this.activeConv && this.activeConv.driverSessionId === sid && !this.activeConv.isSubagent) {
+			target = this.activeConv;
+		} else {
+			for (const conv of this.conversations.values()) {
+				if (conv.driverSessionId === sid && !conv.isSubagent) {
+					target = conv;
+					break;
+				}
+			}
+		}
+		if (!target || target.titleManual || target.title === title) return;
+		if (!target.id.startsWith("uconv-")) return;
+
+		target.title = title;
+		const saveCwd = target.cwd || this.cwd;
+		if (!target.isEphemeral) {
+			void this.store.saveConversation(saveCwd, target);
+		}
+		if (this.stateStore) {
+			this.stateStore.saveSessionTitle(saveCwd, target.id, title);
+		}
+		if (target.id === this.activeConvId) {
+			this.flushSnapshot();
+		}
+		void this.refreshSessions();
+	}
+
 	/** 创建并初始化指定工作区的新 driver 实例（继承权限模式、模型与思考等级） */
 	private createPreparedDriver(cwd: string): BaseAgentDriver {
 		if (!this.driverFactory) {
 			throw new Error("driverFactory is not configured");
 		}
 		const nextDriver = this.driverFactory(cwd);
+		this.bindDriverListeners(nextDriver);
 		restoreConversationPermissionMode(this.permModeCtx(nextDriver), this.activeConv);
 		if (this.currentModel) {
 			void Promise.resolve(nextDriver.setModel?.(this.currentModel)).catch(() => {});
@@ -2969,6 +3013,7 @@ export class UniversalSession implements DispatchSession {
 						void prevDriver.dispose();
 					} catch {}
 					this.driver = pooled;
+					this.bindDriverListeners(pooled);
 					const conv = targetConv ?? this.activeConv;
 					restoreConversationPermissionMode(this.permModeCtx(pooled), conv);
 					const syncModel = targetModel || this.currentModel;
@@ -5070,6 +5115,7 @@ export class UniversalSession implements DispatchSession {
 		const conv = this.conversations.get(id);
 		if (conv) {
 			conv.title = trimmed;
+			conv.titleManual = true;
 			conv.updatedAt = Date.now();
 			if (!conv.isEphemeral) {
 				await this.store.saveConversation(this.cwd, conv);
@@ -5089,6 +5135,7 @@ export class UniversalSession implements DispatchSession {
 		const conv = this.conversations.get(id) ?? (this.activeConvId === id ? this.activeConv : null);
 		if (conv) {
 			conv.title = trimmed;
+			conv.titleManual = true;
 			conv.updatedAt = Date.now();
 			if (!conv.isEphemeral) {
 				await this.store.saveConversation(this.cwd, conv);

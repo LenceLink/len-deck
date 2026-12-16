@@ -344,4 +344,7 @@ export abstract class BaseAgentDriver {
 
 	/** True once after the driver's native slash command list changed (e.g. learned from CLI init). */
 	consumeSlashCommandsChanged?(): boolean;
+
+	/** 注册会话标题变更监听（由底层引擎异步推送，如 ACP session_info_update） */
+	onSessionTitleUpdate?(_listener: (sessionId: string, title: string) => void): void;
 }

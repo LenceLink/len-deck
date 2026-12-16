@@ -675,6 +675,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	private connectRpcDiscovering: { pid: number; promise: Promise<number | null> } | null = null;
 	// 在 session/load 刷新游标期间静默抑制对应 sessionId 的历史消息重放通知
 	private suppressReplaySessionIds = new Set<string>();
+	// 引擎异步推送会话标题更新时的宿主回调（如 ACP session_info_update）
+	private sessionTitleListener?: (sessionId: string, title: string) => void;
 	// 待用户应答的 ACP elicitation/create 请求（requestId -> 挂起上下文）
 	private pendingElicitations = new Map<string, PendingAcpElicitation>();
 	// 用户作答后缓存的格式化结果（toolCallId -> 工具输出），用于补全 agy tool_call_update 的空 rawOutput
@@ -1917,6 +1919,15 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				this.updateNativeSlashCommands(update.availableCommands);
 				return;
 			}
+			// 会话标题生成往往在主回合结束后才完成并推送，需在 activeTurns 检查前处理
+			if (update.sessionUpdate === "session_info_update") {
+				const sid = typeof msg.params.sessionId === "string" ? msg.params.sessionId.trim() : "";
+				const title = typeof update.title === "string" ? update.title.trim() : "";
+				if (sid && title && !this.suppressReplaySessionIds.has(sid)) {
+					this.sessionTitleListener?.(sid, title);
+				}
+				return;
+			}
 			const sid = msg.params.sessionId;
 			if (sid && this.suppressReplaySessionIds.has(sid)) {
 				return;
@@ -2178,6 +2189,13 @@ export class AgyAcpDriver extends BaseAgentDriver {
 
 		this.rpc.sendResponse(entry.proc, entry.rpcId, { action: "accept", content });
 		return true;
+	}
+
+	/**
+	 * 注册会话标题变更监听（由 ACP session_info_update 异步推送触发）
+	 */
+	onSessionTitleUpdate(listener: (sessionId: string, title: string) => void): void {
+		this.sessionTitleListener = listener;
 	}
 
 	/**

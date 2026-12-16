@@ -60,6 +60,8 @@ export interface UniversalConversation {
 	cwd?: string;
 	id: string;
 	title: string;
+	/** 用户是否手动重命名过标题（为 true 时禁止引擎异步推送的自动标题覆盖） */
+	titleManual?: boolean;
 	/**
 	 * 列表快路径（listConversationSummaries）返回的元信息对象：messages 为空数组，
 	 * 真实条数放在这里。消费方取条数请用 `messageCount ?? messages.length`。

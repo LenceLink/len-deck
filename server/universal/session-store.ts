@@ -782,6 +782,7 @@ export class UniversalSessionStore {
 		const conv = this.loadConversation(cwd, convId);
 		if (conv) {
 			conv.title = title;
+			conv.titleManual = true;
 			conv.updatedAt = Date.now();
 			await this.saveConversation(cwd, conv);
 		}
