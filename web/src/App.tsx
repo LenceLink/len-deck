@@ -1791,6 +1791,14 @@ export function App() {
 																						}
 																						onClick={(e) => {
 																							e.stopPropagation();
+																							if (job.originEngine && job.originEngine !== chat.engine) {
+																								void send({
+																									type: "switch_conversation",
+																									id: job.origin!,
+																									engine: job.originEngine,
+																								});
+																								return;
+																							}
 																							if (job.originCwd && job.originCwd !== chat.state?.cwd) {
 																								void send({ type: "set_cwd", path: job.originCwd });
 																							}
