@@ -2438,16 +2438,19 @@ export class UniversalSession implements DispatchSession {
 					while ((doneMatch = doneRe.exec(chunkText)) !== null) {
 						const fid = doneMatch[1] || doneMatch[2];
 						if (fid && this.agyBgTasks.delete(fid)) {
+							this.agyOneShotTimers.delete(fid);
 							bgChanged = true;
 						}
 					}
-					if (/stopped due to server restart/i.test(chunkText)) {
+					// agy 重启或用户强制中断时会一次性停止该会话所有后台任务，通知本身不带 task id，需按会话清理
+					if (/stopped due to (?:server restart|user force cancellation)/i.test(chunkText)) {
 						for (const [tid, item] of this.agyBgTasks.entries()) {
 							if (
 								item.origin === conv.id ||
 								(conv.driverSessionId && tid.startsWith(`${conv.driverSessionId}/task-`))
 							) {
 								this.agyBgTasks.delete(tid);
+								this.agyOneShotTimers.delete(tid);
 								bgChanged = true;
 							}
 						}
@@ -6504,10 +6507,15 @@ export class UniversalSession implements DispatchSession {
 						isOneShotTimer = true;
 						this.agyOneShotTimers.add(tid);
 					}
-					if (line.includes("stopped due to server restart")) {
+					if (
+						line.includes("stopped due to server restart") ||
+						line.includes("stopped due to user force cancellation")
+					) {
 						const cm = /"created_at"\s*:\s*"([^"]+)"/.exec(line);
-						const restartAt = cm?.[1] ? Date.parse(cm[1]) || 0 : 0;
-						if (restartAt >= item.since - 2000) {
+						const stoppedAt = cm?.[1] ? Date.parse(cm[1]) || 0 : 0;
+						// server restart 保留原有的 2s 容差；force cancellation 用严格比较，避免误清通知之后新建的任务
+						const threshold = line.includes("stopped due to user force cancellation") ? item.since : item.since - 2000;
+						if (stoppedAt >= threshold) {
 							isDone = true;
 							break;
 						}
@@ -6588,10 +6596,23 @@ export class UniversalSession implements DispatchSession {
 					}
 					// 跳过模型回复，避免把对话中提到的日志片段/示例文案误识别为后台任务
 					if (line.includes('"type":"PLANNER_RESPONSE"')) continue;
-					// 服务重启时所有后台任务都会被统一终止（系统通知以 USER_INPUT 写入 transcript），需在跳过 USER_INPUT 前清理历史任务
-					if (line.includes("All your subagents and background tasks have been stopped due to server restart")) {
+					// 服务重启或用户强制中断会一次性终止所有后台任务（系统通知写入 transcript），需在跳过 USER_INPUT 前清理历史任务
+					if (
+						line.includes("All your subagents and background tasks have been stopped due to server restart") ||
+						line.includes("All your subagents and background tasks have been stopped due to user force cancellation")
+					) {
 						for (const tid of started.keys()) finished.add(tid);
 						started.clear();
+						const cm = /"created_at"\s*:\s*"([^"]+)"/.exec(line);
+						const stoppedAt = cm?.[1] ? Date.parse(cm[1]) || 0 : 0;
+						for (const [tid, item] of merged.entries()) {
+							if (
+								(tid.startsWith(`${targetSid}/task-`) || item.origin === targetConv.id) &&
+								(!stoppedAt || item.since <= stoppedAt)
+							) {
+								finished.add(tid);
+							}
+						}
 						continue;
 					}
 					if (line.includes('"type":"USER_INPUT"')) continue;
