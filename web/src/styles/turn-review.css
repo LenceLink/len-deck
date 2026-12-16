@@ -317,6 +317,9 @@
 .turn-review-diff-box {
 	border-top: 1px solid var(--border);
 	overflow-x: auto;
+	/* 限制单个文件 diff 的展示高度，超出时在框内纵向滚动，避免整页被长 diff 撑开 */
+	max-height: 60vh;
+	overflow-y: auto;
 	font-family: var(--font-mono);
 	font-size: 12px;
 	line-height: 1.5;
