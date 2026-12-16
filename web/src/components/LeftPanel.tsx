@@ -799,6 +799,15 @@ export const LeftPanel = memo(function LeftPanel({
 		return hasSharedRow ? sharedConversationOwner : undefined;
 	}, [runningAll, sharedConversationOwner, activeConversationId]);
 
+	// 共享查看（观战别的客户端）时 `activeConversationId` 是持有方的**局部**对话 id（pi 是 c1/c2…），
+	// 与本端同 id 的会话会撞车：这时改用共享会话的文件身份判「当前」，只有拿不到文件身份
+	// （通用引擎没有 sessionFile）才退回 id 比对。
+	const inSharedView = Boolean(sharedConversationOwner);
+	const sharedSessionFileKey = useMemo(
+		() => (inSharedView ? normalizeSessionPathKey(currentFile) || null : null),
+		[inSharedView, currentFile],
+	);
+
 	// HistoryRunningInfo 定义见 ./left-panel/left-panel-types
 
 	const runningInfoBySession = useMemo(() => {
@@ -1591,6 +1600,8 @@ export const LeftPanel = memo(function LeftPanel({
 			engine={engine}
 			activeConversationId={activeConversationId}
 			sharedConversationOwner={effectiveSharedOwner}
+			inSharedView={inSharedView}
+			sharedSessionFileKey={sharedSessionFileKey}
 			transition={transition}
 			getHistoryRunningInfo={getHistoryRunningInfo}
 			checkUnread={checkUnread}
@@ -1624,6 +1635,8 @@ export const LeftPanel = memo(function LeftPanel({
 		engine,
 		activeConversationId,
 		sharedConversationOwner: effectiveSharedOwner,
+		inSharedView,
+		sharedSessionFileKey,
 		checkUnread,
 		confirmTakeover,
 		setConfirmTakeover,

@@ -39,6 +39,10 @@ export interface LeftPanelHistoryRowProps {
 	activeConversationId: string;
 	/** 当前对话的共享持有方（为空表示本地持有） */
 	sharedConversationOwner?: string;
+	/** 当前处于共享查看（观战别的客户端） */
+	inSharedView?: boolean;
+	/** 共享会话的会话文件键：共享查看时用它判「当前」，避开持有方局部 conv id 撞车 */
+	sharedSessionFileKey?: string | null;
 	/** 工作区切换中状态（判定 switching） */
 	transition: { kind: string; target: string } | null | undefined;
 	/** 取该历史行关联的运行中对话信息 */
@@ -99,6 +103,8 @@ export function LeftPanelHistoryRow(props: LeftPanelHistoryRowProps) {
 		engine,
 		activeConversationId,
 		sharedConversationOwner,
+		inSharedView = false,
+		sharedSessionFileKey = null,
 		transition,
 		getHistoryRunningInfo,
 		checkUnread,
@@ -130,9 +136,12 @@ export function LeftPanelHistoryRow(props: LeftPanelHistoryRowProps) {
 	const normPath = normalizeSessionPathKey(s.path);
 	const runInfo = getHistoryRunningInfo(s);
 	const sameEngine = !s.engine || !engine || s.engine === engine;
+	// 共享查看时 activeConversationId 是持有方的局部 id（pi 为 c1/c2…），会与本端同 id 会话撞车：
+	// 拿到共享会话文件身份后不再用 id 判「当前」，改由文件比对（normCur === normPath）决定。
+	const idMatchAllowed = !sharedConversationOwner && !(inSharedView && sharedSessionFileKey);
 	const active = Boolean(
 		sameEngine &&
-		((!sharedConversationOwner && activeConversationId && runInfo?.conv?.id === activeConversationId) ||
+		((idMatchAllowed && activeConversationId && runInfo?.conv?.id === activeConversationId) ||
 			(normCur &&
 				normCur === normPath &&
 				(!runInfo?.conv?.id || !activeConversationId || runInfo.conv.id === activeConversationId))),
@@ -376,7 +385,7 @@ export function LeftPanelHistoryRow(props: LeftPanelHistoryRowProps) {
 					const subActive = Boolean(
 						sameEngine &&
 						((normCur && normCur === normalizeSessionPathKey(sub.id)) ||
-							(!sharedConversationOwner && activeConversationId === sub.id)),
+							(idMatchAllowed && activeConversationId === sub.id)),
 					);
 					return (
 						<div

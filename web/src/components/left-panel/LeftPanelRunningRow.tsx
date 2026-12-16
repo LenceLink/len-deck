@@ -56,6 +56,10 @@ export interface LeftPanelRunningRowProps {
 	engine?: string;
 	activeConversationId: string;
 	sharedConversationOwner?: string;
+	/** 当前处于共享查看（观战别的客户端） */
+	inSharedView?: boolean;
+	/** 共享会话的会话文件键：共享查看时用它判「当前」，避开持有方局部 conv id 撞车 */
+	sharedSessionFileKey?: string | null;
 	checkUnread: (keys: { id?: string; sessionId?: string; sessionFile?: string; path?: string }) => boolean;
 	confirmTakeover: string | null;
 	setConfirmTakeover: Dispatch<SetStateAction<string | null>>;
@@ -104,6 +108,8 @@ export function LeftPanelRunningRow(props: LeftPanelRunningRowProps) {
 		engine,
 		activeConversationId,
 		sharedConversationOwner,
+		inSharedView = false,
+		sharedSessionFileKey = null,
 		checkUnread,
 		confirmTakeover,
 		setConfirmTakeover,
@@ -181,8 +187,18 @@ export function LeftPanelRunningRow(props: LeftPanelRunningRowProps) {
 			/>
 		);
 	}
-	const active =
-		!sharedConversationOwner && activeConversationId === c.id && (!c.engine || !engine || c.engine === engine);
+	const engineMatches = !c.engine || !engine || c.engine === engine;
+	const rowFileKey = normalizeSessionPathKey(c.sessionFile);
+	// 共享查看时 activeConversationId 是持有方的局部 id（pi 为 c1/c2…），会与本端同 id 会话撞车：
+	// 有共享会话文件身份就按文件对行，拿不到文件身份（通用引擎）才退回 id 比对。
+	// 左栏已有对应的「别处运行」行持有高亮时（sharedConversationOwner 生效），运行中行不再重复点亮。
+	const sharedActive =
+		inSharedView && !sharedConversationOwner
+			? sharedSessionFileKey
+				? Boolean(rowFileKey && rowFileKey === sharedSessionFileKey)
+				: activeConversationId === c.id && engineMatches
+			: false;
+	const active = sharedActive || (!inSharedView && activeConversationId === c.id && engineMatches);
 	const isCli = Boolean(c.nativeCli);
 	const cliPhase = c.nativeCli?.status?.phase;
 	const cliState = isCli ? nativeCliRowState(c.nativeCli, c.error) : undefined;

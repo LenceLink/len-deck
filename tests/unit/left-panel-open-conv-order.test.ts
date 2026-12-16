@@ -230,6 +230,54 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 		},
 	);
 
+	it("共享查看跨端运行中的会话时，高亮跟到该运行行，不落到本端同 id 的历史行", () => {
+		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
+		const modified = Date.now();
+		const { container } = mountLeftPanel({
+			engine: "pi",
+			conversations: [
+				{
+					// 跨端（pi-delegate 客户端）运行中的对话：id 取 sessionId，与本端局部 cN 不撞
+					id: "peer-session-id",
+					sessionId: "peer-session-id",
+					sessionFile: "/test/peer.jsonl",
+					cwd: "/test",
+					title: "跨端运行的委派会话",
+					messageCount: 4,
+					modified,
+					isStreaming: true,
+					isSubagent: false,
+					rowKind: "open",
+					engine: "pi",
+				},
+				{
+					// 本端同 id 的历史行：共享会话的 conversationId 是持有方局部 id（c1），会与它撞车
+					id: "c1",
+					sessionId: "local-sid",
+					sessionFile: "/test/local.jsonl",
+					cwd: "/test",
+					title: "本端历史会话",
+					messageCount: 6,
+					modified: modified - 60_000,
+					isStreaming: false,
+					isSubagent: false,
+					rowKind: "history",
+					engine: "pi",
+				},
+			],
+			sessions: [
+				{ path: "/test/local.jsonl", sessionId: "local-sid", name: "本端历史会话", modified: modified - 60_000 },
+			],
+			activeConversationId: "c1",
+			sharedConversationOwner: "pi-delegate-abc",
+			sessionFile: "/test/peer.jsonl",
+		});
+
+		const activeRows = Array.from(container.querySelectorAll(".lp-tree-session-item.active"));
+		expect(activeRows).toHaveLength(1);
+		expect(activeRows[0]!.querySelector(".conv-title-text")?.textContent?.trim()).toBe("跨端运行的委派会话");
+	});
+
 	it("正在跑的会话置顶（按修改时间降序），其余按修改时间降序排列", () => {
 		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
 		const sessions = [
