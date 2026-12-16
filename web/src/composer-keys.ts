@@ -20,12 +20,12 @@ export interface ResolveEnterActionParams {
 
 /**
  * 解析实际生效的发送快捷键模式。
- * 规则：显式设置优先；未设置时统一默认 "enter"（Enter 发送，Shift+Enter 换行）。
- * 保留第二个参数以兼容既有调用签名。
+ * 规则：显式设置优先；未设置时触屏优先设备默认 "mod-enter"（Enter 换行，发送靠按钮/Ctrl+Enter），
+ * 桌面默认 "enter"（Enter 发送，Shift+Enter 换行）。
  */
-export function resolveEffectiveSendKey(pref: SendKey | null | undefined, _isTouch: boolean = false): SendKey {
+export function resolveEffectiveSendKey(pref: SendKey | null | undefined, isTouch: boolean = false): SendKey {
 	if (pref === "enter" || pref === "mod-enter") return pref;
-	return "enter";
+	return isTouch ? "mod-enter" : "enter";
 }
 
 export function resolveEnterAction(params: ResolveEnterActionParams): EnterAction {
