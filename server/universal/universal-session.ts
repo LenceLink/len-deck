@@ -1919,7 +1919,13 @@ export class UniversalSession implements DispatchSession {
 				}
 			}
 
-			conv.engine = this.engine;
+			// 仅当会话未记录 engine，或在同属编码模式 agy / agy-acp 之间时更新归属，避免覆盖 agy-quick 与原生 agy 的原始归属
+			if (
+				!conv.engine ||
+				((this.engine === "agy" || this.engine === "agy-acp") && (conv.engine === "agy" || conv.engine === "agy-acp"))
+			) {
+				conv.engine = this.engine;
+			}
 			conv.updatedAt = now;
 			const newlyStarted = this.unpersistedConvIds.delete(conv.id) || becamePersisted;
 			if (!conv.isEphemeral) {
@@ -3986,7 +3992,14 @@ export class UniversalSession implements DispatchSession {
 				const firstText = lastMsg.content.find((b) => b.type === "text");
 				if (firstText && "text" in firstText && typeof firstText.text === "string") {
 					firstText.text += chunkText;
-					conv.engine = this.engine;
+					// 仅当会话未记录 engine，或在同属编码模式 agy / agy-acp 之间时更新归属
+					if (
+						!conv.engine ||
+						((this.engine === "agy" || this.engine === "agy-acp") &&
+							(conv.engine === "agy" || conv.engine === "agy-acp"))
+					) {
+						conv.engine = this.engine;
+					}
 					conv.updatedAt = now;
 					if (!conv.isEphemeral) this.store.saveConversation(turn.cwd, conv);
 					if (isFg) this.flushSnapshot(true);

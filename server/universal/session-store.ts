@@ -294,13 +294,19 @@ export class UniversalSessionStore {
 	}
 
 	private matchesEngine(storedEngine: string | undefined, convId?: string): boolean {
+		// 原生 Antigravity CLI 历史（agy-*）仅在编码模式 agy / agy-acp 之间共享可见；
+		// agy-quick（极简模式）不参与共享，避免切换至 agy-quick 时将原生 agy 会话识别成 agy-quick（反之亦然）
+		if (convId?.startsWith("agy-")) {
+			if (this.engine === "agy" || this.engine === "agy-acp") {
+				return !storedEngine || storedEngine === "agy" || storedEngine === "agy-acp" || storedEngine === "agy-quick";
+			}
+			if (this.engine === "agy-quick") {
+				return false;
+			}
+		}
 		if (storedEngine === this.engine) return true;
 		// 兼容早期未写入 engine 字段的旧会话文件，默认归属基础存储引擎（如 agy）
 		if (!storedEngine && this.engine === this.storageEngine) return true;
-		// 原生 Antigravity CLI 历史（agy-*）在 agy / agy-acp / agy-quick 之间共享可见，uconv-* 仍严格按 engine 隔离
-		if (this.storageEngine === "agy" && convId?.startsWith("agy-") && (!storedEngine || storedEngine === "agy")) {
-			return true;
-		}
 		return false;
 	}
 
@@ -417,8 +423,8 @@ export class UniversalSessionStore {
 			return items;
 		};
 		let list = readAll();
-		// agy / agy-acp / agy-quick 共用原生 Antigravity CLI 历史（agy-*），底层以 storageEngine="agy" 节流同步与落盘，避免重复扫盘与跨引擎重复索引
-		if (this.storageEngine === "agy") {
+		// agy 与 agy-acp 共用原生 Antigravity CLI 历史（agy-*），底层以 storageEngine="agy" 节流同步与落盘，避免重复扫盘与跨引擎重复索引；agy-quick 不同步原生 CLI 历史
+		if (this.engine === "agy" || this.engine === "agy-acp") {
 			const changed = syncAgyCliSessions(cwd, this, list, this.storageEngine);
 			if (changed) list = readAll();
 		}
@@ -444,8 +450,8 @@ export class UniversalSessionStore {
 			return items;
 		};
 		let list = readAll();
-		// 与 listConversations 一致：agy 底座先从原生 CLI 历史同步一次（自带 5s 节流）
-		if (this.storageEngine === "agy") {
+		// 与 listConversations 一致：仅编码模式 agy / agy-acp 先从原生 CLI 历史同步一次（自带 5s 节流）
+		if (this.engine === "agy" || this.engine === "agy-acp") {
 			const changed = syncAgyCliSessions(cwd, this, list, this.storageEngine);
 			if (changed) list = readAll();
 		}
