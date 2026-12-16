@@ -202,7 +202,6 @@ export function LeftPanelElsewhereRow(props: LeftPanelElsewhereRowProps) {
 						: undefined
 				}
 			>
-				{active && <span className="conv-current-badge">{t("current")}</span>}
 				<EngineGlyph engine={c.engine ?? engine} />
 				<span className="conv-title-text" title={c.title}>
 					{confirming ? t("takeoverConfirm") : cleanTitle}

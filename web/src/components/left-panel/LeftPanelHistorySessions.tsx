@@ -236,7 +236,6 @@ export function LeftPanelHistoryRow(props: LeftPanelHistoryRowProps) {
 						}
 					}}
 				>
-					{active && <span className="conv-current-badge">{t("current")}</span>}
 					{isCli ? (
 						<FiTerminal
 							size={13}

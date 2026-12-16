@@ -1156,6 +1156,8 @@
 		--accent: #8b5cf6;
 		--accent-contrast: #ffffff;
 		--accent-soft: rgba(139, 92, 246, 0.14);
+		/* 当前查看会话行的选中背景：用强调色混合出足够明显的深色/着色底，替代旧「当前」徽标 */
+		--session-active-bg: color-mix(in srgb, var(--accent) 16%, transparent);
 		--green: #34d399;
 		--green-soft: rgba(52, 211, 153, 0.12);
 		--red: #f87171;
@@ -2126,7 +2128,7 @@
 		color: var(--text);
 	}
 	.session-item.active {
-		background: var(--accent-soft);
+		background: var(--session-active-bg);
 		color: var(--text);
 		border: 1px solid rgba(139, 92, 246, 0.3);
 		padding: 7px 9px;
@@ -2141,7 +2143,7 @@
 		background: var(--bg-elev2, rgba(255, 255, 255, 0.05));
 	}
 	.session-item.active.is-running {
-		background: var(--bg-elev2);
+		background: var(--session-active-bg);
 		box-shadow: none;
 	}
 
@@ -2854,23 +2856,6 @@
 	.lp-tree-session-item.active .conv-title-text {
 		font-weight: 700;
 	}
-	.conv-current-badge {
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		flex-shrink: 0;
-		margin-right: 6px;
-		padding: 0 4px;
-		border: 1px solid color-mix(in srgb, var(--text) 35%, transparent);
-		border-radius: 3px;
-		background: color-mix(in srgb, var(--text) 8%, transparent);
-		color: var(--text);
-		font-size: calc(10px * var(--ui-font-scale, 1));
-		font-weight: 700;
-		line-height: 16px;
-		white-space: nowrap;
-	}
-
 	.conv-meta-zone {
 		display: inline-flex;
 		align-items: center;
@@ -28314,7 +28299,7 @@
 .lp-project-tree-children .session-item.active,
 .lp-project-tree-children .lp-row .session-item.active,
 .lp-tree-session-item.active {
-	background: var(--bg-elev2);
+	background: var(--session-active-bg);
 	font-weight: 600;
 	color: var(--text);
 	position: relative;
@@ -28332,8 +28317,16 @@
 }
 .lp-project-tree-children .session-item.active.is-running,
 .lp-tree-session-item.active.is-running {
-	background: var(--bg-elev2);
+	background: var(--session-active-bg);
 	box-shadow: none;
+}
+
+/* 「别处运行」当前行 hover 时保持选中底色，避免徽标移除后高亮消失 */
+.session-item.elsewhere-item.active,
+.session-item.elsewhere-item.active:hover,
+button.session-item.elsewhere-item.active:hover {
+	background: var(--session-active-bg);
+	color: var(--text);
 }
 
 .lp-project-tree-children .session-item.active::before,

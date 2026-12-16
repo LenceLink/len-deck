@@ -160,53 +160,60 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 		expect(timeEl?.textContent?.trim()).toBeTruthy();
 	});
 
-	it.each(["local", "history", "elsewhere"] as const)("%s 仅在当前查看的对话标题前显示当前标识", (source) => {
-		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
-		const modified = Date.now();
-		const { container } = mountLeftPanel({
-			conversations: [
-				{
-					id: "current-conv",
-					sessionId: "current-session",
-					cwd: "/test",
-					title: "正在查看的对话",
-					messageCount: 3,
-					modified,
-					isStreaming: false,
-					isSubagent: false,
-					...(source === "history" ? { sessionFile: "/test/current.jsonl" } : {}),
-					...(source === "elsewhere" ? { elsewhere: true, owner: "other-window", convId: "current-conv" } : {}),
-				},
-				{
-					id: "other-conv",
-					cwd: "/test",
-					title: "其他对话",
-					messageCount: 2,
-					modified: modified - 60_000,
-					isStreaming: false,
-					isSubagent: false,
-				},
-			],
-			activeConversationId: "current-conv",
-			sharedConversationOwner: source === "elsewhere" ? "other-window" : undefined,
-			sessionFile: source === "history" ? "/test/current.jsonl" : null,
-			sessions:
-				source === "history"
-					? [{ path: "/test/current.jsonl", sessionId: "current-session", name: "正在查看的对话", modified }]
-					: [],
-		});
-
-		const badges = container.querySelectorAll(".conv-current-badge");
-		expect(badges).toHaveLength(1);
-		expect(badges[0].textContent).toBe("当前");
-		const currentRow = badges[0].closest(".lp-tree-session-item")!;
-		expect(currentRow.classList.contains("active")).toBe(true);
-		const titleEl = currentRow.querySelector(".conv-title-text")!;
-		expect(badges[0].compareDocumentPosition(titleEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-		expect(titleEl.textContent).toBe("正在查看的对话");
-		expect(currentRow.querySelector(".conv-meta-zone .conv-time")).toBeTruthy();
-		expect(currentRow.querySelector(".conv-meta-zone .conv-current-badge")).toBeNull();
+	it("当前会话选中态采用强调色背景令牌且已移除「当前」徽标样式", () => {
+		expect(CSS).not.toContain(".conv-current-badge");
+		const match = CSS.match(/\.lp-tree-session-item\.active\s*\{([^}]*background[^}]*)\}/);
+		expect(match).toBeTruthy();
+		expect(match![1]).toMatch(/background:\s*var\(--session-active-bg\)/);
 	});
+
+	it.each(["local", "history", "elsewhere"] as const)(
+		"%s 仅在当前查看的对话行使用选中背景高亮，不再显示「当前」徽标",
+		(source) => {
+			setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
+			const modified = Date.now();
+			const { container } = mountLeftPanel({
+				conversations: [
+					{
+						id: "current-conv",
+						sessionId: "current-session",
+						cwd: "/test",
+						title: "正在查看的对话",
+						messageCount: 3,
+						modified,
+						isStreaming: false,
+						isSubagent: false,
+						...(source === "history" ? { sessionFile: "/test/current.jsonl" } : {}),
+						...(source === "elsewhere" ? { elsewhere: true, owner: "other-window", convId: "current-conv" } : {}),
+					},
+					{
+						id: "other-conv",
+						cwd: "/test",
+						title: "其他对话",
+						messageCount: 2,
+						modified: modified - 60_000,
+						isStreaming: false,
+						isSubagent: false,
+					},
+				],
+				activeConversationId: "current-conv",
+				sharedConversationOwner: source === "elsewhere" ? "other-window" : undefined,
+				sessionFile: source === "history" ? "/test/current.jsonl" : null,
+				sessions:
+					source === "history"
+						? [{ path: "/test/current.jsonl", sessionId: "current-session", name: "正在查看的对话", modified }]
+						: [],
+			});
+
+			expect(container.querySelectorAll(".conv-current-badge")).toHaveLength(0);
+			const activeRows = container.querySelectorAll(".lp-tree-session-item.active");
+			expect(activeRows).toHaveLength(1);
+			const currentRow = activeRows[0];
+			const titleEl = currentRow.querySelector(".conv-title-text")!;
+			expect(titleEl.textContent).toBe("正在查看的对话");
+			expect(currentRow.querySelector(".conv-meta-zone .conv-time")).toBeTruthy();
+		},
+	);
 
 	it("正在跑的会话置顶（按修改时间降序），其余按修改时间降序排列", () => {
 		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });

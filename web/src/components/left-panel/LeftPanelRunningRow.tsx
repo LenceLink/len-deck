@@ -272,7 +272,6 @@ export function LeftPanelRunningRow(props: LeftPanelRunningRowProps) {
 				) : (
 					<EngineGlyph engine={c.engine ?? engine} />
 				)}
-				{active && <span className="conv-current-badge">{t("current")}</span>}
 				{renaming === `conv:${c.id}` ? (
 					<input
 						autoFocus
