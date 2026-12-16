@@ -2589,14 +2589,10 @@
 		user-select: none;
 	}
 	.lp-project-head-row.active {
-		background: var(--project-active-bg, color-mix(in srgb, var(--blue, #3b82f6) 13%, transparent));
 		color: var(--text);
 		border: none;
 		box-shadow: none;
 		outline: none;
-	}
-	.lp-project-head-row.active:hover {
-		background: var(--project-active-hover-bg, color-mix(in srgb, var(--blue, #3b82f6) 19%, transparent));
 	}
 	.lp-project-head-row.switching {
 		background: var(--project-active-bg, color-mix(in srgb, var(--blue, #3b82f6) 13%, transparent));
@@ -28354,15 +28350,10 @@ button.session-item.elsewhere-item.active:hover {
 }
 
 .lp-project-head-row.active {
-	background: var(--project-active-bg, color-mix(in srgb, var(--blue, #3b82f6) 13%, transparent));
 	color: var(--text);
 	border: none;
 	box-shadow: none;
 	outline: none;
-}
-
-.lp-project-head-row.active:hover {
-	background: var(--project-active-hover-bg, color-mix(in srgb, var(--blue, #3b82f6) 19%, transparent));
 }
 
 .lp-project-head-row.switching {

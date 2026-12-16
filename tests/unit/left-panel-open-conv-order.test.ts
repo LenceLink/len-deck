@@ -90,13 +90,15 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 		expect(toggle).toContain("var(--lp-title-pad,");
 		expect(toggle).toContain("var(--lp-title-gap,");
 	});
-	it("项目头激活态采用蓝色系背景且无边框线/无内阴影边框", () => {
-		const match = CSS.match(/\.lp-project-head-row\.active[\s\S]*?\{([^}]*)\}/);
-		expect(match).toBeTruthy();
-		const body = match![1];
-		expect(body).toContain("var(--blue");
-		expect(body).toMatch(/border:\s*none/);
-		expect(body).toMatch(/box-shadow:\s*none/);
+	it("项目头激活态不再使用选中背景且无边框线/无内阴影边框", () => {
+		const blocks = Array.from(CSS.matchAll(/\.lp-project-head-row\.active\s*\{([^}]*)\}/g), (m) => m[1]!);
+		expect(blocks.length).toBeGreaterThanOrEqual(1);
+		for (const body of blocks) {
+			expect(body).not.toMatch(/background\s*:/);
+			expect(body).toMatch(/border:\s*none/);
+			expect(body).toMatch(/box-shadow:\s*none/);
+		}
+		expect(CSS).not.toMatch(/\.lp-project-head-row\.active:hover\s*\{/);
 	});
 
 	it("项目头操作按钮绝对定位，hover 时不引起行内按钮宽度缩进或边框抖动", () => {
