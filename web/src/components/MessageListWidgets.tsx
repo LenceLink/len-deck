@@ -79,6 +79,23 @@ export function QueuedMessage({
 			/\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(name || att.path || "")
 		);
 	});
+	// 队列文本里可能已内嵌 <file path=... /> / <attached-image ... />（旧服务端或乐观条目），
+	// 与结构化 attachments 同时存在时按路径/名称去重，避免同一个附件渲染两次。
+	const parsedAtts = (parsed.attachments ?? []).filter((att) => {
+		if (att.type === "image") {
+			return !imageThumbs.some((img) => img.name === att.name);
+		}
+		const attPath = att.path || att.url || "";
+		const attName = att.name || "";
+		const attBase = attPath.split(/[\\/]/).pop() || "";
+		return !nonImageAtts.some((s) => {
+			const sPath = s.uploadPath || s.path || "";
+			const sBase = sPath.split(/[\\/]/).pop() || "";
+			const sName = s.name || sBase;
+			if (attPath && sPath && (attPath === sPath || (attBase && attBase === sBase))) return true;
+			return Boolean(attName && sName && attName === sName);
+		});
+	});
 	// 合并来自 text(<quoted-text>) 与结构化 attachments(mode==="quote") 的文字引用并去重，确保 entries 渲染也能展示引用卡
 	const displayQuotes: TextQuote[] = [...parsed.quotes];
 	const seenQuoteKeys = new Set(displayQuotes.map((q) => `${q.role}:${q.messageId}:${q.text.trim()}`));
@@ -143,9 +160,9 @@ export function QueuedMessage({
 					{displayQuotes.map((quote, i) => (
 						<TextQuoteCard key={`quote-${i}`} quote={quote} />
 					))}
-					{((parsed.attachments && parsed.attachments.length > 0) || nonImageAtts.length > 0) && (
+					{(parsedAtts.length > 0 || nonImageAtts.length > 0) && (
 						<div className="queued-attachments">
-							{parsed.attachments?.map((att, i) => {
+							{parsedAtts.map((att, i) => {
 								const hasPath = Boolean(
 									att.path && att.type !== "page" && att.type !== "conversation" && att.type !== "canvas",
 								);
