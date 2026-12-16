@@ -1,8 +1,8 @@
 import type { EngineService } from "../engine-service.js";
-import type { ClientStateStore, InterruptedRunEntry } from "../client-state.js";
+import { INTERRUPTED_RESUME_TTL_MS, type ClientStateStore, type InterruptedRunEntry } from "../client-state.js";
 
-/** 默认中断续跑有效期：12 小时（超过则不自动续跑，避免重跑陈旧任务） */
-export const DEFAULT_INTERRUPTED_RESUME_TTL_MS = 12 * 60 * 60 * 1000;
+/** 默认中断续跑有效期：2 小时（超过则不自动续跑，避免重跑陈旧任务） */
+export const DEFAULT_INTERRUPTED_RESUME_TTL_MS = INTERRUPTED_RESUME_TTL_MS;
 
 /** 统一注入给模型的重启续跑提示文案 */
 export const RESTART_RESUME_PROMPT =
@@ -123,7 +123,7 @@ export interface RunEngineInterruptedResumeOptions {
  * 统一的引擎级中断恢复编排（Pi / Universal / DSH 共用）：
  * - 单引擎按 (engineId, clientId) 防重入；
  * - 遵守 autoResumeOnRestart 开关（关闭时仅提示并消账，绝不自动执行）；
- * - 遵守 12h TTL，超过只提示；
+ * - 遵守 2h TTL，超过只提示；
  * - 遵循「恢复成功才 dropInterrupted」原则。
  */
 export async function runEngineInterruptedResume(options: RunEngineInterruptedResumeOptions): Promise<void> {

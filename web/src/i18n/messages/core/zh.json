@@ -1939,7 +1939,7 @@
 	"parallelReminderEnabled": "同项目并行提醒",
 	"parallelReminderEnabledDesc": "同一项目有别的对话正在运行时，新一轮开始前提醒一次（默认开）。提醒同时告诉 AI 评估冲突，拿不准就问你：并行 / 等它跑完 / 只读围观。",
 	"autoResumeOnRestart": "服务重启后自动继续运行中对话",
-	"autoResumeOnRestartDesc": "开启后（默认），服务优雅重启完成时会自动在后台恢复并继续重启前仍在进行中的对话（全引擎生效，原页面重连后无缝接回；手动已停止或超过 12 小时的对话不会自动续跑）。关闭后仅提示，需手动从历史恢复。",
+	"autoResumeOnRestartDesc": "开启后（默认），服务优雅重启完成时会自动在后台恢复并继续重启前仍在进行中的对话（全引擎生效，原页面重连后无缝接回；手动已停止或超过 2 小时的对话不会自动续跑）。关闭后仅提示，需手动从历史恢复。",
 	"parallelReminderOffHint": "已关闭：并行时不再提醒，AI 也收不到冲突提示",
 	"browserPageEnabledDesc": "让模型操作浏览器里被授权的页面（page-picker 扩展的 browser_page 工具：读内容 / 点击 / 输入 / 滚动 / 跳转，eval 另有单独开关）。需要先在扩展选项页授权目标页面。",
 	"browserPageOffHint": "已关闭：模型不能再点你的页面、也不能在页面里执行脚本",

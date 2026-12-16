@@ -1943,7 +1943,7 @@
 		"parallelReminderEnabled": "같은 프로젝트 병렬 작업 알림",
 		"parallelReminderEnabledDesc": "같은 프로젝트에서 다른 대화가 실행 중이면 새 턴 시작 전에 한 번 알립니다(기본 켜짐). 알림은 AI에게도 충돌 가능성을 평가하고, 불확실하면 사용자에게 묻도록 합니다: 병렬 계속 / 대기 / 읽기 전용 관전.",
 		"autoResumeOnRestart": "Auto-resume running conversations after restart",
-		"autoResumeOnRestartDesc": "When enabled (default), conversations that were actively running before a graceful server restart are automatically resumed in the background across all engines and reattach seamlessly when you reconnect. Manually stopped runs or interruptions older than 12 hours are never auto-resumed.",
+		"autoResumeOnRestartDesc": "When enabled (default), conversations that were actively running before a graceful server restart are automatically resumed in the background across all engines and reattach seamlessly when you reconnect. Manually stopped runs or interruptions older than 2 hours are never auto-resumed.",
 		"parallelReminderOffHint": "끔: 병렬 작업 알림이 표시되지 않으며 AI에게도 충돌 힌트가 전달되지 않습니다",
 		"browserPageEnabledDesc": "page-picker 확장에서 허용한 페이지를 모델이 조작할 수 있게 합니다(browser_page: 읽기 / 클릭 / 입력 / 스크롤 / 이동. eval은 별도 스위치).",
 		"browserPageOffHint": "사용 중지: 모델이 페이지를 클릭하거나 스크립트를 실행할 수 없습니다",

@@ -1943,7 +1943,7 @@
 		"parallelReminderEnabled": "同項目並行提醒",
 		"parallelReminderEnabledDesc": "同一項目有別的對話正在運行時，新一輪開始前提醒一次（預設開）。提醒同時告訴 AI 評估衝突，拿不準就問你：並行 / 等它跑完 / 只讀圍觀。",
 		"autoResumeOnRestart": "服务重启后自动继续运行中對話",
-		"autoResumeOnRestartDesc": "开启后（預設），服务优雅重启完成时会自动在后台恢复并继续重启前仍在进行中的對話（全引擎生效，原页面重连后无缝接回；手动已停止或超过 12 小时的對話不会自动续跑）。關閉后仅提示，需手动从歷史恢复。",
+		"autoResumeOnRestartDesc": "开启后（預設），服务优雅重启完成时会自动在后台恢复并继续重启前仍在进行中的對話（全引擎生效，原页面重连后无缝接回；手动已停止或超过 2 小时的對話不会自动续跑）。關閉后仅提示，需手动从歷史恢复。",
 		"parallelReminderOffHint": "已關閉：並行時不再提醒，AI 也收不到衝突提示",
 		"browserPageEnabledDesc": "讓模型操作瀏覽器裏被授權的頁面（page-picker 擴展的 browser_page 工具：讀內容 / 點擊 / 輸入 / 滾動 / 跳轉，eval 另有單獨開關）。需要先在擴展選項頁授權目標頁面。",
 		"browserPageOffHint": "已關閉：模型不能再點你的頁面、也不能在頁面裏執行腳本",

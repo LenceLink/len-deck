@@ -1943,7 +1943,7 @@
 		"parallelReminderEnabled": "Aynı projede paralel çalışma anımsatıcısı",
 		"parallelReminderEnabledDesc": "Aynı projede başka bir konuşma çalışırken, yeni bir tur başlamadan önce bir kez anımsatılır (varsayılan açık). Anımsatıcı ayrıca AI'ya çakışmaları değerlendirmesini ve emin değilse sormasını söyler: paralel devam et / bitmesini bekle / salt okunur izle.",
 		"autoResumeOnRestart": "Auto-resume running conversations after restart",
-		"autoResumeOnRestartDesc": "When enabled (default), conversations that were actively running before a graceful server restart are automatically resumed in the background across all engines and reattach seamlessly when you reconnect. Manually stopped runs or interruptions older than 12 hours are never auto-resumed.",
+		"autoResumeOnRestartDesc": "When enabled (default), conversations that were actively running before a graceful server restart are automatically resumed in the background across all engines and reattach seamlessly when you reconnect. Manually stopped runs or interruptions older than 2 hours are never auto-resumed.",
 		"parallelReminderOffHint": "Devre dışı: paralel çalışmada anımsatma yapılmaz, AI çakışma ipucu da almaz",
 		"browserPageEnabledDesc": "Modelin page-picker eklentisinde yetkilendirdiğiniz sayfalarda işlem yapmasını sağlar (browser_page aracı: oku / tıkla / yaz / kaydır / git; eval için ayrı bir anahtar vardır). Önce eklenti seçenekler sayfasında hedef sayfayı yetkilendirmeniz gerekir.",
 		"browserPageOffHint": "Devre dışı: model artık sayfalarınıza tıklayamaz veya sayfalarda betik çalıştıramaz",

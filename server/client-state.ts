@@ -1016,7 +1016,7 @@ function isStateRecord(value: unknown): value is Record<string, ClientState> {
  * 中断续跑的时效上限：超过这个时长的中断记录不再自动续跑，只提示手动恢复
  * （避免重启后把很久以前的中断重放成新回合）。
  */
-export const INTERRUPTED_RESUME_TTL_MS = 12 * 60 * 60 * 1000;
+export const INTERRUPTED_RESUME_TTL_MS = 2 * 60 * 60 * 1000;
 
 export class ClientStateStore {
 	private cache: Record<string, ClientState> | null = null;

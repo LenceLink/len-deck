@@ -687,6 +687,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	private static globalPermissionSeq = 0;
 	// 正在执行 ensureAcpReady/prepareSession 的未登记轮次数，防止 dispose 期间被误判为空闲入池
 	private pendingPromptPrepares = 0;
+	// 正在主动关闭常驻子进程时置位：关闭期返回的 end_turn 不是正常完成，避免被误判为任务已结束
+	private closingProcess = false;
 	// 实例级权限模式：按 driver 独立隔离，避免跨会话/多客户端互相覆盖
 	private permissionMode: string = AGY_DEFAULT_PERMISSION_MODE;
 
@@ -1643,6 +1645,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	 * 清理当前所有未完成的 RPC 请求与常驻 ACP 子进程
 	 */
 	stopPersistentProcess(): void {
+		this.closingProcess = true;
 		this.clearIdleTimer();
 		unregisterPersistentEngine(this);
 		const proc = this.activeProcess;
@@ -1793,6 +1796,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		}).child;
 
 		this.activeProcess = proc;
+		this.closingProcess = false;
 		this.activeSpawnCwd = this.cwd;
 		this.activeProxyKey = proxyCfg.proxyKey;
 		this.activeSkipPermissions = skipPermissions;
@@ -2708,6 +2712,16 @@ export class AgyAcpDriver extends BaseAgentDriver {
 						turn.steerAcceptCallbacks?.delete(promptRpcId);
 						cb();
 					}
+					return;
+				}
+				if (this.closingProcess) {
+					// 关闭常驻子进程期间底层返回的 end_turn 属于被动收尾，不能当作正常完成写盘，否则停机采样会漏记中断会话
+					console.info(
+						`[agy-acp] prompt done(interrupted) sid=${sid} rpcId=${promptRpcId} elapsedMs=${elapsedMs} stopReason=${typeof res?.stopReason === "string" ? res.stopReason : "none"}`,
+					);
+					turn.aborted = true;
+					sink?.onError("Antigravity ACP 进程已停止，本轮按中断处理");
+					turn.resolve?.();
 					return;
 				}
 				// 并发 steer 乱序完成时，先排空尚未触发的 steerAcceptCallbacks 与 deferredSteers，确保已受理的用户气泡在 turn.completed 置位前全部落位

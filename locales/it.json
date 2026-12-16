@@ -1943,7 +1943,7 @@
 		"parallelReminderEnabled": "Promemoria lavoro parallelo nello stesso progetto",
 		"parallelReminderEnabledDesc": "Quando un'altra conversazione è in esecuzione nello stesso progetto, avvisa una volta prima di iniziare un nuovo turno (attivo per impostazione predefinita). Il promemoria chiede anche all'IA di valutare i conflitti e di chiederti in caso di dubbio: continua in parallelo / aspetta / osserva in sola lettura.",
 		"autoResumeOnRestart": "Auto-resume running conversations after restart",
-		"autoResumeOnRestartDesc": "When enabled (default), conversations that were actively running before a graceful server restart are automatically resumed in the background across all engines and reattach seamlessly when you reconnect. Manually stopped runs or interruptions older than 12 hours are never auto-resumed.",
+		"autoResumeOnRestartDesc": "When enabled (default), conversations that were actively running before a graceful server restart are automatically resumed in the background across all engines and reattach seamlessly when you reconnect. Manually stopped runs or interruptions older than 2 hours are never auto-resumed.",
 		"parallelReminderOffHint": "Disattivato: nessun promemoria di lavoro parallelo; l'IA non riceve nemmeno il suggerimento sul conflitto",
 		"browserPageEnabledDesc": "Consenti al modello di agire sulle pagine che autorizzi nell'estensione page-picker (browser_page: leggere / cliccare / digitare / scorrere / navigare; eval ha un interruttore separato).",
 		"browserPageOffHint": "Disattivato: il modello non può più cliccare le tue pagine né eseguire script al loro interno",

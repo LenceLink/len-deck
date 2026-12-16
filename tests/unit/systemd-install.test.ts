@@ -152,6 +152,12 @@ describe("Linux systemd installation", () => {
 			`ExecStart="/home/installer/node/bin/node" --import "/home/installer/pkg/dist/server/resolve-global-sdk.js" "/home/installer/pkg/dist/server/index.js"`,
 		);
 	});
+	it("sets KillMode=mixed so systemd does not signal child engines before shutdown sampling", () => {
+		const h = harness({ PI_WEB_PORT: "8787" });
+		h.cli.installSystemd({ print: true });
+		const unit = h.output[0] ?? "";
+		expect(unit).toContain("\nKillMode=mixed\n");
+	});
 	it.each(["1", "80", "443", "1023"])("grants only CAP_NET_BIND_SERVICE for port %s", (port) => {
 		const h = harness({ PI_WEB_PORT: port, PI_WEB_HOST: "0.0.0.0", PI_WEB_TOKEN: "test-only-token" });
 		h.cli.installSystemd({ print: true });

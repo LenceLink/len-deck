@@ -1165,6 +1165,7 @@ User=${process.env.SUDO_USER ?? userInfo().username}
 WorkingDirectory=${systemdPath(cwd)}
 ${envLines}
 ${capabilities}ExecStart=${JSON.stringify(NODE)}${HAS_SDK_HOOK ? ` --import ${JSON.stringify(SDK_HOOK)}` : ""} ${JSON.stringify(SERVER_ENTRY)}
+KillMode=mixed
 Restart=always
 RestartSec=5
 

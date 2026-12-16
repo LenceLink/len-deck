@@ -1943,7 +1943,7 @@
 		"parallelReminderEnabled": "同一プロジェクトの並行作業リマインダー",
 		"parallelReminderEnabledDesc": "同じプロジェクトで別の会話が実行中の場合、新しいターンの開始前に一度だけ通知します（デフォルトでオン）。リマインダーはAIにも競合の評価を求め、不明な場合はあなたに確認します：並行して続ける／終わるまで待つ／読み取り専用で見る。",
 		"autoResumeOnRestart": "Auto-resume running conversations after restart",
-		"autoResumeOnRestartDesc": "When enabled (default), conversations that were actively running before a graceful server restart are automatically resumed in the background across all engines and reattach seamlessly when you reconnect. Manually stopped runs or interruptions older than 12 hours are never auto-resumed.",
+		"autoResumeOnRestartDesc": "When enabled (default), conversations that were actively running before a graceful server restart are automatically resumed in the background across all engines and reattach seamlessly when you reconnect. Manually stopped runs or interruptions older than 2 hours are never auto-resumed.",
 		"parallelReminderOffHint": "オフ：並行作業のリマインダーは表示されず、AIへの競合ヒントも送られません",
 		"browserPageEnabledDesc": "page-picker 拡張で許可したページをモデルが操作できるようにします（browser_page: 読み取り / クリック / 入力 / スクロール / 移動。eval は別スイッチ）。",
 		"browserPageOffHint": "無効: モデルはページをクリックしたりスクリプトを実行したりできません",
