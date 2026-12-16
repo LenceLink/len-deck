@@ -3735,7 +3735,10 @@ export class UniversalSession implements DispatchSession {
 				const viewed = this.activeConv;
 				if (this.pendingResumeConvId === viewed.id) {
 					this.pendingResumeConvId = null;
-					if (viewed.driverSessionId) {
+					// 用户正停留在仍在后台运行的会话上：前台轮次结束后把它接回前台，避免 activeConvId 指向后台会话但 isStreaming=false
+					if (this.bgTurns.has(viewed.id) && this.driverFactory) {
+						this.attachBgTurnToForeground(viewed.id);
+					} else if (viewed.driverSessionId) {
 						void this.driver.resumeSession(viewed.driverSessionId).catch(() => {});
 						if (isAgyEngine && !viewed.isEphemeral) {
 							this.syncAgyWakeupForConv(viewed, this.cwd);
@@ -7007,6 +7010,10 @@ export class UniversalSession implements DispatchSession {
 			// 若当前项目正在流式输出且具备 driverFactory，将其转入后台保活，不中断输出流
 			const prevCwdKey = normalizePathKey(this.cwd);
 			const nextCwdKey = normalizePathKey(path);
+			// 同目录重复切工作区（前端恢复/重复 set_cwd）不改变任何状态，直接忽略，避免打断运行中的轮次
+			if (prevCwdKey === nextCwdKey && !opts?.targetConv && !opts?.forNewChat) {
+				return;
+			}
 			let detachedToBg = false;
 			if (this.isStreaming && this.turn && this.driverFactory && prevCwdKey !== nextCwdKey) {
 				this.clearSnapshotTimer();
@@ -7019,9 +7026,9 @@ export class UniversalSession implements DispatchSession {
 				this.streamingText = "";
 				this.pendingToolResults = [];
 				detachedToBg = true;
-			} else {
-				await this.abort();
 			}
+			// 注意：此处不得调用 abort()：后台 bgTurns 属于各自会话，切工作区应让其继续运行；
+			// 前台无流式时也没有可中止的轮次。此前 else 分支的 abort() 在 activeConvId 指向后台运行会话时会误杀它。
 
 			for (const id of this.subagentDrivers.keys()) await this.stopSubagent(id);
 			this.projectGeneration++;
