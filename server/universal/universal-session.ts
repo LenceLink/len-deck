@@ -146,6 +146,7 @@ import {
 } from "../client-state.js";
 
 import { buildRebuiltContext, clampThinkingLevelToSupported } from "./universal-context-rebuild.js";
+import { externalizeUiMessageImages } from "./media-externalize.js";
 import type { QuestionResult } from "../pending-question.js";
 import {
 	assertProviderEnabled,
@@ -1371,11 +1372,13 @@ export class UniversalSession implements DispatchSession {
 					? Math.min(100, Math.round((convStats.contextUsage.tokens / win) * 100))
 					: null,
 		};
-		const curMessages = peerLive
-			? [...peerLive.messages]
-			: this.turnConvId === conv.id && this.pendingToolResults.length > 0
-				? [...conv.messages, ...this.pendingToolResults]
-				: [...conv.messages];
+		const curMessages = externalizeUiMessageImages(
+			peerLive
+				? [...peerLive.messages]
+				: this.turnConvId === conv.id && this.pendingToolResults.length > 0
+					? [...conv.messages, ...this.pendingToolResults]
+					: [...conv.messages],
+		);
 		const convTurn = this.turn && this.turnConvId === conv.id ? this.turn : (this.bgTurns.get(conv.id) ?? null);
 		const convFollowUp = this.getFollowUpQueue(conv.id);
 		const liveTurnTiming = peerLive ? peerLive.turnTiming : (conv.turnTiming ?? null);
