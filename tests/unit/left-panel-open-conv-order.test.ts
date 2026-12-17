@@ -1100,4 +1100,45 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 		});
 		expect(sent).toContainEqual({ type: "new_chat" });
 	});
+
+	it("展开「显示更多」不改变项目内会话的可见集合与排序", () => {
+		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
+		const mk = (id: string, modified: number) => ({
+			path: `/test/${id}.jsonl`,
+			sessionId: id,
+			name: id,
+			modified,
+		});
+		const sessions = [mk("s40", 400), mk("s36", 360), mk("s23", 230), mk("s52", 220), mk("s50", 200)];
+		const { container, rerender } = mountLeftPanel({ sessions });
+		const titles = () =>
+			Array.from(container.querySelectorAll(".lp-project-tree-children .conv-title-text"), (node) =>
+				node.textContent?.trim(),
+			);
+		expect(titles()).toEqual(["s40", "s36", "s23", "s52", "s50"]);
+
+		// 初始化后新出现的已打开空闲会话（带 id、rowKind=history）：历史摘要时间比 s52 新，
+		// 但 conversationOrder 会把它的 position 压到底部；可见集合与渲染必须用同一顺序。
+		const fresh = mk("s53", 530);
+		const openIdle = {
+			id: "c-53",
+			sessionId: "s53",
+			sessionFile: "/test/s53.jsonl",
+			cwd: "/test",
+			title: "s53",
+			messageCount: 2,
+			modified: 530,
+			isStreaming: false,
+			isSubagent: false,
+			rowKind: "history" as const,
+		};
+		rerender({ sessions: [...sessions, fresh], conversations: [openIdle], activeConversationId: openIdle.id });
+		expect(titles()).toEqual(["s53", "s40", "s36", "s23", "s52"]);
+
+		// 点击「显示更多」后前几条不应跳变
+		act(() => {
+			container.querySelector<HTMLButtonElement>(".lp-show-more-row")!.click();
+		});
+		expect(titles().slice(0, 5)).toEqual(["s53", "s40", "s36", "s23", "s52"]);
+	});
 });

@@ -60,8 +60,17 @@ export function computeProjectViews(
 	const q = opts.filterText.trim().toLowerCase();
 	return model.map((m) => {
 		// 钉住的行与已归档行不占用未归档的 maxVisible 展示配额，避免归档后主列表条数变少。
+		// 可见集合必须按最终渲染顺序（orderedBlocks）截取，不能再用 idleSessions 的
+		// conversationOrder 位置顺序：初始化后新出现的已打开空闲会话在位置表里会被压到底部，
+		// 而渲染按 modified 排序，两者不一致会导致收起与展开「显示更多」时排序跳变。
 		const visibleIdle = new Set([
-			...m.idleSessions.filter((s) => !opts.isHistArch(s)).slice(0, m.maxVisible),
+			...m.orderedBlocks
+				.filter(
+					(block): block is Extract<ProjectOrderedBlock, { kind: "session" }> =>
+						block.kind === "session" && !opts.isHistArch(block.target),
+				)
+				.slice(0, m.maxVisible)
+				.map((block) => block.target),
 			...m.idleSessions.filter((s) => s.pinned || opts.isHistArch(s)),
 		]);
 		const visibleModel = {
