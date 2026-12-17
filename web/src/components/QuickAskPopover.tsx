@@ -11,7 +11,7 @@ import {
 	FiX,
 	FiZap,
 } from "react-icons/fi";
-import { apiFetch } from "../api-client";
+import { ApiError, apiFetch } from "../api-client";
 import { useI18n, useT } from "../i18n";
 import { useEscapeKey } from "../shortcut-stack";
 import type { UiSettingsState } from "../types";
@@ -19,6 +19,7 @@ import { useFloatingPanel } from "../use-floating-panel";
 import { useDraggablePopover } from "../use-draggable-popover";
 import {
 	QUICK_ASK_OPEN_EVENT,
+	MAX_QUICK_ASK_PROMPT_LENGTH,
 	appendQuickAskQuestion,
 	explainSelectionPrompt,
 	readQuickAskResponse,
@@ -279,9 +280,11 @@ export function QuickAskPopover({
 				setError(
 					err instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(message)
 						? t("quickAskNetworkError")
-						: message === "Model returned no answer"
-							? t("quickAskEmptyAnswer")
-							: message,
+						: (err instanceof ApiError && err.status === 413) || /too long/i.test(message)
+							? t("quickAskPromptTooLong", { max: MAX_QUICK_ASK_PROMPT_LENGTH })
+							: message === "Model returned no answer"
+								? t("quickAskEmptyAnswer")
+								: message,
 				);
 			}
 		} finally {

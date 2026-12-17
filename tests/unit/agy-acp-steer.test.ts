@@ -601,6 +601,52 @@ describe("AgyAcpDriver 官方 ACP compactSession 与 systemPrompt.append", () =>
 		expect(promptText).toContain("生成提交信息");
 	});
 
+	it("quick-ask 模式传空 systemPrompt 时不会在 session/new 注入默认环境与 AGENTS 提示词", async () => {
+		const driver = new AgyAcpDriver(process.cwd(), {
+			extraArgs: ["--agent", "quick-ask"],
+			quickAskDir: process.cwd(),
+		});
+		const d = driver as unknown as {
+			activeProcess: Record<string, unknown> | null;
+			ensureAcpReady: () => Promise<Record<string, unknown>>;
+			sendRpc: (
+				proc: unknown,
+				method: string,
+				params: Record<string, unknown>,
+				timeoutMs?: number,
+			) => Promise<Record<string, unknown>>;
+			activeTurns: Map<string, Record<string, unknown>>;
+			dispatchSessionUpdate: (update: Record<string, unknown>, turn: Record<string, unknown>) => void;
+		};
+		const fakeProc = { exitCode: null, killed: false, pid: 54322 };
+		d.activeProcess = fakeProc;
+		vi.spyOn(d, "ensureAcpReady").mockResolvedValue(fakeProc);
+		const sendRpcSpy = vi.spyOn(d, "sendRpc").mockImplementation(async (_proc, method) => {
+			if (method === "session/new") {
+				return { sessionId: "sid-quick-empty" };
+			}
+			if (method === "session/prompt") {
+				const turn = d.activeTurns.get("sid-quick-empty");
+				if (turn) {
+					d.dispatchSessionUpdate({ sessionUpdate: "agent_message_chunk", content: { text: "译文" } }, turn);
+				}
+				return { stopReason: "end_turn" };
+			}
+			return {};
+		});
+
+		const res = await driver.runEphemeralPrompt({
+			messages: [{ role: "user", content: "Translate" }],
+			systemPrompt: "",
+		});
+		expect(res.text).toBe("译文");
+		const newCall = sendRpcSpy.mock.calls.find((call) => call[1] === "session/new");
+		expect(newCall).toBeDefined();
+		const params = newCall![2] as Record<string, unknown>;
+		expect(params).not.toHaveProperty("_meta");
+		expect(params.mcpServers).toEqual([]);
+	});
+
 	it("并发 steer 乱序完成（后发 RPC 先结束）时，前一条用户气泡在 turn.completed 前完整落位不丢失", async () => {
 		const driver = new AgyAcpDriver(process.cwd());
 		const { d, sid, onUserMessageChunk, onTurnComplete, onError } = setupActiveTurn(driver);

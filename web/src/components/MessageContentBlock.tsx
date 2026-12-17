@@ -4,6 +4,7 @@ import { FiArchive, FiBookOpen, FiCheckCircle, FiChevronDown, FiChevronRight, Fi
 import type {
 	QuickAskTranslateStyle,
 	QuickAskTranslateTarget,
+	ThinkingLevel,
 	ToolStatus,
 	UiBashBlock,
 	UiContentBlock,
@@ -452,6 +453,7 @@ export function Block({
 	thinkingTranslatePrompt,
 	thinkingTranslateTarget,
 	thinkingTranslateStyle,
+	thinkingTranslateThinking,
 	fallbackModel,
 	searchActive,
 	forceThinking,
@@ -483,6 +485,7 @@ export function Block({
 	thinkingTranslatePrompt?: string;
 	thinkingTranslateTarget?: QuickAskTranslateTarget;
 	thinkingTranslateStyle?: QuickAskTranslateStyle;
+	thinkingTranslateThinking?: ThinkingLevel;
 	fallbackModel?: string | null;
 	searchActive?: boolean;
 	forceThinking?: boolean;
@@ -649,6 +652,7 @@ export function Block({
 				thinkingTranslatePrompt={thinkingTranslatePrompt}
 				thinkingTranslateTarget={thinkingTranslateTarget}
 				thinkingTranslateStyle={thinkingTranslateStyle}
+				thinkingTranslateThinking={thinkingTranslateThinking}
 				fallbackModel={fallbackModel}
 			/>
 		);

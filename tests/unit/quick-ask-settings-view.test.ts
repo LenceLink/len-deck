@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QuickAskSettings, type QuickAskPatch } from "../../web/src/components/QuickAskSettings.js";
-import { DEFAULT_TRANSLATE_PROMPT } from "../../web/src/quick-ask.js";
+import { DEFAULT_TRANSLATE_PROMPT, MAX_QUICK_ASK_PROMPT_LENGTH } from "../../web/src/quick-ask.js";
 import { useEscapeKey } from "../../web/src/shortcut-stack.js";
 import type { UiSettingsState } from "../../web/src/types.js";
 
@@ -138,6 +138,9 @@ describe("quick ask settings draft flush on close", () => {
 		expect(document.querySelector('select[id$="-target"]')!.parentElement!.parentElement).toBe(
 			document.querySelector('select[id$="-style"]')!.parentElement!.parentElement,
 		);
+		expect(document.querySelector('select[id$="-translate-thinking"]')!.getAttribute("aria-label")).toBe(
+			"quickAskTranslateThinking",
+		);
 	});
 
 	it("saves drafts when switching and collapsing editors, keeping only one open", async () => {
@@ -212,6 +215,56 @@ describe("quick ask settings draft flush on close", () => {
 		escape();
 		expect(document.querySelector("textarea")).toBeNull();
 		expect(onChange).not.toHaveBeenCalled();
+	});
+
+	it("saves a cleared translation template as default and closes without stale-draft blocking", async () => {
+		const onChange = vi.fn();
+		await mount(onChange);
+		edit("translate", "");
+		click('button[aria-controls$="-translate-editor"]');
+		expect(onChange).toHaveBeenCalledExactlyOnceWith({ quickAskTranslatePrompt: DEFAULT_TRANSLATE_PROMPT });
+		expect(document.querySelector('textarea[id$="-translate"]')).toBeNull();
+	});
+
+	it("saves a cleared translation template as default when switching editors", async () => {
+		const onChange = vi.fn();
+		await mount(onChange);
+		edit("translate", "");
+		click('button[aria-controls$="-system-editor"]');
+		expect(onChange).toHaveBeenCalledExactlyOnceWith({ quickAskTranslatePrompt: DEFAULT_TRANSLATE_PROMPT });
+		expect(document.querySelector<HTMLTextAreaElement>('textarea[id$="-system"]')!.value).toBe(
+			"Original system prompt",
+		);
+	});
+
+	it("clears an invalid prompt error when external settings refresh with a valid value", async () => {
+		const onChange = vi.fn();
+		await mount(onChange);
+		const input = edit("translate", "Translate {{input}} literally");
+		act(() => input.blur());
+		expect(document.querySelector('[role="alert"]')?.textContent).toBe("quickAskTranslatePromptInvalid");
+		await act(async () =>
+			root!.render(
+				createElement(SettingsHarness, {
+					onChange,
+					value: { ...settings, quickAskTranslatePrompt: "External {{input}} -> {{targetLanguage}}" },
+				}),
+			),
+		);
+		expect(document.querySelector('[role="alert"]')).toBeNull();
+		expect(document.querySelector<HTMLTextAreaElement>('textarea[id$="-translate"]')!.value).toBe(
+			"External {{input}} -> {{targetLanguage}}",
+		);
+	});
+
+	it("blocks an overly long prompt with a localized length error", async () => {
+		const onChange = vi.fn();
+		await mount(onChange);
+		const input = edit("translate", `{{input}} {{targetLanguage}} ${"x".repeat(MAX_QUICK_ASK_PROMPT_LENGTH)}`);
+		act(() => input.blur());
+		expect(onChange).not.toHaveBeenCalled();
+		expect(document.querySelector('[role="alert"]')?.textContent).toBe("quickAskPromptTooLong");
+		expect(input.getAttribute("aria-invalid")).toBe("true");
 	});
 
 	it.each([

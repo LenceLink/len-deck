@@ -1,9 +1,12 @@
 import type { ThinkingLevel, QuickAskTranslateTarget, QuickAskTranslateStyle } from "./protocol.js";
-import { DEFAULT_QUICK_ASK_TRANSLATE_PROMPT, isValidQuickAskTranslatePrompt } from "../shared/quick-ask-translate.js";
+import {
+	DEFAULT_QUICK_ASK_TRANSLATE_PROMPT,
+	MAX_QUICK_ASK_PROMPT_LENGTH,
+	isValidQuickAskTranslatePrompt,
+} from "../shared/quick-ask-translate.js";
 
-export { DEFAULT_QUICK_ASK_TRANSLATE_PROMPT };
+export { DEFAULT_QUICK_ASK_TRANSLATE_PROMPT, MAX_QUICK_ASK_PROMPT_LENGTH };
 export const DEFAULT_QUICK_ASK_EXPLAIN_PROMPT = "解释下: {{input}}";
-export const MAX_QUICK_ASK_PROMPT_LENGTH = 16_384;
 const TRANSLATE_TARGETS = new Set<QuickAskTranslateTarget>([
 	"auto",
 	"zh-CN",

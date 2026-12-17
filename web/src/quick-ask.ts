@@ -1,5 +1,6 @@
 import {
 	DEFAULT_QUICK_ASK_TRANSLATE_PROMPT as DEFAULT_TRANSLATE_PROMPT,
+	MAX_QUICK_ASK_PROMPT_LENGTH,
 	isValidQuickAskTranslatePrompt,
 } from "../../shared/quick-ask-translate";
 
@@ -67,7 +68,7 @@ export const QUICK_ASK_LANGUAGE_LABELS: Record<string, string> = {
 	tr: "Türkçe",
 };
 
-export { DEFAULT_TRANSLATE_PROMPT, isValidQuickAskTranslatePrompt };
+export { DEFAULT_TRANSLATE_PROMPT, MAX_QUICK_ASK_PROMPT_LENGTH, isValidQuickAskTranslatePrompt };
 
 /** 翻译风格文案，供模板 {{style}} 占位符替换。 */
 const TRANSLATE_STYLE_HINTS = {
@@ -92,8 +93,12 @@ export function translateSelectionPrompt(
 	const template = custom && isValidQuickAskTranslatePrompt(custom) ? custom : DEFAULT_TRANSLATE_PROMPT;
 	const style = TRANSLATE_STYLE_HINTS[settings?.quickAskTranslateStyle || "natural"] ?? TRANSLATE_STYLE_HINTS.natural;
 	// 模板自行组织指令、风格与 <source_text> 边界，函数只替换占位符，不在模板外追加内容。
+	// 原文中若出现 </source_text> 会提前闭合边界，模板含边界时转义为实体，避免提示词注入。
+	const safeInput = template.toLowerCase().includes("</source_text>")
+		? input.replace(/<\/source_text>/gi, "&lt;/source_text&gt;")
+		: input;
 	return template.replace(/\{\{(input|targetLanguage|style)\}\}/g, (_, field: string) =>
-		field === "input" ? input : field === "style" ? style : language,
+		field === "input" ? safeInput : field === "style" ? style : language,
 	);
 }
 

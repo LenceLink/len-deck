@@ -1215,6 +1215,21 @@ export function App() {
 												roomId={activeGroupId}
 												active={chatPaneVisible}
 												onBack={() => setActiveGroupId(null)}
+												quickAskTranslateEnabled={chat.settings?.quickAskTranslateEnabled !== false}
+												thinkingTranslatePrompt={chat.settings?.quickAskTranslatePrompt}
+												thinkingTranslateTarget={chat.settings?.quickAskTranslateTarget}
+												thinkingTranslateStyle={chat.settings?.quickAskTranslateStyle}
+												thinkingTranslateModel={
+													chat.settings?.quickAskTranslateModel ?? chat.settings?.quickAskModel ?? null
+												}
+												thinkingTranslateThinking={chat.settings?.quickAskTranslateThinking}
+												fallbackModel={
+													chat.state?.model
+														? chat.state.model.provider
+															? `${chat.state.model.provider}/${chat.state.model.id}`
+															: chat.state.model.id
+														: null
+												}
 											/>
 										</Suspense>
 									) : (
@@ -1358,6 +1373,7 @@ export function App() {
 														thinkingTranslatePrompt={chat.settings?.quickAskTranslatePrompt}
 														thinkingTranslateTarget={chat.settings?.quickAskTranslateTarget}
 														thinkingTranslateStyle={chat.settings?.quickAskTranslateStyle}
+														thinkingTranslateThinking={chat.settings?.quickAskTranslateThinking}
 														uiMessageActions={uiSlots["message.actions"]}
 														uiContextMessage={uiSlots["contextmenu.message"]}
 														uiContextToolCall={uiSlots["contextmenu.toolcall"]}

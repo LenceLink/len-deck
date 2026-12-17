@@ -7,6 +7,7 @@ import type {
 	PromptAttachment,
 	QuickAskTranslateStyle,
 	QuickAskTranslateTarget,
+	ThinkingLevel,
 	ToolStatus,
 	UiMessage,
 	UiState,
@@ -123,6 +124,7 @@ interface MessageListProps {
 	thinkingTranslatePrompt?: string;
 	thinkingTranslateTarget?: QuickAskTranslateTarget;
 	thinkingTranslateStyle?: QuickAskTranslateStyle;
+	thinkingTranslateThinking?: ThinkingLevel;
 	fallbackModel?: string | null;
 	toolImages?: boolean;
 	reversePagination?: boolean;
@@ -155,6 +157,7 @@ export function MessageList({
 	thinkingTranslatePrompt,
 	thinkingTranslateTarget,
 	thinkingTranslateStyle,
+	thinkingTranslateThinking,
 	fallbackModel,
 	toolImages,
 	keepRecent,
@@ -869,6 +872,7 @@ export function MessageList({
 					thinkingTranslatePrompt={thinkingTranslatePrompt}
 					thinkingTranslateTarget={thinkingTranslateTarget}
 					thinkingTranslateStyle={thinkingTranslateStyle}
+					thinkingTranslateThinking={thinkingTranslateThinking}
 					fallbackModel={fallbackModelDisplay}
 					isLast={m.id === lastId}
 					turnFinishedAt={m.id === lastId ? state.turnTiming?.finishedAt : undefined}
@@ -914,6 +918,7 @@ export function MessageList({
 			thinkingTranslatePrompt,
 			thinkingTranslateTarget,
 			thinkingTranslateStyle,
+			thinkingTranslateThinking,
 			fallbackModelDisplay,
 			onEdit,
 			messageLabels,
@@ -962,6 +967,7 @@ export function MessageList({
 					thinkingTranslatePrompt={thinkingTranslatePrompt}
 					thinkingTranslateTarget={thinkingTranslateTarget}
 					thinkingTranslateStyle={thinkingTranslateStyle}
+					thinkingTranslateThinking={thinkingTranslateThinking}
 					fallbackModel={fallbackModelDisplay}
 					isLast={m.id === lastId}
 					turnFinishedAt={m.id === lastId ? state.turnTiming?.finishedAt : undefined}
@@ -1010,6 +1016,7 @@ export function MessageList({
 			thinkingTranslatePrompt,
 			thinkingTranslateTarget,
 			thinkingTranslateStyle,
+			thinkingTranslateThinking,
 			fallbackModelDisplay,
 			onEdit,
 			messageLabels,
@@ -1265,6 +1272,7 @@ export function MessageList({
 										thinkingTranslatePrompt={thinkingTranslatePrompt}
 										thinkingTranslateTarget={thinkingTranslateTarget}
 										thinkingTranslateStyle={thinkingTranslateStyle}
+										thinkingTranslateThinking={thinkingTranslateThinking}
 										fallbackModel={fallbackModelDisplay}
 										isLast={m.id === lastId}
 										turnFinishedAt={m.id === lastId ? state.turnTiming?.finishedAt : undefined}

@@ -29,6 +29,7 @@ import {
 	type GroupDevice,
 } from "../device-group-messages";
 import { setActiveGroupRoomData } from "../group-active-context";
+import type { QuickAskTranslateStyle, QuickAskTranslateTarget, ThinkingLevel } from "../types";
 
 type PersistentConversation = import("../device-group-messages").GroupBotConversation;
 type RouterGroupDetail = GroupDetail & { room: { router?: GroupRouterConfig; kind?: "group" | "direct" } };
@@ -47,19 +48,29 @@ const request = createDeviceCenterRequester({
 });
 const emptyMap = new Map();
 const noop = () => {};
+interface GroupTranslationProps {
+	quickAskTranslateEnabled?: boolean;
+	thinkingTranslatePrompt?: string;
+	thinkingTranslateTarget?: QuickAskTranslateTarget;
+	thinkingTranslateStyle?: QuickAskTranslateStyle;
+	thinkingTranslateModel?: string | null;
+	thinkingTranslateThinking?: ThinkingLevel;
+	fallbackModel?: string | null;
+}
 export function GroupConversation({
 	roomId,
 	active = true,
 	onBack,
 	uiHeaderSlots,
 	uiActionSlots,
+	...translationProps
 }: {
 	roomId: string;
 	active?: boolean;
 	onBack?: () => void;
 	uiHeaderSlots?: UiSlotEntry[];
 	uiActionSlots?: UiSlotEntry[];
-}) {
+} & GroupTranslationProps) {
 	return (
 		<GroupRoom
 			key={roomId}
@@ -68,6 +79,7 @@ export function GroupConversation({
 			onBack={onBack}
 			uiHeaderSlots={uiHeaderSlots}
 			uiActionSlots={uiActionSlots}
+			{...translationProps}
 		/>
 	);
 }
@@ -77,13 +89,14 @@ function GroupRoom({
 	onBack,
 	uiHeaderSlots,
 	uiActionSlots,
+	...translationProps
 }: {
 	roomId: string;
 	active: boolean;
 	onBack?: () => void;
 	uiHeaderSlots?: UiSlotEntry[];
 	uiActionSlots?: UiSlotEntry[];
-}) {
+} & GroupTranslationProps) {
 	const { locale } = useI18n();
 	const t = useT();
 	const [detail, setDetail] = useState<RouterGroupDetail | null>(null);
@@ -764,7 +777,14 @@ function GroupRoom({
 					/>
 				);
 			})()}
-			<MessageList state={state} liveOutputs={emptyMap} toolStatuses={emptyMap} messageLabels={labels} readOnly />
+			<MessageList
+				state={state}
+				liveOutputs={emptyMap}
+				toolStatuses={emptyMap}
+				messageLabels={labels}
+				readOnly
+				{...translationProps}
+			/>
 			{shareOpen && direct && directBot && (
 				<div className="dg-share-backdrop" role="dialog" aria-modal="true" aria-label={t("groupConversationShareOpen")}>
 					<div className="dg-share-dialog">

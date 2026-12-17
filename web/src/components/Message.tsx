@@ -19,6 +19,7 @@ import type {
 	PromptAttachment,
 	QuickAskTranslateStyle,
 	QuickAskTranslateTarget,
+	ThinkingLevel,
 	ToolStatus,
 	UiMessage,
 } from "../types";
@@ -150,6 +151,7 @@ interface MessageProps {
 	thinkingTranslatePrompt?: string;
 	thinkingTranslateTarget?: QuickAskTranslateTarget;
 	thinkingTranslateStyle?: QuickAskTranslateStyle;
+	thinkingTranslateThinking?: ThinkingLevel;
 	fallbackModel?: string | null;
 	searchActive?: boolean;
 	autoExpand?: boolean;
@@ -195,6 +197,7 @@ export const Message = memo(function Message({
 	thinkingTranslatePrompt,
 	thinkingTranslateTarget,
 	thinkingTranslateStyle,
+	thinkingTranslateThinking,
 	fallbackModel,
 	searchActive,
 	autoExpand,
@@ -1513,6 +1516,7 @@ export const Message = memo(function Message({
 											thinkingTranslatePrompt={thinkingTranslatePrompt}
 											thinkingTranslateTarget={thinkingTranslateTarget}
 											thinkingTranslateStyle={thinkingTranslateStyle}
+											thinkingTranslateThinking={thinkingTranslateThinking}
 											fallbackModel={fallbackModel}
 											searchActive={searchActive}
 											forceThinking={exportForceThinking}
@@ -1552,6 +1556,7 @@ export const Message = memo(function Message({
 										thinkingTranslatePrompt={thinkingTranslatePrompt}
 										thinkingTranslateTarget={thinkingTranslateTarget}
 										thinkingTranslateStyle={thinkingTranslateStyle}
+										thinkingTranslateThinking={thinkingTranslateThinking}
 										fallbackModel={fallbackModel}
 										searchActive={searchActive}
 										forceThinking={exportForceThinking}
@@ -1589,6 +1594,7 @@ export const Message = memo(function Message({
 										thinkingTranslatePrompt={thinkingTranslatePrompt}
 										thinkingTranslateTarget={thinkingTranslateTarget}
 										thinkingTranslateStyle={thinkingTranslateStyle}
+										thinkingTranslateThinking={thinkingTranslateThinking}
 										fallbackModel={fallbackModel}
 										searchActive={searchActive}
 										forceThinking={exportForceThinking}

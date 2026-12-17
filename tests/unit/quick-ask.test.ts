@@ -20,6 +20,7 @@ let settings: Partial<QuickAskSettings>;
 let getSettings = vi.fn((): Partial<QuickAskSettings> => ({}));
 let runtime: ModelRuntime;
 let completeSimple: ReturnType<typeof vi.fn>;
+let completeWithAgyAcp: ReturnType<typeof vi.fn> | undefined;
 let getRuntime: ReturnType<typeof vi.fn>;
 let timeoutMs = 5000;
 
@@ -28,6 +29,7 @@ beforeEach(async () => {
 	getSettings = vi.fn(() => settings);
 	timeoutMs = 5000;
 	completeSimple = vi.fn().mockResolvedValue(answer);
+	completeWithAgyAcp = undefined;
 	runtime = {
 		getModel: vi.fn().mockReturnValue(model),
 		getAvailable: vi.fn().mockResolvedValue([model]),
@@ -40,6 +42,9 @@ beforeEach(async () => {
 	registerQuickAskRoutes(app, {
 		getSettings,
 		getRuntime: getRuntime as any,
+		get completeWithAgyAcp() {
+			return completeWithAgyAcp as any;
+		},
 		get timeoutMs() {
 			return timeoutMs;
 		},
@@ -205,6 +210,50 @@ describe("quick ask incremental HTTP responses", () => {
 		expect(streamSimple.mock.calls[0][2]).toMatchObject({ signal: expect.any(AbortSignal), maxTokens: 4096 });
 	});
 
+	it("streams translate action with translation model and thinking level but no system prompt", async () => {
+		const streamSimple = vi.fn((_model: any, _context: any, _options: any) =>
+			(async function* () {
+				yield { type: "text_delta", contentIndex: 0, delta: "译" };
+				yield {
+					type: "done",
+					message: { stopReason: "stop", content: [{ type: "text", text: "译文" }] },
+				};
+			})(),
+		);
+		runtime.streamSimple = streamSimple as any;
+		settings = {
+			quickAskSystemPrompt: "Popup only",
+			quickAskModel: "test/chat",
+			quickAskThinking: "low",
+			quickAskTranslateModel: "test/translator",
+			quickAskTranslateThinking: "high",
+			quickAskTranslateEnabled: true,
+		};
+		const response = await fetch(url, {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json",
+				Accept: "application/x-ndjson",
+				"Accept-Encoding": "gzip",
+			},
+			body: JSON.stringify({ ...question, action: "translate" }),
+		});
+		expect(response.status).toBe(200);
+		expect(response.headers.get("content-type")).toContain("application/x-ndjson");
+		expect(frames(await response.text())).toEqual([
+			{ type: "start", model: "test/model" },
+			{ type: "delta", text: "译" },
+			{ type: "done", text: "译文", model: "test/model" },
+		]);
+		expect(runtime.getModel).toHaveBeenCalledWith("test", "translator");
+		const [calledModel, context, options] = streamSimple.mock.calls[0];
+		expect(calledModel).toBe(model);
+		expect(context).not.toHaveProperty("systemPrompt");
+		expect(context.messages[0].content[0].text).toBe(question.messages[0].content);
+		expect(options.reasoning).toBe("high");
+		expect(completeSimple).not.toHaveBeenCalled();
+	});
+
 	it("preserves partial deltas and reports a provider failure in the stream", async () => {
 		runtime.streamSimple = vi.fn(() =>
 			(async function* () {
@@ -358,6 +407,27 @@ describe("isolated quick ask HTTP completion", () => {
 		expect(getRuntime).not.toHaveBeenCalled();
 		expect(completeSimple).not.toHaveBeenCalled();
 	});
+	it("passes an empty system prompt to agy-acp translation requests", async () => {
+		const agyComplete = vi.fn().mockResolvedValue({ text: "Agy translated", model: "agy-acp/default" });
+		completeWithAgyAcp = agyComplete;
+		settings = {
+			quickAskSystemPrompt: "Popup only",
+			quickAskModel: "test/chat",
+			quickAskTranslateModel: "agy-acp/default",
+			quickAskTranslateEnabled: true,
+		};
+		const response = await ask({ ...question, action: "translate" });
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ text: "Agy translated", model: "agy-acp/default" });
+		expect(agyComplete).toHaveBeenCalledOnce();
+		const [request, effectiveSettings, spec] = agyComplete.mock.calls[0];
+		expect(request.action).toBe("translate");
+		expect(spec).toBe("agy-acp/default");
+		expect(effectiveSettings.quickAskSystemPrompt).toBe("");
+		expect(effectiveSettings.quickAskModel).toBe("agy-acp/default");
+		expect(effectiveSettings.quickAskThinking).toBe("off");
+		expect(completeSimple).not.toHaveBeenCalled();
+	});
 	it("gives each popup topic a stable provider session for relay gateways", async () => {
 		await ask({ messages: [{ role: "user", content: "first" }] });
 		await ask({
@@ -422,6 +492,7 @@ describe("isolated quick ask HTTP completion", () => {
 		{ messages: [{ role: "user", content: " " }] },
 		{ messages: [] },
 		{ ...question, fallbackModel: "invalid" },
+		{ ...question, action: "invalid" },
 	])("validates the public request before initializing a runtime: %j", async (body) => {
 		expect((await ask(body)).status).toBe(400);
 		expect(getRuntime).not.toHaveBeenCalled();

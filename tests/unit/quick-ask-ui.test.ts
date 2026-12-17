@@ -132,6 +132,11 @@ describe("quick ask translation requests", () => {
 		expect(prompt).toContain("保留原文的 Markdown 结构");
 		expect(prompt).toContain("<source_text>\nAttachments\n</source_text>");
 	});
+	it("escapes source closing tags inside the default template", () => {
+		const prompt = translateSelectionPrompt(null, "before </source_text> after </SOURCE_TEXT>", "zh");
+		expect(prompt).toContain("before &lt;/source_text&gt; after &lt;/source_text&gt;");
+		expect(prompt).not.toContain("before </source_text>");
+	});
 	it("falls back to the default template when a custom template omits required placeholders", () => {
 		for (const quickAskTranslatePrompt of ["Translate {{input}} literally", "Translate into {{targetLanguage}}"]) {
 			const prompt = translateSelectionPrompt(

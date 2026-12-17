@@ -4,7 +4,7 @@ import { useT } from "../i18n";
 import { THINKING_VALUES } from "../thinking-levels";
 import type { UiSettingsState } from "../types";
 import { apiFetch } from "../api-client";
-import { DEFAULT_TRANSLATE_PROMPT, isValidQuickAskTranslatePrompt } from "../quick-ask";
+import { DEFAULT_TRANSLATE_PROMPT, MAX_QUICK_ASK_PROMPT_LENGTH, isValidQuickAskTranslatePrompt } from "../quick-ask";
 
 export type QuickAskPatch = Partial<
 	Pick<
@@ -71,8 +71,15 @@ const PROMPTS = [
 ] as const;
 type PromptField = (typeof PROMPTS)[number]["field"];
 
-function isValidPromptValue(field: PromptField, value: string): boolean {
-	return field !== "quickAskTranslatePrompt" || isValidQuickAskTranslatePrompt(value);
+function promptErrorKey(
+	field: PromptField,
+	value: string,
+): "quickAskPromptTooLong" | "quickAskTranslatePromptInvalid" | null {
+	if (value.length > MAX_QUICK_ASK_PROMPT_LENGTH) return "quickAskPromptTooLong";
+	if (field === "quickAskTranslatePrompt" && !isValidQuickAskTranslatePrompt(value)) {
+		return "quickAskTranslatePromptInvalid";
+	}
+	return null;
 }
 
 export function QuickAskSettings({
@@ -97,6 +104,12 @@ export function QuickAskSettings({
 	const [scopeExpanded, setScopeExpanded] = useState(false);
 	const focused = useRef<PromptField | null>(null);
 	const pendingDrafts = useRef<QuickAskPatch>({});
+	const draftsRef = useRef(drafts);
+	function updateDraft(field: PromptField, value: string) {
+		// 同步维护 ref，避免失焦保存后立即点击折叠/切换时读到旧闭包 drafts。
+		draftsRef.current = { ...draftsRef.current, [field]: value };
+		setDrafts(draftsRef.current);
+	}
 	const saveRef = useRef(onChange);
 	useEffect(() => {
 		saveRef.current = onChange;
@@ -108,7 +121,7 @@ export function QuickAskSettings({
 			// 卸载时同样拦截无效翻译模板，避免失焦/关闭面板把坏模板写进设置。
 			for (const field of Object.keys(patch) as PromptField[]) {
 				const value = patch[field];
-				if (typeof value === "string" && !isValidPromptValue(field, value)) delete patch[field];
+				if (typeof value === "string" && promptErrorKey(field, value)) delete patch[field];
 			}
 			if (Object.keys(patch).length) saveRef.current(patch);
 		},
@@ -120,37 +133,43 @@ export function QuickAskSettings({
 			quickAskExplainPrompt: explainPrompt,
 			quickAskTranslatePrompt: translatePrompt,
 		};
-		setDrafts((current) => {
-			const next = { ...current };
-			for (const { field } of PROMPTS) {
-				if (focused.current !== field && pendingDrafts.current[field] === undefined) next[field] = saved[field];
-			}
-			return next;
-		});
+		const synced: PromptField[] = [];
+		for (const { field } of PROMPTS) {
+			if (focused.current !== field && pendingDrafts.current[field] === undefined) synced.push(field);
+		}
+		if (!synced.length) return;
+		const next = { ...draftsRef.current };
+		for (const field of synced) next[field] = saved[field];
+		draftsRef.current = next;
+		setDrafts(next);
+		// 外部设置刷新为有效值时，清掉此前残留的无效草稿报错，避免文本已恢复却无法收起编辑器。
+		setInvalidPrompt((current) =>
+			current && synced.includes(current) && !promptErrorKey(current, saved[current]) ? null : current,
+		);
 	}, [systemPrompt, explainPrompt, translatePrompt]);
 	function savePrompt(field: PromptField): boolean {
-		const value = pendingDrafts.current[field];
-		if (value === undefined) return true;
-		delete pendingDrafts.current[field];
-		setDrafts((current) => ({ ...current, [field]: value }));
-		if (!isValidPromptValue(field, value)) {
+		const pending = pendingDrafts.current[field];
+		const value = pending !== undefined ? pending : draftsRef.current[field];
+		if (pending !== undefined) {
+			delete pendingDrafts.current[field];
+			updateDraft(field, pending);
+		}
+		if (promptErrorKey(field, value)) {
 			setInvalidPrompt(field);
 			return false;
 		}
 		setInvalidPrompt((current) => (current === field ? null : current));
-		if (value !== (settings[field] ?? PROMPTS.find((prompt) => prompt.field === field)!.fallback)) {
-			onChange({ [field]: value });
+		if (
+			pending !== undefined &&
+			pending !== (settings[field] ?? PROMPTS.find((prompt) => prompt.field === field)!.fallback)
+		) {
+			onChange({ [field]: pending });
 		}
 		return true;
 	}
 	function toggleEditor(field: PromptField) {
-		if (editing) {
-			if (!savePrompt(editing)) return;
-			if (invalidPrompt === editing || !isValidPromptValue(editing, drafts[editing])) {
-				setInvalidPrompt(editing);
-				return;
-			}
-		}
+		// savePrompt 已按最终生效草稿校验并维护错误态，这里不再复验闭包里的旧 drafts。
+		if (editing && !savePrompt(editing)) return;
 		focused.current = null;
 		setEditing(editing === field ? null : field);
 	}
@@ -288,10 +307,10 @@ export function QuickAskSettings({
 						</select>
 					</label>
 					<label className="quick-ask-settings-field" htmlFor={id + "-translate-thinking"}>
-						<span>{t("quickAskThinking")}</span>
+						<span>{t("quickAskTranslateThinking")}</span>
 						<select
 							id={id + "-translate-thinking"}
-							aria-label={t("quickAskThinking")}
+							aria-label={t("quickAskTranslateThinking")}
 							className="quick-ask-settings-select"
 							value={settings.quickAskTranslateThinking ?? "off"}
 							onChange={(e) =>
@@ -424,74 +443,78 @@ export function QuickAskSettings({
 				<h3 className="quick-ask-settings-heading" id={id + "-prompts"}>
 					{t("quickAskPrompts")}
 				</h3>
-				{PROMPTS.map(({ field, id: suffix, label, hint, reset, fallback }) => (
-					<div className="quick-ask-settings-prompt" key={field}>
-						<button
-							type="button"
-							className="quick-ask-settings-disclosure"
-							aria-expanded={editing === field}
-							aria-controls={id + "-" + suffix + "-editor"}
-							onClick={() => toggleEditor(field)}
-						>
-							<span>{t(label)}</span>
-							<span className="quick-ask-settings-preview">{drafts[field].trim() || t("quickAskPromptEmpty")}</span>
-							<FiChevronDown aria-hidden="true" />
-						</button>
-						{editing === field && (
-							<div className="quick-ask-settings-editor" id={id + "-" + suffix + "-editor"}>
-								<textarea
-									id={id + "-" + suffix}
-									className="quick-ask-settings-textarea"
-									rows={4}
-									value={drafts[field]}
-									placeholder={fallback}
-									aria-label={t(label)}
-									aria-invalid={invalidPrompt === field}
-									aria-describedby={
-										id + "-" + suffix + "-hint" + (invalidPrompt === field ? " " + id + "-" + suffix + "-error" : "")
-									}
-									onFocus={() => {
-										focused.current = field;
-									}}
-									onChange={(e) => {
-										const value = e.target.value;
-										pendingDrafts.current[field] = field === "quickAskSystemPrompt" || value.trim() ? value : fallback;
-										if (invalidPrompt === field) setInvalidPrompt(null);
-										setDrafts((current) => ({ ...current, [field]: value }));
-									}}
-									onBlur={() => {
-										focused.current = null;
-										savePrompt(field);
-									}}
-								/>
-								{invalidPrompt === field && (
-									<p className="quick-ask-settings-error" id={id + "-" + suffix + "-error"} role="alert">
-										{t("quickAskTranslatePromptInvalid")}
-									</p>
-								)}
-								<div className="quick-ask-settings-editor-footer">
-									<p className="quick-ask-settings-hint" id={id + "-" + suffix + "-hint"}>
-										{t(hint, { defaultPrompt: fallback })}
-									</p>
-									<button
-										type="button"
-										className="quick-ask-settings-reset"
-										disabled={drafts[field] === fallback && (settings[field] ?? fallback) === fallback}
-										onClick={() => {
-											delete pendingDrafts.current[field];
-											setInvalidPrompt((current) => (current === field ? null : current));
-											setDrafts((current) => ({ ...current, [field]: fallback }));
-											onChange({ [field]: fallback });
+				{PROMPTS.map(({ field, id: suffix, label, hint, reset, fallback }) => {
+					const errorKey = invalidPrompt === field ? promptErrorKey(field, drafts[field]) : null;
+					return (
+						<div className="quick-ask-settings-prompt" key={field}>
+							<button
+								type="button"
+								className="quick-ask-settings-disclosure"
+								aria-expanded={editing === field}
+								aria-controls={id + "-" + suffix + "-editor"}
+								onClick={() => toggleEditor(field)}
+							>
+								<span>{t(label)}</span>
+								<span className="quick-ask-settings-preview">{drafts[field].trim() || t("quickAskPromptEmpty")}</span>
+								<FiChevronDown aria-hidden="true" />
+							</button>
+							{editing === field && (
+								<div className="quick-ask-settings-editor" id={id + "-" + suffix + "-editor"}>
+									<textarea
+										id={id + "-" + suffix}
+										className="quick-ask-settings-textarea"
+										rows={4}
+										value={drafts[field]}
+										placeholder={fallback}
+										aria-label={t(label)}
+										aria-invalid={errorKey !== null}
+										aria-describedby={
+											id + "-" + suffix + "-hint" + (errorKey ? " " + id + "-" + suffix + "-error" : "")
+										}
+										onFocus={() => {
+											focused.current = field;
 										}}
-									>
-										<FiRotateCcw aria-hidden="true" />
-										{t(reset)}
-									</button>
+										onChange={(e) => {
+											const value = e.target.value;
+											pendingDrafts.current[field] =
+												field === "quickAskSystemPrompt" || value.trim() ? value : fallback;
+											if (invalidPrompt === field) setInvalidPrompt(null);
+											updateDraft(field, value);
+										}}
+										onBlur={() => {
+											focused.current = null;
+											savePrompt(field);
+										}}
+									/>
+									{errorKey && (
+										<p className="quick-ask-settings-error" id={id + "-" + suffix + "-error"} role="alert">
+											{t(errorKey, { max: MAX_QUICK_ASK_PROMPT_LENGTH })}
+										</p>
+									)}
+									<div className="quick-ask-settings-editor-footer">
+										<p className="quick-ask-settings-hint" id={id + "-" + suffix + "-hint"}>
+											{t(hint, { defaultPrompt: fallback })}
+										</p>
+										<button
+											type="button"
+											className="quick-ask-settings-reset"
+											disabled={drafts[field] === fallback && (settings[field] ?? fallback) === fallback}
+											onClick={() => {
+												delete pendingDrafts.current[field];
+												setInvalidPrompt((current) => (current === field ? null : current));
+												updateDraft(field, fallback);
+												onChange({ [field]: fallback });
+											}}
+										>
+											<FiRotateCcw aria-hidden="true" />
+											{t(reset)}
+										</button>
+									</div>
 								</div>
-							</div>
-						)}
-					</div>
-				))}
+							)}
+						</div>
+					);
+				})}
 			</section>
 		</div>
 	);

@@ -3,8 +3,8 @@ import { FiCheck, FiCheckCircle, FiClock, FiCopy, FiCpu } from "react-icons/fi";
 import { useI18n, useT } from "../i18n";
 import { useFlowStreamMode } from "../flow-mode";
 import { useCopyFeedback } from "../use-copy-feedback";
-import { requestJson } from "../api-client";
-import { translateSelectionPrompt } from "../quick-ask";
+import { ApiError, requestJson } from "../api-client";
+import { MAX_QUICK_ASK_PROMPT_LENGTH, translateSelectionPrompt } from "../quick-ask";
 import type { UiSettingsState } from "../types";
 import {
 	getToolInspectorState,
@@ -23,17 +23,22 @@ import { formatDuration, formatTimeFull, resolveThinkingTimeRange } from "../too
 const MAX_PREVIEW_LEN = 300;
 const THINKING_TRANS_CACHE_MAX = 200;
 
-/** 思考块译文内存缓存与并发去重表（按模型+原文缓存，避免重复翻译请求） */
+/** 思考块译文内存缓存与并发去重表（按模型+思考级别+完整提示词缓存，避免重复翻译请求） */
 const thinkTransCache = new Map<string, string>();
-const thinkTransPending = new Map<string, Promise<string>>();
 
-let globalThinkTranslateModel: string | null = null;
-let globalThinkFallbackModel: string | null = null;
+interface PendingTranslation {
+	promise: Promise<string>;
+	controller: AbortController;
+	waiters: number;
+}
 
-/** 允许外部在未透传 props 时同步当前翻译模型/回落模型上下文 */
-export function setThinkingTranslateContext(translateModel?: string | null, fallbackModel?: string | null): void {
-	if (translateModel !== undefined) globalThinkTranslateModel = translateModel;
-	if (fallbackModel !== undefined) globalThinkFallbackModel = fallbackModel;
+/** 同一缓存键共享一次底层请求；仅当所有等待者都取消时才中止网络请求 */
+const thinkTransPending = new Map<string, PendingTranslation>();
+
+function createAbortError(): Error {
+	const err = new Error("Aborted");
+	err.name = "AbortError";
+	return err;
 }
 
 /** 调用统一随手问接口（action=translate，非流式 JSON）翻译思考内容 */
@@ -41,11 +46,14 @@ async function translateThinking(
 	prompt: string,
 	translateModel?: string | null,
 	fallbackModel?: string | null,
+	thinkingLevel?: UiSettingsState["quickAskTranslateThinking"],
+	signal?: AbortSignal,
 ): Promise<string> {
-	const effModel = translateModel ?? globalThinkTranslateModel ?? "";
-	const effFallback = fallbackModel ?? globalThinkFallbackModel ?? "";
-	// 缓存键包含完整渲染后的提示词（原文、目标语言、风格、模板），设置变更后自然命中新条目。
-	const key = `${effModel || effFallback}\0${prompt}`;
+	if (signal?.aborted) throw createAbortError();
+	const effModel = translateModel ?? "";
+	const effFallback = fallbackModel ?? "";
+	// 缓存键包含完整渲染后的提示词（原文、目标语言、风格、模板）与翻译思考级别，设置变更后自然命中新条目。
+	const key = `${effModel || effFallback}\0${thinkingLevel ?? ""}\0${prompt}`;
 	const cached = thinkTransCache.get(key);
 	if (cached) {
 		// LRU：命中后移到队尾，避免常用条目被 FIFO 提前淘汰。
@@ -53,34 +61,80 @@ async function translateThinking(
 		thinkTransCache.set(key, cached);
 		return cached;
 	}
-	const pending = thinkTransPending.get(key);
-	if (pending) return pending;
-
-	const validFallback = /^[^/\s]+\/.+$/.test(effFallback) ? effFallback : "";
-	const req = (async () => {
-		const data = await requestJson<{ text?: unknown }>("/api/quick-ask", {
-			body: {
-				messages: [{ role: "user", content: prompt }],
-				action: "translate",
-				...(validFallback ? { fallbackModel: validFallback } : {}),
-			},
+	let entry = thinkTransPending.get(key);
+	if (!entry) {
+		const validFallback = /^[^/\s]+\/.+$/.test(effFallback) ? effFallback : "";
+		const controller = new AbortController();
+		let created!: PendingTranslation;
+		const promise = (async () => {
+			const data = await requestJson<{ text?: unknown }>("/api/quick-ask", {
+				body: {
+					messages: [{ role: "user", content: prompt }],
+					action: "translate",
+					...(validFallback ? { fallbackModel: validFallback } : {}),
+				},
+				signal: controller.signal,
+			});
+			if (typeof data.text !== "string" || !data.text.trim()) {
+				throw new Error("Model returned no answer");
+			}
+			const translated = data.text.trim();
+			if (thinkTransCache.size >= THINKING_TRANS_CACHE_MAX) {
+				const firstKey = thinkTransCache.keys().next().value;
+				if (firstKey !== undefined) thinkTransCache.delete(firstKey);
+			}
+			thinkTransCache.set(key, translated);
+			return translated;
+		})().finally(() => {
+			if (thinkTransPending.get(key) === created) thinkTransPending.delete(key);
 		});
-		if (typeof data.text !== "string" || !data.text.trim()) {
-			throw new Error("Model returned no answer");
+		created = { promise, controller, waiters: 0 };
+		entry = created;
+		thinkTransPending.set(key, created);
+	}
+	entry.waiters += 1;
+	const pendingEntry = entry;
+	return new Promise<string>((resolve, reject) => {
+		let settled = false;
+		const cleanup = () => {
+			signal?.removeEventListener("abort", onAbort);
+		};
+		const onAbort = () => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			pendingEntry.waiters -= 1;
+			// 没有其他调用者还在等待时，才真正中止底层网络请求。
+			if (pendingEntry.waiters <= 0 && thinkTransPending.get(key) === pendingEntry) {
+				thinkTransPending.delete(key);
+				pendingEntry.controller.abort();
+			}
+			reject(createAbortError());
+		};
+		if (signal) {
+			if (signal.aborted) {
+				onAbort();
+				return;
+			}
+			signal.addEventListener("abort", onAbort, { once: true });
 		}
-		const translated = data.text.trim();
-		if (thinkTransCache.size >= THINKING_TRANS_CACHE_MAX) {
-			const firstKey = thinkTransCache.keys().next().value;
-			if (firstKey !== undefined) thinkTransCache.delete(firstKey);
-		}
-		thinkTransCache.set(key, translated);
-		return translated;
-	})().finally(() => {
-		thinkTransPending.delete(key);
+		pendingEntry.promise.then(
+			(value) => {
+				if (settled) return;
+				settled = true;
+				cleanup();
+				pendingEntry.waiters -= 1;
+				resolve(value);
+			},
+			(err) => {
+				if (settled) return;
+				settled = true;
+				cleanup();
+				pendingEntry.waiters -= 1;
+				reject(err);
+			},
+		);
 	});
-
-	thinkTransPending.set(key, req);
-	return req;
 }
 
 // Header words the model writes itself; matched against reply content, never rendered, so they stay
@@ -162,6 +216,7 @@ interface ThinkingBlockProps {
 	thinkingTranslatePrompt?: string;
 	thinkingTranslateTarget?: UiSettingsState["quickAskTranslateTarget"];
 	thinkingTranslateStyle?: UiSettingsState["quickAskTranslateStyle"];
+	thinkingTranslateThinking?: UiSettingsState["quickAskTranslateThinking"];
 	fallbackModel?: string | null;
 }
 
@@ -179,6 +234,7 @@ export function ThinkingBlock({
 	thinkingTranslatePrompt,
 	thinkingTranslateTarget,
 	thinkingTranslateStyle,
+	thinkingTranslateThinking,
 	fallbackModel,
 }: ThinkingBlockProps) {
 	const t = useT();
@@ -191,19 +247,40 @@ export function ThinkingBlock({
 	const [zhText, setZhText] = useState<string | null>(null);
 	const [trBusy, setTrBusy] = useState(false);
 	const [trErr, setTrErr] = useState<string | null>(null);
+	// 翻译设置签名：模板、目标语言、风格、模型、回落模型或思考级别变化时，旧译文失效以便按新设置重译。
+	const translationSignature = [
+		thinkingTranslateModel ?? "",
+		fallbackModel ?? "",
+		thinkingTranslateThinking ?? "",
+		locale,
+		thinkingTranslatePrompt ?? "",
+		thinkingTranslateTarget ?? "auto",
+		thinkingTranslateStyle ?? "natural",
+	].join("\0");
 	const lastRawRef = useRef(thinking);
+	const lastSigRef = useRef(translationSignature);
 	const translateSeqRef = useRef(0);
+	const translateAbortRef = useRef<AbortController | null>(null);
 	useEffect(() => {
-		if (lastRawRef.current !== thinking) {
+		if (lastRawRef.current !== thinking || lastSigRef.current !== translationSignature) {
 			lastRawRef.current = thinking;
-			// 使旧翻译请求的回调失效，并清掉旧内容的忙碌态。
+			lastSigRef.current = translationSignature;
+			// 使旧翻译请求的回调失效，中止仍在进行的请求，并清掉旧内容/旧设置的译文与忙碌态。
 			translateSeqRef.current += 1;
+			translateAbortRef.current?.abort();
+			translateAbortRef.current = null;
 			setShowZh(false);
 			setZhText(null);
 			setTrErr(null);
 			setTrBusy(false);
 		}
-	}, [thinking]);
+	}, [thinking, translationSignature]);
+	useEffect(() => {
+		return () => {
+			translateAbortRef.current?.abort();
+			translateAbortRef.current = null;
+		};
+	}, []);
 
 	const live = !!streaming;
 	const liveRef = useRef(live);
@@ -337,6 +414,9 @@ export function ThinkingBlock({
 			return;
 		}
 		const seq = ++translateSeqRef.current;
+		translateAbortRef.current?.abort();
+		const controller = new AbortController();
+		translateAbortRef.current = controller;
 		setTrBusy(true);
 		setTrErr(null);
 		try {
@@ -352,17 +432,34 @@ export function ThinkingBlock({
 				source,
 				locale,
 			);
-			const translated = await translateThinking(prompt, thinkingTranslateModel, fallbackModel);
-			if (translateSeqRef.current === seq && lastRawRef.current === thinking) {
+			const translated = await translateThinking(
+				prompt,
+				thinkingTranslateModel,
+				fallbackModel,
+				thinkingTranslateThinking,
+				controller.signal,
+			);
+			if (translateSeqRef.current === seq && lastRawRef.current === thinking && !controller.signal.aborted) {
 				setZhText(translated);
 				setShowZh(true);
 			}
 		} catch (err) {
+			if (controller.signal.aborted) return;
 			if (translateSeqRef.current === seq && lastRawRef.current === thinking) {
-				setTrErr(err instanceof Error ? err.message : String(err));
+				const message = err instanceof Error ? err.message : String(err);
+				setTrErr(
+					err instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(message)
+						? t("quickAskNetworkError")
+						: (err instanceof ApiError && err.status === 413) || /too long/i.test(message)
+							? t("quickAskPromptTooLong", { max: MAX_QUICK_ASK_PROMPT_LENGTH })
+							: message === "Model returned no answer"
+								? t("quickAskEmptyAnswer")
+								: message,
+				);
 			}
 		} finally {
-			if (translateSeqRef.current === seq) setTrBusy(false);
+			if (translateAbortRef.current === controller) translateAbortRef.current = null;
+			if (!controller.signal.aborted && translateSeqRef.current === seq) setTrBusy(false);
 		}
 	};
 

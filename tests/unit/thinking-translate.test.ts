@@ -150,4 +150,159 @@ describe("ThinkingBlock 翻译（统一随手问接口）", () => {
 		expect(container.querySelector(".thinking-tr-err")?.textContent).toContain("Translation is disabled");
 		expect(container.querySelector(".thinking-tr-btn")?.classList.contains("is-active")).toBe(false);
 	});
+
+	it("设置变更后旧译文失效并按新设置重译", async () => {
+		let translateCall = 0;
+		const fetchMock = mockFetch(({ url }) => {
+			if (!url.includes("/api/quick-ask")) return jsonResponse({ packs: [] });
+			translateCall += 1;
+			return jsonResponse({ text: translateCall === 1 ? "译文一" : translateCall === 2 ? "译文二" : "译文三" });
+		});
+		const thinking = "Settings change invalidates translation test";
+		const baseProps = {
+			thinking,
+			streaming: false,
+			wrap: true,
+			thinkingTranslateModel: "test/translate",
+			thinkingTranslateStyle: "natural" as const,
+			thinkingTranslateThinking: "off" as const,
+		};
+		const container = mount({ ...baseProps, thinkingTranslateTarget: "zh-CN" });
+		await clickTranslate(container);
+		expect(container.querySelector(".thinking-body")?.textContent).toContain("译文一");
+		expect(quickAskCalls(fetchMock)).toHaveLength(1);
+
+		// 目标语言变更：清空旧译文，再次点击时按新目标语言重新请求。
+		act(() => {
+			root!.render(
+				createElement(
+					LanguageProvider,
+					null,
+					createElement(ThinkingBlock, { ...baseProps, thinkingTranslateTarget: "en" }),
+				),
+			);
+		});
+		expect(container.querySelector(".thinking-body")?.textContent).not.toContain("译文一");
+		expect(container.querySelector(".thinking-body")?.textContent).toContain(thinking);
+		await clickTranslate(container);
+		expect(quickAskCalls(fetchMock)).toHaveLength(2);
+		const secondBody = JSON.parse(String((quickAskCalls(fetchMock)[1][1] as RequestInit).body));
+		expect(secondBody.messages[0].content).toContain("English");
+		expect(container.querySelector(".thinking-body")?.textContent).toContain("译文二");
+
+		// 思考级别变更：缓存键包含思考级别，设置签名变化后再次失效并重译。
+		act(() => {
+			root!.render(
+				createElement(
+					LanguageProvider,
+					null,
+					createElement(ThinkingBlock, {
+						...baseProps,
+						thinkingTranslateTarget: "en",
+						thinkingTranslateThinking: "high",
+					}),
+				),
+			);
+		});
+		expect(container.querySelector(".thinking-body")?.textContent).not.toContain("译文二");
+		await clickTranslate(container);
+		expect(quickAskCalls(fetchMock)).toHaveLength(3);
+		expect(container.querySelector(".thinking-body")?.textContent).toContain("译文三");
+	});
+
+	it("并发相同翻译请求去重，两个思考块共享同一次底层请求", async () => {
+		let release!: (response: Response) => void;
+		const fetchMock = mockFetch(({ url }) => {
+			if (!url.includes("/api/quick-ask")) return jsonResponse({ packs: [] });
+			return new Promise<Response>((resolve) => {
+				release = resolve;
+			});
+		});
+		const thinking = "Concurrent dedupe thinking text";
+		const blockProps = {
+			thinking,
+			streaming: false,
+			wrap: true,
+			thinkingTranslateTarget: "zh-CN" as const,
+		};
+		const container = document.createElement("div");
+		document.body.appendChild(container);
+		root = createRoot(container);
+		act(() => {
+			root!.render(
+				createElement(
+					LanguageProvider,
+					null,
+					createElement(
+						"div",
+						null,
+						createElement(ThinkingBlock, blockProps),
+						createElement(ThinkingBlock, blockProps),
+					),
+				),
+			);
+		});
+		const buttons = container.querySelectorAll<HTMLButtonElement>(".thinking-tr-btn");
+		expect(buttons).toHaveLength(2);
+		await act(async () => {
+			buttons[0].dispatchEvent(new MouseEvent("click", { bubbles: true }));
+			buttons[1].dispatchEvent(new MouseEvent("click", { bubbles: true }));
+			await Promise.resolve();
+			await Promise.resolve();
+		});
+		expect(quickAskCalls(fetchMock)).toHaveLength(1);
+		await act(async () => {
+			release(jsonResponse({ text: "并发译文" }));
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
+		const bodies = [...container.querySelectorAll(".thinking-body")].map((el) => el.textContent ?? "");
+		expect(bodies).toHaveLength(2);
+		expect(bodies.every((text) => text.includes("并发译文"))).toBe(true);
+	});
+
+	it("忽略格式非法的 fallbackModel", async () => {
+		const fetchMock = mockFetch(({ url }) =>
+			url.includes("/api/quick-ask") ? jsonResponse({ text: "回退过滤译文" }) : jsonResponse({ packs: [] }),
+		);
+		const container = mount({ thinking: "Invalid fallback thinking unique", fallbackModel: "invalid" });
+		await clickTranslate(container);
+		const body = JSON.parse(String((quickAskCalls(fetchMock)[0][1] as RequestInit).body));
+		expect(body.fallbackModel).toBeUndefined();
+		expect(container.querySelector(".thinking-body")?.textContent).toContain("回退过滤译文");
+	});
+
+	it("将 413 提示词过长错误映射为本地化文案", async () => {
+		mockFetch(({ url }) =>
+			url.includes("/api/quick-ask")
+				? jsonResponse({ error: "Messages are too long" }, 413)
+				: jsonResponse({ packs: [] }),
+		);
+		const container = mount({ thinking: "Too long prompt error thinking" });
+		await clickTranslate(container);
+		const errorText = container.querySelector(".thinking-tr-err")?.textContent ?? "";
+		expect(errorText).toMatch(/Prompt is too long|提示词过长/);
+		expect(errorText).toContain("16384");
+		expect(errorText).not.toContain("Messages are too long");
+	});
+
+	it("卸载时中止进行中的翻译请求", async () => {
+		let requestSignal: AbortSignal | undefined;
+		mockFetch(({ url, init }) => {
+			if (!url.includes("/api/quick-ask")) return jsonResponse({ packs: [] });
+			requestSignal = init?.signal ?? undefined;
+			return new Promise<Response>(() => {});
+		});
+		const container = mount({ thinking: "Abort translation request thinking" });
+		const button = container.querySelector<HTMLButtonElement>(".thinking-tr-btn")!;
+		await act(async () => {
+			button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+			await Promise.resolve();
+			await Promise.resolve();
+		});
+		expect(requestSignal).toBeDefined();
+		expect(requestSignal!.aborted).toBe(false);
+		act(() => root!.unmount());
+		root = null;
+		expect(requestSignal!.aborted).toBe(true);
+	});
 });
