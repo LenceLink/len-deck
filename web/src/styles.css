@@ -1348,7 +1348,8 @@
 	.app {
 		display: flex;
 		flex-direction: column;
-		height: 100%;
+		/* 软键盘弹起时布局视口骤缩，JS 先注入旧高度差再过渡归零，让输入框随键盘平滑上移 */
+		height: calc(100% + var(--kbd-show-pad, 0px));
 		overflow: hidden;
 		/* 手机壳的状态栏压在 WebView 上，让出这块安全区（浏览器里 --safe-top 为 0）。 */
 		padding-top: var(--safe-top);
@@ -1358,6 +1359,10 @@
 		position: relative;
 		/* 不设 z-index：否则 .app 会创建 stacking context，把内部 useOverlayZIndex() 的 100000+ 叠栈层
 		   压到 1，被 body 下的选区浮条等静态浮层穿透。壁纸层已改为 z-index: -1 沉底。 */
+	}
+
+	html.kbd-show-anim .app {
+		transition: height 200ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
 	}
 
 	html.kbd-dismiss-anim .app {

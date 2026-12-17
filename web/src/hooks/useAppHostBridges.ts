@@ -135,8 +135,11 @@ export function useAppHostBridges({
 		let raf = 0;
 		let dismissRaf = 0;
 		let dismissTimer: number | null = null;
+		let showRaf = 0;
+		let showTimer: number | null = null;
 		const readViewportHeight = () => Math.round(vv ? vv.height : window.innerHeight);
 		const readViewportWidth = () => Math.round(vv ? vv.width : window.innerWidth);
+		const readLayoutHeight = () => Math.round(window.innerHeight);
 		let prevHeight = readViewportHeight();
 		let prevWidth = readViewportWidth();
 
@@ -153,26 +156,62 @@ export function useAppHostBridges({
 			rootStyle.removeProperty("--kbd-dismiss-pad");
 		};
 
+		const clearShowAnim = () => {
+			if (showRaf) {
+				window.cancelAnimationFrame(showRaf);
+				showRaf = 0;
+			}
+			if (showTimer !== null) {
+				window.clearTimeout(showTimer);
+				showTimer = null;
+			}
+			root.classList.remove("kbd-show-anim");
+			rootStyle.removeProperty("--kbd-show-pad");
+		};
+
 		const handleViewportResizeSync = () => {
 			if (!isTouch) return;
 			const nextHeight = readViewportHeight();
 			const nextWidth = readViewportWidth();
+			const layoutHeight = readLayoutHeight();
+			const oldHeight = prevHeight;
 			const widthChanged = Math.abs(nextWidth - prevWidth) > 20;
-			const delta = nextHeight - prevHeight;
+			const delta = nextHeight - oldHeight;
 			prevHeight = nextHeight;
 			prevWidth = nextWidth;
 			if (widthChanged) {
 				clearDismissAnim();
+				clearShowAnim();
 				return;
 			}
 			// 键盘再次弹起（视口骤降）时立刻取消收起过渡，避免底部留白或卡顿
 			if (delta <= -120) {
 				clearDismissAnim();
+				clearShowAnim();
+				// 仅当布局视口也随可视视口一起变矮（resizes-content / 原生壳 resize）时做弹起过渡：
+				// 以旧可视高度（=旧布局高度）对比当前 window.innerHeight，避免 window / visualViewport
+				// 两个 resize 事件先后到达时把布局高度差消耗掉；iOS Safari 只缩 visualViewport 时跳过。
+				if (layoutHeight <= oldHeight - 120) {
+					rootStyle.setProperty("--kbd-show-pad", `${oldHeight - layoutHeight}px`);
+					// 强制浏览器把旧高度落成起始帧，确保下一帧过渡生效
+					void root.offsetHeight;
+					showRaf = window.requestAnimationFrame(() => {
+						showRaf = 0;
+						root.classList.add("kbd-show-anim");
+						rootStyle.setProperty("--kbd-show-pad", "0px");
+						showTimer = window.setTimeout(() => {
+							showTimer = null;
+							root.classList.remove("kbd-show-anim");
+							rootStyle.removeProperty("--kbd-show-pad");
+						}, 230);
+					});
+				}
 				return;
 			}
 			// 视口瞬间拉高 >= 120px（典型软键盘高度 240~380px，高于地址栏微调）：
 			// 同步注入 --kbd-dismiss-pad 顶住当前帧，下一帧开 transition 平滑降回 0px
 			if (delta >= 120) {
+				clearShowAnim();
 				clearDismissAnim();
 				rootStyle.setProperty("--kbd-dismiss-pad", `${delta}px`);
 				// 强制浏览器把顶住态落成起始帧，确保下一帧过渡生效
@@ -218,6 +257,7 @@ export function useAppHostBridges({
 		return () => {
 			if (raf) window.cancelAnimationFrame(raf);
 			clearDismissAnim();
+			clearShowAnim();
 			vv?.removeEventListener("resize", onResize);
 			vv?.removeEventListener("scroll", schedule);
 			window.removeEventListener("resize", onResize);

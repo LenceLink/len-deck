@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { useAppHostBridges } from "../../web/src/hooks/useAppHostBridges.js";
@@ -112,5 +112,126 @@ describe("useAppHostBridges 全局命令事件", () => {
 		expect(p.send).toHaveBeenCalledWith({ type: "switch_conversation", id: "conv-2" });
 		expect(focus).toHaveBeenCalledTimes(1);
 		registerFocusSink(null);
+	});
+});
+
+describe("useAppHostBridges 移动端软键盘弹起过渡", () => {
+	const origUA = Object.getOwnPropertyDescriptor(navigator, "userAgent");
+	const origMaxTouch = Object.getOwnPropertyDescriptor(navigator, "maxTouchPoints");
+	const origInnerHeight = Object.getOwnPropertyDescriptor(window, "innerHeight");
+	const origInnerWidth = Object.getOwnPropertyDescriptor(window, "innerWidth");
+	const origVV = Object.getOwnPropertyDescriptor(window, "visualViewport");
+	const origMatchMedia = window.matchMedia;
+	const origRaf = window.requestAnimationFrame;
+	const origCancelRaf = window.cancelAnimationFrame;
+	let vv: EventTarget & { height: number; width: number; offsetTop: number };
+	let innerHeightValue = 844;
+
+	beforeEach(() => {
+		vi.useFakeTimers();
+		Object.defineProperty(navigator, "userAgent", {
+			value: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148",
+			configurable: true,
+		});
+		Object.defineProperty(navigator, "maxTouchPoints", { value: 5, configurable: true });
+		(window as unknown as { matchMedia: (q: string) => MediaQueryList }).matchMedia = (query: string) =>
+			({
+				matches: query.includes("pointer: coarse") || query.includes("hover: none"),
+				media: query,
+				onchange: null,
+				addListener: () => {},
+				removeListener: () => {},
+				addEventListener: () => {},
+				removeEventListener: () => {},
+				dispatchEvent: () => false,
+			}) as unknown as MediaQueryList;
+		innerHeightValue = 844;
+		Object.defineProperty(window, "innerHeight", { get: () => innerHeightValue, configurable: true });
+		Object.defineProperty(window, "innerWidth", { get: () => 390, configurable: true });
+		vv = Object.assign(new EventTarget(), { height: 844, width: 390, offsetTop: 0 });
+		Object.defineProperty(window, "visualViewport", { value: vv, configurable: true });
+		window.requestAnimationFrame = ((cb: FrameRequestCallback) =>
+			window.setTimeout(() => cb(performance.now()), 16)) as unknown as typeof window.requestAnimationFrame;
+		window.cancelAnimationFrame = ((id: number) => window.clearTimeout(id)) as typeof window.cancelAnimationFrame;
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+		if (origUA) Object.defineProperty(navigator, "userAgent", origUA);
+		if (origMaxTouch) Object.defineProperty(navigator, "maxTouchPoints", origMaxTouch);
+		if (origInnerHeight) Object.defineProperty(window, "innerHeight", origInnerHeight);
+		if (origInnerWidth) Object.defineProperty(window, "innerWidth", origInnerWidth);
+		if (origVV) Object.defineProperty(window, "visualViewport", origVV);
+		else delete (window as unknown as { visualViewport?: unknown }).visualViewport;
+		(window as unknown as { matchMedia: unknown }).matchMedia = origMatchMedia;
+		window.requestAnimationFrame = origRaf;
+		window.cancelAnimationFrame = origCancelRaf;
+	});
+
+	it("布局视口同步骤缩时先顶住旧高度，下一帧过渡归零并清理", () => {
+		mountProbe();
+		innerHeightValue = 520;
+		vv.height = 520;
+		act(() => {
+			vv.dispatchEvent(new Event("resize"));
+		});
+		expect(document.documentElement.style.getPropertyValue("--kbd-show-pad")).toBe("324px");
+		expect(document.documentElement.classList.contains("kbd-show-anim")).toBe(false);
+
+		act(() => {
+			vi.advanceTimersByTime(16);
+		});
+		expect(document.documentElement.classList.contains("kbd-show-anim")).toBe(true);
+		expect(document.documentElement.style.getPropertyValue("--kbd-show-pad")).toBe("0px");
+
+		act(() => {
+			vi.advanceTimersByTime(230);
+		});
+		expect(document.documentElement.classList.contains("kbd-show-anim")).toBe(false);
+		expect(document.documentElement.style.getPropertyValue("--kbd-show-pad")).toBe("");
+	});
+
+	it("仅 visualViewport 变矮而布局视口未缩时（iOS Safari）不注入弹起占位", () => {
+		mountProbe();
+		vv.height = 520;
+		act(() => {
+			vv.dispatchEvent(new Event("resize"));
+		});
+		expect(document.documentElement.style.getPropertyValue("--kbd-show-pad")).toBe("");
+		expect(document.documentElement.classList.contains("kbd-show-anim")).toBe(false);
+	});
+
+	it("window resize 先到（布局先变）再收到 visualViewport 变矮时仍能触发弹起过渡", () => {
+		mountProbe();
+		innerHeightValue = 520;
+		act(() => {
+			window.dispatchEvent(new Event("resize"));
+		});
+		expect(document.documentElement.style.getPropertyValue("--kbd-show-pad")).toBe("");
+
+		vv.height = 520;
+		act(() => {
+			vv.dispatchEvent(new Event("resize"));
+		});
+		expect(document.documentElement.style.getPropertyValue("--kbd-show-pad")).toBe("324px");
+	});
+
+	it("弹起过渡未结束时收起会清理弹起占位并进入收起过渡", () => {
+		mountProbe();
+		innerHeightValue = 520;
+		vv.height = 520;
+		act(() => {
+			vv.dispatchEvent(new Event("resize"));
+		});
+		expect(document.documentElement.style.getPropertyValue("--kbd-show-pad")).toBe("324px");
+
+		innerHeightValue = 844;
+		vv.height = 844;
+		act(() => {
+			vv.dispatchEvent(new Event("resize"));
+		});
+		expect(document.documentElement.style.getPropertyValue("--kbd-show-pad")).toBe("");
+		expect(document.documentElement.classList.contains("kbd-show-anim")).toBe(false);
+		expect(document.documentElement.style.getPropertyValue("--kbd-dismiss-pad")).toBe("324px");
 	});
 });
