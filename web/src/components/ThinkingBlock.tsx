@@ -215,6 +215,24 @@ export function ThinkingBlock({
 	const displayedThinking = useSmoothStreamText(activeThinking, activeStream, !live && draining, handleStreamSettled);
 	const bodyText = formatThinkingBody(displayedThinking);
 	const preview = thinkingPreview(displayedThinking, activeStream);
+	const bodyRef = useRef<HTMLDivElement>(null);
+	// 流式思考期间默认跟随底部；用户主动上翻后暂停自动吸底，回到底部再恢复。
+	const thinkStickRef = useRef(true);
+	useEffect(() => {
+		if (!activeStream) {
+			thinkStickRef.current = true;
+			return;
+		}
+		if (!shown) return;
+		const el = bodyRef.current;
+		if (el && thinkStickRef.current) el.scrollTop = el.scrollHeight;
+	}, [activeStream, bodyText, shown]);
+	const handleBodyScroll = useCallback(() => {
+		if (!activeStream) return;
+		const el = bodyRef.current;
+		if (!el) return;
+		thinkStickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 24;
+	}, [activeStream]);
 	const { copied, copy } = useCopyFeedback({ duration: 1200 });
 	const copyThinking = () => {
 		void copy(activeThinking);
@@ -490,7 +508,7 @@ export function ThinkingBlock({
 			</CollapsibleHead>
 			{!isFlow && shown && (
 				<>
-					<div className="thinking-body">
+					<div className="thinking-body" ref={bodyRef} onScroll={handleBodyScroll}>
 						{trErr && <div className="thinking-tr-err">{trErr}</div>}
 						{bodyText}
 						{activeStream && <span className="stream-cursor" />}

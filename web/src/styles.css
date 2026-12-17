@@ -11889,6 +11889,17 @@
 		border: 1px solid transparent;
 		border-radius: 8px;
 		background: var(--glow-05);
+		/* 思考窗整体限高：正文区独立滚动，头/尾保持可见；默认不超过外层消息视口高度的 65%。 */
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
+		max-height: 65vh;
+		max-height: 65dvh;
+	}
+
+	.thinking > .thinking-head,
+	.thinking > .thinking-time-footer {
+		flex: none;
 	}
 
 	.thinking-icon {
@@ -11952,6 +11963,11 @@
 		overflow-wrap: anywhere;
 		word-break: break-word;
 		border-top: 1px solid var(--border-soft);
+		/* 超过上限时在思考窗内部滚动；不声明 overscroll-behavior: contain，保留向外的滚动链。 */
+		flex: 1 1 auto;
+		min-height: 0;
+		overflow-y: auto;
+		-webkit-overflow-scrolling: touch;
 	}
 
 	.thinking-live .thinking-toggle {
@@ -29712,7 +29728,8 @@ button.session-item.elsewhere-item.active:hover {
 	height: 14px;
 }
 .work-cluster-scroll {
-	max-height: min(320px, 42dvh);
+	--work-cluster-max-h: min(320px, 42dvh);
+	max-height: var(--work-cluster-max-h);
 	overflow-y: auto;
 	overscroll-behavior: contain;
 	scrollbar-width: thin;
@@ -29769,6 +29786,10 @@ button.session-item.elsewhere-item.active:hover {
 }
 .work-cluster-scroll .msg-body {
 	gap: 4px;
+}
+/* 工作小窗内的思考窗：高度以外面小窗为上限，扣除外框内边距与卡片上下留白，避免双层滚动打架。 */
+.work-cluster-scroll .thinking {
+	max-height: calc(var(--work-cluster-max-h) - 30px);
 }
 .work-cluster-scroll .msg-actions {
 	display: none;
