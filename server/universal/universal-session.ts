@@ -1975,6 +1975,12 @@ export class UniversalSession implements DispatchSession {
 				this.pendingToolResults = turn.pendingToolResults;
 				this.flushSnapshot();
 			}
+			// 前台已有会话发消息时也要推 conversations 帧：本端左栏只能靠它判断运行态，
+			// 此前只通知了对端（notifyPeerViewers），本端一直停留在旧的 isStreaming=false / rowKind=history，
+			// 整个流式期间左栏都没有运行态（新建会话已在 newlyStarted 分支推过，后台轮次在启动处推过）。
+			if (!isBgStart && !newlyStarted) {
+				void this.refreshSessions();
+			}
 			this.notifyPeerViewers?.(turn.cwd, conv.id, { conv, refreshSessions: true });
 
 			if (conv.driverSessionId) {
