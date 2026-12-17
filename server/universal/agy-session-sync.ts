@@ -17,6 +17,8 @@ import {
 	mergeBiliInternalSteps,
 	prefetchBiliCacheSamples,
 	type BiliCacheSample,
+	type BiliSampleProbe,
+	type BiliSampleProbeStep,
 } from "../domains/bili-samples.js";
 export {
 	getBiliAdminBaseUrl,
@@ -1865,23 +1867,48 @@ export function applyBiliSamplesToAgyMessages(messages: AgyUiMessage[], samples:
 }
 
 /**
+ * 从 agy 消息列表提取最近若干条带用量的 assistant 消息，作为 bili 会话反查探针
+ */
+function buildAgyBiliProbeFromMessages(messages: AgyUiMessage[] | undefined): BiliSampleProbe | undefined {
+	if (!Array.isArray(messages)) return undefined;
+	const steps: BiliSampleProbeStep[] = [];
+	let latestTs: number | null = null;
+	for (let i = messages.length - 1; i >= 0 && steps.length < 8; i--) {
+		const msg = messages[i];
+		if (!msg || msg.role !== "assistant" || !msg.usage) continue;
+		const inputTokens = msg.usage.inputTokens ?? 0;
+		const cacheReadTokens = msg.usage.cacheReadTokens ?? 0;
+		const cacheWriteTokens = msg.usage.cacheWriteTokens ?? 0;
+		const totalInput = inputTokens + cacheReadTokens + cacheWriteTokens;
+		if (totalInput <= 0) continue;
+		const tsMs = typeof msg.timestamp === "number" ? msg.timestamp : null;
+		if (latestTs === null && tsMs !== null) latestTs = tsMs;
+		steps.push({ totalInput, cacheReadTokens, tsMs });
+	}
+	if (steps.length === 0) return undefined;
+	return { steps, sinceMs: latestTs };
+}
+
+/**
  * 后台异步拉取外部 agy 会话的 bili 缓存样本并在有新增融合结果时回写会话与累计统计（失败静默降级）
  */
 function scheduleAgyBiliEnrich(cwd: string, targetId: string, convId: string, store: AgySessionSyncStore): void {
 	const key = `${cwd}:${targetId}`;
 	if (biliEnrichInFlight.has(key)) return;
 	biliEnrichInFlight.add(key);
-	void prefetchBiliCacheSamples(convId)
+	const current = store.loadConversation(cwd, targetId);
+	const probe = buildAgyBiliProbeFromMessages(current?.messages);
+	void prefetchBiliCacheSamples(convId, false, probe)
 		.then(() => {
 			const samples = getCachedBiliSamples(convId);
 			if (!samples || samples.length === 0) return;
-			const current = store.loadConversation(cwd, targetId);
-			if (!current || !Array.isArray(current.messages) || current.messages.length === 0) return;
-			const changed = applyBiliSamplesToAgyMessages(current.messages, samples);
+			const latest = store.loadConversation(cwd, targetId) ?? current;
+			if (!latest || !Array.isArray(latest.messages) || latest.messages.length === 0) return;
+			const changed = applyBiliSamplesToAgyMessages(latest.messages, samples);
 			if (!changed) return;
-			const { lastModel, stats } = buildAgyStatsFromMessages(current.messages, current.stats);
+			const { lastModel, stats } = buildAgyStatsFromMessages(latest.messages, latest.stats);
 			store.saveConversation(cwd, {
-				...current,
+				...latest,
 				...(lastModel ? { lastModel } : {}),
 				stats,
 			} as unknown as UniversalConversation);
@@ -1897,15 +1924,19 @@ function scheduleAgyBiliEnrich(cwd: string, targetId: string, convId: string, st
  * 当 opts.preSteer 为 true 时，若尾部最新一条 USER_INPUT 尚无任何 PLANNER_RESPONSE（刚写入插队消息），
  * 则跳过该尾部 USER_INPUT，提取插队前那一段的完整用量与分步明细。
  */
-export function findAgyTurnLiveUsage(
-	convId: string,
-	opts?: { preSteer?: boolean; maxStepIndex?: number },
-): {
+interface AgyTurnLiveCollected {
 	latest: AgyMessageUsage;
 	turnOutputTokens: number;
 	turnUsage: AgyMessageUsage;
-	stepUsages: AgyTurnStepUsage[];
-} | null {
+	stepItems: Array<{ step: AgyTurnStepUsage; totalInput: number; tsMs: number | null }>;
+	turnStartMs: number | null;
+}
+
+/** 扫描 transcript 提取本轮最新用量、累计用量、逐 step 明细与本轮起始时间 */
+function collectAgyTurnLiveUsage(
+	convId: string,
+	opts?: { preSteer?: boolean; maxStepIndex?: number },
+): AgyTurnLiveCollected | null {
 	const steps = readAgyTranscriptSteps(convId);
 	let latest: AgyMessageUsage | null = null;
 	let turnOutputTokens = 0;
@@ -1968,10 +1999,53 @@ export function findAgyTurnLiveUsage(
 		}
 	}
 	if (!latest) return null;
-	// 异步触发 bili 样本缓存刷新，并用当前缓存同步融合代理内部被折叠的子请求
-	void prefetchBiliCacheSamples(convId);
+	return { latest, turnOutputTokens, turnUsage, stepItems: stepItemsRev.reverse(), turnStartMs };
+}
+
+/** 用本轮 transcript 的 token 签名构造 bili 会话反查探针 */
+function buildAgyProbe(collected: AgyTurnLiveCollected): BiliSampleProbe {
+	return {
+		steps: collected.stepItems.map((x) => ({
+			totalInput: x.totalInput,
+			cacheReadTokens: x.step.cacheReadTokens,
+			tsMs: x.tsMs,
+		})),
+		sinceMs: collected.turnStartMs,
+	};
+}
+
+/** 基于本轮 transcript 构造反查探针并预取 bili 样本（供收尾补刷 await 后再读缓存融合） */
+export async function prefetchAgyBiliSamples(
+	convId: string,
+	force = false,
+	opts?: { preSteer?: boolean; maxStepIndex?: number },
+): Promise<void> {
+	const collected = collectAgyTurnLiveUsage(convId, opts);
+	if (!collected) return;
+	await prefetchBiliCacheSamples(convId, force, buildAgyProbe(collected));
+}
+
+/**
+ * 从当前回合的 transcript 中提取最近一次带 token 用量的 PLANNER_RESPONSE 与本轮已落盘累计用量及逐 step 明细
+ * 当 opts.preSteer 为 true 时，若尾部最新一条 USER_INPUT 尚无任何 PLANNER_RESPONSE（刚写入插队消息），
+ * 则跳过该尾部 USER_INPUT，提取插队前那一段的完整用量与分步明细。
+ */
+export function findAgyTurnLiveUsage(
+	convId: string,
+	opts?: { preSteer?: boolean; maxStepIndex?: number },
+): {
+	latest: AgyMessageUsage;
+	turnOutputTokens: number;
+	turnUsage: AgyMessageUsage;
+	stepUsages: AgyTurnStepUsage[];
+} | null {
+	const collected = collectAgyTurnLiveUsage(convId, opts);
+	if (!collected) return null;
+	const { latest, turnOutputTokens, turnUsage, stepItems, turnStartMs } = collected;
+	// 异步触发 bili 样本缓存刷新（带 token 签名探针以支持反查真实 bili 会话），并用当前缓存同步融合代理内部被折叠的子请求
+	void prefetchBiliCacheSamples(convId, false, buildAgyProbe(collected));
 	const biliSamples = getCachedBiliSamples(convId);
-	const merged = mergeBiliInternalSteps(stepItemsRev.reverse(), biliSamples, turnStartMs);
+	const merged = mergeBiliInternalSteps(stepItems, biliSamples, turnStartMs);
 	if (merged.extraInput > 0 || merged.extraCacheRead > 0 || merged.extraOutput > 0) {
 		turnUsage.inputTokens = (turnUsage.inputTokens ?? 0) + merged.extraInput;
 		turnUsage.cacheReadTokens = (turnUsage.cacheReadTokens ?? 0) + merged.extraCacheRead;

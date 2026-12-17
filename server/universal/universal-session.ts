@@ -122,6 +122,7 @@ import {
 	getAgyTranscriptPath,
 	isAgyConversationWorking,
 	isAgyOneShotTimerText,
+	prefetchAgyBiliSamples,
 	prefetchBiliCacheSamples,
 	rebuildAgyConversationFromTranscript,
 } from "./agy-session-sync.js";
@@ -3497,7 +3498,9 @@ export class UniversalSession implements DispatchSession {
 					setTimeout(() => {
 						void (async () => {
 							if (this.disposed || this.isConvStreaming(conv.id)) return;
-							await prefetchBiliCacheSamples(sid, true);
+							const liveOpts = turnMaxStepRef.value >= 0 ? { maxStepIndex: turnMaxStepRef.value } : undefined;
+							// 带本轮 transcript 探针预取 bili 样本：agy-quick 经 magpie 转发时可按样本签名反查真实 bili 会话
+							await prefetchAgyBiliSamples(sid, true, liveOpts);
 							if (this.disposed || this.isConvStreaming(conv.id)) return;
 							if (!matchesTurnReceipt({ sessionId: sid }, { sessionId: conv.driverSessionId })) return;
 							const targetIdx = conv.messages.findIndex((m) => m.id === finalizedMsgId);
@@ -3509,10 +3512,7 @@ export class UniversalSession implements DispatchSession {
 									return;
 								}
 							}
-							const live = findAgyTurnLiveUsage(
-								sid,
-								turnMaxStepRef.value >= 0 ? { maxStepIndex: turnMaxStepRef.value } : undefined,
-							);
+							const live = findAgyTurnLiveUsage(sid, liveOpts);
 							const labelsChanged =
 								Boolean(live) &&
 								live!.stepUsages.length === curSteps &&
