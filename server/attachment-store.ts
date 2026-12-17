@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, existsSync } from "node:fs";
 import { readFile, readdir, rename, rm, writeFile, stat } from "node:fs/promises";
 import { join, extname } from "node:path";
-import { writeAtomicSync } from "./atomic-file.js";
+import { writeAtomic } from "./atomic-file.js";
 
 interface AttachmentStore {
 	dir: string;
@@ -11,6 +11,11 @@ interface AttachmentStore {
 }
 
 let store: AttachmentStore | undefined;
+/**
+ * 按目标文件路径串行化的异步落盘队列（同 hash 同路径按入队顺序执行，前一笔失败不阻断后一笔）。
+ * saveAttachmentSync 保持同步返回 CAS 记录，但实际写盘异步完成，避免阻塞事件循环。
+ */
+const inFlight = new Map<string, Promise<void>>();
 
 function indexFile(target: AttachmentStore, fileName: string): void {
 	const match = /^([a-f0-9]{64})\..+$/i.exec(fileName);
@@ -38,6 +43,13 @@ export function initAttachmentStore(dataDir: string): string {
 	if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
 	store = { dir, files: new Map() };
 	return dir;
+}
+
+/** 等待所有排队中的附件写入完成（关停与需要「已落盘」事实的单测用）。 */
+export async function flushAttachmentWrites(): Promise<void> {
+	for (let pending = [...inFlight.values()]; pending.length > 0; pending = [...inFlight.values()]) {
+		await Promise.all(pending);
+	}
 }
 
 export interface AttachmentRecord {
@@ -122,22 +134,28 @@ export function saveAttachmentSync(
 	const target = store;
 	const filePath = join(target.dir, fileName);
 
+	// 落盘改为按路径串行的异步队列：CAS 同 hash 内容一致，已有目标直接跳过不覆盖。
 	if (!existsSync(filePath)) {
-		try {
-			writeAtomicSync(filePath, buffer);
-		} catch (err) {
-			const code = (err as NodeJS.ErrnoException).code;
-			if (code === "EEXIST") {
-			} else if (code === "EPERM" && existsSync(filePath)) {
-			} else {
-				throw err;
-			}
-		}
-		if (!existsSync(filePath)) {
-			const err = new Error(`EPERM: target file does not exist after write ${filePath}`) as NodeJS.ErrnoException;
-			err.code = "EPERM";
-			throw err;
-		}
+		const previous = inFlight.get(filePath) ?? Promise.resolve();
+		const next = previous
+			.catch(() => {})
+			.then(async () => {
+				// 前一笔同路径写入可能已经把文件落好，这里再次检查避免重复覆盖
+				if (existsSync(filePath)) return;
+				try {
+					await writeAtomic(filePath, buffer);
+				} catch (err) {
+					const code = (err as NodeJS.ErrnoException).code;
+					// 目标已存在视为成功（并发方已写入同一内容）；其余失败记录错误，不覆盖已有文件
+					if ((code === "EEXIST" || code === "EPERM") && existsSync(filePath)) return;
+					console.error("[attachment-store] 附件异步落盘失败：", filePath, err);
+				}
+			});
+		const tail = next.catch(() => {});
+		inFlight.set(filePath, tail);
+		void tail.then(() => {
+			if (inFlight.get(filePath) === tail) inFlight.delete(filePath);
+		});
 	}
 
 	indexFile(target, fileName);
@@ -160,6 +178,9 @@ export async function findAttachment(hash: string): Promise<AttachmentRecord | n
 		if (!files) return null;
 		for (const fileName of [...files].sort()) {
 			const filePath = join(target.dir, fileName);
+			// 同路径可能仍在异步落盘，stat 前先等在飞写入完成，避免刚返回的 /api/attachment 链接读不到
+			const pending = inFlight.get(filePath);
+			if (pending) await pending;
 			try {
 				const st = await stat(filePath);
 				if (!st.isFile()) continue;

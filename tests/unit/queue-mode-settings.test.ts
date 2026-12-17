@@ -41,16 +41,18 @@ function setup() {
 
 describe("message queue mode settings", () => {
 	it("defaults both modes to all and persists independent updates across a disk reload", async () => {
-		const { path, host, service } = setup();
+		const { path, host, service, store } = setup();
 		expect(service.current).toMatchObject({ steeringMode: "all", followUpMode: "all" });
 		await service.set({ steeringMode: "one-at-a-time" });
 		expect(host.applyQueueModes).toHaveBeenCalledTimes(1);
+		await store.flush();
 		expect(new ClientStateStore(path).getSettings("other-client")).toMatchObject({
 			steeringMode: "one-at-a-time",
 			followUpMode: "all",
 		});
 		await service.set({ followUpMode: "one-at-a-time" });
 		await service.set({ steeringMode: "all" });
+		await store.flush();
 		expect(new ClientStateStore(path).getSettings("other-client")).toMatchObject({
 			steeringMode: "all",
 			followUpMode: "one-at-a-time",
@@ -66,14 +68,16 @@ describe("message queue mode settings", () => {
 		expect(service.current).toMatchObject({ steeringMode: "all", followUpMode: "all" });
 		expect(host.applyQueueModes).not.toHaveBeenCalled();
 	});
-	it("normalizes malformed persisted settings and leaves omitted preset fields absent", () => {
+	it("normalizes malformed persisted settings and leaves omitted preset fields absent", async () => {
 		const { path, store } = setup();
 		store.saveSettings("queue-modes", { steeringMode: "bad", followUpMode: false } as any);
+		await store.flush();
 		expect(new ClientStateStore(path).getSettings("queue-modes")).toMatchObject({
 			steeringMode: "all",
 			followUpMode: "all",
 		});
 		store.savePresets("queue-modes", [{ name: "partial", steeringMode: "one-at-a-time" }]);
+		await store.flush();
 		const [preset] = new ClientStateStore(path).getPresets("queue-modes");
 		expect(preset.steeringMode).toBe("one-at-a-time");
 		expect(preset).not.toHaveProperty("followUpMode");

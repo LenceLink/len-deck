@@ -347,6 +347,11 @@ export class AgentService implements EngineService {
 		this.claimStore = new ClaimStore(join(this.stateStore.dataDir, "claims.json"));
 	}
 
+	/** 异步预热状态缓存（由启动方在首个同步读取前 await）。 */
+	async warmUp(): Promise<void> {
+		await this.stateStore.warmUp();
+	}
+
 	private groupRouterModelRuntime: Promise<ModelRuntime> | undefined;
 
 	async getGroupRouterModelRuntime(signal: AbortSignal): Promise<ModelRuntime> {

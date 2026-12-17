@@ -5965,6 +5965,11 @@ export class DshAgentService implements EngineService {
 		this.dataDir = dataDir;
 	}
 
+	/** 异步预热状态缓存（由启动方在首个同步读取前 await）。 */
+	async warmUp(): Promise<void> {
+		await this.stateStore.warmUp();
+	}
+
 	isQuiesced(): boolean {
 		return this.quiesced;
 	}

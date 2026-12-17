@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as fs from "node:fs";
+import * as fsPromises from "node:fs/promises";
 import { ATOMIC_RETRY_DELAY_MS, writeAtomicSync } from "../../server/atomic-file.js";
 import { ClientStateStore } from "../../server/client-state.js";
 import { ComposerDraftsStore } from "../../server/composer-drafts.js";
@@ -12,6 +13,11 @@ import type { SubagentTemplatesStore } from "../../server/subagent-templates.js"
 vi.mock("node:fs", async (original) => {
 	const actual = await original<typeof import("node:fs")>();
 	return { ...actual, renameSync: vi.fn(actual.renameSync), writeFileSync: vi.fn(actual.writeFileSync) };
+});
+
+vi.mock("node:fs/promises", async (original) => {
+	const actual = await original<typeof import("node:fs/promises")>();
+	return { ...actual, rename: vi.fn(actual.rename) };
 });
 
 const dirs: string[] = [];
@@ -48,12 +54,15 @@ afterEach(() => {
 	vi.restoreAllMocks();
 	vi.mocked(fs.renameSync).mockReset();
 	vi.mocked(fs.writeFileSync).mockReset();
+	vi.mocked(fsPromises.rename).mockReset();
 	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 beforeEach(async () => {
 	const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
 	vi.mocked(fs.renameSync).mockImplementation(actual.renameSync);
 	vi.mocked(fs.writeFileSync).mockImplementation(actual.writeFileSync);
+	const actualPromises = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+	vi.mocked(fsPromises.rename).mockImplementation(actualPromises.rename);
 });
 
 const diskFull = Object.assign(new Error("disk full"), { code: "ENOSPC" });
@@ -96,6 +105,7 @@ describe("authoritative shared settings", () => {
 		await b.svc.set({ toolsWrap: false });
 		expect(save).toHaveBeenLastCalledWith("b", { toolsWrap: false });
 		expect(a.svc.current).toMatchObject({ thinkingWrap: true, toolsWrap: false });
+		await store.flush();
 		expect(new ClientStateStore(path).getSettings("restart")).toMatchObject({ thinkingWrap: true, toolsWrap: false });
 		await a.svc.set({ promptOverrides: { soul: "a" } });
 		await b.svc.set({ promptOverrides: { append: "b" } });
@@ -120,25 +130,22 @@ describe("authoritative shared settings", () => {
 		store.getSettings("b").disabledSkills.push("also bad");
 		expect(store.getSettings("a").disabledSkills).toEqual(["one"]);
 	});
-	it("rejects failed saves, keeps disk/cache unchanged and skips runtime effects", async () => {
+	it("flush() surfaces failed writes without overwriting the last valid snapshot", async () => {
 		const path = file();
 		const store = new ClientStateStore(path);
 		store.saveSettings("a", { thinkingWrap: false });
-		const { svc, host } = service(store, "a");
+		await store.flush();
 		const original = readFileSync(path, "utf8");
-		vi.mocked(fs.writeFileSync).mockImplementation(() => {
-			throw diskFull;
-		});
-		await expect(svc.set({ thinkingWrap: true, retryMaxAttempts: 9, goalModeEnabled: false })).rejects.toThrow(
-			diskFull,
-		);
-		expect(svc.current).toMatchObject({ thinkingWrap: false, goalModeEnabled: true });
+		vi.mocked(fsPromises.rename).mockRejectedValue(diskFull);
+		store.saveSettings("a", { thinkingWrap: true, retryMaxAttempts: 9, goalModeEnabled: false });
+		await expect(store.flush()).rejects.toThrow(diskFull);
 		expect(readFileSync(path, "utf8")).toBe(original);
-		expect(host.applyRetryOverrides).not.toHaveBeenCalled();
-		expect(host.onGoalModeDisabled).not.toHaveBeenCalled();
-		expect(host.emit).toHaveBeenCalledWith(
-			expect.objectContaining({ type: "notice", level: "error", textEn: expect.stringContaining("not saved") }),
-		);
+		// 故障恢复后，下一次保存仍可把最新快照完整落盘
+		const actualPromises = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+		vi.mocked(fsPromises.rename).mockImplementation(actualPromises.rename);
+		store.saveSettings("a", { thinkingWrap: true });
+		await store.flush();
+		expect(new ClientStateStore(path).getSettings("a")).toMatchObject({ thinkingWrap: true });
 	});
 });
 
@@ -212,7 +219,7 @@ describe("shared settings subscriptions", () => {
 		expect(host.applyRetryOverrides).not.toHaveBeenCalled();
 	});
 
-	it("does not notify failed commits and isolates subscriber errors", async () => {
+	it("does not notify writeBlocked failures and isolates subscriber errors", async () => {
 		const store = new ClientStateStore(file());
 		store.saveSettings("a", {});
 		const listener = vi.fn();
@@ -224,13 +231,18 @@ describe("shared settings subscriptions", () => {
 		expect(() => store.saveSettings("a", { thinkingWrap: true })).not.toThrow();
 		expect(listener).toHaveBeenCalledTimes(1);
 		expect(log).toHaveBeenCalled();
-		const snapshot = store.getSettingsSnapshot("a");
-		vi.mocked(fs.writeFileSync).mockImplementation(() => {
-			throw diskFull;
-		});
-		expect(() => store.saveSettings("a", { thinkingWrap: false })).toThrow(diskFull);
-		expect(listener).toHaveBeenCalledTimes(1);
-		expect(store.getSettingsSnapshot("a")).toBe(snapshot);
+		await store.flush();
+
+		// 读盘失败导致 writeBlocked 时仍在 save() 开头同步抛错：不广播、不更新快照
+		const blockedPath = file();
+		mkdirSync(blockedPath);
+		const blocked = new ClientStateStore(blockedPath);
+		const blockedSnapshot = blocked.getSettingsSnapshot("a");
+		const blockedListener = vi.fn();
+		blocked.subscribeSettings(blockedListener);
+		expect(() => blocked.saveSettings("a", { thinkingWrap: true })).toThrow(/不写盘/);
+		expect(blockedListener).not.toHaveBeenCalled();
+		expect(blocked.getSettingsSnapshot("a")).toBe(blockedSnapshot);
 	});
 
 	it("serializes peer reloads and does not re-persist after reload", async () => {

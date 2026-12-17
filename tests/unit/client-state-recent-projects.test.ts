@@ -35,9 +35,10 @@ describe("ClientStateStore 最近项目删除全局持久化", () => {
 		expect(store.get("clientB").projects.map((p) => p.path)).not.toContain("/path/to/project1");
 	});
 
-	it("服务重启（新 ClientStateStore 实例）后 tombstone 依然有效", () => {
+	it("服务重启（新 ClientStateStore 实例）后 tombstone 依然有效", async () => {
 		store.remember("clientA", "/path/to/project1");
 		store.removeProject("clientA", "/path/to/project1");
+		await store.flush();
 
 		const reopened = new ClientStateStore(file);
 		expect(reopened.getRemovedProjects("brandNewClient")).toContain("/path/to/project1");
@@ -104,7 +105,7 @@ describe("ClientStateStore 最近项目删除全局持久化", () => {
 		expect(newStore.getRemovedProjects("brandNewClient")).toContain("/legacy/path/to/projectX");
 	});
 
-	it("迁移按归一化路径取最新记录，跨全局和所有 client 排序截断并立即持久化", () => {
+	it("迁移按归一化路径取最新记录，跨全局和所有 client 排序截断并立即持久化", async () => {
 		const duplicate = join(dir, "duplicate");
 		const newest = { path: `${duplicate}/.`, lastUsed: RECENT_PROJECTS_MAX + 100 };
 		const globalOnly = { path: join(dir, "global-only"), lastUsed: RECENT_PROJECTS_MAX + 200 };
@@ -129,6 +130,7 @@ describe("ClientStateStore 最近项目删除全局持久化", () => {
 
 		const expected = [globalOnly, newest, ...projects.reverse()].slice(0, RECENT_PROJECTS_MAX);
 		expect(store.get("__settings__").projects).toEqual(expected);
+		await store.flush();
 		const persisted = JSON.parse(readFileSync(file, "utf8"));
 		expect(Object.keys(persisted)).toHaveLength(3);
 		expect(persisted.__settings__.projects).toEqual(expected);
@@ -160,6 +162,7 @@ describe("ClientStateStore 最近项目删除全局持久化", () => {
 
 		expect(await store.getRecentProjects("new-client")).toEqual(expected);
 		expect(store.get("__settings__").projects).toEqual(expected);
+		await store.flush();
 		const reopened = new ClientStateStore(file);
 		expect(await reopened.getRecentProjects("another-client")).toEqual(expected);
 		expect(reopened.get("__settings__").projects).toEqual(expected);

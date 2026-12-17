@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { initAttachmentStore } from "../../server/attachment-store.js";
+import { flushAttachmentWrites, initAttachmentStore } from "../../server/attachment-store.js";
 import type { UiMessage } from "../../server/protocol.js";
 import { externalizeMessageImages, externalizeUiMessageImages } from "../../server/universal/media-externalize.js";
 
@@ -36,13 +36,14 @@ describe("universal 会话图片外置", () => {
 		initAttachmentStore(tempDir);
 	});
 
-	afterEach(() => {
+	afterEach(async () => {
+		await flushAttachmentWrites();
 		vi.doUnmock("../../server/attachment-store.js");
 		vi.resetModules();
 		rmSync(tempDir, { recursive: true, force: true });
 	});
 
-	it("大于等于 32KB 的图片（user 与 custom/file 卡片）外置为 /api/attachment/<hash> 且落盘一致", () => {
+	it("大于等于 32KB 的图片（user 与 custom/file 卡片）外置为 /api/attachment/<hash> 且落盘一致", async () => {
 		const bytes = makeImageBytes(40 * 1024);
 		const dataUrl = makeDataUrl(bytes);
 		const expectedHash = createHash("sha256").update(bytes).digest("hex");
@@ -71,6 +72,7 @@ describe("universal 会话图片外置", () => {
 		expect(customImage.dataUrl).toBe(`/api/attachment/${expectedHash}`);
 		expect(customImage.mimeType).toBe("image/png");
 
+		await flushAttachmentWrites();
 		const filePath = join(tempDir, "attachments", `${expectedHash}.png`);
 		expect(existsSync(filePath)).toBe(true);
 		expect(readFileSync(filePath).equals(bytes)).toBe(true);

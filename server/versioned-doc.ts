@@ -18,9 +18,9 @@
  * 追加型日志（`device-center/partition-log.ts`）与会话转录（`session-open.ts`）不是单文档，但遵守同一条
  * 判据：认不出的一律不重写、不追加，并登记到同一个 integrity 视图。
  */
-import { existsSync, renameSync } from "node:fs";
+import { readFileSync, renameSync } from "node:fs";
 import { basename } from "node:path";
-import { readFileSyncRetry, writeJsonAtomic } from "./atomic-file.js";
+import { readFileRetry, writeJsonAtomic } from "./atomic-file.js";
 
 /** 存储判据四态。`absent` / `ready` 可写，`foreign` / `damaged` 拒写。 */
 export type DocState = "absent" | "ready" | "foreign" | "damaged";
@@ -134,8 +134,12 @@ export interface VersionedDoc<T> {
 	readonly state: DocState;
 	/** 读一次盘并判态。每次都重新读：不缓存值，调用方不会拿到跨调用的陈旧快照。 */
 	read(): T;
+	/** 异步读一次盘并判态（非阻塞带退避重试）。 */
+	readAsync(): Promise<T>;
 	/** 读一次盘；`foreign` / `damaged` 抛 `StorageBlockedError`，否则返回当前值。 */
 	assertWritable(): T;
+	/** 异步读一次盘；`foreign` / `damaged` 抛 `StorageBlockedError`，否则返回当前值。 */
+	assertWritableAsync(): Promise<T>;
 	/** 最近一次判定的原因（可写时为空串）。 */
 	readonly blockedReason: string;
 	/** 先判态再写；`foreign` / `damaged` 抛 `StorageBlockedError`。落盘非阻塞，须 await 才算持久化。 */
@@ -179,23 +183,11 @@ export function openVersionedDoc<T>(options: VersionedDocOptions<T>): VersionedD
 		forgetStorageIssue(options.file);
 	};
 
-	const inspect = (): T => {
-		if (!existsSync(options.file)) {
+	/** 判据本体（不读盘）：raw=null 表示 ENOENT（absent），其余按内容裁定 ready / foreign / damaged。 */
+	const inspectRaw = (raw: string | null): T => {
+		if (raw === null) {
 			state = "absent";
 			forgetStorageIssue(options.file);
-			return options.empty();
-		}
-		let raw: string;
-		try {
-			raw = readFileSyncRetry(options.file);
-		} catch (error) {
-			// existsSync 与 read 之间文件可能被删掉（另一个进程/用户清理）：那仍然是不存在，不是损坏。
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-				state = "absent";
-				forgetStorageIssue(options.file);
-				return options.empty();
-			}
-			block("damaged", `读取失败：${String((error as Error)?.message ?? error)}`);
 			return options.empty();
 		}
 		let parsed: unknown;
@@ -229,6 +221,32 @@ export function openVersionedDoc<T>(options: VersionedDocOptions<T>): VersionedD
 		return value;
 	};
 
+	/** 同步判态入口：普通单次读，仅冷路径 / 构造期读使用。 */
+	const inspect = (): T => {
+		let raw: string;
+		try {
+			raw = readFileSync(options.file, "utf8");
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return inspectRaw(null);
+			block("damaged", `读取失败：${String((error as Error)?.message ?? error)}`);
+			return options.empty();
+		}
+		return inspectRaw(raw);
+	};
+
+	/** 异步判态入口：非阻塞带退避重试，供写前重判与热路径读使用。 */
+	const inspectAsync = async (): Promise<T> => {
+		let raw: string;
+		try {
+			raw = await readFileRetry(options.file);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code === "ENOENT") return inspectRaw(null);
+			block("damaged", `读取失败：${String((error as Error)?.message ?? error)}`);
+			return options.empty();
+		}
+		return inspectRaw(raw);
+	};
+
 	return {
 		file: options.file,
 		label: options.label,
@@ -239,14 +257,20 @@ export function openVersionedDoc<T>(options: VersionedDocOptions<T>): VersionedD
 			return blockedReason;
 		},
 		read: inspect,
+		readAsync: inspectAsync,
 		assertWritable(): T {
 			const value = inspect();
 			if (state === "foreign" || state === "damaged") throw new StorageBlockedError(options.file, state, blockedReason);
 			return value;
 		},
+		async assertWritableAsync(): Promise<T> {
+			const value = await inspectAsync();
+			if (state === "foreign" || state === "damaged") throw new StorageBlockedError(options.file, state, blockedReason);
+			return value;
+		},
 		async write(value: T): Promise<void> {
 			// 写前重判，不信任上次读的结论（另一个进程可能刚把文件换成更新版本）。
-			inspect();
+			await inspectAsync();
 			if (state === "foreign" || state === "damaged") {
 				rejectedWrites += 1;
 				throw new StorageBlockedError(options.file, state, blockedReason);

@@ -3,7 +3,12 @@ import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { initAttachmentStore, saveAttachmentSync, findAttachment } from "../../server/attachment-store.js";
+import {
+	initAttachmentStore,
+	saveAttachmentSync,
+	findAttachment,
+	flushAttachmentWrites,
+} from "../../server/attachment-store.js";
 import { serializeMessage } from "../../server/serialize.js";
 
 describe("toolResult 图片的 CAS 内容寻址优化", () => {
@@ -20,11 +25,12 @@ describe("toolResult 图片的 CAS 内容寻址优化", () => {
 		}
 	});
 
-	it("saveAttachmentSync 能同步将图片落盘并返回 CAS 记录", () => {
+	it("saveAttachmentSync 能同步将图片落盘并返回 CAS 记录", async () => {
 		const buf = Buffer.from("hello cas image sync", "utf-8");
 		const rec = saveAttachmentSync(buf, "image/png");
 		expect(rec.hash).toHaveLength(64);
 		expect(rec.url).toBe(`/api/attachment/${rec.hash}`);
+		await flushAttachmentWrites();
 		expect(existsSync(rec.filePath)).toBe(true);
 
 		const rec2 = saveAttachmentSync(buf, "image/png");

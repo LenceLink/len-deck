@@ -32,21 +32,6 @@ const ALLOWED: Record<string, number> = {
 	// 子进程启动前的 argv 构造（同步函数）：写 0600 临时 overlay，不在请求热路径；
 	// 改成异步要连带把 native-cli / engine-cli 整条同步启动链改成 Promise（接口级变更）。
 	"server/native-cli-model.ts": 1,
-
-	// versioned-doc 的 handle 同时持有读与写：写入侧已异步化，只剩读侧的同步退避重试。
-	"server/versioned-doc.ts": 1,
-
-	// 设置 / 客户端状态：saveSettings 的失败契约是同步抛错（订阅者据此不广播），
-	// 异步化要先拆「提交」语义并改动 40+ 调用点。
-	"server/client-state.ts": 2,
-
-	// 会话列表水合发生在同步读里（listConversations 仍是同步 API）：
-	// 迁移会让「升级后第一次列表」读不到，需先把列表链改成 async。
-	"server/universal/session-store.ts": 2,
-
-	// 图片投影链是同步的（serializeMessage 被同步快照构造调用）：
-	// 改成 async 要动整条投影链，属于独立改造。
-	"server/attachment-store.ts": 1,
 };
 
 function walk(dir: string, out: string[] = []): string[] {

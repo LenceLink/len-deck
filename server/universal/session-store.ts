@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, unlinkSync } from "node:fs";
-import { readdir, readFile, stat } from "node:fs/promises";
+import { readdir, readFile, stat, unlink } from "node:fs/promises";
 import { basename, join, relative, sep } from "node:path";
 import { createHash } from "node:crypto";
-import { writeJsonAtomic, writeJsonAtomicSync } from "../atomic-file.js";
+import { writeJsonAtomic } from "../atomic-file.js";
 import { isInsideRoots } from "../path-boundary.js";
 import { normalizePathKey } from "../client-state.js";
 import { syncAgyCliSessions } from "./agy-session-sync.js";
@@ -42,6 +42,10 @@ interface SharedStoreCache {
 	summaryIndexDirty: boolean;
 	summaryFlushTimer: ReturnType<typeof setTimeout> | null;
 	summaryWriteChain: Promise<void>;
+	/** 已删除 agy-* 会话的内存真值，按 .agy-deleted.list 绝对路径索引（多引擎共用同一底层目录） */
+	deletedAgyIds: Map<string, Set<string>>;
+	/** 同一删除列表文件的异步写链，保证连续删除按序落盘不互相覆盖 */
+	deletedAgyWriteChains: Map<string, Promise<void>>;
 }
 
 /**
@@ -222,6 +226,8 @@ function getSharedCache(baseDir: string): SharedStoreCache {
 			summaryIndexDirty: false,
 			summaryFlushTimer: null,
 			summaryWriteChain: Promise.resolve(),
+			deletedAgyIds: new Map(),
+			deletedAgyWriteChains: new Map(),
 		};
 		hydrateSummaryCacheFromDisk(cache);
 		sharedCachesByBaseDir.set(baseDir, cache);
@@ -278,6 +284,10 @@ export class UniversalSessionStore {
 	private readonly sharedCache: SharedStoreCache;
 	/** 已检查过遗留目录的工作区 hash，避免每次 loadConversation / listConversations 重复扫盘 */
 	private readonly legacyCheckedHashes = new Set<string>();
+	/** 已同步扫描到内存、但异步迁移尚未落盘的 legacy 会话（按 cwd hash 分组），保证首次读取立即可见 */
+	private readonly pendingLegacyImports = new Map<string, Map<string, UniversalConversation>>();
+	/** 在飞的 legacy 迁移任务（写盘成功后的 unlink / marker 落盘），flush 时一并等待 */
+	private readonly legacyMigrationTasks = new Set<Promise<void>>();
 
 	constructor(
 		dataDir: string,
@@ -310,9 +320,12 @@ export class UniversalSessionStore {
 		return false;
 	}
 
+	private cwdHash(cwd: string): string {
+		return createHash("sha256").update(normalizePathKey(cwd)).digest("hex").slice(0, 16);
+	}
+
 	private cwdDir(cwd: string): string {
-		const normKey = normalizePathKey(cwd);
-		const hash = createHash("sha256").update(normKey).digest("hex").slice(0, 16);
+		const hash = this.cwdHash(cwd);
 		const dir = join(this.baseDir, hash);
 		if (!existsSync(dir)) {
 			mkdirSync(dir, { recursive: true });
@@ -409,7 +422,7 @@ export class UniversalSessionStore {
 	}
 
 	listConversations(cwd: string): UniversalConversation[] {
-		this.importLegacy(cwd);
+		const legacy = this.importLegacy(cwd);
 		const dir = this.cwdDir(cwd);
 		if (!existsSync(dir)) return [];
 		const readAll = (): UniversalConversation[] => {
@@ -428,7 +441,23 @@ export class UniversalSessionStore {
 			const changed = syncAgyCliSessions(cwd, this, list, this.storageEngine);
 			if (changed) list = readAll();
 		}
+		list = this.mergeLegacyConversations(list, legacy);
 		return list.sort((a, b) => b.updatedAt - a.updatedAt);
+	}
+
+	/** 将同步扫描到内存、尚在异步落盘的 legacy 会话合并进读取结果（按 id 去重，不遮蔽已落盘的新版本）。 */
+	private mergeLegacyConversations(
+		list: UniversalConversation[],
+		legacy: UniversalConversation[],
+	): UniversalConversation[] {
+		if (legacy.length === 0) return list;
+		const seen = new Set(list.map((c) => c.id));
+		for (const conv of legacy) {
+			if (seen.has(conv.id) || !this.matchesEngine(conv.engine, conv.id)) continue;
+			seen.add(conv.id);
+			list.push({ ...withoutExternalWorking(conv), messages: conv.messages.slice() });
+		}
+		return list;
 	}
 
 	/**
@@ -437,7 +466,7 @@ export class UniversalSessionStore {
 	 * （启动水合、会话搜索、按 id 加载）必须继续用 `listConversations` / `loadConversation`。
 	 */
 	listConversationSummaries(cwd: string): UniversalConversation[] {
-		this.importLegacy(cwd);
+		const legacy = this.importLegacy(cwd);
 		const dir = this.cwdDir(cwd);
 		if (!existsSync(dir)) return [];
 		const readAll = (): UniversalConversation[] => {
@@ -454,6 +483,14 @@ export class UniversalSessionStore {
 		if (this.engine === "agy" || this.engine === "agy-acp") {
 			const changed = syncAgyCliSessions(cwd, this, list, this.storageEngine);
 			if (changed) list = readAll();
+		}
+		if (legacy.length > 0) {
+			const seen = new Set(list.map((c) => c.id));
+			for (const conv of legacy) {
+				if (seen.has(conv.id) || !this.matchesEngine(conv.engine, conv.id)) continue;
+				seen.add(conv.id);
+				list.push({ ...toConversationSummary(conv), messages: [] });
+			}
 		}
 		return list.sort((a, b) => b.updatedAt - a.updatedAt);
 	}
@@ -624,9 +661,14 @@ export class UniversalSessionStore {
 		convId: string,
 		opts?: { allowSiblingEngines?: boolean },
 	): UniversalConversation | null {
-		this.importLegacy(cwd);
+		const legacy = this.importLegacy(cwd);
 		const p = this.convPath(cwd, convId);
 		if (!existsSync(p)) {
+			const migrated = legacy.find((c) => c.id === convId);
+			if (migrated) {
+				if (!opts?.allowSiblingEngines && !this.matchesEngine(migrated.engine, migrated.id)) return null;
+				return { ...withoutExternalWorking(migrated), messages: migrated.messages.slice() };
+			}
 			this.cacheDelete(p);
 			return null;
 		}
@@ -691,85 +733,191 @@ export class UniversalSessionStore {
 		for (let tail = this.writeChains.get(file); tail; tail = this.writeChains.get(file)) await tail;
 	}
 
-	/** 等所有排队写入落盘（关停 / 需要「已持久化」这个事实的测试用）。 */
+	/** 等所有排队写入与 legacy 迁移落盘（关停 / 需要「已持久化」这个事实的测试用）。 */
 	async flush(): Promise<void> {
-		for (let tails = [...this.writeChains.values()]; tails.length > 0; tails = [...this.writeChains.values()])
-			await Promise.all(tails);
+		while (
+			this.writeChains.size > 0 ||
+			this.legacyMigrationTasks.size > 0 ||
+			this.sharedCache.deletedAgyWriteChains.size > 0
+		) {
+			await Promise.all([
+				...this.writeChains.values(),
+				...this.legacyMigrationTasks,
+				...this.sharedCache.deletedAgyWriteChains.values(),
+			]);
+		}
 		await writeSummaryIndexNow(this.sharedCache);
 	}
 
-	private importLegacy(cwd: string): void {
-		const hash = createHash("sha256").update(normalizePathKey(cwd)).digest("hex").slice(0, 16);
-		if (this.legacyCheckedHashes.has(hash)) return;
-		this.legacyCheckedHashes.add(hash);
-		const legacyDir = join(this.baseDir, "..", hash);
-		if (!existsSync(legacyDir)) return;
-		for (const file of readdirSync(legacyDir)) {
-			if (!file.endsWith(".json")) continue;
-			const path = join(legacyDir, file);
-			try {
-				const conv = JSON.parse(readFileSync(path, "utf-8")) as UniversalConversation;
-				if ((conv.engine && conv.engine !== this.engine) || !conv.id || !Array.isArray(conv.messages)) continue;
-				const dest = this.convPath(cwd, conv.id);
-				if (!conv.engine) {
-					const marker = `${dest}.legacy-imported`;
-					if (legacyImportedMarkers.has(marker) || existsSync(marker)) continue;
-					const imported = { ...conv, driverSessionId: undefined };
-					if (!existsSync(dest)) this.saveConversationSync(cwd, imported);
-					// marker 仅作存在性标记且当前进程已由 legacyCheckedHashes + legacyImportedMarkers 去重；异步写入不阻塞事件循环，即使写入前崩溃下次重启也可幂等补写。
-					if (existsSync(dest)) {
-						legacyImportedMarkers.add(marker);
-						void writeJsonAtomic(marker, { imported: true }).catch(() => {});
-					}
-					continue;
+	private pendingLegacyForHash(hash: string): Map<string, UniversalConversation> {
+		let pending = this.pendingLegacyImports.get(hash);
+		if (!pending) this.pendingLegacyImports.set(hash, (pending = new Map()));
+		return pending;
+	}
+
+	private clearPendingLegacyImport(hash: string, convId: string, conv?: UniversalConversation): void {
+		const pending = this.pendingLegacyImports.get(hash);
+		if (!pending) return;
+		// 传入 conv 时只在仍是同一份待迁移对象时移除，避免误删后来写入的新版本
+		if (conv && pending.get(convId) !== conv) return;
+		pending.delete(convId);
+		if (pending.size === 0) this.pendingLegacyImports.delete(hash);
+	}
+
+	private trackLegacyMigration(task: Promise<void>): void {
+		this.legacyMigrationTasks.add(task);
+		void task.then(() => this.legacyMigrationTasks.delete(task));
+	}
+
+	private async flushLegacyMigrations(): Promise<void> {
+		while (this.legacyMigrationTasks.size > 0) await Promise.all([...this.legacyMigrationTasks]);
+	}
+
+	/**
+	 * 遗留会话迁移：同步扫描旧目录并返回待迁移会话（本次读取立即可见），
+	 * 落盘交给既有异步写链（saveConversation），成功后才删除旧源文件，避免丢真值。
+	 */
+	private importLegacy(cwd: string): UniversalConversation[] {
+		const hash = this.cwdHash(cwd);
+		if (!this.legacyCheckedHashes.has(hash)) {
+			this.legacyCheckedHashes.add(hash);
+			const legacyDir = join(this.baseDir, "..", hash);
+			if (existsSync(legacyDir)) {
+				for (const file of readdirSync(legacyDir)) {
+					if (!file.endsWith(".json")) continue;
+					const sourcePath = join(legacyDir, file);
+					try {
+						const conv = JSON.parse(readFileSync(sourcePath, "utf-8")) as UniversalConversation;
+						if ((conv.engine && conv.engine !== this.engine) || !conv.id || !Array.isArray(conv.messages)) continue;
+						const dest = this.convPath(cwd, conv.id);
+						if (!conv.engine) {
+							const marker = `${dest}.legacy-imported`;
+							if (legacyImportedMarkers.has(marker) || existsSync(marker)) continue;
+							const imported: UniversalConversation = {
+								...withoutExternalWorking(conv),
+								cwd: conv.cwd || cwd,
+								engine: conv.engine || this.engine,
+								driverSessionId: undefined,
+							};
+							if (!existsSync(dest)) {
+								this.pendingLegacyForHash(hash).set(imported.id, imported);
+								// 先占位防止同 tick 新建 store 重复导入，写失败时回滚以便后续重试
+								legacyImportedMarkers.add(marker);
+								const task = this.saveConversation(cwd, imported)
+									.then(async () => {
+										this.clearPendingLegacyImport(hash, imported.id, imported);
+										// marker 仅作存在性标记，写入失败不影响主数据，下次仍可幂等补写
+										await writeJsonAtomic(marker, { imported: true }).catch((error) => {
+											legacyImportedMarkers.delete(marker);
+											console.error("[universal] legacy 导入标记落盘失败：", marker, error);
+										});
+									})
+									.catch((error) => {
+										// 写盘失败时保留旧源与内存待迁移项，下次启动可幂等重试
+										legacyImportedMarkers.delete(marker);
+										console.error("[universal] legacy 会话迁移失败，保留旧源文件：", sourcePath, error);
+									});
+								this.trackLegacyMigration(task);
+							} else {
+								legacyImportedMarkers.add(marker);
+								void writeJsonAtomic(marker, { imported: true }).catch((error) => {
+									console.error("[universal] legacy 导入标记落盘失败：", marker, error);
+								});
+							}
+							continue;
+						}
+						const normalized: UniversalConversation = {
+							...withoutExternalWorking(conv),
+							cwd: conv.cwd || cwd,
+							engine: conv.engine || this.engine,
+						};
+						if (!existsSync(dest)) {
+							this.pendingLegacyForHash(hash).set(normalized.id, normalized);
+							const task = this.saveConversation(cwd, normalized)
+								.then(async () => {
+									this.clearPendingLegacyImport(hash, normalized.id, normalized);
+									// 异步写入成功后才删旧源：旧源是真值，删早了崩溃即丢会话
+									await unlink(sourcePath).catch((error) => {
+										const code = (error as NodeJS.ErrnoException).code;
+										if (code !== "ENOENT") {
+											console.error("[universal] legacy 旧源文件清理失败：", sourcePath, error);
+										}
+									});
+								})
+								.catch((error) => {
+									console.error("[universal] legacy 会话迁移失败，保留旧源文件：", sourcePath, error);
+								});
+							this.trackLegacyMigration(task);
+						} else {
+							// 目标已存在，旧源是重复数据，直接清理（与旧逻辑一致）
+							try {
+								unlinkSync(sourcePath);
+							} catch {}
+						}
+					} catch {}
 				}
-				if (!existsSync(dest)) this.saveConversationSync(cwd, conv);
-				// 写成功（失败会抛到外层 catch，源文件保留）才删源：源文件是真值，删早了就没了。
-				unlinkSync(path);
-			} catch {}
+			}
 		}
+		const pending = this.pendingLegacyImports.get(hash);
+		return pending ? [...pending.values()] : [];
 	}
 
 	private deletedAgyPath(cwd: string): string {
 		return join(this.cwdDir(cwd), ".agy-deleted.list");
 	}
 
-	getDeletedAgyIds(cwd: string): Set<string> {
+	/** 内存 Set 为真值，同时合并磁盘既有记录（可能来自其他进程/引擎实例）。 */
+	private deletedAgySet(cwd: string): Set<string> {
 		const p = this.deletedAgyPath(cwd);
-		if (!existsSync(p)) return new Set();
-		try {
-			const arr = JSON.parse(readFileSync(p, "utf-8")) as unknown;
-			return Array.isArray(arr) ? new Set(arr.filter((x): x is string => typeof x === "string")) : new Set();
-		} catch {
-			return new Set();
+		let ids = this.sharedCache.deletedAgyIds.get(p);
+		if (!ids) {
+			ids = new Set();
+			this.sharedCache.deletedAgyIds.set(p, ids);
 		}
+		if (existsSync(p)) {
+			try {
+				const arr = JSON.parse(readFileSync(p, "utf-8")) as unknown;
+				if (Array.isArray(arr)) {
+					for (const x of arr) if (typeof x === "string") ids.add(x);
+				}
+			} catch {
+				// 磁盘记录损坏时以内存集合为准，后续写入会覆盖修复
+			}
+		}
+		return ids;
 	}
 
-	markAgyDeleted(cwd: string, convId: string): void {
-		const ids = this.getDeletedAgyIds(cwd);
+	getDeletedAgyIds(cwd: string): Set<string> {
+		return new Set(this.deletedAgySet(cwd));
+	}
+
+	async markAgyDeleted(cwd: string, convId: string): Promise<void> {
+		const ids = this.deletedAgySet(cwd);
 		if (ids.has(convId)) return;
 		ids.add(convId);
-		// 同步原子落盘，避免紧随其后的 refreshSessions/syncAgyCliSessions 同步读盘时未见新记录而重新导入，也避免连续删除互相覆盖
-		try {
-			writeJsonAtomicSync(this.deletedAgyPath(cwd), [...ids]);
-		} catch {}
-	}
-
-	/**
-	 * 遗留会话迁移**不能**异步：迁移是在同步读（包括构造器水合）里完成的，
-	 * 「迁移完这一行就丢给队列」会让本次读返回空列表——用户升级后看到会话消失。
-	 * 所以这里保留本文件唯一的同步原子写（一次性的老数据搬迁，不是请求热路径）。
-	 */
-	private saveConversationSync(cwd: string, conv: UniversalConversation): void {
-		const p = this.convPath(cwd, conv.id);
-		this.cacheDelete(p);
-		writeJsonAtomicSync(p, withoutExternalWorking({ ...conv, engine: conv.engine || this.engine }));
+		const p = this.deletedAgyPath(cwd);
+		const snapshot = [...ids];
+		// 同一文件串行落盘：内存立即生效，紧随其后的同步读盘可见，连续删除不会互相覆盖
+		const previous = this.sharedCache.deletedAgyWriteChains.get(p) ?? Promise.resolve();
+		const next = previous
+			.catch(() => {})
+			.then(() => writeJsonAtomic(p, snapshot))
+			.catch((error) => {
+				console.error("[universal] 已删除 agy 会话列表落盘失败：", error);
+			});
+		this.sharedCache.deletedAgyWriteChains.set(p, next);
+		void next.then(() => {
+			if (this.sharedCache.deletedAgyWriteChains.get(p) === next) this.sharedCache.deletedAgyWriteChains.delete(p);
+		});
+		await next;
 	}
 
 	async deleteConversation(cwd: string, convId: string): Promise<void> {
 		this.importLegacy(cwd);
+		this.clearPendingLegacyImport(this.cwdHash(cwd), convId);
 		const p = this.convPath(cwd, convId);
 		await this.flushWrites(p);
+		await this.flushLegacyMigrations();
 		this.cacheDelete(p);
 		if (existsSync(p)) {
 			try {
@@ -778,7 +926,7 @@ export class UniversalSessionStore {
 		}
 		if (String(convId).startsWith("agy-")) {
 			// 记录已删除的 agy-* 会话，防止 syncAgyCliSessions 下次拉列表时从全局 db 重新导入
-			this.markAgyDeleted(cwd, String(convId));
+			await this.markAgyDeleted(cwd, String(convId));
 		}
 	}
 

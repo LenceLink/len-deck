@@ -48,11 +48,12 @@ describe("#967 client-state 读坏时先备份再降级", () => {
 		expect(backups()).toHaveLength(1);
 	});
 
-	it("损坏降级后仍可写：备份落盘，不让整个设置面板跟着失效", () => {
+	it("损坏降级后仍可写：备份落盘，不让整个设置面板跟着失效", async () => {
 		writeFileSync(file, "{ broken", "utf8");
 		const store = new ClientStateStore(file);
 
 		store.remember("clientA", "C:/proj");
+		await store.flush();
 
 		const saved = JSON.parse(readFileSync(file, "utf8")) as { clientA?: { projects: { path: string }[] } };
 		expect(saved.clientA?.projects.map((p) => p.path)).toEqual(["C:/proj"]);
@@ -85,13 +86,14 @@ describe("#967 client-state 读坏时先备份再降级", () => {
 		expect(backups()).toHaveLength(0);
 	});
 
-	it("空文件不产生备份，随后可正常写入（没有内容可救）", () => {
+	it("空文件不产生备份，随后可正常写入（没有内容可救）", async () => {
 		writeFileSync(file, "", "utf8");
 		const store = new ClientStateStore(file);
 
 		expect(store.get("clientA").projects).toEqual([]);
 		expect(backups()).toHaveLength(0);
 		store.remember("clientA", "C:/proj");
+		await store.flush();
 		expect(JSON.parse(readFileSync(file, "utf8"))).toHaveProperty("clientA");
 	});
 

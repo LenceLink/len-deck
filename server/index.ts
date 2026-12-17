@@ -66,7 +66,7 @@ import { bootstrapUnifiedSessionIndex } from "./unified-sessions-bootstrap.js";
 import { MultiEngineBroker } from "./multi-engine.js";
 import { WS_MAX_PAYLOAD_BYTES, uploadLimitBytes } from "./payload-limits.js";
 import { isLoopbackHost } from "./host-guard.js";
-import { initAttachmentStore } from "./attachment-store.js";
+import { flushAttachmentWrites, initAttachmentStore } from "./attachment-store.js";
 import {
 	makeWsUpgradeHandler,
 	startWsHeartbeat,
@@ -345,6 +345,8 @@ const pkgRoot = getPkgRoot();
 }));
 
 const sharedStateStore = new ClientStateStore(join(DATA_DIR, "client-state.json"), { asyncPersist: true });
+// 启动期先异步预热状态缓存，后续同步读取与 daemon/dsh 初始化直接命中缓存，避免事件循环上的同步读。
+await sharedStateStore.warmUp();
 const unifiedSessionIndex = new UnifiedSessionIndex(DATA_DIR);
 const globalRunningRegistry = new GlobalRunningRegistry();
 unifiedSessionIndex.setUnreadBroadcaster((unreadKeys) => {
@@ -2247,6 +2249,8 @@ async function shutdown(signal: "SIGINT" | "SIGTERM" = "SIGINT"): Promise<void> 
 		await flushTurnDiffs();
 		await flushModelThinkingLevelWrites();
 		await flushSessionListIndexes();
+		// 附件（图片投影链）是排队异步落盘的：退出前等它们落地，避免最后一轮快照引用的附件缺失
+		await flushAttachmentWrites();
 		await sharedStateStore.flush();
 		await stopBillionContextProxy();
 		await mobilePush.dispose();

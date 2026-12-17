@@ -38,20 +38,22 @@ describe("ClientStateStore.saveSettings null 清除语义", () => {
 		expect(store.getSettings("c1").promptMode).toBe("replace");
 	});
 
-	it("null 清除结果落盘：新实例（模拟重启）后仍是 null，不复活旧值", () => {
+	it("null 清除结果落盘：新实例（模拟重启）后仍是 null，不复活旧值", async () => {
 		store.saveSettings("c1", { visionBridgeModel: "provider/old" });
 		store.saveSettings("c1", { visionBridgeModel: null });
+		await store.flush();
 
 		const reopened = new ClientStateStore(file);
 		expect(reopened.getSettings("c1").visionBridgeModel).toBeNull();
 	});
 
-	it("起草设置能落盘并在新实例里读回（设置 →「智能体」用的就是这条链路）", () => {
+	it("起草设置能落盘并在新实例里读回（设置 →「智能体」用的就是这条链路）", async () => {
 		expect(store.getSettings("c1").botDraftModel).toBeNull();
 		expect(store.getSettings("c1").botDraftThinking).toBe("off");
 
 		store.saveSettings("c1", { botDraftModel: "opencode-go/glm-5.3-flash", botDraftThinking: "medium" });
 		expect(store.getSettings("c1").botDraftModel).toBe("opencode-go/glm-5.3-flash");
+		await store.flush();
 
 		const reopened = new ClientStateStore(file);
 		expect(reopened.getSettings("c1").botDraftModel).toBe("opencode-go/glm-5.3-flash");
@@ -62,7 +64,7 @@ describe("ClientStateStore.saveSettings null 清除语义", () => {
 		expect(reopened.getSettings("c1").botDraftModel).toBeNull();
 	});
 
-	it("claudePermissionMode 落盘并在新实例（模拟重启）后读回，partial 合并不丢失", () => {
+	it("claudePermissionMode 落盘并在新实例（模拟重启）后读回，partial 合并不丢失", async () => {
 		// 未设置时为 undefined，交由 driver 回落默认值
 		expect(store.getSettings("c_perm").claudePermissionMode).toBeUndefined();
 
@@ -78,14 +80,16 @@ describe("ClientStateStore.saveSettings null 清除语义", () => {
 		expect(store.getSettings("c_perm").claudePermissionMode).toBe("plan");
 
 		// 模拟重启：新实例仍读到最后一次选择
+		await store.flush();
 		const reopened = new ClientStateStore(file);
 		expect(reopened.getSettings("c_perm").claudePermissionMode).toBe("plan");
 	});
 
-	it("promptDisabled 默认包含 plugin_dev，存量老存档升级默认不开启，显式开启后落盘持久化", () => {
+	it("promptDisabled 默认包含 plugin_dev，存量老存档升级默认不开启，显式开启后落盘持久化", async () => {
 		expect(store.getSettings("c_new").promptDisabled).toContain("plugin_dev");
 
 		store.saveSettings("c_legacy", { promptMode: "append" });
+		await store.flush();
 		const raw = JSON.parse(readFileSync(file, "utf-8"));
 		raw.__settings__.settings.promptDisabled = [];
 		delete raw.__settings__.settings._promptPluginDevConfigured;
@@ -95,6 +99,7 @@ describe("ClientStateStore.saveSettings null 清除语义", () => {
 
 		legacyStore.saveSettings("c_legacy", { promptDisabled: [] });
 		expect(legacyStore.getSettings("c_legacy").promptDisabled).toEqual([]);
+		await legacyStore.flush();
 		const reloadedStore = new ClientStateStore(file);
 		expect(reloadedStore.getSettings("c_legacy").promptDisabled).toEqual([]);
 	});

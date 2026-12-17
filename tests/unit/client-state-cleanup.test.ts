@@ -42,7 +42,7 @@ describe("ClientStateStore 死 clientId 清理（issue #441）", () => {
 		} catch {}
 	});
 
-	it("超过保留期的死 clientId 被淘汰，最近活跃的保留，全局键与墓碑不受影响", () => {
+	it("超过保留期的死 clientId 被淘汰，最近活跃的保留，全局键与墓碑不受影响", async () => {
 		const now = Date.now();
 		writeFileSync(
 			file,
@@ -76,6 +76,7 @@ describe("ClientStateStore 死 clientId 清理（issue #441）", () => {
 		expect(store.getRemovedProjects("someone")).toEqual(expect.arrayContaining(["/gone/a", "/gone/b"]));
 
 		store.remember("fresh", join(dir, "some-project"));
+		await store.flush();
 		const persisted = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
 		expect(Object.keys(persisted)).not.toContain("stale");
 		expect(Object.keys(persisted)).not.toContain("legacy");
@@ -105,13 +106,14 @@ describe("ClientStateStore 死 clientId 清理（issue #441）", () => {
 		expect(store.get("legacy")).toEqual({ projects: [] });
 		expect(store.get("stale")).toEqual({ projects: [] });
 
+		await store.flush();
 		const persisted = JSON.parse(readFileSync(file, "utf8"));
 		expect(Object.keys(persisted)).toEqual(["__settings__"]);
 		expect(persisted.__settings__.projects).toEqual(expected);
 		expect(await new ClientStateStore(file).getRecentProjects("another-client")).toEqual(expected);
 	});
 
-	it("超过键数上限时按最近活跃保留前 50 个，淘汰最旧的", () => {
+	it("超过键数上限时按最近活跃保留前 50 个，淘汰最旧的", async () => {
 		const now = Date.now();
 		const entries: Record<string, unknown> = { __settings__: { projects: [] } };
 		for (let i = 0; i < MAX_TRACKED_CLIENTS + 5; i++) {
@@ -134,6 +136,7 @@ describe("ClientStateStore 死 clientId 清理（issue #441）", () => {
 		expect(store.get("__settings__").projects.map((p) => p.path)).toContain("/p/0");
 
 		store.remember("c54", join(dir, "p"));
+		await store.flush();
 		const persisted = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
 		const clientKeys = Object.keys(persisted).filter((k) => k !== "__settings__");
 		expect(clientKeys.length).toBe(MAX_TRACKED_CLIENTS);
@@ -203,6 +206,7 @@ describe("ClientStateStore 死 clientId 清理（issue #441）", () => {
 
 		expect(store.get("c1")).toEqual({ projects: [] });
 		expect(await store.getRecentProjects("new-client")).toEqual(expected);
+		await store.flush();
 		expect(await new ClientStateStore(file).getRecentProjects("another-client")).toEqual(expected);
 	});
 

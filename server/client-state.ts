@@ -1,4 +1,4 @@
-import { renameSync } from "node:fs";
+import { readFileSync, renameSync } from "node:fs";
 import {
 	DEFAULT_ENGINE_IDLE_TIMEOUT_MIN,
 	DEFAULT_ENGINE_KEEP_COUNT,
@@ -15,7 +15,7 @@ import { normalizeNativeCliInheritModel, isEngineId, type NativeCliInheritModel 
 import { normalizeUploadMaxMb } from "./payload-limits.js";
 import * as fsPromises from "node:fs/promises";
 import { dirname, isAbsolute, resolve } from "node:path";
-import { readFileSyncRetry, writeAtomic, writeJsonAtomicSync } from "./atomic-file.js";
+import { readFileRetry, writeAtomic } from "./atomic-file.js";
 import { normalizeAutoCompactionInstructions, normalizeSoftCapByModel, normalizeSoftCapTokens } from "./soft-cap.js";
 import {
 	deriveLegacy,
@@ -1046,22 +1046,51 @@ export class ClientStateStore {
 	}
 
 	private lastSweepAt = 0;
-	private readonly asyncPersist: boolean;
 	private pendingRaw: string | null = null;
 	private persistChain: Promise<void> = Promise.resolve();
 	private persistScheduled = false;
 
 	constructor(
 		private filePath: string,
-		options?: { asyncPersist?: boolean },
+		_options?: { asyncPersist?: boolean },
 	) {
-		this.asyncPersist = options?.asyncPersist === true;
+		// 写入统一走非阻塞串行队列（X-01）：保留 asyncPersist 选项仅用于兼容既有调用点。
 	}
 
 	private static readonly GLOBAL_SETTINGS_KEY = "__settings__";
 
 	get dataDir(): string {
 		return dirname(this.filePath);
+	}
+
+	/**
+	 * 异步预热：启动期在首个同步读取前 await，用带退避重试的非阻塞读把缓存建好。
+	 * 后续同步 load() 直接命中缓存，不再在事件循环上做同步文件读。
+	 */
+	async warmUp(): Promise<void> {
+		if (this.cache) {
+			this.sweepStaleClientsIfNeeded();
+			return;
+		}
+		let raw: string | undefined;
+		let readError: unknown = null;
+		try {
+			raw = await readFileRetry(this.filePath);
+		} catch (error) {
+			readError = error;
+			raw = undefined;
+		}
+		// 等待读盘期间可能已有同步 load() 初始化过缓存，此时不再重复初始化。
+		if (this.cache) return;
+		if (readError !== null && (readError as NodeJS.ErrnoException).code !== "ENOENT") {
+			// 读不出来时既备份不了也拿不到原文：再按空库写盘就是销毁用户设置，只能让本次运行只读。
+			this.writeBlocked = true;
+			console.error(
+				`[client-state] 读取 ${this.filePath} 失败，本次以空设置启动并停止写盘（原文件保持不动）`,
+				readError,
+			);
+		}
+		this.initializeFromRaw(raw);
 	}
 
 	private load(): Record<string, ClientState> {
@@ -1071,8 +1100,8 @@ export class ClientStateStore {
 		}
 		let raw: string | undefined;
 		try {
-			// 瞬时占用（Windows 杀毒 / 索引器持句柄）由退避重试消化；ENOENT 原样抛出，那才是真的「从没存过」。
-			raw = readFileSyncRetry(this.filePath);
+			// 冷启动兜底：普通单次同步读，不做阻塞退避；正常启动路径已由 warmUp() 预热缓存。
+			raw = readFileSync(this.filePath, "utf8");
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
 				// 读不出来时既备份不了也拿不到原文：再按空库写盘就是销毁用户设置，只能让本次运行只读。
@@ -1081,6 +1110,11 @@ export class ClientStateStore {
 			}
 			raw = undefined;
 		}
+		return this.initializeFromRaw(raw);
+	}
+
+	/** 用已读到的原文初始化缓存（含解析、迁移与过期清理）；raw=undefined 表示文件不存在或读取失败。 */
+	private initializeFromRaw(raw: string | undefined): Record<string, ClientState> {
 		this.cache = {};
 		if (raw !== undefined) {
 			try {
@@ -1194,17 +1228,8 @@ export class ClientStateStore {
 		if (this.writeBlocked) {
 			throw new Error(`配置文件读取失败，本次运行不写盘以避免覆盖：${this.filePath}`);
 		}
-		if (!this.asyncPersist) {
-			try {
-				writeJsonAtomicSync(this.filePath, this.cache);
-			} catch (error) {
-				this.cache = null;
-				throw error;
-			}
-			return;
-		}
 		// 异步串行合并落盘（X-01）：内存状态先行生效，连续写自动合并为最新快照，
-		// 消除请求路径上的同步 fsync / Windows EBUSY 退避阻塞。
+		// 消除请求路径上的同步 fsync / Windows EBUSY 退避阻塞；失败记入 lastPersistError 由 flush() 抛出。
 		this.pendingRaw = JSON.stringify(this.cache, null, 2);
 		if (!this.persistScheduled) {
 			this.persistScheduled = true;
@@ -1234,7 +1259,6 @@ export class ClientStateStore {
 
 	/** 等待所有在飞与排队的异步状态落盘完成（用于进程关停与测试验收，X-01）。 */
 	async flush(): Promise<void> {
-		if (!this.asyncPersist) return;
 		if (this.pendingRaw === null && this.lastFailedRaw !== null) {
 			this.pendingRaw = this.lastFailedRaw;
 			this.lastFailedRaw = null;
