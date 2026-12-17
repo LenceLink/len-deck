@@ -218,6 +218,10 @@ export function useTurnWorkMetrics({
 		const makeStepSig = (input: number, cacheRead: number, cacheWrite: number, output: number) =>
 			`${input}|${cacheRead}|${cacheWrite}|${output}`;
 		for (const m of msgs) {
+			if (m.role === "user") {
+				expandedStepSigCounts.clear();
+				continue;
+			}
 			if (m.role !== "assistant") continue;
 			if (Array.isArray(m.stepUsages) && m.stepUsages.length > 0) {
 				const built = buildFromSteps(m.stepUsages, m.id);

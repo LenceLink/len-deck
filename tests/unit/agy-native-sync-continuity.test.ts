@@ -1040,11 +1040,16 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 		});
 		expect(wm).toBe(118);
 
-		// 1.5) findAgyTurnLiveUsage 传入 maxStepIndex=118 时，必须截断后续唤醒步 120，避免异步补刷把新唤醒步并入旧消息 stepUsages
+		// 1.5) findAgyTurnLiveUsage 传入 maxStepIndex=118 时，必须截断后续唤醒步 120（含 latest / turnUsage / turnOutputTokens）
 		const boundedLive = findAgyTurnLiveUsage(convId, { maxStepIndex: 118 });
 		expect(boundedLive?.stepUsages.map((s) => s.inputTokens)).toEqual([2813, 29387, 3109]);
+		expect(boundedLive?.latest.inputTokens).toBe(3109);
+		expect(boundedLive?.latest.outputTokens).toBe(226);
+		expect(boundedLive?.turnUsage.inputTokens).toBe(2813 + 29387 + 3109);
+		expect(boundedLive?.turnOutputTokens).toBe(127 + 570 + 226);
 
-		// 1.6) buildAgyStatsFromMessages 对历史已落盘的重复 agy-wakeup-a-* 消息自动按原生四元组去重，不双计 stats.tokens
+		// 1.6) buildAgyStatsFromMessages 对历史已落盘的重复 agy-wakeup-a-* 消息自动按原生四元组去重，
+		// 且 source==="bili" 子步不计入去重表、跨 user 边界后重新计费
 		const dedupStats = buildAgyStatsFromMessages([
 			{
 				id: "u-1",
@@ -1059,6 +1064,14 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 				timestamp: 2,
 				stepUsages: [
 					{ label: "回复", inputTokens: 2813, cacheReadTokens: 25872, cacheWriteTokens: 0, outputTokens: 127 },
+					{
+						label: "bili 压缩",
+						source: "bili",
+						inputTokens: 999,
+						cacheReadTokens: 0,
+						cacheWriteTokens: 0,
+						outputTokens: 88,
+					},
 					{ label: "update_steps", inputTokens: 29387, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 570 },
 				],
 			},
@@ -1069,9 +1082,29 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 				timestamp: 3,
 				usage: { inputTokens: 29387, cacheReadTokens: 0, outputTokens: 570, cacheWriteTokens: 0 },
 			},
+			{
+				id: "agy-wakeup-a-37",
+				role: "assistant",
+				content: [{ type: "text", text: "" }],
+				timestamp: 4,
+				usage: { inputTokens: 999, cacheReadTokens: 0, outputTokens: 88, cacheWriteTokens: 0 },
+			},
+			{
+				id: "u-2",
+				role: "user",
+				content: [{ type: "text", text: "下一轮" }],
+				timestamp: 5,
+			},
+			{
+				id: "agy-wakeup-a-40",
+				role: "assistant",
+				content: [{ type: "text", text: "下一轮新回复" }],
+				timestamp: 6,
+				usage: { inputTokens: 29387, cacheReadTokens: 0, outputTokens: 570, cacheWriteTokens: 0 },
+			},
 		]);
-		expect(dedupStats.stats.tokens.input).toBe(2813 + 29387);
-		expect(dedupStats.stats.tokens.output).toBe(127 + 570);
+		expect(dedupStats.stats.tokens.input).toBe(2813 + 999 + 29387 + 999 + 29387);
+		expect(dedupStats.stats.tokens.output).toBe(127 + 88 + 570 + 88 + 570);
 
 		// 2) syncAgyWakeupForConv：即便 agySyncedStep 因服务重启滞留在 34，也应向上校准到 118，只补 step 120，绝不重复追加 step 36 / 118
 		const conv = {

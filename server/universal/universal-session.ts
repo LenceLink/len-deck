@@ -3496,13 +3496,11 @@ export class UniversalSession implements DispatchSession {
 							if (!matchesTurnReceipt({ sessionId: sid }, { sessionId: conv.driverSessionId })) return;
 							const targetIdx = conv.messages.findIndex((m) => m.id === finalizedMsgId);
 							if (targetIdx < 0) return;
-							// 若未锁定上界且等待期间已出现新 user 或独立 agy-wakeup-* 消息，跳过回写防止串台
-							if (turnMaxStepRef.value < 0) {
-								for (let i = targetIdx + 1; i < conv.messages.length; i++) {
-									const after = conv.messages[i];
-									if (after?.role === "user" || (after?.role === "assistant" && after.id.startsWith("agy-wakeup-"))) {
-										return;
-									}
+							// 等待期间若已出现新 user 或独立 agy-wakeup-* 消息，跳过回写防止串台
+							for (let i = targetIdx + 1; i < conv.messages.length; i++) {
+								const after = conv.messages[i];
+								if (after?.role === "user" || (after?.role === "assistant" && after.id.startsWith("agy-wakeup-"))) {
+									return;
 								}
 							}
 							const live = findAgyTurnLiveUsage(
@@ -3694,12 +3692,17 @@ export class UniversalSession implements DispatchSession {
 		if (turnPermMode) conv.lastPermissionMode = turnPermMode;
 		const isAgyEngine = turnDriver.id === "agy" || turnDriver.id === "agy-acp";
 		if (isAgyEngine && conv.driverSessionId && !conv.isEphemeral) {
+			const prevSyncedStep = typeof conv.agySyncedStep === "number" ? conv.agySyncedStep : -1;
 			conv.agySyncedStep = findAgyTurnWatermark(conv.driverSessionId, {
 				lastAssistantText: finalText,
 				lastStepUsage: this.extractLastStreamingAssistantStepUsage?.(conv),
-				minStepIndex: typeof conv.agySyncedStep === "number" ? conv.agySyncedStep : -1,
+				minStepIndex: prevSyncedStep,
 			});
-			turnMaxStepRef.value = conv.agySyncedStep;
+			// 仅当水位线确实向前推进（transcript 已落盘本轮步骤）时才锁定上界；
+			// 若 transcript 尚滞后导致水位停留在旧值，保持 -1 避免 350/1000/2500ms 补刷被旧水位截断。
+			if (conv.agySyncedStep > prevSyncedStep) {
+				turnMaxStepRef.value = conv.agySyncedStep;
+			}
 		}
 		// 新回合已用新尾部覆盖 transcript：解除回滚期的一次性同步抑制，恢复正常后台同步
 		this.agyRollbackSyncSuppressed.delete(conv.id);
