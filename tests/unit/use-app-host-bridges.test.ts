@@ -256,6 +256,33 @@ describe("useAppHostBridges 移动端软键盘弹起过渡", () => {
 		expect(document.documentElement.style.getPropertyValue("--kbd-lock-h")).toBe("520px");
 	});
 
+	it("弹起过渡待启动时紧随的第二个 resize（window + visualViewport 同帧到达）不会抢先改锁定高度导致瞬跳", () => {
+		mountProbe();
+		const input = document.createElement("textarea");
+		document.body.appendChild(input);
+		act(() => {
+			input.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+		});
+		innerHeightValue = 520;
+		act(() => {
+			window.dispatchEvent(new Event("resize"));
+		});
+		expect(document.documentElement.style.getPropertyValue("--kbd-lock-h")).toBe("844px");
+		// 同一帧内 visualViewport resize 紧跟到达，rAF 还没执行
+		vv.height = 520;
+		act(() => {
+			vv.dispatchEvent(new Event("resize"));
+		});
+		expect(document.documentElement.style.getPropertyValue("--kbd-lock-h")).toBe("844px");
+		expect(document.documentElement.classList.contains("kbd-show-anim")).toBe(false);
+
+		act(() => {
+			vi.advanceTimersByTime(16);
+		});
+		expect(document.documentElement.classList.contains("kbd-show-anim")).toBe(true);
+		expect(document.documentElement.style.getPropertyValue("--kbd-lock-h")).toBe("520px");
+	});
+
 	it("弹起过渡未结束时收起会清理锁定与弹起类并进入收起过渡", () => {
 		mountProbe();
 		innerHeightValue = 520;

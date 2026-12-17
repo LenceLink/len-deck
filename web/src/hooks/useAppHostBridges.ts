@@ -265,8 +265,15 @@ export function useAppHostBridges({
 				startDismissAnim(delta);
 				return;
 			}
-			// 小幅视口变化（地址栏显隐等）：锁定高度跟随布局高度，避免 .app 与视口不一致
-			if (lockActive && Math.abs(layoutHeight - oldHeight) < 120) {
+			// 小幅视口变化（地址栏显隐等）：锁定高度跟随布局高度，避免 .app 与视口不一致；
+			// 弹起过渡待启动/进行中时不能改锁定高度，否则 window + visualViewport 两个 resize 先后到达会抢先落到新高度，过渡失效变成瞬跳
+			if (
+				lockActive &&
+				!showRaf &&
+				showTimer === null &&
+				!root.classList.contains("kbd-show-anim") &&
+				Math.abs(layoutHeight - oldHeight) < 120
+			) {
 				setLockHeight(layoutHeight);
 			}
 		};
