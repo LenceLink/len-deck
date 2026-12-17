@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
  */
 describe("WS 握手前排队消息的 Bot 能力校验", () => {
 	it("dispatch 在 clientId 确定后对未校验消息调用 botExecutionMessageAllowed 并 1008 关闭", () => {
-		const source = readFileSync(new URL("../../server/index.ts", import.meta.url), "utf8");
+		const source = readFileSync(new URL("../../server/boot/ws-hello-dispatch.ts", import.meta.url), "utf8");
 		const start = source.indexOf("const dispatch = (msg: ClientMessage");
 		const end = source.indexOf("const dispatchToSession", start);
 		expect(start).toBeGreaterThan(-1);

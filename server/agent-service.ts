@@ -105,10 +105,6 @@ import {
 	createAgentSessionFromServices,
 	createAgentSessionRuntime,
 	createAgentSessionServices,
-	createFindToolDefinition,
-	createGrepToolDefinition,
-	createLsToolDefinition,
-	createPowerShellToolDefinition,
 	resolveModelScopeWithDiagnostics,
 	getAgentDir,
 	SessionManager,
@@ -169,16 +165,7 @@ import {
 	healDanglingToolCallFile,
 	type DanglingCause,
 } from "./dangling-tools.js";
-import {
-	removeQueuedByIndexOrText,
-	removeQueuedEntry,
-	findQueuedEntry,
-	rollbackQueuedEntry,
-	reconcileQueuedEntries,
-	createQueuedEntry,
-	toQueuedPromptItems,
-	type QueuedMessageEntry,
-} from "./queue-utils.js";
+import { rollbackQueuedEntry, reconcileQueuedEntries, createQueuedEntry, toQueuedPromptItems } from "./queue-utils.js";
 import type {
 	PluginAgentTool,
 	PluginCommandDef,
@@ -206,7 +193,6 @@ import { ModelAdminService } from "./model-admin.js";
 import { FilesService, MACHINE_ROOT, workspacePath } from "./files-service.js";
 import {
 	buildRemoteWorkspacePersona,
-	createRemoteSdkOperations,
 	formatCwdForPrompt,
 	formatRemoteWorkspaceUri,
 	parseRemoteWorkspaceUri,
@@ -356,12 +342,7 @@ import {
 	runTurn,
 	SessionRetiredError,
 } from "./session-turns.js";
-import {
-	removeContextEvidence,
-	withContextEvidenceRead,
-	copyContextEvidence,
-	buildContextEvidenceIndex,
-} from "./context-evidence.js";
+import { removeContextEvidence, copyContextEvidence, buildContextEvidenceIndex } from "./context-evidence.js";
 import { installCompactionInstructions } from "./compaction-instructions.js";
 import { installEvidenceToolHooks } from "./evidence-tool-hooks.js";
 import {
@@ -377,33 +358,18 @@ import {
 import { PlanManager } from "./plan-manager.js";
 import { ApprovalAuditLogger } from "./approval-audit.js";
 export { ApprovalAuditLogger };
-import {
-	buildPlanModePrompt,
-	planModeDenial,
-	planModeNoticeText,
-	PLAN_MODE_BLOCKED_TOOL_NAMES,
-	syncTerminalReadOnlySchema,
-} from "./plan-mode.js";
-import { DELEGATE_MODE_BLOCKED_TOOL_NAMES, DELEGATION_SYSTEM_PROMPT, delegateNoticeText } from "./delegate-mode.js";
+import { buildPlanModePrompt, planModeDenial, planModeNoticeText } from "./plan-mode.js";
+import { DELEGATION_SYSTEM_PROMPT, delegateNoticeText } from "./delegate-mode.js";
 import { goalReviewDenial, shouldDeferPromptForReview } from "./goal-review-gate.js";
 import { readPlanModeFromSession, readPlanFromSession, type SessionPlanEvent } from "./permission-preset.js";
 import { readDelegateModeFromSession } from "./permission-preset.js";
 
-import { applyHeadTail, makePersistentTerminalTools, makeTerminalBashTool, stripAnsi } from "./terminals.js";
+import { makePersistentTerminalTools, stripAnsi } from "./terminals.js";
 import {
-	applyAgentToolsGating,
 	ASK_USER_QUESTION_TOOL_NAME,
 	effectiveDisabledAgentTools,
-	filterToolsByPreset,
 	isAgentToolEnabled,
-	isNeverLazyTool,
-	LAZY_CORE_TOOL_NAMES,
-	lazyLoadingDisabledTools,
-	LOAD_TOOLS_TOOL_NAME,
-	normalizeLazyOnDemandList,
 	normalizeSessionAllowedTools,
-	partitionLazyTools,
-	CANVAS_TOOL_NAME,
 	localizedName,
 	PI_AGENT_PRESETS,
 	PI_PERMISSION_OPTIONS,
@@ -412,8 +378,7 @@ import {
 	presetHasQuestionnaire,
 	presetShowsSkillCatalog,
 } from "./tool-manager.js";
-import { makeLoadToolsTool, type LoadableToolInfo, type LoadToolsHost } from "./load-tools-tool.js";
-import { formatCompactSignature } from "./tool-signature.js";
+import { makeLoadToolsTool, type LoadToolsHost } from "./load-tools-tool.js";
 import { WebUIContext } from "./webui-context.js";
 import {
 	DEFAULT_COMPACTION_RESERVE_TOKENS,
@@ -422,37 +387,13 @@ import {
 	SOFT_CAP_MIN_HEADROOM,
 	softCapReserveFor,
 } from "./soft-cap.js";
-import { makeEditToolDefinition } from "./edit-tool.js";
-import {
-	FIND_DESCRIPTION,
-	FIND_PARAMETERS,
-	GREP_DESCRIPTION,
-	GREP_PARAMETERS,
-	LS_DESCRIPTION,
-	LS_PARAMETERS,
-	POWERSHELL_DESCRIPTION,
-	POWERSHELL_PARAMETERS,
-	WRITE_DESCRIPTION,
-	WRITE_PARAMETERS,
-} from "./tool-prompts.js";
-import { withDefaultBashTimeout } from "./bash-timeout.js";
-import { makeReadDirTool, withReadDirSupport, type ReadDirToolOptions } from "./read-tool.js";
-import {
-	installToolOverrides,
-	syncSubagentOverride,
-	withSlimPrompt,
-	type AnyToolDefinition,
-	type OverrideSessionLike,
-	type ToolOverrideSpec,
-} from "./tool-overrides.js";
+import { installToolOverrides, type OverrideSessionLike, type ToolOverrideSpec } from "./tool-overrides.js";
 import {
 	type SubagentSecurityMode,
 	type SubagentSpawnExtra,
 	resolveSecurityMode,
 	subagentSecurityDenial,
-	subagentAllowedToolVisible,
 	withSubagentSecurityGate,
-	SUBAGENT_WRITE_TOOL_NAMES,
 } from "./subagent-security-gate.js";
 import { makePresentFilesTool } from "./present-files-tool.js";
 import {
@@ -475,12 +416,7 @@ import {
 } from "./compact-context-tool.js";
 import { disposeAllEvalKernels, disposeEvalSession, makeEvalTool } from "./eval-tool.js";
 import { normalizeToolInfo, type RawToolDefinition } from "./tool-info.js";
-import {
-	applyToolPromptOverrides,
-	effectiveToolPrompt,
-	toolPromptOverrideOf,
-	type ToolPromptSessionLike,
-} from "./tool-prompt-overrides.js";
+import { effectiveToolPrompt, toolPromptOverrideOf } from "./tool-prompt-overrides.js";
 import {
 	collectSubagentDescendantIds,
 	isSubagentTerminal,
@@ -636,6 +572,9 @@ import {
 	findTerminalManagerInHost,
 	pushTerminalHostSnapshot,
 } from "./domains/terminal-host.js";
+import * as lazyToolsHost from "./domains/lazy-tools-host.js";
+import * as toolGatingHost from "./domains/tool-gating-host.js";
+import * as queuedMessageHost from "./domains/queued-message-host.js";
 
 import {
 	QuiesceRejectedError,
@@ -727,7 +666,6 @@ import {
 	contentFingerprint,
 	extractPartialText,
 	extractAssistantTextFromContent,
-	firstSentence,
 	modelKeyOf,
 	contextWindowOf,
 } from "./agent-formatters.js";
@@ -3149,378 +3087,72 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private readonly lazyLoadedBySession = new WeakMap<object, Set<string>>();
-
 	private lazyLoadingOn(): boolean {
-		return this.settingsSvc?.current.toolLazyLoading === true;
+		return lazyToolsHost.lazyLoadingOnHost(this as unknown as lazyToolsHost.LazyToolsHost);
 	}
-
-	/** 按需加载实际生效？开关开 + 名单非空。名单为空 = 无工具可加载，等同关闭（不挂 load_tools、不出目录段）。 */
 	private lazyEffectiveOn(): boolean {
-		return this.lazyLoadingOn() && this.lazyOnDemandSet().size > 0;
+		return lazyToolsHost.lazyEffectiveOnHost(this as unknown as lazyToolsHost.LazyToolsHost);
 	}
-
 	private sessionHasTranscript(session: AgentSession): boolean {
-		try {
-			return (session.state?.messages?.length ?? 0) > 0;
-		} catch {
-			return false;
-		}
+		return lazyToolsHost.sessionHasTranscriptHost(this as unknown as lazyToolsHost.LazyToolsHost, session);
 	}
-
 	private lazyOnDemandSet(): Set<string> {
-		try {
-			return new Set(normalizeLazyOnDemandList(this.settingsSvc.current.toolOnDemandTools));
-		} catch {
-			return new Set();
-		}
+		return lazyToolsHost.lazyOnDemandSetHost(this as unknown as lazyToolsHost.LazyToolsHost);
 	}
-
 	private lazyLoadedFor(session: AgentSession, seedFromActive: boolean): Set<string> {
-		const existing = this.lazyLoadedBySession.get(session);
-		if (existing) return existing;
-		const seed: string[] = [];
-		if (seedFromActive) {
-			const onDemand = this.lazyOnDemandSet();
-			try {
-				for (const n of session.getActiveToolNames()) {
-					if (isNeverLazyTool(n)) continue;
-					// 名单制：只记住名单里的已加载，名单外常驻无需记忆。
-					if (onDemand.size > 0 && !onDemand.has(n)) continue;
-					seed.push(n);
-				}
-			} catch {}
-		}
-		const set = new Set(seed);
-		this.lazyLoadedBySession.set(session, set);
-		return set;
+		return lazyToolsHost.lazyLoadedForHost(this as unknown as lazyToolsHost.LazyToolsHost, session, seedFromActive);
 	}
-
 	private lazyToolCatalog(
 		session: AgentSession | undefined,
 		conv: Conversation | undefined,
-	): { names: string[]; snippets: Record<string, string>; infos: LoadableToolInfo[] } {
-		const empty = { names: [] as string[], snippets: {} as Record<string, string>, infos: [] as LoadableToolInfo[] };
-		if (!session || !this.lazyLoadingOn()) return empty;
-		try {
-			const { pending } = this.lazyPartition(session, conv);
-			if (pending.length === 0) return empty;
-			const active = new Set(session.getActiveToolNames());
-			const names: string[] = [];
-			const snippets: Record<string, string> = {};
-			const infos: LoadableToolInfo[] = [];
-			for (const name of pending) {
-				if (active.has(name) || isNeverLazyTool(name)) continue;
-				const def = session.getToolDefinition(name);
-				const snippet = this.toolSnippetOf(def);
-				if (snippet) snippets[name] = snippet;
-				names.push(name);
-				infos.push({ name, summary: snippet, description: def?.description, guidelines: def?.promptGuidelines });
-			}
-			return { names, snippets, infos };
-		} catch {
-			return empty;
-		}
+	): lazyToolsHost.LazyToolCatalog {
+		return lazyToolsHost.lazyToolCatalogHost(this as unknown as lazyToolsHost.LazyToolsHost, session, conv);
 	}
-
 	private promptToolCatalog(
 		session: AgentSession | undefined,
 		conv: Conversation | undefined,
-	): { names: string[]; snippets: Record<string, string>; signatures: Record<string, string> } {
-		const empty = {
-			names: [] as string[],
-			snippets: {} as Record<string, string>,
-			signatures: {} as Record<string, string>,
-		};
-		if (!session || !this.lazyLoadingOn()) return empty;
-		try {
-			const mcpDeferred = new Set(
-				(session.getAllTools?.() ?? [])
-					.filter(
-						(t) =>
-							typeof t?.namespace?.name === "string" &&
-							t.namespace.name.startsWith("mcp__") &&
-							(t.exposure ?? "codemode") === "deferred",
-					)
-					.map((t) => t.name),
-			);
-			const { pending, loadedLazy } = this.lazyPartition(session, conv);
-			if (pending.length === 0 && loadedLazy.length === 0) {
-				// 名单为空：没有可加载的工具，目录段整段不输出（常驻工具的 schema 已全量下发）。
-				return empty;
-			}
-			// 目录 = 按需名单（不过滤已加载，保证加载前后 system 逐字节相同）；核心/常驻不重复列。
-			const stableSet = new Set([...pending, ...loadedLazy]);
-			const names = this.allowedToolNames(session, conv).filter(
-				(n) => n !== LOAD_TOOLS_TOOL_NAME && !mcpDeferred.has(n) && stableSet.has(n),
-			);
-			const snippets: Record<string, string> = {};
-			const signatures: Record<string, string> = {};
-			for (const name of names) {
-				const def = session.getToolDefinition(name);
-				const snippet = this.toolSnippetOf(def);
-				if (snippet) snippets[name] = snippet;
-				if (def?.parameters) {
-					const sig = formatCompactSignature(def.parameters);
-					if (sig) signatures[name] = sig;
-				}
-			}
-			return { names, snippets, signatures };
-		} catch {
-			return empty;
-		}
+	): lazyToolsHost.PromptToolCatalog {
+		return lazyToolsHost.promptToolCatalogHost(this as unknown as lazyToolsHost.LazyToolsHost, session, conv);
 	}
-
-	/** 禁用集单源：内置禁用 + 计划/委派/子代理闸门。插件硬禁用在注册层过滤，不在此处。 */
 	private disabledToolSet(session: AgentSession, conv: Conversation | undefined, all: readonly string[]): Set<string> {
-		const disabled = new Set(effectiveDisabledAgentTools(this.settingsSvc.current));
-		if (conv?.planMode === true) for (const n of PLAN_MODE_BLOCKED_TOOL_NAMES) disabled.add(n);
-		if (conv?.subagentAllowedTools && conv.subagentAllowedTools.size > 0) {
-			for (const t of all) {
-				if (!conv.subagentAllowedTools.has(t)) disabled.add(t);
-			}
-		}
-		if (conv?.subagentSecurityMode === "readonly" || conv?.subagentSecurityMode === "verify") {
-			for (const toolName of SUBAGENT_WRITE_TOOL_NAMES) {
-				disabled.add(toolName);
-			}
-		}
-		return disabled;
+		return lazyToolsHost.disabledToolSetHost(this as unknown as lazyToolsHost.LazyToolsHost, session, conv, all);
 	}
-
 	private allowedToolNames(session: AgentSession, conv: Conversation | undefined): string[] {
-		const all = session.getAllTools().map((t) => t.name);
-		const preset = conv?.agentPreset ?? this.settingsSvc.current.defaultAgentPreset ?? "standard";
-		const allowed = new Set(filterToolsByPreset(all, preset));
-		const disabled = this.disabledToolSet(session, conv, all);
-		return all.filter((n) => allowed.has(n) && !disabled.has(n));
+		return lazyToolsHost.allowedToolNamesHost(this as unknown as lazyToolsHost.LazyToolsHost, session, conv);
 	}
-
-	/** 延迟上下文单源：allowed + onDemand + loaded 一次算出 resident/pending，供目录/门控/加载共用。 */
-	private lazyPartition(
-		session: AgentSession,
-		conv: Conversation | undefined,
-	): {
-		all: string[];
-		allowed: string[];
-		onDemand: Set<string>;
-		loaded: Set<string>;
-		resident: string[];
-		pending: string[];
-		loadedLazy: string[];
-	} {
-		const all = session.getAllTools().map((t) => t.name);
-		const allowed = this.allowedToolNames(session, conv);
-		const onDemand = this.lazyOnDemandSet();
-		const loaded = this.lazyLoadedFor(session, this.sessionHasTranscript(session));
-		const part = partitionLazyTools({ all, allowed, onDemand, loaded });
-		return { all, allowed, onDemand, loaded, ...part };
+	private lazyPartition(session: AgentSession, conv: Conversation | undefined): lazyToolsHost.LazyPartitionResult {
+		return lazyToolsHost.lazyPartitionHost(this as unknown as lazyToolsHost.LazyToolsHost, session, conv);
 	}
-
 	private toolSnippetOf(def: ToolDefinition | undefined): string {
-		if (!def) return "";
-		const eff = effectiveToolPrompt(
-			def,
-			toolPromptOverrideOf(this.settingsSvc.current.toolPromptOverrides, def.name as string),
-		);
-		return (eff.promptSnippet ?? "").trim() || firstSentence(eff.description);
+		return lazyToolsHost.toolSnippetOfHost(this as unknown as lazyToolsHost.LazyToolsHost, def);
 	}
-
 	private lazyBaselineNames(session: AgentSession): string[] {
-		let all: string[] = [];
-		try {
-			all = session.getAllTools().map((t) => t.name);
-		} catch {
-			return [];
-		}
-		const base = new Set<string>([...LAZY_CORE_TOOL_NAMES, LOAD_TOOLS_TOOL_NAME]);
-		return all.filter((n) => base.has(n));
+		return lazyToolsHost.lazyBaselineNamesHost(this as unknown as lazyToolsHost.LazyToolsHost, session);
 	}
-
 	private lazyResidentNames(session: AgentSession, conv: Conversation | undefined): string[] {
-		try {
-			// 单源划分：常驻 = 允许 - 可延迟名单（含插件），与门控/目录同一口径。
-			return this.lazyPartition(session, conv).resident;
-		} catch {
-			return this.lazyBaselineNames(session);
-		}
+		return lazyToolsHost.lazyResidentNamesHost(this as unknown as lazyToolsHost.LazyToolsHost, session, conv);
 	}
-
 	private loadToolsHost(ownerId: string | undefined): LoadToolsHost {
-		return {
-			listLoadable: () => this.lazyToolCatalog(this.sessionOfOwner(ownerId), this.convOfOwner(ownerId)).infos,
-			listLoaded: () => {
-				const session = this.sessionOfOwner(ownerId);
-				if (!session) return [];
-				try {
-					return session.getActiveToolNames();
-				} catch {
-					return [];
-				}
-			},
-			load: (names) => this.loadLazyTools(this.sessionOfOwner(ownerId), this.convOfOwner(ownerId), names),
-		};
+		return lazyToolsHost.createLoadToolsHost(this as unknown as lazyToolsHost.LazyToolsHost, ownerId);
 	}
-
 	private sessionOfOwner(ownerId: string | undefined): AgentSession | undefined {
-		try {
-			return (ownerId ? this.convs.get(ownerId)?.session : undefined) ?? this.peekActive()?.session;
-		} catch {
-			return undefined;
-		}
+		return lazyToolsHost.sessionOfOwnerHost(this as unknown as lazyToolsHost.LazyToolsHost, ownerId);
 	}
-
 	private convOfOwner(ownerId: string | undefined): Conversation | undefined {
-		try {
-			return (ownerId ? this.convs.get(ownerId) : undefined) ?? this.peekActive();
-		} catch {
-			return undefined;
-		}
+		return lazyToolsHost.convOfOwnerHost(this as unknown as lazyToolsHost.LazyToolsHost, ownerId);
 	}
-
 	private loadLazyTools(
 		session: AgentSession | undefined,
 		conv: Conversation | undefined,
 		names: string[],
-	): { loaded: LoadableToolInfo[]; rejected: { name: string; reason: string }[] } {
-		const lang = this.getLang();
-		const loaded: LoadableToolInfo[] = [];
-		const rejected: { name: string; reason: string }[] = [];
-		if (!session) {
-			return {
-				loaded,
-				rejected: names.map((name) => ({
-					name,
-					reason: pick(lang, "会话未就绪", "session not ready", "loadtools.notready"),
-				})),
-			};
-		}
-		let all: string[] = [];
-		try {
-			all = session.getAllTools().map((t) => t.name);
-		} catch {
-			return {
-				loaded,
-				rejected: names.map((name) => ({
-					name,
-					reason: pick(lang, "会话未就绪", "session not ready", "loadtools.notready"),
-				})),
-			};
-		}
-		const known = new Set(all);
-		// 与 allowedToolNames 同一口径：预设 + 禁用集单源，避免两处手写分歧。
-		// 插件硬禁用在注册层已过滤（不在 known 里），此处按未知处理，提示模型看目录。
-		const preset = conv?.agentPreset ?? this.settingsSvc.current.defaultAgentPreset ?? "standard";
-		const presetAllowed = new Set(filterToolsByPreset(all, preset));
-		const disabled = this.disabledToolSet(session, conv, all);
-		const allowed = new Set(all.filter((n) => presetAllowed.has(n) && !disabled.has(n)));
-		const set = this.lazyLoadedFor(session, this.sessionHasTranscript(session));
-		let activeNow = new Set<string>();
-		try {
-			activeNow = new Set(session.getActiveToolNames());
-		} catch {}
-		let changed = false;
-		for (const name of names) {
-			if (!known.has(name)) {
-				rejected.push({
-					name,
-					reason: pick(
-						lang,
-						"未知工具名（看目录里的名字）",
-						"unknown tool name (use a catalog name)",
-						"loadtools.unknown",
-					),
-				});
-				continue;
-			}
-			if (isNeverLazyTool(name)) {
-				rejected.push({
-					name,
-					reason: pick(lang, "常驻核心工具，无需加载", "always available without loading", "loadtools.always"),
-				});
-				continue;
-			}
-			if (set.has(name) && activeNow.has(name)) {
-				rejected.push({ name, reason: pick(lang, "已经加载过了", "already loaded", "loadtools.already") });
-				continue;
-			}
-			// 名单制：不在名单里的常驻可用，无需加载。
-			if (!this.lazyOnDemandSet().has(name)) {
-				rejected.push({
-					name,
-					reason: pick(
-						lang,
-						"常驻工具，无需加载（不在按需名单里，直接调用即可）",
-						"always available without loading (not in the on-demand list, call it directly)",
-						"loadtools.always",
-					),
-				});
-				continue;
-			}
-			if (disabled.has(name)) {
-				rejected.push({
-					name,
-					reason: pick(
-						lang,
-						"已被关闭，或在当前模式下被拦截",
-						"disabled, or blocked in the current mode",
-						"loadtools.disabled",
-					),
-				});
-				continue;
-			}
-			if (!allowed.has(name)) {
-				rejected.push({
-					name,
-					reason: pick(lang, "当前预设不允许使用它", "not allowed by the current preset", "loadtools.preset"),
-				});
-				continue;
-			}
-			set.add(name);
-			changed = true;
-			const def = session.getToolDefinition(name);
-			loaded.push({
-				name,
-				summary: def?.promptSnippet,
-				description: def?.description,
-				guidelines: Array.isArray(def?.promptGuidelines) ? def.promptGuidelines : undefined,
-			});
-		}
-		if (changed) {
-			this.applyToolGating(session, conv?.agentPreset);
-			this.sessionStatsCache = null;
-			this.cachedBaseTokens = null;
-			this.flushSnapshot();
-		}
-		return { loaded, rejected };
+	): lazyToolsHost.LoadLazyToolsResult {
+		return lazyToolsHost.loadLazyToolsHost(this as unknown as lazyToolsHost.LazyToolsHost, session, conv, names);
 	}
-
 	private prepareCanvasReference(session: AgentSession, conv: Conversation): void {
-		if (this.lazyLoadingOn()) this.loadLazyTools(session, conv, [CANVAS_TOOL_NAME]);
-		if (!session.getActiveToolNames().includes(CANVAS_TOOL_NAME)) {
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: "当前会话无法调用画布工具，请检查工具开关、预设与执行权限。",
-				textEn: "Canvas is unavailable in this conversation. Check tool settings, preset, and execution permissions.",
-			});
-		}
+		lazyToolsHost.prepareCanvasReferenceHost(this as unknown as lazyToolsHost.LazyToolsHost, session, conv);
 	}
-
 	private autoActivateToolIfLoadable(session: AgentSession, conv: Conversation, name: string): void {
-		if (!this.lazyLoadingOn() || !name || isNeverLazyTool(name)) {
-			return;
-		}
-		// 名单制：只有名单里的才会被 JIT 激活，名单外常驻本就可用。
-		if (!this.lazyOnDemandSet().has(name)) return;
-		const loaded = this.lazyLoadedFor(session, this.sessionHasTranscript(session));
-		if (loaded.has(name)) return;
-		const allowed = new Set(this.allowedToolNames(session, conv));
-		if (!allowed.has(name)) return;
-		loaded.add(name);
-		this.applyToolGating(session, conv.agentPreset);
-		this.sessionStatsCache = null;
-		this.cachedBaseTokens = null;
-		this.flushSnapshot();
+		lazyToolsHost.autoActivateToolIfLoadableHost(this as unknown as lazyToolsHost.LazyToolsHost, session, conv, name);
 	}
 
 	private composeInputs(src: {
@@ -10822,406 +10454,19 @@ export class ClientSession implements DispatchSession {
 		anchor?: { session?: AgentSession },
 		evidenceSession?: AgentSession,
 	): ToolOverrideSpec[] {
-		const currentPermission = (): string =>
-			(ownerId ? this.convs.get(ownerId)?.permissionPreset : undefined) ??
-			this.settingsSvc.current.defaultPermissionPreset ??
-			"workspace-write-never";
-		const approve: AskApprovalFn = (toolCallId, toolName, params, reason, reasonEn, convId, category, hits, signal) => {
-			const home = anchor?.session ? this.toolConversationHome(anchor.session) : undefined;
-			if (anchor?.session && !home) return Promise.resolve({ decision: "deny" as const });
-			return (home?.client ?? this).askApproval(
-				toolCallId,
-				toolName,
-				params,
-				reason,
-				reasonEn,
-				home?.conv.id ?? convId,
-				category,
-				hits,
-				signal,
-			);
-		};
-		const readDirOptions: ReadDirToolOptions = {
-			dirEnabled: (): boolean => this.settingsSvc.current.readDirEnabled !== false,
-			getLang: (): ServerLang => this.getLang(),
-		};
-		const readGuardOptions: Parameters<typeof withToolGuard>[1] = {
-			toolName: "read",
-			guard: this.lateToolGuard,
-			conversationId: () => ownerId,
-			getLang: () => this.getLang(),
+		return toolGatingHost.buildToolOverrideSpecs(
+			this as unknown as toolGatingHost.ToolGatingHost,
+			ownerId,
 			cwd,
-			getRoots: () => this.roots,
-			askApproval: approve,
-			getRules: () => this.approvalRules.list(),
-			onAudit: (entry) => this.auditLogger.record(entry),
-		};
-		const sandboxIdentity = this.sandboxes.getExecutionIdentity(cwd);
-		const planGate = (def: ToolDefinition): ToolDefinition =>
-			withWorkspaceSnapshotGate(
-				withSubagentSecurityGate(
-					withGoalReviewGate(
-						withDelegationGate(
-							withPlanModeGate(
-								withSandboxJailGate(
-									def,
-									() => this.sandboxes.getExecutionIdentity(cwd, sandboxIdentity),
-									() => cwd,
-									() => this.getLang(),
-									{ trustedTool: !remoteOps },
-									() => this.sandboxes.acquireExecution(cwd, sandboxIdentity),
-								),
-								() => this.planModeOf(ownerId),
-								() => this.getLang(),
-							),
-							() => this.delegateModeOf(ownerId),
-							() => this.getLang(),
-						),
-						() => this.goalReviewTurnOf(ownerId),
-						() => this.getLang(),
-					),
-					() => ({
-						mode: this.subagentSecurityModeOf(ownerId),
-						allowedTools: this.subagentAllowedToolsOf(ownerId),
-					}),
-					() => this.getLang(),
-				),
-				() => this.awaitPendingWorkspaceSnapshot(ownerId),
-			);
-		const composeWrite = (base?: AnyToolDefinition): ToolDefinition =>
-			withSlimPrompt(
-				planGate(
-					wrapWriteToolWithPermission(
-						cwd,
-						currentPermission,
-						() => this.roots,
-						() => this.getLang(),
-						approve,
-						() => ownerId,
-						() => this.approvalRules.list(),
-						base,
-					),
-				),
-				WRITE_DESCRIPTION,
-				WRITE_PARAMETERS,
-			);
-		const composeEdit = (base?: AnyToolDefinition): ToolDefinition =>
-			planGate(
-				wrapEditToolWithPermission(
-					cwd,
-					currentPermission,
-					() => this.roots,
-					() => this.getLang(),
-					approve,
-					() => ownerId,
-					() => this.approvalRules.list(),
-					base,
-				),
-			);
-		const composeBash = (base?: AnyToolDefinition): ToolDefinition => {
-			const makeCore = (convKills: Set<AbortController>): ToolDefinition => {
-				let core: ToolDefinition;
-				if (base) {
-					core = {
-						...base,
-						execute: async (toolCallId, params, signal, onUpdate, ctx) => {
-							const ac = new AbortController();
-							convKills.add(ac);
-							try {
-								const signals = [signal, ac.signal].filter((s): s is AbortSignal => s !== undefined);
-								const combinedSignal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
-								const result = (await base.execute(toolCallId, params as never, combinedSignal, onUpdate, ctx)) as {
-									content?: Array<{ type: string; text?: string }>;
-								};
-								const p = params as { head?: number; tail?: number };
-								if ((p?.head || p?.tail) && result?.content?.[0]?.text != null) {
-									result.content![0].text = applyHeadTail(result.content![0].text!, p.head, p.tail, this.getLang());
-								}
-								return result as never;
-							} finally {
-								convKills.delete(ac);
-							}
-						},
-					};
-				} else {
-					core = makeAdaptiveBashTool(
-						makeKillableBashTool(
-							cwd,
-							convKills,
-							() => this.getLang(),
-							this.jobs,
-							() => ownerId,
-						),
-						terminals
-							? makeTerminalBashTool(terminals, {
-									cwd,
-									defaultPersist: () => false,
-									idleMs: () => Math.max(0, Math.floor(this.settingsSvc.current.terminalBashIdleMs) || 0),
-									maxForegroundMs: () =>
-										Math.max(0, Math.floor(this.settingsSvc.current.terminalBashMaxForegroundMs) || 0),
-									kills: convKills,
-									notifyBackgroundDone: (info) => this.notifyTerminalBashDone(terminals, info),
-									lang: () => this.getLang(),
-								})
-							: makeKillableBashTool(
-									cwd,
-									convKills,
-									() => this.getLang(),
-									this.jobs,
-									() => ownerId,
-								),
-						() => Boolean(terminals && this.settingsSvc.current.terminalBash),
-					);
-				}
-
-				return core;
-			};
-			const core: ToolDefinition = {
-				...makeCore(new Set<AbortController>()),
-				execute: (...args) => {
-					const conv = evidenceSession
-						? this.toolConversationHome(evidenceSession)?.conv
-						: ownerId
-							? this.convs.get(ownerId)
-							: undefined;
-					if (!conv) throw new Error("Tool conversation is no longer available");
-					return makeCore(this.bashKillsOf(conv)).execute(...args);
-				},
-			};
-
-			const guarded = withToolGuard(
-				withWorkspaceSnapshotGate(core, () => this.awaitPendingWorkspaceSnapshot(ownerId)),
-				{
-					toolName: "bash",
-					guard: this.lateToolGuard,
-					conversationId: () => ownerId,
-					getLang: () => this.getLang(),
-					cwd,
-					getRoots: () => this.roots,
-					askApproval: approve,
-					getRules: () => this.approvalRules.list(),
-					onAudit: (entry) => this.auditLogger.record(entry),
-				},
-			);
-
-			const permissionWrapped = wrapBashToolWithPermission(guarded, currentPermission, () => this.getLang());
-
-			return this.wrapGenericTool(permissionWrapped, ownerId, cwd, anchor);
-		};
-		const remoteOps = createRemoteSdkOperations(cwd);
-		const specs: ToolOverrideSpec[] = [
-			{
-				name: "bash",
-				fallback: () => composeBash(),
-				composeWith: (base) => composeBash(base),
-			},
-			{
-				name: "read",
-				fallback: () =>
-					planGate(
-						withContextEvidenceRead(withToolGuard(makeReadDirTool(cwd, readDirOptions), readGuardOptions), () =>
-							(evidenceSession ?? anchor?.session)?.sessionManager.getSessionFile(),
-						),
-					),
-				composeWith: (base) =>
-					withContextEvidenceRead(withToolGuard(withReadDirSupport(base, cwd, readDirOptions), readGuardOptions), () =>
-						(evidenceSession ?? anchor?.session)?.sessionManager.getSessionFile(),
-					),
-			},
-			{ name: "write", fallback: () => composeWrite(), composeWith: (base) => composeWrite(base) },
-			{
-				name: "edit",
-				fallback: () => composeEdit(makeEditToolDefinition(cwd, () => this.getLang()) as unknown as AnyToolDefinition),
-				composeWith: (base) => composeEdit(base),
-			},
-			{
-				name: "find",
-				fallback: () =>
-					withSlimPrompt(
-						createFindToolDefinition(
-							cwd,
-							remoteOps ? { operations: remoteOps.find } : undefined,
-						) as unknown as AnyToolDefinition,
-						FIND_DESCRIPTION,
-						FIND_PARAMETERS,
-					),
-			},
-			{
-				name: "grep",
-				fallback: () => {
-					const base = createGrepToolDefinition(cwd) as unknown as AnyToolDefinition;
-					const slimmed = remoteOps
-						? ({
-								...base,
-								execute: async (_id: string, params: any) => ({
-									content: [{ type: "text" as const, text: await remoteOps.grepExecute(params ?? {}) }],
-									details: undefined,
-								}),
-							} as unknown as AnyToolDefinition)
-						: base;
-					return withSlimPrompt(slimmed, GREP_DESCRIPTION, GREP_PARAMETERS);
-				},
-			},
-			{
-				name: "ls",
-				fallback: () =>
-					withSlimPrompt(
-						createLsToolDefinition(
-							cwd,
-							remoteOps ? { operations: remoteOps.ls } : undefined,
-						) as unknown as AnyToolDefinition,
-						LS_DESCRIPTION,
-						LS_PARAMETERS,
-					),
-			},
-		];
-		specs.push({
-			name: "powershell",
-			fallback: () => {
-				const slim = withSlimPrompt(
-					createPowerShellToolDefinition(cwd) as unknown as AnyToolDefinition,
-					POWERSHELL_DESCRIPTION,
-					POWERSHELL_PARAMETERS,
-				);
-				// 与 bash 同一处归一（server/bash-timeout.ts）：漏传 timeout 不等于无时限。
-				return {
-					...slim,
-					execute: (id, params, signal, onUpdate, ctx) =>
-						slim.execute(id, withDefaultBashTimeout(params as { timeout?: number }) as never, signal, onUpdate, ctx),
-				} as AnyToolDefinition;
-			},
-		});
-		if (!anchor) return specs;
-		return specs.map((spec) => {
-			const bindOwner = (initial: AnyToolDefinition, base?: AnyToolDefinition): AnyToolDefinition => ({
-				...initial,
-				execute: async (...args) => {
-					const home = anchor.session ? this.toolConversationHome(anchor.session) : undefined;
-					if (!home) throw new Error("Tool conversation is no longer available");
-					this.sandboxes.getExecutionIdentity(home.conv.cwd, sandboxIdentity);
-					const current = home.client
-						.toolOverrideSpecs(home.conv.id, home.conv.cwd, home.conv.terminals, undefined, anchor.session)
-						.find((entry) => entry.name === spec.name);
-					if (!current) throw new Error("Tool is no longer available");
-					const implementation = base && current.composeWith ? current.composeWith(base) : current.fallback();
-					return implementation.execute(...args);
-				},
-			});
-			return {
-				...spec,
-				fallback: () => bindOwner(spec.fallback()),
-				...(spec.composeWith
-					? { composeWith: (base: AnyToolDefinition) => bindOwner(spec.composeWith!(base), base) }
-					: {}),
-			};
-		});
+			terminals,
+			anchor,
+			evidenceSession,
+			(home, anchor) =>
+				home.client.toolOverrideSpecs(home.conv.id, home.conv.cwd, home.conv.terminals, undefined, anchor.session),
+		);
 	}
-
 	private applyToolGating(session: AgentSession, preset?: string): void {
-		const conv = this.convOfSession(session);
-		const targetPreset =
-			preset ??
-			conv?.agentPreset ??
-			this.presetOfSession(session) ??
-			this.settingsSvc.current.defaultAgentPreset ??
-			"standard";
-		this.syncPluginTools(session, targetPreset);
-		if (this.botOf(conv?.id)) {
-			session.setActiveToolsByName(
-				session
-					.getAllTools()
-					.filter((tool) => this.botToolRegistrationAllowed(tool.name, conv?.cwd ?? this.cwd, conv?.id))
-					.map((tool) => tool.name),
-			);
-			return;
-		}
-		const isPlanMode = conv?.planMode === true;
-		const isDelegateMode = conv?.delegateMode === true;
-		const disabled = new Set(effectiveDisabledAgentTools(this.settingsSvc.current));
-		if (isPlanMode) {
-			for (const toolName of PLAN_MODE_BLOCKED_TOOL_NAMES) {
-				disabled.add(toolName);
-			}
-		} else if (isDelegateMode) {
-			for (const toolName of DELEGATE_MODE_BLOCKED_TOOL_NAMES) {
-				disabled.add(toolName);
-			}
-		}
-		if (conv?.subagentAllowedTools && conv.subagentAllowedTools.size > 0) {
-			try {
-				for (const t of session.getAllTools()) {
-					if (!subagentAllowedToolVisible(conv.subagentAllowedTools, t.name)) {
-						disabled.add(t.name);
-					}
-				}
-			} catch {}
-		}
-		if (conv?.subagentSecurityMode === "readonly" || conv?.subagentSecurityMode === "verify") {
-			for (const toolName of SUBAGENT_WRITE_TOOL_NAMES) {
-				disabled.add(toolName);
-			}
-		}
-		const sessionAllowed =
-			conv?.sessionAllowedTools && conv.sessionAllowedTools.size > 0 ? conv.sessionAllowedTools : undefined;
-		let loadedNames: string[] = [];
-		const lazy = !sessionAllowed && this.lazyEffectiveOn();
-		if (lazy) {
-			try {
-				const loaded = this.lazyLoadedFor(session, this.sessionHasTranscript(session));
-				loadedNames = [...loaded];
-				// 名单制：只延迟名单里的工具；名单为空等于都不延迟（仅常驻 + load_tools）。
-				const only = this.lazyOnDemandSet();
-				for (const name of lazyLoadingDisabledTools(
-					session.getAllTools().map((t) => t.name),
-					loaded,
-					undefined,
-					only,
-				)) {
-					disabled.add(name);
-				}
-			} catch {}
-		} else {
-			disabled.add(LOAD_TOOLS_TOOL_NAME);
-		}
-		applyAgentToolsGating(session, [...disabled], targetPreset, {
-			forceActive: lazy && targetPreset !== "ask" ? [LOAD_TOOLS_TOOL_NAME, ...loadedNames] : [],
-			allowedTools: sessionAllowed,
-		});
-		const ownerId = conv?.id;
-		const subagentOff =
-			disabled.has("conversation") ||
-			SPAWN_TOOLS_BARRED.has(session) ||
-			(sessionAllowed ? !sessionAllowed.has("conversation") : false);
-		syncSubagentOverride(session as unknown as OverrideSessionLike, subagentOff, (name) =>
-			mergeConversationTools([
-				...(ownerId
-					? makeSubagentTools(
-							withSubagentOwner(this.communicationBoundSubagentHost({ session }), ownerId, () =>
-								this.requireSubagentOwner({ session }, ownerId),
-							),
-							undefined,
-							() => {
-								const home = this.findConversationHome?.(session);
-								const conv = home?.session.convs.get(home.convId);
-								return conv ? conversationIdentity(conv) : undefined;
-							},
-						)
-					: makeSubagentTools(this.subagentHost)),
-				makeConversationReadTool(this.conversationReadHost(), () => this.getLang()),
-			]).find((tool) => tool.name === name)!,
-		);
-		syncTerminalReadOnlySchema(
-			session as unknown as { _toolRegistry?: Map<string, any> },
-			isPlanMode ||
-				targetPreset === "reader" ||
-				conv?.subagentSecurityMode === "readonly" ||
-				conv?.subagentSecurityMode === "verify",
-		);
-		applyToolPromptOverrides(session as unknown as ToolPromptSessionLike, this.settingsSvc.current.toolPromptOverrides);
-		this.sessionStatsCache = null;
-		this.cachedBaseTokens = null;
-		const active = this.convs.get(this.activeId);
-		if (active && active.session === session) this.flushSnapshot();
+		toolGatingHost.applyToolGatingHost(this as unknown as toolGatingHost.ToolGatingHost, session, preset);
 	}
 
 	isBlankConversation(c: Conversation): boolean {
@@ -13059,183 +12304,15 @@ export class ClientSession implements DispatchSession {
 		id?: string,
 		targetConversation?: Conversation,
 	): Promise<boolean> {
-		const conv = targetConversation ?? this.conv;
-		if (targetConversation && this.convs.get(conv.id) !== conv)
-			throw new Error("Queue conversation is no longer available");
-		const runtime = conv.runtime;
-		const s = conv.session;
-		const current = () => this.convs.get(conv.id) === conv && conv.runtime === runtime && conv.session === s;
-		const local = kind === "steer" ? conv.queueSteering : conv.queueFollowUp;
-		const entriesForKind = kind === "steer" ? (conv.queuedSteeringEntries ?? []) : (conv.queuedFollowUpEntries ?? []);
-		let targetText = text;
-		if (!local.includes(targetText)) {
-			const hitEntry = findQueuedEntry(entriesForKind, { id, text, index });
-			if (hitEntry && local.includes(hitEntry.text)) {
-				targetText = hitEntry.text;
-			} else if (!text && typeof index === "number" && Number.isInteger(index) && index >= 0 && index < local.length) {
-				targetText = local[index]!;
-			} else {
-				const parsedTarget = splitQuotedPrompt(text).text.trim();
-				const fallback = parsedTarget
-					? local.find((item) => splitQuotedPrompt(item).text.trim() === parsedTarget)
-					: undefined;
-				if (fallback !== undefined) {
-					targetText = fallback;
-				} else {
-					const parkedIndex = kind === "followUp" && typeof index === "number" ? index - local.length : undefined;
-					if (this.cancelParkedUserPrompt(conv, text, parkedIndex)) {
-						this.flushSnapshot();
-						return true;
-					}
-					if (conv.promptInFlight) {
-						(conv.cancelledInFlightQueue ??= []).push({ kind, text });
-						this.flushSnapshot();
-						return true;
-					}
-					this.emit({
-						type: "notice",
-						level: "warning",
-						text: "消息已进入发送流程，无法撤销",
-						textEn: "Queued message already dispatched; cannot cancel",
-					});
-					this.flushSnapshot();
-					return false;
-				}
-			}
-		}
-		if (!s) {
-			const next = removeQueuedByIndexOrText(local, targetText, index);
-			const removed = next.length !== local.length;
-			if (removed) {
-				local.splice(0, local.length, ...next);
-			} else {
-				this.emit({
-					type: "notice",
-					level: "warning",
-					text: "消息已进入发送流程，无法撤销",
-					textEn: "Queued message already dispatched; cannot cancel",
-				});
-			}
-			if (kind === "steer") {
-				conv.queuedSteeringEntries = removeQueuedEntry(conv.queuedSteeringEntries ?? [], {
-					id,
-					text: targetText,
-					index,
-				});
-			} else {
-				conv.queuedFollowUpEntries = removeQueuedEntry(conv.queuedFollowUpEntries ?? [], {
-					id,
-					text: targetText,
-					index,
-				});
-			}
-			this.flushSnapshot();
-			return removed;
-		}
-		let steering: string[];
-		let followUp: string[];
-		// 先快照条目再 clearQueue：queue_update 会同步清空 conv 上的镜像，晚读会丢 id/图片。
-		const beforeSteeringEntries = [...(conv.queuedSteeringEntries ?? [])];
-		const beforeFollowUpEntries = [...(conv.queuedFollowUpEntries ?? [])];
-		try {
-			({ steering, followUp } = s.clearQueue());
-		} catch (err) {
-			console.error("[agent-service] clearQueue failed while removing a queued message:", err);
-			const next = removeQueuedByIndexOrText(local, targetText, index);
-			const removed = next.length !== local.length;
-			if (removed) {
-				local.splice(0, local.length, ...next);
-			}
-			if (kind === "steer") {
-				conv.queuedSteeringEntries = removeQueuedEntry(conv.queuedSteeringEntries ?? [], {
-					id,
-					text: targetText,
-					index,
-				});
-			} else {
-				conv.queuedFollowUpEntries = removeQueuedEntry(conv.queuedFollowUpEntries ?? [], {
-					id,
-					text: targetText,
-					index,
-				});
-			}
-			this.flushSnapshot();
-			return removed;
-		}
-		const currentSteeringEntries = reconcileQueuedEntries(beforeSteeringEntries, steering);
-		const currentFollowUpEntries = reconcileQueuedEntries(beforeFollowUpEntries, followUp);
-
-		const keptSteeringEntries =
-			kind === "steer"
-				? removeQueuedEntry(currentSteeringEntries, { id, text: targetText, index })
-				: currentSteeringEntries;
-		const keptFollowUpEntries =
-			kind === "followUp"
-				? removeQueuedEntry(currentFollowUpEntries, { id, text: targetText, index })
-				: currentFollowUpEntries;
-		const removed =
-			kind === "steer"
-				? keptSteeringEntries.length < currentSteeringEntries.length
-				: keptFollowUpEntries.length < currentFollowUpEntries.length;
-
-		conv.queuedSteeringEntries = [];
-		conv.queuedFollowUpEntries = [];
-
-		for (const entry of keptSteeringEntries) {
-			if (!current()) return removed;
-			try {
-				conv.queuedSteeringEntries.push(entry);
-				await steerSession(s, entry.text, entry.images);
-				if (!current()) return removed;
-			} catch (err) {
-				if (!current()) return removed;
-				conv.queuedSteeringEntries.pop();
-				this.emit({
-					type: "notice",
-					level: "error",
-					text: `重新入队插队消息失败：${(err as Error).message}`,
-					textEn: `Failed to re-queue the steer message: ${(err as Error).message}`,
-				});
-			}
-		}
-		for (const entry of keptFollowUpEntries) {
-			if (!current()) return removed;
-			try {
-				conv.queuedFollowUpEntries.push(entry);
-				await s.followUp(entry.text, entry.images);
-				if (!current()) return removed;
-			} catch (err) {
-				if (!current()) return removed;
-				conv.queuedFollowUpEntries.pop();
-				this.emit({
-					type: "notice",
-					level: "error",
-					text: `重新入队排队消息失败：${(err as Error).message}`,
-					textEn: `Failed to re-queue the queued message: ${(err as Error).message}`,
-				});
-			}
-		}
-		if (!removed) {
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: "消息已进入发送流程，无法撤销",
-				textEn: "Queued message already dispatched; cannot cancel",
-			});
-		}
-		if (Array.isArray((s as unknown as { _pendingNextTurnMessages?: unknown[] })._pendingNextTurnMessages)) {
-			(s as unknown as { _pendingNextTurnMessages: unknown[] })._pendingNextTurnMessages = [];
-		}
-		this.flushSnapshot();
-		return removed;
+		return queuedMessageHost.removeQueuedWithHost(
+			this as unknown as queuedMessageHost.QueuedMessageHost,
+			kind,
+			text,
+			index,
+			id,
+			targetConversation,
+		);
 	}
-
-	/**
-	 * 立即发送排队消息（pi 引擎）：
-	 * - `followUp`：从 followUp 队列取出并转为 steer，立即在下一个模型调用前注入；会话已空闲时直接开新一轮。
-	 * - `steer`：pi 的 steer 本身没有缓冲延迟，这里把它提升到 steer 队首，保证 one-at-a-time 模式下下一轮先发它。
-	 * 与 `removeQueued` 共用「快照条目 → clearQueue → 过滤 → 重入」路径，其余条目（含图片/附件）原样保留。
-	 */
 	async sendQueuedNow(
 		kind: "steer" | "followUp",
 		text: string,
@@ -13243,159 +12320,14 @@ export class ClientSession implements DispatchSession {
 		id?: string,
 		targetConversation?: Conversation,
 	): Promise<void> {
-		const conv = targetConversation ?? this.conv;
-		if (targetConversation && this.convs.get(conv.id) !== conv)
-			throw new Error("Queue conversation is no longer available");
-		const runtime = conv.runtime;
-		const s = conv.session;
-		const current = () => this.convs.get(conv.id) === conv && conv.runtime === runtime && conv.session === s;
-
-		// 在显示队列里定位目标：优先原样文本，其次按 id/entries/index，最后去掉引用包装后的正文。
-		const local = kind === "steer" ? conv.queueSteering : conv.queueFollowUp;
-		const entriesBefore = kind === "steer" ? (conv.queuedSteeringEntries ?? []) : (conv.queuedFollowUpEntries ?? []);
-		let targetText = text;
-		if (!local.includes(targetText)) {
-			const hitEntry = findQueuedEntry(entriesBefore, { id, text, index });
-			if (hitEntry && local.includes(hitEntry.text)) {
-				targetText = hitEntry.text;
-			} else if (!text && typeof index === "number" && Number.isInteger(index) && index >= 0 && index < local.length) {
-				targetText = local[index]!;
-			} else {
-				const parsedTarget = splitQuotedPrompt(text).text.trim();
-				const fallback = parsedTarget
-					? local.find((item) => splitQuotedPrompt(item).text.trim() === parsedTarget)
-					: undefined;
-				if (fallback === undefined) {
-					this.flushSnapshot();
-					return;
-				}
-				targetText = fallback;
-			}
-		}
-
-		const targetEntry =
-			findQueuedEntry(entriesBefore, { id, text: targetText, index }) ?? createQueuedEntry(targetText);
-
-		if (!s) {
-			// 没有可用的 SDK 会话：不伪造成功，保持队列原样。
-			this.flushSnapshot();
-			return;
-		}
-
-		// 先快照条目再 clearQueue：queue_update 会同步清空 conv 上的镜像，晚读会丢 id/图片。
-		const beforeSteeringEntries = [...(conv.queuedSteeringEntries ?? [])];
-		const beforeFollowUpEntries = [...(conv.queuedFollowUpEntries ?? [])];
-		let steering: string[];
-		let followUp: string[];
-		try {
-			({ steering, followUp } = s.clearQueue());
-		} catch (err) {
-			console.error("[agent-service] clearQueue failed while sending a queued message now:", err);
-			this.flushSnapshot();
-			return;
-		}
-
-		const currentSteeringEntries = reconcileQueuedEntries(beforeSteeringEntries, steering);
-		const currentFollowUpEntries = reconcileQueuedEntries(beforeFollowUpEntries, followUp);
-		const keptSteeringEntries =
-			kind === "steer"
-				? removeQueuedEntry(currentSteeringEntries, { id: targetEntry.id, text: targetText, index })
-				: currentSteeringEntries;
-		const keptFollowUpEntries =
-			kind === "followUp"
-				? removeQueuedEntry(currentFollowUpEntries, { id: targetEntry.id, text: targetText, index })
-				: currentFollowUpEntries;
-
-		conv.queuedSteeringEntries = [];
-		conv.queuedFollowUpEntries = [];
-
-		const pushSteerEntry = async (entry: QueuedMessageEntry): Promise<boolean> => {
-			if (!current()) return false;
-			try {
-				conv.queuedSteeringEntries.push(entry);
-				await steerSession(s, entry.text, entry.images);
-				if (!current()) return false;
-				return true;
-			} catch (err) {
-				if (!current()) return false;
-				conv.queuedSteeringEntries.pop();
-				this.emit({
-					type: "notice",
-					level: "error",
-					text: `立即发送失败：${(err as Error).message}`,
-					textEn: `Failed to send the queued message now: ${(err as Error).message}`,
-				});
-				return false;
-			}
-		};
-
-		// 目标先入 steer 队首；会话空闲时 steer 不会触发新一轮，改走 promptSession 直接开一轮。
-		const live = s.isStreaming || conv.promptInFlight === true;
-		let sent = false;
-		if (live) {
-			sent = await pushSteerEntry(targetEntry);
-		} else {
-			try {
-				await promptSession(s, targetEntry.text, { images: targetEntry.images });
-				sent = true;
-			} catch (err) {
-				this.emit({
-					type: "notice",
-					level: "error",
-					text: `立即发送失败：${(err as Error).message}`,
-					textEn: `Failed to send the queued message now: ${(err as Error).message}`,
-				});
-			}
-		}
-		if (!sent) {
-			// 目标没能送出去：放回 followUp 队尾，绝不静默丢掉用户消息。
-			try {
-				conv.queuedFollowUpEntries.push(targetEntry);
-				await s.followUp(targetEntry.text, targetEntry.images);
-			} catch {
-				conv.queuedFollowUpEntries.pop();
-			}
-		}
-
-		// 其余条目按原顺序重入：steer 仍走 steer，followUp 仍等本轮结束。
-		for (const entry of keptSteeringEntries) {
-			if (!current()) return;
-			try {
-				conv.queuedSteeringEntries.push(entry);
-				await steerSession(s, entry.text, entry.images);
-				if (!current()) return;
-			} catch (err) {
-				if (!current()) return;
-				conv.queuedSteeringEntries.pop();
-				this.emit({
-					type: "notice",
-					level: "error",
-					text: `重新入队插队消息失败：${(err as Error).message}`,
-					textEn: `Failed to re-queue the steer message: ${(err as Error).message}`,
-				});
-			}
-		}
-		for (const entry of keptFollowUpEntries) {
-			if (!current()) return;
-			try {
-				conv.queuedFollowUpEntries.push(entry);
-				await s.followUp(entry.text, entry.images);
-				if (!current()) return;
-			} catch (err) {
-				if (!current()) return;
-				conv.queuedFollowUpEntries.pop();
-				this.emit({
-					type: "notice",
-					level: "error",
-					text: `重新入队排队消息失败：${(err as Error).message}`,
-					textEn: `Failed to re-queue the queued message: ${(err as Error).message}`,
-				});
-			}
-		}
-		if (Array.isArray((s as unknown as { _pendingNextTurnMessages?: unknown[] })._pendingNextTurnMessages)) {
-			(s as unknown as { _pendingNextTurnMessages: unknown[] })._pendingNextTurnMessages = [];
-		}
-		this.flushSnapshot();
+		return queuedMessageHost.sendQueuedNowWithHost(
+			this as unknown as queuedMessageHost.QueuedMessageHost,
+			kind,
+			text,
+			index,
+			id,
+			targetConversation,
+		);
 	}
 
 	saveDraft(sessionId: string, text: string, ts: number, targetConversation?: Conversation): Promise<void> {

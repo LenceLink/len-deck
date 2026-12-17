@@ -1,0 +1,503 @@
+import { existsSync } from "node:fs";
+import { normalizePathKey } from "../client-state.js";
+import { conversationRowKind } from "../conversation-rows.js";
+import { isDefaultTitle } from "../domains/session-common.js";
+import type { ConversationSummary, ServerMessage, SessionSummary, UiTextBlock } from "../protocol.js";
+import { findAgyConversationWorkspaces } from "./agy-session-sync.js";
+import type { UniversalConversation } from "./universal-types.js";
+
+/** 会话列表投影与跨目录运行中合并所需的会话宿主视图 */
+export interface UniversalSessionListHost {
+	readonly cwd: string;
+	lang: string;
+	disposed: boolean;
+	isStreaming: boolean;
+	activeConvId: string;
+	conversations: Map<string, UniversalConversation>;
+	unpersistedConvIds: Set<string>;
+	bgTurns: Map<string, { cwd: string; conv: UniversalConversation }>;
+	sinks: Set<unknown>;
+	sessionDrafts: { delete(convId: string): void };
+	stateStore?: { getSessionTitle(cwd: string, convId: string): string | undefined };
+	store: {
+		listConversationSummaries(cwd: string): UniversalConversation[];
+		loadConversation(cwd: string, convId: string): UniversalConversation | null;
+	};
+	driver: {
+		invalidateSession?(sessionId: string): void;
+		resumeSession(sessionId: string): Promise<unknown>;
+	};
+	findStreamingPeer?: (cwd: string, convId: string) => unknown;
+	listPeerStreamingTurns?: () => Array<{ cwd: string; conv: UniversalConversation }>;
+	onLocalConversations?: (conversations: ConversationSummary[]) => void;
+	isConvStreaming(convId: string): boolean;
+	isConvStreamingLocal(convId: string): boolean;
+	listLocalStreamingTurns(): Array<{ cwd: string; conv: UniversalConversation }>;
+	getFollowUpQueue(convId: string): Array<unknown>;
+	dismissConversation(convId: string, withFinishedSubagents?: boolean, force?: boolean): Promise<void>;
+	refreshSessions(opts?: { force?: boolean }): Promise<void>;
+	flushSnapshot(forceFull?: boolean): void;
+	send(msg: ServerMessage): void;
+	emitNotice(level: "info" | "warning" | "error", text: string, textEn?: string): void;
+}
+
+const sessionListStates = new WeakMap<object, { limits: Map<string, number> }>();
+
+/** 获取（惰性创建）指定会话的列表分页上限状态 */
+export function sessionListState(host: object): { limits: Map<string, number> } {
+	let state = sessionListStates.get(host);
+	if (!state) {
+		state = { limits: new Map<string, number>() };
+		sessionListStates.set(host, state);
+	}
+	return state;
+}
+
+export function sessionConversations(
+	host: UniversalSessionListHost,
+	targetCwd: string,
+): { list: UniversalConversation[]; activeConvUpdated: boolean } {
+	const isCurrentCwd = normalizePathKey(targetCwd) === normalizePathKey(host.cwd);
+	const memoryConvs = isCurrentCwd ? Array.from(host.conversations.values()) : [];
+	const diskConvs = host.store.listConversationSummaries(targetCwd);
+	const convMap = new Map<string, UniversalConversation>();
+	for (const c of diskConvs) {
+		convMap.set(c.id, c);
+	}
+	let activeConvUpdated = false;
+	for (const c of memoryConvs) {
+		// 尚未开始对话的空白新建草稿不列入会话目录，首次发送消息后再正式落盘展示
+		if (host.unpersistedConvIds.has(c.id) && c.messages.length === 0 && !host.isConvStreaming(c.id)) {
+			continue;
+		}
+		const disk = convMap.get(c.id);
+		if (!c.isEphemeral && disk && disk.updatedAt > c.updatedAt && !host.isConvStreamingLocal(c.id)) {
+			// 摘要列表里没有 messages：真要替换内存态时按 id 读回完整会话，避免把已打开会话的消息抹掉
+			const full = host.store.loadConversation(targetCwd, c.id) ?? disk;
+			if (c.turnTiming && !full.turnTiming && full.messages.length === c.messages.length) {
+				full.turnTiming = c.turnTiming;
+			}
+			if (full.driverSessionId) {
+				host.driver.invalidateSession?.(full.driverSessionId);
+			}
+			host.conversations.set(c.id, full);
+			if (c.id === host.activeConvId) activeConvUpdated = true;
+			continue;
+		}
+		convMap.set(c.id, c);
+	}
+	if (isCurrentCwd) {
+		for (const bgTurn of host.bgTurns.values()) {
+			if (normalizePathKey(bgTurn.cwd) === normalizePathKey(targetCwd)) {
+				convMap.set(bgTurn.conv.id, bgTurn.conv);
+			}
+		}
+	}
+	for (const c of convMap.values()) {
+		const savedTitle = host.stateStore?.getSessionTitle(targetCwd, c.id);
+		if (savedTitle && !isDefaultTitle(savedTitle)) {
+			c.title = savedTitle;
+		}
+	}
+	return {
+		list: Array.from(convMap.values()).sort((a, b) => b.updatedAt - a.updatedAt),
+		activeConvUpdated,
+	};
+}
+
+export async function refreshSessions(host: UniversalSessionListHost, _opts?: { force?: boolean }): Promise<void> {
+	const { list: allList, activeConvUpdated } = sessionConversations(host, host.cwd);
+	// 动态兜底：若子代理记录的 subagentParentId 是 agy-<uuid>，而当前已有对应 driverSessionId=<uuid> 的会话（如 uconv-*），则映射至真实父会话 id
+	const driverToConvId = new Map<string, string>();
+	for (const c of allList) {
+		if (c.driverSessionId && !c.isSubagent) {
+			driverToConvId.set(c.driverSessionId, c.id);
+		}
+	}
+	const resolveParentId = (rawParentId?: string): string | undefined => {
+		if (!rawParentId) return undefined;
+		const stripped = rawParentId.startsWith("agy-") ? rawParentId.slice(4) : rawParentId;
+		return driverToConvId.get(stripped) ?? rawParentId;
+	};
+	// ConversationSummary 是单源协议；会话身份（sessionId=会话 id）必须带上，
+	// 否则客户端无法把「运行中对话」和「历史会话」认成同一条，左栏会重复一遍。
+	// rowKind：universal 底座的会话全部已落盘（sessions 里都有一条），所以只有需要自占一行的
+	// （流式 / 活跃子代理 / 固定 / 临时 / 有活跃子代理的父节点）标 open，其余交给历史行代表。
+	// 已结束的历史子代理已通过 sendSessionList 挂载到父历史行的 subagents 字段，不再强行把父节点拖成 open。
+	const isSubagentOpen = (c: UniversalConversation): boolean => {
+		if (!c.isSubagent) return false;
+		if (host.isConvStreaming(c.id) || c.subagentStreaming) return true;
+		if (host.getFollowUpQueue(c.id).length > 0) return true;
+		if (c.pinned || c.isEphemeral || c.id === host.activeConvId) return true;
+		return false;
+	};
+	const subagentParentIds = new Set(
+		allList
+			.filter((c) => isSubagentOpen(c))
+			.map((c) => resolveParentId(c.subagentParentId))
+			.filter((id): id is string => Boolean(id)),
+	);
+	const openParentIds = new Set<string>();
+	for (const c of allList) {
+		if (c.isSubagent) continue;
+		const streaming = Boolean(host.isConvStreaming(c.id) || c.subagentStreaming);
+		const completionPending = host.getFollowUpQueue(c.id).length > 0;
+		if (streaming || completionPending || c.pinned || c.isEphemeral || subagentParentIds.has(c.id)) {
+			openParentIds.add(c.id);
+		}
+	}
+	const convs: ConversationSummary[] = allList
+		.filter((c) => {
+			if (!c.isSubagent) return true;
+			if (isSubagentOpen(c)) return true;
+			// 父会话本身仍处于 open（如流式/固定/有其他活跃子代理）时，保留其已结束子代理以便同树展示；
+			// 父会话已退回历史行时，整棵子树交由 sessions.subagents 展示。
+			const pid = resolveParentId(c.subagentParentId);
+			return Boolean(pid && openParentIds.has(pid));
+		})
+		.map((c) => {
+			const resolvedParentId = resolveParentId(c.subagentParentId);
+			const streaming = Boolean(host.isConvStreaming(c.id) || c.subagentStreaming);
+			// 排队续跑（followUp）还没开跑时也必须算「未完成」：否则客户端会把上一轮结束当成
+			// 真正完成（提前响铃 / 标未读），而续跑轮结束时又没有任何状态边沿。
+			const completionPending = host.getFollowUpQueue(c.id).length > 0;
+			return {
+				id: c.id,
+				title: c.title,
+				cwd: host.cwd,
+				messageCount: c.messageCount ?? c.messages.length,
+				isStreaming: streaming,
+				completionPending,
+				isSubagent: Boolean(c.isSubagent),
+				pinned: Boolean(c.pinned),
+				sessionId: c.id,
+				createdAt: c.createdAt,
+				modified: c.updatedAt,
+				rowKind: conversationRowKind({
+					isStreaming: streaming,
+					completionPending,
+					isSubagent: c.isSubagent,
+					parentId: resolvedParentId,
+					pinned: c.pinned,
+					isEphemeral: c.isEphemeral,
+					hasHistoryRow: true,
+					forceOpen: subagentParentIds.has(c.id),
+				}),
+				...(c.isEphemeral ? { isEphemeral: true as const } : {}),
+				...(resolvedParentId ? { parentId: resolvedParentId } : {}),
+				...(c.subagentType ? { agentPreset: c.subagentType } : {}),
+				...(c.subagentError ? { error: c.subagentError } : {}),
+			};
+		});
+
+	// 补充其他目录正在后台运行的任务（本连接 bgTurns + 同引擎其他连接运行中任务），
+	// 切到别的目录后左栏仍能在原项目下显示运行中徽章和旋转图标。
+	const curCwdKey = normalizePathKey(host.cwd);
+	const includedIds = new Set(convs.map((c) => c.id));
+	const localExternalRunning = host.listLocalStreamingTurns();
+	const peerExternalRunning = host.listPeerStreamingTurns?.() ?? [];
+	// 跨目录子代理必须连父会话一起下发：只带 isSubagent 不带 parentId 时，
+	// 客户端拿不到父行，只能把它当根行平铺到项目最上面（切目录后就不折叠了）。
+	const crossCwdLists = new Map<string, UniversalConversation[]>();
+	const listConvsOfCwd = (cwd: string): UniversalConversation[] => {
+		const key = normalizePathKey(cwd);
+		const cached = crossCwdLists.get(key);
+		if (cached) return cached;
+		let list: UniversalConversation[] = [];
+		try {
+			list = host.store.listConversationSummaries(cwd);
+		} catch {
+			list = [];
+		}
+		crossCwdLists.set(key, list);
+		return list;
+	};
+	/**
+	 * 按 id / driverSessionId 在指定目录里找会话：先 O(1) 直读文件，未命中再退回整目录列表。
+	 * 父 id 可能是 `agy-<uuid>`，此时真实父会话是 `uconv-*`（driverSessionId 对应），需要两条都试。
+	 */
+	const findConvInCwd = (cwd: string, rawId: string): UniversalConversation | undefined => {
+		const direct = host.store.loadConversation(cwd, rawId);
+		if (direct) return direct;
+		const driverId = rawId.startsWith("agy-") ? rawId.slice(4) : rawId;
+		return listConvsOfCwd(cwd).find(
+			(c) => c.id === rawId || (Boolean(c.driverSessionId) && c.driverSessionId === driverId),
+		);
+	};
+	/** 父会话可能不在子代理自己的 cwd（子代理允许指定 cwd）：再试当前 cwd，最后按 agy 索引反查工作区 */
+	const findParentConv = (
+		subCwd: string,
+		rawParentId: string,
+	): { conv: UniversalConversation; cwd: string } | undefined => {
+		const direct = findConvInCwd(subCwd, rawParentId);
+		if (direct) return { conv: direct, cwd: subCwd };
+		if (normalizePathKey(subCwd) !== curCwdKey) {
+			const here = findConvInCwd(host.cwd, rawParentId);
+			if (here) return { conv: here, cwd: host.cwd };
+		}
+		if (!rawParentId.startsWith("agy-")) return undefined;
+		for (const ws of findAgyConversationWorkspaces(rawParentId.slice(4))) {
+			if (!ws || !existsSync(ws) || normalizePathKey(ws) === normalizePathKey(subCwd)) continue;
+			const found = findConvInCwd(ws, rawParentId);
+			if (found) return { conv: found, cwd: ws };
+		}
+		return undefined;
+	};
+	const pushCrossCwdConv = (conv: UniversalConversation, cwd: string, streaming: boolean): void => {
+		const savedTitle = host.stateStore?.getSessionTitle(cwd, conv.id);
+		const title = savedTitle && !isDefaultTitle(savedTitle) ? savedTitle : conv.title;
+		convs.push({
+			id: conv.id,
+			title,
+			cwd,
+			messageCount: conv.messages.length,
+			isStreaming: streaming,
+			completionPending: host.getFollowUpQueue(conv.id).length > 0,
+			isSubagent: Boolean(conv.isSubagent),
+			pinned: Boolean(conv.pinned),
+			sessionId: conv.id,
+			modified: conv.updatedAt,
+			// 与同 cwd 分支一致：父节点因为有子代理而强制自占一行（forceOpen）
+			rowKind: conversationRowKind({ forceOpen: true }),
+			...(conv.isEphemeral ? { isEphemeral: true as const } : {}),
+			...(conv.subagentType ? { agentPreset: conv.subagentType } : {}),
+			...(conv.subagentError ? { error: conv.subagentError } : {}),
+		});
+	};
+	const pushExternalRunning = (items: Array<{ cwd: string; conv: UniversalConversation }>): void => {
+		for (const item of items) {
+			if (!item?.conv?.id || !item.cwd) continue;
+			if (normalizePathKey(item.cwd) === curCwdKey) continue;
+			if (includedIds.has(item.conv.id)) continue;
+			let parentId: string | undefined;
+			if (item.conv.isSubagent) {
+				const rawParentId = (item.conv.subagentParentId ?? "").trim();
+				// 父会话定位不到（父文件被删/索引失效）→ 宁可不出这一行，也不留一条飘在项目顶部的孤儿行
+				const parent = rawParentId ? findParentConv(item.cwd, rawParentId) : undefined;
+				if (!parent) continue;
+				if (!includedIds.has(parent.conv.id)) {
+					includedIds.add(parent.conv.id);
+					// 父会话行按它自己的 cwd 下发：客户端按父会话的项目分组，子代理会跟着挂过去
+					pushCrossCwdConv(parent.conv, parent.cwd, host.isConvStreamingLocal(parent.conv.id));
+				}
+				parentId = parent.conv.id;
+			}
+			includedIds.add(item.conv.id);
+			const savedTitle = host.stateStore?.getSessionTitle(item.cwd, item.conv.id);
+			const title = savedTitle && !isDefaultTitle(savedTitle) ? savedTitle : item.conv.title;
+			convs.push({
+				id: item.conv.id,
+				title,
+				cwd: item.cwd,
+				messageCount: item.conv.messages.length,
+				isStreaming: true,
+				isSubagent: Boolean(item.conv.isSubagent),
+				pinned: Boolean(item.conv.pinned),
+				sessionId: item.conv.id,
+				modified: item.conv.updatedAt,
+				rowKind: "open",
+				...(parentId ? { parentId } : {}),
+				...(item.conv.isEphemeral ? { isEphemeral: true as const } : {}),
+				...(item.conv.subagentType ? { agentPreset: item.conv.subagentType } : {}),
+				...(item.conv.subagentError ? { error: item.conv.subagentError } : {}),
+			});
+		}
+	};
+	pushExternalRunning(localExternalRunning);
+	// 直报纯本地会话列表（含本会话跨工作区 bgTurn，不含对端聚合），供服务端全局运行态注册表使用
+	host.onLocalConversations?.(convs.slice());
+	pushExternalRunning(peerExternalRunning);
+
+	host.send({ type: "conversations", conversations: convs, activeId: host.activeConvId });
+
+	sendSessionList(host, host.cwd, allList);
+	if (activeConvUpdated) {
+		host.flushSnapshot(true);
+	}
+}
+
+/**
+ * 接收同工作目录下其他客户端的对话落盘变更通知：
+ * - 不抢切当前正在查看的对话；
+ * - 若正好停留在同一对话且未在流式生成，立即重载并推送快照；
+ * - 始终同步刷新内存副本与左侧会话列表。
+ */
+export function syncExternalConversation(
+	host: UniversalSessionListHost,
+	cwd: string,
+	convId: string,
+	kind: "updated" | "deleted",
+): void {
+	if (host.disposed || !convId) return;
+	if (host.isConvStreamingLocal(convId)) {
+		// 本端正在对该对话流式输出，不覆盖本端进行中的消息
+		return;
+	}
+	if (kind === "deleted") {
+		const existed = host.conversations.has(convId);
+		if (existed) {
+			if (host.activeConvId === convId) {
+				void host.dismissConversation(convId, false, true);
+				return;
+			}
+			host.conversations.delete(convId);
+			host.sessionDrafts.delete(convId);
+		}
+		if (host.sinks.size > 0) {
+			void host.refreshSessions();
+		}
+		return;
+	}
+	const fresh = host.store.loadConversation(cwd, convId);
+	if (fresh) {
+		if (fresh.driverSessionId) {
+			// 另一端已修改该会话并落盘，清除本端 driver 的 loadedSessions 缓存，确保下次本端发消息时重新 session/resume 加载最新历史
+			host.driver.invalidateSession?.(fresh.driverSessionId);
+		}
+		const existing = host.conversations.get(convId);
+		const changed =
+			!existing ||
+			fresh.updatedAt >= existing.updatedAt ||
+			fresh.messages.length !== existing.messages.length ||
+			fresh.title !== existing.title ||
+			Boolean(fresh.pinned) !== Boolean(existing.pinned);
+		if (changed) {
+			if (existing?.turnTiming && !fresh.turnTiming && fresh.messages.length === existing.messages.length) {
+				fresh.turnTiming = existing.turnTiming;
+			}
+			const prevDriverSid = existing?.driverSessionId;
+			host.conversations.set(convId, fresh);
+			if (host.activeConvId === convId) {
+				if (
+					!host.isStreaming &&
+					!host.findStreamingPeer?.(cwd, convId) &&
+					fresh.driverSessionId &&
+					fresh.driverSessionId !== prevDriverSid
+				) {
+					void host.driver.resumeSession(fresh.driverSessionId).catch(() => {});
+				}
+				if (host.sinks.size > 0) {
+					host.flushSnapshot(true);
+				}
+			}
+		}
+	}
+	if (host.sinks.size > 0) {
+		void host.refreshSessions();
+	}
+}
+
+export function setSessionListLimit(host: UniversalSessionListHost, cwd: string, limit?: number): number {
+	const key = normalizePathKey(cwd);
+	const limits = sessionListState(host).limits;
+	if (typeof limit === "number" && Number.isFinite(limit))
+		limits.set(key, Math.max(20, Math.min(5000, Math.floor(limit))));
+	return limits.get(key) ?? 200;
+}
+
+export async function pushSessionsForCwd(
+	host: UniversalSessionListHost,
+	targetCwd: string,
+	_opts?: { force?: boolean },
+): Promise<void> {
+	try {
+		sendSessionList(host, targetCwd, sessionConversations(host, targetCwd).list);
+	} catch {
+		host.emitNotice(
+			"error",
+			"无法读取项目历史会话，请检查目录权限后重试。",
+			"Could not read project sessions. Check directory permissions and retry.",
+		);
+	}
+}
+
+export function sendSessionList(
+	host: UniversalSessionListHost,
+	targetCwd: string,
+	allList: UniversalConversation[],
+): void {
+	// 将子代理按父会话 id 分组（兼容 subagentParentId 为 agy-<uuid> 而父会话为 uconv-* 的映射），
+	// 仅挂载到当前页父会话的 subagents 字段，不占 sessions 分页名额与 total 计数。
+	const driverToConvId = new Map<string, string>();
+	for (const c of allList) {
+		if (c.driverSessionId && !c.isSubagent) {
+			driverToConvId.set(c.driverSessionId, c.id);
+		}
+	}
+	const resolveParentId = (rawParentId?: string): string | undefined => {
+		if (!rawParentId) return undefined;
+		const stripped = rawParentId.startsWith("agy-") ? rawParentId.slice(4) : rawParentId;
+		return driverToConvId.get(stripped) ?? rawParentId;
+	};
+	const subagentsByParent = new Map<
+		string,
+		Array<{ id: string; title: string; modified: number; agentPreset?: string; error?: string }>
+	>();
+	for (const c of allList) {
+		if (!c.isSubagent) continue;
+		const parentId = resolveParentId(c.subagentParentId);
+		if (!parentId) continue;
+		const arr = subagentsByParent.get(parentId) ?? [];
+		arr.push({
+			id: c.id,
+			title: c.title,
+			modified: c.updatedAt,
+			...(c.subagentType ? { agentPreset: c.subagentType } : {}),
+			...(c.subagentError ? { error: c.subagentError } : {}),
+		});
+		subagentsByParent.set(parentId, arr);
+	}
+
+	const sessionSummaries: SessionSummary[] = allList
+		.filter((c) => !c.isSubagent)
+		.map((c) => {
+			const firstUser = c.messages.find((m) => m.role === "user");
+			const firstText = firstUser?.content.find((b) => b.type === "text");
+			const firstMsg =
+				c.firstUserText ??
+				(firstText && "text" in firstText && typeof (firstText as UiTextBlock).text === "string"
+					? (firstText as UiTextBlock).text
+					: c.title);
+			const displayName = resolveSessionDisplayName(host, c, firstMsg);
+			const kids = subagentsByParent.get(c.id);
+			return {
+				path: c.id,
+				sessionId: c.id,
+				// Ids carry no project slug; without cwd the left panel attaches them to every project.
+				cwd: targetCwd,
+				name: c.title,
+				displayName,
+				firstMessage: firstMsg,
+				messageCount: c.messageCount ?? c.messages.length,
+				modified: c.updatedAt,
+				source: "web" as const,
+				pinned: Boolean(c.pinned),
+				...(c.parentSessionPath ? { parentSessionPath: c.parentSessionPath } : {}),
+				...(kids && kids.length > 0 ? { subagents: kids } : {}),
+			};
+		});
+	const limit = setSessionListLimit(host, targetCwd);
+	host.send({
+		type: "sessions",
+		sessions: sessionSummaries.slice(0, limit),
+		cwd: targetCwd,
+		hasMore: sessionSummaries.length > limit,
+		// 这里已经是全量列表，总数无需额外扫描
+		total: sessionSummaries.length,
+	});
+}
+
+export function resolveSessionDisplayName(
+	host: { lang: string },
+	conv: UniversalConversation,
+	firstMsg: string,
+): string {
+	if (conv.title && !isDefaultTitle(conv.title)) {
+		return conv.title;
+	}
+	if (firstMsg && !isDefaultTitle(firstMsg)) {
+		const t = firstMsg.trim().replace(/\s+/g, " ");
+		return t.length > 30 ? `${t.slice(0, 30)}…` : t;
+	}
+	return conv.title || (host.lang === "zh" ? "新对话" : "New chat");
+}

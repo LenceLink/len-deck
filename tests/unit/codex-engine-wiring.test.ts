@@ -125,7 +125,7 @@ describe("Codex engine wiring", () => {
 		expect((session as any).engine).toBe("codex");
 	});
 	it("registers Codex in startup/hot switching, protocol and CLI validation", () => {
-		const index = readFileSync(new URL("../../server/index.ts", import.meta.url), "utf8");
+		const index = readFileSync(new URL("../../server/engine-runtime.ts", import.meta.url), "utf8");
 		// CLI `--engine codex` 的合法性校验走单源 isEngineId / ENGINE_IDS。
 		const parseStart = index.indexOf("function parseEngineId(raw: string | undefined): EngineId | undefined {");
 		expect(parseStart).toBeGreaterThan(0);

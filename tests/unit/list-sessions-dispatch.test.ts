@@ -66,8 +66,8 @@ describe("list_sessions dispatch and matching", () => {
 	});
 
 	it("index.ts 的引擎门面真的把 dismissConversation 接线了（曾经只声明没实现）", () => {
-		const source = readFileSync(fileURLToPath(new URL("../../server/index.ts", import.meta.url)), "utf8");
-		expect(source).toMatch(/^\t(?:async\s+)?dismissConversation\(clientId, msg\) \{/m);
+		const source = readFileSync(fileURLToPath(new URL("../../server/engine-facade.ts", import.meta.url)), "utf8");
+		expect(source).toMatch(/^\t+(?:async\s+)?dismissConversation\(clientId, msg\) \{/m);
 	});
 
 	it("isSessionMatchingProject does not attach every session to a project that contains the agent dir", () => {

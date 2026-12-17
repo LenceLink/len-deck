@@ -21,7 +21,6 @@
 import "../shared/hide-console-windows.js";
 import "./raw-fetch.js";
 import { sleep } from "./async-utils.js";
-import { botExecutionMessageAllowed } from "./device-center/bot-execution.js";
 import { createBotDraftStore, normalizeBotDraft } from "./device-center/bot-drafts.js";
 import { createBotDraftRunner } from "./bot-draft-runner.js";
 import { setAgentBotHost } from "./device-center/bot-creation-tool.js";
@@ -37,6 +36,10 @@ import { SandboxManager } from "./sandbox-service.js";
 import { registerSystemScreenshotRoutes } from "./system-screenshot.js";
 import { registerEngineUpdateRoutes } from "./engine-update.js";
 import { createServer, type IncomingMessage } from "node:http";
+import { createEngineRuntime } from "./engine-runtime.js";
+import { getQuickAskAcpDriver, type AgyAcpDriver } from "./universal/index.js";
+import { createEngineFacade } from "./engine-facade.js";
+import { createWsConnectionHandler } from "./boot/ws-connection.js";
 import { createConnection } from "node:net";
 import { delimiter, join, resolve } from "node:path";
 import { homedir } from "node:os";
@@ -49,7 +52,7 @@ import { VERSION, getAgentDir } from "@earendil-works/pi-coding-agent";
 import { sdkCopies, sdkOriginNote } from "./sdk-origin.js";
 import { PROTOCOL_VERSION } from "./protocol-version.js";
 import { AgentService } from "./agent-service-daemon.js";
-import { workspacePath, QuiesceRejectedError, ClientSession } from "./agent-service.js";
+import { workspacePath, ClientSession } from "./agent-service.js";
 import {
 	configureBillionContextManager,
 	stopBillionContextProxy,
@@ -63,7 +66,6 @@ import { flushSessionListIndexes } from "./session-list-index.js";
 import { GlobalRunningRegistry } from "./domains/running-registry.js";
 import { UnifiedSessionIndex } from "./unified-sessions.js";
 import { bootstrapUnifiedSessionIndex } from "./unified-sessions-bootstrap.js";
-import { MultiEngineBroker } from "./multi-engine.js";
 import { WS_MAX_PAYLOAD_BYTES, uploadLimitBytes } from "./payload-limits.js";
 import { isLoopbackHost } from "./host-guard.js";
 import { flushAttachmentWrites, initAttachmentStore } from "./attachment-store.js";
@@ -71,33 +73,20 @@ import {
 	makeWsUpgradeHandler,
 	startWsHeartbeat,
 	BROADCAST_BACKPRESSURE_MAX_BYTES,
-	type TrackedWebSocket,
 } from "./routes/ws-upgrade-routes.js";
 import { registerWebDistRoutes } from "./routes/assets-plugins-routes.js";
 import { registerHttpCoreRoutes, readDevNoCacheSetting, createBuildId } from "./routes/http-core-routes.js";
 import { createPluginBridge } from "./routes/plugin-bridge-routes.js";
-import { ENGINE_IDS, isEngineId } from "./engine-catalog.js";
-import { createWsEngineRoutes } from "./routes/ws-engine-routes.js";
-import { dispatchInlineMessage } from "./routes/ws-dispatch-routes.js";
 import { startControlServer } from "./control-socket.js";
 import { scheduleUploadCleanup } from "./uploads.js";
 import { ensureWindowsBash, windowsBashDir } from "./ensure-bash.js";
 import { augmentNodePath, augmentNodePathFromShell } from "./node-path.js";
-import { isManaged, managedRefusal } from "./managed.js";
+import { isManaged } from "./managed.js";
 import { launchOrigin, toServiceInfo } from "./launch-origin.js";
 import { acquireKernelLock, formatLockDenied, releaseKernelLock } from "../shared/instance-lock.js";
 import { buildKernelInfo, classifyKernelInstall, describeKernelInstall } from "./kernel-identity.js";
-import { isTabAllowed, parseTabs, tabsRefusal } from "./tabs.js";
+import { isTabAllowed, parseTabs } from "./tabs.js";
 import { createOriginGuard } from "./domains/ws-origin-guard.js";
-import { refuse } from "./ws-refusal.js";
-import { MessageWindowTap, readMessageWindowConfig, resolveClientMessageWindowConfig } from "./message-window.js";
-import { validateClientId } from "./ws-client-id.js";
-import {
-	PendingCommandQueue,
-	MAX_PRE_HELLO_WS_BYTES,
-	isClientMessageEnvelope,
-	isClientMessageWithinByteLimit,
-} from "./ws-pending-queue.js";
 import { loadServerStrings } from "./locales.js";
 import { PluginManager } from "./plugins.js";
 import { PluginInstaller } from "./plugin-installer.js";
@@ -124,28 +113,11 @@ import { setupGate } from "./setup-gate.js";
 import { storageIntegritySnapshot } from "./versioned-doc.js";
 import { formatStartupBannerLines } from "./startup-banner.js";
 import { getAppVersion, getPkgRoot } from "./pkg-info.js";
-import {
-	handleFileMessage,
-	handleScmMessage,
-	handleBgServerMessage,
-	handlePresetAndDshMessage,
-	handleModelAndProviderMessage,
-	handleTerminalMessage,
-	handleSessionLifecycleMessage,
-	handlePlanAndGoalMessage,
-	handleScheduleMessage,
-	handleSettingsMessage,
-	handleInteractiveResponseMessage,
-	handleRemoteSshMessage,
-} from "./dispatch-domain-handlers.js";
 import { RemoteSshService, setGlobalRemoteSshService } from "./remote-ssh-service.js";
-import { handlePluginMessage } from "./dispatch-plugin-handlers.js";
-import { materializeNativeCliReferences } from "./native-cli-references.js";
 import { CanvasOrchestrator } from "./canvas/canvas-orchestrator.js";
 import { executeScheduledCanvas, validateScheduledCanvas } from "./canvas/canvas-scheduled-task.js";
 import { setCanvasBroadcaster, setCanvasRuntime } from "./canvas/canvas-agent-tool.js";
-import { handleCanvasMessage } from "./canvas/canvas-dispatch.js";
-import type { ClientMessage, ServerMessage } from "./protocol.js";
+import type { EngineId } from "./protocol.js";
 
 for (const k of Object.keys(process.env)) {
 	if (
@@ -349,6 +321,15 @@ const sharedStateStore = new ClientStateStore(join(DATA_DIR, "client-state.json"
 await sharedStateStore.warmUp();
 const unifiedSessionIndex = new UnifiedSessionIndex(DATA_DIR);
 const globalRunningRegistry = new GlobalRunningRegistry();
+// 引擎运行时：白名单解析 / 默认引擎 / 客户端绑定 / 各引擎实例管理与公共挂钩（server/engine-runtime.ts）。
+const engineRuntime = createEngineRuntime({
+	cliEngineArg: cliFlag("--engine"),
+	cwd: CWD,
+	dataDir: DATA_DIR,
+	sharedStateStore,
+	runningRegistry: globalRunningRegistry,
+});
+const { ensureEngine, resolveClientEngine, setClientEngine, activeEngines, getEffectiveDefaultEngine } = engineRuntime;
 unifiedSessionIndex.setUnreadBroadcaster((unreadKeys) => {
 	const payload = JSON.stringify({ type: "unread_state", unreadKeys });
 	for (const client of wss.clients) {
@@ -381,7 +362,7 @@ sharedStateStore.subscribeSettings((change) => {
 	const prevPiElsewhere = Boolean(change.before?.piElsewhereEnabled);
 	const nextPiElsewhere = Boolean(change.settings?.piElsewhereEnabled);
 	if (prevPiElsewhere !== nextPiElsewhere) {
-		piServiceInstance?.refreshAllConversationLists?.();
+		engineRuntime.getPiServiceInstance()?.refreshAllConversationLists?.();
 	}
 });
 if (sharedStateStore.getSettingsSnapshot("").billionContextEnabled === true) {
@@ -394,9 +375,10 @@ registerSystemScreenshotRoutes(app);
 registerEngineUpdateRoutes(app);
 const quickAskSandboxes = new SandboxManager(DATA_DIR);
 function pickReusableAgyAcpDriver(): AgyAcpDriver {
-	if (agyAcpServiceInstance?.sessions) {
+	const agyAcpSvc = engineRuntime.getAgyAcpServiceInstance();
+	if (agyAcpSvc?.sessions) {
 		let firstDriver: AgyAcpDriver | null = null;
-		for (const sess of agyAcpServiceInstance.sessions.values()) {
+		for (const sess of agyAcpSvc.sessions.values()) {
 			const drv = (sess as unknown as { driver?: AgyAcpDriver })?.driver;
 			if (drv?.id !== "agy-acp") continue;
 			if (!firstDriver) firstDriver = drv;
@@ -455,41 +437,6 @@ registerQuickAskRoutes(app, {
 		},
 	},
 });
-
-const CLI_ENGINE_ARG = cliFlag("--engine");
-function parseEngineId(raw: string | undefined): EngineId | undefined {
-	return isEngineId(raw) ? raw : undefined;
-}
-// 仅命令行 --engine 显式覆盖持久化偏好；设置中的默认引擎优先于环境变量 PI_WEB_ENGINE
-function getEffectiveDefaultEngine(): EngineId {
-	return (
-		parseEngineId(CLI_ENGINE_ARG) ??
-		sharedStateStore.getDefaultEngine() ??
-		parseEngineId(process.env.PI_WEB_ENGINE) ??
-		"agy-acp"
-	);
-}
-const clientEngines = new Map<string, EngineId>();
-
-function resolveClientEngine(clientId: string): EngineId {
-	const mem = clientEngines.get(clientId);
-	if (mem) return mem;
-	if (!CLI_ENGINE_ARG) {
-		const saved = sharedStateStore.getClientEngine(clientId);
-		if (saved) {
-			clientEngines.set(clientId, saved);
-			return saved;
-		}
-	}
-	const fallback = getEffectiveDefaultEngine();
-	clientEngines.set(clientId, fallback);
-	return fallback;
-}
-
-function setClientEngine(clientId: string, engine: EngineId): void {
-	clientEngines.set(clientId, engine);
-	sharedStateStore.saveClientEngine(clientId, engine);
-}
 
 const MANAGED = isManaged();
 const ORIGIN = launchOrigin();
@@ -752,448 +699,8 @@ httpServer.on("upgrade", (req, socket, head) => {
 
 const heartbeatTimer = startWsHeartbeat(wss);
 
-import { DshAgentService } from "./dsh/dsh-agent-service.js";
-import {
-	UniversalAgentService,
-	ClaudeAcpDriver,
-	CodexAcpDriver,
-	AgyDriver,
-	AgyAcpDriver,
-	getQuickAskAcpDriver,
-	CodebuddyAcpDriver,
-} from "./universal/index.js";
-import { DurableAgentService } from "./durable/index.js";
-import { probeAllEngines, probeEngine, getCachedEngineStatuses } from "./engine-probe.js";
-import type { BgServer, EngineId } from "./protocol.js";
-
-import type { DispatchSession, EngineService } from "./engine-service.js";
-
-let piServiceInstance: AgentService | null = null;
-let dshServiceInstance: DshAgentService | null = null;
-let claudeServiceInstance: UniversalAgentService | null = null;
-let codexServiceInstance: UniversalAgentService | null = null;
-let agyServiceInstance: UniversalAgentService | null = null;
-let agyAcpServiceInstance: UniversalAgentService | null = null;
-let agyQuickServiceInstance: UniversalAgentService | null = null;
-let codebuddyAcpServiceInstance: UniversalAgentService | null = null;
-let durableServiceInstance: DurableAgentService | null = null;
-let wireEngineHooks: ((svc: EngineService) => void) | null = null;
-let sharedSocketCount = 0;
-let sharedQuiesced = false;
-
-function activeEngines(): EngineService[] {
-	const list: EngineService[] = [];
-	if (piServiceInstance) list.push(piServiceInstance);
-	if (dshServiceInstance) list.push(dshServiceInstance);
-	if (claudeServiceInstance) list.push(claudeServiceInstance);
-	if (codexServiceInstance) list.push(codexServiceInstance);
-	if (agyServiceInstance) list.push(agyServiceInstance);
-	if (agyAcpServiceInstance) list.push(agyAcpServiceInstance);
-	if (agyQuickServiceInstance) list.push(agyQuickServiceInstance);
-	if (codebuddyAcpServiceInstance) list.push(codebuddyAcpServiceInstance);
-	if (durableServiceInstance) list.push(durableServiceInstance);
-	return list;
-}
-
-function wireRunningRegistryHooks(svc: EngineService, engine: EngineId): void {
-	svc.onEngineConversations = (clientId, conversations) => {
-		globalRunningRegistry.reportClientEngine(
-			clientId,
-			engine,
-			conversations.map((c) => ({ ...c, engine })),
-		);
-	};
-	svc.onEngineClientDisposed = (clientId) => {
-		globalRunningRegistry.removeClient(clientId, engine);
-	};
-}
-
-/** 同一底层 agy CLI 的引擎组（agy / agy-acp / agy-quick）互通后台任务列表，切换模式不丢失观测 */
-function wireAgySiblingBgHooks(svc: UniversalAgentService, engine: "agy" | "agy-acp" | "agy-quick"): void {
-	const siblingInstances = (): UniversalAgentService[] => {
-		const list: UniversalAgentService[] = [];
-		if (engine !== "agy" && agyServiceInstance) list.push(agyServiceInstance);
-		if (engine !== "agy-acp" && agyAcpServiceInstance) list.push(agyAcpServiceInstance);
-		if (engine !== "agy-quick" && agyQuickServiceInstance) list.push(agyQuickServiceInstance);
-		return list;
-	};
-	svc.siblingBgTasksProvider = () => {
-		const out: BgServer[] = [];
-		for (const sib of siblingInstances()) {
-			out.push(...sib.collectAllBgTasks());
-		}
-		return out;
-	};
-	svc.onBgTasksChanged = () => {
-		for (const sib of siblingInstances()) {
-			sib.refreshBgTasks();
-		}
-	};
-}
-
-function ensureEngine(engine: EngineId): EngineService {
-	if (engine === "codex") {
-		if (!codexServiceInstance) {
-			codexServiceInstance = new UniversalAgentService({
-				cwd: CWD,
-				dataDir: DATA_DIR,
-				agentDir: getAgentDir(),
-				stateStore: sharedStateStore,
-				engine: "codex",
-				driverFactory: (cwd) => new CodexAcpDriver(cwd, { agentDir: getAgentDir(), dataDir: DATA_DIR }),
-			});
-			for (let i = 0; i < sharedSocketCount; i++) codexServiceInstance.noteSocketOpen();
-			if (sharedQuiesced) codexServiceInstance.quiesce();
-			wireEngineHooks?.(codexServiceInstance);
-			wireRunningRegistryHooks(codexServiceInstance, "codex");
-		}
-		return codexServiceInstance;
-	}
-	if (engine === "agy") {
-		if (!agyServiceInstance) {
-			agyServiceInstance = new UniversalAgentService({
-				cwd: CWD,
-				dataDir: DATA_DIR,
-				agentDir: getAgentDir(),
-				stateStore: sharedStateStore,
-				engine: "agy",
-				driverFactory: (cwd) => new AgyDriver(cwd),
-			});
-			for (let i = 0; i < sharedSocketCount; i++) agyServiceInstance.noteSocketOpen();
-			if (sharedQuiesced) agyServiceInstance.quiesce();
-			wireEngineHooks?.(agyServiceInstance);
-			wireRunningRegistryHooks(agyServiceInstance, "agy");
-			wireAgySiblingBgHooks(agyServiceInstance, "agy");
-		}
-		return agyServiceInstance;
-	}
-	if (engine === "agy-acp") {
-		if (!agyAcpServiceInstance) {
-			agyAcpServiceInstance = new UniversalAgentService({
-				cwd: CWD,
-				dataDir: DATA_DIR,
-				agentDir: getAgentDir(),
-				stateStore: sharedStateStore,
-				engine: "agy-acp",
-				driverFactory: (cwd) => new AgyAcpDriver(cwd, { agentDir: getAgentDir(), dataDir: DATA_DIR }),
-			});
-			for (let i = 0; i < sharedSocketCount; i++) agyAcpServiceInstance.noteSocketOpen();
-			if (sharedQuiesced) agyAcpServiceInstance.quiesce();
-			wireEngineHooks?.(agyAcpServiceInstance);
-			wireRunningRegistryHooks(agyAcpServiceInstance, "agy-acp");
-			wireAgySiblingBgHooks(agyAcpServiceInstance, "agy-acp");
-		}
-		return agyAcpServiceInstance;
-	}
-	if (engine === "codebuddy-acp") {
-		if (!codebuddyAcpServiceInstance) {
-			codebuddyAcpServiceInstance = new UniversalAgentService({
-				cwd: CWD,
-				dataDir: DATA_DIR,
-				agentDir: getAgentDir(),
-				stateStore: sharedStateStore,
-				engine: "codebuddy-acp",
-				driverFactory: (cwd) => new CodebuddyAcpDriver(cwd, { agentDir: getAgentDir(), dataDir: DATA_DIR }),
-			});
-			for (let i = 0; i < sharedSocketCount; i++) codebuddyAcpServiceInstance.noteSocketOpen();
-			if (sharedQuiesced) codebuddyAcpServiceInstance.quiesce();
-			wireEngineHooks?.(codebuddyAcpServiceInstance);
-			wireRunningRegistryHooks(codebuddyAcpServiceInstance, "codebuddy-acp");
-		}
-		return codebuddyAcpServiceInstance;
-	}
-	if (engine === "agy-quick") {
-		if (!agyQuickServiceInstance) {
-			// agy-quick 优先默认加载至 ~/lbrain/mode/quick（兼容 Linux /root/lbrain/mode/quick 与 Windows C:\Users\<user>\lbrain\mode\quick），不存在时回退至 CWD
-			const envQuickDir = process.env.PI_WEB_AGY_QUICK_CWD?.trim();
-			const defaultQuickDir = join(homedir(), "lbrain", "mode", "quick");
-			const agyQuickCwd =
-				envQuickDir && existsSync(envQuickDir)
-					? resolve(envQuickDir)
-					: existsSync(defaultQuickDir)
-						? defaultQuickDir
-						: CWD;
-			// agy-quick 以 --agent quick-ask 极简模式启动：若当前目录含 .agents/agents/quick-ask/agent.md 则优先加载，否则优先挂载 agyQuickCwd（若含自定义配置），最后回退至兜底零工具配置
-			agyQuickServiceInstance = new UniversalAgentService({
-				cwd: agyQuickCwd,
-				dataDir: DATA_DIR,
-				agentDir: getAgentDir(),
-				stateStore: sharedStateStore,
-				engine: "agy-quick",
-				driverFactory: (cwd) => {
-					const fallbackQuickDir = existsSync(join(agyQuickCwd, ".agents", "agents", "quick-ask", "agent.md"))
-						? agyQuickCwd
-						: undefined;
-					return new AgyAcpDriver(cwd, {
-						extraArgs: ["--agent", "quick-ask"],
-						quickAskDir: fallbackQuickDir,
-					});
-				},
-			});
-			for (let i = 0; i < sharedSocketCount; i++) agyQuickServiceInstance.noteSocketOpen();
-			if (sharedQuiesced) agyQuickServiceInstance.quiesce();
-			wireEngineHooks?.(agyQuickServiceInstance);
-			wireRunningRegistryHooks(agyQuickServiceInstance, "agy-quick");
-			wireAgySiblingBgHooks(agyQuickServiceInstance, "agy-quick");
-		}
-		return agyQuickServiceInstance;
-	}
-	if (engine === "durable") {
-		if (!durableServiceInstance) {
-			durableServiceInstance = new DurableAgentService({
-				cwd: CWD,
-				dataDir: DATA_DIR,
-				agentDir: getAgentDir(),
-				stateStore: sharedStateStore,
-			});
-			for (let i = 0; i < sharedSocketCount; i++) durableServiceInstance.noteSocketOpen();
-			if (sharedQuiesced) durableServiceInstance.quiesce();
-			wireEngineHooks?.(durableServiceInstance);
-			wireRunningRegistryHooks(durableServiceInstance, "durable");
-		}
-		return durableServiceInstance;
-	}
-	if (engine === "claude") {
-		if (!claudeServiceInstance) {
-			claudeServiceInstance = new UniversalAgentService({
-				cwd: CWD,
-				dataDir: DATA_DIR,
-				agentDir: getAgentDir(),
-				stateStore: sharedStateStore,
-				driverFactory: (cwd) => new ClaudeAcpDriver(cwd, { agentDir: getAgentDir(), dataDir: DATA_DIR }),
-			});
-			for (let i = 0; i < sharedSocketCount; i++) claudeServiceInstance.noteSocketOpen();
-			if (sharedQuiesced) claudeServiceInstance.quiesce();
-			wireEngineHooks?.(claudeServiceInstance);
-			wireRunningRegistryHooks(claudeServiceInstance, "claude");
-		}
-		return claudeServiceInstance;
-	}
-	if (engine === "dsh") {
-		if (!dshServiceInstance) {
-			dshServiceInstance = new DshAgentService(CWD, sharedStateStore, DATA_DIR, getAgentDir());
-			for (let i = 0; i < sharedSocketCount; i++) dshServiceInstance.noteSocketOpen();
-			if (sharedQuiesced) dshServiceInstance.quiesce();
-			wireEngineHooks?.(dshServiceInstance);
-			wireRunningRegistryHooks(dshServiceInstance, "dsh");
-		}
-		return dshServiceInstance;
-	}
-	if (!piServiceInstance) {
-		piServiceInstance = new AgentService(CWD, sharedStateStore);
-		for (let i = 0; i < sharedSocketCount; i++) piServiceInstance.noteSocketOpen();
-		if (sharedQuiesced) piServiceInstance.quiesce();
-		wireEngineHooks?.(piServiceInstance);
-		wireRunningRegistryHooks(piServiceInstance, "pi");
-	}
-	return piServiceInstance;
-}
-
-ensureEngine(getEffectiveDefaultEngine());
-
-const service: EngineService = {
-	attach(clientId, send, sendShared) {
-		return ensureEngine(resolveClientEngine(clientId)).attach(clientId, send, sendShared);
-	},
-	detach(clientId, send) {
-		const eng = clientEngines.get(clientId);
-		if (eng) {
-			ensureEngine(eng).detach(clientId, send);
-		} else {
-			for (const s of activeEngines()) s.detach(clientId, send);
-		}
-	},
-	get(clientId) {
-		if (!clientId) return undefined;
-		const eng = clientEngines.get(clientId);
-		if (eng) return ensureEngine(eng).get(clientId);
-		for (const s of activeEngines()) {
-			const cs = s.get(clientId);
-			if (cs) return cs;
-		}
-		return undefined;
-	},
-	async disposeAll() {
-		await Promise.all(activeEngines().map((s) => s.disposeAll()));
-	},
-	recordInterruptedRuns() {
-		for (const s of activeEngines()) s.recordInterruptedRuns();
-	},
-	noteSocketOpen() {
-		sharedSocketCount++;
-		for (const s of activeEngines()) s.noteSocketOpen();
-	},
-	noteSocketClose() {
-		sharedSocketCount = Math.max(0, sharedSocketCount - 1);
-		for (const s of activeEngines()) s.noteSocketClose();
-	},
-	isQuiesced() {
-		return sharedQuiesced || activeEngines().some((s) => s.isQuiesced());
-	},
-	quiesce() {
-		sharedQuiesced = true;
-		for (const s of activeEngines()) s.quiesce();
-	},
-	unquiesce() {
-		sharedQuiesced = false;
-		for (const s of activeEngines()) s.unquiesce();
-	},
-	quiesceInfo() {
-		for (const s of activeEngines()) {
-			const info = s.quiesceInfo();
-			if (info.quiesced) return info;
-		}
-		return { quiesced: false };
-	},
-	serviceStatus() {
-		const primary = ensureEngine(getEffectiveDefaultEngine());
-		const base = primary.serviceStatus();
-		let active = 0;
-		let pending = 0;
-		for (const s of activeEngines()) {
-			active += s.activeConversations();
-			pending += s.pendingMessages();
-		}
-		return {
-			...base,
-			activeConversations: active,
-			pendingMessages: pending,
-		};
-	},
-	activeConversations() {
-		let n = 0;
-		for (const s of activeEngines()) n += s.activeConversations();
-		return n;
-	},
-	pendingMessages() {
-		let n = 0;
-		for (const s of activeEngines()) n += s.pendingMessages();
-		return n;
-	},
-	applyPluginAgentTools() {
-		for (const s of activeEngines()) s.applyPluginAgentTools();
-	},
-	applyPluginCommandCatalog() {
-		for (const s of activeEngines()) s.applyPluginCommandCatalog();
-	},
-	applyPluginMarkers() {
-		for (const s of activeEngines()) s.applyPluginMarkers?.();
-	},
-	refreshBackgroundServers() {
-		for (const s of activeEngines()) s.refreshBackgroundServers();
-	},
-	setLocale(clientId, locale) {
-		return ensureEngine(resolveClientEngine(clientId)).setLocale(clientId, locale);
-	},
-	openSharedConversation(viewerId, ownerId, convId, send, options) {
-		// 跨引擎实时旁观：先试当前客户端引擎，再遍历其他已激活引擎（如 agy-quick 下旁观 pi 的委派会话）
-		const primary = ensureEngine(resolveClientEngine(viewerId));
-		if (primary.openSharedConversation?.(viewerId, ownerId, convId, send, options)) return true;
-		for (const s of activeEngines()) {
-			if (s === primary) continue;
-			if (s.openSharedConversation?.(viewerId, ownerId, convId, send, options)) return true;
-		}
-		return false;
-	},
-	closeSharedConversation(viewerId) {
-		for (const s of activeEngines()) {
-			s.closeSharedConversation?.(viewerId);
-		}
-	},
-	scheduledConversationFile(ownerId, convId) {
-		// 定时任务持有方固定在 pi 引擎（无头执行只有 pi 支持）。
-		return (
-			ensureEngine("pi") as unknown as { scheduledConversationFile?: (o: string, c: string) => string | undefined }
-		).scheduledConversationFile?.(ownerId, convId);
-	},
-	sharedConversationTarget(viewerId) {
-		const primary = ensureEngine(resolveClientEngine(viewerId));
-		const hit = primary.sharedConversationTarget?.(viewerId);
-		if (hit) return hit;
-		for (const s of activeEngines()) {
-			if (s === primary) continue;
-			const target = s.sharedConversationTarget?.(viewerId);
-			if (target) return target;
-		}
-		return undefined;
-	},
-	dispatchSharedConversationMessage(viewerId, msg) {
-		const primary = ensureEngine(resolveClientEngine(viewerId));
-		if (primary.dispatchSharedConversationMessage?.(viewerId, msg)) return true;
-		for (const s of activeEngines()) {
-			if (s === primary) continue;
-			if (s.dispatchSharedConversationMessage?.(viewerId, msg)) return true;
-		}
-		return false;
-	},
-	resolveSharedQuestion(viewerId, id, answers, cancelled, cancelReason) {
-		const primary = ensureEngine(resolveClientEngine(viewerId));
-		if (primary.resolveSharedQuestion?.(viewerId, id, answers, cancelled, cancelReason)) return true;
-		for (const s of activeEngines()) {
-			if (s === primary) continue;
-			if (s.resolveSharedQuestion?.(viewerId, id, answers, cancelled, cancelReason)) return true;
-		}
-		return false;
-	},
-	resolveGlobalQuestion(id, answers, cancelled, cancelReason) {
-		for (const s of activeEngines()) {
-			if (s.resolveGlobalQuestion?.(id, answers, cancelled, cancelReason)) return true;
-		}
-		return false;
-	},
-	resolveSharedToolApproval(viewerId, ...args) {
-		return ensureEngine(resolveClientEngine(viewerId)).resolveSharedToolApproval?.(viewerId, ...args) ?? false;
-	},
-	takeOverConversation(targetId, ownerId, convId) {
-		const targetSvc = ensureEngine(resolveClientEngine(targetId));
-		if (typeof targetSvc.takeOverConversation === "function") {
-			return targetSvc.takeOverConversation(targetId, ownerId, convId);
-		}
-		return Promise.resolve();
-	},
-	/**
-	 * 关闭对话：pi 引擎走 daemon 的跨客户端路由（左栏 elsewhere / 离线残骸行都能删）。
-	 * 其他引擎的 `dismissConversation` 是本端语义（id, withFinished, force），不能当 daemon 路由用，
-	 * 直接退回请求方自己的会话。
-	 */
-	async dismissConversation(clientId, msg) {
-		const engine = ensureEngine(resolveClientEngine(clientId));
-		if (engine instanceof AgentService) return engine.dismissConversation(clientId, msg);
-		const cs = engine.get(clientId);
-		if (!cs?.dismissConversation) return false;
-		await cs.dismissConversation(msg.id, msg.withFinishedSubagents, msg.force);
-		return true;
-	},
-	peekElsewhereQuestion(targetId, ownerId, convId) {
-		const targetSvc = ensureEngine(resolveClientEngine(targetId));
-		if (typeof targetSvc.peekElsewhereQuestion === "function") {
-			return targetSvc.peekElsewhereQuestion(targetId, ownerId, convId);
-		}
-		return Promise.resolve();
-	},
-	navigateQuestion(targetId, id) {
-		const targetSvc = ensureEngine(resolveClientEngine(targetId));
-		return targetSvc.navigateQuestion?.(targetId, id) ?? Promise.resolve();
-	},
-	answerElsewhereQuestion(targetId, ownerId, id, answers, cancelled, cancelReason) {
-		const targetSvc = ensureEngine(resolveClientEngine(targetId));
-		if (typeof targetSvc.answerElsewhereQuestion === "function") {
-			return targetSvc.answerElsewhereQuestion(targetId, ownerId, id, answers, cancelled, cancelReason);
-		}
-		return Promise.resolve();
-	},
-	readConversationForPlugins(options) {
-		if (options?.clientId) {
-			const eng = resolveClientEngine(options.clientId);
-			return ensureEngine(eng).readConversationForPlugins?.(options) ?? null;
-		}
-		return piServiceInstance?.readConversationForPlugins?.(options) ?? null;
-	},
-	chatFromPlugin(pluginId, req) {
-		const piSvc = ensureEngine("pi") as AgentService;
-		return piSvc.chatFromPlugin(pluginId, req);
-	},
-};
+engineRuntime.ensureEngine(engineRuntime.getEffectiveDefaultEngine());
+const service = createEngineFacade(engineRuntime);
 
 initAttachmentStore(DATA_DIR);
 loadServerStrings(DATA_DIR);
@@ -1220,7 +727,7 @@ const pluginBridge = createPluginBridge({
 	backgroundExecutors,
 	pluginInstaller,
 	dataDir: DATA_DIR,
-	getPiServiceInstance: () => piServiceInstance,
+	getPiServiceInstance: () => engineRuntime.getPiServiceInstance(),
 	activeEngines,
 	ensurePi: () => ensureEngine("pi"),
 	getMcpProjects: () => mcpProjects,
@@ -1345,7 +852,9 @@ const scheduler = new SchedulerStore(DATA_DIR, {
 	onChange: () => pushSchedulerTasks(),
 	notify: (level, text, textEn) => pushNoticeToAll(level, text, textEn ?? text),
 	onTaskRemoved: (taskId) => {
-		const svc = piServiceInstance as unknown as { releaseSchedulerClient?: (id: string) => void } | null;
+		const svc = engineRuntime.getPiServiceInstance() as unknown as {
+			releaseSchedulerClient?: (id: string) => void;
+		} | null;
 		try {
 			svc?.releaseSchedulerClient?.(taskId);
 		} catch {}
@@ -1393,8 +902,8 @@ const mcpProjects = new McpProjectRuntimeRegistry({
 });
 ClientSession.mcpProjects = mcpProjects;
 pluginMgr.mcpProjects = mcpProjects;
-wireEngineHooks = pluginBridge.wireEngineHooks;
-for (const s of activeEngines()) wireEngineHooks(s);
+engineRuntime.setWireEngineHooks(pluginBridge.wireEngineHooks);
+for (const s of activeEngines()) pluginBridge.wireEngineHooks(s);
 
 // ── 后台执行者登记：所有「无客户端连接也该活着」的组件都在这里启动 ──
 backgroundExecutors.register({
@@ -1434,658 +943,36 @@ function scheduleQuit(): boolean {
 }
 service.onQuit = scheduleQuit;
 
-const SNAPSHOT_BACKPRESSURE_FACTOR = 3;
-const SNAPSHOT_BACKPRESSURE_MIN_BYTES = 262_144;
-const SNAPSHOT_RETRY_MS = 250;
-const ATTACH_SLOW_NOTICE_MS = 8_000;
-
-const serializedCache = new WeakMap<ServerMessage, string>();
-const UNBIND_SHARED_MSG_TYPES = new Set(
-	"new_chat,new_cli_chat,switch_session,switch_conversation,open_scheduled_conversation,open_shared_conversation,take_over_conversation,set_cwd".split(
-		",",
-	),
-);
-const BROKER_ROUTED_MSG_TYPES = new Set(
-	"prompt,new_chat,new_cli_chat,switch_conversation,switch_session,take_over_conversation,open_shared_conversation,dismiss_conversation,rename_conversation,pin_conversation,delete_session,rename_session,pin_session,list_sessions,search_sessions,set_cwd,remove_project".split(
-		",",
-	),
-);
-
-function serializeShared(msg: ServerMessage): string {
-	let s = serializedCache.get(msg);
-	if (s === undefined) {
-		s = JSON.stringify(msg);
-		serializedCache.set(msg, s);
-	}
-	return s;
-}
-
-wss.on("connection", (ws) => {
-	const tracked = ws as TrackedWebSocket;
-	tracked.isAlive = true;
-	tracked.missedPings = 0;
-	ws.on("pong", () => {
-		tracked.isAlive = true;
-		tracked.missedPings = 0;
-		if (typeof tracked.pingSentAt === "number") {
-			tracked.latencyMs = Math.max(0, Math.round(performance.now() - tracked.pingSentAt));
-		}
-	});
-	tracked.pingSentAt = performance.now();
-	try {
-		ws.ping();
-	} catch {}
-
-	service.noteSocketOpen();
-	let clientId: string | null = null;
-	let closed = false;
-	const helloTimer = setTimeout(() => {
-		if (!clientId) ws.close(1008, "Handshake timed out");
-	}, 15_000);
-	helloTimer.unref?.();
-	let lastSnapshotBytes = 0;
-	const pending = new PendingCommandQueue();
-	// 已经过 botExecutionMessageAllowed 校验的消息（避免入队重放时重复消费交互回执）
-	const botCheckedMessages = new WeakSet<ClientMessage>();
-	let attachDone = false;
-	let attachGen = 0;
-	let broker: MultiEngineBroker | null = null;
-	let snapshotRetryTimer: ReturnType<typeof setTimeout> | null = null;
-
-	ws.on("error", (err) => {
-		console.error(`[ws] socket error${clientId ? ` (${clientId})` : ""}:`, err.message);
-		try {
-			ws.close();
-		} catch {}
-	});
-
-	const sendRaw = (msg: ServerMessage): void => {
-		if (closed || ws.readyState !== WebSocket.OPEN) return;
-		if (
-			(msg.type === "snapshot" || msg.type === "snapshot_delta") &&
-			lastSnapshotBytes > 0 &&
-			ws.bufferedAmount > Math.max(SNAPSHOT_BACKPRESSURE_MIN_BYTES, SNAPSHOT_BACKPRESSURE_FACTOR * lastSnapshotBytes)
-		) {
-			// 无论丢弃的是 snapshot 还是 snapshot_delta，底层 emittedRev 与 MessageWindowTap 都已前移，
-			// 重试必须强制全量 snapshot，避免客户端 baseRev 断链陷入反复 resync
-			if (!snapshotRetryTimer) {
-				snapshotRetryTimer = setTimeout(() => {
-					snapshotRetryTimer = null;
-					if (!service.dispatchSharedConversationMessage?.(clientId ?? "", { type: "get_state" })) {
-						(broker?.getActiveSession() ?? service.get(clientId ?? ""))?.flushSnapshot(true);
-					}
-				}, SNAPSHOT_RETRY_MS);
-			}
-			return;
-		}
-		const wire = serializeShared(msg);
-		if (msg.type === "snapshot") lastSnapshotBytes = wire.length * 2;
-		ws.send(wire);
-	};
-
-	const baseWindowConfig = readMessageWindowConfig(process.env);
-	const windowTap = new MessageWindowTap(sendRaw, baseWindowConfig);
-	const sendShared = (msg: ServerMessage): void => {
-		const shared = clientId ? service.sharedConversationTarget?.(clientId) : undefined;
-		windowTap.setScope(
-			shared ? `shared:${JSON.stringify([shared.ownerClientId, shared.conversationId])}` : `local:${clientId}`,
-		);
-		windowTap.accept(msg);
-	};
-	const send = (msg: ServerMessage): void => {
-		if (
-			clientId &&
-			service.sharedConversationTarget?.(clientId) &&
-			(msg.type === "snapshot" ||
-				msg.type === "snapshot_delta" ||
-				msg.type === "tool_delta" ||
-				msg.type === "message_delta" ||
-				msg.type === "terminal_output" ||
-				msg.type === "terminal_list" ||
-				msg.type === "terminal_exit")
-		)
-			return;
-		if (msg.type === "snapshot" || msg.type === "snapshot_delta") windowTap.setScope(`local:${clientId}`);
-		windowTap.accept(msg);
-	};
-
-	const removePluginSender = pluginMgr.addSender(
-		(msg) => {
-			// Task sockets receive only their executor/session events. Global plugin
-			if (!clientId || clientId.startsWith("device-task-")) return;
-			send(msg);
-		},
-		() => clientId,
-	);
-
-	const applyDomConsent = (pluginId: string, granted: boolean): void => {
-		void pluginMgr
-			.setDomConsent(pluginId, granted)
-			.then((r) => {
-				const cs2 = clientId ? service.get(clientId) : undefined;
-				if (r.error) cs2?.emitNotice("warning", `DOM 授权失败：${r.error}`, `DOM consent failed: ${r.error}`);
-				else if (r.changed)
-					cs2?.emitNotice(
-						"info",
-						granted ? `已授权插件「${pluginId}」完全 DOM 访问` : `已撤销插件「${pluginId}」完全 DOM 访问`,
-						granted
-							? `Granted full DOM access to plugin "${pluginId}"`
-							: `Revoked full DOM access from plugin "${pluginId}"`,
-					);
-			})
-			.catch(() => {});
-	};
-
-	const engineRoutes = createWsEngineRoutes({
-		clientId: () => clientId,
-		isClosed: () => closed,
-		broker: () => broker,
-		ensureEngine,
-		resolveClientEngine,
-		setClientEngine,
-		send,
-		sendShared,
-		buildReady: (cid) => readyMsg(cid),
-		nextAttachGen: () => ++attachGen,
-		getAttachGen: () => attachGen,
-		setAttachDone: (done) => {
-			attachDone = done;
-		},
-		drainPending: () => pending.drain(),
-		dispatch: (m) => dispatch(m),
-		pluginMgr: () => pluginMgr,
-		managed: () => MANAGED,
-		managedRefusal: (type, managed) => managedRefusal(type, managed),
-		broadcastEngineStatuses: (list) => {
-			const payload = JSON.stringify({ type: "engines_status", engines: list });
-			for (const c of wss.clients) {
-				if (c.readyState === WebSocket.OPEN) {
-					try {
-						c.send(payload);
-					} catch {}
-				}
-			}
-		},
-	});
-
-	const dispatch = (msg: ClientMessage, wireBytes?: number): void => {
-		if (!clientId) {
-			if (!pending.push(msg, wireBytes)) ws.close(1009, "Pending command budget exceeded");
-			return;
-		}
-		if (closed || ws.readyState !== WebSocket.OPEN) return;
-		// 握手前入队的消息在 hello 之后重放：此时 clientId 才确定，必须补做 Bot 能力校验，
-		// 不能因为没走 ws.on("message") 的握手前检查就绕过白名单。
-		if (!botCheckedMessages.has(msg)) {
-			try {
-				if (!botExecutionMessageAllowed(clientId, msg.type, msg)) {
-					ws.close(1008, "Bot control command denied");
-					return;
-				}
-			} catch {
-				ws.close(1008, "Invalid Bot execution capability");
-				return;
-			}
-			botCheckedMessages.add(msg);
-		}
-
-		if (msg.type === "switch_engine") {
-			// 切引擎前先解除任意引擎上的共享会话绑定，防止残留只读视图锁死页面
-			service.closeSharedConversation?.(clientId);
-			void engineRoutes.handleSwitchEngine(msg);
-			return;
-		}
-
-		if (msg.type === "update_engine") {
-			void engineRoutes.handleUpdateEngine(msg);
-			return;
-		}
-
-		if (msg.type === "uninstall_engine") {
-			void engineRoutes.handleUninstallEngine(msg);
-			return;
-		}
-
-		if (msg.type === "check_engines") {
-			engineRoutes.handleCheckEngines(msg.force);
-			return;
-		}
-
-		const cs = broker?.getActiveSession() ?? service.get(clientId);
-		if (!cs || !attachDone) {
-			if (!pending.push(msg, wireBytes)) ws.close(1009, "Pending command budget exceeded");
-			return;
-		}
-		if (msg.type === "load_earlier_messages") {
-			const sharedTarget = service.sharedConversationTarget?.(clientId);
-			if (sharedTarget && msg.conversationId && msg.conversationId !== sharedTarget.conversationId) return;
-			windowTap.setScope(
-				sharedTarget
-					? `shared:${JSON.stringify([sharedTarget.ownerClientId, sharedTarget.conversationId])}`
-					: `local:${clientId}`,
-			);
-			let handled = windowTap.loadEarlier({
-				count: msg.count,
-				all: msg.all,
-				conversationId: msg.conversationId,
-				beforeId: msg.beforeId,
-				before: msg.before,
-				historyGeneration: msg.historyGeneration,
-			});
-			if (!handled && cs) {
-				const shared = service.sharedConversationTarget?.(clientId);
-				const historyOwner = shared?.owner ?? cs;
-				const activeId =
-					shared?.conversationId ??
-					(typeof cs.activeConversationId === "function" ? cs.activeConversationId() : undefined);
-				const convId = msg.conversationId || activeId;
-				if (shared && convId !== shared.conversationId) return;
-				const full = convId ? historyOwner.getMessagesOfConversation?.(convId) : undefined;
-				if (convId && full && full.length > 0) {
-					windowTap.rehydrate(convId, full, msg.before);
-					handled = windowTap.loadEarlier({
-						count: msg.count,
-						all: msg.all,
-						conversationId: convId,
-						beforeId: msg.beforeId,
-						before: msg.before,
-						historyGeneration: msg.historyGeneration,
-					});
-				}
-				if (!handled && (!msg.conversationId || msg.conversationId === activeId)) {
-					if (!service.dispatchSharedConversationMessage?.(clientId, { type: "get_state" })) cs.flushSnapshot(true);
-				}
-			}
-			return;
-		}
-		const refusal = managedRefusal(msg.type, MANAGED) ?? tabsRefusal(msg.type, TABS);
-		if (refusal) {
-			// 请求型消息必须回它自己的结果包（notice 只是附加提示），否则等待方永久 loading。
-			refuse(msg, { text: refusal, textEn: refusal, error: refusal }, send);
-			return;
-		}
-		const cidForRoute = clientId;
-		// 导航/切换类消息在进入多引擎 broker 之前统一解除跨引擎共享绑定，避免残留 pi 侧只读共享会话。
-		if (UNBIND_SHARED_MSG_TYPES.has(msg.type)) service.closeSharedConversation?.(cidForRoute);
-		if (broker && BROKER_ROUTED_MSG_TYPES.has(msg.type)) {
-			void broker
-				.routeMessage(msg)
-				.then(({ handled, targetCs, targetService, rewrittenMsg }) => {
-					if (!handled && targetCs && !closed) {
-						dispatchToSession(rewrittenMsg ?? msg, targetCs, targetService ?? service, cidForRoute);
-						if (msg.type === "switch_session" && (targetService ?? service).sharedConversationTarget?.(cidForRoute))
-							broker?.clearPendingSessionTarget();
-					}
-				})
-				.catch((err) => {
-					if (closed) return;
-					const message = err instanceof Error ? err.message : String(err);
-					send({
-						type: "notice",
-						level: "error",
-						text: `操作失败：${message}`,
-						textEn: `Operation failed: ${message}`,
-					});
-				});
-			return;
-		}
-		dispatchToSession(msg, cs, service, cidForRoute);
-	};
-
-	const dispatchToSession = (
-		msg: ClientMessage,
-		cs: DispatchSession,
-		targetSvc: EngineService,
-		clientId: string,
-	): void => {
-		try {
-			if (targetSvc.dispatchSharedConversationMessage?.(clientId, msg)) return;
-			if (handleInteractiveResponseMessage(msg, cs, targetSvc, clientId, send)) return;
-			if (handleFileMessage(msg, cs)) return;
-			if (handleScmMessage(msg, cs, send)) return;
-			if (handleBgServerMessage(msg, cs)) return;
-			if (handlePresetAndDshMessage(msg, cs)) return;
-			if (handleModelAndProviderMessage(msg, cs)) return;
-			const cliPasteClientId = clientId;
-			const cliPasteSettings = sharedStateStore.getSettingsSnapshot(cliPasteClientId);
-			if (
-				handleTerminalMessage(msg, cs, {
-					clientId: cliPasteClientId,
-					dataDir: DATA_DIR,
-					settings: cliPasteSettings,
-					send,
-					materializeAttachments: (attachments, conversationId, pasteText) =>
-						materializeNativeCliReferences(attachments, {
-							clientId: cliPasteClientId,
-							settings: cliPasteSettings,
-							dataDir: DATA_DIR,
-							pasteText,
-							readPage: async (req, signal) => {
-								if (!cs.pageCall) throw new Error("This engine cannot read browser references");
-								return cs.pageCall(req, signal, conversationId);
-							},
-							readConversation: async (source, signal) => {
-								if (!cs.readQuickAskConversation) throw new Error("This engine cannot read conversation references");
-								return cs.readQuickAskConversation(source, signal);
-							},
-						}),
-				})
-			)
-				return;
-			if (handleSessionLifecycleMessage(msg, cs, send, targetSvc, clientId, sendShared)) return;
-			if (handlePlanAndGoalMessage(msg, cs)) return;
-			if (handleScheduleMessage(msg, scheduler, send)) return;
-			if (handleRemoteSshMessage(msg, remoteSshService, send)) return;
-			if (handleSettingsMessage(msg, cs, send)) return;
-			if (handleCanvasMessage(msg, DATA_DIR, canvasOrchestrator, send, { runBase: cs.cwd })) return;
-			if (
-				handlePluginMessage(msg, {
-					pluginMgr,
-					pluginInstaller,
-					cs,
-					clientId,
-					send,
-					dataDir: DATA_DIR,
-					cwd: CWD,
-					clients: wss.clients,
-					pendingPathRequests,
-					pendingPermissionRequests,
-					pendingDomConsents,
-					findDomConsentById,
-					applyDomConsent,
-					pushPluginGrants,
-					pushPluginPermissions,
-					reloadPluginsAndPush,
-					confirmPluginInstallHelper,
-				})
-			)
-				return;
-
-			dispatchInlineMessage(
-				{ msg, cs, clientId },
-				{
-					send,
-					sendShared,
-					isClosed: () => closed,
-					service: () => service,
-					scheduler: () => scheduler,
-					unifiedSessionIndex: () => unifiedSessionIndex,
-					supervisor: () => Boolean(ORIGIN.supervisor),
-					scheduleQuit,
-				},
-			);
-		} catch (err) {
-			console.error(`[dispatch error on "${msg.type}"]:`, err);
-			if (!closed) {
-				send({
-					type: "notice",
-					level: "error",
-					text: `操作「${msg.type}」执行出错：${err instanceof Error ? err.message : String(err)}`,
-					textEn: `Error executing "${msg.type}": ${err instanceof Error ? err.message : String(err)}`,
-				});
-			}
-		}
-	};
-
-	const readyMsg = (cid: string): ServerMessage => ({
-		type: "ready",
-		clientId: cid,
-		serverVersion: VERSION,
-		protocolVersion: PROTOCOL_VERSION,
-		engine: resolveClientEngine(cid),
-		engineCapabilities: ensureEngine(resolveClientEngine(cid)).getCapabilities?.(),
-		appVersion: appVersion(),
-		buildId: buildId(),
-		runId: SERVER_RUN_ID,
+wss.on(
+	"connection",
+	createWsConnectionHandler({
+		service,
+		runtime: engineRuntime,
+		pluginMgr,
+		pluginInstaller,
+		pluginBridge,
+		scheduler,
+		remoteSshService,
+		canvasOrchestrator,
+		sharedStateStore,
+		unifiedSessionIndex,
+		wss,
+		dataDir: DATA_DIR,
+		cwd: CWD,
+		host: HOST,
 		managed: MANAGED,
-		tabs: TABS ? [...TABS] : undefined,
-		service: SERVICE_INFO ?? undefined,
-		engines: getCachedEngineStatuses(),
-		serverNow: Date.now(),
-	});
-
-	ws.on("message", (data) => {
-		tracked.isAlive = true;
-		tracked.missedPings = 0;
-		const wireBytes = Array.isArray(data) ? data.reduce((n, chunk) => n + chunk.length, 0) : data.byteLength;
-		if (!clientId && wireBytes > MAX_PRE_HELLO_WS_BYTES) {
-			ws.close(1009, "Handshake message too large");
-			return;
-		}
-		let parsed: unknown;
-		try {
-			parsed = JSON.parse(data.toString());
-		} catch {
-			return;
-		}
-		if (!isClientMessageEnvelope(parsed)) return;
-		if (!isClientMessageWithinByteLimit(parsed.type, wireBytes, !!clientId)) {
-			ws.close(1009, "Message budget exceeded");
-			return;
-		}
-		const msg = parsed as ClientMessage;
-		try {
-			const botClientId = clientId ?? (msg.type === "hello" ? msg.clientId : undefined);
-			if (botClientId && !botExecutionMessageAllowed(botClientId, msg.type, msg)) {
-				ws.close(1008, "Bot control command denied");
-				return;
-			}
-			if (botClientId) botCheckedMessages.add(msg);
-		} catch {
-			ws.close(1008, "Invalid Bot execution capability");
-			return;
-		}
-
-		if (msg.type === "hello") {
-			clearTimeout(helloTimer);
-			windowTap.updateConfig(resolveClientMessageWindowConfig(baseWindowConfig, msg.viewportWidth));
-			if (clientId) {
-				if (!closed) send(readyMsg(clientId));
-				return;
-			}
-			const requestedCid = validateClientId(msg.clientId);
-			const resumeCandidate = validateClientId((msg as { resumeClientId?: string }).resumeClientId);
-			let cid = requestedCid ?? randomUUID();
-			// 新标签页/杀浏览器重开时，若上次的 clientId 在内存中仍存活且当前无活跃连接（sinkCount === 0），自动接管以续播流式过程
-			if (resumeCandidate && resumeCandidate !== requestedCid && (!requestedCid || !service.get(requestedCid))) {
-				const orphanSession = service.get(resumeCandidate) as
-					(DispatchSession & { disposed?: boolean; sinkCount?: () => number }) | undefined;
-				if (
-					orphanSession &&
-					!orphanSession.disposed &&
-					typeof orphanSession.sinkCount === "function" &&
-					orphanSession.sinkCount() === 0 &&
-					botExecutionMessageAllowed(resumeCandidate, msg.type, msg)
-				) {
-					cid = resumeCandidate;
-				}
-			}
-			clientId = cid;
-			if (msg.locale) {
-				const code = msg.locale.trim().slice(0, 16);
-				if (code) sharedStateStore.saveLocale(cid, code);
-			}
-			if (!closed) {
-				send(readyMsg(cid));
-				void probeAllEngines().then((engines) => {
-					if (!closed) send({ type: "engines_status", engines });
-				});
-				if (autoGeneratedToken) {
-					send({
-						type: "notice",
-						level: "info",
-						text: `零信任保护：服务监听在非回环地址 (${HOST})，已生成访问口令并写入 ${configFilePath(DATA_DIR)}（0600）。`,
-						textEn: `Zero-Trust: Server is bound to non-loopback (${HOST}); an access token was generated and stored in ${configFilePath(DATA_DIR)} (0600).`,
-					});
-				} else if (!isLoopbackHost(HOST) && !AUTH_TOKEN && ALLOW_INSECURE_NO_AUTH) {
-					send({
-						type: "notice",
-						level: "warning",
-						text: `安全告警：服务监听在非回环地址 (${HOST}) 且开启了免密模式，局域网设备可在未授权状态下访问与执行命令！`,
-						textEn: `Security Warning: Server is bound to non-loopback (${HOST}) in insecure mode; any device on the network can access without authentication!`,
-					});
-				}
-			}
-			const slowTimer = setTimeout(() => {
-				if (closed) return;
-				send({
-					type: "notice",
-					level: "warning",
-					text: "会话初始化耗时较长（可能在扫描工作区目录），请稍候…",
-					textEn: "Session init is taking a while (possibly scanning the workspace) — hang on…",
-				});
-			}, ATTACH_SLOW_NOTICE_MS);
-			if (!cid.startsWith("device-task-")) {
-				broker = new MultiEngineBroker({
-					clientId: cid,
-					initialEngine: resolveClientEngine(cid),
-					allEngines: ENGINE_IDS,
-					ensureEngine,
-					probeEngine: (engine, force) => probeEngine(engine, force),
-					getHiddenEngines: () => sharedStateStore.getSettingsSnapshot(cid).hiddenEngines ?? ["agy"],
-					getDefaultEngine: () => sharedStateStore.getSettingsSnapshot(cid).defaultEngine,
-					getRemovedProjects: () => sharedStateStore.getRemovedProjects(cid),
-					send,
-					sendShared,
-					sessionIndex: unifiedSessionIndex,
-					runningRegistry: globalRunningRegistry,
-					isPiElsewhereEnabled: () => Boolean(sharedStateStore.getSettingsSnapshot("").piElsewhereEnabled),
-					buildReady: (engine) => {
-						setClientEngine(cid, engine);
-						return readyMsg(cid);
-					},
-					onEngineChanged: (engine) => {
-						setClientEngine(cid, engine);
-					},
-					onDefaultEngineSelected: (engine) => {
-						sharedStateStore.saveSettings(cid, { defaultEngine: engine });
-						broker?.getActiveSession()?.pushSettings?.();
-					},
-					onAfterActiveAttach: (_engine, nextCs) => {
-						nextCs.flushSnapshot(true); // 随全量快照原子携带 engineChrome（goalMode/presets/permission）
-						nextCs.pushSettings();
-						void nextCs.listModels();
-						void nextCs.pushProjects();
-						void nextCs.listCommands?.();
-						void nextCs.refreshAgentPresets?.();
-						void nextCs.refreshPermission?.();
-						void nextCs.refreshPermissionOptions?.();
-						nextCs.pushClaudePermission?.();
-						void nextCs.listBgServers();
-					},
-				});
-			}
-			const helloSvc = ensureEngine(resolveClientEngine(cid));
-			const helloGen = ++attachGen;
-			(broker ? broker.attachInitial() : helloSvc.attach(cid, send, sendShared))
-				.then((cs) => {
-					clearTimeout(slowTimer);
-					if (closed) {
-						if (broker) broker.dispose();
-						else helloSvc.detach(cid, send);
-						return;
-					}
-					if (helloGen !== attachGen) {
-						if (broker) broker.dispose();
-						else helloSvc.detach(cid, send);
-						return;
-					}
-					pluginMgr
-						.ensureLoaded(() => service.get(cid)?.getLang() ?? "en")
-						.then((plugins) => {
-							if (closed) return;
-							send({ type: "unread_state", unreadKeys: unifiedSessionIndex.listUnreadKeys() });
-							send({ type: "plugins", plugins, epoch: pluginMgr.epoch });
-							send({
-								type: "plugin_catalog",
-								entries: pluginMgr.catalog(),
-								epoch: pluginMgr.catalogEpochValue,
-							});
-							pluginMgr.notifyAttach(cid);
-							send({ type: "plugin_panel_items", groups: pluginMgr.panelGroups() });
-							send({ type: "plugin_grants", grants: pluginMgr.grants.list() });
-							send({ type: "plugin_permissions", grants: pluginMgr.permGrants.list() });
-							service.applyPluginCommandCatalog();
-							cs.flushSnapshot(true);
-							void cs.pushProjects();
-							void cs.refreshSessions();
-							try {
-								send({ type: "scheduler_tasks", tasks: scheduler.list() });
-							} catch {}
-							replayQueued();
-						})
-						.catch(() => {
-							if (closed) return;
-							cs.flushSnapshot(true);
-							void cs.pushProjects();
-							void cs.refreshSessions();
-							replayQueued();
-						});
-					if (msg.locale) void service.setLocale(cid, msg.locale);
-					const replayQueued = (): void => {
-						attachDone = true;
-						for (const m of pending.drain()) dispatch(m);
-					};
-				})
-				.catch((err: unknown) => {
-					clearTimeout(slowTimer);
-					if (closed) {
-						service.detach(cid, send);
-					}
-					clearTimeout(slowTimer);
-					if (err instanceof QuiesceRejectedError) {
-						closed = true;
-						if (ws.readyState === WebSocket.OPEN) {
-							try {
-								ws.close(4403, "quiesced");
-							} catch {}
-							setTimeout(() => {
-								try {
-									if (ws.readyState !== WebSocket.CLOSED) ws.terminate?.();
-								} catch {}
-							}, 500);
-						} else {
-							try {
-								ws.terminate?.();
-							} catch {}
-						}
-						return;
-					}
-					pending.clear();
-					send({
-						type: "notice",
-						level: "error",
-						text: `会话初始化失败：${(err as Error).message}`,
-						textEn: `Failed to initialize session: ${(err as Error).message}`,
-					});
-				});
-			return;
-		}
-
-		dispatch(msg, wireBytes);
-	});
-
-	ws.on("close", () => {
-		clearTimeout(helloTimer);
-		service.noteSocketClose();
-		closed = true;
-		pending.clear();
-		removePluginSender();
-		if (snapshotRetryTimer) {
-			clearTimeout(snapshotRetryTimer);
-			snapshotRetryTimer = null;
-		}
-		if (broker) {
-			broker.dispose();
-			broker = null;
-		} else if (clientId) {
-			service.detach(clientId, send);
-		}
-		if (clientId) {
-			clientEngines.delete(clientId);
-		}
-	});
-});
+		tabs: TABS,
+		originSupervisor: ORIGIN.supervisor,
+		scheduleQuit,
+		getAuthToken: () => AUTH_TOKEN,
+		autoGeneratedToken,
+		allowInsecureNoAuth: ALLOW_INSECURE_NO_AUTH,
+		serverRunId: SERVER_RUN_ID,
+		buildId,
+		appVersion,
+		serviceInfo: SERVICE_INFO,
+	}),
+);
 
 if (process.env[RESTART_CHILD_ENV] === "1") {
 	const deadline = Date.now() + 20_000;

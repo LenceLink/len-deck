@@ -2,9 +2,7 @@ import { startTurnTiming, finishTurnTiming } from "../turn-timing.js";
 import { sleep } from "../async-utils.js";
 import { DEFAULT_DSH_CAPABILITIES } from "../engine-capabilities.js";
 import { conversationRowKind } from "../conversation-rows.js";
-import type { AgentEngineCapabilities, EngineId } from "../protocol.js";
-import { mergeQuickAskSettings, normalizeQuickAskSettings, type QuickAskSettings } from "../quick-ask-settings.js";
-import { normalizeBotDraftSettings } from "../bot-draft-settings.js";
+import type { AgentEngineCapabilities } from "../protocol.js";
 import { resolveQuickAskConversation } from "../domains/quick-ask.js";
 import { isDefaultTitle, SNAPSHOT_INTERVAL_MS } from "../domains/session-common.js";
 import { SettingsPresetHost, SnapshotSchedulerHost } from "../domains/session-core/index.js";
@@ -46,14 +44,7 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { BgTaskCoordinator } from "../domains/bg-tasks.js";
-import {
-	ClientStateStore,
-	DEFAULT_RETRY_MAX_ATTEMPTS,
-	normalizeBgCleanupMinutes,
-	normalizePathKey,
-	normalizeToolWatchdogTimeoutMs,
-	settingsPresetToUi,
-} from "../client-state.js";
+import { ClientStateStore, normalizePathKey } from "../client-state.js";
 import {
 	normalizeUiLayout,
 	DEFAULT_AGY_STEER_DELAY_SEC,
@@ -63,14 +54,6 @@ import {
 	DEFAULT_KEEP_RECENT_MESSAGES,
 	RECENT_PROJECTS_MAX,
 } from "../client-state.js";
-import { PLAN_MODE_SYSTEM_PROMPT } from "../plan-mode.js";
-import {
-	buildDshFallbackPromptSections,
-	buildDshFallbackPromptSourceDefaults,
-	buildDshFallbackSystemPrompt,
-	type DshFallbackPromptInput,
-} from "./dsh-fallback-prompt.js";
-import { buildToolsSchemaText, type ToolSchemaEntry } from "../prompt-composer.js";
 import { FilesService, workspacePath, desktopDirWire } from "../files-service.js";
 import { SandboxManager, isSameOrSubpath, evaluateSandboxJail } from "../sandbox-service.js";
 import { assertEngineWorkspaceSupported } from "../sandbox-engines.js";
@@ -113,17 +96,47 @@ import type {
 	SessionSummary,
 	UiMessage,
 	UiServiceInfo,
-	UiSettingsState,
 	UiSkillInfo,
 	UiState,
-	UiLayoutPrefs,
 	DshPatchFileInfo,
 } from "../protocol.js";
 import { launchOrigin, toServiceInfo } from "../launch-origin.js";
 import { DshRuntime, loadDeepSeekKey, type DshAgentPreset } from "./dsh-client.js";
 import {
-	filterEnabledModels,
-	isProviderDisabled,
+	DEFAULT_MODEL,
+	DSH_MODELS,
+	applySavedModelHost,
+	clearDefaultModelHost,
+	listModelsHost,
+	pushDefaultModelHost,
+	resolveModelMetaHost,
+	setDefaultModelHost,
+	setModelHost,
+	setThinkingHost,
+	type DshModelMetaResult,
+} from "./dsh-models-host.js";
+import {
+	applyPersonaHost,
+	buildPersonaEnvHost,
+	pushSettingsHost,
+	refreshPromptInfoHost,
+	refreshSettingsHost,
+	setSettingsHost,
+	type DshSettings,
+	type DshSettingsPatch,
+} from "./dsh-settings-host.js";
+import {
+	applyGoalChangeHost,
+	clearGoalHost,
+	emitGoalStatusHost,
+	setGoalHost,
+	setGoalPrefsHost,
+	startGoalWizardHost,
+	type DshGoalChangeData,
+	type DshGoalOptions,
+	type DshGoalWizardOptions,
+} from "./dsh-goal-host.js";
+import {
 	resolveProviderCredential,
 	listCustomModelsFromConfig,
 	isModelProtocolSupportedByEngine,
@@ -182,19 +195,6 @@ const PERMISSION_DEFAULT_PRESET = "workspace-write-never";
 const PERMISSION_OFFERED = ["read-only", "workspace-write-never", "danger-full-access"];
 const DEFAULT_CONV_TITLE = "新对话";
 const DEFAULT_CONV_TITLE_EN = "New chat";
-const DEFAULT_MODEL = "deepseek-v4-flash";
-
-const DSH_MODELS = [
-	{ id: "deepseek-v4-flash", name: "DeepSeek V4 Flash", provider: "deepseek", vision: false },
-	{ id: "deepseek-v4-pro", name: "DeepSeek V4 Pro", provider: "deepseek", vision: false },
-	{
-		id: "deepseek-v4-flash-vision-exp",
-		name: "DeepSeek V4 Flash Vision (exp)",
-		provider: "deepseek",
-		vision: true,
-	},
-];
-
 interface DshConversation {
 	id: string;
 	sessionId: string;
@@ -238,56 +238,6 @@ interface DshConversation {
 	liveChunks: boolean;
 	streamAnchor: number;
 	streamTurn: number;
-}
-
-interface DshSettings {
-	promptMode: "append" | "replace";
-	customSystemPrompt: string;
-	disabledSkills: string[];
-	disabledExtensions: string[];
-	terminalToolsEnabled: boolean;
-	terminalBash: boolean;
-	terminalBashIdleMs: number;
-	terminalBashMaxForegroundMs: number;
-	toolWatchdogTimeoutMs: number;
-	bgAutoCleanupMin: number;
-	engineIdleTimeoutMin?: number;
-	engineKeepCount?: number;
-	agyMagpieDualRoute?: boolean;
-	agyMagpieGatewayUrl?: string;
-	questionnaireEnabled: boolean;
-	toolApprovalEnabled: boolean;
-	parallelReminderEnabled: boolean;
-	autoResumeOnRestart?: boolean;
-	goalModeEnabled: boolean;
-	thinkingWrap: boolean;
-	toolAutoCollapse?: boolean;
-	toolsWrap: boolean;
-	mergeWorkCluster?: boolean;
-	billionContextEnabled?: boolean;
-	agyNativeRollback?: boolean;
-	agySteerOnSend?: boolean;
-	agySteerDelaySec?: number;
-	toolImagesEnabled: boolean;
-	keepRecentMessages: number;
-	showForkedParentSessions: boolean;
-	retainFinishedConversations: boolean;
-	archivedSessions?: string[];
-	hiddenEngines?: string[];
-	defaultEngine?: EngineId;
-	openRecentSessionOnProjectSwitch: boolean;
-	disabledPlugins: string[];
-	uiLayout: UiLayoutPrefs;
-	reviewPrompt: string;
-	defaultAgentPreset: string;
-	defaultPermissionPreset: string;
-	quickPhrases: string[];
-	quickPhrasesEnabled: boolean;
-	minimalNewChat: boolean;
-	preserveDraftAcrossConversations: boolean;
-	promptTemplate?: string;
-	promptOverrides?: Record<string, string>;
-	promptDisabled?: string[];
 }
 
 const DEFAULT_SETTINGS: DshSettings = {
@@ -338,15 +288,15 @@ export class DshClientSession implements DispatchSession {
 	readonly clientId: string;
 	cwd: string;
 	private roots: string[] = [];
-	private readonly stateStore: ClientStateStore;
+	readonly stateStore: ClientStateStore;
 	private readonly sessionRoot: string;
 	private readonly dataDir: string;
-	private readonly agentDir: string;
+	readonly agentDir: string;
 	private userTerminals: TerminalManager;
 
-	private runtime!: DshRuntime;
-	private convs = new Map<string, DshConversation>();
-	private activeId = "";
+	runtime!: DshRuntime;
+	convs = new Map<string, DshConversation>();
+	activeId = "";
 	private convSeq = 0;
 	private pendingQuestion: NonNullable<UiState["pendingQuestion"]> | null = null;
 	private turnDiffCaptures = new Map<
@@ -355,7 +305,7 @@ export class DshClientSession implements DispatchSession {
 	>();
 	private turnDiffsBySession = new Map<string, UiTurnDiff[]>();
 
-	private goalPrefs = { reviewModel: null as string | null, maxRounds: 2, locked: false };
+	goalPrefs = { reviewModel: null as string | null, maxRounds: 2, locked: false };
 
 	private sinks = new Set<(msg: ServerMessage) => void>();
 	private pendingNotices: ServerMessage[] = [];
@@ -382,10 +332,10 @@ export class DshClientSession implements DispatchSession {
 	private switchingWorkspace = false;
 	private workspaceGeneration = 0;
 
-	private model = DEFAULT_MODEL;
-	private modelProvider = "deepseek";
-	private modelDisplayName = "DeepSeek V4 Flash";
-	private modelVision = false;
+	model = DEFAULT_MODEL;
+	modelProvider = "deepseek";
+	modelDisplayName = "DeepSeek V4 Flash";
+	modelVision = false;
 	thinkingLevel = "high";
 
 	private static readonly RUNTIME_RESTART_WINDOW_MS = 60_000;
@@ -402,8 +352,8 @@ export class DshClientSession implements DispatchSession {
 	private retentionTimer: ReturnType<typeof setInterval> | null = null;
 	private retentionOnce: ReturnType<typeof setTimeout> | null = null;
 
-	private settings: DshSettings = { ...DEFAULT_SETTINGS };
-	private skillsCache: UiSkillInfo[] = [];
+	settings: DshSettings = { ...DEFAULT_SETTINGS };
+	skillsCache: UiSkillInfo[] = [];
 	private runtimeGen = 0;
 	private agentPresets: DshAgentPreset[] = [];
 	private agentPresetDefault = PRESET_DEFAULT_ID;
@@ -411,10 +361,10 @@ export class DshClientSession implements DispatchSession {
 	private permissionOptions: DshPermissionOption[] = [];
 	private presetCloneIds: string[] = [];
 
-	private cachedEffectiveSystemPrompt = "";
-	private cachedToolsSchema = "";
-	private cachedPromptSections: { name: string; text: string; chars: number }[] = [];
-	private cachedPromptSourceDefaults: Record<string, string> = {};
+	cachedEffectiveSystemPrompt = "";
+	cachedToolsSchema = "";
+	cachedPromptSections: { name: string; text: string; chars: number }[] = [];
+	cachedPromptSourceDefaults: Record<string, string> = {};
 
 	private readonly files: FilesService;
 	private readonly bg: BgTaskCoordinator;
@@ -424,7 +374,7 @@ export class DshClientSession implements DispatchSession {
 		this.bridgeCancellation.abort();
 		this.bridgeCancellation = new AbortController();
 	}
-	private readonly markerSvc: MarkerService;
+	readonly markerSvc: MarkerService;
 	private readonly modelAdmin: ModelAdminService;
 
 	onToolEvent:
@@ -1193,7 +1143,7 @@ export class DshClientSession implements DispatchSession {
 		return conv;
 	}
 
-	private get conv(): DshConversation {
+	get conv(): DshConversation {
 		return this.convs.get(this.activeId)!;
 	}
 
@@ -1832,7 +1782,7 @@ export class DshClientSession implements DispatchSession {
 		if (this.sinks.size === 0) this.files.unwatchDir();
 	}
 
-	private emit(msg: ServerMessage): void {
+	emit(msg: ServerMessage): void {
 		if (this.disposed) return;
 		// eslint-disable-next-line unicorn/no-useless-spread -- snapshot: handlers may unsubscribe mid-emit
 		for (const sink of [...this.sinks]) sink(msg);
@@ -2212,7 +2162,7 @@ export class DshClientSession implements DispatchSession {
 		return removed;
 	}
 
-	private quiesceBlocked(): boolean {
+	quiesceBlocked(): boolean {
 		if (!this.isQuiesced?.()) return false;
 		this.emit({
 			type: "notice",
@@ -2287,7 +2237,7 @@ export class DshClientSession implements DispatchSession {
 		}
 	}
 
-	private async promptConv(
+	async promptConv(
 		conv: DshConversation,
 		text: string,
 		attachments?: PromptAttachment[],
@@ -3526,725 +3476,66 @@ export class DshClientSession implements DispatchSession {
 		}
 	}
 
-	private dynamicModels = new Set<string>();
-	private customModelsMap = new Map<
+	dynamicModels = new Set<string>();
+	customModelsMap = new Map<
 		string,
 		{ id: string; bareId: string; name: string; provider: string; reasoning: boolean; vision: boolean }
 	>();
 
-	async listModels(): Promise<void> {
-		const known = new Map(DSH_MODELS.map((m) => [m.id, m]));
-		let dynamic: { id: string; name?: string; inputModalities?: string[] }[] = [];
-		try {
-			const res = await this.runtime.listModels();
-			dynamic = res.models ?? [];
-		} catch {}
-		const seen = new Set<string>();
-		const models: { id: string; name: string; provider: string; reasoning: boolean; vision: boolean }[] = [];
-		this.dynamicModels.clear();
-		this.customModelsMap.clear();
-
-		for (const m of DSH_MODELS) {
-			const canonicalId = `deepseek/${m.id}`;
-			seen.add(m.id);
-			seen.add(canonicalId);
-			this.dynamicModels.add(m.id);
-			this.dynamicModels.add(canonicalId);
-			const meta = {
-				id: canonicalId,
-				bareId: m.id,
-				name: m.name,
-				provider: m.provider,
-				reasoning: true,
-				vision: m.vision,
-			};
-			this.customModelsMap.set(canonicalId, meta);
-			this.customModelsMap.set(m.id, meta);
-			models.push({
-				id: canonicalId,
-				name: m.name,
-				provider: m.provider,
-				reasoning: true,
-				vision: m.vision,
-			});
-		}
-
-		for (const m of dynamic) {
-			const canonicalId = m.id.includes("/") ? m.id : `deepseek/${m.id}`;
-			const bareId = m.id.includes("/") ? m.id.slice(m.id.indexOf("/") + 1) : m.id;
-			if (seen.has(m.id) || seen.has(canonicalId)) continue;
-			seen.add(m.id);
-			seen.add(canonicalId);
-			this.dynamicModels.add(m.id);
-			this.dynamicModels.add(canonicalId);
-			const local = known.get(bareId) ?? known.get(m.id);
-			const vision = local?.vision ?? m.inputModalities?.includes("image") ?? false;
-			const name = local?.name ?? m.name ?? bareId;
-			const meta = {
-				id: canonicalId,
-				bareId,
-				name,
-				provider: "deepseek",
-				reasoning: true,
-				vision,
-			};
-			this.customModelsMap.set(canonicalId, meta);
-			this.customModelsMap.set(bareId, meta);
-			models.push({
-				id: canonicalId,
-				name,
-				provider: "deepseek",
-				reasoning: true,
-				vision,
-			});
-		}
-
-		try {
-			const custom = listCustomModelsFromConfig(this.agentDir, (entry) =>
-				isModelProtocolSupportedByEngine("dsh", entry),
-			);
-			for (const c of custom) {
-				const canonicalId = `${c.providerId}/${c.modelId}`;
-				if (seen.has(canonicalId)) continue;
-				seen.add(canonicalId);
-				seen.add(c.modelId);
-				this.dynamicModels.add(canonicalId);
-				this.dynamicModels.add(c.modelId);
-				const meta = {
-					id: canonicalId,
-					bareId: c.modelId,
-					name: c.name,
-					provider: c.providerId,
-					reasoning: c.reasoning ?? true,
-					vision: c.vision ?? false,
-				};
-				this.customModelsMap.set(canonicalId, meta);
-				this.customModelsMap.set(c.modelId, meta);
-				models.push({
-					id: canonicalId,
-					name: c.name,
-					provider: c.providerId,
-					reasoning: c.reasoning ?? true,
-					vision: c.vision ?? false,
-					...(c.credits ? { credits: c.credits } : {}),
-				});
-			}
-		} catch {}
-
-		this.emit({ type: "models", models: filterEnabledModels(models, this.agentDir) });
+	listModels(): Promise<void> {
+		return listModelsHost(this);
 	}
 
-	resolveModelMeta(modelId: string): {
-		meta?: {
-			id: string;
-			bareId: string;
-			name: string;
-			provider: string;
-			reasoning?: boolean;
-			vision?: boolean;
-		};
-		targetProvider: string;
-		bareModelId: string;
-		known: boolean;
-	} {
-		const normId = modelId.trim();
-		const hasSlash = normId.includes("/");
-		let targetProvider = hasSlash ? normId.slice(0, normId.indexOf("/")) : "";
-		let bareModelId = hasSlash ? normId.slice(normId.indexOf("/") + 1) : normId;
-
-		let meta = this.customModelsMap.get(normId) ?? this.customModelsMap.get(bareModelId);
-		if (!meta) {
-			const localDsh = DSH_MODELS.find((m) => m.id === normId || m.id === bareModelId || `deepseek/${m.id}` === normId);
-			if (localDsh) {
-				meta = {
-					id: `deepseek/${localDsh.id}`,
-					bareId: localDsh.id,
-					name: localDsh.name,
-					provider: "deepseek",
-					reasoning: true,
-					vision: localDsh.vision,
-				};
-			} else {
-				try {
-					const customList = listCustomModelsFromConfig(this.agentDir, (entry) =>
-						isModelProtocolSupportedByEngine("dsh", entry),
-					);
-					const hit = customList.find(
-						(c) => `${c.providerId}/${c.modelId}` === normId || c.modelId === normId || c.modelId === bareModelId,
-					);
-					if (hit) {
-						meta = {
-							id: `${hit.providerId}/${hit.modelId}`,
-							bareId: hit.modelId,
-							name: hit.name,
-							provider: hit.providerId,
-							reasoning: hit.reasoning ?? true,
-							vision: hit.vision ?? false,
-						};
-					}
-				} catch {}
-			}
-		}
-
-		if (meta) {
-			targetProvider = meta.provider;
-			bareModelId = meta.bareId;
-		} else if (!targetProvider) {
-			targetProvider = "deepseek";
-		}
-
-		const known =
-			!!meta ||
-			DSH_MODELS.some((m) => m.id === normId || m.id === bareModelId) ||
-			this.dynamicModels.has(normId) ||
-			this.dynamicModels.has(bareModelId);
-
-		return { meta, targetProvider, bareModelId, known };
+	resolveModelMeta(modelId: string): DshModelMetaResult {
+		return resolveModelMetaHost(this, modelId);
 	}
 
 	private applySavedModel(modelId: string): void {
-		const res = this.resolveModelMeta(modelId);
-		if (res.known || res.meta) {
-			this.model = res.bareModelId;
-			this.modelProvider = res.targetProvider;
-			this.modelDisplayName = res.meta?.name ?? res.bareModelId;
-			this.modelVision = res.meta?.vision ?? false;
-		}
+		applySavedModelHost(this, modelId);
 	}
 
-	async setModel(modelId: string): Promise<void> {
-		const { meta, targetProvider, bareModelId, known } = this.resolveModelMeta(modelId);
-		if (!known) {
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: `未知模型：${modelId}`,
-				textEn: `Unknown model: ${modelId}`,
-			});
-			return;
-		}
-
-		if (bareModelId === this.model && targetProvider === this.modelProvider) return;
-
-		// 已关闭服务商不许切过去：这里提前报错，不等启动运行时才炸。
-		if (isProviderDisabled(targetProvider, this.agentDir)) {
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `服务商「${targetProvider}」已在模型设置中关闭，无法切换到它的模型。请先重新启用该服务商。`,
-				textEn: `Provider "${targetProvider}" is disabled in Model Settings, so its models cannot be selected. Re-enable it first.`,
-			});
-			return;
-		}
-
-		const cred = resolveProviderCredential(this.agentDir, targetProvider);
-		if (targetProvider !== "deepseek" && !cred.apiKey && !process.env.DEEPSEEK_API_KEY) {
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: `服务商「${targetProvider}」未配置 API Key，请在模型与服务商设置中填写`,
-				textEn: `Provider "${targetProvider}" has no API Key configured. Please configure it in Model Settings.`,
-			});
-		}
-
-		if ([...this.convs.values()].some((c) => c.isStreaming)) {
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: "有对话正在运行，切换模型将中止当前所有运行（DSH 换模型 = 重启运行时）",
-				textEn:
-					"Conversations are running; switching models aborts all of them (DSH model switch restarts the runtime)",
-			});
-		}
-
-		this.model = bareModelId;
-		this.modelProvider = targetProvider;
-		this.modelDisplayName = meta?.name ?? bareModelId;
-		this.modelVision = meta?.vision ?? false;
-		this.stateStore?.saveProjectModel(this.clientId, this.cwd, modelId, "dsh");
-		if (this.conv.messages.length === 0) {
-			this.stateStore?.saveNewChatModel(modelId, "dsh");
-		}
-
-		try {
-			await this.runtime.restart(bareModelId, targetProvider);
-			this.emit({
-				type: "notice",
-				level: "info",
-				text: `已切换到 ${this.modelDisplayName}`,
-				textEn: `Switched to ${this.modelDisplayName}`,
-			});
-		} catch (err) {
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `切换模型失败：${(err as Error).message}`,
-				textEn: `Failed to switch model: ${(err as Error).message}`,
-			});
-		}
-		this.flushSnapshot(true);
+	setModel(modelId: string): Promise<void> {
+		return setModelHost(this, modelId);
 	}
 
-	async setDefaultModel(modelId: string): Promise<void> {
-		try {
-			const res = this.resolveModelMeta(modelId);
-			if (!res.known && !res.meta) {
-				throw new Error(`未知模型：${modelId}`);
-			}
-			this.stateStore?.saveDefaultModel(modelId, "dsh");
-			this.pushDefaultModel();
-			this.emit({
-				type: "notice",
-				level: "info",
-				text: `🌍 已设全局默认模型 ${modelId}（新项目自动使用，项目记忆优先）`,
-				textEn: `🌍 Global default model set to ${modelId} (new projects follow it; project memory wins)`,
-			});
-		} catch (err) {
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `设置全局默认模型失败：${(err as Error).message}`,
-				textEn: `Failed to set global default model: ${(err as Error).message}`,
-			});
-		}
-		this.flushSnapshot();
+	setDefaultModel(modelId: string): Promise<void> {
+		return setDefaultModelHost(this, modelId);
 	}
 
 	clearDefaultModel(): void {
-		this.stateStore?.saveDefaultModel("", "dsh");
-		this.pushDefaultModel();
-		this.emit({
-			type: "notice",
-			level: "info",
-			text: "🌍 已清除全局默认模型（新项目回到系统默认）",
-			textEn: "🌍 Global default model cleared (new projects use the system default)",
-		});
-		this.flushSnapshot();
+		clearDefaultModelHost(this);
 	}
 
 	pushDefaultModel(): void {
-		const def = this.stateStore?.getDefaultModel("dsh");
-		this.emit({ type: "default_model", modelId: def ? def : null });
+		pushDefaultModelHost(this);
 	}
 
 	setThinking(level: string): void {
-		if (level !== "high") {
-			this.emit({
-				type: "notice",
-				level: "info",
-				text: "DeepSeek V4 仅支持高思考强度",
-				textEn: "DeepSeek V4 only supports high thinking intensity",
-			});
-			return;
-		}
-		this.thinkingLevel = level;
-		this.flushSnapshot();
+		setThinkingHost(this, level);
 	}
-
-	/** 兜底提示词分段构造已抽到 ./dsh-fallback-prompt，这里只把实例状态喂给纯函数 */
-	private fallbackPromptInput(): DshFallbackPromptInput {
-		return {
-			cwd: this.cwd,
-			promptMode: this.settings.promptMode,
-			customSystemPrompt: this.settings.customSystemPrompt,
-			markerGuidance: this.markerSvc.buildGuidance(),
-		};
-	}
-
-	private buildFallbackPromptSections(): { name: string; text: string; chars: number }[] {
-		return buildDshFallbackPromptSections(this.fallbackPromptInput());
-	}
-
-	private buildFallbackSystemPrompt(): string {
-		return buildDshFallbackSystemPrompt(this.fallbackPromptInput());
-	}
-
-	private buildFallbackPromptSourceDefaults(): Record<string, string> {
-		return buildDshFallbackPromptSourceDefaults(this.fallbackPromptInput());
+	private buildPersonaEnv(): { DSH_PERSONA: string; PI_WEB_DSH_CUSTOM_PROMPT: string } {
+		return buildPersonaEnvHost(this);
 	}
 
 	refreshSettings(): void {
-		this.pushSettings();
+		refreshSettingsHost(this);
 	}
 
 	pushSettings(): void {
-		if (this.runtime?.alive && !this.cachedEffectiveSystemPrompt) {
-			void this.refreshPromptInfo().catch(() => {});
-		}
-		const effectiveSystemPrompt = this.cachedEffectiveSystemPrompt || this.buildFallbackSystemPrompt();
-		const promptSourceDefaults =
-			Object.keys(this.cachedPromptSourceDefaults).length > 0
-				? this.cachedPromptSourceDefaults
-				: this.buildFallbackPromptSourceDefaults();
-		const promptSections =
-			this.cachedPromptSections.length > 0 ? this.cachedPromptSections : this.buildFallbackPromptSections();
-		const settings: UiSettingsState = {
-			nativeCliInheritModel: { ...this.stateStore.getSettingsSnapshot(this.clientId).nativeCliInheritModel },
-			...normalizeBotDraftSettings(this.stateStore.getSettingsSnapshot(this.clientId)),
-			...normalizeQuickAskSettings(this.stateStore.getSettingsSnapshot(this.clientId)),
-			steeringMode: "all",
-			followUpMode: "all",
-			promptMode: this.settings.promptMode,
-			customSystemPrompt: this.settings.customSystemPrompt,
-			disabledSkills: this.settings.disabledSkills,
-			disabledExtensions: this.settings.disabledExtensions,
-			disabledAgentTools: [],
-			toolOnDemandTools: [],
-			disabledPluginTools: [],
-			terminalToolsEnabled: this.settings.terminalToolsEnabled,
-			terminalBash: this.settings.terminalBash,
-			terminalBashIdleMs: this.settings.terminalBashIdleMs,
-			terminalBashMaxForegroundMs: this.settings.terminalBashMaxForegroundMs,
-			toolWatchdogTimeoutMs: this.settings.toolWatchdogTimeoutMs,
-			readDirEnabled: true,
-			bgAutoCleanupMin: Number(this.settings.bgAutoCleanupMin ?? 0),
-			engineIdleTimeoutMin: Number(this.settings.engineIdleTimeoutMin ?? 120),
-			engineKeepCount: Number(this.settings.engineKeepCount ?? 0),
-			agyMagpieDualRoute: this.settings.agyMagpieDualRoute === true,
-			agyMagpieGatewayUrl: this.settings.agyMagpieGatewayUrl ?? "http://127.0.0.1:3425",
-			toolLazyLoading: false,
-			codemodeMode: "on",
-			codemodeInlineBudget: 3000,
-			retryMaxAttempts: DEFAULT_RETRY_MAX_ATTEMPTS,
-			softCapTokens: 0,
-			softCapByModel: {},
-			autoCompactionInstructions: "",
-			questionnaireEnabled: this.settings.questionnaireEnabled,
-			toolApprovalEnabled: this.settings.toolApprovalEnabled !== false,
-			approvalPolicy: { allowAll: false, categories: [] },
-			approvalRules: [],
-			goalModeEnabled: this.settings.goalModeEnabled,
-			parallelReminderEnabled: this.settings.parallelReminderEnabled,
-			autoResumeOnRestart: this.stateStore.getSettingsSnapshot(this.clientId).autoResumeOnRestart ?? true,
-			thinkingWrap: this.settings.thinkingWrap,
-			toolAutoCollapse: this.settings.toolAutoCollapse ?? true,
-			toolsWrap: this.settings.toolsWrap,
-			mergeWorkCluster: this.settings.mergeWorkCluster ?? true,
-			billionContextEnabled: Boolean(this.settings.billionContextEnabled),
-			agyNativeRollback: Boolean(this.settings.agyNativeRollback),
-			agySteerOnSend: Boolean(this.settings.agySteerOnSend),
-			agySteerDelaySec: normalizeAgySteerDelaySec(this.settings.agySteerDelaySec),
-			toolImagesEnabled: this.settings.toolImagesEnabled,
-			keepRecentMessages: normalizeKeepRecentMessages(this.settings.keepRecentMessages),
-			showForkedParentSessions: this.settings.showForkedParentSessions ?? true,
-			retainFinishedConversations: this.settings.retainFinishedConversations ?? false,
-			archivedSessions: Array.isArray(this.settings.archivedSessions) ? [...this.settings.archivedSessions] : [],
-			hiddenEngines: Array.isArray(this.settings.hiddenEngines) ? [...this.settings.hiddenEngines] : ["agy"],
-			defaultEngine: this.settings.defaultEngine,
-			openRecentSessionOnProjectSwitch: this.settings.openRecentSessionOnProjectSwitch ?? true,
-			skillsFullText: [],
-			skillsCatalogMaxDesc: 250,
-			skillsCatalogShowLocation: false,
-			skillsCatalogBudget: 20000,
-			skillsMaxFileBytes: 8192,
-			skillsFullTextMaxBytes: 32768,
-			chatUploadMaxMb: this.stateStore.getSettingsSnapshot(this.clientId).chatUploadMaxMb ?? 20,
-			workspaceUploadMaxMb: this.stateStore.getSettingsSnapshot(this.clientId).workspaceUploadMaxMb ?? 100,
-			folderUploadMaxMb: this.stateStore.getSettingsSnapshot(this.clientId).folderUploadMaxMb ?? 32,
-			visionBridgeEnabled: false,
-			visionBridgeModel: null,
-			visionBridgePromptMode: "append",
-			visionBridgePrompt: "",
-			scmCommitMsgPromptMode: "append",
-			scmCommitMsgPrompt: "",
-			planModePromptMode: "append",
-			planModePrompt: "",
-			planModeDefaultPrompt: PLAN_MODE_SYSTEM_PROMPT,
-			reviewPrompt: this.settings.reviewPrompt,
-			reviewDisabledSkills: [],
-			disabledPlugins: this.settings.disabledPlugins,
-			uiLayout: normalizeUiLayout(this.settings.uiLayout),
-			promptTemplate: this.settings.promptTemplate ?? "",
-			promptOverrides: this.settings.promptOverrides ?? {},
-			promptDisabled: [...(this.settings.promptDisabled ?? [])],
-			toolPromptOverrides: {},
-			effectiveSystemPrompt,
-			promptSourceDefaults,
-			promptSections,
-			toolsSchema: this.cachedToolsSchema,
-			visionBridgeDefaultPrompt: "",
-			scmCommitMsgDefaultPrompt: "",
-			visionModels: [],
-			skills: this.skillsCache,
-			reviewSkills: [],
-			extensions: [],
-			presets: this.stateStore.getPresets(this.clientId).map(settingsPresetToUi),
-			disabledMarkers: [...this.markerSvc.current.disabledMarkers],
-			markers: this.markerSvc.listForUi(),
-			subagentTemplates: [],
-			subagentDefaultTemplates: [],
-			subagentDefaultModel: null,
-			subagentModels: [],
-			quickPhrases: [...this.settings.quickPhrases],
-			quickPhrasesEnabled: this.settings.quickPhrasesEnabled,
-			minimalNewChat: this.settings.minimalNewChat,
-			preserveDraftAcrossConversations: this.settings.preserveDraftAcrossConversations ?? true,
-			quickPhrasesSeeded: this.stateStore.getQuickPhrasesSeeded(),
-		};
-		this.emit({ type: "settings_state", settings });
+		pushSettingsHost(this);
 	}
 
-	async setSettings(partial: {
-		nativeCliInheritModel?: UiSettingsState["nativeCliInheritModel"];
-		quickAskEnabled?: QuickAskSettings["quickAskEnabled"];
-		quickAskModel?: QuickAskSettings["quickAskModel"];
-		quickAskThinking?: QuickAskSettings["quickAskThinking"];
-		quickAskSystemPrompt?: QuickAskSettings["quickAskSystemPrompt"];
-		quickAskExplainPrompt?: QuickAskSettings["quickAskExplainPrompt"];
-		quickAskTranslateModel?: QuickAskSettings["quickAskTranslateModel"];
-		quickAskTranslateThinking?: QuickAskSettings["quickAskTranslateThinking"];
-		quickAskTranslateEnabled?: QuickAskSettings["quickAskTranslateEnabled"];
-		quickAskTranslateTarget?: QuickAskSettings["quickAskTranslateTarget"];
-		quickAskTranslateStyle?: QuickAskSettings["quickAskTranslateStyle"];
-		quickAskTranslatePrompt?: QuickAskSettings["quickAskTranslatePrompt"];
-		quickAskReferenceMenus?: QuickAskSettings["quickAskReferenceMenus"];
-		quickAskConversationScope?: QuickAskSettings["quickAskConversationScope"];
-		quickAskFolderScope?: QuickAskSettings["quickAskFolderScope"];
-		promptMode?: "append" | "replace";
-		customSystemPrompt?: string;
-		promptTemplate?: string;
-		promptOverrides?: Record<string, string>;
-		promptDisabled?: string[];
-		disabledSkills?: string[];
-		disabledExtensions?: string[];
-		disabledPlugins?: string[];
-		uiLayout?: UiLayoutPrefs;
-		terminalToolsEnabled?: boolean;
-		terminalBash?: boolean;
-		terminalBashIdleMs?: number;
-		terminalBashMaxForegroundMs?: number;
-		toolWatchdogTimeoutMs?: number;
-		bgAutoCleanupMin?: number;
-		engineIdleTimeoutMin?: number;
-		engineKeepCount?: number;
-		agyMagpieDualRoute?: boolean;
-		agyMagpieGatewayUrl?: string;
-		questionnaireEnabled?: boolean;
-		toolApprovalEnabled?: boolean;
-		goalModeEnabled?: boolean;
-		parallelReminderEnabled?: boolean;
-		autoResumeOnRestart?: boolean;
-		thinkingWrap?: boolean;
-		toolAutoCollapse?: boolean;
-		toolsWrap?: boolean;
-		mergeWorkCluster?: boolean;
-		billionContextEnabled?: boolean;
-		agyNativeRollback?: boolean;
-		agySteerOnSend?: boolean;
-		agySteerDelaySec?: number;
-		toolImagesEnabled?: boolean;
-		keepRecentMessages?: number;
-		showForkedParentSessions?: boolean;
-		retainFinishedConversations?: boolean;
-		archivedSessions?: string[];
-		hiddenEngines?: string[];
-		defaultEngine?: EngineId | "" | null;
-		openRecentSessionOnProjectSwitch?: boolean;
-		chatUploadMaxMb?: number;
-		workspaceUploadMaxMb?: number;
-		folderUploadMaxMb?: number;
-		visionBridgeEnabled?: boolean;
-		visionBridgeModel?: string | null;
-		visionBridgePromptMode?: "append" | "replace";
-		visionBridgePrompt?: string;
-		reviewPrompt?: string;
-		reviewDisabledSkills?: string[];
-		disabledMarkers?: string[];
-		quickPhrases?: string[];
-		quickPhrasesEnabled?: boolean;
-		minimalNewChat?: boolean;
-		preserveDraftAcrossConversations?: boolean;
-		quickPhrasesSeeded?: boolean;
-	}): Promise<void> {
-		if (partial.quickPhrasesSeeded) this.stateStore.markQuickPhrasesSeeded();
-		if (partial.promptMode !== undefined) this.settings.promptMode = partial.promptMode;
-		if (partial.customSystemPrompt !== undefined) this.settings.customSystemPrompt = partial.customSystemPrompt;
-		if (partial.promptTemplate !== undefined) this.settings.promptTemplate = partial.promptTemplate;
-		if (partial.promptOverrides !== undefined) this.settings.promptOverrides = partial.promptOverrides;
-		if (partial.promptDisabled !== undefined) this.settings.promptDisabled = [...partial.promptDisabled];
-		if (partial.disabledSkills !== undefined) this.settings.disabledSkills = partial.disabledSkills;
-		if (partial.disabledExtensions !== undefined) this.settings.disabledExtensions = partial.disabledExtensions;
-		if (partial.terminalToolsEnabled !== undefined) this.settings.terminalToolsEnabled = partial.terminalToolsEnabled;
-		if (partial.terminalBash !== undefined) this.settings.terminalBash = partial.terminalBash;
-		if (partial.terminalBashIdleMs !== undefined) this.settings.terminalBashIdleMs = partial.terminalBashIdleMs;
-		if (partial.terminalBashMaxForegroundMs !== undefined)
-			this.settings.terminalBashMaxForegroundMs = partial.terminalBashMaxForegroundMs;
-		if (partial.toolWatchdogTimeoutMs !== undefined)
-			this.settings.toolWatchdogTimeoutMs = normalizeToolWatchdogTimeoutMs(partial.toolWatchdogTimeoutMs);
-		if (partial.bgAutoCleanupMin !== undefined)
-			this.settings.bgAutoCleanupMin = normalizeBgCleanupMinutes(partial.bgAutoCleanupMin);
-		if (partial.engineIdleTimeoutMin !== undefined)
-			this.settings.engineIdleTimeoutMin = Number(partial.engineIdleTimeoutMin);
-		if (partial.engineKeepCount !== undefined) this.settings.engineKeepCount = Number(partial.engineKeepCount);
-		if (partial.agyMagpieGatewayUrl !== undefined) this.settings.agyMagpieGatewayUrl = partial.agyMagpieGatewayUrl;
-		if (partial.agyMagpieDualRoute !== undefined) this.settings.agyMagpieDualRoute = partial.agyMagpieDualRoute;
-		if (partial.questionnaireEnabled !== undefined) this.settings.questionnaireEnabled = partial.questionnaireEnabled;
-		if (partial.toolApprovalEnabled !== undefined) this.settings.toolApprovalEnabled = partial.toolApprovalEnabled;
-		if (partial.goalModeEnabled !== undefined) this.settings.goalModeEnabled = partial.goalModeEnabled;
-		if (partial.parallelReminderEnabled !== undefined)
-			this.settings.parallelReminderEnabled = partial.parallelReminderEnabled;
-		if (partial.thinkingWrap !== undefined) this.settings.thinkingWrap = partial.thinkingWrap;
-		if (partial.toolAutoCollapse !== undefined) this.settings.toolAutoCollapse = Boolean(partial.toolAutoCollapse);
-		if (partial.toolsWrap !== undefined) this.settings.toolsWrap = partial.toolsWrap;
-		if (partial.mergeWorkCluster !== undefined) this.settings.mergeWorkCluster = Boolean(partial.mergeWorkCluster);
-		if (partial.billionContextEnabled !== undefined)
-			this.settings.billionContextEnabled = Boolean(partial.billionContextEnabled);
-		if (partial.agyNativeRollback !== undefined) this.settings.agyNativeRollback = Boolean(partial.agyNativeRollback);
-		if (partial.agySteerOnSend !== undefined) this.settings.agySteerOnSend = Boolean(partial.agySteerOnSend);
-		if (partial.agySteerDelaySec !== undefined)
-			this.settings.agySteerDelaySec = normalizeAgySteerDelaySec(partial.agySteerDelaySec);
-		if (partial.toolImagesEnabled !== undefined) this.settings.toolImagesEnabled = partial.toolImagesEnabled;
-		if (partial.keepRecentMessages !== undefined)
-			this.settings.keepRecentMessages = normalizeKeepRecentMessages(partial.keepRecentMessages);
-		if (partial.showForkedParentSessions !== undefined)
-			this.settings.showForkedParentSessions = Boolean(partial.showForkedParentSessions);
-		if (partial.retainFinishedConversations !== undefined)
-			this.settings.retainFinishedConversations = Boolean(partial.retainFinishedConversations);
-		if (Array.isArray(partial.archivedSessions))
-			this.settings.archivedSessions = [
-				...new Set(partial.archivedSessions.filter((x) => typeof x === "string" && x.trim())),
-			];
-		if (Array.isArray(partial.hiddenEngines))
-			this.settings.hiddenEngines = [
-				...new Set(partial.hiddenEngines.filter((x) => typeof x === "string" && x.trim())),
-			];
-		if ("defaultEngine" in partial) {
-			if (partial.defaultEngine === null || partial.defaultEngine === "") {
-				this.settings.defaultEngine = undefined;
-			} else {
-				const parsed = normalizeStoredEngineId(partial.defaultEngine);
-				if (parsed) this.settings.defaultEngine = parsed;
-			}
-		}
-		if (partial.openRecentSessionOnProjectSwitch !== undefined)
-			this.settings.openRecentSessionOnProjectSwitch = Boolean(partial.openRecentSessionOnProjectSwitch);
-		if (partial.disabledPlugins !== undefined) this.settings.disabledPlugins = partial.disabledPlugins;
-		if (partial.uiLayout !== undefined) this.settings.uiLayout = normalizeUiLayout(partial.uiLayout);
-		if (partial.reviewPrompt !== undefined) this.settings.reviewPrompt = partial.reviewPrompt;
-		if (partial.quickPhrases !== undefined) {
-			const seen = new Set<string>();
-			this.settings.quickPhrases = (Array.isArray(partial.quickPhrases) ? partial.quickPhrases : [])
-				.map((p) => String(p).trim().slice(0, 200))
-				.filter((p) => p && !seen.has(p) && (seen.add(p), true))
-				.slice(0, 30);
-		}
-		if (partial.quickPhrasesEnabled !== undefined) this.settings.quickPhrasesEnabled = partial.quickPhrasesEnabled;
-		if (partial.minimalNewChat !== undefined) this.settings.minimalNewChat = partial.minimalNewChat;
-		if (partial.preserveDraftAcrossConversations !== undefined)
-			this.settings.preserveDraftAcrossConversations = partial.preserveDraftAcrossConversations;
-		const prevMarkerGuidance = this.markerSvc.buildGuidance();
-		if (partial.disabledMarkers !== undefined) this.markerSvc.setDisabledMarkers(partial.disabledMarkers);
-		const markerGuidanceChanged = this.markerSvc.buildGuidance() !== prevMarkerGuidance;
-		this.stateStore.saveSettings(this.clientId, {
-			nativeCliInheritModel: partial.nativeCliInheritModel,
-			...mergeQuickAskSettings(this.stateStore.getSettingsSnapshot(this.clientId), partial),
-			chatUploadMaxMb: partial.chatUploadMaxMb,
-			workspaceUploadMaxMb: partial.workspaceUploadMaxMb,
-			folderUploadMaxMb: partial.folderUploadMaxMb,
-			promptMode: this.settings.promptMode,
-			customSystemPrompt: this.settings.customSystemPrompt,
-			disabledSkills: this.settings.disabledSkills,
-			disabledExtensions: this.settings.disabledExtensions,
-			terminalToolsEnabled: this.settings.terminalToolsEnabled,
-			terminalBash: this.settings.terminalBash,
-			terminalBashIdleMs: this.settings.terminalBashIdleMs,
-			terminalBashMaxForegroundMs: this.settings.terminalBashMaxForegroundMs,
-			retryMaxAttempts: DEFAULT_RETRY_MAX_ATTEMPTS,
-			softCapTokens: 0,
-			softCapByModel: {},
-			autoCompactionInstructions: "",
-			questionnaireEnabled: this.settings.questionnaireEnabled,
-			toolApprovalEnabled: this.settings.toolApprovalEnabled !== false,
-			goalModeEnabled: this.settings.goalModeEnabled,
-			parallelReminderEnabled: this.settings.parallelReminderEnabled,
-			...(partial.autoResumeOnRestart !== undefined ? { autoResumeOnRestart: partial.autoResumeOnRestart } : {}),
-			thinkingWrap: this.settings.thinkingWrap,
-			toolAutoCollapse: this.settings.toolAutoCollapse ?? true,
-			toolsWrap: this.settings.toolsWrap,
-			mergeWorkCluster: this.settings.mergeWorkCluster ?? true,
-			billionContextEnabled: Boolean(this.settings.billionContextEnabled),
-			agyNativeRollback: Boolean(this.settings.agyNativeRollback),
-			agySteerOnSend: Boolean(this.settings.agySteerOnSend),
-			agySteerDelaySec: normalizeAgySteerDelaySec(this.settings.agySteerDelaySec),
-			toolImagesEnabled: this.settings.toolImagesEnabled,
-			keepRecentMessages: normalizeKeepRecentMessages(this.settings.keepRecentMessages),
-			showForkedParentSessions: this.settings.showForkedParentSessions ?? true,
-			retainFinishedConversations: this.settings.retainFinishedConversations ?? false,
-			archivedSessions: Array.isArray(this.settings.archivedSessions) ? [...this.settings.archivedSessions] : [],
-			hiddenEngines: Array.isArray(this.settings.hiddenEngines) ? [...this.settings.hiddenEngines] : ["agy"],
-			defaultEngine: this.settings.defaultEngine,
-			openRecentSessionOnProjectSwitch: this.settings.openRecentSessionOnProjectSwitch ?? true,
-			disabledPlugins: this.settings.disabledPlugins,
-			uiLayout: normalizeUiLayout(this.settings.uiLayout),
-			reviewPrompt: this.settings.reviewPrompt,
-			quickPhrases: this.settings.quickPhrases,
-			quickPhrasesEnabled: this.settings.quickPhrasesEnabled,
-			minimalNewChat: this.settings.minimalNewChat,
-			preserveDraftAcrossConversations: this.settings.preserveDraftAcrossConversations,
-			defaultAgentPreset: this.settings.defaultAgentPreset,
-			promptTemplate: this.settings.promptTemplate ?? "",
-			promptOverrides: this.settings.promptOverrides ?? {},
-			promptDisabled: [...(this.settings.promptDisabled ?? [])],
-		});
-		const personaChanged =
-			partial.promptMode !== undefined || partial.customSystemPrompt !== undefined || markerGuidanceChanged;
-		if (personaChanged) {
-			await this.applyPersona();
-			void this.refreshPromptInfo().catch(() => {});
-		}
-		if (partial.disabledSkills !== undefined) {
-			void this.pushDisabledSkillsToRuntime();
-			void this.refreshSkillsFromRuntime();
-		}
-		this.pushSettings();
-		this.flushSnapshot();
+	setSettings(partial: DshSettingsPatch): Promise<void> {
+		return setSettingsHost(this, partial);
 	}
 
-	private buildPersonaEnv(): { DSH_PERSONA: string; PI_WEB_DSH_CUSTOM_PROMPT: string } {
-		const custom = this.settings.customSystemPrompt.trim();
-		const markerGuidance = this.markerSvc.buildGuidance().trim();
-		const effectiveCustom = [custom, markerGuidance].filter(Boolean).join("\n\n");
-		const persona =
-			this.settings.promptMode === "replace" && custom
-				? effectiveCustom
-				: effectiveCustom
-					? `\n\n${effectiveCustom}`
-					: "";
-		return { DSH_PERSONA: persona, PI_WEB_DSH_CUSTOM_PROMPT: effectiveCustom };
+	applyPersona(): Promise<void> {
+		return applyPersonaHost(this);
 	}
 
-	private applyPersona(): Promise<void> {
-		this.runtime.env = { ...this.runtime.env, ...this.buildPersonaEnv() };
-		if (this.runtime.alive) {
-			return this.runtime.restart(this.model).catch(() => {});
-		}
-		return Promise.resolve();
+	refreshPromptInfo(): Promise<void> {
+		return refreshPromptInfoHost(this);
 	}
-
-	async refreshPromptInfo(): Promise<void> {
-		try {
-			if (!this.runtime.alive) return;
-			const res = await this.runtime.inspectPrompt();
-			if (res && !res.error) {
-				if (typeof res.prompt === "string" && res.prompt) {
-					this.cachedEffectiveSystemPrompt = res.prompt;
-				}
-				if (Array.isArray(res.sections)) {
-					this.cachedPromptSections = res.sections;
-					const defaults: Record<string, string> = {};
-					for (const s of res.sections) {
-						if (s.name) defaults[s.name] = s.text ?? "";
-					}
-					this.cachedPromptSourceDefaults = defaults;
-				}
-				if (Array.isArray(res.tools) && res.tools.length > 0) {
-					this.cachedToolsSchema = buildToolsSchemaText(res.tools as ToolSchemaEntry[]);
-				}
-				this.pushSettings();
-			}
-		} catch {}
-	}
-
 	async reloadExtensions(): Promise<void> {
 		this.emit({
 			type: "notice",
@@ -4603,356 +3894,28 @@ export class DshClientSession implements DispatchSession {
 		});
 	}
 
-	private emitGoalStatus(): void {
-		this.emit({ type: "goal_status", status: { ...this.conv.goal } });
+	emitGoalStatus(): void {
+		emitGoalStatusHost(this);
 	}
 
-	private applyGoalChange(
-		conv: DshConversation,
-		data: {
-			operation?: string;
-			goal?: {
-				id?: string;
-				revision?: number;
-				objective?: string;
-				phase?: string;
-				maxGoalRounds?: number;
-				blockedReason?: string;
-			};
-			roundsStarted?: number;
-			cleared?: { id?: string; revision?: number };
-		},
-	): void {
-		const g = conv.goal;
-		if (data.operation === "clear" || (!data.goal && data.cleared)) {
-			conv.dsGoal = null;
-			g.goal = null;
-			g.conversationId = null;
-			g.reviewing = false;
-			g.verdict = "pending";
-			g.feedback = undefined;
-			g.status = "";
-			g.statusEn = "";
-		} else if (data.goal?.objective) {
-			conv.dsGoal = {
-				id: data.goal.id ?? "",
-				revision: data.goal.revision ?? 0,
-				phase: data.goal.phase ?? "active",
-				objective: data.goal.objective,
-				maxGoalRounds: data.goal.maxGoalRounds ?? 0,
-				roundsStarted: data.roundsStarted ?? 0,
-				...(data.goal.blockedReason ? { blockedReason: data.goal.blockedReason } : {}),
-			};
-			g.goal = data.goal.objective;
-			g.conversationId = conv.id;
-			g.round = data.roundsStarted ?? 0;
-			if (data.goal.maxGoalRounds) g.maxRounds = data.goal.maxGoalRounds;
-			const phase = data.goal.phase ?? "active";
-			if (phase === "active") {
-				g.reviewing = true;
-				g.verdict = "pending";
-				g.feedback = undefined;
-				const rounds = g.round ?? 0;
-				const max = data.goal.maxGoalRounds ?? g.maxRounds ?? 0;
-				g.status =
-					max > 0 && rounds >= max
-						? `已达轮数上限（${rounds}/${max}），目标未完成`
-						: `目标进行中（第 ${rounds + 1} 轮）…`;
-				g.statusEn =
-					max > 0 && rounds >= max
-						? `Round cap reached (${rounds}/${max}), goal incomplete`
-						: `Goal in progress (round ${rounds + 1})…`;
-			} else if (phase === "complete") {
-				g.reviewing = false;
-				g.verdict = "pass";
-				g.status = "✅ 目标已达成";
-				g.statusEn = "✅ Goal achieved";
-			} else if (phase === "blocked") {
-				g.reviewing = false;
-				g.verdict = "fail";
-				g.feedback =
-					data.goal.blockedReason ??
-					pick(this.getLang(), "（模型报告受阻）", "(Model reported blocked)", "dsh.goal.blocked");
-				g.status = "目标受阻";
-				g.statusEn = "Goal blocked";
-			} else if (phase === "paused") {
-				g.reviewing = false;
-				g.verdict = "pending";
-				g.status = "目标已暂停";
-				g.statusEn = "Goal paused";
-			} else {
-				g.reviewing = false;
-			}
-		}
-		if (conv.id === this.activeId) {
-			this.emitGoalStatus();
-			this.flushSnapshot();
-		}
+	applyGoalChange(conv: DshConversation, data: DshGoalChangeData): void {
+		applyGoalChangeHost(this, conv, data);
 	}
 
-	async setGoal(
-		goal: string,
-		opts?: {
-			reviewModel?: string;
-			maxRounds?: number;
-			locked?: boolean;
-			execModel?: string;
-		},
-	): Promise<void> {
-		if (goal.trim() === "") {
-			await this.clearGoal();
-			return;
-		}
-		if (this.quiesceBlocked()) return;
-		if (this.settings.goalModeEnabled === false) {
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: "目标模式已关闭：请先在设置「目标审查」中启用目标模式。",
-				textEn: "Goal mode is off: enable it under Settings → Goal review first.",
-			});
-			return;
-		}
-		const conv = this.conv;
-		const text = goal.trim();
-		const g = conv.goal;
-		g.goal = text;
-		g.conversationId = conv.id;
-		g.reviewModel = opts?.reviewModel ?? g.reviewModel;
-		g.maxRounds = opts?.maxRounds ?? g.maxRounds;
-		g.locked = opts?.locked ?? g.locked;
-		const effectiveMax = g.locked ? g.maxRounds : 1;
-		g.round = 0;
-		g.reviewing = true;
-		g.verdict = "pending";
-		g.feedback = undefined;
-		g.status = "目标已设，等待生成…";
-		g.statusEn = "Goal set, waiting to generate…";
-		this.goalPrefs = { reviewModel: g.reviewModel, maxRounds: g.maxRounds, locked: g.locked };
-		this.stateStore.saveGoalPrefs(this.clientId, {
-			reviewModel: g.reviewModel,
-			maxRounds: g.maxRounds,
-			locked: g.locked,
-		});
-		this.emitGoalStatus();
-		this.emit({
-			type: "notice",
-			level: "info",
-			text: `🎯 已设目标：${text.slice(0, 80)}${text.length > 80 ? "…" : ""}`,
-			textEn: `🎯 Goal set: ${text.slice(0, 80)}${text.length > 80 ? "…" : ""}`,
-		});
-		try {
-			const res = (await this.runtime.goalSet(conv.sessionId, text, effectiveMax > 0 ? effectiveMax : undefined)) as {
-				goal?: { maxGoalRounds?: number } | null;
-			};
-			if (res?.goal?.maxGoalRounds) g.maxRounds = res.goal.maxGoalRounds;
-		} catch (err) {
-			g.reviewing = false;
-			g.status = `目标设置失败：${(err as Error).message}`;
-			g.statusEn = `Goal setup failed: ${(err as Error).message}`;
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `目标设置失败：${(err as Error).message}`,
-				textEn: `Goal setup failed: ${(err as Error).message}`,
-			});
-		}
-		this.emitGoalStatus();
-		this.flushSnapshot();
+	setGoal(goal: string, opts?: DshGoalOptions): Promise<void> {
+		return setGoalHost(this, goal, opts);
 	}
 
-	async clearGoal(): Promise<void> {
-		const conv = this.conv;
-		if (conv.turnWaiter) {
-			const w = conv.turnWaiter;
-			conv.turnWaiter = undefined;
-			w.reject(new Error(pick(this.getLang(), "调研已取消", "Survey cancelled", "dsh.survey.cancelled")));
-		}
-		if (conv.dsGoal) {
-			try {
-				await this.runtime.goalClear(conv.sessionId);
-			} catch {}
-		}
-		conv.dsGoal = null;
-		const g = conv.goal;
-		g.goal = null;
-		g.conversationId = null;
-		g.reviewing = false;
-		g.verdict = "pending";
-		g.feedback = undefined;
-		g.status = "";
-		g.statusEn = "";
-		this.emitGoalStatus();
-		this.flushSnapshot();
+	clearGoal(): Promise<void> {
+		return clearGoalHost(this);
 	}
 
-	async startGoalWizard(
-		text: string,
-		opts?: { wizardModel?: string; maxRounds?: number; locked?: boolean },
-	): Promise<void> {
-		if (this.quiesceBlocked()) return;
-		if (this.settings.goalModeEnabled === false) {
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: "目标模式已关闭：请先在设置「目标审查」中启用目标模式。",
-				textEn: "Goal mode is off: enable it under Settings → Goal review first.",
-			});
-			return;
-		}
-		const conv = this.conv;
-		const draft = (text ?? "").trim();
-		if (!draft) return;
-		const g = conv.goal;
-		if (g.goal || g.reviewing || g.wizard.active) {
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: "已有目标或调研进行中，请先完成或清除",
-				textEn: "A goal or survey is already active — finish or clear it first",
-			});
-			return;
-		}
-		g.wizard.active = true;
-		g.wizard.draft = draft;
-		g.wizard.model = opts?.wizardModel ?? null;
-		g.wizard.step = 0;
-		g.wizard.maxSteps = 6;
-		g.wizard.status = "调研中…";
-		g.wizard.statusEn = "Scoping…";
-		g.status = "目标调研中…";
-		g.statusEn = "Scoping the goal…";
-		this.emitGoalStatus();
-		this.emit({
-			type: "notice",
-			level: "info",
-			text: `🔍 正在围绕需求展开调研：${draft.slice(0, 60)}${draft.length > 60 ? "…" : ""}`,
-			textEn: `🔍 Surveying the requirement: ${draft.slice(0, 60)}${draft.length > 60 ? "…" : ""}`,
-		});
-		try {
-			const waiter = new Promise<void>((resolve, reject) => {
-				const timer = setTimeout(
-					() =>
-						reject(
-							new Error(
-								pick(this.getLang(), "调研超时（10 分钟）", "Survey timed out (10 minutes)", "dsh.survey.timeout"),
-							),
-						),
-					10 * 60_000,
-				);
-				timer.unref?.();
-				conv.turnWaiter = {
-					resolve: () => {
-						clearTimeout(timer);
-						resolve();
-					},
-					reject: (err) => {
-						clearTimeout(timer);
-						reject(err);
-					},
-				};
-			});
-			await this.promptConv(conv, this.wizardPrompt(draft));
-			await waiter;
-		} catch (err) {
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: `目标调研中断：${(err as Error).message}`,
-				textEn: `Goal survey interrupted: ${(err as Error).message}`,
-			});
-		}
-		conv.turnWaiter = undefined;
-		g.wizard.active = false;
-		g.wizard.step = 0;
-		g.wizard.status = "";
-		g.wizard.statusEn = "";
-		const finalText = this.lastAssistantText(conv);
-		const goalMatch = finalText.match(/GOAL\s*[:：]\s*([\s\S]*)/i);
-		let refined = goalMatch ? goalMatch[1]!.trim() : "";
-		if (!refined) {
-			refined =
-				finalText
-					.split("\n")
-					.filter((l) => l.trim())
-					.pop()
-					?.trim() ?? "";
-			if (refined.length > 300) refined = refined.slice(0, 300);
-		}
-		if (!refined && g.goal) {
-			this.emitGoalStatus();
-			this.emit({
-				type: "notice",
-				level: "info",
-				text: "🎯 调研完成，目标已由模型创建",
-				textEn: "🎯 Survey done; the model created the goal",
-			});
-			return;
-		}
-		this.emitGoalStatus();
-		if (refined) {
-			await this.setGoal(refined, {
-				reviewModel: opts?.wizardModel,
-				maxRounds: opts?.maxRounds,
-				locked: opts?.locked,
-			});
-			this.emit({
-				type: "notice",
-				level: "info",
-				text: `🎯 调研完成，目标已设为：${refined.slice(0, 80)}${refined.length > 80 ? "…" : ""}`,
-				textEn: `🎯 Survey done, goal set: ${refined.slice(0, 80)}${refined.length > 80 ? "…" : ""}`,
-			});
-		} else {
-			this.emit({
-				type: "notice",
-				level: "warning",
-				text: "调研未产出有效目标，请重试",
-				textEn: "The survey produced no usable goal — retry",
-			});
-		}
+	startGoalWizard(text: string, opts?: DshGoalWizardOptions): Promise<void> {
+		return startGoalWizardHost(this, text, opts);
 	}
 
-	private wizardPrompt(draft: string): string {
-		return [
-			`You are a goal-clarification wizard. The user stated a raw requirement. Your job is to turn it into ONE precise, actionable goal that a coding agent can fully satisfy.`,
-			``,
-			`# User's raw requirement`,
-			draft,
-			``,
-			`Use the ask_user_question tool to ask the user focused questions to pin down the essential, ambiguous details. Ask ONE question at a time, strictly 1 to 3 questions total: what exactly to build/do, scope boundaries (what NOT to do), acceptance criteria / done-definition, and any constraints (style, performance, environment). Prefer 2 to 4 mutually exclusive options with the recommended choice placed FIRST, and explain the tradeoff in description.`,
-			`Once you have enough to write an unambiguous, reviewable goal, STOP asking and reply with EXACTLY this format and nothing else (no preamble, no bullets):`,
-			`GOAL: <one concrete, verifiable sentence describing the deliverable and its acceptance criteria>`,
-			`Do NOT call create_goal or update_goal — just output the GOAL: line. If the user cancels or stops answering, still produce a sensible best-effort GOAL from what you already know.`,
-		].join("\n");
-	}
-
-	private lastAssistantText(conv: DshConversation): string {
-		for (let i = conv.messages.length - 1; i >= 0; i--) {
-			const m = conv.messages[i]!;
-			if (m.role === "assistant") {
-				return m.content.map((c) => ("text" in c ? c.text : "")).join("");
-			}
-		}
-		return "";
-	}
-
-	async setGoalPrefs(opts?: {
-		reviewModel?: string;
-		maxRounds?: number;
-		locked?: boolean;
-		execModel?: string;
-	}): Promise<void> {
-		const g = this.conv.goal;
-		if (opts?.reviewModel !== undefined) g.reviewModel = opts.reviewModel;
-		if (opts?.maxRounds !== undefined) g.maxRounds = opts.maxRounds;
-		if (opts?.locked !== undefined) g.locked = opts.locked;
-		this.goalPrefs = { reviewModel: g.reviewModel, maxRounds: g.maxRounds, locked: g.locked };
-		this.stateStore.saveGoalPrefs(this.clientId, {
-			reviewModel: g.reviewModel,
-			maxRounds: g.maxRounds,
-			locked: g.locked,
-		});
-		this.emitGoalStatus();
+	setGoalPrefs(opts?: DshGoalOptions): Promise<void> {
+		return setGoalPrefsHost(this, opts);
 	}
 
 	async listCommands(): Promise<void> {
