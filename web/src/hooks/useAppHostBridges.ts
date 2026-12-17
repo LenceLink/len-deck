@@ -28,6 +28,9 @@ import { detectTouchFirstDevice } from "../touch-device";
 import type { AppSend } from "../app-globals";
 import type { ChatState, TerminalMeta } from "../chat/chat-types";
 
+/** 软键盘收起并注入 --kbd-dismiss-pad 压回布局高度后的同步通知事件 */
+export const KBD_DISMISS_HOLD_EVENT = "lendeck:kbd-dismiss-hold";
+
 export interface PendingAttachment {
 	path: string;
 	name: string;
@@ -177,6 +180,9 @@ export function useAppHostBridges({
 				rootStyle.setProperty("--kbd-dismiss-pad", `${delta}px`);
 				// 强制浏览器把顶住态落成起始帧，确保下一帧过渡生效
 				void root.offsetHeight;
+				// 视口先拉高再被 --kbd-dismiss-pad 压回时，浏览器可能已在重排前把吸底列表的 scrollTop 钳位变小；
+				// 在本帧绘制前同步通知消息区按需恢复贴底，避免发送后底部最新消息闪消失再慢慢露出来。
+				window.dispatchEvent(new Event(KBD_DISMISS_HOLD_EVENT));
 				dismissRaf = window.requestAnimationFrame(() => {
 					dismissRaf = 0;
 					root.classList.add("kbd-dismiss-anim");

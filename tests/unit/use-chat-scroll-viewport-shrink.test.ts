@@ -4,6 +4,7 @@ import { act, createElement, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { createChatScrollFsmState, type ChatScrollFsmState } from "../../web/src/components/chat-scroll-fsm";
 import { useChatScroll, type UseChatScrollReturn } from "../../web/src/components/use-chat-scroll";
+import { KBD_DISMISS_HOLD_EVENT } from "../../web/src/hooks/useAppHostBridges";
 import type { UiMessage } from "../../web/src/types";
 
 (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
@@ -149,5 +150,30 @@ describe("useChatScroll — 视口变矮（软键盘弹起）滚动同步", () =
 		h.shrinkTo(300);
 		// jsdom 假元素不做浏览器钳位，pinToBottom 写 scrollHeight(2000) 即证明已触发同步贴底
 		expect(h.getScrollTop()).toBe(2000);
+	});
+
+	it("软键盘收起压回高度（kbd-dismiss-hold）：吸底态同步补回 scrollTop，非底部浏览态保持不动", () => {
+		// 吸底态：模拟视口先拉高导致浏览器把 scrollTop 钳位变小，随后注入 --kbd-dismiss-pad 派发同步事件
+		const hStick = mountHarness({ messages: [] });
+		hStick.setScrollTop(1100);
+		act(() => {
+			window.dispatchEvent(new Event(KBD_DISMISS_HOLD_EVENT));
+		});
+		expect(hStick.getScrollTop()).toBe(2000);
+
+		// 卸载后再测非底部停靠态（pinned-reply-top）：不应被拉到底部
+		if (root) act(() => root?.unmount());
+		container?.remove();
+		root = null;
+		container = null;
+
+		const fsmRef = { current: createChatScrollFsmState() };
+		const hPinned = mountHarness({ messages, isStreaming: true, fsmRef, withFinalReplyEl: true });
+		expect(fsmRef.current.mode).toBe("pinned-reply-top");
+		expect(hPinned.getScrollTop()).toBe(1197);
+		act(() => {
+			window.dispatchEvent(new Event(KBD_DISMISS_HOLD_EVENT));
+		});
+		expect(hPinned.getScrollTop()).toBe(1197);
 	});
 });

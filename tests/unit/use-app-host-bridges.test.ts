@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { useAppHostBridges } from "../../web/src/hooks/useAppHostBridges.js";
+import { KBD_DISMISS_HOLD_EVENT, useAppHostBridges } from "../../web/src/hooks/useAppHostBridges.js";
 import { registerFocusSink } from "../../web/src/composer-bridge.js";
 import type { ChatState } from "../../web/src/chat/chat-types.js";
 import type { Translate } from "../../web/src/i18n.js";
@@ -178,12 +178,16 @@ describe("useAppHostBridges 移动端软键盘收起过渡", () => {
 		expect(document.documentElement.style.getPropertyValue("--kbd-lock-h")).toBe("");
 		expect(document.documentElement.classList.contains("kbd-show-anim")).toBe(false);
 
+		const onDismissHold = vi.fn();
+		window.addEventListener(KBD_DISMISS_HOLD_EVENT, onDismissHold);
 		innerHeightValue = 844;
 		vv.height = 844;
 		act(() => {
 			vv.dispatchEvent(new Event("resize"));
 		});
+		window.removeEventListener(KBD_DISMISS_HOLD_EVENT, onDismissHold);
 		expect(document.documentElement.style.getPropertyValue("--kbd-dismiss-pad")).toBe("324px");
+		expect(onDismissHold).toHaveBeenCalledTimes(1);
 
 		act(() => {
 			vi.advanceTimersByTime(16);
@@ -205,12 +209,16 @@ describe("useAppHostBridges 移动端软键盘收起过渡", () => {
 		act(() => {
 			vv.dispatchEvent(new Event("resize"));
 		});
+		const onDismissHold = vi.fn();
+		window.addEventListener(KBD_DISMISS_HOLD_EVENT, onDismissHold);
 		innerHeightValue = 844;
 		vv.height = 844;
 		act(() => {
 			vv.dispatchEvent(new Event("resize"));
 		});
+		window.removeEventListener(KBD_DISMISS_HOLD_EVENT, onDismissHold);
 		expect(document.documentElement.style.getPropertyValue("--kbd-dismiss-pad")).toBe("324px");
+		expect(onDismissHold).toHaveBeenCalledTimes(1);
 
 		innerHeightValue = 520;
 		vv.height = 520;

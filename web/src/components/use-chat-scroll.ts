@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import type React from "react";
 import { isEchoMessageId } from "../optimistic-queue";
+import { KBD_DISMISS_HOLD_EVENT } from "../hooks/useAppHostBridges";
 import {
 	classifyQuestionAddedScroll,
 	classifyScroll,
@@ -838,7 +839,18 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			}
 		});
 		ro.observe(el);
-		return () => ro.disconnect();
+		const onKbdDismissHold = () => {
+			// 仅吸底态补回因“视口先拉高、随后被 --kbd-dismiss-pad 压回”而被浏览器钳位丢失的 scrollTop；
+			// 非底部浏览态（escaped / pinned-reply-top）保持当前位置不动。
+			if (isFsmStickBottomUi(readFsm())) {
+				pinToBottom();
+			}
+		};
+		window.addEventListener(KBD_DISMISS_HOLD_EVENT, onKbdDismissHold);
+		return () => {
+			window.removeEventListener(KBD_DISMISS_HOLD_EVENT, onKbdDismissHold);
+			ro.disconnect();
+		};
 	}, [pinToBottom, scrollRef, readFsm, dispatchFsm, progUntilRef]);
 
 	useEffect(() => {
