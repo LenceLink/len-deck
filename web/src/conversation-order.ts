@@ -7,8 +7,40 @@ export interface ConversationOrderTarget {
 	path?: string;
 	parentId?: string;
 	modified?: number;
+	createdAt?: number;
 	/** 后台/外部新拉起的活跃运行会话：初始化后首次出现时优先排在非置顶列表顶部，避免掉到历史最底下 */
 	preferTop?: boolean;
+}
+
+/** 左栏最终展示排序键（promoted/key 来自 conversationOrder，其余来自条目本身与运行态） */
+export interface ConversationOrderSortKey {
+	promoted: number;
+	key: number;
+	running: boolean;
+	preferTop: boolean;
+	createdAt: number;
+	modified: number;
+}
+
+/**
+ * 左栏最终展示顺序单源（项目内运行中对话与历史会话共用）：
+ * 1. 用户发送消息置顶（promoted，后发送的在前）
+ * 2. 运行中置顶（按创建时间倒序，缺省用修改时间）
+ * 3. 非运行项：在线外部会话 preferTop 优先，其余按修改时间倒序
+ * 4. 首次出现顺序 key 兜底，保证稳定
+ */
+export function compareConversationOrderKeys(a: ConversationOrderSortKey, b: ConversationOrderSortKey): number {
+	if (a.promoted !== b.promoted) return b.promoted - a.promoted;
+	if (a.running !== b.running) return Number(b.running) - Number(a.running);
+	if (a.running) {
+		const aTime = a.createdAt || a.modified;
+		const bTime = b.createdAt || b.modified;
+		if (aTime !== bTime) return bTime - aTime;
+	} else {
+		if (a.preferTop !== b.preferTop) return Number(b.preferTop) - Number(a.preferTop);
+		if (a.modified !== b.modified) return b.modified - a.modified;
+	}
+	return a.key - b.key;
 }
 
 interface Position {
@@ -134,6 +166,12 @@ export class ConversationOrder {
 
 	key(scope: string, target: ConversationOrderTarget): number {
 		return this.remember(scope, target).key;
+	}
+
+	/** 读取条目的稳定顺序键与发送置顶标记（供最终展示比较器使用） */
+	rank(scope: string, target: ConversationOrderTarget): { key: number; promoted: number } {
+		const position = this.remember(scope, target);
+		return { key: position.key, promoted: position.promoted };
 	}
 
 	promote(scope: string, target: ConversationOrderTarget, eventId?: string) {

@@ -51,11 +51,11 @@ React + Capacitor 手机客户端、Hub 账号隔离推送与设备切换见 [`m
 
 ## 侧栏历史会话加载
 
-项目内会话顺序由 `web/src/conversation-order.ts` 维护页面生命周期内的统一记录，历史行与活动行共用排序。首次加载以服务端最新历史摘要完成初始化，允许它替换预热缓存中的旧时间；初始化完成后冻结排序依据，刷新页面才重新加载最新顺序。后续新发现的会话追加到末尾，只有用户成功发送消息（含插队、排队与附件消息）才将对应会话移到所属项目全部会话顶部。流式输出、工具调用、子代理创建/结束、后台通知、问卷、错误、修改时间更新、常驻标记或打开/切换会话均不触发重排。
+项目内会话最终展示顺序由 `web/src/conversation-order.ts` 的统一比较器 `compareConversationOrderKeys` 单源裁定，运行中对话与历史行共用同一顺序：用户发送消息置顶（`promoted`，后发送在前）> 运行中置顶（按创建时间倒序，缺省用修改时间）> 在线外部会话 `preferTop` > 非运行按最新修改时间倒序 > 首次出现 `key` 兜底。`conversationOrder` 只负责身份归一（会话 ID / sessionId / 文件路径共享同一位置）、稳定 `key` 与发送置顶状态（页面内存）；首次加载以服务端最新历史摘要完成初始化，允许它替换预热缓存中的旧时间，后续摘要的 `modified` 更新会实时反映到展示顺序。左栏 `orderedBlocks` 是唯一最终顺序，`idleSessions` / `pRunningRows`、收起态可见集合、「显示更多」与搜索过滤截断、同一父行下子代理顺序全部从它派生，不再另用 `conversationOrder.sort` 的位置顺序截断或二次重排。
 
-界面 `appSend` 为 prompt 附带只在前端传递的 `userInitiated` 上下文；`useChat.send` 在 WebSocket 发送成功后更新顺序，插件直接调用发送器或显式关闭该上下文时不置顶，空白或未连接发送也不置顶。原生 CLI 只消费 `native_cli_prompt_submitted` 窄事件（Claude/Codex `UserPromptSubmit`、Pi `input(source=interactive)`），按 session 与 eventId 去重；终端输出、普通按键、粘贴和 working 状态都不能替代用户提交信号。
+界面 `appSend` 为 prompt 附带只在前端传递的 `userInitiated` 上下文；`useChat.send` 在 WebSocket 发送成功后调用 `recordUserPrompt` 置顶，插件直接调用发送器或显式关闭该上下文时不置顶，空白或未连接发送也不置顶。原生 CLI 只消费 `native_cli_prompt_submitted` 窄事件（Claude/Codex `UserPromptSubmit`、Pi `input(source=interactive)`），按 session 与 eventId 去重；终端输出、普通按键、粘贴和 working 状态都不能替代用户提交信号。
 
-会话 ID、sessionId 与文件路径关联到同一位置，保证活动/历史表示切换、重新打开或过户后保留顺序。子代理保持父子树（含工作树子代理），向子代理直接发送消息时整体提升所属父树。顺序只保存在页面内存，不写入存储；项目排位见「项目（工作区）排序」。
+会话 ID、sessionId 与文件路径关联到同一位置，保证活动/历史表示切换、重新打开或过户后保留顺序。子代理保持父子树（含工作树子代理），同一父行下子代理按同一比较器排序；向子代理直接发送消息时整体提升所属父树。顺序只保存在页面内存，不写入存储；项目排位见「项目（工作区）排序」。
 
 ## 项目（工作区）排序
 

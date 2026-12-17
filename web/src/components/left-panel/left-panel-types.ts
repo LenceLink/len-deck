@@ -12,6 +12,8 @@ export type RowConv = ConversationSummary & {
 	pseudo?: boolean;
 	independent?: boolean;
 	ownerOffline?: boolean;
+	/** 在线外部会话：非运行态也优先排在普通历史会话之前 */
+	preferTop?: boolean;
 };
 
 /** 历史行关联到的运行中对话信息（原先为 LeftPanel.tsx 内的局部 interface）。 */

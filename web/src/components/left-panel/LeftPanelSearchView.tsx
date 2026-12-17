@@ -60,18 +60,18 @@ export function computeProjectViews(
 	const q = opts.filterText.trim().toLowerCase();
 	return model.map((m) => {
 		// 钉住的行与已归档行不占用未归档的 maxVisible 展示配额，避免归档后主列表条数变少。
-		// 可见集合必须按最终渲染顺序（orderedBlocks）截取，不能再用 idleSessions 的
-		// conversationOrder 位置顺序：初始化后新出现的已打开空闲会话在位置表里会被压到底部，
-		// 而渲染按 modified 排序，两者不一致会导致收起与展开「显示更多」时排序跳变。
+		// 可见集合按最终渲染顺序（orderedBlocks）截取，与渲染顺序完全同源。
+		const sessionBlocks = m.orderedBlocks.filter(
+			(block): block is Extract<ProjectOrderedBlock, { kind: "session" }> => block.kind === "session",
+		);
 		const visibleIdle = new Set([
-			...m.orderedBlocks
-				.filter(
-					(block): block is Extract<ProjectOrderedBlock, { kind: "session" }> =>
-						block.kind === "session" && !opts.isHistArch(block.target),
-				)
+			...sessionBlocks
+				.filter((block) => !block.target.pinned && !opts.isHistArch(block.target))
 				.slice(0, m.maxVisible)
 				.map((block) => block.target),
-			...m.idleSessions.filter((s) => s.pinned || opts.isHistArch(s)),
+			...sessionBlocks
+				.filter((block) => block.target.pinned || opts.isHistArch(block.target))
+				.map((block) => block.target),
 		]);
 		const visibleModel = {
 			...m,
@@ -81,25 +81,34 @@ export function computeProjectViews(
 		const sbxName = m.p.sandbox?.name;
 		const name = (sbxName ?? opts.projectName(m.p.path)).toLowerCase();
 		if (name.includes(q) || m.p.path.toLowerCase().includes(q)) return visibleModel;
-		const runRows = m.pRunningRows.filter((r) => (r.c.title ?? "").toLowerCase().includes(q));
-		const idle = m.idleSessions.filter((s) =>
-			(opts.renameOverrides[s.path] ?? opts.displayName(s)).toLowerCase().includes(q),
-		);
-		if (runRows.length === 0 && idle.length === 0) return null;
-		const matchingIds = new Set(runRows.map((row) => row.c.id));
-		const matchingIdle = new Set(idle.slice(0, 50));
-		const orderedBlocks = m.orderedBlocks
-			.map((block) => {
-				if (block.kind === "session") return matchingIdle.has(block.target) ? block : null;
-				const rows = block.rows.filter((row) => matchingIds.has(row.c.id));
-				return rows.length > 0 ? { ...block, rows } : null;
-			})
-			.filter((block) => block !== null);
+		const matchesSession = (s: SessionSummary) =>
+			(opts.renameOverrides[s.path] ?? opts.displayName(s)).toLowerCase().includes(q);
+		const matchesRow = (row: ConvRowItem) => (row.c.title ?? "").toLowerCase().includes(q);
+		// 搜索结果同样按最终展示顺序（orderedBlocks）过滤与截断（上限 50），不能再用 idleSessions 的顺序
+		let matchedIdle = 0;
+		const orderedBlocks: ProjectOrderedBlock[] = [];
+		for (const block of m.orderedBlocks) {
+			if (block.kind === "session") {
+				if (matchedIdle >= 50 || !matchesSession(block.target)) continue;
+				matchedIdle++;
+				orderedBlocks.push(block);
+			} else {
+				const rows = block.rows.filter(matchesRow);
+				if (rows.length > 0) orderedBlocks.push({ ...block, rows });
+			}
+		}
+		if (orderedBlocks.length === 0) return null;
+		const pRunningRows = orderedBlocks
+			.filter((block): block is Extract<ProjectOrderedBlock, { kind: "conversation" }> => block.kind === "conversation")
+			.flatMap((block) => block.rows);
+		const idleSessions = orderedBlocks
+			.filter((block): block is Extract<ProjectOrderedBlock, { kind: "session" }> => block.kind === "session")
+			.map((block) => block.target);
 		return {
 			...m,
 			isCollapsed: false,
-			pRunningRows: runRows,
-			idleSessions: idle,
+			pRunningRows,
+			idleSessions,
 			orderedBlocks,
 			maxVisible: 50,
 			hasMore: false,

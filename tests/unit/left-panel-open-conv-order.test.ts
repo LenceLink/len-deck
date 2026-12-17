@@ -10,6 +10,8 @@ import { LeftPanel } from "../../web/src/components/LeftPanel.js";
 import { setAppGlobals } from "../../web/src/app-globals.js";
 import { clearAllUnread, markConversationUnread } from "../../web/src/unread-conversations.js";
 import { conversationOrder, recordUserPrompt } from "../../web/src/conversation-order.js";
+import { computeProjectViews } from "../../web/src/components/left-panel/LeftPanelSearchView.js";
+import { saveShowSubagents } from "../../web/src/subagent-visibility.js";
 import { loadProjectOrderManual, saveProjectOrderManual } from "../../web/src/project-order-settings.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -1140,5 +1142,167 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 			container.querySelector<HTMLButtonElement>(".lp-show-more-row")!.click();
 		});
 		expect(titles().slice(0, 5)).toEqual(["s53", "s40", "s36", "s23", "s52"]);
+	});
+
+	it("用户发送消息置顶在最终渲染顺序中生效（即使修改时间更旧）", () => {
+		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
+		const conversations = [
+			{
+				id: "c-new",
+				cwd: "/test",
+				title: "较新会话",
+				messageCount: 2,
+				isStreaming: false,
+				isSubagent: false,
+				modified: 300,
+				rowKind: "open" as const,
+			},
+			{
+				id: "c-old",
+				cwd: "/test",
+				title: "较旧会话",
+				messageCount: 2,
+				isStreaming: false,
+				isSubagent: false,
+				modified: 100,
+				rowKind: "open" as const,
+			},
+		];
+		const { container, rerender } = mountLeftPanel({ conversations });
+		const titles = () =>
+			Array.from(container.querySelectorAll(".lp-project-tree-children .conv-title-text"), (node) =>
+				node.textContent?.trim(),
+			);
+		expect(titles()).toEqual(["较新会话", "较旧会话"]);
+		act(() => recordUserPrompt({ cwd: "/test", conversationId: "c-old" }, conversations));
+		rerender({ conversations });
+		expect(titles()).toEqual(["较旧会话", "较新会话"]);
+	});
+
+	it("在线外部会话（preferTop）非运行态也排在普通历史会话之前", () => {
+		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
+		const sessions = [{ path: "/test/hist.jsonl", sessionId: "hist", name: "历史会话", modified: 500 }];
+		const { container } = mountLeftPanel({
+			sessions,
+			elsewhere: [
+				{
+					title: "在线外部会话",
+					cwd: "/test",
+					isStreaming: false,
+					owner: "pi-delegate-1",
+					convId: "c1",
+					sessionFile: "/test/ext.jsonl",
+				},
+			],
+		});
+		const titles = () =>
+			Array.from(container.querySelectorAll(".lp-project-tree-children .conv-title-text"), (node) =>
+				node.textContent?.trim(),
+			);
+		expect(titles()).toEqual(["在线外部会话", "历史会话"]);
+	});
+
+	it("同一父行下的子代理按统一比较器排序（初始化后新增的较新子代理排在前面）", () => {
+		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
+		saveShowSubagents(true);
+		try {
+			const parent = {
+				id: "parent-conv",
+				cwd: "/test",
+				title: "父对话",
+				messageCount: 1,
+				isStreaming: false,
+				isSubagent: false,
+				modified: 100,
+				rowKind: "open" as const,
+			};
+			const childOld = {
+				id: "child-old",
+				parentId: "parent-conv",
+				cwd: "/test",
+				title: "旧子代理",
+				messageCount: 1,
+				isStreaming: false,
+				isSubagent: true,
+				modified: 100,
+				rowKind: "open" as const,
+			};
+			const { container, rerender } = mountLeftPanel({ conversations: [parent, childOld] });
+			const titles = () =>
+				Array.from(container.querySelectorAll(".lp-project-tree-children .conv-title-text"), (node) =>
+					node.textContent?.trim(),
+				);
+			expect(titles()).toEqual(["父对话", "旧子代理"]);
+			const childNew = {
+				id: "child-new",
+				parentId: "parent-conv",
+				cwd: "/test",
+				title: "新子代理",
+				messageCount: 1,
+				isStreaming: false,
+				isSubagent: true,
+				modified: 500,
+				rowKind: "open" as const,
+			};
+			rerender({ conversations: [parent, childOld, childNew] });
+			expect(titles()).toEqual(["父对话", "新子代理", "旧子代理"]);
+		} finally {
+			saveShowSubagents(false);
+		}
+	});
+
+	it("搜索与收起态可见集合都按最终 orderedBlocks 顺序截断（不再用 idleSessions 顺序）", () => {
+		const mkSession = (name: string, modified: number, pinned = false) => ({
+			path: `/tmp/${name}.jsonl`,
+			sessionId: name,
+			name,
+			modified,
+			pinned,
+		});
+		const oldSessions = Array.from({ length: 50 }, (_, i) => mkSession(`sess-${i}`, 1000 - i));
+		const fresh = mkSession("sess-new", 5000);
+		// idleSessions 顺序模拟 conversationOrder 位置（新会话被压到最后），orderedBlocks 是最终展示顺序
+		const sessionBlocks = [fresh, ...oldSessions].map((target) => ({ kind: "session" as const, target, key: 0 }));
+		const model = [
+			{
+				serverHasMore: false,
+				p: { path: "/tmp", lastUsed: 1 },
+				pNorm: "/tmp",
+				active: true,
+				isCollapsed: false,
+				isLoadingSessions: false,
+				pRunningRows: [],
+				idleSessions: [...oldSessions, fresh],
+				activeIdleCount: 51,
+				totalHistory: 51,
+				orderedBlocks: sessionBlocks,
+				maxVisible: 5,
+				hasMore: true,
+				actuallyRunningCount: 0,
+				unreadCount: 0,
+			},
+		];
+		const opts = {
+			filterText: "sess",
+			isHistArch: () => false,
+			renameOverrides: {},
+			displayName: (s: { name?: string }) => s.name ?? "",
+			projectName: () => "proj",
+		};
+		// eslint-disable-next-line @typescript-eslint/no-explicit-any
+		const [search] = computeProjectViews(model as any, opts);
+		expect(search?.orderedBlocks).toHaveLength(50);
+		const first = search?.orderedBlocks[0];
+		expect(first?.kind === "session" ? first.target.name : null).toBe("sess-new");
+
+		// 收起态：钉住行不占用 maxVisible 配额
+		const pinned = mkSession("pinned", 4000, true);
+		const pinnedBlocks = [pinned, ...oldSessions].map((target) => ({ kind: "session" as const, target, key: 0 }));
+		const collapsedModel = [
+			{ ...model[0], idleSessions: [...oldSessions, pinned], orderedBlocks: pinnedBlocks, maxVisible: 5 },
+		];
+		// eslint-disable-next-line @typescript-eslint/no-explicit-any
+		const [collapsed] = computeProjectViews(collapsedModel as any, { ...opts, filterText: "" });
+		expect(collapsed?.orderedBlocks).toHaveLength(6);
 	});
 });

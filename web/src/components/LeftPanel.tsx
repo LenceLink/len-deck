@@ -39,7 +39,14 @@ import { useUnreadConversationKeys } from "../unread-conversations";
 import { applySashDrag } from "../panel-sash";
 import { type LpSectionKey, planLeftSections, sashPairs, withDeviceGroupSection } from "../left-sections";
 import { buildConversationRows, groupConversations, selectRowConvs, type ConvRowItem } from "../conv-groups";
-import { conversationOrder, conversationOrderScope, useConversationOrderVersion } from "../conversation-order";
+import {
+	compareConversationOrderKeys,
+	conversationOrder,
+	conversationOrderScope,
+	type ConversationOrderSortKey,
+	type ConversationOrderTarget,
+	useConversationOrderVersion,
+} from "../conversation-order";
 import { ProjectPicker } from "./ProjectPicker.js";
 import { createHostSlotEntry, type UiSlotEntry } from "../ui-slots";
 import { LeftPanelInlineFileTree } from "./left-panel/LeftPanelInlineFileTree";
@@ -926,7 +933,34 @@ export const LeftPanel = memo(function LeftPanel({
 				[...pConvsAll, ...pRawSessions],
 				Boolean(ready && (!projectSessions || pNorm in projectSessions)),
 			);
-			const orderedConvs = conversationOrder.sort(orderScope, pConvsAll, (c) => c, false);
+			/** 单条对话自身的运行态（不含后代子代理；后代运行态由 ConvRowItem.hasStreaming/hasQuestion 带入） */
+			const isConvRunning = (c: RowConv): boolean =>
+				Boolean(
+					c.isStreaming ||
+					c.completionPending ||
+					c.hasQuestion ||
+					(c.nativeCli && nativeCliRowState(c.nativeCli, c.error) === "busy"),
+				);
+			/**
+			 * 左栏最终展示排序键：conversationOrder 只提供身份归一的稳定 key 与发送置顶 promoted，
+			 * 实时运行态/时间/在线外部优先都在统一比较器里比较，避免多套顺序互相覆盖。
+			 */
+			const sortKeyOf = (target: ConversationOrderTarget, running: boolean): ConversationOrderSortKey => {
+				const { key, promoted } = conversationOrder.rank(orderScope, target);
+				return {
+					key,
+					promoted,
+					running,
+					preferTop: Boolean(target.preferTop),
+					createdAt: target.createdAt ?? 0,
+					modified: target.modified ?? 0,
+				};
+			};
+			// 运行中对话行（含子代理）按统一比较器排序，子代理在父行下的相对顺序也由此确定
+			const orderedConvs = pConvsAll
+				.map((c) => ({ c, sortKey: sortKeyOf(c, isConvRunning(c)) }))
+				.sort((a, b) => compareConversationOrderKeys(a.sortKey, b.sortKey))
+				.map(({ c }) => c);
 			// 行归属由引擎裁定（`rowKind`）：open = 对话自占一行，history = 交给历史行。
 			const engineOwnsRows = pConvsAll.some((c) => c.rowKind !== undefined);
 			const ownsRow = (c: RowConv): boolean => {
@@ -948,30 +982,22 @@ export const LeftPanel = memo(function LeftPanel({
 			// 运行中对话行已占用的会话数（必须在 idleSessions 之前数：那个 filter 会把每条历史行也补进 claimed）
 			const claimedByRunning = pRawSessions.filter((s) => claimed.has(s)).length;
 
-			const idleSessions = conversationOrder.sort(
-				orderScope,
-				pRawSessions.filter((s) => {
+			const idleSessions = pRawSessions
+				.filter((s) => {
 					if (!isSessionMatchingProject(s, p.path)) return false;
 					// 同一会话已在“运行中对话”行里渲染过就不再进历史行（身份判定单源：session-identity）
 					if (claimed.has(s)) return false;
 					claimed.add(s, true);
 					return true;
-				}),
-				(session) => session,
-				false,
-			);
+				})
+				.map((s) => ({ s, sortKey: sortKeyOf(s, false) }))
+				.sort((a, b) => compareConversationOrderKeys(a.sortKey, b.sortKey))
+				.map(({ s }) => s);
 
 			// 计数必须与「看得见的行」同源（issue #964）：折叠父行后子代理行不渲染，
 			// 再用 openRowConvs 数就会“有计数、没行”。
 			const isRowRunning = (r: ConvRowItem): boolean =>
-				Boolean(
-					r.c.isStreaming ||
-					r.hasStreaming ||
-					r.c.hasQuestion ||
-					r.hasQuestion ||
-					r.c.completionPending ||
-					(r.c.nativeCli && nativeCliRowState(r.c.nativeCli, r.c.error) === "busy"),
-				);
+				isConvRunning(r.c as RowConv) || Boolean(r.hasStreaming || r.hasQuestion);
 			const actuallyRunningCount = pRunningRows.filter(isRowRunning).length;
 			const unreadRunningCount = openRowConvs.filter(
 				(c) =>
@@ -996,25 +1022,25 @@ export const LeftPanel = memo(function LeftPanel({
 			for (const session of idleSessions) blocks.push({ kind: "session", target: session });
 			const isBlockRunning = (block: (typeof blocks)[number]) =>
 				block.kind === "conversation" && block.rows.some(isRowRunning);
-			const orderedBlocks = conversationOrder
-				.sort(orderScope, blocks, (block) => block.target, false)
-				.map((block) => ({
-					...block,
-					key: conversationOrder.key(orderScope, block.target),
-				}))
-				.sort((a, b) => {
-					// 置顶（正在跑）按创建时间倒序；非置顶只按更新时间倒序，无第二次序（仅 key 兜底保证稳定）。
-					const aRun = isBlockRunning(a);
-					const bRun = isBlockRunning(b);
-					const runDiff = Number(bRun) - Number(aRun);
-					if (runDiff !== 0) return runDiff;
-					if (aRun) {
-						const aCreated = a.kind === "conversation" ? (a.target.createdAt ?? 0) : 0;
-						const bCreated = b.kind === "conversation" ? (b.target.createdAt ?? 0) : 0;
-						return bCreated - aCreated || a.key - b.key;
-					}
-					return (b.target.modified ?? 0) - (a.target.modified ?? 0) || a.key - b.key;
-				});
+			// 最终展示顺序只由统一比较器决定（运行中对话与历史会话一起排），下游字段全部从这一顺序派生
+			const orderedBlocks = blocks
+				.map((block) => {
+					const sortKey = sortKeyOf(block.target, isBlockRunning(block));
+					return { block: { ...block, key: sortKey.key }, sortKey };
+				})
+				.sort((a, b) => compareConversationOrderKeys(a.sortKey, b.sortKey))
+				.map(({ block }) => block);
+			const finalRunningRows = orderedBlocks
+				.filter(
+					(block): block is Extract<(typeof orderedBlocks)[number], { kind: "conversation" }> =>
+						block.kind === "conversation",
+				)
+				.flatMap((block) => block.rows);
+			const finalIdleSessions = orderedBlocks
+				.filter(
+					(block): block is Extract<(typeof orderedBlocks)[number], { kind: "session" }> => block.kind === "session",
+				)
+				.map((block) => block.target);
 			const serverHasMore = Boolean(projectSessionsHasMore?.[pNorm]);
 			const activeIdleCount = idleSessions.filter((s) => !isHistArch(s)).length;
 			// 服务端总数只在它把该项目全部会话文件枚举+解析成功时才有（否则缺值）。
@@ -1037,8 +1063,8 @@ export const LeftPanel = memo(function LeftPanel({
 				active,
 				isCollapsed,
 				isLoadingSessions,
-				pRunningRows,
-				idleSessions,
+				pRunningRows: finalRunningRows,
+				idleSessions: finalIdleSessions,
 				activeIdleCount,
 				totalHistory,
 				orderedBlocks,

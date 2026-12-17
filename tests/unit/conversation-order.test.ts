@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+	compareConversationOrderKeys,
 	ConversationOrder,
 	conversationOrder,
 	conversationOrderScope,
@@ -234,5 +235,26 @@ describe("page conversation order", () => {
 			"h2",
 			"h3",
 		]);
+	});
+
+	it("unified display comparator ranks promoted > running > preferTop > modified > key", () => {
+		const key = (overrides: Record<string, unknown>) => ({
+			promoted: 0,
+			key: 0,
+			running: false,
+			preferTop: false,
+			createdAt: 0,
+			modified: 0,
+			...overrides,
+		});
+		const items = [
+			key({ key: 5, modified: 100 }),
+			key({ key: 4, modified: 900, preferTop: true }),
+			key({ key: 3, modified: 50, running: true, createdAt: 100 }),
+			key({ key: 2, modified: 10, running: true, createdAt: 500 }),
+			key({ key: 1, modified: 1, promoted: 2 }),
+			key({ key: 0, modified: 999, promoted: 1 }),
+		];
+		expect([...items].sort(compareConversationOrderKeys).map((item) => item.key)).toEqual([1, 0, 2, 3, 4, 5]);
 	});
 });
