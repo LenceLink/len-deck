@@ -57,6 +57,14 @@ describe("engine-capabilities", () => {
 		expect(DEFAULT_DURABLE_CAPABILITIES.bgTaskAutoCleanup).toBe(false);
 	});
 
+	it("工具卡停止按钮能力仅 pi 原生支持单停 bash", () => {
+		expect(DEFAULT_PI_CAPABILITIES.stopBash).toBe(true);
+		// DSH 不支持单独中止 bash；universal（agy/agy-acp/agy-quick 等）与 durable 的 abortBash 会整体中止当前轮
+		expect(DEFAULT_DSH_CAPABILITIES.stopBash).toBe(false);
+		expect(DEFAULT_UNIVERSAL_CAPABILITIES.stopBash).toBe(false);
+		expect(DEFAULT_DURABLE_CAPABILITIES.stopBash).toBe(false);
+	});
+
 	it("resolveEngineCapabilities 能够正确合并 patch", () => {
 		const custom = resolveEngineCapabilities({ remoteSsh: true, planMode: true });
 		expect(custom.remoteSsh).toBe(true);
@@ -71,8 +79,9 @@ describe("engine-capabilities", () => {
 		expect(caps.messageEdit).toBe(false);
 		expect(caps.remoteSsh).toBe(false);
 		expect(caps.conversationRef).toBe(false);
-		// 驱动映射从 DEFAULT_UNIVERSAL_CAPABILITIES 继承后台任务只读能力
+		// 驱动映射从 DEFAULT_UNIVERSAL_CAPABILITIES 继承后台任务只读能力与无原生单停 bash 能力
 		expect(caps.bgTaskStopAll).toBe(false);
 		expect(caps.bgTaskAutoCleanup).toBe(false);
+		expect(caps.stopBash).toBe(false);
 	});
 });

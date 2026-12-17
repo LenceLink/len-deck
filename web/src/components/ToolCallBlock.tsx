@@ -1,6 +1,7 @@
 import { memo, useRef } from "react";
 import { FiCheck, FiMinus, FiX } from "react-icons/fi";
 import { useFlowStreamMode } from "../flow-mode";
+import { useEngineCapabilities } from "../app-globals";
 import { isFlowMode } from "../tool-inspector-state";
 import { toolIcon, toolIconClass } from "../tool-visual";
 import type { UiToolCallBlock } from "../types";
@@ -67,13 +68,16 @@ export const ToolCallBlock = memo(function ToolCallBlock(props: ToolCallBlockPro
 	const rootRef = useRef<HTMLDivElement>(null);
 	const flowStreamMode = useFlowStreamMode();
 	const isFlow = flowStreamMode || isFlowMode(rootRef.current);
+	// 仅支持原生单停 bash 的引擎（如 pi）才暴露停止入口；DSH/universal/durable 等隐藏工具卡、右键与检查器按钮
+	const engineCapabilities = useEngineCapabilities();
+	const onKillBash = engineCapabilities.stopBash === false ? undefined : props.onKillBash;
 
 	if (isFlow) {
 		return (
 			<ToolCallCapsule
 				block={props.block}
 				view={props.view}
-				onKillBash={props.onKillBash}
+				onKillBash={onKillBash}
 				uiContextToolCall={props.uiContextToolCall}
 				onUiAction={props.onUiAction}
 				rootRef={rootRef}
@@ -86,6 +90,7 @@ export const ToolCallBlock = memo(function ToolCallBlock(props: ToolCallBlockPro
 	return (
 		<ToolCallCard
 			{...props}
+			onKillBash={onKillBash}
 			rootRef={rootRef}
 			toolIcon={toolIcon}
 			toolIconClass={toolIconClass}

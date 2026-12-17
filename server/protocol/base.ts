@@ -169,6 +169,8 @@ export interface AgentEngineCapabilities {
 	bgTaskStopAll?: boolean;
 	/** 后台任务面板：「自动清理」是否适用本引擎（缺省 true）。 */
 	bgTaskAutoCleanup?: boolean;
+	/** 工具卡「停止」按钮：是否支持像 pi 那样原生中止单条 bash 命令并继续对话（缺省 true）。 */
+	stopBash?: boolean;
 
 	treeFork: boolean;
 	messageEdit: boolean;

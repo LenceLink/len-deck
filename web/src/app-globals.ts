@@ -16,6 +16,7 @@ export const DEFAULT_ENGINE_CAPABILITIES: AgentEngineCapabilities = {
 	toolPromptOverride: true,
 	lazyTools: true,
 	softCap: true,
+	stopBash: true,
 	treeFork: true,
 	messageEdit: true,
 	steer: true,

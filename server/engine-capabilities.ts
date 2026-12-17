@@ -15,6 +15,7 @@ export const DEFAULT_PI_CAPABILITIES: Readonly<AgentEngineCapabilities> = Object
 	softCap: true,
 	bgTaskStopAll: true,
 	bgTaskAutoCleanup: true,
+	stopBash: true,
 	treeFork: true,
 	messageEdit: true,
 	steer: true,
@@ -36,6 +37,8 @@ export const DEFAULT_DSH_CAPABILITIES: Readonly<AgentEngineCapabilities> = Objec
 	softCap: false,
 	bgTaskStopAll: true,
 	bgTaskAutoCleanup: true,
+	// DSH 不支持单独中止 bash（abortBash 仅提示），隐藏工具卡停止按钮
+	stopBash: false,
 	treeFork: false,
 	messageEdit: true,
 	steer: false,
@@ -58,6 +61,8 @@ export const DEFAULT_UNIVERSAL_CAPABILITIES: Readonly<AgentEngineCapabilities> =
 	// agy/agy-acp/agy-quick/codex/claude/codebuddy-acp：后台任务为引擎只读观测，面板不提供停止/自动清理
 	bgTaskStopAll: false,
 	bgTaskAutoCleanup: false,
+	// universal 的 abortBash 会整体 abort 当前轮次而非原生单停 bash，隐藏工具卡停止按钮
+	stopBash: false,
 	treeFork: false,
 	messageEdit: false,
 	steer: true,
@@ -77,9 +82,10 @@ export const DEFAULT_DURABLE_CAPABILITIES: Readonly<AgentEngineCapabilities> = O
 	toolPromptOverride: false,
 	lazyTools: false,
 	softCap: false,
-	// durable 内部同样使用 UniversalSession，后台任务为只读观测
+	// durable 内部同样使用 UniversalSession，后台任务为只读观测，abortBash 也非原生单停
 	bgTaskStopAll: false,
 	bgTaskAutoCleanup: false,
+	stopBash: false,
 	treeFork: true,
 	messageEdit: true,
 	steer: true,
