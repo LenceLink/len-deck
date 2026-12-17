@@ -111,6 +111,8 @@ export interface Conversation {
 	subagentAllowedTools?: Set<string>;
 	/** 外部调用方通过 new_chat/switch_session 声明的会话级工具白名单（仅内存态，不写全局配置）。 */
 	sessionAllowedTools?: Set<string>;
+	/** 打开或本端上次写入时记录的转录文件指纹（mtimeMs:size），用于复用前发现外部追加并重载。 */
+	transcriptSig?: string;
 	suspendedSubagents?: Set<Conversation>;
 	consecutiveIdleWakeTurns?: number;
 	wakeReason?: "subagent_completion" | "user" | "other";

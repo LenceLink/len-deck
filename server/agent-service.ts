@@ -5708,6 +5708,7 @@ export class ClientSession implements DispatchSession {
 			lastActiveAt: Date.now(),
 			lastSdkEventAt: Date.now(),
 			stallNoticed: false,
+			transcriptSig: this.transcriptSigForSession(runtime.session),
 			goal: this.makeGoalStatus(),
 			goalGeneration: 0,
 			wizardRunning: false,
@@ -6110,6 +6111,8 @@ export class ClientSession implements DispatchSession {
 		// 不赋值 `conv.session`：它是 `conv.runtime.session` 的只读投影，换 session 只换 runtime。
 		// 会话被换过（reload / force reset / 新建）：新 session 同样要登记退役钩子（#958）。
 		guardSession(conv.session);
+		// 绑定/重绑（reset、force reset）后转录可能换了文件或已被重写，重新记录基线指纹。
+		this.refreshTranscriptSig(conv);
 		if (conv.nativeCli && !conv.terminals.has(conv.nativeCli.terminalId)) {
 			try {
 				await this.startNativeCliTerminal(conv);
@@ -6773,6 +6776,7 @@ export class ClientSession implements DispatchSession {
 				break;
 			}
 			case "compaction_end": {
+				this.refreshTranscriptSig(conv);
 				this.clearCompactionPending(
 					conv,
 					event.errorMessage
@@ -6840,6 +6844,7 @@ export class ClientSession implements DispatchSession {
 				break;
 			}
 			case "agent_end": {
+				this.refreshTranscriptSig(conv);
 				if (event.willRetry) {
 					let errorMessage = "";
 					for (let i = event.messages.length - 1; i >= 0; i--) {
@@ -7014,6 +7019,7 @@ export class ClientSession implements DispatchSession {
 				break;
 			}
 			case "agent_settled": {
+				this.refreshTranscriptSig(conv);
 				const owner = this.findConversationHome?.(conv.session)?.session ?? this;
 				if (owner.convs.get(conv.id) === conv && !conv.session.isStreaming && !conv.retryState) {
 					owner.releaseConversationClaims(conv);
@@ -7032,11 +7038,13 @@ export class ClientSession implements DispatchSession {
 				break;
 			}
 			case "entry_appended": {
+				this.refreshTranscriptSig(conv);
 				this.scheduleSessionsRefresh();
 				this.refreshConversationTitle(conv);
 				break;
 			}
 			case "message_end": {
+				this.refreshTranscriptSig(conv);
 				try {
 					const ui = serializeMessage(event.message as AgentMessage, 0);
 					if (ui) this.emitRun(conv, { type: "message", message: ui });
@@ -7203,6 +7211,7 @@ export class ClientSession implements DispatchSession {
 				break;
 			}
 			case "turn_end": {
+				this.refreshTranscriptSig(conv);
 				this.emitRun(conv, { type: "turn_end" });
 				// 这一轮写进会话文件后，所属项目的会话列表立即按 cwd 刷新推送（无 600ms 延迟推）。
 				if (conv.cwd && this.sessionsRequested) {
@@ -11992,6 +12001,51 @@ export class ClientSession implements DispatchSession {
 		}
 	}
 
+	/** 计算转录文件的磁盘指纹（mtimeMs:size）；文件不存在/不可读时返回 undefined。 */
+	private transcriptFileSig(filePath?: string): string | undefined {
+		if (!filePath) return undefined;
+		try {
+			const st = statSync(filePath);
+			return `${st.mtimeMs}:${st.size}`;
+		} catch {
+			return undefined;
+		}
+	}
+
+	/** 读取会话当前转录文件指纹（sessionFile getter 可能抛错，统一兜底）。 */
+	private transcriptSigForSession(session: { sessionFile?: string } | undefined): string | undefined {
+		try {
+			return this.transcriptFileSig(session?.sessionFile);
+		} catch {
+			return undefined;
+		}
+	}
+
+	/** 刷新会话基线指纹：只在本端打开/写入/切换离开时调用，外部追加不会被误记为已同步。 */
+	private refreshTranscriptSig(conv: Conversation): void {
+		conv.transcriptSig = this.transcriptSigForSession(conv.session);
+	}
+
+	/** 会话当前是否忙碌；忙碌时即使磁盘有变化也不能重载，避免打断正在运行的轮次。 */
+	private isConversationBusyForReload(conv: Conversation): boolean {
+		if (conv.promptInFlight) return true;
+		if (this.conversationStreaming(conv)) return true;
+		try {
+			if (conv.session.isCompacting || conv.compaction) return true;
+			if (conv.session.isIdle === false) return true;
+		} catch {
+			return true;
+		}
+		return false;
+	}
+
+	/** 磁盘转录是否已在内存会话打开之后被外部修改（本端写入会刷新基线指纹）。 */
+	private isTranscriptStaleForConv(conv: Conversation, targetPath: string): boolean {
+		if (!conv.transcriptSig) return false;
+		const currentSig = this.transcriptFileSig(targetPath);
+		return currentSig !== undefined && currentSig !== conv.transcriptSig;
+	}
+
 	convTranscript(conv: Conversation): TranscriptInputMessage[] {
 		let raw: AgentMessage[] = [];
 		try {
@@ -15154,6 +15208,22 @@ export class ClientSession implements DispatchSession {
 	}
 
 	async switchConversation(id: string): Promise<void> {
+		const existing = this.convs.get(id);
+		if (existing) {
+			let sessionFile = "";
+			try {
+				sessionFile = existing.session.sessionFile ?? "";
+			} catch {}
+			// 文件被外部追加（如 pi-delegate 恢复写入）后，内存会话已陈旧：重载磁盘再切换。
+			if (
+				sessionFile &&
+				this.isTranscriptStaleForConv(existing, resolve(sessionFile)) &&
+				!this.isConversationBusyForReload(existing)
+			) {
+				await this.switchSession(sessionFile);
+				return;
+			}
+		}
 		if (id === this.activeId) {
 			this.flushSnapshot(true);
 			this.emit({
@@ -15180,6 +15250,8 @@ export class ClientSession implements DispatchSession {
 			this.flushSnapshot();
 			return;
 		}
+		// 离开当前会话前记录其自身写入后的磁盘指纹，避免把本端写入误判为外部变化。
+		if (this.activeId && this.activeId !== id) this.refreshTranscriptSig(this.conv);
 		const displaced = this.displaceActive();
 		this.activeId = id;
 		const newCwd = this.conv.cwd;
@@ -16366,6 +16438,7 @@ export class ClientSession implements DispatchSession {
 		let openingPromise: Promise<string | undefined> | null = null;
 		let settleOpening: (conversationId?: string) => void = () => {};
 		let openedConversationId: string | undefined;
+		let staleConvId: string | undefined;
 		try {
 			const emitSwitchAbort = (target: string, text: string, textEn: string) => {
 				this.emit({
@@ -16387,6 +16460,17 @@ export class ClientSession implements DispatchSession {
 						sid = conv.session.sessionId;
 					} catch {}
 					if (sid === wantSid || conv.id === wantSid) {
+						let sessionFile = "";
+						try {
+							sessionFile = conv.session.sessionFile ?? "";
+						} catch {}
+						if (
+							sessionFile &&
+							this.isTranscriptStaleForConv(conv, resolve(sessionFile)) &&
+							!this.isConversationBusyForReload(conv)
+						) {
+							continue;
+						}
 						conv.sessionAllowedTools = normalizedAllowedTools;
 						this.applyToolGating(conv.session, conv.agentPreset);
 						if (independent !== undefined) this.setConversationIndependent(conv.id, independent);
@@ -16436,6 +16520,10 @@ export class ClientSession implements DispatchSession {
 			for (const conv of this.convs.values()) {
 				const sessionFile = conv.session.sessionFile;
 				if (sessionFile && resolve(sessionFile) === targetPath) {
+					if (this.isTranscriptStaleForConv(conv, targetPath) && !this.isConversationBusyForReload(conv)) {
+						staleConvId = conv.id;
+						break;
+					}
 					conv.sessionAllowedTools = normalizedAllowedTools;
 					this.applyToolGating(conv.session, conv.agentPreset);
 					if (independent !== undefined) this.setConversationIndependent(conv.id, independent);
@@ -16453,6 +16541,11 @@ export class ClientSession implements DispatchSession {
 					return;
 				}
 			}
+			if (staleConvId && staleConvId !== this.activeId) {
+				this.removeConversation(staleConvId);
+				staleConvId = undefined;
+			}
+			const staleActiveId = staleConvId && staleConvId === this.activeId ? staleConvId : undefined;
 
 			// 正在打开同一份 transcript：等第一次创建的结果直接复用，绝不进第二遍创建（issue #943）。
 			const inflight = this.openingSessions.get(targetPath);
@@ -16581,7 +16674,7 @@ export class ClientSession implements DispatchSession {
 			const rawSessionCwd = sessionManager.getCwd();
 			const targetCwd = restoreWorkspaceUriFromSessionDir(rawSessionCwd);
 			const runtimeCwd = resolveWorkspaceSessionDir(this.stateStore?.dataDir, targetCwd);
-			if (!this.makeRoomForConversation(targetCwd, 1, () => this.wouldDisplaceActive())) {
+			if (!this.makeRoomForConversation(targetCwd, 1, () => Boolean(staleActiveId) || this.wouldDisplaceActive())) {
 				this.emitMaxOpenConversationsReached(targetPath);
 				return;
 			}
@@ -16599,14 +16692,15 @@ export class ClientSession implements DispatchSession {
 
 			const oldListed = this.conv.listed;
 			const displaced = this.displaceActive();
-			const openInProject = this.projectedOpenSlots(targetCwd, displaced);
+			const displacedForSlots = displaced ?? (staleActiveId ? (this.convs.get(staleActiveId) ?? null) : null);
+			const openInProject = this.projectedOpenSlots(targetCwd, displacedForSlots);
 			const maxOpenConversations = getMaxOpenConversations();
 			if (
 				openInProject > maxOpenConversations &&
 				!this.makeRoomForConversation(
 					targetCwd,
 					1,
-					displaced?.cwd === targetCwd && !displaced?.isSubagent && !displaced?.pinned,
+					Boolean(staleActiveId) || (displaced?.cwd === targetCwd && !displaced?.isSubagent && !displaced?.pinned),
 				)
 			) {
 				this.conv.listed = oldListed;
@@ -16652,6 +16746,9 @@ export class ClientSession implements DispatchSession {
 			openedRuntime = null;
 			openedTerminals = null;
 			if (displaced) this.removeConversation(displaced.id);
+			if (staleActiveId && staleActiveId !== conv.id && this.convs.has(staleActiveId)) {
+				this.removeConversation(staleActiveId);
+			}
 			timing.mark("bind-session");
 			this.cwd = targetCwd;
 			this.files.unwatchGit();

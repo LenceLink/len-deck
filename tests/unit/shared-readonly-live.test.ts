@@ -89,6 +89,110 @@ describe("跨客户端流式对话自动只读观战与结束后释放", () => {
 		expect(switchSession).toHaveBeenCalledWith(sessionFile);
 	});
 
+	it("pi-delegate 手动共享观战（未设 autoReleaseOnIdle）在回合结束后自动释放并切回正常会话", () => {
+		const service = fakeAgentService();
+		const clients = service.clients as Map<string, any>;
+		const sessionFile = "/tmp/demo/delegate-1.jsonl";
+		const ownerConv = makeFakeConv("c1", sessionFile, true);
+		let subscriber: ((msg: ServerMessage) => void) | null = null;
+		const unsub = vi.fn();
+		const ownerSession = {
+			getConversation: (id: string) => (id === "c1" ? ownerConv : undefined),
+			findConversationBySessionFile: (p: string) => (p === sessionFile ? ownerConv : undefined),
+			conversationStreaming: () => ownerConv.session.isStreaming,
+			sinkCount: () => 1,
+			subscribeConversation: (_conv: any, cb: (msg: ServerMessage) => void) => {
+				subscriber = cb;
+				return unsub;
+			},
+		};
+		const switchSession = vi.fn().mockResolvedValue(undefined);
+		const flushSnapshot = vi.fn();
+		const viewerSession = {
+			getConversation: () => undefined,
+			findConversationBySessionFile: () => undefined,
+			conversationStreaming: () => false,
+			sinkCount: () => 1,
+			switchSession,
+			flushSnapshot,
+		};
+		clients.set("pi-delegate-test", ownerSession);
+		clients.set("viewer-phone", viewerSession);
+
+		expect(service.openSharedConversation("viewer-phone", "pi-delegate-test", "c1", () => {})).toBe(true);
+		expect(service.sharedConversationTarget("viewer-phone")?.autoReleaseOnIdle).toBe(false);
+		ownerConv.session.isStreaming = false;
+		subscriber!({
+			type: "snapshot",
+			state: { clientId: "pi-delegate-test", isStreaming: false, messages: [] } as any,
+		});
+		expect(unsub).toHaveBeenCalledTimes(1);
+		expect(service.sharedConversationTarget("viewer-phone")).toBeUndefined();
+		expect(switchSession).toHaveBeenCalledWith(sessionFile);
+	});
+
+	it("pi-delegate 同步首帧已空闲时自动释放且不遗留订阅", () => {
+		const service = fakeAgentService();
+		const clients = service.clients as Map<string, any>;
+		const sessionFile = "/tmp/demo/delegate-sync.jsonl";
+		const ownerConv = makeFakeConv("c1", sessionFile, false);
+		const unsub = vi.fn();
+		const ownerSession = {
+			getConversation: (id: string) => (id === "c1" ? ownerConv : undefined),
+			findConversationBySessionFile: (p: string) => (p === sessionFile ? ownerConv : undefined),
+			conversationStreaming: () => false,
+			sinkCount: () => 1,
+			subscribeConversation: (_conv: any, cb: (msg: ServerMessage) => void) => {
+				cb({ type: "snapshot", state: { clientId: "pi-delegate-sync", isStreaming: false, messages: [] } as any });
+				return unsub;
+			},
+		};
+		const switchSession = vi.fn().mockResolvedValue(undefined);
+		clients.set("pi-delegate-sync", ownerSession);
+		clients.set("viewer-phone", {
+			getConversation: () => undefined,
+			findConversationBySessionFile: () => undefined,
+			conversationStreaming: () => false,
+			sinkCount: () => 1,
+			switchSession,
+			flushSnapshot: vi.fn(),
+		});
+
+		expect(service.openSharedConversation("viewer-phone", "pi-delegate-sync", "c1", () => {})).toBe(true);
+		expect(unsub).toHaveBeenCalledTimes(1);
+		expect(service.sharedConversationTarget("viewer-phone")).toBeUndefined();
+		expect(switchSession).toHaveBeenCalledWith(sessionFile);
+	});
+
+	it("宿主销毁时手动共享绑定也会切回观战端正常会话", () => {
+		const service = fakeAgentService();
+		const clients = service.clients as Map<string, any>;
+		const sessionFile = "/tmp/demo/manual-owner.jsonl";
+		const ownerConv = makeFakeConv("c1", sessionFile, true);
+		const ownerSession = {
+			getConversation: (id: string) => (id === "c1" ? ownerConv : undefined),
+			findConversationBySessionFile: (p: string) => (p === sessionFile ? ownerConv : undefined),
+			conversationStreaming: () => true,
+			sinkCount: () => 1,
+			subscribeConversation: () => vi.fn(),
+		};
+		const switchSession = vi.fn().mockResolvedValue(undefined);
+		clients.set("owner-pc", ownerSession);
+		clients.set("viewer-phone", {
+			getConversation: () => undefined,
+			findConversationBySessionFile: () => undefined,
+			conversationStreaming: () => false,
+			sinkCount: () => 1,
+			switchSession,
+			flushSnapshot: vi.fn(),
+		});
+
+		expect(service.openSharedConversation("viewer-phone", "owner-pc", "c1", () => {})).toBe(true);
+		service.releaseSharedClient(ownerSession as any);
+		expect(service.sharedConversationTarget("viewer-phone")).toBeUndefined();
+		expect(switchSession).toHaveBeenCalledWith(sessionFile);
+	});
+
 	it("Pi 引擎：另一客户端已空闲（isStreaming=false）时不拦截，允许正常打开", () => {
 		const service = fakeAgentService();
 		const clients = service.clients as Map<string, any>;

@@ -187,16 +187,19 @@ export function releaseAutoSharedViewer<C extends SharedClient>(
 	viewerClientId: string,
 	binding: SharedViewerBinding<C>,
 ): void {
-	const sessionFile = binding.conversation.session.sessionFile || binding.sessionFile;
+	let sessionFile = binding.sessionFile;
+	try {
+		sessionFile = binding.conversation.session?.sessionFile || sessionFile;
+	} catch {}
 	host.closeSharedConversation(viewerClientId);
 	const viewer = host.clients.get(viewerClientId);
 	if (!viewer) return;
-	if (sessionFile) {
+	if (sessionFile && typeof viewer.switchSession === "function") {
 		void viewer.switchSession(sessionFile).catch(() => {
-			viewer.flushSnapshot(true);
+			viewer.flushSnapshot?.(true);
 		});
 	} else {
-		viewer.flushSnapshot(true);
+		viewer.flushSnapshot?.(true);
 	}
 }
 
@@ -206,10 +209,12 @@ export function subscribeSharedConversation<C extends SharedClient>(
 	binding: SharedViewerBinding<C>,
 ): void {
 	const { owner, conversation, ownerClientId, conversationId: convId, send } = binding;
-	binding.close = owner.subscribeConversation(conversation, (message) => {
+	// pi-delegate 行以手动共享打开（未设 autoReleaseOnIdle），但其回合结束/宿主退出后也必须切回正常可写会话。
+	const shouldReleaseOnIdle = () => binding.autoReleaseOnIdle === true || ownerClientId.startsWith("pi-delegate-");
+	const close = owner.subscribeConversation(conversation, (message) => {
 		if (host.sharedConversationTarget(viewerClientId) !== binding) return;
 		if (message.type === "snapshot") {
-			if (binding.autoReleaseOnIdle && message.state.isStreaming === false) {
+			if (shouldReleaseOnIdle() && message.state.isStreaming === false) {
 				host.releaseAutoSharedViewer(viewerClientId, binding);
 				return;
 			}
@@ -226,7 +231,7 @@ export function subscribeSharedConversation<C extends SharedClient>(
 				},
 			});
 		} else if (message.type === "snapshot_delta") {
-			if (binding.autoReleaseOnIdle && message.state.isStreaming === false) {
+			if (shouldReleaseOnIdle() && message.state.isStreaming === false) {
 				host.releaseAutoSharedViewer(viewerClientId, binding);
 				return;
 			}
@@ -244,6 +249,9 @@ export function subscribeSharedConversation<C extends SharedClient>(
 			});
 		} else send(message);
 	});
+	binding.close = close;
+	// 同步首帧 snapshot 可能已触发自动释放并解绑：此时立刻退订，避免遗留订阅泄漏。
+	if (host.sharedConversationTarget(viewerClientId) !== binding) close();
 }
 
 export function resumeSharedConversation<C extends SharedClient>(
@@ -260,9 +268,14 @@ export function resumeSharedConversation<C extends SharedClient>(
 
 export function releaseSharedClient<C extends SharedClient>(host: SharedConversationHost<C>, client: C): void {
 	for (const [viewerId, binding] of host.sharedViewers) {
-		if (binding.owner === client && binding.autoReleaseOnIdle) {
-			host.releaseAutoSharedViewer(viewerId, binding);
-		} else if (binding.owner === client || host.clients.get(viewerId) === client) {
+		if (binding.owner === client) {
+			if (host.clients.get(viewerId) === client) {
+				host.closeSharedConversation(viewerId);
+			} else {
+				// 宿主已销毁：观战端切回正常可写会话（按磁盘最新内容重载），而不是停留在旧绑定上。
+				host.releaseAutoSharedViewer(viewerId, binding);
+			}
+		} else if (host.clients.get(viewerId) === client) {
 			host.closeSharedConversation(viewerId);
 		}
 	}

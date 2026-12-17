@@ -415,7 +415,10 @@ export function dispatchSharedConversationMessage(
 				: reject();
 	}
 	if (message.type === "get_state") {
-		ctx.openSharedConversation(viewerClientId, binding.ownerClientId, conv.id, send, { readOnly: binding.readOnly });
+		ctx.openSharedConversation(viewerClientId, binding.ownerClientId, conv.id, send, {
+			readOnly: binding.readOnly,
+			autoReleaseOnIdle: binding.autoReleaseOnIdle,
+		});
 		return true;
 	}
 	if (message.type === "prompt") {
