@@ -56,6 +56,7 @@ function createFakeEngine(initialCwd: string, initialConvs: ConversationSummary[
 		flushSnapshot: vi.fn((_forceFull?: boolean) => {}),
 		pushSettings: vi.fn(() => {}),
 		listModels: vi.fn(async () => {}),
+		listBgServers: vi.fn(async () => {}),
 		pushProjects: vi.fn(async () => {}),
 		pushClaudePermission: vi.fn(() => {}),
 		emitNotice: vi.fn(() => {}),
@@ -271,6 +272,7 @@ describe("MultiEngineBroker 切换引擎行为", () => {
 			}),
 			pushSettings: vi.fn(),
 			listModels: vi.fn(async () => {}),
+			listBgServers: vi.fn(async () => {}),
 			pushProjects: vi.fn(async () => {}),
 			pushClaudePermission: vi.fn(),
 		};
