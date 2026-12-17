@@ -72,17 +72,19 @@ export function sessionConversations(
 		}
 		const disk = convMap.get(c.id);
 		if (!c.isEphemeral && disk && disk.updatedAt > c.updatedAt && !host.isConvStreamingLocal(c.id)) {
-			// 摘要列表里没有 messages：真要替换内存态时按 id 读回完整会话，避免把已打开会话的消息抹掉
-			const full = host.store.loadConversation(targetCwd, c.id) ?? disk;
-			if (c.turnTiming && !full.turnTiming && full.messages.length === c.messages.length) {
-				full.turnTiming = c.turnTiming;
+			// 摘要列表里没有 messages：仅当读回完整会话时才替换内存态，读取失败时保留内存会话以免抹掉消息
+			const full = host.store.loadConversation(targetCwd, c.id);
+			if (full) {
+				if (c.turnTiming && !full.turnTiming && full.messages.length === c.messages.length) {
+					full.turnTiming = c.turnTiming;
+				}
+				if (full.driverSessionId) {
+					host.driver.invalidateSession?.(full.driverSessionId);
+				}
+				host.conversations.set(c.id, full);
+				if (c.id === host.activeConvId) activeConvUpdated = true;
+				continue;
 			}
-			if (full.driverSessionId) {
-				host.driver.invalidateSession?.(full.driverSessionId);
-			}
-			host.conversations.set(c.id, full);
-			if (c.id === host.activeConvId) activeConvUpdated = true;
-			continue;
 		}
 		convMap.set(c.id, c);
 	}

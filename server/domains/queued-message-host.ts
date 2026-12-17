@@ -17,7 +17,7 @@ import {
 	removeQueuedEntry,
 	type QueuedMessageEntry,
 } from "../queue-utils.js";
-import { promptSession, steerSession } from "../session-turns.js";
+import { followUpSession, promptSession, steerSession } from "../session-turns.js";
 import { splitQuotedPrompt } from "../text-quote.js";
 
 /** 排队消息编辑宿主的最小依赖面（由引擎侧 `ClientSession` 注入）。 */
@@ -207,7 +207,7 @@ export async function removeQueuedWithHost(
 		if (!current()) return removed;
 		try {
 			conv.queuedFollowUpEntries.push(entry);
-			await s.followUp(entry.text, entry.images);
+			await followUpSession(s, entry.text, entry.images);
 			if (!current()) return removed;
 		} catch (err) {
 			if (!current()) return removed;
@@ -356,7 +356,7 @@ export async function sendQueuedNowWithHost(
 		// 目标没能送出去：放回 followUp 队尾，绝不静默丢掉用户消息。
 		try {
 			conv.queuedFollowUpEntries.push(targetEntry);
-			await s.followUp(targetEntry.text, targetEntry.images);
+			await followUpSession(s, targetEntry.text, targetEntry.images);
 		} catch {
 			conv.queuedFollowUpEntries.pop();
 		}
@@ -384,7 +384,7 @@ export async function sendQueuedNowWithHost(
 		if (!current()) return;
 		try {
 			conv.queuedFollowUpEntries.push(entry);
-			await s.followUp(entry.text, entry.images);
+			await followUpSession(s, entry.text, entry.images);
 			if (!current()) return;
 		} catch (err) {
 			if (!current()) return;

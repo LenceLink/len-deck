@@ -135,6 +135,22 @@ export function steerSession(session: AgentSession | undefined, text: string, im
 	return (images ? session.steer(text, images) : session.steer(text)).then(() => {});
 }
 
+type FollowUpImages = Parameters<AgentSession["followUp"]>[1];
+
+/** 唯一「排队下一轮（SDK `followUp`）」的出口，退役会话同样 fail-closed。 */
+export function followUpSession(
+	session: AgentSession | undefined,
+	text: string,
+	images?: FollowUpImages,
+): Promise<void> {
+	try {
+		assertTurnable(session, "followUp");
+	} catch (err) {
+		return Promise.reject(err);
+	}
+	return (images ? session.followUp(text, images) : session.followUp(text)).then(() => {});
+}
+
 type TurnPromptOptions = Parameters<AgentSession["prompt"]>[1];
 
 /** 唯一「按 SDK prompt 语义跑一轮」的出口（画布 / 插件等按 `prompt()` 语义调用的地方）。 */

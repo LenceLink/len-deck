@@ -292,9 +292,11 @@ export async function startGoalWizardHost(host: DshGoalHost, text: string, opts?
 		text: `🔍 正在围绕需求展开调研：${draft.slice(0, 60)}${draft.length > 60 ? "…" : ""}`,
 		textEn: `🔍 Surveying the requirement: ${draft.slice(0, 60)}${draft.length > 60 ? "…" : ""}`,
 	});
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	let myWaiter: typeof conv.turnWaiter;
 	try {
 		const waiter = new Promise<void>((resolve, reject) => {
-			const timer = setTimeout(
+			timer = setTimeout(
 				() =>
 					reject(
 						new Error(
@@ -304,17 +306,20 @@ export async function startGoalWizardHost(host: DshGoalHost, text: string, opts?
 				10 * 60_000,
 			);
 			timer.unref?.();
-			conv.turnWaiter = {
+			myWaiter = {
 				resolve: () => {
-					clearTimeout(timer);
+					if (timer) clearTimeout(timer);
 					resolve();
 				},
 				reject: (err) => {
-					clearTimeout(timer);
+					if (timer) clearTimeout(timer);
 					reject(err);
 				},
 			};
+			conv.turnWaiter = myWaiter;
 		});
+		// 防止 promptConv 先抛错导致 waiter 超时后出现未处理的 Promise rejection
+		waiter.catch(() => {});
 		await host.promptConv(conv, wizardPrompt(draft));
 		await waiter;
 	} catch (err) {
@@ -324,8 +329,10 @@ export async function startGoalWizardHost(host: DshGoalHost, text: string, opts?
 			text: `目标调研中断：${(err as Error).message}`,
 			textEn: `Goal survey interrupted: ${(err as Error).message}`,
 		});
+	} finally {
+		if (timer) clearTimeout(timer);
+		if (conv.turnWaiter === myWaiter) conv.turnWaiter = undefined;
 	}
-	conv.turnWaiter = undefined;
 	g.wizard.active = false;
 	g.wizard.step = 0;
 	g.wizard.status = "";

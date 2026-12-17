@@ -156,7 +156,13 @@ export function createEngineFacade(runtime: EngineRuntime): EngineService {
 			return false;
 		},
 		resolveSharedToolApproval(viewerId, ...args) {
-			return ensureEngine(resolveClientEngine(viewerId)).resolveSharedToolApproval?.(viewerId, ...args) ?? false;
+			const primary = ensureEngine(resolveClientEngine(viewerId));
+			if (primary.resolveSharedToolApproval?.(viewerId, ...args)) return true;
+			for (const s of activeEngines()) {
+				if (s === primary) continue;
+				if (s.resolveSharedToolApproval?.(viewerId, ...args)) return true;
+			}
+			return false;
 		},
 		takeOverConversation(targetId, ownerId, convId) {
 			const targetSvc = ensureEngine(resolveClientEngine(targetId));

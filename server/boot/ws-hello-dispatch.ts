@@ -51,11 +51,6 @@ import { tabsRefusal } from "../tabs.js";
 import type { UnifiedSessionIndex } from "../unified-sessions.js";
 import { validateClientId } from "../ws-client-id.js";
 import type { PendingCommandQueue } from "../ws-pending-queue.js";
-import {
-	MAX_PRE_HELLO_WS_BYTES,
-	isClientMessageEnvelope,
-	isClientMessageWithinByteLimit,
-} from "../ws-pending-queue.js";
 import { refuse } from "../ws-refusal.js";
 
 const ATTACH_SLOW_NOTICE_MS = 8_000;
@@ -528,7 +523,6 @@ export function createWsHelloDispatch(
 					if (ctx.closed) {
 						service.detach(cid, ctx.send);
 					}
-					clearTimeout(slowTimer);
 					if (err instanceof QuiesceRejectedError) {
 						ctx.closed = true;
 						if (ws.readyState === WebSocket.OPEN) {
@@ -547,6 +541,10 @@ export function createWsHelloDispatch(
 						}
 						return;
 					}
+					// attach 失败时重置连接会话绑定，允许客户端重发 hello 重试，避免 clientId 残留导致后续命令永久滞留
+					ctx.clientId = null;
+					ctx.broker = null;
+					ctx.attachDone = false;
 					pending.clear();
 					ctx.send({
 						type: "notice",

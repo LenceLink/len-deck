@@ -11,11 +11,12 @@ import type { AgentSession, ToolDefinition } from "@earendil-works/pi-coding-age
 import { firstSentence } from "../agent-formatters.js";
 import type { ClientSettings } from "../client-state.js";
 import type { Conversation } from "../contracts/agent-contracts.js";
+import { DELEGATE_MODE_BLOCKED_TOOL_NAMES } from "../delegate-mode.js";
 import { pick, type ServerLang } from "../i18n.js";
 import type { LoadableToolInfo, LoadToolsHost } from "../load-tools-tool.js";
 import { PLAN_MODE_BLOCKED_TOOL_NAMES } from "../plan-mode.js";
 import type { ServerMessage } from "../protocol.js";
-import { SUBAGENT_WRITE_TOOL_NAMES } from "../subagent-security-gate.js";
+import { SUBAGENT_WRITE_TOOL_NAMES, subagentAllowedToolVisible } from "../subagent-security-gate.js";
 import {
 	CANVAS_TOOL_NAME,
 	LAZY_CORE_TOOL_NAMES,
@@ -224,9 +225,10 @@ export function disabledToolSetHost(
 ): Set<string> {
 	const disabled = new Set(effectiveDisabledAgentTools(host.settingsSvc.current));
 	if (conv?.planMode === true) for (const n of PLAN_MODE_BLOCKED_TOOL_NAMES) disabled.add(n);
+	if (conv?.delegateMode === true) for (const n of DELEGATE_MODE_BLOCKED_TOOL_NAMES) disabled.add(n);
 	if (conv?.subagentAllowedTools && conv.subagentAllowedTools.size > 0) {
 		for (const t of all) {
-			if (!conv.subagentAllowedTools.has(t)) disabled.add(t);
+			if (!subagentAllowedToolVisible(conv.subagentAllowedTools, t)) disabled.add(t);
 		}
 	}
 	if (conv?.subagentSecurityMode === "readonly" || conv?.subagentSecurityMode === "verify") {

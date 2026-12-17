@@ -23,7 +23,11 @@ export function readTranscriptTailCached(path: string, maxBytes: number): string
 		return "";
 	}
 	const hit = transcriptTailCache.get(path);
-	if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size && hit.maxBytes === maxBytes) return hit.tail;
+	if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size && hit.maxBytes === maxBytes) {
+		transcriptTailCache.delete(path);
+		transcriptTailCache.set(path, hit);
+		return hit.tail;
+	}
 	const readLen = Math.min(st.size, maxBytes);
 	const start = st.size - readLen;
 	// 多读 1 字节：用于判断窗口起点是否正好落在行首（是则保留首行，否则丢弃残缺行）
