@@ -137,6 +137,7 @@ export function useAppHostBridges({
 		let dismissTimer: number | null = null;
 		let showRaf = 0;
 		let showTimer: number | null = null;
+		let showTargetHeight: number | null = null;
 		const readViewportHeight = () => Math.round(vv ? vv.height : window.innerHeight);
 		const readViewportWidth = () => Math.round(vv ? vv.width : window.innerWidth);
 		const readLayoutHeight = () => Math.round(window.innerHeight);
@@ -167,6 +168,7 @@ export function useAppHostBridges({
 				showTimer = null;
 			}
 			root.classList.remove("kbd-show-anim");
+			showTargetHeight = null;
 		};
 
 		let lockActive = false;
@@ -183,22 +185,34 @@ export function useAppHostBridges({
 			return Number.isFinite(value) && value > 0 ? value : null;
 		};
 
+		// 弹起过渡清理定时器：到点移除过渡类，并对齐一次当前布局高度，避免过渡期间布局高度再变而残留空白
+		const scheduleShowTimer = (delay: number) => {
+			if (showTimer !== null) window.clearTimeout(showTimer);
+			showTimer = window.setTimeout(() => {
+				showTimer = null;
+				root.classList.remove("kbd-show-anim");
+				showTargetHeight = null;
+				const currentLayout = readLayoutHeight();
+				const locked = readLockHeight();
+				if (lockActive && locked !== null && Math.abs(currentLayout - locked) >= 1) {
+					setLockHeight(currentLayout);
+				}
+			}, delay);
+		};
+
 		// 弹起过渡：从旧高度（px）平滑过渡到新布局高度（px），全程保持锁定，避免布局视口先缩一帧再拉回
 		const startShowAnim = (fromHeight: number, toHeight: number) => {
 			clearDismissAnim();
 			clearShowAnim();
+			showTargetHeight = toHeight;
 			setLockHeight(fromHeight);
 			// 强制浏览器把旧高度落成起始帧，确保下一帧过渡生效
 			void root.offsetHeight;
 			showRaf = window.requestAnimationFrame(() => {
 				showRaf = 0;
 				root.classList.add("kbd-show-anim");
-				setLockHeight(toHeight);
-				showTimer = window.setTimeout(() => {
-					showTimer = null;
-					root.classList.remove("kbd-show-anim");
-					// 保留锁定高度到键盘收起：期间键盘高度再变（如切表情面板）也不会先闪缩一帧
-				}, 230);
+				setLockHeight(showTargetHeight ?? toHeight);
+				scheduleShowTimer(230);
 			});
 		};
 
@@ -265,16 +279,22 @@ export function useAppHostBridges({
 				startDismissAnim(delta);
 				return;
 			}
-			// 小幅视口变化（地址栏显隐等）：锁定高度跟随布局高度，避免 .app 与视口不一致；
-			// 弹起过渡待启动/进行中时不能改锁定高度，否则 window + visualViewport 两个 resize 先后到达会抢先落到新高度，过渡失效变成瞬跳
-			if (
-				lockActive &&
-				!showRaf &&
-				showTimer === null &&
-				!root.classList.contains("kbd-show-anim") &&
-				Math.abs(layoutHeight - oldHeight) < 120
-			) {
-				setLockHeight(layoutHeight);
+			// 小幅视口变化（地址栏显隐/键盘最终高度微调等）：锁定高度跟随布局高度，避免 .app 与视口不一致
+			// 留出底部空白。弹起过渡期间：同高事件直接忽略（防同帧双 resize 抢跑成瞬跳），
+			// 但布局高度确实变了就更新过渡目标（已开过渡类则直接改锁定高度平滑重定向并顺延清理定时器）。
+			if (lockActive) {
+				const showAnimating = showRaf !== 0 || showTimer !== null || root.classList.contains("kbd-show-anim");
+				if (showAnimating) {
+					if (showTargetHeight !== null && Math.abs(layoutHeight - showTargetHeight) >= 1) {
+						showTargetHeight = layoutHeight;
+						if (root.classList.contains("kbd-show-anim")) {
+							setLockHeight(layoutHeight);
+							scheduleShowTimer(230);
+						}
+					}
+				} else if (Math.abs(layoutHeight - oldHeight) < 120) {
+					setLockHeight(layoutHeight);
+				}
 			}
 		};
 

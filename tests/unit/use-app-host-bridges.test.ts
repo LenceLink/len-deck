@@ -283,6 +283,58 @@ describe("useAppHostBridges 移动端软键盘弹起过渡", () => {
 		expect(document.documentElement.style.getPropertyValue("--kbd-lock-h")).toBe("520px");
 	});
 
+	it("弹起过渡期间布局高度再变（如地址栏收起 +60px）：重定向目标高度并顺延过渡，避免底部留空白", () => {
+		mountProbe();
+		const input = document.createElement("textarea");
+		document.body.appendChild(input);
+		act(() => {
+			input.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+		});
+		innerHeightValue = 520;
+		vv.height = 520;
+		act(() => {
+			vv.dispatchEvent(new Event("resize"));
+		});
+		act(() => {
+			vi.advanceTimersByTime(16);
+		});
+		expect(document.documentElement.classList.contains("kbd-show-anim")).toBe(true);
+		expect(document.documentElement.style.getPropertyValue("--kbd-lock-h")).toBe("520px");
+
+		innerHeightValue = 580;
+		vv.height = 580;
+		act(() => {
+			vv.dispatchEvent(new Event("resize"));
+		});
+		expect(document.documentElement.style.getPropertyValue("--kbd-lock-h")).toBe("580px");
+		expect(document.documentElement.classList.contains("kbd-show-anim")).toBe(true);
+
+		act(() => {
+			vi.advanceTimersByTime(230);
+		});
+		expect(document.documentElement.classList.contains("kbd-show-anim")).toBe(false);
+		expect(document.documentElement.style.getPropertyValue("--kbd-lock-h")).toBe("580px");
+	});
+
+	it("弹起过渡期间布局高度变化但未收到新 resize 时，过渡结束也会对齐当前布局高度", () => {
+		mountProbe();
+		innerHeightValue = 520;
+		vv.height = 520;
+		act(() => {
+			vv.dispatchEvent(new Event("resize"));
+		});
+		act(() => {
+			vi.advanceTimersByTime(16);
+		});
+		expect(document.documentElement.style.getPropertyValue("--kbd-lock-h")).toBe("520px");
+		innerHeightValue = 580;
+		act(() => {
+			vi.advanceTimersByTime(230);
+		});
+		expect(document.documentElement.classList.contains("kbd-show-anim")).toBe(false);
+		expect(document.documentElement.style.getPropertyValue("--kbd-lock-h")).toBe("580px");
+	});
+
 	it("弹起过渡未结束时收起会清理锁定与弹起类并进入收起过渡", () => {
 		mountProbe();
 		innerHeightValue = 520;
