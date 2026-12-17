@@ -1,6 +1,6 @@
-import { readFileSync, unlinkSync } from "node:fs";
+import { unlinkSync } from "node:fs";
 import { resolve, sep } from "node:path";
-import { createSerializedJsonWriter, type SerializedJsonWriter } from "./serialized-json-writer.js";
+import { openVersionedDoc, StorageBlockedError, type VersionedDoc } from "./versioned-doc.js";
 import { normalizeTouchPath, type TouchedFile } from "./conversation-touches.js";
 
 export const CLAIM_TTL_MS = 30 * 60 * 1000;
@@ -71,10 +71,30 @@ export class ClaimStore {
 	 * 否则 `new ClaimStore(同一个文件)` 会读到旧数据，互斥当场失效。
 	 * 排队与等待共用同一个队列，`list()` 里的过期清理（同步读侧）也不会逆序覆盖。
 	 */
-	private writer: SerializedJsonWriter;
+	private persistChain: Promise<unknown> = Promise.resolve();
+	private readonly doc: VersionedDoc<Map<string, Claim[]>>;
 
 	constructor(private file: string) {
-		this.writer = createSerializedJsonWriter(file, { label: "claims" });
+		this.doc = openVersionedDoc<Map<string, Claim[]>>({
+			file: this.file,
+			label: "claims",
+			versions: [CLAIMS_FILE_VERSION],
+			parse: (document) => {
+				if (!document.tables || typeof document.tables !== "object" || Array.isArray(document.tables)) return null;
+				const tables = new Map<string, Claim[]>();
+				for (const [key, rows] of Object.entries(document.tables as Record<string, unknown>)) {
+					if (!Array.isArray(rows)) continue;
+					const valid = rows.filter(isValidClaim).map((c) => ({
+						...c,
+						note: typeof c.note === "string" ? c.note : undefined,
+					}));
+					if (valid.length > 0) tables.set(key, valid);
+				}
+				return tables;
+			},
+			serialize: (tables) => ({ tables: Object.fromEntries(tables) }),
+			empty: () => new Map(),
+		});
 		this.load();
 	}
 
@@ -187,47 +207,33 @@ export class ClaimStore {
 	}
 
 	private load(): void {
-		let raw = "";
-		try {
-			raw = readFileSync(this.file, "utf8");
-		} catch {
-			return;
-		}
-		try {
-			const data = JSON.parse(raw) as { version?: unknown; tables?: unknown };
-			if (!data || typeof data !== "object" || data.version !== CLAIMS_FILE_VERSION) return;
-			if (!data.tables || typeof data.tables !== "object") return;
-			for (const [key, rows] of Object.entries(data.tables as Record<string, unknown>)) {
-				if (!Array.isArray(rows)) continue;
-				const valid = rows.filter(isValidClaim).map((c) => ({
-					...c,
-					note: typeof c.note === "string" ? c.note : undefined,
-				}));
-				if (valid.length > 0) this.tables.set(key, valid);
-			}
-		} catch {
-			this.tables.clear();
-		}
+		const loaded = this.doc.read();
+		for (const [key, rows] of loaded) this.tables.set(key, rows);
 	}
 
-	private snapshot() {
-		return { version: CLAIMS_FILE_VERSION, tables: Object.fromEntries(this.tables) };
+	private snapshot(): Map<string, Claim[]> {
+		return new Map([...this.tables].map(([key, rows]) => [key, rows.map((c) => ({ ...c }))]));
 	}
 
-	/** 真值落盘：等到写完才返回（失败静默，与原契约一致）。 */
-	private async save(): Promise<void> {
-		try {
-			await this.writer.writeNow(this.snapshot());
-		} catch {
-			// 串行队列的链一经拒绝就永久拒绝（见 `serialized-json-writer`）：换一条新链，
-			// 否则一次磁盘抖动之后所有认领都静默落不了盘。
-			this.writer = createSerializedJsonWriter(this.file, { label: "claims" });
-		}
+	/**
+	 * 真值落盘：等到写完才返回。普通磁盘失败静默（与原契约一致）；
+	 * 文件认不出（foreign / damaged）必须抛 `StorageBlockedError`，绝不把空库覆盖回去。
+	 */
+	private save(): Promise<void> {
+		const snapshot = this.snapshot();
+		const run = this.persistChain.then(() => this.doc.write(snapshot));
+		this.persistChain = run.then(
+			() => undefined,
+			() => undefined,
+		);
+		return run.catch((error: unknown) => {
+			if (error instanceof StorageBlockedError) throw error;
+		});
 	}
 
-	/** 读侧触发的清理：排队写，不等待。 */
+	/** 读侧触发的清理：排队写，不等待；被挡住的写已登记 integrity，不向读侧抛错。 */
 	private queueSave(): void {
-		void this.save();
+		void this.save().catch(() => {});
 	}
 }
 

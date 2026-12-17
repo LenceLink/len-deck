@@ -1,6 +1,6 @@
-import { mkdir, open, readFile, rename, unlink } from "node:fs/promises";
-import { randomUUID } from "node:crypto";
+import { chmod } from "node:fs/promises";
 import { join } from "node:path";
+import { openVersionedDoc, StorageBlockedError, type VersionedDoc } from "../versioned-doc.js";
 
 export interface DevicePortal {
 	deviceId: string;
@@ -61,12 +61,47 @@ export function parsePortalPorts(value: string | undefined): number[] {
 	return ports;
 }
 
+/** 校验磁盘上的 registry；版本号已由 versioned-doc 判定，这里只核对配置绑定与形状。 */
+function parseRegistry(document: Record<string, unknown>, publicUrl: string, pool: number[]): Registry | null {
+	if (
+		document.publicUrl !== publicUrl ||
+		!Array.isArray(document.ports) ||
+		JSON.stringify(document.ports) !== JSON.stringify(pool) ||
+		!Array.isArray(document.allocations)
+	)
+		return null;
+	const state = document as unknown as Registry;
+	const devices = new Set<string>();
+	const usedPorts = new Set<number>();
+	const aliases = new Set<string>();
+	for (const entry of state.allocations) {
+		if (
+			!entry ||
+			!validId(entry.deviceId) ||
+			!validId(entry.accountId) ||
+			(entry.pathAccess !== undefined && typeof entry.pathAccess !== "boolean") ||
+			(entry.port === undefined
+				? entry.pathAccess !== true
+				: !validPort(entry.port) || !pool.includes(entry.port) || usedPorts.has(entry.port)) ||
+			typeof entry.retired !== "boolean" ||
+			devices.has(entry.deviceId) ||
+			(entry.alias !== undefined && (!validAlias(entry.alias) || entry.retired || aliases.has(entry.alias)))
+		)
+			return null;
+		devices.add(entry.deviceId);
+		if (entry.port !== undefined) usedPorts.add(entry.port);
+		if (entry.alias !== undefined) aliases.add(entry.alias);
+	}
+	return state;
+}
+
 export class DevicePortals {
 	private queue: Promise<unknown> = Promise.resolve();
 	private constructor(
 		private readonly path: string,
 		private state: Registry,
 		private readonly pathAccess: boolean,
+		private readonly doc: VersionedDoc<Registry>,
 	) {}
 
 	static async open(
@@ -96,58 +131,29 @@ export class DevicePortals {
 		const pool = [...ports].sort((a, b) => a - b);
 		const hubPort = Number(url.port || (url.protocol === "https:" ? 443 : 80));
 		if (pool.includes(hubPort)) fail(400, "Portal port overlaps hub origin");
-		await mkdir(dataDir, { recursive: true });
 		const path = join(dataDir, "device-portals.json");
-		let raw: string;
-		try {
-			raw = await readFile(path, "utf8");
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-			const registry = new DevicePortals(
-				path,
-				{ version: 1, publicUrl, ports: pool, allocations: [] },
-				options.pathAccess === true,
-			);
-			await registry.persist(registry.state);
-			return registry;
+		const doc = openVersionedDoc<Registry>({
+			file: path,
+			label: "device-portals",
+			versions: [1],
+			// 损坏与配置不匹配都必须保持原文件不动并拒绝启动（见 device-center-portals.test.ts）。
+			quarantineDamaged: false,
+			parse: (document) => parseRegistry(document, publicUrl, pool),
+			serialize: (state) => ({
+				publicUrl: state.publicUrl,
+				ports: state.ports,
+				allocations: state.allocations,
+			}),
+			empty: () => ({ version: 1, publicUrl, ports: pool, allocations: [] }),
+		});
+		const state = doc.read();
+		if (doc.state === "foreign" || doc.state === "damaged") {
+			throw new StorageBlockedError(path, doc.state, "Portal registry is malformed or configuration does not match");
 		}
-		let state: Registry;
-		try {
-			state = JSON.parse(raw) as Registry;
-			if (
-				!state ||
-				state.version !== 1 ||
-				state.publicUrl !== publicUrl ||
-				!Array.isArray(state.ports) ||
-				JSON.stringify(state.ports) !== JSON.stringify(pool) ||
-				!Array.isArray(state.allocations)
-			)
-				throw new Error("Invalid registry");
-			const devices = new Set<string>();
-			const usedPorts = new Set<number>();
-			const aliases = new Set<string>();
-			for (const entry of state.allocations) {
-				if (
-					!entry ||
-					!validId(entry.deviceId) ||
-					!validId(entry.accountId) ||
-					(entry.pathAccess !== undefined && typeof entry.pathAccess !== "boolean") ||
-					(entry.port === undefined
-						? entry.pathAccess !== true
-						: !validPort(entry.port) || !pool.includes(entry.port) || usedPorts.has(entry.port)) ||
-					typeof entry.retired !== "boolean" ||
-					devices.has(entry.deviceId) ||
-					(entry.alias !== undefined && (!validAlias(entry.alias) || entry.retired || aliases.has(entry.alias)))
-				)
-					throw new Error("Invalid allocation");
-				devices.add(entry.deviceId);
-				if (entry.port !== undefined) usedPorts.add(entry.port);
-				if (entry.alias !== undefined) aliases.add(entry.alias);
-			}
-		} catch {
-			throw new Error("Portal registry is malformed or configuration does not match");
-		}
-		return new DevicePortals(path, state, options.pathAccess === true);
+		const absent = doc.state === "absent";
+		const registry = new DevicePortals(path, state, options.pathAccess === true, doc);
+		if (absent) await registry.persist(state);
+		return registry;
 	}
 
 	getOrigin(deviceId: string): string | undefined {
@@ -227,20 +233,8 @@ export class DevicePortals {
 		return result;
 	}
 	private async persist(state: Registry): Promise<void> {
-		const temporary = `${this.path}.${randomUUID()}.tmp`;
-		try {
-			const file = await open(temporary, "wx", 0o600);
-			try {
-				await file.writeFile(JSON.stringify(state));
-				await file.sync();
-			} finally {
-				await file.close();
-			}
-			await rename(temporary, this.path);
-		} finally {
-			await unlink(temporary).catch((error: NodeJS.ErrnoException) => {
-				if (error.code !== "ENOENT") throw error;
-			});
-		}
+		await this.doc.write(state);
+		// 写入原语默认 0644；registry 含设备归属与别名，落盘后保持 0600（与旧实现一致）。
+		await chmod(this.path, 0o600);
 	}
 }

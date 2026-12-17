@@ -1,8 +1,9 @@
-import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { MobileNotificationEvent } from "../mobile-notification-events.js";
 import type { LocalDeviceConfig } from "./local.js";
+import { noteStorageIssue, openVersionedDoc, StorageBlockedError } from "../versioned-doc.js";
 
 type Binding = Pick<LocalDeviceConfig, "hubUrl" | "deviceId" | "credential" | "uiCredential" | "accountId">;
 type WireEvent = Pick<
@@ -99,6 +100,51 @@ export function createMobileNotificationForwarder(options: Options): {
 	const now = options.now ?? Date.now;
 	const fetchHub = options.fetch ?? globalThis.fetch;
 	let state: Outbox = { version: 1, entries: [] };
+	const doc = openVersionedDoc<Outbox>({
+		file,
+		label: "device-mobile-notifications",
+		versions: [1],
+		// 损坏 / 认不出的 outbox 保持原文件不动并拒绝启动（与旧行为一致，不静默丢队列）。
+		quarantineDamaged: false,
+		parse: (document) => {
+			try {
+				const saved = document as unknown as Outbox;
+				if (
+					!Array.isArray(saved.entries) ||
+					saved.entries.length > CAPACITY ||
+					(saved.blocked !== undefined && !/^[a-f0-9]{64}$/.test(saved.blocked))
+				)
+					return null;
+				return {
+					version: 1,
+					blocked: saved.blocked,
+					entries: saved.entries.map((entry) => {
+						if (
+							!/^[a-f0-9]{64}$/.test(entry.binding) ||
+							!Number.isSafeInteger(entry.attempts) ||
+							entry.attempts < 0 ||
+							!Number.isSafeInteger(entry.nextAttemptAt) ||
+							entry.nextAttemptAt < 0
+						)
+							throw new Error("Invalid mobile notification outbox");
+						return {
+							binding: entry.binding,
+							event: wireEvent(entry.event),
+							attempts: entry.attempts,
+							nextAttemptAt: entry.nextAttemptAt,
+						};
+					}),
+				};
+			} catch {
+				return null;
+			}
+		},
+		serialize: (value) => ({
+			...(value.blocked === undefined ? {} : { blocked: value.blocked }),
+			entries: value.entries,
+		}),
+		empty: () => ({ version: 1, entries: [] }),
+	});
 	let closed = false;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let running: Promise<void> | undefined;
@@ -117,17 +163,15 @@ export function createMobileNotificationForwarder(options: Options): {
 		return result;
 	}
 	async function commit(next: Outbox) {
-		const data = JSON.stringify(next);
-		if (Buffer.byteLength(data) > MAX_FILE_BYTES) throw new Error("Mobile notification outbox exceeds limit");
-		await mkdir(options.dataDir, { recursive: true, mode: 0o700 });
-		const temporary = `${file}.${randomUUID()}.tmp`;
-		try {
-			await writeFile(temporary, data, { mode: 0o600 });
-			await rename(temporary, file);
-			state = next;
-		} finally {
-			await rm(temporary, { force: true });
-		}
+		const serialized = {
+			version: 1 as const,
+			...(next.blocked === undefined ? {} : { blocked: next.blocked }),
+			entries: next.entries,
+		};
+		if (Buffer.byteLength(JSON.stringify(serialized, null, 2) + "\n") > MAX_FILE_BYTES)
+			throw new Error("Mobile notification outbox exceeds limit");
+		await doc.write(next);
+		state = next;
 	}
 	function prune(): Outbox {
 		const current = binding();
@@ -146,40 +190,24 @@ export function createMobileNotificationForwarder(options: Options): {
 	}
 	const ready = transaction(async () => {
 		try {
-			if ((await stat(file)).size > MAX_FILE_BYTES) throw new Error("Mobile notification outbox exceeds limit");
-			const saved = JSON.parse(await readFile(file, "utf8")) as Outbox;
-			if (
-				saved.version !== 1 ||
-				!Array.isArray(saved.entries) ||
-				saved.entries.length > CAPACITY ||
-				(saved.blocked !== undefined && !/^[a-f0-9]{64}$/.test(saved.blocked))
-			) {
-				throw new Error("Invalid mobile notification outbox");
+			if ((await stat(file)).size > MAX_FILE_BYTES) {
+				noteStorageIssue({
+					file,
+					label: "device-mobile-notifications",
+					state: "damaged",
+					reason: "Mobile notification outbox exceeds limit",
+				});
+				throw new Error("Mobile notification outbox exceeds limit");
 			}
-			state = {
-				version: 1,
-				blocked: saved.blocked,
-				entries: saved.entries.map((entry) => {
-					if (
-						!/^[a-f0-9]{64}$/.test(entry.binding) ||
-						!Number.isSafeInteger(entry.attempts) ||
-						entry.attempts < 0 ||
-						!Number.isSafeInteger(entry.nextAttemptAt) ||
-						entry.nextAttemptAt < 0
-					)
-						throw new Error("Invalid mobile notification outbox");
-					return {
-						binding: entry.binding,
-						event: wireEvent(entry.event),
-						attempts: entry.attempts,
-						nextAttemptAt: entry.nextAttemptAt,
-					};
-				}),
-			};
-			await commit(prune());
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 		}
+		const loaded = doc.read();
+		if (doc.state === "foreign" || doc.state === "damaged")
+			throw new StorageBlockedError(file, doc.state, doc.blockedReason);
+		if (doc.state === "absent") return;
+		state = loaded;
+		await commit(prune());
 	});
 
 	function wake(delay = 0) {

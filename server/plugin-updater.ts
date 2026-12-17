@@ -182,8 +182,9 @@ async function fetchRemoteVersion(source: string, fetcher?: PluginManifestFetche
 		if (existsSync(manifestFile)) {
 			try {
 				const data = JSON.parse(readFileSync(manifestFile, "utf8")) as { version?: unknown };
-				if (typeof data?.version === "string" && data.version.trim()) {
-					return data.version.trim();
+				const version = data?.version;
+				if (typeof version === "string" && version.trim()) {
+					return version.trim();
 				}
 			} catch {}
 		}
@@ -199,8 +200,9 @@ async function fetchRemoteVersion(source: string, fetcher?: PluginManifestFetche
 			const res = await fetchImpl(url, { signal: ctrl.signal }).finally(() => clearTimeout(timer));
 			if (!res.ok) continue;
 			const data = (await res.json()) as { version?: unknown };
-			if (typeof data?.version === "string" && data.version.trim()) {
-				return data.version.trim();
+			const version = data?.version;
+			if (typeof version === "string" && version.trim()) {
+				return version.trim();
 			}
 		} catch {}
 	}
@@ -247,8 +249,9 @@ export async function checkPluginUpdates(
 					version?: string;
 				};
 				name = m.name;
-				if (typeof m.version === "string" && m.version.trim()) {
-					version = m.version.trim();
+				const manifestVersion = m.version;
+				if (typeof manifestVersion === "string" && manifestVersion.trim()) {
+					version = manifestVersion.trim();
 				}
 			} catch {}
 
@@ -262,8 +265,9 @@ export async function checkPluginUpdates(
 				if (existsSync(localPkgManifest)) {
 					try {
 						const rawPkg = JSON.parse(readFileSync(localPkgManifest, "utf8")) as { version?: string };
-						if (typeof rawPkg?.version === "string" && rawPkg.version.trim()) {
-							latestVersion = rawPkg.version.trim();
+						const pkgVersion = rawPkg?.version;
+						if (typeof pkgVersion === "string" && pkgVersion.trim()) {
+							latestVersion = pkgVersion.trim();
 						}
 					} catch {}
 				}

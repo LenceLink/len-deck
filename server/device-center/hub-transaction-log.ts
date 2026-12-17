@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { mkdir, open } from "node:fs/promises";
 import { dirname } from "node:path";
+import { forgetStorageIssue, noteStorageIssue, StorageBlockedError } from "../versioned-doc.js";
 import type { ConversationMessage, HubState, HubTask, RoomMessage } from "./store.js";
 
 export interface CollectionDiff<T> {
@@ -47,6 +48,10 @@ export function computeTransactionChecksum(
 export class HubTransactionLog {
 	readonly walPath: string;
 	private poisoned = false;
+	/** 认不出的版本 / 损坏内容：原文件不重写、不追加，并登记到 storageIntegrity。 */
+	private blocked: { state: "foreign" | "damaged"; reason: string } | undefined;
+	/** 是否已对现有文件做过判态；首次追加/清空前补一次，避免直接向认不出的日志追加。 */
+	private inspected = false;
 
 	constructor(options: HubTransactionLogOptions) {
 		this.walPath = options.walPath;
@@ -58,6 +63,19 @@ export class HubTransactionLog {
 
 	markPoisoned(): void {
 		this.poisoned = true;
+	}
+
+	private block(state: "foreign" | "damaged", reason: string, foundVersion?: unknown): never {
+		this.blocked = { state, reason };
+		this.inspected = true;
+		noteStorageIssue({
+			file: this.walPath,
+			label: "device-hub-wal",
+			state,
+			reason,
+			...(foundVersion === undefined ? {} : { foundVersion }),
+		});
+		throw new StorageBlockedError(this.walPath, state, reason);
 	}
 
 	private async size(): Promise<number> {
@@ -93,6 +111,9 @@ export class HubTransactionLog {
 			handle = await open(this.walPath, "r");
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+				this.blocked = undefined;
+				this.inspected = true;
+				forgetStorageIssue(this.walPath);
 				return { records: [], tornTailDetected: false };
 			}
 			throw error;
@@ -106,6 +127,9 @@ export class HubTransactionLog {
 		}
 
 		if (!raw.length) {
+			this.blocked = undefined;
+			this.inspected = true;
+			forgetStorageIssue(this.walPath);
 			return { records: [], tornTailDetected: false };
 		}
 
@@ -123,15 +147,6 @@ export class HubTransactionLog {
 				completeContent = "";
 				validBytesCount = 0;
 			}
-
-			if (!options.readOnly) {
-				try {
-					await this.truncate(validBytesCount);
-				} catch (truncateError) {
-					this.poisoned = true;
-					throw new Error(`Failed to truncate torn tail in WAL: ${(truncateError as Error).message}`);
-				}
-			}
 		}
 
 		const lines = completeContent.split("\n");
@@ -146,12 +161,19 @@ export class HubTransactionLog {
 			try {
 				parsed = JSON.parse(line) as HubTransactionRecord;
 			} catch {
-				throw new Error(`Corrupted Hub transaction log at line ${i + 1}: invalid JSON`);
+				this.block("damaged", `Corrupted Hub transaction log at line ${i + 1}: invalid JSON`);
+			}
+
+			if (!parsed || typeof parsed !== "object" || parsed.v !== 1) {
+				const found = (parsed as { v?: unknown } | null)?.v;
+				this.block(
+					"foreign",
+					`Corrupted Hub transaction log at line ${i + 1}: unsupported version ${String(found)} (expected 1)`,
+					found,
+				);
 			}
 
 			if (
-				!parsed ||
-				parsed.v !== 1 ||
 				typeof parsed.seq !== "number" ||
 				typeof parsed.time !== "number" ||
 				typeof parsed.checksum !== "string" ||
@@ -160,11 +182,12 @@ export class HubTransactionLog {
 				!parsed.diff ||
 				typeof parsed.diff !== "object"
 			) {
-				throw new Error(`Corrupted Hub transaction log at line ${i + 1}: invalid transaction schema`);
+				this.block("damaged", `Corrupted Hub transaction log at line ${i + 1}: invalid transaction schema`);
 			}
 
 			if (expectedSeq !== undefined && parsed.seq !== expectedSeq) {
-				throw new Error(
+				this.block(
+					"damaged",
 					`Corrupted Hub transaction log at line ${i + 1}: discontinuous sequence, expected ${expectedSeq} but got ${parsed.seq}`,
 				);
 			}
@@ -172,12 +195,25 @@ export class HubTransactionLog {
 
 			const expectedChecksum = computeTransactionChecksum(parsed.seq, parsed.time, parsed.index, parsed.diff);
 			if (parsed.checksum !== expectedChecksum) {
-				throw new Error(`Corrupted Hub transaction log at line ${i + 1} (seq ${parsed.seq}): checksum mismatch`);
+				this.block("damaged", `Corrupted Hub transaction log at line ${i + 1} (seq ${parsed.seq}): checksum mismatch`);
 			}
 
 			records.push(parsed);
 		}
 
+		// 完整行全部通过判态后才清理被中断的尾部半行；认不出/损坏的文件保持原样不动。
+		if (tornTailDetected && !options.readOnly) {
+			try {
+				await this.truncate(validBytesCount);
+			} catch (truncateError) {
+				this.poisoned = true;
+				throw new Error(`Failed to truncate torn tail in WAL: ${(truncateError as Error).message}`);
+			}
+		}
+
+		this.blocked = undefined;
+		this.inspected = true;
+		forgetStorageIssue(this.walPath);
 		return { records, tornTailDetected };
 	}
 
@@ -185,6 +221,8 @@ export class HubTransactionLog {
 		if (this.poisoned) {
 			throw new Error("Store WAL is poisoned due to previous rollback failure; operations halted");
 		}
+		if (!this.inspected) await this.readTransactions();
+		if (this.blocked) throw new StorageBlockedError(this.walPath, this.blocked.state, this.blocked.reason);
 
 		await mkdir(dirname(this.walPath), { recursive: true, mode: 0o700 });
 		const previousSize = await this.size();
@@ -221,8 +259,11 @@ export class HubTransactionLog {
 
 	async checkpoint(_checkpointSeq: number): Promise<void> {
 		if (this.poisoned) return;
+		if (!this.inspected) await this.readTransactions({ readOnly: true });
+		if (this.blocked) throw new StorageBlockedError(this.walPath, this.blocked.state, this.blocked.reason);
 		try {
 			await this.truncate(0);
+			forgetStorageIssue(this.walPath);
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 		}

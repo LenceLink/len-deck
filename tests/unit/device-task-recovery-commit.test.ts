@@ -26,7 +26,7 @@ describe("task recovery durable commit boundaries", () => {
 		const manager = new TaskRecoveryManager(f.options);
 		await manager.recordTaskStart(f.lease);
 		const previous = readFileSync(f.statePath, "utf8");
-		vi.spyOn(atomicFile, "writeAtomic").mockRejectedValueOnce(new Error("injected write failure"));
+		vi.spyOn(atomicFile, "writeJsonAtomic").mockRejectedValueOnce(new Error("injected write failure"));
 		await expect(manager.recordTaskFinish(f.task, { status: "completed", report: "done" })).rejects.toThrow(
 			"injected write failure",
 		);
@@ -43,7 +43,7 @@ describe("task recovery durable commit boundaries", () => {
 		const f = fixture();
 		await new TaskRecoveryManager(f.options).recordTaskStart(f.lease);
 		const previous = readFileSync(f.statePath, "utf8");
-		vi.spyOn(atomicFile, "writeAtomic").mockRejectedValueOnce(new Error("second crash"));
+		vi.spyOn(atomicFile, "writeJsonAtomic").mockRejectedValueOnce(new Error("second crash"));
 		// 构造期的孤儿结算落盘失败不允许被当成成功：下一次真值写入必须抛出真实原因。
 		const crashed = new TaskRecoveryManager(f.options);
 		await expect(crashed.recordTaskFinish(f.task, { status: "completed", report: "done" })).rejects.toThrow(

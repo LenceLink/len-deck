@@ -1,8 +1,10 @@
 import express, { type Express } from "express";
 import type { IncomingMessage } from "node:http";
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rename, stat, unlink } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
+import { writeJsonAtomic } from "../atomic-file.js";
+import { noteStorageIssue, openVersionedDoc, StorageBlockedError } from "../versioned-doc.js";
 import type { Device, DeviceHubStore } from "./store.js";
 import { DEVICE_FILE_SYNC_LIMITS } from "./file-sync.js";
 import {
@@ -177,6 +179,66 @@ export function transferSummary(value: unknown): Record<string, unknown> {
 	return result;
 }
 
+/** 校验单条持久化收据（旧裸数组迁移与版本化文档解析共用）。 */
+function validReceiptRow(row: any): boolean {
+	try {
+		if (
+			!row ||
+			![
+				row.id,
+				row.sourceBotId,
+				row.targetBotId,
+				row.sourceDeviceId,
+				row.accountId,
+				row.roomId,
+				row.targetDeviceId,
+				row.localTransferId,
+			].every(field) ||
+			!field(row.roomMembers) ||
+			!Number.isSafeInteger(row.sourceBotRevision) ||
+			!Number.isSafeInteger(row.targetBotRevision) ||
+			!Number.isFinite(row.expiresAt) ||
+			(row.applyStarted !== undefined && typeof row.applyStarted !== "boolean") ||
+			(row.job !== undefined &&
+				((row.job.stopUnconfirmed !== undefined && typeof row.job.stopUnconfirmed !== "boolean") ||
+					!field(row.job.idempotencyKey) ||
+					!field(row.job.fingerprint) ||
+					!Array.isArray(row.job.paths) ||
+					row.job.paths.length > DEVICE_FILE_SYNC_LIMITS.files ||
+					!row.job.paths.every(field) ||
+					typeof row.job.recursive !== "boolean" ||
+					![
+						"queued",
+						"staging",
+						"interrupted",
+						"ready",
+						"applying",
+						"applied",
+						"failed",
+						"cancelling",
+						"cancelled",
+					].includes(row.job.status) ||
+					!row.job.summary ||
+					typeof row.job.summary !== "object"))
+		)
+			return false;
+		if (row.job?.manifest) {
+			validateChunkedManifest(row.job.manifest);
+			if (
+				row.job.manifest.transferId !== row.localTransferId ||
+				createHash("sha256").update(JSON.stringify(row.job.manifest)).digest("hex") !== row.job.manifestHash ||
+				row.job.manifest.files.some(
+					(file: { chunkHashes?: string[]; chunkCount: number }) => file.chunkHashes?.length !== file.chunkCount,
+				)
+			)
+				return false;
+		}
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 export async function installDeviceTransfers(options: Options) {
 	const store = options.hub?.store ?? options.store;
 	const authenticate = options.hub?.authenticateAgent ?? options.authenticateAgent;
@@ -184,73 +246,55 @@ export async function installDeviceTransfers(options: Options) {
 	const path = join(options.dataDir, "device-transfers.json");
 	let receipts: Receipt[] = [];
 	try {
-		if ((await stat(path)).size > MAX_REGISTRY_BYTES) throw new Error("Transfer registry storage limit reached");
-		const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
-		if (!Array.isArray(parsed) || parsed.length > MAX_RECEIPTS) throw new Error("Invalid transfer receipts");
-		for (const row of parsed) {
-			if (
-				!row ||
-				![
-					row.id,
-					row.sourceBotId,
-					row.targetBotId,
-					row.sourceDeviceId,
-					row.accountId,
-					row.roomId,
-					row.targetDeviceId,
-					row.localTransferId,
-				].every(field) ||
-				!field(row.roomMembers) ||
-				!Number.isSafeInteger(row.sourceBotRevision) ||
-				!Number.isSafeInteger(row.targetBotRevision) ||
-				!Number.isFinite(row.expiresAt) ||
-				(row.applyStarted !== undefined && typeof row.applyStarted !== "boolean") ||
-				(row.job !== undefined &&
-					((row.job.stopUnconfirmed !== undefined && typeof row.job.stopUnconfirmed !== "boolean") ||
-						!field(row.job.idempotencyKey) ||
-						!field(row.job.fingerprint) ||
-						!Array.isArray(row.job.paths) ||
-						row.job.paths.length > DEVICE_FILE_SYNC_LIMITS.files ||
-						!row.job.paths.every(field) ||
-						typeof row.job.recursive !== "boolean" ||
-						![
-							"queued",
-							"staging",
-							"interrupted",
-							"ready",
-							"applying",
-							"applied",
-							"failed",
-							"cancelling",
-							"cancelled",
-						].includes(row.job.status) ||
-						!row.job.summary ||
-						typeof row.job.summary !== "object"))
-			)
-				throw new Error("Invalid transfer receipts");
-			if (row.job?.manifest) {
-				validateChunkedManifest(row.job.manifest);
-				if (
-					row.job.manifest.transferId !== row.localTransferId ||
-					createHash("sha256").update(JSON.stringify(row.job.manifest)).digest("hex") !== row.job.manifestHash ||
-					row.job.manifest.files.some(
-						(file: { chunkHashes?: string[]; chunkCount: number }) => file.chunkHashes?.length !== file.chunkCount,
-					)
-				)
-					throw new Error("Invalid persisted manifest binding");
-			}
+		if ((await stat(path)).size > MAX_REGISTRY_BYTES) {
+			noteStorageIssue({
+				file: path,
+				label: "device-transfers",
+				state: "damaged",
+				reason: "Transfer registry storage limit reached",
+			});
+			throw new StorageBlockedError(path, "damaged", "Transfer registry storage limit reached");
 		}
-		receipts = parsed.filter((row: Receipt) => row.expiresAt > Date.now() || row.job?.stopUnconfirmed);
-		for (const row of receipts)
-			if (row.job && ["queued", "staging", "cancelling", "applying"].includes(row.job.status)) {
-				row.job.status = row.applyStarted ? "failed" : "interrupted";
-				row.job.error = row.applyStarted
-					? "Apply outcome requires inspection"
-					: "Transfer interrupted; explicitly resume the saved manifest";
+		const raw = await readFile(path, "utf8");
+		if (raw.trimStart().startsWith("[")) {
+			// 旧版存的是裸收据数组：一次性升级为版本化信封，保留未过期授权元数据。
+			let legacy: unknown;
+			try {
+				legacy = JSON.parse(raw);
+			} catch {
+				legacy = undefined;
 			}
+			if (Array.isArray(legacy) && legacy.length <= MAX_RECEIPTS && legacy.every(validReceiptRow))
+				await writeJsonAtomic(path, { version: 1, receipts: legacy });
+		}
 	} catch (error) {
+		if (error instanceof StorageBlockedError) throw error;
 		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("Transfer receipt storage unavailable");
 	}
+	const doc = openVersionedDoc<Receipt[]>({
+		file: path,
+		label: "device-transfers",
+		versions: [1],
+		// 损坏 / 认不出的注册表保持原文件不动并拒绝启动（与旧行为一致）。
+		quarantineDamaged: false,
+		parse: (document) => {
+			if (!Array.isArray(document.receipts) || document.receipts.length > MAX_RECEIPTS) return null;
+			return document.receipts.every(validReceiptRow) ? (document.receipts as Receipt[]) : null;
+		},
+		serialize: (value) => ({ receipts: value }),
+		empty: () => [],
+	});
+	const loaded = doc.read();
+	if (doc.state === "foreign" || doc.state === "damaged")
+		throw new StorageBlockedError(path, doc.state, "Transfer receipt storage unavailable");
+	receipts = loaded.filter((row: Receipt) => row.expiresAt > Date.now() || row.job?.stopUnconfirmed);
+	for (const row of receipts)
+		if (row.job && ["queued", "staging", "cancelling", "applying"].includes(row.job.status)) {
+			row.job.status = row.applyStarted ? "failed" : "interrupted";
+			row.job.error = row.applyStarted
+				? "Apply outcome requires inspection"
+				: "Transfer interrupted; explicitly resume the saved manifest";
+		}
 	let queue: Promise<unknown> = Promise.resolve();
 	function transact<T>(fn: (draft: Receipt[]) => T): Promise<T> {
 		const job = queue.then(async () => {
@@ -258,20 +302,7 @@ export async function installDeviceTransfers(options: Options) {
 			const result = fn(draft);
 			if (Buffer.byteLength(JSON.stringify(draft)) > MAX_REGISTRY_BYTES)
 				fail(429, "Transfer registry storage limit reached");
-			await mkdir(options.dataDir, { recursive: true, mode: 0o700 });
-			const temp = `${path}.${randomUUID()}.tmp`;
-			try {
-				const handle = await open(temp, "wx", 0o600);
-				try {
-					await handle.writeFile(JSON.stringify(draft));
-					await handle.sync();
-				} finally {
-					await handle.close();
-				}
-				await rename(temp, path);
-			} finally {
-				await unlink(temp).catch(() => {});
-			}
+			await doc.write(draft);
 			receipts = draft;
 			return result;
 		});

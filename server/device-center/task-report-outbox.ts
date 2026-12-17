@@ -1,7 +1,6 @@
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { writeJsonAtomic } from "../atomic-file.js";
+import { openVersionedDoc, StorageBlockedError, type VersionedDoc } from "../versioned-doc.js";
 import { createTaskReportStore, MAX_TASK_FULL_REPORT_BYTES, type TaskReportMeta } from "./task-report.js";
 import { checkedUrl } from "./relay.js";
 
@@ -98,24 +97,35 @@ export function createTaskReportOutbox(
 	const memory = new Map<string, string>();
 	const key = (task: ReportTaskBinding) => `${task.id}:${task.attemptId}`;
 	const bytes = (items: TaskReportUploadEntry[]) => items.reduce((sum, e) => sum + (e.rejected ? 0 : e.totalBytes), 0);
-	if (file) {
-		try {
-			const document = JSON.parse(readFileSync(file, "utf8"));
-			if (
-				document.version !== 1 ||
-				document.deviceId !== scope.deviceId ||
-				document.hubUrl !== scope.hubUrl ||
-				!Array.isArray(document.entries) ||
-				!document.entries.every(validEntry) ||
-				document.entries.length > REPORT_OUTBOX_MAX_ENTRIES ||
-				bytes(document.entries) > REPORT_OUTBOX_MAX_BYTES ||
-				new Set(document.entries.map(key)).size !== document.entries.length
-			)
-				throw new Error("Invalid report outbox");
-			entries = document.entries;
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-		}
+	const doc: VersionedDoc<TaskReportUploadEntry[]> | undefined = file
+		? openVersionedDoc<TaskReportUploadEntry[]>({
+				file,
+				label: "device-task-report-outbox",
+				versions: [1],
+				// 认不出 / 损坏的 outbox 保持原文件不动，构造期直接失败（与旧行为一致）。
+				quarantineDamaged: false,
+				parse: (document) => {
+					if (document.deviceId !== scope.deviceId || document.hubUrl !== scope.hubUrl) return null;
+					if (!Array.isArray(document.entries)) return null;
+					const loaded = document.entries;
+					if (
+						loaded.length > REPORT_OUTBOX_MAX_ENTRIES ||
+						!loaded.every(validEntry) ||
+						bytes(loaded) > REPORT_OUTBOX_MAX_BYTES ||
+						new Set(loaded.map(key)).size !== loaded.length
+					)
+						return null;
+					return loaded as TaskReportUploadEntry[];
+				},
+				serialize: (value) => ({ ...scope, entries: value }),
+				empty: () => [],
+			})
+		: undefined;
+	if (doc && file) {
+		const loaded = doc.read();
+		if (doc.state === "foreign" || doc.state === "damaged")
+			throw new StorageBlockedError(file, doc.state, "Invalid report outbox");
+		entries = loaded;
 	}
 	function update(entry: TaskReportUploadEntry): Promise<TaskReportUploadEntry> {
 		const run = writeQueue.then(async () => {
@@ -139,7 +149,7 @@ export function createTaskReportOutbox(
 				store?.removeReport(old.id, old.attemptId, deviceId, old.roomId);
 				memory.delete(key(old));
 			}
-			if (file) await writeJsonAtomic(file, { version: 1, ...scope, entries: next });
+			if (file && doc) await doc.write(next);
 			entries = next;
 			return { ...entry };
 		});

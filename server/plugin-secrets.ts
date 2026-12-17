@@ -4,6 +4,7 @@ import { chmod as chmodAsync } from "node:fs/promises";
 import { join } from "node:path";
 import { writeAtomic } from "./atomic-file.js";
 import { createSerializedJsonWriter, type SerializedJsonWriter } from "./serialized-json-writer.js";
+import { openVersionedDoc, StorageBlockedError, type VersionedDoc } from "./versioned-doc.js";
 
 export const SETTINGS_SECRETS_KEY = "__settingsSecrets";
 
@@ -19,6 +20,8 @@ export const SETTINGS_SECRETS_KEY = "__settingsSecrets";
  * 落盘一结束（无论成败）立即撤掉，失败后读回落盘旧值，不会把失败伪装成成功。
  */
 const writers = new Map<string, SerializedJsonWriter>();
+const secretDocs = new Map<string, VersionedDoc<SecretFile>>();
+const secretChains = new Map<string, Promise<unknown>>();
 const queuedValues = new Map<string, unknown>();
 /** 进行中的整笔提交（含「等密钥落盘」前置）；flushQueuedJson 靠它才能等到真正的落定。 */
 const pendingCommits = new Set<Promise<unknown>>();
@@ -39,6 +42,42 @@ function writerFor(file: string): SerializedJsonWriter {
 		writers.set(file, writer);
 	}
 	return writer;
+}
+
+/** secrets.bin 的版本化单源句柄（跨 PluginSecrets 实例共用同一文件判态）。 */
+function secretDocFor(file: string): VersionedDoc<SecretFile> {
+	let doc = secretDocs.get(file);
+	if (!doc) {
+		doc = openVersionedDoc<SecretFile>({
+			file,
+			label: "plugin-secrets",
+			versions: [1],
+			versionKey: "v",
+			parse: (document) => {
+				const items = document.items;
+				if (!items || typeof items !== "object" || Array.isArray(items)) return null;
+				return { v: 1, items: items as Record<string, SealedBlob> };
+			},
+			serialize: (store) => ({ items: store.items }),
+			empty: () => ({ v: 1, items: {} }),
+		});
+		secretDocs.set(file, doc);
+	}
+	return doc;
+}
+
+/** 同一 secrets 文件按提交顺序串行落盘（跨实例共用）；写前由 versioned-doc 判态拒写。 */
+function writeSecretsQueued(file: string, value: SecretFile): Promise<void> {
+	const prev = secretChains.get(file) ?? Promise.resolve();
+	const run = prev.then(() => secretDocFor(file).write(value));
+	secretChains.set(
+		file,
+		run.then(
+			() => undefined,
+			() => undefined,
+		),
+	);
+	return run;
 }
 
 /** 把 `value` 排队写到 `file` 并等待落盘（同文件按提交顺序；失败会 reject）。 */
@@ -66,6 +105,7 @@ export async function flushQueuedJson(): Promise<void> {
 		const pending = [...pendingCommits];
 		await Promise.all(pending.map((p) => p.catch(() => {})));
 		await Promise.all([...writers.values()].map((writer) => writer.flush()));
+		await Promise.all([...secretChains.values()]);
 		if (pendingCommits.size === 0) return;
 	}
 }
@@ -168,15 +208,12 @@ export class PluginSecrets {
 	private load(): SecretFile {
 		const queued = readQueuedView<SecretFile>(this.file);
 		if (queued) return queued;
-		try {
-			const parsed = JSON.parse(readFileSync(this.file, "utf8")) as SecretFile;
-			if (parsed?.v !== 1 || !parsed.items || typeof parsed.items !== "object" || Array.isArray(parsed.items))
-				throw new Error("Invalid secrets file");
-			return parsed;
-		} catch (err) {
-			if ((err as NodeJS.ErrnoException).code === "ENOENT") return { v: 1, items: {} };
-			throw err;
+		const doc = secretDocFor(this.file);
+		const store = doc.read();
+		if (doc.state === "foreign" || doc.state === "damaged") {
+			throw new StorageBlockedError(this.file, doc.state, doc.blockedReason);
 		}
+		return store;
 	}
 	private storage(): Record<string, unknown> {
 		const queued = readQueuedView<Record<string, unknown>>(this.settingsFile);
@@ -207,7 +244,8 @@ export class PluginSecrets {
 	private async persistStaged(file: string, value: unknown, clear: () => void): Promise<void> {
 		try {
 			await this.keyPersist;
-			await writerFor(file).writeNow(value);
+			if (file === this.file) await writeSecretsQueued(this.file, value as SecretFile);
+			else await writerFor(file).writeNow(value);
 		} finally {
 			clear();
 		}

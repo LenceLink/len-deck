@@ -4,6 +4,7 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	readdirSync,
 	rmSync,
 	writeFileSync,
 	symlinkSync,
@@ -69,6 +70,24 @@ describe("sandbox repository transactions", () => {
 		mkdirSync(registry);
 		await expect(one.create({})).rejects.toThrow();
 		expect(one.list()).toHaveLength(2);
+	});
+	it("preserves foreign registry versions and quarantines damaged baselines", async () => {
+		const foreignData = join(root, "data-foreign");
+		mkdirSync(join(foreignData, "sandboxes"), { recursive: true });
+		const foreignRegistry = join(foreignData, "sandboxes", "registry.json");
+		const foreign = JSON.stringify({ version: 2, sandboxes: [] });
+		writeFileSync(foreignRegistry, foreign);
+		expect(() => new SandboxManager(foreignData)).toThrow("Invalid sandbox registry");
+		expect(readFileSync(foreignRegistry, "utf8")).toBe(foreign);
+
+		const manager = new SandboxManager(data);
+		const { sandbox } = await manager.create({ sourcePath: source });
+		const sidecar = join(data, "sandboxes", ".baselines", `${sandbox.id}.json`);
+		writeFileSync(sidecar, "{broken");
+		await expect(manager.diffWithSource(sandbox.id)).rejects.toThrow("baseline");
+		expect(
+			readdirSync(join(data, "sandboxes", ".baselines")).some((n) => n.startsWith(`${sandbox.id}.json.corrupt-`)),
+		).toBe(true);
 	});
 	it("requires a baseline for legacy writeback and validates sidecar paths", async () => {
 		const manager = new SandboxManager(data);

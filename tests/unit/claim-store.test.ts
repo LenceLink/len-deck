@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { CLAIM_TTL_MS, ClaimStore, matchClaims, resolveClaimPath } from "../../server/claim-store.js";
+import { StorageBlockedError } from "../../server/versioned-doc.js";
 
 const CWD = resolve("/repo/proj");
 const OWNER_A = { convId: "cA", title: "对话A" };
@@ -76,6 +77,23 @@ describe("持久化", () => {
 			expect(rows[0].ownerTitle).toBe("对话A");
 			writeFileSync(file, "not json {{{");
 			expect(new ClaimStore(file).list(CWD, 2000)).toEqual([]);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+});
+
+describe("foreign 版本保护", () => {
+	it("版本不认识时列表为空、认领拒写并保留原文件", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "claim-foreign-"));
+		try {
+			const file = join(dir, "claims.json");
+			const original = JSON.stringify({ version: 2, tables: {} });
+			writeFileSync(file, original);
+			const store = new ClaimStore(file);
+			expect(store.list(CWD, 2000)).toEqual([]);
+			await expect(store.claim(CWD, OWNER_A, [{ path: "a.ts" }], 1000)).rejects.toThrow(StorageBlockedError);
+			expect(readFileSync(file, "utf8")).toBe(original);
 		} finally {
 			rmSync(dir, { recursive: true, force: true });
 		}

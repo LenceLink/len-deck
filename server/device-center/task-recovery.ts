@@ -1,4 +1,4 @@
-import { readFileSync, unlinkSync } from "node:fs";
+import { readFileSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import type {
 	DeviceArtifact,
@@ -6,7 +6,7 @@ import type {
 	DeviceTaskLeaseRenew,
 	DeviceTaskResultRejectReasonCode,
 } from "../protocol.js";
-import { createSerializedJsonWriter, type SerializedJsonWriter } from "../serialized-json-writer.js";
+import { noteStorageIssue, openVersionedDoc, type VersionedDoc } from "../versioned-doc.js";
 import { parseReportMetadata } from "./report-metadata.js";
 import { TASK_REPORT_BYTES } from "./task-report.js";
 import {
@@ -81,6 +81,14 @@ export interface DeviceTaskRecoveryStateFile {
 	hubUrl?: string;
 	outbox: TaskOutboxEntry[];
 	activeLeases: ActiveTaskLease[];
+}
+
+interface RecoveryDocument {
+	deviceId: string;
+	hubUrl?: string;
+	outbox: TaskOutboxEntry[];
+	activeLeases: ActiveTaskLease[];
+	quarantine: QuarantinedTaskOutcome[];
 }
 
 export const TASK_RECOVERY_DEFAULTS = {
@@ -234,6 +242,92 @@ function validateLeaseItem(item: unknown, deviceId: string): ActiveTaskLease {
 	return lease;
 }
 
+/** 解析恢复状态文档：任何形状/绑定/重复键不合法都返回 null（按 foreign 处理，原文件只读）。 */
+function parseRecoveryDocument(
+	document: Record<string, unknown>,
+	deviceId: string,
+	hubUrl: string | undefined,
+): RecoveryDocument | null {
+	try {
+		const parsed = document as unknown as DeviceTaskRecoveryStateFile;
+		if (typeof parsed.deviceId !== "string" || parsed.deviceId !== deviceId) return null;
+		if (!Array.isArray(parsed.outbox) || !Array.isArray(parsed.activeLeases)) return null;
+		let quarantine: QuarantinedTaskOutcome[] = [];
+		if (document.version === 2) {
+			if (!Array.isArray(parsed.quarantine)) return null;
+			const seen = new Set<string>();
+			quarantine = parsed.quarantine.map((item: QuarantinedTaskOutcome) => {
+				if (
+					!item ||
+					!["terminal_conflict", "attempt_expired", "legacy_lease_missing"].includes(item.reasonCode) ||
+					!Number.isSafeInteger(item.quarantinedAt) ||
+					item.quarantinedAt < 0
+				)
+					throw new Error("Invalid quarantined outcome");
+				const outcome = validateOutboxItem(item.outcome, deviceId);
+				const key = JSON.stringify([outcome.hubUrl, outcome.id]);
+				if (seen.has(key)) throw new Error("Duplicate quarantined outcome");
+				seen.add(key);
+				return { outcome, reasonCode: item.reasonCode, quarantinedAt: item.quarantinedAt };
+			});
+			if (
+				quarantine.length > TASK_QUARANTINE_LIMITS.maxEntries ||
+				Buffer.byteLength(JSON.stringify(quarantine)) > TASK_QUARANTINE_LIMITS.maxTotalBytes
+			)
+				throw new Error("Quarantine capacity exceeded");
+		} else if (parsed.quarantine !== undefined) {
+			throw new Error("Unexpected v1 quarantine");
+		}
+
+		const seenOutboxKeys = new Set<string>();
+		const validOutbox: TaskOutboxEntry[] = [];
+		for (const item of parsed.outbox) {
+			const entry = validateOutboxItem(item, deviceId);
+			entry.hubUrl ??= typeof parsed.hubUrl === "string" ? parsed.hubUrl : hubUrl;
+			const scopedKey = JSON.stringify([entry.hubUrl, entry.id]);
+			if (
+				seenOutboxKeys.has(scopedKey) ||
+				quarantine.some((item) => JSON.stringify([item.outcome.hubUrl, item.outcome.id]) === scopedKey)
+			)
+				throw new Error("Duplicate outbox or quarantined key in state file");
+			seenOutboxKeys.add(scopedKey);
+			validOutbox.push(entry);
+		}
+
+		const seenLeaseKeys = new Set<string>();
+		const validLeases: ActiveTaskLease[] = [];
+		for (const item of parsed.activeLeases) {
+			const lease = validateLeaseItem(item, deviceId);
+			lease.hubUrl ??= typeof parsed.hubUrl === "string" ? parsed.hubUrl : hubUrl;
+			const key = JSON.stringify([lease.hubUrl, `${lease.taskId}:${lease.attemptId}`]);
+			if (seenLeaseKeys.has(key)) throw new Error("Duplicate active lease key in state file");
+			seenLeaseKeys.add(key);
+			validLeases.push(lease);
+		}
+
+		return {
+			deviceId,
+			hubUrl: typeof parsed.hubUrl === "string" ? parsed.hubUrl : hubUrl,
+			outbox: validOutbox,
+			activeLeases: validLeases,
+			quarantine,
+		};
+	} catch {
+		return null;
+	}
+}
+
+function serializeRecoveryDocument(value: RecoveryDocument): Record<string, unknown> {
+	return {
+		version: 2,
+		deviceId: value.deviceId,
+		...(value.hubUrl === undefined ? {} : { hubUrl: value.hubUrl }),
+		outbox: value.outbox,
+		activeLeases: value.activeLeases,
+		quarantine: value.quarantine,
+	};
+}
+
 export class TaskRecoveryManager {
 	private readonly statePath?: string;
 	private readonly legacyOutboxPath?: string;
@@ -250,7 +344,7 @@ export class TaskRecoveryManager {
 	private haltedOrphans: ActiveTaskLease[] = [];
 	private loadError: boolean = false;
 	private quarantine: QuarantinedTaskOutcome[] = [];
-	private readonly writer?: SerializedJsonWriter;
+	private readonly doc?: VersionedDoc<RecoveryDocument>;
 	/** 串行化所有“读当前内存态 → 构造落盘快照 → writeStateToDisk → 更新内存态”的变更，避免并发写互相覆盖旧快照。 */
 	private mutationChain: Promise<void> = Promise.resolve();
 	/** 构造期的迁移 / 孤儿结算也是一次真实落盘，后来的写入必须排在它后面。 */
@@ -267,8 +361,23 @@ export class TaskRecoveryManager {
 			this.statePath = join(options.dataDir, "task-recovery-state.json");
 			this.legacyOutboxPath = join(options.dataDir, "task-recovery-outbox.json");
 			this.legacyLeasesPath = join(options.dataDir, "task-active-leases.json");
-			// 恢复状态是重启后要用的真值：串行落盘（同一文件有序、不阻塞事件循环），每个写入点都 await。
-			this.writer = createSerializedJsonWriter(this.statePath, { label: "task-recovery-state.json" });
+			// 恢复状态是重启后要用的真值：读写走 versioned-doc 四态判定，每个写入点都 await。
+			this.doc = openVersionedDoc<RecoveryDocument>({
+				file: this.statePath,
+				label: "device-task-recovery",
+				versions: [2, 1],
+				// 损坏 / 认不出的状态文件保持原文件不动并拒写（loadError 语义）。
+				quarantineDamaged: false,
+				parse: (document) => parseRecoveryDocument(document, this.deviceId, this.hubUrl),
+				serialize: serializeRecoveryDocument,
+				empty: () => ({
+					deviceId: this.deviceId,
+					hubUrl: this.hubUrl,
+					outbox: [],
+					activeLeases: [],
+					quarantine: [],
+				}),
+			});
 		}
 
 		this.bootstrap = this.loadStateAndMigrate(options.onHaltOrphaned).catch((error: unknown) => {
@@ -313,16 +422,25 @@ export class TaskRecoveryManager {
 	 * 构造期自己也要用，所以这里不等 `bootstrap`（否则自等自己死锁）。
 	 */
 	private async persistState(state: DeviceTaskRecoveryStateFile): Promise<void> {
-		if (!this.writer) return;
-		const document = { ...state, version: 2 as const, quarantine: state.quarantine ?? this.quarantine };
-		if (Buffer.byteLength(JSON.stringify(document, null, 2) + "\n") > TASK_RECOVERY_STATE_MAX_BYTES)
+		if (!this.doc) return;
+		const value: RecoveryDocument = {
+			deviceId: state.deviceId,
+			hubUrl: state.hubUrl,
+			outbox: state.outbox,
+			activeLeases: state.activeLeases,
+			quarantine: state.quarantine ?? this.quarantine,
+		};
+		if (
+			Buffer.byteLength(JSON.stringify(serializeRecoveryDocument(value), null, 2) + "\n") >
+			TASK_RECOVERY_STATE_MAX_BYTES
+		)
 			throw new Error("Recovery state capacity exceeded; evidence retained");
-		await this.writer.writeNow(document);
+		await this.doc.write(value);
 	}
 
 	/** 运行期落盘入口：先等构造期那笔写落定，再按当前快照写；写成功才允许改内存。 */
 	private async writeStateToDisk(state: DeviceTaskRecoveryStateFile): Promise<void> {
-		if (!this.writer) return;
+		if (!this.doc) return;
 		await this.bootstrap;
 		if (this.bootstrapError) throw this.bootstrapError;
 		if (this.loadError) {
@@ -344,95 +462,46 @@ export class TaskRecoveryManager {
 	async flush(): Promise<void> {
 		await this.bootstrap;
 		await this.mutationChain;
-		await this.writer?.flush();
 	}
 
 	private async loadStateAndMigrate(onHaltOrphaned?: (task: ActiveTaskLease) => void): Promise<void> {
-		if (!this.statePath) return;
+		if (!this.statePath || !this.doc) return;
 
-		let loadedState: DeviceTaskRecoveryStateFile | null = null;
-
+		// 超过容量上限直接拒写（与旧实现一致），避免把超大文件读入内存。
 		try {
-			const raw = readFileSync(this.statePath, "utf8");
-			if (Buffer.byteLength(raw) > TASK_RECOVERY_STATE_MAX_BYTES) throw new Error("Recovery state capacity exceeded");
-			const parsed = JSON.parse(raw);
-			if (!parsed || typeof parsed !== "object" || ![1, 2].includes(parsed.version)) {
-				throw new Error("Invalid recovery state file version or root");
-			}
-			if (typeof parsed.deviceId !== "string" || parsed.deviceId !== this.deviceId) {
-				throw new Error("Invalid recovery state file deviceId binding");
-			}
-			if (!Array.isArray(parsed.outbox) || !Array.isArray(parsed.activeLeases)) {
-				throw new Error("Invalid recovery state file collections");
-			}
-
-			if (parsed.version === 2) {
-				if (!Array.isArray(parsed.quarantine)) throw new Error("Invalid quarantine collection");
-				const seen = new Set<string>();
-				const archive: QuarantinedTaskOutcome[] = parsed.quarantine.map((item: QuarantinedTaskOutcome) => {
-					if (
-						!item ||
-						!["terminal_conflict", "attempt_expired", "legacy_lease_missing"].includes(item.reasonCode) ||
-						!Number.isSafeInteger(item.quarantinedAt) ||
-						item.quarantinedAt < 0
-					)
-						throw new Error("Invalid quarantined outcome");
-					const outcome = validateOutboxItem(item.outcome, this.deviceId);
-					const key = JSON.stringify([outcome.hubUrl, outcome.id]);
-					if (seen.has(key)) throw new Error("Duplicate quarantined outcome");
-					seen.add(key);
-					return { outcome, reasonCode: item.reasonCode, quarantinedAt: item.quarantinedAt };
+			if (statSync(this.statePath).size > TASK_RECOVERY_STATE_MAX_BYTES) {
+				noteStorageIssue({
+					file: this.statePath,
+					label: "device-task-recovery",
+					state: "damaged",
+					reason: "Recovery state capacity exceeded",
 				});
-				if (
-					archive.length > TASK_QUARANTINE_LIMITS.maxEntries ||
-					Buffer.byteLength(JSON.stringify(archive)) > TASK_QUARANTINE_LIMITS.maxTotalBytes
-				)
-					throw new Error("Quarantine capacity exceeded");
-				this.quarantine = archive;
-			} else if (parsed.quarantine !== undefined) throw new Error("Unexpected v1 quarantine");
-
-			const seenOutboxKeys = new Set<string>();
-			const validOutbox: TaskOutboxEntry[] = [];
-			for (const item of parsed.outbox) {
-				const entry = validateOutboxItem(item, this.deviceId);
-				entry.hubUrl ??= typeof parsed.hubUrl === "string" ? parsed.hubUrl : this.hubUrl;
-				const scopedKey = JSON.stringify([entry.hubUrl, entry.id]);
-				if (
-					seenOutboxKeys.has(scopedKey) ||
-					this.quarantine.some((item) => JSON.stringify([item.outcome.hubUrl, item.outcome.id]) === scopedKey)
-				)
-					throw new Error("Duplicate outbox or quarantined key in state file");
-				seenOutboxKeys.add(scopedKey);
-				validOutbox.push(entry);
-			}
-
-			const seenLeaseKeys = new Set<string>();
-			const validLeases: ActiveTaskLease[] = [];
-			for (const item of parsed.activeLeases) {
-				const lease = validateLeaseItem(item, this.deviceId);
-				lease.hubUrl ??= typeof parsed.hubUrl === "string" ? parsed.hubUrl : this.hubUrl;
-				const key = JSON.stringify([lease.hubUrl, this.leaseKey(lease.taskId, lease.attemptId)]);
-				if (seenLeaseKeys.has(key)) throw new Error("Duplicate active lease key in state file");
-				seenLeaseKeys.add(key);
-				validLeases.push(lease);
-			}
-
-			loadedState = {
-				version: 1,
-				deviceId: this.deviceId,
-				hubUrl: typeof parsed.hubUrl === "string" ? parsed.hubUrl : this.hubUrl,
-				outbox: validOutbox,
-				activeLeases: validLeases,
-			};
-
-			this.cleanupLegacyFiles();
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-				loadedState = null;
-			} else {
 				this.loadError = true;
 				return;
 			}
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+				this.loadError = true;
+				return;
+			}
+		}
+
+		let loadedState: DeviceTaskRecoveryStateFile | null = null;
+		const loaded = this.doc.read();
+		if (this.doc.state === "foreign" || this.doc.state === "damaged") {
+			this.loadError = true;
+			return;
+		}
+		if (this.doc.state !== "absent") {
+			this.quarantine = loaded.quarantine;
+			loadedState = {
+				version: 1,
+				deviceId: this.deviceId,
+				hubUrl: loaded.hubUrl ?? this.hubUrl,
+				outbox: loaded.outbox,
+				activeLeases: loaded.activeLeases,
+			};
+			this.cleanupLegacyFiles();
 		}
 
 		if (loadedState === null) {

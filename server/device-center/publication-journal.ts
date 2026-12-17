@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, open, opendir, readFile, rename, unlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { publishFileExclusive } from "../atomic-file.js";
+import { forgetStorageIssue, noteStorageIssue, StorageBlockedError } from "../versioned-doc.js";
 import type { DevicePublishIntent, DevicePublishReceipt, DevicePublishStop } from "../protocol.js";
 import { validatePublishIntent } from "./publish-intent.js";
 import { canonicalizeJson } from "./work-contract.js";
@@ -44,6 +45,25 @@ interface JournalEvent {
 	processEpoch?: string;
 	processStopped?: boolean;
 	hash: string;
+}
+const JOURNAL_LABEL = "device-publication-journal";
+class PublicationVersionError extends Error {
+	constructor(
+		message: string,
+		readonly foundVersion: unknown,
+	) {
+		super(message);
+	}
+}
+function blockJournal(path: string, state: "foreign" | "damaged", reason: string, foundVersion?: unknown): never {
+	noteStorageIssue({
+		file: path,
+		label: JOURNAL_LABEL,
+		state,
+		reason,
+		...(foundVersion === undefined ? {} : { foundVersion }),
+	});
+	throw new StorageBlockedError(path, state, reason);
 }
 const queues = new Map<string, Promise<unknown>>();
 export async function serializePublication<T>(dataDir: string, run: () => Promise<T>): Promise<T> {
@@ -114,29 +134,40 @@ export async function readPublicationJournal(
 		if (!parent.isDirectory() || parent.isSymbolicLink()) throw new Error("Publication journal directory is unsafe");
 		stat = await lstat(path);
 	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+		if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+			forgetStorageIssue(path);
+			return undefined;
+		}
 		throw error;
 	}
 	if (!stat.isFile() || stat.isSymbolicLink() || stat.size > PUBLICATION_JOURNAL_LIMITS.bytes || stat.size === 0)
-		throw new Error("Publication journal file integrity failure");
+		blockJournal(path, "damaged", "Publication journal file integrity failure");
 	const raw = await readFile(path, "utf8");
-	return parsePublicationJournal(raw, intent);
+	return parsePublicationJournal(raw, intent, path);
 }
-function parsePublicationJournal(raw: string, intent: DevicePublishIntent): PublicationJournal {
+function parseJournalInner(raw: string, intent: DevicePublishIntent): PublicationJournal {
 	if (!raw.endsWith("\n") || Buffer.byteLength(raw) > PUBLICATION_JOURNAL_LIMITS.bytes)
 		throw new Error("Publication journal is incomplete");
 	const lines = raw.slice(0, -1).split("\n");
 	if (lines.length > PUBLICATION_JOURNAL_LIMITS.events) throw new Error("Publication journal event capacity exceeded");
 	let journal: PublicationJournal | undefined;
 	for (const [sequence, line] of lines.entries()) {
-		const event = JSON.parse(line) as JournalEvent;
+		let event: JournalEvent;
+		try {
+			event = JSON.parse(line) as JournalEvent;
+		} catch {
+			throw new Error("Publication journal event is not valid JSON");
+		}
+		if (!event || typeof event !== "object" || Array.isArray(event))
+			throw new Error("Publication journal event is not an object");
+		if (event.version !== 1) {
+			throw new PublicationVersionError(
+				`Publication journal event version unrecognized（读到 ${String(event.version)}，支持 1）`,
+				event.version,
+			);
+		}
 		const { hash, ...facts } = event;
-		if (
-			event.version !== 1 ||
-			event.sequence !== sequence ||
-			event.previous !== (journal?.hash ?? "") ||
-			hash !== digest(facts)
-		)
+		if (event.sequence !== sequence || event.previous !== (journal?.hash ?? "") || hash !== digest(facts))
 			throw new Error("Publication journal chain integrity failure");
 		if (sequence === 0) {
 			if (!event.intent || !["prepared", "closed"].includes(event.phase))
@@ -203,6 +234,19 @@ function parsePublicationJournal(raw: string, intent: DevicePublishIntent): Publ
 	}
 	return journal!;
 }
+function parsePublicationJournal(raw: string, intent: DevicePublishIntent, path: string): PublicationJournal {
+	try {
+		const journal = parseJournalInner(raw, intent);
+		forgetStorageIssue(path);
+		return journal;
+	} catch (error) {
+		if (error instanceof PublicationVersionError) {
+			blockJournal(path, "foreign", error.message, error.foundVersion);
+		}
+		const reason = error instanceof Error ? error.message : String(error);
+		blockJournal(path, "damaged", reason);
+	}
+}
 export async function loadPublicationJournals(dataDir: string): Promise<PublicationJournal[]> {
 	const names = await inspectDirectory(dataDir, false);
 	const journals: PublicationJournal[] = [];
@@ -210,11 +254,29 @@ export async function loadPublicationJournals(dataDir: string): Promise<Publicat
 		const path = join(publicationJournalDirectory(dataDir), name);
 		const stat = await lstat(path);
 		if (!stat.isFile() || stat.isSymbolicLink() || !stat.size || stat.size > PUBLICATION_JOURNAL_LIMITS.bytes)
-			throw new Error("Publication journal integrity failure during admission");
+			blockJournal(path, "damaged", "Publication journal integrity failure during admission");
 		const raw = await readFile(path, "utf8");
-		const header = JSON.parse(raw.split("\n", 1)[0]) as JournalEvent;
-		const intent = validatePublishIntent(header.intent);
-		if (fileName(intent) !== name) throw new Error("Publication journal filename identity mismatch");
+		let header: JournalEvent;
+		try {
+			header = JSON.parse(raw.split("\n", 1)[0]) as JournalEvent;
+		} catch {
+			blockJournal(path, "damaged", "Publication journal header is not valid JSON");
+		}
+		if (!header || header.version !== 1)
+			blockJournal(
+				path,
+				"foreign",
+				`Publication journal version unrecognized（读到 ${String(header?.version)}，支持 1）`,
+				header?.version,
+			);
+		let intent: DevicePublishIntent;
+		try {
+			intent = validatePublishIntent(header.intent);
+		} catch (error) {
+			const reason = error instanceof Error ? error.message : String(error);
+			blockJournal(path, "damaged", `Invalid publication journal header: ${reason}`);
+		}
+		if (fileName(intent) !== name) blockJournal(path, "damaged", "Publication journal filename identity mismatch");
 		const journal = await readPublicationJournal(dataDir, intent);
 		if (!journal) throw new Error("Publication journal disappeared during admission");
 		journals.push(journal);
@@ -306,8 +368,9 @@ export async function createPublicationJournal(
 	const line = JSON.stringify(event) + "\n";
 	if (Buffer.byteLength(line) > PUBLICATION_JOURNAL_LIMITS.headerBytes)
 		throw new Error("Publication journal intent exceeds reserved capacity");
-	parsePublicationJournal(line, intent);
-	await writeAtomicJournal(join(publicationJournalDirectory(dataDir), fileName(intent)), line, true);
+	const path = join(publicationJournalDirectory(dataDir), fileName(intent));
+	parsePublicationJournal(line, intent, path);
+	await writeAtomicJournal(path, line, true);
 	return (await readPublicationJournal(dataDir, intent))!;
 }
 export async function appendPublicationJournal(
@@ -340,7 +403,7 @@ export async function appendPublicationJournal(
 	const raw = await readFile(path, "utf8");
 	if (Buffer.byteLength(raw) + Buffer.byteLength(line) > PUBLICATION_JOURNAL_LIMITS.bytes)
 		throw new Error("Publication journal capacity exceeded");
-	parsePublicationJournal(raw + line, journal.intent);
+	parsePublicationJournal(raw + line, journal.intent, path);
 	await writeAtomicJournal(path, raw + line, false);
 	return (await readPublicationJournal(dataDir, journal.intent))!;
 }

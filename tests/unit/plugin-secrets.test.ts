@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as atomicFile from "../../server/atomic-file.js";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PluginSecrets, SETTINGS_SECRETS_KEY } from "../../server/plugin-secrets.js";
+import { StorageBlockedError } from "../../server/versioned-doc.js";
 import { PluginStorage } from "../../server/plugin-facilities.js";
 
 const dirs: string[] = [];
@@ -21,7 +22,7 @@ describe("secret commit failures", () => {
 		await a.set("token", "old");
 		const file = join(dir, "secrets.bin");
 		const original = readFileSync(file, "utf8");
-		const fail = vi.spyOn(atomicFile, "writeAtomic").mockImplementation(() => {
+		const fail = vi.spyOn(atomicFile, "writeJsonAtomic").mockImplementation(() => {
 			throw new Error("injected write failure");
 		});
 		try {
@@ -33,6 +34,21 @@ describe("secret commit failures", () => {
 		} finally {
 			fail.mockRestore();
 		}
+	});
+	it("foreign secrets.bin is never overwritten; damaged file is quarantined once", async () => {
+		const { dir, a, b } = fixture();
+		const file = join(dir, "secrets.bin");
+		const foreign = JSON.stringify({ v: 2, items: {} });
+		writeFileSync(file, foreign);
+		await expect(async () => a.set("token", "new")).rejects.toThrow(StorageBlockedError);
+		expect(readFileSync(file, "utf8")).toBe(foreign);
+		expect(b.get("token")).toBeUndefined();
+		rmSync(file);
+		writeFileSync(file, "{broken");
+		expect(a.get("missing")).toBeUndefined();
+		expect(readdirSync(dir).some((name) => name.startsWith("secrets.bin.corrupt-"))).toBe(true);
+		await a.set("token", "fresh");
+		expect(a.get("token")).toBe("fresh");
 	});
 	it("reserved metadata is hidden and survives public storage mutation and clear", async () => {
 		const { dir, a } = fixture();

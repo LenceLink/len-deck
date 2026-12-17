@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { writeAtomic } from "./atomic-file.js";
 import { isPlainRecord } from "./json-utils.js";
+import { noteStorageIssue, openVersionedDoc, StorageBlockedError } from "./versioned-doc.js";
 import type { McpScope, UiMcpServer, UiMcpToolInfo } from "./protocol.js";
 import {
 	getGlobalMcpPath,
@@ -56,6 +57,12 @@ function readWritableConfig(filePath: string): Record<string, unknown> | null {
 		return raw;
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+		noteStorageIssue({
+			file: filePath,
+			label: "mcp-config",
+			state: "damaged",
+			reason: error instanceof Error ? error.message : String(error),
+		});
 		throw error;
 	}
 }
@@ -316,11 +323,22 @@ async function migrateMcpServer(
 	const source = editableConfig(sourcePath);
 	const target = editableConfig(targetPath);
 	const desired = JSON.parse(JSON.stringify(spec));
+	const journalDoc = openVersionedDoc<Record<string, unknown>>({
+		file: journalPath,
+		label: "mcp-migration-journal",
+		versions: [1],
+		// 恢复日志认不出时原地保留并报错，绝不改名/覆盖（重试仍需看到同一份意图）。
+		quarantineDamaged: false,
+		parse: (document) => document,
+		serialize: (value) => value,
+		empty: () => ({}),
+	});
 	let journal: Record<string, any>;
-	try {
-		journal = JSON.parse(readFileSync(journalPath, "utf8"));
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+	const storedJournal = journalDoc.read();
+	if (journalDoc.state === "foreign" || journalDoc.state === "damaged") {
+		throw new StorageBlockedError(journalPath, journalDoc.state, journalDoc.blockedReason);
+	}
+	if (journalDoc.state === "absent") {
 		if (!Object.hasOwn(source.servers, sourceName)) throw new Error(`源服务器 ${sourceName} 不存在`);
 		if (Object.hasOwn(target.servers, targetName)) throw new Error(`目标服务器 ${targetName} 已存在`);
 		journal = {
@@ -332,7 +350,9 @@ async function migrateMcpServer(
 			sourceSpec: source.servers[sourceName],
 			targetSpec: desired,
 		};
-		await atomicWrite(journalPath, journal);
+		await journalDoc.write(journal);
+	} else {
+		journal = storedJournal;
 	}
 	if (
 		!isPlainRecord(journal) ||

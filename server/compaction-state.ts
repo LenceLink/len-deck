@@ -1,5 +1,5 @@
-import { readFileSync, rmSync } from "node:fs";
-import { writeJsonAtomic } from "./atomic-file.js";
+import { rmSync } from "node:fs";
+import { openVersionedDoc, StorageBlockedError, type VersionedDoc } from "./versioned-doc.js";
 
 export interface CompactionState {
 	reason: string;
@@ -24,15 +24,24 @@ function isState(value: unknown): value is CompactionState {
 	);
 }
 
+function stateDoc(path: string): VersionedDoc<CompactionState> {
+	return openVersionedDoc<CompactionState>({
+		file: path,
+		label: "compaction-state",
+		versions: [1],
+		// sidecar 认不出时原地保留并报错（调用方据此不消费、不覆盖）；不自动改名放生。
+		quarantineDamaged: false,
+		parse: (document) => (isState(document) ? { reason: document.reason, startedAt: document.startedAt } : null),
+		serialize: (state) => ({ reason: state.reason, startedAt: state.startedAt }),
+		empty: () => ({ reason: "", startedAt: 0 }),
+	});
+}
+
 export async function mark(file: SessionFile, state: CompactionState): Promise<boolean> {
 	const path = sidecar(file);
 	if (!path) return false;
 	if (!isState(state)) throw new Error("Invalid compaction state");
-	await writeJsonAtomic(path, {
-		version: 1,
-		reason: state.reason,
-		startedAt: state.startedAt,
-	});
+	await stateDoc(path).write({ reason: state.reason, startedAt: state.startedAt });
 	return true;
 }
 
@@ -51,17 +60,12 @@ export function finish(file: SessionFile): boolean {
 export function consumeInterrupted(file: SessionFile): CompactionState | undefined {
 	const path = sidecar(file);
 	if (!path) return undefined;
-	let raw: string;
-	try {
-		raw = readFileSync(path, "utf8");
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-		throw error;
+	const doc = stateDoc(path);
+	const state = doc.read();
+	if (doc.state === "foreign" || doc.state === "damaged") {
+		throw new StorageBlockedError(path, doc.state, doc.blockedReason);
 	}
-	const state: unknown = JSON.parse(raw);
-	if (!isState(state) || (state as CompactionState & { version?: unknown }).version !== 1) {
-		throw new Error(`Invalid compaction state: ${path}`);
-	}
+	if (doc.state === "absent") return undefined;
 	if (!finish(file)) return undefined;
 	return { reason: state.reason, startedAt: state.startedAt };
 }

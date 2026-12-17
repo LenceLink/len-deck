@@ -252,7 +252,7 @@ describe("DevicePortals", () => {
 		const before = await readFile(path, "utf8");
 		const spy = vi
 			.spyOn(fs, "rename")
-			.mockRejectedValueOnce(Object.assign(new Error("simulated rename failure"), { code: "EACCES" }));
+			.mockRejectedValueOnce(Object.assign(new Error("simulated rename failure"), { code: "EIO" }));
 		await expect(registry.assign("one", "owner", "second")).rejects.toThrow("simulated rename failure");
 		expect(registry.getAlias("one")).toBe("first");
 		expect(await readFile(path, "utf8")).toBe(before);

@@ -15,6 +15,7 @@ import { cpSync, existsSync, lstatSync, readFileSync, readdirSync, watch as fsWa
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { writeJsonAtomic } from "./atomic-file.js";
+import { openVersionedDoc } from "./versioned-doc.js";
 import { normalizePluginChatAttachments } from "./plugin-chat-attachments.js";
 import {
 	type ServerMessage,
@@ -1709,10 +1710,23 @@ export class PluginManager {
 		try {
 			const markerFile = join(stateDir, ".pi-approved");
 			const key = createHash("sha256").update(JSON.stringify(perms)).digest("hex").slice(0, 32);
-			let prev = "";
-			try {
-				prev = JSON.parse(readFileSync(markerFile, "utf8"))?.key ?? "";
-			} catch {}
+			const doc = openVersionedDoc<{ key: string; perms: string[] }>({
+				file: markerFile,
+				label: "plugin-consent",
+				versions: [1],
+				versionKey: "v",
+				parse: (value) =>
+					typeof value.key === "string"
+						? {
+								key: value.key,
+								perms: Array.isArray(value.perms) ? value.perms.filter((p): p is string => typeof p === "string") : [],
+							}
+						: null,
+				serialize: (value) => ({ key: value.key, perms: value.perms }),
+				empty: () => ({ key: "", perms: [] }),
+			});
+			const stored = doc.read();
+			const prev = doc.state === "ready" ? stored.key : "";
 			if (prev === key) return;
 			const list = perms.length ? perms.join(", ") : "无";
 			this.notifyAll(
@@ -1721,7 +1735,7 @@ export class PluginManager {
 				`Plugin "${info.nameEn || info.name}" activated (${prev ? "capability list changed" : "first install"}; declared: ${list}) — verify the source is trusted`,
 			);
 			// 状态目录可能还没建（新装/刚迁移），原子写自带 mkdir；直接 writeFileSync 会 ENOENT 且每次都重报
-			await writeJsonAtomic(markerFile, { v: 1, key, perms });
+			await doc.write({ key, perms });
 		} catch (err) {
 			console.error(`[plugin:${info.id}] consent notice failed:`, err);
 		}

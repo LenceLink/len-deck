@@ -44,23 +44,6 @@ const FILE_WRITE = /writeJsonAtomicSync\(|writeAtomicSync\(|writeFileSync\(|\bwr
  * 迁完把行删掉；新增行只有在证明它不是版本化文档时才允许（并在注释里写清楚）。
  */
 const LEGACY_STORES = new Set([
-	"server/claim-store.ts",
-	"server/compaction-state.ts",
-	"server/device-center/device-portals.ts",
-	"server/device-center/hub-transaction-log.ts",
-	"server/device-center/mobile-notification-forwarder.ts",
-	"server/device-center/publication-journal.ts",
-	"server/device-center/store.ts",
-	// 已经是「解析失败 → 置 loadError → 写路径抛错」的正确范式，迁到 primitive 属于清账。
-	"server/device-center/task-recovery.ts",
-	"server/device-center/task-report-outbox.ts",
-	"server/device-center/transfers.ts",
-	"server/mcp-manager.ts",
-	"server/plugin-materialize.ts",
-	"server/plugin-secrets.ts",
-	"server/plugin-updater.ts",
-	"server/plugins.ts",
-	"server/sandbox-data.ts",
 	// 读取 npm 包的 package.json 版本做 TS7 探测，不是版本化用户存储；没有“读-校验-写”同一文档的语义。
 	"server/lsp-tool.ts",
 ]);

@@ -1,4 +1,4 @@
-import { mkdir, readFile, open, rename, unlink } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { PartitionedAppendLog } from "./partition-log.js";
 import {
@@ -7,6 +7,7 @@ import {
 	type HubIndexState,
 	type HubTransactionDiff,
 } from "./hub-transaction-log.js";
+import { openVersionedDoc, StorageBlockedError, type VersionedDoc } from "../versioned-doc.js";
 import type {
 	BlackboardSection,
 	DeviceConversation,
@@ -15,7 +16,7 @@ import type {
 	DeviceReview,
 } from "../protocol.js";
 export type { BlackboardSection } from "../protocol.js";
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { assertDirectRoom, DirectRoomInvariantError, isDirectRoom } from "./direct-rooms.js";
 import {
 	projectConversationState,
@@ -419,92 +420,101 @@ function extractIndexState(state: HubState): HubIndexState {
 	return index;
 }
 
-async function persistIndexTo(indexPath: string, state: HubState, checkpointSeq: number): Promise<void> {
-	const temporary = `${indexPath}.${randomUUID()}.tmp`;
-	const index: Record<string, unknown> = {
-		...state,
-		messages: [],
-		tasks: [],
-		conversationMessages: [],
-		checkpointSeq,
-	};
-	delete index.checkpointSeqRaw;
-	try {
-		const file = await open(temporary, "wx", 0o600);
-		try {
-			await file.writeFile(JSON.stringify(index));
-			await file.sync();
-		} finally {
-			await file.close();
-		}
-		await rename(temporary, indexPath);
-	} finally {
-		await unlink(temporary).catch((error: NodeJS.ErrnoException) => {
-			if (error.code !== "ENOENT") throw error;
-		});
-	}
+interface HubIndexDocument {
+	state: HubState;
+	checkpointSeq: number;
+}
+
+/** 索引文档（`device-hub.json`）的四态判定：认不出就保留原文件并拒写，不静默落成空库。 */
+function hubIndexDoc(file: string): VersionedDoc<HubIndexDocument> {
+	return openVersionedDoc<HubIndexDocument>({
+		file,
+		label: "device-hub-index",
+		versions: [2],
+		// 读接口（readPersistedHub）必须严格只读，且损坏时与旧行为一致直接失败。
+		quarantineDamaged: false,
+		parse: (document) => {
+			const raw = document as unknown as HubState & { checkpointSeq?: number };
+			const checkpointSeq = typeof raw.checkpointSeq === "number" ? raw.checkpointSeq : 0;
+			const state = { ...raw } as HubState & { checkpointSeq?: number };
+			delete state.checkpointSeq;
+			if (
+				state.version !== 2 ||
+				![
+					state.accounts,
+					state.devices,
+					state.bots,
+					state.sessions,
+					state.rooms,
+					state.messages,
+					state.tasks,
+					state.receipts,
+				].every(Array.isArray)
+			)
+				return null;
+			state.conversations ??= [];
+			state.conversationMessages ??= [];
+			state.deliveries ??= [];
+			state.reviews ??= [];
+			state.deliveryReceipts ??= [];
+			state.integrations ??= [];
+			state.workItems ??= [];
+			state.workItemEvents ??= [];
+			state.routerJobs ??= [];
+			state.workItemOutbox ??= [];
+			if (
+				![
+					state.conversations,
+					state.conversationMessages,
+					state.deliveries,
+					state.reviews,
+					state.deliveryReceipts,
+					state.integrations,
+					state.workItems,
+					state.workItemEvents,
+					state.routerJobs,
+					state.workItemOutbox,
+				].every(Array.isArray)
+			)
+				return null;
+			return { state, checkpointSeq };
+		},
+		serialize: ({ state, checkpointSeq }) => ({
+			...state,
+			messages: [],
+			tasks: [],
+			conversationMessages: [],
+			checkpointSeq,
+		}),
+		empty: () => {
+			const state = emptyHubState();
+			delete (state as { checkpointSeq?: number }).checkpointSeq;
+			return { state, checkpointSeq: 0 };
+		},
+	});
 }
 
 async function loadHubFiles(
 	dataDir: string,
 	options: { sweep?: boolean; readOnly?: boolean } = {},
-): Promise<{ state: HubState; logs: HubLogs; wal: HubTransactionLog; checkpointSeq: number; legacy: boolean }> {
+): Promise<{
+	state: HubState;
+	logs: HubLogs;
+	wal: HubTransactionLog;
+	checkpointSeq: number;
+	legacy: boolean;
+	indexDoc: VersionedDoc<HubIndexDocument>;
+}> {
 	if (!options.readOnly) {
 		await mkdir(dataDir, { recursive: true, mode: 0o700 });
 	}
-	let state: HubState;
-	let checkpointSeq = 0;
-	try {
-		const rawText = await readFile(join(dataDir, "device-hub.json"), "utf8");
-		const rawJson = JSON.parse(rawText) as HubState & { checkpointSeq?: number };
-		checkpointSeq = typeof rawJson.checkpointSeq === "number" ? rawJson.checkpointSeq : 0;
-		state = rawJson;
-		delete (state as { checkpointSeq?: number }).checkpointSeq;
-		if (
-			state.version !== 2 ||
-			![
-				state.accounts,
-				state.devices,
-				state.bots,
-				state.sessions,
-				state.rooms,
-				state.messages,
-				state.tasks,
-				state.receipts,
-			].every(Array.isArray)
-		) {
-			throw new Error("Invalid device hub store");
-		}
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-		state = emptyHubState();
-		delete (state as { checkpointSeq?: number }).checkpointSeq;
-	}
-	state.conversations ??= [];
-	state.conversationMessages ??= [];
-	state.deliveries ??= [];
-	state.reviews ??= [];
-	state.deliveryReceipts ??= [];
-	state.integrations ??= [];
-	state.workItems ??= [];
-	state.workItemEvents ??= [];
-	state.routerJobs ??= [];
-	state.workItemOutbox ??= [];
-	if (
-		![
-			state.conversations,
-			state.conversationMessages,
-			state.deliveries,
-			state.reviews,
-			state.deliveryReceipts,
-			state.integrations,
-			state.workItems,
-			state.workItemEvents,
-			state.routerJobs,
-			state.workItemOutbox,
-		].every(Array.isArray)
-	)
-		throw new Error("Invalid conversation store");
+	const indexPath = join(dataDir, "device-hub.json");
+	const indexDoc = hubIndexDoc(indexPath);
+	const loaded = indexDoc.read();
+	if (indexDoc.state === "foreign" || indexDoc.state === "damaged")
+		throw new StorageBlockedError(indexPath, indexDoc.state, indexDoc.blockedReason);
+	let state: HubState = loaded.state;
+	let checkpointSeq = loaded.checkpointSeq;
 	const wal = new HubTransactionLog({ walPath: join(dataDir, "hub-wal.jsonl") });
 	const { records } = await wal.readTransactions({ readOnly: options.readOnly });
 	const unprojectedRecords = records.filter((record) => record.seq > checkpointSeq);
@@ -539,7 +549,7 @@ async function loadHubFiles(
 			await logs.messages.commit(state.messages, recoveryRooms);
 			await logs.tasks.commit(state.tasks, recoveryRooms);
 			await logs.conversationMessages.commit(state.conversationMessages, recoveryConversations);
-			await persistIndexTo(join(dataDir, "device-hub.json"), state, checkpointSeq);
+			await indexDoc.write({ state, checkpointSeq });
 			await wal.checkpoint(checkpointSeq);
 		}
 	}
@@ -548,7 +558,7 @@ async function loadHubFiles(
 		conversation.taskState = projectConversationState(state, conversation);
 		conversation.events ??= [];
 	}
-	return { state, logs, wal, checkpointSeq, legacy };
+	return { state, logs, wal, checkpointSeq, legacy, indexDoc };
 }
 
 export async function readPersistedHub(dataDir: string): Promise<HubState> {
@@ -569,12 +579,20 @@ export class DeviceHubStore {
 	private readonly logs: HubLogs;
 	readonly wal: HubTransactionLog;
 	readonly logDir: string;
+	private readonly indexDoc: VersionedDoc<HubIndexDocument>;
 	private lastSeq: number;
 	private checkpointSeq: number;
 	private projectionFailed = false;
 	lastProjectionError?: unknown;
 
-	private constructor(dataDir: string, state: HubState, logs: HubLogs, wal: HubTransactionLog, checkpointSeq: number) {
+	private constructor(
+		dataDir: string,
+		state: HubState,
+		logs: HubLogs,
+		wal: HubTransactionLog,
+		checkpointSeq: number,
+		indexDoc: VersionedDoc<HubIndexDocument>,
+	) {
 		this.path = join(dataDir, "device-hub.json");
 		this.logDir = join(dataDir, "hub-log");
 		this.state = state;
@@ -582,10 +600,11 @@ export class DeviceHubStore {
 		this.wal = wal;
 		this.checkpointSeq = checkpointSeq;
 		this.lastSeq = checkpointSeq;
+		this.indexDoc = indexDoc;
 	}
 	static async open(dataDir: string, options: { retainUnleasedQueued?: boolean } = {}): Promise<DeviceHubStore> {
-		const { state, logs, wal, checkpointSeq, legacy } = await loadHubFiles(dataDir);
-		const store = new DeviceHubStore(dataDir, state, logs, wal, checkpointSeq);
+		const { state, logs, wal, checkpointSeq, legacy, indexDoc } = await loadHubFiles(dataDir);
+		const store = new DeviceHubStore(dataDir, state, logs, wal, checkpointSeq, indexDoc);
 		if (legacy) await store.migrateInlineCollections();
 		const now = Date.now();
 		const recoveryGraceMs = 60_000;
@@ -714,7 +733,7 @@ export class DeviceHubStore {
 		await this.persistIndex(this.state, this.checkpointSeq);
 	}
 	private async persistIndex(state: HubState, checkpointSeq: number = this.checkpointSeq): Promise<void> {
-		await persistIndexTo(this.path, state, checkpointSeq);
+		await this.indexDoc.write({ state, checkpointSeq });
 	}
 	async close(): Promise<void> {
 		await this.tail;

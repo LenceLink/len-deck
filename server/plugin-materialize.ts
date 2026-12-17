@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { writeJsonAtomic } from "./atomic-file.js";
+import { openVersionedDoc, type VersionedDoc } from "./versioned-doc.js";
 import { copyTree, listTreeFiles, pruneTreeFiles, SKIP_VCS_AND_DEPS } from "./fs-copy.js";
 
 /**
@@ -69,20 +69,35 @@ function readSourceVersion(sourceDir: string, id: string): string | null {
 	}
 }
 
+function receiptDoc(targetDir: string): VersionedDoc<MaterializeReceipt> {
+	return openVersionedDoc<MaterializeReceipt>({
+		file: join(targetDir, MATERIALIZE_RECEIPT),
+		label: "plugin-materialize",
+		versions: [1],
+		parse: (raw) => {
+			if (typeof raw.id !== "string" || !Array.isArray(raw.files)) return null;
+			return {
+				version: 1,
+				id: raw.id,
+				installedVersion: typeof raw.installedVersion === "string" ? raw.installedVersion : "",
+				files: raw.files.filter((f): f is string => typeof f === "string"),
+				at: typeof raw.at === "string" ? raw.at : "",
+			};
+		},
+		serialize: (receipt) => ({
+			id: receipt.id,
+			installedVersion: receipt.installedVersion,
+			files: receipt.files,
+			at: receipt.at,
+		}),
+		empty: () => ({ version: 1, id: "", installedVersion: "", files: [], at: "" }),
+	});
+}
+
 export function readMaterializeReceipt(targetDir: string): MaterializeReceipt | null {
-	try {
-		const raw = JSON.parse(readFileSync(join(targetDir, MATERIALIZE_RECEIPT), "utf8")) as Partial<MaterializeReceipt>;
-		if (raw?.version !== 1 || typeof raw.id !== "string" || !Array.isArray(raw.files)) return null;
-		return {
-			version: 1,
-			id: raw.id,
-			installedVersion: typeof raw.installedVersion === "string" ? raw.installedVersion : "",
-			files: raw.files.filter((f): f is string => typeof f === "string"),
-			at: typeof raw.at === "string" ? raw.at : "",
-		};
-	} catch {
-		return null;
-	}
+	const doc = receiptDoc(targetDir);
+	const receipt = doc.read();
+	return doc.state === "ready" ? receipt : null;
 }
 
 function readInstalledVersion(targetDir: string, fallback: string): string {
@@ -95,7 +110,7 @@ function readInstalledVersion(targetDir: string, fallback: string): string {
 }
 
 async function writeReceipt(targetDir: string, receipt: MaterializeReceipt): Promise<void> {
-	await writeJsonAtomic(join(targetDir, MATERIALIZE_RECEIPT), receipt, 0);
+	await receiptDoc(targetDir).write(receipt);
 }
 
 /** 回执在、id 对得上、manifest 在、登记的文件一个不少 → 这份物化结果完整 */

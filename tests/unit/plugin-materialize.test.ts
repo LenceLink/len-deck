@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -85,6 +85,24 @@ describe("plugin-materialize", () => {
 		const targetDir = join(tempDir("pi-materialize-dst-"), "demo");
 		expect((await materializePlugin({ id: "demo", sourceDir, targetDir })).status).toBe("source-invalid");
 		expect(existsSync(targetDir)).toBe(false);
+	});
+
+	it("回执版本不认识时拒写并保留原回执；损坏回执改名放生一次", async () => {
+		const sourceDir = makeSource();
+		const targetDir = join(tempDir("pi-materialize-dst-"), "demo");
+		await materializePlugin({ id: "demo", sourceDir, targetDir });
+		const receipt = join(targetDir, MATERIALIZE_RECEIPT);
+		const foreign = JSON.stringify({ version: 2, id: "demo", installedVersion: "9.9.9", files: [], at: "" });
+		writeFileSync(receipt, foreign);
+		expect(readMaterializeReceipt(targetDir)).toBeNull();
+		expect(isMaterialized(targetDir, "demo")).toBe(false);
+		const outcome = await materializePlugin({ id: "demo", sourceDir: makeSource("2.0.0"), targetDir, upgrade: true });
+		expect(outcome.status).toBe("failed");
+		expect(readFileSync(receipt, "utf8")).toBe(foreign);
+		rmSync(receipt);
+		writeFileSync(receipt, "{broken");
+		expect(readMaterializeReceipt(targetDir)).toBeNull();
+		expect(readdirSync(targetDir).some((name) => name.startsWith(`${MATERIALIZE_RECEIPT}.corrupt-`))).toBe(true);
 	});
 
 	it("beforeOverwrite 抛错时返回 failed 且保留旧目录", async () => {

@@ -1,14 +1,14 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, lstatSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, lstatSync } from "node:fs";
 import { copyFile, chmod, lstat, mkdir, readdir, readFile, rename, rm, rmdir } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import { dirname, join, resolve, basename, parse } from "node:path";
 import { homedir } from "node:os";
 import type { SandboxInfo } from "./protocol.js";
 import { writeAtomic } from "./atomic-file.js";
+import { openVersionedDoc, type VersionedDoc } from "./versioned-doc.js";
 import { SANDBOX_IGNORED_DIRS, isSameOrSubpath } from "./sandbox-paths.js";
 
 type Tree = Record<string, string>;
-type Baseline = { version: 1; files: Tree };
 type Repository = {
 	items: Map<string, SandboxInfo>;
 	queues: Map<string, Promise<unknown>>;
@@ -59,6 +59,11 @@ async function createSafeDirectories(path: string): Promise<void> {
 		await mkdir(dir);
 		safeRoot(dir);
 	}
+}
+function assertSafeMetadataFile(path: string): void {
+	mkdirSync(dirname(path), { recursive: true });
+	safeRoot(dirname(path));
+	if (existsSync(path) && lstatSync(path).isSymbolicLink()) throw new Error(`Linked metadata refused: ${path}`);
 }
 function protectedRoot(path: string) {
 	const real = safeRoot(path);
@@ -151,19 +156,13 @@ export class SandboxManager {
 		if (!repo) {
 			repo = { items: new Map(), queues: new Map(), busy: new Set(), leases: new Map(), commits: Promise.resolve() };
 			if (existsSync(this.registryPath)) {
-				const raw = JSON.parse(readFileSync(this.registryPath, "utf8"));
-				if (raw.version !== 1 || !Array.isArray(raw.sandboxes)) throw new Error("Invalid sandbox registry");
-				for (const info of raw.sandboxes) {
-					if (
-						!info ||
-						typeof info.id !== "string" ||
-						!/^[a-zA-Z0-9_-]+$/.test(info.id) ||
-						wire(info.path) !== wire(join(this.sandboxesRoot, info.id))
-					)
-						throw new Error("Invalid managed sandbox identity");
-					if (existsSync(info.path)) safeRoot(info.path);
-					repo.items.set(info.id, Object.freeze({ ...info }));
-				}
+				safeRoot(dirname(this.registryPath));
+				if (lstatSync(this.registryPath).isSymbolicLink())
+					throw new Error(`Linked metadata refused: ${this.registryPath}`);
+				const registry = this.registryDoc();
+				const loaded = registry.read();
+				if (registry.state === "foreign" || registry.state === "damaged") throw new Error("Invalid sandbox registry");
+				for (const info of loaded.values()) repo.items.set(info.id, Object.freeze({ ...info }));
 			}
 			repositories.set(key, repo);
 		}
@@ -174,11 +173,39 @@ export class SandboxManager {
 	 * 异步落盘把「读-改-写」摊开了，如果每个调用方各自拿着旧快照去写，并发创建/删除就会互相覆盖。
 	 * 写成功才切换内存投影（失败不留痕，与同步版一致）。
 	 */
+	private registryDoc(): VersionedDoc<Map<string, SandboxInfo>> {
+		return openVersionedDoc<Map<string, SandboxInfo>>({
+			file: this.registryPath,
+			label: "sandbox-registry",
+			versions: [1],
+			parse: (document) => {
+				if (!Array.isArray(document.sandboxes)) return null;
+				const items = new Map<string, SandboxInfo>();
+				for (const info of document.sandboxes) {
+					if (!info || typeof info !== "object") throw new Error("Invalid managed sandbox identity");
+					const entry = info as Partial<SandboxInfo>;
+					if (
+						typeof entry.id !== "string" ||
+						!/^[a-zA-Z0-9_-]+$/.test(entry.id) ||
+						typeof entry.path !== "string" ||
+						wire(entry.path) !== wire(join(this.sandboxesRoot, entry.id))
+					)
+						throw new Error("Invalid managed sandbox identity");
+					if (existsSync(entry.path)) safeRoot(entry.path);
+					items.set(entry.id, Object.freeze({ ...(entry as SandboxInfo) }));
+				}
+				return items;
+			},
+			serialize: (items) => ({ sandboxes: [...items.values()] }),
+			empty: () => new Map(),
+		});
+	}
 	private commit(mutate: (items: Map<string, SandboxInfo>) => void): Promise<void> {
 		const run = async () => {
 			const items = new Map(this.repo.items);
 			mutate(items);
-			await atomic(this.registryPath, { version: 1, sandboxes: [...items.values()] });
+			assertSafeMetadataFile(this.registryPath);
+			await this.registryDoc().write(items);
 			this.repo.items = items;
 		};
 		// 前一笔失败不影响后一笔（队列自身不进入 rejected 状态），失败只回到本次调用方。
@@ -189,26 +216,48 @@ export class SandboxManager {
 	private baselinePath(info: SandboxInfo) {
 		return join(this.sandboxesRoot, ".baselines", `${info.id}.json`);
 	}
+	private baselineDoc(info: SandboxInfo): VersionedDoc<Tree> {
+		return openVersionedDoc<Tree>({
+			file: this.baselinePath(info),
+			label: "sandbox-baseline",
+			versions: [1],
+			parse: (raw) => {
+				if (!raw.files || typeof raw.files !== "object" || Array.isArray(raw.files)) return null;
+				for (const [rel, value] of Object.entries(raw.files as Record<string, unknown>)) {
+					if (
+						!rel ||
+						rel.includes("\\") ||
+						rel.startsWith("/") ||
+						rel.split("/").some((p) => p === ".." || p === "." || !p || ignored(p)) ||
+						!isSameOrSubpath(join(info.path, rel), info.path) ||
+						typeof value !== "string" ||
+						!/^(dir|link|file:[0-9]+:[a-f0-9]{64})$/.test(value)
+					)
+						return null;
+				}
+				return Object.assign(Object.create(null), raw.files as Tree);
+			},
+			serialize: (files) => ({ files }),
+			empty: () => Object.assign(Object.create(null)) as Tree,
+		});
+	}
 	private baseline(info: SandboxInfo): Tree {
 		const path = this.baselinePath(info);
-		if (!existsSync(path)) throw new Error("Sandbox baseline missing; rebuild sandbox before applying changes");
-		safeRoot(dirname(path));
-		if (lstatSync(path).isSymbolicLink() || !lstatSync(path).isFile()) throw new Error("Invalid sandbox baseline file");
-		const raw = JSON.parse(readFileSync(path, "utf8")) as Baseline;
-		if (raw.version !== 1 || !raw.files || typeof raw.files !== "object")
-			throw new Error("Invalid sandbox baseline; rebuild sandbox");
-		for (const [rel, value] of Object.entries(raw.files)) {
-			if (
-				!rel ||
-				rel.includes("\\") ||
-				rel.startsWith("/") ||
-				rel.split("/").some((p) => p === ".." || p === "." || !p || ignored(p)) ||
-				!isSameOrSubpath(join(info.path, rel), info.path) ||
-				!/^(dir|link|file:[0-9]+:[a-f0-9]{64})$/.test(value)
-			)
-				throw new Error("Invalid sandbox baseline path or value");
+		if (existsSync(path)) {
+			safeRoot(dirname(path));
+			if (lstatSync(path).isSymbolicLink() || !lstatSync(path).isFile())
+				throw new Error("Invalid sandbox baseline file");
 		}
-		return Object.assign(Object.create(null), raw.files);
+		const doc = this.baselineDoc(info);
+		const files = doc.read();
+		if (doc.state === "foreign" || doc.state === "damaged")
+			throw new Error("Invalid sandbox baseline; rebuild sandbox");
+		if (doc.state === "absent") throw new Error("Sandbox baseline missing; rebuild sandbox before applying changes");
+		return files;
+	}
+	private async writeBaseline(info: SandboxInfo, files: Tree): Promise<void> {
+		assertSafeMetadataFile(this.baselinePath(info));
+		await this.baselineDoc(info).write(files);
 	}
 	list() {
 		return [...this.repo.items.values()].map((i) => ({ ...i })).sort((a, b) => b.createdAt - a.createdAt);
@@ -378,7 +427,12 @@ export class SandboxManager {
 		await mkdir(staging);
 		let swapped = false;
 		const baseline = this.baselinePath(info);
-		const oldBaseline = existsSync(baseline) ? readFileSync(baseline) : undefined;
+		let oldBaseline: Tree | undefined;
+		if (existsSync(baseline)) {
+			const previousDoc = this.baselineDoc(info);
+			const previous = previousDoc.read();
+			if (previousDoc.state === "ready") oldBaseline = previous;
+		}
 		try {
 			const stats = info.sourcePath
 				? await copy(protectedRoot(info.sourcePath), staging)
@@ -389,11 +443,11 @@ export class SandboxManager {
 			try {
 				await rename(staging, info.path);
 				swapped = true;
-				await atomic(baseline, { version: 1, files });
+				await this.writeBaseline(info, files);
 			} catch (error) {
 				if (swapped) await rename(info.path, staging);
 				await rename(backup, info.path);
-				if (oldBaseline) await atomic(baseline, JSON.parse(oldBaseline.toString("utf8")));
+				if (oldBaseline) await this.writeBaseline(info, oldBaseline);
 				throw error;
 			}
 			await rm(backup, { recursive: true });

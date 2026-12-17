@@ -28,15 +28,11 @@ const ASYNC_ATOMIC_LEGACY = new Set([
 	"server/attachment-store.ts",
 	"server/device-center/bots.ts",
 	"server/device-center/device-integration.ts",
-	"server/device-center/device-portals.ts",
 	"server/device-center/file-sync.ts",
 	"server/device-center/local.ts",
-	"server/device-center/mobile-notification-forwarder.ts",
 	"server/device-center/partition-log.ts",
 	"server/device-center/publication-journal.ts",
-	"server/device-center/store.ts",
 	"server/device-center/transfer-stream.ts",
-	"server/device-center/transfers.ts",
 ]);
 const sourceCache = new Map<string, string>();
 
