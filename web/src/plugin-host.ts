@@ -13,7 +13,7 @@ import type { AppSend } from "./app-globals";
 import { getCostCurrencySymbol, registerCostFormatter, setCostCurrencySymbol, type CostFormatter } from "./cost-format";
 import { composeToComposer, isComposerReady, type ComposerPayload } from "./composer-bridge";
 import { isDesktopShell } from "./desktop";
-import type { UiPluginCatalogEntry } from "./types";
+import type { EngineId, UiPluginCatalogEntry } from "./types";
 import { randomUuid } from "./uuid";
 import { requestNewChat } from "./new-chat-request";
 
@@ -331,6 +331,7 @@ interface PluginHostDeps {
 	isReady: () => boolean;
 	setView: (view: string) => void;
 	getCwd: () => string;
+	getEngine?: () => EngineId | undefined;
 	getWorkspaceRoots: () => string[];
 	listModels?: () => PluginHostModelInfo[];
 	getCurrentModelId?: () => string | null;
@@ -431,7 +432,10 @@ export function createPluginHostApi(deps: PluginHostDeps, boundPluginId?: string
 			if (!(await waitFor(() => deps.getCwd() === cwd))) return false;
 		}
 		if (!deps.isReady()) return false;
-		const sessionId = opts.newChat !== false ? await requestNewChat(deps.send, timeoutMs) : deps.getConversationId();
+		const sessionId =
+			opts.newChat !== false
+				? await requestNewChat(deps.send, timeoutMs, deps.getEngine?.())
+				: deps.getConversationId();
 		if (opts.newChat !== false && sessionId && !(await waitFor(() => deps.getConversationId() === sessionId)))
 			return false;
 		if (!sessionId || !deps.isReady()) return false;
@@ -549,7 +553,7 @@ export function createPluginHostApi(deps: PluginHostDeps, boundPluginId?: string
 			}
 			let sessionId = deps.getConversationId() ?? undefined;
 			if (opts?.newChat !== false) {
-				sessionId = (await requestNewChat(deps.send, timeoutMs)) ?? undefined;
+				sessionId = (await requestNewChat(deps.send, timeoutMs, deps.getEngine?.())) ?? undefined;
 				if (!sessionId || !(await waitFor(() => deps.getConversationId() === sessionId)))
 					return { ok: false, error: "Conversation creation failed or timed out" };
 			}

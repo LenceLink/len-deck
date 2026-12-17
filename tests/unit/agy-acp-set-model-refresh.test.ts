@@ -101,3 +101,25 @@ describe("AgyAcpDriver prepareSession session/set_model 失败处理", () => {
 		expect(stopSpy).not.toHaveBeenCalled();
 	});
 });
+
+describe("AgyAcpDriver sendPrompt 报错分类", () => {
+	it("prepareSession 切换模型失败直接透出，不误报为未安装/未登录", async () => {
+		const driver = new AgyAcpDriver("/tmp") as any;
+		vi.spyOn(driver, "ensureAcpReady").mockResolvedValue(createFakeProc("p"));
+		vi.spyOn(driver, "prepareSession").mockRejectedValue(
+			new Error("切换模型失败（wbapi-oi/deepseek-v4.1-flash）：Unknown model ID"),
+		);
+		const onError = vi.fn();
+		await driver.sendPrompt("hi", undefined, { ...createNoopSink(), onError });
+		expect(onError).toHaveBeenCalledWith("切换模型失败（wbapi-oi/deepseek-v4.1-flash）：Unknown model ID");
+		expect(onError.mock.calls[0]?.[0]).not.toContain("无法启动");
+	});
+
+	it("ensureAcpReady 启动失败仍提示安装与登录", async () => {
+		const driver = new AgyAcpDriver("/tmp") as any;
+		vi.spyOn(driver, "ensureAcpReady").mockRejectedValue(new Error("spawn agy ENOENT"));
+		const onError = vi.fn();
+		await driver.sendPrompt("hi", undefined, { ...createNoopSink(), onError });
+		expect(onError).toHaveBeenCalledWith("无法启动 Antigravity ACP: spawn agy ENOENT。请确保已安装 agy 并完成登录。");
+	});
+});

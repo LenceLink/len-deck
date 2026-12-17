@@ -160,7 +160,7 @@ export type ClientCoreMessage =
 			ephemeral?: boolean;
 			requestId?: string;
 			independent?: boolean;
-			/** 指定新建对话使用的引擎；缺省沿用当前活动引擎。 */
+			/** 指定新建对话使用的引擎；缺省优先使用全局默认引擎，未设置时沿用当前活动引擎。 */
 			engine?: EngineId;
 			/** 目标工作目录：服务端先切到该目录并核验，再建会话；切不过去就不建（`ok:false`）。 */
 			cwd?: string;

@@ -171,6 +171,26 @@ describe("createPluginHostApi", () => {
 		expect(types(h.sent)).toEqual(["new_chat", "prompt"]);
 	});
 
+	it("startChat / openSession 的 new_chat 透传当前引擎，避免切到全局默认引擎", async () => {
+		const h = harness({ getEngine: () => "pi" });
+		h.setBlank(true);
+		expect(h.api.startChat({ prompt: "x" })).toBe(true);
+		await waitFor(() => types(h.sent).includes("prompt"));
+		const req = h.sent.find((m) => m.type === "new_chat");
+		expect(req && "engine" in req ? req.engine : undefined).toBe("pi");
+
+		const h2 = harness({
+			getEngine: () => "agy-acp",
+			getCwd: () => "/a",
+			listProjects: () => ["/a"],
+		});
+		h2.setBlank(true);
+		const res = await h2.api.openSession({ cwd: "/a", newChat: true });
+		expect(res.ok).toBe(true);
+		const req2 = h2.sent.find((m) => m.type === "new_chat");
+		expect(req2 && "engine" in req2 ? req2.engine : undefined).toBe("agy-acp");
+	});
+
 	it("startChat：newChat=false 绑定当前会话；cwd 超时禁止发送", async () => {
 		const h = harness();
 		h.api.startChat({ prompt: "x", newChat: false });

@@ -31,6 +31,8 @@ import type {
 import type { Translate } from "../i18n";
 import type { ViewName } from "../components/BarItem.types";
 import type { AppSend } from "../app-globals";
+import { isEngineId } from "../../../server/engine-catalog";
+import type { EngineId } from "../types";
 import type { PluginJobState } from "../chat/chat-state-types";
 
 /** 挂起态及其 ref 的配对：ref 供同步判重 / 读取当前挂起项，state 驱动渲染 */
@@ -39,6 +41,7 @@ export type PendingRef<T> = { current: T | null };
 /** 插件宿主所需的 chat 快照最小切片（只声明本 hook 实际读到的字段，底层类型来自协议单源） */
 export interface PluginHostChatSnapshot {
 	ready: boolean;
+	engine?: string;
 	state: UiState | null;
 	sessions: SessionSummary[];
 	conversations: ConversationSummary[];
@@ -270,6 +273,10 @@ export function useAppPluginHost({
 				isReady: () => Boolean(chatRef.current.state),
 				setView: (v) => setViewRef.current(v as ViewName),
 				getCwd: () => chatRef.current.state?.cwd ?? "",
+				getEngine: () => {
+					const engine = chatRef.current.engine;
+					return engine && isEngineId(engine) ? (engine as EngineId) : undefined;
+				},
 				getWorkspaceRoots: () => chatRef.current.state?.workspaceRoots ?? [],
 				listSessions: () => {
 					const c = chatRef.current;

@@ -2594,15 +2594,25 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		let sid: string;
 		this.pendingPromptPrepares++;
 		try {
-			proc = await this.ensureAcpReady();
-			if (mySeq !== this.turnSeq) return;
-			({ sid, proc } = await this.prepareSession(proc, sink));
-			if (mySeq !== this.turnSeq) return;
-		} catch (err) {
-			if (mySeq !== this.turnSeq) return;
-			const msg = err instanceof Error ? err.message : String(err);
-			sink.onError(`无法启动 Antigravity ACP: ${msg}。请确保已安装 agy 并完成登录。`);
-			return;
+			try {
+				proc = await this.ensureAcpReady();
+				if (mySeq !== this.turnSeq) return;
+			} catch (err) {
+				if (mySeq !== this.turnSeq) return;
+				const msg = err instanceof Error ? err.message : String(err);
+				sink.onError(`无法启动 Antigravity ACP: ${msg}。请确保已安装 agy 并完成登录。`);
+				return;
+			}
+			try {
+				({ sid, proc } = await this.prepareSession(proc, sink));
+				if (mySeq !== this.turnSeq) return;
+			} catch (err) {
+				if (mySeq !== this.turnSeq) return;
+				const msg = err instanceof Error ? err.message : String(err);
+				// 模型切换失败（如未知模型 ID）直接透出，不再误报成未安装/未登录
+				sink.onError(msg.startsWith("切换模型失败") ? msg : `Antigravity ACP 会话初始化失败: ${msg}`);
+				return;
+			}
 		} finally {
 			this.pendingPromptPrepares = Math.max(0, this.pendingPromptPrepares - 1);
 		}

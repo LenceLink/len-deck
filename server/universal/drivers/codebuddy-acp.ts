@@ -1645,10 +1645,16 @@ export class CodebuddyAcpDriver extends BaseAgentDriver {
 		try {
 			this.ensureCleanProcessForSession(this.activeSessionId);
 			proc = await this.ensureAcpReady();
-			({ sid, proc } = await this.prepareSession(proc, sink));
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);
 			sink.onError(`无法启动 CodeBuddy ACP: ${msg}。请确保已安装 codebuddy 并完成登录。`);
+			return;
+		}
+		try {
+			({ sid, proc } = await this.prepareSession(proc, sink));
+		} catch (err) {
+			const msg = err instanceof Error ? err.message : String(err);
+			sink.onError(`CodeBuddy ACP 会话初始化失败: ${msg}`);
 			return;
 		}
 

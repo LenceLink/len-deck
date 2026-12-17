@@ -1,4 +1,4 @@
-import type { ClientMessage, NativeCliConfig, ServerMessage } from "./types";
+import type { ClientMessage, EngineId, NativeCliConfig, ServerMessage } from "./types";
 
 const pending = new Map<string, (id: string | null) => void>();
 let sequence = 0;
@@ -29,8 +29,12 @@ function requestChat(
 	});
 }
 
-export function requestNewChat(send: (message: ClientMessage) => boolean, timeoutMs = 8000): Promise<string | null> {
-	return requestChat(send, (requestId) => ({ type: "new_chat", requestId }), timeoutMs);
+export function requestNewChat(
+	send: (message: ClientMessage) => boolean,
+	timeoutMs = 8000,
+	engine?: EngineId,
+): Promise<string | null> {
+	return requestChat(send, (requestId) => ({ type: "new_chat", requestId, ...(engine ? { engine } : {}) }), timeoutMs);
 }
 
 export function requestNativeCliChat(

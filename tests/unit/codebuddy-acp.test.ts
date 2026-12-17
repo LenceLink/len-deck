@@ -1003,6 +1003,32 @@ describe("CodeBuddy ACP 卡死保护与完成对账", () => {
 	});
 });
 
+describe("CodeBuddy ACP sendPrompt 报错分类", () => {
+	it("prepareSession 失败提示会话初始化失败，不误报为未安装/未登录", async () => {
+		const driver = new CodebuddyAcpDriver("/tmp") as any;
+		vi.spyOn(driver, "ensureCleanProcessForSession").mockImplementation(() => {});
+		vi.spyOn(driver, "ensureAcpReady").mockResolvedValue({} as any);
+		vi.spyOn(driver, "prepareSession").mockRejectedValue(new Error("ACP session/new 未返回 sessionId"));
+		const { sink, calls } = makeSink();
+		await driver.sendPrompt("hi", undefined, sink);
+		const errorCall = calls.find((c) => c.name === "onError");
+		expect(errorCall?.args[0]).toBe("CodeBuddy ACP 会话初始化失败: ACP session/new 未返回 sessionId");
+		expect(String(errorCall?.args[0])).not.toContain("无法启动");
+	});
+
+	it("ensureAcpReady 启动失败仍提示安装与登录", async () => {
+		const driver = new CodebuddyAcpDriver("/tmp") as any;
+		vi.spyOn(driver, "ensureCleanProcessForSession").mockImplementation(() => {});
+		vi.spyOn(driver, "ensureAcpReady").mockRejectedValue(new Error("spawn codebuddy ENOENT"));
+		const { sink, calls } = makeSink();
+		await driver.sendPrompt("hi", undefined, sink);
+		const errorCall = calls.find((c) => c.name === "onError");
+		expect(errorCall?.args[0]).toBe(
+			"无法启动 CodeBuddy ACP: spawn codebuddy ENOENT。请确保已安装 codebuddy 并完成登录。",
+		);
+	});
+});
+
 describe("CodeBuddy ACP 引擎探测", () => {
 	it("探测函数存在且返回结构合法", async () => {
 		expect(typeof probeCodebuddyAcp).toBe("function");
