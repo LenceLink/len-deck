@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { FiCheck, FiCheckCircle, FiClock, FiCopy, FiCpu } from "react-icons/fi";
 import { useT } from "../i18n";
 import { useFlowStreamMode } from "../flow-mode";
@@ -216,23 +216,96 @@ export function ThinkingBlock({
 	const bodyText = formatThinkingBody(displayedThinking);
 	const preview = thinkingPreview(displayedThinking, activeStream);
 	const bodyRef = useRef<HTMLDivElement>(null);
+	const scrollTrackRef = useRef<HTMLDivElement>(null);
+	const scrollThumbRef = useRef<HTMLDivElement>(null);
+	const scrollDragRef = useRef<{ startY: number; startTop: number; maxTop: number } | null>(null);
 	// 流式思考期间默认跟随底部；用户主动上翻后暂停自动吸底，回到底部再恢复。
 	const thinkStickRef = useRef(true);
+
+	// 同步自定义常驻滚动条：仅当正文超出限高时显示（移动端原生滚动条会被系统自动隐藏，故自行绘制）。
+	const syncScrollbar = useCallback(() => {
+		const el = bodyRef.current;
+		const track = scrollTrackRef.current;
+		const thumb = scrollThumbRef.current;
+		if (!el || !track || !thumb) return;
+		const max = el.scrollHeight - el.clientHeight;
+		const overflow = max > 1;
+		const visible = overflow ? "1" : "0";
+		if (track.dataset.visible !== visible) track.dataset.visible = visible;
+		if (!overflow) return;
+		const trackH = track.clientHeight;
+		if (trackH <= 0) return;
+		const thumbH = Math.min(trackH, Math.max(22, (trackH * el.clientHeight) / el.scrollHeight));
+		const maxTop = trackH - thumbH;
+		const top = max > 0 ? (el.scrollTop / max) * maxTop : 0;
+		thumb.style.height = `${Math.round(thumbH)}px`;
+		thumb.style.transform = `translateY(${Math.round(top)}px)`;
+	}, []);
+
 	useEffect(() => {
-		if (!activeStream) {
-			thinkStickRef.current = true;
-			return;
-		}
 		if (!shown) return;
 		const el = bodyRef.current;
-		if (el && thinkStickRef.current) el.scrollTop = el.scrollHeight;
-	}, [activeStream, bodyText, shown]);
-	const handleBodyScroll = useCallback(() => {
-		if (!activeStream) return;
-		const el = bodyRef.current;
 		if (!el) return;
-		thinkStickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 24;
-	}, [activeStream]);
+		if (activeStream) {
+			if (thinkStickRef.current) el.scrollTop = el.scrollHeight;
+		} else {
+			thinkStickRef.current = true;
+		}
+		syncScrollbar();
+	}, [activeStream, bodyText, trErr, shown, syncScrollbar]);
+
+	// 容器尺寸变化（旋转屏幕/分栏/字体缩放）时重算滑块高度与位置。
+	useEffect(() => {
+		if (!shown) return;
+		const el = bodyRef.current;
+		if (!el || typeof ResizeObserver === "undefined") return;
+		const ro = new ResizeObserver(() => syncScrollbar());
+		ro.observe(el);
+		return () => ro.disconnect();
+	}, [shown, syncScrollbar]);
+
+	const handleBodyScroll = useCallback(() => {
+		const el = bodyRef.current;
+		if (el && activeStream) {
+			thinkStickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 24;
+		}
+		syncScrollbar();
+	}, [activeStream, syncScrollbar]);
+
+	const handleThumbPointerDown = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+		const el = bodyRef.current;
+		const track = scrollTrackRef.current;
+		const thumb = scrollThumbRef.current;
+		if (!el || !track || !thumb) return;
+		e.preventDefault();
+		e.stopPropagation();
+		scrollDragRef.current = {
+			startY: e.clientY,
+			startTop: el.scrollTop,
+			maxTop: Math.max(1, track.clientHeight - thumb.clientHeight),
+		};
+		e.currentTarget.setPointerCapture(e.pointerId);
+		e.currentTarget.classList.add("is-dragging");
+	}, []);
+
+	const handleThumbPointerMove = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+		const drag = scrollDragRef.current;
+		const el = bodyRef.current;
+		if (!drag || !el) return;
+		e.preventDefault();
+		const maxScroll = el.scrollHeight - el.clientHeight;
+		const next = drag.startTop + ((e.clientY - drag.startY) / drag.maxTop) * maxScroll;
+		el.scrollTop = Math.max(0, Math.min(maxScroll, next));
+	}, []);
+
+	const handleThumbPointerEnd = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
+		if (!scrollDragRef.current) return;
+		scrollDragRef.current = null;
+		e.currentTarget.classList.remove("is-dragging");
+		if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+			e.currentTarget.releasePointerCapture(e.pointerId);
+		}
+	}, []);
 	const { copied, copy } = useCopyFeedback({ duration: 1200 });
 	const copyThinking = () => {
 		void copy(activeThinking);
@@ -508,10 +581,23 @@ export function ThinkingBlock({
 			</CollapsibleHead>
 			{!isFlow && shown && (
 				<>
-					<div className="thinking-body" ref={bodyRef} onScroll={handleBodyScroll}>
-						{trErr && <div className="thinking-tr-err">{trErr}</div>}
-						{bodyText}
-						{activeStream && <span className="stream-cursor" />}
+					<div className="thinking-body-wrap">
+						<div className="thinking-body" ref={bodyRef} onScroll={handleBodyScroll}>
+							{trErr && <div className="thinking-tr-err">{trErr}</div>}
+							{bodyText}
+							{activeStream && <span className="stream-cursor" />}
+						</div>
+						<div className="thinking-scrollbar" ref={scrollTrackRef} data-visible="0" aria-hidden="true">
+							<div
+								className="thinking-scrollbar-thumb"
+								ref={scrollThumbRef}
+								onPointerDown={handleThumbPointerDown}
+								onPointerMove={handleThumbPointerMove}
+								onPointerUp={handleThumbPointerEnd}
+								onPointerCancel={handleThumbPointerEnd}
+								onLostPointerCapture={handleThumbPointerEnd}
+							/>
+						</div>
 					</div>
 					<div className="toolcall-time-footer thinking-time-footer">
 						<FiClock className="toolcall-time-icon" />
