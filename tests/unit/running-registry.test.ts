@@ -547,4 +547,50 @@ describe("MultiEngineBroker 跨客户端运行态接入", () => {
 		brokerA.dispose();
 		brokerB.dispose();
 	});
+
+	it("无 sessionFile 的对端运行条目不误标本端空闲历史会话，并按稳定 id 追加", async () => {
+		const registry = new GlobalRunningRegistry();
+		// 模拟 universal 会话：双方都没有 sessionFile，只能靠 id / sessionId 匹配
+		const idleNew = makeConv("local-new", { cwd: "/work/a", rowKind: "history", modified: 2000 });
+		const idleOld = makeConv("local-old", { cwd: "/work/a", rowKind: "history", modified: 1000 });
+		const piB = createFakeEngine([idleNew, idleOld], "local-new");
+		const sentB: ServerMessage[] = [];
+		const brokerB = createBroker({
+			clientId: "client-b",
+			engines: new Map<EngineId, FakeEngine>([["pi", piB]]),
+			sent: sentB,
+			runningRegistry: registry,
+		});
+		const durableA = createFakeEngine([], "");
+		const brokerA = createBroker({
+			clientId: "client-a",
+			engines: new Map<EngineId, FakeEngine>([["durable", durableA]]),
+			sent: [],
+			runningRegistry: registry,
+		});
+		await brokerB.attachInitial();
+		await brokerA.ensureAttached("durable");
+
+		durableA.emitConversations(
+			[
+				makeConv("a-run", {
+					isStreaming: true,
+					cwd: "/work/a",
+					sessionId: "a-run-sid",
+					title: "对端任务",
+				}),
+			],
+			"a-run",
+		);
+
+		const frame = lastConversationFrame(sentB);
+		// 本端两条空闲历史会话都不能被误翻成运行中
+		expect(frame.find((c) => c.id === "local-old")).toMatchObject({ isStreaming: false, rowKind: "history" });
+		expect(frame.find((c) => c.id === "local-new")).toMatchObject({ isStreaming: false, rowKind: "history" });
+		// 对端运行条目应按稳定 id 追加展示
+		expect(frame.find((c) => c.id === "a-run-sid")).toMatchObject({ isStreaming: true, engine: "durable" });
+
+		brokerA.dispose();
+		brokerB.dispose();
+	});
 });

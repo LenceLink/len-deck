@@ -966,6 +966,10 @@ export function normalizeStoredEngineId(raw: unknown): EngineId | undefined {
 }
 
 export function normalizePathKey(p: string): string {
+	// 空路径不能落到 resolve("")（会变成服务进程当前目录，导致所有缺省路径共用一个键）
+	if (!p || !p.trim()) {
+		return "";
+	}
 	if (p.startsWith("ssh://")) {
 		return p;
 	}

@@ -94,7 +94,7 @@ describe("loadSessionInfos — 扁平布局 cwd 过滤（issue #438）", () => {
 		expect(infos.map((i) => i.id)).toEqual([own.id]);
 	});
 
-	it("缺 cwd 字段的损坏文件不误收（normalizePathKey('') 会 resolve 到 process.cwd()）", async () => {
+	it("缺 cwd 字段的损坏文件不误收（空路径不会归一成当前目录）", async () => {
 		const root = await makeTmpDir("flat-corrupt");
 		const cwdA = await makeTmpDir("proj-a");
 		await setFlatRoot(root);

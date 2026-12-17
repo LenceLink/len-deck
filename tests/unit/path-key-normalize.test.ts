@@ -17,4 +17,9 @@ describe("normalizePathKey 的跨平台口径", () => {
 		expect(normalizePathKey("/work/project/")).toBe(normalizePathKey("/work/project"));
 		expect(normalizePathKey("ssh://host/work")).toBe("ssh://host/work");
 	});
+
+	it("空字符串与纯空白不解析为进程当前目录", () => {
+		expect(normalizePathKey("")).toBe("");
+		expect(normalizePathKey("   ")).toBe("");
+	});
 });
