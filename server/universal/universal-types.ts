@@ -1,3 +1,4 @@
+import type { CompactionGate, ConversationDelivery } from "../conversation-delivery.js";
 import type { UiMessage } from "../protocol.js";
 import type { SubagentState } from "../subagents.js";
 import type { SubagentTemplate } from "../subagent-templates.js";
@@ -91,6 +92,14 @@ export interface UniversalConversation {
 	isEphemeral?: boolean;
 	parentSessionPath?: string;
 	stats?: UniversalConversationStats;
+	/** 投递门：压缩的「已请求 / 进行中」两相唯一真相（见 conversation-delivery.ts） */
+	compaction?: CompactionGate | null;
+	/** 门关时停泊、门开时排空的投递意图队列（纯内存态，不落盘） */
+	delivery?: ConversationDelivery;
+	/** 会话已关闭，不再接受投递（纯内存态） */
+	deliveryClosed?: boolean;
+	/** 从开始发送 prompt 到收到首事件或失败的 starting 窗口（纯内存态） */
+	promptInFlight?: boolean;
 
 	isSubagent?: boolean;
 	subagentType?: string;

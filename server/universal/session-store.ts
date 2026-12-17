@@ -76,8 +76,22 @@ function fromRelPosixKey(baseDir: string, relKey: string): string | null {
  * 否则进程重启/重新加载会话后会残留“外部工作中”假象。
  */
 function withoutExternalWorking(conv: UniversalConversation): UniversalConversation {
-	if (!("externalWorking" in conv)) return conv;
-	const { externalWorking: _externalWorking, ...rest } = conv;
+	if (
+		!("externalWorking" in conv) &&
+		!("compaction" in conv) &&
+		!("delivery" in conv) &&
+		!("deliveryClosed" in conv) &&
+		!("promptInFlight" in conv)
+	)
+		return conv;
+	const {
+		externalWorking: _externalWorking,
+		compaction: _compaction,
+		delivery: _delivery,
+		deliveryClosed: _deliveryClosed,
+		promptInFlight: _promptInFlight,
+		...rest
+	} = conv;
 	return rest;
 }
 
@@ -85,7 +99,16 @@ function withoutExternalWorking(conv: UniversalConversation): UniversalConversat
  * 将完整会话对象裁剪为轻量摘要（剥离 messages、turnDiffs 与 turnTiming，保留全部元信息与跨端同步字段）。
  */
 function toConversationSummary(data: UniversalConversation): UniversalConversation {
-	const { turnDiffs: _turnDiffs, turnTiming: _turnTiming, externalWorking: _externalWorking, ...meta } = data;
+	const {
+		turnDiffs: _turnDiffs,
+		turnTiming: _turnTiming,
+		externalWorking: _externalWorking,
+		compaction: _compaction,
+		delivery: _delivery,
+		deliveryClosed: _deliveryClosed,
+		promptInFlight: _promptInFlight,
+		...meta
+	} = data;
 	const hasMessages = Array.isArray(data.messages) && data.messages.length > 0;
 	const messageCount = hasMessages
 		? data.messages.length

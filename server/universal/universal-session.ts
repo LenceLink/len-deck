@@ -152,6 +152,7 @@ import {
 import { isBillionContextEnabled, syncBillionContextProxyState } from "../domains/billion-context-proxy.js";
 import type { UniversalSessionStore } from "./session-store.js";
 import type { UniversalConversation } from "./universal-types.js";
+import * as universalDelivery from "./universal-delivery-host.js";
 import {
 	type ClientStateStore,
 	normalizePathKey,
@@ -285,6 +286,7 @@ export class UniversalSession implements DispatchSession {
 	private readonly store: UniversalSessionStore;
 	private readonly stateStore?: ClientStateStore;
 	private driver: BaseAgentDriver;
+	private readonly deliveryGate = universalDelivery.createDeliveryGate(this);
 	private readonly sandboxes: SandboxManager;
 	private readonly markerSvc: MarkerService;
 	private worktreeInfo: WorktreeInfo | null = null;
@@ -575,7 +577,7 @@ export class UniversalSession implements DispatchSession {
 		this.sinks.add(opts.send);
 		this.store = opts.store;
 		this.stateStore = opts.stateStore;
-		this.driver = opts.driver;
+		this.driver = universalDelivery.guardDriver(opts.driver);
 		this.bindDriverListeners(this.driver);
 		restoreConversationPermissionMode(this.permModeCtx());
 		this.driverFactory = opts.driverFactory;
@@ -1509,6 +1511,7 @@ export class UniversalSession implements DispatchSession {
 			cwd?: string;
 			clientTurnId?: string;
 			requeueEntry?: ReturnType<typeof createQueuedEntry>;
+			deliveryTicket?: universalDelivery.DeliveryTicket;
 		},
 	): Promise<void> {
 		const clientTurnId = typeof targetConvOrTurnId === "string" ? targetConvOrTurnId : opts?.clientTurnId;
@@ -1516,21 +1519,24 @@ export class UniversalSession implements DispatchSession {
 		const effectiveCwd = opts?.cwd || this.cwd;
 		const isBgStart = Boolean(opts?.background && this.driverFactory);
 		const requeueIfSkipped = () => {
-			if (!opts?.requeueEntry || this.disposed) return;
-			this.unshiftFollowUpQueue(targetConv.id, [opts.requeueEntry]);
-			if (this.activeConvId === targetConv.id) {
-				this.flushSnapshot(true);
-			} else {
-				this.notifyPeerViewers?.(effectiveCwd, targetConv.id);
+			const ticket = opts?.deliveryTicket;
+			if (ticket) ticket.accepted = false;
+			if (this.disposed) return;
+			if (opts?.requeueEntry) {
+				this.unshiftFollowUpQueue(targetConv.id, [opts.requeueEntry]);
+				if (this.activeConvId === targetConv.id) this.flushSnapshot(true);
+				else this.notifyPeerViewers?.(effectiveCwd, targetConv.id);
+				return;
 			}
+			if (!ticket) this.deliveryGate.parkPrompt(targetConv, text, attachments);
 		};
 		assertEngineWorkspaceSupported(this.sandboxes, effectiveCwd, this.engine);
-		if (this.disposed) return;
-		this.clearDeferredFollowUpTimer(targetConv.id);
-		if (!isBgStart && (this.switchingProject || this.abortPromise)) {
-			requeueIfSkipped();
+		const modeNow = this.deliveryGate.modeOf(targetConv);
+		if (modeNow === "gated" || modeNow === "closed") {
+			this.deliveryGate.handleGatedPrompt(targetConv, text, attachments, modeNow, effectiveCwd, rebuiltContext, opts);
 			return;
 		}
+		this.clearDeferredFollowUpTimer(targetConv.id);
 		const generation = this.projectGeneration;
 		// 纯只读本地查询斜杠命令不修改对话流，流式生成期间也直接执行而不中断正在输出的回合
 		const preSlash = parseSlash(text);
@@ -1761,7 +1767,7 @@ export class UniversalSession implements DispatchSession {
 			// 发消息前按 (cwd, routeKey) 切换或复用同标签页的常驻 driver 槽
 			this.switchDriverSlot(effectiveCwd, turnModel, conv);
 		}
-		const turnDriver = isBgStart ? this.driverFactory!(effectiveCwd) : this.driver;
+		const turnDriver = isBgStart ? universalDelivery.guardDriver(this.driverFactory!(effectiveCwd)) : this.driver;
 		// 本轮实际使用的思考强度：已有会话优先以 conv.lastThinking 为准并按本轮模型支持范围对齐，防止串台
 		const rawTurnThinking = conv.lastThinking || this.thinkingLevel;
 		const turnSupportedThinking = this.getAvailableThinkingLevels(turnModel);
@@ -2573,12 +2579,14 @@ export class UniversalSession implements DispatchSession {
 				// Must return: async sink methods (onApprovalRequest wiring, future ones) rely on
 				// the value/promise; the original form swallowed it, so callers waited forever.
 				const guardedSink = this.guardSink(sink, isCurrent);
-				await turnDriver.sendPrompt(
+				await universalDelivery.sendTurnPrompt(
+					turnDriver,
 					effectiveRebuiltContext
 						? `${effectiveRebuiltContext}\n\n[Current User Message (edited & resent — respond directly to this message)]\n${finalPrompt}`
 						: finalPrompt,
 					effectiveAttachments,
 					guardedSink,
+					conv,
 				);
 			} catch (err: unknown) {
 				if (!isCurrent()) return;
@@ -2926,7 +2934,7 @@ export class UniversalSession implements DispatchSession {
 		if (!this.driverFactory) {
 			throw new Error("driverFactory is not configured");
 		}
-		const nextDriver = this.driverFactory(cwd);
+		const nextDriver = universalDelivery.guardDriver(this.driverFactory(cwd));
 		this.bindDriverListeners(nextDriver);
 		restoreConversationPermissionMode(this.permModeCtx(nextDriver), this.activeConv);
 		if (this.currentModel) {
@@ -3800,6 +3808,7 @@ export class UniversalSession implements DispatchSession {
 				dispatchNextFollowUp();
 			}
 		}
+		this.deliveryGate.onTurnFinalized(conv);
 	}
 
 	private clearTurnSteeringTimers(turn: NonNullable<UniversalSession["turn"]> | null | undefined): void {
@@ -3848,7 +3857,7 @@ export class UniversalSession implements DispatchSession {
 					maxInlineImageBytes: turn.driver.maxInlineImageBytes,
 				});
 			}
-			res = await turn.driver.steerTurn(sessionId, item.text, item.attachments);
+			res = await universalDelivery.steerTurnDriver(turn.driver, sessionId, item.text, item.attachments);
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);
 			this.fallbackSteerToFollowUp(turn, item.id, `插队发送异常（${msg}），已自动降级为排队发送`);
@@ -4336,6 +4345,7 @@ export class UniversalSession implements DispatchSession {
 			await this.abortPromise;
 		} finally {
 			this.abortPromise = null;
+			void this.deliveryGate.drain(this.activeConv);
 		}
 	}
 
@@ -4431,6 +4441,7 @@ export class UniversalSession implements DispatchSession {
 				await this.abortPromise;
 			} finally {
 				this.abortPromise = null;
+				void this.deliveryGate.drain(this.activeConv);
 			}
 			return;
 		}
@@ -4731,6 +4742,7 @@ export class UniversalSession implements DispatchSession {
 		}
 		// 延迟到首次发送消息再落盘并写入会话目录，避免仅点「新建会话」就在左侧留下空「新对话」
 		this.flushSnapshot(true);
+		void this.deliveryGate.drain(this.activeConv);
 		void this.refreshSessions();
 		onReady?.(newConv.id);
 		return true;
@@ -4899,6 +4911,7 @@ export class UniversalSession implements DispatchSession {
 			);
 		}
 		this.flushSnapshot(true);
+		void this.deliveryGate.drain(this.activeConv);
 		// 切换会话后同步推送后台任务列表，避免上一个会话的 agy 只读任务残留到新会话视图
 		this.bg.push();
 		// 先让首屏快照发出，再在下一事件循环刷新侧边栏与按文件指纹校验 agy transcript，避免跨项目/冷目录全量扫描堵住首屏
@@ -5228,6 +5241,7 @@ export class UniversalSession implements DispatchSession {
 	async dismissConversation(id: string, withFinishedSubagents = false, force = false): Promise<void> {
 		const conv = this.conversations.get(id);
 		if (!conv) return;
+		this.deliveryGate.closeConversation(conv);
 
 		if (withFinishedSubagents) {
 			const kids = Array.from(this.conversations.values()).filter(
@@ -6459,6 +6473,7 @@ export class UniversalSession implements DispatchSession {
 			});
 		} finally {
 			this.switchingProject = false;
+			void this.deliveryGate.drainAfterProjectSwitch(this.activeConv);
 		}
 	}
 
@@ -6758,6 +6773,7 @@ export class UniversalSession implements DispatchSession {
 				await driver.resumeSession(targetDriverSessionId).catch(() => {});
 				if (!isTargetStillBound()) return;
 			}
+			this.deliveryGate.beginCompaction(targetConv, "manual");
 			this.emitNotice("info", "正在压缩上下文，请稍候…", "Compacting conversation context...");
 			try {
 				const res = await driver.compactSession(instructions);
@@ -6809,6 +6825,8 @@ export class UniversalSession implements DispatchSession {
 					`压缩失败：${err instanceof Error ? err.message : String(err)}`,
 					`Compaction failed: ${err instanceof Error ? err.message : String(err)}`,
 				);
+			} finally {
+				this.deliveryGate.endCompaction(targetConv);
 			}
 			return;
 		}
@@ -7332,7 +7350,7 @@ export class UniversalSession implements DispatchSession {
 				try {
 					await Promise.race([
 						(async () => {
-							await this.driver.sendPrompt(prompt, undefined, sink);
+							await universalDelivery.sendTurnPrompt(this.driver, prompt, undefined, sink);
 							await p;
 						})(),
 						new Promise<void>((res) => ac.signal.addEventListener("abort", () => res(), { once: true })),
@@ -7713,7 +7731,7 @@ export class UniversalSession implements DispatchSession {
 			subDriver = this.driver;
 		}
 
-		this.subagentDrivers.set(convId, subDriver);
+		this.subagentDrivers.set(convId, universalDelivery.guardDriver(subDriver));
 
 		if (effectiveModel && subDriver.setModel) {
 			try {
@@ -7891,7 +7909,7 @@ export class UniversalSession implements DispatchSession {
 				conv.driverSessionId = sid;
 			}
 			if (!isCurrent()) return;
-			await subDriver.sendPrompt(prompt, undefined, this.guardSink(sink, isCurrent));
+			await universalDelivery.sendTurnPrompt(subDriver, prompt, undefined, this.guardSink(sink, isCurrent));
 		} catch (err: unknown) {
 			if (!isCurrent()) return;
 			const msg = err instanceof Error ? err.message : String(err);
@@ -8192,6 +8210,7 @@ export class UniversalSession implements DispatchSession {
 
 	dispose(): void {
 		this.disposed = true;
+		this.deliveryGate.closeAll();
 		this.unsubModelPricing?.();
 		this.stopAllAgyWatchers();
 		this.agyRollbackSyncSuppressed.clear();

@@ -47,21 +47,42 @@ import { BgTaskCoordinator } from "../domains/bg-tasks.js";
 import { ClientStateStore, normalizePathKey } from "../client-state.js";
 import {
 	normalizeUiLayout,
-	DEFAULT_AGY_STEER_DELAY_SEC,
 	normalizeAgySteerDelaySec,
 	normalizeKeepRecentMessages,
 	normalizeStoredEngineId,
-	DEFAULT_KEEP_RECENT_MESSAGES,
 	RECENT_PROJECTS_MAX,
 } from "../client-state.js";
-import { FilesService, workspacePath, desktopDirWire } from "../files-service.js";
+import { FilesService, desktopDirWire } from "../files-service.js";
 import { SandboxManager, isSameOrSubpath, evaluateSandboxJail } from "../sandbox-service.js";
 import { assertEngineWorkspaceSupported } from "../sandbox-engines.js";
 import { QuiesceRejectedError } from "../contracts/agent-contracts.js";
+import {
+	ConversationDelivery,
+	type DeliveryHost,
+	type DeliveryIntent,
+	type DeliveryMode,
+	type DeliveryResult,
+} from "../conversation-delivery.js";
+import { guardDisposable, isRetiredTarget, retireTarget } from "../session-turns.js";
+import {
+	buildDshContentBlocks,
+	cleanupExpiredDshSessionDirs,
+	createDshOptimisticUserMessage,
+	removeDshOptimisticMessage,
+} from "./dsh-content-host.js";
+import {
+	describeDroppedPrompt,
+	dshDeliveryMode,
+	dshPromptIntent,
+	dshPromptPayload,
+	dropPendingIntents,
+	sendRuntimePrompt,
+	type DshPromptPayload,
+} from "./dsh-delivery-host.js";
 
 import { NATIVE_COMMANDS, parseSlash } from "../slash-commands.js";
 import { discoverDiskSkills, readSkillInstruction } from "../skill-discovery.js";
-import { scanAtMentions, formatPromptWithSkills, formatUnavailableCanvasReference } from "../domains/attachments.js";
+import { scanAtMentions, formatPromptWithSkills } from "../domains/attachments.js";
 import { SessionDraftCache, emitSessionSearchResults, persistSessionTitles } from "../domains/session-meta.js";
 import type { ProjectRunnerInfo, SessionOwnerInfo } from "../contracts/agent-contracts.js";
 import type { DispatchSession, EngineService } from "../engine-service.js";
@@ -74,11 +95,9 @@ import {
 	findTerminalManagerInHost,
 	pushTerminalHostSnapshot,
 } from "../domains/terminal-host.js";
-import { resolveClientUploadPath, saveUpload } from "../uploads.js";
 import type { PluginCommandDef } from "../plugins.js";
 import { checkAll as checkAllUpdates, collectTargets, resolveNpmRegistry } from "../update-check.js";
 import { collectInstalledEngineTargets } from "../engine-probe.js";
-import { previewKind } from "../text-sniff.js";
 import { removeQueuedByIndexOrText } from "../queue-utils.js";
 import { ensureCredentialFilePermissions } from "../model-admin.js";
 import type {
@@ -122,6 +141,7 @@ import {
 	refreshPromptInfoHost,
 	refreshSettingsHost,
 	setSettingsHost,
+	DEFAULT_DSH_SETTINGS,
 	type DshSettings,
 	type DshSettingsPatch,
 } from "./dsh-settings-host.js";
@@ -143,7 +163,7 @@ import {
 } from "../model-resolver.js";
 import { loadDshMarketData } from "./dsh-market-service.js";
 import { ProviderDisabledError } from "../model-provider-guard.js";
-import { formatTextQuote, readTextQuote, messageTextWithQuotes } from "../text-quote.js";
+import { messageTextWithQuotes } from "../text-quote.js";
 import { writeAtomic } from "../atomic-file.js";
 import { zstdCompressSync } from "node:zlib";
 import { MarkerService } from "../marker-service.js";
@@ -188,6 +208,7 @@ import {
 	resumeDshInterruptedRuns,
 } from "./dsh-restart-resume.js";
 import type { PluginChatRequest, PluginConversationQuery, PluginConversationSnapshot } from "../plugins.js";
+import type { DshConversation } from "./dsh-conversation.js";
 
 const HOME_WIRE = homedir().replace(/\\/g, "/");
 const DESKTOP_WIRE = desktopDirWire(HOME_WIRE);
@@ -195,94 +216,6 @@ const PERMISSION_DEFAULT_PRESET = "workspace-write-never";
 const PERMISSION_OFFERED = ["read-only", "workspace-write-never", "danger-full-access"];
 const DEFAULT_CONV_TITLE = "新对话";
 const DEFAULT_CONV_TITLE_EN = "New chat";
-interface DshConversation {
-	id: string;
-	sessionId: string;
-	sessionFile?: string;
-	agentPreset: string;
-	presetLocked: boolean;
-	assignedGen: number;
-	permissionPreset: string | null;
-	fromDisk?: boolean;
-	dsGoal: {
-		id: string;
-		revision: number;
-		phase: string;
-		objective: string;
-		maxGoalRounds: number;
-		roundsStarted: number;
-		blockedReason?: string;
-	} | null;
-	goal: GoalStatus;
-	turnWaiter?: {
-		resolve: () => void;
-		reject: (err: Error) => void;
-	};
-	title: string;
-	cwd: string;
-	createdAt: number;
-	messages: UiMessage[];
-	messageIds: Set<string>;
-	streaming: DshStreamAccumulator | null;
-	isStreaming: boolean;
-	turnTiming?: UiState["turnTiming"];
-	queue: { steering: string[]; followUp: string[] };
-	deltaSeq: number;
-	lastEventAt: number;
-	listed: boolean;
-	promptedSinceActive: boolean;
-	terminals: TerminalManager;
-	metrics: DshTurnMetricTracker;
-	tokens: { input: number; output: number; cacheRead: number; cacheWrite: number };
-	usageSeen: boolean;
-	liveChunks: boolean;
-	streamAnchor: number;
-	streamTurn: number;
-}
-
-const DEFAULT_SETTINGS: DshSettings = {
-	promptMode: "append",
-	customSystemPrompt: "",
-	disabledSkills: [],
-	disabledExtensions: [],
-	terminalToolsEnabled: false,
-	terminalBash: false,
-	terminalBashIdleMs: 15_000,
-	terminalBashMaxForegroundMs: 60_000,
-	toolWatchdogTimeoutMs: 20 * 60_000,
-	bgAutoCleanupMin: 0,
-	questionnaireEnabled: true,
-	toolApprovalEnabled: true,
-	goalModeEnabled: true,
-	parallelReminderEnabled: true,
-	thinkingWrap: false,
-	toolAutoCollapse: true,
-	toolsWrap: true,
-	mergeWorkCluster: true,
-	billionContextEnabled: false,
-	agyNativeRollback: true,
-	agySteerOnSend: true,
-	agySteerDelaySec: DEFAULT_AGY_STEER_DELAY_SEC,
-	toolImagesEnabled: true,
-	keepRecentMessages: DEFAULT_KEEP_RECENT_MESSAGES,
-	showForkedParentSessions: true,
-	retainFinishedConversations: false,
-	archivedSessions: [],
-	hiddenEngines: ["agy"],
-	openRecentSessionOnProjectSwitch: true,
-	disabledPlugins: [],
-	uiLayout: {},
-	reviewPrompt: "",
-	defaultAgentPreset: PRESET_DEFAULT_ID,
-	defaultPermissionPreset: PERMISSION_DEFAULT_PRESET,
-	quickPhrases: [],
-	quickPhrasesEnabled: true,
-	minimalNewChat: false,
-	preserveDraftAcrossConversations: true,
-	promptTemplate: "",
-	promptOverrides: {},
-	promptDisabled: [],
-};
 
 export class DshClientSession implements DispatchSession {
 	readonly clientId: string;
@@ -331,6 +264,7 @@ export class DshClientSession implements DispatchSession {
 	private disposed = false;
 	private switchingWorkspace = false;
 	private workspaceGeneration = 0;
+	private diskResumes = new WeakSet<object>();
 
 	model = DEFAULT_MODEL;
 	modelProvider = "deepseek";
@@ -352,7 +286,7 @@ export class DshClientSession implements DispatchSession {
 	private retentionTimer: ReturnType<typeof setInterval> | null = null;
 	private retentionOnce: ReturnType<typeof setTimeout> | null = null;
 
-	settings: DshSettings = { ...DEFAULT_SETTINGS };
+	settings: DshSettings = { ...DEFAULT_DSH_SETTINGS };
 	skillsCache: UiSkillInfo[] = [];
 	private runtimeGen = 0;
 	private agentPresets: DshAgentPreset[] = [];
@@ -573,23 +507,7 @@ export class DshClientSession implements DispatchSession {
 			const first = cs.addConversation(`web-${randomUUID().slice(0, 12)}`, cwd, false, cs.settings.defaultAgentPreset);
 			cs.activeId = first.id;
 		}
-		cs.attachRuntimeEvents();
-		cs.runtime.onStarted = () => {
-			if (cs.switchingWorkspace) return;
-			cs.runtimeGen += 1;
-			void cs.syncPluginTools();
-			void cs.pushDisabledSkillsToRuntime();
-			void cs.refreshSkillsFromRuntime();
-			void cs.refreshAgentPresets();
-			void cs.refreshPermissionOptions().catch(() => {});
-			void cs.refreshActivePermission().catch(() => {});
-			void cs.refreshPromptInfo().catch(() => {});
-		};
-		cs.runtime.onExit = (code, signal, intentional) => {
-			cs.cancelBridgedTools();
-			if (intentional) return;
-			cs.handleRuntimeExit(code, signal);
-		};
+		cs.wireRuntime();
 		void cs.startWithRetry().catch((err) => {
 			console.error(`[dsh] runtime.start 失败 (client=${clientId}): ${(err as Error).message}`);
 			const errMsg = (err as Error).message || "";
@@ -645,6 +563,8 @@ export class DshClientSession implements DispatchSession {
 
 	private handleRuntimeExit(code: number | null, signal: string | null): void {
 		if (this.disposed) return;
+		// 退役当前 runtime：排队的投递意图留队，等新 runtime 就绪后排空（#958）。
+		retireTarget(this.runtime);
 		console.error(`[dsh] runtime 意外退出 (client=${this.clientId}) code=${code} signal=${signal}`);
 		for (const conv of this.convs.values()) {
 			finishTurnTiming(conv);
@@ -684,6 +604,9 @@ export class DshClientSession implements DispatchSession {
 			text: "DSH 运行时意外退出，正在自动重启…",
 			textEn: "DSH runtime exited unexpectedly; restarting…",
 		});
+		// 旧 runtime 已退役，重启必须换一个新对象（否则退役标记会让后续喂轮永久 fail-closed）。
+		this.makeRuntime();
+		this.wireRuntime();
 		void this.startWithRetry().catch((err) => {
 			this.emit({
 				type: "notice",
@@ -718,51 +641,8 @@ export class DshClientSession implements DispatchSession {
 
 	private async cleanupExpiredSessions(): Promise<void> {
 		if (this.disposed) return;
-		const cutoff = Date.now() - DshClientSession.SESSION_RETENTION_MS;
 		try {
-			const { readdirSync, rmSync } = await import("node:fs");
-			const dirLastModified = (dir: string, cutoffMs: number): number => {
-				let max = 0;
-				try {
-					for (const e of readdirSync(dir, { withFileTypes: true })) {
-						const p = join(dir, e.name);
-						try {
-							if (e.isDirectory()) {
-								const subMax = dirLastModified(p, cutoffMs);
-								if (subMax >= cutoffMs) return subMax;
-								max = Math.max(max, subMax);
-							} else {
-								const m = statSync(p).mtimeMs;
-								if (m >= cutoffMs) return m;
-								max = Math.max(max, m);
-							}
-						} catch {}
-					}
-				} catch {}
-				return max;
-			};
-			let removed = 0;
-			const scan = (dir: string): void => {
-				let entries: { name: string; isDirectory: () => boolean }[];
-				try {
-					entries = readdirSync(dir, { withFileTypes: true });
-				} catch {
-					return;
-				}
-				for (const e of entries) {
-					const p = join(dir, e.name);
-					if (!e.isDirectory()) continue;
-					const lastMod = dirLastModified(p, cutoff);
-					if (lastMod === 0) continue;
-					if (lastMod < cutoff) {
-						rmSync(p, { recursive: true, force: true });
-						removed++;
-					} else {
-						scan(p);
-					}
-				}
-			};
-			scan(this.sessionRoot);
+			const removed = await cleanupExpiredDshSessionDirs(this.sessionRoot, DshClientSession.SESSION_RETENTION_MS);
 			if (removed > 0) {
 				console.error(`[dsh] 已清理 ${removed} 个超过保留期的会话目录`);
 				this.scheduleSessionsRefresh();
@@ -802,6 +682,29 @@ export class DshClientSession implements DispatchSession {
 				...this.buildPersonaEnv(),
 			},
 		});
+		// 接管 runtime 的销毁入口：dispose() 后该对象记入退役集合（#958）。
+		guardDisposable(this.runtime);
+	}
+
+	/** 给（新建的）runtime 挂事件与生命周期钩子；makeRuntime 重建后必须重新调用。 */
+	private wireRuntime(): void {
+		this.attachRuntimeEvents();
+		this.runtime.onStarted = () => {
+			if (this.switchingWorkspace) return;
+			this.runtimeGen += 1;
+			void this.syncPluginTools();
+			void this.pushDisabledSkillsToRuntime();
+			void this.refreshSkillsFromRuntime();
+			void this.refreshAgentPresets();
+			void this.refreshPermissionOptions().catch(() => {});
+			void this.refreshActivePermission().catch(() => {});
+			void this.refreshPromptInfo().catch(() => {});
+		};
+		this.runtime.onExit = (code, signal, intentional) => {
+			this.cancelBridgedTools();
+			if (intentional) return;
+			this.handleRuntimeExit(code, signal);
+		};
 	}
 
 	private attachRuntimeEvents(): void {
@@ -886,6 +789,7 @@ export class DshClientSession implements DispatchSession {
 		answers: { id: string; selected: string[]; custom?: string }[],
 		cancelled?: boolean,
 	): Promise<void> {
+		const convId = this.pendingQuestion?.conversationId;
 		if (this.pendingQuestion?.id === id) this.pendingQuestion = null;
 		this.flushSnapshot();
 		try {
@@ -897,6 +801,10 @@ export class DshClientSession implements DispatchSession {
 				text: `回答失败：${(err as Error).message}`,
 				textEn: `Answer failed: ${(err as Error).message}`,
 			});
+		} finally {
+			// 等候回话的门已关闭：排队消息在此自动重投。
+			const target = convId ? this.convs?.get(convId) : this.convs?.get(this.activeId);
+			if (target) await this.drainDelivery(target);
 		}
 	}
 
@@ -1495,6 +1403,8 @@ export class DshClientSession implements DispatchSession {
 			this.emitConversations();
 		}
 		this.flushSnapshot();
+		// 空闲（一轮结束/门开）时检查投递队列，有停泊消息就自动重投。
+		if (!conv.isStreaming) void this.drainDelivery(conv);
 	}
 
 	private appendMessage(conv: DshConversation, msg: UiMessage): void {
@@ -1965,15 +1875,17 @@ export class DshClientSession implements DispatchSession {
 				this.flushSnapshot();
 			}
 			onReady?.(active.id);
+			await this.drainDelivery(active);
 			return true;
 		}
 		for (const conv of this.convs.values()) {
 			if (conv.id === this.activeId) continue;
 			if (conv.messages.length === 0) {
-				this.switchConversation(conv.id);
+				await this.switchConversation(conv.id);
 				if (preset) await this.selectAgentPreset(preset);
 				else this.flushSnapshot();
 				onReady?.(conv.id);
+				await this.drainDelivery(conv);
 				return true;
 			}
 		}
@@ -2007,6 +1919,7 @@ export class DshClientSession implements DispatchSession {
 		this.flushSnapshot();
 		void this.refreshActivePermission().catch(() => {});
 		onReady?.(conv.id);
+		await this.drainDelivery(conv);
 		return true;
 	}
 
@@ -2028,6 +1941,7 @@ export class DshClientSession implements DispatchSession {
 		this.pushSettings();
 		this.flushSnapshot(true);
 		void this.refreshActivePermission().catch(() => {});
+		await this.drainDelivery(target);
 	}
 
 	private removeConversation(id: string): void {
@@ -2038,8 +1952,8 @@ export class DshClientSession implements DispatchSession {
 	}
 
 	async prompt(text: string, attachments?: PromptAttachment[], queue = false, clientTurnId?: string): Promise<void> {
-		if (this.switchingWorkspace) return;
-		let conv = this.conv;
+		const conv = this.conv;
+		if (!conv) return;
 		const trimmedText = (text ?? "").trim();
 		const hasAttachments = Boolean(attachments && attachments.length > 0);
 		if (!trimmedText && !hasAttachments) {
@@ -2052,6 +1966,33 @@ export class DshClientSession implements DispatchSession {
 			this.flushSnapshot();
 			return;
 		}
+		// quiesce 拒绝与投递门分离：服务端即将关闭时不积压新请求。
+		if (this.quiesceBlocked()) {
+			if (clientTurnId)
+				this.emit({
+					type: "prompt_rejected",
+					conversationId: conv.id,
+					clientTurnId,
+					text: trimmedText,
+				});
+			this.flushSnapshot();
+			return;
+		}
+		const mode = this.deliveryModeOf(conv);
+		if (mode === "closed") {
+			if (clientTurnId)
+				this.emit({
+					type: "prompt_rejected",
+					conversationId: conv.id,
+					clientTurnId,
+					text: trimmedText,
+				});
+			return;
+		}
+		if (mode === "gated") {
+			this.parkPrompt(conv, text, attachments, queue, "", clientTurnId);
+			return;
+		}
 
 		const parsed = parseSlash(text);
 		if (parsed && !attachments?.length) {
@@ -2061,7 +2002,11 @@ export class DshClientSession implements DispatchSession {
 				return;
 			}
 		}
-		if (this.conv !== conv || this.switchingWorkspace) return;
+		if (this.conv !== conv) return;
+		if (this.deliveryModeOf(conv) === "gated") {
+			this.parkPrompt(conv, text, attachments, queue, "", clientTurnId);
+			return;
+		}
 		// 真的发消息才算「项目最近对话」：左栏项目排序只认这个，浏览/切换不刷新
 		this.stateStore.remember(this.clientId, conv.cwd);
 		void this.pushProjects().catch(() => {});
@@ -2110,35 +2055,6 @@ export class DshClientSession implements DispatchSession {
 				}
 			}
 		}
-		if (conv.fromDisk) {
-			const runtime = this.runtime;
-			const sessionId = conv.sessionId;
-			const generation = this.workspaceGeneration;
-			await runtime.start();
-			if (
-				conv.sessionId !== sessionId ||
-				this.convs.get(conv.id) !== conv ||
-				this.disposed ||
-				this.switchingWorkspace ||
-				generation !== this.workspaceGeneration ||
-				this.runtime !== runtime
-			)
-				return;
-			await resumeDshSdkSession(
-				runtime as unknown as { _request(method: string, params: unknown): Promise<unknown> },
-				sessionId,
-			);
-			if (
-				conv.sessionId !== sessionId ||
-				this.convs.get(conv.id) !== conv ||
-				this.disposed ||
-				this.switchingWorkspace ||
-				generation !== this.workspaceGeneration ||
-				this.runtime !== runtime
-			)
-				return;
-			conv.fromDisk = false;
-		}
 		if (isDefaultTitle(conv.title) && text.trim()) {
 			const trimmed = text.trim().replace(/\s+/g, " ");
 			conv.title = trimmed.length > 30 ? `${trimmed.slice(0, 30)}…` : trimmed;
@@ -2179,6 +2095,191 @@ export class DshClientSession implements DispatchSession {
 		return true;
 	}
 
+	private deliveryQueue(conv: DshConversation): ConversationDelivery {
+		return (conv.delivery ??= new ConversationDelivery());
+	}
+
+	/** 投递门读侧唯一判定（closed/retired/blocked/compacting/streaming，见 conversation-delivery.ts）。 */
+	private deliveryModeOf(conv: DshConversation): DeliveryMode {
+		return dshDeliveryMode({
+			closed: this.disposed === true,
+			retired: isRetiredTarget(this.runtime),
+			switchingWorkspace: this.switchingWorkspace === true,
+			fromDisk: conv.fromDisk === true,
+			waitingQuestion: this.pendingQuestion?.conversationId === conv.id,
+			streaming: conv.isStreaming === true,
+		});
+	}
+
+	private deliveryHost(conv: DshConversation): DeliveryHost {
+		return {
+			mode: () => this.deliveryModeOf(conv),
+			deliver: (intent) => this.deliverIntent(conv, intent),
+			onDelivered: () => {},
+			onDropped: (intent, reason, error) => this.reportDroppedIntent(conv, intent, reason, error),
+			onRetryable: (intent, error) => {
+				console.warn(`[dsh-delivery] ${intent.tag} 提交点副作用失败`, error);
+			},
+		};
+	}
+
+	private async drainDelivery(conv: DshConversation | undefined | null): Promise<void> {
+		if (!conv) return;
+		const queue = conv.delivery;
+		if (conv.fromDisk === true && queue && queue.size > 0 && !this.switchingWorkspace && !this.diskResumes.has(conv)) {
+			this.kickDiskResume(conv);
+		}
+		if (!queue || queue.size === 0 || this.disposed) return;
+		await queue.drain(this.deliveryHost(conv));
+	}
+
+	private async deliverIntent(conv: DshConversation, intent: DeliveryIntent): Promise<DeliveryResult> {
+		const mode = this.deliveryModeOf(conv);
+		if (mode === "gated") return "gated";
+		if (mode === "closed") throw new Error("对话已关闭，投递目标不存在");
+		const payload = dshPromptPayload(intent);
+		if (!payload) return "delivered";
+		await this.promptConv(
+			conv,
+			payload.text,
+			payload.attachments,
+			payload.queue ?? false,
+			payload.sysPrefix ?? "",
+			payload.existingOptimisticId,
+			payload.clientTurnId,
+		);
+		if (this.convs?.get?.(conv.id) === conv) this.flushSnapshot();
+		return "delivered";
+	}
+
+	private reportDroppedIntent(
+		conv: DshConversation,
+		intent: DeliveryIntent,
+		reason: "closed" | "failed" | "superseded",
+		error?: unknown,
+	): void {
+		const notice = describeDroppedPrompt(intent, reason, error);
+		if (notice.clientTurnId) {
+			this.emit({
+				type: "prompt_rejected",
+				conversationId: conv.id,
+				clientTurnId: notice.clientTurnId,
+				text: notice.text.trim(),
+			});
+		}
+		this.emit({ type: "notice", level: notice.level, text: notice.textZh, textEn: notice.textEn });
+		if (this.convs?.get?.(conv.id) === conv) this.flushSnapshot?.();
+	}
+
+	private clearConversationDelivery(
+		conv: DshConversation,
+		reason: "closed" | "failed" | "superseded",
+		error?: unknown,
+	): void {
+		const delivery = conv.delivery;
+		if (!delivery) return;
+		dropPendingIntents(delivery, this.deliveryHost(conv), reason, error);
+	}
+
+	/** 把因门关而被拦下的用户输入停泊进 ConversationDelivery，并给前端发排队回执。 */
+	private parkPrompt(
+		conv: DshConversation,
+		text: string,
+		attachments?: PromptAttachment[],
+		queue = false,
+		sysPrefix = "",
+		clientTurnId?: string,
+		existingOptimisticId?: string,
+	): boolean {
+		const payload: DshPromptPayload = {
+			text,
+			...(attachments ? { attachments } : {}),
+			queue,
+			...(sysPrefix ? { sysPrefix } : {}),
+			...(clientTurnId ? { clientTurnId } : {}),
+			...(existingOptimisticId ? { existingOptimisticId } : {}),
+		};
+		const tag = clientTurnId ? `user-prompt:${clientTurnId}` : `user-prompt:${randomUUID()}`;
+		const delivery = this.deliveryQueue(conv);
+		if (!delivery.park(dshPromptIntent(tag, payload))) {
+			this.emit({
+				type: "notice",
+				level: "warning",
+				text: "待发消息积压过多，这条消息没有排队。",
+				textEn: "Too many queued messages; this one was not queued.",
+			});
+			if (clientTurnId)
+				this.emit({
+					type: "prompt_rejected",
+					conversationId: conv.id,
+					clientTurnId,
+					text: (text ?? "").trim(),
+				});
+			this.flushSnapshot?.();
+			return false;
+		}
+		this.emit({ type: "prompt_queued", conversationId: conv.id, text: (text ?? "").trim() });
+		if (conv.fromDisk === true && !this.switchingWorkspace) this.kickDiskResume(conv);
+		else void this.drainDelivery(conv);
+		this.flushSnapshot?.();
+		return true;
+	}
+
+	private sameWorkspaceTarget(
+		conv: DshConversation,
+		runtime: DshRuntime,
+		generation: number,
+		sessionId: string,
+	): boolean {
+		return (
+			conv.sessionId === sessionId &&
+			this.convs?.get(conv.id) === conv &&
+			!this.disposed &&
+			!this.switchingWorkspace &&
+			generation === this.workspaceGeneration &&
+			this.runtime === runtime
+		);
+	}
+
+	/** 从磁盘会话恢复：成功后清 fromDisk 并排空停泊消息；失败则如实回报丢弃。 */
+	private kickDiskResume(conv: DshConversation): void {
+		if (conv.fromDisk !== true || this.diskResumes.has(conv)) return;
+		this.diskResumes.add(conv);
+		const runtime = this.runtime;
+		const generation = this.workspaceGeneration;
+		const sessionId = conv.sessionId;
+		void (async () => {
+			let resumed = false;
+			try {
+				await runtime.start();
+				if (!this.sameWorkspaceTarget(conv, runtime, generation, sessionId)) return;
+				await resumeDshSdkSession(
+					runtime as unknown as { _request(method: string, params: unknown): Promise<unknown> },
+					sessionId,
+				);
+				if (!this.sameWorkspaceTarget(conv, runtime, generation, sessionId)) return;
+				conv.fromDisk = false;
+				resumed = true;
+			} catch (err) {
+				this.emit({
+					type: "notice",
+					level: "error",
+					text: `恢复历史会话失败：${(err as Error).message}`,
+					textEn: `Failed to resume historical session: ${(err as Error).message}`,
+				});
+				this.clearConversationDelivery(conv, "failed", err);
+			} finally {
+				this.diskResumes.delete(conv);
+				if (resumed) await this.drainDelivery(conv).catch(() => {});
+			}
+		})();
+	}
+
+	/** 唯一喂轮出口的实例包装（便于静态守卫与单测按原型调用）。 */
+	async sendRuntimePrompt(runtime: DshRuntime, sessionId: string, contentBlocks: unknown[]): Promise<void> {
+		await sendRuntimePrompt(runtime, sessionId, contentBlocks);
+	}
+
 	private async hydrateImageBlocks(
 		conv: DshConversation,
 		msg: UiMessage,
@@ -2210,35 +2311,11 @@ export class DshClientSession implements DispatchSession {
 		attachments?: PromptAttachment[],
 		clientTurnId?: string,
 	): UiMessage {
-		const seq = conv.deltaSeq ?? 0;
-		conv.deltaSeq = seq + 1;
-		return {
-			id: `u-pending-${Date.now()}-${seq}`,
-			role: "user",
-			content: [
-				{ type: "text", text },
-				...(Array.isArray(attachments)
-					? attachments.filter((a) => a.imageData).map((a) => ({ type: "image" as const, dataUrl: a.imageData! }))
-					: []),
-			],
-			...(clientTurnId ? { clientTurnId } : {}),
-			timestamp: Date.now(),
-			details: {
-				quotes: (attachments ?? [])
-					.filter((a) => a.mode === "quote")
-					.map((a) => readTextQuote(a.quote))
-					.filter((q) => q !== null),
-			},
-		};
+		return createDshOptimisticUserMessage(conv, text, attachments, clientTurnId);
 	}
 
 	private removeOptimisticMessage(conv: DshConversation, optimisticId?: string): void {
-		if (!optimisticId) return;
-		const optIdx = conv.messages.findIndex((m) => m.id === optimisticId);
-		if (optIdx !== -1) {
-			conv.messages.splice(optIdx, 1);
-			conv.messageIds.delete(optimisticId);
-		}
+		removeDshOptimisticMessage(conv, optimisticId);
 	}
 
 	async promptConv(
@@ -2250,7 +2327,18 @@ export class DshClientSession implements DispatchSession {
 		existingOptimisticId?: string,
 		clientTurnId?: string,
 	): Promise<void> {
-		if (this.switchingWorkspace) {
+		if (this.quiesceBlocked()) {
+			this.removeOptimisticMessage(conv, existingOptimisticId);
+			this.flushSnapshot(true);
+			return;
+		}
+		const entryMode = this.deliveryModeOf(conv);
+		if (entryMode === "gated") {
+			this.removeOptimisticMessage(conv, existingOptimisticId);
+			this.parkPrompt(conv, text, attachments, _queue, sysPrefix, clientTurnId, existingOptimisticId);
+			return;
+		}
+		if (entryMode === "closed") {
 			this.removeOptimisticMessage(conv, existingOptimisticId);
 			return;
 		}
@@ -2259,11 +2347,6 @@ export class DshClientSession implements DispatchSession {
 		let followUpAdded = false;
 		try {
 			assertEngineWorkspaceSupported(this.sandboxes, conv.cwd, "dsh");
-			if (this.quiesceBlocked()) {
-				this.removeOptimisticMessage(conv, optimisticId);
-				this.flushSnapshot(true);
-				return;
-			}
 			startTurnTiming(conv);
 			conv.promptedSinceActive = true;
 			conv.lastEventAt = Date.now();
@@ -2275,11 +2358,13 @@ export class DshClientSession implements DispatchSession {
 			}
 			if (this.switchingWorkspace || generation !== this.workspaceGeneration) {
 				this.removeOptimisticMessage(conv, optimisticId);
+				if (this.switchingWorkspace) this.parkPrompt(conv, text, attachments, _queue, sysPrefix, clientTurnId);
 				return;
 			}
 			await this.ensurePermissionDefault(conv);
 			if (this.switchingWorkspace || generation !== this.workspaceGeneration) {
 				this.removeOptimisticMessage(conv, optimisticId);
+				if (this.switchingWorkspace) this.parkPrompt(conv, text, attachments, _queue, sysPrefix, clientTurnId);
 				return;
 			}
 			this.flushSnapshot();
@@ -2302,6 +2387,9 @@ export class DshClientSession implements DispatchSession {
 			);
 			if (this.switchingWorkspace || generation !== this.workspaceGeneration || conv.cwd !== this.cwd) {
 				this.removeOptimisticMessage(conv, optimisticId);
+				if (this.switchingWorkspace || this.pendingQuestion?.conversationId === conv.id || conv.fromDisk === true) {
+					this.parkPrompt(conv, text, attachments, _queue, sysPrefix, clientTurnId);
+				}
 				return;
 			}
 			if (!optimisticId) {
@@ -2314,16 +2402,17 @@ export class DshClientSession implements DispatchSession {
 				this.startDshTurnDiff(conv, optimisticId, text);
 			}
 			if (alreadyStreaming) {
-				conv.queue.followUp.push(text);
-				followUpAdded = true;
+				// 不在 RPC 返回时立即出队：真实出队只由 `agent/inbox/spliced` 事件驱动，避免与事件到达竞态。
+				if (!conv.queue.followUp.includes(text)) {
+					conv.queue.followUp.push(text);
+					followUpAdded = true;
+				}
 				this.flushSnapshot();
-				await this.runtime.prompt(conv.sessionId, blocks);
-				const qIdx = conv.queue.followUp.indexOf(text);
-				if (qIdx !== -1) conv.queue.followUp.splice(qIdx, 1);
+				await this.sendRuntimePrompt(this.runtime, conv.sessionId, blocks);
 				followUpAdded = false;
 			} else {
 				this.flushSnapshot();
-				await this.runtime.prompt(conv.sessionId, blocks);
+				await this.sendRuntimePrompt(this.runtime, conv.sessionId, blocks);
 			}
 			if (!conv.presetLocked) {
 				conv.presetLocked = true;
@@ -2353,8 +2442,10 @@ export class DshClientSession implements DispatchSession {
 				text: `提示发送失败：${(err as Error).message}`,
 				textEn: `Failed to send prompt: ${(err as Error).message}`,
 			});
+		} finally {
+			this.flushSnapshot();
+			await this.drainDelivery(conv);
 		}
-		this.flushSnapshot();
 	}
 
 	private histToContext(conv: DshConversation): string {
@@ -2415,201 +2506,71 @@ export class DshClientSession implements DispatchSession {
 		void this.prompt(text);
 	}
 
-	private static splitImageDataUrl(data: string): { mediaType: string; base64: string } {
-		const m = /^data:([^;,]+);base64,([\s\S]*)$/u.exec(data);
-		if (m && m[2]) return { mediaType: m[1] ?? "image/png", base64: m[2] };
-		return { mediaType: "image/png", base64: data };
-	}
-
 	private async buildContentBlocks(text: string, attachments?: PromptAttachment[]): Promise<Record<string, unknown>[]> {
-		const blocks: Record<string, unknown>[] = [{ type: "text", text }];
-		const lang = this.getLang();
-		if (!Array.isArray(attachments)) return blocks;
-		for (const a of attachments) {
-			if (a.mode === "quote") {
-				const quote = readTextQuote(a.quote);
-				if (quote) blocks.push({ type: "text", text: formatTextQuote(quote) });
-				else
-					this.emit({
-						type: "notice",
-						level: "warning",
-						text: "引用内容无效，请重新选择文字",
-						textEn: "Select the text again to add a quote.",
-					});
-				continue;
-			}
-			if (a.mode === "canvas") {
-				blocks.push({ type: "text", text: formatUnavailableCanvasReference(a) });
-				continue;
-			}
-			const resolved = a.path ? workspacePath(this.cwd, a.path) : null;
-			if (a.imageData) {
-				try {
-					const { mediaType, base64 } = DshClientSession.splitImageDataUrl(a.imageData);
-					const saved = await this.runtime.attachmentSave(mediaType, base64, a.name);
-					blocks.push({ type: "image", attachment: saved.ref });
-				} catch (err) {
-					blocks.push({
-						type: "text",
-						text: pick(
-							lang,
-							`\n[图片附件: ${a.name ?? "image"}（保存失败 ${(err as Error).message}）]`,
-							`\n[Image attachment: ${a.name ?? "image"} (save failed: ${(err as Error).message})]`,
-							"dsh.attach.image.save.failed",
-							{ 'a.name ?? "image"': a.name ?? "image", "(err as Error).message": (err as Error).message },
-						),
-					});
-				}
-			} else if (a.fileData) {
-				try {
-					const maxBytes = (this.stateStore.getSettingsSnapshot(this.clientId).chatUploadMaxMb ?? 20) * 1024 * 1024;
-					if (a.fileData.length > Math.ceil(maxBytes / 3) * 4)
-						throw new Error(`File too large (max ${maxBytes / 1024 / 1024} MB)`);
-					const buffer = Buffer.from(a.fileData, "base64");
-					if (buffer.length > maxBytes) throw new Error(`File too large (max ${maxBytes / 1024 / 1024} MB)`);
-					const saved = saveUpload(this.clientId, a.name ?? "upload", buffer, this.dataDir);
-					blocks.push({
-						type: "text",
-						text: pick(
-							lang,
-							`\n[上传文件: ${saved.abs}]`,
-							`\n[Uploaded file: ${saved.abs}]`,
-							"dsh.attach.upload.saved",
-							{ "saved.abs": saved.abs },
-						),
-					});
-				} catch (err) {
-					blocks.push({
-						type: "text",
-						text: pick(
-							lang,
-							`\n[上传文件: ${a.name ?? "upload"}（落盘失败 ${(err as Error).message}）]`,
-							`\n[Uploaded file: ${a.name ?? "upload"} (failed to save: ${(err as Error).message})]`,
-							"dsh.attach.upload.save.failed",
-							{ 'a.name ?? "upload"': a.name ?? "upload", "(err as Error).message": (err as Error).message },
-						),
-					});
-				}
-			} else if (a.uploadPath) {
-				const maxChatBytes = (this.stateStore.getSettingsSnapshot(this.clientId).chatUploadMaxMb ?? 20) * 1024 * 1024;
-				const checked = resolveClientUploadPath(this.clientId, a.uploadPath, this.dataDir, maxChatBytes);
-				if (checked.ok) {
-					blocks.push({
-						type: "text",
-						text: pick(
-							lang,
-							`\n[上传文件: ${checked.abs}]`,
-							`\n[Uploaded file: ${checked.abs}]`,
-							"dsh.attach.upload.saved",
-							{ "saved.abs": checked.abs },
-						),
-					});
-				} else {
-					this.emit({
-						type: "notice",
-						level: "warning",
-						text:
-							checked.reason === "too_large"
-								? `附件过大已跳过：${a.name ?? a.uploadPath}`
-								: `无法恢复已上传文件（已失效或路径不可访问）：${a.name ?? a.uploadPath}`,
-						textEn:
-							checked.reason === "too_large"
-								? `Attachment too large, skipped: ${a.name ?? a.uploadPath}`
-								: `Cannot restore uploaded file (missing or inaccessible): ${a.name ?? a.uploadPath}`,
-					});
-				}
-			} else if (resolved) {
-				const refText =
-					pick(lang, `\n[文件引用: ${resolved.rel}]`, `\n[File reference: ${resolved.rel}]`, "dsh.attach.file.ref", {
-						"resolved.rel": resolved.rel,
-					}) +
-					(a.mode === "lines" && a.lines
-						? pick(lang, `（第 ${a.lines.start}-${a.lines.end} 行）`, ` (lines ${a.lines.start}-${a.lines.end})`)
-						: "");
-				let isImage = false;
-				try {
-					const st = statSync(resolved.abs);
-					isImage = st.isFile() && st.size > 0 && st.size <= 512 * 1024 && previewKind(resolved.abs) === "image";
-				} catch {}
-				if (isImage) {
-					try {
-						const buf = readFileSync(resolved.abs);
-						const ext = (resolved.rel.match(/\.([a-z0-9]+)$/iu)?.[1] ?? "png").toLowerCase();
-						const mediaType =
-							ext === "jpg" || ext === "jpeg"
-								? "image/jpeg"
-								: ext === "webp"
-									? "image/webp"
-									: ext === "gif"
-										? "image/gif"
-										: "image/png";
-						const saved = await this.runtime.attachmentSave(mediaType, buf.toString("base64"), resolved.rel);
-						blocks.push({ type: "image", attachment: saved.ref });
-					} catch {
-						blocks.push({
-							type: "text",
-							text: pick(
-								lang,
-								`\n[图片附件: ${resolved.rel}]`,
-								`\n[Image attachment: ${resolved.rel}]`,
-								"dsh.attach.image.ref",
-								{ "resolved.rel": resolved.rel },
-							),
-						});
-					}
-				} else {
-					blocks.push({ type: "text", text: refText });
-				}
-			} else if (a.name) {
-				blocks.push({
-					type: "text",
-					text: pick(lang, `\n[附件: ${a.name}]`, `\n[Attachment: ${a.name}]`, "dsh.attach.generic", { name: a.name }),
-				});
-			}
-		}
-		return blocks;
+		return buildDshContentBlocks(
+			{
+				clientId: this.clientId,
+				cwd: this.cwd,
+				dataDir: this.dataDir,
+				stateStore: this.stateStore,
+				runtime: this.runtime,
+				emit: (msg) => this.emit(msg),
+				getLang: () => this.getLang(),
+			},
+			text,
+			attachments,
+		);
 	}
 
 	async abort(): Promise<void> {
 		this.cancelBridgedTools();
-		if (!this.runtime.alive) return;
 		const conv = this.conv;
-		finishTurnTiming(conv);
-		conv.isStreaming = false;
-		conv.streaming = null;
-		this.finalizeDshTurnDiff(conv);
-		this.emitConversations();
-		if (conv.dsGoal || conv.goal.goal) {
-			try {
-				await this.runtime.goalClear(conv.sessionId);
-			} catch {}
-			conv.dsGoal = null;
-			conv.goal.goal = null;
-			conv.goal.conversationId = null;
-			conv.goal.reviewing = false;
-			conv.goal.verdict = "pending";
-			conv.goal.feedback = undefined;
-			conv.goal.status = "已手动停止，目标已中止";
-			conv.goal.statusEn = "Stopped manually, goal aborted";
-			this.emitGoalStatus();
-		}
-		this.emit({
-			type: "notice",
-			level: "info",
-			text: "已停止（DSH 中止 = 重启运行时，进行中的其他对话也会停止）",
-			textEn: "Stopped (DSH abort restarts the runtime; other running conversations stop too)",
-		});
+		if (!conv) return;
+		// 用户中止：停泊的待发消息全部如实丢弃（不静默吞掉），运行时队列也一并清空。
+		this.clearConversationDelivery(conv, "closed", new Error("aborted"));
+		conv.queue.steering.length = 0;
+		conv.queue.followUp.length = 0;
 		try {
-			await this.runtime.restart(this.model);
-		} catch (err) {
+			if (!this.runtime.alive) return;
+			finishTurnTiming(conv);
+			conv.isStreaming = false;
+			conv.streaming = null;
+			this.finalizeDshTurnDiff(conv);
+			this.emitConversations();
+			if (conv.dsGoal || conv.goal.goal) {
+				try {
+					await this.runtime.goalClear(conv.sessionId);
+				} catch {}
+				conv.dsGoal = null;
+				conv.goal.goal = null;
+				conv.goal.conversationId = null;
+				conv.goal.reviewing = false;
+				conv.goal.verdict = "pending";
+				conv.goal.feedback = undefined;
+				conv.goal.status = "已手动停止，目标已中止";
+				conv.goal.statusEn = "Stopped manually, goal aborted";
+				this.emitGoalStatus();
+			}
 			this.emit({
 				type: "notice",
-				level: "error",
-				text: `中止后重启失败：${(err as Error).message}`,
-				textEn: `Failed to restart after abort: ${(err as Error).message}`,
+				level: "info",
+				text: "已停止（DSH 中止 = 重启运行时，进行中的其他对话也会停止）",
+				textEn: "Stopped (DSH abort restarts the runtime; other running conversations stop too)",
 			});
+			try {
+				await this.runtime.restart(this.model);
+			} catch (err) {
+				this.emit({
+					type: "notice",
+					level: "error",
+					text: `中止后重启失败：${(err as Error).message}`,
+					textEn: `Failed to restart after abort: ${(err as Error).message}`,
+				});
+			}
+		} finally {
+			this.flushSnapshot(true);
+			await this.drainDelivery(conv);
 		}
-		this.flushSnapshot(true);
 	}
 
 	async abortBash(): Promise<void> {
@@ -4554,7 +4515,16 @@ export class DshClientSession implements DispatchSession {
 
 	async setCwd(newCwd: string, options?: { forNewChat?: boolean }): Promise<void> {
 		assertEngineWorkspaceSupported(this.sandboxes, resolve(newCwd), "dsh");
-		if (this.switchingWorkspace) return;
+		if (this.switchingWorkspace) {
+			const msg = `工作目录正在切换中，拒绝重入：${newCwd}`;
+			this.emit({
+				type: "notice",
+				level: "error",
+				text: msg,
+				textEn: `Workspace switch already in progress; rejected re-entry: ${newCwd}`,
+			});
+			throw new Error(msg);
+		}
 		this.switchingWorkspace = true;
 		this.workspaceGeneration++;
 		try {
@@ -4697,11 +4667,21 @@ export class DshClientSession implements DispatchSession {
 		} finally {
 			this.switchingWorkspace = false;
 			if (this.runtime.cwd === this.cwd && this.runtime.alive) this.runtime.onStarted?.();
+			// 工作区切换完成（门重新打开）：排空停泊的待发消息。
+			const activeConv = this.convs?.get?.(this.activeId);
+			if (activeConv) await this.drainDelivery(activeConv);
 		}
 	}
 
 	async dispose(): Promise<void> {
 		if (this.disposed) return;
+		// 先清空投递队列（此时 emit 仍可用，被丢弃的消息能如实通知调用方）。
+		for (const conv of this.convs.values()) {
+			if (conv.delivery) conv.delivery.close(this.deliveryHost(conv));
+			conv.queue.steering.length = 0;
+			conv.queue.followUp.length = 0;
+		}
+		retireTarget(this.runtime);
 		this.disposed = true;
 		this.cancelBridgedTools();
 		this.snapshotScheduler.dispose();
@@ -4723,7 +4703,8 @@ export class DshClientSession implements DispatchSession {
 		for (const conv of this.convs.values()) conv.terminals.killAll();
 		this.userTerminals?.killAll();
 		try {
-			await this.runtime.close();
+			if (typeof this.runtime.dispose === "function") await this.runtime.dispose();
+			else await this.runtime.close();
 		} catch {}
 	}
 

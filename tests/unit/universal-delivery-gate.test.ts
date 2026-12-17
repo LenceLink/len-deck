@@ -1,0 +1,201 @@
+import { mkdtempSync, mkdirSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { UniversalSession, UniversalSessionStore, MockAgentDriver } from "../../server/universal/index.js";
+import type { AgentEventSink } from "../../server/universal/driver-base.js";
+import { sendTurnPrompt, steerTurnDriver, guardDriver } from "../../server/universal/universal-delivery-host.js";
+import { isRetiredTarget, SessionRetiredError } from "../../server/session-turns.js";
+import type { PromptAttachment, ServerMessage } from "../../server/protocol.js";
+
+async function waitFor(cond: () => boolean, timeoutMs = 3000): Promise<void> {
+	const start = Date.now();
+	while (!cond()) {
+		if (Date.now() - start > timeoutMs) throw new Error("waitFor timeout");
+		await new Promise((r) => setTimeout(r, 5));
+	}
+}
+
+describe("Universal 统一投递门（switchingProject / abortPromise / dispose / 退役喂轮）", () => {
+	let root: string;
+	let dirA: string;
+	let dirB: string;
+	let store: UniversalSessionStore;
+	let sentMessages: ServerMessage[];
+	let sentPrompts: Array<{ text: string; cwd: string; sink: AgentEventSink; driver: MockAgentDriver }>;
+	let session: UniversalSession;
+
+	const makeDriver = (cwd: string) => {
+		const drv = new MockAgentDriver(cwd);
+		drv.sendPrompt = async (text, _attachments, sink) => {
+			sentPrompts.push({ text, cwd, sink, driver: drv });
+		};
+		return drv;
+	};
+
+	beforeEach(() => {
+		root = mkdtempSync(join(tmpdir(), "universal-delivery-gate-"));
+		dirA = join(root, "a");
+		dirB = join(root, "b");
+		mkdirSync(dirA, { recursive: true });
+		mkdirSync(dirB, { recursive: true });
+		store = new UniversalSessionStore(root, "mock");
+		sentMessages = [];
+		sentPrompts = [];
+		session = new UniversalSession({
+			clientId: "delivery-gate",
+			cwd: dirA,
+			dataDir: root,
+			agentDir: root,
+			store,
+			driver: makeDriver(dirA),
+			driverFactory: makeDriver,
+			send: (msg: ServerMessage) => sentMessages.push(msg),
+		});
+	});
+
+	afterEach(async () => {
+		session.dispose();
+		await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+	});
+
+	it("switchingProject 窗口入站消息 park + prompt_queued 回执，门开自动排空", async () => {
+		// 目标项目预置一个带 lastModel 的历史会话，使 setCwd 进入 restoreConversationModel 异步窗口
+		await store.saveConversation(dirB, {
+			id: "conv-b",
+			title: "B conv",
+			lastModel: "mock-model-v1",
+			createdAt: 1,
+			updatedAt: 2,
+			messages: [
+				{ id: "m1", role: "assistant", content: [{ type: "text", text: "hi" }], model: "mock-model-v1", timestamp: 2 },
+			],
+		});
+		let releaseRestore!: () => void;
+		const restoreBlocked = new Promise<void>((resolve) => {
+			releaseRestore = resolve;
+		});
+		const originalRestore = (session as any).restoreConversationModel.bind(session);
+		vi.spyOn(session as any, "restoreConversationModel").mockImplementation(async (conv: any, opts?: any) => {
+			await restoreBlocked;
+			return originalRestore(conv, opts);
+		});
+
+		const switchPromise = session.setCwd(dirB);
+		await waitFor(() => (session as any).switchingProject === true);
+		await waitFor(() => session.activeConversationId() === "conv-b");
+
+		await session.prompt("during switching");
+		expect(sentPrompts).toHaveLength(0);
+		expect(
+			sentMessages.some(
+				(m) => m.type === "prompt_queued" && m.conversationId === "conv-b" && m.text === "during switching",
+			),
+		).toBe(true);
+
+		releaseRestore();
+		await switchPromise;
+		await waitFor(() => sentPrompts.length === 1);
+		expect(sentPrompts[0]!.text).toBe("during switching");
+		expect(sentPrompts[0]!.cwd).toBe(dirB);
+	});
+
+	it("abortPromise 窗口入站消息 park，abort 收尾后自动排空", async () => {
+		const pFirst = session.prompt("first task");
+		await waitFor(() => sentPrompts.length === 1);
+		const driver = sentPrompts[0]!.driver;
+		let releaseAbort!: () => void;
+		const abortGate = new Promise<void>((resolve) => {
+			releaseAbort = resolve;
+		});
+		const originalAbort = driver.abort.bind(driver);
+		vi.spyOn(driver, "abort").mockImplementation(async () => {
+			await abortGate;
+			return originalAbort();
+		});
+
+		const pAbort = session.abort();
+		await waitFor(() => (session as any).abortPromise !== null);
+		await session.prompt("during abort");
+		expect(sentPrompts).toHaveLength(1);
+		expect(sentMessages.some((m) => m.type === "prompt_queued" && m.text === "during abort")).toBe(true);
+
+		releaseAbort();
+		await pAbort;
+		await waitFor(() => sentPrompts.length === 2);
+		expect(sentPrompts[1]!.text).toBe("during abort");
+		sentPrompts[1]!.sink.onTextDelta("ok");
+		sentPrompts[1]!.sink.onTurnComplete();
+		sentPrompts[0]!.sink.onTurnComplete();
+		await pFirst;
+	});
+
+	it("dispose() 关闭队列并通过 onDropped 通知调用方", async () => {
+		const pFirst = session.prompt("first task");
+		await waitFor(() => sentPrompts.length === 1);
+		const driver = sentPrompts[0]!.driver;
+		let releaseAbort!: () => void;
+		const abortGate = new Promise<void>((resolve) => {
+			releaseAbort = resolve;
+		});
+		const originalAbort = driver.abort.bind(driver);
+		vi.spyOn(driver, "abort").mockImplementation(async () => {
+			await abortGate;
+			return originalAbort();
+		});
+
+		const pAbort = session.abort();
+		await waitFor(() => (session as any).abortPromise !== null);
+		await session.prompt("queued before dispose");
+		expect(sentPrompts).toHaveLength(1);
+		sentMessages.length = 0;
+
+		session.dispose();
+		expect(
+			sentMessages.some(
+				(m) =>
+					m.type === "notice" &&
+					m.level === "warning" &&
+					m.text.includes("对话已关闭") &&
+					m.text.includes("queued before dispose"),
+			),
+		).toBe(true);
+		// 队列已关闭且消息不会在释放 abort 后被补投
+		releaseAbort();
+		await pAbort.catch(() => {});
+		await new Promise((r) => setTimeout(r, 20));
+		expect(sentPrompts).toHaveLength(1);
+		sentPrompts[0]!.sink.onTurnComplete();
+		await pFirst;
+	});
+
+	it("退役 driver 调 sendTurnPrompt / steerTurnDriver 抛 SessionRetiredError，且 createPreparedDriver 已套护盾", async () => {
+		const driver = makeDriver(dirA) as MockAgentDriver & {
+			steerTurn?: (sessionId: string, text: string, attachments?: PromptAttachment[]) => Promise<{ ok: boolean }>;
+		};
+		const steerSpy = vi.fn(async () => ({ ok: true }));
+		driver.steerTurn = steerSpy;
+		const guarded = guardDriver(driver);
+		expect(guarded).toBe(driver);
+		guarded.dispose();
+		expect(isRetiredTarget(driver)).toBe(true);
+		const sink: AgentEventSink = {
+			onTextDelta: () => {},
+			onThinkingDelta: () => {},
+			onToolStart: () => {},
+			onToolEnd: () => {},
+			onTurnComplete: () => {},
+			onError: () => {},
+		};
+		await expect(sendTurnPrompt(driver, "x", undefined, sink)).rejects.toBeInstanceOf(SessionRetiredError);
+		await expect(steerTurnDriver(driver, "sid", "x")).rejects.toBeInstanceOf(SessionRetiredError);
+		expect(steerSpy).not.toHaveBeenCalled();
+
+		// createPreparedDriver 直接构造的 driver 也必须先经过 guardDisposable
+		const prepared = (session as any).createPreparedDriver(dirA);
+		expect(isRetiredTarget(prepared)).toBe(false);
+		prepared.dispose();
+		expect(isRetiredTarget(prepared)).toBe(true);
+	});
+});

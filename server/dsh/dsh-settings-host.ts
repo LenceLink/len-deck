@@ -1,5 +1,7 @@
 import { normalizeBotDraftSettings } from "../bot-draft-settings.js";
 import {
+	DEFAULT_AGY_STEER_DELAY_SEC,
+	DEFAULT_KEEP_RECENT_MESSAGES,
 	DEFAULT_RETRY_MAX_ATTEMPTS,
 	normalizeAgySteerDelaySec,
 	normalizeBgCleanupMinutes,
@@ -21,6 +23,7 @@ import {
 	buildDshFallbackSystemPrompt,
 	type DshFallbackPromptInput,
 } from "./dsh-fallback-prompt.js";
+import { PRESET_DEFAULT_ID } from "./preset-clones.js";
 
 export interface DshSettings {
 	promptMode: "append" | "replace";
@@ -71,6 +74,51 @@ export interface DshSettings {
 	promptOverrides?: Record<string, string>;
 	promptDisabled?: string[];
 }
+
+/** DSH 默认设置单源（从 dsh-agent-service.ts 外迁以控制主文件行数基线）。 */
+export const DEFAULT_DSH_SETTINGS: DshSettings = {
+	promptMode: "append",
+	customSystemPrompt: "",
+	disabledSkills: [],
+	disabledExtensions: [],
+	terminalToolsEnabled: false,
+	terminalBash: false,
+	terminalBashIdleMs: 15_000,
+	terminalBashMaxForegroundMs: 60_000,
+	toolWatchdogTimeoutMs: 20 * 60_000,
+	bgAutoCleanupMin: 0,
+	questionnaireEnabled: true,
+	toolApprovalEnabled: true,
+	goalModeEnabled: true,
+	parallelReminderEnabled: true,
+	thinkingWrap: false,
+	toolAutoCollapse: true,
+	toolsWrap: true,
+	mergeWorkCluster: true,
+	billionContextEnabled: false,
+	agyNativeRollback: true,
+	agySteerOnSend: true,
+	agySteerDelaySec: DEFAULT_AGY_STEER_DELAY_SEC,
+	toolImagesEnabled: true,
+	keepRecentMessages: DEFAULT_KEEP_RECENT_MESSAGES,
+	showForkedParentSessions: true,
+	retainFinishedConversations: false,
+	archivedSessions: [],
+	hiddenEngines: ["agy"],
+	openRecentSessionOnProjectSwitch: true,
+	disabledPlugins: [],
+	uiLayout: {},
+	reviewPrompt: "",
+	defaultAgentPreset: PRESET_DEFAULT_ID,
+	defaultPermissionPreset: "workspace-write-never",
+	quickPhrases: [],
+	quickPhrasesEnabled: true,
+	minimalNewChat: false,
+	preserveDraftAcrossConversations: true,
+	promptTemplate: "",
+	promptOverrides: {},
+	promptDisabled: [],
+};
 
 export interface DshSettingsPatch {
 	nativeCliInheritModel?: UiSettingsState["nativeCliInheritModel"];

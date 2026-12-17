@@ -15,6 +15,9 @@ function makeClient(initialCwd: string, opts: { delayMs?: number; fail?: boolean
 	const switchedIn: string[] = [];
 	const mkdirIn: string[] = [];
 	const editedIn: string[] = [];
+	const deletedSessions: string[] = [];
+	const dismissedConvs: string[] = [];
+	const deletedMessages: string[] = [];
 	const sent: ServerMessage[] = [];
 	const state = {
 		cwd: initialCwd,
@@ -40,6 +43,18 @@ function makeClient(initialCwd: string, opts: { delayMs?: number; fail?: boolean
 			if (opts.failEdit) throw new Error("编辑回滚失败");
 			editedIn.push(`${messageId}@${state.cwd}`);
 		},
+		async deleteSession(path: string, cwd?: string) {
+			await delay(opts.delayMs ?? 10);
+			deletedSessions.push(`${path}@${cwd ?? state.cwd}`);
+		},
+		async dismissConversation(id: string) {
+			await delay(opts.delayMs ?? 10);
+			dismissedConvs.push(`${id}@${state.cwd}`);
+		},
+		async deleteMessage(messageId: string) {
+			await delay(opts.delayMs ?? 10);
+			deletedMessages.push(`${messageId}@${state.cwd}`);
+		},
 		async makeDir(path: string, setAsCwd?: boolean) {
 			mkdirIn.push(`${path}@${state.cwd}`);
 			if (setAsCwd) state.cwd = path;
@@ -53,6 +68,9 @@ function makeClient(initialCwd: string, opts: { delayMs?: number; fail?: boolean
 		switchedIn,
 		mkdirIn,
 		editedIn,
+		deletedSessions,
+		dismissedConvs,
+		deletedMessages,
 		sent,
 		state,
 	};
@@ -147,5 +165,27 @@ describe("工作区命令队列：切项目与建会话的顺序", () => {
 		await vi.waitFor(() => expect(fast.createdIn).toEqual(["/work/x"]), { interval: 5 });
 		expect(slow.createdIn).toEqual([]);
 		await vi.waitFor(() => expect(slow.createdIn).toEqual(["/work/b"]));
+	});
+
+	it("delete_session / dismiss_conversation / delete_message 排在 set_cwd 之后落定", async () => {
+		const { cs, deletedSessions, dismissedConvs, deletedMessages } = makeClient("/work/old", { delayMs: 10 });
+		handleFileMessage({ type: "set_cwd", path: "/work/new" }, cs);
+		handleSessionLifecycleMessage({ type: "delete_session", path: "/s/1.jsonl" }, cs);
+		handleSessionLifecycleMessage({ type: "dismiss_conversation", id: "conv-1" }, cs);
+		handleSessionLifecycleMessage({ type: "delete_message", messageId: "msg-1" }, cs);
+
+		await vi.waitFor(() => expect(deletedMessages).toEqual(["msg-1@/work/new"]));
+		expect(deletedSessions).toEqual(["/s/1.jsonl@/work/new"]);
+		expect(dismissedConvs).toEqual(["conv-1@/work/new"]);
+	});
+
+	it("工作区命令内部嵌套调用 setCwd 不自锁（只由 dispatch 层收口 runWorkspaceCommand）", async () => {
+		const { cs, state, switchedIn } = makeClient("/work/old", { delayMs: 5 });
+		state.switchConversation = async (id: string) => {
+			await state.setCwd("/work/nested");
+			switchedIn.push(`${id}@${state.cwd}`);
+		};
+		handleSessionLifecycleMessage({ type: "switch_conversation", id: "conv-nested" }, cs);
+		await vi.waitFor(() => expect(switchedIn).toEqual(["conv-nested@/work/nested"]));
 	});
 });

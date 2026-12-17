@@ -96,3 +96,19 @@ describe("agent-service 不许再长出第十五种投递（issues/929 防回归
 		).toBe(0);
 	});
 });
+
+describe("跨引擎（Universal / DSH）接入同一套投递门单源（conversation-delivery.ts）", () => {
+	const universalHost = readFileSync(`${ROOT}server/universal/universal-delivery-host.ts`, "utf8");
+	const dshHost = readFileSync(`${ROOT}server/dsh/dsh-delivery-host.ts`, "utf8");
+
+	it("Universal 与 DSH 门禁宿主都直接复用 conversation-delivery.ts 的 deliveryMode 与 ConversationDelivery", () => {
+		expect(universalHost).toContain('from "../conversation-delivery.js"');
+		expect(universalHost).toContain("deliveryMode(");
+		expect(universalHost).toContain("ConversationDelivery");
+		expect(universalHost).toContain("runningCompaction");
+
+		expect(dshHost).toContain('from "../conversation-delivery.js"');
+		expect(dshHost).toContain("deliveryMode(");
+		expect(dshHost).toContain("ConversationDelivery");
+	});
+});

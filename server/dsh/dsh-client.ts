@@ -697,6 +697,11 @@ export class DshRuntime {
 		}>;
 	}
 
+	/** 退役保护入口：由 `guardDisposable(runtime)` 包裹，调用后该 runtime 记入退役集合。 */
+	async dispose(): Promise<void> {
+		await this.close();
+	}
+
 	async close(): Promise<void> {
 		this.onStopping?.();
 		if (this.disposed) return;

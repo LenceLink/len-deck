@@ -96,6 +96,19 @@ describe("session-turns 是唯一喂轮出口（#958）", () => {
 		const bindSession = service.slice(service.indexOf("async bindSession("));
 		expect(bindSession.slice(0, 400)).toContain("guardSession(conv.session)");
 	});
+
+	it("跨引擎唯一喂轮出口：Universal / DSH 不再绕过门禁宿主直接调用底层 sendPrompt / steerTurn / runtime.prompt", () => {
+		const universalService = readFileSync(join(SERVER, "universal", "universal-session.ts"), "utf8");
+		const dshService = readFileSync(join(SERVER, "dsh", "dsh-agent-service.ts"), "utf8");
+		expect(
+			(universalService.match(/\.(?:sendPrompt|steerTurn)\(/g) ?? []).length,
+			"Universal 喂轮必须走 server/universal/universal-delivery-host.ts 的 sendTurnPrompt / steerTurnDriver",
+		).toBe(0);
+		expect(
+			(dshService.match(/this\.runtime\.prompt\(/g) ?? []).length,
+			"DSH 喂轮必须走 server/dsh/dsh-delivery-host.ts 的 sendRuntimePrompt",
+		).toBe(0);
+	});
 });
 
 describe("退役会话不再接受一轮输入", () => {
