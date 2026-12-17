@@ -7,7 +7,7 @@ import {
 	shouldEscapeOnScroll,
 	shouldPinOnDomMutation,
 	shouldScrollToBottomOnStreamChange,
-	classifyTouchStep,
+	classifyTouchStepAxis,
 	shouldRenewTouchUpwardIntent,
 	shouldTouchRepin,
 } from "./scroll-classify";
@@ -109,6 +109,9 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	const middleDownRef = useRef(false);
 	const touchStartYRef = useRef(0);
 	const touchLastYRef = useRef(0); // 上一次 touchmove 的 clientY：步进增量判向，避免累积起点偏移导致方向横跳
+	const touchStartXRef = useRef(0);
+	const touchLastXRef = useRef(0);
+	const touchHorizontalLockedRef = useRef(false); // 本手势已锁为横向（如左/右滑开抽屉），忽略纵向判向
 	const touchInnerElRef = useRef<HTMLElement | null>(null); // 起点命中的可滚动内层容器：仅当内层 scrollTop > 0 时不脱离外层吸底
 	const rawFinalReplyId = findFinalReplyMessageId(messages);
 	const rawFinalReplyIdRef = useRef<string | null>(rawFinalReplyId);
@@ -343,8 +346,12 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			lastInputWasTouchRef.current = true;
 			touchMovedUpwardRef.current = false;
 			const startY = e.touches[0].clientY;
+			const startX = e.touches[0].clientX;
+			touchStartXRef.current = startX;
+			touchLastXRef.current = startX;
 			touchStartYRef.current = startY;
 			touchLastYRef.current = startY;
+			touchHorizontalLockedRef.current = false;
 			touchInnerElRef.current = isScrollableInnerTarget(e.target);
 			onUserScroll?.();
 		},
@@ -355,9 +362,31 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		(e: React.TouchEvent<HTMLDivElement>) => {
 			if (e.touches.length === 0) return;
 			clearAutoLoadTimer();
+			const curX = e.touches[0].clientX;
 			const curY = e.touches[0].clientY;
-			const direction = classifyTouchStep(curY - touchLastYRef.current);
+			const decision = classifyTouchStepAxis({
+				stepX: curX - touchLastXRef.current,
+				stepY: curY - touchLastYRef.current,
+				totalDx: curX - touchStartXRef.current,
+				totalDy: curY - touchStartYRef.current,
+				horizontalLocked: touchHorizontalLockedRef.current,
+			});
+			if (decision.horizontalLocked) {
+				// 横向手势（如滑开侧栏抽屉）锁定后整个手势不再参与纵向脱离/回底判定
+				touchHorizontalLockedRef.current = true;
+				touchLastXRef.current = curX;
+				touchLastYRef.current = curY;
+				return;
+			}
+			if (decision.suppressed) {
+				// 横向位移占优：同步重置步进基准，避免 Y 偏移累积后在后续帧误判为上下滑
+				touchLastXRef.current = curX;
+				touchLastYRef.current = curY;
+				return;
+			}
+			const direction = decision.direction;
 			if (direction === "none") return;
+			touchLastXRef.current = curX;
 			touchLastYRef.current = curY;
 			lastUserScrollAtRef.current = Date.now();
 			const el = scrollRef.current;
@@ -395,6 +424,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 
 	const handleTouchEnd = useCallback(() => {
 		isTouchingRef.current = false;
+		touchHorizontalLockedRef.current = false;
 		scheduleAutoLoadEarlier();
 	}, [scheduleAutoLoadEarlier]);
 

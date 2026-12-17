@@ -109,6 +109,12 @@ export function shouldPreloadEarlier(args: {
 /** 触摸步进方向判定阈值（px）：单步位移小于该值视为手指微颤，不切换方向 */
 export const TOUCH_STEP_MIN_PX = 4;
 
+/** 触摸横向锁轴阈值（px）：累计横向位移达到该值且明显大于纵向时，整个手势按横向处理 */
+export const TOUCH_AXIS_LOCK_PX = 12;
+
+/** 累计横向位移需超过纵向的倍数才锁横向（与抽屉滑动手势的轴锁比例一致） */
+export const TOUCH_AXIS_RATIO = 2;
+
 /** 向下看底部时允许重新吸底的最大距底距离（px），与 onScroll 的 nearBottom 判定保持一致 */
 export const TOUCH_REPIN_NEAR_BOTTOM_PX = 36;
 
@@ -126,6 +132,43 @@ export function classifyTouchStep(stepY: number): TouchStepDirection {
 	if (stepY >= TOUCH_STEP_MIN_PX) return "up";
 	if (stepY <= -TOUCH_STEP_MIN_PX) return "down";
 	return "none";
+}
+
+export interface TouchStepAxisDecision {
+	/** 是否已锁定为横向手势（锁定后整个手势忽略纵向判向，防止左/右滑开抽屉误触发脱离吸底） */
+	horizontalLocked: boolean;
+	/** 本步是否因横向位移占优而抑制纵向判向（调用方应同步重置步进基准，避免 Y 偏移累积） */
+	suppressed: boolean;
+	direction: TouchStepDirection;
+}
+
+/**
+ * 触摸步进方向 + 横轴锁联合判定：
+ * - 累计横向位移达到 TOUCH_AXIS_LOCK_PX 且超过纵向 TOUCH_AXIS_RATIO 倍 → 锁定横向手势；
+ * - 横向已移动且不小于纵向，或单步横向占优 → 抑制纵向判向（防横向滑动时手指 Y 抖动被误判为上下滑）；
+ * - 其余情况（含纯纵向滑动）保持原有 classifyTouchStep 判定，阈值与时机不变。
+ */
+export function classifyTouchStepAxis(args: {
+	stepX: number;
+	stepY: number;
+	totalDx: number;
+	totalDy: number;
+	horizontalLocked: boolean;
+}): TouchStepAxisDecision {
+	const { stepX, stepY, totalDx, totalDy, horizontalLocked } = args;
+	if (horizontalLocked) return { horizontalLocked: true, suppressed: false, direction: "none" };
+	const ax = Math.abs(totalDx);
+	const ay = Math.abs(totalDy);
+	if (ax >= TOUCH_AXIS_LOCK_PX && ax > ay * TOUCH_AXIS_RATIO) {
+		return { horizontalLocked: true, suppressed: true, direction: "none" };
+	}
+	if (ax >= TOUCH_STEP_MIN_PX && ax >= ay) {
+		return { horizontalLocked: false, suppressed: true, direction: "none" };
+	}
+	if (Math.abs(stepX) >= TOUCH_STEP_MIN_PX && Math.abs(stepX) >= Math.abs(stepY)) {
+		return { horizontalLocked: false, suppressed: true, direction: "none" };
+	}
+	return { horizontalLocked: false, suppressed: false, direction: classifyTouchStep(stepY) };
 }
 
 /**

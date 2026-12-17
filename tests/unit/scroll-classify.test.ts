@@ -3,6 +3,7 @@ import {
 	classifyQuestionAddedScroll,
 	classifyScroll,
 	classifyTouchStep,
+	classifyTouchStepAxis,
 	shouldEscapeOnScroll,
 	shouldPinOnDomMutation,
 	shouldPreloadEarlier,
@@ -330,6 +331,82 @@ describe("classifyTouchStep — 触摸步进增量方向判定", () => {
 		for (const stepY of [0, 3, -3, 0.5, -0.5]) {
 			expect(classifyTouchStep(stepY)).toBe("none");
 		}
+	});
+});
+
+describe("classifyTouchStepAxis — 横向手势豁免纵向判向", () => {
+	it("纯纵向滑动保持原 classifyTouchStep 行为：>=4px 判 up/down，<4px 为 none", () => {
+		expect(classifyTouchStepAxis({ stepX: 0, stepY: 5, totalDx: 0, totalDy: 5, horizontalLocked: false })).toEqual({
+			horizontalLocked: false,
+			suppressed: false,
+			direction: "up",
+		});
+		expect(classifyTouchStepAxis({ stepX: 0, stepY: -5, totalDx: 0, totalDy: -5, horizontalLocked: false })).toEqual({
+			horizontalLocked: false,
+			suppressed: false,
+			direction: "down",
+		});
+		expect(classifyTouchStepAxis({ stepX: 0, stepY: 3, totalDx: 0, totalDy: 3, horizontalLocked: false })).toEqual({
+			horizontalLocked: false,
+			suppressed: false,
+			direction: "none",
+		});
+	});
+
+	it("横向累计位移 >= 12px 且 > 纵向 2 倍 → 锁定横向，锁定后纵向位移也忽略", () => {
+		const locked = classifyTouchStepAxis({
+			stepX: 10,
+			stepY: 3,
+			totalDx: 20,
+			totalDy: 4,
+			horizontalLocked: false,
+		});
+		expect(locked.horizontalLocked).toBe(true);
+		expect(locked.direction).toBe("none");
+
+		const after = classifyTouchStepAxis({
+			stepX: 0,
+			stepY: 30,
+			totalDx: 30,
+			totalDy: 10,
+			horizontalLocked: true,
+		});
+		expect(after.horizontalLocked).toBe(true);
+		expect(after.direction).toBe("none");
+	});
+
+	it("横向占优（累计横向 >= 4 且不小于纵向，或单步横向占优）→ 抑制纵向判向", () => {
+		const total = classifyTouchStepAxis({
+			stepX: 5,
+			stepY: 4,
+			totalDx: 6,
+			totalDy: 4,
+			horizontalLocked: false,
+		});
+		expect(total.suppressed).toBe(true);
+		expect(total.direction).toBe("none");
+
+		const singleStep = classifyTouchStepAxis({
+			stepX: 6,
+			stepY: 5,
+			totalDx: 2,
+			totalDy: 1,
+			horizontalLocked: false,
+		});
+		expect(singleStep.suppressed).toBe(true);
+		expect(singleStep.direction).toBe("none");
+	});
+
+	it("纵向明显占优的斜向滑动仍正常判向", () => {
+		const res = classifyTouchStepAxis({
+			stepX: 1,
+			stepY: 6,
+			totalDx: 1,
+			totalDy: 6,
+			horizontalLocked: false,
+		});
+		expect(res.suppressed).toBe(false);
+		expect(res.direction).toBe("up");
 	});
 });
 

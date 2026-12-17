@@ -12,6 +12,7 @@ import { useT } from "../i18n";
 import { formatWorkDuration, useTurnWorkMetrics } from "../hooks/useMessageListExtras";
 import { getServerNow } from "../server-clock";
 import { noteUserLayoutChange } from "./scroll-viewport-controller";
+import { classifyTouchStepAxis } from "./scroll-classify";
 
 interface TurnWorkClusterProps {
 	/** 工作聚类稳定 ID：用于向 MessageList 上报小窗滚动是否脱离底部 */
@@ -160,6 +161,10 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 	const workAwayRef = useRef(false);
 	const workTouchingRef = useRef(false);
 	const workTouchLastYRef = useRef<number | null>(null);
+	const workTouchStartXRef = useRef<number | null>(null);
+	const workTouchStartYRef = useRef<number | null>(null);
+	const workTouchLastXRef = useRef<number | null>(null);
+	const workTouchHorizontalLockedRef = useRef(false);
 	const workProgUntilRef = useRef(0);
 	const lastWorkScrollTopRef = useRef(0);
 	const reportWorkAway = useCallback(
@@ -264,7 +269,13 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 			e.stopPropagation();
 		}
 		workTouchingRef.current = true;
-		workTouchLastYRef.current = e.touches[0]?.clientY ?? null;
+		const x = e.touches[0]?.clientX;
+		const y = e.touches[0]?.clientY;
+		workTouchStartXRef.current = x ?? null;
+		workTouchStartYRef.current = y ?? null;
+		workTouchLastXRef.current = x ?? null;
+		workTouchLastYRef.current = y ?? null;
+		workTouchHorizontalLockedRef.current = false;
 	};
 
 	const handleWorkTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
@@ -272,12 +283,30 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 		if (el && el.scrollHeight - el.clientHeight > 1) {
 			e.stopPropagation();
 		}
+		const x = e.touches[0]?.clientX;
 		const y = e.touches[0]?.clientY;
-		if (y === undefined) return;
+		if (x === undefined || y === undefined) return;
+		const prevX = workTouchLastXRef.current;
 		const prevY = workTouchLastYRef.current;
+		const startX = workTouchStartXRef.current ?? x;
+		const startY = workTouchStartYRef.current ?? y;
+		const decision = classifyTouchStepAxis({
+			stepX: prevX === null ? 0 : x - prevX,
+			stepY: prevY === null ? 0 : y - prevY,
+			totalDx: x - startX,
+			totalDy: y - startY,
+			horizontalLocked: workTouchHorizontalLockedRef.current,
+		});
+		workTouchLastXRef.current = x;
 		workTouchLastYRef.current = y;
+		if (decision.horizontalLocked) {
+			// 横向手势（如滑开侧栏抽屉）锁定后整个手势不再脱离小窗吸底
+			workTouchHorizontalLockedRef.current = true;
+			return;
+		}
+		if (decision.suppressed) return;
 		// 手指向下划（想往上翻看历史过程卡片）时立即脱离吸底，绝不再被流式思考强拉回底
-		if (prevY !== null && y - prevY > 4) {
+		if (decision.direction === "up") {
 			setWorkStick(false);
 			userInspectedRef.current = true;
 		}
@@ -290,6 +319,10 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 		}
 		workTouchingRef.current = false;
 		workTouchLastYRef.current = null;
+		workTouchStartXRef.current = null;
+		workTouchStartYRef.current = null;
+		workTouchLastXRef.current = null;
+		workTouchHorizontalLockedRef.current = false;
 	};
 
 	// 移动端小窗已到顶/底后再次起手滑动、或同一手势内滑过边界时，浏览器会跳过 overscroll-behavior: contain
@@ -307,6 +340,7 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 		let startY = 0;
 		let lastY = 0;
 		let lockedAxis: "x" | "y" | null = null;
+		let workLockNotified = false;
 		let hasHorizChild = false;
 		let outerEl: HTMLElement | null = null;
 		let outerLockedTop = 0;
@@ -385,14 +419,15 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 			startY = e.touches[0].clientY;
 			lastY = startY;
 			lockedAxis = null;
+			workLockNotified = false;
 			hasHorizChild = detectHorizontalChild(e.target);
 
 			const maxScroll = el.scrollHeight - el.clientHeight;
 			if (maxScroll > 1) {
 				const outer = el.closest<HTMLElement>(".messages");
 				if (outer) {
-					// 触摸可滚动工作小窗时立即通知外层脱离自动贴底，避免流式正文撑高与防穿透锁互相拉锯
-					onWorkTouchLockRef.current?.();
+					// 触摸可滚动工作小窗时先锁外层位置；确认纵向手势后再通知外层脱离自动贴底，
+					// 避免横向左/右滑开抽屉时起手就误脱离吸底
 					outerEl = outer;
 					outerLockedTop = outer.scrollTop;
 					outerLockActive = true;
@@ -426,6 +461,15 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 				}
 			}
 			if (lockedAxis === "x") return;
+
+			// 首次确认为纵向手势时通知外层脱离自动贴底（保持原有防穿透锁与流式撑高不拉锯语义）
+			if (lockedAxis === "y" && !workLockNotified) {
+				const maxScroll = el.scrollHeight - el.clientHeight;
+				if (maxScroll > 1) {
+					workLockNotified = true;
+					onWorkTouchLockRef.current?.();
+				}
+			}
 
 			const effDy = dy !== 0 ? dy : totalDy;
 			if (effDy === 0) return;
