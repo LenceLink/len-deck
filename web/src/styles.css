@@ -1322,7 +1322,10 @@
 	#root {
 		height: 100%;
 		margin: 0;
+		/* 软键盘弹起过渡期间 .app 会短暂高于布局视口，overflow: hidden 仍可被浏览器聚焦滚动；
+		   改用 clip 禁止滚动，避免浏览器把 #root 滚下去露出输入框时顶栏/消息顶部跟着跳一下。 */
 		overflow: hidden;
+		overflow: clip;
 	}
 
 	body {
