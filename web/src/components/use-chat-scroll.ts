@@ -197,6 +197,23 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		dispatchFsm({ type: "USER_ESCAPE" });
 	}, [clearScrollTimers, dispatchFsm, progUntilRef]);
 
+	// 工作小窗翻看/触摸会让外层脱离自动贴底；小窗回到底部且外层本身贴底时恢复跟随，
+	// 避免外层停在 user-free 导致「回到底部」浮标常驻（用户在外层主动上翻离开底部时不拉回）。
+	const resumeStickIfAtBottom = useCallback(() => {
+		const el = scrollRef.current;
+		if (!el) return;
+		const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 36;
+		if (!nearBottom) return;
+		if (isFsmAutoFollowing(readFsm())) return;
+		userUpwardGestureTimeRef.current = 0;
+		dispatchFsm({
+			type: "USER_REACH_BOTTOM",
+			finalReplyId: finalReplyKeyRef.current,
+			explicitDownward: false,
+			canExempt: false,
+		});
+	}, [scrollRef, readFsm, dispatchFsm]);
+
 	const pinToBottom = useCallback(
 		(force = false) => {
 			const el = scrollRef.current;
@@ -871,6 +888,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		scrollToBottom,
 		pinToBottom,
 		disengageStick,
+		resumeStickIfAtBottom,
 		pauseForSelection,
 		suppressAutoPin,
 		handleWheel,

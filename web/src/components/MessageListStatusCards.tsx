@@ -199,13 +199,14 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 		if (!stickWorkBottomRef.current || workTouchingRef.current) return;
 		const el = workScrollRef.current;
 		if (!el) return;
-		// 用户通过拖动滚动条滑块或键盘翻页把 scrollTop 往回拉时，立即让权脱离吸底
-		if (el.scrollTop < lastWorkScrollTopRef.current - 4) {
+		const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
+		// 用户通过拖动滚动条滑块或键盘翻页把 scrollTop 往回拉时，立即让权脱离吸底；
+		// 内容折叠变矮导致浏览器钳位 scrollTop 时实际仍贴底，不误判为往回拉
+		if (el.scrollTop < lastWorkScrollTopRef.current - 4 && maxTop - el.scrollTop > 1) {
 			setWorkStick(false);
 			userInspectedRef.current = true;
 			return;
 		}
-		const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
 		if (maxTop - el.scrollTop <= 1) {
 			lastWorkScrollTopRef.current = el.scrollTop;
 			return;
@@ -218,17 +219,23 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 		if (!expanded || !isWorking) return;
 		syncWorkScrollBottom();
 	}, [expanded, isWorking, msgs, syncWorkScrollBottom]);
-	// 流式思考在 msgs 到达后仍会按帧平滑吐字撑高 DOM；监听内部包裹层高度变化同步吸底，避免底部被顶出边界
+	// 流式思考在 msgs 到达后仍会按帧平滑吐字撑高 DOM；监听内部包裹层高度变化同步吸底，避免底部被顶出边界。
+	// 已展开的非流式小窗同样监听：内容收缩（如折叠条目）导致实际贴底时也要恢复吸底并撤销外层浮标。
 	useEffect(() => {
-		if (!expanded || !isWorking) return;
+		if (!expanded) return;
 		const contentEl = workContentRef.current;
 		if (!contentEl || typeof ResizeObserver === "undefined") return;
 		const ro = new ResizeObserver(() => {
+			const el = workScrollRef.current;
+			if (el && !stickWorkBottomRef.current) {
+				const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+				if (gap <= 1) setWorkStick(true);
+			}
 			syncWorkScrollBottom();
 		});
 		ro.observe(contentEl);
 		return () => ro.disconnect();
-	}, [expanded, isWorking, syncWorkScrollBottom]);
+	}, [expanded, setWorkStick, syncWorkScrollBottom]);
 
 	const prevScrollBottomNonceRef = useRef(scrollBottomNonce);
 	useLayoutEffect(() => {
@@ -249,10 +256,14 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 	const handleWorkScroll = () => {
 		const el = workScrollRef.current;
 		if (!el) return;
-		if (performance.now() < workProgUntilRef.current) return;
 		const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+		if (performance.now() < workProgUntilRef.current) {
+			// 程序化保护窗内忽略自身滚动触发的判脱离，但彻底贴底时恢复吸底（幂等）
+			if (gap <= 1) setWorkStick(true);
+			return;
+		}
 		if (workTouchingRef.current) {
-			if (gap > 8) {
+			if (gap >= 12) {
 				setWorkStick(false);
 				userInspectedRef.current = true;
 			}
@@ -323,6 +334,16 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 		workTouchStartYRef.current = null;
 		workTouchLastXRef.current = null;
 		workTouchHorizontalLockedRef.current = false;
+		// 触摸期间 handleWorkScroll 不恢复吸底，松手时必须重新判定底部，否则滑回底部后外层浮标常驻
+		if (el) {
+			const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+			if (gap < 12) {
+				const wasAway = workAwayRef.current;
+				setWorkStick(true);
+				// 触摸小窗时 onWorkTouchLock 会让外层脱离吸底；即使此前未上报脱离，松手贴底时也补发通知让外层恢复跟随
+				if (!wasAway) onWorkAwayChange?.(clusterId, false);
+			}
+		}
 	};
 
 	// 移动端小窗已到顶/底后再次起手滑动、或同一手势内滑过边界时，浏览器会跳过 overscroll-behavior: contain

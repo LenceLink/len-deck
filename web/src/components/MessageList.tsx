@@ -729,6 +729,7 @@ export function MessageList({
 		scrollToBottom: rawScrollToBottom,
 		pinToBottom,
 		disengageStick,
+		resumeStickIfAtBottom,
 		pauseForSelection,
 		handleWheel,
 		handleTouchStart,
@@ -778,22 +779,31 @@ export function MessageList({
 	const [scrollBottomNonce, setScrollBottomNonce] = useState(0);
 	// 工作小窗内部滚动脱离底部的聚类 ID 集合：任一存在时都要显示外层「回到底部」浮标
 	const [workAwayClusterIds, setWorkAwayClusterIds] = useState<ReadonlySet<string>>(() => new Set());
+	// 同步镜像集合：回调中需立即判断移除后是否还有其它脱离小窗，避免并发 setState 读到旧值
+	const workAwayClusterIdsRef = useRef<Set<string>>(new Set());
 	const handleWorkAwayChange = useCallback(
 		(clusterId: string, away: boolean) => {
-			// 用户在工作小窗内主动上翻查看历史过程时，外层同步脱离自动贴底，避免下方正文吐字把小窗拖走
+			const prev = workAwayClusterIdsRef.current;
+			const has = prev.has(clusterId);
+			if (away === has) {
+				// 集合未变时（如触摸锁触发外层脱离但小窗始终贴底）也要尝试回收外层脱离态
+				if (!away) resumeStickIfAtBottom();
+				return;
+			}
+			const next = new Set(prev);
+			if (away) next.add(clusterId);
+			else next.delete(clusterId);
+			workAwayClusterIdsRef.current = next;
+			// 用户在工作小窗内主动上翻查看历史过程时，外层同步脱离自动贴底，避免下方正文吐字把小窗拖走；
+			// 所有小窗都回到底部且外层本身贴底时，恢复跟随并隐藏浮标
 			if (away) disengageStick();
-			setWorkAwayClusterIds((prev) => {
-				const has = prev.has(clusterId);
-				if (away === has) return prev;
-				const next = new Set(prev);
-				if (away) next.add(clusterId);
-				else next.delete(clusterId);
-				return next;
-			});
+			else if (next.size === 0) resumeStickIfAtBottom();
+			setWorkAwayClusterIds(next);
 		},
-		[disengageStick],
+		[disengageStick, resumeStickIfAtBottom],
 	);
 	const scrollToBottom = useCallback(() => {
+		workAwayClusterIdsRef.current = new Set();
 		setWorkAwayClusterIds((prev) => (prev.size > 0 ? new Set() : prev));
 		setScrollBottomNonce((n) => n + 1);
 		rawScrollToBottom();

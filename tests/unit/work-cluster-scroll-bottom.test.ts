@@ -631,11 +631,16 @@ it("流式期间触摸可滚动工作小窗后，外层脱离自动贴底不再�
 		configurable: true,
 	});
 
-	// 1. 触摸可滚动工作小窗：激活防穿透锁的同时，外层应立即脱离自动贴底
+	// 1. 触摸可滚动工作小窗并确认纵向手势：激活防穿透锁的同时，外层应立即脱离自动贴底
 	const ts = new Event("touchstart", { bubbles: true, cancelable: true });
 	Object.defineProperty(ts, "touches", { value: [{ clientX: 100, clientY: 200 }], configurable: true });
 	act(() => {
 		workScroll.dispatchEvent(ts);
+	});
+	const tm = new Event("touchmove", { bubbles: true, cancelable: true });
+	Object.defineProperty(tm, "touches", { value: [{ clientX: 100, clientY: 230 }], configurable: true });
+	act(() => {
+		workScroll.dispatchEvent(tm);
 	});
 	outerWrites.length = 0;
 
@@ -662,4 +667,157 @@ it("流式期间触摸可滚动工作小窗后，外层脱离自动贴底不再�
 		outer.dispatchEvent(new Event("scroll"));
 	});
 	expect(outerTop).toBe(1800);
+});
+
+it("移动端小窗内上翻后滑回底部松手，外层浮标消失并恢复跟随", async () => {
+	const userMsg = {
+		id: "u-touch-back-1",
+		role: "user",
+		content: [{ type: "text", text: "查看过程" }],
+		timestamp: 1000,
+	} as unknown as UiMessage;
+	const assistantWorkAndText = (text: string) =>
+		({
+			id: "a-touch-back-1",
+			role: "assistant",
+			content: [
+				{ type: "thinking", thinking: "对比压缩前后抓包..." },
+				{ type: "toolCall", id: "tc-touch-back-1", name: "bash", arguments: { command: "python3 probe.py" } },
+				{ type: "text", text },
+			],
+			timestamp: 1100,
+		}) as unknown as UiMessage;
+
+	renderList([userMsg, assistantWorkAndText("前缀确实变了")], true);
+	const outer = container.querySelector<HTMLElement>(".messages")!;
+	const workScroll = container.querySelector<HTMLElement>(".work-cluster-scroll")!;
+	expect(outer).not.toBeNull();
+	expect(workScroll).not.toBeNull();
+
+	// 外层与小窗都处于贴底状态
+	defineScrollMetrics(outer, 1200, 600, 600);
+	defineScrollMetrics(workScroll, 600, 300, 300);
+
+	// 等过工作小窗自动吸底的 80ms 程序化滚动保护窗
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 120));
+	});
+
+	const dispatchTouch = (type: "touchstart" | "touchmove" | "touchend", clientY: number) => {
+		const ev = new Event(type, { bubbles: true, cancelable: true });
+		Object.defineProperty(ev, "touches", { value: [{ clientX: 100, clientY }], configurable: true });
+		workScroll.dispatchEvent(ev);
+	};
+
+	// 手指向下划上翻历史过程：小窗脱离吸底，外层同步脱离跟随并显示浮标
+	act(() => {
+		dispatchTouch("touchstart", 200);
+		dispatchTouch("touchmove", 260);
+		workScroll.scrollTop = 0;
+		workScroll.dispatchEvent(new Event("scroll", { bubbles: false }));
+	});
+	expect(container.querySelector(".scroll-bottom"), "小窗上翻后应显示回到底部浮标").not.toBeNull();
+
+	// 手指向上划回底部：触摸期间不恢复吸底，松手时才重新判定底部并恢复外层跟随
+	act(() => {
+		dispatchTouch("touchmove", 150);
+		workScroll.scrollTop = 300;
+		workScroll.dispatchEvent(new Event("scroll", { bubbles: false }));
+	});
+	expect(container.querySelector(".scroll-bottom"), "触摸中尚未松手，浮标暂不消失").not.toBeNull();
+	act(() => {
+		dispatchTouch("touchend", 150);
+	});
+	expect(container.querySelector(".scroll-bottom"), "松手时小窗与外层均已贴底，浮标应消失").toBeNull();
+});
+
+it("触摸小窗竖向手势让外层脱离跟随但小窗始终贴底，松手后恢复跟随并隐藏浮标", async () => {
+	const userMsg = {
+		id: "u-touch-lock-back",
+		role: "user",
+		content: [{ type: "text", text: "查看过程" }],
+		timestamp: 1000,
+	} as unknown as UiMessage;
+	const thinkingMsg = {
+		id: "a-touch-lock-back",
+		role: "assistant",
+		content: [{ type: "thinking", thinking: "过程内容" }],
+		timestamp: 1100,
+	} as unknown as UiMessage;
+
+	renderList([userMsg, thinkingMsg], true);
+	const outer = container.querySelector<HTMLElement>(".messages")!;
+	const workScroll = container.querySelector<HTMLElement>(".work-cluster-scroll")!;
+	expect(outer).not.toBeNull();
+	expect(workScroll).not.toBeNull();
+
+	defineScrollMetrics(outer, 1200, 600, 600);
+	defineScrollMetrics(workScroll, 600, 300, 300);
+
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 120));
+	});
+
+	const dispatchTouch = (type: "touchstart" | "touchmove" | "touchend", clientY: number) => {
+		const ev = new Event(type, { bubbles: true, cancelable: true });
+		Object.defineProperty(ev, "touches", { value: [{ clientX: 100, clientY }], configurable: true });
+		workScroll.dispatchEvent(ev);
+	};
+
+	// 手指向上划看更下方内容：小窗已贴底没有离开底部，但纵向手势会触发 onWorkTouchLock 让外层脱离吸底
+	act(() => {
+		dispatchTouch("touchstart", 200);
+		dispatchTouch("touchmove", 170);
+	});
+	expect(container.querySelector(".scroll-bottom"), "外层被触摸锁脱离后应显示浮标").not.toBeNull();
+
+	// 松手时小窗仍贴底：补发贴底通知，外层恢复跟随并隐藏浮标
+	act(() => {
+		dispatchTouch("touchend", 170);
+	});
+	expect(container.querySelector(".scroll-bottom"), "松手贴底后外层浮标应消失").toBeNull();
+});
+
+it("小窗非触摸滚动滑回底部时隐藏浮标并恢复外层跟随", async () => {
+	const userMsg = {
+		id: "u-scroll-back",
+		role: "user",
+		content: [{ type: "text", text: "查看过程" }],
+		timestamp: 1000,
+	} as unknown as UiMessage;
+	const thinkingMsg = {
+		id: "a-scroll-back",
+		role: "assistant",
+		content: [{ type: "thinking", thinking: "过程内容" }],
+		timestamp: 1100,
+	} as unknown as UiMessage;
+
+	renderList([userMsg, thinkingMsg], true);
+	const outer = container.querySelector<HTMLElement>(".messages")!;
+	const workScroll = container.querySelector<HTMLElement>(".work-cluster-scroll")!;
+	expect(outer).not.toBeNull();
+	expect(workScroll).not.toBeNull();
+
+	defineScrollMetrics(outer, 1200, 600, 600);
+	defineScrollMetrics(workScroll, 600, 300, 300);
+
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 120));
+	});
+
+	// 滚轮上翻：小窗与外层均脱离跟随
+	act(() => {
+		workScroll.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true, cancelable: true }));
+		workScroll.scrollTop = 0;
+		workScroll.dispatchEvent(new Event("scroll", { bubbles: false }));
+	});
+	expect(container.querySelector(".scroll-bottom"), "小窗上翻后应显示回到底部浮标").not.toBeNull();
+
+	// 滚轮向下回到底部：浮标消失，外层恢复跟随
+	act(() => {
+		workScroll.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, bubbles: true, cancelable: true }));
+		workScroll.scrollTop = 300;
+		workScroll.dispatchEvent(new Event("scroll", { bubbles: false }));
+	});
+	expect(container.querySelector(".scroll-bottom"), "小窗滑回底部后浮标应消失").toBeNull();
 });
