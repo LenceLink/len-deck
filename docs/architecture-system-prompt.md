@@ -148,6 +148,8 @@
         模板串语义不变：开关走 promptDisabled（与旧「启用」勾选同语义）；
         自定义模板：模板串就是唯一事实源（collectTemplateTokens 取序），开关= 增删 token、
         ↑↓ = 相邻交换；序列化 join("\n\n")，恰好等于默认串时归零回 ""（零开销默认分支）。
+        渲染与 token 估算同源（prompt-composer.effectivePromptDisabled）：自定义模板忽略
+        promptDisabled，仅默认模板按 promptDisabled 停用对应段。
         默认顺序下首次调整顺序 → 物化为自定义模板（默认停用段不进模板，promptDisabled 不动）。
         旧模板含自由文字/未知 token 时展示警示：开关/顺序编辑后只保留已启用的来源段。
         setTemplateValue 与旧编辑框同一套提交纪律（与 serverSettings 不一致才发，回执前保草稿）。

@@ -250,6 +250,16 @@ describe("renderPromptTemplate — 组合与覆盖", () => {
 		const out = renderPromptTemplate("{{soul}}", texts, { soul: "   \n" });
 		expect(out).toBe(texts.soul);
 	});
+
+	it("默认模板按 promptDisabled 停用对应段；自定义模板忽略 promptDisabled（模板串唯一事实源）", () => {
+		const disabledDefault = renderPromptTemplate(DEFAULT_PROMPT_TEMPLATE, texts, undefined, ["append", "skills"]);
+		expect(disabledDefault).not.toContain("<available_skills>");
+		expect(disabledDefault).toContain("Current working directory: E:/pi-web-ui");
+		const custom = "{{context}}\n\n{{append}}\n\n{{skills}}";
+		const disabledCustom = renderPromptTemplate(custom, texts, undefined, ["append", "skills"]);
+		expect(disabledCustom).toContain("<available_skills>");
+		expect(disabledCustom).toContain("<project_context>");
+	});
 });
 
 describe("buildToolsSchemaText — 工具 schema 只读文本", () => {

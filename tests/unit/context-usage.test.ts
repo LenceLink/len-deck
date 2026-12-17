@@ -92,16 +92,30 @@ describe("context usage categories", () => {
 		expect(Object.values(result.weights).reduce((n, value) => n + value, 0)).toBeCloseTo(result.tokens);
 	});
 
-	it("respects overridden, omitted, disabled and repeated prompt sections", () => {
+	it("respects overridden, omitted and repeated prompt sections", () => {
 		const { result } = base({
 			promptTemplate: "Custom instructions {{context}} {{context}} {{skills}}",
 			promptOverrides: { context: "Replacement memory" },
-			promptDisabled: ["skills"],
 		});
 		expect(result.weights.memoryFiles).toBe(2 * estimatePromptTokens("Replacement memory"));
-		expect(result.weights.skills).toBe(0);
+		expect(result.weights.skills).toBe(estimatePromptTokens("Skills catalog."));
 		expect(result.weights.tools).toBe(estimatePromptTokens("Tool schemas."));
 		expect(result.weights.systemPrompt).toBeGreaterThan(0);
+	});
+
+	it("自定义模板以模板串为唯一事实源，忽略 promptDisabled", () => {
+		const { result, full } = base({
+			promptTemplate: "Custom instructions {{context}} {{skills}}",
+			promptDisabled: ["skills"],
+		});
+		expect(full).toContain("Skills catalog.");
+		expect(result.weights.skills).toBe(estimatePromptTokens("Skills catalog."));
+	});
+
+	it("默认模板仍按 promptDisabled 停用对应段", () => {
+		const { result, full } = base({ promptDisabled: ["skills"] });
+		expect(full).not.toContain("Skills catalog.");
+		expect(result.weights.skills).toBe(0);
 	});
 
 	it("separates tool arguments/results, skill bodies, messages and compaction summaries", () => {

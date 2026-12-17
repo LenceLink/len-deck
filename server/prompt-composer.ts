@@ -321,13 +321,24 @@ export function resolveSectionTexts(inputs: PromptComposerInputs): Record<Prompt
 	};
 }
 
+/**
+ * 计算模板渲染实际生效的停用集：
+ * - 默认模板（空串 / 与默认模板逐字相同）：promptDisabled 生效（设置面板开关走这里）；
+ * - 自定义模板：模板串是唯一事实源，出现在模板里的 token 即启用，忽略 promptDisabled，
+ *   避免「自定义模板里含 {{append}} 但残留 promptDisabled 仍含 append」导致界面开着却渲染为空。
+ */
+export function effectivePromptDisabled(template: string, disabled?: Set<string> | string[]): Set<string> {
+	if (effectiveTemplate(template) !== DEFAULT_PROMPT_TEMPLATE) return new Set();
+	return disabled instanceof Set ? disabled : new Set(disabled ?? []);
+}
+
 export function renderPromptTemplate(
 	template: string,
 	texts: Record<string, string>,
 	overrides: Record<string, string> | undefined,
 	disabled?: Set<string> | string[],
 ): string {
-	const dis = disabled instanceof Set ? disabled : new Set(disabled ?? []);
+	const dis = effectivePromptDisabled(template, disabled);
 	return effectiveTemplate(template).replace(TOKEN_RE, (full, name: string) => {
 		if (dis.has(name)) return "";
 		if (isLegacyPromptToken(name)) return "";

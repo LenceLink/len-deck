@@ -1,7 +1,7 @@
 import { estimateTokens } from "@earendil-works/pi-coding-agent";
 import type { ContextCategory, ContextCategoryUsage } from "./protocol.js";
 import type { AgentMessage } from "./serialize.js";
-import { effectiveTemplate, estimatePromptTokens, overrideOf } from "./prompt-composer.js";
+import { effectivePromptDisabled, effectiveTemplate, estimatePromptTokens, overrideOf } from "./prompt-composer.js";
 
 export type ContextWeights = Record<ContextCategory, number>;
 
@@ -14,7 +14,7 @@ export function estimateBaseContext(
 	options: { promptTemplate?: string; promptOverrides?: Record<string, string>; promptDisabled?: string[] },
 ): { tokens: number; weights: ContextWeights } {
 	const weights = emptyWeights();
-	const disabled = new Set(options.promptDisabled ?? []);
+	const disabled = effectivePromptDisabled(options.promptTemplate ?? "", options.promptDisabled);
 	const template = effectiveTemplate(options.promptTemplate ?? "");
 	for (const match of template.matchAll(/\{\{\s*(context|skills|tools)\s*\}\}/g)) {
 		const name = match[1];
