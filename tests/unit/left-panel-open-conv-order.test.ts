@@ -113,6 +113,19 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 		expect(CSS).not.toMatch(/^\t\.lp-project-head-row:hover\s*\{[^}]*background:/m);
 	});
 
+	it("触屏点按项目头时提供按压浅底反馈，松手即消失不残留", () => {
+		const activeBlock = CSS.match(
+			/@media\s*\(hover:\s*none\),\s*\(pointer:\s*coarse\)\s*\{\s*\.lp-project-head-row\.is-pressed,\s*\.lp-project-head-row\s+\.lp-project-header-item:active\s*\{([^}]*)\}/,
+		);
+		expect(activeBlock).toBeTruthy();
+		expect(activeBlock![1]).toMatch(/background:\s*var\(--bg-elev2/);
+		// 快速轻点后定时清除 is-pressed，避免浅底残留
+		const leftPanel = readFileSync(join(ROOT, "web/src/components/LeftPanel.tsx"), "utf8");
+		expect(leftPanel).toMatch(/is-pressed/);
+		expect(leftPanel).toMatch(/flashProjectPress/);
+		expect(leftPanel).toMatch(/setPressedProject\(null\)/);
+	});
+
 	it("项目分区标题的文件夹图标随折叠状态切换", () => {
 		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
 		const { container } = mountLeftPanel({ projects: [{ path: "/test", lastUsed: Date.now() }] });

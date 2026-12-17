@@ -1451,6 +1451,23 @@ export const LeftPanel = memo(function LeftPanel({
 	}, []);
 	useEffect(() => clearProjectLongPress, [clearProjectLongPress]);
 
+	// 手机端快速轻点会被浏览器跳过 :active（与设置页同一现象）：点按项目行时短暂点亮浅底，定时清除避免残留
+	const [pressedProject, setPressedProject] = useState<string | null>(null);
+	const projectPressTimerRef = useRef<number | null>(null);
+	useEffect(() => {
+		return () => {
+			if (projectPressTimerRef.current !== null) window.clearTimeout(projectPressTimerRef.current);
+		};
+	}, []);
+	const flashProjectPress = useCallback((path: string) => {
+		if (projectPressTimerRef.current !== null) window.clearTimeout(projectPressTimerRef.current);
+		setPressedProject(path);
+		projectPressTimerRef.current = window.setTimeout(() => {
+			projectPressTimerRef.current = null;
+			setPressedProject(null);
+		}, 180);
+	}, []);
+
 	const openProjectMenuAt = useCallback(
 		(x: number, y: number, project: ProjectSummary) => {
 			const pNorm = normalizeSessionPathKey(project.path);
@@ -1822,7 +1839,7 @@ export const LeftPanel = memo(function LeftPanel({
 									}}
 								>
 									<div
-										className={`lp-row lp-project-head-row${active ? " active" : ""}${switching ? " switching" : ""}${isCollapsed ? " is-collapsed" : " is-expanded"}${hasRunning ? " has-running" : ""}${hasUnread ? " has-unread" : ""}`}
+										className={`lp-row lp-project-head-row${active ? " active" : ""}${switching ? " switching" : ""}${isCollapsed ? " is-collapsed" : " is-expanded"}${hasRunning ? " has-running" : ""}${hasUnread ? " has-unread" : ""}${pressedProject === p.path ? " is-pressed" : ""}`}
 										// 移动端触屏禁用 HTML5 draggable，避免长按被浏览器劫持为拖拽导致无法弹出操作菜单
 										draggable={
 											!switching && !(typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches)
@@ -1866,6 +1883,11 @@ export const LeftPanel = memo(function LeftPanel({
 											if (Date.now() - projectLongPressOpenedAtRef.current < 600) {
 												e.preventDefault();
 												e.stopPropagation();
+												return;
+											}
+											// 点按项目行短暂点亮浅底反馈（点「…」按钮时不点亮整行）
+											if (!(e.target as HTMLElement | null)?.closest(".lp-row-more-btn")) {
+												flashProjectPress(p.path);
 											}
 										}}
 									>

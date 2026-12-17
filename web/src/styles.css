@@ -28463,6 +28463,14 @@ button.session-item.elsewhere-item.active:hover {
 	outline: none;
 }
 
+/* 触屏没有真实 hover：点按项目头改用 :active 与短暂 .is-pressed 提供浅底反馈，松手/定时后消失不残留 */
+@media (hover: none), (pointer: coarse) {
+	.lp-project-head-row.is-pressed,
+	.lp-project-head-row .lp-project-header-item:active {
+		background: var(--bg-elev2, rgba(255, 255, 255, 0.05));
+	}
+}
+
 .quick-ask-settings-panel {
 	min-width: 0;
 	max-width: 100%;
