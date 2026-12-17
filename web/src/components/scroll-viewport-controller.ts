@@ -69,6 +69,24 @@ export function writeProgrammaticScrollTop(
 }
 
 /**
+ * 用户显式改布局代数（展开/收起长消息等）：每次点击 +1。
+ * `useFreeScrollAnchor` 见到代数变化即跳过当帧阅读锚点补偿 —— 用户亲手点开的折叠块应当原地长高、
+ * 把下方内容推下去，而不是把视口中心的阅读锚点钉住（那会把刚展开的内容整块顶出视口，实测整屏跳 1164px）。
+ * 只用于「这一帧别补偿」，不承担任何滚动写入。
+ */
+let userLayoutChangeGen = 0;
+
+/** 登记一次用户显式改布局（折叠块展开/收起），使下一次自由浏览锚点补偿让位 */
+export function noteUserLayoutChange(): void {
+	userLayoutChangeGen += 1;
+}
+
+/** 当前用户改布局代数（与快照里记下的值比对） */
+export function userLayoutChangeGeneration(): number {
+	return userLayoutChangeGen;
+}
+
+/**
  * 计算节点在视口中的视觉边界：
  * 对 `display: contents` 元素（如 LazyToolCluster variant="contents"、flow 主题下的 .msg / .msg-body），
  * 其自身 getBoundingClientRect() 恒为 0x0，需递归穿透并聚合其非空子孙元素的包围盒。

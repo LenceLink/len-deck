@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { act } from "react-dom/test-utils";
 import { Message } from "../../web/src/components/Message.js";
 import { QueuedMessage } from "../../web/src/components/MessageListWidgets.js";
+import { userLayoutChangeGeneration } from "../../web/src/components/scroll-viewport-controller.js";
 import { LanguageProvider } from "../../web/src/i18n.js";
 import type { PromptAttachment, UiMessage } from "../../web/src/types.js";
 
@@ -54,11 +55,15 @@ describe("排队/插队长消息折叠", () => {
 		const btn = container.querySelector<HTMLButtonElement>(".user-msg-fold-btn");
 		expect(btn).not.toBeNull();
 		const foldedLabel = btn!.textContent;
+		const genBefore = userLayoutChangeGeneration();
 		act(() => btn!.click());
 		expect(container.querySelector(".user-msg-fold-wrap")!.className).not.toContain("is-folded");
 		expect(container.querySelector<HTMLButtonElement>(".user-msg-fold-btn")!.textContent).not.toBe(foldedLabel);
+		// 调用链守卫：折叠钮点击必须登记「用户显式改布局」（否则自由浏览阅读锚点补偿会把刚展开的内容顶出视口）
+		expect(userLayoutChangeGeneration()).toBe(genBefore + 1);
 		act(() => container.querySelector<HTMLButtonElement>(".user-msg-fold-btn")!.click());
 		expect(container.querySelector(".user-msg-fold-wrap")!.className).toContain("is-folded");
+		expect(userLayoutChangeGeneration()).toBe(genBefore + 2);
 	});
 
 	it("未超过阈值时只保留首帧限高，不出现折叠按钮", () => {

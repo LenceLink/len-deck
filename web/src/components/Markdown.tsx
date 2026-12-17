@@ -40,6 +40,7 @@ import { FiChevronDown, FiChevronRight } from "react-icons/fi";
 import { CopyButton } from "./copy-button";
 import { RunInTerminalButton } from "./terminal-run-button";
 import { splitCodeLines } from "../code-lines";
+import { noteUserLayoutChange } from "./scroll-viewport-controller";
 import { splitStableMarkdownBlocks } from "../markdown-blocks";
 import { childrenText, fenceLanguage } from "./mermaid";
 import {
@@ -482,7 +483,11 @@ function PlainCodeBlock({ node: _node, children, ...props }: JSX.IntrinsicElemen
 	const sharedFold = useContext(CodeBlockFoldContext);
 	const [localCollapsed, setLocalCollapsed] = useState(false);
 	const collapsed = sharedFold ? sharedFold.collapsed : localCollapsed;
-	const toggleCollapsed = () => (sharedFold ? sharedFold.setCollapsed(!collapsed) : setLocalCollapsed((v) => !v));
+	const toggleCollapsed = () => {
+		// 代码块展开/收起是用户显式改布局：不参与自由浏览阅读锚点补偿
+		noteUserLayoutChange();
+		return sharedFold ? sharedFold.setCollapsed(!collapsed) : setLocalCollapsed((v) => !v);
+	};
 	const t = useT();
 	const inner =
 		children && typeof children === "object" && "props" in children

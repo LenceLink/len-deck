@@ -13,6 +13,7 @@ import {
 	type ToolInspectorState,
 } from "../tool-inspector-state";
 import { CollapsibleHead } from "./CollapsibleHead";
+import { noteUserLayoutChange } from "./scroll-viewport-controller";
 import { HalfRingSpinner } from "./HalfRingSpinner";
 import { useSmoothStreamText } from "./StreamMarkdown";
 import { formatDuration, formatTimeFull, resolveThinkingTimeRange } from "../tool-time";
@@ -355,6 +356,8 @@ export function ThinkingBlock({
 			handleOpenInspector();
 			return;
 		}
+		// 展开/收起是用户显式改布局：原地长高/变短，不参与自由浏览阅读锚点补偿
+		noteUserLayoutChange();
 		setOpen(!expanded);
 	};
 

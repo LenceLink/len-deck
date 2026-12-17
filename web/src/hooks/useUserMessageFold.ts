@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { noteUserLayoutChange } from "../components/scroll-viewport-controller";
 
 /**
  * 用户长消息折叠：正文实际高度超过阈值（默认 220px）时默认折叠。
@@ -33,7 +34,11 @@ export function useUserMessageFold(
 		if (text && ref.current) setLong(ref.current.scrollHeight > threshold);
 		else setLong(false);
 	}, [text, threshold]);
-	const toggle = useCallback(() => setExpanded((prev) => !prev), []);
+	const toggle = useCallback(() => {
+		// 展开/收起是用户显式改布局：原地长高/变矮，不参与自由浏览阅读锚点补偿（否则整屏跳到底部）
+		noteUserLayoutChange();
+		setExpanded((prev) => !prev);
+	}, []);
 	return {
 		ref,
 		long,

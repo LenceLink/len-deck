@@ -1,5 +1,6 @@
 import type { KeyboardEvent, MouseEventHandler, ReactNode } from "react";
 import { FiChevronDown, FiChevronRight } from "react-icons/fi";
+import { noteUserLayoutChange } from "./scroll-viewport-controller";
 
 export function CollapsibleHead({
 	open,
@@ -28,6 +29,11 @@ export function CollapsibleHead({
 	children: ReactNode;
 	after?: ReactNode;
 }) {
+	// 头部展开/收起是用户显式改布局：原地长高/变短，不参与自由浏览阅读锚点补偿（否则刚展开的内容会被顶出视口）
+	const fireToggle = () => {
+		noteUserLayoutChange();
+		onToggle();
+	};
 	return (
 		<div
 			className={`chead ${headClassName}`}
@@ -36,13 +42,13 @@ export function CollapsibleHead({
 			tabIndex={0}
 			aria-expanded={open}
 			title={titleText}
-			onClick={onToggle}
+			onClick={fireToggle}
 			onContextMenu={onHeadContextMenu}
 			onKeyDown={(e: KeyboardEvent<HTMLDivElement>) => {
 				if (e.target !== e.currentTarget) return;
 				if (e.key === "Enter" || e.key === " ") {
 					e.preventDefault();
-					onToggle();
+					fireToggle();
 				}
 			}}
 		>
@@ -55,7 +61,7 @@ export function CollapsibleHead({
 					aria-expanded={open}
 					onClick={(e) => {
 						e.stopPropagation();
-						onToggle();
+						fireToggle();
 					}}
 				>
 					{open ? <FiChevronDown /> : <FiChevronRight />}

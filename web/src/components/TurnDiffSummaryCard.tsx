@@ -4,6 +4,7 @@ import { appSend } from "../app-globals";
 import { useI18n } from "../i18n";
 import { appConfirm } from "./AppDialog";
 import { splitDirAndBase } from "./turn-review-diff";
+import { noteUserLayoutChange } from "./scroll-viewport-controller";
 
 export const OPEN_TURN_REVIEW_EVENT = "pi:open-turn-review";
 export const CLOSE_TURN_REVIEW_EVENT = "pi:close-turn-review";
@@ -62,7 +63,11 @@ export function TurnDiffSummaryCard({ diff, isStreaming }: { diff: UiTurnDiff; i
 				<button
 					type="button"
 					className="turn-diff-card-toggle"
-					onClick={() => setCollapsed((v) => !v)}
+					onClick={() => {
+						// 展开/收起本轮变更清单是用户显式改布局：不参与自由浏览阅读锚点补偿
+						noteUserLayoutChange();
+						setCollapsed((v) => !v);
+					}}
 					title={t("turnDiffToggleList")}
 				>
 					<span className="turn-diff-card-caret">{collapsed ? "▸" : "▾"}</span>

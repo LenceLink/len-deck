@@ -1,6 +1,10 @@
 import { useLayoutEffect, useRef } from "react";
 import type React from "react";
-import { getElementVisualRect, writeProgrammaticScrollTop } from "../components/scroll-viewport-controller";
+import {
+	getElementVisualRect,
+	userLayoutChangeGeneration,
+	writeProgrammaticScrollTop,
+} from "../components/scroll-viewport-controller";
 
 /**
  * 用户自由浏览态（user-free）下的「阅读位置保护」：
@@ -19,7 +23,9 @@ import { getElementVisualRect, writeProgrammaticScrollTop } from "../components/
  * 4. 只有 scrollTop 未变时才补偿：scrollTop 变化说明本帧位移已由用户滚动或浏览器滚动锚定
  *    （`.messages.anchor-live`）处理过，再按内容坐标差写一次会双重补偿（实测位移放大到 2 倍）；
  * 5. 锚点下钻遇到内部滚动容器（overflow-y 非 visible）即停在容器盒子上：内层滚动只移动内容、
- *    不移动盒子，若锚进内层内容就会把内层滚动误补偿到外层（单测实测多写 20px）。
+ *    不移动盒子，若锚进内层内容就会把内层滚动误补偿到外层（单测实测多写 20px）；
+ * 6. 用户显式改布局（展开/收起长消息，见 `noteUserLayoutChange`）当帧不补偿：那是用户亲手点开的，
+ *    应当原地长高把下方内容推下去；钉住视口中心锚点会把刚展开的长消息整块顶出视口（实测跳 1164px）。
  */
 
 /** 阅读锚点快照 */
@@ -36,6 +42,8 @@ interface ReadingAnchorSnapshot {
 	st: number;
 	/** 采样时的上拉前插补偿代数 */
 	prependNonce: number;
+	/** 采样时的用户显式改布局代数（变化说明本帧是用户点展开/收起，不补偿） */
+	userLayoutGen: number;
 }
 
 /** 下钻终止的块级元素：锚点精度到一个块即可，避免锚在会被文本更新重建的行内节点上 */
@@ -198,11 +206,12 @@ export function useFreeScrollAnchor(opts: {
 		}
 		const prev = snapRef.current;
 		const prependNonce = opts.prependNonceRef?.current ?? 0;
+		const userLayoutGen = userLayoutChangeGeneration();
 		const cTop = el.getBoundingClientRect().top;
 		const touching = opts.touchingRef?.current ?? false;
 		// 不能用 scrollHeight 是否变化当作「无需补偿」的快速路径：上下两块此消彼长时总高度不变，
 		// 但锚点的内容坐标已经移动，只有实测锚点位置才能判定。
-		if (prev && prev.prependNonce === prependNonce && !touching) {
+		if (prev && prev.prependNonce === prependNonce && prev.userLayoutGen === userLayoutGen && !touching) {
 			const node =
 				prev.node && prev.node.isConnected ? prev.node : findAnchorBySignature(el, prev.msgId, prev.signature);
 			if (node) {
@@ -229,6 +238,7 @@ export function useFreeScrollAnchor(opts: {
 			top: r.top - cTop,
 			st: el.scrollTop,
 			prependNonce,
+			userLayoutGen,
 		};
 	});
 }

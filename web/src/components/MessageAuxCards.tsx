@@ -13,6 +13,7 @@ import {
 import type { UiMessage } from "../types";
 import { Markdown } from "./Markdown";
 import { CollapsibleHead } from "./CollapsibleHead";
+import { noteUserLayoutChange } from "./scroll-viewport-controller";
 import { appResourceCrossOrigin, appResourceUrl } from "../base-url";
 import { useI18n, useT } from "../i18n";
 import { fetchCompactedHistory, useCompactedHistory } from "../compacted-history-state";
@@ -356,7 +357,11 @@ export function AgyUsageCard({ message }: { message: UiMessage }) {
 					className="agy-usage-head-toggle"
 					title={collapsed ? t("agyQuotaExpand") : t("agyQuotaCollapse")}
 					aria-expanded={!collapsed}
-					onClick={() => setCollapsed((v) => !v)}
+					onClick={() => {
+						// 展开/收起是用户显式改布局：不参与自由浏览阅读锚点补偿
+						noteUserLayoutChange();
+						setCollapsed((v) => !v);
+					}}
 				>
 					{collapsed ? <FiChevronRight /> : <FiChevronDown />}
 					<span className="agy-usage-title">{t("agyQuotaTitle")}</span>
@@ -460,6 +465,8 @@ export function CompactionCard({
 	const historyState = useCompactedHistory(message.id);
 	const [historyOpen, setHistoryOpen] = useState(false);
 	const toggleHistory = () => {
+		// 展开/收起压缩历史是用户显式改布局：不参与自由浏览阅读锚点补偿
+		noteUserLayoutChange();
 		if (!historyOpen) {
 			setHistoryOpen(true);
 			if (historyState.status === "idle") {

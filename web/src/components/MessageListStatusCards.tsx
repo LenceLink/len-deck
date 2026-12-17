@@ -11,6 +11,7 @@ import { useFloatingPanel } from "../use-floating-panel";
 import { useT } from "../i18n";
 import { formatWorkDuration, useTurnWorkMetrics } from "../hooks/useMessageListExtras";
 import { getServerNow } from "../server-clock";
+import { noteUserLayoutChange } from "./scroll-viewport-controller";
 
 interface TurnWorkClusterProps {
 	/** 工作聚类稳定 ID：用于向 MessageList 上报小窗滚动是否脱离底部 */
@@ -574,7 +575,11 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 							type="button"
 							className="work-cluster-toggle"
 							aria-expanded={expanded}
-							onClick={() => setManualOpen(!expanded)}
+							onClick={() => {
+								// 展开/收起工作簇是用户显式改布局：不参与自由浏览阅读锚点补偿
+								noteUserLayoutChange();
+								setManualOpen(!expanded);
+							}}
 						>
 							{isWorking && <span className="work-cluster-pulse" aria-hidden="true" />}
 							<span className="work-cluster-label">{durLabel || "Worked"}</span>

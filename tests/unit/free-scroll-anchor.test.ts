@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { act, createElement, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { useFreeScrollAnchor } from "../../web/src/hooks/useFreeScrollAnchor";
+import { noteUserLayoutChange } from "../../web/src/components/scroll-viewport-controller";
 
 /**
  * 假几何：容器顶边固定在 0，每条消息按 heights 顺序堆叠，
@@ -244,6 +245,31 @@ describe("useFreeScrollAnchor", () => {
 		// 锚点消息换 key 重挂载 + 上方塌陷 80px
 		render({ heights: collapsed, remountTick: 1 });
 		expect(scrollEl!.scrollTop).toBe(170);
+	});
+
+	it("用户显式展开长消息（noteUserLayoutChange）当帧不补偿，内容原地长高", () => {
+		render({});
+		scrollEl!.scrollTop = 250;
+		render({});
+		// 用户点「展开」：首条 100 → 300（+200），下方内容被推下去 200px
+		noteUserLayoutChange();
+		render({ heights: [300, 100, 100, 100, 100] });
+		// 不得把视口中心的阅读锚点钉住（否则 scrollTop 变 450，刚展开的内容被顶出视口）
+		expect(scrollEl!.scrollTop).toBe(250);
+		const anchor = scrollEl!.querySelector<HTMLElement>('[data-msg-id="m-2"] p')!;
+		expect(anchor.getBoundingClientRect().top).toBe(150);
+	});
+
+	it("用户展开后的下一次无关提交恢复补偿（代数只让位一帧）", () => {
+		render({});
+		scrollEl!.scrollTop = 250;
+		render({});
+		noteUserLayoutChange();
+		render({ heights: [300, 100, 100, 100, 100] });
+		expect(scrollEl!.scrollTop).toBe(250);
+		// 之后上方消息自动折叠（m1: 100 → 40，-60），属非用户触发，仍应按差值补偿
+		render({ heights: [300, 40, 100, 100, 100] });
+		expect(scrollEl!.scrollTop).toBe(190);
 	});
 });
 
