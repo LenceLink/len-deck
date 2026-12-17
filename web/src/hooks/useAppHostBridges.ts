@@ -156,6 +156,7 @@ export function useAppHostBridges({
 			rootStyle.removeProperty("--kbd-dismiss-pad");
 		};
 
+		// 只清理弹起过渡的类与定时器，不释放 px 高度锁定（由 clearKbdLock 单独负责）
 		const clearShowAnim = () => {
 			if (showRaf) {
 				window.cancelAnimationFrame(showRaf);
@@ -166,7 +167,59 @@ export function useAppHostBridges({
 				showTimer = null;
 			}
 			root.classList.remove("kbd-show-anim");
-			rootStyle.removeProperty("--kbd-show-pad");
+		};
+
+		let lockActive = false;
+		const setLockHeight = (height: number) => {
+			lockActive = true;
+			rootStyle.setProperty("--kbd-lock-h", `${height}px`);
+		};
+		const clearKbdLock = () => {
+			lockActive = false;
+			rootStyle.removeProperty("--kbd-lock-h");
+		};
+		const readLockHeight = (): number | null => {
+			const value = Number.parseFloat(rootStyle.getPropertyValue("--kbd-lock-h"));
+			return Number.isFinite(value) && value > 0 ? value : null;
+		};
+
+		// 弹起过渡：从旧高度（px）平滑过渡到新布局高度（px），全程保持锁定，避免布局视口先缩一帧再拉回
+		const startShowAnim = (fromHeight: number, toHeight: number) => {
+			clearDismissAnim();
+			clearShowAnim();
+			setLockHeight(fromHeight);
+			// 强制浏览器把旧高度落成起始帧，确保下一帧过渡生效
+			void root.offsetHeight;
+			showRaf = window.requestAnimationFrame(() => {
+				showRaf = 0;
+				root.classList.add("kbd-show-anim");
+				setLockHeight(toHeight);
+				showTimer = window.setTimeout(() => {
+					showTimer = null;
+					root.classList.remove("kbd-show-anim");
+					// 保留锁定高度到键盘收起：期间键盘高度再变（如切表情面板）也不会先闪缩一帧
+				}, 230);
+			});
+		};
+
+		// 收起过渡：先释放 px 锁定让 .app 回到新布局高度，再用 padding-bottom 顶住旧键盘高度后过渡归零
+		const startDismissAnim = (delta: number) => {
+			clearShowAnim();
+			clearDismissAnim();
+			clearKbdLock();
+			rootStyle.setProperty("--kbd-dismiss-pad", `${delta}px`);
+			// 强制浏览器把顶住态落成起始帧，确保下一帧过渡生效
+			void root.offsetHeight;
+			dismissRaf = window.requestAnimationFrame(() => {
+				dismissRaf = 0;
+				root.classList.add("kbd-dismiss-anim");
+				rootStyle.setProperty("--kbd-dismiss-pad", "0px");
+				dismissTimer = window.setTimeout(() => {
+					dismissTimer = null;
+					root.classList.remove("kbd-dismiss-anim");
+					rootStyle.removeProperty("--kbd-dismiss-pad");
+				}, 210);
+			});
 		};
 
 		const handleViewportResizeSync = () => {
@@ -182,50 +235,39 @@ export function useAppHostBridges({
 			if (widthChanged) {
 				clearDismissAnim();
 				clearShowAnim();
+				clearKbdLock();
+				return;
+			}
+			// window resize 先到、visualViewport 尚未更新时，按布局高度差直接启动过渡，避免等待期间卡在旧高/跳动
+			if (delta > -120 && oldHeight - layoutHeight >= 120) {
+				startShowAnim(readLockHeight() ?? oldHeight, layoutHeight);
+				prevHeight = layoutHeight;
+				return;
+			}
+			if (delta < 120 && layoutHeight - oldHeight >= 120) {
+				startDismissAnim(layoutHeight - oldHeight);
+				prevHeight = layoutHeight;
 				return;
 			}
 			// 键盘再次弹起（视口骤降）时立刻取消收起过渡，避免底部留白或卡顿
 			if (delta <= -120) {
 				clearDismissAnim();
 				clearShowAnim();
-				// 仅当布局视口也随可视视口一起变矮（resizes-content / 原生壳 resize）时做弹起过渡：
-				// 以旧可视高度（=旧布局高度）对比当前 window.innerHeight，避免 window / visualViewport
-				// 两个 resize 事件先后到达时把布局高度差消耗掉；iOS Safari 只缩 visualViewport 时跳过。
+				// 仅当布局视口也随可视视口一起变矮（resizes-content / 原生壳 resize）时做弹起过渡；
+				// iOS Safari 只缩 visualViewport 时布局不变，跳过过渡。
 				if (layoutHeight <= oldHeight - 120) {
-					rootStyle.setProperty("--kbd-show-pad", `${oldHeight - layoutHeight}px`);
-					// 强制浏览器把旧高度落成起始帧，确保下一帧过渡生效
-					void root.offsetHeight;
-					showRaf = window.requestAnimationFrame(() => {
-						showRaf = 0;
-						root.classList.add("kbd-show-anim");
-						rootStyle.setProperty("--kbd-show-pad", "0px");
-						showTimer = window.setTimeout(() => {
-							showTimer = null;
-							root.classList.remove("kbd-show-anim");
-							rootStyle.removeProperty("--kbd-show-pad");
-						}, 230);
-					});
+					startShowAnim(readLockHeight() ?? oldHeight, layoutHeight);
 				}
 				return;
 			}
-			// 视口瞬间拉高 >= 120px（典型软键盘高度 240~380px，高于地址栏微调）：
-			// 同步注入 --kbd-dismiss-pad 顶住当前帧，下一帧开 transition 平滑降回 0px
+			// 视口瞬间拉高 >= 120px（典型软键盘高度 240~380px，高于地址栏微调）
 			if (delta >= 120) {
-				clearShowAnim();
-				clearDismissAnim();
-				rootStyle.setProperty("--kbd-dismiss-pad", `${delta}px`);
-				// 强制浏览器把顶住态落成起始帧，确保下一帧过渡生效
-				void root.offsetHeight;
-				dismissRaf = window.requestAnimationFrame(() => {
-					dismissRaf = 0;
-					root.classList.add("kbd-dismiss-anim");
-					rootStyle.setProperty("--kbd-dismiss-pad", "0px");
-					dismissTimer = window.setTimeout(() => {
-						dismissTimer = null;
-						root.classList.remove("kbd-dismiss-anim");
-						rootStyle.removeProperty("--kbd-dismiss-pad");
-					}, 210);
-				});
+				startDismissAnim(delta);
+				return;
+			}
+			// 小幅视口变化（地址栏显隐等）：锁定高度跟随布局高度，避免 .app 与视口不一致
+			if (lockActive && Math.abs(layoutHeight - oldHeight) < 120) {
+				setLockHeight(layoutHeight);
 			}
 		};
 
@@ -244,8 +286,18 @@ export function useAppHostBridges({
 			handleViewportResizeSync();
 			schedule();
 		};
-		const onFocusIn = () => {
-			if (isTouch) clearDismissAnim();
+		const onFocusIn = (event: FocusEvent) => {
+			if (isTouch) {
+				clearDismissAnim();
+				const target = event.target as HTMLElement | null;
+				const editable =
+					!!target && (target.tagName === "TEXTAREA" || target.tagName === "INPUT" || target.isContentEditable);
+				// 触摸聚焦可编辑控件时先用当前布局高度锁住 .app：随后软键盘导致布局视口骤缩时，
+				// .app 不会先缩一帧再被 JS 拉回旧高，消除消息区/输入框跳动一次。
+				if (editable && !showRaf && showTimer === null && !root.classList.contains("kbd-show-anim")) {
+					setLockHeight(readLayoutHeight());
+				}
+			}
 			schedule();
 		};
 		syncOffset();
@@ -258,6 +310,7 @@ export function useAppHostBridges({
 			if (raf) window.cancelAnimationFrame(raf);
 			clearDismissAnim();
 			clearShowAnim();
+			clearKbdLock();
 			vv?.removeEventListener("resize", onResize);
 			vv?.removeEventListener("scroll", schedule);
 			window.removeEventListener("resize", onResize);

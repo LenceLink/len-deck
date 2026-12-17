@@ -1348,8 +1348,8 @@
 	.app {
 		display: flex;
 		flex-direction: column;
-		/* 软键盘弹起时布局视口骤缩，JS 先注入旧高度差再过渡归零，让输入框随键盘平滑上移 */
-		height: calc(100% + var(--kbd-show-pad, 0px));
+		/* 软键盘弹起时布局视口骤缩：focusin 先用 px 锁住旧高度，再平滑过渡到新布局高度，避免先缩一帧再弹回 */
+		height: var(--kbd-lock-h, 100%);
 		overflow: hidden;
 		/* 手机壳的状态栏压在 WebView 上，让出这块安全区（浏览器里 --safe-top 为 0）。 */
 		padding-top: var(--safe-top);

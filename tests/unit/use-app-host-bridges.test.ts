@@ -168,70 +168,122 @@ describe("useAppHostBridges 移动端软键盘弹起过渡", () => {
 		window.cancelAnimationFrame = origCancelRaf;
 	});
 
-	it("布局视口同步骤缩时先顶住旧高度，下一帧过渡归零并清理", () => {
+	it("focusin 预锁旧高度后布局视口骤缩：不闪缩，直接从旧 px 过渡到新 px 并保留锁定", () => {
 		mountProbe();
+		const input = document.createElement("textarea");
+		document.body.appendChild(input);
+		act(() => {
+			input.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+		});
+		expect(document.documentElement.style.getPropertyValue("--kbd-lock-h")).toBe("844px");
+
 		innerHeightValue = 520;
 		vv.height = 520;
 		act(() => {
 			vv.dispatchEvent(new Event("resize"));
 		});
-		expect(document.documentElement.style.getPropertyValue("--kbd-show-pad")).toBe("324px");
+		expect(document.documentElement.style.getPropertyValue("--kbd-lock-h")).toBe("844px");
 		expect(document.documentElement.classList.contains("kbd-show-anim")).toBe(false);
 
 		act(() => {
 			vi.advanceTimersByTime(16);
 		});
 		expect(document.documentElement.classList.contains("kbd-show-anim")).toBe(true);
-		expect(document.documentElement.style.getPropertyValue("--kbd-show-pad")).toBe("0px");
+		expect(document.documentElement.style.getPropertyValue("--kbd-lock-h")).toBe("520px");
 
 		act(() => {
 			vi.advanceTimersByTime(230);
 		});
 		expect(document.documentElement.classList.contains("kbd-show-anim")).toBe(false);
-		expect(document.documentElement.style.getPropertyValue("--kbd-show-pad")).toBe("");
+		// 锁定高度保留到收起，期间键盘高度再变也不会先闪缩
+		expect(document.documentElement.style.getPropertyValue("--kbd-lock-h")).toBe("520px");
 	});
 
-	it("仅 visualViewport 变矮而布局视口未缩时（iOS Safari）不注入弹起占位", () => {
+	it("未经过 focusin 预锁时布局视口骤缩仍兜底：先锁旧高度，下一帧过渡到新高度", () => {
 		mountProbe();
+		innerHeightValue = 520;
 		vv.height = 520;
 		act(() => {
 			vv.dispatchEvent(new Event("resize"));
 		});
-		expect(document.documentElement.style.getPropertyValue("--kbd-show-pad")).toBe("");
+		expect(document.documentElement.style.getPropertyValue("--kbd-lock-h")).toBe("844px");
+		expect(document.documentElement.classList.contains("kbd-show-anim")).toBe(false);
+
+		act(() => {
+			vi.advanceTimersByTime(16);
+		});
+		expect(document.documentElement.classList.contains("kbd-show-anim")).toBe(true);
+		expect(document.documentElement.style.getPropertyValue("--kbd-lock-h")).toBe("520px");
+
+		act(() => {
+			vi.advanceTimersByTime(230);
+		});
+		expect(document.documentElement.classList.contains("kbd-show-anim")).toBe(false);
+		expect(document.documentElement.style.getPropertyValue("--kbd-lock-h")).toBe("520px");
+	});
+
+	it("仅 visualViewport 变矮而布局视口未缩时（iOS Safari）不做弹起过渡", () => {
+		mountProbe();
+		const input = document.createElement("textarea");
+		document.body.appendChild(input);
+		act(() => {
+			input.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+		});
+		vv.height = 520;
+		act(() => {
+			vv.dispatchEvent(new Event("resize"));
+		});
 		expect(document.documentElement.classList.contains("kbd-show-anim")).toBe(false);
 	});
 
-	it("window resize 先到（布局先变）再收到 visualViewport 变矮时仍能触发弹起过渡", () => {
+	it("window resize 先到（布局先变）时立即启动弹起过渡，后续 visualViewport 变矮不重复触发", () => {
 		mountProbe();
 		innerHeightValue = 520;
 		act(() => {
 			window.dispatchEvent(new Event("resize"));
 		});
-		expect(document.documentElement.style.getPropertyValue("--kbd-show-pad")).toBe("");
+		expect(document.documentElement.style.getPropertyValue("--kbd-lock-h")).toBe("844px");
+		act(() => {
+			vi.advanceTimersByTime(16);
+		});
+		expect(document.documentElement.classList.contains("kbd-show-anim")).toBe(true);
+		expect(document.documentElement.style.getPropertyValue("--kbd-lock-h")).toBe("520px");
 
 		vv.height = 520;
 		act(() => {
 			vv.dispatchEvent(new Event("resize"));
 		});
-		expect(document.documentElement.style.getPropertyValue("--kbd-show-pad")).toBe("324px");
+		expect(document.documentElement.style.getPropertyValue("--kbd-lock-h")).toBe("520px");
 	});
 
-	it("弹起过渡未结束时收起会清理弹起占位并进入收起过渡", () => {
+	it("弹起过渡未结束时收起会清理锁定与弹起类并进入收起过渡", () => {
 		mountProbe();
 		innerHeightValue = 520;
 		vv.height = 520;
 		act(() => {
 			vv.dispatchEvent(new Event("resize"));
 		});
-		expect(document.documentElement.style.getPropertyValue("--kbd-show-pad")).toBe("324px");
+		expect(document.documentElement.style.getPropertyValue("--kbd-lock-h")).toBe("844px");
 
 		innerHeightValue = 844;
 		vv.height = 844;
 		act(() => {
 			vv.dispatchEvent(new Event("resize"));
 		});
-		expect(document.documentElement.style.getPropertyValue("--kbd-show-pad")).toBe("");
+		expect(document.documentElement.style.getPropertyValue("--kbd-lock-h")).toBe("");
 		expect(document.documentElement.classList.contains("kbd-show-anim")).toBe(false);
 		expect(document.documentElement.style.getPropertyValue("--kbd-dismiss-pad")).toBe("324px");
+
+		act(() => {
+			vi.advanceTimersByTime(16);
+		});
+		expect(document.documentElement.classList.contains("kbd-dismiss-anim")).toBe(true);
+		expect(document.documentElement.style.getPropertyValue("--kbd-dismiss-pad")).toBe("0px");
+
+		act(() => {
+			vi.advanceTimersByTime(210);
+		});
+		expect(document.documentElement.classList.contains("kbd-dismiss-anim")).toBe(false);
+		expect(document.documentElement.style.getPropertyValue("--kbd-dismiss-pad")).toBe("");
 	});
 });
