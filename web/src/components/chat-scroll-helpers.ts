@@ -138,8 +138,10 @@ export interface UseChatScrollReturn {
 	scrollToBottom: () => void;
 	pinToBottom: () => void;
 	disengageStick: () => void;
-	/** 外层实际贴底且当前脱离跟随时恢复自动跟随（供工作小窗回到底部后回收外层脱离态） */
-	resumeStickIfAtBottom: () => void;
+	/** 工作小窗挂起外层自动跟随：仅当外层当前自动跟随（贴底/超长回复停靠）时记录脱离前快照，供小窗回底后按原模式恢复 */
+	suspendStickForWork: () => void;
+	/** 工作小窗回到底部后按挂起快照恢复外层跟随；外层被用户主动上翻或本就自由浏览时不受影响 */
+	resumeStickAfterWork: () => void;
 	pauseForSelection: () => void;
 	suppressAutoPin: (ms?: number) => void;
 	handleWheel: (e: React.WheelEvent<HTMLDivElement>) => void;

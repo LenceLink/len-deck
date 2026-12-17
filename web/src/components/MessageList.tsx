@@ -729,7 +729,8 @@ export function MessageList({
 		scrollToBottom: rawScrollToBottom,
 		pinToBottom,
 		disengageStick,
-		resumeStickIfAtBottom,
+		suspendStickForWork,
+		resumeStickAfterWork,
 		pauseForSelection,
 		handleWheel,
 		handleTouchStart,
@@ -786,21 +787,22 @@ export function MessageList({
 			const prev = workAwayClusterIdsRef.current;
 			const has = prev.has(clusterId);
 			if (away === has) {
-				// 集合未变时（如触摸锁触发外层脱离但小窗始终贴底）也要尝试回收外层脱离态
-				if (!away) resumeStickIfAtBottom();
+				// 集合未变时（如触摸锁触发外层脱离但小窗始终贴底）也要尝试回收外层脱离态；
+				// 是否真正恢复由 useChatScroll 内的挂起快照决定，外层用户自由浏览不受影响
+				if (!away) resumeStickAfterWork();
 				return;
 			}
 			const next = new Set(prev);
 			if (away) next.add(clusterId);
 			else next.delete(clusterId);
 			workAwayClusterIdsRef.current = next;
-			// 用户在工作小窗内主动上翻查看历史过程时，外层同步脱离自动贴底，避免下方正文吐字把小窗拖走；
-			// 所有小窗都回到底部且外层本身贴底时，恢复跟随并隐藏浮标
-			if (away) disengageStick();
-			else if (next.size === 0) resumeStickIfAtBottom();
+			// 用户在工作小窗内主动上翻查看历史过程时，外层同步挂起自动贴底（记录原跟随快照），避免下方正文吐字把小窗拖走；
+			// 所有小窗都回到底部时按快照恢复外层跟随并隐藏浮标
+			if (away) suspendStickForWork();
+			else if (next.size === 0) resumeStickAfterWork();
 			setWorkAwayClusterIds(next);
 		},
-		[disengageStick, resumeStickIfAtBottom],
+		[suspendStickForWork, resumeStickAfterWork],
 	);
 	const scrollToBottom = useCallback(() => {
 		workAwayClusterIdsRef.current = new Set();
@@ -808,6 +810,16 @@ export function MessageList({
 		setScrollBottomNonce((n) => n + 1);
 		rawScrollToBottom();
 	}, [rawScrollToBottom]);
+	// 发送新消息由 useChatScroll 内部直接滚底（不走上面的包装函数）：同步清理旧小窗脱离记录并通知小窗回底，避免浮标残留
+	const prevUserPromptNonceRef = useRef(userPromptNonce ?? 0);
+	useLayoutEffect(() => {
+		const nonce = userPromptNonce ?? 0;
+		if (nonce <= prevUserPromptNonceRef.current) return;
+		prevUserPromptNonceRef.current = nonce;
+		workAwayClusterIdsRef.current = new Set();
+		setWorkAwayClusterIds((prev) => (prev.size > 0 ? new Set() : prev));
+		setScrollBottomNonce((n) => n + 1);
+	}, [userPromptNonce]);
 
 	const hideQuestionNav = useHideQuestionNav();
 	const hasQuestions = questions.length > 0 && !hideQuestionNav;
@@ -1218,7 +1230,7 @@ export function MessageList({
 												readAway={readAway}
 												scrollBottomNonce={scrollBottomNonce}
 												onWorkAwayChange={handleWorkAwayChange}
-												onWorkTouchLock={disengageStick}
+												onWorkTouchLock={suspendStickForWork}
 												outerProgUntilRef={progUntilRef}
 												renderCard={clusterRenderCard}
 											/>

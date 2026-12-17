@@ -220,22 +220,24 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 		syncWorkScrollBottom();
 	}, [expanded, isWorking, msgs, syncWorkScrollBottom]);
 	// 流式思考在 msgs 到达后仍会按帧平滑吐字撑高 DOM；监听内部包裹层高度变化同步吸底，避免底部被顶出边界。
-	// 已展开的非流式小窗同样监听：内容收缩（如折叠条目）导致实际贴底时也要恢复吸底并撤销外层浮标。
+	// 已展开的非流式小窗同样监听：内容收缩（如折叠条目）导致实际贴底时也要恢复吸底并撤销外层浮标；
+	// 但已完成小窗不主动拉到底（避免手动展开时初始回调把历史过程滚走），触摸中不抢先恢复吸底。
 	useEffect(() => {
 		if (!expanded) return;
 		const contentEl = workContentRef.current;
 		if (!contentEl || typeof ResizeObserver === "undefined") return;
 		const ro = new ResizeObserver(() => {
+			if (workTouchingRef.current) return;
 			const el = workScrollRef.current;
 			if (el && !stickWorkBottomRef.current) {
 				const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
 				if (gap <= 1) setWorkStick(true);
 			}
-			syncWorkScrollBottom();
+			if (isWorking) syncWorkScrollBottom();
 		});
 		ro.observe(contentEl);
 		return () => ro.disconnect();
-	}, [expanded, setWorkStick, syncWorkScrollBottom]);
+	}, [expanded, isWorking, setWorkStick, syncWorkScrollBottom]);
 
 	const prevScrollBottomNonceRef = useRef(scrollBottomNonce);
 	useLayoutEffect(() => {
@@ -258,8 +260,9 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 		if (!el) return;
 		const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
 		if (performance.now() < workProgUntilRef.current) {
-			// 程序化保护窗内忽略自身滚动触发的判脱离，但彻底贴底时恢复吸底（幂等）
-			if (gap <= 1) setWorkStick(true);
+			// 程序化保护窗内忽略自身滚动触发的判脱离，但彻底贴底且未往回拉时恢复吸底（幂等），
+			// 避免与保护窗内的滚轮上翻意图冲突
+			if (gap <= 1 && el.scrollTop >= lastWorkScrollTopRef.current - 0.5) setWorkStick(true);
 			return;
 		}
 		if (workTouchingRef.current) {
@@ -342,6 +345,10 @@ export const TurnWorkCluster = memo(function TurnWorkCluster({
 				setWorkStick(true);
 				// 触摸小窗时 onWorkTouchLock 会让外层脱离吸底；即使此前未上报脱离，松手贴底时也补发通知让外层恢复跟随
 				if (!wasAway) onWorkAwayChange?.(clusterId, false);
+			} else {
+				// 松手时未贴底：同步为脱离态，避免触摸锁已挂起外层但小窗未上报 away 导致外层无法回收
+				setWorkStick(false);
+				userInspectedRef.current = true;
 			}
 		}
 	};

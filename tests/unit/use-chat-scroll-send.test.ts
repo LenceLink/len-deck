@@ -343,4 +343,79 @@ describe("useChatScroll — 用户发送后的强制贴底", () => {
 		expect(fsmRef.current.mode).toBe("pinned-reply-top");
 		expect(h.getScrollTop()).toBe(1197);
 	});
+
+	it("工作小窗挂起与恢复能保持 pinned-reply-top 停靠模式", () => {
+		const h = mountHarness({ messages, isStreaming: true });
+		act(() => {
+			h.api.pinToBottom();
+		});
+		expect(h.getScrollTop()).toBe(1197);
+		expect(h.api.stickBottom).toBe(false);
+		expect(h.api.stickRef.current).toBe(true);
+
+		act(() => {
+			h.api.suspendStickForWork();
+		});
+		expect(h.api.stickRef.current).toBe(false);
+		expect(h.api.escapedRef.current).toBe(true);
+
+		// 挂起期间外层 scrollTop 未变：恢复后重新对齐停靠点并回到 pinned-reply-top
+		act(() => {
+			h.api.resumeStickAfterWork();
+		});
+		expect(h.getScrollTop()).toBe(1197);
+		expect(h.api.stickBottom).toBe(false);
+		expect(h.api.stickRef.current).toBe(true);
+		expect(h.api.escapedRef.current).toBe(false);
+	});
+
+	it("工作小窗挂起期间外层被用户滚动改动，恢复时不得拉回", () => {
+		const h = mountHarness({ messages, isStreaming: true });
+		act(() => {
+			h.api.pinToBottom();
+		});
+		expect(h.getScrollTop()).toBe(1197);
+
+		act(() => {
+			h.api.suspendStickForWork();
+		});
+		h.scrollEl.scrollTop = 1150;
+		act(() => {
+			h.api.resumeStickAfterWork();
+		});
+		expect(h.getScrollTop()).toBe(1150);
+		expect(h.api.stickRef.current).toBe(false);
+		expect(h.api.escapedRef.current).toBe(true);
+	});
+
+	it("无挂起快照时 resumeStickAfterWork 不清除外层上翻保护窗", () => {
+		const h = mountHarness({ messages: messages.slice(0, 1), isStreaming: true });
+		// 外层近底轻微上翻（距底 10px <36px）进入用户自由浏览并开启上翻保护窗
+		h.scrollEl.scrollTop = 1390;
+		act(() => {
+			h.api.handleWheel({ deltaY: -10 } as unknown as React.WheelEvent<HTMLDivElement>);
+		});
+		expect(h.api.escapedRef.current).toBe(true);
+
+		// 无工作小窗挂起快照时的重复贴底通知不得清保护窗
+		act(() => {
+			h.api.resumeStickAfterWork();
+		});
+		expect(h.api.escapedRef.current).toBe(true);
+
+		// 即便状态回到跟随，500ms 保护窗内 pinToBottom 仍应尊重上翻意图，不拉回底部
+		act(() => {
+			h.api.dispatchFsm({
+				type: "USER_REACH_BOTTOM",
+				finalReplyId: null,
+				explicitDownward: false,
+				canExempt: false,
+			});
+		});
+		expect(h.api.stickRef.current).toBe(true);
+		act(() => {
+			h.api.pinToBottom();
+		});
+		expect(h.getScrollTop()).toBe(1390);
+	});
 });

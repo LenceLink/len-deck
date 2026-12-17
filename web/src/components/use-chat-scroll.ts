@@ -25,6 +25,7 @@ import {
 	shouldPinOnLayoutGrowth,
 	type ChatScrollFsmEvent,
 	type ChatScrollFsmState,
+	type ChatScrollMode,
 } from "./chat-scroll-fsm";
 import {
 	AUTO_LOAD_EARLIER_SETTLE_MS,
@@ -113,6 +114,9 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 	const touchLastXRef = useRef(0);
 	const touchHorizontalLockedRef = useRef(false); // 本手势已锁为横向（如左/右滑开抽屉），忽略纵向判向
 	const touchInnerElRef = useRef<HTMLElement | null>(null); // 起点命中的可滚动内层容器：仅当内层 scrollTop > 0 时不脱离外层吸底
+	// 工作小窗挂起外层跟随时的快照（原跟随模式 + 脱离时 scrollTop）：仅用于回收由工作小窗触发的脱离，
+	// 避免误拉回用户在外层主动上翻的自由浏览态；脱离前模式用于恢复 pinned-reply-top
+	const workSuspendRef = useRef<{ mode: ChatScrollMode; scrollTop: number } | null>(null);
 	const rawFinalReplyId = findFinalReplyMessageId(messages);
 	const rawFinalReplyIdRef = useRef<string | null>(rawFinalReplyId);
 	rawFinalReplyIdRef.current = rawFinalReplyId;
@@ -172,6 +176,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 
 	const pauseForSelection = useCallback(() => {
 		clearScrollTimers();
+		workSuspendRef.current = null;
 		dispatchFsm({ type: "USER_ESCAPE" });
 	}, [clearScrollTimers, dispatchFsm]);
 
@@ -192,27 +197,12 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			clearTimeout(pendingPromptTimerRef.current);
 			pendingPromptTimerRef.current = null;
 		}
+		// 用户主动脱离（滚轮/触摸上滑/键盘/中键）或其它脱离一律作废工作小窗挂起快照，避免事后误拉回
+		workSuspendRef.current = null;
 		userUpwardGestureTimeRef.current = Date.now();
 		progUntilRef.current = 0;
 		dispatchFsm({ type: "USER_ESCAPE" });
 	}, [clearScrollTimers, dispatchFsm, progUntilRef]);
-
-	// 工作小窗翻看/触摸会让外层脱离自动贴底；小窗回到底部且外层本身贴底时恢复跟随，
-	// 避免外层停在 user-free 导致「回到底部」浮标常驻（用户在外层主动上翻离开底部时不拉回）。
-	const resumeStickIfAtBottom = useCallback(() => {
-		const el = scrollRef.current;
-		if (!el) return;
-		const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 36;
-		if (!nearBottom) return;
-		if (isFsmAutoFollowing(readFsm())) return;
-		userUpwardGestureTimeRef.current = 0;
-		dispatchFsm({
-			type: "USER_REACH_BOTTOM",
-			finalReplyId: finalReplyKeyRef.current,
-			explicitDownward: false,
-			canExempt: false,
-		});
-	}, [scrollRef, readFsm, dispatchFsm]);
 
 	const pinToBottom = useCallback(
 		(force = false) => {
@@ -249,12 +239,67 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		[scrollRef, readFsm, dispatchFsm, progUntilRef],
 	);
 
+	/**
+	 * 工作小窗翻看/触摸会挂起外层自动贴底（如流式正文吐字、防穿透锁场景），
+	 * 脱离前记录快照供小窗回底后按原模式恢复；外层本就处于自由浏览时不接管。
+	 */
+	const suspendStickForWork = useCallback(() => {
+		const el = scrollRef.current;
+		const cur = readFsm();
+		// 首次挂起（仍处于自动跟随）记录脱离前模式与 scrollTop；多小窗/重复通知已脱离时保留既有快照
+		const snapshot =
+			el && isFsmAutoFollowing(cur) ? { mode: cur.mode, scrollTop: el.scrollTop } : workSuspendRef.current;
+		disengageStick();
+		workSuspendRef.current = snapshot;
+	}, [disengageStick, readFsm, scrollRef]);
+
+	/**
+	 * 工作小窗回到底部后按快照恢复外层跟随：
+	 * - 无快照（外层用户主动自由浏览）直接返回，不拉回、不清外层上翻保护窗；
+	 * - 挂起期间外层 scrollTop 被改动（用户滚动过外层）则丢弃快照，不抢控制权；
+	 * - scrollTop 未变但流式正文增高 ≥36px 时仍按原模式恢复并立即对齐（修复触摸锁期间外层增高后浮标常驻）；
+	 * - 原模式为 pinned-reply-top 时由 pinToBottom 重新计算停靠点并 PIN_SETTLED 切回。
+	 */
+	const resumeStickAfterWork = useCallback(() => {
+		const el = scrollRef.current;
+		const snapshot = workSuspendRef.current;
+		if (!el || !snapshot) return;
+		const cur = readFsm();
+		if (isFsmAutoFollowing(cur)) {
+			workSuspendRef.current = null;
+			return;
+		}
+		if (cur.mode !== "user-free") {
+			workSuspendRef.current = null;
+			return;
+		}
+		if (Math.abs(el.scrollTop - snapshot.scrollTop) > 2) {
+			// 外层位置已被用户改动（主动上翻/跳转等）：作废快照，不把用户拉回底部
+			workSuspendRef.current = null;
+			return;
+		}
+		workSuspendRef.current = null;
+		// 仅确认是工作小窗挂起时清除上翻保护窗并恢复原跟随模式
+		userUpwardGestureTimeRef.current = 0;
+		touchEndUpwardTimeRef.current = 0;
+		touchMovedUpwardRef.current = false;
+		dispatchFsm({
+			type: "USER_REACH_BOTTOM",
+			finalReplyId: finalReplyKeyRef.current,
+			explicitDownward: false,
+			canExempt: false,
+		});
+		// 按原模式立即对齐：超长回复停靠由 pinToBottom 重新计算并 PIN_SETTLED 回 pinned-reply-top
+		pinToBottom();
+	}, [scrollRef, readFsm, dispatchFsm, pinToBottom]);
+
 	// 区分用户主动回底（强拉到底并按条件豁免当前最终回复）与系统自动滚底（不覆盖豁免标记且尊重最终回复刹车）
 	const scrollToBottomInternal = useCallback(
 		(userInitiated: boolean) => {
 			const el = scrollRef.current;
 			if (!el) return;
 			clearScrollTimers();
+			workSuspendRef.current = null;
 			userUpwardGestureTimeRef.current = 0;
 			touchEndUpwardTimeRef.current = 0;
 			touchMovedUpwardRef.current = false;
@@ -328,6 +373,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				const innerScroll = isScrollableInnerTarget(e.target);
 				if (innerScroll && innerScroll.scrollTop + innerScroll.clientHeight < innerScroll.scrollHeight - 1) return;
 				onUserScroll?.();
+				workSuspendRef.current = null;
 				userUpwardGestureTimeRef.current = 0;
 				const el = scrollRef.current;
 				if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 96) {
@@ -421,6 +467,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 					return;
 				}
 				onUserScroll?.();
+				workSuspendRef.current = null;
 				touchMovedUpwardRef.current = false;
 				userUpwardGestureTimeRef.current = 0;
 				touchEndUpwardTimeRef.current = 0;
@@ -547,6 +594,8 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			escaped: isFsmEscaped(afterDecision),
 		});
 		if (shouldEscape) {
+			// 用户在外层主动向上滚离底部：作废工作小窗挂起快照，后续小窗回底绝不拉回外层
+			workSuspendRef.current = null;
 			dispatchFsm({ type: "USER_ESCAPE" });
 		} else if (shouldReassert) {
 			pinToBottom();
@@ -557,6 +606,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			if (dSt < 0) {
 			} else if (nearBottom && (dSt > 0 || !isFsmEscaped(curFsm))) {
 				// 用户脱离粘底/停靠后主动向下滚到底（含手机触摸惯性滑到底、滚轮、拖动滚动条），由状态机按条件豁免当前最终回复
+				workSuspendRef.current = null;
 				dispatchFsm({
 					type: "USER_REACH_BOTTOM",
 					finalReplyId: finalReplyKeyRef.current,
@@ -641,6 +691,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		if (convChanged) {
 			pendingPromptRef.current = false;
 			prePromptReplyIdsRef.current.clear();
+			workSuspendRef.current = null;
 			if (pendingPromptTimerRef.current) {
 				clearTimeout(pendingPromptTimerRef.current);
 				pendingPromptTimerRef.current = null;
@@ -847,6 +898,7 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 				disengageStick();
 			} else if (e.deltaY > 0) {
 				userUpwardGestureTimeRef.current = 0;
+				workSuspendRef.current = null;
 				if (el.scrollHeight - el.scrollTop - el.clientHeight < 96) {
 					dispatchFsm({
 						type: "USER_REACH_BOTTOM",
@@ -888,7 +940,8 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		scrollToBottom,
 		pinToBottom,
 		disengageStick,
-		resumeStickIfAtBottom,
+		suspendStickForWork,
+		resumeStickAfterWork,
 		pauseForSelection,
 		suppressAutoPin,
 		handleWheel,
