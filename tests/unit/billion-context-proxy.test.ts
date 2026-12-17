@@ -155,4 +155,44 @@ describe("billion-context-proxy external reuse and admin URL sync", () => {
 		expect(res.proxyKey).toBe("");
 		expect(res.env.CLOUD_CODE_URL).toBeUndefined();
 	});
+
+	it("探活超时时短暂退避重试一次，应对 bili 短暂事件循环阻塞", async () => {
+		delete process.env.PI_WEB_BILI_URL;
+		delete process.env.PI_WEB_BILI_PORT;
+
+		let healthCount = 0;
+		const server = http.createServer((req, res) => {
+			if (req.url === "/__bili/health") {
+				healthCount += 1;
+				if (healthCount === 1) {
+					// 首次故意挂起触发超时
+					return;
+				}
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(JSON.stringify({ ok: true, version: "0.1.999", pid: 12345 }));
+				return;
+			}
+			if (req.url === "/__bili/stats") {
+				// 首次回退 stats 同样挂起触发超时
+				return;
+			}
+			res.writeHead(404);
+			res.end();
+		});
+
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+		const port = (server.address() as AddressInfo).port;
+		try {
+			const endpoint = await ensureBillionContextProxyReady({
+				probePorts: [port],
+				probeTimeoutMs: 50,
+				retryDelayMs: 20,
+			});
+			expect(endpoint.port).toBe(port);
+			expect(healthCount).toBe(2);
+		} finally {
+			server.closeAllConnections?.();
+			await new Promise<void>((resolve) => server.close(() => resolve()));
+		}
+	});
 });

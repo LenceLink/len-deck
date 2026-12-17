@@ -123,9 +123,15 @@ export function resolveBiliBinary(): string {
 	return "bili";
 }
 
-const BILI_PROBE_TIMEOUT_MS = 1500;
+const BILI_PROBE_TIMEOUT_MS = 3000;
+const BILI_PROBE_RETRY_DELAY_MS = 300;
 const BILI_HEALTH_MAX_BYTES = 64 * 1024;
 const BILI_STATS_MAX_BYTES = 4 * 1024 * 1024;
+
+interface ProbeJsonResult {
+	ok: boolean;
+	timedOut: boolean;
+}
 
 function probeBiliJson(
 	host: string,
@@ -133,15 +139,16 @@ function probeBiliJson(
 	endpointPath: string,
 	validate: (parsed: Record<string, unknown>) => boolean,
 	maxBytes: number,
-): Promise<boolean> {
+	timeoutMs = BILI_PROBE_TIMEOUT_MS,
+): Promise<ProbeJsonResult> {
 	return new Promise((resolve) => {
 		let settled = false;
-		const finish = (ok: boolean) => {
+		const finish = (ok: boolean, timedOut = false) => {
 			if (settled) return;
 			settled = true;
-			resolve(ok);
+			resolve({ ok, timedOut });
 		};
-		const req = http.get({ host, port, path: endpointPath, timeout: BILI_PROBE_TIMEOUT_MS }, (res) => {
+		const req = http.get({ host, port, path: endpointPath, timeout: timeoutMs }, (res) => {
 			if (res.statusCode !== 200) {
 				res.resume();
 				finish(false);
@@ -173,24 +180,50 @@ function probeBiliJson(
 		});
 		req.on("timeout", () => {
 			req.destroy();
-			finish(false);
+			finish(false, true);
 		});
 		req.on("error", () => finish(false));
 	});
 }
 
-async function probeBiliInstance(host: string, port: number): Promise<boolean> {
+async function probeBiliInstanceOnce(host: string, port: number, timeoutMs: number): Promise<ProbeJsonResult> {
 	// 优先请求轻量的 /__bili/health（固定体积，不随历史会话增长）
-	const healthy = await probeBiliJson(
+	const health = await probeBiliJson(
 		host,
 		port,
 		"/__bili/health",
 		(parsed) => parsed.ok === true && (typeof parsed.version === "string" || typeof parsed.pid === "number"),
 		BILI_HEALTH_MAX_BYTES,
+		timeoutMs,
 	);
-	if (healthy) return true;
+	if (health.ok) return health;
 	// 兼容旧版或仅实现 /__bili/stats 的场景，放宽至 4MB 上限
-	return probeBiliJson(host, port, "/__bili/stats", (parsed) => Array.isArray(parsed.sessions), BILI_STATS_MAX_BYTES);
+	const stats = await probeBiliJson(
+		host,
+		port,
+		"/__bili/stats",
+		(parsed) => Array.isArray(parsed.sessions),
+		BILI_STATS_MAX_BYTES,
+		timeoutMs,
+	);
+	return { ok: stats.ok, timedOut: health.timedOut || stats.timedOut };
+}
+
+async function probeBiliInstance(
+	host: string,
+	port: number,
+	timeoutMs = BILI_PROBE_TIMEOUT_MS,
+	retryDelayMs = BILI_PROBE_RETRY_DELAY_MS,
+): Promise<boolean> {
+	const first = await probeBiliInstanceOnce(host, port, timeoutMs);
+	if (first.ok) return true;
+	// 仅在探活超时的情况下退避重试一次（应对 bili 主线程短暂事件循环阻塞）；连接拒绝或 401/404 直接返回
+	if (!first.timedOut) return false;
+	if (retryDelayMs > 0) {
+		await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+	}
+	const second = await probeBiliInstanceOnce(host, port, timeoutMs);
+	return second.ok;
 }
 
 interface ExternalBiliResolution {
@@ -198,7 +231,15 @@ interface ExternalBiliResolution {
 	checkedTargets: string[];
 }
 
-async function resolveExternalBili(probePorts?: readonly number[]): Promise<ExternalBiliResolution> {
+interface ProbeExternalBiliOptions {
+	probePorts?: readonly number[];
+	probeTimeoutMs?: number;
+	retryDelayMs?: number;
+}
+
+async function resolveExternalBili(options?: ProbeExternalBiliOptions): Promise<ExternalBiliResolution> {
+	const timeoutMs = options?.probeTimeoutMs ?? BILI_PROBE_TIMEOUT_MS;
+	const retryDelayMs = options?.retryDelayMs ?? BILI_PROBE_RETRY_DELAY_MS;
 	const rawUrl = process.env.PI_WEB_BILI_URL?.trim();
 	if (rawUrl) {
 		try {
@@ -209,7 +250,7 @@ async function resolveExternalBili(probePorts?: readonly number[]): Promise<Exte
 				: `${u.origin}/bili/${DEFAULT_CLOUD_CODE_UPSTREAM}`;
 			// 显式指定 http 外部地址时同样探活 bili 实例，避免指向已停止实例时静默失败
 			if (u.protocol === "http:") {
-				const ok = await probeBiliInstance(u.hostname, port);
+				const ok = await probeBiliInstance(u.hostname, port, timeoutMs, retryDelayMs);
 				if (!ok) {
 					return { endpoint: null, checkedTargets: [`${u.hostname}:${port}`] };
 				}
@@ -224,14 +265,14 @@ async function resolveExternalBili(probePorts?: readonly number[]): Promise<Exte
 	if (Number.isInteger(envPort) && envPort > 0 && envPort <= 65535) {
 		candidates.push(envPort);
 	}
-	const ports = probePorts ?? DEFAULT_EXTERNAL_BILI_PORTS;
+	const ports = options?.probePorts ?? DEFAULT_EXTERNAL_BILI_PORTS;
 	for (const port of ports) {
 		if (!candidates.includes(port)) {
 			candidates.push(port);
 		}
 	}
 	for (const port of candidates) {
-		if (await probeBiliInstance(DEFAULT_BILI_HOST, port)) {
+		if (await probeBiliInstance(DEFAULT_BILI_HOST, port, timeoutMs, retryDelayMs)) {
 			return {
 				endpoint: { port, cloudCodeUrl: buildCloudCodeUrl(port) },
 				checkedTargets: candidates.map((p) => `${DEFAULT_BILI_HOST}:${p}`),
@@ -271,10 +312,10 @@ export function buildBiliModelProxyUrl(port: number, api: string | undefined, ba
  * 探测并复用运行中的外部 bili 代理（默认依次检查 18787/18788/8787）；
  * 探测不到时直接报错，不再兜底自启新的本地 bili 子进程，避免多实例冲突
  */
-export async function ensureBillionContextProxyReady(options?: {
-	probePorts?: readonly number[];
-}): Promise<BillionContextProxyEndpoint> {
-	const { endpoint, checkedTargets } = await resolveExternalBili(options?.probePorts);
+export async function ensureBillionContextProxyReady(
+	options?: ProbeExternalBiliOptions,
+): Promise<BillionContextProxyEndpoint> {
+	const { endpoint, checkedTargets } = await resolveExternalBili(options);
 	if (endpoint) {
 		setExternalPort(endpoint.port);
 		return endpoint;
