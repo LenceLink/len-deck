@@ -237,7 +237,7 @@ describe("page conversation order", () => {
 		]);
 	});
 
-	it("unified display comparator ranks promoted > running > preferTop > modified > key", () => {
+	it("unified display comparator ranks running > promoted > preferTop > modified > key", () => {
 		const key = (overrides: Record<string, unknown>) => ({
 			promoted: 0,
 			key: 0,
@@ -254,7 +254,16 @@ describe("page conversation order", () => {
 			key({ key: 2, modified: 10, running: true, createdAt: 500 }),
 			key({ key: 1, modified: 1, promoted: 2 }),
 			key({ key: 0, modified: 999, promoted: 1 }),
+			key({ key: 6, modified: 5, running: true, createdAt: 50, promoted: 1 }),
+			key({ key: 7, modified: 1, running: true, createdAt: 10, promoted: 2 }),
 		];
-		expect([...items].sort(compareConversationOrderKeys).map((item) => item.key)).toEqual([1, 0, 2, 3, 4, 5]);
+		// 运行中始终压在已发送但空闲的会话之上；同为运行中时 promoted 优先，其次 createdAt 倒序
+		expect([...items].sort(compareConversationOrderKeys).map((item) => item.key)).toEqual([7, 6, 2, 3, 1, 0, 4, 5]);
+		expect(
+			compareConversationOrderKeys(
+				key({ key: 9, running: true, modified: 1 }),
+				key({ key: 8, promoted: 99, modified: 999 }),
+			),
+		).toBeLessThan(0);
 	});
 });

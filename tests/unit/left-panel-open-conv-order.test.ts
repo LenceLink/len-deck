@@ -1202,6 +1202,61 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 		expect(titles()).toEqual(["在线外部会话", "历史会话"]);
 	});
 
+	it("运行中的外部/子代理会话排在已发送置顶但空闲的历史会话之上", () => {
+		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
+		const activeConv = {
+			id: "c-active",
+			sessionId: "s-active",
+			sessionFile: "/test/active.jsonl",
+			cwd: "/test",
+			title: "当前运行会话",
+			messageCount: 2,
+			isStreaming: true,
+			isSubagent: false,
+			modified: 100,
+			rowKind: "open" as const,
+		};
+		const idleConv = {
+			id: "c-idle",
+			sessionId: "s-idle",
+			sessionFile: "/test/idle.jsonl",
+			cwd: "/test",
+			title: "继续按钮无响应",
+			messageCount: 2,
+			isStreaming: false,
+			isSubagent: false,
+			modified: 200,
+			rowKind: "history" as const,
+		};
+		const sessions = [{ path: "/test/idle.jsonl", sessionId: "s-idle", name: "继续按钮无响应", modified: 200 }];
+		const elsewhere = [
+			{
+				title: "[系统约束：当前处于 pi-delegate 子任务环境]",
+				cwd: "/test",
+				isStreaming: true,
+				owner: "pi-delegate-3",
+				convId: "delegate-conv",
+				sessionFile: "/test/delegate.jsonl",
+			},
+		];
+		const { container, rerender } = mountLeftPanel({
+			conversations: [activeConv, idleConv],
+			sessions,
+			elsewhere,
+		});
+		const titles = () =>
+			Array.from(container.querySelectorAll(".lp-project-tree-children .conv-title-text"), (node) =>
+				node.textContent?.trim(),
+			);
+		// 空闲会话后发送，promoted 更高；但运行中的外部会话仍必须排在它上面
+		act(() => {
+			recordUserPrompt({ cwd: "/test", conversationId: "c-active" }, [activeConv, idleConv]);
+			recordUserPrompt({ cwd: "/test", conversationId: "c-idle" }, [activeConv, idleConv]);
+		});
+		rerender({ conversations: [activeConv, idleConv], sessions, elsewhere });
+		expect(titles()).toEqual(["当前运行会话", "[系统约束：当前处于 pi-delegate 子任务环境]", "继续按钮无响应"]);
+	});
+
 	it("同一父行下的子代理按统一比较器排序（初始化后新增的较新子代理排在前面）", () => {
 		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
 		saveShowSubagents(true);

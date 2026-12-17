@@ -24,14 +24,14 @@ export interface ConversationOrderSortKey {
 
 /**
  * 左栏最终展示顺序单源（项目内运行中对话与历史会话共用）：
- * 1. 用户发送消息置顶（promoted，后发送的在前）
- * 2. 运行中置顶（按创建时间倒序，缺省用修改时间）
- * 3. 非运行项：在线外部会话 preferTop 优先，其余按修改时间倒序
+ * 1. 运行中置顶（避免后台/子代理新拉起的运行会话被已发送但空闲的会话压住）
+ * 2. 用户发送消息置顶（promoted，后发送的在前）
+ * 3. 运行中按创建时间倒序（缺省用修改时间）；非运行项在线外部会话 preferTop 优先，其余按修改时间倒序
  * 4. 首次出现顺序 key 兜底，保证稳定
  */
 export function compareConversationOrderKeys(a: ConversationOrderSortKey, b: ConversationOrderSortKey): number {
-	if (a.promoted !== b.promoted) return b.promoted - a.promoted;
 	if (a.running !== b.running) return Number(b.running) - Number(a.running);
+	if (a.promoted !== b.promoted) return b.promoted - a.promoted;
 	if (a.running) {
 		const aTime = a.createdAt || a.modified;
 		const bTime = b.createdAt || b.modified;
