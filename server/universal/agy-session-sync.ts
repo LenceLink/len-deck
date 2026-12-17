@@ -171,8 +171,17 @@ export function buildAgyStatsFromMessages(
 	const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
 	let lastModel: string | undefined;
 	let lastCtxTokens: number | null = null;
+	// 记录同一用户轮次内已由前序流式消息 stepUsages（原生步）展开的 token 四元组计数，
+	// 避免历史重复落盘的 agy-wakeup-a-* 消息在全量重算 stats.tokens 时被重复累加。
+	const expandedNativeStepCounts = new Map<string, number>();
+	const makeTokSig = (inp: number, cr: number, cw: number, out: number) => `${inp}|${cr}|${cw}|${out}`;
 	for (const msg of messages) {
-		if (!msg || msg.role !== "assistant") continue;
+		if (!msg) continue;
+		if (msg.role === "user") {
+			expandedNativeStepCounts.clear();
+			continue;
+		}
+		if (msg.role !== "assistant") continue;
 		if (typeof msg.model === "string" && msg.model.trim()) {
 			lastModel = msg.model.trim();
 		}
@@ -184,6 +193,10 @@ export function buildAgyStatsFromMessages(
 				const out = s.outputTokens ?? 0;
 				const cr = s.cacheReadTokens ?? 0;
 				const cw = s.cacheWriteTokens ?? 0;
+				if (s.source !== "bili") {
+					const sig = makeTokSig(inp, cr, cw, out);
+					expandedNativeStepCounts.set(sig, (expandedNativeStepCounts.get(sig) ?? 0) + 1);
+				}
 				tokens.input += inp;
 				tokens.output += out;
 				tokens.cacheRead += cr;
@@ -196,6 +209,14 @@ export function buildAgyStatsFromMessages(
 			const out = msg.usage.outputTokens ?? 0;
 			const cr = msg.usage.cacheReadTokens ?? 0;
 			const cw = msg.usage.cacheWriteTokens ?? 0;
+			if (msg.id.startsWith("agy-wakeup-a-") && expandedNativeStepCounts.size > 0) {
+				const sig = makeTokSig(inp, cr, cw, out);
+				const remain = expandedNativeStepCounts.get(sig) ?? 0;
+				if (remain > 0) {
+					expandedNativeStepCounts.set(sig, remain - 1);
+					continue;
+				}
+			}
 			tokens.input += inp;
 			tokens.output += out;
 			tokens.cacheRead += cr;
@@ -932,6 +953,8 @@ export interface FindAgyTurnWatermarkOptions {
 	minStepIndex?: number;
 	lastAssistantText?: string;
 	existingMessageIds?: string[];
+	/** 本轮助手消息已落盘的最后一步原生 token 用量签名（用于末尾文本被截断、纯工具调用或流式中断时精确对齐 step_index） */
+	lastStepUsage?: { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number };
 	/** 本地会话最后一条 user 消息之后尚无已落盘助手/工具输出（如首轮中断后重启恢复），水位线应停在最后一条 USER_INPUT 以便补回当轮工作记录 */
 	unansweredLastUser?: boolean;
 }
@@ -977,50 +1000,116 @@ export function findAgyTurnWatermark(convId: string, opts: FindAgyTurnWatermarkO
 		return Math.max(minStep, userStepIdx);
 	}
 	const startPos = Math.max(0, lastUserPos);
+	let textMatchIdx = -1;
 	// 若给出了本轮最终文本，优先在最后一轮内匹配，未命中则向前全局倒序搜索，防止外部已追加多轮时跳过中间对话
 	if (targetText) {
 		for (let i = startPos; i < steps.length; i++) {
 			const st = steps[i];
 			if (st?.type === "PLANNER_RESPONSE" && typeof st.content === "string" && st.content.trim() === targetText) {
 				const idx = st.step_index ?? i;
-				if (idx >= minStep) return idx;
+				if (idx >= minStep) {
+					textMatchIdx = idx;
+					break;
+				}
 			}
 		}
 		// 流式单轮内若拼接了多段回复（如后台任务续跑前的进度提示 + 最终结论），按末尾段落后缀倒序匹配最终 PLANNER_RESPONSE
-		for (let i = steps.length - 1; i >= startPos; i--) {
-			const st = steps[i];
-			if (st?.type !== "PLANNER_RESPONSE" || typeof st.content !== "string") continue;
-			const seg = st.content.trim();
-			if (seg && targetText.length > seg.length && targetText.endsWith(seg)) {
-				const idx = st.step_index ?? i;
-				if (idx >= minStep) return idx;
+		if (textMatchIdx < 0) {
+			for (let i = steps.length - 1; i >= startPos; i--) {
+				const st = steps[i];
+				if (st?.type !== "PLANNER_RESPONSE" || typeof st.content !== "string") continue;
+				const seg = st.content.trim();
+				if (seg && targetText.length > seg.length && targetText.endsWith(seg)) {
+					const idx = st.step_index ?? i;
+					if (idx >= minStep) {
+						textMatchIdx = idx;
+						break;
+					}
+				}
 			}
 		}
 		// 跨多轮场景：向前全局倒序匹配，确保不会跳过外部端新增的中间轮次
-		for (let i = startPos - 1; i >= 0; i--) {
-			const st = steps[i];
-			if (st?.type !== "PLANNER_RESPONSE" || typeof st.content !== "string") continue;
-			const seg = st.content.trim();
-			if (seg && (seg === targetText || (targetText.length > seg.length && targetText.endsWith(seg)))) {
-				const idx = st.step_index ?? i;
-				if (idx >= minStep) return idx;
+		if (textMatchIdx < 0) {
+			for (let i = startPos - 1; i >= 0; i--) {
+				const st = steps[i];
+				if (st?.type !== "PLANNER_RESPONSE" || typeof st.content !== "string") continue;
+				const seg = st.content.trim();
+				if (seg && (seg === targetText || (targetText.length > seg.length && targetText.endsWith(seg)))) {
+					const idx = st.step_index ?? i;
+					if (idx >= minStep) {
+						textMatchIdx = idx;
+						break;
+					}
+				}
+			}
+		}
+		// 容错：transcript.jsonl 对超长 content 截断或流式被中断时，若足够长的片段被包含在 targetText 内，取最大命中步号
+		if (textMatchIdx < 0) {
+			for (let i = steps.length - 1; i >= startPos; i--) {
+				const st = steps[i];
+				if (st?.type !== "PLANNER_RESPONSE" || typeof st.content !== "string") continue;
+				const seg = st.content.trim();
+				if (seg.length >= 40 && targetText.includes(seg)) {
+					const idx = st.step_index ?? i;
+					if (idx >= minStep) {
+						textMatchIdx = idx;
+						break;
+					}
+				}
 			}
 		}
 	}
-	// 若已有来自 agy 同步的消息 ID，直接取最大步号作为精确水位线，避免兜底落到最新一轮吞掉中间对话
+	// 按本轮已落盘的最后一步原生 token 签名倒序精确对齐 step_index：
+	// 不因 textMatchIdx 命中前文而早退（例如末尾是纯工具调用步、无新文本时，必须仍能通过 lastStepUsage 推进到尾步）；
+	// 若当前轮未命中（外部已追加新 USER_INPUT），允许向 startPos 之前倒序查找但仍受 minStep 约束。
+	let usageMatchIdx = -1;
+	if (opts.lastStepUsage) {
+		const uIn = opts.lastStepUsage.inputTokens ?? 0;
+		const uOut = opts.lastStepUsage.outputTokens ?? 0;
+		const uCache = opts.lastStepUsage.cacheReadTokens ?? 0;
+		const uCacheWrite = opts.lastStepUsage.cacheWriteTokens ?? 0;
+		if (uIn > 0 || uOut > 0 || uCache > 0 || uCacheWrite > 0) {
+			const scanUsageRange = (from: number, to: number): number => {
+				for (let i = from; i >= to; i--) {
+					const st = steps[i];
+					if (st?.type !== "PLANNER_RESPONSE") continue;
+					const idx = st.step_index ?? i;
+					if (idx < minStep) break;
+					const su = extractAgyStepUsage(st);
+					if (!su) continue;
+					if (
+						(su.inputTokens ?? 0) === uIn &&
+						(su.outputTokens ?? 0) === uOut &&
+						(su.cacheReadTokens ?? 0) === uCache &&
+						(su.cacheWriteTokens ?? 0) === uCacheWrite
+					) {
+						return idx;
+					}
+				}
+				return -1;
+			};
+			usageMatchIdx = scanUsageRange(steps.length - 1, startPos);
+			if (usageMatchIdx < 0 && startPos > 0) {
+				usageMatchIdx = scanUsageRange(startPos - 1, 0);
+			}
+		}
+	}
+	// 若已有来自 agy 同步的消息 ID，提取最大步号并与文本/用量候选取 max，避免早退漏掉更晚的已同步步骤
+	let existingMatchIdx = -1;
 	if (Array.isArray(opts.existingMessageIds) && opts.existingMessageIds.length > 0) {
-		let maxExistingStep = -1;
 		for (const id of opts.existingMessageIds) {
 			const m = /^agy-(?:wakeup-)?(?:u|a|tr|cmp|sys)-(\d+)$/.exec(id || "");
 			if (!m) continue;
 			const num = Number(m[1]);
-			if (Number.isFinite(num) && num <= transcriptMaxStep && num > maxExistingStep) {
-				maxExistingStep = num;
+			if (Number.isFinite(num) && num <= transcriptMaxStep && num > existingMatchIdx) {
+				existingMatchIdx = num;
 			}
 		}
-		if (maxExistingStep >= minStep && maxExistingStep >= 0) {
-			return maxExistingStep;
-		}
+		if (existingMatchIdx < minStep) existingMatchIdx = -1;
+	}
+	const bestMatched = Math.max(textMatchIdx, usageMatchIdx, existingMatchIdx);
+	if (bestMatched >= 0 && bestMatched >= minStep) {
+		return bestMatched;
 	}
 	// 未匹配到文本时，截至本轮出现 PLANNER_RESPONSE 之后的第一条异步唤醒 SYSTEM_MESSAGE 之前（跳过前置重启 Notice 与效率提醒）
 	let watermark = minStep;
@@ -1810,7 +1899,7 @@ function scheduleAgyBiliEnrich(cwd: string, targetId: string, convId: string, st
  */
 export function findAgyTurnLiveUsage(
 	convId: string,
-	opts?: { preSteer?: boolean },
+	opts?: { preSteer?: boolean; maxStepIndex?: number },
 ): {
 	latest: AgyMessageUsage;
 	turnOutputTokens: number;
@@ -1829,8 +1918,13 @@ export function findAgyTurnLiveUsage(
 	const stepItemsRev: Array<{ step: AgyTurnStepUsage; totalInput: number; tsMs: number | null }> = [];
 	let skippedTrailingSteerInput = false;
 	let turnStartMs: number | null = null;
+	const hasMaxStepBound = typeof opts?.maxStepIndex === "number" && opts.maxStepIndex >= 0;
 	for (let i = steps.length - 1; i >= 0; i--) {
 		const st = steps[i];
+		const stepIdx = typeof st?.step_index === "number" ? st.step_index : i;
+		if (hasMaxStepBound && stepIdx > opts!.maxStepIndex!) {
+			continue;
+		}
 		if (st?.type === "USER_INPUT") {
 			if (opts?.preSteer && !skippedTrailingSteerInput && stepItemsRev.length === 0) {
 				skippedTrailingSteerInput = true;

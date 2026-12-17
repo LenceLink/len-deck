@@ -3,7 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+	buildAgyStatsFromMessages,
 	collectAgyWakeupMessages,
+	findAgyTurnLiveUsage,
 	findAgyTurnWatermark,
 	getAgyTranscriptFingerprint,
 	rebuildAgyConversationFromTranscript,
@@ -960,5 +962,168 @@ describe("原生 agy 会话跨多轮同步连续性", () => {
 		expect(wakeup.maxStepIndex).toBe(3);
 		expect(wakeup.messages.some((m) => m.role === "user")).toBe(false);
 		expect(wakeup.messages.map((m) => m.role)).toEqual(["assistant", "toolResult", "assistant"]);
+	});
+
+	it("流式轮次跨越定时唤醒且尾部被中断时，按 lastStepUsage 对齐水位线且 syncAgyWakeupForConv 不重复追加已落盘步骤", () => {
+		const convId = "conv-wakeup-watermark-step-usage";
+		writeTranscript(tempHome, convId, [
+			{
+				step_index: 30,
+				type: "USER_INPUT",
+				status: "DONE",
+				content: "<USER_REQUEST>定时执行审查</USER_REQUEST>",
+				created_at: "2026-12-16T16:27:08Z",
+			},
+			{
+				step_index: 34,
+				type: "PLANNER_RESPONSE",
+				status: "DONE",
+				content: "已设定定时器",
+				input_tokens: 2813,
+				cache_read_tokens: 25872,
+				output_tokens: 127,
+				created_at: "2026-12-16T16:27:24Z",
+			},
+			{
+				step_index: 35,
+				type: "SYSTEM_MESSAGE",
+				status: "DONE",
+				content: "[Message] timer fired",
+				created_at: "2026-12-16T22:35:18Z",
+			},
+			{
+				step_index: 36,
+				type: "PLANNER_RESPONSE",
+				status: "DONE",
+				content: "",
+				tool_calls: [{ name: "update_steps", args: {} }],
+				input_tokens: 29387,
+				cache_read_tokens: 0,
+				output_tokens: 570,
+				created_at: "2026-12-16T22:35:18Z",
+			},
+			{
+				step_index: 118,
+				type: "PLANNER_RESPONSE",
+				status: "DONE",
+				content: "",
+				tool_calls: [{ name: "update_steps", args: {} }],
+				input_tokens: 3109,
+				cache_read_tokens: 125540,
+				output_tokens: 226,
+				created_at: "2026-12-16T22:50:12Z",
+			},
+			{
+				step_index: 120,
+				type: "PLANNER_RESPONSE",
+				status: "CANCELED",
+				content: "已完成审查（被重启中断的半截文本）",
+				input_tokens: 2389,
+				cache_read_tokens: 126600,
+				output_tokens: 2690,
+				created_at: "2026-12-16T22:50:21Z",
+			},
+		]);
+
+		// 1) findAgyTurnWatermark：即使前文精确命中 step 34（"已设定定时器"）且末尾是纯工具步，也不能早退，必须按 lastStepUsage 推进到 step 118
+		const wmExactPrevText = findAgyTurnWatermark(convId, {
+			minStepIndex: 34,
+			lastAssistantText: "已设定定时器",
+			lastStepUsage: { inputTokens: 3109, cacheReadTokens: 125540, outputTokens: 226 },
+		});
+		expect(wmExactPrevText).toBe(118);
+
+		const wm = findAgyTurnWatermark(convId, {
+			minStepIndex: 34,
+			lastAssistantText: "已设定定时器\n已完成审查（流式未完整落盘）",
+			lastStepUsage: { inputTokens: 3109, cacheReadTokens: 125540, outputTokens: 226 },
+		});
+		expect(wm).toBe(118);
+
+		// 1.5) findAgyTurnLiveUsage 传入 maxStepIndex=118 时，必须截断后续唤醒步 120，避免异步补刷把新唤醒步并入旧消息 stepUsages
+		const boundedLive = findAgyTurnLiveUsage(convId, { maxStepIndex: 118 });
+		expect(boundedLive?.stepUsages.map((s) => s.inputTokens)).toEqual([2813, 29387, 3109]);
+
+		// 1.6) buildAgyStatsFromMessages 对历史已落盘的重复 agy-wakeup-a-* 消息自动按原生四元组去重，不双计 stats.tokens
+		const dedupStats = buildAgyStatsFromMessages([
+			{
+				id: "u-1",
+				role: "user",
+				content: [{ type: "text", text: "定时执行审查" }],
+				timestamp: 1,
+			},
+			{
+				id: "a-1",
+				role: "assistant",
+				content: [{ type: "text", text: "已设定定时器" }],
+				timestamp: 2,
+				stepUsages: [
+					{ label: "回复", inputTokens: 2813, cacheReadTokens: 25872, cacheWriteTokens: 0, outputTokens: 127 },
+					{ label: "update_steps", inputTokens: 29387, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 570 },
+				],
+			},
+			{
+				id: "agy-wakeup-a-36",
+				role: "assistant",
+				content: [{ type: "text", text: "" }],
+				timestamp: 3,
+				usage: { inputTokens: 29387, cacheReadTokens: 0, outputTokens: 570, cacheWriteTokens: 0 },
+			},
+		]);
+		expect(dedupStats.stats.tokens.input).toBe(2813 + 29387);
+		expect(dedupStats.stats.tokens.output).toBe(127 + 570);
+
+		// 2) syncAgyWakeupForConv：即便 agySyncedStep 因服务重启滞留在 34，也应向上校准到 118，只补 step 120，绝不重复追加 step 36 / 118
+		const conv = {
+			id: "uconv-wakeup-dup-guard",
+			engine: "agy-quick",
+			driverSessionId: convId,
+			isEphemeral: false,
+			agySyncedStep: 34,
+			lastModel: "gemini-4-neon-medium",
+			updatedAt: Date.now(),
+			messages: [
+				{
+					id: "u-1",
+					role: "user",
+					content: [{ type: "text", text: "定时执行审查" }],
+					timestamp: Date.parse("2026-12-16T16:27:08Z"),
+				},
+				{
+					id: "a-1",
+					role: "assistant",
+					content: [{ type: "text", text: "已设定定时器\n已完成审查（流式未完整落盘）" }],
+					timestamp: Date.parse("2026-12-16T16:27:08Z"),
+					stepUsages: [
+						{ label: "回复", inputTokens: 2813, cacheReadTokens: 25872, outputTokens: 127 },
+						{ label: "update_steps", inputTokens: 29387, cacheReadTokens: 0, outputTokens: 570 },
+						{ label: "update_steps", inputTokens: 3109, cacheReadTokens: 125540, outputTokens: 226 },
+					],
+				},
+			],
+		};
+
+		const proto = UniversalSession.prototype as unknown as Record<string, any>;
+		const fakeSession = {
+			conversations: new Map([[conv.id, conv]]),
+			agyWatchers: new Map(),
+			agyRollbackSyncSuppressed: new Set(),
+			disposed: false,
+			currentModel: "gemini-4-neon-medium",
+			store: { queueWrite: () => {}, loadConversation: () => conv },
+			isConvStreaming: () => false,
+			isConvStreamingLocal: () => false,
+			flushSnapshot: () => {},
+			refreshSessions: async () => {},
+			extractLastAssistantText: proto.extractLastAssistantText,
+			extractLastStreamingAssistantStepUsage: proto.extractLastStreamingAssistantStepUsage,
+			reconcileAgyStatsFromMessages: proto.reconcileAgyStatsFromMessages,
+		};
+
+		expect(proto.syncAgyWakeupForConv.call(fakeSession, conv, "/tmp", false)).toBe(true);
+		expect(conv.agySyncedStep).toBe(120);
+		expect(conv.messages.some((m) => m.id === "agy-wakeup-a-36")).toBe(false);
+		expect(conv.messages.some((m) => m.id === "agy-wakeup-a-118")).toBe(false);
+		expect(conv.messages.some((m) => m.id === "agy-wakeup-a-120")).toBe(true);
 	});
 });

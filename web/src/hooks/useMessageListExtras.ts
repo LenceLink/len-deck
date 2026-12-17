@@ -212,10 +212,21 @@ export function useTurnWorkMetrics({
 			totalInput: number;
 			output: number;
 		}> = [];
+		// 记录同工作簇内已由前序流式消息 stepUsages（仅原生步，排除 source==="bili"）展开的 token 四元组计数，
+		// 过滤历史会话中因水位线滞后重复补录的 agy-wakeup-a-* 单步消息（不依赖 label，避免英文 locale 或 bili 标签改写导致失效）。
+		const expandedStepSigCounts = new Map<string, number>();
+		const makeStepSig = (input: number, cacheRead: number, cacheWrite: number, output: number) =>
+			`${input}|${cacheRead}|${cacheWrite}|${output}`;
 		for (const m of msgs) {
 			if (m.role !== "assistant") continue;
 			if (Array.isArray(m.stepUsages) && m.stepUsages.length > 0) {
-				msgSteps.push(...buildFromSteps(m.stepUsages, m.id));
+				const built = buildFromSteps(m.stepUsages, m.id);
+				for (const item of built) {
+					if (item.source === "bili") continue;
+					const sig = makeStepSig(item.input, item.cacheRead, item.cacheWrite, item.output);
+					expandedStepSigCounts.set(sig, (expandedStepSigCounts.get(sig) ?? 0) + 1);
+				}
+				msgSteps.push(...built);
 				continue;
 			}
 			if (!m.usage) continue;
@@ -234,6 +245,14 @@ export function useTurnWorkMetrics({
 				}
 			}
 			const label = toolNames.length > 0 ? toolNames.join(" + ") : tr("turnStepReply");
+			if (m.id.startsWith("agy-wakeup-a-") && expandedStepSigCounts.size > 0) {
+				const sig = makeStepSig(input, cacheRead, cacheWrite, output);
+				const remain = expandedStepSigCounts.get(sig) ?? 0;
+				if (remain > 0) {
+					expandedStepSigCounts.set(sig, remain - 1);
+					continue;
+				}
+			}
 			msgSteps.push({
 				id: m.id,
 				label,
@@ -260,24 +279,14 @@ export function useTurnWorkMetrics({
 			if (turnMetrics.totalInput > 0) return turnMetrics.hitRate;
 		}
 
+		// 直接复用已去重的 stepUsages 累加，保证头部缓存率、弹窗分步明细与「本轮累计」口径完全一致
 		let totalInput = 0;
 		let totalCacheRead = 0;
 		let totalCacheWrite = 0;
-		for (const m of msgs) {
-			if (m.role !== "assistant") continue;
-			// 存在 stepUsages 时（含 bili 内部子步与空响应重试步）按分步明细累加，与弹窗「本轮累计」口径保持一致
-			if (Array.isArray(m.stepUsages) && m.stepUsages.length > 0) {
-				for (const st of m.stepUsages) {
-					totalInput += st.inputTokens ?? 0;
-					totalCacheRead += st.cacheReadTokens ?? 0;
-					totalCacheWrite += st.cacheWriteTokens ?? 0;
-				}
-				continue;
-			}
-			if (!m.usage) continue;
-			totalInput += m.usage.inputTokens ?? 0;
-			totalCacheRead += m.usage.cacheReadTokens ?? 0;
-			totalCacheWrite += m.usage.cacheWriteTokens ?? 0;
+		for (const st of stepUsages) {
+			totalInput += st.input;
+			totalCacheRead += st.cacheRead;
+			totalCacheWrite += st.cacheWrite;
 		}
 		const summedMetrics = cacheMetrics({
 			input: totalInput,
@@ -297,7 +306,7 @@ export function useTurnWorkMetrics({
 			if (liveMetrics.totalInput > 0) return liveMetrics.hitRate;
 		}
 		return null;
-	}, [validTurnTiming?.lastRequestUsage, validTurnTiming?.turnUsage, msgs]);
+	}, [validTurnTiming?.lastRequestUsage, validTurnTiming?.turnUsage, stepUsages]);
 
 	// 头部右侧指标：OTPS (tok/s)、首字延迟 (TTFT) 与可点击的缓存率
 	const speedMeta = useMemo(() => {

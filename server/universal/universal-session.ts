@@ -3443,6 +3443,8 @@ export class UniversalSession implements DispatchSession {
 		) => {
 			applyTokenBillingDelta(conv.stats?.tokens, billed, next);
 		};
+		// 锁定本轮收尾时算出的 agySyncedStep 作为异步补刷上界，防止 350ms 内新触发的后台唤醒步被误并入旧消息 stepUsages
+		const turnMaxStepRef = { value: -1 };
 		if ((convEngine === "agy" || convEngine === "agy-acp" || convEngine === "agy-quick") && streamMsg) {
 			// 汇总步骤明细中由 bili 代理内部循环产生的额外 token（agy 的 meta.usage 不含被覆盖的中间轮次）
 			const sumBiliStepTokens = (
@@ -3494,11 +3496,19 @@ export class UniversalSession implements DispatchSession {
 							if (!matchesTurnReceipt({ sessionId: sid }, { sessionId: conv.driverSessionId })) return;
 							const targetIdx = conv.messages.findIndex((m) => m.id === finalizedMsgId);
 							if (targetIdx < 0) return;
-							// 若等待期间用户已发送新一轮消息，transcript 尾部已切到新轮次，跳过回写防止串台
-							for (let i = targetIdx + 1; i < conv.messages.length; i++) {
-								if (conv.messages[i]?.role === "user") return;
+							// 若未锁定上界且等待期间已出现新 user 或独立 agy-wakeup-* 消息，跳过回写防止串台
+							if (turnMaxStepRef.value < 0) {
+								for (let i = targetIdx + 1; i < conv.messages.length; i++) {
+									const after = conv.messages[i];
+									if (after?.role === "user" || (after?.role === "assistant" && after.id.startsWith("agy-wakeup-"))) {
+										return;
+									}
+								}
 							}
-							const live = findAgyTurnLiveUsage(sid);
+							const live = findAgyTurnLiveUsage(
+								sid,
+								turnMaxStepRef.value >= 0 ? { maxStepIndex: turnMaxStepRef.value } : undefined,
+							);
 							const labelsChanged =
 								Boolean(live) &&
 								live!.stepUsages.length === curSteps &&
@@ -3686,8 +3696,10 @@ export class UniversalSession implements DispatchSession {
 		if (isAgyEngine && conv.driverSessionId && !conv.isEphemeral) {
 			conv.agySyncedStep = findAgyTurnWatermark(conv.driverSessionId, {
 				lastAssistantText: finalText,
+				lastStepUsage: this.extractLastStreamingAssistantStepUsage?.(conv),
 				minStepIndex: typeof conv.agySyncedStep === "number" ? conv.agySyncedStep : -1,
 			});
+			turnMaxStepRef.value = conv.agySyncedStep;
 		}
 		// 新回合已用新尾部覆盖 transcript：解除回滚期的一次性同步抑制，恢复正常后台同步
 		this.agyRollbackSyncSuppressed.delete(conv.id);
@@ -8846,6 +8858,36 @@ export class UniversalSession implements DispatchSession {
 	}
 
 	/**
+	 * 提取最后一轮流式助手消息（排除 agy-wakeup-*）中最后一条原生 stepUsages 的 token 签名，
+	 * 用于流式跨越定时唤醒或被中断时精确对齐 transcript 的 step_index 水位线。
+	 */
+	private extractLastStreamingAssistantStepUsage(
+		conv: UniversalConversation | null | undefined,
+	): { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cacheWriteTokens?: number } | undefined {
+		const msgs = conv?.messages;
+		if (!Array.isArray(msgs) || msgs.length === 0) return undefined;
+		for (let i = msgs.length - 1; i >= 0; i--) {
+			const m = msgs[i];
+			if (!m) continue;
+			if (m.role === "user") break;
+			if (m.role !== "assistant" || m.id.startsWith("agy-wakeup-")) continue;
+			if (!Array.isArray(m.stepUsages) || m.stepUsages.length === 0) continue;
+			for (let j = m.stepUsages.length - 1; j >= 0; j--) {
+				const st = m.stepUsages[j];
+				if (!st || st.source === "bili") continue;
+				const uIn = st.inputTokens ?? 0;
+				const uOut = st.outputTokens ?? 0;
+				const uCache = st.cacheReadTokens ?? 0;
+				const uCacheWrite = st.cacheWriteTokens ?? 0;
+				if (uIn > 0 || uOut > 0 || uCache > 0 || uCacheWrite > 0) {
+					return { inputTokens: uIn, outputTokens: uOut, cacheReadTokens: uCache, cacheWriteTokens: uCacheWrite };
+				}
+			}
+		}
+		return undefined;
+	}
+
+	/**
 	 * 停止单个对话的 Antigravity transcript 文件监听与定时轮询
 	 */
 	private stopAgyWatcher(convId: string): void {
@@ -9002,12 +9044,28 @@ export class UniversalSession implements DispatchSession {
 			}
 			return false;
 		})();
+		const lastStreamingStepUsage = this.extractLastStreamingAssistantStepUsage?.(liveConv);
+		const lastAssistantText = this.extractLastAssistantText(liveConv);
+		const existingMessageIds = liveConv.messages.map((m) => m.id);
 		if (typeof liveConv.agySyncedStep !== "number" || liveConv.agySyncedStep < 0) {
 			liveConv.agySyncedStep = findAgyTurnWatermark(liveConv.driverSessionId, {
-				lastAssistantText: this.extractLastAssistantText(liveConv),
-				existingMessageIds: liveConv.messages.map((m) => m.id),
+				lastAssistantText,
+				lastStepUsage: lastStreamingStepUsage,
+				existingMessageIds,
 				unansweredLastUser: hasUnansweredLastUser,
 			});
+		} else if (!hasUnansweredLastUser && lastStreamingStepUsage) {
+			// 流式长轮次被服务重启/异常中断时，conv.messages 已落盘最新 stepUsages 但 agySyncedStep 可能滞留在旧轮次；
+			// 按已落盘的最后一步原生 token 签名向上校准水位线，避免重复追加 agy-wakeup-* 消息。
+			const calibrated = findAgyTurnWatermark(liveConv.driverSessionId, {
+				minStepIndex: liveConv.agySyncedStep,
+				lastAssistantText,
+				lastStepUsage: lastStreamingStepUsage,
+				existingMessageIds,
+			});
+			if (calibrated > liveConv.agySyncedStep) {
+				liveConv.agySyncedStep = calibrated;
+			}
 		}
 		let {
 			maxStepIndex,
@@ -9021,8 +9079,9 @@ export class UniversalSession implements DispatchSession {
 		if (transcriptMaxStep >= 0 && liveConv.agySyncedStep > transcriptMaxStep) {
 			// 历史残留水位线高于当前 transcript 最大步数时自愈重校准，避免漏掉后续唤醒输出
 			liveConv.agySyncedStep = findAgyTurnWatermark(liveConv.driverSessionId, {
-				lastAssistantText: this.extractLastAssistantText(liveConv),
-				existingMessageIds: liveConv.messages.map((m) => m.id),
+				lastAssistantText,
+				lastStepUsage: lastStreamingStepUsage,
+				existingMessageIds,
 				unansweredLastUser: hasUnansweredLastUser,
 			});
 			({ maxStepIndex, messages: wakeupMsgs } = collectAgyWakeupMessages(
