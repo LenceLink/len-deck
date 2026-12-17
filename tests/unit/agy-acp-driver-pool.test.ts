@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+	setEngineKeepCount,
+	touchPersistentEngine,
+	unregisterPersistentEngine,
+} from "../../server/domains/engine-idle-timeout.js";
+import { AgyAcpDriver } from "../../server/universal/drivers/agy-acp.js";
+import {
 	buildIdleDriverPoolKey,
 	checkoutIdleDriver,
 	disposeAllIdleDrivers,
@@ -64,5 +70,37 @@ describe("agy-acp 全局闲置常驻 driver 池", () => {
 		disposeAllIdleDrivers();
 		expect(newDrv.dispose).toHaveBeenCalledTimes(1);
 		expect(getIdleDriverPoolSize()).toBe(0);
+	});
+
+	it("engineKeepCount 满额且其它常驻进程均忙时，pendingPromptPrepares > 0 的 driver 不会被淘汰误杀", () => {
+		const busyOwner = {};
+		const busyStop = vi.fn();
+		const driver = new AgyAcpDriver("/tmp") as any;
+		const driverStopSpy = vi.spyOn(driver, "stopPersistentProcess").mockImplementation(() => {});
+
+		try {
+			setEngineKeepCount(1);
+			touchPersistentEngine(busyOwner, { isBusy: () => true, stop: busyStop });
+
+			// 模拟 sendPrompt 正在执行 ensureAcpReady/prepareSession（activeTurns 尚未登记，但 pendingPromptPrepares > 0）
+			driver.pendingPromptPrepares = 1;
+			driver.scheduleIdleTimer();
+
+			expect(driverStopSpy).not.toHaveBeenCalled();
+			expect(busyStop).not.toHaveBeenCalled();
+
+			// 准备阶段结束且无活跃轮次后，新注册一个忙进程才会淘汰已闲置的 driver
+			driver.pendingPromptPrepares = 0;
+			const anotherBusy = {};
+			touchPersistentEngine(anotherBusy, { isBusy: () => true, stop: vi.fn() });
+			unregisterPersistentEngine(anotherBusy);
+
+			expect(driverStopSpy).toHaveBeenCalledTimes(1);
+		} finally {
+			driver.clearIdleTimer();
+			unregisterPersistentEngine(busyOwner);
+			unregisterPersistentEngine(driver);
+			setEngineKeepCount(0);
+		}
 	});
 });

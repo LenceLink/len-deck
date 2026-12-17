@@ -1627,14 +1627,14 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	scheduleIdleTimer(): void {
 		this.clearIdleTimer();
 		touchPersistentEngine(this, {
-			isBusy: () => this.activeTurns.size > 0,
+			isBusy: () => this.hasActiveTurn(),
 			stop: () => this.stopPersistentProcess(),
 		});
 		const timeoutMs = getEngineIdleTimeoutMs();
 		if (timeoutMs <= 0) return;
 		this.idleTimer = setTimeout(() => {
 			this.idleTimer = null;
-			if (this.activeTurns.size === 0) {
+			if (!this.hasActiveTurn()) {
 				this.stopPersistentProcess();
 			}
 		}, timeoutMs);
@@ -1803,12 +1803,6 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		this.activeGeminiRouteKey = geminiRoute.routeKey;
 		this.activeStderr = "";
 
-		// 新进程拉起即注册进全局常驻池，按 engineKeepCount 立即淘汰超出的最老闲置进程
-		touchPersistentEngine(this, {
-			isBusy: () => this.activeTurns.size > 0,
-			stop: () => this.stopPersistentProcess(),
-		});
-
 		if (proc.stdin) {
 			proc.stdin.on("error", () => {});
 		}
@@ -1887,6 +1881,14 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		});
 
 		await this.initPromise;
+		// initialize 握手完成后再注册进全局常驻池，避免刚拉起尚未发 RPC 时被淘汰逻辑误杀，
+		// 同时 isBusy 走 hasActiveTurn()（含 pendingPromptPrepares），防止准备阶段被其它会话淘汰。
+		if (this.activeProcess === proc) {
+			touchPersistentEngine(this, {
+				isBusy: () => this.hasActiveTurn(),
+				stop: () => this.stopPersistentProcess(),
+			});
+		}
 		return proc;
 	}
 
