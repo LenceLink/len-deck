@@ -54,7 +54,7 @@ describe("normalizeWorkspaceRoots", () => {
 });
 
 describe("ClientStateStore 的根持久化（按项目）", () => {
-	it("save → get 往返；空数组 = 清掉该项目的键（不留空壳）", () => {
+	it("save → get 往返；空数组 = 清掉该项目的键（不留空壳）", async () => {
 		const store = new ClientStateStore(join(dir, "client-state.json"));
 		const cwdA = abs("proj-a");
 		store.saveWorkspaceRoots("c1", cwdA, [abs("extra-1"), abs("extra-2")]);
@@ -62,6 +62,7 @@ describe("ClientStateStore 的根持久化（按项目）", () => {
 
 		store.saveWorkspaceRoots("c1", cwdA, []);
 		expect(store.getWorkspaceRoots("c1", cwdA)).toEqual([]);
+		await store.flush();
 		const raw = JSON.parse(readFileSync(join(dir, "client-state.json"), "utf8")) as Record<
 			string,
 			{ workspaceRoots?: Record<string, string[]> }
@@ -88,10 +89,12 @@ describe("ClientStateStore 的根持久化（按项目）", () => {
 		expect(store.getWorkspaceRoots("c2", cwd)).toEqual([]);
 	});
 
-	it("重开一个 store（进程重启）后仍然读得到", () => {
+	it("重开一个 store（进程重启）后仍然读得到", async () => {
 		const file = join(dir, "client-state.json");
 		const cwd = abs("p");
-		new ClientStateStore(file).saveWorkspaceRoots("c1", cwd, [abs("keep")]);
+		const writer = new ClientStateStore(file);
+		writer.saveWorkspaceRoots("c1", cwd, [abs("keep")]);
+		await writer.flush();
 		expect(new ClientStateStore(file).getWorkspaceRoots("c1", cwd)).toEqual([resolve(abs("keep"))]);
 	});
 });

@@ -43,13 +43,14 @@ function setup() {
 }
 
 describe("Codex engine wiring", () => {
-	it("persists the selected engine and isolates model preferences from Claude", () => {
+	it("persists the selected engine and isolates model preferences from Claude", async () => {
 		const root = temp();
 		const state = new ClientStateStore(join(root, "client-state.json"));
 		state.saveClientEngine("tab", "codex");
 		state.saveDefaultEngine("codex");
 		state.saveDefaultModel("default", "codex");
 		state.saveDefaultModel("sonnet", "claude");
+		await state.flush();
 		const restored = new ClientStateStore(join(root, "client-state.json"));
 		expect(restored.getClientEngine("tab")).toBe("codex");
 		expect(restored.getDefaultEngine()).toBe("codex");

@@ -152,10 +152,11 @@ describe("durable upload settings", () => {
 			{ chatUploadMaxMb: 7, workspaceUploadMaxMb: 1, folderUploadMaxMb: 100 },
 		],
 		[{ chatUploadMaxMb: NaN, workspaceUploadMaxMb: Infinity, folderUploadMaxMb: -Infinity }, defaults],
-	])("normalizes before writing and retains values across clients and restarts", (input, expected) => {
+	])("normalizes before writing and retains values across clients and restarts", async (input, expected) => {
 		const path = stateFile();
 		const store = new ClientStateStore(path);
 		expect(store.saveSettings("first", input)).toMatchObject(expected);
+		await store.flush();
 		expect(JSON.parse(readFileSync(path, "utf8")).__settings__.settings).toMatchObject(expected);
 		expect(store.getSettingsSnapshot("another-tab")).toMatchObject(expected);
 		expect(new ClientStateStore(path).getSettingsSnapshot("after-restart")).toMatchObject(expected);
@@ -181,7 +182,7 @@ describe("durable upload settings", () => {
 			folderUploadMaxMb: 100,
 		});
 	});
-	it("merges partial updates without resetting other caps or unrelated settings", () => {
+	it("merges partial updates without resetting other caps or unrelated settings", async () => {
 		const path = stateFile();
 		const store = new ClientStateStore(path);
 		store.saveSettings("first", {
@@ -200,6 +201,7 @@ describe("durable upload settings", () => {
 			toolsWrap: false,
 		};
 		expect(store.getSettingsSnapshot("first")).toMatchObject(expected);
+		await store.flush();
 		expect(JSON.parse(readFileSync(path, "utf8")).__settings__.settings).toMatchObject(expected);
 		expect(new ClientStateStore(path).getSettingsSnapshot("third")).toMatchObject(expected);
 	});

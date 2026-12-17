@@ -12,7 +12,8 @@ beforeEach(() => {
 	store = new ClientStateStore(join(dir, "client-state.json"));
 });
 
-afterEach(() => {
+afterEach(async () => {
+	await store.flush();
 	rmSync(dir, { recursive: true, force: true });
 });
 
@@ -50,9 +51,10 @@ describe("全局默认模型", () => {
 		expect(store.getDefaultModel()).toBe("anthropic/claude-sonnet-5");
 	});
 
-	it("跨实例持久化（重启不丢）", () => {
+	it("跨实例持久化（重启不丢）", async () => {
 		store.saveDefaultModel("anthropic/claude-sonnet-5");
 		store.saveDefaultProviderKey("anthropic", "密钥 1");
+		await store.flush();
 		const reopened = new ClientStateStore(join(dir, "client-state.json"));
 		expect(reopened.getDefaultModel()).toBe("anthropic/claude-sonnet-5");
 		expect(reopened.getDefaultProviderKey("anthropic")).toBe("密钥 1");

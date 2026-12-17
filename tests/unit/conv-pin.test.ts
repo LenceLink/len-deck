@@ -112,7 +112,7 @@ describe("钉住（pinned）会话", () => {
 		expect(emitSpy).toHaveBeenCalledTimes(1);
 	});
 
-	it("ClientStateStore：已钉住会话持久化与清理 (issue #433)", () => {
+	it("ClientStateStore：已钉住会话持久化与清理 (issue #433)", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "pi-pin-test-"));
 		const store = new ClientStateStore(join(dir, "client-state.json"));
 		const cwd = join(dir, "project1");
@@ -130,6 +130,7 @@ describe("钉住（pinned）会话", () => {
 		store.setSessionPinned(cwd, sess2, true);
 		expect(store.getPinnedSessions(cwd).length).toBe(2);
 
+		await store.flush();
 		const store2 = new ClientStateStore(join(dir, "client-state.json"));
 		expect(store2.isSessionPinned(cwd, sess1)).toBe(true);
 		expect(store2.isSessionPinned(cwd, sess2)).toBe(true);
@@ -142,6 +143,7 @@ describe("钉住（pinned）会话", () => {
 		expect(store2.isSessionPinned(cwd, sess2)).toBe(false);
 		expect(store2.getPinnedSessions(cwd)).toEqual([]);
 
+		await store2.flush();
 		rmSync(dir, { recursive: true, force: true });
 	});
 });

@@ -130,6 +130,7 @@ describe("quick ask settings wiring", () => {
 		};
 		await service.set(values);
 		expect(service.current).toMatchObject(values);
+		await store.flush();
 		expect(new ClientStateStore(path).getSettings("another-client")).toMatchObject(values);
 		service.push();
 		const push = emit.mock.calls.map(([message]) => message).findLast((message) => message.type === "settings_state");
@@ -175,6 +176,7 @@ describe("quick ask settings wiring", () => {
 			...referencePreferences,
 		};
 		expect(service.current).toMatchObject(expected);
+		await store.flush();
 		expect(new ClientStateStore(path).getSettings("browser")).toMatchObject(expected);
 		store.saveSettings("browser", {
 			quickAskModel: undefined,
@@ -243,7 +245,7 @@ describe("quick ask settings wiring", () => {
 		}
 	});
 	it("normalizes updates while preserving valid template text and supported thinking levels", async () => {
-		const { service } = setup();
+		const { service, store } = setup();
 		for (const quickAskThinking of ["off", "minimal", "low", "medium", "high", "xhigh"] as const) {
 			await service.set({ quickAskThinking });
 			expect(service.current.quickAskThinking).toBe(quickAskThinking);
@@ -271,5 +273,6 @@ describe("quick ask settings wiring", () => {
 			quickAskTranslatePrompt: "Translate {{input}}",
 		});
 		expect(service.current).toMatchObject(defaults);
+		await store.flush();
 	});
 });

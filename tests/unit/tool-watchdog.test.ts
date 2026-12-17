@@ -66,16 +66,18 @@ describe("工具看门狗超时配置 (toolWatchdogTimeoutMs)", () => {
 		expect(TOOL_WATCHDOG_EXPLICIT_GRACE_MS).toBeGreaterThan(0);
 	});
 
-	it("持久化往返：设置存盘后重读仍然是同一个值（含 0 = 禁用）", () => {
+	it("持久化往返：设置存盘后重读仍然是同一个值（含 0 = 禁用）", async () => {
 		const { store, file } = tempStore();
 		expect(store.getSettings("c1").toolWatchdogTimeoutMs).toBe(DEFAULT_TOOL_WATCHDOG_TIMEOUT_MS);
 
 		store.saveSettings("c1", { toolWatchdogTimeoutMs: 90 * 60_000 });
 		expect(store.getSettings("c1").toolWatchdogTimeoutMs).toBe(90 * 60_000);
 
+		await store.flush();
 		expect(new ClientStateStore(file).getSettings("c1").toolWatchdogTimeoutMs).toBe(90 * 60_000);
 
 		store.saveSettings("c1", { toolWatchdogTimeoutMs: 0 });
+		await store.flush();
 		expect(new ClientStateStore(file).getSettings("c1").toolWatchdogTimeoutMs).toBe(0);
 	});
 });

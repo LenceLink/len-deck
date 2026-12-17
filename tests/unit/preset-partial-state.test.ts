@@ -28,9 +28,11 @@ describe("ClientStateStore partial preset persistence", () => {
 		rmSync(dir, { recursive: true, force: true });
 	});
 
-	it("does not add absent settings when loading and saving a prompt-only preset", () => {
+	it("does not add absent settings when loading and saving a prompt-only preset", async () => {
 		const preset: SettingsPreset = { name: "prompt only", customSystemPrompt: "Keep answers concise." };
-		new ClientStateStore(file).savePresets("writer", [preset]);
+		const writer = new ClientStateStore(file);
+		writer.savePresets("writer", [preset]);
+		await writer.flush();
 
 		const reopened = new ClientStateStore(file);
 		const loaded = reopened.getPresets("reader");
@@ -38,12 +40,13 @@ describe("ClientStateStore partial preset persistence", () => {
 		for (const key of normalizedFields) expect(Object.hasOwn(loaded[0], key)).toBe(false);
 
 		reopened.savePresets("reader", loaded);
+		await reopened.flush();
 		expect(new ClientStateStore(file).getPresets("another reader")).toEqual([preset]);
 		const persisted = JSON.parse(readFileSync(file, "utf8"));
 		expect(persisted.__settings__.presets).toEqual([preset]);
 	});
 
-	it("normalizes only fields actually present in persisted presets", () => {
+	it("normalizes only fields actually present in persisted presets", async () => {
 		const values = {
 			reviewPrompt: { input: null, output: "" },
 			reviewDisabledSkills: { input: null, output: [] },
@@ -73,10 +76,11 @@ describe("ClientStateStore partial preset persistence", () => {
 			for (const field of normalizedFields) expect(Object.hasOwn(loaded[index], field)).toBe(field === key);
 		}
 		store.savePresets("reader", loaded);
+		await store.flush();
 		expect(new ClientStateStore(file).getPresets("reader")).toEqual(expected);
 	});
 
-	it("preserves explicit empty and disabled settings across a file round trip", () => {
+	it("preserves explicit empty and disabled settings across a file round trip", async () => {
 		const preset: SettingsPreset = {
 			name: "explicit resets",
 			reviewPrompt: "",
@@ -86,7 +90,9 @@ describe("ClientStateStore partial preset persistence", () => {
 			softCapByModel: {},
 			subagentAutoWakeMaxTurns: 0,
 		};
-		new ClientStateStore(file).savePresets("writer", [preset]);
+		const writer = new ClientStateStore(file);
+		writer.savePresets("writer", [preset]);
+		await writer.flush();
 		expect(new ClientStateStore(file).getPresets("reader")).toEqual([preset]);
 	});
 
@@ -138,9 +144,10 @@ describe("ClientStateStore partial preset persistence", () => {
 		};
 		await expect(service.applyPreset("partial")).rejects.toThrow("reload rejected");
 		expect(store.getPresets("c")[0].name).toBe("partial");
+		await store.flush();
 	});
 
-	it("round-trips plugin dependency metadata without adding settings", () => {
+	it("round-trips plugin dependency metadata without adding settings", async () => {
 		const preset: SettingsPreset = {
 			name: "plugin prompt",
 			customSystemPrompt: "Use the required plugin.",
@@ -149,11 +156,14 @@ describe("ClientStateStore partial preset persistence", () => {
 				{ id: "minimal" },
 			],
 		};
-		new ClientStateStore(file).savePresets("writer", [preset]);
+		const writer = new ClientStateStore(file);
+		writer.savePresets("writer", [preset]);
+		await writer.flush();
 		const reopened = new ClientStateStore(file);
 		const loaded = reopened.getPresets("reader");
 		expect(loaded).toEqual([preset]);
 		reopened.savePresets("reader", loaded);
+		await reopened.flush();
 		expect(new ClientStateStore(file).getPresets("reader")).toEqual([preset]);
 		expect(JSON.parse(readFileSync(file, "utf8")).__settings__.presets).toEqual([preset]);
 	});

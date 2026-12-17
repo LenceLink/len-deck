@@ -45,13 +45,14 @@ function setup() {
 
 describe("native CLI model inheritance settings", () => {
 	it("keeps all CLI defaults until independently enabled, persists changes, and pushes settings without reloading", async () => {
-		const { file, service, host } = setup();
+		const { file, store, service, host } = setup();
 		expect(service.current.nativeCliInheritModel).toEqual({});
 		await service.set({ nativeCliInheritModel: { pi: true, claude: true } });
 		await service.set({ nativeCliInheritModel: { codex: true } });
 		await service.set({ nativeCliInheritModel: { claude: false } });
 		const expected = { pi: true, claude: false, codex: true };
 		expect(service.current.nativeCliInheritModel).toEqual(expected);
+		await store.flush();
 		expect(new ClientStateStore(file).getSettings("another-client").nativeCliInheritModel).toEqual(expected);
 		expect(host.emit).toHaveBeenCalledWith(
 			expect.objectContaining({
@@ -76,6 +77,7 @@ describe("native CLI model inheritance settings", () => {
 		const detached = store.getSettings("another-client");
 		detached.nativeCliInheritModel.claude = false;
 		expect(store.getSettings("another-client").nativeCliInheritModel.claude).toBe(true);
+		await store.flush();
 	});
 
 	it("forwards CLI preferences from the settings wire message", () => {
