@@ -54,7 +54,7 @@ export function ScmHistoryView({
 			<div className="scm-history-list">
 				{notRepo ? (
 					<div className="scm-empty">{t("scmNotGitRepo")}</div>
-				) : !status || historyLoading ? (
+				) : !status || (historyLoading && history.length === 0) ? (
 					<div className="scm-empty">{connected ? t("scmLoading") : t("scmConnecting")}</div>
 				) : history.length === 0 ? (
 					<div className="scm-empty">{t("scmNoHistory")}</div>

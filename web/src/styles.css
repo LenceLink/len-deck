@@ -1322,10 +1322,7 @@
 	#root {
 		height: 100%;
 		margin: 0;
-		/* 软键盘弹起过渡期间 .app 会短暂高于布局视口，overflow: hidden 仍可被浏览器聚焦滚动；
-		   改用 clip 禁止滚动，避免浏览器把 #root 滚下去露出输入框时顶栏/消息顶部跟着跳一下。 */
 		overflow: hidden;
-		overflow: clip;
 	}
 
 	body {
@@ -1351,8 +1348,7 @@
 	.app {
 		display: flex;
 		flex-direction: column;
-		/* 软键盘弹起时布局视口骤缩：focusin 先用 px 锁住旧高度，再平滑过渡到新布局高度，避免先缩一帧再弹回 */
-		height: var(--kbd-lock-h, 100%);
+		height: 100%;
 		overflow: hidden;
 		/* 手机壳的状态栏压在 WebView 上，让出这块安全区（浏览器里 --safe-top 为 0）。 */
 		padding-top: var(--safe-top);
@@ -1362,10 +1358,6 @@
 		position: relative;
 		/* 不设 z-index：否则 .app 会创建 stacking context，把内部 useOverlayZIndex() 的 100000+ 叠栈层
 		   压到 1，被 body 下的选区浮条等静态浮层穿透。壁纸层已改为 z-index: -1 沉底。 */
-	}
-
-	html.kbd-show-anim .app {
-		transition: height 200ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
 	}
 
 	html.kbd-dismiss-anim .app {
