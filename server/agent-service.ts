@@ -11075,24 +11075,22 @@ export class ClientSession implements DispatchSession {
 					),
 			},
 		];
-		if (process.platform === "win32") {
-			specs.push({
-				name: "powershell",
-				fallback: () => {
-					const slim = withSlimPrompt(
-						createPowerShellToolDefinition(cwd) as unknown as AnyToolDefinition,
-						POWERSHELL_DESCRIPTION,
-						POWERSHELL_PARAMETERS,
-					);
-					// 与 bash 同一处归一（server/bash-timeout.ts）：漏传 timeout 不等于无时限。
-					return {
-						...slim,
-						execute: (id, params, signal, onUpdate, ctx) =>
-							slim.execute(id, withDefaultBashTimeout(params as { timeout?: number }) as never, signal, onUpdate, ctx),
-					} as AnyToolDefinition;
-				},
-			});
-		}
+		specs.push({
+			name: "powershell",
+			fallback: () => {
+				const slim = withSlimPrompt(
+					createPowerShellToolDefinition(cwd) as unknown as AnyToolDefinition,
+					POWERSHELL_DESCRIPTION,
+					POWERSHELL_PARAMETERS,
+				);
+				// 与 bash 同一处归一（server/bash-timeout.ts）：漏传 timeout 不等于无时限。
+				return {
+					...slim,
+					execute: (id, params, signal, onUpdate, ctx) =>
+						slim.execute(id, withDefaultBashTimeout(params as { timeout?: number }) as never, signal, onUpdate, ctx),
+				} as AnyToolDefinition;
+			},
+		});
 		if (!anchor) return specs;
 		return specs.map((spec) => {
 			const bindOwner = (initial: AnyToolDefinition, base?: AnyToolDefinition): AnyToolDefinition => ({

@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { useT } from "../../i18n";
-import { isWindowsPlatform } from "../../notify";
 import {
 	applyFlowState,
 	buildFlowCategories,
@@ -49,7 +48,7 @@ export function ToolFlowGrid({
 		plugins,
 		selections: [...onDemandTools, ...disabledTools, ...Array.from(new Set(settings.disabledPluginTools ?? []))],
 	});
-	const toolFlowCats = buildFlowCategories(toolFlowInventory, { isWindows: isWindowsPlatform() });
+	const toolFlowCats = buildFlowCategories(toolFlowInventory);
 
 	const getFlowStateFor = (name: string) =>
 		getFlowState(name, {

@@ -22,7 +22,6 @@ export interface UnifiedToolItem {
 	neverLazy: boolean;
 	defaultOn?: boolean;
 	descKey?: string;
-	platform?: "win32" | "posix";
 }
 
 export type ToolFlowState = "resident" | "lazy" | "off";
@@ -78,7 +77,7 @@ export function buildToolInventory(args: {
 		push(e.name, "builtin", e.group, { defaultOn: e.defaultOn, descKey: e.descKey });
 	}
 	for (const c of CORE_TOOL_CATALOG) {
-		push(c.name, "core", c.group, { defaultOn: c.defaultOn, descKey: c.descKey, platform: c.platform });
+		push(c.name, "core", c.group, { defaultOn: c.defaultOn, descKey: c.descKey });
 	}
 	for (const name of [...pluginIdOf.keys()].sort((a, b) => a.localeCompare(b))) {
 		if (builtinNames.has(name)) continue;
@@ -102,15 +101,6 @@ export function buildOnDemandOptions(args: {
 	selections?: readonly string[] | null;
 }): UnifiedToolItem[] {
 	return buildToolInventory(args).items;
-}
-
-/** 平台过滤：powershell 仅 Windows（与设置面板现有逻辑对齐）。 */
-export function filterByPlatform(items: UnifiedToolItem[], isWindows: boolean): UnifiedToolItem[] {
-	return items.filter((i) => {
-		if (!i.platform) return true;
-		if (i.platform === "win32") return isWindows;
-		return !isWindows;
-	});
 }
 
 /** 统一三态推导：off（任一禁用）> lazy（名单内且总闸开）> resident。 */
@@ -173,9 +163,8 @@ export function applyFlowState(
 }
 
 /** 分类块：核心 / 终端协作 / 效率 / 插件 / 孤儿（flow-A 布局单源）。 */
-export function buildFlowCategories(items: UnifiedToolItem[], opts?: { isWindows?: boolean }): ToolFlowCategory[] {
-	const list = opts?.isWindows === undefined ? items : filterByPlatform(items, !!opts.isWindows);
-	const byGroup = (g: string) => list.filter((i) => i.group === g);
+export function buildFlowCategories(items: UnifiedToolItem[]): ToolFlowCategory[] {
+	const byGroup = (g: string) => items.filter((i) => i.group === g);
 	const cats: ToolFlowCategory[] = [
 		{
 			id: "core",

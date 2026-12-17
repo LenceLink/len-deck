@@ -93,13 +93,13 @@ describe("catalog", () => {
 		expect(defaultDisabledAgentTools()).toEqual(expectedOff);
 	});
 
-	it("跨平台感知：powershell 仅在 win32 受支持，其他工具全平台通用", () => {
+	it("跨平台感知：powershell 与 pi CLI 一致全平台可声明（执行期再按平台报错）", () => {
 		expect(isToolSupportedOnPlatform("powershell", "win32")).toBe(true);
-		expect(isToolSupportedOnPlatform("powershell", "linux")).toBe(false);
-		expect(isToolSupportedOnPlatform("powershell", "darwin")).toBe(false);
+		expect(isToolSupportedOnPlatform("powershell", "linux")).toBe(true);
+		expect(isToolSupportedOnPlatform("powershell", "darwin")).toBe(true);
 		expect(isToolSupportedOnPlatform("bash", "linux")).toBe(true);
 		expect(isToolSupportedOnPlatform("bash", "win32")).toBe(true);
-		expect(getAgentToolEntry("powershell")?.platform).toBe("win32");
+		expect(getAgentToolEntry("powershell")?.platform).toBeUndefined();
 		expect(getAgentToolEntry("bash")?.platform).toBeUndefined();
 	});
 

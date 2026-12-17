@@ -366,7 +366,6 @@ export const CORE_TOOL_CATALOG: readonly CoreToolEntry[] = [
 		name: "powershell",
 		group: "core",
 		defaultOn: false,
-		platform: "win32",
 		allowAgentToggle: false,
 		descKey: "toolCorePowershellDesc",
 	},
