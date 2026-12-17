@@ -128,6 +128,33 @@ describe("openSessionManagerAsync ≡ SessionManager.open", () => {
 		}
 	});
 
+	it("cwdOverride 覆盖会话头 cwd（原工作目录已不存在时回退），且不改写转录文件", async () => {
+		const [a, b] = pair(cases.normal!);
+		const fallback = "/tmp/fallback-cwd";
+		const sync = SessionManager.open(a, undefined, fallback);
+		const asyncM = await openSessionManagerAsync(b, fallback);
+		expect(asyncM.getCwd()).toBe(fallback);
+		expect(asyncM.getCwd()).toBe(sync.getCwd());
+		expect(asyncM.getSessionId()).toBe(sync.getSessionId());
+		expect(asyncM.getEntries()).toEqual(sync.getEntries());
+		// 会话头里记录的原始 cwd 保持不变
+		expect(JSON.parse(readFileSync(b, "utf8").split("\n")[0]!).cwd).toBe("/proj/x");
+	});
+
+	it("PI_WEB_ASYNC_SESSION_OPEN=0 时同样透传 cwdOverride", async () => {
+		const prev = process.env.PI_WEB_ASYNC_SESSION_OPEN;
+		process.env.PI_WEB_ASYNC_SESSION_OPEN = "0";
+		try {
+			const [, b] = pair(cases.normal!);
+			const m = await openSessionManagerAsync(b, "/tmp/fallback-sync");
+			expect(m.getCwd()).toBe("/tmp/fallback-sync");
+			expect(m.getEntries()).toHaveLength(2);
+		} finally {
+			if (prev === undefined) delete process.env.PI_WEB_ASYNC_SESSION_OPEN;
+			else process.env.PI_WEB_ASYNC_SESSION_OPEN = prev;
+		}
+	});
+
 	it("并发写入者已补全半行时不插 \n 破坏行（stat 发现变长则回退 SDK 重读）", async () => {
 		const { promises: fsP } = await import("node:fs");
 		const dir = mkdtempSync(join(tmpdir(), "session-open-race-"));

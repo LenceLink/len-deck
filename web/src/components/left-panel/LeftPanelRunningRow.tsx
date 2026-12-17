@@ -1,4 +1,5 @@
 import type { Dispatch, ReactNode, SetStateAction } from "react";
+import type { WorkspaceTransitionState } from "../../chat/chat-state-types";
 import { normalizeSessionPathKey } from "../../chat/chat-storage";
 import { FiCheck, FiChevronDown, FiChevronRight, FiEdit2, FiTerminal, FiX } from "react-icons/fi";
 import type { ConvRowItem } from "../../conv-groups";
@@ -60,6 +61,8 @@ export interface LeftPanelRunningRowProps {
 	inSharedView?: boolean;
 	/** 共享会话的会话文件键：共享查看时用它判「当前」，避开持有方局部 conv id 撞车 */
 	sharedSessionFileKey?: string | null;
+	/** 左栏过渡态（共享行切换时点亮目标行加载动画） */
+	transition?: Pick<WorkspaceTransitionState, "kind" | "target" | "progress" | "targetOwner"> | null;
 	checkUnread: (keys: { id?: string; sessionId?: string; sessionFile?: string; path?: string }) => boolean;
 	confirmTakeover: string | null;
 	setConfirmTakeover: Dispatch<SetStateAction<string | null>>;
@@ -110,6 +113,7 @@ export function LeftPanelRunningRow(props: LeftPanelRunningRowProps) {
 		sharedConversationOwner,
 		inSharedView = false,
 		sharedSessionFileKey = null,
+		transition,
 		checkUnread,
 		confirmTakeover,
 		setConfirmTakeover,
@@ -171,6 +175,7 @@ export function LeftPanelRunningRow(props: LeftPanelRunningRowProps) {
 				engine={engine}
 				activeConversationId={activeConversationId}
 				sharedConversationOwner={sharedConversationOwner}
+				transition={transition}
 				checkUnread={checkUnread}
 				confirmTakeover={confirmTakeover}
 				setConfirmTakeover={setConfirmTakeover}

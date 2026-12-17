@@ -510,12 +510,18 @@ export function App() {
 	const transitionKind = chat.transition?.kind;
 	const transitionTarget = chat.transition?.target;
 	const transitionProgress = chat.transition?.progress;
+	const transitionTargetOwner = chat.transition?.targetOwner;
 	const leftPanelTransition = useMemo(
 		() =>
 			transitionKind && transitionTarget !== undefined
-				? { kind: transitionKind, target: transitionTarget, progress: transitionProgress ?? 0 }
+				? {
+						kind: transitionKind,
+						target: transitionTarget,
+						progress: transitionProgress ?? 0,
+						...(transitionTargetOwner ? { targetOwner: transitionTargetOwner } : {}),
+					}
 				: null,
-		[transitionKind, transitionTarget, transitionProgress],
+		[transitionKind, transitionTarget, transitionProgress, transitionTargetOwner],
 	);
 	// 插件运行态领域：视图 / 宿主 API / 弹窗 / 目录与模型选择器 / 路径与权限请求统一由 useAppPluginRuntime 编排。
 	const { themes, theme, switchTheme, reloadThemes } = useTheme();

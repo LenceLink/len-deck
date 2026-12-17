@@ -16654,7 +16654,23 @@ export class ClientSession implements DispatchSession {
 			timing.mark("resolve-and-ownership");
 			await this.repairTranscriptFileBeforeOpen(targetPath);
 			timing.mark("repair");
-			const sessionManager = await openSessionManagerAsync(targetPath);
+			// 原工作目录已不存在（如 pi-delegate 临时 worktree 被清理）时，SDK 建 runtime 会因 stored cwd
+			// 校验抛 MissingSessionCwdError，导致 #s= 深链、历史行点击与共享观战释放回切全部切不过去；
+			// 回退到当前可用目录打开，保留完整转录可读。
+			const storedCwd = readSessionStoredCwd(targetPath);
+			let cwdFallback: string | undefined;
+			if (storedCwd && !existsSync(storedCwd)) {
+				const currentRuntimeCwd = resolveWorkspaceSessionDir(this.stateStore?.dataDir, this.cwd);
+				cwdFallback = currentRuntimeCwd && existsSync(currentRuntimeCwd) ? currentRuntimeCwd : process.cwd();
+			}
+			const sessionManager = await openSessionManagerAsync(targetPath, cwdFallback);
+			if (cwdFallback) {
+				this.emitNotice(
+					"info",
+					`原工作目录已不存在（${storedCwd}），已在 ${cwdFallback} 中打开该会话`,
+					`Original working directory is missing (${storedCwd}); opened the session in ${cwdFallback}`,
+				);
+			}
 			timing.mark("sdk-open");
 			calibrateSessionLeaf(sessionManager);
 			timing.mark("branch-calibration");

@@ -142,7 +142,7 @@ interface LeftPanelProps {
 	uiLeftHistory?: UiSlotEntry[];
 	presetNames?: Record<string, string>;
 	pathCompletions?: { name: string; path: string; type: "dir" | "file" }[];
-	transition?: Pick<WorkspaceTransitionState, "kind" | "target" | "progress"> | null;
+	transition?: Pick<WorkspaceTransitionState, "kind" | "target" | "progress" | "targetOwner"> | null;
 	onOpenSandboxModal?: () => void;
 	onCreateCli?: (cwd?: string) => void;
 }
@@ -1680,6 +1680,7 @@ export const LeftPanel = memo(function LeftPanel({
 		sharedConversationOwner: effectiveSharedOwner,
 		inSharedView,
 		sharedSessionFileKey,
+		transition,
 		checkUnread,
 		confirmTakeover,
 		setConfirmTakeover,

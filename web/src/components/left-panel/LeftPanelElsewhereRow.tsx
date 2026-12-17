@@ -1,6 +1,9 @@
 import type { Dispatch, ReactNode, SetStateAction } from "react";
 import { FiCheck, FiChevronDown, FiChevronRight, FiX } from "react-icons/fi";
 import { EngineGlyph } from "../EngineGlyph";
+import { HalfRingSpinner } from "../HalfRingSpinner";
+import type { WorkspaceTransitionState } from "../../chat/chat-state-types";
+import { normalizeSessionPathKey } from "../../chat/chat-storage";
 import type { Translate } from "../../i18n";
 import type { EngineId } from "../../types";
 import type { RowConv, UnreadCheckKeys } from "./left-panel-types";
@@ -36,6 +39,8 @@ export interface LeftPanelElsewhereRowProps {
 	engine?: string;
 	activeConversationId: string;
 	sharedConversationOwner?: string;
+	/** 左栏过渡态：命中本共享行时显示切换加载动画并防重复点击 */
+	transition?: Pick<WorkspaceTransitionState, "kind" | "target" | "progress" | "targetOwner"> | null;
 	checkUnread: (keys: UnreadCheckKeys) => boolean;
 	confirmTakeover: string | null;
 	setConfirmTakeover: Dispatch<SetStateAction<string | null>>;
@@ -74,6 +79,7 @@ export function LeftPanelElsewhereRow(props: LeftPanelElsewhereRowProps) {
 		engine,
 		activeConversationId,
 		sharedConversationOwner,
+		transition,
 		checkUnread,
 		confirmTakeover,
 		setConfirmTakeover,
@@ -101,6 +107,12 @@ export function LeftPanelElsewhereRow(props: LeftPanelElsewhereRowProps) {
 	const canTakeover = Boolean(elseOwner && elseConvId) && !isScheduler && !isShared && !isSubagentRow;
 	const canClick = canOpenDirectly || canTakeover;
 	const active = sharedConversationOwner === elseOwner && activeConversationId === elseConvId;
+	// 共享会话按 owner + 局部 conv id 识别（不同 owner 可能同为 c1），命中目标行时展示切换动画
+	const switching =
+		transition?.kind === "conversation" &&
+		Boolean(elseConvId && transition.targetOwner) &&
+		normalizeSessionPathKey(transition.target) === normalizeSessionPathKey(elseConvId) &&
+		normalizeSessionPathKey(transition.targetOwner) === normalizeSessionPathKey(elseOwner);
 	const isActuallyRunning = Boolean(c.isStreaming || hasStreaming || c.completionPending);
 	const isUnread =
 		!active &&
@@ -166,11 +178,12 @@ export function LeftPanelElsewhereRow(props: LeftPanelElsewhereRowProps) {
 			)}
 			<button
 				type="button"
-				className={`session-item lp-tree-session-item elsewhere-item${active ? " active" : ""}${canClick ? "" : " elsewhere-static"}${confirming ? " confirm" : ""}${isActuallyRunning ? " is-running" : ""}${isUnread ? " is-unread" : ""}`}
+				className={`session-item lp-tree-session-item elsewhere-item${active ? " active" : ""}${switching ? " switching" : ""}${canClick ? "" : " elsewhere-static"}${confirming ? " confirm" : ""}${isActuallyRunning ? " is-running" : ""}${isUnread ? " is-unread" : ""}`}
 				title={tooltip}
 				tabIndex={canClick ? 0 : -1}
+				disabled={switching}
 				onClick={
-					canClick
+					canClick && !switching
 						? () => {
 								if (canOpenDirectly) {
 									panelSend({
@@ -250,7 +263,9 @@ export function LeftPanelElsewhereRow(props: LeftPanelElsewhereRowProps) {
 					{subagentVerdictBadge(c, t)}
 
 					<ConversationRowIndicator time={convTime ? formatModified(convTime) : undefined}>
-						{c.hasQuestion ? (
+						{switching ? (
+							<HalfRingSpinner className="status-spinner-right" />
+						) : c.hasQuestion ? (
 							<span
 								className={`status-question-right${elseOwner && elseConvId && !isPseudo ? " clickable" : ""}`}
 								style={elseOwner && elseConvId && !isPseudo ? { cursor: "pointer" } : undefined}

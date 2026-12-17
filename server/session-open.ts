@@ -136,21 +136,30 @@ type SessionManagerCtor = new (
 	preloadedFileEntries: unknown[],
 ) => SessionManager;
 
-export async function openSessionManagerAsync(path: string): Promise<SessionManager> {
+/**
+ * 异步解析会话文件并构造 SessionManager。
+ * `cwdOverride` 用于原 stored cwd 已不存在（如临时 worktree 被清理）时指定可用工作目录，
+ * 避免 SDK 建 runtime 时因 stored cwd 校验抛 MissingSessionCwdError。
+ */
+export async function openSessionManagerAsync(path: string, cwdOverride?: string): Promise<SessionManager> {
 	const resolvedPath = resolve(path);
 	assertSupportedTranscriptVersion(resolvedPath);
-	if (process.env.PI_WEB_ASYNC_SESSION_OPEN === "0") return SessionManager.open(resolvedPath);
+	const openFallback = () =>
+		cwdOverride === undefined
+			? SessionManager.open(resolvedPath)
+			: SessionManager.open(resolvedPath, undefined, cwdOverride);
+	if (process.env.PI_WEB_ASYNC_SESSION_OPEN === "0") return openFallback();
 	let raw: string;
 	try {
 		raw = await fsPromises.readFile(resolvedPath, "utf8");
 	} catch {
-		return SessionManager.open(resolvedPath);
+		return openFallback();
 	}
 	const { entries, tail } = await parseJsonlSliced(raw);
 	const header = entries[0];
 	assertSupportedTranscriptHeader(header, resolvedPath);
 	if (!header || header.type !== "session" || typeof header.id !== "string") {
-		return SessionManager.open(resolvedPath);
+		return openFallback();
 	}
 	try {
 		if (tail) {
@@ -165,10 +174,10 @@ export async function openSessionManagerAsync(path: string): Promise<SessionMana
 			} catch {
 				unchanged = false;
 			}
-			if (!unchanged) return SessionManager.open(resolvedPath);
+			if (!unchanged) return openFallback();
 			await fsPromises.appendFile(resolvedPath, "\n");
 		}
-		const cwd = typeof header.cwd === "string" ? header.cwd : process.cwd();
+		const cwd = cwdOverride ?? (typeof header.cwd === "string" ? header.cwd : process.cwd());
 		const Ctor = SessionManager as unknown as SessionManagerCtor;
 		const manager = new Ctor(cwd, dirname(resolvedPath), resolvedPath, true, undefined, entries);
 		const file = manager.getSessionFile();
@@ -176,10 +185,11 @@ export async function openSessionManagerAsync(path: string): Promise<SessionMana
 			typeof file === "string" &&
 			resolve(file) === resolvedPath &&
 			manager.getSessionId() === header.id &&
-			manager.getEntries().length === entries.length - 1;
-		if (!ok) return SessionManager.open(resolvedPath);
+			manager.getEntries().length === entries.length - 1 &&
+			(cwdOverride === undefined || manager.getCwd() === resolve(cwdOverride));
+		if (!ok) return openFallback();
 		return manager;
 	} catch {
-		return SessionManager.open(resolvedPath);
+		return openFallback();
 	}
 }
