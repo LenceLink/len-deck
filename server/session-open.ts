@@ -73,6 +73,29 @@ export function assertSupportedTranscriptVersion(filePath: string): void {
 	}
 }
 
+/** 只读首行会话头，返回其中记录的原始工作目录；不是会话头或没有 cwd 字段时返回 undefined。 */
+export function readSessionStoredCwd(filePath: string): string | undefined {
+	let fd: number | null = null;
+	try {
+		fd = openSync(filePath, "r");
+		const buffer = Buffer.alloc(HEADER_PROBE_BYTES);
+		const read = readSync(fd, buffer, 0, buffer.length, 0);
+		const firstLine = buffer.subarray(0, read).toString("utf8").split("\n", 1)[0] ?? "";
+		if (!firstLine.trim()) return undefined;
+		const header = JSON.parse(firstLine) as { type?: unknown; cwd?: unknown } | null;
+		if (!header || header.type !== "session" || typeof header.cwd !== "string" || !header.cwd.trim()) return undefined;
+		return header.cwd;
+	} catch {
+		return undefined;
+	} finally {
+		if (fd !== null) {
+			try {
+				closeSync(fd);
+			} catch {}
+		}
+	}
+}
+
 export interface ParsedJsonl {
 	entries: Record<string, unknown>[];
 	tail: string;

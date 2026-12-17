@@ -155,7 +155,7 @@ import { looksLikeChainCorruption, repairSessionFile, type SessionFileRepair } f
 import { prepareTranscriptForOpen, type PreparedTranscript } from "./transcript-prepare.js";
 import { type SessionListInfo } from "./session-list-scan.js";
 import { piSessionCatalog } from "./domains/session-catalog.js";
-import { assertSupportedTranscriptVersion, openSessionManagerAsync } from "./session-open.js";
+import { assertSupportedTranscriptVersion, openSessionManagerAsync, readSessionStoredCwd } from "./session-open.js";
 import { calibrateSessionLeaf } from "./session-branch.js";
 import { startLoadTiming } from "./load-timing.js";
 import {
@@ -4594,7 +4594,13 @@ export class ClientSession implements DispatchSession {
 				!botExecution && !opts?.blank && opts?.preferredSessionFile?.trim()
 					? resolve(opts.preferredSessionFile.trim())
 					: undefined;
-			const hasPreferredFile = Boolean(preferredFile && existsSync(preferredFile));
+			let hasPreferredFile = Boolean(preferredFile && existsSync(preferredFile));
+			if (hasPreferredFile && preferredFile) {
+				// 记住的会话原工作目录已不存在（如临时 worktree 被清理）时，SDK 建 runtime 会因 stored cwd 校验抛
+				// MissingSessionCwdError，导致整个 attach / 切引擎失败；提前丢弃陈旧书签，回退到当前目录的最近会话。
+				const storedCwd = readSessionStoredCwd(preferredFile);
+				if (storedCwd && !existsSync(storedCwd)) hasPreferredFile = false;
+			}
 			const opened = await cs.openManagerAndRuntime(
 				() => {
 					if (botExecution) {
