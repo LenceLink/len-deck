@@ -13,6 +13,9 @@
 
 import type { PrependAnchorSnapshot } from "./scroll-viewport-controller";
 
+/** 布局变化时视为“仍在底部”的最大距底距离（px）：输入区增高补偿与键盘弹起贴底共用 */
+export const NEAR_BOTTOM_SYNC_PX = 60;
+
 export type ChatScrollMode = "switching" | "stick-bottom" | "pinned-reply-top" | "anchored-prepend" | "user-free";
 
 export interface ChatScrollFsmState {
@@ -233,4 +236,14 @@ export function isReplyExemptFromStop(state: ChatScrollFsmState, finalReplyId: s
 /** 视口变矮或内容增长时是否允许自动调用 pinToBottom */
 export function shouldPinOnLayoutGrowth(state: ChatScrollFsmState): boolean {
 	return canFsmAutoPin(state);
+}
+
+/**
+ * 视口变矮（如移动端软键盘弹起）时是否同步贴底：
+ * 仅在吸底 UI 态，或变化前距底 ≤ NEAR_BOTTOM_SYNC_PX 时才跟随；
+ * 非底部阅读（如 pinned-reply-top 停在长回复顶部）保持 scrollTop 不动，避免消息区被顶走。
+ */
+export function shouldPinOnViewportShrink(state: ChatScrollFsmState, distanceBefore: number): boolean {
+	if (!shouldPinOnLayoutGrowth(state)) return false;
+	return isFsmStickBottomUi(state) || distanceBefore <= NEAR_BOTTOM_SYNC_PX;
 }

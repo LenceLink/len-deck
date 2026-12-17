@@ -10,6 +10,7 @@ import {
 	isReplyExemptFromStop,
 	reduceChatScrollFsm,
 	shouldPinOnLayoutGrowth,
+	shouldPinOnViewportShrink,
 } from "../../web/src/components/chat-scroll-fsm";
 
 describe("chat-scroll-fsm — 聊天滚动单一互斥有限状态机", () => {
@@ -85,6 +86,25 @@ describe("chat-scroll-fsm — 聊天滚动单一互斥有限状态机", () => {
 		for (const st of states) {
 			expect(reduceChatScrollFsm(st, { type: "VIEWPORT_GROW" })).toBe(st);
 		}
+	});
+
+	it("视口变矮仅吸底态或变化前距底 ≤60px 时才同步贴底", () => {
+		const stick = createChatScrollFsmState(null);
+		const pinned = reduceChatScrollFsm(createChatScrollFsmState(null), { type: "PIN_SETTLED", atReplyStop: true });
+		const free = reduceChatScrollFsm(createChatScrollFsmState(null), { type: "USER_ESCAPE" });
+		const switching = createChatScrollFsmState(null, false, "conv:sess:0");
+
+		// 吸底态：无论距底多远都跟随
+		expect(shouldPinOnViewportShrink(stick, 0)).toBe(true);
+		expect(shouldPinOnViewportShrink(stick, 500)).toBe(true);
+		// 停靠态：仅变化前贴近底部（含 60px 边界）才跟随
+		expect(shouldPinOnViewportShrink(pinned, 0)).toBe(true);
+		expect(shouldPinOnViewportShrink(pinned, 60)).toBe(true);
+		expect(shouldPinOnViewportShrink(pinned, 61)).toBe(false);
+		expect(shouldPinOnViewportShrink(pinned, 203)).toBe(false);
+		// 自由浏览/切会话首帧：绝不跟随
+		expect(shouldPinOnViewportShrink(free, 0)).toBe(false);
+		expect(shouldPinOnViewportShrink(switching, 0)).toBe(false);
 	});
 
 	it("user-free 态下 PIN_SETTLED 不得把状态拉回跟随态", () => {

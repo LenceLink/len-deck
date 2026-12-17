@@ -2,7 +2,7 @@
 // 本文件不得持有任何 ref / 状态，滚动状态机仍只住在 use-chat-scroll.ts。
 import type React from "react";
 import type { ToolStatus, UiMessage, UiState } from "../types";
-import type { ChatScrollFsmEvent, ChatScrollFsmState } from "./chat-scroll-fsm";
+import { NEAR_BOTTOM_SYNC_PX, type ChatScrollFsmEvent, type ChatScrollFsmState } from "./chat-scroll-fsm";
 import { splitTurnWork } from "./message-cluster";
 import { getElementVisualRect } from "./scroll-viewport-controller";
 
@@ -26,7 +26,7 @@ export const AUTO_LOAD_EARLIER_SETTLE_MS = 50;
 
 /** 高度变化 >=1px 且变化前距底 <=60px 才补偿 scrollTop，用户在上方翻历史时保持位置不动 */
 export function shouldCompensateComposerGrowth(grew: number, list: HTMLElement, stBefore: number): boolean {
-	return Math.abs(grew) >= 1 && list.scrollHeight - list.clientHeight - stBefore <= 60;
+	return Math.abs(grew) >= 1 && list.scrollHeight - list.clientHeight - stBefore <= NEAR_BOTTOM_SYNC_PX;
 }
 
 /**

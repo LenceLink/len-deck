@@ -23,6 +23,7 @@ import {
 	isReplyExemptFromStop,
 	reduceChatScrollFsm,
 	shouldPinOnLayoutGrowth,
+	shouldPinOnViewportShrink,
 	type ChatScrollFsmEvent,
 	type ChatScrollFsmState,
 	type ChatScrollMode,
@@ -813,6 +814,8 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 			const sh = el.scrollHeight;
 			const grew = h - prevH;
 			const scrollGrew = sh - prevScrollH;
+			// 视口变矮前距底距离：用变化前的视口高度与 scrollHeight 计算
+			const distBefore = prevScrollH - prevH - el.scrollTop;
 			prevH = h;
 			prevScrollH = sh;
 			if (grew > 0) {
@@ -825,8 +828,12 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 					writeProgrammaticScrollTop(el, progUntilRef, clamped, PROGRAMMATIC_SCROLL_GRACE_MS);
 				}
 				prevStRef.current = el.scrollTop;
-			} else if ((grew < 0 || scrollGrew > 0) && shouldPinOnLayoutGrowth(readFsm())) {
-				// 底部输入区/工具栏增高导致视口变矮，或 padding-block-end 增大（如目标按钮出现）撑大 scrollHeight 时，粘底态立即同步贴底
+			} else if (grew < 0) {
+				// 视口变矮（如移动端软键盘弹起）：仅吸底或变化前距底 <=60px 时才同步贴底，
+				// 非底部阅读（含 pinned-reply-top）保持 scrollTop 不动，避免上方消息区被顶走。
+				if (shouldPinOnViewportShrink(readFsm(), distBefore)) pinToBottom();
+			} else if (scrollGrew > 0 && shouldPinOnLayoutGrowth(readFsm())) {
+				// padding-block-end 增大（如目标按钮出现）撑大 scrollHeight 时，粘底态立即同步贴底
 				pinToBottom();
 			}
 		});
