@@ -58,19 +58,8 @@ import { appSend } from "../app-globals";
 import { resolveMessageIdForJump } from "../session-url";
 import { isEchoTailMessage } from "../optimistic-queue";
 import { TurnDiffSummaryCard } from "./TurnDiffSummaryCard";
-
-const EMPTY_LIVE = new Map<string, { toolName: string; text: string }>();
-const EMPTY_TOOL_STATUSES: ReadonlyMap<string, ToolStatus> = new Map();
-
-function messageHasAnyToolId(m: UiMessage, map: ReadonlyMap<string, unknown>): boolean {
-	if (map.size === 0 || !Array.isArray(m.content)) return false;
-	for (const b of m.content) {
-		if (b.type === "toolCall" && typeof (b as { id?: unknown }).id === "string" && map.has((b as { id: string }).id)) {
-			return true;
-		}
-	}
-	return false;
-}
+import { EMPTY_LIVE, EMPTY_TOOL_STATUSES, messageHasAnyToolId } from "./message-card-utils";
+import { useMessageCardRenderers } from "../hooks/useMessageCardRenderers";
 
 // 消息聚类 / 流式 key 同步 / 回合拆分纯逻辑已拆到 ./message-cluster，此处仅 re-export 保持既有导入路径
 export {
@@ -861,195 +850,43 @@ export function MessageList({
 		[stableKeyMap],
 	);
 
-	// 无活跃实时工具输出/状态的历史轮次复用此稳定回调，避免 liveOutputs/toolStatuses 高频变化击穿历史 TurnWorkCluster 的 memo
-	const renderStaticMessageCard = useCallback(
-		(m: UiMessage, isDenseCluster = false) => {
-			const isStreamingThis =
-				Boolean(quietStreamingId && m.id === quietStreamingId) && (m.role === "assistant" || !m.role);
-			const renderKey = stableMessageRenderKey(m);
-			const effectiveToolsWrap = isDenseCluster ? (isStreamingThis ? toolsWrap : false) : toolsWrap;
-			return (
-				<Message
-					sessionId={state.sessionId}
-					uiMessageActions={uiMessageActions}
-					uiContextMessage={uiContextMessage}
-					uiContextToolCall={uiContextToolCall}
-					uiToolCardFooter={uiToolCardFooter}
-					onUiAction={readOnly ? undefined : onUiAction}
-					key={renderKey}
-					message={m}
-					beforeCompaction={beforeCompactionIds.has(m.id)}
-					toolResults={toolResults}
-					liveOutputs={EMPTY_LIVE}
-					toolStatuses={EMPTY_TOOL_STATUSES}
-					streaming={isStreamingThis}
-					onKillBash={readOnly ? undefined : onKillBash}
-					onRetry={!readOnly && m.id === lastId ? onRetry : undefined}
-					toolsWrap={effectiveToolsWrap}
-					streamFoldTools={streamFoldTools}
-					toolImages={toolImages}
-					thinkingWrap={thinkingWrap}
-					translateEnabled={quickAskTranslateEnabled}
-					thinkingTranslateModel={thinkingTranslateModel}
-					thinkingTranslatePrompt={thinkingTranslatePrompt}
-					thinkingTranslateTarget={thinkingTranslateTarget}
-					thinkingTranslateStyle={thinkingTranslateStyle}
-					thinkingTranslateThinking={thinkingTranslateThinking}
-					fallbackModel={fallbackModelDisplay}
-					isLast={m.id === lastId}
-					turnFinishedAt={m.id === lastId ? state.turnTiming?.finishedAt : undefined}
-					onEdit={readOnly ? undefined : onEdit}
-					readOnly={readOnly}
-					messageLabel={messageLabels?.get(m.id)}
-					onRollbackEdit={rollbackEdit}
-					canRollbackEdit={!readOnly && !!onEdit && precedingQuestions.has(m.id)}
-					questionAttachments={questionAttachments.get(m.id)}
-					editRequest={
-						editRequest && editRequest.session === state.sessionFile && editRequest.id === m.id
-							? editRequest
-							: undefined
-					}
-					onEditRequestConsumed={clearEditRequest}
-					searchActive={hasSearchQuery}
-				/>
-			);
-		},
-		[
-			quietStreamingId,
-			stableMessageRenderKey,
-			toolsWrap,
-			state.sessionId,
-			state.sessionFile,
-			state.turnTiming?.finishedAt,
-			uiMessageActions,
-			uiContextMessage,
-			uiContextToolCall,
-			uiToolCardFooter,
-			readOnly,
-			onUiAction,
-			beforeCompactionIds,
-			toolResults,
-			onKillBash,
-			lastId,
-			onRetry,
-			streamFoldTools,
-			toolImages,
-			thinkingWrap,
-			quickAskTranslateEnabled,
-			thinkingTranslateModel,
-			thinkingTranslatePrompt,
-			thinkingTranslateTarget,
-			thinkingTranslateStyle,
-			thinkingTranslateThinking,
-			fallbackModelDisplay,
-			onEdit,
-			messageLabels,
-			rollbackEdit,
-			precedingQuestions,
-			questionAttachments,
-			editRequest,
-			clearEditRequest,
-			hasSearchQuery,
-		],
-	);
-
-	// 仅在轮次内包含当前活跃工具时使用，按 toolCall.id 精准传入 liveOutputs/toolStatuses
-	const renderLiveMessageCard = useCallback(
-		(m: UiMessage, isDenseCluster = false) => {
-			const hasLiveOut = messageHasAnyToolId(m, liveOutputs);
-			const hasLiveStatus = messageHasAnyToolId(m, toolStatuses);
-			if (!hasLiveOut && !hasLiveStatus) return renderStaticMessageCard(m, isDenseCluster);
-			const isStreamingThis =
-				Boolean(quietStreamingId && m.id === quietStreamingId) && (m.role === "assistant" || !m.role);
-			const renderKey = stableMessageRenderKey(m);
-			const effectiveToolsWrap = isDenseCluster ? (isStreamingThis ? toolsWrap : false) : toolsWrap;
-			return (
-				<Message
-					sessionId={state.sessionId}
-					uiMessageActions={uiMessageActions}
-					uiContextMessage={uiContextMessage}
-					uiContextToolCall={uiContextToolCall}
-					uiToolCardFooter={uiToolCardFooter}
-					onUiAction={readOnly ? undefined : onUiAction}
-					key={renderKey}
-					message={m}
-					beforeCompaction={beforeCompactionIds.has(m.id)}
-					toolResults={toolResults}
-					liveOutputs={hasLiveOut ? liveOutputs : EMPTY_LIVE}
-					toolStatuses={hasLiveStatus ? toolStatuses : EMPTY_TOOL_STATUSES}
-					streaming={isStreamingThis}
-					onKillBash={readOnly ? undefined : onKillBash}
-					onRetry={!readOnly && m.id === lastId ? onRetry : undefined}
-					toolsWrap={effectiveToolsWrap}
-					streamFoldTools={streamFoldTools}
-					toolImages={toolImages}
-					thinkingWrap={thinkingWrap}
-					translateEnabled={quickAskTranslateEnabled}
-					thinkingTranslateModel={thinkingTranslateModel}
-					thinkingTranslatePrompt={thinkingTranslatePrompt}
-					thinkingTranslateTarget={thinkingTranslateTarget}
-					thinkingTranslateStyle={thinkingTranslateStyle}
-					thinkingTranslateThinking={thinkingTranslateThinking}
-					fallbackModel={fallbackModelDisplay}
-					isLast={m.id === lastId}
-					turnFinishedAt={m.id === lastId ? state.turnTiming?.finishedAt : undefined}
-					onEdit={readOnly ? undefined : onEdit}
-					readOnly={readOnly}
-					messageLabel={messageLabels?.get(m.id)}
-					onRollbackEdit={rollbackEdit}
-					canRollbackEdit={!readOnly && !!onEdit && precedingQuestions.has(m.id)}
-					questionAttachments={questionAttachments.get(m.id)}
-					editRequest={
-						editRequest && editRequest.session === state.sessionFile && editRequest.id === m.id
-							? editRequest
-							: undefined
-					}
-					onEditRequestConsumed={clearEditRequest}
-					searchActive={hasSearchQuery}
-				/>
-			);
-		},
-		[
-			renderStaticMessageCard,
-			liveOutputs,
-			toolStatuses,
-			quietStreamingId,
-			stableMessageRenderKey,
-			toolsWrap,
-			state.sessionId,
-			state.sessionFile,
-			state.turnTiming?.finishedAt,
-			uiMessageActions,
-			uiContextMessage,
-			uiContextToolCall,
-			uiToolCardFooter,
-			readOnly,
-			onUiAction,
-			beforeCompactionIds,
-			toolResults,
-			onKillBash,
-			lastId,
-			onRetry,
-			streamFoldTools,
-			toolImages,
-			thinkingWrap,
-			quickAskTranslateEnabled,
-			thinkingTranslateModel,
-			thinkingTranslatePrompt,
-			thinkingTranslateTarget,
-			thinkingTranslateStyle,
-			thinkingTranslateThinking,
-			fallbackModelDisplay,
-			onEdit,
-			messageLabels,
-			rollbackEdit,
-			precedingQuestions,
-			questionAttachments,
-			editRequest,
-			clearEditRequest,
-			hasSearchQuery,
-		],
-	);
+	const { renderStaticMessageCard, renderLiveMessageCard } = useMessageCardRenderers({
+		stableMessageRenderKey,
+		state,
+		quietStreamingId,
+		toolsWrap,
+		streamFoldTools,
+		toolImages,
+		thinkingWrap,
+		quickAskTranslateEnabled,
+		thinkingTranslateModel,
+		thinkingTranslatePrompt,
+		thinkingTranslateTarget,
+		thinkingTranslateStyle,
+		thinkingTranslateThinking,
+		fallbackModelDisplay,
+		uiMessageActions,
+		uiContextMessage,
+		uiContextToolCall,
+		uiToolCardFooter,
+		readOnly,
+		onUiAction,
+		beforeCompactionIds,
+		toolResults,
+		liveOutputs,
+		toolStatuses,
+		onKillBash,
+		lastId,
+		onRetry,
+		onEdit,
+		messageLabels,
+		rollbackEdit,
+		precedingQuestions,
+		questionAttachments,
+		editRequest,
+		clearEditRequest,
+		hasSearchQuery,
+	});
 
 	const turnDiffAfterItemIndex = useMemo(() => {
 		const diffs = state.turnDiffs ?? [];

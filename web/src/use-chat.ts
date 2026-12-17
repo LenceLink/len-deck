@@ -31,73 +31,14 @@ function readUiLocale(): string {
 	return currentUiLocale();
 }
 
+import { normTargetPath, sessionStreamConversationId, shouldDropMessageDuringTransition } from "./chat/transition-drop";
+export { shouldDropMessageDuringTransition } from "./chat/transition-drop";
+
 const WS_OPEN = typeof WebSocket !== "undefined" && WebSocket.OPEN !== undefined ? WebSocket.OPEN : 1;
 const WS_CLOSING = typeof WebSocket !== "undefined" && WebSocket.CLOSING !== undefined ? WebSocket.CLOSING : 2;
 const WS_CLOSED = typeof WebSocket !== "undefined" && WebSocket.CLOSED !== undefined ? WebSocket.CLOSED : 3;
 
 const isWsOpen = (ws?: WebSocket | null): ws is WebSocket => Boolean(ws && ws.readyState === WS_OPEN);
-
-const SESSION_STREAM_MESSAGE_TYPES = new Set(
-	"snapshot_delta message_delta tool_delta earlier_messages terminal_output terminal_exit terminal_list".split(" "),
-);
-type TransitionTargetState = {
-	conversationId?: string;
-	sessionId?: string;
-	sessionFile?: string;
-	sharedConversation?: { owner?: string | null; conversationId?: string | null } | null;
-};
-const normTargetPath = (s?: string | null): string =>
-	(s ?? "").trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
-const sharedOwnerOf = (s?: TransitionTargetState | null): string => normTargetPath(s?.sharedConversation?.owner);
-function matchesConversationTransition(t: WorkspaceTransitionState, s?: TransitionTargetState | null): boolean {
-	if (!t.target || !s) return false;
-	if (normTargetPath(s.conversationId) !== normTargetPath(t.target)) return false;
-	return !t.targetOwner || sharedOwnerOf(s) === normTargetPath(t.targetOwner);
-}
-function sessionStreamConversationId(msg: ServerMessage): string | null {
-	const cid = "conversationId" in msg && typeof msg.conversationId === "string" ? msg.conversationId : null;
-	return cid && SESSION_STREAM_MESSAGE_TYPES.has(msg.type) && !isClientTerminalStream(msg) ? cid : null;
-}
-function matchesSessionTarget(t: WorkspaceTransitionState, s?: TransitionTargetState | null): boolean {
-	if (!s) return false;
-	const [target, previewConv, previewFile] = [t.target, t.previewConversationId, t.previewSessionFile].map(
-		normTargetPath,
-	);
-	const [cid, sid, file] = [s.conversationId, s.sessionId, s.sessionFile].map(normTargetPath);
-	if ((previewConv && cid === previewConv) || (previewFile && file === previewFile)) return true;
-	if (!target) return false;
-	return (
-		[cid, sid, file].includes(target) ||
-		Boolean(sid && (sid.includes(target) || target.includes(sid))) ||
-		Boolean(file && (file.includes(target) || target.includes(file) || file.endsWith(`/${target}`)))
-	);
-}
-
-/** 切换过渡期丢弃旧会话在途帧；session 过渡 target 可能是路径/sessionId，按多标识匹配避免误丢目标首帧。 */
-export function shouldDropMessageDuringTransition(
-	t: WorkspaceTransitionState | null | undefined,
-	msg: ServerMessage,
-	currentState?: TransitionTargetState | null,
-): boolean {
-	if (!t || t.phase === "done" || t.phase === "error") return false;
-	const streamCid = sessionStreamConversationId(msg);
-	if (t.kind === "conversation") {
-		if (!t.target) return false;
-		if (msg.type === "snapshot") return !matchesConversationTransition(t, msg.state);
-		if (streamCid === null) return false;
-		if (normTargetPath(streamCid) !== normTargetPath(t.target)) return true;
-		if (!t.targetOwner) return false;
-		const streamOwner =
-			msg.type === "snapshot_delta" ? sharedOwnerOf((msg as { state?: TransitionTargetState }).state) : "";
-		return (streamOwner || sharedOwnerOf(currentState)) !== normTargetPath(t.targetOwner);
-	}
-	if (t.kind !== "session") return false;
-	if (msg.type === "snapshot") return !matchesSessionTarget(t, msg.state);
-	if (streamCid === null) return false;
-	if (streamCid === t.previewConversationId || streamCid === t.target) return false;
-	return !(currentState?.conversationId === streamCid && matchesSessionTarget(t, currentState));
-}
-
 export { reducer } from "./chat/chat-reducer";
 import { DEFAULT_GOAL, reducer, writeLocalUiLayout } from "./chat/chat-reducer";
 import {
@@ -114,115 +55,13 @@ import {
 } from "./chat/chat-storage";
 import type { Notice, TerminalMeta, WorkspaceTransitionState } from "./chat/chat-types";
 import { dispatchServerMessage } from "./chat/ws-dispatch";
+import { createInitialChatState } from "./chat/initial-state";
 
 export function useChat() {
 	const t = useT();
 	const tRef = useRef(t);
 	tRef.current = t;
-	const [chat, dispatch] = useReducer(reducer, undefined, () => ({
-		status: "connecting" as const,
-		ready: false,
-		state: null,
-		hostMetrics: null,
-		latencyMs: null,
-		liveOutputs: new Map(),
-		toolStatuses: new Map(),
-		notices: [],
-		sessions: readCachedSessions(),
-		projectSessions: {},
-		projectSessionsHasMore: {},
-		conversations: [],
-		elsewhere: [],
-		activeConversationId: "",
-		projects: readCachedProjects(),
-		files: null,
-
-		fileChanged: null,
-		fileContent: null,
-		models: [],
-		modelsLoading: false,
-		modelsConfig: [],
-		providers: [],
-		providerKeys: {},
-		defaultModel: null,
-		providerOAuthFlows: [],
-		providerOAuthResults: initialProviderOAuthState().results,
-		installResult: null,
-		pathCompletions: [],
-		update: null,
-		updatesAll: null,
-		checkingUpdatesAll: false,
-		updatesSdk: null,
-		widgets: [],
-		statuses: [],
-		dialog: null,
-		tuiOverlay: null,
-		approval: null,
-		approvals: [],
-		globalQuestions: [],
-		globalApprovals: [],
-		question: null,
-		questionQueue: null,
-		remoteQuestion: null,
-		commands: [],
-		commandsPath: "",
-		slashCommands: [],
-		terminals: [],
-		terminalActiveId: null,
-		goal: DEFAULT_GOAL,
-		bgServers: [],
-		projectScripts: null,
-		schedulerTasks: [],
-		pluginPanelGroups: [],
-		settings: null,
-		fetchModelsResult: null,
-		testModelConnectionResult: null,
-		enrichModelsResult: null,
-		enrichModelsProgress: null,
-		refreshProviderResult: null,
-		refreshBuiltinResult: null,
-		appendBuiltinResult: null,
-		cloneProviderResult: null,
-		scmData: null,
-		fileSearch: null,
-		sessionSearch: null,
-		scmDirty: 0,
-		extensionInventoryDirty: 0,
-		plugins: [],
-		pluginsEpoch: 0,
-		extensionInventory: null,
-		pluginUpdates: null,
-		checkingPluginUpdates: false,
-		pluginCatalog: [],
-		pluginCatalogEpoch: 0,
-		pluginJobs: {},
-		catalogSync: null,
-		presetExport: null,
-		presetImport: null,
-		presetCatalog: null,
-		presetShare: null,
-		installInspect: null,
-		pluginGrants: [],
-		pluginPermissions: [],
-		pathRequests: [],
-		permRequests: [],
-		dsh: null,
-		dshPatches: null,
-		dshMarket: null,
-		mcpOAuthResult: null,
-		mcpMarketResult: null,
-		skillMarketResult: null,
-		skillContentResult: null,
-		engineRules: null,
-		engineRuleContent: null,
-		dshPresets: null,
-		dshPermission: null,
-		claudePermission: null,
-		protocolMismatch: false,
-		transition: null,
-		sandboxDiff: null,
-		optimisticQueue: createOptimisticQueueTracker(),
-	}));
+	const [chat, dispatch] = useReducer(reducer, undefined, createInitialChatState);
 	const wsRef = useRef<WebSocket | null>(null);
 	const bridgeRef = useRef(makeTerminalBridge());
 	const retryRef = useRef(0);

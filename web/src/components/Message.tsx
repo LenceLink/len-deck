@@ -69,52 +69,11 @@ import {
 } from "./MessageContentBlock";
 import { BackgroundJobCard, AttachmentCard, AgyUsageCard, CompactionCard } from "./MessageAuxCards";
 import { slotIcon } from "./slot-icon";
+import { MODEL_ERROR_KIND_KEYS, editAttKind, editAttLabel, truncateText } from "./message-helpers";
+import { MessageCopyMenu } from "./MessageCopyMenu";
 
 // 兼容既有从 Message 导入 slotIcon 的调用方；实现已迁到叶子模块，避免下层组件反向依赖本文件。
 export { slotIcon };
-
-/**
- * 模型错误分类 → 文案 key（issue #978）。分类判据只在 `server/model-error.ts`，
- * 这里只负责挑词；认不出的 kind 一律走 unknown。
- */
-const MODEL_ERROR_KIND_KEYS: Readonly<Record<string, Parameters<Translate>[0]>> = {
-	gateway: "modelError.gateway",
-	auth: "modelError.auth",
-	quota: "modelError.quota",
-	model: "modelError.model",
-	unknown: "modelError.unknown",
-};
-
-type EditAttKind = "image" | "upload" | "file" | "path";
-function editAttKind(att: PromptAttachment): EditAttKind {
-	if (att.imageData || (att as EditPromptAttachment).imageUrl) return "image";
-	if (att.uploadPath) return "upload";
-	if (att.fileData) return "file";
-	return "path";
-}
-
-function editAttLabel(att: PromptAttachment, t: Translate): string {
-	if (att.mode === "quote" && att.quote) return att.quote.text;
-	if (att.imageData || (att as EditPromptAttachment).imageUrl) return t("attachImage", { name: att.name ?? "image" });
-	if (att.uploadPath) return t("attachFile", { name: att.name ?? att.uploadPath });
-	if (att.fileData) return t("attachFile", { name: att.name ?? "file" });
-	const base = att.path.split("/").pop() ?? att.path;
-	if (att.mode === "lines" && att.lines)
-		return t("attachLines", {
-			path: base,
-			start: att.lines.start,
-			end: att.lines.end,
-		});
-	if (att.mode === "page") return t("attachPage", { name: att.name ?? att.path });
-	if (att.mode === "conversation") return t("attachConversation", { name: att.name ?? att.path });
-	if (att.mode === "reference") return t("refOnly", { path: base });
-	return t("attachContent", { path: base });
-}
-
-function truncateText(text: string, max: number): string {
-	const flat = text.replace(/\s+/g, " ").trim();
-	return flat.length > max ? `${flat.slice(0, max)}…` : flat;
-}
 
 interface MessageProps {
 	/** 当前消息所属会话 ID（复制消息深链时的事实源，避免受地址栏 hash 延迟或残留影响） */
@@ -487,7 +446,6 @@ export const Message = memo(function Message({
 	const canCopyWhole = (message.role === "assistant" || message.role === "user") && wholeMarkdown.length > 0;
 	const doWholeCopy = async (id: string) => {
 		if (id === "host:msg-select-text") {
-			setSelectTextMode("plain");
 			setSelectTextOpen(true);
 			return;
 		}
@@ -532,25 +490,7 @@ export const Message = memo(function Message({
 	};
 	const [copyDropdownOpen, setCopyDropdownOpen] = useState(false);
 	const [selectTextOpen, setSelectTextOpen] = useState(false);
-	const [selectTextMode, setSelectTextMode] = useState<"plain" | "markdown">("plain");
-	const [selectTextCopied, setSelectTextCopied] = useState(false);
 	const copyGroupRef = useRef<HTMLDivElement>(null);
-
-	useEffect(() => {
-		if (!selectTextOpen) return;
-		// 切换为主文档流滚动，避开 Android Chrome 在 fixed 局部滚动容器内拖选丢失选区的问题
-		document.documentElement.classList.add("msg-select-open");
-		window.scrollTo(0, 0);
-		const onKeyDown = (e: KeyboardEvent) => {
-			if (e.key === "Escape") setSelectTextOpen(false);
-		};
-		window.addEventListener("keydown", onKeyDown);
-		return () => {
-			window.removeEventListener("keydown", onKeyDown);
-			document.documentElement.classList.remove("msg-select-open");
-			window.scrollTo(0, 0);
-		};
-	}, [selectTextOpen]);
 
 	const copyPanel = useFloatingPanel({
 		open: copyDropdownOpen,
@@ -709,137 +649,22 @@ export const Message = memo(function Message({
 			return !entry || entry.hidden !== true;
 		});
 		if (activeItems.length === 0) return null;
-
-		const active = copyState !== null;
-		const ok = copyState?.ok;
-		const isFailed = active && !ok;
-
 		return (
-			<div key={key} ref={copyGroupRef} className={`msg-copy-group${copyDropdownOpen ? " has-open-dropdown" : ""}`}>
-				<MessageActionButton
-					type="button"
-					className={`msg-action msg-copy-main-btn${ok ? " msg-copy-success" : ""}`}
-					title={ok ? t("copied") : isFailed ? t("copyFailed") : t("copyMarkdown")}
-					aria-label={t("copyMarkdown")}
-					onClick={() => void doWholeCopy("host:msg-copy-markdown")}
-				>
-					{ok ? <FiCheckCircle /> : <FiCopy />}
-					<span className="msg-action-label">{ok ? t("copied") : t("copy")}</span>
-				</MessageActionButton>
-				<MessageActionButton
-					type="button"
-					className={`msg-action msg-copy-caret-btn${copyDropdownOpen ? " active" : ""}`}
-					title={t("moreCopyOptions")}
-					aria-label={t("moreCopyOptions")}
-					aria-expanded={copyDropdownOpen}
-					onClick={(e) => {
-						e.stopPropagation();
-						setCopyDropdownOpen((prev) => !prev);
-					}}
-				>
-					<FiChevronDown className={`msg-copy-caret-icon${copyDropdownOpen ? " open" : ""}`} />
-				</MessageActionButton>
-				{copyDropdownOpen &&
-					createPortal(
-						<div ref={copyPanel.panelRef} style={copyPanel.style} className="msg-copy-dropdown" role="menu">
-							{activeItems.map((item) => (
-								<MessageActionButton
-									key={item.id}
-									type="button"
-									className="msg-copy-menu-item"
-									title={item.label}
-									role="menuitem"
-									onClick={() => {
-										setCopyDropdownOpen(false);
-										void doWholeCopy(item.id);
-									}}
-								>
-									{item.icon}
-									<span>{item.label}</span>
-								</MessageActionButton>
-							))}
-						</div>,
-						document.body,
-					)}
-				{selectTextOpen &&
-					createPortal(
-						<div
-							className="msg-select-overlay"
-							role="dialog"
-							aria-modal="true"
-							aria-label={t("selectText")}
-							// 复制浮层虽挂在 body，但 portal 事件仍会沿 React 树冒泡到 .messages 的滚动手势；
-							// 不阻断会把长按拖选误判成聊天列表滚动，导致选区中断。
-							onTouchStart={(e) => e.stopPropagation()}
-							onTouchMove={(e) => e.stopPropagation()}
-							onTouchEnd={(e) => e.stopPropagation()}
-							onTouchCancel={(e) => e.stopPropagation()}
-							onPointerDown={(e) => e.stopPropagation()}
-							onWheel={(e) => e.stopPropagation()}
-							onContextMenu={(e) => e.stopPropagation()}
-						>
-							<div className="msg-select-header">
-								<div className="msg-select-tabs" role="tablist">
-									<button
-										type="button"
-										role="tab"
-										aria-selected={selectTextMode === "plain"}
-										className={`msg-select-tab${selectTextMode === "plain" ? " active" : ""}`}
-										onClick={() => setSelectTextMode("plain")}
-									>
-										{t("selectTextPlain")}
-									</button>
-									<button
-										type="button"
-										role="tab"
-										aria-selected={selectTextMode === "markdown"}
-										className={`msg-select-tab${selectTextMode === "markdown" ? " active" : ""}`}
-										onClick={() => setSelectTextMode("markdown")}
-									>
-										{t("selectTextMarkdown")}
-									</button>
-								</div>
-								<div className="msg-select-actions">
-									<button
-										type="button"
-										className="msg-select-btn"
-										onClick={() => {
-											const content =
-												selectTextMode === "plain" ? messagePlainText(message.content).trim() : wholeMarkdown.trim();
-											void copyTextToClipboard(content).then((copied) => {
-												if (!copied) return;
-												setSelectTextCopied(true);
-												window.setTimeout(() => setSelectTextCopied(false), 1500);
-											});
-										}}
-									>
-										{selectTextCopied ? <FiCheckCircle /> : <FiCopy />}
-										<span>{selectTextCopied ? t("copied") : t("selectTextCopyAll")}</span>
-									</button>
-									<button
-										type="button"
-										className="msg-select-close"
-										aria-label={t("close")}
-										title={t("close")}
-										onClick={() => setSelectTextOpen(false)}
-									>
-										<FiX />
-									</button>
-								</div>
-							</div>
-							<div className="msg-select-body">
-								{selectTextMode === "markdown" ? (
-									<div className="msg-select-content msg-select-content-md">
-										<Markdown text={wholeMarkdown.trim()} />
-									</div>
-								) : (
-									<div className="msg-select-content">{messagePlainText(message.content).trim()}</div>
-								)}
-							</div>
-						</div>,
-						document.body,
-					)}
-			</div>
+			<MessageCopyMenu
+				key={key}
+				t={t}
+				activeItems={activeItems}
+				copyState={copyState}
+				copyDropdownOpen={copyDropdownOpen}
+				setCopyDropdownOpen={setCopyDropdownOpen}
+				copyGroupRef={copyGroupRef}
+				copyPanel={copyPanel}
+				doWholeCopy={doWholeCopy}
+				selectTextOpen={selectTextOpen}
+				setSelectTextOpen={setSelectTextOpen}
+				message={message}
+				wholeMarkdown={wholeMarkdown}
+			/>
 		);
 	};
 

@@ -2,15 +2,11 @@ import { AppModals } from "./components/AppModals";
 import { useAppLocationSync } from "./hooks/useAppLocationSync";
 import { appModalActions, useAppModalState } from "./hooks/useAppModalState";
 import { useAppHostBridges } from "./hooks/useAppHostBridges";
-import {
-	useAppViewLayout,
-	PANEL_MIN,
-	PANEL_DEFAULT,
-	panelMax,
-	panelWidthKey,
-	type PanelSide,
-} from "./hooks/useAppViewLayout";
+import { useAppViewLayout } from "./hooks/useAppViewLayout";
 import { useAppAttachments } from "./hooks/useAppAttachments";
+import { useAppScmTab } from "./hooks/useAppScmTab";
+import { NoticeToast, PanelRail, ResizeHandle, transitionLabel } from "./components/AppChrome";
+import { buildBottomDockTabs } from "./components/app-bottom-tabs";
 import { useChatSideEffects } from "./hooks/useChatSideEffects";
 import { useAppNotificationEffects } from "./hooks/useAppNotificationEffects";
 import {
@@ -22,7 +18,6 @@ import {
 	useRef,
 	useState,
 	type CSSProperties,
-	type PointerEvent as ReactPointerEvent,
 	type ReactNode,
 } from "react";
 import { TopBar } from "./components/TopBar";
@@ -100,24 +95,10 @@ const GroupConversation = lazy(() =>
 );
 import type { ClientMessage, NativeCliConfig, NativeCliConversation, PromptAttachment } from "./types";
 import { openPageDesktop, pageDeviceId } from "./device-access";
-import { isZhLocale, useT, useI18n, type Translate } from "./i18n";
-import type { MessageKey } from "./i18n/catalog";
+import { useT, useI18n } from "./i18n";
 import { quickPhraseDefaults } from "./quick-phrases";
-import {
-	FiAlertCircle,
-	FiAlertTriangle,
-	FiBookmark,
-	FiCheck,
-	FiChevronLeft,
-	FiChevronRight,
-	FiCpu,
-	FiInfo,
-	FiTrash2,
-	FiUpload,
-	FiX,
-} from "react-icons/fi";
+import { FiBookmark, FiCheck, FiCpu, FiTrash2, FiUpload, FiX } from "react-icons/fi";
 import { LuFlaskConical } from "./components/extra-icons";
-import type { Notice } from "./chat/chat-types";
 import { randomUuid } from "./uuid";
 import { recordModelUsage } from "./model-usage";
 import { loadSoundSettings, type SoundSettings } from "./sounds";
@@ -125,109 +106,8 @@ import { loadTtsSettings, type TtsSettings } from "./tts";
 import { useWideChat, useHideModelRow } from "./chat-width-settings";
 const ImageLightbox = lazy(() => import("./components/ImageLightbox").then((m) => ({ default: m.ImageLightbox })));
 import { useUnreadConversationKeys } from "./unread-conversations";
-import { getNoticeDurationMs } from "./notice-policy";
 import { useTheme } from "./theme";
 import { useWallpaperEffect } from "./wallpaper";
-
-type TransitionView = {
-	textKey?: MessageKey;
-	textVars?: Record<string, string | number>;
-	text: string;
-	textEn: string;
-};
-
-/** Client transitions carry a dictionary key; server progress messages still ship pre-rendered text. */
-function transitionLabel(transition: TransitionView, locale: string, t: Translate): string {
-	if (transition.textKey) return t(transition.textKey, transition.textVars);
-	return !isZhLocale(locale) && transition.textEn ? transition.textEn : transition.text;
-}
-
-function NoticeToast({ notice, onDismiss }: { notice: Notice; onDismiss: (id: number) => void }) {
-	const t = useT();
-	const { locale } = useI18n();
-	const text = !isZhLocale(locale) && notice.textEn ? notice.textEn : notice.text;
-	const [paused, setPaused] = useState(false);
-	useEffect(() => {
-		if (paused) return;
-		const timer = setTimeout(() => onDismiss(notice.id), getNoticeDurationMs(notice.level));
-		return () => clearTimeout(timer);
-	}, [paused, notice.id, notice.level, onDismiss]);
-	const Icon = notice.level === "error" ? FiAlertCircle : notice.level === "warning" ? FiAlertTriangle : FiInfo;
-	return (
-		<div
-			className={`notice notice-${notice.level}${paused ? " paused" : ""}`}
-			role="status"
-			onMouseEnter={() => setPaused(true)}
-			onMouseLeave={() => setPaused(false)}
-			onClick={() => {
-				if (window.getSelection?.()?.toString()) return;
-				onDismiss(notice.id);
-			}}
-		>
-			<Icon className="notice-icon" />
-			<span className="notice-text">{text}</span>
-			<button
-				type="button"
-				className="notice-close"
-				title={t("close")}
-				onClick={(e) => {
-					e.stopPropagation();
-					onDismiss(notice.id);
-				}}
-			>
-				<FiX />
-			</button>
-		</div>
-	);
-}
-
-function ResizeHandle({ side, width, onResize }: { side: PanelSide; width: number; onResize: (w: number) => void }) {
-	const t = useT();
-	const onPointerDown = useCallback(
-		(e: ReactPointerEvent<HTMLDivElement>) => {
-			e.preventDefault();
-			const startX = e.clientX;
-			const startW = width;
-			let last = startW;
-			const move = (ev: PointerEvent) => {
-				const delta = side === "left" ? ev.clientX - startX : startX - ev.clientX;
-				last = Math.min(panelMax(side), Math.max(PANEL_MIN, Math.round(startW + delta)));
-				onResize(last);
-			};
-			const up = () => {
-				window.removeEventListener("pointermove", move);
-				window.removeEventListener("pointerup", up);
-				window.removeEventListener("pointercancel", up);
-				document.body.classList.remove("panel-resizing");
-				try {
-					localStorage.setItem(panelWidthKey(side), String(last));
-				} catch {}
-			};
-			window.addEventListener("pointermove", move);
-			window.addEventListener("pointerup", up);
-			window.addEventListener("pointercancel", up);
-			document.body.classList.add("panel-resizing");
-		},
-		[side, width, onResize],
-	);
-	return (
-		<div
-			className={`resize-handle resize-${side}`}
-			title={t("dragToResize")}
-			onPointerDown={onPointerDown}
-			onDoubleClick={() => onResize(PANEL_DEFAULT)}
-		/>
-	);
-}
-
-function PanelRail({ side, onClick }: { side: PanelSide; onClick: () => void }) {
-	const t = useT();
-	return (
-		<button type="button" className={`panel-rail panel-rail-${side}`} title={t("expandPanel")} onClick={onClick}>
-			{side === "left" ? <FiChevronRight /> : <FiChevronLeft />}
-		</button>
-	);
-}
 
 type ViewName = import("./components/BarItem").ViewName;
 
@@ -845,74 +725,29 @@ export function App() {
 			),
 		},
 	};
-	const bottomDockTabs: BottomDockTab[] = [];
-	for (const entry of uiSlots["bottomdock.tabs"] ?? []) {
-		if (entry.hidden || entry.kind === "divider") continue;
-		if (entry.source === "host") {
-			const host = bottomHostTabs[entry.id];
-			if (host)
-				bottomDockTabs.push({
-					id: entry.id,
-					label: entry.labelExplicit ? entry.label : host.label,
-					element: host.element,
-				});
-			continue;
-		}
-		const plugin = enabledPlugins.find((p) => p.id === entry.source.slice("plugin:".length));
-		if (!plugin) continue;
-		bottomDockTabs.push({
-			id: entry.id,
-			label: entry.label || plugin.name,
-			hint: entry.hint || entry.label || plugin.name,
-			element: (
-				<Suspense fallback={null}>
-					<PluginPage plugin={plugin} epoch={chat.pluginsEpoch} send={send} />
-				</Suspense>
-			),
-		});
-	}
+	const bottomDockTabs = buildBottomDockTabs({
+		hostTabs: bottomHostTabs,
+		uiSlots,
+		enabledPlugins,
+		renderPluginElement: (plugin) => (
+			<Suspense fallback={null}>
+				<PluginPage plugin={plugin} epoch={chat.pluginsEpoch} send={send} />
+			</Suspense>
+		),
+	});
 
 	/** 源码管理：右栏里的一个标签（懒加载，只有激活时 SlotTabs 才挂载它）。 */
 	// RightPanel 为 memo 组件：useChat 每轮返回新对象，scmTab 必须按 ScmPanel 真实依赖缓存，避免每次渲染新建击穿 memo。
-	const scmChat = useMemo(
-		() => chat,
-		[
-			chat.activeConversationId,
-			chat.ready,
-			chat.scmData,
-			chat.scmDirty,
-			chat.status,
-			chat.terminals,
-			chat.state?.cwd,
-			chat.state?.conversationId,
-		],
-	);
-	const scmTerminal = useMemo(
-		() => ({
-			create: terminal.create,
-			close: terminal.close,
-			register: terminal.register,
-			restart: terminal.restart,
-			select: terminal.select,
-		}),
-		[terminal.create, terminal.close, terminal.register, terminal.restart, terminal.select],
-	);
-	const scmTab = useMemo(
-		() => (
-			<Suspense fallback={null}>
-				<ScmPanel
-					chat={scmChat}
-					terminal={scmTerminal}
-					// 只有这一个标签会挂载，所以"可见"就等于"激活"：桌面看右栏是否展开，手机看右抽屉。
-					active={isMobile ? drawer === "right" : !rightCollapsed}
-					onSwitchToTerminal={openTerminalDrawer}
-					uiScmToolbar={uiScmToolbar}
-					onUiAction={onUiAction}
-				/>
-			</Suspense>
-		),
-		[scmChat, scmTerminal, isMobile, drawer, rightCollapsed, openTerminalDrawer, uiScmToolbar, onUiAction],
-	);
+	const scmTab = useAppScmTab({
+		chat,
+		terminal,
+		isMobile,
+		drawer,
+		rightCollapsed,
+		openTerminalDrawer,
+		uiScmToolbar,
+		onUiAction,
+	});
 
 	const createNativeCliConversation = async (config: NativeCliConfig) => {
 		if (nativeCliCreating || nativeCliCreateCwd === null) return;

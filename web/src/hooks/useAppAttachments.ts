@@ -22,6 +22,7 @@ import { getClientId } from "../chat/chat-storage";
 import { randomUuid } from "../uuid";
 import { useAppField } from "../app-globals";
 import type { PendingAttachment } from "./useAppHostBridges";
+import { restoreQueuedAttachmentsFromQueue } from "./app-attachments-restore";
 import type { PreviewFile } from "../components/FilePreview";
 import type { ChatState } from "../chat/chat-types";
 import type { PromptAttachment } from "../types";
@@ -379,117 +380,8 @@ export function useAppAttachments({
 	);
 
 	const restoreQueuedAttachments = useCallback(
-		(queuedAtts?: PromptAttachment[]): PendingAttachment[] => {
-			if (!Array.isArray(queuedAtts) || queuedAtts.length === 0) return [];
-			const out: PendingAttachment[] = [];
-			for (const att of queuedAtts) {
-				if (!att) continue;
-				const anyAtt = att as PromptAttachment & { imageUrl?: string; uploadPath?: string };
-				if (att.mode === "quote" && att.quote) {
-					out.push({ path: "", name: "", mode: "quote", quote: att.quote, key: randomUuid() });
-					continue;
-				}
-				if (att.imageData) {
-					out.push({
-						path: att.path || "",
-						name: att.name || "image.png",
-						imageData: att.imageData,
-						mimeType: att.mimeType,
-						size: att.size,
-						key: randomUuid(),
-					});
-					continue;
-				}
-				if (att.fileData) {
-					out.push({
-						path: att.path || "",
-						name: att.name || "file",
-						fileData: att.fileData,
-						mimeType: att.mimeType,
-						size: att.size,
-						key: randomUuid(),
-					});
-					continue;
-				}
-				const fetchableImageUrl = anyAtt.imageUrl;
-				if (fetchableImageUrl) {
-					// 异步拉取落盘图片转回 base64 缩略图，避免队列撤回后丢图；绑定发起时会话防止切会话串台
-					const originSessionId = currentAttachSessionIdRef.current;
-					const key = randomUuid();
-					const imgName = att.name || "image.png";
-					const imgMime = att.mimeType;
-					void fetch(appResourceUrl(fetchableImageUrl))
-						.then((res) => (res.ok ? res.blob() : null))
-						.then((blob) => {
-							if (!blob) return;
-							const reader = new FileReader();
-							reader.onload = () => {
-								const dataUrl = String(reader.result || "");
-								const idx = dataUrl.indexOf(",");
-								if (idx < 0) return;
-								appendAttachmentForSession(originSessionId, [
-									{
-										path: "",
-										name: imgName,
-										imageData: dataUrl.slice(idx + 1),
-										mimeType: blob.type || imgMime,
-										size: blob.size,
-										key,
-									},
-								]);
-							};
-							reader.readAsDataURL(blob);
-						})
-						.catch(() => {});
-					continue;
-				}
-				if (att.mode === "terminal" && att.terminalId) {
-					out.push({
-						path: att.path || "",
-						name: att.name || att.terminalId,
-						mode: "terminal",
-						terminalId: att.terminalId,
-						key: (att as PromptAttachment & { key?: string }).key || randomUuid(),
-					});
-					continue;
-				}
-				if (att.mode === "conversation" && (att.conversationId || att.sessionPath)) {
-					out.push({
-						path: att.path || "",
-						name: att.name || att.conversationId || att.sessionPath || "",
-						mode: "conversation",
-						...(att.conversationId ? { conversationId: att.conversationId } : {}),
-						...(att.sessionPath ? { sessionPath: att.sessionPath } : {}),
-						key: (att as PromptAttachment & { key?: string }).key || randomUuid(),
-					});
-					continue;
-				}
-				if (anyAtt.uploadPath && !att.path) {
-					out.push({
-						path: "",
-						uploadPath: anyAtt.uploadPath,
-						name: att.name || anyAtt.uploadPath.split(/[\\/]/).pop() || "file",
-						size: att.size,
-						mimeType: att.mimeType,
-						key: randomUuid(),
-					});
-					continue;
-				}
-				if (att.path) {
-					out.push({
-						path: att.path,
-						name: att.name || att.path.split("/").pop() || "file",
-						mode: att.mode,
-						lines: att.lines,
-						terminalId: att.terminalId,
-						conversationId: att.conversationId,
-						sessionPath: att.sessionPath,
-						key: randomUuid(),
-					});
-				}
-			}
-			return out;
-		},
+		(queuedAtts?: PromptAttachment[]): PendingAttachment[] =>
+			restoreQueuedAttachmentsFromQueue(queuedAtts, { currentAttachSessionIdRef, appendAttachmentForSession }),
 		[appendAttachmentForSession],
 	);
 	const prevAttachSessionRef = useRef("");

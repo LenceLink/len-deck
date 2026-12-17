@@ -54,6 +54,7 @@ import { LeftPanelHistoryRow } from "./left-panel/LeftPanelHistorySessions";
 
 import { LeftPanelRunningRow, type LeftPanelRunningRowProps } from "./left-panel/LeftPanelRunningRow";
 import { LeftPanelSearchView, computeProjectViews } from "./left-panel/LeftPanelSearchView";
+import { buildProjectTreeModel } from "./left-panel/project-tree-model";
 import { LeftPanelPluginRunning, LeftPanelSectionHeader } from "./left-panel/LeftPanelPluginSections";
 import { makeDelButton } from "./left-panel/del-button";
 import type { HistoryRunningInfo, RowConv } from "./left-panel/left-panel-types";
@@ -169,10 +170,43 @@ import {
 	LS_CONV_TAB,
 	type ConvTabMode,
 	loadConvTab,
+	makeSectionFlex,
+	buildSashMap,
 } from "./left-panel/left-panel-utils";
 import { focusTreeItem, projectNameOf } from "./left-panel/tree-nav";
+import { handleLeftTreeKeyDown } from "./left-panel/tree-keydown";
+import { handleProjectMenuTrigger } from "./left-panel/tree-nav";
 import { useLeftPanelSessionMenu } from "./left-panel/useLeftPanelSessionMenu";
 export { isPinnedRowVisible };
+
+/**
+ * 旧服务端兼容分支：不带 `rowKind` 时只能按字段猜。
+ * 删除条件：移动端/桌面端与服务器最低支持版本都发过带 `rowKind` 的版本（新客户端连旧服）。
+ */
+const legacyOwnsRow = (
+	c: RowConv,
+	parentIds: ReadonlySet<string>,
+	getDiskIndex: () => SessionIdentityIndex<true>,
+): boolean => {
+	if (c.isStreaming || c.completionPending || c.hasQuestion) return true;
+	if (c.isSubagent || Boolean(c.parentId)) return true;
+	if (parentIds.has(c.id)) return true;
+	if (c.pinned || c.nativeCli) return true;
+	if (!c.sessionFile) return !getDiskIndex().has(c);
+	return false;
+};
+
+/** 行归属由引擎裁定（`rowKind`）：open = 对话自占一行，history = 交给历史行。 */
+function resolveRowOwner(
+	c: RowConv,
+	engineOwnsRows: boolean,
+	parentIds: ReadonlySet<string>,
+	getDiskIndex: () => SessionIdentityIndex<true>,
+): boolean {
+	if (c.elsewhere) return true;
+	if (engineOwnsRows) return c.rowKind !== "history";
+	return legacyOwnsRow(c, parentIds, getDiskIndex);
+}
 
 export const LeftPanel = memo(function LeftPanel({
 	sessionFile,
@@ -884,234 +918,53 @@ export const LeftPanel = memo(function LeftPanel({
 		[runningInfoBySession],
 	);
 
-	const projectTreeModel = useMemo(() => {
-		const curNorm = normalizeSessionPathKey(currentCwd);
-		const convsByProject = new Map<string, RowConv[]>();
-		const parentIds = new Set<string>();
-		for (const group of groupConversations(runningAll, currentCwd, activeConversationId)) {
-			convsByProject.set(normalizeSessionPathKey(group.cwd), group.convs);
-		}
-		for (const c of runningAll) if (c.parentId) parentIds.add(c.parentId);
-		const claimed = new SessionIdentityIndex<true>();
-		return effectiveProjects.map((p) => {
-			const pNorm = normalizeSessionPathKey(p.path);
-			const active = pNorm === curNorm;
-			const isCollapsed = !expandedProjects.has(pNorm);
-
-			const pConvsAll = convsByProject.get(pNorm) ?? [];
-
-			const pStateSessions = projectSessions?.[pNorm];
-			const pRawSessions =
-				pStateSessions ?? (active && sessions.length > 0 ? sessions : undefined) ?? readCachedSessions(p.path, engine);
-			const isLoadingSessions =
-				!active && pStateSessions === undefined && loadingProjects.has(pNorm) && pRawSessions.length === 0;
-
-			let diskIndex: SessionIdentityIndex<true> | null = null;
-			const getDiskIndex = (): SessionIdentityIndex<true> => {
-				if (diskIndex) return diskIndex;
-				const index = new SessionIdentityIndex<true>();
-				for (const s of pRawSessions) index.add(s, true);
-				diskIndex = index;
-				return index;
-			};
-			/**
-			 * 旧服务端兼容分支：不带 `rowKind` 时只能按字段猜。
-			 * 删除条件：移动端/桌面端与服务器最低支持版本都发过带 `rowKind` 的版本（新客户端连旧服）。
-			 */
-			const legacyOwnsRow = (c: RowConv): boolean => {
-				if (c.isStreaming || c.completionPending || c.hasQuestion) return true;
-				if (c.isSubagent || Boolean(c.parentId)) return true;
-				if (parentIds.has(c.id)) return true;
-				if (c.pinned || c.nativeCli) return true;
-				if (!c.sessionFile) return !getDiskIndex().has(c);
-				return false;
-			};
-
-			const orderScope = conversationOrderScope("all", p.path);
-			conversationOrder.observe(
-				orderScope,
-				[...pConvsAll, ...pRawSessions],
-				Boolean(ready && (!projectSessions || pNorm in projectSessions)),
-			);
-			/** 单条对话自身的运行态（不含后代子代理；后代运行态由 ConvRowItem.hasStreaming/hasQuestion 带入） */
-			const isConvRunning = (c: RowConv): boolean =>
-				Boolean(
-					c.isStreaming ||
-					c.completionPending ||
-					c.hasQuestion ||
-					(c.nativeCli && nativeCliRowState(c.nativeCli, c.error) === "busy"),
-				);
-			/**
-			 * 左栏最终展示排序键：conversationOrder 只提供身份归一的稳定 key 与发送置顶 promoted，
-			 * 实时运行态/时间/在线外部优先都在统一比较器里比较，避免多套顺序互相覆盖。
-			 */
-			const sortKeyOf = (target: ConversationOrderTarget, running: boolean): ConversationOrderSortKey => {
-				const { key, promoted } = conversationOrder.rank(orderScope, target);
-				return {
-					key,
-					promoted,
-					running,
-					preferTop: Boolean(target.preferTop),
-					createdAt: target.createdAt ?? 0,
-					modified: target.modified ?? 0,
-				};
-			};
-			// 运行中对话行（含子代理）按统一比较器排序，子代理在父行下的相对顺序也由此确定
-			const orderedConvs = pConvsAll
-				.map((c) => ({ c, sortKey: sortKeyOf(c, isConvRunning(c)) }))
-				.sort((a, b) => compareConversationOrderKeys(a.sortKey, b.sortKey))
-				.map(({ c }) => c);
-			// 行归属由引擎裁定（`rowKind`）：open = 对话自占一行，history = 交给历史行。
-			const engineOwnsRows = pConvsAll.some((c) => c.rowKind !== undefined);
-			const ownsRow = (c: RowConv): boolean => {
-				if (c.elsewhere) return true;
-				if (engineOwnsRows) return c.rowKind !== "history";
-				return legacyOwnsRow(c);
-			};
-			// 行归属（ownsRow）定完后再收敛一次：父行被历史行接管时提上来，父行缺失的子代理行直接丢，
-			// 否则跨目录/跨端来的子代理会退化成根行平铺在项目顶部。
-			const openRowConvs = selectRowConvs(orderedConvs, ownsRow, showSubagents);
-
-			const pRunningRows = buildConversationRows(openRowConvs, collapsedSubagents);
-
-			for (const c of openRowConvs) claimed.add(c, true);
-			for (const c of orderedConvs) {
-				if (c.isSubagent) claimed.add(c, true);
-			}
-
-			// 运行中对话行已占用的会话数（必须在 idleSessions 之前数：那个 filter 会把每条历史行也补进 claimed）
-			const claimedByRunning = pRawSessions.filter((s) => claimed.has(s)).length;
-
-			const idleSessions = pRawSessions
-				.filter((s) => {
-					if (!isSessionMatchingProject(s, p.path)) return false;
-					// 同一会话已在“运行中对话”行里渲染过就不再进历史行（身份判定单源：session-identity）
-					if (claimed.has(s)) return false;
-					claimed.add(s, true);
-					return true;
-				})
-				.map((s) => ({ s, sortKey: sortKeyOf(s, false) }))
-				.sort((a, b) => compareConversationOrderKeys(a.sortKey, b.sortKey))
-				.map(({ s }) => s);
-
-			// 计数必须与「看得见的行」同源（issue #964）：折叠父行后子代理行不渲染，
-			// 再用 openRowConvs 数就会“有计数、没行”。
-			const isRowRunning = (r: ConvRowItem): boolean =>
-				isConvRunning(r.c as RowConv) || Boolean(r.hasStreaming || r.hasQuestion);
-			const actuallyRunningCount = pRunningRows.filter(isRowRunning).length;
-			const unreadRunningCount = openRowConvs.filter(
-				(c) =>
-					!c.isStreaming &&
-					!c.completionPending &&
-					checkUnread({ id: c.id, sessionId: c.sessionId, sessionFile: c.sessionFile }),
-			).length;
-			const unreadHistoryCount = idleSessions.filter((s) =>
-				checkUnread({ sessionId: s.sessionId, sessionFile: s.path, path: s.path }),
-			).length;
-
-			const maxVisible = projectVisibleCounts[pNorm] ?? SESSION_ROWS_DEFAULT;
-			const blocks: (
-				| { kind: "conversation"; target: ConversationSummary; rows: ConvRowItem[] }
-				| { kind: "session"; target: SessionSummary }
-			)[] = [];
-			for (const row of pRunningRows) {
-				const previous = blocks.at(-1);
-				if (row.depth > 0 && previous?.kind === "conversation") previous.rows.push(row);
-				else blocks.push({ kind: "conversation", target: row.c, rows: [row] });
-			}
-			for (const session of idleSessions) blocks.push({ kind: "session", target: session });
-			const isBlockRunning = (block: (typeof blocks)[number]) =>
-				block.kind === "conversation" && block.rows.some(isRowRunning);
-			// 最终展示顺序只由统一比较器决定（运行中对话与历史会话一起排），下游字段全部从这一顺序派生
-			const orderedBlocks = blocks
-				.map((block) => {
-					const sortKey = sortKeyOf(block.target, isBlockRunning(block));
-					return { block: { ...block, key: sortKey.key }, sortKey };
-				})
-				.sort((a, b) => compareConversationOrderKeys(a.sortKey, b.sortKey))
-				.map(({ block }) => block);
-			const finalRunningRows = orderedBlocks
-				.filter(
-					(block): block is Extract<(typeof orderedBlocks)[number], { kind: "conversation" }> =>
-						block.kind === "conversation",
-				)
-				.flatMap((block) => block.rows);
-			const finalIdleSessions = orderedBlocks
-				.filter(
-					(block): block is Extract<(typeof orderedBlocks)[number], { kind: "session" }> => block.kind === "session",
-				)
-				.map((block) => block.target);
-			const serverHasMore = Boolean(projectSessionsHasMore?.[pNorm]);
-			const activeIdleCount = idleSessions.filter((s) => !isHistArch(s)).length;
-			// 服务端总数只在它把该项目全部会话文件枚举+解析成功时才有（否则缺值）。
-			// 它包含“运行中对话占用的会话”和“已归档会话”，这两类不会出现在历史行里，必须减掉。
-			// total 来自 pi 的会话目录（agy 系列共用同一批文件），所以只有隐藏了 pi 本身才不能用它；
-			// 其他引擎（claude/codex/dsh）的会话本来就不在那个目录里，隐藏它们不影响总数。
-			// 被隐藏引擎已下发的会话仍要减掉，否则数字会偏大。
-			const hiddenInProject = (rawProjectSessions?.[pNorm] ?? []).filter(
-				(s) => s.engine && hiddenEngineSet.has(s.engine),
-			).length;
-			const serverTotal = hiddenEngineSet.has("pi") ? undefined : projectSessionsTotal?.[pNorm];
-			const totalHistory =
-				typeof serverTotal === "number"
-					? Math.max(0, serverTotal - claimedByRunning - (idleSessions.length - activeIdleCount) - hiddenInProject)
-					: undefined;
-			return {
-				serverHasMore,
-				p,
-				pNorm,
-				active,
-				isCollapsed,
-				isLoadingSessions,
-				pRunningRows: finalRunningRows,
-				idleSessions: finalIdleSessions,
-				activeIdleCount,
-				totalHistory,
-				orderedBlocks,
-				maxVisible,
-				// 总数只影响数字，不影响按钮是否出现：total 可能只覆盖 pi 目录（不含 claude/codex 的会话），
-				// 拿它判“还能不能再展开”会让按钮提前消失、剩下的行永远看不到。
-				hasMore: !isCollapsed && (activeIdleCount > maxVisible || serverHasMore),
-				actuallyRunningCount,
-				unreadCount: unreadRunningCount + unreadHistoryCount,
-				// 行序签名：只由「行身份 + 顺序 + 运行态 + 折叠/展开配额」决定。
-				// 左栏布局测量 effect 靠它判「要不要重新量」，而不是拿整个 model 对象当依赖——
-				// 流式期间每帧快照推送都会换掉 model 引用，等于把所有行的 rect 重量一遍。
-				layoutKey: [
-					isCollapsed ? "c" : "e",
-					maxVisible,
-					...orderedBlocks.map((block) =>
-						block.kind === "conversation"
-							? `${block.key}:${isBlockRunning(block) ? "r" : "i"}:${block.rows
-									.map((row) => (isRowRunning(row) ? "R" : "I"))
-									.join("")}`
-							: `${block.key}:s`,
-					),
-				].join(","),
-			};
-		});
-	}, [
-		effectiveProjects,
-		currentCwd,
-		runningAll,
-		expandedProjects,
-		projectSessions,
-		rawProjectSessions,
-		sessions,
-		engine,
-		loadingProjects,
-		activeConversationId,
-		collapsedSubagents,
-		showSubagents,
-		checkUnread,
-		projectVisibleCounts,
-		projectSessionsHasMore,
-		projectSessionsTotal,
-		hiddenEngineSet,
-		conversationOrderVersion,
-		isHistArch,
-		ready,
-	]);
+	const projectTreeModel = useMemo(
+		() =>
+			buildProjectTreeModel({
+				effectiveProjects,
+				currentCwd,
+				runningAll,
+				activeConversationId,
+				expandedProjects,
+				projectSessions,
+				rawProjectSessions,
+				sessions,
+				engine,
+				loadingProjects,
+				ready,
+				showSubagents,
+				collapsedSubagents,
+				checkUnread,
+				projectVisibleCounts,
+				projectSessionsHasMore,
+				projectSessionsTotal,
+				hiddenEngineSet,
+				isHistArch,
+				rowOwnerResolver: resolveRowOwner,
+			}),
+		[
+			effectiveProjects,
+			currentCwd,
+			runningAll,
+			expandedProjects,
+			projectSessions,
+			rawProjectSessions,
+			sessions,
+			engine,
+			loadingProjects,
+			activeConversationId,
+			collapsedSubagents,
+			showSubagents,
+			checkUnread,
+			projectVisibleCounts,
+			projectSessionsHasMore,
+			projectSessionsTotal,
+			hiddenEngineSet,
+			conversationOrderVersion,
+			isHistArch,
+			ready,
+		],
+	);
 	/**
 	 * 布局测量用的轻量签名：行序 / 行数 / 运行态 / 折叠展开配额。
 	 * 为什么不能直接用 `projectTreeModel` 对象：流式期间每帧快照推送都会换掉它的引用，
@@ -1392,53 +1245,8 @@ export const LeftPanel = memo(function LeftPanel({
 
 	// projectName 在组件内保留为别名，调用点不变
 	const projectName = projectNameOf;
-	const handleTreeKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-		const el = e.target as HTMLElement;
-		if (!el.hasAttribute("data-lp-nav")) return;
-		const projectPath = el.getAttribute("data-project-path");
-		switch (e.key) {
-			case "ArrowDown":
-			case "ArrowUp": {
-				e.preventDefault();
-				if (e.altKey && projectPath) {
-					const order = stableProjects.map((p) => p.path);
-					const i = order.indexOf(projectPath);
-					const j = e.key === "ArrowDown" ? i + 1 : i - 1;
-					if (i < 0 || j < 0 || j >= order.length) return;
-					moveProject(projectPath, order[j]!, e.key === "ArrowDown");
-					requestAnimationFrame(() => {
-						const tree = el.closest('[role="tree"]') ?? document;
-						for (const h of tree.querySelectorAll<HTMLElement>("[data-project-path]")) {
-							if (h.getAttribute("data-project-path") === projectPath) h.focus();
-						}
-					});
-					return;
-				}
-				focusTreeItem(el, e.key === "ArrowDown" ? 1 : -1);
-				return;
-			}
-			case "Home":
-			case "End":
-				e.preventDefault();
-				focusTreeItem(el, e.key === "Home" ? "first" : "last");
-				return;
-			case "ArrowRight":
-				if (projectPath && !expandedProjects.has(normalizeSessionPathKey(projectPath))) {
-					e.preventDefault();
-					toggleProjectExpand(projectPath);
-				}
-				return;
-			case "ArrowLeft":
-				e.preventDefault();
-				if (projectPath) {
-					if (expandedProjects.has(normalizeSessionPathKey(projectPath))) toggleProjectExpand(projectPath);
-				} else {
-					el.closest(".lp-project-node")?.querySelector<HTMLElement>("[data-project-path]")?.focus();
-				}
-				return;
-		}
-	};
-
+	const handleTreeKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) =>
+		handleLeftTreeKeyDown(e, { stableProjects, expandedProjects, moveProject, toggleProjectExpand });
 	const projectLongPressTimerRef = useRef<number | null>(null);
 	const projectLongPressStartRef = useRef<{ x: number; y: number } | null>(null);
 	const projectLongPressOpenedAtRef = useRef(0);
@@ -1588,40 +1396,19 @@ export const LeftPanel = memo(function LeftPanel({
 	);
 
 	const openProjectMenu = useCallback(
-		(e: React.MouseEvent, project: ProjectSummary) => {
-			if (isEditableTarget(e.target)) return;
-			e.preventDefault();
-			e.stopPropagation();
-			// 触屏长按刚刚弹出菜单时忽略随后触发的原生 contextmenu，避免闪烁重开
-			if (Date.now() - projectLongPressOpenedAtRef.current < 600) return;
-			openProjectMenuAt(e.clientX, e.clientY, project);
-		},
+		(e: React.MouseEvent, project: ProjectSummary) =>
+			handleProjectMenuTrigger(e, project, {
+				isEditableTarget,
+				isRecentLongPress: () => Date.now() - projectLongPressOpenedAtRef.current < 600,
+				openAt: openProjectMenuAt,
+			}),
 		[openProjectMenuAt],
 	);
 
 	const delButton = makeDelButton(confirmDel, setConfirmDel);
 
-	const expandedForFlex = flexKeys.filter((k) => !collapsedOf(k));
-	const totalWeightForFlex = expandedForFlex.reduce((sum, k) => sum + (weights[k] ?? 1), 0) || 1;
-	const effFlex = (k: LpSectionKey) => {
-		if (expandedForFlex.length <= 1) return 1;
-		const w = weights[k] ?? 1;
-		return (w / totalWeightForFlex) * expandedForFlex.length;
-	};
-	const sashAfter = new Map<LpSectionKey, React.ReactNode>(
-		sashPairs(flexKeys, collapsedOf).map(([above, below]): [LpSectionKey, React.ReactNode] => [
-			above,
-			<div
-				key={`sash-${above}`}
-				className="lp-sash"
-				role="separator"
-				aria-orientation="horizontal"
-				onPointerDown={createSashHandler(above, below)}
-				onDoubleClick={() => setWeights({ ...DEFAULT_LP_WEIGHTS })}
-				title={t("dragToResize")}
-			/>,
-		]),
-	);
+	const effFlex = makeSectionFlex(flexKeys, collapsedOf, weights);
+	const sashAfter = buildSashMap(flexKeys, collapsedOf, createSashHandler, setWeights, t);
 
 	const handleBlankDoubleClick = useCallback(
 		(e: React.MouseEvent) => {

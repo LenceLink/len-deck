@@ -48,7 +48,6 @@ import { parseBlamePorcelainText, parseStashListText, stripAnsiForScm } from "./
 import type { ScmBlameLine, ScmStashEntry } from "./scm/scm-text-parsers";
 import { ScmChangesList } from "./scm/ScmChangesList";
 import { ScmCommandPalette } from "./scm/ScmCommandPalette";
-import "../scm-panel.css";
 import { ScmDiffPanel } from "./scm/ScmDiffPanel";
 import { ScmHistoryView } from "./scm/ScmHistoryView";
 import {

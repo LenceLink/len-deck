@@ -1,6 +1,6 @@
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { Translate } from "../../i18n";
-import { parseLpWeights } from "../../left-sections";
+import { parseLpWeights, sashPairs, type LpSectionKey } from "../../left-sections";
 import type { ConversationSummary, SessionSummary } from "../../types";
 import { normalizeSessionPathKey } from "../../chat/chat-storage";
 
@@ -254,4 +254,43 @@ export function subagentVerdictBadge(c: ConversationSummary, t: Translate) {
 export function ConversationRowIndicator({ children, time }: { children: ReactNode; time?: string }) {
 	if (children) return <span className="conv-indicator-slot">{children}</span>;
 	return time ? <span className="conv-time">{time}</span> : null;
+}
+
+/** 分区 flex 比例计算（原 LeftPanel 内联逻辑原样抽离）。 */
+export function makeSectionFlex(
+	flexKeys: LpSectionKey[],
+	collapsedOf: (key: LpSectionKey) => boolean,
+	weights: LpWeights,
+): (key: LpSectionKey) => number {
+	const expandedForFlex = flexKeys.filter((k) => !collapsedOf(k));
+	const totalWeightForFlex = expandedForFlex.reduce((sum, k) => sum + (weights[k] ?? 1), 0) || 1;
+	return (k: LpSectionKey) => {
+		if (expandedForFlex.length <= 1) return 1;
+		const w = weights[k] ?? 1;
+		return (w / totalWeightForFlex) * expandedForFlex.length;
+	};
+}
+
+/** 分区拖拽分隔条渲染映射（原 LeftPanel 内联 JSX 原样抽离）。 */
+export function buildSashMap(
+	flexKeys: LpSectionKey[],
+	collapsedOf: (key: LpSectionKey) => boolean,
+	createSashHandler: (above: LpSectionKey, below: LpSectionKey) => (e: ReactPointerEvent<HTMLDivElement>) => void,
+	setWeights: (weights: LpWeights) => void,
+	t: Translate,
+): Map<LpSectionKey, ReactNode> {
+	return new Map<LpSectionKey, ReactNode>(
+		sashPairs(flexKeys, collapsedOf).map(([above, below]): [LpSectionKey, ReactNode] => [
+			above,
+			<div
+				key={`sash-${above}`}
+				className="lp-sash"
+				role="separator"
+				aria-orientation="horizontal"
+				onPointerDown={createSashHandler(above, below)}
+				onDoubleClick={() => setWeights({ ...DEFAULT_LP_WEIGHTS })}
+				title={t("dragToResize")}
+			/>,
+		]),
+	);
 }
