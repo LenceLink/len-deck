@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 import {
 	HookObservationBuffer,
 	HookObservationStore,
@@ -6,10 +7,10 @@ import {
 	createHookObservation,
 	isHookObservationEnabled,
 	observeExtensionHooks,
-	piHookObserver,
 	type ObservableExtension,
 } from "../../server/domains/hook-observer.js";
 import type { HookObservation } from "../../server/contracts/hook-events.js";
+import { fakeClientSession } from "../helpers/fake-session.js";
 
 function makeExtension(
 	path: string,
@@ -386,8 +387,41 @@ describe("按会话隔离的观测仓与 UI-only 消息", () => {
 		expect(trText).toContain("block: 熔断");
 	});
 
-	it("进程级 piHookObserver 默认无观测，调用不抛错", () => {
-		expect(piHookObserver.entriesFor("any-conv")).toEqual([]);
-		expect(piHookObserver.withUiMessages([], "any-conv")).toEqual([]);
+	it("不同 ClientSession 的同名局部会话 id 不串台（hook 伪消息不跨客户端泄漏）", () => {
+		const csA = fakeClientSession() as any;
+		const csB = fakeClientSession() as any;
+		const manager = SessionManager.inMemory();
+		manager.appendMessage({ role: "user", content: "新会话", timestamp: 200 });
+		const makeConv = (id: string) => ({
+			id,
+			msgIds: new Map(),
+			nextMsgId: 1,
+			userSeqByTs: new Map(),
+			uiMessageCache: new Map(),
+			lastMessagesSig: "",
+			lastMessagesArray: [],
+			session: {
+				agent: { state: { messages: manager.buildSessionContext().messages } },
+				sessionManager: manager,
+			},
+		});
+		// 旧客户端会话（同为局部 id c2）留下历史 hook 观测
+		csA.hookObserver.recorderFor("c2").onHookObservation(
+			createHookObservation({
+				id: "old",
+				source: "pi-extension",
+				event: "context",
+				origin: "/ext/progress-guard/index.ts",
+				phase: "before",
+				summary: "旧 hook",
+				timestamp: 100,
+			}),
+		);
+		const oldMessages = csA.messagesOf(makeConv("c2")) as { id: string }[];
+		expect(oldMessages.some((m) => m.id === "pi-hook-hook-a-0")).toBe(true);
+		// 新客户端会话的 c2 不得带出旧客户端的 hook 伪消息
+		const newMessages = csB.messagesOf(makeConv("c2")) as { id: string }[];
+		expect(newMessages.some((m) => m.id === "pi-hook-hook-a-0")).toBe(false);
+		expect(newMessages.map((m) => m.id)).not.toContain("pi-hook-hook-a-0");
 	});
 });

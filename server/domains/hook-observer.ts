@@ -249,9 +249,6 @@ export class HookObservationStore {
 	}
 }
 
-/** pi 薄层使用的进程级观测仓：按会话隔离，开关关闭时始终为空、不占内存。 */
-export const piHookObserver = new HookObservationStore();
-
 /** 格式化单条 hook 观测在 UI 工具结果卡片中的展示正文 */
 function formatObservationBody(o: HookObservation): string {
 	const header = o.origin ? `${o.origin} · ${o.event}` : o.event;

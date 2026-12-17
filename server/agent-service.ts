@@ -30,7 +30,7 @@ import {
 import { listEngineRules, readEngineRule, executeEngineRulesMutation } from "./domains/engine-rules-config.js";
 import { getCachedBiliSamples, mergeBiliInternalSteps, prefetchBiliCacheSamples } from "./domains/bili-samples.js";
 import { buildPiEngineChrome } from "./domains/engine-chrome.js";
-import { observeExtensionHooks, piHookObserver } from "./domains/hook-observer.js";
+import { HookObservationStore, observeExtensionHooks } from "./domains/hook-observer.js";
 import {
 	finalizeTurnDiff,
 	isPotentialFileMutatingTool,
@@ -804,6 +804,12 @@ export class ClientSession implements DispatchSession {
 	/** 每棵运行树的累计派发预算（并发与深度之外的第三道闸）。 */
 	private get subagentSpawnBudget(): SubagentSpawnBudget {
 		return (this.subagentSpawnBudgetStore ??= new SubagentSpawnBudget());
+	}
+
+	/** 本客户端会话独占的 hook 观测仓：conversationId 仅在单个 ClientSession 内唯一，不能跨客户端共用全局表 */
+	private hookObserverStore?: HookObservationStore;
+	private get hookObserver(): HookObservationStore {
+		return (this.hookObserverStore ??= new HookObservationStore());
 	}
 
 	private subagentLedgerStore?: SubagentLedger;
@@ -4958,7 +4964,10 @@ export class ClientSession implements DispatchSession {
 										: !isExtensionDisabled(e, this.settingsSvc.current.disabledExtensions)),
 							);
 							// hook 观测默认关闭；key 用 ownerId：extensionsOverride 执行时会话尚未进 this.convs，convOfOwner 会退化成空串
-							return { ...res, extensions: observeExtensionHooks(filtered, piHookObserver.recorderFor(ownerId ?? "")) };
+							return {
+								...res,
+								extensions: observeExtensionHooks(filtered, this.hookObserver.recorderFor(ownerId ?? "")),
+							};
 						},
 						disabledBuiltinExtensions: SDK_DISABLED_BUILTIN_EXTENSIONS,
 						extensionFactories: [
@@ -7455,7 +7464,7 @@ export class ClientSession implements DispatchSession {
 		rawMessages = withRetrySummary(rawMessages, conv.retryState ? null : conv.lastRetrySummary);
 		this.pruneMessageCache(conv, live);
 		const sig = `${rawMessages.map((m) => m.id).join("\u0001")}\u0002${conv.retryState ? "retrying" : (conv.lastRetrySummary?.attempt ?? 0)}`;
-		const messages = piHookObserver.withUiMessages(
+		const messages = this.hookObserver.withUiMessages(
 			conv.lastMessagesSig === sig ? conv.lastMessagesArray : rawMessages,
 			conv.id,
 		);
@@ -14784,7 +14793,7 @@ export class ClientSession implements DispatchSession {
 		// 会话关掉后回收它专属的只增不减容器：turn diff 缓存按会话 key，提问去重按 `sessionId:` 前缀记账
 		this.turnDiffsBySession.delete(this.turnDiffKey(conv));
 		deletePrefixedEntries(this.notifiedQuestions, `${conv.session?.sessionId ?? ""}:`);
-		piHookObserver.drop(id);
+		this.hookObserver.drop(id);
 		if (conv.nativeCli) conv.nativeCliClosed = true;
 		this.settlePendingsForConv(id);
 		conversationCommunication.close(conv);
@@ -18209,6 +18218,7 @@ export class ClientSession implements DispatchSession {
 		this.botMcpByConversation.clear();
 		this.memoryQuotas.clear();
 		this.extensionErrorCounts.clear();
+		this.hookObserverStore?.clear();
 		this.sessionSearchController?.abort();
 		this.pluginModelKeys?.clear();
 		this.modelAdmin.dispose();
