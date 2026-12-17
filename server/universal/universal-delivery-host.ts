@@ -11,7 +11,7 @@
  * 保留既有活轮（streaming / starting）下的 followUpQueues / steeringQueue / agySteerDelaySec 缓冲窗，
  * 仅在 gated 窗口把入站消息停泊到 `conv.delivery` 并回发 `prompt_queued`，闭集排空点自动重投。
  */
-import type { PromptAttachment, ServerMessage } from "../protocol.js";
+import type { PromptAttachment, ServerMessage, UiMessage } from "../protocol.js";
 import {
 	ConversationDelivery,
 	deliveryMode,
@@ -24,6 +24,8 @@ import {
 import { assertTargetTurnable, guardDisposable, isRetiredTarget, SessionRetiredError } from "../session-turns.js";
 import type { AgentEventSink, BaseAgentDriver } from "./driver-base.js";
 import type { UniversalConversation } from "./universal-types.js";
+import { normalizePathKey } from "../client-state.js";
+import { randomUUID } from "node:crypto";
 
 /** 一次投递的受理票据：被后续门禁挡回时置 false，宿主据此把意图留在队列里。 */
 export interface DeliveryTicket {
@@ -36,6 +38,9 @@ interface PromptCallOpts {
 	clientTurnId?: string;
 	requeueEntry?: unknown;
 	deliveryTicket?: DeliveryTicket;
+	queue?: boolean;
+	/** 原生 /compact 内部投递：只跳过压缩门，其余门禁（closed/retired/blocked）照常拦截 */
+	ignoreCompaction?: boolean;
 }
 
 type PromptWithTicket = (
@@ -128,6 +133,157 @@ interface ParkedPromptPayload {
 	cwd?: string;
 	rebuiltContext?: string;
 	clientTurnId?: string;
+	queue?: boolean;
+}
+
+/** 组装停泊载荷并保留 queue / clientTurnId / background / cwd / rebuiltContext 全链路语义。 */
+export function buildParkedPromptPayload(
+	attachments: PromptAttachment[] | undefined,
+	rebuiltContext: string,
+	cwd: string,
+	opts: PromptCallOpts | undefined,
+	background: boolean,
+	queue?: boolean,
+): ParkedPromptPayload {
+	const effectiveQueue = queue ?? opts?.queue;
+	return {
+		...(attachments && attachments.length > 0 ? { attachments } : {}),
+		...(background ? { background: true, cwd } : {}),
+		...(rebuiltContext ? { rebuiltContext } : {}),
+		...(opts?.clientTurnId ? { clientTurnId: opts.clientTurnId } : {}),
+		...(effectiveQueue !== undefined ? { queue: effectiveQueue } : {}),
+	};
+}
+
+/** 服务端明确拒绝一条交互式 prompt：前端按 clientTurnId 精确收回乐观气泡与排队项。 */
+export function notifyPromptRejected(
+	host: unknown,
+	conversationId: string,
+	clientTurnId: string | undefined,
+	text: string,
+): void {
+	if (!clientTurnId) return;
+	(host as { send(msg: ServerMessage): void }).send({ type: "prompt_rejected", conversationId, clientTurnId, text });
+}
+
+/** 克隆跨端会话视图前剥离纯内存门禁字段（ConversationDelivery 等类实例不可 structuredClone）。 */
+export function stripRuntimeConversationFields(conv: UniversalConversation): UniversalConversation {
+	const {
+		compaction: _compaction,
+		delivery: _delivery,
+		deliveryClosed: _deliveryClosed,
+		promptInFlight: _promptInFlight,
+		...rest
+	} = conv;
+	return rest;
+}
+
+/** 构造空白会话对象（纯函数，供 UniversalSession.createEmptyConversation 委托以控制单文件行数）。 */
+export function createEmptyUniversalConversation(
+	title: string,
+	ephemeral: boolean,
+	engine: string,
+	contextWindow: number,
+): UniversalConversation {
+	const now = Date.now();
+	return {
+		id: `uconv-${now}-${randomUUID().slice(0, 8)}`,
+		title,
+		engine,
+		createdAt: now,
+		updatedAt: now,
+		messages: [],
+		isEphemeral: Boolean(ephemeral),
+		stats: {
+			tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+			cost: 0,
+			contextUsage: { tokens: null, contextWindow, percent: null },
+		},
+	};
+}
+
+/** 清理非当前激活且尚未发言的空白草稿，保留仍有停泊消息的会话避免丢消息。 */
+export function pruneUnstartedUniversalDrafts(host: unknown, keepConvId?: string): void {
+	const session = host as {
+		readonly conversations: Map<string, UniversalConversation>;
+		readonly unpersistedConvIds: Set<string>;
+		isConvStreaming(convId: string): boolean;
+	};
+	for (const id of [...session.unpersistedConvIds]) {
+		if (id === keepConvId) continue;
+		const c = session.conversations.get(id);
+		if (!c || (c.messages.length === 0 && !session.isConvStreaming(id) && !(c.delivery && c.delivery.size > 0))) {
+			session.conversations.delete(id);
+			session.unpersistedConvIds.delete(id);
+		}
+	}
+}
+
+interface PeerConversationUpdateHost {
+	readonly disposed: boolean;
+	readonly cwd: string;
+	readonly activeConvId: string;
+	readonly conversations: Map<string, UniversalConversation>;
+	readonly sinks: ReadonlySet<unknown>;
+	readonly driver: { invalidateSession?(sessionId: string): void };
+	isConvStreamingLocal(convId: string): boolean;
+	scheduleThrottledSnapshot(): void;
+	refreshSessions(): Promise<void> | void;
+}
+
+interface PeerCustomMessageHost {
+	readonly isStreaming: boolean;
+	readonly turn: { conv: UniversalConversation; cwd: string } | null;
+	readonly turnConvId: string | null;
+	readonly bgTurns: Map<string, { conv: UniversalConversation; cwd: string }>;
+	appendCustomMessageToConv(conv: UniversalConversation, cwd: string, msg: UiMessage): void;
+}
+
+/** 接收协同查看端委托的自定义卡片写入请求；仅当本端仍在流式持有该会话时接管。 */
+export function appendPeerCustomMessage(host: unknown, convId: string, msg: UiMessage): boolean {
+	const session = host as PeerCustomMessageHost;
+	const activeTurn =
+		session.isStreaming && session.turn && session.turnConvId === convId
+			? session.turn
+			: (session.bgTurns.get(convId) ?? null);
+	if (!activeTurn) return false;
+	session.appendCustomMessageToConv(activeTurn.conv, activeTurn.cwd, msg);
+	return true;
+}
+
+/** 接收协同查看端同步的会话运行态：克隆前先剥纯内存门禁字段，避免类实例克隆失败或串入本地门禁。 */
+export function applyPeerConversationUpdate(
+	host: unknown,
+	cwd: string,
+	convId: string,
+	opts?: { conv?: UniversalConversation; refreshSessions?: boolean },
+): void {
+	const session = host as PeerConversationUpdateHost;
+	if (session.disposed || !convId || session.isConvStreamingLocal(convId)) return;
+	if (normalizePathKey(session.cwd) !== normalizePathKey(cwd)) {
+		// 跨目录对端开始/结束流式时，仅刷新左侧运行中会话徽章，不污染当前目录会话缓存
+		if (opts?.refreshSessions && session.sinks.size > 0) {
+			void session.refreshSessions();
+		}
+		return;
+	}
+	if (opts?.conv) {
+		try {
+			const cloned = structuredClone(stripRuntimeConversationFields(opts.conv));
+			session.conversations.set(convId, cloned);
+			if (cloned.driverSessionId) {
+				session.driver.invalidateSession?.(cloned.driverSessionId);
+			}
+		} catch {}
+	}
+	if (session.sinks.size > 0) {
+		if (session.activeConvId === convId) {
+			session.scheduleThrottledSnapshot();
+		}
+		if (opts?.refreshSessions) {
+			void session.refreshSessions();
+		}
+	}
 }
 
 function payloadOf(intent: DeliveryIntent): ParkedPromptPayload {
@@ -146,20 +302,23 @@ function payloadOf(intent: DeliveryIntent): ParkedPromptPayload {
 export class UniversalDeliveryGate {
 	private readonly owner: UniversalDeliverySession;
 	private readonly tracked = new Set<UniversalConversation>();
+	private parkSeq = 0;
+	private compactionSeq = 0;
+	private readonly compactionTokens = new WeakMap<UniversalConversation, number>();
 
 	constructor(host: unknown) {
 		this.owner = asSession(host);
 	}
 
 	/** 单源判定：映射到 conversation-delivery 的 deliveryMode()。 */
-	modeOf(conv: UniversalConversation): DeliveryMode {
+	modeOf(conv: UniversalConversation, ignoreCompaction = false): DeliveryMode {
 		const driver = (conv as { driver?: BaseAgentDriver }).driver ?? this.owner.driver;
 		const retired = Boolean(driver) && isRetiredTarget(driver);
 		return deliveryMode({
 			closed: this.owner.disposed === true || conv.deliveryClosed === true,
 			retired,
 			blocked: this.owner.switchingProject === true || this.owner.abortPromise !== null,
-			compacting: conv.compaction != null,
+			compacting: !ignoreCompaction && conv.compaction != null,
 			streaming: this.owner.isConvStreamingLocal(conv.id),
 			starting: conv.promptInFlight === true,
 		});
@@ -182,21 +341,16 @@ export class UniversalDeliveryGate {
 	): void {
 		const ticket = opts?.deliveryTicket;
 		if (ticket) {
-			if (mode === "gated") ticket.accepted = false;
+			ticket.accepted = false;
 			return;
 		}
 		const background = Boolean(opts?.background && this.owner.driverFactory);
-		const payload: ParkedPromptPayload = {
-			...(attachments && attachments.length > 0 ? { attachments } : {}),
-			...(background ? { background: true, cwd } : {}),
-			...(rebuiltContext ? { rebuiltContext } : {}),
-			...(opts?.clientTurnId ? { clientTurnId: opts.clientTurnId } : {}),
-		};
+		const payload = buildParkedPromptPayload(attachments, rebuiltContext, cwd, opts, background, opts?.queue);
 		if (mode === "gated") {
 			this.parkPrompt(conv, text, attachments, payload);
 			return;
 		}
-		this.dropPrompt(conv, text, attachments, "closed");
+		this.dropPrompt(conv, text, attachments, "closed", opts?.clientTurnId);
 	}
 
 	/** 停泊一条用户/内部入站消息；回执与客户端乐观排队气泡契约对齐。 */
@@ -208,20 +362,14 @@ export class UniversalDeliveryGate {
 	): "queued" | "rejected" {
 		const rawText = (text ?? "").trim();
 		const queue = this.queueOf(conv);
-		const tag = `user-prompt:${rawText}`;
+		// 去重键优先用 clientTurnId 幂等；否则用单调序号，绝不用原文（同文不同附件/纯图空文本不能被吞）
+		const tag = payload?.clientTurnId ? `user-prompt:${payload.clientTurnId}` : `user-prompt:seq:${++this.parkSeq}`;
 		const alreadyQueued = queue.hasTag(tag);
-		const hasPayload =
-			payload &&
-			(payload.attachments?.length ||
-				payload.background ||
-				payload.cwd ||
-				payload.rebuiltContext ||
-				payload.clientTurnId);
 		const intent: DeliveryIntent = {
 			tag,
 			kind: "user-prompt",
 			text: rawText,
-			...(hasPayload ? { items: [payload] } : {}),
+			...(payload !== undefined ? { items: [payload] } : {}),
 			createdAt: Date.now(),
 		};
 		if (!queue.park(intent)) {
@@ -252,25 +400,25 @@ export class UniversalDeliveryGate {
 		text: string,
 		attachments: PromptAttachment[] | undefined,
 		reason: "closed" | "failed",
+		clientTurnId?: string,
 		error?: unknown,
 	): void {
 		const rawText = (text ?? "").trim();
+		const tag = clientTurnId ? `user-prompt:${clientTurnId}` : `user-prompt:seq:${++this.parkSeq}`;
+		const payload: ParkedPromptPayload = {
+			...(attachments && attachments.length > 0 ? { attachments } : {}),
+			...(clientTurnId ? { clientTurnId } : {}),
+		};
 		this.dropIntent(
 			conv,
-			{
-				tag: `user-prompt:${rawText}`,
-				kind: "user-prompt",
-				text: rawText,
-				...(attachments && attachments.length > 0 ? { items: [attachments] } : {}),
-				createdAt: Date.now(),
-			},
+			{ tag, kind: "user-prompt", text: rawText, items: [payload], createdAt: Date.now() },
 			reason,
 			error,
 		);
 	}
 
 	private dropIntent(
-		_conv: UniversalConversation,
+		conv: UniversalConversation,
 		intent: DeliveryIntent,
 		reason: "closed" | "failed" | "superseded",
 		error?: unknown,
@@ -291,6 +439,8 @@ export class UniversalDeliveryGate {
 				`Failed to deliver message${label ? `: ${label}` : ""}${detail ? ` (${detail})` : ""}`,
 			);
 		}
+		// 丢弃停泊消息必须回执 prompt_rejected，让前端收回对应乐观气泡/排队项
+		notifyPromptRejected(this.owner, conv.id, payloadOf(intent).clientTurnId, intent.text ?? "");
 		this.owner.flushSnapshot(true);
 	}
 
@@ -310,7 +460,7 @@ export class UniversalDeliveryGate {
 					await this.owner.prompt(
 						intent.text ?? "",
 						payload.attachments,
-						undefined,
+						payload.queue,
 						conv,
 						payload.rebuiltContext ?? "",
 						{
@@ -351,25 +501,31 @@ export class UniversalDeliveryGate {
 		if (queue.size === 0) this.tracked.delete(conv);
 	}
 
-	/** 跨项目切换收尾：旧项目卸载会话上未投出的停泊消息迁移到新活动会话，再排空活动会话。 */
+	/** 跨项目切换收尾：旧项目卸载会话的停泊消息按 closed 丢弃并回执，绝不迁移到新项目会话。 */
 	drainAfterProjectSwitch(activeConv: UniversalConversation): void {
 		if (this.owner.disposed === true) return;
 		const liveIds = new Set<string>([activeConv.id]);
 		for (const conv of this.owner.conversations.values()) liveIds.add(conv.id);
 		for (const conv of [...this.tracked]) {
 			if (conv === activeConv || liveIds.has(conv.id)) continue;
-			const queue = conv.delivery;
-			if (queue && queue.size > 0) {
-				const target = this.queueOf(activeConv);
-				for (const intent of [...queue.pending]) {
-					if (intent.kind === "user-prompt") target.park({ ...intent });
-				}
-			}
-			queue?.removeKind("user-prompt");
-			queue?.close(this.hostFor(conv));
+			conv.deliveryClosed = true;
+			if (conv.delivery) conv.delivery.close(this.hostFor(conv));
 			this.tracked.delete(conv);
 		}
 		void this.drain(activeConv).catch(() => {});
+	}
+
+	/** abort 收尾等统一关门点：排空所有有停泊消息的会话（可按 convId 额外补查目标）。 */
+	drainAll(extraConvId?: string): void {
+		const targets = new Set<UniversalConversation>(this.tracked);
+		for (const conv of this.owner.conversations.values()) targets.add(conv);
+		if (extraConvId) {
+			const conv = this.owner.conversations.get(extraConvId);
+			if (conv) targets.add(conv);
+		}
+		for (const conv of targets) {
+			if (conv.delivery && conv.delivery.size > 0) void this.drain(conv).catch(() => {});
+		}
 	}
 
 	/** 单会话关闭：尚未投出的意图全部走 onDropped。 */
@@ -386,13 +542,18 @@ export class UniversalDeliveryGate {
 		this.tracked.clear();
 	}
 
-	/** 压缩开始：写入 CompactionGate（deliveryModeOf 立即返回 gated）。 */
-	beginCompaction(conv: UniversalConversation, reason = "manual"): void {
+	/** 压缩开始：写入 CompactionGate（deliveryModeOf 立即返回 gated）并分配本次 token。 */
+	beginCompaction(conv: UniversalConversation, reason = "manual"): number {
+		const token = ++this.compactionSeq;
+		this.compactionTokens.set(conv, token);
 		conv.compaction = runningCompaction(reason, Date.now());
+		return token;
 	}
 
-	/** 压缩结束（成功/失败/取消统一在 finally 调用）：释放门并立即排空停泊消息。 */
-	endCompaction(conv: UniversalConversation): void {
+	/** 压缩结束（成功/失败/取消统一在 finally 调用）：仅 token 匹配时释放门并排空停泊消息。 */
+	endCompaction(conv: UniversalConversation, token: number): void {
+		if (this.compactionTokens.get(conv) !== token) return;
+		this.compactionTokens.delete(conv);
 		conv.compaction = null;
 		void this.drain(conv).catch(() => {});
 	}

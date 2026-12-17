@@ -77,7 +77,16 @@ export function handleSessionLifecycleMessage(
 				await Promise.resolve(pending);
 			}).then(
 				() => acknowledge(),
-				() => acknowledge(),
+				(err) => {
+					const message = err instanceof Error ? err.message : String(err ?? "unknown error");
+					send?.({
+						type: "notice",
+						level: "error",
+						text: `新建对话失败：${message}`,
+						textEn: `Failed to create chat: ${message}`,
+					});
+					acknowledge();
+				},
 			);
 			return true;
 		}

@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
 import { DshClientSession } from "../../server/dsh/dsh-agent-service.js";
 import { guardDisposable, isRetiredTarget, retireTarget, SessionRetiredError } from "../../server/session-turns.js";
 
@@ -46,6 +49,15 @@ function makeHarness(opts: HarnessOptions = {}) {
 		prompt: vi.fn().mockResolvedValue("msg-1"),
 		answerQuestion: vi.fn().mockResolvedValue(undefined),
 		close: vi.fn().mockResolvedValue(undefined),
+		getStderrTail: vi.fn(() => ""),
+		onNotification: vi.fn(),
+		listPresets: vi.fn().mockResolvedValue({ presets: [], defaultPreset: "" }),
+		listSkills: vi.fn().mockResolvedValue({ skills: [] }),
+		setDisabledSkills: vi.fn().mockResolvedValue({}),
+		inspectPrompt: vi.fn().mockResolvedValue({ prompt: "", sections: [], contexts: [], tools: [] }),
+		syncTools: vi.fn().mockResolvedValue({ registered: [], count: 0 }),
+		getPermission: vi.fn().mockResolvedValue({ options: [], currentValue: "" }),
+		setPermission: vi.fn().mockResolvedValue({ ok: true }),
 		...opts.runtime,
 	};
 	const session: any = Object.assign(Object.create(DshClientSession.prototype), {
@@ -64,6 +76,9 @@ function makeHarness(opts: HarnessOptions = {}) {
 		diskResumes: new WeakSet<object>(),
 		disposed: false,
 		runtime,
+		runtimeReady: true,
+		runtimeRestarting: false,
+		runtimeRestart: { count: 0, windowStart: 0 },
 		runtimeGen: 0,
 		settings: { parallelReminderEnabled: false },
 		skillsCache: [],
@@ -79,6 +94,12 @@ function makeHarness(opts: HarnessOptions = {}) {
 		pushProjects: vi.fn().mockResolvedValue(undefined),
 		pushTerminals: vi.fn(),
 		pushSettings: vi.fn(),
+		syncPluginTools: vi.fn().mockResolvedValue(undefined),
+		pushDisabledSkillsToRuntime: vi.fn().mockResolvedValue(undefined),
+		refreshSkillsFromRuntime: vi.fn().mockResolvedValue(undefined),
+		refreshAgentPresets: vi.fn().mockResolvedValue(undefined),
+		refreshPermissionOptions: vi.fn().mockResolvedValue(undefined),
+		refreshPromptInfo: vi.fn().mockResolvedValue(undefined),
 		getLang: () => "zh",
 		isQuiesced: () => false,
 		ensurePermissionDefault: vi.fn().mockResolvedValue(undefined),
@@ -256,5 +277,238 @@ describe("DSH 统一投递门（阶段三）", () => {
 			},
 		});
 		expect(conv.queue.followUp).toEqual(["已有排队"]);
+	});
+});
+
+describe("DSH 投递门回归（阶段三 P0/P1 修复）", () => {
+	it("pendingQuestion 超期后 deliveryModeOf 自动清理并放行，同时广播 question_retracted", async () => {
+		const { session, conv, runtime, emitted } = makeHarness({
+			conv: { isStreaming: false },
+		});
+		session.pendingQuestion = {
+			id: "q-expired",
+			conversationId: conv.id,
+			questions: [],
+			deadline: Date.now() - 1000,
+		};
+		await session.prompt("超期后发送");
+
+		expect(session.pendingQuestion).toBeNull();
+		expect(emitted.some((m) => m.type === "question_retracted" && m.id === "q-expired")).toBe(true);
+		expect(runtime.prompt).toHaveBeenCalledTimes(1);
+	});
+
+	it("abort 清理属于该会话的 pendingQuestion 并广播 question_retracted", async () => {
+		const { session, conv, emitted } = makeHarness({ runtime: { alive: false } });
+		session.pendingQuestion = { id: "q-abort", conversationId: conv.id, questions: [] };
+		await session.abort();
+
+		expect(session.pendingQuestion).toBeNull();
+		expect(emitted.some((m) => m.type === "question_retracted" && m.id === "q-abort")).toBe(true);
+	});
+
+	it("handleRuntimeExit 崩溃超上限：清理问答/重排队项，投递队列按 failed 丢弃并回发 prompt_rejected", async () => {
+		const { session, conv, emitted } = makeHarness();
+		const dropped = wrapOnDropped(session);
+		session.switchingWorkspace = true;
+		await session.prompt("崩溃前待发", undefined, false, "turn-crash");
+		session.switchingWorkspace = false;
+		session.pendingQuestion = { id: "q-crash", conversationId: conv.id, questions: [] };
+		conv.isStreaming = true;
+		conv.promptInFlight = true;
+		conv.queue.steering.push("残留插队");
+		conv.queue.followUp.push("残留跟进");
+		session.runtimeRestart = { count: 2, windowStart: Date.now() };
+
+		session.handleRuntimeExit(1, null);
+
+		expect(session.pendingQuestion).toBeNull();
+		expect(emitted.some((m) => m.type === "question_retracted" && m.id === "q-crash")).toBe(true);
+		expect(conv.queue.steering).toEqual([]);
+		expect(conv.queue.followUp).toEqual([]);
+		expect(conv.promptInFlight).toBe(false);
+		expect(conv.delivery.size).toBe(0);
+		expect(dropped).toHaveLength(1);
+		expect(dropped[0].reason).toBe("failed");
+		expect(
+			emitted.some((m) => m.type === "prompt_rejected" && m.clientTurnId === "turn-crash" && m.text === "崩溃前待发"),
+		).toBe(true);
+	});
+
+	it("runtime 未就绪进入 gated 拦截投递，onStarted 就绪后自动排空停泊消息", async () => {
+		const { session, conv, runtime } = makeHarness();
+		session.switchingWorkspace = true;
+		await session.prompt("等待 runtime 就绪");
+		session.switchingWorkspace = false;
+		expect(conv.delivery.size).toBe(1);
+
+		session.runtimeReady = false;
+		expect(session.deliveryModeOf(conv)).toBe("gated");
+		await session.drainDelivery(conv);
+		expect(runtime.prompt).not.toHaveBeenCalled();
+		expect(conv.delivery.size).toBe(1);
+
+		session.runtimeRestarting = true;
+		expect(session.deliveryModeOf(conv)).toBe("gated");
+
+		session.wireRuntime();
+		runtime.onStarted();
+		expect(session.runtimeReady).toBe(true);
+		expect(session.runtimeRestarting).toBe(false);
+		await vi.waitFor(() => expect(runtime.prompt).toHaveBeenCalledTimes(1));
+		expect(conv.delivery.size).toBe(0);
+	});
+
+	it("drain 中 switchingWorkspace 重停泊：利用票据保留队首、不重复入队也不丢消息", async () => {
+		const { session, conv, runtime, emitted } = makeHarness();
+		session.switchingWorkspace = true;
+		await session.prompt("重停泊消息", undefined, false, "turn-repark");
+		expect(conv.delivery.size).toBe(1);
+		session.switchingWorkspace = false;
+		// 让 promptConv 在 ensurePermissionDefault 期间再次撞上工作区切换门。
+		session.ensurePermissionDefault = vi.fn(async () => {
+			session.switchingWorkspace = true;
+		});
+
+		await session.drainDelivery(conv);
+		expect(runtime.prompt).not.toHaveBeenCalled();
+		expect(conv.delivery.size).toBe(1);
+		expect(emitted.filter((m) => m.type === "prompt_queued" && m.text === "重停泊消息")).toHaveLength(1);
+
+		session.switchingWorkspace = false;
+		session.ensurePermissionDefault = vi.fn().mockResolvedValue(undefined);
+		await session.drainDelivery(conv);
+		expect(runtime.prompt).toHaveBeenCalledTimes(1);
+		expect(conv.delivery.size).toBe(0);
+	});
+
+	it("setCwd 同目录早退不递增 workspaceGeneration，不丢失在飞消息", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "dsh-setcwd-"));
+		try {
+			const { session, runtime } = makeHarness({ conv: { cwd: dir } });
+			let release!: () => void;
+			session.ensurePermissionDefault = vi.fn(
+				() =>
+					new Promise<void>((resolve) => {
+						release = resolve;
+					}),
+			);
+			const inFlight = session.prompt("同目录切换期间在飞");
+			await vi.waitFor(() => expect(release).toBeDefined());
+			await session.setCwd(dir);
+			expect(session.workspaceGeneration).toBe(0);
+
+			release();
+			await inFlight;
+			expect(runtime.prompt).toHaveBeenCalledTimes(1);
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	it("removeConversation 关闭投递队列并回发 prompt_rejected", async () => {
+		const { session, conv, emitted } = makeHarness();
+		const killAll = vi.fn();
+		const other = {
+			...conv,
+			id: "c2",
+			sessionId: "sess-2",
+			messages: [],
+			messageIds: new Set<string>(),
+			queue: { steering: [] as string[], followUp: [] as string[] },
+			delivery: undefined,
+			terminals: { list: () => [], killAll, countBlockingLive: () => 0 },
+		};
+		session.convs.set("c2", other);
+		session.switchingWorkspace = true;
+		session.parkPrompt(other, "待删会话消息", undefined, false, "", "turn-remove");
+		expect(other.delivery.size).toBe(1);
+
+		session.removeConversation("c2");
+
+		expect(session.convs.has("c2")).toBe(false);
+		expect(other.delivery.size).toBe(0);
+		expect(killAll).toHaveBeenCalledTimes(1);
+		expect(
+			emitted.some(
+				(m) => m.type === "prompt_rejected" && m.clientTurnId === "turn-remove" && m.text === "待删会话消息",
+			),
+		).toBe(true);
+	});
+
+	it("editMessage 遇门关：回滚 isStreaming、清除旧乐观消息，排空后重建新乐观气泡", async () => {
+		const { session, conv, runtime, emitted } = makeHarness({ conv: { isStreaming: true } });
+		session.switchingWorkspace = true;
+		conv.messages.push({ id: "u-pending-old", role: "user", content: [{ type: "text", text: "旧" }] });
+		conv.messageIds.add("u-pending-old");
+		conv.turnTiming = { startedAt: Date.now() };
+
+		await session.promptConv(conv, "edited", undefined, false, "", "u-pending-old", "turn-edit");
+
+		expect(conv.messages).toHaveLength(0);
+		expect(conv.messageIds.has("u-pending-old")).toBe(false);
+		expect(conv.isStreaming).toBe(false);
+		expect(conv.turnTiming?.finishedAt).toBeDefined();
+		expect(conv.delivery.size).toBe(1);
+		const payload = conv.delivery.pending[0].items[0];
+		expect(payload.existingOptimisticId).toBeUndefined();
+		expect(payload.clientTurnId).toBe("turn-edit");
+
+		session.switchingWorkspace = false;
+		await session.drainDelivery(conv);
+		expect(runtime.prompt).toHaveBeenCalledTimes(1);
+		expect(conv.messages).toHaveLength(1);
+		expect(conv.messages[0].id).not.toBe("u-pending-old");
+		expect(conv.messages[0].id.startsWith("u-pending-")).toBe(true);
+		expect(emitted.some((m) => m.type === "prompt_rejected")).toBe(false);
+	});
+
+	it("sendRuntimePrompt 失败（非退役错误）回发 prompt_rejected(clientTurnId)", async () => {
+		const { session, emitted } = makeHarness({
+			runtime: { prompt: vi.fn().mockRejectedValue(new Error("RPC down")) },
+		});
+		await session.prompt("失败消息", undefined, false, "turn-fail");
+
+		expect(
+			emitted.some((m) => m.type === "prompt_rejected" && m.clientTurnId === "turn-fail" && m.text === "失败消息"),
+		).toBe(true);
+		expect(emitted.some((m) => m.type === "notice" && m.level === "error")).toBe(true);
+	});
+
+	it("排空投递遇非退役错误走 onDropped('failed') 并清空队首；SessionRetiredError 保留队列", async () => {
+		{
+			const { session, conv, emitted } = makeHarness({
+				runtime: { prompt: vi.fn().mockRejectedValue(new Error("drain boom")) },
+			});
+			const dropped = wrapOnDropped(session);
+			session.switchingWorkspace = true;
+			await session.prompt("排空失败消息", undefined, false, "turn-drainfail");
+			session.switchingWorkspace = false;
+
+			await session.drainDelivery(conv);
+			expect(dropped).toHaveLength(1);
+			expect(dropped[0].reason).toBe("failed");
+			expect(conv.delivery.size).toBe(0);
+			expect(
+				emitted.some(
+					(m) => m.type === "prompt_rejected" && m.clientTurnId === "turn-drainfail" && m.text === "排空失败消息",
+				),
+			).toBe(true);
+		}
+		{
+			const { session, conv, runtime } = makeHarness({
+				runtime: { prompt: vi.fn().mockRejectedValue(new SessionRetiredError("retired")) },
+			});
+			const dropped = wrapOnDropped(session);
+			session.switchingWorkspace = true;
+			await session.prompt("退役重试消息", undefined, false, "turn-retry");
+			session.switchingWorkspace = false;
+
+			await session.drainDelivery(conv);
+			expect(dropped).toHaveLength(0);
+			expect(conv.delivery.size).toBe(1);
+			expect(conv.promptInFlight).toBe(false);
+			expect(runtime.prompt).toHaveBeenCalledTimes(1);
+		}
 	});
 });

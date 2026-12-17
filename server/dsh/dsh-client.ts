@@ -161,6 +161,8 @@ export class DshRuntime {
 	private readonly beforeStart?: (cwd: string) => void;
 	private readonly onStopping?: () => void;
 	private startPromise: Promise<void> | null = null;
+	/** 重启串行链：并发的 restart() 排队执行，避免重复 kill/spawn 竞态。 */
+	private restartSerial: Promise<void> | null = null;
 	private buffer = "";
 	private nextId = 1;
 	private writeChain: Promise<void> = Promise.resolve();
@@ -274,6 +276,16 @@ export class DshRuntime {
 	}
 
 	start(): Promise<void> {
+		// 重启串行链未完成时等待它收口后再按最新配置启动，避免与 restart() 并发重复 spawn。
+		if (this.restartSerial) {
+			const pending = this.restartSerial;
+			return pending.catch(() => {}).then(() => this.start());
+		}
+		return this.startInternal();
+	}
+
+	/** 内部启动（不等待 restartSerial，供 restart 自身调用）。 */
+	private startInternal(): Promise<void> {
 		this.beforeStart?.(this.cwd);
 		if (this.disposed) {
 			return Promise.reject(new DshTransportError(bilingual("client has been disposed", "客户端已销毁")));
@@ -703,8 +715,8 @@ export class DshRuntime {
 	}
 
 	async close(): Promise<void> {
-		this.onStopping?.();
 		if (this.disposed) return;
+		this.onStopping?.();
 		this.disposed = true;
 		this.closed = true;
 		const proc = this.proc;
@@ -794,13 +806,8 @@ export class DshRuntime {
 	}
 
 	async restart(newModel?: string, newProvider?: string, cwd?: string): Promise<void> {
+		// 提前更新目标 model/provider/cwd：并发 start()/restart() 立刻看到新配置，不再以旧参数启动。
 		this.beforeStart?.(cwd ? resolve(cwd) : this.cwd);
-		const wasAlive = this.alive;
-		this.debug("restart", { newModel, newProvider, wasAlive });
-		if (wasAlive) {
-			await this.kill();
-			await sleep(150);
-		}
 		if (newModel) {
 			this.model = newModel;
 			if (newModel.includes("/")) {
@@ -815,8 +822,30 @@ export class DshRuntime {
 				this.modelProvider = newProvider;
 			}
 		}
+		const forceStart = cwd !== undefined;
+		const prev = this.restartSerial;
+		const run = (prev ? prev.catch(() => {}) : Promise.resolve()).then(() => this.doRestart(forceStart));
+		this.restartSerial = run;
+		void run
+			.finally(() => {
+				if (this.restartSerial === run) this.restartSerial = null;
+			})
+			.catch(() => {});
+		return run;
+	}
+
+	private async doRestart(forceStart: boolean): Promise<void> {
+		// 先等在途 start 收口，再 kill 旧进程，避免与 doStart 竞态留下重复子进程。
+		const pendingStart = this.startPromise;
+		if (pendingStart) await pendingStart.catch(() => {});
+		const wasAlive = this.alive;
+		this.debug("restart", { model: this.model, provider: this.modelProvider, wasAlive });
+		if (wasAlive) {
+			await this.kill();
+			await sleep(150);
+		}
 		this.initialized = false;
-		if (wasAlive || cwd) await this.start();
+		if (wasAlive || forceStart) await this.startInternal();
 	}
 
 	get stderr(): string {

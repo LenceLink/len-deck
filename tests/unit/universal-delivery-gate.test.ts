@@ -131,6 +131,128 @@ describe("Universal 统一投递门（switchingProject / abortPromise / dispose 
 		await pFirst;
 	});
 
+	it("同文/纯附件多条停泊按唯一键全部保留，不被同 tag 静默吞掉", async () => {
+		(session as any).switchingProject = true;
+		const attA: PromptAttachment = {
+			path: "",
+			mode: "inline",
+			imageData: "img-a",
+			mimeType: "image/png",
+			name: "a.png",
+		};
+		const attB: PromptAttachment = {
+			path: "",
+			mode: "inline",
+			imageData: "img-b",
+			mimeType: "image/png",
+			name: "b.png",
+		};
+		await session.prompt("同文待发", undefined, undefined, undefined, undefined, { clientTurnId: "turn-a" });
+		await session.prompt("同文待发", [attA]);
+		await session.prompt("同文待发", [attB]);
+		await session.prompt("", [attA]);
+		await session.prompt("", [attB]);
+		const conv = (session as any).activeConv;
+		expect(conv.delivery?.size).toBe(5);
+		expect(sentMessages.filter((m) => m.type === "prompt_queued" && m.text === "同文待发")).toHaveLength(3);
+		const pending = [...(conv.delivery?.pending ?? [])];
+		expect(new Set(pending.map((i) => i.tag)).size).toBe(5);
+		expect(pending[0]!.tag).toBe("user-prompt:turn-a");
+	});
+
+	it("SessionRetiredError 携带投递票据时置 accepted=false 并留队，不误判 delivered", async () => {
+		const conv = (session as any).activeConv;
+		const mainDriver = (session as any).driver as MockAgentDriver;
+		(session as any).switchingProject = true;
+		await session.prompt("退役窗口待发", undefined, undefined, "turn-retired");
+		expect(conv.delivery?.size).toBe(1);
+		(session as any).switchingProject = false;
+
+		const skillsSpy = vi.spyOn(session as any, "collectUniversalSkills").mockImplementation(async () => {
+			mainDriver.dispose();
+			return [];
+		});
+		await (session as any).deliveryGate.drain(conv);
+		skillsSpy.mockRestore();
+
+		expect(isRetiredTarget(mainDriver)).toBe(true);
+		expect(sentPrompts).toHaveLength(0);
+		expect(conv.delivery?.size).toBe(1);
+		expect(conv.delivery?.pending[0]?.tag).toBe("user-prompt:turn-retired");
+		expect(sentMessages.some((m) => m.type === "prompt_rejected")).toBe(false);
+	});
+
+	it("dropIntent / dropPrompt 丢弃停泊消息时回发 prompt_rejected（含 clientTurnId 与文本）", async () => {
+		const conv = (session as any).activeConv;
+		(session as any).switchingProject = true;
+		await session.prompt("待丢弃消息", undefined, undefined, "turn-drop");
+		expect(conv.delivery?.size).toBe(1);
+		sentMessages.length = 0;
+		(session as any).deliveryGate.closeConversation(conv);
+		expect(conv.delivery?.size).toBe(0);
+		expect(
+			sentMessages.some(
+				(m) =>
+					m.type === "prompt_rejected" &&
+					m.conversationId === conv.id &&
+					m.clientTurnId === "turn-drop" &&
+					m.text === "待丢弃消息",
+			),
+		).toBe(true);
+
+		sentMessages.length = 0;
+		await session.prompt("关闭后发送", undefined, undefined, "turn-closed");
+		expect(
+			sentMessages.some(
+				(m) =>
+					m.type === "prompt_rejected" &&
+					m.conversationId === conv.id &&
+					m.clientTurnId === "turn-closed" &&
+					m.text === "关闭后发送",
+			),
+		).toBe(true);
+	});
+
+	it("跨项目切换后旧会话停泊队列按 closed 丢弃并回发 prompt_rejected，不迁移到新项目", async () => {
+		const pFirst = session.prompt("first task");
+		await waitFor(() => sentPrompts.length === 1);
+		const driver = sentPrompts[0]!.driver;
+		let releaseAbort!: () => void;
+		const abortGate = new Promise<void>((resolve) => {
+			releaseAbort = resolve;
+		});
+		const originalAbort = driver.abort.bind(driver);
+		vi.spyOn(driver, "abort").mockImplementation(async () => {
+			await abortGate;
+			return originalAbort();
+		});
+
+		const pAbort = session.abort();
+		await waitFor(() => (session as any).abortPromise !== null);
+		const oldConvId = session.activeConversationId();
+		await session.prompt("旧项目待发", undefined, undefined, "turn-old-project");
+		expect((session as any).activeConv.delivery?.size).toBe(1);
+		sentMessages.length = 0;
+
+		await session.setCwd(dirB);
+		expect(session.activeConversationId()).not.toBe(oldConvId);
+		expect(sentPrompts).toHaveLength(1);
+		expect(
+			sentMessages.some(
+				(m) =>
+					m.type === "prompt_rejected" &&
+					m.conversationId === oldConvId &&
+					m.clientTurnId === "turn-old-project" &&
+					m.text === "旧项目待发",
+			),
+		).toBe(true);
+
+		releaseAbort();
+		await pAbort;
+		sentPrompts[0]!.sink.onTurnComplete();
+		await pFirst;
+	});
+
 	it("dispose() 关闭队列并通过 onDropped 通知调用方", async () => {
 		const pFirst = session.prompt("first task");
 		await waitFor(() => sentPrompts.length === 1);

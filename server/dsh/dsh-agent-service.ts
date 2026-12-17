@@ -63,7 +63,7 @@ import {
 	type DeliveryMode,
 	type DeliveryResult,
 } from "../conversation-delivery.js";
-import { guardDisposable, isRetiredTarget, retireTarget } from "../session-turns.js";
+import { guardDisposable, isRetiredTarget, retireTarget, SessionRetiredError } from "../session-turns.js";
 import {
 	buildDshContentBlocks,
 	cleanupExpiredDshSessionDirs,
@@ -77,8 +77,10 @@ import {
 	dshPromptPayload,
 	dropPendingIntents,
 	sendRuntimePrompt,
+	type DshDeliveryTicket,
 	type DshPromptPayload,
 } from "./dsh-delivery-host.js";
+import { promptConvHost } from "./dsh-prompt-host.js";
 
 import { NATIVE_COMMANDS, parseSlash } from "../slash-commands.js";
 import { discoverDiskSkills, readSkillInstruction } from "../skill-discovery.js";
@@ -231,7 +233,7 @@ export class DshClientSession implements DispatchSession {
 	convs = new Map<string, DshConversation>();
 	activeId = "";
 	private convSeq = 0;
-	private pendingQuestion: NonNullable<UiState["pendingQuestion"]> | null = null;
+	pendingQuestion: NonNullable<UiState["pendingQuestion"]> | null = null;
 	private turnDiffCaptures = new Map<
 		string,
 		{ capture: TurnDiffCaptureState; userMessageId?: string; userPreview?: string }
@@ -261,9 +263,13 @@ export class DshClientSession implements DispatchSession {
 	private version = 0;
 	private emittedMessages: UiMessage[] | null = null;
 	private emittedRev = 0;
-	private disposed = false;
-	private switchingWorkspace = false;
-	private workspaceGeneration = 0;
+	disposed = false;
+	switchingWorkspace = false;
+	workspaceGeneration = 0;
+	/** runtime 是否已就绪（makeRuntime 到 onStarted 完成前为 false，门关闭拦截投递）。 */
+	runtimeReady = true;
+	/** runtime 正在重启（门关闭等待 onStarted 重新打开并排空）。 */
+	runtimeRestarting = false;
 	private diskResumes = new WeakSet<object>();
 
 	model = DEFAULT_MODEL;
@@ -288,7 +294,7 @@ export class DshClientSession implements DispatchSession {
 
 	settings: DshSettings = { ...DEFAULT_DSH_SETTINGS };
 	skillsCache: UiSkillInfo[] = [];
-	private runtimeGen = 0;
+	runtimeGen = 0;
 	private agentPresets: DshAgentPreset[] = [];
 	private agentPresetDefault = PRESET_DEFAULT_ID;
 	private agentPresetsAvailable = false;
@@ -302,7 +308,7 @@ export class DshClientSession implements DispatchSession {
 
 	private readonly files: FilesService;
 	private readonly bg: BgTaskCoordinator;
-	private readonly sandboxes: SandboxManager;
+	readonly sandboxes: SandboxManager;
 	private bridgeCancellation = new AbortController();
 	private cancelBridgedTools(): void {
 		this.bridgeCancellation.abort();
@@ -565,12 +571,19 @@ export class DshClientSession implements DispatchSession {
 		if (this.disposed) return;
 		// 退役当前 runtime：排队的投递意图留队，等新 runtime 就绪后排空（#958）。
 		retireTarget(this.runtime);
+		this.runtimeReady = false;
+		this.runtimeRestarting = true;
+		this.clearPendingQuestion();
 		console.error(`[dsh] runtime 意外退出 (client=${this.clientId}) code=${code} signal=${signal}`);
 		for (const conv of this.convs.values()) {
 			finishTurnTiming(conv);
 			conv.isStreaming = false;
 			conv.streaming = null;
 			conv.liveChunks = false;
+			conv.promptInFlight = false;
+			// runtime 退出后残留的 steering/followUp 不会再被消费，清空并随快照广播空队列。
+			conv.queue.steering.length = 0;
+			conv.queue.followUp.length = 0;
 		}
 		this.emitConversations();
 		const now = Date.now();
@@ -581,6 +594,7 @@ export class DshClientSession implements DispatchSession {
 		this.runtimeRestart.count += 1;
 		if (this.runtimeRestart.count > DshClientSession.RUNTIME_MAX_RESTARTS) {
 			console.error(`[dsh] runtime 反复崩溃 (code=${code} signal=${signal})，停止自动重启`);
+			this.runtimeRestarting = false;
 			const tail = this.runtime.getStderrTail();
 			const isDepOrRuntimeIssue = /找不到 DSH 运行时树|版本族不匹配|version mismatch|dsh-base|typert|codec/i.test(tail);
 			const hintZh = isDepOrRuntimeIssue
@@ -595,7 +609,14 @@ export class DshClientSession implements DispatchSession {
 				text: hintZh,
 				textEn: hintEn,
 			});
-			this.flushSnapshot();
+			// 永久放弃重启：所有停泊队列按 failed 丢弃并逐条回报（prompt_rejected），不留幽灵意图。
+			const crashErr = new Error("DSH runtime repeatedly crashed; auto-restart stopped");
+			for (const conv of this.convs.values()) {
+				this.clearConversationDelivery(conv, "failed", crashErr);
+				void this.drainDelivery(conv);
+			}
+			this.emitConversations();
+			this.flushSnapshot(true);
 			return;
 		}
 		this.emit({
@@ -608,6 +629,7 @@ export class DshClientSession implements DispatchSession {
 		this.makeRuntime();
 		this.wireRuntime();
 		void this.startWithRetry().catch((err) => {
+			this.runtimeRestarting = false;
 			this.emit({
 				type: "notice",
 				level: "error",
@@ -615,7 +637,8 @@ export class DshClientSession implements DispatchSession {
 				textEn: `Auto-restart failed: ${(err as Error).message}`,
 			});
 		});
-		this.flushSnapshot();
+		for (const conv of this.convs.values()) void this.drainDelivery(conv);
+		this.flushSnapshot(true);
 	}
 
 	private reclaimIdleConversations(): void {
@@ -651,6 +674,8 @@ export class DshClientSession implements DispatchSession {
 	}
 
 	private makeRuntime(): void {
+		// 新 runtime 在 onStarted 完成前不可投递（deliveryModeOf 以 runtimeReady=false 关门）。
+		this.runtimeReady = false;
 		let presetPatch: string | undefined;
 		try {
 			const clones = generatePresetClones(this.dataDir);
@@ -691,6 +716,9 @@ export class DshClientSession implements DispatchSession {
 		this.attachRuntimeEvents();
 		this.runtime.onStarted = () => {
 			if (this.switchingWorkspace) return;
+			// 新 runtime 就绪：打开投递门并遍历所有会话排空停泊意图。
+			this.runtimeReady = true;
+			this.runtimeRestarting = false;
 			this.runtimeGen += 1;
 			void this.syncPluginTools();
 			void this.pushDisabledSkillsToRuntime();
@@ -699,6 +727,7 @@ export class DshClientSession implements DispatchSession {
 			void this.refreshPermissionOptions().catch(() => {});
 			void this.refreshActivePermission().catch(() => {});
 			void this.refreshPromptInfo().catch(() => {});
+			for (const conv of this.convs.values()) void this.drainDelivery(conv);
 		};
 		this.runtime.onExit = (code, signal, intentional) => {
 			this.cancelBridgedTools();
@@ -752,6 +781,7 @@ export class DshClientSession implements DispatchSession {
 					}));
 					const dshConv = this.convs.get(this.activeId);
 					const conversationTitle = dshConv?.title;
+					const prevQuestionConvId = this.pendingQuestion?.conversationId;
 					this.pendingQuestion = {
 						id: params0.id,
 						...(typeof params0.deadline === "number" ? { deadline: params0.deadline } : {}),
@@ -759,6 +789,11 @@ export class DshClientSession implements DispatchSession {
 						...(this.activeId ? { conversationId: this.activeId } : {}),
 						...(conversationTitle ? { conversationTitle } : {}),
 					};
+					// 新问题覆盖旧问题：旧会话等候门随之打开，立即触发旧会话排空。
+					if (prevQuestionConvId && prevQuestionConvId !== this.activeId) {
+						const oldConv = this.convs.get(prevQuestionConvId);
+						if (oldConv) void this.drainDelivery(oldConv);
+					}
 					this.emit({
 						type: "question_pending",
 						id: params0.id,
@@ -777,11 +812,26 @@ export class DshClientSession implements DispatchSession {
 		});
 	}
 
+	/** 清理已过期的等候回话门：主动撤回并广播 question_retracted。 */
+	private expirePendingQuestionIfDue(now = Date.now()): void {
+		const pending = this.pendingQuestion;
+		if (!pending || typeof pending.deadline !== "number" || pending.deadline > now) return;
+		this.pendingQuestion = null;
+		this.emit({ type: "question_retracted", id: pending.id });
+	}
+
+	/** 清理指定会话（或全部）的等候回话门并广播 question_retracted。 */
+	private clearPendingQuestion(convId?: string): void {
+		const pending = this.pendingQuestion;
+		if (!pending) return;
+		if (convId !== undefined && pending.conversationId && pending.conversationId !== convId) return;
+		this.pendingQuestion = null;
+		this.emit({ type: "question_retracted", id: pending.id });
+	}
+
 	private pendingQuestionForSnapshot(): NonNullable<UiState["pendingQuestion"]> | null {
-		const p = this.pendingQuestion;
-		if (!p) return null;
-		if (p.deadline !== undefined && p.deadline <= Date.now()) return null;
-		return p;
+		this.expirePendingQuestionIfDue();
+		return this.pendingQuestion;
 	}
 
 	async answerQuestion(
@@ -1259,7 +1309,9 @@ export class DshClientSession implements DispatchSession {
 			}
 			case "turn/end": {
 				conv.streaming = null;
+				conv.promptInFlight = false;
 				this.finalizeDshTurnDiff(conv);
+				if (!conv.isStreaming) void this.drainDelivery(conv);
 				const reason = (ev.data?.reason as { kind?: string; error?: { message?: string } }) ?? {};
 				if (reason.kind === "error" && /id collision/i.test(reason.error?.message ?? "") && !conv.fromDisk) {
 					this.forkAndReprompt(conv);
@@ -1391,6 +1443,7 @@ export class DshClientSession implements DispatchSession {
 	private handleSessionStatus(params: { sessionId: string; status: string }): void {
 		const conv = this.findConv(params.sessionId);
 		if (!conv) return;
+		conv.promptInFlight = false;
 		const was = conv.isStreaming;
 		conv.isStreaming = params.status === "running";
 		if (conv.isStreaming) startTurnTiming(conv);
@@ -1407,7 +1460,7 @@ export class DshClientSession implements DispatchSession {
 		if (!conv.isStreaming) void this.drainDelivery(conv);
 	}
 
-	private appendMessage(conv: DshConversation, msg: UiMessage): void {
+	appendMessage(conv: DshConversation, msg: UiMessage): void {
 		if (!msg || conv.messageIds.has(msg.id)) return;
 		conv.messageIds.add(msg.id);
 		conv.messages.push(msg);
@@ -1610,7 +1663,7 @@ export class DshClientSession implements DispatchSession {
 		}
 	}
 
-	private startDshTurnDiff(conv: DshConversation, userMessageId: string, userText: string): void {
+	startDshTurnDiff(conv: DshConversation, userMessageId: string, userText: string): void {
 		const turnDiffId = `td-${Date.now()}-${randomUUID().slice(0, 6)}`;
 		const backupRoot = join(this.dataDir, "turn-backups");
 		const capture = startTurnDiffCapture(conv.cwd, conv.id, turnDiffId, backupRoot);
@@ -1804,7 +1857,7 @@ export class DshClientSession implements DispatchSession {
 		return conv.id === this.activeId && conv.messages.length > 0;
 	}
 
-	private emitConversations(): void {
+	emitConversations(): void {
 		const list: ConversationSummary[] = [];
 		for (const conv of this.convs.values()) {
 			if (!conv.listed && !this.shownInRunningList(conv)) continue;
@@ -1875,7 +1928,7 @@ export class DshClientSession implements DispatchSession {
 				this.flushSnapshot();
 			}
 			onReady?.(active.id);
-			await this.drainDelivery(active);
+			void this.drainDelivery(active);
 			return true;
 		}
 		for (const conv of this.convs.values()) {
@@ -1885,7 +1938,7 @@ export class DshClientSession implements DispatchSession {
 				if (preset) await this.selectAgentPreset(preset);
 				else this.flushSnapshot();
 				onReady?.(conv.id);
-				await this.drainDelivery(conv);
+				void this.drainDelivery(conv);
 				return true;
 			}
 		}
@@ -1919,7 +1972,7 @@ export class DshClientSession implements DispatchSession {
 		this.flushSnapshot();
 		void this.refreshActivePermission().catch(() => {});
 		onReady?.(conv.id);
-		await this.drainDelivery(conv);
+		void this.drainDelivery(conv);
 		return true;
 	}
 
@@ -1941,12 +1994,17 @@ export class DshClientSession implements DispatchSession {
 		this.pushSettings();
 		this.flushSnapshot(true);
 		void this.refreshActivePermission().catch(() => {});
-		await this.drainDelivery(target);
+		void this.drainDelivery(target);
 	}
 
 	private removeConversation(id: string): void {
 		const conv = this.convs.get(id);
 		if (!conv || id === this.activeId) return;
+		// 删除会话前关闭投递队列：尚未投出的停泊消息逐条走 onDropped("closed") 并回发 prompt_rejected。
+		this.clearConversationDelivery(conv, "closed", new Error("会话已删除"));
+		conv.delivery?.close(this.deliveryHost(conv));
+		conv.queue.steering.length = 0;
+		conv.queue.followUp.length = 0;
 		this.convs.delete(id);
 		conv.terminals.killAll();
 	}
@@ -2099,15 +2157,18 @@ export class DshClientSession implements DispatchSession {
 		return (conv.delivery ??= new ConversationDelivery());
 	}
 
-	/** 投递门读侧唯一判定（closed/retired/blocked/compacting/streaming，见 conversation-delivery.ts）。 */
-	private deliveryModeOf(conv: DshConversation): DeliveryMode {
+	/** 投递门读侧唯一判定（closed/retired/blocked/compacting/starting/streaming，见 conversation-delivery.ts）。 */
+	deliveryModeOf(conv: DshConversation): DeliveryMode {
+		this.expirePendingQuestionIfDue();
 		return dshDeliveryMode({
 			closed: this.disposed === true,
 			retired: isRetiredTarget(this.runtime),
 			switchingWorkspace: this.switchingWorkspace === true,
 			fromDisk: conv.fromDisk === true,
 			waitingQuestion: this.pendingQuestion?.conversationId === conv.id,
+			runtimeBlocked: this.runtimeReady === false || this.runtimeRestarting === true,
 			streaming: conv.isStreaming === true,
+			starting: conv.promptInFlight === true,
 		});
 	}
 
@@ -2123,7 +2184,7 @@ export class DshClientSession implements DispatchSession {
 		};
 	}
 
-	private async drainDelivery(conv: DshConversation | undefined | null): Promise<void> {
+	async drainDelivery(conv: DshConversation | undefined | null): Promise<void> {
 		if (!conv) return;
 		const queue = conv.delivery;
 		if (conv.fromDisk === true && queue && queue.size > 0 && !this.switchingWorkspace && !this.diskResumes.has(conv)) {
@@ -2139,17 +2200,26 @@ export class DshClientSession implements DispatchSession {
 		if (mode === "closed") throw new Error("对话已关闭，投递目标不存在");
 		const payload = dshPromptPayload(intent);
 		if (!payload) return "delivered";
-		await this.promptConv(
-			conv,
-			payload.text,
-			payload.attachments,
-			payload.queue ?? false,
-			payload.sysPrefix ?? "",
-			payload.existingOptimisticId,
-			payload.clientTurnId,
-		);
+		const ticket: DshDeliveryTicket = { accepted: true };
+		try {
+			await this.promptConv(
+				conv,
+				payload.text,
+				payload.attachments,
+				payload.queue ?? false,
+				payload.sysPrefix ?? "",
+				payload.existingOptimisticId,
+				payload.clientTurnId,
+				ticket,
+			);
+		} catch (err) {
+			// 退役会话不代表丢弃：意图留在队首等新 runtime 就绪再重投。
+			if (err instanceof SessionRetiredError) return "gated";
+			// 其余未捕获错误交给 ConversationDelivery 走 onDropped("failed") 回报。
+			throw err;
+		}
 		if (this.convs?.get?.(conv.id) === conv) this.flushSnapshot();
-		return "delivered";
+		return ticket.accepted ? "delivered" : "gated";
 	}
 
 	private reportDroppedIntent(
@@ -2182,7 +2252,7 @@ export class DshClientSession implements DispatchSession {
 	}
 
 	/** 把因门关而被拦下的用户输入停泊进 ConversationDelivery，并给前端发排队回执。 */
-	private parkPrompt(
+	parkPrompt(
 		conv: DshConversation,
 		text: string,
 		attachments?: PromptAttachment[],
@@ -2326,126 +2396,20 @@ export class DshClientSession implements DispatchSession {
 		sysPrefix = "",
 		existingOptimisticId?: string,
 		clientTurnId?: string,
+		deliveryTicket?: DshDeliveryTicket,
 	): Promise<void> {
-		if (this.quiesceBlocked()) {
-			this.removeOptimisticMessage(conv, existingOptimisticId);
-			this.flushSnapshot(true);
-			return;
-		}
-		const entryMode = this.deliveryModeOf(conv);
-		if (entryMode === "gated") {
-			this.removeOptimisticMessage(conv, existingOptimisticId);
-			this.parkPrompt(conv, text, attachments, _queue, sysPrefix, clientTurnId, existingOptimisticId);
-			return;
-		}
-		if (entryMode === "closed") {
-			this.removeOptimisticMessage(conv, existingOptimisticId);
-			return;
-		}
-		const generation = this.workspaceGeneration;
-		let optimisticId: string | undefined = existingOptimisticId;
-		let followUpAdded = false;
-		try {
-			assertEngineWorkspaceSupported(this.sandboxes, conv.cwd, "dsh");
-			startTurnTiming(conv);
-			conv.promptedSinceActive = true;
-			conv.lastEventAt = Date.now();
-			if (conv.assignedGen !== this.runtimeGen) {
-				try {
-					await this.runtime.assignPreset(conv.sessionId, conv.agentPreset);
-					conv.assignedGen = this.runtimeGen;
-				} catch {}
-			}
-			if (this.switchingWorkspace || generation !== this.workspaceGeneration) {
-				this.removeOptimisticMessage(conv, optimisticId);
-				if (this.switchingWorkspace) this.parkPrompt(conv, text, attachments, _queue, sysPrefix, clientTurnId);
-				return;
-			}
-			await this.ensurePermissionDefault(conv);
-			if (this.switchingWorkspace || generation !== this.workspaceGeneration) {
-				this.removeOptimisticMessage(conv, optimisticId);
-				if (this.switchingWorkspace) this.parkPrompt(conv, text, attachments, _queue, sysPrefix, clientTurnId);
-				return;
-			}
-			this.flushSnapshot();
-			const allSkills = [
-				...this.skillsCache.map((s) => ({
-					name: s.name,
-					description: s.description,
-					filePath: "",
-					dirPath: "",
-				})),
-				...discoverDiskSkills({ cwd: this.cwd, agentDir: this.agentDir }),
-			];
-			const scanResult = scanAtMentions(text, this.cwd, allSkills, attachments ?? []);
-			const effectiveAttachments = [...(attachments ?? []), ...scanResult.detectedAttachments];
-			const promptText = formatPromptWithSkills(text, scanResult.detectedSkills);
-
-			const blocks = await this.buildContentBlocks(
-				sysPrefix ? `${sysPrefix}${promptText}` : promptText,
-				effectiveAttachments,
-			);
-			if (this.switchingWorkspace || generation !== this.workspaceGeneration || conv.cwd !== this.cwd) {
-				this.removeOptimisticMessage(conv, optimisticId);
-				if (this.switchingWorkspace || this.pendingQuestion?.conversationId === conv.id || conv.fromDisk === true) {
-					this.parkPrompt(conv, text, attachments, _queue, sysPrefix, clientTurnId);
-				}
-				return;
-			}
-			if (!optimisticId) {
-				const optimistic = this.createOptimisticUserMessage(conv, text, attachments, clientTurnId);
-				optimisticId = optimistic.id;
-				this.appendMessage(conv, optimistic);
-			}
-			const alreadyStreaming = conv.isStreaming && !existingOptimisticId;
-			if (!alreadyStreaming) {
-				this.startDshTurnDiff(conv, optimisticId, text);
-			}
-			if (alreadyStreaming) {
-				// 不在 RPC 返回时立即出队：真实出队只由 `agent/inbox/spliced` 事件驱动，避免与事件到达竞态。
-				if (!conv.queue.followUp.includes(text)) {
-					conv.queue.followUp.push(text);
-					followUpAdded = true;
-				}
-				this.flushSnapshot();
-				await this.sendRuntimePrompt(this.runtime, conv.sessionId, blocks);
-				followUpAdded = false;
-			} else {
-				this.flushSnapshot();
-				await this.sendRuntimePrompt(this.runtime, conv.sessionId, blocks);
-			}
-			if (!conv.presetLocked) {
-				conv.presetLocked = true;
-				this.emitConversations();
-			}
-		} catch (err) {
-			if (existingOptimisticId) {
-				conv.isStreaming = false;
-				delete conv.turnTiming;
-			} else if (!conv.isStreaming) {
-				finishTurnTiming(conv);
-			}
-			if (optimisticId) {
-				const optIdx = conv.messages.findIndex((m) => m.id === optimisticId);
-				if (optIdx !== -1) {
-					conv.messages.splice(optIdx, 1);
-					conv.messageIds.delete(optimisticId);
-				}
-			}
-			if (followUpAdded) {
-				const qIdx = conv.queue.followUp.indexOf(text);
-				if (qIdx !== -1) conv.queue.followUp.splice(qIdx, 1);
-			}
-			this.emit({
-				type: "notice",
-				level: "error",
-				text: `提示发送失败：${(err as Error).message}`,
-				textEn: `Failed to send prompt: ${(err as Error).message}`,
-			});
-		} finally {
-			this.flushSnapshot();
-			await this.drainDelivery(conv);
-		}
+		// 投递门禁 / 排队 / 失败回报 / starting 门相细节见 ./dsh-prompt-host.ts（统一单源）。
+		await promptConvHost(
+			this,
+			conv,
+			text,
+			attachments,
+			_queue,
+			sysPrefix,
+			existingOptimisticId,
+			clientTurnId,
+			deliveryTicket,
+		);
 	}
 
 	private histToContext(conv: DshConversation): string {
@@ -2506,7 +2470,7 @@ export class DshClientSession implements DispatchSession {
 		void this.prompt(text);
 	}
 
-	private async buildContentBlocks(text: string, attachments?: PromptAttachment[]): Promise<Record<string, unknown>[]> {
+	async buildContentBlocks(text: string, attachments?: PromptAttachment[]): Promise<Record<string, unknown>[]> {
 		return buildDshContentBlocks(
 			{
 				clientId: this.clientId,
@@ -2526,6 +2490,8 @@ export class DshClientSession implements DispatchSession {
 		this.cancelBridgedTools();
 		const conv = this.conv;
 		if (!conv) return;
+		// 中止同时撤回该会话的等候回话门，并清理停泊待发消息。
+		this.clearPendingQuestion(conv.id);
 		// 用户中止：停泊的待发消息全部如实丢弃（不静默吞掉），运行时队列也一并清空。
 		this.clearConversationDelivery(conv, "closed", new Error("aborted"));
 		conv.queue.steering.length = 0;
@@ -2535,6 +2501,7 @@ export class DshClientSession implements DispatchSession {
 			finishTurnTiming(conv);
 			conv.isStreaming = false;
 			conv.streaming = null;
+			conv.promptInFlight = false;
 			this.finalizeDshTurnDiff(conv);
 			this.emitConversations();
 			if (conv.dsGoal || conv.goal.goal) {
@@ -2557,9 +2524,12 @@ export class DshClientSession implements DispatchSession {
 				text: "已停止（DSH 中止 = 重启运行时，进行中的其他对话也会停止）",
 				textEn: "Stopped (DSH abort restarts the runtime; other running conversations stop too)",
 			});
+			this.runtimeRestarting = true;
 			try {
 				await this.runtime.restart(this.model);
+				if (!this.runtime.alive) this.runtimeRestarting = false;
 			} catch (err) {
+				this.runtimeRestarting = false;
 				this.emit({
 					type: "notice",
 					level: "error",
@@ -2569,7 +2539,7 @@ export class DshClientSession implements DispatchSession {
 			}
 		} finally {
 			this.flushSnapshot(true);
-			await this.drainDelivery(conv);
+			void this.drainDelivery(conv);
 		}
 	}
 
@@ -4525,40 +4495,42 @@ export class DshClientSession implements DispatchSession {
 			});
 			throw new Error(msg);
 		}
+		// 目录有效性与同目录早退都放在切换锁与 generation 递增之前：同目录不再误伤在飞消息。
+		const abs = resolve(newCwd);
+		if (!existsSync(abs) || !statSync(abs).isDirectory()) {
+			this.emit({
+				type: "transition_progress",
+				kind: "cwd",
+				target: newCwd,
+				phase: "error",
+				progress: 100,
+				text: `切换工作目录失败：目录不存在：${newCwd}`,
+				textEn: `Failed to switch directory; does not exist: ${newCwd}`,
+			});
+			this.emit({
+				type: "notice",
+				level: "error",
+				text: `切换工作目录失败：目录不存在：${newCwd}`,
+				textEn: `Failed to switch directory; does not exist: ${newCwd}`,
+			});
+			return;
+		}
+		if (abs === this.cwd) {
+			this.emit({
+				type: "transition_progress",
+				kind: "cwd",
+				target: abs,
+				phase: "done",
+				progress: 100,
+				text: `已在工作目录：${abs}`,
+				textEn: `Already in directory: ${abs}`,
+			});
+			return;
+		}
 		this.switchingWorkspace = true;
 		this.workspaceGeneration++;
+		this.runtimeRestarting = true;
 		try {
-			const abs = resolve(newCwd);
-			if (!existsSync(abs) || !statSync(abs).isDirectory()) {
-				this.emit({
-					type: "transition_progress",
-					kind: "cwd",
-					target: newCwd,
-					phase: "error",
-					progress: 100,
-					text: `切换工作目录失败：目录不存在：${newCwd}`,
-					textEn: `Failed to switch directory; does not exist: ${newCwd}`,
-				});
-				this.emit({
-					type: "notice",
-					level: "error",
-					text: `切换工作目录失败：目录不存在：${newCwd}`,
-					textEn: `Failed to switch directory; does not exist: ${newCwd}`,
-				});
-				return;
-			}
-			if (abs === this.cwd) {
-				this.emit({
-					type: "transition_progress",
-					kind: "cwd",
-					target: abs,
-					phase: "done",
-					progress: 100,
-					text: `已在工作目录：${abs}`,
-					textEn: `Already in directory: ${abs}`,
-				});
-				return;
-			}
 			const forNewChat = options?.forNewChat === true;
 			if (!forNewChat) {
 				this.emit({
@@ -4666,10 +4638,14 @@ export class DshClientSession implements DispatchSession {
 			});
 		} finally {
 			this.switchingWorkspace = false;
-			if (this.runtime.cwd === this.cwd && this.runtime.alive) this.runtime.onStarted?.();
-			// 工作区切换完成（门重新打开）：排空停泊的待发消息。
+			if (this.runtime.cwd === this.cwd && this.runtime.alive) {
+				this.runtime.onStarted?.();
+			} else {
+				this.runtimeRestarting = false;
+			}
+			// 工作区切换完成（门重新打开）：异步排空停泊的待发消息，不阻塞工作区锁。
 			const activeConv = this.convs?.get?.(this.activeId);
-			if (activeConv) await this.drainDelivery(activeConv);
+			if (activeConv) void this.drainDelivery(activeConv);
 		}
 	}
 

@@ -35,6 +35,8 @@ export interface DshConversation {
 	messageIds: Set<string>;
 	streaming: DshStreamAccumulator | null;
 	isStreaming: boolean;
+	/** 已提交提示词、runtime 首事件/轮次尚未落定（starting 门相）。 */
+	promptInFlight?: boolean;
 	turnTiming?: UiState["turnTiming"];
 	queue: { steering: string[]; followUp: string[] };
 	delivery?: ConversationDelivery;

@@ -96,4 +96,41 @@ describe("Universal 压缩门（CompactionGate）：压缩期入队、结束后�
 			),
 		).toBe(true);
 	});
+	it("并发 /compact 被直接拒绝且不提前开闸，首次压缩结束后才排空停泊消息", async () => {
+		const compactPromise = session.compactActiveConversation("第一次");
+		await waitFor(() => compactingStarted);
+		const conv = (session as any).activeConv;
+		expect(conv.compaction).toBeTruthy();
+		sentMessages.length = 0;
+
+		await session.compactActiveConversation("第二次");
+		expect(conv.compaction).toBeTruthy();
+		expect(
+			sentMessages.some(
+				(m) =>
+					m.type === "notice" && m.level === "warning" && String(m.textEn ?? m.text).includes("already in progress"),
+			),
+		).toBe(true);
+
+		await session.prompt("并发压缩期排队消息");
+		expect(sentPrompts).toHaveLength(1);
+		expect(conv.delivery?.size).toBe(1);
+
+		releaseCompaction();
+		await compactPromise;
+		await waitFor(() => sentPrompts.length === 2);
+		expect(sentPrompts[1]!.text).toBe("并发压缩期排队消息");
+		expect(conv.compaction ?? null).toBeNull();
+	});
+
+	it("压缩 token 不匹配时 endCompaction 不释放新压缩门", async () => {
+		const gate = (session as any).deliveryGate;
+		const conv = (session as any).activeConv;
+		const token1 = gate.beginCompaction(conv, "manual");
+		const token2 = gate.beginCompaction(conv, "manual");
+		gate.endCompaction(conv, token1);
+		expect(conv.compaction).toBeTruthy();
+		gate.endCompaction(conv, token2);
+		expect(conv.compaction ?? null).toBeNull();
+	});
 });

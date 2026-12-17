@@ -212,6 +212,8 @@ export interface DshSettingsHost {
 		}>;
 	};
 	readonly stateStore: ClientStateStore;
+	/** 运行态重启门相标记（由 DshClientSession 持有；重启期间拦截新投递）。 */
+	runtimeRestarting?: boolean;
 	model: string;
 	skillsCache: UiSkillInfo[];
 	cachedEffectiveSystemPrompt: string;
@@ -539,13 +541,27 @@ export function buildPersonaEnvHost(host: DshSettingsHost): {
 	return { DSH_PERSONA: persona, PI_WEB_DSH_CUSTOM_PROMPT: effectiveCustom };
 }
 
-/** 把人格变量写入运行时环境，运行中则重启以生效 */
+/** 把人格变量写入运行时环境，运行中则重启以生效（失败记录并回报 error notice，不静默吞掉） */
 export function applyPersonaHost(host: DshSettingsHost): Promise<void> {
 	host.runtime.env = { ...host.runtime.env, ...buildPersonaEnvHost(host) };
-	if (host.runtime.alive) {
-		return host.runtime.restart(host.model).catch(() => {});
-	}
-	return Promise.resolve();
+	if (!host.runtime.alive) return Promise.resolve();
+	host.runtimeRestarting = true;
+	return host.runtime.restart(host.model).then(
+		() => {
+			if (!host.runtime.alive) host.runtimeRestarting = false;
+		},
+		(err) => {
+			host.runtimeRestarting = false;
+			const message = err instanceof Error ? err.message : String(err);
+			console.error(`[dsh] 应用人格设置重启运行时失败 (client=${host.clientId}): ${message}`);
+			host.emit({
+				type: "notice",
+				level: "error",
+				text: `应用人格设置失败：重启运行时出错：${message}`,
+				textEn: `Failed to apply persona settings (runtime restart failed): ${message}`,
+			});
+		},
+	);
 }
 
 /** 从运行时拉取正式系统提示词 / 分段 / 工具 schema 并刷新设置状态 */

@@ -149,7 +149,7 @@ export function steerSession(session: AgentSession | undefined, text: string, im
 		return Promise.reject(err);
 	}
 	// 没图就只传正文：与各调用点改造前的调用形态一字不差（假体按参数个数断言）。
-	return (images ? session.steer(text, images) : session.steer(text)).then(() => {});
+	return (images && images.length > 0 ? session.steer(text, images) : session.steer(text)).then(() => {});
 }
 
 type FollowUpImages = Parameters<AgentSession["followUp"]>[1];
@@ -165,7 +165,7 @@ export function followUpSession(
 	} catch (err) {
 		return Promise.reject(err);
 	}
-	return (images ? session.followUp(text, images) : session.followUp(text)).then(() => {});
+	return (images && images.length > 0 ? session.followUp(text, images) : session.followUp(text)).then(() => {});
 }
 
 type TurnPromptOptions = Parameters<AgentSession["prompt"]>[1];

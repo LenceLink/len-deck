@@ -21,6 +21,15 @@ export interface DshDeliveryModeInput {
 	fromDisk: boolean;
 	waitingQuestion: boolean;
 	streaming: boolean;
+	/** runtime 未就绪或正在重启（门关闭，等待 onStarted 排空）。 */
+	runtimeBlocked?: boolean;
+	/** 已提交提示词但首事件/轮次尚未落定（starting 门相，视为 live）。 */
+	starting?: boolean;
+}
+
+/** 一次 DSH 投递的受理票据：被后续阻断挡回时置 false，意图留在队首等下次门开。 */
+export interface DshDeliveryTicket {
+	accepted: boolean;
 }
 
 /** DSH 侧门输入 → 全仓唯一判定（DSH 无独立压缩窗口，compacting 恒 false）。 */
@@ -28,9 +37,10 @@ export function dshDeliveryMode(input: DshDeliveryModeInput): DeliveryMode {
 	return deliveryMode({
 		closed: input.closed,
 		retired: input.retired,
-		blocked: input.switchingWorkspace || input.fromDisk || input.waitingQuestion,
+		blocked: input.switchingWorkspace || input.fromDisk || input.waitingQuestion || input.runtimeBlocked === true,
 		compacting: false,
 		streaming: input.streaming,
+		starting: input.starting === true,
 	});
 }
 

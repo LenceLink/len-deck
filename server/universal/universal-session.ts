@@ -153,6 +153,7 @@ import { isBillionContextEnabled, syncBillionContextProxyState } from "../domain
 import type { UniversalSessionStore } from "./session-store.js";
 import type { UniversalConversation } from "./universal-types.js";
 import * as universalDelivery from "./universal-delivery-host.js";
+import { SessionRetiredError } from "../session-turns.js";
 import {
 	type ClientStateStore,
 	normalizePathKey,
@@ -1087,32 +1088,16 @@ export class UniversalSession implements DispatchSession {
 
 	/** 清理非当前激活且尚未发送过消息的空白草稿会话，避免在内存中残留 */
 	private pruneUnstartedDrafts(keepConvId?: string): void {
-		for (const id of [...this.unpersistedConvIds]) {
-			if (id === keepConvId) continue;
-			const c = this.conversations.get(id);
-			if (!c || (c.messages.length === 0 && !this.isConvStreaming(id))) {
-				this.conversations.delete(id);
-				this.unpersistedConvIds.delete(id);
-			}
-		}
+		universalDelivery.pruneUnstartedUniversalDrafts(this, keepConvId);
 	}
 
 	private createEmptyConversation(title: string, ephemeral = false): UniversalConversation {
-		const now = Date.now();
-		return {
-			id: `uconv-${now}-${randomUUID().slice(0, 8)}`,
+		return universalDelivery.createEmptyUniversalConversation(
 			title,
-			engine: this.engine,
-			createdAt: now,
-			updatedAt: now,
-			messages: [],
-			isEphemeral: Boolean(ephemeral),
-			stats: {
-				tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-				cost: 0,
-				contextUsage: { tokens: null, contextWindow: this.resolveCurrentModelContextWindow(), percent: null },
-			},
-		};
+			ephemeral,
+			this.engine,
+			this.resolveCurrentModelContextWindow(),
+		);
 	}
 
 	attachSink(send: (msg: ServerMessage) => void): void {
@@ -1244,11 +1229,7 @@ export class UniversalSession implements DispatchSession {
 
 	/** 接收协同查看端委托的自定义卡片写入请求；仅当本端仍在流式持有该会话时接管 */
 	public appendCustomMessageFromPeer(convId: string, msg: UiMessage): boolean {
-		const activeTurn =
-			this.isStreaming && this.turn && this.turnConvId === convId ? this.turn : (this.bgTurns.get(convId) ?? null);
-		if (!activeTurn) return false;
-		this.appendCustomMessageToConv(activeTurn.conv, activeTurn.cwd, msg);
-		return true;
+		return universalDelivery.appendPeerCustomMessage(this, convId, msg);
 	}
 
 	/** 接收正在运行同一会话的宿主端发来的实时状态或完成态内存同步 */
@@ -1257,31 +1238,7 @@ export class UniversalSession implements DispatchSession {
 		convId: string,
 		opts?: { conv?: UniversalConversation; refreshSessions?: boolean },
 	): void {
-		if (this.disposed || !convId || this.isConvStreamingLocal(convId)) return;
-		if (normalizePathKey(this.cwd) !== normalizePathKey(cwd)) {
-			// 跨目录对端开始/结束流式时，仅刷新左侧运行中会话徽章，不污染当前目录会话缓存
-			if (opts?.refreshSessions && this.sinks.size > 0) {
-				void this.refreshSessions();
-			}
-			return;
-		}
-		if (opts?.conv) {
-			try {
-				const cloned = structuredClone(opts.conv);
-				this.conversations.set(convId, cloned);
-				if (cloned.driverSessionId) {
-					this.driver.invalidateSession?.(cloned.driverSessionId);
-				}
-			} catch {}
-		}
-		if (this.sinks.size > 0) {
-			if (this.activeConvId === convId) {
-				this.scheduleThrottledSnapshot();
-			}
-			if (opts?.refreshSessions) {
-				void this.refreshSessions();
-			}
-		}
+		universalDelivery.applyPeerConversationUpdate(this, cwd, convId, opts);
 	}
 
 	private clearSnapshotTimer(): void {
@@ -1512,12 +1469,17 @@ export class UniversalSession implements DispatchSession {
 			clientTurnId?: string;
 			requeueEntry?: ReturnType<typeof createQueuedEntry>;
 			deliveryTicket?: universalDelivery.DeliveryTicket;
+			ignoreCompaction?: boolean;
 		},
 	): Promise<void> {
 		const clientTurnId = typeof targetConvOrTurnId === "string" ? targetConvOrTurnId : opts?.clientTurnId;
 		const targetConv = typeof targetConvOrTurnId === "string" ? this.activeConv : targetConvOrTurnId;
 		const effectiveCwd = opts?.cwd || this.cwd;
 		const isBgStart = Boolean(opts?.background && this.driverFactory);
+		const gateOpts = { ...opts, clientTurnId, queue: _queue };
+		const cancelTicket = () => {
+			if (opts?.deliveryTicket) opts.deliveryTicket.accepted = false;
+		};
 		const requeueIfSkipped = () => {
 			const ticket = opts?.deliveryTicket;
 			if (ticket) ticket.accepted = false;
@@ -1528,12 +1490,29 @@ export class UniversalSession implements DispatchSession {
 				else this.notifyPeerViewers?.(effectiveCwd, targetConv.id);
 				return;
 			}
-			if (!ticket) this.deliveryGate.parkPrompt(targetConv, text, attachments);
+			if (!ticket) {
+				const payload = universalDelivery.buildParkedPromptPayload(
+					attachments,
+					rebuiltContext,
+					effectiveCwd,
+					gateOpts,
+					isBgStart,
+				);
+				this.deliveryGate.parkPrompt(targetConv, text, attachments, payload);
+			}
 		};
 		assertEngineWorkspaceSupported(this.sandboxes, effectiveCwd, this.engine);
-		const modeNow = this.deliveryGate.modeOf(targetConv);
+		const modeNow = this.deliveryGate.modeOf(targetConv, opts?.ignoreCompaction === true);
 		if (modeNow === "gated" || modeNow === "closed") {
-			this.deliveryGate.handleGatedPrompt(targetConv, text, attachments, modeNow, effectiveCwd, rebuiltContext, opts);
+			this.deliveryGate.handleGatedPrompt(
+				targetConv,
+				text,
+				attachments,
+				modeNow,
+				effectiveCwd,
+				rebuiltContext,
+				gateOpts,
+			);
 			return;
 		}
 		this.clearDeferredFollowUpTimer(targetConv.id);
@@ -1552,7 +1531,7 @@ export class UniversalSession implements DispatchSession {
 		if (preSlash && preSlash.name.startsWith("skill:")) {
 			const skillName = preSlash.name.slice(6);
 			const skills = await this.collectUniversalSkills();
-			if (this.disposed) return;
+			if (this.disposed) return cancelTicket();
 			const found = skills.find(
 				(s) =>
 					s.name.toLowerCase() === skillName.toLowerCase() ||
@@ -1710,7 +1689,7 @@ export class UniversalSession implements DispatchSession {
 			}
 		}
 
-		if (this.disposed) return;
+		if (this.disposed) return cancelTicket();
 		if (!isBgStart) {
 			if (this.switchingProject || this.abortPromise || generation !== this.projectGeneration) {
 				requeueIfSkipped();
@@ -1822,7 +1801,7 @@ export class UniversalSession implements DispatchSession {
 
 		try {
 			const availableSkills = await this.collectUniversalSkills();
-			if (!isCurrent()) return;
+			if (!isCurrent()) return cancelTicket();
 			const scanResult = scanAtMentions(text, turn.cwd, availableSkills, attachments ?? []);
 			const effectiveAttachments = materializeUploads([...(attachments ?? []), ...scanResult.detectedAttachments], {
 				clientId: this.clientId,
@@ -1936,11 +1915,11 @@ export class UniversalSession implements DispatchSession {
 
 			if (conv.driverSessionId) {
 				await turnDriver.resumeSession(conv.driverSessionId);
-				if (!isCurrent()) return;
+				if (!isCurrent()) return cancelTicket();
 				turn.driverSessionId = conv.driverSessionId;
 			} else {
 				const sid = await turnDriver.createSession();
-				if (!isCurrent()) return;
+				if (!isCurrent()) return cancelTicket();
 				turn.driverSessionId = sid || null;
 				this.setDriverSessionId(conv, sid);
 				if (!conv.isEphemeral) {
@@ -2589,16 +2568,27 @@ export class UniversalSession implements DispatchSession {
 					conv,
 				);
 			} catch (err: unknown) {
-				if (!isCurrent()) return;
+				if (err instanceof SessionRetiredError && opts?.deliveryTicket) {
+					opts.deliveryTicket.accepted = false;
+					this.finalizeTurn(undefined, turn, { errorMessage: err.message, stopReason: "error" });
+					return;
+				}
+				if (!isCurrent()) return cancelTicket();
 				const msg = err instanceof Error ? err.message : String(err);
 				if (isForeground()) {
 					this.emitNotice("error", `驱动执行异常: ${msg}`, `Driver execution error: ${msg}`);
 				}
+				if (clientTurnId && !opts?.deliveryTicket) {
+					universalDelivery.notifyPromptRejected(this, conv.id, clientTurnId, text);
+				}
 				this.finalizeTurn(undefined, turn, { errorMessage: `驱动执行异常: ${msg}`, stopReason: "error" });
 			}
 		} catch (err) {
-			if (!isCurrent()) return;
+			if (!isCurrent()) return cancelTicket();
 			const msg = err instanceof Error ? err.message : String(err);
+			if (clientTurnId && !opts?.deliveryTicket) {
+				universalDelivery.notifyPromptRejected(this, conv.id, clientTurnId, text);
+			}
 			this.finalizeTurn(undefined, turn, { errorMessage: msg, stopReason: "error" });
 			if (isForeground()) {
 				this.emitNotice("error", msg, msg);
@@ -4345,7 +4335,7 @@ export class UniversalSession implements DispatchSession {
 			await this.abortPromise;
 		} finally {
 			this.abortPromise = null;
-			void this.deliveryGate.drain(this.activeConv);
+			this.deliveryGate.drainAll();
 		}
 	}
 
@@ -4441,7 +4431,7 @@ export class UniversalSession implements DispatchSession {
 				await this.abortPromise;
 			} finally {
 				this.abortPromise = null;
-				void this.deliveryGate.drain(this.activeConv);
+				this.deliveryGate.drainAll(convId);
 			}
 			return;
 		}
@@ -6758,6 +6748,10 @@ export class UniversalSession implements DispatchSession {
 		const targetCwd = this.cwd;
 		const driver = this.driver;
 		if (!targetConv) return;
+		if (targetConv.compaction) {
+			this.emitNotice("warning", "当前对话正在压缩，请稍候", "Compaction is already in progress for this conversation");
+			return;
+		}
 		if (typeof driver.compactSession === "function") {
 			const targetDriverSessionId = targetConv.driverSessionId;
 			if (!targetDriverSessionId) {
@@ -6769,13 +6763,13 @@ export class UniversalSession implements DispatchSession {
 				this.driver === driver &&
 				this.conversations.get(targetConv.id) === targetConv &&
 				targetConv.driverSessionId === targetDriverSessionId;
-			if (driver.getSessionId?.() !== targetDriverSessionId && typeof driver.resumeSession === "function") {
-				await driver.resumeSession(targetDriverSessionId).catch(() => {});
-				if (!isTargetStillBound()) return;
-			}
-			this.deliveryGate.beginCompaction(targetConv, "manual");
+			const compactionToken = this.deliveryGate.beginCompaction(targetConv, "manual");
 			this.emitNotice("info", "正在压缩上下文，请稍候…", "Compacting conversation context...");
 			try {
+				if (driver.getSessionId?.() !== targetDriverSessionId && typeof driver.resumeSession === "function") {
+					await driver.resumeSession(targetDriverSessionId).catch(() => {});
+					if (!isTargetStillBound()) return;
+				}
 				const res = await driver.compactSession(instructions);
 				if (!isTargetStillBound()) return;
 				if (res?.ok) {
@@ -6826,14 +6820,21 @@ export class UniversalSession implements DispatchSession {
 					`Compaction failed: ${err instanceof Error ? err.message : String(err)}`,
 				);
 			} finally {
-				this.deliveryGate.endCompaction(targetConv);
+				this.deliveryGate.endCompaction(targetConv, compactionToken);
 			}
 			return;
 		}
 		// Compaction must happen inside the engine's own context; trimming UI messages would only hide
 		// history while the CLI session keeps the full context.
 		if (this.driver.handlesNativeSlashCommand?.("compact")) {
-			await this.prompt(`/compact ${instructions ?? ""}`.trim());
+			const compactionToken = this.deliveryGate.beginCompaction(targetConv, "manual");
+			try {
+				await this.prompt(`/compact ${instructions ?? ""}`.trim(), undefined, undefined, targetConv, "", {
+					ignoreCompaction: true,
+				});
+			} finally {
+				this.deliveryGate.endCompaction(targetConv, compactionToken);
+			}
 			return;
 		}
 		this.emitNotice(
@@ -7872,7 +7873,7 @@ export class UniversalSession implements DispatchSession {
 				}
 				this.subagentDrivers.delete(convId);
 				try {
-					void subDriver.dispose();
+					if (subDriver !== this.driver) void subDriver.dispose();
 				} catch {}
 				this.notifySubagentWaitListeners();
 				this.flushSnapshot();
@@ -7889,7 +7890,7 @@ export class UniversalSession implements DispatchSession {
 				}
 				this.subagentDrivers.delete(convId);
 				try {
-					void subDriver.dispose();
+					if (subDriver !== this.driver) void subDriver.dispose();
 				} catch {}
 				this.notifySubagentWaitListeners();
 				this.flushSnapshot();
@@ -7975,7 +7976,7 @@ export class UniversalSession implements DispatchSession {
 			this.subagentDrivers.delete(convId);
 			try {
 				await driver.abort();
-				void driver.dispose();
+				if (driver !== this.driver) void driver.dispose();
 			} catch {}
 		}
 

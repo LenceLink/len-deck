@@ -51,9 +51,12 @@ export interface DshModelsHost {
 	readonly cwd: string;
 	readonly agentDir: string;
 	runtime: {
+		alive?: boolean;
 		listModels(): Promise<{ models?: { id: string; name?: string; inputModalities?: string[] }[] }>;
 		restart(newModel?: string, newProvider?: string, cwd?: string): Promise<void>;
 	};
+	/** 运行态重启门相标记（由 DshClientSession 持有；重启期间拦截新投递）。 */
+	runtimeRestarting?: boolean;
 	convs: Map<string, { isStreaming: boolean }>;
 	conv: { messages: UiMessage[] };
 	model: string;
@@ -298,8 +301,10 @@ export async function setModelHost(host: DshModelsHost, modelId: string): Promis
 		host.stateStore?.saveNewChatModel(modelId, "dsh");
 	}
 
+	host.runtimeRestarting = true;
 	try {
 		await host.runtime.restart(bareModelId, targetProvider);
+		if (host.runtime.alive === false) host.runtimeRestarting = false;
 		host.emit({
 			type: "notice",
 			level: "info",
@@ -307,6 +312,7 @@ export async function setModelHost(host: DshModelsHost, modelId: string): Promis
 			textEn: `Switched to ${host.modelDisplayName}`,
 		});
 	} catch (err) {
+		host.runtimeRestarting = false;
 		host.emit({
 			type: "notice",
 			level: "error",
