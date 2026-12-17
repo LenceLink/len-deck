@@ -1084,8 +1084,9 @@ export function MessageList({
 				translateEnabled={quickAskTranslateEnabled}
 				onSelect={pauseForSelection}
 			/>
+			{/* 自由浏览态（escaped）在流式输出期间也保留 .anchor-live（overflow-anchor: auto），避免移动端弹起/收起软键盘时消息区抖动；贴底态由 !escapedRef.current 屏蔽 */}
 			<div
-				className={`messages${searchOpen || state.isStreaming || !escapedRef.current ? "" : " anchor-live"}`}
+				className={`messages${searchOpen || !escapedRef.current ? "" : " anchor-live"}`}
 				ref={scrollRef}
 				onScroll={onScroll}
 				onWheel={handleWheel}
