@@ -2262,6 +2262,7 @@
 		"quickAskError": "Answer failed",
 		"quickAskEmptyAnswer": "The model returned no answer",
 		"quickAskNetworkError": "Server unreachable. Check the connection or whether the server is restarting, then retry.",
+		"quickAskTranslateDisabled": "Çeviri ayarlarda devre dışı bırakılmış.",
 		"quickAskRetry": "Retry",
 		"quickAskInputLabel": "Quick ask input",
 		"explainSelection": "Explain",

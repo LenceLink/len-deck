@@ -147,7 +147,9 @@ describe("ThinkingBlock 翻译（统一随手问接口）", () => {
 		mockFetch(() => jsonResponse({ error: "Translation is disabled" }, 403));
 		const container = mount({ thinking: "Error case thinking" });
 		await clickTranslate(container);
-		expect(container.querySelector(".thinking-tr-err")?.textContent).toContain("Translation is disabled");
+		const errorText = container.querySelector(".thinking-tr-err")?.textContent ?? "";
+		expect(errorText).toMatch(/Translation is disabled in settings|翻译已在设置中关闭/);
+		expect(errorText).not.toBe("Translation is disabled");
 		expect(container.querySelector(".thinking-tr-btn")?.classList.contains("is-active")).toBe(false);
 	});
 
@@ -283,6 +285,147 @@ describe("ThinkingBlock 翻译（统一随手问接口）", () => {
 		expect(errorText).toMatch(/Prompt is too long|提示词过长/);
 		expect(errorText).toContain("16384");
 		expect(errorText).not.toContain("Messages are too long");
+	});
+
+	it("切换思考内容时中止旧请求、重置忙碌态并丢弃旧响应", async () => {
+		const requests: Array<{ resolve: (response: Response) => void; signal?: AbortSignal }> = [];
+		const fetchMock = mockFetch(({ url, init }) => {
+			if (!url.includes("/api/quick-ask")) return jsonResponse({ packs: [] });
+			return new Promise<Response>((resolve) => {
+				requests.push({ resolve, signal: init?.signal ?? undefined });
+			});
+		});
+		const baseProps = {
+			streaming: false,
+			wrap: true,
+			thinkingTranslateTarget: "zh-CN" as const,
+		};
+		const container = mount({ ...baseProps, thinking: "Race thinking A" });
+		const button = container.querySelector<HTMLButtonElement>(".thinking-tr-btn")!;
+		await act(async () => {
+			button.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+			await Promise.resolve();
+			await Promise.resolve();
+		});
+		expect(requests).toHaveLength(1);
+		expect(requests[0].signal?.aborted).toBe(false);
+		expect(button.disabled).toBe(true);
+
+		// 切换思考内容：旧请求被中止、忙碌态清零、旧译文不落到新内容上。
+		act(() => {
+			root!.render(
+				createElement(
+					LanguageProvider,
+					null,
+					createElement(ThinkingBlock, { ...baseProps, thinking: "Race thinking B" }),
+				),
+			);
+		});
+		expect(requests[0].signal?.aborted).toBe(true);
+		const nextButton = container.querySelector<HTMLButtonElement>(".thinking-tr-btn")!;
+		expect(nextButton.disabled).toBe(false);
+
+		// 旧响应迟到也必须丢弃。
+		await act(async () => {
+			requests[0].resolve(jsonResponse({ text: "旧译文A" }));
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
+		const bodyAfterOld = container.querySelector(".thinking-body")?.textContent ?? "";
+		expect(bodyAfterOld).toContain("Race thinking B");
+		expect(bodyAfterOld).not.toContain("旧译文A");
+
+		// 新内容可正常翻译。
+		await act(async () => {
+			nextButton.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+			await Promise.resolve();
+			await Promise.resolve();
+		});
+		expect(quickAskCalls(fetchMock)).toHaveLength(2);
+		expect(requests).toHaveLength(2);
+		await act(async () => {
+			requests[1].resolve(jsonResponse({ text: "新译文B" }));
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
+		expect(container.querySelector(".thinking-body")?.textContent).toContain("新译文B");
+		const doneButton = container.querySelector<HTMLButtonElement>(".thinking-tr-btn")!;
+		expect(doneButton.disabled).toBe(false);
+		expect(doneButton.classList.contains("is-active")).toBe(true);
+	});
+
+	it("译文缓存按 LRU 保留最近 200 条并淘汰最久未用条目", async () => {
+		const fetchMock = mockFetch(({ url, init }) => {
+			if (!url.includes("/api/quick-ask")) return jsonResponse({ packs: [] });
+			const body = JSON.parse(String(init?.body ?? "{}")) as {
+				messages?: Array<{ content?: string }>;
+			};
+			const prompt = body.messages?.[0]?.content ?? "";
+			const index = prompt.match(/LRU cache eviction thinking item (\d+)/)?.[1] ?? "?";
+			return jsonResponse({ text: `LRU译文-${index}` });
+		});
+		const texts = Array.from({ length: 201 }, (_, i) => `LRU cache eviction thinking item ${i}`);
+		const container = document.createElement("div");
+		document.body.appendChild(container);
+		root = createRoot(container);
+		act(() => {
+			root!.render(
+				createElement(
+					LanguageProvider,
+					null,
+					createElement(
+						"div",
+						null,
+						texts.slice(0, 200).map((thinking) =>
+							createElement(ThinkingBlock, {
+								key: thinking,
+								thinking,
+								streaming: false,
+								wrap: true,
+								thinkingTranslateTarget: "zh-CN" as const,
+							}),
+						),
+					),
+				),
+			);
+		});
+		const buttons = container.querySelectorAll<HTMLButtonElement>(".thinking-tr-btn");
+		expect(buttons).toHaveLength(200);
+		await act(async () => {
+			buttons.forEach((button) => button.dispatchEvent(new MouseEvent("click", { bubbles: true })));
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
+		expect(quickAskCalls(fetchMock)).toHaveLength(200);
+
+		const resetRoot = () => {
+			act(() => root!.unmount());
+			root = null;
+			document.body.innerHTML = "";
+		};
+		resetRoot();
+
+		// 重新翻译第 0 条：命中缓存并刷新为最近使用。
+		const container0 = mount({ thinking: texts[0], thinkingTranslateTarget: "zh-CN" });
+		await clickTranslate(container0);
+		expect(quickAskCalls(fetchMock)).toHaveLength(200);
+		expect(container0.querySelector(".thinking-body")?.textContent).toContain("LRU译文-0");
+		resetRoot();
+
+		// 写入第 201 条：应淘汰最久未用的第 1 条，而不是刚访问过的第 0 条。
+		const container200 = mount({ thinking: texts[200], thinkingTranslateTarget: "zh-CN" });
+		await clickTranslate(container200);
+		expect(quickAskCalls(fetchMock)).toHaveLength(201);
+		resetRoot();
+
+		// 第 1 条已被淘汰：重新请求。
+		const container1 = mount({ thinking: texts[1], thinkingTranslateTarget: "zh-CN" });
+		await clickTranslate(container1);
+		expect(quickAskCalls(fetchMock)).toHaveLength(202);
+		resetRoot();
+
+		// 第 0 条仍在缓存：不再请求。
+		const container0Again = mount({ thinking: texts[0], thinkingTranslateTarget: "zh-CN" });
+		await clickTranslate(container0Again);
+		expect(quickAskCalls(fetchMock)).toHaveLength(202);
+		expect(container0Again.querySelector(".thinking-body")?.textContent).toContain("LRU译文-0");
 	});
 
 	it("卸载时中止进行中的翻译请求", async () => {

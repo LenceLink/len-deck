@@ -280,11 +280,13 @@ export function QuickAskPopover({
 				setError(
 					err instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(message)
 						? t("quickAskNetworkError")
-						: (err instanceof ApiError && err.status === 413) || /too long/i.test(message)
-							? t("quickAskPromptTooLong", { max: MAX_QUICK_ASK_PROMPT_LENGTH })
-							: message === "Model returned no answer"
-								? t("quickAskEmptyAnswer")
-								: message,
+						: (err instanceof ApiError && err.status === 403) || /translation is disabled/i.test(message)
+							? t("quickAskTranslateDisabled")
+							: (err instanceof ApiError && err.status === 413) || /too long/i.test(message)
+								? t("quickAskPromptTooLong", { max: MAX_QUICK_ASK_PROMPT_LENGTH })
+								: message === "Model returned no answer"
+									? t("quickAskEmptyAnswer")
+									: message,
 				);
 			}
 		} finally {

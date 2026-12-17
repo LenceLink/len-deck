@@ -104,6 +104,8 @@ export function QuickAskSettings({
 	const [scopeExpanded, setScopeExpanded] = useState(false);
 	const focused = useRef<PromptField | null>(null);
 	const pendingDrafts = useRef<QuickAskPatch>({});
+	// 点击“恢复默认”时 mousedown 先于 textarea blur：记录目标字段，避免失焦先把旧草稿保存一遍。
+	const resettingPrompt = useRef<PromptField | null>(null);
 	const draftsRef = useRef(drafts);
 	function updateDraft(field: PromptField, value: string) {
 		// 同步维护 ref，避免失焦保存后立即点击折叠/切换时读到旧闭包 drafts。
@@ -483,7 +485,7 @@ export function QuickAskSettings({
 										}}
 										onBlur={() => {
 											focused.current = null;
-											savePrompt(field);
+											if (resettingPrompt.current !== field) savePrompt(field);
 										}}
 									/>
 									{errorKey && (
@@ -499,7 +501,19 @@ export function QuickAskSettings({
 											type="button"
 											className="quick-ask-settings-reset"
 											disabled={drafts[field] === fallback && (settings[field] ?? fallback) === fallback}
+											onMouseDown={(e) => {
+												// 阻止按钮抢焦点导致 textarea 先失焦保存草稿，再触发 onClick 保存默认。
+												e.preventDefault();
+												resettingPrompt.current = field;
+											}}
+											onMouseUp={() => {
+												if (resettingPrompt.current === field) resettingPrompt.current = null;
+											}}
+											onMouseLeave={() => {
+												if (resettingPrompt.current === field) resettingPrompt.current = null;
+											}}
 											onClick={() => {
+												resettingPrompt.current = null;
 												delete pendingDrafts.current[field];
 												setInvalidPrompt((current) => (current === field ? null : current));
 												updateDraft(field, fallback);

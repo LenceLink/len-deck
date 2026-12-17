@@ -2258,6 +2258,7 @@
 	"quickAskError": "Answer failed",
 	"quickAskEmptyAnswer": "The model returned no answer",
 	"quickAskNetworkError": "Server unreachable. Check the connection or whether the server is restarting, then retry.",
+	"quickAskTranslateDisabled": "Translation is disabled in settings.",
 	"quickAskRetry": "Retry",
 	"quickAskInputLabel": "Quick ask input",
 	"explainSelection": "Explain",

@@ -282,6 +282,22 @@ describe("quick ask settings draft flush on close", () => {
 		expect(onChange).toHaveBeenCalledTimes(1);
 	});
 
+	it("点击恢复默认不会因 textarea 失焦先保存草稿再保存默认", async () => {
+		const onChange = vi.fn();
+		await mount(onChange);
+		const input = edit("translate", "Custom {{input}} into {{targetLanguage}}");
+		const reset = document.querySelector<HTMLButtonElement>(".quick-ask-settings-reset")!;
+		const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+		act(() => {
+			reset.dispatchEvent(down);
+		});
+		expect(down.defaultPrevented).toBe(true);
+		// 浏览器中 preventDefault 会阻止 textarea 失焦；这里额外模拟失焦，验证守卫也不会保存旧草稿。
+		act(() => input.blur());
+		act(() => reset.click());
+		expect(onChange).toHaveBeenCalledExactlyOnceWith({ quickAskTranslatePrompt: DEFAULT_TRANSLATE_PROMPT });
+	});
+
 	it("persists checkbox values independently", async () => {
 		const onChange = vi.fn();
 		await mount(onChange);

@@ -2258,6 +2258,7 @@
 	"quickAskError": "回答失败",
 	"quickAskEmptyAnswer": "模型没有返回内容",
 	"quickAskNetworkError": "无法连接服务器，请检查网络或服务器是否正在重启，然后重试",
+	"quickAskTranslateDisabled": "翻译已在设置中关闭",
 	"quickAskRetry": "重试",
 	"quickAskInputLabel": "随手问输入框",
 	"explainSelection": "解释",
