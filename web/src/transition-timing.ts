@@ -23,12 +23,17 @@ export const TRANSITION_TAIL_MS = 120;
  * @param now 当前时间戳（毫秒）
  * @param startedAt 过渡开始时间戳；缺失时按「已在屏上停留足够久」处理，只留收尾停留
  */
-export function transitionClearDelay(now: number, startedAt: number | undefined): number {
+export function transitionClearDelay(
+	now: number,
+	startedAt: number | undefined,
+	options?: { minVisible?: boolean },
+): number {
 	if (startedAt === undefined) {
 		return TRANSITION_TAIL_MS;
 	}
 	const elapsed = Math.max(0, now - startedAt);
-	if (elapsed < TRANSITION_SHOW_DELAY_MS) {
+	// minVisible：共享会话等需要明确视觉反馈的切换，即使快照极快到达也保底展示一个完整过渡周期
+	if (elapsed < TRANSITION_SHOW_DELAY_MS && !options?.minVisible) {
 		return 0;
 	}
 	return Math.max(TRANSITION_TAIL_MS, TRANSITION_SHOW_DELAY_MS + MIN_TRANSITION_VISIBLE_MS - elapsed);

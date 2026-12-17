@@ -418,6 +418,8 @@ export interface ChatState {
 export interface WorkspaceTransitionState {
 	kind: "cwd" | "session" | "new_chat" | "conversation" | "engine";
 	target: string;
+	/** conversation 过渡若来自共享会话，记录所有者客户端 ID，避免不同 owner 同局部 id 误判完成。 */
+	targetOwner?: string;
 	phase: "start" | "fs" | "transcript" | "runtime" | "done" | "error";
 	progress: number;
 	text: string;

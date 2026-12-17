@@ -131,7 +131,7 @@ describe("跨客户端流式对话自动只读观战与结束后释放", () => {
 		expect(switchSession).toHaveBeenCalledWith(sessionFile);
 	});
 
-	it("pi-delegate 同步首帧已空闲时自动释放且不遗留订阅", () => {
+	it("pi-delegate 手动打开本就空闲的会话时保留共享视图并推送快照（不被立即弹回）", () => {
 		const service = fakeAgentService();
 		const clients = service.clients as Map<string, any>;
 		const sessionFile = "/tmp/demo/delegate-sync.jsonl";
@@ -157,11 +157,20 @@ describe("跨客户端流式对话自动只读观战与结束后释放", () => {
 			switchSession,
 			flushSnapshot: vi.fn(),
 		});
+		const sent: ServerMessage[] = [];
 
-		expect(service.openSharedConversation("viewer-phone", "pi-delegate-sync", "c1", () => {})).toBe(true);
-		expect(unsub).toHaveBeenCalledTimes(1);
-		expect(service.sharedConversationTarget("viewer-phone")).toBeUndefined();
-		expect(switchSession).toHaveBeenCalledWith(sessionFile);
+		expect(
+			service.openSharedConversation("viewer-phone", "pi-delegate-sync", "c1", (m: ServerMessage) => sent.push(m)),
+		).toBe(true);
+		expect(unsub).not.toHaveBeenCalled();
+		expect(service.sharedConversationTarget("viewer-phone")?.conversation).toBe(ownerConv);
+		expect(switchSession).not.toHaveBeenCalled();
+		expect(sent).toHaveLength(1);
+		expect((sent[0] as any).type).toBe("snapshot");
+		expect((sent[0] as any).state.sharedConversation).toEqual({
+			owner: "pi-delegate-sync",
+			conversationId: "c1",
+		});
 	});
 
 	it("宿主销毁时手动共享绑定也会切回观战端正常会话", () => {

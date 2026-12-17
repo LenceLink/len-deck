@@ -30,6 +30,17 @@ describe("transitionClearDelay", () => {
 		);
 	});
 
+	it("minVisible 模式下即使极快结束也保底展示完整过渡周期", () => {
+		const startedAt = 1_000;
+		expect(transitionClearDelay(startedAt, startedAt, { minVisible: true })).toBe(
+			TRANSITION_SHOW_DELAY_MS + MIN_TRANSITION_VISIBLE_MS,
+		);
+		expect(transitionClearDelay(startedAt + 100, startedAt, { minVisible: true })).toBe(
+			TRANSITION_SHOW_DELAY_MS + MIN_TRANSITION_VISIBLE_MS - 100,
+		);
+		expect(transitionClearDelay(startedAt + 1_000, startedAt, { minVisible: true })).toBe(TRANSITION_TAIL_MS);
+	});
+
 	it("缺少 startedAt 时只保留收尾停留", () => {
 		expect(transitionClearDelay(5_000, undefined)).toBe(TRANSITION_TAIL_MS);
 	});

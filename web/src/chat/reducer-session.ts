@@ -133,8 +133,11 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 		case "snapshot": {
 			const prevCwd = state.state?.cwd;
 			const prevConvId = state.state?.conversationId;
+			const prevSharedOwner = state.state?.sharedConversation?.owner ?? "";
+			const nextSharedOwner = action.state.sharedConversation?.owner ?? "";
 			const convChanged = Boolean(
-				prevConvId && action.state.conversationId && prevConvId !== action.state.conversationId,
+				(prevConvId && action.state.conversationId && prevConvId !== action.state.conversationId) ||
+				prevSharedOwner !== nextSharedOwner,
 			);
 			const nextCwd = action.state.cwd;
 			const normNextCwd = normalizeSessionPathKey(nextCwd);
@@ -157,6 +160,7 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				const normSessionFile = normPath(action.state.sessionFile);
 				const normConvId = normPath(action.state.conversationId);
 				const normSessionId = normPath(action.state.sessionId);
+				const normSharedOwner = normPath(action.state.sharedConversation?.owner);
 
 				if (nextTransition.phase === "done" || nextTransition.phase === "error") {
 					nextTransition = null;
@@ -174,8 +178,13 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 								normTarget.endsWith("/" + normSessionFile))))
 				) {
 					nextTransition = null;
-				} else if (nextTransition.kind === "conversation" && normConvId === normTarget) {
-					nextTransition = null;
+				} else if (
+					nextTransition.kind === "conversation" &&
+					normConvId === normTarget &&
+					(!nextTransition.targetOwner || normSharedOwner === normPath(nextTransition.targetOwner))
+				) {
+					// 共享会话切换需保留过渡态到 done，由 useEffect 按最短可见时长延时清除，保证有明确加载反馈
+					nextTransition = nextTransition.targetOwner ? { ...nextTransition, phase: "done", progress: 100 } : null;
 				} else if (nextTransition.kind === "engine" && normPath(state.engine) === normTarget) {
 					nextTransition = null;
 				} else if (
@@ -243,7 +252,13 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 		case "snapshot_delta": {
 			const ui = state.state;
 			const d = action.msg;
-			if (!ui || ui.conversationId !== d.conversationId || ui.rev !== d.baseRev) return state;
+			if (
+				!ui ||
+				ui.conversationId !== d.conversationId ||
+				ui.rev !== d.baseRev ||
+				(ui.sharedConversation?.owner ?? "") !== (d.state.sharedConversation?.owner ?? "")
+			)
+				return state;
 			const rawMerged: UiState = {
 				...ui,
 				...d.state,
@@ -513,6 +528,7 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				transition: {
 					kind: action.kind,
 					target: action.target,
+					...(action.targetOwner ? { targetOwner: action.targetOwner } : {}),
 					phase: action.kind === "conversation" || action.kind === "engine" ? "fs" : "start",
 					progress: action.progress,
 					text: "",
@@ -545,6 +561,7 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				transition: {
 					kind: m.kind,
 					target: m.target,
+					...(prev?.target === m.target && prev.targetOwner ? { targetOwner: prev.targetOwner } : {}),
 					phase: m.phase,
 					progress: Math.max(prev?.target === m.target ? prev.progress : 0, m.progress),
 					text: m.text,

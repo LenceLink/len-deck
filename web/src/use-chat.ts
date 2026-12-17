@@ -40,8 +40,20 @@ const isWsOpen = (ws?: WebSocket | null): ws is WebSocket => Boolean(ws && ws.re
 const SESSION_STREAM_MESSAGE_TYPES = new Set(
 	"snapshot_delta message_delta tool_delta earlier_messages terminal_output terminal_exit terminal_list".split(" "),
 );
-type TransitionTargetState = { conversationId?: string; sessionId?: string; sessionFile?: string };
-const normTargetPath = (s?: string): string => (s ?? "").trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+type TransitionTargetState = {
+	conversationId?: string;
+	sessionId?: string;
+	sessionFile?: string;
+	sharedConversation?: { owner?: string | null; conversationId?: string | null } | null;
+};
+const normTargetPath = (s?: string | null): string =>
+	(s ?? "").trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+const sharedOwnerOf = (s?: TransitionTargetState | null): string => normTargetPath(s?.sharedConversation?.owner);
+function matchesConversationTransition(t: WorkspaceTransitionState, s?: TransitionTargetState | null): boolean {
+	if (!t.target || !s) return false;
+	if (normTargetPath(s.conversationId) !== normTargetPath(t.target)) return false;
+	return !t.targetOwner || sharedOwnerOf(s) === normTargetPath(t.targetOwner);
+}
 function sessionStreamConversationId(msg: ServerMessage): string | null {
 	const cid = "conversationId" in msg && typeof msg.conversationId === "string" ? msg.conversationId : null;
 	return cid && SESSION_STREAM_MESSAGE_TYPES.has(msg.type) && !isClientTerminalStream(msg) ? cid : null;
@@ -71,8 +83,13 @@ export function shouldDropMessageDuringTransition(
 	const streamCid = sessionStreamConversationId(msg);
 	if (t.kind === "conversation") {
 		if (!t.target) return false;
-		if (msg.type === "snapshot") return msg.state?.conversationId !== t.target;
-		return streamCid !== null && streamCid !== t.target;
+		if (msg.type === "snapshot") return !matchesConversationTransition(t, msg.state);
+		if (streamCid === null) return false;
+		if (normTargetPath(streamCid) !== normTargetPath(t.target)) return true;
+		if (!t.targetOwner) return false;
+		const streamOwner =
+			msg.type === "snapshot_delta" ? sharedOwnerOf((msg as { state?: TransitionTargetState }).state) : "";
+		return (streamOwner || sharedOwnerOf(currentState)) !== normTargetPath(t.targetOwner);
 	}
 	if (t.kind !== "session") return false;
 	if (msg.type === "snapshot") return !matchesSessionTarget(t, msg.state);
@@ -253,8 +270,10 @@ export function useChat() {
 	useEffect(() => {
 		if (!chat.transition) return;
 		if (chat.transition.phase === "done" || chat.transition.phase === "error") {
-			// 极快切换（未到显示阈值）直接立即清除；已浮现则补足最短可见时长（见 transition-timing）。
-			const wait = transitionClearDelay(Date.now(), chat.transition.startedAt);
+			// 极快切换（未到显示阈值）直接立即清除；共享会话过渡保底展示避免毫无反馈（见 transition-timing）。
+			const wait = transitionClearDelay(Date.now(), chat.transition.startedAt, {
+				minVisible: Boolean(chat.transition.targetOwner),
+			});
 			if (wait <= 0) {
 				dispatch({ type: "transition_clear" });
 				return;
@@ -268,16 +287,27 @@ export function useChat() {
 			const normSid = (cur.sessionId ?? "").trim().replace(/\\/g, "/").toLowerCase();
 			const normFile = (cur.sessionFile ?? "").trim().replace(/\\/g, "/").toLowerCase();
 			const normCid = (cur.conversationId ?? "").trim().replace(/\\/g, "/").toLowerCase();
-			if (
-				normTarget &&
-				(normSid === normTarget ||
-					normFile === normTarget ||
-					normCid === normTarget ||
-					(normSid && (normSid.includes(normTarget) || normTarget.includes(normSid))) ||
-					(normFile && (normFile.includes(normTarget) || normTarget.includes(normFile))))
-			) {
-				// 内存里切换会话时快照先于 done 到达：未到显示阈值直接立即清除，已浮现则补足最短可见时长。
-				const wait = transitionClearDelay(Date.now(), chat.transition.startedAt);
+			const sharedTransitionMatched =
+				chat.transition.kind === "conversation" && chat.transition.targetOwner
+					? normTarget === normCid &&
+						normTargetPath(chat.transition.targetOwner) === normTargetPath(cur.sharedConversation?.owner)
+					: null;
+			const matched =
+				sharedTransitionMatched !== null
+					? sharedTransitionMatched
+					: Boolean(
+							normTarget &&
+							(normSid === normTarget ||
+								normFile === normTarget ||
+								normCid === normTarget ||
+								(normSid && (normSid.includes(normTarget) || normTarget.includes(normSid))) ||
+								(normFile && (normFile.includes(normTarget) || normTarget.includes(normFile)))),
+						);
+			if (matched) {
+				// 内存里切换会话时快照先于 done 到达：未到显示阈值直接立即清除，共享会话保底展示。
+				const wait = transitionClearDelay(Date.now(), chat.transition.startedAt, {
+					minVisible: Boolean(chat.transition.targetOwner),
+				});
 				if (wait <= 0) {
 					dispatch({ type: "transition_clear" });
 					return;
@@ -417,6 +447,19 @@ export function useChat() {
 					type: "transition_start",
 					kind: "conversation",
 					target: msg.id,
+					progress: 35,
+					textKey: "transitionSwitchConversation",
+				});
+			}
+		} else if (msg.type === "open_shared_conversation" && msg.id) {
+			// 共享会话按 owner + 局部 conversationId 识别：不同 owner 可能使用相同的 c1 等局部 id。
+			const curOwner = curState?.sharedConversation?.owner ?? "";
+			if (!curState || curOwner !== msg.owner || curState.conversationId !== msg.id) {
+				dispatch({
+					type: "transition_start",
+					kind: "conversation",
+					target: msg.id,
+					targetOwner: msg.owner,
 					progress: 35,
 					textKey: "transitionSwitchConversation",
 				});

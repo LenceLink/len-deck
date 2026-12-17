@@ -40,6 +40,48 @@ describe("切换过渡期丢弃旧会话在途帧", () => {
 		expect(shouldDropMessageDuringTransition(tr, delta("conv-target"))).toBe(false);
 	});
 
+	it("共享会话 conversation 过渡按 owner + conversationId 匹配，避免不同 owner 同局部 id 误判", () => {
+		const tr = transition({ kind: "conversation", target: "c1", targetOwner: "owner-b", phase: "fs" });
+		const sharedSnapshot = (owner: string, conversationId = "c1") =>
+			({
+				type: "snapshot",
+				state: {
+					conversationId,
+					sharedConversation: { owner, conversationId },
+					messages: [],
+				},
+			}) as any;
+		const sharedDelta = (owner: string, conversationId = "c1", type = "snapshot_delta") =>
+			({
+				type,
+				conversationId,
+				rev: 1,
+				baseRev: 0,
+				appended: [],
+				state: { sharedConversation: { owner, conversationId } },
+			}) as any;
+		// 不同 owner 但同局部 id：旧 owner 的快照/增量必须丢弃
+		expect(shouldDropMessageDuringTransition(tr, sharedSnapshot("owner-a"))).toBe(true);
+		expect(shouldDropMessageDuringTransition(tr, sharedDelta("owner-a"))).toBe(true);
+		// 目标 owner 快照保留
+		expect(shouldDropMessageDuringTransition(tr, sharedSnapshot("owner-b"))).toBe(false);
+		// 目标快照到达后 state 已切到 owner-b：无 owner 的流帧放行，旧 owner 的增量仍丢弃
+		expect(
+			shouldDropMessageDuringTransition(
+				tr,
+				sharedDelta("owner-b", "c1", "message_delta"),
+				sharedSnapshot("owner-b").state,
+			),
+		).toBe(false);
+		expect(
+			shouldDropMessageDuringTransition(
+				tr,
+				sharedDelta("owner-a", "c1", "snapshot_delta"),
+				sharedSnapshot("owner-b").state,
+			),
+		).toBe(true);
+	});
+
 	it("session 过渡 target 为文件路径时，不误丢目标会话首帧快照", () => {
 		const targetPath = "/data/sessions/2026/project/abc-123.jsonl";
 		const tr = transition({ kind: "session", target: targetPath });

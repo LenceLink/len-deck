@@ -98,6 +98,53 @@ describe("conversation navigation from group view", () => {
 		);
 	});
 
+	it("starts conversation transition with targetOwner for shared conversation and suppresses same owner+id", () => {
+		const dispatch = vi.fn();
+		const curState = {
+			conversationId: "c1",
+			sharedConversation: { owner: "owner-a", conversationId: "c1" },
+		};
+		// 同一 owner 同一会话：不启动过渡
+		runInNewContext(transitionLogic, {
+			msg: { type: "open_shared_conversation", owner: "owner-a", id: "c1" },
+			curState,
+			dispatch,
+		});
+		expect(dispatch).not.toHaveBeenCalled();
+
+		// 不同 owner 但局部 id 相同：必须启动过渡并带 targetOwner
+		runInNewContext(transitionLogic, {
+			msg: { type: "open_shared_conversation", owner: "owner-b", id: "c1" },
+			curState,
+			dispatch,
+		});
+		expect(dispatch).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "transition_start",
+				kind: "conversation",
+				target: "c1",
+				targetOwner: "owner-b",
+				textKey: "transitionSwitchConversation",
+			}),
+		);
+
+		dispatch.mockClear();
+		// 本地会话打开共享会话：启动过渡
+		runInNewContext(transitionLogic, {
+			msg: { type: "open_shared_conversation", owner: "owner-b", id: "c1" },
+			curState: { conversationId: "c1", sharedConversation: null },
+			dispatch,
+		});
+		expect(dispatch).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "transition_start",
+				kind: "conversation",
+				target: "c1",
+				targetOwner: "owner-b",
+			}),
+		);
+	});
+
 	it("starts transition when switching to a different engine and suppresses same-engine switch", () => {
 		const dispatch = vi.fn();
 		runInNewContext(transitionLogic, {

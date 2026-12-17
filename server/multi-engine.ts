@@ -915,7 +915,8 @@ export class MultiEngineBroker {
 			msg.type === "new_chat" ||
 			msg.type === "new_cli_chat" ||
 			msg.type === "switch_conversation" ||
-			msg.type === "switch_session"
+			msg.type === "switch_session" ||
+			msg.type === "open_shared_conversation"
 		) {
 			this.pendingHandoffs.delete(this.activeEngine);
 			this.pendingSessionTarget = null;
@@ -991,6 +992,15 @@ export class MultiEngineBroker {
 			const cs = await this.ensureAttached(this.activeEngine);
 			if (wasCliOverlay) this.emitMergedConversations();
 			return withService(this.activeEngine, cs);
+		}
+		if (msg.type === "open_shared_conversation") {
+			// 共享会话仅由 pi 引擎提供：先切到 pi 并推送 ready/设置/模型，避免客户端仍停留在旧引擎或模型/思考强度不更新
+			const targetEngine: EngineId = "pi";
+			const cs =
+				this.activeEngine !== targetEngine || this.cliOverlayActive
+					? await this.switchActiveEngine(targetEngine, { skipSnapshot: true })
+					: await this.ensureAttached(targetEngine);
+			return cs ? withService(targetEngine, cs) : { handled: true };
 		}
 		if (msg.type === "take_over_conversation") {
 			// 过户仅由 pi 引擎持有；当前处于其他引擎（如 agy-acp）时先切回 pi 并挂载客户端，避免静默无反应

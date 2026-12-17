@@ -209,12 +209,26 @@ export function subscribeSharedConversation<C extends SharedClient>(
 	binding: SharedViewerBinding<C>,
 ): void {
 	const { owner, conversation, ownerClientId, conversationId: convId, send } = binding;
-	// pi-delegate 行以手动共享打开（未设 autoReleaseOnIdle），但其回合结束/宿主退出后也必须切回正常可写会话。
-	const shouldReleaseOnIdle = () => binding.autoReleaseOnIdle === true || ownerClientId.startsWith("pi-delegate-");
+	// pi-delegate 行以手动共享打开（未设 autoReleaseOnIdle）：只有确实观测到该会话正在流式输出、
+	// 随后转为空闲时才释放切回可写会话；打开时本就空闲则保留共享视图，否则点击空闲行会立刻被弹回。
+	const isDelegateOwner = ownerClientId.startsWith("pi-delegate-");
+	let observedStreaming = false;
+	try {
+		observedStreaming = owner.conversationStreaming?.(conversation) === true;
+	} catch {}
+	const shouldReleaseOnIdle = (state: { isStreaming?: boolean } | undefined) => {
+		if (state?.isStreaming === true) {
+			observedStreaming = true;
+			return false;
+		}
+		if (state?.isStreaming !== false) return false;
+		if (binding.autoReleaseOnIdle === true) return true;
+		return isDelegateOwner && observedStreaming;
+	};
 	const close = owner.subscribeConversation(conversation, (message) => {
 		if (host.sharedConversationTarget(viewerClientId) !== binding) return;
 		if (message.type === "snapshot") {
-			if (shouldReleaseOnIdle() && message.state.isStreaming === false) {
+			if (shouldReleaseOnIdle(message.state)) {
 				host.releaseAutoSharedViewer(viewerClientId, binding);
 				return;
 			}
@@ -231,7 +245,7 @@ export function subscribeSharedConversation<C extends SharedClient>(
 				},
 			});
 		} else if (message.type === "snapshot_delta") {
-			if (shouldReleaseOnIdle() && message.state.isStreaming === false) {
+			if (shouldReleaseOnIdle(message.state)) {
 				host.releaseAutoSharedViewer(viewerClientId, binding);
 				return;
 			}

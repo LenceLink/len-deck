@@ -376,6 +376,57 @@ describe("MultiEngineBroker 新建会话全局默认引擎绑定", () => {
 		broker.dispose();
 	});
 
+	it("open_shared_conversation 从其他引擎强制切回 pi 并下发 ready/模型设置", async () => {
+		const pi = createFakeEngine("/work/pi-dir", [makeConv("pi-1", { messageCount: 2 })], "pi-1");
+		const agy = createFakeEngine(
+			"/work/agy-old",
+			[makeConv("agy-1", { messageCount: 3, cwd: "/work/agy-old" })],
+			"agy-1",
+		);
+		const engines = new Map<EngineId, ReturnType<typeof createFakeEngine>>([
+			["pi", pi],
+			["agy-acp", agy],
+		]);
+		const sent: ServerMessage[] = [];
+		const onEngineChanged = vi.fn();
+		const broker = new MultiEngineBroker({
+			clientId: "c1",
+			initialEngine: "agy-acp",
+			allEngines: ["pi", "agy-acp"],
+			ensureEngine: (e) => engines.get(e)!.service,
+			probeEngine: async () => ({ installed: true }),
+			send: (msg) => {
+				sent.push(msg);
+			},
+			sendShared: () => {},
+			buildReady: (engine) => ({ type: "ready", engine, capabilities: {} }) as unknown as ServerMessage,
+			onEngineChanged,
+			sessionIndex: new UnifiedSessionIndex(),
+		});
+
+		await broker.attachInitial();
+		expect(broker.getActiveEngine()).toBe("agy-acp");
+		sent.length = 0;
+
+		const routed = await broker.routeMessage({
+			type: "open_shared_conversation",
+			owner: "pi-delegate-1",
+			id: "c1",
+		} as ClientMessage);
+
+		expect(broker.getActiveEngine()).toBe("pi");
+		expect(onEngineChanged).toHaveBeenCalledWith("pi");
+		expect(routed.handled).toBe(false);
+		expect(routed.targetCs).toBe(pi.cs);
+		expect(routed.targetService).toBe(pi.service);
+		expect(sent.some((m) => m.type === "ready" && (m as any).engine === "pi")).toBe(true);
+		expect(pi.cs.pushSettings).toHaveBeenCalled();
+		expect(pi.cs.listModels).toHaveBeenCalled();
+		expect(agy.cs.switchConversation).not.toHaveBeenCalled();
+
+		broker.dispose();
+	});
+
 	it("未设置全局默认引擎（返回 undefined）时，new_chat 兜底沿用当前 activeEngine", async () => {
 		const pi = createFakeEngine("/work/pi-dir", [makeConv("pi-1", { messageCount: 2 })], "pi-1");
 		const agy = createFakeEngine(

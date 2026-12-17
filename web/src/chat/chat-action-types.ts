@@ -257,6 +257,7 @@ export type Action =
 			type: "transition_start";
 			kind: WorkspaceTransitionState["kind"];
 			target: string;
+			targetOwner?: string;
 			progress: number;
 			textKey: MessageKey;
 			textVars?: Record<string, string | number>;

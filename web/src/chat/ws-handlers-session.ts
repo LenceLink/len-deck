@@ -86,15 +86,18 @@ export const sessionWsHandlers: Record<string, WsMessageHandler> = {
 
 	snapshot: (raw, ctx) => {
 		const msg = raw as MsgOf<"snapshot">;
-		const prevConvId = ctx.chatApi.current.chat.state?.conversationId;
+		const prevState = ctx.chatApi.current.chat.state;
+		const prevConvId = prevState?.conversationId;
+		const prevSharedOwner = prevState?.sharedConversation?.owner ?? "";
 		ctx.lastDeltaSeqRef.current = new Map();
 		ctx.pendingCwdRef.current = settleIntent(ctx.pendingCwdRef.current, {
 			kind: "snapshot",
 			cwd: msg.state.cwd,
 		});
 		ctx.dispatch({ type: "snapshot", state: msg.state, engineChrome: msg.engineChrome });
-		// 切会话时清空旧会话残留的实时工具输出与状态，再按新会话消息做裁剪
-		if (prevConvId && prevConvId !== msg.state.conversationId) {
+		// 切会话或切换共享会话所有者时清空旧会话残留的实时工具输出与状态，再按新会话消息做裁剪
+		const nextSharedOwner = msg.state.sharedConversation?.owner ?? "";
+		if ((prevConvId && prevConvId !== msg.state.conversationId) || prevSharedOwner !== nextSharedOwner) {
 			clearLiveTools();
 		}
 		pruneLiveTools(msg.state);
@@ -104,13 +107,21 @@ export const sessionWsHandlers: Record<string, WsMessageHandler> = {
 	snapshot_delta: (raw, ctx) => {
 		const msg = raw as MsgOf<"snapshot_delta">;
 		const cur = ctx.chatApi.current.chat.state;
+		const curSharedOwner = cur?.sharedConversation?.owner ?? "";
+		const nextSharedOwner = msg.state.sharedConversation?.owner ?? "";
 		if (!cur) {
 			const activeWs = ctx.wsRef.current;
 			if (isWsOpen(activeWs)) {
 				activeWs.send(JSON.stringify({ type: "get_state" } satisfies ClientMessage));
 			}
-		} else if (cur.conversationId !== msg.conversationId || cur.rev !== msg.baseRev) {
+		} else if (
+			cur.conversationId !== msg.conversationId ||
+			cur.rev !== msg.baseRev ||
+			curSharedOwner !== nextSharedOwner
+		) {
 			ctx.scheduleResync();
+			// 不同共享所有者（或本地/共享身份不同）的旧增量直接丢弃，等重同步拿到目标快照
+			if (curSharedOwner !== nextSharedOwner) return;
 		}
 		const activeId = ctx.chatApi.current.chat.activeConversationId || cur?.conversationId;
 		if (activeId && msg.conversationId !== activeId) {

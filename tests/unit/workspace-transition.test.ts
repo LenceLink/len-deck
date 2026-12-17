@@ -230,6 +230,59 @@ describe("workspace & session streaming transition", () => {
 		expect(doneProgress.progress).toBe(100);
 	});
 
+	it("shared conversation transition clears only after target owner snapshot arrives", () => {
+		const prevState = {
+			ready: true,
+			state: {
+				cwd: "/test",
+				conversationId: "c1",
+				sharedConversation: { owner: "owner-a", conversationId: "c1" },
+				messages: [],
+			},
+			notices: [],
+			widgets: [{ id: "w1" }],
+			transition: {
+				kind: "conversation" as const,
+				target: "c1",
+				targetOwner: "owner-b",
+				phase: "fs" as const,
+				progress: 35,
+				startedAt: Date.now(),
+			},
+			optimisticQueue: createOptimisticQueueTracker(),
+			sessions: [],
+			liveOutputs: new Map(),
+			toolStatuses: new Map(),
+		} as any;
+
+		// 同 owner 同局部 id 的旧快照：不清除过渡，也不重置对话级状态
+		const sameOwner = _chatReducerForTest(prevState, {
+			type: "snapshot",
+			state: {
+				cwd: "/test",
+				conversationId: "c1",
+				sharedConversation: { owner: "owner-a", conversationId: "c1" },
+				messages: [],
+			},
+		} as any);
+		expect(sameOwner.transition).not.toBeNull();
+		expect(sameOwner.widgets).toEqual([{ id: "w1" }]);
+
+		// 目标 owner 同局部 id 快照：清除过渡并按会话切换重置状态
+		const target = _chatReducerForTest(prevState, {
+			type: "snapshot",
+			state: {
+				cwd: "/test",
+				conversationId: "c1",
+				sharedConversation: { owner: "owner-b", conversationId: "c1" },
+				messages: [],
+			},
+		} as any);
+		// 共享过渡不立即置空，保留 done 交给 useEffect 按最短可见时长清除
+		expect(target.transition).toMatchObject({ phase: "done", progress: 100, targetOwner: "owner-b" });
+		expect(target.widgets).toEqual([]);
+	});
+
 	it("clears conversation transition immediately on warning/error notice", () => {
 		const prevState = {
 			ready: true,
