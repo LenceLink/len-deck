@@ -41,6 +41,8 @@ export interface PendingAttachment {
 	imageData?: string;
 	mimeType?: string;
 	fileData?: string;
+	file?: File;
+	uploadPath?: string;
 	size?: number;
 	key?: string;
 }

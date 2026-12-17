@@ -28,6 +28,10 @@ export type ChatInputAttachment = {
 	imageData?: string;
 	mimeType?: string;
 	fileData?: string;
+	/** 待通过 HTTP 上传的原始大文件对象（点击发送前上传为 `uploadPath`，避免塞进 WS 单帧）。 */
+	file?: File;
+	/** 已上传到服务端的临时文件路径（由 `/api/chat-upload` 返回）。 */
+	uploadPath?: string;
 	size?: number;
 	key?: string;
 };

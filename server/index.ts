@@ -64,7 +64,7 @@ import { GlobalRunningRegistry } from "./domains/running-registry.js";
 import { UnifiedSessionIndex } from "./unified-sessions.js";
 import { bootstrapUnifiedSessionIndex } from "./unified-sessions-bootstrap.js";
 import { MultiEngineBroker } from "./multi-engine.js";
-import { WS_MAX_PAYLOAD_BYTES } from "./payload-limits.js";
+import { WS_MAX_PAYLOAD_BYTES, uploadLimitBytes } from "./payload-limits.js";
 import { isLoopbackHost } from "./host-guard.js";
 import { initAttachmentStore } from "./attachment-store.js";
 import {
@@ -337,6 +337,7 @@ const pkgRoot = getPkgRoot();
 	defaultCwd: CWD,
 	getMaxUploadBytes: (clientId) =>
 		(sharedStateStore.getSettingsSnapshot(clientId).folderUploadMaxMb ?? 32) * 1024 * 1024,
+	getChatUploadMaxBytes: (clientId) => uploadLimitBytes(sharedStateStore.getSettingsSnapshot(clientId), "chat"),
 	isTerminalTabAllowed: () => isTabAllowed("terminal", TABS),
 	pkgRoot,
 	localeBaseUrl: LOCALE_BASE_URL,

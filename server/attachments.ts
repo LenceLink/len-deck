@@ -4,7 +4,7 @@ import { uploadLimitBytes, isUploadDataTooLong } from "./payload-limits.js";
 import { formatTextQuote, readTextQuote } from "./text-quote.js";
 import type { ServerLang } from "./i18n.js";
 import { sniffImageMime } from "./text-sniff.js";
-import { saveUpload, uploadsRoot } from "./uploads.js";
+import { resolveClientUploadPath, saveUpload } from "./uploads.js";
 import { resolveDataDir } from "./data-dir.js";
 import { isSafeGraphId, loadCanvasGraph } from "./canvas/canvas-store.js";
 import { createHash } from "node:crypto";
@@ -589,22 +589,36 @@ The user referenced this terminal tab — a live PTY, not a transcript. Do not g
 		}
 
 		if (att.uploadPath) {
-			const rootDir = uploadsRoot();
-			const abs = resolve(rootDir, att.uploadPath);
-			const relToRoot = relative(rootDir, abs);
-			const inClientDir =
-				!relToRoot.startsWith("..") &&
-				!relToRoot.includes(`${sep}..`) &&
-				(relToRoot === ctx.clientId || relToRoot.startsWith(`${ctx.clientId}${sep}`));
-			if (!inClientDir) {
-				ctx.emit({
-					type: "notice",
-					level: "warning",
-					text: `无法恢复已上传文件（路径不在本客户端上传目录）：${att.name ?? att.uploadPath}`,
-					textEn: `Cannot restore uploaded file (outside this client upload dir): ${att.name ?? att.uploadPath}`,
-				});
+			const maxChatBytes = uploadLimitBytes(ctx.settings, "chat");
+			const checked = resolveClientUploadPath(ctx.clientId, att.uploadPath, undefined, maxChatBytes);
+			if (!checked.ok) {
+				if (checked.reason === "too_large") {
+					const mb = ((checked.size ?? 0) / (1024 * 1024)).toFixed(1);
+					const limitMb = Math.round((maxChatBytes / (1024 * 1024)) * 10) / 10;
+					ctx.emit({
+						type: "notice",
+						level: "warning",
+						text: `附件过大已跳过（${mb} MB > ${limitMb} MB 上限）：${att.name ?? att.uploadPath}`,
+						textEn: `Attachment too large, skipped (${mb} MB > ${limitMb} MB limit): ${att.name ?? att.uploadPath}`,
+					});
+				} else if (checked.reason === "missing") {
+					ctx.emit({
+						type: "notice",
+						level: "warning",
+						text: `无法恢复已上传文件（已被清理或不可读）：${att.name ?? att.uploadPath}`,
+						textEn: `Cannot restore uploaded file (cleaned up or unreadable): ${att.name ?? att.uploadPath}`,
+					});
+				} else {
+					ctx.emit({
+						type: "notice",
+						level: "warning",
+						text: `无法恢复已上传文件（路径不在本客户端上传目录）：${att.name ?? att.uploadPath}`,
+						textEn: `Cannot restore uploaded file (outside this client upload dir): ${att.name ?? att.uploadPath}`,
+					});
+				}
 				continue;
 			}
+			const abs = checked.abs;
 			let buf: Buffer;
 			try {
 				buf = await fs.readFile(abs);

@@ -17,6 +17,8 @@ import {
 } from "../composer-bridge";
 import { appResourceUrl } from "../base-url";
 import { fileToProcessedImage, isRasterImage, type ProcessedImage } from "../image-paste";
+import { CHAT_HTTP_UPLOAD_THRESHOLD_BYTES, uploadChatFile } from "../chat-upload";
+import { getClientId } from "../chat/chat-storage";
 import { randomUuid } from "../uuid";
 import { useAppField } from "../app-globals";
 import type { PendingAttachment } from "./useAppHostBridges";
@@ -197,6 +199,21 @@ export function useAppAttachments({
 			}
 			// 在异步读取文件前捕获所属会话，防止切换会话后追加到错误会话
 			const originSessionId = currentAttachSessionIdRef.current;
+			// 超过阈值的非图片文件不在选文件时转 base64，保留 File 引用并在点击发送前走 HTTP 二进制上传
+			if (f.size > CHAT_HTTP_UPLOAD_THRESHOLD_BYTES) {
+				const key = `upload-${++uploadId.current}`;
+				appendAttachmentForSession(originSessionId, [
+					{
+						path: "",
+						key,
+						name: f.name,
+						file: f,
+						size: f.size,
+						mimeType: f.type || undefined,
+					},
+				]);
+				return;
+			}
 			const id = String(++preparationId.current);
 			setAttachmentProgress((prev) => ({ ...prev, [id]: { name: f.name, percent: 0 } }));
 			let base64: string;
@@ -266,6 +283,26 @@ export function useAppAttachments({
 					continue;
 				}
 				try {
+					if (file.size > CHAT_HTTP_UPLOAD_THRESHOLD_BYTES) {
+						const uploaded = await uploadChatFile(file, { clientId: getClientId() });
+						const latestTarget = getComposerTarget();
+						if (
+							!latestTarget ||
+							!latestTarget.compose({
+								attachments: [
+									{
+										path: "",
+										name: uploaded.name || file.name,
+										uploadPath: uploaded.uploadPath,
+										size: uploaded.size,
+										mimeType: file.type || undefined,
+									},
+								],
+							})
+						)
+							pushNotice("error", t("fileUploadFailed", { error: file.name }));
+						continue;
+					}
 					const fileData = await new Promise<string>((resolve, reject) => {
 						const reader = new FileReader();
 						reader.onload = () => resolve(String(reader.result).replace(/^data:[^;]*;base64,/, ""));
@@ -374,12 +411,7 @@ export function useAppAttachments({
 					});
 					continue;
 				}
-				const fetchableImageUrl =
-					anyAtt.imageUrl ||
-					(anyAtt.uploadPath &&
-					(att.mimeType?.startsWith("image/") || /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(att.name || anyAtt.uploadPath))
-						? anyAtt.uploadPath
-						: undefined);
+				const fetchableImageUrl = anyAtt.imageUrl;
 				if (fetchableImageUrl) {
 					// 异步拉取落盘图片转回 base64 缩略图，避免队列撤回后丢图；绑定发起时会话防止切会话串台
 					const originSessionId = currentAttachSessionIdRef.current;
@@ -432,10 +464,21 @@ export function useAppAttachments({
 					});
 					continue;
 				}
-				if (att.path || anyAtt.uploadPath) {
+				if (anyAtt.uploadPath && !att.path) {
 					out.push({
-						path: att.path || anyAtt.uploadPath || "",
-						name: att.name || (att.path || anyAtt.uploadPath || "").split("/").pop() || "file",
+						path: "",
+						uploadPath: anyAtt.uploadPath,
+						name: att.name || anyAtt.uploadPath.split(/[\\/]/).pop() || "file",
+						size: att.size,
+						mimeType: att.mimeType,
+						key: randomUuid(),
+					});
+					continue;
+				}
+				if (att.path) {
+					out.push({
+						path: att.path,
+						name: att.name || att.path.split("/").pop() || "file",
 						mode: att.mode,
 						lines: att.lines,
 						terminalId: att.terminalId,

@@ -16,6 +16,7 @@ import {
 import {
 	OPTIMISTIC_ADD_TTL_MS,
 	OPTIMISTIC_ECHO_ATTACHMENT_WAIT_MS,
+	OPTIMISTIC_ECHO_QUEUED_TTL_MS,
 	OPTIMISTIC_REMOVE_TTL_MS,
 	isEchoMessageId,
 	type OptimisticQueueTracker,
@@ -24,29 +25,83 @@ import {
 	type PendingQueueRemove,
 } from "./optimistic-queue-types";
 
+/**
+ * WS 断连时标记所有仍在途（尚未获得服务端快照/入队回执确认）的乐观发送项与排队项。
+ * 重连后一旦拿到最新权威状态快照，仍未出现在服务端消息/队列中的在途项会被立即回收并提示用户，
+ * 不再假装 Working 直到 TTL 静默消失。
+ */
+export function markOptimisticQueueDisconnected(
+	tracker: OptimisticQueueTracker,
+	now = Date.now(),
+): OptimisticQueueTracker {
+	let changed = false;
+	const nextAdds = tracker.adds.map((add) => {
+		// 压缩期已拿到服务端 `prompt_queued` 回执的排队项已在服务端队列中，断连重连不应误判丢包。
+		if (add.queuedAt !== undefined || add.disconnectedAt !== undefined) return add;
+		changed = true;
+		return { ...add, disconnectedAt: now };
+	});
+	const nextEchoes = echoesOf(tracker).map((echo) => {
+		// 压缩期已拿到服务端 `prompt_queued` 回执的消息已在服务端排队，断连重连不应误判丢包。
+		if (echo.queuedAt !== undefined || echo.disconnectedAt !== undefined) return echo;
+		changed = true;
+		return { ...echo, disconnectedAt: now };
+	});
+	if (!changed) return tracker;
+	return { ...tracker, adds: nextAdds, echoes: nextEchoes };
+}
+
+function addExpired(add: PendingQueueAdd, now: number): boolean {
+	if (add.queuedAt !== undefined) return now - add.queuedAt >= OPTIMISTIC_ECHO_QUEUED_TTL_MS;
+	return now - add.createdAt >= OPTIMISTIC_ADD_TTL_MS;
+}
+
 export function reconcileOptimisticQueue(
 	tracker: OptimisticQueueTracker,
 	incomingState: UiState,
 	now = Date.now(),
-): { tracker: OptimisticQueueTracker; state: UiState } {
+): { tracker: OptimisticQueueTracker; state: UiState; droppedDisconnectedAdds: PendingQueueAdd[] } {
 	if (tracker.adds.length === 0 && tracker.removes.length === 0) {
-		return { tracker, state: incomingState };
+		return { tracker, state: incomingState, droppedDisconnectedAdds: [] };
 	}
 
 	const convId = incomingState.conversationId;
 	if (!incomingState.isStreaming) {
-		const keptAdds = tracker.adds.filter(
-			(a) => a.conversationId !== convId && now - a.createdAt < OPTIMISTIC_ADD_TTL_MS,
-		);
+		const droppedDisconnectedAdds: PendingQueueAdd[] = [];
+		const keptAdds: PendingQueueAdd[] = [];
+		for (const a of tracker.adds) {
+			if (a.conversationId !== convId) {
+				// 跨会话带 disconnectedAt 的项保留到切回目标会话再核对，不按 TTL 静默吞掉
+				if (a.disconnectedAt !== undefined || !addExpired(a, now)) keptAdds.push(a);
+				continue;
+			}
+			// 服务端处于 completionPending（如 promptInFlight / drainDeliveries 窗口）时暂不误判丢包
+			if (a.disconnectedAt !== undefined && incomingState.completionPending) {
+				keptAdds.push(a);
+				continue;
+			}
+			// 断连前发出的排队请求在重连后的非流式快照中未落盘：标记为断连丢失以通知用户。
+			if (
+				a.disconnectedAt !== undefined &&
+				countMatchingUserMessages(incomingState.messages, a.rawText) <= a.baselineUserMsgMatches
+			) {
+				droppedDisconnectedAdds.push(a);
+			}
+		}
 		const keptRemoves = tracker.removes.filter(
 			(r) => r.conversationId !== convId && now - r.createdAt < OPTIMISTIC_REMOVE_TTL_MS,
 		);
-		if (keptAdds.length === tracker.adds.length && keptRemoves.length === tracker.removes.length) {
-			return { tracker, state: incomingState };
+		if (
+			keptAdds.length === tracker.adds.length &&
+			keptRemoves.length === tracker.removes.length &&
+			droppedDisconnectedAdds.length === 0
+		) {
+			return { tracker, state: incomingState, droppedDisconnectedAdds };
 		}
 		return {
 			tracker: { ...tracker, adds: keptAdds, removes: keptRemoves },
 			state: incomingState,
+			droppedDisconnectedAdds,
 		};
 	}
 
@@ -111,14 +166,15 @@ export function reconcileOptimisticQueue(
 	}
 
 	const nextAdds: PendingQueueAdd[] = [];
+	const droppedDisconnectedAdds: PendingQueueAdd[] = [];
 	const claimedServerExtras = new Map<string, number>();
 
 	for (const add of tracker.adds) {
-		if (now - add.createdAt >= OPTIMISTIC_ADD_TTL_MS) continue;
 		if (add.conversationId !== convId) {
-			nextAdds.push(add);
+			if (add.disconnectedAt !== undefined || !addExpired(add, now)) nextAdds.push(add);
 			continue;
 		}
+		if (addExpired(add, now)) continue;
 		const targetList = add.kind === "steer" ? steering : followUp;
 		const key = `${add.kind}:${normalizeQueuedPromptKey(add.formattedText)}`;
 		const claimed = claimedServerExtras.get(key) ?? 0;
@@ -134,6 +190,10 @@ export function reconcileOptimisticQueue(
 			continue;
 		}
 		if (confirmedInMessages) {
+			continue;
+		}
+		if (add.disconnectedAt !== undefined) {
+			droppedDisconnectedAdds.push(add);
 			continue;
 		}
 
@@ -160,7 +220,7 @@ export function reconcileOptimisticQueue(
 			: { ...tracker, adds: nextAdds, removes: nextRemoves };
 
 	if (!queueMutated) {
-		return { tracker: nextTracker, state: incomingState };
+		return { tracker: nextTracker, state: incomingState, droppedDisconnectedAdds };
 	}
 
 	return {
@@ -175,6 +235,7 @@ export function reconcileOptimisticQueue(
 					: {}),
 			},
 		},
+		droppedDisconnectedAdds,
 	};
 }
 
@@ -314,11 +375,12 @@ export function reconcileOptimisticPromptEchoes(
 	tracker: OptimisticQueueTracker,
 	incomingState: UiState,
 	now = Date.now(),
-): { tracker: OptimisticQueueTracker; state: UiState } {
-	if (echoesOf(tracker).length === 0) return { tracker, state: incomingState };
+): { tracker: OptimisticQueueTracker; state: UiState; droppedDisconnected: PendingPromptEcho[] } {
+	if (echoesOf(tracker).length === 0) return { tracker, state: incomingState, droppedDisconnected: [] };
 
 	const convId = incomingState.conversationId;
 	const keptEchoes: PendingPromptEcho[] = [];
+	const droppedDisconnected: PendingPromptEcho[] = [];
 	const stripIds = new Set<string>();
 	const appendEchoes: UiMessage[] = [];
 	const pendingAttachmentBridges: Array<{ anchorMsgId: string; cards: UiMessage[] }> = [];
@@ -362,12 +424,15 @@ export function reconcileOptimisticPromptEchoes(
 	};
 
 	for (const echo of echoesOf(tracker)) {
-		if (echoExpired(echo, now)) {
-			if (echo.conversationId === convId) stripIds.add(echo.messageId);
+		if (echo.conversationId !== convId) {
+			// 跨会话带 disconnectedAt 的项保留到切回该会话再核对，避免在其他会话刷新时按 TTL 静默丢失
+			if (echo.disconnectedAt !== undefined || !echoExpired(echo, now)) {
+				keptEchoes.push(echo);
+			}
 			continue;
 		}
-		if (echo.conversationId !== convId) {
-			keptEchoes.push(echo);
+		if (echoExpired(echo, now)) {
+			stripIds.add(echo.messageId);
 			continue;
 		}
 
@@ -388,6 +453,14 @@ export function reconcileOptimisticPromptEchoes(
 			stripIds.add(echo.messageId);
 			continue;
 		}
+		// 发送期间 WS 断连，重连后服务端权威快照中既未落盘也未在流式/受理执行：
+		// 说明该消息帧未送达服务端，立即剥离乐观气泡并上报，不再假装 Working 直到 TTL 消失。
+		// 若服务端处于 completionPending（如 promptInFlight 正在读附件/预压缩），说明服务端正在受理，暂保留等待落账。
+		if (echo.disconnectedAt !== undefined && !incomingState.completionPending) {
+			stripIds.add(echo.messageId);
+			droppedDisconnected.push(echo);
+			continue;
+		}
 		keptEchoes.push(echo);
 		if (!incomingState.messages.some((m) => m.id === echo.messageId)) {
 			appendEchoes.push(...buildEchoMessages(echo, echo.displayTimestamp ?? echo.createdAt));
@@ -399,7 +472,7 @@ export function reconcileOptimisticPromptEchoes(
 			? tracker
 			: { adds: tracker.adds, removes: tracker.removes, echoes: keptEchoes };
 	if (stripIds.size === 0 && appendEchoes.length === 0 && pendingAttachmentBridges.length === 0) {
-		return { tracker: nextTracker, state: incomingState };
+		return { tracker: nextTracker, state: incomingState, droppedDisconnected };
 	}
 
 	let messages =
@@ -423,5 +496,6 @@ export function reconcileOptimisticPromptEchoes(
 	return {
 		tracker: nextTracker,
 		state: { ...incomingState, messages },
+		droppedDisconnected,
 	};
 }

@@ -3,6 +3,7 @@ import { applyMessageDelta } from "../message-delta";
 import { enqueueNotice } from "../notice-policy";
 import {
 	markOptimisticPromptEchoQueued,
+	markOptimisticQueueDisconnected,
 	reconcileOptimisticPromptEchoes,
 	reconcileOptimisticQueue,
 	recordOptimisticPromptEcho,
@@ -22,6 +23,21 @@ import type { Action, ChatState } from "./chat-types";
 
 const MAX_LIVE_OUTPUT = 200_000;
 const LIVE_OMIT_MARK = "LIVE_OMIT";
+let reducerNoticeSeq = 900_000_000;
+
+function appendDisconnectLossNotice(
+	notices: ChatState["notices"],
+	droppedEchoCount: number,
+	droppedAddCount: number,
+): ChatState["notices"] {
+	if (droppedEchoCount === 0 && droppedAddCount === 0) return notices;
+	return enqueueNotice(notices, {
+		id: ++reducerNoticeSeq,
+		level: "error",
+		text: "连接断开导致刚发送的消息未送达服务端，请重试",
+		textEn: "Connection dropped before your last message reached the server — please retry",
+	});
+}
 
 function pruneLiveOutputs(
 	live: Map<string, { toolName: string; text: string }>,
@@ -60,7 +76,10 @@ function pruneToolStatuses(statuses: Map<string, ToolStatus>, state: UiState): M
 
 export function reduceSessionAction(state: ChatState, action: Action): ChatState | null {
 	switch (action.type) {
-		case "status":
+		case "status": {
+			// WS 断开或 onWake 直接发起新连接（可能吞掉旧 WS 的 onclose）时，统一标记仍在途的乐观消息
+			const shouldMarkDisconnected =
+				action.status === "closed" || (action.status === "connecting" && state.status !== "closed");
 			return {
 				...state,
 				status: action.status,
@@ -68,7 +87,11 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				terminals: action.status === "closed" ? [] : state.terminals,
 				hostMetrics: action.status === "closed" ? null : state.hostMetrics,
 				latencyMs: action.status === "open" ? state.latencyMs : null,
+				optimisticQueue: shouldMarkDisconnected
+					? markOptimisticQueueDisconnected(state.optimisticQueue)
+					: state.optimisticQueue,
 			};
+		}
 		case "sync_cached_sessions": {
 			const normCwd = normalizeSessionPathKey(state.state?.cwd);
 			return {
@@ -164,6 +187,11 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 			}
 			const echoReconciled = reconcileOptimisticPromptEchoes(state.optimisticQueue, action.state);
 			const reconciled = reconcileOptimisticQueue(echoReconciled.tracker, echoReconciled.state);
+			const nextNotices = appendDisconnectLossNotice(
+				state.notices,
+				echoReconciled.droppedDisconnected.length,
+				reconciled.droppedDisconnectedAdds.length,
+			);
 			const chrome = action.engineChrome;
 			const nextSettings =
 				chrome && state.settings ? { ...state.settings, goalModeEnabled: chrome.goalModeEnabled } : state.settings;
@@ -183,6 +211,7 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				ready: true,
 				state: reconciled.state,
 				optimisticQueue: reconciled.tracker,
+				notices: nextNotices,
 				transition: nextTransition,
 				sessions: nextSessions,
 				projectSessions: nextProjectSessions,
@@ -222,12 +251,18 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 			};
 			const echoReconciled = reconcileOptimisticPromptEchoes(state.optimisticQueue, rawMerged);
 			const reconciled = reconcileOptimisticQueue(echoReconciled.tracker, echoReconciled.state);
+			const nextNotices = appendDisconnectLossNotice(
+				state.notices,
+				echoReconciled.droppedDisconnected.length,
+				reconciled.droppedDisconnectedAdds.length,
+			);
 			const merged = reconciled.state;
 			return {
 				...state,
 				ready: true,
 				state: merged,
 				optimisticQueue: reconciled.tracker,
+				notices: nextNotices,
 				approval: merged.pendingApproval !== undefined ? (merged.pendingApproval ?? null) : state.approval,
 				approvals: merged.pendingApprovals ?? state.approvals,
 				activeConversationId: merged.conversationId,

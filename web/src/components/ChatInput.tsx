@@ -33,6 +33,8 @@ import { copyTextToClipboard } from "../use-copy-feedback";
 import { useImeCompositionGuard } from "../use-ime-composition-guard";
 import { nextSearchReqId } from "../search-req-id";
 import { DRAFT_TEXT_CAP, GLOBAL_DRAFT_LOCAL_KEY, persistLocalDraft } from "../composer-local-draft";
+import { hasPendingFileUploads, mapChatAttachmentToPrompt, preparePromptAttachmentsForSend } from "../chat-upload";
+import { getClientId } from "../chat/chat-storage";
 
 import { useChatInputExternalSinks } from "../hooks/useChatInputExternalSinks";
 import { useChatInputDraftSync } from "../hooks/useChatInputDraftSync";
@@ -830,48 +832,14 @@ export const ChatInput = memo(function ChatInput({
 		};
 	}, [attachments.length, quickPhrasesEnabled, quickPhrases.length]);
 
-	const buildPromptAttachments = () =>
-		attachments.map((a) => {
-			if (a.mode === "quote") return { path: "", mode: "quote" as const, quote: a.quote };
-			if (a.imageData) {
-				return {
-					path: "",
-					imageData: a.imageData,
-					mimeType: a.mimeType,
-					name: a.name,
-				};
-			}
-			if (a.fileData) {
-				return {
-					path: "",
-					fileData: a.fileData,
-					mimeType: a.mimeType,
-					name: a.name,
-					size: a.size,
-				};
-			}
-			return {
-				path: a.path,
-				mode: a.mode,
-				...(a.lines ? { lines: a.lines } : {}),
-				...(a.mode === "page" || a.mode === "canvas" || a.mode === "terminal" ? { name: a.name } : {}),
-				...(a.mode === "terminal" && a.terminalId ? { terminalId: a.terminalId } : {}),
-				...(a.mode === "conversation"
-					? {
-							name: a.name,
-							...(a.conversationId ? { conversationId: a.conversationId } : {}),
-							...(a.sessionPath ? { sessionPath: a.sessionPath } : {}),
-						}
-					: {}),
-			};
-		});
+	const buildPromptAttachments = () => attachments.map(mapChatAttachmentToPrompt);
 
 	/**
 	 * 目标态的材料：有路径的直接进规格；只有 base64 的随消息瞬态上传，服务端落盘成路径再进规格。
 	 * 两者都没有的才给 notice（R6 不静默），但**不拦截发送**。
 	 */
-	const goalMaterials = () => {
-		const projection = goalMaterialsOf(buildPromptAttachments());
+	const goalMaterials = (resolvedAttachments = buildPromptAttachments()) => {
+		const projection = goalMaterialsOf(resolvedAttachments);
 		if (projection.unusable.length > 0) {
 			onNotice("warning", t("goalMaterialUnaddressable", { names: projection.unusable.join("、") }));
 		}
@@ -909,6 +877,74 @@ export const ChatInput = memo(function ChatInput({
 	};
 
 	const groupSending = useRef(false);
+	const fileUploadingRef = useRef(false);
+	const uploadAbortRef = useRef<AbortController | null>(null);
+	const latestSessionIdRef = useRef(sessionId);
+	latestSessionIdRef.current = sessionId;
+	const latestAttachmentsRef = useRef(attachments);
+	latestAttachmentsRef.current = attachments;
+	useEffect(() => {
+		return () => {
+			uploadAbortRef.current?.abort();
+			uploadAbortRef.current = null;
+		};
+	}, [sessionId]);
+	const attachmentListSig = (list: typeof attachments) => list.map((a) => a.key || a.path || a.name).join("\0");
+	const resolveSendAttachments = async (origin: {
+		sessionId?: string;
+		trimmed: string;
+		checkTextUnchanged: boolean;
+	}): Promise<ReturnType<typeof buildPromptAttachments> | null> => {
+		if (!hasPendingFileUploads(attachments)) {
+			return buildPromptAttachments();
+		}
+		if (fileUploadingRef.current) {
+			onNotice("info", isZhLocale(locale) ? "附件正在上传中，请稍候…" : "Uploading attachments, please wait…");
+			return null;
+		}
+		const snapshotAttachments = attachments;
+		const originAttachSig = attachmentListSig(snapshotAttachments);
+		const controller = new AbortController();
+		uploadAbortRef.current = controller;
+		fileUploadingRef.current = true;
+		try {
+			const prepared = await preparePromptAttachmentsForSend(snapshotAttachments, {
+				clientId: getClientId(),
+				signal: controller.signal,
+				onUploaded: (idx, uploaded) => {
+					// 多附件部分上传成功时即时回写 uploadPath，避免部分失败重试时重复上传留孤儿
+					const target = snapshotAttachments[idx];
+					if (target && !target.uploadPath) {
+						target.uploadPath = uploaded.uploadPath;
+					}
+				},
+			});
+			if (controller.signal.aborted || latestSessionIdRef.current !== origin.sessionId) {
+				return null;
+			}
+			if (
+				(origin.checkTextUnchanged && textMirrorRef.current.trim() !== origin.trimmed) ||
+				attachmentListSig(latestAttachmentsRef.current) !== originAttachSig
+			) {
+				onNotice(
+					"info",
+					isZhLocale(locale)
+						? "上传期间内容或附件已变更，请重新点击发送"
+						: "Input or attachments changed during upload — please send again",
+				);
+				return null;
+			}
+			return prepared;
+		} catch (err) {
+			if (controller.signal.aborted) return null;
+			const detail = err instanceof Error ? err.message : String(err);
+			onNotice("error", t("fileUploadFailed", { error: detail }));
+			return null;
+		} finally {
+			if (uploadAbortRef.current === controller) uploadAbortRef.current = null;
+			fileUploadingRef.current = false;
+		}
+	};
 	const submit = (queue = false) => {
 		const trimmed = text.trim();
 		const hasAttach = attachments.length > 0;
@@ -920,6 +956,10 @@ export const ChatInput = memo(function ChatInput({
 		}
 		if (!sessionReady) {
 			onNotice("warning", t("sessionInitializingNotice"));
+			return;
+		}
+		if (fileUploadingRef.current) {
+			onNotice("info", isZhLocale(locale) ? "附件正在上传中，请稍候…" : "Uploading attachments, please wait…");
 			return;
 		}
 		if (groupDevices) {
@@ -971,50 +1011,59 @@ export const ChatInput = memo(function ChatInput({
 			return;
 		}
 		if (goalMode) {
-			const prefsLocked = goal?.locked ?? true;
-			const prefsRounds = goal?.maxRounds ?? 0;
-			const prefsReview = (goal?.reviewModel ?? "").trim() ? (goal?.reviewModel as string) : "";
-			// 附件在目标态不再是死路：能寻址的都作为材料指针带走（issue #962）。
-			const { materials, blobs: materialBlobs } = goalMaterials();
-			let ok = false;
-			if (goalRefine) {
-				ok = appSend({
-					type: "start_goal_wizard",
-					text: trimmed,
-					...(prefsReview ? { wizardModel: prefsReview } : {}),
-					maxRounds: prefsRounds,
-					locked: prefsLocked,
-					...(materials.length > 0 ? { materials } : {}),
-					...(materialBlobs.length > 0 ? { materialBlobs } : {}),
+			const sendGoal = (resolvedAttachments: ReturnType<typeof buildPromptAttachments>) => {
+				const prefsLocked = goal?.locked ?? true;
+				const prefsRounds = goal?.maxRounds ?? 0;
+				const prefsReview = (goal?.reviewModel ?? "").trim() ? (goal?.reviewModel as string) : "";
+				// 附件在目标态不再是死路：能寻址的都作为材料指针带走（issue #962）。
+				const { materials, blobs: materialBlobs } = goalMaterials(resolvedAttachments);
+				let ok = false;
+				if (goalRefine) {
+					ok = appSend({
+						type: "start_goal_wizard",
+						text: trimmed,
+						...(prefsReview ? { wizardModel: prefsReview } : {}),
+						maxRounds: prefsRounds,
+						locked: prefsLocked,
+						...(materials.length > 0 ? { materials } : {}),
+						...(materialBlobs.length > 0 ? { materialBlobs } : {}),
+					});
+				} else {
+					ok = appSend({
+						type: "set_goal",
+						goal: trimmed,
+						...(prefsReview ? { reviewModel: prefsReview } : {}),
+						maxRounds: prefsRounds,
+						locked: prefsLocked,
+						...(materials.length > 0 ? { materials } : {}),
+						...(materialBlobs.length > 0 ? { materialBlobs } : {}),
+					});
+				}
+				if (goalPlan) {
+					appSend({ type: "set_plan_mode", enabled: true });
+					// 「计划」是一次性修饰（这次发送顺带开计划模式），发送即消费；
+					// 否则这个持久偏好会在计划模式已被关掉之后仍然亮着，成为第二个真相源。
+					setGoalPlan(false);
+				}
+				if (ok) {
+					if (trimmed) pushPromptHistory(trimmed);
+					historyIndexRef.current = -1;
+					draftRef.current = "";
+					applyComposerText("");
+					clearDraftAfterConsume();
+					setGoalCompose(false);
+					onSent();
+					finishSubmitFocus();
+				} else {
+					onNotice("error", t("netDisconnected"));
+				}
+			};
+			if (hasPendingFileUploads(attachments)) {
+				void resolveSendAttachments({ sessionId, trimmed, checkTextUnchanged: true }).then((resolved) => {
+					if (resolved) sendGoal(resolved);
 				});
 			} else {
-				ok = appSend({
-					type: "set_goal",
-					goal: trimmed,
-					...(prefsReview ? { reviewModel: prefsReview } : {}),
-					maxRounds: prefsRounds,
-					locked: prefsLocked,
-					...(materials.length > 0 ? { materials } : {}),
-					...(materialBlobs.length > 0 ? { materialBlobs } : {}),
-				});
-			}
-			if (goalPlan) {
-				appSend({ type: "set_plan_mode", enabled: true });
-				// 「计划」是一次性修饰（这次发送顺带开计划模式），发送即消费；
-				// 否则这个持久偏好会在计划模式已被关掉之后仍然亮着，成为第二个真相源。
-				setGoalPlan(false);
-			}
-			if (ok) {
-				if (trimmed) pushPromptHistory(trimmed);
-				historyIndexRef.current = -1;
-				draftRef.current = "";
-				applyComposerText("");
-				clearDraftAfterConsume();
-				setGoalCompose(false);
-				onSent();
-				finishSubmitFocus();
-			} else {
-				onNotice("error", t("netDisconnected"));
+				sendGoal(buildPromptAttachments());
 			}
 			return;
 		}
@@ -1034,25 +1083,34 @@ export const ChatInput = memo(function ChatInput({
 			void copyLastAssistant();
 			return;
 		}
-		if (
-			appSend({
-				type: "prompt",
-				text: expandTemplateCommand(trimmed, commandTemplates),
-				queue: queue || (streaming && !goalMode && !canSteer),
-				attachments: buildPromptAttachments(),
-			})
-		) {
-			if (trimmed) pushPromptHistory(trimmed);
-			historyIndexRef.current = -1;
-			draftRef.current = "";
-			applyComposerText("");
-			clearDraftAfterConsume();
-			onSent();
-			const m = modelState?.model;
-			if (m) recordModelUsage(`${m.provider}/${m.id}`);
-			finishSubmitFocus();
+		const dispatchPrompt = (resolvedAttachments: ReturnType<typeof buildPromptAttachments>) => {
+			if (
+				appSend({
+					type: "prompt",
+					text: expandTemplateCommand(trimmed, commandTemplates),
+					queue: queue || (streaming && !goalMode && !canSteer),
+					attachments: resolvedAttachments,
+				})
+			) {
+				if (trimmed) pushPromptHistory(trimmed);
+				historyIndexRef.current = -1;
+				draftRef.current = "";
+				applyComposerText("");
+				clearDraftAfterConsume();
+				onSent();
+				const m = modelState?.model;
+				if (m) recordModelUsage(`${m.provider}/${m.id}`);
+				finishSubmitFocus();
+			} else {
+				onNotice("error", t("netDisconnected"));
+			}
+		};
+		if (hasPendingFileUploads(attachments)) {
+			void resolveSendAttachments({ sessionId, trimmed, checkTextUnchanged: true }).then((resolved) => {
+				if (resolved) dispatchPrompt(resolved);
+			});
 		} else {
-			onNotice("error", t("netDisconnected"));
+			dispatchPrompt(buildPromptAttachments());
 		}
 	};
 
@@ -1068,6 +1126,10 @@ export const ChatInput = memo(function ChatInput({
 			onNotice("warning", t("sessionInitializingNotice"));
 			return;
 		}
+		if (fileUploadingRef.current) {
+			onNotice("info", isZhLocale(locale) ? "附件正在上传中，请稍候…" : "Uploading attachments, please wait…");
+			return;
+		}
 		// 与 submit() 共用发送门禁，防止快捷短语携带不支持的附件（如对话引用）绕过拦截
 		const block = sendBlockedReason({
 			attachments,
@@ -1077,24 +1139,33 @@ export const ChatInput = memo(function ChatInput({
 			onNotice(block.level, t(block.key));
 			return;
 		}
-		if (
-			appSend({
-				type: "prompt",
-				text: trimmed,
-				queue: queue || (streaming && !goalMode && !canSteer),
-				attachments: buildPromptAttachments(),
-			})
-		) {
-			if (trimmed) pushPromptHistory(trimmed);
-			historyIndexRef.current = -1;
-			draftRef.current = "";
-			flushComposerDraft();
-			onSent();
-			const m = modelState?.model;
-			if (m) recordModelUsage(`${m.provider}/${m.id}`);
-			finishSubmitFocus();
+		const dispatchPhrase = (resolvedAttachments: ReturnType<typeof buildPromptAttachments>) => {
+			if (
+				appSend({
+					type: "prompt",
+					text: trimmed,
+					queue: queue || (streaming && !goalMode && !canSteer),
+					attachments: resolvedAttachments,
+				})
+			) {
+				if (trimmed) pushPromptHistory(trimmed);
+				historyIndexRef.current = -1;
+				draftRef.current = "";
+				flushComposerDraft();
+				onSent();
+				const m = modelState?.model;
+				if (m) recordModelUsage(`${m.provider}/${m.id}`);
+				finishSubmitFocus();
+			} else {
+				onNotice("error", t("netDisconnected"));
+			}
+		};
+		if (hasPendingFileUploads(attachments)) {
+			void resolveSendAttachments({ sessionId, trimmed, checkTextUnchanged: false }).then((resolved) => {
+				if (resolved) dispatchPhrase(resolved);
+			});
 		} else {
-			onNotice("error", t("netDisconnected"));
+			dispatchPhrase(buildPromptAttachments());
 		}
 	};
 

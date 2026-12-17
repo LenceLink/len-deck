@@ -13,7 +13,7 @@ import { maskMarkdownCodeSpans } from "../markers/marker.js";
 import type { PromptAttachment, UiMessage } from "../protocol.js";
 import { readSkillInstruction, type DiscoveredSkill } from "../skill-discovery.js";
 import { isRemoteWorkspaceUri } from "../remote-ssh-service.js";
-import { CLIENT_ID_PATTERN, saveUpload, uploadsRoot } from "../uploads.js";
+import { CLIENT_ID_PATTERN, resolveClientUploadPath, saveUpload } from "../uploads.js";
 
 export function formatUnavailableCanvasReference(att: PromptAttachment): string {
 	const escape = (s: string) =>
@@ -44,7 +44,6 @@ export function materializeUploads(
 	opts: { clientId: string; dataDir?: string; maxInlineImageBytes?: number },
 ): PromptAttachment[] {
 	const clientId = CLIENT_ID_PATTERN.test(opts.clientId) ? opts.clientId : "universal";
-	const root = uploadsRoot(opts.dataDir || undefined);
 	return attachments.map((att) => {
 		const image = decodeInlineImage(att);
 		const oversized =
@@ -59,14 +58,12 @@ export function materializeUploads(
 			return { ...rest, uploadPath: abs, name: att.name || basename(abs) };
 		}
 		if (att.uploadPath) {
-			const abs = resolve(root, att.uploadPath);
-			const rel = relative(root, abs);
-			const inClientDir = rel === clientId || rel.startsWith(`${clientId}${sep}`);
-			if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel) || !inClientDir) {
+			const resolved = resolveClientUploadPath(clientId, att.uploadPath, opts.dataDir || undefined);
+			if (!resolved.ok) {
 				const { uploadPath: _u, ...rest } = att;
 				return rest;
 			}
-			return { ...att, uploadPath: abs };
+			return { ...att, uploadPath: resolved.abs };
 		}
 		return att;
 	});

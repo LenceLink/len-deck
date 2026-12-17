@@ -51,9 +51,10 @@ export function ChatInputAttachmentsBar({
 						openFilePreview({ path: a.path, name: a.name });
 					}
 				};
+				const isLocalFile = Boolean(a.fileData || a.file || a.uploadPath);
 				const baseTitle = a.imageData
 					? t("attachImage", { name: a.name })
-					: a.fileData
+					: isLocalFile
 						? t("attachFile", { name: a.name })
 						: a.isDir
 							? t("folderRef", { path: a.path })
@@ -82,7 +83,7 @@ export function ChatInputAttachmentsBar({
 								? `conv|${a.conversationId ?? ""}|${a.sessionPath ?? ""}`
 								: `${a.path}|${a.mode}|${a.lines ? `${a.lines.start}-${a.lines.end}` : ""}`)
 						}
-						className={`attach-chip ${a.imageData ? "image" : a.fileData ? "file" : a.mode}${isPreviewable ? " previewable" : ""}`}
+						className={`attach-chip ${a.imageData ? "image" : isLocalFile ? "file" : a.mode}${isPreviewable ? " previewable" : ""}`}
 						title={baseTitle + (isPreviewable ? ` (${isImage ? t("toolImageZoom") : t("fileOpenPreview")})` : "")}
 						onClick={isPreviewable ? handlePreview : undefined}
 						role={isPreviewable ? "button" : undefined}
@@ -100,7 +101,7 @@ export function ChatInputAttachmentsBar({
 					>
 						{imgSrc ? (
 							<img crossOrigin={appResourceCrossOrigin(imgSrc)} src={imgSrc} alt={a.name} className="attach-thumb" />
-						) : a.fileData ? (
+						) : isLocalFile ? (
 							"📄"
 						) : a.isDir ? (
 							"📁"

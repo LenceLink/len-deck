@@ -19,6 +19,7 @@ import { registerSetupAndAuthRoutes } from "./setup-auth-routes.js";
 import { registerTtsRoutes } from "../tts-routes.js";
 import { nativeCliDiscoveryHandler } from "../native-cli-routes.js";
 import { registerFileTransferRoutes } from "../file-transfer-routes.js";
+import { registerChatUploadRoutes } from "./chat-upload-routes.js";
 import { registerFilePreviewRoutes } from "./file-preview-routes.js";
 import { registerAssetsAndPluginsRoutes } from "./assets-plugins-routes.js";
 
@@ -58,6 +59,8 @@ export interface HttpCoreCtx {
 	defaultCwd: string;
 	/** 单客户端最大上传字节数（文件传输用） */
 	getMaxUploadBytes: (clientId: string) => number;
+	/** 单客户端聊天附件最大上传字节数（HTTP 聊天上传用） */
+	getChatUploadMaxBytes?: (clientId: string) => number;
 	/** 终端 tab 是否启用（原生 CLI 发现用） */
 	isTerminalTabAllowed: () => boolean;
 	/** 应用包根目录 */
@@ -102,8 +105,18 @@ export function registerHttpCoreRoutes(app: Express, ctx: HttpCoreCtx): { tokenO
 			if (isSuperagentWebhook(req)) (req as IncomingMessage & { rawBody: Buffer }).rawBody = Buffer.from(buffer);
 		},
 	});
+	const isChatUpload = (req: { method?: string; path?: string; url?: string }) => {
+		const normalizedPath = (req.path ?? (req.url ?? "").split("?")[0] ?? "").replace(/\/+$/, "");
+		return req.method === "POST" && normalizedPath === "/api/chat-upload";
+	};
 	const defaultJson = express.json({ limit: "10mb" });
-	app.use((req, res, next) => (isSuperagentWebhook(req) ? webhookJson : defaultJson)(req, res, next));
+	app.use((req, res, next) => {
+		if (isChatUpload(req)) {
+			next();
+			return;
+		}
+		(isSuperagentWebhook(req) ? webhookJson : defaultJson)(req, res, next);
+	});
 
 	// 5) Setup 引导页 / 口令表单登录 / 全局鉴权中间件（必须在核心业务路由之前）。
 	const { tokenOk } = registerSetupAndAuthRoutes(app, {
@@ -132,6 +145,10 @@ export function registerHttpCoreRoutes(app: Express, ctx: HttpCoreCtx): { tokenO
 	);
 
 	registerFileTransferRoutes(app, (clientId) => ctx.getService().get(clientId)?.cwd, undefined, ctx.getMaxUploadBytes);
+	registerChatUploadRoutes(app, {
+		dataDir: ctx.dataDir,
+		getChatUploadMaxBytes: ctx.getChatUploadMaxBytes ?? (() => 20 * 1024 * 1024),
+	});
 
 	registerFilePreviewRoutes(app, {
 		defaultCwd: ctx.defaultCwd,

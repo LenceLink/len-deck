@@ -91,7 +91,7 @@ import {
 	findTerminalManagerInHost,
 	pushTerminalHostSnapshot,
 } from "../domains/terminal-host.js";
-import { saveUpload } from "../uploads.js";
+import { resolveClientUploadPath, saveUpload } from "../uploads.js";
 import type { PluginCommandDef } from "../plugins.js";
 import { checkAll as checkAllUpdates, collectTargets, resolveNpmRegistry } from "../update-check.js";
 import { collectInstalledEngineTargets } from "../engine-probe.js";
@@ -2534,6 +2534,34 @@ export class DshClientSession implements DispatchSession {
 							"dsh.attach.upload.save.failed",
 							{ 'a.name ?? "upload"': a.name ?? "upload", "(err as Error).message": (err as Error).message },
 						),
+					});
+				}
+			} else if (a.uploadPath) {
+				const maxChatBytes = (this.stateStore.getSettingsSnapshot(this.clientId).chatUploadMaxMb ?? 20) * 1024 * 1024;
+				const checked = resolveClientUploadPath(this.clientId, a.uploadPath, this.dataDir, maxChatBytes);
+				if (checked.ok) {
+					blocks.push({
+						type: "text",
+						text: pick(
+							lang,
+							`\n[上传文件: ${checked.abs}]`,
+							`\n[Uploaded file: ${checked.abs}]`,
+							"dsh.attach.upload.saved",
+							{ "saved.abs": checked.abs },
+						),
+					});
+				} else {
+					this.emit({
+						type: "notice",
+						level: "warning",
+						text:
+							checked.reason === "too_large"
+								? `附件过大已跳过：${a.name ?? a.uploadPath}`
+								: `无法恢复已上传文件（已失效或路径不可访问）：${a.name ?? a.uploadPath}`,
+						textEn:
+							checked.reason === "too_large"
+								? `Attachment too large, skipped: ${a.name ?? a.uploadPath}`
+								: `Cannot restore uploaded file (missing or inaccessible): ${a.name ?? a.uploadPath}`,
 					});
 				}
 			} else if (resolved) {

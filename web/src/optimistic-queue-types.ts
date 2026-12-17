@@ -38,6 +38,10 @@ export interface PendingQueueAdd {
 	baselineQueueMatches: number;
 	baselineUserMsgMatches: number;
 	createdAt: number;
+	/** 服务端回执「这条消息已进队列」的时刻；有值则不断连误判丢包且使用更长安全上限。 */
+	queuedAt?: number;
+	/** WS 断连时若仍未收到服务端入队确认，标记断连时刻；重连后权威快照仍未命中则立即回收。 */
+	disconnectedAt?: number;
 }
 
 export interface PendingQueueRemove {
@@ -62,6 +66,8 @@ export interface PendingPromptEcho {
 	displayTimestamp?: number;
 	/** 服务端回执「这条消息已进队列」的时刻；有值就不再按 15 秒 TTL 回收。 */
 	queuedAt?: number;
+	/** WS 断连时若仍未收到服务端确认，标记断连时刻；重连后权威快照仍未命中则立即回收。 */
+	disconnectedAt?: number;
 }
 
 export interface OptimisticQueueTracker {

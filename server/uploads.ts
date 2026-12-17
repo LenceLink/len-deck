@@ -1,10 +1,10 @@
 import { readdir, rm, rmdir, stat } from "node:fs/promises";
-import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { publishFileExclusiveSync } from "./atomic-file.js";
 import { shellQuotePosix, type RemoteSshService } from "./remote-ssh-service.js";
 import { resolveDataDir } from "./data-dir.js";
-import { join, posix } from "node:path";
+import { isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 
 export function uploadsRoot(dataDir = resolveDataDir()): string {
 	return join(dataDir, "uploads");
@@ -16,6 +16,54 @@ export function uploadRetentionDays(): number {
 }
 
 export const CLIENT_ID_PATTERN = /^[A-Za-z0-9:_-]{1,128}$/;
+
+export type ResolveClientUploadResult =
+	{ ok: true; abs: string; size: number } | { ok: false; reason: "outside" | "missing" | "too_large"; size?: number };
+
+/**
+ * 单源校验聊天上传附件的 `uploadPath`：
+ * 1. `clientId` 符合白名单正则；
+ * 2. `uploadsRoot` 真实路径与 `<uploadsRoot>/<clientId>` 真实路径严格匹配（防止 clientId 目录本身是 symlink/junction 逃逸）；
+ * 3. 目标文件词法路径与 realpath 均位于 `realClientDir` 内且为普通文件；
+ * 4. 若指定 `maxBytes`，校验文件大小不超限。
+ */
+export function resolveClientUploadPath(
+	clientId: string,
+	uploadPath: string,
+	dataDir = resolveDataDir(),
+	maxBytes?: number,
+): ResolveClientUploadResult {
+	if (!CLIENT_ID_PATTERN.test(clientId) || !uploadPath) {
+		return { ok: false, reason: "outside" };
+	}
+	const root = uploadsRoot(dataDir);
+	const clientDir = resolve(root, clientId);
+	const abs = resolve(root, uploadPath);
+	const rel = relative(clientDir, abs);
+	if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+		return { ok: false, reason: "outside" };
+	}
+	try {
+		const realRoot = realpathSync(root);
+		const realClientDir = realpathSync(clientDir);
+		if (resolve(realRoot, clientId) !== realClientDir) {
+			return { ok: false, reason: "outside" };
+		}
+		const realAbs = realpathSync(abs);
+		const realRel = relative(realClientDir, realAbs);
+		if (!realRel || realRel === ".." || realRel.startsWith(`..${sep}`) || isAbsolute(realRel)) {
+			return { ok: false, reason: "outside" };
+		}
+		const st = statSync(realAbs);
+		if (!st.isFile()) return { ok: false, reason: "outside" };
+		if (typeof maxBytes === "number" && maxBytes > 0 && st.size > maxBytes) {
+			return { ok: false, reason: "too_large", size: st.size };
+		}
+		return { ok: true, abs: realAbs, size: st.size };
+	} catch {
+		return { ok: false, reason: "missing" };
+	}
+}
 
 export function saveUpload(
 	clientId: string,

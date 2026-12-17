@@ -61,6 +61,7 @@ export function sendBlockedReason(input: SendGateInput): SendBlock | null {
 /** 与 `buildPromptAttachments()` 结果结构兼容的最小投影（只关心「有没有可寻址路径」）。 */
 export interface MaterialAttachment {
 	path: string;
+	uploadPath?: string;
 	imageData?: string;
 	fileData?: string;
 	name?: string;
@@ -94,7 +95,7 @@ export function goalMaterialsOf(attachments: readonly MaterialAttachment[]): Goa
 	const blobs: GoalMaterialBlob[] = [];
 	const unusable: string[] = [];
 	for (const a of attachments) {
-		const path = (a.path ?? "").trim();
+		const path = (a.path || a.uploadPath || "").trim();
 		if (path) {
 			if (!materials.includes(path)) materials.push(path);
 			continue;

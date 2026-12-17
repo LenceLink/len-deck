@@ -134,14 +134,21 @@ export function markOptimisticPromptEchoQueued(
 ): OptimisticQueueTracker {
 	const target = (text ?? "").trim();
 	if (!target) return tracker;
-	let changed = false;
+	let echoChanged = false;
 	const echoes = echoesOf(tracker).map((echo) => {
-		if (changed || echo.queuedAt !== undefined) return echo;
+		if (echoChanged || echo.queuedAt !== undefined) return echo;
 		if (echo.conversationId !== conversationId || echo.rawText !== target) return echo;
-		changed = true;
-		return { ...echo, queuedAt: now };
+		echoChanged = true;
+		return { ...echo, queuedAt: now, disconnectedAt: undefined };
 	});
-	return changed ? { ...tracker, echoes } : tracker;
+	let addChanged = false;
+	const adds = tracker.adds.map((add) => {
+		if (addChanged || add.queuedAt !== undefined) return add;
+		if (add.conversationId !== conversationId || add.rawText !== target) return add;
+		addChanged = true;
+		return { ...add, queuedAt: now, disconnectedAt: undefined };
+	});
+	return echoChanged || addChanged ? { ...tracker, adds, echoes } : tracker;
 }
 
 export function recordOptimisticQueueAdd(
