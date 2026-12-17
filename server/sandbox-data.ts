@@ -178,6 +178,9 @@ export class SandboxManager {
 			file: this.registryPath,
 			label: "sandbox-registry",
 			versions: [1],
+			// 损坏的沙盒注册表必须原地保留并拒绝启动/覆写，绝不放生重建为空库。
+			quarantineDamaged: false,
+			fsync: true,
 			parse: (document) => {
 				if (!Array.isArray(document.sandboxes)) return null;
 				const items = new Map<string, SandboxInfo>();
@@ -221,6 +224,9 @@ export class SandboxManager {
 			file: this.baselinePath(info),
 			label: "sandbox-baseline",
 			versions: [1],
+			// 损坏的基线保持原文件不动并报错要求重建沙盒，同时落盘 fsync。
+			quarantineDamaged: false,
+			fsync: true,
 			parse: (raw) => {
 				if (!raw.files || typeof raw.files !== "object" || Array.isArray(raw.files)) return null;
 				for (const [rel, value] of Object.entries(raw.files as Record<string, unknown>)) {

@@ -321,6 +321,11 @@ export function writeJsonAtomicSync(file: string, data: unknown, indent: number 
 }
 
 /** 与 `writeJsonAtomicSync` 同一契约的非阻塞版，供请求路径使用。 */
-export async function writeJsonAtomic(file: string, data: unknown, indent: number | string = 2): Promise<void> {
-	await writeAtomic(file, JSON.stringify(data, null, indent) + "\n");
+export async function writeJsonAtomic(
+	file: string,
+	data: unknown,
+	indent: number | string = 2,
+	options?: AtomicWriteOptions,
+): Promise<void> {
+	await writeAtomic(file, JSON.stringify(data, null, indent) + "\n", options);
 }

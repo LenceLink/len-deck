@@ -1063,12 +1063,14 @@ export class ClientStateStore {
 		return dirname(this.filePath);
 	}
 
+	private loadedFromReadError = false;
+
 	/**
 	 * 异步预热：启动期在首个同步读取前 await，用带退避重试的非阻塞读把缓存建好。
 	 * 后续同步 load() 直接命中缓存，不再在事件循环上做同步文件读。
 	 */
 	async warmUp(): Promise<void> {
-		if (this.cache) {
+		if (this.cache && !this.loadedFromReadError) {
 			this.sweepStaleClientsIfNeeded();
 			return;
 		}
@@ -1080,15 +1082,19 @@ export class ClientStateStore {
 			readError = error;
 			raw = undefined;
 		}
-		// 等待读盘期间可能已有同步 load() 初始化过缓存，此时不再重复初始化。
-		if (this.cache) return;
+		// 若已有成功加载的缓存则不重复初始化；若仅是同步兜底读失败建立的空缓存且异步读成功，允许用真实内容恢复。
+		if (this.cache && !this.loadedFromReadError) return;
 		if (readError !== null && (readError as NodeJS.ErrnoException).code !== "ENOENT") {
 			// 读不出来时既备份不了也拿不到原文：再按空库写盘就是销毁用户设置，只能让本次运行只读。
 			this.writeBlocked = true;
+			this.loadedFromReadError = true;
 			console.error(
 				`[client-state] 读取 ${this.filePath} 失败，本次以空设置启动并停止写盘（原文件保持不动）`,
 				readError,
 			);
+		} else {
+			this.writeBlocked = false;
+			this.loadedFromReadError = false;
 		}
 		this.initializeFromRaw(raw);
 	}
@@ -1106,6 +1112,7 @@ export class ClientStateStore {
 			if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
 				// 读不出来时既备份不了也拿不到原文：再按空库写盘就是销毁用户设置，只能让本次运行只读。
 				this.writeBlocked = true;
+				this.loadedFromReadError = true;
 				console.error(`[client-state] 读取 ${this.filePath} 失败，本次以空设置启动并停止写盘（原文件保持不动）`, error);
 			}
 			raw = undefined;
@@ -1218,7 +1225,9 @@ export class ClientStateStore {
 			renameSync(this.filePath, backup);
 			console.error(`[client-state] ${this.filePath} 无法解析，已改名留存到 ${backup}，本次以空设置启动`, error);
 		} catch (backupError) {
-			console.error(`[client-state] ${this.filePath} 无法解析且无法留存，下一次保存会覆盖原文件`, backupError);
+			// 无法备份时严禁继续覆盖原损坏文件：停写并保留现场
+			this.writeBlocked = true;
+			console.error(`[client-state] ${this.filePath} 无法解析且无法留存，本次运行停止写盘以保护原文件`, backupError);
 		}
 	}
 
@@ -1231,6 +1240,8 @@ export class ClientStateStore {
 		// 异步串行合并落盘（X-01）：内存状态先行生效，连续写自动合并为最新快照，
 		// 消除请求路径上的同步 fsync / Windows EBUSY 退避阻塞；失败记入 lastPersistError 由 flush() 抛出。
 		this.pendingRaw = JSON.stringify(this.cache, null, 2);
+		// 已有更新的完整快照排队，清空旧的失败快照，避免 flush() 把陈旧内容回写覆盖新状态。
+		this.lastFailedRaw = null;
 		if (!this.persistScheduled) {
 			this.persistScheduled = true;
 			this.persistChain = this.persistChain.then(() => this.drainAsyncPersist());
@@ -1259,7 +1270,8 @@ export class ClientStateStore {
 
 	/** 等待所有在飞与排队的异步状态落盘完成（用于进程关停与测试验收，X-01）。 */
 	async flush(): Promise<void> {
-		if (this.pendingRaw === null && this.lastFailedRaw !== null) {
+		// 仅在当前无在飞/排队写盘时才重投上次失败快照，防止覆盖正在落盘的新状态。
+		if (!this.persistScheduled && this.pendingRaw === null && this.lastFailedRaw !== null) {
 			this.pendingRaw = this.lastFailedRaw;
 			this.lastFailedRaw = null;
 		}

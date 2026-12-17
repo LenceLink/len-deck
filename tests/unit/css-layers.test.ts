@@ -43,6 +43,14 @@ describe("CSS 分层契约（@layer guard, base, theme）", () => {
 			"web/src/styles.css 必须显式声明层序 `@layer guard, base, theme[, <component>];`（顺序即优先级：普通声明后层 > 前层）",
 		).not.toBeNull();
 		expect(css.indexOf(order![0])).toBeLessThan(css.indexOf("@layer base {"));
+		// CSS Cascade Layers 规范：带 layer() 的 @import 会先建立层序，因此层序声明必须在所有带 layer() 的 @import 之前。
+		const firstLayeredImport = css.search(/@import\s+[^;]*\blayer\s*\(/);
+		if (firstLayeredImport !== -1) {
+			expect(
+				css.indexOf(order![0]),
+				"@layer 层序声明必须位于所有带 layer(...) 的 @import 之前，否则实际层序会被 @import 抢先反转",
+			).toBeLessThan(firstLayeredImport);
+		}
 	});
 
 	it("styles.css 把基线样式包进 @layer base { ... }", () => {

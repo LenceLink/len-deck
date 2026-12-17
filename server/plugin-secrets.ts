@@ -53,6 +53,8 @@ function secretDocFor(file: string): VersionedDoc<SecretFile> {
 			label: "plugin-secrets",
 			versions: [1],
 			versionKey: "v",
+			// 机密库损坏必须原地保留并拒绝覆写，绝不放生重建成空库。
+			quarantineDamaged: false,
 			parse: (document) => {
 				const items = document.items;
 				if (!items || typeof items !== "object" || Array.isArray(items)) return null;

@@ -39,7 +39,16 @@ export function useTopbarDrag({ flowRef, keptVisualRef, uiPrimary, uiLayout, dra
 		timer: number;
 	} | null>(null);
 	const suppressClickAtRef = useRef(0);
+	const dragCleanupRef = useRef<(() => void) | null>(null);
 	const [draggingId, setDraggingId] = useState<string | null>(null);
+	useEffect(
+		() => () => {
+			dragCleanupRef.current?.();
+			dragCleanupRef.current = null;
+			dragPressRef.current = null;
+		},
+		[],
+	);
 	const dragKids = (flow: HTMLElement): HTMLElement[] =>
 		Array.from(flow.children).filter((el) => !el.classList.contains("tb-spacer")) as HTMLElement[];
 	const topbarDragNode = (node: EventTarget | null): { el: HTMLElement; entry: UiSlotEntry } | null => {
@@ -130,7 +139,9 @@ export function useTopbarDrag({ flowRef, keptVisualRef, uiPrimary, uiLayout, dra
 			window.removeEventListener("pointermove", onMove);
 			window.removeEventListener("pointerup", onUp);
 			window.removeEventListener("pointercancel", onCancel);
+			if (dragCleanupRef.current === detach) dragCleanupRef.current = null;
 		};
+		dragCleanupRef.current = detach;
 		const activate = () => {
 			if (press.active) return;
 			press.active = true;

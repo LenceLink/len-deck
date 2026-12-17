@@ -275,8 +275,9 @@ export async function installDeviceTransfers(options: Options) {
 		file: path,
 		label: "device-transfers",
 		versions: [1],
-		// 损坏 / 认不出的注册表保持原文件不动并拒绝启动（与旧行为一致）。
+		// 损坏 / 认不出的注册表保持原文件不动并拒绝启动（与旧行为一致）；落盘开启 fsync 保障持久性。
 		quarantineDamaged: false,
+		fsync: true,
 		parse: (document) => {
 			if (!Array.isArray(document.receipts) || document.receipts.length > MAX_RECEIPTS) return null;
 			return document.receipts.every(validReceiptRow) ? (document.receipts as Receipt[]) : null;

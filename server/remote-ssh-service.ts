@@ -483,6 +483,8 @@ export class RemoteSshService {
 			file,
 			label: "remote-ssh",
 			versions: [1],
+			// 主机档案损坏必须原地保留并拒绝覆写，避免 listProfiles/profilesStorageIssue 静默放生清空。
+			quarantineDamaged: false,
 			parse: (document) =>
 				document.profiles && typeof document.profiles === "object" && !Array.isArray(document.profiles)
 					? { version: 1, profiles: document.profiles as Record<string, StoredProfile> }
@@ -500,8 +502,8 @@ export class RemoteSshService {
 		const primary = this.profilesDoc();
 		const hasLegacy = existsSync(this.legacyProfilesFilePath);
 		const legacy = hasLegacy ? this.profilesDoc(this.legacyProfilesFilePath) : null;
-		if (existsSync(this.profilesFilePath)) primary.assertWritable();
-		else if (legacy) legacy.assertWritable();
+		if (existsSync(this.profilesFilePath)) await primary.assertWritableAsync();
+		else if (legacy) await legacy.assertWritableAsync();
 		const value: StoredProfilesFile = { version: 1, profiles: data.profiles };
 		await primary.write(value);
 		if (legacy) {

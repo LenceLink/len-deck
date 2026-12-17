@@ -79,6 +79,8 @@ export class ClaimStore {
 			file: this.file,
 			label: "claims",
 			versions: [CLAIMS_FILE_VERSION],
+			// 认领表损坏不可静默放生清空，避免跨对话互斥约束失效。
+			quarantineDamaged: false,
 			parse: (document) => {
 				if (!document.tables || typeof document.tables !== "object" || Array.isArray(document.tables)) return null;
 				const tables = new Map<string, Claim[]>();
@@ -104,6 +106,7 @@ export class ClaimStore {
 		inputs: ClaimInput[],
 		now = Date.now(),
 	): Promise<{ claimed: Claim[]; conflicts: { path: string; claim: Claim }[] }> {
+		const rollback = this.snapshot();
 		const key = cwdKey(cwd);
 		this.sweepTable(key, now);
 		const table = this.tables.get(key) ?? [];
@@ -134,11 +137,17 @@ export class ClaimStore {
 			claimed.push({ ...row });
 		}
 		this.tables.set(key, table);
-		await this.save();
+		try {
+			await this.save();
+		} catch (error) {
+			this.tables = rollback;
+			throw error;
+		}
 		return { claimed, conflicts };
 	}
 
 	async release(cwd: string, ownerConvId: string, paths?: string[], now = Date.now()): Promise<number> {
+		const rollback = this.snapshot();
 		const key = cwdKey(cwd);
 		this.sweepTable(key, now);
 		const table = this.tables.get(key) ?? [];
@@ -156,11 +165,19 @@ export class ClaimStore {
 			table.filter((c) => c.ownerConvId !== ownerConvId || (drop !== null && !drop.has(c.path))),
 		);
 		const n = before - (this.tables.get(key)?.length ?? 0);
-		if (n > 0) await this.save();
+		if (n > 0) {
+			try {
+				await this.save();
+			} catch (error) {
+				this.tables = rollback;
+				throw error;
+			}
+		}
 		return n;
 	}
 
 	async releaseByOwner(ownerConvId: string, now = Date.now()): Promise<number> {
+		const rollback = this.snapshot();
 		let n = 0;
 		let swept = false;
 		for (const [key, table] of this.tables) {
@@ -169,11 +186,19 @@ export class ClaimStore {
 			n += table.length - kept.length;
 			this.tables.set(key, kept);
 		}
-		if (n > 0 || swept) await this.save();
+		if (n > 0 || swept) {
+			try {
+				await this.save();
+			} catch (error) {
+				this.tables = rollback;
+				throw error;
+			}
+		}
 		return n;
 	}
 
 	async touch(ownerConvId: string, now = Date.now()): Promise<number> {
+		const rollback = this.snapshot();
 		let n = 0;
 		let swept = false;
 		for (const [key, table] of this.tables) {
@@ -185,7 +210,14 @@ export class ClaimStore {
 				}
 			}
 		}
-		if (n > 0 || swept) await this.save();
+		if (n > 0 || swept) {
+			try {
+				await this.save();
+			} catch (error) {
+				this.tables = rollback;
+				throw error;
+			}
+		}
 		return n;
 	}
 

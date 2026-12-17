@@ -896,20 +896,26 @@ export class UniversalSessionStore {
 		if (ids.has(convId)) return;
 		ids.add(convId);
 		const p = this.deletedAgyPath(cwd);
-		const snapshot = [...ids];
-		// 同一文件串行落盘：内存立即生效，紧随其后的同步读盘可见，连续删除不会互相覆盖
+		// 同一文件串行落盘：内存立即生效，紧随其后的同步读盘可见，连续删除不会互相覆盖；
+		// 写盘失败时回滚本次新增 id 并向上抛错，避免重启后已删 agy 会话复活。
 		const previous = this.sharedCache.deletedAgyWriteChains.get(p) ?? Promise.resolve();
-		const next = previous
+		const run = previous
 			.catch(() => {})
-			.then(() => writeJsonAtomic(p, snapshot))
-			.catch((error) => {
-				console.error("[universal] 已删除 agy 会话列表落盘失败：", error);
+			.then(async () => {
+				try {
+					await writeJsonAtomic(p, [...ids]);
+				} catch (error) {
+					ids.delete(convId);
+					console.error("[universal] 已删除 agy 会话列表落盘失败，已回滚内存记录：", error);
+					throw error;
+				}
 			});
-		this.sharedCache.deletedAgyWriteChains.set(p, next);
-		void next.then(() => {
-			if (this.sharedCache.deletedAgyWriteChains.get(p) === next) this.sharedCache.deletedAgyWriteChains.delete(p);
+		const tail = run.catch(() => {});
+		this.sharedCache.deletedAgyWriteChains.set(p, tail);
+		void tail.then(() => {
+			if (this.sharedCache.deletedAgyWriteChains.get(p) === tail) this.sharedCache.deletedAgyWriteChains.delete(p);
 		});
-		await next;
+		await run;
 	}
 
 	async deleteConversation(cwd: string, convId: string): Promise<void> {

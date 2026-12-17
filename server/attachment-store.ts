@@ -120,6 +120,13 @@ export async function saveAttachment(
 	};
 }
 
+/** 异步落盘失败记录（按路径），供调用方与诊断可观测，避免落盘失败静默不可见。 */
+const failedWrites = new Map<string, unknown>();
+
+export function getLastAttachmentWriteError(filePath: string): unknown {
+	return failedWrites.get(filePath);
+}
+
 export function saveAttachmentSync(
 	buffer: Buffer,
 	mimeType = "application/octet-stream",
@@ -144,10 +151,16 @@ export function saveAttachmentSync(
 				if (existsSync(filePath)) return;
 				try {
 					await writeAtomic(filePath, buffer);
+					failedWrites.delete(filePath);
 				} catch (err) {
 					const code = (err as NodeJS.ErrnoException).code;
-					// 目标已存在视为成功（并发方已写入同一内容）；其余失败记录错误，不覆盖已有文件
-					if ((code === "EEXIST" || code === "EPERM") && existsSync(filePath)) return;
+					// 目标已存在视为成功（并发方已写入同一内容）；其余失败记录错误并清理未落盘的索引项
+					if ((code === "EEXIST" || code === "EPERM") && existsSync(filePath)) {
+						failedWrites.delete(filePath);
+						return;
+					}
+					failedWrites.set(filePath, err);
+					target.files.get(hash)?.delete(fileName);
 					console.error("[attachment-store] 附件异步落盘失败：", filePath, err);
 				}
 			});

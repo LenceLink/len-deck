@@ -327,8 +327,10 @@ async function migrateMcpServer(
 		file: journalPath,
 		label: "mcp-migration-journal",
 		versions: [1],
-		// 恢复日志认不出时原地保留并报错，绝不改名/覆盖（重试仍需看到同一份意图）。
+		// 恢复日志认不出时原地保留并报错，绝不改名/覆盖（重试仍需看到同一份意图）；含凭据字段须 0600 + fsync。
 		quarantineDamaged: false,
+		mode: 0o600,
+		fsync: true,
 		parse: (document) => document,
 		serialize: (value) => value,
 		empty: () => ({}),

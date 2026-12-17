@@ -145,11 +145,12 @@ export function createTaskReportOutbox(
 			}
 			if (next.length > REPORT_OUTBOX_MAX_ENTRIES || bytes(next) > REPORT_OUTBOX_MAX_BYTES)
 				throw new Error("Report outbox capacity exceeded; pending reports retained");
+			// 先持久化索引，成功后再清理淘汰条目的本地报告文件，避免写盘失败时丢失已保留条目的报告。
+			if (file && doc) await doc.write(next);
 			for (const old of removed) {
 				store?.removeReport(old.id, old.attemptId, deviceId, old.roomId);
 				memory.delete(key(old));
 			}
-			if (file && doc) await doc.write(next);
 			entries = next;
 			return { ...entry };
 		});

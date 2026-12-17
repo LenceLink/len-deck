@@ -35,7 +35,7 @@ describe("secret commit failures", () => {
 			fail.mockRestore();
 		}
 	});
-	it("foreign secrets.bin is never overwritten; damaged file is quarantined once", async () => {
+	it("foreign and damaged secrets.bin are never overwritten or silently quarantined", async () => {
 		const { dir, a, b } = fixture();
 		const file = join(dir, "secrets.bin");
 		const foreign = JSON.stringify({ v: 2, items: {} });
@@ -46,9 +46,10 @@ describe("secret commit failures", () => {
 		rmSync(file);
 		writeFileSync(file, "{broken");
 		expect(a.get("missing")).toBeUndefined();
-		expect(readdirSync(dir).some((name) => name.startsWith("secrets.bin.corrupt-"))).toBe(true);
-		await a.set("token", "fresh");
-		expect(a.get("token")).toBe("fresh");
+		expect(readdirSync(dir).some((name) => name.startsWith("secrets.bin.corrupt-"))).toBe(false);
+		expect(readFileSync(file, "utf8")).toBe("{broken");
+		await expect(async () => a.set("token", "fresh")).rejects.toThrow(StorageBlockedError);
+		expect(readFileSync(file, "utf8")).toBe("{broken");
 	});
 	it("reserved metadata is hidden and survives public storage mutation and clear", async () => {
 		const { dir, a } = fixture();

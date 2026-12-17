@@ -692,7 +692,8 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollReturn {
 		};
 		rail.addEventListener("wheel", onWheel, { passive: false });
 		return () => rail.removeEventListener("wheel", onWheel);
-	}, [disengageStick, scrollRef, dispatchFsm, readFsm, canExemptCurrentReply]);
+		// messages.length 变化时侧轨（.qn-rail）可能刚挂载或重建，需重新绑定 wheel 监听。
+	}, [disengageStick, scrollRef, dispatchFsm, readFsm, canExemptCurrentReply, messages.length]);
 
 	const isRecentUserScroll = useCallback((ms = 400) => Date.now() - lastUserScrollAtRef.current < ms, []);
 

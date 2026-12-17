@@ -19,8 +19,11 @@
  * 判据：认不出的一律不重写、不追加，并登记到同一个 integrity 视图。
  */
 import { readFileSync, renameSync } from "node:fs";
-import { basename } from "node:path";
+import { basename, resolve } from "node:path";
 import { readFileRetry, writeJsonAtomic } from "./atomic-file.js";
+
+/** 同文件异步写串行链：按规范化绝对路径串行化 `write()`，避免并发判态+落盘乱序覆盖或竞态污染 issue。 */
+const fileWriteChains = new Map<string, Promise<void>>();
 
 /** 存储判据四态。`absent` / `ready` 可写，`foreign` / `damaged` 拒写。 */
 export type DocState = "absent" | "ready" | "foreign" | "damaged";
@@ -125,6 +128,12 @@ export interface VersionedDocOptions<T> {
 	empty(): T;
 	/** 解析失败时是否改名放生（默认 true，沿用 `.corrupt-<ts>` 约定）。 */
 	quarantineDamaged?: boolean;
+	/** 落盘文件权限（例如敏感配置 0o600），创建临时文件时直接生效，避免写后 chmod 暴露窗口。 */
+	mode?: number;
+	/** 落盘前是否 fsync 临时文件。 */
+	fsync?: boolean;
+	/** JSON 缩进（默认 2）。 */
+	indent?: number | string;
 }
 
 export interface VersionedDoc<T> {
@@ -268,16 +277,37 @@ export function openVersionedDoc<T>(options: VersionedDocOptions<T>): VersionedD
 			if (state === "foreign" || state === "damaged") throw new StorageBlockedError(options.file, state, blockedReason);
 			return value;
 		},
-		async write(value: T): Promise<void> {
-			// 写前重判，不信任上次读的结论（另一个进程可能刚把文件换成更新版本）。
-			await inspectAsync();
-			if (state === "foreign" || state === "damaged") {
-				rejectedWrites += 1;
-				throw new StorageBlockedError(options.file, state, blockedReason);
-			}
-			await writeJsonAtomic(options.file, { ...options.serialize(value), [versionKey]: primaryVersion });
-			state = "ready";
-			forgetStorageIssue(options.file);
+		write(value: T): Promise<void> {
+			const key = resolve(options.file);
+			const prev = fileWriteChains.get(key) ?? Promise.resolve();
+			const run = prev
+				.catch(() => {})
+				.then(async () => {
+					// 写前重判，不信任上次读的结论（另一个进程可能刚把文件换成更新版本）。
+					await inspectAsync();
+					if (state === "foreign" || state === "damaged") {
+						rejectedWrites += 1;
+						throw new StorageBlockedError(options.file, state, blockedReason);
+					}
+					const writeOpts =
+						options.mode !== undefined || options.fsync !== undefined
+							? { mode: options.mode, fsync: options.fsync }
+							: undefined;
+					await writeJsonAtomic(
+						options.file,
+						{ ...options.serialize(value), [versionKey]: primaryVersion },
+						options.indent ?? 2,
+						writeOpts,
+					);
+					state = "ready";
+					forgetStorageIssue(options.file);
+				});
+			const tail = run.catch(() => {});
+			fileWriteChains.set(key, tail);
+			void tail.then(() => {
+				if (fileWriteChains.get(key) === tail) fileWriteChains.delete(key);
+			});
+			return run;
 		},
 	};
 }

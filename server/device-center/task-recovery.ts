@@ -742,25 +742,28 @@ export class TaskRecoveryManager {
 	}
 
 	async removeActiveLease(taskId: string, attemptId: string): Promise<void> {
-		return this.serializeMutation(async () => {
-			const key = this.leaseKey(taskId, attemptId);
-			if (this.activeLeases.has(key)) {
-				const nextLeases = Array.from(this.activeLeases.values()).filter(
-					(l) => this.leaseKey(l.taskId, l.attemptId) !== key,
-				);
-				const allOutbox = [...this.otherHubOutbox, ...Array.from(this.outbox.values())];
-				const allLeases = [...this.otherHubLeases, ...nextLeases];
-				const state: DeviceTaskRecoveryStateFile = {
-					version: 1,
-					deviceId: this.deviceId,
-					hubUrl: this.hubUrl,
-					outbox: allOutbox,
-					activeLeases: allLeases,
-				};
-				await this.writeStateToDisk(state);
-				this.activeLeases.delete(key);
-			}
-		});
+		return this.serializeMutation(() => this.removeActiveLeaseUnlocked(taskId, attemptId));
+	}
+
+	/** 无锁内部版：供已在 serializeMutation 回调内的流程调用，避免不可重入自锁死锁。 */
+	private async removeActiveLeaseUnlocked(taskId: string, attemptId: string): Promise<void> {
+		const key = this.leaseKey(taskId, attemptId);
+		if (this.activeLeases.has(key)) {
+			const nextLeases = Array.from(this.activeLeases.values()).filter(
+				(l) => this.leaseKey(l.taskId, l.attemptId) !== key,
+			);
+			const allOutbox = [...this.otherHubOutbox, ...Array.from(this.outbox.values())];
+			const allLeases = [...this.otherHubLeases, ...nextLeases];
+			const state: DeviceTaskRecoveryStateFile = {
+				version: 1,
+				deviceId: this.deviceId,
+				hubUrl: this.hubUrl,
+				outbox: allOutbox,
+				activeLeases: allLeases,
+			};
+			await this.writeStateToDisk(state);
+			this.activeLeases.delete(key);
+		}
 	}
 
 	getActiveLease(taskId: string, attemptId: string): ActiveTaskLease | undefined {
@@ -936,7 +939,7 @@ export class TaskRecoveryManager {
 					proofMatches
 				) {
 					if (this.activeLeases.has(key)) {
-						await this.removeActiveLease(task.id, task.attemptId);
+						await this.removeActiveLeaseUnlocked(task.id, task.attemptId);
 					}
 					return structuredClone(existing);
 				}

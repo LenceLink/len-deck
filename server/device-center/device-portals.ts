@@ -1,4 +1,3 @@
-import { chmod } from "node:fs/promises";
 import { join } from "node:path";
 import { openVersionedDoc, StorageBlockedError, type VersionedDoc } from "../versioned-doc.js";
 
@@ -136,8 +135,10 @@ export class DevicePortals {
 			file: path,
 			label: "device-portals",
 			versions: [1],
-			// 损坏与配置不匹配都必须保持原文件不动并拒绝启动（见 device-center-portals.test.ts）。
+			// 损坏与配置不匹配都必须保持原文件不动并拒绝启动（见 device-center-portals.test.ts）；
+			// 写盘直接以 0600 创建临时文件再原子 rename，避免 0644 窗口。
 			quarantineDamaged: false,
+			mode: 0o600,
 			parse: (document) => parseRegistry(document, publicUrl, pool),
 			serialize: (state) => ({
 				publicUrl: state.publicUrl,
@@ -234,7 +235,5 @@ export class DevicePortals {
 	}
 	private async persist(state: Registry): Promise<void> {
 		await this.doc.write(state);
-		// 写入原语默认 0644；registry 含设备归属与别名，落盘后保持 0600（与旧实现一致）。
-		await chmod(this.path, 0o600);
 	}
 }

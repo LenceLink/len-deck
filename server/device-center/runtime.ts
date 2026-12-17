@@ -125,27 +125,32 @@ export function createDeviceRuntime(options: {
 				file: schedulerFile,
 				label: "device-task-scheduler",
 				versions: [1],
+				// 公平调度仲裁状态损坏/认不出时原地保留、拒绝覆盖，绝不放生重建成空表。
+				quarantineDamaged: false,
 				parse: (document) =>
 					Array.isArray(document.rooms) ? ({ version: 1, rooms: document.rooms } as TaskSchedulerPersistedState) : null,
 				serialize: (value) => ({ version: 1, rooms: value.rooms }),
 				empty: () => ({ version: 1, rooms: [] }),
 			})
 		: null;
+	let schedulerBlocked = false;
 	function loadSchedulerState(): TaskSchedulerPersistedState | undefined {
-		return schedulerDoc?.read();
+		if (!schedulerDoc) return undefined;
+		const loaded = schedulerDoc.read();
+		if (schedulerDoc.state === "foreign" || schedulerDoc.state === "damaged") {
+			schedulerBlocked = true;
+			console.error(
+				`[device-task-scheduler] 调度器状态文件 ${schedulerFile} 不可用（${schedulerDoc.blockedReason}），本次保持原文件只读不覆写`,
+			);
+			return undefined;
+		}
+		return loaded;
 	}
 	function flushSchedulerState(): Promise<void> {
-		if (!schedulerDoc || !schedulerStatePending) return Promise.resolve();
+		if (!schedulerDoc || !schedulerStatePending || schedulerBlocked) return Promise.resolve();
 		schedulerStatePending = false;
-		let write: Promise<void>;
-		try {
-			write = schedulerDoc.write(scheduler.snapshotState());
-		} catch {
-			// 认不出 / 写失败：不覆盖原文件，原因已登记到 /api/health；下次派发再试。
-			return Promise.resolve();
-		}
-		return write.catch(() => {
-			// 同上：异步写失败也不向上抛，但绝不能变成未处理的 rejection（close 会 await 它）。
+		return schedulerDoc.write(scheduler.snapshotState()).catch(() => {
+			// 认不出 / 写失败：不覆盖原文件，原因已登记到 /api/health；异步写失败也不向上抛，避免未处理 rejection。
 		});
 	}
 	function scheduleSchedulerStateSave() {
