@@ -22,7 +22,7 @@ describe("runQuickAskStatelessPrompt", () => {
 		});
 	});
 
-	it("默认使用 4096 输出上限并在开启思考档位时透传 reasoning", async () => {
+	it("默认使用 16384 输出上限并在开启思考档位时透传 reasoning", async () => {
 		const fakeModel = { provider: "wbapi-oi", id: "hy4flash-free" };
 		getModel.mockReturnValue(fakeModel);
 		completeSimple.mockResolvedValue({
@@ -47,7 +47,7 @@ describe("runQuickAskStatelessPrompt", () => {
 		expect(text).toBe("feat: align thinking budget");
 		expect(completeSimple).toHaveBeenCalledTimes(1);
 		const callOptions = completeSimple.mock.calls[0][2];
-		expect(callOptions.maxTokens).toBe(4096);
+		expect(callOptions.maxTokens).toBe(16384);
 		expect(callOptions.reasoning).toBe("high");
 	});
 

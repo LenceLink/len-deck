@@ -186,7 +186,7 @@ async function complete(
 	const options = {
 		...(settings.quickAskThinking !== "off" ? { reasoning: settings.quickAskThinking } : {}),
 		signal,
-		maxTokens: 4096,
+		maxTokens: 16384,
 		// Keep one provider session per popup topic: relay gateways reject requests without it.
 		sessionId: modelSessionId(request.messages[0]?.content),
 	};

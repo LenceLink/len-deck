@@ -106,7 +106,7 @@ export async function runQuickAskStatelessPrompt(options: QuickAskStatelessPromp
 				},
 				{
 					signal: options.signal,
-					maxTokens: options.maxTokens ?? 4096,
+					maxTokens: options.maxTokens ?? 16384,
 					sessionId: modelSessionId(),
 					// 与随手问主链路对齐：开启思考档位时向 SDK 透传 reasoning
 					...(qaSettings.quickAskThinking !== "off" ? { reasoning: qaSettings.quickAskThinking } : {}),

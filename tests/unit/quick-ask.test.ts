@@ -207,7 +207,7 @@ describe("quick ask incremental HTTP responses", () => {
 		]);
 		expect(completeSimple).not.toHaveBeenCalled();
 		expect(Object.keys(streamSimple.mock.calls[0][1])).toEqual(["messages"]);
-		expect(streamSimple.mock.calls[0][2]).toMatchObject({ signal: expect.any(AbortSignal), maxTokens: 4096 });
+		expect(streamSimple.mock.calls[0][2]).toMatchObject({ signal: expect.any(AbortSignal), maxTokens: 16384 });
 	});
 
 	it("streams translate action with translation model and thinking level but no system prompt", async () => {
