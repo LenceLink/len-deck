@@ -95,8 +95,19 @@ export function handleSessionLifecycleMessage(
 			});
 			return true;
 		case "delete_message":
-			if (cs.deleteMessage) void cs.deleteMessage(msg.messageId, msg.conversationId);
-			else
+			if (cs.deleteMessage) {
+				// 删除消息会改写会话历史并可能重建底层会话状态，纳入工作区命令队列与切目录/切会话串行。
+				void runWorkspaceCommand(cs, () => cs.deleteMessage!(msg.messageId, msg.conversationId), {
+					label: "delete_message",
+				}).catch((err) => {
+					send?.({
+						type: "notice",
+						level: "error",
+						text: `删除消息失败：${(err as Error).message}`,
+						textEn: `Failed to delete message: ${(err as Error).message}`,
+					});
+				});
+			} else
 				send?.({
 					type: "notice",
 					level: "error",
@@ -189,7 +200,19 @@ export function handleSessionLifecycleMessage(
 			void cs.removeProject(msg.path);
 			return true;
 		case "delete_session":
-			void (msg.cwd !== undefined ? cs.deleteSession(msg.path, msg.cwd) : cs.deleteSession(msg.path));
+			// 删历史会话会变更会话列表与当前活动会话绑定，纳入工作区命令队列防止与 switch/set_cwd 竞态。
+			void runWorkspaceCommand(
+				cs,
+				() => (msg.cwd !== undefined ? cs.deleteSession(msg.path, msg.cwd) : cs.deleteSession(msg.path)),
+				{ label: "delete_session" },
+			).catch((err) => {
+				send?.({
+					type: "notice",
+					level: "error",
+					text: `删除会话失败：${(err as Error).message}`,
+					textEn: `Failed to delete session: ${(err as Error).message}`,
+				});
+			});
 			return true;
 		case "rename_session":
 			void cs.renameSession(msg.path, msg.name);
@@ -198,11 +221,25 @@ export function handleSessionLifecycleMessage(
 			void cs.renameConversation(msg.id, msg.name);
 			return true;
 		case "dismiss_conversation":
-			if (clientId && daemon?.dismissConversation) {
-				void daemon.dismissConversation(clientId, msg);
-			} else {
-				void cs.dismissConversation(msg.id, msg.withFinishedSubagents, msg.force);
-			}
+			// 关闭运行中会话会切换活动会话并可能销毁底层 session，纳入工作区命令队列串行。
+			void runWorkspaceCommand(
+				cs,
+				async () => {
+					if (clientId && daemon?.dismissConversation) {
+						await daemon.dismissConversation(clientId, msg);
+					} else {
+						await cs.dismissConversation(msg.id, msg.withFinishedSubagents, msg.force);
+					}
+				},
+				{ label: "dismiss_conversation" },
+			).catch((err) => {
+				send?.({
+					type: "notice",
+					level: "error",
+					text: `关闭对话失败：${(err as Error).message}`,
+					textEn: `Failed to dismiss conversation: ${(err as Error).message}`,
+				});
+			});
 			return true;
 		case "persist_conversation":
 			void cs.persistConversation?.(msg.id);

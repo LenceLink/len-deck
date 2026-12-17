@@ -40,6 +40,9 @@ export function isRetiredSession(session: unknown): boolean {
 	return typeof session === "object" && session !== null && retired.has(session);
 }
 
+/** 跨引擎（Universal driver / DSH runtime 等）退役判定通用别名。 */
+export const isRetiredTarget = isRetiredSession;
+
 /**
  * SDK 侧兜底：把 `extensionRunnerRef.current` 清掉，让 `sdk.js` 的 `if (!runner) return messages`
  * 生效。`patch-extension-runner.ts` 已经在 SDK 源码里做了同样的事；这里覆盖「跑的是没被补丁
@@ -60,11 +63,14 @@ export function retireSession(session: unknown): void {
 	clearStaleRunnerRef(session);
 }
 
+/** 跨引擎（Universal driver / DSH runtime 等）标记退役通用别名。 */
+export const retireTarget = retireSession;
+
 const GUARD_MARK = Symbol.for("pi-web-ui.session-turns.guarded");
 
 /**
- * 接管一个 `AgentSession`：`dispose()` 一旦发生就把该会话标成退役。幂等。
- * 必须在**宿主拿到会话的第一个地方**调用（`makeConversation` / `bindSession`），
+ * 接管一个 `AgentSession` 或任意可 `dispose()` 对象：`dispose()` 一旦发生就标成退役。幂等。
+ * 必须在**宿主拿到对象的第一个地方**调用（`makeConversation` / `bindSession` / `createPreparedDriver` / `makeRuntime`），
  * 这样「谁 dispose 的」就不重要了——含 SDK 内部的会话替换。
  */
 export function guardSession<T extends object>(session: T): T {
@@ -81,9 +87,20 @@ export function guardSession<T extends object>(session: T): T {
 	return session;
 }
 
+/** 跨引擎（Universal driver / DSH runtime 等）可销毁对象退役护盾通用别名。 */
+export const guardDisposable = guardSession;
+
+/** 跨引擎通用喂轮前退役校验：目标缺失或已退役时立即 fail-closed 抛 `SessionRetiredError`。 */
+export function assertTargetTurnable<T extends object>(
+	target: T | null | undefined,
+	action: string,
+): asserts target is T {
+	if (!target) throw new SessionRetiredError(`the conversation for "${action}" is gone`);
+	if (isRetiredSession(target)) throw new SessionRetiredError(`the conversation for "${action}" was disposed`);
+}
+
 function assertTurnable(session: AgentSession | undefined, action: string): asserts session is AgentSession {
-	if (!session) throw new SessionRetiredError(`the conversation for "${action}" is gone`);
-	if (isRetiredSession(session)) throw new SessionRetiredError(`the conversation for "${action}" was disposed`);
+	assertTargetTurnable(session, action);
 }
 
 export interface PromptSessionOptions {

@@ -74,12 +74,13 @@ export function handleFileMessage(msg: ClientMessage, cs: DispatchSession): bool
 			return true;
 		case "set_cwd":
 			// 入队（见 workspace-queue）：后续工作区命令（建会话 / 切会话）会等它落定，不会拿旧 cwd 开工。
+			// DSH / 跨引擎切目录可能伴随底层 runtime 重启，超时放宽到 180s 避免被默认 60s 误杀。
 			void runWorkspaceCommand(
 				cs,
 				async () => {
 					await cs.setCwd(msg.path);
 				},
-				{ label: "set_cwd" },
+				{ label: "set_cwd", timeoutMs: 180_000 },
 			).catch((err) => {
 				cs.emitNotice(
 					"error",

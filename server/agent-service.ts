@@ -2365,7 +2365,7 @@ export class ClientSession implements DispatchSession {
 		if (!retired) {
 			try {
 				streaming = conv.session.isStreaming === true;
-				compacting = (conv.session as unknown as { isCompacting?: boolean }).isCompacting === true;
+				compacting = conv.session.isCompacting === true;
 			} catch {
 				streaming = false;
 				compacting = false;
