@@ -14,7 +14,14 @@ import {
 	FiVolume2,
 	FiX,
 } from "react-icons/fi";
-import type { TextQuote, PromptAttachment, ToolStatus, UiMessage } from "../types";
+import type {
+	TextQuote,
+	PromptAttachment,
+	QuickAskTranslateStyle,
+	QuickAskTranslateTarget,
+	ToolStatus,
+	UiMessage,
+} from "../types";
 import { readTextQuote } from "../../../server/text-quote.js";
 import { TextQuoteCard } from "./TextQuoteCard";
 import { Markdown, PluginWidgetBlock } from "./Markdown";
@@ -138,7 +145,11 @@ interface MessageProps {
 	toolsWrap?: boolean;
 	streamFoldTools?: boolean;
 	toolImages?: boolean;
+	translateEnabled?: boolean;
 	thinkingTranslateModel?: string | null;
+	thinkingTranslatePrompt?: string;
+	thinkingTranslateTarget?: QuickAskTranslateTarget;
+	thinkingTranslateStyle?: QuickAskTranslateStyle;
 	fallbackModel?: string | null;
 	searchActive?: boolean;
 	autoExpand?: boolean;
@@ -179,7 +190,11 @@ export const Message = memo(function Message({
 	toolsWrap,
 	streamFoldTools = true,
 	toolImages,
+	translateEnabled = true,
 	thinkingTranslateModel,
+	thinkingTranslatePrompt,
+	thinkingTranslateTarget,
+	thinkingTranslateStyle,
 	fallbackModel,
 	searchActive,
 	autoExpand,
@@ -1493,7 +1508,11 @@ export const Message = memo(function Message({
 											streamFoldTools={streamFoldTools}
 											toolImages={toolImages}
 											thinkingWrap={thinkingWrap}
+											translateEnabled={translateEnabled}
 											thinkingTranslateModel={thinkingTranslateModel}
+											thinkingTranslatePrompt={thinkingTranslatePrompt}
+											thinkingTranslateTarget={thinkingTranslateTarget}
+											thinkingTranslateStyle={thinkingTranslateStyle}
 											fallbackModel={fallbackModel}
 											searchActive={searchActive}
 											forceThinking={exportForceThinking}
@@ -1528,7 +1547,11 @@ export const Message = memo(function Message({
 										streamFoldTools={streamFoldTools}
 										toolImages={toolImages}
 										thinkingWrap={thinkingWrap}
+										translateEnabled={translateEnabled}
 										thinkingTranslateModel={thinkingTranslateModel}
+										thinkingTranslatePrompt={thinkingTranslatePrompt}
+										thinkingTranslateTarget={thinkingTranslateTarget}
+										thinkingTranslateStyle={thinkingTranslateStyle}
 										fallbackModel={fallbackModel}
 										searchActive={searchActive}
 										forceThinking={exportForceThinking}
@@ -1561,7 +1584,11 @@ export const Message = memo(function Message({
 										streamFoldTools={streamFoldTools}
 										toolImages={toolImages}
 										thinkingWrap={thinkingWrap}
+										translateEnabled={translateEnabled}
 										thinkingTranslateModel={thinkingTranslateModel}
+										thinkingTranslatePrompt={thinkingTranslatePrompt}
+										thinkingTranslateTarget={thinkingTranslateTarget}
+										thinkingTranslateStyle={thinkingTranslateStyle}
 										fallbackModel={fallbackModel}
 										searchActive={searchActive}
 										forceThinking={exportForceThinking}

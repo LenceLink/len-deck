@@ -1355,6 +1355,9 @@ export function App() {
 													)}
 													<MessageList
 														quickAskTranslateEnabled={chat.settings?.quickAskTranslateEnabled !== false}
+														thinkingTranslatePrompt={chat.settings?.quickAskTranslatePrompt}
+														thinkingTranslateTarget={chat.settings?.quickAskTranslateTarget}
+														thinkingTranslateStyle={chat.settings?.quickAskTranslateStyle}
 														uiMessageActions={uiSlots["message.actions"]}
 														uiContextMessage={uiSlots["contextmenu.message"]}
 														uiContextToolCall={uiSlots["contextmenu.toolcall"]}
@@ -1390,7 +1393,7 @@ export function App() {
 														}
 														fallbackModel={
 															chat.state?.model
-																? chat.state.model.provider && !chat.state.model.id.includes("/")
+																? chat.state.model.provider
 																	? `${chat.state.model.provider}/${chat.state.model.id}`
 																	: chat.state.model.id
 																: null

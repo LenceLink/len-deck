@@ -324,6 +324,40 @@ describe("isolated quick ask HTTP completion", () => {
 		expect(context.messages).toHaveLength(1);
 		expect(context.messages[0].content[0].text).toBe(question.messages[0].content);
 	});
+	it("unifies selection and thinking translation on action translate without a system prompt", async () => {
+		settings = {
+			quickAskSystemPrompt: "Popup only",
+			quickAskModel: "test/chat",
+			quickAskThinking: "low",
+			quickAskTranslateModel: "test/translator",
+			quickAskTranslateThinking: "high",
+			quickAskTranslateEnabled: true,
+		};
+		const response = await ask({ ...question, action: "translate" });
+		expect(response.status).toBe(200);
+		expect(await response.json()).toEqual({ text: "Answer", model: "test/model" });
+		expect(runtime.getModel).toHaveBeenCalledWith("test", "translator");
+		const context = completeSimple.mock.calls[0][1];
+		expect(context).not.toHaveProperty("systemPrompt");
+		expect(context.messages[0].content[0].text).toBe(question.messages[0].content);
+		expect(completeSimple.mock.calls[0][2].reasoning).toBe("high");
+	});
+	it("keeps translation non-streaming when the client does not request ndjson", async () => {
+		settings = { quickAskTranslateEnabled: true };
+		const response = await ask({ ...question, action: "translate" });
+		expect(response.status).toBe(200);
+		expect(response.headers.get("content-type")).toContain("application/json");
+		expect(await response.json()).toEqual({ text: "Answer", model: "test/model" });
+		expect(completeSimple).toHaveBeenCalledOnce();
+	});
+	it("rejects translation requests when translation is disabled", async () => {
+		settings = { quickAskTranslateEnabled: false };
+		const response = await ask({ ...question, action: "translate" });
+		expect(response.status).toBe(403);
+		expect(await response.json()).toEqual({ error: "Translation is disabled" });
+		expect(getRuntime).not.toHaveBeenCalled();
+		expect(completeSimple).not.toHaveBeenCalled();
+	});
 	it("gives each popup topic a stable provider session for relay gateways", async () => {
 		await ask({ messages: [{ role: "user", content: "first" }] });
 		await ask({

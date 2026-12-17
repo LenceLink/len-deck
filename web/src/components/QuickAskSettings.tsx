@@ -4,7 +4,7 @@ import { useT } from "../i18n";
 import { THINKING_VALUES } from "../thinking-levels";
 import type { UiSettingsState } from "../types";
 import { apiFetch } from "../api-client";
-import { DEFAULT_TRANSLATE_PROMPT } from "../quick-ask";
+import { DEFAULT_TRANSLATE_PROMPT, isValidQuickAskTranslatePrompt } from "../quick-ask";
 
 export type QuickAskPatch = Partial<
 	Pick<
@@ -71,6 +71,10 @@ const PROMPTS = [
 ] as const;
 type PromptField = (typeof PROMPTS)[number]["field"];
 
+function isValidPromptValue(field: PromptField, value: string): boolean {
+	return field !== "quickAskTranslatePrompt" || isValidQuickAskTranslatePrompt(value);
+}
+
 export function QuickAskSettings({
 	settings,
 	onChange,
@@ -89,6 +93,7 @@ export function QuickAskSettings({
 		quickAskTranslatePrompt: translatePrompt,
 	});
 	const [editing, setEditing] = useState<PromptField | null>(null);
+	const [invalidPrompt, setInvalidPrompt] = useState<PromptField | null>(null);
 	const [scopeExpanded, setScopeExpanded] = useState(false);
 	const focused = useRef<PromptField | null>(null);
 	const pendingDrafts = useRef<QuickAskPatch>({});
@@ -100,6 +105,11 @@ export function QuickAskSettings({
 		() => () => {
 			const patch = pendingDrafts.current;
 			pendingDrafts.current = {};
+			// 卸载时同样拦截无效翻译模板，避免失焦/关闭面板把坏模板写进设置。
+			for (const field of Object.keys(patch) as PromptField[]) {
+				const value = patch[field];
+				if (typeof value === "string" && !isValidPromptValue(field, value)) delete patch[field];
+			}
 			if (Object.keys(patch).length) saveRef.current(patch);
 		},
 		[],
@@ -118,17 +128,29 @@ export function QuickAskSettings({
 			return next;
 		});
 	}, [systemPrompt, explainPrompt, translatePrompt]);
-	function savePrompt(field: PromptField) {
+	function savePrompt(field: PromptField): boolean {
 		const value = pendingDrafts.current[field];
-		if (value === undefined) return;
+		if (value === undefined) return true;
 		delete pendingDrafts.current[field];
 		setDrafts((current) => ({ ...current, [field]: value }));
+		if (!isValidPromptValue(field, value)) {
+			setInvalidPrompt(field);
+			return false;
+		}
+		setInvalidPrompt((current) => (current === field ? null : current));
 		if (value !== (settings[field] ?? PROMPTS.find((prompt) => prompt.field === field)!.fallback)) {
 			onChange({ [field]: value });
 		}
+		return true;
 	}
 	function toggleEditor(field: PromptField) {
-		if (editing) savePrompt(editing);
+		if (editing) {
+			if (!savePrompt(editing)) return;
+			if (invalidPrompt === editing || !isValidPromptValue(editing, drafts[editing])) {
+				setInvalidPrompt(editing);
+				return;
+			}
+		}
 		focused.current = null;
 		setEditing(editing === field ? null : field);
 	}
@@ -424,13 +446,17 @@ export function QuickAskSettings({
 									value={drafts[field]}
 									placeholder={fallback}
 									aria-label={t(label)}
-									aria-describedby={id + "-" + suffix + "-hint"}
+									aria-invalid={invalidPrompt === field}
+									aria-describedby={
+										id + "-" + suffix + "-hint" + (invalidPrompt === field ? " " + id + "-" + suffix + "-error" : "")
+									}
 									onFocus={() => {
 										focused.current = field;
 									}}
 									onChange={(e) => {
 										const value = e.target.value;
 										pendingDrafts.current[field] = field === "quickAskSystemPrompt" || value.trim() ? value : fallback;
+										if (invalidPrompt === field) setInvalidPrompt(null);
 										setDrafts((current) => ({ ...current, [field]: value }));
 									}}
 									onBlur={() => {
@@ -438,6 +464,11 @@ export function QuickAskSettings({
 										savePrompt(field);
 									}}
 								/>
+								{invalidPrompt === field && (
+									<p className="quick-ask-settings-error" id={id + "-" + suffix + "-error"} role="alert">
+										{t("quickAskTranslatePromptInvalid")}
+									</p>
+								)}
 								<div className="quick-ask-settings-editor-footer">
 									<p className="quick-ask-settings-hint" id={id + "-" + suffix + "-hint"}>
 										{t(hint, { defaultPrompt: fallback })}
@@ -448,6 +479,7 @@ export function QuickAskSettings({
 										disabled={drafts[field] === fallback && (settings[field] ?? fallback) === fallback}
 										onClick={() => {
 											delete pendingDrafts.current[field];
+											setInvalidPrompt((current) => (current === field ? null : current));
 											setDrafts((current) => ({ ...current, [field]: fallback }));
 											onChange({ [field]: fallback });
 										}}

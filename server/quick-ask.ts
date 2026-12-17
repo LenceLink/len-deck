@@ -353,50 +353,6 @@ export function registerQuickAskRoutes(app: Express, deps: Dependencies): void {
 			};
 		});
 	});
-	app.post("/api/quick-ask/translate", async (req, res) => {
-		const body = req.body as Record<string, unknown> | undefined;
-		if (!body || typeof body !== "object" || Array.isArray(body)) {
-			res.status(400).json({ error: "Expected an object" });
-			return;
-		}
-		const text = typeof body.text === "string" ? body.text.trim() : "";
-		if (!text) {
-			res.status(400).json({ error: "text is required" });
-			return;
-		}
-		if (text.length > MAX_QUICK_ASK_TEXT_LENGTH) {
-			res.status(413).json({ error: "Text is too long" });
-			return;
-		}
-		const rawFallback = body.fallbackModel;
-		const validFallback =
-			rawFallback !== undefined && isQuickAskModel(rawFallback) ? (rawFallback as string) : undefined;
-		await respondWithCancellation(
-			req,
-			res,
-			deps,
-			async (signal) => {
-				const settings = normalizeQuickAskSettings(deps.getSettings());
-				const effectiveModel = settings.quickAskTranslateModel ?? settings.quickAskModel;
-				if (!effectiveModel && rawFallback !== undefined && !validFallback) {
-					throw new QuickAskError(400, "fallbackModel must be provider/id");
-				}
-				const effectiveSettings: QuickAskSettings = {
-					...settings,
-					quickAskModel: effectiveModel,
-					quickAskThinking: settings.quickAskTranslateThinking,
-					quickAskSystemPrompt:
-						"你是准确的技术翻译器。请将用户给出的模型思考摘要翻译为自然、简洁的简体中文。保留文件路径、代码标识符、命令、URL 和报错原文不变，只输出译文，不要附加解释。",
-				};
-				const request: QuickAskRequest = {
-					messages: [{ role: "user", content: text }],
-					...(validFallback !== undefined ? { fallbackModel: validFallback } : {}),
-				};
-				return await complete(request, effectiveSettings, await deps.getRuntime(signal), signal, undefined, deps);
-			},
-			false,
-		);
-	});
 	app.post("/api/quick-ask", async (req, res) => {
 		let request: QuickAskRequest;
 		try {
@@ -411,12 +367,18 @@ export function registerQuickAskRoutes(app: Express, deps: Dependencies): void {
 			deps,
 			async (signal, emit) => {
 				const settings = normalizeQuickAskSettings(deps.getSettings());
+				if (request.action === "translate" && !settings.quickAskTranslateEnabled) {
+					throw new QuickAskError(403, "Translation is disabled");
+				}
 				const effectiveSettings: QuickAskSettings =
 					request.action === "translate"
 						? {
 								...settings,
 								quickAskModel: settings.quickAskTranslateModel ?? settings.quickAskModel,
 								quickAskThinking: settings.quickAskTranslateThinking,
+								// 翻译指令已完整写在用户模板里；显式置空系统提示词，避免叠加随手问系统提示，
+								// 同时阻止 agy-acp 分支回落到默认 OS/cwd/AGENTS 提示词。
+								quickAskSystemPrompt: "",
 							}
 						: settings;
 				const result = await complete(request, effectiveSettings, await deps.getRuntime(signal), signal, emit, deps);

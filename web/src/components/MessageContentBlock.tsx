@@ -2,6 +2,8 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { createPortal } from "react-dom";
 import { FiArchive, FiBookOpen, FiCheckCircle, FiChevronDown, FiChevronRight, FiCopy } from "react-icons/fi";
 import type {
+	QuickAskTranslateStyle,
+	QuickAskTranslateTarget,
 	ToolStatus,
 	UiBashBlock,
 	UiContentBlock,
@@ -445,7 +447,11 @@ export function Block({
 	toolsWrap,
 	streamFoldTools = true,
 	toolImages,
+	translateEnabled = true,
 	thinkingTranslateModel,
+	thinkingTranslatePrompt,
+	thinkingTranslateTarget,
+	thinkingTranslateStyle,
 	fallbackModel,
 	searchActive,
 	forceThinking,
@@ -472,7 +478,11 @@ export function Block({
 	toolsWrap?: boolean;
 	streamFoldTools?: boolean;
 	toolImages?: boolean;
+	translateEnabled?: boolean;
 	thinkingTranslateModel?: string | null;
+	thinkingTranslatePrompt?: string;
+	thinkingTranslateTarget?: QuickAskTranslateTarget;
+	thinkingTranslateStyle?: QuickAskTranslateStyle;
 	fallbackModel?: string | null;
 	searchActive?: boolean;
 	forceThinking?: boolean;
@@ -634,7 +644,11 @@ export function Block({
 				}
 				durationMs={parentDurationMs}
 				thinkingId={parentId !== undefined ? `${parentId}:thinking:${blockIndex ?? 0}` : undefined}
+				translateEnabled={translateEnabled}
 				thinkingTranslateModel={thinkingTranslateModel}
+				thinkingTranslatePrompt={thinkingTranslatePrompt}
+				thinkingTranslateTarget={thinkingTranslateTarget}
+				thinkingTranslateStyle={thinkingTranslateStyle}
 				fallbackModel={fallbackModel}
 			/>
 		);

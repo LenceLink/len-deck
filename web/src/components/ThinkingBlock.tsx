@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { FiCheck, FiCheckCircle, FiClock, FiCopy, FiCpu } from "react-icons/fi";
-import { useT } from "../i18n";
+import { useI18n, useT } from "../i18n";
 import { useFlowStreamMode } from "../flow-mode";
 import { useCopyFeedback } from "../use-copy-feedback";
-import { apiFetch, readApiFailure } from "../api-client";
+import { requestJson } from "../api-client";
+import { translateSelectionPrompt } from "../quick-ask";
+import type { UiSettingsState } from "../types";
 import {
 	getToolInspectorState,
 	isFlowMode,
@@ -34,36 +36,37 @@ export function setThinkingTranslateContext(translateModel?: string | null, fall
 	if (fallbackModel !== undefined) globalThinkFallbackModel = fallbackModel;
 }
 
-/** 调用服务端 /api/quick-ask/translate 将思考内容译为中文 */
-async function translateThinkingToZh(
-	text: string,
+/** 调用统一随手问接口（action=translate，非流式 JSON）翻译思考内容 */
+async function translateThinking(
+	prompt: string,
 	translateModel?: string | null,
 	fallbackModel?: string | null,
 ): Promise<string> {
 	const effModel = translateModel ?? globalThinkTranslateModel ?? "";
 	const effFallback = fallbackModel ?? globalThinkFallbackModel ?? "";
-	const key = `${effModel || effFallback}\0${text}`;
+	// 缓存键包含完整渲染后的提示词（原文、目标语言、风格、模板），设置变更后自然命中新条目。
+	const key = `${effModel || effFallback}\0${prompt}`;
 	const cached = thinkTransCache.get(key);
-	if (cached) return cached;
+	if (cached) {
+		// LRU：命中后移到队尾，避免常用条目被 FIFO 提前淘汰。
+		thinkTransCache.delete(key);
+		thinkTransCache.set(key, cached);
+		return cached;
+	}
 	const pending = thinkTransPending.get(key);
 	if (pending) return pending;
 
 	const validFallback = /^[^/\s]+\/.+$/.test(effFallback) ? effFallback : "";
 	const req = (async () => {
-		const res = await apiFetch("/api/quick-ask/translate", {
-			body: { text, ...(validFallback ? { fallbackModel: validFallback } : {}) },
+		const data = await requestJson<{ text?: unknown }>("/api/quick-ask", {
+			body: {
+				messages: [{ role: "user", content: prompt }],
+				action: "translate",
+				...(validFallback ? { fallbackModel: validFallback } : {}),
+			},
 		});
-		if (!res.ok) {
-			throw new Error((await readApiFailure(res)).error);
-		}
-		let data: { text?: unknown } | null = null;
-		try {
-			data = (await res.json()) as { text?: unknown };
-		} catch {
-			data = null;
-		}
-		if (!data || typeof data.text !== "string" || !data.text.trim()) {
-			throw new Error(`HTTP ${res.status}`);
+		if (typeof data.text !== "string" || !data.text.trim()) {
+			throw new Error("Model returned no answer");
 		}
 		const translated = data.text.trim();
 		if (thinkTransCache.size >= THINKING_TRANS_CACHE_MAX) {
@@ -154,7 +157,11 @@ interface ThinkingBlockProps {
 	endTimestamp?: number;
 	durationMs?: number;
 	thinkingId?: string;
+	translateEnabled?: boolean;
 	thinkingTranslateModel?: string | null;
+	thinkingTranslatePrompt?: string;
+	thinkingTranslateTarget?: UiSettingsState["quickAskTranslateTarget"];
+	thinkingTranslateStyle?: UiSettingsState["quickAskTranslateStyle"];
 	fallbackModel?: string | null;
 }
 
@@ -167,10 +174,15 @@ export function ThinkingBlock({
 	endTimestamp,
 	durationMs: durationMsProp,
 	thinkingId,
+	translateEnabled = true,
 	thinkingTranslateModel,
+	thinkingTranslatePrompt,
+	thinkingTranslateTarget,
+	thinkingTranslateStyle,
 	fallbackModel,
 }: ThinkingBlockProps) {
 	const t = useT();
+	const { locale } = useI18n();
 	const [open, setOpen] = useState<boolean | null>(null);
 	const expanded = open ?? wrap;
 	const shown = expanded || forceOpen;
@@ -180,12 +192,16 @@ export function ThinkingBlock({
 	const [trBusy, setTrBusy] = useState(false);
 	const [trErr, setTrErr] = useState<string | null>(null);
 	const lastRawRef = useRef(thinking);
+	const translateSeqRef = useRef(0);
 	useEffect(() => {
 		if (lastRawRef.current !== thinking) {
 			lastRawRef.current = thinking;
+			// 使旧翻译请求的回调失效，并清掉旧内容的忙碌态。
+			translateSeqRef.current += 1;
 			setShowZh(false);
 			setZhText(null);
 			setTrErr(null);
+			setTrBusy(false);
 		}
 	}, [thinking]);
 
@@ -320,20 +336,33 @@ export function ThinkingBlock({
 			setTrErr(null);
 			return;
 		}
+		const seq = ++translateSeqRef.current;
 		setTrBusy(true);
 		setTrErr(null);
 		try {
-			const translated = await translateThinkingToZh(thinking, thinkingTranslateModel, fallbackModel);
-			if (lastRawRef.current === thinking) {
+			// 发送清洗后的思考正文（去掉 [[conv:...]] 等内部标记与通用标题头），
+			// 再套用与划词翻译相同的模板与目标语言设置。
+			const source = formatThinkingBody(thinking) || thinking.trim();
+			const prompt = translateSelectionPrompt(
+				{
+					quickAskTranslatePrompt: thinkingTranslatePrompt ?? "",
+					quickAskTranslateTarget: thinkingTranslateTarget ?? "auto",
+					quickAskTranslateStyle: thinkingTranslateStyle ?? "natural",
+				},
+				source,
+				locale,
+			);
+			const translated = await translateThinking(prompt, thinkingTranslateModel, fallbackModel);
+			if (translateSeqRef.current === seq && lastRawRef.current === thinking) {
 				setZhText(translated);
 				setShowZh(true);
 			}
 		} catch (err) {
-			if (lastRawRef.current === thinking) {
+			if (translateSeqRef.current === seq && lastRawRef.current === thinking) {
 				setTrErr(err instanceof Error ? err.message : String(err));
 			}
 		} finally {
-			setTrBusy(false);
+			if (translateSeqRef.current === seq) setTrBusy(false);
 		}
 	};
 
@@ -524,7 +553,7 @@ export function ThinkingBlock({
 						>
 							{activeStream ? <HalfRingSpinner className="spin" /> : <FiCheck />}
 						</span>
-						{!activeStream && thinking.trim().length > 0 && (
+						{translateEnabled && !activeStream && thinking.trim().length > 0 && (
 							<button
 								type="button"
 								disabled={trBusy}

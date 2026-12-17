@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	DEFAULT_TRANSLATE_PROMPT,
 	appendQuickAskQuestion,
 	explainSelectionPrompt,
 	readQuickAskResponse,
@@ -125,10 +126,32 @@ describe("quick ask translation requests", () => {
 	it("keeps the isolation instructions and source tags inside the default template", () => {
 		const prompt = translateSelectionPrompt(null, "Attachments", "zh");
 		expect(prompt).toContain("翻译风格：自然流畅，同时保留原意");
-		expect(prompt).toContain(
-			"将以下 <source_text> 标签内的文字翻译成Simplified Chinese，只输出译文，保留代码与专有名词。",
-		);
+		expect(prompt).toContain("请将 <source_text> 与 </source_text> 之间的内容翻译成 Simplified Chinese。");
+		expect(prompt).toContain("只输出译文，不要输出 <source_text> 标签、本说明、前后缀或额外解释");
+		expect(prompt).toContain("保持原样，不要改写或重译");
+		expect(prompt).toContain("保留原文的 Markdown 结构");
 		expect(prompt).toContain("<source_text>\nAttachments\n</source_text>");
+	});
+	it("falls back to the default template when a custom template omits required placeholders", () => {
+		for (const quickAskTranslatePrompt of ["Translate {{input}} literally", "Translate into {{targetLanguage}}"]) {
+			const prompt = translateSelectionPrompt(
+				{
+					quickAskTranslatePrompt,
+					quickAskTranslateTarget: "auto",
+					quickAskTranslateStyle: "natural",
+				},
+				"Attachments",
+				"zh",
+			);
+			expect(prompt).toBe(translateSelectionPrompt(null, "Attachments", "zh"));
+			expect(prompt).toContain("Attachments");
+			expect(prompt).toContain("Simplified Chinese");
+		}
+	});
+	it("exports the shared default template", () => {
+		expect(DEFAULT_TRANSLATE_PROMPT).toContain("{{input}}");
+		expect(DEFAULT_TRANSLATE_PROMPT).toContain("{{targetLanguage}}");
+		expect(DEFAULT_TRANSLATE_PROMPT).toContain("{{style}}");
 	});
 	it("does not wrap or prepend instructions for legacy templates", () => {
 		const prompt = translateSelectionPrompt(

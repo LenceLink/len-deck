@@ -1,10 +1,8 @@
 import type { ThinkingLevel, QuickAskTranslateTarget, QuickAskTranslateStyle } from "./protocol.js";
+import { DEFAULT_QUICK_ASK_TRANSLATE_PROMPT, isValidQuickAskTranslatePrompt } from "../shared/quick-ask-translate.js";
 
+export { DEFAULT_QUICK_ASK_TRANSLATE_PROMPT };
 export const DEFAULT_QUICK_ASK_EXPLAIN_PROMPT = "解释下: {{input}}";
-export const DEFAULT_QUICK_ASK_TRANSLATE_PROMPT =
-	"翻译风格：{{style}}。只翻译 <source_text> 标签内的内容，只输出译文，不要翻译或输出标签和本说明。\n" +
-	"将以下 <source_text> 标签内的文字翻译成{{targetLanguage}}，只输出译文，保留代码与专有名词。\n" +
-	"<source_text>\n{{input}}\n</source_text>";
 export const MAX_QUICK_ASK_PROMPT_LENGTH = 16_384;
 const TRANSLATE_TARGETS = new Set<QuickAskTranslateTarget>([
 	"auto",
@@ -87,7 +85,8 @@ export function normalizeQuickAskSettings(value: Partial<Record<keyof QuickAskSe
 		quickAskTranslatePrompt:
 			typeof translatePrompt === "string" &&
 			translatePrompt.trim() &&
-			translatePrompt.length <= MAX_QUICK_ASK_PROMPT_LENGTH
+			translatePrompt.length <= MAX_QUICK_ASK_PROMPT_LENGTH &&
+			isValidQuickAskTranslatePrompt(translatePrompt)
 				? translatePrompt
 				: DEFAULT_QUICK_ASK_TRANSLATE_PROMPT,
 		quickAskReferenceMenus: typeof value.quickAskReferenceMenus === "boolean" ? value.quickAskReferenceMenus : true,

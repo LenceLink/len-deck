@@ -28681,6 +28681,15 @@ button.session-item.elsewhere-item.active:hover {
 .quick-ask-settings-editor-footer .quick-ask-settings-hint {
 	flex: 1;
 }
+.quick-ask-settings-panel .quick-ask-settings-error {
+	min-width: 0;
+	max-width: 100%;
+	margin: 6px 0 0;
+	color: var(--red-text);
+	font-size: calc(11px * var(--ui-font-scale, 1));
+	overflow-wrap: anywhere;
+	word-break: break-word;
+}
 .quick-ask-settings-reset {
 	display: inline-flex;
 	align-items: center;

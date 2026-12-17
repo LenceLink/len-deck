@@ -1,3 +1,8 @@
+import {
+	DEFAULT_QUICK_ASK_TRANSLATE_PROMPT as DEFAULT_TRANSLATE_PROMPT,
+	isValidQuickAskTranslatePrompt,
+} from "../../shared/quick-ask-translate";
+
 import type {
 	QuickAskAttachment,
 	QuickAskContextSource,
@@ -62,11 +67,7 @@ export const QUICK_ASK_LANGUAGE_LABELS: Record<string, string> = {
 	tr: "Türkçe",
 };
 
-/** 默认翻译模板：风格、边界说明与 <source_text> 标签都在模板内，函数只做占位符替换。 */
-export const DEFAULT_TRANSLATE_PROMPT =
-	"翻译风格：{{style}}。只翻译 <source_text> 标签内的内容，只输出译文，不要翻译或输出标签和本说明。\n" +
-	"将以下 <source_text> 标签内的文字翻译成{{targetLanguage}}，只输出译文，保留代码与专有名词。\n" +
-	"<source_text>\n{{input}}\n</source_text>";
+export { DEFAULT_TRANSLATE_PROMPT, isValidQuickAskTranslatePrompt };
 
 /** 翻译风格文案，供模板 {{style}} 占位符替换。 */
 const TRANSLATE_STYLE_HINTS = {
@@ -86,7 +87,9 @@ export function translateSelectionPrompt(
 ): string {
 	const code = target === "auto" ? locale : target;
 	const language = LANGUAGE_NAMES[code] || LANGUAGE_NAMES[code.split("-")[0]] || "English";
-	const template = settings?.quickAskTranslatePrompt?.trim() || DEFAULT_TRANSLATE_PROMPT;
+	const custom = settings?.quickAskTranslatePrompt?.trim();
+	// 旧设置或手写模板可能缺少必填占位符：渲染时也兜底回默认模板，避免静默丢原文或忽略目标语言。
+	const template = custom && isValidQuickAskTranslatePrompt(custom) ? custom : DEFAULT_TRANSLATE_PROMPT;
 	const style = TRANSLATE_STYLE_HINTS[settings?.quickAskTranslateStyle || "natural"] ?? TRANSLATE_STYLE_HINTS.natural;
 	// 模板自行组织指令、风格与 <source_text> 边界，函数只替换占位符，不在模板外追加内容。
 	return template.replace(/\{\{(input|targetLanguage|style)\}\}/g, (_, field: string) =>

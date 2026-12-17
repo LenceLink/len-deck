@@ -2,7 +2,15 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 
 import type { CSSProperties } from "react";
 import { FiArrowDown } from "react-icons/fi";
-import type { ClientMessage, PromptAttachment, ToolStatus, UiMessage, UiState } from "../types";
+import type {
+	ClientMessage,
+	PromptAttachment,
+	QuickAskTranslateStyle,
+	QuickAskTranslateTarget,
+	ToolStatus,
+	UiMessage,
+	UiState,
+} from "../types";
 import { Message, asText } from "./Message";
 
 import { collectQuestionAttachments } from "../question-attachments";
@@ -112,6 +120,9 @@ interface MessageListProps {
 	streamFoldTools?: boolean;
 	mergeWorkCluster?: boolean;
 	thinkingTranslateModel?: string | null;
+	thinkingTranslatePrompt?: string;
+	thinkingTranslateTarget?: QuickAskTranslateTarget;
+	thinkingTranslateStyle?: QuickAskTranslateStyle;
 	fallbackModel?: string | null;
 	toolImages?: boolean;
 	reversePagination?: boolean;
@@ -141,6 +152,9 @@ export function MessageList({
 	streamFoldTools = true,
 	mergeWorkCluster = true,
 	thinkingTranslateModel,
+	thinkingTranslatePrompt,
+	thinkingTranslateTarget,
+	thinkingTranslateStyle,
 	fallbackModel,
 	toolImages,
 	keepRecent,
@@ -206,7 +220,9 @@ export function MessageList({
 	// 此时同步提前渲染 StreamingWaitLine，避免服务端 isStreaming 到达后突然插入工作块导致消息列表向上跳动。
 	const hasOptimisticPendingTurn =
 		!state.isStreaming && !state.compaction && !visibleStreamingMessage && isEchoTailMessage(messages);
-	const fallbackModelDisplay = fallbackModel ?? state.model?.id ?? null;
+	const fallbackModelDisplay =
+		fallbackModel ??
+		(state.model ? (state.model.provider ? `${state.model.provider}/${state.model.id}` : state.model.id) : null);
 	const showStreamingWaitLine =
 		hasOptimisticPendingTurn ||
 		((state.isStreaming || Boolean(state.externalWorking)) &&
@@ -848,7 +864,11 @@ export function MessageList({
 					streamFoldTools={streamFoldTools}
 					toolImages={toolImages}
 					thinkingWrap={thinkingWrap}
+					translateEnabled={quickAskTranslateEnabled}
 					thinkingTranslateModel={thinkingTranslateModel}
+					thinkingTranslatePrompt={thinkingTranslatePrompt}
+					thinkingTranslateTarget={thinkingTranslateTarget}
+					thinkingTranslateStyle={thinkingTranslateStyle}
 					fallbackModel={fallbackModelDisplay}
 					isLast={m.id === lastId}
 					turnFinishedAt={m.id === lastId ? state.turnTiming?.finishedAt : undefined}
@@ -889,7 +909,11 @@ export function MessageList({
 			streamFoldTools,
 			toolImages,
 			thinkingWrap,
+			quickAskTranslateEnabled,
 			thinkingTranslateModel,
+			thinkingTranslatePrompt,
+			thinkingTranslateTarget,
+			thinkingTranslateStyle,
 			fallbackModelDisplay,
 			onEdit,
 			messageLabels,
@@ -933,7 +957,11 @@ export function MessageList({
 					streamFoldTools={streamFoldTools}
 					toolImages={toolImages}
 					thinkingWrap={thinkingWrap}
+					translateEnabled={quickAskTranslateEnabled}
 					thinkingTranslateModel={thinkingTranslateModel}
+					thinkingTranslatePrompt={thinkingTranslatePrompt}
+					thinkingTranslateTarget={thinkingTranslateTarget}
+					thinkingTranslateStyle={thinkingTranslateStyle}
 					fallbackModel={fallbackModelDisplay}
 					isLast={m.id === lastId}
 					turnFinishedAt={m.id === lastId ? state.turnTiming?.finishedAt : undefined}
@@ -977,7 +1005,11 @@ export function MessageList({
 			streamFoldTools,
 			toolImages,
 			thinkingWrap,
+			quickAskTranslateEnabled,
 			thinkingTranslateModel,
+			thinkingTranslatePrompt,
+			thinkingTranslateTarget,
+			thinkingTranslateStyle,
 			fallbackModelDisplay,
 			onEdit,
 			messageLabels,
@@ -1228,7 +1260,11 @@ export function MessageList({
 										streamFoldTools={streamFoldTools}
 										toolImages={toolImages}
 										thinkingWrap={thinkingWrap}
+										translateEnabled={quickAskTranslateEnabled}
 										thinkingTranslateModel={thinkingTranslateModel}
+										thinkingTranslatePrompt={thinkingTranslatePrompt}
+										thinkingTranslateTarget={thinkingTranslateTarget}
+										thinkingTranslateStyle={thinkingTranslateStyle}
 										fallbackModel={fallbackModelDisplay}
 										isLast={m.id === lastId}
 										turnFinishedAt={m.id === lastId ? state.turnTiming?.finishedAt : undefined}

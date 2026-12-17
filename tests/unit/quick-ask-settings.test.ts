@@ -7,7 +7,11 @@ import { sanitizePresetSettings } from "../../server/preset-share.js";
 import { PRESET_EXCLUDED_KEYS, PRESET_FIELD_NAMES } from "../../server/preset-fields.js";
 import { SettingsService, type SettingsHost } from "../../server/settings-service.js";
 import type { SubagentTemplatesStore } from "../../server/subagent-templates.js";
-import { MAX_QUICK_ASK_PROMPT_LENGTH, normalizeQuickAskSettings } from "../../server/quick-ask-settings.js";
+import {
+	DEFAULT_QUICK_ASK_TRANSLATE_PROMPT,
+	MAX_QUICK_ASK_PROMPT_LENGTH,
+	normalizeQuickAskSettings,
+} from "../../server/quick-ask-settings.js";
 import { handleSettingsMessage } from "../../server/dispatch-domain-handlers.js";
 import type { ClientMessage } from "../../server/protocol.js";
 
@@ -54,8 +58,7 @@ const defaults = {
 	quickAskTranslateEnabled: true,
 	quickAskTranslateTarget: "auto",
 	quickAskTranslateStyle: "natural",
-	quickAskTranslatePrompt:
-		"翻译风格：{{style}}。只翻译 <source_text> 标签内的内容，只输出译文，不要翻译或输出标签和本说明。\n将以下 <source_text> 标签内的文字翻译成{{targetLanguage}}，只输出译文，保留代码与专有名词。\n<source_text>\n{{input}}\n</source_text>",
+	quickAskTranslatePrompt: DEFAULT_QUICK_ASK_TRANSLATE_PROMPT,
 	quickAskReferenceMenus: true,
 	quickAskConversationScope: "recent",
 	quickAskFolderScope: "listing",
@@ -231,6 +234,13 @@ describe("quick ask settings wiring", () => {
 		expect(normalizeQuickAskSettings({ quickAskTranslatePrompt: "x".repeat(MAX_QUICK_ASK_PROMPT_LENGTH + 1) })).toEqual(
 			defaults,
 		);
+		for (const quickAskTranslatePrompt of [
+			"Translate {{input}} literally",
+			"Translate into {{targetLanguage}} literally",
+			"Translate literally",
+		]) {
+			expect(normalizeQuickAskSettings({ quickAskTranslatePrompt })).toEqual(defaults);
+		}
 	});
 	it("normalizes updates while preserving valid template text and supported thinking levels", async () => {
 		const { service } = setup();
@@ -243,12 +253,14 @@ describe("quick ask settings wiring", () => {
 			quickAskTranslateModel: "  vendor/translator  ",
 			quickAskExplainPrompt: " {{input}} + {{input}} $& ",
 			quickAskSystemPrompt: "  custom  ",
+			quickAskTranslatePrompt: "{{input}} → {{targetLanguage}}",
 		});
 		expect(service.current).toMatchObject({
 			quickAskModel: "vendor/model",
 			quickAskTranslateModel: "vendor/translator",
 			quickAskExplainPrompt: " {{input}} + {{input}} $& ",
 			quickAskSystemPrompt: "  custom  ",
+			quickAskTranslatePrompt: "{{input}} → {{targetLanguage}}",
 		});
 		await service.set({
 			quickAskModel: "",
@@ -256,6 +268,7 @@ describe("quick ask settings wiring", () => {
 			quickAskThinking: "invalid" as any,
 			quickAskExplainPrompt: " ",
 			quickAskSystemPrompt: "x".repeat(MAX_QUICK_ASK_PROMPT_LENGTH + 1),
+			quickAskTranslatePrompt: "Translate {{input}}",
 		});
 		expect(service.current).toMatchObject(defaults);
 	});

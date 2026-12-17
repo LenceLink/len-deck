@@ -87,7 +87,12 @@ describe("quick ask settings draft flush on close", () => {
 		["system", "quickAskSystemPrompt", "  ", "  "],
 		["explain", "quickAskExplainPrompt", "Explain {{input}} briefly", "Explain {{input}} briefly"],
 		["explain", "quickAskExplainPrompt", "  ", "解释下: {{input}}"],
-		["translate", "quickAskTranslatePrompt", "Translate {{input}} literally", "Translate {{input}} literally"],
+		[
+			"translate",
+			"quickAskTranslatePrompt",
+			"Translate {{input}} into {{targetLanguage}} literally",
+			"Translate {{input}} into {{targetLanguage}} literally",
+		],
 		["translate", "quickAskTranslatePrompt", "  ", DEFAULT_TRANSLATE_PROMPT],
 	])("saves the focused %s draft when Escape unmounts settings without blur (%j)", async (field, key, draft, saved) => {
 		const onChange = vi.fn();
@@ -158,7 +163,7 @@ describe("quick ask settings draft flush on close", () => {
 	it("keeps a focused draft when another saved setting refreshes", async () => {
 		const onChange = vi.fn();
 		await mount(onChange);
-		edit("translate", "Unsaved translation {{input}}");
+		edit("translate", "Unsaved translation {{input}} → {{targetLanguage}}");
 		await act(async () =>
 			root!.render(
 				createElement(SettingsHarness, {
@@ -172,10 +177,41 @@ describe("quick ask settings draft flush on close", () => {
 			),
 		);
 		expect(document.querySelector<HTMLTextAreaElement>('textarea[id$="-translate"]')!.value).toBe(
-			"Unsaved translation {{input}}",
+			"Unsaved translation {{input}} → {{targetLanguage}}",
 		);
 		escape();
-		expect(onChange).toHaveBeenCalledExactlyOnceWith({ quickAskTranslatePrompt: "Unsaved translation {{input}}" });
+		expect(onChange).toHaveBeenCalledExactlyOnceWith({
+			quickAskTranslatePrompt: "Unsaved translation {{input}} → {{targetLanguage}}",
+		});
+	});
+
+	it("blocks saving an invalid translation template and shows an error until fixed", async () => {
+		const onChange = vi.fn();
+		await mount(onChange);
+		const input = edit("translate", "Translate {{input}} literally");
+		act(() => input.blur());
+		expect(onChange).not.toHaveBeenCalled();
+		const alert = document.querySelector('[role="alert"]');
+		expect(alert?.textContent).toBe("quickAskTranslatePromptInvalid");
+		expect(input.getAttribute("aria-invalid")).toBe("true");
+		// 无效草稿下关闭编辑器会被拦截，保留错误提示。
+		click('button[aria-controls$="-translate-editor"]');
+		expect(document.querySelector('textarea[id$="-translate"]')).not.toBeNull();
+		const fixed = edit("translate", "Translate {{input}} into {{targetLanguage}} literally");
+		expect(document.querySelector('[role="alert"]')).toBeNull();
+		act(() => fixed.blur());
+		expect(onChange).toHaveBeenCalledExactlyOnceWith({
+			quickAskTranslatePrompt: "Translate {{input}} into {{targetLanguage}} literally",
+		});
+	});
+
+	it("does not flush an invalid translation draft when settings unmount", async () => {
+		const onChange = vi.fn();
+		await mount(onChange);
+		edit("translate", "Translate into {{targetLanguage}} literally");
+		escape();
+		expect(document.querySelector("textarea")).toBeNull();
+		expect(onChange).not.toHaveBeenCalled();
 	});
 
 	it.each([
