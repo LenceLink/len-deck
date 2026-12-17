@@ -103,6 +103,16 @@ describe("左栏会话位置与纯背景高亮守卫", () => {
 		expect(CSS).not.toMatch(/\.lp-project-head-row\.active:hover\s*\{/);
 	});
 
+	it("项目头悬停底色仅限真实悬停指针设备，避免触屏收起后残留浅背景", () => {
+		const hoverBlock = CSS.match(
+			/@media\s*\(hover:\s*hover\)\s*and\s*\(pointer:\s*fine\)\s*\{\s*\.lp-project-head-row:hover\s*\{([^}]*)\}/,
+		);
+		expect(hoverBlock).toBeTruthy();
+		expect(hoverBlock![1]).toMatch(/background:\s*var\(--bg-elev2/);
+		// 顶层（未受 @media 保护）不得存在裸悬停底色规则，防止触屏粘滞 hover 回归
+		expect(CSS).not.toMatch(/^\t\.lp-project-head-row:hover\s*\{[^}]*background:/m);
+	});
+
 	it("项目分区标题的文件夹图标随折叠状态切换", () => {
 		setAppGlobals({ cwd: "/test", ready: true, status: "open", workspaceRoots: [] });
 		const { container } = mountLeftPanel({ projects: [{ path: "/test", lastUsed: Date.now() }] });

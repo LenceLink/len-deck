@@ -2568,8 +2568,11 @@
 		border-radius: 6px;
 		transition: background 0.15s ease;
 	}
-	.lp-project-head-row:hover {
-		background: var(--bg-elev2, rgba(255, 255, 255, 0.05));
+	/* 仅真实悬停指针设备启用行悬停底色：触屏点按文件夹收起后 :hover 会粘滞，残留浅背景 */
+	@media (hover: hover) and (pointer: fine) {
+		.lp-project-head-row:hover {
+			background: var(--bg-elev2, rgba(255, 255, 255, 0.05));
+		}
 	}
 	.lp-project-header-item {
 		height: 28px;
