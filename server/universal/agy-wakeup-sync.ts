@@ -14,7 +14,6 @@ import {
 	rebuildAgyConversationFromTranscript,
 } from "./agy-session-sync.js";
 import type { UniversalConversation } from "./universal-types.js";
-import { getSharedAgyConnectClient } from "./agy-connect-client.js";
 import {
 	canUseAgyLiveBridge,
 	hasActiveAgyLiveBridge,
@@ -22,7 +21,7 @@ import {
 	stopAllAgyLiveBridges,
 	stopAgyLiveBridge,
 } from "./agy-live-bridge.js";
-import { extractAgyStepTiming } from "./agy-state-mapper.js";
+import type { AgyProjectedSnapshot } from "./agy-state-mapper.js";
 
 /** agy transcript 监听器条目 */
 export interface AgyWatcherEntry {
@@ -48,7 +47,12 @@ export interface AgyWakeupHost {
 	activeConvId: string;
 	currentModel: string;
 	engine?: string;
-	driver?: { id?: string };
+	driver?: {
+		id?: string;
+		attachExternalSession?: (sessionId: string) => void;
+		detachExternalSession?: (sessionId: string) => void;
+		hasActiveSessionStream?: (sessionId: string) => boolean;
+	};
 	store: {
 		loadConversation(cwd: string, convId: string): UniversalConversation | null | undefined;
 		queueWrite(cwd: string, conv: UniversalConversation): void;
@@ -90,12 +94,16 @@ export function setDriverSessionId(
 	sessionId: string | undefined,
 ): void {
 	if (!conv || conv.driverSessionId === sessionId) return;
+	const prevSessionId = conv.driverSessionId;
 	conv.driverSessionId = sessionId;
 	conv.agySyncedStep = -1;
 	delete conv.agyTranscriptFingerprint;
 	delete conv.externalWorking;
 	delete conv.lastModel;
 	stopAgyWatcher(host, conv.id);
+	if (prevSessionId) {
+		host.driver?.detachExternalSession?.(prevSessionId);
+	}
 }
 
 export function extractLastAssistantText(conv: UniversalConversation | null | undefined): string {
@@ -148,6 +156,10 @@ export function extractLastStreamingAssistantStepUsage(
  */
 export function stopAgyWatcher(host: AgyWakeupHost, convId: string): void {
 	stopAgyLiveBridge(host, convId);
+	const conv = host.conversations.get(convId);
+	if (conv?.driverSessionId) {
+		host.driver?.detachExternalSession?.(conv.driverSessionId);
+	}
 	const watchers = watchersOf(host);
 	const entry = watchers.get(convId);
 	if (!entry) return;
@@ -164,7 +176,11 @@ export function stopAgyWatcher(host: AgyWakeupHost, convId: string): void {
  */
 export function stopAllAgyWatchers(host: AgyWakeupHost): void {
 	stopAllAgyLiveBridges(host);
-	if (!watchersOf(host)) return;
+	for (const conv of host.conversations.values()) {
+		if (conv?.driverSessionId && !conv.isSubagent) {
+			host.driver?.detachExternalSession?.(conv.driverSessionId);
+		}
+	}
 	for (const id of [...watchersOf(host).keys()]) {
 		stopAgyWatcher(host, id);
 	}
@@ -216,9 +232,18 @@ export function syncAgyWakeupForConv(
 		host.conversations.delete(liveConv.id);
 		return false;
 	}
-	// 任一标签页/连接正在流式执行该会话，或已有 ConnectRPC 实时流接管时，禁止 transcript 抢写
+	// 任一标签页/连接正在流式执行该会话，或已有 ConnectRPC 实时流（含原生单会话长驻流）接管时，禁止 transcript 抢写
 	if (host.isConvStreaming(liveConv.id)) return false;
 	if (!force && hasActiveAgyLiveBridge(host, liveConv.id)) return false;
+	const syncConvEngine = liveConv.engine || host.engine || host.driver?.id;
+	if (
+		!force &&
+		syncConvEngine === "agy" &&
+		host.driver?.id === "agy" &&
+		host.driver.hasActiveSessionStream?.(liveConv.driverSessionId)
+	) {
+		return false;
+	}
 	const fp = getAgyTranscriptFingerprint(liveConv.driverSessionId);
 	if (!fp) return false;
 	const watcherEntry = watchersOf(host).get(liveConv.id);
@@ -437,77 +462,143 @@ export function syncAgyWakeupForConv(
 		else host.flushSnapshot();
 	}
 	void host.refreshSessions();
-	// 原生内核（engine === "agy"）与共享 cli-server 同源：异步补齐 agy-wakeup-* 消息在 transcript.jsonl 中缺失的毫秒耗时
-	const convEngine = liveConv.engine || host.engine || host.driver?.id;
-	if (convEngine === "agy" && fresh.length > 0 && liveConv.driverSessionId) {
-		void enrichAgyWakeupTimings(host, liveConv.id, liveConv.driverSessionId, cwd, fresh);
-	}
 	return true;
 }
 
-/** 异步从共享 cli-server 拉取原生 step.metadata，为 agy-wakeup-* 补齐真实毫秒时间戳与耗时（失败静默降级） */
-async function enrichAgyWakeupTimings(
+/** 从 agy-live-* 消息 ID 提取原生 stepIndex */
+function parseAgyLiveStepIndex(id: string | undefined): number {
+	if (!id) return -1;
+	const m = /^agy-live-[a-z]+-(\d+)$/.exec(id);
+	if (!m) return -1;
+	const n = Number.parseInt(m[1], 10);
+	return Number.isInteger(n) && n >= 0 ? n : -1;
+}
+
+/**
+ * 接收原生 AgyNativeDriver 单会话长驻流回推的外部快照（外部原生 TUI / 后台任务）：
+ * - 与本端发送共享同一条流与同一份投影，彻底避免 transcript.jsonl 轮询争写与多端错位；
+ * - 对外部镜像 agy-* 全量对齐（带防倒退守卫）；对 uconv-* 仅按 stepIndex 增量追加/更新外部新消息，保护既有 u-/a- 消息 ID。
+ */
+export function applyAgyNativeExternalSnapshot(
 	host: AgyWakeupHost,
-	convId: string,
 	cascadeId: string,
-	cwd: string,
-	fresh: UiMessage[],
-): Promise<void> {
-	const targets: Array<{ id: string; stepIndex: number }> = [];
-	for (const msg of fresh) {
-		const m = /^agy-wakeup-(?:u|a)-(\d+)$/.exec(msg.id);
-		if (!m) continue;
-		const stepIndex = Number.parseInt(m[1], 10);
-		if (Number.isInteger(stepIndex) && stepIndex >= 0) {
-			targets.push({ id: msg.id, stepIndex });
+	snapshot: AgyProjectedSnapshot,
+): boolean {
+	if (host.disposed || !cascadeId) return false;
+	let liveConv: UniversalConversation | undefined;
+	const active = host.activeConvId ? host.conversations.get(host.activeConvId) : undefined;
+	if (active && active.driverSessionId === cascadeId && !active.isSubagent) {
+		liveConv = active;
+	} else {
+		for (const conv of host.conversations.values()) {
+			if (conv.driverSessionId === cascadeId && !conv.isSubagent) {
+				liveConv = conv;
+				break;
+			}
 		}
 	}
-	if (targets.length === 0) return;
-	let steps: Record<string, unknown>[];
-	try {
-		steps = await getSharedAgyConnectClient().getCascadeTrajectorySteps(cascadeId, {
-			autoStart: false,
-			timeoutMs: 4_000,
-		});
-	} catch {
-		return;
-	}
-	if (!Array.isArray(steps) || steps.length === 0) return;
-	const liveConv = host.conversations.get(convId);
-	if (!liveConv || liveConv.driverSessionId !== cascadeId) return;
-	const targetStepById = new Map(targets.map((t) => [t.id, t.stepIndex]));
+	if (!liveConv || liveConv.isEphemeral) return false;
+	if (host.isConvStreaming(liveConv.id) || host.agyRollbackSyncSuppressed.has(liveConv.id)) return false;
+
+	const prevWorking = Boolean(liveConv.externalWorking);
+	const nextWorking = Boolean(snapshot.isWorking);
 	let changed = false;
-	for (const msg of liveConv.messages) {
-		const stepIdx = targetStepById.get(msg.id);
-		if (stepIdx === undefined) continue;
-		const step = steps[stepIdx];
-		if (!step) continue;
-		const timing = extractAgyStepTiming(step);
-		if (timing.timestamp !== undefined && msg.timestamp !== timing.timestamp) {
-			msg.timestamp = timing.timestamp;
-			changed = true;
+
+	if (prevWorking !== nextWorking) {
+		liveConv.externalWorking = nextWorking;
+		if (nextWorking) {
+			delete liveConv.turnTiming;
 		}
-		if (msg.role === "assistant") {
-			const rec = msg as unknown as Record<string, unknown>;
-			if (timing.durationMs !== undefined && typeof rec.durationMs !== "number") {
-				rec.durationMs = timing.durationMs;
+		changed = true;
+	}
+
+	const projectedMsgs = snapshot.messages as unknown as UiMessage[];
+	const prevSynced = typeof liveConv.agySyncedStep === "number" ? liveConv.agySyncedStep : -1;
+	const hasCompleteBaseline =
+		snapshot.hasCompleteBaseline === true ||
+		(snapshot.hasCompleteBaseline === undefined &&
+			(projectedMsgs.length === 0 || parseAgyLiveStepIndex(projectedMsgs[0]?.id) === 0));
+
+	if (liveConv.id.startsWith("agy-")) {
+		// 外部镜像会话：仅在覆盖完整基线且不倒退时全量对齐
+		const isStale = prevSynced >= 0 && snapshot.maxStepIndex >= 0 && snapshot.maxStepIndex < prevSynced;
+		if (!isStale && hasCompleteBaseline && projectedMsgs.length > 0) {
+			if (host.hasAgyMessagesChanged(liveConv.messages, projectedMsgs)) {
+				liveConv.messages = projectedMsgs;
+				delete liveConv.turnTiming;
 				changed = true;
 			}
-			if (timing.ttftMs !== undefined && typeof rec.ttftMs !== "number") {
-				rec.ttftMs = timing.ttftMs;
+			if (snapshot.maxStepIndex > prevSynced) {
+				liveConv.agySyncedStep = snapshot.maxStepIndex;
 				changed = true;
 			}
-			if (timing.genDurationMs !== undefined && typeof rec.genDurationMs !== "number") {
-				rec.genDurationMs = timing.genDurationMs;
+		}
+	} else if (projectedMsgs.length > 0) {
+		// uconv-* 原生会话：保护既有 u-*/a-* ID，严格按 stepIndex > prevSynced 增量追加/原地流式更新
+		if (prevSynced < 0 && liveConv.messages.length > 0) {
+			// 冷恢复旧会话尚未持久化 agySyncedStep：等待完整基线后直接对齐历史水位，绝不按 messages.length 猜步号导致重复追加
+			if (hasCompleteBaseline && snapshot.maxStepIndex >= 0) {
+				liveConv.agySyncedStep = snapshot.maxStepIndex;
+				changed = true;
+			}
+		} else {
+			const existingLiveIdxById = new Map<string, number>();
+			for (let i = 0; i < liveConv.messages.length; i++) {
+				const msg = liveConv.messages[i];
+				if (parseAgyLiveStepIndex(msg?.id) >= 0) {
+					existingLiveIdxById.set(msg.id, i);
+				}
+			}
+
+			let msgsMutated = false;
+			let maxAppliedStep = prevSynced;
+			for (const pMsg of projectedMsgs) {
+				const stepIdx = parseAgyLiveStepIndex(pMsg.id);
+				if (stepIdx < 0) continue;
+				const existingPos = existingLiveIdxById.get(pMsg.id);
+				if (existingPos !== undefined) {
+					if (host.hasAgyMessagesChanged([liveConv.messages[existingPos]], [pMsg])) {
+						liveConv.messages[existingPos] = pMsg;
+						msgsMutated = true;
+					}
+					if (stepIdx > maxAppliedStep) maxAppliedStep = stepIdx;
+					continue;
+				}
+				if (stepIdx <= prevSynced) continue;
+				liveConv.messages.push(pMsg);
+				existingLiveIdxById.set(pMsg.id, liveConv.messages.length - 1);
+				msgsMutated = true;
+				if (stepIdx > maxAppliedStep) maxAppliedStep = stepIdx;
+			}
+			// 仅在完整基线或已有合法前置水位时推进全局水位，避免稀疏帧跳过中间步骤
+			if (maxAppliedStep > prevSynced && (hasCompleteBaseline || prevSynced >= 0)) {
+				liveConv.agySyncedStep = maxAppliedStep;
+				changed = true;
+			}
+			if (msgsMutated) {
+				delete liveConv.turnTiming;
 				changed = true;
 			}
 		}
 	}
-	if (!changed) return;
-	host.store.queueWrite(cwd, liveConv);
+
+	if (snapshot.lastModel && liveConv.lastModel !== snapshot.lastModel) {
+		liveConv.lastModel = snapshot.lastModel;
+		changed = true;
+	}
+	if (!changed) return false;
+
+	host.reconcileAgyStatsFromMessages(liveConv);
+	liveConv.updatedAt = Date.now();
+	const cwd = liveConv.cwd || "";
+	if (cwd) {
+		host.store.queueWrite(cwd, liveConv);
+	}
 	if (host.activeConvId === liveConv.id) {
 		host.flushSnapshot(true);
 	}
+	void host.refreshSessions();
+	return true;
 }
 
 /**
@@ -575,6 +666,26 @@ export function watchAgyTranscript(
 	if (!conv?.driverSessionId || conv.isEphemeral || host.disposed) return;
 	if (host.reconcileAgyStatsFromMessages(conv)) {
 		host.store.queueWrite(cwd, conv);
+	}
+	// 原生内核（engine === "agy"）采用单会话长驻流架构：由 AgyNativeDriver 唯一连接同步外部原生 TUI 状态，
+	// 进入前先清理同族引擎切换可能残留的旧 transcript watcher / live-bridge，彻底消除双路争写。
+	const convEngine = conv.engine || host.engine || host.driver?.id;
+	if (convEngine === "agy" && host.driver?.id === "agy" && typeof host.driver.attachExternalSession === "function") {
+		stopAgyLiveBridge(host, conv.id);
+		const watchers = watchersOf(host);
+		const staleWatcher = watchers.get(conv.id);
+		if (staleWatcher) {
+			watchers.delete(conv.id);
+			if (staleWatcher.debounceTimer) clearTimeout(staleWatcher.debounceTimer);
+			if (staleWatcher.pollTimer) clearInterval(staleWatcher.pollTimer);
+			try {
+				staleWatcher.watcher?.close();
+			} catch {}
+		}
+		if (process.env.VITEST !== "true") {
+			host.driver.attachExternalSession(conv.driverSessionId);
+		}
+		return;
 	}
 	const logPath = getAgyTranscriptPath(conv.driverSessionId);
 	if (!logPath) return;

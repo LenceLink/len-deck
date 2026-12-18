@@ -33,7 +33,7 @@ import {
 } from "../agy-connect-client.js";
 import { claimAgyDriverStream, releaseAgyDriverStream } from "../agy-live-bridge.js";
 import { rebuildAgyConversationFromTranscript } from "../agy-session-sync.js";
-import { AgyCascadeProjection, type AgyProjectionDelta } from "../agy-state-mapper.js";
+import { AgyCascadeProjection, type AgyProjectionDelta, type AgyProjectedSnapshot } from "../agy-state-mapper.js";
 import { collectEnabledMcpServers, withInternalMcpServer } from "../engine-mcp.js";
 import {
 	type AgentCapabilities,
@@ -475,6 +475,54 @@ function extractWaitingQuestions(step: Record<string, unknown>): UiQuestion[] {
 	return questions;
 }
 
+/** 单会话长驻状态流连接项（1 个 cascadeId 最多维持 1 条活跃订阅 + 1 份投影） */
+interface SessionStreamEntry {
+	cascadeId: string;
+	abortController: AbortController;
+	/** 本条长驻连接建立后是否仍需静默吃掉首帧完整历史基线 */
+	needsInitialBaseline: boolean;
+	/** 首帧基线是否已就绪（或无需等待） */
+	baselineReady: boolean;
+	/** 等待首帧基线就绪的回调队列 */
+	baselineResolvers: Array<() => void>;
+	/** 外部旁观快照节流定时器 */
+	externalTimer: NodeJS.Timeout | null;
+	/** 本条流是否已被主动关闭（不自动重连） */
+	manualStop: boolean;
+	/** 流是否已退出 */
+	closed: boolean;
+	/** 最近活跃时间戳（用于超限时淘汰最久未用的空闲流） */
+	lastActiveAt: number;
+}
+
+/** 活跃发送轮次上下文（挂载在对应会话的长驻流上，回合结束后仅摘除不关流） */
+interface ActiveTurnState {
+	seq: number;
+	cascadeId: string;
+	sink: AgentEventSink;
+	clientMessageId: string;
+	baselineStepWaterline: number;
+	dispatched: boolean;
+	sawRunning: boolean;
+	sawActivity: boolean;
+	sawOutputDelta: boolean;
+	reachedTerminal: boolean;
+	aborted: boolean;
+	stepError: string | null;
+	streamError: string | null;
+	finished: boolean;
+	finish: () => void;
+}
+
+/** 单驱动实例最多同时维持的长驻会话流数量（避免长周期切会话累积空闲连接） */
+const MAX_SESSION_STREAMS = 8;
+/** 长驻流异常断开后的重连退避参数（最大约 2 分钟窗口覆盖共享 cli-server 重启） */
+const STREAM_RECONNECT_BASE_MS = 500;
+const STREAM_RECONNECT_MAX_MS = 15_000;
+const STREAM_RECONNECT_MAX_ATTEMPTS = 10;
+/** 外部原生 TUI 旁观状态推送节流间隔（ms） */
+const EXTERNAL_SNAPSHOT_DEBOUNCE_MS = 120;
+
 export class AgyNativeDriver extends BaseAgentDriver {
 	readonly id = "agy";
 	readonly name = "Antigravity";
@@ -507,10 +555,19 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	private nativeSlashCommandNames = new Set<string>();
 
 	private activeSessionId: string | null = null;
-	/** 每个 cascadeId 对应的状态流投影器（跨回合复用，保证增量游标连续） */
+	/** 每个 cascadeId 对应的唯一状态流投影器（本端发送与外部原生 TUI 共享同一份投影） */
 	private readonly projections = new Map<string, AgyCascadeProjection>();
-	/** 已有旧会话续聊 / 回滚后需要首帧快进游标的会话集合（避免重放旧步骤） */
-	private readonly sessionsNeedingFastForward = new Set<string>();
+	/** 每个 cascadeId 对应的唯一长驻流连接 */
+	private readonly sessionStreams = new Map<string, SessionStreamEntry>();
+	/** 刚通过 createSession 创建、尚无任何历史步骤的全新会话集合（首次建流无需等待历史基线） */
+	private readonly brandNewSessions = new Set<string>();
+	/** 已注册外部旁观的 cascadeId 集合（无活跃轮次时自动维持长驻流并回推外部快照） */
+	private readonly externalWatchedSessions = new Set<string>();
+	/** 重连计数与退避定时器（按 cascadeId 隔离） */
+	private readonly streamReconnectAttempts = new Map<string, number>();
+	private readonly streamReconnectTimers = new Map<string, NodeJS.Timeout>();
+	/** 外部原生 TUI 状态回调（由 UniversalSession 绑定，取代 transcript.jsonl 轮询与 agy-live-bridge 双流） */
+	private externalStateListener: ((cascadeId: string, snapshot: AgyProjectedSnapshot) => void) | null = null;
 	/** 每个会话最近一次 waitingSteps 的去重键集合（用于审批/提问增量派发与消框） */
 	private readonly waitingKeysBySession = new Map<string, Set<string>>();
 	/** 每个会话最近一次上报的上下文用量（去重键 + 真实数值，供 getContextWindow 使用） */
@@ -521,13 +578,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	/** 挂起中的原生交互（requestId → 登记项） */
 	private readonly pendingInteractions = new Map<string, PendingAgyInteraction>();
 
-	private activeTurn: {
-		seq: number;
-		cascadeId: string;
-		abortController: AbortController;
-		sink: AgentEventSink;
-		dispatched: boolean;
-	} | null = null;
+	private activeTurn: ActiveTurnState | null = null;
 	private turnSeq = 0;
 	private aborted = false;
 	private disposed = false;
@@ -654,8 +705,9 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			customAgentSpec: this.buildCustomAgentSpec(),
 		});
 		this.activeSessionId = cascadeId;
+		this.closeSessionStream(cascadeId);
+		this.brandNewSessions.add(cascadeId);
 		this.projections.set(cascadeId, new AgyCascadeProjection(cascadeId));
-		this.sessionsNeedingFastForward.delete(cascadeId);
 		this.waitingKeysBySession.delete(cascadeId);
 		this.connected = true;
 		return cascadeId;
@@ -667,28 +719,67 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			return;
 		}
 		this.activeSessionId = sessionId;
-		let projection = this.projections.get(sessionId);
-		if (!projection) {
-			projection = new AgyCascadeProjection(sessionId);
-			this.projections.set(sessionId, projection);
-		}
-		// 仅在投影为空（冷恢复/回滚/失效后）才需要首帧整帧快进，连续聊天已有水位线无需阻塞等待 1.5s
-		if (projection.getMaxStepIndex() < 0) {
-			this.sessionsNeedingFastForward.add(sessionId);
+		if (!this.projections.has(sessionId)) {
+			this.projections.set(sessionId, new AgyCascadeProjection(sessionId));
 		}
 	}
 
 	invalidateSession(sessionId: string): void {
 		if (!sessionId) return;
+		this.closeSessionStream(sessionId);
+		this.brandNewSessions.delete(sessionId);
+		this.externalWatchedSessions.delete(sessionId);
 		this.projections.delete(sessionId);
-		// 投影被清空后标记需首帧快进，防止绕过 resumeSession 直接发消息时重放历史
-		this.sessionsNeedingFastForward.add(sessionId);
 		this.waitingKeysBySession.delete(sessionId);
 		this.lastContextUsageBySession.delete(sessionId);
 		this.lastTitleBySession.delete(sessionId);
 		for (const [requestId, entry] of this.pendingInteractions) {
 			if (entry.cascadeId === sessionId) this.pendingInteractions.delete(requestId);
 		}
+	}
+
+	/** 绑定外部原生 TUI 状态监听（由 UniversalSession 注入，共享同一条长驻流与投影） */
+	setExternalStateListener(listener: ((cascadeId: string, snapshot: AgyProjectedSnapshot) => void) | null): void {
+		this.externalStateListener = listener;
+	}
+
+	/** 为指定原生 agy 会话预热/维持长驻流，实时感知外部原生 TUI 的新增步骤与耗时 */
+	attachExternalSession(sessionId: string): void {
+		const cascadeId = (sessionId || "").trim();
+		if (!cascadeId || this.disposed) return;
+		this.externalWatchedSessions.add(cascadeId);
+		this.streamReconnectAttempts.delete(cascadeId);
+		this.ensureProjection(cascadeId);
+		const existing = this.sessionStreams.get(cascadeId);
+		if (existing && !existing.closed) {
+			existing.lastActiveAt = Date.now();
+			return;
+		}
+		// 外部旁观不强制拉起离线 server（autoStart: false），仅当共享 cli-server 在线时直连
+		this.openSessionStream(cascadeId, { autoStart: false, expectBaseline: true });
+	}
+
+	/** 停止指定会话的外部旁观并关闭空闲长驻流 */
+	detachExternalSession(sessionId: string): void {
+		const cascadeId = (sessionId || "").trim();
+		if (!cascadeId) return;
+		this.externalWatchedSessions.delete(cascadeId);
+		if (this.activeTurn?.cascadeId !== cascadeId) {
+			this.closeSessionStream(cascadeId);
+		}
+	}
+
+	/** 判断指定会话当前是否已有活跃的原生单会话长驻流（供 agy-wakeup-sync 抑制 transcript 双源争写） */
+	hasActiveSessionStream(sessionId: string): boolean {
+		const cascadeId = (sessionId || "").trim();
+		if (!cascadeId) return false;
+		const entry = this.sessionStreams.get(cascadeId);
+		return Boolean(entry && !entry.closed && !entry.abortController.signal.aborted);
+	}
+
+	/** 获取指定会话投影当前已知的最大 stepIndex（供 UniversalSession 在回合收尾时对齐水位线） */
+	getProjectionMaxStepIndex(sessionId: string): number {
+		return this.projections.get(sessionId)?.getMaxStepIndex() ?? -1;
 	}
 
 	getSessionId(): string | null {
@@ -699,9 +790,9 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		return this.activeSessionId;
 	}
 
-	/** 同步返回最近一次连接状态（绝不调用同步子进程或阻塞 I/O） */
+	/** 同步返回最近一次连接状态（综合活跃长驻流与最近 RPC 健康，不做任何阻塞 I/O） */
 	hasLiveProcess(): boolean {
-		return this.connected;
+		return this.sessionStreams.size > 0 || this.connected;
 	}
 
 	override setThinkingLevel(level: string): void {
@@ -798,6 +889,378 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		return config;
 	}
 
+	// ───────────────────────────── 单会话长驻流管理 ─────────────────────────────
+
+	/** 判断状态字符串是否为非运行终态 */
+	private isTerminalRunStatus(status: string): boolean {
+		const upper = status.toUpperCase();
+		return (
+			upper === "CASCADE_RUN_STATUS_IDLE" ||
+			upper === "IDLE" ||
+			upper === "CASCADE_RUN_STATUS_DONE" ||
+			upper === "DONE" ||
+			upper === "CASCADE_RUN_STATUS_COMPLETED" ||
+			upper === "COMPLETED" ||
+			upper === "CASCADE_RUN_STATUS_CANCELLED" ||
+			upper === "CANCELLED" ||
+			upper === "CASCADE_RUN_STATUS_FAILED" ||
+			upper === "FAILED" ||
+			upper === "CASCADE_RUN_STATUS_ERROR" ||
+			upper === "ERROR"
+		);
+	}
+
+	/** 唤醒等待该会话首帧基线就绪的所有调用方 */
+	private markStreamBaselineReady(entry: SessionStreamEntry): void {
+		if (entry.baselineReady) return;
+		entry.baselineReady = true;
+		const resolvers = entry.baselineResolvers.splice(0, entry.baselineResolvers.length);
+		for (const resolve of resolvers) resolve();
+	}
+
+	/** 清除指定会话的断线重连定时器 */
+	private clearReconnectTimer(cascadeId: string): void {
+		const timer = this.streamReconnectTimers.get(cascadeId);
+		if (timer) {
+			clearTimeout(timer);
+			this.streamReconnectTimers.delete(cascadeId);
+		}
+	}
+
+	/** 主动关闭指定会话的长驻流与节流/重连定时器（不会触发自动重连） */
+	private closeSessionStream(cascadeId: string): void {
+		this.clearReconnectTimer(cascadeId);
+		this.streamReconnectAttempts.delete(cascadeId);
+		const entry = this.sessionStreams.get(cascadeId);
+		if (!entry) return;
+		this.sessionStreams.delete(cascadeId);
+		entry.manualStop = true;
+		entry.closed = true;
+		if (entry.externalTimer) {
+			clearTimeout(entry.externalTimer);
+			entry.externalTimer = null;
+		}
+		this.markStreamBaselineReady(entry);
+		try {
+			entry.abortController.abort();
+		} catch {
+			// 已中止时重复 abort 无副作用
+		}
+	}
+
+	/** 超限时优先淘汰非外部旁观的最久未用空闲流；若全为外部旁观流再淘汰最老一条并同步解除旁观标记 */
+	private evictIdleSessionStreamsIfNeeded(keepCascadeId: string): void {
+		if (this.sessionStreams.size < MAX_SESSION_STREAMS) return;
+		const pickOldest = (skipWatched: boolean): string | null => {
+			let oldestKey: string | null = null;
+			let oldestAt = Infinity;
+			for (const [cid, entry] of this.sessionStreams) {
+				if (cid === keepCascadeId || cid === this.activeSessionId || this.activeTurn?.cascadeId === cid) continue;
+				if (skipWatched && this.externalWatchedSessions.has(cid)) continue;
+				if (entry.lastActiveAt < oldestAt) {
+					oldestAt = entry.lastActiveAt;
+					oldestKey = cid;
+				}
+			}
+			return oldestKey;
+		};
+		const candidate = pickOldest(true) ?? pickOldest(false);
+		if (candidate) {
+			this.externalWatchedSessions.delete(candidate);
+			this.closeSessionStream(candidate);
+		}
+	}
+
+	/** 建立指定会话的唯一长驻 StreamAgentStateUpdates 连接 */
+	private openSessionStream(
+		cascadeId: string,
+		options: { autoStart: boolean; expectBaseline: boolean },
+	): SessionStreamEntry {
+		const existing = this.sessionStreams.get(cascadeId);
+		if (existing && !existing.closed && !existing.abortController.signal.aborted) {
+			existing.lastActiveAt = Date.now();
+			return existing;
+		}
+		this.clearReconnectTimer(cascadeId);
+		this.evictIdleSessionStreamsIfNeeded(cascadeId);
+		this.ensureProjection(cascadeId);
+
+		const abortController = new AbortController();
+		const entry: SessionStreamEntry = {
+			cascadeId,
+			abortController,
+			needsInitialBaseline: options.expectBaseline,
+			baselineReady: !options.expectBaseline,
+			baselineResolvers: [],
+			externalTimer: null,
+			manualStop: false,
+			closed: false,
+			lastActiveAt: Date.now(),
+		};
+		this.sessionStreams.set(cascadeId, entry);
+
+		void this.client
+			.streamAgentState(
+				cascadeId,
+				(envelope) => {
+					if (entry.closed || entry.abortController.signal.aborted || this.disposed) return;
+					entry.lastActiveAt = Date.now();
+					this.connected = true;
+					this.streamReconnectAttempts.delete(cascadeId);
+					this.handleStreamEnvelope(entry, envelope);
+				},
+				{ signal: abortController.signal, autoStart: options.autoStart },
+			)
+			.then(
+				() => {
+					this.handleStreamClosed(entry, null);
+				},
+				(err) => {
+					this.handleStreamClosed(entry, err);
+				},
+			);
+
+		return entry;
+	}
+
+	/** 长驻流退出收尾：严格校验 entry 身份避免旧流误杀新回合，清理粘滞工作态并按需退避重连 */
+	private handleStreamClosed(entry: SessionStreamEntry, err: unknown): void {
+		const { cascadeId } = entry;
+		const isCurrentStream = this.sessionStreams.get(cascadeId) === entry;
+		entry.closed = true;
+		if (entry.externalTimer) {
+			clearTimeout(entry.externalTimer);
+			entry.externalTimer = null;
+		}
+		this.markStreamBaselineReady(entry);
+		if (isCurrentStream) {
+			this.sessionStreams.delete(cascadeId);
+		}
+		if (err && !entry.manualStop && !entry.abortController.signal.aborted && this.sessionStreams.size === 0) {
+			this.connected = false;
+		}
+
+		// 仅当前活跃流非主动关闭时，才允许向活跃轮次报告断流错误（防止旧流关闭延迟误杀同 cascadeId 的新回合）
+		const turn = this.activeTurn;
+		if (isCurrentStream && !entry.manualStop && turn && turn.cascadeId === cascadeId && !turn.finished) {
+			if (!turn.reachedTerminal && !turn.aborted && !this.disposed && !this.aborted) {
+				turn.streamError = turn.streamError ?? (err ? messageOf(err) : "Antigravity 状态流意外中断");
+			}
+			turn.finish();
+		}
+
+		// 外部旁观断流时若投影仍停留在运行态，主动复位并推送一次非工作态快照，避免前端 Working 粘滞
+		if (isCurrentStream && !this.disposed && this.activeTurn?.cascadeId !== cascadeId && this.externalStateListener) {
+			const projection = this.projections.get(cascadeId);
+			if (projection && projection.isRunning()) {
+				projection.status = "CASCADE_RUN_STATUS_IDLE";
+				projection.fullyIdle = true;
+				const snapshot = projection.buildSnapshot({
+					resolveModelId: (rawId) => this.resolveDisplayModelId({ model: rawId }),
+				});
+				this.externalStateListener(cascadeId, snapshot);
+			}
+		}
+
+		// 非主动关闭且仍需外部旁观时，按指数退避自动重连（重连后首帧静默快进基线）
+		if (!isCurrentStream || entry.manualStop || this.disposed || !this.externalWatchedSessions.has(cascadeId)) return;
+		const attempt = this.streamReconnectAttempts.get(cascadeId) ?? 0;
+		if (attempt >= STREAM_RECONNECT_MAX_ATTEMPTS) return;
+		this.streamReconnectAttempts.set(cascadeId, attempt + 1);
+		const delayMs = Math.min(STREAM_RECONNECT_MAX_MS, STREAM_RECONNECT_BASE_MS * Math.pow(2, attempt));
+		this.clearReconnectTimer(cascadeId);
+		const timer = setTimeout(() => {
+			this.streamReconnectTimers.delete(cascadeId);
+			if (this.disposed || !this.externalWatchedSessions.has(cascadeId)) return;
+			this.openSessionStream(cascadeId, { autoStart: false, expectBaseline: true });
+		}, delayMs);
+		timer.unref?.();
+		this.streamReconnectTimers.set(cascadeId, timer);
+	}
+
+	/** 等待长驻流的首帧基线就绪（热流直接 0ms 返回；冷流最多等 timeoutMs，超时后移除自身防闭包累积） */
+	private waitForStreamBaseline(entry: SessionStreamEntry, timeoutMs: number): Promise<void> {
+		if (entry.baselineReady || entry.closed) return Promise.resolve();
+		return new Promise<void>((resolve) => {
+			let settled = false;
+			const done = () => {
+				if (settled) return;
+				settled = true;
+				clearTimeout(timer);
+				const idx = entry.baselineResolvers.indexOf(done);
+				if (idx >= 0) entry.baselineResolvers.splice(idx, 1);
+				resolve();
+			};
+			const timer = setTimeout(done, timeoutMs);
+			timer.unref?.();
+			entry.baselineResolvers.push(done);
+		});
+	}
+
+	/** 节流向 UniversalSession 推送外部原生 TUI 的状态快照（终态立即推送；空空闲会话跳过无效构造） */
+	private scheduleExternalSnapshot(entry: SessionStreamEntry, immediate = false): void {
+		if (!this.externalStateListener || this.disposed) return;
+		const emitNow = () => {
+			if (entry.externalTimer) {
+				clearTimeout(entry.externalTimer);
+				entry.externalTimer = null;
+			}
+			const listener = this.externalStateListener;
+			if (!listener || this.disposed || this.activeTurn?.cascadeId === entry.cascadeId) return;
+			const projection = this.projections.get(entry.cascadeId);
+			if (!projection || (projection.getMaxStepIndex() < 0 && !projection.isRunning())) return;
+			const snapshot = projection.buildSnapshot({
+				resolveModelId: (rawId) => this.resolveDisplayModelId({ model: rawId }),
+			});
+			listener(entry.cascadeId, snapshot);
+		};
+		if (immediate) {
+			emitNow();
+			return;
+		}
+		if (entry.externalTimer) return;
+		entry.externalTimer = setTimeout(emitNow, EXTERNAL_SNAPSHOT_DEBOUNCE_MS);
+		entry.externalTimer.unref?.();
+	}
+
+	/** 统一处理长驻流收到的单帧状态更新：有 activeTurn 喂给 sink，无 activeTurn 同步给外部旁观 */
+	private handleStreamEnvelope(entry: SessionStreamEntry, envelope: AgyStateUpdateEnvelope): void {
+		const { cascadeId } = entry;
+		const projection = this.ensureProjection(cascadeId);
+		const turn = this.activeTurn?.cascadeId === cascadeId ? this.activeTurn : null;
+
+		this.handleEnvelopeTitle(cascadeId, envelope);
+
+		const stepsUpdate = envelope.update?.mainTrajectoryUpdate?.stepsUpdate;
+		const indices = Array.isArray(stepsUpdate?.indices) ? stepsUpdate.indices : [];
+		const totalLength = typeof stepsUpdate?.totalLength === "number" ? stepsUpdate.totalLength : undefined;
+		// 严格判定完整基线：空历史、或覆盖全部 totalLength、或无 totalLength 时包含首步 0（不以 turn.dispatched 放宽）
+		const hasBaselineSteps = Boolean(
+			stepsUpdate &&
+			(totalLength === 0 ||
+				(indices.length > 0 &&
+					((totalLength !== undefined && indices.length >= totalLength) ||
+						(totalLength === undefined && indices.includes(0))))),
+		);
+
+		let suppressInitialDeltas = false;
+		let suppressUpToStepIndex: number | undefined = undefined;
+		let pureBaselineFastForward = false;
+
+		if (entry.needsInitialBaseline) {
+			let localUserStep = -1;
+			let lastUserStep = -1;
+			if (turn?.dispatched && indices.length > 0 && Array.isArray(stepsUpdate?.steps)) {
+				const count = Math.min(indices.length, stepsUpdate.steps.length);
+				for (let i = 0; i < count; i++) {
+					const st = stepsUpdate.steps[i] as Record<string, unknown> | undefined;
+					const ui = st?.userInput as Record<string, unknown> | undefined;
+					const idx = Number(indices[i]);
+					if (!Number.isInteger(idx) || idx < 0) continue;
+					if (ui) lastUserStep = idx;
+					if (ui?.clientMessageId === turn.clientMessageId) {
+						localUserStep = idx;
+					}
+				}
+			}
+
+			if (hasBaselineSteps || localUserStep >= 0) {
+				entry.needsInitialBaseline = false;
+				this.markStreamBaselineReady(entry);
+				if (turn?.dispatched) {
+					const frameStatus = typeof envelope.update?.status === "string" ? envelope.update.status.toUpperCase() : "";
+					const isRunningFrame = frameStatus.includes("RUNNING") || frameStatus.includes("GENERATING");
+					if (localUserStep >= 0) {
+						suppressUpToStepIndex = localUserStep;
+					} else if (isRunningFrame && turn.baselineStepWaterline >= 0) {
+						suppressUpToStepIndex = turn.baselineStepWaterline;
+					} else if (isRunningFrame && lastUserStep >= 0) {
+						// waterline < 0 且服务端未回传 clientMessageId 的 RUNNING 帧：抑制最后一个 USER_INPUT 及之前的旧历史，仅放行本轮回复
+						suppressUpToStepIndex = lastUserStep;
+					} else {
+						// 非 RUNNING 迟到基线或不含本轮边界：整帧按纯基线静默吃掉，绝不重放旧历史
+						suppressInitialDeltas = true;
+						pureBaselineFastForward = true;
+					}
+				} else {
+					suppressInitialDeltas = true;
+					pureBaselineFastForward = true;
+				}
+			} else if (stepsUpdate && indices.length > 0) {
+				// 基线尚未完整前到达的稀疏分片帧：一律静默写入投影，防止重放旧历史
+				suppressInitialDeltas = true;
+				pureBaselineFastForward = true;
+			}
+		}
+
+		// 无活跃轮次（外部原生 TUI / 后台任务）或发消息前尚未 dispatched 或纯基线快进：一律静默同步投影
+		if (!turn || !turn.dispatched || pureBaselineFastForward) {
+			this.handleWaitingSteps(cascadeId, envelope.update, null, true);
+			projection.applyEnvelope(envelope, { suppressInitialDeltas: true });
+			if (!turn && this.externalStateListener) {
+				const isIdle = !projection.isRunning() && (this.isTerminalRunStatus(projection.status) || projection.fullyIdle);
+				this.scheduleExternalSnapshot(entry, isIdle);
+			}
+			return;
+		}
+
+		// 活跃轮次已发消息：正常派发审批/提问与增量 delta 给 turn.sink
+		this.handleWaitingSteps(cascadeId, envelope.update, turn.sink, suppressInitialDeltas);
+		const deltas = projection.applyEnvelope(envelope, {
+			suppressInitialDeltas,
+			...(!suppressInitialDeltas && suppressUpToStepIndex !== undefined ? { suppressUpToStepIndex } : {}),
+		});
+
+		for (const delta of deltas) {
+			if (delta.type === "error") {
+				turn.stepError = delta.message;
+				turn.sawActivity = true;
+				continue;
+			}
+			if (
+				delta.type === "text_delta" ||
+				delta.type === "thinking_delta" ||
+				delta.type === "tool_start" ||
+				delta.type === "tool_end"
+			) {
+				turn.sawActivity = true;
+				turn.sawOutputDelta = true;
+			} else if (delta.type === "hook_event") {
+				turn.sawActivity = true;
+			}
+			this.dispatchDelta(cascadeId, delta, turn.sink);
+		}
+
+		// 上下文窗口用量更新
+		const usage = projection.contextUsage;
+		if (usage && typeof usage.tokens === "number") {
+			const prevUsage = this.lastContextUsageBySession.get(cascadeId);
+			const nextKey = `${usage.tokens}|${usage.contextWindow ?? ""}`;
+			if (prevUsage?.key !== nextKey) {
+				this.lastContextUsageBySession.set(cascadeId, {
+					key: nextKey,
+					tokens: usage.tokens,
+					...(typeof usage.contextWindow === "number" ? { contextWindow: usage.contextWindow } : {}),
+				});
+				turn.sink.onContextUsageUpdate?.({
+					contextTokens: usage.tokens,
+					...(typeof usage.contextWindow === "number" ? { contextWindow: usage.contextWindow } : {}),
+				});
+			}
+		}
+
+		if (projection.isRunning()) turn.sawRunning = true;
+
+		if (
+			(turn.sawRunning || turn.sawActivity || Boolean(turn.stepError)) &&
+			!projection.isRunning() &&
+			(this.isTerminalRunStatus(projection.status) || projection.fullyIdle === true)
+		) {
+			turn.reachedTerminal = true;
+			turn.finish();
+		}
+	}
+
 	// ───────────────────────────── 回合执行 ─────────────────────────────
 
 	async sendPrompt(prompt: string, attachments: PromptAttachment[] | undefined, sink: AgentEventSink): Promise<void> {
@@ -819,218 +1282,122 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			if (this.aborted || this.disposed) return;
 			sink.onSessionStarted?.(cascadeId);
 		}
+		const isBrandNewSession = this.brandNewSessions.delete(cascadeId);
 
 		const projection = this.ensureProjection(cascadeId);
-		const abortController = new AbortController();
 		const turnSeq = ++this.turnSeq;
-		const turnState = { seq: turnSeq, cascadeId, abortController, sink, dispatched: false };
+		const clientMessageId = `lendeck-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+		projection.registerLocalClientMessageId(clientMessageId);
+
+		let resolveDone!: () => void;
+		const donePromise = new Promise<void>((resolve) => {
+			resolveDone = resolve;
+		});
+		const turnState: ActiveTurnState = {
+			seq: turnSeq,
+			cascadeId,
+			sink,
+			clientMessageId,
+			baselineStepWaterline: projection.getMaxStepIndex(),
+			dispatched: false,
+			sawRunning: false,
+			sawActivity: false,
+			sawOutputDelta: false,
+			reachedTerminal: false,
+			aborted: false,
+			stepError: null,
+			streamError: null,
+			finished: false,
+			finish: () => {
+				if (turnState.finished) return;
+				turnState.finished = true;
+				resolveDone();
+			},
+		};
 		this.activeTurn = turnState;
 		this.connected = true;
 		claimAgyDriverStream(cascadeId);
 		this.options.onDriverOwnershipChange?.(cascadeId, true);
 
-		// 登记本端 clientMessageId，过滤 USER_INPUT 回推防重复插入用户气泡
-		const clientMessageId = `lendeck-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-		projection.registerLocalClientMessageId(clientMessageId);
-
-		// 任何已有历史步骤的热续聊（外部原生 agy TUI 可能在两轮之间推进了新 step）
-		// 在新建 StreamAgentStateUpdates 订阅时都必须快进首帧基线，防止外部旧步骤被误当成本轮回复发射并提前触发 IDLE。
-		const wasColdFastForward = this.sessionsNeedingFastForward.has(cascadeId);
-		if (!wasColdFastForward && projection.getMaxStepIndex() >= 0) {
-			this.sessionsNeedingFastForward.add(cascadeId);
-		}
-		const needsFastForward = this.sessionsNeedingFastForward.has(cascadeId);
-		const baselineStepWaterline = projection.getMaxStepIndex();
-		let fastForwardTimedOut = false;
-		let resolveFirstFrame!: () => void;
-		const firstFramePromise = needsFastForward
-			? new Promise<void>((resolve) => {
-					resolveFirstFrame = resolve;
-				})
-			: Promise.resolve();
-		let firstFrameSettled = !needsFastForward;
-		const markFirstFrameReady = (): void => {
-			if (firstFrameSettled) return;
-			firstFrameSettled = true;
-			resolveFirstFrame();
-		};
-		const firstFrameWaitMs = wasColdFastForward ? 1500 : 150;
-		const firstFrameTimer = needsFastForward
-			? setTimeout(() => {
-					fastForwardTimedOut = true;
-					markFirstFrameReady();
-				}, firstFrameWaitMs)
-			: null;
-
-		let messageDispatched = false;
-		let sawRunning = false;
-		let sawActivity = false;
-		let sawOutputDelta = false;
-		let reachedTerminal = false;
-		let stepError: string | null = null;
-		let finished = false;
-		let streamError: string | null = null;
-		let resolveDone!: () => void;
-		const donePromise = new Promise<void>((resolve) => {
-			resolveDone = resolve;
+		// 先确保长驻流存在，再直接按 streamEntry.baselineReady 决定是否等待首帧基线（避免回滚后刚重开流却漏等）
+		const streamEntry = this.openSessionStream(cascadeId, {
+			autoStart: true,
+			expectBaseline: !isBrandNewSession,
 		});
-		const finish = (): void => {
-			markFirstFrameReady();
-			if (finished) return;
-			finished = true;
-			resolveDone();
-		};
-
-		// 先建立订阅再发消息，避免漏掉最早的 RUNNING 帧（autoStart: true 保障续聊时共享 server 可自动拉起）
-		const streamPromise = this.client
-			.streamAgentState(
-				cascadeId,
-				(envelope) => {
-					if (abortController.signal.aborted || this.disposed) return;
-					this.connected = true;
-					const { deltas, baselineConsumed, pureBaselineFastForward, errorMessage } = this.handleEnvelope(
-						cascadeId,
-						envelope,
-						projection,
-						sink,
-						baselineStepWaterline,
-						fastForwardTimedOut || messageDispatched ? clientMessageId : undefined,
-					);
-					if (baselineConsumed) markFirstFrameReady();
-					if (pureBaselineFastForward) {
-						// 纯历史基线快进帧仅用于同步历史游标，绝不计入本轮状态或提前结束回合；
-						// 注意：1500ms 超时后到达的迟到基线帧若已包含本轮新步骤（pureBaselineFastForward=false），必须继续走下方状态与终态判定
-						return;
-					}
-					if (!messageDispatched) {
-						// 发消息前到达的旧状态快照帧（如续聊重订阅推送的上一轮 IDLE / usage_update）不得触发本轮终态
-						return;
-					}
-					if (errorMessage) stepError = errorMessage;
-					if (
-						deltas.some(
-							(delta) =>
-								delta.type === "text_delta" ||
-								delta.type === "thinking_delta" ||
-								delta.type === "tool_start" ||
-								delta.type === "tool_end" ||
-								delta.type === "hook_event" ||
-								delta.type === "error",
-						)
-					) {
-						sawActivity = true;
-					}
-					if (
-						deltas.some(
-							(delta) =>
-								delta.type === "text_delta" ||
-								delta.type === "thinking_delta" ||
-								delta.type === "tool_start" ||
-								delta.type === "tool_end",
-						)
-					) {
-						sawOutputDelta = true;
-					}
-					const status = projection.status.toUpperCase();
-					if (projection.isRunning()) sawRunning = true;
-					const isTerminalStatus =
-						status === "CASCADE_RUN_STATUS_IDLE" ||
-						status === "IDLE" ||
-						status === "CASCADE_RUN_STATUS_DONE" ||
-						status === "DONE" ||
-						status === "CASCADE_RUN_STATUS_COMPLETED" ||
-						status === "COMPLETED" ||
-						status === "CASCADE_RUN_STATUS_CANCELLED" ||
-						status === "CANCELLED" ||
-						status === "CASCADE_RUN_STATUS_FAILED" ||
-						status === "FAILED" ||
-						status === "CASCADE_RUN_STATUS_ERROR" ||
-						status === "ERROR";
-					if (
-						(sawRunning || sawActivity || Boolean(stepError)) &&
-						!projection.isRunning() &&
-						(isTerminalStatus || projection.fullyIdle === true)
-					) {
-						reachedTerminal = true;
-						finish();
-					}
-				},
-				{ signal: abortController.signal, autoStart: true },
-			)
-			.then(
-				() => {
-					// 流在未观察到终态时意外闭合，不得静默当作本轮正常完成
-					if (!reachedTerminal && !abortController.signal.aborted && !this.disposed && !this.aborted) {
-						streamError = streamError ?? "Antigravity 状态流意外中断";
-					}
-					finish();
-				},
-				(err) => {
-					streamError = messageOf(err);
-					if (!abortController.signal.aborted) this.connected = false;
-					finish();
-				},
-			);
 
 		let turnRequestedModel: AgyModelOrAlias | null = null;
 		try {
-			if (needsFastForward) {
-				await firstFramePromise;
+			if (!isBrandNewSession && !streamEntry.baselineReady) {
+				await this.waitForStreamBaseline(streamEntry, 1500);
 			}
-			if (!finished && !this.aborted && !this.disposed && !abortController.signal.aborted) {
+			if (!turnState.finished && !turnState.aborted && !this.aborted && !this.disposed) {
+				let requestedModel: AgyModelOrAlias | null = null;
+				let effectiveText = "";
+				let media: AgyMediaPayload[] = [];
+				let customAgentSpec: AgyCustomAgentSpec | undefined;
 				try {
-					const requestedModel = await this.resolveRequestedModelForTurn();
+					requestedModel = await this.resolveRequestedModelForTurn();
 					turnRequestedModel = requestedModel;
-					const { text: effectiveText, media } = await this.preparePromptAndMedia(prompt, attachments);
-					const customAgentSpec = this.buildCustomAgentSpec();
-					messageDispatched = true;
-					turnState.dispatched = true;
-					await this.client.sendCascadeUserMessage({
-						cascadeId,
-						clientMessageId,
-						items: [{ text: effectiveText }],
-						...(media.length > 0 ? { media } : {}),
-						...(customAgentSpec ? { customAgentSpec } : {}),
-						cascadeConfig: this.buildCascadeConfig(requestedModel),
-					});
+					const prepared = await this.preparePromptAndMedia(prompt, attachments);
+					effectiveText = prepared.text;
+					media = prepared.media;
+					customAgentSpec = this.buildCustomAgentSpec();
 				} catch (err) {
-					if (!this.aborted && !this.disposed && !abortController.signal.aborted) {
-						this.connected = false;
-						streamError = `发送消息失败: ${messageOf(err)}`;
+					if (!turnState.aborted && !this.aborted && !this.disposed) {
+						turnState.streamError = `准备消息失败: ${messageOf(err)}`;
 					}
-					finish();
+					turnState.finish();
+				}
+
+				// 准备期完成后二次检查中止状态，防止用户点停止后仍发出 RPC
+				if (!turnState.finished && !turnState.aborted && !this.aborted && !this.disposed) {
+					try {
+						this.waitingKeysBySession.delete(cascadeId);
+						turnState.baselineStepWaterline = projection.getMaxStepIndex();
+						turnState.dispatched = true;
+						await this.client.sendCascadeUserMessage({
+							cascadeId,
+							clientMessageId,
+							items: [{ text: effectiveText }],
+							...(media.length > 0 ? { media } : {}),
+							...(customAgentSpec ? { customAgentSpec } : {}),
+							cascadeConfig: this.buildCascadeConfig(requestedModel),
+						});
+						// 若发送 RPC 期间用户触发了 abort/dispose，补发一次 cancelInvocation 防幽灵运行
+						if (turnState.aborted || this.aborted || this.disposed) {
+							void this.client.cancelInvocation(cascadeId).catch(() => {});
+						}
+					} catch (err) {
+						if (!turnState.aborted && !this.aborted && !this.disposed) {
+							this.connected = false;
+							turnState.streamError = `发送消息失败: ${messageOf(err)}`;
+						}
+						turnState.finish();
+					}
 				}
 			}
 
 			await donePromise;
 
-			// 先固化用户中断标记：下方关闭长驻订阅会自行 abort，不能再用 signal.aborted 判定用户中断
-			const userAborted = this.aborted || this.disposed || abortController.signal.aborted;
-			// 回合已结束：中止长驻订阅并等待其收尾（streamAgentState 对 abort 做静默返回）
-			abortController.abort();
-			await streamPromise.catch(() => {});
-
-			if (userAborted) {
-				// 用户主动中断：与旧驱动保持一致，不再补发 onTurnComplete / onError
+			// 仅在用户主动中止或驱动销毁时静默退出；长驻流本身保持活跃供后续轮次与外部旁观复用
+			if (turnState.aborted || this.aborted || this.disposed) {
 				return;
 			}
-			// 遵守 sink 终态互斥契约：streamError 或「仅报错无有效输出」走 onError，否则走 onTurnComplete
-			const finalError = streamError ?? (!sawOutputDelta && stepError ? stepError : null);
+			const finalError =
+				turnState.streamError ?? (!turnState.sawOutputDelta && turnState.stepError ? turnState.stepError : null);
 			if (finalError) {
 				sink.onError(finalError);
 				return;
 			}
-			// 有部分输出后再出现步骤错误时，不静默吞掉错误，透出状态提示并标记 stopReason=error
-			if (stepError) {
-				sink.onTurnStatus?.("warning", stepError);
+			if (turnState.stepError) {
+				sink.onTurnStatus?.("warning", turnState.stepError);
 			}
 			sink.onTurnComplete({
 				model: this.resolveDisplayModelId(turnRequestedModel),
 				sessionId: cascadeId,
-				...(stepError ? { stopReason: "error" } : {}),
+				...(turnState.stepError ? { stopReason: "error" } : {}),
 			});
 		} finally {
-			if (firstFrameTimer) clearTimeout(firstFrameTimer);
 			const isCurrentTurn = this.activeTurn?.seq === turnSeq;
 			const isReplacedByNewerTurn = this.activeTurn !== null && !isCurrentTurn;
 			if (isCurrentTurn) {
@@ -1047,114 +1414,6 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				this.options.onDriverOwnershipChange?.(cascadeId, false);
 			}
 		}
-	}
-
-	/** 处理单帧状态更新：标题、基线快进、交互、投影差分与上下文用量 */
-	private handleEnvelope(
-		cascadeId: string,
-		envelope: AgyStateUpdateEnvelope,
-		projection: AgyCascadeProjection,
-		sink: AgentEventSink,
-		_baselineStepWaterline: number,
-		timedOutClientMessageId?: string,
-	): {
-		deltas: AgyProjectionDelta[];
-		baselineConsumed: boolean;
-		pureBaselineFastForward: boolean;
-		errorMessage: string | null;
-	} {
-		this.handleEnvelopeTitle(cascadeId, envelope);
-
-		const stepsUpdate = envelope.update?.mainTrajectoryUpdate?.stepsUpdate;
-		const indices = Array.isArray(stepsUpdate?.indices) ? stepsUpdate.indices : [];
-		const totalLength = typeof stepsUpdate?.totalLength === "number" ? stepsUpdate.totalLength : undefined;
-		// 仅在收到完整基线（空历史 totalLength=0，或覆盖起始步 0 / 含本轮超时消息的基线帧）时才消耗快进标记，防稀疏局部帧提前清标记
-		const hasBaselineSteps = Boolean(
-			stepsUpdate &&
-			(totalLength === 0 ||
-				(indices.length > 0 &&
-					(indices.includes(0) ||
-						(totalLength !== undefined && indices.length >= totalLength) ||
-						Boolean(timedOutClientMessageId)))),
-		);
-
-		// 仅在快进分支使用抑制逻辑；正常续聊依赖投影内已发射游标去重，避免外部回滚复用 stepIndex 时吞掉本轮新步骤
-		let suppressInitialDeltas = false;
-		let suppressUpToStepIndex: number | undefined = undefined;
-		let baselineConsumed = false;
-		let pureBaselineFastForward = false;
-		if (this.sessionsNeedingFastForward.has(cascadeId)) {
-			if (hasBaselineSteps) {
-				baselineConsumed = true;
-				this.sessionsNeedingFastForward.delete(cascadeId);
-				if (timedOutClientMessageId && indices.length > 0 && Array.isArray(stepsUpdate?.steps)) {
-					// 超时/发消息后才到达的基线帧可能同时包含旧历史与本轮新回复：
-					// 1. 若含本轮 clientMessageId → 仅抑制其及之前的旧步骤；
-					// 2. 若不含 clientMessageId 且当前状态为 RUNNING → 本轮已启动（或未回传 clientMessageId），仅抑制旧水位线之前步骤，绝不误吞导致挂起；
-					// 3. 若不含 clientMessageId 且状态非 RUNNING（如迟到的发送前 IDLE 基线）→ 整帧作为纯基线快进，绝不重放外部旧回复。
-					let localUserStep = -1;
-					const count = Math.min(indices.length, stepsUpdate.steps.length);
-					for (let i = 0; i < count; i++) {
-						const st = stepsUpdate.steps[i] as Record<string, unknown> | undefined;
-						const ui = st?.userInput as Record<string, unknown> | undefined;
-						if (ui?.clientMessageId === timedOutClientMessageId) {
-							const idx = Number(indices[i]);
-							if (Number.isInteger(idx) && idx >= 0) localUserStep = idx;
-						}
-					}
-					const frameStatus = typeof envelope.update?.status === "string" ? envelope.update.status.toUpperCase() : "";
-					const isRunningFrame = frameStatus.includes("RUNNING") || frameStatus.includes("GENERATING");
-					if (localUserStep >= 0) {
-						suppressUpToStepIndex = localUserStep;
-					} else if (isRunningFrame) {
-						if (_baselineStepWaterline >= 0) {
-							suppressUpToStepIndex = _baselineStepWaterline;
-						}
-					} else {
-						suppressInitialDeltas = true;
-						pureBaselineFastForward = true;
-					}
-				} else {
-					suppressInitialDeltas = true;
-					pureBaselineFastForward = true;
-				}
-			}
-		}
-
-		// 基线快进帧仅同步 waitingKeys 不重弹旧审批/提问框
-		this.handleWaitingSteps(cascadeId, envelope.update, sink, suppressInitialDeltas);
-
-		const deltas = projection.applyEnvelope(envelope, {
-			suppressInitialDeltas,
-			...(!suppressInitialDeltas && suppressUpToStepIndex !== undefined ? { suppressUpToStepIndex } : {}),
-		});
-		let errorMessage: string | null = null;
-		for (const delta of deltas) {
-			if (delta.type === "error") {
-				errorMessage = delta.message;
-				continue;
-			}
-			this.dispatchDelta(cascadeId, delta, sink);
-		}
-
-		// 上下文窗口用量（如帧内携带 contextWindowUsage）
-		const usage = projection.contextUsage;
-		if (usage && typeof usage.tokens === "number") {
-			const prevUsage = this.lastContextUsageBySession.get(cascadeId);
-			const nextKey = `${usage.tokens}|${usage.contextWindow ?? ""}`;
-			if (prevUsage?.key !== nextKey) {
-				this.lastContextUsageBySession.set(cascadeId, {
-					key: nextKey,
-					tokens: usage.tokens,
-					...(typeof usage.contextWindow === "number" ? { contextWindow: usage.contextWindow } : {}),
-				});
-				sink.onContextUsageUpdate?.({
-					contextTokens: usage.tokens,
-					...(typeof usage.contextWindow === "number" ? { contextWindow: usage.contextWindow } : {}),
-				});
-			}
-		}
-		return { deltas, baselineConsumed, pureBaselineFastForward, errorMessage };
 	}
 
 	/** 从原始帧中提取会话标题（协议若推送新标题字段则回调已注册监听器） */
@@ -1184,9 +1443,11 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	private handleWaitingSteps(
 		cascadeId: string,
 		update: AgyStateUpdateEnvelope["update"],
-		sink: AgentEventSink,
+		sink: AgentEventSink | null,
 		suppressDispatch = false,
 	): void {
+		// 静默路径（外部旁观 / 发消息前基线快进）不写入 waitingKeysBySession，防止吞掉后续活跃回合的新审批
+		if (suppressDispatch || !sink) return;
 		const rawWaiting = update?.mainTrajectoryUpdate?.waitingSteps;
 		const waiting = Array.isArray(rawWaiting) ? rawWaiting : [];
 		const prevKeys = this.waitingKeysBySession.get(cascadeId) ?? new Set<string>();
@@ -1197,7 +1458,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			if (!step) return;
 			const stepKey = resolveWaitingStepKey(step, index);
 			nextKeys.add(stepKey);
-			if (suppressDispatch || prevKeys.has(stepKey)) return;
+			if (prevKeys.has(stepKey)) return;
 
 			const kind = classifyWaitingStep(step);
 			const requestId = `agy-native-${kind}-${++this.interactionSeq}`;
@@ -1246,9 +1507,6 @@ export class AgyNativeDriver extends BaseAgentDriver {
 					sink.onToolEnd(delta.toolCallId, { output: delta.resultText });
 				}
 				return;
-			case "error":
-				sink.onError(delta.message);
-				return;
 			case "hook_event":
 				sink.onHookEvent?.({
 					callId: `agy-hook-${delta.stepIndex}`,
@@ -1259,7 +1517,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				return;
 			case "external_user_message":
 			case "status":
-				// 外部消息由 live-bridge 负责渲染；状态事件不直接映射到本轮 sink
+				// 外部用户消息经单流外部快照路径渲染；状态事件在 handleStreamEnvelope 内处理
 				return;
 			default:
 				return;
@@ -1460,7 +1718,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		const target = sessionId || this.activeSessionId || "";
 		if (!target) return { ok: false, reason: "缺少 sessionId，无法插队发送" };
 		const turn = this.activeTurn;
-		if (!turn || turn.cascadeId !== target || turn.abortController.signal.aborted) {
+		if (!turn || turn.cascadeId !== target || turn.aborted || turn.finished) {
 			return { ok: false, reason: "当前会话没有运行中的轮次" };
 		}
 		if (!turn.dispatched) {
@@ -1472,7 +1730,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			const requestedModel = await this.resolveRequestedModelForTurn();
 			const { text: effectiveText, media } = await this.preparePromptAndMedia(text, attachments);
 			const customAgentSpec = this.buildCustomAgentSpec();
-			if (this.activeTurn?.seq !== turn.seq || turn.abortController.signal.aborted) {
+			if (this.activeTurn?.seq !== turn.seq || turn.aborted || turn.finished) {
 				return { ok: false, reason: "当前会话轮次已结束" };
 			}
 			await this.client.sendCascadeUserMessage({
@@ -1490,10 +1748,8 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				attachments?.some((att) => Boolean(att.imageData || att.mimeType?.startsWith("image/"))),
 			);
 			const syntheticText = text.trim() ? text : hasImage ? "[图片]" : hasAttachments ? "[附件]" : effectiveText;
-			if (this.activeTurn?.seq !== turn.seq || turn.abortController.signal.aborted) {
-				return { ok: false, reason: "当前会话轮次已结束" };
-			}
-			if (syntheticText) {
+			// RPC 已成功发出即返回 { ok: true }，避免上层误判失败而重复入队发送；仅在轮次仍存活时合成气泡
+			if (syntheticText && this.activeTurn?.seq === turn.seq && !turn.aborted && !turn.finished) {
 				turn.sink.onUserMessageChunk?.(syntheticText);
 			}
 			return { ok: true };
@@ -1506,10 +1762,12 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		this.aborted = true;
 		const turn = this.activeTurn;
 		const cascadeId = turn?.cascadeId ?? this.activeSessionId;
-		try {
-			turn?.abortController.abort();
-		} catch {
-			// AbortController 重复中止无副作用，忽略即可
+		if (turn) {
+			turn.aborted = true;
+			turn.finish();
+		}
+		if (cascadeId) {
+			this.closeSessionStream(cascadeId);
 		}
 		if (!cascadeId) return;
 		try {
@@ -1517,6 +1775,10 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		} catch (err) {
 			// 取消失败不应阻断中断链路，记录后可追
 			console.warn(`[agy-native] cancelInvocation 失败（cascadeId=${cascadeId}）：${messageOf(err)}`);
+		}
+		// 若该会话仍在外部旁观中，中止完成后恢复长驻流以继续感知外部原生 TUI 进展
+		if (!this.disposed && this.externalWatchedSessions.has(cascadeId) && !this.sessionStreams.has(cascadeId)) {
+			this.openSessionStream(cascadeId, { autoStart: false, expectBaseline: true });
 		}
 	}
 
@@ -1580,6 +1842,9 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		if (compactError && !replyText.trim()) {
 			return { ok: false, error: compactError };
 		}
+		if (this.aborted || this.disposed) {
+			return { ok: false, error: "压缩已中止" };
+		}
 		const postCheckpoint = findLastCheckpoint();
 		const hasNewCheckpoint = Boolean(postCheckpoint?.text) && postCheckpoint?.id !== preCheckpoint?.id;
 		const checkpointSummary = hasNewCheckpoint ? postCheckpoint?.text : undefined;
@@ -1615,8 +1880,8 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			const newCascadeId = typeof res?.newCascadeId === "string" ? res.newCascadeId.trim() : "";
 			if (!newCascadeId) return "";
 			this.activeSessionId = newCascadeId;
+			this.closeSessionStream(newCascadeId);
 			this.projections.set(newCascadeId, new AgyCascadeProjection(newCascadeId));
-			this.sessionsNeedingFastForward.add(newCascadeId);
 			this.waitingKeysBySession.delete(newCascadeId);
 			return newCascadeId;
 		} catch (err) {
@@ -1648,16 +1913,19 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			};
 		}
 		const resetLocalState = (): void => {
-			// 底层已原地截断：无论本地是否已有投影，均重置并标记快进，避免冷恢复后重放旧步骤或残留旧交互
+			// 底层已原地截断：关闭旧流、重置本地投影并清理交互状态；若会话在外部旁观中则重连新流吃掉新基线
+			this.closeSessionStream(sessionId);
 			const projection = this.projections.get(sessionId);
 			if (projection) {
 				projection.reset();
 			}
-			this.sessionsNeedingFastForward.add(sessionId);
 			this.waitingKeysBySession.delete(sessionId);
 			this.lastContextUsageBySession.delete(sessionId);
 			for (const [reqId, entry] of this.pendingInteractions) {
 				if (entry.cascadeId === sessionId) this.pendingInteractions.delete(reqId);
+			}
+			if (this.externalWatchedSessions.has(sessionId) && !this.disposed) {
+				this.openSessionStream(sessionId, { autoStart: false, expectBaseline: true });
 			}
 		};
 		try {
@@ -2240,14 +2508,23 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	dispose(): void {
 		this.disposed = true;
 		this.aborted = true;
-		try {
-			this.activeTurn?.abortController.abort();
-		} catch {
-			// 已中止时重复 abort 无副作用
+		const turn = this.activeTurn;
+		if (turn) {
+			turn.aborted = true;
+			turn.finish();
 		}
 		this.activeTurn = null;
+		for (const cid of [...this.sessionStreams.keys()]) {
+			this.closeSessionStream(cid);
+		}
+		for (const cid of [...this.streamReconnectTimers.keys()]) {
+			this.clearReconnectTimer(cid);
+		}
+		this.streamReconnectAttempts.clear();
+		this.brandNewSessions.clear();
+		this.externalWatchedSessions.clear();
+		this.externalStateListener = null;
 		this.projections.clear();
-		this.sessionsNeedingFastForward.clear();
 		this.waitingKeysBySession.clear();
 		this.pendingInteractions.clear();
 		this.lastTitleBySession.clear();

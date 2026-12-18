@@ -7,6 +7,12 @@ import type { PromptAttachment } from "../../server/protocol.js";
 import type { AgyConnectClient, AgyStateUpdateEnvelope } from "../../server/universal/agy-connect-client.js";
 import type { AgentEventSink, DriverModelInfo } from "../../server/universal/driver-base.js";
 import { AgyNativeDriver } from "../../server/universal/drivers/agy-native.js";
+import {
+	applyAgyNativeExternalSnapshot,
+	setDriverSessionId,
+	stopAgyWatcher,
+	type AgyWakeupHost,
+} from "../../server/universal/agy-wakeup-sync.js";
 import { AGY_DEFAULT_MODELS } from "../../server/universal/drivers/agy.js";
 
 interface StreamCall {
@@ -308,7 +314,9 @@ describe("AgyNativeDriver", () => {
 		expect(streamCall.conversationId).toBe("cascade-new");
 		expect(streamCall.options?.autoStart).toBe(true);
 		expect(streamCall.options?.signal).toBeInstanceOf(AbortSignal);
-		// 回合结束后流订阅被主动中止
+		// 单会话长驻流架构：回合结束后流保持活跃供续聊与外部旁观复用，直到 dispose 才中止
+		expect(streamCall.options?.signal?.aborted).toBe(false);
+		driver.dispose();
 		expect(streamCall.options?.signal?.aborted).toBe(true);
 		// 驱动接管回调先 true 后 false
 		expect(ownership).toEqual([
@@ -1656,5 +1664,269 @@ describe("AgyNativeDriver", () => {
 		expect(turn2.events.filter((e) => e.name === "onTextDelta").map((e) => e.args[0])).toEqual(["本轮真实回复"]);
 		expect(turn2.events.some((e) => e.name === "onTurnComplete")).toBe(true);
 		expect(turn2.events.some((e) => e.name === "onError")).toBe(false);
+	});
+
+	it("单会话长驻流复用：全程仅 1 条流，回合间隙外部原生 TUI 推帧实时回传快照且续聊零重复", async () => {
+		const mock = createMockClient();
+		const driver = new AgyNativeDriver("/tmp/agy-native-project", { client: mock.client });
+		const externalSnapshots: Array<{ cascadeId: string; maxStepIndex: number; msgCount: number }> = [];
+		driver.setExternalStateListener((cascadeId, snap) => {
+			externalSnapshots.push({ cascadeId, maxStepIndex: snap.maxStepIndex, msgCount: snap.messages.length });
+		});
+
+		// 第 1 轮本端发消息
+		mock.sendCascadeUserMessage.mockImplementationOnce(async (req) => {
+			const stream = mock.streams[0];
+			stream.onUpdate(
+				envelope({
+					conversationId: "cascade-new",
+					status: "CASCADE_RUN_STATUS_RUNNING",
+					fullyIdle: false,
+					mainTrajectoryUpdate: {
+						stepsUpdate: {
+							indices: [0, 1],
+							totalLength: 2,
+							steps: [
+								{
+									type: "CORTEX_STEP_TYPE_USER_INPUT",
+									userInput: { items: [{ text: "第一轮" }], clientMessageId: req.clientMessageId },
+								},
+								{ type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", plannerResponse: { response: "第一轮回复" } },
+							],
+						},
+					},
+				}),
+			);
+			stream.onUpdate(envelope({ conversationId: "cascade-new", status: "CASCADE_RUN_STATUS_IDLE", fullyIdle: true }));
+			return {};
+		});
+
+		const turn1 = createRecordingSink();
+		await driver.sendPrompt("第一轮", undefined, turn1.sink);
+		expect(mock.streamAgentState).toHaveBeenCalledTimes(1);
+		expect(driver.getProjectionMaxStepIndex("cascade-new")).toBe(1);
+
+		// 两轮之间：外部原生 TUI 推进 step 2/3，直接经同一条长驻流到达
+		mock.streams[0].onUpdate(
+			envelope({
+				conversationId: "cascade-new",
+				status: "CASCADE_RUN_STATUS_IDLE",
+				fullyIdle: true,
+				mainTrajectoryUpdate: {
+					stepsUpdate: {
+						indices: [2, 3],
+						totalLength: 4,
+						steps: [
+							{
+								type: "CORTEX_STEP_TYPE_USER_INPUT",
+								metadata: { createdAt: "2026-12-18T10:00:00.000Z" },
+								userInput: { items: [{ text: "外部提问" }] },
+							},
+							{
+								type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+								metadata: {
+									createdAt: "2026-12-18T10:00:00.500Z",
+									completedAt: "2026-12-18T10:00:02.500Z",
+								},
+								plannerResponse: { response: "外部回复" },
+							},
+						],
+					},
+				},
+			}),
+		);
+		expect(externalSnapshots.length).toBe(1);
+		expect(externalSnapshots[0]).toEqual({ cascadeId: "cascade-new", maxStepIndex: 3, msgCount: 4 });
+
+		// 第 2 轮续聊：复用同一条长驻流（不重建流、不重放外部旧回复）
+		mock.sendCascadeUserMessage.mockImplementationOnce(async (req) => {
+			const stream = mock.streams[0];
+			stream.onUpdate(
+				envelope({
+					conversationId: "cascade-new",
+					status: "CASCADE_RUN_STATUS_RUNNING",
+					fullyIdle: false,
+					mainTrajectoryUpdate: {
+						stepsUpdate: {
+							indices: [4, 5],
+							totalLength: 6,
+							steps: [
+								{
+									type: "CORTEX_STEP_TYPE_USER_INPUT",
+									userInput: { items: [{ text: "第二轮" }], clientMessageId: req.clientMessageId },
+								},
+								{ type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", plannerResponse: { response: "第二轮回复" } },
+							],
+						},
+					},
+				}),
+			);
+			stream.onUpdate(envelope({ conversationId: "cascade-new", status: "CASCADE_RUN_STATUS_IDLE", fullyIdle: true }));
+			return {};
+		});
+
+		const turn2 = createRecordingSink();
+		await driver.sendPrompt("第二轮", undefined, turn2.sink);
+		expect(mock.streamAgentState).toHaveBeenCalledTimes(1);
+		expect(turn2.events.filter((e) => e.name === "onTextDelta").map((e) => e.args[0])).toEqual(["第二轮回复"]);
+		driver.dispose();
+	});
+
+	it("applyAgyNativeExternalSnapshot 对 uconv-* 仅增量追加外部新步骤，保留既有 u-/a- ID 并清理 turnTiming", () => {
+		const conv: any = {
+			id: "uconv-native-1",
+			cwd: "/tmp/proj",
+			engine: "agy",
+			driverSessionId: "cas-native-1",
+			agySyncedStep: 1,
+			turnTiming: { startedAt: 1000, firstTokenAt: 1200 },
+			messages: [
+				{ id: "u-1", role: "user", content: [{ type: "text", text: "本端问" }] },
+				{ id: "a-1", role: "assistant", content: [{ type: "text", text: "本端答" }] },
+			],
+		};
+		const flushSnapshot = vi.fn();
+		const queueWrite = vi.fn();
+		const host: AgyWakeupHost = {
+			disposed: false,
+			currentModel: "",
+			activeConvId: conv.id,
+			conversations: new Map([[conv.id, conv]]),
+			store: { queueWrite } as any,
+			agyRollbackSyncSuppressed: new Set(),
+			isConvStreaming: () => false,
+			hasAgyMessagesChanged: (a, b) => JSON.stringify(a) !== JSON.stringify(b),
+			reconcileAgyStatsFromMessages: () => false,
+			flushSnapshot,
+			refreshSessions: vi.fn().mockResolvedValue(undefined),
+		};
+
+		const updated = applyAgyNativeExternalSnapshot(host, "cas-native-1", {
+			conversationId: "cas-native-1",
+			status: "CASCADE_RUN_STATUS_IDLE",
+			isWorking: false,
+			fullyIdle: true,
+			maxStepIndex: 3,
+			messages: [
+				{ id: "agy-live-u-0", role: "user", content: [{ type: "text", text: "本端问" }] },
+				{ id: "agy-live-a-1", role: "assistant", content: [{ type: "text", text: "本端答" }] },
+				{ id: "agy-live-u-2", role: "user", content: [{ type: "text", text: "外部问" }] },
+				{ id: "agy-live-a-3", role: "assistant", content: [{ type: "text", text: "外部答" }], durationMs: 2100 } as any,
+			],
+		});
+
+		expect(updated).toBe(true);
+		expect(conv.messages.map((m: any) => m.id)).toEqual(["u-1", "a-1", "agy-live-u-2", "agy-live-a-3"]);
+		expect(conv.agySyncedStep).toBe(3);
+		expect(conv.turnTiming).toBeUndefined();
+		expect(queueWrite).toHaveBeenCalledTimes(1);
+		expect(flushSnapshot).toHaveBeenCalledWith(true);
+	});
+
+	it("applyAgyNativeExternalSnapshot：冷恢复 prevSynced=-1 仅对齐基线不重放，且已有 agy-live-* 后不拉低 floor 重复本端消息", () => {
+		// 1) 冷恢复老会话（prevSynced=-1、messages 仅 2 条但原生 step 已到 5）
+		const coldConv: any = {
+			id: "uconv-cold-1",
+			cwd: "/tmp/proj",
+			engine: "agy",
+			driverSessionId: "cas-cold-1",
+			agySyncedStep: -1,
+			messages: [
+				{ id: "u-1", role: "user", content: [{ type: "text", text: "旧问" }] },
+				{ id: "a-1", role: "assistant", content: [{ type: "text", text: "旧答" }] },
+			],
+		};
+		const host: AgyWakeupHost = {
+			disposed: false,
+			currentModel: "",
+			activeConvId: coldConv.id,
+			conversations: new Map([[coldConv.id, coldConv]]),
+			store: { queueWrite: vi.fn() } as any,
+			agyRollbackSyncSuppressed: new Set(),
+			isConvStreaming: () => false,
+			hasAgyMessagesChanged: (a, b) => JSON.stringify(a) !== JSON.stringify(b),
+			reconcileAgyStatsFromMessages: () => false,
+			flushSnapshot: vi.fn(),
+			refreshSessions: vi.fn().mockResolvedValue(undefined),
+		};
+
+		applyAgyNativeExternalSnapshot(host, "cas-cold-1", {
+			conversationId: "cas-cold-1",
+			status: "CASCADE_RUN_STATUS_IDLE",
+			isWorking: false,
+			fullyIdle: true,
+			hasCompleteBaseline: true,
+			maxStepIndex: 5,
+			messages: [
+				{ id: "agy-live-u-0", role: "user", content: [{ type: "text", text: "旧问" }] },
+				{ id: "agy-live-a-5", role: "assistant", content: [{ type: "text", text: "旧答" }] },
+			],
+		});
+		expect(coldConv.messages.map((m: any) => m.id)).toEqual(["u-1", "a-1"]);
+		expect(coldConv.agySyncedStep).toBe(5);
+
+		// 2) 已有 agy-live-a-6，之后本端推进到 step 8（u-2/a-2）：外部快照包含 step 0..9 时不得把 step 7..8 重复追加
+		coldConv.messages.push(
+			{ id: "agy-live-a-6", role: "assistant", content: [{ type: "text", text: "外部6" }] },
+			{ id: "u-2", role: "user", content: [{ type: "text", text: "本端问" }] },
+			{ id: "a-2", role: "assistant", content: [{ type: "text", text: "本端答" }] },
+		);
+		coldConv.agySyncedStep = 8;
+
+		applyAgyNativeExternalSnapshot(host, "cas-cold-1", {
+			conversationId: "cas-cold-1",
+			status: "CASCADE_RUN_STATUS_IDLE",
+			isWorking: false,
+			fullyIdle: true,
+			hasCompleteBaseline: true,
+			maxStepIndex: 9,
+			messages: [
+				{ id: "agy-live-a-6", role: "assistant", content: [{ type: "text", text: "外部6" }] },
+				{ id: "agy-live-u-7", role: "user", content: [{ type: "text", text: "本端问" }] },
+				{ id: "agy-live-a-8", role: "assistant", content: [{ type: "text", text: "本端答" }] },
+				{ id: "agy-live-a-9", role: "assistant", content: [{ type: "text", text: "外部新回复9" }] },
+			],
+		});
+		expect(coldConv.messages.map((m: any) => m.id)).toEqual([
+			"u-1",
+			"a-1",
+			"agy-live-a-6",
+			"u-2",
+			"a-2",
+			"agy-live-a-9",
+		]);
+		expect(coldConv.agySyncedStep).toBe(9);
+	});
+
+	it("stopAgyWatcher 与 setDriverSessionId 换绑时通知 driver.detachExternalSession 防止长驻流泄漏", () => {
+		const detachExternalSession = vi.fn();
+		const conv: any = {
+			id: "uconv-detach-1",
+			cwd: "/tmp/proj",
+			engine: "agy",
+			driverSessionId: "cas-old-1",
+			messages: [],
+		};
+		const host: AgyWakeupHost = {
+			disposed: false,
+			currentModel: "",
+			activeConvId: conv.id,
+			conversations: new Map([[conv.id, conv]]),
+			driver: { id: "agy", detachExternalSession },
+			store: { queueWrite: vi.fn() } as any,
+			agyRollbackSyncSuppressed: new Set(),
+			isConvStreaming: () => false,
+			hasAgyMessagesChanged: () => false,
+			reconcileAgyStatsFromMessages: () => false,
+			flushSnapshot: vi.fn(),
+			refreshSessions: vi.fn().mockResolvedValue(undefined),
+		};
+
+		stopAgyWatcher(host, conv.id);
+		expect(detachExternalSession).toHaveBeenCalledWith("cas-old-1");
+
+		detachExternalSession.mockClear();
+		setDriverSessionId(host, conv, "cas-new-2");
+		expect(detachExternalSession).toHaveBeenCalledWith("cas-old-1");
 	});
 });

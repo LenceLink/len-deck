@@ -32,6 +32,8 @@ export interface AgyProjectedSnapshot {
 	status: string;
 	isWorking: boolean;
 	fullyIdle: boolean;
+	/** 是否已覆盖完整基线（含 step 0 或会话尚无步骤），供外部旁观决定是否可安全推进全局水位 */
+	hasCompleteBaseline?: boolean;
 	maxStepIndex: number;
 	messages: UiMessage[];
 	lastModel?: string;
@@ -768,6 +770,7 @@ export class AgyCascadeProjection {
 			status: this.status,
 			isWorking: this.isRunning(),
 			fullyIdle: this.fullyIdle,
+			hasCompleteBaseline: this.steps.size === 0 || this.steps.has(0),
 			maxStepIndex: this.getMaxStepIndex(),
 			messages,
 			lastModel: resolvedLastModel,

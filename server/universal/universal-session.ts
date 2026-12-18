@@ -115,8 +115,10 @@ import {
 	stopAgyBgPoll,
 	type AgyBgTasksHost,
 } from "./agy-bg-tasks.js";
+import type { AgyProjectedSnapshot } from "./agy-state-mapper.js";
 import {
 	agyWakeupState,
+	applyAgyNativeExternalSnapshot,
 	extractLastAssistantText,
 	extractLastStreamingAssistantStepUsage,
 	hasAgyMessagesChanged,
@@ -2993,11 +2995,21 @@ export class UniversalSession implements DispatchSession {
 		return this.isConvStreamingLocal(convId) || Boolean(this.findStreamingPeer?.(this.cwd, convId));
 	}
 
-	/** 为 driver 实例绑定会话级事件监听（如 ACP session_info_update 异步标题回写） */
+	/** 为 driver 实例绑定会话级事件监听（如 ACP session_info_update 异步标题回写、原生 agy 单流外部状态同步） */
 	private bindDriverListeners(driver: BaseAgentDriver): void {
 		driver.onSessionTitleUpdate?.((sessionId, title) => {
 			this.handleDriverSessionTitleUpdate(sessionId, title);
 		});
+		const nativeDriver = driver as BaseAgentDriver & {
+			setExternalStateListener?: (
+				listener: ((cascadeId: string, snapshot: AgyProjectedSnapshot) => void) | null,
+			) => void;
+		};
+		if (driver.id === "agy" && typeof nativeDriver.setExternalStateListener === "function") {
+			nativeDriver.setExternalStateListener((cascadeId, snapshot) => {
+				applyAgyNativeExternalSnapshot(this as unknown as AgyWakeupHost, cascadeId, snapshot);
+			});
+		}
 	}
 
 	/** 接收底层引擎异步推送的会话标题，回写未手动改名的 uconv-* 会话 */
@@ -3759,12 +3771,20 @@ export class UniversalSession implements DispatchSession {
 		const isAgyEngine = turnDriver.id === "agy" || turnDriver.id === "agy-acp" || turnDriver.id === "agy-quick";
 		if (isAgyEngine && conv.driverSessionId && !conv.isEphemeral) {
 			const prevSyncedStep = typeof conv.agySyncedStep === "number" ? conv.agySyncedStep : -1;
-			conv.agySyncedStep = findAgyTurnWatermark(conv.driverSessionId, {
+			const driverWithProjection = turnDriver as BaseAgentDriver & {
+				getProjectionMaxStepIndex?: (sessionId: string) => number;
+			};
+			const driverMaxStep =
+				turnDriver.id === "agy" && typeof driverWithProjection.getProjectionMaxStepIndex === "function"
+					? driverWithProjection.getProjectionMaxStepIndex(conv.driverSessionId)
+					: -1;
+			const transcriptWatermark = findAgyTurnWatermark(conv.driverSessionId, {
 				lastAssistantText: finalText,
 				lastStepUsage: this.extractLastStreamingAssistantStepUsage?.(conv),
 				minStepIndex: prevSyncedStep,
 			});
-			// 仅当水位线确实向前推进（transcript 已落盘本轮步骤）时才锁定上界；
+			conv.agySyncedStep = Math.max(prevSyncedStep, transcriptWatermark, driverMaxStep);
+			// 仅当水位线确实向前推进时才锁定上界；
 			// 若 transcript 尚滞后导致水位停留在旧值，保持 -1 避免 350/1000/2500ms 补刷被旧水位截断。
 			if (conv.agySyncedStep > prevSyncedStep) {
 				turnMaxStepRef.value = conv.agySyncedStep;
@@ -3780,8 +3800,10 @@ export class UniversalSession implements DispatchSession {
 			// 后台轮次虽已切走，仍需监听其 transcript.jsonl 以捕获后台任务完成后的自动唤醒回复
 			if (isAgyEngine && conv.driverSessionId && !conv.isEphemeral && !this.disposed) {
 				this.watchAgyTranscript(conv, turn.cwd);
-				const postTimer = setTimeout(() => this.syncAgyWakeupForConv(conv, turn.cwd), 300);
-				postTimer.unref?.();
+				if (turnDriver.id !== "agy") {
+					const postTimer = setTimeout(() => this.syncAgyWakeupForConv(conv, turn.cwd), 300);
+					postTimer.unref?.();
+				}
 			}
 			// 若后台轮次结束时用户正好停留在同工作区的该会话视图上，立即同步内存副本与前端快照
 			if (!this.disposed && normalizePathKey(turn.cwd) === normalizePathKey(this.cwd)) {
@@ -3802,8 +3824,10 @@ export class UniversalSession implements DispatchSession {
 		} else {
 			if (isAgyEngine && conv.driverSessionId && !conv.isEphemeral && !this.disposed) {
 				this.watchAgyTranscript(conv, turn.cwd);
-				const postTimer = setTimeout(() => this.syncAgyWakeupForConv(conv, turn.cwd), 300);
-				postTimer.unref?.();
+				if (turnDriver.id !== "agy") {
+					const postTimer = setTimeout(() => this.syncAgyWakeupForConv(conv, turn.cwd), 300);
+					postTimer.unref?.();
+				}
 			}
 			if (finalText && finalText.includes("[[")) {
 				this.markerOrigins.set(conv.id, turn);
