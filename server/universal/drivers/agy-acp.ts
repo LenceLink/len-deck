@@ -1664,28 +1664,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		const isQuickAskMode = Boolean(this.quickAskDir || this.extraArgs.includes(AGY_QUICK_ASK_AGENT_NAME));
 		const base = (typeof overridePrompt === "string" ? overridePrompt : this.systemPromptAppendix).trim();
 		// 极简模式（quick-ask）会通过 excludeDefaultComponents 剔除默认 <user_information>、项目 AGENTS.md 与 <mcp_servers>，
-		// 仅追加 OS、当前工作目录、项目级 AGENTS.md 与已启用的 <mcp_servers> 清单，让模型无需调工具即可感知环境、项目规范与可用 MCP 工具。
-		const quickParts: string[] = [];
-		if (typeof overridePrompt !== "string" && isQuickAskMode) {
-			const envLines = [`OS: ${process.platform}`];
-			if (this.cwd) envLines.push(`Current working directory: ${this.cwd}`);
-			quickParts.push(envLines.join("\n"));
-			if (this.cwd) {
-				const agentsPath = join(this.cwd, "AGENTS.md");
-				try {
-					if (existsSync(agentsPath)) {
-						const agentsContent = readFileSync(agentsPath, "utf8").trim();
-						if (agentsContent) {
-							quickParts.push(`<RULE[${agentsPath}]>\n${agentsContent}\n</RULE[${agentsPath}]>`);
-						}
-					}
-				} catch {
-					// 读取项目 AGENTS.md 失败时不阻塞会话启动
-				}
-			}
-			const mcpBlock = buildQuickAskMcpServersBlock();
-			if (mcpBlock) quickParts.push(mcpBlock);
-		}
+		// 仅在主会话路径补注 OS、当前工作目录、项目级 AGENTS.md 与已启用的 <mcp_servers> 清单（临时会话显式传 overridePrompt 时不补注）。
+		const quickParts =
+			typeof overridePrompt !== "string" && isQuickAskMode ? buildAgyQuickAskPromptParts(this.cwd) : [];
 		const append = [...quickParts, base].filter(Boolean).join("\n\n");
 		if (!append) return undefined;
 		return {
@@ -3372,6 +3353,34 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			this.maybeCleanupAfterPermissionChange();
 		}
 	}
+}
+
+/**
+ * 构造极简模式（quick-ask）需要补注的上下文片段：
+ * OS 与当前工作目录、项目级 AGENTS.md（<RULE>）、已启用的 <mcp_servers> 清单。
+ * agy-quick（ACP）与 agy-q（原生）共用此单源，保证两边极简提示词一致。
+ */
+export function buildAgyQuickAskPromptParts(cwd?: string): string[] {
+	const quickParts: string[] = [];
+	const envLines = [`OS: ${process.platform}`];
+	if (cwd) envLines.push(`Current working directory: ${cwd}`);
+	quickParts.push(envLines.join("\n"));
+	if (cwd) {
+		const agentsPath = join(cwd, "AGENTS.md");
+		try {
+			if (existsSync(agentsPath)) {
+				const agentsContent = readFileSync(agentsPath, "utf8").trim();
+				if (agentsContent) {
+					quickParts.push(`<RULE[${agentsPath}]>\n${agentsContent}\n</RULE[${agentsPath}]>`);
+				}
+			}
+		} catch {
+			// 读取项目 AGENTS.md 失败时不阻塞会话启动
+		}
+	}
+	const mcpBlock = buildQuickAskMcpServersBlock();
+	if (mcpBlock) quickParts.push(mcpBlock);
+	return quickParts;
 }
 
 /**

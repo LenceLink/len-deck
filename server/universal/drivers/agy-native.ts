@@ -74,7 +74,7 @@ import {
 	resolveModelOrAliasId,
 	resolveThinkingLevelInt as mapThinkingLevelToInt,
 } from "./agy-native-models.js";
-import { AgyAcpDriver, ensureAgyQuickAskDir } from "./agy-acp.js";
+import { AgyAcpDriver, buildAgyQuickAskPromptParts, ensureAgyQuickAskDir } from "./agy-acp.js";
 
 export interface AgyNativeDriverOptions {
 	/** 显式指定的自定义 agent.md 路径（优先级高于 quickAskMode 自动解析） */
@@ -436,14 +436,18 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		if (mergedMcp.length > 0) base.mcpServers = mergedMcp;
 
 		const appendix = this.systemPromptAppendix.trim();
-		if (appendix) {
+		// 极简模式（quick-ask）会通过 excludeDefaultComponents 剔除默认环境信息、项目 AGENTS.md 与 <mcp_servers>，
+		// 与 agy-quick（ACP）共用同一份补注片段，再拼接自定义指令。
+		const quickParts = this.options.quickAskMode ? buildAgyQuickAskPromptParts(this.cwd) : [];
+		const content = [...quickParts, appendix].filter(Boolean).join("\n\n");
+		if (content) {
 			const existingPrompt = readRecord(base.promptSectionCustomization);
 			const existingAppend = Array.isArray(existingPrompt?.appendPromptSections)
 				? (existingPrompt?.appendPromptSections as unknown[])
 				: [];
 			base.promptSectionCustomization = {
 				...(existingPrompt ?? {}),
-				appendPromptSections: [...existingAppend, { title: "LenDeck Custom Instructions", content: appendix }],
+				appendPromptSections: [...existingAppend, { title: "LenDeck Custom Instructions", content }],
 			};
 		}
 		if (Object.keys(base).length === 0) return undefined;

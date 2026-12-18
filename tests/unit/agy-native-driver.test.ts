@@ -2151,15 +2151,54 @@ describe("AgyNativeDriver", () => {
 			await driver.createSession();
 			expect(startCascade).toHaveBeenLastCalledWith([expect.stringContaining("proj-local")], {
 				agentPath: localAgentMd,
-				customAgentSpec: undefined,
+				customAgentSpec: expect.objectContaining({
+					promptSectionCustomization: expect.objectContaining({
+						appendPromptSections: expect.any(Array),
+					}),
+				}),
 			});
 
 			driver.setCwd(dirNoLocal);
 			await driver.createSession();
 			expect(startCascade).toHaveBeenLastCalledWith([expect.stringContaining("proj-plain")], {
 				agentPath: fallbackAgentMd,
-				customAgentSpec: undefined,
+				customAgentSpec: expect.objectContaining({
+					promptSectionCustomization: expect.objectContaining({
+						appendPromptSections: expect.any(Array),
+					}),
+				}),
 			});
+		} finally {
+			driver.dispose();
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("quickAskMode 在 customAgentSpec 中补注 OS/cwd、项目 AGENTS.md 并拼接自定义指令", async () => {
+		const root = mkdtempSync(join(tmpdir(), "agy-native-quick-prompt-"));
+		const agentsPath = join(root, "AGENTS.md");
+		writeFileSync(agentsPath, "# 项目规范\n始终先写测试", "utf8");
+		const mock = createMockClient();
+		const driver = new AgyNativeDriver(root, { client: mock.client, quickAskMode: true });
+		try {
+			driver.setSystemPromptAppendix("请用中文回答");
+			await driver.createSession();
+			const opts = mock.startCascade.mock.calls[0]?.[1] as {
+				customAgentSpec?: {
+					promptSectionCustomization?: {
+						appendPromptSections?: Array<{ title?: string; content?: string }>;
+					};
+				};
+			};
+			const sections = opts?.customAgentSpec?.promptSectionCustomization?.appendPromptSections;
+			expect(sections).toHaveLength(1);
+			expect(sections?.[0]?.title).toBe("LenDeck Custom Instructions");
+			const content = sections?.[0]?.content ?? "";
+			expect(content).toContain(`OS: ${process.platform}`);
+			expect(content).toContain(`Current working directory: ${root}`);
+			expect(content).toContain(`<RULE[${agentsPath}]>`);
+			expect(content).toContain("始终先写测试");
+			expect(content.endsWith("请用中文回答")).toBe(true);
 		} finally {
 			driver.dispose();
 			rmSync(root, { recursive: true, force: true });
