@@ -116,15 +116,6 @@ const AGY_THINKING_LEVEL_TO_INT: Record<string, number> = {
 	xhigh: 5,
 	max: 5,
 };
-/** 思考档位 → 模型展示名中的变体后缀（用于自动匹配同系列档位模型变体） */
-const AGY_THINKING_VARIANT_LABEL: Record<string, string> = {
-	minimal: "Minimal",
-	low: "Low",
-	medium: "Medium",
-	high: "High",
-	xhigh: "XHigh",
-	max: "XHigh",
-};
 
 /** pi-web-ui 自身管理的斜杠命令，不交给原生引擎透传（与 agy-acp 对齐） */
 const PI_OWNED_SLASH = new Set([
@@ -735,42 +726,26 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		return typeof mapped === "number" ? mapped : undefined;
 	}
 
-	/**
-	 * 同系列思考档位模型变体自动匹配：
-	 * 仅当 modelConfigCache 中存在同系列对应档位变体时才切换（如 Gemini 4 Neon (Medium) → (High)），
-	 * 匹配不到则保留原模型，仅靠 completionConfigOverride.thinkingLevel 透传。
-	 */
-	private applyThinkingVariantModel(base: AgyModelOrAlias | null): AgyModelOrAlias | null {
-		if (!base) return base;
-		const level = (this.thinkingLevel || "").trim().toLowerCase();
-		if (!level || level === "off") return base;
-		const targetSuffix = AGY_THINKING_VARIANT_LABEL[level];
-		if (!targetSuffix) return base;
+	/** 判断当前模型是否已显式自带思考档位后缀（如 Gemini 4 Hydrogen (Low) / gemini-4-hydrogen-low） */
+	private hasExplicitThinkingVariant(base: AgyModelOrAlias | null): boolean {
+		if (!base) return false;
 		const rawId = resolveModelOrAliasId(base);
-		if (!rawId) return base;
+		if (!rawId) return false;
 		const current = this.cachedModelConfigs.find((entry) => resolveModelOrAliasId(entry.modelOrAlias) === rawId);
 		const currentLabel = current?.label?.trim() ?? "";
-		if (!currentLabel) return base;
-		const familyMatch = /^(.*?)\s*\((?:minimal|low|medium|high|xhigh|max|extra high)\)\s*$/i.exec(currentLabel);
-		if (!familyMatch) return base;
-		const family = familyMatch[1].trim();
-		if (!family) return base;
-		const targetLabel = `${family} (${targetSuffix})`;
-		const matched = this.cachedModelConfigs.find(
-			(entry) => entry.label.trim().toLowerCase() === targetLabel.toLowerCase(),
-		);
-		if (!matched) return base;
-		const matchedRaw = resolveModelOrAliasId(matched.modelOrAlias);
-		if (!matchedRaw || matchedRaw === rawId) return base;
-		return { ...matched.modelOrAlias };
+		if (currentLabel && /\((?:minimal|low|medium|high|xhigh|max|extra high)\)\s*$/i.test(currentLabel)) {
+			return true;
+		}
+		const slug = (this.resolveDisplayModelId(base) || rawId).trim().toLowerCase();
+		return /(?:^|[-_])(minimal|low|medium|high|xhigh|max)$/.test(slug);
 	}
 
-	/** 构建单会话 cascadeConfig：仅按需透传 requestedModel / completionConfigOverride / 权限覆盖 */
+	/** 构建单会话 cascadeConfig：严格尊重用户所选模型，绝不暗中替换为其他变体；仅无内置档位后缀的模型透传 thinkingLevel */
 	private buildCascadeConfig(requestedModel: AgyModelOrAlias | null): Record<string, unknown> {
 		const plannerConfig: Record<string, unknown> = {};
 		if (requestedModel) plannerConfig.requestedModel = requestedModel;
 		const thinkingInt = this.resolveThinkingLevelInt();
-		if (typeof thinkingInt === "number") {
+		if (typeof thinkingInt === "number" && !this.hasExplicitThinkingVariant(requestedModel)) {
 			plannerConfig.completionConfigOverride = { thinkingLevel: thinkingInt };
 		}
 		const preset = AGY_PERMISSION_PRESET_BY_MODE[this.permissionMode] ?? AgyPermissionPreset.TURBO;
@@ -957,7 +932,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			}
 			if (!finished && !this.aborted && !this.disposed && !abortController.signal.aborted) {
 				try {
-					const requestedModel = this.applyThinkingVariantModel(await this.resolveRequestedModelForTurn());
+					const requestedModel = await this.resolveRequestedModelForTurn();
 					turnRequestedModel = requestedModel;
 					const { text: effectiveText, media } = await this.preparePromptAndMedia(prompt, attachments);
 					const customAgentSpec = this.buildCustomAgentSpec();
@@ -1438,7 +1413,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		const clientMessageId = `lendeck-steer-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 		try {
 			this.ensureProjection(target).registerLocalClientMessageId(clientMessageId);
-			const requestedModel = this.applyThinkingVariantModel(await this.resolveRequestedModelForTurn());
+			const requestedModel = await this.resolveRequestedModelForTurn();
 			const { text: effectiveText, media } = await this.preparePromptAndMedia(text, attachments);
 			const customAgentSpec = this.buildCustomAgentSpec();
 			if (this.activeTurn?.seq !== turn.seq || turn.abortController.signal.aborted) {

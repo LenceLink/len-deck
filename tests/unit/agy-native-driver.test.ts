@@ -1034,16 +1034,15 @@ describe("AgyNativeDriver", () => {
 		expect(mock.updatePermissionSettings).not.toHaveBeenCalled();
 	});
 
-	it("思考档位 supportsThinkingLevels 与 completionConfigOverride.thinkingLevel 透传，并自动匹配同系列模型变体", async () => {
+	it("思考档位绝不自动篡改已带档位后缀的模型，仅对无内置档位后缀的模型透传 completionConfigOverride.thinkingLevel", async () => {
 		const mock = createMockClient();
 		mock.getModelConfigData.mockResolvedValue({
 			clientModelConfigs: [
-				{ label: "Gemini 4 Neon (Low)", modelOrAlias: { model: "MODEL_LOW" } },
-				{ label: "Gemini 4 Neon (Medium)", modelOrAlias: { model: "MODEL_MED" } },
-				{ label: "Gemini 4 Neon (High)", modelOrAlias: { model: "MODEL_HIGH" } },
-				{ label: "Claude Sonnet 5.5 (Low)", modelOrAlias: { model: "MODEL_CLAUDE" } },
+				{ label: "Gemini 4 Hydrogen (Low)", modelOrAlias: { model: "MODEL_LOW" } },
+				{ label: "Gemini 4 Hydrogen (XHigh)", modelOrAlias: { model: "MODEL_XHIGH" } },
+				{ label: "Gemini 4 Flash", modelOrAlias: { model: "MODEL_FLASH" } },
 			],
-			defaultOverrideModelConfig: { modelOrAlias: { model: "MODEL_MED" } },
+			defaultOverrideModelConfig: { modelOrAlias: { model: "MODEL_LOW" } },
 		});
 		const driver = new AgyNativeDriver("/tmp/agy-native-project", { client: mock.client });
 		expect(driver.capabilities.supportsThinkingLevels).toBe(true);
@@ -1053,20 +1052,21 @@ describe("AgyNativeDriver", () => {
 		autoCompleteTurn(mock);
 		const { sink } = createRecordingSink();
 
-		await driver.setModel("Gemini 4 Neon (Medium)");
-		driver.setThinkingLevel("high");
+		// 已明确选定带档位后缀的模型（Low）时，即便全局 thinkingLevel=xhigh，也不得偷换模型或强塞 override
+		await driver.setModel("Gemini 4 Hydrogen (Low)");
+		driver.setThinkingLevel("xhigh");
 		await driver.sendPrompt("hi", undefined, sink);
 		let cfg = getCascadeConfig(mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0]);
-		expect(cfg.plannerConfig?.requestedModel).toEqual({ model: "MODEL_HIGH" });
-		expect(cfg.plannerConfig?.completionConfigOverride?.thinkingLevel).toBe(3);
+		expect(cfg.plannerConfig?.requestedModel).toEqual({ model: "MODEL_LOW" });
+		expect(cfg.plannerConfig?.completionConfigOverride).toBeUndefined();
 
-		// 无对应变体时保留原模型，仅靠 completionConfigOverride 透传（minimal → 4）
-		await driver.setModel("Claude Sonnet 5.5 (Low)");
-		driver.setThinkingLevel("minimal");
+		// 无内置档位后缀的模型正常透传 completionConfigOverride.thinkingLevel（high → 3）
+		await driver.setModel("Gemini 4 Flash");
+		driver.setThinkingLevel("high");
 		await driver.sendPrompt("hi", undefined, sink);
 		cfg = getCascadeConfig(mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0]);
-		expect(cfg.plannerConfig?.requestedModel).toEqual({ model: "MODEL_CLAUDE" });
-		expect(cfg.plannerConfig?.completionConfigOverride?.thinkingLevel).toBe(4);
+		expect(cfg.plannerConfig?.requestedModel).toEqual({ model: "MODEL_FLASH" });
+		expect(cfg.plannerConfig?.completionConfigOverride?.thinkingLevel).toBe(3);
 
 		// off 不透传 completionConfigOverride
 		driver.setThinkingLevel("off");
