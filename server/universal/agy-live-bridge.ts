@@ -145,17 +145,33 @@ export interface StartAgyLiveBridgeOptions {
  * - 若当前本端未发现存活的 `agy server`，立即调用 `onFallback` 并返回 false；
  * - 建连成功后持续按节流节奏经 `host.flushSnapshot()` 推送最新投影给 `UniversalRoomHub`。
  */
+/**
+ * 判断指定会话是否允许启用 ConnectRPC 实时流旁观（唯一判定源）：
+ * - 仅限外部原生 Antigravity 镜像会话（`agy-*`），禁止对 LenDeck 自建 `uconv-*` 会话全量覆写消息（会破坏 `u-*`/`a-*` ID 与 `turnDiffs` 锚点）；
+ * - 禁止对独立 `agy acp` 子进程驱动的会话（`agy-quick` / `driver.id === "agy-acp"`）订阅共享 `cli-server`，避免跨进程状态滞后覆写历史。
+ */
+export function canUseAgyLiveBridge(
+	host: Pick<AgyWakeupHost, "disposed" | "engine" | "driver">,
+	conv: UniversalConversation | null | undefined,
+): boolean {
+	if (!conv?.driverSessionId || conv.isEphemeral || host.disposed) return false;
+	if (!conv.id.startsWith("agy-")) return false;
+	if (host.driver?.id === "agy-acp") return false;
+	if (host.engine === "agy-quick" || conv.engine === "agy-quick") return false;
+	return true;
+}
+
 export async function startAgyLiveBridge(
 	host: AgyWakeupHost,
 	conv: UniversalConversation,
 	cwd: string,
 	options: StartAgyLiveBridgeOptions = {},
 ): Promise<boolean> {
-	if (!conv?.driverSessionId || conv.isEphemeral || host.disposed) {
+	if (!canUseAgyLiveBridge(host, conv)) {
 		options.onFallback?.();
 		return false;
 	}
-	const driverSessionId = conv.driverSessionId;
+	const driverSessionId = conv.driverSessionId!;
 	const map = bridgesOf(host);
 	const existing = map.get(conv.id);
 	if (existing && !existing.stopped && existing.driverSessionId === driverSessionId) {
@@ -239,9 +255,13 @@ export async function startAgyLiveBridge(
 		const nextWorking = projected.isWorking;
 		const workingChanged = prevWorking !== nextWorking;
 
-		// 仅当拥有完整基线（或当前会话原本为空）且产出有效步骤时覆写消息，避免稀疏局部帧清空历史
+		// 仅当拥有完整基线（或当前会话原本为空）、未落后于已同步水位线且产出有效步骤时覆写消息，
+		// 避免稀疏局部帧或跨进程滞后快照清空/回退历史消息
 		let messagesChanged = false;
-		const canReplaceMessages = entry.projection.hasCompleteBaseline() || liveConv.messages.length === 0;
+		const syncedStep = typeof liveConv.agySyncedStep === "number" ? liveConv.agySyncedStep : -1;
+		const isStaleProjection = liveConv.messages.length > 0 && syncedStep >= 0 && projected.maxStepIndex < syncedStep;
+		const canReplaceMessages =
+			!isStaleProjection && (entry.projection.hasCompleteBaseline() || liveConv.messages.length === 0);
 		if (canReplaceMessages && projected.messages.length > 0) {
 			const mergedMessages = preserveExistingMessageStats(liveConv.messages, projected.messages);
 			messagesChanged = host.hasAgyMessagesChanged(liveConv.messages, mergedMessages);

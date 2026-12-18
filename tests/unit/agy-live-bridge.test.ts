@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgyConnectClient, AgyStateUpdateEnvelope } from "../../server/universal/agy-connect-client.js";
 import {
+	canUseAgyLiveBridge,
 	claimAgyDriverStream,
 	hasActiveAgyLiveBridge,
 	isAgyDriverStreamClaimed,
@@ -322,5 +323,52 @@ describe("agy-live-bridge", () => {
 		resolveProbe(true);
 		await expect(startPromise).resolves.toBe(false);
 		expect(streamSpy).not.toHaveBeenCalled();
+	});
+
+	it("拒绝 uconv-*、agy-quick 与 agy-acp 会话启动 live bridge，防止跨进程覆盖消息", async () => {
+		const { client, hasLiveServer, streamAgentState } = makeClient(true);
+		const onFallback = vi.fn();
+
+		const uconv = makeConv("uconv-1797572705009-1a08f567", "sess-uconv");
+		const uconvHost = makeHost(uconv);
+		expect(canUseAgyLiveBridge(uconvHost, uconv)).toBe(false);
+		await expect(startAgyLiveBridge(uconvHost, uconv, "/w", { client, onFallback })).resolves.toBe(false);
+
+		const quickConv = makeConv("agy-quick-mirror", "sess-quick");
+		quickConv.engine = "agy-quick";
+		const quickHost = makeHost(quickConv);
+		quickHost.engine = "agy-quick";
+		expect(canUseAgyLiveBridge(quickHost, quickConv)).toBe(false);
+		await expect(startAgyLiveBridge(quickHost, quickConv, "/w", { client, onFallback })).resolves.toBe(false);
+
+		const acpConv = makeConv("agy-acp-mirror", "sess-acp");
+		const acpHost = makeHost(acpConv);
+		acpHost.driver = { id: "agy-acp" };
+		expect(canUseAgyLiveBridge(acpHost, acpConv)).toBe(false);
+		await expect(startAgyLiveBridge(acpHost, acpConv, "/w", { client, onFallback })).resolves.toBe(false);
+
+		expect(hasLiveServer).not.toHaveBeenCalled();
+		expect(streamAgentState).not.toHaveBeenCalled();
+		expect(onFallback).toHaveBeenCalledTimes(3);
+	});
+
+	it("滞后投影（maxStepIndex < agySyncedStep）不得覆写已有历史消息", async () => {
+		const conv = makeConv("agy-stale", "sess-stale");
+		conv.agySyncedStep = 10;
+		conv.messages = [
+			{ id: "agy-u-0", role: "user", content: [{ type: "text", text: "第一轮" }], timestamp: 1000 },
+			{ id: "agy-a-1", role: "assistant", content: [{ type: "text", text: "回复一" }], timestamp: 1001 },
+			{ id: "agy-u-9", role: "user", content: [{ type: "text", text: "后续问题" }], timestamp: 2000 },
+			{ id: "agy-a-10", role: "assistant", content: [{ type: "text", text: "后续回复" }], timestamp: 2001 },
+		] as UniversalConversation["messages"];
+		const host = makeHost(conv);
+		const { client, calls } = makeClient();
+		await startAgyLiveBridge(host, conv, "/w", { client, flushIntervalMs: 5 });
+
+		// 推送仅含 step 0..1 的完整基线（maxStepIndex=1 < agySyncedStep=10）：必须拒绝覆写
+		calls[0].onUpdate(runningFrame);
+		expect(conv.messages.map((m) => m.id)).toEqual(["agy-u-0", "agy-a-1", "agy-u-9", "agy-a-10"]);
+		expect(conv.agySyncedStep).toBe(10);
+		stopAgyLiveBridge(host, "agy-stale");
 	});
 });

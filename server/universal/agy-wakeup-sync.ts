@@ -15,6 +15,7 @@ import {
 } from "./agy-session-sync.js";
 import type { UniversalConversation } from "./universal-types.js";
 import {
+	canUseAgyLiveBridge,
 	hasActiveAgyLiveBridge,
 	startAgyLiveBridge,
 	stopAllAgyLiveBridges,
@@ -495,6 +496,7 @@ export function watchAgyTranscript(
 		const now = Date.now();
 		if (
 			process.env.VITEST !== "true" &&
+			canUseAgyLiveBridge(host, conv) &&
 			!hasActiveAgyLiveBridge(host, conv.id) &&
 			now - (existing.lastBridgeAttemptAt ?? 0) >= 15_000
 		) {
@@ -548,8 +550,8 @@ export function watchAgyTranscript(
 	}, 2000);
 	entry.pollTimer.unref?.();
 	watchers.set(conv.id, entry);
-	// 尝试建立 ConnectRPC 实时流旁观：命中时自动抑制 transcript 轮询争写，不可用时无缝保持现有轮询兜底
-	if (process.env.VITEST !== "true") {
+	// 尝试建立 ConnectRPC 实时流旁观：仅对外部原生 agy-* 镜像生效，命中时抑制 transcript 轮询争写，不可用时保持现有轮询兜底
+	if (process.env.VITEST !== "true" && canUseAgyLiveBridge(host, conv)) {
 		entry.lastBridgeAttemptAt = Date.now();
 		void startAgyLiveBridge(host, conv, cwd);
 	}
