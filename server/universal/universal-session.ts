@@ -2163,22 +2163,7 @@ export class UniversalSession implements DispatchSession {
 					}
 					// 将 agy 的 update_steps 或 Claude 的 TodoWrite 同步到现有 PlanBoard（保留原工具调用行）
 					if (toolName === "update_steps" && Array.isArray(args.steps)) {
-						const steps: PlanStep[] = args.steps
-							.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
-							.map((item, idx) => {
-								const rawStatus = String(item.status ?? "pending");
-								const status: PlanStepStatus =
-									rawStatus === "in_progress" || rawStatus === "done" || rawStatus === "failed"
-										? rawStatus
-										: rawStatus === "skipped" || rawStatus === "completed"
-											? "done"
-											: "pending";
-								return {
-									id: `step-${idx + 1}`,
-									title: String(item.title ?? ""),
-									status,
-								};
-							});
+						const steps = this.parseUpdateStepsArgs(args.steps);
 						this.applyPlanStepsToBoard(conv.id, turn, steps);
 					} else if (toolName === "TodoWrite" && Array.isArray(args.todos)) {
 						const steps: PlanStep[] = args.todos
@@ -6244,6 +6229,34 @@ export class UniversalSession implements DispatchSession {
 			this.send(msg);
 		}
 		this.broadcastPeerDelta?.(cwd || this.cwd, convId, msg);
+	}
+
+	private parseUpdateStepsArgs(rawSteps: unknown): PlanStep[] {
+		if (!Array.isArray(rawSteps)) return [];
+		return rawSteps
+			.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object")
+			.map((item, idx) => {
+				const rawStatus = String(item.status ?? "pending");
+				const status: PlanStepStatus =
+					rawStatus === "in_progress" || rawStatus === "done" || rawStatus === "failed"
+						? rawStatus
+						: rawStatus === "skipped" || rawStatus === "completed"
+							? "done"
+							: "pending";
+				return {
+					id: `step-${idx + 1}`,
+					title: String(item.title ?? ""),
+					status,
+				};
+			});
+	}
+
+	/** 外部原生会话/后台唤醒流推送 update_steps 时同步任务面板 */
+	private syncAgyPlanSteps(convId: string, rawSteps: unknown): void {
+		const steps = this.parseUpdateStepsArgs(rawSteps);
+		if (steps.length > 0) {
+			this.applyPlanStepsToBoard(convId, { cwd: this.cwd }, steps);
+		}
 	}
 
 	private applyPlanStepsToBoard(convId: string, turn: { planTouched?: boolean; cwd: string }, steps: PlanStep[]): void {

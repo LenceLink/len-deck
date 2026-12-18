@@ -82,6 +82,8 @@ export interface AgyWakeupHost {
 	) => void;
 	/** 外部原生会话待交互已在终端侧处理完毕时同步消框 */
 	onAgyExternalInteractionResolved?: (convId: string, requestId: string, kind: "approval" | "question") => void;
+	/** 外部原生会话/后台唤醒流推送 update_steps 时同步任务面板 */
+	syncAgyPlanSteps?: (convId: string, rawSteps: unknown) => void;
 	store: {
 		loadConversation(cwd: string, convId: string): UniversalConversation | null | undefined;
 		queueWrite(cwd: string, conv: UniversalConversation): void;

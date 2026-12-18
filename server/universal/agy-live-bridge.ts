@@ -489,15 +489,26 @@ export async function startAgyLiveBridge(
 
 		const onUpdate = (update: AgyStateUpdateEnvelope) => {
 			if (entry.stopped || host.disposed) return;
+			const wasActive = entry.active;
 			receivedAnyUpdate = true;
 			entry.connecting = false;
 			entry.active = true;
 			const deltas = entry.projection.applyEnvelope(update);
 			if (!host.isConvStreaming(entry.convId) && !isAgyDriverStreamClaimed(entry.driverSessionId)) {
+				let latestPlanSteps: unknown = null;
 				for (const delta of deltas) {
 					if (delta.type === "background_tasks") {
 						host.syncAgyBackgroundTasks?.(entry.convId, delta.tasks);
+					} else if (
+						delta.type === "tool_start" &&
+						delta.toolName === "update_steps" &&
+						Array.isArray(delta.args?.steps)
+					) {
+						latestPlanSteps = delta.args.steps;
 					}
+				}
+				if (latestPlanSteps && (wasActive || entry.projection.isRunning())) {
+					host.syncAgyPlanSteps?.(entry.convId, latestPlanSteps);
 				}
 				const liveConv = host.conversations.get(entry.convId) ?? entry.conv;
 				if (liveConv && liveConv.driverSessionId === entry.driverSessionId) {

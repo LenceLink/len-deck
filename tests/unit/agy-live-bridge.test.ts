@@ -492,4 +492,54 @@ describe("agy-live-bridge", () => {
 		expect(resolved).toEqual([{ requestId: questions[0].requestId, kind: "question" }]);
 		stopAgyLiveBridge(host, "agy-ext-ui");
 	});
+
+	it("外部旁观/后台唤醒流收到 update_steps 时同步任务面板", async () => {
+		const conv = makeConv("agy-plan", "sess-plan");
+		const syncedPlans: unknown[] = [];
+		const host = {
+			...makeHost(conv),
+			syncAgyPlanSteps: (_cid: string, rawSteps: unknown) => syncedPlans.push(rawSteps),
+		} as unknown as AgyWakeupHost;
+		const { client, calls } = makeClient();
+		await startAgyLiveBridge(host, conv, "/w", { client, flushIntervalMs: 5 });
+
+		calls[0].onUpdate({
+			update: {
+				status: "CASCADE_RUN_STATUS_RUNNING",
+				mainTrajectoryUpdate: {
+					stepsUpdate: {
+						indices: [0],
+						steps: [
+							{
+								type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+								status: "CORTEX_STEP_STATUS_DONE",
+								plannerResponse: {
+									toolCalls: [
+										{
+											id: "tc-plan-1",
+											name: "update_steps",
+											argumentsJson: JSON.stringify({
+												steps: [
+													{ title: "Step 1", status: "done" },
+													{ title: "Step 2", status: "in_progress" },
+												],
+											}),
+										},
+									],
+								},
+							},
+						],
+						totalLength: 1,
+					},
+				},
+			},
+		});
+
+		expect(syncedPlans).toHaveLength(1);
+		expect(syncedPlans[0]).toEqual([
+			{ title: "Step 1", status: "done" },
+			{ title: "Step 2", status: "in_progress" },
+		]);
+		stopAgyLiveBridge(host, "agy-plan");
+	});
 });
