@@ -3057,15 +3057,21 @@ export class UniversalSession implements DispatchSession {
 		return this.isConvStreamingLocal(convId) || Boolean(this.findStreamingPeer?.(this.cwd, convId));
 	}
 
-	/** 按底层 driverSessionId 查找非子代理会话（优先当前激活会话） */
-	private findConversationByDriverSessionId(driverSessionId: string): UniversalConversation | undefined {
+	/** 按底层 driverSessionId 查找会话（优先当前激活会话；按需允许原生 agy-* 子代理走实时副作用同步） */
+	private findConversationByDriverSessionId(
+		driverSessionId: string,
+		options?: { includeAgySubagent?: boolean },
+	): UniversalConversation | undefined {
 		const sid = driverSessionId.trim();
 		if (!sid) return undefined;
-		if (this.activeConv && this.activeConv.driverSessionId === sid && !this.activeConv.isSubagent) {
+		const allowSubagent = options?.includeAgySubagent === true;
+		const matches = (conv: UniversalConversation) =>
+			conv.driverSessionId === sid && (!conv.isSubagent || (allowSubagent && conv.id.startsWith("agy-")));
+		if (this.activeConv && matches(this.activeConv)) {
 			return this.activeConv;
 		}
 		for (const conv of this.conversations.values()) {
-			if (conv.driverSessionId === sid && !conv.isSubagent) {
+			if (matches(conv)) {
 				return conv;
 			}
 		}
@@ -3093,17 +3099,17 @@ export class UniversalSession implements DispatchSession {
 		if (driver.id === "agy" && typeof nativeDriver.setExternalSideEffectsListener === "function") {
 			nativeDriver.setExternalSideEffectsListener({
 				onBackgroundTasks: (cascadeId, tasks) => {
-					const conv = this.findConversationByDriverSessionId(cascadeId);
+					const conv = this.findConversationByDriverSessionId(cascadeId, { includeAgySubagent: true });
 					if (!conv || conv.isEphemeral || this.isConvStreaming(conv.id)) return;
 					this.syncAgyBackgroundTasks(conv.id, tasks);
 				},
 				onPlanSteps: (cascadeId, rawSteps) => {
-					const conv = this.findConversationByDriverSessionId(cascadeId);
+					const conv = this.findConversationByDriverSessionId(cascadeId, { includeAgySubagent: true });
 					if (!conv || conv.isEphemeral || this.isConvStreaming(conv.id)) return;
 					this.syncAgyPlanSteps(conv.id, rawSteps);
 				},
 				onApprovalRequest: (cascadeId, requestId, toolName, params) => {
-					const conv = this.findConversationByDriverSessionId(cascadeId);
+					const conv = this.findConversationByDriverSessionId(cascadeId, { includeAgySubagent: true });
 					if (!conv || conv.isEphemeral || this.isConvStreaming(conv.id)) return false;
 					this.requestApproval(requestId, toolName, params, driver, {
 						idPrefix: "ua-",
@@ -3113,7 +3119,7 @@ export class UniversalSession implements DispatchSession {
 					return true;
 				},
 				onQuestionRequest: (cascadeId, requestId, questions) => {
-					const conv = this.findConversationByDriverSessionId(cascadeId);
+					const conv = this.findConversationByDriverSessionId(cascadeId, { includeAgySubagent: true });
 					if (!conv || conv.isEphemeral || this.isConvStreaming(conv.id)) return false;
 					this.requestQuestion(requestId, questions, driver, {
 						idPrefix: "uq-",
@@ -3123,12 +3129,12 @@ export class UniversalSession implements DispatchSession {
 					return true;
 				},
 				onInteractionResolved: (cascadeId, requestId, kind) => {
-					const conv = this.findConversationByDriverSessionId(cascadeId);
+					const conv = this.findConversationByDriverSessionId(cascadeId, { includeAgySubagent: true });
 					if (!conv) return;
 					this.onAgyExternalInteractionResolved(conv.id, requestId, kind);
 				},
 				onStreamFallback: (cascadeId) => {
-					const conv = this.findConversationByDriverSessionId(cascadeId);
+					const conv = this.findConversationByDriverSessionId(cascadeId, { includeAgySubagent: true });
 					if (!conv || conv.isEphemeral || this.disposed) return;
 					watchAgyTranscript(this as unknown as AgyWakeupHost, conv, conv.cwd || this.cwd, {
 						forceTranscriptFallback: true,

@@ -182,7 +182,7 @@ export function stopAgyWatcher(host: AgyWakeupHost, convId: string): void {
  */
 export function stopAllAgyWatchers(host: AgyWakeupHost): void {
 	for (const conv of host.conversations.values()) {
-		if (conv?.driverSessionId && !conv.isSubagent) {
+		if (conv?.driverSessionId && (!conv.isSubagent || conv.id.startsWith("agy-"))) {
 			host.driver?.detachExternalSession?.(conv.driverSessionId);
 		}
 	}
@@ -517,11 +517,13 @@ export function applyAgyNativeExternalSnapshot(
 	if (host.disposed || !cascadeId) return false;
 	let liveConv: UniversalConversation | undefined;
 	const active = host.activeConvId ? host.conversations.get(host.activeConvId) : undefined;
-	if (active && active.driverSessionId === cascadeId && !active.isSubagent) {
+	const canMatchConv = (c: UniversalConversation) =>
+		c.driverSessionId === cascadeId && (!c.isSubagent || c.id.startsWith("agy-"));
+	if (active && canMatchConv(active)) {
 		liveConv = active;
 	} else {
 		for (const conv of host.conversations.values()) {
-			if (conv.driverSessionId === cascadeId && !conv.isSubagent) {
+			if (canMatchConv(conv)) {
 				liveConv = conv;
 				break;
 			}

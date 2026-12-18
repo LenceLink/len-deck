@@ -3031,4 +3031,54 @@ describe("AgyNativeDriver", () => {
 		});
 		expect(complete?.costUSD).toBe(0.05);
 	});
+
+	it("applyAgyNativeExternalSnapshot 支持原生 agy-* 子代理会话实时流刷新", () => {
+		const subConv = {
+			id: "agy-sub-1",
+			driverSessionId: "cas-sub-1",
+			isSubagent: true,
+			subagentParentId: "agy-root-1",
+			title: "Researcher",
+			cwd: "/tmp/proj",
+			messages: [],
+			agySyncedStep: -1,
+			createdAt: 1,
+			updatedAt: 1,
+		} as unknown as UniversalConversation;
+		const flushSnapshot = vi.fn();
+		const host = {
+			disposed: false,
+			conversations: new Map([[subConv.id, subConv]]),
+			agyRollbackSyncSuppressed: new Set<string>(),
+			activeConvId: subConv.id,
+			currentModel: "agy/default",
+			store: { loadConversation: vi.fn(), queueWrite: vi.fn() },
+			isConvStreaming: () => false,
+			flushSnapshot,
+			refreshSessions: vi.fn().mockResolvedValue(undefined),
+			hasAgyMessagesChanged: (a: unknown[], b: unknown[]) => JSON.stringify(a) !== JSON.stringify(b),
+			reconcileAgyStatsFromMessages: () => false,
+		} as unknown as AgyWakeupHost;
+
+		const updated = applyAgyNativeExternalSnapshot(host, "cas-sub-1", {
+			conversationId: "cas-sub-1",
+			status: "CASCADE_RUN_STATUS_RUNNING",
+			isWorking: true,
+			fullyIdle: false,
+			hasCompleteBaseline: true,
+			maxStepIndex: 0,
+			messages: [
+				{
+					id: "agy-live-a-0",
+					role: "assistant",
+					content: [{ type: "text", text: "子代理实时输出中..." }],
+					timestamp: 100,
+				},
+			],
+		});
+		expect(updated).toBe(true);
+		expect(subConv.externalWorking).toBe(true);
+		expect(subConv.messages).toHaveLength(1);
+		expect(flushSnapshot).toHaveBeenCalledWith(true);
+	});
 });
