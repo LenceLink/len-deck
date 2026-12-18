@@ -9,6 +9,7 @@ import type { AgentEventSink, DriverModelInfo } from "../../server/universal/dri
 import { AgyNativeDriver } from "../../server/universal/drivers/agy-native.js";
 import {
 	applyAgyNativeExternalSnapshot,
+	hasAgyMessagesChanged,
 	setDriverSessionId,
 	stopAgyWatcher,
 	type AgyWakeupHost,
@@ -1928,5 +1929,86 @@ describe("AgyNativeDriver", () => {
 		detachExternalSession.mockClear();
 		setDriverSessionId(host, conv, "cas-new-2");
 		expect(detachExternalSession).toHaveBeenCalledWith("cas-old-1");
+	});
+
+	it("外部终态帧正文不变但补齐 durationMs/genDurationMs/usage 时必须落盘更新，防止 Worked 归零", () => {
+		const conv: any = {
+			id: "uconv-duration-1",
+			cwd: "/tmp/proj",
+			engine: "agy",
+			driverSessionId: "cas-dur-1",
+			agySyncedStep: 12,
+			messages: [
+				{ id: "u-1", role: "user", content: [{ type: "text", text: "旧问" }], timestamp: 1000 },
+				{ id: "a-1", role: "assistant", content: [{ type: "text", text: "旧答" }], timestamp: 1100 },
+			],
+		};
+		const queueWrite = vi.fn();
+		const flushSnapshot = vi.fn();
+		const host: AgyWakeupHost = {
+			disposed: false,
+			currentModel: "",
+			activeConvId: conv.id,
+			conversations: new Map([[conv.id, conv]]),
+			driver: { id: "agy" },
+			store: { queueWrite } as any,
+			agyRollbackSyncSuppressed: new Set(),
+			isConvStreaming: () => false,
+			hasAgyMessagesChanged,
+			reconcileAgyStatsFromMessages: () => false,
+			flushSnapshot,
+			refreshSessions: vi.fn().mockResolvedValue(undefined),
+		};
+
+		// 1) 流式运行态帧：正文已完整且带 ttftMs，但尚未有 completedAt（无 durationMs/usage）
+		applyAgyNativeExternalSnapshot(host, "cas-dur-1", {
+			conversationId: "cas-dur-1",
+			status: "CASCADE_RUN_STATUS_RUNNING",
+			isWorking: true,
+			fullyIdle: false,
+			hasCompleteBaseline: true,
+			maxStepIndex: 14,
+			messages: [
+				{ id: "agy-live-u-13", role: "user", content: [{ type: "text", text: "你是谁" }], timestamp: 2000 },
+				{
+					id: "agy-live-a-14",
+					role: "assistant",
+					content: [{ type: "text", text: "我是 Antigravity" }],
+					timestamp: 2077,
+					model: "claude-sonnet-5-5-low",
+					ttftMs: 949,
+				},
+			],
+		});
+		expect(conv.messages[3]?.durationMs).toBeUndefined();
+
+		// 2) 终态帧：正文完全未变，仅补齐 durationMs / genDurationMs / usage
+		applyAgyNativeExternalSnapshot(host, "cas-dur-1", {
+			conversationId: "cas-dur-1",
+			status: "CASCADE_RUN_STATUS_IDLE",
+			isWorking: false,
+			fullyIdle: true,
+			hasCompleteBaseline: true,
+			maxStepIndex: 14,
+			messages: [
+				{ id: "agy-live-u-13", role: "user", content: [{ type: "text", text: "你是谁" }], timestamp: 2000 },
+				{
+					id: "agy-live-a-14",
+					role: "assistant",
+					content: [{ type: "text", text: "我是 Antigravity" }],
+					timestamp: 2077,
+					model: "claude-sonnet-5-5-low",
+					ttftMs: 949,
+					durationMs: 2280,
+					genDurationMs: 1331,
+					usage: { inputTokens: 442, outputTokens: 120, cacheReadTokens: 23885, cacheWriteTokens: 0 },
+				},
+			],
+		});
+
+		expect(conv.messages[3]?.durationMs).toBe(2280);
+		expect(conv.messages[3]?.genDurationMs).toBe(1331);
+		expect(conv.messages[3]?.usage?.outputTokens).toBe(120);
+		expect(queueWrite).toHaveBeenCalled();
 	});
 });

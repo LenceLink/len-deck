@@ -187,14 +187,39 @@ export function stopAllAgyWatchers(host: AgyWakeupHost): void {
 }
 
 /**
- * 比较两组 agy 重建消息是否存在实质变化（覆盖中间历史消息被改写的场景）
+ * 比较两组 agy 重建/投影消息是否存在实质变化（覆盖中间历史消息改写及终态补齐耗时/用量/模型等元数据）
  */
 export function hasAgyMessagesChanged(prevMsgs: UiMessage[], nextMsgs: UiMessage[]): boolean {
 	if (prevMsgs.length !== nextMsgs.length) return true;
 	for (let i = 0; i < prevMsgs.length; i++) {
 		const a = prevMsgs[i];
 		const b = nextMsgs[i];
-		if (a.id !== b.id || a.role !== b.role) return true;
+		if (
+			a.id !== b.id ||
+			a.role !== b.role ||
+			a.durationMs !== b.durationMs ||
+			a.ttftMs !== b.ttftMs ||
+			a.genDurationMs !== b.genDurationMs ||
+			a.tokensPerSec !== b.tokensPerSec ||
+			a.model !== b.model ||
+			a.stopReason !== b.stopReason ||
+			a.errorMessage !== b.errorMessage
+		) {
+			return true;
+		}
+		const au = a.usage;
+		const bu = b.usage;
+		if (Boolean(au) !== Boolean(bu)) return true;
+		if (
+			au &&
+			bu &&
+			(au.inputTokens !== bu.inputTokens ||
+				au.outputTokens !== bu.outputTokens ||
+				au.cacheReadTokens !== bu.cacheReadTokens ||
+				au.cacheWriteTokens !== bu.cacheWriteTokens)
+		) {
+			return true;
+		}
 		const ac = a.content;
 		const bc = b.content;
 		if (ac.length !== bc.length) return true;
@@ -203,6 +228,7 @@ export function hasAgyMessagesChanged(prevMsgs: UiMessage[], nextMsgs: UiMessage
 			const bb = bc[j] as Record<string, unknown>;
 			if (ab.type !== bb.type) return true;
 			if (ab.text !== bb.text || ab.thinking !== bb.thinking) return true;
+			if (ab.type === "thinking" && ab.durationMs !== bb.durationMs) return true;
 			if (ab.type === "toolCall" || bb.type === "toolCall") {
 				if (ab.id !== bb.id || ab.name !== bb.name) return true;
 				if (JSON.stringify(ab.arguments ?? null) !== JSON.stringify(bb.arguments ?? null)) return true;
