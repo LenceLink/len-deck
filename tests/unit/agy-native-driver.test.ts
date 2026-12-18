@@ -1560,4 +1560,101 @@ describe("AgyNativeDriver", () => {
 		expect(events.some((e) => e.name === "onTurnComplete")).toBe(true);
 		expect(events.some((e) => e.name === "onError")).toBe(false);
 	});
+
+	it("外部原生 agy TUI 在两轮之间推进新步骤后，热续聊快进首帧基线不得重放外部旧回复或提前结束", async () => {
+		const mock = createMockClient();
+		const driver = new AgyNativeDriver("/tmp/agy-native-interleave", { client: mock.client });
+
+		// 第 1 轮：本端正常完成 step 0/1
+		mock.sendCascadeUserMessage.mockImplementationOnce(async () => {
+			const stream = mock.streams.at(-1)!;
+			stream.onUpdate(
+				envelope({
+					conversationId: "cascade-new",
+					status: "CASCADE_RUN_STATUS_RUNNING",
+					fullyIdle: false,
+					mainTrajectoryUpdate: {
+						stepsUpdate: {
+							indices: [0, 1],
+							totalLength: 2,
+							steps: [
+								{ type: "CORTEX_STEP_TYPE_USER_INPUT", userInput: { items: [{ text: "第一轮" }] } },
+								{ type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", plannerResponse: { response: "第一轮回复" } },
+							],
+						},
+					},
+				}),
+			);
+			stream.onUpdate(envelope({ conversationId: "cascade-new", status: "CASCADE_RUN_STATUS_IDLE", fullyIdle: true }));
+			return {};
+		});
+		const turn1 = createRecordingSink();
+		await driver.sendPrompt("第一轮", undefined, turn1.sink);
+		expect(turn1.events.filter((e) => e.name === "onTextDelta").map((e) => e.args[0])).toEqual(["第一轮回复"]);
+
+		// 模拟外部原生 TUI 在此期间发了 step 2/3；第 2 轮建流后服务端先推完整基线（含 step 0..3 + IDLE）
+		mock.streamAgentState.mockImplementationOnce((_cascadeId, onUpdate, opts) => {
+			return new Promise<void>((resolve) => {
+				const finish = () => resolve();
+				opts?.signal?.addEventListener("abort", finish, { once: true });
+				mock.streams.push({ conversationId: _cascadeId, onUpdate, options: opts, close: finish });
+				// 建流后立刻推首帧完整基线（含外部新增的 step 2/3 与 IDLE）
+				queueMicrotask(() => {
+					onUpdate(
+						envelope({
+							conversationId: "cascade-new",
+							status: "CASCADE_RUN_STATUS_IDLE",
+							fullyIdle: true,
+							mainTrajectoryUpdate: {
+								stepsUpdate: {
+									indices: [0, 1, 2, 3],
+									totalLength: 4,
+									steps: [
+										{ type: "CORTEX_STEP_TYPE_USER_INPUT", userInput: { items: [{ text: "第一轮" }] } },
+										{ type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", plannerResponse: { response: "第一轮回复" } },
+										{ type: "CORTEX_STEP_TYPE_USER_INPUT", userInput: { items: [{ text: "外部hi" }] } },
+										{ type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", plannerResponse: { response: "外部旧回复" } },
+									],
+								},
+							},
+						}),
+					);
+				});
+			});
+		});
+
+		mock.sendCascadeUserMessage.mockImplementationOnce(async (req) => {
+			const stream = mock.streams.at(-1)!;
+			stream.onUpdate(
+				envelope({
+					conversationId: "cascade-new",
+					status: "CASCADE_RUN_STATUS_RUNNING",
+					fullyIdle: false,
+					mainTrajectoryUpdate: {
+						stepsUpdate: {
+							indices: [4, 5],
+							totalLength: 6,
+							steps: [
+								{
+									type: "CORTEX_STEP_TYPE_USER_INPUT",
+									userInput: { items: [{ text: "你是谁" }], clientMessageId: req.clientMessageId },
+								},
+								{ type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", plannerResponse: { response: "本轮真实回复" } },
+							],
+						},
+					},
+				}),
+			);
+			stream.onUpdate(envelope({ conversationId: "cascade-new", status: "CASCADE_RUN_STATUS_IDLE", fullyIdle: true }));
+			return {};
+		});
+
+		const turn2 = createRecordingSink();
+		await driver.sendPrompt("你是谁", undefined, turn2.sink);
+
+		// 绝不能把 step 3 的 "外部旧回复" 发射出来，必须只收到 "本轮真实回复"
+		expect(turn2.events.filter((e) => e.name === "onTextDelta").map((e) => e.args[0])).toEqual(["本轮真实回复"]);
+		expect(turn2.events.some((e) => e.name === "onTurnComplete")).toBe(true);
+		expect(turn2.events.some((e) => e.name === "onError")).toBe(false);
+	});
 });

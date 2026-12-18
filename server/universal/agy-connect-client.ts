@@ -945,6 +945,25 @@ export class AgyConnectClient {
 		);
 	}
 
+	/** 读取指定会话的完整步骤列表（用于补齐 transcript.jsonl 缺失的毫秒级时间戳与耗时） */
+	async getCascadeTrajectorySteps(
+		cascadeId: string,
+		options?: { autoStart?: boolean; signal?: AbortSignal; timeoutMs?: number },
+	): Promise<Record<string, unknown>[]> {
+		const resp = await this.unary<{ steps?: unknown }>(
+			"GetCascadeTrajectorySteps",
+			{ cascadeId },
+			{
+				autoStart: options?.autoStart ?? false,
+				signal: options?.signal,
+				timeoutMs: options?.timeoutMs ?? 5_000,
+			},
+		);
+		return Array.isArray(resp?.steps)
+			? resp.steps.filter((s): s is Record<string, unknown> => Boolean(s && typeof s === "object"))
+			: [];
+	}
+
 	/** 读取全局权限设置（仅作为工具方法暴露；单会话权限模式必须走 cascadeConfig 覆盖） */
 	async getPermissionSettings(options?: {
 		autoStart?: boolean;

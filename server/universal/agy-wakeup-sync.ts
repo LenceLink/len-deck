@@ -14,6 +14,7 @@ import {
 	rebuildAgyConversationFromTranscript,
 } from "./agy-session-sync.js";
 import type { UniversalConversation } from "./universal-types.js";
+import { getSharedAgyConnectClient } from "./agy-connect-client.js";
 import {
 	canUseAgyLiveBridge,
 	hasActiveAgyLiveBridge,
@@ -21,6 +22,7 @@ import {
 	stopAllAgyLiveBridges,
 	stopAgyLiveBridge,
 } from "./agy-live-bridge.js";
+import { extractAgyStepTiming } from "./agy-state-mapper.js";
 
 /** agy transcript 监听器条目 */
 export interface AgyWatcherEntry {
@@ -435,7 +437,77 @@ export function syncAgyWakeupForConv(
 		else host.flushSnapshot();
 	}
 	void host.refreshSessions();
+	// 原生内核（engine === "agy"）与共享 cli-server 同源：异步补齐 agy-wakeup-* 消息在 transcript.jsonl 中缺失的毫秒耗时
+	const convEngine = liveConv.engine || host.engine || host.driver?.id;
+	if (convEngine === "agy" && fresh.length > 0 && liveConv.driverSessionId) {
+		void enrichAgyWakeupTimings(host, liveConv.id, liveConv.driverSessionId, cwd, fresh);
+	}
 	return true;
+}
+
+/** 异步从共享 cli-server 拉取原生 step.metadata，为 agy-wakeup-* 补齐真实毫秒时间戳与耗时（失败静默降级） */
+async function enrichAgyWakeupTimings(
+	host: AgyWakeupHost,
+	convId: string,
+	cascadeId: string,
+	cwd: string,
+	fresh: UiMessage[],
+): Promise<void> {
+	const targets: Array<{ id: string; stepIndex: number }> = [];
+	for (const msg of fresh) {
+		const m = /^agy-wakeup-(?:u|a)-(\d+)$/.exec(msg.id);
+		if (!m) continue;
+		const stepIndex = Number.parseInt(m[1], 10);
+		if (Number.isInteger(stepIndex) && stepIndex >= 0) {
+			targets.push({ id: msg.id, stepIndex });
+		}
+	}
+	if (targets.length === 0) return;
+	let steps: Record<string, unknown>[];
+	try {
+		steps = await getSharedAgyConnectClient().getCascadeTrajectorySteps(cascadeId, {
+			autoStart: false,
+			timeoutMs: 4_000,
+		});
+	} catch {
+		return;
+	}
+	if (!Array.isArray(steps) || steps.length === 0) return;
+	const liveConv = host.conversations.get(convId);
+	if (!liveConv || liveConv.driverSessionId !== cascadeId) return;
+	const targetStepById = new Map(targets.map((t) => [t.id, t.stepIndex]));
+	let changed = false;
+	for (const msg of liveConv.messages) {
+		const stepIdx = targetStepById.get(msg.id);
+		if (stepIdx === undefined) continue;
+		const step = steps[stepIdx];
+		if (!step) continue;
+		const timing = extractAgyStepTiming(step);
+		if (timing.timestamp !== undefined && msg.timestamp !== timing.timestamp) {
+			msg.timestamp = timing.timestamp;
+			changed = true;
+		}
+		if (msg.role === "assistant") {
+			const rec = msg as unknown as Record<string, unknown>;
+			if (timing.durationMs !== undefined && typeof rec.durationMs !== "number") {
+				rec.durationMs = timing.durationMs;
+				changed = true;
+			}
+			if (timing.ttftMs !== undefined && typeof rec.ttftMs !== "number") {
+				rec.ttftMs = timing.ttftMs;
+				changed = true;
+			}
+			if (timing.genDurationMs !== undefined && typeof rec.genDurationMs !== "number") {
+				rec.genDurationMs = timing.genDurationMs;
+				changed = true;
+			}
+		}
+	}
+	if (!changed) return;
+	host.store.queueWrite(cwd, liveConv);
+	if (host.activeConvId === liveConv.id) {
+		host.flushSnapshot(true);
+	}
 }
 
 /**

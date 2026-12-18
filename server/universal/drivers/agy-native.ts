@@ -833,8 +833,12 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		const clientMessageId = `lendeck-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 		projection.registerLocalClientMessageId(clientMessageId);
 
-		// 若本会话需要首帧快进历史游标，等待首个含 stepsUpdate 的基线帧到达后再发新消息；
-		// 若 1500ms 超时未收到基线帧，仅解除发送阻塞、保留快进保护，避免迟到基线帧重放旧历史。
+		// 任何已有历史步骤的热续聊（外部原生 agy TUI 可能在两轮之间推进了新 step）
+		// 在新建 StreamAgentStateUpdates 订阅时都必须快进首帧基线，防止外部旧步骤被误当成本轮回复发射并提前触发 IDLE。
+		const wasColdFastForward = this.sessionsNeedingFastForward.has(cascadeId);
+		if (!wasColdFastForward && projection.getMaxStepIndex() >= 0) {
+			this.sessionsNeedingFastForward.add(cascadeId);
+		}
 		const needsFastForward = this.sessionsNeedingFastForward.has(cascadeId);
 		const baselineStepWaterline = projection.getMaxStepIndex();
 		let fastForwardTimedOut = false;
@@ -850,11 +854,12 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			firstFrameSettled = true;
 			resolveFirstFrame();
 		};
+		const firstFrameWaitMs = wasColdFastForward ? 1500 : 150;
 		const firstFrameTimer = needsFastForward
 			? setTimeout(() => {
 					fastForwardTimedOut = true;
 					markFirstFrameReady();
-				}, 1500)
+				}, firstFrameWaitMs)
 			: null;
 
 		let messageDispatched = false;
@@ -889,7 +894,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 						projection,
 						sink,
 						baselineStepWaterline,
-						fastForwardTimedOut ? clientMessageId : undefined,
+						fastForwardTimedOut || messageDispatched ? clientMessageId : undefined,
 					);
 					if (baselineConsumed) markFirstFrameReady();
 					if (pureBaselineFastForward) {
@@ -1083,7 +1088,10 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				baselineConsumed = true;
 				this.sessionsNeedingFastForward.delete(cascadeId);
 				if (timedOutClientMessageId && indices.length > 0 && Array.isArray(stepsUpdate?.steps)) {
-					// 超时后迟到的基线帧可能同时包含旧历史与本轮新回复：定位本轮 USER_INPUT 步，仅抑制其之前的旧步骤
+					// 超时/发消息后才到达的基线帧可能同时包含旧历史与本轮新回复：
+					// 1. 若含本轮 clientMessageId → 仅抑制其及之前的旧步骤；
+					// 2. 若不含 clientMessageId 且当前状态为 RUNNING → 本轮已启动（或未回传 clientMessageId），仅抑制旧水位线之前步骤，绝不误吞导致挂起；
+					// 3. 若不含 clientMessageId 且状态非 RUNNING（如迟到的发送前 IDLE 基线）→ 整帧作为纯基线快进，绝不重放外部旧回复。
 					let localUserStep = -1;
 					const count = Math.min(indices.length, stepsUpdate.steps.length);
 					for (let i = 0; i < count; i++) {
@@ -1094,8 +1102,14 @@ export class AgyNativeDriver extends BaseAgentDriver {
 							if (Number.isInteger(idx) && idx >= 0) localUserStep = idx;
 						}
 					}
+					const frameStatus = typeof envelope.update?.status === "string" ? envelope.update.status.toUpperCase() : "";
+					const isRunningFrame = frameStatus.includes("RUNNING") || frameStatus.includes("GENERATING");
 					if (localUserStep >= 0) {
 						suppressUpToStepIndex = localUserStep;
+					} else if (isRunningFrame) {
+						if (_baselineStepWaterline >= 0) {
+							suppressUpToStepIndex = _baselineStepWaterline;
+						}
 					} else {
 						suppressInitialDeltas = true;
 						pureBaselineFastForward = true;

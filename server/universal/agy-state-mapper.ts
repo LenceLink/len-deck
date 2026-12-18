@@ -116,6 +116,37 @@ function extractStepTimestampMs(step: AgyRawStep): number | undefined {
 	return parseAgyTimestampMs(meta.createdAt ?? meta.completedAt ?? meta.timestamp);
 }
 
+/** 从原生 cli-server step.metadata 提取真实时间戳与耗时指标（缺失字段保持 undefined，严禁伪造） */
+export function extractAgyStepTiming(step: AgyRawStep): {
+	timestamp?: number;
+	durationMs?: number;
+	ttftMs?: number;
+	genDurationMs?: number;
+} {
+	const meta = step.metadata as Record<string, unknown> | undefined;
+	if (!meta || typeof meta !== "object") return {};
+	const createdMs = parseAgyTimestampMs(meta.createdAt);
+	const viewableMs = parseAgyTimestampMs(meta.viewableAt);
+	const completedMs = parseAgyTimestampMs(meta.completedAt ?? meta.finishedGeneratingAt);
+	const timestamp = createdMs ?? completedMs ?? parseAgyTimestampMs(meta.timestamp);
+	const durationMs =
+		createdMs !== undefined && completedMs !== undefined && completedMs >= createdMs
+			? completedMs - createdMs
+			: undefined;
+	const ttftMs =
+		createdMs !== undefined && viewableMs !== undefined && viewableMs >= createdMs ? viewableMs - createdMs : undefined;
+	const genDurationMs =
+		viewableMs !== undefined && completedMs !== undefined && completedMs >= viewableMs
+			? completedMs - viewableMs
+			: undefined;
+	return {
+		...(timestamp !== undefined ? { timestamp } : {}),
+		...(durationMs !== undefined ? { durationMs } : {}),
+		...(ttftMs !== undefined ? { ttftMs } : {}),
+		...(genDurationMs !== undefined ? { genDurationMs } : {}),
+	};
+}
+
 /** 从 step.metadata 提取工具调用 ID 与工具名 */
 function extractStepToolCallRef(step: AgyRawStep): { toolCallId?: string; toolName?: string } {
 	const meta = step.metadata as Record<string, unknown> | undefined;
@@ -615,21 +646,7 @@ export class AgyCascadeProjection {
 							: runningModel;
 					const model = rawModel ? (options?.resolveModelId?.(rawModel) ?? rawModel) : undefined;
 					// 从真实步骤时间戳推导耗时与 TTFT/生成耗时，严禁在缺失时伪造
-					const createdMs = parseAgyTimestampMs(stepMeta?.createdAt);
-					const viewableMs = parseAgyTimestampMs(stepMeta?.viewableAt);
-					const completedMs = parseAgyTimestampMs(stepMeta?.completedAt ?? stepMeta?.finishedGeneratingAt);
-					const durationMs =
-						createdMs !== undefined && completedMs !== undefined && completedMs >= createdMs
-							? completedMs - createdMs
-							: undefined;
-					const ttftMs =
-						createdMs !== undefined && viewableMs !== undefined && viewableMs >= createdMs
-							? viewableMs - createdMs
-							: undefined;
-					const genDurationMs =
-						viewableMs !== undefined && completedMs !== undefined && completedMs >= viewableMs
-							? completedMs - viewableMs
-							: undefined;
+					const { durationMs, ttftMs, genDurationMs } = extractAgyStepTiming(step);
 					const rawUsage = stepMeta?.modelUsage as Record<string, unknown> | undefined;
 					const parseOptTok = (v: unknown): number | undefined => {
 						if (typeof v === "number" && Number.isFinite(v) && v >= 0) return Math.floor(v);
