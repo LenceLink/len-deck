@@ -31,7 +31,7 @@
 需要 **Node.js 22.19.0 或更高版本**：
 
 ```bash
-git clone https://github.com/LenceLink/len-deck.git
+git clone https://git.lence.top/lence/len-deck.git
 cd len-deck
 npm install
 npm run build
@@ -104,7 +104,7 @@ Bot 群组把设备上的代理带入共享对话，用于协调与任务派发�
 从源码运行：
 
 ```bash
-git clone https://github.com/LenceLink/len-deck.git
+git clone https://git.lence.top/lence/len-deck.git
 cd len-deck
 npm ci
 npm run dev

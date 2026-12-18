@@ -31,7 +31,7 @@
 Requires **Node.js 22.19.0 or later**.
 
 ```bash
-git clone https://github.com/LenceLink/len-deck.git
+git clone https://git.lence.top/lence/len-deck.git
 cd len-deck
 npm install
 npm run build
@@ -104,7 +104,7 @@ For remote access, use the deployment guide to configure authentication and your
 To run from source:
 
 ```bash
-git clone https://github.com/LenceLink/len-deck.git
+git clone https://git.lence.top/lence/len-deck.git
 cd len-deck
 npm ci
 npm run dev
