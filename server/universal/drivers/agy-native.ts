@@ -451,13 +451,12 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			}
 			if (!finished && !this.aborted && !this.disposed && !abortController.signal.aborted) {
 				try {
+					const requestedModel = await this.resolveRequestedModelForTurn();
 					await this.client.sendCascadeUserMessage({
 						cascadeId,
 						clientMessageId,
 						items: [{ text: effectiveText }],
-						...(this.selectedModelOrAlias
-							? { cascadeConfig: { plannerConfig: { requestedModel: { ...this.selectedModelOrAlias } } } }
-							: {}),
+						...(requestedModel ? { cascadeConfig: { plannerConfig: { requestedModel } } } : {}),
 					});
 				} catch (err) {
 					if (!this.aborted && !this.disposed && !abortController.signal.aborted) {
@@ -700,13 +699,12 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		const clientMessageId = `lendeck-steer-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 		try {
 			this.ensureProjection(target).registerLocalClientMessageId(clientMessageId);
+			const requestedModel = await this.resolveRequestedModelForTurn();
 			await this.client.sendCascadeUserMessage({
 				cascadeId: target,
 				clientMessageId,
 				items: [{ text: effectiveText }],
-				...(this.selectedModelOrAlias
-					? { cascadeConfig: { plannerConfig: { requestedModel: { ...this.selectedModelOrAlias } } } }
-					: {}),
+				...(requestedModel ? { cascadeConfig: { plannerConfig: { requestedModel } } } : {}),
 			});
 			this.connected = true;
 			return { ok: true };
@@ -1024,8 +1022,52 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			this.selectedModelOrAlias = { ...mapped };
 			return;
 		}
-		// 未命中解析表：MODEL_PLACEHOLDER_* 等直接作为 model 透传
-		this.selectedModelOrAlias = { model: bare };
+		// 仅当符合 ConnectRPC Model 枚举格式（MODEL_*）时才允许直接透传；
+		// 旧版 CLI 别名（如 claude-sonnet-5-5-low）不透传，留到发消息前刷新在线配置或安全回退默认模型。
+		if (/^MODEL_[A-Z0-9_]+$/.test(bare)) {
+			this.selectedModelOrAlias = { model: bare };
+			return;
+		}
+		this.selectedModelOrAlias = this.defaultModelOrAlias ? { ...this.defaultModelOrAlias } : null;
+	}
+
+	/**
+	 * 发消息前解析本次请求应携带的 `plannerConfig.requestedModel`：
+	 * - 已有合法映射直接返回；
+	 * - 若解析表尚未预热（如发消息前共享 server 才刚启动），用 `autoStart: true` 拉取在线配置再按 `currentModelId` 匹配；
+	 * - 仍未命中旧别名时安全回退服务端默认模型（或首个有效模型），杜绝发送非法枚举名。
+	 */
+	private async resolveRequestedModelForTurn(): Promise<AgyModelOrAlias | null> {
+		if (this.selectedModelOrAlias) {
+			return { ...this.selectedModelOrAlias };
+		}
+		if (this.modelAliasMap.size === 0) {
+			try {
+				const data = await this.client.getModelConfigData({ autoStart: true });
+				const configs = Array.isArray(data?.clientModelConfigs) ? data.clientModelConfigs : [];
+				if (configs.length > 0 || data?.defaultOverrideModelConfig?.modelOrAlias) {
+					this.cacheModelConfigs(data, configs);
+				}
+			} catch {
+				// 交由下方 sendCascadeUserMessage 统一走默认兜底与错误处理
+			}
+		}
+		const raw = (this.currentModelId ?? "").trim();
+		const bare = stripAgyEnginePrefix(raw);
+		if (bare && bare !== DEFAULT_MODEL_ID) {
+			const mapped = this.modelAliasMap.get(bare) ?? this.modelAliasMap.get(raw);
+			if (mapped) {
+				this.selectedModelOrAlias = { ...mapped };
+				return { ...mapped };
+			}
+		}
+		if (this.defaultModelOrAlias) {
+			return { ...this.defaultModelOrAlias };
+		}
+		for (const entry of this.modelAliasMap.values()) {
+			return { ...entry };
+		}
+		return null;
 	}
 
 	/** 当前生效的模型标识（供发送消息时构造 plannerConfig.requestedModel） */

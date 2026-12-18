@@ -222,4 +222,63 @@ describe("AgyConnectClient", () => {
 		});
 		await expect(client.startCascade(["file:///w"])).rejects.toMatchObject({ method: "StartCascade" });
 	});
+
+	it("discoverServer：allowIdeFallback 命中 IDE 守护进程时不污染 cli-server 缓存，ensureServer 仍自动拉起 cli-server", async () => {
+		const cliDir = await mkdtemp(join(tmpdir(), "agy-cli-meta-"));
+		const ideDir = await mkdtemp(join(tmpdir(), "agy-ide-meta-"));
+		const cliMetaPath = join(cliDir, "cli-server.json");
+		await writeFile(
+			join(ideDir, "ls_123456.json"),
+			JSON.stringify({ pid: process.pid, httpPort: 37601, csrfToken: "ide-token" }),
+			"utf8",
+		);
+		const startServerImpl = vi.fn(async () => {
+			await writeFile(cliMetaPath, JSON.stringify({ pid: process.pid, port: 43210, csrfToken: "cli-token" }), "utf8");
+		});
+		const client = new AgyConnectClient({
+			cliServerMetaPath: cliMetaPath,
+			ideDaemonDir: ideDir,
+			startServerImpl,
+		});
+
+		// 先以 allowIdeFallback 命中 IDE daemon
+		const ideMeta = await client.discoverServer({ allowIdeFallback: true });
+		expect(ideMeta?.source).toBe("ide-daemon");
+		expect(ideMeta?.port).toBe(37601);
+
+		// 随后不带 allowIdeFallback 必须返回 null，绝不复用 ide-daemon 缓存
+		expect(await client.discoverServer()).toBeNull();
+
+		// ensureServer 必须触发自动拉起并返回 cli-server
+		const ensured = await client.ensureServer();
+		expect(startServerImpl).toHaveBeenCalledTimes(1);
+		expect(ensured.source).toBe("cli-server");
+		expect(ensured.port).toBe(43210);
+	});
+
+	it("getModelConfigData：空模型配置不写入 60s 缓存，后续可重新拉取真实配置", async () => {
+		const meta = await writeMeta();
+		let callCount = 0;
+		const fetchImpl = vi.fn(async () => {
+			callCount += 1;
+			const body =
+				callCount === 1
+					? { clientModelConfigs: [] }
+					: {
+							clientModelConfigs: [{ label: "Neon", modelOrAlias: { model: "MODEL_PLACEHOLDER_M532" } }],
+							defaultOverrideModelConfig: { modelOrAlias: { model: "MODEL_PLACEHOLDER_M532" } },
+						};
+			return new Response(JSON.stringify(body), { status: 200 });
+		});
+		const client = new AgyConnectClient({ cliServerMetaPath: meta, fetchImpl: fetchImpl as unknown as typeof fetch });
+
+		const first = await client.getModelConfigData();
+		expect(first.clientModelConfigs).toEqual([]);
+		const second = await client.getModelConfigData();
+		expect(second.defaultOverrideModelConfig?.modelOrAlias).toEqual({ model: "MODEL_PLACEHOLDER_M532" });
+		// 第三次命中已缓存的非空配置
+		const third = await client.getModelConfigData();
+		expect(third.defaultOverrideModelConfig?.modelOrAlias).toEqual({ model: "MODEL_PLACEHOLDER_M532" });
+		expect(fetchImpl).toHaveBeenCalledTimes(2);
+	});
 });

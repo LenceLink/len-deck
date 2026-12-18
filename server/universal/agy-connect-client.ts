@@ -311,16 +311,27 @@ export class AgyConnectClient {
 		this.startTimeoutMs = options.startTimeoutMs ?? 10_000;
 	}
 
-	/** 发现当前存活的共享 agy server（优先 cli-server.json，可选回退 IDE ls_*.json） */
+	/** 发现当前存活的共享 agy server（优先 cli-server.json，可选回退 IDE ls_*.json；IDE 回退不污染 cli-server 缓存） */
 	async discoverServer(options?: { allowIdeFallback?: boolean; bypassCache?: boolean }): Promise<AgyServerMeta | null> {
-		if (!options?.bypassCache && this.cachedMeta && isPidAlive(this.cachedMeta.pid)) {
+		if (
+			!options?.bypassCache &&
+			this.cachedMeta &&
+			this.cachedMeta.source === "cli-server" &&
+			isPidAlive(this.cachedMeta.pid)
+		) {
 			return this.cachedMeta;
 		}
 		const cliMeta = await readServerMetaFile(this.cliServerMetaPath, "cli-server");
 		if (cliMeta) {
+			if (this.cachedMeta && (this.cachedMeta.pid !== cliMeta.pid || this.cachedMeta.port !== cliMeta.port)) {
+				// 共享 server 重启换端口后清空旧模型配置缓存，避免沿用失效数据
+				this.modelConfigCache = null;
+			}
 			this.cachedMeta = cliMeta;
 			return cliMeta;
 		}
+		// cli-server 不可用时立即清空旧缓存，避免陈旧句柄继续滞留
+		this.cachedMeta = null;
 		if (options?.allowIdeFallback) {
 			try {
 				const entries = await readdir(this.ideDaemonDir);
@@ -328,7 +339,7 @@ export class AgyConnectClient {
 					if (!name.startsWith("ls_") || !name.endsWith(".json")) continue;
 					const ideMeta = await readServerMetaFile(join(this.ideDaemonDir, name), "ide-daemon");
 					if (ideMeta) {
-						this.cachedMeta = ideMeta;
+						// IDE/Hub 守护进程仅供只读桥接回退，严禁写入 cachedMeta 污染 cli-server 发现链
 						return ideMeta;
 					}
 				}
@@ -336,7 +347,6 @@ export class AgyConnectClient {
 				// IDE daemon 目录不存在时静默忽略
 			}
 		}
-		this.cachedMeta = null;
 		return null;
 	}
 
@@ -377,9 +387,10 @@ export class AgyConnectClient {
 		}
 	}
 
-	/** 清空缓存的服务端元数据（连接断开或鉴权失效时触发重发现） */
+	/** 清空缓存的服务端元数据与模型配置缓存（连接断开或鉴权失效时触发重发现） */
 	invalidateServerCache(): void {
 		this.cachedMeta = null;
+		this.modelConfigCache = null;
 	}
 
 	/** 发起 Unary ConnectRPC 请求（JSON 负载 + x-codeium-csrf-token 请求头） */
@@ -438,7 +449,7 @@ export class AgyConnectClient {
 		return JSON.parse(text) as TResp;
 	}
 
-	/** 获取模型列表与默认模型配置（内置 60s 缓存） */
+	/** 获取模型列表与默认模型配置（内置 60s 缓存；空结果不写入缓存避免锁死） */
 	async getModelConfigData(options?: { forceRefresh?: boolean; autoStart?: boolean }): Promise<AgyModelConfigData> {
 		if (
 			!options?.forceRefresh &&
@@ -452,7 +463,12 @@ export class AgyConnectClient {
 			{},
 			{ autoStart: options?.autoStart ?? false },
 		);
-		this.modelConfigCache = { data, fetchedAt: Date.now() };
+		const hasModels =
+			(Array.isArray(data.clientModelConfigs) && data.clientModelConfigs.length > 0) ||
+			Boolean(data.defaultOverrideModelConfig?.modelOrAlias);
+		if (hasModels) {
+			this.modelConfigCache = { data, fetchedAt: Date.now() };
+		}
 		return data;
 	}
 
@@ -503,7 +519,9 @@ export class AgyConnectClient {
 				: {};
 		if (!plannerConfig.requestedModel) {
 			const modelConfig = await this.getModelConfigData({ autoStart: true });
-			const defaultModel = modelConfig.defaultOverrideModelConfig?.modelOrAlias;
+			const defaultModel =
+				modelConfig.defaultOverrideModelConfig?.modelOrAlias ??
+				modelConfig.clientModelConfigs?.find((cfg) => Boolean(cfg?.modelOrAlias))?.modelOrAlias;
 			if (defaultModel) {
 				plannerConfig.requestedModel = defaultModel;
 			}

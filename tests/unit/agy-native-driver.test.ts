@@ -799,4 +799,57 @@ describe("AgyNativeDriver", () => {
 		// 接管回调仍正常收尾
 		expect(ownership[ownership.length - 1]).toEqual({ sessionId: "cascade-dispose", owned: false });
 	});
+
+	it("setModel 遇到旧版 CLI 模型别名时不透传非法枚举，发消息前刷新在线配置并安全回退服务端默认模型", async () => {
+		const mock = createMockClient();
+		// 首次 setModel 时服务端尚未就绪（offline）
+		mock.getModelConfigData.mockRejectedValueOnce(new Error("shared agy server is not running"));
+		// 发消息前 autoStart 刷新拿到真实在线模型配置
+		mock.getModelConfigData.mockResolvedValueOnce({
+			clientModelConfigs: [{ label: "Gemini 4 Neon (Medium)", modelOrAlias: { model: "MODEL_PLACEHOLDER_M532" } }],
+			defaultOverrideModelConfig: { modelOrAlias: { model: "MODEL_PLACEHOLDER_M532" } },
+		});
+		const driver = new AgyNativeDriver("/tmp/agy-native-project", { client: mock.client });
+		await driver.createSession();
+
+		await driver.setModel("agy/claude-sonnet-5-5-low");
+		// 绝不把非法枚举字符串写入 selectedModelOrAlias
+		expect(driver.getSelectedModelOrAlias()).toBeNull();
+
+		const { sink } = createRecordingSink();
+		const turn = driver.sendPrompt("你好", undefined, sink);
+		// 等待流建立后推送完成帧
+		await vi.waitFor(() => expect(mock.sendCascadeUserMessage).toHaveBeenCalledTimes(1));
+		mock.streams[0].onUpdate({
+			update: {
+				status: "CASCADE_RUN_STATUS_IDLE",
+				fullyIdle: true,
+				mainTrajectoryUpdate: {
+					stepsUpdate: {
+						indices: [0, 1],
+						steps: [
+							{ type: "CORTEX_STEP_TYPE_USER_INPUT", userInput: { userResponse: "你好" } },
+							{
+								type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+								status: "CORTEX_STEP_STATUS_DONE",
+								plannerResponse: { modifiedResponse: "你好！" },
+							},
+						],
+						totalLength: 2,
+					},
+				},
+			},
+		});
+		await turn;
+
+		expect(mock.sendCascadeUserMessage).toHaveBeenCalledWith(
+			expect.objectContaining({
+				cascadeConfig: {
+					plannerConfig: {
+						requestedModel: { model: "MODEL_PLACEHOLDER_M532" },
+					},
+				},
+			}),
+		);
+	});
 });
