@@ -421,6 +421,45 @@ export class AgyCascadeProjection {
 		return max;
 	}
 
+	/** 按 clientMessageId 查找对应 USER_INPUT 步骤索引（未找到返回 -1） */
+	findUserStepIndexByClientMessageId(clientMessageId: string): number {
+		if (!clientMessageId) return -1;
+		for (const [stepIndex, step] of this.steps.entries()) {
+			if (step.type !== "CORTEX_STEP_TYPE_USER_INPUT") continue;
+			if (extractUserInputText(step).clientMessageId === clientMessageId) {
+				return stepIndex;
+			}
+		}
+		return -1;
+	}
+
+	/**
+	 * 汇总指定水位之后（afterStepIndex 之后）本轮所有 PLANNER_RESPONSE 步骤的真实服务端耗时：
+	 * - ttftMs：首个带有效 viewableAt 的规划步首字延迟
+	 * - genDurationMs：各已完成规划步纯生成耗时（completedAt/finishedGeneratingAt - viewableAt）累加值
+	 */
+	getTurnStepTimingSummary(afterStepIndex: number): { genDurationMs?: number; ttftMs?: number } | null {
+		const indices = [...this.steps.keys()].filter((idx) => idx > afterStepIndex).sort((a, b) => a - b);
+		let totalGenMs = 0;
+		let firstTtftMs: number | undefined;
+		for (const idx of indices) {
+			const step = this.steps.get(idx);
+			if (!step || step.type !== "CORTEX_STEP_TYPE_PLANNER_RESPONSE") continue;
+			const timing = extractAgyStepTiming(step);
+			if (firstTtftMs === undefined && typeof timing.ttftMs === "number") {
+				firstTtftMs = timing.ttftMs;
+			}
+			if (typeof timing.genDurationMs === "number" && timing.genDurationMs > 0) {
+				totalGenMs += timing.genDurationMs;
+			}
+		}
+		if (totalGenMs <= 0 && firstTtftMs === undefined) return null;
+		return {
+			...(totalGenMs > 0 ? { genDurationMs: totalGenMs } : {}),
+			...(firstTtftMs !== undefined ? { ttftMs: firstTtftMs } : {}),
+		};
+	}
+
 	/** 是否处于运行中 */
 	isRunning(): boolean {
 		return isAgyStatusRunning(this.status);

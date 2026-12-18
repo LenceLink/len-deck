@@ -69,6 +69,10 @@ export interface AgentTurnMeta {
 export interface DriverContextUsageUpdate {
 	contextTokens?: number;
 	contextWindow?: number;
+	/** 原生引擎步级统计到的本轮首字延迟（毫秒，可选） */
+	ttftMs?: number;
+	/** 原生引擎步级统计到的本轮纯生成耗时（毫秒，可选；存在时优先于本地 delta 墙钟） */
+	genDurationMs?: number;
 	lastRequestUsage?: {
 		inputTokens: number;
 		outputTokens: number;

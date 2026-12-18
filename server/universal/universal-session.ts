@@ -331,6 +331,9 @@ export class UniversalSession implements DispatchSession {
 		segStartAt: number | null;
 		segLastAt: number | null;
 		activeGenMs: number;
+		/** 驱动层直接上报的服务端真实首字延迟与纯生成耗时（存在时优先于本地 delta 墙钟） */
+		driverTtftMs?: number;
+		driverGenDurationMs?: number;
 		streamChunkCount: number;
 		inToolWait: boolean;
 		streamingMessage: UiMessage | null;
@@ -1856,6 +1859,8 @@ export class UniversalSession implements DispatchSession {
 			segStartAt: null as number | null,
 			segLastAt: null as number | null,
 			activeGenMs: 0,
+			driverTtftMs: undefined as number | undefined,
+			driverGenDurationMs: undefined as number | undefined,
 			streamChunkCount: 0,
 			inToolWait: false,
 			streamingMessage: null as UiMessage | null,
@@ -2494,14 +2499,24 @@ export class UniversalSession implements DispatchSession {
 						turn.contextWindow = usage.contextWindow;
 					}
 					this.applyContextUsageUpdate(conv, usage, turn.contextWindow);
+					if (conv.turnTiming && typeof usage.ttftMs === "number" && usage.ttftMs >= 0) {
+						turn.driverTtftMs = usage.ttftMs;
+						conv.turnTiming.ttftMs = usage.ttftMs;
+					}
+					if (conv.turnTiming && typeof usage.genDurationMs === "number" && usage.genDurationMs > 0) {
+						turn.driverGenDurationMs = usage.genDurationMs;
+						conv.turnTiming.genDurationMs = usage.genDurationMs;
+						conv.turnTiming.activeGenMs = usage.genDurationMs;
+					}
+					const effectiveGenMs = turn.driverGenDurationMs ?? turn.activeGenMs;
 					if (conv.turnTiming && (usage.lastRequestUsage || usage.turnUsage || usage.stepUsages)) {
 						if (usage.lastRequestUsage) conv.turnTiming.lastRequestUsage = usage.lastRequestUsage;
 						if (usage.turnUsage) {
 							conv.turnTiming.turnUsage = usage.turnUsage;
-							if (usage.turnUsage.outputTokens > 0 && turn.activeGenMs >= 100) {
+							if (usage.turnUsage.outputTokens > 0 && effectiveGenMs >= 100) {
 								conv.turnTiming.outputTokens = usage.turnUsage.outputTokens;
 								conv.turnTiming.tokensPerSec = Number(
-									((usage.turnUsage.outputTokens * 1000) / turn.activeGenMs).toFixed(1),
+									((usage.turnUsage.outputTokens * 1000) / effectiveGenMs).toFixed(1),
 								);
 							}
 						}
@@ -2512,6 +2527,14 @@ export class UniversalSession implements DispatchSession {
 						}
 					} else {
 						this.refreshLiveRequestUsage(turn, conv, false);
+					}
+					if (
+						conv.turnTiming &&
+						conv.turnTiming.outputTokens &&
+						conv.turnTiming.outputTokens > 0 &&
+						effectiveGenMs >= 100
+					) {
+						conv.turnTiming.tokensPerSec = Number(((conv.turnTiming.outputTokens * 1000) / effectiveGenMs).toFixed(1));
 					}
 					if (isForeground()) this.scheduleThrottledSnapshot();
 					else this.notifyPeerViewers?.(turn.cwd, conv.id);
@@ -2945,8 +2968,13 @@ export class UniversalSession implements DispatchSession {
 			}
 		}
 		let speedChanged = false;
-		if (live.turnOutputTokens > 0 && turn.activeGenMs >= 100) {
-			const nextTps = Number(((live.turnOutputTokens * 1000) / turn.activeGenMs).toFixed(1));
+		const effectiveGenMs = turn.driverGenDurationMs ?? turn.activeGenMs;
+		if (turn.driverGenDurationMs !== undefined) {
+			conv.turnTiming.genDurationMs = turn.driverGenDurationMs;
+			conv.turnTiming.activeGenMs = turn.driverGenDurationMs;
+		}
+		if (live.turnOutputTokens > 0 && effectiveGenMs >= 100) {
+			const nextTps = Number(((live.turnOutputTokens * 1000) / effectiveGenMs).toFixed(1));
 			if (conv.turnTiming.outputTokens !== live.turnOutputTokens || conv.turnTiming.tokensPerSec !== nextTps) {
 				conv.turnTiming.outputTokens = live.turnOutputTokens;
 				conv.turnTiming.tokensPerSec = nextTps;
@@ -3329,13 +3357,26 @@ export class UniversalSession implements DispatchSession {
 				streamMsg.durationMs = Math.max(0, nowTs - startTs);
 			}
 			const firstTokenAt = conv.turnTiming?.firstTokenAt ?? turn.firstTokenAt ?? streamMsg.firstTokenAt ?? null;
-			if (firstTokenAt) {
+			if (typeof turn.driverTtftMs === "number") {
+				streamMsg.ttftMs = turn.driverTtftMs;
+			} else if (firstTokenAt) {
 				streamMsg.ttftMs = Math.max(0, firstTokenAt - startTs);
-				const genDurationMs = turn.activeGenMs > 0 ? turn.activeGenMs : Math.max(0, nowTs - firstTokenAt);
-				if (genDurationMs > 0) {
-					streamMsg.genDurationMs = genDurationMs;
-				}
 			}
+			const genDurationMs =
+				typeof turn.driverGenDurationMs === "number"
+					? turn.driverGenDurationMs
+					: firstTokenAt
+						? turn.activeGenMs > 0
+							? turn.activeGenMs
+							: Math.max(0, nowTs - firstTokenAt)
+						: 0;
+			if (genDurationMs > 0) {
+				streamMsg.genDurationMs = genDurationMs;
+			}
+			const isReliableGenSpan = (genMs: number) =>
+				typeof turn.driverGenDurationMs === "number"
+					? genMs >= 250
+					: genMs >= 250 && (turn.streamChunkCount >= 2 || genMs >= 500);
 			if (meta?.usage) {
 				const u = meta.usage;
 				const turnCostUSD = meta.costUSD ?? u.costUSD;
@@ -3348,8 +3389,8 @@ export class UniversalSession implements DispatchSession {
 					...(typeof turnCostUSD === "number" ? { costUSD: turnCostUSD } : {}),
 				};
 				const genMs = streamMsg.genDurationMs ?? 0;
-				// 仅当活跃流式跨度可靠（>=250ms 且有增量跨度）时计算 tok/s，避免单包短回复被伪流钳出几百 tok/s 的假值
-				if (outTok > 0 && genMs >= 250 && (turn.streamChunkCount >= 2 || genMs >= 500)) {
+				// 仅当活跃流式跨度可靠（>=250ms 且有增量跨度或存在服务端原生 genDurationMs）时计算 tok/s
+				if (outTok > 0 && isReliableGenSpan(genMs)) {
 					streamMsg.tokensPerSec = Number((outTok / (genMs / 1000)).toFixed(1));
 				} else {
 					delete streamMsg.tokensPerSec;
@@ -3393,7 +3434,7 @@ export class UniversalSession implements DispatchSession {
 						};
 						const genMs = streamMsg.genDurationMs ?? 0;
 						const outTok = tu.outputTokens ?? 0;
-						if (outTok > 0 && genMs >= 250 && (turn.streamChunkCount >= 2 || genMs >= 500)) {
+						if (outTok > 0 && isReliableGenSpan(genMs)) {
 							streamMsg.tokensPerSec = Number((outTok / (genMs / 1000)).toFixed(1));
 							conv.turnTiming.tokensPerSec = streamMsg.tokensPerSec;
 						}

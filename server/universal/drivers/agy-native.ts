@@ -657,6 +657,8 @@ interface ActiveTurnState {
 	sink: AgentEventSink;
 	clientMessageId: string;
 	baselineStepWaterline: number;
+	userStepIndex?: number;
+	lastTimingKey?: string;
 	dispatched: boolean;
 	sawRunning: boolean;
 	sawActivity: boolean;
@@ -1469,8 +1471,9 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			this.dispatchDelta(cascadeId, delta, turn.sink);
 		}
 
-		// 上下文窗口用量更新
+		// 上下文窗口用量与步级真实生成耗时更新（合并为单次 onContextUsageUpdate 推送）
 		const usage = projection.contextUsage;
+		let contextPayload: { contextTokens: number; contextWindow?: number } | null = null;
 		if (usage && typeof usage.tokens === "number") {
 			const prevUsage = this.lastContextUsageBySession.get(cascadeId);
 			const nextKey = `${usage.tokens}|${usage.contextWindow ?? ""}`;
@@ -1480,11 +1483,31 @@ export class AgyNativeDriver extends BaseAgentDriver {
 					tokens: usage.tokens,
 					...(typeof usage.contextWindow === "number" ? { contextWindow: usage.contextWindow } : {}),
 				});
-				turn.sink.onContextUsageUpdate?.({
+				contextPayload = {
 					contextTokens: usage.tokens,
 					...(typeof usage.contextWindow === "number" ? { contextWindow: usage.contextWindow } : {}),
-				});
+				};
 			}
+		}
+
+		if (turn.userStepIndex === undefined && turn.clientMessageId) {
+			const foundUserStep = projection.findUserStepIndexByClientMessageId(turn.clientMessageId);
+			if (foundUserStep >= 0) turn.userStepIndex = foundUserStep;
+		}
+		const afterStepIndex = turn.userStepIndex ?? turn.baselineStepWaterline;
+		const stepTiming = projection.getTurnStepTimingSummary(afterStepIndex);
+		const nextTimingKey = stepTiming ? `${stepTiming.ttftMs ?? ""}|${stepTiming.genDurationMs ?? ""}` : "";
+		let timingPayload: { ttftMs?: number; genDurationMs?: number } | null = null;
+		if (stepTiming && turn.lastTimingKey !== nextTimingKey) {
+			turn.lastTimingKey = nextTimingKey;
+			timingPayload = stepTiming;
+		}
+
+		if (contextPayload || timingPayload) {
+			turn.sink.onContextUsageUpdate?.({
+				...(contextPayload ?? {}),
+				...(timingPayload ?? {}),
+			});
 		}
 
 		if (projection.isRunning()) turn.sawRunning = true;

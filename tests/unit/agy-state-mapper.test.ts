@@ -437,4 +437,70 @@ describe("AgyCascadeProjection", () => {
 			]),
 		);
 	});
+
+	it("getTurnStepTimingSummary：按水位汇总本轮多步 PLANNER_RESPONSE 的真实 ttftMs 与 genDurationMs", () => {
+		const proj = new AgyCascadeProjection("cas-timing-1");
+		proj.applyEnvelope({
+			update: {
+				conversationId: "cas-timing-1",
+				trajectoryId: "traj-timing-1",
+				status: "CASCADE_RUN_STATUS_IDLE",
+				mainTrajectoryUpdate: {
+					stepsUpdate: {
+						totalLength: 5,
+						indices: [0, 1, 2, 3, 4],
+						steps: [
+							// 旧轮次（应被 afterStepIndex=2 忽略）
+							{
+								type: "CORTEX_STEP_TYPE_USER_INPUT",
+								userInput: { items: [{ text: "old" }], clientMessageId: "msg-old" },
+							},
+							{
+								type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+								metadata: {
+									createdAt: "2026-01-01T00:00:00.000Z",
+									viewableAt: "2026-01-01T00:00:09.000Z",
+									completedAt: "2026-01-01T00:00:20.000Z",
+								},
+								plannerResponse: { response: "old reply" },
+							},
+							// 本轮起点
+							{
+								type: "CORTEX_STEP_TYPE_USER_INPUT",
+								userInput: { items: [{ text: "new" }], clientMessageId: "msg-new" },
+							},
+							// 第 1 个规划步：TTFT=1200ms，纯生成=2500ms
+							{
+								type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+								metadata: {
+									createdAt: "2026-01-01T00:01:00.000Z",
+									viewableAt: "2026-01-01T00:01:01.200Z",
+									completedAt: "2026-01-01T00:01:03.700Z",
+								},
+								plannerResponse: { response: "step1" },
+							},
+							// 第 2 个规划步：TTFT=800ms（非首步不覆盖本轮 ttftMs），纯生成=1500ms
+							{
+								type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+								metadata: {
+									createdAt: "2026-01-01T00:01:10.000Z",
+									viewableAt: "2026-01-01T00:01:10.800Z",
+									finishedGeneratingAt: "2026-01-01T00:01:12.300Z",
+								},
+								plannerResponse: { response: "step2" },
+							},
+						],
+					},
+				},
+			},
+		});
+
+		const userIdx = proj.findUserStepIndexByClientMessageId("msg-new");
+		expect(userIdx).toBe(2);
+		expect(proj.getTurnStepTimingSummary(userIdx)).toEqual({
+			ttftMs: 1200,
+			genDurationMs: 4000,
+		});
+		expect(proj.findUserStepIndexByClientMessageId("non-existent")).toBe(-1);
+	});
 });

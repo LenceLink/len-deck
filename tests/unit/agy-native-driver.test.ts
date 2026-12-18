@@ -2163,4 +2163,88 @@ describe("AgyNativeDriver", () => {
 			rmSync(root, { recursive: true, force: true });
 		}
 	});
+
+	it("主动流步级真实耗时上报：PLANNER_RESPONSE 带 metadata 时间戳时经 onContextUsageUpdate 推送 ttftMs 与 genDurationMs", async () => {
+		let emitUpdate: ((env: AgyStateUpdateEnvelope) => void) | null = null;
+		let sentClientMsgId = "";
+		const client = {
+			startCascade: vi.fn().mockResolvedValue("cas-turn-timing-1"),
+			streamAgentState: vi.fn(
+				(_cid: string, onUpdate: (env: AgyStateUpdateEnvelope) => void, opts?: { signal?: AbortSignal }) => {
+					emitUpdate = onUpdate;
+					return new Promise<void>((resolve) => {
+						opts?.signal?.addEventListener("abort", () => resolve(), { once: true });
+					});
+				},
+			),
+			sendCascadeUserMessage: vi
+				.fn()
+				.mockImplementation(async (_cid: string, _items: unknown, opts?: { clientMessageId?: string }) => {
+					sentClientMsgId = opts?.clientMessageId ?? "";
+				}),
+			getModelConfigData: vi.fn().mockResolvedValue({ clientModelConfigs: [] }),
+		} as unknown as AgyConnectClient;
+
+		const driver = new AgyNativeDriver("/tmp/proj", { client });
+		const contextUpdates: Array<{ ttftMs?: number; genDurationMs?: number; contextTokens?: number }> = [];
+		const sink: AgentEventSink = {
+			onTextDelta: vi.fn(),
+			onThinkingDelta: vi.fn(),
+			onToolStart: vi.fn(),
+			onToolEnd: vi.fn(),
+			onTurnComplete: vi.fn(),
+			onError: vi.fn(),
+			onContextUsageUpdate: (u) => {
+				contextUpdates.push({
+					...(typeof u.ttftMs === "number" ? { ttftMs: u.ttftMs } : {}),
+					...(typeof u.genDurationMs === "number" ? { genDurationMs: u.genDurationMs } : {}),
+					...(typeof u.contextTokens === "number" ? { contextTokens: u.contextTokens } : {}),
+				});
+			},
+		};
+
+		try {
+			const turnPromise = driver.sendPrompt("测试耗时", undefined, sink);
+			await vi.waitFor(() => {
+				expect(client.sendCascadeUserMessage).toHaveBeenCalledTimes(1);
+			});
+
+			emitUpdate!({
+				update: {
+					conversationId: "cas-turn-timing-1",
+					trajectoryId: "traj-timing-1",
+					status: "CASCADE_RUN_STATUS_IDLE",
+					fullyIdle: true,
+					contextWindowUsage: { usedTokens: 1000, maxTokens: 100000 },
+					mainTrajectoryUpdate: {
+						stepsUpdate: {
+							totalLength: 2,
+							indices: [0, 1],
+							steps: [
+								{
+									type: "CORTEX_STEP_TYPE_USER_INPUT",
+									userInput: { items: [{ text: "测试耗时" }], clientMessageId: sentClientMsgId },
+								},
+								{
+									type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+									status: "CORTEX_STEP_STATUS_DONE",
+									metadata: {
+										createdAt: "2026-01-01T00:00:00.000Z",
+										viewableAt: "2026-01-01T00:00:01.500Z",
+										completedAt: "2026-01-01T00:00:05.000Z",
+									},
+									plannerResponse: { response: "完成" },
+								},
+							],
+						},
+					},
+				},
+			});
+
+			await turnPromise;
+			expect(contextUpdates).toEqual([{ contextTokens: 1000, ttftMs: 1500, genDurationMs: 3500 }]);
+		} finally {
+			driver.dispose();
+		}
+	});
 });
