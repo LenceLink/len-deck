@@ -680,14 +680,44 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		return Boolean(this.resolveExplicitThinkingVariant(base));
 	}
 
-	/** 构建单会话 cascadeConfig：严格尊重用户所选模型，绝不暗中替换为其他变体；仅无内置档位后缀的模型透传 thinkingLevel */
-	private buildCascadeConfig(requestedModel: AgyModelOrAlias | null): Record<string, unknown> {
-		return buildNativeCascadeConfig({
+	/**
+	 * 构建单会话 cascadeConfig：严格尊重用户所选模型，绝不暗中替换为其他变体；仅无内置档位后缀的模型透传 thinkingLevel；
+	 * 同时将追加系统提示词与会话级 MCP 映射到 plannerConfig（非 SDK 模式的 agy server 在 SendUserCascadeMessage 中
+	 * 仅允许顶层 customAgentSpec 指定 builtin_agent，直接传 promptSectionCustomization / mcpServers 会被拒绝）。
+	 */
+	private buildCascadeConfig(
+		requestedModel: AgyModelOrAlias | null,
+		customAgentSpec?: AgyCustomAgentSpec,
+	): Record<string, unknown> {
+		const config = buildNativeCascadeConfig({
 			requestedModel,
 			thinkingLevel: this.thinkingLevel,
 			permissionMode: this.permissionMode,
 			variantContext: this.thinkingVariantContext(),
 		});
+		const hasPromptCustom = Boolean(customAgentSpec?.promptSectionCustomization);
+		const hasMcpServers = Boolean(customAgentSpec?.mcpServers && customAgentSpec.mcpServers.length > 0);
+		if (hasPromptCustom || hasMcpServers) {
+			const plannerConfig: Record<string, unknown> =
+				config.plannerConfig && typeof config.plannerConfig === "object"
+					? { ...(config.plannerConfig as Record<string, unknown>) }
+					: {};
+			if (hasPromptCustom && customAgentSpec?.promptSectionCustomization) {
+				plannerConfig.promptSectionCustomizationConfig = customAgentSpec.promptSectionCustomization;
+			}
+			if (hasMcpServers && customAgentSpec?.mcpServers) {
+				const existingCustomization =
+					plannerConfig.customizationConfig && typeof plannerConfig.customizationConfig === "object"
+						? (plannerConfig.customizationConfig as Record<string, unknown>)
+						: {};
+				plannerConfig.customizationConfig = {
+					...existingCustomization,
+					mcpServers: customAgentSpec.mcpServers,
+				};
+			}
+			config.plannerConfig = plannerConfig;
+		}
+		return config;
 	}
 
 	// ───────────────────────────── 单会话长驻流管理 ─────────────────────────────
@@ -1377,8 +1407,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 							clientMessageId,
 							items: [{ text: effectiveText }],
 							...(media.length > 0 ? { media } : {}),
-							...(customAgentSpec ? { customAgentSpec } : {}),
-							cascadeConfig: this.buildCascadeConfig(requestedModel),
+							cascadeConfig: this.buildCascadeConfig(requestedModel, customAgentSpec),
 						});
 						// 若发送 RPC 期间用户触发了 abort/dispose，补发一次 cancelInvocation 防幽灵运行
 						if (turnState.aborted || this.aborted || this.disposed) {
@@ -1651,8 +1680,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				clientMessageId,
 				items: [{ text: effectiveText }],
 				...(media.length > 0 ? { media } : {}),
-				...(customAgentSpec ? { customAgentSpec } : {}),
-				cascadeConfig: this.buildCascadeConfig(requestedModel),
+				cascadeConfig: this.buildCascadeConfig(requestedModel, customAgentSpec),
 			});
 			this.connected = true;
 			// 主动合成 onUserMessageChunk，确保前端立即将插队消息落为正式用户气泡并切分助手输出段（与 agy-acp 对齐）

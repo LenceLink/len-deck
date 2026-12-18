@@ -1141,9 +1141,20 @@ describe("AgyNativeDriver", () => {
 		const { sink } = createRecordingSink();
 		await driver.sendPrompt("hi", undefined, sink);
 		const sendReq = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as {
-			customAgentSpec?: { mcpServers?: Array<{ serverName?: string }> };
+			customAgentSpec?: unknown;
+			cascadeConfig?: {
+				plannerConfig?: {
+					promptSectionCustomizationConfig?: { appendPromptSections?: Array<{ title?: string; content?: string }> };
+					customizationConfig?: { mcpServers?: Array<{ serverName?: string }> };
+				};
+			};
 		};
-		expect(sendReq.customAgentSpec?.mcpServers?.[0]?.serverName).toBe("pi_host");
+		// 非 SDK 模式的 agy server 在 SendUserCascadeMessage 中拒绝非 builtin_agent 的顶层 customAgentSpec
+		expect(sendReq.customAgentSpec).toBeUndefined();
+		expect(sendReq.cascadeConfig?.plannerConfig?.customizationConfig?.mcpServers?.[0]?.serverName).toBe("pi_host");
+		expect(sendReq.cascadeConfig?.plannerConfig?.promptSectionCustomizationConfig?.appendPromptSections).toEqual([
+			{ title: "LenDeck Custom Instructions", content: "请始终使用中文回答" },
+		]);
 	});
 
 	it("多模态三层分流：图片 inlineData、PDF/视频 uri、代码/超限/不支持 MIME/读盘失败降级文本引用", async () => {
