@@ -311,11 +311,11 @@ export class ConversationRoomHub {
 		this.registry.detach(clientId);
 	}
 
-	/** 切换客户端在指定 Room 上的附着权限（同步订阅记录与本地 viewer 状态）。 */
+	/** 切换客户端在指定 Room 上的附着权限（同步订阅记录与本地 viewer 状态）；未订阅该 Room 时返回 false。 */
 	setMode(roomId: string, clientId: string, mode: RoomAttachMode): boolean {
 		const room = this.registry.getRoom(roomId) ?? this.findRoom({ conversationId: roomId });
 		if (!room) return false;
-		this.registry.setMode(room.meta.roomId, clientId, mode);
+		if (!this.registry.setMode(room.meta.roomId, clientId, mode)) return false;
 		const prev = this.viewers.get(clientId) ?? {};
 		this.viewers.set(clientId, { ...prev, roomId: room.meta.roomId, mode });
 		return true;
@@ -331,7 +331,10 @@ export class ConversationRoomHub {
 	subscriberCount(room: ConversationRoomRecord<PiRoomPayload>, viewerClientId?: string): number {
 		const ids = new Set<string>(room.subscribers.keys());
 		const ownerId = room.payload?.ownerClientId;
-		if (ownerId && !isPseudoClientId(ownerId) && this.clients().has(ownerId)) ids.add(ownerId);
+		const owner = ownerId ? (this.clients().get(ownerId) as { sinkCount?: () => number } | undefined) : undefined;
+		// 对齐 Universal：持有方必须仍有在线 sink，离线持有方不计入同屏订阅数
+		const ownerOnline = Boolean(owner && (typeof owner.sinkCount !== "function" || owner.sinkCount() > 0));
+		if (ownerId && !isPseudoClientId(ownerId) && ownerOnline) ids.add(ownerId);
 		if (viewerClientId) {
 			const view = this.viewers.get(viewerClientId);
 			if (view?.roomId === room.meta.roomId) ids.add(viewerClientId);
@@ -350,15 +353,24 @@ export class ConversationRoomHub {
 		const state = (msg as { state?: Record<string, unknown> }).state;
 		if (!state) return msg;
 		const patch: Record<string, unknown> = {};
-		if (typeof view.viewSeq === "number") patch.viewSeq = view.viewSeq;
-		const sharedOwner = (state.sharedConversation as { owner?: string } | null | undefined)?.owner;
+		const sharedMeta = state.sharedConversation as { owner?: string; conversationId?: string } | null | undefined;
+		const isSharedFrame = Boolean(sharedMeta && typeof sharedMeta === "object");
+		const sharedConvId = typeof sharedMeta?.conversationId === "string" ? sharedMeta.conversationId.trim() : "";
 		const stateConvId = typeof state.conversationId === "string" ? state.conversationId : "";
 		const viewRoom = view.roomId ? this.registry.getRoom(view.roomId) : undefined;
-		// 共享帧以附着目标 Room 为准；本地帧以当前快照的 conversationId 为准（切换后不沿用旧 Room 的只读态）
-		const room = sharedOwner
+		// 只有帧确实属于当前附着的 Room（或共享帧命中）时才注入新 viewSeq，
+		// 否则旧会话在途帧会伪装成新视图帧，提前终结前端切换过渡。
+		const belongsToViewerRoom =
+			!view.roomId ||
+			(stateConvId ? stateConvId === view.roomId : false) ||
+			(isSharedFrame && (!sharedConvId || sharedConvId === view.roomId));
+		if (typeof view.viewSeq === "number" && belongsToViewerRoom) patch.viewSeq = view.viewSeq;
+		// 共享帧以附着目标 Room 为准；本地帧只认当前快照的 conversationId（未命中 Room 时不回落 viewRoom，
+		// 避免只读 Room 状态泄漏到普通/历史会话）
+		const room = isSharedFrame
 			? (viewRoom ?? (stateConvId ? this.registry.getRoom(stateConvId) : undefined))
 			: stateConvId
-				? (this.registry.getRoom(stateConvId) ?? viewRoom)
+				? this.registry.getRoom(stateConvId)
 				: viewRoom;
 		if (room) {
 			patch.origin = room.meta.origin;

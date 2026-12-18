@@ -280,7 +280,7 @@ export class UniversalAgentService implements EngineService {
 	): Promise<boolean> {
 		if (!viewerClientId) return false;
 		const hub = this.roomHub;
-		if (typeof target.viewSeq === "number") hub.recordViewSeq(viewerClientId, target.viewSeq);
+		// viewSeq 延后到真正 attachViewer 时写入，避免旧会话在途帧被提前打上新序号
 		let conversationId = String(target.conversationId ?? target.roomId ?? "").trim();
 		let sessionFile = String(target.sessionFile ?? "").trim();
 		let sessionId = String(target.sessionId ?? "").trim();
@@ -339,7 +339,11 @@ export class UniversalAgentService implements EngineService {
 			room = hub.findRoom({ conversationId: openedId || conversationId, sessionFile, sessionId, cwd: targetCwd });
 			if (!room) return fail("目标会话不存在或已结束", "The target conversation no longer exists or has ended.");
 		}
-		const mode: RoomAttachMode = target.mode ?? room.meta.defaultAttachMode;
+		// 未显式指定模式时优先沿用同一 Room 上已选择的模式（重复点击不重置已解锁的可写权限）
+		const prevView = hub.viewerOf(viewerClientId);
+		const mode: RoomAttachMode =
+			target.mode ??
+			(prevView?.roomId === room.meta.roomId && prevView.mode ? prevView.mode : room.meta.defaultAttachMode);
 		const ownerId = room.payload?.ownerClientId ?? "";
 		const ownerSession = ownerId ? this.sessions.get(ownerId) : undefined;
 		const convId = room.payload?.convId ?? room.meta.roomId;
@@ -402,26 +406,19 @@ export class UniversalAgentService implements EngineService {
 		const hub = this.roomHub;
 		hub.syncFromSessions();
 		const targetRoom = hub.registry.getRoom(roomId) ?? hub.findRoom({ conversationId: roomId, roomId });
-		const effectiveRoomId = targetRoom?.meta.roomId ?? roomId;
-		let changed = false;
-		if (targetRoom) {
-			changed = hub.setMode(targetRoom.meta.roomId, viewerClientId, mode);
-		}
-		if (!changed) {
-			// 尚未订阅该 Room（如本地视角/尚未同步）：仍记录 viewer 只读态，避免开关静默失效
-			hub.setViewerMode(viewerClientId, effectiveRoomId || undefined, mode);
-			changed = true;
-		}
+		// 未命中该 Room / 未订阅该 Room：直接返回 false，避免跨引擎路由被「恒 true」短路
+		if (!targetRoom) return false;
+		if (!hub.setMode(targetRoom.meta.roomId, viewerClientId, mode)) return false;
 		const session = this.sessions.get(viewerClientId);
 		if (session && !session.isDisposed) {
 			const active = session.activeConversationId();
-			if (!targetRoom || !active || active === targetRoom.meta.roomId) {
+			if (!active || active === targetRoom.meta.roomId) {
 				try {
 					session.flushSnapshot(true);
 				} catch {}
 			}
 		}
-		return changed;
+		return true;
 	}
 
 	/**

@@ -156,7 +156,7 @@ export class AgentService implements EngineService {
 		ownerClientId: string,
 		convId: string,
 		send: (message: ServerMessage) => void,
-		options: { readOnly?: boolean } = {},
+		options: { readOnly?: boolean; viewSeq?: number } = {},
 	): boolean {
 		const hub = this.roomHub;
 		const owner = this.clients.get(ownerClientId);
@@ -164,29 +164,31 @@ export class AgentService implements EngineService {
 		const room = conv ? hub.registerConversation(ownerClientId, conv) : undefined;
 		const mode: RoomAttachMode = options.readOnly === true ? "ro" : "rw";
 		// 先登记附着状态：首帧 snapshot 在 impl 内同步发出时即可带上 viewSeq / origin / readOnly / subscriberCount
-		if (room) hub.attachViewer(room.meta.roomId, viewerClientId, mode, send);
+		if (room) hub.attachViewer(room.meta.roomId, viewerClientId, mode, send, options.viewSeq);
 		// 共享帧统一经中枢装饰：附着状态随后被 impl 内部关闭旧绑定时重建也能保持透传
-		// 标记原始发送通道，保证 AgentService.detach 能正确比对并关闭旧连接绑定
+		// 标记原始发送通道，保证 AgentService.detach 能正确比对并关闭旧连接绑定；
+		// 每次重建共享绑定都基于 rawSend 重建一层薄包装，避免复用旧闭包里的过时 mode/viewSeq
 		type TaggedSend = ((msg: ServerMessage) => void) & { __piOriginalSend?: (msg: ServerMessage) => void };
-		const taggedSend = send as TaggedSend;
-		const decoratedSend: TaggedSend = taggedSend.__piOriginalSend
-			? taggedSend
-			: (Object.assign((msg: ServerMessage): void => send(hub.decorateFrame(viewerClientId, msg)), {
-					__piOriginalSend: send,
-				}) as TaggedSend);
-		const ok = openSharedConversationImpl(
-			this.sharedHost,
-			viewerClientId,
-			ownerClientId,
-			convId,
-			decoratedSend,
-			options,
-		);
+		const rawSend = (send as TaggedSend).__piOriginalSend ?? send;
+		const decoratedSend: TaggedSend = Object.assign(
+			(msg: ServerMessage): void => {
+				// impl 内部会先关闭旧绑定并清理 viewer，若首帧同步发出时 viewer 已被清掉，
+				// 先按本次目标 Room 与最新 mode 重新附着再装饰，保证首帧带 viewSeq / origin / readOnly / subscriberCount
+				if (room && hub.viewerOf(viewerClientId)?.roomId !== room.meta.roomId) {
+					hub.attachViewer(room.meta.roomId, viewerClientId, mode, decoratedSend, options.viewSeq);
+				}
+				rawSend(hub.decorateFrame(viewerClientId, msg));
+			},
+			{ __piOriginalSend: rawSend },
+		) as TaggedSend;
+		const ok = openSharedConversationImpl(this.sharedHost, viewerClientId, ownerClientId, convId, decoratedSend, {
+			readOnly: options.readOnly,
+		});
 		if (!ok) {
 			hub.registry.detach(viewerClientId);
 			return false;
 		}
-		if (room) hub.attachViewer(room.meta.roomId, viewerClientId, mode, decoratedSend);
+		if (room) hub.attachViewer(room.meta.roomId, viewerClientId, mode, decoratedSend, options.viewSeq);
 		return true;
 	}
 
@@ -211,12 +213,16 @@ export class AgentService implements EngineService {
 
 	private releaseSharedClient(client: ClientSession): void {
 		releaseSharedClientImpl(this.sharedHost, client);
+		// 宿主销毁后兜底清理 Room 附着状态：即使该客户端从未建立 sharedViewers 绑定，
+		// 也要同步清掉 viewer 记录与订阅者，避免 subscriberCount 残留幽灵订阅、空闲 Room 无法回收。
+		const clientId = client.clientId;
+		if (clientId) this.roomHubStore?.detachViewer(clientId);
 	}
 
 	closeSharedConversation(viewerClientId: string): void {
 		closeSharedConversationImpl(this.sharedHost, viewerClientId);
-		// 仅解除 Room 订阅记录（保留最近 viewSeq 与只读模式，供后续本地帧/重附着使用）
-		this.roomHub.registry.detach(viewerClientId);
+		// 解绑时同步清理 viewer 的 roomId/mode（保留最近 viewSeq），避免旧只读 Room 状态泄漏到普通/历史会话
+		this.roomHub.detachViewer(viewerClientId);
 	}
 
 	/** 记录客户端最近一次携带的视图附着序号（服务端在快照/增量中回传）。 */
@@ -259,7 +265,7 @@ export class AgentService implements EngineService {
 		send: (msg: ServerMessage) => void,
 	): Promise<boolean> {
 		const hub = this.roomHub;
-		if (typeof target.viewSeq === "number") hub.recordViewSeq(viewerClientId, target.viewSeq);
+		// viewSeq 延后到真正 attachViewer 时写入，避免旧会话在途帧被提前打上新序号
 		let conversationId = String(target.conversationId ?? "").trim();
 		let sessionFile = String(target.sessionFile ?? "").trim();
 		let sessionId = String(target.sessionId ?? "").trim();
@@ -313,14 +319,18 @@ export class AgentService implements EngineService {
 			const owner = this.clients.get(ownerId);
 			const conv = owner?.getConversation?.(convId);
 			if (owner && conv) {
-				const mode: RoomAttachMode = target.mode ?? room.meta.defaultAttachMode;
+				// 未显式指定模式时优先沿用同一 Room 上已选择的模式（重复点击不重置已解锁的可写权限）
+				const prevView = hub.viewerOf(viewerClientId);
+				const mode: RoomAttachMode =
+					target.mode ??
+					(prevView?.roomId === room.meta.roomId && prevView.mode ? prevView.mode : room.meta.defaultAttachMode);
 				if (ownerId === viewerClientId) {
 					// 自己的会话：解除共享绑定后直接切过去，快照回传 readOnly: false
 					const viewerCs = this.clients.get(viewerClientId);
 					if (!viewerCs)
 						return fail("当前会话尚未就绪，请稍后重试", "Current session is not ready yet; try again shortly.");
 					this.closeSharedConversation(viewerClientId);
-					hub.attachViewer(room.meta.roomId, viewerClientId, mode, send);
+					hub.attachViewer(room.meta.roomId, viewerClientId, mode, send, target.viewSeq);
 					try {
 						const local = viewerCs.getConversation?.(convId);
 						if (local) await viewerCs.switchConversation(convId);
@@ -342,6 +352,7 @@ export class AgentService implements EngineService {
 				// 另一端 / 后台会话：附着既有 Room（不新建第二份 runtime，不因流式结束自动踢人）
 				const ok = this.openSharedConversation(viewerClientId, ownerId, convId, send, {
 					readOnly: mode === "ro",
+					viewSeq: target.viewSeq,
 				});
 				if (!ok) return fail("共享对话不可用", "Shared conversation is unavailable.");
 				return true;
@@ -374,11 +385,10 @@ export class AgentService implements EngineService {
 		hub.syncFromClients();
 		const targetRoom = hub.registry.getRoom(roomId) ?? hub.findRoom({ conversationId: roomId });
 		const effectiveRoomId = targetRoom?.meta.roomId ?? roomId;
-		let changed = false;
+		// 共享绑定命中：按既有绑定重建共享会话（保持读写切换与首帧快照行为）
 		const binding = this.sharedConversationTarget(viewerClientId);
 		if (binding && (!targetRoom || binding.conversationId === effectiveRoomId)) {
 			binding.readOnly = mode === "ro";
-			changed = true;
 			const ok = this.openSharedConversation(
 				viewerClientId,
 				binding.ownerClientId,
@@ -390,25 +400,19 @@ export class AgentService implements EngineService {
 			);
 			if (ok) return true;
 		}
-		if (targetRoom) {
-			hub.setMode(targetRoom.meta.roomId, viewerClientId, mode);
-			changed = true;
-		} else {
-			// 未登记 Room（如测试假体/尚未同步）：仍记录 viewer 只读态，避免开关静默失效
-			hub.setViewerMode(viewerClientId, effectiveRoomId || undefined, mode);
-			changed = true;
-		}
+		// 未命中该 Room / 未订阅该 Room：直接返回 false，避免跨引擎路由被「恒 true」短路
+		if (!targetRoom) return false;
+		if (!hub.setMode(targetRoom.meta.roomId, viewerClientId, mode)) return false;
 		const cs = this.clients.get(viewerClientId);
 		if (cs) {
 			const active = typeof cs.activeConversationId === "function" ? cs.activeConversationId() : undefined;
-			if (!targetRoom || !active || active === targetRoom.meta.roomId) {
+			if (!active || active === targetRoom.meta.roomId) {
 				try {
 					cs.flushSnapshot?.(true);
 				} catch {}
 			}
-			return true;
 		}
-		return changed;
+		return true;
 	}
 
 	sharedConversationTarget(viewerClientId: string): SharedViewerBinding<ClientSession> | undefined {
@@ -1649,6 +1653,8 @@ export class AgentService implements EngineService {
 		if (cs) {
 			cs.detachSink(send);
 			if (cs.sinkCount() === 0) {
+				// 全部 sink 移除后同步解除 Room 附着，避免幽灵 subscriber 导致空闲 Room 无法回收
+				this.roomHubStore?.detachViewer(clientId);
 				if (
 					clientId.startsWith("canvas:") ||
 					clientId.startsWith("canvas-") ||

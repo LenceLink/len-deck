@@ -60,7 +60,7 @@ const UNBIND_SHARED_MSG_TYPES = new Set(
 	),
 );
 const BROKER_ROUTED_MSG_TYPES = new Set(
-	"prompt,new_chat,new_cli_chat,switch_conversation,switch_session,take_over_conversation,open_shared_conversation,attach_conversation,dismiss_conversation,rename_conversation,pin_conversation,delete_session,rename_session,pin_session,list_sessions,search_sessions,set_cwd,remove_project".split(
+	"prompt,new_chat,new_cli_chat,switch_conversation,switch_session,take_over_conversation,open_shared_conversation,attach_conversation,set_room_mode,dismiss_conversation,rename_conversation,pin_conversation,delete_session,rename_session,pin_session,list_sessions,search_sessions,set_cwd,remove_project".split(
 		",",
 	),
 );
@@ -155,12 +155,11 @@ export function createWsHelloDispatch(
 			return;
 		}
 
-		// 视图附着序号透传：记录客户端最近一次携带的 viewSeq，快照/增量帧原样回传供前端淘汰旧帧
+		// 视图附着序号透传：仅对直接由本端会话承接的切换类消息记录 viewSeq；
+		// attach_conversation / open_shared_conversation 需等 broker 路由完成、目标引擎真正 attachViewer 时再写入，
+		// 否则旧会话的在途 delta 会被立刻打上新 viewSeq 并提前终结前端过渡。
 		if (
-			(msg.type === "attach_conversation" ||
-				msg.type === "switch_conversation" ||
-				msg.type === "switch_session" ||
-				msg.type === "open_shared_conversation") &&
+			(msg.type === "switch_conversation" || msg.type === "switch_session") &&
 			typeof (msg as { viewSeq?: unknown }).viewSeq === "number"
 		) {
 			service.recordViewSeq?.(ctx.clientId, (msg as { viewSeq: number }).viewSeq);

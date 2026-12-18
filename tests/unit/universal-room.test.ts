@@ -245,4 +245,81 @@ describe("Universal 全局会话 Room（阶段 3）", () => {
 			await universal.disposeAll();
 		}
 	});
+
+	it("P0-2：旧会话在途帧不被注入新 viewSeq", async () => {
+		const service = makeService();
+		const sentB: ServerMessage[] = [];
+		const sendB = (m: ServerMessage) => sentB.push(m);
+		try {
+			const sessionA = (await service.attach("A", () => {})) as unknown as {
+				newChat: () => Promise<boolean>;
+				activeConversationId: () => string;
+			};
+			await sessionA.newChat();
+			const convId = sessionA.activeConversationId();
+			await service.attach("B", sendB);
+			const ok = await service.attachConversation("B", { conversationId: convId, viewSeq: 4 }, sendB);
+			expect(ok).toBe(true);
+
+			// 旧会话（其他 conversationId）的在途帧：不得打上新 viewSeq
+			const stale = service.decorateRoomFrame("B", {
+				type: "snapshot",
+				state: { conversationId: "conv-other", messages: [] },
+			} as any) as any;
+			expect(stale.state.viewSeq).toBeUndefined();
+
+			// 目标会话帧正常注入 viewSeq
+			const fresh = service.decorateRoomFrame("B", {
+				type: "snapshot",
+				state: { conversationId: convId, messages: [] },
+			} as any) as any;
+			expect(fresh.state.viewSeq).toBe(4);
+		} finally {
+			await service.disposeAll();
+		}
+	});
+
+	it("P1-1：同一 Room 已解锁的可写模式在重复 attach 时不被重置", async () => {
+		const service = makeService();
+		const sentB: ServerMessage[] = [];
+		const sendB = (m: ServerMessage) => sentB.push(m);
+		try {
+			const sessionA = (await service.attach("A", () => {})) as unknown as {
+				newChat: () => Promise<boolean>;
+				spawnSubagent: (prompt: string, type: string, cwd: string) => Promise<{ convId: string }>;
+			};
+			await sessionA.newChat();
+			const { convId: subId } = await sessionA.spawnSubagent("子代理任务", "general", root);
+			await service.attach("B", sendB);
+			expect(await service.attachConversation("B", { conversationId: subId, viewSeq: 1 }, sendB)).toBe(true);
+			expect(lastSnapshot(sentB).state.readOnly).toBe(true);
+			expect(service.setRoomMode("B", subId, "rw")).toBe(true);
+			expect(lastSnapshot(sentB).state.readOnly).toBe(false);
+
+			// 重复 attach 未显式传 mode：沿用已选择的 rw，不回落 subagent 默认 ro
+			sentB.length = 0;
+			expect(await service.attachConversation("B", { conversationId: subId, viewSeq: 2 }, sendB)).toBe(true);
+			expect(lastSnapshot(sentB).state.readOnly).toBe(false);
+		} finally {
+			await service.disposeAll();
+		}
+	});
+
+	it("P1-3：setRoomMode 未命中 Room / 未订阅时返回 false", async () => {
+		const service = makeService();
+		try {
+			await service.attach("A", () => {});
+			expect(service.setRoomMode("A", "missing-room", "ro")).toBe(false);
+			// 已登记 Room 但 A 未订阅：同样返回 false
+			const sessionB = (await service.attach("B", () => {})) as unknown as {
+				newChat: () => Promise<boolean>;
+				activeConversationId: () => string;
+			};
+			await sessionB.newChat();
+			const convId = sessionB.activeConversationId();
+			expect(service.setRoomMode("A", convId, "ro")).toBe(false);
+		} finally {
+			await service.disposeAll();
+		}
+	});
 });

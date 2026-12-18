@@ -311,7 +311,7 @@ export class UniversalSession implements DispatchSession {
 	private disposed = false;
 	private rev = 1;
 	private version = 1;
-	private activeConvId: string;
+	private activeConvId!: string;
 	private conversations = new Map<string, UniversalConversation>();
 
 	public isStreaming = false;
@@ -548,6 +548,12 @@ export class UniversalSession implements DispatchSession {
 		try {
 			this.onConversationSwitched(this.activeConvId);
 		} catch {}
+	}
+
+	/** 统一收口激活会话切换：更新 activeConvId 并通知外部（Room 中枢据新会话退订旧 Room）。 */
+	private setActiveConvId(id: string): void {
+		this.activeConvId = id;
+		this.notifyConversationSwitched();
 	}
 
 	private readonly driverFactory?: DriverFactory;
@@ -961,13 +967,13 @@ export class UniversalSession implements DispatchSession {
 				}
 			}
 			targetConv ??= existing[0];
-			this.activeConvId = targetConv.id;
+			this.setActiveConvId(targetConv.id);
 			this.ensureAgyThinkingTimestamps(targetConv);
 			// 服务重启或新连接加载已有会话时，优先恢复该会话上次使用的模型（currentModel 在首个 await 前同步赋值，无需额外异步补发快照）
 			void this.restoreConversationModel(targetConv, { silent: true }).catch(() => {});
 		} else {
 			const initialConv = this.createEmptyConversation("新对话");
-			this.activeConvId = initialConv.id;
+			this.setActiveConvId(initialConv.id);
 			this.conversations.set(initialConv.id, initialConv);
 			// 空白初始对话延迟到首次发言再落盘，避免未对话就在会话目录中留下空条目
 			this.unpersistedConvIds.add(initialConv.id);
@@ -1138,7 +1144,7 @@ export class UniversalSession implements DispatchSession {
 		let conv = this.conversations.get(this.activeConvId);
 		if (!conv) {
 			conv = this.createEmptyConversation("新对话");
-			this.activeConvId = conv.id;
+			this.setActiveConvId(conv.id);
 			this.conversations.set(conv.id, conv);
 			this.unpersistedConvIds.add(conv.id);
 		}
@@ -4804,8 +4810,7 @@ export class UniversalSession implements DispatchSession {
 		const newConv = this.createEmptyConversation("新对话", isEphemeral);
 		this.conversations.set(newConv.id, newConv);
 		this.unpersistedConvIds.add(newConv.id);
-		this.activeConvId = newConv.id;
-		this.notifyConversationSwitched();
+		this.setActiveConvId(newConv.id);
 		this.pruneUnstartedDrafts(newConv.id);
 		if (this.isStreaming && this.turnConvId && this.turnConvId !== newConv.id) {
 			this.pendingResumeConvId = newConv.id;
@@ -4950,7 +4955,7 @@ export class UniversalSession implements DispatchSession {
 			}
 		}
 		if (conv) {
-			this.activeConvId = conv.id;
+			this.setActiveConvId(conv.id);
 			this.pruneUnstartedDrafts(conv.id);
 			this.ensureAgyThinkingTimestamps(conv);
 			const bgMatch = this.bgTurns.get(conv.id);
@@ -5058,7 +5063,7 @@ export class UniversalSession implements DispatchSession {
 				const draft = this.createEmptyConversation("新对话");
 				this.conversations.set(draft.id, draft);
 				this.unpersistedConvIds.add(draft.id);
-				this.activeConvId = draft.id;
+				this.setActiveConvId(draft.id);
 				this.pruneUnstartedDrafts(draft.id);
 			}
 			if (!this.isStreaming) {
@@ -5090,7 +5095,7 @@ export class UniversalSession implements DispatchSession {
 		}
 		if (fresh) {
 			this.conversations.set(fresh.id, fresh);
-			this.activeConvId = fresh.id;
+			this.setActiveConvId(fresh.id);
 			this.pruneUnstartedDrafts(fresh.id);
 			const isBgStreamingOther = Boolean(this.isStreaming && this.turnConvId && this.turnConvId !== fresh.id);
 			if (isBgStreamingOther) {
@@ -5353,11 +5358,11 @@ export class UniversalSession implements DispatchSession {
 		if (this.activeConvId === id) {
 			const nonSubagents = Array.from(this.conversations.values()).filter((c) => !c.isSubagent);
 			if (nonSubagents.length > 0) {
-				this.activeConvId = nonSubagents[0].id;
+				this.setActiveConvId(nonSubagents[0].id);
 			} else {
 				const anyRemaining = Array.from(this.conversations.values());
 				if (anyRemaining.length > 0) {
-					this.activeConvId = anyRemaining[0].id;
+					this.setActiveConvId(anyRemaining[0].id);
 				} else {
 					await this.newChat();
 					return;
@@ -5663,7 +5668,7 @@ export class UniversalSession implements DispatchSession {
 		if (!forkedConv.isEphemeral) {
 			await this.store.saveConversation(this.cwd, forkedConv);
 		}
-		this.activeConvId = forkedConv.id;
+		this.setActiveConvId(forkedConv.id);
 		this.flushSnapshot(true);
 		void this.refreshSessions();
 		this.emitNotice("info", "已从指定消息分叉新会话", "Forked new session from message");
@@ -5925,7 +5930,7 @@ export class UniversalSession implements DispatchSession {
 				const fallback =
 					Array.from(this.conversations.values()).find((c) => !c.isSubagent) ??
 					Array.from(this.conversations.values())[0];
-				if (fallback) this.activeConvId = fallback.id;
+				if (fallback) this.setActiveConvId(fallback.id);
 			}
 			// 清理完立刻推送最新 conversations + snapshot，避免刷新后前端按 conversations 把已移除项目补位回左栏
 			this.sendSessionList(this.cwd, this.sessionConversations(this.cwd).list);
@@ -6487,11 +6492,11 @@ export class UniversalSession implements DispatchSession {
 			if (opts?.targetConv) {
 				// 跨项目直达指定会话：先直接装入目标会话，不阻塞等待全目录 listConversations
 				this.conversations.set(opts.targetConv.id, opts.targetConv);
-				this.activeConvId = opts.targetConv.id;
+				this.setActiveConvId(opts.targetConv.id);
 			} else if (forNewChat) {
 				// 跨目录新建会话：跳过恢复目标目录历史会话，直接准备空白草稿等待 newChat 收尾推快照
 				const initialConv = this.createEmptyConversation("新对话");
-				this.activeConvId = initialConv.id;
+				this.setActiveConvId(initialConv.id);
 				this.conversations.set(initialConv.id, initialConv);
 				this.unpersistedConvIds.add(initialConv.id);
 			} else {
@@ -6500,19 +6505,18 @@ export class UniversalSession implements DispatchSession {
 					for (const conv of existing) {
 						this.conversations.set(conv.id, conv);
 					}
-					this.activeConvId = existing[0].id;
+					this.setActiveConvId(existing[0].id);
 				} else if (!resumedBgTurn) {
 					const initialConv = this.createEmptyConversation("新对话");
-					this.activeConvId = initialConv.id;
+					this.setActiveConvId(initialConv.id);
 					this.conversations.set(initialConv.id, initialConv);
 					this.unpersistedConvIds.add(initialConv.id);
 				}
 			}
 			if (resumedBgTurn) {
 				this.conversations.set(resumedBgTurn.conv.id, resumedBgTurn.conv);
-				this.activeConvId = resumedBgTurn.conv.id;
+				this.setActiveConvId(resumedBgTurn.conv.id);
 			}
-			this.notifyConversationSwitched();
 
 			if (typeof this.stateStore?.remember === "function") {
 				this.stateStore.remember(this.clientId, path, { promote: false });

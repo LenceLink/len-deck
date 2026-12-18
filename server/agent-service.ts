@@ -14640,10 +14640,19 @@ export class ClientSession implements DispatchSession {
 		await this.pushProjects();
 	}
 
-	/** 会话是否正在运行（流式输出 / 消息投递中）：移除项目时这类会话绝不强杀。 */
+	/** 会话是否正在运行（流式输出 / 消息投递中 / 待交互）：移除项目时这类会话绝不强杀。 */
 	private isConversationRunning(conv: Conversation): boolean {
 		try {
-			return conv.session.isStreaming === true || Boolean(conv.promptInFlight);
+			if (conv.session.isStreaming === true || Boolean(conv.promptInFlight)) return true;
+			// 与同文件活跃判定对齐：流式状态、待发送队列、通信待处理、未决问题与工具审批均视为运行中
+			if (this.conversationStreaming(conv)) return true;
+			if ((conv.queueSteering?.length ?? 0) > 0 || (conv.queueFollowUp?.length ?? 0) > 0) return true;
+			if (this.communicationPending(conv)) return true;
+			if (conv.pendingApprovals && conv.pendingApprovals.size > 0) return true;
+			for (const request of this.pendingQuestions.values()) {
+				if (!request.settled && request.conversationId === conv.id) return true;
+			}
+			return false;
 		} catch {
 			return true;
 		}

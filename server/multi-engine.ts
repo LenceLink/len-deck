@@ -450,6 +450,36 @@ export class MultiEngineBroker {
 		return undefined;
 	}
 
+	/**
+	 * 解析 `attach_conversation` / `open_shared_conversation` 的目标引擎：
+	 * 优先显式 engine / 已知会话映射，未命中时探测各引擎活跃 Room，均未命中再回落当前引擎或 pi。
+	 */
+	private resolveAttachTargetEngine(msg: {
+		conversationId?: string;
+		sessionFile?: string;
+		sessionId?: string;
+		engine?: EngineId;
+	}): EngineId {
+		const knownConv = msg.conversationId ? this.resolveConversationEngine(msg.conversationId) : undefined;
+		const knownSession = this.resolveSessionEngine(msg.sessionFile ?? "", msg.sessionId, msg.engine);
+		const explicit =
+			msg.engine && (this.options.allEngines.includes(msg.engine) || isNativeCliEngineId(msg.engine))
+				? msg.engine
+				: undefined;
+		const direct = explicit ?? knownConv ?? knownSession;
+		const probed =
+			direct ??
+			this.probeRoomEngine({
+				conversationId: msg.conversationId,
+				sessionFile: msg.sessionFile,
+				sessionId: msg.sessionId,
+			});
+		if (probed) return probed;
+		// 都未命中：优先当前引擎（若支持 attach_conversation），否则回落 pi
+		const current = this.attached.get(this.activeEngine)?.service;
+		return current?.attachConversation ? this.activeEngine : "pi";
+	}
+
 	private emitMergedConversations(): void {
 		if (!this.cliOverlayActive && this.preparingSwitchEngines.has(this.activeEngine)) {
 			// 切引擎准备阶段暂缓广播 conversations，避免 activeId 先指向目标引擎旧会话再跳回
@@ -1037,8 +1067,8 @@ export class MultiEngineBroker {
 			return withService(this.activeEngine, cs);
 		}
 		if (msg.type === "open_shared_conversation") {
-			// 共享会话仅由 pi 引擎提供：先切到 pi 并推送 ready/设置/模型，避免客户端仍停留在旧引擎或模型/思考强度不更新
-			const targetEngine: EngineId = "pi";
+			// 旧共享会话入口同样走跳引擎探测，不再写死 pi（命中后先切引擎并推送 ready/设置/模型）
+			const targetEngine = this.resolveAttachTargetEngine({ conversationId: msg.id });
 			const cs =
 				this.activeEngine !== targetEngine || this.cliOverlayActive
 					? await this.switchActiveEngine(targetEngine, { skipSnapshot: true })
@@ -1046,29 +1076,12 @@ export class MultiEngineBroker {
 			return cs ? withService(targetEngine, cs) : { handled: true };
 		}
 		if (msg.type === "attach_conversation") {
-			// 全局会话模型：优先显式 engine / 已知会话映射，未命中时先查当前引擎再探测各引擎活跃 Room，不硬编码只走 pi
-			const knownConv = msg.conversationId ? this.resolveConversationEngine(msg.conversationId) : undefined;
-			const knownSession = this.resolveSessionEngine(msg.sessionFile ?? "", msg.sessionId, msg.engine);
-			const explicit =
-				msg.engine && (this.options.allEngines.includes(msg.engine) || isNativeCliEngineId(msg.engine))
-					? msg.engine
-					: undefined;
-			const direct = explicit ?? knownConv ?? knownSession;
-			const probed =
-				direct ??
-				this.probeRoomEngine({
-					conversationId: msg.conversationId,
-					sessionFile: msg.sessionFile,
-					sessionId: msg.sessionId,
-				});
-			let targetEngine: EngineId;
-			if (probed) {
-				targetEngine = probed;
-			} else {
-				// 都未命中：优先当前引擎（若支持 attach_conversation），否则回落 pi
-				const current = this.attached.get(this.activeEngine)?.service;
-				targetEngine = current?.attachConversation ? this.activeEngine : "pi";
-			}
+			const targetEngine = this.resolveAttachTargetEngine({
+				conversationId: msg.conversationId,
+				sessionFile: msg.sessionFile,
+				sessionId: msg.sessionId,
+				engine: msg.engine,
+			});
 			const cs =
 				this.activeEngine !== targetEngine || this.cliOverlayActive
 					? await this.switchActiveEngine(targetEngine, { skipSnapshot: true })

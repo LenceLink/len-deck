@@ -404,7 +404,16 @@ export class UniversalRoomHub {
 				? this.registry.getRoom(view.roomId)
 				: undefined;
 		const patch: Record<string, unknown> = {};
-		if (typeof view?.viewSeq === "number") patch.viewSeq = view.viewSeq;
+		const sharedMeta = state.sharedConversation as { owner?: string; conversationId?: string } | null | undefined;
+		const isSharedFrame = Boolean(sharedMeta && typeof sharedMeta === "object");
+		const sharedConvId = typeof sharedMeta?.conversationId === "string" ? sharedMeta.conversationId.trim() : "";
+		// 仅当帧确实属于当前附着的 Room（或共享帧命中）时才注入新 viewSeq，
+		// 避免旧会话的在途帧被伪装成新视图帧、提前终结前端过渡。
+		const belongsToViewerRoom =
+			!view?.roomId ||
+			(stateConvId ? stateConvId === view.roomId : false) ||
+			(isSharedFrame && (!sharedConvId || sharedConvId === view.roomId));
+		if (typeof view?.viewSeq === "number" && belongsToViewerRoom) patch.viewSeq = view.viewSeq;
 		if (room) {
 			patch.origin = room.meta.origin;
 			patch.readOnly = view?.roomId === room.meta.roomId ? view.mode === "ro" : false;

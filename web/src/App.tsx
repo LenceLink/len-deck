@@ -1703,7 +1703,7 @@ export function App() {
 											{sharedReadOnly ? (
 												<div className="sound-hint shared-readonly-hint" role="status">
 													<span>
-														另一客户端正在对话中（只读观战），本轮结束后自动恢复输入；问题与审批仍可在上方操作。
+														当前为只读观战模式（另一客户端正在对话中）；可点击「解锁为可写」切换权限，问题与审批仍可在上方操作。
 													</span>
 													<button
 														type="button"

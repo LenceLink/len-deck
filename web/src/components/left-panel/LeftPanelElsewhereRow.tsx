@@ -203,6 +203,8 @@ export function LeftPanelElsewhereRow(props: LeftPanelElsewhereRowProps) {
 				onClick={
 					canClick && !switching
 						? () => {
+								// 已激活行重复点击直接忽略，避免重置已解锁的可写模式（viewSeq 重附着会回落默认权限）
+								if (active) return;
 								// 统一走全局会话附着入口（按 conversationId / sessionFile / sessionId 定位 Room，无感同屏）
 								panelSend({
 									type: "attach_conversation",
