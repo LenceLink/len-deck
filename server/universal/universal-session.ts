@@ -3024,7 +3024,22 @@ export class UniversalSession implements DispatchSession {
 		return this.isConvStreamingLocal(convId) || Boolean(this.findStreamingPeer?.(this.cwd, convId));
 	}
 
-	/** 为 driver 实例绑定会话级事件监听（如 ACP session_info_update 异步标题回写、原生 agy 单流外部状态同步） */
+	/** 按底层 driverSessionId 查找非子代理会话（优先当前激活会话） */
+	private findConversationByDriverSessionId(driverSessionId: string): UniversalConversation | undefined {
+		const sid = driverSessionId.trim();
+		if (!sid) return undefined;
+		if (this.activeConv && this.activeConv.driverSessionId === sid && !this.activeConv.isSubagent) {
+			return this.activeConv;
+		}
+		for (const conv of this.conversations.values()) {
+			if (conv.driverSessionId === sid && !conv.isSubagent) {
+				return conv;
+			}
+		}
+		return undefined;
+	}
+
+	/** 为 driver 实例绑定会话级事件监听（如 ACP session_info_update 异步标题回写、原生 agy 单流外部状态与副作用同步） */
 	private bindDriverListeners(driver: BaseAgentDriver): void {
 		driver.onSessionTitleUpdate?.((sessionId, title) => {
 			this.handleDriverSessionTitleUpdate(sessionId, title);
@@ -3033,10 +3048,52 @@ export class UniversalSession implements DispatchSession {
 			setExternalStateListener?: (
 				listener: ((cascadeId: string, snapshot: AgyProjectedSnapshot) => void) | null,
 			) => void;
+			setExternalSideEffectsListener?: (
+				listener: import("./drivers/agy-native.js").AgyExternalSideEffectsListener | null,
+			) => void;
 		};
 		if (driver.id === "agy" && typeof nativeDriver.setExternalStateListener === "function") {
 			nativeDriver.setExternalStateListener((cascadeId, snapshot) => {
 				applyAgyNativeExternalSnapshot(this as unknown as AgyWakeupHost, cascadeId, snapshot);
+			});
+		}
+		if (driver.id === "agy" && typeof nativeDriver.setExternalSideEffectsListener === "function") {
+			nativeDriver.setExternalSideEffectsListener({
+				onBackgroundTasks: (cascadeId, tasks) => {
+					const conv = this.findConversationByDriverSessionId(cascadeId);
+					if (!conv || conv.isEphemeral || this.isConvStreaming(conv.id)) return;
+					this.syncAgyBackgroundTasks(conv.id, tasks);
+				},
+				onPlanSteps: (cascadeId, rawSteps) => {
+					const conv = this.findConversationByDriverSessionId(cascadeId);
+					if (!conv || conv.isEphemeral || this.isConvStreaming(conv.id)) return;
+					this.syncAgyPlanSteps(conv.id, rawSteps);
+				},
+				onApprovalRequest: (cascadeId, requestId, toolName, params) => {
+					const conv = this.findConversationByDriverSessionId(cascadeId);
+					if (!conv || conv.isEphemeral || this.isConvStreaming(conv.id)) return false;
+					this.requestApproval(requestId, toolName, params, driver, {
+						idPrefix: "ua-",
+						conversationId: conv.id,
+						conversationTitle: conv.title,
+					});
+					return true;
+				},
+				onQuestionRequest: (cascadeId, requestId, questions) => {
+					const conv = this.findConversationByDriverSessionId(cascadeId);
+					if (!conv || conv.isEphemeral || this.isConvStreaming(conv.id)) return false;
+					this.requestQuestion(requestId, questions, driver, {
+						idPrefix: "uq-",
+						conversationId: conv.id,
+						conversationTitle: conv.title,
+					});
+					return true;
+				},
+				onInteractionResolved: (cascadeId, requestId, kind) => {
+					const conv = this.findConversationByDriverSessionId(cascadeId);
+					if (!conv) return;
+					this.onAgyExternalInteractionResolved(conv.id, requestId, kind);
+				},
 			});
 		}
 	}
@@ -3048,17 +3105,7 @@ export class UniversalSession implements DispatchSession {
 		const title = rawTitle.trim();
 		if (!sid || !title) return;
 
-		let target: UniversalConversation | undefined;
-		if (this.activeConv && this.activeConv.driverSessionId === sid && !this.activeConv.isSubagent) {
-			target = this.activeConv;
-		} else {
-			for (const conv of this.conversations.values()) {
-				if (conv.driverSessionId === sid && !conv.isSubagent) {
-					target = conv;
-					break;
-				}
-			}
-		}
+		const target = this.findConversationByDriverSessionId(sid);
 		if (!target || target.titleManual || target.title === title) return;
 		if (!target.id.startsWith("uconv-")) return;
 

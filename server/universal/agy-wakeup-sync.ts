@@ -522,10 +522,10 @@ export function syncAgyWakeupForConv(
 	return true;
 }
 
-/** 从 agy-live-* 消息 ID 提取原生 stepIndex */
+/** 从 agy-live-* 消息 ID 提取原生 stepIndex（兼容 agy-live-a-N / agy-live-hook-a-N / agy-live-hook-tr-N） */
 function parseAgyLiveStepIndex(id: string | undefined): number {
 	if (!id) return -1;
-	const m = /^agy-live-[a-z]+-(\d+)$/.exec(id);
+	const m = /^agy-live-(?:[a-z]+-)+(\d+)$/.exec(id);
 	if (!m) return -1;
 	const n = Number.parseInt(m[1], 10);
 	return Number.isInteger(n) && n >= 0 ? n : -1;

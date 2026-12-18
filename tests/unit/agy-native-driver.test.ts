@@ -8,6 +8,8 @@ import type { PromptAttachment } from "../../server/protocol.js";
 import type { AgyConnectClient, AgyStateUpdateEnvelope } from "../../server/universal/agy-connect-client.js";
 import type { AgentEventSink, DriverModelInfo } from "../../server/universal/driver-base.js";
 import { AgyNativeDriver } from "../../server/universal/drivers/agy-native.js";
+import { AgyCascadeProjection } from "../../server/universal/agy-state-mapper.js";
+import type { UniversalConversation } from "../../server/universal/universal-types.js";
 import {
 	applyAgyNativeExternalSnapshot,
 	hasAgyMessagesChanged,
@@ -2164,6 +2166,301 @@ describe("AgyNativeDriver", () => {
 		}
 	});
 
+	it("单流外部旁观/后台唤醒：首帧抑制历史 PlanBoard 但同步当前后台任务与弹窗，增量帧统一分发 PlanBoard/弹窗/消框", async () => {
+		let emitUpdate: ((env: AgyStateUpdateEnvelope) => void) | null = null;
+		let finishStream: (() => void) | null = null;
+		const handleUserInteraction = vi.fn().mockResolvedValue({});
+		const client = {
+			streamAgentState: vi.fn(
+				(_cid: string, onUpdate: (env: AgyStateUpdateEnvelope) => void, opts?: { signal?: AbortSignal }) => {
+					emitUpdate = onUpdate;
+					return new Promise<void>((resolve) => {
+						finishStream = resolve;
+						opts?.signal?.addEventListener("abort", () => resolve(), { once: true });
+					});
+				},
+			),
+			handleUserInteraction,
+			getModelConfigData: vi.fn().mockResolvedValue({ clientModelConfigs: [] }),
+		} as unknown as AgyConnectClient;
+
+		const driver = new AgyNativeDriver("/tmp/proj", { client });
+		const bgEvents: unknown[] = [];
+		const planEvents: unknown[] = [];
+		const approvals: Array<{
+			cascadeId: string;
+			requestId: string;
+			toolName: string;
+			params: Record<string, unknown>;
+		}> = [];
+		const questions: Array<{ cascadeId: string; requestId: string; questions: unknown[] }> = [];
+		const resolved: Array<{ cascadeId: string; requestId: string; kind: string }> = [];
+
+		driver.setExternalSideEffectsListener({
+			onBackgroundTasks: (_cid, tasks) => bgEvents.push(tasks),
+			onPlanSteps: (_cid, steps) => planEvents.push(steps),
+			onApprovalRequest: (cascadeId, requestId, toolName, params) => {
+				approvals.push({ cascadeId, requestId, toolName, params });
+			},
+			onQuestionRequest: (cascadeId, requestId, qs) => {
+				questions.push({ cascadeId, requestId, questions: qs });
+			},
+			onInteractionResolved: (cascadeId, requestId, kind) => {
+				resolved.push({ cascadeId, requestId, kind });
+			},
+		});
+
+		try {
+			driver.attachExternalSession("cas-ext-side-1");
+			expect(emitUpdate).toBeTruthy();
+
+			// 1) 首帧完整基线：含历史 update_steps（必须抑制），但当前活跃后台任务与待审批弹窗必须同步
+			emitUpdate!({
+				update: {
+					conversationId: "cas-ext-side-1",
+					trajectoryId: "traj-ext-1",
+					status: "CASCADE_RUN_STATUS_WAITING_FOR_USER",
+					backgroundTasksUpdate: {
+						totalLength: 1,
+						indices: [0],
+						backgroundTasks: [{ taskSnapshot: { taskId: "bg-1", description: "run vitest" } }],
+					},
+					mainTrajectoryUpdate: {
+						stepsUpdate: {
+							totalLength: 2,
+							indices: [0, 1],
+							steps: [
+								{
+									type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+									plannerResponse: {
+										toolCalls: [
+											{
+												id: "tc-old-plan",
+												name: "update_steps",
+												argumentsJson: JSON.stringify({
+													steps: [{ title: "old step", status: "done" }],
+												}),
+											},
+										],
+									},
+								},
+								{
+									type: "CORTEX_STEP_TYPE_RUN_COMMAND",
+									status: "CORTEX_STEP_STATUS_WAITING",
+									metadata: { toolCall: { id: "tc-cmd-1", name: "run_command" } },
+									requestedInteraction: {
+										runCommand: { proposedCommandLine: "npm test" },
+									},
+								},
+							],
+						},
+					},
+				},
+			});
+
+			expect(planEvents).toHaveLength(0);
+			expect(bgEvents).toEqual([[{ taskId: "bg-1", name: "run vitest" }]]);
+			expect(approvals).toHaveLength(1);
+			expect(approvals[0].toolName).toBe("run_command");
+
+			// 2) 后续增量帧：旧审批已完成（应自动消框）、出现新 update_steps 和提问弹窗
+			emitUpdate!({
+				update: {
+					conversationId: "cas-ext-side-1",
+					trajectoryId: "traj-ext-1",
+					status: "CASCADE_RUN_STATUS_WAITING_FOR_USER",
+					mainTrajectoryUpdate: {
+						stepsUpdate: {
+							totalLength: 4,
+							indices: [1, 2, 3],
+							steps: [
+								{
+									type: "CORTEX_STEP_TYPE_RUN_COMMAND",
+									status: "CORTEX_STEP_STATUS_DONE",
+									metadata: { toolCall: { id: "tc-cmd-1", name: "run_command" } },
+								},
+								{
+									type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+									plannerResponse: {
+										toolCalls: [
+											{
+												id: "tc-new-plan",
+												name: "update_steps",
+												argumentsJson: JSON.stringify({
+													steps: [{ title: "new wakeup step", status: "in_progress" }],
+												}),
+											},
+										],
+									},
+								},
+								{
+									type: "CORTEX_STEP_TYPE_ASK_USER_QUESTION",
+									status: "CORTEX_STEP_STATUS_WAITING",
+									metadata: { toolCall: { id: "tc-ask-1", name: "ask_question" } },
+									requestedInteraction: {
+										askQuestion: {
+											questions: [
+												{
+													id: "q1",
+													question: "继续执行？",
+													options: [{ id: "opt-yes", label: "继续" }],
+												},
+											],
+										},
+									},
+								},
+							],
+						},
+					},
+				},
+			});
+
+			expect(planEvents).toEqual([[{ title: "new wakeup step", status: "in_progress" }]]);
+			expect(resolved).toEqual([{ cascadeId: "cas-ext-side-1", requestId: approvals[0].requestId, kind: "approval" }]);
+			expect(questions).toHaveLength(1);
+
+			// 通过 driver.respondQuestion 应答外部旁观提问弹窗
+			const answered = await driver.respondQuestion(questions[0].requestId, [{ id: "q1", selected: ["继续"] }]);
+			expect(answered).toBe(true);
+			expect(handleUserInteraction).toHaveBeenCalledWith("cas-ext-side-1", {
+				trajectoryId: "traj-ext-1",
+				stepIndex: 3,
+				askQuestion: {
+					cancelled: false,
+					responses: [{ selectedOptionIds: ["opt-yes"], skipped: false }],
+				},
+			});
+
+			// 3) 再次出现未应答审批后 detachExternalSession，自动触发消框
+			emitUpdate!({
+				update: {
+					conversationId: "cas-ext-side-1",
+					trajectoryId: "traj-ext-1",
+					status: "CASCADE_RUN_STATUS_WAITING_FOR_USER",
+					mainTrajectoryUpdate: {
+						stepsUpdate: {
+							totalLength: 5,
+							indices: [4],
+							steps: [
+								{
+									type: "CORTEX_STEP_TYPE_RUN_COMMAND",
+									status: "CORTEX_STEP_STATUS_WAITING",
+									metadata: { toolCall: { id: "tc-cmd-2", name: "run_command" } },
+									requestedInteraction: { runCommand: { proposedCommandLine: "git status" } },
+								},
+							],
+						},
+					},
+				},
+			});
+			expect(approvals).toHaveLength(2);
+			driver.detachExternalSession("cas-ext-side-1");
+			expect(resolved).toContainEqual({
+				cascadeId: "cas-ext-side-1",
+				requestId: approvals[1].requestId,
+				kind: "approval",
+			});
+			(finishStream as (() => void) | null)?.();
+		} finally {
+			driver.dispose();
+		}
+	});
+
+	it("主动流多端审批消框：终端侧处理 waitingStep 消失后触发 onInteractionResolved", async () => {
+		let emitUpdate: ((env: AgyStateUpdateEnvelope) => void) | null = null;
+		const client = {
+			startCascade: vi.fn().mockResolvedValue("cas-turn-resolve-1"),
+			streamAgentState: vi.fn(
+				(_cid: string, onUpdate: (env: AgyStateUpdateEnvelope) => void, opts?: { signal?: AbortSignal }) => {
+					emitUpdate = onUpdate;
+					return new Promise<void>((resolve) => {
+						opts?.signal?.addEventListener("abort", () => resolve(), { once: true });
+					});
+				},
+			),
+			sendCascadeUserMessage: vi.fn().mockResolvedValue(undefined),
+			getModelConfigData: vi.fn().mockResolvedValue({ clientModelConfigs: [] }),
+		} as unknown as AgyConnectClient;
+
+		const driver = new AgyNativeDriver("/tmp/proj", { client });
+		const resolved: Array<{ cascadeId: string; requestId: string; kind: string }> = [];
+		driver.setExternalSideEffectsListener({
+			onInteractionResolved: (cascadeId, requestId, kind) => {
+				resolved.push({ cascadeId, requestId, kind });
+			},
+		});
+
+		const approvalReqIds: string[] = [];
+		const sink: AgentEventSink = {
+			onTextDelta: vi.fn(),
+			onThinkingDelta: vi.fn(),
+			onToolStart: vi.fn(),
+			onToolEnd: vi.fn(),
+			onTurnComplete: vi.fn(),
+			onError: vi.fn(),
+			supportsApproval: true,
+			onApprovalRequest: (reqId) => {
+				approvalReqIds.push(reqId);
+			},
+		};
+
+		try {
+			const turnPromise = driver.sendPrompt("执行命令", undefined, sink);
+			await vi.waitFor(() => {
+				expect(client.sendCascadeUserMessage).toHaveBeenCalledTimes(1);
+			});
+			emitUpdate!({
+				update: {
+					conversationId: "cas-turn-resolve-1",
+					trajectoryId: "traj-turn-1",
+					status: "CASCADE_RUN_STATUS_WAITING_FOR_USER",
+					mainTrajectoryUpdate: {
+						stepsUpdate: {
+							totalLength: 1,
+							indices: [0],
+							steps: [
+								{
+									type: "CORTEX_STEP_TYPE_RUN_COMMAND",
+									status: "CORTEX_STEP_STATUS_WAITING",
+									metadata: { toolCall: { id: "tc-turn-cmd", name: "run_command" } },
+									requestedInteraction: { runCommand: { proposedCommandLine: "ls" } },
+								},
+							],
+						},
+					},
+				},
+			});
+			expect(approvalReqIds).toHaveLength(1);
+
+			// 终端侧确认后进入 DONE -> IDLE，前端弹窗同步消框
+			emitUpdate!({
+				update: {
+					conversationId: "cas-turn-resolve-1",
+					trajectoryId: "traj-turn-1",
+					status: "CASCADE_RUN_STATUS_IDLE",
+					fullyIdle: true,
+					mainTrajectoryUpdate: {
+						stepsUpdate: {
+							totalLength: 1,
+							indices: [0],
+							steps: [
+								{
+									type: "CORTEX_STEP_TYPE_RUN_COMMAND",
+									status: "CORTEX_STEP_STATUS_DONE",
+									metadata: { toolCall: { id: "tc-turn-cmd", name: "run_command" } },
+								},
+							],
+						},
+					},
+				},
+			});
+			await turnPromise;
+			expect(resolved).toEqual([{ cascadeId: "cas-turn-resolve-1", requestId: approvalReqIds[0], kind: "approval" }]);
+		} finally {
+			driver.dispose();
+		}
+	});
+
 	it("主动流步级真实耗时上报：PLANNER_RESPONSE 带 metadata 时间戳时经 onContextUsageUpdate 推送 ttftMs 与 genDurationMs", async () => {
 		let emitUpdate: ((env: AgyStateUpdateEnvelope) => void) | null = null;
 		let sentClientMsgId = "";
@@ -2246,5 +2543,134 @@ describe("AgyNativeDriver", () => {
 		} finally {
 			driver.dispose();
 		}
+	});
+
+	it("外部旁观弹窗被宿主暂时拒收（返回 false）时不锁死 waitingKeys，下帧可重试补弹", () => {
+		let emitUpdate: ((env: AgyStateUpdateEnvelope) => void) | null = null;
+		const client = {
+			streamAgentState: vi.fn(
+				(_cid: string, onUpdate: (env: AgyStateUpdateEnvelope) => void, opts?: { signal?: AbortSignal }) => {
+					emitUpdate = onUpdate;
+					return new Promise<void>((resolve) => {
+						opts?.signal?.addEventListener("abort", () => resolve(), { once: true });
+					});
+				},
+			),
+			getModelConfigData: vi.fn().mockResolvedValue({ clientModelConfigs: [] }),
+		} as unknown as AgyConnectClient;
+
+		const driver = new AgyNativeDriver("/tmp/proj", { client });
+		let accept = false;
+		const acceptedReqIds: string[] = [];
+		driver.setExternalSideEffectsListener({
+			onApprovalRequest: (_cid, requestId) => {
+				if (!accept) return false;
+				acceptedReqIds.push(requestId);
+				return true;
+			},
+		});
+
+		try {
+			driver.attachExternalSession("cas-retry-wait-1");
+			const frame: AgyStateUpdateEnvelope = {
+				update: {
+					conversationId: "cas-retry-wait-1",
+					trajectoryId: "traj-retry-1",
+					status: "CASCADE_RUN_STATUS_WAITING_FOR_USER",
+					mainTrajectoryUpdate: {
+						stepsUpdate: {
+							totalLength: 1,
+							indices: [0],
+							steps: [
+								{
+									type: "CORTEX_STEP_TYPE_RUN_COMMAND",
+									status: "CORTEX_STEP_STATUS_WAITING",
+									metadata: { toolCall: { id: "tc-retry-1", name: "run_command" } },
+									requestedInteraction: { runCommand: { proposedCommandLine: "echo hi" } },
+								},
+							],
+						},
+					},
+				},
+			};
+			emitUpdate!(frame);
+			expect(acceptedReqIds).toHaveLength(0);
+
+			accept = true;
+			emitUpdate!(frame);
+			expect(acceptedReqIds).toHaveLength(1);
+		} finally {
+			driver.dispose();
+		}
+	});
+
+	it("旁观投影将 hook SYSTEM_MESSAGE 统一折成 toolCall + toolResult（不再外露 custom hook-event），且 uconv-* 增量同步可正确识别步号", () => {
+		const proj = new AgyCascadeProjection("cas-hook-fold");
+		proj.applyEnvelope({
+			update: {
+				conversationId: "cas-hook-fold",
+				status: "CASCADE_RUN_STATUS_IDLE",
+				fullyIdle: true,
+				mainTrajectoryUpdate: {
+					stepsUpdate: {
+						totalLength: 3,
+						indices: [0, 1, 2],
+						steps: [
+							{ type: "CORTEX_STEP_TYPE_USER_INPUT", userInput: { items: [{ text: "hello" }] } },
+							{
+								type: "CORTEX_STEP_TYPE_SYSTEM_MESSAGE",
+								systemMessage: {
+									message: "The following system message was injected by a PreInvocation hook:\n【进度提醒】测试内容",
+								},
+							},
+							{
+								type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+								plannerResponse: { response: "ok" },
+							},
+						],
+					},
+				},
+			},
+		});
+		const snap = proj.buildSnapshot();
+		expect(snap.messages.some((m) => m.role === "custom")).toBe(false);
+		const hookCall = snap.messages.find((m) => m.id === "agy-live-hook-a-1");
+		const hookRes = snap.messages.find((m) => m.id === "agy-live-hook-tr-1");
+		expect(hookCall?.role).toBe("assistant");
+		expect(hookCall?.content[0]).toMatchObject({
+			type: "toolCall",
+			name: "hook",
+			arguments: { hook: "PreInvocation" },
+		});
+		expect(hookRes?.role).toBe("toolResult");
+		expect(hookRes?.content[0]).toMatchObject({ type: "text", text: "【进度提醒】测试内容" });
+
+		const conv = {
+			id: "uconv-hook-1",
+			driverSessionId: "cas-hook-fold",
+			title: "test",
+			cwd: "/tmp/proj",
+			messages: [{ id: "u-1", role: "user", content: [{ type: "text", text: "hello" }], timestamp: 1 }],
+			agySyncedStep: 0,
+			createdAt: 1,
+			updatedAt: 1,
+		} as unknown as UniversalConversation;
+		const host = {
+			disposed: false,
+			conversations: new Map([[conv.id, conv]]),
+			agyRollbackSyncSuppressed: new Set<string>(),
+			activeConvId: conv.id,
+			currentModel: "agy/default",
+			store: { loadConversation: vi.fn(), queueWrite: vi.fn() },
+			isConvStreaming: () => false,
+			flushSnapshot: vi.fn(),
+			refreshSessions: vi.fn().mockResolvedValue(undefined),
+			hasAgyMessagesChanged: (a: unknown[], b: unknown[]) => JSON.stringify(a) !== JSON.stringify(b),
+			reconcileAgyStatsFromMessages: () => false,
+		} as unknown as AgyWakeupHost;
+
+		expect(applyAgyNativeExternalSnapshot(host, "cas-hook-fold", snap)).toBe(true);
+		expect(conv.messages.map((m) => m.id)).toEqual(["u-1", "agy-live-hook-a-1", "agy-live-hook-tr-1", "agy-live-a-2"]);
+		expect(conv.agySyncedStep).toBe(2);
 	});
 });

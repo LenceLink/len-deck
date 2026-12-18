@@ -542,4 +542,58 @@ describe("agy-live-bridge", () => {
 		]);
 		stopAgyLiveBridge(host, "agy-plan");
 	});
+
+	it("stopAgyLiveBridge 消框时若宿主触发 respond('deny')，绝不向服务端误发拒绝", async () => {
+		const conv = makeConv("agy-stop-deny", "sess-stop-deny");
+		let savedRespond: ((decision: "approve" | "edit" | "deny") => Promise<boolean>) | null = null;
+		const resolved: string[] = [];
+		const host = {
+			...makeHost(conv),
+			onAgyExternalApprovalRequest: (
+				_c: UniversalConversation,
+				_reqId: string,
+				_tool: string,
+				_params: Record<string, unknown>,
+				respond: (decision: "approve" | "edit" | "deny") => Promise<boolean>,
+			) => {
+				savedRespond = respond;
+			},
+			onAgyExternalInteractionResolved: (_cid: string, reqId: string) => {
+				resolved.push(reqId);
+				// 模拟 approvalCoordinator.resolve(..., "deny") 在消框瞬间同步回调 bridgeDriver.respondApproval
+				void savedRespond?.("deny");
+			},
+		} as unknown as AgyWakeupHost;
+		const handleUserInteraction = vi.fn().mockResolvedValue({});
+		const { client, calls } = makeClient();
+		(client as unknown as Record<string, unknown>).handleUserInteraction = handleUserInteraction;
+		await startAgyLiveBridge(host, conv, "/w", { client, flushIntervalMs: 5 });
+
+		calls[0].onUpdate({
+			update: {
+				trajectoryId: "traj-stop",
+				status: "CASCADE_RUN_STATUS_WAITING_FOR_USER",
+				mainTrajectoryUpdate: {
+					stepsUpdate: {
+						indices: [0],
+						steps: [
+							{
+								type: "CORTEX_STEP_TYPE_RUN_COMMAND",
+								status: "CORTEX_STEP_STATUS_WAITING",
+								metadata: { toolCall: { id: "tc-stop-1", name: "run_command" } },
+								requestedInteraction: { runCommand: { proposedCommandLine: "rm -rf /tmp/x" } },
+							},
+						],
+						totalLength: 1,
+					},
+				},
+			},
+		});
+
+		expect(savedRespond).toBeTruthy();
+		stopAgyLiveBridge(host, "agy-stop-deny");
+		await Promise.resolve();
+		expect(resolved).toHaveLength(1);
+		expect(handleUserInteraction).not.toHaveBeenCalled();
+	});
 });

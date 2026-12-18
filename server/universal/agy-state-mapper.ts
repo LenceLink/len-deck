@@ -8,14 +8,24 @@
  * - 对未知 step 类型与残缺字段全面防御，绝不因私有协议版本演进抛出未捕获异常。
  */
 import type { UiContentBlock, UiMessage, UiThinkingBlock, UiToolCallBlock } from "../protocol.js";
-import { extractHookSystemMessage } from "../domains/hook-observer.js";
+import { buildHookUiMessages, extractHookSystemMessage } from "../domains/hook-observer.js";
 import { cleanAgyToolOutput } from "./drivers/agy.js";
 import type { AgyStateUpdateEnvelope } from "./agy-connect-client.js";
 
 /** 通用 CortexStep 宽松类型 */
 export type AgyRawStep = Record<string, unknown>;
 
-/** 差分输出事件（用于驱动 AgentEventSink） */
+/** Antigravity 原生后台任务条目（由 backgroundTasksUpdate 投影生成） */
+export interface AgyBackgroundTaskItem {
+	taskId: string;
+	name: string;
+	command?: string;
+	logPath?: string;
+	since?: number;
+	isDaemon?: boolean;
+}
+
+/** 差分输出事件（用于驱动 AgentEventSink 与统一副作用分发器） */
 export type AgyProjectionDelta =
 	| { type: "thinking_delta"; stepIndex: number; delta: string; timestamp?: number; durationMs?: number }
 	| { type: "text_delta"; stepIndex: number; delta: string }
@@ -23,17 +33,7 @@ export type AgyProjectionDelta =
 	| { type: "tool_end"; stepIndex: number; toolCallId: string; toolName: string; resultText: string; isError: boolean }
 	| { type: "external_user_message"; stepIndex: number; clientMessageId?: string; text: string; timestamp?: number }
 	| { type: "hook_event"; stepIndex: number; event: string; message: string; isError?: boolean }
-	| {
-			type: "background_tasks";
-			tasks: Array<{
-				taskId: string;
-				name: string;
-				command?: string;
-				logPath?: string;
-				since?: number;
-				isDaemon?: boolean;
-			}>;
-	  }
+	| { type: "background_tasks"; tasks: AgyBackgroundTaskItem[] }
 	| { type: "compaction"; compactedAtStepIndices: number[] }
 	| { type: "subtrajectory_status"; activeCount: number; summary?: string }
 	| { type: "error"; stepIndex: number; message: string }
@@ -386,6 +386,43 @@ export class AgyCascadeProjection {
 		return undefined;
 	}
 
+	/** 返回当前投影中处于非终态的原生后台任务快照 */
+	getActiveBackgroundTasks(): AgyBackgroundTaskItem[] {
+		const tasks: AgyBackgroundTaskItem[] = [];
+		for (const [, entry] of [...this.backgroundTaskEntries.entries()].sort((a, b) => a[0] - b[0])) {
+			const snap = (
+				entry.taskSnapshot && typeof entry.taskSnapshot === "object" ? entry.taskSnapshot : entry
+			) as Record<string, unknown>;
+			const rawStep = (entry.step && typeof entry.step === "object" ? entry.step : undefined) as
+				Record<string, unknown> | undefined;
+			if (rawStep && isStepTerminal(rawStep)) continue;
+			const taskId = typeof snap.taskId === "string" ? snap.taskId.trim() : "";
+			if (!taskId) continue;
+			const desc = typeof snap.description === "string" ? snap.description.trim() : "";
+			const toolSummary = typeof snap.toolSummary === "string" ? snap.toolSummary.trim() : "";
+			const toolName = typeof snap.toolName === "string" ? snap.toolName.trim() : "";
+			const logUri = typeof snap.logUri === "string" ? snap.logUri.trim() : "";
+			const logPath = logUri ? logUri.replace(/^file:\/\//i, "") : undefined;
+			const since = parseAgyTimestampMs(snap.startTime);
+			const stepRunCmd = rawStep?.runCommand as Record<string, unknown> | undefined;
+			const command =
+				typeof stepRunCmd?.commandLine === "string"
+					? stepRunCmd.commandLine
+					: typeof stepRunCmd?.proposedCommandLine === "string"
+						? stepRunCmd.proposedCommandLine
+						: undefined;
+			tasks.push({
+				taskId,
+				name: desc || toolSummary || toolName || taskId,
+				...(command ? { command } : {}),
+				...(logPath ? { logPath } : {}),
+				...(since !== undefined ? { since } : {}),
+				...(typeof snap.isDaemon === "boolean" ? { isDaemon: snap.isDaemon } : {}),
+			});
+		}
+		return tasks;
+	}
+
 	/** 返回当前投影中处于 WAITING 或携带 requestedInteraction 的非终态步骤 */
 	getWaitingSteps(): Array<{ stepIndex: number; step: AgyRawStep }> {
 		const out: Array<{ stepIndex: number; step: AgyRawStep }> = [];
@@ -730,46 +767,7 @@ export class AgyCascadeProjection {
 				});
 			}
 			if (!suppressAll) {
-				const tasks: Array<{
-					taskId: string;
-					name: string;
-					command?: string;
-					logPath?: string;
-					since?: number;
-					isDaemon?: boolean;
-				}> = [];
-				for (const [, entry] of [...this.backgroundTaskEntries.entries()].sort((a, b) => a[0] - b[0])) {
-					const snap = (
-						entry.taskSnapshot && typeof entry.taskSnapshot === "object" ? entry.taskSnapshot : entry
-					) as Record<string, unknown>;
-					const rawStep = (entry.step && typeof entry.step === "object" ? entry.step : undefined) as
-						Record<string, unknown> | undefined;
-					if (rawStep && isStepTerminal(rawStep)) continue;
-					const taskId = typeof snap.taskId === "string" ? snap.taskId.trim() : "";
-					if (!taskId) continue;
-					const desc = typeof snap.description === "string" ? snap.description.trim() : "";
-					const toolSummary = typeof snap.toolSummary === "string" ? snap.toolSummary.trim() : "";
-					const toolName = typeof snap.toolName === "string" ? snap.toolName.trim() : "";
-					const logUri = typeof snap.logUri === "string" ? snap.logUri.trim() : "";
-					const logPath = logUri ? logUri.replace(/^file:\/\//i, "") : undefined;
-					const since = parseAgyTimestampMs(snap.startTime);
-					const stepRunCmd = rawStep?.runCommand as Record<string, unknown> | undefined;
-					const command =
-						typeof stepRunCmd?.commandLine === "string"
-							? stepRunCmd.commandLine
-							: typeof stepRunCmd?.proposedCommandLine === "string"
-								? stepRunCmd.proposedCommandLine
-								: undefined;
-					tasks.push({
-						taskId,
-						name: desc || toolSummary || toolName || taskId,
-						...(command ? { command } : {}),
-						...(logPath ? { logPath } : {}),
-						...(since !== undefined ? { since } : {}),
-						...(typeof snap.isDaemon === "boolean" ? { isDaemon: snap.isDaemon } : {}),
-					});
-				}
-				deltas.push({ type: "background_tasks", tasks });
+				deltas.push({ type: "background_tasks", tasks: this.getActiveBackgroundTasks() });
 			}
 		}
 
@@ -963,14 +961,8 @@ export class AgyCascadeProjection {
 				const rawMsg = typeof sm?.message === "string" ? sm.message : "";
 				const hook = rawMsg ? extractHookSystemMessage(rawMsg) : null;
 				if (hook) {
-					messages.push({
-						id: `agy-live-hook-${stepIndex}`,
-						role: "custom",
-						customType: "hook-event",
-						content: [{ type: "text", text: hook.message }],
-						details: { hookEvent: hook.hookEvent, callId: `agy-hook-${stepIndex}` },
-						timestamp: ts ?? 0,
-					});
+					// 与 agy-session-sync 及主动流统一复用 buildHookUiMessages，以折叠工具行展示而非外露 custom 气泡
+					messages.push(...buildHookUiMessages("agy-live", stepIndex, hook, ts ?? 0));
 				}
 				continue;
 			}
