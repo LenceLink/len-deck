@@ -23,6 +23,17 @@ export type AgyProjectionDelta =
 	| { type: "tool_end"; stepIndex: number; toolCallId: string; toolName: string; resultText: string; isError: boolean }
 	| { type: "external_user_message"; stepIndex: number; clientMessageId?: string; text: string; timestamp?: number }
 	| { type: "hook_event"; stepIndex: number; event: string; message: string; isError?: boolean }
+	| {
+			type: "background_tasks";
+			tasks: Array<{
+				taskId: string;
+				name: string;
+				command?: string;
+				logPath?: string;
+				since?: number;
+				isDaemon?: boolean;
+			}>;
+	  }
 	| { type: "error"; stepIndex: number; message: string }
 	| { type: "status"; status: string; isRunning: boolean; fullyIdle: boolean };
 
@@ -208,6 +219,12 @@ function extractToolResultText(step: AgyRawStep): string {
 		}
 		if (!payload || typeof payload !== "object") continue;
 		const obj = payload as Record<string, unknown>;
+		// agy 原生 runCommand.combinedOutput 为 { full, truncated } 对象，优先解包文本避免回落为截断 JSON
+		if (obj.combinedOutput && typeof obj.combinedOutput === "object" && !Array.isArray(obj.combinedOutput)) {
+			const co = obj.combinedOutput as Record<string, unknown>;
+			const text = (typeof co.full === "string" && co.full) || (typeof co.truncated === "string" && co.truncated) || "";
+			if (text) return cleanAgyToolOutput(text);
+		}
 		for (const field of ["output", "combinedOutput", "content", "result", "stdout", "message", "summary"]) {
 			if (typeof obj[field] === "string" && obj[field]) {
 				return cleanAgyToolOutput(obj[field] as string);
@@ -246,6 +263,7 @@ function parseToolArgs(raw: unknown): Record<string, unknown> {
  */
 export class AgyCascadeProjection {
 	conversationId: string;
+	trajectoryId?: string;
 	status = "CASCADE_RUN_STATUS_UNSPECIFIED";
 	fullyIdle = false;
 	lastModel?: string;
@@ -256,6 +274,7 @@ export class AgyCascadeProjection {
 	};
 
 	private readonly steps = new Map<number, AgyRawStep>();
+	private readonly backgroundTaskEntries = new Map<number, Record<string, unknown>>();
 	private readonly emittedThinkingText = new Map<number, string>();
 	private readonly emittedResponseText = new Map<number, string>();
 	/** toolCallId -> stepIndex，回滚裁剪 step 时同步清理已启动/已完成集合 */
@@ -286,6 +305,7 @@ export class AgyCascadeProjection {
 	/** 清空所有步骤投影（回滚或重连后重新全量对齐时调用） */
 	reset(): void {
 		this.steps.clear();
+		this.backgroundTaskEntries.clear();
 		this.emittedThinkingText.clear();
 		this.emittedResponseText.clear();
 		this.startedToolCallStep.clear();
@@ -294,10 +314,43 @@ export class AgyCascadeProjection {
 		this.seenSystemStepIndices.clear();
 		this.seenErrorStepIndices.clear();
 		this.lastTotalLength = null;
+		this.trajectoryId = undefined;
 		this.status = "CASCADE_RUN_STATUS_UNSPECIFIED";
 		this.fullyIdle = false;
 		this.lastModel = undefined;
 		this.contextUsage = undefined;
+	}
+
+	/** 获取指定 stepIndex 的原始 step */
+	getStep(stepIndex: number): AgyRawStep | undefined {
+		return this.steps.get(stepIndex);
+	}
+
+	/** 按 toolCallId 反查最近匹配的 stepIndex */
+	findStepIndexByToolCallId(toolCallId: string): number | undefined {
+		if (!toolCallId) return undefined;
+		const mapped = this.startedToolCallStep.get(toolCallId) ?? this.finishedToolCallStep.get(toolCallId);
+		if (mapped !== undefined) return mapped;
+		for (const [stepIndex, step] of this.steps.entries()) {
+			const ref = extractStepToolCallRef(step);
+			if (ref.toolCallId === toolCallId) return stepIndex;
+		}
+		return undefined;
+	}
+
+	/** 返回当前投影中处于 WAITING 或携带 requestedInteraction 的非终态步骤 */
+	getWaitingSteps(): Array<{ stepIndex: number; step: AgyRawStep }> {
+		const out: Array<{ stepIndex: number; step: AgyRawStep }> = [];
+		for (const [stepIndex, step] of this.steps.entries()) {
+			if (isStepTerminal(step)) continue;
+			const status = typeof step.status === "string" ? step.status.toUpperCase() : "";
+			const hasInteraction = Boolean(step.requestedInteraction && typeof step.requestedInteraction === "object");
+			if (hasInteraction || status.includes("WAITING")) {
+				out.push({ stepIndex, step });
+			}
+		}
+		out.sort((a, b) => a.stepIndex - b.stepIndex);
+		return out;
 	}
 
 	/**
@@ -341,6 +394,13 @@ export class AgyCascadeProjection {
 
 		if (typeof update.conversationId === "string" && update.conversationId) {
 			this.conversationId = update.conversationId;
+		}
+		const incomingTrajectoryId =
+			(typeof update.trajectoryId === "string" && update.trajectoryId) ||
+			(typeof update.mainTrajectoryUpdate?.trajectoryId === "string" && update.mainTrajectoryUpdate.trajectoryId) ||
+			undefined;
+		if (incomingTrajectoryId) {
+			this.trajectoryId = incomingTrajectoryId;
 		}
 
 		// 更新上下文窗口用量（如有）
@@ -554,6 +614,76 @@ export class AgyCascadeProjection {
 				isRunning: this.isRunning(),
 				fullyIdle: this.fullyIdle,
 			});
+		}
+
+		// 解析原生后台任务增量更新（AgentStateUpdate.backgroundTasksUpdate）
+		const bgUpdate = update.backgroundTasksUpdate;
+		if (bgUpdate && typeof bgUpdate === "object") {
+			const bgTasks = Array.isArray(bgUpdate.backgroundTasks) ? bgUpdate.backgroundTasks : [];
+			const bgIndices = Array.isArray(bgUpdate.indices) ? bgUpdate.indices : [];
+			const bgTotal = typeof bgUpdate.totalLength === "number" ? bgUpdate.totalLength : undefined;
+			if (typeof bgTotal === "number" && bgTotal >= 0) {
+				for (const idx of [...this.backgroundTaskEntries.keys()]) {
+					if (idx >= bgTotal) this.backgroundTaskEntries.delete(idx);
+				}
+			}
+			if (bgIndices.length > 0) {
+				const count = Math.min(bgIndices.length, bgTasks.length);
+				for (let i = 0; i < count; i++) {
+					const idx = Number(bgIndices[i]);
+					const entry = bgTasks[i];
+					if (Number.isInteger(idx) && idx >= 0 && entry && typeof entry === "object") {
+						this.backgroundTaskEntries.set(idx, entry);
+					}
+				}
+			} else if (bgTasks.length > 0 || bgTotal === 0) {
+				this.backgroundTaskEntries.clear();
+				bgTasks.forEach((entry, idx) => {
+					if (entry && typeof entry === "object") this.backgroundTaskEntries.set(idx, entry);
+				});
+			}
+			if (!suppressAll) {
+				const tasks: Array<{
+					taskId: string;
+					name: string;
+					command?: string;
+					logPath?: string;
+					since?: number;
+					isDaemon?: boolean;
+				}> = [];
+				for (const [, entry] of [...this.backgroundTaskEntries.entries()].sort((a, b) => a[0] - b[0])) {
+					const snap = (
+						entry.taskSnapshot && typeof entry.taskSnapshot === "object" ? entry.taskSnapshot : entry
+					) as Record<string, unknown>;
+					const rawStep = (entry.step && typeof entry.step === "object" ? entry.step : undefined) as
+						Record<string, unknown> | undefined;
+					if (rawStep && isStepTerminal(rawStep)) continue;
+					const taskId = typeof snap.taskId === "string" ? snap.taskId.trim() : "";
+					if (!taskId) continue;
+					const desc = typeof snap.description === "string" ? snap.description.trim() : "";
+					const toolSummary = typeof snap.toolSummary === "string" ? snap.toolSummary.trim() : "";
+					const toolName = typeof snap.toolName === "string" ? snap.toolName.trim() : "";
+					const logUri = typeof snap.logUri === "string" ? snap.logUri.trim() : "";
+					const logPath = logUri ? logUri.replace(/^file:\/\//i, "") : undefined;
+					const since = parseAgyTimestampMs(snap.startTime);
+					const stepRunCmd = rawStep?.runCommand as Record<string, unknown> | undefined;
+					const command =
+						typeof stepRunCmd?.commandLine === "string"
+							? stepRunCmd.commandLine
+							: typeof stepRunCmd?.proposedCommandLine === "string"
+								? stepRunCmd.proposedCommandLine
+								: undefined;
+					tasks.push({
+						taskId,
+						name: desc || toolSummary || toolName || taskId,
+						...(command ? { command } : {}),
+						...(logPath ? { logPath } : {}),
+						...(since !== undefined ? { since } : {}),
+						...(typeof snap.isDaemon === "boolean" ? { isDaemon: snap.isDaemon } : {}),
+					});
+				}
+				deltas.push({ type: "background_tasks", tasks });
+			}
 		}
 
 		return deltas;

@@ -149,6 +149,18 @@ export interface AgentEventSink {
 	/** 标准 ACP `plan` 更新或任务列表变更时触发 */
 	onPlanUpdate?(entries: Array<{ content: string; status: string; priority?: string }>): void;
 
+	/** 原生引擎上报后台任务列表快照变更时触发 */
+	onBackgroundTasksUpdate?(
+		tasks: Array<{
+			taskId: string;
+			name: string;
+			command?: string;
+			logPath?: string;
+			since?: number;
+			isDaemon?: boolean;
+		}>,
+	): void;
+
 	/** 引擎回执延迟或卡顿时提示状态；只提示、不自动重发，避免重复执行。 */
 	onTurnStatus?(level: "info" | "warning", text: string): void;
 

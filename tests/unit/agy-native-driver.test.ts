@@ -737,15 +737,15 @@ describe("AgyNativeDriver", () => {
 			},
 		]);
 
-		// 回合进行中应答映射到 handleUserInteraction
+		// 回合进行中应答映射到真实 CascadeUserInteraction 结构
 		const okApproval = await driver.respondApproval(approvalRequests[0].requestId, "approve");
 		expect(okApproval).toBe(true);
 		expect(mock.handleUserInteraction).toHaveBeenCalledWith(
 			"cascade-interact",
 			expect.objectContaining({
-				type: "approval",
-				requestId: approvalRequests[0].requestId,
-				decision: "approve",
+				trajectoryId: "cascade-interact",
+				stepIndex: 0,
+				approvalInteraction: { confirm: true },
 			}),
 		);
 		// 已应答或未知 requestId 返回 false
@@ -757,9 +757,17 @@ describe("AgyNativeDriver", () => {
 		expect(mock.handleUserInteraction).toHaveBeenLastCalledWith(
 			"cascade-interact",
 			expect.objectContaining({
-				type: "question",
-				requestId: questionRequests[0].requestId,
-				answers: [{ id: "q1", selected: ["A"] }],
+				trajectoryId: "cascade-interact",
+				stepIndex: 1,
+				askQuestion: {
+					cancelled: false,
+					responses: [
+						{
+							selectedOptionIds: ["A"],
+							skipped: false,
+						},
+					],
+				},
 			}),
 		);
 		expect(await driver.respondQuestion(questionRequests[0].requestId, [])).toBe(false);

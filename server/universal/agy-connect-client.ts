@@ -219,13 +219,20 @@ export interface AgyStateUpdateEnvelope {
 		trajectoryId?: string;
 		fullyIdle?: boolean;
 		mainTrajectoryUpdate?: {
+			trajectoryId?: string;
 			stepsUpdate?: {
 				indices?: number[];
 				steps?: Array<Record<string, unknown>>;
 				totalLength?: number;
 			};
-			waitingSteps?: Array<Record<string, unknown>>;
+			waitingSteps?: Array<Record<string, unknown> | number>;
 			generatorMetadatasUpdate?: Record<string, unknown>;
+			[key: string]: unknown;
+		};
+		backgroundTasksUpdate?: {
+			backgroundTasks?: Array<Record<string, unknown>>;
+			indices?: number[];
+			totalLength?: number;
 			[key: string]: unknown;
 		};
 		subtrajectoryUpdates?: Record<string, unknown>;

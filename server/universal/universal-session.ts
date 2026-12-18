@@ -2550,6 +2550,46 @@ export class UniversalSession implements DispatchSession {
 						});
 					this.applyPlanStepsToBoard(conv.id, turn, steps);
 				},
+				onBackgroundTasksUpdate: (tasks) => {
+					const activeIds = new Set<string>();
+					let changed = false;
+					for (const t of tasks) {
+						if (!t.taskId) continue;
+						activeIds.add(t.taskId);
+						const existing = this.agyBgTasks.get(t.taskId);
+						const nextItem: BgServer = {
+							taskId: t.taskId,
+							kind: "job",
+							name: t.name || existing?.name || t.taskId,
+							...(t.command || existing?.command ? { command: t.command || existing?.command } : {}),
+							since: t.since ?? existing?.since ?? Date.now(),
+							status: "agy-readonly",
+							origin: conv.id,
+							originTitle: conv.title || existing?.originTitle || undefined,
+							originCwd: this.cwd,
+							...(t.logPath || existing?.logPath ? { logPath: t.logPath || existing?.logPath } : {}),
+						};
+						if (
+							!existing ||
+							existing.name !== nextItem.name ||
+							existing.command !== nextItem.command ||
+							existing.logPath !== nextItem.logPath
+						) {
+							this.agyBgTasks.set(t.taskId, nextItem);
+							changed = true;
+						}
+					}
+					for (const [tid, item] of [...this.agyBgTasks.entries()]) {
+						if (item.origin === conv.id && !activeIds.has(tid)) {
+							this.agyBgTasks.delete(tid);
+							this.agyOneShotTimers.delete(tid);
+							changed = true;
+						}
+					}
+					if (changed) {
+						this.pushLocalBgTasksChanged();
+					}
+				},
 				onTurnComplete: (meta) => {
 					this.finalizeTurn(meta, turn);
 				},

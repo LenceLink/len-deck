@@ -51,6 +51,7 @@ import {
 } from "../driver-base.js";
 import {
 	AGY_DEFAULT_MODELS,
+	fetchAgyUsage,
 	formatAgyUsageText,
 	mergeAgyModels,
 	namespacedAgyModelId,
@@ -100,8 +101,15 @@ interface AgyModelCapabilityInfo {
 /** 挂起中的原生交互（审批 / 提问）登记项 */
 interface PendingAgyInteraction {
 	cascadeId: string;
+	trajectoryId?: string;
+	stepIndex?: number;
 	stepKey: string;
 	kind: "approval" | "question";
+	interactionType?: string;
+	proposedCommandLine?: string;
+	absolutePathUri?: string;
+	questionIds?: string[];
+	questionOptionIds?: Array<Array<{ id: string; label: string }>>;
 	turnSeq?: number;
 }
 
@@ -391,8 +399,52 @@ function resolveWaitingStepKey(step: Record<string, unknown>, index: number): st
 	return `${type}#${index}`;
 }
 
+const REQUESTED_INTERACTION_TYPES = [
+	"askQuestion",
+	"elicitation",
+	"runCommand",
+	"filePermission",
+	"mcp",
+	"permission",
+	"approvalInteraction",
+	"sendCommandInput",
+	"openBrowserUrl",
+	"readUrlContent",
+	"browserAction",
+	"clickBrowserPixel",
+	"captureBrowserScreenshot",
+	"executeBrowserJavascript",
+	"openBrowserSetup",
+	"confirmBrowserSetup",
+	"runExtensionCode",
+	"deploy",
+] as const;
+
+/** 提取 step.requestedInteraction 中命中的交互类型键与载荷 */
+function extractRequestedInteractionEntry(step: Record<string, unknown>): {
+	type: string;
+	payload: Record<string, unknown>;
+} | null {
+	const req = readRecord(step.requestedInteraction);
+	if (!req) return null;
+	for (const key of REQUESTED_INTERACTION_TYPES) {
+		const payload = readRecord(req[key]);
+		if (payload) return { type: key, payload };
+	}
+	for (const [key, val] of Object.entries(req)) {
+		const payload = readRecord(val);
+		if (payload) return { type: key, payload };
+	}
+	return null;
+}
+
 /** 判定 waitingStep 属于交互式提问还是工具审批 */
 function classifyWaitingStep(step: Record<string, unknown>): "question" | "approval" {
+	const reqEntry = extractRequestedInteractionEntry(step);
+	if (reqEntry) {
+		if (reqEntry.type === "askQuestion" || reqEntry.type === "elicitation") return "question";
+		return "approval";
+	}
 	const type = typeof step.type === "string" ? step.type.toUpperCase() : "";
 	if (/QUESTION|ASK_USER|ELICIT/.test(type)) return "question";
 	if (/APPROVAL|PERMISSION|CONFIRM/.test(type)) return "approval";
@@ -407,45 +459,110 @@ function classifyWaitingStep(step: Record<string, unknown>): "question" | "appro
 	return "approval";
 }
 
-/** 从 waitingStep 中尽力还原审批所需的工具名与参数 */
+/** 从 waitingStep 中尽力还原审批所需的工具名、参数及 proto 交互元信息 */
 function extractWaitingApproval(step: Record<string, unknown>): {
 	toolName: string;
 	params: Record<string, unknown>;
+	interactionType?: string;
+	proposedCommandLine?: string;
+	absolutePathUri?: string;
 } {
 	const meta = readRecord(step.metadata);
 	const toolCall = readRecord(meta?.toolCall);
+	const reqEntry = extractRequestedInteractionEntry(step);
+	const runCmdSpec = reqEntry?.type === "runCommand" ? reqEntry.payload : readRecord(step.runCommand);
+	const filePermSpec = reqEntry?.type === "filePermission" ? reqEntry.payload : undefined;
+	const proposedCommandLine =
+		(typeof runCmdSpec?.proposedCommandLine === "string" && runCmdSpec.proposedCommandLine.trim()) ||
+		(typeof runCmdSpec?.commandLine === "string" && runCmdSpec.commandLine.trim()) ||
+		undefined;
+	const absolutePathUri =
+		(typeof filePermSpec?.absolutePathUri === "string" && filePermSpec.absolutePathUri.trim()) || undefined;
 	const toolName =
 		(typeof toolCall?.name === "string" && toolCall.name.trim()) ||
 		(typeof meta?.toolName === "string" && meta.toolName.trim()) ||
 		(typeof step.toolName === "string" && step.toolName.trim()) ||
+		(reqEntry?.type === "runCommand"
+			? "run_command"
+			: reqEntry?.type === "filePermission"
+				? "file_permission"
+				: reqEntry?.type) ||
 		(typeof step.type === "string" && step.type.trim()) ||
 		"tool";
-	const rawArgs = toolCall?.arguments ?? toolCall?.argumentsJson ?? meta?.arguments ?? step.arguments ?? step.params;
+	const rawArgs =
+		toolCall?.arguments ??
+		toolCall?.argumentsJson ??
+		meta?.arguments ??
+		step.arguments ??
+		step.params ??
+		reqEntry?.payload;
 	const direct = readRecord(rawArgs);
-	if (direct) return { toolName, params: direct };
+	if (direct) {
+		return {
+			toolName,
+			params: direct,
+			...(reqEntry?.type ? { interactionType: reqEntry.type } : {}),
+			...(proposedCommandLine ? { proposedCommandLine } : {}),
+			...(absolutePathUri ? { absolutePathUri } : {}),
+		};
+	}
 	if (typeof rawArgs === "string" && rawArgs.trim()) {
 		try {
 			const parsed = JSON.parse(rawArgs) as unknown;
 			const parsedRecord = readRecord(parsed);
-			if (parsedRecord) return { toolName, params: parsedRecord };
+			if (parsedRecord) {
+				return {
+					toolName,
+					params: parsedRecord,
+					...(reqEntry?.type ? { interactionType: reqEntry.type } : {}),
+					...(proposedCommandLine ? { proposedCommandLine } : {}),
+					...(absolutePathUri ? { absolutePathUri } : {}),
+				};
+			}
 		} catch {
-			return { toolName, params: { raw: rawArgs } };
+			return {
+				toolName,
+				params: { raw: rawArgs },
+				...(reqEntry?.type ? { interactionType: reqEntry.type } : {}),
+				...(proposedCommandLine ? { proposedCommandLine } : {}),
+				...(absolutePathUri ? { absolutePathUri } : {}),
+			};
 		}
 	}
-	return { toolName, params: {} };
+	return {
+		toolName,
+		params: {},
+		...(reqEntry?.type ? { interactionType: reqEntry.type } : {}),
+		...(proposedCommandLine ? { proposedCommandLine } : {}),
+		...(absolutePathUri ? { absolutePathUri } : {}),
+	};
 }
 
-/** 从 waitingStep 中尽力还原交互式提问的 UiQuestion[] */
-function extractWaitingQuestions(step: Record<string, unknown>): UiQuestion[] {
-	const container = readRecord(step.userQuestion) ?? readRecord(step.askUser) ?? readRecord(step.question);
-	const rawList: unknown[] = Array.isArray(step.questions)
-		? step.questions
-		: Array.isArray(container?.questions)
-			? (container?.questions as unknown[])
-			: container
-				? [container]
-				: [];
+/** 从 waitingStep 中尽力还原交互式提问的 UiQuestion[] 及选项 ID 映射 */
+function extractWaitingQuestions(step: Record<string, unknown>): {
+	questions: UiQuestion[];
+	questionIds: string[];
+	questionOptionIds: Array<Array<{ id: string; label: string }>>;
+	interactionType?: string;
+} {
+	const reqEntry = extractRequestedInteractionEntry(step);
+	const askSpec = reqEntry?.type === "askQuestion" ? reqEntry.payload : undefined;
+	const elicitSpec = reqEntry?.type === "elicitation" ? reqEntry.payload : undefined;
+	const container = askSpec ?? readRecord(step.userQuestion) ?? readRecord(step.askUser) ?? readRecord(step.question);
+	const rawList: unknown[] = Array.isArray(askSpec?.questions)
+		? (askSpec?.questions as unknown[])
+		: Array.isArray(step.questions)
+			? step.questions
+			: Array.isArray(container?.questions)
+				? (container?.questions as unknown[])
+				: elicitSpec
+					? [elicitSpec]
+					: container
+						? [container]
+						: [];
 	const questions: UiQuestion[] = [];
+	const questionIds: string[] = [];
+	const questionOptionIds: Array<Array<{ id: string; label: string }>> = [];
 	rawList.forEach((raw, index) => {
 		const item = readRecord(raw);
 		if (!item) return;
@@ -453,19 +570,24 @@ function extractWaitingQuestions(step: Record<string, unknown>): UiQuestion[] {
 		const question =
 			(typeof item.question === "string" && item.question.trim()) ||
 			(typeof item.prompt === "string" && item.prompt.trim()) ||
+			(typeof item.message === "string" && item.message.trim()) ||
 			(typeof item.title === "string" && item.title.trim()) ||
 			id;
 		const rawOptions = Array.isArray(item.options) ? item.options : Array.isArray(item.choices) ? item.choices : [];
 		const options: UiQuestionOption[] = [];
+		const optIds: Array<{ id: string; label: string }> = [];
 		for (const rawOption of rawOptions) {
 			const option = readRecord(rawOption);
 			if (!option) continue;
 			const label =
+				(typeof option.text === "string" && option.text.trim()) ||
 				(typeof option.label === "string" && option.label.trim()) ||
 				(typeof option.title === "string" && option.title.trim()) ||
 				(typeof option.id === "string" && option.id.trim()) ||
 				"";
 			if (!label) continue;
+			const optId = typeof option.id === "string" && option.id.trim() ? option.id.trim() : label;
+			optIds.push({ id: optId, label });
 			options.push({
 				label,
 				...(typeof option.description === "string" && option.description.trim()
@@ -478,15 +600,24 @@ function extractWaitingQuestions(step: Record<string, unknown>): UiQuestion[] {
 			(typeof item.detail === "string" && item.detail.trim()) ||
 			(typeof item.description === "string" && item.description.trim()) ||
 			"";
+		questionIds.push(id);
+		questionOptionIds.push(optIds);
 		questions.push({
 			id,
 			question,
 			...(detail ? { detail } : {}),
 			...(options.length > 0 ? { options } : {}),
-			...(item.multiSelect === true || item.multi_select === true ? { multiSelect: true } : {}),
+			...(item.multiSelect === true || item.multi_select === true || item.isMultiSelect === true
+				? { multiSelect: true }
+				: {}),
 		});
 	});
-	return questions;
+	return {
+		questions,
+		questionIds,
+		questionOptionIds,
+		...(reqEntry?.type ? { interactionType: reqEntry.type } : {}),
+	};
 }
 
 /** 单会话长驻状态流连接项（1 个 cascadeId 最多维持 1 条活跃订阅 + 1 份投影） */
@@ -1301,12 +1432,12 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			return;
 		}
 
-		// 活跃轮次已发消息：正常派发审批/提问与增量 delta 给 turn.sink
-		this.handleWaitingSteps(cascadeId, envelope.update, turn.sink, suppressInitialDeltas);
+		// 活跃轮次已发消息：先更新投影再派发审批/提问与增量 delta 给 turn.sink
 		const deltas = projection.applyEnvelope(envelope, {
 			suppressInitialDeltas,
 			...(!suppressInitialDeltas && suppressUpToStepIndex !== undefined ? { suppressUpToStepIndex } : {}),
 		});
+		this.handleWaitingSteps(cascadeId, envelope.update, turn.sink, suppressInitialDeltas, projection);
 
 		for (const delta of deltas) {
 			if (delta.type === "error") {
@@ -1547,12 +1678,13 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		}
 	}
 
-	/** 处理 `mainTrajectoryUpdate.waitingSteps`：按 Proxy 安全标记派发审批 / 提问请求 */
+	/** 处理 `mainTrajectoryUpdate.waitingSteps` 与投影内待交互步骤：按 Proxy 安全标记派发审批 / 提问请求 */
 	private handleWaitingSteps(
 		cascadeId: string,
 		update: AgyStateUpdateEnvelope["update"],
 		sink: AgentEventSink | null,
 		suppressDispatch = false,
+		projection?: AgyCascadeProjection,
 	): void {
 		// 静默路径（外部旁观 / 发消息前基线快进）不写入 waitingKeysBySession，防止吞掉后续活跃回合的新审批
 		if (suppressDispatch || !sink) return;
@@ -1560,28 +1692,80 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		const waiting = Array.isArray(rawWaiting) ? rawWaiting : [];
 		const prevKeys = this.waitingKeysBySession.get(cascadeId) ?? new Set<string>();
 		const nextKeys = new Set<string>();
+		const candidates: Array<{ step: Record<string, unknown>; stepIndex?: number }> = [];
 
-		waiting.forEach((rawStep, index) => {
-			const step = readRecord(rawStep);
-			if (!step) return;
-			const stepKey = resolveWaitingStepKey(step, index);
+		waiting.forEach((rawItem, index) => {
+			if (typeof rawItem === "number" && Number.isInteger(rawItem) && rawItem >= 0) {
+				const mapped = projection?.getStep(rawItem);
+				if (mapped) candidates.push({ step: mapped, stepIndex: rawItem });
+				return;
+			}
+			const record = readRecord(rawItem);
+			if (!record) return;
+			const nestedStep = readRecord(record.step);
+			const step = nestedStep ?? record;
+			const explicitIdx =
+				typeof record.stepIndex === "number" && Number.isInteger(record.stepIndex)
+					? record.stepIndex
+					: typeof step.stepIndex === "number" && Number.isInteger(step.stepIndex)
+						? step.stepIndex
+						: undefined;
+			candidates.push({ step, ...(explicitIdx !== undefined ? { stepIndex: explicitIdx } : { stepIndex: index }) });
+		});
+
+		// 补充扫描投影中处于 WAITING 或携带 requestedInteraction 的步骤，确保不漏报
+		if (projection) {
+			for (const item of projection.getWaitingSteps()) {
+				candidates.push({ step: item.step, stepIndex: item.stepIndex });
+			}
+		}
+
+		const trajectoryId = projection?.trajectoryId;
+		candidates.forEach(({ step, stepIndex: rawIndex }, idx) => {
+			const stepKey = resolveWaitingStepKey(step, rawIndex ?? idx);
+			if (nextKeys.has(stepKey)) return;
 			nextKeys.add(stepKey);
 			if (prevKeys.has(stepKey)) return;
+
+			const meta = readRecord(step.metadata);
+			const tc = readRecord(meta?.toolCall);
+			const tcId = typeof tc?.id === "string" ? tc.id : typeof meta?.toolCallId === "string" ? meta.toolCallId : "";
+			const resolvedStepIndex = (tcId ? projection?.findStepIndexByToolCallId(tcId) : undefined) ?? rawIndex;
 
 			const kind = classifyWaitingStep(step);
 			const requestId = `agy-native-${kind}-${++this.interactionSeq}`;
 			if (kind === "question") {
 				// Proxy 安全判定：只认显式 supportsQuestion === true，严禁用 typeof 判断
 				if (sink.supportsQuestion !== true || typeof sink.onQuestionRequest !== "function") return;
-				const questions = extractWaitingQuestions(step);
-				this.pendingInteractions.set(requestId, { cascadeId, stepKey, kind, turnSeq: this.activeTurn?.seq });
-				sink.onQuestionRequest(requestId, questions);
+				const extracted = extractWaitingQuestions(step);
+				this.pendingInteractions.set(requestId, {
+					cascadeId,
+					trajectoryId,
+					stepIndex: resolvedStepIndex,
+					stepKey,
+					kind,
+					interactionType: extracted.interactionType,
+					questionIds: extracted.questionIds,
+					questionOptionIds: extracted.questionOptionIds,
+					turnSeq: this.activeTurn?.seq,
+				});
+				sink.onQuestionRequest(requestId, extracted.questions);
 				return;
 			}
 			if (sink.supportsApproval !== true || typeof sink.onApprovalRequest !== "function") return;
-			const { toolName, params } = extractWaitingApproval(step);
-			this.pendingInteractions.set(requestId, { cascadeId, stepKey, kind, turnSeq: this.activeTurn?.seq });
-			sink.onApprovalRequest(requestId, toolName, params);
+			const approval = extractWaitingApproval(step);
+			this.pendingInteractions.set(requestId, {
+				cascadeId,
+				trajectoryId,
+				stepIndex: resolvedStepIndex,
+				stepKey,
+				kind,
+				interactionType: approval.interactionType,
+				proposedCommandLine: approval.proposedCommandLine,
+				absolutePathUri: approval.absolutePathUri,
+				turnSeq: this.activeTurn?.seq,
+			});
+			sink.onApprovalRequest(requestId, approval.toolName, approval.params);
 		});
 
 		// 已消失的 waitingStep：同步清理挂起登记（实现多端审批消框）
@@ -1622,6 +1806,9 @@ export class AgyNativeDriver extends BaseAgentDriver {
 					message: delta.message,
 					phase: delta.event.startsWith("Post") ? "after" : "before",
 				});
+				return;
+			case "background_tasks":
+				sink.onBackgroundTasksUpdate?.(delta.tasks);
 				return;
 			case "external_user_message":
 			case "status":
@@ -2196,28 +2383,72 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		return stepIndex - 1;
 	}
 
+	private async resolveInteractionTrajectoryId(entry: PendingAgyInteraction): Promise<string> {
+		if (entry.trajectoryId) return entry.trajectoryId;
+		const cached = this.projections.get(entry.cascadeId)?.trajectoryId;
+		if (cached) return cached;
+		try {
+			const resp = await this.client.unary<{ trajectory?: { trajectoryId?: string } }>(
+				"GetCascadeTrajectory",
+				{ cascadeId: entry.cascadeId },
+				{ autoStart: false },
+			);
+			const traj = readRecord(resp?.trajectory);
+			const tid = typeof traj?.trajectoryId === "string" && traj.trajectoryId ? traj.trajectoryId : "";
+			if (tid) return tid;
+		} catch {
+			// 回退使用 cascadeId
+		}
+		return entry.cascadeId;
+	}
+
 	override async respondApproval(
 		requestId: string,
 		decision: "approve" | "edit" | "deny",
 		editedParams?: Record<string, unknown>,
-		reason?: string,
+		_reason?: string,
 	): Promise<boolean> {
 		const entry = this.pendingInteractions.get(requestId);
 		if (!entry || entry.kind !== "approval") {
 			if (this.magpieDelegate) {
-				return this.magpieDelegate.respondApproval(requestId, decision, editedParams, reason);
+				return this.magpieDelegate.respondApproval(requestId, decision, editedParams, _reason);
 			}
 			return false;
 		}
 		try {
-			await this.client.handleUserInteraction(entry.cascadeId, {
-				type: "approval",
-				requestId,
-				toolCallId: entry.stepKey,
-				decision,
-				...(editedParams ? { editedParams } : {}),
-				...(reason ? { reason } : {}),
-			});
+			const trajectoryId = await this.resolveInteractionTrajectoryId(entry);
+			const stepIndex = entry.stepIndex ?? 0;
+			const confirm = decision !== "deny";
+			const base: Record<string, unknown> = { trajectoryId, stepIndex };
+			if (entry.interactionType === "runCommand") {
+				const editedCmd =
+					typeof editedParams?.commandLine === "string"
+						? editedParams.commandLine
+						: typeof editedParams?.CommandLine === "string"
+							? editedParams.CommandLine
+							: undefined;
+				base.runCommand = {
+					confirm,
+					...(entry.proposedCommandLine ? { proposedCommandLine: entry.proposedCommandLine } : {}),
+					...(editedCmd
+						? { submittedCommandLine: editedCmd }
+						: entry.proposedCommandLine
+							? { submittedCommandLine: entry.proposedCommandLine }
+							: {}),
+				};
+			} else if (entry.interactionType === "filePermission") {
+				base.filePermission = {
+					allow: confirm,
+					...(entry.absolutePathUri ? { absolutePathUri: entry.absolutePathUri } : {}),
+				};
+			} else if (entry.interactionType === "mcp") {
+				base.mcp = { confirm };
+			} else if (entry.interactionType === "permission") {
+				base.permission = { confirm };
+			} else {
+				base.approvalInteraction = { confirm };
+			}
+			await this.client.handleUserInteraction(entry.cascadeId, base);
 			this.pendingInteractions.delete(requestId);
 			return true;
 		} catch (err) {
@@ -2240,11 +2471,36 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			return false;
 		}
 		try {
+			const trajectoryId = await this.resolveInteractionTrajectoryId(entry);
+			const stepIndex = entry.stepIndex ?? 0;
+			const qIds = entry.questionIds ?? [];
+			const qOptMaps = entry.questionOptionIds ?? [];
+			const responses = qIds.map((qId, idx) => {
+				const ans = answers.find((a) => a.id === qId) ?? answers[idx];
+				const rawSelected = Array.isArray(ans?.selected) ? ans.selected : [];
+				const optMap = qOptMaps[idx] ?? [];
+				const selectedOptionIds: string[] = [];
+				const unmatched: string[] = [];
+				for (const item of rawSelected) {
+					const matched = optMap.find((o) => o.id === item || o.label === item);
+					if (matched) selectedOptionIds.push(matched.id);
+					else if (item) unmatched.push(item);
+				}
+				const writeInParts = [...unmatched];
+				if (typeof ans?.custom === "string" && ans.custom.trim()) {
+					writeInParts.push(ans.custom.trim());
+				}
+				const writeInResponse = writeInParts.join("\n").trim();
+				return {
+					selectedOptionIds,
+					...(writeInResponse ? { writeInResponse } : {}),
+					skipped: !ans || (selectedOptionIds.length === 0 && !writeInResponse),
+				};
+			});
 			await this.client.handleUserInteraction(entry.cascadeId, {
-				type: "question",
-				requestId,
-				toolCallId: entry.stepKey,
-				...(cancelled ? { cancelled: true, ...(cancelReason ? { cancelReason } : {}) } : { answers: answers ?? [] }),
+				trajectoryId,
+				stepIndex,
+				askQuestion: cancelled ? { cancelled: true } : { cancelled: false, responses },
 			});
 			this.pendingInteractions.delete(requestId);
 			return true;
@@ -2329,10 +2585,25 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		if (name !== "usage") return false;
 		context?.emitNotice?.("info", "正在查询模型配额，请稍候…", "Fetching model quota...");
 		try {
-			const resp = await this.client.requestAgentQuota();
-			const usageData: AgyUsageData | null =
-				extractAgyUsageData(resp) ?? (resp && Object.keys(resp).length > 0 ? (resp as AgyUsageData) : null);
-			const text = formatAgyUsageText(usageData) || formatQuotaFallbackText(resp) || "暂无可用配额数据";
+			let usageData: AgyUsageData | null = null;
+			let text = "";
+			try {
+				const resp = await this.client.requestAgentQuota();
+				usageData = extractAgyUsageData(resp) ?? (resp && Object.keys(resp).length > 0 ? (resp as AgyUsageData) : null);
+				text = formatAgyUsageText(usageData) || formatQuotaFallbackText(resp) || "";
+			} catch (quotaErr) {
+				if (!/unimplemented/i.test(messageOf(quotaErr))) {
+					throw quotaErr;
+				}
+				// local 模式下 agy server 未实现 RequestAgentQuota，回退使用 agy -p /usage --output-format json
+				const cliRes = await fetchAgyUsage(undefined, this.cwd);
+				if (!cliRes.ok || !cliRes.data) {
+					throw new Error(cliRes.error || "暂无可用配额数据");
+				}
+				usageData = cliRes.data;
+				text = cliRes.text ?? formatAgyUsageText(cliRes.data) ?? "";
+			}
+			if (!text) text = "暂无可用配额数据";
 			if (typeof context?.emitUsageCard === "function" && usageData) {
 				context.emitUsageCard({ text, usageData, fetchedAt: Date.now() });
 			} else {

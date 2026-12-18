@@ -150,8 +150,14 @@ export function ensureAgyBgPoll(host: AgyBgTasksHost): void {
 			state.pollLastCount = curCount;
 			pushLocalBgTasksChanged(host);
 		}
-		// 任务曾经出现且现已全部结束，或启动 15s 后仍无后台任务（说明是同步命令），停止轮询
-		if ((state.pollSeenActive && curCount === 0) || (!state.pollSeenActive && state.pollTicks >= 6)) {
+		// 任务曾经出现且现已全部结束，或已不再流式且连续 15s 无后台任务时，停止轮询
+		const anyStreaming =
+			(host.activeConvId && host.isConvStreamingLocal(host.activeConvId)) ||
+			[...host.conversations.keys()].some((cid) => host.isConvStreamingLocal(cid));
+		if (
+			(state.pollSeenActive && curCount === 0 && !anyStreaming) ||
+			(!state.pollSeenActive && state.pollTicks >= 6 && !anyStreaming)
+		) {
 			stopAgyBgPoll(host);
 		}
 	}, 2500);
