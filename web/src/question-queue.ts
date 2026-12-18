@@ -3,8 +3,9 @@ import type { ClientMessage, UiPendingQuestion, UiQueuedQuestion } from "./types
 export type QuestionQueueMode = "queue" | "all" | "manual";
 
 export function questionNavigation(question: QueueQuestion): ClientMessage | undefined {
+	// 全局会话模型：跨端/后台会话优先走统一附着入口（服务端按 conversationId / sessionFile / sessionId 定位 Room）
 	if (question.global && question.owner && question.conversationId)
-		return { type: "open_shared_conversation", owner: question.owner, id: question.conversationId };
+		return { type: "attach_conversation", conversationId: question.conversationId };
 	if (question.owner) return { type: "navigate_question", id: question.id };
 	const id = question.conversationId ?? question.rootConversationId;
 	return id ? { type: "switch_conversation", id } : undefined;

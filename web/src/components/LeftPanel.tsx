@@ -121,6 +121,16 @@ interface LeftPanelProps {
 			| { type: "set_settings"; archivedSessions?: string[] }
 			| { type: "take_over_conversation"; owner: string; id: string }
 			| { type: "open_shared_conversation"; owner: string; id: string; readOnly?: boolean }
+			| {
+					type: "attach_conversation";
+					conversationId?: string;
+					sessionFile?: string;
+					sessionId?: string;
+					engine?: EngineId;
+					mode?: "rw" | "ro";
+					viewSeq?: number;
+			  }
+			| { type: "set_room_mode"; roomId: string; mode: "rw" | "ro" }
 			| { type: "peek_elsewhere_question"; owner: string; id: string }
 			| { type: "make_dir"; path: string; setAsCwd?: boolean },
 	) => boolean;
@@ -848,6 +858,8 @@ export const LeftPanel = memo(function LeftPanel({
 		() => (inSharedView ? normalizeSessionPathKey(currentFile) || null : null),
 		[inSharedView, currentFile],
 	);
+	// 当前快照的归一化 sessionFile key（不限于共享态，供各对话行做文件高亮兑底）
+	const activeSessionFileKey = useMemo(() => normalizeSessionPathKey(currentFile) || null, [currentFile]);
 
 	// HistoryRunningInfo 定义见 ./left-panel/left-panel-types
 
@@ -1464,6 +1476,7 @@ export const LeftPanel = memo(function LeftPanel({
 	const runningRowProps: Omit<LeftPanelRunningRowProps, "row" | "projectPath"> = {
 		engine,
 		activeConversationId,
+		activeSessionFileKey,
 		sharedConversationOwner: effectiveSharedOwner,
 		inSharedView,
 		sharedSessionFileKey,

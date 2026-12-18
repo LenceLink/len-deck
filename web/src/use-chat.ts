@@ -78,6 +78,8 @@ export function useChat() {
 	const answeredQuestionsRef = useRef<Set<string>>(new Set());
 	const questionSourceRef = useRef<QuestionSource>("live");
 	const serverRunIdRef = useRef<string | null>(null);
+	// 视图附着序号（单调递增）：attach_conversation 附带，服务端在快照/增量中回传，前端据此淘汰旧视图在途帧
+	const viewSeqRef = useRef(0);
 
 	const scheduleResync = (): void => {
 		if (resyncTimerRef.current) return;
@@ -131,8 +133,13 @@ export function useChat() {
 					? normTarget === normCid &&
 						normTargetPath(chat.transition.targetOwner) === normTargetPath(cur.sharedConversation?.owner)
 					: null;
+			const viewSeqMatched =
+				typeof chat.transition.expectedViewSeq === "number" &&
+				typeof cur.viewSeq === "number" &&
+				cur.viewSeq >= chat.transition.expectedViewSeq;
 			const matched =
-				sharedTransitionMatched !== null
+				viewSeqMatched ||
+				(sharedTransitionMatched !== null
 					? sharedTransitionMatched
 					: Boolean(
 							normTarget &&
@@ -141,7 +148,7 @@ export function useChat() {
 								normCid === normTarget ||
 								(normSid && (normSid.includes(normTarget) || normTarget.includes(normSid))) ||
 								(normFile && (normFile.includes(normTarget) || normTarget.includes(normFile)))),
-						);
+						));
 			if (matched) {
 				// 内存里切换会话时快照先于 done 到达：未到显示阈值直接立即清除，共享会话保底展示。
 				const wait = transitionClearDelay(Date.now(), chat.transition.startedAt, {
@@ -196,6 +203,14 @@ export function useChat() {
 			msg = { ...msg, ownerKind: "client" };
 		}
 		const curState = currentChat.state;
+		// 全局会话模型：attach_conversation 自动附带单调递增 viewSeq，用于前端按序号淘汰旧视图在途帧
+		let attachViewSeq: number | undefined;
+		if (msg.type === "attach_conversation") {
+			const seq = typeof msg.viewSeq === "number" ? msg.viewSeq : viewSeqRef.current + 1;
+			viewSeqRef.current = Math.max(viewSeqRef.current, seq);
+			attachViewSeq = seq;
+			msg = { ...msg, viewSeq: seq };
+		}
 		pendingCwdRef.current = noteSent(pendingCwdRef.current, msg);
 		msg = attachIntentCwd(msg, pendingCwdRef.current, curState?.cwd);
 		if (
@@ -223,6 +238,7 @@ export function useChat() {
 				msg.type === "open_shared_conversation" ||
 				msg.type === "take_over_conversation") &&
 				msg.id) ||
+			(msg.type === "attach_conversation" && (msg.conversationId || msg.sessionFile || msg.sessionId)) ||
 			msg.type === "open_scheduled_conversation"
 		) {
 			notifySessionSwitch();
@@ -301,6 +317,25 @@ export function useChat() {
 					targetOwner: msg.owner,
 					progress: 35,
 					textKey: "transitionSwitchConversation",
+				});
+			}
+		} else if (msg.type === "attach_conversation") {
+			// 与 switch_conversation 一致的切换动画；expectedViewSeq 确保目标首帧不被误丢
+			const target = (msg.conversationId || msg.sessionFile || msg.sessionId || "").trim();
+			const norm = (s?: string) => (s ?? "").trim().replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+			const tgt = norm(target);
+			const cur = [curState?.conversationId, curState?.sessionFile, curState?.sessionId].map(norm);
+			const matchesCurrent = Boolean(
+				tgt && cur.some((c) => c && (c === tgt || c.endsWith(`/${tgt}`) || tgt.endsWith(`/${c}`))),
+			);
+			if (curState && tgt && !matchesCurrent) {
+				dispatch({
+					type: "transition_start",
+					kind: "conversation",
+					target,
+					progress: 35,
+					textKey: "transitionSwitchConversation",
+					expectedViewSeq: attachViewSeq,
 				});
 			}
 		} else if (msg.type === "switch_engine" && msg.engine) {

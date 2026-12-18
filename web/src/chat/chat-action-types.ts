@@ -258,6 +258,7 @@ export type Action =
 			kind: WorkspaceTransitionState["kind"];
 			target: string;
 			targetOwner?: string;
+			expectedViewSeq?: number;
 			progress: number;
 			textKey: MessageKey;
 			textVars?: Record<string, string | number>;

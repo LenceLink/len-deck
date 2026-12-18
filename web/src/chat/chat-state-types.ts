@@ -420,6 +420,8 @@ export interface WorkspaceTransitionState {
 	target: string;
 	/** conversation 过渡若来自共享会话，记录所有者客户端 ID，避免不同 owner 同局部 id 误判完成。 */
 	targetOwner?: string;
+	/** 视图附着序号（全局会话模型）：目标快照带 viewSeq 时按序号硬规则判定，彻底避免首帧误丢。 */
+	expectedViewSeq?: number;
 	phase: "start" | "fs" | "transcript" | "runtime" | "done" | "error";
 	progress: number;
 	text: string;

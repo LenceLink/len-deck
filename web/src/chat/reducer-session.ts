@@ -161,6 +161,10 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 				const normConvId = normPath(action.state.conversationId);
 				const normSessionId = normPath(action.state.sessionId);
 				const normSharedOwner = normPath(action.state.sharedConversation?.owner);
+				const stateViewSeq = typeof action.state.viewSeq === "number" ? action.state.viewSeq : undefined;
+				const expectedViewSeq = nextTransition.expectedViewSeq;
+				const viewSeqMatched =
+					typeof expectedViewSeq === "number" && typeof stateViewSeq === "number" && stateViewSeq >= expectedViewSeq;
 
 				if (nextTransition.phase === "done" || nextTransition.phase === "error") {
 					nextTransition = null;
@@ -180,11 +184,13 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 					nextTransition = null;
 				} else if (
 					nextTransition.kind === "conversation" &&
-					normConvId === normTarget &&
-					(!nextTransition.targetOwner || normSharedOwner === normPath(nextTransition.targetOwner))
+					(viewSeqMatched ||
+						(normConvId === normTarget &&
+							(!nextTransition.targetOwner || normSharedOwner === normPath(nextTransition.targetOwner))))
 				) {
-					// 共享会话切换需保留过渡态到 done，由 useEffect 按最短可见时长延时清除，保证有明确加载反馈
-					nextTransition = nextTransition.targetOwner ? { ...nextTransition, phase: "done", progress: 100 } : null;
+					// 命中目标视图（含 expectedViewSeq 匹配）：保留到 done 由最短可见时长延时清除，保证有明确加载反馈
+					nextTransition =
+						viewSeqMatched || nextTransition.targetOwner ? { ...nextTransition, phase: "done", progress: 100 } : null;
 				} else if (nextTransition.kind === "engine" && normPath(state.engine) === normTarget) {
 					nextTransition = null;
 				} else if (
@@ -529,6 +535,7 @@ export function reduceSessionAction(state: ChatState, action: Action): ChatState
 					kind: action.kind,
 					target: action.target,
 					...(action.targetOwner ? { targetOwner: action.targetOwner } : {}),
+					...(typeof action.expectedViewSeq === "number" ? { expectedViewSeq: action.expectedViewSeq } : {}),
 					phase: action.kind === "conversation" || action.kind === "engine" ? "fs" : "start",
 					progress: action.progress,
 					text: "",

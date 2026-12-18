@@ -107,6 +107,10 @@ export const sessionWsHandlers: Record<string, WsMessageHandler> = {
 	snapshot_delta: (raw, ctx) => {
 		const msg = raw as MsgOf<"snapshot_delta">;
 		const cur = ctx.chatApi.current.chat.state;
+		// 全局会话模型：旧视图（较小 viewSeq）的增量帧直接丢弃，避免触发无谓 resync
+		const curViewSeq = typeof cur?.viewSeq === "number" ? cur.viewSeq : undefined;
+		const nextViewSeq = typeof msg.state?.viewSeq === "number" ? msg.state.viewSeq : undefined;
+		if (curViewSeq !== undefined && nextViewSeq !== undefined && nextViewSeq < curViewSeq) return;
 		const curSharedOwner = cur?.sharedConversation?.owner ?? "";
 		const nextSharedOwner = msg.state.sharedConversation?.owner ?? "";
 		if (!cur) {

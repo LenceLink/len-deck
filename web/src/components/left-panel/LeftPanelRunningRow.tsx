@@ -35,6 +35,16 @@ export type RunningRowSend = (
 				engine?: EngineId;
 		  }
 		| { type: "open_shared_conversation"; owner: string; id: string; readOnly?: boolean }
+		| {
+				type: "attach_conversation";
+				conversationId?: string;
+				sessionFile?: string;
+				sessionId?: string;
+				engine?: EngineId;
+				mode?: "rw" | "ro";
+				viewSeq?: number;
+		  }
+		| { type: "set_room_mode"; roomId: string; mode: "rw" | "ro" }
 		| { type: "take_over_conversation"; owner: string; id: string }
 		| { type: "peek_elsewhere_question"; owner: string; id: string },
 ) => boolean;
@@ -56,6 +66,8 @@ export interface LeftPanelRunningRowProps {
 	projectPath?: string;
 	engine?: string;
 	activeConversationId: string;
+	/** 当前快照的归一化 sessionFile key（跨端高亮兑底） */
+	activeSessionFileKey?: string | null;
 	sharedConversationOwner?: string;
 	/** 当前处于共享查看（观战别的客户端） */
 	inSharedView?: boolean;
@@ -110,6 +122,7 @@ export function LeftPanelRunningRow(props: LeftPanelRunningRowProps) {
 		projectPath,
 		engine,
 		activeConversationId,
+		activeSessionFileKey = null,
 		sharedConversationOwner,
 		inSharedView = false,
 		sharedSessionFileKey = null,
@@ -174,6 +187,7 @@ export function LeftPanelRunningRow(props: LeftPanelRunningRowProps) {
 				convTime={convTime}
 				engine={engine}
 				activeConversationId={activeConversationId}
+				activeSessionFileKey={activeSessionFileKey}
 				sharedConversationOwner={sharedConversationOwner}
 				transition={transition}
 				checkUnread={checkUnread}
@@ -203,7 +217,12 @@ export function LeftPanelRunningRow(props: LeftPanelRunningRowProps) {
 				? Boolean(rowFileKey && rowFileKey === sharedSessionFileKey)
 				: activeConversationId === c.id && engineMatches
 			: false;
-	const active = sharedActive || (!inSharedView && activeConversationId === c.id && engineMatches);
+	// 归一化 sessionFile 命中也算当前（解决 sharedConversationOwner 缺失/延迟时的漏亮）
+	const fileActive = Boolean(rowFileKey && activeSessionFileKey && rowFileKey === activeSessionFileKey);
+	const active =
+		sharedActive ||
+		(!inSharedView && activeConversationId === c.id && engineMatches) ||
+		(!inSharedView && fileActive && !sharedConversationOwner);
 	const isCli = Boolean(c.nativeCli);
 	const cliPhase = c.nativeCli?.status?.phase;
 	const cliState = isCli ? nativeCliRowState(c.nativeCli, c.error) : undefined;

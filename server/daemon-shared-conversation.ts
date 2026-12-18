@@ -163,9 +163,10 @@ export function tryAttachStreamingSession<C extends SharedClient>(
 	if (!owner) return false;
 	// 子代理与委派会话同样允许直接发送与停止，不再强制只读
 	const readOnly = false;
+	// 多轮持续同屏：流式结束后不再自动踢回旧会话（仅在用户主动切换/关闭或持有方销毁时解除附着）
 	const ok = host.openSharedConversation(viewerClientId, owner.clientId, owner.convId, send, {
 		readOnly,
-		autoReleaseOnIdle: true,
+		autoReleaseOnIdle: false,
 	});
 	if (ok) {
 		send({
@@ -209,21 +210,12 @@ export function subscribeSharedConversation<C extends SharedClient>(
 	binding: SharedViewerBinding<C>,
 ): void {
 	const { owner, conversation, ownerClientId, conversationId: convId, send } = binding;
-	// pi-delegate 行以手动共享打开（未设 autoReleaseOnIdle）：只有确实观测到该会话正在流式输出、
-	// 随后转为空闲时才释放切回可写会话；打开时本就空闲则保留共享视图，否则点击空闲行会立刻被弹回。
-	const isDelegateOwner = ownerClientId.startsWith("pi-delegate-");
-	let observedStreaming = false;
-	try {
-		observedStreaming = owner.conversationStreaming?.(conversation) === true;
-	} catch {}
+	// 多轮持续同屏：仅当调用方显式声明 autoReleaseOnIdle 时才在回合结束后释放；
+	// 主动附着（attach_conversation / open_shared_conversation）与 pi-delegate 都不再自动踢回旧会话。
 	const shouldReleaseOnIdle = (state: { isStreaming?: boolean } | undefined) => {
-		if (state?.isStreaming === true) {
-			observedStreaming = true;
-			return false;
-		}
+		if (state?.isStreaming === true) return false;
 		if (state?.isStreaming !== false) return false;
-		if (binding.autoReleaseOnIdle === true) return true;
-		return isDelegateOwner && observedStreaming;
+		return binding.autoReleaseOnIdle === true;
 	};
 	const close = owner.subscribeConversation(conversation, (message) => {
 		if (host.sharedConversationTarget(viewerClientId) !== binding) return;

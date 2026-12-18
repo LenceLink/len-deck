@@ -29,6 +29,7 @@ import type {
 	ElsewhereRunning,
 	BgServer,
 	AgentEngineCapabilities,
+	RoomAttachMode,
 } from "./protocol.js";
 import { DEFAULT_PI_CAPABILITIES } from "./engine-capabilities.js";
 import type {
@@ -52,6 +53,7 @@ import {
 	type TakeoverPayload,
 } from "./agent-service.js";
 import { dispatchSharedConversationMessage as dispatchSharedConversationMessageImpl } from "./shared-conversation-dispatch.js";
+import { ConversationRoomHub } from "./conversation-room-hub.js";
 import {
 	findStreamingSessionOwner as findStreamingSessionOwnerImpl,
 	hasStreamingElsewhere as hasStreamingElsewhereImpl,
@@ -99,6 +101,15 @@ export class AgentService implements EngineService {
 	static isPseudoClientId = isPseudoClientId;
 
 	private sharedViewers = new Map<string, SharedViewerBinding<ClientSession>>();
+
+	/**
+	 * 进程级全局会话 Room 中枢（阶段 1）：惰性创建，使单测假体（不初始化非 Map 字段）也能直接使用。
+	 * 持有 `ConversationRegistry` 并负责 Pi 活跃会话登记、viewSeq 透传与只读模式状态。
+	 */
+	private roomHubStore?: ConversationRoomHub;
+	private get roomHub(): ConversationRoomHub {
+		return (this.roomHubStore ??= new ConversationRoomHub(() => this.clients));
+	}
 
 	/** 共享会话模块的宿主上下文：登记簿与绑定表仍由本类持有。 */
 	private get sharedHost(): SharedConversationHost<ClientSession> {
@@ -149,7 +160,36 @@ export class AgentService implements EngineService {
 		send: (message: ServerMessage) => void,
 		options: { readOnly?: boolean; autoReleaseOnIdle?: boolean } = {},
 	): boolean {
-		return openSharedConversationImpl(this.sharedHost, viewerClientId, ownerClientId, convId, send, options);
+		const hub = this.roomHub;
+		const owner = this.clients.get(ownerClientId);
+		const conv = owner?.getConversation?.(convId);
+		const room = conv ? hub.registerConversation(ownerClientId, conv) : undefined;
+		const mode: RoomAttachMode = options.readOnly === true ? "ro" : "rw";
+		// 先登记附着状态：首帧 snapshot 在 impl 内同步发出时即可带上 viewSeq / origin / readOnly / subscriberCount
+		if (room) hub.attachViewer(room.meta.roomId, viewerClientId, mode, send);
+		// 共享帧统一经中枢装饰：附着状态随后被 impl 内部关闭旧绑定时重建也能保持透传
+		// 标记原始发送通道，保证 AgentService.detach 能正确比对并关闭旧连接绑定
+		type TaggedSend = ((msg: ServerMessage) => void) & { __piOriginalSend?: (msg: ServerMessage) => void };
+		const taggedSend = send as TaggedSend;
+		const decoratedSend: TaggedSend = taggedSend.__piOriginalSend
+			? taggedSend
+			: (Object.assign((msg: ServerMessage): void => send(hub.decorateFrame(viewerClientId, msg)), {
+					__piOriginalSend: send,
+				}) as TaggedSend);
+		const ok = openSharedConversationImpl(
+			this.sharedHost,
+			viewerClientId,
+			ownerClientId,
+			convId,
+			decoratedSend,
+			options,
+		);
+		if (!ok) {
+			hub.registry.detach(viewerClientId);
+			return false;
+		}
+		if (room) hub.attachViewer(room.meta.roomId, viewerClientId, mode, decoratedSend);
+		return true;
 	}
 
 	/** 若另一客户端正在流式输出目标会话，自动以共享/只读模式挂载并在对方回合结束后释放 */
@@ -181,6 +221,179 @@ export class AgentService implements EngineService {
 
 	closeSharedConversation(viewerClientId: string): void {
 		closeSharedConversationImpl(this.sharedHost, viewerClientId);
+		// 仅解除 Room 订阅记录（保留最近 viewSeq 与只读模式，供后续本地帧/重附着使用）
+		this.roomHub.registry.detach(viewerClientId);
+	}
+
+	/** 记录客户端最近一次携带的视图附着序号（服务端在快照/增量中回传）。 */
+	recordViewSeq(viewerClientId: string, viewSeq: number | undefined): void {
+		this.roomHub.recordViewSeq(viewerClientId, viewSeq);
+	}
+
+	/** 为快照/增量帧注入 viewSeq / origin / readOnly / subscriberCount。 */
+	decorateRoomFrame(viewerClientId: string, msg: ServerMessage): ServerMessage {
+		return this.roomHub.decorateFrame(viewerClientId, msg);
+	}
+
+	/**
+	 * 统一附着入口（全局会话模型）：按 conversationId → sessionFile → sessionId 定位活跃 Room，
+	 * 命中后切到自己的会话或附着另一端/后台会话；均未命中但有 sessionFile/sessionId 时降级打开历史转录。
+	 */
+	async attachConversation(
+		viewerClientId: string,
+		target: {
+			conversationId?: string;
+			sessionFile?: string;
+			sessionId?: string;
+			mode?: RoomAttachMode;
+			viewSeq?: number;
+		},
+		send: (msg: ServerMessage) => void,
+	): Promise<boolean> {
+		const hub = this.roomHub;
+		if (typeof target.viewSeq === "number") hub.recordViewSeq(viewerClientId, target.viewSeq);
+		let conversationId = String(target.conversationId ?? "").trim();
+		let sessionFile = String(target.sessionFile ?? "").trim();
+		let sessionId = String(target.sessionId ?? "").trim();
+		let peerOwner = "";
+		// 兼容旧 peer 临时标识：peer:<owner>:<convId> / peerfile:<path>
+		if (conversationId.startsWith("peer:")) {
+			const rest = conversationId.slice("peer:".length);
+			const sep = rest.lastIndexOf(":");
+			if (sep > 0) {
+				peerOwner = rest.slice(0, sep);
+				conversationId = rest.slice(sep + 1);
+			}
+		} else if (!sessionFile && sessionId.startsWith("peerfile:")) {
+			sessionFile = sessionId.slice("peerfile:".length);
+			sessionId = "";
+		}
+		const fail = (text: string, textEn: string): false => {
+			try {
+				send({ type: "notice", level: "error", text, textEn });
+			} catch {}
+			return false;
+		};
+		hub.syncFromClients();
+		let room = hub.findRoom({ conversationId, sessionFile, sessionId });
+		if (!room && conversationId) {
+			// 尚未登记或持有方为测试假体：直接按持有方会话定位并登记
+			if (peerOwner) {
+				const ownerCs = this.clients.get(peerOwner);
+				const conv = ownerCs?.getConversation?.(conversationId);
+				if (conv) room = hub.registerConversation(peerOwner, conv);
+			}
+			if (!room) {
+				for (const [ownerId, cs] of this.clients) {
+					const conv = cs?.getConversation?.(conversationId);
+					if (conv) {
+						room = hub.registerConversation(ownerId, conv);
+						break;
+					}
+				}
+			}
+		}
+		if (room) {
+			const ownerId = room.payload?.ownerClientId ?? "";
+			const convId = room.payload?.convId ?? room.meta.roomId;
+			const owner = this.clients.get(ownerId);
+			const conv = owner?.getConversation?.(convId);
+			if (owner && conv) {
+				const mode: RoomAttachMode = target.mode ?? room.meta.defaultAttachMode;
+				if (ownerId === viewerClientId) {
+					// 自己的会话：解除共享绑定后直接切过去，快照回传 readOnly: false
+					const viewerCs = this.clients.get(viewerClientId);
+					if (!viewerCs)
+						return fail("当前会话尚未就绪，请稍后重试", "Current session is not ready yet; try again shortly.");
+					this.closeSharedConversation(viewerClientId);
+					hub.attachViewer(room.meta.roomId, viewerClientId, mode, send);
+					try {
+						const local = viewerCs.getConversation?.(convId);
+						if (local) await viewerCs.switchConversation(convId);
+						else {
+							const file = room.meta.sessionFile ?? sessionFile;
+							const sid = room.meta.driverSessionId ?? sessionId;
+							if (file || sid) await viewerCs.switchSession(file ?? "", sid || undefined);
+							else await viewerCs.switchConversation(convId);
+						}
+					} catch (err) {
+						hub.registry.detach(viewerClientId);
+						return fail(
+							`切换对话失败：${(err as Error).message}`,
+							`Failed to switch conversation: ${(err as Error).message}`,
+						);
+					}
+					return true;
+				}
+				// 另一端 / 后台会话：附着既有 Room（不新建第二份 runtime，不因流式结束自动踢人）
+				const ok = this.openSharedConversation(viewerClientId, ownerId, convId, send, {
+					readOnly: mode === "ro",
+					autoReleaseOnIdle: false,
+				});
+				if (!ok) return fail("共享对话不可用", "Shared conversation is unavailable.");
+				return true;
+			}
+			// 持有方已不存在：清掉陈旧 Room，继续走历史降级
+			hub.registry.evictRoom(room.meta.roomId);
+			room = undefined;
+		}
+		// 全进程均无活跃 Room：按 sessionFile / sessionId 平滑降级打开历史转录
+		if (sessionFile || sessionId) {
+			const viewerCs = this.clients.get(viewerClientId);
+			if (viewerCs) {
+				try {
+					await viewerCs.switchSession(sessionFile, sessionId || undefined);
+					return true;
+				} catch (err) {
+					return fail(`打开会话失败：${(err as Error).message}`, `Failed to open session: ${(err as Error).message}`);
+				}
+			}
+		}
+		return fail("目标会话不存在或已结束", "The target conversation no longer exists or has ended.");
+	}
+
+	/**
+	 * 切换客户端在指定 Room 上的附着权限（rw ↔ ro）：同步共享绑定与订阅记录，并立即推送最新快照。
+	 */
+	setRoomMode(viewerClientId: string, roomId: string, mode: RoomAttachMode): boolean {
+		if (!viewerClientId || (mode !== "rw" && mode !== "ro")) return false;
+		const hub = this.roomHub;
+		hub.syncFromClients();
+		const targetRoom = hub.registry.getRoom(roomId) ?? hub.findRoom({ conversationId: roomId });
+		const effectiveRoomId = targetRoom?.meta.roomId ?? roomId;
+		let changed = false;
+		const binding = this.sharedConversationTarget(viewerClientId);
+		if (binding && (!targetRoom || binding.conversationId === effectiveRoomId)) {
+			binding.readOnly = mode === "ro";
+			changed = true;
+			const ok = this.openSharedConversation(
+				viewerClientId,
+				binding.ownerClientId,
+				binding.conversationId,
+				binding.send,
+				{ readOnly: binding.readOnly, autoReleaseOnIdle: binding.autoReleaseOnIdle },
+			);
+			if (ok) return true;
+		}
+		if (targetRoom) {
+			hub.setMode(targetRoom.meta.roomId, viewerClientId, mode);
+			changed = true;
+		} else {
+			// 未登记 Room（如测试假体/尚未同步）：仍记录 viewer 只读态，避免开关静默失效
+			hub.setViewerMode(viewerClientId, effectiveRoomId || undefined, mode);
+			changed = true;
+		}
+		const cs = this.clients.get(viewerClientId);
+		if (cs) {
+			const active = typeof cs.activeConversationId === "function" ? cs.activeConversationId() : undefined;
+			if (!targetRoom || !active || active === targetRoom.meta.roomId) {
+				try {
+					cs.flushSnapshot?.(true);
+				} catch {}
+			}
+			return true;
+		}
+		return changed;
 	}
 
 	sharedConversationTarget(viewerClientId: string): SharedViewerBinding<ClientSession> | undefined {
@@ -1338,9 +1551,10 @@ export class AgentService implements EngineService {
 			if (autoWatchStreaming) {
 				const watchConv = this.clients.get(autoWatchStreaming.clientId)?.getConversation(autoWatchStreaming.convId);
 				const readOnly = autoWatchStreaming.clientId.startsWith("pi-delegate-") || Boolean(watchConv?.isSubagent);
+				// 多轮持续同屏：自动挂载后也不在流式结束瞬间踢回旧会话
 				this.openSharedConversation(clientId, autoWatchStreaming.clientId, autoWatchStreaming.convId, sendShared, {
 					readOnly,
-					autoReleaseOnIdle: true,
+					autoReleaseOnIdle: false,
 				});
 			} else {
 				this.resumeSharedConversation(clientId, sendShared);
@@ -1411,7 +1625,9 @@ export class AgentService implements EngineService {
 
 	detach(clientId: string, send: (msg: ServerMessage) => void): void {
 		const binding = this.sharedViewers.get(clientId);
-		if (binding?.send === send) {
+		const bindingSend = binding?.send as
+			(((msg: ServerMessage) => void) & { __piOriginalSend?: (msg: ServerMessage) => void }) | undefined;
+		if (binding && (binding.send === send || bindingSend?.__piOriginalSend === send)) {
 			binding.close();
 			binding.close = () => {};
 		}
@@ -1484,6 +1700,8 @@ export class AgentService implements EngineService {
 		for (const timer of this.offlineEvictTimers.values()) clearTimeout(timer);
 		this.offlineEvictTimers.clear();
 		this.offlineSince.clear();
+		this.roomHubStore?.dispose();
+		this.roomHubStore = undefined;
 		const all = [...this.clients.values()];
 		this.clients.clear();
 		await Promise.all(all.map((cs) => cs.dispose()));

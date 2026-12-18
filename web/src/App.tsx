@@ -115,7 +115,9 @@ export function App() {
 	const t = useT();
 	const { locale } = useI18n();
 	const { chat, send, dismissNotice, pushNotice, terminal } = useChat();
-	const sharedReadOnly = chat.state?.sharedConversation?.readOnly === true;
+	const sharedReadOnly = chat.state?.readOnly === true || chat.state?.sharedConversation?.readOnly === true;
+	// 附着在另一端/后台会话上（共享视图）：可一键在 rw ↔ ro 之间切换
+	const sharedViewAttached = Boolean(chat.state?.sharedConversation);
 	const quickSeedRef = useRef(false);
 	useEffect(() => {
 		if (!chat.ready || !chat.settings) return;
@@ -1700,60 +1702,95 @@ export function App() {
 											))}
 											{sharedReadOnly ? (
 												<div className="sound-hint shared-readonly-hint" role="status">
-													另一客户端正在对话中（只读观战），本轮结束后自动恢复输入；问题与审批仍可在上方操作。
+													<span>
+														另一客户端正在对话中（只读观战），本轮结束后自动恢复输入；问题与审批仍可在上方操作。
+													</span>
+													<button
+														type="button"
+														className="btn"
+														onClick={() =>
+															send({
+																type: "set_room_mode",
+																roomId: chat.state?.conversationId ?? "",
+																mode: "rw",
+															})
+														}
+													>
+														{t("roomUnlockWrite")}
+													</button>
 												</div>
 											) : (
-												<ChatInput
-													composerLeading={uiSlots["composer.leading"]}
-													composerActions={uiSlots["composer.actions"]}
-													onUiAction={onUiAction}
-													streaming={chat.state?.isStreaming ?? false}
-													onAbort={handleAbort}
-													planMode={chat.state?.planMode ?? false}
-													hasMessages={hasMessages}
-													slashCommands={chat.slashCommands}
-													modelState={modelState}
-													models={chat.models}
-													modelsLoading={chat.modelsLoading}
-													providerKeys={chat.providerKeys}
-													providers={chat.providers}
-													defaultModel={chat.defaultModel ?? undefined}
-													attachments={attachments}
-													onRemoveAttachment={removeAttachmentCb}
-													onAnnotateImage={annotateImageCb}
-													onAddImageFiles={addImageFilesCb}
-													onAddLocalFiles={addLocalFilesCb}
-													onAddPathAttachment={addPathAttachmentCb}
-													fileSearch={chat.fileSearch}
-													onSearchFiles={searchFilesCb}
-													onNotice={pushNotice}
-													onManageModels={openManageModels}
-													onSent={handleSent}
-													quickPhrases={chat.settings?.quickPhrases ?? []}
-													quickPhrasesEnabled={
-														zenMode
-															? false
-															: (chat.settings?.quickPhrasesEnabled ?? true) &&
-																(!chat.settings?.minimalNewChat || hasMessages)
-													}
-													recallDrafts={recallDrafts}
-													dshPermCurrent={chat.state?.permission ?? null}
-													claudePermCurrent={chat.claudePermission?.current ?? null}
-													claudePermModes={chat.claudePermission?.modes}
-													dshPermOptions={chat.dshPermission?.options ?? undefined}
-													dshPermDefault={chat.dshPermission?.defaultPreset}
-													dshPreset={chat.state?.agentPreset ?? null}
-													dshPresets={chat.dshPresets?.presets ?? undefined}
-													dshPresetDefault={chat.dshPresets?.defaultPreset}
-													dshBlank={!hasMessages}
-													conversationId={chat.activeConversationId || chat.state?.conversationId || ""}
-													sessionDraft={chat.state?.draft ?? null}
-													sessionId={chat.state?.sessionId ?? ""}
-													preserveDraftAcrossConversations={chat.settings?.preserveDraftAcrossConversations ?? true}
-													agySteerOnSend={chat.settings?.agySteerOnSend ?? true}
-													goal={chat.goal}
-													goalModeEnabled={chat.settings?.goalModeEnabled !== false}
-												/>
+												<>
+													{sharedViewAttached && (
+														<div className="sound-hint shared-readonly-hint" role="status">
+															<span>当前处于共享可写模式，可直接输入；也可切换为只读观战。</span>
+															<button
+																type="button"
+																className="btn"
+																onClick={() =>
+																	send({
+																		type: "set_room_mode",
+																		roomId: chat.state?.conversationId ?? "",
+																		mode: "ro",
+																	})
+																}
+															>
+																{t("roomLockReadOnly")}
+															</button>
+														</div>
+													)}
+													<ChatInput
+														composerLeading={uiSlots["composer.leading"]}
+														composerActions={uiSlots["composer.actions"]}
+														onUiAction={onUiAction}
+														streaming={chat.state?.isStreaming ?? false}
+														onAbort={handleAbort}
+														planMode={chat.state?.planMode ?? false}
+														hasMessages={hasMessages}
+														slashCommands={chat.slashCommands}
+														modelState={modelState}
+														models={chat.models}
+														modelsLoading={chat.modelsLoading}
+														providerKeys={chat.providerKeys}
+														providers={chat.providers}
+														defaultModel={chat.defaultModel ?? undefined}
+														attachments={attachments}
+														onRemoveAttachment={removeAttachmentCb}
+														onAnnotateImage={annotateImageCb}
+														onAddImageFiles={addImageFilesCb}
+														onAddLocalFiles={addLocalFilesCb}
+														onAddPathAttachment={addPathAttachmentCb}
+														fileSearch={chat.fileSearch}
+														onSearchFiles={searchFilesCb}
+														onNotice={pushNotice}
+														onManageModels={openManageModels}
+														onSent={handleSent}
+														quickPhrases={chat.settings?.quickPhrases ?? []}
+														quickPhrasesEnabled={
+															zenMode
+																? false
+																: (chat.settings?.quickPhrasesEnabled ?? true) &&
+																	(!chat.settings?.minimalNewChat || hasMessages)
+														}
+														recallDrafts={recallDrafts}
+														dshPermCurrent={chat.state?.permission ?? null}
+														claudePermCurrent={chat.claudePermission?.current ?? null}
+														claudePermModes={chat.claudePermission?.modes}
+														dshPermOptions={chat.dshPermission?.options ?? undefined}
+														dshPermDefault={chat.dshPermission?.defaultPreset}
+														dshPreset={chat.state?.agentPreset ?? null}
+														dshPresets={chat.dshPresets?.presets ?? undefined}
+														dshPresetDefault={chat.dshPresets?.defaultPreset}
+														dshBlank={!hasMessages}
+														conversationId={chat.activeConversationId || chat.state?.conversationId || ""}
+														sessionDraft={chat.state?.draft ?? null}
+														sessionId={chat.state?.sessionId ?? ""}
+														preserveDraftAcrossConversations={chat.settings?.preserveDraftAcrossConversations ?? true}
+														agySteerOnSend={chat.settings?.agySteerOnSend ?? true}
+														goal={chat.goal}
+														goalModeEnabled={chat.settings?.goalModeEnabled !== false}
+													/>
+												</>
 											)}
 										</>
 									)}

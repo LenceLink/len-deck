@@ -4243,5 +4243,7 @@
 	"cmdToggleGitDrawer": "打开/关闭 Git 抽屉 (Ctrl/Cmd+Shift+G)",
 	"turnStepReply": "回复",
 	"engineModelChangedNotice": "已切换至 ${engine}，模型变更为 ${next}（原 ${prev}）",
-	"engineModelCurrentNotice": "已切换至 ${engine}，当前模型：${next}"
+	"engineModelCurrentNotice": "已切换至 ${engine}，当前模型：${next}",
+	"roomUnlockWrite": "解锁为可写",
+	"roomLockReadOnly": "切换为只读观战"
 }

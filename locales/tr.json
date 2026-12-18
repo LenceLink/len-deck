@@ -4248,6 +4248,8 @@
 		"turnStepReply": "Reply",
 		"engineModelChangedNotice": "Switched to ${engine}, model changed to ${next} (was ${prev})",
 		"engineModelCurrentNotice": "Switched to ${engine}, current model: ${next}",
+		"roomUnlockWrite": "Unlock to edit",
+		"roomLockReadOnly": "Switch to read-only",
 		"agentBotsTitle": "Agents",
 		"agentBotsEmpty": "No agents yet. Create a Bot in the device center and it will show up here.",
 		"agentBotsLoading": "Loading…",

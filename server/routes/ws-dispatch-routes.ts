@@ -151,6 +151,60 @@ export function dispatchInlineMessage(ctx: WsDispatchRoutesContext, deps: WsDisp
 				});
 			}
 			return;
+		case "attach_conversation": {
+			// 全局会话模型统一附着入口：按 conversationId / sessionFile / sessionId 定位活跃 Room 或降级打开历史
+			const target = {
+				conversationId: msg.conversationId,
+				sessionFile: msg.sessionFile,
+				sessionId: msg.sessionId,
+				mode: msg.mode,
+				viewSeq: msg.viewSeq,
+			};
+			if (!service.attachConversation) {
+				// 未改造引擎兑底：带 sessionFile/sessionId 时退化为普通 switch_session
+				if (msg.sessionFile || msg.sessionId) {
+					handleSessionLifecycleMessage(
+						{ type: "switch_session", path: msg.sessionFile ?? "", sessionId: msg.sessionId },
+						cs,
+						send,
+						service,
+						clientId,
+						deps.sendShared,
+					);
+					return;
+				}
+				send({
+					type: "notice",
+					level: "error",
+					text: "当前引擎不支持附着会话",
+					textEn: "The current engine does not support attaching conversations.",
+				});
+				return;
+			}
+			void Promise.resolve(service.attachConversation(clientId, target, deps.sendShared)).catch((err: unknown) => {
+				if (deps.isClosed()) return;
+				const message = err instanceof Error ? err.message : String(err);
+				send({
+					type: "notice",
+					level: "error",
+					text: `附着会话失败：${message}`,
+					textEn: `Failed to attach conversation: ${message}`,
+				});
+			});
+			return;
+		}
+		case "set_room_mode": {
+			const ok = service.setRoomMode?.(clientId, msg.roomId, msg.mode) === true;
+			if (!ok) {
+				send({
+					type: "notice",
+					level: "warning",
+					text: "无法切换会话读写模式",
+					textEn: "Unable to switch the conversation access mode.",
+				});
+			}
+			return;
+		}
 		case "open_scheduled_conversation": {
 			// 定时任务的对话就是一条普通对话：直接打开（走 switch_session，不再另做
 			// 「另一处 / 只读共享」）。打开前服务端会让后台持有方放手，避免两个 writer；

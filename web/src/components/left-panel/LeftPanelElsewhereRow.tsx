@@ -19,6 +19,16 @@ import {
 export type ElsewhereRowSend = (
 	msg:
 		| { type: "open_shared_conversation"; owner: string; id: string; readOnly?: boolean }
+		| {
+				type: "attach_conversation";
+				conversationId?: string;
+				sessionFile?: string;
+				sessionId?: string;
+				engine?: EngineId;
+				mode?: "rw" | "ro";
+				viewSeq?: number;
+		  }
+		| { type: "set_room_mode"; roomId: string; mode: "rw" | "ro" }
 		| { type: "take_over_conversation"; owner: string; id: string }
 		| { type: "peek_elsewhere_question"; owner: string; id: string }
 		| { type: "dismiss_conversation"; id: string; force?: boolean; owner?: string; engine?: EngineId },
@@ -38,6 +48,8 @@ export interface LeftPanelElsewhereRowProps {
 	convTime: number | undefined;
 	engine?: string;
 	activeConversationId: string;
+	/** 当前快照的归一化 sessionFile key（用于跨端按文件匹配高亮） */
+	activeSessionFileKey?: string | null;
 	sharedConversationOwner?: string;
 	/** 左栏过渡态：命中本共享行时显示切换加载动画并防重复点击 */
 	transition?: Pick<WorkspaceTransitionState, "kind" | "target" | "progress" | "targetOwner"> | null;
@@ -78,11 +90,10 @@ export function LeftPanelElsewhereRow(props: LeftPanelElsewhereRowProps) {
 		convTime,
 		engine,
 		activeConversationId,
+		activeSessionFileKey = null,
 		sharedConversationOwner,
 		transition,
 		checkUnread,
-		confirmTakeover,
-		setConfirmTakeover,
 		confirmDel,
 		setConfirmDel,
 		delButton,
@@ -106,13 +117,25 @@ export function LeftPanelElsewhereRow(props: LeftPanelElsewhereRowProps) {
 	const canOpenDirectly = Boolean(elseOwner && elseConvId) && (isShared || isScheduler || isSubagentRow);
 	const canTakeover = Boolean(elseOwner && elseConvId) && !isScheduler && !isShared && !isSubagentRow;
 	const canClick = canOpenDirectly || canTakeover;
-	const active = sharedConversationOwner === elseOwner && activeConversationId === elseConvId;
-	// 共享会话按 owner + 局部 conv id 识别（不同 owner 可能同为 c1），命中目标行时展示切换动画
+	const rowFileKey = normalizeSessionPathKey(c.sessionFile);
+	// 全局唯一 conversationId + 归一化 sessionFile 双重匹配：不再依赖 sharedConversationOwner 是否已同步
+	const active = Boolean(
+		(elseConvId &&
+			activeConversationId === elseConvId &&
+			(!sharedConversationOwner || sharedConversationOwner === elseOwner)) ||
+		(rowFileKey && activeSessionFileKey && rowFileKey === activeSessionFileKey),
+	);
+	// 过渡动画：target 可能是 conversationId / sessionFile，命中任一即视为目标行
 	const switching =
 		transition?.kind === "conversation" &&
-		Boolean(elseConvId && transition.targetOwner) &&
-		normalizeSessionPathKey(transition.target) === normalizeSessionPathKey(elseConvId) &&
-		normalizeSessionPathKey(transition.targetOwner) === normalizeSessionPathKey(elseOwner);
+		Boolean(elseConvId || c.sessionFile) &&
+		((Boolean(elseConvId) &&
+			normalizeSessionPathKey(transition.target) === normalizeSessionPathKey(elseConvId) &&
+			(!transition.targetOwner ||
+				normalizeSessionPathKey(transition.targetOwner) === normalizeSessionPathKey(elseOwner))) ||
+			(Boolean(c.sessionFile) &&
+				!transition.targetOwner &&
+				normalizeSessionPathKey(transition.target) === normalizeSessionPathKey(c.sessionFile)));
 	const isActuallyRunning = Boolean(c.isStreaming || hasStreaming || c.completionPending);
 	const isUnread =
 		!active &&
@@ -122,18 +145,15 @@ export function LeftPanelElsewhereRow(props: LeftPanelElsewhereRowProps) {
 			sessionId: c.sessionId,
 			sessionFile: c.sessionFile,
 		});
-	const confirming = !isShared && !isScheduler && !isSubagentRow && confirmTakeover === c.id;
 	const tooltip = isSubagentRow
 		? `${t("subagentBadge")}\n${c.cwd}`
 		: isShared
 			? c.cwd
 			: isScheduler
 				? `${t("schedulerViewTip")}\n${c.cwd}`
-				: confirming
-					? t("takeoverConfirm")
-					: isPseudo
-						? `${t("lpOpenOnDesktopTip")}\n${c.cwd}`
-						: `${t(isOffline ? "elsewhereOfflineTip" : "elsewhereTip")}\n${c.cwd}`;
+				: isPseudo
+					? `${t("lpOpenOnDesktopTip")}\n${c.cwd}`
+					: `${t(isOffline ? "elsewhereOfflineTip" : "elsewhereTip")}\n${c.cwd}`;
 
 	const { cleanTitle, categoryTag } = categorizeTitle(
 		c.title,
@@ -148,7 +168,6 @@ export function LeftPanelElsewhereRow(props: LeftPanelElsewhereRowProps) {
 			data-session-key={convSessionKey}
 			style={depth > 0 ? ({ "--depth": Math.min(depth, 4) } as React.CSSProperties) : undefined}
 			onMouseLeave={() => {
-				setConfirmTakeover((k) => (k === c.id ? null : k));
 				setConfirmDel((k) => (k === `else:${c.id}` ? null : k));
 			}}
 			onContextMenu={(e) =>
@@ -178,38 +197,20 @@ export function LeftPanelElsewhereRow(props: LeftPanelElsewhereRowProps) {
 			)}
 			<button
 				type="button"
-				className={`session-item lp-tree-session-item elsewhere-item${active ? " active" : ""}${switching ? " switching" : ""}${canClick ? "" : " elsewhere-static"}${confirming ? " confirm" : ""}${isActuallyRunning ? " is-running" : ""}${isUnread ? " is-unread" : ""}`}
+				className={`session-item lp-tree-session-item elsewhere-item${active ? " active" : ""}${switching ? " switching" : ""}${canClick ? "" : " elsewhere-static"}${isActuallyRunning ? " is-running" : ""}${isUnread ? " is-unread" : ""}`}
 				title={tooltip}
 				tabIndex={canClick ? 0 : -1}
 				disabled={switching}
 				onClick={
 					canClick && !switching
 						? () => {
-								if (canOpenDirectly) {
-									panelSend({
-										type: "open_shared_conversation",
-										owner: elseOwner as string,
-										id: elseConvId as string,
-									});
-									return;
-								}
-								if (isPseudo) {
-									panelSend({
-										type: "take_over_conversation",
-										owner: elseOwner as string,
-										id: elseConvId as string,
-									});
-									return;
-								}
-								if (!confirming) {
-									setConfirmTakeover(c.id);
-									return;
-								}
-								setConfirmTakeover(null);
+								// 统一走全局会话附着入口（按 conversationId / sessionFile / sessionId 定位 Room，无感同屏）
 								panelSend({
-									type: "take_over_conversation",
-									owner: elseOwner as string,
-									id: elseConvId as string,
+									type: "attach_conversation",
+									...(elseConvId ? { conversationId: elseConvId } : {}),
+									...(c.sessionFile ? { sessionFile: c.sessionFile } : {}),
+									...(c.sessionId ? { sessionId: c.sessionId } : {}),
+									...(c.engine ? { engine: c.engine } : {}),
 								});
 							}
 						: undefined
@@ -217,7 +218,7 @@ export function LeftPanelElsewhereRow(props: LeftPanelElsewhereRowProps) {
 			>
 				<EngineGlyph engine={c.engine ?? engine} />
 				<span className="conv-title-text" title={c.title}>
-					{confirming ? t("takeoverConfirm") : cleanTitle}
+					{cleanTitle}
 				</span>
 
 				{}

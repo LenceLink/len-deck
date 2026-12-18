@@ -6,6 +6,7 @@
  * 行为、报错文案与边界条件与原 daemon 内实现保持完全一致。
  */
 import type { ClientMessage, ServerMessage } from "./protocol.js";
+import { isRoomWriteBlocked } from "./domains/command-routing.js";
 
 /** 左栏行级会话操作：只影响某一行的删除/重命名/固定/保存（指向别的会话时不算共享操作）。 */
 export const PANEL_CONVERSATION_OPS = new Set<ClientMessage["type"]>([
@@ -178,6 +179,7 @@ export function dispatchSharedConversationMessage(
 			"switch_conversation",
 			"open_scheduled_conversation",
 			"open_shared_conversation",
+			"attach_conversation",
 			"take_over_conversation",
 			"switch_engine",
 			"set_cwd",
@@ -217,11 +219,14 @@ export function dispatchSharedConversationMessage(
 			return reject();
 		}
 	}
-	if (binding.readOnly && !SHARED_READONLY_ALLOWED_OPS.has(message.type)) {
+	// 只读门禁统一收口：复用 CLIENT_ROOM_ACCESS 单源判定（attach/read/global 类永不拦截，write 一律拦截）
+	if (binding.readOnly && isRoomWriteBlocked(message, "ro")) {
 		// 终端挂载与尺寸同步由前端组件自动触发，只读观战下静默忽略，避免弹出无意义的错误红条
 		if (message.type === "terminal_attach" || message.type === "terminal_resize") return true;
-		// 仅拒绝真正发往共享会话 owner 的写/控流操作；其余全局/工作区查询交回 viewer 自身处理
-		if (SHARED_OWNER_WRITE_OPS.has(message.type)) return reject();
+		return reject();
+	}
+	if (binding.readOnly && !SHARED_READONLY_ALLOWED_OPS.has(message.type)) {
+		// 非只读白名单内的全局/工作区查询交回 viewer 自身处理，避免新消息类型在只读共享模式下被误杀
 		return false;
 	}
 	if (binding.readOnly && "owner" in message && message.owner && message.owner !== binding.ownerClientId)

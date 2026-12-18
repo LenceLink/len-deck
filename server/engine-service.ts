@@ -20,6 +20,7 @@ import type {
 	ClientMessage,
 	CommandDef,
 	NativeCliConfig,
+	RoomAttachMode,
 	ServerMessage,
 	TerminalInfo,
 	UiServiceInfo,
@@ -189,6 +190,24 @@ export interface SharedConversationEngine {
 		viewerId: string,
 	): { conversationId: string; owner: DispatchSession; ownerClientId: string } | undefined;
 	dispatchSharedConversationMessage?(viewerId: string, msg: ClientMessage): boolean;
+	/** 全局会话模型统一附着入口（阶段 1：按 roomId / conversationId / sessionFile / sessionId 定位活跃 Room）。 */
+	attachConversation?(
+		viewerClientId: string,
+		target: {
+			conversationId?: string;
+			sessionFile?: string;
+			sessionId?: string;
+			mode?: RoomAttachMode;
+			viewSeq?: number;
+		},
+		send: (msg: ServerMessage) => void,
+	): boolean | Promise<boolean>;
+	/** 切换客户端在指定 Room 上的附着权限（rw ↔ ro），并立即推送最新快照。 */
+	setRoomMode?(viewerClientId: string, roomId: string, mode: RoomAttachMode): boolean;
+	/** 记录客户端最近一次携带的视图附着序号（服务端在快照/增量中回传）。 */
+	recordViewSeq?(viewerClientId: string, viewSeq: number | undefined): void;
+	/** 为快照/增量帧注入 viewSeq / origin / readOnly / subscriberCount。 */
+	decorateRoomFrame?(viewerClientId: string, msg: ServerMessage): ServerMessage;
 	dismissConversation?(
 		clientId: string,
 		msg: { id: string; withFinishedSubagents?: boolean; force?: boolean; owner?: string },

@@ -704,6 +704,8 @@ import {
 	isAbortedTurnBoundaryError,
 } from "./extension-error-policy.js";
 let ephemeralCleanupScheduled = false;
+/** 进程级会话 ID 序号下界：确保不同 ClientSession 永不生成相同的 conversationId（阶段 1 全局唯一身份）。 */
+let globalConversationIdFloor = 0;
 import { resolveCwdTarget } from "./process-utils.js";
 export { processTreeKillPlan, resolveCwdTarget } from "./process-utils.js";
 
@@ -5195,7 +5197,17 @@ export class ClientSession implements DispatchSession {
 	}
 
 	private nextConversationId(): string {
-		return `c${++this.convSeq}`;
+		// 全局唯一会话 ID：进程级单调下界 + 会话内 convSeq 推进，避免不同 ClientSession 同时生成 c1 撞车
+		let n = ++this.convSeq;
+		if (n <= globalConversationIdFloor) n = globalConversationIdFloor + 1;
+		globalConversationIdFloor = n;
+		this.convSeq = n;
+		return `c${n}`;
+	}
+
+	/** 列出本持有方当前持有的全部会话（供全局 Room 注册表同步使用）。 */
+	allConversations(): Conversation[] {
+		return [...this.convs.values()];
 	}
 
 	/** 这条对话的转录文件（定时任务跑完后用它在面板/历史里直接打开）。 */

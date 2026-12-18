@@ -93,6 +93,12 @@ export function createWsConnectionHandler(deps: WsHelloDeps): (ws: WebSocket) =>
 
 		const sendRaw = (msg: ServerMessage): void => {
 			if (ctx.closed || ws.readyState !== WebSocket.OPEN) return;
+			// 全局会话模型：快照/增量帧统一透传 viewSeq / origin / readOnly / subscriberCount
+			if (ctx.clientId && (msg.type === "snapshot" || msg.type === "snapshot_delta")) {
+				try {
+					msg = deps.service.decorateRoomFrame?.(ctx.clientId, msg) ?? msg;
+				} catch {}
+			}
 			if (
 				(msg.type === "snapshot" || msg.type === "snapshot_delta") &&
 				lastSnapshotBytes > 0 &&

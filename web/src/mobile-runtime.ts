@@ -44,9 +44,10 @@ export interface MobileNotificationTarget {
 export function mobileNotificationRequest(target: MobileNotificationTarget, currentClientId: string) {
 	if (!target || typeof target.clientId !== "string" || typeof target.conversationId !== "string") return null;
 	if (!target.clientId || !target.conversationId) return null;
+	// 跨端目标优先走全局会话统一附着入口（旧 open_shared_conversation 仍由服务端兼容）
 	return target.clientId === currentClientId
 		? { type: "switch_conversation" as const, id: target.conversationId }
-		: { type: "open_shared_conversation" as const, owner: target.clientId, id: target.conversationId };
+		: { type: "attach_conversation" as const, conversationId: target.conversationId };
 }
 
 export const MOBILE_NOTIFICATION_OPEN = "pi-mobile:notification-open";

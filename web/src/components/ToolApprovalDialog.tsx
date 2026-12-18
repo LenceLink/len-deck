@@ -43,7 +43,7 @@ export function ToolApprovalDialog({
 				if (item.conversationId)
 					appSend(
 						item.global && item.owner
-							? { type: "open_shared_conversation", owner: item.owner, id: item.conversationId }
+							? { type: "attach_conversation", conversationId: item.conversationId }
 							: { type: "switch_conversation", id: item.conversationId },
 					);
 			}}

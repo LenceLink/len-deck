@@ -74,7 +74,7 @@ it("renders local c1 and both shared c1 owners, activates only the viewed owner 
 	expect(document.querySelectorAll(".session-item.active")).toHaveLength(1);
 	expect(shared[1].classList.contains("active")).toBe(true);
 	act(() => shared[0].dispatchEvent(new MouseEvent("click", { bubbles: true })));
-	expect(sent).toContainEqual({ type: "open_shared_conversation", owner: "bot-a", id: "c1" });
+	expect(sent).toContainEqual({ type: "attach_conversation", conversationId: "c1" });
 });
 
 it("keeps owner-scoped queues across local full/delta snapshots and replaces them on reconnect replay", () => {

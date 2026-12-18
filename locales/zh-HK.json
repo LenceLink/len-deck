@@ -4248,6 +4248,8 @@
 		"turnStepReply": "回复",
 		"engineModelChangedNotice": "已切换至 ${engine}，模型变更为 ${next}（原 ${prev}）",
 		"engineModelCurrentNotice": "已切换至 ${engine}，当前模型：${next}",
+		"roomUnlockWrite": "解锁为可写",
+		"roomLockReadOnly": "切换为只读观战",
 		"agentBotsTitle": "智能体",
 		"agentBotsEmpty": "还没有可對話的智能体。在设备中心建立 Bot 后，这里就能直接找它。",
 		"agentBotsLoading": "加载中…",

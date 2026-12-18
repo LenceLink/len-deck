@@ -200,8 +200,10 @@ export function listExternalRunning(
 		const isDelegate = clientId.startsWith("pi-delegate-");
 		if (!elsewhereEnabled && !isDelegate) continue;
 		const isPseudo = isPseudoClientId(clientId) || isDeviceTaskClientId(clientId);
-		const offline = !isPseudo && cs.sinkCount() === 0;
-		if (isDelegate && offline) continue;
+		const sinkOffline = cs.sinkCount() === 0;
+		// pi-delegate 仅在在线时暴露（即使已纳入伪客户端，离线也不得残留行）
+		if (isDelegate && sinkOffline) continue;
+		const offline = !isPseudo && sinkOffline;
 		if (offline && offlineRowTtlMs <= 0) continue;
 		const offlineSinceAt = offline ? (offlineSince.get(clientId) ?? 0) : 0;
 

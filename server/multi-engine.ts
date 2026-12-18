@@ -916,7 +916,8 @@ export class MultiEngineBroker {
 			msg.type === "new_cli_chat" ||
 			msg.type === "switch_conversation" ||
 			msg.type === "switch_session" ||
-			msg.type === "open_shared_conversation"
+			msg.type === "open_shared_conversation" ||
+			msg.type === "attach_conversation"
 		) {
 			this.pendingHandoffs.delete(this.activeEngine);
 			this.pendingSessionTarget = null;
@@ -996,6 +997,21 @@ export class MultiEngineBroker {
 		if (msg.type === "open_shared_conversation") {
 			// 共享会话仅由 pi 引擎提供：先切到 pi 并推送 ready/设置/模型，避免客户端仍停留在旧引擎或模型/思考强度不更新
 			const targetEngine: EngineId = "pi";
+			const cs =
+				this.activeEngine !== targetEngine || this.cliOverlayActive
+					? await this.switchActiveEngine(targetEngine, { skipSnapshot: true })
+					: await this.ensureAttached(targetEngine);
+			return cs ? withService(targetEngine, cs) : { handled: true };
+		}
+		if (msg.type === "attach_conversation") {
+			// 全局会话模型：优先按入参有效 engine / 已知会话映射选目标引擎，缺省回落到 pi
+			const knownConv = msg.conversationId ? this.resolveConversationEngine(msg.conversationId) : undefined;
+			const knownSession = this.resolveSessionEngine(msg.sessionFile ?? "", msg.sessionId, msg.engine);
+			const explicit =
+				msg.engine && (this.options.allEngines.includes(msg.engine) || isNativeCliEngineId(msg.engine))
+					? msg.engine
+					: undefined;
+			const targetEngine: EngineId = explicit ?? knownConv ?? knownSession ?? "pi";
 			const cs =
 				this.activeEngine !== targetEngine || this.cliOverlayActive
 					? await this.switchActiveEngine(targetEngine, { skipSnapshot: true })

@@ -378,9 +378,8 @@ describe("mobile notification routing", () => {
 			conversationId: "conversation",
 		};
 		expect(runtime.mobileNotificationRequest(target, "phone")).toEqual({
-			type: "open_shared_conversation",
-			owner: "desktop",
-			id: "conversation",
+			type: "attach_conversation",
+			conversationId: "conversation",
 		});
 		expect(runtime.mobileNotificationRequest(target, "desktop")).toEqual({
 			type: "switch_conversation",

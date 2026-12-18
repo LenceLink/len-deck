@@ -4243,5 +4243,7 @@
 	"cmdToggleGitDrawer": "Toggle Git drawer (Ctrl/Cmd+Shift+G)",
 	"turnStepReply": "Reply",
 	"engineModelChangedNotice": "Switched to ${engine}, model changed to ${next} (was ${prev})",
-	"engineModelCurrentNotice": "Switched to ${engine}, current model: ${next}"
+	"engineModelCurrentNotice": "Switched to ${engine}, current model: ${next}",
+	"roomUnlockWrite": "Unlock to edit",
+	"roomLockReadOnly": "Switch to read-only"
 }

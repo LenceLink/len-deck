@@ -185,7 +185,7 @@ export type ClientCoreMessage =
 			botId: string;
 			fresh?: boolean;
 	  }
-	| { type: "open_shared_conversation"; owner: string; id: string; readOnly?: boolean }
+	| { type: "open_shared_conversation"; owner: string; id: string; readOnly?: boolean; viewSeq?: number }
 	/** 全局会话模型的统一附着指令：按 roomId / sessionFile / sessionId 附着到目标 Room（旧协议保留兼容）。 */
 	| {
 			type: "attach_conversation";
@@ -249,8 +249,10 @@ export type ClientCoreMessage =
 			engine?: EngineId;
 			/** 会话级工具白名单（仅对当前切换后的内存会话生效，未传则清除先前白名单）。 */
 			allowedTools?: string[];
+			/** 视图附着序号（可选）：服务端在快照/增量中原样回传，供前端淘汰旧视图在途帧。 */
+			viewSeq?: number;
 	  }
-	| { type: "switch_conversation"; id: string; engine?: EngineId }
+	| { type: "switch_conversation"; id: string; engine?: EngineId; viewSeq?: number }
 	| { type: "take_over_conversation"; owner: string; id: string }
 	| { type: "peek_elsewhere_question"; owner: string; id: string }
 	| { type: "navigate_question"; id: string }

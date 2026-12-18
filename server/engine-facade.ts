@@ -140,6 +140,56 @@ export function createEngineFacade(runtime: EngineRuntime): EngineService {
 			}
 			return false;
 		},
+		attachConversation(viewerId, target, send) {
+			// 阶段 1：pi 引擎是全局 Room 的主实现；先试当前引擎，再试 pi，再遍历其余已激活引擎
+			const primary = ensureEngine(resolveClientEngine(viewerId));
+			if (primary.attachConversation) return primary.attachConversation(viewerId, target, send);
+			const pi = ensureEngine("pi");
+			if (pi !== primary && pi.attachConversation) return pi.attachConversation(viewerId, target, send);
+			for (const s of activeEngines()) {
+				if (s === primary || s === pi) continue;
+				if (s.attachConversation) return s.attachConversation(viewerId, target, send);
+			}
+			send({
+				type: "notice",
+				level: "error",
+				text: "当前引擎不支持附着会话",
+				textEn: "The current engine does not support attaching conversations.",
+			});
+			return false;
+		},
+		setRoomMode(viewerId, roomId, mode) {
+			const primary = ensureEngine(resolveClientEngine(viewerId));
+			if (primary.setRoomMode?.(viewerId, roomId, mode)) return true;
+			for (const s of activeEngines()) {
+				if (s === primary) continue;
+				if (s.setRoomMode?.(viewerId, roomId, mode)) return true;
+			}
+			return false;
+		},
+		recordViewSeq(viewerId, viewSeq) {
+			const eng = runtime.getClientEngine(viewerId);
+			const primary = eng ? ensureEngine(eng) : runtime.getPiServiceInstance();
+			if (primary?.recordViewSeq) {
+				primary.recordViewSeq(viewerId, viewSeq);
+				return;
+			}
+			for (const s of activeEngines()) {
+				if (s.recordViewSeq) {
+					s.recordViewSeq(viewerId, viewSeq);
+					return;
+				}
+			}
+		},
+		decorateRoomFrame(viewerId, msg) {
+			const eng = runtime.getClientEngine(viewerId);
+			if (eng) {
+				const decorated = ensureEngine(eng).decorateRoomFrame?.(viewerId, msg);
+				if (decorated) return decorated;
+			}
+			const pi = runtime.getPiServiceInstance();
+			return pi?.decorateRoomFrame?.(viewerId, msg) ?? msg;
+		},
 		resolveSharedQuestion(viewerId, id, answers, cancelled, cancelReason) {
 			const primary = ensureEngine(resolveClientEngine(viewerId));
 			if (primary.resolveSharedQuestion?.(viewerId, id, answers, cancelled, cancelReason)) return true;

@@ -48,6 +48,11 @@ export function isUnattendedClientId(id: string): boolean {
 
 export function isPseudoClientId(id: string): boolean {
 	return (
-		id.startsWith("plugin:") || id.startsWith("scheduler:") || id.startsWith("canvas:") || id.startsWith("canvas-")
+		id.startsWith("plugin:") ||
+		id.startsWith("scheduler:") ||
+		id.startsWith("canvas:") ||
+		id.startsWith("canvas-") ||
+		// pi-delegate 委派会话是后台无人值守持有方：纳入伪客户端才能正确识别提问/审批与外部运行态
+		id.startsWith("pi-delegate-")
 	);
 }

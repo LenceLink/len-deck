@@ -18,8 +18,8 @@ function makeFakeConv(id: string, sessionFile: string, isStreaming: boolean, ses
 	} as any;
 }
 
-describe("跨客户端流式对话自动只读观战与结束后释放", () => {
-	it("Pi 引擎：另一客户端正在流式输出同一 sessionFile 时自动进入可写共享，结束后自动释放并切回本地会话", () => {
+describe("跨客户端流式对话自动共享与持续同屏（不再流式结束自动踢回）", () => {
+	it("Pi 引擎：另一客户端正在流式输出同一 sessionFile 时自动进入可写共享，回合结束后保持同屏不踢回", () => {
 		const service = fakeAgentService();
 		const clients = service.clients as Map<string, any>;
 
@@ -78,18 +78,19 @@ describe("跨客户端流式对话自动只读观战与结束后释放", () => {
 			conversationId: "c1",
 		});
 
-		// 2) 宿主回合结束（isStreaming=false）：自动解除只读绑定并触发观战端 switchSession 恢复可写
+		// 2) 宿主回合结束（isStreaming=false）：阶段 1 起持续同屏，不再自动释放回旧会话
 		ownerConv.session.isStreaming = false;
 		subscriber!({
 			type: "snapshot",
 			state: { clientId: "owner-pc", isStreaming: false, messages: [] } as any,
 		});
-		expect(unsub).toHaveBeenCalledTimes(1);
-		expect(service.sharedConversationTarget("viewer-phone")).toBeUndefined();
-		expect(switchSession).toHaveBeenCalledWith(sessionFile);
+		expect(unsub).not.toHaveBeenCalled();
+		expect(service.sharedConversationTarget("viewer-phone")).toBeDefined();
+		expect(switchSession).not.toHaveBeenCalled();
+		expect((sent[2] as any).state.isStreaming).toBe(false);
 	});
 
-	it("pi-delegate 手动共享观战（未设 autoReleaseOnIdle）在回合结束后自动释放并切回正常会话", () => {
+	it("pi-delegate 手动共享观战（未设 autoReleaseOnIdle）在回合结束后仍保持同屏", () => {
 		const service = fakeAgentService();
 		const clients = service.clients as Map<string, any>;
 		const sessionFile = "/tmp/demo/delegate-1.jsonl";
@@ -126,9 +127,9 @@ describe("跨客户端流式对话自动只读观战与结束后释放", () => {
 			type: "snapshot",
 			state: { clientId: "pi-delegate-test", isStreaming: false, messages: [] } as any,
 		});
-		expect(unsub).toHaveBeenCalledTimes(1);
-		expect(service.sharedConversationTarget("viewer-phone")).toBeUndefined();
-		expect(switchSession).toHaveBeenCalledWith(sessionFile);
+		expect(unsub).not.toHaveBeenCalled();
+		expect(service.sharedConversationTarget("viewer-phone")).toBeDefined();
+		expect(switchSession).not.toHaveBeenCalled();
 	});
 
 	it("pi-delegate 手动打开本就空闲的会话时保留共享视图并推送快照（不被立即弹回）", () => {

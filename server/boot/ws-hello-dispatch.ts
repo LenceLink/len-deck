@@ -55,12 +55,12 @@ import { refuse } from "../ws-refusal.js";
 
 const ATTACH_SLOW_NOTICE_MS = 8_000;
 const UNBIND_SHARED_MSG_TYPES = new Set(
-	"new_chat,new_cli_chat,switch_session,switch_conversation,open_scheduled_conversation,open_shared_conversation,take_over_conversation,set_cwd".split(
+	"new_chat,new_cli_chat,switch_session,switch_conversation,open_scheduled_conversation,open_shared_conversation,attach_conversation,take_over_conversation,set_cwd".split(
 		",",
 	),
 );
 const BROKER_ROUTED_MSG_TYPES = new Set(
-	"prompt,new_chat,new_cli_chat,switch_conversation,switch_session,take_over_conversation,open_shared_conversation,dismiss_conversation,rename_conversation,pin_conversation,delete_session,rename_session,pin_session,list_sessions,search_sessions,set_cwd,remove_project".split(
+	"prompt,new_chat,new_cli_chat,switch_conversation,switch_session,take_over_conversation,open_shared_conversation,attach_conversation,dismiss_conversation,rename_conversation,pin_conversation,delete_session,rename_session,pin_session,list_sessions,search_sessions,set_cwd,remove_project".split(
 		",",
 	),
 );
@@ -153,6 +153,17 @@ export function createWsHelloDispatch(
 			service.closeSharedConversation?.(ctx.clientId);
 			void engineRoutes.handleSwitchEngine(msg);
 			return;
+		}
+
+		// 视图附着序号透传：记录客户端最近一次携带的 viewSeq，快照/增量帧原样回传供前端淘汰旧帧
+		if (
+			(msg.type === "attach_conversation" ||
+				msg.type === "switch_conversation" ||
+				msg.type === "switch_session" ||
+				msg.type === "open_shared_conversation") &&
+			typeof (msg as { viewSeq?: unknown }).viewSeq === "number"
+		) {
+			service.recordViewSeq?.(ctx.clientId, (msg as { viewSeq: number }).viewSeq);
 		}
 
 		if (msg.type === "update_engine") {
