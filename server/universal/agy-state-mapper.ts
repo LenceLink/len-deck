@@ -1,0 +1,658 @@
+/**
+ * Antigravity (agy) ConnectRPC 状态流纯函数映射器：
+ * - 维护稀疏索引 CortexStep 投影（stepsUpdate.indices[] + steps[] 全量覆写）；
+ * - 支持两种消费形态：
+ *   1. 差分事件发射（供 AgyNativeDriver 实时喂给 AgentEventSink）；
+ *   2. 完整 UiMessage[] + 状态投影构建（供 agy-live-bridge 实时同步外部原生对话）；
+ * - 思考块严格从 step.metadata 真实时间与 plannerResponse.thinkingDuration 提取 timestamp/durationMs，缺失留空不伪造；
+ * - 对未知 step 类型与残缺字段全面防御，绝不因私有协议版本演进抛出未捕获异常。
+ */
+import type { UiContentBlock, UiMessage, UiThinkingBlock, UiToolCallBlock } from "../protocol.js";
+import { extractHookSystemMessage } from "../domains/hook-observer.js";
+import { cleanAgyToolOutput } from "./drivers/agy.js";
+import type { AgyStateUpdateEnvelope } from "./agy-connect-client.js";
+
+/** 通用 CortexStep 宽松类型 */
+export type AgyRawStep = Record<string, unknown>;
+
+/** 差分输出事件（用于驱动 AgentEventSink） */
+export type AgyProjectionDelta =
+	| { type: "thinking_delta"; stepIndex: number; delta: string; timestamp?: number; durationMs?: number }
+	| { type: "text_delta"; stepIndex: number; delta: string }
+	| { type: "tool_start"; stepIndex: number; toolCallId: string; toolName: string; args: Record<string, unknown> }
+	| { type: "tool_end"; stepIndex: number; toolCallId: string; toolName: string; resultText: string; isError: boolean }
+	| { type: "external_user_message"; stepIndex: number; clientMessageId?: string; text: string; timestamp?: number }
+	| { type: "hook_event"; stepIndex: number; event: string; message: string; isError?: boolean }
+	| { type: "error"; stepIndex: number; message: string }
+	| { type: "status"; status: string; isRunning: boolean; fullyIdle: boolean };
+
+/** 完整投影快照（供外部实时旁观桥接渲染） */
+export interface AgyProjectedSnapshot {
+	conversationId: string;
+	status: string;
+	isWorking: boolean;
+	fullyIdle: boolean;
+	maxStepIndex: number;
+	messages: UiMessage[];
+	lastModel?: string;
+	contextUsage?: {
+		tokens: number | null;
+		contextWindow: number | null;
+		percent: number | null;
+	};
+}
+
+/** 解析 ISO 时间戳或 protobuf Timestamp 为毫秒时间戳；无效返回 undefined（严禁伪造当前时间） */
+export function parseAgyTimestampMs(raw: unknown): number | undefined {
+	if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+		return raw > 1e12 ? Math.floor(raw) : Math.floor(raw * 1000);
+	}
+	if (typeof raw === "string" && raw.trim()) {
+		const ms = Date.parse(raw);
+		return Number.isFinite(ms) ? ms : undefined;
+	}
+	if (raw && typeof raw === "object") {
+		const obj = raw as { seconds?: unknown; nanos?: unknown };
+		const sec = Number(obj.seconds);
+		if (Number.isFinite(sec) && sec > 0) {
+			const nanos = Number(obj.nanos);
+			return Math.floor(sec * 1000 + (Number.isFinite(nanos) ? nanos / 1e6 : 0));
+		}
+	}
+	return undefined;
+}
+
+/** 解析 protobuf Duration（如 "1.234s" 或 { seconds, nanos }）为毫秒数；无效返回 undefined */
+export function parseAgyDurationMs(raw: unknown): number | undefined {
+	if (typeof raw === "number" && Number.isFinite(raw) && raw >= 0) {
+		return Math.round(raw);
+	}
+	if (typeof raw === "string") {
+		const m = /^(\d+(?:\.\d+)?)s$/i.exec(raw.trim());
+		if (m) return Math.round(Number(m[1]) * 1000);
+	}
+	if (raw && typeof raw === "object") {
+		const obj = raw as { seconds?: unknown; nanos?: unknown };
+		const sec = Number(obj.seconds ?? 0);
+		const nanos = Number(obj.nanos ?? 0);
+		if (Number.isFinite(sec) && Number.isFinite(nanos) && (sec > 0 || nanos > 0)) {
+			return Math.round(sec * 1000 + nanos / 1e6);
+		}
+	}
+	return undefined;
+}
+
+/** 判断 Cascade 运行状态是否处于活跃运行中 */
+export function isAgyStatusRunning(status: string | undefined): boolean {
+	if (!status) return false;
+	const upper = status.toUpperCase();
+	return (
+		upper === "CASCADE_RUN_STATUS_RUNNING" || upper === "CASCADE_RUN_STATUS_WAITING_FOR_USER" || upper === "RUNNING"
+	);
+}
+
+/** 从 userInput step 提取纯文本 */
+function extractUserInputText(step: AgyRawStep): { text: string; clientMessageId?: string } {
+	const ui = step.userInput as Record<string, unknown> | undefined;
+	if (!ui || typeof ui !== "object") return { text: "" };
+	const clientMessageId = typeof ui.clientMessageId === "string" && ui.clientMessageId ? ui.clientMessageId : undefined;
+	if (typeof ui.userResponse === "string" && ui.userResponse.trim()) {
+		return { text: ui.userResponse, clientMessageId };
+	}
+	const items = Array.isArray(ui.items) ? ui.items : [];
+	const parts: string[] = [];
+	for (const item of items) {
+		if (item && typeof item === "object" && typeof (item as Record<string, unknown>).text === "string") {
+			parts.push(String((item as Record<string, unknown>).text));
+		}
+	}
+	return { text: parts.join("\n").trim(), clientMessageId };
+}
+
+/** 从 step.metadata 提取创建时间毫秒值 */
+function extractStepTimestampMs(step: AgyRawStep): number | undefined {
+	const meta = step.metadata as Record<string, unknown> | undefined;
+	if (!meta || typeof meta !== "object") return undefined;
+	return parseAgyTimestampMs(meta.createdAt ?? meta.completedAt ?? meta.timestamp);
+}
+
+/** 从 step.metadata 提取工具调用 ID 与工具名 */
+function extractStepToolCallRef(step: AgyRawStep): { toolCallId?: string; toolName?: string } {
+	const meta = step.metadata as Record<string, unknown> | undefined;
+	const tc = meta?.toolCall as Record<string, unknown> | undefined;
+	const toolCallId =
+		(typeof tc?.id === "string" && tc.id) || (typeof meta?.toolCallId === "string" && meta.toolCallId) || undefined;
+	const toolName =
+		(typeof tc?.name === "string" && tc.name) || (typeof meta?.toolName === "string" && meta.toolName) || undefined;
+	return { toolCallId, toolName };
+}
+
+/** 判断 step 是否已到达终态 */
+function isStepTerminal(step: AgyRawStep): boolean {
+	const status = typeof step.status === "string" ? step.status.toUpperCase() : "";
+	return (
+		status.endsWith("_DONE") ||
+		status.endsWith("_ERROR") ||
+		status.endsWith("_FAILED") ||
+		status.endsWith("_CANCELED") ||
+		status.endsWith("_CANCELLED") ||
+		status.endsWith("_SKIPPED")
+	);
+}
+
+/** 判断 step 是否为错误/取消状态 */
+function isStepError(step: AgyRawStep): boolean {
+	const status = typeof step.status === "string" ? step.status.toUpperCase() : "";
+	return (
+		status.endsWith("_ERROR") ||
+		status.endsWith("_FAILED") ||
+		status.endsWith("_CANCELED") ||
+		status.endsWith("_CANCELLED")
+	);
+}
+
+/** 从工具结果 step 中提取可读文本输出 */
+function extractToolResultText(step: AgyRawStep): string {
+	// 优先读取常见工具负载字段，未命中时安全摘要序列化
+	const candidates = [
+		"runCommand",
+		"viewFile",
+		"writeToFile",
+		"replaceFileContent",
+		"grepSearch",
+		"findByName",
+		"listDir",
+		"commandStatus",
+		"mcpTool",
+		"generic",
+		"errorMessage",
+	];
+	for (const key of candidates) {
+		const payload = step[key];
+		if (!payload || typeof payload !== "object") continue;
+		const obj = payload as Record<string, unknown>;
+		for (const field of ["output", "combinedOutput", "content", "result", "stdout", "message", "summary"]) {
+			if (typeof obj[field] === "string" && obj[field]) {
+				return cleanAgyToolOutput(obj[field] as string);
+			}
+		}
+		try {
+			const serialized = JSON.stringify(obj);
+			if (serialized && serialized !== "{}") {
+				return cleanAgyToolOutput(serialized.slice(0, 8000));
+			}
+		} catch {}
+	}
+	return "";
+}
+
+/** 解析 JSON 参数字符串或对象为 Record */
+function parseToolArgs(raw: unknown): Record<string, unknown> {
+	if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+		return raw as Record<string, unknown>;
+	}
+	if (typeof raw === "string" && raw.trim()) {
+		try {
+			const parsed = JSON.parse(raw);
+			if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+				return parsed as Record<string, unknown>;
+			}
+		} catch {}
+		return { raw };
+	}
+	return {};
+}
+
+/**
+ * 单个 Cascade 会话的状态流投影器。
+ * 同一会话可反复调用 applyEnvelope() 更新稀疏 step，并产出精确差分事件或全量 UiMessage 快照。
+ */
+export class AgyCascadeProjection {
+	conversationId: string;
+	status = "CASCADE_RUN_STATUS_UNSPECIFIED";
+	fullyIdle = false;
+	lastModel?: string;
+	contextUsage?: {
+		tokens: number | null;
+		contextWindow: number | null;
+		percent: number | null;
+	};
+
+	private readonly steps = new Map<number, AgyRawStep>();
+	private readonly emittedThinkingText = new Map<number, string>();
+	private readonly emittedResponseText = new Map<number, string>();
+	/** toolCallId -> stepIndex，回滚裁剪 step 时同步清理已启动/已完成集合 */
+	private readonly startedToolCallStep = new Map<string, number>();
+	private readonly finishedToolCallStep = new Map<string, number>();
+	private readonly seenUserStepIndices = new Set<number>();
+	private readonly seenSystemStepIndices = new Set<number>();
+	private readonly seenErrorStepIndices = new Set<number>();
+	/** 本端发出的 clientMessageId 集合（限制上限防无限增长），用于过滤回推防重复 */
+	private readonly localClientMessageIds = new Set<string>();
+	/** 最近一次服务端宣告的 steps totalLength（用于判断基线完整性） */
+	private lastTotalLength: number | null = null;
+
+	constructor(conversationId: string) {
+		this.conversationId = conversationId;
+	}
+
+	/** 登记本端发出的 clientMessageId，避免 USER_INPUT 回推时被当成外部消息重复插入 */
+	registerLocalClientMessageId(clientMessageId: string): void {
+		if (!clientMessageId) return;
+		this.localClientMessageIds.add(clientMessageId);
+		if (this.localClientMessageIds.size > 200) {
+			const oldest = this.localClientMessageIds.values().next().value;
+			if (oldest) this.localClientMessageIds.delete(oldest);
+		}
+	}
+
+	/** 清空所有步骤投影（回滚或重连后重新全量对齐时调用） */
+	reset(): void {
+		this.steps.clear();
+		this.emittedThinkingText.clear();
+		this.emittedResponseText.clear();
+		this.startedToolCallStep.clear();
+		this.finishedToolCallStep.clear();
+		this.seenUserStepIndices.clear();
+		this.seenSystemStepIndices.clear();
+		this.seenErrorStepIndices.clear();
+		this.lastTotalLength = null;
+	}
+
+	/**
+	 * 判断当前投影是否拥有从 0 开始的完整基线（防外部实时流用稀疏局部帧直接覆写整段历史）。
+	 */
+	hasCompleteBaseline(): boolean {
+		if (this.lastTotalLength === 0) return true;
+		if (this.lastTotalLength !== null && this.lastTotalLength > 0) {
+			return this.steps.size >= this.lastTotalLength && this.steps.has(0);
+		}
+		return this.steps.size > 0 && this.steps.has(0);
+	}
+
+	/** 获取当前最大 stepIndex（无步骤返回 -1） */
+	getMaxStepIndex(): number {
+		let max = -1;
+		for (const idx of this.steps.keys()) {
+			if (idx > max) max = idx;
+		}
+		return max;
+	}
+
+	/** 是否处于运行中 */
+	isRunning(): boolean {
+		return isAgyStatusRunning(this.status);
+	}
+
+	/**
+	 * 应用一帧 StreamAgentStateUpdates，更新内部稀疏步骤表并返回本帧产生的差分事件列表。
+	 * @param envelope ConnectRPC 帧载荷
+	 * @param options.suppressInitialDeltas 为 true 时只更新内部游标不发射文本/工具差分（用于首次附着历史基线）
+	 * @param options.suppressUpToStepIndex 若指定，则仅抑制 stepIndex <= 该水位的旧步骤（新步骤照常发射）
+	 */
+	applyEnvelope(
+		envelope: AgyStateUpdateEnvelope,
+		options?: { suppressInitialDeltas?: boolean; suppressUpToStepIndex?: number },
+	): AgyProjectionDelta[] {
+		const deltas: AgyProjectionDelta[] = [];
+		const update = envelope?.update;
+		if (!update || typeof update !== "object") return deltas;
+
+		if (typeof update.conversationId === "string" && update.conversationId) {
+			this.conversationId = update.conversationId;
+		}
+
+		// 更新上下文窗口用量（如有）
+		const cw = update.contextWindowUsage as Record<string, unknown> | undefined;
+		if (cw && typeof cw === "object") {
+			const used = Number(cw.usedTokens ?? cw.totalTokens ?? cw.inputTokens);
+			const limit = Number(cw.maxTokens ?? cw.contextWindow);
+			if (Number.isFinite(used) && used >= 0) {
+				const cwLimit = Number.isFinite(limit) && limit > 0 ? limit : null;
+				const percent = cwLimit ? Math.round((used / cwLimit) * 1000) / 10 : null;
+				this.contextUsage = { tokens: used, contextWindow: cwLimit, percent };
+			}
+		}
+
+		const stepsUpdate = update.mainTrajectoryUpdate?.stepsUpdate;
+		const indices = Array.isArray(stepsUpdate?.indices) ? stepsUpdate.indices : [];
+		const incomingSteps = Array.isArray(stepsUpdate?.steps) ? stepsUpdate.steps : [];
+		const totalLength = typeof stepsUpdate?.totalLength === "number" ? stepsUpdate.totalLength : undefined;
+
+		// 若服务端发生了原地回滚导致 totalLength 缩小，裁剪超出新长度的旧步骤与关联工具调用集合
+		if (typeof totalLength === "number" && totalLength >= 0) {
+			this.lastTotalLength = totalLength;
+			for (const existingIdx of [...this.steps.keys()]) {
+				if (existingIdx >= totalLength) {
+					this.steps.delete(existingIdx);
+					this.emittedThinkingText.delete(existingIdx);
+					this.emittedResponseText.delete(existingIdx);
+					this.seenUserStepIndices.delete(existingIdx);
+					this.seenSystemStepIndices.delete(existingIdx);
+					this.seenErrorStepIndices.delete(existingIdx);
+				}
+			}
+			for (const [tcId, tcStep] of [...this.startedToolCallStep.entries()]) {
+				if (tcStep >= totalLength) this.startedToolCallStep.delete(tcId);
+			}
+			for (const [tcId, tcStep] of [...this.finishedToolCallStep.entries()]) {
+				if (tcStep >= totalLength) this.finishedToolCallStep.delete(tcId);
+			}
+		}
+
+		const suppressAll = Boolean(options?.suppressInitialDeltas);
+		const suppressUpTo = typeof options?.suppressUpToStepIndex === "number" ? options.suppressUpToStepIndex : undefined;
+		const pairCount = Math.min(indices.length, incomingSteps.length);
+		for (let i = 0; i < pairCount; i++) {
+			const stepIndex = Number(indices[i]);
+			const step = incomingSteps[i];
+			if (!Number.isInteger(stepIndex) || stepIndex < 0 || !step || typeof step !== "object") continue;
+			const suppress = suppressAll || (suppressUpTo !== undefined && stepIndex <= suppressUpTo);
+			this.steps.set(stepIndex, step);
+
+			// 提取模型名
+			const meta = step.metadata as Record<string, unknown> | undefined;
+			if (typeof meta?.generatorModel === "string" && meta.generatorModel) {
+				this.lastModel = meta.generatorModel;
+			}
+
+			const stepType = typeof step.type === "string" ? step.type : "";
+			if (stepType === "CORTEX_STEP_TYPE_USER_INPUT") {
+				if (!this.seenUserStepIndices.has(stepIndex)) {
+					this.seenUserStepIndices.add(stepIndex);
+					const { text, clientMessageId } = extractUserInputText(step);
+					const isLocal = Boolean(clientMessageId && this.localClientMessageIds.has(clientMessageId));
+					if (!suppress && !isLocal && text) {
+						deltas.push({
+							type: "external_user_message",
+							stepIndex,
+							clientMessageId,
+							text,
+							timestamp: extractStepTimestampMs(step),
+						});
+					}
+				}
+				continue;
+			}
+
+			if (stepType === "CORTEX_STEP_TYPE_PLANNER_RESPONSE") {
+				const pr = step.plannerResponse as Record<string, unknown> | undefined;
+				if (!pr || typeof pr !== "object") continue;
+
+				const thinking = typeof pr.thinking === "string" ? pr.thinking : "";
+				const prevThink = this.emittedThinkingText.get(stepIndex) ?? "";
+				if (thinking.length > prevThink.length && thinking.startsWith(prevThink)) {
+					const delta = thinking.slice(prevThink.length);
+					this.emittedThinkingText.set(stepIndex, thinking);
+					if (!suppress && delta) {
+						deltas.push({
+							type: "thinking_delta",
+							stepIndex,
+							delta,
+							timestamp: extractStepTimestampMs(step),
+							durationMs: parseAgyDurationMs(pr.thinkingDuration),
+						});
+					}
+				} else if (thinking && thinking !== prevThink) {
+					// 前缀被服务端修订时更新游标但不切错位后缀，避免流式出现重复乱序文本
+					this.emittedThinkingText.set(stepIndex, thinking);
+				}
+
+				const responseText =
+					typeof pr.modifiedResponse === "string" && pr.modifiedResponse.length > 0
+						? pr.modifiedResponse
+						: typeof pr.response === "string"
+							? pr.response
+							: "";
+				const prevText = this.emittedResponseText.get(stepIndex) ?? "";
+				if (responseText.length > prevText.length && responseText.startsWith(prevText)) {
+					const delta = responseText.slice(prevText.length);
+					this.emittedResponseText.set(stepIndex, responseText);
+					if (!suppress && delta) {
+						deltas.push({ type: "text_delta", stepIndex, delta });
+					}
+				} else if (responseText && responseText !== prevText) {
+					// modifiedResponse 改写前缀时同步游标，避免按长度切片产出重复错位文本
+					this.emittedResponseText.set(stepIndex, responseText);
+				}
+
+				const toolCalls = Array.isArray(pr.toolCalls) ? pr.toolCalls : [];
+				for (const rawTc of toolCalls) {
+					if (!rawTc || typeof rawTc !== "object") continue;
+					const tc = rawTc as Record<string, unknown>;
+					const toolCallId = typeof tc.id === "string" ? tc.id : "";
+					const toolName = typeof tc.name === "string" ? tc.name : "tool";
+					if (!toolCallId || this.startedToolCallStep.has(toolCallId)) continue;
+					this.startedToolCallStep.set(toolCallId, stepIndex);
+					if (!suppress) {
+						deltas.push({
+							type: "tool_start",
+							stepIndex,
+							toolCallId,
+							toolName,
+							args: parseToolArgs(tc.argumentsJson ?? tc.arguments),
+						});
+					}
+				}
+				continue;
+			}
+
+			if (stepType === "CORTEX_STEP_TYPE_SYSTEM_MESSAGE") {
+				if (!this.seenSystemStepIndices.has(stepIndex)) {
+					this.seenSystemStepIndices.add(stepIndex);
+					const sm = step.systemMessage as Record<string, unknown> | undefined;
+					const rawMsg = typeof sm?.message === "string" ? sm.message : "";
+					const hook = rawMsg ? extractHookSystemMessage(rawMsg) : null;
+					if (!suppress && hook) {
+						deltas.push({
+							type: "hook_event",
+							stepIndex,
+							event: hook.hookEvent,
+							message: hook.message,
+							isError: false,
+						});
+					}
+				}
+				continue;
+			}
+
+			if (stepType === "CORTEX_STEP_TYPE_ERROR_MESSAGE") {
+				if (!this.seenErrorStepIndices.has(stepIndex)) {
+					this.seenErrorStepIndices.add(stepIndex);
+					const em = step.errorMessage as Record<string, unknown> | undefined;
+					const errObj = em?.error as Record<string, unknown> | undefined;
+					const msg =
+						(typeof errObj?.userErrorMessage === "string" && errObj.userErrorMessage) ||
+						(typeof errObj?.shortError === "string" && errObj.shortError) ||
+						(typeof em?.message === "string" && em.message) ||
+						"Antigravity step error";
+					if (!suppress) {
+						deltas.push({ type: "error", stepIndex, message: msg });
+					}
+				}
+				continue;
+			}
+
+			// 其他工具结果类 step：若带 toolCallId 且到达终态，产出 tool_end
+			const { toolCallId, toolName } = extractStepToolCallRef(step);
+			if (toolCallId && isStepTerminal(step) && !this.finishedToolCallStep.has(toolCallId)) {
+				this.finishedToolCallStep.set(toolCallId, stepIndex);
+				if (!suppress) {
+					deltas.push({
+						type: "tool_end",
+						stepIndex,
+						toolCallId,
+						toolName: toolName ?? stepType,
+						resultText: extractToolResultText(step),
+						isError: isStepError(step),
+					});
+				}
+			}
+		}
+
+		// 更新状态并派发 status 变更
+		const prevStatus = this.status;
+		const prevFullyIdle = this.fullyIdle;
+		if (typeof update.status === "string" && update.status) {
+			this.status = update.status;
+		}
+		if (typeof update.fullyIdle === "boolean") {
+			this.fullyIdle = update.fullyIdle;
+		}
+		if (this.status !== prevStatus || this.fullyIdle !== prevFullyIdle) {
+			deltas.push({
+				type: "status",
+				status: this.status,
+				isRunning: this.isRunning(),
+				fullyIdle: this.fullyIdle,
+			});
+		}
+
+		return deltas;
+	}
+
+	/**
+	 * 基于当前累积的有序 CortexStep 构造完整 UiMessage[] 快照（用于外部原生对话实时同步）。
+	 */
+	buildSnapshot(): AgyProjectedSnapshot {
+		const sortedIndices = [...this.steps.keys()].sort((a, b) => a - b);
+		const messages: UiMessage[] = [];
+		const toolCallNameById = new Map<string, string>();
+		let runningModel: string | undefined;
+
+		for (const stepIndex of sortedIndices) {
+			const step = this.steps.get(stepIndex);
+			if (!step) continue;
+			const stepType = typeof step.type === "string" ? step.type : "";
+			const ts = extractStepTimestampMs(step);
+			const stepMeta = step.metadata as Record<string, unknown> | undefined;
+			if (typeof stepMeta?.generatorModel === "string" && stepMeta.generatorModel) {
+				runningModel = stepMeta.generatorModel;
+			}
+
+			if (stepType === "CORTEX_STEP_TYPE_USER_INPUT") {
+				const { text } = extractUserInputText(step);
+				if (!text) continue;
+				messages.push({
+					id: `agy-live-u-${stepIndex}`,
+					role: "user",
+					content: [{ type: "text", text }],
+					timestamp: ts ?? 0,
+				});
+				continue;
+			}
+
+			if (stepType === "CORTEX_STEP_TYPE_PLANNER_RESPONSE") {
+				const pr = step.plannerResponse as Record<string, unknown> | undefined;
+				if (!pr || typeof pr !== "object") continue;
+				const content: UiContentBlock[] = [];
+
+				const thinking = typeof pr.thinking === "string" ? pr.thinking.trim() : "";
+				if (thinking) {
+					const block: UiThinkingBlock = { type: "thinking", thinking };
+					if (ts !== undefined) block.timestamp = ts;
+					const dur = parseAgyDurationMs(pr.thinkingDuration);
+					if (dur !== undefined) block.durationMs = dur;
+					content.push(block);
+				}
+
+				const text =
+					typeof pr.modifiedResponse === "string" && pr.modifiedResponse.length > 0
+						? pr.modifiedResponse
+						: typeof pr.response === "string"
+							? pr.response
+							: "";
+				if (text) {
+					content.push({ type: "text", text });
+				}
+
+				const toolCalls = Array.isArray(pr.toolCalls) ? pr.toolCalls : [];
+				for (const rawTc of toolCalls) {
+					if (!rawTc || typeof rawTc !== "object") continue;
+					const tc = rawTc as Record<string, unknown>;
+					const id = typeof tc.id === "string" ? tc.id : `tc-${stepIndex}`;
+					const name = typeof tc.name === "string" ? tc.name : "tool";
+					toolCallNameById.set(id, name);
+					const rawArgs = tc.argumentsJson ?? tc.arguments;
+					let argumentsText: string | undefined;
+					if (typeof rawArgs === "string" && rawArgs.length > 0) {
+						argumentsText = rawArgs;
+					} else if (rawArgs !== undefined && rawArgs !== null) {
+						try {
+							argumentsText = JSON.stringify(rawArgs);
+						} catch {
+							argumentsText = String(rawArgs);
+						}
+					}
+					const tcBlock: UiToolCallBlock = {
+						type: "toolCall",
+						id,
+						name,
+						...(argumentsText !== undefined ? { argumentsText } : {}),
+					};
+					content.push(tcBlock);
+				}
+
+				if (content.length > 0) {
+					const model =
+						typeof stepMeta?.generatorModel === "string" && stepMeta.generatorModel
+							? stepMeta.generatorModel
+							: runningModel;
+					messages.push({
+						id: `agy-live-a-${stepIndex}`,
+						role: "assistant",
+						content,
+						timestamp: ts ?? 0,
+						...(model ? { model } : {}),
+					});
+				}
+				continue;
+			}
+
+			if (stepType === "CORTEX_STEP_TYPE_ERROR_MESSAGE") {
+				const em = step.errorMessage as Record<string, unknown> | undefined;
+				const errObj = em?.error as Record<string, unknown> | undefined;
+				const msg =
+					(typeof errObj?.userErrorMessage === "string" && errObj.userErrorMessage) ||
+					(typeof errObj?.shortError === "string" && errObj.shortError) ||
+					(typeof em?.message === "string" && em.message) ||
+					"Antigravity error";
+				messages.push({
+					id: `agy-live-err-${stepIndex}`,
+					role: "assistant",
+					content: [{ type: "text", text: `⚠️ ${msg}` }],
+					timestamp: ts ?? 0,
+					stopReason: "error",
+					errorMessage: msg,
+				});
+				continue;
+			}
+
+			// 工具结果 step → 生成 toolResult 消息
+			const { toolCallId, toolName } = extractStepToolCallRef(step);
+			if (toolCallId && isStepTerminal(step)) {
+				const resultText = extractToolResultText(step);
+				messages.push({
+					id: `agy-live-tr-${stepIndex}`,
+					role: "toolResult",
+					toolCallId,
+					toolName: toolName ?? toolCallNameById.get(toolCallId) ?? stepType,
+					content: [{ type: "text", text: resultText }],
+					isError: isStepError(step),
+					timestamp: ts ?? 0,
+				});
+			}
+		}
+
+		return {
+			conversationId: this.conversationId,
+			status: this.status,
+			isWorking: this.isRunning(),
+			fullyIdle: this.fullyIdle,
+			maxStepIndex: this.getMaxStepIndex(),
+			messages,
+			lastModel: this.lastModel,
+			contextUsage: this.contextUsage,
+		};
+	}
+}

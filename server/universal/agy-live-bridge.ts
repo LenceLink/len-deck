@@ -1,0 +1,339 @@
+/**
+ * 外部原生 Antigravity 对话的 ConnectRPC 实时流桥接器（agy-live-bridge）。
+ *
+ * 职责：
+ * 1. 当用户在 LenDeck 打开外部原生会话（如终端 `agy --server` 正在跑的对话）时，
+ *    优先尝试订阅 `StreamAgentStateUpdates` 获取逐帧实时流式输出，避免只能等 step 落盘；
+ * 2. 全部状态刷新严格通过 `host.flushSnapshot()`（经 `UniversalRoomHub.decorateRoomFrame`），
+ *    绝不旁路直发 WS 帧；
+ * 3. 与 `AgyNativeDriver` 共享 `driverStreamOwners` 互斥表：当本端驱动正在主动执行 `sendPrompt()`
+ *    时自动让出消费权，防止双源重复写入 `conv.messages`；
+ * 4. 当共享 `agy server` 未运行、会话不属于当前 server（如 `agy --no-server`）或重连超限时，
+ *    自动触发 `onFallback()` 回调无缝降级回现有 `transcript.jsonl` 监听。
+ */
+
+import type { UniversalConversation } from "./universal-types.js";
+import { type AgyConnectClient, type AgyStateUpdateEnvelope, getSharedAgyConnectClient } from "./agy-connect-client.js";
+import { AgyCascadeProjection } from "./agy-state-mapper.js";
+import type { AgyWakeupHost } from "./agy-wakeup-sync.js";
+
+const RECONNECT_BACKOFF_MS = [500, 1000, 2000, 5000] as const;
+const MAX_RECONNECT_ATTEMPTS = RECONNECT_BACKOFF_MS.length;
+
+/** 正在被本端 AgyNativeDriver 主动消费流的 driverSessionId 引用计数表（防止外部桥接双写与多路提前释放） */
+const driverOwnedSessions = new Map<string, number>();
+
+/** 声明本端驱动正在接管指定 driverSessionId 的实时流（引用计数 +1） */
+export function claimAgyDriverStream(driverSessionId: string): void {
+	if (!driverSessionId) return;
+	driverOwnedSessions.set(driverSessionId, (driverOwnedSessions.get(driverSessionId) ?? 0) + 1);
+}
+
+/** 释放本端驱动对指定 driverSessionId 实时流的独占接管（引用计数 -1，归零后移除） */
+export function releaseAgyDriverStream(driverSessionId: string): void {
+	if (!driverSessionId) return;
+	const next = (driverOwnedSessions.get(driverSessionId) ?? 0) - 1;
+	if (next > 0) driverOwnedSessions.set(driverSessionId, next);
+	else driverOwnedSessions.delete(driverSessionId);
+}
+
+/** 判断指定 driverSessionId 当前是否正由本端驱动接管 */
+export function isAgyDriverStreamClaimed(driverSessionId: string): boolean {
+	return Boolean(driverSessionId && (driverOwnedSessions.get(driverSessionId) ?? 0) > 0);
+}
+
+export interface AgyLiveBridgeEntry {
+	convId: string;
+	driverSessionId: string;
+	cwd: string;
+	conv: UniversalConversation;
+	projection: AgyCascadeProjection;
+	abortController: AbortController;
+	/** 正在探活或建连中（首帧到达前即视作占用，防与 transcript 2s 轮询双写） */
+	connecting: boolean;
+	active: boolean;
+	stopped: boolean;
+	flushTimer: NodeJS.Timeout | null;
+	pendingForceFull: boolean;
+}
+
+const liveBridgeStates = new WeakMap<object, Map<string, AgyLiveBridgeEntry>>();
+
+function bridgesOf(host: object): Map<string, AgyLiveBridgeEntry> {
+	let map = liveBridgeStates.get(host);
+	if (!map) {
+		map = new Map<string, AgyLiveBridgeEntry>();
+		liveBridgeStates.set(host, map);
+	}
+	return map;
+}
+
+/** 保留既有消息上的 usage / stepUsages，避免实时投影覆写时清空历史 token 统计 */
+function preserveExistingMessageStats(
+	prevMessages: UniversalConversation["messages"],
+	nextMessages: UniversalConversation["messages"],
+): UniversalConversation["messages"] {
+	if (!Array.isArray(prevMessages) || prevMessages.length === 0) return nextMessages;
+	const prevById = new Map<string, UniversalConversation["messages"][number]>();
+	const prevAssistants: UniversalConversation["messages"][number][] = [];
+	for (const m of prevMessages) {
+		if (m?.id) prevById.set(m.id, m);
+		if (m?.role === "assistant") prevAssistants.push(m);
+	}
+	let assistantCursor = 0;
+	return nextMessages.map((msg) => {
+		if (msg.role !== "assistant") return msg;
+		const matched = prevById.get(msg.id) ?? prevAssistants[assistantCursor];
+		assistantCursor += 1;
+		if (!matched) return msg;
+		const prevRec = matched as unknown as Record<string, unknown>;
+		const nextRec = msg as unknown as Record<string, unknown>;
+		const hasPrevUsage = prevRec.usage !== undefined && nextRec.usage === undefined;
+		const hasPrevStepUsages = prevRec.stepUsages !== undefined && nextRec.stepUsages === undefined;
+		if (!hasPrevUsage && !hasPrevStepUsages) return msg;
+		return {
+			...msg,
+			...(hasPrevUsage ? { usage: prevRec.usage } : {}),
+			...(hasPrevStepUsages ? { stepUsages: prevRec.stepUsages } : {}),
+		} as UniversalConversation["messages"][number];
+	});
+}
+
+/** 判断指定会话当前是否已有活跃或建连中的 ConnectRPC 实时流（用于抑制 transcript 轮询争写） */
+export function hasActiveAgyLiveBridge(host: object, convId: string): boolean {
+	const entry = bridgesOf(host).get(convId);
+	return Boolean(entry && !entry.stopped && (entry.active || entry.connecting));
+}
+
+/** 停止指定会话的 ConnectRPC 实时流订阅 */
+export function stopAgyLiveBridge(host: object, convId: string): void {
+	const map = bridgesOf(host);
+	const entry = map.get(convId);
+	if (!entry) return;
+	entry.stopped = true;
+	entry.connecting = false;
+	entry.active = false;
+	map.delete(convId);
+	if (entry.flushTimer) {
+		clearTimeout(entry.flushTimer);
+		entry.flushTimer = null;
+	}
+	try {
+		entry.abortController.abort();
+	} catch {}
+}
+
+/** 停止宿主下全部 ConnectRPC 实时流订阅 */
+export function stopAllAgyLiveBridges(host: object): void {
+	const map = bridgesOf(host);
+	for (const convId of [...map.keys()]) {
+		stopAgyLiveBridge(host, convId);
+	}
+}
+
+export interface StartAgyLiveBridgeOptions {
+	client?: AgyConnectClient;
+	/** 实时流不可用或重连超限时回调，由上层无缝降级回 transcript.jsonl 轮询 */
+	onFallback?: () => void;
+	/** 帧合并节流间隔（ms，默认 50ms，避免高频 delta 触发过多全量序列化） */
+	flushIntervalMs?: number;
+}
+
+/**
+ * 为指定会话尝试建立 `StreamAgentStateUpdates` 外部实时流旁观。
+ * - 若已在监听同一 driverSessionId，直接刷新引用并返回 true；
+ * - 若当前本端未发现存活的 `agy server`，立即调用 `onFallback` 并返回 false；
+ * - 建连成功后持续按节流节奏经 `host.flushSnapshot()` 推送最新投影给 `UniversalRoomHub`。
+ */
+export async function startAgyLiveBridge(
+	host: AgyWakeupHost,
+	conv: UniversalConversation,
+	cwd: string,
+	options: StartAgyLiveBridgeOptions = {},
+): Promise<boolean> {
+	if (!conv?.driverSessionId || conv.isEphemeral || host.disposed) {
+		options.onFallback?.();
+		return false;
+	}
+	const driverSessionId = conv.driverSessionId;
+	const map = bridgesOf(host);
+	const existing = map.get(conv.id);
+	if (existing && !existing.stopped && existing.driverSessionId === driverSessionId) {
+		existing.conv = conv;
+		existing.cwd = cwd;
+		return true;
+	}
+
+	const client = options.client ?? getSharedAgyConnectClient();
+
+	// 在 await hasLiveServer 之前同步占位登记，防止异步窗口被 stopAgyLiveBridge / 并发重入导致幽灵复活或双流并发
+	stopAgyLiveBridge(host, conv.id);
+	const entry: AgyLiveBridgeEntry = {
+		convId: conv.id,
+		driverSessionId,
+		cwd,
+		conv,
+		projection: new AgyCascadeProjection(driverSessionId),
+		abortController: new AbortController(),
+		connecting: true,
+		active: false,
+		stopped: false,
+		flushTimer: null,
+		pendingForceFull: false,
+	};
+	map.set(conv.id, entry);
+
+	// 真实签名：{ allowIdeFallback }（允许回退 IDE 守护进程 ls_*.json）
+	let hasServer = false;
+	try {
+		hasServer = await client.hasLiveServer({ allowIdeFallback: true });
+	} catch {
+		hasServer = false;
+	}
+	// 异步探活期间若已被停止或已被更新的会话替换，直接退出（不触发旧回调）
+	if (entry.stopped || map.get(conv.id) !== entry) {
+		return false;
+	}
+	if (!hasServer || host.disposed) {
+		stopAgyLiveBridge(host, conv.id);
+		options.onFallback?.();
+		return false;
+	}
+
+	const flushIntervalMs = options.flushIntervalMs ?? 50;
+	const scheduleFlush = (forceFull: boolean) => {
+		if (entry.stopped || host.disposed) return;
+		if (forceFull) entry.pendingForceFull = true;
+		if (entry.flushTimer) return;
+		entry.flushTimer = setTimeout(() => {
+			entry.flushTimer = null;
+			if (entry.stopped || host.disposed) return;
+			const full = entry.pendingForceFull;
+			entry.pendingForceFull = false;
+			host.flushSnapshot(full);
+		}, flushIntervalMs);
+		entry.flushTimer.unref?.();
+	};
+
+	const applyProjectedState = () => {
+		if (entry.stopped || host.disposed) return;
+		// 本端正在流式执行或由 AgyNativeDriver 独占接管时，跳过旁观写回避免双写冲突
+		if (host.isConvStreaming(entry.convId) || isAgyDriverStreamClaimed(entry.driverSessionId)) {
+			return;
+		}
+		if (host.agyRollbackSyncSuppressed.has(entry.convId)) return;
+
+		const liveConv = host.conversations.get(entry.convId) ?? entry.conv;
+		if (!liveConv) return;
+		// 若会话已换绑其他 driverSessionId，立即停止旧流防串写
+		if (liveConv.driverSessionId !== entry.driverSessionId) {
+			stopAgyLiveBridge(host, entry.convId);
+			return;
+		}
+		entry.conv = liveConv;
+
+		const projected = entry.projection.buildSnapshot();
+		const prevWorking = Boolean(liveConv.externalWorking);
+		const nextWorking = projected.isWorking;
+		const workingChanged = prevWorking !== nextWorking;
+
+		// 仅当拥有完整基线（或当前会话原本为空）且产出有效步骤时覆写消息，避免稀疏局部帧清空历史
+		let messagesChanged = false;
+		const canReplaceMessages = entry.projection.hasCompleteBaseline() || liveConv.messages.length === 0;
+		if (canReplaceMessages && projected.messages.length > 0) {
+			const mergedMessages = preserveExistingMessageStats(liveConv.messages, projected.messages);
+			messagesChanged = host.hasAgyMessagesChanged(liveConv.messages, mergedMessages);
+			if (messagesChanged) {
+				liveConv.messages = mergedMessages;
+			}
+		}
+
+		// UiMessage 快照不含 step 级标题字段：沿用现有会话标题，不从投影伪造标题
+
+		if (workingChanged) {
+			liveConv.externalWorking = nextWorking ? true : undefined;
+		}
+
+		// 投影最大 stepIndex（无步骤为 -1）：仅在超过已同步水位线时推进，避免回写旧水位
+		if (projected.maxStepIndex >= 0) {
+			liveConv.agySyncedStep = Math.max(liveConv.agySyncedStep ?? -1, projected.maxStepIndex);
+		}
+
+		if (!messagesChanged && !workingChanged) return;
+
+		liveConv.updatedAt = Date.now();
+		host.reconcileAgyStatsFromMessages(liveConv);
+		// 回合刚结束（RUNNING -> IDLE）或非运行态下收到新消息变化时均落盘并刷新侧栏列表
+		if ((prevWorking && !nextWorking) || (messagesChanged && !nextWorking)) {
+			host.store.queueWrite(entry.cwd, liveConv);
+			void host.refreshSessions();
+		}
+		scheduleFlush(true);
+	};
+
+	// 后台消费 ConnectRPC 流，支持指数退避重连，失败超限或连续无进展闭合后自动降级
+	void (async () => {
+		let attempt = 0;
+		let idleCloseCount = 0;
+		let lastProgressedStep = -1;
+		let receivedAnyUpdate = false;
+		const onUpdate = (update: AgyStateUpdateEnvelope) => {
+			if (entry.stopped || host.disposed) return;
+			receivedAnyUpdate = true;
+			attempt = 0;
+			entry.connecting = false;
+			entry.active = true;
+			entry.projection.applyEnvelope(update);
+			const currentMaxStep = entry.projection.getMaxStepIndex();
+			if (currentMaxStep > lastProgressedStep || entry.projection.isRunning()) {
+				lastProgressedStep = Math.max(lastProgressedStep, currentMaxStep);
+				idleCloseCount = 0;
+			}
+			applyProjectedState();
+		};
+		while (!entry.stopped && !host.disposed) {
+			const stepBeforeStream = entry.projection.getMaxStepIndex();
+			try {
+				await client.streamAgentState(entry.driverSessionId, onUpdate, {
+					signal: entry.abortController.signal,
+					autoStart: false,
+					allowIdeFallback: true,
+				});
+				if (entry.stopped || host.disposed) return;
+				// 流正常闭合后：若一直无数据，或处于空闲且连续多次无新步骤进展，直接降级防无限重连
+				if (!receivedAnyUpdate) break;
+				if (!entry.projection.isRunning() && entry.projection.getMaxStepIndex() <= stepBeforeStream) {
+					idleCloseCount += 1;
+					if (idleCloseCount >= 2) break;
+				}
+			} catch {
+				if (entry.stopped || host.disposed) return;
+				entry.connecting = false;
+				entry.active = false;
+			}
+
+			if (attempt >= MAX_RECONNECT_ATTEMPTS) break;
+			const waitMs = RECONNECT_BACKOFF_MS[attempt] ?? 5000;
+			attempt += 1;
+			await new Promise<void>((resolve) => {
+				const timer = setTimeout(resolve, waitMs);
+				timer.unref?.();
+				entry.abortController.signal.addEventListener(
+					"abort",
+					() => {
+						clearTimeout(timer);
+						resolve();
+					},
+					{ once: true },
+				);
+			});
+		}
+
+		if (!entry.stopped && !host.disposed) {
+			stopAgyLiveBridge(host, entry.convId);
+			options.onFallback?.();
+		}
+	})();
+
+	return true;
+}

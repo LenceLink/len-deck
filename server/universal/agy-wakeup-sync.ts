@@ -14,6 +14,12 @@ import {
 	rebuildAgyConversationFromTranscript,
 } from "./agy-session-sync.js";
 import type { UniversalConversation } from "./universal-types.js";
+import {
+	hasActiveAgyLiveBridge,
+	startAgyLiveBridge,
+	stopAllAgyLiveBridges,
+	stopAgyLiveBridge,
+} from "./agy-live-bridge.js";
 
 /** agy transcript 监听器条目 */
 export interface AgyWatcherEntry {
@@ -26,6 +32,8 @@ export interface AgyWatcherEntry {
 	debounceTimer: NodeJS.Timeout | null;
 	pollTimer: NodeJS.Timeout | null;
 	watcher: FSWatcher | null;
+	/** 最近一次尝试升级 ConnectRPC 实时流的时间戳（冷却 15s 防高频探活） */
+	lastBridgeAttemptAt?: number;
 }
 
 /** agy transcript 唤醒同步所需的会话宿主视图 */
@@ -130,9 +138,10 @@ export function extractLastStreamingAssistantStepUsage(
 }
 
 /**
- * 停止单个对话的 Antigravity transcript 文件监听与定时轮询
+ * 停止单个对话的 Antigravity transcript 文件监听与定时轮询（同时清理 ConnectRPC 实时流）
  */
 export function stopAgyWatcher(host: AgyWakeupHost, convId: string): void {
+	stopAgyLiveBridge(host, convId);
 	const watchers = watchersOf(host);
 	const entry = watchers.get(convId);
 	if (!entry) return;
@@ -145,9 +154,10 @@ export function stopAgyWatcher(host: AgyWakeupHost, convId: string): void {
 }
 
 /**
- * 停止当前会话内全部 Antigravity transcript 监听器
+ * 停止当前会话内全部 Antigravity transcript 监听器与 ConnectRPC 实时流
  */
 export function stopAllAgyWatchers(host: AgyWakeupHost): void {
+	stopAllAgyLiveBridges(host);
 	if (!watchersOf(host)) return;
 	for (const id of [...watchersOf(host).keys()]) {
 		stopAgyWatcher(host, id);
@@ -200,8 +210,9 @@ export function syncAgyWakeupForConv(
 		host.conversations.delete(liveConv.id);
 		return false;
 	}
-	// 任一标签页/连接正在流式执行该会话时，禁止 agy-wakeup 抢写 transcript 造成重复消息
+	// 任一标签页/连接正在流式执行该会话，或已有 ConnectRPC 实时流接管时，禁止 transcript 抢写
 	if (host.isConvStreaming(liveConv.id)) return false;
+	if (!force && hasActiveAgyLiveBridge(host, liveConv.id)) return false;
 	const fp = getAgyTranscriptFingerprint(liveConv.driverSessionId);
 	if (!fp) return false;
 	const watcherEntry = watchersOf(host).get(liveConv.id);
@@ -480,6 +491,16 @@ export function watchAgyTranscript(
 		}
 		existing.cwd = cwd;
 		existing.expiresAt = expiresAt;
+		// 若此前 agy server 尚未启动导致未建立 live bridge，按 15s 冷却重试升级
+		const now = Date.now();
+		if (
+			process.env.VITEST !== "true" &&
+			!hasActiveAgyLiveBridge(host, conv.id) &&
+			now - (existing.lastBridgeAttemptAt ?? 0) >= 15_000
+		) {
+			existing.lastBridgeAttemptAt = now;
+			void startAgyLiveBridge(host, conv, cwd);
+		}
 		return;
 	}
 	stopAgyWatcher(host, conv.id);
@@ -527,4 +548,9 @@ export function watchAgyTranscript(
 	}, 2000);
 	entry.pollTimer.unref?.();
 	watchers.set(conv.id, entry);
+	// 尝试建立 ConnectRPC 实时流旁观：命中时自动抑制 transcript 轮询争写，不可用时无缝保持现有轮询兜底
+	if (process.env.VITEST !== "true") {
+		entry.lastBridgeAttemptAt = Date.now();
+		void startAgyLiveBridge(host, conv, cwd);
+	}
 }

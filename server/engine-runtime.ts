@@ -23,7 +23,7 @@ import {
 	UniversalAgentService,
 	ClaudeAcpDriver,
 	CodexAcpDriver,
-	AgyDriver,
+	AgyNativeDriver,
 	AgyAcpDriver,
 	CodebuddyAcpDriver,
 } from "./universal/index.js";
@@ -236,7 +236,7 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
 					agentDir: getAgentDir(),
 					stateStore: sharedStateStore,
 					engine: "agy",
-					driverFactory: (cwd) => new AgyDriver(cwd),
+					driverFactory: (cwd) => new AgyNativeDriver(cwd),
 				});
 				for (let i = 0; i < sharedSocketCount; i++) agyServiceInstance.noteSocketOpen();
 				if (sharedQuiesced) agyServiceInstance.quiesce();

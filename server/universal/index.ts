@@ -28,5 +28,7 @@ export {
 	stripAgyEnginePrefix,
 } from "./drivers/agy.js";
 export { AgyAcpDriver, probeAgyAcp, ensureAgyQuickAskDir, getQuickAskAcpDriver } from "./drivers/agy-acp.js";
+export { AgyNativeDriver, type AgyNativeDriverOptions } from "./drivers/agy-native.js";
+export { AgyConnectClient, getSharedAgyConnectClient } from "./agy-connect-client.js";
 export { CodebuddyAcpDriver, probeCodebuddyAcp, extractCodebuddyCachedReadTokens } from "./drivers/codebuddy-acp.js";
 export type { UniversalConversation, ActiveTurnState } from "./universal-types.js";

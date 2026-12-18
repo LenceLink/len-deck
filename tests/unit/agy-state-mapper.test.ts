@@ -1,0 +1,321 @@
+import { describe, expect, it } from "vitest";
+import type { AgyStateUpdateEnvelope } from "../../server/universal/agy-connect-client.js";
+import {
+	AgyCascadeProjection,
+	isAgyStatusRunning,
+	parseAgyDurationMs,
+	parseAgyTimestampMs,
+} from "../../server/universal/agy-state-mapper.js";
+
+/** 构造一帧 stepsUpdate（indices 与 steps 一一对应） */
+function stepsEnvelope(
+	indices: number[],
+	steps: Array<Record<string, unknown>>,
+	totalLength?: number,
+	extra: Record<string, unknown> = {},
+): AgyStateUpdateEnvelope {
+	return {
+		update: {
+			conversationId: "conv-1",
+			mainTrajectoryUpdate: { stepsUpdate: { indices, steps, totalLength } },
+			...extra,
+		},
+	};
+}
+
+const plannerStep = (overrides: Record<string, unknown> = {}) => ({
+	type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+	plannerResponse: { thinking: "", response: "", ...overrides },
+});
+
+describe("parseAgyTimestampMs / parseAgyDurationMs", () => {
+	it("时间戳支持 ISO 字符串、protobuf Timestamp 与秒/毫秒数字，无效返回 undefined", () => {
+		expect(parseAgyTimestampMs("2024-01-02T03:04:05Z")).toBe(Date.parse("2024-01-02T03:04:05Z"));
+		expect(parseAgyTimestampMs({ seconds: 1704164645, nanos: 500_000_000 })).toBe(1704164645500);
+		expect(parseAgyTimestampMs(1704164645000)).toBe(1704164645000);
+		expect(parseAgyTimestampMs(1704164645)).toBe(1704164645000);
+		expect(parseAgyTimestampMs("not-a-date")).toBeUndefined();
+		expect(parseAgyTimestampMs(0)).toBeUndefined();
+	});
+
+	it("时长支持 protobuf Duration 字符串与 { seconds, nanos } 对象，无效返回 undefined", () => {
+		expect(parseAgyDurationMs("1.234s")).toBe(1234);
+		expect(parseAgyDurationMs({ seconds: 2, nanos: 250_000_000 })).toBe(2250);
+		expect(parseAgyDurationMs(1500)).toBe(1500);
+		expect(parseAgyDurationMs("fast")).toBeUndefined();
+		expect(parseAgyDurationMs({})).toBeUndefined();
+	});
+});
+
+describe("AgyCascadeProjection", () => {
+	it("稀疏索引覆写：只下发变化 step，未下发的保留，同索引重复下发以最新为准", () => {
+		const p = new AgyCascadeProjection("conv-1");
+		p.applyEnvelope(
+			stepsEnvelope(
+				[0, 1],
+				[
+					{ type: "CORTEX_STEP_TYPE_USER_INPUT", userInput: { userResponse: "你好" } },
+					plannerStep({ response: "第一版" }),
+				],
+				2,
+			),
+		);
+		p.applyEnvelope(stepsEnvelope([1], [plannerStep({ response: "第二版" })], 2));
+		const snap = p.buildSnapshot();
+		expect(snap.messages.map((m) => m.id)).toEqual(["agy-live-u-0", "agy-live-a-1"]);
+		expect(snap.messages[1].content).toEqual([{ type: "text", text: "第二版" }]);
+		expect(snap.maxStepIndex).toBe(1);
+	});
+
+	it("thinking / text 差分：只发射新增片段，内容未增长时不重复发射", () => {
+		const p = new AgyCascadeProjection("conv-1");
+		const d1 = p.applyEnvelope(stepsEnvelope([0], [plannerStep({ thinking: "思", response: "答" })], 1));
+		expect(d1).toEqual([
+			{ type: "thinking_delta", stepIndex: 0, delta: "思", timestamp: undefined, durationMs: undefined },
+			{ type: "text_delta", stepIndex: 0, delta: "答" },
+		]);
+		const d2 = p.applyEnvelope(stepsEnvelope([0], [plannerStep({ thinking: "思考中", response: "答案" })], 1));
+		expect(d2).toEqual([
+			{ type: "thinking_delta", stepIndex: 0, delta: "考中", timestamp: undefined, durationMs: undefined },
+			{ type: "text_delta", stepIndex: 0, delta: "案" },
+		]);
+		const d3 = p.applyEnvelope(stepsEnvelope([0], [plannerStep({ thinking: "思考中", response: "答案" })], 1));
+		expect(d3).toEqual([]);
+		// modifiedResponse 改写前缀时不切错位后缀（不产重复文本），但 buildSnapshot 呈现最新完整文本
+		const d4 = p.applyEnvelope(stepsEnvelope([0], [plannerStep({ modifiedResponse: "修订答案" })], 1));
+		expect(d4).toEqual([]);
+		expect(p.buildSnapshot().messages[0].content).toEqual([{ type: "text", text: "修订答案" }]);
+	});
+
+	it("totalLength 回滚截断会同步清理已记录的 toolCalls，重新执行同一 toolCallId 仍可正常 start/end", () => {
+		const p = new AgyCascadeProjection("conv-rb");
+		p.applyEnvelope(
+			stepsEnvelope(
+				[0, 1],
+				[
+					plannerStep({ toolCalls: [{ id: "tc-rb", name: "run_command", argumentsJson: '{"cmd":"ls"}' }] }),
+					{
+						type: "CORTEX_STEP_TYPE_RUN_COMMAND",
+						status: "CORTEX_STEP_STATUS_DONE",
+						metadata: { toolCall: { id: "tc-rb", name: "run_command" } },
+						runCommand: { output: "ok1" },
+					},
+				],
+				2,
+			),
+		);
+		// 回滚裁剪掉 step 1
+		p.applyEnvelope(stepsEnvelope([], [], 1));
+		// 重新生成 step 1（复用同一 toolCallId）必须能再次触发 tool_end
+		const reEnd = p.applyEnvelope(
+			stepsEnvelope(
+				[1],
+				[
+					{
+						type: "CORTEX_STEP_TYPE_RUN_COMMAND",
+						status: "CORTEX_STEP_STATUS_DONE",
+						metadata: { toolCall: { id: "tc-rb", name: "run_command" } },
+						runCommand: { output: "ok2" },
+					},
+				],
+				2,
+			),
+		);
+		expect(reEnd).toEqual([
+			{
+				type: "tool_end",
+				stepIndex: 1,
+				toolCallId: "tc-rb",
+				toolName: "run_command",
+				resultText: "ok2",
+				isError: false,
+			},
+		]);
+	});
+
+	it("tool_start / tool_end：toolCalls 触发 start（参数 JSON 解析），工具结果 step 终态触发 end 并带 isError", () => {
+		const p = new AgyCascadeProjection("conv-1");
+		const start = p.applyEnvelope(
+			stepsEnvelope(
+				[1],
+				[
+					plannerStep({
+						toolCalls: [
+							{ id: "tc-1", name: "run_command", argumentsJson: '{"command":"ls"}' },
+							{ id: "tc-1", name: "run_command" },
+						],
+					}),
+				],
+				3,
+			),
+		);
+		expect(start).toEqual([
+			{ type: "tool_start", stepIndex: 1, toolCallId: "tc-1", toolName: "run_command", args: { command: "ls" } },
+		]);
+		const end = p.applyEnvelope(
+			stepsEnvelope(
+				[2],
+				[
+					{
+						type: "CORTEX_STEP_TYPE_RUN_COMMAND",
+						status: "CORTEX_STEP_STATUS_FAILED",
+						metadata: { toolCall: { id: "tc-1", name: "run_command" } },
+						runCommand: { output: "boom" },
+					},
+				],
+				3,
+			),
+		);
+		expect(end).toEqual([
+			{
+				type: "tool_end",
+				stepIndex: 2,
+				toolCallId: "tc-1",
+				toolName: "run_command",
+				resultText: "boom",
+				isError: true,
+			},
+		]);
+		// 重复下发同一终态（完整 step）不重复发射
+		const resultStep = {
+			type: "CORTEX_STEP_TYPE_RUN_COMMAND",
+			status: "CORTEX_STEP_STATUS_FAILED",
+			metadata: { toolCall: { id: "tc-1", name: "run_command" } },
+			runCommand: { output: "boom" },
+		};
+		expect(p.applyEnvelope(stepsEnvelope([2], [resultStep], 3))).toEqual([]);
+		const snap = p.buildSnapshot();
+		expect(snap.messages.map((m) => m.role)).toEqual(["assistant", "toolResult"]);
+		// 该 step 无文本，仅产出 toolCall 块（快照按 toolCalls 原样逐条输出，去重只发生在差分层）
+		expect(snap.messages[0].content).toEqual([
+			{ type: "toolCall", id: "tc-1", name: "run_command", argumentsText: '{"command":"ls"}' },
+			{ type: "toolCall", id: "tc-1", name: "run_command" },
+		]);
+		expect(snap.messages[1]).toMatchObject({ role: "toolResult", toolCallId: "tc-1", isError: true });
+	});
+
+	it("clientMessageId 本端去重：登记后回推的 USER_INPUT 不再发射 external_user_message，未登记的正常发射", () => {
+		const p = new AgyCascadeProjection("conv-1");
+		p.registerLocalClientMessageId("local-1");
+		const deltas = p.applyEnvelope(
+			stepsEnvelope(
+				[0, 1],
+				[
+					{ type: "CORTEX_STEP_TYPE_USER_INPUT", userInput: { clientMessageId: "local-1", userResponse: "本端发的" } },
+					{
+						type: "CORTEX_STEP_TYPE_USER_INPUT",
+						userInput: { clientMessageId: "ext-1", items: [{ text: "外部发的" }] },
+					},
+				],
+				2,
+			),
+		);
+		expect(deltas).toEqual([
+			{ type: "external_user_message", stepIndex: 1, clientMessageId: "ext-1", text: "外部发的", timestamp: undefined },
+		]);
+	});
+
+	it("回滚截断：totalLength 变小时清理越界 step，其游标一并清空（重新下发可再次发射）", () => {
+		const p = new AgyCascadeProjection("conv-1");
+		p.applyEnvelope(
+			stepsEnvelope(
+				[0, 1, 2],
+				[
+					{ type: "CORTEX_STEP_TYPE_USER_INPUT", userInput: { userResponse: "q" } },
+					plannerStep({ response: "a1" }),
+					plannerStep({ response: "a2" }),
+				],
+				3,
+			),
+		);
+		expect(p.getMaxStepIndex()).toBe(2);
+		p.applyEnvelope(stepsEnvelope([], [], 2));
+		expect(p.getMaxStepIndex()).toBe(1);
+		expect(p.buildSnapshot().messages.map((m) => m.id)).toEqual(["agy-live-u-0", "agy-live-a-1"]);
+		// 索引 2 游标已清空：回滚后重新下发同样文本会再次发射差分
+		expect(p.applyEnvelope(stepsEnvelope([2], [plannerStep({ response: "a2" })], 3))).toEqual([
+			{ type: "text_delta", stepIndex: 2, delta: "a2" },
+		]);
+	});
+
+	it("思考块 timestamp / durationMs 严格来自 step.metadata 与 plannerResponse.thinkingDuration，缺失不伪造", () => {
+		const p = new AgyCascadeProjection("conv-1");
+		p.applyEnvelope(
+			stepsEnvelope(
+				[0, 1],
+				[plannerStep({ thinking: "想一想", thinkingDuration: "2.5s" }), plannerStep({ thinking: "再想想" })],
+				2,
+			),
+		);
+		p.applyEnvelope(
+			stepsEnvelope(
+				[0],
+				[
+					{
+						type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+						metadata: { createdAt: "2024-05-06T07:08:09Z", generatorModel: "model-a" },
+						plannerResponse: { thinking: "想一想", thinkingDuration: "2.5s" },
+					},
+				],
+				2,
+			),
+		);
+		const snap = p.buildSnapshot();
+		expect(snap.messages[0].content[0]).toEqual({
+			type: "thinking",
+			thinking: "想一想",
+			timestamp: Date.parse("2024-05-06T07:08:09Z"),
+			durationMs: 2500,
+		});
+		expect(snap.messages[0].model).toBe("model-a");
+		expect(snap.messages[1].content[0]).toEqual({ type: "thinking", thinking: "再想想" });
+		// 首帧（无 metadata）发射的 delta 不得伪造 timestamp/durationMs
+		const q = new AgyCascadeProjection("conv-2");
+		const [d] = q.applyEnvelope(stepsEnvelope([0], [plannerStep({ thinking: "x" })], 1));
+		expect(d).toMatchObject({ type: "thinking_delta", timestamp: undefined, durationMs: undefined });
+	});
+
+	it("未知 CortexStep.type 与残缺字段安全容错：不抛异常、不产生消息", () => {
+		const p = new AgyCascadeProjection("conv-1");
+		const deltas = p.applyEnvelope(
+			stepsEnvelope(
+				[0, 1, 2, 3],
+				[
+					{ type: "CORTEX_STEP_TYPE_FUTURE_THING", payload: { foo: 1 } },
+					{ type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE" },
+					{ type: "CORTEX_STEP_TYPE_USER_INPUT", userInput: "not-an-object" },
+					{ type: "CORTEX_STEP_TYPE_RUN_COMMAND" },
+				],
+				4,
+			),
+		);
+		expect(deltas).toEqual([]);
+		expect(p.buildSnapshot().messages).toEqual([]);
+		// 整个 update 缺失或 malformed 也安全
+		expect(p.applyEnvelope({} as AgyStateUpdateEnvelope)).toEqual([]);
+		expect(p.applyEnvelope({ update: "bad" } as unknown as AgyStateUpdateEnvelope)).toEqual([]);
+	});
+
+	it("status / fullyIdle 变化派发 status 事件，上下文用量按 used/max 计算", () => {
+		const p = new AgyCascadeProjection("conv-1");
+		const deltas = p.applyEnvelope(
+			stepsEnvelope([], [], 0, {
+				status: "CASCADE_RUN_STATUS_RUNNING",
+				contextWindowUsage: { usedTokens: 500, maxTokens: 1000 },
+			}),
+		);
+		expect(deltas).toEqual([
+			{ type: "status", status: "CASCADE_RUN_STATUS_RUNNING", isRunning: true, fullyIdle: false },
+		]);
+		expect(p.buildSnapshot()).toMatchObject({
+			status: "CASCADE_RUN_STATUS_RUNNING",
+			isWorking: true,
+			contextUsage: { tokens: 500, contextWindow: 1000, percent: 50 },
+		});
+		expect(p.applyEnvelope(stepsEnvelope([], [], 0, { status: "CASCADE_RUN_STATUS_RUNNING" }))).toEqual([]);
+		const idle = p.applyEnvelope(stepsEnvelope([], [], 0, { status: "CASCADE_RUN_STATUS_IDLE", fullyIdle: true }));
+		expect(idle).toEqual([{ type: "status", status: "CASCADE_RUN_STATUS_IDLE", isRunning: false, fullyIdle: true }]);
+		expect(isAgyStatusRunning("CASCADE_RUN_STATUS_WAITING_FOR_USER")).toBe(true);
+		expect(isAgyStatusRunning(undefined)).toBe(false);
+	});
+});

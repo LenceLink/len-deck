@@ -94,7 +94,7 @@ import {
 	probeClaudeCode,
 } from "./drivers/claude-code.js";
 import { CodexDriver, probeCodex } from "./drivers/codex.js";
-import { AGY_DEFAULT_MODELS, AgyDriver, probeAgy } from "./drivers/agy.js";
+import { AGY_DEFAULT_MODELS, probeAgy } from "./drivers/agy.js";
 import {
 	backfillAgyThinkingTimestamps,
 	findAgyTurnWatermark,
@@ -1016,7 +1016,7 @@ export class UniversalSession implements DispatchSession {
 			});
 		}
 
-		if (this.driver instanceof AgyDriver) {
+		if (this.driver.id === "agy") {
 			void probeAgy().then((probe) => {
 				if (!probe.installed && !this.disposed) {
 					this.emitNotice(
