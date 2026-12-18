@@ -2808,9 +2808,17 @@ describe("AgyNativeDriver", () => {
 			let emitUpdate: ((env: AgyStateUpdateEnvelope) => void) | null = null;
 			const unary = vi
 				.fn()
-				.mockResolvedValueOnce({ trajectorySummaries: { "cas-title-1": { summary: "" } } })
 				.mockResolvedValueOnce({
-					trajectorySummaries: { "cas-title-1": { summary: "Server Universal 局部重构评估" } },
+					trajectorySummaries: {
+						"cas-title-1": { summary: "" },
+						"cas-title-other": { summary: "历史老会话标题" },
+					},
+				})
+				.mockResolvedValueOnce({
+					trajectorySummaries: {
+						"cas-title-1": { summary: "Server Universal 局部重构评估" },
+						"cas-title-other": { summary: "历史老会话标题" },
+					},
 				});
 			const client = {
 				startCascade: vi.fn().mockResolvedValue("cas-title-1"),
@@ -2879,12 +2887,19 @@ describe("AgyNativeDriver", () => {
 
 				// 后台任务标题优先使用简短的 toolSummary
 				expect(bgUpdates).toEqual([[{ taskId: "cas-title-1/task-1", name: "Commit and build server" }]]);
-				// 首次查询为空，3s 后自动补查命中原生 summary
+				// 首次查询时同批次已预热其他老会话标题，cas-title-1 为空在 3s 后补查命中
 				await Promise.resolve();
-				expect(titles).toEqual([]);
+				expect(titles).toEqual([{ sid: "cas-title-other", title: "历史老会话标题" }]);
 				await vi.advanceTimersByTimeAsync(3000);
 				await Promise.resolve();
-				expect(titles).toEqual([{ sid: "cas-title-1", title: "Server Universal 局部重构评估" }]);
+				expect(titles).toEqual([
+					{ sid: "cas-title-other", title: "历史老会话标题" },
+					{ sid: "cas-title-1", title: "Server Universal 局部重构评估" },
+				]);
+				// 切到已预热的老会话不再触发额外 GetAllCascadeTrajectories 查询
+				const callsBeforeAttach = unary.mock.calls.length;
+				driver.attachExternalSession("cas-title-other");
+				expect(unary.mock.calls.length).toBe(callsBeforeAttach);
 			} finally {
 				driver.dispose();
 			}

@@ -1376,15 +1376,19 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			)
 			.then((resp) => {
 				if (this.disposed) return;
-				const rawSummary = resp?.trajectorySummaries?.[cascadeId]?.summary;
-				const title = typeof rawSummary === "string" ? rawSummary.trim() : "";
-				if (title) {
-					if (this.lastTitleBySession.get(cascadeId) !== title) {
-						this.lastTitleBySession.set(cascadeId, title);
-						this.sessionTitleListener?.(cascadeId, title);
+				const summaries = resp?.trajectorySummaries;
+				if (summaries && typeof summaries === "object") {
+					// 同批次预热全部已返回会话的标题缓存，后续切换其他老会话时零额外 RPC 查询
+					for (const [sid, item] of Object.entries(summaries)) {
+						const summary = typeof item?.summary === "string" ? item.summary.trim() : "";
+						if (!sid || !summary) continue;
+						if (this.lastTitleBySession.get(sid) !== summary) {
+							this.lastTitleBySession.set(sid, summary);
+							this.sessionTitleListener?.(sid, summary);
+						}
 					}
-					return;
 				}
+				if (this.lastTitleBySession.has(cascadeId)) return;
 				if (allowRetry && !this.titleSyncTimers.has(cascadeId)) {
 					const timer = setTimeout(() => {
 						this.titleSyncTimers.delete(cascadeId);
