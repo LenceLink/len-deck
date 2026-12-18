@@ -260,7 +260,7 @@ describe("shared conversation identity", () => {
 		});
 		await new Promise((resolve) => setTimeout(resolve, 10));
 		expect(completed).toBe(false);
-		expect(h.sent).toEqual([{ type: "open_shared_conversation", owner: "bot-b", id: "c1" }]);
+		expect(h.sent).toEqual([{ type: "attach_conversation", conversationId: "c1" }]);
 		owner = "bot-b";
 		expect(await result).toEqual({ ok: true, sessionId: "c1" });
 	});

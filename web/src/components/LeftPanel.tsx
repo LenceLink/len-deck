@@ -120,7 +120,6 @@ interface LeftPanelProps {
 			| { type: "mark_session_read"; keys: string[] }
 			| { type: "set_settings"; archivedSessions?: string[] }
 			| { type: "take_over_conversation"; owner: string; id: string }
-			| { type: "open_shared_conversation"; owner: string; id: string; readOnly?: boolean }
 			| {
 					type: "attach_conversation";
 					conversationId?: string;

@@ -593,11 +593,12 @@ export function createPluginHostApi(deps: PluginHostDeps, boundPluginId?: string
 				}
 				const before = deps.getConversationId();
 				if (info.kind === "elsewhere" && info.owner) {
-					deps.send({
-						type: info.independent === false ? "open_shared_conversation" : "take_over_conversation",
-						owner: info.owner,
-						id: info.conversationId ?? info.id,
-					});
+					// 共享会话（independent === false）统一走全局会话附着入口；其余走过户
+					if (info.independent === false) {
+						deps.send({ type: "attach_conversation", conversationId: info.conversationId ?? info.id });
+					} else {
+						deps.send({ type: "take_over_conversation", owner: info.owner, id: info.conversationId ?? info.id });
+					}
 					const switched = await waitFor(
 						() =>
 							deps.getConversationId() === (info.conversationId ?? info.id) &&

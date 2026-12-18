@@ -57,12 +57,12 @@ describe("shared conversation identity", () => {
 		expect(service.sharedConversationTarget("viewer").readOnly).toBe(true);
 		service.closeSharedConversation("viewer");
 	});
-	it("get_state 重建共享绑定时保留 autoReleaseOnIdle 标记", () => {
+	it("get_state 重建共享绑定时保留 readOnly 标记", () => {
 		const { service, owner, send } = fixture();
-		expect(service.openSharedConversation("viewer", "owner", "c1", send, { autoReleaseOnIdle: true })).toBe(true);
-		expect(service.sharedConversationTarget("viewer")?.autoReleaseOnIdle).toBe(true);
+		expect(service.openSharedConversation("viewer", "owner", "c1", send, { readOnly: true })).toBe(true);
+		expect(service.sharedConversationTarget("viewer")?.readOnly).toBe(true);
 		expect(service.dispatchSharedConversationMessage("viewer", { type: "get_state" })).toBe(true);
-		expect(service.sharedConversationTarget("viewer")?.autoReleaseOnIdle).toBe(true);
+		expect(service.sharedConversationTarget("viewer")?.readOnly).toBe(true);
 		expect(owner.convs.get("c1")).toBeDefined();
 		service.closeSharedConversation("viewer");
 	});

@@ -90,7 +90,7 @@ describe("跨客户端流式对话自动共享与持续同屏（不再流式结�
 		expect((sent[2] as any).state.isStreaming).toBe(false);
 	});
 
-	it("pi-delegate 手动共享观战（未设 autoReleaseOnIdle）在回合结束后仍保持同屏", () => {
+	it("pi-delegate 手动共享观战在回合结束后仍保持同屏", () => {
 		const service = fakeAgentService();
 		const clients = service.clients as Map<string, any>;
 		const sessionFile = "/tmp/demo/delegate-1.jsonl";
@@ -121,7 +121,6 @@ describe("跨客户端流式对话自动共享与持续同屏（不再流式结�
 		clients.set("viewer-phone", viewerSession);
 
 		expect(service.openSharedConversation("viewer-phone", "pi-delegate-test", "c1", () => {})).toBe(true);
-		expect(service.sharedConversationTarget("viewer-phone")?.autoReleaseOnIdle).toBe(false);
 		ownerConv.session.isStreaming = false;
 		subscriber!({
 			type: "snapshot",

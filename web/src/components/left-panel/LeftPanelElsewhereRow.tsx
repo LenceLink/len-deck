@@ -18,7 +18,6 @@ import {
 /** 「别处运行」行用到的 panelSend 消息子集 */
 export type ElsewhereRowSend = (
 	msg:
-		| { type: "open_shared_conversation"; owner: string; id: string; readOnly?: boolean }
 		| {
 				type: "attach_conversation";
 				conversationId?: string;

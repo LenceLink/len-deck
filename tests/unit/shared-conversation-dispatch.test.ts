@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import {
 	dispatchSharedConversationMessage,
-	SHARED_READONLY_ALLOWED_OPS,
-	SHARED_OWNER_WRITE_OPS,
+	PANEL_CONVERSATION_OPS,
 } from "../../server/shared-conversation-dispatch.js";
+import { CLIENT_ROOM_ACCESS, classifyRoomAccess } from "../../server/domains/command-routing.js";
 
 function binding(overrides: Record<string, unknown> = {}) {
 	const owner = {
@@ -45,8 +45,22 @@ function ctx(bindingValue: any, viewerOwned?: unknown) {
 }
 
 describe("shared-conversation-dispatch", () => {
-	it("只读集合与写集合不重叠，未知全局消息不会被误杀", () => {
-		for (const op of SHARED_READONLY_ALLOWED_OPS) expect(SHARED_OWNER_WRITE_OPS.has(op)).toBe(false);
+	it("只读门禁单源消费 CLIENT_ROOM_ACCESS：read 类可转发，global/attach 类交回 viewer", () => {
+		// 共享分发不再手写白名单：关键写操作在单源表里必须都是 write，只读兼容项 scm_commit 仍是 read
+		for (const op of [
+			"prompt",
+			"abort",
+			"write_file",
+			"terminal_input",
+			"rename_conversation",
+			"dismiss_conversation",
+			"set_model",
+			"apply_preset",
+		] as const) {
+			expect(classifyRoomAccess(op), op).toBe("write");
+		}
+		expect(CLIENT_ROOM_ACCESS.scm_commit).toBe("read");
+		for (const op of PANEL_CONVERSATION_OPS) expect(CLIENT_ROOM_ACCESS[op]).toBe("write");
 		const { binding: b } = binding();
 		const c = ctx(b);
 		expect(dispatchSharedConversationMessage(c, "viewer", { type: "list_sessions" } as any)).toBe(false);

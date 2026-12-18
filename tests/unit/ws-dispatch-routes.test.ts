@@ -85,7 +85,7 @@ describe("dispatchInlineMessage", () => {
 		);
 	});
 
-	it("open_shared_conversation 对 pi-delegate 允许可写打开（除非显式只读）", () => {
+	it("open_shared_conversation 兼容入口：无 attachConversation 时回退 openSharedConversation（允许可写打开）", () => {
 		const { deps, service, sendShared } = makeDeps();
 		const cs = makeCs();
 		dispatchInlineMessage(
@@ -95,6 +95,26 @@ describe("dispatchInlineMessage", () => {
 		expect(service.openSharedConversation).toHaveBeenCalledWith("c", "pi-delegate-1", "conv-1", sendShared, {
 			readOnly: false,
 		});
+	});
+
+	it("open_shared_conversation 薄兼容入口：优先转调 attach_conversation（透传 owner 与只读态）", () => {
+		const attachConversation = vi.fn(async () => true);
+		const { deps, service, sendShared } = makeDeps();
+		(service as any).attachConversation = attachConversation;
+		dispatchInlineMessage(
+			{
+				msg: { type: "open_shared_conversation", owner: "pi-delegate-1", id: "conv-1", readOnly: true } as any,
+				cs: makeCs(),
+				clientId: "c",
+			},
+			deps,
+		);
+		expect(attachConversation).toHaveBeenCalledWith(
+			"c",
+			{ conversationId: "conv-1", owner: "pi-delegate-1", mode: "ro", viewSeq: undefined },
+			sendShared,
+		);
+		expect(service.openSharedConversation).not.toHaveBeenCalled();
 	});
 
 	it("非 supervisor 的 restart_service 拒绝并说明原因", () => {

@@ -137,11 +137,40 @@ export function dispatchInlineMessage(ctx: WsDispatchRoutesContext, deps: WsDisp
 				send({ type: "tool_prompt", name: msg.name, found: false, unsupported: true });
 			}
 			break;
-		case "open_shared_conversation":
+		case "open_shared_conversation": {
+			// 薄兼容入口：旧版移动端/插件仍会发 open_shared_conversation，统一转调 attach_conversation（不再维护独立双轨逻辑）
+			const convId = String(msg.id ?? "").trim();
+			if (!convId) {
+				send({
+					type: "notice",
+					level: "error",
+					text: "共享对话不可用",
+					textEn: "Shared conversation is unavailable.",
+				});
+				return;
+			}
+			const owner = String(msg.owner ?? "").trim();
+			if (service.attachConversation) {
+				const target = {
+					conversationId: convId,
+					...(owner ? { owner } : {}),
+					mode: msg.readOnly === true ? ("ro" as const) : ("rw" as const),
+					viewSeq: msg.viewSeq,
+				};
+				void Promise.resolve(service.attachConversation(clientId, target, deps.sendShared)).catch((err: unknown) => {
+					if (deps.isClosed()) return;
+					const message = err instanceof Error ? err.message : String(err);
+					send({
+						type: "notice",
+						level: "error",
+						text: `附着会话失败：${message}`,
+						textEn: `Failed to attach conversation: ${message}`,
+					});
+				});
+				return;
+			}
 			if (
-				!service.openSharedConversation?.(clientId, msg.owner, msg.id, deps.sendShared, {
-					readOnly: msg.readOnly === true,
-				})
+				!service.openSharedConversation?.(clientId, owner, convId, deps.sendShared, { readOnly: msg.readOnly === true })
 			) {
 				send({
 					type: "notice",
@@ -151,6 +180,7 @@ export function dispatchInlineMessage(ctx: WsDispatchRoutesContext, deps: WsDisp
 				});
 			}
 			return;
+		}
 		case "attach_conversation": {
 			// 全局会话模型统一附着入口：按 conversationId / sessionFile / sessionId 定位活跃 Room 或降级打开历史
 			const target = {

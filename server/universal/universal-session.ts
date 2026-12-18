@@ -5871,7 +5871,9 @@ export class UniversalSession implements DispatchSession {
 					Array.from(this.conversations.values())[0];
 				if (fallback) this.activeConvId = fallback.id;
 			}
-			this.flushSnapshot();
+			// 清理完立刻推送最新 conversations + snapshot，避免刷新后前端按 conversations 把已移除项目补位回左栏
+			this.sendSessionList(this.cwd, this.sessionConversations(this.cwd).list);
+			this.flushSnapshot(true);
 		}
 		// 若删除的正是当前工作区，需先切换到其他剩余项目（或用户主目录），否则前端收到 projects 后会因 state.cwd 仍指向被删目录而立即回填
 		if (targetKey === normalizePathKey(this.cwd) && !this.switchingProject) {
@@ -5882,6 +5884,8 @@ export class UniversalSession implements DispatchSession {
 			const nextCwd = pickFallbackCwdAfterProjectRemoval(path, remaining);
 			if (nextCwd) {
 				await this.setCwd(nextCwd);
+				await this.pushProjects();
+				this.flushSnapshot(true);
 				return;
 			}
 		}

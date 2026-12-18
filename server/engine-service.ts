@@ -175,7 +175,7 @@ export interface SharedConversationEngine {
 		ownerId: string,
 		convId: string,
 		send: (msg: ServerMessage) => void,
-		options?: { readOnly?: boolean; autoReleaseOnIdle?: boolean },
+		options?: { readOnly?: boolean },
 	): boolean;
 	tryAttachStreamingSession?(
 		viewerId: string,
@@ -197,6 +197,8 @@ export interface SharedConversationEngine {
 			conversationId?: string;
 			sessionFile?: string;
 			sessionId?: string;
+			/** 可选的持有方 clientId：旧 `open_shared_conversation` 兼容入口按 owner + 局部会话 id 精确定位。 */
+			owner?: string;
 			mode?: RoomAttachMode;
 			viewSeq?: number;
 		},

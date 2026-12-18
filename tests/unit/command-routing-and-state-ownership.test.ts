@@ -9,7 +9,6 @@ import {
 	isHostLevelCommand,
 	isRoomWriteBlocked,
 } from "../../server/domains/command-routing.js";
-import { SHARED_OWNER_WRITE_OPS, SHARED_READONLY_ALLOWED_OPS } from "../../server/shared-conversation-dispatch.js";
 import type { ClientMessage } from "../../server/protocol.js";
 import {
 	CHAT_STATE_OWNERSHIP,
@@ -212,17 +211,70 @@ describe("4.3c command routing & state ownership", () => {
 		expect(CLIENT_COMMAND_ROUTING.set_room_mode).toBe("engine");
 	});
 
-	it("SHARED_OWNER_WRITE_OPS 全部映射为 write；scm_commit 不在写集合且在只读白名单内（保持 read 兼容）", () => {
-		for (const op of SHARED_OWNER_WRITE_OPS) {
-			expect(CLIENT_ROOM_ACCESS[op], `SHARED_OWNER_WRITE_OPS.${op}`).toBe("write");
+	it("共享分发不再手写白名单：关键写操作在 CLIENT_ROOM_ACCESS 单源里均为 write，scm_commit 保持 read 兼容", () => {
+		// 原 SHARED_OWNER_WRITE_OPS 覆盖的关键写/控流操作必须仍为 write（防旧只读观战行为回退）
+		const keyWriteOps: ClientMessage["type"][] = [
+			"run_command",
+			"file_open_default",
+			"make_dir",
+			"set_workspace_roots",
+			"extensions_reload",
+			"save_commands",
+			"open_path",
+			"write_file",
+			"upload_file",
+			"file_create",
+			"file_rename",
+			"file_delete",
+			"file_copy",
+			"file_reveal",
+			"scm_commitmsg",
+			"terminal_create",
+			"terminal_attach",
+			"terminal_input",
+			"terminal_resize",
+			"terminal_kill",
+			"rename_terminal",
+			"terminal_cli_control",
+			"set_goal",
+			"clear_goal",
+			"apply_preset",
+			"persist_conversation",
+			"dismiss_conversation",
+			"rename_conversation",
+			"pin_conversation",
+			"prompt",
+			"abort",
+			"set_model",
+			"set_thinking",
+			"abort_bash",
+			"fork_session",
+			"rollback_session",
+			"edit_message",
+			"retry_last",
+			"queue_remove",
+			"queue_send_now",
+		];
+		for (const op of keyWriteOps) {
+			expect(CLIENT_ROOM_ACCESS[op], `CLIENT_ROOM_ACCESS.${op}`).toBe("write");
 		}
-		// 如实核对：scm_commit 从未在 SHARED_OWNER_WRITE_OPS 内，旧只读共享视图是放行它的
-		expect(SHARED_OWNER_WRITE_OPS.has("scm_commit")).toBe(false);
-		expect(SHARED_READONLY_ALLOWED_OPS.has("scm_commit")).toBe(true);
+		// scm_commit 仍是 read（旧只读共享视图放行它，保持兼容）
 		expect(CLIENT_ROOM_ACCESS.scm_commit).toBe("read");
-		// 只读白名单内的其余消息也不应被误判为写
-		for (const op of SHARED_READONLY_ALLOWED_OPS) {
-			expect(CLIENT_ROOM_ACCESS[op], `SHARED_READONLY_ALLOWED_OPS.${op}`).not.toBe("write");
+		// 只读可转发的查询与交互应答保持 read
+		for (const op of [
+			"get_state",
+			"list_files",
+			"read_file",
+			"search_files",
+			"complete_path",
+			"scm_status",
+			"scm_history",
+			"scm_filediff",
+			"get_compacted_messages",
+			"question_answer",
+			"tool_approval_response",
+		] as const) {
+			expect(CLIENT_ROOM_ACCESS[op], `CLIENT_ROOM_ACCESS.${op}`).toBe("read");
 		}
 	});
 

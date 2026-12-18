@@ -34,7 +34,6 @@ export type RunningRowSend = (
 				owner?: string;
 				engine?: EngineId;
 		  }
-		| { type: "open_shared_conversation"; owner: string; id: string; readOnly?: boolean }
 		| {
 				type: "attach_conversation";
 				conversationId?: string;

@@ -121,8 +121,7 @@ describe("attach_conversation / set_room_mode 与 viewSeq 透传", () => {
 			readOnly: true,
 		});
 
-		// 流式结束后仍保持同屏：不会因 autoReleaseOnIdle 被踢回旧会话
-		expect(service.sharedConversationTarget("viewer-phone")?.autoReleaseOnIdle).toBe(false);
+		// 流式结束后仍保持同屏：不再有 autoReleaseOnIdle 自动踢回旧会话的分支
 		owner.pushSnapshot({ isStreaming: false });
 		expect(service.sharedConversationTarget("viewer-phone")).toBeDefined();
 		expect(viewer.switchSession).not.toHaveBeenCalled();

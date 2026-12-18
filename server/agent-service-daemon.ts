@@ -72,7 +72,6 @@ import {
 import {
 	openSharedConversation as openSharedConversationImpl,
 	tryAttachStreamingSession as tryAttachStreamingSessionImpl,
-	releaseAutoSharedViewer as releaseAutoSharedViewerImpl,
 	subscribeSharedConversation as subscribeSharedConversationImpl,
 	resumeSharedConversation as resumeSharedConversationImpl,
 	releaseSharedClient as releaseSharedClientImpl,
@@ -124,7 +123,6 @@ export class AgentService implements EngineService {
 			subscribeSharedConversation: (viewerClientId, binding) =>
 				this.subscribeSharedConversation(viewerClientId, binding),
 			sharedConversationTarget: (viewerClientId) => this.sharedConversationTarget(viewerClientId),
-			releaseAutoSharedViewer: (viewerClientId, binding) => this.releaseAutoSharedViewer(viewerClientId, binding),
 		};
 	}
 
@@ -158,7 +156,7 @@ export class AgentService implements EngineService {
 		ownerClientId: string,
 		convId: string,
 		send: (message: ServerMessage) => void,
-		options: { readOnly?: boolean; autoReleaseOnIdle?: boolean } = {},
+		options: { readOnly?: boolean } = {},
 	): boolean {
 		const hub = this.roomHub;
 		const owner = this.clients.get(ownerClientId);
@@ -202,11 +200,7 @@ export class AgentService implements EngineService {
 		return tryAttachStreamingSessionImpl(this.sharedHost, viewerClientId, sessionFile, send, sessionId);
 	}
 
-	/** 当被观战的会话结束或宿主断开时，自动解除只读绑定并切回观战端可写会话 */
-	private releaseAutoSharedViewer(viewerClientId: string, binding: SharedViewerBinding<ClientSession>): void {
-		releaseAutoSharedViewerImpl(this.sharedHost, viewerClientId, binding);
-	}
-
+	/** 订阅共享会话帧（快照/增量透传 sharedConversation 身份，持续同屏不自动踢人） */
 	private subscribeSharedConversation(viewerClientId: string, binding: SharedViewerBinding<ClientSession>): void {
 		subscribeSharedConversationImpl(this.sharedHost, viewerClientId, binding);
 	}
@@ -245,6 +239,7 @@ export class AgentService implements EngineService {
 			conversationId?: string;
 			sessionFile?: string;
 			sessionId?: string;
+			owner?: string;
 			mode?: RoomAttachMode;
 			viewSeq?: number;
 		},
@@ -255,7 +250,7 @@ export class AgentService implements EngineService {
 		let conversationId = String(target.conversationId ?? "").trim();
 		let sessionFile = String(target.sessionFile ?? "").trim();
 		let sessionId = String(target.sessionId ?? "").trim();
-		let peerOwner = "";
+		let peerOwner = String(target.owner ?? "").trim();
 		// 兼容旧 peer 临时标识：peer:<owner>:<convId> / peerfile:<path>
 		if (conversationId.startsWith("peer:")) {
 			const rest = conversationId.slice("peer:".length);
@@ -276,6 +271,12 @@ export class AgentService implements EngineService {
 		};
 		hub.syncFromClients();
 		let room = hub.findRoom({ conversationId, sessionFile, sessionId });
+		if (conversationId && peerOwner) {
+			// 显式持有方优先（旧 open_shared_conversation 兼容入口按 owner + 局部会话 id 定位，避开同 id 撞车）
+			const ownerCs = this.clients.get(peerOwner);
+			const ownerConv = ownerCs?.getConversation?.(conversationId);
+			if (ownerConv) room = hub.registerConversation(peerOwner, ownerConv);
+		}
 		if (!room && conversationId) {
 			// 尚未登记或持有方为测试假体：直接按持有方会话定位并登记
 			if (peerOwner) {
@@ -328,7 +329,6 @@ export class AgentService implements EngineService {
 				// 另一端 / 后台会话：附着既有 Room（不新建第二份 runtime，不因流式结束自动踢人）
 				const ok = this.openSharedConversation(viewerClientId, ownerId, convId, send, {
 					readOnly: mode === "ro",
-					autoReleaseOnIdle: false,
 				});
 				if (!ok) return fail("共享对话不可用", "Shared conversation is unavailable.");
 				return true;
@@ -371,7 +371,9 @@ export class AgentService implements EngineService {
 				binding.ownerClientId,
 				binding.conversationId,
 				binding.send,
-				{ readOnly: binding.readOnly, autoReleaseOnIdle: binding.autoReleaseOnIdle },
+				{
+					readOnly: binding.readOnly,
+				},
 			);
 			if (ok) return true;
 		}
@@ -1554,7 +1556,6 @@ export class AgentService implements EngineService {
 				// 多轮持续同屏：自动挂载后也不在流式结束瞬间踢回旧会话
 				this.openSharedConversation(clientId, autoWatchStreaming.clientId, autoWatchStreaming.convId, sendShared, {
 					readOnly,
-					autoReleaseOnIdle: false,
 				});
 			} else {
 				this.resumeSharedConversation(clientId, sendShared);

@@ -41,7 +41,6 @@ export interface SharedViewerBinding<C extends SharedClient = SharedClient> {
 	ownerClientId: string;
 	conversationId: string;
 	readOnly: boolean;
-	autoReleaseOnIdle?: boolean;
 	sessionFile?: string;
 	close: () => void;
 	send: (message: ServerMessage) => void;
@@ -58,12 +57,11 @@ export interface SharedConversationHost<C extends SharedClient = SharedClient> {
 		ownerClientId: string,
 		convId: string,
 		send: (message: ServerMessage) => void,
-		options?: { readOnly?: boolean; autoReleaseOnIdle?: boolean },
+		options?: { readOnly?: boolean },
 	): boolean;
 	closeSharedConversation(viewerClientId: string): void;
 	subscribeSharedConversation(viewerClientId: string, binding: SharedViewerBinding<C>): void;
 	sharedConversationTarget(viewerClientId: string): SharedViewerBinding<C> | undefined;
-	releaseAutoSharedViewer(viewerClientId: string, binding: SharedViewerBinding<C>): void;
 }
 
 const isSharedExecutionClientId = (id: string): boolean => isPseudoClientId(id) || isDeviceTaskClientId(id);
@@ -74,7 +72,7 @@ export function openSharedConversation<C extends SharedClient>(
 	ownerClientId: string,
 	convId: string,
 	send: (message: ServerMessage) => void,
-	options: { readOnly?: boolean; autoReleaseOnIdle?: boolean } = {},
+	options: { readOnly?: boolean } = {},
 ): boolean {
 	const viewer = host.clients.get(viewerClientId);
 	const owner = host.clients.get(ownerClientId);
@@ -87,7 +85,6 @@ export function openSharedConversation<C extends SharedClient>(
 		ownerClientId,
 		conversationId: convId,
 		readOnly: options.readOnly === true,
-		autoReleaseOnIdle: options.autoReleaseOnIdle === true,
 		sessionFile: conversation.session?.sessionFile,
 		close: () => {},
 		send,
@@ -166,7 +163,6 @@ export function tryAttachStreamingSession<C extends SharedClient>(
 	// 多轮持续同屏：流式结束后不再自动踢回旧会话（仅在用户主动切换/关闭或持有方销毁时解除附着）
 	const ok = host.openSharedConversation(viewerClientId, owner.clientId, owner.convId, send, {
 		readOnly,
-		autoReleaseOnIdle: false,
 	});
 	if (ok) {
 		send({
@@ -182,8 +178,8 @@ export function tryAttachStreamingSession<C extends SharedClient>(
 	return ok;
 }
 
-/** 当被观战的会话结束或宿主断开时，自动解除只读绑定并切回观战端可写会话 */
-export function releaseAutoSharedViewer<C extends SharedClient>(
+/** 宿主已销毁：解除观战绑定并让观战端按磁盘最新内容切回自己的可写会话（不再因流式结束自动踢人）。 */
+function releaseViewerOfDestroyedOwner<C extends SharedClient>(
 	host: SharedConversationHost<C>,
 	viewerClientId: string,
 	binding: SharedViewerBinding<C>,
@@ -210,20 +206,9 @@ export function subscribeSharedConversation<C extends SharedClient>(
 	binding: SharedViewerBinding<C>,
 ): void {
 	const { owner, conversation, ownerClientId, conversationId: convId, send } = binding;
-	// 多轮持续同屏：仅当调用方显式声明 autoReleaseOnIdle 时才在回合结束后释放；
-	// 主动附着（attach_conversation / open_shared_conversation）与 pi-delegate 都不再自动踢回旧会话。
-	const shouldReleaseOnIdle = (state: { isStreaming?: boolean } | undefined) => {
-		if (state?.isStreaming === true) return false;
-		if (state?.isStreaming !== false) return false;
-		return binding.autoReleaseOnIdle === true;
-	};
 	const close = owner.subscribeConversation(conversation, (message) => {
 		if (host.sharedConversationTarget(viewerClientId) !== binding) return;
 		if (message.type === "snapshot") {
-			if (shouldReleaseOnIdle(message.state)) {
-				host.releaseAutoSharedViewer(viewerClientId, binding);
-				return;
-			}
 			send({
 				...message,
 				state: {
@@ -237,10 +222,6 @@ export function subscribeSharedConversation<C extends SharedClient>(
 				},
 			});
 		} else if (message.type === "snapshot_delta") {
-			if (shouldReleaseOnIdle(message.state)) {
-				host.releaseAutoSharedViewer(viewerClientId, binding);
-				return;
-			}
 			send({
 				...message,
 				state: {
@@ -279,7 +260,7 @@ export function releaseSharedClient<C extends SharedClient>(host: SharedConversa
 				host.closeSharedConversation(viewerId);
 			} else {
 				// 宿主已销毁：观战端切回正常可写会话（按磁盘最新内容重载），而不是停留在旧绑定上。
-				host.releaseAutoSharedViewer(viewerId, binding);
+				releaseViewerOfDestroyedOwner(host, viewerId, binding);
 			}
 		} else if (host.clients.get(viewerId) === client) {
 			host.closeSharedConversation(viewerId);

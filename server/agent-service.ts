@@ -465,7 +465,7 @@ import {
 	switchHostWorktree,
 	type WorkspaceSandboxHost,
 } from "./domains/workspace-sandbox.js";
-import { resolveEngineProjectList } from "./domains/project-registry.js";
+import { pickFallbackCwdAfterProjectRemoval, resolveEngineProjectList } from "./domains/project-registry.js";
 import type { WorktreeInfo, MaterialBlob } from "./protocol.js";
 import { type SchedulerStore } from "./scheduler-tasks.js";
 import { buildAttachmentMessages, findTurnBaseEntryId, parseModelSpec } from "./attachments.js";
@@ -14602,7 +14602,71 @@ export class ClientSession implements DispatchSession {
 			return;
 		}
 		this.stateStore.removeProject(this.clientId, path);
+		const targetKey = normalizePathKey(path);
+		// 只写墓碑不够：内存里还挂着该项目下闲置（非流式）的活跃会话，
+		// 刷新后前端 dismissedProjectKeys 清空，会把 conversations 里残留的该目录补位回左栏。
+		const idleTargets = [...this.convs.values()].filter(
+			(conv) => Boolean(conv.cwd) && normalizePathKey(conv.cwd) === targetKey && !this.isConversationRunning(conv),
+		);
+		if (idleTargets.length > 0) {
+			// 当前激活会话也在清理名单里：先切走，否则 removeConversation 拒绝移除 activeId
+			if (idleTargets.some((conv) => conv.id === this.activeId)) {
+				await this.switchAwayFromRemovedProject(path, idleTargets);
+			}
+			for (const conv of idleTargets) {
+				if (conv.id === this.activeId) continue;
+				if (!this.convs.has(conv.id)) continue;
+				this.removeConversation(conv.id);
+			}
+			this.emitConversations();
+			this.flushSnapshot(true);
+		}
+		// 当前 cwd 仍指向被移除项目（且激活会话不是在跑的流式会话）时，切到剩余项目目录或默认兜底目录，
+		// 避免前端收到 projects 后因 state.cwd 仍指向被删目录而立即回填。
+		const activeConv = this.convs.get(this.activeId);
+		const activeIsRunningTarget =
+			Boolean(activeConv) &&
+			normalizePathKey(activeConv!.cwd ?? "") === targetKey &&
+			this.isConversationRunning(activeConv!);
+		if (normalizePathKey(this.cwd) === targetKey && !activeIsRunningTarget) {
+			const recent = await this.stateStore.getRecentProjects(this.clientId).catch(() => []);
+			const nextCwd = pickFallbackCwdAfterProjectRemoval(path, recent);
+			if (nextCwd) {
+				await this.setCwd(nextCwd, { forNewChat: true });
+				await this.pushProjects();
+				return;
+			}
+		}
 		await this.pushProjects();
+	}
+
+	/** 会话是否正在运行（流式输出 / 消息投递中）：移除项目时这类会话绝不强杀。 */
+	private isConversationRunning(conv: Conversation): boolean {
+		try {
+			return conv.session.isStreaming === true || Boolean(conv.promptInFlight);
+		} catch {
+			return true;
+		}
+	}
+
+	/**
+	 * 当前激活会话属于刚被移除的项目：先切到其他剩余项目的已有会话；
+	 * 没有则切到非已移除的剩余项目目录或默认兜底目录并新建/切换。
+	 */
+	private async switchAwayFromRemovedProject(removedPath: string, idleTargets: Conversation[]): Promise<void> {
+		const removedKey = normalizePathKey(removedPath);
+		const idleIds = new Set(idleTargets.map((conv) => conv.id));
+		const candidates = [...this.convs.values()].filter(
+			(conv) => !idleIds.has(conv.id) && (!conv.cwd || normalizePathKey(conv.cwd) !== removedKey),
+		);
+		const next = candidates.sort((a, b) => b.lastActiveAt - a.lastActiveAt)[0];
+		if (next) {
+			await this.switchConversation(next.id);
+			return;
+		}
+		const recent = await this.stateStore.getRecentProjects(this.clientId).catch(() => []);
+		const nextCwd = pickFallbackCwdAfterProjectRemoval(removedPath, recent);
+		if (nextCwd) await this.setCwd(nextCwd, { forNewChat: true });
 	}
 
 	async deleteSession(path: string): Promise<void> {

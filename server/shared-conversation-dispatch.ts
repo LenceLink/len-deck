@@ -6,7 +6,7 @@
  * 行为、报错文案与边界条件与原 daemon 内实现保持完全一致。
  */
 import type { ClientMessage, ServerMessage } from "./protocol.js";
-import { isRoomWriteBlocked } from "./domains/command-routing.js";
+import { classifyRoomAccess, isRoomWriteBlocked } from "./domains/command-routing.js";
 
 /** 左栏行级会话操作：只影响某一行的删除/重命名/固定/保存（指向别的会话时不算共享操作）。 */
 export const PANEL_CONVERSATION_OPS = new Set<ClientMessage["type"]>([
@@ -14,91 +14,6 @@ export const PANEL_CONVERSATION_OPS = new Set<ClientMessage["type"]>([
 	"rename_conversation",
 	"pin_conversation",
 	"persist_conversation",
-]);
-
-/** 只读共享视图下允许转发给共享会话 owner 的只读查询与交互应答 */
-export const SHARED_READONLY_ALLOWED_OPS = new Set<ClientMessage["type"]>([
-	"get_state",
-	"list_files",
-	"read_file",
-	"search_files",
-	"complete_path",
-	"scm_status",
-	"scm_history",
-	"scm_filediff",
-	"scm_commit",
-	"get_compacted_messages",
-	"question_answer",
-	"tool_approval_response",
-]);
-
-/**
- * 会由 dispatchSharedConversationMessage 路由到共享会话 owner 的写/控流操作集合。
- * 只读共享视图仅拒绝此集合内的操作；不在此集合内的全局/工作区/侧栏查询消息一律返回 false 交回 viewer 自身处理，
- * 避免新消息类型在只读共享模式下被白名单误杀。
- */
-export const SHARED_OWNER_WRITE_OPS = new Set<ClientMessage["type"]>([
-	"run_command",
-	"file_open_default",
-	"make_dir",
-	"dsh_preset_select",
-	"dsh_permission_set",
-	"set_workspace_roots",
-	"extensions_reload",
-	"save_commands",
-	"open_path",
-	"write_file",
-	"upload_file",
-	"file_create",
-	"file_rename",
-	"file_delete",
-	"file_copy",
-	"file_reveal",
-	"scm_commitmsg",
-	"terminal_cli_control",
-	"terminal_create",
-	"terminal_attach",
-	"terminal_input",
-	"terminal_resize",
-	"terminal_kill",
-	"rename_terminal",
-	"set_goal",
-	"clear_goal",
-	"start_goal_wizard",
-	"set_goal_prefs",
-	"apply_preset",
-	"persist_conversation",
-	"dismiss_conversation",
-	"page_response",
-	"phone_response",
-	"dialog_response",
-	"tui_overlay_input",
-	"tui_overlay_resize",
-	"tui_overlay_cancel",
-	"set_approval_policy",
-	"prompt",
-	"abort",
-	"set_model",
-	"set_thinking",
-	"abort_bash",
-	"rename_conversation",
-	"pin_conversation",
-	"plan_update",
-	"plan_step_update",
-	"plan_step_delete",
-	"plan_step_add",
-	"set_plan_mode",
-	"set_delegate_mode",
-	"fork_session",
-	"rollback_session",
-	"delete_message",
-	"edit_message",
-	"retry_last",
-	"queue_remove",
-	"queue_send_now",
-	"draft_update",
-	"dismiss_finished_subagents",
-	"plan_clean_handoff",
 ]);
 
 /**
@@ -119,7 +34,6 @@ export interface SharedDispatchBinding {
 	ownerClientId: string;
 	conversationId: string;
 	readOnly: boolean;
-	autoReleaseOnIdle?: boolean;
 	sessionFile?: string;
 	close: () => void;
 	send: (message: ServerMessage) => void;
@@ -140,7 +54,7 @@ export interface SharedConversationDispatchContext {
 		ownerClientId: string,
 		convId: string,
 		send: (message: ServerMessage) => void,
-		options: { readOnly?: boolean; autoReleaseOnIdle?: boolean },
+		options: { readOnly?: boolean },
 	): boolean;
 	/** viewer 自己持有的会话（左栏行操作归属判断用）；返回 undefined 表示不属于本端。 */
 	viewerConversation(viewerClientId: string, convId: string): unknown;
@@ -219,16 +133,15 @@ export function dispatchSharedConversationMessage(
 			return reject();
 		}
 	}
-	// 只读门禁统一收口：复用 CLIENT_ROOM_ACCESS 单源判定（attach/read/global 类永不拦截，write 一律拦截）
+	// 只读门禁统一收口：只消费 CLIENT_ROOM_ACCESS / isRoomWriteBlocked 单源判定，不再另写手写白名单
 	if (binding.readOnly && isRoomWriteBlocked(message, "ro")) {
 		// 终端挂载与尺寸同步由前端组件自动触发，只读观战下静默忽略，避免弹出无意义的错误红条
 		if (message.type === "terminal_attach" || message.type === "terminal_resize") return true;
 		return reject();
 	}
-	if (binding.readOnly && !SHARED_READONLY_ALLOWED_OPS.has(message.type)) {
-		// 非只读白名单内的全局/工作区查询交回 viewer 自身处理，避免新消息类型在只读共享模式下被误杀
-		return false;
-	}
+	// 只读共享下只有 read 类消息转发给共享会话 owner；global / attach 类交回 viewer 自身处理，
+	// 避免新增消息类型在只读共享模式下被误杀。
+	if (binding.readOnly && classifyRoomAccess(message.type) !== "read") return false;
 	if (binding.readOnly && "owner" in message && message.owner && message.owner !== binding.ownerClientId)
 		return reject();
 	const files = () => {
@@ -422,7 +335,6 @@ export function dispatchSharedConversationMessage(
 	if (message.type === "get_state") {
 		ctx.openSharedConversation(viewerClientId, binding.ownerClientId, conv.id, send, {
 			readOnly: binding.readOnly,
-			autoReleaseOnIdle: binding.autoReleaseOnIdle,
 		});
 		return true;
 	}
