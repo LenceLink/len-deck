@@ -367,4 +367,74 @@ describe("AgyCascadeProjection", () => {
 			},
 		});
 	});
+
+	it("解包 runCommand.combinedOutput.full，并解析 backgroundTasksUpdate / compactionInfo / subtrajectoryUpdates", () => {
+		const p = new AgyCascadeProjection("conv-extra");
+		const deltas = p.applyEnvelope({
+			update: {
+				trajectoryId: "traj-extra",
+				status: "CASCADE_RUN_STATUS_RUNNING",
+				mainTrajectoryUpdate: {
+					stepsUpdate: {
+						indices: [0, 1],
+						steps: [
+							{
+								type: "CORTEX_STEP_TYPE_RUN_COMMAND",
+								status: "CORTEX_STEP_STATUS_DONE",
+								metadata: { toolCall: { id: "tc-cmd", name: "run_command" } },
+								runCommand: {
+									commandLine: "echo ok",
+									combinedOutput: { full: "Command exited with code 0.\nhello" },
+								},
+							},
+							{
+								type: "CORTEX_STEP_TYPE_CODE_SEARCH",
+								status: "CORTEX_STEP_STATUS_DONE",
+								metadata: { toolCall: { id: "tc-cs", name: "code_search" } },
+								codeSearch: { result: "match at foo.ts:1" },
+							},
+						],
+						totalLength: 2,
+					},
+				},
+				backgroundTasksUpdate: {
+					indices: [0],
+					backgroundTasks: [
+						{
+							taskSnapshot: {
+								taskId: "conv-extra/task-1",
+								description: "npm test",
+								logUri: "file:///tmp/task-1.log",
+								startTime: "2026-12-18T15:00:00Z",
+							},
+						},
+					],
+					totalLength: 1,
+				},
+				compactionInfo: { compactedAtStepIndices: [0] },
+				subtrajectoryUpdates: {
+					"sub-1": { status: "CASCADE_RUN_STATUS_RUNNING", metadata: { title: "Researcher" } },
+				},
+			},
+		});
+		expect(p.trajectoryId).toBe("traj-extra");
+		expect(deltas).toEqual(
+			expect.arrayContaining([
+				expect.objectContaining({
+					type: "tool_end",
+					toolCallId: "tc-cmd",
+					resultText: "Command exited with code 0.\nhello",
+				}),
+				expect.objectContaining({ type: "tool_end", toolCallId: "tc-cs", resultText: "match at foo.ts:1" }),
+				expect.objectContaining({
+					type: "background_tasks",
+					tasks: [
+						expect.objectContaining({ taskId: "conv-extra/task-1", name: "npm test", logPath: "/tmp/task-1.log" }),
+					],
+				}),
+				expect.objectContaining({ type: "compaction", compactedAtStepIndices: [0] }),
+				expect.objectContaining({ type: "subtrajectory_status", activeCount: 1, summary: "Researcher" }),
+			]),
+		);
+	});
 });

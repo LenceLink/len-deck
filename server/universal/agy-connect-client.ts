@@ -236,6 +236,10 @@ export interface AgyStateUpdateEnvelope {
 			[key: string]: unknown;
 		};
 		subtrajectoryUpdates?: Record<string, unknown>;
+		compactionInfo?: {
+			compactedAtStepIndices?: number[];
+			[key: string]: unknown;
+		};
 		contextWindowUsage?: Record<string, unknown>;
 		costSummary?: Record<string, unknown>;
 		[key: string]: unknown;

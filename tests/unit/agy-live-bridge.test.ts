@@ -384,4 +384,112 @@ describe("agy-live-bridge", () => {
 		expect(conv.turnTiming).toBeUndefined();
 		stopAgyLiveBridge(host, "agy-timing");
 	});
+
+	it("外部旁观同步 backgroundTasksUpdate 并转发 requestedInteraction 审批/提问及消框", async () => {
+		const conv = makeConv("agy-ext-ui", "sess-ext-ui");
+		const syncedTasks: unknown[] = [];
+		const approvals: Array<{
+			requestId: string;
+			toolName: string;
+			respond: (d: "approve" | "edit" | "deny") => Promise<boolean>;
+		}> = [];
+		const questions: Array<{
+			requestId: string;
+			respond: (a: Array<{ id: string; selected: string[] }>) => Promise<boolean>;
+		}> = [];
+		const resolved: Array<{ requestId: string; kind: string }> = [];
+		const host = {
+			...makeHost(conv),
+			syncAgyBackgroundTasks: (_cid: string, tasks: unknown[]) => syncedTasks.push(tasks),
+			onAgyExternalApprovalRequest: (
+				_c: UniversalConversation,
+				requestId: string,
+				toolName: string,
+				_params: Record<string, unknown>,
+				respond: (d: "approve" | "edit" | "deny") => Promise<boolean>,
+			) => approvals.push({ requestId, toolName, respond }),
+			onAgyExternalQuestionRequest: (
+				_c: UniversalConversation,
+				requestId: string,
+				_q: unknown[],
+				respond: (a: Array<{ id: string; selected: string[] }>) => Promise<boolean>,
+			) => questions.push({ requestId, respond }),
+			onAgyExternalInteractionResolved: (_cid: string, requestId: string, kind: string) =>
+				resolved.push({ requestId, kind }),
+		} as unknown as AgyWakeupHost;
+
+		const handleUserInteraction = vi.fn(async () => ({}));
+		const { client, calls } = makeClient();
+		(client as unknown as Record<string, unknown>).handleUserInteraction = handleUserInteraction;
+		await startAgyLiveBridge(host, conv, "/w", { client, flushIntervalMs: 5 });
+
+		calls[0].onUpdate({
+			update: {
+				trajectoryId: "traj-ext",
+				status: "CASCADE_RUN_STATUS_WAITING_FOR_USER",
+				mainTrajectoryUpdate: {
+					stepsUpdate: {
+						indices: [0, 1],
+						steps: [
+							{
+								type: "CORTEX_STEP_TYPE_RUN_COMMAND",
+								status: "CORTEX_STEP_STATUS_WAITING",
+								metadata: { toolCall: { id: "tc-run", name: "run_command" } },
+								requestedInteraction: { runCommand: { proposedCommandLine: "ls -la" } },
+							},
+							{
+								type: "CORTEX_STEP_TYPE_ASK_QUESTION",
+								status: "CORTEX_STEP_STATUS_WAITING",
+								metadata: { toolCall: { id: "tc-ask", name: "ask_user_question" } },
+								requestedInteraction: {
+									askQuestion: {
+										questions: [{ id: "q1", question: "选哪个？", options: [{ id: "opt1", text: "方案一" }] }],
+									},
+								},
+							},
+						],
+						totalLength: 2,
+					},
+				},
+				backgroundTasksUpdate: {
+					indices: [0],
+					backgroundTasks: [{ taskSnapshot: { taskId: "sess-ext-ui/task-2", description: "bg build" } }],
+					totalLength: 1,
+				},
+			},
+		});
+
+		expect(syncedTasks).toHaveLength(1);
+		expect(approvals).toHaveLength(1);
+		expect(approvals[0].toolName).toBe("run_command");
+		expect(questions).toHaveLength(1);
+
+		expect(await approvals[0].respond("approve")).toBe(true);
+		expect(handleUserInteraction).toHaveBeenCalledWith(
+			"sess-ext-ui",
+			expect.objectContaining({
+				trajectoryId: "traj-ext",
+				stepIndex: 0,
+				runCommand: expect.objectContaining({ confirm: true, proposedCommandLine: "ls -la" }),
+			}),
+		);
+
+		// 终端侧完成提问后从 waiting 中消失：自动通知消框
+		calls[0].onUpdate({
+			update: {
+				trajectoryId: "traj-ext",
+				status: "CASCADE_RUN_STATUS_IDLE",
+				fullyIdle: true,
+				mainTrajectoryUpdate: {
+					stepsUpdate: {
+						indices: [1],
+						steps: [{ type: "CORTEX_STEP_TYPE_ASK_QUESTION", status: "CORTEX_STEP_STATUS_DONE" }],
+						totalLength: 2,
+					},
+				},
+			},
+		});
+		expect(resolved).toEqual([{ requestId: questions[0].requestId, kind: "question" }]);
+		stopAgyLiveBridge(host, "agy-ext-ui");
+	});
 });

@@ -41,6 +41,16 @@ import {
 import { claimAgyDriverStream, releaseAgyDriverStream } from "../agy-live-bridge.js";
 import { rebuildAgyConversationFromTranscript } from "../agy-session-sync.js";
 import { AgyCascadeProjection, type AgyProjectionDelta, type AgyProjectedSnapshot } from "../agy-state-mapper.js";
+import {
+	type AgyPendingInteractionMeta,
+	buildAgyApprovalInteractionPayload,
+	buildAgyQuestionInteractionPayload,
+	classifyAgyWaitingStep,
+	collectAgyWaitingCandidates,
+	extractAgyWaitingApproval,
+	extractAgyWaitingQuestions,
+	resolveAgyWaitingStepKey,
+} from "../agy-interaction.js";
 import { collectEnabledMcpServers, withInternalMcpServer } from "../engine-mcp.js";
 import {
 	type AgentCapabilities,
@@ -1809,6 +1819,15 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				return;
 			case "background_tasks":
 				sink.onBackgroundTasksUpdate?.(delta.tasks);
+				return;
+			case "compaction":
+				sink.onTurnStatus?.("info", "上下文已由 Antigravity 自动压缩");
+				return;
+			case "subtrajectory_status":
+				if (delta.activeCount > 0) {
+					const desc = delta.summary ? `（${delta.summary}）` : "";
+					sink.onTurnStatus?.("info", `正在运行 ${delta.activeCount} 个子代理任务${desc}`);
+				}
 				return;
 			case "external_user_message":
 			case "status":

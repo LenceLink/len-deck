@@ -34,6 +34,8 @@ export type AgyProjectionDelta =
 				isDaemon?: boolean;
 			}>;
 	  }
+	| { type: "compaction"; compactedAtStepIndices: number[] }
+	| { type: "subtrajectory_status"; activeCount: number; summary?: string }
 	| { type: "error"; stepIndex: number; message: string }
 	| { type: "status"; status: string; isRunning: boolean; fullyIdle: boolean };
 
@@ -200,16 +202,44 @@ function extractToolResultText(step: AgyRawStep): string {
 	// 优先读取常见工具负载字段，未命中时安全摘要序列化
 	const candidates = [
 		"runCommand",
+		"shellExec",
+		"commandStatus",
+		"readTerminal",
 		"viewFile",
 		"writeToFile",
 		"replaceFileContent",
+		"fileChange",
+		"codeAction",
+		"codeSearch",
 		"grepSearch",
 		"findByName",
+		"find",
+		"findings",
 		"listDir",
-		"commandStatus",
+		"listDirectory",
+		"searchWeb",
+		"askQuestion",
+		"taskBoundary",
+		"notifyUser",
+		"generateImage",
+		"editNotebook",
+		"readNotebook",
+		"readResource",
+		"listResources",
+		"gitCommit",
+		"compile",
+		"lintDiff",
+		"brainUpdate",
+		"browserSubagent",
+		"invokeSubagent",
+		"browserInput",
+		"browserScroll",
+		"agencyToolCall",
 		"mcpTool",
 		"generic",
+		"genericStep",
 		"errorMessage",
+		"error",
 	];
 	for (const key of candidates) {
 		const payload = step[key];
@@ -225,7 +255,21 @@ function extractToolResultText(step: AgyRawStep): string {
 			const text = (typeof co.full === "string" && co.full) || (typeof co.truncated === "string" && co.truncated) || "";
 			if (text) return cleanAgyToolOutput(text);
 		}
-		for (const field of ["output", "combinedOutput", "content", "result", "stdout", "message", "summary"]) {
+		for (const field of [
+			"output",
+			"combinedOutput",
+			"terminalOutput",
+			"content",
+			"result",
+			"response",
+			"text",
+			"answer",
+			"stdout",
+			"stderr",
+			"diff",
+			"message",
+			"summary",
+		]) {
 			if (typeof obj[field] === "string" && obj[field]) {
 				return cleanAgyToolOutput(obj[field] as string);
 			}
@@ -283,6 +327,8 @@ export class AgyCascadeProjection {
 	private readonly seenUserStepIndices = new Set<number>();
 	private readonly seenSystemStepIndices = new Set<number>();
 	private readonly seenErrorStepIndices = new Set<number>();
+	private readonly seenCompactedStepIndices = new Set<number>();
+	private lastSubtrajectoryStatusKey = "";
 	/** 本端发出的 clientMessageId 集合（限制上限防无限增长），用于过滤回推防重复 */
 	private readonly localClientMessageIds = new Set<string>();
 	/** 最近一次服务端宣告的 steps totalLength（用于判断基线完整性） */
@@ -313,6 +359,8 @@ export class AgyCascadeProjection {
 		this.seenUserStepIndices.clear();
 		this.seenSystemStepIndices.clear();
 		this.seenErrorStepIndices.clear();
+		this.seenCompactedStepIndices.clear();
+		this.lastSubtrajectoryStatusKey = "";
 		this.lastTotalLength = null;
 		this.trajectoryId = undefined;
 		this.status = "CASCADE_RUN_STATUS_UNSPECIFIED";
@@ -683,6 +731,54 @@ export class AgyCascadeProjection {
 					});
 				}
 				deltas.push({ type: "background_tasks", tasks });
+			}
+		}
+
+		// 解析原生上下文压缩通知（AgentStateUpdate.compactionInfo）
+		const rawCompacted = update.compactionInfo?.compactedAtStepIndices;
+		if (Array.isArray(rawCompacted) && rawCompacted.length > 0) {
+			const newlyCompacted: number[] = [];
+			for (const rawIdx of rawCompacted) {
+				const idx = Number(rawIdx);
+				if (Number.isInteger(idx) && idx >= 0 && !this.seenCompactedStepIndices.has(idx)) {
+					this.seenCompactedStepIndices.add(idx);
+					newlyCompacted.push(idx);
+				}
+			}
+			if (!suppressAll && newlyCompacted.length > 0) {
+				deltas.push({ type: "compaction", compactedAtStepIndices: newlyCompacted });
+			}
+		}
+
+		// 解析子轨迹状态更新（AgentStateUpdate.subtrajectoryUpdates）
+		const subUpdates = update.subtrajectoryUpdates;
+		if (subUpdates && typeof subUpdates === "object" && !Array.isArray(subUpdates)) {
+			let activeCount = 0;
+			const summaries: string[] = [];
+			for (const [subId, rawSub] of Object.entries(subUpdates)) {
+				if (!rawSub || typeof rawSub !== "object") continue;
+				const sub = rawSub as Record<string, unknown>;
+				const subStatus = typeof sub.status === "string" ? sub.status.toUpperCase() : "";
+				if (subStatus.includes("RUNNING") || subStatus.includes("WAITING")) {
+					activeCount += 1;
+					const meta = sub.metadata as Record<string, unknown> | undefined;
+					const label =
+						(typeof meta?.title === "string" && meta.title.trim()) ||
+						(typeof sub.lastStepType === "string" && sub.lastStepType.replace(/^CORTEX_STEP_TYPE_/, "")) ||
+						subId.slice(0, 8);
+					summaries.push(label);
+				}
+			}
+			const nextKey = `${activeCount}|${summaries.join(",")}`;
+			if (nextKey !== this.lastSubtrajectoryStatusKey) {
+				this.lastSubtrajectoryStatusKey = nextKey;
+				if (!suppressAll) {
+					deltas.push({
+						type: "subtrajectory_status",
+						activeCount,
+						...(summaries.length > 0 ? { summary: summaries.slice(0, 3).join(" / ") } : {}),
+					});
+				}
 			}
 		}
 

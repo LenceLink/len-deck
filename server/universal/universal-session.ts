@@ -2551,44 +2551,7 @@ export class UniversalSession implements DispatchSession {
 					this.applyPlanStepsToBoard(conv.id, turn, steps);
 				},
 				onBackgroundTasksUpdate: (tasks) => {
-					const activeIds = new Set<string>();
-					let changed = false;
-					for (const t of tasks) {
-						if (!t.taskId) continue;
-						activeIds.add(t.taskId);
-						const existing = this.agyBgTasks.get(t.taskId);
-						const nextItem: BgServer = {
-							taskId: t.taskId,
-							kind: "job",
-							name: t.name || existing?.name || t.taskId,
-							...(t.command || existing?.command ? { command: t.command || existing?.command } : {}),
-							since: t.since ?? existing?.since ?? Date.now(),
-							status: "agy-readonly",
-							origin: conv.id,
-							originTitle: conv.title || existing?.originTitle || undefined,
-							originCwd: this.cwd,
-							...(t.logPath || existing?.logPath ? { logPath: t.logPath || existing?.logPath } : {}),
-						};
-						if (
-							!existing ||
-							existing.name !== nextItem.name ||
-							existing.command !== nextItem.command ||
-							existing.logPath !== nextItem.logPath
-						) {
-							this.agyBgTasks.set(t.taskId, nextItem);
-							changed = true;
-						}
-					}
-					for (const [tid, item] of [...this.agyBgTasks.entries()]) {
-						if (item.origin === conv.id && !activeIds.has(tid)) {
-							this.agyBgTasks.delete(tid);
-							this.agyOneShotTimers.delete(tid);
-							changed = true;
-						}
-					}
-					if (changed) {
-						this.pushLocalBgTasksChanged();
-					}
+					this.syncAgyBackgroundTasks(conv.id, tasks);
 				},
 				onTurnComplete: (meta) => {
 					this.finalizeTurn(meta, turn);
@@ -8498,6 +8461,111 @@ export class UniversalSession implements DispatchSession {
 	 */
 	private watchAgyTranscript(conv: UniversalConversation | null | undefined, cwd: string): void {
 		watchAgyTranscript(this as unknown as AgyWakeupHost, conv, cwd);
+	}
+
+	/** 同步原生引擎与外部旁观流推送的后台任务快照 */
+	private syncAgyBackgroundTasks(
+		convId: string,
+		tasks: Array<{
+			taskId: string;
+			name: string;
+			command?: string;
+			logPath?: string;
+			since?: number;
+			isDaemon?: boolean;
+		}>,
+	): void {
+		const conv = this.conversations.get(convId);
+		const activeIds = new Set<string>();
+		let changed = false;
+		for (const t of tasks) {
+			if (!t.taskId) continue;
+			activeIds.add(t.taskId);
+			const existing = this.agyBgTasks.get(t.taskId);
+			const nextItem: BgServer = {
+				taskId: t.taskId,
+				kind: "job",
+				name: t.name || existing?.name || t.taskId,
+				...(t.command || existing?.command ? { command: t.command || existing?.command } : {}),
+				since: t.since ?? existing?.since ?? Date.now(),
+				status: "agy-readonly",
+				origin: convId,
+				originTitle: conv?.title || existing?.originTitle || undefined,
+				originCwd: this.cwd,
+				...(t.logPath || existing?.logPath ? { logPath: t.logPath || existing?.logPath } : {}),
+			};
+			if (
+				!existing ||
+				existing.name !== nextItem.name ||
+				existing.command !== nextItem.command ||
+				existing.logPath !== nextItem.logPath
+			) {
+				this.agyBgTasks.set(t.taskId, nextItem);
+				changed = true;
+			}
+		}
+		for (const [tid, item] of [...this.agyBgTasks.entries()]) {
+			if (item.origin === convId && !activeIds.has(tid)) {
+				this.agyBgTasks.delete(tid);
+				this.agyOneShotTimers.delete(tid);
+				changed = true;
+			}
+		}
+		if (changed) {
+			this.pushLocalBgTasksChanged();
+		}
+	}
+
+	/** 外部原生会话待审批转发至前端弹窗 */
+	private onAgyExternalApprovalRequest(
+		conv: UniversalConversation,
+		requestId: string,
+		toolName: string,
+		params: Record<string, unknown>,
+		respond: (decision: "approve" | "edit" | "deny", editedParams?: Record<string, unknown>) => Promise<boolean>,
+	): void {
+		const bridgeDriver = {
+			respondApproval: (
+				_reqId: string,
+				decision: "approve" | "edit" | "deny",
+				editedParams?: Record<string, unknown>,
+			) => respond(decision, editedParams),
+		} as unknown as BaseAgentDriver;
+		this.requestApproval(requestId, toolName, params, bridgeDriver, {
+			idPrefix: "ua-",
+			conversationId: conv.id,
+			conversationTitle: conv.title,
+		});
+	}
+
+	/** 外部原生会话待提问转发至前端弹窗 */
+	private onAgyExternalQuestionRequest(
+		conv: UniversalConversation,
+		requestId: string,
+		questions: UiQuestion[],
+		respond: (answers: QuestionAnswer[], cancelled?: boolean) => Promise<boolean>,
+	): void {
+		const bridgeDriver = {
+			respondQuestion: (_reqId: string, answers: QuestionAnswer[], cancelled?: boolean) => respond(answers, cancelled),
+		} as unknown as BaseAgentDriver;
+		this.requestQuestion(requestId, questions, bridgeDriver, {
+			idPrefix: "uq-",
+			conversationId: conv.id,
+			conversationTitle: conv.title,
+		});
+	}
+
+	/** 外部原生会话交互已在终端侧处理或旁观结束时同步消框 */
+	private onAgyExternalInteractionResolved(convId: string, requestId: string, kind: "approval" | "question"): void {
+		if (kind === "approval") {
+			this.approvalCoordinator.resolve(`ua-${requestId}`, "deny", undefined, "resolved externally");
+			return;
+		}
+		const id = `uq-${requestId}`;
+		if (this.pendingQuestions.delete(id)) {
+			this.send({ type: "question_retracted", id });
+			this.notifyPeerViewers?.(this.cwd, convId);
+		}
 	}
 
 	dispose(): void {

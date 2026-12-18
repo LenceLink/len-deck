@@ -14,6 +14,17 @@
 
 import type { UniversalConversation } from "./universal-types.js";
 import { type AgyConnectClient, type AgyStateUpdateEnvelope, getSharedAgyConnectClient } from "./agy-connect-client.js";
+import {
+	buildAgyApprovalInteractionPayload,
+	buildAgyQuestionInteractionPayload,
+	classifyAgyWaitingStep,
+	collectAgyWaitingCandidates,
+	extractAgyWaitingApproval,
+	extractAgyWaitingQuestions,
+	readAgyRecord,
+	resolveAgyWaitingStepKey,
+	type AgyPendingInteractionMeta,
+} from "./agy-interaction.js";
 import { AgyCascadeProjection } from "./agy-state-mapper.js";
 import type { AgyWakeupHost } from "./agy-wakeup-sync.js";
 
@@ -55,6 +66,8 @@ export interface AgyLiveBridgeEntry {
 	stopped: boolean;
 	flushTimer: NodeJS.Timeout | null;
 	pendingForceFull: boolean;
+	waitingKeys: Set<string>;
+	pendingInteractions: Map<string, AgyPendingInteractionMeta>;
 }
 
 const liveBridgeStates = new WeakMap<object, Map<string, AgyLiveBridgeEntry>>();
@@ -162,6 +175,12 @@ export function stopAgyLiveBridge(host: object, convId: string): void {
 		clearTimeout(entry.flushTimer);
 		entry.flushTimer = null;
 	}
+	const wakeupHost = host as Partial<AgyWakeupHost>;
+	for (const [reqId, meta] of entry.pendingInteractions) {
+		wakeupHost.onAgyExternalInteractionResolved?.(entry.convId, reqId, meta.kind);
+	}
+	entry.pendingInteractions.clear();
+	entry.waitingKeys.clear();
 	try {
 		entry.abortController.abort();
 	} catch {}
@@ -247,6 +266,8 @@ export async function startAgyLiveBridge(
 		stopped: false,
 		flushTimer: null,
 		pendingForceFull: false,
+		waitingKeys: new Set<string>(),
+		pendingInteractions: new Map<string, AgyPendingInteractionMeta>(),
 	};
 	map.set(conv.id, entry);
 
@@ -357,12 +378,132 @@ export async function startAgyLiveBridge(
 		let idleCloseCount = 0;
 		let lastProgressedStep = -1;
 		let receivedAnyUpdate = false;
+		let externalInteractionSeq = 0;
+		const resolveBridgeTrajectoryId = async (meta: AgyPendingInteractionMeta): Promise<string> => {
+			if (meta.trajectoryId) return meta.trajectoryId;
+			if (entry.projection.trajectoryId) return entry.projection.trajectoryId;
+			try {
+				const resp = await client.unary<{ trajectory?: { trajectoryId?: string } }>(
+					"GetCascadeTrajectory",
+					{ cascadeId: meta.cascadeId },
+					{ autoStart: false },
+				);
+				const tid = typeof resp?.trajectory?.trajectoryId === "string" ? resp.trajectory.trajectoryId : "";
+				if (tid) return tid;
+			} catch {}
+			return meta.cascadeId;
+		};
+		const syncExternalWaitingSteps = (update: AgyStateUpdateEnvelope, liveConv: UniversalConversation) => {
+			const candidates = collectAgyWaitingCandidates(
+				update.update?.mainTrajectoryUpdate?.waitingSteps,
+				entry.projection,
+			);
+			const nextKeys = new Set<string>();
+			candidates.forEach(({ step, stepIndex: rawIndex }, idx) => {
+				const stepKey = resolveAgyWaitingStepKey(step, rawIndex ?? idx);
+				if (nextKeys.has(stepKey)) return;
+				nextKeys.add(stepKey);
+				if (entry.waitingKeys.has(stepKey)) return;
+
+				const metaRec = readAgyRecord(step.metadata);
+				const tc = readAgyRecord(metaRec?.toolCall);
+				const tcId =
+					typeof tc?.id === "string" ? tc.id : typeof metaRec?.toolCallId === "string" ? metaRec.toolCallId : "";
+				const resolvedStepIndex = (tcId ? entry.projection.findStepIndexByToolCallId(tcId) : undefined) ?? rawIndex;
+				const kind = classifyAgyWaitingStep(step);
+				const requestId = `agy-ext-${kind}-${++externalInteractionSeq}`;
+				if (kind === "question") {
+					if (!host.onAgyExternalQuestionRequest) return;
+					const extracted = extractAgyWaitingQuestions(step);
+					const pendingMeta: AgyPendingInteractionMeta = {
+						cascadeId: entry.driverSessionId,
+						trajectoryId: entry.projection.trajectoryId,
+						stepIndex: resolvedStepIndex,
+						stepKey,
+						kind,
+						interactionType: extracted.interactionType,
+						questionIds: extracted.questionIds,
+						questionOptionIds: extracted.questionOptionIds,
+					};
+					entry.pendingInteractions.set(requestId, pendingMeta);
+					host.onAgyExternalQuestionRequest(liveConv, requestId, extracted.questions, async (answers, cancelled) => {
+						const activeMeta = entry.pendingInteractions.get(requestId);
+						if (!activeMeta) return false;
+						try {
+							const trajectoryId = await resolveBridgeTrajectoryId(activeMeta);
+							const payload = buildAgyQuestionInteractionPayload(activeMeta, trajectoryId, answers, cancelled);
+							await client.handleUserInteraction(activeMeta.cascadeId, payload);
+							entry.pendingInteractions.delete(requestId);
+							return true;
+						} catch {
+							return false;
+						}
+					});
+					return;
+				}
+				if (!host.onAgyExternalApprovalRequest) return;
+				const approval = extractAgyWaitingApproval(step);
+				const pendingMeta: AgyPendingInteractionMeta = {
+					cascadeId: entry.driverSessionId,
+					trajectoryId: entry.projection.trajectoryId,
+					stepIndex: resolvedStepIndex,
+					stepKey,
+					kind,
+					interactionType: approval.interactionType,
+					proposedCommandLine: approval.proposedCommandLine,
+					absolutePathUri: approval.absolutePathUri,
+				};
+				entry.pendingInteractions.set(requestId, pendingMeta);
+				host.onAgyExternalApprovalRequest(
+					liveConv,
+					requestId,
+					approval.toolName,
+					approval.params,
+					async (decision, editedParams) => {
+						const activeMeta = entry.pendingInteractions.get(requestId);
+						if (!activeMeta) return false;
+						try {
+							const trajectoryId = await resolveBridgeTrajectoryId(activeMeta);
+							const payload = buildAgyApprovalInteractionPayload(activeMeta, trajectoryId, decision, editedParams);
+							await client.handleUserInteraction(activeMeta.cascadeId, payload);
+							entry.pendingInteractions.delete(requestId);
+							return true;
+						} catch {
+							return false;
+						}
+					},
+				);
+			});
+
+			for (const oldKey of entry.waitingKeys) {
+				if (nextKeys.has(oldKey)) continue;
+				for (const [reqId, meta] of entry.pendingInteractions) {
+					if (meta.stepKey === oldKey) {
+						entry.pendingInteractions.delete(reqId);
+						host.onAgyExternalInteractionResolved?.(entry.convId, reqId, meta.kind);
+					}
+				}
+			}
+			entry.waitingKeys = nextKeys;
+		};
+
 		const onUpdate = (update: AgyStateUpdateEnvelope) => {
 			if (entry.stopped || host.disposed) return;
 			receivedAnyUpdate = true;
 			entry.connecting = false;
 			entry.active = true;
-			entry.projection.applyEnvelope(update);
+			const deltas = entry.projection.applyEnvelope(update);
+			if (!host.isConvStreaming(entry.convId) && !isAgyDriverStreamClaimed(entry.driverSessionId)) {
+				for (const delta of deltas) {
+					if (delta.type === "background_tasks") {
+						host.syncAgyBackgroundTasks?.(entry.convId, delta.tasks);
+					}
+				}
+				const liveConv = host.conversations.get(entry.convId) ?? entry.conv;
+				if (liveConv && liveConv.driverSessionId === entry.driverSessionId) {
+					syncExternalWaitingSteps(update, liveConv);
+				}
+			}
 			const currentMaxStep = entry.projection.getMaxStepIndex();
 			// 仅当真正出现新步骤进展时重置退避与无进展计数，防止 RUNNING 态短流反复断连陷入死循环
 			if (currentMaxStep > lastProgressedStep) {

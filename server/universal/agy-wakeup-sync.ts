@@ -53,6 +53,35 @@ export interface AgyWakeupHost {
 		detachExternalSession?: (sessionId: string) => void;
 		hasActiveSessionStream?: (sessionId: string) => boolean;
 	};
+	/** 同步原生后台任务列表（由 agy-live-bridge 收到 backgroundTasksUpdate 时调用） */
+	syncAgyBackgroundTasks?: (
+		convId: string,
+		tasks: Array<{
+			taskId: string;
+			name: string;
+			command?: string;
+			logPath?: string;
+			since?: number;
+			isDaemon?: boolean;
+		}>,
+	) => void;
+	/** 外部原生会话待审批转发 */
+	onAgyExternalApprovalRequest?: (
+		conv: UniversalConversation,
+		requestId: string,
+		toolName: string,
+		params: Record<string, unknown>,
+		respond: (decision: "approve" | "edit" | "deny", editedParams?: Record<string, unknown>) => Promise<boolean>,
+	) => void;
+	/** 外部原生会话待提问转发 */
+	onAgyExternalQuestionRequest?: (
+		conv: UniversalConversation,
+		requestId: string,
+		questions: import("../protocol.js").UiQuestion[],
+		respond: (answers: import("../protocol.js").QuestionAnswer[], cancelled?: boolean) => Promise<boolean>,
+	) => void;
+	/** 外部原生会话待交互已在终端侧处理完毕时同步消框 */
+	onAgyExternalInteractionResolved?: (convId: string, requestId: string, kind: "approval" | "question") => void;
 	store: {
 		loadConversation(cwd: string, convId: string): UniversalConversation | null | undefined;
 		queueWrite(cwd: string, conv: UniversalConversation): void;
