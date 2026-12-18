@@ -2801,4 +2801,95 @@ describe("AgyNativeDriver", () => {
 			driver.dispose();
 		}
 	});
+
+	it("回合结束异步拉取 GetAllCascadeTrajectories.summary 回写会话标题（首次为空时 3s 补查），且后台任务名优先取 toolSummary", async () => {
+		vi.useFakeTimers();
+		try {
+			let emitUpdate: ((env: AgyStateUpdateEnvelope) => void) | null = null;
+			const unary = vi
+				.fn()
+				.mockResolvedValueOnce({ trajectorySummaries: { "cas-title-1": { summary: "" } } })
+				.mockResolvedValueOnce({
+					trajectorySummaries: { "cas-title-1": { summary: "Server Universal 局部重构评估" } },
+				});
+			const client = {
+				startCascade: vi.fn().mockResolvedValue("cas-title-1"),
+				streamAgentState: vi.fn(
+					(_cid: string, onUpdate: (env: AgyStateUpdateEnvelope) => void, opts?: { signal?: AbortSignal }) => {
+						emitUpdate = onUpdate;
+						return new Promise<void>((resolve) => {
+							opts?.signal?.addEventListener("abort", () => resolve(), { once: true });
+						});
+					},
+				),
+				sendCascadeUserMessage: vi.fn().mockResolvedValue(undefined),
+				getModelConfigData: vi.fn().mockResolvedValue({ clientModelConfigs: [] }),
+				unary,
+			} as unknown as AgyConnectClient;
+
+			const driver = new AgyNativeDriver("/tmp/proj", { client });
+			const titles: Array<{ sid: string; title: string }> = [];
+			driver.onSessionTitleUpdate((sid, title) => titles.push({ sid, title }));
+
+			const bgUpdates: unknown[] = [];
+			const sink: AgentEventSink = {
+				onTextDelta: vi.fn(),
+				onThinkingDelta: vi.fn(),
+				onToolStart: vi.fn(),
+				onToolEnd: vi.fn(),
+				onBackgroundTasksUpdate: (tasks) => bgUpdates.push(tasks),
+				onTurnComplete: vi.fn(),
+				onError: vi.fn(),
+			};
+
+			try {
+				const turnPromise = driver.sendPrompt("你好", undefined, sink);
+				await vi.waitFor(() => {
+					expect(client.sendCascadeUserMessage).toHaveBeenCalledTimes(1);
+				});
+				emitUpdate!({
+					update: {
+						conversationId: "cas-title-1",
+						status: "CASCADE_RUN_STATUS_IDLE",
+						fullyIdle: true,
+						backgroundTasksUpdate: {
+							totalLength: 1,
+							indices: [0],
+							backgroundTasks: [
+								{
+									taskSnapshot: {
+										taskId: "cas-title-1/task-1",
+										toolSummary: "Commit and build server",
+										description: "set -e && git commit ... very long command line",
+									},
+									step: { status: "CORTEX_STEP_STATUS_RUNNING" },
+								},
+							],
+						},
+						mainTrajectoryUpdate: {
+							stepsUpdate: {
+								totalLength: 1,
+								indices: [0],
+								steps: [{ type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", plannerResponse: { response: "ok" } }],
+							},
+						},
+					},
+				});
+				await turnPromise;
+
+				// 后台任务标题优先使用简短的 toolSummary
+				expect(bgUpdates).toEqual([[{ taskId: "cas-title-1/task-1", name: "Commit and build server" }]]);
+				// 首次查询为空，3s 后自动补查命中原生 summary
+				await Promise.resolve();
+				expect(titles).toEqual([]);
+				await vi.advanceTimersByTimeAsync(3000);
+				await Promise.resolve();
+				expect(titles).toEqual([{ sid: "cas-title-1", title: "Server Universal 局部重构评估" }]);
+			} finally {
+				driver.dispose();
+			}
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });

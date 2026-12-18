@@ -368,10 +368,18 @@ export function collectLocalAgyBgTasks(host: AgyBgTasksHost): BgServer[] {
 						const logM = /Task logs are available at:\s*(?:file:\/\/)?([^\s\r\n"]+)/i.exec(contentText);
 						const createdM = createdAtRaw ? [createdAtRaw, createdAtRaw] : /"created_at"\s*:\s*"([^"]+)"/.exec(line);
 						const since = createdM?.[1] ? Date.parse(createdM[1]) || Date.now() : Date.now();
+						const descText = descM?.[1]?.trim() || "";
+						const preferSummary =
+							Boolean(lastRunCmd?.summary) && !isAgyOneShotTimerText(contentText) && !/^Timer:/i.test(descText);
 						started.set(tid, {
 							taskId: tid,
 							kind: "job",
-							name: descM?.[1]?.trim() || lastRunCmd?.summary || tid.split("/").pop() || tid,
+							name:
+								(preferSummary ? lastRunCmd?.summary : undefined) ||
+								descText ||
+								lastRunCmd?.summary ||
+								tid.split("/").pop() ||
+								tid,
 							command: lastRunCmd?.command,
 							since,
 							status: "agy-readonly",

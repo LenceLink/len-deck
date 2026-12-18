@@ -310,6 +310,8 @@ export class AgyNativeDriver extends BaseAgentDriver {
 
 	private sessionTitleListener: ((sessionId: string, title: string) => void) | null = null;
 	private readonly lastTitleBySession = new Map<string, string>();
+	private readonly titleSyncInFlight = new Set<string>();
+	private readonly titleSyncTimers = new Map<string, NodeJS.Timeout>();
 
 	constructor(cwd: string, options: AgyNativeDriverOptions = {}) {
 		super(cwd);
@@ -509,6 +511,12 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		this.projections.delete(sessionId);
 		this.lastContextUsageBySession.delete(sessionId);
 		this.lastTitleBySession.delete(sessionId);
+		const titleTimer = this.titleSyncTimers.get(sessionId);
+		if (titleTimer) {
+			clearTimeout(titleTimer);
+			this.titleSyncTimers.delete(sessionId);
+		}
+		this.titleSyncInFlight.delete(sessionId);
 		this.clearPendingInteractionsForSession(sessionId, true);
 	}
 
@@ -569,6 +577,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		}
 		// 外部旁观不强制拉起离线 server（autoStart: false），仅当共享 cli-server 在线时直连
 		this.openSessionStream(cascadeId, { autoStart: false, expectBaseline: true });
+		this.syncSessionTitleFromSummary(cascadeId, false);
 	}
 
 	/** 停止指定会话的外部旁观并关闭空闲长驻流 */
@@ -1323,6 +1332,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				sessionId: cascadeId,
 				...(turnState.stepError ? { stopReason: "error" } : {}),
 			});
+			this.syncSessionTitleFromSummary(cascadeId, true);
 		} finally {
 			const isCurrentTurn = this.activeTurn?.seq === turnSeq;
 			const isReplacedByNewerTurn = this.activeTurn !== null && !isCurrentTurn;
@@ -1346,6 +1356,48 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				this.options.onDriverOwnershipChange?.(cascadeId, false);
 			}
 		}
+	}
+
+	/**
+	 * 从共享 cli-server 的 GetAllCascadeTrajectories.trajectorySummaries[cascadeId].summary 异步同步原生自动标题。
+	 * StreamAgentStateUpdates 不含标题字段，首次尚未生成时允许延迟 3s 补查一次。
+	 */
+	private syncSessionTitleFromSummary(cascadeId: string, allowRetry: boolean): void {
+		if (!cascadeId || this.disposed || !this.sessionTitleListener) return;
+		if (this.lastTitleBySession.has(cascadeId) || this.titleSyncInFlight.has(cascadeId)) return;
+		if (typeof this.client.unary !== "function") return;
+
+		this.titleSyncInFlight.add(cascadeId);
+		void this.client
+			.unary<{ trajectorySummaries?: Record<string, { summary?: string }> }>(
+				"GetAllCascadeTrajectories",
+				{},
+				{ autoStart: false },
+			)
+			.then((resp) => {
+				if (this.disposed) return;
+				const rawSummary = resp?.trajectorySummaries?.[cascadeId]?.summary;
+				const title = typeof rawSummary === "string" ? rawSummary.trim() : "";
+				if (title) {
+					if (this.lastTitleBySession.get(cascadeId) !== title) {
+						this.lastTitleBySession.set(cascadeId, title);
+						this.sessionTitleListener?.(cascadeId, title);
+					}
+					return;
+				}
+				if (allowRetry && !this.titleSyncTimers.has(cascadeId)) {
+					const timer = setTimeout(() => {
+						this.titleSyncTimers.delete(cascadeId);
+						this.syncSessionTitleFromSummary(cascadeId, false);
+					}, 3000);
+					timer.unref?.();
+					this.titleSyncTimers.set(cascadeId, timer);
+				}
+			})
+			.catch(() => {})
+			.finally(() => {
+				this.titleSyncInFlight.delete(cascadeId);
+			});
 	}
 
 	/** 从原始帧中提取会话标题（协议若推送新标题字段则回调已注册监听器） */
@@ -2384,6 +2436,11 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		this.waitingKeysBySession.clear();
 		this.pendingInteractions.clear();
 		this.lastTitleBySession.clear();
+		for (const timer of this.titleSyncTimers.values()) {
+			clearTimeout(timer);
+		}
+		this.titleSyncTimers.clear();
+		this.titleSyncInFlight.clear();
 		this.lastContextUsageBySession.clear();
 		this.modelAliasMap.clear();
 		this.modelDisplayIdMap.clear();

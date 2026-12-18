@@ -413,7 +413,8 @@ export class AgyCascadeProjection {
 						: undefined;
 			tasks.push({
 				taskId,
-				name: desc || toolSummary || toolName || taskId,
+				// 优先使用简短可读的 toolSummary，避免将整条超长 CommandLine（description）塞进任务条标题
+				name: toolSummary || desc || toolName || taskId,
 				...(command ? { command } : {}),
 				...(logPath ? { logPath } : {}),
 				...(since !== undefined ? { since } : {}),
