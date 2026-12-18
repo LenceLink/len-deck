@@ -83,6 +83,8 @@ export interface AgyBgTasksHost {
 	findStreamingPeer?: (cwd: string, convId: string) => unknown;
 	listPeerBgTasks?: () => BgServer[];
 	listSiblingEngineBgTasks?: () => BgServer[];
+	/** 判断指定 driverSessionId 是否已由原生 agy 单会话长驻流实时接管（接管时以 ConnectRPC backgroundTasksUpdate 为唯一真值，跳过 transcript 读盘与反向删除） */
+	hasActiveNativeSessionStream?: (sessionId: string) => boolean;
 }
 
 /** 每个 UniversalSession 独立的 agy 后台任务内存态与轮询器状态（由模块 WeakMap 持有） */
@@ -195,6 +197,8 @@ export function collectLocalAgyBgTasks(host: AgyBgTasksHost): BgServer[] {
 		const slashIdx = tid.indexOf("/task-");
 		const taskSid = slashIdx > 0 ? tid.slice(0, slashIdx) : "";
 		if (!taskSid || taskSid === sid) continue;
+		// 原生 agy 单流在线时以 ConnectRPC backgroundTasksUpdate 为唯一真值，跳过 transcript 反向核验
+		if (host.hasActiveNativeSessionStream?.(taskSid)) continue;
 		const otherTranscript = join(transcriptBase, taskSid, ".system_generated", "logs", "transcript.jsonl");
 		let tail = otherTailCache.get(taskSid);
 		if (tail === undefined) {
@@ -275,6 +279,8 @@ export function collectLocalAgyBgTasks(host: AgyBgTasksHost): BgServer[] {
 	}
 
 	for (const [targetSid, targetConv] of targetConvs.entries()) {
+		// 原生 agy 单会话长驻流在线时直接信任实时流维护的 state.tasks，不再同步读 transcript.jsonl 或反向删除
+		if (host.hasActiveNativeSessionStream?.(targetSid)) continue;
 		const isConvStreaming = Boolean(
 			host.isConvStreamingLocal(targetConv.id) || Boolean(host.findStreamingPeer?.(host.cwd, targetConv.id)),
 		);

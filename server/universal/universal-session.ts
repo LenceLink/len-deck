@@ -2154,7 +2154,8 @@ export class UniversalSession implements DispatchSession {
 						description: typeof args.description === "string" ? args.description : undefined,
 						taskStopId: typeof args.task_id === "string" ? args.task_id : undefined,
 					});
-					// agy 的 run_command 超时转后台或 schedule 定时器启动后 ACP 可能不推文本，启动轻量轮询同步 transcript.jsonl 的后台任务状态（启动与结束均及时推送）
+					// agy 的 run_command 超时转后台或 schedule 定时器启动后 ACP 可能不推文本，启动轻量轮询同步 transcript.jsonl 的后台任务状态；
+					// 若当前由原生 agy 单会话长驻流实时接管（已有 backgroundTasksUpdate 推送），则跳过 transcript 轮询防双源争权。
 					if (
 						(toolName === "run_command" || toolName === "schedule") &&
 						(turnDriver.id === "agy" ||
@@ -2162,9 +2163,16 @@ export class UniversalSession implements DispatchSession {
 							turnDriver.id === "agy-quick" ||
 							turnDriver.id === "agy-q")
 					) {
-						// 每个会话只保留一个后台任务轮询：以前每次 run_command 各起一个 2.5s 定时器，
-						// 长会话里会累积成几十个并行轮询（各自全量读所有会话 transcript），直接把主线程 CPU 吃满。
-						this.ensureAgyBgPoll();
+						const activeNativeSid = conv.driverSessionId || turn.driverSessionId || "";
+						const nativeStreamActive =
+							turnDriver.id === "agy" &&
+							Boolean(activeNativeSid) &&
+							(turnDriver as { hasActiveSessionStream?: (sid: string) => boolean }).hasActiveSessionStream?.(
+								activeNativeSid,
+							) === true;
+						if (!nativeStreamActive) {
+							this.ensureAgyBgPoll();
+						}
 					}
 					// 将 agy 的 update_steps 或 Claude 的 TodoWrite 同步到现有 PlanBoard（保留原工具调用行）
 					if (toolName === "update_steps" && Array.isArray(args.steps)) {
@@ -3093,6 +3101,13 @@ export class UniversalSession implements DispatchSession {
 					const conv = this.findConversationByDriverSessionId(cascadeId);
 					if (!conv) return;
 					this.onAgyExternalInteractionResolved(conv.id, requestId, kind);
+				},
+				onStreamFallback: (cascadeId) => {
+					const conv = this.findConversationByDriverSessionId(cascadeId);
+					if (!conv || conv.isEphemeral || this.disposed) return;
+					watchAgyTranscript(this as unknown as AgyWakeupHost, conv, conv.cwd || this.cwd, {
+						forceTranscriptFallback: true,
+					});
 				},
 			});
 		}
@@ -6283,6 +6298,15 @@ export class UniversalSession implements DispatchSession {
 	 * 以前每次 run_command 都新起一个 setInterval，长会话里几十个轮询并行、各自全量读 transcript，
 	 * 会把主线程 CPU 吃满并阻塞事件循环；现在重复调用只续期已有轮询。
 	 */
+	/** 判断指定 driverSessionId 是否已由当前原生 agy 驱动的长驻流实时接管 */
+	private hasActiveNativeSessionStream(sessionId: string): boolean {
+		if (!sessionId || this.driver.id !== "agy") return false;
+		return (
+			(this.driver as { hasActiveSessionStream?: (sid: string) => boolean }).hasActiveSessionStream?.(sessionId) ===
+			true
+		);
+	}
+
 	private ensureAgyBgPoll(): void {
 		ensureAgyBgPoll(this as unknown as AgyBgTasksHost);
 	}

@@ -219,4 +219,61 @@ describe("agy 后台任务 user force cancellation 清理", () => {
 
 		await svc.disposeAll();
 	});
+
+	it("原生 agy 单流在线时后台任务以实时流内存态为唯一真值，跳过 transcript 反向删除", async () => {
+		const dir = makeTempDir();
+		const home = makeTempDir();
+		const sid = "sid-native-stream-only";
+		const convId = "conv-native-stream-only";
+		const staleLog = join(dir, "stale-task.log");
+		writeFileSync(staleLog, "");
+		// 写入一条看起来像已 force-cancel 的旧 transcript，验证单流在线时不会反向删掉实时流写入的活任务
+		writeTranscript(home, sid, [
+			taskLine(sid, "task-live-1", "2026-12-16T15:29:15Z", staleLog),
+			forceCancelLine("2026-12-16T15:29:34Z"),
+		]);
+
+		const svc = new UniversalAgentService({ cwd: dir, dataDir: dir, engine: "agy" });
+		const session = (await svc.attach("c1", () => {})) as UniversalSession;
+		const internals = session as unknown as {
+			activeConvId: string | null;
+			conversations: Map<string, Record<string, unknown>>;
+			agyBgTasks: Map<string, BgServer>;
+			hasActiveNativeSessionStream: (s: string) => boolean;
+			collectLocalAgyBgTasks(): BgServer[];
+		};
+		internals.activeConvId = convId;
+		internals.conversations.set(convId, {
+			id: convId,
+			title: "Native Stream",
+			driverSessionId: sid,
+			messages: [],
+			updatedAt: Date.now(),
+			isEphemeral: false,
+		});
+		internals.agyBgTasks.set(`${sid}/task-live-1`, {
+			taskId: `${sid}/task-live-1`,
+			kind: "job",
+			name: "live task",
+			since: Date.parse("2026-12-16T15:29:15Z"),
+			status: "agy-readonly",
+			origin: convId,
+			originCwd: dir,
+			logPath: staleLog,
+		});
+		internals.hasActiveNativeSessionStream = (s: string) => s === sid;
+
+		process.env.HOME = home;
+		const tasks = internals.collectLocalAgyBgTasks();
+		expect(tasks.map((t) => t.taskId)).toEqual([`${sid}/task-live-1`]);
+		expect(internals.agyBgTasks.has(`${sid}/task-live-1`)).toBe(true);
+
+		// 单流断开后恢复 transcript 兜底清理
+		internals.hasActiveNativeSessionStream = () => false;
+		const afterOffline = internals.collectLocalAgyBgTasks();
+		expect(afterOffline).toEqual([]);
+		expect(internals.agyBgTasks.has(`${sid}/task-live-1`)).toBe(false);
+
+		await svc.disposeAll();
+	});
 });

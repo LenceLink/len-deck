@@ -720,15 +720,18 @@ export function watchAgyTranscript(
 	host: AgyWakeupHost,
 	conv: UniversalConversation | null | undefined,
 	cwd: string,
+	options?: { forceTranscriptFallback?: boolean },
 ): void {
 	if (!conv?.driverSessionId || conv.isEphemeral || host.disposed) return;
 	if (host.reconcileAgyStatsFromMessages(conv)) {
 		host.store.queueWrite(cwd, conv);
 	}
 	// 原生内核（engine === "agy" / "agy-q"）采用单会话长驻流架构：由 AgyNativeDriver 唯一连接同步外部原生 TUI 状态，
-	// 进入前先清理同族引擎切换可能残留的旧 transcript watcher / live-bridge，彻底消除双路争写。
+	// 进入前先清理同族引擎切换可能残留的旧 transcript watcher / live-bridge，彻底消除双路争写；
+	// 当单流重连耗尽显式降级（forceTranscriptFallback）时，跳过单流直接建立 transcript.jsonl 兜底监听。
 	const convEngine = conv.engine || host.engine || host.driver?.id;
 	if (
+		!options?.forceTranscriptFallback &&
 		(convEngine === "agy" || convEngine === "agy-q") &&
 		host.driver?.id === "agy" &&
 		typeof host.driver.attachExternalSession === "function"

@@ -2673,4 +2673,36 @@ describe("AgyNativeDriver", () => {
 		expect(conv.messages.map((m) => m.id)).toEqual(["u-1", "agy-live-hook-a-1", "agy-live-hook-tr-1", "agy-live-a-2"]);
 		expect(conv.agySyncedStep).toBe(2);
 	});
+
+	it("单流外部旁观重连耗尽后清理监听标记并触发 onStreamFallback 降级", async () => {
+		vi.useFakeTimers();
+		try {
+			const streamAgentState = vi.fn().mockRejectedValue(new Error("server unavailable"));
+			const client = {
+				streamAgentState,
+				getModelConfigData: vi.fn().mockResolvedValue({ clientModelConfigs: [] }),
+			} as unknown as AgyConnectClient;
+
+			const driver = new AgyNativeDriver("/tmp/proj", { client });
+			const fallbacks: string[] = [];
+			driver.setExternalSideEffectsListener({
+				onStreamFallback: (cid) => fallbacks.push(cid),
+			});
+
+			try {
+				driver.attachExternalSession("cas-fallback-1");
+				for (let i = 0; i < 12; i++) {
+					await vi.runOnlyPendingTimersAsync();
+				}
+				expect(fallbacks).toEqual(["cas-fallback-1"]);
+				const callsAfterFallback = streamAgentState.mock.calls.length;
+				await vi.advanceTimersByTimeAsync(60_000);
+				expect(streamAgentState.mock.calls.length).toBe(callsAfterFallback);
+			} finally {
+				driver.dispose();
+			}
+		} finally {
+			vi.useRealTimers();
+		}
+	});
 });

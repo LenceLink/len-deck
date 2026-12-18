@@ -115,6 +115,8 @@ export interface AgyExternalSideEffectsListener {
 	) => boolean | void;
 	onQuestionRequest?: (cascadeId: string, requestId: string, questions: UiQuestion[]) => boolean | void;
 	onInteractionResolved?: (cascadeId: string, requestId: string, kind: "approval" | "question") => void;
+	/** 单流外部旁观重连耗尽时回调，由宿主降级回 transcript.jsonl 兜底监听 */
+	onStreamFallback?: (cascadeId: string) => void;
 }
 
 const AGY_NATIVE_THINKING_LEVELS = ["off", "low", "medium", "high", "xhigh", "max"];
@@ -1100,7 +1102,13 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		// 非主动关闭且仍需外部旁观时，按指数退避自动重连（重连后首帧静默快进基线）
 		if (!isCurrentStream || entry.manualStop || this.disposed || !this.externalWatchedSessions.has(cascadeId)) return;
 		const attempt = this.streamReconnectAttempts.get(cascadeId) ?? 0;
-		if (attempt >= STREAM_RECONNECT_MAX_ATTEMPTS) return;
+		if (attempt >= STREAM_RECONNECT_MAX_ATTEMPTS) {
+			// 重连耗尽：清理监听标记与计数并通知宿主降级回 transcript.jsonl 兜底，避免共享 server 长时间重启后永久失联
+			this.externalWatchedSessions.delete(cascadeId);
+			this.streamReconnectAttempts.delete(cascadeId);
+			this.externalSideEffectsListener?.onStreamFallback?.(cascadeId);
+			return;
+		}
 		this.streamReconnectAttempts.set(cascadeId, attempt + 1);
 		const delayMs = Math.min(STREAM_RECONNECT_MAX_MS, STREAM_RECONNECT_BASE_MS * Math.pow(2, attempt));
 		this.clearReconnectTimer(cascadeId);
