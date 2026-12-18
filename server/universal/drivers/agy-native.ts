@@ -74,7 +74,8 @@ import {
 	resolveModelOrAliasId,
 	resolveThinkingLevelInt as mapThinkingLevelToInt,
 } from "./agy-native-models.js";
-import { AgyAcpDriver, buildAgyQuickAskPromptParts, ensureAgyQuickAskDir } from "./agy-acp.js";
+import { AgyAcpDriver } from "./agy-acp.js";
+import { buildAgyQuickAskPromptParts, ensureAgyQuickAskDir } from "../agy-quick-ask-prompt.js";
 
 export interface AgyNativeDriverOptions {
 	/** 显式指定的自定义 agent.md 路径（优先级高于 quickAskMode 自动解析） */
