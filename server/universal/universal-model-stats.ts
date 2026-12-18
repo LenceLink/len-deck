@@ -58,7 +58,8 @@ export function normalizeModelForDriver(
 	const bareId = slash >= 0 ? targetModel.slice(slash + 1) : targetModel;
 	if (!bareId) return targetModel;
 
-	const isAgyPrefix = prefix === "" || prefix === "agy" || prefix === "agy-acp" || prefix === "agy-quick";
+	const isAgyPrefix =
+		prefix === "" || prefix === "agy" || prefix === "agy-acp" || prefix === "agy-quick" || prefix === "agy-q";
 	if (!isAgyPrefix) return targetModel;
 
 	const canonical = `${driverId}/${bareId}`;
@@ -78,6 +79,9 @@ export function formatMessageModelForEngine(model: string | undefined, engine: s
 	if (!model) return model;
 	if (engine === "agy-quick" && model.startsWith("agy-acp/")) {
 		return `agy-quick/${model.slice("agy-acp/".length)}`;
+	}
+	if (engine === "agy-q" && model.startsWith("agy/")) {
+		return `agy-q/${model.slice("agy/".length)}`;
 	}
 	return model;
 }

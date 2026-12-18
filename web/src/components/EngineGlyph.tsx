@@ -36,7 +36,7 @@ export function EngineGlyph({
 			</span>
 		);
 	}
-	if (rawKey === "agy-quick") {
+	if (rawKey === "agy-quick" || rawKey === "agy-q") {
 		return (
 			<span className={cls} data-engine={rawKey} title={label} aria-label={ariaLabel} aria-hidden={ariaHidden}>
 				<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" fillRule="evenodd">

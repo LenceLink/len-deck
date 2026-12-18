@@ -264,7 +264,7 @@ export function syncAgyWakeupForConv(
 	const syncConvEngine = liveConv.engine || host.engine || host.driver?.id;
 	if (
 		!force &&
-		syncConvEngine === "agy" &&
+		(syncConvEngine === "agy" || syncConvEngine === "agy-q") &&
 		host.driver?.id === "agy" &&
 		host.driver.hasActiveSessionStream?.(liveConv.driverSessionId)
 	) {
@@ -636,7 +636,8 @@ export function reconcileAgyStatsFromMessages(
 ): boolean {
 	if (!conv || !Array.isArray(conv.messages) || conv.messages.length === 0) return false;
 	const convEngine = conv.engine || host.engine || host.driver?.id;
-	const isAgy = convEngine === "agy" || convEngine === "agy-acp" || convEngine === "agy-quick";
+	const isAgy =
+		convEngine === "agy" || convEngine === "agy-acp" || convEngine === "agy-quick" || convEngine === "agy-q";
 	if (!isAgy) return false;
 	const { stats: rebuilt } = buildAgyStatsFromMessages(conv.messages as unknown as AgyUiMessage[], conv.stats);
 	const nextTok = rebuilt.tokens;
@@ -693,10 +694,14 @@ export function watchAgyTranscript(
 	if (host.reconcileAgyStatsFromMessages(conv)) {
 		host.store.queueWrite(cwd, conv);
 	}
-	// 原生内核（engine === "agy"）采用单会话长驻流架构：由 AgyNativeDriver 唯一连接同步外部原生 TUI 状态，
+	// 原生内核（engine === "agy" / "agy-q"）采用单会话长驻流架构：由 AgyNativeDriver 唯一连接同步外部原生 TUI 状态，
 	// 进入前先清理同族引擎切换可能残留的旧 transcript watcher / live-bridge，彻底消除双路争写。
 	const convEngine = conv.engine || host.engine || host.driver?.id;
-	if (convEngine === "agy" && host.driver?.id === "agy" && typeof host.driver.attachExternalSession === "function") {
+	if (
+		(convEngine === "agy" || convEngine === "agy-q") &&
+		host.driver?.id === "agy" &&
+		typeof host.driver.attachExternalSession === "function"
+	) {
 		stopAgyLiveBridge(host, conv.id);
 		const watchers = watchersOf(host);
 		const staleWatcher = watchers.get(conv.id);

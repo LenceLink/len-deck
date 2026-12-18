@@ -84,6 +84,7 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
 	let agyServiceInstance: UniversalAgentService | null = null;
 	let agyAcpServiceInstance: UniversalAgentService | null = null;
 	let agyQuickServiceInstance: UniversalAgentService | null = null;
+	let agyQServiceInstance: UniversalAgentService | null = null;
 	let codebuddyAcpServiceInstance: UniversalAgentService | null = null;
 	let durableServiceInstance: DurableAgentService | null = null;
 	let wireEngineHooks: ((svc: EngineService) => void) | null = null;
@@ -169,6 +170,7 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
 		if (agyServiceInstance) list.push({ engine: "agy", service: agyServiceInstance });
 		if (agyAcpServiceInstance) list.push({ engine: "agy-acp", service: agyAcpServiceInstance });
 		if (agyQuickServiceInstance) list.push({ engine: "agy-quick", service: agyQuickServiceInstance });
+		if (agyQServiceInstance) list.push({ engine: "agy-q", service: agyQServiceInstance });
 		if (codebuddyAcpServiceInstance) list.push({ engine: "codebuddy-acp", service: codebuddyAcpServiceInstance });
 		if (durableServiceInstance) list.push({ engine: "durable", service: durableServiceInstance });
 		return list;
@@ -187,13 +189,14 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
 		};
 	}
 
-	/** 同一底层 agy CLI 的引擎组（agy / agy-acp / agy-quick）互通后台任务列表，切换模式不丢失观测 */
-	function wireAgySiblingBgHooks(svc: UniversalAgentService, engine: "agy" | "agy-acp" | "agy-quick"): void {
+	/** 同一底层 agy CLI 的引擎组（agy / agy-acp / agy-quick / agy-q）互通后台任务列表，切换模式不丢失观测 */
+	function wireAgySiblingBgHooks(svc: UniversalAgentService, engine: "agy" | "agy-acp" | "agy-quick" | "agy-q"): void {
 		const siblingInstances = (): UniversalAgentService[] => {
 			const list: UniversalAgentService[] = [];
 			if (engine !== "agy" && agyServiceInstance) list.push(agyServiceInstance);
 			if (engine !== "agy-acp" && agyAcpServiceInstance) list.push(agyAcpServiceInstance);
 			if (engine !== "agy-quick" && agyQuickServiceInstance) list.push(agyQuickServiceInstance);
+			if (engine !== "agy-q" && agyQServiceInstance) list.push(agyQServiceInstance);
 			return list;
 		};
 		svc.siblingBgTasksProvider = () => {
@@ -316,6 +319,43 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
 				wireAgySiblingBgHooks(agyQuickServiceInstance, "agy-quick");
 			}
 			return agyQuickServiceInstance;
+		}
+		if (engine === "agy-q") {
+			if (!agyQServiceInstance) {
+				// agy-q（原生内核极简模式）与 agy-quick 共享默认工作目录（~/lbrain/mode/quick），不存在时回退至 CWD
+				const envQuickDir = process.env.PI_WEB_AGY_QUICK_CWD?.trim();
+				const defaultQuickDir = join(homedir(), "lbrain", "mode", "quick");
+				const agyQuickCwd =
+					envQuickDir && existsSync(envQuickDir)
+						? resolve(envQuickDir)
+						: existsSync(defaultQuickDir)
+							? defaultQuickDir
+							: CWD;
+				agyQServiceInstance = new UniversalAgentService({
+					cwd: agyQuickCwd,
+					dataDir: DATA_DIR,
+					agentDir: getAgentDir(),
+					stateStore: sharedStateStore,
+					engine: "agy-q",
+					driverFactory: (cwd) => {
+						const fallbackQuickDir = existsSync(join(agyQuickCwd, ".agents", "agents", "quick-ask", "agent.md"))
+							? agyQuickCwd
+							: undefined;
+						return new AgyNativeDriver(cwd, {
+							agentDir: getAgentDir(),
+							dataDir: DATA_DIR,
+							quickAskMode: true,
+							quickAskFallbackDir: fallbackQuickDir,
+						});
+					},
+				});
+				for (let i = 0; i < sharedSocketCount; i++) agyQServiceInstance.noteSocketOpen();
+				if (sharedQuiesced) agyQServiceInstance.quiesce();
+				wireEngineHooks?.(agyQServiceInstance);
+				wireRunningRegistryHooks(agyQServiceInstance, "agy-q");
+				wireAgySiblingBgHooks(agyQServiceInstance, "agy-q");
+			}
+			return agyQServiceInstance;
 		}
 		if (engine === "durable") {
 			if (!durableServiceInstance) {

@@ -1709,7 +1709,11 @@ export class UniversalSession implements DispatchSession {
 				const steerAsQueueByCapability = this.driver?.capabilities?.steerAsQueue === true;
 				const forceFollowUp =
 					_queue === true ||
-					((this.engine === "agy" || this.engine === "agy-acp" || this.engine === "agy-quick") && !steerSettingOn) ||
+					((this.engine === "agy" ||
+						this.engine === "agy-acp" ||
+						this.engine === "agy-quick" ||
+						this.engine === "agy-q") &&
+						!steerSettingOn) ||
 					steerAsQueueByCapability;
 				if (forceFollowUp) {
 					this.sessionDrafts.delete(targetConv.id);
@@ -2042,7 +2046,11 @@ export class UniversalSession implements DispatchSession {
 					if (!sm) return;
 					this.recordStreamDeltaTiming(turn, conv, delta);
 					// 仅 agy 族（多步合并进同一条消息）记录块级开始/耗时；其它引擎沿用父消息时间
-					const isAgyFamily = turnDriver.id === "agy" || turnDriver.id === "agy-acp" || turnDriver.id === "agy-quick";
+					const isAgyFamily =
+						turnDriver.id === "agy" ||
+						turnDriver.id === "agy-acp" ||
+						turnDriver.id === "agy-quick" ||
+						turnDriver.id === "agy-q";
 					const lastBlock = sm.content.at(-1);
 					if (lastBlock?.type === "thinking") {
 						lastBlock.thinking += delta;
@@ -2144,7 +2152,10 @@ export class UniversalSession implements DispatchSession {
 					// agy 的 run_command 超时转后台或 schedule 定时器启动后 ACP 可能不推文本，启动轻量轮询同步 transcript.jsonl 的后台任务状态（启动与结束均及时推送）
 					if (
 						(toolName === "run_command" || toolName === "schedule") &&
-						(turnDriver.id === "agy" || turnDriver.id === "agy-acp" || turnDriver.id === "agy-quick")
+						(turnDriver.id === "agy" ||
+							turnDriver.id === "agy-acp" ||
+							turnDriver.id === "agy-quick" ||
+							turnDriver.id === "agy-q")
 					) {
 						// 每个会话只保留一个后台任务轮询：以前每次 run_command 各起一个 2.5s 定时器，
 						// 长会话里会累积成几十个并行轮询（各自全量读所有会话 transcript），直接把主线程 CPU 吃满。
@@ -2786,7 +2797,8 @@ export class UniversalSession implements DispatchSession {
 	private ensureAgyThinkingTimestamps(conv: UniversalConversation | undefined | null, cwd = this.cwd): void {
 		if (!conv?.driverSessionId || !Array.isArray(conv.messages) || conv.messages.length === 0) return;
 		const convEngine = conv.engine || this.engine || this.driver.id;
-		if (convEngine !== "agy" && convEngine !== "agy-acp" && convEngine !== "agy-quick") return;
+		if (convEngine !== "agy" && convEngine !== "agy-acp" && convEngine !== "agy-quick" && convEngine !== "agy-q")
+			return;
 		if (backfillAgyThinkingTimestamps(conv.messages, conv.driverSessionId) && !conv.isEphemeral) {
 			this.store.queueWrite(cwd, conv);
 		}
@@ -2848,7 +2860,8 @@ export class UniversalSession implements DispatchSession {
 		force = false,
 	): boolean {
 		const convEngine = conv.engine || this.engine || this.driver.id;
-		const isAgy = convEngine === "agy" || convEngine === "agy-acp" || convEngine === "agy-quick";
+		const isAgy =
+			convEngine === "agy" || convEngine === "agy-acp" || convEngine === "agy-quick" || convEngine === "agy-q";
 		const isCb = convEngine === "codebuddy-acp";
 		const isClaudeBili = (convEngine === "claude-code" || convEngine === "claude") && isBillionContextEnabled();
 		if (!conv.turnTiming || (!isAgy && !isCb && !isClaudeBili)) return false;
@@ -3524,7 +3537,10 @@ export class UniversalSession implements DispatchSession {
 		};
 		// 锁定本轮收尾时算出的 agySyncedStep 作为异步补刷上界，防止 350ms 内新触发的后台唤醒步被误并入旧消息 stepUsages
 		const turnMaxStepRef = { value: -1 };
-		if ((convEngine === "agy" || convEngine === "agy-acp" || convEngine === "agy-quick") && streamMsg) {
+		if (
+			(convEngine === "agy" || convEngine === "agy-acp" || convEngine === "agy-quick" || convEngine === "agy-q") &&
+			streamMsg
+		) {
 			// 汇总步骤明细中由 bili 代理内部循环产生的额外 token（agy 的 meta.usage 不含被覆盖的中间轮次）
 			const sumBiliStepTokens = (
 				steps?: Array<{
@@ -3768,7 +3784,11 @@ export class UniversalSession implements DispatchSession {
 		conv.lastThinking = turn.thinking;
 		const turnPermMode = turnDriver.currentPermissionMode?.();
 		if (turnPermMode) conv.lastPermissionMode = turnPermMode;
-		const isAgyEngine = turnDriver.id === "agy" || turnDriver.id === "agy-acp" || turnDriver.id === "agy-quick";
+		const isAgyEngine =
+			turnDriver.id === "agy" ||
+			turnDriver.id === "agy-acp" ||
+			turnDriver.id === "agy-quick" ||
+			turnDriver.id === "agy-q";
 		if (isAgyEngine && conv.driverSessionId && !conv.isEphemeral) {
 			const prevSyncedStep = typeof conv.agySyncedStep === "number" ? conv.agySyncedStep : -1;
 			const driverWithProjection = turnDriver as BaseAgentDriver & {
@@ -4088,7 +4108,8 @@ export class UniversalSession implements DispatchSession {
 			const convEngine = conv.engine || this.engine || turn.driver.id;
 			const sid = turn.driverSessionId ?? conv.driverSessionId;
 			const preSteerLive =
-				(convEngine === "agy" || convEngine === "agy-acp" || convEngine === "agy-quick") && sid
+				(convEngine === "agy" || convEngine === "agy-acp" || convEngine === "agy-quick" || convEngine === "agy-q") &&
+				sid
 					? findAgyTurnLiveUsage(sid, { preSteer: true })
 					: null;
 			const segUsage = preSteerLive?.turnUsage ?? conv.turnTiming?.turnUsage ?? conv.turnTiming?.lastRequestUsage;
@@ -4501,7 +4522,8 @@ export class UniversalSession implements DispatchSession {
 		const steerAsQueueByCapability = driver?.capabilities?.steerAsQueue === true;
 		const forceFollowUp =
 			queue === true ||
-			((this.engine === "agy" || this.engine === "agy-acp" || this.engine === "agy-quick") && !steerSettingOn) ||
+			((this.engine === "agy" || this.engine === "agy-acp" || this.engine === "agy-quick" || this.engine === "agy-q") &&
+				!steerSettingOn) ||
 			steerAsQueueByCapability;
 		if (forceFollowUp) {
 			this.sessionDrafts.delete(convId);
@@ -7941,7 +7963,8 @@ export class UniversalSession implements DispatchSession {
 		conv.messages.push(assistantMsg);
 
 		// 子代理思考块同样记录块级起止（仅 agy 族，与主对话保持一致）
-		const isAgySubDriver = subDriver.id === "agy" || subDriver.id === "agy-acp" || subDriver.id === "agy-quick";
+		const isAgySubDriver =
+			subDriver.id === "agy" || subDriver.id === "agy-acp" || subDriver.id === "agy-quick" || subDriver.id === "agy-q";
 		let activeSubThinking: UiThinkingBlock | null = null;
 		const finishSubThinking = () => {
 			if (
@@ -8356,7 +8379,13 @@ export class UniversalSession implements DispatchSession {
 		oldDriverSessionId: string | undefined,
 	): Promise<void> {
 		if (!oldDriverSessionId) return;
-		if (this.driver.id !== "agy" && this.driver.id !== "agy-acp" && this.driver.id !== "agy-quick") return;
+		if (
+			this.driver.id !== "agy" &&
+			this.driver.id !== "agy-acp" &&
+			this.driver.id !== "agy-quick" &&
+			this.driver.id !== "agy-q"
+		)
+			return;
 		const mirrorId = `agy-${oldDriverSessionId}`;
 		// 若当前会话自身就是导入的原生 agy-* 会话，不得将其自身标记删除
 		if (conv.id === mirrorId) return;

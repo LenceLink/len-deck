@@ -148,13 +148,20 @@ export function createWsEngineRoutes(deps: WsEngineRoutesDeps): WsEngineRoutes {
 						);
 					}
 				});
-			} else if (targetEngine === "agy" || targetEngine === "agy-acp" || targetEngine === "agy-quick") {
+			} else if (
+				targetEngine === "agy" ||
+				targetEngine === "agy-acp" ||
+				targetEngine === "agy-quick" ||
+				targetEngine === "agy-q"
+			) {
 				const label =
-					targetEngine === "agy-quick"
-						? "Antigravity (极简模式)"
-						: targetEngine === "agy-acp"
-							? "Antigravity (ACP)"
-							: "Antigravity";
+					targetEngine === "agy-q"
+						? "Antigravity (极简 · 原生)"
+						: targetEngine === "agy-quick"
+							? "Antigravity (极简模式)"
+							: targetEngine === "agy-acp"
+								? "Antigravity (ACP)"
+								: "Antigravity";
 				void resolveBrokerProbe().then((probe) => {
 					if (!probe.installed) {
 						nextCs.emitNotice(
@@ -290,13 +297,20 @@ export function createWsEngineRoutes(deps: WsEngineRoutesDeps): WsEngineRoutes {
 						"已热切换至 DSH 引擎（其他引擎后台会话保持运行，可随时切回）",
 						"Switched to DSH engine in-place (other background conversations keep running)",
 					);
-				} else if (targetEngine === "agy" || targetEngine === "agy-acp" || targetEngine === "agy-quick") {
+				} else if (
+					targetEngine === "agy" ||
+					targetEngine === "agy-acp" ||
+					targetEngine === "agy-quick" ||
+					targetEngine === "agy-q"
+				) {
 					const label =
-						targetEngine === "agy-quick"
-							? "Antigravity (极简模式)"
-							: targetEngine === "agy-acp"
-								? "Antigravity (ACP)"
-								: "Antigravity";
+						targetEngine === "agy-q"
+							? "Antigravity (极简 · 原生)"
+							: targetEngine === "agy-quick"
+								? "Antigravity (极简模式)"
+								: targetEngine === "agy-acp"
+									? "Antigravity (ACP)"
+									: "Antigravity";
 					void resolveSwitchProbe().then((probe) => {
 						if (!probe.installed) {
 							newCs.emitNotice(

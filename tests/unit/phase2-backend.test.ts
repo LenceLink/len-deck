@@ -36,6 +36,7 @@ const LEGACY_ENGINE_IDS = [
 	"agy",
 	"agy-acp",
 	"agy-quick",
+	"agy-q",
 	"durable",
 	"codebuddy-acp",
 ] as const;

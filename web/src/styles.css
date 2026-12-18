@@ -5821,7 +5821,8 @@
 	}
 	.lp-engine-glyph[data-engine="agy"],
 	.lp-engine-glyph[data-engine="agy-acp"],
-	.lp-engine-glyph[data-engine="agy-quick"] {
+	.lp-engine-glyph[data-engine="agy-quick"],
+	.lp-engine-glyph[data-engine="agy-q"] {
 		color: color-mix(in srgb, #a78bfa 86%, var(--text-dim));
 	}
 	.lp-engine-glyph[data-engine="codebuddy-acp"] {

@@ -317,8 +317,8 @@ export class UniversalSessionStore {
 		private readonly engine = "claude",
 	) {
 		if (!/^[a-zA-Z0-9_-]+$/.test(engine)) throw new Error("Invalid engine namespace");
-		// agy / agy-acp / agy-quick 共用同一个底层 Antigravity 会话存储目录，切换模式时历史与 uconv 会话完全互通
-		this.storageEngine = engine === "agy-acp" || engine === "agy-quick" ? "agy" : engine;
+		// agy / agy-acp / agy-quick / agy-q 共用同一个底层 Antigravity 会话存储目录，切换模式时历史与 uconv 会话完全互通
+		this.storageEngine = engine === "agy-acp" || engine === "agy-quick" || engine === "agy-q" ? "agy" : engine;
 		this.baseDir = join(dataDir, "universal-sessions", this.storageEngine);
 		this.sharedCache = getSharedCache(this.baseDir);
 		try {
@@ -331,9 +331,15 @@ export class UniversalSessionStore {
 		// agy-quick（极简模式）不参与共享，避免切换至 agy-quick 时将原生 agy 会话识别成 agy-quick（反之亦然）
 		if (convId?.startsWith("agy-")) {
 			if (this.engine === "agy" || this.engine === "agy-acp") {
-				return !storedEngine || storedEngine === "agy" || storedEngine === "agy-acp" || storedEngine === "agy-quick";
+				return (
+					!storedEngine ||
+					storedEngine === "agy" ||
+					storedEngine === "agy-acp" ||
+					storedEngine === "agy-quick" ||
+					storedEngine === "agy-q"
+				);
 			}
-			if (this.engine === "agy-quick") {
+			if (this.engine === "agy-quick" || this.engine === "agy-q") {
 				return false;
 			}
 		}

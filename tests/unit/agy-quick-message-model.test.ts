@@ -20,4 +20,12 @@ describe("formatMessageModelForEngine", () => {
 			"agy-acp/wb2api/deepseek-v4.1",
 		);
 	});
+
+	it("agy-q 将 agy/ 前缀替换为 agy-q/，并可被 normalizeModelForDriver 归一化回 agy 驱动", () => {
+		expect(formatMessageModelForEngine("agy/gemini-4-neon-medium", "agy-q")).toBe("agy-q/gemini-4-neon-medium");
+		const map = new Map();
+		expect(normalizeModelForDriver("agy-q/gemini-4-neon-medium", "agy", map, (m) => m)).toBe(
+			"agy/gemini-4-neon-medium",
+		);
+	});
 });

@@ -156,11 +156,16 @@ async function scanUniversalDir(
 		const fallbackCwd = hashToCwd.get(dirName);
 		const convCwd = conv.cwd || fallbackCwd;
 		const rawEngine = (conv.engine as EngineId | undefined) || engine;
-		// 原生 agy-* 会话归属 agy 编码引擎，修正旧版可能误写入的 agy-quick 归属
+		// 原生 agy-* 会话归属 agy 编码引擎，修正旧版可能误写入的 agy-quick / agy-q 归属
 		const convEngine: EngineId =
-			conv.id?.startsWith("agy-") && rawEngine === "agy-quick" ? ("agy" as EngineId) : rawEngine;
+			conv.id?.startsWith("agy-") && (rawEngine === "agy-quick" || rawEngine === "agy-q")
+				? ("agy" as EngineId)
+				: rawEngine;
 		if (!conv.id || !convCwd) continue;
-		if (convEngine !== engine && !(engine === "agy" && (convEngine === "agy-acp" || convEngine === "agy-quick"))) {
+		if (
+			convEngine !== engine &&
+			!(engine === "agy" && (convEngine === "agy-acp" || convEngine === "agy-quick" || convEngine === "agy-q"))
+		) {
 			continue;
 		}
 		if (conv.isEphemeral) continue;
@@ -192,8 +197,8 @@ async function scanUniversalDir(
 			byRealEngine.set(eng, arr);
 		}
 		if (engine === "agy") {
-			// agy / agy-acp / agy-quick 共用目录，启动时强制以 JSON 内记录的真实 engine 同步，清理历史跨引擎重复索引
-			for (const eng of ["agy", "agy-acp", "agy-quick"] as const) {
+			// agy / agy-acp / agy-quick / agy-q 共用目录，启动时强制以 JSON 内记录的真实 engine 同步，清理历史跨引擎重复索引
+			for (const eng of ["agy", "agy-acp", "agy-quick", "agy-q"] as const) {
 				index.syncEngineSessions(eng, cwd, byRealEngine.get(eng) ?? []);
 			}
 		} else {

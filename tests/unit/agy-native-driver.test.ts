@@ -1,3 +1,4 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -2098,6 +2099,60 @@ describe("AgyNativeDriver", () => {
 			expect(delegateMock.dispose).toHaveBeenCalledTimes(1);
 		} finally {
 			setAgyMagpieDualRoute(prevDualRoute);
+		}
+	});
+
+	it("quickAskMode 按当前目录 → quickAskFallbackDir 优先级动态解析 agentPath", async () => {
+		const root = mkdtempSync(join(tmpdir(), "agy-native-quick-"));
+		const dirWithLocal = join(root, "proj-local");
+		const dirNoLocal = join(root, "proj-plain");
+		const fallbackDir = join(root, "fallback-quick");
+		const localAgentMd = join(dirWithLocal, ".agents", "agents", "quick-ask", "agent.md");
+		const fallbackAgentMd = join(fallbackDir, ".agents", "agents", "quick-ask", "agent.md");
+		mkdirSync(join(dirWithLocal, ".agents", "agents", "quick-ask"), { recursive: true });
+		mkdirSync(dirNoLocal, { recursive: true });
+		mkdirSync(join(fallbackDir, ".agents", "agents", "quick-ask"), { recursive: true });
+		writeFileSync(localAgentMd, "---\nname: quick-ask\n---\n");
+		writeFileSync(fallbackAgentMd, "---\nname: quick-ask\n---\n");
+
+		const startCascade = vi.fn().mockResolvedValue("cid-quick-1");
+		const client = {
+			startCascade,
+			getModelConfigData: vi.fn().mockResolvedValue({ clientModelConfigs: [] }),
+			streamAgentState: vi.fn(),
+			sendCascadeUserMessage: vi.fn(),
+			cancelInvocation: vi.fn(),
+			handleUserInteraction: vi.fn(),
+			revertToStep: vi.fn(),
+			getSlashCommands: vi.fn(),
+			forkConversation: vi.fn(),
+			getModelResponse: vi.fn(),
+			requestAgentQuota: vi.fn(),
+			getPermissionSettings: vi.fn(),
+			updatePermissionSettings: vi.fn(),
+		} as unknown as AgyConnectClient;
+
+		const driver = new AgyNativeDriver(dirWithLocal, {
+			client,
+			quickAskMode: true,
+			quickAskFallbackDir: fallbackDir,
+		});
+		try {
+			await driver.createSession();
+			expect(startCascade).toHaveBeenLastCalledWith([expect.stringContaining("proj-local")], {
+				agentPath: localAgentMd,
+				customAgentSpec: undefined,
+			});
+
+			driver.setCwd(dirNoLocal);
+			await driver.createSession();
+			expect(startCascade).toHaveBeenLastCalledWith([expect.stringContaining("proj-plain")], {
+				agentPath: fallbackAgentMd,
+				customAgentSpec: undefined,
+			});
+		} finally {
+			driver.dispose();
+			rmSync(root, { recursive: true, force: true });
 		}
 	});
 });

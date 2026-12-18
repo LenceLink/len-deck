@@ -507,7 +507,7 @@ export const ChatInput = memo(function ChatInput({
 	const canSteer = Boolean(
 		capabilities.steer !== false &&
 		!isDsh &&
-		((engine !== "agy-acp" && engine !== "agy-quick" && engine !== "agy") || agySteerOnSend),
+		((engine !== "agy-acp" && engine !== "agy-quick" && engine !== "agy-q" && engine !== "agy") || agySteerOnSend),
 	);
 	// 目标靶心按钮：保留在主组件渲染（并作为节点下传给工具栏），保证 buttons 结构单源。
 	const showGoalToggle = !groupDevices && goalModeEnabled && !goalActive;

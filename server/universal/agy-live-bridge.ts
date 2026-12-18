@@ -201,7 +201,14 @@ export function canUseAgyLiveBridge(
 	if (!conv?.driverSessionId || conv.isEphemeral || host.disposed) return false;
 	if (!conv.id.startsWith("agy-")) return false;
 	if (host.driver?.id === "agy-acp") return false;
-	if (host.engine === "agy-quick" || conv.engine === "agy-quick" || conv.engine === "agy-acp") return false;
+	if (
+		host.engine === "agy-quick" ||
+		host.engine === "agy-q" ||
+		conv.engine === "agy-quick" ||
+		conv.engine === "agy-q" ||
+		conv.engine === "agy-acp"
+	)
+		return false;
 	return true;
 }
 

@@ -179,7 +179,8 @@ export function recordOptimisticQueueAdd(
 		return { tracker, state };
 	}
 
-	const agyEngine = opts.engine === "agy-acp" || opts.engine === "agy-quick" || opts.engine === "agy";
+	const agyEngine =
+		opts.engine === "agy-acp" || opts.engine === "agy-quick" || opts.engine === "agy-q" || opts.engine === "agy";
 	const steerSupported =
 		state?.engineCapabilities?.steer !== false &&
 		opts.engine !== "dsh" &&

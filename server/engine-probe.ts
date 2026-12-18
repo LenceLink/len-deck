@@ -98,6 +98,18 @@ const engineRegistry = new Map<string, EngineEntry>([
 		},
 	],
 	[
+		"agy-q",
+		{
+			status: {
+				id: "agy-q",
+				installed: false,
+			},
+			probedAt: 0,
+			updating: false,
+			uninstalling: false,
+		},
+	],
+	[
 		"codebuddy-acp",
 		{
 			status: {
@@ -304,7 +316,7 @@ export async function probeEngine(id: string, force = false): Promise<EngineStat
 			};
 		} else if (id === "durable") {
 			result = await probeDurable(force);
-		} else if (id === "agy" || id === "agy-acp" || id === "agy-quick") {
+		} else if (id === "agy" || id === "agy-acp" || id === "agy-quick" || id === "agy-q") {
 			const probe = await probeEngineCliVersion("agy");
 			result = {
 				id,

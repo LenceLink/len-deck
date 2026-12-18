@@ -182,8 +182,12 @@ export class MultiEngineBroker {
 				if (this.activeEngine !== "agy-acp" && e === "agy-acp" && !hiddenSet.has("agy")) return false;
 				return true;
 			})
-			// agy-quick 独立路径但非编码主路径，放队列末尾预挂载，优先保证主力引擎即时热切换
-			.sort((a, b) => (a === "agy-quick" ? 1 : b === "agy-quick" ? -1 : 0));
+			// agy-quick / agy-q 独立路径但非编码主路径，放队列末尾预挂载，优先保证主力引擎即时热切换
+			.sort((a, b) => {
+				const aQuick = a === "agy-quick" || a === "agy-q";
+				const bQuick = b === "agy-quick" || b === "agy-q";
+				return aQuick === bQuick ? 0 : aQuick ? 1 : -1;
+			});
 		const mountOne = async (engine: EngineId): Promise<void> => {
 			if (this.disposed || this.attached.has(engine)) return;
 			try {

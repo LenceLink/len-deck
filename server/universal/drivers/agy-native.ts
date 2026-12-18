@@ -6,8 +6,9 @@
  * - 预留 `agentPath` / `customAgentSpec`，供后续 `agy-quick` 复用同一驱动；
  * - `dispose()` 仅释放本驱动持有的流订阅与本地缓存，绝不关闭或杀掉共享 `agy server`。
  */
+import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
-import { isAbsolute, resolve as resolvePath } from "node:path";
+import { isAbsolute, join, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
 import type {
 	PromptAttachment,
@@ -56,11 +57,15 @@ import {
 	stripAgyEnginePrefix,
 	type AgyUsageData,
 } from "./agy.js";
-import { AgyAcpDriver } from "./agy-acp.js";
+import { AgyAcpDriver, ensureAgyQuickAskDir } from "./agy-acp.js";
 
 export interface AgyNativeDriverOptions {
-	/** 预留给后续 agy-quick 接入的自定义 agent.md 路径 */
+	/** 显式指定的自定义 agent.md 路径（优先级高于 quickAskMode 自动解析） */
 	agentPath?: string;
+	/** 是否以极简模式（quick-ask）启动：优先读取当前目录 .agents/agents/quick-ask/agent.md，其次 quickAskFallbackDir，最后兜底零工具目录 */
+	quickAskMode?: boolean;
+	/** 极简模式兜底配置目录（通常为 ~/lbrain/mode/quick） */
+	quickAskFallbackDir?: string;
 	/** 预留给后续 agy-quick 接入的结构化 customAgentSpec */
 	customAgentSpec?: Record<string, unknown>;
 	/** 路由键（默认 "official"，预留给 Magpie 双路） */
@@ -633,12 +638,31 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		return Boolean(resolveAgyGeminiRoute(bare).geminiDir);
 	}
 
+	/** 解析极简模式或显式配置对应的 agent.md 路径（支持切换 cwd 后动态生效） */
+	private resolveAgentPath(): string | undefined {
+		if (this.options.agentPath) return this.options.agentPath;
+		if (!this.options.quickAskMode) return undefined;
+		const localAgentMd = join(this.cwd, ".agents", "agents", "quick-ask", "agent.md");
+		if (existsSync(localAgentMd)) return localAgentMd;
+		if (this.options.quickAskFallbackDir) {
+			const fallbackAgentMd = join(this.options.quickAskFallbackDir, ".agents", "agents", "quick-ask", "agent.md");
+			if (existsSync(fallbackAgentMd)) return fallbackAgentMd;
+		}
+		return join(ensureAgyQuickAskDir(), ".agents", "agents", "quick-ask", "agent.md");
+	}
+
 	/** 懒加载并同步 Magpie 双路委托驱动（通过 AgyAcpDriver 的 `--gemini-dir .gemini-magpie` 隔离通道执行） */
 	private ensureMagpieDelegate(): AgyAcpDriver {
 		if (!this.magpieDelegate) {
 			const delegate = this.options.createMagpieDelegate
 				? this.options.createMagpieDelegate(this.cwd, { agentDir: this.agentDir, dataDir: this.dataDir })
-				: new AgyAcpDriver(this.cwd, { agentDir: this.agentDir, dataDir: this.dataDir });
+				: new AgyAcpDriver(this.cwd, {
+						agentDir: this.agentDir,
+						dataDir: this.dataDir,
+						...(this.options.quickAskMode
+							? { extraArgs: ["--agent", "quick-ask"], quickAskDir: this.options.quickAskFallbackDir }
+							: {}),
+					});
 			delegate.setPermissionMode(this.permissionMode);
 			delegate.setThinkingLevel(this.thinkingLevel);
 			if (this.systemPromptAppendix) delegate.setSystemPromptAppendix(this.systemPromptAppendix);
@@ -757,7 +781,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		}
 		const workspaceUri = pathToFileURL(this.cwd).href;
 		const cascadeId = await this.client.startCascade([workspaceUri], {
-			agentPath: this.options.agentPath,
+			agentPath: this.resolveAgentPath(),
 			customAgentSpec: this.buildCustomAgentSpec(),
 		});
 		this.activeSessionId = cascadeId;
