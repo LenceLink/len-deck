@@ -103,6 +103,7 @@ describe("universal engine session list identity", () => {
 		expect(row.cwd).toBe(cwd);
 		const open = convs!.conversations.find((c) => c.id === row.sessionId);
 		expect(open?.sessionId).toBe(row.sessionId);
+		expect(open?.sessionFile).toBe(row.sessionId);
 		session.dispose();
 	});
 
@@ -153,8 +154,13 @@ describe("universal engine session list identity", () => {
 			expect(push).toBeTruthy();
 			const parent = push!.conversations.find((c) => c.id === "uconv-parent");
 			const child = push!.conversations.find((c) => c.id === "subconv-child");
-			expect(parent).toMatchObject({ cwd: other, rowKind: "open", isSubagent: false });
-			expect(child).toMatchObject({ cwd: other, isSubagent: true, parentId: "uconv-parent" });
+			expect(parent).toMatchObject({ cwd: other, rowKind: "open", isSubagent: false, sessionFile: "uconv-parent" });
+			expect(child).toMatchObject({
+				cwd: other,
+				isSubagent: true,
+				parentId: "uconv-parent",
+				sessionFile: "subconv-child",
+			});
 		} finally {
 			session.dispose();
 		}

@@ -19,7 +19,7 @@ function makeFakeConv(id: string, sessionFile: string, isStreaming: boolean, ses
 }
 
 describe("跨客户端流式对话自动共享与持续同屏（不再流式结束自动踢回）", () => {
-	it("Pi 引擎：另一客户端正在流式输出同一 sessionFile 时自动进入可写共享，回合结束后保持同屏不踢回", () => {
+	it("Pi 引擎：另一客户端正在流式输出同一 sessionFile 时自动进入只读观战，回合结束后保持同屏不踢回", () => {
 		const service = fakeAgentService();
 		const clients = service.clients as Map<string, any>;
 
@@ -55,7 +55,7 @@ describe("跨客户端流式对话自动共享与持续同屏（不再流式结�
 		const sent: ServerMessage[] = [];
 		const attached = service.tryAttachStreamingSession("viewer-phone", sessionFile, (m: ServerMessage) => sent.push(m));
 		expect(attached).toBe(true);
-		expect(service.sharedConversationTarget("viewer-phone")?.readOnly).toBe(false);
+		expect(service.sharedConversationTarget("viewer-phone")?.readOnly).toBe(true);
 		// 挂载共享视图后立即结束前端 session transition 进度浮条，避免卡在 26%
 		expect(sent).toHaveLength(1);
 		expect(sent[0]).toMatchObject({
@@ -66,7 +66,7 @@ describe("跨客户端流式对话自动共享与持续同屏（不再流式结�
 			progress: 100,
 		});
 
-		// 1) 宿主正在流式输出：推送可写 sharedConversation 快照（不带 readOnly: true）
+		// 1) 宿主正在流式输出：推送只读 sharedConversation 快照（带 readOnly: true）
 		subscriber!({
 			type: "snapshot",
 			state: { clientId: "owner-pc", isStreaming: true, messages: [] } as any,
@@ -76,6 +76,7 @@ describe("跨客户端流式对话自动共享与持续同屏（不再流式结�
 		expect((sent[1] as any).state.sharedConversation).toEqual({
 			owner: "owner-pc",
 			conversationId: "c1",
+			readOnly: true,
 		});
 
 		// 2) 宿主回合结束（isStreaming=false）：阶段 1 起持续同屏，不再自动释放回旧会话
@@ -291,7 +292,7 @@ describe("跨客户端流式对话自动共享与持续同屏（不再流式结�
 				(m) =>
 					m.type === "snapshot" &&
 					m.state.sharedConversation?.owner === "owner-pc" &&
-					!m.state.sharedConversation?.readOnly,
+					m.state.sharedConversation?.readOnly === true,
 			),
 		).toBe(true);
 	});
@@ -352,7 +353,7 @@ describe("跨客户端流式对话自动共享与持续同屏（不再流式结�
 				(m) =>
 					m.type === "snapshot" &&
 					m.state.sharedConversation?.owner === "owner-pc" &&
-					!m.state.sharedConversation?.readOnly,
+					m.state.sharedConversation?.readOnly === true,
 			),
 		).toBe(true);
 	});

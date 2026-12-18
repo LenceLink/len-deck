@@ -144,6 +144,7 @@ export class UniversalAgentService implements EngineService {
 						pluginCommandsProvider: () => this.pluginCommandsProvider?.() ?? [],
 						onQuit: () => this.onQuit?.() ?? false,
 						findStreamingPeer: (cwd, convId) => this.findStreamingPeer(clientId, cwd, convId),
+						ensurePeerRoomViewer: (convId) => this.ensurePeerRoomViewer(clientId, convId),
 						listPeerStreamingTurns: () => this.listPeerStreamingTurns(clientId),
 						notifyPeerViewers: (cwd, convId, opts) => this.notifyPeerViewers(clientId, cwd, convId, opts),
 						broadcastPeerDelta: (cwd, convId, msg) => this.broadcastPeerDelta(clientId, cwd, convId, msg),
@@ -339,15 +340,27 @@ export class UniversalAgentService implements EngineService {
 			room = hub.findRoom({ conversationId: openedId || conversationId, sessionFile, sessionId, cwd: targetCwd });
 			if (!room) return fail("目标会话不存在或已结束", "The target conversation no longer exists or has ended.");
 		}
-		// 未显式指定模式时优先沿用同一 Room 上已选择的模式（重复点击不重置已解锁的可写权限）
-		const prevView = hub.viewerOf(viewerClientId);
-		const mode: RoomAttachMode =
-			target.mode ??
-			(prevView?.roomId === room.meta.roomId && prevView.mode ? prevView.mode : room.meta.defaultAttachMode);
 		const ownerId = room.payload?.ownerClientId ?? "";
 		const ownerSession = ownerId ? this.sessions.get(ownerId) : undefined;
 		const convId = room.payload?.convId ?? room.meta.roomId;
 		const ownerConv = ownerSession && !ownerSession.isDisposed ? ownerSession.findRoomConversation(convId) : undefined;
+		// 对端正在运行该会话时默认只读观战；空闲会话沿用 Room 默认模式
+		const peerLive = Boolean(
+			ownerId &&
+			ownerId !== viewerClientId &&
+			ownerSession &&
+			!ownerSession.isDisposed &&
+			ownerSession.isConvStreamingLocal(convId),
+		);
+		// 未显式指定模式时优先沿用同一 Room 上已选择的模式（重复点击不重置已解锁的可写权限）
+		const prevView = hub.viewerOf(viewerClientId);
+		const mode: RoomAttachMode =
+			target.mode ??
+			(prevView?.roomId === room.meta.roomId && prevView.mode
+				? prevView.mode
+				: peerLive
+					? "ro"
+					: room.meta.defaultAttachMode);
 		const roomCwd = room.meta.cwd || ownerConv?.cwd || targetCwd;
 		// 目标在不同目录且目录存在：先切 cwd 再切会话，避免文件树/SCM 停留在旧项目
 		if (roomCwd && normalizePathKey(roomCwd) !== normalizePathKey(viewerSession.currentCwd) && existsSync(roomCwd)) {
@@ -499,6 +512,30 @@ export class UniversalAgentService implements EngineService {
 				session.syncExternalConversation(cwd, convId, kind);
 			} catch {}
 		}
+	}
+
+	/**
+	 * 确保正在通过 peer 镜像观看对端流式会话的客户端已登记为该 Room 的订阅者（默认只读）。
+	 * 已附着同一 Room 时保留用户当前选择的模式，不把解锁后的 rw 重置回 ro。
+	 */
+	private ensurePeerRoomViewer(viewerClientId: string, convId: string): void {
+		if (!viewerClientId || !convId) return;
+		const session = this.sessions.get(viewerClientId);
+		if (!session || session.isDisposed) return;
+		const hub = this.roomHub;
+		hub.syncFromSessions();
+		const room = hub.registry.getRoom(convId) ?? hub.findRoom({ conversationId: convId });
+		if (!room) return;
+		if (hub.viewerOf(viewerClientId)?.roomId === room.meta.roomId) return;
+		const ownerId = room.payload?.ownerClientId ?? "";
+		if (!ownerId || ownerId === viewerClientId) return;
+		hub.attachViewer(
+			room.meta.roomId,
+			viewerClientId,
+			"ro",
+			(msg) => session.emitToClient(msg),
+			hub.viewSeqOf(viewerClientId),
+		);
 	}
 
 	/** 查找正在对指定 convId 进行本地流式生成的其他客户端宿主会话（含宿主已切去其他目录但挂在 bgTurns 里的轮次） */

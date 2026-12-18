@@ -173,6 +173,8 @@ export async function refreshSessions(host: UniversalSessionListHost, _opts?: { 
 				isSubagent: Boolean(c.isSubagent),
 				pinned: Boolean(c.pinned),
 				sessionId: c.id,
+				// 与快照 sessionFile: conv.id 对齐，供左栏共享查看态下匹配运行中行高亮
+				sessionFile: c.id,
 				createdAt: c.createdAt,
 				modified: c.updatedAt,
 				rowKind: conversationRowKind({
@@ -258,6 +260,7 @@ export async function refreshSessions(host: UniversalSessionListHost, _opts?: { 
 			isSubagent: Boolean(conv.isSubagent),
 			pinned: Boolean(conv.pinned),
 			sessionId: conv.id,
+			sessionFile: conv.id,
 			modified: conv.updatedAt,
 			// 与同 cwd 分支一致：父节点因为有子代理而强制自占一行（forceOpen）
 			rowKind: conversationRowKind({ forceOpen: true }),
@@ -296,6 +299,7 @@ export async function refreshSessions(host: UniversalSessionListHost, _opts?: { 
 				isSubagent: Boolean(item.conv.isSubagent),
 				pinned: Boolean(item.conv.pinned),
 				sessionId: item.conv.id,
+				sessionFile: item.conv.id,
 				modified: item.conv.updatedAt,
 				rowKind: "open",
 				...(parentId ? { parentId } : {}),

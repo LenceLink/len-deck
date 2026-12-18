@@ -319,11 +319,21 @@ export class AgentService implements EngineService {
 			const owner = this.clients.get(ownerId);
 			const conv = owner?.getConversation?.(convId);
 			if (owner && conv) {
+				// 对端正在运行该会话时默认只读观战；空闲会话沿用 Room 默认模式
+				const peerLive = Boolean(
+					ownerId !== viewerClientId &&
+					typeof owner.conversationStreaming === "function" &&
+					owner.conversationStreaming(conv),
+				);
 				// 未显式指定模式时优先沿用同一 Room 上已选择的模式（重复点击不重置已解锁的可写权限）
 				const prevView = hub.viewerOf(viewerClientId);
 				const mode: RoomAttachMode =
 					target.mode ??
-					(prevView?.roomId === room.meta.roomId && prevView.mode ? prevView.mode : room.meta.defaultAttachMode);
+					(prevView?.roomId === room.meta.roomId && prevView.mode
+						? prevView.mode
+						: peerLive
+							? "ro"
+							: room.meta.defaultAttachMode);
 				if (ownerId === viewerClientId) {
 					// 自己的会话：解除共享绑定后直接切过去，快照回传 readOnly: false
 					const viewerCs = this.clients.get(viewerClientId);
@@ -1568,11 +1578,10 @@ export class AgentService implements EngineService {
 		} else {
 			cs.attachSink(send);
 			if (autoWatchStreaming) {
-				const watchConv = this.clients.get(autoWatchStreaming.clientId)?.getConversation(autoWatchStreaming.convId);
-				const readOnly = autoWatchStreaming.clientId.startsWith("pi-delegate-") || Boolean(watchConv?.isSubagent);
+				// 对端正在流式输出：默认只读观战，可经 set_room_mode 解锁；
 				// 多轮持续同屏：自动挂载后也不在流式结束瞬间踢回旧会话
 				this.openSharedConversation(clientId, autoWatchStreaming.clientId, autoWatchStreaming.convId, sendShared, {
-					readOnly,
+					readOnly: true,
 				});
 			} else {
 				this.resumeSharedConversation(clientId, sendShared);

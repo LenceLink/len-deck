@@ -562,6 +562,8 @@ export class UniversalSession implements DispatchSession {
 	/** 当前前台 `this.driver` 所属的槽位键 */
 	private activeDriverSlotKey = "";
 	private readonly findStreamingPeer?: (cwd: string, convId: string) => UniversalSession | undefined;
+	/** 对端正在流式运行当前会话时，确保本端登记为该 Room 的只读观战订阅者（供 set_room_mode 切换）。 */
+	private readonly ensurePeerRoomViewer?: (convId: string) => void;
 	private readonly listPeerStreamingTurns?: () => Array<{ cwd: string; conv: UniversalConversation }>;
 	private readonly notifyPeerViewers?: (
 		cwd: string,
@@ -619,6 +621,7 @@ export class UniversalSession implements DispatchSession {
 		pluginCommandsProvider?: () => PluginCommandDef[];
 		onQuit?: () => boolean;
 		findStreamingPeer?: (cwd: string, convId: string) => UniversalSession | undefined;
+		ensurePeerRoomViewer?: (convId: string) => void;
 		listPeerStreamingTurns?: () => Array<{ cwd: string; conv: UniversalConversation }>;
 		notifyPeerViewers?: (
 			cwd: string,
@@ -646,6 +649,7 @@ export class UniversalSession implements DispatchSession {
 		restoreConversationPermissionMode(this.permModeCtx());
 		this.driverFactory = opts.driverFactory;
 		this.findStreamingPeer = opts.findStreamingPeer;
+		this.ensurePeerRoomViewer = opts.ensurePeerRoomViewer;
 		this.listPeerStreamingTurns = opts.listPeerStreamingTurns;
 		this.notifyPeerViewers = opts.notifyPeerViewers;
 		this.broadcastPeerDelta = opts.broadcastPeerDelta;
@@ -1211,6 +1215,11 @@ export class UniversalSession implements DispatchSession {
 		return this.sinks.size;
 	}
 
+	/** 向本客户端所有 sink 发送消息（供 Room 注册表单播/自动附着使用）。 */
+	public emitToClient(msg: ServerMessage): void {
+		this.send(msg);
+	}
+
 	private send(msg: ServerMessage): void {
 		for (const sink of this.sinks) {
 			try {
@@ -1324,6 +1333,13 @@ export class UniversalSession implements DispatchSession {
 		const localStreaming = (!this.turnConvId || this.turnConvId === conv.id) && this.isStreaming;
 		const peerOwner = !localStreaming ? this.findStreamingPeer?.(this.cwd, conv.id) : undefined;
 		const peerLive = peerOwner?.getLiveTurnSnapshotForPeer(conv.id) ?? null;
+		// 对端正在流式运行当前会话：发送本帧前先确保本端已登记为只读 Room 订阅者，
+		// 使首帧快照即带 readOnly=true，且后续 set_room_mode 可正常切换。
+		if (peerOwner && peerLive) {
+			try {
+				this.ensurePeerRoomViewer?.(conv.id);
+			} catch {}
+		}
 		const viewingOtherDuringBgTurn = Boolean(this.isStreaming && this.turnConvId && this.turnConvId !== conv.id);
 		const convModelId = this.resolveConversationModelId(conv);
 		const viewedModelId = peerLive?.model

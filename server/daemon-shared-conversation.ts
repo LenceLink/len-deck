@@ -158,9 +158,9 @@ export function tryAttachStreamingSession<C extends SharedClient>(
 		);
 	}
 	if (!owner) return false;
-	// 子代理与委派会话同样允许直接发送与停止，不再强制只读
-	const readOnly = false;
+	// 对端正在流式输出：默认只读观战，用户可经 set_room_mode 解锁为可写；
 	// 多轮持续同屏：流式结束后不再自动踢回旧会话（仅在用户主动切换/关闭或持有方销毁时解除附着）
+	const readOnly = true;
 	const ok = host.openSharedConversation(viewerClientId, owner.clientId, owner.convId, send, {
 		readOnly,
 	});

@@ -357,12 +357,6 @@ export class UniversalRoomHub {
 		return this.registry.unicast(roomId, clientId, msg);
 	}
 
-	/** 仅记录客户端当前权限模式（Room 尚未订阅时的兑底，保证只读开关不静默失效）。 */
-	setViewerMode(clientId: string, roomId: string | undefined, mode: RoomAttachMode): void {
-		const prev = this.viewers.get(clientId) ?? {};
-		this.viewers.set(clientId, { ...prev, ...(roomId ? { roomId } : {}), mode });
-	}
-
 	/** 客户端切换会话时同步退订旧 Room（目标仍是当前附着 Room 时保持订阅）。 */
 	onConversationSwitched(clientId: string, convId: string): void {
 		const view = this.viewers.get(clientId);

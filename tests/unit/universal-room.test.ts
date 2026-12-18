@@ -322,4 +322,77 @@ describe("Universal 全局会话 Room（阶段 3）", () => {
 			await service.disposeAll();
 		}
 	});
+
+	it("B 经 switch_conversation 观看对端流式会话时自动登记为只读订阅者，setRoomMode 可切换且不被快照重置", async () => {
+		const pending: Array<{ sink: { onTurnComplete: () => void } }> = [];
+		const service = new UniversalAgentService({
+			cwd: root,
+			dataDir: root,
+			agentDir: root,
+			engine: "agy-acp",
+			driverFactory: (cwd) => {
+				const drv = new MockAgentDriver(cwd);
+				// 挂起 sendPrompt，模拟对端会话持续流式运行
+				drv.sendPrompt = async (_text, _attachments, sink) => {
+					pending.push({ sink });
+				};
+				return drv;
+			},
+		});
+		const sentA: ServerMessage[] = [];
+		const sentB: ServerMessage[] = [];
+		const sentC: ServerMessage[] = [];
+		try {
+			const sessionA = (await service.attach("A", (m) => sentA.push(m))) as unknown as {
+				newChat: () => Promise<boolean>;
+				activeConversationId: () => string;
+				prompt: (text: string) => Promise<void>;
+			};
+			await sessionA.newChat();
+			const convId = sessionA.activeConversationId();
+			const pA = sessionA.prompt("owner task");
+			for (let i = 0; i < 100 && pending.length === 0; i++) {
+				await new Promise((r) => setTimeout(r, 0));
+			}
+			expect(pending).toHaveLength(1);
+
+			const sessionB = (await service.attach("B", (m) => sentB.push(m))) as unknown as {
+				switchConversation: (id: string) => Promise<void>;
+				flushSnapshot: (force?: boolean) => void;
+			};
+			sentB.length = 0;
+			await sessionB.switchConversation(convId);
+			const snapB1 = lastSnapshot(sentB);
+			expect(snapB1.state.sharedConversation).toEqual({ owner: "A", conversationId: convId });
+			expect(snapB1.state.readOnly).toBe(true);
+			expect((service as any).roomHub.registry.getRoom(convId)?.subscribers.get("B")?.mode).toBe("ro");
+
+			// 切换为可写后生效，后续快照不会把已解锁的 rw 重置回 ro
+			sentB.length = 0;
+			expect(service.setRoomMode("B", convId, "rw")).toBe(true);
+			expect(lastSnapshot(sentB).state.readOnly).toBe(false);
+			expect((service as any).roomHub.registry.getRoom(convId)?.subscribers.get("B")?.mode).toBe("rw");
+			sentB.length = 0;
+			sessionB.flushSnapshot(true);
+			expect(lastSnapshot(sentB).state.readOnly).toBe(false);
+
+			// 再切回只读仍可正常生效
+			sentB.length = 0;
+			expect(service.setRoomMode("B", convId, "ro")).toBe(true);
+			expect(lastSnapshot(sentB).state.readOnly).toBe(true);
+
+			// 新客户端 attach_conversation 附着同一流式会话默认只读
+			await service.attach("C", (m) => sentC.push(m));
+			sentC.length = 0;
+			expect(await service.attachConversation("C", { conversationId: convId, viewSeq: 5 }, (m) => sentC.push(m))).toBe(
+				true,
+			);
+			expect(lastSnapshot(sentC).state.readOnly).toBe(true);
+
+			pending[0]?.sink.onTurnComplete();
+			await pA;
+		} finally {
+			await service.disposeAll();
+		}
+	});
 });

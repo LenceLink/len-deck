@@ -263,13 +263,13 @@ describe("Pi 跨客户端非独占流式转圈同步（piElsewhereEnabled=false�
 		// 1. 通过 peer:<owner>:<convId> 命中（阶段 1 起不再因流式结束自动踢人）
 		expect(svc.tryAttachStreamingSession("viewer", "", send, "peer:owner:c_owner_no_sid")).toBe(true);
 		expect(svc.openSharedConversation).toHaveBeenLastCalledWith("viewer", "owner", "c_owner_no_sid", send, {
-			readOnly: false,
+			readOnly: true,
 		});
 
 		// 2. 通过本端空闲 convId 命中对端同文件流式宿主
 		expect(svc.tryAttachStreamingSession("viewer", "", send, "c_local_idle")).toBe(true);
 		expect(svc.openSharedConversation).toHaveBeenLastCalledWith("viewer", "owner", "c_owner_1", send, {
-			readOnly: false,
+			readOnly: true,
 		});
 
 		// 3. 本端自己就在流式跑时不抢占，返回 false 走本端 switchConversation

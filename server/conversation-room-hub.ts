@@ -321,12 +321,6 @@ export class ConversationRoomHub {
 		return true;
 	}
 
-	/** 仅记录客户端当前权限模式（Room 尚未登记时的兑底，保证只读开关不静默失效）。 */
-	setViewerMode(clientId: string, roomId: string | undefined, mode: RoomAttachMode): void {
-		const prev = this.viewers.get(clientId) ?? {};
-		this.viewers.set(clientId, { ...prev, ...(roomId ? { roomId } : {}), mode });
-	}
-
 	/** 统计当前同屏订阅该 Room 的客户端数（订阅者 + 在线的非伪持有方，去重；含正在接收本帧的附着 viewer）。 */
 	subscriberCount(room: ConversationRoomRecord<PiRoomPayload>, viewerClientId?: string): number {
 		const ids = new Set<string>(room.subscribers.keys());
