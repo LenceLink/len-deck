@@ -5446,7 +5446,9 @@ export class UniversalSession implements DispatchSession {
 
 		// 若回滚到第 0 条 user 消息或保留区间已无 user 消息，则直接重置底层会话绑定
 		if (revertIdx < 0) {
+			const oldDriverSid = conv.driverSessionId;
 			this.setDriverSessionId(conv, undefined);
+			await this.retireSupersededAgyDriverSession(conv, oldDriverSid);
 			return true;
 		}
 		let userTurnIndex = 0;
@@ -5456,7 +5458,9 @@ export class UniversalSession implements DispatchSession {
 			}
 		}
 		if (!inclusive && userTurnIndex === 0) {
+			const oldDriverSid = conv.driverSessionId;
 			this.setDriverSessionId(conv, undefined);
+			await this.retireSupersededAgyDriverSession(conv, oldDriverSid);
 			return true;
 		}
 
@@ -5505,7 +5509,9 @@ export class UniversalSession implements DispatchSession {
 			// mutated=true：底层持久化历史已经回滚/裁剪，只是游标刷新或进程重置失败。
 			// 此时必须解绑旧会话并继续截断本地消息，否则界面与底层状态会彻底分裂。
 			if (reverted.mutated) {
+				const oldDriverSid = conv.driverSessionId;
 				this.setDriverSessionId(conv, undefined);
+				await this.retireSupersededAgyDriverSession(conv, oldDriverSid);
 				conv.agySyncedStep = -1;
 				this.emitNotice(
 					"warning",
@@ -5521,7 +5527,9 @@ export class UniversalSession implements DispatchSession {
 		// 若底层通过原生按轮次分叉生成了截断后的新会话 ID，原地换绑并重置监听器与同步水位
 		const switchedSession = Boolean(reverted.newSessionId && reverted.newSessionId !== conv.driverSessionId);
 		if (switchedSession && reverted.newSessionId) {
+			const oldDriverSid = conv.driverSessionId;
 			this.setDriverSessionId(conv, reverted.newSessionId);
+			await this.retireSupersededAgyDriverSession(conv, oldDriverSid);
 		}
 		// 回滚成功后重置 transcript 水位，避免后续同步被旧的高水位遮蔽
 		conv.agySyncedStep = -1;
@@ -5570,7 +5578,9 @@ export class UniversalSession implements DispatchSession {
 			if (!ok) return;
 		} else if (targetConv.driverSessionId) {
 			// 未开启原生回滚时解绑旧底层会话，防止已回退的上下文继续残留给下一轮
+			const oldDriverSid = targetConv.driverSessionId;
 			this.setDriverSessionId(targetConv, undefined);
+			await this.retireSupersededAgyDriverSession(targetConv, oldDriverSid);
 		}
 
 		targetConv.messages = targetConv.messages.slice(0, cutIdx);
@@ -5817,7 +5827,9 @@ export class UniversalSession implements DispatchSession {
 		conv.messages.splice(cutIdx);
 		this.recalculateStatsFromMessages(conv);
 		delete conv.turnTiming;
+		const oldDriverSid = conv.driverSessionId;
 		this.setDriverSessionId(conv, undefined);
+		await this.retireSupersededAgyDriverSession(conv, oldDriverSid);
 		conv.pendingContextRebuild = false;
 		const context = buildRebuiltContext(conv.messages);
 		conv.updatedAt = Date.now();
@@ -8293,6 +8305,29 @@ export class UniversalSession implements DispatchSession {
 	/**
 	 * 更新会话绑定的底层 driverSessionId，并在变更时重置 transcript 同步水位线与监听器
 	 */
+	/**
+	 * 屏蔽被回滚/编辑重发（含 session/fork）淘汰的旧 AGY 底层会话 ID，
+	 * 避免 agy-session-sync 在下次刷新时把旧分叉重新扫成独立的 agy-* 会话。
+	 */
+	private async retireSupersededAgyDriverSession(
+		conv: UniversalConversation,
+		oldDriverSessionId: string | undefined,
+	): Promise<void> {
+		if (!oldDriverSessionId) return;
+		if (this.driver.id !== "agy" && this.driver.id !== "agy-acp" && this.driver.id !== "agy-quick") return;
+		const mirrorId = `agy-${oldDriverSessionId}`;
+		// 若当前会话自身就是导入的原生 agy-* 会话，不得将其自身标记删除
+		if (conv.id === mirrorId) return;
+		if (this.activeConvId !== mirrorId && !this.isConvStreaming(mirrorId)) {
+			this.conversations.delete(mirrorId);
+		}
+		try {
+			await this.store.deleteConversation(this.cwd, mirrorId);
+		} catch (err) {
+			console.warn(`[universal] 屏蔽被回滚淘汰的旧 AGY 分叉 ${mirrorId} 失败:`, err);
+		}
+	}
+
 	private setDriverSessionId(conv: UniversalConversation | null | undefined, sessionId: string | undefined): void {
 		setDriverSessionId(this as unknown as AgyWakeupHost, conv, sessionId);
 	}
