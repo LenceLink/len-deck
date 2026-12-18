@@ -1,17 +1,22 @@
 import { existsSync } from "node:fs";
 import type { EngineService, DispatchSession } from "../engine-service.js";
 import type {
+	ClientMessage,
+	ConversationSummary,
+	EngineId,
+	RoomAttachMode,
 	ServerMessage,
 	UiServiceInfo,
 	AgentEngineCapabilities,
 	BgServer,
-	ConversationSummary,
 } from "../protocol.js";
 import { normalizePathKey, type ClientStateStore } from "../client-state.js";
+import { isRoomWriteBlocked } from "../domains/command-routing.js";
 import { RESTART_RESUME_PROMPT, runEngineInterruptedResume } from "../domains/restart-resume.js";
 import type { PluginCommandDef } from "../plugins.js";
 import { UniversalSessionStore } from "./session-store.js";
 import { UniversalSession } from "./universal-session.js";
+import { UniversalRoomHub, type UniversalRoomSessionLike } from "./universal-room-hub.js";
 import type { BaseAgentDriver } from "./driver-base.js";
 import type { UniversalConversation } from "./universal-types.js";
 import { MockAgentDriver } from "./drivers/mock-driver.js";
@@ -30,6 +35,41 @@ export class UniversalAgentService implements EngineService {
 	private readonly pending = new Map<string, Promise<UniversalSession>>();
 	private readonly agentDir?: string;
 	private readonly engine: string;
+	private roomHubStore?: UniversalRoomHub;
+	/** 原始 sink → (clientId → 已包装 Room 帧装饰的 sink)，避免重复 attach 叠加包装 */
+	private readonly sinkWrappers = new WeakMap<
+		(msg: ServerMessage) => void,
+		Map<string, (msg: ServerMessage) => void>
+	>();
+
+	/** 全局 Room 中枢（惰性创建，单引擎实例内唯一）。 */
+	private get roomHub(): UniversalRoomHub {
+		return (this.roomHubStore ??= new UniversalRoomHub(
+			() => this.sessions as unknown as ReadonlyMap<string, UniversalRoomSessionLike>,
+			this.engine as EngineId,
+		));
+	}
+
+	/** 把发往指定客户端的 sink 包一层 Room 帧装饰（同一 raw send 只包装一次，不叠加）。 */
+	private wrapSink(clientId: string, send: (msg: ServerMessage) => void): (msg: ServerMessage) => void {
+		let byClient = this.sinkWrappers.get(send);
+		if (!byClient) {
+			byClient = new Map();
+			this.sinkWrappers.set(send, byClient);
+		}
+		let wrapped = byClient.get(clientId);
+		if (!wrapped) {
+			wrapped = (msg: ServerMessage) => {
+				let out = msg;
+				try {
+					out = this.decorateRoomFrame(clientId, msg);
+				} catch {}
+				send(out);
+			};
+			byClient.set(clientId, wrapped);
+		}
+		return wrapped;
+	}
 
 	private quiesced = false;
 	private quiescedSince?: number;
@@ -62,6 +102,7 @@ export class UniversalAgentService implements EngineService {
 	}
 
 	async attach(clientId: string, send: (msg: ServerMessage) => void): Promise<DispatchSession> {
+		const wrappedSend = this.wrapSink(clientId, send);
 		let session = this.sessions.get(clientId);
 		if (!session) {
 			const inflight = this.pending.get(clientId);
@@ -93,7 +134,7 @@ export class UniversalAgentService implements EngineService {
 						cwd: effectiveCwd,
 						dataDir: this.dataDir,
 						agentDir: this.agentDir,
-						send,
+						send: wrappedSend,
 						store: this.createScopedStore(clientId),
 						stateStore: this.stateStore,
 						driver,
@@ -110,7 +151,13 @@ export class UniversalAgentService implements EngineService {
 						listSiblingEngineBgTasks: () => this.siblingBgTasksProvider?.() ?? [],
 						onBgTasksChanged: () => this.onBgTasksChanged?.(),
 						onLocalConversations: (conversations) => this.onEngineConversations?.(clientId, conversations),
-						onDisposed: () => this.onEngineClientDisposed?.(clientId),
+						onDisposed: () => {
+							this.roomHubStore?.detachViewer(clientId);
+							this.onEngineClientDisposed?.(clientId);
+						},
+						onConversationSwitched: (convId) => {
+							this.roomHubStore?.onConversationSwitched(clientId, convId);
+						},
 					});
 					this.sessions.set(clientId, created);
 					return created;
@@ -123,7 +170,7 @@ export class UniversalAgentService implements EngineService {
 				}
 			}
 		}
-		session.attachSink(send);
+		session.attachSink(wrappedSend);
 		void this.triggerInterruptedResume(clientId, session).catch(() => {});
 		return session;
 	}
@@ -168,16 +215,241 @@ export class UniversalAgentService implements EngineService {
 		const session = this.sessions.get(clientId);
 		if (session) {
 			if (send) {
-				session.detachSink(send);
+				session.detachSink(this.wrapSink(clientId, send));
+				// 全部 sink 移除后同步退订，避免幽灵 subscriberCount
+				if (session.sinkCount() === 0) this.roomHubStore?.detachViewer(clientId);
 			} else {
 				session.dispose();
 				this.sessions.delete(clientId);
+				this.roomHubStore?.detachViewer(clientId);
 			}
+		} else {
+			this.roomHubStore?.detachViewer(clientId);
 		}
 	}
 
 	get(clientId: string): DispatchSession | undefined {
 		return this.sessions.get(clientId);
+	}
+
+	/** 记录客户端最近一次携带的 viewSeq（单调取大）。 */
+	recordViewSeq(viewerClientId: string, viewSeq: number | undefined): void {
+		this.roomHub.recordViewSeq(viewerClientId, viewSeq);
+	}
+
+	/** 为快照/增量帧注入 viewSeq / origin / readOnly / subscriberCount（含 state.conversations 补齐）。 */
+	decorateRoomFrame(viewerClientId: string, msg: ServerMessage): ServerMessage {
+		return this.roomHub.decorateFrame(viewerClientId, msg);
+	}
+
+	/** 查询本引擎当前是否存在匹配目标的活跃 Room / 会话（跨引擎 attach_conversation 路由探测用，无副作用）。 */
+	hasRoom(target: {
+		conversationId?: string;
+		roomId?: string;
+		sessionFile?: string;
+		sessionId?: string;
+		cwd?: string;
+	}): boolean {
+		const hub = this.roomHub;
+		hub.syncFromSessions();
+		return Boolean(hub.findRoom(target));
+	}
+
+	/** 解除客户端在当前引擎上的 Room 附着（切换引擎时由门面统一调用）。 */
+	closeSharedConversation(viewerClientId: string): void {
+		this.roomHubStore?.detachViewer(viewerClientId);
+	}
+
+	/**
+	 * 全局会话模型统一附着入口：按 roomId / conversationId / sessionFile / sessionId / cwd 定位活跃 Room，
+	 * 命中后登记订阅者并切到目标会话（必要时先切 cwd）；未命中则按会话标识降级打开历史会话。
+	 */
+	async attachConversation(
+		viewerClientId: string,
+		target: {
+			conversationId?: string;
+			roomId?: string;
+			sessionFile?: string;
+			sessionId?: string;
+			owner?: string;
+			cwd?: string;
+			mode?: RoomAttachMode;
+			viewSeq?: number;
+		},
+		send: (msg: ServerMessage) => void,
+	): Promise<boolean> {
+		if (!viewerClientId) return false;
+		const hub = this.roomHub;
+		if (typeof target.viewSeq === "number") hub.recordViewSeq(viewerClientId, target.viewSeq);
+		let conversationId = String(target.conversationId ?? target.roomId ?? "").trim();
+		let sessionFile = String(target.sessionFile ?? "").trim();
+		let sessionId = String(target.sessionId ?? "").trim();
+		const targetCwd = String(target.cwd ?? "").trim();
+		// 兼容旧 peer 临时标识：peer:<owner>:<convId> / peerfile:<path>
+		if (conversationId.startsWith("peer:")) {
+			const rest = conversationId.slice("peer:".length);
+			const sep = rest.lastIndexOf(":");
+			if (sep > 0) conversationId = rest.slice(sep + 1);
+		} else if (!sessionFile && sessionId.startsWith("peerfile:")) {
+			sessionFile = sessionId.slice("peerfile:".length);
+			sessionId = "";
+		}
+		const fail = (text: string, textEn: string): false => {
+			try {
+				send({ type: "notice", level: "error", text, textEn });
+			} catch {}
+			return false;
+		};
+		// 确保 viewer 的会话存在（未 attach 时按需建立）
+		let viewerSession = this.sessions.get(viewerClientId);
+		if (!viewerSession || viewerSession.isDisposed) {
+			viewerSession = (await this.attach(viewerClientId, send)) as UniversalSession;
+		}
+		hub.syncFromSessions();
+		let room = hub.findRoom({ conversationId, sessionFile, sessionId, cwd: targetCwd });
+		if (!room) {
+			// 全进程无活跃 Room：按会话标识降级打开历史会话，打开后重新登记
+			const openId = sessionId || sessionFile || conversationId;
+			if (!openId) return fail("目标会话不存在或已结束", "The target conversation no longer exists or has ended.");
+			if (
+				targetCwd &&
+				normalizePathKey(targetCwd) !== normalizePathKey(viewerSession.currentCwd) &&
+				existsSync(targetCwd)
+			) {
+				try {
+					await viewerSession.setCwd(targetCwd, { deferSnapshot: true });
+				} catch (err) {
+					return fail(
+						`切换工作目录失败：${(err as Error).message}`,
+						`Failed to switch workspace: ${(err as Error).message}`,
+					);
+				}
+			}
+			try {
+				if (sessionFile || sessionId) {
+					await viewerSession.switchSession(sessionFile || openId, sessionId || (sessionFile ? undefined : openId));
+				} else {
+					await viewerSession.switchConversation(openId);
+				}
+			} catch (err) {
+				return fail(`打开会话失败：${(err as Error).message}`, `Failed to open session: ${(err as Error).message}`);
+			}
+			hub.syncFromSessions();
+			const openedId = viewerSession.activeConversationId();
+			room = hub.findRoom({ conversationId: openedId || conversationId, sessionFile, sessionId, cwd: targetCwd });
+			if (!room) return fail("目标会话不存在或已结束", "The target conversation no longer exists or has ended.");
+		}
+		const mode: RoomAttachMode = target.mode ?? room.meta.defaultAttachMode;
+		const ownerId = room.payload?.ownerClientId ?? "";
+		const ownerSession = ownerId ? this.sessions.get(ownerId) : undefined;
+		const convId = room.payload?.convId ?? room.meta.roomId;
+		const ownerConv = ownerSession && !ownerSession.isDisposed ? ownerSession.findRoomConversation(convId) : undefined;
+		const roomCwd = room.meta.cwd || ownerConv?.cwd || targetCwd;
+		// 目标在不同目录且目录存在：先切 cwd 再切会话，避免文件树/SCM 停留在旧项目
+		if (roomCwd && normalizePathKey(roomCwd) !== normalizePathKey(viewerSession.currentCwd) && existsSync(roomCwd)) {
+			try {
+				await viewerSession.setCwd(roomCwd, { deferSnapshot: true });
+			} catch (err) {
+				return fail(
+					`切换工作目录失败：${(err as Error).message}`,
+					`Failed to switch workspace: ${(err as Error).message}`,
+				);
+			}
+		}
+		// 若另一客户端正在运行/持有该会话（含未落盘子代理），先装入本端内存，保持现有 peer 镜像链路
+		if (ownerId && ownerId !== viewerClientId && ownerConv && !viewerSession.findRoomConversation(convId)) {
+			viewerSession.adoptRoomConversation(ownerConv);
+		}
+		// 先登记订阅者，后续切会话推送的首帧快照即可带上 viewSeq / origin / readOnly / subscriberCount
+		const decoratedSend = (msg: ServerMessage) => {
+			let out = msg;
+			try {
+				out = hub.decorateFrame(viewerClientId, msg);
+			} catch {}
+			send(out);
+		};
+		const attached = hub.attachViewer(room.meta.roomId, viewerClientId, mode, decoratedSend, target.viewSeq);
+		if (!attached) return fail("附着会话失败", "Failed to attach the conversation.");
+		const activeId = viewerSession.activeConversationId();
+		if (activeId !== convId) {
+			try {
+				if (viewerSession.findRoomConversation(convId)) {
+					await viewerSession.switchConversation(convId);
+				} else {
+					const file = room.meta.sessionFile ?? sessionFile ?? convId;
+					await viewerSession.switchSession(file, sessionId || convId);
+				}
+			} catch (err) {
+				hub.detachViewer(viewerClientId);
+				return fail(
+					`切换对话失败：${(err as Error).message}`,
+					`Failed to switch conversation: ${(err as Error).message}`,
+				);
+			}
+		}
+		// 保证至少推送一帧带 Room 元数据的快照（已在目标会话时 switch 不会触发）
+		try {
+			viewerSession.flushSnapshot(true);
+		} catch {}
+		return true;
+	}
+
+	/**
+	 * 切换客户端在指定 Room 上的附着权限（rw ↔ ro）：同步订阅记录并立即推送最新快照。
+	 */
+	setRoomMode(viewerClientId: string, roomId: string, mode: RoomAttachMode): boolean {
+		if (!viewerClientId || (mode !== "rw" && mode !== "ro")) return false;
+		const hub = this.roomHub;
+		hub.syncFromSessions();
+		const targetRoom = hub.registry.getRoom(roomId) ?? hub.findRoom({ conversationId: roomId, roomId });
+		const effectiveRoomId = targetRoom?.meta.roomId ?? roomId;
+		let changed = false;
+		if (targetRoom) {
+			changed = hub.setMode(targetRoom.meta.roomId, viewerClientId, mode);
+		}
+		if (!changed) {
+			// 尚未订阅该 Room（如本地视角/尚未同步）：仍记录 viewer 只读态，避免开关静默失效
+			hub.setViewerMode(viewerClientId, effectiveRoomId || undefined, mode);
+			changed = true;
+		}
+		const session = this.sessions.get(viewerClientId);
+		if (session && !session.isDisposed) {
+			const active = session.activeConversationId();
+			if (!targetRoom || !active || active === targetRoom.meta.roomId) {
+				try {
+					session.flushSnapshot(true);
+				} catch {}
+			}
+		}
+		return changed;
+	}
+
+	/**
+	 * 只读门禁：客户端当前在 Universal Room 处于 ro 时，拦截 CLIENT_ROOM_ACCESS 标记为 write 的操作并回执明确 notice；
+	 * read / attach / global 类消息返回 false 交回正常分发。
+	 */
+	dispatchSharedConversationMessage(viewerClientId: string, message: ClientMessage): boolean {
+		const hub = this.roomHub;
+		const view = hub.viewerOf(viewerClientId);
+		if (!view || view.mode !== "ro") return false;
+		if (!isRoomWriteBlocked(message, "ro")) return false;
+		// 终端挂载与尺寸同步由前端组件自动触发，只读观战下静默忽略，避免弹出无意义的错误红条
+		if (message.type === "terminal_attach" || message.type === "terminal_resize") return true;
+		const text = `当前会话为只读模式，无法执行「${message.type}」；请先解锁读写权限后再操作。`;
+		const textEn = `This conversation is read-only; "${message.type}" is blocked. Unlock read-write mode first.`;
+		let delivered = false;
+		try {
+			delivered = view.roomId
+				? hub.unicast(view.roomId, viewerClientId, { type: "notice", level: "error", text, textEn })
+				: false;
+		} catch {}
+		if (!delivered) {
+			const session = this.sessions.get(viewerClientId);
+			try {
+				session?.emitNotice("error", text, textEn);
+			} catch {}
+		}
+		return true;
 	}
 
 	/**
@@ -293,6 +565,8 @@ export class UniversalAgentService implements EngineService {
 			session.dispose();
 		}
 		this.sessions.clear();
+		this.roomHubStore?.dispose();
+		this.roomHubStore = undefined;
 		// 等待 dispose -> finalizeTurn 排队的异步会话写入全部原子落盘，防止优雅重启/停机掐断进行中轮次的工作记录
 		try {
 			await this.store.flush();
@@ -328,7 +602,7 @@ export class UniversalAgentService implements EngineService {
 		if (this.quiesced) return;
 		const noop = () => {};
 		const session = (await this.attach(clientId, noop)) as UniversalSession;
-		session.detachSink(noop);
+		this.detach(clientId, noop);
 		await this.triggerInterruptedResume(clientId, session);
 	}
 

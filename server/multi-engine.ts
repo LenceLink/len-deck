@@ -77,6 +77,8 @@ export interface MultiEngineBrokerOptions {
 	runningRegistry?: GlobalRunningRegistry;
 	/** pi 是否走独占 elsewhere 模式（true 时不再额外补 pi 的跨端转圈条目，沿用原行为） */
 	isPiElsewhereEnabled?: () => boolean;
+	/** 返回已实例化的引擎实例及其 engine id（供跨引擎 Room 探测，不额外实例化引擎） */
+	activeEngineServices?: () => ReadonlyArray<{ engine: EngineId; service: EngineService }>;
 	/** 返回用户设置的全局默认引擎；未设置（跟随系统）时返回 undefined */
 	getDefaultEngine?: () => EngineId | undefined;
 	/** 空白新会话页切换引擎成功后同步全局默认引擎绑定 */
@@ -406,6 +408,46 @@ export class MultiEngineBroker {
 		} else if (msg.type === "notice" && msg.level === "error") {
 			this.options.send(msg);
 		}
+	}
+
+	/**
+	 * 探测哪个引擎当前持有匹配目标的活跃 Room / 会话：
+	 * 优先当前活动引擎，其次已附着引擎与已实例化引擎；不主动创建新引擎实例。
+	 */
+	private probeRoomEngine(target: {
+		conversationId?: string;
+		roomId?: string;
+		sessionFile?: string;
+		sessionId?: string;
+		cwd?: string;
+	}): EngineId | undefined {
+		const candidates: Array<{ engine: EngineId; service: EngineService }> = [];
+		const seen = new Set<EngineService>();
+		const add = (engine: EngineId, service: EngineService | undefined) => {
+			if (!service || seen.has(service)) return;
+			seen.add(service);
+			candidates.push({ engine, service });
+		};
+		const activeEntry = this.attached.get(this.activeEngine);
+		if (activeEntry) add(this.activeEngine, activeEntry.service);
+		for (const entry of this.attached.values()) add(entry.engine, entry.service);
+		const activeServices = this.options.activeEngineServices?.();
+		if (activeServices) {
+			for (const entry of activeServices) add(entry.engine, entry.service);
+		} else {
+			// 测试/自定义装配未提供 activeEngineServices 时，退回通过 ensureEngine 遍历已注册引擎
+			for (const engine of this.options.allEngines) {
+				try {
+					add(engine, this.options.ensureEngine(engine));
+				} catch {}
+			}
+		}
+		for (const { engine, service } of candidates) {
+			try {
+				if (service.hasRoom?.(target)) return engine;
+			} catch {}
+		}
+		return undefined;
 	}
 
 	private emitMergedConversations(): void {
@@ -1004,19 +1046,47 @@ export class MultiEngineBroker {
 			return cs ? withService(targetEngine, cs) : { handled: true };
 		}
 		if (msg.type === "attach_conversation") {
-			// 全局会话模型：优先按入参有效 engine / 已知会话映射选目标引擎，缺省回落到 pi
+			// 全局会话模型：优先显式 engine / 已知会话映射，未命中时先查当前引擎再探测各引擎活跃 Room，不硬编码只走 pi
 			const knownConv = msg.conversationId ? this.resolveConversationEngine(msg.conversationId) : undefined;
 			const knownSession = this.resolveSessionEngine(msg.sessionFile ?? "", msg.sessionId, msg.engine);
 			const explicit =
 				msg.engine && (this.options.allEngines.includes(msg.engine) || isNativeCliEngineId(msg.engine))
 					? msg.engine
 					: undefined;
-			const targetEngine: EngineId = explicit ?? knownConv ?? knownSession ?? "pi";
+			const direct = explicit ?? knownConv ?? knownSession;
+			const probed =
+				direct ??
+				this.probeRoomEngine({
+					conversationId: msg.conversationId,
+					sessionFile: msg.sessionFile,
+					sessionId: msg.sessionId,
+				});
+			let targetEngine: EngineId;
+			if (probed) {
+				targetEngine = probed;
+			} else {
+				// 都未命中：优先当前引擎（若支持 attach_conversation），否则回落 pi
+				const current = this.attached.get(this.activeEngine)?.service;
+				targetEngine = current?.attachConversation ? this.activeEngine : "pi";
+			}
 			const cs =
 				this.activeEngine !== targetEngine || this.cliOverlayActive
 					? await this.switchActiveEngine(targetEngine, { skipSnapshot: true })
 					: await this.ensureAttached(targetEngine);
 			return cs ? withService(targetEngine, cs) : { handled: true };
+		}
+		if (msg.type === "set_room_mode") {
+			// 按 roomId 定位持有该 Room 的引擎（不改活动引擎），确保 Universal / pi 等引擎都能正确路由
+			const targetEngine =
+				this.resolveConversationEngine(msg.roomId) ??
+				this.probeRoomEngine({ conversationId: msg.roomId, roomId: msg.roomId }) ??
+				this.activeEngine;
+			if (targetEngine !== this.activeEngine && this.attached.has(targetEngine)) {
+				const cs = await this.ensureAttached(targetEngine);
+				return withService(targetEngine, cs);
+			}
+			const cs = await this.ensureAttached(this.activeEngine);
+			return withService(this.activeEngine, cs);
 		}
 		if (msg.type === "take_over_conversation") {
 			// 过户仅由 pi 引擎持有；当前处于其他引擎（如 agy-acp）时先切回 pi 并挂载客户端，避免静默无反应

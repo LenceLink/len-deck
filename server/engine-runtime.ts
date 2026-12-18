@@ -56,6 +56,8 @@ export interface EngineRuntime {
 	forgetClientEngine: (clientId: string) => void;
 	getClientEngine: (clientId: string) => EngineId | undefined;
 	activeEngines: () => EngineService[];
+	/** 返回已实例化的引擎实例及其 engine id（供跨引擎 Room 探测，不额外实例化引擎）。 */
+	activeEngineEntries: () => Array<{ engine: EngineId; service: EngineService }>;
 	noteSocketOpen: () => void;
 	noteSocketClose: () => void;
 	isQuiesced: () => boolean;
@@ -155,16 +157,20 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
 	}
 
 	function activeEngines(): EngineService[] {
-		const list: EngineService[] = [];
-		if (piServiceInstance) list.push(piServiceInstance);
-		if (dshServiceInstance) list.push(dshServiceInstance);
-		if (claudeServiceInstance) list.push(claudeServiceInstance);
-		if (codexServiceInstance) list.push(codexServiceInstance);
-		if (agyServiceInstance) list.push(agyServiceInstance);
-		if (agyAcpServiceInstance) list.push(agyAcpServiceInstance);
-		if (agyQuickServiceInstance) list.push(agyQuickServiceInstance);
-		if (codebuddyAcpServiceInstance) list.push(codebuddyAcpServiceInstance);
-		if (durableServiceInstance) list.push(durableServiceInstance);
+		return activeEngineEntries().map((entry) => entry.service);
+	}
+
+	function activeEngineEntries(): Array<{ engine: EngineId; service: EngineService }> {
+		const list: Array<{ engine: EngineId; service: EngineService }> = [];
+		if (piServiceInstance) list.push({ engine: "pi", service: piServiceInstance });
+		if (dshServiceInstance) list.push({ engine: "dsh", service: dshServiceInstance });
+		if (claudeServiceInstance) list.push({ engine: "claude", service: claudeServiceInstance });
+		if (codexServiceInstance) list.push({ engine: "codex", service: codexServiceInstance });
+		if (agyServiceInstance) list.push({ engine: "agy", service: agyServiceInstance });
+		if (agyAcpServiceInstance) list.push({ engine: "agy-acp", service: agyAcpServiceInstance });
+		if (agyQuickServiceInstance) list.push({ engine: "agy-quick", service: agyQuickServiceInstance });
+		if (codebuddyAcpServiceInstance) list.push({ engine: "codebuddy-acp", service: codebuddyAcpServiceInstance });
+		if (durableServiceInstance) list.push({ engine: "durable", service: durableServiceInstance });
 		return list;
 	}
 
@@ -388,6 +394,7 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
 			send: options.send,
 			sendShared: options.sendShared,
 			sessionIndex: options.sessionIndex,
+			activeEngineServices: () => activeEngineEntries(),
 			runningRegistry: globalRunningRegistry,
 			isPiElsewhereEnabled: () => Boolean(sharedStateStore.getSettingsSnapshot("").piElsewhereEnabled),
 			buildReady: options.buildReady,
@@ -405,6 +412,7 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
 		forgetClientEngine,
 		getClientEngine,
 		activeEngines,
+		activeEngineEntries,
 		noteSocketOpen,
 		noteSocketClose,
 		isQuiesced,

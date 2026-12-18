@@ -229,6 +229,19 @@ export class AgentService implements EngineService {
 		return this.roomHub.decorateFrame(viewerClientId, msg);
 	}
 
+	/** 查询本引擎当前是否存在匹配目标的活跃 Room / 会话（供跨引擎 attach_conversation 路由探测）。 */
+	hasRoom(target: { conversationId?: string; roomId?: string; sessionFile?: string; sessionId?: string }): boolean {
+		const hub = this.roomHub;
+		hub.syncFromClients();
+		return Boolean(
+			hub.findRoom({
+				conversationId: target.conversationId ?? target.roomId,
+				sessionFile: target.sessionFile,
+				sessionId: target.sessionId,
+			}),
+		);
+	}
+
 	/**
 	 * 统一附着入口（全局会话模型）：按 conversationId → sessionFile → sessionId 定位活跃 Room，
 	 * 命中后切到自己的会话或附着另一端/后台会话；均未命中但有 sessionFile/sessionId 时降级打开历史转录。

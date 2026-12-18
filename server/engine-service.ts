@@ -210,6 +210,14 @@ export interface SharedConversationEngine {
 	recordViewSeq?(viewerClientId: string, viewSeq: number | undefined): void;
 	/** 为快照/增量帧注入 viewSeq / origin / readOnly / subscriberCount。 */
 	decorateRoomFrame?(viewerClientId: string, msg: ServerMessage): ServerMessage;
+	/** 查询该引擎当前是否存在匹配目标的活跃 Room / 会话（供跨引擎 attach_conversation 路由探测，无副作用）。 */
+	hasRoom?(target: {
+		conversationId?: string;
+		roomId?: string;
+		sessionFile?: string;
+		sessionId?: string;
+		cwd?: string;
+	}): boolean;
 	dismissConversation?(
 		clientId: string,
 		msg: { id: string; withFinishedSubagents?: boolean; force?: boolean; owner?: string },

@@ -6,6 +6,7 @@
 import { AgentService } from "./agent-service-daemon.js";
 import type { EngineService } from "./engine-service.js";
 import type { EngineRuntime } from "./engine-runtime.js";
+import type { ServerMessage } from "./protocol.js";
 
 export function createEngineFacade(runtime: EngineRuntime): EngineService {
 	const { ensureEngine, resolveClientEngine, activeEngines, getEffectiveDefaultEngine } = runtime;
@@ -141,8 +142,34 @@ export function createEngineFacade(runtime: EngineRuntime): EngineService {
 			return false;
 		},
 		attachConversation(viewerId, target, send) {
-			// 阶段 1：pi 引擎是全局 Room 的主实现；先试当前引擎，再试 pi，再遍历其余已激活引擎
+			// 全局会话模型：先试当前引擎；未命中时探测其余已实例化引擎的活跃 Room，不硬编码只走 pi
 			const primary = ensureEngine(resolveClientEngine(viewerId));
+			const probeTarget = {
+				conversationId: target.conversationId,
+				sessionFile: target.sessionFile,
+				sessionId: target.sessionId,
+			};
+			const matches = (svc: EngineService): boolean => {
+				if (typeof svc.hasRoom !== "function") return true;
+				try {
+					return svc.hasRoom(probeTarget);
+				} catch {
+					return false;
+				}
+			};
+			if (primary.attachConversation && matches(primary)) return primary.attachConversation(viewerId, target, send);
+			const tried = new Set<EngineService>([primary]);
+			const candidates: EngineService[] = [];
+			for (const s of activeEngines()) {
+				if (tried.has(s)) continue;
+				tried.add(s);
+				candidates.push(s);
+			}
+			for (const s of candidates) {
+				if (!s.attachConversation) continue;
+				if (matches(s)) return s.attachConversation(viewerId, target, send);
+			}
+			// 无引擎命中活跃 Room：交给当前引擎处理历史会话降级，再试 pi 与其余引擎
 			if (primary.attachConversation) return primary.attachConversation(viewerId, target, send);
 			const pi = ensureEngine("pi");
 			if (pi !== primary && pi.attachConversation) return pi.attachConversation(viewerId, target, send);
@@ -168,27 +195,45 @@ export function createEngineFacade(runtime: EngineRuntime): EngineService {
 			return false;
 		},
 		recordViewSeq(viewerId, viewSeq) {
+			// 记录到全部已实例化引擎：viewSeq 是客户端全局视图序号，跨引擎切换后各引擎都应携带最新序号
+			const recorded = new Set<EngineService>();
 			const eng = runtime.getClientEngine(viewerId);
 			const primary = eng ? ensureEngine(eng) : runtime.getPiServiceInstance();
 			if (primary?.recordViewSeq) {
 				primary.recordViewSeq(viewerId, viewSeq);
-				return;
+				recorded.add(primary);
 			}
 			for (const s of activeEngines()) {
-				if (s.recordViewSeq) {
-					s.recordViewSeq(viewerId, viewSeq);
-					return;
-				}
+				if (recorded.has(s)) continue;
+				if (s.recordViewSeq) s.recordViewSeq(viewerId, viewSeq);
 			}
 		},
 		decorateRoomFrame(viewerId, msg) {
+			// 逐个尝试可能相关的引擎，直到某引擎为当前快照注入 Room 元数据（origin/readOnly/subscriberCount）
+			const hasRoomMeta = (m: ServerMessage): boolean => {
+				if (m.type !== "snapshot" && m.type !== "snapshot_delta") return false;
+				const state = (m as { state?: Record<string, unknown> }).state;
+				return Boolean(
+					state && (state.origin !== undefined || state.subscriberCount !== undefined || state.readOnly !== undefined),
+				);
+			};
+			const tried = new Set<EngineService>();
+			let current = msg;
+			const tryEngine = (svc: EngineService | null | undefined): boolean => {
+				if (!svc || tried.has(svc)) return false;
+				tried.add(svc);
+				const decorated = svc.decorateRoomFrame?.(viewerId, current);
+				if (!decorated) return false;
+				current = decorated;
+				return hasRoomMeta(current);
+			};
 			const eng = runtime.getClientEngine(viewerId);
-			if (eng) {
-				const decorated = ensureEngine(eng).decorateRoomFrame?.(viewerId, msg);
-				if (decorated) return decorated;
+			if (eng && tryEngine(ensureEngine(eng))) return current;
+			if (tryEngine(runtime.getPiServiceInstance())) return current;
+			for (const s of activeEngines()) {
+				if (tryEngine(s)) return current;
 			}
-			const pi = runtime.getPiServiceInstance();
-			return pi?.decorateRoomFrame?.(viewerId, msg) ?? msg;
+			return current;
 		},
 		resolveSharedQuestion(viewerId, id, answers, cancelled, cancelReason) {
 			const primary = ensureEngine(resolveClientEngine(viewerId));

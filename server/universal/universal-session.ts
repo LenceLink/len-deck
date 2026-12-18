@@ -499,6 +499,57 @@ export class UniversalSession implements DispatchSession {
 		return this.cwd;
 	}
 
+	/** 会话归属的 clientId（供全局 Room 中枢读取，内部字段保持 private）。 */
+	get ownerClientId(): string {
+		return this.clientId;
+	}
+
+	/** 列出当前内存活跃会话（含后台运行中轮次与子代理会话），供 Room 中枢登记。 */
+	listRoomConversations(): UniversalConversation[] {
+		const out: UniversalConversation[] = [];
+		const seen = new Set<string>();
+		for (const conv of this.conversations.values()) {
+			if (!conv?.id || seen.has(conv.id)) continue;
+			seen.add(conv.id);
+			out.push(conv);
+		}
+		for (const bg of this.bgTurns.values()) {
+			const conv = bg?.conv;
+			if (!conv?.id || seen.has(conv.id)) continue;
+			seen.add(conv.id);
+			out.push(conv);
+		}
+		return out;
+	}
+
+	/** 按 id 读取内存中的会话（含后台轮次）。 */
+	findRoomConversation(id: string): UniversalConversation | undefined {
+		if (!id) return undefined;
+		return this.conversations.get(id) ?? this.bgTurns.get(id)?.conv;
+	}
+
+	/**
+	 * 跨客户端附着目标会话时，把持有方内存里的会话（含未落盘子代理）装入本端内存，
+	 * 使本端后续快照与增量继续走既有 peer 镜像链路。
+	 */
+	adoptRoomConversation(conv: UniversalConversation | undefined): void {
+		if (this.disposed || !conv?.id) return;
+		if (this.conversations.has(conv.id) || this.isConvStreamingLocal(conv.id)) return;
+		try {
+			const cloned = structuredClone(universalDelivery.stripRuntimeConversationFields(conv));
+			this.conversations.set(conv.id, cloned);
+			if (cloned.driverSessionId) this.driver.invalidateSession?.(cloned.driverSessionId);
+		} catch {}
+	}
+
+	/** 通知外部（Room 中枢）当前激活会话已切换。 */
+	private notifyConversationSwitched(): void {
+		if (!this.onConversationSwitched) return;
+		try {
+			this.onConversationSwitched(this.activeConvId);
+		} catch {}
+	}
+
 	private readonly driverFactory?: DriverFactory;
 	/** 按 `${cwdKey}::${routeKey}` 缓存同标签页内多目录/多路线（官方↔Magpie）的常驻空闲 driver 槽 */
 	private driverSlots = new Map<string, BaseAgentDriver>();
@@ -517,6 +568,7 @@ export class UniversalSession implements DispatchSession {
 	private readonly onBgTasksChanged?: () => void;
 	private readonly onLocalConversations?: (conversations: ConversationSummary[]) => void;
 	private readonly onDisposed?: () => void;
+	private readonly onConversationSwitched?: (convId: string) => void;
 	private notifyingPeers = false;
 	private readonly subagentDrivers = new Map<string, BaseAgentDriver>();
 	private subagentHandoffs: SubagentHandoffRecord[] = [];
@@ -573,6 +625,7 @@ export class UniversalSession implements DispatchSession {
 		onBgTasksChanged?: () => void;
 		onLocalConversations?: (conversations: ConversationSummary[]) => void;
 		onDisposed?: () => void;
+		onConversationSwitched?: (convId: string) => void;
 	}) {
 		this.clientId = opts.clientId;
 		this.cwd = opts.cwd;
@@ -595,6 +648,7 @@ export class UniversalSession implements DispatchSession {
 		this.onBgTasksChanged = opts.onBgTasksChanged;
 		this.onLocalConversations = opts.onLocalConversations;
 		this.onDisposed = opts.onDisposed;
+		this.onConversationSwitched = opts.onConversationSwitched;
 		this.pluginCommandsProvider = opts.pluginCommandsProvider;
 		this.onQuit = opts.onQuit;
 		this.sandboxes = new SandboxManager(this.dataDir);
@@ -4751,6 +4805,7 @@ export class UniversalSession implements DispatchSession {
 		this.conversations.set(newConv.id, newConv);
 		this.unpersistedConvIds.add(newConv.id);
 		this.activeConvId = newConv.id;
+		this.notifyConversationSwitched();
 		this.pruneUnstartedDrafts(newConv.id);
 		if (this.isStreaming && this.turnConvId && this.turnConvId !== newConv.id) {
 			this.pendingResumeConvId = newConv.id;
@@ -4942,6 +4997,7 @@ export class UniversalSession implements DispatchSession {
 				"Target conversation not found, staying on current conversation",
 			);
 		}
+		this.notifyConversationSwitched();
 		this.flushSnapshot(true);
 		void this.deliveryGate.drain(this.activeConv);
 		// 切换会话后同步推送后台任务列表，避免上一个会话的 agy 只读任务残留到新会话视图
@@ -6456,6 +6512,7 @@ export class UniversalSession implements DispatchSession {
 				this.conversations.set(resumedBgTurn.conv.id, resumedBgTurn.conv);
 				this.activeConvId = resumedBgTurn.conv.id;
 			}
+			this.notifyConversationSwitched();
 
 			if (typeof this.stateStore?.remember === "function") {
 				this.stateStore.remember(this.clientId, path, { promote: false });

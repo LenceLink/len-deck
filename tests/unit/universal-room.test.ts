@@ -1,0 +1,248 @@
+import { mkdtempSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { MultiEngineBroker } from "../../server/multi-engine.js";
+import { UnifiedSessionIndex } from "../../server/unified-sessions.js";
+import { MockAgentDriver } from "../../server/universal/drivers/mock-driver.js";
+import { UniversalAgentService } from "../../server/universal/universal-service.js";
+import type { DispatchSession, EngineService } from "../../server/engine-service.js";
+import type { ClientMessage, EngineId, ServerMessage } from "../../server/protocol.js";
+
+/** 取某客户端收到的最后一个快照/增量帧。 */
+function lastSnapshot(frames: ServerMessage[]): Extract<ServerMessage, { type: "snapshot" | "snapshot_delta" }> {
+	for (let i = frames.length - 1; i >= 0; i--) {
+		const msg = frames[i];
+		if (msg.type === "snapshot" || msg.type === "snapshot_delta") return msg;
+	}
+	throw new Error("no snapshot received");
+}
+
+/** 构造一个最小 pi 引擎假体（仅满足 MultiEngineBroker 挂载与切换需要）。 */
+function makeFakePiService(): { service: EngineService; cs: DispatchSession } {
+	let sink: ((msg: ServerMessage) => void) | null = null;
+	const cs = {
+		cwd: "/tmp",
+		activeConversationId: () => "",
+		flushSnapshot: () => {},
+		pushSettings: () => {},
+		listModels: async () => {},
+		listBgServers: async () => {},
+		pushProjects: async () => {},
+		pushClaudePermission: () => {},
+		refreshSessions: async () => {},
+		pushSessionsForCwd: async () => {},
+	} as unknown as DispatchSession;
+	const service = {
+		attach: async (_clientId: string, nextSink: (msg: ServerMessage) => void) => {
+			sink = nextSink;
+			sink?.({
+				type: "conversations",
+				conversations: [],
+				activeId: "",
+			} as ServerMessage);
+			return cs;
+		},
+		detach: () => {},
+		get: () => cs,
+		recordInterruptedRuns: () => {},
+	} as unknown as EngineService;
+	return { service, cs };
+}
+
+describe("Universal 全局会话 Room（阶段 3）", () => {
+	let root: string;
+
+	beforeEach(() => {
+		root = mkdtempSync(join(tmpdir(), "universal-room-"));
+	});
+
+	afterEach(async () => {
+		await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+	});
+
+	function makeService(): UniversalAgentService {
+		return new UniversalAgentService({
+			cwd: root,
+			dataDir: root,
+			agentDir: root,
+			engine: "agy-acp",
+			driverFactory: (cwd) => new MockAgentDriver(cwd),
+		});
+	}
+
+	it("A/B 两客户端附着同一 Universal 会话：snapshot 带 viewSeq/origin/readOnly/subscriberCount=2，B 退订后回到 1", async () => {
+		const service = makeService();
+		const sentA: ServerMessage[] = [];
+		const sentB: ServerMessage[] = [];
+		const sendA = (m: ServerMessage) => sentA.push(m);
+		const sendB = (m: ServerMessage) => sentB.push(m);
+		try {
+			const sessionA = (await service.attach("A", sendA)) as unknown as {
+				newChat: () => Promise<boolean>;
+				activeConversationId: () => string;
+				flushSnapshot: (force?: boolean) => void;
+			};
+			await sessionA.newChat();
+			const convId = sessionA.activeConversationId();
+			expect(convId).toBeTruthy();
+
+			// B 先建立自己的会话（挂在同一引擎服务下）
+			await service.attach("B", sendB);
+			sentA.length = 0;
+			sentB.length = 0;
+
+			const okA = await service.attachConversation("A", { conversationId: convId, viewSeq: 1 }, sendA);
+			expect(okA).toBe(true);
+			const snapA1 = lastSnapshot(sentA);
+			expect(snapA1.state.viewSeq).toBe(1);
+			expect(snapA1.state.origin).toBe("user");
+			expect(snapA1.state.readOnly).toBe(false);
+
+			const okB = await service.attachConversation("B", { conversationId: convId, viewSeq: 2 }, sendB);
+			expect(okB).toBe(true);
+			const snapB = lastSnapshot(sentB);
+			expect(snapB.state.viewSeq).toBe(2);
+			expect(snapB.state.origin).toBe("user");
+			expect(snapB.state.readOnly).toBe(false);
+			expect(snapB.state.subscriberCount).toBe(2);
+
+			// A 侧刷新快照时同样看到同屏 2 端
+			sentA.length = 0;
+			sessionA.flushSnapshot(true);
+			expect(lastSnapshot(sentA).state.subscriberCount).toBe(2);
+
+			// B 退订后 subscriberCount 回到 1，且不残留幽灵订阅者
+			service.detach("B", sendB);
+			sentA.length = 0;
+			sessionA.flushSnapshot(true);
+			expect(lastSnapshot(sentA).state.subscriberCount).toBe(1);
+		} finally {
+			await service.disposeAll();
+		}
+	});
+
+	it("subagent 会话默认 origin=subagent、readOnly=true，写操作被拒；setRoomMode('rw') 后恢复可写", async () => {
+		const service = makeService();
+		const sentA: ServerMessage[] = [];
+		const sentB: ServerMessage[] = [];
+		const sendA = (m: ServerMessage) => sentA.push(m);
+		const sendB = (m: ServerMessage) => sentB.push(m);
+		try {
+			const sessionA = (await service.attach("A", sendA)) as unknown as {
+				newChat: () => Promise<boolean>;
+				spawnSubagent: (prompt: string, type: string, cwd: string) => Promise<{ convId: string }>;
+			};
+			await sessionA.newChat();
+			const { convId: subId } = await sessionA.spawnSubagent("子代理任务", "general", root);
+			expect(subId).toBeTruthy();
+
+			await service.attach("B", sendB);
+			sentB.length = 0;
+			const ok = await service.attachConversation("B", { conversationId: subId, viewSeq: 4 }, sendB);
+			expect(ok).toBe(true);
+			const snap = lastSnapshot(sentB);
+			expect(snap.state.origin).toBe("subagent");
+			expect(snap.state.readOnly).toBe(true);
+			expect(snap.state.viewSeq).toBe(4);
+			expect(snap.state.subscriberCount).toBeGreaterThanOrEqual(1);
+
+			// ro 下写操作被拒并回执错误 notice；read / attach 类消息正常放行
+			sentB.length = 0;
+			expect(service.dispatchSharedConversationMessage("B", { type: "prompt", text: "hi" } as ClientMessage)).toBe(
+				true,
+			);
+			expect(sentB.some((m) => m.type === "notice" && m.level === "error")).toBe(true);
+			expect(service.dispatchSharedConversationMessage("B", { type: "get_state" } as ClientMessage)).toBe(false);
+			expect(
+				service.dispatchSharedConversationMessage("B", {
+					type: "set_room_mode",
+					roomId: subId,
+					mode: "rw",
+				} as ClientMessage),
+			).toBe(false);
+			expect(service.dispatchSharedConversationMessage("B", { type: "abort" } as ClientMessage)).toBe(true);
+
+			// 解锁为 rw 后推送 readOnly=false 快照，写操作恢复放行
+			sentB.length = 0;
+			expect(service.setRoomMode("B", subId, "rw")).toBe(true);
+			expect(lastSnapshot(sentB).state.readOnly).toBe(false);
+			expect(service.dispatchSharedConversationMessage("B", { type: "prompt", text: "hi" } as ClientMessage)).toBe(
+				false,
+			);
+		} finally {
+			await service.disposeAll();
+		}
+	});
+
+	it("MultiEngineBroker 将 attach_conversation / set_room_mode 路由到 Universal 引擎", async () => {
+		const universal = makeService();
+		const pi = makeFakePiService();
+		const sent: ServerMessage[] = [];
+		const broker = new MultiEngineBroker({
+			clientId: "c1",
+			initialEngine: "pi",
+			allEngines: ["pi", "agy-acp"],
+			ensureEngine: (engine) => (engine === "pi" ? pi.service : universal),
+			probeEngine: async () => ({ installed: true }),
+			send: (msg) => {
+				sent.push(msg);
+			},
+			sendShared: () => {},
+			buildReady: (engine) => ({ type: "ready", engine, capabilities: {} }) as unknown as ServerMessage,
+			onEngineChanged: () => {},
+			sessionIndex: new UnifiedSessionIndex(),
+			// 仅暴露已实例化引擎，避免后台预挂载打乱断言时序
+			activeEngineServices: () => [
+				{ engine: "pi" as EngineId, service: pi.service },
+				{ engine: "agy-acp" as EngineId, service: universal },
+			],
+			getHiddenEngines: () => ["dsh", "claude", "codex", "agy", "agy-quick", "codebuddy-acp", "durable"],
+		});
+		try {
+			// 另一客户端在 Universal 引擎创建活跃会话
+			const ownerSession = (await universal.attach("owner", () => {})) as unknown as {
+				newChat: () => Promise<boolean>;
+				activeConversationId: () => string;
+			};
+			await ownerSession.newChat();
+			const convId = ownerSession.activeConversationId();
+
+			await broker.attachInitial();
+			const routeAttach = await broker.routeMessage({
+				type: "attach_conversation",
+				conversationId: convId,
+				viewSeq: 9,
+			} as ClientMessage);
+			expect(routeAttach.handled).toBe(false);
+			expect(broker.getActiveEngine()).toBe("agy-acp");
+			expect(routeAttach.targetService).toBe(universal);
+
+			sent.length = 0;
+			const ok = await routeAttach.targetService!.attachConversation!(
+				"c1",
+				{ conversationId: convId, viewSeq: 9 },
+				(m) => sent.push(m),
+			);
+			expect(ok).toBe(true);
+			const snap = lastSnapshot(sent);
+			expect(snap.state.viewSeq).toBe(9);
+			expect(snap.state.origin).toBe("user");
+			expect(snap.state.readOnly).toBe(false);
+
+			const routeMode = await broker.routeMessage({
+				type: "set_room_mode",
+				roomId: convId,
+				mode: "ro",
+			} as ClientMessage);
+			expect(routeMode.targetService).toBe(universal);
+			sent.length = 0;
+			expect(routeMode.targetService!.setRoomMode!("c1", convId, "ro")).toBe(true);
+			expect(lastSnapshot(sent).state.readOnly).toBe(true);
+		} finally {
+			broker.dispose();
+			await universal.disposeAll();
+		}
+	});
+});
