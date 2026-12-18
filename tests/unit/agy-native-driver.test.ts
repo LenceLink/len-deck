@@ -2768,7 +2768,7 @@ describe("AgyNativeDriver", () => {
 			await Promise.resolve();
 			expect(onTurnComplete).not.toHaveBeenCalled();
 
-			// 2) 后台任务结束（仅剩 daemon 任务）且唤醒输出收尾正文并回到 IDLE：正常结束回合
+			// 2) 后台任务刚清零但 fullyIdle=false（等待唤醒模型收尾的间隙）：先不立即结束回合
 			emitUpdate!({
 				update: {
 					conversationId: "cas-bg-hold-1",
@@ -2784,6 +2784,17 @@ describe("AgyNativeDriver", () => {
 							},
 						],
 					},
+				},
+			});
+			await Promise.resolve();
+			expect(onTurnComplete).not.toHaveBeenCalled();
+
+			// 3) 服务端唤醒模型进入 RUNNING 输出收尾正文，随后真正 fullyIdle=true 才结束回合
+			emitUpdate!({
+				update: {
+					conversationId: "cas-bg-hold-1",
+					status: "CASCADE_RUN_STATUS_RUNNING",
+					fullyIdle: false,
 					mainTrajectoryUpdate: {
 						stepsUpdate: {
 							totalLength: 2,
@@ -2791,6 +2802,13 @@ describe("AgyNativeDriver", () => {
 							steps: [{ type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", plannerResponse: { response: "跑完了" } }],
 						},
 					},
+				},
+			});
+			emitUpdate!({
+				update: {
+					conversationId: "cas-bg-hold-1",
+					status: "CASCADE_RUN_STATUS_IDLE",
+					fullyIdle: true,
 				},
 			});
 

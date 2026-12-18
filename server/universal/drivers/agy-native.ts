@@ -209,6 +209,10 @@ interface ActiveTurnState {
 	sawRunning: boolean;
 	sawActivity: boolean;
 	sawOutputDelta: boolean;
+	/** 本轮是否出现过非 daemon 后台任务（用于任务刚清零、等待服务端唤醒模型收尾的间隙防提前结束回合） */
+	sawForegroundBgTask: boolean;
+	/** 后台任务刚清零但尚未收到 fullyIdle=true 时的短暂宽限定时器（防不发 fullyIdle 的旧版本卡死） */
+	bgWakeupGraceTimer: NodeJS.Timeout | null;
 	reachedTerminal: boolean;
 	aborted: boolean;
 	stepError: string | null;
@@ -1162,7 +1166,13 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			});
 		}
 
-		if (projection.isRunning()) turn.sawRunning = true;
+		if (projection.isRunning()) {
+			turn.sawRunning = true;
+			if (turn.bgWakeupGraceTimer) {
+				clearTimeout(turn.bgWakeupGraceTimer);
+				turn.bgWakeupGraceTimer = null;
+			}
+		}
 
 		// 与 agy-acp 对齐：当存在非 daemon 后台任务且未 fullyIdle 时，正常 IDLE 仅表示等待后台唤醒，
 		// 保持活跃回合与前端停止按钮，直到后台任务结束并完成收尾回复（或异常/取消/手动中止）再结束回合。
@@ -1171,6 +1181,13 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			!isErrorOrCancelStatus &&
 			projection.fullyIdle !== true &&
 			projection.getActiveBackgroundTasks().some((t) => t.isDaemon !== true);
+		if (hasActiveForegroundBgTasks) {
+			turn.sawForegroundBgTask = true;
+			if (turn.bgWakeupGraceTimer) {
+				clearTimeout(turn.bgWakeupGraceTimer);
+				turn.bgWakeupGraceTimer = null;
+			}
+		}
 
 		if (
 			(turn.sawRunning || turn.sawActivity || Boolean(turn.stepError)) &&
@@ -1178,6 +1195,26 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			!hasActiveForegroundBgTasks &&
 			(this.isTerminalRunStatus(projection.status) || projection.fullyIdle === true)
 		) {
+			// 刚跑完非 daemon 后台任务的几十毫秒间隙里，服务端先清空 backgroundTasksUpdate 再唤醒模型做收尾回复；
+			// 此时 fullyIdle 仍为 false，短暂宽限等待唤醒进入 RUNNING，避免提前结束回合导致后续回复掉进外部旁观。
+			if (turn.sawForegroundBgTask && !isErrorOrCancelStatus && projection.fullyIdle !== true) {
+				if (!turn.bgWakeupGraceTimer) {
+					turn.bgWakeupGraceTimer = setTimeout(() => {
+						turn.bgWakeupGraceTimer = null;
+						if (this.activeTurn?.seq !== turn.seq || turn.finished || this.disposed) return;
+						if (projection.isRunning()) return;
+						if (projection.getActiveBackgroundTasks().some((t) => t.isDaemon !== true)) return;
+						turn.reachedTerminal = true;
+						turn.finish();
+					}, 2000);
+					turn.bgWakeupGraceTimer.unref?.();
+				}
+				return;
+			}
+			if (turn.bgWakeupGraceTimer) {
+				clearTimeout(turn.bgWakeupGraceTimer);
+				turn.bgWakeupGraceTimer = null;
+			}
 			turn.reachedTerminal = true;
 			turn.finish();
 		}
@@ -1236,12 +1273,18 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			sawRunning: false,
 			sawActivity: false,
 			sawOutputDelta: false,
+			sawForegroundBgTask: false,
+			bgWakeupGraceTimer: null,
 			reachedTerminal: false,
 			aborted: false,
 			stepError: null,
 			streamError: null,
 			finished: false,
 			finish: () => {
+				if (turnState.bgWakeupGraceTimer) {
+					clearTimeout(turnState.bgWakeupGraceTimer);
+					turnState.bgWakeupGraceTimer = null;
+				}
 				if (turnState.finished) return;
 				turnState.finished = true;
 				resolveDone();
