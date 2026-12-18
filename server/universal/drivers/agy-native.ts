@@ -713,8 +713,10 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		return this.thinkingLevel;
 	}
 
-	override getSupportedThinkingLevels(_modelId?: string): string[] {
-		// 与 agy-acp 保持一致；同时映射表容错处理 "minimal"（proto 4=MINIMAL）
+	override getSupportedThinkingLevels(modelId?: string): string[] {
+		const fixed = this.resolveExplicitThinkingVariant(modelId ?? this.currentModelId ?? undefined);
+		if (fixed) return [fixed];
+		// 无内置档位后缀的模型开放完整档位，并通过 completionConfigOverride.thinkingLevel 透传
 		return [...AGY_NATIVE_THINKING_LEVELS];
 	}
 
@@ -726,18 +728,58 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		return typeof mapped === "number" ? mapped : undefined;
 	}
 
-	/** 判断当前模型是否已显式自带思考档位后缀（如 Gemini 4 Hydrogen (Low) / gemini-4-hydrogen-low） */
-	private hasExplicitThinkingVariant(base: AgyModelOrAlias | null): boolean {
-		if (!base) return false;
-		const rawId = resolveModelOrAliasId(base);
-		if (!rawId) return false;
-		const current = this.cachedModelConfigs.find((entry) => resolveModelOrAliasId(entry.modelOrAlias) === rawId);
-		const currentLabel = current?.label?.trim() ?? "";
-		if (currentLabel && /\((?:minimal|low|medium|high|xhigh|max|extra high)\)\s*$/i.test(currentLabel)) {
-			return true;
+	/**
+	 * 从模型标识、展示名或 AgyModelOrAlias 中提取内置思考档位后缀（唯一判定单源）。
+	 * 例如 "agy/gemini-4-hydrogen-low" / "Gemini 4 Hydrogen (Low)" / 对应枚举 → "low"；
+	 * 无内置档位后缀则返回 undefined。
+	 */
+	private resolveExplicitThinkingVariant(target: string | AgyModelOrAlias | null | undefined): string | undefined {
+		if (!target) return undefined;
+		const parseText = (text: string): string | undefined => {
+			const trimmed = text.trim();
+			if (!trimmed) return undefined;
+			const paren = /\((minimal|low|medium|high|xhigh|max|extra high)\)\s*$/i.exec(trimmed);
+			if (paren) {
+				const norm = paren[1].toLowerCase();
+				return norm === "extra high" ? "xhigh" : norm;
+			}
+			const noNs = trimmed.includes("/") ? trimmed.slice(trimmed.lastIndexOf("/") + 1) : trimmed;
+			const suffix = /(?:^|[-_:])(minimal|low|medium|high|xhigh|max)$/i.exec(noNs);
+			return suffix ? suffix[1].toLowerCase() : undefined;
+		};
+
+		if (typeof target !== "string") {
+			const rawId = resolveModelOrAliasId(target);
+			if (!rawId) return undefined;
+			const current = this.cachedModelConfigs.find((entry) => resolveModelOrAliasId(entry.modelOrAlias) === rawId);
+			if (current?.label) {
+				const fromLabel = parseText(current.label);
+				if (fromLabel) return fromLabel;
+			}
+			return parseText(this.resolveDisplayModelId(target) || rawId);
 		}
-		const slug = (this.resolveDisplayModelId(base) || rawId).trim().toLowerCase();
-		return /(?:^|[-_])(minimal|low|medium|high|xhigh|max)$/.test(slug);
+
+		const trimmed = target.trim();
+		if (!trimmed) return undefined;
+		const direct = parseText(trimmed);
+		if (direct) return direct;
+		const normalized = trimmed.toLowerCase();
+		const stripped = normalized.startsWith("agy/") ? normalized.slice(4) : normalized;
+		const matched = this.cachedModelConfigs.find((entry) => {
+			const raw = resolveModelOrAliasId(entry.modelOrAlias)?.toLowerCase() ?? "";
+			const label = entry.label.trim().toLowerCase();
+			const slug = slugifyAgyModelLabel(entry.label).toLowerCase();
+			return raw === normalized || raw === stripped || label === normalized || slug === normalized || slug === stripped;
+		});
+		if (matched?.label) {
+			return parseText(matched.label);
+		}
+		return undefined;
+	}
+
+	/** 判断当前模型是否已显式自带思考档位后缀 */
+	private hasExplicitThinkingVariant(base: AgyModelOrAlias | null): boolean {
+		return Boolean(this.resolveExplicitThinkingVariant(base));
 	}
 
 	/** 构建单会话 cascadeConfig：严格尊重用户所选模型，绝不暗中替换为其他变体；仅无内置档位后缀的模型透传 thinkingLevel */

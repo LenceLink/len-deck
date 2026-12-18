@@ -1034,7 +1034,7 @@ describe("AgyNativeDriver", () => {
 		expect(mock.updatePermissionSettings).not.toHaveBeenCalled();
 	});
 
-	it("思考档位绝不自动篡改已带档位后缀的模型，仅对无内置档位后缀的模型透传 completionConfigOverride.thinkingLevel", async () => {
+	it("带档位后缀的模型锁定对应唯一思考档位且不篡改模型；无后缀模型开放全档位并透传 completionConfigOverride.thinkingLevel", async () => {
 		const mock = createMockClient();
 		mock.getModelConfigData.mockResolvedValue({
 			clientModelConfigs: [
@@ -1052,16 +1052,29 @@ describe("AgyNativeDriver", () => {
 		autoCompleteTurn(mock);
 		const { sink } = createRecordingSink();
 
-		// 已明确选定带档位后缀的模型（Low）时，即便全局 thinkingLevel=xhigh，也不得偷换模型或强塞 override
+		// 带档位后缀的模型：getSupportedThinkingLevels 锁定唯一对应档位（供底栏自动对齐），且不偷换模型/不强塞 override
+		expect(driver.getSupportedThinkingLevels("agy/gemini-4-hydrogen-low")).toEqual(["low"]);
+		expect(driver.getSupportedThinkingLevels("MODEL_XHIGH")).toEqual(["xhigh"]);
+		expect(driver.getSupportedThinkingLevels("Gemini 4 Flash")).toEqual([
+			"off",
+			"low",
+			"medium",
+			"high",
+			"xhigh",
+			"max",
+		]);
+
 		await driver.setModel("Gemini 4 Hydrogen (Low)");
+		expect(driver.getSupportedThinkingLevels()).toEqual(["low"]);
 		driver.setThinkingLevel("xhigh");
 		await driver.sendPrompt("hi", undefined, sink);
 		let cfg = getCascadeConfig(mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0]);
 		expect(cfg.plannerConfig?.requestedModel).toEqual({ model: "MODEL_LOW" });
 		expect(cfg.plannerConfig?.completionConfigOverride).toBeUndefined();
 
-		// 无内置档位后缀的模型正常透传 completionConfigOverride.thinkingLevel（high → 3）
+		// 无内置档位后缀的模型开放完整档位并正常透传 completionConfigOverride.thinkingLevel（high → 3）
 		await driver.setModel("Gemini 4 Flash");
+		expect(driver.getSupportedThinkingLevels()).toEqual(["off", "low", "medium", "high", "xhigh", "max"]);
 		driver.setThinkingLevel("high");
 		await driver.sendPrompt("hi", undefined, sink);
 		cfg = getCascadeConfig(mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0]);
