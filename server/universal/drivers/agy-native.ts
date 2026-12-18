@@ -577,7 +577,6 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		}
 		// 外部旁观不强制拉起离线 server（autoStart: false），仅当共享 cli-server 在线时直连
 		this.openSessionStream(cascadeId, { autoStart: false, expectBaseline: true });
-		this.syncSessionTitleFromSummary(cascadeId, false);
 	}
 
 	/** 停止指定会话的外部旁观并关闭空闲长驻流 */
@@ -1332,7 +1331,10 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				sessionId: cascadeId,
 				...(turnState.stepError ? { stopReason: "error" } : {}),
 			});
-			this.syncSessionTitleFromSummary(cascadeId, true);
+			// 仅新建会话首轮结束后异步拉取原生自动标题，老会话与续聊轮次不发起查询
+			if (isBrandNewSession) {
+				this.syncSessionTitleFromSummary(cascadeId, true);
+			}
 		} finally {
 			const isCurrentTurn = this.activeTurn?.seq === turnSeq;
 			const isReplacedByNewerTurn = this.activeTurn !== null && !isCurrentTurn;
@@ -1376,19 +1378,15 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			)
 			.then((resp) => {
 				if (this.disposed) return;
-				const summaries = resp?.trajectorySummaries;
-				if (summaries && typeof summaries === "object") {
-					// 同批次预热全部已返回会话的标题缓存，后续切换其他老会话时零额外 RPC 查询
-					for (const [sid, item] of Object.entries(summaries)) {
-						const summary = typeof item?.summary === "string" ? item.summary.trim() : "";
-						if (!sid || !summary) continue;
-						if (this.lastTitleBySession.get(sid) !== summary) {
-							this.lastTitleBySession.set(sid, summary);
-							this.sessionTitleListener?.(sid, summary);
-						}
+				const rawSummary = resp?.trajectorySummaries?.[cascadeId]?.summary;
+				const title = typeof rawSummary === "string" ? rawSummary.trim() : "";
+				if (title) {
+					if (this.lastTitleBySession.get(cascadeId) !== title) {
+						this.lastTitleBySession.set(cascadeId, title);
+						this.sessionTitleListener?.(cascadeId, title);
 					}
+					return;
 				}
-				if (this.lastTitleBySession.has(cascadeId)) return;
 				if (allowRetry && !this.titleSyncTimers.has(cascadeId)) {
 					const timer = setTimeout(() => {
 						this.titleSyncTimers.delete(cascadeId);
