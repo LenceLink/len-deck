@@ -6,6 +6,7 @@ import {
 	AgyConnectClient,
 	AgyConnectError,
 	ConnectFrameDecoder,
+	MAX_CONNECT_FRAME_BYTES,
 	encodeConnectFrame,
 } from "../../server/universal/agy-connect-client.js";
 
@@ -65,12 +66,19 @@ describe("encodeConnectFrame / ConnectFrameDecoder", () => {
 		expect(JSON.parse(frames[0].payload.toString("utf8"))).toEqual({ a: 1 });
 	});
 
-	it("超大单帧（> 16MB）时拒绝解码并抛出错误防止内存耗尽", () => {
+	it("超大单帧（> MAX_CONNECT_FRAME_BYTES）时拒绝解码并抛出错误防止内存耗尽", () => {
 		const decoder = new ConnectFrameDecoder();
-		const header = Buffer.alloc(5);
-		header[0] = 0;
-		header.writeUInt32BE(20 * 1024 * 1024, 1);
-		expect(() => decoder.push(header)).toThrow(/exceeds limit/);
+		// 20MB 帧头在 128MB 上限内应等待后续负载而不直接拒收
+		const okHeader = Buffer.alloc(5);
+		okHeader[0] = 0;
+		okHeader.writeUInt32BE(20 * 1024 * 1024, 1);
+		expect(decoder.push(okHeader)).toHaveLength(0);
+
+		const overDecoder = new ConnectFrameDecoder();
+		const overHeader = Buffer.alloc(5);
+		overHeader[0] = 0;
+		overHeader.writeUInt32BE(MAX_CONNECT_FRAME_BYTES + 1, 1);
+		expect(() => overDecoder.push(overHeader)).toThrow(/exceeds limit/);
 	});
 
 	it("EndStream 错误帧：streamAgentState 抛出 AgyConnectError 且对回显的 csrfToken 二次脱敏", async () => {

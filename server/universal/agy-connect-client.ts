@@ -12,8 +12,8 @@ import { resolveAgyProxyEnv } from "../domains/billion-context-proxy.js";
 import { resolveEngineCliLaunch } from "../engine-cli.js";
 import { spawnChild } from "../spawn-child.js";
 
-/** 单帧最大载荷上限（16MB），防止畸形帧头触发 OOM */
-export const MAX_CONNECT_FRAME_BYTES = 16 * 1024 * 1024;
+/** 单帧最大载荷上限（128MB），兼容长会话/多图全量快照首帧并防止畸形帧头触发 OOM */
+export const MAX_CONNECT_FRAME_BYTES = 128 * 1024 * 1024;
 /** Unary RPC 默认超时（毫秒），防止服务端半开连接或卡死时调用永久挂起 */
 const DEFAULT_UNARY_TIMEOUT_MS = 15_000;
 /** 取消调用的短超时（毫秒），避免用户点击停止时阻塞 abortPromise */
@@ -286,7 +286,10 @@ export class ConnectFrameDecoder {
 			const len = this.buf.readUInt32BE(offset + 1);
 			if (len > MAX_CONNECT_FRAME_BYTES) {
 				this.reset();
-				throw new AgyConnectError("ConnectFrameDecoder", `frame payload length ${len} exceeds limit`);
+				throw new AgyConnectError(
+					"ConnectFrameDecoder",
+					`frame payload length ${len} exceeds limit (${MAX_CONNECT_FRAME_BYTES})`,
+				);
 			}
 			if (this.buf.length - offset < 5 + len) break;
 			// 复制单帧切片，避免长期持有底层大 Buffer 引用
