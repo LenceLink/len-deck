@@ -761,11 +761,14 @@ export class AgyCascadeProjection {
 						this.backgroundTaskEntries.set(idx, entry);
 					}
 				}
-			} else if (bgTasks.length > 0 || bgTotal === 0) {
+			} else if (bgTasks.length > 0) {
 				this.backgroundTaskEntries.clear();
 				bgTasks.forEach((entry, idx) => {
 					if (entry && typeof entry === "object") this.backgroundTaskEntries.set(idx, entry);
 				});
+			} else if (bgTotal === 0 || bgTotal === undefined) {
+				// proto3 JSON 会省略 totalLength=0 / 空数组，收到 backgroundTasksUpdate: {} 即代表后台任务已全部清空
+				this.backgroundTaskEntries.clear();
 			}
 			if (!suppressAll) {
 				deltas.push({ type: "background_tasks", tasks: this.getActiveBackgroundTasks() });

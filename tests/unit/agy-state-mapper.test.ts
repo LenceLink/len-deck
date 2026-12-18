@@ -503,4 +503,42 @@ describe("AgyCascadeProjection", () => {
 		});
 		expect(proj.findUserStepIndexByClientMessageId("non-existent")).toBe(-1);
 	});
+
+	it("backgroundTasksUpdate 为 proto3 省略零值的空对象 {} 时清空活跃后台任务", () => {
+		const proj = new AgyCascadeProjection("cas-bg-empty");
+		const d1 = proj.applyEnvelope({
+			update: {
+				conversationId: "cas-bg-empty",
+				backgroundTasksUpdate: {
+					indices: [0],
+					backgroundTasks: [
+						{
+							taskSnapshot: {
+								taskId: "cas-bg-empty/task-1",
+								toolSummary: "Run unit tests",
+								description: "npx vitest run",
+							},
+							step: { status: "CORTEX_STEP_STATUS_RUNNING" },
+						},
+					],
+					totalLength: 1,
+				},
+			},
+		});
+		expect(d1).toContainEqual({
+			type: "background_tasks",
+			tasks: [{ taskId: "cas-bg-empty/task-1", name: "Run unit tests" }],
+		});
+		expect(proj.getActiveBackgroundTasks()).toHaveLength(1);
+
+		// proto3 JSON 省略 totalLength=0 与空数组，下发 backgroundTasksUpdate: {}
+		const d2 = proj.applyEnvelope({
+			update: {
+				conversationId: "cas-bg-empty",
+				backgroundTasksUpdate: {},
+			},
+		});
+		expect(d2).toContainEqual({ type: "background_tasks", tasks: [] });
+		expect(proj.getActiveBackgroundTasks()).toEqual([]);
+	});
 });
