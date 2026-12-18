@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { normalizePathKey } from "../client-state.js";
-import type { UiContentBlock, UiMessage } from "../protocol.js";
+import type { UiContentBlock, UiMessage, UiThinkingBlock } from "../protocol.js";
 import { buildHookUiMessages, extractHookSystemMessage } from "../domains/hook-observer.js";
 import type { UniversalConversation, UniversalConversationStats } from "./universal-types.js";
 import { cleanAgyToolOutput } from "./drivers/agy.js";
@@ -431,7 +431,7 @@ function parseTranscriptWithWatermark(convId: string): {
 		} else if (step.type === "PLANNER_RESPONSE") {
 			const blocks: UiContentBlock[] = [];
 			if (typeof step.thinking === "string" && step.thinking.trim()) {
-				blocks.push({ type: "thinking", thinking: step.thinking.trim() });
+				blocks.push({ type: "thinking", thinking: step.thinking.trim(), timestamp: ts });
 			}
 			if (typeof step.content === "string" && step.content.trim()) {
 				blocks.push({ type: "text", text: step.content });
@@ -531,6 +531,60 @@ function parseTranscriptWithWatermark(convId: string): {
 	}
 	const isWorking = isAgyTranscriptWorking(steps, pendingToolCallIds.length);
 	return { messages, maxStepIndex, isWorking };
+}
+
+/**
+ * 为历史合并消息中缺失时间的思考块，按 transcript.jsonl 的 PLANNER_RESPONSE 步骤 created_at 精确回填开始时间。
+ * 仅在文本精确匹配（或 trim 后匹配）时回填，不伪造结束时间与耗时。
+ */
+export function backfillAgyThinkingTimestamps(messages: UiMessage[] | undefined, convId: string | undefined): boolean {
+	if (!Array.isArray(messages) || messages.length === 0 || !convId) return false;
+	const steps = readAgyTranscriptSteps(convId);
+	if (steps.length === 0) return false;
+	// 同一文本可能在多步重复出现，按出现顺序排队消费时间戳
+	const tsQueues = new Map<string, number[]>();
+	const pushTs = (key: string, ts: number) => {
+		if (!key) return;
+		const list = tsQueues.get(key);
+		if (list) list.push(ts);
+		else tsQueues.set(key, [ts]);
+	};
+	for (const step of steps) {
+		if (step.type !== "PLANNER_RESPONSE" || typeof step.thinking !== "string") continue;
+		const raw = step.thinking;
+		const trimmed = raw.trim();
+		if (!trimmed) continue;
+		const ts = step.created_at ? Date.parse(step.created_at) : NaN;
+		if (!Number.isFinite(ts) || ts <= 0) continue;
+		pushTs(raw, ts);
+		if (trimmed !== raw) pushTs(trimmed, ts);
+	}
+	if (tsQueues.size === 0) return false;
+	const cursors = new Map<string, number>();
+	const takeTs = (text: string): number | undefined => {
+		const list = tsQueues.get(text);
+		if (!list) return undefined;
+		const idx = cursors.get(text) ?? 0;
+		if (idx >= list.length) return undefined;
+		cursors.set(text, idx + 1);
+		return list[idx];
+	};
+	let changed = false;
+	for (const msg of messages) {
+		if (!msg || msg.role !== "assistant" || !Array.isArray(msg.content)) continue;
+		for (const block of msg.content) {
+			if (!block || block.type !== "thinking") continue;
+			const tb = block as UiThinkingBlock;
+			if (typeof tb.thinking !== "string") continue;
+			// 已有时间的块也消费对应队列位置，保证同文本重复出现时后续块仍按顺序对齐
+			const matched = takeTs(tb.thinking) ?? takeTs(tb.thinking.trim());
+			if (typeof matched === "number" && typeof tb.timestamp !== "number") {
+				tb.timestamp = matched;
+				changed = true;
+			}
+		}
+	}
+	return changed;
 }
 
 /**
@@ -1195,7 +1249,7 @@ export function collectAgyWakeupMessages(
 		if (step.type === "PLANNER_RESPONSE") {
 			const blocks: UiContentBlock[] = [];
 			if (typeof step.thinking === "string" && step.thinking.trim()) {
-				blocks.push({ type: "thinking", thinking: step.thinking.trim() });
+				blocks.push({ type: "thinking", thinking: step.thinking.trim(), timestamp: ts });
 			}
 			if (typeof step.content === "string" && step.content.trim()) {
 				blocks.push({ type: "text", text: step.content });

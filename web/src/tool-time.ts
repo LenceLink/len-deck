@@ -62,3 +62,26 @@ export function resolveThinkingTimeRange(messageTimestamp?: number, messageDurat
 	const end = start !== undefined && dur !== undefined ? start + dur : undefined;
 	return { start, end, durationMs: dur };
 }
+
+/**
+ * 思考块时间：块自带 timestamp 时优先使用块级起止（不继承父消息整轮时长，无块耗时则仅显示开始时间）；
+ * 无块级时间时回退父消息整步起止（保持单步引擎原有行为）。
+ */
+export function resolveThinkingBlockTime(
+	block: { timestamp?: number; durationMs?: number },
+	parentTimestamp?: number,
+	parentDurationMs?: number,
+): ResolvedTimeRange {
+	if (typeof block.timestamp === "number" && Number.isFinite(block.timestamp)) {
+		const dur =
+			typeof block.durationMs === "number" && Number.isFinite(block.durationMs) && block.durationMs >= 0
+				? Math.round(block.durationMs)
+				: undefined;
+		return {
+			start: block.timestamp,
+			end: dur !== undefined ? block.timestamp + dur : undefined,
+			durationMs: dur,
+		};
+	}
+	return resolveThinkingTimeRange(parentTimestamp, parentDurationMs);
+}

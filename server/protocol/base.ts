@@ -23,6 +23,10 @@ export interface UiTextBlock {
 export interface UiThinkingBlock {
 	type: "thinking";
 	thinking: string;
+	/** 该思考块自身的开始时间（ms）；历史消息缺省时前端回退到父消息时间 */
+	timestamp?: number;
+	/** 该思考块自身的耗时（ms）；仅实时流式测得，历史 transcript 无此数据时不伪造 */
+	durationMs?: number;
 }
 
 export interface UiToolCallBlock {

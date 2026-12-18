@@ -60,7 +60,7 @@ class FakeAgyAcpDriver extends BaseAgentDriver {
 async function waitForAssistantMessage(
 	store: UniversalSessionStore,
 	cwd: string,
-): Promise<{ type: string; thinking?: string; text?: string }[]> {
+): Promise<{ type: string; thinking?: string; text?: string; timestamp?: number; durationMs?: number }[]> {
 	const root = join(cwd, "universal-sessions", "agy");
 	const deadline = Date.now() + 3000;
 	while (Date.now() < deadline) {
@@ -74,7 +74,13 @@ async function waitForAssistantMessage(
 					const conv = JSON.parse(readFileSync(join(dir, file), "utf8")) as UniversalConversation;
 					const assistant = conv.messages.filter((m) => m.role === "assistant").at(-1);
 					if (assistant && Array.isArray(assistant.content) && assistant.content.length > 0) {
-						return assistant.content as { type: string; thinking?: string; text?: string }[];
+						return assistant.content as {
+							type: string;
+							thinking?: string;
+							text?: string;
+							timestamp?: number;
+							durationMs?: number;
+						}[];
 					}
 				}
 			}
@@ -110,6 +116,16 @@ describe("agy 流式思考分块", () => {
 
 		const thinking = blocks.filter((b) => b.type === "thinking").map((b) => b.thinking);
 		expect(thinking).toEqual(["Now I'm comparing pi's prompt against native agy.", "Second thought."]);
+		// agy 流式思考块记录块级开始时间与真实耗时，不再沿用整轮父消息时间
+		const thinkingBlocks = blocks.filter((b) => b.type === "thinking");
+		for (const tb of thinkingBlocks) {
+			expect(typeof tb.timestamp).toBe("number");
+			expect(tb.timestamp!).toBeGreaterThan(0);
+			expect(typeof tb.durationMs).toBe("number");
+			expect(tb.durationMs!).toBeGreaterThanOrEqual(0);
+		}
+		// 两段思考的开始时间各自独立（第二段不早于第一段）
+		expect(thinkingBlocks[1].timestamp!).toBeGreaterThanOrEqual(thinkingBlocks[0].timestamp!);
 
 		// 思考块仍插在正文块之前，正文内容没有被拆开
 		const firstTextIdx = blocks.findIndex((b) => b.type === "text");

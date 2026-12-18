@@ -61,6 +61,7 @@ import type {
 	UiSettingsState,
 	UiContentBlock,
 	UiTextBlock,
+	UiThinkingBlock,
 	UiModelConfigEntry,
 	WorktreeInfo,
 	SlashCommandInfo,
@@ -95,6 +96,7 @@ import {
 import { CodexDriver, probeCodex } from "./drivers/codex.js";
 import { AGY_DEFAULT_MODELS, AgyDriver, probeAgy } from "./drivers/agy.js";
 import {
+	backfillAgyThinkingTimestamps,
 	findAgyTurnWatermark,
 	findAgyConversationWorkspaces,
 	findAgyTurnLiveUsage,
@@ -352,6 +354,8 @@ export class UniversalSession implements DispatchSession {
 		 * 同一段思考的后续 delta 续写进它，避免每个 delta 各插一块把思考切碎；正文开始吐字即失效。
 		 */
 		pendingThinkingBlock: UiContentBlock | null;
+		/** 当前正在流式生成的思考块（用于在其结束时记录真实 durationMs） */
+		activeThinkingBlock: UiThinkingBlock | null;
 	} | null = null;
 	/** 跨项目切换时暂存的后台运行中轮次（key = normalizePathKey(cwd)），切回原项目时可无缝续上实时流 */
 	// 后台运行中的会话轮次表（按 conv.id 索引），支持同项目多会话及跨项目切换时保活不中断
@@ -904,6 +908,7 @@ export class UniversalSession implements DispatchSession {
 			}
 			targetConv ??= existing[0];
 			this.activeConvId = targetConv.id;
+			this.ensureAgyThinkingTimestamps(targetConv);
 			// 服务重启或新连接加载已有会话时，优先恢复该会话上次使用的模型（currentModel 在首个 await 前同步赋值，无需额外异步补发快照）
 			void this.restoreConversationModel(targetConv, { silent: true }).catch(() => {});
 		} else {
@@ -1784,6 +1789,7 @@ export class UniversalSession implements DispatchSession {
 			invocationAnchors: [] as InvocationStreamAnchor[],
 			awaitingInvocationAnchor: true,
 			pendingThinkingBlock: null as UiContentBlock | null,
+			activeThinkingBlock: null as UiThinkingBlock | null,
 		};
 		if (isBgStart) {
 			this.bgTurns.set(conv.id, turn);
@@ -1957,9 +1963,12 @@ export class UniversalSession implements DispatchSession {
 					const sm = turn.streamingMessage;
 					if (!sm) return;
 					this.recordStreamDeltaTiming(turn, conv, delta);
+					// 仅 agy 族（多步合并进同一条消息）记录块级开始/耗时；其它引擎沿用父消息时间
+					const isAgyFamily = turnDriver.id === "agy" || turnDriver.id === "agy-acp" || turnDriver.id === "agy-quick";
 					const lastBlock = sm.content.at(-1);
 					if (lastBlock?.type === "thinking") {
 						lastBlock.thinking += delta;
+						if (isAgyFamily) turn.activeThinkingBlock = lastBlock as UiThinkingBlock;
 					} else if ((turnDriver.id === "agy" || turnDriver.id === "agy-acp") && lastBlock?.type === "text") {
 						// 正文块已占住末尾时，思考要插在它前面；同一段思考的后续 delta 必须续写进刚插入的那块，
 						// 否则每个 delta 各插一块，一段思考被切成碎片（卡片标题只剩半个单词）。
@@ -1968,13 +1977,17 @@ export class UniversalSession implements DispatchSession {
 						const pendingThinking = turn.pendingThinkingBlock;
 						if (pendingThinking?.type === "thinking" && sm.content.at(sm.content.length - 2) === pendingThinking) {
 							pendingThinking.thinking += delta;
+							if (isAgyFamily) turn.activeThinkingBlock = pendingThinking as UiThinkingBlock;
 						} else {
-							const thinkingBlock: UiContentBlock = {
+							this.finishActiveThinking(turn);
+							const thinkingBlock: UiThinkingBlock = {
 								type: "thinking",
 								thinking: delta,
+								...(isAgyFamily ? { timestamp: Date.now() } : {}),
 							};
 							sm.content.splice(sm.content.length - 1, 0, thinkingBlock);
 							turn.pendingThinkingBlock = thinkingBlock;
+							if (isAgyFamily) turn.activeThinkingBlock = thinkingBlock;
 							// 若当前步锚点正好指在刚到达的 text 块上，将锚点前移至新插在前面的 thinking 块
 							const latestAnchor = turn.invocationAnchors[turn.invocationAnchors.length - 1];
 							if (latestAnchor && latestAnchor.anchorBlock === lastBlock) {
@@ -1989,8 +2002,14 @@ export class UniversalSession implements DispatchSession {
 						}
 						return;
 					} else {
-						const thinkingBlock: UiContentBlock = { type: "thinking", thinking: delta };
+						this.finishActiveThinking(turn);
+						const thinkingBlock: UiThinkingBlock = {
+							type: "thinking",
+							thinking: delta,
+							...(isAgyFamily ? { timestamp: Date.now() } : {}),
+						};
 						sm.content.push(thinkingBlock);
+						if (isAgyFamily) turn.activeThinkingBlock = thinkingBlock;
 						recordInvocationAnchor(thinkingBlock);
 					}
 					if (isForeground()) {
@@ -2006,6 +2025,7 @@ export class UniversalSession implements DispatchSession {
 					if (!sm) return;
 					this.recordStreamDeltaTiming(turn, conv, delta);
 					// 正文开始吐字说明上一段思考已结束：之后到达的思考必须新起一块，不能续写进它前面那块
+					this.finishActiveThinking(turn);
 					turn.pendingThinkingBlock = null;
 					const lastBlock = sm.content[sm.content.length - 1];
 					if (lastBlock && lastBlock.type === "text" && !lastBlock.truncated) {
@@ -2025,6 +2045,7 @@ export class UniversalSession implements DispatchSession {
 				onToolStart: (callId: string, toolName: string, args: Record<string, unknown>) => {
 					const sm = turn.streamingMessage;
 					if (!sm) return;
+					this.finishActiveThinking(turn);
 					recordToolPreEdit(turn.turnDiffCapture, toolName, args);
 					// 记录工具调用元数据，供 onToolEnd 识别 agy / Claude 后台任务标题与命令
 					this.toolCallMeta.set(callId, {
@@ -2674,6 +2695,25 @@ export class UniversalSession implements DispatchSession {
 		}
 	}
 
+	/** 结算当前流式思考块的真实耗时（仅 agy 族记录块级时间，避免影响单步引擎沿用父消息起止时间） */
+	private finishActiveThinking(turn: NonNullable<UniversalSession["turn"]>): void {
+		const tb = turn.activeThinkingBlock;
+		if (tb && typeof tb.timestamp === "number" && typeof tb.durationMs !== "number") {
+			tb.durationMs = Math.max(0, Date.now() - tb.timestamp);
+		}
+		turn.activeThinkingBlock = null;
+	}
+
+	/** 历史 agy 合并消息缺少块级时间时，从 transcript 精确回填并落盘（不伪造结束/耗时） */
+	private ensureAgyThinkingTimestamps(conv: UniversalConversation | undefined | null, cwd = this.cwd): void {
+		if (!conv?.driverSessionId || !Array.isArray(conv.messages) || conv.messages.length === 0) return;
+		const convEngine = conv.engine || this.engine || this.driver.id;
+		if (convEngine !== "agy" && convEngine !== "agy-acp" && convEngine !== "agy-quick") return;
+		if (backfillAgyThinkingTimestamps(conv.messages, conv.driverSessionId) && !conv.isEphemeral) {
+			this.store.queueWrite(cwd, conv);
+		}
+	}
+
 	/**
 	 * 记录流式 delta 到达时的首字时间戳与当前纯生成段时长（扣除工具等待与中间网络排队）
 	 */
@@ -3149,6 +3189,7 @@ export class UniversalSession implements DispatchSession {
 	): void {
 		const turn = targetTurn ?? this.turn;
 		if (!turn) return;
+		this.finishActiveThinking(turn);
 		const isFg = this.turn === turn;
 		if (isFg) {
 			this.clearSnapshotTimer();
@@ -4856,6 +4897,7 @@ export class UniversalSession implements DispatchSession {
 		if (conv) {
 			this.activeConvId = conv.id;
 			this.pruneUnstartedDrafts(conv.id);
+			this.ensureAgyThinkingTimestamps(conv);
 			const bgMatch = this.bgTurns.get(conv.id);
 			if (bgMatch && normalizePathKey(bgMatch.cwd) === normalizePathKey(this.cwd)) {
 				// 目标会话正在后台运行中：若当前前台也在跑另一个会话且支持多 driver，将当前会话挂入后台后无缝接回目标会话
@@ -7767,6 +7809,20 @@ export class UniversalSession implements DispatchSession {
 		};
 		conv.messages.push(assistantMsg);
 
+		// 子代理思考块同样记录块级起止（仅 agy 族，与主对话保持一致）
+		const isAgySubDriver = subDriver.id === "agy" || subDriver.id === "agy-acp" || subDriver.id === "agy-quick";
+		let activeSubThinking: UiThinkingBlock | null = null;
+		const finishSubThinking = () => {
+			if (
+				activeSubThinking &&
+				typeof activeSubThinking.timestamp === "number" &&
+				typeof activeSubThinking.durationMs !== "number"
+			) {
+				activeSubThinking.durationMs = Math.max(0, Date.now() - activeSubThinking.timestamp);
+			}
+			activeSubThinking = null;
+		};
+
 		const sink: AgentEventSink = {
 			// Subagent prompts surface in the PARENT conversation. Without this the driver
 			// cannot tell it has a channel (see AgentEventSink.supportsApproval) and the CLI
@@ -7795,12 +7851,21 @@ export class UniversalSession implements DispatchSession {
 				const lastBlock = assistantMsg.content.at(-1);
 				if (lastBlock?.type === "thinking") {
 					lastBlock.thinking += delta;
+					if (isAgySubDriver) activeSubThinking = lastBlock as UiThinkingBlock;
 				} else {
-					assistantMsg.content.push({ type: "thinking", thinking: delta });
+					finishSubThinking();
+					const thinkingBlock: UiThinkingBlock = {
+						type: "thinking",
+						thinking: delta,
+						...(isAgySubDriver ? { timestamp: Date.now() } : {}),
+					};
+					assistantMsg.content.push(thinkingBlock);
+					if (isAgySubDriver) activeSubThinking = thinkingBlock;
 				}
 				this.markMessagesMutated(this.activeConvId === convId);
 			},
 			onTextDelta: (delta: string) => {
+				finishSubThinking();
 				assistantText += delta;
 				const lastBlock = assistantMsg.content[assistantMsg.content.length - 1];
 				if (lastBlock && lastBlock.type === "text" && !lastBlock.truncated) {
@@ -7811,6 +7876,7 @@ export class UniversalSession implements DispatchSession {
 				this.markMessagesMutated(this.activeConvId === convId);
 			},
 			onToolStart: (callId: string, toolName: string, args: Record<string, unknown>) => {
+				finishSubThinking();
 				const toolBlock: UiContentBlock = {
 					type: "toolCall",
 					id: callId,
@@ -7837,6 +7903,7 @@ export class UniversalSession implements DispatchSession {
 				if (this.activeConvId === convId) this.scheduleThrottledSnapshot();
 			},
 			onTurnComplete: (meta?: AgentTurnMeta) => {
+				finishSubThinking();
 				conv.subagentStreaming = false;
 				conv.subagentState = conv.subagentCanceled ? "canceled" : "done";
 				conv.updatedAt = Date.now();
@@ -7880,6 +7947,7 @@ export class UniversalSession implements DispatchSession {
 				void this.refreshSessions();
 			},
 			onError: (err: Error | string) => {
+				finishSubThinking();
 				const errMsg = typeof err === "string" ? err : err.message;
 				conv.subagentError = errMsg;
 				conv.subagentStreaming = false;

@@ -20,6 +20,7 @@ import { StreamMarkdown, hasSmoothHandoff } from "./StreamMarkdown";
 import { CollapsibleHead } from "./CollapsibleHead";
 import { appResourceCrossOrigin, appResourceUrl } from "../base-url";
 import { ThinkingBlock } from "./ThinkingBlock";
+import { resolveThinkingBlockTime } from "../tool-time";
 import { ToolCallBlock, type ToolView } from "./ToolCallBlock";
 import { en, interpolate, isZhLocale, useT, zh } from "../i18n";
 import type { SkillBlock } from "../skill-block";
@@ -633,19 +634,17 @@ export function Block({
 
 	const thinking = asThinking(block);
 	if (thinking) {
+		// 块级时间优先（agy 合并消息内每段思考各自独立）；无块时间时回退父消息整步起止
+		const thinkingTime = resolveThinkingBlockTime(thinking, parentTimestamp, parentDurationMs);
 		return (
 			<ThinkingBlock
 				thinking={thinking.thinking}
 				streaming={streaming && isLast && isTrailing}
 				wrap={thinkingWrap}
 				forceOpen={searchActive || forceThinking}
-				startTimestamp={parentTimestamp}
-				endTimestamp={
-					parentTimestamp !== undefined && parentDurationMs !== undefined
-						? parentTimestamp + parentDurationMs
-						: undefined
-				}
-				durationMs={parentDurationMs}
+				startTimestamp={thinkingTime.start}
+				endTimestamp={thinkingTime.end}
+				durationMs={thinkingTime.durationMs}
 				thinkingId={parentId !== undefined ? `${parentId}:thinking:${blockIndex ?? 0}` : undefined}
 				translateEnabled={translateEnabled}
 				thinkingTranslateModel={thinkingTranslateModel}
