@@ -76,7 +76,11 @@ import {
 	resolveThinkingLevelInt as mapThinkingLevelToInt,
 } from "./agy-native-models.js";
 import { AgyAcpDriver } from "./agy-acp.js";
-import { buildAgyQuickAskPromptParts, ensureAgyQuickAskDir } from "../agy-quick-ask-prompt.js";
+import {
+	AGY_QUICK_ASK_AGENT_NAME,
+	buildAgyQuickAskPromptParts,
+	ensureAgyQuickAskDir,
+} from "../agy-quick-ask-prompt.js";
 
 export interface AgyNativeDriverOptions {
 	/** 显式指定的自定义 agent.md 路径（优先级高于 quickAskMode 自动解析） */
@@ -339,17 +343,101 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		return Boolean(resolveAgyGeminiRoute(bare).geminiDir);
 	}
 
-	/** 解析极简模式或显式配置对应的 agent.md 路径（支持切换 cwd 后动态生效） */
-	private resolveAgentPath(): string | undefined {
-		if (this.options.agentPath) return this.options.agentPath;
+	/** 解析极简模式或显式配置对应的 agent.md 路径及其所在工作区目录（支持切换 cwd 后动态生效） */
+	private resolveAgentSource(): { agentPath: string; workspaceDir?: string } | undefined {
+		if (this.options.agentPath) {
+			const explicitPath = this.options.agentPath;
+			// 若显式路径形如 <root>/.agents/agents/<name>/agent.md，顺带提取 <root> 供 GetAgentScripts 发现
+			const match = /^(.*)[\\/]\.agents[\\/]agents[\\/][^\\/]+[\\/]agent\.md$/i.exec(explicitPath);
+			return {
+				agentPath: explicitPath,
+				workspaceDir: match?.[1] || undefined,
+			};
+		}
 		if (!this.options.quickAskMode) return undefined;
 		const localAgentMd = join(this.cwd, ".agents", "agents", "quick-ask", "agent.md");
-		if (existsSync(localAgentMd)) return localAgentMd;
+		if (existsSync(localAgentMd)) return { agentPath: localAgentMd, workspaceDir: this.cwd };
 		if (this.options.quickAskFallbackDir) {
 			const fallbackAgentMd = join(this.options.quickAskFallbackDir, ".agents", "agents", "quick-ask", "agent.md");
-			if (existsSync(fallbackAgentMd)) return fallbackAgentMd;
+			if (existsSync(fallbackAgentMd)) {
+				return { agentPath: fallbackAgentMd, workspaceDir: this.options.quickAskFallbackDir };
+			}
 		}
-		return join(ensureAgyQuickAskDir(), ".agents", "agents", "quick-ask", "agent.md");
+		const fallbackDir = ensureAgyQuickAskDir();
+		return {
+			agentPath: join(fallbackDir, ".agents", "agents", "quick-ask", "agent.md"),
+			workspaceDir: fallbackDir,
+		};
+	}
+
+	/**
+	 * 通过 GetAgentScripts 将 agent.md 解析为服务端可直接激活的 agentConfig：
+	 * StartCascadeRequest.agentPath 仅写入 customizationConfig.agentPath，不会加载 agent.md 的工具白名单与
+	 * excludeDefaultComponents；必须把解析后的 agentConfig 写入 customAgentSpec.agentConfig 才会生效。
+	 */
+	private async resolveCustomAgentConfig(
+		agentSource: { agentPath: string; workspaceDir?: string } | undefined,
+		baseCustomAgentSpec: AgyCustomAgentSpec | undefined,
+	): Promise<Record<string, unknown> | undefined> {
+		if (!agentSource) return undefined;
+		if (baseCustomAgentSpec?.agentConfig && typeof baseCustomAgentSpec.agentConfig === "object") {
+			return undefined;
+		}
+		if (typeof this.client.getAgentScripts !== "function") return undefined;
+
+		const discoveryUris = new Set<string>([pathToFileURL(this.cwd).href]);
+		if (agentSource.workspaceDir) {
+			try {
+				discoveryUris.add(pathToFileURL(agentSource.workspaceDir).href);
+			} catch {}
+		}
+
+		let targetAgentUri = "";
+		try {
+			targetAgentUri = agentSource.agentPath.startsWith("file://")
+				? agentSource.agentPath
+				: pathToFileURL(agentSource.agentPath).href;
+		} catch {
+			targetAgentUri = agentSource.agentPath;
+		}
+		const normalizeUri = (raw: string | undefined): string => (raw ?? "").trim().replace(/\/+$/, "").toLowerCase();
+		const targetNorm = normalizeUri(targetAgentUri);
+
+		try {
+			const resp = await this.client.getAgentScripts(Array.from(discoveryUris));
+			// 1. 优先按 agentCustomizations.path 精确匹配目标 agent.md，避免同名 agent 串配
+			for (const item of resp.agentCustomizations ?? []) {
+				const itemPath = normalizeUri(item?.path);
+				const cfg = item?.agent?.config?.agentConfig;
+				if (itemPath && itemPath === targetNorm && cfg && typeof cfg === "object") {
+					return cfg;
+				}
+			}
+			// 2. 次选按 agentScripts 内 customizationDiscovery.agentPath 精确匹配
+			for (const script of resp.agentScripts ?? []) {
+				const cfg = script?.config?.agentConfig;
+				if (!cfg || typeof cfg !== "object") continue;
+				const discovery = readRecord(cfg.customizationDiscovery);
+				const scriptAgentPath = typeof discovery?.agentPath === "string" ? normalizeUri(discovery.agentPath) : "";
+				if (scriptAgentPath && scriptAgentPath === targetNorm) {
+					return cfg;
+				}
+			}
+			// 3. quickAskMode 兜底按名称 quick-ask 匹配（兼容路径符号链接或大小写差异）
+			if (this.options.quickAskMode) {
+				for (const script of resp.agentScripts ?? []) {
+					const cfg = script?.config?.agentConfig;
+					if (script?.name === AGY_QUICK_ASK_AGENT_NAME && cfg && typeof cfg === "object") {
+						return cfg;
+					}
+				}
+			}
+		} catch (err) {
+			console.warn(
+				`[agy-native] GetAgentScripts 解析自定义 Agent 失败（agentPath=${agentSource.agentPath}），回退默认配置: ${messageOf(err)}`,
+			);
+		}
+		return undefined;
 	}
 
 	/** 懒加载并同步 Magpie 双路委托驱动（通过 AgyAcpDriver 的 `--gemini-dir .gemini-magpie` 隔离通道执行） */
@@ -485,9 +573,15 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			return sid;
 		}
 		const workspaceUri = pathToFileURL(this.cwd).href;
+		const agentSource = this.resolveAgentSource();
+		const baseCustomAgentSpec = this.buildCustomAgentSpec();
+		const resolvedAgentConfig = await this.resolveCustomAgentConfig(agentSource, baseCustomAgentSpec);
+		const customAgentSpec = resolvedAgentConfig
+			? { ...(baseCustomAgentSpec ?? {}), agentConfig: resolvedAgentConfig }
+			: baseCustomAgentSpec;
 		const cascadeId = await this.client.startCascade([workspaceUri], {
-			agentPath: this.resolveAgentPath(),
-			customAgentSpec: this.buildCustomAgentSpec(),
+			agentPath: agentSource?.agentPath,
+			customAgentSpec,
 		});
 		this.activeSessionId = cascadeId;
 		this.closeSessionStream(cascadeId);

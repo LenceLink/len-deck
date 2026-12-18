@@ -77,11 +77,41 @@ export interface AgyMcpServerSpec {
 
 /** 结构化自定义 Agent 规格（可挂载于 StartCascade / SendUserCascadeMessage 顶层 customAgentSpec） */
 export interface AgyCustomAgentSpec {
+	/** 由 GetAgentScripts 解析出的完整 AgentConfig（激活自定义 agent.md 的工具白名单与提示词组件） */
+	agentConfig?: Record<string, unknown>;
 	mcpServers?: AgyMcpServerSpec[];
 	promptSectionCustomization?: {
 		appendPromptSections?: AgyPromptSection[];
 		[key: string]: unknown;
 	};
+	[key: string]: unknown;
+}
+
+/** GetAgentScripts 返回的单个自定义 Agent 定义 */
+export interface AgyAgentScriptItem {
+	name?: string;
+	description?: string;
+	mainAgent?: boolean;
+	subagent?: boolean;
+	config?: {
+		agentConfig?: Record<string, unknown>;
+		[key: string]: unknown;
+	};
+	[key: string]: unknown;
+}
+
+/** GetAgentScripts 返回的带文件路径的自定义 Agent 条目 */
+export interface AgyAgentCustomizationItem {
+	path?: string;
+	agent?: AgyAgentScriptItem;
+	customizationScope?: string;
+	[key: string]: unknown;
+}
+
+/** GetAgentScripts 响应 */
+export interface AgyAgentScriptsResponse {
+	agentScripts?: AgyAgentScriptItem[];
+	agentCustomizations?: AgyAgentCustomizationItem[];
 	[key: string]: unknown;
 }
 
@@ -745,6 +775,26 @@ export class AgyConnectClient {
 			{ allowIdeFallback: options?.allowIdeFallback },
 		);
 		return resp.trajectorySummaries ?? {};
+	}
+
+	/** 查询指定工作区列表下的自定义 Agent 定义（供 StartCascade 提取 agentConfig 以真正激活 agent.md） */
+	async getAgentScripts(
+		workspaceUris: string[],
+		options?: { autoStart?: boolean; signal?: AbortSignal; timeoutMs?: number },
+	): Promise<AgyAgentScriptsResponse> {
+		const resp = await this.unary<AgyAgentScriptsResponse>(
+			"GetAgentScripts",
+			{ workspaceUris },
+			{
+				autoStart: options?.autoStart ?? true,
+				signal: options?.signal,
+				timeoutMs: options?.timeoutMs,
+			},
+		);
+		return {
+			agentScripts: Array.isArray(resp?.agentScripts) ? resp.agentScripts : [],
+			agentCustomizations: Array.isArray(resp?.agentCustomizations) ? resp.agentCustomizations : [],
+		};
 	}
 
 	/** 创建新 Cascade 会话（支持传入 agentPath / customAgentSpec 扩展口子） */

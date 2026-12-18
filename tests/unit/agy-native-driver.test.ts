@@ -39,6 +39,10 @@ function createMockClient() {
 	const deleteTrajectory = vi.fn(async (_cascadeId: string) => {});
 	const getModelConfigData = vi.fn(async (_options?: { forceRefresh?: boolean; autoStart?: boolean }) => ({}));
 	const getSlashCommands = vi.fn(async (_params?: Record<string, unknown>) => [] as Array<Record<string, unknown>>);
+	const getAgentScripts = vi.fn(async (_workspaceUris: string[]) => ({
+		agentScripts: [] as Array<Record<string, unknown>>,
+		agentCustomizations: [] as Array<Record<string, unknown>>,
+	}));
 	const forkConversation = vi.fn(async (_params?: Record<string, unknown>): Promise<Record<string, unknown>> => ({
 		newCascadeId: "cascade-fork",
 	}));
@@ -81,6 +85,7 @@ function createMockClient() {
 		getModelConfigData,
 		streamAgentState,
 		getSlashCommands,
+		getAgentScripts,
 		forkConversation,
 		getModelResponse,
 		requestAgentQuota,
@@ -101,6 +106,7 @@ function createMockClient() {
 		getModelConfigData,
 		streamAgentState,
 		getSlashCommands,
+		getAgentScripts,
 		forkConversation,
 		getModelResponse,
 		requestAgentQuota,
@@ -2211,6 +2217,94 @@ describe("AgyNativeDriver", () => {
 			expect(content).toContain("始终先写测试");
 			expect(content.endsWith("请用中文回答")).toBe(true);
 		} finally {
+			driver.dispose();
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("quickAskMode 通过 GetAgentScripts 解析 agent.md 并将 agentConfig 注入 StartCascade.customAgentSpec", async () => {
+		const root = mkdtempSync(join(tmpdir(), "agy-native-quick-agent-cfg-"));
+		const workDir = join(root, "proj");
+		const fallbackDir = join(root, "quick-home");
+		const fallbackAgentMd = join(fallbackDir, ".agents", "agents", "quick-ask", "agent.md");
+		mkdirSync(workDir, { recursive: true });
+		mkdirSync(join(fallbackDir, ".agents", "agents", "quick-ask"), { recursive: true });
+		writeFileSync(fallbackAgentMd, "---\nname: quick-ask\nexcludeDefaultComponents: true\n---\n", "utf8");
+
+		const parsedAgentConfig = {
+			mixinConfig: {
+				tools: [
+					{ name: "read_file", builtin: true },
+					{ name: "search_web", builtin: true },
+				],
+			},
+			customizationDiscovery: {
+				agentPath: pathToFileURL(fallbackAgentMd).href,
+			},
+		};
+		const mock = createMockClient();
+		mock.getAgentScripts.mockResolvedValueOnce({
+			agentScripts: [{ name: "quick-ask", mainAgent: true, config: { agentConfig: parsedAgentConfig } }],
+			agentCustomizations: [
+				{
+					path: pathToFileURL(fallbackAgentMd).href,
+					agent: { name: "quick-ask", config: { agentConfig: parsedAgentConfig } },
+				},
+			],
+		});
+		const driver = new AgyNativeDriver(workDir, {
+			client: mock.client,
+			quickAskMode: true,
+			quickAskFallbackDir: fallbackDir,
+		});
+		try {
+			await driver.createSession();
+			expect(mock.getAgentScripts).toHaveBeenCalledTimes(1);
+			expect(mock.getAgentScripts).toHaveBeenCalledWith([pathToFileURL(workDir).href, pathToFileURL(fallbackDir).href]);
+			const opts = mock.startCascade.mock.calls[0]?.[1] as {
+				agentPath?: string;
+				customAgentSpec?: {
+					agentConfig?: Record<string, unknown>;
+					promptSectionCustomization?: Record<string, unknown>;
+				};
+			};
+			expect(opts.agentPath).toBe(fallbackAgentMd);
+			expect(opts.customAgentSpec?.agentConfig).toEqual(parsedAgentConfig);
+			expect(opts.customAgentSpec?.promptSectionCustomization).toBeDefined();
+		} finally {
+			driver.dispose();
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("GetAgentScripts 失败时降级不阻塞建会话，显式 customAgentSpec.agentConfig 时跳过远程查询", async () => {
+		const root = mkdtempSync(join(tmpdir(), "agy-native-quick-fallback-"));
+		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+		const mock = createMockClient();
+		mock.getAgentScripts.mockRejectedValueOnce(new Error("rpc unimplemented"));
+		const driver = new AgyNativeDriver(root, { client: mock.client, quickAskMode: true });
+		try {
+			await expect(driver.createSession()).resolves.toBe("cascade-new");
+			expect(warnSpy).toHaveBeenCalledTimes(1);
+
+			const explicitAgentConfig = { mixinConfig: { tools: [] } };
+			const driverExplicit = new AgyNativeDriver(root, {
+				client: mock.client,
+				quickAskMode: true,
+				customAgentSpec: { agentConfig: explicitAgentConfig },
+			});
+			try {
+				await driverExplicit.createSession();
+				expect(mock.getAgentScripts).toHaveBeenCalledTimes(1);
+				const opts = mock.startCascade.mock.calls[1]?.[1] as {
+					customAgentSpec?: { agentConfig?: Record<string, unknown> };
+				};
+				expect(opts.customAgentSpec?.agentConfig).toEqual(explicitAgentConfig);
+			} finally {
+				driverExplicit.dispose();
+			}
+		} finally {
+			warnSpy.mockRestore();
 			driver.dispose();
 			rmSync(root, { recursive: true, force: true });
 		}
