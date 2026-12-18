@@ -511,4 +511,50 @@ describe("AgyConnectClient", () => {
 		expect("contextWindow" in configs[3]).toBe(false);
 		expect("supportedMimeTypes" in configs[3]).toBe(false);
 	});
+
+	it("spawnAgyServerStart：使用 resolveAgyProxyEnv 返回的环境变量拉起共享 agy server", async () => {
+		vi.resetModules();
+		const { EventEmitter } = await import("node:events");
+		const mockEnv: NodeJS.ProcessEnv = {
+			CLOUD_CODE_URL: "http://127.0.0.1:18788/bili/https://daily-cloudcode-pa.googleapis.com",
+			NO_PROXY: "127.0.0.1,localhost",
+			SSH_CONNECTION: "1",
+		};
+		const resolveAgyProxyEnv = vi.fn(async () => ({
+			enabled: true,
+			proxyKey: mockEnv.CLOUD_CODE_URL ?? "",
+			env: mockEnv,
+		}));
+		const spawnChild = vi.fn(() => {
+			const child = Object.assign(new EventEmitter(), { stderr: new EventEmitter() });
+			queueMicrotask(() => child.emit("close", 0));
+			return { child, stop: vi.fn(async () => {}) };
+		});
+		vi.doMock("../../server/domains/billion-context-proxy.js", () => ({
+			resolveAgyProxyEnv,
+		}));
+		vi.doMock("../../server/spawn-child.js", () => ({
+			spawnChild,
+		}));
+		vi.doMock("../../server/engine-cli.js", () => ({
+			resolveEngineCliLaunch: () => ({ file: "agy", args: ["server", "start"] }),
+		}));
+		try {
+			const mod = await import("../../server/universal/agy-connect-client.js");
+			await mod.spawnAgyServerStart();
+			expect(resolveAgyProxyEnv).toHaveBeenCalledTimes(1);
+			expect(spawnChild).toHaveBeenCalledWith(
+				expect.objectContaining({
+					cmd: "agy",
+					args: ["server", "start"],
+					inheritEnv: mockEnv,
+				}),
+			);
+		} finally {
+			vi.doUnmock("../../server/domains/billion-context-proxy.js");
+			vi.doUnmock("../../server/spawn-child.js");
+			vi.doUnmock("../../server/engine-cli.js");
+			vi.resetModules();
+		}
+	});
 });

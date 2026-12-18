@@ -8,7 +8,7 @@
 import { readFile, readdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { withAgyHeadlessAuthEnv } from "../domains/billion-context-proxy.js";
+import { resolveAgyProxyEnv } from "../domains/billion-context-proxy.js";
 import { resolveEngineCliLaunch } from "../engine-cli.js";
 import { spawnChild } from "../spawn-child.js";
 
@@ -400,7 +400,8 @@ async function readServerMetaFile(
 }
 
 /** 默认异步拉起本机共享 `agy server start`（严格遵守服务端禁同步子进程红线） */
-async function spawnAgyServerStart(timeoutMs = 10_000): Promise<void> {
+export async function spawnAgyServerStart(timeoutMs = 10_000): Promise<void> {
+	const { env } = await resolveAgyProxyEnv();
 	const launch = resolveEngineCliLaunch("agy", { args: ["server", "start"] });
 	await new Promise<void>((resolvePromise, rejectPromise) => {
 		let settled = false;
@@ -408,7 +409,7 @@ async function spawnAgyServerStart(timeoutMs = 10_000): Promise<void> {
 			cmd: launch.file,
 			args: launch.args,
 			stdio: ["ignore", "pipe", "pipe"],
-			inheritEnv: withAgyHeadlessAuthEnv(),
+			inheritEnv: env,
 		});
 		const { child } = spawned;
 		let stderr = "";
