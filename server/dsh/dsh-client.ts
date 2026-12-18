@@ -172,6 +172,7 @@ export class DshRuntime {
 	private closed = false;
 	private disposed = false;
 	private initialized = false;
+	private inRestart = false;
 
 	private readonly debugEnabled = process.env.PI_WEB_DSH_DEBUG === "1";
 	private debug(...args: unknown[]): void {
@@ -276,8 +277,9 @@ export class DshRuntime {
 	}
 
 	start(): Promise<void> {
-		// 重启串行链未完成时等待它收口后再按最新配置启动，避免与 restart() 并发重复 spawn。
-		if (this.restartSerial) {
+		// 重启串行链未完成时等待它收口后再按最新配置启动，避免与 restart() 并发重复 spawn；
+		// 仅由 doRestart 内部调用自身 start() 时绕过等待，保留可 spy/覆写的公开入口。
+		if (this.restartSerial && !this.inRestart) {
 			const pending = this.restartSerial;
 			return pending.catch(() => {}).then(() => this.start());
 		}
@@ -845,7 +847,14 @@ export class DshRuntime {
 			await sleep(150);
 		}
 		this.initialized = false;
-		if (wasAlive || forceStart) await this.startInternal();
+		if (wasAlive || forceStart) {
+			this.inRestart = true;
+			try {
+				await this.start();
+			} finally {
+				this.inRestart = false;
+			}
+		}
 	}
 
 	get stderr(): string {

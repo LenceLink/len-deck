@@ -1106,7 +1106,7 @@ export class DshClientSession implements DispatchSession {
 	}
 
 	get conv(): DshConversation {
-		return this.convs.get(this.activeId)!;
+		return this.convs?.get(this.activeId)!;
 	}
 
 	private findConv(sessionId: string): DshConversation | undefined {

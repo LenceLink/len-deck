@@ -118,6 +118,7 @@ describe("dispatch -> SettingsService -> 持久化/读取回归", () => {
 
 		expect(stateStore.getSettings(clientId).autoCompactionInstructions).toBe(customInstructions);
 
+		await stateStore.flush();
 		const reloadedStore = new ClientStateStore(stateFile);
 		expect(reloadedStore.getSettings(clientId).autoCompactionInstructions).toBe(customInstructions);
 
@@ -146,6 +147,7 @@ describe("dispatch -> SettingsService -> 持久化/读取回归", () => {
 		await setSpy.mock.results[1]?.value;
 
 		expect(settingsSvc.current.autoCompactionInstructions).toBe("Keep existing instructions");
+		await stateStore.flush();
 		const reloadedStore = new ClientStateStore(stateFile);
 		expect(reloadedStore.getSettings(clientId).autoCompactionInstructions).toBe("Keep existing instructions");
 	});
