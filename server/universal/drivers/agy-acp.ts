@@ -671,8 +671,15 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	// 缓存当前常驻 agy acp 进程的 ConnectRPC 明文 HTTP 端口，避免每次回滚重复探测
 	private connectRpcPid: number | null = null;
 	private connectRpcPort: number | null = null;
+	// 记录最近一次 ConnectRPC 端口探测是否被 agy 1.6.0+ 的 CSRF 鉴权拦截
+	private connectRpcCsrfBlockedPid: number | null = null;
+	// 缓存 ACP initialize 返回的 agentInfo.version，用于判定是否支持按 messageId 截断的 session/fork（agy 1.6.0+）
+	private agentVersion: string | null = null;
 	// 正在进行中的 ConnectRPC 端口探测（按 pid 去重，避免并发插队/回滚重复探测）
 	private connectRpcDiscovering: { pid: number; promise: Promise<number | null> } | null = null;
+	// 记录通过 session/fork 产出的新会话来源与截断上限，供未生成 transcript.jsonl 前连续回滚追溯步骤序号
+	private static forkSourceMap = new Map<string, { sourceSessionId: string; maxStepIndex: number }>();
+	private static readonly MAX_FORK_SOURCE_ENTRIES = 200;
 	// 在 session/load 刷新游标期间静默抑制对应 sessionId 的历史消息重放通知
 	private suppressReplaySessionIds = new Set<string>();
 	// 引擎异步推送会话标题更新时的宿主回调（如 ACP session_info_update）
@@ -854,6 +861,64 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	}
 
 	/**
+	 * 判断当前 agy ACP Server 版本是否支持按 _meta.jetbrains.air.fork.messageId 截断的 session/fork（1.6.0+）
+	 * 若未获取到版本（如旧握手或单测直调），默认允许尝试；明确低于 1.6.0 时跳过，避免静默执行全量 fork 导致假回滚
+	 */
+	private supportsMessageIdFork(): boolean {
+		const ver = this.agentVersion;
+		if (!ver) return true;
+		const match = /^v?(\d+)\.(\d+)/.exec(ver);
+		if (!match) return true;
+		const major = Number(match[1]);
+		const minor = Number(match[2]);
+		return major > 1 || (major === 1 && minor >= 6);
+	}
+
+	/**
+	 * 记录分叉新会话的来源会话与最大有效 step_index，支持分叉后未落盘 transcript.jsonl 前的连续回滚
+	 */
+	private static recordForkSource(newSessionId: string, sourceSessionId: string, maxStepIndex: number): void {
+		if (!newSessionId || !sourceSessionId || newSessionId === sourceSessionId) return;
+		AgyAcpDriver.forkSourceMap.delete(newSessionId);
+		AgyAcpDriver.forkSourceMap.set(newSessionId, { sourceSessionId, maxStepIndex });
+		while (AgyAcpDriver.forkSourceMap.size > AgyAcpDriver.MAX_FORK_SOURCE_ENTRIES) {
+			const oldestKey = AgyAcpDriver.forkSourceMap.keys().next().value;
+			if (oldestKey === undefined) break;
+			AgyAcpDriver.forkSourceMap.delete(oldestKey);
+		}
+	}
+
+	/**
+	 * 定位会话对应的 transcript.jsonl；若新分叉会话尚未生成自身 transcript，则沿 forkSourceMap 追溯祖先并施加步骤上限
+	 */
+	private resolveTranscriptSource(sessionId: string): { transcriptPath: string; maxStepIndex: number } | null {
+		let curSid = sessionId;
+		let maxStepIndex = Number.POSITIVE_INFINITY;
+		const visited = new Set<string>();
+		for (let depth = 0; depth < 16 && curSid && !visited.has(curSid); depth++) {
+			visited.add(curSid);
+			const transcriptPath = join(
+				homedir(),
+				".gemini",
+				"antigravity-cli",
+				"brain",
+				curSid,
+				".system_generated",
+				"logs",
+				"transcript.jsonl",
+			);
+			if (existsSync(transcriptPath)) {
+				return { transcriptPath, maxStepIndex };
+			}
+			const source = AgyAcpDriver.forkSourceMap.get(curSid);
+			if (!source) break;
+			maxStepIndex = Math.min(maxStepIndex, source.maxStepIndex);
+			curSid = source.sourceSessionId;
+		}
+		return null;
+	}
+
+	/**
 	 * 从 transcript.jsonl 解析目标 USER_INPUT 的 step_index，并计算需回滚到的目标步骤索引
 	 */
 	private resolveRevertStepIndex(
@@ -866,17 +931,9 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			inclusive?: boolean;
 		},
 	): number | "noop" | null {
-		const transcriptPath = join(
-			homedir(),
-			".gemini",
-			"antigravity-cli",
-			"brain",
-			sessionId,
-			".system_generated",
-			"logs",
-			"transcript.jsonl",
-		);
-		if (!existsSync(transcriptPath)) return null;
+		const resolved = this.resolveTranscriptSource(sessionId);
+		if (!resolved) return null;
+		const { transcriptPath, maxStepIndex } = resolved;
 		let raw = "";
 		try {
 			raw = readFileSync(transcriptPath, "utf8");
@@ -899,6 +956,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 					content?: unknown;
 				};
 				if (typeof parsed.step_index === "number" && Number.isFinite(parsed.step_index)) {
+					if (parsed.step_index > maxStepIndex) continue;
 					// 同一 step_index 再次出现说明之前发生过回滚并重跑，覆盖为最新分支并清理更大序号的旧分叉残留
 					for (const k of stepMap.keys()) {
 						if (k > parsed.step_index) {
@@ -1079,6 +1137,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	}
 
 	private async probeConnectRpcPort(pid: number): Promise<number | null> {
+		this.connectRpcCsrfBlockedPid = null;
 		const candidates = await this.listListeningPortsForPid(pid);
 		for (const port of candidates) {
 			try {
@@ -1098,6 +1157,11 @@ export class AgyAcpDriver extends BaseAgentDriver {
 						this.connectRpcPort = port;
 						return port;
 					}
+				} else if (res.status === 401) {
+					const body = await res.text().catch(() => "");
+					if (/csrf|unauthenticated/i.test(body)) {
+						this.connectRpcCsrfBlockedPid = pid;
+					}
 				}
 			} catch {
 				// 忽略 TLS 端口重置连接或其他非明文 HTTP 端口错误
@@ -1107,7 +1171,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 	}
 
 	/**
-	 * 调用 agy 本地 ConnectRPC RevertToCascadeStep 无损回滚并静默刷新 ACP 内部游标
+	 * 优先通过官方 ACP 按轮次 session/fork（_meta.jetbrains.air.fork.messageId）无损回滚并换绑新会话；
+	 * 仅在旧版 agy 不支持 session/fork 时回退至本地 ConnectRPC RevertToCascadeStep。
 	 */
 	override async revertToTurn(
 		sessionId: string,
@@ -1118,7 +1183,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			messageText?: string;
 			inclusive?: boolean;
 		},
-	): Promise<{ ok: boolean; reason?: string; mutated?: boolean }> {
+	): Promise<{ ok: boolean; reason?: string; mutated?: boolean; newSessionId?: string }> {
 		if (!sessionId) {
 			return { ok: false, reason: "缺少 sessionId" };
 		}
@@ -1135,21 +1200,16 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			}
 
 			const proc = await this.ensureAcpReady();
-			const pid = proc.pid;
-			if (!pid) {
-				return { ok: false, reason: "未获取到 agy acp 进程 PID" };
-			}
-
-			let port = await this.discoverConnectRpcPort(pid);
+			const mcpServers = this.getMcpServers();
+			const sessionMeta = this.buildSystemPromptMeta();
 			const ensureSessionResumed = async () => {
 				// 抑制恢复期间可能推送的历史重放通知，仅加载底层 run state
 				this.suppressReplaySessionIds.add(sessionId);
 				try {
-					const sessionMeta = this.buildSystemPromptMeta();
 					await this.sendRpc(proc, "session/resume", {
 						sessionId,
 						cwd: this.cwd,
-						mcpServers: this.getMcpServers(),
+						mcpServers,
 						...(sessionMeta ? { _meta: sessionMeta } : {}),
 					});
 					this.loadedSessions.set(sessionId, { cwd: this.cwd, modelId: "", effort: "" });
@@ -1159,14 +1219,112 @@ export class AgyAcpDriver extends BaseAgentDriver {
 					this.suppressReplaySessionIds.delete(sessionId);
 				}
 			};
-			if (!port || !this.loadedSessions.has(sessionId)) {
-				// 服务重启或当前进程仅加载过其他会话时，ConnectRPC 端口可能已存在，仍需确保目标会话已恢复 run state
+
+			if (!this.loadedSessions.has(sessionId)) {
 				await ensureSessionResumed();
-				if (!port) {
-					port = await this.discoverConnectRpcPort(pid);
+			}
+
+			// 1. 主路径：通过官方 ACP 按轮次 session/fork 无损截断并生成新底层会话，完全绕开 agy 1.6.0+ 的 ConnectRPC CSRF 限制
+			// 若已知当前 agy 版本低于 1.6.0（可能支持全量 session/fork 但忽略 _meta.jetbrains.air.fork 导致假回滚），直接走 ConnectRPC 兼容路径
+			const canUseMessageIdFork = this.supportsMessageIdFork();
+			const existingJetbrains =
+				sessionMeta && typeof sessionMeta.jetbrains === "object" && sessionMeta.jetbrains !== null
+					? (sessionMeta.jetbrains as Record<string, unknown>)
+					: {};
+			const existingAir =
+				typeof existingJetbrains.air === "object" && existingJetbrains.air !== null
+					? (existingJetbrains.air as Record<string, unknown>)
+					: {};
+			const forkMeta: Record<string, unknown> = {
+				...(sessionMeta ?? {}),
+				jetbrains: {
+					...existingJetbrains,
+					air: {
+						...existingAir,
+						fork: {
+							messageId: `step-${revertStepIndex}`,
+						},
+					},
+				},
+			};
+			const callAcpFork = () =>
+				this.sendRpc<{ sessionId?: string }>(proc, "session/fork", {
+					sessionId,
+					cwd: this.cwd,
+					mcpServers,
+					_meta: forkMeta,
+				});
+
+			let fallbackToConnectRpc = !canUseMessageIdFork;
+			let lastForkError: string | null = null;
+			const retryDelaysMs = [300, 600];
+			if (canUseMessageIdFork) {
+				for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+					try {
+						const forkRes = await callAcpFork();
+						const newSid = typeof forkRes?.sessionId === "string" ? forkRes.sessionId.trim() : "";
+						if (newSid) {
+							// 清理旧会话缓存，且仅当旧会话是当前活跃会话时才同步切换 activeSessionId，避免后台回滚抢占前台会话
+							this.loadedSessions.delete(sessionId);
+							if (this.activeSessionId === sessionId) {
+								this.activeSessionId = newSid;
+							}
+							this.loadedSessions.set(newSid, { cwd: this.cwd, modelId: "", effort: "" });
+							AgyAcpDriver.recordForkSource(newSid, sessionId, revertStepIndex);
+							return { ok: true, newSessionId: newSid };
+						}
+						// 返回空 sessionId 时兼容回退旧 ConnectRPC 路径
+						fallbackToConnectRpc = true;
+						break;
+					} catch (forkErr) {
+						const msg = forkErr instanceof Error ? forkErr.message : String(forkErr);
+						lastForkError = msg;
+						if (attempt < retryDelaysMs.length && /run state not found/i.test(msg)) {
+							if (attempt === 0) {
+								await ensureSessionResumed();
+							}
+							await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]));
+							continue;
+						}
+						// 仅在明确不支持 session/fork 方法时回退旧 ConnectRPC 路径；
+						// 其余错误（含 step_index out of bounds、普通业务 unsupported model 等）一律 fail-closed，避免假回滚或吞错
+						if (/-32601|method not found|session\/fork.*not supported|not implemented/i.test(msg)) {
+							fallbackToConnectRpc = true;
+							break;
+						}
+						console.warn(
+							`[agy-acp] revertToTurn session/fork failed (sid=${sessionId}, step=${revertStepIndex}): ${msg}`,
+						);
+						return { ok: false, reason: `session/fork 失败：${msg}` };
+					}
 				}
 			}
+
+			if (!fallbackToConnectRpc) {
+				return {
+					ok: false,
+					reason: lastForkError ? `session/fork 失败：${lastForkError}` : "session/fork 未返回新会话 ID",
+				};
+			}
+
+			// 2. 兼容回退路径：旧版 agy (<1.6.0) 不支持 session/fork 时，走本地 ConnectRPC RevertToCascadeStep
+			const pid = proc.pid;
+			if (!pid) {
+				return { ok: false, reason: "未获取到 agy acp 进程 PID" };
+			}
+
+			let port = await this.discoverConnectRpcPort(pid);
 			if (!port) {
+				await ensureSessionResumed();
+				port = await this.discoverConnectRpcPort(pid);
+			}
+			if (!port) {
+				if (this.connectRpcCsrfBlockedPid === pid) {
+					return {
+						ok: false,
+						reason: `进程 PID=${pid} 的本地 ConnectRPC 已开启 CSRF 鉴权（agy 1.6.0+ 已禁止外部直连），且 session/fork 未返回新会话`,
+					};
+				}
 				return { ok: false, reason: `未探测到进程 PID=${pid} 的明文 ConnectRPC 端口` };
 			}
 
@@ -1185,7 +1343,6 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			let res = await callRevert();
 			let errBody = res.status !== 200 ? await res.text().catch(() => "") : "";
 			// 若底层仍提示 run state not found（如大历史会话刚 resume 后异步注册尚未就绪），短暂退避并重试
-			const retryDelaysMs = [300, 600];
 			for (
 				let attempt = 0;
 				attempt < retryDelaysMs.length && res.status !== 200 && errBody.includes("run state not found");
@@ -1293,6 +1450,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			if (!newSid) return "";
 			this.activeSessionId = newSid;
 			this.loadedSessions.set(newSid, { cwd: this.cwd, modelId: "", effort: "" });
+			AgyAcpDriver.recordForkSource(newSid, sid, Number.POSITIVE_INFINITY);
 			return newSid;
 		} catch (err) {
 			const msg = err instanceof Error ? err.message : String(err);
@@ -1659,6 +1817,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		this.mainTurnSessionId = null;
 		this.connectRpcPid = null;
 		this.connectRpcPort = null;
+		this.connectRpcCsrfBlockedPid = null;
+		this.agentVersion = null;
 		this.connectRpcDiscovering = null;
 		this.suppressReplaySessionIds.clear();
 		this.pendingElicitations.clear();
@@ -1865,7 +2025,7 @@ export class AgyAcpDriver extends BaseAgentDriver {
 			this.stopPersistentProcess();
 		});
 
-		this.initPromise = this.sendRpc(proc, "initialize", {
+		this.initPromise = this.sendRpc<{ agentInfo?: { version?: unknown } }>(proc, "initialize", {
 			protocolVersion: 1,
 			clientCapabilities: {
 				fs: { readTextFile: false, writeTextFile: false },
@@ -1873,12 +2033,18 @@ export class AgyAcpDriver extends BaseAgentDriver {
 				elicitation: { form: {} },
 			},
 			clientInfo: { name: "pi-web-ui", version: "1.0.0" },
-		}).catch((err) => {
-			if (this.activeProcess === proc) {
-				this.stopPersistentProcess();
-			}
-			throw err;
-		});
+		})
+			.then((res) => {
+				const ver = typeof res?.agentInfo?.version === "string" ? res.agentInfo.version.trim() : "";
+				this.agentVersion = ver || null;
+				return res;
+			})
+			.catch((err) => {
+				if (this.activeProcess === proc) {
+					this.stopPersistentProcess();
+				}
+				throw err;
+			});
 
 		await this.initPromise;
 		// initialize 握手完成后再注册进全局常驻池，避免刚拉起尚未发 RPC 时被淘汰逻辑误杀，

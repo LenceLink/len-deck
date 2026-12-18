@@ -1,4 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { AgyAcpDriver } from "../../server/universal/drivers/agy-acp.js";
 
 function createDriverStub(fetchImpl: typeof fetch) {
@@ -62,7 +65,7 @@ describe("agy-acp revertToTurn step_index out of bounds 兜底", () => {
 		const fetchMock = vi
 			.fn()
 			.mockResolvedValue(new Response('{"code":"internal","message":"database locked"}', { status: 500 }));
-		const { driver, sendRpc } = createDriverStub(fetchMock as unknown as typeof fetch);
+		const { driver, fakeProc, sendRpc } = createDriverStub(fetchMock as unknown as typeof fetch);
 		driver.loadedSessions.set("sid-err-1", { cwd: "/tmp/agy-revert-test", modelId: "", effort: "" });
 		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
@@ -74,11 +77,18 @@ describe("agy-acp revertToTurn step_index out of bounds 兜底", () => {
 		expect(res.ok).toBe(false);
 		expect(res.reason).toContain("HTTP 500");
 		expect(res.reason).toContain("database locked");
-		expect(sendRpc).not.toHaveBeenCalled();
+		// session/fork 返回空对象后回退到 ConnectRPC，且失败后不再调 session/load
+		expect(sendRpc).toHaveBeenCalledTimes(1);
+		expect(sendRpc).toHaveBeenCalledWith(fakeProc, "session/fork", {
+			sessionId: "sid-err-1",
+			cwd: "/tmp/agy-revert-test",
+			mcpServers: [],
+			_meta: { jetbrains: { air: { fork: { messageId: "step-74" } } } },
+		});
 		warn.mockRestore();
 	});
 
-	it("端口已存在但会话未加载时先 session/resume 再调用 RevertToCascadeStep", async () => {
+	it("端口已存在但会话未加载时先 session/resume 再回退调用 RevertToCascadeStep", async () => {
 		const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
 		const { driver, fakeProc, sendRpc } = createDriverStub(fetchMock as unknown as typeof fetch);
 
@@ -93,7 +103,13 @@ describe("agy-acp revertToTurn step_index out of bounds 兜底", () => {
 			cwd: "/tmp/agy-revert-test",
 			mcpServers: [],
 		});
-		expect(sendRpc).toHaveBeenNthCalledWith(2, fakeProc, "session/load", {
+		expect(sendRpc).toHaveBeenNthCalledWith(2, fakeProc, "session/fork", {
+			sessionId: "sid-cold-1",
+			cwd: "/tmp/agy-revert-test",
+			mcpServers: [],
+			_meta: { jetbrains: { air: { fork: { messageId: "step-74" } } } },
+		});
+		expect(sendRpc).toHaveBeenNthCalledWith(3, fakeProc, "session/load", {
 			sessionId: "sid-cold-1",
 			cwd: "/tmp/agy-revert-test",
 			mcpServers: [],
@@ -118,12 +134,18 @@ describe("agy-acp revertToTurn step_index out of bounds 兜底", () => {
 
 		expect(res).toEqual({ ok: true });
 		expect(fetchMock).toHaveBeenCalledTimes(2);
-		expect(sendRpc).toHaveBeenNthCalledWith(1, fakeProc, "session/resume", {
+		expect(sendRpc).toHaveBeenNthCalledWith(1, fakeProc, "session/fork", {
+			sessionId: "sid-stale-1",
+			cwd: "/tmp/agy-revert-test",
+			mcpServers: [],
+			_meta: { jetbrains: { air: { fork: { messageId: "step-74" } } } },
+		});
+		expect(sendRpc).toHaveBeenNthCalledWith(2, fakeProc, "session/resume", {
 			sessionId: "sid-stale-1",
 			cwd: "/tmp/agy-revert-test",
 			mcpServers: [],
 		});
-		expect(sendRpc).toHaveBeenNthCalledWith(2, fakeProc, "session/load", {
+		expect(sendRpc).toHaveBeenNthCalledWith(3, fakeProc, "session/load", {
 			sessionId: "sid-stale-1",
 			cwd: "/tmp/agy-revert-test",
 			mcpServers: [],
@@ -150,12 +172,18 @@ describe("agy-acp revertToTurn step_index out of bounds 兜底", () => {
 
 		expect(res).toEqual({ ok: true });
 		expect(fetchMock).toHaveBeenCalledTimes(3);
-		expect(sendRpc).toHaveBeenNthCalledWith(1, fakeProc, "session/resume", {
+		expect(sendRpc).toHaveBeenNthCalledWith(1, fakeProc, "session/fork", {
+			sessionId: "sid-stale-2",
+			cwd: "/tmp/agy-revert-test",
+			mcpServers: [],
+			_meta: { jetbrains: { air: { fork: { messageId: "step-74" } } } },
+		});
+		expect(sendRpc).toHaveBeenNthCalledWith(2, fakeProc, "session/resume", {
 			sessionId: "sid-stale-2",
 			cwd: "/tmp/agy-revert-test",
 			mcpServers: [],
 		});
-		expect(sendRpc).toHaveBeenNthCalledWith(2, fakeProc, "session/load", {
+		expect(sendRpc).toHaveBeenNthCalledWith(3, fakeProc, "session/load", {
 			sessionId: "sid-stale-2",
 			cwd: "/tmp/agy-revert-test",
 			mcpServers: [],
@@ -167,7 +195,8 @@ describe("agy-acp revertToTurn step_index out of bounds 兜底", () => {
 			.fn()
 			.mockResolvedValue(new Response('{"code":"unknown","message":"step_index out of bounds: 74"}', { status: 500 }));
 		const { driver, sendRpc } = createDriverStub(fetchMock as unknown as typeof fetch);
-		sendRpc.mockRejectedValue(new Error("session load failed"));
+		driver.loadedSessions.set("sid-oob-fail", { cwd: "/tmp/agy-revert-test", modelId: "", effort: "" });
+		sendRpc.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("session load failed"));
 		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
 		const res = await driver.revertToTurn("sid-oob-fail", {
@@ -183,9 +212,9 @@ describe("agy-acp revertToTurn step_index out of bounds 兜底", () => {
 	it("RevertToCascadeStep 返回 HTTP 200 后 session/load 失败时返回 mutated=true", async () => {
 		const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
 		const { driver, fakeProc, sendRpc } = createDriverStub(fetchMock as unknown as typeof fetch);
-		// 预先登记已加载，跳过 pre-resume，让唯一的 sendRpc 调用就是回滚后的 session/load
+		// 预先登记已加载，跳过 pre-resume；第 1 次 session/fork 返回空触发回退，第 2 次 session/load 失败
 		driver.loadedSessions.set("sid-200-load-fail", { cwd: "/tmp/agy-revert-test", modelId: "", effort: "" });
-		sendRpc.mockRejectedValue(new Error("session load failed"));
+		sendRpc.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("session load failed"));
 		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
 		const res = await driver.revertToTurn("sid-200-load-fail", {
@@ -195,8 +224,8 @@ describe("agy-acp revertToTurn step_index out of bounds 兜底", () => {
 
 		expect(res).toEqual({ ok: false, reason: "session load failed", mutated: true });
 		expect(fetchMock).toHaveBeenCalledTimes(1);
-		expect(sendRpc).toHaveBeenCalledTimes(1);
-		expect(sendRpc).toHaveBeenCalledWith(fakeProc, "session/load", {
+		expect(sendRpc).toHaveBeenCalledTimes(2);
+		expect(sendRpc).toHaveBeenNthCalledWith(2, fakeProc, "session/load", {
 			sessionId: "sid-200-load-fail",
 			cwd: "/tmp/agy-revert-test",
 			mcpServers: [],
@@ -204,7 +233,7 @@ describe("agy-acp revertToTurn step_index out of bounds 兜底", () => {
 		warn.mockRestore();
 	});
 
-	it("存在系统提示词追加时，revertToTurn 的 session/resume 与 session/load 均透传 _meta", async () => {
+	it("存在系统提示词追加时，revertToTurn 的 session/resume、session/fork 与 session/load 均透传 _meta", async () => {
 		const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
 		const { driver, fakeProc, sendRpc } = createDriverStub(fetchMock as unknown as typeof fetch);
 		driver.setSystemPromptAppendix("keep-prefix-cache");
@@ -226,11 +255,348 @@ describe("agy-acp revertToTurn step_index out of bounds 兜底", () => {
 			mcpServers: [],
 			_meta: expectedMeta,
 		});
-		expect(sendRpc).toHaveBeenNthCalledWith(2, fakeProc, "session/load", {
+		expect(sendRpc).toHaveBeenNthCalledWith(2, fakeProc, "session/fork", {
+			sessionId: "sid-meta-1",
+			cwd: "/tmp/agy-revert-test",
+			mcpServers: [],
+			_meta: {
+				...expectedMeta,
+				jetbrains: { air: { fork: { messageId: "step-74" } } },
+			},
+		});
+		expect(sendRpc).toHaveBeenNthCalledWith(3, fakeProc, "session/load", {
 			sessionId: "sid-meta-1",
 			cwd: "/tmp/agy-revert-test",
 			mcpServers: [],
 			_meta: expectedMeta,
 		});
+	});
+});
+
+describe("agy-acp revertToTurn 优先走原生按轮次 session/fork", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+		vi.restoreAllMocks();
+	});
+
+	it("session/fork 返回新 sessionId 时直接返回 newSessionId 且不触发 ConnectRPC fetch", async () => {
+		const fetchMock = vi.fn();
+		const { driver, fakeProc, sendRpc } = createDriverStub(fetchMock as unknown as typeof fetch);
+		driver.setSystemPromptAppendix("keep-prefix");
+		driver.activeSessionId = "sid-fork-src";
+		driver.loadedSessions.set("sid-fork-src", { cwd: "/tmp/agy-revert-test", modelId: "", effort: "" });
+		sendRpc.mockResolvedValueOnce({ sessionId: "  sid-fork-new-1  " });
+
+		const res = await driver.revertToTurn("sid-fork-src", {
+			messageId: "u-1",
+			userTurnIndex: 2,
+		});
+
+		expect(res).toEqual({ ok: true, newSessionId: "sid-fork-new-1" });
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(sendRpc).toHaveBeenCalledTimes(1);
+		expect(sendRpc).toHaveBeenCalledWith(fakeProc, "session/fork", {
+			sessionId: "sid-fork-src",
+			cwd: "/tmp/agy-revert-test",
+			mcpServers: [],
+			_meta: {
+				antigravity: { systemPrompt: { append: "keep-prefix" } },
+				jetbrains: { air: { fork: { messageId: "step-74" } } },
+			},
+		});
+		const internal = driver as unknown as {
+			activeSessionId: string | null;
+			loadedSessions: Map<string, unknown>;
+		};
+		expect(internal.activeSessionId).toBe("sid-fork-new-1");
+		expect(internal.loadedSessions.has("sid-fork-new-1")).toBe(true);
+	});
+
+	it("session/fork 返回 run state not found 时先 resume 再退避重试直至成功", async () => {
+		const fetchMock = vi.fn();
+		const { driver, fakeProc, sendRpc } = createDriverStub(fetchMock as unknown as typeof fetch);
+		driver.loadedSessions.set("sid-fork-retry", { cwd: "/tmp/agy-revert-test", modelId: "", effort: "" });
+		sendRpc
+			.mockRejectedValueOnce(new Error("run state not found"))
+			.mockResolvedValueOnce({}) // session/resume
+			.mockResolvedValueOnce({ sessionId: "sid-fork-retried" });
+
+		const res = await driver.revertToTurn("sid-fork-retry", {
+			messageId: "u-1",
+			userTurnIndex: 2,
+		});
+
+		expect(res).toEqual({ ok: true, newSessionId: "sid-fork-retried" });
+		expect(fetchMock).not.toHaveBeenCalled();
+		expect(sendRpc.mock.calls.map((c) => c[1])).toEqual(["session/fork", "session/resume", "session/fork"]);
+		expect(sendRpc).toHaveBeenNthCalledWith(2, fakeProc, "session/resume", {
+			sessionId: "sid-fork-retry",
+			cwd: "/tmp/agy-revert-test",
+			mcpServers: [],
+		});
+	});
+
+	it("旧版 agy 返回 -32601 Method not found 时回退到 ConnectRPC", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(new Response("{}", { status: 200 }));
+		const { driver, sendRpc } = createDriverStub(fetchMock as unknown as typeof fetch);
+		driver.loadedSessions.set("sid-old-agy", { cwd: "/tmp/agy-revert-test", modelId: "", effort: "" });
+		sendRpc.mockRejectedValueOnce(new Error("RPC error -32601: Method not found")).mockResolvedValueOnce({}); // session/load
+
+		const res = await driver.revertToTurn("sid-old-agy", {
+			messageId: "u-1",
+			userTurnIndex: 2,
+		});
+
+		expect(res).toEqual({ ok: true });
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+
+	it("session/fork 报非回退类参数错误时直接失败且不走 ConnectRPC", async () => {
+		const fetchMock = vi.fn();
+		const { driver, sendRpc } = createDriverStub(fetchMock as unknown as typeof fetch);
+		driver.loadedSessions.set("sid-bad-arg", { cwd: "/tmp/agy-revert-test", modelId: "", effort: "" });
+		sendRpc.mockRejectedValueOnce(new Error("RPC error -32602: unknown messageId"));
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+		const res = await driver.revertToTurn("sid-bad-arg", {
+			messageId: "u-1",
+			userTurnIndex: 2,
+		});
+
+		expect(res.ok).toBe(false);
+		expect(res.reason).toContain("unknown messageId");
+		expect(fetchMock).not.toHaveBeenCalled();
+		warn.mockRestore();
+	});
+
+	it("ConnectRPC 探测遇到 401 missing CSRF token 时返回明确 CSRF 鉴权提示", async () => {
+		const driver = new AgyAcpDriver("/tmp/agy-revert-test");
+		const fakeProc = { pid: 99887 } as unknown;
+		vi.spyOn(driver as unknown as { resolveRevertStepIndex: () => number }, "resolveRevertStepIndex").mockReturnValue(
+			10,
+		);
+		vi.spyOn(driver as unknown as { ensureAcpReady: () => Promise<unknown> }, "ensureAcpReady").mockResolvedValue(
+			fakeProc,
+		);
+		vi.spyOn(driver as unknown as { getMcpServers: () => unknown[] }, "getMcpServers").mockReturnValue([]);
+		vi.spyOn(
+			driver as unknown as { listListeningPortsForPid: () => Promise<number[]> },
+			"listListeningPortsForPid",
+		).mockResolvedValue([36979]);
+		vi.spyOn(
+			driver as unknown as { sendRpc: (proc: unknown, method: string, params: unknown) => Promise<unknown> },
+			"sendRpc",
+		).mockResolvedValue({});
+		driver.loadedSessions.set("sid-csrf-1", { cwd: "/tmp/agy-revert-test", modelId: "", effort: "" });
+		vi.stubGlobal(
+			"fetch",
+			vi
+				.fn()
+				.mockImplementation(() =>
+					Promise.resolve(
+						new Response('{"code":"unauthenticated","message":"unauthenticated: missing CSRF token"}', { status: 401 }),
+					),
+				),
+		);
+
+		const res = await driver.revertToTurn("sid-csrf-1", {
+			messageId: "u-1",
+			userTurnIndex: 1,
+		});
+
+		expect(res.ok).toBe(false);
+		expect(res.reason).toContain("CSRF");
+		expect(res.reason).toContain("99887");
+	});
+
+	it("连续二次回滚：新分叉会话未生成 transcript.jsonl 时沿 forkSourceMap 追溯祖先并限制 maxStepIndex", async () => {
+		const origSid = `test-fork-chain-${Date.now()}`;
+		const transcriptDir = join(homedir(), ".gemini", "antigravity-cli", "brain", origSid, ".system_generated", "logs");
+		mkdirSync(transcriptDir, { recursive: true });
+		try {
+			const lines = [
+				JSON.stringify({ step_index: 0, type: "USER_INPUT", content: "第一轮" }),
+				JSON.stringify({ step_index: 1, type: "PLANNER_RESPONSE", content: "答1" }),
+				JSON.stringify({ step_index: 2, type: "USER_INPUT", content: "第二轮" }),
+				JSON.stringify({ step_index: 3, type: "PLANNER_RESPONSE", content: "答2" }),
+				JSON.stringify({ step_index: 4, type: "USER_INPUT", content: "第三轮" }),
+				JSON.stringify({ step_index: 5, type: "PLANNER_RESPONSE", content: "答3" }),
+			];
+			writeFileSync(join(transcriptDir, "transcript.jsonl"), `${lines.join("\n")}\n`, "utf8");
+
+			const driver = new AgyAcpDriver("/tmp/agy-revert-test");
+			const fakeProc = { pid: 22334 } as unknown;
+			vi.spyOn(driver as unknown as { ensureAcpReady: () => Promise<unknown> }, "ensureAcpReady").mockResolvedValue(
+				fakeProc,
+			);
+			vi.spyOn(driver as unknown as { getMcpServers: () => unknown[] }, "getMcpServers").mockReturnValue([]);
+			driver.loadedSessions.set(origSid, { cwd: "/tmp/agy-revert-test", modelId: "", effort: "" });
+			const sendRpc = vi
+				.spyOn(
+					driver as unknown as { sendRpc: (proc: unknown, method: string, params: unknown) => Promise<unknown> },
+					"sendRpc",
+				)
+				.mockResolvedValueOnce({ sessionId: `${origSid}-fork-1` })
+				.mockResolvedValueOnce({ sessionId: `${origSid}-fork-2` });
+
+			// 第一次回滚：丢弃第三轮（step 4），截断到 step-3
+			const first = await driver.revertToTurn(origSid, {
+				messageId: "u-3",
+				userTurnIndex: 2,
+				messageText: "第三轮",
+			});
+			expect(first).toEqual({ ok: true, newSessionId: `${origSid}-fork-1` });
+			expect(sendRpc).toHaveBeenNthCalledWith(1, fakeProc, "session/fork", {
+				sessionId: origSid,
+				cwd: "/tmp/agy-revert-test",
+				mcpServers: [],
+				_meta: { jetbrains: { air: { fork: { messageId: "step-3" } } } },
+			});
+
+			// 第二次连续回滚（fork-1 尚未生成 transcript.jsonl）：丢弃第二轮（step 2），截断到 step-1
+			const second = await driver.revertToTurn(`${origSid}-fork-1`, {
+				messageId: "u-2",
+				userTurnIndex: 1,
+				messageText: "第二轮",
+			});
+			expect(second).toEqual({ ok: true, newSessionId: `${origSid}-fork-2` });
+			expect(sendRpc).toHaveBeenNthCalledWith(2, fakeProc, "session/fork", {
+				sessionId: `${origSid}-fork-1`,
+				cwd: "/tmp/agy-revert-test",
+				mcpServers: [],
+				_meta: { jetbrains: { air: { fork: { messageId: "step-1" } } } },
+			});
+		} finally {
+			rmSync(join(homedir(), ".gemini", "antigravity-cli", "brain", origSid), { recursive: true, force: true });
+		}
+	});
+
+	it("已知 agy 版本低于 1.6.0 时跳过 session/fork 直接走 ConnectRPC，防止旧版静默全量 fork 造成假回滚", async () => {
+		const driver = new AgyAcpDriver("/tmp/agy-revert-test");
+		(driver as unknown as { agentVersion: string | null }).agentVersion = "1.5.9";
+		const fakeProc = { pid: 55667 } as unknown;
+		vi.spyOn(driver as unknown as { resolveRevertStepIndex: () => unknown }, "resolveRevertStepIndex").mockReturnValue({
+			ok: true,
+			revertStepIndex: 2,
+		});
+		vi.spyOn(driver as unknown as { ensureAcpReady: () => Promise<unknown> }, "ensureAcpReady").mockResolvedValue(
+			fakeProc,
+		);
+		vi.spyOn(driver as unknown as { getMcpServers: () => unknown[] }, "getMcpServers").mockReturnValue([]);
+		vi.spyOn(
+			driver as unknown as { discoverConnectRpcPort: () => Promise<number | null> },
+			"discoverConnectRpcPort",
+		).mockResolvedValue(42123);
+		driver.loadedSessions.set("sid-old-ver", { cwd: "/tmp/agy-revert-test", modelId: "", effort: "" });
+
+		const sendRpc = vi
+			.spyOn(
+				driver as unknown as { sendRpc: (proc: unknown, method: string, params: unknown) => Promise<unknown> },
+				"sendRpc",
+			)
+			.mockResolvedValue({});
+		const fetchMock = vi.fn().mockResolvedValue(new Response("", { status: 200 }));
+		vi.stubGlobal("fetch", fetchMock);
+
+		const res = await driver.revertToTurn("sid-old-ver", {
+			messageId: "u-2",
+			userTurnIndex: 1,
+		});
+
+		expect(res).toEqual({ ok: true });
+		expect(sendRpc.mock.calls.some(([, method]) => method === "session/fork")).toBe(false);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+
+	it("session/fork 返回普通业务错误（含 unsupported model）时直接失败且不误回退 ConnectRPC", async () => {
+		const driver = new AgyAcpDriver("/tmp/agy-revert-test");
+		const fakeProc = { pid: 55668 } as unknown;
+		vi.spyOn(driver as unknown as { resolveRevertStepIndex: () => unknown }, "resolveRevertStepIndex").mockReturnValue({
+			ok: true,
+			revertStepIndex: 2,
+		});
+		vi.spyOn(driver as unknown as { ensureAcpReady: () => Promise<unknown> }, "ensureAcpReady").mockResolvedValue(
+			fakeProc,
+		);
+		vi.spyOn(driver as unknown as { getMcpServers: () => unknown[] }, "getMcpServers").mockReturnValue([]);
+		driver.loadedSessions.set("sid-biz-err", { cwd: "/tmp/agy-revert-test", modelId: "", effort: "" });
+
+		vi.spyOn(
+			driver as unknown as { sendRpc: (proc: unknown, method: string, params: unknown) => Promise<unknown> },
+			"sendRpc",
+		).mockRejectedValueOnce(new Error("ACP session/fork failed: unsupported model"));
+		const fetchMock = vi.fn();
+		vi.stubGlobal("fetch", fetchMock);
+
+		const res = await driver.revertToTurn("sid-biz-err", {
+			messageId: "u-2",
+			userTurnIndex: 1,
+		});
+
+		expect(res.ok).toBe(false);
+		expect(res.reason).toContain("unsupported model");
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("session/fork 连续返回 run state not found 重试耗尽时透出真实错误，不伪报未返回新会话 ID", async () => {
+		const driver = new AgyAcpDriver("/tmp/agy-revert-test");
+		const fakeProc = { pid: 55669 } as unknown;
+		vi.spyOn(driver as unknown as { resolveRevertStepIndex: () => unknown }, "resolveRevertStepIndex").mockReturnValue({
+			ok: true,
+			revertStepIndex: 2,
+		});
+		vi.spyOn(driver as unknown as { ensureAcpReady: () => Promise<unknown> }, "ensureAcpReady").mockResolvedValue(
+			fakeProc,
+		);
+		vi.spyOn(driver as unknown as { getMcpServers: () => unknown[] }, "getMcpServers").mockReturnValue([]);
+		driver.loadedSessions.set("sid-exhaust", { cwd: "/tmp/agy-revert-test", modelId: "", effort: "" });
+
+		vi.spyOn(
+			driver as unknown as { sendRpc: (proc: unknown, method: string, params: unknown) => Promise<unknown> },
+			"sendRpc",
+		).mockImplementation(async (_proc, method) => {
+			if (method === "session/resume") return {};
+			throw new Error("internal: run state not found for cascade sid-exhaust");
+		});
+		const fetchMock = vi.fn();
+		vi.stubGlobal("fetch", fetchMock);
+
+		const res = await driver.revertToTurn("sid-exhaust", {
+			messageId: "u-2",
+			userTurnIndex: 1,
+		});
+
+		expect(res.ok).toBe(false);
+		expect(res.reason).toContain("run state not found");
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("后台会话 fork 回滚成功时清理旧 loadedSessions 且不抢占前台 activeSessionId", async () => {
+		const driver = new AgyAcpDriver("/tmp/agy-revert-test");
+		const fakeProc = { pid: 55670 } as unknown;
+		vi.spyOn(driver as unknown as { resolveRevertStepIndex: () => unknown }, "resolveRevertStepIndex").mockReturnValue({
+			ok: true,
+			revertStepIndex: 2,
+		});
+		vi.spyOn(driver as unknown as { ensureAcpReady: () => Promise<unknown> }, "ensureAcpReady").mockResolvedValue(
+			fakeProc,
+		);
+		vi.spyOn(driver as unknown as { getMcpServers: () => unknown[] }, "getMcpServers").mockReturnValue([]);
+		driver.activeSessionId = "sid-foreground";
+		driver.loadedSessions.set("sid-bg-old", { cwd: "/tmp/agy-revert-test", modelId: "", effort: "" });
+		vi.spyOn(
+			driver as unknown as { sendRpc: (proc: unknown, method: string, params: unknown) => Promise<unknown> },
+			"sendRpc",
+		).mockResolvedValueOnce({ sessionId: "sid-bg-new" });
+
+		const res = await driver.revertToTurn("sid-bg-old", {
+			messageId: "u-2",
+			userTurnIndex: 1,
+		});
+
+		expect(res).toEqual({ ok: true, newSessionId: "sid-bg-new" });
+		expect(driver.activeSessionId).toBe("sid-foreground");
+		expect(driver.loadedSessions.has("sid-bg-old")).toBe(false);
+		expect(driver.loadedSessions.has("sid-bg-new")).toBe(true);
 	});
 });

@@ -97,6 +97,40 @@ describe("UniversalSession.rollbackSession 原生回滚同步", () => {
 		expect(conv.driverSessionId).toBe("driver-sid-1");
 	});
 
+	it("revertToTurn 返回 newSessionId 时原地换绑 driverSessionId 并清理旧指纹", async () => {
+		const revertToTurn = vi.fn().mockResolvedValue({ ok: true, newSessionId: "driver-sid-forked-1" });
+		const { session, testAgentDir, testDataDir } = createTestSession({ agyNativeRollback: true, revertToTurn });
+		cleanups.push({ session, dirs: [testAgentDir, testDataDir] });
+
+		const conv = (
+			session as unknown as {
+				activeConv: {
+					id: string;
+					driverSessionId?: string;
+					agySyncedStep?: number;
+					agyTranscriptFingerprint?: string;
+					messages: unknown[];
+				};
+			}
+		).activeConv;
+		conv.driverSessionId = "driver-sid-orig";
+		conv.agySyncedStep = 12;
+		conv.agyTranscriptFingerprint = "old-fp-123";
+		conv.messages = [
+			{ id: "u-1", role: "user", content: [{ type: "text", text: "你好" }], timestamp: 1000 },
+			{ id: "a-1", role: "assistant", content: [{ type: "text", text: "你好！" }], timestamp: 1001 },
+			{ id: "u-2", role: "user", content: [{ type: "text", text: "读取文件" }], timestamp: 2000 },
+			{ id: "a-2", role: "assistant", content: [{ type: "text", text: "已读取" }], timestamp: 2001 },
+		];
+
+		await session.rollbackSession("u-2");
+
+		expect(conv.driverSessionId).toBe("driver-sid-forked-1");
+		expect(conv.agySyncedStep).toBe(-1);
+		expect(conv.agyTranscriptFingerprint).toBeUndefined();
+		expect(conv.messages).toHaveLength(2);
+	});
+
 	it("开启 agyNativeRollback 回退到 assistant 消息时保留前置 user 并传 inclusive=true", async () => {
 		const revertToTurn = vi.fn().mockResolvedValue({ ok: true });
 		const { session, testAgentDir, testDataDir } = createTestSession({ agyNativeRollback: true, revertToTurn });

@@ -5435,7 +5435,7 @@ export class UniversalSession implements DispatchSession {
 				messageText: targetMsgText || undefined,
 				inclusive,
 			})
-			.catch((err: unknown): { ok: boolean; reason?: string; mutated?: boolean } => ({
+			.catch((err: unknown): { ok: boolean; reason?: string; mutated?: boolean; newSessionId?: string } => ({
 				ok: false,
 				reason: err instanceof Error ? err.message : String(err),
 			}));
@@ -5457,13 +5457,22 @@ export class UniversalSession implements DispatchSession {
 			this.flushSnapshot(true);
 			return false;
 		}
+		// 若底层通过原生按轮次分叉生成了截断后的新会话 ID，原地换绑并重置监听器与同步水位
+		const switchedSession = Boolean(reverted.newSessionId && reverted.newSessionId !== conv.driverSessionId);
+		if (switchedSession && reverted.newSessionId) {
+			this.setDriverSessionId(conv, reverted.newSessionId);
+		}
 		// 回滚成功后重置 transcript 水位，避免后续同步被旧的高水位遮蔽
 		conv.agySyncedStep = -1;
 		// 底层 transcript 已裁剪：同步刷新指纹，并在该会话下一轮收尾前抑制后台同步，
 		// 避免回滚后、新回合覆盖 transcript 前把旧尾部重新拉回（P2-3）
 		if ((this.driver.id === "agy" || this.driver.id === "agy-acp") && conv.driverSessionId) {
 			const fp = getAgyTranscriptFingerprint(conv.driverSessionId);
-			if (fp) conv.agyTranscriptFingerprint = fp.fingerprint;
+			if (fp) {
+				conv.agyTranscriptFingerprint = fp.fingerprint;
+			} else if (switchedSession) {
+				delete conv.agyTranscriptFingerprint;
+			}
 			this.agyRollbackSyncSuppressed.add(conv.id);
 		}
 		return true;
@@ -5515,6 +5524,8 @@ export class UniversalSession implements DispatchSession {
 		if (!targetConv.isEphemeral) {
 			await this.store.saveConversation(this.cwd, targetConv);
 		}
+		// 通知同工作区其他观察标签页同步截断后的消息与新绑定的 driverSessionId，避免旧标签页继续沿用未截断的旧会话
+		this.notifyPeerViewers?.(this.cwd, targetConv.id, { conv: targetConv, refreshSessions: true });
 		this.flushSnapshot(true);
 		void this.refreshSessions();
 		this.emitNotice(
@@ -5715,6 +5726,7 @@ export class UniversalSession implements DispatchSession {
 				// 会话文件是真值存储：等真正落盘再发新消息，避免 prompt 与回滚写入竞争
 				await this.store.saveConversation(this.cwd, conv);
 			}
+			this.notifyPeerViewers?.(this.cwd, conv.id, { conv, refreshSessions: true });
 			void this.refreshSessions();
 			if (discardedCompaction) {
 				this.emitNotice(

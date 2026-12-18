@@ -224,7 +224,8 @@ export abstract class BaseAgentDriver {
 	 * 原生回滚会话到指定用户消息轮次（默认回滚到该轮之前；inclusive=true 时保留该用户轮次并删掉其后续回复）。
 	 *
 	 * 返回值的三态契约：
-	 * - `{ ok: true }`：底层持久化历史已回滚，游标/进程状态也已刷新，上层可安全截断本地消息。
+	 * - `{ ok: true, newSessionId? }`：底层持久化历史已回滚，游标/进程状态也已刷新，上层可安全截断本地消息；
+	 *   若携带 `newSessionId`，表示驱动通过原生按轮次分叉生成了截断后的新底层会话，上层需原地换绑 `driverSessionId`。
 	 * - `{ ok: false }`（`mutated` 缺省或 false）：底层未发生任何改动，上层必须 fail-closed 并保留本地消息。
 	 * - `{ ok: false, mutated: true }`：底层持久化历史已被回滚/裁剪，但游标刷新或进程重置失败。
 	 *   上层必须截断本地消息并解绑重建上下文，避免界面与底层状态分裂。
@@ -238,7 +239,7 @@ export abstract class BaseAgentDriver {
 			messageText?: string;
 			inclusive?: boolean;
 		},
-	): Promise<{ ok: boolean; reason?: string; mutated?: boolean }>;
+	): Promise<{ ok: boolean; reason?: string; mutated?: boolean; newSessionId?: string }>;
 
 	/** 不中断当前生成，向进行中的会话注入一条插队（steer）消息 */
 	steerTurn?(
