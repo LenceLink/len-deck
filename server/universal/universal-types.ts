@@ -54,6 +54,8 @@ export interface UniversalTurnTiming {
 		cacheReadTokens: number;
 		cacheWriteTokens: number;
 	}>;
+	/** 本轮实时费用（USD，来自引擎流式 costSummary） */
+	costUSD?: number;
 }
 
 export interface UniversalConversation {

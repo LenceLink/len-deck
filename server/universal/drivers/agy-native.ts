@@ -35,6 +35,7 @@ import {
 	type AgyBackgroundTaskItem,
 	type AgyProjectionDelta,
 	type AgyProjectedSnapshot,
+	type AgyTurnLiveUsage,
 } from "../agy-state-mapper.js";
 import {
 	type AgyPendingInteractionMeta,
@@ -206,6 +207,8 @@ interface ActiveTurnState {
 	baselineStepWaterline: number;
 	userStepIndex?: number;
 	lastTimingKey?: string;
+	lastUsageKey?: string;
+	lastCostKey?: string;
 	dispatched: boolean;
 	sawRunning: boolean;
 	sawActivity: boolean;
@@ -1164,10 +1167,42 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			timingPayload = stepTiming;
 		}
 
-		if (contextPayload || timingPayload) {
+		// 流式逐 step 真实 token 用量（generatorMetadatasUpdate / 步骤 metadata）
+		const liveUsage = projection.getTurnLiveUsage(afterStepIndex);
+		let liveUsagePayload: {
+			lastRequestUsage: AgyTurnLiveUsage["latest"];
+			turnUsage: AgyTurnLiveUsage["turnUsage"];
+			stepUsages: AgyTurnLiveUsage["stepUsages"];
+		} | null = null;
+		if (liveUsage) {
+			const nextUsageKey = JSON.stringify(liveUsage);
+			if (turn.lastUsageKey !== nextUsageKey) {
+				turn.lastUsageKey = nextUsageKey;
+				liveUsagePayload = {
+					lastRequestUsage: liveUsage.latest,
+					turnUsage: liveUsage.turnUsage,
+					stepUsages: liveUsage.stepUsages,
+				};
+			}
+		}
+
+		// 流式真实费用（costSummary）
+		const turnCostUsd = projection.getTurnCostUsd();
+		let costPayload: { costUSD: number } | null = null;
+		if (typeof turnCostUsd === "number") {
+			const nextCostKey = String(turnCostUsd);
+			if (turn.lastCostKey !== nextCostKey) {
+				turn.lastCostKey = nextCostKey;
+				costPayload = { costUSD: turnCostUsd };
+			}
+		}
+
+		if (contextPayload || timingPayload || liveUsagePayload || costPayload) {
 			turn.sink.onContextUsageUpdate?.({
 				...(contextPayload ?? {}),
 				...(timingPayload ?? {}),
+				...(liveUsagePayload ?? {}),
+				...(costPayload ?? {}),
 			});
 		}
 
@@ -1374,9 +1409,26 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			if (turnState.stepError) {
 				sink.onTurnStatus?.("warning", turnState.stepError);
 			}
+			const finalAfterStepIndex = turnState.userStepIndex ?? turnState.baselineStepWaterline;
+			const finalLiveUsage = projection.getTurnLiveUsage(finalAfterStepIndex);
+			const finalCostUsd = projection.getTurnCostUsd();
+			const finalUsage =
+				finalLiveUsage || finalCostUsd !== undefined
+					? {
+							...(finalLiveUsage?.turnUsage ?? {
+								inputTokens: 0,
+								outputTokens: 0,
+								cacheReadTokens: 0,
+								cacheWriteTokens: 0,
+							}),
+							...(finalCostUsd !== undefined ? { costUSD: finalCostUsd } : {}),
+						}
+					: undefined;
 			sink.onTurnComplete({
 				model: this.resolveDisplayModelId(turnRequestedModel),
 				sessionId: cascadeId,
+				...(finalUsage ? { usage: finalUsage } : {}),
+				...(finalCostUsd !== undefined ? { costUSD: finalCostUsd } : {}),
 				...(turnState.stepError ? { stopReason: "error" } : {}),
 			});
 			// 仅新建会话首轮结束后异步拉取原生自动标题，老会话与续聊轮次不发起查询

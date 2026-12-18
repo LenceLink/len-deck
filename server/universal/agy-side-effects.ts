@@ -166,6 +166,7 @@ export function dispatchAgySideEffects(params: {
 				interactionType: approval.interactionType,
 				proposedCommandLine: approval.proposedCommandLine,
 				absolutePathUri: approval.absolutePathUri,
+				...(approval.requestPayload ? { interactionPayload: approval.requestPayload } : {}),
 				...(waitingState.turnSeq !== undefined ? { turnSeq: waitingState.turnSeq } : {}),
 			};
 			waitingState.pendingInteractions.set(requestId, pendingMeta);

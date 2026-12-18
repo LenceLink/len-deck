@@ -334,6 +334,8 @@ export class UniversalSession implements DispatchSession {
 		/** 驱动层直接上报的服务端真实首字延迟与纯生成耗时（存在时优先于本地 delta 墙钟） */
 		driverTtftMs?: number;
 		driverGenDurationMs?: number;
+		/** 本轮实时费用（USD，来自引擎流式 costSummary） */
+		liveCostUSD?: number;
 		streamChunkCount: number;
 		inToolWait: boolean;
 		streamingMessage: UiMessage | null;
@@ -1408,7 +1410,13 @@ export class UniversalSession implements DispatchSession {
 						{
 							role: "assistant" as const,
 							model: viewedModelId ?? conv.lastModel ?? this.currentModel,
-							usage: { inputTokens: liveIn, outputTokens: liveOut, cacheReadTokens: liveCr, cacheWriteTokens: liveCw },
+							usage: {
+								inputTokens: liveIn,
+								outputTokens: liveOut,
+								cacheReadTokens: liveCr,
+								cacheWriteTokens: liveCw,
+								...(typeof liveTurnTiming?.costUSD === "number" ? { costUSD: liveTurnTiming.costUSD } : {}),
+							},
 						},
 					],
 					stats: { ...convStats, tokens: effectiveTokens },
@@ -1861,6 +1869,7 @@ export class UniversalSession implements DispatchSession {
 			activeGenMs: 0,
 			driverTtftMs: undefined as number | undefined,
 			driverGenDurationMs: undefined as number | undefined,
+			liveCostUSD: undefined as number | undefined,
 			streamChunkCount: 0,
 			inToolWait: false,
 			streamingMessage: null as UiMessage | null,
@@ -2535,6 +2544,22 @@ export class UniversalSession implements DispatchSession {
 						}
 					} else {
 						this.refreshLiveRequestUsage(turn, conv, false);
+					}
+					if (typeof usage.costUSD === "number" && Number.isFinite(usage.costUSD) && usage.costUSD >= 0) {
+						if (!conv.stats) {
+							conv.stats = {
+								tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+								cost: 0,
+								contextUsage: { tokens: null, contextWindow: turn.contextWindow, percent: null },
+							};
+						}
+						const prevLiveCost = turn.liveCostUSD ?? 0;
+						const costDelta = usage.costUSD - prevLiveCost;
+						if (costDelta !== 0) {
+							conv.stats.cost = Math.max(0, conv.stats.cost + costDelta);
+						}
+						turn.liveCostUSD = usage.costUSD;
+						if (conv.turnTiming) conv.turnTiming.costUSD = usage.costUSD;
 					}
 					if (
 						conv.turnTiming &&
@@ -3593,7 +3618,10 @@ export class UniversalSession implements DispatchSession {
 					conv.stats.tokens.output +
 					conv.stats.tokens.cacheRead +
 					conv.stats.tokens.cacheWrite;
-				conv.stats.cost += nu.costUSD ?? 0;
+				if (nu.costUSD !== undefined) {
+					// 流式阶段已按 costSummary 增量写入实时费用，收尾时先扣回再按最终费用入账，避免重复累加
+					conv.stats.cost = Math.max(0, conv.stats.cost - (turn.liveCostUSD ?? 0)) + nu.costUSD;
+				}
 				conv.stats.contextUsage = computeNormalizedContextUsage(nu.contextUsed, turnWin);
 			}
 		}

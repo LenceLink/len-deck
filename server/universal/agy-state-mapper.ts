@@ -9,8 +9,34 @@
  */
 import type { UiContentBlock, UiMessage, UiThinkingBlock, UiToolCallBlock } from "../protocol.js";
 import { buildHookUiMessages, extractHookSystemMessage } from "../domains/hook-observer.js";
+import { formatStepToolLabel } from "../domains/bili-samples.js";
 import { cleanAgyToolOutput } from "./drivers/agy.js";
 import type { AgyStateUpdateEnvelope } from "./agy-connect-client.js";
+
+/** 单步或单轮 token 用量（由流式 generatorMetadatasUpdate / 步骤 metadata 解析） */
+export interface AgyTokenUsage {
+	inputTokens: number;
+	outputTokens: number;
+	cacheReadTokens: number;
+	cacheWriteTokens: number;
+}
+
+/** 本轮实时逐 step 用量汇总（供驱动 onContextUsageUpdate 使用） */
+export interface AgyTurnLiveUsage {
+	latest: AgyTokenUsage;
+	turnUsage: AgyTokenUsage;
+	stepUsages: Array<AgyTokenUsage & { label: string }>;
+}
+
+/** 解析后的会话费用摘要（来自 AgentStateUpdate.costSummary） */
+export interface AgyCostSummary {
+	totalCostUsd?: number;
+	turnCosts: Array<{
+		key: string;
+		turnCostUsd?: number;
+		subagentCostUsd?: number;
+	}>;
+}
 
 /** 通用 CortexStep 宽松类型 */
 export type AgyRawStep = Record<string, unknown>;
@@ -104,6 +130,83 @@ export function isAgyStatusRunning(status: string | undefined): boolean {
 	return (
 		upper === "CASCADE_RUN_STATUS_RUNNING" || upper === "CASCADE_RUN_STATUS_WAITING_FOR_USER" || upper === "RUNNING"
 	);
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+	return value as Record<string, unknown>;
+}
+
+function parseTokenCount(raw: unknown): number | undefined {
+	if (typeof raw === "number" && Number.isFinite(raw) && raw >= 0) return Math.floor(raw);
+	if (typeof raw === "string" && /^\d+$/.test(raw.trim())) return Number.parseInt(raw.trim(), 10);
+	return undefined;
+}
+
+/** 解析 modelUsage / generatorMetadata.chatModel.usage 为统一 token 用量；缺失返回 undefined */
+function parseTokenUsage(raw: unknown): AgyTokenUsage | undefined {
+	const rec = asRecord(raw);
+	if (!rec) return undefined;
+	const inputTokens = parseTokenCount(rec.inputTokens ?? rec.input_tokens);
+	const outputTokens = parseTokenCount(rec.outputTokens ?? rec.responseOutputTokens ?? rec.output_tokens);
+	const cacheReadTokens = parseTokenCount(rec.cacheReadTokens ?? rec.cache_read_tokens);
+	const cacheWriteTokens = parseTokenCount(rec.cacheCreationTokens ?? rec.cacheWriteTokens ?? rec.cache_write_tokens);
+	if (
+		inputTokens === undefined &&
+		outputTokens === undefined &&
+		cacheReadTokens === undefined &&
+		cacheWriteTokens === undefined
+	) {
+		return undefined;
+	}
+	return {
+		inputTokens: inputTokens ?? 0,
+		outputTokens: outputTokens ?? 0,
+		cacheReadTokens: cacheReadTokens ?? 0,
+		cacheWriteTokens: cacheWriteTokens ?? 0,
+	};
+}
+
+function parseUsd(raw: unknown): number | undefined {
+	if (typeof raw === "number" && Number.isFinite(raw) && raw >= 0) return raw;
+	if (typeof raw === "string" && raw.trim()) {
+		const num = Number(raw.trim());
+		if (Number.isFinite(num) && num >= 0) return num;
+	}
+	return undefined;
+}
+
+function parseCostDisplaySection(raw: unknown): number | undefined {
+	const rec = asRecord(raw);
+	if (!rec) return undefined;
+	return parseUsd(rec.estimatedCostUsd ?? rec.estimated_cost_usd);
+}
+
+function parseCostSummary(raw: unknown): AgyCostSummary | undefined {
+	const rec = asRecord(raw);
+	if (!rec) return undefined;
+	const totalCostUsd = parseCostDisplaySection(rec.total);
+	const turnCosts: AgyCostSummary["turnCosts"] = [];
+	const turnMap = asRecord(rec.turnCosts ?? rec.turn_costs);
+	if (turnMap) {
+		for (const [key, val] of Object.entries(turnMap)) {
+			const entry = asRecord(val);
+			if (!entry) continue;
+			const turnCostUsd = parseCostDisplaySection(entry.turn);
+			const subagentCostUsd = parseCostDisplaySection(entry.subagent);
+			if (turnCostUsd === undefined && subagentCostUsd === undefined) continue;
+			turnCosts.push({
+				key,
+				...(turnCostUsd !== undefined ? { turnCostUsd } : {}),
+				...(subagentCostUsd !== undefined ? { subagentCostUsd } : {}),
+			});
+		}
+	}
+	if (totalCostUsd === undefined && turnCosts.length === 0) return undefined;
+	return {
+		...(totalCostUsd !== undefined ? { totalCostUsd } : {}),
+		turnCosts,
+	};
 }
 
 /** 从 userInput step 提取纯文本 */
@@ -316,8 +419,11 @@ export class AgyCascadeProjection {
 		contextWindow: number | null;
 		percent: number | null;
 	};
+	costSummary?: AgyCostSummary;
 
 	private readonly steps = new Map<number, AgyRawStep>();
+	/** stepIndex -> 流式 generatorMetadatasUpdate 解析出的真实 token 用量 */
+	private readonly generatorUsageByStep = new Map<number, AgyTokenUsage>();
 	private readonly backgroundTaskEntries = new Map<number, Record<string, unknown>>();
 	private readonly emittedThinkingText = new Map<number, string>();
 	private readonly emittedResponseText = new Map<number, string>();
@@ -351,6 +457,7 @@ export class AgyCascadeProjection {
 	/** 清空所有步骤投影（回滚或重连后重新全量对齐时调用） */
 	reset(): void {
 		this.steps.clear();
+		this.generatorUsageByStep.clear();
 		this.backgroundTaskEntries.clear();
 		this.emittedThinkingText.clear();
 		this.emittedResponseText.clear();
@@ -367,6 +474,7 @@ export class AgyCascadeProjection {
 		this.fullyIdle = false;
 		this.lastModel = undefined;
 		this.contextUsage = undefined;
+		this.costSummary = undefined;
 	}
 
 	/** 获取指定 stepIndex 的原始 step */
@@ -503,6 +611,65 @@ export class AgyCascadeProjection {
 		return isAgyStatusRunning(this.status);
 	}
 
+	/** 汇总指定水位之后本轮逐 step 真实 token 用量（供流式实时统计，替代回合后读 transcript 补刷） */
+	getTurnLiveUsage(afterStepIndex: number): AgyTurnLiveUsage | null {
+		const indexSet = new Set<number>();
+		for (const idx of this.steps.keys()) indexSet.add(idx);
+		for (const idx of this.generatorUsageByStep.keys()) indexSet.add(idx);
+		const indices = [...indexSet].filter((idx) => idx > afterStepIndex).sort((a, b) => a - b);
+		const turnUsage: AgyTokenUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+		const stepUsages: Array<AgyTokenUsage & { label: string }> = [];
+		let latest: AgyTokenUsage | undefined;
+		for (const idx of indices) {
+			const step = this.steps.get(idx);
+			if (step && typeof step.type === "string" && step.type !== "CORTEX_STEP_TYPE_PLANNER_RESPONSE") continue;
+			const meta = step ? asRecord(step.metadata) : undefined;
+			const usage = this.generatorUsageByStep.get(idx) ?? parseTokenUsage(meta?.modelUsage);
+			if (!usage) continue;
+			turnUsage.inputTokens += usage.inputTokens;
+			turnUsage.outputTokens += usage.outputTokens;
+			turnUsage.cacheReadTokens += usage.cacheReadTokens;
+			turnUsage.cacheWriteTokens += usage.cacheWriteTokens;
+			const totalInput = usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens;
+			if (totalInput <= 0) continue;
+			const pr = asRecord(step?.plannerResponse);
+			const toolNames = Array.isArray(pr?.toolCalls)
+				? pr.toolCalls
+						.map((rawTc) => asRecord(rawTc)?.name)
+						.filter((name): name is string => typeof name === "string" && name.trim().length > 0)
+				: [];
+			const responseText =
+				(typeof pr?.modifiedResponse === "string" && pr.modifiedResponse.trim()) ||
+				(typeof pr?.response === "string" && pr.response.trim()) ||
+				"";
+			const thinking = typeof pr?.thinking === "string" ? pr.thinking.trim() : "";
+			const hasVisibleContent = toolNames.length > 0 || Boolean(responseText) || Boolean(thinking);
+			const label = hasVisibleContent ? formatStepToolLabel(toolNames, "回复") : "空响应/重试";
+			stepUsages.push({ label, ...usage });
+			latest = usage;
+		}
+		if (!latest) return null;
+		return { latest, turnUsage, stepUsages };
+	}
+
+	/** 获取当前（最新）轮次的费用（来自流式 costSummary，缺失返回 undefined 不伪造） */
+	getTurnCostUsd(): number | undefined {
+		const list = this.costSummary?.turnCosts ?? [];
+		if (list.length === 0) return undefined;
+		const numeric = list.filter((entry) => /^\d+$/.test(entry.key));
+		const entry =
+			numeric.length > 0
+				? numeric.reduce((best, cur) => (Number(cur.key) >= Number(best.key) ? cur : best))
+				: list[list.length - 1];
+		if (entry.turnCostUsd === undefined && entry.subagentCostUsd === undefined) return undefined;
+		return (entry.turnCostUsd ?? 0) + (entry.subagentCostUsd ?? 0);
+	}
+
+	/** 获取会话累计费用（来自流式 costSummary.total，缺失返回 undefined） */
+	getTotalCostUsd(): number | undefined {
+		return this.costSummary?.totalCostUsd;
+	}
+
 	/**
 	 * 应用一帧 StreamAgentStateUpdates，更新内部稀疏步骤表并返回本帧产生的差分事件列表。
 	 * @param envelope ConnectRPC 帧载荷
@@ -537,6 +704,39 @@ export class AgyCascadeProjection {
 				const cwLimit = Number.isFinite(limit) && limit > 0 ? limit : null;
 				const percent = cwLimit ? Math.round((used / cwLimit) * 1000) / 10 : null;
 				this.contextUsage = { tokens: used, contextWindow: cwLimit, percent };
+			}
+		}
+
+		// 消费流式费用摘要（costSummary），供实时展示与回合收尾直接使用
+		const costSummary = parseCostSummary(update.costSummary);
+		if (costSummary) {
+			this.costSummary = costSummary;
+		}
+
+		// 消费流式 generatorMetadatasUpdate：把每步真实 token 用量写入 stepIndex 映射
+		const gmUpdate = asRecord(update.mainTrajectoryUpdate?.generatorMetadatasUpdate);
+		const gmList = Array.isArray(gmUpdate?.generatorMetadatas) ? gmUpdate.generatorMetadatas : [];
+		for (const rawItem of gmList) {
+			const item = asRecord(rawItem);
+			if (!item) continue;
+			const chatModel = asRecord(item.chatModel ?? item.chat_model);
+			const model = typeof chatModel?.model === "string" ? chatModel.model.trim() : "";
+			if (model) this.lastModel = model;
+			const usage =
+				parseTokenUsage(chatModel?.usage) ??
+				parseTokenUsage(asRecord(item.metadata)?.usage) ??
+				parseTokenUsage(item.usage);
+			if (!usage) continue;
+			const rawStepIndices = Array.isArray(item.stepIndices)
+				? item.stepIndices
+				: Array.isArray(item.step_indices)
+					? item.step_indices
+					: [];
+			for (const rawStepIdx of rawStepIndices) {
+				const stepIndex = Number(rawStepIdx);
+				if (Number.isInteger(stepIndex) && stepIndex >= 0) {
+					this.generatorUsageByStep.set(stepIndex, usage);
+				}
 			}
 		}
 
@@ -916,35 +1116,9 @@ export class AgyCascadeProjection {
 					const model = rawModel ? (options?.resolveModelId?.(rawModel) ?? rawModel) : undefined;
 					// 从真实步骤时间戳推导耗时与 TTFT/生成耗时，严禁在缺失时伪造
 					const { durationMs, ttftMs, genDurationMs } = extractAgyStepTiming(step);
-					const rawUsage = stepMeta?.modelUsage as Record<string, unknown> | undefined;
-					const parseOptTok = (v: unknown): number | undefined => {
-						if (typeof v === "number" && Number.isFinite(v) && v >= 0) return Math.floor(v);
-						if (typeof v === "string" && /^\d+$/.test(v.trim())) return Number.parseInt(v.trim(), 10);
-						return undefined;
-					};
 					const usage =
-						rawUsage && typeof rawUsage === "object"
-							? (() => {
-									const inputTokens = parseOptTok(rawUsage.inputTokens);
-									const outputTokens = parseOptTok(rawUsage.outputTokens ?? rawUsage.responseOutputTokens);
-									const cacheReadTokens = parseOptTok(rawUsage.cacheReadTokens);
-									const cacheWriteTokens = parseOptTok(rawUsage.cacheCreationTokens ?? rawUsage.cacheWriteTokens);
-									if (
-										inputTokens === undefined &&
-										outputTokens === undefined &&
-										cacheReadTokens === undefined &&
-										cacheWriteTokens === undefined
-									) {
-										return undefined;
-									}
-									return {
-										inputTokens: inputTokens ?? 0,
-										outputTokens: outputTokens ?? 0,
-										cacheReadTokens: cacheReadTokens ?? 0,
-										cacheWriteTokens: cacheWriteTokens ?? 0,
-									};
-								})()
-							: undefined;
+						this.generatorUsageByStep.get(stepIndex) ??
+						parseTokenUsage((stepMeta?.modelUsage as Record<string, unknown> | undefined) ?? undefined);
 					messages.push({
 						id: `agy-live-a-${stepIndex}`,
 						role: "assistant",

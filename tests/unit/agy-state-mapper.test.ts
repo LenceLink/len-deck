@@ -541,4 +541,69 @@ describe("AgyCascadeProjection", () => {
 		expect(d2).toContainEqual({ type: "background_tasks", tasks: [] });
 		expect(proj.getActiveBackgroundTasks()).toEqual([]);
 	});
+
+	it("消费 generatorMetadatasUpdate 与 costSummary：逐 step token、轮次费用与快照 usage", () => {
+		const proj = new AgyCascadeProjection("conv-stream-cost");
+		proj.applyEnvelope({
+			update: {
+				conversationId: "conv-stream-cost",
+				mainTrajectoryUpdate: {
+					stepsUpdate: {
+						totalLength: 3,
+						indices: [0, 1, 2],
+						steps: [
+							{ type: "CORTEX_STEP_TYPE_USER_INPUT", userInput: { items: [{ text: "hi" }] } },
+							plannerStep({
+								response: "a",
+								toolCalls: [{ id: "tc-1", name: "run_command" }],
+							}),
+							plannerStep({ response: "" }),
+						],
+					},
+					generatorMetadatasUpdate: {
+						indices: [0, 1],
+						generatorMetadatas: [
+							{
+								stepIndices: [1],
+								chatModel: {
+									model: "MODEL_X",
+									usage: { inputTokens: "100", outputTokens: "20", cacheReadTokens: "50" },
+								},
+							},
+							{
+								stepIndices: [2],
+								chatModel: {
+									model: "MODEL_X",
+									usage: { inputTokens: "200", outputTokens: "30", cacheReadTokens: "60", cacheWriteTokens: "5" },
+								},
+							},
+						],
+					},
+				},
+				contextWindowUsage: { usedTokens: 430, maxTokens: 1000 },
+				costSummary: {
+					total: { estimatedCostUsd: 0.12 },
+					turnCosts: {
+						"1": { turn: { estimatedCostUsd: 0.02 }, subagent: { estimatedCostUsd: 0.01 } },
+					},
+				},
+			},
+		});
+		expect(proj.getTurnLiveUsage(0)).toEqual({
+			latest: { inputTokens: 200, outputTokens: 30, cacheReadTokens: 60, cacheWriteTokens: 5 },
+			turnUsage: { inputTokens: 300, outputTokens: 50, cacheReadTokens: 110, cacheWriteTokens: 5 },
+			stepUsages: [
+				{ label: "run_command", inputTokens: 100, outputTokens: 20, cacheReadTokens: 50, cacheWriteTokens: 0 },
+				{ label: "空响应/重试", inputTokens: 200, outputTokens: 30, cacheReadTokens: 60, cacheWriteTokens: 5 },
+			],
+		});
+		expect(proj.getTurnCostUsd()).toBeCloseTo(0.03, 6);
+		expect(proj.getTotalCostUsd()).toBeCloseTo(0.12, 6);
+		expect(proj.buildSnapshot().messages[1].usage).toEqual({
+			inputTokens: 100,
+			outputTokens: 20,
+			cacheReadTokens: 50,
+			cacheWriteTokens: 0,
+		});
+	});
 });

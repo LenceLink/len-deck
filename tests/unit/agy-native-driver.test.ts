@@ -2961,4 +2961,74 @@ describe("AgyNativeDriver", () => {
 			vi.useRealTimers();
 		}
 	});
+
+	it("流式 generatorMetadatasUpdate 与 costSummary 直接驱动 onContextUsageUpdate 与 onTurnComplete", async () => {
+		const mock = createMockClient();
+		const driver = new AgyNativeDriver("/tmp/agy-native-stream-cost", { client: mock.client });
+		await driver.createSession();
+		mock.sendCascadeUserMessage.mockImplementationOnce(async () => {
+			const stream = mock.streams[mock.streams.length - 1];
+			stream.onUpdate(
+				envelope({
+					conversationId: "cascade-new",
+					status: "CASCADE_RUN_STATUS_RUNNING",
+					fullyIdle: false,
+					contextWindowUsage: { usedTokens: 160, maxTokens: 1000 },
+					costSummary: {
+						total: { estimatedCostUsd: 0.05 },
+						turnCosts: { "1": { turn: { estimatedCostUsd: 0.04 }, subagent: { estimatedCostUsd: 0.01 } } },
+					},
+					mainTrajectoryUpdate: {
+						stepsUpdate: {
+							totalLength: 2,
+							indices: [1],
+							steps: [
+								{
+									type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+									plannerResponse: { response: "ok" },
+								},
+							],
+						},
+						generatorMetadatasUpdate: {
+							indices: [0],
+							generatorMetadatas: [
+								{
+									stepIndices: [1],
+									chatModel: {
+										model: "MODEL_X",
+										usage: { inputTokens: "120", outputTokens: "30", cacheReadTokens: "40" },
+									},
+								},
+							],
+						},
+					},
+				}),
+			);
+			stream.onUpdate(envelope({ conversationId: "cascade-new", status: "CASCADE_RUN_STATUS_IDLE", fullyIdle: true }));
+			return {};
+		});
+		const contextUpdates: Array<Record<string, unknown>> = [];
+		const { sink, events } = createRecordingSink({
+			onContextUsageUpdate: (u) => contextUpdates.push(u as unknown as Record<string, unknown>),
+		});
+		await driver.sendPrompt("hi", undefined, sink);
+		expect(contextUpdates).toContainEqual(
+			expect.objectContaining({
+				lastRequestUsage: { inputTokens: 120, outputTokens: 30, cacheReadTokens: 40, cacheWriteTokens: 0 },
+				turnUsage: { inputTokens: 120, outputTokens: 30, cacheReadTokens: 40, cacheWriteTokens: 0 },
+				stepUsages: [{ label: "回复", inputTokens: 120, outputTokens: 30, cacheReadTokens: 40, cacheWriteTokens: 0 }],
+				costUSD: 0.05,
+			}),
+		);
+		const complete = events.find((e) => e.name === "onTurnComplete")?.args[0] as
+			{ usage?: Record<string, unknown>; costUSD?: number } | undefined;
+		expect(complete?.usage).toEqual({
+			inputTokens: 120,
+			outputTokens: 30,
+			cacheReadTokens: 40,
+			cacheWriteTokens: 0,
+			costUSD: 0.05,
+		});
+		expect(complete?.costUSD).toBe(0.05);
+	});
 });

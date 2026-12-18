@@ -294,6 +294,8 @@ export interface UiState {
 			cacheReadTokens: number;
 			cacheWriteTokens: number;
 		}>;
+		/** 本轮实时费用（USD，来自引擎流式 costSummary） */
+		costUSD?: number;
 	} | null;
 	turnDiffs?: UiTurnDiff[];
 	model: UiModelInfo | null;

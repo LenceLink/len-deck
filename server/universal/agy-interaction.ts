@@ -11,6 +11,8 @@ export interface AgyPendingInteractionMeta {
 	interactionType?: string;
 	proposedCommandLine?: string;
 	absolutePathUri?: string;
+	/** requestedInteraction 原始载荷（用于 deploy 等需要回传字段的精准应答） */
+	interactionPayload?: Record<string, unknown>;
 	questionIds?: string[];
 	questionOptionIds?: Array<Array<{ id: string; label: string }>>;
 	turnSeq?: number;
@@ -108,6 +110,7 @@ export function extractAgyWaitingApproval(step: Record<string, unknown>): {
 	interactionType?: string;
 	proposedCommandLine?: string;
 	absolutePathUri?: string;
+	requestPayload?: Record<string, unknown>;
 } {
 	const meta = readAgyRecord(step.metadata);
 	const toolCall = readAgyRecord(meta?.toolCall);
@@ -144,6 +147,7 @@ export function extractAgyWaitingApproval(step: Record<string, unknown>): {
 			toolName,
 			params: direct,
 			...(reqEntry?.type ? { interactionType: reqEntry.type } : {}),
+			...(reqEntry?.payload ? { requestPayload: reqEntry.payload } : {}),
 			...(proposedCommandLine ? { proposedCommandLine } : {}),
 			...(absolutePathUri ? { absolutePathUri } : {}),
 		};
@@ -157,6 +161,7 @@ export function extractAgyWaitingApproval(step: Record<string, unknown>): {
 					toolName,
 					params: parsedRecord,
 					...(reqEntry?.type ? { interactionType: reqEntry.type } : {}),
+					...(reqEntry?.payload ? { requestPayload: reqEntry.payload } : {}),
 					...(proposedCommandLine ? { proposedCommandLine } : {}),
 					...(absolutePathUri ? { absolutePathUri } : {}),
 				};
@@ -166,6 +171,7 @@ export function extractAgyWaitingApproval(step: Record<string, unknown>): {
 				toolName,
 				params: { raw: rawArgs },
 				...(reqEntry?.type ? { interactionType: reqEntry.type } : {}),
+				...(reqEntry?.payload ? { requestPayload: reqEntry.payload } : {}),
 				...(proposedCommandLine ? { proposedCommandLine } : {}),
 				...(absolutePathUri ? { absolutePathUri } : {}),
 			};
@@ -175,6 +181,7 @@ export function extractAgyWaitingApproval(step: Record<string, unknown>): {
 		toolName,
 		params: {},
 		...(reqEntry?.type ? { interactionType: reqEntry.type } : {}),
+		...(reqEntry?.payload ? { requestPayload: reqEntry.payload } : {}),
 		...(proposedCommandLine ? { proposedCommandLine } : {}),
 		...(absolutePathUri ? { absolutePathUri } : {}),
 	};
@@ -333,7 +340,29 @@ export function buildAgyApprovalInteractionPayload(
 	} else if (entry.interactionType === "mcp") {
 		base.mcp = { confirm };
 	} else if (entry.interactionType === "permission") {
-		base.permission = { confirm };
+		base.permission = { allow: confirm };
+	} else if (entry.interactionType === "deploy") {
+		const payload = entry.interactionPayload;
+		const deployTarget = editedParams?.deployTarget ?? payload?.deployTarget ?? payload?.deploy_target;
+		const subdomain = editedParams?.subdomain ?? payload?.subdomain;
+		base.deploy = {
+			cancel: !confirm,
+			...(deployTarget !== undefined ? { deployTarget } : {}),
+			...(typeof subdomain === "string" && subdomain ? { subdomain } : {}),
+		};
+	} else if (
+		entry.interactionType === "openBrowserUrl" ||
+		entry.interactionType === "browserAction" ||
+		entry.interactionType === "readUrlContent" ||
+		entry.interactionType === "clickBrowserPixel" ||
+		entry.interactionType === "captureBrowserScreenshot" ||
+		entry.interactionType === "executeBrowserJavascript" ||
+		entry.interactionType === "openBrowserSetup" ||
+		entry.interactionType === "confirmBrowserSetup" ||
+		entry.interactionType === "sendCommandInput" ||
+		entry.interactionType === "runExtensionCode"
+	) {
+		base[entry.interactionType] = { confirm };
 	} else {
 		base.approvalInteraction = { confirm };
 	}
@@ -350,6 +379,25 @@ export function buildAgyQuestionInteractionPayload(
 	const stepIndex = entry.stepIndex ?? 0;
 	const qIds = entry.questionIds ?? [];
 	const qOptMaps = entry.questionOptionIds ?? [];
+	if (entry.interactionType === "elicitation") {
+		const content: Record<string, unknown> = {};
+		qIds.forEach((qId, idx) => {
+			const ans = answers.find((a) => a.id === qId) ?? answers[idx];
+			const rawSelected = Array.isArray(ans?.selected) ? ans.selected : [];
+			const values = [...rawSelected];
+			if (typeof ans?.custom === "string" && ans.custom.trim()) values.push(ans.custom.trim());
+			if (values.length === 1) content[qId] = values[0];
+			else if (values.length > 1) content[qId] = values;
+		});
+		return {
+			trajectoryId,
+			stepIndex,
+			elicitation: {
+				action: cancelled ? "cancel" : "accept",
+				...(Object.keys(content).length > 0 ? { contentJson: JSON.stringify(content) } : {}),
+			},
+		};
+	}
 	const responses = qIds.map((qId, idx) => {
 		const ans = answers.find((a) => a.id === qId) ?? answers[idx];
 		const rawSelected = Array.isArray(ans?.selected) ? ans.selected : [];
