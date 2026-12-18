@@ -318,4 +318,53 @@ describe("AgyCascadeProjection", () => {
 		expect(isAgyStatusRunning("CASCADE_RUN_STATUS_WAITING_FOR_USER")).toBe(true);
 		expect(isAgyStatusRunning(undefined)).toBe(false);
 	});
+
+	it("buildSnapshot 从 PLANNER_RESPONSE metadata 提取 durationMs / ttftMs / genDurationMs 与 usage", () => {
+		const p = new AgyCascadeProjection("conv-timing");
+		p.applyEnvelope(
+			stepsEnvelope(
+				[0, 1],
+				[
+					{
+						type: "CORTEX_STEP_TYPE_USER_INPUT",
+						status: "CORTEX_STEP_STATUS_DONE",
+						metadata: { createdAt: "2026-12-18T08:50:10.195Z" },
+						userInput: { items: [{ text: "你好啊" }] },
+					},
+					{
+						type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+						status: "CORTEX_STEP_STATUS_DONE",
+						metadata: {
+							createdAt: "2026-12-18T08:50:10.550Z",
+							viewableAt: "2026-12-18T08:50:11.517Z",
+							completedAt: "2026-12-18T08:50:12.199Z",
+							generatorModel: "MODEL_PLACEHOLDER_M403",
+							modelUsage: {
+								inputTokens: "573",
+								outputTokens: "23",
+								cacheReadTokens: "23457",
+							},
+						},
+						plannerResponse: { response: "你好！" },
+					},
+				],
+				2,
+				{ status: "CASCADE_RUN_STATUS_IDLE", fullyIdle: true },
+			),
+		);
+		const snap = p.buildSnapshot();
+		expect(snap.messages).toHaveLength(2);
+		expect(snap.messages[1]).toMatchObject({
+			role: "assistant",
+			durationMs: 1649,
+			ttftMs: 967,
+			genDurationMs: 682,
+			usage: {
+				inputTokens: 573,
+				outputTokens: 23,
+				cacheReadTokens: 23457,
+				cacheWriteTokens: 0,
+			},
+		});
+	});
 });

@@ -1691,7 +1691,7 @@ export class UniversalSession implements DispatchSession {
 				const steerAsQueueByCapability = this.driver?.capabilities?.steerAsQueue === true;
 				const forceFollowUp =
 					_queue === true ||
-					((this.engine === "agy-acp" || this.engine === "agy-quick") && !steerSettingOn) ||
+					((this.engine === "agy" || this.engine === "agy-acp" || this.engine === "agy-quick") && !steerSettingOn) ||
 					steerAsQueueByCapability;
 				if (forceFollowUp) {
 					this.sessionDrafts.delete(targetConv.id);

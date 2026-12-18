@@ -43,11 +43,81 @@ export interface AgyModelOrAlias {
 	alias?: string;
 }
 
+/** AgentPermissionPreset 枚举（与 proto 数值一致） */
+export const AgyPermissionPreset = {
+	DEFAULT: 1,
+	REQUEST_REVIEW: 2,
+	TURBO: 3,
+	VETTED: 4,
+	NONE: 5,
+	AUTO: 6,
+} as const;
+export type AgyPermissionPreset = (typeof AgyPermissionPreset)[keyof typeof AgyPermissionPreset];
+
+/** 系统提示词追加片段（CustomAgentSpec.promptSectionCustomization.appendPromptSections） */
+export interface AgyPromptSection {
+	title?: string;
+	content?: string;
+	dynamicContent?: string;
+}
+
+/** 项目级 MCP 服务器规格（CustomAgentSpec.mcpServers） */
+export interface AgyMcpServerSpec {
+	serverName: string;
+	command?: string;
+	args?: string[];
+	env?: Record<string, string>;
+	serverUrl?: string;
+	headers?: Record<string, string>;
+	cwd?: string;
+	disabled?: boolean;
+	enabledTools?: string[];
+	disabledTools?: string[];
+}
+
+/** 结构化自定义 Agent 规格（可挂载于 StartCascade / SendUserCascadeMessage 顶层 customAgentSpec） */
+export interface AgyCustomAgentSpec {
+	mcpServers?: AgyMcpServerSpec[];
+	promptSectionCustomization?: {
+		appendPromptSections?: AgyPromptSection[];
+		[key: string]: unknown;
+	};
+	[key: string]: unknown;
+}
+
+/** 多模态媒体载荷（ConnectRPC JSON 的 bytes 字段为 base64 字符串；uri 为 file://... URI） */
+export interface AgyMediaPayload {
+	mimeType: string;
+	inlineData?: string;
+	uri?: string;
+	description?: string;
+	displayName?: string;
+}
+
+/** SendUserCascadeMessage 的 cascadeConfig 结构（仅按需透传，不传时保持 payload 洁净） */
+export interface AgyCascadeConfig {
+	plannerConfig?: {
+		requestedModel?: AgyModelOrAlias;
+		promptSectionCustomizationConfig?: Record<string, unknown>;
+		completionConfigOverride?: { thinkingLevel?: number; [key: string]: unknown };
+		[key: string]: unknown;
+	};
+	toolConfig?: {
+		permissionConfig?: { effectivePermissionPreset?: number; [key: string]: unknown };
+		[key: string]: unknown;
+	};
+	[key: string]: unknown;
+}
+
 /** GetCascadeModelConfigData 返回的单条模型配置 */
 export interface AgyClientModelConfig {
 	label?: string;
 	modelOrAlias?: AgyModelOrAlias;
 	supportsImages?: boolean;
+	/** 模型显式声明的 MIME 支持表（image/*、video/*、audio/*、application/pdf 等） */
+	supportedMimeTypes?: Record<string, boolean>;
+	/** 上下文窗口大小（仅当服务端返回有效数字时存在，缺失留 undefined） */
+	contextWindow?: number;
 	isRecommended?: boolean;
 	tagTitle?: string;
 	quotaInfo?: Record<string, unknown>;
@@ -85,7 +155,7 @@ export interface StartCascadeOptions {
 	/** 可选自定义 agent.md 绝对路径（已实测支持 quick-ask 工具白名单） */
 	agentPath?: string;
 	/** 可选结构化自定义 Agent 规格 */
-	customAgentSpec?: Record<string, unknown>;
+	customAgentSpec?: AgyCustomAgentSpec;
 	requestedModel?: AgyModelOrAlias;
 	activeProfile?: string;
 }
@@ -95,8 +165,50 @@ export interface SendCascadeUserMessageRequest {
 	cascadeId: string;
 	clientMessageId?: string;
 	items: Array<Record<string, unknown>>;
-	media?: Array<Record<string, unknown>>;
-	cascadeConfig?: Record<string, unknown>;
+	media?: AgyMediaPayload[];
+	customAgentSpec?: AgyCustomAgentSpec;
+	cascadeConfig?: AgyCascadeConfig;
+}
+
+/** GetSlashCommands 返回的原生命令项 */
+export interface AgyNativeSlashCommand {
+	name: string;
+	title?: string;
+	description?: string;
+	displayName?: string;
+	type?: string;
+}
+
+/** ForkConversation 返回结果 */
+export interface AgyForkConversationResult {
+	newCascadeId: string;
+	forkedAtStepIndex?: number;
+	warnings?: string[];
+}
+
+/** GetModelResponse 请求参数 */
+export interface AgyModelResponseParams {
+	prompt?: string;
+	model?: string;
+	media?: AgyMediaPayload[];
+	systemPrompt?: string;
+	messages?: Array<{ role: string; content: string }>;
+	thinkingLevel?: number;
+	conversationId?: string;
+}
+
+/** GetModelResponse 返回结果 */
+export interface AgyModelResponseResult {
+	text: string;
+	model?: string;
+	raw?: Record<string, unknown>;
+}
+
+/** GetPermissionSettings / UpdatePermissionSettings 返回结构 */
+export interface AgyPermissionSettings {
+	globalPreset?: number;
+	globalArtifactReviewMode?: number;
+	[key: string]: unknown;
 }
 
 /** StreamAgentStateUpdates 单帧解析结果 */
@@ -329,6 +441,33 @@ async function spawnAgyServerStart(timeoutMs = 10_000): Promise<void> {
 	});
 }
 
+/** 规范化单条 ClientModelConfig：补齐 supportedMimeTypes / contextWindow，缺失字段不伪造 */
+function normalizeAgyClientModelConfig(raw: AgyClientModelConfig): AgyClientModelConfig {
+	if (!raw || typeof raw !== "object") return raw;
+	const out: AgyClientModelConfig = { ...raw };
+	const rawMimes = raw.supportedMimeTypes;
+	if (rawMimes && typeof rawMimes === "object" && !Array.isArray(rawMimes)) {
+		const normalizedMimes: Record<string, boolean> = {};
+		for (const [mime, value] of Object.entries(rawMimes as Record<string, unknown>)) {
+			if (typeof value === "boolean") normalizedMimes[mime] = value;
+			else if (value && typeof value === "object") {
+				const nested = (value as Record<string, unknown>).supported;
+				if (typeof nested === "boolean") normalizedMimes[mime] = nested;
+			}
+		}
+		if (Object.keys(normalizedMimes).length > 0) out.supportedMimeTypes = normalizedMimes;
+	}
+	// 兼容服务端不同字段名返回的上下文窗口大小，仅在拿到有效正数时写入
+	const candidates: unknown[] = [raw.maxContextTokens, raw.contextWindow, raw.maxTokens, raw.contextWindowTokens];
+	for (const candidate of candidates) {
+		if (typeof candidate === "number" && Number.isFinite(candidate) && candidate > 0) {
+			out.contextWindow = candidate;
+			break;
+		}
+	}
+	return out;
+}
+
 export class AgyConnectClient {
 	readonly routeKey: string;
 	private readonly cliServerMetaPath: string;
@@ -369,8 +508,9 @@ export class AgyConnectClient {
 			this.cachedMeta = cliMeta;
 			return cliMeta;
 		}
-		// cli-server 不可用时立即清空旧缓存，避免陈旧句柄继续滞留
+		// cli-server 不可用时立即清空旧元数据与模型配置缓存，避免服务器重启后旧模型缓存滞留
 		this.cachedMeta = null;
+		this.modelConfigCache = null;
 		if (options?.allowIdeFallback) {
 			try {
 				const entries = await readdir(this.ideDaemonDir);
@@ -394,44 +534,65 @@ export class AgyConnectClient {
 		return (await this.discoverServer(options)) !== null;
 	}
 
-	/** 确保共享 agy server 运行就绪；未运行时带并发去重锁异步拉起 `agy server start` */
-	async ensureServer(): Promise<AgyServerMeta> {
+	/** 确保共享 agy server 运行就绪；未运行时带并发去重锁异步拉起 `agy server start`（支持 AbortSignal 取消等待） */
+	async ensureServer(options?: { signal?: AbortSignal }): Promise<AgyServerMeta> {
+		if (options?.signal?.aborted) {
+			throw new AgyConnectError("ensureServer", "aborted");
+		}
 		const existing = await this.discoverServer();
 		if (existing) return existing;
-		if (this.startingPromise) return this.startingPromise;
-
-		this.startingPromise = (async () => {
-			// 在入口统一计算总截止时间，避免 startServerImpl + 轮询叠加超过 startTimeoutMs
-			const deadline = Date.now() + this.startTimeoutMs;
-			try {
-				await this.startServerImpl();
-			} catch (err) {
-				// 并发拉起时若另一进程已启动成功，允许下方轮询兜底识别
-				const afterErr = await this.discoverServer({ bypassCache: true });
-				if (afterErr) return afterErr;
-				throw new AgyConnectError("ensureServer", (err as Error).message);
-			}
-			// startServerImpl 耗时接近 deadline 时先查一次，循环结束后再做一次最终检查，避免刚就绪却误报超时
-			const immediate = await this.discoverServer({ bypassCache: true });
-			if (immediate) return immediate;
-			while (Date.now() < deadline) {
-				await new Promise<void>((r) => {
-					const timer = setTimeout(r, 200);
-					timer.unref?.();
-				});
-				const meta = await this.discoverServer({ bypassCache: true });
-				if (meta) return meta;
-			}
-			const finalMeta = await this.discoverServer({ bypassCache: true });
-			if (finalMeta) return finalMeta;
-			throw new AgyConnectError("ensureServer", "shared agy server metadata not ready before timeout");
-		})();
-
-		try {
-			return await this.startingPromise;
-		} finally {
-			this.startingPromise = null;
+		if (!this.startingPromise) {
+			this.startingPromise = (async () => {
+				// 在入口统一计算总截止时间，避免 startServerImpl + 轮询叠加超过 startTimeoutMs
+				const deadline = Date.now() + this.startTimeoutMs;
+				try {
+					await this.startServerImpl();
+				} catch (err) {
+					// 并发拉起时若另一进程已启动成功，允许下方轮询兜底识别
+					const afterErr = await this.discoverServer({ bypassCache: true });
+					if (afterErr) return afterErr;
+					throw new AgyConnectError(
+						"ensureServer",
+						redactSecret((err as Error).message, this.cachedMeta?.csrfToken ?? ""),
+					);
+				}
+				// startServerImpl 耗时接近 deadline 时先查一次，循环结束后再做一次最终检查，避免刚就绪却误报超时
+				const immediate = await this.discoverServer({ bypassCache: true });
+				if (immediate) return immediate;
+				while (Date.now() < deadline) {
+					await new Promise<void>((r) => {
+						const timer = setTimeout(r, 200);
+						timer.unref?.();
+					});
+					const meta = await this.discoverServer({ bypassCache: true });
+					if (meta) return meta;
+				}
+				const finalMeta = await this.discoverServer({ bypassCache: true });
+				if (finalMeta) return finalMeta;
+				throw new AgyConnectError("ensureServer", "shared agy server metadata not ready before timeout");
+			})().finally(() => {
+				this.startingPromise = null;
+			});
 		}
+		const signal = options?.signal;
+		if (!signal) return await this.startingPromise;
+		if (signal.aborted) throw new AgyConnectError("ensureServer", "aborted");
+		return await new Promise<AgyServerMeta>((resolve, reject) => {
+			const onAbort = (): void => {
+				reject(new AgyConnectError("ensureServer", "aborted"));
+			};
+			signal.addEventListener("abort", onAbort, { once: true });
+			this.startingPromise!.then(
+				(meta) => {
+					signal.removeEventListener("abort", onAbort);
+					resolve(meta);
+				},
+				(err) => {
+					signal.removeEventListener("abort", onAbort);
+					reject(err);
+				},
+			);
+		});
 	}
 
 	/** 清空缓存的服务端元数据与模型配置缓存（连接断开或鉴权失效时触发重发现） */
@@ -509,8 +670,9 @@ export class AgyConnectClient {
 		if (!text.trim()) return {} as TResp;
 		try {
 			return JSON.parse(text) as TResp;
-		} catch (err) {
-			throw new AgyConnectError(method, `invalid JSON response: ${(err as Error).message}`);
+		} catch {
+			// 不透传 V8 JSON.parse 原始响应片段，防止服务端回显 csrfToken 泄漏
+			throw new AgyConnectError(method, "invalid JSON response");
 		}
 	}
 
@@ -523,11 +685,17 @@ export class AgyConnectClient {
 		) {
 			return this.modelConfigCache.data;
 		}
-		const data = await this.unary<AgyModelConfigData>(
+		const rawData = await this.unary<AgyModelConfigData>(
 			"GetCascadeModelConfigData",
 			{},
 			{ autoStart: options?.autoStart ?? false },
 		);
+		const data: AgyModelConfigData = Array.isArray(rawData.clientModelConfigs)
+			? {
+					...rawData,
+					clientModelConfigs: rawData.clientModelConfigs.map(normalizeAgyClientModelConfig),
+				}
+			: rawData;
 		const hasModels =
 			(Array.isArray(data.clientModelConfigs) && data.clientModelConfigs.length > 0) ||
 			Boolean(data.defaultOverrideModelConfig?.modelOrAlias);
@@ -593,6 +761,7 @@ export class AgyConnectClient {
 		};
 		if (req.clientMessageId) body.clientMessageId = req.clientMessageId;
 		if (req.media && req.media.length > 0) body.media = req.media;
+		if (req.customAgentSpec) body.customAgentSpec = req.customAgentSpec;
 
 		const cascadeConfig: Record<string, unknown> = req.cascadeConfig ? { ...req.cascadeConfig } : {};
 		const plannerConfig: Record<string, unknown> =
@@ -612,6 +781,201 @@ export class AgyConnectClient {
 		body.cascadeConfig = cascadeConfig;
 
 		return this.unary("SendUserCascadeMessage", body, { autoStart: true });
+	}
+
+	/** 获取服务端原生斜杠命令与技能列表（必须携带 requestedModel，否则服务端报 500） */
+	async getSlashCommands(
+		params: { requestedModel: Record<string, unknown>; workspaceUris?: string[] },
+		options?: { autoStart?: boolean; signal?: AbortSignal; timeoutMs?: number },
+	): Promise<AgyNativeSlashCommand[]> {
+		const body: Record<string, unknown> = {
+			cascadeConfig: { plannerConfig: { requestedModel: params.requestedModel ?? {} } },
+		};
+		if (params.workspaceUris && params.workspaceUris.length > 0) {
+			body.workspaceUris = params.workspaceUris;
+		}
+		const resp = await this.unary<{ commands?: unknown[]; slashCommands?: unknown[] }>("GetSlashCommands", body, {
+			autoStart: options?.autoStart ?? false,
+			signal: options?.signal,
+			timeoutMs: options?.timeoutMs,
+		});
+		const rawList = Array.isArray(resp.commands)
+			? resp.commands
+			: Array.isArray(resp.slashCommands)
+				? resp.slashCommands
+				: [];
+		const out: AgyNativeSlashCommand[] = [];
+		for (const raw of rawList) {
+			if (!raw || typeof raw !== "object") continue;
+			const entry = raw as Record<string, unknown>;
+			const info = entry.info && typeof entry.info === "object" ? (entry.info as Record<string, unknown>) : undefined;
+			const name =
+				typeof info?.name === "string" ? info.name.trim() : typeof entry.name === "string" ? entry.name.trim() : "";
+			if (!name) continue;
+			const title = typeof entry.title === "string" && entry.title.trim() ? entry.title.trim() : undefined;
+			const description =
+				typeof entry.description === "string" && entry.description.trim()
+					? entry.description.trim()
+					: typeof info?.description === "string" && info.description.trim()
+						? info.description.trim()
+						: undefined;
+			const displayName =
+				typeof info?.displayName === "string" && info.displayName.trim()
+					? info.displayName.trim()
+					: typeof entry.displayName === "string" && entry.displayName.trim()
+						? entry.displayName.trim()
+						: undefined;
+			const type =
+				typeof info?.type === "string" && info.type.trim()
+					? info.type.trim()
+					: typeof entry.type === "string" && entry.type.trim()
+						? entry.type.trim()
+						: undefined;
+			out.push({
+				name,
+				...(title ? { title } : {}),
+				...(description ? { description } : {}),
+				...(displayName ? { displayName } : {}),
+				...(type ? { type } : {}),
+			});
+		}
+		return out;
+	}
+
+	/** 分叉指定 Cascade 会话（可选按 stepIndex 截断与目标工作区） */
+	async forkConversation(
+		params: {
+			sourceCascadeId: string;
+			forkAtStepIndex?: number;
+			sourceWorkspaceUris?: string[];
+			targetForkWorkspace?: string;
+		},
+		options?: { autoStart?: boolean; signal?: AbortSignal; timeoutMs?: number },
+	): Promise<AgyForkConversationResult> {
+		const body: Record<string, unknown> = { sourceCascadeId: params.sourceCascadeId };
+		if (typeof params.forkAtStepIndex === "number" && Number.isFinite(params.forkAtStepIndex)) {
+			body.forkAtStepIndex = params.forkAtStepIndex;
+		}
+		if (params.sourceWorkspaceUris && params.sourceWorkspaceUris.length > 0) {
+			body.sourceWorkspaceUris = params.sourceWorkspaceUris;
+		}
+		if (params.targetForkWorkspace) {
+			body.targetForkWorkspace = params.targetForkWorkspace;
+		}
+		const resp = await this.unary<Record<string, unknown>>("ForkConversation", body, {
+			autoStart: options?.autoStart ?? false,
+			signal: options?.signal,
+			timeoutMs: options?.timeoutMs,
+		});
+		const newCascadeId = typeof resp.newCascadeId === "string" ? resp.newCascadeId : "";
+		const forkedAtStepIndex =
+			typeof resp.forkedAtStepIndex === "number" && Number.isFinite(resp.forkedAtStepIndex)
+				? resp.forkedAtStepIndex
+				: undefined;
+		const warnings = Array.isArray(resp.warnings)
+			? resp.warnings.filter((w): w is string => typeof w === "string")
+			: undefined;
+		return {
+			newCascadeId,
+			...(forkedAtStepIndex !== undefined ? { forkedAtStepIndex } : {}),
+			...(warnings && warnings.length > 0 ? { warnings } : {}),
+		};
+	}
+
+	/** 无状态一次性模型问答（随手问 / commit message 生成，不创建 Cascade 轨迹） */
+	async getModelResponse(
+		params: AgyModelResponseParams,
+		options?: { autoStart?: boolean; signal?: AbortSignal; timeoutMs?: number },
+	): Promise<AgyModelResponseResult> {
+		const body: Record<string, unknown> = {};
+		if (typeof params.prompt === "string") body.prompt = params.prompt;
+		if (params.model) body.model = params.model;
+		if (params.media && params.media.length > 0) body.media = params.media;
+		if (params.systemPrompt) body.systemPrompt = params.systemPrompt;
+		if (params.messages && params.messages.length > 0) body.messages = params.messages;
+		if (typeof params.thinkingLevel === "number" && Number.isFinite(params.thinkingLevel)) {
+			body.thinkingLevel = params.thinkingLevel;
+		}
+		if (params.conversationId) body.conversationId = params.conversationId;
+		const resp = await this.unary<Record<string, unknown>>("GetModelResponse", body, {
+			autoStart: options?.autoStart ?? true,
+			signal: options?.signal,
+			timeoutMs: options?.timeoutMs ?? 60_000,
+		});
+		const raw = resp && typeof resp === "object" ? resp : {};
+		let text = "";
+		const responseVal = raw.response;
+		if (typeof responseVal === "string") {
+			text = responseVal;
+		} else if (responseVal && typeof responseVal === "object") {
+			const r = responseVal as Record<string, unknown>;
+			if (typeof r.text === "string") text = r.text;
+			else if (typeof r.content === "string") text = r.content;
+			else if (typeof r.response === "string") text = r.response;
+		}
+		if (!text) {
+			if (typeof raw.text === "string") text = raw.text;
+			else if (typeof raw.content === "string") text = raw.content;
+		}
+		let model: string | undefined;
+		if (typeof raw.model === "string" && raw.model.trim()) model = raw.model.trim();
+		else if (typeof raw.modelName === "string" && raw.modelName.trim()) model = raw.modelName.trim();
+		else if (raw.modelOrAlias && typeof raw.modelOrAlias === "object") {
+			const moa = raw.modelOrAlias as Record<string, unknown>;
+			if (typeof moa.model === "string" && moa.model.trim()) model = moa.model.trim();
+			else if (typeof moa.alias === "string" && moa.alias.trim()) model = moa.alias.trim();
+		}
+		return { text, ...(model ? { model } : {}), raw };
+	}
+
+	/** 查询当前账号配额（供 /usage 斜杠命令使用，返回原始配额对象） */
+	async requestAgentQuota(options?: {
+		autoStart?: boolean;
+		signal?: AbortSignal;
+		timeoutMs?: number;
+	}): Promise<Record<string, unknown>> {
+		return this.unary<Record<string, unknown>>(
+			"RequestAgentQuota",
+			{},
+			{
+				autoStart: options?.autoStart ?? false,
+				signal: options?.signal,
+				timeoutMs: options?.timeoutMs ?? 20_000,
+			},
+		);
+	}
+
+	/** 读取全局权限设置（仅作为工具方法暴露；单会话权限模式必须走 cascadeConfig 覆盖） */
+	async getPermissionSettings(options?: {
+		autoStart?: boolean;
+		signal?: AbortSignal;
+		timeoutMs?: number;
+	}): Promise<AgyPermissionSettings> {
+		return this.unary<AgyPermissionSettings>(
+			"GetPermissionSettings",
+			{},
+			{
+				autoStart: options?.autoStart ?? false,
+				signal: options?.signal,
+				timeoutMs: options?.timeoutMs,
+			},
+		);
+	}
+
+	/** 更新全局权限设置（仅作为工具方法暴露，严禁在切换单会话模式时调用，避免污染其他会话） */
+	async updatePermissionSettings(
+		preset: number,
+		options?: { autoStart?: boolean; signal?: AbortSignal; timeoutMs?: number },
+	): Promise<Record<string, unknown>> {
+		return this.unary<Record<string, unknown>>(
+			"UpdatePermissionSettings",
+			{ preset },
+			{
+				autoStart: options?.autoStart ?? false,
+				signal: options?.signal,
+				timeoutMs: options?.timeoutMs,
+			},
+		);
 	}
 
 	/** 中断正在执行的 Cascade 调用（使用短超时，避免停止操作永久阻塞 abortPromise） */
@@ -661,8 +1025,12 @@ export class AgyConnectClient {
 		},
 	): Promise<void> {
 		const meta = options?.autoStart
-			? await this.ensureServer()
+			? await this.ensureServer({ signal: options?.signal }).catch((err) => {
+					if (options?.signal?.aborted) return null;
+					throw err;
+				})
 			: await this.discoverServer({ allowIdeFallback: options?.allowIdeFallback });
+		if (options?.signal?.aborted) return;
 		if (!meta) {
 			throw new AgyConnectError("StreamAgentStateUpdates", "shared agy server is not running");
 		}
@@ -725,11 +1093,8 @@ export class AgyConnectClient {
 						let endObj: { error?: { code?: string; message?: string } };
 						try {
 							endObj = JSON.parse(rawText) as { error?: { code?: string; message?: string } };
-						} catch (err) {
-							throw new AgyConnectError(
-								"StreamAgentStateUpdates",
-								`malformed end stream frame: ${(err as Error).message}`,
-							);
+						} catch {
+							throw new AgyConnectError("StreamAgentStateUpdates", "malformed end stream frame");
 						}
 						if (endObj?.error) {
 							throw new AgyConnectError(

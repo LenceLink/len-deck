@@ -77,7 +77,22 @@ function extractAgyStepIndexFromMsgId(id: string | undefined): number | null {
 	return Number.isInteger(n) && n >= 0 ? n : null;
 }
 
-/** 保留既有消息上的 usage / stepUsages，优先按精确 ID 或 stepIndex 匹配，避免顺序错位贴错统计 */
+/** 提取消息主体文本指纹（用于校验回滚复用 stepIndex 时旧统计是否仍归属同一回复） */
+function messageContentFingerprint(msg: UniversalConversation["messages"][number]): string {
+	const parts: string[] = [];
+	const content = Array.isArray(msg.content) ? msg.content : [];
+	for (const block of content) {
+		if (!block || typeof block !== "object") continue;
+		const rec = block as unknown as Record<string, unknown>;
+		if (rec.type === "text" && typeof rec.text === "string") parts.push(`t:${rec.text.slice(0, 80)}`);
+		else if (rec.type === "toolCall" && typeof rec.name === "string") parts.push(`c:${rec.name}`);
+	}
+	return parts.join("|");
+}
+
+const PRESERVED_METRIC_KEYS = ["durationMs", "ttftMs", "genDurationMs", "firstTokenAt", "tokensPerSec"] as const;
+
+/** 保留既有消息上的 usage / stepUsages 与耗时指标，优先按精确 ID 或 stepIndex 匹配，避免顺序错位与回滚错贴统计 */
 function preserveExistingMessageStats(
 	prevMessages: UniversalConversation["messages"],
 	nextMessages: UniversalConversation["messages"],
@@ -99,13 +114,31 @@ function preserveExistingMessageStats(
 		if (!matched) return msg;
 		const prevRec = matched as unknown as Record<string, unknown>;
 		const nextRec = msg as unknown as Record<string, unknown>;
-		const hasPrevUsage = prevRec.usage !== undefined && nextRec.usage === undefined;
-		const hasPrevStepUsages = prevRec.stepUsages !== undefined && nextRec.stepUsages === undefined;
-		if (!hasPrevUsage && !hasPrevStepUsages) return msg;
+		// 回滚复用同一 stepIndex 时若回复内容已完全变化，禁止把旧消息的统计/耗时贴到新回复上
+		const prevFp = messageContentFingerprint(matched);
+		const nextFp = messageContentFingerprint(msg);
+		const contentCompatible = !prevFp || !nextFp || nextFp.startsWith(prevFp) || prevFp.startsWith(nextFp);
+		if (!contentCompatible) return msg;
+		const patch: Record<string, unknown> = {};
+		let changed = false;
+		if (prevRec.usage !== undefined && nextRec.usage === undefined) {
+			patch.usage = prevRec.usage;
+			changed = true;
+		}
+		if (prevRec.stepUsages !== undefined && nextRec.stepUsages === undefined) {
+			patch.stepUsages = prevRec.stepUsages;
+			changed = true;
+		}
+		for (const key of PRESERVED_METRIC_KEYS) {
+			if (typeof prevRec[key] === "number" && nextRec[key] === undefined) {
+				patch[key] = prevRec[key];
+				changed = true;
+			}
+		}
+		if (!changed) return msg;
 		return {
 			...msg,
-			...(hasPrevUsage ? { usage: prevRec.usage } : {}),
-			...(hasPrevStepUsages ? { stepUsages: prevRec.stepUsages } : {}),
+			...patch,
 		} as UniversalConversation["messages"][number];
 	});
 }

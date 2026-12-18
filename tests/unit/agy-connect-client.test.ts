@@ -284,4 +284,231 @@ describe("AgyConnectClient", () => {
 		expect(client.resolveModelDisplayId("MODEL_PLACEHOLDER_M532")).toBe("neon");
 		expect(client.resolveModelDisplayId("MODEL_PLACEHOLDER_UNKNOWN")).toBe("MODEL_PLACEHOLDER_UNKNOWN");
 	});
+
+	it("getSlashCommands：必传 cascadeConfig.plannerConfig.requestedModel，解析 commands[].info 结构", async () => {
+		const meta = await writeMeta();
+		const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+		const fetchImpl = vi.fn(async (url: unknown, init: RequestInit) => {
+			calls.push({ url: String(url), body: JSON.parse(String(init.body)) as Record<string, unknown> });
+			return new Response(
+				JSON.stringify({
+					commands: [
+						{
+							info: { name: "goal", type: "BUILTIN", displayName: "Goal" },
+							title: "目标",
+							description: "Run until done",
+						},
+						{ name: "my-skill", title: "技能", description: "Skill desc", type: "SKILL" },
+						{ info: { name: "  " }, title: "空命令" },
+					],
+				}),
+				{ status: 200 },
+			);
+		});
+		const client = new AgyConnectClient({ cliServerMetaPath: meta, fetchImpl: fetchImpl as unknown as typeof fetch });
+		const cmds = await client.getSlashCommands({
+			requestedModel: { model: "MODEL_PLACEHOLDER_M532" },
+			workspaceUris: ["file:///w"],
+		});
+		expect(calls[0].url).toContain("/GetSlashCommands");
+		expect(calls[0].body).toEqual({
+			cascadeConfig: { plannerConfig: { requestedModel: { model: "MODEL_PLACEHOLDER_M532" } } },
+			workspaceUris: ["file:///w"],
+		});
+		expect(cmds).toEqual([
+			{ name: "goal", title: "目标", description: "Run until done", displayName: "Goal", type: "BUILTIN" },
+			{ name: "my-skill", title: "技能", description: "Skill desc", type: "SKILL" },
+		]);
+	});
+
+	it("forkConversation：透传 sourceCascadeId/forkAtStepIndex/sourceWorkspaceUris 并解析响应", async () => {
+		const meta = await writeMeta();
+		const bodies: Record<string, unknown>[] = [];
+		const fetchImpl = vi.fn(async (_url: string, init: RequestInit) => {
+			bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+			return new Response(JSON.stringify({ newCascadeId: "c-new", forkedAtStepIndex: 3, warnings: ["w1", 2] }), {
+				status: 200,
+			});
+		});
+		const client = new AgyConnectClient({ cliServerMetaPath: meta, fetchImpl: fetchImpl as unknown as typeof fetch });
+		const res = await client.forkConversation({
+			sourceCascadeId: "c-old",
+			forkAtStepIndex: 3,
+			sourceWorkspaceUris: ["file:///w"],
+			targetForkWorkspace: "file:///w2",
+		});
+		expect(bodies[0]).toEqual({
+			sourceCascadeId: "c-old",
+			forkAtStepIndex: 3,
+			sourceWorkspaceUris: ["file:///w"],
+			targetForkWorkspace: "file:///w2",
+		});
+		expect(res).toEqual({ newCascadeId: "c-new", forkedAtStepIndex: 3, warnings: ["w1"] });
+		const res2 = await client.forkConversation({ sourceCascadeId: "c-old" });
+		expect(bodies[1]).toEqual({ sourceCascadeId: "c-old" });
+		expect(res2.newCascadeId).toBe("c-new");
+	});
+
+	it("getModelResponse：透传全部请求字段并兼容 response/text/content 返回", async () => {
+		const meta = await writeMeta();
+		const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+		let nextResp: Record<string, unknown> = { response: "回答文本", model: "MODEL_X" };
+		const fetchImpl = vi.fn(async (url: unknown, init: RequestInit) => {
+			calls.push({ url: String(url), body: JSON.parse(String(init.body)) as Record<string, unknown> });
+			return new Response(JSON.stringify(nextResp), { status: 200 });
+		});
+		const client = new AgyConnectClient({ cliServerMetaPath: meta, fetchImpl: fetchImpl as unknown as typeof fetch });
+		const res = await client.getModelResponse({
+			prompt: "你好",
+			model: "gemini-4-neon-high",
+			media: [{ mimeType: "image/png", inlineData: "YWJj" }],
+			systemPrompt: "sys",
+			messages: [{ role: "user", content: "上一轮" }],
+			thinkingLevel: 3,
+			conversationId: "conv-1",
+		});
+		expect(calls[0].url).toContain("/GetModelResponse");
+		expect(calls[0].body).toEqual({
+			prompt: "你好",
+			model: "gemini-4-neon-high",
+			media: [{ mimeType: "image/png", inlineData: "YWJj" }],
+			systemPrompt: "sys",
+			messages: [{ role: "user", content: "上一轮" }],
+			thinkingLevel: 3,
+			conversationId: "conv-1",
+		});
+		expect(res).toEqual({ text: "回答文本", model: "MODEL_X", raw: { response: "回答文本", model: "MODEL_X" } });
+		nextResp = { text: "text 字段" };
+		const res2 = await client.getModelResponse({ prompt: "x" });
+		expect(res2.text).toBe("text 字段");
+		expect(res2.model).toBeUndefined();
+		nextResp = { content: "content 字段", modelName: "M2" };
+		const res3 = await client.getModelResponse({ prompt: "x" });
+		expect(res3).toMatchObject({ text: "content 字段", model: "M2" });
+	});
+
+	it("requestAgentQuota / getPermissionSettings / updatePermissionSettings：路径与请求体正确", async () => {
+		const meta = await writeMeta();
+		const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+		const fetchImpl = vi.fn(async (url: unknown, init: RequestInit) => {
+			const u = String(url);
+			const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+			calls.push({ url: u, body });
+			if (u.endsWith("/RequestAgentQuota")) {
+				return new Response(JSON.stringify({ groups: [{ name: "Gemini" }] }), { status: 200 });
+			}
+			if (u.endsWith("/GetPermissionSettings")) {
+				return new Response(JSON.stringify({ globalPreset: 1, globalArtifactReviewMode: 2 }), { status: 200 });
+			}
+			return new Response(JSON.stringify({ ok: true }), { status: 200 });
+		});
+		const client = new AgyConnectClient({ cliServerMetaPath: meta, fetchImpl: fetchImpl as unknown as typeof fetch });
+		const quota = await client.requestAgentQuota();
+		expect(quota).toEqual({ groups: [{ name: "Gemini" }] });
+		const settings = await client.getPermissionSettings();
+		expect(settings).toEqual({ globalPreset: 1, globalArtifactReviewMode: 2 });
+		await client.updatePermissionSettings(3);
+		expect(calls.map((c) => c.url.split("/").pop())).toEqual([
+			"RequestAgentQuota",
+			"GetPermissionSettings",
+			"UpdatePermissionSettings",
+		]);
+		expect(calls[0].body).toEqual({});
+		expect(calls[1].body).toEqual({});
+		expect(calls[2].body).toEqual({ preset: 3 });
+	});
+
+	it("startCascade / sendCascadeUserMessage 透传 customAgentSpec、media 与 cascadeConfig 嵌套字段，不传时保持洁净", async () => {
+		const meta = await writeMeta();
+		const bodies: Record<string, unknown>[] = [];
+		const fetchImpl = vi.fn(async (url: unknown, init: RequestInit) => {
+			const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+			bodies.push(body);
+			if (String(url).endsWith("/StartCascade")) {
+				return new Response(JSON.stringify({ cascadeId: "c-1" }), { status: 200 });
+			}
+			return new Response(JSON.stringify({ ok: true }), { status: 200 });
+		});
+		const client = new AgyConnectClient({ cliServerMetaPath: meta, fetchImpl: fetchImpl as unknown as typeof fetch });
+		const customAgentSpec = {
+			mcpServers: [
+				{ serverName: "pi_host", serverUrl: "http://127.0.0.1:1/mcp", headers: { Authorization: "Bearer x" } },
+			],
+			promptSectionCustomization: {
+				appendPromptSections: [{ title: "LenDeck Custom Instructions", content: "中文" }],
+			},
+		};
+		await client.startCascade(["file:///w"], { customAgentSpec });
+		expect(bodies[0].customAgentSpec).toEqual(customAgentSpec);
+
+		const fullCascadeConfig = {
+			plannerConfig: {
+				requestedModel: { model: "MODEL_X" },
+				completionConfigOverride: { thinkingLevel: 3 },
+				promptSectionCustomizationConfig: { appendPromptSections: [{ title: "t", content: "c" }] },
+			},
+			toolConfig: { permissionConfig: { effectivePermissionPreset: 3 } },
+		};
+		await client.sendCascadeUserMessage({
+			cascadeId: "c-1",
+			items: [{ text: "看图" }],
+			media: [{ mimeType: "image/png", inlineData: "YWJj" }],
+			customAgentSpec,
+			cascadeConfig: fullCascadeConfig,
+		});
+		expect(bodies[1]).toEqual({
+			cascadeId: "c-1",
+			items: [{ text: "看图" }],
+			media: [{ mimeType: "image/png", inlineData: "YWJj" }],
+			customAgentSpec,
+			cascadeConfig: fullCascadeConfig,
+		});
+
+		await client.sendCascadeUserMessage({ cascadeId: "c-1", items: [{ text: "hi" }] });
+		const cleanBody = bodies[bodies.length - 1];
+		expect(cleanBody).not.toHaveProperty("media");
+		expect(cleanBody).not.toHaveProperty("customAgentSpec");
+	});
+
+	it("getModelConfigData：规范化 supportedMimeTypes 与 contextWindow（兼容 maxContextTokens/contextWindow/maxTokens），缺失不伪造", async () => {
+		const meta = await writeMeta();
+		const fetchImpl = vi.fn(
+			async () =>
+				new Response(
+					JSON.stringify({
+						clientModelConfigs: [
+							{
+								label: "Gemini 4 Neon (High)",
+								modelOrAlias: { model: "MODEL_A" },
+								supportsImages: true,
+								supportedMimeTypes: { "image/png": true, "video/mp4": true, "application/pdf": false },
+								maxContextTokens: 1048576,
+							},
+							{
+								label: "Claude Sonnet 5.5",
+								modelOrAlias: { model: "MODEL_B" },
+								supportsImages: false,
+								contextWindow: 200000,
+							},
+							{ label: "Gateway", modelOrAlias: { model: "gemini-web/x" }, maxTokens: 128000 },
+							{ label: "NoMeta", modelOrAlias: { model: "MODEL_C" } },
+						],
+					}),
+					{ status: 200 },
+				),
+		);
+		const client = new AgyConnectClient({ cliServerMetaPath: meta, fetchImpl: fetchImpl as unknown as typeof fetch });
+		const data = await client.getModelConfigData();
+		const configs = data.clientModelConfigs ?? [];
+		expect(configs[0]).toMatchObject({
+			supportsImages: true,
+			supportedMimeTypes: { "image/png": true, "video/mp4": true, "application/pdf": false },
+			contextWindow: 1048576,
+		});
+		expect(configs[1]).toMatchObject({ supportsImages: false, contextWindow: 200000 });
+		expect(configs[2]).toMatchObject({ contextWindow: 128000 });
+		expect(configs[3].contextWindow).toBeUndefined();
+		expect("contextWindow" in configs[3]).toBe(false);
+		expect("supportedMimeTypes" in configs[3]).toBe(false);
+	});
 });

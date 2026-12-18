@@ -1,3 +1,6 @@
+import { mkdtemp, truncate, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import type { PromptAttachment } from "../../server/protocol.js";
@@ -24,6 +27,17 @@ function createMockClient() {
 	const revertToStep = vi.fn(async (_cascadeId: string, _stepIndex: number) => ({}));
 	const deleteTrajectory = vi.fn(async (_cascadeId: string) => {});
 	const getModelConfigData = vi.fn(async (_options?: { forceRefresh?: boolean; autoStart?: boolean }) => ({}));
+	const getSlashCommands = vi.fn(async (_params?: Record<string, unknown>) => [] as Array<Record<string, unknown>>);
+	const forkConversation = vi.fn(async (_params?: Record<string, unknown>): Promise<Record<string, unknown>> => ({
+		newCascadeId: "cascade-fork",
+	}));
+	const getModelResponse = vi.fn(async (_params?: Record<string, unknown>): Promise<Record<string, unknown>> => ({
+		text: "ok",
+		model: "MODEL_OK",
+	}));
+	const requestAgentQuota = vi.fn(async (): Promise<Record<string, unknown>> => ({ groups: [] }));
+	const getPermissionSettings = vi.fn(async () => ({ globalPreset: 1 }));
+	const updatePermissionSettings = vi.fn(async (_preset: number) => ({}));
 	const streamAgentState = vi.fn(
 		(
 			conversationId: string,
@@ -55,6 +69,12 @@ function createMockClient() {
 		deleteTrajectory,
 		getModelConfigData,
 		streamAgentState,
+		getSlashCommands,
+		forkConversation,
+		getModelResponse,
+		requestAgentQuota,
+		getPermissionSettings,
+		updatePermissionSettings,
 	} as unknown as AgyConnectClient;
 
 	return {
@@ -69,6 +89,12 @@ function createMockClient() {
 		deleteTrajectory,
 		getModelConfigData,
 		streamAgentState,
+		getSlashCommands,
+		forkConversation,
+		getModelResponse,
+		requestAgentQuota,
+		getPermissionSettings,
+		updatePermissionSettings,
 	};
 }
 
@@ -95,6 +121,34 @@ function createRecordingSink(extra: Partial<AgentEventSink> = {}) {
 		...extra,
 	};
 	return { sink, events };
+}
+
+/** 让 mock sendCascadeUserMessage 立即推送 RUNNING → IDLE 终态帧完成本轮 */
+function autoCompleteTurn(mock: ReturnType<typeof createMockClient>, conversationId = "cascade-new"): void {
+	mock.sendCascadeUserMessage.mockImplementation(async () => {
+		const stream = mock.streams[mock.streams.length - 1];
+		stream.onUpdate(envelope({ conversationId, status: "CASCADE_RUN_STATUS_RUNNING", fullyIdle: false }));
+		stream.onUpdate(envelope({ conversationId, status: "CASCADE_RUN_STATUS_IDLE", fullyIdle: true }));
+		return {};
+	});
+}
+
+/** 从 sendCascadeUserMessage 请求体读取 cascadeConfig 关键字段 */
+function getCascadeConfig(req: unknown): {
+	toolConfig?: { permissionConfig?: { effectivePermissionPreset?: number } };
+	plannerConfig?: {
+		requestedModel?: { model?: string; alias?: string };
+		completionConfigOverride?: { thinkingLevel?: number };
+	};
+} {
+	const cascadeConfig = (req as { cascadeConfig?: unknown } | undefined)?.cascadeConfig;
+	return (cascadeConfig && typeof cascadeConfig === "object" ? cascadeConfig : {}) as {
+		toolConfig?: { permissionConfig?: { effectivePermissionPreset?: number } };
+		plannerConfig?: {
+			requestedModel?: { model?: string; alias?: string };
+			completionConfigOverride?: { thinkingLevel?: number };
+		};
+	};
 }
 
 /** 构造一个“任意 key 都返回函数”的 Proxy sink（复刻 driver-base 中警示的宿主 Proxy 陷阱） */
@@ -322,17 +376,24 @@ describe("AgyNativeDriver", () => {
 			onUserMessageChunk: (text: string) => userChunks.push(text),
 		});
 		const turnPromise = driver.sendPrompt("主任务", undefined, sink);
+		// 主消息尚未发出（仍在等待首帧基线快进）时，steerTurn 应拒绝抢跑
+		const earlySteer = await driver.steerTurn("cascade-steer", "过早插队");
+		expect(earlySteer.ok).toBe(false);
 		mock.streams[0].onUpdate(
 			envelope({
 				conversationId: "cascade-steer",
-				status: "CASCADE_RUN_STATUS_RUNNING",
-				stepsUpdate: {
-					indices: [0],
-					steps: [{ type: "CORTEX_STEP_TYPE_USER_INPUT", userInput: { items: [{ text: "主任务" }] } }],
+				status: "CASCADE_RUN_STATUS_IDLE",
+				mainTrajectoryUpdate: {
+					stepsUpdate: {
+						indices: [0],
+						totalLength: 1,
+						steps: [{ type: "CORTEX_STEP_TYPE_USER_INPUT", userInput: { items: [{ text: "主任务" }] } }],
+					},
 				},
 			}),
 		);
-		await Promise.resolve();
+		// 等待首帧基线解锁并让 sendPrompt 发出主消息
+		await new Promise((r) => setTimeout(r, 10));
 
 		const okRes = await driver.steerTurn("cascade-steer", "插队消息");
 		expect(okRes).toEqual({ ok: true });
@@ -883,11 +944,11 @@ describe("AgyNativeDriver", () => {
 		// 1) 精确命中 Claude Sonnet 5.5 (Low) -> MODEL_PLACEHOLDER_M403
 		expect(mock.sendCascadeUserMessage).toHaveBeenCalledWith(
 			expect.objectContaining({
-				cascadeConfig: {
-					plannerConfig: {
+				cascadeConfig: expect.objectContaining({
+					plannerConfig: expect.objectContaining({
 						requestedModel: { model: "MODEL_PLACEHOLDER_M403" },
-					},
-				},
+					}),
+				}),
 			}),
 		);
 		// 2) onTurnComplete 回传可读 slug 而非 MODEL_PLACEHOLDER_M403
@@ -899,10 +960,10 @@ describe("AgyNativeDriver", () => {
 		expect(driver.getSelectedModelOrAlias()).toEqual({ model: "MODEL_PLACEHOLDER_M533" });
 	});
 
-	it("maxInlineImageBytes 为 0（强制图片落盘）、中途断流报 onError、hook_event 转发 onHookEvent", async () => {
+	it("maxInlineImageBytes 为 10 MiB、中途断流报 onError、hook_event 转发 onHookEvent", async () => {
 		const mock = createMockClient();
 		const driver = new AgyNativeDriver("/tmp/agy-native-project", { client: mock.client });
-		expect(driver.maxInlineImageBytes).toBe(0);
+		expect(driver.maxInlineImageBytes).toBe(10 * 1024 * 1024);
 
 		const hookEvents: unknown[] = [];
 		const { sink, events } = createRecordingSink({
@@ -944,5 +1005,546 @@ describe("AgyNativeDriver", () => {
 		const errEv = events.find((e) => e.name === "onError");
 		expect(errEv?.args?.[0]).toContain("意外中断");
 		expect(hookEvents).toHaveLength(1);
+	});
+
+	it("权限模式 5 档映射并通过单会话 effectivePermissionPreset 透传，不调用全局 UpdatePermissionSettings", async () => {
+		const mock = createMockClient();
+		const driver = new AgyNativeDriver("/tmp/agy-native-project", { client: mock.client });
+		expect(driver.permissionModeOptions()).toEqual(["default", "acceptEdits", "plan", "bypassPermissions", "autoPick"]);
+		expect(driver.currentPermissionMode()).toBe("bypassPermissions");
+		await driver.createSession();
+		autoCompleteTurn(mock);
+		const { sink } = createRecordingSink();
+		const expected: Record<string, number> = {
+			bypassPermissions: 3,
+			autoPick: 6,
+			acceptEdits: 4,
+			plan: 2,
+			default: 1,
+		};
+		for (const [mode, preset] of Object.entries(expected)) {
+			driver.setPermissionMode(mode);
+			expect(driver.currentPermissionMode()).toBe(mode);
+			await driver.sendPrompt(`hi-${mode}`, undefined, sink);
+			const req = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0];
+			expect(getCascadeConfig(req).toolConfig?.permissionConfig?.effectivePermissionPreset).toBe(preset);
+		}
+		driver.setPermissionMode("not-a-mode");
+		expect(driver.currentPermissionMode()).toBe("default");
+		expect(mock.updatePermissionSettings).not.toHaveBeenCalled();
+	});
+
+	it("思考档位 supportsThinkingLevels 与 completionConfigOverride.thinkingLevel 透传，并自动匹配同系列模型变体", async () => {
+		const mock = createMockClient();
+		mock.getModelConfigData.mockResolvedValue({
+			clientModelConfigs: [
+				{ label: "Gemini 4 Neon (Low)", modelOrAlias: { model: "MODEL_LOW" } },
+				{ label: "Gemini 4 Neon (Medium)", modelOrAlias: { model: "MODEL_MED" } },
+				{ label: "Gemini 4 Neon (High)", modelOrAlias: { model: "MODEL_HIGH" } },
+				{ label: "Claude Sonnet 5.5 (Low)", modelOrAlias: { model: "MODEL_CLAUDE" } },
+			],
+			defaultOverrideModelConfig: { modelOrAlias: { model: "MODEL_MED" } },
+		});
+		const driver = new AgyNativeDriver("/tmp/agy-native-project", { client: mock.client });
+		expect(driver.capabilities.supportsThinkingLevels).toBe(true);
+		expect(driver.getSupportedThinkingLevels()).toEqual(["off", "low", "medium", "high", "xhigh", "max"]);
+		await driver.listModels(true);
+		await driver.createSession();
+		autoCompleteTurn(mock);
+		const { sink } = createRecordingSink();
+
+		await driver.setModel("Gemini 4 Neon (Medium)");
+		driver.setThinkingLevel("high");
+		await driver.sendPrompt("hi", undefined, sink);
+		let cfg = getCascadeConfig(mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0]);
+		expect(cfg.plannerConfig?.requestedModel).toEqual({ model: "MODEL_HIGH" });
+		expect(cfg.plannerConfig?.completionConfigOverride?.thinkingLevel).toBe(3);
+
+		// 无对应变体时保留原模型，仅靠 completionConfigOverride 透传（minimal → 4）
+		await driver.setModel("Claude Sonnet 5.5 (Low)");
+		driver.setThinkingLevel("minimal");
+		await driver.sendPrompt("hi", undefined, sink);
+		cfg = getCascadeConfig(mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0]);
+		expect(cfg.plannerConfig?.requestedModel).toEqual({ model: "MODEL_CLAUDE" });
+		expect(cfg.plannerConfig?.completionConfigOverride?.thinkingLevel).toBe(4);
+
+		// off 不透传 completionConfigOverride
+		driver.setThinkingLevel("off");
+		await driver.sendPrompt("hi", undefined, sink);
+		cfg = getCascadeConfig(mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0]);
+		expect(cfg.plannerConfig?.completionConfigOverride).toBeUndefined();
+	});
+
+	it("setSystemPromptAppendix 与内部/项目级 MCP 通过 customAgentSpec 透传", async () => {
+		const mock = createMockClient();
+		const driver = new AgyNativeDriver("/tmp/agy-native-project", {
+			client: mock.client,
+			agentDir: "/tmp/agent",
+			dataDir: "/tmp/data",
+		});
+		driver.setSystemPromptAppendix("  请始终使用中文回答  ");
+		driver.setInternalMcp({ url: "http://127.0.0.1:4567/mcp", token: "test-token" });
+		await driver.createSession();
+		const startOpts = mock.startCascade.mock.calls[0]?.[1] as {
+			customAgentSpec?: {
+				mcpServers?: Array<Record<string, unknown>>;
+				promptSectionCustomization?: { appendPromptSections?: Array<{ title?: string; content?: string }> };
+			};
+		};
+		const spec = startOpts?.customAgentSpec;
+		expect(spec?.mcpServers).toEqual([
+			{
+				serverName: "pi_host",
+				serverUrl: "http://127.0.0.1:4567/mcp",
+				headers: { Authorization: "Bearer test-token" },
+			},
+		]);
+		expect(spec?.promptSectionCustomization?.appendPromptSections).toEqual([
+			{ title: "LenDeck Custom Instructions", content: "请始终使用中文回答" },
+		]);
+
+		autoCompleteTurn(mock);
+		const { sink } = createRecordingSink();
+		await driver.sendPrompt("hi", undefined, sink);
+		const sendReq = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as {
+			customAgentSpec?: { mcpServers?: Array<{ serverName?: string }> };
+		};
+		expect(sendReq.customAgentSpec?.mcpServers?.[0]?.serverName).toBe("pi_host");
+	});
+
+	it("多模态三层分流：图片 inlineData、PDF/视频 uri、代码/超限/不支持 MIME/读盘失败降级文本引用", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "agy-native-media-"));
+		const pngPath = join(dir, "shot.png");
+		const pngBytes = Buffer.from("fake-png-bytes");
+		await writeFile(pngPath, pngBytes);
+		const pdfPath = join(dir, "doc.pdf");
+		await writeFile(pdfPath, Buffer.from("%PDF-1.4 fake"));
+		const videoPath = join(dir, "clip.mp4");
+		await writeFile(videoPath, Buffer.from("fake-mp4"));
+		const webmPath = join(dir, "clip.webm");
+		await writeFile(webmPath, Buffer.from("fake-webm"));
+		const bigPngPath = join(dir, "big.png");
+		await writeFile(bigPngPath, Buffer.from("x"));
+		await truncate(bigPngPath, 10 * 1024 * 1024 + 1);
+		const codePath = join(dir, "main.ts");
+		await writeFile(codePath, "export const a = 1;");
+
+		const mock = createMockClient();
+		mock.getModelConfigData.mockResolvedValue({
+			clientModelConfigs: [
+				{
+					label: "Gemini 4 Neon (High)",
+					modelOrAlias: { model: "MODEL_MULTIMODAL" },
+					supportsImages: true,
+					supportedMimeTypes: {
+						"image/png": true,
+						"application/pdf": true,
+						"video/mp4": true,
+					},
+				},
+			],
+			defaultOverrideModelConfig: { modelOrAlias: { model: "MODEL_MULTIMODAL" } },
+		});
+		const driver = new AgyNativeDriver("/tmp/agy-native-project", { client: mock.client });
+		await driver.listModels(true);
+		await driver.createSession();
+		autoCompleteTurn(mock);
+		const { sink } = createRecordingSink();
+
+		await driver.sendPrompt(
+			"看图",
+			[{ path: pngPath, uploadPath: pngPath, name: "shot.png", mimeType: "image/png" }],
+			sink,
+		);
+		let req = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as {
+			items: Array<{ text: string }>;
+			media?: Array<Record<string, unknown>>;
+		};
+		expect(req.media).toEqual([{ mimeType: "image/png", inlineData: pngBytes.toString("base64") }]);
+		expect(req.items[0].text).toBe("看图");
+
+		await driver.sendPrompt(
+			"读文档",
+			[{ path: pdfPath, uploadPath: pdfPath, name: "doc.pdf", mimeType: "application/pdf" }],
+			sink,
+		);
+		req = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as typeof req;
+		expect(req.media).toEqual([{ mimeType: "application/pdf", uri: pathToFileURL(pdfPath).href }]);
+
+		await driver.sendPrompt(
+			"看视频",
+			[{ path: videoPath, uploadPath: videoPath, name: "clip.mp4", mimeType: "video/mp4" }],
+			sink,
+		);
+		req = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as typeof req;
+		expect(req.media).toEqual([{ mimeType: "video/mp4", uri: pathToFileURL(videoPath).href }]);
+
+		// 代码/纯文本降级文本引用，不塞 media
+		await driver.sendPrompt(
+			"读代码",
+			[{ path: codePath, uploadPath: codePath, name: "main.ts", mimeType: "text/plain" }],
+			sink,
+		);
+		req = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as typeof req;
+		expect(req.media).toBeUndefined();
+		expect(req.items[0].text).toContain("[Attachments]");
+		expect(req.items[0].text).toContain(codePath);
+
+		// 超限图片降级文本引用
+		await driver.sendPrompt(
+			"大图",
+			[{ path: bigPngPath, uploadPath: bigPngPath, name: "big.png", mimeType: "image/png" }],
+			sink,
+		);
+		req = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as typeof req;
+		expect(req.media).toBeUndefined();
+		expect(req.items[0].text).toContain(bigPngPath);
+
+		// 模型不支持该 MIME 降级文本引用
+		await driver.sendPrompt(
+			"不支持",
+			[{ path: webmPath, uploadPath: webmPath, name: "clip.webm", mimeType: "video/webm" }],
+			sink,
+		);
+		req = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as typeof req;
+		expect(req.media).toBeUndefined();
+		expect(req.items[0].text).toContain(webmPath);
+
+		// 读盘失败降级文本引用
+		const missingPdf = join(dir, "missing.pdf");
+		await driver.sendPrompt(
+			"丢失",
+			[{ path: missingPdf, uploadPath: missingPdf, name: "missing.pdf", mimeType: "application/pdf" }],
+			sink,
+		);
+		req = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as typeof req;
+		expect(req.media).toBeUndefined();
+		expect(req.items[0].text).toContain(missingPdf);
+	});
+
+	it("compactSession：未初始化/生成中失败路径与 /compact 提取 CHECKPOINT 摘要成功路径", async () => {
+		const mock = createMockClient();
+		const driver = new AgyNativeDriver("/tmp/agy-native-project", { client: mock.client });
+
+		const uninit = await driver.compactSession();
+		expect(uninit.ok).toBe(false);
+		expect(uninit.error).toContain("尚未初始化");
+
+		await driver.createSession();
+		const { sink } = createRecordingSink();
+		const pending = driver.sendPrompt("长任务", undefined, sink);
+		const busy = await driver.compactSession();
+		expect(busy.ok).toBe(false);
+		expect(busy.error).toContain("正在生成中");
+		await driver.abort();
+		await pending;
+		mock.streams.length = 0;
+
+		mock.sendCascadeUserMessage.mockImplementationOnce(async () => {
+			const stream = mock.streams[mock.streams.length - 1];
+			stream.onUpdate(
+				envelope({
+					conversationId: "cascade-new",
+					status: "CASCADE_RUN_STATUS_RUNNING",
+					fullyIdle: false,
+					contextWindowUsage: { usedTokens: 500, maxTokens: 100000 },
+					mainTrajectoryUpdate: {
+						stepsUpdate: {
+							indices: [0, 1, 2],
+							totalLength: 3,
+							steps: [
+								{ type: "CORTEX_STEP_TYPE_USER_INPUT", userInput: { items: [{ text: "/compact" }] } },
+								{ type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", plannerResponse: { response: "已压缩上下文" } },
+								{
+									type: "CORTEX_STEP_TYPE_CHECKPOINT",
+									status: "CORTEX_STEP_STATUS_DONE",
+									checkpoint: { compactionSummary: "关键历史压缩摘要" },
+								},
+							],
+						},
+					},
+				}),
+			);
+			stream.onUpdate(envelope({ conversationId: "cascade-new", status: "CASCADE_RUN_STATUS_IDLE", fullyIdle: true }));
+			return {};
+		});
+		const res = await driver.compactSession("保留关键代码");
+		expect(res.ok).toBe(true);
+		expect(res.checkpointSummary).toBe("关键历史压缩摘要");
+		expect(res.summary).toBe("已压缩上下文");
+		const compactReq = mock.sendCascadeUserMessage.mock.calls.at(-1)?.[0] as { items: Array<{ text: string }> };
+		expect(compactReq.items[0].text).toBe("/compact 保留关键代码");
+
+		mock.sendCascadeUserMessage.mockImplementationOnce(async () => {
+			const stream = mock.streams[mock.streams.length - 1];
+			stream.onUpdate(
+				envelope({
+					conversationId: "cascade-new",
+					status: "CASCADE_RUN_STATUS_RUNNING",
+					fullyIdle: false,
+					mainTrajectoryUpdate: {
+						stepsUpdate: {
+							indices: [3, 4],
+							totalLength: 5,
+							steps: [
+								{ type: "CORTEX_STEP_TYPE_USER_INPUT", userInput: { items: [{ text: "/compact" }] } },
+								{ type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE", plannerResponse: { response: "已总结" } },
+							],
+						},
+					},
+				}),
+			);
+			stream.onUpdate(envelope({ conversationId: "cascade-new", status: "CASCADE_RUN_STATUS_IDLE", fullyIdle: true }));
+			return {};
+		});
+		const fallbackRes = await driver.compactSession();
+		expect(fallbackRes.ok).toBe(true);
+		expect(fallbackRes.summary).toBe("已总结");
+		expect(fallbackRes.checkpointSummary).toBeUndefined();
+	});
+
+	it("getSlashCommands 缓存与降级、handlesNativeSlashCommand 判定及 execSlashCommand('usage')", async () => {
+		const mock = createMockClient();
+		mock.getSlashCommands.mockResolvedValue([
+			{ name: "goal", title: "持续执行直到目标完成", description: "Run until done", type: "BUILTIN" },
+			{ name: "compact", title: "压缩", description: "Compact", type: "BUILTIN" },
+			{ name: "my-skill", title: "技能", description: "My skill", type: "SKILL" },
+		]);
+		const cwd = "/tmp/agy-native-slash";
+		const driver = new AgyNativeDriver(cwd, { client: mock.client });
+
+		const cmds = await driver.getSlashCommands();
+		expect(cmds.map((c) => c.name)).toEqual(["usage", "goal", "my-skill"]);
+		expect(mock.getSlashCommands).toHaveBeenCalledTimes(1);
+		expect(mock.getSlashCommands).toHaveBeenCalledWith({
+			requestedModel: {},
+			workspaceUris: [pathToFileURL(cwd).href],
+		});
+		await driver.getSlashCommands();
+		expect(mock.getSlashCommands).toHaveBeenCalledTimes(1);
+		expect(driver.handlesNativeSlashCommand("goal")).toBe(true);
+		expect(driver.handlesNativeSlashCommand("my-skill")).toBe(true);
+		expect(driver.handlesNativeSlashCommand("usage")).toBe(false);
+		expect(driver.handlesNativeSlashCommand("compact")).toBe(false);
+		expect(driver.handlesNativeSlashCommand("plan")).toBe(false);
+
+		mock.requestAgentQuota.mockResolvedValueOnce({
+			groups: [
+				{
+					name: "Gemini Pro",
+					description: "Pro quota",
+					buckets: [{ name: "Daily", remaining_fraction: 0.5, reset_time: "2026-01-01T00:00:00Z" }],
+				},
+			],
+		});
+		const emitNotice = vi.fn();
+		const emitUsageCard = vi.fn();
+		const handled = await driver.execSlashCommand("usage", "", { emitNotice, emitUsageCard });
+		expect(handled).toBe(true);
+		expect(emitUsageCard).toHaveBeenCalledTimes(1);
+		const card = emitUsageCard.mock.calls[0][0] as { text: string; usageData?: unknown; fetchedAt?: number };
+		expect(card.text).toContain("Gemini Pro");
+		expect(card.text).toContain("50.00%");
+		expect(card.usageData).toBeTruthy();
+		expect(typeof card.fetchedAt).toBe("number");
+
+		mock.requestAgentQuota.mockRejectedValueOnce(new Error("quota unavailable"));
+		const warningNotice = vi.fn();
+		const failed = await driver.execSlashCommand("usage", "", { emitNotice: warningNotice });
+		expect(failed).toBe(true);
+		expect(warningNotice).toHaveBeenCalledWith(
+			"warning",
+			expect.stringContaining("quota unavailable"),
+			expect.stringContaining("quota unavailable"),
+		);
+		expect(await driver.execSlashCommand("goal", "")).toBe(false);
+
+		const mock2 = createMockClient();
+		mock2.getSlashCommands.mockRejectedValueOnce(new Error("500 plan model not specified"));
+		const driver2 = new AgyNativeDriver("/tmp/agy-native-slash-2", { client: mock2.client });
+		const fallbackCmds = await driver2.getSlashCommands();
+		expect(fallbackCmds.map((c) => c.name)).toContain("usage");
+		expect(fallbackCmds.map((c) => c.name)).toContain("goal");
+		expect(driver2.handlesNativeSlashCommand("goal")).toBe(true);
+	});
+
+	it("forkSession 成功切换活跃会话，失败/空结果降级返回空串", async () => {
+		const mock = createMockClient();
+		const cwd = "/tmp/agy-native-fork";
+		const driver = new AgyNativeDriver(cwd, { client: mock.client });
+		mock.forkConversation.mockResolvedValueOnce({ newCascadeId: "cascade-fork", forkedAtStepIndex: 2 });
+		const forked = await driver.forkSession("cascade-src", 2);
+		expect(forked).toBe("cascade-fork");
+		expect(mock.forkConversation).toHaveBeenCalledWith({
+			sourceCascadeId: "cascade-src",
+			forkAtStepIndex: 2,
+			sourceWorkspaceUris: [pathToFileURL(cwd).href],
+		});
+		expect(driver.getActiveSessionId()).toBe("cascade-fork");
+
+		mock.forkConversation.mockRejectedValueOnce(new Error("fork failed"));
+		expect(await driver.forkSession("cascade-src")).toBe("");
+		mock.forkConversation.mockResolvedValueOnce({ newCascadeId: "" });
+		expect(await driver.forkSession("cascade-src", -1)).toBe("");
+		expect(mock.forkConversation).toHaveBeenLastCalledWith({
+			sourceCascadeId: "cascade-src",
+			sourceWorkspaceUris: [pathToFileURL(cwd).href],
+		});
+	});
+
+	it("runEphemeralPrompt 解析模型/思考档位并调用 getModelResponse 返回文本与模型", async () => {
+		const mock = createMockClient();
+		const driver = new AgyNativeDriver("/tmp/agy-native-ephemeral", { client: mock.client });
+		const ac = new AbortController();
+		mock.getModelResponse.mockResolvedValueOnce({ text: "随手问回答", model: "MODEL_OK" });
+		const res = await driver.runEphemeralPrompt({
+			messages: [
+				{ role: "user", content: "上一个问题" },
+				{ role: "assistant", content: "上一个回答" },
+				{ role: "user", content: "当前问题" },
+			],
+			model: "agy/gemini-4-neon-high",
+			thinkingLevel: "high",
+			systemPrompt: "只回答一句话",
+			signal: ac.signal,
+		});
+		expect(res).toEqual({ text: "随手问回答", model: "MODEL_OK" });
+		expect(mock.getModelResponse).toHaveBeenLastCalledWith(
+			{
+				prompt: "当前问题",
+				model: "gemini-4-neon-high",
+				systemPrompt: "只回答一句话",
+				messages: [
+					{ role: "user", content: "上一个问题" },
+					{ role: "assistant", content: "上一个回答" },
+				],
+				thinkingLevel: 3,
+			},
+			{ signal: ac.signal },
+		);
+		mock.getModelResponse.mockResolvedValueOnce({ text: "仅文本" });
+		const res2 = await driver.runEphemeralPrompt({
+			messages: [{ role: "user", content: "你好" }],
+			model: "claude-sonnet-5-5-low",
+		});
+		expect(res2).toEqual({ text: "仅文本", model: "claude-sonnet-5-5-low" });
+	});
+
+	it("getContextWindow 优先取最近用量其次模型配置，setCwd 清空斜杠命令缓存", async () => {
+		const mock = createMockClient();
+		mock.getModelConfigData.mockResolvedValue({
+			clientModelConfigs: [
+				{
+					label: "Gemini 4 Neon (High)",
+					modelOrAlias: { model: "MODEL_CTX" },
+					contextWindow: 200000,
+				},
+			],
+			defaultOverrideModelConfig: { modelOrAlias: { model: "MODEL_CTX" } },
+		});
+		const driver = new AgyNativeDriver("/tmp/agy-native-ctx", { client: mock.client });
+		expect(driver.getContextWindow()).toBeUndefined();
+		await driver.listModels(true);
+		expect(driver.getContextWindow()).toBe(200000);
+
+		await driver.createSession();
+		mock.sendCascadeUserMessage.mockImplementationOnce(async () => {
+			const stream = mock.streams[mock.streams.length - 1];
+			stream.onUpdate(
+				envelope({
+					conversationId: "cascade-new",
+					status: "CASCADE_RUN_STATUS_RUNNING",
+					fullyIdle: false,
+					contextWindowUsage: { usedTokens: 1024, maxTokens: 128000 },
+				}),
+			);
+			stream.onUpdate(envelope({ conversationId: "cascade-new", status: "CASCADE_RUN_STATUS_IDLE", fullyIdle: true }));
+			return {};
+		});
+		const { sink } = createRecordingSink();
+		await driver.sendPrompt("hi", undefined, sink);
+		expect(driver.getContextWindow()).toBe(128000);
+
+		mock.getSlashCommands.mockResolvedValueOnce([{ name: "goal", title: "目标", description: "Goal" }]);
+		const first = await driver.getSlashCommands();
+		expect(first.map((c) => c.name)).toContain("goal");
+		expect(mock.getSlashCommands).toHaveBeenCalledTimes(1);
+		driver.setCwd("/tmp/agy-native-ctx-2");
+		expect(driver.getCwd()).toBe("/tmp/agy-native-ctx-2");
+		mock.getSlashCommands.mockResolvedValueOnce([{ name: "schedule", title: "定时", description: "Schedule" }]);
+		const second = await driver.getSlashCommands();
+		expect(second.map((c) => c.name)).toContain("schedule");
+		expect(mock.getSlashCommands).toHaveBeenCalledTimes(2);
+		expect(mock.getSlashCommands).toHaveBeenLastCalledWith({
+			requestedModel: { model: "MODEL_CTX" },
+			workspaceUris: [pathToFileURL("/tmp/agy-native-ctx-2").href],
+		});
+	});
+
+	it("建流首帧推送上一轮 IDLE 与 usage_update 时不得提前结束回合，需等待本轮真实输出与终态", async () => {
+		const mock = createMockClient();
+		const driver = new AgyNativeDriver("/tmp/agy-native-early-finish", { client: mock.client });
+		await driver.createSession();
+
+		// 模拟 sendCascadeUserMessage 发起前流已收到上一轮的 IDLE + usage_update 快照帧
+		let sendResolved = false;
+		mock.sendCascadeUserMessage.mockImplementationOnce(async () => {
+			const stream = mock.streams[mock.streams.length - 1];
+			// 发出后先收到一个带旧 usage 的 IDLE（无本轮输出）——不得提前 finish
+			stream.onUpdate(
+				envelope({
+					conversationId: "cascade-new",
+					status: "CASCADE_RUN_STATUS_IDLE",
+					fullyIdle: true,
+					contextWindowUsage: { usedTokens: 215, maxTokens: 200000 },
+				}),
+			);
+			await new Promise((r) => setTimeout(r, 20));
+			sendResolved = true;
+			// 随后本轮真正进入 RUNNING 并输出正文、再回到 IDLE
+			stream.onUpdate(
+				envelope({
+					conversationId: "cascade-new",
+					status: "CASCADE_RUN_STATUS_RUNNING",
+					fullyIdle: false,
+					mainTrajectoryUpdate: {
+						stepsUpdate: {
+							steps: [
+								{
+									type: "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+									status: "CORTEX_STEP_STATUS_GENERATING",
+									plannerResponse: { response: "真正回复" },
+								},
+							],
+							indices: [1],
+							totalLength: 2,
+						},
+					},
+				}),
+			);
+			stream.onUpdate(envelope({ conversationId: "cascade-new", status: "CASCADE_RUN_STATUS_IDLE", fullyIdle: true }));
+			return {};
+		});
+
+		const { sink, events } = createRecordingSink();
+		const pending = driver.sendPrompt("你好啊", undefined, sink);
+		// 等待 streamAgentState 建流并先塞一帧发消息前的旧 IDLE + usage_update
+		await new Promise((r) => setTimeout(r, 0));
+		if (mock.streams.length > 0) {
+			mock.streams[0].onUpdate(
+				envelope({
+					conversationId: "cascade-new",
+					status: "CASCADE_RUN_STATUS_IDLE",
+					fullyIdle: true,
+					contextWindowUsage: { usedTokens: 215, maxTokens: 200000 },
+				}),
+			);
+		}
+		await pending;
+
+		expect(sendResolved).toBe(true);
+		expect(events.filter((e) => e.name === "onTextDelta").map((e) => e.args[0])).toEqual(["真正回复"]);
+		expect(events.some((e) => e.name === "onTurnComplete")).toBe(true);
+		expect(events.some((e) => e.name === "onError")).toBe(false);
 	});
 });

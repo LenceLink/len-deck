@@ -6,11 +6,23 @@
  * - 预留 `agentPath` / `customAgentSpec`，供后续 `agy-quick` 复用同一驱动；
  * - `dispose()` 仅释放本驱动持有的流订阅与本地缓存，绝不关闭或杀掉共享 `agy server`。
  */
+import { readFile, stat } from "node:fs/promises";
+import { isAbsolute, resolve as resolvePath } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { PromptAttachment, QuestionAnswer, UiQuestion, UiQuestionOption } from "../../protocol.js";
+import type {
+	PromptAttachment,
+	QuestionAnswer,
+	SlashCommandInfo,
+	UiQuestion,
+	UiQuestionOption,
+} from "../../protocol.js";
 import { describeCliAttachment } from "../../domains/attachments.js";
 import {
+	AgyPermissionPreset,
 	type AgyConnectClient,
+	type AgyCustomAgentSpec,
+	type AgyMcpServerSpec,
+	type AgyMediaPayload,
 	type AgyModelConfigData,
 	type AgyModelOrAlias,
 	type AgyStateUpdateEnvelope,
@@ -22,8 +34,22 @@ import {
 import { claimAgyDriverStream, releaseAgyDriverStream } from "../agy-live-bridge.js";
 import { rebuildAgyConversationFromTranscript } from "../agy-session-sync.js";
 import { AgyCascadeProjection, type AgyProjectionDelta } from "../agy-state-mapper.js";
-import { type AgentCapabilities, type AgentEventSink, BaseAgentDriver, type DriverModelInfo } from "../driver-base.js";
-import { AGY_DEFAULT_MODELS, mergeAgyModels, namespacedAgyModelId, stripAgyEnginePrefix } from "./agy.js";
+import { collectEnabledMcpServers, withInternalMcpServer } from "../engine-mcp.js";
+import {
+	type AgentCapabilities,
+	type AgentEventSink,
+	BaseAgentDriver,
+	type DriverModelInfo,
+	type InternalMcpEndpoint,
+} from "../driver-base.js";
+import {
+	AGY_DEFAULT_MODELS,
+	formatAgyUsageText,
+	mergeAgyModels,
+	namespacedAgyModelId,
+	stripAgyEnginePrefix,
+	type AgyUsageData,
+} from "./agy.js";
 
 export interface AgyNativeDriverOptions {
 	/** 预留给后续 agy-quick 接入的自定义 agent.md 路径 */
@@ -36,6 +62,25 @@ export interface AgyNativeDriverOptions {
 	client?: AgyConnectClient;
 	/** 可选驱动接管回调（用于通知 live-bridge 暂停外部旁观写入） */
 	onDriverOwnershipChange?: (sessionId: string, owned: boolean) => void;
+	/** 宿主 agent 目录（用于收集项目级 MCP 配置，与 AgyAcpDriver 对齐） */
+	agentDir?: string;
+	/** 宿主数据目录（用于收集项目级 MCP 配置，与 AgyAcpDriver 对齐） */
+	dataDir?: string;
+}
+
+/** 驱动层斜杠命令上下文（与 BaseAgentDriver 契约保持一致） */
+interface AgyNativeSlashCommandContext {
+	emitNotice?: (level: "info" | "warning" | "error", text: string, textEn?: string) => void;
+	emitUsageCard?: (payload: { text: string; usageData?: unknown; fetchedAt?: number }) => void;
+	sink?: AgentEventSink;
+}
+
+/** 模型能力元信息（来自 GetCascadeModelConfigData，缺失字段保持 undefined 不伪造） */
+interface AgyModelCapabilityInfo {
+	supportsImages?: boolean;
+	supportedMimeTypes?: Record<string, boolean>;
+	contextWindow?: number;
+	label?: string;
 }
 
 /** 挂起中的原生交互（审批 / 提问）登记项 */
@@ -49,6 +94,261 @@ interface PendingAgyInteraction {
 const AGY_NATIVE_THINKING_LEVELS = ["off", "low", "medium", "high", "xhigh", "max"];
 const DEFAULT_MODEL_ID = "default";
 const DEFAULT_MODEL_LABEL = AGY_DEFAULT_MODELS[0]?.name ?? "Default (Antigravity CLI config)";
+
+/** 权限模式选项与默认值：与 agy-acp 完全一致（UI 复用同一套通道） */
+const AGY_PERMISSION_MODES = ["default", "acceptEdits", "plan", "bypassPermissions", "autoPick"] as const;
+const AGY_DEFAULT_PERMISSION_MODE = "bypassPermissions";
+/** 单会话权限模式 → proto AgentPermissionPreset 数值映射（仅走 cascadeConfig 覆盖，不污染全局） */
+const AGY_PERMISSION_PRESET_BY_MODE: Record<string, number> = {
+	default: AgyPermissionPreset.DEFAULT,
+	plan: AgyPermissionPreset.REQUEST_REVIEW,
+	bypassPermissions: AgyPermissionPreset.TURBO,
+	acceptEdits: AgyPermissionPreset.VETTED,
+	autoPick: AgyPermissionPreset.AUTO,
+};
+
+/** 思考档位 → proto CompletionConfiguration.thinking_level int32（0=UNSPECIFIED,1=LOW,2=MEDIUM,3=HIGH,4=MINIMAL,5=XHIGH） */
+const AGY_THINKING_LEVEL_TO_INT: Record<string, number> = {
+	minimal: 4,
+	low: 1,
+	medium: 2,
+	high: 3,
+	xhigh: 5,
+	max: 5,
+};
+/** 思考档位 → 模型展示名中的变体后缀（用于自动匹配同系列档位模型变体） */
+const AGY_THINKING_VARIANT_LABEL: Record<string, string> = {
+	minimal: "Minimal",
+	low: "Low",
+	medium: "Medium",
+	high: "High",
+	xhigh: "XHigh",
+	max: "XHigh",
+};
+
+/** pi-web-ui 自身管理的斜杠命令，不交给原生引擎透传（与 agy-acp 对齐） */
+const PI_OWNED_SLASH = new Set([
+	"new",
+	"name",
+	"model",
+	"compact",
+	"usage",
+	"cwd",
+	"plan",
+	"thinking",
+	"resume",
+	"reload",
+	"help",
+	"copy",
+	"subagent",
+	"pi-web-ui:quit",
+]);
+
+/** GetSlashCommands 失败时的内置基础命令降级列表（与 agy-acp 预置清单对齐） */
+const DEFAULT_NATIVE_SLASH_COMMANDS: ReadonlyArray<readonly [string, string, string]> = [
+	["goal", "持续执行直到目标完成", "Run until the specified goal is completely finished."],
+	["schedule", "创建定时任务或一次性定时器", "Run an instruction on a recurring schedule or as a one-time timer."],
+	["browser", "调用浏览器子智能体执行网页任务", "Invoke a browser agent for web tasks."],
+	["grill-me", "通过多轮访谈对齐方案细节", "Interview me to align on a plan."],
+	["teamwork", "派发智能体团队协作处理复杂项目", "Invoke a team of agents to autonomously tackle large projects."],
+	[
+		"learn",
+		"复盘并沉淀可复用技能或规则",
+		"Reflect on recent successes or corrections to capture reusable skills or rules.",
+	],
+	["boost", "调用 Boost 多智能体编排器处理复杂任务", "Invoke the Boost multi-agent orchestrator for complex tasks."],
+	["swarm", "并行启动多智能体协作群组", "Run a swarm of parallel agents collaborating on a shared board."],
+	["run-workflow", "运行 Python 多智能体编排工作流", "Run a dynamic Python workflow orchestrating many agents."],
+];
+
+/** 多模态原生分流阈值（与原生 TUI 的 maxSizeForMIME 对齐） */
+const MAX_INLINE_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_VIDEO_MEDIA_BYTES = 50 * 1024 * 1024;
+const MAX_DOC_MEDIA_BYTES = 20 * 1024 * 1024;
+const MAX_MEMORY_INLINE_MEDIA_BYTES = 4 * 1024 * 1024;
+const STANDARD_IMAGE_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const CODE_OR_TEXT_MIMES = new Set([
+	"application/json",
+	"application/xml",
+	"application/javascript",
+	"application/x-javascript",
+	"application/typescript",
+	"application/x-typescript",
+	"application/x-yaml",
+	"application/yaml",
+	"application/toml",
+	"application/x-sh",
+	"application/sql",
+	"application/graphql",
+	"application/csv",
+]);
+
+/** 常见扩展名 → MIME 推断表（仅用于附件缺少 mimeType 时判定分流层级） */
+const AGY_MIME_BY_EXT: Record<string, string> = {
+	png: "image/png",
+	jpg: "image/jpeg",
+	jpeg: "image/jpeg",
+	webp: "image/webp",
+	gif: "image/gif",
+	avif: "image/avif",
+	bmp: "image/bmp",
+	heic: "image/heic",
+	heif: "image/heif",
+	tif: "image/tiff",
+	tiff: "image/tiff",
+	mp4: "video/mp4",
+	webm: "video/webm",
+	mov: "video/quicktime",
+	avi: "video/x-msvideo",
+	mkv: "video/x-matroska",
+	mpeg: "video/mpeg",
+	mpg: "video/mpeg",
+	flv: "video/x-flv",
+	wmv: "video/x-ms-wmv",
+	"3gp": "video/3gpp",
+	mp3: "audio/mpeg",
+	wav: "audio/wav",
+	m4a: "audio/mp4",
+	aac: "audio/aac",
+	ogg: "audio/ogg",
+	opus: "audio/opus",
+	flac: "audio/flac",
+	pdf: "application/pdf",
+	doc: "application/msword",
+	docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+	xls: "application/vnd.ms-excel",
+	xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+	ppt: "application/vnd.ms-powerpoint",
+	pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+	odt: "application/vnd.oasis.opendocument.text",
+	ods: "application/vnd.oasis.opendocument.spreadsheet",
+	odp: "application/vnd.oasis.opendocument.presentation",
+	rtf: "application/rtf",
+	txt: "text/plain",
+	md: "text/markdown",
+	json: "application/json",
+	xml: "application/xml",
+	yaml: "application/x-yaml",
+	yml: "application/x-yaml",
+	toml: "application/toml",
+	js: "application/javascript",
+	mjs: "application/javascript",
+	cjs: "application/javascript",
+	ts: "application/typescript",
+	tsx: "application/typescript",
+	jsx: "application/javascript",
+	py: "text/plain",
+	go: "text/plain",
+	rs: "text/plain",
+	java: "text/plain",
+	c: "text/plain",
+	cpp: "text/plain",
+	h: "text/plain",
+	css: "text/plain",
+	html: "text/plain",
+	htm: "text/plain",
+	sh: "application/x-sh",
+	sql: "application/sql",
+	csv: "application/csv",
+	ipynb: "application/json",
+};
+
+function inferMimeFromNameOrPath(name?: string, filePath?: string): string {
+	for (const candidate of [name, filePath]) {
+		if (!candidate) continue;
+		const clean = candidate.split(/[?#]/)[0];
+		const dot = clean.lastIndexOf(".");
+		if (dot < 0) continue;
+		const ext = clean.slice(dot + 1).toLowerCase();
+		const mime = AGY_MIME_BY_EXT[ext];
+		if (mime) return mime;
+	}
+	return "";
+}
+
+/** 判断是否为代码/纯文本类 MIME（一律不塞 media，走文本路径引用） */
+function isCodeOrPlainTextMime(mime: string): boolean {
+	const m = (mime || "").toLowerCase();
+	if (!m) return false;
+	if (m === "image/svg+xml") return true;
+	if (m.startsWith("text/")) return true;
+	return CODE_OR_TEXT_MIMES.has(m) || /\+(?:json|xml)$/i.test(m);
+}
+
+/** 判断是否 Office 文档类 MIME */
+function isOfficeDocumentMime(mime: string): boolean {
+	const m = mime.toLowerCase();
+	return (
+		m.startsWith("application/vnd.openxmlformats-officedocument.") ||
+		m.startsWith("application/vnd.oasis.opendocument.") ||
+		m === "application/msword" ||
+		m === "application/vnd.ms-excel" ||
+		m === "application/vnd.ms-powerpoint" ||
+		m === "application/rtf"
+	);
+}
+
+/** 富媒体（第 2 层）大小上限：视频 50 MiB，其余音频/PDF/Office 20 MiB；未归类返回 undefined */
+function richMediaSizeLimitForMime(mime: string): number | undefined {
+	const m = mime.toLowerCase();
+	if (m.startsWith("video/")) return MAX_VIDEO_MEDIA_BYTES;
+	if (m.startsWith("audio/")) return MAX_DOC_MEDIA_BYTES;
+	if (m === "application/pdf") return MAX_DOC_MEDIA_BYTES;
+	if (isOfficeDocumentMime(m)) return MAX_DOC_MEDIA_BYTES;
+	return undefined;
+}
+
+/** 提取 base64 负载（兼容带参数如 ;charset=utf-8 的 data URL 前缀与空白字符） */
+function extractBase64Payload(raw: string | undefined): string {
+	if (!raw) return "";
+	const trimmed = raw.trim();
+	const match = /^data:[^,]+;base64,([\s\S]+)$/i.exec(trimmed);
+	return (match ? match[1] : trimmed).replace(/\s+/g, "");
+}
+
+/** 从 RequestAgentQuota 响应中提取标准配额结构（groups） */
+function extractAgyUsageData(raw: unknown): AgyUsageData | null {
+	const rec = readRecord(raw);
+	if (!rec) return null;
+	const candidates = [rec, readRecord(rec.data), readRecord(rec.quota), readRecord(rec.usage)];
+	for (const candidate of candidates) {
+		if (candidate && Array.isArray(candidate.groups)) return candidate as AgyUsageData;
+	}
+	return null;
+}
+
+/** 兜底格式化非 groups 结构的配额响应（仅在服务端返回 buckets/quotas 时输出，不伪造数据） */
+function formatQuotaFallbackText(raw: Record<string, unknown>): string {
+	const list = Array.isArray(raw.buckets)
+		? raw.buckets
+		: Array.isArray(raw.quotas)
+			? raw.quotas
+			: Array.isArray(raw.quotaBuckets)
+				? raw.quotaBuckets
+				: [];
+	const lines: string[] = [];
+	for (const item of list) {
+		const bucket = readRecord(item);
+		if (!bucket) continue;
+		const label =
+			(typeof bucket.name === "string" && bucket.name) || (typeof bucket.id === "string" && bucket.id) || "Quota";
+		const frac =
+			typeof bucket.remainingFraction === "number"
+				? bucket.remainingFraction
+				: typeof bucket.remaining_fraction === "number"
+					? bucket.remaining_fraction
+					: undefined;
+		const pct = typeof frac === "number" ? `${(Math.max(0, Math.min(1, frac)) * 100).toFixed(2)}%` : "—";
+		const reset =
+			typeof bucket.resetTime === "string"
+				? `（重置：${bucket.resetTime}）`
+				: typeof bucket.reset_time === "string"
+					? `（重置：${bucket.reset_time}）`
+					: "";
+		lines.push(`- **${label}**: ${pct} ${reset}`.trim());
+	}
+	return lines.join("\n");
+}
 
 function messageOf(err: unknown): string {
 	return err instanceof Error ? err.message : String(err);
@@ -187,15 +487,14 @@ function extractWaitingQuestions(step: Record<string, unknown>): UiQuestion[] {
 export class AgyNativeDriver extends BaseAgentDriver {
 	readonly id = "agy";
 	readonly name = "Antigravity";
-	/** 强制 materializeUploads 将图片附件落盘为 uploadPath，避免原生文本接口静默丢弃内联图片 */
-	readonly maxInlineImageBytes = 0;
+	/** 10 MiB 以内图片可内联走原生 media.inlineData（与原生 TUI maxSizeForMIME 上限 0xa00000 一致） */
+	readonly maxInlineImageBytes = MAX_INLINE_IMAGE_BYTES;
 	readonly capabilities: AgentCapabilities = {
 		supportsTreeFork: false,
 		supportsHistoryEdit: true,
 		supportsToolPromptOverride: false,
 		supportsModelSwitch: true,
-		// 当前 ConnectRPC SendUserCascadeMessage 尚未携带 thinkingLevel 覆盖字段，先如实声明 false
-		supportsThinkingLevels: false,
+		supportsThinkingLevels: true,
 		supportsAskUser: true,
 		supportsSubagents: true,
 		steerAsQueue: false,
@@ -203,6 +502,18 @@ export class AgyNativeDriver extends BaseAgentDriver {
 
 	private readonly options: AgyNativeDriverOptions;
 	private readonly client: AgyConnectClient;
+	private readonly agentDir?: string;
+	private readonly dataDir?: string;
+	/** 宿主注入的会话级内部 MCP 端点（pi_host） */
+	private internalMcp: InternalMcpEndpoint | null = null;
+	/** 追加到原生系统提示词末尾的自定义指令（走 customAgentSpec.promptSectionCustomization） */
+	private systemPromptAppendix = "";
+	/** 单会话权限模式（只走 cascadeConfig.toolConfig.permissionConfig 覆盖，不修改全局设置） */
+	private permissionMode: string = AGY_DEFAULT_PERMISSION_MODE;
+	/** 原生斜杠命令缓存与可透传命令名集合 */
+	private slashCommandsCache: SlashCommandInfo[] | null = null;
+	private slashCommandsLoaded = false;
+	private nativeSlashCommandNames = new Set<string>();
 
 	private activeSessionId: string | null = null;
 	/** 每个 cascadeId 对应的状态流投影器（跨回合复用，保证增量游标连续） */
@@ -211,8 +522,11 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	private readonly sessionsNeedingFastForward = new Set<string>();
 	/** 每个会话最近一次 waitingSteps 的去重键集合（用于审批/提问增量派发与消框） */
 	private readonly waitingKeysBySession = new Map<string, Set<string>>();
-	/** 每个会话最近一次上报的上下文用量键（去重后转发 onContextUsageUpdate） */
-	private readonly lastContextUsageBySession = new Map<string, string>();
+	/** 每个会话最近一次上报的上下文用量（去重键 + 真实数值，供 getContextWindow 使用） */
+	private readonly lastContextUsageBySession = new Map<
+		string,
+		{ key: string; tokens: number; contextWindow?: number }
+	>();
 	/** 挂起中的原生交互（requestId → 登记项） */
 	private readonly pendingInteractions = new Map<string, PendingAgyInteraction>();
 
@@ -221,6 +535,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		cascadeId: string;
 		abortController: AbortController;
 		sink: AgentEventSink;
+		dispatched: boolean;
 	} | null = null;
 	private turnSeq = 0;
 	private aborted = false;
@@ -236,6 +551,10 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	private readonly modelAliasMap = new Map<string, AgyModelOrAlias>();
 	/** 内部枚举 id（如 MODEL_PLACEHOLDER_M403）→ 对外可读展示 id（如 claude-sonnet-5-5-low）的反查表 */
 	private readonly modelDisplayIdMap = new Map<string, string>();
+	/** 原始模型 id → 能力元信息（supportsImages / supportedMimeTypes / contextWindow） */
+	private readonly modelCapsByRawId = new Map<string, AgyModelCapabilityInfo>();
+	/** 最近一次拉取的模型配置快照（用于思考档位同系列变体自动匹配） */
+	private cachedModelConfigs: Array<{ label: string; modelOrAlias: AgyModelOrAlias }> = [];
 	private thinkingLevel = "off";
 
 	private sessionTitleListener: ((sessionId: string, title: string) => void) | null = null;
@@ -244,7 +563,95 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	constructor(cwd: string, options: AgyNativeDriverOptions = {}) {
 		super(cwd);
 		this.options = options;
+		this.agentDir = options.agentDir;
+		this.dataDir = options.dataDir;
 		this.client = options.client ?? getSharedAgyConnectClient(options.routeKey ?? "official");
+	}
+
+	/** 更新当前工作目录：斜杠命令（项目级技能/命令）与 cwd 相关，需清空缓存 */
+	override setCwd(cwd: string): void {
+		super.setCwd(cwd);
+		this.slashCommandsCache = null;
+		this.slashCommandsLoaded = false;
+		this.nativeSlashCommandNames = new Set();
+	}
+
+	/** 保存宿主注入的内部 MCP 端点（经 customAgentSpec.mcpServers 透传，不污染全局 MCP） */
+	override setInternalMcp(endpoint: InternalMcpEndpoint | null): void {
+		this.internalMcp = endpoint;
+	}
+
+	/** 设置追加到原生系统提示词末尾的自定义指令 */
+	override setSystemPromptAppendix(appendix: string): void {
+		this.systemPromptAppendix = (appendix || "").trim();
+	}
+
+	/** 构造发往 StartCascade / SendUserCascadeMessage 的 customAgentSpec（无任何内容时返回 undefined） */
+	private buildCustomAgentSpec(): AgyCustomAgentSpec | undefined {
+		const base: Record<string, unknown> = this.options.customAgentSpec ? { ...this.options.customAgentSpec } : {};
+		const enabledServers = withInternalMcpServer(
+			collectEnabledMcpServers({ cwd: this.cwd, agentDir: this.agentDir, dataDir: this.dataDir }),
+			this.internalMcp,
+		);
+		const mcpServers: AgyMcpServerSpec[] = [];
+		for (const [name, raw] of Object.entries(enabledServers)) {
+			if (!raw) continue;
+			const spec: AgyMcpServerSpec = { serverName: name };
+			const rawRec = raw as unknown as Record<string, unknown>;
+			// 远端 URL 与本地 stdio command 互斥，避免同一 MCP 同时写入两种传输字段
+			if (raw.url) {
+				spec.serverUrl = raw.url;
+				if (raw.headers && Object.keys(raw.headers).length > 0) spec.headers = raw.headers;
+			} else if (raw.command) {
+				spec.command = raw.command;
+				if (raw.args && raw.args.length > 0) spec.args = raw.args;
+				if (raw.env && Object.keys(raw.env).length > 0) spec.env = raw.env;
+				if (raw.cwd) spec.cwd = raw.cwd;
+			}
+			if (raw.enabled === false) spec.disabled = true;
+			if (Array.isArray(rawRec.enabledTools) && rawRec.enabledTools.length > 0) {
+				spec.enabledTools = rawRec.enabledTools.filter((t): t is string => typeof t === "string");
+			}
+			if (Array.isArray(rawRec.disabledTools) && rawRec.disabledTools.length > 0) {
+				spec.disabledTools = rawRec.disabledTools.filter((t): t is string => typeof t === "string");
+			}
+			mcpServers.push(spec);
+		}
+		const existingMcp = Array.isArray(base.mcpServers) ? (base.mcpServers as AgyMcpServerSpec[]) : [];
+		const mergedMcp = [
+			...existingMcp.filter((item) => !mcpServers.some((next) => next.serverName === item?.serverName)),
+			...mcpServers,
+		];
+		if (mergedMcp.length > 0) base.mcpServers = mergedMcp;
+
+		const appendix = this.systemPromptAppendix.trim();
+		if (appendix) {
+			const existingPrompt = readRecord(base.promptSectionCustomization);
+			const existingAppend = Array.isArray(existingPrompt?.appendPromptSections)
+				? (existingPrompt?.appendPromptSections as unknown[])
+				: [];
+			base.promptSectionCustomization = {
+				...(existingPrompt ?? {}),
+				appendPromptSections: [...existingAppend, { title: "LenDeck Custom Instructions", content: appendix }],
+			};
+		}
+		if (Object.keys(base).length === 0) return undefined;
+		return base as AgyCustomAgentSpec;
+	}
+
+	// ───────────────────────────── 权限与思考档位 ─────────────────────────────
+
+	override permissionModeOptions(): string[] {
+		return [...AGY_PERMISSION_MODES];
+	}
+
+	override currentPermissionMode(): string {
+		return this.permissionMode;
+	}
+
+	override setPermissionMode(mode: string): void {
+		if (!(AGY_PERMISSION_MODES as readonly string[]).includes(mode)) return;
+		this.permissionMode = mode;
 	}
 
 	// ───────────────────────────── 会话生命周期 ─────────────────────────────
@@ -253,7 +660,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		const workspaceUri = pathToFileURL(this.cwd).href;
 		const cascadeId = await this.client.startCascade([workspaceUri], {
 			agentPath: this.options.agentPath,
-			customAgentSpec: this.options.customAgentSpec,
+			customAgentSpec: this.buildCustomAgentSpec(),
 		});
 		this.activeSessionId = cascadeId;
 		this.projections.set(cascadeId, new AgyCascadeProjection(cascadeId));
@@ -307,7 +714,8 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	}
 
 	override setThinkingLevel(level: string): void {
-		this.thinkingLevel = level || "off";
+		const normalized = (level || "off").trim().toLowerCase();
+		this.thinkingLevel = normalized || "off";
 	}
 
 	getThinkingLevel(): string {
@@ -315,7 +723,62 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	}
 
 	override getSupportedThinkingLevels(_modelId?: string): string[] {
+		// 与 agy-acp 保持一致；同时映射表容错处理 "minimal"（proto 4=MINIMAL）
 		return [...AGY_NATIVE_THINKING_LEVELS];
+	}
+
+	/** 将当前思考档位映射为 proto CompletionConfiguration.thinking_level（off/未知返回 undefined） */
+	private resolveThinkingLevelInt(): number | undefined {
+		const level = (this.thinkingLevel || "").trim().toLowerCase();
+		if (!level || level === "off") return undefined;
+		const mapped = AGY_THINKING_LEVEL_TO_INT[level];
+		return typeof mapped === "number" ? mapped : undefined;
+	}
+
+	/**
+	 * 同系列思考档位模型变体自动匹配：
+	 * 仅当 modelConfigCache 中存在同系列对应档位变体时才切换（如 Gemini 4 Neon (Medium) → (High)），
+	 * 匹配不到则保留原模型，仅靠 completionConfigOverride.thinkingLevel 透传。
+	 */
+	private applyThinkingVariantModel(base: AgyModelOrAlias | null): AgyModelOrAlias | null {
+		if (!base) return base;
+		const level = (this.thinkingLevel || "").trim().toLowerCase();
+		if (!level || level === "off") return base;
+		const targetSuffix = AGY_THINKING_VARIANT_LABEL[level];
+		if (!targetSuffix) return base;
+		const rawId = resolveModelOrAliasId(base);
+		if (!rawId) return base;
+		const current = this.cachedModelConfigs.find((entry) => resolveModelOrAliasId(entry.modelOrAlias) === rawId);
+		const currentLabel = current?.label?.trim() ?? "";
+		if (!currentLabel) return base;
+		const familyMatch = /^(.*?)\s*\((?:minimal|low|medium|high|xhigh|max|extra high)\)\s*$/i.exec(currentLabel);
+		if (!familyMatch) return base;
+		const family = familyMatch[1].trim();
+		if (!family) return base;
+		const targetLabel = `${family} (${targetSuffix})`;
+		const matched = this.cachedModelConfigs.find(
+			(entry) => entry.label.trim().toLowerCase() === targetLabel.toLowerCase(),
+		);
+		if (!matched) return base;
+		const matchedRaw = resolveModelOrAliasId(matched.modelOrAlias);
+		if (!matchedRaw || matchedRaw === rawId) return base;
+		return { ...matched.modelOrAlias };
+	}
+
+	/** 构建单会话 cascadeConfig：仅按需透传 requestedModel / completionConfigOverride / 权限覆盖 */
+	private buildCascadeConfig(requestedModel: AgyModelOrAlias | null): Record<string, unknown> {
+		const plannerConfig: Record<string, unknown> = {};
+		if (requestedModel) plannerConfig.requestedModel = requestedModel;
+		const thinkingInt = this.resolveThinkingLevelInt();
+		if (typeof thinkingInt === "number") {
+			plannerConfig.completionConfigOverride = { thinkingLevel: thinkingInt };
+		}
+		const preset = AGY_PERMISSION_PRESET_BY_MODE[this.permissionMode] ?? AgyPermissionPreset.TURBO;
+		const config: Record<string, unknown> = {
+			toolConfig: { permissionConfig: { effectivePermissionPreset: preset } },
+		};
+		if (Object.keys(plannerConfig).length > 0) config.plannerConfig = plannerConfig;
+		return config;
 	}
 
 	// ───────────────────────────── 回合执行 ─────────────────────────────
@@ -323,7 +786,6 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	async sendPrompt(prompt: string, attachments: PromptAttachment[] | undefined, sink: AgentEventSink): Promise<void> {
 		if (this.disposed) return;
 		this.aborted = false;
-		const effectiveText = this.buildPromptText(prompt, attachments);
 
 		let cascadeId = this.activeSessionId;
 		if (!cascadeId) {
@@ -344,7 +806,8 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		const projection = this.ensureProjection(cascadeId);
 		const abortController = new AbortController();
 		const turnSeq = ++this.turnSeq;
-		this.activeTurn = { seq: turnSeq, cascadeId, abortController, sink };
+		const turnState = { seq: turnSeq, cascadeId, abortController, sink, dispatched: false };
+		this.activeTurn = turnState;
 		this.connected = true;
 		claimAgyDriverStream(cascadeId);
 		this.options.onDriverOwnershipChange?.(cascadeId, true);
@@ -377,6 +840,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				}, 1500)
 			: null;
 
+		let messageDispatched = false;
 		let sawRunning = false;
 		let sawActivity = false;
 		let sawOutputDelta = false;
@@ -402,7 +866,7 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				(envelope) => {
 					if (abortController.signal.aborted || this.disposed) return;
 					this.connected = true;
-					const { deltas, baselineConsumed, errorMessage } = this.handleEnvelope(
+					const { deltas, baselineConsumed, pureBaselineFastForward, errorMessage } = this.handleEnvelope(
 						cascadeId,
 						envelope,
 						projection,
@@ -411,8 +875,29 @@ export class AgyNativeDriver extends BaseAgentDriver {
 						fastForwardTimedOut ? clientMessageId : undefined,
 					);
 					if (baselineConsumed) markFirstFrameReady();
+					if (pureBaselineFastForward) {
+						// 纯历史基线快进帧仅用于同步历史游标，绝不计入本轮状态或提前结束回合；
+						// 注意：1500ms 超时后到达的迟到基线帧若已包含本轮新步骤（pureBaselineFastForward=false），必须继续走下方状态与终态判定
+						return;
+					}
+					if (!messageDispatched) {
+						// 发消息前到达的旧状态快照帧（如续聊重订阅推送的上一轮 IDLE / usage_update）不得触发本轮终态
+						return;
+					}
 					if (errorMessage) stepError = errorMessage;
-					if (deltas.some((delta) => delta.type !== "status")) sawActivity = true;
+					if (
+						deltas.some(
+							(delta) =>
+								delta.type === "text_delta" ||
+								delta.type === "thinking_delta" ||
+								delta.type === "tool_start" ||
+								delta.type === "tool_end" ||
+								delta.type === "hook_event" ||
+								delta.type === "error",
+						)
+					) {
+						sawActivity = true;
+					}
 					if (
 						deltas.some(
 							(delta) =>
@@ -472,13 +957,19 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			}
 			if (!finished && !this.aborted && !this.disposed && !abortController.signal.aborted) {
 				try {
-					const requestedModel = await this.resolveRequestedModelForTurn();
+					const requestedModel = this.applyThinkingVariantModel(await this.resolveRequestedModelForTurn());
 					turnRequestedModel = requestedModel;
+					const { text: effectiveText, media } = await this.preparePromptAndMedia(prompt, attachments);
+					const customAgentSpec = this.buildCustomAgentSpec();
+					messageDispatched = true;
+					turnState.dispatched = true;
 					await this.client.sendCascadeUserMessage({
 						cascadeId,
 						clientMessageId,
 						items: [{ text: effectiveText }],
-						...(requestedModel ? { cascadeConfig: { plannerConfig: { requestedModel } } } : {}),
+						...(media.length > 0 ? { media } : {}),
+						...(customAgentSpec ? { customAgentSpec } : {}),
+						cascadeConfig: this.buildCascadeConfig(requestedModel),
 					});
 				} catch (err) {
 					if (!this.aborted && !this.disposed && !abortController.signal.aborted) {
@@ -542,34 +1033,47 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		envelope: AgyStateUpdateEnvelope,
 		projection: AgyCascadeProjection,
 		sink: AgentEventSink,
-		baselineStepWaterline: number,
+		_baselineStepWaterline: number,
 		timedOutClientMessageId?: string,
-	): { deltas: AgyProjectionDelta[]; baselineConsumed: boolean; errorMessage: string | null } {
+	): {
+		deltas: AgyProjectionDelta[];
+		baselineConsumed: boolean;
+		pureBaselineFastForward: boolean;
+		errorMessage: string | null;
+	} {
 		this.handleEnvelopeTitle(cascadeId, envelope);
 
 		const stepsUpdate = envelope.update?.mainTrajectoryUpdate?.stepsUpdate;
+		const indices = Array.isArray(stepsUpdate?.indices) ? stepsUpdate.indices : [];
+		const totalLength = typeof stepsUpdate?.totalLength === "number" ? stepsUpdate.totalLength : undefined;
+		// 仅在收到完整基线（空历史 totalLength=0，或覆盖起始步 0 / 含本轮超时消息的基线帧）时才消耗快进标记，防稀疏局部帧提前清标记
 		const hasBaselineSteps = Boolean(
 			stepsUpdate &&
-			((Array.isArray(stepsUpdate.indices) && stepsUpdate.indices.length > 0) || stepsUpdate.totalLength === 0),
+			(totalLength === 0 ||
+				(indices.length > 0 &&
+					(indices.includes(0) ||
+						(totalLength !== undefined && indices.length >= totalLength) ||
+						Boolean(timedOutClientMessageId)))),
 		);
 
-		// 仅在收到含 stepsUpdate 的真实基线帧时消耗快进标记；纯状态/心跳首帧不提前清标记
+		// 仅在快进分支使用抑制逻辑；正常续聊依赖投影内已发射游标去重，避免外部回滚复用 stepIndex 时吞掉本轮新步骤
 		let suppressInitialDeltas = false;
-		let suppressUpToStepIndex = baselineStepWaterline >= 0 ? baselineStepWaterline : undefined;
+		let suppressUpToStepIndex: number | undefined = undefined;
 		let baselineConsumed = false;
+		let pureBaselineFastForward = false;
 		if (this.sessionsNeedingFastForward.has(cascadeId)) {
 			if (hasBaselineSteps) {
 				baselineConsumed = true;
 				this.sessionsNeedingFastForward.delete(cascadeId);
-				if (timedOutClientMessageId && Array.isArray(stepsUpdate?.indices) && Array.isArray(stepsUpdate?.steps)) {
+				if (timedOutClientMessageId && indices.length > 0 && Array.isArray(stepsUpdate?.steps)) {
 					// 超时后迟到的基线帧可能同时包含旧历史与本轮新回复：定位本轮 USER_INPUT 步，仅抑制其之前的旧步骤
 					let localUserStep = -1;
-					const count = Math.min(stepsUpdate.indices.length, stepsUpdate.steps.length);
+					const count = Math.min(indices.length, stepsUpdate.steps.length);
 					for (let i = 0; i < count; i++) {
 						const st = stepsUpdate.steps[i] as Record<string, unknown> | undefined;
 						const ui = st?.userInput as Record<string, unknown> | undefined;
 						if (ui?.clientMessageId === timedOutClientMessageId) {
-							const idx = Number(stepsUpdate.indices[i]);
+							const idx = Number(indices[i]);
 							if (Number.isInteger(idx) && idx >= 0) localUserStep = idx;
 						}
 					}
@@ -577,9 +1081,11 @@ export class AgyNativeDriver extends BaseAgentDriver {
 						suppressUpToStepIndex = localUserStep;
 					} else {
 						suppressInitialDeltas = true;
+						pureBaselineFastForward = true;
 					}
 				} else {
 					suppressInitialDeltas = true;
+					pureBaselineFastForward = true;
 				}
 			}
 		}
@@ -605,15 +1111,19 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		if (usage && typeof usage.tokens === "number") {
 			const prevUsage = this.lastContextUsageBySession.get(cascadeId);
 			const nextKey = `${usage.tokens}|${usage.contextWindow ?? ""}`;
-			if (prevUsage !== nextKey) {
-				this.lastContextUsageBySession.set(cascadeId, nextKey);
+			if (prevUsage?.key !== nextKey) {
+				this.lastContextUsageBySession.set(cascadeId, {
+					key: nextKey,
+					tokens: usage.tokens,
+					...(typeof usage.contextWindow === "number" ? { contextWindow: usage.contextWindow } : {}),
+				});
 				sink.onContextUsageUpdate?.({
 					contextTokens: usage.tokens,
 					...(typeof usage.contextWindow === "number" ? { contextWindow: usage.contextWindow } : {}),
 				});
 			}
 		}
-		return { deltas, baselineConsumed, errorMessage };
+		return { deltas, baselineConsumed, pureBaselineFastForward, errorMessage };
 	}
 
 	/** 从原始帧中提取会话标题（协议若推送新标题字段则回调已注册监听器） */
@@ -725,22 +1235,179 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		}
 	}
 
-	/** 拼接附件说明文本（复用 domains/attachments 的 describeCliAttachment） */
-	private buildPromptText(prompt: string, attachments?: PromptAttachment[]): string {
-		if (!Array.isArray(attachments) || attachments.length === 0) return prompt;
-		const notes = attachments
-			.map((att) => {
-				const described = describeCliAttachment(att);
-				if (described) return described;
-				// 兜底：若绕过 materializeUploads 传入未落盘的内联图片，仍保留可读提示避免静默丢弃
-				if (att.imageData) {
-					return `Attached image: ${JSON.stringify(att.name || "image")}.`;
+	/** 读取当前模型能力元信息（必要时静默拉取一次在线模型配置；未知时保持保守默认） */
+	private async resolveActiveModelCapabilities(): Promise<{
+		supportsImages?: boolean;
+		supportedMimeTypes?: Record<string, boolean>;
+		known: boolean;
+	}> {
+		const findCaps = (): { rawId: string; cap?: AgyModelCapabilityInfo } => {
+			let rawId = resolveModelOrAliasId(this.selectedModelOrAlias ?? undefined);
+			if (!rawId) {
+				const bare = stripAgyEnginePrefix((this.currentModelId ?? "").trim());
+				const mapped = bare && bare !== DEFAULT_MODEL_ID ? this.modelAliasMap.get(bare) : undefined;
+				rawId = resolveModelOrAliasId(mapped ?? this.defaultModelOrAlias ?? undefined);
+			}
+			return { rawId, cap: rawId ? this.modelCapsByRawId.get(rawId) : undefined };
+		};
+		let { cap } = findCaps();
+		if (!cap && this.modelAliasMap.size === 0) {
+			try {
+				const data = await this.client.getModelConfigData({ autoStart: false });
+				const configs = Array.isArray(data?.clientModelConfigs) ? data.clientModelConfigs : [];
+				if (configs.length > 0 || data?.defaultOverrideModelConfig?.modelOrAlias) {
+					this.cacheModelConfigs(data, configs);
+					cap = findCaps().cap;
 				}
+			} catch {
+				// 静默降级：能力未知时仅保守允许常见图片内联
+			}
+		}
+		if (!cap) return { known: false };
+		return {
+			known: true,
+			...(typeof cap.supportsImages === "boolean" ? { supportsImages: cap.supportsImages } : {}),
+			...(cap.supportedMimeTypes ? { supportedMimeTypes: cap.supportedMimeTypes } : {}),
+		};
+	}
+
+	/** 第 1 层判定：模型是否支持该图片 MIME 内联 */
+	private modelSupportsImageInline(
+		mime: string,
+		caps: { supportsImages?: boolean; supportedMimeTypes?: Record<string, boolean>; known: boolean },
+	): boolean {
+		if (caps.supportedMimeTypes && typeof caps.supportedMimeTypes[mime] === "boolean") {
+			return caps.supportedMimeTypes[mime] === true;
+		}
+		if (caps.supportsImages === false) return false;
+		return STANDARD_IMAGE_MIMES.has(mime);
+	}
+
+	/**
+	 * 多模态三层分流（异步读盘，严禁同步 I/O）：
+	 * 1) 图片且模型支持、≤10 MiB → media.inlineData；
+	 * 2) 视频/音频/PDF/Office 且模型显式支持、大小达标 → media.uri（无本地路径的小体积内存内容走 inlineData）；
+	 * 3) 代码/纯文本、超限、模型不支持或读盘失败 → 返回 null 交由文本路径引用，绝不静默丢弃。
+	 */
+	private async prepareSingleAttachmentMedia(
+		att: PromptAttachment,
+		getCaps: () => Promise<{
+			supportsImages?: boolean;
+			supportedMimeTypes?: Record<string, boolean>;
+			known: boolean;
+		}>,
+	): Promise<AgyMediaPayload | null> {
+		// 引用类附件（quote/canvas/terminal/page/conversation/lines）始终走文本引用
+		if (
+			att.mode === "quote" ||
+			att.mode === "canvas" ||
+			att.mode === "terminal" ||
+			att.mode === "page" ||
+			att.mode === "conversation" ||
+			att.mode === "lines"
+		) {
+			return null;
+		}
+		const rawLocalPath = att.uploadPath || att.path || "";
+		const isLocalFile = Boolean(rawLocalPath && !/^[a-z][a-z0-9+.-]*:\/\//i.test(rawLocalPath));
+		// 相对路径按当前会话工作目录 this.cwd 解析，避免依赖宿主 process.cwd()
+		const localPath = isLocalFile
+			? isAbsolute(rawLocalPath)
+				? rawLocalPath
+				: resolvePath(this.cwd, rawLocalPath)
+			: "";
+		const rawMime = (att.mimeType || inferMimeFromNameOrPath(att.name, localPath) || "").toLowerCase();
+		const mime = rawMime.split(";")[0].trim();
+		if (!mime || isCodeOrPlainTextMime(mime)) return null;
+
+		// 第 1 层：图片内联（≤ 10 MiB，拒绝空文件）
+		if (mime.startsWith("image/")) {
+			const caps = await getCaps();
+			if (!this.modelSupportsImageInline(mime, caps)) return null;
+			if (att.imageData) {
+				const base64 = extractBase64Payload(att.imageData);
+				if (!base64) return null;
+				const bytes = Math.floor((base64.length * 3) / 4);
+				if (bytes <= 0 || bytes > MAX_INLINE_IMAGE_BYTES) return null;
+				return { mimeType: mime, inlineData: base64 };
+			}
+			if (!isLocalFile) return null;
+			try {
+				const st = await stat(localPath);
+				if (!st.isFile() || st.size <= 0 || st.size > MAX_INLINE_IMAGE_BYTES) return null;
+				const buf = await readFile(localPath);
+				if (buf.byteLength <= 0 || buf.byteLength > MAX_INLINE_IMAGE_BYTES) return null;
+				return { mimeType: mime, inlineData: buf.toString("base64") };
+			} catch {
 				return null;
-			})
-			.filter((line): line is string => typeof line === "string" && line.length > 0);
-		if (notes.length === 0) return prompt;
-		return `${prompt}\n\n[Attachments]\n${notes.join("\n")}`;
+			}
+		}
+
+		// 第 2 层：视频/音频/PDF/Office 富媒体（需模型显式声明支持该 MIME，拒绝空文件）
+		const caps = await getCaps();
+		if (caps.supportedMimeTypes?.[mime] !== true) return null;
+		const sizeLimit = richMediaSizeLimitForMime(mime);
+		if (sizeLimit === undefined) return null;
+		if (isLocalFile) {
+			try {
+				const st = await stat(localPath);
+				if (!st.isFile() || st.size <= 0 || st.size > sizeLimit) return null;
+				return { mimeType: mime, uri: pathToFileURL(localPath).href };
+			} catch {
+				return null;
+			}
+		}
+		// 无本地路径时仅允许小体积内存内容走 inlineData（≤ 4 MiB）
+		const memoryBase64 = att.imageData
+			? extractBase64Payload(att.imageData)
+			: att.fileData
+				? extractBase64Payload(att.fileData)
+				: "";
+		if (!memoryBase64) return null;
+		const bytes = Math.floor((memoryBase64.length * 3) / 4);
+		if (bytes > Math.min(sizeLimit, MAX_MEMORY_INLINE_MEDIA_BYTES)) return null;
+		return { mimeType: mime, inlineData: memoryBase64 };
+	}
+
+	/** 组装本轮文本与原生 media（附件三层分流；成功走 media 的附件不再重复拼接文本引用） */
+	private async preparePromptAndMedia(
+		prompt: string,
+		attachments?: PromptAttachment[],
+	): Promise<{ text: string; media: AgyMediaPayload[] }> {
+		const list = Array.isArray(attachments) ? attachments : [];
+		if (list.length === 0) return { text: prompt, media: [] };
+		let capsCache: {
+			supportsImages?: boolean;
+			supportedMimeTypes?: Record<string, boolean>;
+			known: boolean;
+		} | null = null;
+		const getCaps = async () => {
+			if (!capsCache) capsCache = await this.resolveActiveModelCapabilities();
+			return capsCache;
+		};
+		const media: AgyMediaPayload[] = [];
+		const notes: string[] = [];
+		for (const att of list) {
+			const prepared = await this.prepareSingleAttachmentMedia(att, getCaps);
+			if (prepared) {
+				media.push(prepared);
+				continue;
+			}
+			const described = describeCliAttachment(att);
+			if (described) notes.push(described);
+			else if (att.imageData) notes.push(`Attached image: ${JSON.stringify(att.name || "image")}.`);
+			else if (att.fileData || att.name) {
+				notes.push(`Attached file: ${JSON.stringify(att.name || "attachment")}.`);
+			}
+		}
+		let text = prompt;
+		if (notes.length > 0) {
+			text = prompt ? `${prompt}\n\n[Attachments]\n${notes.join("\n")}` : `[Attachments]\n${notes.join("\n")}`;
+		}
+		if (!text.trim() && media.length > 0) {
+			text = media.every((item) => item.mimeType.startsWith("image/")) ? "[图片]" : "[附件]";
+		}
+		return { text, media };
 	}
 
 	private ensureProjection(cascadeId: string): AgyCascadeProjection {
@@ -765,11 +1432,15 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		if (!turn || turn.cascadeId !== target || turn.abortController.signal.aborted) {
 			return { ok: false, reason: "当前会话没有运行中的轮次" };
 		}
-		const effectiveText = this.buildPromptText(text, attachments);
+		if (!turn.dispatched) {
+			return { ok: false, reason: "主消息尚未发出，请稍后排队发送" };
+		}
 		const clientMessageId = `lendeck-steer-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 		try {
 			this.ensureProjection(target).registerLocalClientMessageId(clientMessageId);
-			const requestedModel = await this.resolveRequestedModelForTurn();
+			const requestedModel = this.applyThinkingVariantModel(await this.resolveRequestedModelForTurn());
+			const { text: effectiveText, media } = await this.preparePromptAndMedia(text, attachments);
+			const customAgentSpec = this.buildCustomAgentSpec();
 			if (this.activeTurn?.seq !== turn.seq || turn.abortController.signal.aborted) {
 				return { ok: false, reason: "当前会话轮次已结束" };
 			}
@@ -777,7 +1448,9 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				cascadeId: target,
 				clientMessageId,
 				items: [{ text: effectiveText }],
-				...(requestedModel ? { cascadeConfig: { plannerConfig: { requestedModel } } } : {}),
+				...(media.length > 0 ? { media } : {}),
+				...(customAgentSpec ? { customAgentSpec } : {}),
+				cascadeConfig: this.buildCascadeConfig(requestedModel),
 			});
 			this.connected = true;
 			// 主动合成 onUserMessageChunk，确保前端立即将插队消息落为正式用户气泡并切分助手输出段（与 agy-acp 对齐）
@@ -786,7 +1459,10 @@ export class AgyNativeDriver extends BaseAgentDriver {
 				attachments?.some((att) => Boolean(att.imageData || att.mimeType?.startsWith("image/"))),
 			);
 			const syntheticText = text.trim() ? text : hasImage ? "[图片]" : hasAttachments ? "[附件]" : effectiveText;
-			if (syntheticText && this.activeTurn?.seq === turn.seq && !turn.abortController.signal.aborted) {
+			if (this.activeTurn?.seq !== turn.seq || turn.abortController.signal.aborted) {
+				return { ok: false, reason: "当前会话轮次已结束" };
+			}
+			if (syntheticText) {
 				turn.sink.onUserMessageChunk?.(syntheticText);
 			}
 			return { ok: true };
@@ -810,6 +1486,111 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		} catch (err) {
 			// 取消失败不应阻断中断链路，记录后可追
 			console.warn(`[agy-native] cancelInvocation 失败（cascadeId=${cascadeId}）：${messageOf(err)}`);
+		}
+	}
+
+	/**
+	 * 手动压缩当前会话：向活跃 cascadeId 发送原生 `/compact` 并监听状态流直至终态，
+	 * 从投影中提取 CHECKPOINT 的 compactionSummary；无 checkpoint 但成功完成时回退助手摘要。
+	 */
+	override async compactSession(instructions?: string): Promise<{
+		ok: boolean;
+		summary?: string;
+		checkpointSummary?: string;
+		tokensBefore?: number;
+		tokensAfter?: number;
+		error?: string;
+	}> {
+		const cascadeId = this.activeSessionId;
+		if (!cascadeId) return { ok: false, error: "当前会话尚未初始化" };
+		if (this.activeTurn) return { ok: false, error: "当前会话正在生成中，请稍后再压缩" };
+
+		const tokensBefore = this.lastContextUsageBySession.get(cascadeId)?.tokens;
+		const findLastCheckpoint = (): { id: string; text: string } | null => {
+			const projection = this.projections.get(cascadeId);
+			if (!projection) return null;
+			const messages = projection.buildSnapshot().messages;
+			for (let i = messages.length - 1; i >= 0; i--) {
+				const message = messages[i];
+				if (message.role !== "compactionSummary") continue;
+				const text = Array.isArray(message.content)
+					? message.content
+							.filter((b): b is { type: "text"; text: string } => b?.type === "text" && typeof b.text === "string")
+							.map((b) => b.text)
+							.join("\n")
+							.trim()
+					: "";
+				return { id: message.id, text: text || message.summary || "" };
+			}
+			return null;
+		};
+		const preCheckpoint = findLastCheckpoint();
+
+		let replyText = "";
+		let compactError: string | undefined;
+		const compactSink: AgentEventSink = {
+			onTextDelta: (delta) => {
+				replyText += delta;
+			},
+			onThinkingDelta: () => {},
+			onToolStart: () => {},
+			onToolEnd: () => {},
+			onTurnComplete: () => {},
+			onError: (err) => {
+				if (!compactError) compactError = typeof err === "string" ? err : err.message;
+			},
+		};
+		const cmdText = instructions?.trim() ? `/compact ${instructions.trim()}` : "/compact";
+		try {
+			await this.sendPrompt(cmdText, undefined, compactSink);
+		} catch (err) {
+			return { ok: false, error: `执行 /compact 失败：${messageOf(err)}` };
+		}
+		if (compactError && !replyText.trim()) {
+			return { ok: false, error: compactError };
+		}
+		const postCheckpoint = findLastCheckpoint();
+		const hasNewCheckpoint = Boolean(postCheckpoint?.text) && postCheckpoint?.id !== preCheckpoint?.id;
+		const checkpointSummary = hasNewCheckpoint ? postCheckpoint?.text : undefined;
+		const trimmedReply = replyText.trim();
+		const firstLine =
+			trimmedReply
+				.split(/\r?\n/)
+				.find((line) => line.trim())
+				?.trim() ?? "";
+		if (!checkpointSummary && compactError) {
+			return { ok: false, error: compactError };
+		}
+		const tokensAfter = this.lastContextUsageBySession.get(cascadeId)?.tokens;
+		return {
+			ok: true,
+			...(firstLine ? { summary: firstLine } : {}),
+			...(checkpointSummary ? { checkpointSummary } : {}),
+			...(typeof tokensBefore === "number" ? { tokensBefore } : {}),
+			...(typeof tokensAfter === "number" ? { tokensAfter } : {}),
+		};
+	}
+
+	/** 分叉当前会话（ForkConversation），失败时脱敏记录并返回空串供上层降级 */
+	override async forkSession(sessionId: string, atEntryId?: number): Promise<string> {
+		const sid = typeof sessionId === "string" ? sessionId.trim() : "";
+		if (!sid) return "";
+		try {
+			const res = await this.client.forkConversation({
+				sourceCascadeId: sid,
+				...(typeof atEntryId === "number" && atEntryId >= 0 ? { forkAtStepIndex: atEntryId } : {}),
+				sourceWorkspaceUris: [pathToFileURL(this.cwd).href],
+			});
+			const newCascadeId = typeof res?.newCascadeId === "string" ? res.newCascadeId.trim() : "";
+			if (!newCascadeId) return "";
+			this.activeSessionId = newCascadeId;
+			this.projections.set(newCascadeId, new AgyCascadeProjection(newCascadeId));
+			this.sessionsNeedingFastForward.add(newCascadeId);
+			this.waitingKeysBySession.delete(newCascadeId);
+			return newCascadeId;
+		} catch (err) {
+			console.warn(`[agy-native] forkSession 失败（sessionId=${sid}）：${messageOf(err)}`);
+			return "";
 		}
 	}
 
@@ -920,9 +1701,13 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		if (idMatch) {
 			const targetStep = Number.parseInt(idMatch[1], 10);
 			target = userSteps.find((entry) => entry.stepIndex === targetStep);
-			if (!target && userSteps.length === 0) {
-				// 本地无投影快照时仍允许直接按 ID 指定的步骤回滚
-				return this.applyInclusiveStepOffset(targetStep, options.inclusive);
+			if (!target) {
+				if (userSteps.length === 0) {
+					// 本地无投影快照时仍允许直接按 ID 指定的步骤回滚
+					return this.applyInclusiveStepOffset(targetStep, options.inclusive);
+				}
+				// 有投影但明确指定 ID 不存在时严格 fail-closed，避免误回滚同文本其他轮次
+				return null;
 			}
 		}
 
@@ -1034,7 +1819,183 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		}
 	}
 
+	// ───────────────────────────── 斜杠命令 ─────────────────────────────
+
+	/** 返回原生命令（GetSlashCommands）与本地 /usage 命令列表；失败时静默降级为内置基础命令 */
+	override async getSlashCommands(): Promise<SlashCommandInfo[]> {
+		if (this.slashCommandsCache && this.slashCommandsLoaded) return this.slashCommandsCache;
+		const usageCommand: SlashCommandInfo = {
+			name: "usage",
+			description: "查看当前 Antigravity 模型配额与重置时间",
+			descriptionEn: "Show current Antigravity model quota & reset times",
+			source: "builtin",
+		};
+		const mergeCommands = (nativeCommands: SlashCommandInfo[]): SlashCommandInfo[] => {
+			const out: SlashCommandInfo[] = [usageCommand];
+			const seen = new Set<string>(["usage"]);
+			for (const cmd of nativeCommands) {
+				if (!cmd.name || seen.has(cmd.name) || PI_OWNED_SLASH.has(cmd.name)) continue;
+				seen.add(cmd.name);
+				out.push(cmd);
+			}
+			return out;
+		};
+		try {
+			const requestedModel = await this.resolveRequestedModelForTurn();
+			const fetched = await this.client.getSlashCommands({
+				requestedModel: requestedModel ? (requestedModel as unknown as Record<string, unknown>) : {},
+				workspaceUris: [pathToFileURL(this.cwd).href],
+			});
+			const nativeCommands: SlashCommandInfo[] = [];
+			for (const item of fetched) {
+				const name = typeof item?.name === "string" ? item.name.trim() : "";
+				if (!name || PI_OWNED_SLASH.has(name)) continue;
+				const zhDesc = item.title || item.displayName || item.description || "Antigravity 原生命令";
+				const enDesc = item.description || item.displayName || item.title || "Antigravity command";
+				nativeCommands.push({
+					name,
+					description: zhDesc,
+					descriptionEn: enDesc,
+					source: item.type && /skill/i.test(item.type) ? "skill" : "extension",
+				});
+			}
+			this.nativeSlashCommandNames = new Set(nativeCommands.map((cmd) => cmd.name));
+			this.slashCommandsCache = mergeCommands(nativeCommands);
+			this.slashCommandsLoaded = true;
+			return this.slashCommandsCache;
+		} catch {
+			// 静默降级为内置基础命令列表，不抛出未捕获异常
+			if (!this.slashCommandsCache) {
+				const fallback: SlashCommandInfo[] = DEFAULT_NATIVE_SLASH_COMMANDS.map(([name, zh, en]) => ({
+					name,
+					description: zh,
+					descriptionEn: en,
+					source: "extension" as const,
+				}));
+				this.nativeSlashCommandNames = new Set(fallback.map((cmd) => cmd.name));
+				this.slashCommandsCache = mergeCommands(fallback);
+			}
+			return this.slashCommandsCache;
+		}
+	}
+
+	/** 处理本地 /usage 配额查询命令，其余命令返回 false 交给上层/原生流处理 */
+	override async execSlashCommand(
+		name: string,
+		_args: string,
+		context?: AgyNativeSlashCommandContext,
+	): Promise<boolean> {
+		if (name !== "usage") return false;
+		context?.emitNotice?.("info", "正在查询模型配额，请稍候…", "Fetching model quota...");
+		try {
+			const resp = await this.client.requestAgentQuota();
+			const usageData: AgyUsageData | null =
+				extractAgyUsageData(resp) ?? (resp && Object.keys(resp).length > 0 ? (resp as AgyUsageData) : null);
+			const text = formatAgyUsageText(usageData) || formatQuotaFallbackText(resp) || "暂无可用配额数据";
+			if (typeof context?.emitUsageCard === "function" && usageData) {
+				context.emitUsageCard({ text, usageData, fetchedAt: Date.now() });
+			} else {
+				context?.emitNotice?.("info", text, text);
+			}
+		} catch (err) {
+			const errMsg = `查询模型配额失败：${messageOf(err)}`;
+			context?.emitNotice?.("warning", errMsg, errMsg);
+		}
+		return true;
+	}
+
+	/** 声明哪些斜杠命令交给原生流处理（pi 自有命令与 /usage 一律返回 false） */
+	override handlesNativeSlashCommand(name: string): boolean {
+		if (!name || PI_OWNED_SLASH.has(name)) return false;
+		return this.nativeSlashCommandNames.has(name);
+	}
+
 	// ───────────────────────────── 模型与标题 ─────────────────────────────
+
+	override getContextWindow(): number | undefined {
+		const sid = this.activeSessionId;
+		if (sid) {
+			const usage = this.lastContextUsageBySession.get(sid);
+			if (usage && typeof usage.contextWindow === "number" && usage.contextWindow > 0) return usage.contextWindow;
+		}
+		const bare = stripAgyEnginePrefix((this.currentModelId ?? "").trim());
+		const mapped = bare && bare !== DEFAULT_MODEL_ID ? this.modelAliasMap.get(bare) : undefined;
+		const rawId = resolveModelOrAliasId(this.selectedModelOrAlias ?? mapped ?? this.defaultModelOrAlias ?? undefined);
+		if (rawId) {
+			const cap = this.modelCapsByRawId.get(rawId);
+			if (cap && typeof cap.contextWindow === "number" && cap.contextWindow > 0) return cap.contextWindow;
+		}
+		return undefined;
+	}
+
+	/**
+	 * 无状态一次性问答（随手问 / commit message 生成）：走 GetModelResponse，不创建 Cascade 轨迹。
+	 */
+	async runEphemeralPrompt(params: {
+		messages: Array<{ role: "user" | "assistant"; content: string }>;
+		model?: string;
+		thinkingLevel?: string;
+		systemPrompt?: string;
+		signal?: AbortSignal;
+	}): Promise<{ text: string; model: string }> {
+		params.signal?.throwIfAborted?.();
+		const askedRaw = (params.model ?? "").trim();
+		const asked = stripAgyEnginePrefix(askedRaw);
+		let modelForRequest: string | undefined;
+		if (asked && asked !== DEFAULT_MODEL_ID) {
+			if (this.modelAliasMap.size === 0) {
+				try {
+					const data = await this.client.getModelConfigData({ autoStart: true });
+					const configs = Array.isArray(data?.clientModelConfigs) ? data.clientModelConfigs : [];
+					if (configs.length > 0 || data?.defaultOverrideModelConfig?.modelOrAlias) {
+						this.cacheModelConfigs(data, configs);
+					}
+				} catch {
+					// 模型配置不可用时降级处理
+				}
+			}
+			const mapped = this.modelAliasMap.get(asked) ?? this.modelAliasMap.get(askedRaw);
+			if (mapped) {
+				modelForRequest = resolveModelOrAliasId(mapped) || undefined;
+			} else if (isAgyModelEnumId(asked) || asked.includes("/") || this.modelAliasMap.size === 0) {
+				modelForRequest = asked;
+			} else {
+				// 已获取模型表但未命中（旧别名）时安全回退默认模型，与 setModel / resolveRequestedModelForTurn 保持一致
+				modelForRequest =
+					resolveModelOrAliasId(this.selectedModelOrAlias ?? this.defaultModelOrAlias ?? undefined) || undefined;
+			}
+		} else {
+			modelForRequest =
+				resolveModelOrAliasId(this.selectedModelOrAlias ?? this.defaultModelOrAlias ?? undefined) || undefined;
+		}
+		const level = (params.thinkingLevel ?? this.thinkingLevel ?? "").trim().toLowerCase();
+		const thinkingLevel = level && level !== "off" ? AGY_THINKING_LEVEL_TO_INT[level] : undefined;
+		const messages = Array.isArray(params.messages) ? params.messages : [];
+		let lastUserIndex = -1;
+		for (let i = messages.length - 1; i >= 0; i--) {
+			if (messages[i]?.role === "user") {
+				lastUserIndex = i;
+				break;
+			}
+		}
+		const prompt = lastUserIndex >= 0 ? messages[lastUserIndex].content : "";
+		const history = messages.filter((_, idx) => idx !== lastUserIndex);
+		const res = await this.client.getModelResponse(
+			{
+				...(prompt ? { prompt } : {}),
+				...(modelForRequest ? { model: modelForRequest } : {}),
+				...(params.systemPrompt ? { systemPrompt: params.systemPrompt } : {}),
+				...(history.length > 0 ? { messages: history } : {}),
+				...(typeof thinkingLevel === "number" ? { thinkingLevel } : {}),
+			},
+			{ signal: params.signal },
+		);
+		this.connected = true;
+		return {
+			text: typeof res?.text === "string" ? res.text : "",
+			model: res?.model || modelForRequest || DEFAULT_MODEL_ID,
+		};
+	}
 
 	override async listModels(forceRefresh?: boolean): Promise<DriverModelInfo[]> {
 		try {
@@ -1079,6 +2040,8 @@ export class AgyNativeDriver extends BaseAgentDriver {
 	): void {
 		this.modelAliasMap.clear();
 		this.modelDisplayIdMap.clear();
+		this.modelCapsByRawId.clear();
+		this.cachedModelConfigs = [];
 		this.defaultModelOrAlias = data.defaultOverrideModelConfig?.modelOrAlias
 			? { ...data.defaultOverrideModelConfig.modelOrAlias }
 			: null;
@@ -1094,6 +2057,15 @@ export class AgyNativeDriver extends BaseAgentDriver {
 			const label = typeof cfg.label === "string" ? cfg.label.trim() : "";
 			const slug = label ? slugifyAgyModelLabel(label) : "";
 			const dotSlug = label ? dotSlugifyAgyModelLabel(label) : "";
+
+			// 缓存模型能力元信息（缺失字段保持 undefined，不伪造）
+			this.modelCapsByRawId.set(rawId, {
+				...(typeof cfg.supportsImages === "boolean" ? { supportsImages: cfg.supportsImages } : {}),
+				...(cfg.supportedMimeTypes ? { supportedMimeTypes: cfg.supportedMimeTypes } : {}),
+				...(typeof cfg.contextWindow === "number" && cfg.contextWindow > 0 ? { contextWindow: cfg.contextWindow } : {}),
+				...(label ? { label } : {}),
+			});
+			this.cachedModelConfigs.push({ label, modelOrAlias: { ...modelOrAlias } });
 
 			if (isAgyModelEnumId(rawId) && slug && !usedDisplaySlugs.has(slug)) {
 				usedDisplaySlugs.add(slug);
@@ -1251,6 +2223,12 @@ export class AgyNativeDriver extends BaseAgentDriver {
 		this.lastContextUsageBySession.clear();
 		this.modelAliasMap.clear();
 		this.modelDisplayIdMap.clear();
+		this.modelCapsByRawId.clear();
+		this.cachedModelConfigs = [];
+		this.slashCommandsCache = null;
+		this.slashCommandsLoaded = false;
+		this.nativeSlashCommandNames = new Set();
+		this.internalMcp = null;
 		this.sessionTitleListener = null;
 		this.connected = false;
 	}

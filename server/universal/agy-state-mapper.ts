@@ -614,12 +614,61 @@ export class AgyCascadeProjection {
 							? stepMeta.generatorModel
 							: runningModel;
 					const model = rawModel ? (options?.resolveModelId?.(rawModel) ?? rawModel) : undefined;
+					// 从真实步骤时间戳推导耗时与 TTFT/生成耗时，严禁在缺失时伪造
+					const createdMs = parseAgyTimestampMs(stepMeta?.createdAt);
+					const viewableMs = parseAgyTimestampMs(stepMeta?.viewableAt);
+					const completedMs = parseAgyTimestampMs(stepMeta?.completedAt ?? stepMeta?.finishedGeneratingAt);
+					const durationMs =
+						createdMs !== undefined && completedMs !== undefined && completedMs >= createdMs
+							? completedMs - createdMs
+							: undefined;
+					const ttftMs =
+						createdMs !== undefined && viewableMs !== undefined && viewableMs >= createdMs
+							? viewableMs - createdMs
+							: undefined;
+					const genDurationMs =
+						viewableMs !== undefined && completedMs !== undefined && completedMs >= viewableMs
+							? completedMs - viewableMs
+							: undefined;
+					const rawUsage = stepMeta?.modelUsage as Record<string, unknown> | undefined;
+					const parseOptTok = (v: unknown): number | undefined => {
+						if (typeof v === "number" && Number.isFinite(v) && v >= 0) return Math.floor(v);
+						if (typeof v === "string" && /^\d+$/.test(v.trim())) return Number.parseInt(v.trim(), 10);
+						return undefined;
+					};
+					const usage =
+						rawUsage && typeof rawUsage === "object"
+							? (() => {
+									const inputTokens = parseOptTok(rawUsage.inputTokens);
+									const outputTokens = parseOptTok(rawUsage.outputTokens ?? rawUsage.responseOutputTokens);
+									const cacheReadTokens = parseOptTok(rawUsage.cacheReadTokens);
+									const cacheWriteTokens = parseOptTok(rawUsage.cacheCreationTokens ?? rawUsage.cacheWriteTokens);
+									if (
+										inputTokens === undefined &&
+										outputTokens === undefined &&
+										cacheReadTokens === undefined &&
+										cacheWriteTokens === undefined
+									) {
+										return undefined;
+									}
+									return {
+										inputTokens: inputTokens ?? 0,
+										outputTokens: outputTokens ?? 0,
+										cacheReadTokens: cacheReadTokens ?? 0,
+										cacheWriteTokens: cacheWriteTokens ?? 0,
+									};
+								})()
+							: undefined;
 					messages.push({
 						id: `agy-live-a-${stepIndex}`,
 						role: "assistant",
 						content,
 						timestamp: ts ?? 0,
 						...(model ? { model } : {}),
+						...(durationMs !== undefined ? { durationMs } : {}),
+						...(ttftMs !== undefined ? { ttftMs } : {}),
+						...(genDurationMs !== undefined ? { genDurationMs } : {}),
+						...(usage ? { usage } : {}),
 					});
 				}
 				continue;

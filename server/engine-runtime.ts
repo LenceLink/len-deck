@@ -236,7 +236,7 @@ export function createEngineRuntime(deps: EngineRuntimeDeps): EngineRuntime {
 					agentDir: getAgentDir(),
 					stateStore: sharedStateStore,
 					engine: "agy",
-					driverFactory: (cwd) => new AgyNativeDriver(cwd),
+					driverFactory: (cwd) => new AgyNativeDriver(cwd, { agentDir: getAgentDir(), dataDir: DATA_DIR }),
 				});
 				for (let i = 0; i < sharedSocketCount; i++) agyServiceInstance.noteSocketOpen();
 				if (sharedQuiesced) agyServiceInstance.quiesce();
