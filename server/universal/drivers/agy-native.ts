@@ -2585,6 +2585,10 @@ export class AgyNativeDriver extends BaseAgentDriver {
 
 		if (this.isMagpieRoute(raw)) {
 			this.selectedModelOrAlias = null;
+			// 切入 Magpie 双路委托时解绑当前会话可能残留的原生 cli-server 外部长驻流，防止跨路状态回写
+			if (this.activeSessionId) {
+				this.detachExternalSession(this.activeSessionId);
+			}
 			await this.ensureMagpieDelegate().setModel(raw);
 			return;
 		}

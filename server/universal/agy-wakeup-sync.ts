@@ -1,5 +1,7 @@
 import { existsSync, watch, type FSWatcher } from "node:fs";
+import { resolveAgyGeminiRoute } from "../domains/agy-magpie-route.js";
 import type { UiMessage, UiTextBlock } from "../protocol.js";
+import { stripAgyEnginePrefix } from "./drivers/agy.js";
 import {
 	type AgySyncedConversation,
 	type AgyUiMessage,
@@ -614,7 +616,11 @@ export function applyAgyNativeExternalSnapshot(
 		}
 	}
 
-	if (snapshot.lastModel && liveConv.lastModel !== snapshot.lastModel) {
+	// 若会话当前已归属 Magpie 双路网关模型，禁止原生 cli-server 外部流覆写 lastModel
+	const liveIsMagpie = Boolean(
+		liveConv.lastModel && resolveAgyGeminiRoute(stripAgyEnginePrefix(liveConv.lastModel)).geminiDir,
+	);
+	if (snapshot.lastModel && !liveIsMagpie && liveConv.lastModel !== snapshot.lastModel) {
 		liveConv.lastModel = snapshot.lastModel;
 		changed = true;
 	}

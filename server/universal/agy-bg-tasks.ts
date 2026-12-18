@@ -2,6 +2,7 @@ import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { isEngineId } from "../engine-catalog.js";
+import { resolveAgyTranscriptPath } from "../domains/agy-magpie-route.js";
 import type { BgServer } from "../protocol.js";
 import { extractAgyWakeupSenderIds, isAgyOneShotTimerText } from "./agy-session-sync.js";
 import type { UniversalConversation } from "./universal-types.js";
@@ -189,8 +190,6 @@ export function collectLocalAgyBgTasks(host: AgyBgTasksHost): BgServer[] {
 	const AGY_BG_STALE_MS = 10 * 60_000;
 	const doneRe =
 		/Task id \\?"([^"\\]+)\\?"\s+(?:finished|was cancel(?:l)?ed|cancel(?:l)?ed|failed|timed out|terminated|stopped|exited)|Task \\?"([^"\\]+)\\?"\s+(?:cancel(?:l)?ed|killed|stopped|terminated|finished)/gi;
-	const transcriptBase = join(homedir(), ".gemini", "antigravity-cli", "brain");
-
 	// 核验并清理跨会话的 agyBgTasks 残留（防止切走后原会话任务静默结束但内存未移除）
 	const otherTailCache = new Map<string, string>();
 	for (const [tid, item] of state.tasks.entries()) {
@@ -199,7 +198,7 @@ export function collectLocalAgyBgTasks(host: AgyBgTasksHost): BgServer[] {
 		if (!taskSid || taskSid === sid) continue;
 		// 原生 agy 单流在线时以 ConnectRPC backgroundTasksUpdate 为唯一真值，跳过 transcript 反向核验
 		if (host.hasActiveNativeSessionStream?.(taskSid)) continue;
-		const otherTranscript = join(transcriptBase, taskSid, ".system_generated", "logs", "transcript.jsonl");
+		const otherTranscript = resolveAgyTranscriptPath(taskSid);
 		let tail = otherTailCache.get(taskSid);
 		if (tail === undefined) {
 			// 只读尾部窗口 + 指纹缓存，避免每个轮询 tick 把其他会话的整份 transcript 重读一遍。
@@ -284,8 +283,8 @@ export function collectLocalAgyBgTasks(host: AgyBgTasksHost): BgServer[] {
 		const isConvStreaming = Boolean(
 			host.isConvStreamingLocal(targetConv.id) || Boolean(host.findStreamingPeer?.(host.cwd, targetConv.id)),
 		);
-		const transcriptPath = join(transcriptBase, targetSid, ".system_generated", "logs", "transcript.jsonl");
-		if (!existsSync(transcriptPath)) continue;
+		const transcriptPath = resolveAgyTranscriptPath(targetSid);
+		if (!transcriptPath || !existsSync(transcriptPath)) continue;
 		try {
 			// 窗口按字节给到 1MB（旧实现 256K 字符，UTF-8 下最大约 4 倍字节）
 			const tail = readTranscriptTailCached(transcriptPath, 1024 * 1024);

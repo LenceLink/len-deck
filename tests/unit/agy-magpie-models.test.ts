@@ -1,13 +1,26 @@
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import {
+	lstatSync,
+	mkdirSync,
+	mkdtempSync,
+	readFileSync,
+	readlinkSync,
+	rmSync,
+	symlinkSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	DEFAULT_AGY_MAGPIE_GATEWAY_URL,
+	getAgyCliDataDirs,
+	hasAgyConversationDb,
 	isMagpieGatewayModelId,
 	normalizeAgyMagpieGatewayUrl,
 	parseMagpieAntigravityModels,
+	resolveAgyCliDataDirForModel,
 	resolveAgyGeminiRoute,
+	resolveAgyTranscriptPath,
 	setAgyMagpieDualRoute,
 	setAgyMagpieGatewayUrl,
 } from "../../server/domains/agy-magpie-route.js";
@@ -203,9 +216,12 @@ describe("agy-acp Magpie 双路模型路由（方案 B+）", () => {
 			setAgyMagpieDualRoute(true);
 			resolveAgyGeminiRoute("wb2api/deepseek-v4.1-flash-merge", fakeHome);
 
-			// 1. 顶层与 config/ 除 config.json 外均软链到源目录
+			// 1. 顶层（除 config 与 antigravity-cli）与 config/（除 config.json）均软链到源目录
 			expect(lstatSync(join(fakeHome, ".gemini-magpie", "GEMINI.md")).isSymbolicLink()).toBe(true);
 			expect(readlinkSync(join(fakeHome, ".gemini-magpie", "GEMINI.md"))).toBe(join(srcGemini, "GEMINI.md"));
+			// antigravity-cli 必须保持独立真实目录，不能软链到 ~/.gemini/antigravity-cli，防止原生 cli-server 冷启动抢跑 Magpie 会话
+			expect(lstatSync(join(fakeHome, ".gemini-magpie", "antigravity-cli")).isSymbolicLink()).toBe(false);
+			expect(lstatSync(join(fakeHome, ".gemini-magpie", "antigravity-cli")).isDirectory()).toBe(true);
 			expect(lstatSync(join(dstConfig, "hooks.json")).isSymbolicLink()).toBe(true);
 			expect(readlinkSync(join(dstConfig, "hooks.json"))).toBe(join(srcConfig, "hooks.json"));
 			expect(lstatSync(join(dstConfig, "rules")).isSymbolicLink()).toBe(true);
@@ -518,5 +534,56 @@ describe("mergeAgyModels 原生与 Magpie 模型合并兜底", () => {
 			{ id: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" },
 			{ id: "wb2api/hy4flash-free", name: "Hy4 flash · wb2api" },
 		]);
+	});
+});
+
+describe("Magpie antigravity-cli 隔离与双目录兼容", () => {
+	afterEach(() => {
+		setAgyMagpieDualRoute(false);
+		setAgyMagpieGatewayUrl(DEFAULT_AGY_MAGPIE_GATEWAY_URL);
+	});
+
+	it("自动拆开旧版遗留的 .gemini-magpie/antigravity-cli 软链并转为独立真实目录", () => {
+		const fakeHome = mkdtempSync(join(tmpdir(), "agy-magpie-unlink-"));
+		try {
+			const srcCli = join(fakeHome, ".gemini", "antigravity-cli");
+			const magpieRoot = join(fakeHome, ".gemini-magpie");
+			mkdirSync(srcCli, { recursive: true });
+			mkdirSync(magpieRoot, { recursive: true });
+			symlinkSync(srcCli, join(magpieRoot, "antigravity-cli"), "dir");
+			expect(lstatSync(join(magpieRoot, "antigravity-cli")).isSymbolicLink()).toBe(true);
+
+			setAgyMagpieDualRoute(true);
+			resolveAgyGeminiRoute("wb2api/deepseek-v4.1-flash:high", fakeHome);
+
+			const st = lstatSync(join(magpieRoot, "antigravity-cli"));
+			expect(st.isSymbolicLink()).toBe(false);
+			expect(st.isDirectory()).toBe(true);
+		} finally {
+			rmSync(fakeHome, { recursive: true, force: true });
+		}
+	});
+
+	it("双目录解析能同时命中官方与 Magpie 隔离目录下的 transcript 与 conversation db", () => {
+		const fakeHome = mkdtempSync(join(tmpdir(), "agy-magpie-dual-dir-"));
+		try {
+			setAgyMagpieDualRoute(true);
+			const [officialCli, magpieCli] = getAgyCliDataDirs(fakeHome);
+			expect(resolveAgyCliDataDirForModel("gemini-4-neon-high", fakeHome)).toBe(officialCli);
+			expect(resolveAgyCliDataDirForModel("wb2api/deepseek-v4.1-flash:high", fakeHome)).toBe(magpieCli);
+
+			const magpieLogDir = join(magpieCli, "brain", "sid-magpie", ".system_generated", "logs");
+			mkdirSync(magpieLogDir, { recursive: true });
+			const magpieTranscript = join(magpieLogDir, "transcript.jsonl");
+			writeFileSync(magpieTranscript, '{"step_index":1}\n', "utf8");
+			expect(resolveAgyTranscriptPath("sid-magpie", "transcript.jsonl", fakeHome)).toBe(magpieTranscript);
+
+			mkdirSync(join(magpieCli, "conversations"), { recursive: true });
+			writeFileSync(join(magpieCli, "conversations", "sid-magpie.db"), "stub", "utf8");
+			expect(hasAgyConversationDb("sid-magpie", magpieCli)).toBe(true);
+			expect(hasAgyConversationDb("sid-magpie", officialCli)).toBe(false);
+		} finally {
+			rmSync(fakeHome, { recursive: true, force: true });
+		}
 	});
 });

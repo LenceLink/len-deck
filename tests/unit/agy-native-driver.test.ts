@@ -3123,8 +3123,16 @@ describe("AgyNativeDriver", () => {
 				});
 				await turnPromise;
 
-				// 后台任务标题优先使用简短的 toolSummary
-				expect(bgUpdates).toEqual([[{ taskId: "cas-title-1/task-1", name: "Commit and build server" }]]);
+				// 后台任务标题优先使用简短的 toolSummary，同时保留 description 作为命令展示
+				expect(bgUpdates).toEqual([
+					[
+						{
+							taskId: "cas-title-1/task-1",
+							name: "Commit and build server",
+							command: "set -e && git commit ... very long command line",
+						},
+					],
+				]);
 				// 新会话首次查询为空，3s 后自动补查仅回写当前新会话标题，不触碰其他老会话
 				await Promise.resolve();
 				expect(titles).toEqual([]);

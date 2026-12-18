@@ -1,9 +1,9 @@
 import { closeSync, existsSync, fstatSync, openSync, readSync, statSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { normalizePathKey } from "../client-state.js";
+import { getAgyCliDataDirs, resolveAgyTranscriptPath } from "../domains/agy-magpie-route.js";
 import type { UiContentBlock, UiMessage, UiThinkingBlock } from "../protocol.js";
 import { buildHookUiMessages, extractHookSystemMessage } from "../domains/hook-observer.js";
 import type { UniversalConversation, UniversalConversationStats } from "./universal-types.js";
@@ -245,10 +245,6 @@ export function buildAgyStatsFromMessages(
 			},
 		},
 	};
-}
-
-function agyHomeDir(): string {
-	return join(homedir(), ".gemini", "antigravity-cli");
 }
 
 export function isQuickAskWorkspace(workspace: string): boolean {
@@ -619,8 +615,7 @@ export function rebuildAgyConversationFromTranscript(
  * 返回指定 Antigravity 会话对应的 transcript.jsonl 文件路径
  */
 export function getAgyTranscriptPath(convId: string): string {
-	if (typeof convId !== "string" || !convId) return "";
-	return join(agyHomeDir(), "brain", convId, ".system_generated", "logs", "transcript.jsonl");
+	return resolveAgyTranscriptPath(convId, "transcript.jsonl");
 }
 
 export interface AgyTranscriptFingerprintInfo {
@@ -937,8 +932,8 @@ function readAgyTranscriptSteps(convId: string): AgyTranscriptStep[] {
 
 	// 仅在存在尚未补全的 truncated_fields 步骤时才增量读取 transcript_full.jsonl
 	if (pendingTruncated.size > 0) {
-		const fullPath = join(agyHomeDir(), "brain", convId, ".system_generated", "logs", "transcript_full.jsonl");
-		if (existsSync(fullPath)) {
+		const fullPath = resolveAgyTranscriptPath(convId, "transcript_full.jsonl");
+		if (fullPath && existsSync(fullPath)) {
 			const prevFullOffset = fullOffset;
 			const fullDelta = readJsonlIncremental(fullPath, fullOffset, fullIno, fullCarry, {
 				mtimeMs: fullMtimeMs,
@@ -1317,25 +1312,29 @@ export function collectAgyWakeupMessages(
  */
 export function findAgyConversationWorkspaces(convId: string): string[] {
 	if (typeof convId !== "string" || !convId) return [];
-	const dbPath = join(agyHomeDir(), "conversation_summaries.db");
-	if (!existsSync(dbPath)) return [];
-	let db: DatabaseSync | undefined;
-	try {
-		db = new DatabaseSync(dbPath, { readOnly: true });
-		const row = db
-			.prepare("SELECT workspace_uris FROM conversation_summaries WHERE conversation_id = ? LIMIT 1")
-			.get(convId) as { workspace_uris?: string } | undefined;
-		const workspaces = row ? parseWorkspacePath(row.workspace_uris) : [];
-		// 仅当主工作区（首项）为 pi-quick-ask 时判定为随手问；预挂载场景下主会话的附加工作区需过滤掉
-		if (workspaces.length > 0 && isQuickAskWorkspace(workspaces[0])) return [];
-		return workspaces.filter((ws) => !isQuickAskWorkspace(ws));
-	} catch {
-		return [];
-	} finally {
+	for (const cliDir of getAgyCliDataDirs()) {
+		const dbPath = join(cliDir, "conversation_summaries.db");
+		if (!existsSync(dbPath)) continue;
+		let db: DatabaseSync | undefined;
 		try {
-			db?.close();
-		} catch {}
+			db = new DatabaseSync(dbPath, { readOnly: true });
+			const row = db
+				.prepare("SELECT workspace_uris FROM conversation_summaries WHERE conversation_id = ? LIMIT 1")
+				.get(convId) as { workspace_uris?: string } | undefined;
+			if (!row) continue;
+			const workspaces = parseWorkspacePath(row.workspace_uris);
+			// 仅当主工作区（首项）为 pi-quick-ask 时判定为随手问；预挂载场景下主会话的附加工作区需过滤掉
+			if (workspaces.length > 0 && isQuickAskWorkspace(workspaces[0])) return [];
+			return workspaces.filter((ws) => !isQuickAskWorkspace(ws));
+		} catch {
+			// 单个索引库不可读时继续尝试其余目录
+		} finally {
+			try {
+				db?.close();
+			} catch {}
+		}
 	}
+	return [];
 }
 
 /**
@@ -1577,8 +1576,10 @@ export function syncAgyCliSessions(
 	if (now - prev < SYNC_TTL_MS) return false;
 	lastSyncAt.set(cacheKey, now);
 
-	const dbPath = join(agyHomeDir(), "conversation_summaries.db");
-	if (!existsSync(dbPath)) return false;
+	const dbPaths = getAgyCliDataDirs()
+		.map((dir) => join(dir, "conversation_summaries.db"))
+		.filter((p) => existsSync(p));
+	if (dbPaths.length === 0) return false;
 
 	const driverToConvId = new Map<string, string>();
 	for (const c of existingConvs) {
@@ -1598,59 +1599,65 @@ export function syncAgyCliSessions(
 
 	const deletedIds = typeof store?.getDeletedAgyIds === "function" ? store.getDeletedAgyIds(cwd) : new Set<string>();
 
-	let rows: ConversationSummaryRow[] = [];
-	let db: DatabaseSync | undefined;
-	try {
-		db = new DatabaseSync(dbPath, { readOnly: true });
-		const rootRows = db
-			.prepare(
-				"SELECT conversation_id, title, preview, last_modified_time, workspace_uris, parent_conversation_id, nesting_depth, agent_name FROM conversation_summaries WHERE nesting_depth = 0 ORDER BY last_modified_time DESC LIMIT 100",
-			)
-			.all() as ConversationSummaryRow[];
-		const subRows = db
-			.prepare(
-				"SELECT conversation_id, title, preview, last_modified_time, workspace_uris, parent_conversation_id, nesting_depth, agent_name FROM conversation_summaries WHERE nesting_depth > 0 ORDER BY last_modified_time DESC LIMIT 150",
-			)
-			.all() as ConversationSummaryRow[];
-		rows = [...rootRows, ...subRows];
-
-		// 上面两条 SQL 都按时间做全库截断，老会话的父行很可能被 LIMIT 挤出结果集，
-		// 导致子代理挂不回父行（左栏无折叠箭头）。这里定向补齐：收集已知子代理指向的父 id，
-		// 剔除已同步/已删除的，再按主键批量回查，只补真正缺失的那几条。
-		const missingParentIds = new Set<string>();
-		const collectParentId = (raw: unknown) => {
-			const id = typeof raw === "string" ? raw.trim().replace(/^agy-/, "") : "";
-			if (!id || existingDriverIds.has(id) || deletedIds.has(`agy-${id}`)) return;
-			missingParentIds.add(id);
-		};
-		for (const c of existingConvs) {
-			if (c.isSubagent) collectParentId(c.subagentParentId);
+	const rows: ConversationSummaryRow[] = [];
+	const seenConvIds = new Set<string>();
+	const appendRows = (incoming: ConversationSummaryRow[]) => {
+		for (const r of incoming) {
+			if (!r.conversation_id || seenConvIds.has(r.conversation_id)) continue;
+			rows.push(r);
+			seenConvIds.add(r.conversation_id);
 		}
-		for (const row of rows) {
-			if (Number(row.nesting_depth ?? 0) > 0) collectParentId(row.parent_conversation_id);
-		}
-		if (missingParentIds.size > 0) {
-			const parentIds = [...missingParentIds];
-			const placeholders = parentIds.map(() => "?").join(",");
-			const parentRows = db
-				.prepare(
-					`SELECT conversation_id, title, preview, last_modified_time, workspace_uris, parent_conversation_id, nesting_depth, agent_name FROM conversation_summaries WHERE conversation_id IN (${placeholders})`,
-				)
-				.all(...parentIds) as ConversationSummaryRow[];
-			const seenConvIds = new Set(rows.map((r) => r.conversation_id));
-			for (const r of parentRows) {
-				if (!r.conversation_id || seenConvIds.has(r.conversation_id)) continue;
-				rows.push(r);
-				seenConvIds.add(r.conversation_id);
-			}
-		}
-	} catch {
-		return false;
-	} finally {
+	};
+	for (const dbPath of dbPaths) {
+		let db: DatabaseSync | undefined;
 		try {
-			db?.close();
-		} catch {}
+			db = new DatabaseSync(dbPath, { readOnly: true });
+			const rootRows = db
+				.prepare(
+					"SELECT conversation_id, title, preview, last_modified_time, workspace_uris, parent_conversation_id, nesting_depth, agent_name FROM conversation_summaries WHERE nesting_depth = 0 ORDER BY last_modified_time DESC LIMIT 100",
+				)
+				.all() as ConversationSummaryRow[];
+			const subRows = db
+				.prepare(
+					"SELECT conversation_id, title, preview, last_modified_time, workspace_uris, parent_conversation_id, nesting_depth, agent_name FROM conversation_summaries WHERE nesting_depth > 0 ORDER BY last_modified_time DESC LIMIT 150",
+				)
+				.all() as ConversationSummaryRow[];
+			appendRows([...rootRows, ...subRows]);
+
+			// 上面两条 SQL 都按时间做全库截断，老会话的父行很可能被 LIMIT 挤出结果集，
+			// 导致子代理挂不回父行（左栏无折叠箭头）。这里定向补齐：收集已知子代理指向的父 id，
+			// 剔除已同步/已删除的，再按主键批量回查，只补真正缺失的那几条。
+			const missingParentIds = new Set<string>();
+			const collectParentId = (raw: unknown) => {
+				const id = typeof raw === "string" ? raw.trim().replace(/^agy-/, "") : "";
+				if (!id || existingDriverIds.has(id) || deletedIds.has(`agy-${id}`)) return;
+				missingParentIds.add(id);
+			};
+			for (const c of existingConvs) {
+				if (c.isSubagent) collectParentId(c.subagentParentId);
+			}
+			for (const row of rows) {
+				if (Number(row.nesting_depth ?? 0) > 0) collectParentId(row.parent_conversation_id);
+			}
+			if (missingParentIds.size > 0) {
+				const parentIds = [...missingParentIds];
+				const placeholders = parentIds.map(() => "?").join(",");
+				const parentRows = db
+					.prepare(
+						`SELECT conversation_id, title, preview, last_modified_time, workspace_uris, parent_conversation_id, nesting_depth, agent_name FROM conversation_summaries WHERE conversation_id IN (${placeholders})`,
+					)
+					.all(...parentIds) as ConversationSummaryRow[];
+				appendRows(parentRows);
+			}
+		} catch {
+			// 单个索引库不可读时跳过，避免阻塞另一目录同步
+		} finally {
+			try {
+				db?.close();
+			} catch {}
+		}
 	}
+	if (rows.length === 0) return false;
 
 	let changed = false;
 
@@ -1675,7 +1682,7 @@ export function syncAgyCliSessions(
 		const mappedParentId = rawParentId ? (driverToConvId.get(rawParentId) ?? `agy-${rawParentId}`) : "";
 		const agentName = typeof row.agent_name === "string" ? row.agent_name.trim() : "";
 
-		const logPath = join(agyHomeDir(), "brain", convId, ".system_generated", "logs", "transcript.jsonl");
+		const logPath = getAgyTranscriptPath(convId);
 		let logMtime = 0;
 		try {
 			if (existsSync(logPath)) logMtime = Math.floor(statSync(logPath).mtimeMs);

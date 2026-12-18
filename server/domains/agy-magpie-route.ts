@@ -55,6 +55,50 @@ export function getAgyMagpieGeminiDirName(): string {
 	return envDir || DEFAULT_AGY_MAGPIE_GEMINI_DIR;
 }
 
+/** 获取隔离目录对应的 `antigravity-cli` 数据目录路径。 */
+export function getAgyMagpieCliDataDir(homeDir = homedir()): string {
+	return join(homeDir, getAgyMagpieGeminiDirName(), "antigravity-cli");
+}
+
+/**
+ * 获取所有可能存放 Antigravity CLI 会话与 transcript 的数据目录（官方 `.gemini` 优先，其次 Magpie 隔离目录）。
+ * 拆开 `.gemini-magpie/antigravity-cli` 软链后，用于统一检索新老会话与 transcript。
+ */
+export function getAgyCliDataDirs(homeDir = homedir()): string[] {
+	const official = join(homeDir, ".gemini", "antigravity-cli");
+	const magpie = getAgyMagpieCliDataDir(homeDir);
+	return magpie === official ? [official] : [official, magpie];
+}
+
+/** 根据已剥离引擎前缀的裸模型 ID 解析本轮应使用的 `antigravity-cli` 数据目录。 */
+export function resolveAgyCliDataDirForModel(bareModel: string, homeDir = homedir()): string {
+	if (currentAgyMagpieDualRoute && isMagpieGatewayModelId(bareModel)) {
+		return getAgyMagpieCliDataDir(homeDir);
+	}
+	return join(homeDir, ".gemini", "antigravity-cli");
+}
+
+/** 在官方与 Magpie 两个 `antigravity-cli` 目录中定位指定会话的 transcript 文件路径。 */
+export function resolveAgyTranscriptPath(
+	convId: string,
+	filename: "transcript.jsonl" | "transcript_full.jsonl" = "transcript.jsonl",
+	homeDir = homedir(),
+): string {
+	if (typeof convId !== "string" || !convId) return "";
+	const dirs = getAgyCliDataDirs(homeDir);
+	for (const dir of dirs) {
+		const candidate = join(dir, "brain", convId, ".system_generated", "logs", filename);
+		if (existsSync(candidate)) return candidate;
+	}
+	return join(dirs[0]!, "brain", convId, ".system_generated", "logs", filename);
+}
+
+/** 判断指定 `antigravity-cli` 数据目录下是否存在对应会话的底层 `.db` 文件。 */
+export function hasAgyConversationDb(convId: string, cliDataDir: string): boolean {
+	if (!convId || !cliDataDir) return false;
+	return existsSync(join(cliDataDir, "conversations", `${convId}.db`));
+}
+
 /** 获取当前双路开关状态。 */
 export function getAgyMagpieDualRoute(): boolean {
 	return currentAgyMagpieDualRoute;
@@ -182,9 +226,11 @@ function readBaseGeminiConfig(sourceConfigFile: string): Record<string, unknown>
 
 /**
  * 确保 `<home>/<geminiDir>` 目录、Enterprise Gateway 配置与共享软链已就绪：
- * - 除 `config/config.json` 外，自动将 `~/.gemini` 顶层（如 `GEMINI.md`、`antigravity-cli`、`antigravity`）
+ * - 除 `config` 与 `antigravity-cli` 外，自动将 `~/.gemini` 顶层（如 `GEMINI.md`、`antigravity`）
  *   以及 `~/.gemini/config` 下全部条目（如 `hooks.json`、`rules`、`skills`、`mcp_config.json`、`plugins`、`projects`）
- *   软链至隔离目录，保证双路切换时 hooks / rules / skills / MCP / 会话历史完全一致；
+ *   软链至隔离目录，保证双路切换时 hooks / rules / skills / MCP 完全一致；
+ * - `antigravity-cli` 保持独立真实目录（若历史版本曾建过指向 `~/.gemini/antigravity-cli` 的软链则自动拆开），
+ *   彻底隔离官方 `cli-server` 与 Magpie `agy-acp` 的会话状态库与运行态，避免 `cli-server` 冷启动抢跑 Magpie 会话；
  * - `config/config.json` 以 `~/.gemini/config/config.json` 为底板合并，保留 `plugins`/`userSettings` 等字段并覆写 `gateway`。
  * 仅在双路开关开启时调用；失败时静默降级不抛异常阻断主流程。
  */
@@ -197,8 +243,21 @@ export function ensureAgyMagpieGeminiDir(gatewayUrl = currentAgyMagpieGatewayUrl
 		const configDir = join(targetDir, "config");
 		mkdirSync(configDir, { recursive: true });
 
-		// 1. 顶层除 config 外全量软链（涵盖 GEMINI.md、antigravity-cli、antigravity 等）
-		syncDirSymlinks(sourceRoot, targetDir, new Set(["config"]));
+		// 0. 若旧版曾把 antigravity-cli 整目录软链至 ~/.gemini/antigravity-cli，自动拆开为独立真实目录，
+		//    防止原生 cli-server 冷启动扫描共享 conversation_summaries.db 抢跑 Magpie 会话。
+		const targetCliDir = join(targetDir, "antigravity-cli");
+		try {
+			const cliStat = lstatSync(targetCliDir);
+			if (cliStat.isSymbolicLink()) {
+				unlinkSync(targetCliDir);
+			}
+		} catch {
+			// 目标不存在，直接创建独立目录
+		}
+		mkdirSync(targetCliDir, { recursive: true });
+
+		// 1. 顶层除 config 与 antigravity-cli 外全量软链（涵盖 GEMINI.md、antigravity 等）
+		syncDirSymlinks(sourceRoot, targetDir, new Set(["config", "antigravity-cli"]));
 		// 2. config/ 下除 config.json 外全量软链（涵盖 hooks.json、rules、skills、mcp_config.json、plugins、projects 等）
 		syncDirSymlinks(sourceConfigDir, configDir, new Set(["config.json"]));
 

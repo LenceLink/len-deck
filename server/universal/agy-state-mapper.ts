@@ -513,12 +513,18 @@ export class AgyCascadeProjection {
 			const logPath = logUri ? logUri.replace(/^file:\/\//i, "") : undefined;
 			const since = parseAgyTimestampMs(snap.startTime);
 			const stepRunCmd = rawStep?.runCommand as Record<string, unknown> | undefined;
-			const command =
+			const rawStepCmd =
 				typeof stepRunCmd?.commandLine === "string"
-					? stepRunCmd.commandLine
+					? stepRunCmd.commandLine.trim()
 					: typeof stepRunCmd?.proposedCommandLine === "string"
-						? stepRunCmd.proposedCommandLine
-						: undefined;
+						? stepRunCmd.proposedCommandLine.trim()
+						: "";
+			// 原生 backgroundTasksUpdate 常只下发 taskSnapshot（toolSummary 为简短标题、description 为实际命令行），
+			// 不一定携带 step.runCommand；排除 Timer/Cron 定时描述后回填 description 作为命令展示。
+			const isTimerDesc = /^(?:Timer|Cron):/i.test(desc);
+			const fallbackCmd =
+				desc && !isTimerDesc && ((toolSummary && desc !== toolSummary) || toolName === "run_command") ? desc : "";
+			const command = rawStepCmd || fallbackCmd || undefined;
 			tasks.push({
 				taskId,
 				// 优先使用简短可读的 toolSummary，避免将整条超长 CommandLine（description）塞进任务条标题

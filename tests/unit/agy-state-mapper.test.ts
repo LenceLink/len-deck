@@ -527,7 +527,7 @@ describe("AgyCascadeProjection", () => {
 		});
 		expect(d1).toContainEqual({
 			type: "background_tasks",
-			tasks: [{ taskId: "cas-bg-empty/task-1", name: "Run unit tests" }],
+			tasks: [{ taskId: "cas-bg-empty/task-1", name: "Run unit tests", command: "npx vitest run" }],
 		});
 		expect(proj.getActiveBackgroundTasks()).toHaveLength(1);
 

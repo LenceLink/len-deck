@@ -5,7 +5,13 @@ import { SettingsPresetHost, SnapshotSchedulerHost } from "../domains/session-co
 import { getQuickAskAcpDriver } from "./drivers/agy-acp.js";
 import { buildIdleDriverPoolKey, checkoutIdleDriver, parkIdleDriver } from "./driver-pool.js";
 import { getEngineKeepCount } from "../domains/engine-idle-timeout.js";
-import { resolveAgyGeminiRoute } from "../domains/agy-magpie-route.js";
+import {
+	getAgyCliDataDirs,
+	getAgyMagpieDualRoute,
+	hasAgyConversationDb,
+	resolveAgyCliDataDirForModel,
+	resolveAgyGeminiRoute,
+} from "../domains/agy-magpie-route.js";
 // 直接从实现模块导入，避免经 barrel 反向回流形成 universal 运行时循环依赖。
 import { stripAgyEnginePrefix } from "./drivers/agy.js";
 import { normalizeAgySteerDelaySec } from "../client-state.js";
@@ -1928,6 +1934,27 @@ export class UniversalSession implements DispatchSession {
 					await this.store.saveConversation(turn.cwd, conv);
 				}
 				void this.refreshSessions();
+			}
+
+			// 双路目录隔离后，若同一会话在「官方 ↔ Magpie」之间跨路切换（或续聊拆软链前遗留的老 Magpie 会话），
+			// 目标目录不存在对应 <driverSessionId>.db 而另一侧目录存在时，自动断开旧底层会话并转上下文重建。
+			if (
+				getAgyMagpieDualRoute() &&
+				(this.driver.id === "agy" || this.driver.id === "agy-acp") &&
+				conv.driverSessionId
+			) {
+				const targetCliDir = resolveAgyCliDataDirForModel(stripAgyEnginePrefix(turn.model));
+				if (!hasAgyConversationDb(conv.driverSessionId, targetCliDir)) {
+					const existsInOtherRoute = getAgyCliDataDirs().some(
+						(dir) => dir !== targetCliDir && hasAgyConversationDb(conv.driverSessionId!, dir),
+					);
+					if (existsInOtherRoute) {
+						const prevLastModel = conv.lastModel;
+						this.setDriverSessionId(conv, undefined);
+						if (prevLastModel) conv.lastModel = prevLastModel;
+						conv.pendingContextRebuild = true;
+					}
+				}
 			}
 
 			const effectiveRebuiltContext =
@@ -5173,14 +5200,15 @@ export class UniversalSession implements DispatchSession {
 			} else {
 				this.pendingResumeConvId = null;
 				this.pendingModelRestoreConvId = null;
+				// 切回历史会话时先恢复该会话上次使用的模型，再执行 resumeSession / watchAgyTranscript，
+				// 确保 AgyNativeDriver 的 isMagpieRoute() 判定准确，避免把 Magpie 会话误挂入原生 cli-server 外部流
+				await this.restoreConversationModel(conv);
 				if (conv.driverSessionId) {
 					await this.driver.resumeSession(conv.driverSessionId).catch(() => {});
 					if ((this.driver.id === "agy" || this.driver.id === "agy-acp") && !conv.isEphemeral && !this.disposed) {
 						this.watchAgyTranscript(conv, this.cwd);
 					}
 				}
-				// 切回历史会话时恢复该会话上次使用的模型，避免沿用全局模型导致上游 Prompt Cache 失效
-				await this.restoreConversationModel(conv);
 			}
 			this.rememberEngineSession(conv);
 		} else {

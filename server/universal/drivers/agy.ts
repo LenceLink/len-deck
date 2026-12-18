@@ -24,6 +24,7 @@ import {
 	getAgyMagpieDualRoute,
 	getAgyMagpieGatewayUrl,
 	onAgyMagpieRouteChange,
+	resolveAgyTranscriptPath,
 } from "../../domains/agy-magpie-route.js";
 
 export interface AgyModelOption {
@@ -969,17 +970,8 @@ export class AgyDriver extends BaseAgentDriver {
 
 	readTranscriptStep(conversationId: string, stepIndex: number): AgyTranscriptEntry | undefined {
 		try {
-			const logPath = join(
-				homedir(),
-				".gemini",
-				"antigravity-cli",
-				"brain",
-				conversationId,
-				".system_generated",
-				"logs",
-				"transcript.jsonl",
-			);
-			if (!existsSync(logPath)) return undefined;
+			const logPath = resolveAgyTranscriptPath(conversationId);
+			if (!logPath || !existsSync(logPath)) return undefined;
 			const lines = readFileSync(logPath, "utf-8").split(/\r?\n/);
 			for (let i = lines.length - 1; i >= 0; i--) {
 				const line = lines[i].trim();
@@ -1041,18 +1033,9 @@ export class AgyDriver extends BaseAgentDriver {
 						.replace(/\x1b\[\d*C/g, " ")
 						.replace(/\x1b\[\d*(?:;\d+)?[Hf]/g, "\n")
 						.replace(/\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07/g, "");
-				const logPath = join(
-					homedir(),
-					".gemini",
-					"antigravity-cli",
-					"brain",
-					sessionId,
-					".system_generated",
-					"logs",
-					"transcript.jsonl",
-				);
+				const logPath = resolveAgyTranscriptPath(sessionId);
 				const readLatestCheckpoint = (): { stepIndex: number; content: string } => {
-					if (!existsSync(logPath)) return { stepIndex: -1, content: "" };
+					if (!logPath || !existsSync(logPath)) return { stepIndex: -1, content: "" };
 					try {
 						const lines = readFileSync(logPath, "utf-8").split(/\r?\n/);
 						for (let i = lines.length - 1; i >= 0; i--) {

@@ -24,7 +24,11 @@ import {
 	registerBillionContextDriver,
 	resolveAgyProxyEnv,
 } from "../../domains/billion-context-proxy.js";
-import { isMagpieGatewayModelId, resolveAgyGeminiRoute } from "../../domains/agy-magpie-route.js";
+import {
+	isMagpieGatewayModelId,
+	resolveAgyGeminiRoute,
+	resolveAgyTranscriptPath,
+} from "../../domains/agy-magpie-route.js";
 import { extractHookSystemMessage } from "../../domains/hook-observer.js";
 import { inferHookPhase } from "../hook-stream-anchor.js";
 import { findLatestToolOutput, findLatestUnclosedGenericOutput, getAgyTranscriptPath } from "../agy-session-sync.js";
@@ -861,17 +865,8 @@ export class AgyAcpDriver extends BaseAgentDriver {
 		const visited = new Set<string>();
 		for (let depth = 0; depth < 16 && curSid && !visited.has(curSid); depth++) {
 			visited.add(curSid);
-			const transcriptPath = join(
-				homedir(),
-				".gemini",
-				"antigravity-cli",
-				"brain",
-				curSid,
-				".system_generated",
-				"logs",
-				"transcript.jsonl",
-			);
-			if (existsSync(transcriptPath)) {
+			const transcriptPath = resolveAgyTranscriptPath(curSid);
+			if (transcriptPath && existsSync(transcriptPath)) {
 				return { transcriptPath, maxStepIndex };
 			}
 			const source = AgyAcpDriver.forkSourceMap.get(curSid);
