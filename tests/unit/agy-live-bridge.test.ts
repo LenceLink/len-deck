@@ -371,4 +371,17 @@ describe("agy-live-bridge", () => {
 		expect(conv.agySyncedStep).toBe(10);
 		stopAgyLiveBridge(host, "agy-stale");
 	});
+
+	it("外部原生 agy 开始执行或推送新消息时清理上一轮遗留的 turnTiming 防止 Working 计时跳动", async () => {
+		const conv = makeConv("agy-timing", "sess-timing");
+		conv.turnTiming = { startedAt: 1000, finishedAt: 2000 };
+		const host = makeHost(conv);
+		const { client, calls } = makeClient();
+		await startAgyLiveBridge(host, conv, "/w", { client, flushIntervalMs: 5 });
+
+		calls[0].onUpdate(runningFrame);
+		expect(conv.externalWorking).toBe(true);
+		expect(conv.turnTiming).toBeUndefined();
+		stopAgyLiveBridge(host, "agy-timing");
+	});
 });

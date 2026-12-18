@@ -237,6 +237,7 @@ export function syncAgyWakeupForConv(
 			const working = isAgyConversationWorking(liveConv.driverSessionId);
 			if (Boolean(liveConv.externalWorking) !== working) {
 				liveConv.externalWorking = working ? true : undefined;
+				if (working) delete liveConv.turnTiming;
 				if (host.activeConvId === liveConv.id) {
 					host.flushSnapshot(true);
 				} else {
@@ -284,6 +285,10 @@ export function syncAgyWakeupForConv(
 			return false;
 		}
 		liveConv.externalWorking = rebuilt.isWorking ? true : undefined;
+		// 外部原生 agy 同步出新状态/新步骤时清理残留的本端 turnTiming，避免前端 Working 计时沿用上一轮 startedAt
+		if (rebuilt.isWorking || stepChanged || contentChanged) {
+			delete liveConv.turnTiming;
+		}
 		liveConv.messages = rebuilt.messages;
 		if (rebuilt.maxStepIndex >= 0) {
 			liveConv.agySyncedStep = rebuilt.maxStepIndex;

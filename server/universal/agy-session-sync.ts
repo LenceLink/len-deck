@@ -1406,6 +1406,17 @@ export function preserveAgyMessageMetrics(messages: AgyUiMessage[], existingMess
 				target[k] = src[k];
 			}
 		}
+		// transcript.jsonl 时间戳仅精确到秒；若既有消息同秒内带有毫秒精度，保留原毫秒时间戳避免墙钟相减退化为 0
+		if (
+			typeof target.timestamp === "number" &&
+			target.timestamp % 1000 === 0 &&
+			typeof src.timestamp === "number" &&
+			src.timestamp % 1000 !== 0 &&
+			src.timestamp >= target.timestamp &&
+			src.timestamp < target.timestamp + 1000
+		) {
+			target.timestamp = src.timestamp;
+		}
 		if (src.model && !target.model) target.model = src.model;
 		if (src.usage && !target.usage) target.usage = src.usage;
 		if (

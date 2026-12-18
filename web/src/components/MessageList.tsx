@@ -221,15 +221,17 @@ export function MessageList({
 			(messages.length === 0 ||
 				((lastMessage?.role === "user" || lastMessage?.role === "custom") &&
 					visibleStreamingMessage?.role !== "assistant")));
-	const streamingWaitStartedAt = hasOptimisticPendingTurn
-		? typeof lastMessage?.timestamp === "number"
-			? lastMessage.timestamp
-			: undefined
-		: typeof state.turnTiming?.startedAt === "number"
+	const lastMessageTs = typeof lastMessage?.timestamp === "number" ? lastMessage.timestamp : undefined;
+	// 外部运行态（原生 agy 等 externalWorking）不采信上一轮本端遗留的 turnTiming.startedAt；
+	// 本端流式态也与 useTurnWorkMetrics 保持一致：若 turnTiming.startedAt 早于最新用户消息 >2s 则视为过期。
+	const validWaitTurnStartedAt =
+		!hasOptimisticPendingTurn &&
+		(state.isStreaming || !state.externalWorking) &&
+		typeof state.turnTiming?.startedAt === "number" &&
+		(lastMessageTs === undefined || state.turnTiming.startedAt + 2000 >= lastMessageTs)
 			? state.turnTiming.startedAt
-			: typeof lastMessage?.timestamp === "number"
-				? lastMessage.timestamp
-				: undefined;
+			: undefined;
+	const streamingWaitStartedAt = hasOptimisticPendingTurn ? lastMessageTs : (validWaitTurnStartedAt ?? lastMessageTs);
 	const toolResults = useMemo(() => {
 		const m = new Map<string, UiMessage>();
 		for (const msg of liveMessages) {

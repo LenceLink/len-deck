@@ -126,8 +126,10 @@ export function useTurnWorkMetrics({
 							: null;
 			if (wallMs !== null && metricMs !== null) {
 				ms = Math.max(wallMs, metricMs);
-			} else {
-				ms = wallMs ?? metricMs;
+			} else if (metricMs !== null) {
+				ms = metricMs;
+			} else if (wallMs !== null && wallMs > 0) {
+				ms = wallMs;
 			}
 		}
 		if (ms !== null) return `Worked ${formatWorkDuration(ms)}`;

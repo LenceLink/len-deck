@@ -319,6 +319,10 @@ export async function startAgyLiveBridge(
 		if (workingChanged) {
 			liveConv.externalWorking = nextWorking ? true : undefined;
 		}
+		// 外部原生 agy 开始执行或产生新消息时，清理上一轮本端发送遗留的 turnTiming，避免前端 Working 计时沿用旧 startedAt 跳动
+		if (nextWorking || messagesChanged) {
+			delete liveConv.turnTiming;
+		}
 
 		// 投影最大 stepIndex（无步骤为 -1）：仅在超过已同步水位线时推进，避免回写旧水位
 		if (projected.maxStepIndex >= 0) {
