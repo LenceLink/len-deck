@@ -178,6 +178,8 @@
 		"settingsEngineAgyAcpDesc": "基于标准 ACP 协议的 Google Antigravity 引擎，常驻进程复用且支援多会话切换",
 		"settingsEngineAgyQuickTitle": "ANTIGRAVITY (极简)",
 		"settingsEngineAgyQuickDesc": "以极简模式（--agent quick-ask）启动，大幅精简系统提示词；支援在各目录下自定义 .agents/agents/quick-ask/agent.md 按目录切换工具",
+		"settingsEngineAgyQTitle": "ANTIGRAVITY (极简 · 原生)",
+		"settingsEngineAgyQDesc": "基于原生共享内核的极简模式，零子进程开销并大幅精简提示词，支援按目录自定义 quick-ask",
 		"settingsEngineCodebuddyAcpTitle": "CODEBUDDY (ACP)",
 		"settingsEngineCodebuddyAcpDesc": "基于标准 ACP stdio JSON-RPC 的 CodeBuddy Code 引擎，支援流式响应、工具卡片、交互审批与模型切换",
 		"settingsEngineDurableTitle": "DURABLE",

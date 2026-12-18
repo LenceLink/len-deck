@@ -158,10 +158,10 @@ export function createWsEngineRoutes(deps: WsEngineRoutesDeps): WsEngineRoutes {
 					targetEngine === "agy-q"
 						? "Antigravity (极简 · 原生)"
 						: targetEngine === "agy-quick"
-							? "Antigravity (极简模式)"
+							? "Antigravity (极简 · ACP)"
 							: targetEngine === "agy-acp"
 								? "Antigravity (ACP)"
-								: "Antigravity";
+								: "Antigravity (原生)";
 				void resolveBrokerProbe().then((probe) => {
 					if (!probe.installed) {
 						nextCs.emitNotice(
@@ -307,10 +307,10 @@ export function createWsEngineRoutes(deps: WsEngineRoutesDeps): WsEngineRoutes {
 						targetEngine === "agy-q"
 							? "Antigravity (极简 · 原生)"
 							: targetEngine === "agy-quick"
-								? "Antigravity (极简模式)"
+								? "Antigravity (极简 · ACP)"
 								: targetEngine === "agy-acp"
 									? "Antigravity (ACP)"
-									: "Antigravity";
+									: "Antigravity (原生)";
 					void resolveSwitchProbe().then((probe) => {
 						if (!probe.installed) {
 							newCs.emitNotice(
